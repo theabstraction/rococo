@@ -72,8 +72,8 @@ namespace Rococo::Dolls
 
 			struct Influence
 			{
-				int boneId;
-				int weight;
+				int32 boneId = 0;
+				int32 weight = 0;
 			};
 
 			struct Triangle
@@ -93,7 +93,9 @@ namespace Rococo::Dolls
 				Vec3 normal;
 				RGBAb colour;
 
-				std::vector<Influence> influences;
+				enum {MAX_INFLUENCES = 12};
+
+				Influence influences[MAX_INFLUENCES];
 			};
 
 			struct Section
@@ -229,11 +231,16 @@ namespace Rococo::Dolls
 
 				AssertAtomicLiteral(s[3], "child-of", "Expecting 'child-of'");
 
-				int parentBoneId = AssertGetIndex(s[1], "bone-id");
+				int parentBoneId = AssertGetIndex(s[4], "bone-id");
 			
 				if (parentBoneId < -1)
 				{
 					Throw(s[4], "<parent-bone-id> must be >= -1");
+				}
+
+				if (parentBoneId >= boneId)
+				{
+					Throw(s[4], "<parent-bone-id>=%d must not be >= <boneId>=%d", parentBoneId, boneId);
 				}
 
 				if (parentBoneId >= (int32)model.bones.size())
@@ -302,7 +309,7 @@ namespace Rococo::Dolls
 			{
 				if (numberOfComponents + 1 != s.NumberOfElements())
 				{
-					Throw(s, "Expecting %d elements in a %s", s.NumberOfElements() + 1, prefix);
+					Throw(s, "Expecting %d elements in a %s", numberOfComponents, prefix);
 				}
 
 				if (!IsAtomic(s[0]) || !Eq(prefix, s[0].c_str()))
@@ -439,7 +446,11 @@ namespace Rococo::Dolls
 
 				AssertAtomicLiteral(s[0], "Influences", "Expecting 'Influences'");
 
-				vertex.influences.resize(s.NumberOfElements() - 1);
+				int nInfluences = s.NumberOfElements() - 1;
+				if (nInfluences > Vertex::MAX_INFLUENCES)
+				{
+					Throw(s[0], "Maximum %d influences supported. %d were supplied", Vertex::MAX_INFLUENCES, nInfluences);
+				}
 
 				for (int32 i = 1; i < s.NumberOfElements(); i++)
 				{
@@ -621,15 +632,15 @@ namespace Rococo::Dolls
 
 			virtual IDollModel* Find(IdDollModel id) override
 			{
-				if (id == 0)
+				if (id.value == 0)
 				{
 					return nullptr;
 				}
 
-				size_t index = ((size_t) id) - 1;
+				size_t index = ((size_t) id.value) - 1;
 				if (index >= dollModels.size())
 				{
-					Throw(0, "Invalid IdDollModel: %d", id);
+					Throw(0, "Invalid IdDollModel: %d", id.value);
 				}
 
 				return dollModels[index];

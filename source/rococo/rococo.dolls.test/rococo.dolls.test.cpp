@@ -1,6 +1,7 @@
 #include <rococo.dolls.h>
 #include <rococo.io.h>
 #include <rococo.os.h>
+#include <rococo.time.h>
 #include <stdio.h>
 
 namespace Rococo
@@ -17,10 +18,18 @@ IDollModel& LoadDoll(cstr pingPath, IDollLoader& loader)
 	AutoFree<IO::IInstallationSupervisor> installation = IO::CreateInstallation(L"content.indicator.txt", *ios);
 
 	AutoFree<IExpandingBuffer> buffer = CreateExpandingBuffer(32_megabytes);
+
+	Rococo::Time::ticks start = Rococo::Time::TickCount();
 	installation->LoadResource("!models/MarySue.doll.s", *buffer, 256_megabytes);
+	Rococo::Time::ticks loadTime = Rococo::Time::TickCount();
 
 	fstring sFile = fstring{ (cstr)buffer->GetData(), (int32)buffer->Length() };
 	auto& model = loader.LoadFromSExprString(sFile, pingPath);
+	Rococo::Time::ticks endTime = Rococo::Time::TickCount();
+
+	printf("Model loaded in %lf ms\n", 1000.0 * (loadTime - start) / (double) Rococo::Time::TickHz());
+	printf("Model parsed in %lf ms\n", 1000.0 * (endTime - loadTime) / (double)Rococo::Time::TickHz());
+
 	return model;;
 }
 
