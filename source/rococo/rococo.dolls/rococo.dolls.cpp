@@ -302,6 +302,7 @@ namespace Rococo::Dolls
 				int B = AssertGetIndex(sB, "Expecting blue component");
 				int A = AssertGetIndex(sA, "Expecting alpha component");
 
+				// Components are not ranged checked. Bad values = bad colours, but not a DoS attack or buffer overflow, so safe
 				colour = RGBAb((uint8)R, (uint8)G, (uint8)B, (uint8)A);
 			}
 
@@ -452,6 +453,8 @@ namespace Rococo::Dolls
 					Throw(s[0], "Maximum %d influences supported. %d were supplied", Vertex::MAX_INFLUENCES, nInfluences);
 				}
 
+				int weightSum = 0;
+
 				for (int32 i = 1; i < s.NumberOfElements(); i++)
 				{
 					cr_sex sInfluence = s[i];
@@ -472,7 +475,14 @@ namespace Rococo::Dolls
 						Throw(sInfluence[1], "Bad influence weight %d. Cap is 100,000", weight);
 					}
 
+					weightSum += weight;
+
 					vertex.influences[i - 1] = { boneId, weight };
+				}
+
+				if (weightSum == 0)
+				{
+					Throw(s, "Sum of weights was zero");
 				}
 			}
 
@@ -498,11 +508,11 @@ namespace Rococo::Dolls
 				for (int i = 2; i < s.NumberOfElements(); ++i)
 				{
 					cr_sex sSection = s[i];
-					LoadSection(sSection, lod.sections[i - 2], i -2);
+					LoadSection(sSection, lod, lod.sections[i - 2], i -2);
 				}
 			}
 
-			void LoadSection(cr_sex s, Section& section, int32 index)
+			void LoadSection(cr_sex s, const LOD& lod, Section& section, int32 index)
 			{
 				// (Section 0 material 0 (Triangles ...))
 				if (s.NumberOfElements() != 5)
@@ -528,10 +538,10 @@ namespace Rococo::Dolls
 				section.dollModelMaterialId = materialId;
 
 				cr_sex sTriangles = s[4];
-				LoadTriangles(sTriangles, section);
+				LoadTriangles(sTriangles, lod, section);
 			}
 
-			void LoadTriangles(cr_sex s, Section& section)
+			void LoadTriangles(cr_sex s, const LOD& lod, Section& section)
 			{
 				if (s.NumberOfElements() < 2)
 				{
@@ -558,7 +568,27 @@ namespace Rococo::Dolls
 
 					int32 A = AssertGetIndex(sTriangle[0], "A");
 					int32 B = AssertGetIndex(sTriangle[1], "B");
-					int32 C = AssertGetIndex(sTriangle[1], "C");
+					int32 C = AssertGetIndex(sTriangle[2], "C");
+
+					if (A < 0 || A >= (int32)lod.vertices.size())
+					{
+						Throw(sTriangle[0], "A=%d did not match a vertex id", A);
+					}
+
+					if (B < 0 || B >= (int32)lod.vertices.size())
+					{
+						Throw(sTriangle[1], "B=%d did not match a vertex id", B);
+					}
+
+					if (C < 0 || C >= (int32)lod.vertices.size())
+					{
+						Throw(sTriangle[2], "C=%d did not match a vertex id", C);
+					}
+
+					if (A == B || B == C || A == C)
+					{
+						Throw(sTriangle, "Degenerate triangle");
+					}
 
 					section.triangles[i - 2] = { A, B, C };
 				}
