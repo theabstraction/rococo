@@ -93,7 +93,7 @@ namespace
 		  }
 	  }
 
-	  IdDollModel LoadDoll(const fstring& pingPath)
+	  IdDollModel LoadDoll(const fstring& pingPath) override
 	  {
 		  U8FilePath sysPath;
 		  renderer.Installation().ConvertPingPathToSysPath(pingPath, OUT sysPath);

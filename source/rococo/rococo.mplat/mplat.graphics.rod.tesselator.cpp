@@ -1405,7 +1405,7 @@ namespace Rococo::Graphics
 
 			virtual Rococo::Dolls::IdDollModel/* id */ LoadDoll(const Rococo::fstring& pingPathDollModel) override
 			{
-				Throw(0, "Isolated rod tesselators do not support doll methods. %s ignored", pingPathDollModel);
+				Throw(0, "Isolated rod tesselators do not support doll methods. %s ignored", (cstr) pingPathDollModel);
 			}
 
 			void End(boolean32, boolean32) override {}
