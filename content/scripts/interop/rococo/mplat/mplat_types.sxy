@@ -240,6 +240,7 @@
 (strong SampleMethod        (Int32))
 (strong SampleFilter        (Int32))
 (strong SampleIndex     	(Int32))
+(strong IdDollModel			(Int32))
 
  // 0 = none/undefined, 1+ = index. -ve = invalid 
 (strong IdTexture (Int64))
@@ -264,3 +265,4 @@
 (alias SampleFilter Rococo.SampleFilter)
 (alias SampleIndex Rococo.SampleIndex)
 (alias Sys.Type.ROID Rococo.ROID)
+(alias IdDollModel Rococo.IdDollModel)

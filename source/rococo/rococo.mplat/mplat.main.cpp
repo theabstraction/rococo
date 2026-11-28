@@ -21,6 +21,7 @@
 #include <rococo.maths.h>
 #include <rococo.os.h>
 #include <rococo.allocators.h>
+#include <rococo.dolls.h>
 #include <3D/rococo.material-builder.h>
 #include <sexy.script.h>
 
@@ -93,7 +94,7 @@ namespace Rococo
 	}
 	namespace Graphics
 	{
-		IMeshBuilderSupervisor* CreateMeshBuilder(IRenderer& renderer);
+		IMeshBuilderSupervisor* CreateMeshBuilder(IRenderer& renderer, Dolls::IDollLoader& dollLoader);
 	}
 }
 
@@ -611,7 +612,8 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 	AutoFree<Audio::IAudioSupervisor> audio = Audio::CreateAudioSupervisor(*audioInstallation, *osAudio, audio_config);
 
 	AutoFree<Rococo::Entities::IRigs> rigs = Rococo::Entities::CreateRigBuilder();
-	AutoFree<Graphics::IMeshBuilderSupervisor> meshes = Graphics::CreateMeshBuilder(mainWindow->Renderer());
+	AutoFree<Dolls::IDollLoaderSupervisor> dollLoader = Dolls::CreateDollLoader();
+	AutoFree<Graphics::IMeshBuilderSupervisor> meshes = Graphics::CreateMeshBuilder(mainWindow->Renderer(), *dollLoader);
 
 	AutoFree<IComponentFactory<IParticleSystemComponent>> particleSystemFactory;
 	AutoFree<IComponentFactory<IRigsComponent>> rigsFactory;
@@ -705,7 +707,7 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 		{ *keyboard, *audio, *xbox360stick },
 
 		// Platform world
-		{ *mobiles, *particles, *rigs, *world, *ecs },
+		{ *mobiles, *particles, *rigs, *world, *ecs, *dollLoader },
 
 		// Platform data
 		{

@@ -1403,6 +1403,12 @@ namespace Rococo::Graphics
 				Throw(0, "Isolated rod tesselators do not support exporting to the mesh builder");
 			}
 
+			virtual Rococo::Dolls::IdDollModel/* id */ LoadDoll(const Rococo::fstring& pingPathDollModel) override
+			{
+				UNUSED(pingPathDollModel);
+				return Dolls::IdDollModel::Invalid();
+			}
+
 			void End(boolean32, boolean32) override {}
 			void Clear() override {}
 			void Delete(const fstring&) override {}

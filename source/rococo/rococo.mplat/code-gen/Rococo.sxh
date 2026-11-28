@@ -426,6 +426,7 @@
 	(as.cpp Rococo.Graphics.IMeshBuilder)
 	(context factory Rococo.Graphics.IMeshBuilder)
 	(methods
+		(LoadDoll (const IString pingPathDollModel) -> (IdDollModel id))
 		(AddMesh (const Matrix4x4 transform)(IString sourceName))
 		(AddQuad (QuadVertices q))
 		(AddTriangleEx (const VertexTriangle t))

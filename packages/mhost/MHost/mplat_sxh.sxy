@@ -390,6 +390,8 @@
 
 
 (interface Rococo.Graphics.IMeshBuilder
+	(LoadDoll (const Sys.Type.IString pingPathDollModel) -> (Rococo.IdDollModel id))
+
 	(AddMesh (const Sys.Maths.Matrix4x4 transform)(Sys.Type.IString sourceName) -> )
 
 	(AddQuad (Rococo.QuadVertices q) -> )
@@ -421,6 +423,7 @@
 
 (class ProxyIMeshBuilder (implements Rococo.Graphics.IMeshBuilder) (Pointer hObject) (attribute not-serialized))
 	(method ProxyIMeshBuilder.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIMeshBuilder.LoadDoll (const Sys.Type.IString pingPathDollModel) -> (Rococo.IdDollModel id) : (Rococo.Graphics.Native.IMeshBuilderLoadDoll this.hObject pingPathDollModel -> id))
 	(method ProxyIMeshBuilder.AddMesh (const Sys.Maths.Matrix4x4 transform)(Sys.Type.IString sourceName) ->  : (Rococo.Graphics.Native.IMeshBuilderAddMesh this.hObject transform sourceName))
 	(method ProxyIMeshBuilder.AddQuad (Rococo.QuadVertices q) ->  : (Rococo.Graphics.Native.IMeshBuilderAddQuad this.hObject q))
 	(method ProxyIMeshBuilder.AddTriangleEx (const Rococo.VertexTriangle t) ->  : (Rococo.Graphics.Native.IMeshBuilderAddTriangleEx this.hObject t))

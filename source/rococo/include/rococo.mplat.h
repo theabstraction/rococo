@@ -13,6 +13,7 @@
 #include <rococo.os.h>
 #include <rococo.events.h>
 #include <rococo.animation.types.h>
+#include <rococo.dolls.h>
 
 #include <components/rococo.component.entities.h>
 #include <components/rococo.components.body.h>
@@ -41,29 +42,34 @@ namespace Rococo
 		}
 	};
 
+	namespace Dolls
+	{
+		DECLARE_ROCOCO_INTERFACE IDollLoader;
+	}
+
 	namespace IO
 	{
-		struct IShaderMonitorEventsProxy;
+		DECLARE_ROCOCO_INTERFACE IShaderMonitorEventsProxy;
 	}
 
 	namespace Entities
 	{
-		struct IRigs;
+		DECLARE_ROCOCO_INTERFACE IRigs;
 	}
 
 	namespace Audio
 	{
-		struct IAudio;
-		struct IAudioSupervisor;
-		struct IAudioSampleDatabase;
+		DECLARE_ROCOCO_INTERFACE IAudio;
+		DECLARE_ROCOCO_INTERFACE IAudioSupervisor;
+		DECLARE_ROCOCO_INTERFACE IAudioSampleDatabase;
 	}
 
 	namespace MPEditor
 	{
-		struct IMPEditor;
+		DECLARE_ROCOCO_INTERFACE IMPEditor;
 	}
 
-	struct IEnumVector
+	ROCOCO_INTERFACE IEnumVector
 	{
 		virtual int32 GetActiveIndex() const = 0;
 		virtual void SetActiveIndex(int32 index) = 0;
@@ -768,6 +774,8 @@ namespace Rococo
 
 		// (E)ntity(C)omponent(S)ystem
 		Rococo::IECS& ECS;
+
+		Rococo::Dolls::IDollLoader& dollLoader;
 	};
 
 	struct PlatformData

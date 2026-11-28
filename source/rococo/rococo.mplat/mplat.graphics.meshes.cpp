@@ -2,12 +2,14 @@
 #include <rococo.hashtable.h>
 #include <components/rococo.components.body.h>
 #include <rococo.io.h>
+#include <rococo.dolls.h>
 #include <vector>
 #include <algorithm>
 
 using namespace Rococo;
 using namespace Rococo::Graphics;
 using namespace Rococo::Strings;
+using namespace Rococo::Dolls;
 
 namespace
 {
@@ -71,9 +73,12 @@ namespace
 	  std::vector<BoneWeights> weights;
 	  std::vector<Triangle> physicsHull;
       IRenderer& renderer;
+	  IDollLoader& dollLoader;
+	  AutoFree<IExpandingBuffer> dollBuffer;
 
-      MeshBuilder(IRenderer& _renderer) : renderer(_renderer)
+      MeshBuilder(IRenderer& _renderer, IDollLoader& _dollLoader) : renderer(_renderer), dollLoader(_dollLoader)
       {
+		  dollBuffer = CreateExpandingBuffer(32_megabytes);
       }
 
 	  ~MeshBuilder()
@@ -86,6 +91,22 @@ namespace
 			  delete[] mesh->pWeightArray;
 			  delete mesh;
 		  }
+	  }
+
+	  IdDollModel IMeshBuilder::LoadDoll(const fstring& pingPath)
+	  {
+		  U8FilePath sysPath;
+		  renderer.Installation().ConvertPingPathToSysPath(pingPath, OUT sysPath);
+
+		  U8FilePath canPath; // The cannonical path
+		  renderer.Installation().ConvertSysPathToPingPath(sysPath, OUT canPath);
+
+		  renderer.Installation().LoadResource(canPath, *dollBuffer, 256_megabytes);
+
+		  fstring s_expression = { (cstr)dollBuffer->GetData(), (int32)dollBuffer->Length() };
+
+		  auto& doll = dollLoader.LoadFromSExprString(s_expression, canPath);
+		  return doll.Id();
 	  }
 
 	  Rococo::Components::Body::IBodyMeshDictionary& MeshDictionary()
@@ -491,9 +512,9 @@ namespace Rococo
 {
    namespace Graphics
    {
-      IMeshBuilderSupervisor* CreateMeshBuilder(IRenderer& renderer)
+      IMeshBuilderSupervisor* CreateMeshBuilder(IRenderer& renderer, Dolls::IDollLoader& dollLoader)
       {
-         return new MeshBuilder(renderer);
+         return new MeshBuilder(renderer, dollLoader);
       }
    }
 }
