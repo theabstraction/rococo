@@ -7,9 +7,25 @@
 
 namespace Rococo::Dolls
 {
+	ROCOCO_ID(IdDollModel, int32, 0);
+
+	ROCOCO_INTERFACE IDollModel
+	{
+		virtual IdDollModel Id() = 0;
+	};
+
+	ROCOCO_INTERFACE IDollModelSupervisor: IDollModel
+	{
+		virtual void Free() = 0;
+	};
+
 	ROCOCO_INTERFACE IDollLoader
 	{
+		virtual IDollModel& LoadFromSExprString(fstring s_expression, cstr sourceName) = 0;
 
+		// Attempts to find the model with the given id. If zero is supplied, returns nullptr. 
+		// Otherwise returns the doll, throwing if the id is out of bounds altogether
+		virtual IDollModel* Find(IdDollModel id) = 0;
 	};
 
 	ROCOCO_INTERFACE IDollLoaderSupervisor : IDollLoader

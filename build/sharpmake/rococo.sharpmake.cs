@@ -832,8 +832,27 @@ namespace Rococo
         {
             StandardInit(conf, target, Configuration.OutputType.Dll);
             conf.AddPublicDependency<RococoUtilsProject>(target);
+            conf.AddPublicDependency<SexyUtilProject>(target);
             conf.AddPublicDependency<SexySParserProject>(target);
             conf.Defines.Add("ROCOCO_DOLLS_API=__declspec(dllexport)");
+        }
+    }
+
+    [Sharpmake.Generate]
+    public class RococoDollsTestProject : RococoProject
+    {
+        public RococoDollsTestProject() : base("rococo.dolls.test")
+        {
+            SetSourcePath(Name);
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Exe);
+            conf.AddPublicDependency<RococoUtilsProject>(target);
+            conf.AddPublicDependency<RococoDollsProject>(target);
+            conf.Defines.Add("ROCOCO_DOLLS_API=__declspec(dllimport)");
         }
     }
 
@@ -2248,6 +2267,7 @@ namespace Rococo
             conf.AddProject<RococoSEXMLProject>(target);
             conf.AddProject<RococoMathsProject>(target);
             conf.AddProject<RococoDollsProject>(target);
+            conf.AddProject<RococoDollsTestProject>(target);
             conf.AddProject<RococoPackagerProject>(target);
             conf.AddProject<RococoWindowsProject>(target);
             conf.AddProject<RococoSexyIDEProject>(target);
@@ -2484,6 +2504,7 @@ namespace Rococo
             arguments.Generate<RococoMathsProject>();
             arguments.Generate<RococoMathsTestProject>();
             arguments.Generate<RococoDollsProject>();
+            arguments.Generate<RococoDollsTestProject>();
             arguments.Generate<RococoPackagerProject>();
             arguments.Generate<RococoWindowsProject>();
             arguments.Generate<RococoSexyIDEProject>();
