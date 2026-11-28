@@ -93,7 +93,7 @@ namespace
 		  }
 	  }
 
-	  IdDollModel IMeshBuilder::LoadDoll(const fstring& pingPath)
+	  IdDollModel LoadDoll(const fstring& pingPath)
 	  {
 		  U8FilePath sysPath;
 		  renderer.Installation().ConvertPingPathToSysPath(pingPath, OUT sysPath);
@@ -101,12 +101,20 @@ namespace
 		  U8FilePath canPath; // The cannonical path
 		  renderer.Installation().ConvertSysPathToPingPath(sysPath, OUT canPath);
 
-		  renderer.Installation().LoadResource(canPath, *dollBuffer, 256_megabytes);
+		  auto* existingDoll =dollLoader.Find(canPath);
+		  if (!existingDoll)
+		  {
+			  renderer.Installation().LoadResource(canPath, *dollBuffer, 256_megabytes);
 
-		  fstring s_expression = { (cstr)dollBuffer->GetData(), (int32)dollBuffer->Length() };
+			  fstring s_expression = { (cstr)dollBuffer->GetData(), (int32)dollBuffer->Length() };
 
-		  auto& doll = dollLoader.LoadFromSExprString(s_expression, canPath);
-		  return doll.Id();
+			  auto& doll = dollLoader.LoadFromSExprString(s_expression, canPath);
+			  return doll.Id();
+		  }
+		  else
+		  {
+			  return existingDoll->Id();
+		  }
 	  }
 
 	  Rococo::Components::Body::IBodyMeshDictionary& MeshDictionary()

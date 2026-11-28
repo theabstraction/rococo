@@ -26,6 +26,10 @@ namespace Rococo::Dolls
 		// Attempts to find the model with the given id. If zero is supplied, returns nullptr. 
 		// Otherwise returns the doll, throwing if the id is out of bounds altogether
 		virtual IDollModel* Find(IdDollModel id) = 0;
+
+		// Attempts to find the model with the given source name. If blank is supplied, throws
+		// Otherwise returns the doll or null if no match
+		virtual IDollModel* Find(cstr sourceName) = 0;
 	};
 
 	ROCOCO_INTERFACE IDollLoaderSupervisor : IDollLoader

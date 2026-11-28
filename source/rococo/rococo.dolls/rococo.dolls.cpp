@@ -660,7 +660,7 @@ namespace Rococo::Dolls
 				return *i.first->second;
 			}
 
-			virtual IDollModel* Find(IdDollModel id) override
+			IDollModel* Find(IdDollModel id) override
 			{
 				if (id.value == 0)
 				{
@@ -674,6 +674,18 @@ namespace Rococo::Dolls
 				}
 
 				return dollModels[index];
+			}
+
+
+			IDollModel* Find(cstr sourceName) override
+			{
+				if (sourceName == nullptr || *sourceName == 0)
+				{
+					Throw(0, "%s: blank sourceName supplied", __FUNCTION__);
+				}
+
+				auto i = nameToDollModel.find(sourceName);
+				return i == nameToDollModel.end() ? nullptr : i->second;
 			}
 		};
 	}
