@@ -451,6 +451,7 @@
 	(methods
 		(LoadDoll (const IString pingPathDollModel) -> (IdDollModel id))
 		(AppendDollModelName (IStringBuilder sb)(IdDollModel id))
+		(AppendDollMeshName (IStringBuilder sb)(IdDollModel id)(IString subModelName)(Int32 lod))
 	)
 	(factory Rococo.Dolls.DollHouse)
 )

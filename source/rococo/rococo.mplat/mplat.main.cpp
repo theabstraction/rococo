@@ -616,7 +616,7 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 	AutoFree<Graphics::IMeshBuilderSupervisor> meshes = Graphics::CreateMeshBuilder(mainWindow->Renderer());
 
 	AutoFree<Dolls::IDollLoaderSupervisor> dollLoader = Dolls::CreateDollLoader();
-	AutoFree<Dolls::IDollHouseSupervisor> dollHouse = Dolls::CreateDollHouse(mainWindow->Renderer(), *dollLoader);
+	AutoFree<Dolls::IDollHouseSupervisor> dollHouse = Dolls::CreateDollHouse(mainWindow->Renderer(), *meshes, *dollLoader);
 
 	AutoFree<IComponentFactory<IParticleSystemComponent>> particleSystemFactory;
 	AutoFree<IComponentFactory<IRigsComponent>> rigsFactory;

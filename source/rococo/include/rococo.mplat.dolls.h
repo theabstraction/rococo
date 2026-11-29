@@ -4,6 +4,7 @@
 namespace Rococo::Graphics
 {
 	DECLARE_ROCOCO_INTERFACE IRenderer;
+	DECLARE_ROCOCO_INTERFACE IMeshBuilder;
 }
 
 namespace Rococo::Dolls
@@ -17,5 +18,5 @@ namespace Rococo::Dolls
 		virtual IDollHouse& Interop() = 0;
 	};
 
-	[[nodiscard]] IDollHouseSupervisor* CreateDollHouse(Graphics::IRenderer& renderer, IDollLoader& dollLoader);
+	[[nodiscard]] IDollHouseSupervisor* CreateDollHouse(Graphics::IRenderer& renderer, Graphics::IMeshBuilder& meshes, IDollLoader& dollLoader);
 }

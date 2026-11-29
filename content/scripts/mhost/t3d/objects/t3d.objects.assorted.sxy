@@ -36,6 +36,7 @@
 	(alias MakeLamp T3D.Objects.MakeLamp)
 	
 	(alias AddBottle T3D.Objects.AddBottle)
+	(alias AddDoll T3D.Objects.AddDoll)
 	(alias AddBrick T3D.Objects.AddBrick)
 	(alias AddLight T3D.Objects.AddLight)
 	(alias AddFloor T3D.Objects.AddFloor)
@@ -193,6 +194,42 @@
 	(bottle.SetMeshByName "potion.1")
 	
 	(scene.AddStatics bottleId)
+)
+
+// Stage 1 of doll rendering: loads the doll and puts its static bind pose meshes into the scene. There is no skinning or animation yet, and no textures, so the doll is flat coloured.
+// The renderer meshes are created by IDollHouse.LoadDoll, one for each sub model LOD0. IDollHouse.AppendDollMeshName gives the name used with IBody.SetMeshByName
+(function AddDollSubModel (ISceneBuilder scene)(Rococo.Dolls.IDollHouse dolls)(Rococo.IdDollModel dollId)(IString subModelName)(Matrix4x4 model)-> :
+	(IStringBuilder meshName = NewPathBuilder)
+	(dolls.AppendDollMeshName meshName dollId subModelName 0)
+	
+	(Vec3 noScale = 1 1 1)
+	
+	(IECS ecs (Rococo.ECS.GetECS))
+	(ROID subModelId = ecs.NewROID)
+	
+	(IBody subModel (AddBody subModelId))
+	(subModel.SetScale noScale)
+	(subModel.SetModelMatrix model)
+	(subModel.SetMeshByName meshName)
+	
+	(scene.AddStatics subModelId)
+)
+
+(function AddDoll (ISceneBuilder scene)-> :
+	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
+	(Rococo.IdDollModel dollId = (dolls.LoadDoll "!models/MarySue.doll.s"))
+	
+	// After conversion to Rococo space the doll's front is along +X (its arms span Y), and its feet are at z = 0.
+	// This turns it 90 degrees clockwise about Z, so that it faces along -Y towards the camera at the origin, and stands it on the floor at 1.5 2.5
+	(Matrix4x4 model = 
+		( 0  1 0 1.5)
+		(-1  0 0 2.5)
+		( 0  0 1 0)
+		( 0  0 0 1)
+	)
+	
+	(AddDollSubModel scene dolls dollId "Body" model)
+	(AddDollSubModel scene dolls dollId "Face" model)
 )
 
 (function ObjectVertexFromBoxVertex (SoftBoxVertex in)(MaterialVertexData mvd)(ObjectVertex out)-> :
