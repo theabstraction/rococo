@@ -205,7 +205,7 @@
 	(rod.CopyToMeshBuilder "worm-mesh" true false true)
 	
 	(IMeshBuilder mb (MeshBuilder))
-	(mb.SetSpecialAmbientShader 	"worm-mesh" "!shaders/compiled/skinned_2bone.ambient.vs" "!shaders/compiled/ambient.ps" false)
+	(mb.SetSpecialAmbientShader 	"worm-mesh" "!shaders/compiled/skinned_2bone.ambient.vs" "!shaders/compiled/g.object.ps" false)
 	(mb.SetSpecialSpotlightShader	"worm-mesh" "!shaders/compiled/skinned_2bone.vs" "!shaders/compiled/object.ps" false)
 	
 	(Matrix4x4 wormToWorld =

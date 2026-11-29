@@ -39,7 +39,10 @@ namespace Rococo::Dolls
 
 		// The vertex shaders that read the palette and the bone weights. The names are historic: the shaders blend four bones
 		constexpr cstr skinnedAmbientVS = "!shaders/compiled/skinned_2bone.ambient.vs";
-		constexpr cstr skinnedAmbientPS = "!shaders/compiled/ambient.ps";
+		// MHost renders objects through the G-buffer pipeline (RAL.g-buffer.renderer.cpp), where the ambient phase fills the colour, depth, normal and position targets.
+		// A mesh with a special ambient shader replaces the pixel shader of that phase, so it has to write all four targets. ambient.ps writes only SV_TARGET0,
+		// which leaves depth, normal and position at their clear values, and the final pass then shows ambient.ps output unlit (black, as the ambient constant buffer is not bound in this pipeline).
+		constexpr cstr skinnedAmbientPS = "!shaders/compiled/g.object.ps";
 		constexpr cstr skinnedSpotlightVS = "!shaders/compiled/skinned_2bone.vs";
 		constexpr cstr skinnedSpotlightPS = "!shaders/compiled/object.ps";
 
