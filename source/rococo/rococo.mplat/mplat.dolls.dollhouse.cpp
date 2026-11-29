@@ -31,6 +31,12 @@ namespace Rococo::Dolls
 				return *this;
 			}
 
+			// Creates a rendering mesh associated with the model on the GPU
+			void MapToRenderer(IDollModel& model)
+			{
+				// TODO
+			}
+
 			void AppendDollModelName(IStringPopulator& populator, IdDollModel id) override
 			{
 				if (!id)
@@ -58,6 +64,7 @@ namespace Rococo::Dolls
 					fstring s_expression = { (cstr)dollBuffer->GetData(), (int32)dollBuffer->Length() };
 
 					auto& doll = dollLoader.LoadFromSExprString(s_expression, canPath);
+					MapToRenderer(doll);
 					return doll.Id();
 				}
 				else
