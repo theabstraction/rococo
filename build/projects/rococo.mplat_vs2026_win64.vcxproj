@@ -121,7 +121,7 @@
     </Link>
     <Lib>
       <TargetMachine>MachineX64</TargetMachine>
-      <SubSystem />
+      <SubSystem/>
       <LinkTimeCodeGeneration>false</LinkTimeCodeGeneration>
       <OutputFile>..\..\gen\lib\win64\debug\rococo.mplat.lib</OutputFile>
     </Lib>
@@ -184,7 +184,7 @@
     </Link>
     <Lib>
       <TargetMachine>MachineX64</TargetMachine>
-      <SubSystem />
+      <SubSystem/>
       <LinkTimeCodeGeneration>false</LinkTimeCodeGeneration>
       <OutputFile>..\..\gen\lib\win64\release\rococo.mplat.lib</OutputFile>
     </Lib>
@@ -192,6 +192,7 @@
   <ItemGroup>
     <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\config.xc.sexml" />
     <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.Configuration.IConfig.sxh.h" />
+    <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.Dolls.IDollHouse.sxh.h" />
     <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.ELayoutAlgorithm.sxh.h" />
     <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.Entities.IMobiles.sxh.h" />
     <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.Entities.IParticleSystem.sxh.h" />
@@ -253,13 +254,11 @@
   <ItemGroup>
     <CustomBuild Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.sxh">
       <Message Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">BennyHill: generating C++ and SXY code from Rococo.sxh with config.xc.sexml</Message>
-      <Command Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">"..\..\gen\bin\win64\$(configuration)\sexy.bennyhill.exe" ..\..\source\rococo\rococo.mplat\code-gen\ ..\..\content\scripts\interop\rococo\mplat\ Rococo.sxh ..\..\source\rococo\rococo.mplat\code-gen\config.xc.sexml
-</Command>
+      <Command Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">"..\..\gen\bin\win64\$(configuration)\sexy.bennyhill.exe" ..\..\source\rococo\rococo.mplat\code-gen\ ..\..\content\scripts\interop\rococo\mplat\ Rococo.sxh ..\..\source\rococo\rococo.mplat\code-gen\config.xc.sexml&#x0D;&#x0A;</Command>
       <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">..\..\gen\bin\win64\$(configuration)\sexy.bennyhill.exe;..\..\source\rococo\rococo.mplat\code-gen\config.xc.sexml</AdditionalInputs>
       <Outputs Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">..\..\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl</Outputs>
       <Message Condition="'$(Configuration)|$(Platform)'=='Release|x64'">BennyHill: generating C++ and SXY code from Rococo.sxh with config.xc.sexml</Message>
-      <Command Condition="'$(Configuration)|$(Platform)'=='Release|x64'">"..\..\gen\bin\win64\$(configuration)\sexy.bennyhill.exe" ..\..\source\rococo\rococo.mplat\code-gen\ ..\..\content\scripts\interop\rococo\mplat\ Rococo.sxh ..\..\source\rococo\rococo.mplat\code-gen\config.xc.sexml
-</Command>
+      <Command Condition="'$(Configuration)|$(Platform)'=='Release|x64'">"..\..\gen\bin\win64\$(configuration)\sexy.bennyhill.exe" ..\..\source\rococo\rococo.mplat\code-gen\ ..\..\content\scripts\interop\rococo\mplat\ Rococo.sxh ..\..\source\rococo\rococo.mplat\code-gen\config.xc.sexml&#x0D;&#x0A;</Command>
       <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='Release|x64'">..\..\gen\bin\win64\$(configuration)\sexy.bennyhill.exe;..\..\source\rococo\rococo.mplat\code-gen\config.xc.sexml</AdditionalInputs>
       <Outputs Condition="'$(Configuration)|$(Platform)'=='Release|x64'">..\..\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl</Outputs>
     </CustomBuild>
@@ -274,6 +273,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.components.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.components.factories.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.config.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.dolls.dollhouse.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.entities.animation.debug.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.entities.mobiles.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.entities.particles.cpp" />
@@ -325,7 +325,6 @@
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.utilities.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.world.builder.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.world.editor.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.dolls.dollhouse.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

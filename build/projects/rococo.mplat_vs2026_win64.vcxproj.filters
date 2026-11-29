@@ -7,6 +7,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.components.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.components.factories.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.config.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.dolls.dollhouse.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.entities.animation.debug.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.entities.mobiles.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.entities.particles.cpp" />
@@ -55,13 +56,15 @@
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.utilities.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.world.builder.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.world.editor.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.dolls.dollhouse.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\config.xc.sexml">
       <Filter>code-gen</Filter>
     </ClInclude>
     <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.Configuration.IConfig.sxh.h">
+      <Filter>code-gen</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.Dolls.IDollHouse.sxh.h">
       <Filter>code-gen</Filter>
     </ClInclude>
     <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.ELayoutAlgorithm.sxh.h">

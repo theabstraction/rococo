@@ -107,6 +107,7 @@ namespace MHost
 		AddNativeCallSecurityFromMHostPackage(args, "Rococo.Components.Body.Native");
 		AddNativeCallSecurityFromMHostPackage(args, "Rococo.Components.Config.Native");
 		AddNativeCallSecurityFromMHostPackage(args, "Rococo.Components.Skeleton.Native");
+		AddNativeCallSecurityFromMHostPackage(args, "Rococo.Dolls.Native");
 	}
 
 	void RegisterMHostPackage(ScriptCompileArgs& args, IPackage* package)

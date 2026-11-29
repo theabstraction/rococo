@@ -1443,6 +1443,12 @@ namespace Rococo
             conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");
             conf.Options.Add(Options.Vc.Linker.SubSystem.Windows);
 
+            conf.VcxprojUserFile = new Configuration.VcxprojUserFileSettings
+            {
+                LocalDebuggerCommandArguments = @"-assets:$(SolutionDir)..\assets-cooked\",
+                LocalDebuggerWorkingDirectory = @"[conf.TargetPath]"
+            };
+
             // The third item is relative to the interop directory, which is $(ROCOCO_ROOT)content\scripts\interop\
             // We go back 2 directories which takes us to the content root, which is what mhost is set up for
             AddSXHFileBuildStep(conf, target, @"mhost.sxh", @"config.xc.sexml", @"..\..\", false, @"code-gen");
