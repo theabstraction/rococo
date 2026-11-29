@@ -4,6 +4,7 @@
 #include <rococo.allocators.h>
 #include <rococo.hashtable.h>
 #include <rococo.strings.h>
+#include <rococo.functional.h>
 #include <vector>
 
 using namespace Rococo::Sex;
@@ -679,7 +680,7 @@ namespace Rococo::Dolls
 				}
 			}
 
-			IDollModel& LoadFromSExprString(fstring s_expression, cstr sourceName) override
+			IDollModel& LoadFromSExprString(fstring s_expression, cstr sourceName, Rococo::Function<void(const IDollModel&)> onLoad) override
 			{
 				auto i = nameToDollModel.insert(sourceName, nullptr);
 				if (i.second)
@@ -690,6 +691,7 @@ namespace Rococo::Dolls
 						dollModels.push_back(doll);
 						i.first->second = doll;
 						doll->name = i.first->first;
+						onLoad(*doll);
 						doll.Detach();
 					}
 					catch (...)

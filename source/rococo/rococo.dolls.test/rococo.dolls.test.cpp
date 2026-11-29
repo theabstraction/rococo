@@ -3,6 +3,7 @@
 #include <rococo.os.h>
 #include <rococo.time.h>
 #include <stdio.h>
+#include <rococo.functional.h>
 
 namespace Rococo
 {
@@ -24,7 +25,7 @@ IDollModel& LoadDoll(cstr pingPath, IDollLoader& loader)
 	Rococo::Time::ticks loadTime = Rococo::Time::TickCount();
 
 	fstring sFile = fstring{ (cstr)buffer->GetData(), (int32)buffer->Length() };
-	auto& model = loader.LoadFromSExprString(sFile, pingPath);
+	auto& model = loader.LoadFromSExprString(sFile, pingPath, [](const IDollModel&) {});
 	Rococo::Time::ticks endTime = Rococo::Time::TickCount();
 
 	printf("Model loaded in %lf ms\n", 1000.0 * (loadTime - start) / (double) Rococo::Time::TickHz());
