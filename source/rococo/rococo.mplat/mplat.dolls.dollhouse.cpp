@@ -4,11 +4,16 @@
 #include <rococo.dolls.h>
 #include <rococo.renderer.h>
 #include <3D/rococo.mesh-builder.h>
+#include <rococo.dolls.skinning.h>
 #include "rococo.mplat.dolls.h"
 #include <vector>
+#include <map>
+#include <memory>
+#include <unordered_map>
 
 using namespace Rococo::Graphics;
 using namespace Rococo::Strings;
+using Rococo::Components::ROID;
 
 namespace Rococo::Dolls
 {
@@ -23,6 +28,19 @@ namespace Rococo::Dolls
 			// SecureFormat throws if the name does not fit in the mesh builder's name buffer
 			SecureFormat(meshName, "%s.%s.LOD%d", dollName, subModelName, lod);
 		}
+
+		// The skinned version of each sub model is a second mesh with a bone weight stream. It is named <static mesh name>.Skinned
+		// Its vertices are the bind pose vertices, so with an identity palette it looks the same as the static mesh.
+		void FormatSkinnedDollMeshName(char (&meshName)[MAX_FQ_NAME_LEN + 1], cstr dollName, cstr subModelName, int32 lod)
+		{
+			SecureFormat(meshName, "%s.%s.LOD%d.Skinned", dollName, subModelName, lod);
+		}
+
+		// The vertex shaders that read the palette and the bone weights. The names are historic: the shaders blend four bones
+		constexpr cstr skinnedAmbientVS = "!shaders/compiled/skinned_2bone.ambient.vs";
+		constexpr cstr skinnedAmbientPS = "!shaders/compiled/ambient.ps";
+		constexpr cstr skinnedSpotlightVS = "!shaders/compiled/skinned_2bone.vs";
+		constexpr cstr skinnedSpotlightPS = "!shaders/compiled/object.ps";
 
 		// The doll format does not (yet) carry textures, only a material index per section.
 		// Until it does, each material index is given a flat colour.
@@ -54,12 +72,39 @@ namespace Rococo::Dolls
 		// If the doll exporter flips V (some DCC exporters do) then set this to true.
 		constexpr bool flipV = false;
 
-		struct DollHouseImpl : IDollHouseSupervisor, IDollHouse
+		// What the doll house keeps for each skinned mesh, so that bodies can be bound to it
+		struct SkinnedSubModel
+		{
+			// The doll bones in the palette, in palette order
+			std::vector<int32> paletteBones;
+		};
+
+		// The key is the id of the doll model and the index of the sub model
+		typedef std::pair<int32, int32> SkinKey;
+
+		// A skinned doll sub model in the scene. It has its own pose.
+		struct SkinnedBody
+		{
+			const Geometry::ISubModel& subModel; // Doll models live as long as the doll loader
+			const std::vector<int32>& paletteBones; // Owned by the doll house's skinnedSubModels, whose nodes are stable
+			Skinning::SkeletonPose pose;
+			std::vector<Matrix4x4> palette;
+			bool isPaletteStale = true;
+
+			SkinnedBody(const Geometry::ISubModel& _subModel, const std::vector<int32>& _paletteBones) :
+				subModel(_subModel), paletteBones(_paletteBones), pose(_subModel.GetBoneArray())
+			{
+			}
+		};
+
+		struct DollHouseImpl : IDollHouseSupervisor, IDollHouse, IBonePaletteProvider
 		{
 			IRenderer& renderer;
 			IMeshBuilder& meshes;
 			IDollLoader& dollLoader;
 			AutoFree<IExpandingBuffer> dollBuffer;
+			std::map<SkinKey, SkinnedSubModel> skinnedSubModels;
+			std::unordered_map<uint64, std::unique_ptr<SkinnedBody>> skinnedBodies; // Keyed by ROID value
 
 			DollHouseImpl(IRenderer& _renderer, IMeshBuilder& _meshes, IDollLoader& _dollLoader) : renderer(_renderer), meshes(_meshes), dollLoader(_dollLoader)
 			{
@@ -76,10 +121,36 @@ namespace Rococo::Dolls
 				return *this;
 			}
 
-			// Builds a static, bind pose mesh from the LOD
+			IBonePaletteProvider& PaletteProvider() override
+			{
+				return *this;
+			}
+
+			bool TryGetBonePalette(ID_ENTITY id, const Matrix4x4*& palette, uint32& nMatrices) override
+			{
+				auto i = skinnedBodies.find(id.Value());
+				if (i == skinnedBodies.end())
+				{
+					return false;
+				}
+
+				SkinnedBody& body = *i->second;
+				if (body.isPaletteStale)
+				{
+					body.pose.ComputePalette(body.paletteBones, body.palette);
+					body.isPaletteStale = false;
+				}
+
+				palette = body.palette.data();
+				nMatrices = (uint32) body.palette.size();
+				return true;
+			}
+
+			// Builds a bind pose mesh from the LOD
 			// The doll's UE style cm, left handed coordinates are converted to Rococo metres and right handed coordinates, see rococo.dolls.ue.h
 			// There is a single mesh for the whole LOD. Sections only differ by their material, which is a placeholder flat colour
-			void BakeBindPoseMesh(cstr meshName, const Geometry::ILod& lod)
+			// If a skin is given then each vertex also gets its bone weights. Otherwise the mesh is static.
+			void BakeBindPoseMesh(cstr meshName, const Geometry::ILod& lod, const Skinning::SubModelSkin* skin)
 			{
 				auto vertices = lod.GetVertexArray();
 
@@ -120,24 +191,53 @@ namespace Rococo::Dolls
 						a.material = b.material = c.material = material;
 
 						meshes.AddTriangle(a, b, c);
+
+						if (skin)
+						{
+							meshes.AddBoneWeights(ToBoneWeights(skin->vertexWeights[t.A]), ToBoneWeights(skin->vertexWeights[t.B]), ToBoneWeights(skin->vertexWeights[t.C]));
+						}
 					}
 				}
 
 				// The mesh is static and we do not need the vertices again on the CPU
 				meshes.End(false, false);
+
+				if (skin)
+				{
+					meshes.SetSpecialAmbientShader(to_fstring(meshName), to_fstring(skinnedAmbientVS), to_fstring(skinnedAmbientPS), false);
+					meshes.SetSpecialSpotlightShader(to_fstring(meshName), to_fstring(skinnedSpotlightVS), to_fstring(skinnedSpotlightPS), false);
+				}
+			}
+
+			static BoneWeights ToBoneWeights(const Skinning::SkinWeights4& w)
+			{
+				// Palette indices are in the range 0 to BONE_MATRIX_CAPACITY-1, which fits in 16 bits
+				BoneWeights result;
+				for (int k = 0; k < BoneWeights::MAX_BONES_PER_VERTEX; k++)
+				{
+					result.index[k] = (uint16) w.bone[k];
+					result.weight[k] = w.weight[k];
+				}
+				return result;
 			}
 
 			// Creates the rendering meshes associated with the model on the GPU
+			// Each sub model gets a static bind pose mesh, and a skinned mesh that is the same in the bind pose
 			// This is called as the doll is loaded, and an exception thrown here discards the doll, so we also discard the meshes
 			void MapToRenderer(const IDollModel& model)
 			{
 				std::vector<HString> createdMeshes;
+				std::vector<SkinKey> createdSkins;
 
 				try
 				{
 					for (int32 subModelIndex = 0; subModelIndex < model.SubModelCount(); subModelIndex++)
 					{
 						const Geometry::ISubModel& subModel = model.GetSubModel(subModelIndex);
+						const Geometry::ILod& lod = subModel.Lod(0);
+
+						// Build the skin first, as it throws if the sub model has too many bones to fit in a palette
+						Skinning::SubModelSkin skin = Skinning::BuildSubModelSkin(lod, (int32) subModel.GetBoneArray().nElements, BoneMatrices::BONE_MATRIX_CAPACITY);
 
 						char meshName[MAX_FQ_NAME_LEN + 1];
 						FormatDollMeshName(meshName, model.Name(), subModel.Name(), 0);
@@ -145,7 +245,18 @@ namespace Rococo::Dolls
 						// Record the name first, as MeshBuilder::Delete ignores meshes that do not exist
 						createdMeshes.push_back(meshName);
 
-						BakeBindPoseMesh(meshName, subModel.Lod(0));
+						BakeBindPoseMesh(meshName, lod, nullptr);
+
+						char skinnedMeshName[MAX_FQ_NAME_LEN + 1];
+						FormatSkinnedDollMeshName(skinnedMeshName, model.Name(), subModel.Name(), 0);
+
+						createdMeshes.push_back(skinnedMeshName);
+
+						BakeBindPoseMesh(skinnedMeshName, lod, &skin);
+
+						SkinKey key(model.Id().value, subModelIndex);
+						createdSkins.push_back(key);
+						skinnedSubModels[key].paletteBones = std::move(skin.paletteBones);
 					}
 				}
 				catch (...)
@@ -158,26 +269,27 @@ namespace Rococo::Dolls
 						meshes.Delete(to_fstring(meshName));
 					}
 
+					for (const SkinKey& key : createdSkins)
+					{
+						skinnedSubModels.erase(key);
+					}
+
 					throw;
 				}
 			}
 
-			void AppendDollMeshName(IStringPopulator& populator, IdDollModel id, const fstring& subModelName, int32 lod) override
+			// Finds the sub model of the doll, or throws. The function name is used in the error messages
+			const Geometry::ISubModel& FindSubModel(cstr functionName, IdDollModel id, const fstring& subModelName, int32& subModelIndex, cstr& dollName)
 			{
 				if (!id)
 				{
-					Throw(0, "IDollHouse.AppendDollMeshName: Invalid doll id = 0");
-				}
-
-				if (lod != 0)
-				{
-					Throw(0, "IDollHouse.AppendDollMeshName: Only LOD 0 is available as a renderer mesh. Requested LOD %d", lod);
+					Throw(0, "IDollHouse.%s: Invalid doll id = 0", functionName);
 				}
 
 				auto* model = dollLoader.Find(id);
 				if (!model)
 				{
-					Throw(0, "IDollHouse.AppendDollMeshName: No doll with id %lld", (int64) id.value);
+					Throw(0, "IDollHouse.%s: No doll with id %lld", functionName, (int64) id.value);
 				}
 
 				for (int32 i = 0; i < model->SubModelCount(); i++)
@@ -185,14 +297,98 @@ namespace Rococo::Dolls
 					const Geometry::ISubModel& subModel = model->GetSubModel(i);
 					if (Eq(subModel.Name(), subModelName))
 					{
-						char meshName[MAX_FQ_NAME_LEN + 1];
-						FormatDollMeshName(meshName, model->Name(), subModel.Name(), lod);
-						populator.Populate(meshName);
-						return;
+						subModelIndex = i;
+						dollName = model->Name();
+						return subModel;
 					}
 				}
 
-				Throw(0, "IDollHouse.AppendDollMeshName: Doll %s has no sub model named '%s'", model->Name(), (cstr) subModelName);
+				Throw(0, "IDollHouse.%s: Doll %s has no sub model named '%s'", functionName, model->Name(), (cstr) subModelName);
+			}
+
+			void AppendDollMeshName(IStringPopulator& populator, IdDollModel id, const fstring& subModelName, int32 lod) override
+			{
+				if (lod != 0)
+				{
+					Throw(0, "IDollHouse.AppendDollMeshName: Only LOD 0 is available as a renderer mesh. Requested LOD %d", lod);
+				}
+
+				int32 subModelIndex;
+				cstr dollName;
+				const Geometry::ISubModel& subModel = FindSubModel("AppendDollMeshName", id, subModelName, OUT subModelIndex, OUT dollName);
+
+				char meshName[MAX_FQ_NAME_LEN + 1];
+				FormatDollMeshName(meshName, dollName, subModel.Name(), lod);
+				populator.Populate(meshName);
+			}
+
+			void AppendDollSkinnedMeshName(IStringPopulator& populator, IdDollModel id, const fstring& subModelName, int32 lod) override
+			{
+				if (lod != 0)
+				{
+					Throw(0, "IDollHouse.AppendDollSkinnedMeshName: Only LOD 0 is available as a renderer mesh. Requested LOD %d", lod);
+				}
+
+				int32 subModelIndex;
+				cstr dollName;
+				const Geometry::ISubModel& subModel = FindSubModel("AppendDollSkinnedMeshName", id, subModelName, OUT subModelIndex, OUT dollName);
+
+				char meshName[MAX_FQ_NAME_LEN + 1];
+				FormatSkinnedDollMeshName(meshName, dollName, subModel.Name(), lod);
+				populator.Populate(meshName);
+			}
+
+			SkinnedBody& GetSkinnedBody(cstr functionName, ROID entityId)
+			{
+				auto i = skinnedBodies.find(entityId.Value());
+				if (i == skinnedBodies.end())
+				{
+					Throw(0, "IDollHouse.%s: entity #%llX has not been bound to a doll with BindSkinnedBody", functionName, (unsigned long long) entityId.Value());
+				}
+				return *i->second;
+			}
+
+			void BindSkinnedBody(ROID entityId, IdDollModel id, const fstring& subModelName) override
+			{
+				if (!entityId)
+				{
+					Throw(0, "IDollHouse.BindSkinnedBody: entity id was zero/invalid");
+				}
+
+				int32 subModelIndex;
+				cstr dollName;
+				const Geometry::ISubModel& subModel = FindSubModel("BindSkinnedBody", id, subModelName, OUT subModelIndex, OUT dollName);
+
+				auto skin = skinnedSubModels.find(SkinKey(id.value, subModelIndex));
+				if (skin == skinnedSubModels.end())
+				{
+					Throw(0, "IDollHouse.BindSkinnedBody: Doll %s sub model '%s' has no skinned mesh", dollName, (cstr) subModelName);
+				}
+
+				// A body bound twice starts again at the bind pose
+				skinnedBodies[entityId.Value()] = std::make_unique<SkinnedBody>(subModel, skin->second.paletteBones);
+			}
+
+			boolean32 SetBoneRotation(ROID entityId, const fstring& boneName, float xDegrees, float yDegrees, float zDegrees) override
+			{
+				SkinnedBody& body = GetSkinnedBody("SetBoneRotation", entityId);
+
+				int32 boneIndex = body.subModel.GetBoneIndex(boneName);
+				if (boneIndex < 0)
+				{
+					return false;
+				}
+
+				body.pose.SetRotation(boneIndex, Skinning::RotationFromEulerDegrees(xDegrees, yDegrees, zDegrees));
+				body.isPaletteStale = true;
+				return true;
+			}
+
+			void ResetPose(ROID entityId) override
+			{
+				SkinnedBody& body = GetSkinnedBody("ResetPose", entityId);
+				body.pose.ResetPose();
+				body.isPaletteStale = true;
 			}
 
 			void AppendDollModelName(IStringPopulator& populator, IdDollModel id) override

@@ -21,16 +21,14 @@
 )
 (alias ObjectVertex Rococo.ObjectVertex)
 
-(struct BoneWeight
-	(Float32 index)
-	(Float32 weight)
-)
-
+// Matches the 16 byte C++ struct Rococo::Graphics::BoneWeights: four uint16 bone indices followed by four uint16 unorm weights (65535 = 1.0), packed two to an Int32 with the first in the low 16 bits
 (struct BoneWeights
-	(BoneWeight bone1 bone2)
+	(Int32 indices01)
+	(Int32 indices23)
+	(Int32 weights01)
+	(Int32 weights23)
 )
 
-(alias BoneWeight Rococo.BoneWeight)
 (alias BoneWeights Rococo.BoneWeights)
 
 (struct QuadColours

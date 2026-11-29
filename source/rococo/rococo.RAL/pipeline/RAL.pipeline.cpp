@@ -149,7 +149,6 @@ namespace Rococo::RAL::Anon
 
 			AssignGlobalStateBufferToShaders();
 			UpdateSunlight();
-			boneBuffer->SyncToGPU();
 		}
 
 		void UpdateSunlight()
@@ -248,9 +247,9 @@ namespace Rococo::RAL::Anon
 			objectRenderer->ShowVenue(visitor);
 		}
 
-		void SetBoneMatrix(uint32 index, cr_m4x4 m) override
+		void SetBonePalette(const Matrix4x4* matrices, uint32 count) override
 		{
-			boneBuffer->SetBoneMatrix(index, m);
+			boneBuffer->SetBonePalette(matrices, count);
 		}
 
 		void RegisterSubsystem(ISubsystemMonitor&, ID_SUBSYSTEM) override

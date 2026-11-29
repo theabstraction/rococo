@@ -87,7 +87,7 @@ namespace Rococo::RAL
 		virtual void AssignGlobalStateBufferToShaders() = 0;
 		virtual void DrawViaObjectRenderer(RALMeshBuffer& m, const Rococo::Graphics::ObjectInstance* instances, uint32 nInstances) = 0;
 		virtual void RenderLayers(const Rococo::Graphics::GuiMetrics& metrics, Rococo::Graphics::IScene& scene) = 0;
-		virtual void SetBoneMatrix(uint32 index, cr_m4x4 m) = 0;
+		virtual void SetBonePalette(const Rococo::Matrix4x4* matrices, uint32 count) = 0;
 
 		virtual Rococo::Graphics::IGui3D& Gui3D() = 0;
 		virtual Rococo::Graphics::IParticles& Particles() = 0;
@@ -156,13 +156,13 @@ namespace Rococo::RAL
 
 	ROCOCO_INTERFACE IRAL_BoneStateBuffer
 	{
-		virtual void SetBoneMatrix(uint32 index, cr_m4x4 m) = 0;
+		// Copies the palette into the bone constant buffer and binds it to the vertex shader stage. The upload happens immediately, so the next draw call sees the new palette.
+		virtual void SetBonePalette(const Rococo::Matrix4x4* matrices, uint32 count) = 0;
 	};
 
 	ROCOCO_INTERFACE IRAL_BoneStateBufferSupervisor : IRAL_BoneStateBuffer
 	{
 		virtual void Free() = 0;
-		virtual void SyncToGPU() = 0;
 	};
 
 	RAL_PIPELINE_API IRAL_BoneStateBufferSupervisor* CreateRALBoneStateBuffer(IRAL& ral, IRenderStates& renderStates);

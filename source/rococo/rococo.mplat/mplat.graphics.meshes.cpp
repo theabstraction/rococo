@@ -424,11 +424,11 @@ namespace
 			  if (i->second->pWeightArray)
 			  {
 				  sb << "BoneWeights\n\n";
-				  sb << "TriangleId,--Blank--,Index,weight,--Blank--,Index,weight)\n\n";
+				  sb << "TriangleId,Index0,Weight0,Index1,Weight1,Index2,Weight2,Index3,Weight3 (weights are unorm16 values, out of 65535)\n\n";
 				  for (size_t k = 0; k < count; ++k)
 				  {
 					  const auto& w = i->second->pWeightArray[k];
-					  sb.AppendFormat("%0.4d,\t\t,%0.0f,%4.4f,\t\t,%0.0f,%4.4f\n", k/3, w.bone0.index, w.bone0.weight, w.bone1.index, w.bone1.weight);
+					  sb.AppendFormat("%0.4d,%u,%u,%u,%u,%u,%u,%u,%u\n", k/3, w.index[0], w.weight[0], w.index[1], w.weight[1], w.index[2], w.weight[2], w.index[3], w.weight[3]);
 				  }
 			  }
 		  }

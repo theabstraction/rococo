@@ -88,7 +88,13 @@ namespace Rococo::Graphics
 		Float4,
 
 		// 32-bit rgba colour value with four unsigned 8-bit components
-		RGBA8U
+		RGBA8U,
+
+		// Four unsigned 16-bit integers, read by shaders as uint4. Used for bone indices
+		UInt16x4,
+
+		// Four unsigned 16-bit normalized integers, read by shaders as float4 with each component in the range 0 to 1. Used for bone weights
+		UNorm16x4
 	};
 
 	struct VertexElement
@@ -249,7 +255,12 @@ namespace Rococo::Graphics
 		virtual IGui3D & Gui3D() = 0;
 		virtual void Draw(ID_SYS_MESH id, const ObjectInstance* instance, uint32 nInstances) = 0;
 		virtual IRenderer& Renderer() = 0;
-		virtual void SetBoneMatrix(uint32 index, cr_m4x4 m) = 0;
+
+		// Uploads the skinning palette used by subsequent skinned Draw(...) calls, until the next call to SetBonePalette.
+		// matrices[i] is the skinning matrix of bone i: the transform from the bind pose model space to the posed model space.
+		// The palette is copied to the GPU immediately, so call it directly before the Draw(...) of each skinned entity.
+		// An exception is thrown if count exceeds BoneMatrices::BONE_MATRIX_CAPACITY
+		virtual void SetBonePalette(const Matrix4x4* matrices, uint32 count) = 0;
 	};
 
 	ROCOCO_INTERFACE IUIOverlay
@@ -259,7 +270,7 @@ namespace Rococo::Graphics
 
 	struct BoneMatrices
 	{
-		enum { BONE_MATRIX_CAPACITY = 16 }; // This should match that in mplat.api.hlsl
+		enum { BONE_MATRIX_CAPACITY = 1024 }; // This must match BONE_MATRIX_CAPACITY in mplat.types.hlsl. 1024 matrices fill the 64KB maximum size of a D3D11 constant buffer
 		Matrix4x4 bones[BONE_MATRIX_CAPACITY];
 	};
 

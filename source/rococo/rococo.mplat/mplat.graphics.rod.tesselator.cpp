@@ -1149,21 +1149,17 @@ namespace ANON
 				int index0 = blendLists[0].boneIndex;
 				int index1 = blendLists[1].boneIndex;
 
+				if (index0 < 0 || index0 > 0xFFFF || index1 < 0 || index1 > 0xFFFF)
+				{
+					Throw(0, "Rod Tesselator: Cannot copy to mesh builder. Bone indices %d and %d must be in the range 0 to 65535", index0, index1);
+				}
+
+				// The skinning is (1 - w1) * bone0 + w1 * bone1, so only the weights of the second bone list matter, as was the case with the two bone shaders
 				for (size_t i = 0; i < triangles.size(); i++)
 				{
-					BoneWeights weightsA, weightsB, weightsC;
-					weightsA.bone0.index = (float)index0;
-					weightsA.bone1.index = (float)index1;
-					weightsA.bone0.weight = blendLists[0].weights[3 * i];
-					weightsA.bone1.weight = blendLists[1].weights[3 * i];
-					weightsB.bone0.index = (float)index0;
-					weightsB.bone1.index = (float)index1;
-					weightsB.bone0.weight = blendLists[0].weights[3 * i + 1];
-					weightsB.bone1.weight = blendLists[1].weights[3 * i + 1];
-					weightsC.bone0.index = (float)index0;
-					weightsC.bone1.index = (float)index1;
-					weightsC.bone0.weight = blendLists[0].weights[3 * i + 2];
-					weightsC.bone1.weight = blendLists[1].weights[3 * i + 2];
+					BoneWeights weightsA = MakeTwoBoneWeights((uint16)index0, (uint16)index1, blendLists[1].weights[3 * i]);
+					BoneWeights weightsB = MakeTwoBoneWeights((uint16)index0, (uint16)index1, blendLists[1].weights[3 * i + 1]);
+					BoneWeights weightsC = MakeTwoBoneWeights((uint16)index0, (uint16)index1, blendLists[1].weights[3 * i + 2]);
 
 					meshes.AddBoneWeights(weightsA, weightsB, weightsC);
 				}

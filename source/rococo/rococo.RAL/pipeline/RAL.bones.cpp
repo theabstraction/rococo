@@ -18,6 +18,7 @@ struct RALBoneStateBuffer : IRAL_BoneStateBufferSupervisor
 	IRAL& ral;
 	IRenderStates& renderStates;
 
+	// Staging copy of the palette. Only the first count matrices are uploaded.
 	BoneMatrices boneMatrices = { 0 };
 
 	AutoFree<IRALConstantDataBuffer> boneMatricesStateBuffer;
@@ -33,22 +34,33 @@ struct RALBoneStateBuffer : IRAL_BoneStateBufferSupervisor
 		delete this;
 	}
 
-	void SyncToGPU() override
+	void SetBonePalette(const Matrix4x4* matrices, uint32 count) override
 	{
-		boneMatricesStateBuffer->CopyDataToBuffer(&boneMatrices, sizeof boneMatrices);
-		boneMatricesStateBuffer->AssignToVS(CBUFFER_INDEX_BONE_MATRICES);
-	}
-
-	void SetBoneMatrix(uint32 index, cr_m4x4 m) override
-	{
-		if (index >= BoneMatrices::BONE_MATRIX_CAPACITY)
+		if (count > BoneMatrices::BONE_MATRIX_CAPACITY)
 		{
-			Throw(0, "Bad bone index #%u", index);
+			Throw(0, "SetBonePalette: %u bone matrices were supplied, but the capacity is %u", count, (uint32) BoneMatrices::BONE_MATRIX_CAPACITY);
 		}
 
-		auto& target = boneMatrices.bones[index];
-		target = m;
-		target.row3 = Vec4{ 0, 0, 0, 1.0f };
+		if (count == 0)
+		{
+			return;
+		}
+
+		if (matrices == nullptr)
+		{
+			Throw(0, "SetBonePalette: matrices was null with count = %u", count);
+		}
+
+		for (uint32 i = 0; i < count; i++)
+		{
+			Matrix4x4& target = boneMatrices.bones[i];
+			target = matrices[i];
+			target.row3 = Vec4{ 0, 0, 0, 1.0f };
+		}
+
+		// Upload now, rather than once per frame. Each skinned entity has its own palette, so it has to be on the GPU before that entity's draw call.
+		boneMatricesStateBuffer->CopyDataToBuffer(&boneMatrices, count * sizeof(Matrix4x4));
+		boneMatricesStateBuffer->AssignToVS(CBUFFER_INDEX_BONE_MATRICES);
 	}
 };
 

@@ -1,6 +1,7 @@
 #include "mplat.api.hlsl"
 
-ObjectPixelVertex main(ObjectVertex v, BoneWeight_2Bones weights)
+// Despite the file name this shader skins with up to four bones. The name is kept so that the compiled shader path used by scripts stays the same.
+ObjectPixelVertex main(ObjectVertex v, BoneWeights_4Bones weights)
 {
 	ObjectPixelVertex sv;
 

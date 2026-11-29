@@ -351,7 +351,7 @@ struct HLSL_Monitor: IO::IShaderMonitor, ID3DInclude, IEventCallback<FileModifie
 		Time::ticks end = Time::TickCount();
 
 
-		SafeFormat(message, "Compiled in %0.0f ms", (end - now) / ((double)Time::TickHz() * 0.0001f));
+		SafeFormat(message, "Compiled in %0.0f ms", (end - now) / ((double)Time::TickHz() * 0.001f));
 		Log(IO::EShaderLogPriority::Compiled, filename, message);
 
 		U8FilePath targetFullname;

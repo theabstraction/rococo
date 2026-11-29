@@ -503,9 +503,9 @@ namespace Rococo::DX11
 			dc.VSSetSamplers(0, 16, defaultSamplers);
 		}
 
-		void SetBoneMatrix(uint32 index, cr_m4x4 m) override
+		void SetBonePalette(const Matrix4x4* matrices, uint32 count) override
 		{
-			RAL_pipeline->SetBoneMatrix(index, m);
+			RAL_pipeline->SetBonePalette(matrices, count);
 		}
 
 		IGuiResources& GuiResources() override

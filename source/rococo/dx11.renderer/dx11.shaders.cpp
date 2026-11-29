@@ -312,11 +312,18 @@ struct DX11Shaders : IDX11Shaders
 			case VertexElementFormat::RGBA8U:
 				elements[i].Format = DXGI_FORMAT_R8G8B8A8_UNORM;
 				break;
+			case VertexElementFormat::UInt16x4:
+				elements[i].Format = DXGI_FORMAT_R16G16B16A16_UINT;
+				break;
+			case VertexElementFormat::UNorm16x4:
+				elements[i].Format = DXGI_FORMAT_R16G16B16A16_UNORM;
+				break;
 			default:
 				Throw(0, "%s(%s, ...): vertexElements[%d] had unhandled format %u", __ROCOCO_FUNCTION__, pingPath, i, (uint32) v.format);
 			}
 
-			elements[i].InputSlot = 0;
+			// The slot has to be honoured: skinned vertex shaders read the bone weights from stream 1
+			elements[i].InputSlot = v.slot;
 			elements[i].InputSlotClass = D3D11_INPUT_PER_VERTEX_DATA;
 			elements[i].AlignedByteOffset = D3D11_APPEND_ALIGNED_ELEMENT;
 			elements[i].InstanceDataStepRate = 0;

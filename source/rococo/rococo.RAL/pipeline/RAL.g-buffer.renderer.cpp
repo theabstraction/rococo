@@ -162,10 +162,8 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 			VertexElement { "texcoord",		0, VertexElementFormat::Float2, 0 },
 			VertexElement { "color",		0, VertexElementFormat::RGBA8U, 0 },
 			VertexElement { "texcoord",		1, VertexElementFormat::Float2, 0 },
-			VertexElement { "blendindices",	0, VertexElementFormat::Float1, 1 },
-			VertexElement { "blendweight",	0, VertexElementFormat::Float1, 1 },
-			VertexElement { "blendindices",	1, VertexElementFormat::Float1, 1 },
-			VertexElement { "blendweight",	1, VertexElementFormat::Float1, 1 },
+			VertexElement { "blendindices",	0, VertexElementFormat::UInt16x4, 1 },
+			VertexElement { "blendweight",	0, VertexElementFormat::UNorm16x4, 1 },
 			VertexElement { nullptr,		0 ,VertexElementFormat::Float3, 0  }
 		};
 

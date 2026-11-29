@@ -271,12 +271,24 @@ namespace Rococo
 		   virtual void Free() = 0;
 		};
 
+		// Supplies skinning palettes for entities that are not posed by a skeleton component, such as dolls.
+		ROCOCO_INTERFACE IBonePaletteProvider
+		{
+			// If the entity has a skinning palette then return true and set the palette and the count of matrices.
+			// The palette is read before the call returns to the scene, and is uploaded to the renderer immediately,
+			// so the pointer only has to stay valid until the next call to the provider. The count must not exceed BoneMatrices::BONE_MATRIX_CAPACITY
+			virtual bool TryGetBonePalette(ID_ENTITY id, const Matrix4x4*& palette, uint32& nMatrices) = 0;
+		};
+
 		ROCOCO_INTERFACE ISceneSupervisor : public IScene
 		{
 		   virtual void AdvanceAnimations(Seconds dt) = 0;
 		   virtual void Free() = 0;
 		   virtual ISceneBuilderSupervisor& Builder() = 0;
 		   virtual void SetPopulator(IScenePopulator* populator) = 0;
+
+		   // Sets the source of palettes for dynamic entities that have no skeleton component. The provider has to outlive the scene, or be removed with nullptr.
+		   virtual void SetBonePaletteProvider(IBonePaletteProvider* provider) = 0;
 		};
 
 		ISceneSupervisor* CreateScene(Rococo::IECS& ecs, ICameraSupervisor& camera, Entities::IRigs& rigs);

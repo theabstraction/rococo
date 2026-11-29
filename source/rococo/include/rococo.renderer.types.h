@@ -95,17 +95,34 @@ namespace Rococo::Graphics
 		MaterialVertexData material;
 	};
 
-	struct BoneWeight
-	{
-		float index;
-		float weight;
-	};
-
+	// The skinning data of one vertex: up to four bone influences. It is bound as the second vertex stream of skinned meshes.
+	// Layout, 16 bytes: four uint16 bone indices (DXGI R16G16B16A16_UINT) followed by four uint16 weights (DXGI R16G16B16A16_UNORM).
+	// Indices are 16 bit because a character has several hundred bones, which does not fit in 8 bits. The index is into the palette given to IRenderContext::SetBonePalette.
+	// Weights are unorm16, which is exact for 16 bit source weights and is the same 16 bytes per vertex as the previous two bone, four float layout.
+	// The weights of a skinned vertex should add to 65535. An unused influence has weight 0, and any valid index.
 	struct BoneWeights
 	{
-		BoneWeight bone0;
-		BoneWeight bone1;
+		enum { MAX_BONES_PER_VERTEX = 4 };
+		uint16 index[MAX_BONES_PER_VERTEX];
+		uint16 weight[MAX_BONES_PER_VERTEX];
 	};
+
+	static_assert(sizeof(BoneWeights) == 16, "BoneWeights must match the 16 byte vertex stream layout in the skinned vertex shaders");
+
+	// Converts a weight in the range [0,1] to unorm16. Out of range values are clamped.
+	[[nodiscard]] inline uint16 WeightToUnorm16(float weight)
+	{
+		float clamped = weight < 0.0f ? 0.0f : (weight > 1.0f ? 1.0f : weight);
+		return (uint16)(clamped * 65535.0f + 0.5f);
+	}
+
+	// Gives the two bone blend result = (1 - weight1) * bone0 + weight1 * bone1
+	[[nodiscard]] inline BoneWeights MakeTwoBoneWeights(uint16 bone0, uint16 bone1, float weight1)
+	{
+		uint16 w1 = WeightToUnorm16(weight1);
+		BoneWeights w = { { bone0, bone1, 0, 0 }, { (uint16)(65535 - w1), w1, 0, 0 } };
+		return w;
+	}
 
 	struct ParticleVertex
 	{

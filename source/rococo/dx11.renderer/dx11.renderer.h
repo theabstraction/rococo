@@ -229,7 +229,7 @@ namespace Rococo::DX11
 		virtual void Free() = 0;
 		virtual void RegisterSubsystem(ISubsystemMonitor& monitor, ID_SUBSYSTEM parentId) = 0;
 		virtual void SetSamplerDefaults(uint32 index, Rococo::Graphics::Samplers::Filter filter, Rococo::Graphics::Samplers::AddressMode u, Rococo::Graphics::Samplers::AddressMode v, Rococo::Graphics::Samplers::AddressMode w, const RGBA& borderColour) = 0;
-		virtual void SetBoneMatrix(uint32 index, cr_m4x4 m) = 0;
+		virtual void SetBonePalette(const Matrix4x4* matrices, uint32 count) = 0;
 		virtual void ShowVenue(IMathsVisitor& visitor) = 0;
 		virtual Rococo::Graphics::IGuiResources& GuiResources() = 0;
 		virtual Rococo::Graphics::IGui3D& Gui3D() = 0;

@@ -9,12 +9,13 @@
 
 static const float3 WORLD_UP = float3(0, 0, 1);
 
-struct BoneWeight_2Bones
+// Vertex stream 1 of skinned meshes. Matches Rococo::Graphics::BoneWeights, which is 16 bytes:
+// four uint16 bone indices (R16G16B16A16_UINT) then four uint16 weights (R16G16B16A16_UNORM).
+// The weights of unused influences are zero.
+struct BoneWeights_4Bones
 {
-	float index0 : BLENDINDICES0;
-	float weight0 : BLENDWEIGHT0;
-	float index1 : BLENDINDICES1;
-	float weight1 : BLENDWEIGHT1;
+	uint4 indices : BLENDINDICES0;
+	float4 weights : BLENDWEIGHT0;
 };
 
 struct AmbientData
@@ -248,9 +249,14 @@ cbuffer SunlightState : register(b6)
 	Sunlight sunlight;
 };
 
+// This must match BoneMatrices::BONE_MATRIX_CAPACITY in rococo.renderer.h
+// 1024 matrices is 64KB, the largest constant buffer in D3D11.
+#define BONE_MATRIX_CAPACITY 1024
+
+// The skinning palette of the entity being drawn. Matrix i takes a bind pose model space position to the posed model space position.
 cbuffer BoneMatricesState: register(b7)
 {
-	float4x4 boneMatrices[16];
+	float4x4 boneMatrices[BONE_MATRIX_CAPACITY];
 };
 
 SamplerState fontSampler: register(s0);

@@ -375,9 +375,9 @@ private:
 		m.alphaBlending = alphaBlending;
 	}
 
-	void SetBoneMatrix(uint32 index, cr_m4x4 m) override
+	void SetBonePalette(const Matrix4x4* matrices, uint32 count) override
 	{
-		pipeline->SetBoneMatrix(index, m);
+		pipeline->SetBonePalette(matrices, count);
 	}
 
 public:
