@@ -131,6 +131,12 @@ namespace Rococo
       XMStoreFloat4(quat, q);
    }
 
+   Matrix4x4 Matrix4x4::RotateRHAnticlockwiseXThenYThenZ(Radians x, Radians y, Radians z)
+   {
+      // RotateRHAnticlockwiseY rotates anticlockwise looking along +Y, which is the reverse of the right hand rule about +Y, so the Y angle is negated
+      return RotateRHAnticlockwiseZ(z) * RotateRHAnticlockwiseY(-y) * RotateRHAnticlockwiseX(x);
+   }
+
    void Matrix4x4::FromQuatAndThenTranspose(const Quat& quat, Matrix4x4& m)
    {
       using namespace DirectX;
@@ -880,6 +886,26 @@ namespace Rococo
 		float f = 1.0f / sqrtf(l);
 		nv = v * f;
 		return true;
+	}
+
+	bool TryNormalize(cr_quat q, Quat& nq)
+	{
+		const float epsilon = 1.0e-12f;
+		float lengthSq = q.v.x * q.v.x + q.v.y * q.v.y + q.v.z * q.v.z + q.s * q.s;
+		if (!(lengthSq > epsilon))
+		{
+			return false;
+		}
+
+		float f = 1.0f / sqrtf(lengthSq);
+		nq = Quat(Vec3{ q.v.x * f, q.v.y * f, q.v.z * f }, q.s * f);
+		return true;
+	}
+
+	uint16 FloatToUnorm16(float value)
+	{
+		float clamped = value < 0.0f ? 0.0f : (value > 1.0f ? 1.0f : value);
+		return (uint16)(clamped * 65535.0f + 0.5f);
 	}
 
 	float Length(cr_vec3 v)

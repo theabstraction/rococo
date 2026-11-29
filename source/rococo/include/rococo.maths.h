@@ -159,6 +159,12 @@ namespace Rococo
 
 		static void GetRollYawPitchMatrix(Radians roll, Radians yaw, Radians pitch,OUT Matrix4x4& rotationMatrix);
 
+		// Gives the matrix that rotates about the X axis by x, then the Y axis by y, then the Z axis by z, so the result is Rz.Ry.Rx
+		// The matrix rotates vectors by pre multiplying the vector: MP -> P'
+		// Unlike RotateRHAnticlockwiseY, each angle follows the right hand rule for its positive axis: a positive rotation is anticlockwise when looking from the tip of the axis towards the origin.
+		// That means a positive y rotates +Z towards +X.
+		[[nodiscard]] static Matrix4x4 RotateRHAnticlockwiseXThenYThenZ(Radians x, Radians y, Radians z);
+
 		[[nodiscard]] Vec3 GetPosition() const
 		{
 			return Vec3{ row0.w, row1.w, row2.w };
@@ -467,6 +473,12 @@ namespace Rococo
 	void swap(float& a, float &b);
 	[[nodiscard]] Vec3 Normalize(cr_vec3 v);
 	[[nodiscard]] bool TryNormalize(cr_vec3 v, Vec3& nv);
+
+	// Gives the unit quaternion in the direction of q. Returns false, and leaves nq unchanged, if q is too close to zero length
+	[[nodiscard]] bool TryNormalize(cr_quat q, Quat& nq);
+
+	// Converts a value in the range 0 to 1 to a normalized unsigned 16-bit integer in the range 0 to 65535. Values outside the range are clamped
+	[[nodiscard]] uint16 FloatToUnorm16(float value);
 
 	[[nodiscard]] inline float LengthSq(Vec2 v) { return Square(v.x) + Square(v.y); }
 	[[nodiscard]] inline float Length(Vec2 v) { return sqrtf(LengthSq(v)); }

@@ -7,6 +7,14 @@ using namespace Rococo::Graphics;
 
 namespace ANON
 {
+	// Gives the two bone blend result = (1 - weight1) * bone0 + weight1 * bone1
+	[[nodiscard]] BoneWeights MakeTwoBoneWeights(uint16 bone0, uint16 bone1, float weight1)
+	{
+		uint16 w1 = FloatToUnorm16(weight1);
+		BoneWeights w = { { bone0, bone1, 0, 0 }, { (uint16)(65535 - w1), w1, 0, 0 } };
+		return w;
+	}
+
 	struct ObjectQuad
 	{
 		ObjectVertex a;

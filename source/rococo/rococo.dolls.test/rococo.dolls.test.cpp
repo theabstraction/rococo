@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <math.h>
 #include <map>
+#include <vector>
+#include <rococo.maths.h>
 #include <rococo.functional.h>
 
 namespace Rococo
@@ -208,55 +210,23 @@ void TestSelectTopInfluences()
 	VALIDATE(w.bone[0] == 42 && w.weight[0] == 65535 && w.weight[1] == 0 && w.weight[2] == 0 && w.weight[3] == 0);
 }
 
-void TestRotationFromQuat()
+// Matrix helpers over the rococo.maths functions
+Vec3 Apply(const Matrix4x4& m, const Vec3& p)
 {
-	using namespace Skinning;
+	Vec3 result;
+	TransformPosition(m, p, OUT result);
+	return result;
+}
 
-	VALIDATE(IsNearlyIdentity(RotationFromQuat(Quat()), 1.0e-6f));
+Matrix4x4 Euler(float xDegrees, float yDegrees, float zDegrees)
+{
+	return Matrix4x4::RotateRHAnticlockwiseXThenYThenZ(Degrees{ xDegrees }, Degrees{ yDegrees }, Degrees{ zDegrees });
+}
 
-	// 90 degrees about +Z rotates +X to +Y, in a right handed system. The matrix pre-multiplies column vectors
-	const float s = sqrtf(0.5f);
-	Matrix4x4 rz = RotationFromQuat(Quat(Vec3{ 0, 0, s }, s));
-	Vec3 p = TransformPosition(rz, Vec3{ 1, 0, 0 });
-	VALIDATE(NearlyEqual(p.x, 0, 1.0e-6f) && NearlyEqual(p.y, 1, 1.0e-6f) && NearlyEqual(p.z, 0, 1.0e-6f));
-
-	// The quaternion is normalized, so (0,0,2s,2s) is the same rotation
-	Matrix4x4 rz2 = RotationFromQuat(Quat(Vec3{ 0, 0, 2 * s }, 2 * s));
-	p = TransformPosition(rz2, Vec3{ 1, 0, 0 });
-	VALIDATE(NearlyEqual(p.x, 0, 1.0e-6f) && NearlyEqual(p.y, 1, 1.0e-6f));
-
-	// 90 degrees about +X rotates +Y to +Z
-	Matrix4x4 rx = RotationFromQuat(Quat(Vec3{ s, 0, 0 }, s));
-	p = TransformPosition(rx, Vec3{ 0, 1, 0 });
-	VALIDATE(NearlyEqual(p.y, 0, 1.0e-6f) && NearlyEqual(p.z, 1, 1.0e-6f));
-
-	// 90 degrees about +Y rotates +Z to +X
-	Matrix4x4 ry = RotationFromQuat(Quat(Vec3{ 0, s, 0 }, s));
-	p = TransformPosition(ry, Vec3{ 0, 0, 1 });
-	VALIDATE(NearlyEqual(p.x, 1, 1.0e-6f) && NearlyEqual(p.z, 0, 1.0e-6f));
-
-	// A zero quaternion is treated as the identity
-	VALIDATE(IsNearlyIdentity(RotationFromQuat(Quat(Vec3{ 0, 0, 0 }, 0)), 1.0e-6f));
-
-	// Euler angles agree with the quaternions
-	Matrix4x4 e = RotationFromEulerDegrees(0, 0, 90);
-	p = TransformPosition(e, Vec3{ 1, 0, 0 });
-	VALIDATE(NearlyEqual(p.x, 0, 1.0e-5f) && NearlyEqual(p.y, 1, 1.0e-5f));
-
-	// The inverse of a rotation and translation undoes it
-	Geometry::Transform t;
-	t.rotation = Quat(Vec3{ 0.1f, 0.5f, 0.2f }, 0.8f);
-	t.scale = Vec3{ 1, 1, 1 };
-	t.translation = Vec3{ 3, -2, 0.5f };
-	Matrix4x4 m = MatrixFromTransform(t);
-	Matrix4x4 inv;
-	VALIDATE(TryInvertAffine(m, inv));
-	VALIDATE(IsNearlyIdentity(Multiply(m, inv), 1.0e-5f));
-	VALIDATE(IsNearlyIdentity(Multiply(inv, m), 1.0e-5f));
-
-	// A singular matrix cannot be inverted
-	t.scale = Vec3{ 1, 0, 1 };
-	VALIDATE(!TryInvertAffine(MatrixFromTransform(t), inv));
+void ComputePalette(Skinning::ISkeletonPose& pose, const std::vector<int32>& paletteBones, std::vector<Matrix4x4>& palette)
+{
+	palette.resize(paletteBones.size());
+	pose.ComputePalette({ paletteBones.data(), paletteBones.size() }, palette.data());
 }
 
 Geometry::Bone MakeBone(int32 id, int32 parent, cstr name, Vec3 translation, Quat rotation = Quat())
@@ -284,14 +254,14 @@ void TestChainPose()
 		MakeBone(3, 0, "other", Vec3{ 0,0,1 })
 	};
 
-	SkeletonPose pose(ArrayInternal<Geometry::Bone>{ bones, 4 });
-	VALIDATE(pose.BoneCount() == 4);
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(ArrayInternal<Geometry::Bone>{ bones, 4 });
+	VALIDATE(pose->BoneCount() == 4);
 
 	std::vector<int32> all = { 0, 1, 2, 3 };
 	std::vector<Matrix4x4> palette;
 
 	// Bind pose is the identity palette
-	pose.ComputePalette(all, palette);
+	ComputePalette(*pose, all, palette);
 	VALIDATE(palette.size() == 4);
 	for (auto& m : palette)
 	{
@@ -299,14 +269,14 @@ void TestChainPose()
 	}
 
 	// Turn the middle bone by 90 degrees about Z. The tip, at x = 2 in bind pose, swings about the middle bone at x = 1 to (1,1,0)
-	pose.SetRotation(1, RotationFromEulerDegrees(0, 0, 90));
-	pose.ComputePalette(all, palette);
+	pose->SetRotation(1, Euler(0, 0, 90));
+	ComputePalette(*pose, all, palette);
 
-	Vec3 tip = TransformPosition(palette[2], Vec3{ 2, 0, 0 });
+	Vec3 tip = Apply(palette[2], Vec3{ 2, 0, 0 });
 	VALIDATE(NearlyEqual(tip.x, 1, 1.0e-5f) && NearlyEqual(tip.y, 1, 1.0e-5f) && NearlyEqual(tip.z, 0, 1.0e-5f));
 
 	// The middle bone's own origin stays where it is
-	Vec3 mid = TransformPosition(palette[1], Vec3{ 1, 0, 0 });
+	Vec3 mid = Apply(palette[1], Vec3{ 1, 0, 0 });
 	VALIDATE(NearlyEqual(mid.x, 1, 1.0e-5f) && NearlyEqual(mid.y, 0, 1.0e-5f));
 
 	// A point on the root and on the bone that is not a descendant do not move
@@ -316,14 +286,14 @@ void TestChainPose()
 	// Palettes can be compact: only the tip
 	std::vector<int32> tipOnly = { 2 };
 	std::vector<Matrix4x4> tipPalette;
-	pose.ComputePalette(tipOnly, tipPalette);
+	ComputePalette(*pose, tipOnly, tipPalette);
 	VALIDATE(tipPalette.size() == 1);
-	Vec3 tip2 = TransformPosition(tipPalette[0], Vec3{ 2, 0, 0 });
+	Vec3 tip2 = Apply(tipPalette[0], Vec3{ 2, 0, 0 });
 	VALIDATE(NearlyEqual(tip2.x, 1, 1.0e-5f) && NearlyEqual(tip2.y, 1, 1.0e-5f));
 
 	// The bind pose can be restored
-	pose.ResetPose();
-	pose.ComputePalette(all, palette);
+	pose->ResetPose();
+	ComputePalette(*pose, all, palette);
 	for (auto& m : palette)
 	{
 		VALIDATE(IsNearlyIdentity(m, 1.0e-6f));
@@ -336,9 +306,9 @@ void TestChainPose()
 		MakeBone(1, 0, "mid", Vec3{ 1,0,0 }, Quat(Vec3{ 0, 0, sqrtf(0.5f) }, sqrtf(0.5f))),
 		MakeBone(2, 1, "tip", Vec3{ 1,0,0 })
 	};
-	SkeletonPose rotatedPose(ArrayInternal<Geometry::Bone>{ rotated, 3 });
+	AutoFree<ISkeletonPose> rotatedPose = CreateSkeletonPose(ArrayInternal<Geometry::Bone>{ rotated, 3 });
 	std::vector<int32> three = { 0, 1, 2 };
-	rotatedPose.ComputePalette(three, palette);
+	ComputePalette(*rotatedPose, three, palette);
 	for (auto& m : palette)
 	{
 		VALIDATE(IsNearlyIdentity(m, 1.0e-5f));
@@ -349,13 +319,75 @@ void TestChainPose()
 	bool threw = false;
 	try
 	{
-		SkeletonPose badPose(ArrayInternal<Geometry::Bone>{ bad, 2 });
+		AutoFree<ISkeletonPose> badPose = CreateSkeletonPose(ArrayInternal<Geometry::Bone>{ bad, 2 });
 	}
 	catch (IException&)
 	{
 		threw = true;
 	}
 	VALIDATE(threw);
+
+	// A bone that flattens space has no inverse bind matrix, and is rejected
+	Geometry::Bone flat[2] = { MakeBone(0, -1, "a", Vec3{ 0,0,0 }), MakeBone(1, 0, "b", Vec3{ 1,0,0 }) };
+	flat[1].transform.scale = Vec3{ 1, 0, 1 };
+	threw = false;
+	try
+	{
+		AutoFree<ISkeletonPose> flatPose = CreateSkeletonPose(ArrayInternal<Geometry::Bone>{ flat, 2 });
+	}
+	catch (IException&)
+	{
+		threw = true;
+	}
+	VALIDATE(threw);
+
+	// Bone quaternions that are not unit length are normalized: (0,0,2s,2s) is 90 degrees about Z, which is also the pose given by Euler(0,0,90)
+	{
+		const float s = sqrtf(0.5f);
+		Geometry::Bone scaledQuat[2] = { MakeBone(0, -1, "root", Vec3{ 0,0,0 }), MakeBone(1, 0, "tip", Vec3{ 1,0,0 }, Quat(Vec3{ 0, 0, 2 * s }, 2 * s)) };
+		AutoFree<ISkeletonPose> scaledPose = CreateSkeletonPose(ArrayInternal<Geometry::Bone>{ scaledQuat, 2 });
+		std::vector<int32> both = { 0, 1 };
+		ComputePalette(*scaledPose, both, palette);
+		for (auto& m : palette)
+		{
+			VALIDATE(IsNearlyIdentity(m, 1.0e-5f));
+		}
+
+		// The tip is a child of a bone turned 90 degrees about Z, so its origin is at (1,0,0) in the parent and its bind pose origin is (1,0,0)
+		Vec3 o = scaledPose->BindOrigin(1);
+		VALIDATE(NearlyEqual(o.x, 1, 1.0e-5f) && NearlyEqual(o.y, 0, 1.0e-5f));
+	}
+
+	// A zero quaternion is treated as the identity
+	{
+		Geometry::Bone zeroQuat[2] = { MakeBone(0, -1, "root", Vec3{ 0,0,0 }), MakeBone(1, 0, "tip", Vec3{ 1,0,0 }, Quat(Vec3{ 0, 0, 0 }, 0)) };
+		AutoFree<ISkeletonPose> zeroPose = CreateSkeletonPose(ArrayInternal<Geometry::Bone>{ zeroQuat, 2 });
+		Vec3 o = zeroPose->BindOrigin(1);
+		VALIDATE(NearlyEqual(o.x, 1, 1.0e-5f) && NearlyEqual(o.y, 0, 1.0e-5f));
+	}
+
+	// The pose rotation is relative to the bind pose, about the bone's origin, and in the bone's own frame.
+	// Bone 1 is at x = 1 and its bind pose is turned 90 degrees about Z, so the tip, which is 1 metre along the bone's local X, is at (1,1,0).
+	// Turning the bone a further 90 degrees about its local Z takes the tip's local X to the bone's local Y, which is world -X. The tip arrives at (0,0,0)
+	{
+		const float s = sqrtf(0.5f);
+		Geometry::Bone turned[3] =
+		{
+			MakeBone(0, -1, "root", Vec3{ 0,0,0 }),
+			MakeBone(1, 0, "mid", Vec3{ 1,0,0 }, Quat(Vec3{ 0, 0, s }, s)),
+			MakeBone(2, 1, "tip", Vec3{ 1,0,0 })
+		};
+
+		AutoFree<ISkeletonPose> turnedPose = CreateSkeletonPose(ArrayInternal<Geometry::Bone>{ turned, 3 });
+		Vec3 tipOrigin = turnedPose->BindOrigin(2);
+		VALIDATE(NearlyEqual(tipOrigin.x, 1, 1.0e-5f) && NearlyEqual(tipOrigin.y, 1, 1.0e-5f));
+
+		turnedPose->SetRotation(1, Euler(0, 0, 90));
+		std::vector<int32> tipOnly2 = { 2 };
+		ComputePalette(*turnedPose, tipOnly2, palette);
+		Vec3 posed = Apply(palette[0], tipOrigin);
+		VALIDATE(NearlyEqual(posed.x, 0, 1.0e-5f) && NearlyEqual(posed.y, 0, 1.0e-5f));
+	}
 }
 
 void TestSubModelSkin(const Geometry::ISubModel& subModel)
@@ -366,29 +398,32 @@ void TestSubModelSkin(const Geometry::ISubModel& subModel)
 	const auto& lod = subModel.Lod(0);
 	auto vertices = lod.GetVertexArray();
 
-	SubModelSkin skin = BuildSubModelSkin(lod, (int32)bones.nElements, 1024);
+	AutoFree<ISubModelSkin> skin = BuildSubModelSkin(lod, (int32)bones.nElements, 1024);
+	auto vertexWeights = skin->VertexWeights();
+	auto paletteBones = skin->PaletteBones();
+	std::vector<int32> paletteBoneList(paletteBones.data, paletteBones.data + paletteBones.nElements);
 
-	VALIDATE(skin.vertexWeights.size() == vertices.nElements);
-	VALIDATE(!skin.paletteBones.empty() && skin.paletteBones.size() <= bones.nElements);
+	VALIDATE(vertexWeights.nElements == vertices.nElements);
+	VALIDATE(paletteBones.nElements > 0 && paletteBones.nElements <= bones.nElements);
 
 	// Ascending and unique
-	for (size_t i = 1; i < skin.paletteBones.size(); i++)
+	for (size_t i = 1; i < paletteBones.nElements; i++)
 	{
-		VALIDATE(skin.paletteBones[i] > skin.paletteBones[i - 1]);
+		VALIDATE(paletteBones.data[i] > paletteBones.data[i - 1]);
 	}
 
 	// Palette indices are in range, weights add to 65535, and the heaviest bone of each vertex is in the vertex's influences
 	for (size_t i = 0; i < vertices.nElements; i++)
 	{
-		const SkinWeights4& w = skin.vertexWeights[i];
+		const SkinWeights4& w = vertexWeights.data[i];
 		VALIDATE((int)w.weight[0] + w.weight[1] + w.weight[2] + w.weight[3] == 65535);
 
 		for (int k = 0; k < 4; k++)
 		{
-			VALIDATE(w.bone[k] >= 0 && w.bone[k] < (int32)skin.paletteBones.size());
+			VALIDATE(w.bone[k] >= 0 && w.bone[k] < (int32)paletteBones.nElements);
 		}
 
-		int32 dollBone = skin.paletteBones[w.bone[0]];
+		int32 dollBone = paletteBones.data[w.bone[0]];
 		bool found = false;
 		for (const auto& influence : vertices.data[i].influences)
 		{
@@ -404,8 +439,7 @@ void TestSubModelSkin(const Geometry::ISubModel& subModel)
 	bool threw = false;
 	try
 	{
-		auto tooSmall = BuildSubModelSkin(lod, (int32)bones.nElements, (uint32)skin.paletteBones.size() - 1);
-		VALIDATE(tooSmall.paletteBones.empty());
+		AutoFree<ISubModelSkin> tooSmall = BuildSubModelSkin(lod, (int32)bones.nElements, (uint32)paletteBones.nElements - 1);
 	}
 	catch (IException&)
 	{
@@ -414,11 +448,11 @@ void TestSubModelSkin(const Geometry::ISubModel& subModel)
 	VALIDATE(threw);
 
 	// At the bind pose the palette is the identity
-	SkeletonPose pose(bones);
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(bones);
 	std::vector<Matrix4x4> palette;
-	pose.ComputePalette(skin.paletteBones, palette);
+	ComputePalette(*pose, paletteBoneList, palette);
 
-	VALIDATE(palette.size() == skin.paletteBones.size());
+	VALIDATE(palette.size() == paletteBones.nElements);
 	for (auto& m : palette)
 	{
 		VALIDATE(IsNearlyIdentity(m, 1.0e-3f));
@@ -428,16 +462,16 @@ void TestSubModelSkin(const Geometry::ISubModel& subModel)
 	int32 armBone = subModel.GetBoneIndex("upperarm_l");
 	VALIDATE(armBone >= 0);
 
-	pose.SetRotation(armBone, RotationFromEulerDegrees(0, 0, 45));
-	pose.ComputePalette(skin.paletteBones, palette);
+	pose->SetRotation(armBone, Euler(0, 0, 45));
+	ComputePalette(*pose, paletteBoneList, palette);
 
 	size_t nMoved = 0;
-	for (size_t i = 0; i < skin.paletteBones.size(); i++)
+	for (size_t i = 0; i < paletteBones.nElements; i++)
 	{
-		int32 bone = skin.paletteBones[i];
+		int32 bone = paletteBones.data[i];
 
 		bool isDescendant = false;
-		for (int32 b = bone; b >= 0; b = pose.Parent(b))
+		for (int32 b = bone; b >= 0; b = pose->Parent(b))
 		{
 			if (b == armBone)
 			{
@@ -459,7 +493,7 @@ void TestSubModelSkin(const Geometry::ISubModel& subModel)
 
 	VALIDATE(nMoved > 0);
 
-	printf("Sub model %s: palette of %llu bones of %llu. Rotating upperarm_l moved %llu\n", subModel.Name(), (unsigned long long) skin.paletteBones.size(), (unsigned long long) bones.nElements, (unsigned long long) nMoved);
+	printf("Sub model %s: palette of %llu bones of %llu. Rotating upperarm_l moved %llu\n", subModel.Name(), (unsigned long long) paletteBones.nElements, (unsigned long long) bones.nElements, (unsigned long long) nMoved);
 }
 
 // The skin data is only as good as the exporter. These checks print warnings rather than failing, as they are not caused by the code under test.
@@ -518,7 +552,7 @@ void ReportSkinDataQuality(const Geometry::ISubModel& subModel)
 	}
 
 	// A bone should pivot near the vertices it moves. Take the vertices that are almost entirely weighted to one bone, and see how far the bone origin is from their bounding box.
-	Skinning::SkeletonPose pose(bones);
+	AutoFree<Skinning::ISkeletonPose> pose = Skinning::CreateSkeletonPose(bones);
 	struct Extents
 	{
 		Vec3 minXYZ{ 1.0e30f, 1.0e30f, 1.0e30f };
@@ -551,7 +585,7 @@ void ReportSkinDataQuality(const Geometry::ISubModel& subModel)
 		if (counts[i] < 20) continue;
 		nBonesChecked++;
 
-		Vec3 o = pose.BindOrigin((int32)i);
+		Vec3 o = pose->BindOrigin((int32)i);
 		const Extents& e = extents[i];
 		float dx = o.x < e.minXYZ.x ? e.minXYZ.x - o.x : (o.x > e.maxXYZ.x ? o.x - e.maxXYZ.x : 0);
 		float dy = o.y < e.minXYZ.y ? e.minXYZ.y - o.y : (o.y > e.maxXYZ.y ? o.y - e.maxXYZ.y : 0);
@@ -580,7 +614,6 @@ void ReportSkinDataQuality(const Geometry::ISubModel& subModel)
 void TestSkinning(const IDollModel& doll)
 {
 	TestSelectTopInfluences();
-	TestRotationFromQuat();
 	TestChainPose();
 
 	for (int32 i = 0; i < doll.SubModelCount(); i++)

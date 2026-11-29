@@ -281,6 +281,166 @@ void ValidateMatrixLib()
 	}
 }
 
+bool IsNearlyEqual(const Matrix4x4& a, const Matrix4x4& b, float tolerance)
+{
+	const float* pa = &a.row0.x;
+	const float* pb = &b.row0.x;
+	for (int i = 0; i < 16; i++)
+	{
+		if (::fabsf(pa[i] - pb[i]) > tolerance)
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+// The rotation and quaternion conventions that the skinning code relies upon.
+void ValidateRotationConventions()
+{
+	const float s = ::sqrtf(0.5f);
+
+	// Matrix4x4::FromQuatAndThenTranspose gives a matrix that pre-multiplies column vectors, rotating by the right hand rule about the axis of the quaternion.
+	// 90 degrees about +Z takes +X to +Y
+	{
+		Matrix4x4 m;
+		Matrix4x4::FromQuatAndThenTranspose(Quat(Vec3{ 0, 0, s }, s), m);
+		Vec3 p;
+		TransformPosition(m, Vec3{ 1, 0, 0 }, p);
+		VALIDATE(Approx(p, Vec3{ 0, 1, 0 }));
+	}
+
+	// 90 degrees about +Y takes +Z to +X
+	{
+		Matrix4x4 m;
+		Matrix4x4::FromQuatAndThenTranspose(Quat(Vec3{ 0, s, 0 }, s), m);
+		Vec3 p;
+		TransformPosition(m, Vec3{ 0, 0, 1 }, p);
+		VALIDATE(Approx(p, Vec3{ 1, 0, 0 }));
+	}
+
+	// 90 degrees about +X takes +Y to +Z
+	{
+		Matrix4x4 m;
+		Matrix4x4::FromQuatAndThenTranspose(Quat(Vec3{ s, 0, 0 }, s), m);
+		Vec3 p;
+		TransformPosition(m, Vec3{ 0, 1, 0 }, p);
+		VALIDATE(Approx(p, Vec3{ 0, 0, 1 }));
+	}
+
+	// FromQuat gives the transpose, for post-multiplying row vectors
+	{
+		Quat q(Vec3{ 0.1f, 0.5f, 0.2f }, 0.8f);
+		Quat nq;
+		VALIDATE(TryNormalize(q, nq));
+
+		Matrix4x4 a, b;
+		Matrix4x4::FromQuat(nq, a);
+		Matrix4x4::FromQuatAndThenTranspose(nq, b);
+		VALIDATE(IsNearlyEqual(TransposeMatrix(a), b, 1.0e-6f));
+	}
+
+	// RotateRHAnticlockwiseX and Z follow the right hand rule about their positive axes. 
+	{
+		Vec3 p;
+		TransformPosition(Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ 90 }), Vec3{ 1, 0, 0 }, p);
+		VALIDATE(Approx(p, Vec3{ 0, 1, 0 }));
+
+		TransformPosition(Matrix4x4::RotateRHAnticlockwiseX(Degrees{ 90 }), Vec3{ 0, 1, 0 }, p);
+		VALIDATE(Approx(p, Vec3{ 0, 0, 1 }));
+	}
+
+	// RotateRHAnticlockwiseY is anticlockwise looking along +Y, which is clockwise looking from the tip of +Y towards the origin: +Z goes to -X
+	{
+		Vec3 p;
+		TransformPosition(Matrix4x4::RotateRHAnticlockwiseY(Degrees{ 90 }), Vec3{ 0, 0, 1 }, p);
+		VALIDATE(Approx(p, Vec3{ -1, 0, 0 }));
+	}
+
+	// operator * makes M = A.B so that M.v = A.(B.v)
+	{
+		Matrix4x4 rz = Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ 90 });
+		Matrix4x4 t = Matrix4x4::Translate(Vec3{ 1, 0, 0 });
+
+		Vec3 p;
+		TransformPosition(rz * t, Vec3{ 0, 0, 0 }, p); // Translate to (1,0,0) then rotate to (0,1,0)
+		VALIDATE(Approx(p, Vec3{ 0, 1, 0 }));
+
+		TransformPosition(t * rz, Vec3{ 0, 0, 0 }, p); // Rotate the origin, which stays at the origin, then translate
+		VALIDATE(Approx(p, Vec3{ 1, 0, 0 }));
+	}
+
+	// InvertMatrix gives the inverse for a rotation, scale and translation
+	{
+		Quat q;
+		VALIDATE(TryNormalize(Quat(Vec3{ 0.1f, 0.5f, 0.2f }, 0.8f), q));
+
+		Matrix4x4 r;
+		Matrix4x4::FromQuatAndThenTranspose(q, r);
+		Matrix4x4 m = Matrix4x4::Translate(Vec3{ 3, -2, 0.5f }) * r * Matrix4x4::Scale(1.0f, 2.0f, 0.5f);
+		VALIDATE(IsNearlyEqual(InvertMatrix(m) * m, Matrix4x4::Identity(), 1.0e-5f));
+		VALIDATE(IsNearlyEqual(m * InvertMatrix(m), Matrix4x4::Identity(), 1.0e-5f));
+		VALIDATE(::fabsf(Determinant(m) - 1.0f) < 1.0e-5f); // 1 * 2 * 0.5
+
+		// A matrix that flattens space has a zero determinant
+		VALIDATE(::fabsf(Determinant(Matrix4x4::Scale(1.0f, 0.0f, 1.0f))) < 1.0e-12f);
+	}
+}
+
+void ValidateEulerAndQuatNormalization()
+{
+	// Single axis rotations
+	VALIDATE(IsNearlyEqual(Matrix4x4::RotateRHAnticlockwiseXThenYThenZ(Degrees{ 30 }, Degrees{ 0 }, Degrees{ 0 }), Matrix4x4::RotateRHAnticlockwiseX(Degrees{ 30 }), 1.0e-6f));
+	VALIDATE(IsNearlyEqual(Matrix4x4::RotateRHAnticlockwiseXThenYThenZ(Degrees{ 0 }, Degrees{ 0 }, Degrees{ 30 }), Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ 30 }), 1.0e-6f));
+
+	// Y follows the right hand rule: 90 degrees takes +Z to +X
+	{
+		Vec3 p;
+		TransformPosition(Matrix4x4::RotateRHAnticlockwiseXThenYThenZ(Degrees{ 0 }, Degrees{ 90 }, Degrees{ 0 }), Vec3{ 0, 0, 1 }, p);
+		VALIDATE(Approx(p, Vec3{ 1, 0, 0 }));
+	}
+
+	// X is applied first, then Y, then Z. +Y is turned to +Z by 90 degrees about X, then to +X by 90 degrees about Y, and Z does nothing to +X.. 
+	{
+		Vec3 p;
+		TransformPosition(Matrix4x4::RotateRHAnticlockwiseXThenYThenZ(Degrees{ 90 }, Degrees{ 90 }, Degrees{ 0 }), Vec3{ 0, 1, 0 }, p);
+		VALIDATE(Approx(p, Vec3{ 1, 0, 0 }));
+
+		// +X goes through X unchanged, then to -Z by Y, which Z leaves where it is
+		TransformPosition(Matrix4x4::RotateRHAnticlockwiseXThenYThenZ(Degrees{ 90 }, Degrees{ 90 }, Degrees{ 90 }), Vec3{ 1, 0, 0 }, p);
+		VALIDATE(Approx(p, Vec3{ 0, 0, -1 }));
+	}
+
+	// The same rotation as quaternions, composed
+	{
+		Matrix4x4 e = Matrix4x4::RotateRHAnticlockwiseXThenYThenZ(Degrees{ 20 }, Degrees{ -35 }, Degrees{ 70 });
+		VALIDATE(IsNearlyEqual(e, Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ 70 }) * Matrix4x4::RotateRHAnticlockwiseY(Degrees{ 35 }) * Matrix4x4::RotateRHAnticlockwiseX(Degrees{ 20 }), 1.0e-6f));
+	}
+
+	// Quaternion normalization
+	{
+		Quat n;
+		VALIDATE(TryNormalize(Quat(Vec3{ 0, -1, 0 }, 1), n));
+		VALIDATE(Approx(n.v.x, 0) && Approx(n.v.y, -::sqrtf(0.5f)) && Approx(n.v.z, 0) && Approx(n.s, ::sqrtf(0.5f)));
+
+		VALIDATE(TryNormalize(Quat(Vec3{ 0, 0, 3 }, 4), n));
+		VALIDATE(Approx(n.v.z, 0.6f) && Approx(n.s, 0.8f));
+
+		Quat unchanged(Vec3{ 1, 2, 3 }, 4);
+		Quat result = unchanged;
+		VALIDATE(!TryNormalize(Quat(Vec3{ 0, 0, 0 }, 0), result));
+		VALIDATE(result.v.x == 1 && result.v.y == 2 && result.v.z == 3 && result.s == 4);
+	}
+
+	// Unorm16 conversion
+	VALIDATE(FloatToUnorm16(0.0f) == 0);
+	VALIDATE(FloatToUnorm16(1.0f) == 65535);
+	VALIDATE(FloatToUnorm16(-0.5f) == 0);
+	VALIDATE(FloatToUnorm16(7.0f) == 65535);
+	VALIDATE(FloatToUnorm16(0.5f) == 32768);
+	VALIDATE(FloatToUnorm16(65534.0f / 65535.0f) == 65534);
+}
+
 void ValidateVectorLib()
 {
 	Vec2 p = GetIntersect({ 1,2 }, { 0,1 }, { 0,3 }, { 1,0 });
@@ -1075,6 +1235,9 @@ void TestRays()
 
 void test()
 {
+	ValidateRotationConventions();
+	ValidateEulerAndQuatNormalization();
+
 	TestRays();
 	return;
 

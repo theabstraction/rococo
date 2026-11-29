@@ -109,21 +109,6 @@ namespace Rococo::Graphics
 
 	static_assert(sizeof(BoneWeights) == 16, "BoneWeights must match the 16 byte vertex stream layout in the skinned vertex shaders");
 
-	// Converts a weight in the range [0,1] to unorm16. Out of range values are clamped.
-	[[nodiscard]] inline uint16 WeightToUnorm16(float weight)
-	{
-		float clamped = weight < 0.0f ? 0.0f : (weight > 1.0f ? 1.0f : weight);
-		return (uint16)(clamped * 65535.0f + 0.5f);
-	}
-
-	// Gives the two bone blend result = (1 - weight1) * bone0 + weight1 * bone1
-	[[nodiscard]] inline BoneWeights MakeTwoBoneWeights(uint16 bone0, uint16 bone1, float weight1)
-	{
-		uint16 w1 = WeightToUnorm16(weight1);
-		BoneWeights w = { { bone0, bone1, 0, 0 }, { (uint16)(65535 - w1), w1, 0, 0 } };
-		return w;
-	}
-
 	struct ParticleVertex
 	{
 		Vec3 worldPosition;

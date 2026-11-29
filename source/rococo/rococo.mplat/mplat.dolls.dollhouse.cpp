@@ -5,6 +5,7 @@
 #include <rococo.renderer.h>
 #include <3D/rococo.mesh-builder.h>
 #include <rococo.dolls.skinning.h>
+#include <rococo.maths.h>
 #include "rococo.mplat.dolls.h"
 #include <vector>
 #include <map>
@@ -87,12 +88,12 @@ namespace Rococo::Dolls
 		{
 			const Geometry::ISubModel& subModel; // Doll models live as long as the doll loader
 			const std::vector<int32>& paletteBones; // Owned by the doll house's skinnedSubModels, whose nodes are stable
-			Skinning::SkeletonPose pose;
+			AutoFree<Skinning::ISkeletonPose> pose;
 			std::vector<Matrix4x4> palette;
 			bool isPaletteStale = true;
 
 			SkinnedBody(const Geometry::ISubModel& _subModel, const std::vector<int32>& _paletteBones) :
-				subModel(_subModel), paletteBones(_paletteBones), pose(_subModel.GetBoneArray())
+				subModel(_subModel), paletteBones(_paletteBones), pose(Skinning::CreateSkeletonPose(_subModel.GetBoneArray()))
 			{
 			}
 		};
@@ -137,7 +138,8 @@ namespace Rococo::Dolls
 				SkinnedBody& body = *i->second;
 				if (body.isPaletteStale)
 				{
-					body.pose.ComputePalette(body.paletteBones, body.palette);
+					body.palette.resize(body.paletteBones.size());
+					body.pose->ComputePalette({ body.paletteBones.data(), body.paletteBones.size() }, body.palette.data());
 					body.isPaletteStale = false;
 				}
 
@@ -150,9 +152,10 @@ namespace Rococo::Dolls
 			// The doll's UE style cm, left handed coordinates are converted to Rococo metres and right handed coordinates, see rococo.dolls.ue.h
 			// There is a single mesh for the whole LOD. Sections only differ by their material, which is a placeholder flat colour
 			// If a skin is given then each vertex also gets its bone weights. Otherwise the mesh is static.
-			void BakeBindPoseMesh(cstr meshName, const Geometry::ILod& lod, const Skinning::SubModelSkin* skin)
+			void BakeBindPoseMesh(cstr meshName, const Geometry::ILod& lod, const Skinning::ISubModelSkin* skin)
 			{
 				auto vertices = lod.GetVertexArray();
+				auto weights = skin ? skin->VertexWeights() : ArrayInternal<Skinning::SkinWeights4>{ nullptr, 0 };
 
 				std::vector<ObjectVertex> converted;
 				converted.resize(vertices.nElements);
@@ -194,7 +197,7 @@ namespace Rococo::Dolls
 
 						if (skin)
 						{
-							meshes.AddBoneWeights(ToBoneWeights(skin->vertexWeights[t.A]), ToBoneWeights(skin->vertexWeights[t.B]), ToBoneWeights(skin->vertexWeights[t.C]));
+							meshes.AddBoneWeights(ToBoneWeights(weights.data[t.A]), ToBoneWeights(weights.data[t.B]), ToBoneWeights(weights.data[t.C]));
 						}
 					}
 				}
@@ -237,7 +240,7 @@ namespace Rococo::Dolls
 						const Geometry::ILod& lod = subModel.Lod(0);
 
 						// Build the skin first, as it throws if the sub model has too many bones to fit in a palette
-						Skinning::SubModelSkin skin = Skinning::BuildSubModelSkin(lod, (int32) subModel.GetBoneArray().nElements, BoneMatrices::BONE_MATRIX_CAPACITY);
+						AutoFree<Skinning::ISubModelSkin> skin = Skinning::BuildSubModelSkin(lod, (int32) subModel.GetBoneArray().nElements, BoneMatrices::BONE_MATRIX_CAPACITY);
 
 						char meshName[MAX_FQ_NAME_LEN + 1];
 						FormatDollMeshName(meshName, model.Name(), subModel.Name(), 0);
@@ -252,11 +255,12 @@ namespace Rococo::Dolls
 
 						createdMeshes.push_back(skinnedMeshName);
 
-						BakeBindPoseMesh(skinnedMeshName, lod, &skin);
+						BakeBindPoseMesh(skinnedMeshName, lod, skin);
 
 						SkinKey key(model.Id().value, subModelIndex);
 						createdSkins.push_back(key);
-						skinnedSubModels[key].paletteBones = std::move(skin.paletteBones);
+						auto paletteBones = skin->PaletteBones();
+						skinnedSubModels[key].paletteBones.assign(paletteBones.data, paletteBones.data + paletteBones.nElements);
 					}
 				}
 				catch (...)
@@ -379,7 +383,7 @@ namespace Rococo::Dolls
 					return false;
 				}
 
-				body.pose.SetRotation(boneIndex, Skinning::RotationFromEulerDegrees(xDegrees, yDegrees, zDegrees));
+				body.pose->SetRotation(boneIndex, Matrix4x4::RotateRHAnticlockwiseXThenYThenZ(Degrees{ xDegrees }, Degrees{ yDegrees }, Degrees{ zDegrees }));
 				body.isPaletteStale = true;
 				return true;
 			}
@@ -387,7 +391,7 @@ namespace Rococo::Dolls
 			void ResetPose(ROID entityId) override
 			{
 				SkinnedBody& body = GetSkinnedBody("ResetPose", entityId);
-				body.pose.ResetPose();
+				body.pose->ResetPose();
 				body.isPaletteStale = true;
 			}
 

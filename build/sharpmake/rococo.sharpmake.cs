@@ -834,6 +834,7 @@ namespace Rococo
             conf.AddPublicDependency<RococoUtilsProject>(target);
             conf.AddPublicDependency<SexyUtilProject>(target);
             conf.AddPublicDependency<SexySParserProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
             conf.Defines.Add("ROCOCO_DOLLS_API=__declspec(dllexport)");
         }
     }
@@ -852,6 +853,7 @@ namespace Rococo
             StandardInit(conf, target, Configuration.OutputType.Exe);
             conf.AddPublicDependency<RococoUtilsProject>(target);
             conf.AddPublicDependency<RococoDollsProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
             conf.Defines.Add("ROCOCO_DOLLS_API=__declspec(dllimport)");
         }
     }
