@@ -390,8 +390,6 @@
 
 
 (interface Rococo.Graphics.IMeshBuilder
-	(LoadDoll (const Sys.Type.IString pingPathDollModel) -> (Rococo.IdDollModel id))
-
 	(AddMesh (const Sys.Maths.Matrix4x4 transform)(Sys.Type.IString sourceName) -> )
 
 	(AddQuad (Rococo.QuadVertices q) -> )
@@ -423,7 +421,6 @@
 
 (class ProxyIMeshBuilder (implements Rococo.Graphics.IMeshBuilder) (Pointer hObject) (attribute not-serialized))
 	(method ProxyIMeshBuilder.Construct (Pointer hObject): (this.hObject = hObject))
-	(method ProxyIMeshBuilder.LoadDoll (const Sys.Type.IString pingPathDollModel) -> (Rococo.IdDollModel id) : (Rococo.Graphics.Native.IMeshBuilderLoadDoll this.hObject pingPathDollModel -> id))
 	(method ProxyIMeshBuilder.AddMesh (const Sys.Maths.Matrix4x4 transform)(Sys.Type.IString sourceName) ->  : (Rococo.Graphics.Native.IMeshBuilderAddMesh this.hObject transform sourceName))
 	(method ProxyIMeshBuilder.AddQuad (Rococo.QuadVertices q) ->  : (Rococo.Graphics.Native.IMeshBuilderAddQuad this.hObject q))
 	(method ProxyIMeshBuilder.AddTriangleEx (const Rococo.VertexTriangle t) ->  : (Rococo.Graphics.Native.IMeshBuilderAddTriangleEx this.hObject t))
@@ -442,6 +439,24 @@
 (factory Rococo.Graphics.MeshBuilder Rococo.Graphics.IMeshBuilder  :
 	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForIMeshBuilder0 ))
 	(construct ProxyIMeshBuilder pObject)
+)
+
+(namespace Rococo.Dolls)
+
+(interface Rococo.Dolls.IDollHouse
+	(LoadDoll (const Sys.Type.IString pingPathDollModel) -> (Rococo.IdDollModel id))
+
+	(AppendDollModelName (Sys.Type.IStringBuilder sb)(Rococo.IdDollModel id) -> )
+)
+
+(class ProxyIDollHouse (implements Rococo.Dolls.IDollHouse) (Pointer hObject) (attribute not-serialized))
+	(method ProxyIDollHouse.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIDollHouse.LoadDoll (const Sys.Type.IString pingPathDollModel) -> (Rococo.IdDollModel id) : (Rococo.Dolls.Native.IDollHouseLoadDoll this.hObject pingPathDollModel -> id))
+	(method ProxyIDollHouse.AppendDollModelName (Sys.Type.IStringBuilder sb)(Rococo.IdDollModel id) ->  : (Rococo.Dolls.Native.IDollHouseAppendDollModelName this.hObject sb id))
+
+(factory Rococo.Dolls.DollHouse Rococo.Dolls.IDollHouse  :
+	(Pointer pObject = (Rococo.Dolls.Native.GetHandleForIDollHouse0 ))
+	(construct ProxyIDollHouse pObject)
 )
 
 

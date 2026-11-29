@@ -8,6 +8,7 @@
 
 using namespace Rococo::Sex;
 using namespace Rococo::Strings;
+using namespace Rococo::Dolls::Geometry;
 
 namespace Rococo::Dolls
 {
@@ -41,81 +42,106 @@ namespace Rococo::Dolls
 			}
 		}
 
+		struct Section: ISection
+		{
+			int32 dollModelMaterialId = 0;
+			std::vector<Triangle> triangles;
+
+			int32 MaterialIndex() const override
+			{
+				return dollModelMaterialId;
+			}
+
+			ArrayInternal<Triangle> GetTriangleArray() const override
+			{
+				return { triangles.data(), triangles.size() };
+			}
+		};
+
+		struct LOD: ILod
+		{
+			std::vector<Vertex> vertices;
+			std::vector<Section> sections;
+
+			ArrayInternal<Vertex> GetVertexArray() const override
+			{
+				return { vertices.data(), vertices.size() };
+			}
+
+			int32 GetSectionCount() const override
+			{
+				return (int32) sections.size();
+			}
+
+			const ISection& GetSection(int32 index) const override
+			{
+				return sections[index];
+			}
+		};
+
+		struct SubModel: ISubModel
+		{
+			HString name;
+			stringmap<int32> boneNameToIndex;
+			std::vector<Bone> bones;
+			std::vector<LOD> lods;
+
+			cstr Name() const override
+			{
+				return name;
+			}
+
+			int32 GetBoneIndex(cstr boneName) const override
+			{
+				auto i = boneNameToIndex.find(boneName);
+				return i != boneNameToIndex.end() ? i->second : -1;
+			}
+
+			ArrayInternal<Bone> GetBoneArray() const override
+			{
+				return { bones.data(), bones.size() };
+			}
+
+			int32 GetLODCount() const override
+			{
+				return (int32) lods.size();
+			}
+
+			ILod& Lod(int32 index) override
+			{
+				return lods[index];
+			}
+		};
+
 		struct DollModel: IDollModelSupervisor
 		{
 			IdDollModel id;
+			cstr name = nullptr;
 
-			IdDollModel Id() override
+			IdDollModel Id() const override
 			{
 				return id;
 			}
 
-			virtual void Free() override
+			cstr Name() const override
+			{
+				return name;
+			}
+
+			void Free() override
 			{
 				delete this;
 			}
 
-			struct Transform
+			int32 SubModelCount() const override
 			{
-				Quat rotation;
-				Vec3 scale;
-				Vec3 translation;
-			};
+				return (int32) subModels.size();
+			}
 
-			struct Bone
+			const ISubModel& GetSubModel(int32 index) const override
 			{
-				int boneId;
-				int parentBoneId;
-				cstr boneName;
-				Transform transform;
-			};
-
-			struct Influence
-			{
-				int32 boneId = 0;
-				int32 weight = 0;
-			};
-
-			struct Triangle
-			{
-				// Vertex indices
-				int32 A;
-				int32 B;
-				int32 C;
-			};
-
-			struct Vertex
-			{
-				Vec3 position;
-				Vec2 uv;
-				Vec3 tangent;
-				Vec3 bitangent;
-				Vec3 normal;
-				RGBAb colour;
-
-				enum {MAX_INFLUENCES = 12};
-
-				Influence influences[MAX_INFLUENCES];
-			};
-
-			struct Section
-			{
-				int32 dollModelMaterialId;
-				std::vector<Triangle> triangles;
-			};
-
-			struct LOD
-			{
-				std::vector<Vertex> vertices;
-				std::vector<Section> sections;
-			};
-
-			struct SubModel
-			{
-				stringmap<size_t> boneNameToIndex;
-				std::vector<Bone> bones;
-				std::vector<LOD> lods;
-			};
+				return subModels[index];
+			}
 
 			std::vector<SubModel> subModels;
 
@@ -147,6 +173,8 @@ namespace Rococo::Dolls
 
 				subModels.resize(2);
 
+				subModels[0].name = "Body";
+				subModels[1].name = "Face";
 				LoadModel(sBody, subModels[0]);
 				LoadModel(sFace, subModels[1]);
 			}
@@ -169,14 +197,16 @@ namespace Rococo::Dolls
 
 			void LoadBones(cr_sex s, SubModel& model)
 			{
-				if (s.NumberOfElements() < 2)
+				if (s.NumberOfElements() < 3)
 				{
-					Throw(s, "Expecting at least 2 elements in a bones array defintion");
+					// Note, this guarantees at least one boune in the bone array, so the bone array is NEVER empty post construct
+					Throw(s, "Expecting at least three elements in a bones array defintion");
 				}
 
 				AssertAtomicLiteral(s[0], "Bones", "Expecting 'Bones'");
 
 				int boneCount = AssertGetIndex(s[1], "bone-count");
+
 				if (boneCount > MAX_BONES)
 				{
 					Throw(s[1], "Expecting (Bones <bone-count> ...), bone-count=%d > %d", boneCount, MAX_BONES);
@@ -343,9 +373,10 @@ namespace Rococo::Dolls
 
 			void LoadLODs(cr_sex s, SubModel& model)
 			{
-				if (s.NumberOfElements() < 2)
+				if (s.NumberOfElements() < 3)
 				{
-					Throw(s, "Expecting at least 2 elements (LODs <nLods> (LOD ...)(LOD ...))");
+					// Since there is always at least one LOD, then the lods array can never be empty post construct
+					Throw(s, "Expecting at least 3 elements (LODs <nLods> (LOD ...)(LOD ...))");
 				}
 
 				AssertAtomicLiteral(s[0], "LODs", "Expecting 'LODs'");
@@ -621,7 +652,7 @@ namespace Rococo::Dolls
 				delete this;
 			}
 
-			IDollModelSupervisor* CreateNewDoll(fstring s_expression, cstr sourceName, IdDollModel id)
+			DollModel* CreateNewDoll(fstring s_expression, cstr sourceName, IdDollModel id)
 			{
 				Auto<ISourceCode> src = s_parser->ProxySourceBuffer(s_expression, s_expression.length, { 1,1 }, sourceName);
 				Auto<ISParserTree> tree;
@@ -645,9 +676,10 @@ namespace Rococo::Dolls
 				{
 					try
 					{
-						AutoFree<IDollModelSupervisor> doll = CreateNewDoll(s_expression, sourceName, IdDollModel((int32) (dollModels.size() + 1)));
+						AutoFree<DollModel> doll = CreateNewDoll(s_expression, sourceName, IdDollModel((int32) (dollModels.size() + 1)));
 						dollModels.push_back(doll);
 						i.first->second = doll;
+						doll->name = i.first->first;
 						doll.Detach();
 					}
 					catch (...)

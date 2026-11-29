@@ -7,11 +7,82 @@
 
 namespace Rococo::Dolls
 {
+	namespace Geometry
+	{
+		struct Transform
+		{
+			Quat rotation;
+			Vec3 scale;
+			Vec3 translation;
+		};
+
+		struct Bone
+		{
+			int boneId;
+			int parentBoneId;
+			cstr boneName;
+			Transform transform;
+		};
+
+		struct Influence
+		{
+			int32 boneId = 0;
+			int32 weight = 0;
+		};
+
+		struct Triangle
+		{
+			// Vertex indices
+			int32 A;
+			int32 B;
+			int32 C;
+		};
+
+		struct Vertex
+		{
+			Vec3 position;
+			Vec2 uv;
+			Vec3 tangent;
+			Vec3 bitangent;
+			Vec3 normal;
+			RGBAb colour;
+
+			enum { MAX_INFLUENCES = 12 };
+
+			Influence influences[MAX_INFLUENCES];
+		};
+
+		ROCOCO_INTERFACE ISection
+		{
+			virtual int32 MaterialIndex() const = 0;
+			virtual ArrayInternal<Triangle> GetTriangleArray() const = 0;
+		};
+
+		ROCOCO_INTERFACE ILod
+		{
+			virtual ArrayInternal<Vertex> GetVertexArray() const = 0;
+			virtual int32 GetSectionCount() const = 0;
+			virtual const ISection& GetSection(int32 index) const = 0;
+		};
+
+		ROCOCO_INTERFACE ISubModel
+		{
+			virtual cstr Name() const = 0;
+			virtual int32 GetBoneIndex(cstr boneName) const = 0;
+			virtual int32 GetLODCount() const;
+			virtual ILod& Lod(int32 index) = 0;
+			virtual ArrayInternal<Bone> GetBoneArray() const = 0;
+		};
+	}
+
 	ROCOCO_ID(IdDollModel, int32, 0);
 
 	ROCOCO_INTERFACE IDollModel
 	{
-		virtual IdDollModel Id() = 0;
+		virtual IdDollModel Id() const = 0;
+		virtual cstr Name() const = 0;
+		virtual int32 SubModelCount() const = 0;
+		virtual const Geometry::ISubModel& GetSubModel(int32 index) const = 0;
 	};
 
 	ROCOCO_INTERFACE IDollModelSupervisor: IDollModel

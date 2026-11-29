@@ -241,6 +241,7 @@
     <ClInclude Include="..\..\source\rococo\include\third-party\rococo.sal.h">
       <Filter>third-party</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\source\rococo\include\rococo.mplat.dolls.h" />
   </ItemGroup>
   <ItemGroup>
     <Filter Include="3D">

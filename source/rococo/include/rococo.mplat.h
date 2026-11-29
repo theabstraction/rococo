@@ -776,6 +776,8 @@ namespace Rococo
 		Rococo::IECS& ECS;
 
 		Rococo::Dolls::IDollLoader& dollLoader;
+
+		Rococo::Dolls::IDollHouse& dollHouse;
 	};
 
 	struct PlatformData

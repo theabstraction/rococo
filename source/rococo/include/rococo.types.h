@@ -177,6 +177,12 @@ namespace Rococo
 	{
 	};
 
+	template<class T> struct ArrayInternal
+	{
+		const T* data;
+		size_t nElements;
+	};
+
 	template <class _Ty>
 	struct RemoveReference
 	{

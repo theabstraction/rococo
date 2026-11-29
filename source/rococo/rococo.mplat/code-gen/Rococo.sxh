@@ -426,7 +426,6 @@
 	(as.cpp Rococo.Graphics.IMeshBuilder)
 	(context factory Rococo.Graphics.IMeshBuilder)
 	(methods
-		(LoadDoll (const IString pingPathDollModel) -> (IdDollModel id))
 		(AddMesh (const Matrix4x4 transform)(IString sourceName))
 		(AddQuad (QuadVertices q))
 		(AddTriangleEx (const VertexTriangle t))
@@ -443,6 +442,17 @@
 		(Span (out Vec3 span)(IString fqName))
 	)
 	(factory Rococo.Graphics.MeshBuilder)
+)
+
+(interface
+	(as.sxy Rococo.Dolls.IDollHouse "mplat")
+	(as.cpp Rococo.Dolls.IDollHouse)
+	(context factory Rococo.Dolls.IDollHouse)
+	(methods
+		(LoadDoll (const IString pingPathDollModel) -> (IdDollModel id))
+		(AppendDollModelName (IStringBuilder sb)(IdDollModel id))
+	)
+	(factory Rococo.Dolls.DollHouse)
 )
 
 (interface

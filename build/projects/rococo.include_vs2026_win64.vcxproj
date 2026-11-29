@@ -254,6 +254,7 @@
     <ClInclude Include="..\..\source\rococo\include\rococo.memory.freelist.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.meshes.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.mouse.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.mplat.dolls.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.mplat.dynamic.inl" />
     <ClInclude Include="..\..\source\rococo\include\rococo.mplat.editors.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.mplat.h" />

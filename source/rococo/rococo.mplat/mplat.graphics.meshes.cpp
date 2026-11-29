@@ -73,10 +73,9 @@ namespace
 	  std::vector<BoneWeights> weights;
 	  std::vector<Triangle> physicsHull;
       IRenderer& renderer;
-	  IDollLoader& dollLoader;
 	  AutoFree<IExpandingBuffer> dollBuffer;
 
-      MeshBuilder(IRenderer& _renderer, IDollLoader& _dollLoader) : renderer(_renderer), dollLoader(_dollLoader)
+      MeshBuilder(IRenderer& _renderer) : renderer(_renderer)
       {
 		  dollBuffer = CreateExpandingBuffer(32_megabytes);
       }
@@ -90,30 +89,6 @@ namespace
 			  delete[] mesh->pVertexArray;
 			  delete[] mesh->pWeightArray;
 			  delete mesh;
-		  }
-	  }
-
-	  IdDollModel LoadDoll(const fstring& pingPath) override
-	  {
-		  U8FilePath sysPath;
-		  renderer.Installation().ConvertPingPathToSysPath(pingPath, OUT sysPath);
-
-		  U8FilePath canPath; // The cannonical path
-		  renderer.Installation().ConvertSysPathToPingPath(sysPath, OUT canPath);
-
-		  auto* existingDoll =dollLoader.Find(canPath);
-		  if (!existingDoll)
-		  {
-			  renderer.Installation().LoadResource(canPath, *dollBuffer, 256_megabytes);
-
-			  fstring s_expression = { (cstr)dollBuffer->GetData(), (int32)dollBuffer->Length() };
-
-			  auto& doll = dollLoader.LoadFromSExprString(s_expression, canPath);
-			  return doll.Id();
-		  }
-		  else
-		  {
-			  return existingDoll->Id();
 		  }
 	  }
 
@@ -520,9 +495,9 @@ namespace Rococo
 {
    namespace Graphics
    {
-      IMeshBuilderSupervisor* CreateMeshBuilder(IRenderer& renderer, Dolls::IDollLoader& dollLoader)
+      IMeshBuilderSupervisor* CreateMeshBuilder(IRenderer& renderer)
       {
-         return new MeshBuilder(renderer, dollLoader);
+         return new MeshBuilder(renderer);
       }
    }
 }

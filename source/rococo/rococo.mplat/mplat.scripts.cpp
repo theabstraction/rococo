@@ -172,6 +172,11 @@ Rococo::Graphics::IMeshBuilder* FactoryConstructRococoGraphicsMeshBuilder(Rococo
    return mb;
 }
 
+Rococo::Dolls::IDollHouse* FactoryConstructRococoDollsDollHouse(Rococo::Dolls::IDollHouse* dh)
+{
+	return dh;
+}
+
 Rococo::IInstallationManager* FactoryConstructRococoInstallation(Rococo::Platform* p)
 {
 	return &p->os.installationManager;
@@ -350,6 +355,7 @@ namespace Rococo
 						Graphics::Interop::AddNativeCalls_RococoGraphicsIMaterialBuilder(args.ss, &platform.graphics.materials);
 						Entities::Interop::AddNativeCalls_RococoEntitiesIRigBuilder(args.ss, &platform.world.rigs);
 						Graphics::Interop::AddNativeCalls_RococoGraphicsIMeshBuilder(args.ss, &platform.graphics.meshes);
+						Rococo::Dolls::Interop::AddNativeCalls_RococoDollsIDollHouse(args.ss, &platform.world.dollHouse);
 						Entities::Interop::AddNativeCalls_RococoEntitiesIMobiles(args.ss, &platform.world.mobiles);
 						Graphics::Interop::AddNativeCalls_RococoGraphicsICamera(args.ss, &platform.graphics.camera);
 						Graphics::Interop::AddNativeCalls_RococoGraphicsISceneBuilder(args.ss, &platform.graphics.scene.Builder());
