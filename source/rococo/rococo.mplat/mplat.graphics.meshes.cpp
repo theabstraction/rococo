@@ -73,11 +73,9 @@ namespace
 	  std::vector<BoneWeights> weights;
 	  std::vector<Triangle> physicsHull;
       IRenderer& renderer;
-	  AutoFree<IExpandingBuffer> dollBuffer;
 
       MeshBuilder(IRenderer& _renderer) : renderer(_renderer)
       {
-		  dollBuffer = CreateExpandingBuffer(32_megabytes);
       }
 
 	  ~MeshBuilder()

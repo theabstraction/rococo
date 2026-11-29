@@ -107,9 +107,14 @@ namespace Rococo::Dolls
 				return (int32) lods.size();
 			}
 
-			ILod& Lod(int32 index) override
+			const ILod& Lod(int32 index) const override
 			{
-				return lods[index];
+				size_t i = (size_t)index;
+				if (i >= lods.size())
+				{
+					Throw(0, "Bad Lod index %d", index);
+				}
+				return lods[i];
 			}
 		};
 
@@ -140,7 +145,12 @@ namespace Rococo::Dolls
 
 			const ISubModel& GetSubModel(int32 index) const override
 			{
-				return subModels[index];
+				size_t i = (size_t)index;
+				if (i >= subModels.size())
+				{
+					Throw(0, "Bad SubModels index %d", index);
+				}
+				return subModels[i];
 			}
 
 			std::vector<SubModel> subModels;

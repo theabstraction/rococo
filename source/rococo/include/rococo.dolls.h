@@ -70,7 +70,7 @@ namespace Rococo::Dolls
 			virtual cstr Name() const = 0;
 			virtual int32 GetBoneIndex(cstr boneName) const = 0;
 			virtual int32 GetLODCount() const;
-			virtual ILod& Lod(int32 index) = 0;
+			virtual const ILod& Lod(int32 index) const = 0;
 			virtual ArrayInternal<Bone> GetBoneArray() const = 0;
 		};
 	}
