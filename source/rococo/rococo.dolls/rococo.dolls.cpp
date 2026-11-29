@@ -76,6 +76,11 @@ namespace Rococo::Dolls
 
 			const ISection& GetSection(int32 index) const override
 			{
+				size_t i = (size_t)index;
+				if (i >= sections.size())
+				{
+					Throw(0, "Bad sections index %d", index);
+				}
 				return sections[index];
 			}
 		};
@@ -688,10 +693,10 @@ namespace Rococo::Dolls
 					try
 					{
 						AutoFree<DollModel> doll = CreateNewDoll(s_expression, sourceName, IdDollModel((int32) (dollModels.size() + 1)));
-						dollModels.push_back(doll);
-						i.first->second = doll;
 						doll->name = i.first->first;
+						i.first->second = doll;
 						onLoad(*doll);
+						dollModels.push_back(doll);				
 						doll.Detach();
 					}
 					catch (...)
