@@ -12,8 +12,8 @@
 #include <vector>
 #include <rococo.strings.h>
 #include <rococo.maths.h>
+#include <rococo.binaries.h>
 #include <rococo.functional.h>
-#include "../rococo.dolls/rococo.dolls.cache.h" // private to rococo.dolls, but ByteReader and ByteWriter are inline, so they can be tested directly
 
 namespace Rococo
 {
@@ -2765,24 +2765,25 @@ namespace CacheTests
 
 	void TestByteReader()
 	{
-		using Dolls::Cache::ByteReader;
-		using Dolls::Cache::ByteWriter;
+		using namespace Rococo::IO;
 
-		ByteWriter w;
+		AutoFree<IBinaryCacheWriterSupervisor> wOwner(CreateBinaryCacheWriter());
+		IBinaryCacheWriter& w = *wOwner;
 		w.U8(7);
 		w.U16(0x1234);
 		w.U32(0xDEADBEEF);
 		w.I32(-5);
 		w.U64(0x0123456789ABCDEFull);
 		w.F32(1.5f);
-		w.Name("bone");
+		w.Name("bone", 255);
 		w.Count(3);
 
 		// Every prefix of the data has to fail somewhere in the sequence of reads, and never read beyond the prefix
 		for (size_t n = 0; n <= w.Size(); n++)
 		{
 			std::vector<uint8> exact(w.Data(), w.Data() + n); // the vector is exactly as long as the data, so an overread is visible to a memory checker
-			ByteReader r(exact.data(), exact.size());
+			AutoFree<IBinaryCacheReaderSupervisor> rOwner(CreateBinaryCacheReader(exact.data(), exact.size()));
+			IBinaryCacheReader& r = *rOwner;
 
 			bool valuesOk = true;
 			bool threw = Throws([&r, &valuesOk]()
@@ -2804,11 +2805,13 @@ namespace CacheTests
 
 		// With three bytes after the count, every read succeeds
 		{
-			ByteWriter full;
+			AutoFree<IBinaryCacheWriterSupervisor> fullOwner(CreateBinaryCacheWriter());
+			IBinaryCacheWriter& full = *fullOwner;
 			full.Raw(w.Data(), w.Size());
 			full.U8(1); full.U8(2); full.U8(3);
 			std::vector<uint8> exact(full.Data(), full.Data() + full.Size());
-			ByteReader r(exact.data(), exact.size());
+			AutoFree<IBinaryCacheReaderSupervisor> rOwner(CreateBinaryCacheReader(exact.data(), exact.size()));
+			IBinaryCacheReader& r = *rOwner;
 			VALIDATE(r.U8() == 7);
 			VALIDATE(r.U16() == 0x1234);
 			VALIDATE(r.U32() == 0xDEADBEEF);
@@ -2822,14 +2825,16 @@ namespace CacheTests
 
 		// Counts are checked against the bytes that remain by division, so products that overflow cannot get through
 		{
-			ByteWriter c;
+			AutoFree<IBinaryCacheWriterSupervisor> cOwner(CreateBinaryCacheWriter());
+			IBinaryCacheWriter& c = *cOwner;
 			c.U32(0xFFFFFFFFu);
 			c.U32(0x40000001u);
 			c.U32(0x20000000u);
 			c.U32(2);
 			c.U8(1); c.U8(2); c.U8(3); c.U8(4); c.U8(5); c.U8(6); c.U8(7); c.U8(8);
 			std::vector<uint8> exact(c.Data(), c.Data() + c.Size());
-			ByteReader r(exact.data(), exact.size());
+			AutoFree<IBinaryCacheReaderSupervisor> rOwner(CreateBinaryCacheReader(exact.data(), exact.size()));
+			IBinaryCacheReader& r = *rOwner;
 			VALIDATE(Throws([&r]() { (void) r.Count(1, "a"); }));
 			VALIDATE(Throws([&r]() { (void) r.Count(4, "b"); }));
 			VALIDATE(Throws([&r]() { (void) r.Count(8, "c"); }));
@@ -2840,29 +2845,34 @@ namespace CacheTests
 
 		// Names: lengths beyond the data, zero lengths and embedded zeros
 		{
-			ByteWriter n;
+			AutoFree<IBinaryCacheWriterSupervisor> nOwner(CreateBinaryCacheWriter());
+			IBinaryCacheWriter& n = *nOwner;
 			n.U16(5); n.U8('a'); n.U8('b');
 			std::vector<uint8> exact(n.Data(), n.Data() + n.Size());
-			ByteReader r(exact.data(), exact.size());
+			AutoFree<IBinaryCacheReaderSupervisor> rOwner(CreateBinaryCacheReader(exact.data(), exact.size()));
+			IBinaryCacheReader& r = *rOwner;
 			VALIDATE(Throws([&r]() { (void) r.Name(); }));
 		}
 
 		{
 			std::vector<uint8> exact = { 0, 0 };
-			ByteReader r(exact.data(), exact.size());
+			AutoFree<IBinaryCacheReaderSupervisor> rOwner(CreateBinaryCacheReader(exact.data(), exact.size()));
+			IBinaryCacheReader& r = *rOwner;
 			VALIDATE(Throws([&r]() { (void) r.Name(); }));
 		}
 
 		{
 			std::vector<uint8> exact = { 3, 0, 'a', 0, 'b' };
-			ByteReader r(exact.data(), exact.size());
+			AutoFree<IBinaryCacheReaderSupervisor> rOwner(CreateBinaryCacheReader(exact.data(), exact.size()));
+			IBinaryCacheReader& r = *rOwner;
 			VALIDATE(Throws([&r]() { (void) r.Name(); }));
 		}
 
 		// Trailing bytes
 		{
 			std::vector<uint8> exact = { 1, 2 };
-			ByteReader r(exact.data(), exact.size());
+			AutoFree<IBinaryCacheReaderSupervisor> rOwner(CreateBinaryCacheReader(exact.data(), exact.size()));
+			IBinaryCacheReader& r = *rOwner;
 			(void) r.U8();
 			VALIDATE(Throws([&r]() { r.ExpectEnd(); }));
 			(void) r.U8();
@@ -2871,22 +2881,92 @@ namespace CacheTests
 
 		// Floats must be finite
 		{
-			ByteWriter f;
+			AutoFree<IBinaryCacheWriterSupervisor> fOwner(CreateBinaryCacheWriter());
+			IBinaryCacheWriter& f = *fOwner;
 			f.F32(std::numeric_limits<float>::quiet_NaN());
 			f.F32(std::numeric_limits<float>::infinity());
 			f.F32(-std::numeric_limits<float>::infinity());
 			std::vector<uint8> exact(f.Data(), f.Data() + f.Size());
-			ByteReader r(exact.data(), exact.size());
+			AutoFree<IBinaryCacheReaderSupervisor> rOwner(CreateBinaryCacheReader(exact.data(), exact.size()));
+			IBinaryCacheReader& r = *rOwner;
 			VALIDATE(Throws([&r]() { (void) r.F32(); }));
 			VALIDATE(Throws([&r]() { (void) r.F32(); }));
 			VALIDATE(Throws([&r]() { (void) r.F32(); }));
 		}
 
+		// Bulk reads are checked before anything is stored, and by division
+		{
+			AutoFree<IBinaryCacheWriterSupervisor> bulkOwner(CreateBinaryCacheWriter());
+			IBinaryCacheWriter& bulk = *bulkOwner;
+			const float values[3] = { 1.0f, -2.5f, 3.25f };
+			bulk.Floats(values, 3);
+			bulk.U8(9); bulk.U8(8);
+			std::vector<uint8> exact(bulk.Data(), bulk.Data() + bulk.Size());
+			AutoFree<IBinaryCacheReaderSupervisor> rOwner(CreateBinaryCacheReader(exact.data(), exact.size()));
+			IBinaryCacheReader& r = *rOwner;
+
+			float got[3] = { 0, 0, 0 };
+			VALIDATE(Throws([&r, &got]() { r.Floats(got, 4); })); // 4 floats, but only 3 and 2 bytes
+			VALIDATE(Throws([&r, &got]() { r.Floats(got, (size_t)-1); }));
+			VALIDATE(Throws([&r, &got]() { r.Floats(got, ((size_t)-1) / sizeof(float) + 1); })); // count * 4 would wrap to 0 or a small number
+			VALIDATE(r.Remaining() == exact.size()); // none of those failed reads consumed anything
+			r.Floats(got, 3);
+			VALIDATE(got[0] == 1.0f && got[1] == -2.5f && got[2] == 3.25f);
+			uint8 two[2] = { 0, 0 };
+			VALIDATE(Throws([&r, &two]() { r.Bytes(two, 3); }));
+			VALIDATE(Throws([&r, &two]() { r.Bytes(two, (size_t)-1); }));
+			r.Bytes(two, 2);
+			VALIDATE(two[0] == 9 && two[1] == 8);
+			r.ExpectEnd();
+			r.Floats(got, 0);
+			r.Bytes(two, 0);
+
+			// Bulk int32 reads are checked in the same way. 8 bytes available here
+			{
+				AutoFree<IBinaryCacheWriterSupervisor> iOwner(CreateBinaryCacheWriter());
+				const int32 ints[2] = { -7, 0x7FFFFFFF };
+				iOwner->I32s(ints, 2);
+				std::vector<uint8> exactInts(iOwner->Data(), iOwner->Data() + iOwner->Size());
+				AutoFree<IBinaryCacheReaderSupervisor> iReader(CreateBinaryCacheReader(exactInts.data(), exactInts.size()));
+				int32 gotInts[3] = { 0, 0, 0 };
+				VALIDATE(Throws([&iReader, &gotInts]() { iReader->I32s(gotInts, 3); }));
+				VALIDATE(Throws([&iReader, &gotInts]() { iReader->I32s(gotInts, (size_t)-1); }));
+				VALIDATE(Throws([&iReader, &gotInts]() { iReader->I32s(gotInts, ((size_t)-1) / sizeof(int32) + 1); }));
+				VALIDATE(iReader->Remaining() == 8);
+				iReader->I32s(gotInts, 2);
+				VALIDATE(gotInts[0] == -7 && gotInts[1] == 0x7FFFFFFF);
+				iReader->I32s(gotInts, 0);
+				iReader->ExpectEnd();
+			}
+
+			// A non finite float anywhere in a bulk read is refused
+			AutoFree<IBinaryCacheWriterSupervisor> badOwner(CreateBinaryCacheWriter());
+			const float bad[3] = { 1.0f, 2.0f, std::numeric_limits<float>::quiet_NaN() };
+			badOwner->Floats(bad, 3);
+			AutoFree<IBinaryCacheReaderSupervisor> badReader(CreateBinaryCacheReader(badOwner->Data(), badOwner->Size()));
+			VALIDATE(Throws([&badReader, &got]() { badReader->Floats(got, 3); }));
+		}
+
+		// The writer cannot patch beyond what it has written, including offsets that would wrap
+		{
+			AutoFree<IBinaryCacheWriterSupervisor> pOwner(CreateBinaryCacheWriter());
+			IBinaryCacheWriter& p = *pOwner;
+			VALIDATE(Throws([&p]() { p.Patch64(0, 1); })); // nothing written yet
+			p.U64(0);
+			p.Patch64(0, 0x1122334455667788ull);
+			VALIDATE(Throws([&p]() { p.Patch64(1, 1); }));
+			VALIDATE(Throws([&p]() { p.Patch64((size_t)-4, 1); }));
+			VALIDATE(Throws([&p]() { p.Patch64((size_t)-1, 1); }));
+			AutoFree<IBinaryCacheReaderSupervisor> rOwner(CreateBinaryCacheReader(p.Data(), p.Size()));
+			VALIDATE(rOwner->U64() == 0x1122334455667788ull);
+		}
+
 		// The writer refuses names that the reader would refuse
 		{
-			ByteWriter n;
-			VALIDATE(Throws([&n]() { n.Name(""); }));
-			VALIDATE(Throws([&n]() { n.Name(nullptr); }));
+			AutoFree<IBinaryCacheWriterSupervisor> nOwner(CreateBinaryCacheWriter());
+			IBinaryCacheWriter& n = *nOwner;
+			VALIDATE(Throws([&n]() { n.Name("", 255); }));
+			VALIDATE(Throws([&n]() { n.Name(nullptr, 255); }));
 		}
 	}
 

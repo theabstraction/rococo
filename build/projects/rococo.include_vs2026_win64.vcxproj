@@ -207,6 +207,7 @@
     <ClInclude Include="..\..\source\rococo\include\rococo.auto-complete.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.auto-release.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.bakes.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.binaries.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.cfgs.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.clock.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.compiler.options.h" />

@@ -7,6 +7,7 @@
 #include <rococo.strings.h>
 #include <rococo.functional.h>
 #include <rococo.maths.h>
+#include <rococo.binaries.h>
 #include <vector>
 #include <math.h>
 #include <stdlib.h>
@@ -14,6 +15,7 @@
 using namespace Rococo::Sex;
 using namespace Rococo::Strings;
 using namespace Rococo::Dolls::Animation;
+using namespace Rococo::IO;
 
 // The animation importer. It follows the doll loader in rococo.dolls.cpp: the s-expression file is parsed and validated
 // into immutable objects behind interfaces, and the loader caches them by source name and by id.
@@ -34,7 +36,7 @@ namespace Rococo::Dolls
 {
 	namespace Impl::Anim
 	{
-		enum { MAX_BONES = 1024, MAX_FRAMES = 65'536 };
+		enum { MAX_BONES = 1024, MAX_FRAMES = 65'536, MAX_NAME_LENGTH = 255};
 
 		// These are deliberately local to this file, the equivalents in rococo.dolls.cpp are not shared through a header.
 		// Anything that is not a clean integer is an error
@@ -426,7 +428,7 @@ namespace Rococo::Dolls
 
 			enum { MIN_CHANNEL_BYTES = 2 + 1 + 4, FRAME_BYTES = 40 };
 
-			void ReadBinary(Cache::ByteReader& r)
+			void ReadBinary(IBinaryCacheReader& r)
 			{
 				sequenceName = r.Name();
 
@@ -486,16 +488,19 @@ namespace Rococo::Dolls
 					for (uint32 k = 0; k < nKeys; k++)
 					{
 						Frame& frame = channel.frames[k];
-						r.Floats(&frame.position.x, 3);
-						r.Floats(&frame.rotation.v.x, 4);
-						r.Floats(&frame.scale.x, 3);
+						float f[10]; // one bulk read for the key, to avoid a virtual call per attribute
+						r.Floats(f, 10);
+						frame.position = { f[0], f[1], f[2] };
+						frame.rotation.v = { f[3], f[4], f[5] };
+						frame.rotation.s = f[6];
+						frame.scale = { f[7], f[8], f[9] };
 					}
 				}
 			}
 
-			void WriteBinary(Cache::ByteWriter& w) const
+			void WriteBinary(IBinaryCacheWriter& w) const
 			{
-				w.Name(sequenceName);
+				w.Name(sequenceName, MAX_NAME_LENGTH);
 				w.F32(duration);
 				w.F32(framesPerSecond);
 				w.U32((uint32)frameCount);
@@ -503,7 +508,7 @@ namespace Rococo::Dolls
 
 				for (const DollBoneChannel& channel : channels)
 				{
-					w.Name(channel.boneName);
+					w.Name(channel.boneName, MAX_NAME_LENGTH);
 					w.Count(channel.frames.size());
 					for (const Frame& frame : channel.frames)
 					{
@@ -654,13 +659,13 @@ namespace Rococo::Dolls
 					animation = loader.CreateNewAnimation(s_expression, sourceName, id);
 				}
 
-				void ReadBinary(Cache::ByteReader& payload) override
+				void ReadBinary(IBinaryCacheReader& payload) override
 				{
 					animation = new DollAnimation(id);
 					animation->ReadBinary(payload);
 				}
 
-				void WriteBinary(Cache::ByteWriter& payload) override
+				void WriteBinary(IBinaryCacheWriter& payload) override
 				{
 					animation->WriteBinary(payload);
 				}

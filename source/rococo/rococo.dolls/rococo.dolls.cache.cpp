@@ -1,6 +1,7 @@
 #include "rococo.dolls.cache.h"
 #include <rococo.os.h>
 #include <rococo.strings.h>
+#include <rococo.binaries.h>
 
 // The binary cache of the s-expression assets. See rococo.dolls.cache.h for the file layout.
 //
@@ -10,6 +11,8 @@
 // The second rule is for the case where an older source file replaces a newer one (a copy that preserves times, a revert in version control), which can leave the binary newer than a source that it was not made from.
 // The source is stamped before it is read, so if the source changes after that, the binary records the earlier stamp and is rejected the next time.
 
+using namespace Rococo::IO;
+
 namespace Rococo::Dolls::Cache
 {
 	static void Require(bool condition, cstr message)
@@ -17,7 +20,12 @@ namespace Rococo::Dolls::Cache
 		if (!condition) Throw(0, "Binary cache: %s", message);
 	}
 
-	void WriteHeader(ByteWriter& w, uint32 magic)
+	uint32 LayoutGuard()
+	{
+		return ((uint32)sizeof(Geometry::Vertex) << 16) | ((uint32)sizeof(Geometry::Bone) << 8) | (uint32)sizeof(Animation::Frame);
+	}
+
+	void WriteHeader(IBinaryCacheWriter& w, uint32 magic)
 	{
 		w.U32(magic);
 		w.U32(BYTE_ORDER_MARK);
@@ -28,29 +36,29 @@ namespace Rococo::Dolls::Cache
 		w.U64(0); // payload length, patched by FinishHeader
 	}
 
-	void FinishHeader(ByteWriter& w, const IO::FileStamp& source)
+	void FinishHeader(IBinaryCacheWriter& w, const IO::FileStamp& source)
 	{
 		w.Patch64(16, source.length);
 		w.Patch64(24, source.writeTime);
 		w.Patch64(32, (uint64)(w.Size() - HEADER_SIZE));
 	}
 
-	ByteReader OpenPayload(const uint8* file, size_t fileLength, uint32 magic, const IO::FileStamp& source)
+	IBinaryCacheReaderSupervisor* OpenPayload(const uint8* file, size_t fileLength, uint32 magic, const IO::FileStamp& source)
 	{
 		Require(fileLength >= HEADER_SIZE, "file shorter than a header");
 
-		ByteReader header(file, HEADER_SIZE);
-		Require(header.U32() == magic, "wrong magic number");
-		Require(header.U32() == BYTE_ORDER_MARK, "wrong byte order");
-		Require(header.U32() == FORMAT_VERSION, "wrong format version");
-		Require(header.U32() == LayoutGuard(), "built for different data structures");
-		Require(header.U64() == source.length, "source length has changed");
-		Require(header.U64() == source.writeTime, "source write time has changed");
+		AutoFree<IBinaryCacheReaderSupervisor> header(CreateBinaryCacheReader(file, HEADER_SIZE));
+		Require(header->U32() == magic, "wrong magic number");
+		Require(header->U32() == BYTE_ORDER_MARK, "wrong byte order");
+		Require(header->U32() == FORMAT_VERSION, "wrong format version");
+		Require(header->U32() == LayoutGuard(), "built for different data structures");
+		Require(header->U64() == source.length, "source length has changed");
+		Require(header->U64() == source.writeTime, "source write time has changed");
 
-		uint64 payloadLength = header.U64();
+		uint64 payloadLength = header->U64();
 		Require(payloadLength == (uint64)fileLength - HEADER_SIZE, "payload length does not match the file length");
 
-		return ByteReader(file + HEADER_SIZE, fileLength - HEADER_SIZE);
+		return CreateBinaryCacheReader(file + HEADER_SIZE, fileLength - HEADER_SIZE);
 	}
 
 	bool TryBuildBinaryPaths(crwstr sourceSysPath, const wchar_t* sourceSuffix, WideFilePath& binaryPath, WideFilePath& tempPath)
@@ -109,9 +117,9 @@ namespace Rococo::Dolls::Cache
 			installation.OS().LoadAbsolute(binaryPath, buffer, maxLength);
 
 			// The file may have changed between the stamp and the read, so the length that was read is validated, not the length that was stamped
-			ByteReader payload = OpenPayload((const uint8*)buffer.GetData(), (size_t)buffer.Length(), kind.magic, sourceStamp);
-			codec.ReadBinary(payload);
-			payload.ExpectEnd();
+			AutoFree<IBinaryCacheReaderSupervisor> payload(OpenPayload((const uint8*)buffer.GetData(), (size_t)buffer.Length(), kind.magic, sourceStamp));
+			codec.ReadBinary(*payload);
+			payload->ExpectEnd();
 			return true;
 		}
 		catch (IException&)
@@ -128,14 +136,14 @@ namespace Rococo::Dolls::Cache
 
 		try
 		{
-			ByteWriter writer;
-			WriteHeader(writer, kind.magic);
-			codec.WriteBinary(writer);
-			FinishHeader(writer, sourceStamp);
+			AutoFree<IBinaryCacheWriterSupervisor> writer(CreateBinaryCacheWriter());
+			WriteHeader(*writer, kind.magic);
+			codec.WriteBinary(*writer);
+			FinishHeader(*writer, sourceStamp);
 
 			// Write beside the target, then replace the target in one step, so that a reader never sees a partly written file
 			tempMayExist = true;
-			IO::SaveBinaryFile(tempPath, writer.Data(), writer.Size());
+			IO::SaveBinaryFile(tempPath, writer->Data(), writer->Size());
 
 			if (IO::TryReplaceFile(tempPath, binaryPath))
 			{

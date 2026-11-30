@@ -6,17 +6,21 @@
 #include <rococo.hashtable.h>
 #include <rococo.strings.h>
 #include <rococo.functional.h>
+#include <rococo.binaries.h>
 #include <vector>
 #include <rococo.io.h>
 
 using namespace Rococo::Sex;
 using namespace Rococo::Strings;
 using namespace Rococo::Dolls::Geometry;
+using namespace Rococo::IO;
 
 namespace Rococo::Dolls
 {
 	namespace Impl
 	{
+		enum { MAX_NAME_LENGTH = 255 };
+
 		int AssertGetIndex(cr_sex s, cstr err)
 		{
 			if (!IsAtomic(s))
@@ -701,14 +705,14 @@ namespace Rococo::Dolls
 				MIN_TRIANGLE_BYTES = 12
 			};
 
-			static void ReadTransformBinary(Cache::ByteReader& r, Transform& t)
+			static void ReadTransformBinary(IBinaryCacheReader& r, Transform& t)
 			{
 				r.Floats(&t.rotation.v.x, 4);
 				r.Floats(&t.scale.x, 3);
 				r.Floats(&t.translation.x, 3);
 			}
 
-			static void ReadSubModelBinary(Cache::ByteReader& r, SubModel& model)
+			static void ReadSubModelBinary(IBinaryCacheReader& r, SubModel& model)
 			{
 				uint32 nBones = r.Count(MIN_BONE_BYTES, "bone count");
 				if (nBones < 1 || nBones > MAX_BONES)
@@ -754,7 +758,7 @@ namespace Rococo::Dolls
 				}
 			}
 
-			static void ReadLodBinary(Cache::ByteReader& r, LOD& lod, uint32 nBones)
+			static void ReadLodBinary(IBinaryCacheReader& r, LOD& lod, uint32 nBones)
 			{
 				uint32 nVertices = r.Count(MIN_VERTEX_BYTES, "vertex count");
 				if (nVertices < 1)
@@ -767,17 +771,24 @@ namespace Rococo::Dolls
 				for (uint32 i = 0; i < nVertices; i++)
 				{
 					Vertex& v = lod.vertices[i];
-					r.Floats(&v.position.x, 3);
-					r.Floats(&v.uv.x, 2);
-					r.Floats(&v.tangent.x, 3);
-					r.Floats(&v.bitangent.x, 3);
-					r.Floats(&v.normal.x, 3);
-					v.colour.red = r.U8();
-					v.colour.green = r.U8();
-					v.colour.blue = r.U8();
-					v.colour.alpha = r.U8();
 
-					uint32 nInfluences = r.U8();
+					// One bulk read for the 14 floats, so as to avoid a virtual call per attribute
+					float attributes[14];
+					r.Floats(attributes, 14);
+					v.position = { attributes[0], attributes[1], attributes[2] };
+					v.uv = { attributes[3], attributes[4] };
+					v.tangent = { attributes[5], attributes[6], attributes[7] };
+					v.bitangent = { attributes[8], attributes[9], attributes[10] };
+					v.normal = { attributes[11], attributes[12], attributes[13] };
+
+					uint8 rgbaAndInfluenceCount[5];
+					r.Bytes(rgbaAndInfluenceCount, 5);
+					v.colour.red = rgbaAndInfluenceCount[0];
+					v.colour.green = rgbaAndInfluenceCount[1];
+					v.colour.blue = rgbaAndInfluenceCount[2];
+					v.colour.alpha = rgbaAndInfluenceCount[3];
+
+					uint32 nInfluences = rgbaAndInfluenceCount[4];
 					if (nInfluences < 1 || nInfluences > (uint32)Vertex::MAX_INFLUENCES)
 					{
 						Throw(0, "Binary cache: %u influences in vertex %u", nInfluences, i);
@@ -785,10 +796,13 @@ namespace Rococo::Dolls
 
 					// 12 influences of 8 bytes at most, so the sum cannot overflow an int32 when each weight is capped at 100,000
 					int32 weightSum = 0;
+					int32 pairs[2 * Vertex::MAX_INFLUENCES]; // nInfluences is no more than MAX_INFLUENCES, by the check above
+					r.I32s(pairs, 2 * nInfluences);
+
 					for (uint32 k = 0; k < nInfluences; k++)
 					{
-						int32 boneId = r.I32();
-						int32 weight = r.I32();
+						int32 boneId = pairs[2 * k];
+						int32 weight = pairs[2 * k + 1];
 						if (boneId < 0 || (uint32)boneId >= nBones)
 						{
 							Throw(0, "Binary cache: bone %d in vertex %u", boneId, i);
@@ -827,21 +841,31 @@ namespace Rococo::Dolls
 					uint32 nTriangles = r.Count(MIN_TRIANGLE_BYTES, "triangle count");
 					section.triangles.resize(nTriangles);
 
-					for (uint32 k = 0; k < nTriangles; k++)
+					// Triangles are read in chunks, to avoid a virtual call per triangle
+					enum { TRIANGLES_PER_CHUNK = 256 };
+					int32 chunk[3 * TRIANGLES_PER_CHUNK];
+
+					for (uint32 k = 0; k < nTriangles; )
 					{
-						int32 a = r.I32();
-						int32 b = r.I32();
-						int32 c = r.I32();
-						if ((uint32)a >= nVertices || (uint32)b >= nVertices || (uint32)c >= nVertices)
+						uint32 nInChunk = nTriangles - k < (uint32)TRIANGLES_PER_CHUNK ? nTriangles - k : (uint32)TRIANGLES_PER_CHUNK;
+						r.I32s(chunk, 3 * (size_t)nInChunk);
+
+						for (uint32 m = 0; m < nInChunk; m++, k++)
 						{
-							Throw(0, "Binary cache: triangle %u of section %u has a vertex index out of range", k, i);
+							int32 a = chunk[3 * m];
+							int32 b = chunk[3 * m + 1];
+							int32 c = chunk[3 * m + 2];
+							if ((uint32)a >= nVertices || (uint32)b >= nVertices || (uint32)c >= nVertices)
+							{
+								Throw(0, "Binary cache: triangle %u of section %u has a vertex index out of range", k, i);
+							}
+							section.triangles[k] = { a, b, c };
 						}
-						section.triangles[k] = { a, b, c };
 					}
 				}
 			}
 
-			void ReadBinary(Cache::ByteReader& r)
+			void ReadBinary(IBinaryCacheReader& r)
 			{
 				uint32 nSubModels = r.U32();
 				if (nSubModels != 2)
@@ -853,20 +877,20 @@ namespace Rococo::Dolls
 				ReadSubModelBinary(r, subModels[1]);
 			}
 
-			static void WriteTransformBinary(Cache::ByteWriter& w, const Transform& t)
+			static void WriteTransformBinary(IBinaryCacheWriter& w, const Transform& t)
 			{
 				w.Floats(&t.rotation.v.x, 4);
 				w.Floats(&t.scale.x, 3);
 				w.Floats(&t.translation.x, 3);
 			}
 
-			static void WriteSubModelBinary(Cache::ByteWriter& w, const SubModel& model)
+			static void WriteSubModelBinary(IBinaryCacheWriter& w, const SubModel& model)
 			{
 				w.Count(model.bones.size());
 				for (const Bone& bone : model.bones)
 				{
 					w.I32(bone.parentBoneId);
-					w.Name(bone.boneName);
+					w.Name(bone.boneName, MAX_NAME_LENGTH);
 					WriteTransformBinary(w, bone.transform);
 				}
 
@@ -919,7 +943,7 @@ namespace Rococo::Dolls
 				}
 			}
 
-			void WriteBinary(Cache::ByteWriter& w) const
+			void WriteBinary(IBinaryCacheWriter& w) const
 			{
 				w.U32((uint32)subModels.size());
 				for (const SubModel& model : subModels)
@@ -1012,13 +1036,13 @@ namespace Rococo::Dolls
 					doll = loader.CreateNewDoll(s_expression, sourceName, id);
 				}
 
-				void ReadBinary(Cache::ByteReader& payload) override
+				void ReadBinary(IBinaryCacheReader& payload) override
 				{
 					doll = new DollModel(id);
 					doll->ReadBinary(payload);
 				}
 
-				void WriteBinary(Cache::ByteWriter& payload) override
+				void WriteBinary(IBinaryCacheWriter& payload) override
 				{
 					doll->WriteBinary(payload);
 				}

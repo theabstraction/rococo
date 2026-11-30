@@ -20,6 +20,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.util\rococo.windows.ide.stdout.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.util\sha256.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.util\win32.marshalling.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.util\rococo.binaries.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\source\rococo\rococo.util\rococo.char16.inl" />

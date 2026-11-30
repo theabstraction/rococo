@@ -309,3 +309,4 @@ namespace Rococo::Dolls
 
 	[[nodiscard]] ROCOCO_DOLLS_API IAnimationPortfolioLibrarySupervisor* CreateAnimationPortfolioLibrary();
 }
+
