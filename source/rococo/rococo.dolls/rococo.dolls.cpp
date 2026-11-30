@@ -173,7 +173,7 @@ namespace Rococo::Dolls
 				AssertCompound(s);
 				if (s.NumberOfElements() != 6)
 				{
-					Throw(s, "Expecting 3 elements (Sexy.Doll (Version ...)(Units ...) (Space ...)(Body ...) (Face...))");
+					Throw(s, "Expecting 6 elements (Sexy.Doll (Version ...)(Units ...) (Space ...)(Body ...) (Face...))");
 				}
 
 				AssertAtomicLiteral(s[0], "Sexy.Doll", "Expecting 'Sexy.Doll'");
@@ -192,7 +192,7 @@ namespace Rococo::Dolls
 				{
 					Throw(sUnits, "Expecting 2 elements (Units metres)");
 				}
-				AssertAtomicLiteral(sUnits[0], "Units", "Expectin 'Units'");
+				AssertAtomicLiteral(sUnits[0], "Units", "Expecting 'Units'");
 				AssertAtomicLiteral(sUnits[1], "metres", "Expecting 'metres'");
 
 				cr_sex sSpace = s[3];
@@ -206,6 +206,16 @@ namespace Rococo::Dolls
 
 				cr_sex sBody = s[4];
 				cr_sex sFace = s[5];
+
+				if (sBody.NumberOfElements() < 1)
+				{
+					Throw(sBody, "Expecting at least 1 elements for (Body ...)");
+				}
+
+				if (sFace.NumberOfElements() < 1)
+				{
+					Throw(sFace, "Expecting at least 1 elements for (Face ...)");
+				}
 
 				AssertAtomicLiteral(sBody[0], "Body", "Expecting 'Body'");
 				AssertAtomicLiteral(sFace[0], "Face", "Expecting 'Face'");
@@ -295,7 +305,7 @@ namespace Rococo::Dolls
 				auto i = model.boneNameToIndex.insert(boneName, index);
 				if (!i.second)
 				{
-					Throw(s[2], "Duplicate bone name. Previous index = %llu", i.first->second);
+					Throw(s[2], "Duplicate bone name. Previous index = %d", i.first->second);
 				}
 
 				AssertAtomicLiteral(s[3], "child-of", "Expecting 'child-of'");
