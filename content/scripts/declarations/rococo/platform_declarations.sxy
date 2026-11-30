@@ -1622,3 +1622,15 @@
 
 (function IWorldBuilderNew541  (Pointer hObject)(Sys.SI.Metres span)(Sys.SI.Metres minSpan) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 11535))
 (alias IWorldBuilderNew541 Rococo.Native.IWorldBuilderNew)
+
+(function IDollHouseLoadAnimation542  (Pointer hObject)(const Sys.Type.IString pingPathAnimation) -> (Float32 durationSeconds) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 8804))
+(alias IDollHouseLoadAnimation542 Rococo.Dolls.Native.IDollHouseLoadAnimation)
+
+(function IDollHousePlayAnimation543  (Pointer hObject)(Rococo.ROID entityId)(Sys.Type.IString pingPathAnimation)(Bool loop)(Float32 speed) -> (Int32 matchedBones) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 8805))
+(alias IDollHousePlayAnimation543 Rococo.Dolls.Native.IDollHousePlayAnimation)
+
+(function IDollHouseStopAnimation544  (Pointer hObject)(Rococo.ROID entityId) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 8806))
+(alias IDollHouseStopAnimation544 Rococo.Dolls.Native.IDollHouseStopAnimation)
+
+(function IDollHouseSetAnimationTime545  (Pointer hObject)(Rococo.ROID entityId)(Float32 seconds) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 8807))
+(alias IDollHouseSetAnimationTime545 Rococo.Dolls.Native.IDollHouseSetAnimationTime)

@@ -180,6 +180,8 @@ namespace Rococo::Dolls::Skinning
 		std::vector<Matrix4x4> bindLocal;
 		std::vector<Matrix4x4> inverseBindWorld;
 		std::vector<Matrix4x4> rotationDelta;
+		std::vector<Matrix4x4> localOverride;
+		std::vector<uint8> hasLocalOverride;
 		std::vector<Matrix4x4> world; // scratch
 		std::vector<Vec3> bindOrigins;
 
@@ -190,6 +192,8 @@ namespace Rococo::Dolls::Skinning
 			bindLocal.resize(n);
 			inverseBindWorld.resize(n);
 			rotationDelta.assign(n, Matrix4x4::Identity());
+			localOverride.assign(n, Matrix4x4::Identity());
+			hasLocalOverride.assign(n, 0);
 			world.resize(n);
 			bindOrigins.resize(n);
 
@@ -242,6 +246,28 @@ namespace Rococo::Dolls::Skinning
 		void ResetPose() override
 		{
 			rotationDelta.assign(parents.size(), Matrix4x4::Identity());
+			hasLocalOverride.assign(parents.size(), 0);
+		}
+
+		void ValidateBone(cstr functionName, int32 bone) const
+		{
+			if (bone < 0 || bone >= BoneCount())
+			{
+				Throw(0, "SkeletonPose::%s: bone index %d was not in the range 0 to %d", functionName, bone, BoneCount() - 1);
+			}
+		}
+
+		void SetLocalTransform(int32 bone, const Transform& local) override
+		{
+			ValidateBone("SetLocalTransform", bone);
+			localOverride[bone] = MatrixFromTransform(local);
+			hasLocalOverride[bone] = 1;
+		}
+
+		void ClearLocalTransform(int32 bone) override
+		{
+			ValidateBone("ClearLocalTransform", bone);
+			hasLocalOverride[bone] = 0;
 		}
 
 		void SetRotation(int32 bone, const Matrix4x4& rotation) override
@@ -257,7 +283,7 @@ namespace Rococo::Dolls::Skinning
 		{
 			for (size_t i = 0; i < parents.size(); i++)
 			{
-				Matrix4x4 local = bindLocal[i] * rotationDelta[i];
+				Matrix4x4 local = (hasLocalOverride[i] ? localOverride[i] : bindLocal[i]) * rotationDelta[i];
 				world[i] = parents[i] >= 0 ? world[parents[i]] * local : local;
 			}
 

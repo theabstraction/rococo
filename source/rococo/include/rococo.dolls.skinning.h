@@ -54,10 +54,18 @@ namespace Rococo::Dolls::Skinning
 		// The position of the bone's origin in the bind pose, in doll model space. This is the pivot for rotations of the bone.
 		[[nodiscard]] virtual Vec3 BindOrigin(int32 bone) const = 0;
 
+		// Returns every bone to the bind pose: clears all rotations and all local transform overrides
 		virtual void ResetPose() = 0;
 
-		// Sets a rotation relative to the bone's bind pose rotation. Throws if the bone index is out of range
+		// Sets a rotation relative to the bone's current local transform (the bind pose, or the override below). Throws if the bone index is out of range
 		virtual void SetRotation(int32 bone, const Matrix4x4& rotation) = 0;
+
+		// Replaces the bind pose local transform of the bone, i.e translation, rotation and scale relative to its parent, as sampled from an animation. 
+		// A rotation set with SetRotation is still applied on top of it. The rotation is normalized, as for the bind pose. Throws if the bone index is out of range
+		virtual void SetLocalTransform(int32 bone, const Geometry::Transform& local) = 0;
+
+		// Removes the override of SetLocalTransform, so the bone uses its bind pose local transform again. Throws if the bone index is out of range
+		virtual void ClearLocalTransform(int32 bone) = 0;
 
 		// Fills the palette with world(bone) * inverse(bindWorld(bone)) for each bone in paletteBones. The palette has to have room for paletteBones.nElements matrices
 		virtual void ComputePalette(ArrayInternal<int32> paletteBones, Matrix4x4* palette) = 0;
@@ -66,4 +74,50 @@ namespace Rococo::Dolls::Skinning
 	// Bones must be in the order of the doll: a parent is always before its children. Throws if a bind pose matrix is singular.
 	// The caller owns the result and has to call Free() on it
 	[[nodiscard]] ROCOCO_DOLLS_API ISkeletonPose* CreateSkeletonPose(ArrayInternal<Geometry::Bone> bones);
+
+	// ---- Animation playback: sampling an IDollAnimation into a pose ----
+	//
+	// Timing: frame i of an animation is at i / FramesPerSecond() seconds, and the last frame is at Duration() seconds.
+	// Clamped playback holds the first frame before time 0 and the last frame after Duration().
+	// Looped playback wraps time with a period of FrameCount() / FramesPerSecond(), i.e the last frame is blended into the first over one frame, so that a clip that was not authored as a loop does not pop.
+	// An animation of one frame is a constant pose, whatever the time.
+
+	// The two frames to blend and the weight of the second, which is in the range 0 to 1
+	struct AnimationFrames
+	{
+		int32 frameA;
+		int32 frameB;
+		float blend;
+	};
+
+	// Maps a time in seconds to the frames to blend. Time can be negative or beyond the end of the animation. Throws if the frameCount is not positive or the frame rate is not positive for an animation of more than one frame
+	[[nodiscard]] ROCOCO_DOLLS_API AnimationFrames ComputeAnimationFrames(int32 frameCount, float framesPerSecond, float timeSeconds, bool loop);
+
+	// Brings a time in seconds into the range of the playback: [0, FrameCount()/FramesPerSecond()) if looping, and [0, (FrameCount()-1)/FramesPerSecond()] otherwise, the time of the last frame.
+	// Use it to stop a playback clock from growing without bound. Non-finite times are treated as zero
+	[[nodiscard]] ROCOCO_DOLLS_API float NormalizeAnimationTime(const IDollAnimation& animation, float timeSeconds, bool loop);
+
+	// Matches the channels of an animation to the bones of a skeleton by name. The match is exact, and doll bone names are lower case.
+	// Bones with no channel, and channels for bones that are not in the skeleton, are ignored. A skeleton usually has bones the animation does not know: the face of MarySue shares 32 bones with the body.
+	// The binding refers to the animation, which has to outlive it. Animations live as long as their loader.
+	ROCOCO_INTERFACE IAnimationBinding
+	{
+		virtual void Free() = 0;
+		[[nodiscard]] virtual const IDollAnimation& Animation() const = 0;
+		[[nodiscard]] virtual int32 BoneCount() const = 0;
+
+		// The channel for the bone or nullptr. A channel may have no frames. Throws if the bone index is out of range
+		[[nodiscard]] virtual const IDollBoneChannel* Channel(int32 bone) const = 0;
+
+		// The number of bones that have a channel
+		[[nodiscard]] virtual int32 MatchedBoneCount() const = 0;
+	};
+
+	// The caller owns the result and has to call Free() on it
+	[[nodiscard]] ROCOCO_DOLLS_API IAnimationBinding* CreateAnimationBinding(const IDollAnimation& animation, ArrayInternal<Geometry::Bone> bones);
+
+	// Poses the skeleton as the animation is at the given time. Position and scale are linearly interpolated, rotation takes the shortest path (slerp, flipping the sign of a quaternion that is more than 90 degrees from its neighbour).
+	// A channel with no frames leaves the bone at its bind pose, a channel with one frame holds that frame, and bones without a channel are at the bind pose.
+	// Rotations set with SetRotation are kept. Throws if the pose does not have as many bones as the binding
+	ROCOCO_DOLLS_API void SampleAnimation(const IAnimationBinding& binding, float timeSeconds, bool loop, ISkeletonPose& pose);
 }

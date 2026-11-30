@@ -456,6 +456,18 @@
 		(BindSkinnedBody (ROID entityId)(IdDollModel id)(IString subModelName))
 		(SetBoneRotation (ROID entityId)(IString boneName)(Float32 xDegrees)(Float32 yDegrees)(Float32 zDegrees) -> (Bool wasFound))
 		(ResetPose (ROID entityId))
+
+		// Loads an animation, such as !models/animation/DiscoDance.anim.s, if it has not already been loaded. Returns its duration in seconds
+		(LoadAnimation (const IString pingPathAnimation) -> (Float32 durationSeconds))
+
+		// Plays a loaded animation on a skinned body from time 0. Channels are matched to bones by name. Returns the matched bone count, and throws if it is zero. Speed 1 is normal, 0 pauses, negative runs backwards
+		(PlayAnimation (ROID entityId)(IString pingPathAnimation)(Bool loop)(Float32 speed) -> (Int32 matchedBones))
+
+		// Stops the animation of a skinned body and returns it to the bind pose
+		(StopAnimation (ROID entityId))
+
+		// Moves the playing animation of a skinned body to the time in seconds, and updates the pose at once. Throws if the body is not playing an animation
+		(SetAnimationTime (ROID entityId)(Float32 seconds))
 	)
 	(factory Rococo.Dolls.DollHouse)
 )

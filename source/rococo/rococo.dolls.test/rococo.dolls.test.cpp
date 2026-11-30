@@ -978,6 +978,516 @@ void TestAnimation(const IDollModel& doll)
 	TestAnimationImport(doll, *loader, "!models/animation/DiscoDance.anim.s");
 }
 
+// ---- Animation sampling tests ----
+
+HString Bone3(cstr name, const HString& f0, const HString& f1, const HString& f2)
+{
+	return Cat(Cat("(Bone ", name, f0, f1, f2), ")");
+}
+
+// A skeleton of five bones along the X axis: root, arm, hand, with a tail and a spare hanging off the root
+//   root (0,0,0), arm (1,0,0) child of root, hand (1,0,0) child of arm, tail (0,-1,0) child of root, spare (0,0,5) child of root.
+// The bind pose origins are (0,0,0), (1,0,0), (2,0,0), (0,-1,0) and (0,0,5)
+struct SampleSkeleton
+{
+	Geometry::Bone bones[5];
+	AutoFree<Skinning::ISkeletonPose> pose;
+
+	SampleSkeleton(cstr armName = "arm")
+	{
+		bones[0] = MakeBone(0, -1, "root", Vec3{ 0,0,0 });
+		bones[1] = MakeBone(1, 0, armName, Vec3{ 1,0,0 });
+		bones[2] = MakeBone(2, 1, "hand", Vec3{ 1,0,0 });
+		bones[3] = MakeBone(3, 0, "tail", Vec3{ 0,-1,0 });
+		bones[4] = MakeBone(4, 0, "spare", Vec3{ 0,0,5 });
+		pose = Skinning::CreateSkeletonPose(ArrayInternal<Geometry::Bone>{ bones, 5 });
+	}
+
+	ArrayInternal<Geometry::Bone> Bones() const
+	{
+		return { bones, 5 };
+	}
+
+	std::vector<Matrix4x4> Palette()
+	{
+		std::vector<int32> all = { 0, 1, 2, 3, 4 };
+		std::vector<Matrix4x4> palette;
+		ComputePalette(*pose, all, palette);
+		return palette;
+	}
+};
+
+bool NearlyEqual3(const Vec3& a, const Vec3& b, float tolerance)
+{
+	return NearlyEqual(a.x, b.x, tolerance) && NearlyEqual(a.y, b.y, tolerance) && NearlyEqual(a.z, b.z, tolerance);
+}
+
+// 3 frames over one second: 2 frames per second. Frames are at 0, 0.5 and 1 second
+//   arm:   rises 1 metre per key along Y, from (1,0,0), without rotation
+//   hand:  constant local translation (1,0,0), turns anticlockwise about Z 0, 90 and 180 degrees
+//   tail:  a single key, constant at (0,-2,0), which is not its bind position
+//   root:  no frames
+//   ghost: not in the skeleton
+HString SampleAnimationText()
+{
+	HString arm = Bone3("arm", AnimFrame(0, 1, 0, 0), AnimFrame(1, 1, 1, 0), AnimFrame(2, 1, 2, 0));
+	HString hand = Bone3("hand", AnimFrame(0, 1, 0, 0, "0 0 0 1"), AnimFrame(1, 1, 0, 0, "0 0 0.707107 0.707107"), AnimFrame(2, 1, 0, 0, "0 0 1 0"));
+	HString ghost = Bone3("ghost", AnimFrame(0), AnimFrame(1), AnimFrame(2));
+	HString tail = Cat("(Bone tail", AnimFrame(0, 0, -2, 0), ")");
+	HString root = AnimBone("root", 0);
+
+	return AnimFile("1.0.0.0", "metres", "Sampled", "1.0", "", Cat(Cat("(Bones 5 ", root, arm, hand, tail), ghost, ")"));
+}
+
+void TestFrameSelection()
+{
+	using namespace Skinning;
+
+	auto Check = [](AnimationFrames f, int32 a, int32 b, float blend)
+	{
+		if (f.frameA != a || f.frameB != b || !NearlyEqual(f.blend, blend, 1.0e-5f))
+		{
+			printf("Frame selection: got (%d, %d, %f), expected (%d, %d, %f)\n", f.frameA, f.frameB, f.blend, a, b, blend);
+		}
+		VALIDATE(f.frameA == a);
+		VALIDATE(f.frameB == b);
+		VALIDATE(NearlyEqual(f.blend, blend, 1.0e-5f));
+	};
+
+	// Clamped: 3 frames at 2 fps
+	Check(ComputeAnimationFrames(3, 2.0f, 0.0f, false), 0, 0, 0.0f);
+	Check(ComputeAnimationFrames(3, 2.0f, 0.25f, false), 0, 1, 0.5f);
+	Check(ComputeAnimationFrames(3, 2.0f, 0.5f, false), 1, 2, 0.0f);
+	Check(ComputeAnimationFrames(3, 2.0f, 0.75f, false), 1, 2, 0.5f);
+	Check(ComputeAnimationFrames(3, 2.0f, 1.0f, false), 2, 2, 0.0f);
+	Check(ComputeAnimationFrames(3, 2.0f, 100.0f, false), 2, 2, 0.0f);
+	Check(ComputeAnimationFrames(3, 2.0f, -1.0f, false), 0, 0, 0.0f);
+
+	// Looped: the period is 3 frames, 1.5 seconds, and the last frame blends into the first
+	Check(ComputeAnimationFrames(3, 2.0f, 0.0f, true), 0, 1, 0.0f);
+	Check(ComputeAnimationFrames(3, 2.0f, 0.25f, true), 0, 1, 0.5f);
+	Check(ComputeAnimationFrames(3, 2.0f, 1.0f, true), 2, 0, 0.0f);
+	Check(ComputeAnimationFrames(3, 2.0f, 1.25f, true), 2, 0, 0.5f);
+	Check(ComputeAnimationFrames(3, 2.0f, 1.5f, true), 0, 1, 0.0f);
+	Check(ComputeAnimationFrames(3, 2.0f, 1.75f, true), 0, 1, 0.5f);
+	Check(ComputeAnimationFrames(3, 2.0f, 1.5f * 100 + 0.5f, true), 1, 2, 0.0f);
+	Check(ComputeAnimationFrames(3, 2.0f, -0.25f, true), 2, 0, 0.5f);
+	Check(ComputeAnimationFrames(3, 2.0f, -1.5f, true), 0, 1, 0.0f);
+
+	// A single frame is a constant pose, and the frame rate does not matter
+	Check(ComputeAnimationFrames(1, 0.0f, 5.0f, true), 0, 0, 0.0f);
+	Check(ComputeAnimationFrames(1, 30.0f, 5.0f, false), 0, 0, 0.0f);
+
+	// A time that is not a number is treated as zero
+	Check(ComputeAnimationFrames(3, 2.0f, NAN, true), 0, 1, 0.0f);
+	Check(ComputeAnimationFrames(3, 2.0f, INFINITY, false), 0, 0, 0.0f);
+
+	bool threw = false;
+	try { (void) ComputeAnimationFrames(0, 2.0f, 0.0f, false); } catch (IException&) { threw = true; }
+	VALIDATE(threw);
+
+	threw = false;
+	try { (void) ComputeAnimationFrames(3, 0.0f, 0.0f, false); } catch (IException&) { threw = true; }
+	VALIDATE(threw);
+}
+
+void TestPoseLocalTransform()
+{
+	using namespace Skinning;
+
+	SampleSkeleton skeleton;
+	auto& pose = *skeleton.pose;
+
+	// Bind pose
+	for (auto& m : skeleton.Palette())
+	{
+		VALIDATE(IsNearlyIdentity(m, 1.0e-5f));
+	}
+
+	// Moving the arm along Y moves the arm and the hand, but not the others
+	Geometry::Transform t;
+	t.rotation = Quat();
+	t.scale = Vec3{ 1,1,1 };
+	t.translation = Vec3{ 1, 3, 0 };
+	pose.SetLocalTransform(1, t);
+
+	auto palette = skeleton.Palette();
+	VALIDATE(NearlyEqual3(Apply(palette[1], Vec3{ 1,0,0 }), Vec3{ 1,3,0 }, 1.0e-5f));
+	VALIDATE(NearlyEqual3(Apply(palette[2], Vec3{ 2,0,0 }), Vec3{ 2,3,0 }, 1.0e-5f));
+	VALIDATE(IsNearlyIdentity(palette[0], 1.0e-5f));
+	VALIDATE(IsNearlyIdentity(palette[3], 1.0e-5f));
+	VALIDATE(IsNearlyIdentity(palette[4], 1.0e-5f));
+
+	// SetRotation still works, and is applied on top of the override: turn the arm 90 degrees about Z, so the hand goes from (2,3,0) to (1,4,0)
+	pose.SetRotation(1, Euler(0, 0, 90));
+	palette = skeleton.Palette();
+	VALIDATE(NearlyEqual3(Apply(palette[2], Vec3{ 2,0,0 }), Vec3{ 1,4,0 }, 1.0e-4f));
+
+	// Clearing the override leaves the rotation, ResetPose removes everything
+	pose.ClearLocalTransform(1);
+	palette = skeleton.Palette();
+	VALIDATE(NearlyEqual3(Apply(palette[2], Vec3{ 2,0,0 }), Vec3{ 1,1,0 }, 1.0e-4f));
+
+	pose.SetLocalTransform(1, t);
+	pose.ResetPose();
+	for (auto& m : skeleton.Palette())
+	{
+		VALIDATE(IsNearlyIdentity(m, 1.0e-5f));
+	}
+
+	// A rotation that is not unit length is normalized, as for the bind pose
+	t.translation = Vec3{ 1, 0, 0 };
+	t.rotation = Quat(Vec3{ 0, 0, 2.0f * 0.707107f }, 2.0f * 0.707107f);
+	pose.SetLocalTransform(1, t);
+	palette = skeleton.Palette();
+	VALIDATE(NearlyEqual3(Apply(palette[2], Vec3{ 2,0,0 }), Vec3{ 1,1,0 }, 1.0e-4f));
+
+	bool threw = false;
+	try { pose.SetLocalTransform(5, t); } catch (IException&) { threw = true; }
+	VALIDATE(threw);
+	threw = false;
+	try { pose.ClearLocalTransform(-1); } catch (IException&) { threw = true; }
+	VALIDATE(threw);
+}
+
+void TestAnimationSampling()
+{
+	using namespace Skinning;
+
+	AutoFree<IDollAnimationLoaderSupervisor> loader = CreateDollAnimationLoader();
+	HString text = SampleAnimationText();
+	auto& anim = loader->LoadFromSExprString(text.to_fstring(), "sampled", [](const IDollAnimation&) {});
+	VALIDATE(anim.FrameCount() == 3);
+	VALIDATE(anim.FramesPerSecond() == 2.0f);
+
+	SampleSkeleton skeleton;
+	auto& pose = *skeleton.pose;
+
+	// Name matching: root, arm, hand and tail have channels. Spare has none, and the ghost channel has no bone
+	AutoFree<IAnimationBinding> binding = CreateAnimationBinding(anim, skeleton.Bones());
+	VALIDATE(binding->MatchedBoneCount() == 4);
+	VALIDATE(binding->BoneCount() == 5);
+	VALIDATE(&binding->Animation() == &anim);
+	VALIDATE(binding->Channel(0) != nullptr && binding->Channel(0)->GetFrameArray().nElements == 0);
+	VALIDATE(binding->Channel(1) != nullptr && binding->Channel(1)->GetFrameArray().nElements == 3);
+	VALIDATE(binding->Channel(3) != nullptr && binding->Channel(3)->GetFrameArray().nElements == 1);
+	VALIDATE(binding->Channel(4) == nullptr);
+
+	bool threw = false;
+	try { (void) binding->Channel(5); } catch (IException&) { threw = true; }
+	VALIDATE(threw);
+
+	// Names are matched exactly, so a bone called Arm does not match arm
+	{
+		SampleSkeleton shouting("Arm");
+		AutoFree<IAnimationBinding> shoutingBinding = CreateAnimationBinding(anim, shouting.Bones());
+		VALIDATE(shoutingBinding->MatchedBoneCount() == 3);
+		VALIDATE(shoutingBinding->Channel(1) == nullptr);
+	}
+
+	// Time 0. The arm is at (1,0,0), which is its bind position. The hand is turned by nothing.
+	SampleAnimation(*binding, 0.0f, false, pose);
+	auto palette = skeleton.Palette();
+	VALIDATE(IsNearlyIdentity(palette[0], 1.0e-5f)); // A channel without frames is the bind pose
+	VALIDATE(IsNearlyIdentity(palette[1], 1.0e-5f));
+	VALIDATE(IsNearlyIdentity(palette[2], 1.0e-5f));
+	VALIDATE(IsNearlyIdentity(palette[4], 1.0e-5f)); // A bone without a channel is the bind pose
+
+	// A channel with one key holds that key for the whole animation. The tail's bind position is (0,-1,0) and the key is (0,-2,0)
+	VALIDATE(NearlyEqual3(Apply(palette[3], Vec3{ 0,-1,0 }), Vec3{ 0,-2,0 }, 1.0e-5f));
+
+	// A static channel that equals the bind pose gives the bind pose: put the key on the bind position and the palette is the identity
+	{
+		HString bindTail = AnimFile("1.0.0.0", "metres", "Bind", "1.0", "", Cat("(Bones 1 (Bone tail", AnimFrame(0, 0, -1, 0), "))"));
+		auto& bindAnim = loader->LoadFromSExprString(bindTail.to_fstring(), "bind", [](const IDollAnimation&) {});
+		AutoFree<IAnimationBinding> bindBinding = CreateAnimationBinding(bindAnim, skeleton.Bones());
+		SampleAnimation(*bindBinding, 0.7f, true, pose);
+		VALIDATE(IsNearlyIdentity(skeleton.Palette()[3], 1.0e-5f));
+		SampleAnimation(*binding, 0.0f, false, pose);
+	}
+
+	// Frame interpolation. Halfway between the first two keys, the arm is at (1,0.5,0), and the hand origin is (2,0.5,0) turned 45 degrees about Z
+	SampleAnimation(*binding, 0.25f, false, pose);
+	palette = skeleton.Palette();
+	VALIDATE(NearlyEqual3(Apply(palette[1], Vec3{ 1,0,0 }), Vec3{ 1,0.5f,0 }, 1.0e-5f));
+	VALIDATE(NearlyEqual3(Apply(palette[2], Vec3{ 2,0,0 }), Vec3{ 2,0.5f,0 }, 1.0e-5f));
+	const float cos45 = 0.70710678f;
+	VALIDATE(NearlyEqual3(Apply(palette[2], Vec3{ 3,0,0 }), Vec3{ 2 + cos45, 0.5f + cos45, 0 }, 1.0e-4f));
+
+	// On a key. The arm is at (1,1,0) and the hand is turned 90 degrees, so a point one metre along the bind hand is one metre along Y from the hand origin
+	SampleAnimation(*binding, 0.5f, false, pose);
+	palette = skeleton.Palette();
+	VALIDATE(NearlyEqual3(Apply(palette[2], Vec3{ 3,0,0 }), Vec3{ 2,2,0 }, 1.0e-4f));
+
+	// Clamped: well past the end is the last key, 180 degrees, so the bind point (3,0,0) goes to the other side of the hand origin
+	SampleAnimation(*binding, 50.0f, false, pose);
+	palette = skeleton.Palette();
+	VALIDATE(NearlyEqual3(Apply(palette[1], Vec3{ 1,0,0 }), Vec3{ 1,2,0 }, 1.0e-5f));
+	VALIDATE(NearlyEqual3(Apply(palette[2], Vec3{ 3,0,0 }), Vec3{ 1,2,0 }, 1.0e-4f));
+
+	// Before the start is the first key
+	SampleAnimation(*binding, -3.0f, false, pose);
+	VALIDATE(IsNearlyIdentity(skeleton.Palette()[2], 1.0e-5f));
+
+	// Looping. The period is 1.5 seconds: time t + period is the same pose as time t.
+	for (float t : { 0.0f, 0.1f, 0.25f, 0.6f, 1.1f, 1.4f })
+	{
+		SampleAnimation(*binding, t, true, pose);
+		auto p0 = skeleton.Palette();
+		SampleAnimation(*binding, t + 1.5f, true, pose);
+		auto p1 = skeleton.Palette();
+		SampleAnimation(*binding, t + 1.5f * 40, true, pose);
+		auto p2 = skeleton.Palette();
+
+		for (size_t i = 0; i < p0.size(); i++)
+		{
+			VALIDATE(NearlyEqual3(Apply(p0[i], Vec3{ 3,1,0 }), Apply(p1[i], Vec3{ 3,1,0 }), 1.0e-4f));
+			VALIDATE(NearlyEqual3(Apply(p0[i], Vec3{ 3,1,0 }), Apply(p2[i], Vec3{ 3,1,0 }), 2.0e-3f));
+		}
+	}
+
+	// The wrap from the last key to the first takes a quarter of a second: at 1.25 s the arm is half way between (1,2,0) and (1,0,0), so at (1,1,0)
+	SampleAnimation(*binding, 1.25f, true, pose);
+	palette = skeleton.Palette();
+	VALIDATE(NearlyEqual3(Apply(palette[1], Vec3{ 1,0,0 }), Vec3{ 1,1,0 }, 1.0e-5f));
+
+	// Looping does not blend past the last key when clamped
+	SampleAnimation(*binding, 1.25f, false, pose);
+	palette = skeleton.Palette();
+	VALIDATE(NearlyEqual3(Apply(palette[1], Vec3{ 1,0,0 }), Vec3{ 1,2,0 }, 1.0e-5f));
+
+	// Rotations given with SetRotation are kept when sampling
+	pose.SetRotation(4, Euler(0, 0, 90));
+	SampleAnimation(*binding, 0.25f, false, pose);
+	palette = skeleton.Palette();
+	VALIDATE(!IsNearlyIdentity(palette[4], 1.0e-3f));
+
+	// Sampling into a pose with a different number of bones is an error
+	Geometry::Bone twoBones[2] = { MakeBone(0, -1, "root", Vec3{ 0,0,0 }), MakeBone(1, 0, "arm", Vec3{ 1,0,0 }) };
+	AutoFree<ISkeletonPose> shortPose = CreateSkeletonPose(ArrayInternal<Geometry::Bone>{ twoBones, 2 });
+	threw = false;
+	try { SampleAnimation(*binding, 0.0f, false, *shortPose); } catch (IException&) { threw = true; }
+	VALIDATE(threw);
+
+	// Normalized times
+	VALIDATE(NearlyEqual(NormalizeAnimationTime(anim, 0.25f, false), 0.25f, 1.0e-6f));
+	VALIDATE(NearlyEqual(NormalizeAnimationTime(anim, 7.0f, false), 1.0f, 1.0e-6f));
+	VALIDATE(NearlyEqual(NormalizeAnimationTime(anim, -7.0f, false), 0.0f, 1.0e-6f));
+	VALIDATE(NearlyEqual(NormalizeAnimationTime(anim, 1.75f, true), 0.25f, 1.0e-5f));
+	VALIDATE(NearlyEqual(NormalizeAnimationTime(anim, -0.25f, true), 1.25f, 1.0e-5f));
+	VALIDATE(NearlyEqual(NormalizeAnimationTime(anim, NAN, true), 0.0f, 1.0e-6f));
+}
+
+// The sign of a quaternion does not matter to a rotation, and exporters flip it freely, so sampling has to take the short way round
+void TestAnimationShortestPath()
+{
+	using namespace Skinning;
+
+	AutoFree<IDollAnimationLoaderSupervisor> loader = CreateDollAnimationLoader();
+
+	// The hand turns 0, 10 and 20 degrees about Z, but the second key has its sign flipped, as the exporter does when it normalizes
+	// The sine and cosine of half of 10 and 20 degrees
+	HString hand = Bone3("hand",
+		AnimFrame(0, 1, 0, 0, "0 0 0 1"),
+		AnimFrame(1, 1, 0, 0, "0 0 -0.087156 -0.996195"),
+		AnimFrame(2, 1, 0, 0, "0 0 0.173648 0.984808"));
+
+	HString text = AnimFile("1.0.0.0", "metres", "Flipped", "1.0", "", Cat("(Bones 1 ", hand, ")"));
+	auto& anim = loader->LoadFromSExprString(text.to_fstring(), "flipped", [](const IDollAnimation&) {});
+
+	SampleSkeleton skeleton;
+	AutoFree<IAnimationBinding> binding = CreateAnimationBinding(anim, skeleton.Bones());
+	VALIDATE(binding->MatchedBoneCount() == 1);
+
+	const float degrees = 3.14159265f / 180.0f;
+
+	// A quarter of a second is half way between the first two keys. Going the short way is 5 degrees. The long way would be 175 degrees.
+	SampleAnimation(*binding, 0.25f, false, *skeleton.pose);
+	auto palette = skeleton.Palette();
+	VALIDATE(NearlyEqual3(Apply(palette[2], Vec3{ 3,0,0 }), Vec3{ 2 + cosf(5 * degrees), sinf(5 * degrees), 0 }, 2.0e-4f));
+
+	// Half way between 10 and 20 degrees, one of the keys being flipped
+	SampleAnimation(*binding, 0.75f, false, *skeleton.pose);
+	palette = skeleton.Palette();
+	VALIDATE(NearlyEqual3(Apply(palette[2], Vec3{ 3,0,0 }), Vec3{ 2 + cosf(15 * degrees), sinf(15 * degrees), 0 }, 2.0e-4f));
+
+	// Exactly on the flipped key it is 10 degrees, not the same as its negative
+	SampleAnimation(*binding, 0.5f, false, *skeleton.pose);
+	palette = skeleton.Palette();
+	VALIDATE(NearlyEqual3(Apply(palette[2], Vec3{ 3,0,0 }), Vec3{ 2 + cosf(10 * degrees), sinf(10 * degrees), 0 }, 2.0e-4f));
+}
+
+void TestPlaybackOnDoll(const IDollModel& doll, const IDollAnimation& anim)
+{
+	using namespace Skinning;
+
+	for (int32 subModelIndex = 0; subModelIndex < doll.SubModelCount(); subModelIndex++)
+	{
+		const auto& subModel = doll.GetSubModel(subModelIndex);
+		auto bones = subModel.GetBoneArray();
+		const auto& lod = subModel.Lod(0);
+		auto vertices = lod.GetVertexArray();
+
+		AutoFree<IAnimationBinding> binding = CreateAnimationBinding(anim, bones);
+		AutoFree<ISubModelSkin> skin = BuildSubModelSkin(lod, (int32)bones.nElements, 1024);
+		auto paletteBones = skin->PaletteBones();
+		auto weights = skin->VertexWeights();
+		AutoFree<ISkeletonPose> pose = CreateSkeletonPose(bones);
+
+		// Every body bone has a channel. The face shares a few bones with the body (the spine, neck and head), and the rest of the face rig is untouched by the animation
+		if (Eq(subModel.Name(), "Body"))
+		{
+			VALIDATE(binding->MatchedBoneCount() == (int32)bones.nElements);
+		}
+		else
+		{
+			VALIDATE(binding->MatchedBoneCount() > 0 && binding->MatchedBoneCount() < (int32)bones.nElements);
+		}
+
+		printf("Playback of %s on %s: %d of %llu bones have channels\n", anim.SequenceName(), subModel.Name(), binding->MatchedBoneCount(), (unsigned long long) bones.nElements);
+
+		// Bounds of the bind pose
+		auto Bounds = [&](float& minZ, float& maxZ, float& minX, float& maxX)
+		{
+			std::vector<int32> boneList(paletteBones.data, paletteBones.data + paletteBones.nElements);
+			std::vector<Matrix4x4> palette;
+			ComputePalette(*pose, boneList, palette);
+
+			minZ = minX = 1.0e30f;
+			maxZ = maxX = -1.0e30f;
+
+			for (size_t i = 0; i < vertices.nElements; i++)
+			{
+				const SkinWeights4& w = weights.data[i];
+				Vec3 p{ 0,0,0 };
+				for (int k = 0; k < 4; k++)
+				{
+					Vec3 q = Apply(palette[w.bone[k]], vertices.data[i].position);
+					float f = w.weight[k] / 65535.0f;
+					p.x += f * q.x;
+					p.y += f * q.y;
+					p.z += f * q.z;
+				}
+
+				VALIDATE(isfinite(p.x) && isfinite(p.y) && isfinite(p.z));
+				minZ = fminf(minZ, p.z);
+				maxZ = fmaxf(maxZ, p.z);
+				minX = fminf(minX, p.x);
+				maxX = fmaxf(maxX, p.x);
+			}
+		};
+
+		float bindMinZ, bindMaxZ, bindMinX, bindMaxX;
+		Bounds(bindMinZ, bindMaxZ, bindMinX, bindMaxX);
+
+		// Posed through the dance, the doll stays a person sized thing near the origin, and it does move
+		float totalMovement = 0;
+		for (float t : { 0.0f, 1.0f, 3.4f, 6.8f, 10.2f, 13.6f })
+		{
+			SampleAnimation(*binding, t, true, *pose);
+
+			float minZ, maxZ, minX, maxX;
+			Bounds(minZ, maxZ, minX, maxX);
+
+			printf("  %s at %.1f s: height %.3f to %.3f metres, X %.3f to %.3f (bind pose: height %.3f to %.3f, X %.3f to %.3f)\n", subModel.Name(), t, minZ, maxZ, minX, maxX, bindMinZ, bindMaxZ, bindMinX, bindMaxX);
+			VALIDATE(minZ > -0.5f && maxZ < 2.6f);
+			VALIDATE(minX > -2.0f && maxX < 2.0f);
+			VALIDATE((maxZ - minZ) > 0.15f);
+
+			totalMovement += fabsf(minZ - bindMinZ) + fabsf(maxZ - bindMaxZ) + fabsf(minX - bindMinX) + fabsf(maxX - bindMaxX);
+
+			// The root has no frames, so its palette is the identity
+			std::vector<int32> rootOnly = { 0 };
+			std::vector<Matrix4x4> rootPalette;
+			ComputePalette(*pose, rootOnly, rootPalette);
+			VALIDATE(IsNearlyIdentity(rootPalette[0], 1.0e-4f));
+		}
+
+		VALIDATE(totalMovement > 0.05f);
+	}
+}
+
+// The face is a separate skeleton that shares the spine, neck and head with the body, so as the dancer moves the shared bones have to be in the same place in both
+void TestFaceFollowsBody(const IDollModel& doll, const IDollAnimation& anim)
+{
+	using namespace Skinning;
+
+	VALIDATE(doll.SubModelCount() == 2);
+	const auto& body = doll.GetSubModel(0);
+	const auto& face = doll.GetSubModel(1);
+	auto bodyBones = body.GetBoneArray();
+	auto faceBones = face.GetBoneArray();
+
+	AutoFree<IAnimationBinding> bodyBinding = CreateAnimationBinding(anim, bodyBones);
+	AutoFree<IAnimationBinding> faceBinding = CreateAnimationBinding(anim, faceBones);
+	AutoFree<ISkeletonPose> bodyPose = CreateSkeletonPose(bodyBones);
+	AutoFree<ISkeletonPose> facePose = CreateSkeletonPose(faceBones);
+
+	auto PosedOrigins = [](ISkeletonPose& pose)
+	{
+		std::vector<int32> all(pose.BoneCount());
+		for (int32 i = 0; i < pose.BoneCount(); i++)
+		{
+			all[i] = i;
+		}
+
+		std::vector<Matrix4x4> palette;
+		ComputePalette(pose, all, palette);
+
+		std::vector<Vec3> origins(all.size());
+		for (size_t i = 0; i < all.size(); i++)
+		{
+			origins[i] = Apply(palette[i], pose.BindOrigin((int32)i));
+		}
+		return origins;
+	};
+
+	size_t nShared = 0;
+	for (float t : { 0.0f, 2.5f, 5.0f, 9.1f, 13.0f })
+	{
+		SampleAnimation(*bodyBinding, t, true, *bodyPose);
+		SampleAnimation(*faceBinding, t, true, *facePose);
+
+		auto bodyOrigins = PosedOrigins(*bodyPose);
+		auto faceOrigins = PosedOrigins(*facePose);
+
+		nShared = 0;
+		for (size_t i = 0; i < faceBones.nElements; i++)
+		{
+			int32 bodyIndex = body.GetBoneIndex(faceBones.data[i].boneName);
+			if (bodyIndex >= 0)
+			{
+				nShared++;
+				if (!NearlyEqual3(bodyOrigins[bodyIndex], faceOrigins[i], 1.0e-3f))
+				{
+					printf("Bone %s at %.1f s: body (%f %f %f) face (%f %f %f)\n", faceBones.data[i].boneName, t, bodyOrigins[bodyIndex].x, bodyOrigins[bodyIndex].y, bodyOrigins[bodyIndex].z, faceOrigins[i].x, faceOrigins[i].y, faceOrigins[i].z);
+				}
+				VALIDATE(NearlyEqual3(bodyOrigins[bodyIndex], faceOrigins[i], 1.0e-3f));
+			}
+		}
+	}
+
+	VALIDATE(nShared == (size_t)faceBinding->MatchedBoneCount());
+	printf("Face and body agree on the posed position of their %llu shared bones\n", (unsigned long long) nShared);
+}
+
+void TestPlayback(const IDollModel& doll)
+{
+	TestFrameSelection();
+	TestPoseLocalTransform();
+	TestAnimationSampling();
+	TestAnimationShortestPath();
+
+	AutoFree<IDollAnimationLoaderSupervisor> loader = CreateDollAnimationLoader();
+	cstr pingPath = "!models/animation/DiscoDance.anim.s";
+	TestAnimationImport(doll, *loader, pingPath);
+
+	IDollAnimation* dance = loader->Find(pingPath);
+	VALIDATE(dance != nullptr);
+	TestPlaybackOnDoll(doll, *dance);
+	TestFaceFollowsBody(doll, *dance);
+}
+
 int main(int argc, char* argv[])
 {
 	UNUSED(argc);
@@ -996,6 +1506,7 @@ int main(int argc, char* argv[])
 		TestUnrealToRococoConversion(doll);
 		TestSkinning(doll);
 		TestAnimation(doll);
+		TestPlayback(doll);
 		return 0;
 	}
 	catch (IException& ex)

@@ -376,8 +376,13 @@ namespace Rococo::Strings
 		
 		for (;;)
 		{
+			// vsnprintf_s consumes the va_list, so give each attempt its own copy
+			va_list argsCopy;
+			va_copy(argsCopy, args);
 			_set_errno(0);
-			int count = vsnprintf_s(buffer.data(), buffer.size(), _TRUNCATE, format, args);
+			int count = vsnprintf_s(buffer.data(), buffer.size(), _TRUNCATE, format, argsCopy);
+			va_end(argsCopy);
+
 			if (count == -1)
 			{
 				int err;
@@ -386,6 +391,7 @@ namespace Rococo::Strings
 				{
 					char errBuf[256];
 					strerror_s(errBuf, err);
+					va_end(args);
 					Throw(0, "%s returned an error code %d. %s", __ROCOCO_FUNCTION__, err, errBuf);
 				}
 				else // Truncated, so double the buffer size and try again
@@ -397,6 +403,7 @@ namespace Rococo::Strings
 			{
 				// No truncation
 				target = buffer.data();
+				va_end(args);
 				return;
 			}
 		}

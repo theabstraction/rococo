@@ -221,6 +221,15 @@
 	(Bool wasFound = (dolls.SetBoneRotation subModelId boneName xDegrees yDegrees zDegrees))
 )
 
+// Stage 3: plays an animation on a doll sub model that was bound with AddDollSubModel, loading the animation file if it has not been loaded.
+// Each sub model has its own skeleton, so call it for each sub model of the doll. The Face only shares the spine, neck and head with the Body, so only those bones move in the Face.
+// Both sub models start at time 0 and advance by the same frame time, so they stay in step. Loop is true to repeat, and speed is a time multiplier: 1 is normal, 0 pauses.
+// IDollHouse.SetAnimationTime moves to a given second, and IDollHouse.StopAnimation returns the sub model to its bind pose.
+(function PlayDollAnimation (Rococo.Dolls.IDollHouse dolls)(ROID subModelId)(IString animationPath)(Bool loop)(Float32 speed)-> :
+	(Float32 durationSeconds = (dolls.LoadAnimation animationPath))
+	(Int32 matchedBones = (dolls.PlayAnimation subModelId animationPath loop speed))
+)
+
 (function AddDoll (ISceneBuilder scene)-> :
 	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
 	(Rococo.IdDollModel dollId = (dolls.LoadDoll "!models/MarySue.doll.s"))
@@ -244,6 +253,10 @@
 	// The doll is in its bind pose. Uncomment to turn the left upper arm 45 degrees
 	// (RotateDollBone dolls bodyId "upperarm_l" 0 0 45)
 	// (RotateDollBone dolls faceId "upperarm_l" 0 0 45)
+	
+	// Uncomment to make her dance. The animation is in the same units and skeleton as the doll
+	// (PlayDollAnimation dolls bodyId "!models/animation/DiscoDance.anim.s" true 1.0)
+	// (PlayDollAnimation dolls faceId "!models/animation/DiscoDance.anim.s" true 1.0)
 )
 
 (function ObjectVertexFromBoxVertex (SoftBoxVertex in)(MaterialVertexData mvd)(ObjectVertex out)-> :

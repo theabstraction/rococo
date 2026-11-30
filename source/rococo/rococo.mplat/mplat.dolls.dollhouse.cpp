@@ -8,8 +8,8 @@
 #include <rococo.maths.h>
 #include "rococo.mplat.dolls.h"
 #include <vector>
+#include <math.h>
 #include <map>
-#include <memory>
 #include <unordered_map>
 
 using namespace Rococo::Graphics;
@@ -95,9 +95,27 @@ namespace Rococo::Dolls
 			std::vector<Matrix4x4> palette;
 			bool isPaletteStale = true;
 
+			// Animation playback state. There is a playing animation if the binding is not null, in which case the binding refers to the animation, which lives as long as the doll house's animation loader.
+			AutoFree<Skinning::IAnimationBinding> binding;
+			float animationTime = 0; // In seconds, always normalized by Skinning::NormalizeAnimationTime
+			float animationSpeed = 1.0f;
+			bool animationLoops = false;
+
 			SkinnedBody(const Geometry::ISubModel& _subModel, const std::vector<int32>& _paletteBones) :
 				subModel(_subModel), paletteBones(_paletteBones), pose(Skinning::CreateSkeletonPose(_subModel.GetBoneArray()))
 			{
+			}
+
+			void Free()
+			{
+				delete this;
+			}
+
+			// Poses the skeleton as the playing animation is at the current time
+			void SampleAnimation()
+			{
+				Skinning::SampleAnimation(*binding, animationTime, animationLoops, *pose);
+				isPaletteStale = true;
 			}
 		};
 
@@ -107,8 +125,9 @@ namespace Rococo::Dolls
 			IMeshBuilder& meshes;
 			IDollLoader& dollLoader;
 			AutoFree<IExpandingBuffer> dollBuffer;
+			AutoFree<IDollAnimationLoaderSupervisor> animationLoader = CreateDollAnimationLoader();
 			std::map<SkinKey, SkinnedSubModel> skinnedSubModels;
-			std::unordered_map<uint64, std::unique_ptr<SkinnedBody>> skinnedBodies; // Keyed by ROID value
+			std::unordered_map<uint64, AutoFree<SkinnedBody>> skinnedBodies; // Keyed by ROID value
 
 			DollHouseImpl(IRenderer& _renderer, IMeshBuilder& _meshes, IDollLoader& _dollLoader) : renderer(_renderer), meshes(_meshes), dollLoader(_dollLoader)
 			{
@@ -149,6 +168,35 @@ namespace Rococo::Dolls
 				palette = body.palette.data();
 				nMatrices = (uint32) body.palette.size();
 				return true;
+			}
+
+			// Called once per frame by the scene's AdvanceAnimations, never from rendering, which can happen several times a frame.
+			void Update(Seconds dt) override
+			{
+				float dtSeconds = dt.value;
+				if (!isfinite(dtSeconds) || dtSeconds <= 0.0f)
+				{
+					return;
+				}
+
+				for (auto& i : skinnedBodies)
+				{
+					SkinnedBody& body = *i.second;
+					if (!body.binding || body.animationSpeed == 0.0f)
+					{
+						continue;
+					}
+
+					const IDollAnimation& animation = body.binding->Animation();
+					float newTime = Skinning::NormalizeAnimationTime(animation, body.animationTime + dtSeconds * body.animationSpeed, body.animationLoops);
+
+					// A clamped animation holds its last frame, so we are only posing when time has moved
+					if (newTime != body.animationTime)
+					{
+						body.animationTime = newTime;
+						body.SampleAnimation();
+					}
+				}
 			}
 
 			// Builds a bind pose mesh from the LOD
@@ -372,8 +420,9 @@ namespace Rococo::Dolls
 					Throw(0, "IDollHouse.BindSkinnedBody: Doll %s sub model '%s' has no skinned mesh", dollName, (cstr) subModelName);
 				}
 
-				// A body bound twice starts again at the bind pose
-				skinnedBodies[entityId.Value()] = std::make_unique<SkinnedBody>(subModel, skin->second.paletteBones);
+				// A body bound twice starts again at the bind pose, and is not playing an animation
+				AutoFree<SkinnedBody> body = new SkinnedBody(subModel, skin->second.paletteBones);
+				skinnedBodies[entityId.Value()] = body.Detach();
 			}
 
 			boolean32 SetBoneRotation(ROID entityId, const fstring& boneName, float xDegrees, float yDegrees, float zDegrees) override
@@ -409,13 +458,101 @@ namespace Rococo::Dolls
 				populator.Populate(model->Name());
 			}
 
-			IdDollModel LoadDoll(const fstring& pingPath) override
+			// The cannonical ping path of a resource, which is the source name used by the loaders
+			void GetCanonicalPath(const fstring& pingPath, OUT U8FilePath& canPath)
 			{
 				U8FilePath sysPath;
 				renderer.Installation().ConvertPingPathToSysPath(pingPath, OUT sysPath);
-
-				U8FilePath canPath; // The cannonical path
 				renderer.Installation().ConvertSysPathToPingPath(sysPath, OUT canPath);
+			}
+
+			float LoadAnimation(const fstring& pingPath) override
+			{
+				U8FilePath canPath;
+				GetCanonicalPath(pingPath, OUT canPath);
+
+				auto* existing = animationLoader->Find(canPath);
+				if (existing)
+				{
+					return existing->Duration();
+				}
+
+				renderer.Installation().LoadResource(canPath, *dollBuffer, 256_megabytes);
+
+				fstring s_expression = { (cstr)dollBuffer->GetData(), (int32)dollBuffer->Length() };
+				auto& animation = animationLoader->LoadFromSExprString(s_expression, canPath, [](const IDollAnimation&) {});
+				return animation.Duration();
+			}
+
+			const IDollAnimation& GetLoadedAnimation(cstr functionName, const fstring& pingPath)
+			{
+				U8FilePath canPath;
+				GetCanonicalPath(pingPath, OUT canPath);
+
+				auto* animation = animationLoader->Find(canPath);
+				if (!animation)
+				{
+					Throw(0, "IDollHouse.%s: animation '%s' has not been loaded. Load it with LoadAnimation", functionName, (cstr) pingPath);
+				}
+				return *animation;
+			}
+
+			int32 PlayAnimation(ROID entityId, const fstring& pingPathAnimation, boolean32 loop, float speed) override
+			{
+				SkinnedBody& body = GetSkinnedBody("PlayAnimation", entityId);
+
+				if (!isfinite(speed))
+				{
+					Throw(0, "IDollHouse.PlayAnimation: speed was not a finite number");
+				}
+
+				const IDollAnimation& animation = GetLoadedAnimation("PlayAnimation", pingPathAnimation);
+
+				AutoFree<Skinning::IAnimationBinding> binding = Skinning::CreateAnimationBinding(animation, body.subModel.GetBoneArray());
+				int32 matchedBones = binding->MatchedBoneCount();
+				if (matchedBones == 0)
+				{
+					Throw(0, "IDollHouse.PlayAnimation: none of the %d channels of animation '%s' matched a bone of sub model '%s'", animation.ChannelCount(), (cstr) pingPathAnimation, body.subModel.Name());
+				}
+
+				// Starting an animation replaces the one that was playing, and any rotations set by SetBoneRotation
+				body.pose->ResetPose();
+				body.binding = binding.Detach();
+				body.animationTime = 0;
+				body.animationSpeed = speed;
+				body.animationLoops = loop;
+				body.SampleAnimation();
+				return matchedBones;
+			}
+
+			void StopAnimation(ROID entityId) override
+			{
+				SkinnedBody& body = GetSkinnedBody("StopAnimation", entityId);
+				if (body.binding)
+				{
+					body.binding = (Skinning::IAnimationBinding*) nullptr;
+					body.animationTime = 0;
+					body.pose->ResetPose();
+					body.isPaletteStale = true;
+				}
+			}
+
+			void SetAnimationTime(ROID entityId, float seconds) override
+			{
+				SkinnedBody& body = GetSkinnedBody("SetAnimationTime", entityId);
+				if (!body.binding)
+				{
+					Throw(0, "IDollHouse.SetAnimationTime: entity #%llX is not playing an animation", (unsigned long long) entityId.Value());
+				}
+
+				body.animationTime = Skinning::NormalizeAnimationTime(body.binding->Animation(), seconds, body.animationLoops);
+				body.SampleAnimation();
+			}
+
+			IdDollModel LoadDoll(const fstring& pingPath) override
+			{
+				U8FilePath canPath;
+				GetCanonicalPath(pingPath, OUT canPath);
 
 				auto* existingDoll = dollLoader.Find(canPath);
 				if (!existingDoll)

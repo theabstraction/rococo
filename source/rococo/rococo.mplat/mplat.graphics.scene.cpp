@@ -157,6 +157,11 @@ namespace
 
 	  void AdvanceAnimations(Seconds dt) override
 	  {
+		  if (paletteProvider)
+		  {
+			  paletteProvider->Update(dt);
+		  }
+
 		  auto& poses = rigs.Poses();
 		  // auto& skeles = rigs.Skeles();
 
