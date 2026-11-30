@@ -50,27 +50,27 @@ namespace Rococo::IO
 	{
 		[[nodiscard]] virtual size_t Size() const = 0;
 
-	// The bytes written so far. The pointer is invalidated by the next write
-	[[nodiscard]] virtual const uint8* Data() const = 0;
+		// The bytes written so far. The pointer is invalidated by the next write
+		[[nodiscard]] virtual const uint8* Data() const = 0;
 
-	virtual void Raw(const void* src, size_t nBytes) = 0;
-	virtual void U8(uint8 v) = 0;
-	virtual void U16(uint16 v) = 0;
-	virtual void U32(uint32 v) = 0;
-	virtual void I32(int32 v) = 0;
-	virtual void U64(uint64 v) = 0;
-	virtual void F32(float v) = 0;
-	virtual void Floats(const float* v, size_t count) = 0;
-	virtual void I32s(const int32* v, size_t count) = 0;
+		virtual void Raw(const void* src, size_t nBytes) = 0;
+		virtual void U8(uint8 v) = 0;
+		virtual void U16(uint16 v) = 0;
+		virtual void U32(uint32 v) = 0;
+		virtual void I32(int32 v) = 0;
+		virtual void U64(uint64 v) = 0;
+		virtual void F32(float v) = 0;
+		virtual void Floats(const float* v, size_t count) = 0;
+		virtual void I32s(const int32* v, size_t count) = 0;
 
-	// Writes an element count. Throws if it does not fit in 32 bits
-	virtual void Count(size_t n) = 0;
+		// Writes an element count. Throws if it does not fit in 32 bits
+		virtual void Count(size_t n) = 0;
 
-	// Writes a name. Throws if it is blank or too long
-	virtual void Name(cstr s, size_t maxNameLength) = 0;
+		// Writes a name. Throws if it is blank or too long
+		virtual void Name(cstr s, size_t maxNameLength) = 0;
 
-	// Overwrites 8 bytes that were already written. Throws if they were not
-	virtual void Patch64(size_t offset, uint64 v) = 0;
+		// Overwrites 8 bytes that were already written. Throws if they were not
+		virtual void Patch64(size_t offset, uint64 v) = 0;
 	};
 
 	ROCOCO_INTERFACE IBinaryCacheWriterSupervisor : IBinaryCacheWriter

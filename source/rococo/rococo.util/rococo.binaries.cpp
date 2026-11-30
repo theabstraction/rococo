@@ -2,6 +2,7 @@
 #include <vector>
 #include <math.h>
 #include <string.h>
+#include <limits>
 
 namespace Rococo::IO
 {
@@ -46,7 +47,7 @@ namespace Rococo::IO
 			void Name(cstr s, size_t maxNameLength) override
 			{
 				size_t len = s ? strlen(s) : 0;
-				if (len == 0 || len > maxNameLength) Throw(0, "Cannot cache: name length %llu not in 1 to %llu", (unsigned long long)len, (uint32)maxNameLength);
+				if (len == 0 || len > maxNameLength) Throw(0, "Cannot cache: name length %llu not in 1 to %llu", (unsigned long long)len, maxNameLength);
 				U16((uint16)len);
 				Raw(s, len);
 			}
