@@ -252,13 +252,13 @@
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
-    <ProjectReference Include="rococo.maths_vs2026_win64.vcxproj">
-      <Project>{FFAEB540-E563-4CB0-A683-4CA3D8B475F7}</Project>
+    <ProjectReference Include="rococo.dolls_vs2026_win64.vcxproj">
+      <Project>{F1B172CD-116B-E7EB-D067-9B27DDC3D514}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
-    <ProjectReference Include="rococo.dolls_vs2026_win64.vcxproj">
-      <Project>{F1B172CD-116B-E7EB-D067-9B27DDC3D514}</Project>
+    <ProjectReference Include="rococo.maths_vs2026_win64.vcxproj">
+      <Project>{FFAEB540-E563-4CB0-A683-4CA3D8B475F7}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>

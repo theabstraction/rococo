@@ -1447,7 +1447,7 @@ namespace Rococo
 
             conf.VcxprojUserFile = new Configuration.VcxprojUserFileSettings
             {
-                LocalDebuggerCommandArguments = @"-assets:$(SolutionDir)..\assets-cooked\",
+                LocalDebuggerCommandArguments = @"-assets:$(SolutionDir)..\..\assets-cooked\",
                 LocalDebuggerWorkingDirectory = @"[conf.TargetPath]"
             };
 
