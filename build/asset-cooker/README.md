@@ -16,6 +16,16 @@ Both `.tif` and `.tiff` are accepted. The optional normal map must sit in the sa
 
 TIFFs that do not match this pattern are left alone. They are listed when you pass `--verbose`. Colour maps with no normal, and `_n` files with no matching colour map, are always reported.
 
+## Data maps (`_SRMF`)
+
+Packed data maps (specular, roughness, metal and so on) must not be treated as colour. A stem ending in `_SRMF` (case-insensitive) is cooked as a linear data map: `BC7_UNORM`, `-m 0`, and no `-srgb`, `-srgbi`, `-srgbo` or `-sepalpha`. The suffix list is the single array `Inventory.DataSuffixes` in `Program.cs`; add `"_ORM"` etc. there. The format comes from `--data-format` (default `BC7_UNORM`).
+
+    texconv -nologo -y -f BC7_UNORM -m 0 -o <outDir> <file>_SRMF.tif
+
+In the naming convention a data map is paired like a normal: `<dir><index>_SRMF.tif(f)/.png` beside `<dir><index>.tif(f)`, written as `<dir><index>_SRMF.dds`. A data map with no matching colour map is reported as an orphan. In cook-all folders it needs no partner. Precedence is: `_n` is a normal map, then a data suffix is a data map, otherwise colour.
+
+An existing `.dds` newer than its source is skipped, so after changing how a file is classified, rerun with `--force` (or delete the old `.dds`).
+
 ## Cook-all folders
 
 If a folder contains a file named `cook-all.txt` (any case), every `.tif`, `.tiff` and `.png` in that folder and in all of its subfolders is cooked as well, whatever it is called. No naming convention and no colour partner is needed:
@@ -24,7 +34,7 @@ If a folder contains a file named `cook-all.txt` (any case), every `.tif`, `.tif
     assets\chars\hero\Body.png      ->  assets-cooked\chars\hero\Body.dds     (colour, BC7_UNORM_SRGB)
     assets\chars\hero\Body_n.png    ->  assets-cooked\chars\hero\Body_n.dds   (normal, BC5_UNORM)
 
-A stem ending in `_n` is a normal map; anything else is a colour map. A file matched by both this and the naming convention is cooked once. If two files would write the same `.dds` (`Body.png` and `Body.tif`), a warning is printed and the first in case-insensitive path order is cooked; a naming-convention job always wins. A `cook-all.txt` inside another cook-all folder changes nothing. `--force`, `--dry-run`, `--verbose` and the up-to-date check work as for any other job.
+A stem ending in `_n` is a normal map, a stem ending in a data suffix (`_SRMF`) is a linear data map, and anything else is a colour map. A file matched by both this and the naming convention is cooked once. If two files would write the same `.dds` (`Body.png` and `Body.tif`), a warning is printed and the first in case-insensitive path order is cooked; a naming-convention job always wins. A `cook-all.txt` inside another cook-all folder changes nothing. `--force`, `--dry-run`, `--verbose` and the up-to-date check work as for any other job.
 
 ## Build and run
 
@@ -50,6 +60,7 @@ On Windows you can also publish a single exe:
     --verbose                 List images that match neither the naming convention nor cook-all
     --colour-format <fmt>     DXGI format for colour maps (default: BC7_UNORM_SRGB)
     --normal-format <fmt>     DXGI format for normal maps (default: BC5_UNORM)
+    --data-format <fmt>       DXGI format for data maps (default: BC7_UNORM)
     --parallel <n>            Max concurrent texconv processes (default: processor count)
     --sep-alpha               Pass -sepalpha on colour maps (alpha is not transparency)
     --invert-y                Pass -inverty on normal maps (OpenGL-style Y)

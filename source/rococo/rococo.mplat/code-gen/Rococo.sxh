@@ -480,6 +480,15 @@
 
 		// Plays the animation with the short name from the portfolio of the body, from time 0, as PlayAnimation does, including the crossfade of blendSeconds, where 0 snaps. Throws if the body has no portfolio or the portfolio has no such animation. Returns the matched bone count
 		(PlayPortfolioAnimation (ROID entityId)(IString shortName)(Bool loop)(Float32 speed)(Float32 blendSeconds) -> (Int32 matchedBones))
+
+		// Returns the number of sections of LOD0 of the sub model, such as 1 for the Body of MarySue and 9 for her Face. A section is a part of the mesh that shares a material, such as the teeth or the eyelashes
+		(GetSectionCount (IdDollModel dollId)(IString subModelName) -> (Int32 count))
+
+		// Textures a section of LOD0 of a sub model, for every instance of the doll model, static and skinned. The paths are ping paths of DDS files, such as !textures/dolls/MarySue/V1/Head.dds. A blank normal or SRMF path means the section has no such map, and the pixel shader variant without that map is used. With alphaClip, pixels whose colour alpha is under 0.5 are discarded, as for eyelashes. Blank paths throughout restore the default shading by vertex colour. Throws if a normal map, SRMF map or alpha clip is given without a colour map, or a texture or shader cannot be loaded, in which case the section is unchanged
+		(SetSectionTextures (IdDollModel dollId)(IString subModelName)(Int32 sectionIndex)(IString colourPingPath)(IString normalPingPath)(IString srmfPingPath)(Bool alphaClip))
+
+		// Shows or hides a section of LOD0 of a sub model, for every instance of the doll model, static and skinned. Hidden sections are not drawn in any pass
+		(SetSectionVisible (IdDollModel dollId)(IString subModelName)(Int32 sectionIndex)(Bool isVisible))
 	)
 	(factory Rococo.Dolls.DollHouse)
 )

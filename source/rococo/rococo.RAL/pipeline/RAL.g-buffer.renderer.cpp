@@ -383,9 +383,15 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 			instanceBuffer->CopyDataToBuffer(instances + i, sizeof(ObjectInstance));
 			instanceBuffer->AssignToVS(CBUFFER_INDEX_INSTANCE_BUFFER);
 
-			ral.Draw(m.numberOfVertices, 0);
-
-			trianglesThisFrame += m.numberOfVertices / 3;
+			if (m.numberOfSections == 0)
+			{
+				ral.Draw(m.numberOfVertices, 0);
+				trianglesThisFrame += m.numberOfVertices / 3;
+			}
+			else
+			{
+				DrawSections(m);
+			}
 		}
 
 		if (m.alphaBlending)
@@ -400,6 +406,39 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 				renderStates.DisableBlend();
 				builtFirstPass = true;
 			}
+		}
+	}
+
+	// Draws the sections of a mesh that are not hidden. In the ambient phase each section has its own pixel shader and textures, which is how dolls are textured.
+	// In the other phases the shaders set by the caller are kept, as they do not sample the section textures
+	void DrawSections(const RALMeshBuffer& m)
+	{
+		ID_VERTEX_SHADER vsAmbient = m.vsAmbientShader ? m.vsAmbientShader : idObjVS;
+		ID_PIXEL_SHADER psAmbient = m.psAmbientShader ? m.psAmbientShader : idObjPS;
+
+		for (uint32 j = 0; j < m.numberOfSections; j++)
+		{
+			const RALMeshSection& s = m.sections[j];
+			if (s.isHidden || s.vertexCount == 0)
+			{
+				continue;
+			}
+
+			if (phase == RenderPhase::DetermineAmbient)
+			{
+				// A section shader that failed to load falls back to the shader of the mesh. The fallback does not sample the section textures
+				if (!s.psAmbientShader || !ral.Shaders().UseShaders(vsAmbient, s.psAmbientShader))
+				{
+					ral.Shaders().UseShaders(vsAmbient, psAmbient);
+				}
+
+				if (s.colour) ral.RALTextures().AssignToPS(TXUNIT_DOLL_COLOUR, s.colour);
+				if (s.normal) ral.RALTextures().AssignToPS(TXUNIT_DOLL_NORMAL, s.normal);
+				if (s.srmf) ral.RALTextures().AssignToPS(TXUNIT_DOLL_SRMF, s.srmf);
+			}
+
+			ral.Draw(s.vertexCount, s.firstVertex);
+			trianglesThisFrame += s.vertexCount / 3;
 		}
 	}
 

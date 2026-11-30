@@ -102,6 +102,8 @@ namespace Rococo::DX11
 				cubeloader.face++;
 			}
 
+			// The cube texture has a full mip chain, so that surfaces with low gloss reflect a blurred environment rather than a sharp mirror image of it. See ModulateWithEnvMap in mplat.api.hlsl
+			// The chain is generated on the GPU, which needs the texture to be a render target. Mip 0 of each face is copied from the images, then GenerateMips fills in the rest
 			D3D11_TEXTURE2D_DESC desc;
 			ZeroMemory(&desc, sizeof(desc));
 			desc.Width = cubeloader.width;
@@ -109,20 +111,29 @@ namespace Rococo::DX11
 			desc.ArraySize = 6;
 			desc.SampleDesc.Count = 1;
 			desc.SampleDesc.Quality = 0;
-			desc.MipLevels = 1;
+			desc.MipLevels = 0; // The full chain
 			desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
 			desc.Usage = D3D11_USAGE_DEFAULT;
-			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
 			desc.CPUAccessFlags = 0;
-			desc.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE;
+			desc.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE | D3D11_RESOURCE_MISC_GENERATE_MIPS;
 
 			ID3D11Texture2D* pTexCube = nullptr;
 
-			VALIDATEDX11(device.CreateTexture2D(&desc, &initData[0], &pTexCube));
+			// Textures with D3D11_RESOURCE_MISC_GENERATE_MIPS cannot be given initial data
+			VALIDATEDX11(device.CreateTexture2D(&desc, nullptr, &pTexCube));
+
+			D3D11_TEXTURE2D_DESC createdDesc;
+			pTexCube->GetDesc(&createdDesc);
+
+			for (UINT face = 0; face < 6; face++)
+			{
+				dc.UpdateSubresource(pTexCube, D3D11CalcSubresource(0, face, createdDesc.MipLevels), nullptr, initData[face].pSysMem, initData[face].SysMemPitch, 0);
+			}
 
 			D3D11_SHADER_RESOURCE_VIEW_DESC srDesc;
 			srDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-			srDesc.TextureCube.MipLevels = 1;
+			srDesc.TextureCube.MipLevels = (UINT) -1; // All the mips from MostDetailedMip down
 			srDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE;
 			srDesc.TextureCube.MostDetailedMip = 0;
 
@@ -133,6 +144,8 @@ namespace Rococo::DX11
 				pTexCube->Release();
 				Throw(hr, "DX11Renderer::CreateCubeTexture: Error creating shader resource view for cube texture");
 			}
+
+			dc.GenerateMips(view);
 
 			DX11::TextureBind tb;
 			tb.shaderView = view;

@@ -82,6 +82,24 @@ namespace Rococo::RAL
 		_32_CONTROL_POINT_PATCHLIST = 64
 	};
 
+	// A contiguous run of the vertices of a triangle mesh that is drawn with its own pixel shader and textures, such as the eyes in the face of a doll. See IMeshes::SetMeshSections
+	struct RALMeshSection
+	{
+		uint32 firstVertex;
+		uint32 vertexCount;
+
+		// The pixel shader of the ambient phase. If invalid, the mesh's ambient pixel shader is used
+		ID_PIXEL_SHADER psAmbientShader;
+
+		// The textures assigned to TXUNIT_DOLL_COLOUR, TXUNIT_DOLL_NORMAL and TXUNIT_DOLL_SRMF in the ambient phase. Invalid ids are not assigned, so the pixel shader should not sample them
+		ID_TEXTURE colour;
+		ID_TEXTURE normal;
+		ID_TEXTURE srmf;
+
+		// A hidden section is not drawn in any phase
+		bool isHidden;
+	};
+
 	struct RALMeshBuffer
 	{
 		IRALVertexDataBuffer* vertexBuffer;
@@ -94,6 +112,10 @@ namespace Rococo::RAL
 		ID_VERTEX_SHADER vsAmbientShader;
 		bool alphaBlending;
 		bool disableShadowCasting;
+
+		// If numberOfSections is zero the mesh is drawn as a whole. Otherwise only the sections are drawn, each with its own pixel shader and textures. The array is owned by the mesh manager
+		const RALMeshSection* sections = nullptr;
+		uint32 numberOfSections = 0;
 	};
 
 	DECLARE_ROCOCO_INTERFACE ISysRenderTarget;

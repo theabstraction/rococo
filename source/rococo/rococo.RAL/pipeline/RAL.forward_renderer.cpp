@@ -296,9 +296,24 @@ struct RAL_3D_Object_Forward_Renderer : IRAL_3D_Object_RendererSupervisor
 			instanceBuffer->CopyDataToBuffer(instances + i, sizeof(ObjectInstance));
 			instanceBuffer->AssignToVS(CBUFFER_INDEX_INSTANCE_BUFFER);
 
-			ral.Draw(m.numberOfVertices, 0);
-
-			trianglesThisFrame += m.numberOfVertices / 3;
+			if (m.numberOfSections == 0)
+			{
+				ral.Draw(m.numberOfVertices, 0);
+				trianglesThisFrame += m.numberOfVertices / 3;
+			}
+			else
+			{
+				// The section pixel shaders write the G-buffer, so the forward renderer keeps the shaders of the mesh, and only leaves out the hidden sections
+				for (uint32 j = 0; j < m.numberOfSections; j++)
+				{
+					const RALMeshSection& s = m.sections[j];
+					if (!s.isHidden && s.vertexCount > 0)
+					{
+						ral.Draw(s.vertexCount, s.firstVertex);
+						trianglesThisFrame += s.vertexCount / 3;
+					}
+				}
+			}
 		}
 
 		if (m.alphaBlending)

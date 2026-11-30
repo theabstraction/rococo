@@ -37,6 +37,9 @@ namespace Rococo::DX11
 		virtual TextureBind LoadAlphaBitmap(cstr resourceName) = 0;
 		virtual TextureBind LoadColourBitmap(cstr resourceName) = 0;
 		virtual void LoadColourBitmapIntoAddress(cstr resourceName, IColourBitmapLoadEvent& onLoad) = 0;
+
+		// Loads a .dds file into an immutable texture with the format and mips of the file. The bind holds one reference to the texture and one to the shader view
+		virtual TextureBind LoadImmutableDDS(cstr resourceName) = 0;
 	};
 
 	struct IDX11Shaders;
@@ -176,6 +179,7 @@ namespace Rococo::DX11
 		TextureBind LoadAlphaBitmap(cstr resourceName);
 		TextureBind LoadColourBitmap(cstr resourceName);
 		TextureBind LoadDDSColourBitmap(cstr resourceName);
+		TextureBind LoadImmutableDDS(cstr resourceName);
 		ID3D11Texture2D* LoadColourBitmapDirect(cstr resourceName);
 		void LoadColourBitmapIntoAddress(cstr resourceName, IColourBitmapLoadEvent& onLoad);
 	};

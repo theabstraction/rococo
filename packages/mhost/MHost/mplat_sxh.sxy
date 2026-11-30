@@ -481,6 +481,15 @@
 
 	/*  Plays the animation with the short name from the portfolio of the body, from time 0, as PlayAnimation does, including the crossfade of blendSeconds, where 0 snaps. Throws if the body has no portfolio or the portfolio has no such animation. Returns the matched bone count */
 	(PlayPortfolioAnimation (Rococo.ROID entityId)(Sys.Type.IString shortName)(Bool loop)(Float32 speed)(Float32 blendSeconds) -> (Int32 matchedBones))
+
+	/*  Returns the number of sections of LOD0 of the sub model, such as 1 for the Body of MarySue and 9 for her Face. A section is a part of the mesh that shares a material, such as the teeth or the eyelashes */
+	(GetSectionCount (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName) -> (Int32 count))
+
+	/*  Textures a section of LOD0 of a sub model, for every instance of the doll model, static and skinned. The paths are ping paths of DDS files, such as !textures/dolls/MarySue/V1/Head.dds. A blank normal or SRMF path means the section has no such map, and the pixel shader variant without that map is used. With alphaClip, pixels whose colour alpha is under 0.5 are discarded, as for eyelashes. Blank paths throughout restore the default shading by vertex colour. Throws if a normal map, SRMF map or alpha clip is given without a colour map, or a texture or shader cannot be loaded, in which case the section is unchanged */
+	(SetSectionTextures (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Sys.Type.IString colourPingPath)(Sys.Type.IString normalPingPath)(Sys.Type.IString srmfPingPath)(Bool alphaClip) -> )
+
+	/*  Shows or hides a section of LOD0 of a sub model, for every instance of the doll model, static and skinned. Hidden sections are not drawn in any pass */
+	(SetSectionVisible (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Bool isVisible) -> )
 )
 
 (class ProxyIDollHouse (implements Rococo.Dolls.IDollHouse) (Pointer hObject) (attribute not-serialized))
@@ -500,6 +509,9 @@
 	(method ProxyIDollHouse.AddAnimationToPortfolio (Sys.Type.IString portfolioName)(Sys.Type.IString shortName)(Sys.Type.IString pingPathAnimation) -> (Float32 durationSeconds) : (Rococo.Dolls.Native.IDollHouseAddAnimationToPortfolio this.hObject portfolioName shortName pingPathAnimation -> durationSeconds))
 	(method ProxyIDollHouse.BindAnimationPortfolio (Rococo.ROID entityId)(Sys.Type.IString portfolioName)(Bool allowPartialRig) -> (Int32 sharedBones) : (Rococo.Dolls.Native.IDollHouseBindAnimationPortfolio this.hObject entityId portfolioName allowPartialRig -> sharedBones))
 	(method ProxyIDollHouse.PlayPortfolioAnimation (Rococo.ROID entityId)(Sys.Type.IString shortName)(Bool loop)(Float32 speed)(Float32 blendSeconds) -> (Int32 matchedBones) : (Rococo.Dolls.Native.IDollHousePlayPortfolioAnimation this.hObject entityId shortName loop speed blendSeconds -> matchedBones))
+	(method ProxyIDollHouse.GetSectionCount (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName) -> (Int32 count) : (Rococo.Dolls.Native.IDollHouseGetSectionCount this.hObject dollId subModelName -> count))
+	(method ProxyIDollHouse.SetSectionTextures (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Sys.Type.IString colourPingPath)(Sys.Type.IString normalPingPath)(Sys.Type.IString srmfPingPath)(Bool alphaClip) ->  : (Rococo.Dolls.Native.IDollHouseSetSectionTextures this.hObject dollId subModelName sectionIndex colourPingPath normalPingPath srmfPingPath alphaClip))
+	(method ProxyIDollHouse.SetSectionVisible (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Bool isVisible) ->  : (Rococo.Dolls.Native.IDollHouseSetSectionVisible this.hObject dollId subModelName sectionIndex isVisible))
 
 (factory Rococo.Dolls.DollHouse Rococo.Dolls.IDollHouse  :
 	(Pointer pObject = (Rococo.Dolls.Native.GetHandleForIDollHouse0 ))

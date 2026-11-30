@@ -196,7 +196,7 @@
 	(scene.AddStatics bottleId)
 )
 
-// Stage 2 of doll rendering: loads the doll and puts its skinned meshes into the scene as dynamic objects. There are no textures yet, so the doll is flat coloured.
+// Stage 2 of doll rendering: loads the doll and puts its skinned meshes into the scene as dynamic objects. Without TextureDoll the doll is flat coloured.
 // The renderer meshes are created by IDollHouse.LoadDoll, for each sub model LOD0. IDollHouse.AppendDollSkinnedMeshName gives the name used with IBody.SetMeshByName
 // IDollHouse.BindSkinnedBody gives the entity a pose, which starts at the doll's bind pose. The scene submits the pose to the renderer for each frame.
 // Each sub model of a doll has its own skeleton, and so its own pose, so to turn a bone in several sub models call SetBoneRotation for each of them.
@@ -269,10 +269,49 @@
 
 (alias PlayDancerAnimation T3D.Objects.PlayDancerAnimation)
 
+// Stage 5: textures. Each section of a sub model can be given a colour map, and with it a normal map, an SRMF map (specular, roughness, metallic and a fourth channel) and alpha clipping.
+// The renderer draws each textured section with a pixel shader variant that samples only the maps it was given, so a blank normal or SRMF path costs nothing.
+// The textures belong to the doll model, so every instance of her has them, and they are kept apart from the material texture arrays.
+// The Body has one section. The sections of the Face are in MetaHuman order: 0 head, 1 teeth, 2 saliva, 3 left eye, 4 right eye, 5 eye shell, 6 eyelashes, 7 eye edge, 8 cartilage
+// IDollHouse.GetSectionCount gives the number of sections of a sub model. The paths are in T3D.Config.Dolls in t3d_config.sxy
+(function TextureDoll (Rococo.Dolls.IDollHouse dolls)(Rococo.IdDollModel dollId)-> :
+	(IString bodyColour = T3D.Config.Dolls.MarySueBodyColour)
+	(IString bodyNormal = T3D.Config.Dolls.MarySueBodyNormal)
+	(IString bodySRMF = T3D.Config.Dolls.MarySueBodySRMF)
+	(IString headColour = T3D.Config.Dolls.MarySueHeadColour)
+	(IString headNormal = T3D.Config.Dolls.MarySueHeadNormal)
+	(IString headSRMF = T3D.Config.Dolls.MarySueHeadSRMF)
+	(IString teethColour = T3D.Config.Dolls.MarySueTeethColour)
+	(IString teethNormal = T3D.Config.Dolls.MarySueTeethNormal)
+	(IString eyesColour = T3D.Config.Dolls.MarySueEyesColour)
+	(IString eyesNormal = T3D.Config.Dolls.MarySueEyesNormal)
+	(IString eyelashesColour = T3D.Config.Dolls.MarySueEyelashesColour)
+	
+	// Colour, normal and SRMF
+	(dolls.SetSectionTextures dollId "Body" 0 bodyColour bodyNormal bodySRMF false)
+	(dolls.SetSectionTextures dollId "Face" 0 headColour headNormal headSRMF false)
+	
+	// Colour and normal. There is no SRMF map for the teeth or the eyes. Both eyes share the textures, which are loaded once
+	(dolls.SetSectionTextures dollId "Face" 1 teethColour teethNormal "" false)
+	(dolls.SetSectionTextures dollId "Face" 3 eyesColour eyesNormal "" false)
+	(dolls.SetSectionTextures dollId "Face" 4 eyesColour eyesNormal "" false)
+	
+	// Colour only, with pixels whose alpha is under 0.5 discarded
+	(dolls.SetSectionTextures dollId "Face" 6 eyelashesColour "" "" true)
+	
+	// The translucent sections: saliva, eye shell, eye edge and cartilage
+	(Bool showTranslucent = T3D.Config.Dolls.ShowMarySueTranslucentSections)
+	(dolls.SetSectionVisible dollId "Face" 2 showTranslucent)
+	(dolls.SetSectionVisible dollId "Face" 5 showTranslucent)
+	(dolls.SetSectionVisible dollId "Face" 7 showTranslucent)
+	(dolls.SetSectionVisible dollId "Face" 8 showTranslucent)
+)
+
 (function AddDoll (ISceneBuilder scene)(IWorld world)-> :
 	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
 	(Rococo.IdDollModel dollId = (dolls.LoadDoll "!models/MarySue.doll.s"))
 	(DefineDollPortfolio dolls dollId)
+	(TextureDoll dolls dollId)
 	
 	// After conversion to Rococo space the doll's front is along +X (its arms span Y), and its feet are at z = 0.
 	// This turns it 90 degrees clockwise about Z, so that it faces along -Y towards the camera at the origin, and stands it on the floor at 1 4.2
@@ -318,7 +357,7 @@
 	(MaterialVertexData glass)
 	(glass.colour = (Sys.Type.ToRGBAb 0.65 0.65 1 0.2))
 	(mats.PopulateMaterialTextures (#MaterialCategoryMarble) 0 glass)
-	(glass.gloss = 0.2)
+	(glass.gloss = 0.6)
 	
 	(IMeshBuilder mb (MeshBuilder))
 	(mb.Clear)

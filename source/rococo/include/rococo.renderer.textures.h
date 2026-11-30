@@ -61,6 +61,10 @@ namespace Rococo::Graphics
 		virtual void Free() = 0;
 		virtual ID_TEXTURE LoadAlphaTextureArray(cstr uniqueName, Vec2i span, int32 nElements, ITextureLoadEnumerator& enumerator) = 0;
 		virtual ID_TEXTURE FindTexture(cstr name) const = 0;
+
+		// Loads a .dds file into an immutable 2D texture with the format and mip levels of the file, or returns the texture already loaded for the same ping path.
+		// The texture lives as long as the texture manager, and can be bound with AssignToPS. Throws if the file cannot be loaded
+		[[nodiscard]] virtual ID_TEXTURE LoadDDSTexture(cstr pingPath) = 0;
 		virtual ICubeTextures& CubeTextures() = 0;
 		virtual void SetGenericTextureArray(ID_TEXTURE id) = 0;
 		virtual void ShowTextureVenue(IMathsVisitor& visitor) = 0;

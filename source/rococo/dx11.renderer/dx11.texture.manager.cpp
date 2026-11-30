@@ -525,7 +525,9 @@ RAL::IRenderTargetSupervisor* CreateDynamicDepthTargetObject(cstr name, IDX11Tex
 
 RAL::IRenderTargetSupervisor* CreateDynamicNormalTargetObject(cstr name, IDX11TextureManager& textures, ID3D11Device& device)
 {
-	return new DX11RenderTarget(DXGI_FORMAT_R8G8B8A8_SNORM, name, textures, device);
+	// 16 bits per component. With 8 bits (R8G8B8A8_SNORM) the stored normals step by 1/127, so smooth curved surfaces, such as the skin of a doll,
+	// show stepped contours in the specular highlight and in the environment map reflection, which doubles the angle of the step
+	return new DX11RenderTarget(DXGI_FORMAT_R16G16B16A16_SNORM, name, textures, device);
 }
 
 RAL::IRenderTargetSupervisor* CreateDynamicVec4TargetObject(cstr name, IDX11TextureManager& textures, ID3D11Device& device)
@@ -851,6 +853,31 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 		char name[32];
 		SafeFormat(name, "%s_%llu", renderTargetName, id.value);
 		mapNameToTexture[name] = id;
+		return id;
+	}
+
+	ID_TEXTURE LoadDDSTexture(cstr pingPath) override
+	{
+		if (pingPath == nullptr || *pingPath == 0)
+		{
+			Throw(0, "%s: blank ping path", __ROCOCO_FUNCTION__);
+		}
+
+		auto i = mapNameToTexture.find(pingPath);
+		if (i != mapNameToTexture.end())
+		{
+			return i->second;
+		}
+
+		TextureBind tb = textureLoader.LoadImmutableDDS(pingPath);
+		textures.push_back(tb);
+
+		ID_TEXTURE id = ID_TEXTURE{ textures.size() };
+		mapNameToTexture[pingPath] = id;
+
+		// The texture venue lists the textures in name order, and builds the list when it is empty
+		orderedTextureList.clear();
+
 		return id;
 	}
 

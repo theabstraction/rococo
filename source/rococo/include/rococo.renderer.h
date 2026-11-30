@@ -42,6 +42,7 @@ namespace Rococo::RAL
 	DECLARE_ROCOCO_INTERFACE IRenderTargetSupervisor;
 	DECLARE_ROCOCO_INTERFACE IGBuffers;
 	struct RALMeshBuffer;
+	struct RALMeshSection;
 }
 
 namespace Rococo::Graphics
@@ -131,6 +132,10 @@ namespace Rococo::Graphics
 		virtual void ShowVenue(IMathsVisitor& visitor) = 0;
 		virtual void UpdateMesh(ID_SYS_MESH id, const ObjectVertex* vertices, uint32 nVertices, const BoneWeights* weights) = 0;
 		virtual RAL::RALMeshBuffer& GetBuffer(ID_SYS_MESH id) = 0;
+
+		// Divides a triangle mesh into sections that are drawn with their own pixel shaders and textures. The sections are copied. Only the sections are drawn, so vertices outside them are not.
+		// Throws if a section is not a whole number of triangles within the mesh. Zero sections draws the whole mesh again. UpdateMesh and DeleteMesh remove the sections, as the vertices they refer to are gone
+		virtual void SetMeshSections(ID_SYS_MESH id, const RAL::RALMeshSection* sections, uint32 nSections) = 0;
 	};
 
 	ROCOCO_INTERFACE ICubeTextures

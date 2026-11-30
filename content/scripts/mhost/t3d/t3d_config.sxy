@@ -29,3 +29,36 @@
 (alias SecondAnimationPath T3D.Config.Dolls.SecondAnimationPath)
 (alias SecondAnimationSpeed T3D.Config.Dolls.SecondAnimationSpeed)
 (alias SecondAnimationStartSeconds T3D.Config.Dolls.SecondAnimationStartSeconds)
+
+// The textures of MarySue, given to her sections by TextureDoll in objects/t3d.objects.assorted.sxy
+// In debug builds MHost reads ping paths that start with !textures/dolls/ from the directory of the -assets:<dir> command line argument, which the generated projects set to $(SolutionDir)..\..\assets-cooked\
+// So with the solution in D:\work\rococo\build\projects\ the path !textures/dolls/MarySue/V1/Body.dds is the file D:\work\assets-cooked\textures\dolls\MarySue\V1\Body.dds
+// Without -assets, and in release builds, which refuse -assets, the files are read from content\textures\dolls\ instead
+// A blank normal or SRMF path is allowed: the section is then drawn by a pixel shader variant that does not sample that map
+(function MarySueBodyColour -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Body.dds"))
+(function MarySueBodyNormal -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Body_n.dds"))
+(function MarySueBodySRMF -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Body_SRMF.dds"))
+(function MarySueHeadColour -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Head.dds"))
+(function MarySueHeadNormal -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Head_n.dds"))
+(function MarySueHeadSRMF -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Head_SRMF.dds"))
+(function MarySueTeethColour -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Teeth_Color.dds"))
+(function MarySueTeethNormal -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Teeth_n.dds"))
+(function MarySueEyesColour -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Eyes.dds"))
+(function MarySueEyesNormal -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Eyes_n.dds"))
+(function MarySueEyelashesColour -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Eyelashes.dds"))
+
+// The saliva, eye shell, eye edge and cartilage sections of the Face are meant to be translucent, and have no textures. With false they are hidden. With true they are drawn opaque in their vertex colour
+(function ShowMarySueTranslucentSections -> (Bool show): (show = false))
+
+(alias MarySueBodyColour T3D.Config.Dolls.MarySueBodyColour)
+(alias MarySueBodyNormal T3D.Config.Dolls.MarySueBodyNormal)
+(alias MarySueBodySRMF T3D.Config.Dolls.MarySueBodySRMF)
+(alias MarySueHeadColour T3D.Config.Dolls.MarySueHeadColour)
+(alias MarySueHeadNormal T3D.Config.Dolls.MarySueHeadNormal)
+(alias MarySueHeadSRMF T3D.Config.Dolls.MarySueHeadSRMF)
+(alias MarySueTeethColour T3D.Config.Dolls.MarySueTeethColour)
+(alias MarySueTeethNormal T3D.Config.Dolls.MarySueTeethNormal)
+(alias MarySueEyesColour T3D.Config.Dolls.MarySueEyesColour)
+(alias MarySueEyesNormal T3D.Config.Dolls.MarySueEyesNormal)
+(alias MarySueEyelashesColour T3D.Config.Dolls.MarySueEyelashesColour)
+(alias ShowMarySueTranslucentSections T3D.Config.Dolls.ShowMarySueTranslucentSections)

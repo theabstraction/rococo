@@ -43,7 +43,9 @@ float4 main(GPixelSpec spec) : SV_TARGET
 
     float gloss = rawColourWithGloss.w;
     float3 worldPosition = tx_GBuffer_Position.Sample(spriteSampler, spec.uv).xyz;
-    float3 normal = normalize(tx_GBuffer_Normal.Sample(spriteSampler, spec.uv).xyz);   // bumped
+    float4 normalAndMetalness = tx_GBuffer_Normal.Sample(spriteSampler, spec.uv);
+    float3 normal = normalize(normalAndMetalness.xyz);   // bumped
+    float metalness = saturate(normalAndMetalness.w);
 	
     float3 Ng = ReconstructGeometricNormal(int2(spec.position.xy), worldPosition, normal);
 
@@ -53,16 +55,25 @@ float4 main(GPixelSpec spec) : SV_TARGET
 
     float3 incident = ComputeEyeToWorldDirectionG(spec, worldPosition);
 
-    // The following computation requires global value 'light' to have been assigned to the shader
-    float2 ds = GetDiffuseAndSpecularG(spec, normal, Ng, worldPosition, incident, gloss);   // x = diffuse, y = specular
+    // Gloss sets how sharp the highlight and the reflection are. How strong they are comes from F0 through the Fresnel term:
+    // 4% head on for dielectrics, rising at grazing angles, and the albedo for metals, which have no diffuse
+    float3 F0 = lerp(DIELECTRIC_F0.xxx, albedo, metalness);
+    float3 Fenv = GetEnvironmentFresnel(dot(normal, -incident), F0, gloss);
 
-    // Diffuse is tinted by the surface colour, specular is not
-    float3 lit = (albedo * ds.x + ds.y) * light.colour.xyz;
+    // What is reflected is not diffused
+    float3 diffuseColour = albedo * (1.0f - Fenv) * (1.0f - metalness);
+
+    // The following computation requires global value 'light' to have been assigned to the shader
+    float3 specular;
+    float diffuse = GetDiffuseAndSpecularG(spec, normal, Ng, worldPosition, incident, gloss, F0, specular);
+
+    float3 lit = (diffuseColour * diffuse + specular) * light.colour.xyz;
     lit = lerp(lit, float3(0.0f, 0.0f, 0.0f), shadowDensity);
 
-    float3 reflected = ModulateWithEnvMap(float4(lit, 1.0f), incident, normal, gloss).xyz;
+    // The environment is added, not blended: it is the light reflected from the surroundings, which the shadow of the light does not block
+    float3 reflected = SampleEnvironment(incident, normal, gloss) * Fenv;
 
-    float3 ambient = light.ambient.xyz * albedo * GetAmbientScale(normal, Ng);
+    float3 ambient = light.ambient.xyz * diffuseColour * GetAmbientScale(normal, Ng);
 
-    return float4(reflected + ambient, 1.0f);
+    return float4(lit + reflected + ambient, 1.0f);
 }

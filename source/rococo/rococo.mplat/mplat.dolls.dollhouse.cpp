@@ -4,6 +4,8 @@
 #include <rococo.dolls.h>
 #include <rococo.renderer.h>
 #include <3D/rococo.mesh-builder.h>
+#include <rococo.renderer.textures.h>
+#include <RAL/RAL.h>
 #include <rococo.dolls.skinning.h>
 #include <rococo.maths.h>
 #include "rococo.mplat.dolls.h"
@@ -120,10 +122,26 @@ namespace Rococo::Dolls
 			}
 		};
 
+		// How a script has dressed one section of a sub model: its textures, the pixel shader variant that samples just those textures, and whether it is drawn
+		// See IDollHouse.SetSectionTextures and IDollHouse.SetSectionVisible
+		struct SectionLook
+		{
+			ID_PIXEL_SHADER psAmbient; // Invalid for the default shading by vertex colour
+			ID_TEXTURE colour;
+			ID_TEXTURE normal;
+			ID_TEXTURE srmf;
+			bool isHidden = false;
+
+			bool IsDefault() const
+			{
+				return !psAmbient && !isHidden;
+			}
+		};
+
 		struct DollHouseImpl : IDollHouseSupervisor, IDollHouse, IBonePaletteProvider
 		{
 			IRenderer& renderer;
-			IMeshBuilder& meshes;
+			IMeshBuilderSupervisor& meshes;
 			IDollLoader& dollLoader;
 			IECS& ecs;
 			AutoFree<IDollAnimationLoaderSupervisor> animationLoader = CreateDollAnimationLoader();
@@ -131,7 +149,11 @@ namespace Rococo::Dolls
 			std::map<SkinKey, SkinnedSubModel> skinnedSubModels;
 			std::unordered_map<uint64, AutoFree<SkinnedBody>> skinnedBodies; // Keyed by ROID value
 
-			DollHouseImpl(IRenderer& _renderer, IMeshBuilder& _meshes, IDollLoader& _dollLoader, IECS& _ecs) : renderer(_renderer), meshes(_meshes), dollLoader(_dollLoader), ecs(_ecs)
+			// The section looks of sub models that a script has textured or partly hidden, keyed by (doll id, sub model index). There is one look per section of LOD0
+			// The looks apply to both the static and the skinned mesh of the sub model, and so to every instance of the doll model
+			std::map<SkinKey, std::vector<SectionLook>> sectionLooks;
+
+			DollHouseImpl(IRenderer& _renderer, IMeshBuilderSupervisor& _meshes, IDollLoader& _dollLoader, IECS& _ecs) : renderer(_renderer), meshes(_meshes), dollLoader(_dollLoader), ecs(_ecs)
 			{
 			}
 
@@ -616,6 +638,164 @@ namespace Rococo::Dolls
 				return StartAnimation("PlayPortfolioAnimation", body, animation, (cstr) shortName, loop, speed, blendSeconds);
 			}
 
+			int32 GetSectionCount(IdDollModel dollId, const fstring& subModelName) override
+			{
+				int32 subModelIndex;
+				cstr dollName;
+				const Geometry::ISubModel& subModel = FindSubModel("GetSectionCount", dollId, subModelName, OUT subModelIndex, OUT dollName);
+				return subModel.Lod(0).GetSectionCount();
+			}
+
+			// Returns the section looks of the sub model, creating default looks if the sub model has none yet. Throws if the section index is out of range
+			std::vector<SectionLook>& GetSectionLooks(cstr functionName, IdDollModel dollId, const Geometry::ISubModel& subModel, int32 subModelIndex, int32 sectionIndex)
+			{
+				int32 nSections = subModel.Lod(0).GetSectionCount();
+				if (sectionIndex < 0 || sectionIndex >= nSections)
+				{
+					Throw(0, "IDollHouse.%s: section index %d is out of range. Sub model %s has %d sections [0, %d]", functionName, sectionIndex, subModel.Name(), nSections, nSections - 1);
+				}
+
+				auto& looks = sectionLooks[SkinKey(dollId.value, subModelIndex)];
+				looks.resize(nSections);
+				return looks;
+			}
+
+			// Gives the renderer meshes of the sub model the section ranges, shaders and textures of the section looks.
+			// If every section has the default look, the meshes are given no sections, so they are drawn whole, as they were before any script dressed them
+			void ApplySectionLooks(IdDollModel dollId, const Geometry::ISubModel& subModel, int32 subModelIndex, cstr dollName)
+			{
+				SkinKey key(dollId.value, subModelIndex);
+
+				std::vector<RAL::RALMeshSection> sections;
+
+				auto i = sectionLooks.find(key);
+				if (i != sectionLooks.end())
+				{
+					bool isDefault = true;
+					for (const SectionLook& look : i->second)
+					{
+						if (!look.IsDefault())
+						{
+							isDefault = false;
+							break;
+						}
+					}
+
+					if (isDefault)
+					{
+						sectionLooks.erase(i);
+					}
+					else
+					{
+						// The meshes were baked section by section, three vertices per triangle, so each section is a contiguous range of vertices
+						const Geometry::ILod& lod = subModel.Lod(0);
+						sections.resize(i->second.size());
+						for (size_t s = 0; s < sections.size(); s++)
+						{
+							Texturing::SectionVertexRange range = Texturing::GetSectionVertexRange(lod, (int32) s);
+							const SectionLook& look = i->second[s];
+
+							RAL::RALMeshSection& section = sections[s];
+							section.firstVertex = (uint32) range.firstVertex;
+							section.vertexCount = (uint32) range.vertexCount;
+							section.psAmbientShader = look.psAmbient;
+							section.colour = look.colour;
+							section.normal = look.normal;
+							section.srmf = look.srmf;
+							section.isHidden = look.isHidden;
+						}
+					}
+				}
+
+				char meshName[MAX_FQ_NAME_LEN + 1];
+				FormatDollMeshName(meshName, dollName, subModel.Name(), 0);
+
+				char skinnedMeshName[MAX_FQ_NAME_LEN + 1];
+				FormatSkinnedDollMeshName(skinnedMeshName, dollName, subModel.Name(), 0);
+
+				for (cstr name : { (cstr) meshName, (cstr) skinnedMeshName })
+				{
+					ID_SYS_MESH meshId;
+					AABB bounds;
+					if (!meshes.TryGetByName(name, OUT meshId, OUT bounds))
+					{
+						Throw(0, "IDollHouse: the renderer has no mesh named %s", name);
+					}
+
+					renderer.Meshes().SetMeshSections(meshId, sections.empty() ? nullptr : sections.data(), (uint32) sections.size());
+				}
+			}
+
+			// Loads the texture if the path is not blank, otherwise returns an invalid id. The texture manager caches textures by ping path, so dolls that share a texture share the GPU resource
+			ID_TEXTURE LoadSectionTexture(const fstring& pingPath)
+			{
+				if (pingPath.length == 0)
+				{
+					return ID_TEXTURE::Invalid();
+				}
+
+				return renderer.Textures().LoadDDSTexture(pingPath);
+			}
+
+			void SetSectionTextures(IdDollModel dollId, const fstring& subModelName, int32 sectionIndex, const fstring& colourPingPath, const fstring& normalPingPath, const fstring& srmfPingPath, boolean32 alphaClip) override
+			{
+				int32 subModelIndex;
+				cstr dollName;
+				const Geometry::ISubModel& subModel = FindSubModel("SetSectionTextures", dollId, subModelName, OUT subModelIndex, OUT dollName);
+
+				int32 nSections = subModel.Lod(0).GetSectionCount();
+				if (sectionIndex < 0 || sectionIndex >= nSections)
+				{
+					Throw(0, "IDollHouse.SetSectionTextures: section index %d is out of range. Sub model %s has %d sections [0, %d]", sectionIndex, subModel.Name(), nSections, nSections - 1);
+				}
+
+				Texturing::SectionMaps maps;
+				maps.hasColour = colourPingPath.length > 0;
+				maps.hasNormal = normalPingPath.length > 0;
+				maps.hasSRMF = srmfPingPath.length > 0;
+				maps.alphaClip = alphaClip ? true : false;
+
+				// Everything that can throw is done before the look changes, so a bad path leaves the section as it was
+				SectionLook look;
+
+				try
+				{
+					// Throws if a normal map, SRMF map or alpha clip is requested without a colour map
+					cstr pixelShader = Texturing::GetSectionPixelShader(maps);
+
+					look.colour = LoadSectionTexture(colourPingPath);
+					look.normal = LoadSectionTexture(normalPingPath);
+					look.srmf = LoadSectionTexture(srmfPingPath);
+
+					if (pixelShader)
+					{
+						look.psAmbient = renderer.Shaders().CreatePixelShader(pixelShader);
+					}
+				}
+				catch (IException& ex)
+				{
+					Throw(ex.ErrorCode(), "IDollHouse.SetSectionTextures(%s, %s, section %d): %s", dollName, subModel.Name(), sectionIndex, ex.Message());
+				}
+
+				auto& looks = GetSectionLooks("SetSectionTextures", dollId, subModel, subModelIndex, sectionIndex);
+				look.isHidden = looks[sectionIndex].isHidden;
+				looks[sectionIndex] = look;
+
+				ApplySectionLooks(dollId, subModel, subModelIndex, dollName);
+			}
+
+			void SetSectionVisible(IdDollModel dollId, const fstring& subModelName, int32 sectionIndex, boolean32 isVisible) override
+			{
+				int32 subModelIndex;
+				cstr dollName;
+				const Geometry::ISubModel& subModel = FindSubModel("SetSectionVisible", dollId, subModelName, OUT subModelIndex, OUT dollName);
+
+				auto& looks = GetSectionLooks("SetSectionVisible", dollId, subModel, subModelIndex, sectionIndex);
+				looks[sectionIndex].isHidden = !isVisible;
+
+				ApplySectionLooks(dollId, subModel, subModelIndex, dollName);
+			}
+
 			void StopAnimation(ROID entityId, float blendSeconds) override
 			{
 				SkinnedBody& body = GetSkinnedBody("StopAnimation", entityId);
@@ -682,7 +862,7 @@ namespace Rococo::Dolls
 		};
 	}
 
-	IDollHouseSupervisor* CreateDollHouse(IRenderer& renderer, IMeshBuilder& meshes, IDollLoader& dollLoader, IECS& ecs)
+	IDollHouseSupervisor* CreateDollHouse(IRenderer& renderer, IMeshBuilderSupervisor& meshes, IDollLoader& dollLoader, IECS& ecs)
 	{
 		return new Impl::DollHouseImpl(renderer, meshes, dollLoader, ecs);
 	}

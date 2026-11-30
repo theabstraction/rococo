@@ -55,9 +55,9 @@ class SoftBoxBuilder : public ISoftBoxBuilderSupervisor
 			b.pos = { origin.x, origin.y, zTop - radius };
 			c.pos = { origin.x + dc.x, origin.y + dc.y, zTop - radius * (1 - sinTheta0) };
 			a.normal = b.normal = c.normal = { normal.x, normal.y, 0 };
-			a.uv = { uvScale * radius * cosTheta1, uvScale * t.a.pos.z };
-			b.uv = { 0                           , uvScale * t.b.pos.z };
-			c.uv = { uvScale * radius * cosTheta0, uvScale * t.c.pos.z };
+			a.uv = { uvScale * radius * cosTheta1, uvScale * a.pos.z };
+			b.uv = { 0                           , uvScale * b.pos.z };
+			c.uv = { uvScale * radius * cosTheta0, uvScale * c.pos.z };
 
 			t.a.purpose = t.b.purpose = t.c.purpose = purpose;
 
@@ -90,6 +90,12 @@ class SoftBoxBuilder : public ISoftBoxBuilderSupervisor
 		if (fabsf(yDir) != 1.0f)
 		{
 			Throw(0, "%s: Abs(yDir) != 1.0", __ROCOCO_FUNCTION__);
+		}
+
+		// The octant is only used when both adjacent edges share this radius and division count.
+		if (edgeDivisions <= 0)
+		{
+			return;
 		}
 
 		// Theta is the angle from the horizontal, 0 is in the z plane. Theta of 90 points up ( 1 0 0)
@@ -153,10 +159,17 @@ class SoftBoxBuilder : public ISoftBoxBuilderSupervisor
 				c.normal = { xDir * cosPhi1 * costTheta0,  yDir * sinPhi1 * costTheta0, sinTheta0 };
 				d.normal = { xDir * cosPhi0 * costTheta0,  yDir * sinPhi0 * costTheta0, sinTheta0 };
 
-				a.uv = { 0, 1 };
-				b.uv = { 1, 1 };
-				c.uv = { 1, 0 };
-				d.uv = { 1, 1 };
+				// Edge cylinders unwrap by arc length from the top: (pi/2 - theta)*R.
+				// The octant's theta is complementary (0 at the side, 90 at the top).
+				// Phi=0 is the east/west seam, phi=90 the north/south seam. xDir/yDir
+				// give the same U/V signs as those edges, so the joins are exact.
+				float arcFromTop1 = (PI() * 0.5f - (float)(Radians)theta1) * R;
+				float arcFromTop0 = (PI() * 0.5f - (float)(Radians)theta0) * R;
+
+				a.uv = { (x + xDir * arcFromTop1 * cosPhi1) * uvScale, (y + yDir * arcFromTop1 * sinPhi1) * uvScale };
+				b.uv = { (x + xDir * arcFromTop1 * cosPhi0) * uvScale, (y + yDir * arcFromTop1 * sinPhi0) * uvScale };
+				c.uv = { (x + xDir * arcFromTop0 * cosPhi1) * uvScale, (y + yDir * arcFromTop0 * sinPhi1) * uvScale };
+				d.uv = { (x + xDir * arcFromTop0 * cosPhi0) * uvScale, (y + yDir * arcFromTop0 * sinPhi0) * uvScale };
 
 				SetPurpose(quad, purpose);
 
@@ -197,10 +210,10 @@ class SoftBoxBuilder : public ISoftBoxBuilderSupervisor
 				Radians radsTheta0 = theta0;
 
 				// Path length across arc of a cylinder is rads * radius, so we use that with uv scale to generate tex co-ordindates
-				northEdgeQuad.a.uv = { x0 * uvScale, (y1 + radsTheta1.radians * spec.northRadius * uvScale) };
-				northEdgeQuad.b.uv = { x1 * uvScale, (y1 + radsTheta1.radians * spec.northRadius * uvScale) };
-				northEdgeQuad.c.uv = { x0 * uvScale, (y1 + radsTheta0.radians * spec.northRadius * uvScale) };
-				northEdgeQuad.d.uv = { x1 * uvScale, (y1 + radsTheta0.radians * spec.northRadius * uvScale) };
+				northEdgeQuad.a.uv = { x0 * uvScale, (y1 + radsTheta1 * spec.northRadius) * uvScale };
+				northEdgeQuad.b.uv = { x1 * uvScale, (y1 + radsTheta1 * spec.northRadius) * uvScale };
+				northEdgeQuad.c.uv = { x0 * uvScale, (y1 + radsTheta0 * spec.northRadius) * uvScale };
+				northEdgeQuad.d.uv = { x1 * uvScale, (y1 + radsTheta0 * spec.northRadius) * uvScale };
 
 				northEdgeQuad.a.normal = northEdgeQuad.b.normal = { 0, Sin(theta1), Cos(theta1) };
 				northEdgeQuad.c.normal = northEdgeQuad.d.normal = { 0, Sin(theta0), Cos(theta0) };
@@ -259,10 +272,10 @@ class SoftBoxBuilder : public ISoftBoxBuilderSupervisor
 				Radians radsTheta1 = theta1;
 				Radians radsTheta0 = theta0;
 
-				southEdgeQuad.a.uv = { x0 * uvScale, (y0 + radsTheta0 * spec.southRadius) * uvScale };
-				southEdgeQuad.b.uv = { x1 * uvScale, (y0 + radsTheta0 * spec.southRadius) * uvScale };
-				southEdgeQuad.c.uv = { x0 * uvScale, (y0 + radsTheta1 * spec.southRadius) * uvScale };
-				southEdgeQuad.d.uv = { x1 * uvScale, (y0 + radsTheta1 * spec.southRadius) * uvScale };
+				southEdgeQuad.a.uv = { x0 * uvScale, (y0 - radsTheta0 * spec.southRadius) * uvScale };
+				southEdgeQuad.b.uv = { x1 * uvScale, (y0 - radsTheta0 * spec.southRadius) * uvScale };
+				southEdgeQuad.c.uv = { x0 * uvScale, (y0 - radsTheta1 * spec.southRadius) * uvScale };
+				southEdgeQuad.d.uv = { x1 * uvScale, (y0 - radsTheta1 * spec.southRadius) * uvScale };
 
 				southEdgeQuad.a.normal = southEdgeQuad.b.normal = { 0, -Sin(theta0), Cos(theta0) };
 				southEdgeQuad.c.normal = southEdgeQuad.d.normal = { 0, -Sin(theta1), Cos(theta1) };
@@ -381,10 +394,10 @@ class SoftBoxBuilder : public ISoftBoxBuilderSupervisor
 				Radians radsTheta1 = theta1;
 				Radians radsTheta0 = theta0;
 
-				eastEdgeQuad.a.uv = { (x1 + radsTheta1 * spec.westRadius) * uvScale, y1 * uvScale };
-				eastEdgeQuad.b.uv = { (x1 + radsTheta0 * spec.westRadius) * uvScale, y1 * uvScale };
-				eastEdgeQuad.c.uv = { (x1 + radsTheta1 * spec.westRadius) * uvScale, y0 * uvScale };
-				eastEdgeQuad.d.uv = { (x1 + radsTheta0 * spec.westRadius) * uvScale, y0 * uvScale };
+				eastEdgeQuad.a.uv = { (x1 + radsTheta0 * spec.eastRadius) * uvScale, y1 * uvScale };
+				eastEdgeQuad.b.uv = { (x1 + radsTheta1 * spec.eastRadius) * uvScale, y1 * uvScale };
+				eastEdgeQuad.c.uv = { (x1 + radsTheta0 * spec.eastRadius) * uvScale, y0 * uvScale };
+				eastEdgeQuad.d.uv = { (x1 + radsTheta1 * spec.eastRadius) * uvScale, y0 * uvScale };
 
 				eastEdgeQuad.a.normal = eastEdgeQuad.c.normal = { Sin(theta0), 0, Cos(theta0) };
 				eastEdgeQuad.b.normal = eastEdgeQuad.d.normal = { Sin(theta1), 0, Cos(theta1) };
@@ -565,38 +578,46 @@ class SoftBoxBuilder : public ISoftBoxBuilderSupervisor
 
 		quads.push_back(bottomNorthQuad);
 
-		if (westDelta)
+		if (westDelta && westDelta == northDelta)
 		{
-			Vec3 centre { x0 + westDelta, y1, zBottom };
-			Vec3 right{ -1.0f, 0, 0 };
-			Vec3 left{ 0, 1.0f, 0 };
-			AddRoundCorner(centre, westDelta, spec.northEdgeDivisions, left, right, down, false, ESoftBoxVertexPurpose::CentreBottom);
+			int32 nwDivisions = max(spec.northEdgeDivisions, spec.westEdgeDivisions);
+			if (nwDivisions > 0)
+			{
+				Vec3 centre { x0 + westDelta, y1, zBottom };
+				Vec3 right{ -1.0f, 0, 0 };
+				Vec3 left{ 0, 1.0f, 0 };
+				AddRoundCorner(centre, westDelta, nwDivisions, left, right, down, false, ESoftBoxVertexPurpose::CentreBottom);
+			}
 		}
 
-		if (eastDelta)
+		if (eastDelta && eastDelta == northDelta)
 		{
-			Vec3 centre{ x1 - eastDelta, y1, zBottom };
-			Vec3 right{ 0.0f, 1.0f, 0 };
-			Vec3 left{ 1.0f, 0.0f, 0 };
-			AddRoundCorner(centre, eastDelta, spec.northEdgeDivisions, left, right, down, false, ESoftBoxVertexPurpose::CentreBottom);
+			int32 neDivisions = max(spec.northEdgeDivisions, spec.eastEdgeDivisions);
+			if (neDivisions > 0)
+			{
+				Vec3 centre{ x1 - eastDelta, y1, zBottom };
+				Vec3 right{ 0.0f, 1.0f, 0 };
+				Vec3 left{ 1.0f, 0.0f, 0 };
+				AddRoundCorner(centre, eastDelta, neDivisions, left, right, down, false, ESoftBoxVertexPurpose::CentreBottom);
+			}
 		}
 
 		if (southDelta)
 		{
-			if (southDelta == eastDelta)
+			if (southDelta == eastDelta && max(spec.southEdgeDivisions, spec.eastEdgeDivisions) > 0)
 			{
 				Vec3 centre{ x1 - eastDelta, y0, zBottom };
 				Vec3 right{ 1.0f, 0.0f, 0 };
 				Vec3 left{ 0.0f, -1.0f, 0 };
-				AddRoundCorner(centre, southDelta, spec.southEdgeDivisions, left, right, down, false, ESoftBoxVertexPurpose::CentreBottom);
+				AddRoundCorner(centre, southDelta, max(spec.southEdgeDivisions, spec.eastEdgeDivisions), left, right, down, false, ESoftBoxVertexPurpose::CentreBottom);
 			}
 
-			if (southDelta == westDelta)
+			if (southDelta == westDelta && max(spec.southEdgeDivisions, spec.westEdgeDivisions) > 0)
 			{
 				Vec3 centre{ x0 + westDelta, y0, zBottom };
 				Vec3 right{ 0.0f, -1.0f, 0 };
 				Vec3 left{ -1.0f, 0.0f, 0 };
-				AddRoundCorner(centre, southDelta, spec.southEdgeDivisions, left, right, down, false, ESoftBoxVertexPurpose::CentreBottom);
+				AddRoundCorner(centre, southDelta, max(spec.southEdgeDivisions, spec.westEdgeDivisions), left, right, down, false, ESoftBoxVertexPurpose::CentreBottom);
 			}
 		}
 	}
@@ -678,6 +699,8 @@ public:
 
 		AddBottom(-0.5f * spec.width, 0.5f * spec.width, -0.5f * spec.breadth + southDelta, 0.5f * spec.breadth - northDelta, zBottom, spec);
 
+		// Sphere octants require equal radius and divisions on both adjacent edges (enforced here).
+		// Pass that shared pair; west was incorrectly used for the NE and SE corners.
 		if (spec.westEdgeDivisions == spec.southEdgeDivisions && spec.westRadius == spec.southRadius)
 		{
 			AddSphereOctantCorner(x0, y0, -1.0f, -1.0f, spec.westEdgeDivisions, spec.westRadius, ESoftBoxVertexPurpose::SWCorner); // SW
@@ -698,7 +721,7 @@ public:
 		
 		if (spec.northEdgeDivisions == spec.eastEdgeDivisions && spec.eastRadius == spec.northRadius)
 		{
-			AddSphereOctantCorner(x1, y1, 1.0f, 1.0f, spec.westEdgeDivisions, spec.westRadius, ESoftBoxVertexPurpose::NECorner);  // NE
+			AddSphereOctantCorner(x1, y1, 1.0f, 1.0f, spec.eastEdgeDivisions, spec.eastRadius, ESoftBoxVertexPurpose::NECorner);  // NE
 		}
 		else
 		{
@@ -707,7 +730,7 @@ public:
 
 		if (spec.eastEdgeDivisions == spec.southEdgeDivisions && spec.eastRadius == spec.southRadius)
 		{
-			AddSphereOctantCorner(x1, y0, 1.0f, -1.0f, spec.westEdgeDivisions, spec.westRadius, ESoftBoxVertexPurpose::SECorner); // SE
+			AddSphereOctantCorner(x1, y0, 1.0f, -1.0f, spec.eastEdgeDivisions, spec.eastRadius, ESoftBoxVertexPurpose::SECorner); // SE
 		}
 		else
 		{
@@ -873,7 +896,7 @@ public:
 		SetPurpose(q, normal.z > 0 ? ESoftBoxVertexPurpose::CentreTop : ESoftBoxVertexPurpose::CentreBottom);
 		PushQuad(q, normal.z < 0);
 
-		if (shelf.radiusNE > 0.0f && shelf.divisionsNE > 0 && (shelf.radiusNW != 0 || shelf.radiusNE != 0))
+		if (shelf.radiusNW != 0 || shelf.radiusNE != 0)
 		{
 			a.pos = { shelf.width * -0.5f + shelf.radiusNW, shelf.breadth * 0.5f, z };
 			b.pos = { shelf.width * 0.5f - shelf.radiusNE, shelf.breadth * 0.5f, z };
@@ -894,6 +917,10 @@ public:
 			b.pos = { shelf.width * 0.5f - shelf.radiusSE, shelf.breadth * -0.5f + shelf.radiusSE, z };
 			c.pos = { shelf.width * -0.5f + shelf.radiusSW, shelf.breadth * -0.5f, z };
 			d.pos = { shelf.width * 0.5f - shelf.radiusSE, shelf.breadth * -0.5f, z };
+			a.uv = uvScale * Vec2{ a.pos.x, a.pos.y };
+			b.uv = uvScale * Vec2{ b.pos.x, b.pos.y };
+			c.uv = uvScale * Vec2{ c.pos.x, c.pos.y };
+			d.uv = uvScale * Vec2{ d.pos.x, d.pos.y };
 			SetPurpose(q, normal.z > 0 ? ESoftBoxVertexPurpose::SouthTop: ESoftBoxVertexPurpose:: SouthBottom);
 			PushQuad(q, normal.z < 0);
 		}
@@ -923,12 +950,12 @@ public:
 
 		if (shelf.divisionsNW < 0)
 		{
-			Throw(0, "%s: divisionsNE < 0", __ROCOCO_FUNCTION__);
+			Throw(0, "%s: divisionsNW < 0", __ROCOCO_FUNCTION__);
 		}
 
 		if (shelf.divisionsNE < 0)
 		{
-			Throw(0, "%s: divisionsNW < 0", __ROCOCO_FUNCTION__);
+			Throw(0, "%s: divisionsNE < 0", __ROCOCO_FUNCTION__);
 		}
 
 		if (shelf.divisionsSW < 0)
@@ -946,7 +973,7 @@ public:
 			Throw(0, "%s: shelf width insufficient for the given radii", __ROCOCO_FUNCTION__);
 		}
 
-		if ((shelf.breadth < shelf.radiusNW + shelf.radiusNE) || (shelf.width < shelf.radiusSE + shelf.radiusSW))
+		if ((shelf.breadth < shelf.radiusNW + shelf.radiusSW) || (shelf.breadth < shelf.radiusNE + shelf.radiusSE))
 		{
 			Throw(0, "%s: shelf breadth insufficient for the given radii", __ROCOCO_FUNCTION__);
 		}
@@ -955,6 +982,9 @@ public:
 		{
 			Throw(0, "%s: width x breadth: area zero", __ROCOCO_FUNCTION__);
 		}
+
+		zTop = shelf.zTop;
+		zBottom = shelf.zBottom;
 
 		Vec3 up = { 0.0f, 0.0f, 1.0f };
 		AddHorizontalPlane(shelf, zTop, up, true);
@@ -1042,7 +1072,7 @@ public:
 	{
 		if (index < 0 || index >= (int32)triangles.size())
 		{
-			Throw(0, "%s: [index=%d] out of bounds. Triangle array size is %llu triangles", __ROCOCO_FUNCTION__, index, quads.size());
+			Throw(0, "%s: [index=%d] out of bounds. Triangle array size is %llu triangles", __ROCOCO_FUNCTION__, index, triangles.size());
 		}
 
 		outTriangle = triangles[index];

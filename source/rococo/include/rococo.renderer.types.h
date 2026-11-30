@@ -42,7 +42,12 @@ namespace Rococo::Graphics
 		TXUNIT_NOISE_PERMUTATION = 7,
 		TXUNIT_NOISE_GRADIENT_LOOKUP = 8,
 		TXUNIT_GBUFFER_START = 9,
-		TXUNIT_MATERIALS_NORMAL = 13
+		TXUNIT_MATERIALS_NORMAL = 13,
+
+		// The textures of the doll section being drawn. Dolls have their own texture units, separate from the material arrays, and each map is a plain 2D texture with its own span and format
+		TXUNIT_DOLL_COLOUR = 14,
+		TXUNIT_DOLL_NORMAL = 15,
+		TXUNIT_DOLL_SRMF = 16
 	};
 
 	namespace Fonts

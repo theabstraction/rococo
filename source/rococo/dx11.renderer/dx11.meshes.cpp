@@ -4,6 +4,7 @@
 #include "dx11helpers.inl"
 #include "dx11buffers.inl"
 #include <vector>
+#include <unordered_map>
 
 using namespace Rococo::DX11;
 using namespace Rococo::Strings;
@@ -16,6 +17,9 @@ struct DX11Meshes : public IDX11Meshes
 	ID3D11DeviceContext& dc;
 
 	std::vector<RAL::RALMeshBuffer> meshBuffers;
+
+	// The sections of the meshes that have them, keyed by the index of the mesh. RALMeshBuffer::sections points into the vector, which only changes in SetMeshSections and RemoveSections
+	std::unordered_map<size_t, std::vector<RAL::RALMeshSection>> meshSections;
 
 	int64 meshUpdateCount = 0;
 
@@ -110,6 +114,53 @@ struct DX11Meshes : public IDX11Meshes
 		}
 
 		meshBuffers.clear();
+		meshSections.clear();
+	}
+
+	void RemoveSections(size_t index, RAL::RALMeshBuffer& m)
+	{
+		m.sections = nullptr;
+		m.numberOfSections = 0;
+		meshSections.erase(index);
+	}
+
+	void SetMeshSections(ID_SYS_MESH id, const RAL::RALMeshSection* sections, uint32 nSections) override
+	{
+		auto& m = GetBuffer(id);
+
+		if (nSections > 0 && sections == nullptr)
+		{
+			Throw(E_INVALIDARG, "%s: %u sections were specified, but the section array was null", __ROCOCO_FUNCTION__, nSections);
+		}
+
+		if (m.topology != RAL::PrimitiveTopology::TRIANGLELIST)
+		{
+			Throw(E_INVALIDARG, "%s: only triangle list meshes can have sections", __ROCOCO_FUNCTION__);
+		}
+
+		for (uint32 i = 0; i < nSections; i++)
+		{
+			const auto& s = sections[i];
+
+			// The sum is 64 bit, so it cannot wrap
+			uint64 end = (uint64)s.firstVertex + (uint64)s.vertexCount;
+			if ((s.firstVertex % 3) != 0 || (s.vertexCount % 3) != 0 || end > (uint64)m.numberOfVertices)
+			{
+				Throw(E_INVALIDARG, "%s: section %u, %u vertices from vertex %u, is not a whole number of triangles within the %u vertices of the mesh", __ROCOCO_FUNCTION__, i, s.vertexCount, s.firstVertex, m.numberOfVertices);
+			}
+		}
+
+		if (nSections == 0)
+		{
+			RemoveSections(id.value, m);
+			return;
+		}
+
+		auto& store = meshSections[id.value];
+		store.assign(sections, sections + nSections);
+
+		m.sections = store.data();
+		m.numberOfSections = nSections;
 	}
 
 	void DeleteMesh(ID_SYS_MESH id) override
@@ -117,6 +168,7 @@ struct DX11Meshes : public IDX11Meshes
 		if (id.value < 0 || id.value >= meshBuffers.size()) Throw(0, "DX11AppRenderer::DeleteMesh(...): Bad ID_SYS_MESH");
 
 		meshBuffers[id.value].numberOfVertices = 0;
+		RemoveSections(id.value, meshBuffers[id.value]);
 
 		if (meshBuffers[id.value].vertexBuffer)
 		{
@@ -147,6 +199,8 @@ struct DX11Meshes : public IDX11Meshes
 		auto& m = GetBuffer(id);
 
 		meshUpdateCount++;
+
+		RemoveSections(id.value, m);
 
 		m.numberOfVertices = nVertices;
 

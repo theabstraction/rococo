@@ -142,12 +142,46 @@ float3 SignedToUnsignedV3 (float3 p)
 	return float3(SignedToUnsigned(p.x), SignedToUnsigned(p.y), SignedToUnsigned(p.z));
 }
 
-float4 ModulateWithEnvMap(float4 texel, float3 incident, float3 worldNormal, float gloss)
+// Schlick's approximation of the Fresnel reflectance. cosTheta is the cosine of the angle between the view and the normal (or the half vector, for highlights)
+float3 FresnelSchlick(float cosTheta, float3 F0)
+{
+	float k = pow(1.0f - saturate(cosTheta), 5.0f);
+	return F0 + (1.0f - F0) * k;
+}
+
+// The Fresnel reflectance of the environment. Rough surfaces scatter the grazing reflection, so it rises only to the gloss, not to 1, at grazing angles (Lagarde's roughness term)
+float3 GetEnvironmentFresnel(float NdotV, float3 F0, float gloss)
+{
+	float k = pow(1.0f - saturate(NdotV), 5.0f);
+	return F0 + (max(saturate(gloss).xxx, F0) - F0) * k;
+}
+
+// Samples the environment in the mirror direction. The lower the gloss the blurrier the reflection: gloss 1 samples the top mip, a mirror image,
+// and gloss 0 the smallest mip, which is about the average colour of the environment.
+// The mip is (1 - gloss)^2 of the chain, as roughness is commonly squared to make it perceptually even: with 10 mips, gloss 0.15 is at mip 6.5 (soft, as for skin),
+// gloss 0.4 at 3.2 (shapes readable, edges soft) and gloss 0.6 at 1.4 (nearly sharp). A linear curve put gloss 0.4 at 5.4, where mid gloss reflections are only colour.
+// A cube texture without mips, such as one made from a material array, gives a mirror image at every gloss
+float3 SampleEnvironment(float3 incident, float3 worldNormal, float gloss)
 {
 	float3 reflectionVector = normalize(reflect(incident, worldNormal.xyz));
 	float3 r = float3(reflectionVector.x, reflectionVector.z, reflectionVector.y);
-	float4 reflectionColor = tx_cubeMap.Sample(envSampler, r);
-	return float4( lerp(texel.xyz, reflectionColor.xyz, gloss), 1.0f );
+
+	uint width, height, numberOfMips;
+	tx_cubeMap.GetDimensions(0, width, height, numberOfMips);
+	float roughness = 1.0f - saturate(gloss);
+	float lod = roughness * roughness * (float)(numberOfMips - 1);
+
+	return tx_cubeMap.SampleLevel(envSampler, r, lod).xyz;
+}
+
+// Adds the reflection of the environment to the texel of a dielectric. The reflection's strength is the Fresnel reflectance, which is DIELECTRIC_F0 head on, rising at grazing angles,
+// and the texel is scaled down by what is reflected. The gloss only sets how blurred the reflection is, see SampleEnvironment.
+float4 ModulateWithEnvMap(float4 texel, float3 incident, float3 worldNormal, float gloss)
+{
+	float NdotV = dot(worldNormal, -incident);
+	float3 F = GetEnvironmentFresnel(NdotV, DIELECTRIC_F0.xxx, gloss);
+	float3 reflectionColor = SampleEnvironment(incident, worldNormal, gloss);
+	return float4(texel.xyz * (1.0f - F) + reflectionColor * F, 1.0f);
 }
 
 float4 GetPointSpriteTexel(float2 uv, float4 colour)

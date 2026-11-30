@@ -192,6 +192,39 @@ namespace Rococo
 
       }
 
+      // As used by the materials for .dds files: immutable, with the format and mips of the file. GENERATE_MIPS is not used, as it is illegal for block compressed formats, and the mips come from the file
+      TextureBind TextureLoader::LoadImmutableDDS(cstr resourceName)
+      {
+          DDSContext context{ device, dc, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
+          AutoFree<IDDSTextureSupervisor> texture = ddsLoader->Load(resourceName, context);
+
+          ID3D11Resource& resource = texture->SysTexture().Resource();
+
+          D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
+          resource.GetType(&dimension);
+          if (dimension != D3D11_RESOURCE_DIMENSION_TEXTURE2D)
+          {
+              Throw(0, "%s: expecting a 2D texture, but the resource dimension was %d", resourceName, (int)dimension);
+          }
+
+          // QueryInterface adds the reference that the bind holds. The loader's reference is released when the AutoFree frees the DDS texture
+          ID3D11Texture2D* texture2D = nullptr;
+          HRESULT hr = resource.QueryInterface(IID_ID3D11Texture2D, (void**)&texture2D);
+          if FAILED(hr)
+          {
+              Throw(hr, "Failed to get a ID3D11Texture2D interface for %s", resourceName);
+          }
+
+          ID3D11ShaderResourceView* view = &texture->SysTexture().TextureView();
+          view->AddRef();
+
+          D3D11_TEXTURE2D_DESC desc;
+          texture2D->GetDesc(&desc);
+
+          TextureBind bind{ desc, texture2D, view, nullptr, nullptr };
+          return bind;
+      }
+
       TextureBind TextureLoader::LoadColourBitmap(cstr resourceName)
       {
          auto* ext = GetFileExtension(resourceName);

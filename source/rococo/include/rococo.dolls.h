@@ -308,5 +308,37 @@ namespace Rococo::Dolls
 	};
 
 	[[nodiscard]] ROCOCO_DOLLS_API IAnimationPortfolioLibrarySupervisor* CreateAnimationPortfolioLibrary();
-}
 
+	// ---- Section texturing ----
+	//
+	// Each section of a doll LOD can be given its own textures: a colour map, a tangent space normal map, and an SRMF data map (specular, roughness, metallic and one more channel, linear, not sRGB).
+	// The doll house draws a textured section with the G-buffer pixel shader variant that matches the maps it has, chosen on the CPU, so a section without a normal map never samples one or builds a tangent frame,
+	// and a section without an SRMF map never samples one. Sections without maps keep the default doll shading.
+	namespace Texturing
+	{
+		// The maps a section has. Normal, SRMF and alpha clipping all work on the colour map, so they need one
+		struct SectionMaps
+		{
+			bool hasColour = false;
+			bool hasNormal = false;
+			bool hasSRMF = false;
+
+			// Pixels with colour map alpha under one half are discarded, for alpha tested cards such as eyelashes
+			bool alphaClip = false;
+		};
+
+		// Returns the ping path of the compiled G-buffer pixel shader variant for the maps, such as !shaders/compiled/doll.g.cn.ps for colour and normal maps.
+		// Returns nullptr if there are no maps, as the section then keeps the default doll shading. Throws if there is a normal map, an SRMF map or alpha clipping without a colour map
+		[[nodiscard]] ROCOCO_DOLLS_API cstr GetSectionPixelShader(const SectionMaps& maps);
+
+		struct SectionVertexRange
+		{
+			int32 firstVertex;
+			int32 vertexCount;
+		};
+
+		// The doll house bakes the triangles of a LOD into a mesh section by section, in section order, with three vertices per triangle.
+		// This returns the vertices of the mesh that belong to the section. Throws if the section index is out of range, or the LOD has more vertices than an int32 counts
+		[[nodiscard]] ROCOCO_DOLLS_API SectionVertexRange GetSectionVertexRange(const Geometry::ILod& lod, int32 sectionIndex);
+	}
+}

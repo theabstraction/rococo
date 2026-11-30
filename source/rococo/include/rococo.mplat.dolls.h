@@ -9,7 +9,7 @@ namespace Rococo
 namespace Rococo::Graphics
 {
 	DECLARE_ROCOCO_INTERFACE IRenderer;
-	DECLARE_ROCOCO_INTERFACE IMeshBuilder;
+	DECLARE_ROCOCO_INTERFACE IMeshBuilderSupervisor;
 	DECLARE_ROCOCO_INTERFACE IBonePaletteProvider;
 }
 
@@ -29,5 +29,5 @@ namespace Rococo::Dolls
 
 	// The doll house keeps the bodies of entities that are active in the ECS: the bodies of entities that are deprecated are discarded by the next IBonePaletteProvider::Update
 	// The ecs has to outlive the doll house.
-	[[nodiscard]] IDollHouseSupervisor* CreateDollHouse(Graphics::IRenderer& renderer, Graphics::IMeshBuilder& meshes, IDollLoader& dollLoader, IECS& ecs);
+	[[nodiscard]] IDollHouseSupervisor* CreateDollHouse(Graphics::IRenderer& renderer, Graphics::IMeshBuilderSupervisor& meshes, IDollLoader& dollLoader, IECS& ecs);
 }

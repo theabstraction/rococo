@@ -1,0 +1,86 @@
+// The G-buffer pixel shader of a textured doll section. It is not compiled by itself, as the name does not end in .ps.hlsl. Each variant, doll.g.<maps>[.clip].ps.hlsl, defines the macros below then includes this file:
+//   DOLL_NORMAL_MAP 1 - perturbs the normal with the tangent space normal map in tx_dollNormal
+//   DOLL_SRMF_MAP 1   - takes the gloss and the metalness from the SRMF map in tx_dollSRMF
+//   DOLL_ALPHA_CLIP 1 - discards the pixels whose colour map alpha is under DOLL_ALPHA_CLIP_THRESHOLD, for alpha tested cards such as eyelashes
+// The colour map in tx_dollColour is always sampled. The variant is chosen per section on the CPU, by Rococo::Dolls::Texturing::GetSectionPixelShader in rococo.dolls.texturing.cpp,
+// so a section without a normal map never samples one or builds a tangent frame, and a section without an SRMF map never samples one. Sections without maps use g.object.ps as before.
+// Like g.object.ps it writes all four G-buffer targets.
+
+#include "mplat.api.hlsl"
+
+#ifndef DOLL_NORMAL_MAP
+#error "Define DOLL_NORMAL_MAP as 0 or 1 before including doll.g.api.hlsl"
+#endif
+
+#ifndef DOLL_SRMF_MAP
+#error "Define DOLL_SRMF_MAP as 0 or 1 before including doll.g.api.hlsl"
+#endif
+
+#ifndef DOLL_ALPHA_CLIP
+#error "Define DOLL_ALPHA_CLIP as 0 or 1 before including doll.g.api.hlsl"
+#endif
+
+// Colour map alpha under this is discarded by the alpha clipped variants
+static const float DOLL_ALPHA_CLIP_THRESHOLD = 0.5f;
+
+// Gloss sets how sharp the specular highlight and the reflection of the environment are, and the Fresnel term how strong, see g.final_pass.ps. This scales the gloss that comes from the SRMF map.
+// At 0.5, a surface with Unreal's default specular of 0.5 and a roughness of 0.5 has a gloss of 0.125, close to the 0.1 that untextured doll sections have.
+static const float DOLL_SRMF_GLOSS_SCALE = 0.5f;
+
+// The gloss of the variants without an SRMF map. It is about what the SRMF variants give for typical skin (0.125 for specular 0.5 and roughness 0.5),
+// so a section looks much the same with or without its SRMF map. Higher is smoother: a tighter, brighter highlight and a sharper reflection of the environment
+static const float DOLL_DEFAULT_GLOSS = 0.15f;
+
+// Scales the metalness from the B channel of the SRMF map, which goes to the G-buffer. Metalness tints the reflection with the colour map and removes the diffuse light.
+// Skin, teeth and eyes are not metal, so the channel should be black. If the B channel turns out not to be metalness, and the doll looks dark with coloured reflections, set this to 0
+static const float DOLL_SRMF_METALNESS_SCALE = 1.0f;
+
+#if DOLL_NORMAL_MAP
+float3 GetDollBumpedWorldNormal(ObjectPixelVertex p, float3 N, float2 uv)
+{
+    // Rebuild z from xy, so two channel BC5 maps (B = 0) work as well as RGB maps
+    float3 tn;
+    tn.xy = tx_dollNormal.Sample(normalSampler, uv).xy * 2.0f - 1.0f;
+    tn.z = sqrt(saturate(1.0f - dot(tn.xy, tn.xy)));
+    // tn.y = -tn.y; // uncomment if the bumps look lit from the wrong side (an OpenGL convention map). Unreal maps are DirectX convention, as for the material normal maps
+
+    // ObjectVertex has no tangents, so the frame comes from the screen space derivatives of the position and uv, as for material normal maps, see GetBumpedWorldNormal in mplat.api.hlsl
+    float3x3 TBN = CotangentFrame(N, p.worldPosition, uv);
+    return normalize(mul(tn, TBN));
+}
+#endif
+
+GBufferOutput main(ObjectPixelVertex p)
+{
+    float2 uv = p.uv_and_gloss.xy;
+    float4 texel = tx_dollColour.Sample(matSampler, uv);
+
+#if DOLL_ALPHA_CLIP
+    clip(texel.w - DOLL_ALPHA_CLIP_THRESHOLD);
+#endif
+
+    float3 N = normalize(p.worldNormal.xyz);
+
+#if DOLL_NORMAL_MAP
+    float3 normal = GetDollBumpedWorldNormal(p, N, uv);
+#else
+    float3 normal = N;
+#endif
+
+#if DOLL_SRMF_MAP
+    // SRMF: R = specular, G = roughness, B = metallic, A = the fourth channel. Specular times smoothness drives the gloss. The fourth channel is not used
+    float4 srmf = tx_dollSRMF.Sample(matSampler, uv);
+    float gloss = saturate(DOLL_SRMF_GLOSS_SCALE * srmf.x * (1.0f - srmf.y));
+    float metalness = saturate(DOLL_SRMF_METALNESS_SCALE * srmf.z);
+#else
+    float gloss = DOLL_DEFAULT_GLOSS;
+    float metalness = 0.0f;
+#endif
+
+    GBufferOutput output;
+    output.colour = float4(texel.xyz, gloss);
+    output.normal = float4(normal, metalness);
+    output.depth = float4(p.position.w, 0.0f, 0.0f, 0.0f);
+    output.position = float4(p.worldPosition.xyz, 1.0f);
+    return output;
+}

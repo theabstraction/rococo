@@ -99,6 +99,14 @@ static class Program
             Console.WriteLine();
         }
 
+        if (inventory.OrphanData.Count > 0)
+        {
+            Console.WriteLine($"Orphan data maps ({inventory.OrphanData.Count}):");
+            foreach (var path in inventory.OrphanData)
+                Console.WriteLine($"  {path}");
+            Console.WriteLine();
+        }
+
         var jobs = inventory.BuildJobs(options);
         var stats = Cooker.Run(texconv, options, jobs);
 
@@ -107,10 +115,13 @@ static class Program
         Console.WriteLine($"  With normals:          {inventory.ColourMaps.Count - inventory.ColourWithoutNormal.Count}");
         Console.WriteLine($"  Colour, no normal:     {inventory.ColourWithoutNormal.Count}");
         Console.WriteLine($"  Orphan normals:        {inventory.OrphanNormals.Count}");
+        Console.WriteLine($"  Data maps by name:     {inventory.ColourMaps.Sum(m => m.DataPaths.Count)}");
+        Console.WriteLine($"  Orphan data maps:      {inventory.OrphanData.Count}");
         Console.WriteLine($"  Unmatched TIFFs:       {inventory.Unmatched.Count}");
         Console.WriteLine($"  Cook-all folders:      {inventory.CookAllFolders.Count}");
         Console.WriteLine($"  Cook-all colour:       {inventory.CookAllFiles.Count(f => f.Kind == MapKind.Colour)}");
         Console.WriteLine($"  Cook-all normal:       {inventory.CookAllFiles.Count(f => f.Kind == MapKind.Normal)}");
+        Console.WriteLine($"  Cook-all data:         {inventory.CookAllFiles.Count(f => f.Kind == MapKind.Data)}");
         Console.WriteLine($"  Cook-all also by name: {inventory.CookAllAlsoByConvention}");
         Console.WriteLine($"  Cook-all collisions:   {inventory.CookAllCollisions}");
         Console.WriteLine($"  Cooked:                {stats.Cooked}");
@@ -132,6 +143,7 @@ sealed class Options
     public bool Verbose { get; init; }
     public string ColourFormat { get; init; } = DefaultColourFormat;
     public string NormalFormat { get; init; } = DefaultNormalFormat;
+    public string DataFormat { get; init; } = DefaultDataFormat;
     public int Parallel { get; init; } = Math.Max(1, Environment.ProcessorCount);
     public bool SepAlpha { get; init; }
     public bool InvertY { get; init; }
@@ -143,6 +155,7 @@ sealed class Options
     const string DefaultOut = @"D:\work\assets-cooked";
     const string DefaultColourFormat = "BC7_UNORM_SRGB";
     const string DefaultNormalFormat = "BC5_UNORM";
+    const string DefaultDataFormat = "BC7_UNORM";
 
     public static bool TryParse(string[] args, out Options options, out string? error)
     {
@@ -157,6 +170,7 @@ sealed class Options
         var verbose = false;
         var colourFormat = DefaultColourFormat;
         var normalFormat = DefaultNormalFormat;
+        var dataFormat = DefaultDataFormat;
         var parallel = Math.Max(1, Environment.ProcessorCount);
         var sepAlpha = false;
         var invertY = false;
@@ -199,6 +213,9 @@ sealed class Options
                     break;
                 case "--normal-format":
                     if (!RequireValue(args, ref i, arg, out normalFormat, out error)) return false;
+                    break;
+                case "--data-format":
+                    if (!RequireValue(args, ref i, arg, out dataFormat, out error)) return false;
                     break;
                 case "--parallel":
                     if (!RequireValue(args, ref i, arg, out var parallelText, out error)) return false;
@@ -251,6 +268,7 @@ sealed class Options
             Verbose = verbose,
             ColourFormat = colourFormat,
             NormalFormat = normalFormat,
+            DataFormat = dataFormat,
             Parallel = parallel,
             SepAlpha = sepAlpha,
             InvertY = invertY,
@@ -278,7 +296,7 @@ sealed class Options
     public static void PrintHelp()
     {
         Console.WriteLine(
-@"AssetCooker — convert matching albedo/normal TIFFs to compressed DDS via DirectXTex texconv.
+$@"AssetCooker — convert matching albedo/normal TIFFs to compressed DDS via DirectXTex texconv.
 
 Usage:
   dotnet run --project AssetCooker.csproj -- [options]
@@ -289,18 +307,27 @@ directory name, followed by an integer index:
 
     <dir>/<dir><index>.tif(f)     e.g.  brick/brick01.tif
     <dir>/<dir><index>_n.tif(f)   optional normal in the same folder
+    <dir>/<dir><index>_SRMF.tif(f) optional data map(s) in the same folder
+
+Data maps are packed data (specular, roughness, metal ...), so they are linear:
+BC7_UNORM, no -srgb. The suffixes treated as data are: {string.Join("  ", Inventory.DataSuffixes)}
+(edit Inventory.DataSuffixes in Program.cs to add more, e.g. _ORM).
 
 Cooked files are written to the same relative path under the output root:
 
     <out>/<relative-dir>/<dir><index>.dds
     <out>/<relative-dir>/<dir><index>_n.dds
+    <out>/<relative-dir>/<dir><index>_SRMF.dds
 
 Cook-all: if a folder contains a file named cook-all.txt, every .tif/.tiff/.png
 in that folder and in all of its subfolders is cooked as well, whatever it is
 called. No naming convention and no colour partner is needed:
 
-    <anything>_n.tif/.tiff/.png   cooked as a normal map
-    <anything>.tif/.tiff/.png     cooked as a colour map
+    <anything>_n.tif/.tiff/.png     cooked as a normal map
+    <anything>_SRMF.tif/.tiff/.png  cooked as a data map (linear)
+    <anything>.tif/.tiff/.png       cooked as a colour map
+
+(In that order of precedence: _n, then a data suffix, then colour.)
 
     <out>/<relative-dir>/<stem>.dds
 
@@ -319,6 +346,7 @@ Options:
   --verbose                 List images that match neither the naming convention nor cook-all
   --colour-format <fmt>     DXGI format for colour maps (default: BC7_UNORM_SRGB)
   --normal-format <fmt>     DXGI format for normal maps (default: BC5_UNORM)
+  --data-format <fmt>       DXGI format for data maps (default: BC7_UNORM)
   --parallel <n>            Max concurrent texconv processes (default: processor count)
   --sep-alpha               Pass -sepalpha on colour maps (alpha is not transparency)
   --invert-y                Pass -inverty on normal maps (OpenGL-style green channel)
@@ -332,6 +360,9 @@ Colour texconv line (defaults):
 
 Normal texconv line (defaults):
   texconv -nologo -y -f BC5_UNORM -m 0 -o <outDir> <file>_n.tif
+
+Data texconv line (defaults, linear):
+  texconv -nologo -y -f BC7_UNORM -m 0 -o <outDir> <file>_SRMF.tif
 
 An existing .dds is skipped when it is newer than or equal to its source TIFF,
 unless --force is set. The process exits with code 1 if any conversion fails.");
@@ -405,7 +436,7 @@ static class TexconvLocator
     }
 }
 
-enum MapKind { Colour, Normal }
+enum MapKind { Colour, Normal, Data }
 
 sealed class ColourMap
 {
@@ -413,6 +444,7 @@ sealed class ColourMap
     public required string DirectoryName { get; init; }
     public required string Index { get; init; }
     public string? NormalPath { get; init; }
+    public List<string> DataPaths { get; init; } = [];
 }
 
 sealed class Inventory
@@ -420,6 +452,7 @@ sealed class Inventory
     public List<ColourMap> ColourMaps { get; } = [];
     public List<ColourMap> ColourWithoutNormal { get; } = [];
     public List<string> OrphanNormals { get; } = [];
+    public List<string> OrphanData { get; } = [];
     public List<string> Unmatched { get; } = [];
     public List<string> CookAllFolders { get; } = [];
     public List<CookAllFile> CookAllFiles { get; } = [];
@@ -432,6 +465,19 @@ sealed class Inventory
 
     const string CookAllMarker = "cook-all.txt";
 
+    // Stem suffixes (before the extension) of packed data maps, which are linear, not sRGB.
+    // Add more here, e.g. "_ORM". Compared case-insensitively. "_n" always means normal map.
+    public static readonly string[] DataSuffixes = ["_SRMF"];
+
+    static MapKind Classify(string stem)
+    {
+        if (stem.EndsWith("_n", StringComparison.OrdinalIgnoreCase))
+            return MapKind.Normal;
+        if (DataSuffixes.Any(suffix => stem.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)))
+            return MapKind.Data;
+        return MapKind.Colour;
+    }
+
     public static Inventory Scan(string assetsRoot)
     {
         var result = new Inventory();
@@ -440,6 +486,7 @@ sealed class Inventory
         // Key: (parent-dir full path, index string as written in the filename)
         var colourByKey = new Dictionary<(string Dir, string Index), ColourMap>(new DirIndexComparer());
         var normalsByKey = new Dictionary<(string Dir, string Index), string>(new DirIndexComparer());
+        var dataByKey = new Dictionary<(string Dir, string Index), List<string>>(new DirIndexComparer());
 
         foreach (var file in imageFiles)
         {
@@ -454,6 +501,8 @@ sealed class Inventory
 
             var colourPattern = new Regex("^" + Regex.Escape(dirName) + @"(\d+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             var normalPattern = new Regex("^" + Regex.Escape(dirName) + @"(\d+)_n$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+            var dataPattern = new Regex("^" + Regex.Escape(dirName) + @"(\d+)(?:" + string.Join("|", DataSuffixes.Select(Regex.Escape)) + ")$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
             var colourMatch = colourPattern.Match(stem);
             if (colourMatch.Success)
@@ -488,27 +537,41 @@ sealed class Inventory
                 continue;
             }
 
+            var dataMatch = dataPattern.Match(stem);
+            if (dataMatch.Success)
+            {
+                var index = dataMatch.Groups[1].Value;
+                var key = (dir, index);
+                if (!dataByKey.TryGetValue(key, out var list))
+                    dataByKey[key] = list = [];
+
+                var existing = list.FirstOrDefault(p => string.Equals(Path.GetFileNameWithoutExtension(p), stem, StringComparison.OrdinalIgnoreCase));
+                if (existing is not null)
+                    Console.Error.WriteLine($"Warning: duplicate data map for {stem}: {existing} and {file}");
+                else
+                    list.Add(file);
+                continue;
+            }
+
             result.Unmatched.Add(file);
         }
 
         foreach (var (key, colour) in colourByKey)
         {
-            if (normalsByKey.TryGetValue(key, out var normalPath))
+            normalsByKey.TryGetValue(key, out var normalPath);
+            dataByKey.TryGetValue(key, out var dataPaths);
+
+            var map = new ColourMap
             {
-                var withNormal = new ColourMap
-                {
-                    Path = colour.Path,
-                    DirectoryName = colour.DirectoryName,
-                    Index = colour.Index,
-                    NormalPath = normalPath
-                };
-                result.ColourMaps.Add(withNormal);
-            }
-            else
-            {
-                result.ColourMaps.Add(colour);
-                result.ColourWithoutNormal.Add(colour);
-            }
+                Path = colour.Path,
+                DirectoryName = colour.DirectoryName,
+                Index = colour.Index,
+                NormalPath = normalPath,
+                DataPaths = dataPaths ?? []
+            };
+            result.ColourMaps.Add(map);
+            if (normalPath is null)
+                result.ColourWithoutNormal.Add(map);
         }
 
         result.ColourMaps.Sort((a, b) => string.Compare(a.Path, b.Path, StringComparison.OrdinalIgnoreCase));
@@ -521,6 +584,14 @@ sealed class Inventory
         }
 
         result.OrphanNormals.Sort(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (key, paths) in dataByKey)
+        {
+            if (!colourByKey.ContainsKey(key))
+                result.OrphanData.AddRange(paths);
+        }
+
+        result.OrphanData.Sort(StringComparer.OrdinalIgnoreCase);
 
         result.ScanCookAll(assetsRoot, imageFiles);
         return result;
@@ -547,6 +618,8 @@ sealed class Inventory
             conventionInputs.Add(map.Path);
             if (map.NormalPath is not null)
                 conventionInputs.Add(map.NormalPath);
+            foreach (var dataPath in map.DataPaths)
+                conventionInputs.Add(dataPath);
         }
 
         foreach (var file in imageFiles)
@@ -554,9 +627,7 @@ sealed class Inventory
             if (!IsInCookAllFolder(file, folders))
                 continue;
 
-            var kind = Path.GetFileNameWithoutExtension(file).EndsWith("_n", StringComparison.OrdinalIgnoreCase)
-                ? MapKind.Normal
-                : MapKind.Colour;
+            var kind = Classify(Path.GetFileNameWithoutExtension(file));
             CookAllFiles.Add(new CookAllFile(file, kind));
             if (conventionInputs.Contains(file))
                 CookAllAlsoByConvention++;
@@ -565,6 +636,7 @@ sealed class Inventory
         // These are cooked now, so they are neither orphans nor unmatched any more.
         var cookAllPaths = new HashSet<string>(CookAllFiles.Select(f => f.Path), StringComparer.OrdinalIgnoreCase);
         OrphanNormals.RemoveAll(cookAllPaths.Contains);
+        OrphanData.RemoveAll(cookAllPaths.Contains);
         Unmatched.RemoveAll(cookAllPaths.Contains);
     }
 
@@ -611,6 +683,17 @@ sealed class Inventory
                     InputPath = map.NormalPath,
                     OutputDir = outDir,
                     OutputPath = Path.Combine(outDir, Path.GetFileNameWithoutExtension(map.NormalPath) + ".dds")
+                });
+            }
+
+            foreach (var dataPath in map.DataPaths)
+            {
+                jobs.Add(new CookJob
+                {
+                    Kind = MapKind.Data,
+                    InputPath = dataPath,
+                    OutputDir = outDir,
+                    OutputPath = Path.Combine(outDir, Path.GetFileNameWithoutExtension(dataPath) + ".dds")
                 });
             }
         }
@@ -795,17 +878,23 @@ static class Cooker
         {
             "-nologo",
             "-y",
-            "-f", job.Kind == MapKind.Colour ? options.ColourFormat : options.NormalFormat,
+            "-f", job.Kind switch
+            {
+                MapKind.Colour => options.ColourFormat,
+                MapKind.Normal => options.NormalFormat,
+                _ => options.DataFormat
+            },
             "-m", "0",
         };
 
+        // Data maps (e.g. _SRMF) are linear: no -srgb of any kind, and no -sepalpha.
         if (job.Kind == MapKind.Colour)
         {
             args.Add("-srgb");
             if (options.SepAlpha)
                 args.Add("-sepalpha");
         }
-        else if (options.InvertY)
+        else if (job.Kind == MapKind.Normal && options.InvertY)
         {
             args.Add("-inverty");
         }

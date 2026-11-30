@@ -9,6 +9,14 @@
 
 static const float3 WORLD_UP = float3(0, 0, 1);
 
+// Gloss is how smooth a surface is. It sets how sharp the highlight and the reflection of the environment are, but not how strong they are.
+// The strength comes from the reflectance at normal incidence, F0, through the Fresnel term, so all surfaces reflect more at grazing angles.
+// Dielectrics, which is everything but bare metal: stone, brick, wood, plastic, glass and skin, have an F0 of about 0.04, so they reflect 4% of the light head on.
+// Metals reflect much more, tinted by their colour. The G-buffer carries a metalness, see GBufferOutput, which mixes F0 from DIELECTRIC_F0 to the albedo
+static const float DIELECTRIC_F0 = 0.04f;
+
+static const float PI = 3.14159265f;
+
 // Vertex stream 1 of skinned meshes. Matches Rococo::Graphics::BoneWeights, which is 16 bytes:
 // four uint16 bone indices (R16G16B16A16_UINT) then four uint16 weights (R16G16B16A16_UNORM).
 // The weights of unused influences are zero.
@@ -288,6 +296,12 @@ Texture2D tx_GBuffer_Normal : register(t11);
 Texture2D tx_GBuffer_Position : register(t12);
 Texture2DArray tx_normals : register(t13);
 
+// The maps of the doll section being drawn, see TXUNIT_DOLL_* in rococo.renderer.types.h and doll.g.api.hlsl. Dolls have their own texture units, not slices of the material arrays,
+// so each map keeps its own span and format. Colour maps are sampled with matSampler and normal maps with normalSampler, as material maps are.
+Texture2D tx_dollColour : register(t14);
+Texture2D tx_dollNormal : register(t15);
+Texture2D tx_dollSRMF : register(t16);
+
 float3 ComputeEyeToWorldDirection(ObjectPixelVertex p)
 {
     return normalize(p.worldPosition.xyz - global.eye.xyz);
@@ -298,6 +312,7 @@ float3 ComputeEyeToWorldDirectionG(GPixelSpec p, float3 worldPosition)
     return normalize(worldPosition - global.eye.xyz);
 }
 
+// colour.xyz = albedo, colour.w = gloss. normal.xyz = the world normal, bumped, normal.w = metalness, 0 for dielectrics and 1 for bare metal. Shaders without a metalness write 0
 struct GBufferOutput
 {
     float4 colour : SV_TARGET0;

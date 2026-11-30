@@ -3955,6 +3955,103 @@ void TestCache()
 	printf("Binary cache tests passed\n");
 }
 
+// ---- Doll section texturing ----
+
+// The pixel shader variant follows the maps a section has, so a section without a normal map never pays for the normal map, and likewise for the SRMF map
+void TestSectionPixelShaderVariants()
+{
+	using namespace Rococo::Dolls::Texturing;
+
+	auto PS = [](bool colour, bool normal, bool srmf, bool clip)
+	{
+		SectionMaps maps;
+		maps.hasColour = colour;
+		maps.hasNormal = normal;
+		maps.hasSRMF = srmf;
+		maps.alphaClip = clip;
+		return GetSectionPixelShader(maps);
+	};
+
+	// No maps at all: the section keeps the default doll shading
+	VALIDATE(PS(false, false, false, false) == nullptr);
+
+	VALIDATE(Eq(PS(true, false, false, false), "!shaders/compiled/doll.g.c.ps"));
+	VALIDATE(Eq(PS(true, true,  false, false), "!shaders/compiled/doll.g.cn.ps"));
+	VALIDATE(Eq(PS(true, false, true,  false), "!shaders/compiled/doll.g.cs.ps"));
+	VALIDATE(Eq(PS(true, true,  true,  false), "!shaders/compiled/doll.g.cns.ps"));
+
+	VALIDATE(Eq(PS(true, false, false, true), "!shaders/compiled/doll.g.c.clip.ps"));
+	VALIDATE(Eq(PS(true, true,  false, true), "!shaders/compiled/doll.g.cn.clip.ps"));
+	VALIDATE(Eq(PS(true, false, true,  true), "!shaders/compiled/doll.g.cs.clip.ps"));
+	VALIDATE(Eq(PS(true, true,  true,  true), "!shaders/compiled/doll.g.cns.clip.ps"));
+
+	// The other maps and alpha clipping work on the colour map, so they need one
+	VALIDATE(Throws([&]() { (void) PS(false, true,  false, false); }));
+	VALIDATE(Throws([&]() { (void) PS(false, false, true,  false); }));
+	VALIDATE(Throws([&]() { (void) PS(false, false, false, true); }));
+	VALIDATE(Throws([&]() { (void) PS(false, true,  true,  true); }));
+
+	// Every variant is distinct
+	std::vector<HString> seen;
+	for (int i = 0; i < 8; i++)
+	{
+		cstr ps = PS(true, (i & 1) != 0, (i & 2) != 0, (i & 4) != 0);
+		for (auto& s : seen)
+		{
+			VALIDATE(!Eq(s.c_str(), ps));
+		}
+		seen.push_back(ps);
+	}
+}
+
+// The doll house bakes the triangles of a LOD section by section, three vertices per triangle, so the vertex range of a section follows those before it
+void TestSectionVertexRanges(const IDollModel& doll)
+{
+	using namespace Rococo::Dolls::Texturing;
+
+	for (int32 s = 0; s < doll.SubModelCount(); s++)
+	{
+		const Geometry::ILod& lod = doll.GetSubModel(s).Lod(0);
+
+		int32 expectedStart = 0;
+		for (int32 i = 0; i < lod.GetSectionCount(); i++)
+		{
+			SectionVertexRange r = GetSectionVertexRange(lod, i);
+			VALIDATE(r.firstVertex == expectedStart);
+			VALIDATE(r.vertexCount == 3 * (int32)lod.GetSection(i).GetTriangleArray().nElements);
+			expectedStart += r.vertexCount;
+		}
+
+		VALIDATE(Throws([&]() { (void) GetSectionVertexRange(lod, -1); }));
+		VALIDATE(Throws([&]() { (void) GetSectionVertexRange(lod, lod.GetSectionCount()); }));
+	}
+
+	// MarySue: the Body has a single section, and the Face has 9: head, teeth, saliva, two eyes, eye shell, eyelashes, eye edge and cartilage
+	VALIDATE(Eq(doll.GetSubModel(0).Name(), "Body"));
+	VALIDATE(doll.GetSubModel(0).Lod(0).GetSectionCount() == 1);
+	VALIDATE(Eq(doll.GetSubModel(1).Name(), "Face"));
+
+	const Geometry::ILod& face = doll.GetSubModel(1).Lod(0);
+	VALIDATE(face.GetSectionCount() == 9);
+
+	const int32 faceTriangles[9] = { 23860, 5950, 596, 720, 720, 560, 1218, 386, 504 };
+	int32 start = 0;
+	for (int32 i = 0; i < 9; i++)
+	{
+		SectionVertexRange r = GetSectionVertexRange(face, i);
+		VALIDATE(r.firstVertex == start);
+		VALIDATE(r.vertexCount == 3 * faceTriangles[i]);
+		start += r.vertexCount;
+	}
+}
+
+void TestSectionTexturing(const IDollModel& doll)
+{
+	TestSectionPixelShaderVariants();
+	TestSectionVertexRanges(doll);
+	printf("Section texturing tests passed\n");
+}
+
 int main(int argc, char* argv[])
 {
 	UNUSED(argc);
@@ -3973,6 +4070,7 @@ int main(int argc, char* argv[])
 
 		auto& doll = LoadDoll("!models/MarySue.doll.s", *loader);
 		VALIDATE(doll.Id().value > 0);
+		TestSectionTexturing(doll);
 		TestUnrealToRococoConversion(doll);
 		TestSkinning(doll);
 		TestAnimation(doll);
@@ -3985,4 +4083,4 @@ int main(int argc, char* argv[])
 		printf("Exception: %s\n", ex.Message());
 		return ex.ErrorCode() != 0 ? ex.ErrorCode() : -1;
 	}
-}
+}
