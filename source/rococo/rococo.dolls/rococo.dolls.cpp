@@ -171,9 +171,9 @@ namespace Rococo::Dolls
 				cr_sex s = sRoot[0];
 
 				AssertCompound(s);
-				if (s.NumberOfElements() != 5)
+				if (s.NumberOfElements() != 6)
 				{
-					Throw(s, "Expecting 3 elements (Sexy.Doll (Version ...)(Units ...)(Body ...) (Face...))");
+					Throw(s, "Expecting 3 elements (Sexy.Doll (Version ...)(Units ...) (Space ...)(Body ...) (Face...))");
 				}
 
 				AssertAtomicLiteral(s[0], "Sexy.Doll", "Expecting 'Sexy.Doll'");
@@ -185,7 +185,7 @@ namespace Rococo::Dolls
 				{
 					Throw(sVersion, "Expecting 2 elements (Version 1.0.0.0)");
 				}
-				AssertAtomicLiteral(sVersion[0], "Version", "Expectin 'Version'");
+				AssertAtomicLiteral(sVersion[0], "Version", "Expecting 'Version'");
 				AssertAtomicLiteral(sVersion[1], "1.0.0.0", "Expecting '1.0.0.0'");
 
 				if (sUnits.NumberOfElements() != 2)
@@ -195,8 +195,17 @@ namespace Rococo::Dolls
 				AssertAtomicLiteral(sUnits[0], "Units", "Expectin 'Units'");
 				AssertAtomicLiteral(sUnits[1], "metres", "Expecting 'metres'");
 
-				cr_sex sBody = s[3];
-				cr_sex sFace = s[4];
+				cr_sex sSpace = s[3];
+				if (sSpace.NumberOfElements() != 2)
+				{
+					Throw(sSpace, "Expecting 2 elements (Space <type>)");
+				}
+
+				AssertAtomicLiteral(sSpace[0], "Space", "Expecting 'Space'");
+				AssertAtomicLiteral(sSpace[1], "local", "Expecting 'local'");
+
+				cr_sex sBody = s[4];
+				cr_sex sFace = s[5];
 
 				AssertAtomicLiteral(sBody[0], "Body", "Expecting 'Body'");
 				AssertAtomicLiteral(sFace[0], "Face", "Expecting 'Face'");
