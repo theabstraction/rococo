@@ -39,6 +39,12 @@
 	(list IString logItems)
 	(Int64 lastLogCheck)
 	
+	// The dancing doll, which T3D.Config.Dolls.ToggleDanceKeyName toggles between two animations
+	(ROID dancerBodyId)
+	(ROID dancerFaceId)
+	(Bool hasDancer)
+	(Bool dancerIsOnSecond)
+	
 	// General purpose tempBuilder
 	(IStringBuilder tempBuilder)
 )
@@ -115,7 +121,7 @@
 	(scene.Clear)
 	
 	(AddBottle scene)
-	(AddDoll scene) // MarySue (content/models/MarySue.doll.s) dancing to content/models/animation/DiscoDance.anim.s. Slow to load, so comment this out when not needed
+	(AddDoll scene this) // MarySue (content/models/MarySue.doll.s) dancing to content/models/animation/DiscoDance.anim.s. Slow to load, so comment this out when not needed
 	(AddFloor scene)
 	(AddBrick scene)
 //	(AddLandscape scene)
@@ -123,6 +129,28 @@
 //	(Rigs.AddRigs scene this)
 	
 	(this.SnapToLandscape this.cameraPos 1.75)
+)
+
+(method World.SetDancer (ROID bodyId)(ROID faceId)-> :
+	(this.dancerBodyId = bodyId)
+	(this.dancerFaceId = faceId)
+	(this.hasDancer = true)
+	(this.dancerIsOnSecond = false)
+)
+
+// Switches the dancer to the other animation, crossfading over T3D.Config.Dolls.ToggleBlendSeconds. Called by the toggle key in the input thread and by the toggle button in the GUI overlay
+(method World.ToggleDancerAnimation -> :
+	(if this.hasDancer
+		(this.dancerIsOnSecond = (not this.dancerIsOnSecond))
+		(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
+		(Float32 blendSeconds = T3D.Config.Dolls.ToggleBlendSeconds)
+		(PlayDancerAnimation dolls this.dancerBodyId this.dancerFaceId this.dancerIsOnSecond blendSeconds)
+		(if this.dancerIsOnSecond
+			(this.Log "Dancer: crossfading to the second animation")
+		else
+			(this.Log "Dancer: crossfading to the disco dance")
+		)
+	)
 )
 
 (method World.SnapToLandscape (Vec3 pos)(Float32 altitude)-> :

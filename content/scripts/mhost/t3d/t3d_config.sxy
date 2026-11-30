@@ -5,3 +5,29 @@
 (function MouseDegreesPerDelta -> (Float32 degreesPerDelta): (degreesPerDelta = 0.2))
 
 (alias MouseDegreesPerDelta T3D.Config.UI.MouseDegreesPerDelta)
+
+(namespace T3D.Config.Dolls)
+
+// The dancing doll. The key below toggles her between the disco dance and a second animation, crossfading over ToggleBlendSeconds, see World.ToggleDancerAnimation in t3d_world.sxy
+// The same toggle is also a button in the GUI overlay, Dolls.Toggle.Dance, see OverlayButtonHandler.OnDollsToggleDanceClicked in gui/t3d.menus.sxy
+
+// The name of the key, as in packages/mhost/MHost/_Init/keys.sxy. T is not used by the other t3d keys (A D W S SPACEBAR L F1)
+(function ToggleDanceKeyName -> (Sys.Type.IString keyName): (keyName = "T"))
+(alias ToggleDanceKeyName T3D.Config.Dolls.ToggleDanceKeyName)
+
+(function ToggleBlendSeconds -> (Float32 seconds): (seconds = 0.25))
+(alias ToggleBlendSeconds T3D.Config.Dolls.ToggleBlendSeconds)
+
+// *** The ping path of the second animation. This is the one constant to change when the second animation is checked in. ***
+// STAND-IN: until the second animation is exported this is the disco dance again, so SecondAnimationSpeed and SecondAnimationStartSeconds below make it differ from the first.
+// When the real animation is in place, change the path, and set SecondAnimationSpeed to 1.0 and SecondAnimationStartSeconds to 0.0. It has to be for the skeleton of the Body of MarySue, as the disco dance is.
+// The portfolio remembers the short name "second" for as long as MHost runs, so after changing the path, restart MHost rather than just the script.
+(function SecondAnimationPath -> (Sys.Type.IString pingPath): (pingPath = "!models/animation/DiscoDance.anim.s"))
+(alias SecondAnimationPath T3D.Config.Dolls.SecondAnimationPath)
+
+// STAND-IN settings, see above
+(function SecondAnimationSpeed -> (Float32 speed): (speed = 1.75))
+(alias SecondAnimationSpeed T3D.Config.Dolls.SecondAnimationSpeed)
+
+(function SecondAnimationStartSeconds -> (Float32 seconds): (seconds = 6.0))
+(alias SecondAnimationStartSeconds T3D.Config.Dolls.SecondAnimationStartSeconds)

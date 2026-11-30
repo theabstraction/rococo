@@ -95,17 +95,15 @@ namespace Rococo::Dolls
 			std::vector<Matrix4x4> palette;
 			bool isPaletteStale = true;
 
-			// Animation playback state. There is a playing animation if the binding is not null, in which case the binding refers to the animation, which lives as long as the doll house's animation loader.
-			AutoFree<Skinning::IAnimationBinding> binding;
-			float animationTime = 0; // In seconds, always normalized by Skinning::NormalizeAnimationTime
-			float animationSpeed = 1.0f;
-			bool animationLoops = false;
+			// Animation playback state: the playing animation and its clock, and while crossfading, the animation that it replaces.
+			// Animations live as long as the doll house's animation loader.
+			AutoFree<Skinning::IAnimationMixer> mixer;
 
 			// The animations that can be played by short name, or null. Portfolios live as long as the doll house's portfolio library.
 			IAnimationPortfolio* portfolio = nullptr;
 
 			SkinnedBody(const Geometry::ISubModel& _subModel, const std::vector<int32>& _paletteBones) :
-				subModel(_subModel), paletteBones(_paletteBones), pose(Skinning::CreateSkeletonPose(_subModel.GetBoneArray()))
+				subModel(_subModel), paletteBones(_paletteBones), pose(Skinning::CreateSkeletonPose(_subModel.GetBoneArray())), mixer(Skinning::CreateAnimationMixer(_subModel.GetBoneArray()))
 			{
 			}
 
@@ -114,10 +112,10 @@ namespace Rococo::Dolls
 				delete this;
 			}
 
-			// Poses the skeleton as the playing animation is at the current time
+			// Poses the skeleton as the playing animation is at the current time, blended with the animation it is replacing if there is a crossfade under way
 			void SampleAnimation()
 			{
-				Skinning::SampleAnimation(*binding, animationTime, animationLoops, *pose);
+				mixer->Sample(*pose);
 				isPaletteStale = true;
 			}
 		};
@@ -206,18 +204,10 @@ namespace Rococo::Dolls
 				for (auto& i : skinnedBodies)
 				{
 					SkinnedBody& body = *i.second;
-					if (!body.binding || body.animationSpeed == 0.0f)
-					{
-						continue;
-					}
 
-					const IDollAnimation& animation = body.binding->Animation();
-					float newTime = Skinning::NormalizeAnimationTime(animation, body.animationTime + dtSeconds * body.animationSpeed, body.animationLoops);
-
-					// A clamped animation holds its last frame, so we are only posing when time has moved
-					if (newTime != body.animationTime)
+					// A clamped animation holds its last frame, so the mixer only asks for posing when time or a crossfade has moved
+					if (body.mixer->Advance(dtSeconds))
 					{
-						body.animationTime = newTime;
 						body.SampleAnimation();
 					}
 				}
@@ -520,11 +510,17 @@ namespace Rococo::Dolls
 			}
 
 			// Starts the animation on the body at time 0, replacing the one that was playing and any rotations set by SetBoneRotation. Returns the number of bones that have a channel
-			int32 StartAnimation(cstr functionName, SkinnedBody& body, const IDollAnimation& animation, cstr animationName, boolean32 loop, float speed)
+			// If blendSeconds is more than zero then the pose on show fades to the new animation over that time, and a zero blendSeconds snaps to it
+			int32 StartAnimation(cstr functionName, SkinnedBody& body, const IDollAnimation& animation, cstr animationName, boolean32 loop, float speed, float blendSeconds)
 			{
 				if (!isfinite(speed))
 				{
 					Throw(0, "IDollHouse.%s: speed was not a finite number", functionName);
+				}
+
+				if (!isfinite(blendSeconds) || blendSeconds < 0.0f)
+				{
+					Throw(0, "IDollHouse.%s: blendSeconds was %f. It has to be zero or more", functionName, blendSeconds);
 				}
 
 				AutoFree<Skinning::IAnimationBinding> binding = Skinning::CreateAnimationBinding(animation, body.subModel.GetBoneArray());
@@ -535,19 +531,16 @@ namespace Rococo::Dolls
 				}
 
 				body.pose->ResetPose();
-				body.binding = binding.Detach();
-				body.animationTime = 0;
-				body.animationSpeed = speed;
-				body.animationLoops = loop;
+				int32 mixedBones = body.mixer->Play(animation, loop ? true : false, speed, blendSeconds);
 				body.SampleAnimation();
-				return matchedBones;
+				return mixedBones;
 			}
 
-			int32 PlayAnimation(ROID entityId, const fstring& pingPathAnimation, boolean32 loop, float speed) override
+			int32 PlayAnimation(ROID entityId, const fstring& pingPathAnimation, boolean32 loop, float speed, float blendSeconds) override
 			{
 				SkinnedBody& body = GetSkinnedBody("PlayAnimation", entityId);
 				const IDollAnimation& animation = GetLoadedAnimation("PlayAnimation", pingPathAnimation);
-				return StartAnimation("PlayAnimation", body, animation, (cstr) pingPathAnimation, loop, speed);
+				return StartAnimation("PlayAnimation", body, animation, (cstr) pingPathAnimation, loop, speed, blendSeconds);
 			}
 
 			IAnimationPortfolio& GetPortfolio(cstr functionName, const fstring& portfolioName)
@@ -611,7 +604,7 @@ namespace Rococo::Dolls
 				return portfolio.Compare(bones).sharedBones;
 			}
 
-			int32 PlayPortfolioAnimation(ROID entityId, const fstring& shortName, boolean32 loop, float speed) override
+			int32 PlayPortfolioAnimation(ROID entityId, const fstring& shortName, boolean32 loop, float speed, float blendSeconds) override
 			{
 				SkinnedBody& body = GetSkinnedBody("PlayPortfolioAnimation", entityId);
 				if (!body.portfolio)
@@ -620,16 +613,32 @@ namespace Rococo::Dolls
 				}
 
 				const IDollAnimation& animation = body.portfolio->Get((cstr) shortName);
-				return StartAnimation("PlayPortfolioAnimation", body, animation, (cstr) shortName, loop, speed);
+				return StartAnimation("PlayPortfolioAnimation", body, animation, (cstr) shortName, loop, speed, blendSeconds);
 			}
 
-			void StopAnimation(ROID entityId) override
+			void StopAnimation(ROID entityId, float blendSeconds) override
 			{
 				SkinnedBody& body = GetSkinnedBody("StopAnimation", entityId);
-				if (body.binding)
+
+				if (!isfinite(blendSeconds) || blendSeconds < 0.0f)
 				{
-					body.binding = (Skinning::IAnimationBinding*) nullptr;
-					body.animationTime = 0;
+					Throw(0, "IDollHouse.StopAnimation: blendSeconds was %f. It has to be zero or more", blendSeconds);
+				}
+
+				if (!body.mixer->IsPlaying() && !body.mixer->IsBlending())
+				{
+					return;
+				}
+
+				body.mixer->Stop(blendSeconds);
+
+				if (blendSeconds > 0.0f)
+				{
+					// The pose fades to the bind pose as time passes, and Update does the sampling
+					body.SampleAnimation();
+				}
+				else
+				{
 					body.pose->ResetPose();
 					body.isPaletteStale = true;
 				}
@@ -638,12 +647,12 @@ namespace Rococo::Dolls
 			void SetAnimationTime(ROID entityId, float seconds) override
 			{
 				SkinnedBody& body = GetSkinnedBody("SetAnimationTime", entityId);
-				if (!body.binding)
+				if (!body.mixer->IsPlaying())
 				{
 					Throw(0, "IDollHouse.SetAnimationTime: entity #%llX is not playing an animation", (unsigned long long) entityId.Value());
 				}
 
-				body.animationTime = Skinning::NormalizeAnimationTime(body.binding->Animation(), seconds, body.animationLoops);
+				body.mixer->SetTime(seconds);
 				body.SampleAnimation();
 			}
 

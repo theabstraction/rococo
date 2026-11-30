@@ -225,9 +225,10 @@
 // Each sub model has its own skeleton, so call it for each sub model of the doll. The Face only shares the spine, neck and head with the Body, so only those bones move in the Face.
 // Both sub models start at time 0 and advance by the same frame time, so they stay in step. isLooping is true to repeat, and speed is a time multiplier: 1 is normal, 0 pauses.
 // IDollHouse.SetAnimationTime moves to a given second, and IDollHouse.StopAnimation returns the sub model to its bind pose.
-(function PlayDollAnimation (Rococo.Dolls.IDollHouse dolls)(ROID subModelId)(IString animationPath)(Bool isLooping)(Float32 speed)-> :
+// blendSeconds is the time to crossfade from the pose that is on show to the new animation. 0 snaps to the new animation.
+(function PlayDollAnimation (Rococo.Dolls.IDollHouse dolls)(ROID subModelId)(IString animationPath)(Bool isLooping)(Float32 speed)(Float32 blendSeconds)-> :
 	(Float32 durationSeconds = (dolls.LoadAnimation animationPath))
-	(Int32 matchedBones = (dolls.PlayAnimation subModelId animationPath isLooping speed))
+	(Int32 matchedBones = (dolls.PlayAnimation subModelId animationPath isLooping speed blendSeconds))
 )
 
 // Stage 4: animation portfolios. A portfolio is a named set of animations that were made for one skeleton, and the animations in it have short names, so that scripts need not know where the files are.
@@ -236,16 +237,37 @@
 (function DefineDollPortfolio (Rococo.Dolls.IDollHouse dolls)(Rococo.IdDollModel dollId)-> :
 	(dolls.DefineAnimationPortfolio "MarySue" dollId "Body")
 	(Float32 discoSeconds = (dolls.AddAnimationToPortfolio "MarySue" "disco" "!models/animation/DiscoDance.anim.s"))
+	
+	// The second animation of the dance toggle. Its path is T3D.Config.Dolls.SecondAnimationPath in t3d_config.sxy
+	(IString secondPath = T3D.Config.Dolls.SecondAnimationPath)
+	(Float32 secondSeconds = (dolls.AddAnimationToPortfolio "MarySue" "second" secondPath))
 )
 
 // Gives a doll sub model the portfolio, then plays the animation in it that has the short name. The sub model has to have the same bones as the skeleton of the portfolio, unless allowPartialRig is true.
 // The Face only has some of the bones of the Body (32 of its 875), so it needs allowPartialRig, and then only those bones are animated.
-(function PlayDollPortfolioAnimation (Rococo.Dolls.IDollHouse dolls)(ROID subModelId)(IString portfolioName)(Bool allowPartialRig)(IString animationName)(Bool isLooping)(Float32 speed)-> :
+// blendSeconds is the time to crossfade from the pose that is on show to the new animation. 0 snaps to the new animation.
+(function PlayDollPortfolioAnimation (Rococo.Dolls.IDollHouse dolls)(ROID subModelId)(IString portfolioName)(Bool allowPartialRig)(IString animationName)(Bool isLooping)(Float32 speed)(Float32 blendSeconds)-> :
 	(Int32 sharedBones = (dolls.BindAnimationPortfolio subModelId portfolioName allowPartialRig))
-	(Int32 matchedBones = (dolls.PlayPortfolioAnimation subModelId animationName isLooping speed))
+	(Int32 matchedBones = (dolls.PlayPortfolioAnimation subModelId animationName isLooping speed blendSeconds))
 )
 
-(function AddDoll (ISceneBuilder scene)-> :
+// Plays the first (disco) or the second animation of the portfolio on the body and the face of the dancer, crossfading from what is on show over blendSeconds.
+// The second animation starts at T3D.Config.Dolls.SecondAnimationStartSeconds and runs at T3D.Config.Dolls.SecondAnimationSpeed, which are stand-ins until the real second animation is checked in.
+(function PlayDancerAnimation (Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(ROID faceId)(Bool isSecond)(Float32 blendSeconds)-> :
+	(if isSecond
+		(Float32 speed = T3D.Config.Dolls.SecondAnimationSpeed)
+		(Float32 startSeconds = T3D.Config.Dolls.SecondAnimationStartSeconds)
+		(PlayDollPortfolioAnimation dolls bodyId "MarySue" false "second" true speed blendSeconds)
+		(PlayDollPortfolioAnimation dolls faceId "MarySue" true "second" true speed blendSeconds)
+		(dolls.SetAnimationTime bodyId startSeconds)
+		(dolls.SetAnimationTime faceId startSeconds)
+	else
+		(PlayDollPortfolioAnimation dolls bodyId "MarySue" false "disco" true 1.0 blendSeconds)
+		(PlayDollPortfolioAnimation dolls faceId "MarySue" true "disco" true 1.0 blendSeconds)
+	)
+)
+
+(function AddDoll (ISceneBuilder scene)(IWorld world)-> :
 	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
 	(Rococo.IdDollModel dollId = (dolls.LoadDoll "!models/MarySue.doll.s"))
 	(DefineDollPortfolio dolls dollId)
@@ -268,17 +290,18 @@
 	(AddDollSubModel scene dolls dollId "Body" model bodyId)
 	(AddDollSubModel scene dolls dollId "Face" model faceId)
 	
-	// To pose the doll by hand instead of animating her, comment out the PlayDollPortfolioAnimation lines, and uncomment the following to turn the left upper arm 45 degrees
+	// To pose the doll by hand instead of animating her, comment out the PlayDancerAnimation line, and uncomment the following to turn the left upper arm 45 degrees
 	// (RotateDollBone dolls bodyId "upperarm_l" 0 0 45)
 	// (RotateDollBone dolls faceId "upperarm_l" 0 0 45)
 	
 	// Each sub model has its own pose, so play the animation on both. Looping, at normal speed. Without these lines the doll stays in her bind pose.
 	// The Body is an exact match for the portfolio. The Face shares only some bones with it, which is why it is given true for allowPartialRig
-	(PlayDollPortfolioAnimation dolls bodyId "MarySue" false "disco" true 1.0)
-	(PlayDollPortfolioAnimation dolls faceId "MarySue" true "disco" true 1.0)
+	// The last argument is the crossfade time in seconds. 0 snaps. The T key toggles to the second animation with a crossfade, see World.ToggleDancerAnimation
+	(PlayDancerAnimation dolls bodyId faceId false 0.0)
+	(world.SetDancer bodyId faceId)
 	
 	// Animations can also be played straight from a file, without a portfolio:
-	// (PlayDollAnimation dolls bodyId "!models/animation/DiscoDance.anim.s" true 1.0)
+	// (PlayDollAnimation dolls bodyId "!models/animation/DiscoDance.anim.s" true 1.0 0.0)
 )
 
 (function ObjectVertexFromBoxVertex (SoftBoxVertex in)(MaterialVertexData mvd)(ObjectVertex out)-> :

@@ -120,4 +120,56 @@ namespace Rococo::Dolls::Skinning
 	// A channel with no frames leaves the bone at its bind pose, a channel with one frame holds that frame, and bones without a channel are at the bind pose.
 	// Rotations set with SetRotation are kept. Throws if the pose does not have as many bones as the binding
 	ROCOCO_DOLLS_API void SampleAnimation(const IAnimationBinding& binding, float timeSeconds, bool loop, ISkeletonPose& pose);
+
+	// ---- Crossfading between animations ----
+	//
+	// The mixer owns the playback of a skeleton: the animation that is playing with its clock, speed and loop flag, and while a crossfade is under way, the animation it replaces with its own clock.
+	// During a crossfade both are sampled every time, and the local transform of each bone is blended: position and scale are linearly interpolated, and rotation takes the shortest path (InterpolateRotations).
+	// The weight of the incoming animation is ramped from 0 to 1 over the blend duration, eased with smoothstep (3t^2 - 2t^3) so that the motion does not start or stop abruptly.
+	// A bone that an animation does not animate (no channel, or a channel with no frames) is at its bind pose in that animation, so it blends toward or away from the bind pose.
+	// The outgoing animation keeps playing, at its own speed, until the blend is done, and is then released. Stopping with a blend fades out to the bind pose.
+	// If a new animation starts during a blend, the pose that is on show is captured and faded from, so nothing jumps.
+	ROCOCO_INTERFACE IAnimationMixer
+	{
+		virtual void Free() = 0;
+
+		// True if an animation is playing, i.e it was started with Play and not stopped
+		[[nodiscard]] virtual bool IsPlaying() const = 0;
+
+		// True while a crossfade is under way, including a fade out to the bind pose
+		[[nodiscard]] virtual bool IsBlending() const = 0;
+
+		// The eased weight of the incoming animation, in the range 0 to 1. It is 1 when not blending
+		[[nodiscard]] virtual float BlendWeight() const = 0;
+
+		// The animation that is playing, or null. The animation has to outlive the mixer. Animations live as long as their loader.
+		[[nodiscard]] virtual const IDollAnimation* CurrentAnimation() const = 0;
+
+		// The clock of the playing animation in seconds, normalized as NormalizeAnimationTime does. 0 if nothing is playing
+		[[nodiscard]] virtual float Time() const = 0;
+
+		// Starts the animation at time 0 and returns the number of bones that it has a channel for.
+		// If blendSeconds is more than zero then the pose on show (the animation that was playing, or the bind pose) is faded to the new animation over that time. If it is zero, the change is immediate.
+		// Throws, leaving the playback as it was, if the speed or blendSeconds is not finite, if blendSeconds is negative, or if none of the channels match a bone
+		[[nodiscard]] virtual int32 Play(const IDollAnimation& animation, bool loop, float speed, float blendSeconds) = 0;
+
+		// Stops the animation. If blendSeconds is more than zero the pose on show is faded to the bind pose, otherwise it is at the bind pose at once. Does nothing if nothing is playing or blending.
+		// Throws, leaving the playback as it was, if blendSeconds is not finite or is negative
+		virtual void Stop(float blendSeconds) = 0;
+
+		// Moves the clock of the playing animation, normalized to its range. Throws if nothing is playing
+		virtual void SetTime(float seconds) = 0;
+
+		// Advances the clocks and the blend by dtSeconds. Time that is not positive and finite is ignored.
+		// Returns true if the pose on show has changed and so needs sampling again: a clock moved, or a blend moved
+		[[nodiscard]] virtual bool Advance(float dtSeconds) = 0;
+
+		// Poses the skeleton as it is on show now. If nothing is playing or blending, every bone is returned to the bind pose
+		// Rotations set with SetRotation are kept. Throws if the pose does not have as many bones as the mixer
+		virtual void Sample(ISkeletonPose& pose) const = 0;
+	};
+
+	// The bones are the skeleton the animations are played on, and their local transforms are the bind pose that unanimated bones blend with.
+	// The caller owns the result and has to call Free() on it
+	[[nodiscard]] ROCOCO_DOLLS_API IAnimationMixer* CreateAnimationMixer(ArrayInternal<Geometry::Bone> bones);
 }

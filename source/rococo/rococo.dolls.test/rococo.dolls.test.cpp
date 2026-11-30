@@ -1806,6 +1806,8 @@ void TestPortfolios(const IDollModel& doll, const IDollAnimation& dance)
 	TestPortfolioOnDoll(doll, dance);
 }
 
+void TestCrossfadeOnDoll(const IDollModel& doll, const IDollAnimation& anim);
+
 void TestPlayback(const IDollModel& doll)
 {
 	TestFrameSelection();
@@ -1822,6 +1824,447 @@ void TestPlayback(const IDollModel& doll)
 	TestPlaybackOnDoll(doll, *dance);
 	TestFaceFollowsBody(doll, *dance);
 	TestPortfolios(doll, *dance);
+	TestCrossfadeOnDoll(doll, *dance);
+}
+
+// ---- Crossfading between animations ----
+
+// The skeleton of SampleSkeleton: root, arm, hand, tail, spare.
+// Animation A is SampleAnimationText: 3 keys at 2 fps (0.5 s apart), the arm rises along Y to 2 metres above its bind position, and the tail is held 1 metre below its bind position.
+// Animation B holds the arm 4 metres above its bind position, a single key, and has no tail channel, so in B the tail is at its bind position.
+HString SlideAnimationText()
+{
+	HString arm = Cat("(Bone arm", AnimFrame(0, 1, 0, 4), ")");
+	HString root = AnimBone("root", 0);
+	return AnimFile("1.0.0.0", "metres", "Slide", "1.0", "", Cat("(Bones 2 ", root, arm, ")"));
+}
+
+// The hand held at an angle about Z, in degrees as the half angle sine and cosine
+HString HandAnimationText(cstr name, cstr rotation)
+{
+	HString hand = Cat("(Bone hand", AnimFrame(0, 1, 0, 0, rotation), ")");
+	return AnimFile("1.0.0.0", "metres", name, "1.0", "", Cat("(Bones 1 ", hand, ")"));
+}
+
+bool PalettesMatch(const std::vector<Matrix4x4>& a, const std::vector<Matrix4x4>& b, float tolerance)
+{
+	if (a.size() != b.size()) return false;
+
+	for (size_t i = 0; i < a.size(); i++)
+	{
+		for (Vec3 p : { Vec3{ 1,2,3 }, Vec3{ 3,1,0 }, Vec3{ -2,0.5f,4 } })
+		{
+			if (!NearlyEqual3(Apply(a[i], p), Apply(b[i], p), tolerance)) return false;
+		}
+	}
+
+	return true;
+}
+
+// Where the point that is at (x,0,0) in the bind pose is, after the pose of the bone
+Vec3 BoneAt(SampleSkeleton& skeleton, int32 bone, Vec3 bindPoint)
+{
+	return Apply(skeleton.Palette()[bone], bindPoint);
+}
+
+void TestCrossfadeWeights()
+{
+	using namespace Skinning;
+
+	SampleSkeleton skeleton;
+	AutoFree<IDollAnimationLoaderSupervisor> loader = CreateDollAnimationLoader();
+	HString textA = SampleAnimationText();
+	HString textB = SlideAnimationText();
+	auto& a = loader->LoadFromSExprString(textA.to_fstring(), "A", [](const IDollAnimation&) {});
+	auto& b = loader->LoadFromSExprString(textB.to_fstring(), "B", [](const IDollAnimation&) {});
+
+	AutoFree<IAnimationMixer> mixer = CreateAnimationMixer(skeleton.Bones());
+	VALIDATE(!mixer->IsPlaying());
+	VALIDATE(!mixer->IsBlending());
+	VALIDATE(mixer->BlendWeight() == 1.0f);
+	VALIDATE(mixer->CurrentAnimation() == nullptr);
+	VALIDATE(mixer->Time() == 0.0f);
+	VALIDATE(!mixer->Advance(0.1f)); // there is nothing to move
+
+	// Four channels of A match the skeleton, as for a binding
+	VALIDATE(mixer->Play(a, true, 1.0f, 0.0f) == 4);
+	VALIDATE(mixer->IsPlaying());
+	VALIDATE(!mixer->IsBlending()); // a zero blend is an immediate change
+	VALIDATE(mixer->CurrentAnimation() == &a);
+
+	// The weight ramps from 0 to 1 over a second and is eased
+	VALIDATE(mixer->Play(b, true, 1.0f, 1.0f) == 2);
+	VALIDATE(mixer->IsBlending());
+	VALIDATE(mixer->CurrentAnimation() == &b);
+	VALIDATE(mixer->BlendWeight() == 0.0f);
+
+	float expected[] = { 0.15625f, 0.5f, 0.84375f };
+	for (float e : expected)
+	{
+		VALIDATE(mixer->Advance(0.25f));
+		VALIDATE(mixer->IsBlending());
+		VALIDATE(NearlyEqual(mixer->BlendWeight(), e, 1.0e-5f));
+	}
+
+	VALIDATE(mixer->Advance(0.25f));
+	VALIDATE(!mixer->IsBlending());
+	VALIDATE(mixer->BlendWeight() == 1.0f);
+
+	// Time past the end of the blend, however large, is the end of the blend
+	VALIDATE(mixer->Play(a, true, 1.0f, 0.5f) == 4);
+	VALIDATE(mixer->Advance(1000.0f));
+	VALIDATE(!mixer->IsBlending());
+	VALIDATE(mixer->BlendWeight() == 1.0f);
+
+	// Non positive and non finite times are ignored
+	VALIDATE(mixer->Play(b, true, 1.0f, 0.5f) == 2);
+	VALIDATE(!mixer->Advance(0.0f));
+	VALIDATE(!mixer->Advance(-1.0f));
+	VALIDATE(!mixer->Advance(std::numeric_limits<float>::quiet_NaN()));
+	VALIDATE(!mixer->Advance(std::numeric_limits<float>::infinity()));
+	VALIDATE(mixer->BlendWeight() == 0.0f);
+}
+
+void TestCrossfadePose()
+{
+	using namespace Skinning;
+
+	SampleSkeleton skeleton;
+	AutoFree<IDollAnimationLoaderSupervisor> loader = CreateDollAnimationLoader();
+	HString textA = SampleAnimationText();
+	HString textB = SlideAnimationText();
+	auto& a = loader->LoadFromSExprString(textA.to_fstring(), "A", [](const IDollAnimation&) {});
+	auto& b = loader->LoadFromSExprString(textB.to_fstring(), "B", [](const IDollAnimation&) {});
+	AutoFree<IAnimationBinding> bindingA = CreateAnimationBinding(a, skeleton.Bones());
+	AutoFree<IAnimationBinding> bindingB = CreateAnimationBinding(b, skeleton.Bones());
+	auto& pose = *skeleton.pose;
+
+	AutoFree<IAnimationMixer> mixer = CreateAnimationMixer(skeleton.Bones());
+
+	// Without a blend the mixer poses exactly as SampleAnimation does
+	VALIDATE(mixer->Play(a, false, 1.0f, 0.0f) == 4);
+	for (float t : { 0.0f, 0.25f, 0.5f, 0.9f, 1.0f, 3.0f })
+	{
+		mixer->SetTime(t);
+		mixer->Sample(pose);
+		auto fromMixer = skeleton.Palette();
+		SampleAnimation(*bindingA, t, false, pose);
+		VALIDATE(PalettesMatch(fromMixer, skeleton.Palette(), 1.0e-5f));
+	}
+
+	// Speed. Half speed takes two seconds to get a second in
+	VALIDATE(mixer->Play(a, false, 0.5f, 0.0f) == 4);
+	VALIDATE(mixer->Advance(1.0f));
+	VALIDATE(NearlyEqual(mixer->Time(), 0.5f, 1.0e-6f));
+
+	// Cross fade from A to B over a second, with A at 0.5 s: the arm is 1 metre above bind and the tail is 1 metre below it
+	VALIDATE(mixer->Play(a, false, 1.0f, 0.0f) == 4);
+	mixer->SetTime(0.5f);
+	VALIDATE(mixer->Play(b, false, 1.0f, 1.0f) == 2);
+
+	// Weight 0: it is A at 0.5 s
+	mixer->Sample(pose);
+	SampleAnimation(*bindingA, 0.5f, false, pose);
+	auto atStart = skeleton.Palette();
+	mixer->Sample(pose);
+	VALIDATE(PalettesMatch(skeleton.Palette(), atStart, 1.0e-5f));
+
+	// Half a second on, the weight is 0.5, and A is still running, at its own clock, which is now 1.0 s: the arm is 2 metres up, and in B it is 4 metres up, at a constant 4
+	VALIDATE(mixer->Advance(0.5f));
+	mixer->Sample(pose);
+	VALIDATE(NearlyEqual3(BoneAt(skeleton, 1, Vec3{ 1,0,0 }), Vec3{ 1, 1.0f, 2.0f }, 1.0e-4f)); // Y: 2 to 0, Z: 0 to 4
+	VALIDATE(NearlyEqual3(BoneAt(skeleton, 3, Vec3{ 0,-1,0 }), Vec3{ 0, -1.5f, 0 }, 1.0e-4f)); // the tail goes from 1 metre below the bind pose toward the bind pose, which B has
+	VALIDATE(IsNearlyIdentity(skeleton.Palette()[4], 1.0e-5f)); // the spare bone has no channel in either animation
+	VALIDATE(IsNearlyIdentity(skeleton.Palette()[0], 1.0e-5f));
+
+	// The end of the blend is B
+	VALIDATE(mixer->Advance(0.5f));
+	VALIDATE(!mixer->IsBlending());
+	mixer->Sample(pose);
+	auto end = skeleton.Palette();
+	SampleAnimation(*bindingB, 0.0f, false, pose);
+	VALIDATE(PalettesMatch(end, skeleton.Palette(), 1.0e-5f));
+	VALIDATE(IsNearlyIdentity(end[3], 1.0e-5f));
+
+	// Once the blend is over the outgoing animation is gone, so more time moves only B, which is constant
+	(void) mixer->Advance(0.5f); // the clock of B may move, but B is a single key
+	mixer->Sample(pose);
+	VALIDATE(PalettesMatch(end, skeleton.Palette(), 1.0e-5f));
+
+	// A blend into an animation that does not animate a bone whose old animation did, goes to the bind pose in steps
+	VALIDATE(mixer->Play(a, false, 1.0f, 0.0f) == 4);
+	mixer->SetTime(0.5f);
+	VALIDATE(mixer->Play(b, false, 1.0f, 0.4f) == 2);
+	float lastDistance = 100.0f;
+	for (int i = 0; i < 4; i++)
+	{
+		VALIDATE(mixer->Advance(0.1f));
+		mixer->Sample(pose);
+		float distance = fabsf(BoneAt(skeleton, 3, Vec3{ 0,-1,0 }).y - (-1.0f)); // distance of the tail from its bind position
+		VALIDATE(distance <= lastDistance + 1.0e-6f);
+		lastDistance = distance;
+	}
+	VALIDATE(NearlyEqual(lastDistance, 0.0f, 1.0e-5f));
+}
+
+void TestCrossfadeRotation()
+{
+	using namespace Skinning;
+
+	SampleSkeleton skeleton;
+	AutoFree<IDollAnimationLoaderSupervisor> loader = CreateDollAnimationLoader();
+
+	// 170 degrees and -170 degrees about Z. The shortest way from one to the other is through 180 degrees, 20 degrees. Blending the components straight would go through 0 degrees
+	HString textP = HandAnimationText("Plus170", "0 0 0.9961947 0.0871557");
+	HString textM = HandAnimationText("Minus170", "0 0 -0.9961947 0.0871557");
+	auto& plus = loader->LoadFromSExprString(textP.to_fstring(), "plus", [](const IDollAnimation&) {});
+	auto& minus = loader->LoadFromSExprString(textM.to_fstring(), "minus", [](const IDollAnimation&) {});
+
+	AutoFree<IAnimationMixer> mixer = CreateAnimationMixer(skeleton.Bones());
+	VALIDATE(mixer->Play(plus, true, 1.0f, 0.0f) == 1);
+	VALIDATE(mixer->Play(minus, true, 1.0f, 1.0f) == 1);
+	VALIDATE(mixer->Advance(0.5f));
+	mixer->Sample(*skeleton.pose);
+
+	// 180 degrees about the hand origin (2,0,0) puts the point (3,0,0) at (1,0,0)
+	VALIDATE(NearlyEqual3(BoneAt(skeleton, 2, Vec3{ 3,0,0 }), Vec3{ 1,0,0 }, 1.0e-3f));
+
+	// The hand, as seen from the quaternion, is still a rotation: a unit length vector stays unit length
+	Vec3 p = BoneAt(skeleton, 2, Vec3{ 3,0,0 });
+	VALIDATE(NearlyEqual(sqrtf((p.x - 2) * (p.x - 2) + p.y * p.y + p.z * p.z), 1.0f, 1.0e-3f));
+}
+
+void TestCrossfadeStop()
+{
+	using namespace Skinning;
+
+	SampleSkeleton skeleton;
+	AutoFree<IDollAnimationLoaderSupervisor> loader = CreateDollAnimationLoader();
+	HString textA = SampleAnimationText();
+	auto& a = loader->LoadFromSExprString(textA.to_fstring(), "A", [](const IDollAnimation&) {});
+	auto& pose = *skeleton.pose;
+	AutoFree<IAnimationMixer> mixer = CreateAnimationMixer(skeleton.Bones());
+
+	// Stopping with no blend is the bind pose at once
+	VALIDATE(mixer->Play(a, true, 1.0f, 0.0f) == 4);
+	mixer->SetTime(0.5f);
+	mixer->Sample(pose);
+	VALIDATE(!IsNearlyIdentity(skeleton.Palette()[1], 1.0e-3f));
+	mixer->Stop(0.0f);
+	VALIDATE(!mixer->IsPlaying());
+	VALIDATE(!mixer->IsBlending());
+	VALIDATE(mixer->CurrentAnimation() == nullptr);
+	mixer->Sample(pose);
+	for (auto& m : skeleton.Palette()) VALIDATE(IsNearlyIdentity(m, 1.0e-5f));
+
+	// Stopping with a blend fades from the pose on show to the bind pose, with the old animation still running while it fades.
+	VALIDATE(mixer->Play(a, false, 1.0f, 0.0f) == 4);
+	mixer->SetTime(0.5f);
+	mixer->Stop(1.0f);
+	VALIDATE(!mixer->IsPlaying());
+	VALIDATE(mixer->IsBlending());
+	VALIDATE(mixer->BlendWeight() == 0.0f);
+
+	mixer->Sample(pose);
+	VALIDATE(NearlyEqual3(BoneAt(skeleton, 1, Vec3{ 1,0,0 }), Vec3{ 1, 1.0f, 0 }, 1.0e-4f)); // as it was, at 0.5 s
+
+	VALIDATE(mixer->Advance(0.5f));
+	mixer->Sample(pose);
+	VALIDATE(NearlyEqual3(BoneAt(skeleton, 1, Vec3{ 1,0,0 }), Vec3{ 1, 1.0f, 0 }, 1.0e-4f)); // A moved to 1.0 s, where the arm is 2 up, and half way to bind is 1 up
+
+	VALIDATE(mixer->Advance(0.5f));
+	VALIDATE(!mixer->IsBlending());
+	mixer->Sample(pose);
+	for (auto& m : skeleton.Palette()) VALIDATE(IsNearlyIdentity(m, 1.0e-5f));
+	VALIDATE(!mixer->Advance(0.5f)); // idle
+
+	// Stopping when nothing is playing is not an error and does not start a blend
+	mixer->Stop(1.0f);
+	VALIDATE(!mixer->IsBlending());
+	mixer->Stop(0.0f);
+
+	// Playing from the bind pose with a blend fades in
+	VALIDATE(mixer->Play(a, false, 1.0f, 1.0f) == 4);
+	VALIDATE(mixer->IsBlending());
+	mixer->SetTime(1.0f);
+	VALIDATE(mixer->Advance(0.5f)); // normalized time stays in range, the clock is 1.0 s, which is the last key at 2 fps, held
+	mixer->Sample(pose);
+	VALIDATE(NearlyEqual3(BoneAt(skeleton, 1, Vec3{ 1,0,0 }), Vec3{ 1, 1.0f, 0 }, 1.0e-4f)); // half of 2 metres
+}
+
+void TestCrossfadeInterruption()
+{
+	using namespace Skinning;
+
+	SampleSkeleton skeleton;
+	AutoFree<IDollAnimationLoaderSupervisor> loader = CreateDollAnimationLoader();
+	HString textA = SampleAnimationText();
+	HString textB = SlideAnimationText();
+	HString textW = WaveAnimationText("Wave");
+	auto& a = loader->LoadFromSExprString(textA.to_fstring(), "A", [](const IDollAnimation&) {});
+	auto& b = loader->LoadFromSExprString(textB.to_fstring(), "B", [](const IDollAnimation&) {});
+	auto& w = loader->LoadFromSExprString(textW.to_fstring(), "W", [](const IDollAnimation&) {});
+	auto& pose = *skeleton.pose;
+	AutoFree<IAnimationMixer> mixer = CreateAnimationMixer(skeleton.Bones());
+
+	VALIDATE(mixer->Play(a, true, 1.0f, 0.0f) == 4);
+	VALIDATE(mixer->Advance(0.3f));
+	VALIDATE(mixer->Play(b, true, 1.0f, 1.0f) == 2);
+	VALIDATE(mixer->Advance(0.5f));
+	mixer->Sample(pose);
+	auto onShow = skeleton.Palette();
+
+	// A third animation is started during the blend. The pose on show does not jump, and it then moves to the new animation
+	VALIDATE(mixer->Play(w, true, 1.0f, 0.5f) == 4);
+	VALIDATE(mixer->IsBlending());
+	VALIDATE(mixer->BlendWeight() == 0.0f);
+	mixer->Sample(pose);
+	VALIDATE(PalettesMatch(skeleton.Palette(), onShow, 1.0e-4f));
+
+	// Continuity across steps: no bone point moves more than a modest distance in a 50 ms step
+	std::vector<Matrix4x4> previous = onShow;
+	for (int i = 0; i < 10; i++)
+	{
+		VALIDATE(mixer->Advance(0.05f));
+		mixer->Sample(pose);
+		auto now = skeleton.Palette();
+		for (size_t k = 0; k < now.size(); k++)
+		{
+			Vec3 d = Subtract3(Apply(now[k], Vec3{ 3,1,0 }), Apply(previous[k], Vec3{ 3,1,0 }));
+			VALIDATE(Dot3(d, d) < 1.0f);
+		}
+		previous = now;
+	}
+
+	VALIDATE(!mixer->IsBlending());
+	mixer->Sample(pose);
+	auto settled = skeleton.Palette();
+	AutoFree<IAnimationBinding> bindingW = CreateAnimationBinding(w, skeleton.Bones());
+	SampleAnimation(*bindingW, mixer->Time(), true, pose);
+	VALIDATE(PalettesMatch(settled, skeleton.Palette(), 1.0e-5f));
+
+	// An immediate play during a blend drops the blend
+	VALIDATE(mixer->Play(a, true, 1.0f, 0.5f) == 4);
+	VALIDATE(mixer->Play(b, true, 1.0f, 0.0f) == 2);
+	VALIDATE(!mixer->IsBlending());
+	VALIDATE(mixer->CurrentAnimation() == &b);
+}
+
+void TestCrossfadeErrors()
+{
+	using namespace Skinning;
+
+	SampleSkeleton skeleton;
+	AutoFree<IDollAnimationLoaderSupervisor> loader = CreateDollAnimationLoader();
+	HString textA = SampleAnimationText();
+	HString textG = AnimFile("1.0.0.0", "metres", "Ghost", "1.0", "", Cat("(Bones 1 ", AnimBone("ghost", 3), ")"));
+	auto& a = loader->LoadFromSExprString(textA.to_fstring(), "A", [](const IDollAnimation&) {});
+	auto& ghost = loader->LoadFromSExprString(textG.to_fstring(), "G", [](const IDollAnimation&) {});
+	AutoFree<IAnimationMixer> mixer = CreateAnimationMixer(skeleton.Bones());
+
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	const float inf = std::numeric_limits<float>::infinity();
+
+	VALIDATE(mixer->Play(a, true, 2.0f, 0.0f) == 4);
+	mixer->SetTime(0.2f);
+
+	// Failures leave the playback as it was
+	VALIDATE(Throws([&]() { (void) mixer->Play(ghost, true, 1.0f, 0.0f); })); // no channel matches
+	VALIDATE(Throws([&]() { (void) mixer->Play(a, true, nan, 0.0f); }));
+	VALIDATE(Throws([&]() { (void) mixer->Play(a, true, inf, 0.0f); }));
+	VALIDATE(Throws([&]() { (void) mixer->Play(a, true, 1.0f, nan); }));
+	VALIDATE(Throws([&]() { (void) mixer->Play(a, true, 1.0f, inf); }));
+	VALIDATE(Throws([&]() { (void) mixer->Play(a, true, 1.0f, -0.1f); }));
+	VALIDATE(Throws([&]() { mixer->Stop(nan); }));
+	VALIDATE(Throws([&]() { mixer->Stop(-1.0f); }));
+	VALIDATE(mixer->IsPlaying());
+	VALIDATE(!mixer->IsBlending());
+	VALIDATE(mixer->CurrentAnimation() == &a);
+	VALIDATE(NearlyEqual(mixer->Time(), 0.2f, 1.0e-6f));
+	VALIDATE(mixer->Advance(0.1f));
+	VALIDATE(NearlyEqual(mixer->Time(), 0.4f, 1.0e-5f)); // the speed is still 2
+
+	// A wrong sized pose is refused
+	Geometry::Bone twoBones[2] = { MakeBone(0, -1, "root", Vec3{ 0,0,0 }), MakeBone(1, 0, "arm", Vec3{ 1,0,0 }) };
+	AutoFree<ISkeletonPose> shortPose = CreateSkeletonPose(ArrayInternal<Geometry::Bone>{ twoBones, 2 });
+	VALIDATE(Throws([&]() { mixer->Sample(*shortPose); }));
+
+	// A clock can only be set while playing
+	mixer->Stop(0.0f);
+	VALIDATE(Throws([&]() { mixer->SetTime(1.0f); }));
+
+	// Speed zero holds the pose and the clock, and the mixer says nothing needs to be sampled
+	VALIDATE(mixer->Play(a, true, 0.0f, 0.0f) == 4);
+	VALIDATE(!mixer->Advance(1.0f));
+	VALIDATE(mixer->Time() == 0.0f);
+
+	// An empty skeleton cannot be mixed
+	VALIDATE(Throws([&]() { AutoFree<IAnimationMixer> empty = CreateAnimationMixer(ArrayInternal<Geometry::Bone>{ nullptr, 0 }); }));
+}
+
+// The disco dance on the body of the doll, crossfaded into itself a quarter of the way into the dance: the pose is continuous and finite throughout, and ends as the dance at its own clock
+void TestCrossfadeOnDoll(const IDollModel& doll, const IDollAnimation& anim)
+{
+	using namespace Skinning;
+
+	auto bones = doll.GetSubModel(0).GetBoneArray();
+	AutoFree<IAnimationBinding> binding = CreateAnimationBinding(anim, bones);
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(bones);
+	AutoFree<IAnimationMixer> mixer = CreateAnimationMixer(bones);
+
+	VALIDATE(mixer->Play(anim, true, 1.0f, 0.0f) == binding->MatchedBoneCount());
+	VALIDATE(mixer->Advance(3.0f));
+	VALIDATE(mixer->Play(anim, true, 1.0f, 0.25f) == binding->MatchedBoneCount());
+
+	std::vector<int32> all;
+	for (int32 i = 0; i < pose->BoneCount(); i++) all.push_back(i);
+	std::vector<Matrix4x4> palette(all.size());
+	std::vector<Vec3> previous(all.size());
+
+	mixer->Sample(*pose);
+	pose->ComputePalette(ArrayInternal<int32>{ all.data(), all.size() }, palette.data());
+	std::vector<Matrix4x4> startPalette = palette;
+
+	// At weight 0 it is the dance at 3 seconds
+	SampleAnimation(*binding, 3.0f, true, *pose);
+	std::vector<Matrix4x4> direct(all.size());
+	pose->ComputePalette(ArrayInternal<int32>{ all.data(), all.size() }, direct.data());
+	VALIDATE(PalettesMatch(startPalette, direct, 1.0e-3f));
+
+	for (size_t i = 0; i < all.size(); i++) previous[i] = Apply(palette[i], pose->BindOrigin((int32) i));
+
+	for (int step = 0; step < 15; step++)
+	{
+		VALIDATE(mixer->Advance(1.0f / 60.0f));
+		mixer->Sample(*pose);
+		pose->ComputePalette(ArrayInternal<int32>{ all.data(), all.size() }, palette.data());
+
+		for (size_t i = 0; i < all.size(); i++)
+		{
+			Vec3 o = Apply(palette[i], pose->BindOrigin((int32)i));
+			VALIDATE(isfinite(o.x) && isfinite(o.y) && isfinite(o.z));
+			Vec3 d = Subtract3(o, previous[i]);
+			VALIDATE(Dot3(d, d) < 0.25f); // no bone origin moves more than half a metre in a sixtieth of a second
+			previous[i] = o;
+		}
+	}
+
+	VALIDATE(!mixer->IsBlending());
+	mixer->Sample(*pose);
+	pose->ComputePalette(ArrayInternal<int32>{ all.data(), all.size() }, palette.data());
+	SampleAnimation(*binding, mixer->Time(), true, *pose);
+	pose->ComputePalette(ArrayInternal<int32>{ all.data(), all.size() }, direct.data());
+	VALIDATE(PalettesMatch(palette, direct, 1.0e-3f));
+}
+
+void TestCrossfade()
+{
+	TestCrossfadeWeights();
+	TestCrossfadePose();
+	TestCrossfadeRotation();
+	TestCrossfadeStop();
+	TestCrossfadeInterruption();
+	TestCrossfadeErrors();
 }
 
 // ---- Binary cache of .doll.s and .anim.s ----
@@ -3521,6 +3964,9 @@ int main(int argc, char* argv[])
 
 	try
 	{
+		// The tests of crossfading are first. They need no doll
+		TestCrossfade();
+
 		AutoFree<IDollLoaderSupervisor> loader = CreateDollLoader();
 		AutoFree<IO::IOSSupervisor> ios = IO::GetIOS();
 		AutoFree<IO::IInstallationSupervisor> installation = IO::CreateInstallation(L"content.indicator.txt", *ios);

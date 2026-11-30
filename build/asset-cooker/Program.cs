@@ -399,13 +399,13 @@ sealed class Inventory
     public static Inventory Scan(string assetsRoot)
     {
         var result = new Inventory();
-        var tiffs = EnumerateTiffs(assetsRoot).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+        var imageFiles = EnumerateSources(assetsRoot).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
 
         // Key: (parent-dir full path, index string as written in the filename)
         var colourByKey = new Dictionary<(string Dir, string Index), ColourMap>(new DirIndexComparer());
         var normalsByKey = new Dictionary<(string Dir, string Index), string>(new DirIndexComparer());
 
-        foreach (var file in tiffs)
+        foreach (var file in imageFiles)
         {
             var dir = Path.GetDirectoryName(file) ?? "";
             var dirName = Path.GetFileName(dir);
@@ -529,6 +529,18 @@ sealed class Inventory
             return "";
         return relative;
     }
+	
+	static IEnumerable<string> EnumerateSources(string root)
+    {
+        foreach (var file in Directory.EnumerateFiles(root, "*.*", SearchOption.AllDirectories))
+        {
+            var ext = Path.GetExtension(file);
+            if (SourceExtensions.Any(e => ext.Equals(e, StringComparison.OrdinalIgnoreCase)))
+                yield return file;
+        }
+    }
+
+    static readonly string[] SourceExtensions = [".tif", ".tiff", ".png"];
 
     static IEnumerable<string> EnumerateTiffs(string root)
     {

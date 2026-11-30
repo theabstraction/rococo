@@ -70,3 +70,7 @@
 (method OverlayButtonHandler.OnObjectsCreateTableClicked (T3D.Gui.ButtonArgs args) -> :
 )
 
+// Toggles the dancing doll between the disco dance and the second animation, as the T key does. The button is labelled Dolls.Toggle.Dance
+(method OverlayButtonHandler.OnDollsToggleDanceClicked (T3D.Gui.ButtonArgs args) -> :
+	(this.world.ToggleDancerAnimation)
+)

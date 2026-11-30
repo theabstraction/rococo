@@ -58,6 +58,8 @@
 	(Int32 downKey = (keyboard.GetVKeyFromName "S")) 
 	(Int32 guiToggleKey = (keyboard.GetVKeyFromName "F1"))
 	(Int32 lockViewKey = (keyboard.GetVKeyFromName "L"))
+	(Sys.Type.IString toggleDanceKeyName = T3D.Config.Dolls.ToggleDanceKeyName)
+	(Int32 toggleDanceKey = (keyboard.GetVKeyFromName toggleDanceKeyName))
 	
 	(this.engine.SetGUIToggleKey guiToggleKey)
 	
@@ -101,6 +103,11 @@
 		(while (this.engine.GetNextKeyboardEvent keyEvent)		
 			(if ((keyEvent.virtualKeyCode == lockViewKey) and keyEvent.isUp)
 				(this.isViewLocked = (not this.isViewLocked))
+			)
+			
+			// To add another key: look up its vkey above with keyboard.GetVKeyFromName, and test for it here, as for the keys above
+			(if ((keyEvent.virtualKeyCode == toggleDanceKey) and keyEvent.isUp)
+				(this.world.ToggleDancerAnimation)
 			)
 		)
 		
