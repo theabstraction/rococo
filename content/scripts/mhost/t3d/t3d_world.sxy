@@ -115,7 +115,7 @@
 	(scene.Clear)
 	
 	(AddBottle scene)
-	(AddDoll scene) // Static bind pose of content/models/MarySue.doll.s. Slow to load, so only enabled when needed
+	(AddDoll scene) // MarySue (content/models/MarySue.doll.s) dancing to content/models/animation/DiscoDance.anim.s. Slow to load, so comment this out when not needed
 	(AddFloor scene)
 	(AddBrick scene)
 //	(AddLandscape scene)
