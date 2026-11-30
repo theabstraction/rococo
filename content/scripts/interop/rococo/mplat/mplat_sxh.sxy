@@ -469,6 +469,18 @@
 
 	/*  Moves the playing animation of a skinned body to the time in seconds, and updates the pose at once. Throws if the body is not playing an animation */
 	(SetAnimationTime (Rococo.ROID entityId)(Float32 seconds) -> )
+
+	/*  Creates an empty animation portfolio for the skeleton of a sub model of a doll, such as the Body of MarySue. Portfolio names are unique. A portfolio is looked up by name and holds animations that are looked up by short names such as disco. Defining a portfolio again for the same skeleton does nothing, so scripts can run again. A different skeleton under the name is an error */
+	(DefineAnimationPortfolio (Sys.Type.IString portfolioName)(Rococo.IdDollModel dollId)(Sys.Type.IString subModelName) -> )
+
+	/*  Loads the animation, as LoadAnimation does, and adds it to the portfolio under the short name. Returns its duration in seconds. Adding the same animation under the same short name again does nothing. Throws if the short name is used for another animation, or the animation animates a bone that is not in the skeleton of the portfolio */
+	(AddAnimationToPortfolio (Sys.Type.IString portfolioName)(Sys.Type.IString shortName)(Sys.Type.IString pingPathAnimation) -> (Float32 durationSeconds))
+
+	/*  Gives a skinned body a portfolio, so that PlayPortfolioAnimation can play its animations by short name. Throws unless the skeleton of the body has exactly the bone names of the skeleton of the portfolio. With allowPartialRig true it only has to share at least one bone name, as the Face of a doll does with the Body (32 bones in common), and then only the shared bones are animated. Returns the number of bone names in common */
+	(BindAnimationPortfolio (Rococo.ROID entityId)(Sys.Type.IString portfolioName)(Bool allowPartialRig) -> (Int32 sharedBones))
+
+	/*  Plays the animation with the short name from the portfolio of the body, from time 0, as PlayAnimation does. Throws if the body has no portfolio or the portfolio has no such animation. Returns the matched bone count */
+	(PlayPortfolioAnimation (Rococo.ROID entityId)(Sys.Type.IString shortName)(Bool loop)(Float32 speed) -> (Int32 matchedBones))
 )
 
 (class ProxyIDollHouse (implements Rococo.Dolls.IDollHouse) (Pointer hObject) (attribute not-serialized))
@@ -484,6 +496,10 @@
 	(method ProxyIDollHouse.PlayAnimation (Rococo.ROID entityId)(Sys.Type.IString pingPathAnimation)(Bool loop)(Float32 speed) -> (Int32 matchedBones) : (Rococo.Dolls.Native.IDollHousePlayAnimation this.hObject entityId pingPathAnimation loop speed -> matchedBones))
 	(method ProxyIDollHouse.StopAnimation (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseStopAnimation this.hObject entityId))
 	(method ProxyIDollHouse.SetAnimationTime (Rococo.ROID entityId)(Float32 seconds) ->  : (Rococo.Dolls.Native.IDollHouseSetAnimationTime this.hObject entityId seconds))
+	(method ProxyIDollHouse.DefineAnimationPortfolio (Sys.Type.IString portfolioName)(Rococo.IdDollModel dollId)(Sys.Type.IString subModelName) ->  : (Rococo.Dolls.Native.IDollHouseDefineAnimationPortfolio this.hObject portfolioName dollId subModelName))
+	(method ProxyIDollHouse.AddAnimationToPortfolio (Sys.Type.IString portfolioName)(Sys.Type.IString shortName)(Sys.Type.IString pingPathAnimation) -> (Float32 durationSeconds) : (Rococo.Dolls.Native.IDollHouseAddAnimationToPortfolio this.hObject portfolioName shortName pingPathAnimation -> durationSeconds))
+	(method ProxyIDollHouse.BindAnimationPortfolio (Rococo.ROID entityId)(Sys.Type.IString portfolioName)(Bool allowPartialRig) -> (Int32 sharedBones) : (Rococo.Dolls.Native.IDollHouseBindAnimationPortfolio this.hObject entityId portfolioName allowPartialRig -> sharedBones))
+	(method ProxyIDollHouse.PlayPortfolioAnimation (Rococo.ROID entityId)(Sys.Type.IString shortName)(Bool loop)(Float32 speed) -> (Int32 matchedBones) : (Rococo.Dolls.Native.IDollHousePlayPortfolioAnimation this.hObject entityId shortName loop speed -> matchedBones))
 
 (factory Rococo.Dolls.DollHouse Rococo.Dolls.IDollHouse  :
 	(Pointer pObject = (Rococo.Dolls.Native.GetHandleForIDollHouse0 ))

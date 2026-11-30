@@ -188,4 +188,104 @@ namespace Rococo::Dolls
 	};
 
 	ROCOCO_DOLLS_API IDollAnimationLoaderSupervisor* CreateDollAnimationLoader();
+
+	// ---- Animation portfolios ----
+	//
+	// A portfolio is a named collection of animations that were made for one rig (skeleton), looked up by a short name such as "disco".
+	// Scripts and game code can then ask an entity to play "disco" without knowing where the animation file is.
+	//
+	// The rig of a portfolio is identified by the names of its bones. The names are compared exactly (case sensitive, as animations are matched to bones, and doll bone names are lower case) and in no particular order,
+	// so a RigSignature is the same for two skeletons if they have the same set of bone names (and, up to hash collisions, only if. The portfolio keeps the names and uses them, not the hash, to decide compatibility).
+	//
+	// Compatibility rules:
+	//  - An animation can be added to a portfolio if every channel of the animation that has keys (a constant channel has one key) names a bone of the portfolio's rig, and at least one does.
+	//    Channels without keys are ignored, as they use the bind pose. This rejects an animation made for another skeleton at the time it is added, rather than when it is played.
+	//  - A skeleton can use a portfolio with RigMatch::Exact if its bone names are the same set as the portfolio's rig, and with RigMatch::Partial if it shares at least one bone name with the rig.
+	//    Partial is for sub models that carry a few of the bones of the portfolio's rig, like the face of MarySue, which shares 32 bones of its 875 with the 342 bones of her body.
+	//    The animation then drives the shared bones, and the rest stay at the bind pose. Partial is explicit, so that binding a portfolio to the wrong kind of skeleton by mistake still fails.
+
+	// Identifies a rig by its bone names. The hash is of the sorted names.
+	struct RigSignature
+	{
+		uint64 hash;
+		int32 boneCount;
+	};
+
+	// Two signatures are equal if both the hash and the bone count are equal
+	[[nodiscard]] ROCOCO_DOLLS_API bool operator == (const RigSignature& a, const RigSignature& b);
+
+	// Computes the signature of a skeleton. Throws if a bone has no name, or two bones have the same name. A skeleton with no bones has a valid signature
+	[[nodiscard]] ROCOCO_DOLLS_API RigSignature ComputeRigSignature(ArrayInternal<Geometry::Bone> bones);
+
+	enum class RigMatch : int32
+	{
+		Exact,   // The skeleton has precisely the bone names of the portfolio's rig
+		Partial  // The skeleton has at least one bone name of the portfolio's rig
+	};
+
+	// The result of comparing a skeleton with the rig of a portfolio
+	struct RigCompatibility
+	{
+		int32 portfolioBones; // The number of bones in the portfolio's rig
+		int32 targetBones;    // The number of bones in the skeleton that was compared
+		int32 sharedBones;    // The number of bone names in both
+		bool isExact;         // True if the two have the same set of bone names, i.e shared == portfolioBones == targetBones
+	};
+
+	ROCOCO_INTERFACE IAnimationPortfolio
+	{
+		// The name supplied when the portfolio was created
+		[[nodiscard]] virtual cstr Name() const = 0;
+
+		// The signature of the portfolio's rig
+		[[nodiscard]] virtual RigSignature Rig() const = 0;
+
+		// Adds the animation under the short name. The match of short names is exact (case sensitive).
+		// Throws if the name is blank, if the name is already used in the portfolio (even for the same animation), or if the animation is not compatible with the rig.
+		// The animation is not copied, and has to outlive the portfolio. Animations live as long as their loader.
+		virtual void Add(cstr shortName, const IDollAnimation& animation) = 0;
+
+		// The number of animations. They are indexed in the order they were added
+		[[nodiscard]] virtual int32 Count() const = 0;
+
+		// Throw if the index is out of range
+		[[nodiscard]] virtual cstr ShortName(int32 index) const = 0;
+		[[nodiscard]] virtual const IDollAnimation& Animation(int32 index) const = 0;
+
+		// Returns the animation with the short name, or nullptr if there is none. Throws if the name is blank
+		[[nodiscard]] virtual const IDollAnimation* Find(cstr shortName) const = 0;
+
+		// Returns the animation with the short name. Throws if there is none, listing the names that the portfolio does have
+		[[nodiscard]] virtual const IDollAnimation& Get(cstr shortName) const = 0;
+
+		// Compares the bone names of a skeleton with the portfolio's rig
+		[[nodiscard]] virtual RigCompatibility Compare(ArrayInternal<Geometry::Bone> bones) const = 0;
+
+		// Throws if the skeleton cannot use the portfolio under the match rule. The message gives the counts of the rig, the skeleton, and the bones in common
+		virtual void ThrowIfIncompatible(ArrayInternal<Geometry::Bone> bones, RigMatch match) const = 0;
+	};
+
+	// Owns portfolios, finding them by name
+	ROCOCO_INTERFACE IAnimationPortfolioLibrary
+	{
+		// Creates an empty portfolio for the rig defined by the bones of a skeleton. The name must not be blank and must not be in use (case sensitive).
+		// The rig is copied. The portfolio lives as long as the library. Throws if the bones are not a valid rig: there must be at least one, and see ComputeRigSignature.
+		virtual IAnimationPortfolio& Create(cstr name, ArrayInternal<Geometry::Bone> rigBones) = 0;
+
+		// Finds the portfolio with the name, or returns nullptr if there is none. Throws if the name is blank
+		[[nodiscard]] virtual IAnimationPortfolio* Find(cstr name) = 0;
+
+		// The number of portfolios. They are indexed in the order they were created
+		[[nodiscard]] virtual int32 Count() const = 0;
+
+		// Throws if the index is out of range
+		[[nodiscard]] virtual IAnimationPortfolio& Get(int32 index) = 0;
+	};
+
+	ROCOCO_INTERFACE IAnimationPortfolioLibrarySupervisor : IAnimationPortfolioLibrary
+	{
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] ROCOCO_DOLLS_API IAnimationPortfolioLibrarySupervisor* CreateAnimationPortfolioLibrary();
 }

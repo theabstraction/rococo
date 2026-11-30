@@ -80,17 +80,33 @@ namespace Rococo
 		va_list args;
 		va_start(args, format);
 
-		char buf[256];
-		int nChars = SafeVFormat(buf, sizeof(buf), format, args);
+		char stackBuffer[256];
 
-		char abuf[256];
-		for (int i = 0; i < nChars; ++i)
+		va_list argsCopy;
+		va_copy(argsCopy, args);
+		int nChars = vsnprintf(stackBuffer, sizeof(stackBuffer), format, argsCopy);
+		va_end(argsCopy);
+
+		if (nChars < 0)
 		{
-			abuf[i] = buf[i] > 255 ? '?' : buf[i];
+			va_end(args);
+			Throw(0, "Error formatting text for %s", filename);
 		}
 
+		const char* text = stackBuffer;
+		std::vector<char> heapBuffer;
+
+		if ((size_t)nChars >= sizeof(stackBuffer))
+		{
+			heapBuffer.resize((size_t)nChars + 1);
+			vsnprintf(heapBuffer.data(), heapBuffer.size(), format, args);
+			text = heapBuffer.data();
+		}
+
+		va_end(args);
+
 		DWORD nBytesWritten = 0;
-		if (!WriteFile(hFile, abuf, nChars, &nBytesWritten, NULL))
+		if (!WriteFile(hFile, text, (DWORD)nChars, &nBytesWritten, NULL))
 		{
 			Throw(GetLastError(), "Error writing %s for append", filename);
 		}

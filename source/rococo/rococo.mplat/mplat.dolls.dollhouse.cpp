@@ -101,6 +101,9 @@ namespace Rococo::Dolls
 			float animationSpeed = 1.0f;
 			bool animationLoops = false;
 
+			// The animations that can be played by short name, or null. Portfolios live as long as the doll house's portfolio library.
+			IAnimationPortfolio* portfolio = nullptr;
+
 			SkinnedBody(const Geometry::ISubModel& _subModel, const std::vector<int32>& _paletteBones) :
 				subModel(_subModel), paletteBones(_paletteBones), pose(Skinning::CreateSkeletonPose(_subModel.GetBoneArray()))
 			{
@@ -125,11 +128,13 @@ namespace Rococo::Dolls
 			IMeshBuilder& meshes;
 			IDollLoader& dollLoader;
 			AutoFree<IExpandingBuffer> dollBuffer;
+			IECS& ecs;
 			AutoFree<IDollAnimationLoaderSupervisor> animationLoader = CreateDollAnimationLoader();
+			AutoFree<IAnimationPortfolioLibrarySupervisor> portfolios = CreateAnimationPortfolioLibrary();
 			std::map<SkinKey, SkinnedSubModel> skinnedSubModels;
 			std::unordered_map<uint64, AutoFree<SkinnedBody>> skinnedBodies; // Keyed by ROID value
 
-			DollHouseImpl(IRenderer& _renderer, IMeshBuilder& _meshes, IDollLoader& _dollLoader) : renderer(_renderer), meshes(_meshes), dollLoader(_dollLoader)
+			DollHouseImpl(IRenderer& _renderer, IMeshBuilder& _meshes, IDollLoader& _dollLoader, IECS& _ecs) : renderer(_renderer), meshes(_meshes), dollLoader(_dollLoader), ecs(_ecs)
 			{
 				dollBuffer = CreateExpandingBuffer(32_megabytes);
 			}
@@ -171,8 +176,29 @@ namespace Rococo::Dolls
 			}
 
 			// Called once per frame by the scene's AdvanceAnimations, never from rendering, which can happen several times a frame.
+			// Skinned bodies belong to ECS entities. When an entity is deprecated, by Deprecate, by DeprecateAll (which scripts do when they restart) or by garbage collection,
+			// the ECS does not tell the doll house, as the doll house is not a component table (tables have to be linked before the first entity is made, and are generated from component definitions).
+			// So once a frame, here, we drop the bodies of entities that are no longer active. The ROID includes the salt, so a body is never mistaken for that of a new entity that reuses the slot.
+			// This means a body can only be bound to an entity that is active in the ECS.
+			void RemoveBodiesOfInactiveEntities()
+			{
+				for (auto i = skinnedBodies.begin(); i != skinnedBodies.end(); )
+				{
+					if (!ecs.IsActive(ROID(i->first)))
+					{
+						i = skinnedBodies.erase(i);
+					}
+					else
+					{
+						++i;
+					}
+				}
+			}
+
 			void Update(Seconds dt) override
 			{
+				RemoveBodiesOfInactiveEntities();
+
 				float dtSeconds = dt.value;
 				if (!isfinite(dtSeconds) || dtSeconds <= 0.0f)
 				{
@@ -497,25 +523,21 @@ namespace Rococo::Dolls
 				return *animation;
 			}
 
-			int32 PlayAnimation(ROID entityId, const fstring& pingPathAnimation, boolean32 loop, float speed) override
+			// Starts the animation on the body at time 0, replacing the one that was playing and any rotations set by SetBoneRotation. Returns the number of bones that have a channel
+			int32 StartAnimation(cstr functionName, SkinnedBody& body, const IDollAnimation& animation, cstr animationName, boolean32 loop, float speed)
 			{
-				SkinnedBody& body = GetSkinnedBody("PlayAnimation", entityId);
-
 				if (!isfinite(speed))
 				{
-					Throw(0, "IDollHouse.PlayAnimation: speed was not a finite number");
+					Throw(0, "IDollHouse.%s: speed was not a finite number", functionName);
 				}
-
-				const IDollAnimation& animation = GetLoadedAnimation("PlayAnimation", pingPathAnimation);
 
 				AutoFree<Skinning::IAnimationBinding> binding = Skinning::CreateAnimationBinding(animation, body.subModel.GetBoneArray());
 				int32 matchedBones = binding->MatchedBoneCount();
 				if (matchedBones == 0)
 				{
-					Throw(0, "IDollHouse.PlayAnimation: none of the %d channels of animation '%s' matched a bone of sub model '%s'", animation.ChannelCount(), (cstr) pingPathAnimation, body.subModel.Name());
+					Throw(0, "IDollHouse.%s: none of the %d channels of animation '%s' matched a bone of sub model '%s'", functionName, animation.ChannelCount(), animationName, body.subModel.Name());
 				}
 
-				// Starting an animation replaces the one that was playing, and any rotations set by SetBoneRotation
 				body.pose->ResetPose();
 				body.binding = binding.Detach();
 				body.animationTime = 0;
@@ -523,6 +545,86 @@ namespace Rococo::Dolls
 				body.animationLoops = loop;
 				body.SampleAnimation();
 				return matchedBones;
+			}
+
+			int32 PlayAnimation(ROID entityId, const fstring& pingPathAnimation, boolean32 loop, float speed) override
+			{
+				SkinnedBody& body = GetSkinnedBody("PlayAnimation", entityId);
+				const IDollAnimation& animation = GetLoadedAnimation("PlayAnimation", pingPathAnimation);
+				return StartAnimation("PlayAnimation", body, animation, (cstr) pingPathAnimation, loop, speed);
+			}
+
+			IAnimationPortfolio& GetPortfolio(cstr functionName, const fstring& portfolioName)
+			{
+				auto* portfolio = portfolios->Find((cstr) portfolioName);
+				if (!portfolio)
+				{
+					Throw(0, "IDollHouse.%s: there is no animation portfolio named '%s'. Create it with DefineAnimationPortfolio", functionName, (cstr) portfolioName);
+				}
+				return *portfolio;
+			}
+
+			void DefineAnimationPortfolio(const fstring& portfolioName, IdDollModel dollId, const fstring& subModelName) override
+			{
+				int32 subModelIndex;
+				cstr dollName;
+				const Geometry::ISubModel& subModel = FindSubModel("DefineAnimationPortfolio", dollId, subModelName, OUT subModelIndex, OUT dollName);
+
+				if (portfolioName.length == 0)
+				{
+					Throw(0, "IDollHouse.DefineAnimationPortfolio: the portfolio name was blank");
+				}
+
+				// Scripts run again when they are changed, and the doll house outlives them. Defining a portfolio again for the same skeleton is accepted and changes nothing, as loading a doll twice is.
+				IAnimationPortfolio* existing = portfolios->Find((cstr) portfolioName);
+				if (existing != nullptr)
+				{
+					if (!(existing->Rig() == ComputeRigSignature(subModel.GetBoneArray())))
+					{
+						Throw(0, "IDollHouse.DefineAnimationPortfolio: there is already an animation portfolio named '%s', and it is for a different skeleton than sub model '%s' of doll %s", (cstr) portfolioName, subModel.Name(), dollName);
+					}
+					return;
+				}
+
+				(void) portfolios->Create((cstr) portfolioName, subModel.GetBoneArray());
+			}
+
+			float AddAnimationToPortfolio(const fstring& portfolioName, const fstring& shortName, const fstring& pingPathAnimation) override
+			{
+				IAnimationPortfolio& portfolio = GetPortfolio("AddAnimationToPortfolio", portfolioName);
+
+				float duration = LoadAnimation(pingPathAnimation);
+				const IDollAnimation& animation = GetLoadedAnimation("AddAnimationToPortfolio", pingPathAnimation);
+				// Adding the same animation under the same name again, as a script that runs again does, changes nothing. A different animation under the name is an error.
+				if (portfolio.Find((cstr) shortName) != &animation)
+				{
+					portfolio.Add((cstr) shortName, animation);
+				}
+				return duration;
+			}
+
+			int32 BindAnimationPortfolio(ROID entityId, const fstring& portfolioName, boolean32 allowPartialRig) override
+			{
+				SkinnedBody& body = GetSkinnedBody("BindAnimationPortfolio", entityId);
+				IAnimationPortfolio& portfolio = GetPortfolio("BindAnimationPortfolio", portfolioName);
+
+				auto bones = body.subModel.GetBoneArray();
+				portfolio.ThrowIfIncompatible(bones, allowPartialRig ? RigMatch::Partial : RigMatch::Exact);
+
+				body.portfolio = &portfolio;
+				return portfolio.Compare(bones).sharedBones;
+			}
+
+			int32 PlayPortfolioAnimation(ROID entityId, const fstring& shortName, boolean32 loop, float speed) override
+			{
+				SkinnedBody& body = GetSkinnedBody("PlayPortfolioAnimation", entityId);
+				if (!body.portfolio)
+				{
+					Throw(0, "IDollHouse.PlayPortfolioAnimation: entity #%llX has no animation portfolio. Give it one with BindAnimationPortfolio", (unsigned long long) entityId.Value());
+				}
+
+				const IDollAnimation& animation = body.portfolio->Get((cstr) shortName);
+				return StartAnimation("PlayPortfolioAnimation", body, animation, (cstr) shortName, loop, speed);
 			}
 
 			void StopAnimation(ROID entityId) override
@@ -578,8 +680,8 @@ namespace Rococo::Dolls
 		};
 	}
 
-	IDollHouseSupervisor* CreateDollHouse(IRenderer& renderer, IMeshBuilder& meshes, IDollLoader& dollLoader)
+	IDollHouseSupervisor* CreateDollHouse(IRenderer& renderer, IMeshBuilder& meshes, IDollLoader& dollLoader, IECS& ecs)
 	{
-		return new Impl::DollHouseImpl(renderer, meshes, dollLoader);
+		return new Impl::DollHouseImpl(renderer, meshes, dollLoader, ecs);
 	}
 }

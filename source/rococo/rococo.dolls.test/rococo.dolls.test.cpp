@@ -4,6 +4,7 @@
 #include <rococo.os.h>
 #include <rococo.time.h>
 #include <stdio.h>
+#include <string.h>
 #include <math.h>
 #include <map>
 #include <vector>
@@ -1471,6 +1472,337 @@ void TestFaceFollowsBody(const IDollModel& doll, const IDollAnimation& anim)
 	printf("Face and body agree on the posed position of their %llu shared bones\n", (unsigned long long) nShared);
 }
 
+// ---- Animation portfolio tests ----
+
+template<class FUNC>
+bool Throws(FUNC f)
+{
+	try
+	{
+		f();
+	}
+	catch (IException&)
+	{
+		return true;
+	}
+
+	return false;
+}
+
+// Three frames over one second. The bones are root (no keys), arm, hand and tail (a constant key), which are all in SampleSkeleton
+HString WaveAnimationText(cstr name)
+{
+	HString arm = Bone3("arm", AnimFrame(0, 1, 0, 0), AnimFrame(1, 1, 1, 0), AnimFrame(2, 1, 2, 0));
+	HString hand = Bone3("hand", AnimFrame(0, 1, 0, 0), AnimFrame(1, 1, 0, 0), AnimFrame(2, 1, 0, 0));
+	HString tail = Cat("(Bone tail", AnimFrame(0, 0, -2, 0), ")");
+	HString root = AnimBone("root", 0);
+
+	return AnimFile("1.0.0.0", "metres", name, "1.0", "", Cat(Cat("(Bones 4 ", root, arm, hand, tail), ")"));
+}
+
+// All the channels are empty, so the animation does not move anything
+HString IdleAnimationText()
+{
+	return AnimFile("1.0.0.0", "metres", "Idle", "1.0", "", Cat("(Bones 2 ", AnimBone("root", 0), AnimBone("arm", 0), ")"));
+}
+
+Geometry::Bone MakeNamedBone(int32 id, cstr name)
+{
+	return MakeBone(id, id == 0 ? -1 : 0, name, Vec3{ 0,0,0 });
+}
+
+void TestRigSignature()
+{
+	Geometry::Bone abc[3] = { MakeNamedBone(0, "a"), MakeNamedBone(1, "b"), MakeNamedBone(2, "c") };
+	Geometry::Bone cab[3] = { MakeNamedBone(0, "c"), MakeNamedBone(1, "a"), MakeNamedBone(2, "b") };
+	Geometry::Bone abd[3] = { MakeNamedBone(0, "a"), MakeNamedBone(1, "b"), MakeNamedBone(2, "d") };
+	Geometry::Bone ab[2] = { MakeNamedBone(0, "a"), MakeNamedBone(1, "b") };
+	Geometry::Bone upper[3] = { MakeNamedBone(0, "A"), MakeNamedBone(1, "b"), MakeNamedBone(2, "c") };
+	Geometry::Bone joined[2] = { MakeNamedBone(0, "ab"), MakeNamedBone(1, "c") };
+	Geometry::Bone split[2] = { MakeNamedBone(0, "a"), MakeNamedBone(1, "bc") };
+	Geometry::Bone twins[2] = { MakeNamedBone(0, "a"), MakeNamedBone(1, "a") };
+	Geometry::Bone nameless[2] = { MakeNamedBone(0, "a"), MakeNamedBone(1, "") };
+
+	auto Sig = [](Geometry::Bone* bones, size_t n) { return ComputeRigSignature(ArrayInternal<Geometry::Bone>{ bones, n }); };
+
+	RigSignature a = Sig(abc, 3);
+	VALIDATE(a.boneCount == 3);
+
+	// Order of the bones does not matter, the set of names does
+	VALIDATE(a == Sig(abc, 3));
+	VALIDATE(a == Sig(cab, 3));
+	VALIDATE(!(a == Sig(abd, 3)));
+	VALIDATE(!(a == Sig(ab, 2)));
+	VALIDATE(Sig(ab, 2).boneCount == 2);
+
+	// Names are exact: A is not a
+	VALIDATE(!(a == Sig(upper, 3)));
+
+	// Names are separated, so concatenations are not confused
+	VALIDATE(!(Sig(joined, 2) == Sig(split, 2)));
+
+	// A skeleton with no bones has a signature, and a rig has to have unique names
+	VALIDATE(Sig(abc, 0).boneCount == 0);
+	VALIDATE(Throws([&]() { (void) Sig(twins, 2); }));
+	VALIDATE(Throws([&]() { (void) Sig(nameless, 2); }));
+}
+
+void TestPortfolioOnSampleRig()
+{
+	AutoFree<IAnimationPortfolioLibrarySupervisor> library = CreateAnimationPortfolioLibrary();
+	AutoFree<IDollAnimationLoaderSupervisor> loader = CreateDollAnimationLoader();
+
+	SampleSkeleton skeleton;
+	auto& portfolio = library->Create("sample", skeleton.Bones());
+
+	VALIDATE(Eq(portfolio.Name(), "sample"));
+	VALIDATE(portfolio.Count() == 0);
+	VALIDATE(portfolio.Rig() == ComputeRigSignature(skeleton.Bones()));
+	VALIDATE(portfolio.Rig().boneCount == 5);
+
+	HString waveText = WaveAnimationText("Wave");
+	auto& wave = LoadAnimationText(*loader, waveText, "wave.anim");
+
+	HString clapText = WaveAnimationText("Clap");
+	auto& clap = LoadAnimationText(*loader, clapText, "clap.anim");
+
+	// Lookup by short name
+	portfolio.Add("wave", wave);
+	VALIDATE(portfolio.Count() == 1);
+	VALIDATE(Eq(portfolio.ShortName(0), "wave"));
+	VALIDATE(&portfolio.Animation(0) == &wave);
+	VALIDATE(portfolio.Find("wave") == &wave);
+	VALIDATE(&portfolio.Get("wave") == &wave);
+
+	portfolio.Add("clap", clap);
+	VALIDATE(portfolio.Count() == 2);
+	VALIDATE(portfolio.Find("clap") == &clap);
+	VALIDATE(portfolio.Find("wave") == &wave);
+	VALIDATE(Eq(portfolio.ShortName(1), "clap"));
+
+	// Two names can refer to one animation
+	portfolio.Add("hello", wave);
+	VALIDATE(portfolio.Find("hello") == &wave);
+	VALIDATE(portfolio.Count() == 3);
+
+	// Missing names: Find gives null, Get throws, blank names throw, and the match is case sensitive
+	VALIDATE(portfolio.Find("jump") == nullptr);
+	VALIDATE(portfolio.Find("Wave") == nullptr);
+	VALIDATE(Throws([&]() { (void) portfolio.Get("jump"); }));
+	VALIDATE(Throws([&]() { (void) portfolio.Find(""); }));
+	VALIDATE(Throws([&]() { (void) portfolio.Find(nullptr); }));
+	VALIDATE(Throws([&]() { (void) portfolio.ShortName(3); }));
+	VALIDATE(Throws([&]() { (void) portfolio.ShortName(-1); }));
+	VALIDATE(Throws([&]() { (void) portfolio.Animation(3); }));
+
+	// The error for a missing name lists what is available
+	{
+		bool listed = false;
+		try
+		{
+			(void) portfolio.Get("jump");
+		}
+		catch (IException& ex)
+		{
+			listed = strstr(ex.Message(), "wave") != nullptr && strstr(ex.Message(), "clap") != nullptr && strstr(ex.Message(), "jump") != nullptr;
+		}
+		VALIDATE(listed);
+	}
+
+	// Duplicate names are refused, whatever animation is offered, and leave the portfolio as it was
+	VALIDATE(Throws([&]() { portfolio.Add("wave", wave); }));
+	VALIDATE(Throws([&]() { portfolio.Add("wave", clap); }));
+	VALIDATE(portfolio.Find("wave") == &wave);
+	VALIDATE(portfolio.Count() == 3);
+
+	// Blank names
+	VALIDATE(Throws([&]() { portfolio.Add("", wave); }));
+	VALIDATE(Throws([&]() { portfolio.Add(nullptr, wave); }));
+	VALIDATE(portfolio.Count() == 3);
+
+	// An animation of another skeleton is rejected when added: SampleAnimationText animates a ghost bone
+	{
+		HString ghostText = SampleAnimationText();
+		auto& ghostly = LoadAnimationText(*loader, ghostText, "ghostly.anim");
+		VALIDATE(Throws([&]() { portfolio.Add("ghostly", ghostly); }));
+		VALIDATE(portfolio.Find("ghostly") == nullptr);
+		VALIDATE(portfolio.Count() == 3);
+
+		// The name is not used up by the failure
+		portfolio.Add("clap2", clap);
+		VALIDATE(portfolio.Count() == 4);
+	}
+
+	// An animation that animates nothing is rejected too
+	{
+		HString idleText = IdleAnimationText();
+		auto& idle = LoadAnimationText(*loader, idleText, "idle.anim");
+		VALIDATE(Throws([&]() { portfolio.Add("idle", idle); }));
+		VALIDATE(portfolio.Find("idle") == nullptr);
+	}
+
+	// Compatibility with skeletons. The same bones in another order, in another sub model, are an exact match
+	{
+		SampleSkeleton same;
+		RigCompatibility c = portfolio.Compare(same.Bones());
+		VALIDATE(c.isExact && c.sharedBones == 5 && c.portfolioBones == 5 && c.targetBones == 5);
+		portfolio.ThrowIfIncompatible(same.Bones(), RigMatch::Exact);
+		portfolio.ThrowIfIncompatible(same.Bones(), RigMatch::Partial);
+
+		Geometry::Bone shuffled[5] = { MakeNamedBone(0, "spare"), MakeNamedBone(1, "tail"), MakeNamedBone(2, "hand"), MakeNamedBone(3, "arm"), MakeNamedBone(4, "root") };
+		portfolio.ThrowIfIncompatible(ArrayInternal<Geometry::Bone>{ shuffled, 5 }, RigMatch::Exact);
+		VALIDATE(ComputeRigSignature(ArrayInternal<Geometry::Bone>{ shuffled, 5 }) == portfolio.Rig());
+	}
+
+	// A skeleton with some of the bones is a partial match, not an exact one
+	{
+		Geometry::Bone armOnly[2] = { MakeNamedBone(0, "root"), MakeNamedBone(1, "arm") };
+		ArrayInternal<Geometry::Bone> bones{ armOnly, 2 };
+		RigCompatibility c = portfolio.Compare(bones);
+		VALIDATE(!c.isExact && c.sharedBones == 2 && c.targetBones == 2 && c.portfolioBones == 5);
+		VALIDATE(Throws([&]() { portfolio.ThrowIfIncompatible(bones, RigMatch::Exact); }));
+		portfolio.ThrowIfIncompatible(bones, RigMatch::Partial);
+	}
+
+	// A skeleton with all the bones and more is not exact either, but it is partial
+	{
+		Geometry::Bone extra[6] = { MakeNamedBone(0, "root"), MakeNamedBone(1, "arm"), MakeNamedBone(2, "hand"), MakeNamedBone(3, "tail"), MakeNamedBone(4, "spare"), MakeNamedBone(5, "wing") };
+		ArrayInternal<Geometry::Bone> bones{ extra, 6 };
+		RigCompatibility c = portfolio.Compare(bones);
+		VALIDATE(!c.isExact && c.sharedBones == 5 && c.targetBones == 6);
+		VALIDATE(Throws([&]() { portfolio.ThrowIfIncompatible(bones, RigMatch::Exact); }));
+		portfolio.ThrowIfIncompatible(bones, RigMatch::Partial);
+	}
+
+	// A skeleton with a bone that differs only by case shares one name less
+	{
+		SampleSkeleton shouting("Arm");
+		RigCompatibility c = portfolio.Compare(shouting.Bones());
+		VALIDATE(!c.isExact && c.sharedBones == 4);
+		VALIDATE(Throws([&]() { portfolio.ThrowIfIncompatible(shouting.Bones(), RigMatch::Exact); }));
+		portfolio.ThrowIfIncompatible(shouting.Bones(), RigMatch::Partial);
+	}
+
+	// A skeleton with nothing in common fits neither way, and nor does an empty one
+	{
+		Geometry::Bone strangers[2] = { MakeNamedBone(0, "wheel"), MakeNamedBone(1, "axle") };
+		ArrayInternal<Geometry::Bone> bones{ strangers, 2 };
+		RigCompatibility c = portfolio.Compare(bones);
+		VALIDATE(!c.isExact && c.sharedBones == 0);
+		VALIDATE(Throws([&]() { portfolio.ThrowIfIncompatible(bones, RigMatch::Exact); }));
+		VALIDATE(Throws([&]() { portfolio.ThrowIfIncompatible(bones, RigMatch::Partial); }));
+		VALIDATE(Throws([&]() { portfolio.ThrowIfIncompatible(ArrayInternal<Geometry::Bone>{ strangers, 0 }, RigMatch::Partial); }));
+	}
+
+	// A bad match rule is an error rather than a pass
+	{
+		SampleSkeleton same;
+		VALIDATE(Throws([&]() { portfolio.ThrowIfIncompatible(same.Bones(), (RigMatch) 77); }));
+	}
+}
+
+void TestPortfolioLibrary()
+{
+	AutoFree<IAnimationPortfolioLibrarySupervisor> library = CreateAnimationPortfolioLibrary();
+	SampleSkeleton skeleton;
+
+	VALIDATE(library->Count() == 0);
+	VALIDATE(library->Find("dancer") == nullptr);
+
+	auto& dancer = library->Create("dancer", skeleton.Bones());
+	auto& walker = library->Create("walker", skeleton.Bones());
+	VALIDATE(library->Count() == 2);
+	VALIDATE(&dancer != &walker);
+	VALIDATE(library->Find("dancer") == &dancer);
+	VALIDATE(library->Find("walker") == &walker);
+	VALIDATE(library->Find("Dancer") == nullptr);
+	VALIDATE(&library->Get(0) == &dancer);
+	VALIDATE(&library->Get(1) == &walker);
+
+	// Duplicate and blank names
+	VALIDATE(Throws([&]() { (void) library->Create("dancer", skeleton.Bones()); }));
+	VALIDATE(Throws([&]() { (void) library->Create("", skeleton.Bones()); }));
+	VALIDATE(Throws([&]() { (void) library->Create(nullptr, skeleton.Bones()); }));
+	VALIDATE(Throws([&]() { (void) library->Find(""); }));
+	VALIDATE(Throws([&]() { (void) library->Get(2); }));
+	VALIDATE(Throws([&]() { (void) library->Get(-1); }));
+	VALIDATE(library->Count() == 2);
+
+	// A bad rig does not leave a portfolio behind
+	Geometry::Bone twins[2] = { MakeNamedBone(0, "a"), MakeNamedBone(1, "a") };
+	VALIDATE(Throws([&]() { (void) library->Create("twins", ArrayInternal<Geometry::Bone>{ twins, 2 }); }));
+	VALIDATE(Throws([&]() { (void) library->Create("empty", ArrayInternal<Geometry::Bone>{ twins, 0 }); }));
+	VALIDATE(library->Find("twins") == nullptr);
+	VALIDATE(library->Find("empty") == nullptr);
+	VALIDATE(library->Count() == 2);
+
+	// The portfolio does not depend on the bones that created it, which are copied
+	{
+		Geometry::Bone temp[2] = { MakeNamedBone(0, "x"), MakeNamedBone(1, "y") };
+		auto& p = library->Create("temp", ArrayInternal<Geometry::Bone>{ temp, 2 });
+		temp[0].boneName = "z";
+		VALIDATE(p.Compare(ArrayInternal<Geometry::Bone>{ temp, 2 }).sharedBones == 1);
+	}
+}
+
+// The portfolio of MarySue: made for her body, the dance is added by short name, and her face can use it as a partial rig
+void TestPortfolioOnDoll(const IDollModel& doll, const IDollAnimation& dance)
+{
+	const Geometry::ISubModel* body = nullptr;
+	const Geometry::ISubModel* face = nullptr;
+
+	for (int32 i = 0; i < doll.SubModelCount(); i++)
+	{
+		const Geometry::ISubModel& subModel = doll.GetSubModel(i);
+		if (Eq(subModel.Name(), "Body")) body = &subModel;
+		if (Eq(subModel.Name(), "Face")) face = &subModel;
+	}
+
+	VALIDATE(body != nullptr && face != nullptr);
+
+	AutoFree<IAnimationPortfolioLibrarySupervisor> library = CreateAnimationPortfolioLibrary();
+	auto& dancer = library->Create("dancer", body->GetBoneArray());
+	VALIDATE(dancer.Rig().boneCount == (int32) body->GetBoneArray().nElements);
+	VALIDATE(!(dancer.Rig() == ComputeRigSignature(face->GetBoneArray())));
+
+	dancer.Add("disco", dance);
+	VALIDATE(dancer.Find("disco") == &dance);
+	VALIDATE(&dancer.Get("disco") == &dance);
+	VALIDATE(dancer.Find("waltz") == nullptr);
+
+	// Body: exact
+	RigCompatibility onBody = dancer.Compare(body->GetBoneArray());
+	VALIDATE(onBody.isExact && onBody.sharedBones == 342);
+	dancer.ThrowIfIncompatible(body->GetBoneArray(), RigMatch::Exact);
+
+	// Face: shares 32 of its 875 bones with the 342 of the body, so it needs the partial rule
+	RigCompatibility onFace = dancer.Compare(face->GetBoneArray());
+	VALIDATE(!onFace.isExact);
+	VALIDATE(onFace.sharedBones == 32);
+	VALIDATE(onFace.portfolioBones == 342 && onFace.targetBones == 875);
+	VALIDATE(Throws([&]() { dancer.ThrowIfIncompatible(face->GetBoneArray(), RigMatch::Exact); }));
+	dancer.ThrowIfIncompatible(face->GetBoneArray(), RigMatch::Partial);
+
+	// The other way round: a portfolio for the face rig will not take the dance, which animates body bones that the face does not have
+	auto& talker = library->Create("talker", face->GetBoneArray());
+	VALIDATE(Throws([&]() { talker.Add("disco", dance); }));
+	VALIDATE(talker.Count() == 0);
+
+	// The animation found by short name drives each sub model as the animation itself does
+	AutoFree<Skinning::IAnimationBinding> viaPortfolio = Skinning::CreateAnimationBinding(dancer.Get("disco"), face->GetBoneArray());
+	VALIDATE(viaPortfolio->MatchedBoneCount() == 32);
+
+	printf("Portfolio 'dancer' of %d bones: body is an exact match, face shares %d bones\n", dancer.Rig().boneCount, onFace.sharedBones);
+}
+
+void TestPortfolios(const IDollModel& doll, const IDollAnimation& dance)
+{
+	TestRigSignature();
+	TestPortfolioOnSampleRig();
+	TestPortfolioLibrary();
+	TestPortfolioOnDoll(doll, dance);
+}
+
 void TestPlayback(const IDollModel& doll)
 {
 	TestFrameSelection();
@@ -1486,6 +1818,7 @@ void TestPlayback(const IDollModel& doll)
 	VALIDATE(dance != nullptr);
 	TestPlaybackOnDoll(doll, *dance);
 	TestFaceFollowsBody(doll, *dance);
+	TestPortfolios(doll, *dance);
 }
 
 int main(int argc, char* argv[])

@@ -616,13 +616,13 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 	AutoFree<Graphics::IMeshBuilderSupervisor> meshes = Graphics::CreateMeshBuilder(mainWindow->Renderer());
 
 	AutoFree<Dolls::IDollLoaderSupervisor> dollLoader = Dolls::CreateDollLoader();
-	AutoFree<Dolls::IDollHouseSupervisor> dollHouse = Dolls::CreateDollHouse(mainWindow->Renderer(), *meshes, *dollLoader);
 
 	AutoFree<IComponentFactory<IParticleSystemComponent>> particleSystemFactory;
 	AutoFree<IComponentFactory<IRigsComponent>> rigsFactory;
 
 	ComponentAutoRelease componentReleaser; // Ensure this is created before the ecs system, as component tables must remain valid for the lifetime of the ECS - the ECS references them
 	AutoFree<IECSSupervisor> ecs = CreateECS(32_megabytes);
+	AutoFree<Dolls::IDollHouseSupervisor> dollHouse = Dolls::CreateDollHouse(mainWindow->Renderer(), *meshes, *dollLoader, *ecs); // After the ecs, which the doll house uses, and before the scene, which uses the doll house's palettes
 	AutoFree<Graphics::IMaterialBuilderSupervisor> materialBuilder = Graphics::Construction::CreateMaterialsBuilder(mainWindow->Renderer(), *publisher);
 	AutoFree<Entities::IMobilesSupervisor> mobiles = Entities::CreateMobilesSupervisor(*ecs);
 	AutoFree<Graphics::ICameraSupervisor> camera = Graphics::CreateCamera(*mobiles, mainWindow->Renderer());

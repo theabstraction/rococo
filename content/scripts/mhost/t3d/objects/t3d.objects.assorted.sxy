@@ -230,9 +230,25 @@
 	(Int32 matchedBones = (dolls.PlayAnimation subModelId animationPath isLooping speed))
 )
 
+// Stage 4: animation portfolios. A portfolio is a named set of animations that were made for one skeleton, and the animations in it have short names, so that scripts need not know where the files are.
+// This one is for the skeleton of the Body of MarySue, and holds her disco dance, which is loaded as it is added. The portfolio is checked as animations are added, so an animation for another skeleton is refused at once.
+// The doll house outlives the script, so defining the same portfolio and adding the same animation again, as happens when the script is restarted, is accepted.
+(function DefineDollPortfolio (Rococo.Dolls.IDollHouse dolls)(Rococo.IdDollModel dollId)-> :
+	(dolls.DefineAnimationPortfolio "MarySue" dollId "Body")
+	(Float32 discoSeconds = (dolls.AddAnimationToPortfolio "MarySue" "disco" "!models/animation/DiscoDance.anim.s"))
+)
+
+// Gives a doll sub model the portfolio, then plays the animation in it that has the short name. The sub model has to have the same bones as the skeleton of the portfolio, unless allowPartialRig is true.
+// The Face only has some of the bones of the Body (32 of its 875), so it needs allowPartialRig, and then only those bones are animated.
+(function PlayDollPortfolioAnimation (Rococo.Dolls.IDollHouse dolls)(ROID subModelId)(IString portfolioName)(Bool allowPartialRig)(IString animationName)(Bool isLooping)(Float32 speed)-> :
+	(Int32 sharedBones = (dolls.BindAnimationPortfolio subModelId portfolioName allowPartialRig))
+	(Int32 matchedBones = (dolls.PlayPortfolioAnimation subModelId animationName isLooping speed))
+)
+
 (function AddDoll (ISceneBuilder scene)-> :
 	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
 	(Rococo.IdDollModel dollId = (dolls.LoadDoll "!models/MarySue.doll.s"))
+	(DefineDollPortfolio dolls dollId)
 	
 	// After conversion to Rococo space the doll's front is along +X (its arms span Y), and its feet are at z = 0.
 	// This turns it 90 degrees clockwise about Z, so that it faces along -Y towards the camera at the origin, and stands it on the floor at 1 4.2
@@ -252,13 +268,17 @@
 	(AddDollSubModel scene dolls dollId "Body" model bodyId)
 	(AddDollSubModel scene dolls dollId "Face" model faceId)
 	
-	// To pose the doll by hand instead of animating her, comment out the PlayDollAnimation lines, and uncomment the following to turn the left upper arm 45 degrees
+	// To pose the doll by hand instead of animating her, comment out the PlayDollPortfolioAnimation lines, and uncomment the following to turn the left upper arm 45 degrees
 	// (RotateDollBone dolls bodyId "upperarm_l" 0 0 45)
 	// (RotateDollBone dolls faceId "upperarm_l" 0 0 45)
 	
 	// Each sub model has its own pose, so play the animation on both. Looping, at normal speed. Without these lines the doll stays in her bind pose.
-	(PlayDollAnimation dolls bodyId "!models/animation/DiscoDance.anim.s" true 1.0)
-	(PlayDollAnimation dolls faceId "!models/animation/DiscoDance.anim.s" true 1.0)
+	// The Body is an exact match for the portfolio. The Face shares only some bones with it, which is why it is given true for allowPartialRig
+	(PlayDollPortfolioAnimation dolls bodyId "MarySue" false "disco" true 1.0)
+	(PlayDollPortfolioAnimation dolls faceId "MarySue" true "disco" true 1.0)
+	
+	// Animations can also be played straight from a file, without a portfolio:
+	// (PlayDollAnimation dolls bodyId "!models/animation/DiscoDance.anim.s" true 1.0)
 )
 
 (function ObjectVertexFromBoxVertex (SoftBoxVertex in)(MaterialVertexData mvd)(ObjectVertex out)-> :

@@ -3,6 +3,7 @@
   <ItemGroup>
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.animation.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.portfolio.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.sampling.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.skinning.cpp" />
   </ItemGroup>
