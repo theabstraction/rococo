@@ -91,6 +91,14 @@ static class Program
             Console.WriteLine();
         }
 
+        if (inventory.CookAllFolders.Count > 0)
+        {
+            Console.WriteLine($"Cook-all folders ({inventory.CookAllFolders.Count}):");
+            foreach (var path in inventory.CookAllFolders)
+                Console.WriteLine($"  {path}");
+            Console.WriteLine();
+        }
+
         var jobs = inventory.BuildJobs(options);
         var stats = Cooker.Run(texconv, options, jobs);
 
@@ -100,6 +108,11 @@ static class Program
         Console.WriteLine($"  Colour, no normal:     {inventory.ColourWithoutNormal.Count}");
         Console.WriteLine($"  Orphan normals:        {inventory.OrphanNormals.Count}");
         Console.WriteLine($"  Unmatched TIFFs:       {inventory.Unmatched.Count}");
+        Console.WriteLine($"  Cook-all folders:      {inventory.CookAllFolders.Count}");
+        Console.WriteLine($"  Cook-all colour:       {inventory.CookAllFiles.Count(f => f.Kind == MapKind.Colour)}");
+        Console.WriteLine($"  Cook-all normal:       {inventory.CookAllFiles.Count(f => f.Kind == MapKind.Normal)}");
+        Console.WriteLine($"  Cook-all also by name: {inventory.CookAllAlsoByConvention}");
+        Console.WriteLine($"  Cook-all collisions:   {inventory.CookAllCollisions}");
         Console.WriteLine($"  Cooked:                {stats.Cooked}");
         Console.WriteLine($"  Skipped (up to date):  {stats.Skipped}");
         Console.WriteLine($"  Failed:                {stats.Failed}");
@@ -282,6 +295,19 @@ Cooked files are written to the same relative path under the output root:
     <out>/<relative-dir>/<dir><index>.dds
     <out>/<relative-dir>/<dir><index>_n.dds
 
+Cook-all: if a folder contains a file named cook-all.txt, every .tif/.tiff/.png
+in that folder and in all of its subfolders is cooked as well, whatever it is
+called. No naming convention and no colour partner is needed:
+
+    <anything>_n.tif/.tiff/.png   cooked as a normal map
+    <anything>.tif/.tiff/.png     cooked as a colour map
+
+    <out>/<relative-dir>/<stem>.dds
+
+A file matched by both rules is cooked once. If two cook-all files would write
+the same .dds (Body.png and Body.tif), a warning is printed and the first one in
+case-insensitive path order is cooked; a naming-convention job always wins.
+
 Source TIFFs are never deleted or moved.
 
 Options:
@@ -290,7 +316,7 @@ Options:
   --texconv <path>          Path to texconv.exe (otherwise searched under D:\work\DirectXTex)
   --force                   Recook even if the .dds is newer than the source TIFF
   --dry-run                 Print planned work; do not write files or create directories
-  --verbose                 List TIFFs that do not match the naming convention
+  --verbose                 List images that match neither the naming convention nor cook-all
   --colour-format <fmt>     DXGI format for colour maps (default: BC7_UNORM_SRGB)
   --normal-format <fmt>     DXGI format for normal maps (default: BC5_UNORM)
   --parallel <n>            Max concurrent texconv processes (default: processor count)
@@ -395,6 +421,16 @@ sealed class Inventory
     public List<ColourMap> ColourWithoutNormal { get; } = [];
     public List<string> OrphanNormals { get; } = [];
     public List<string> Unmatched { get; } = [];
+    public List<string> CookAllFolders { get; } = [];
+    public List<CookAllFile> CookAllFiles { get; } = [];
+    public int CookAllAlsoByConvention { get; private set; }
+    public int CookAllCollisions { get; private set; }
+
+    // Set to false if cook-all.txt should only cover the files in its SUBfolders,
+    // and not the images sitting directly beside it.
+    static readonly bool CookAllIncludesOwnFolder = true;
+
+    const string CookAllMarker = "cook-all.txt";
 
     public static Inventory Scan(string assetsRoot)
     {
@@ -485,7 +521,68 @@ sealed class Inventory
         }
 
         result.OrphanNormals.Sort(StringComparer.OrdinalIgnoreCase);
+
+        result.ScanCookAll(assetsRoot, imageFiles);
         return result;
+    }
+
+    // Every image under a folder holding cook-all.txt is a cook-all file. Files that the
+    // naming convention already cooks keep their convention job; the rest are added in BuildJobs.
+    void ScanCookAll(string assetsRoot, List<string> imageFiles)
+    {
+        var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in Directory.EnumerateFiles(assetsRoot, "*.*", SearchOption.AllDirectories))
+        {
+            if (Path.GetFileName(file).Equals(CookAllMarker, StringComparison.OrdinalIgnoreCase))
+                folders.Add(Path.GetDirectoryName(file) ?? assetsRoot);
+        }
+
+        CookAllFolders.AddRange(folders.OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
+        if (folders.Count == 0)
+            return;
+
+        var conventionInputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var map in ColourMaps)
+        {
+            conventionInputs.Add(map.Path);
+            if (map.NormalPath is not null)
+                conventionInputs.Add(map.NormalPath);
+        }
+
+        foreach (var file in imageFiles)
+        {
+            if (!IsInCookAllFolder(file, folders))
+                continue;
+
+            var kind = Path.GetFileNameWithoutExtension(file).EndsWith("_n", StringComparison.OrdinalIgnoreCase)
+                ? MapKind.Normal
+                : MapKind.Colour;
+            CookAllFiles.Add(new CookAllFile(file, kind));
+            if (conventionInputs.Contains(file))
+                CookAllAlsoByConvention++;
+        }
+
+        // These are cooked now, so they are neither orphans nor unmatched any more.
+        var cookAllPaths = new HashSet<string>(CookAllFiles.Select(f => f.Path), StringComparer.OrdinalIgnoreCase);
+        OrphanNormals.RemoveAll(cookAllPaths.Contains);
+        Unmatched.RemoveAll(cookAllPaths.Contains);
+    }
+
+    static bool IsInCookAllFolder(string file, HashSet<string> folders)
+    {
+        var dir = Path.GetDirectoryName(file);
+        if (!CookAllIncludesOwnFolder)
+            dir = Path.GetDirectoryName(dir);
+
+        // Walk up from the file's folder; a cook-all.txt in any ancestor covers it.
+        while (!string.IsNullOrEmpty(dir))
+        {
+            if (folders.Contains(dir))
+                return true;
+            dir = Path.GetDirectoryName(dir);
+        }
+
+        return false;
     }
 
     public List<CookJob> BuildJobs(Options options)
@@ -518,7 +615,54 @@ sealed class Inventory
             }
         }
 
+        AddCookAllJobs(options, jobs);
         return jobs;
+    }
+
+    void AddCookAllJobs(Options options, List<CookJob> jobs)
+    {
+        if (CookAllFiles.Count == 0)
+            return;
+
+        var conventionInputs = new HashSet<string>(jobs.Select(j => j.InputPath), StringComparer.OrdinalIgnoreCase);
+        var inputByOutput = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var job in jobs)
+            inputByOutput[job.OutputPath] = job.InputPath;
+
+        CookAllCollisions = 0;
+        foreach (var file in CookAllFiles)
+        {
+            // Already cooked by the naming convention: one job only.
+            if (conventionInputs.Contains(file.Path))
+                continue;
+
+            var relativeDir = RelativeOutputDir(options.AssetsRoot, file.Path);
+            var outDir = string.IsNullOrEmpty(relativeDir)
+                ? options.OutputRoot
+                : Path.Combine(options.OutputRoot, relativeDir);
+            var outPath = Path.Combine(outDir, Path.GetFileNameWithoutExtension(file.Path) + ".dds");
+
+            // Two sources for one .dds (Body.png and Body.tif): never run two texconv on one output.
+            // CookAllFiles is in path order, so the first one seen wins; convention jobs were added first.
+            if (inputByOutput.TryGetValue(outPath, out var winner))
+            {
+                CookAllCollisions++;
+                var why = conventionInputs.Contains(winner)
+                    ? "naming-convention job takes precedence"
+                    : "first in path order";
+                Console.Error.WriteLine($"Warning: cook-all output collision for {outPath}: cooking {winner} ({why}), ignoring {file.Path}");
+                continue;
+            }
+
+            inputByOutput[outPath] = file.Path;
+            jobs.Add(new CookJob
+            {
+                Kind = file.Kind,
+                InputPath = file.Path,
+                OutputDir = outDir,
+                OutputPath = outPath
+            });
+        }
     }
 
     static string RelativeOutputDir(string assetsRoot, string filePath)
@@ -564,6 +708,8 @@ sealed class Inventory
             HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Dir), obj.Index);
     }
 }
+
+sealed record CookAllFile(string Path, MapKind Kind);
 
 sealed class CookJob
 {

@@ -22,12 +22,10 @@
 // STAND-IN: until the second animation is exported this is the disco dance again, so SecondAnimationSpeed and SecondAnimationStartSeconds below make it differ from the first.
 // When the real animation is in place, change the path, and set SecondAnimationSpeed to 1.0 and SecondAnimationStartSeconds to 0.0. It has to be for the skeleton of the Body of MarySue, as the disco dance is.
 // The portfolio remembers the short name "second" for as long as MHost runs, so after changing the path, restart MHost rather than just the script.
-(function SecondAnimationPath -> (Sys.Type.IString pingPath): (pingPath = "!models/animation/DiscoDance.anim.s"))
+(function SecondAnimationPath -> (Sys.Type.IString pingPath): (pingPath = "!models/animation/PracticeFencing.anim.s"))
+(function SecondAnimationSpeed -> (Float32 speed): (speed = 1.0))
+(function SecondAnimationStartSeconds -> (Float32 seconds): (seconds = 0.0))
+
 (alias SecondAnimationPath T3D.Config.Dolls.SecondAnimationPath)
-
-// STAND-IN settings, see above
-(function SecondAnimationSpeed -> (Float32 speed): (speed = 1.75))
 (alias SecondAnimationSpeed T3D.Config.Dolls.SecondAnimationSpeed)
-
-(function SecondAnimationStartSeconds -> (Float32 seconds): (seconds = 6.0))
 (alias SecondAnimationStartSeconds T3D.Config.Dolls.SecondAnimationStartSeconds)

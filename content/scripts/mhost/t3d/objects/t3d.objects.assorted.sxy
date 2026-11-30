@@ -267,6 +267,8 @@
 	)
 )
 
+(alias PlayDancerAnimation T3D.Objects.PlayDancerAnimation)
+
 (function AddDoll (ISceneBuilder scene)(IWorld world)-> :
 	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
 	(Rococo.IdDollModel dollId = (dolls.LoadDoll "!models/MarySue.doll.s"))
