@@ -7,6 +7,7 @@
 #include <math.h>
 #include <map>
 #include <vector>
+#include <rococo.strings.h>
 #include <rococo.maths.h>
 #include <rococo.functional.h>
 
@@ -17,6 +18,7 @@ namespace Rococo
 
 using namespace Rococo;
 using namespace Rococo::Dolls;
+using namespace Rococo::Strings;
 
 IDollModel& LoadDoll(cstr pingPath, IDollLoader& loader)
 {
@@ -623,6 +625,359 @@ void TestSkinning(const IDollModel& doll)
 	}
 }
 
+// ---- Animation importer tests ----
+
+// Test helpers build s-expression text with HString, using a string builder for concatenation as HString has no operator +
+HString AnimFrame(int index, float x = 0, float y = 0, float z = 0, cstr rot = "0 0 0 1")
+{
+	AutoFree<IDynamicStringBuilder> dsb = CreateDynamicStringBuilder(256);
+	auto& sb = dsb->Builder();
+	sb.AppendFormat("(Frame %d (Pos %f %f %f)(Rot %s)(Scale 1 1 1))", index, x, y, z, rot);
+	return HString((*sb).buffer);
+}
+
+HString AnimBone(cstr name, int nFrames, cstr rot = "0 0 0 1")
+{
+	AutoFree<IDynamicStringBuilder> dsb = CreateDynamicStringBuilder(64_kilobytes);
+	auto& sb = dsb->Builder();
+	sb << "(Bone " << name;
+	for (int i = 0; i < nFrames; i++)
+	{
+		sb << AnimFrame(i, 0.01f * i, 0, 0, rot);
+	}
+	sb << ")";
+	return HString((*sb).buffer);
+}
+
+// Concatenates up to five strings
+HString Cat(cstr a, cstr b, cstr c = "", cstr d = "", cstr e = "")
+{
+	AutoFree<IDynamicStringBuilder> dsb = CreateDynamicStringBuilder(64_kilobytes);
+	auto& sb = dsb->Builder();
+	sb << a << b << c << d << e;
+	return HString((*sb).buffer);
+}
+
+HString AnimFile(cstr version, cstr units, cstr name, cstr duration, cstr options, const HString& bones)
+{
+	AutoFree<IDynamicStringBuilder> dsb = CreateDynamicStringBuilder(64_kilobytes);
+	auto& sb = dsb->Builder();
+	sb << "(Sexy.DollAnimation (Version " << version << ")(Units " << units << ")(Name " << name << ")(Duration " << duration << ")" << options << bones << ")";
+	return HString((*sb).buffer);
+}
+
+// Three frames over one second is 2 frames per second
+HString GoodBones()
+{
+	return Cat("(Bones 3 ", AnimBone("root", 0), AnimBone("pelvis", 3), AnimBone("spine_01", 1), ")");
+}
+
+IDollAnimation& LoadAnimationText(IDollAnimationLoader& loader, const HString& text, cstr sourceName)
+{
+	return loader.LoadFromSExprString(fstring{ text.c_str(), (int32)text.length() }, sourceName, [](const IDollAnimation&) {});
+}
+
+void ExpectAnimationRejected(IDollAnimationLoader& loader, const HString& text, cstr sourceName)
+{
+	bool threw = false;
+	try
+	{
+		LoadAnimationText(loader, text, sourceName);
+	}
+	catch (IException&)
+	{
+		threw = true;
+	}
+
+	if (!threw)
+	{
+		Throw(0, "Error: %s was loaded, but it should have been rejected", sourceName);
+	}
+
+	// A rejected file is not cached
+	VALIDATE(loader.Find(sourceName) == nullptr);
+}
+
+void TestAnimationRejectsBadFiles(IDollAnimationLoader& loader)
+{
+	auto F = [](cstr units, cstr duration, cstr options, const HString& bones, cstr version = "1.0.0.0")
+	{
+		return AnimFile(version, units, "Test", duration, options, bones);
+	};
+
+	ExpectAnimationRejected(loader, F("feet", "1.0", "", GoodBones()), "bad-units");
+	ExpectAnimationRejected(loader, F("centimetres", "1.0", "", GoodBones()), "bad-units-cm");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "", GoodBones(), "2.0.0.0"), "bad-version");
+	ExpectAnimationRejected(loader, F("metres", "0", "", GoodBones()), "zero-duration");
+	ExpectAnimationRejected(loader, F("metres", "-1", "", GoodBones()), "negative-duration");
+	ExpectAnimationRejected(loader, F("metres", "abc", "", GoodBones()), "junk-duration");
+	ExpectAnimationRejected(loader, F("metres", "nan", "", GoodBones()), "nan-duration");
+
+	// FPS and Frames, when present, have to agree with the data
+	ExpectAnimationRejected(loader, F("metres", "1.0", "(FPS 30)", GoodBones()), "fps-mismatch");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "(FPS 0)", GoodBones()), "fps-zero");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "(FPS -2)", GoodBones()), "fps-negative");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "(FPS 2)(FPS 2)", GoodBones()), "fps-duplicate");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "(Frames 4)", GoodBones()), "frames-mismatch");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "(Frames 0)", GoodBones()), "frames-zero");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "(Frames three)", GoodBones()), "frames-junk");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "(Fps 2)", GoodBones()), "unknown-option");
+
+	// A channel is either empty, constant, or has a frame for every frame in the animation
+	ExpectAnimationRejected(loader, F("metres", "1.0", "", Cat("(Bones 2 ", AnimBone("a", 3), AnimBone("b", 2), ")")), "channel-length-mismatch");
+
+	// Bones
+	ExpectAnimationRejected(loader, F("metres", "1.0", "", Cat("(Bones 3 ", AnimBone("a", 3), AnimBone("b", 3), ")")), "bone-count-high");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "", Cat("(Bones 1 ", AnimBone("a", 3), AnimBone("b", 3), ")")), "bone-count-low");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "", "(Bones 0)"), "bone-count-zero");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "", Cat("(Bones 2 ", AnimBone("a", 3), AnimBone("a", 3), ")")), "duplicate-bone");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "", "(Bones 1 (Bone))"), "unnamed-bone");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "", "(Bones 1 (Bone a (Frame 1 (Pos 0 0 0)(Rot 0 0 0 1)(Scale 1 1 1))))"), "bad-frame-index");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "", "(Bones 1 (Bone a (Frame 0 (Pos 0 0 0)(Rot 0 0 0 1))))"), "frame-missing-scale");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "", "(Bones 1 (Bone a (Frame 0 (Pos 0 0)(Rot 0 0 0 1)(Scale 1 1 1))))"), "pos-short");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "", "(Bones 1 (Bone a (Frame 0 (Pos 0 x 0)(Rot 0 0 0 1)(Scale 1 1 1))))"), "pos-junk");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "", "(Bones 1 (Bone a (Frame 0 (Pos 0 0 1e99)(Rot 0 0 0 1)(Scale 1 1 1))))"), "pos-overflow");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "", "(Bones 1 (Bone a (Frame 0 (Pos 0 0 0)(Rot 0 0 0 2)(Scale 1 1 1))))"), "rot-not-unit");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "", "(Bones 1 (Bone a (Frame 0 (Pos 0 0 0)(Rot 0 0 0 0)(Scale 1 1 1))))"), "rot-zero");
+	ExpectAnimationRejected(loader, F("metres", "1.0", "", "(Bones 1 (Bone a (Frame 0 (Rot 0 0 0 1)(Pos 0 0 0)(Scale 1 1 1))))"), "frame-order");
+
+	// Structure
+	ExpectAnimationRejected(loader, "(Sexy.Doll (Version 1.0.0.0)(Units metres)(Name T)(Duration 1)(Bones 1 (Bone a)))", "wrong-root-atom");
+	ExpectAnimationRejected(loader, "(Sexy.DollAnimation (Version 1.0.0.0)(Units metres)(Name T)(Duration 1))", "no-bones");
+	ExpectAnimationRejected(loader, "(Sexy.DollAnimation (Version 1.0.0.0)(Units metres)(Name)(Duration 1)(Bones 1 (Bone a)))", "no-name");
+	ExpectAnimationRejected(loader, "(Sexy.DollAnimation (Version 1.0.0.0)(Units metres)(Name T)(Duration 1)(Bones 1 (Bone a))", "unbalanced-parens");
+	ExpectAnimationRejected(loader, "Sexy.DollAnimation", "not-compound");
+	ExpectAnimationRejected(loader, "", "empty");
+}
+
+void TestAnimationAcceptsGoodFiles()
+{
+	AutoFree<IDollAnimationLoaderSupervisor> loader = CreateDollAnimationLoader();
+
+	int nLoads = 0;
+	auto onLoad = [&nLoads](const IDollAnimation&) { nLoads++; };
+
+	// No (FPS) and no (Frames): derived. 3 frames over 1 second is 2 FPS
+	HString text = AnimFile("1.0.0.0", "metres", "Derived", "1.0", "", GoodBones());
+	auto& derived = loader->LoadFromSExprString(fstring{ text.c_str(), (int32)text.length() }, "derived", onLoad);
+	VALIDATE(nLoads == 1);
+	VALIDATE(derived.Id().value == 1);
+	VALIDATE(Eq(derived.Name(), "derived"));
+	VALIDATE(Eq(derived.SequenceName(), "Derived"));
+	VALIDATE(derived.FrameCount() == 3);
+	VALIDATE(derived.ChannelCount() == 3);
+	VALIDATE(fabsf(derived.FramesPerSecond() - 2.0f) < 1.0e-5f);
+	VALIDATE(fabsf(derived.Duration() - 1.0f) < 1.0e-6f);
+
+	// Channels are in file order. Lookups are exact
+	VALIDATE(Eq(derived.GetChannel(0).BoneName(), "root"));
+	VALIDATE(Eq(derived.GetChannel(1).BoneName(), "pelvis"));
+	VALIDATE(Eq(derived.GetChannel(2).BoneName(), "spine_01"));
+	VALIDATE(derived.GetChannel(0).GetFrameArray().nElements == 0);
+	VALIDATE(derived.GetChannel(1).GetFrameArray().nElements == 3);
+	VALIDATE(derived.GetChannel(2).GetFrameArray().nElements == 1);
+	VALIDATE(derived.FindChannel("pelvis") == &derived.GetChannel(1));
+	VALIDATE(derived.FindChannel("Pelvis") == nullptr);
+	VALIDATE(derived.FindChannel("nonesuch") == nullptr);
+
+	auto pelvis = derived.GetChannel(1).GetFrameArray();
+	VALIDATE(fabsf(pelvis.data[2].position.x - 0.02f) < 1.0e-6f);
+	VALIDATE(pelvis.data[2].rotation.s == 1.0f);
+	VALIDATE(pelvis.data[2].scale.z == 1.0f);
+
+	bool threw = false;
+	try { derived.GetChannel(3); } catch (IException&) { threw = true; }
+	VALIDATE(threw);
+	threw = false;
+	try { derived.GetChannel(-1); } catch (IException&) { threw = true; }
+	VALIDATE(threw);
+
+	// Same source name is cached. The callback is not called a second time
+	auto& again = loader->LoadFromSExprString(fstring{ text.c_str(), (int32)text.length() }, "derived", onLoad);
+	VALIDATE(&again == &derived);
+	VALIDATE(nLoads == 1);
+
+	// Consistent (FPS) and (Frames) in either order are accepted
+	text = AnimFile("1.0.0.0", "metres", "Declared", "1.0", "(Frames 3)(FPS 2)", GoodBones());
+	auto& declared = loader->LoadFromSExprString(fstring{ text.c_str(), (int32)text.length() }, "declared", onLoad);
+	VALIDATE(nLoads == 2);
+	VALIDATE(declared.Id().value == 2);
+	VALIDATE(declared.FrameCount() == 3 && declared.FramesPerSecond() == 2.0f);
+
+	// A rate within half a frame of the duration is accepted: 30 FPS and 411 frames are 13.666667 seconds, which does not divide exactly
+	text = AnimFile("1.0.0.0", "metres", "Rounded", "13.666667", "(FPS 30)(Frames 411)", Cat("(Bones 1 ", AnimBone("a", 411), ")"));
+	auto& rounded = loader->LoadFromSExprString(fstring{ text.c_str(), (int32)text.length() }, "rounded", onLoad);
+	VALIDATE(rounded.FrameCount() == 411);
+
+	// Failed loads do not consume ids
+	ExpectAnimationRejected(*loader, AnimFile("1.0.0.0", "feet", "Bad", "1.0", "", GoodBones()), "bad");
+	text = AnimFile("1.0.0.0", "metres", "Static", "0.5", "", Cat("(Bones 2 ", AnimBone("a", 1), AnimBone("b", 0), ")"));
+	auto& constantPose = loader->LoadFromSExprString(fstring{ text.c_str(), (int32)text.length() }, "static", onLoad);
+	VALIDATE(constantPose.Id().value == 4);
+	VALIDATE(constantPose.FrameCount() == 1);
+	VALIDATE(constantPose.FramesPerSecond() == 0.0f);
+
+	// Throwing from the callback un-caches the animation
+	threw = false;
+	try
+	{
+		text = AnimFile("1.0.0.0", "metres", "Callback", "1.0", "", GoodBones());
+		loader->LoadFromSExprString(fstring{ text.c_str(), (int32)text.length() }, "callback", [](const IDollAnimation&) { Throw(0, "callback throws"); });
+	}
+	catch (IException&)
+	{
+		threw = true;
+	}
+	VALIDATE(threw);
+	VALIDATE(loader->Find("callback") == nullptr);
+
+	// Lookups
+	VALIDATE(loader->Find(IdDollAnimation()) == nullptr);
+	VALIDATE(loader->Find(derived.Id()) == &derived);
+	VALIDATE(loader->Find(IdDollAnimation(4)) == &constantPose);
+	VALIDATE(loader->Find("declared") == &declared);
+	VALIDATE(loader->Find("nonesuch") == nullptr);
+
+	threw = false;
+	try { loader->Find(IdDollAnimation(5)); } catch (IException&) { threw = true; }
+	VALIDATE(threw);
+
+	threw = false;
+	try { loader->Find(""); } catch (IException&) { threw = true; }
+	VALIDATE(threw);
+
+	TestAnimationRejectsBadFiles(*loader);
+}
+
+float QuatLengthSq(const Quat& q)
+{
+	return q.v.x * q.v.x + q.v.y * q.v.y + q.v.z * q.v.z + q.s * q.s;
+}
+
+// Imports the disco dance from the same UE5 skeleton as the doll
+void TestAnimationImport(const IDollModel& doll, IDollAnimationLoader& loader, cstr pingPath)
+{
+	AutoFree<IO::IOSSupervisor> ios = IO::GetIOS();
+	AutoFree<IO::IInstallationSupervisor> installation = IO::CreateInstallation(L"content.indicator.txt", *ios);
+	AutoFree<IExpandingBuffer> buffer = CreateExpandingBuffer(2_megabytes);
+
+	Rococo::Time::ticks start = Rococo::Time::TickCount();
+	installation->LoadResource(pingPath, *buffer, 256_megabytes);
+	Rococo::Time::ticks loadTime = Rococo::Time::TickCount();
+
+	fstring sFile = fstring{ (cstr)buffer->GetData(), (int32)buffer->Length() };
+	auto& anim = loader.LoadFromSExprString(sFile, pingPath, [](const IDollAnimation&) {});
+	Rococo::Time::ticks endTime = Rococo::Time::TickCount();
+
+	printf("Animation loaded in %lf ms\n", 1000.0 * (loadTime - start) / (double)Rococo::Time::TickHz());
+	printf("Animation parsed in %lf ms\n", 1000.0 * (endTime - loadTime) / (double)Rococo::Time::TickHz());
+
+	VALIDATE(anim.Id().value > 0);
+	VALIDATE(Eq(anim.Name(), pingPath));
+	VALIDATE(Eq(anim.SequenceName(), "BPA_AS_DiscoDance"));
+	VALIDATE(fabsf(anim.Duration() - 13.666667f) < 1.0e-4f);
+	VALIDATE(anim.FrameCount() == 411);
+	VALIDATE(fabsf(anim.FramesPerSecond() - 30.0f) < 1.0e-3f);
+	VALIDATE(anim.ChannelCount() == 342);
+
+	// Loading again hits the cache
+	VALIDATE(&loader.LoadFromSExprString(sFile, pingPath, [](const IDollAnimation&) { Throw(0, "Should not be called again"); }) == &anim);
+	VALIDATE(loader.Find(pingPath) == &anim);
+	VALIDATE(loader.Find(anim.Id()) == &anim);
+
+	// Every bone of the doll body has a channel with exactly the same name, and every channel names a bone of the body
+	const auto& body = doll.GetSubModel(0);
+	VALIDATE(Eq(body.Name(), "Body"));
+	auto bones = body.GetBoneArray();
+
+	VALIDATE(bones.nElements == (size_t)anim.ChannelCount());
+
+	size_t nUnanimated = 0;
+	size_t nConstant = 0;
+	size_t nAnimated = 0;
+	size_t nBindPositionMismatch = 0;
+
+	for (size_t i = 0; i < bones.nElements; i++)
+	{
+		const auto& bone = bones.data[i];
+		const IDollBoneChannel* channel = anim.FindChannel(bone.boneName);
+		if (channel == nullptr)
+		{
+			Throw(0, "Error: %s line %d. The animation has no channel for doll bone %s", __FUNCTION__, __LINE__, bone.boneName);
+		}
+
+		VALIDATE(Eq(channel->BoneName(), bone.boneName));
+
+		auto frames = channel->GetFrameArray();
+		VALIDATE(frames.nElements == 0 || frames.nElements == 1 || frames.nElements == (size_t)anim.FrameCount());
+
+		if (frames.nElements == 0)
+		{
+			nUnanimated++;
+		}
+		else if (frames.nElements == 1)
+		{
+			nConstant++;
+		}
+		else
+		{
+			nAnimated++;
+		}
+
+		for (size_t j = 0; j < frames.nElements; j++)
+		{
+			const Animation::Frame& f = frames.data[j];
+			VALIDATE(fabsf(QuatLengthSq(f.rotation) - 1.0f) < 1.0e-4f);
+			VALIDATE(f.scale.x > 0 && f.scale.y > 0 && f.scale.z > 0);
+
+			// The skeleton is in local space and metres: a bone should never be translated more than 3 metres from its parent
+			VALIDATE(fabsf(f.position.x) < 3.0f && fabsf(f.position.y) < 3.0f && fabsf(f.position.z) < 3.0f);
+		}
+
+		// A bone that is held constant keeps the bone length of the doll
+		if (frames.nElements == 1)
+		{
+			Vec3 d = Subtract3(frames.data[0].position, bone.transform.translation);
+			if (Dot3(d, d) > 1.0e-8f)
+			{
+				nBindPositionMismatch++;
+			}
+		}
+	}
+
+	VALIDATE(nUnanimated + nConstant + nAnimated == bones.nElements);
+	VALIDATE(nAnimated > 0);
+
+	// The root has no frames, and the pelvis moves
+	const IDollBoneChannel* root = anim.FindChannel("root");
+	VALIDATE(root != nullptr && root->GetFrameArray().nElements == 0);
+
+	const IDollBoneChannel* pelvis = anim.FindChannel("pelvis");
+	VALIDATE(pelvis != nullptr);
+
+	auto pelvisFrames = pelvis->GetFrameArray();
+	VALIDATE(pelvisFrames.nElements == 411);
+	VALIDATE(Dot3(Subtract3(pelvisFrames.data[0].position, pelvisFrames.data[200].position), Subtract3(pelvisFrames.data[0].position, pelvisFrames.data[200].position)) > 1.0e-6f);
+
+	// Names are the doll's names, exactly. Wrong case finds nothing
+	VALIDATE(anim.FindChannel("Pelvis") == nullptr);
+
+	printf("Animation %s: %d frames at %.3f FPS over %.4f seconds. Of %d channels, %llu are not animated, %llu constant and %llu animated. %llu constant positions differ from the bind pose\n",
+		anim.SequenceName(), anim.FrameCount(), anim.FramesPerSecond(), anim.Duration(), anim.ChannelCount(),
+		(unsigned long long) nUnanimated, (unsigned long long) nConstant, (unsigned long long) nAnimated, (unsigned long long) nBindPositionMismatch);
+
+	// Constant bones are expected to sit at the doll's bind positions
+	VALIDATE(nBindPositionMismatch == 0);
+}
+
+void TestAnimation(const IDollModel& doll)
+{
+	TestAnimationAcceptsGoodFiles();
+
+	AutoFree<IDollAnimationLoaderSupervisor> loader = CreateDollAnimationLoader();
+	TestAnimationImport(doll, *loader, "!models/animation/DiscoDance.anim.s");
+}
+
 int main(int argc, char* argv[])
 {
 	UNUSED(argc);
@@ -640,6 +995,7 @@ int main(int argc, char* argv[])
 		VALIDATE(doll.Id().value > 0);
 		TestUnrealToRococoConversion(doll);
 		TestSkinning(doll);
+		TestAnimation(doll);
 		return 0;
 	}
 	catch (IException& ex)

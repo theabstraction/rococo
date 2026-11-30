@@ -339,23 +339,26 @@ namespace Rococo::Strings
 
 		for (;;)
 		{
-			int count = vsnprintf(buffer.data(), buffer.size(), format, args);
-			if (count >= buffer.size() - 1)
+			va_list argsCopy;
+			va_copy(argsCopy, args);
+			int count = vsnprintf(buffer.data(), buffer.size(), format, argsCopy);
+			va_end(argsCopy);
+
+			if (count < 0)
 			{
-				// Truncated, so double the buffer size and try again
-				buffer.resize(buffer.size() * 2ULL);
-				continue;
+				va_end(args);
+				Throw(0, "vsnprintf failed");
 			}
-			else if (count < 0)
+
+			if ((size_t)count < buffer.size())
 			{
-				Throw(0, "vsnprintf_s failed");
-			}
-			else
-			{
-				// No truncation
 				target = buffer.data();
+				va_end(args);
 				return;
 			}
+
+			// Truncated. count is the exact length required, excluding the terminating nul
+			buffer.resize((size_t)count + 1);
 		}
 	}
 #else
