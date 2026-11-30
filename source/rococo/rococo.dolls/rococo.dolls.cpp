@@ -1,4 +1,5 @@
 #include <rococo.dolls.h>
+#include "rococo.dolls.cache.h"
 #include <sexy.types.h>
 #include <Sexy.S-Parser.h>
 #include <rococo.allocators.h>
@@ -6,6 +7,7 @@
 #include <rococo.strings.h>
 #include <rococo.functional.h>
 #include <vector>
+#include <rococo.io.h>
 
 using namespace Rococo::Sex;
 using namespace Rococo::Strings;
@@ -160,6 +162,14 @@ namespace Rococo::Dolls
 			}
 
 			std::vector<SubModel> subModels;
+
+			// The doll that the binary cache fills in
+			explicit DollModel(IdDollModel _id) : id(_id)
+			{
+				subModels.resize(2);
+				subModels[0].name = "Body";
+				subModels[1].name = "Face";
+			}
 
 			DollModel(IdDollModel _id, cr_sex sRoot): id(_id)
 			{
@@ -673,6 +683,250 @@ namespace Rococo::Dolls
 					section.triangles[i - 2] = { A, B, C };
 				}
 			}
+
+			// ---- Binary cache. The payload is: u32 subModelCount (2), then for each of Body and Face:
+			//   u32 boneCount, then for each bone: i32 parentBoneId, name, 10 floats (rotation xyzw, scale xyz, translation xyz)
+			//   u32 lodCount, then for each LOD:
+			//     u32 vertexCount, then for each vertex: 14 floats (position, uv, tangent, bitangent, normal), 4 bytes of colour, u8 influenceCount, then that many (i32 boneId, i32 weight)
+			//     u32 sectionCount, then for each section: i32 material, u32 triangleCount, then that many (i32 a, i32 b, i32 c)
+			// The loader enforces, with the same limits as the s-expression loader: 1 to MAX_BONES bones with unique names and parents that precede them, at least one LOD with at least one vertex and one section,
+			// 1 to 12 influences per vertex with bone ids that exist and weights from 0 to 100,000 that are not all zero, material ids >= 0, triangle indices that exist, and finite floats.
+
+			enum
+			{
+				MIN_BONE_BYTES = 4 + 2 + 1 + 40,
+				MIN_VERTEX_BYTES = 56 + 4 + 1 + 8,
+				MIN_LOD_BYTES = 4 + MIN_VERTEX_BYTES + 4 + 8,
+				MIN_SECTION_BYTES = 8,
+				MIN_TRIANGLE_BYTES = 12
+			};
+
+			static void ReadTransformBinary(Cache::ByteReader& r, Transform& t)
+			{
+				r.Floats(&t.rotation.v.x, 4);
+				r.Floats(&t.scale.x, 3);
+				r.Floats(&t.translation.x, 3);
+			}
+
+			static void ReadSubModelBinary(Cache::ByteReader& r, SubModel& model)
+			{
+				uint32 nBones = r.Count(MIN_BONE_BYTES, "bone count");
+				if (nBones < 1 || nBones > MAX_BONES)
+				{
+					Throw(0, "Binary cache: bone count %u not in 1 to %d", nBones, (int32)MAX_BONES);
+				}
+
+				model.bones.resize(nBones);
+
+				for (uint32 i = 0; i < nBones; i++)
+				{
+					Bone& bone = model.bones[i];
+
+					int32 parentBoneId = r.I32();
+					if (parentBoneId < -1 || parentBoneId >= (int32)i)
+					{
+						Throw(0, "Binary cache: parent of bone %u was %d", i, parentBoneId);
+					}
+
+					auto j = model.boneNameToIndex.insert(r.Name(), (int32)i);
+					if (!j.second)
+					{
+						Throw(0, "Binary cache: bone %u has the same name as bone %d", i, j.first->second);
+					}
+
+					bone.boneId = (int32)i;
+					bone.parentBoneId = parentBoneId;
+					bone.boneName = j.first->first;
+					ReadTransformBinary(r, bone.transform);
+				}
+
+				uint32 nLods = r.Count(MIN_LOD_BYTES, "LOD count");
+				if (nLods < 1)
+				{
+					Throw(0, "Binary cache: no LODs");
+				}
+
+				model.lods.resize(nLods);
+
+				for (uint32 i = 0; i < nLods; i++)
+				{
+					ReadLodBinary(r, model.lods[i], nBones);
+				}
+			}
+
+			static void ReadLodBinary(Cache::ByteReader& r, LOD& lod, uint32 nBones)
+			{
+				uint32 nVertices = r.Count(MIN_VERTEX_BYTES, "vertex count");
+				if (nVertices < 1)
+				{
+					Throw(0, "Binary cache: no vertices");
+				}
+
+				lod.vertices.resize(nVertices);
+
+				for (uint32 i = 0; i < nVertices; i++)
+				{
+					Vertex& v = lod.vertices[i];
+					r.Floats(&v.position.x, 3);
+					r.Floats(&v.uv.x, 2);
+					r.Floats(&v.tangent.x, 3);
+					r.Floats(&v.bitangent.x, 3);
+					r.Floats(&v.normal.x, 3);
+					v.colour.red = r.U8();
+					v.colour.green = r.U8();
+					v.colour.blue = r.U8();
+					v.colour.alpha = r.U8();
+
+					uint32 nInfluences = r.U8();
+					if (nInfluences < 1 || nInfluences > (uint32)Vertex::MAX_INFLUENCES)
+					{
+						Throw(0, "Binary cache: %u influences in vertex %u", nInfluences, i);
+					}
+
+					// 12 influences of 8 bytes at most, so the sum cannot overflow an int32 when each weight is capped at 100,000
+					int32 weightSum = 0;
+					for (uint32 k = 0; k < nInfluences; k++)
+					{
+						int32 boneId = r.I32();
+						int32 weight = r.I32();
+						if (boneId < 0 || (uint32)boneId >= nBones)
+						{
+							Throw(0, "Binary cache: bone %d in vertex %u", boneId, i);
+						}
+						if (weight < 0 || weight > 100'000)
+						{
+							Throw(0, "Binary cache: weight %d in vertex %u", weight, i);
+						}
+						weightSum += weight;
+						v.influences[k] = { boneId, weight };
+					}
+
+					if (weightSum == 0)
+					{
+						Throw(0, "Binary cache: weights of vertex %u sum to zero", i);
+					}
+				}
+
+				uint32 nSections = r.Count(MIN_SECTION_BYTES, "section count");
+				if (nSections < 1)
+				{
+					Throw(0, "Binary cache: no sections");
+				}
+
+				lod.sections.resize(nSections);
+
+				for (uint32 i = 0; i < nSections; i++)
+				{
+					Section& section = lod.sections[i];
+					section.dollModelMaterialId = r.I32();
+					if (section.dollModelMaterialId < 0)
+					{
+						Throw(0, "Binary cache: material %d in section %u", section.dollModelMaterialId, i);
+					}
+
+					uint32 nTriangles = r.Count(MIN_TRIANGLE_BYTES, "triangle count");
+					section.triangles.resize(nTriangles);
+
+					for (uint32 k = 0; k < nTriangles; k++)
+					{
+						int32 a = r.I32();
+						int32 b = r.I32();
+						int32 c = r.I32();
+						if ((uint32)a >= nVertices || (uint32)b >= nVertices || (uint32)c >= nVertices)
+						{
+							Throw(0, "Binary cache: triangle %u of section %u has a vertex index out of range", k, i);
+						}
+						section.triangles[k] = { a, b, c };
+					}
+				}
+			}
+
+			void ReadBinary(Cache::ByteReader& r)
+			{
+				uint32 nSubModels = r.U32();
+				if (nSubModels != 2)
+				{
+					Throw(0, "Binary cache: expecting 2 sub-models, found %u", nSubModels);
+				}
+
+				ReadSubModelBinary(r, subModels[0]);
+				ReadSubModelBinary(r, subModels[1]);
+			}
+
+			static void WriteTransformBinary(Cache::ByteWriter& w, const Transform& t)
+			{
+				w.Floats(&t.rotation.v.x, 4);
+				w.Floats(&t.scale.x, 3);
+				w.Floats(&t.translation.x, 3);
+			}
+
+			static void WriteSubModelBinary(Cache::ByteWriter& w, const SubModel& model)
+			{
+				w.Count(model.bones.size());
+				for (const Bone& bone : model.bones)
+				{
+					w.I32(bone.parentBoneId);
+					w.Name(bone.boneName);
+					WriteTransformBinary(w, bone.transform);
+				}
+
+				w.Count(model.lods.size());
+				for (const LOD& lod : model.lods)
+				{
+					w.Count(lod.vertices.size());
+					for (const Vertex& v : lod.vertices)
+					{
+						w.Floats(&v.position.x, 3);
+						w.Floats(&v.uv.x, 2);
+						w.Floats(&v.tangent.x, 3);
+						w.Floats(&v.bitangent.x, 3);
+						w.Floats(&v.normal.x, 3);
+						w.U8(v.colour.red);
+						w.U8(v.colour.green);
+						w.U8(v.colour.blue);
+						w.U8(v.colour.alpha);
+
+						// The influences in use are those up to the last that is not {0,0}, which are all that the s-expression loader fills in
+						uint32 nInfluences = 1;
+						for (uint32 k = 0; k < (uint32)Vertex::MAX_INFLUENCES; k++)
+						{
+							if (v.influences[k].boneId != 0 || v.influences[k].weight != 0)
+							{
+								nInfluences = k + 1;
+							}
+						}
+
+						w.U8((uint8)nInfluences);
+						for (uint32 k = 0; k < nInfluences; k++)
+						{
+							w.I32(v.influences[k].boneId);
+							w.I32(v.influences[k].weight);
+						}
+					}
+
+					w.Count(lod.sections.size());
+					for (const Section& section : lod.sections)
+					{
+						w.I32(section.dollModelMaterialId);
+						w.Count(section.triangles.size());
+						for (const Triangle& t : section.triangles)
+						{
+							w.I32(t.A);
+							w.I32(t.B);
+							w.I32(t.C);
+						}
+					}
+				}
+			}
+
+			void WriteBinary(Cache::ByteWriter& w) const
+			{
+				w.U32((uint32)subModels.size());
+				for (const SubModel& model : subModels)
+				{
+					WriteSubModelBinary(w, model);
+				}
+			}
 		};
 
 		struct DollLoader : IDollLoaderSupervisor
@@ -737,6 +991,81 @@ namespace Rococo::Dolls
 						nameToDollModel.erase(i.first);
 						throw;
 					}
+				}
+
+				return *i.first->second;
+			}
+
+			AutoFree<IExpandingBuffer> ioBuffer;
+
+			struct DollCodec : Cache::IAssetCodec
+			{
+				DollLoader& loader;
+				cstr sourceName;
+				IdDollModel id;
+				AutoFree<DollModel> doll;
+
+				DollCodec(DollLoader& _loader, cstr _sourceName, IdDollModel _id) : loader(_loader), sourceName(_sourceName), id(_id) {}
+
+				void ParseText(fstring s_expression) override
+				{
+					doll = loader.CreateNewDoll(s_expression, sourceName, id);
+				}
+
+				void ReadBinary(Cache::ByteReader& payload) override
+				{
+					doll = new DollModel(id);
+					doll->ReadBinary(payload);
+				}
+
+				void WriteBinary(Cache::ByteWriter& payload) override
+				{
+					doll->WriteBinary(payload);
+				}
+
+				void Discard() override
+				{
+					doll = nullptr;
+				}
+			};
+
+			IDollModel& LoadFromPingPath(cstr pingPath, IO::IInstallation& installation, int64 maxSourceLength, Rococo::Function<void(const IDollModel&)> onLoad, CacheOutcome* outcome) override
+			{
+				if (pingPath == nullptr || *pingPath == 0)
+				{
+					Throw(0, "%s: blank pingPath supplied", __FUNCTION__);
+				}
+
+				auto i = nameToDollModel.insert(pingPath, nullptr);
+				if (!i.second)
+				{
+					if (outcome) *outcome = CacheOutcome::AlreadyLoaded;
+					return *i.first->second;
+				}
+
+				try
+				{
+					if (!ioBuffer)
+					{
+						ioBuffer = CreateExpandingBuffer(64_kilobytes);
+					}
+
+					static const Cache::AssetKind kind = { Cache::DOLL_MAGIC, L".doll.s" };
+					DollCodec codec(*this, i.first->first, IdDollModel((int32)(dollModels.size() + 1)));
+					CacheOutcome result = Cache::AcquireAsset(pingPath, installation, maxSourceLength, kind, *ioBuffer, codec);
+
+					codec.doll->name = i.first->first;
+					i.first->second = codec.doll;
+					onLoad(*codec.doll);
+					dollModels.push_back(codec.doll);
+					codec.doll.Detach();
+
+					if (outcome) *outcome = result;
+				}
+				catch (...)
+				{
+					nameToDollModel.erase(i.first);
+					throw;
 				}
 
 				return *i.first->second;

@@ -40,6 +40,7 @@
 #include <string.h>
 
 #include <unordered_set>
+#include <vector>
 
 #include "sexy.stdstrings.h"
 
@@ -80,30 +81,31 @@ namespace Rococo
 		va_list args;
 		va_start(args, format);
 
-		char stackBuffer[256];
+		// vsnprintf reports the number of characters that the full text needs, so text too long for the stack buffer can be formatted again into a buffer that fits. A copy of args is needed for the second pass.
+		va_list argsForHeap;
+		va_copy(argsForHeap, args);
 
-		va_list argsCopy;
-		va_copy(argsCopy, args);
-		int nChars = vsnprintf(stackBuffer, sizeof(stackBuffer), format, argsCopy);
-		va_end(argsCopy);
+		char stackBuffer[1024];
+		int nChars = vsnprintf(stackBuffer, sizeof(stackBuffer), format, args);
+		va_end(args);
 
 		if (nChars < 0)
 		{
-			va_end(args);
-			Throw(0, "Error formatting text for %s", filename);
+			va_end(argsForHeap);
+			Throw(0, "Error formatting text to append to %s", filename);
 		}
 
-		const char* text = stackBuffer;
 		std::vector<char> heapBuffer;
+		const char* text = stackBuffer;
 
 		if ((size_t)nChars >= sizeof(stackBuffer))
 		{
 			heapBuffer.resize((size_t)nChars + 1);
-			vsnprintf(heapBuffer.data(), heapBuffer.size(), format, args);
+			vsnprintf(heapBuffer.data(), heapBuffer.size(), format, argsForHeap);
 			text = heapBuffer.data();
 		}
 
-		va_end(args);
+		va_end(argsForHeap);
 
 		DWORD nBytesWritten = 0;
 		if (!WriteFile(hFile, text, (DWORD)nChars, &nBytesWritten, NULL))

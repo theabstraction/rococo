@@ -54,3 +54,6 @@ out/
 sharpmake/generated/
 *.sxh.inl
 *_sxh.sxy*.zip
+*.doll.bin
+*.anim.bin
+dolls.cache.test.content/

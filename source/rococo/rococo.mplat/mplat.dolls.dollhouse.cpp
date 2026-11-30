@@ -127,7 +127,6 @@ namespace Rococo::Dolls
 			IRenderer& renderer;
 			IMeshBuilder& meshes;
 			IDollLoader& dollLoader;
-			AutoFree<IExpandingBuffer> dollBuffer;
 			IECS& ecs;
 			AutoFree<IDollAnimationLoaderSupervisor> animationLoader = CreateDollAnimationLoader();
 			AutoFree<IAnimationPortfolioLibrarySupervisor> portfolios = CreateAnimationPortfolioLibrary();
@@ -136,7 +135,6 @@ namespace Rococo::Dolls
 
 			DollHouseImpl(IRenderer& _renderer, IMeshBuilder& _meshes, IDollLoader& _dollLoader, IECS& _ecs) : renderer(_renderer), meshes(_meshes), dollLoader(_dollLoader), ecs(_ecs)
 			{
-				dollBuffer = CreateExpandingBuffer(32_megabytes);
 			}
 
 			void Free() override
@@ -503,10 +501,8 @@ namespace Rococo::Dolls
 					return existing->Duration();
 				}
 
-				renderer.Installation().LoadResource(canPath, *dollBuffer, 256_megabytes);
-
-				fstring s_expression = { (cstr)dollBuffer->GetData(), (int32)dollBuffer->Length() };
-				auto& animation = animationLoader->LoadFromSExprString(s_expression, canPath, [](const IDollAnimation&) {});
+				// Loads the .anim.bin beside the source if it is current, otherwise parses the source and writes the .anim.bin
+				auto& animation = animationLoader->LoadFromPingPath(canPath, renderer.Installation(), 256_megabytes, [](const IDollAnimation&) {});
 				return animation.Duration();
 			}
 
@@ -659,11 +655,8 @@ namespace Rococo::Dolls
 				auto* existingDoll = dollLoader.Find(canPath);
 				if (!existingDoll)
 				{
-					renderer.Installation().LoadResource(canPath, *dollBuffer, 256_megabytes);
-
-					fstring s_expression = { (cstr)dollBuffer->GetData(), (int32)dollBuffer->Length() };
-
-					auto& doll = dollLoader.LoadFromSExprString(s_expression, canPath,
+					// Loads the .doll.bin beside the source if it is current, otherwise parses the source and writes the .doll.bin
+					auto& doll = dollLoader.LoadFromPingPath(canPath, renderer.Installation(), 256_megabytes,
 						[this](const IDollModel& model)
 						{
 							MapToRenderer(model);

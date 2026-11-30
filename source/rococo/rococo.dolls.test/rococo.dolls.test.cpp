@@ -7,10 +7,13 @@
 #include <string.h>
 #include <math.h>
 #include <map>
+#include <limits>
+#include <wchar.h>
 #include <vector>
 #include <rococo.strings.h>
 #include <rococo.maths.h>
 #include <rococo.functional.h>
+#include "../rococo.dolls/rococo.dolls.cache.h" // private to rococo.dolls, but ByteReader and ByteWriter are inline, so they can be tested directly
 
 namespace Rococo
 {
@@ -1821,6 +1824,1614 @@ void TestPlayback(const IDollModel& doll)
 	TestPortfolios(doll, *dance);
 }
 
+// ---- Binary cache of .doll.s and .anim.s ----
+// These tests write into a folder in the working directory, using an installation whose content folder is that folder, so they never touch the real content.
+
+namespace CacheTests
+{
+	const char* const CONTENT_FOLDER = "dolls.cache.test.content";
+
+	const uint32 DOLL_MAGIC = 0x424C4452;
+	const uint32 ANIM_MAGIC = 0x4D4E4152;
+	const uint32 BYTE_ORDER_MARK = 0x01020304;
+	const uint32 FORMAT_VERSION = 1;
+	const size_t HEADER_SIZE = 40;
+
+	// A second source of truth for the layout guard in the header: the sizes of the public structs the binary is derived from
+	uint32 LayoutGuard()
+	{
+		return ((uint32)sizeof(Geometry::Vertex) << 16) | ((uint32)sizeof(Geometry::Bone) << 8) | (uint32)sizeof(Animation::Frame);
+	}
+
+	// Builds files byte by byte, independently of the code under test
+	struct Bytes
+	{
+		std::vector<uint8> v;
+
+		void Raw(const void* p, size_t n) { const uint8* b = (const uint8*)p; v.insert(v.end(), b, b + n); }
+		void U8(uint8 x) { v.push_back(x); }
+		void U16(uint16 x) { Raw(&x, 2); }
+		void U32(uint32 x) { Raw(&x, 4); }
+		void I32(int32 x) { Raw(&x, 4); }
+		void U64(uint64 x) { Raw(&x, 8); }
+		void F32(float x) { Raw(&x, 4); }
+		void F32s(std::initializer_list<float> xs) { for (float x : xs) F32(x); }
+		void Name(cstr s) { U16((uint16)strlen(s)); Raw(s, strlen(s)); }
+	};
+
+	Bytes MakeFile(uint32 magic, const IO::FileStamp& source, const Bytes& payload)
+	{
+		Bytes f;
+		f.U32(magic);
+		f.U32(BYTE_ORDER_MARK);
+		f.U32(FORMAT_VERSION);
+		f.U32(LayoutGuard());
+		f.U64(source.length);
+		f.U64(source.writeTime);
+		f.U64(payload.v.size());
+		f.Raw(payload.v.data(), payload.v.size());
+		return f;
+	}
+
+	struct Sandbox
+	{
+		AutoFree<IO::IOSSupervisor> ios = IO::GetIOS();
+		AutoFree<IO::IInstallationSupervisor> installation;
+		AutoFree<IExpandingBuffer> buffer = CreateExpandingBuffer(1_megabytes);
+
+		Sandbox()
+		{
+			char sep[2] = { IO::GetFileSeparator(), 0 };
+			char path[260];
+
+			WideFilePath dir;
+			Assign(dir, CONTENT_FOLDER);
+			IO::CreateDirectoryFolder(dir);
+
+			SafeFormat(path, sizeof path, "%s%smodels", CONTENT_FOLDER, sep);
+			Assign(dir, path);
+			IO::CreateDirectoryFolder(dir);
+
+			SafeFormat(path, sizeof path, "%s%smodels%sanimation", CONTENT_FOLDER, sep, sep);
+			Assign(dir, path);
+			IO::CreateDirectoryFolder(dir);
+
+			SafeFormat(path, sizeof path, "%s%s", CONTENT_FOLDER, sep);
+			WideFilePath content;
+			Assign(content, path);
+			installation = IO::CreateInstallationDirect(content, *ios);
+		}
+
+		WideFilePath SysPath(cstr pingPath)
+		{
+			WideFilePath p;
+			installation->ConvertPingPathToSysPath(pingPath, p);
+			return p;
+		}
+
+		// The sys path of the binary beside a source, ping path or sys path
+		WideFilePath BinaryPathOf(cstr pingPath)
+		{
+			WideFilePath p = SysPath(pingPath);
+			size_t len = wcslen(p.buf);
+			p.buf[len - 1] = L'b';
+			p.buf[len] = L'i';
+			p.buf[len + 1] = L'n';
+			p.buf[len + 2] = 0;
+			return p;
+		}
+
+		void Write(crwstr path, const void* data, size_t n)
+		{
+			IO::SaveBinaryFile(path, (const uint8*)data, n);
+		}
+
+		void WriteText(cstr pingPath, const HString& text)
+		{
+			Write(SysPath(pingPath), text.c_str(), text.length());
+		}
+
+		void WriteBytes(crwstr path, const Bytes& b)
+		{
+			Write(path, b.v.data(), b.v.size());
+		}
+
+		// Copies a file of the real content into the sandbox
+		void CopyFromRealContent(cstr realPingPath, cstr pingPath)
+		{
+			AutoFree<IO::IOSSupervisor> realOS = IO::GetIOS();
+			AutoFree<IO::IInstallationSupervisor> real = IO::CreateInstallation(L"content.indicator.txt", *realOS);
+			AutoFree<IExpandingBuffer> data = CreateExpandingBuffer(32_megabytes);
+			real->LoadResource(realPingPath, *data, 256_megabytes);
+			Write(SysPath(pingPath), data->GetData(), data->Length());
+		}
+
+		std::vector<uint8> Read(crwstr path)
+		{
+			ios->LoadAbsolute(path, *buffer, 1024_megabytes);
+			const uint8* data = (const uint8*)buffer->GetData();
+			return std::vector<uint8>(data, data + buffer->Length());
+		}
+
+		IO::FileStamp Stamp(crwstr path)
+		{
+			IO::FileStamp stamp;
+			if (!IO::TryGetFileStamp(path, stamp)) Throw(0, "Could not stamp %ls", path);
+			return stamp;
+		}
+
+		void SetTime(crwstr path, uint64 t)
+		{
+			if (!IO::TrySetFileWriteTime(path, t)) Throw(0, "Could not set the time of %ls", path);
+		}
+
+		bool Exists(crwstr path)
+		{
+			IO::FileStamp stamp;
+			return IO::TryGetFileStamp(path, stamp);
+		}
+
+		void Delete(crwstr path)
+		{
+			if (Exists(path)) VALIDATE(IO::TryDeleteFile(path));
+		}
+	};
+
+	const uint64 ONE_SECOND = 10'000'000ull;
+
+	void AppendTmp(WideFilePath& path)
+	{
+		size_t len = wcslen(path.buf);
+		const wchar_t* ext = L".tmp";
+		for (size_t i = 0; i < 5; i++) path.buf[len + i] = ext[i];
+	}
+
+	bool SameFloat(float a, float b) { return memcmp(&a, &b, sizeof(float)) == 0; }
+
+	bool SameBytes(const void* a, const void* b, size_t n) { return memcmp(a, b, n) == 0; }
+
+	// Exact comparison of everything the interfaces expose
+	bool SameDoll(const IDollModel& a, const IDollModel& b)
+	{
+		if (!Eq(a.Name(), b.Name()) || a.SubModelCount() != b.SubModelCount()) return false;
+
+		for (int32 m = 0; m < a.SubModelCount(); m++)
+		{
+			auto& x = a.GetSubModel(m);
+			auto& y = b.GetSubModel(m);
+			if (!Eq(x.Name(), y.Name())) return false;
+
+			auto xb = x.GetBoneArray();
+			auto yb = y.GetBoneArray();
+			if (xb.nElements != yb.nElements) return false;
+
+			for (size_t i = 0; i < xb.nElements; i++)
+			{
+				auto& p = xb.data[i];
+				auto& q = yb.data[i];
+				if (p.boneId != q.boneId || p.parentBoneId != q.parentBoneId || !Eq(p.boneName, q.boneName)) return false;
+				if (!SameBytes(&p.transform.rotation.v, &q.transform.rotation.v, 16)) return false;
+				if (!SameBytes(&p.transform.scale, &q.transform.scale, 12)) return false;
+				if (!SameBytes(&p.transform.translation, &q.transform.translation, 12)) return false;
+				if (x.GetBoneIndex(p.boneName) != (int32)i || y.GetBoneIndex(p.boneName) != (int32)i) return false;
+			}
+
+			if (x.GetLODCount() != y.GetLODCount()) return false;
+
+			for (int32 l = 0; l < x.GetLODCount(); l++)
+			{
+				auto& lx = x.Lod(l);
+				auto& ly = y.Lod(l);
+				auto vx = lx.GetVertexArray();
+				auto vy = ly.GetVertexArray();
+				if (vx.nElements != vy.nElements) return false;
+
+				for (size_t i = 0; i < vx.nElements; i++)
+				{
+					auto& p = vx.data[i];
+					auto& q = vy.data[i];
+					if (!SameBytes(&p.position, &q.position, 12) || !SameBytes(&p.uv, &q.uv, 8) || !SameBytes(&p.tangent, &q.tangent, 12)) return false;
+					if (!SameBytes(&p.bitangent, &q.bitangent, 12) || !SameBytes(&p.normal, &q.normal, 12)) return false;
+					if (p.colour.red != q.colour.red || p.colour.green != q.colour.green || p.colour.blue != q.colour.blue || p.colour.alpha != q.colour.alpha) return false;
+					for (int k = 0; k < Geometry::Vertex::MAX_INFLUENCES; k++)
+					{
+						if (p.influences[k].boneId != q.influences[k].boneId || p.influences[k].weight != q.influences[k].weight) return false;
+					}
+				}
+
+				if (lx.GetSectionCount() != ly.GetSectionCount()) return false;
+
+				for (int32 sIndex = 0; sIndex < lx.GetSectionCount(); sIndex++)
+				{
+					auto& sx = lx.GetSection(sIndex);
+					auto& sy = ly.GetSection(sIndex);
+					if (sx.MaterialIndex() != sy.MaterialIndex()) return false;
+					auto tx = sx.GetTriangleArray();
+					auto ty = sy.GetTriangleArray();
+					if (tx.nElements != ty.nElements) return false;
+					if (tx.nElements > 0 && !SameBytes(tx.data, ty.data, tx.nElements * sizeof(Geometry::Triangle))) return false;
+				}
+			}
+		}
+
+		return true;
+	}
+
+	bool SameAnimation(const IDollAnimation& a, const IDollAnimation& b)
+	{
+		if (!Eq(a.Name(), b.Name()) || !Eq(a.SequenceName(), b.SequenceName())) return false;
+		if (!SameFloat(a.Duration(), b.Duration()) || !SameFloat(a.FramesPerSecond(), b.FramesPerSecond())) return false;
+		if (a.FrameCount() != b.FrameCount() || a.ChannelCount() != b.ChannelCount()) return false;
+
+		for (int32 c = 0; c < a.ChannelCount(); c++)
+		{
+			auto& x = a.GetChannel(c);
+			auto& y = b.GetChannel(c);
+			if (!Eq(x.BoneName(), y.BoneName())) return false;
+			if (b.FindChannel(x.BoneName()) != &y || a.FindChannel(x.BoneName()) != &x) return false;
+
+			auto fx = x.GetFrameArray();
+			auto fy = y.GetFrameArray();
+			if (fx.nElements != fy.nElements) return false;
+
+			for (size_t i = 0; i < fx.nElements; i++)
+			{
+				if (!SameBytes(&fx.data[i].position, &fy.data[i].position, 12)) return false;
+				if (!SameBytes(&fx.data[i].rotation.v, &fy.data[i].rotation.v, 16)) return false;
+				if (!SameBytes(&fx.data[i].scale, &fy.data[i].scale, 12)) return false;
+			}
+		}
+
+		return true;
+	}
+
+	// What a binary that the loader accepted must satisfy, whatever the bytes were. These are the conditions that keep the consumers of the data inside their arrays
+	bool DollIsSafe(const IDollModel& doll)
+	{
+		if (doll.SubModelCount() != 2) return false;
+
+		for (int32 m = 0; m < 2; m++)
+		{
+			auto& model = doll.GetSubModel(m);
+			auto bones = model.GetBoneArray();
+			if (bones.nElements < 1 || bones.nElements > 1024) return false;
+
+			for (size_t i = 0; i < bones.nElements; i++)
+			{
+				if (bones.data[i].boneId != (int32)i) return false;
+				if (bones.data[i].parentBoneId < -1 || bones.data[i].parentBoneId >= (int32)i) return false;
+				if (bones.data[i].boneName == nullptr || *bones.data[i].boneName == 0) return false;
+				if (model.GetBoneIndex(bones.data[i].boneName) != (int32)i) return false;
+			}
+
+			if (model.GetLODCount() < 1) return false;
+
+			for (int32 l = 0; l < model.GetLODCount(); l++)
+			{
+				auto vertices = model.Lod(l).GetVertexArray();
+				if (vertices.nElements < 1) return false;
+
+				for (size_t i = 0; i < vertices.nElements; i++)
+				{
+					int64 sum = 0;
+					for (int k = 0; k < Geometry::Vertex::MAX_INFLUENCES; k++)
+					{
+						auto& inf = vertices.data[i].influences[k];
+						if (inf.weight < 0 || inf.weight > 100'000) return false;
+						if (inf.boneId < 0 || inf.boneId >= (int32)bones.nElements) return false;
+						sum += inf.weight;
+					}
+					if (sum == 0) return false;
+				}
+
+				if (model.Lod(l).GetSectionCount() < 1) return false;
+
+				for (int32 sIndex = 0; sIndex < model.Lod(l).GetSectionCount(); sIndex++)
+				{
+					auto& section = model.Lod(l).GetSection(sIndex);
+					if (section.MaterialIndex() < 0) return false;
+					auto tris = section.GetTriangleArray();
+					for (size_t t = 0; t < tris.nElements; t++)
+					{
+						auto& tri = tris.data[t];
+						if (tri.A < 0 || tri.B < 0 || tri.C < 0 || (size_t)tri.A >= vertices.nElements || (size_t)tri.B >= vertices.nElements || (size_t)tri.C >= vertices.nElements) return false;
+					}
+				}
+			}
+		}
+
+		return true;
+	}
+
+	bool AnimationIsSafe(const IDollAnimation& anim)
+	{
+		if (!(anim.Duration() > 0) || !isfinite(anim.Duration()) || !isfinite(anim.FramesPerSecond()) || anim.FramesPerSecond() < 0) return false;
+		if (anim.FrameCount() < 1 || anim.FrameCount() > 65'536) return false;
+		if (anim.FrameCount() > 1 && !(anim.FramesPerSecond() > 0)) return false;
+		if (anim.ChannelCount() < 1 || anim.ChannelCount() > 1024) return false;
+
+		for (int32 c = 0; c < anim.ChannelCount(); c++)
+		{
+			auto& channel = anim.GetChannel(c);
+			if (channel.BoneName() == nullptr || *channel.BoneName() == 0) return false;
+			if (anim.FindChannel(channel.BoneName()) != &channel) return false;
+			size_t n = channel.GetFrameArray().nElements;
+			if (n != 0 && n != 1 && n != (size_t)anim.FrameCount()) return false;
+			for (size_t i = 0; i < n; i++)
+			{
+				const float* f = &channel.GetFrameArray().data[i].position.x;
+				if (!isfinite(f[0]) || !isfinite(f[1]) || !isfinite(f[2])) return false;
+			}
+		}
+
+		return true;
+	}
+
+	// ---- A tiny doll, as text and as the bytes that the binary of it must have ----
+
+	HString TinyDollText()
+	{
+		AutoFree<IDynamicStringBuilder> dsb = CreateDynamicStringBuilder(64_kilobytes);
+		auto& sb = dsb->Builder();
+		sb << "(Sexy.Doll (Version 1.0.0.0) (Units metres) (Space local)\n";
+		for (cstr name : { "Body", "Face" })
+		{
+			sb << "(" << name << " (Bones 2\n"
+				"(Bone 0 root child-of -1 (Transform (Scale 1 1 1)(Rotn 0 0 0 1)(Tran 0 0 0)))\n"
+				"(Bone 1 tip child-of 0 (Transform (Scale 2 1 0.5)(Rotn 0.5 0.5 0.5 0.5)(Tran 0 0.5 -0.25))))\n"
+				"(LODs 1 (LOD 0 (Vertices 3\n"
+				"(Vertex 0 (Pos 0 0 0)(Tan 1 0 0)(BiT 0 1 0)(Nor 0 0 1)(RGBA 255 255 255 255)(UV 0 0)(Influences (1 100)))\n"
+				"(Vertex 1 (Pos 1 0 0.25)(Tan 1 0 0)(BiT 0 1 0)(Nor 0 0 1)(RGBA 1 2 3 4)(UV 1 0)(Influences (0 50)(1 50)))\n"
+				"(Vertex 2 (Pos 0 1 -0.5)(Tan 1 0 0)(BiT 0 1 0)(Nor 0 0 1)(RGBA 255 0 0 255)(UV 0.5 1)(Influences (1 100)(0 0)(0 0)(1 7)))\n"
+				")\n"
+				"(Sections 1 (Section 0 material 3 (Triangles 1 (0 1 2)))))))\n";
+		}
+		sb << ")";
+		return HString((*sb).buffer);
+	}
+
+	// Things that can be wrong with a tiny doll binary. The defaults are a valid binary
+	struct DollTweaks
+	{
+		uint32 subModels = 2;
+		uint32 boneCount = 2;
+		int32 parent1 = 0;
+		cstr name0 = "root";
+		cstr name1 = "tip";
+		uint16 name1LengthField = 0; // 0 means as long as the name
+		uint32 lodCount = 1;
+		uint32 vertexCount = 3;
+		uint32 influences2 = 4;  // the influence count of vertex 2
+		int32 bone2 = 1;         // the first bone of vertex 2
+		int32 weight2 = 100;
+		uint32 sectionCount = 1;
+		int32 material = 3;
+		uint32 triangleCount = 1;
+		int32 a = 0;
+		int32 b = 1;
+		int32 c = 2;
+		float posX = 0;
+		uint32 trailing = 0;
+		bool cutPayload = false; // removes the last 4 bytes of the payload
+		uint32 extraBones = 0;   // bones after the tip, each a child of the root. boneCount has to be set to agree
+		bool emptyLod = false;   // a first LOD with no vertices and a section with no triangles. Set lodCount to 2
+		bool noSections = false; // a LOD with vertices and no sections
+		bool zeroWeights = false;
+	};
+
+	void AddTinyDollSubModel(Bytes& p, const DollTweaks& t)
+	{
+		p.U32(t.boneCount);
+		p.I32(-1);
+		p.Name(t.name0);
+		p.F32s({ 0, 0, 0, 1, 1, 1, 1, 0, 0, 0 });
+		p.I32(t.parent1);
+		p.U16(t.name1LengthField != 0 ? t.name1LengthField : (uint16)strlen(t.name1));
+		p.Raw(t.name1, strlen(t.name1));
+		p.F32s({ 0.5f, 0.5f, 0.5f, 0.5f, 2, 1, 0.5f, 0, 0.5f, -0.25f });
+
+		for (uint32 i = 0; i < t.extraBones; i++)
+		{
+			char name[32];
+			SafeFormat(name, sizeof name, "x%u", i);
+			p.I32(0);
+			p.Name(name);
+			p.F32s({ 0, 0, 0, 1, 1, 1, 1, 0, 0, 0 });
+		}
+
+		p.U32(t.lodCount);
+		if (t.lodCount == 0)
+		{
+			return;
+		}
+
+		if (t.emptyLod)
+		{
+			// The first LOD has no vertices and a section without triangles. A good LOD follows, so that the file is long enough for the count of LODs
+			p.U32(0);
+			p.U32(1);
+			p.I32(t.material);
+			p.U32(0);
+		}
+
+		p.U32(t.vertexCount);
+
+		// Vertex 0
+		p.F32s({ 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1 });
+		p.U8(255); p.U8(255); p.U8(255); p.U8(255);
+		p.U8(1); p.I32(1); p.I32(100);
+
+		// Vertex 1
+		p.F32s({ 1, 0, 0.25f, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1 });
+		p.U8(1); p.U8(2); p.U8(3); p.U8(4);
+		p.U8(2); p.I32(0); p.I32(50); p.I32(1); p.I32(50);
+
+		// Vertex 2
+		p.F32s({ t.posX, 1, -0.5f, 0.5f, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1 });
+		p.U8(255); p.U8(0); p.U8(0); p.U8(255);
+		p.U8((uint8)t.influences2);
+		const int32 pairs[4][2] = { { t.bone2, t.weight2 }, { 0, 0 }, { 0, 0 }, { 1, t.zeroWeights ? 0 : 7 } };
+		for (uint32 k = 0; k < t.influences2; k++)
+		{
+			if (k < 4) { p.I32(pairs[k][0]); p.I32(pairs[k][1]); }
+			else { p.I32(1); p.I32(1); } // valid influences beyond the twelve that a vertex can hold
+		}
+
+		if (t.noSections)
+		{
+			p.U32(0);
+			return;
+		}
+
+		p.U32(t.sectionCount);
+		p.I32(t.material);
+		p.U32(t.triangleCount);
+		p.I32(t.a); p.I32(t.b); p.I32(t.c);
+	}
+
+	Bytes TinyDollPayload(const DollTweaks& t)
+	{
+		Bytes p;
+		p.U32(t.subModels);
+		AddTinyDollSubModel(p, t);
+		AddTinyDollSubModel(p, t);
+		for (uint32 i = 0; i < t.trailing; i++) p.U8(0xAB);
+		if (t.cutPayload) p.v.resize(p.v.size() - 4);
+		return p;
+	}
+
+	// ---- A tiny animation ----
+
+	HString TinyAnimText(cstr duration = "1.0")
+	{
+		AutoFree<IDynamicStringBuilder> dsb = CreateDynamicStringBuilder(64_kilobytes);
+		auto& sb = dsb->Builder();
+		sb << "(Sexy.DollAnimation (Version 1.0.0.0)(Units metres)(Name Small)(Duration " << duration << ")\n"
+			"(Bones 3 (Bone root)\n"
+			"(Bone pelvis (Frame 0 (Pos 0 0 0)(Rot 0 0 0 1)(Scale 1 1 1))(Frame 1 (Pos 0.25 0 0)(Rot 0 0 0 1)(Scale 1 1 1))(Frame 2 (Pos 0.5 0 0)(Rot 0 0 0 1)(Scale 1 1 1)))\n"
+			"(Bone spine_01 (Frame 0 (Pos 0 0.125 0)(Rot 0 0 1 0)(Scale 2 3 4))))\n"
+			")";
+		return HString((*sb).buffer);
+	}
+
+	struct AnimTweaks
+	{
+		cstr sequence = "Small";
+		uint16 sequenceLengthField = 0;
+		float duration = 1.0f;
+		float fps = 2.0f;
+		uint32 frames = 3;
+		uint32 channels = 3;
+		cstr name1 = "pelvis";
+		uint32 keys1 = 3;        // the declared key count of the channel. At most three keys are written
+		float posX = 0.5f;
+		uint32 trailing = 0;
+		uint32 extraChannels = 0; // channels without keys after the last. channels has to be set to agree
+	};
+
+	Bytes TinyAnimPayload(const AnimTweaks& t)
+	{
+		Bytes p;
+		p.U16(t.sequenceLengthField != 0 ? t.sequenceLengthField : (uint16)strlen(t.sequence));
+		p.Raw(t.sequence, strlen(t.sequence));
+		p.F32(t.duration);
+		p.F32(t.fps);
+		p.U32(t.frames);
+		p.U32(t.channels);
+
+		p.Name("root");
+		p.U32(0);
+
+		p.Name(t.name1);
+		p.U32(t.keys1);
+		if (t.keys1 >= 1) p.F32s({ 0, 0, 0, 0, 0, 0, 1, 1, 1, 1 });
+		if (t.keys1 >= 2) p.F32s({ 0.25f, 0, 0, 0, 0, 0, 1, 1, 1, 1 });
+		if (t.keys1 >= 3) p.F32s({ t.posX, 0, 0, 0, 0, 0, 1, 1, 1, 1 });
+
+		p.Name("spine_01");
+		p.U32(1);
+		p.F32s({ 0, 0.125f, 0, 0, 0, 1, 0, 2, 3, 4 });
+
+		for (uint32 i = 0; i < t.extraChannels; i++)
+		{
+			char name[32];
+			SafeFormat(name, sizeof name, "c%u", i);
+			p.Name(name);
+			p.U32(0);
+		}
+
+		for (uint32 i = 0; i < t.trailing; i++) p.U8(0xAB);
+		return p;
+	}
+
+	// ---- Loading helpers ----
+
+	IDollModel& LoadDollCached(IDollLoader& loader, Sandbox& sb, cstr pingPath, CacheOutcome& outcome, int* nOnLoad = nullptr)
+	{
+		return loader.LoadFromPingPath(pingPath, *sb.installation, 256_megabytes, [nOnLoad](const IDollModel&) { if (nOnLoad) (*nOnLoad)++; }, &outcome);
+	}
+
+	IDollAnimation& LoadAnimationCached(IDollAnimationLoader& loader, Sandbox& sb, cstr pingPath, CacheOutcome& outcome, int* nOnLoad = nullptr)
+	{
+		return loader.LoadFromPingPath(pingPath, *sb.installation, 256_megabytes, [nOnLoad](const IDollAnimation&) { if (nOnLoad) (*nOnLoad)++; }, &outcome);
+	}
+
+	// The reference: what the s-expression loader makes of the text
+	struct DollReference
+	{
+		AutoFree<IDollLoaderSupervisor> loader = CreateDollLoader();
+		IDollModel* doll;
+		DollReference(const HString& text, cstr name)
+		{
+			doll = &loader->LoadFromSExprString(fstring{ text.c_str(), (int32)text.length() }, name, [](const IDollModel&) {});
+		}
+	};
+
+	struct AnimationReference
+	{
+		AutoFree<IDollAnimationLoaderSupervisor> loader = CreateDollAnimationLoader();
+		IDollAnimation* animation;
+		AnimationReference(const HString& text, cstr name)
+		{
+			animation = &loader->LoadFromSExprString(fstring{ text.c_str(), (int32)text.length() }, name, [](const IDollAnimation&) {});
+		}
+	};
+
+	// A fresh loader loads the doll at the ping path. Returns the outcome
+	CacheOutcome FreshDollLoad(Sandbox& sb, cstr pingPath, const IDollModel* expected, bool* safe = nullptr)
+	{
+		AutoFree<IDollLoaderSupervisor> loader = CreateDollLoader();
+		CacheOutcome outcome;
+		auto& doll = LoadDollCached(*loader, sb, pingPath, outcome);
+		if (safe) *safe = DollIsSafe(doll);
+		if (expected) VALIDATE(SameDoll(doll, *expected));
+		return outcome;
+	}
+
+	CacheOutcome FreshAnimationLoad(Sandbox& sb, cstr pingPath, const IDollAnimation* expected, bool* safe = nullptr)
+	{
+		AutoFree<IDollAnimationLoaderSupervisor> loader = CreateDollAnimationLoader();
+		CacheOutcome outcome;
+		auto& animation = LoadAnimationCached(*loader, sb, pingPath, outcome);
+		if (safe) *safe = AnimationIsSafe(animation);
+		if (expected) VALIDATE(SameAnimation(animation, *expected));
+		return outcome;
+	}
+
+	// ---- The binary for the tiny assets is the documented format, byte for byte, and loads back the same ----
+
+	void TestTinyDollCache(Sandbox& sb)
+	{
+		cstr ping = "!models/Tiny.doll.s";
+		HString text = TinyDollText();
+		sb.WriteText(ping, text);
+		WideFilePath bin = sb.BinaryPathOf(ping);
+		sb.Delete(bin);
+
+		DollReference reference(text, ping);
+
+		AutoFree<IDollLoaderSupervisor> loaderA = CreateDollLoader();
+		CacheOutcome outcome;
+		int nOnLoad = 0;
+		auto& a = LoadDollCached(*loaderA, sb, ping, outcome, &nOnLoad);
+		VALIDATE(outcome == CacheOutcome::BuiltBinary);
+		VALIDATE(nOnLoad == 1);
+		VALIDATE(a.Id().value == 1);
+		VALIDATE(Eq(a.Name(), ping));
+		VALIDATE(loaderA->Find(ping) == &a);
+		VALIDATE(loaderA->Find(a.Id()) == &a);
+		VALIDATE(SameDoll(a, *reference.doll));
+		VALIDATE(sb.Exists(bin));
+
+		// The same loader does not touch the files again
+		auto& again = LoadDollCached(*loaderA, sb, ping, outcome, &nOnLoad);
+		VALIDATE(outcome == CacheOutcome::AlreadyLoaded);
+		VALIDATE(&again == &a);
+		VALIDATE(nOnLoad == 1);
+
+		// The binary is the documented layout
+		IO::FileStamp sourceStamp = sb.Stamp(sb.SysPath(ping));
+		Bytes expectedFile = MakeFile(DOLL_MAGIC, sourceStamp, TinyDollPayload(DollTweaks()));
+		std::vector<uint8> actualFile = sb.Read(bin);
+		VALIDATE(actualFile == expectedFile.v);
+
+		// No temporary file is left behind
+		WideFilePath tmp = bin;
+		AppendTmp(tmp);
+		VALIDATE(!sb.Exists(tmp));
+
+		// A new loader gets the same doll without parsing
+		AutoFree<IDollLoaderSupervisor> loaderB = CreateDollLoader();
+		nOnLoad = 0;
+		auto& b = LoadDollCached(*loaderB, sb, ping, outcome, &nOnLoad);
+		VALIDATE(outcome == CacheOutcome::LoadedBinary);
+		VALIDATE(nOnLoad == 1);
+		VALIDATE(b.Id().value == 1);
+		VALIDATE(Eq(b.Name(), ping));
+		VALIDATE(loaderB->Find(ping) == &b);
+		VALIDATE(SameDoll(b, *reference.doll));
+		VALIDATE(DollIsSafe(b));
+
+		// The cache is keyed by ping path, so a doll loaded from text under that name is found
+		AutoFree<IDollLoaderSupervisor> loaderC = CreateDollLoader();
+		auto& c = loaderC->LoadFromSExprString(fstring{ text.c_str(), (int32)text.length() }, ping, [](const IDollModel&) {});
+		auto& d = LoadDollCached(*loaderC, sb, ping, outcome);
+		VALIDATE(outcome == CacheOutcome::AlreadyLoaded && &c == &d);
+	}
+
+	void TestTinyAnimationCache(Sandbox& sb)
+	{
+		cstr ping = "!models/Small.anim.s";
+		HString text = TinyAnimText();
+		sb.WriteText(ping, text);
+		WideFilePath bin = sb.BinaryPathOf(ping);
+		sb.Delete(bin);
+
+		AnimationReference reference(text, ping);
+
+		AutoFree<IDollAnimationLoaderSupervisor> loaderA = CreateDollAnimationLoader();
+		CacheOutcome outcome;
+		int nOnLoad = 0;
+		auto& a = LoadAnimationCached(*loaderA, sb, ping, outcome, &nOnLoad);
+		VALIDATE(outcome == CacheOutcome::BuiltBinary);
+		VALIDATE(nOnLoad == 1);
+		VALIDATE(a.Id().value == 1);
+		VALIDATE(Eq(a.Name(), ping));
+		VALIDATE(loaderA->Find(ping) == &a);
+		VALIDATE(SameAnimation(a, *reference.animation));
+
+		auto& again = LoadAnimationCached(*loaderA, sb, ping, outcome, &nOnLoad);
+		VALIDATE(outcome == CacheOutcome::AlreadyLoaded && &again == &a && nOnLoad == 1);
+
+		IO::FileStamp sourceStamp = sb.Stamp(sb.SysPath(ping));
+		Bytes expectedFile = MakeFile(ANIM_MAGIC, sourceStamp, TinyAnimPayload(AnimTweaks()));
+		VALIDATE(sb.Read(bin) == expectedFile.v);
+
+		AutoFree<IDollAnimationLoaderSupervisor> loaderB = CreateDollAnimationLoader();
+		nOnLoad = 0;
+		auto& b = LoadAnimationCached(*loaderB, sb, ping, outcome, &nOnLoad);
+		VALIDATE(outcome == CacheOutcome::LoadedBinary && nOnLoad == 1);
+		VALIDATE(Eq(b.Name(), ping) && b.Id().value == 1);
+		VALIDATE(SameAnimation(b, *reference.animation));
+		VALIDATE(AnimationIsSafe(b));
+	}
+
+	// ---- The date compare ----
+
+	HString Replace(const HString& text, cstr from, cstr to)
+	{
+		AutoFree<IDynamicStringBuilder> dsb = CreateDynamicStringBuilder(64_kilobytes);
+		auto& sb = dsb->Builder();
+		size_t fromLen = strlen(from);
+		const char* p = text.c_str();
+		while (*p)
+		{
+			if (strncmp(p, from, fromLen) == 0) { sb << to; p += fromLen; }
+			else { char one[2] = { *p, 0 }; sb << one; p++; }
+		}
+		return HString((*sb).buffer);
+	}
+
+
+	void TestDollStaleness(Sandbox& sb)
+	{
+		cstr ping = "!models/Stale.doll.s";
+		HString text = TinyDollText();
+		sb.WriteText(ping, text);
+		WideFilePath src = sb.SysPath(ping);
+		WideFilePath bin = sb.BinaryPathOf(ping);
+		sb.Delete(bin);
+
+		DollReference reference(text, ping);
+
+		// Make the source old, so that every time below is deterministic
+		uint64 t0 = sb.Stamp(src).writeTime - 1000 * ONE_SECOND;
+		sb.SetTime(src, t0);
+
+		VALIDATE(FreshDollLoad(sb, ping, reference.doll) == CacheOutcome::BuiltBinary);
+		VALIDATE(sb.Stamp(bin).writeTime >= t0);
+
+		// Binary the same age as the source: current
+		sb.SetTime(bin, t0);
+		VALIDATE(FreshDollLoad(sb, ping, reference.doll) == CacheOutcome::LoadedBinary);
+
+		// Binary newer than the source: current
+		sb.SetTime(bin, t0 + ONE_SECOND);
+		VALIDATE(FreshDollLoad(sb, ping, reference.doll) == CacheOutcome::LoadedBinary);
+
+		// Binary older than the source, even by a tick, when everything else is in order: stale, and rebuilt
+		sb.SetTime(bin, t0 - 1);
+		VALIDATE(FreshDollLoad(sb, ping, reference.doll) == CacheOutcome::BuiltBinary);
+		VALIDATE(sb.Stamp(bin).writeTime >= t0);
+		VALIDATE(FreshDollLoad(sb, ping, reference.doll) == CacheOutcome::LoadedBinary);
+
+		// A source that is newer: the binary is rebuilt from the new source. Material 3 becomes material 30
+		HString edited = Replace(text, "material 3", "material 30");
+
+		sb.WriteText(ping, edited);
+		sb.SetTime(src, t0 + 10 * ONE_SECOND);
+		sb.SetTime(bin, t0 + 5 * ONE_SECOND);
+		DollReference editedReference(edited, ping);
+		VALIDATE(editedReference.doll->GetSubModel(0).Lod(0).GetSection(0).MaterialIndex() == 30);
+		VALIDATE(FreshDollLoad(sb, ping, editedReference.doll) == CacheOutcome::BuiltBinary);
+		VALIDATE(FreshDollLoad(sb, ping, editedReference.doll) == CacheOutcome::LoadedBinary);
+
+		// An older source file replaces the current one, which leaves the binary newer than the source, but it was made from a different file: rebuilt
+		sb.WriteText(ping, text);
+		sb.SetTime(src, t0 + 2 * ONE_SECOND);
+		VALIDATE(sb.Stamp(bin).writeTime > sb.Stamp(src).writeTime);
+		VALIDATE(FreshDollLoad(sb, ping, reference.doll) == CacheOutcome::BuiltBinary);
+		VALIDATE(FreshDollLoad(sb, ping, reference.doll) == CacheOutcome::LoadedBinary);
+
+		// A source of another length with the same write time as the one the binary was made from, and an older source than the binary: rebuilt
+		uint64 srcTime = sb.Stamp(src).writeTime;
+		sb.WriteText(ping, edited);
+		sb.SetTime(src, srcTime);
+		VALIDATE(sb.Stamp(bin).writeTime > srcTime);
+		VALIDATE(FreshDollLoad(sb, ping, editedReference.doll) == CacheOutcome::BuiltBinary);
+	}
+
+	void TestAnimationStaleness(Sandbox& sb)
+	{
+		cstr ping = "!models/Stale.anim.s";
+		HString text = TinyAnimText("1.0");
+		sb.WriteText(ping, text);
+		WideFilePath src = sb.SysPath(ping);
+		WideFilePath bin = sb.BinaryPathOf(ping);
+		sb.Delete(bin);
+
+		AnimationReference reference(text, ping);
+
+		uint64 t0 = sb.Stamp(src).writeTime - 1000 * ONE_SECOND;
+		sb.SetTime(src, t0);
+
+		VALIDATE(FreshAnimationLoad(sb, ping, reference.animation) == CacheOutcome::BuiltBinary);
+		sb.SetTime(bin, t0);
+		VALIDATE(FreshAnimationLoad(sb, ping, reference.animation) == CacheOutcome::LoadedBinary);
+		sb.SetTime(bin, t0 + ONE_SECOND);
+		VALIDATE(FreshAnimationLoad(sb, ping, reference.animation) == CacheOutcome::LoadedBinary);
+		sb.SetTime(bin, t0 - 1);
+		VALIDATE(FreshAnimationLoad(sb, ping, reference.animation) == CacheOutcome::BuiltBinary);
+		VALIDATE(FreshAnimationLoad(sb, ping, reference.animation) == CacheOutcome::LoadedBinary);
+
+		// Edited source: the duration changes from 1.0 to 1.5, which keeps the frame count and changes the frame rate
+		HString edited = TinyAnimText("1.5");
+		AnimationReference editedReference(edited, ping);
+		VALIDATE(SameFloat(editedReference.animation->Duration(), 1.5f));
+
+		sb.WriteText(ping, edited);
+		sb.SetTime(src, t0 + 10 * ONE_SECOND);
+		sb.SetTime(bin, t0 + 5 * ONE_SECOND);
+		VALIDATE(FreshAnimationLoad(sb, ping, editedReference.animation) == CacheOutcome::BuiltBinary);
+		VALIDATE(FreshAnimationLoad(sb, ping, editedReference.animation) == CacheOutcome::LoadedBinary);
+
+		sb.WriteText(ping, text);
+		sb.SetTime(src, t0 + 2 * ONE_SECOND);
+		VALIDATE(sb.Stamp(bin).writeTime > sb.Stamp(src).writeTime);
+		VALIDATE(FreshAnimationLoad(sb, ping, reference.animation) == CacheOutcome::BuiltBinary);
+
+		// Same length, older source than the binary, but a different write time
+		uint64 srcTime = sb.Stamp(src).writeTime;
+		sb.SetTime(src, srcTime - ONE_SECOND);
+		VALIDATE(sb.Stamp(bin).writeTime > sb.Stamp(src).writeTime);
+		VALIDATE(FreshAnimationLoad(sb, ping, reference.animation) == CacheOutcome::BuiltBinary);
+	}
+
+	// ---- Failures that must not stop a load ----
+
+	void TestCacheFailures(Sandbox& sb)
+	{
+		HString text = TinyDollText();
+		HString animText = TinyAnimText();
+
+		// A path that is not a .doll.s has no cache, and loads from text
+		{
+			cstr ping = "!models/Odd.txt";
+			sb.WriteText(ping, text);
+			DollReference reference(text, ping);
+			VALIDATE(FreshDollLoad(sb, ping, reference.doll) == CacheOutcome::TextOnly);
+			VALIDATE(FreshDollLoad(sb, ping, reference.doll) == CacheOutcome::TextOnly);
+		}
+
+		// The wrong kind of file: an animation loaded as a doll fails in the s-expression loader as it always did, and nothing is cached
+		{
+			cstr ping = "!models/WrongKind.doll.s";
+			sb.WriteText(ping, animText);
+			AutoFree<IDollLoaderSupervisor> loader = CreateDollLoader();
+			CacheOutcome outcome;
+			bool threw = false;
+			try { LoadDollCached(*loader, sb, ping, outcome); } catch (IException&) { threw = true; }
+			VALIDATE(threw);
+			VALIDATE(loader->Find(ping) == nullptr);
+			VALIDATE(!sb.Exists(sb.BinaryPathOf(ping)));
+		}
+
+		// A missing source throws, and caches nothing, even if a binary has been left behind
+		{
+			cstr ping = "!models/Orphan.doll.s";
+			sb.WriteText(ping, text);
+			WideFilePath src = sb.SysPath(ping);
+			VALIDATE(FreshDollLoad(sb, ping, nullptr) == CacheOutcome::BuiltBinary);
+			sb.Delete(src);
+			VALIDATE(sb.Exists(sb.BinaryPathOf(ping)));
+
+			AutoFree<IDollLoaderSupervisor> loader = CreateDollLoader();
+			CacheOutcome outcome;
+			bool threw = false;
+			try { LoadDollCached(*loader, sb, ping, outcome); } catch (IException&) { threw = true; }
+			VALIDATE(threw);
+			VALIDATE(loader->Find(ping) == nullptr);
+
+			// And the same loader can then load it when the source returns
+			sb.WriteText(ping, text);
+			auto& doll = LoadDollCached(*loader, sb, ping, outcome);
+			VALIDATE(doll.Id().value == 1);
+		}
+
+		// A source that does not parse throws, caches nothing, and writes no binary
+		{
+			cstr ping = "!models/Garbage.anim.s";
+			sb.WriteText(ping, HString("(Sexy.DollAnimation (Version"));
+			AutoFree<IDollAnimationLoaderSupervisor> loader = CreateDollAnimationLoader();
+			CacheOutcome outcome;
+			bool threw = false;
+			try { LoadAnimationCached(*loader, sb, ping, outcome); } catch (IException&) { threw = true; }
+			VALIDATE(threw);
+			VALIDATE(loader->Find(ping) == nullptr);
+			VALIDATE(!sb.Exists(sb.BinaryPathOf(ping)));
+		}
+
+		// A binary that cannot be written. A folder where the binary should be makes the replace fail on every platform. The load succeeds and the temporary file is removed
+		{
+			cstr ping = "!models/Blocked.doll.s";
+			sb.WriteText(ping, text);
+			WideFilePath bin = sb.BinaryPathOf(ping);
+			IO::CreateDirectoryFolder(bin);
+			DollReference reference(text, ping);
+			VALIDATE(FreshDollLoad(sb, ping, reference.doll) == CacheOutcome::TextOnly);
+			WideFilePath tmp = bin;
+			AppendTmp(tmp);
+			VALIDATE(!sb.Exists(tmp));
+		}
+
+		{
+			cstr ping = "!models/Blocked.anim.s";
+			sb.WriteText(ping, animText);
+			WideFilePath bin = sb.BinaryPathOf(ping);
+			IO::CreateDirectoryFolder(bin);
+			AnimationReference reference(animText, ping);
+			VALIDATE(FreshAnimationLoad(sb, ping, reference.animation) == CacheOutcome::TextOnly);
+		}
+
+		// A temporary file left behind by a crashed writer is overwritten
+		{
+			cstr ping = "!models/Crash.doll.s";
+			sb.WriteText(ping, text);
+			WideFilePath bin = sb.BinaryPathOf(ping);
+			sb.Delete(bin);
+			WideFilePath tmp = bin;
+			AppendTmp(tmp);
+			sb.Write(tmp, "partial", 7);
+			DollReference reference(text, ping);
+			VALIDATE(FreshDollLoad(sb, ping, reference.doll) == CacheOutcome::BuiltBinary);
+			VALIDATE(!sb.Exists(tmp));
+			VALIDATE(FreshDollLoad(sb, ping, reference.doll) == CacheOutcome::LoadedBinary);
+		}
+
+		// Blank ping paths are rejected
+		{
+			AutoFree<IDollLoaderSupervisor> loader = CreateDollLoader();
+			CacheOutcome outcome;
+			bool threw = false;
+			try { LoadDollCached(*loader, sb, "", outcome); } catch (IException&) { threw = true; }
+			VALIDATE(threw);
+		}
+	}
+
+	// ---- The reader of binary data, on buffers exactly as long as their data ----
+
+	template<class FUNCTION> bool Throws(FUNCTION f)
+	{
+		try
+		{
+			f();
+		}
+		catch (IException&)
+		{
+			return true;
+		}
+		return false;
+	}
+
+	void TestByteReader()
+	{
+		using Dolls::Cache::ByteReader;
+		using Dolls::Cache::ByteWriter;
+
+		ByteWriter w;
+		w.U8(7);
+		w.U16(0x1234);
+		w.U32(0xDEADBEEF);
+		w.I32(-5);
+		w.U64(0x0123456789ABCDEFull);
+		w.F32(1.5f);
+		w.Name("bone");
+		w.Count(3);
+
+		// Every prefix of the data has to fail somewhere in the sequence of reads, and never read beyond the prefix
+		for (size_t n = 0; n <= w.Size(); n++)
+		{
+			std::vector<uint8> exact(w.Data(), w.Data() + n); // the vector is exactly as long as the data, so an overread is visible to a memory checker
+			ByteReader r(exact.data(), exact.size());
+
+			bool valuesOk = true;
+			bool threw = Throws([&r, &valuesOk]()
+			{
+				valuesOk = valuesOk && r.U8() == 7;
+				valuesOk = valuesOk && r.U16() == 0x1234;
+				valuesOk = valuesOk && r.U32() == 0xDEADBEEF;
+				valuesOk = valuesOk && r.I32() == -5;
+				valuesOk = valuesOk && r.U64() == 0x0123456789ABCDEFull;
+				valuesOk = valuesOk && r.F32() == 1.5f;
+				valuesOk = valuesOk && Eq(r.Name(), "bone");
+				valuesOk = valuesOk && r.Count(1, "elements") == 3;
+			});
+
+			// The last read, a count of 3 with no bytes after it for the elements, fails even when all the bytes are present
+			VALIDATE(valuesOk);
+			VALIDATE(threw);
+		}
+
+		// With three bytes after the count, every read succeeds
+		{
+			ByteWriter full;
+			full.Raw(w.Data(), w.Size());
+			full.U8(1); full.U8(2); full.U8(3);
+			std::vector<uint8> exact(full.Data(), full.Data() + full.Size());
+			ByteReader r(exact.data(), exact.size());
+			VALIDATE(r.U8() == 7);
+			VALIDATE(r.U16() == 0x1234);
+			VALIDATE(r.U32() == 0xDEADBEEF);
+			VALIDATE(r.I32() == -5);
+			VALIDATE(r.U64() == 0x0123456789ABCDEFull);
+			VALIDATE(r.F32() == 1.5f);
+			VALIDATE(Eq(r.Name(), "bone"));
+			VALIDATE(r.Count(1, "elements") == 3);
+			VALIDATE(r.Remaining() == 3);
+		}
+
+		// Counts are checked against the bytes that remain by division, so products that overflow cannot get through
+		{
+			ByteWriter c;
+			c.U32(0xFFFFFFFFu);
+			c.U32(0x40000001u);
+			c.U32(0x20000000u);
+			c.U32(2);
+			c.U8(1); c.U8(2); c.U8(3); c.U8(4); c.U8(5); c.U8(6); c.U8(7); c.U8(8);
+			std::vector<uint8> exact(c.Data(), c.Data() + c.Size());
+			ByteReader r(exact.data(), exact.size());
+			VALIDATE(Throws([&r]() { (void) r.Count(1, "a"); }));
+			VALIDATE(Throws([&r]() { (void) r.Count(4, "b"); }));
+			VALIDATE(Throws([&r]() { (void) r.Count(8, "c"); }));
+			VALIDATE(r.Count(4, "d") == 2); // 2 elements of 4 bytes fit in the 8 that remain
+			VALIDATE(r.Remaining() == 8);
+			VALIDATE(Throws([&r]() { (void) r.Count(0, "zero sized elements"); }));
+		}
+
+		// Names: lengths beyond the data, zero lengths and embedded zeros
+		{
+			ByteWriter n;
+			n.U16(5); n.U8('a'); n.U8('b');
+			std::vector<uint8> exact(n.Data(), n.Data() + n.Size());
+			ByteReader r(exact.data(), exact.size());
+			VALIDATE(Throws([&r]() { (void) r.Name(); }));
+		}
+
+		{
+			std::vector<uint8> exact = { 0, 0 };
+			ByteReader r(exact.data(), exact.size());
+			VALIDATE(Throws([&r]() { (void) r.Name(); }));
+		}
+
+		{
+			std::vector<uint8> exact = { 3, 0, 'a', 0, 'b' };
+			ByteReader r(exact.data(), exact.size());
+			VALIDATE(Throws([&r]() { (void) r.Name(); }));
+		}
+
+		// Trailing bytes
+		{
+			std::vector<uint8> exact = { 1, 2 };
+			ByteReader r(exact.data(), exact.size());
+			(void) r.U8();
+			VALIDATE(Throws([&r]() { r.ExpectEnd(); }));
+			(void) r.U8();
+			r.ExpectEnd();
+		}
+
+		// Floats must be finite
+		{
+			ByteWriter f;
+			f.F32(std::numeric_limits<float>::quiet_NaN());
+			f.F32(std::numeric_limits<float>::infinity());
+			f.F32(-std::numeric_limits<float>::infinity());
+			std::vector<uint8> exact(f.Data(), f.Data() + f.Size());
+			ByteReader r(exact.data(), exact.size());
+			VALIDATE(Throws([&r]() { (void) r.F32(); }));
+			VALIDATE(Throws([&r]() { (void) r.F32(); }));
+			VALIDATE(Throws([&r]() { (void) r.F32(); }));
+		}
+
+		// The writer refuses names that the reader would refuse
+		{
+			ByteWriter n;
+			VALIDATE(Throws([&n]() { n.Name(""); }));
+			VALIDATE(Throws([&n]() { n.Name(nullptr); }));
+		}
+	}
+
+	// ---- Hostile binaries ----
+	// Each of these is a file that the writer would never produce. The loader must refuse it, fall back to the source, and replace it with the file that the writer does produce
+
+	struct HostileRig
+	{
+		Sandbox& sb;
+		bool isDoll;
+		cstr ping;
+		HString text;
+		WideFilePath src;
+		WideFilePath bin;
+		IO::FileStamp stamp;
+		std::vector<uint8> good;
+		int nRejected = 0;
+		int nAccepted = 0;
+
+		DollReference* dollReference = nullptr;
+		AnimationReference* animationReference = nullptr;
+
+		HostileRig(Sandbox& _sb, bool _isDoll) : sb(_sb), isDoll(_isDoll)
+		{
+			ping = isDoll ? "!models/Hostile.doll.s" : "!models/Hostile.anim.s";
+			text = isDoll ? TinyDollText() : TinyAnimText();
+			sb.WriteText(ping, text);
+			src = sb.SysPath(ping);
+			bin = sb.BinaryPathOf(ping);
+			sb.Delete(bin);
+
+			// A source in the past, so that a binary made now is never older than it
+			sb.SetTime(src, sb.Stamp(src).writeTime - 1000 * ONE_SECOND);
+			stamp = sb.Stamp(src);
+
+			if (isDoll) dollReference = new DollReference(text, ping);
+			else animationReference = new AnimationReference(text, ping);
+
+			VALIDATE(Load() == CacheOutcome::BuiltBinary);
+			good = sb.Read(bin);
+			VALIDATE(good == (isDoll ? MakeFile(DOLL_MAGIC, stamp, TinyDollPayload(DollTweaks())).v : MakeFile(ANIM_MAGIC, stamp, TinyAnimPayload(AnimTweaks())).v));
+		}
+
+		~HostileRig()
+		{
+			delete dollReference;
+			delete animationReference;
+		}
+
+		CacheOutcome Load(bool* safe = nullptr)
+		{
+			return isDoll ? FreshDollLoad(sb, ping, nullptr, safe) : FreshAnimationLoad(sb, ping, nullptr, safe);
+		}
+
+		// Puts the bytes where the binary goes, as a file that is not older than the source, and loads
+		CacheOutcome LoadWith(const std::vector<uint8>& bytes, bool* safe = nullptr)
+		{
+			sb.Write(bin, bytes.data(), bytes.size());
+			sb.SetTime(bin, stamp.writeTime + ONE_SECOND);
+
+			AutoFree<IDollLoaderSupervisor> dollLoader = CreateDollLoader();
+			AutoFree<IDollAnimationLoaderSupervisor> animationLoader = CreateDollAnimationLoader();
+
+			CacheOutcome outcome;
+			if (isDoll)
+			{
+				auto& doll = LoadDollCached(*dollLoader, sb, ping, outcome);
+				if (safe) *safe = DollIsSafe(doll);
+				if (outcome == CacheOutcome::BuiltBinary) VALIDATE(SameDoll(doll, *dollReference->doll));
+			}
+			else
+			{
+				auto& animation = LoadAnimationCached(*animationLoader, sb, ping, outcome);
+				if (safe) *safe = AnimationIsSafe(animation);
+				if (outcome == CacheOutcome::BuiltBinary) VALIDATE(SameAnimation(animation, *animationReference->animation));
+			}
+			return outcome;
+		}
+
+		void ExpectRejected(const std::vector<uint8>& bytes, cstr what)
+		{
+			bool safe = false;
+			CacheOutcome outcome = LoadWith(bytes, &safe);
+			if (outcome != CacheOutcome::BuiltBinary)
+			{
+				Throw(0, "Error: %s binary %s was not rejected. Outcome %d", isDoll ? "doll" : "animation", what, (int)outcome);
+			}
+			VALIDATE(safe);
+
+			// The bad file has been replaced with the good one
+			VALIDATE(sb.Read(bin) == good);
+			nRejected++;
+		}
+
+		void ExpectAccepted(const std::vector<uint8>& bytes, cstr what)
+		{
+			bool safe = false;
+			CacheOutcome outcome = LoadWith(bytes, &safe);
+			if (outcome != CacheOutcome::LoadedBinary)
+			{
+				Throw(0, "Error: %s binary %s was not accepted. Outcome %d", isDoll ? "doll" : "animation", what, (int)outcome);
+			}
+			VALIDATE(safe);
+			nAccepted++;
+		}
+
+		Bytes Make(const Bytes& payload)
+		{
+			return MakeFile(isDoll ? DOLL_MAGIC : ANIM_MAGIC, stamp, payload);
+		}
+
+		void ExpectRejectedPayload(const Bytes& payload, cstr what)
+		{
+			ExpectRejected(Make(payload).v, what);
+		}
+
+		void Patch32(std::vector<uint8>& b, size_t offset, uint32 value) { memcpy(b.data() + offset, &value, 4); }
+		void Patch64(std::vector<uint8>& b, size_t offset, uint64 value) { memcpy(b.data() + offset, &value, 8); }
+
+		void TestHeader()
+		{
+			ExpectRejected(std::vector<uint8>(), "empty");
+			ExpectRejected(std::vector<uint8>(1, 0), "one byte");
+			ExpectRejected(std::vector<uint8>(HEADER_SIZE, 0), "all zero header");
+			ExpectRejected(std::vector<uint8>(good.size(), 0), "all zero");
+			ExpectRejected(std::vector<uint8>(good.size(), 0xFF), "all ones");
+
+			std::vector<uint8> b = good;
+			Patch32(b, 0, isDoll ? ANIM_MAGIC : DOLL_MAGIC);
+			ExpectRejected(b, "the magic of the other kind");
+
+			b = good; Patch32(b, 0, 0); ExpectRejected(b, "zero magic");
+			b = good; Patch32(b, 4, 0x04030201); ExpectRejected(b, "wrong byte order");
+			b = good; Patch32(b, 8, FORMAT_VERSION + 1); ExpectRejected(b, "newer version");
+			b = good; Patch32(b, 8, 0); ExpectRejected(b, "version zero");
+			b = good; Patch32(b, 12, LayoutGuard() + 1); ExpectRejected(b, "wrong layout guard");
+			b = good; Patch64(b, 16, stamp.length + 1); ExpectRejected(b, "source length + 1");
+			b = good; Patch64(b, 16, stamp.length - 1); ExpectRejected(b, "source length - 1");
+			b = good; Patch64(b, 24, stamp.writeTime + 1); ExpectRejected(b, "source time + 1");
+			b = good; Patch64(b, 24, stamp.writeTime - 1); ExpectRejected(b, "source time - 1");
+			b = good; Patch64(b, 32, 0); ExpectRejected(b, "zero payload length");
+			b = good; Patch64(b, 32, good.size() - HEADER_SIZE + 1); ExpectRejected(b, "payload length + 1");
+			b = good; Patch64(b, 32, good.size() - HEADER_SIZE - 1); ExpectRejected(b, "payload length - 1");
+			b = good; Patch64(b, 32, 0xFFFFFFFFFFFFFFFFull); ExpectRejected(b, "payload length -1");
+			b = good; Patch64(b, 32, 0x8000000000000000ull + (good.size() - HEADER_SIZE)); ExpectRejected(b, "payload length overflowing when added to the header");
+			b = good; Patch64(b, 32, 0xFFFFFFFFFFFFFFFFull - HEADER_SIZE + 1 + (good.size() - HEADER_SIZE)); ExpectRejected(b, "payload length wrapping to the file length");
+
+			b = good; b.push_back(0); ExpectRejected(b, "one trailing byte");
+			b = good; b.resize(good.size() + 4096, 0xAB); ExpectRejected(b, "4k of trailing bytes");
+
+			// Every truncation
+			for (size_t n = 0; n < good.size(); n++)
+			{
+				std::vector<uint8> t(good.begin(), good.begin() + n);
+				ExpectRejected(t, "truncated");
+			}
+
+			// Every truncation with the header made to agree, so it is the reader of the payload that has to notice
+			for (size_t n = HEADER_SIZE; n < good.size(); n++)
+			{
+				std::vector<uint8> t(good.begin(), good.begin() + n);
+				Patch64(t, 32, n - HEADER_SIZE);
+				ExpectRejected(t, "truncated with the header adjusted");
+			}
+
+			// A file with the right header for a payload of a different size: header says the payload is shorter or longer than there is
+			b = good; b.resize(good.size() - 4); Patch64(b, 32, b.size() - HEADER_SIZE); ExpectRejected(b, "payload cut with the header adjusted to match");
+
+			// A binary that is not older than the source and is exactly what the writer makes is accepted, which shows the rejections above are for the faults and not the harness
+			ExpectAccepted(good, "the good file");
+		}
+	};
+
+	void TestHostileDolls(Sandbox& sb)
+	{
+		HostileRig rig(sb, true);
+		rig.TestHeader();
+
+		auto Try = [&](cstr what, auto change)
+		{
+			DollTweaks t;
+			change(t);
+			rig.ExpectRejectedPayload(TinyDollPayload(t), what);
+		};
+
+		// The default tweaks are the good file
+		rig.ExpectAccepted(rig.Make(TinyDollPayload(DollTweaks())).v, "default tweaks");
+
+		// The limits themselves are allowed: 1024 bones, 12 influences
+		{
+			DollTweaks t;
+			t.extraBones = 1022;
+			t.boneCount = 1024;
+			rig.ExpectAccepted(rig.Make(TinyDollPayload(t)).v, "1024 bones");
+
+			DollTweaks u;
+			u.influences2 = 12;
+			rig.ExpectAccepted(rig.Make(TinyDollPayload(u)).v, "12 influences");
+		}
+
+		const uint32 hugeCounts[] = { 0xFFFFFFFFu, 0x80000000u, 0x7FFFFFFFu, 0x40000000u, 0x15555556u, 0x0AAAAAAAu, 0x10000u, 1025u, 1000000u, 0 };
+
+		for (uint32 n : hugeCounts)
+		{
+			Try("sub-model count", [n](DollTweaks& t) { t.subModels = n == 2 ? 3 : n; });
+			Try("bone count", [n](DollTweaks& t) { t.boneCount = n == 2 ? 3 : n; });
+			Try("LOD count", [n](DollTweaks& t) { t.lodCount = n == 1 ? 2 : n; });
+			Try("vertex count", [n](DollTweaks& t) { t.vertexCount = n == 3 ? 4 : n; });
+			Try("section count", [n](DollTweaks& t) { t.sectionCount = n == 1 ? 2 : n; });
+			Try("triangle count", [n](DollTweaks& t) { t.triangleCount = n == 1 ? 2 : n; });
+		}
+
+		Try("bone count 1, so that the file is too long", [](DollTweaks& t) { t.boneCount = 1; });
+		Try("sub-model count 1", [](DollTweaks& t) { t.subModels = 1; });
+		Try("LOD count 0", [](DollTweaks& t) { t.lodCount = 0; });
+		Try("vertex count 0", [](DollTweaks& t) { t.vertexCount = 0; });
+		Try("section count 0", [](DollTweaks& t) { t.sectionCount = 0; });
+
+		// Bone parents
+		for (int32 parent : { -2, 1, 2, 3, 1000, 0x7FFFFFFF, (int32)0x80000000, -1000 })
+		{
+			Try("parent of bone 1", [parent](DollTweaks& t) { t.parent1 = parent; });
+		}
+
+		// Names
+		Try("duplicate bone name", [](DollTweaks& t) { t.name1 = "root"; });
+		Try("blank bone name", [](DollTweaks& t) { t.name1 = ""; });
+		Try("name longer than the file", [](DollTweaks& t) { t.name1LengthField = 0xFFFF; });
+		Try("name longer than the rest of the file by one", [](DollTweaks& t) { t.name1LengthField = 3 + 1000; });
+		Try("name length 0", [](DollTweaks& t) { t.name1LengthField = 0; t.name1 = ""; });
+		Try("name with an embedded zero", [](DollTweaks& t) { t.name1 = "ti"; t.name1LengthField = 3; });
+
+		// Influences
+		for (uint32 n : { 0u, 13u, 14u, 255u, 100u })
+		{
+			Try("influence count", [n](DollTweaks& t) { t.influences2 = n; });
+		}
+		Try("all weights zero", [](DollTweaks& t) { t.weight2 = 0; t.zeroWeights = true; });
+		Try("no LOD", [](DollTweaks& t) { t.lodCount = 0; });
+		Try("no vertices", [](DollTweaks& t) { t.emptyLod = true; t.lodCount = 2; });
+		Try("no sections", [](DollTweaks& t) { t.noSections = true; });
+		Try("1025 bones", [](DollTweaks& t) { t.extraBones = 1023; t.boneCount = 1025; });
+		Try("1000000 bones, as many as the count allows", [](DollTweaks& t) { t.extraBones = 3000; t.boneCount = 1000000; });
+
+		for (int32 bone : { -1, 2, 3, 1000, 0x7FFFFFFF, (int32)0x80000000, -1000000 })
+		{
+			Try("influence bone", [bone](DollTweaks& t) { t.bone2 = bone; });
+		}
+		for (int32 weight : { -1, 100001, 0x7FFFFFFF, (int32)0x80000000, 200000 })
+		{
+			Try("influence weight", [weight](DollTweaks& t) { t.weight2 = weight; });
+		}
+
+		// Sections and triangles
+		Try("negative material", [](DollTweaks& t) { t.material = -1; });
+		Try("material min int", [](DollTweaks& t) { t.material = (int32)0x80000000; });
+
+		for (int32 index : { -1, 3, 4, 100, 0x7FFFFFFF, (int32)0x80000000 })
+		{
+			Try("triangle A", [index](DollTweaks& t) { t.a = index; });
+			Try("triangle B", [index](DollTweaks& t) { t.b = index; });
+			Try("triangle C", [index](DollTweaks& t) { t.c = index; });
+		}
+
+		// Not a number
+		Try("NaN position", [](DollTweaks& t) { t.posX = std::numeric_limits<float>::quiet_NaN(); });
+		Try("infinite position", [](DollTweaks& t) { t.posX = std::numeric_limits<float>::infinity(); });
+		Try("negative infinite position", [](DollTweaks& t) { t.posX = -std::numeric_limits<float>::infinity(); });
+
+		// Ends
+		Try("trailing byte", [](DollTweaks& t) { t.trailing = 1; });
+		Try("trailing bytes", [](DollTweaks& t) { t.trailing = 1000; });
+		Try("short by 4", [](DollTweaks& t) { t.cutPayload = true; });
+
+		printf("Hostile doll binaries: %d rejected, %d accepted\n", rig.nRejected, rig.nAccepted);
+	}
+
+	void TestHostileAnimations(Sandbox& sb)
+	{
+		HostileRig rig(sb, false);
+		rig.TestHeader();
+
+		auto Try = [&](cstr what, auto change)
+		{
+			AnimTweaks t;
+			change(t);
+			rig.ExpectRejectedPayload(TinyAnimPayload(t), what);
+		};
+
+		rig.ExpectAccepted(rig.Make(TinyAnimPayload(AnimTweaks())).v, "default tweaks");
+
+		// The limits themselves are allowed: 1024 channels, 65536 frames
+		{
+			AnimTweaks t;
+			t.extraChannels = 1021;
+			t.channels = 1024;
+			rig.ExpectAccepted(rig.Make(TinyAnimPayload(t)).v, "1024 channels");
+
+			AnimTweaks u;
+			u.frames = 65536;
+			u.keys1 = 1;
+			u.fps = 65535.0f / 1.0f;
+			rig.ExpectAccepted(rig.Make(TinyAnimPayload(u)).v, "65536 frames");
+		}
+
+		const uint32 hugeCounts[] = { 0xFFFFFFFFu, 0x80000000u, 0x7FFFFFFFu, 0x40000000u, 0x19999999u, 0x10000u, 65537u, 1025u, 1000000u, 0 };
+
+		for (uint32 n : hugeCounts)
+		{
+			Try("channel count", [n](AnimTweaks& t) { t.channels = n == 3 ? 4 : n; });
+			if (n != 0) Try("key count", [n](AnimTweaks& t) { t.keys1 = n == 3 ? 4 : n; }); // no keys is allowed
+			Try("frame count", [n](AnimTweaks& t) { t.frames = n; });
+		}
+
+		Try("channel count 2, so that the file is too long", [](AnimTweaks& t) { t.channels = 2; });
+		Try("1025 channels", [](AnimTweaks& t) { t.extraChannels = 1022; t.channels = 1025; });
+		Try("frame count 0", [](AnimTweaks& t) { t.frames = 0; t.keys1 = 1; });
+		Try("frame count 65537", [](AnimTweaks& t) { t.frames = 65537; t.keys1 = 1; });
+		Try("frame count 4 billion", [](AnimTweaks& t) { t.frames = 0xFFFFFFFFu; t.keys1 = 1; });
+		Try("key count 2, which is not 0, 1 or the frame count", [](AnimTweaks& t) { t.keys1 = 2; });
+		Try("frame count 2, so channel 1 has too many keys", [](AnimTweaks& t) { t.frames = 2; });
+		Try("frame count 4, so channel 1 has too few keys", [](AnimTweaks& t) { t.frames = 4; });
+
+		Try("zero duration", [](AnimTweaks& t) { t.duration = 0; });
+		Try("negative duration", [](AnimTweaks& t) { t.duration = -1; });
+		Try("NaN duration", [](AnimTweaks& t) { t.duration = std::numeric_limits<float>::quiet_NaN(); });
+		Try("infinite duration", [](AnimTweaks& t) { t.duration = std::numeric_limits<float>::infinity(); });
+		Try("negative fps", [](AnimTweaks& t) { t.fps = -2; });
+		Try("negative fps for one frame", [](AnimTweaks& t) { t.fps = -2; t.frames = 1; t.keys1 = 1; });
+		Try("zero fps with many frames", [](AnimTweaks& t) { t.fps = 0; });
+		Try("NaN fps", [](AnimTweaks& t) { t.fps = std::numeric_limits<float>::quiet_NaN(); });
+		Try("infinite fps", [](AnimTweaks& t) { t.fps = std::numeric_limits<float>::infinity(); });
+		Try("NaN key", [](AnimTweaks& t) { t.posX = std::numeric_limits<float>::quiet_NaN(); });
+		Try("infinite key", [](AnimTweaks& t) { t.posX = std::numeric_limits<float>::infinity(); });
+
+		Try("duplicate channel name", [](AnimTweaks& t) { t.name1 = "root"; });
+		Try("blank channel name", [](AnimTweaks& t) { t.name1 = ""; });
+		Try("blank sequence name", [](AnimTweaks& t) { t.sequence = ""; });
+		Try("sequence name longer than the file", [](AnimTweaks& t) { t.sequenceLengthField = 0xFFFF; });
+		Try("sequence name longer than the file by one", [](AnimTweaks& t) { t.sequenceLengthField = 5 + 1000; });
+		Try("sequence name with an embedded zero", [](AnimTweaks& t) { t.sequence = "Smal"; t.sequenceLengthField = 5; });
+
+		Try("trailing byte", [](AnimTweaks& t) { t.trailing = 1; });
+		Try("trailing bytes", [](AnimTweaks& t) { t.trailing = 1000; });
+
+		printf("Hostile animation binaries: %d rejected, %d accepted\n", rig.nRejected, rig.nAccepted);
+	}
+
+	// Random damage. Whatever the bytes, a load must not crash, and anything it accepts must be safe to use.
+	struct Random
+	{
+		uint32 state;
+		Random(uint32 seed) : state(seed) {}
+		uint32 Next()
+		{
+			state ^= state << 13;
+			state ^= state >> 17;
+			state ^= state << 5;
+			return state;
+		}
+		uint32 Below(uint32 n) { return Next() % n; }
+	};
+
+	void FuzzBinaries(Sandbox& sb, bool isDoll, int iterations)
+	{
+		HostileRig rig(sb, isDoll);
+		Random random(isDoll ? 12345u : 54321u);
+
+		const uint32 nasty[] = { 0xFFFFFFFFu, 0x80000000u, 0x7FFFFFFFu, 0x40000000u, 0x3FFFFFFFu, 0x10000u, 0xFFFFu, 0, 1, 2, 12, 13, 0x7F800000u, 0xFF800000u, 0x7FC00000u };
+
+		int nLoaded = 0;
+		int nFellBack = 0;
+
+		for (int i = 0; i < iterations; i++)
+		{
+			std::vector<uint8> b = rig.good;
+			uint32 mode = random.Below(100);
+
+			if (mode < 55)
+			{
+				uint32 nEdits = 1 + random.Below(3);
+				for (uint32 k = 0; k < nEdits; k++)
+				{
+					b[HEADER_SIZE + random.Below((uint32)(b.size() - HEADER_SIZE))] = (uint8)random.Next();
+				}
+			}
+			else if (mode < 70)
+			{
+				b[random.Below((uint32)HEADER_SIZE)] ^= (uint8)(1u << random.Below(8));
+			}
+			else if (mode < 90)
+			{
+				uint32 offset = HEADER_SIZE + random.Below((uint32)(b.size() - HEADER_SIZE - 3));
+				uint32 value = nasty[random.Below((uint32)(sizeof nasty / sizeof nasty[0]))];
+				memcpy(b.data() + offset, &value, 4);
+			}
+			else if (mode < 95)
+			{
+				b.resize(random.Below((uint32)b.size()));
+			}
+			else
+			{
+				// Damage the payload and make the length field agree, so the damage is tested for what it is
+				b.resize(HEADER_SIZE + random.Below((uint32)(b.size() - HEADER_SIZE)));
+				uint64 payloadLength = b.size() - HEADER_SIZE;
+				memcpy(b.data() + 32, &payloadLength, 8);
+			}
+
+			bool safe = false;
+			CacheOutcome outcome = rig.LoadWith(b, &safe);
+			VALIDATE(safe);
+
+			if (outcome == CacheOutcome::LoadedBinary)
+			{
+				nLoaded++;
+			}
+			else
+			{
+				VALIDATE(outcome == CacheOutcome::BuiltBinary);
+				nFellBack++;
+			}
+		}
+
+		printf("Fuzzed %d damaged %s binaries: %d fell back to the source, %d loaded and were safe\n", iterations, isDoll ? "doll" : "animation", nFellBack, nLoaded);
+
+		// The sweep has to be meaningful, so some damage is harmless and some is not
+		VALIDATE(nFellBack > iterations / 4);
+		VALIDATE(nLoaded > 0);
+	}
+
+	// ---- The real assets ----
+
+	double Milliseconds(Rococo::Time::ticks a, Rococo::Time::ticks b)
+	{
+		return 1000.0 * (double)(b - a) / (double)Rococo::Time::TickHz();
+	}
+
+	void TestRealDoll(Sandbox& sb)
+	{
+		cstr ping = "!models/MarySue.doll.s";
+		sb.CopyFromRealContent("!models/MarySue.doll.s", ping);
+		WideFilePath src = sb.SysPath(ping);
+		WideFilePath bin = sb.BinaryPathOf(ping);
+		sb.Delete(bin);
+
+		// Text only, the way dolls were loaded before the cache
+		AutoFree<IDollLoaderSupervisor> textLoader = CreateDollLoader();
+		Rococo::Time::ticks t0 = Rococo::Time::TickCount();
+		sb.installation->LoadResource(ping, *sb.buffer, 256_megabytes);
+		auto& textDoll = textLoader->LoadFromSExprString(fstring{ (cstr)sb.buffer->GetData(), (int32)sb.buffer->Length() }, ping, [](const IDollModel&) {});
+		Rococo::Time::ticks t1 = Rococo::Time::TickCount();
+
+		// First cached load: parse and write
+		AutoFree<IDollLoaderSupervisor> loaderA = CreateDollLoader();
+		CacheOutcome outcome;
+		Rococo::Time::ticks t2 = Rococo::Time::TickCount();
+		auto& built = LoadDollCached(*loaderA, sb, ping, outcome);
+		Rococo::Time::ticks t3 = Rococo::Time::TickCount();
+		VALIDATE(outcome == CacheOutcome::BuiltBinary);
+		VALIDATE(SameDoll(built, textDoll));
+
+		// Later loads read the binary
+		double best = 1.0e30;
+		for (int i = 0; i < 3; i++)
+		{
+			AutoFree<IDollLoaderSupervisor> loaderB = CreateDollLoader();
+			Rococo::Time::ticks t4 = Rococo::Time::TickCount();
+			auto& loaded = LoadDollCached(*loaderB, sb, ping, outcome);
+			Rococo::Time::ticks t5 = Rococo::Time::TickCount();
+			VALIDATE(outcome == CacheOutcome::LoadedBinary);
+			VALIDATE(SameDoll(loaded, textDoll));
+			VALIDATE(DollIsSafe(loaded));
+			double elapsed = Milliseconds(t4, t5);
+			if (elapsed < best) best = elapsed;
+		}
+
+		IO::FileStamp sourceStamp = sb.Stamp(src);
+		IO::FileStamp binaryStamp = sb.Stamp(bin);
+		printf("MarySue.doll.s %.1f MB: text load %.1f ms, text load and write binary %.1f ms, binary %.1f MB loaded in %.1f ms (%.1fx faster)\n",
+			sourceStamp.length / 1.0e6, Milliseconds(t0, t1), Milliseconds(t2, t3), binaryStamp.length / 1.0e6, best, Milliseconds(t0, t1) / best);
+	}
+
+	void TestRealAnimation(Sandbox& sb)
+	{
+		cstr ping = "!models/animation/DiscoDance.anim.s";
+		sb.CopyFromRealContent("!models/animation/DiscoDance.anim.s", ping);
+		WideFilePath src = sb.SysPath(ping);
+		WideFilePath bin = sb.BinaryPathOf(ping);
+		sb.Delete(bin);
+
+		AutoFree<IDollAnimationLoaderSupervisor> textLoader = CreateDollAnimationLoader();
+		Rococo::Time::ticks t0 = Rococo::Time::TickCount();
+		sb.installation->LoadResource(ping, *sb.buffer, 256_megabytes);
+		auto& textAnimation = textLoader->LoadFromSExprString(fstring{ (cstr)sb.buffer->GetData(), (int32)sb.buffer->Length() }, ping, [](const IDollAnimation&) {});
+		Rococo::Time::ticks t1 = Rococo::Time::TickCount();
+
+		AutoFree<IDollAnimationLoaderSupervisor> loaderA = CreateDollAnimationLoader();
+		CacheOutcome outcome;
+		Rococo::Time::ticks t2 = Rococo::Time::TickCount();
+		auto& built = LoadAnimationCached(*loaderA, sb, ping, outcome);
+		Rococo::Time::ticks t3 = Rococo::Time::TickCount();
+		VALIDATE(outcome == CacheOutcome::BuiltBinary);
+		VALIDATE(SameAnimation(built, textAnimation));
+
+		double best = 1.0e30;
+		for (int i = 0; i < 3; i++)
+		{
+			AutoFree<IDollAnimationLoaderSupervisor> loaderB = CreateDollAnimationLoader();
+			Rococo::Time::ticks t4 = Rococo::Time::TickCount();
+			auto& loaded = LoadAnimationCached(*loaderB, sb, ping, outcome);
+			Rococo::Time::ticks t5 = Rococo::Time::TickCount();
+			VALIDATE(outcome == CacheOutcome::LoadedBinary);
+			VALIDATE(SameAnimation(loaded, textAnimation));
+			VALIDATE(AnimationIsSafe(loaded));
+			double elapsed = Milliseconds(t4, t5);
+			if (elapsed < best) best = elapsed;
+		}
+
+		VALIDATE(textAnimation.ChannelCount() == 342 && textAnimation.FrameCount() == 411);
+
+		IO::FileStamp sourceStamp = sb.Stamp(src);
+		IO::FileStamp binaryStamp = sb.Stamp(bin);
+		printf("DiscoDance.anim.s %.1f MB: text load %.1f ms, text load and write binary %.1f ms, binary %.1f MB loaded in %.1f ms (%.1fx faster)\n",
+			sourceStamp.length / 1.0e6, Milliseconds(t0, t1), Milliseconds(t2, t3), binaryStamp.length / 1.0e6, best, Milliseconds(t0, t1) / best);
+	}
+}
+
+void TestCache()
+{
+	CacheTests::Sandbox sandbox;
+	CacheTests::TestByteReader();
+	CacheTests::TestTinyDollCache(sandbox);
+	CacheTests::TestTinyAnimationCache(sandbox);
+	CacheTests::TestDollStaleness(sandbox);
+	CacheTests::TestAnimationStaleness(sandbox);
+	CacheTests::TestCacheFailures(sandbox);
+	CacheTests::TestHostileDolls(sandbox);
+	CacheTests::TestHostileAnimations(sandbox);
+	CacheTests::FuzzBinaries(sandbox, true, 2000);
+	CacheTests::FuzzBinaries(sandbox, false, 2000);
+	CacheTests::TestRealDoll(sandbox);
+	CacheTests::TestRealAnimation(sandbox);
+	printf("Binary cache tests passed\n");
+}
+
 int main(int argc, char* argv[])
 {
 	UNUSED(argc);
@@ -1840,6 +3451,7 @@ int main(int argc, char* argv[])
 		TestSkinning(doll);
 		TestAnimation(doll);
 		TestPlayback(doll);
+		TestCache();
 		return 0;
 	}
 	catch (IException& ex)

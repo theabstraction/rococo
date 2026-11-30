@@ -1,4 +1,5 @@
 #include <rococo.dolls.h>
+#include "rococo.dolls.cache.h"
 #include <sexy.types.h>
 #include <Sexy.S-Parser.h>
 #include <rococo.allocators.h>
@@ -218,6 +219,11 @@ namespace Rococo::Dolls
 			std::vector<DollBoneChannel> channels;
 			stringmap<int32> boneNameToChannel;
 
+			// The animation that the binary cache fills in
+			explicit DollAnimation(IdDollAnimation _id) : id(_id)
+			{
+			}
+
 			DollAnimation(IdDollAnimation _id, cr_sex sRoot) : id(_id)
 			{
 				if (sRoot.NumberOfElements() != 1)
@@ -413,6 +419,101 @@ namespace Rococo::Dolls
 				}
 			}
 
+			// ---- Binary cache. The payload is: name (the sequence name), f32 duration, f32 framesPerSecond, u32 frameCount, u32 channelCount, then for each channel:
+			//   name (the bone name), u32 frameCount (0, 1 or the frameCount of the animation), then for each frame 10 floats: position xyz, rotation xyzw, scale xyz
+			// The loader enforces, with the same limits as the s-expression loader: 1 to MAX_BONES channels with unique names, 1 to MAX_FRAMES frames, channels with 0, 1 or all of the frames,
+			// a duration > 0, a frame rate >= 0 that is > 0 if there are two or more frames, and finite floats.
+
+			enum { MIN_CHANNEL_BYTES = 2 + 1 + 4, FRAME_BYTES = 40 };
+
+			void ReadBinary(Cache::ByteReader& r)
+			{
+				sequenceName = r.Name();
+
+				duration = r.F32();
+				if (duration <= 0)
+				{
+					Throw(0, "Binary cache: duration %f", duration);
+				}
+
+				framesPerSecond = r.F32();
+				if (framesPerSecond < 0)
+				{
+					Throw(0, "Binary cache: frames per second %f", framesPerSecond);
+				}
+
+				uint32 nFrames = r.U32();
+				if (nFrames < 1 || nFrames > (uint32)MAX_FRAMES)
+				{
+					Throw(0, "Binary cache: frame count %u not in 1 to %d", nFrames, (int32)MAX_FRAMES);
+				}
+
+				if (nFrames > 1 && framesPerSecond <= 0)
+				{
+					Throw(0, "Binary cache: frame rate is zero for %u frames", nFrames);
+				}
+
+				frameCount = (int32)nFrames;
+
+				uint32 nChannels = r.Count(MIN_CHANNEL_BYTES, "channel count");
+				if (nChannels < 1 || nChannels > (uint32)MAX_BONES)
+				{
+					Throw(0, "Binary cache: channel count %u not in 1 to %d", nChannels, (int32)MAX_BONES);
+				}
+
+				channels.resize(nChannels);
+
+				for (uint32 i = 0; i < nChannels; i++)
+				{
+					DollBoneChannel& channel = channels[i];
+
+					cstr boneName = r.Name();
+					auto j = boneNameToChannel.insert(boneName, (int32)i);
+					if (!j.second)
+					{
+						Throw(0, "Binary cache: duplicate bone name %s", boneName);
+					}
+
+					channel.boneName = boneName;
+
+					uint32 nKeys = r.Count(FRAME_BYTES, "key count");
+					if (nKeys != 0 && nKeys != 1 && nKeys != nFrames)
+					{
+						Throw(0, "Binary cache: channel %u has %u keys. Expecting 0, 1 or %u", i, nKeys, nFrames);
+					}
+
+					channel.frames.resize(nKeys);
+					for (uint32 k = 0; k < nKeys; k++)
+					{
+						Frame& frame = channel.frames[k];
+						r.Floats(&frame.position.x, 3);
+						r.Floats(&frame.rotation.v.x, 4);
+						r.Floats(&frame.scale.x, 3);
+					}
+				}
+			}
+
+			void WriteBinary(Cache::ByteWriter& w) const
+			{
+				w.Name(sequenceName);
+				w.F32(duration);
+				w.F32(framesPerSecond);
+				w.U32((uint32)frameCount);
+				w.Count(channels.size());
+
+				for (const DollBoneChannel& channel : channels)
+				{
+					w.Name(channel.boneName);
+					w.Count(channel.frames.size());
+					for (const Frame& frame : channel.frames)
+					{
+						w.Floats(&frame.position.x, 3);
+						w.Floats(&frame.rotation.v.x, 4);
+						w.Floats(&frame.scale.x, 3);
+					}
+				}
+			}
+
 			IdDollAnimation Id() const override
 			{
 				return id;
@@ -532,6 +633,81 @@ namespace Rococo::Dolls
 						nameToAnimation.erase(i.first);
 						throw;
 					}
+				}
+
+				return *i.first->second;
+			}
+
+			AutoFree<IExpandingBuffer> ioBuffer;
+
+			struct AnimationCodec : Cache::IAssetCodec
+			{
+				DollAnimationLoader& loader;
+				cstr sourceName;
+				IdDollAnimation id;
+				AutoFree<DollAnimation> animation;
+
+				AnimationCodec(DollAnimationLoader& _loader, cstr _sourceName, IdDollAnimation _id) : loader(_loader), sourceName(_sourceName), id(_id) {}
+
+				void ParseText(fstring s_expression) override
+				{
+					animation = loader.CreateNewAnimation(s_expression, sourceName, id);
+				}
+
+				void ReadBinary(Cache::ByteReader& payload) override
+				{
+					animation = new DollAnimation(id);
+					animation->ReadBinary(payload);
+				}
+
+				void WriteBinary(Cache::ByteWriter& payload) override
+				{
+					animation->WriteBinary(payload);
+				}
+
+				void Discard() override
+				{
+					animation = nullptr;
+				}
+			};
+
+			IDollAnimation& LoadFromPingPath(cstr pingPath, IO::IInstallation& installation, int64 maxSourceLength, Rococo::Function<void(const IDollAnimation&)> onLoad, CacheOutcome* outcome) override
+			{
+				if (pingPath == nullptr || *pingPath == 0)
+				{
+					Throw(0, "%s: blank pingPath supplied", __FUNCTION__);
+				}
+
+				auto i = nameToAnimation.insert(pingPath, nullptr);
+				if (!i.second)
+				{
+					if (outcome) *outcome = CacheOutcome::AlreadyLoaded;
+					return *i.first->second;
+				}
+
+				try
+				{
+					if (!ioBuffer)
+					{
+						ioBuffer = CreateExpandingBuffer(64_kilobytes);
+					}
+
+					static const Cache::AssetKind kind = { Cache::ANIM_MAGIC, L".anim.s" };
+					AnimationCodec codec(*this, i.first->first, IdDollAnimation((int32)(animations.size() + 1)));
+					CacheOutcome result = Cache::AcquireAsset(pingPath, installation, maxSourceLength, kind, *ioBuffer, codec);
+
+					codec.animation->name = i.first->first;
+					i.first->second = codec.animation;
+					onLoad(*codec.animation);
+					animations.push_back(codec.animation);
+					codec.animation.Detach();
+
+					if (outcome) *outcome = result;
+				}
+				catch (...)
+				{
+					nameToAnimation.erase(i.first);
+					throw;
 				}
 
 				return *i.first->second;

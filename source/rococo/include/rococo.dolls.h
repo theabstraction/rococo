@@ -90,9 +90,26 @@ namespace Rococo::Dolls
 		virtual void Free() = 0;
 	};
 
+	// How LoadFromPingPath obtained an asset. See the loaders below.
+	enum class CacheOutcome
+	{
+		AlreadyLoaded,   // The loader already held the asset, nothing was read
+		LoadedBinary,    // The binary cache was current, so the s-expression file was not parsed
+		BuiltBinary,     // The binary cache was missing, stale or unusable, so the s-expression file was parsed and the binary cache was written
+		TextOnly         // The s-expression file was parsed, but the binary cache could not be written. The load still succeeded
+	};
+
 	ROCOCO_INTERFACE IDollLoader
 	{
 		virtual IDollModel& LoadFromSExprString(fstring s_expression, cstr sourceName, Rococo::Function<void (const IDollModel&)> onLoad) = 0;
+
+		// Loads the doll in the file with the given ping path, using the binary cache, keyed by the ping path. The ping path should have the form of those passed to IInstallation::LoadResource, and should end in '.doll.s'
+		// The binary is the sibling of the source file, with the final 's' of the extension replaced by 'bin': 'models/MarySue.doll.s' is cached in 'models/MarySue.doll.bin'.
+		// If the binary exists, is no older than the source, and was made from the source as it is now (same length and write time), the binary is loaded and the source file is not parsed.
+		// Otherwise the source is parsed and the binary is rewritten. A binary that fails validation is treated as missing. Failure to write the binary does not fail the load.
+		// A doll previously loaded with the same ping path is returned without reading anything, and onLoad is not called. onLoad is called once for new dolls, before they are cached, as for LoadFromSExprString.
+		// Throws if the source cannot be read or parsed, and nothing is cached for it. The optional outcome receives how the doll was obtained
+		virtual IDollModel& LoadFromPingPath(cstr pingPath, IO::IInstallation& installation, int64 maxSourceLength, Rococo::Function<void(const IDollModel&)> onLoad, CacheOutcome* outcome = nullptr) = 0;
 
 		// Attempts to find the model with the given id. If zero is supplied, returns nullptr. 
 		// Otherwise returns the doll, throwing if the id is out of bounds altogether
@@ -172,6 +189,9 @@ namespace Rococo::Dolls
 		// Loads (Sexy.DollAnimation ...). Loading a sourceName that was already loaded returns the cached animation. onLoad is called once for new animations, before they are cached.
 		// Throws on malformed files, and nothing is cached for them.
 		virtual IDollAnimation& LoadFromSExprString(fstring s_expression, cstr sourceName, Rococo::Function<void(const IDollAnimation&)> onLoad) = 0;
+
+		// As IDollLoader::LoadFromPingPath, for '.anim.s' files, cached in the sibling '.anim.bin'
+		virtual IDollAnimation& LoadFromPingPath(cstr pingPath, IO::IInstallation& installation, int64 maxSourceLength, Rococo::Function<void(const IDollAnimation&)> onLoad, CacheOutcome* outcome = nullptr) = 0;
 
 		// Attempts to find the animation with the given id. If zero is supplied, returns nullptr. 
 		// Otherwise returns the animation, throwing if the id is out of bounds altogether

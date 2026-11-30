@@ -689,6 +689,59 @@ namespace Rococo
 
 			return true;
 		}
+
+		ROCOCO_API bool TryGetFileStamp(crwstr sysPath, FileStamp& stamp)
+		{
+			if (sysPath == nullptr) Throw(0, "Rococo::IO::TryGetFileStamp: sysPath was null");
+
+			WIN32_FILE_ATTRIBUTE_DATA data;
+			if (!GetFileAttributesExW(sysPath, GetFileExInfoStandard, &data) || (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+			{
+				return false;
+			}
+
+			ULARGE_INTEGER length;
+			length.HighPart = data.nFileSizeHigh;
+			length.LowPart = data.nFileSizeLow;
+			stamp.length = length.QuadPart;
+
+			ULARGE_INTEGER writeTime;
+			writeTime.HighPart = data.ftLastWriteTime.dwHighDateTime;
+			writeTime.LowPart = data.ftLastWriteTime.dwLowDateTime;
+			stamp.writeTime = writeTime.QuadPart;
+			return true;
+		}
+
+		ROCOCO_API bool TrySetFileWriteTime(crwstr sysPath, uint64 writeTime)
+		{
+			if (sysPath == nullptr) Throw(0, "Rococo::IO::TrySetFileWriteTime: sysPath was null");
+
+			AutoFile hFile(CreateFileW(sysPath, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL));
+			if (hFile == INVALID_HANDLE_VALUE)
+			{
+				return false;
+			}
+
+			ULARGE_INTEGER t;
+			t.QuadPart = writeTime;
+
+			FILETIME ft;
+			ft.dwHighDateTime = t.HighPart;
+			ft.dwLowDateTime = t.LowPart;
+			return SetFileTime(hFile, NULL, NULL, &ft) != FALSE;
+		}
+
+		ROCOCO_API bool TryReplaceFile(crwstr sourcePath, crwstr targetPath)
+		{
+			if (sourcePath == nullptr || targetPath == nullptr) Throw(0, "Rococo::IO::TryReplaceFile: a path was null");
+			return MoveFileExW(sourcePath, targetPath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+		}
+
+		ROCOCO_API bool TryDeleteFile(crwstr sysPath)
+		{
+			if (sysPath == nullptr) Throw(0, "Rococo::IO::TryDeleteFile: sysPath was null");
+			return DeleteFileW(sysPath) != FALSE;
+		}
 	}
 
 	ROCOCO_API bool FileModifiedArgs::Matches(cstr resource) const
