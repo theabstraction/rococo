@@ -98,12 +98,11 @@
     <ClInclude Include="..\..\source\rococo\include\rococo.api.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.api.qualifiers.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.app.h" />
-    <ClInclude Include="..\..\source\rococo\include\rococo.asset.generator.h" />
-    <ClInclude Include="..\..\source\rococo\include\rococo.assets.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.audio.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.auto-complete.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.auto-release.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.bakes.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.binaries.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.cfgs.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.clock.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.compiler.options.h" />
@@ -243,7 +242,6 @@
     <ClInclude Include="..\..\source\rococo\include\third-party\rococo.sal.h">
       <Filter>third-party</Filter>
     </ClInclude>
-    <ClInclude Include="..\..\source\rococo\include\rococo.binaries.h" />
   </ItemGroup>
   <ItemGroup>
     <Filter Include="3D">

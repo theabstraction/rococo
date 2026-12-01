@@ -44,10 +44,6 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "pipeline", "projects\pipeli
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.abstract.editor", "projects\rococo.abstract.editor_vs2026_win64.vcxproj", "{F933B689-1ECB-CC92-B515-6975E9B36F31}"
 EndProject
-Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.assets", "projects\rococo.assets_vs2026_win64.vcxproj", "{0D11F98B-0E73-765C-A842-74ABF66676F9}"
-EndProject
-Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.assets.test", "projects\rococo.assets.test_vs2026_win64.vcxproj", "{7DC5FAF0-625A-70A5-EF61-8985DA8C9244}"
-EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.audio", "projects\rococo.audio_vs2026_win64.vcxproj", "{9717D4DF-D46C-E873-1E55-35048B093EE8}"
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.audio.test", "projects\rococo.audio.test_vs2026_win64.vcxproj", "{BA05D101-3688-0302-E582-C5C114BA9C71}"
@@ -141,8 +137,6 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.mplat.dynamic", "pro
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.packager", "projects\rococo.packager_vs2026_win64.vcxproj", "{44479F74-BB5D-7505-7138-0842194D4AD3}"
 EndProject
-Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.sex.assets", "projects\rococo.sex.assets_vs2026_win64.vcxproj", "{A193A8E4-50E3-A794-508E-6CB8393F1090}"
-EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.sex.inference", "projects\rococo.sex.inference_vs2026_win64.vcxproj", "{D43CB6DD-B547-D523-B0B2-E17F31A5B83F}"
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.sexml", "projects\rococo.sexml_vs2026_win64.vcxproj", "{48E7450E-FF4C-BDE0-57F0-23A8BF6B99F8}"
@@ -150,8 +144,6 @@ EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.sexy.cmd", "projects\rococo.sexy.cmd_vs2026_win64.vcxproj", "{74ECD441-75A7-5560-4F5B-BC20608CFC76}"
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.sexy.ide", "projects\rococo.sexy.ide_vs2026_win64.vcxproj", "{CD2A304D-7A0A-C5EB-B45D-996FCE33DD71}"
-EndProject
-Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.texture.tool", "projects\rococo.texture.tool_vs2026_win64.vcxproj", "{734AE352-28CF-B504-241E-4BE08DFDBD4B}"
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.util", "projects\rococo.util_vs2026_win64.vcxproj", "{6C84BB07-45EA-7B4C-E3F7-95A9D253BC67}"
 EndProject
@@ -267,14 +259,6 @@ Global
 		{F933B689-1ECB-CC92-B515-6975E9B36F31}.Debug|x64.Build.0 = Debug|x64
 		{F933B689-1ECB-CC92-B515-6975E9B36F31}.Release|x64.ActiveCfg = Release|x64
 		{F933B689-1ECB-CC92-B515-6975E9B36F31}.Release|x64.Build.0 = Release|x64
-		{0D11F98B-0E73-765C-A842-74ABF66676F9}.Debug|x64.ActiveCfg = Debug|x64
-		{0D11F98B-0E73-765C-A842-74ABF66676F9}.Debug|x64.Build.0 = Debug|x64
-		{0D11F98B-0E73-765C-A842-74ABF66676F9}.Release|x64.ActiveCfg = Release|x64
-		{0D11F98B-0E73-765C-A842-74ABF66676F9}.Release|x64.Build.0 = Release|x64
-		{7DC5FAF0-625A-70A5-EF61-8985DA8C9244}.Debug|x64.ActiveCfg = Debug|x64
-		{7DC5FAF0-625A-70A5-EF61-8985DA8C9244}.Debug|x64.Build.0 = Debug|x64
-		{7DC5FAF0-625A-70A5-EF61-8985DA8C9244}.Release|x64.ActiveCfg = Release|x64
-		{7DC5FAF0-625A-70A5-EF61-8985DA8C9244}.Release|x64.Build.0 = Release|x64
 		{9717D4DF-D46C-E873-1E55-35048B093EE8}.Debug|x64.ActiveCfg = Debug|x64
 		{9717D4DF-D46C-E873-1E55-35048B093EE8}.Debug|x64.Build.0 = Debug|x64
 		{9717D4DF-D46C-E873-1E55-35048B093EE8}.Release|x64.ActiveCfg = Release|x64
@@ -391,10 +375,6 @@ Global
 		{44479F74-BB5D-7505-7138-0842194D4AD3}.Debug|x64.Build.0 = Debug|x64
 		{44479F74-BB5D-7505-7138-0842194D4AD3}.Release|x64.ActiveCfg = Release|x64
 		{44479F74-BB5D-7505-7138-0842194D4AD3}.Release|x64.Build.0 = Release|x64
-		{A193A8E4-50E3-A794-508E-6CB8393F1090}.Debug|x64.ActiveCfg = Debug|x64
-		{A193A8E4-50E3-A794-508E-6CB8393F1090}.Debug|x64.Build.0 = Debug|x64
-		{A193A8E4-50E3-A794-508E-6CB8393F1090}.Release|x64.ActiveCfg = Release|x64
-		{A193A8E4-50E3-A794-508E-6CB8393F1090}.Release|x64.Build.0 = Release|x64
 		{D43CB6DD-B547-D523-B0B2-E17F31A5B83F}.Debug|x64.ActiveCfg = Debug|x64
 		{D43CB6DD-B547-D523-B0B2-E17F31A5B83F}.Debug|x64.Build.0 = Debug|x64
 		{D43CB6DD-B547-D523-B0B2-E17F31A5B83F}.Release|x64.ActiveCfg = Release|x64
@@ -411,10 +391,6 @@ Global
 		{CD2A304D-7A0A-C5EB-B45D-996FCE33DD71}.Debug|x64.Build.0 = Debug|x64
 		{CD2A304D-7A0A-C5EB-B45D-996FCE33DD71}.Release|x64.ActiveCfg = Release|x64
 		{CD2A304D-7A0A-C5EB-B45D-996FCE33DD71}.Release|x64.Build.0 = Release|x64
-		{734AE352-28CF-B504-241E-4BE08DFDBD4B}.Debug|x64.ActiveCfg = Debug|x64
-		{734AE352-28CF-B504-241E-4BE08DFDBD4B}.Debug|x64.Build.0 = Debug|x64
-		{734AE352-28CF-B504-241E-4BE08DFDBD4B}.Release|x64.ActiveCfg = Release|x64
-		{734AE352-28CF-B504-241E-4BE08DFDBD4B}.Release|x64.Build.0 = Release|x64
 		{6C84BB07-45EA-7B4C-E3F7-95A9D253BC67}.Debug|x64.ActiveCfg = Debug|x64
 		{6C84BB07-45EA-7B4C-E3F7-95A9D253BC67}.Debug|x64.Build.0 = Debug|x64
 		{6C84BB07-45EA-7B4C-E3F7-95A9D253BC67}.Release|x64.ActiveCfg = Release|x64

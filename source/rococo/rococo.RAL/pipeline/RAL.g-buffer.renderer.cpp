@@ -99,10 +99,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	ID_VERTEX_SHADER idObjVS;
 	ID_PIXEL_SHADER idObjPS;
 	ID_PIXEL_SHADER idObjPS_Shadows;
-	ID_PIXEL_SHADER idObj_Spotlight_NoEnvMap_PS;
-	ID_PIXEL_SHADER idObj_Ambient_NoEnvMap_PS;
 	ID_PIXEL_SHADER idObjGBufferPS;
-	ID_VERTEX_SHADER idObjAmbientVS;
 	ID_VERTEX_SHADER idObjVS_Shadows;
 	ID_VERTEX_SHADER idSkinnedObjVS_Shadows;
 	ID_VERTEX_SHADER idFSQuadVS;
@@ -129,7 +126,6 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		idObjVS = ral.Shaders().CreateObjectVertexShader("!shaders/compiled/object.vs");
 		idObjPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.object.ps");
 		idObjGBufferPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.object.ps");
-		idObjAmbientVS = ral.Shaders().CreateObjectVertexShader("!shaders/compiled/ambient.vs");
 		idObjVS_Shadows = ral.Shaders().CreateObjectVertexShader("!shaders/compiled/shadow.vs");
 		idObjPS_Shadows = ral.Shaders().CreatePixelShader("!shaders/compiled/shadow.ps");
 		idFinalPassPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.final_pass.ps");
@@ -151,9 +147,6 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 			{ nullptr, 0, VertexElementFormat::Float1, 0 }
 		};
 		idFSQuadVS = ral.Shaders().CreateVertexShader("!shaders/compiled/g.fullscreen_quad.vs", fullQuadVertexDesc);
-
-		idObj_Spotlight_NoEnvMap_PS = ral.Shaders().CreatePixelShader("!shaders/compiled/obj.spotlight.no_env.ps");
-		idObj_Ambient_NoEnvMap_PS = ral.Shaders().CreatePixelShader("!shaders/compiled/obj.ambient.no_env.ps");
 
 		VertexElement skinnedVertexElements[] =
 		{

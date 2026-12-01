@@ -899,23 +899,6 @@ namespace Rococo
     }
 
     [Sharpmake.Generate]
-    public class RococoSexAssetsProject : RococoProject
-    {
-        public RococoSexAssetsProject() : base("rococo.sex.assets")
-        {
-        }
-
-        [Configure()]
-        public void ConfigureAll(Configuration conf, Target target)
-        {
-            StandardInit(conf, target, Configuration.OutputType.Dll);
-            conf.Defines.Add("ROCOCO_MISC_UTILS_API=__declspec(dllexport)");
-            conf.AddPublicDependency<SexyUtilProject>(target);
-            ImportSexyScriptProject(conf,target);
-        }
-    }
-
-    [Sharpmake.Generate]
     public class RococoWindowsProject : RococoProject
     {
         public RococoWindowsProject() : base("rococo.windows")
@@ -930,61 +913,6 @@ namespace Rococo
             conf.AddPublicDependency<RococoGraphicsProject>(target); // Required for the iamge list loader
             ImportSexyScriptProject(conf,target);
             conf.Defines.Add("ROCOCO_WINDOWS_API=__declspec(dllexport)");
-            conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
-            conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");
-        }
-    }
-
-    [Sharpmake.Generate]
-    public class RococoAssetsProject : RococoProject
-    {
-        public RococoAssetsProject() : base("rococo.assets")
-        {
-            SourceFiles.Add(@"..\include\rococo.assets.h");
-            SourceFiles.Add(@"..\include\assets\asset.textures.h");
-            SourceFiles.Add(@"..\include\assets\asset.impl.textures.h");
-        }
-
-        [Configure()]
-        public void ConfigureAll(Configuration conf, Target target)
-        {
-            StandardInit(conf, target, Configuration.OutputType.Dll);
-            conf.AddPublicDependency<RococoDX11RendererProject>(target);
-            conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
-            conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");
-        }
-    }
-
-    [Sharpmake.Generate]
-    public class RococoTextureToolProject : RococoProject
-    {
-        public RococoTextureToolProject() : base("rococo.texture.tool")
-        {
-            SourceFiles.Add(@"..\include\rococo.assets.h");
-        }
-
-        [Configure()]
-        public void ConfigureAll(Configuration conf, Target target)
-        {
-            StandardInit(conf, target, Configuration.OutputType.Exe);
-            conf.AddPublicDependency<RococoAssetsProject>(target);
-            conf.Options.Add(Options.Vc.Linker.SubSystem.Windows);
-        }
-    }
-
-    [Sharpmake.Generate]
-    public class RococoAssetsTestProject : RococoProject
-    {
-        public RococoAssetsTestProject() : base("rococo.assets.test")
-        {
-            SourceFiles.Add(@"..\include\rococo.assets.h");
-        }
-
-        [Configure()]
-        public void ConfigureAll(Configuration conf, Target target)
-        {
-            StandardInit(conf, target, Configuration.OutputType.Exe);
-            conf.AddPublicDependency<RococoAssetsProject>(target);
             conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");
         }
@@ -2291,14 +2219,10 @@ namespace Rococo
             conf.AddProject<RococoUtilsTestProject>(target);
             conf.AddProject<RococoIncludeProject>(target);
             conf.AddProject<SexyIncludeProject>(target);
-            conf.AddProject<RococoAssetsProject>(target);
-            conf.AddProject<RococoAssetsTestProject>(target);
             conf.AddProject<RococoGRGDIProject>(target);
             conf.AddProject<RococoGRGDITestProject>(target);
-            conf.AddProject<RococoTextureToolProject>(target);
             conf.AddProject<RococoVersioningProject>(target);
             conf.AddProject<RococoGraphicsProject>(target);
-            conf.AddProject<RococoSexAssetsProject>(target);
             conf.AddProject<RococoSexInferenceProject>(target);
             conf.AddProject<RococoRALPipelineProject>(target);
             conf.AddProject<RococoMPlatProject>(target);
@@ -2541,9 +2465,6 @@ namespace Rococo
             arguments.Generate<SexyDotNetCLIProject>();
             //arguments.Generate<SexyDotNetIDEProject>();
             arguments.Generate<RococoIncludeProject>();
-            arguments.Generate<RococoAssetsProject>();
-            arguments.Generate<RococoAssetsTestProject>();
-
             arguments.Generate<RococoGRGDIProject>();
             arguments.Generate<RococoGRGDITestProject>();
 
@@ -2552,12 +2473,10 @@ namespace Rococo
             arguments.Generate<VorbisProject>();
             arguments.Generate<VorbisFileProject>();
 
-            arguments.Generate<RococoTextureToolProject>();
             arguments.Generate<RococoVersioningProject>();
 
             arguments.Generate<RococoSEXMLProject>();
             arguments.Generate<RococoGraphicsProject>();
-            arguments.Generate<RococoSexAssetsProject>();
             arguments.Generate<RococoSexInferenceProject>();
 
             arguments.Generate<RococoDX11HLSLMonitorProject>();

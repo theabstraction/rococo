@@ -143,8 +143,7 @@
       <AdditionalDependencies>rococo.maths.lib;rococo.util.lib;sexy.s-parser.lib;sexy.util.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <IgnoreAllDefaultLibraries>false</IgnoreAllDefaultLibraries>
-      <IgnoreSpecificDefaultLibraries>
-      </IgnoreSpecificDefaultLibraries>
+      <IgnoreSpecificDefaultLibraries></IgnoreSpecificDefaultLibraries>
       <LargeAddressAware>true</LargeAddressAware>
       <MapFileName>..\..\gen\bin\win64\$(configuration)\rococo.dolls.map</MapFileName>
       <ImportLibrary>..\..\gen\lib\win64\debug\rococo.dolls.lib</ImportLibrary>
@@ -230,8 +229,7 @@
       <AdditionalDependencies>rococo.maths.lib;rococo.util.lib;sexy.s-parser.lib;sexy.util.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <IgnoreAllDefaultLibraries>false</IgnoreAllDefaultLibraries>
-      <IgnoreSpecificDefaultLibraries>
-      </IgnoreSpecificDefaultLibraries>
+      <IgnoreSpecificDefaultLibraries></IgnoreSpecificDefaultLibraries>
       <LargeAddressAware>true</LargeAddressAware>
       <MapFileName>..\..\gen\bin\win64\$(configuration)\rococo.dolls.map</MapFileName>
       <ImportLibrary>..\..\gen\lib\win64\release\rococo.dolls.lib</ImportLibrary>
@@ -242,6 +240,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.animation.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.binary.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.cache.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.portfolio.cpp" />
