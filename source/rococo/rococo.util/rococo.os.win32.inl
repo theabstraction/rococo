@@ -1466,7 +1466,6 @@ namespace WIN32_ANON
 			len = Format(contentDirectory, L"%ls", contentPath);
 		}
 
-#ifdef _DEBUG
 		void AddAssetDirectoryOverride(crwstr assetDirectory, cstr pingPathPrefix) override
 		{
 			AssetDirBinding newAssetDir;
@@ -1479,7 +1478,6 @@ namespace WIN32_ANON
 			newAssetDir.requiredPrefix = pingPathPrefix;
 			assetDirectories.push_back(newAssetDir);
 		}
-#endif
 
 		void Free()  override
 		{

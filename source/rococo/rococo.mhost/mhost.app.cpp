@@ -367,16 +367,12 @@ namespace MHost
 
 			if (*GetAssetOverridePath())
 			{
-#ifdef _DEBUG
 				WideFilePath wPath;
 				Format(wPath, L"%hs", GetAssetOverridePath());
 				platform.os.installation.AddAssetDirectoryOverride(wPath, "!textures/hv/materials/");
 
 				// Doll textures, such as !textures/dolls/MarySue/V1/Body.dds, are read from <assets>\textures\dolls\MarySue\V1\Body.dds
 				platform.os.installation.AddAssetDirectoryOverride(wPath, "!textures/dolls/");
-#else
-				Throw(0, "Command line -assets:%s is valid only in debug builds", GetAssetOverridePath());
-#endif
 			}
 		}
 
