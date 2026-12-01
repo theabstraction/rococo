@@ -296,6 +296,10 @@ struct AOConstants
 	float padding1;
 	float padding2;
 	float padding3;
+	float4 rayOrigin;	// world position at linear depth d and NDC (x, y) = rayOrigin + d * (rayCentre + x * rayDX + y * rayDY). See ReconstructWorldPosition in g.api.hlsl
+	float4 rayCentre;
+	float4 rayDX;
+	float4 rayDY;
 };
 
 cbuffer AOState : register(b8)
@@ -338,7 +342,8 @@ Texture2D tx_dollColour : register(t14);
 Texture2D tx_dollNormal : register(t15);
 Texture2D tx_dollSRMF : register(t16);
 
-// The screen space ambient occlusion, see TXUNIT_AO. 1 is unoccluded. g.ssao.blur.ps reads the raw AO of g.ssao.ps here, and g.final_pass.ps the blurred AO, only when ao.isEnabled is non-zero
+// The compact AO target, see TXUNIT_AO: x = linear depth of the texel, 0 if it has no surface, yz = octahedral code of its AO surface normal, w = ambient visibility, 1 unoccluded.
+// g.ssao.blur.ps reads the raw target of g.ssao.ps here, and g.final_pass.ps the blurred target, only when ao.isEnabled is non-zero
 Texture2D tx_AO : register(t17);
 
 float3 ComputeEyeToWorldDirection(ObjectPixelVertex p)

@@ -54,7 +54,17 @@ float3 SafeNormalize(float3 v, float3 fallback)
     return v * rsqrt(len2);
 }
 
-// The G-buffer pixel whose depth, position and normal stand for the AO texel. At half resolution the AO texel covers 2x2 G-buffer pixels and this picks the lower right
+// The world position of the G-buffer pixel from its linear depth: rayOrigin + depth * (rayCentre + ndc.x * rayDX + ndc.y * rayDY), the basis that
+// Maths::AmbientOcclusion::TryGetDepthRayBasis finds from the world to screen matrix. It costs no texture read, where the position target costs 16 bytes per read
+float3 ReconstructWorldPosition(int2 pixel, float depth)
+{
+    float2 uv = (float2(pixel) + 0.5f) / ao.gBufferSpan;
+    float2 ndc = float2(2.0f * uv.x - 1.0f, 1.0f - 2.0f * uv.y);
+    float3 ray = ao.rayCentre.xyz + ndc.x * ao.rayDX.xyz + ndc.y * ao.rayDY.xyz;
+    return ao.rayOrigin.xyz + depth * ray;
+}
+
+// The G-buffer pixel whose depth and normal stand for the AO texel. At half resolution the AO texel covers 2x2 G-buffer pixels and this picks the lower right
 int2 AOTexelToGPixel(int2 aoTexel)
 {
     int2 gSpan = int2(ao.gBufferSpan);
@@ -77,41 +87,32 @@ bool IsSameSurfaceNeighbour(int2 q, float depth, out float qDepth)
     return !IsGBufferSky(qDepth) && qDepth > 0.0f && abs(qDepth - depth) <= AO_SILHOUETTE_FRACTION * depth;
 }
 
-// The world space step to the neighbour along the axis, either side, that is on the same surface and nearest in world space. Gives the change in depth of that step
-bool TryGetSurfaceStep(int2 pixel, int2 axis, float3 P, float depth, out float3 step, out float depthChange)
+// The world space step to the neighbour along the axis, either side, that is on the same surface and nearest in world space. Gives the change in depth of that step.
+// Neighbour positions are rebuilt from the depth target, so only 4 bytes are read per neighbour
+bool TryGetSurfaceStep(int2 pixel, int2 axis, float3 P, float depth, out float3 surfaceStep, out float depthChange)
 {
     float depthPlus, depthMinus;
     bool isPlusUsable = IsSameSurfaceNeighbour(pixel + axis, depth, depthPlus);
     bool isMinusUsable = IsSameSurfaceNeighbour(pixel - axis, depth, depthMinus);
 
-    float3 stepPlus = float3(0.0f, 0.0f, 0.0f);
-    float3 stepMinus = float3(0.0f, 0.0f, 0.0f);
-
-    if (isPlusUsable)
-    {
-        stepPlus = tx_GBuffer_Position.Load(int3(pixel + axis, 0)).xyz - P;
-    }
-
-    if (isMinusUsable)
-    {
-        stepMinus = P - tx_GBuffer_Position.Load(int3(pixel - axis, 0)).xyz;
-    }
+    float3 stepPlus = ReconstructWorldPosition(pixel + axis, depthPlus) - P;
+    float3 stepMinus = P - ReconstructWorldPosition(pixel - axis, depthMinus);
 
     if (isPlusUsable && (!isMinusUsable || dot(stepPlus, stepPlus) <= dot(stepMinus, stepMinus)))
     {
-        step = stepPlus;
+        surfaceStep = stepPlus;
         depthChange = abs(depthPlus - depth);
         return true;
     }
 
     if (isMinusUsable)
     {
-        step = stepMinus;
+        surfaceStep = stepMinus;
         depthChange = abs(depth - depthMinus);
         return true;
     }
 
-    step = float3(0.0f, 0.0f, 0.0f);
+    surfaceStep = float3(0.0f, 0.0f, 0.0f);
     depthChange = 0.0f;
     return false;
 }
@@ -147,11 +148,17 @@ bool TryReconstructAOFaceNormal(int2 pixel, float3 P, float depth, float3 toEye,
     return true;
 }
 
+// The unit vector from P to the eye
+float3 GetAOToEye(float3 P)
+{
+    return SafeNormalize(ao.rayOrigin.xyz - P, float3(0.0f, 0.0f, 1.0f));
+}
+
 // The normal of the AO hemisphere and of the bilateral weights at the G-buffer pixel: the face normal if it can be found, else the shaded normal turned to face the eye.
 // Never NaN. depthChange is as for TryReconstructAOFaceNormal, 0 if there is no face normal
 float3 GetAOSurfaceNormal(int2 pixel, float3 P, float depth, float3 shadedNormal, out float depthChange)
 {
-    float3 toEye = SafeNormalize(global.eye.xyz - P, float3(0.0f, 0.0f, 1.0f));
+    float3 toEye = GetAOToEye(P);
     float3 n = SafeNormalize(shadedNormal, toEye);
 
     // A shaded normal facing away from the eye is reflected in the plane of the screen, which keeps its tilt but brings it in front of the surface
@@ -166,12 +173,42 @@ float3 GetAOSurfaceNormal(int2 pixel, float3 P, float depth, float3 shadedNormal
     return faceNormal;
 }
 
-// The G-buffer depth target and position target disagree where alpha blended geometry was drawn into the G-buffer: the blend keeps the depth of the surface behind, since the depth
-// output has an alpha of 0, but replaces the position. AO is not computed at such pixels
-bool IsGBufferPixelConsistent(float3 P, float depth)
+// +1 or -1 per component, +1 for zero
+float2 SignNotZero(float2 v)
 {
-    float positionDepth = mul(global.worldToScreenMatrix, float4(P, 1.0f)).w;
-    return abs(positionDepth - depth) <= 0.01f * depth + 0.001f;
+    return float2(v.x >= 0.0f ? 1.0f : -1.0f, v.y >= 0.0f ? 1.0f : -1.0f);
+}
+
+// Encodes a unit vector as a point of [-1,1]^2 on a folded octahedron. A zero vector encodes as (0,0).
+// The twin of Maths::AmbientOcclusion::EncodeOctahedral in rococo.maths.cpp, whose tests in rococo.maths.test define the behaviour
+float2 EncodeOctahedralNormal(float3 n)
+{
+    float l1 = abs(n.x) + abs(n.y) + abs(n.z);
+    if (!(l1 > 0.0f))
+    {
+        return float2(0.0f, 0.0f);
+    }
+
+    float2 e = n.xy / l1;
+    if (n.z < 0.0f)
+    {
+        e = (float2(1.0f, 1.0f) - abs(e.yx)) * SignNotZero(e);
+    }
+
+    return e;
+}
+
+// Decodes a point of [-1,1]^2 to a unit vector. Any point of the square gives a unit vector. The twin of Maths::AmbientOcclusion::DecodeOctahedral
+float3 DecodeOctahedralNormal(float2 e)
+{
+    float3 n = float3(e.x, e.y, 1.0f - abs(e.x) - abs(e.y));
+    if (n.z < 0.0f)
+    {
+        n.xy = (float2(1.0f, 1.0f) - abs(n.yx)) * SignNotZero(n.xy);
+    }
+
+    // |x| + |y| + |z| == 1, so the length is at least 1/sqrt(3)
+    return n * rsqrt(dot(n, n));
 }
 
 // The bilateral weight of the AO blur and upsample for a sample at samplePos: exp(-(d / (tolerance * centreDepth))^2), where d is the distance of the sample from the plane of the centre.
@@ -196,27 +233,46 @@ float AONormalWeight(float3 centreNormal, float3 sampleNormal, float power)
     return pow(saturate(c), power); // saturate keeps the base non-negative for fxc X3571. pow(0, p > 0) == 0
 }
 
-// The bilateral weight of the AO texel for a centre G-buffer pixel, comparing the centre with the G-buffer pixel that stands for the texel. 0 for sky
-float AOTexelWeight(int2 aoTexel, float3 centrePos, float3 centreFaceNormal, float3 centreNormal, float centreDepth)
+// One texel of the compact AO target, which g.ssao.ps writes and g.ssao.blur.ps rewrites: (linear depth or 0 for no surface, octahedral normal, ambient visibility).
+// The position is rebuilt from the depth at the centre of the G-buffer pixel that stands for the texel, so a texel costs one 8 byte read
+struct AOTexel
 {
-    int2 q = AOTexelToGPixel(aoTexel);
+    float4 raw;
+    bool hasSurface;
+    float depth;
+    float3 position;
+    float3 normal;
+    float visibility;
+};
 
-    float qDepth = tx_GBuffer_Depth.Load(int3(q, 0)).x;
-    if (IsGBufferSky(qDepth) || !(qDepth > 0.0f))
+AOTexel LoadAOTexel(int2 aoTexel)
+{
+    AOTexel t;
+    t.raw = tx_AO.Load(int3(aoTexel, 0));
+    t.depth = t.raw.x;
+    t.hasSurface = t.depth > 0.0f;
+    t.visibility = saturate(t.raw.w);
+    t.normal = DecodeOctahedralNormal(t.raw.yz);
+    t.position = ReconstructWorldPosition(AOTexelToGPixel(aoTexel), t.depth);
+    return t;
+}
+
+// The bilateral weight of a compact AO texel for a centre, 0 if the texel has no surface
+float AOTexelWeight(AOTexel s, float3 centrePos, float3 centreNormal, float centreDepth)
+{
+    if (!s.hasSurface)
     {
         return 0.0f;
     }
 
-    float3 qPos = tx_GBuffer_Position.Load(int3(q, 0)).xyz;
-    float3 qNormal = SafeNormalize(tx_GBuffer_Normal.Load(int3(q, 0)).xyz, centreNormal);
-
-    return AOPlaneWeight(centrePos, centreFaceNormal, centreDepth, qPos, ao.blurPlaneTolerance) * AONormalWeight(centreNormal, qNormal, ao.blurNormalPower);
+    return AOPlaneWeight(centrePos, centreNormal, centreDepth, s.position, ao.blurPlaneTolerance) * AONormalWeight(centreNormal, s.normal, ao.blurNormalPower);
 }
 
-// Returns the ambient visibility of the G-buffer pixel from the AO target, 1 if AO is off. P, depth and the shaded normal are those of the pixel.
+// Returns the ambient visibility of the G-buffer pixel from the compact AO target, 1 if AO is off. depth is that of the pixel, and centreNormal its unit face normal facing the eye.
 // At full resolution it reads the AO texel of the pixel. At half resolution it blends the 4 nearest AO texels with bilinear weights, each multiplied by its bilateral weight,
-// so that AO does not bleed across silhouettes or creases. If none of the 4 is on the surface of the pixel it takes the one that is nearest to it
-float SampleAmbientVisibility(int2 pixel, float3 P, float depth, float3 shadedNormal)
+// so that AO does not bleed across silhouettes or creases. If none of the 4 is on the surface of the pixel it takes the one that is most alike, or 1 if none has a surface.
+// It reads only the 4 compact texels: the centre position is rebuilt from the depth
+float SampleAmbientVisibility(int2 pixel, float depth, float3 centreNormal)
 {
     if (ao.isEnabled == 0)
     {
@@ -228,12 +284,10 @@ float SampleAmbientVisibility(int2 pixel, float3 P, float depth, float3 shadedNo
 
     if (ao.downscale <= 1)
     {
-        return tx_AO.Load(int3(clamp(pixel, int2(0, 0), maxTexel), 0)).x;
+        return saturate(tx_AO.Load(int3(clamp(pixel, int2(0, 0), maxTexel), 0)).w);
     }
 
-    float depthChange;
-    float3 faceNormal = GetAOSurfaceNormal(pixel, P, depth, shadedNormal, depthChange);
-    float3 centreNormal = SafeNormalize(shadedNormal, faceNormal);
+    float3 P = ReconstructWorldPosition(pixel, depth);
 
     // The position of the pixel centre in AO texels, measured from the centre of texel 0
     float2 f = (float2(pixel) + 0.5f) * ao.targetSpan / ao.gBufferSpan - 0.5f;
@@ -242,27 +296,28 @@ float SampleAmbientVisibility(int2 pixel, float3 P, float depth, float3 shadedNo
 
     float sum = 0.0f;
     float weightSum = 0.0f;
-    float bestWeight = -1.0f;
+    float bestWeight = 0.0f;
     float bestValue = 1.0f;
 
     [unroll]
-    for (int i = 0; i < 4; i++)
+    for (uint i = 0; i < 4; i++)
     {
-        int2 offset = int2(i & 1, i >> 1);
+        int2 offset = int2(int(i & 1u), int(i >> 1u));
         int2 texel = clamp(base + offset, int2(0, 0), maxTexel);
 
+        AOTexel s = LoadAOTexel(texel);
+
         float bilinear = (offset.x == 0 ? 1.0f - t.x : t.x) * (offset.y == 0 ? 1.0f - t.y : t.y);
-        float bilateral = AOTexelWeight(texel, P, faceNormal, centreNormal, depth);
-        float value = tx_AO.Load(int3(texel, 0)).x;
+        float bilateral = AOTexelWeight(s, P, centreNormal, depth);
 
         float w = bilinear * bilateral;
-        sum += w * value;
+        sum += w * s.visibility;
         weightSum += w;
 
         if (bilateral > bestWeight)
         {
             bestWeight = bilateral;
-            bestValue = value;
+            bestValue = s.visibility;
         }
     }
 

@@ -541,6 +541,12 @@ RAL::IRenderTargetSupervisor* CreateDynamicOcclusionTargetObject(cstr name, IDX1
 	return new DX11RenderTarget(DXGI_FORMAT_R8_UNORM, name, textures, device);
 }
 
+RAL::IRenderTargetSupervisor* CreateDynamicHalfVec4TargetObject(cstr name, IDX11TextureManager& textures, ID3D11Device& device)
+{
+	// 16 bit floats keep a relative precision of 1/2048, ample for the linear depth and octahedral normal of the compact AO target, at half the bandwidth of 32 bit floats
+	return new DX11RenderTarget(DXGI_FORMAT_R16G16B16A16_FLOAT, name, textures, device);
+}
+
 struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 {
 	ID3D11Device& device;
@@ -594,6 +600,11 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 	RAL::IRenderTargetSupervisor* CreateDynamicOcclusionTarget(cstr name) override
 	{
 		return CreateDynamicOcclusionTargetObject(name, *this, device);
+	}
+
+	RAL::IRenderTargetSupervisor* CreateDynamicHalfVec4Target(cstr name) override
+	{
+		return CreateDynamicHalfVec4TargetObject(name, *this, device);
 	}
 
 	Textures::IMipMappedTextureArraySupervisor* DefineRGBATextureArray(uint32 numberOfElements, uint32 span, TextureArrayCreationFlags flags)

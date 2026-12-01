@@ -29,7 +29,9 @@ float4 main(GPixelSpec spec) : SV_TARGET
     float3 normal = normalize(normalAndMetalness.xyz);   // bumped
     float metalness = saturate(normalAndMetalness.w);
 	
-    float3 Ng = ReconstructGeometricNormal(int2(spec.position.xy), worldPosition, normal);
+    // The face normal from the neighbouring positions is shared by the lighting, as Ng (the same as ReconstructGeometricNormal gives), and by the AO upsample
+    float3 faceNormal = ReconstructFaceNormal(int2(spec.position.xy), worldPosition, normal);
+    float3 Ng = normalize(lerp(faceNormal, normal, 0.5f));
 
     // Normal offset along Ng (reconstructed from the position buffer), then 9-tap hardware PCF
     float4 shadowPos = GetShadowPosNormalOffset(worldPosition, Ng);
@@ -58,8 +60,15 @@ float4 main(GPixelSpec spec) : SV_TARGET
     float3 ambient = light.ambient.xyz * diffuseColour * GetAmbientScale(normal, Ng);
 
     // Ambient occlusion darkens the ambient term only. Direct light has its own shadow, and the environment reflection is left alone for now.
-    // At half resolution the AO is upsampled with weights that respect silhouettes and creases, see SampleAmbientVisibility in g.api.hlsl
-    float ambientVisibility = SampleAmbientVisibility(int2(spec.position.xy), worldPosition, depth, normalAndMetalness.xyz);
+    // At half resolution the AO is upsampled with weights that respect silhouettes and creases, see SampleAmbientVisibility in g.api.hlsl. It compares the compact AO texels
+    // with the face normal turned to face the eye, as the AO passes do, and reads nothing from the full resolution G-buffer beyond what this pass has already read
+    float3 aoNormal = SafeNormalize(faceNormal, -incident);
+    if (dot(aoNormal, incident) > 0.0f)
+    {
+        aoNormal = -aoNormal;
+    }
+
+    float ambientVisibility = SampleAmbientVisibility(int2(spec.position.xy), depth, aoNormal);
     ambient *= ambientVisibility;
 
     if (ao.isDebugView != 0)

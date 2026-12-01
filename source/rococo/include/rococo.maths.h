@@ -686,6 +686,26 @@ namespace Rococo
 		// The bilateral weight of the AO blur and upsample from the unit normals of the centre and a sample: saturate(dot)^power, 0 when they face apart, 1 when power <= 0.
 		// g.api.hlsl has the HLSL twin, AONormalWeight
 		[[nodiscard]] float GetNormalWeight(const Vec3& centreNormal, const Vec3& sampleNormal, float power);
+
+		// Encodes a unit vector as a point of the square [-1,1]^2 by projecting it onto an octahedron and folding the lower half over the upper half (Cigolle et al. 2014).
+		// The compact AO target stores the code in two 16 bit floats. A zero vector encodes as {0,0}. g.api.hlsl has the HLSL twin, EncodeOctahedralNormal
+		[[nodiscard]] Vec2 EncodeOctahedral(const Vec3& unitVector);
+
+		// Decodes a point of [-1,1]^2 written by EncodeOctahedral to a unit vector. Any point of the square, even one between codes, gives a unit vector. HLSL twin: DecodeOctahedralNormal
+		[[nodiscard]] Vec3 DecodeOctahedral(Vec2 code);
+
+		// The world space point of linear view depth d seen at NDC (x, y) is origin + d * (centre + x * dx + y * dy), for a perspective projection whose clip w is the linear depth
+		struct DepthRayBasis
+		{
+			Vec3 origin;	// The eye
+			Vec3 centre;	// The ray through NDC (0,0), scaled to a linear depth of 1
+			Vec3 dx;		// Change of the ray per unit of NDC x
+			Vec3 dy;		// Change of the ray per unit of NDC y
+		};
+
+		// Finds the basis from the rows x, y and w of a world to screen matrix (clip = M * world). Returns false, with the basis zeroed, if clip w does not vary with depth,
+		// as for an orthographic projection, or the matrix is otherwise singular. The AO passes use it to rebuild world positions from the linear depth target
+		[[nodiscard]] bool TryGetDepthRayBasis(const Matrix4x4& worldToScreen, DepthRayBasis& basis);
 	}
 
 	void ExpandZoneToContain(GuiRect& rect, const Vec2i& p);

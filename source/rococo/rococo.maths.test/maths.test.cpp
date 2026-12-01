@@ -1532,8 +1532,176 @@ void ValidateAONormalWeight()
 	VALIDATE(GetNormalWeight(up, east, -1.0f) == 1.0f);
 }
 
+void ValidateOctahedralNormals()
+{
+	using namespace Rococo::Maths::AmbientOcclusion;
+
+	auto angleBetween = [](const Vec3& a, const Vec3& b) -> float
+	{
+		float c = a.x * b.x + a.y * b.y + a.z * b.z;
+		c = c > 1.0f ? 1.0f : (c < -1.0f ? -1.0f : c);
+		return acosf(c);
+	};
+
+	auto unit = [](float x, float y, float z) -> Vec3
+	{
+		float len = sqrtf(x * x + y * y + z * z);
+		return Vec3{ x / len, y / len, z / len };
+	};
+
+	Vec3 specials[] =
+	{
+		{ 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 },
+		unit(1, 1, 1), unit(-1, 1, -1), unit(1, -1, -1), unit(-1, -1, -1), unit(0.001f, 0, -1), unit(0, -0.001f, -1)
+	};
+
+	for (const Vec3& n : specials)
+	{
+		Vec2 e = EncodeOctahedral(n);
+		VALIDATE(e.x >= -1.0f && e.x <= 1.0f && e.y >= -1.0f && e.y <= 1.0f);
+		Vec3 d = DecodeOctahedral(e);
+		VALIDATE(Approx(d.x * d.x + d.y * d.y + d.z * d.z, 1.0f));
+		VALIDATE(angleBetween(n, d) < 0.0005f);
+	}
+
+	// Directions spread over the whole sphere, including the lower hemisphere that the octahedron folds over
+	constexpr int32 N = 400;
+	constexpr float GOLDEN_ANGLE = 2.39996323f;
+
+	// The compact AO target stores the encoding as 16 bit floats, whose step near 1 is 2^-11. Quantised to that step the error stays under 0.1 degrees
+	constexpr float STEP = 1.0f / 2048.0f;
+	constexpr float MAX_QUANTISED_ERROR = 0.1f * 3.14159265f / 180.0f;
+
+	for (int32 i = 0; i < N; i++)
+	{
+		float z = 1.0f - 2.0f * ((float)i + 0.5f) / (float)N;
+		float r = sqrtf(1.0f - z * z);
+		float phi = GOLDEN_ANGLE * (float)i;
+		Vec3 n{ r * cosf(phi), r * sinf(phi), z };
+
+		Vec2 e = EncodeOctahedral(n);
+		VALIDATE(e.x >= -1.0f && e.x <= 1.0f && e.y >= -1.0f && e.y <= 1.0f);
+		VALIDATE(angleBetween(n, DecodeOctahedral(e)) < 0.0005f);
+
+		Vec2 q{ floorf(e.x / STEP + 0.5f) * STEP, floorf(e.y / STEP + 0.5f) * STEP };
+		VALIDATE(angleBetween(n, DecodeOctahedral(q)) < MAX_QUANTISED_ERROR);
+	}
+
+	// Any point of the square decodes to a unit vector, so filtered or quantised codes never give NaN or zero normals
+	for (int32 j = 0; j <= 8; j++)
+	{
+		for (int32 i = 0; i <= 8; i++)
+		{
+			Vec3 d = DecodeOctahedral(Vec2{ -1.0f + 0.25f * (float)i, -1.0f + 0.25f * (float)j });
+			VALIDATE(Approx(d.x * d.x + d.y * d.y + d.z * d.z, 1.0f));
+		}
+	}
+
+	// A zero vector does not divide by zero. It encodes as the centre of the square, which is +z
+	Vec2 zero = EncodeOctahedral(Vec3{ 0, 0, 0 });
+	VALIDATE(zero.x == 0.0f && zero.y == 0.0f);
+	Vec3 up = DecodeOctahedral(zero);
+	VALIDATE(Approx(up.z, 1.0f));
+}
+
+void ValidateAODepthRayBasis()
+{
+	using namespace Rococo::Maths::AmbientOcclusion;
+
+	Matrix4x4 proj = Matrix4x4::GetRHProjectionMatrix(60.0_degrees, 16.0f / 9.0f, 0.1f, 1000.0f);
+
+	// A camera at (3, -2, 1.5), turned and tilted so that every axis of the basis is exercised
+	Vec3 eye{ 3.0f, -2.0f, 1.5f };
+	Matrix4x4 cameraToWorld = Matrix4x4::Translate(eye) * Matrix4x4::RotateRHAnticlockwiseZ(Radians{ 0.7f }) * Matrix4x4::RotateRHAnticlockwiseX(Radians{ 1.2f });
+	Matrix4x4 worldToCamera = Matrix4x4::RotateRHAnticlockwiseX(Radians{ -1.2f }) * Matrix4x4::RotateRHAnticlockwiseZ(Radians{ -0.7f }) * Matrix4x4::Translate(-eye);
+	Matrix4x4 worldToScreen = proj * worldToCamera;
+
+	DepthRayBasis basis;
+	VALIDATE(TryGetDepthRayBasis(worldToScreen, basis));
+
+	// All rays start at the eye
+	VALIDATE(fabsf(basis.origin.x - eye.x) < 0.001f && fabsf(basis.origin.y - eye.y) < 0.001f && fabsf(basis.origin.z - eye.z) < 0.001f);
+
+	// Points in front of the camera project to an NDC and a linear depth (clip w), from which the basis gives the point back: origin + w * (centre + ndc.x * dx + ndc.y * dy)
+	Vec3 cameraPoints[] = { { 0, 0, -5 }, { 1.5f, -0.75f, -3 }, { -20, 9, -60 }, { 0.01f, 0.02f, -0.2f }, { 100, -50, -900 } };
+
+	for (const Vec3& c : cameraPoints)
+	{
+		Vec4 world4 = cameraToWorld * Vec4{ c.x, c.y, c.z, 1.0f };
+		Vec4 clip = worldToScreen * Vec4{ world4.x, world4.y, world4.z, 1.0f };
+
+		float depth = clip.w;
+		VALIDATE(Approx(depth, -c.z) || fabsf(depth + c.z) < 0.001f * -c.z);
+
+		float ndcX = clip.x / clip.w;
+		float ndcY = clip.y / clip.w;
+
+		Vec3 ray
+		{
+			basis.centre.x + ndcX * basis.dx.x + ndcY * basis.dy.x,
+			basis.centre.y + ndcX * basis.dx.y + ndcY * basis.dy.y,
+			basis.centre.z + ndcX * basis.dx.z + ndcY * basis.dy.z
+		};
+
+		Vec3 p{ basis.origin.x + depth * ray.x, basis.origin.y + depth * ray.y, basis.origin.z + depth * ray.z };
+
+		float tolerance = 0.0001f * depth + 0.0001f;
+		VALIDATE(fabsf(p.x - world4.x) < tolerance && fabsf(p.y - world4.y) < tolerance && fabsf(p.z - world4.z) < tolerance);
+	}
+
+	// An orthographic projection has no eye point, as clip w does not vary, so there is no basis
+	Matrix4x4 ortho = Matrix4x4::Identity();
+	DepthRayBasis none;
+	VALIDATE(!TryGetDepthRayBasis(ortho, none));
+}
+
+void ValidateAOSeparableTileAverage()
+{
+	using namespace Rococo::Maths::AmbientOcclusion;
+
+	// g.ssao.blur.ps averages 4x4 blocks of AO texels, offsets -2 to +1. The block average equals a 4 wide row average followed by a 4 tall column average,
+	// and because each row and column of 4 holds each residue mod 4 once, the block sees all 16 rotations of the tile once wherever it starts. On a flat surface,
+	// where every bilateral weight is 1, the rotations then cancel: the mean of the 16 unit rotation vectors is zero
+	Vec2 tile[ROTATION_TILE_SIZE];
+	GenerateRotationTile(tile, ROTATION_TILE_SIZE);
+
+	auto rotationAt = [&tile](int32 x, int32 y) -> Vec2
+	{
+		int32 cx = ((x % ROTATION_TILE_WIDTH) + ROTATION_TILE_WIDTH) % ROTATION_TILE_WIDTH;
+		int32 cy = ((y % ROTATION_TILE_WIDTH) + ROTATION_TILE_WIDTH) % ROTATION_TILE_WIDTH;
+		return tile[cy * ROTATION_TILE_WIDTH + cx];
+	};
+
+	for (int32 y0 = 0; y0 < 2 * ROTATION_TILE_WIDTH; y0++)
+	{
+		for (int32 x0 = 0; x0 < 2 * ROTATION_TILE_WIDTH; x0++)
+		{
+			// Row pass then column pass, as a separable blur would do it
+			Vec2 separable{ 0, 0 };
+			for (int32 dy = -2; dy <= 1; dy++)
+			{
+				Vec2 row{ 0, 0 };
+				for (int32 dx = -2; dx <= 1; dx++)
+				{
+					Vec2 r = rotationAt(x0 + dx, y0 + dy);
+					row.x += 0.25f * r.x;
+					row.y += 0.25f * r.y;
+				}
+
+				separable.x += 0.25f * row.x;
+				separable.y += 0.25f * row.y;
+			}
+
+			VALIDATE(fabsf(separable.x) < 0.0001f && fabsf(separable.y) < 0.0001f);
+		}
+	}
+}
+
 void ValidateAmbientOcclusionLib()
 {
+	ValidateOctahedralNormals();
+	ValidateAODepthRayBasis();
+	ValidateAOSeparableTileAverage();
 	ValidateAORotationTile();
 	ValidateAOPlaneWeight();
 	ValidateAONormalWeight();

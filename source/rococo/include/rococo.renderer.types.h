@@ -251,6 +251,12 @@ namespace Rococo::Graphics
 		float padding1;
 		float padding2;
 		float padding3;
+
+		// xyz of each: the world position at linear depth d and NDC (x, y) is rayOrigin + d * (rayCentre + x * rayDX + y * rayDY). w = 0. See Maths::AmbientOcclusion::TryGetDepthRayBasis
+		Vec4 rayOrigin;
+		Vec4 rayCentre;
+		Vec4 rayDX;
+		Vec4 rayDY;
 	};
 #pragma pack(pop)
 
@@ -268,8 +274,8 @@ namespace Rococo::Graphics
 		float radius = 0.5f;		// World units (metres) of the sampling hemisphere
 		float intensity = 1.0f;		// 0 to about 2. 1 is the computed occlusion
 		float bias = 0.025f;		// World units. Raise it if flat surfaces show speckled self-occlusion
-		float maxDistance = 50.0f;	// View depth in world units beyond which AO fades out
-		int32 sampleCount = 12;		// 1 to Maths::AmbientOcclusion::MAX_KERNEL_SAMPLES (16)
+		float maxDistance = 50.0f;	// View depth in world units beyond which AO fades out. At most 60000, as the compact AO target stores depth as a 16 bit float
+		int32 sampleCount = 8;		// 1 to Maths::AmbientOcclusion::MAX_KERNEL_SAMPLES (16). The 4x4 blur averages 16 kernel rotations, so 8 samples give 128 directions per blurred texel
 		int32 downscale = 2;		// 1 runs the SSAO pass at full resolution, 2 at half resolution with a depth aware upsample in the final pass
 		bool isBlurEnabled = true;	// Runs the 4x4 bilateral blur of the AO target, which removes the noise of the per pixel kernel rotation
 		float blurPlaneTolerance = 0.02f;	// Blur and upsample: a sample this far from the plane of the centre, as a fraction of the centre depth, gets weight exp(-1). Lower keeps edges sharper

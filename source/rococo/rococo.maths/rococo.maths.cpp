@@ -1485,4 +1485,107 @@ namespace Rococo::Maths::AmbientOcclusion
 
 		return powf(min(c, 1.0f), power);
 	}
+
+	static float SignNotZero(float v)
+	{
+		return v >= 0.0f ? 1.0f : -1.0f;
+	}
+
+	Vec2 EncodeOctahedral(const Vec3& unitVector)
+	{
+		float l1 = fabsf(unitVector.x) + fabsf(unitVector.y) + fabsf(unitVector.z);
+		if (!(l1 > 0.0f))
+		{
+			return Vec2{ 0.0f, 0.0f };
+		}
+
+		float x = unitVector.x / l1;
+		float y = unitVector.y / l1;
+
+		if (unitVector.z < 0.0f)
+		{
+			// Fold the lower half of the octahedron over the upper half, into the corners of the square
+			float foldedX = (1.0f - fabsf(y)) * SignNotZero(x);
+			float foldedY = (1.0f - fabsf(x)) * SignNotZero(y);
+			x = foldedX;
+			y = foldedY;
+		}
+
+		return Vec2{ x, y };
+	}
+
+	Vec3 DecodeOctahedral(Vec2 code)
+	{
+		float x = code.x;
+		float y = code.y;
+		float z = 1.0f - fabsf(x) - fabsf(y);
+
+		if (z < 0.0f)
+		{
+			float unfoldedX = (1.0f - fabsf(y)) * SignNotZero(x);
+			float unfoldedY = (1.0f - fabsf(x)) * SignNotZero(y);
+			x = unfoldedX;
+			y = unfoldedY;
+		}
+
+		// |x| + |y| + |z| == 1 here, so the length is at least 1/sqrt(3) and the division is safe
+		float invLength = 1.0f / sqrtf(x * x + y * y + z * z);
+		return Vec3{ x * invLength, y * invLength, z * invLength };
+	}
+
+	bool TryGetDepthRayBasis(const Matrix4x4& worldToScreen, DepthRayBasis& basis)
+	{
+		basis = DepthRayBasis{ {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} };
+
+		// Rows x, y and w of the matrix map a world point W to (clip.x, clip.y, clip.w) = A * W + t. A point at NDC (u, v) and linear depth d has clip (u.d, v.d, d), so
+		// W = A^-1 * (-t) + d * (u * A^-1 e0 + v * A^-1 e1 + A^-1 e2), which is the basis
+		const Vec4& r0 = worldToScreen.row0;
+		const Vec4& r1 = worldToScreen.row1;
+		const Vec4& r3 = worldToScreen.row3;
+
+		float a00 = r0.x, a01 = r0.y, a02 = r0.z;
+		float a10 = r1.x, a11 = r1.y, a12 = r1.z;
+		float a20 = r3.x, a21 = r3.y, a22 = r3.z;
+
+		// Cofactors of A
+		float c00 = a11 * a22 - a12 * a21;
+		float c01 = a12 * a20 - a10 * a22;
+		float c02 = a10 * a21 - a11 * a20;
+		float c10 = a02 * a21 - a01 * a22;
+		float c11 = a00 * a22 - a02 * a20;
+		float c12 = a01 * a20 - a00 * a21;
+		float c20 = a01 * a12 - a02 * a11;
+		float c21 = a02 * a10 - a00 * a12;
+		float c22 = a00 * a11 - a01 * a10;
+
+		float det = a00 * c00 + a01 * c01 + a02 * c02;
+
+		// Relative to the scale of the rows, so the test does not depend on the units of the world
+		float scale = (fabsf(a00) + fabsf(a01) + fabsf(a02)) * (fabsf(a10) + fabsf(a11) + fabsf(a12)) * (fabsf(a20) + fabsf(a21) + fabsf(a22));
+		if (!(fabsf(det) > 1.0e-6f * scale))
+		{
+			return false;
+		}
+
+		float invDet = 1.0f / det;
+
+		// A^-1 is the transposed cofactor matrix over the determinant. Column j of A^-1 is (c0j, c1j, c2j) / det
+		Vec3 col0{ c00 * invDet, c01 * invDet, c02 * invDet };
+		Vec3 col1{ c10 * invDet, c11 * invDet, c12 * invDet };
+		Vec3 col2{ c20 * invDet, c21 * invDet, c22 * invDet };
+
+		basis.dx = col0;
+		basis.dy = col1;
+		basis.centre = col2;
+
+		float tx = -r0.w, ty = -r1.w, tw = -r3.w;
+		basis.origin = Vec3
+		{
+			col0.x * tx + col1.x * ty + col2.x * tw,
+			col0.y * tx + col1.y * ty + col2.y * tw,
+			col0.z * tx + col1.z * ty + col2.z * tw
+		};
+
+		return true;
+	}
 }
