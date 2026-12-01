@@ -23,8 +23,10 @@
 
 #ifdef _WIN32
 # define CALLTYPE_C __cdecl
+# define EMPTY_BASE_CLASS __declspec(empty_bases)
 #else
 # define CALLTYPE_C
+# define EMPTY_BASE_CLASS
 #endif
 
 #ifdef _WIN32

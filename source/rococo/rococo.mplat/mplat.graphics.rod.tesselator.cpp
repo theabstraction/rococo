@@ -185,7 +185,7 @@ namespace ANON
 			};
 			AddQuad(north);
 
-			float uE = uNW + Length(une - use) * uvScale;
+			float uE = uNW + Length(unw - usw) * uvScale;
 
 			Vec3 Nw{ -1, 0, 0 };
 
@@ -251,50 +251,52 @@ namespace ANON
 			MaterialVertexData topMat = { top.colour, middle.txColourId, middle.txNormalId, top.gloss };
 			MaterialVertexData botMat = { bottom.colour, middle.txColourId, middle.txNormalId, bottom.gloss };
 
-			Vec3 Ns = Normalize ( Cross(apx - se, sw - se) );
+			// Winding matches AddBox and AddQuad: Cross(b - a, c - a) points into the solid, so the normal is the reverse of it.
+			// Apex at mid-U and vT, base edge at vB.
+			Vec3 Ns = Normalize(Cross(apx - se, sw - se));
 
 			VertexTriangle south
 			{
-				{ apx,Ns,{ uSW, vT }, topMat },
-				{ se, Ns,{ uSE, vT }, topMat },
-				{ sw, Ns,{ uSE, vB }, topMat }
+				{ apx,Ns,{ 0.5f * (uSW + uSE), vT }, topMat },
+				{ se, Ns,{ uSE, vB }, topMat },
+				{ sw, Ns,{ uSW, vB }, topMat }
 			};
 
 			triangles.push_back(south);
 
 			float uNE = uSE + Length(ne - se) * uvScale;
 
-			Vec3 Ne = Normalize ( Cross (apx - ne, se - ne ) );
+			Vec3 Ne = Normalize(Cross(apx - ne, se - ne));
 			VertexTriangle east
 			{
-				{ apx,Ne,{ uSE, vT }, topMat },
-				{ ne, Ne,{ uNE, vT }, topMat },
-				{ se, Ne,{ uNE, vB }, topMat }
+				{ apx,Ne,{ 0.5f * (uSE + uNE), vT }, topMat },
+				{ ne, Ne,{ uNE, vB }, topMat },
+				{ se, Ne,{ uSE, vB }, topMat }
 			};
 
 			triangles.push_back(east);
 
-			Vec3 Nn = Normalize ( Cross (apx - ne, ne - nw) );
-
 			float uNW = uNE + Length(ne - nw) * uvScale;
+
+			Vec3 Nn = Normalize(Cross(apx - ne, ne - nw));
 
 			VertexTriangle north
 			{
-				{ apx,Nn,{ uNE, vT }, topMat },
-				{ nw, Nn, { uNW, vT }, topMat },
+				{ apx,Nn,{ 0.5f * (uNE + uNW), vT }, topMat },
+				{ nw, Nn,{ uNW, vB }, topMat },
 				{ ne, Nn,{ uNE, vB }, topMat },
 			};
 			triangles.push_back(north);
 
-			float uE = uNW + Length(ne - se) * uvScale;
+			float uE = uNW + Length(nw - sw) * uvScale;
 
 			Vec3 Nw = Normalize(Cross(apx - sw, nw - sw));
 
 			VertexTriangle west
 			{
-				{ apx, Nw,{ uNW, vT }, topMat },
-				{ sw, Nw,{ uE,  vT }, topMat },
-				{ nw, Nw,{ uE,  vB }, topMat }
+				{ apx, Nw,{ 0.5f * (uNW + uE), vT }, topMat },
+				{ sw, Nw,{ uE,  vB }, topMat },
+				{ nw, Nw,{ uNW, vB }, topMat }
 			};
 			triangles.push_back(west);
 
@@ -362,12 +364,14 @@ namespace ANON
 
 			Vec3 Nac = Normalize(Cross(uc - ua, uc - lc));
 
+			float uAtA2 = uAtC + Length(ua - uc) * uvScale;
+
 			ObjectQuad AC
 			{
-				{ ua, Nac, { uAtA, vT }, topMat },
+				{ ua, Nac, { uAtA2, vT }, topMat },
 				{ uc, Nac, { uAtC, vT }, topMat },
 				{ lc, Nac, { uAtC, vB }, botMat },
-				{ la, Nac, { uAtA, vB }, botMat },
+				{ la, Nac, { uAtA2, vB }, botMat },
 			};
 			AddQuad(AC);
 
@@ -391,7 +395,7 @@ namespace ANON
 				{ uc,  Nu,{ uc.x * uvScale,  uc.y * uvScale }, top }
 			};
 
-			triangles.push_back(lower);
+			triangles.push_back(upper);
 
 			origin += direction * length;
 		}
@@ -400,12 +404,12 @@ namespace ANON
 		{
 			if (nRings < 4)
 			{
-				Throw(0, "RodTesselator::AddSphere(...) -> nRings needds to be >= 4");
+				Throw(0, "RodTesselator::AddSphere(...) -> nRings needs to be >= 4");
 			}
 
 			if (nDivs < 3)
 			{
-				Throw(0, "RodTesselator::AddSphere(...) -> nDivs needds to be >= 3");
+				Throw(0, "RodTesselator::AddSphere(...) -> nDivs needs to be >= 3");
 			}
 
 			float dh = 2.0f * radius / nRings;
@@ -421,7 +425,7 @@ namespace ANON
 
 			AddHats(nDivs, radius, dh, true, true, true);
 
-			for (int32 ring = 1; ring < nDivs - 1; ring++)
+			for (int32 ring = 1; ring < nRings - 1; ring++)
 			{	
 				float DV = AddRingSliceFromSphere(y0, dh, radius, nDivs, V, true, ring * dh / radius);
 				y0 = y0 + dh;
@@ -492,8 +496,8 @@ namespace ANON
 						VertexTriangle vt
 						{
 							{ q.A + origin, Nq.A,{ 0.5f, 0 }, middle },
-							{ q.B + origin, Nq.B,{ ub * uscale, DV }, middle },
-							{ q.C + origin, Nq.C,{ uc * uscale, DV }, middle },
+							{ q.B + origin, Nq.B,{ ub, DV }, middle },
+							{ q.C + origin, Nq.C,{ uc, DV }, middle },
 						};
 
 						triangles.push_back(vt);
@@ -502,8 +506,8 @@ namespace ANON
 					{
 						VertexTriangle vt
 						{
-							{ q.C + origin, -Nq.C,{ uc * uscale, DV }, middle },
-							{ q.B + origin, -Nq.B,{ ub * uscale, DV }, middle },
+							{ q.C + origin, -Nq.C,{ uc, DV }, middle },
+							{ q.B + origin, -Nq.B,{ ub, DV }, middle },
 							{ q.A + origin, -Nq.A,{ 0.5f, 0 }, middle }
 						};
 
@@ -695,7 +699,7 @@ namespace ANON
 		{
 			if (nDivs < 3 || nDivs > 100)
 			{
-				Throw(0, "RodTesselator::AddTorus(...): nDvis must be >= 3 and <= 100");
+				Throw(0, "RodTesselator::AddTorus(...): nDivs must be >= 3 and <= 100");
 			}
 
 			if (nRings < 3 || nRings > 100)
@@ -711,7 +715,7 @@ namespace ANON
 
 			Degrees theta = { 0 };
 
-			Metres tubeRadius { outerRadius - innerRadius };
+			Metres tubeRadius{ 0.5f * (outerRadius - innerRadius) };
 
 			Degrees phi = { 0 };
 
@@ -864,12 +868,12 @@ namespace ANON
 		{
 			if (nRings < 4)
 			{
-				Throw(0, "RodTesselator::AddBowl(...) -> nRings needds to be >= 4");
+				Throw(0, "RodTesselator::AddBowl(...) -> nRings needs to be >= 4");
 			}
 
 			if (nDivs < 3)
 			{
-				Throw(0, "RodTesselator::AddBowl(...) -> nDivs needds to be >= 3");
+				Throw(0, "RodTesselator::AddBowl(...) -> nDivs needs to be >= 3");
 			}
 
 			float outerRadius = radius1;
@@ -926,7 +930,7 @@ namespace ANON
 
 			for (int32 ring = max(1, startRing); ring < min(endRing, nRings - 1); ring++)
 			{
-				float DV = AddRingSliceFromSphere(y0, dh, innerRadius, nDivs, V, false, ring * dh / outerRadius);
+				float DV = AddRingSliceFromSphere(y0, dh, innerRadius, nDivs, V, false, ring * dh / innerRadius);
 				y0 = y0 + dh;
 				V += DV;
 			}
@@ -1072,7 +1076,7 @@ namespace ANON
 				theta0 = theta;
 			}
 
-			origin.z += length;
+			origin += direction * length;
 
 			AddDisc(topRadius, nDivs, { 0,0,1 });
 		}
@@ -1196,7 +1200,7 @@ namespace ANON
 				Vec2 c2d = vertices[i];
 				Vec2 d2d = vertices[i + 1];
 
-				float u1 = u0 + Length(d2d - c2d);
+				float u1 = u0 + Length(d2d - c2d) * uvScale;
 
 				Vec3 a{ d2d.x, d2d.y, length };
 				Vec3 b{ c2d.x, c2d.y, length };
@@ -1231,7 +1235,7 @@ namespace ANON
 
 				AddQuad(q);
 
-				u1 = u0;
+				u0 = u1;
 			}
 
 			origin += direction * length;
@@ -1241,7 +1245,7 @@ namespace ANON
 		{
 			if (vertices.size() < 2)
 			{
-				Throw(0, "RodTesselator::RaiseBox(...): Need at least 3 vertices to raise a box");
+				Throw(0, "RodTesselator::RaisePyramid(...): Need at least 3 vertices to raise a pyramid");
 			}
 
 			float u0 = 0;
@@ -1251,7 +1255,7 @@ namespace ANON
 				Vec2 c2d = vertices[i];
 				Vec2 d2d = vertices[i + 1];
 
-				float u1 = u0 + Length(d2d - c2d);
+				float u1 = u0 + Length(d2d - c2d) * uvScale;
 
 				Vec3 o{ 0, 0, length };
 				Vec3 c{ c2d.x, c2d.y, 0 };
@@ -1262,13 +1266,16 @@ namespace ANON
 				q.b.position = c + origin;
 				q.c.position = d + origin;
 
+				// The winding o, c, d is unchanged from RaiseBox's convention, where Cross(b - a, c - a) points into the solid, so the normal is the reverse of it
 				q.a.normal = q.b.normal = q.c.normal = Normalize(Cross(o - c, d - c));
 
-				q.a.uv.y = q.b.uv.y = length * uvScale;
+				q.a.uv.y = length * uvScale;
+				q.b.uv.y = 0;
 				q.c.uv.y = 0;
 
-				q.a.uv.x = u0;
-				q.b.uv.x = q.c.uv.x = u1;
+				q.a.uv.x = 0.5f * (u0 + u1);
+				q.b.uv.x = u0;
+				q.c.uv.x = u1;
 
 				q.a.material.colour = q.b.material.colour = top.colour;
 				q.c.material.colour = bottom.colour;
@@ -1284,7 +1291,7 @@ namespace ANON
 
 				triangles.push_back(q);
 
-				u1 = u0;
+				u0 = u1;
 			}
 
 			origin += direction * length;

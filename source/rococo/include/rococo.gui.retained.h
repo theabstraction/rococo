@@ -625,7 +625,7 @@ namespace Rococo::Gui
 	// The base class from which queriable interfaces are derived. Used by QueryInterface methods herein
 	ROCOCO_INTERFACE IGRBase
 	{
-
+		virtual void NullFunction() {};
 	};
 
 	ROCOCO_INTERFACE IGRFocusNotifier: IGRBase

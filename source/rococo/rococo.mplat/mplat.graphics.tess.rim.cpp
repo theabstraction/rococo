@@ -53,9 +53,9 @@ namespace
 		{
 			Clear();
 
-			if (numberOfSides < 2 || numberOfSides > 1440)
+			if (numberOfSides < 3 || numberOfSides > 1440)
 			{
-				Throw(0, "RimTesselator::MakeElipse(%d, ...), numberOfSides domain [3,1440]");
+				Throw(0, "RimTesselator::MakeElipse(%d, ...), numberOfSides domain [3,1440]", numberOfSides);
 			}
 
 			float round = 360_degrees;
@@ -77,6 +77,7 @@ namespace
 			perimeter.clear();
 			topFaces.clear();
 			isOriented = false;
+			// The transform is deliberately kept. Scripts set it once and then Clear or MakeElipse (which calls Clear) per rim
 		}
 
 		void Scale(float sx, float sy) override
@@ -109,8 +110,8 @@ namespace
 
 		void GetRimQuad(float z0, float z1, int32 index, Quad& quad) override
 		{
-			if (index < 0) Throw(0, "RimTesselator::GetRimVertex(%d, ...) bad index", index);
-			if (perimeter.empty()) Throw(0, "RimTesselator::GetRimVertex - perimenter empty");
+			if (index < 0) Throw(0, "RimTesselator::GetRimQuad(%d, ...) bad index", index);
+			if (perimeter.empty()) Throw(0, "RimTesselator::GetRimQuad - perimeter empty");
 			if (!isOriented) Orientate();
 
 			int32 first = index % (int32)perimeter.size();
@@ -132,7 +133,7 @@ namespace
 		void GetRimVertex(int32 index, Vec2& p) override
 		{
 			if (index < 0) Throw(0, "RimTesselator::GetRimVertex(%d, ...) bad index", index);
-			if (perimeter.empty()) Throw(0, "RimTesselator::GetRimVertex - perimenter empty");
+			if (perimeter.empty()) Throw(0, "RimTesselator::GetRimVertex - perimeter empty");
 			if (!isOriented) Orientate();
 			p = perimeter[index % (int32) perimeter.size()];
 		}
