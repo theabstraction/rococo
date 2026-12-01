@@ -287,10 +287,52 @@ namespace Rococo
 			sxyEnumFiles.insert(i.ec.appendSexyFile);
 		}
 
+		// enum2 Sexy declarations go to the types file; classic enum macros stay in the interface *_sxh.sxy files.
+		// DeclareNamespaces uses a process-wide pc.namespaces map, so each group is written with a clean map
+		// and the map is cleared between groups so a (namespace ...) in types.sxy does not suppress the same
+		// line in a *_sxh.sxy file (or vice versa).
+		// FileAppender unlinks a path on first open this process, then appends: if defstructs already wrote
+		// the Sexy types file, this open appends after them. The Sexy types file has no header/signature
+		// (only the C++ types file gets AppendTypeFileSignature), so nothing extra is written here.
+
+		pc.namespaces.clear();
+
+		const Sex::ISExpression* firstEnum2 = nullptr;
 		for (auto& i : pc.enums)
 		{
-			FileAppender sexyFileAppender(i.ec.appendSexyFile);
-			DeclareSexyEnum(sexyFileAppender, i.ec, *i.sdef, pc);
+			if (i.ec.isEnum2)
+			{
+				firstEnum2 = i.sdef;
+				break;
+			}
+		}
+
+		if (firstEnum2)
+		{
+			if (*pc.sexyTypesFilename == 0)
+			{
+				Throw(*firstEnum2, "enum2 requires a Sexy types file. Set (type.files <sexy-types> <cpp-types>) or (TypeFiles (SexyTypes ...) (CppTypes ...)) in the config");
+			}
+
+			FileAppender sexyTypesAppender(pc.sexyTypesFilename);
+			for (auto& i : pc.enums)
+			{
+				if (i.ec.isEnum2)
+				{
+					DeclareSexyEnum(sexyTypesAppender, i.ec, *i.sdef, pc);
+				}
+			}
+		}
+
+		pc.namespaces.clear();
+
+		for (auto& i : pc.enums)
+		{
+			if (!i.ec.isEnum2)
+			{
+				FileAppender sexyFileAppender(i.ec.appendSexyFile);
+				DeclareSexyEnum(sexyFileAppender, i.ec, *i.sdef, pc);
+			}
 		}
 
 		pc.namespaces.clear();

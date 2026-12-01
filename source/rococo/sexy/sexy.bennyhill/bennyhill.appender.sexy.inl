@@ -365,7 +365,8 @@ namespace
 		if (ec.isEnum2)
 		{
 			// (enum2 ...) generates a strong type named after the tail of the as.sxy name, an alias to the full as.sxy name, and the Sexy enum values.
-			// Values are written in decimal, as sexystudio reads enum values with atoll
+			// Values are written in decimal, as sexystudio reads enum values with atoll.
+			// This output is written to the Sexy types file (pc.sexyTypesFilename), not the interface *_sxh.sxy file.
 			appender.Append("(strong %s (%s))\n", tail, ec.sexyUnderlyingType);
 			appender.Append("(alias %s %s)\n", tail, ec.asSexyEnum);
 			appender.Append("(enum %s\n", ec.asSexyEnum);

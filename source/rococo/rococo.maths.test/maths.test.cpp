@@ -1228,6 +1228,171 @@ void TestRayInteresectWithScreen1()
 	VALIDATE(intersectCoordinate.y == 240);
 }
 
+void ValidateAOHemisphereKernel()
+{
+	using namespace Rococo::Maths::AmbientOcclusion;
+
+	enum { N = MAX_KERNEL_SAMPLES };
+
+	Vec4 kernel[N];
+	GenerateHemisphereKernel(kernel, N);
+
+	Vec2 meanXY{ 0, 0 };
+
+	for (uint32 i = 0; i < N; i++)
+	{
+		cr_vec4 s = kernel[i];
+
+		// The kernel is in tangent space with +z along the surface normal, so every sample is in the upper hemisphere and clear of the tangent plane
+		VALIDATE(s.w == 0.0f);
+		VALIDATE(s.z > 0.0f);
+
+		float len = Length(AsVec3(s));
+		VALIDATE(len >= 0.0999f && len <= 1.0001f);
+
+		// At least about 17 degrees above the tangent plane, so flat surfaces do not occlude themselves
+		VALIDATE(s.z / len >= 0.3f);
+
+		// Samples get further from the centre as the index rises, so more of them test the near field
+		if (i > 0)
+		{
+			VALIDATE(len + 0.0001f >= Length(AsVec3(kernel[i - 1])));
+		}
+
+		meanXY.x += s.x / len;
+		meanXY.y += s.y / len;
+	}
+
+	// The directions spread around the normal rather than leaning to one side
+	meanXY.x /= N;
+	meanXY.y /= N;
+	VALIDATE(Length(meanXY) < 0.2f);
+
+	// The first and last samples span the radius: the nearest at a tenth of it, the furthest at all of it
+	VALIDATE(Approx(Length(AsVec3(kernel[N - 1])), 1.0f));
+	VALIDATE(Length(AsVec3(kernel[0])) < 0.15f);
+
+	// No two samples are the same
+	for (uint32 i = 0; i < N; i++)
+	{
+		for (uint32 j = i + 1; j < N; j++)
+		{
+			VALIDATE(LengthSq(AsVec3(kernel[i]) - AsVec3(kernel[j])) > 1.0e-6f);
+		}
+	}
+
+	// The kernel is deterministic, so every frame and every run samples the same pattern
+	Vec4 kernel2[N];
+	GenerateHemisphereKernel(kernel2, N);
+	for (uint32 i = 0; i < N; i++)
+	{
+		VALIDATE(kernel[i].x == kernel2[i].x && kernel[i].y == kernel2[i].y && kernel[i].z == kernel2[i].z && kernel[i].w == kernel2[i].w);
+	}
+
+	// Smaller kernels have the same properties
+	Vec4 kernel8[8];
+	GenerateHemisphereKernel(kernel8, 8);
+	for (uint32 i = 0; i < 8; i++)
+	{
+		VALIDATE(kernel8[i].z > 0.0f);
+		float len = Length(AsVec3(kernel8[i]));
+		VALIDATE(len >= 0.0999f && len <= 1.0001f);
+	}
+
+	VALIDATE(Approx(Length(AsVec3(kernel8[7])), 1.0f));
+
+	bool threwOnZero = false;
+	try
+	{
+		GenerateHemisphereKernel(kernel, 0);
+	}
+	catch (IException&)
+	{
+		threwOnZero = true;
+	}
+	VALIDATE(threwOnZero);
+
+	bool threwOnTooMany = false;
+	try
+	{
+		GenerateHemisphereKernel(kernel, N + 1);
+	}
+	catch (IException&)
+	{
+		threwOnTooMany = true;
+	}
+	VALIDATE(threwOnTooMany);
+
+	bool threwOnNull = false;
+	try
+	{
+		GenerateHemisphereKernel(nullptr, 4);
+	}
+	catch (IException&)
+	{
+		threwOnNull = true;
+	}
+	VALIDATE(threwOnNull);
+}
+
+void ValidateAOTargetSpan()
+{
+	using namespace Rococo::Maths::AmbientOcclusion;
+
+	Vec2i full = GetTargetSpan({ 1920, 1080 }, 1);
+	VALIDATE(full.x == 1920 && full.y == 1080);
+
+	Vec2i half = GetTargetSpan({ 1920, 1080 }, 2);
+	VALIDATE(half.x == 960 && half.y == 540);
+
+	// Odd spans round up, so the AO target covers every screen pixel
+	Vec2i halfOdd = GetTargetSpan({ 1921, 1081 }, 2);
+	VALIDATE(halfOdd.x == 961 && halfOdd.y == 541);
+
+	Vec2i tiny = GetTargetSpan({ 1, 1 }, 4);
+	VALIDATE(tiny.x == 1 && tiny.y == 1);
+
+	// A minimised window has no AO target
+	Vec2i empty = GetTargetSpan({ 0, 100 }, 2);
+	VALIDATE(empty.x == 0 && empty.y == 0);
+
+	Vec2i negative = GetTargetSpan({ -5, 100 }, 1);
+	VALIDATE(negative.x == 0 && negative.y == 0);
+
+	bool threwOnZeroDownscale = false;
+	try
+	{
+		Vec2i bad = GetTargetSpan({ 1920, 1080 }, 0);
+		VALIDATE(bad.x == 0); // Not reached
+	}
+	catch (IException&)
+	{
+		threwOnZeroDownscale = true;
+	}
+	VALIDATE(threwOnZeroDownscale);
+}
+
+void ValidateAOTexelSize()
+{
+	using namespace Rococo::Maths::AmbientOcclusion;
+
+	Vec2 texel = GetTexelSize({ 960, 540 });
+	VALIDATE(Approx(texel.x, 1.0f / 960.0f) && Approx(texel.y, 1.0f / 540.0f));
+
+	Vec2 one = GetTexelSize({ 1, 1 });
+	VALIDATE(one.x == 1.0f && one.y == 1.0f);
+
+	Vec2 none = GetTexelSize({ 0, 0 });
+	VALIDATE(none.x == 0.0f && none.y == 0.0f);
+}
+
+void ValidateAmbientOcclusionLib()
+{
+	ValidateAOHemisphereKernel();
+	ValidateAOTargetSpan();
+	ValidateAOTexelSize();
+}
+
 void TestRays()
 {
 	TestRayInteresectWithScreen1();
@@ -1235,6 +1400,8 @@ void TestRays()
 
 void test()
 {
+	ValidateAmbientOcclusionLib();
+
 	ValidateRotationConventions();
 	ValidateEulerAndQuatNormalization();
 

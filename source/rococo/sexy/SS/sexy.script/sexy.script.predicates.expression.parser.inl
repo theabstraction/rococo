@@ -1025,14 +1025,14 @@ namespace Rococo
          SexyVarType lType = ce.Builder.GetVarType(leftString);
          if (lType == SexyVarType_Derivative)
          {
-            Throw(parent, "LHS was of a derived type, and cannot be directly used in boolean expressions");
+            Throw(parent, "%s was of a derived type, and cannot be directly used in boolean expressions");
          }
          else if (lType == SexyVarType_Bad)
          {
             int32 value;
             if (Parse::TryParseBoolean(OUT value, leftString) != Parse::PARSERESULT_GOOD)
             {
-               Throw(parent, "In the boolean expression the LHS was neither an identifier nor a known boolean value");
+               Throw(parent, "In the boolean expression %s was neither an identifier nor a known boolean value", leftString);
             }
 
             CompileBinaryBooleanLiteralVsCompoundExpression(ce, parent, value, op, right);
@@ -1040,7 +1040,7 @@ namespace Rococo
          }
          else if (lType != SexyVarType_Bool)
          {
-            Throw(parent, "Identifier in the LHS of the boolean expression was not of underlying type Int32");
+            Throw(parent, "Identifier %s boolean expression was not of underlying type Int32", leftString);
          }
 
          CompileBinaryBooleanVariableVsCompoundExpression(ce, parent, leftString, op, right);

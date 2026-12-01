@@ -267,6 +267,30 @@ cbuffer BoneMatricesState: register(b7)
 	float4x4 boneMatrices[BONE_MATRIX_CAPACITY];
 };
 
+// This must match Maths::AmbientOcclusion::MAX_KERNEL_SAMPLES in rococo.maths.h
+#define AO_MAX_KERNEL_SAMPLES 16
+
+// Matches Rococo::Graphics::AOConstants in rococo.renderer.types.h. Read by g.ssao.ps and g.final_pass.ps
+struct AOConstants
+{
+	float4 kernel[AO_MAX_KERNEL_SAMPLES]; // xyz = tangent space offset as a fraction of the radius, +z along the normal
+	float radius;		// world units of the sampling hemisphere
+	float intensity;	// 1 is the computed occlusion
+	float bias;			// world units a surface must be in front of a sample to occlude it
+	float maxDistance;	// view depth beyond which AO fades out
+	float2 texelSize;	// uv span of one AO texel
+	float2 targetSpan;	// pixel span of the AO target
+	uint sampleCount;
+	uint isEnabled;		// when 0 the final pass does not read tx_AO
+	uint isDebugView;	// when non-zero the final pass outputs AO as greyscale
+	uint padding;
+};
+
+cbuffer AOState : register(b8)
+{
+	AOConstants ao;
+};
+
 SamplerState fontSampler: register(s0);
 // s1 is the shadow comparison sampler, declared as shadowCmpSampler in shadow.api.hlsl
 SamplerState envSampler: register(s2);
@@ -301,6 +325,9 @@ Texture2DArray tx_normals : register(t13);
 Texture2D tx_dollColour : register(t14);
 Texture2D tx_dollNormal : register(t15);
 Texture2D tx_dollSRMF : register(t16);
+
+// The screen space ambient occlusion written by g.ssao.ps, see TXUNIT_AO. 1 is unoccluded. Only read when ao.isEnabled is non-zero
+Texture2D tx_AO : register(t17);
 
 float3 ComputeEyeToWorldDirection(ObjectPixelVertex p)
 {

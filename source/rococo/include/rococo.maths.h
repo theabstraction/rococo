@@ -652,6 +652,25 @@ namespace Rococo
 		[[nodiscard]] ROCOCO_API uint64 DoubleToBinary(double d);
 	}
 
+	// Helpers for the screen space ambient occlusion pass of the G-buffer renderer, see g.ssao.ps.hlsl and RAL.g-buffer.renderer.cpp
+	namespace Maths::AmbientOcclusion
+	{
+		// The most kernel samples the SSAO pass takes per pixel. It must match AO_MAX_KERNEL_SAMPLES in mplat.types.hlsl
+		enum { MAX_KERNEL_SAMPLES = 16 };
+
+		// Fills samples[0] to samples[nSamples - 1] with a hemisphere kernel in tangent space, where +z is the surface normal and lengths are fractions of the AO radius.
+		// The directions are cosine weighted about the normal, at least 17 degrees above the tangent plane, and spread with the golden angle.
+		// The lengths rise from 0.1 to 1 with the square of the index, so more samples test the near field. w is 0. The kernel is deterministic.
+		// Throws if samples is null, or nSamples is 0 or more than MAX_KERNEL_SAMPLES
+		void GenerateHemisphereKernel(Vec4* samples, uint32 nSamples);
+
+		// Returns the span of an AO target that is 1/downscale of the screen span, rounding up so every screen pixel is covered. A non-positive screen span gives {0,0}. Throws if downscale < 1
+		[[nodiscard]] Vec2i GetTargetSpan(Vec2i screenSpan, int32 downscale);
+
+		// Returns the uv size of one texel of a target of the given span, or {0,0} if the span is not positive
+		[[nodiscard]] Vec2 GetTexelSize(Vec2i targetSpan);
+	}
+
 	void ExpandZoneToContain(GuiRect& rect, const Vec2i& p);
 	void ExpandZoneToContain(GuiRectf& rect, const Vec2& p);
 }

@@ -945,11 +945,14 @@
 
 
 (interface Rococo.Graphics.IRendererConfig
+	(SetAmbientOcclusionMode (Rococo.Graphics.EAmbientOcclusionMode ambientOcclusionMode) -> )
+
 	(SetSampler (const Rococo.SampleStateDef ssd)(Rococo.SampleIndex index) -> )
 )
 
 (class ProxyIRendererConfig (implements Rococo.Graphics.IRendererConfig) (Pointer hObject) (attribute not-serialized))
 	(method ProxyIRendererConfig.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIRendererConfig.SetAmbientOcclusionMode (Rococo.Graphics.EAmbientOcclusionMode ambientOcclusionMode) ->  : (Rococo.Graphics.Native.IRendererConfigSetAmbientOcclusionMode this.hObject ambientOcclusionMode))
 	(method ProxyIRendererConfig.SetSampler (const Rococo.SampleStateDef ssd)(Rococo.SampleIndex index) ->  : (Rococo.Graphics.Native.IRendererConfigSetSampler this.hObject ssd index))
 
 (factory Rococo.Graphics.RendererConfig Rococo.Graphics.IRendererConfig  :

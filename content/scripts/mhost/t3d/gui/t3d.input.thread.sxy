@@ -59,7 +59,9 @@
 	(Int32 guiToggleKey = (keyboard.GetVKeyFromName "F1"))
 	(Int32 lockViewKey = (keyboard.GetVKeyFromName "L"))
 	(Sys.Type.IString toggleDanceKeyName = T3D.Config.Dolls.ToggleDanceKeyName)
+	(Int32 toggleAmbientOcclusionKey = (keyboard.GetVKeyFromName "F2"))	
 	(Int32 toggleDanceKey = (keyboard.GetVKeyFromName toggleDanceKeyName))
+	(Int32 toggleAmbientOcclusionDebugKey = (keyboard.GetVKeyFromName "F3"))
 	
 	(this.engine.SetGUIToggleKey guiToggleKey)
 	
@@ -72,6 +74,10 @@
 	(IGuiOverlay guiOverlay (MHost.GuiOverlay))
 	
 	(KeyState keys)
+	
+	(IRendererConfig rc (RendererConfig))
+	
+	(EAmbientOcclusionMode nextAOmode = .Off)
 	
 	(while this.engine.IsRunning	
 		(if (not this.engine.IsAppModal)
@@ -108,6 +114,26 @@
 			// To add another key: look up its vkey above with keyboard.GetVKeyFromName, and test for it here, as for the keys above
 			(if ((keyEvent.virtualKeyCode == toggleDanceKey) and keyEvent.isUp)
 				(this.world.ToggleDancerAnimation)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == toggleAmbientOcclusionDebugKey) and keyEvent.isUp)
+				(if (nextAOmode == .Debug)
+					(nextAOmode = .On)
+				else
+					(nextAOmode = .Debug)
+				)
+
+				(rc.SetAmbientOcclusionMode nextAOmode)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == toggleAmbientOcclusionKey) and keyEvent.isUp)
+				(if (nextAOmode == .Off)
+					(nextAOmode = .On)
+				else
+					(nextAOmode = .Off)
+				)
+
+				(rc.SetAmbientOcclusionMode nextAOmode)
 			)
 		)
 		

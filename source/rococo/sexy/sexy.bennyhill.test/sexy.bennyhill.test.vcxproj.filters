@@ -55,6 +55,9 @@
     <None Include="tests\parseenum.sxh">
       <Filter>Tests</Filter>
     </None>
+    <None Include="tests\parseenum2.sxh">
+      <Filter>Tests</Filter>
+    </None>
     <None Include="tests\returninterface.sxh">
       <Filter>Tests</Filter>
     </None>

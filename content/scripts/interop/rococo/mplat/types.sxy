@@ -12,3 +12,12 @@
 )
 (alias HQFontDef Rococo.HQFontDef)
 
+(namespace Rococo.Graphics)
+(strong EAmbientOcclusionMode (Int32))
+(alias EAmbientOcclusionMode Rococo.Graphics.EAmbientOcclusionMode)
+(enum Rococo.Graphics.EAmbientOcclusionMode
+	(Off 0)
+	(On 1)
+	(Debug 2)
+)
+

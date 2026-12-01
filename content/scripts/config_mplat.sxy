@@ -39,4 +39,7 @@
 	
 	// For refShadowModel options, look at shadow.api.hlsl: ShadowModelPCF1 (1 hardware PCF tap) or ShadowModelPCF9 (9 taps, smooth)
 	(shaders.Set "refShadowModel" "ShadowModelPCF9")
+
+	// Screen space ambient occlusion of the G-buffer renderer: Off, On or Debug (shows the AO as greyscale). See g.ssao.ps.hlsl. Any script can change it at runtime with the same call
+	(shaders.Set "ambientOcclusion" "On")
 )

@@ -251,6 +251,16 @@ namespace Rococo::RAL::Anon
 			boneBuffer->SetBonePalette(matrices, count);
 		}
 
+		void SetAmbientOcclusion(const AmbientOcclusionSettings& settings) override
+		{
+			objectRenderer->SetAmbientOcclusion(settings);
+		}
+
+		AmbientOcclusionSettings GetAmbientOcclusion() const override
+		{
+			return objectRenderer->GetAmbientOcclusion();
+		}
+
 		void RegisterSubsystem(ISubsystemMonitor&, ID_SUBSYSTEM) override
 		{
 			

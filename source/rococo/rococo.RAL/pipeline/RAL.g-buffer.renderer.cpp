@@ -9,6 +9,7 @@
 #include <RAL\RAL.h>
 #include <RAL\RAL.pipeline.h>
 #include <rococo.renderer.textures.h>
+#include <rococo.maths.h>
 
 using namespace Rococo;
 using namespace Rococo::Graphics;
@@ -83,6 +84,27 @@ struct GBuffers : IGBuffers
 	}
 };
 
+// Presents one render target through the IGBuffers interface, so that the texture manager can bind it as the only render target and the render states can bind it to a shader texture unit
+struct SingleRenderTarget : IGBuffers
+{
+	IRenderTarget* target = nullptr;
+
+	IRenderTarget& GetTarget(size_t index) override
+	{
+		if (index != 0 || target == nullptr)
+		{
+			Throw(0, __ROCOCO_FUNCTION__ ": index %llu out of bounds", (unsigned long long) index);
+		}
+
+		return *target;
+	}
+
+	size_t NumberOfTargets() const override
+	{
+		return 1;
+	}
+};
+
 struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 {
 	struct FullScreenQuadVertex
@@ -104,6 +126,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	ID_VERTEX_SHADER idSkinnedObjVS_Shadows;
 	ID_VERTEX_SHADER idFSQuadVS;
 	ID_PIXEL_SHADER idFinalPassPS;
+	ID_PIXEL_SHADER idSSAOPS;
 
 	RenderPhase phase = RenderPhase::None;
 	bool builtFirstPass = false;
@@ -112,6 +135,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	AutoFree<IRALConstantDataBuffer> depthRenderStateBuffer;
 	AutoFree<IRALConstantDataBuffer> lightStateBuffer;
 	AutoFree<IRALVertexDataBuffer> fullscreenQuadBuffer;
+	AutoFree<IRALConstantDataBuffer> aoStateBuffer;
 
 	ID_TEXTURE shadowBufferId;
 
@@ -119,6 +143,15 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	int64 trianglesThisFrame = 0;
 
 	GBuffers G;
+
+	// The SSAO target is 1/AO_TARGET_DOWNSCALE of the G-buffer span. 1 is full resolution. A half resolution target needs a bilateral upsample, which is not written yet
+	enum { AO_TARGET_DOWNSCALE = 1 };
+
+	AutoFree<IRenderTargetSupervisor> aoBuffer;
+	SingleRenderTarget aoTarget;
+	AmbientOcclusionSettings aoSettings;
+	AOConstants aoConstants;
+	Vec2i gBufferSpan{ 0, 0 };
 
 	RAL_G_Buffer_3D_Object_Renderer(IRAL& _ral, IRenderStates& _renderStates, IRenderPhases& _phases, IPipeline& _pipeline) : ral(_ral), renderStates(_renderStates), renderPhases(_phases), pipeline(_pipeline)
 	{
@@ -129,6 +162,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		idObjVS_Shadows = ral.Shaders().CreateObjectVertexShader("!shaders/compiled/shadow.vs");
 		idObjPS_Shadows = ral.Shaders().CreatePixelShader("!shaders/compiled/shadow.ps");
 		idFinalPassPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.final_pass.ps");
+		idSSAOPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.ssao.ps");
 
 		/*
 		struct VertexElement
@@ -190,6 +224,14 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		G.DepthBuffer = ral.RALTextures().CreateDynamicDepthTarget("G.DepthBuffer");
 		G.NormalBuffer = ral.RALTextures().CreateDynamicNormalTarget("G.NormalBuffer");
 		G.PositionBuffer = ral.RALTextures().CreateDynamicVec4Target("G.PositionBuffer");
+
+		aoBuffer = ral.RALTextures().CreateDynamicOcclusionTarget("G.AmbientOcclusion");
+		aoTarget.target = aoBuffer;
+
+		aoStateBuffer = ral.CreateConstantBuffer(sizeof AOConstants, 1);
+
+		aoConstants = AOConstants{};
+		SetAmbientOcclusion(AmbientOcclusionSettings());
 	}
 
 	void Free() override
@@ -245,6 +287,19 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		AssignLightStateBufferToShaders();
 
 		RenderToGBuffers(scene);
+
+		gBufferSpan = span;
+
+		if (IsAmbientOcclusionActive())
+		{
+			UpdateAOStateBuffer(Maths::AmbientOcclusion::GetTargetSpan(span, AO_TARGET_DOWNSCALE));
+			RenderSSAO();
+		}
+		else
+		{
+			UpdateAOStateBuffer(Vec2i{ 0, 0 });
+		}
+
 		RenderGBuffersToScreen(targets);
 	}
 
@@ -279,25 +334,132 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		phase = RenderPhase::None;
 	}
 
-	// Assumes we have set the render target and depth target to the screen
+	// Draws the fullscreen quad with the shaders, render targets, viewport and shader resources that the caller has set. The quad writes no depth
+	void DrawFullscreenQuad()
+	{
+		ral.ClearBoundVertexBufferArray();
+		ral.BindVertexBuffer(fullscreenQuadBuffer, sizeof FullScreenQuadVertex, 0);
+		ral.CommitBoundVertexBuffers();
+		renderStates.SetDrawTopology(PrimitiveTopology::TRIANGLELIST);
+		renderStates.UseSkyRasterizer();
+		renderStates.DisableWritesOnDepthState();
+		renderStates.DisableBlend();
+		ral.Draw(6, 0);
+	}
+
+	[[nodiscard]] bool IsAmbientOcclusionActive() const
+	{
+		return aoSettings.mode != EAmbientOcclusionMode::Off;
+	}
+
+	// Copies the AO constants to b8 for g.ssao.ps and g.final_pass.ps. When AO is off the final pass sees isEnabled = 0, so it does not read tx_AO
+	void UpdateAOStateBuffer(Vec2i aoSpan)
+	{
+		Vec2 texelSize = Maths::AmbientOcclusion::GetTexelSize(aoSpan);
+		aoConstants.texelSize = texelSize;
+		aoConstants.targetSpan = Vec2{ (float)aoSpan.x, (float)aoSpan.y };
+		aoConstants.isEnabled = IsAmbientOcclusionActive() ? 1 : 0;
+		aoConstants.isDebugView = aoSettings.mode == EAmbientOcclusionMode::Debug ? 1 : 0;
+
+		aoStateBuffer->CopyDataToBuffer(&aoConstants, sizeof aoConstants);
+		aoStateBuffer->AssignToPS(CBUFFER_INDEX_AO);
+	}
+
+	// Renders the ambient occlusion of the G-buffer into the AO target. Assumes the G-buffer has been rendered and that tx_AO is not bound, which RenderGBuffersToScreen ensures
+	void RenderSSAO()
+	{
+		if (!ral.Shaders().UseShaders(idFSQuadVS, idSSAOPS))
+		{
+			// Without the shader the final pass must not read the AO target, which holds nothing useful
+			aoConstants.isEnabled = 0;
+			aoConstants.isDebugView = 0;
+			aoStateBuffer->CopyDataToBuffer(&aoConstants, sizeof aoConstants);
+			return;
+		}
+
+		Vec2i aoSpan = Maths::AmbientOcclusion::GetTargetSpan(gBufferSpan, AO_TARGET_DOWNSCALE);
+		aoBuffer->MatchSpan(aoSpan);
+
+		// Binding the AO target replaces the G-buffer render targets, so the G-buffer can then be read as shader resources without a read/write hazard. No depth buffer is bound, so there is no depth test
+		ral.RALTextures().SetRenderTarget(aoTarget, ID_TEXTURE::Invalid());
+		ral.ExpandViewportToEntireSpan(aoSpan);
+
+		renderStates.AssignGBufferToPS(G, TXUNIT_GBUFFER_START);
+		DrawFullscreenQuad();
+		renderStates.ReleaseGBufferFromPS(G, TXUNIT_GBUFFER_START);
+	}
+
+	// Lights the G-buffer into the output targets, applying the AO target to the ambient term when AO is active
 	void RenderGBuffersToScreen(const RenderOutputTargets& targets)
 	{
-		if (ral.Shaders().UseShaders(idFSQuadVS, idFinalPassPS))
+		if (!ral.Shaders().UseShaders(idFSQuadVS, idFinalPassPS))
 		{
-			Vec2i span = ral.RALTextures().GetRenderTargetSpan(targets.renderTarget);
-			ral.ExpandViewportToEntireSpan(span);
-			ral.RALTextures().SetRenderTarget(targets.depthTarget, targets.renderTarget);
-			ral.ClearBoundVertexBufferArray();
-			ral.BindVertexBuffer(fullscreenQuadBuffer, sizeof FullScreenQuadVertex, 0);
-			ral.CommitBoundVertexBuffers();
-			renderStates.AssignGBufferToPS(G, TXUNIT_GBUFFER_START);
-			renderStates.SetDrawTopology(PrimitiveTopology::TRIANGLELIST);
-			renderStates.UseSkyRasterizer();
-			renderStates.DisableWritesOnDepthState();
-			renderStates.DisableBlend();
-			ral.Draw(6, 0);
-			renderStates.ReleaseGBufferFromPS(G, TXUNIT_GBUFFER_START);
+			return;
 		}
+
+		Vec2i span = ral.RALTextures().GetRenderTargetSpan(targets.renderTarget);
+		ral.ExpandViewportToEntireSpan(span);
+		ral.RALTextures().SetRenderTarget(targets.depthTarget, targets.renderTarget);
+
+		bool readsAO = aoConstants.isEnabled != 0;
+
+		renderStates.AssignGBufferToPS(G, TXUNIT_GBUFFER_START);
+
+		if (readsAO)
+		{
+			renderStates.AssignGBufferToPS(aoTarget, TXUNIT_AO);
+		}
+
+		DrawFullscreenQuad();
+
+		// Unbind tx_AO, so that the AO target can be a render target again next frame
+		if (readsAO)
+		{
+			renderStates.ReleaseGBufferFromPS(aoTarget, TXUNIT_AO);
+		}
+
+		renderStates.ReleaseGBufferFromPS(G, TXUNIT_GBUFFER_START);
+	}
+
+	void SetAmbientOcclusion(const AmbientOcclusionSettings& settings) override
+	{
+		AmbientOcclusionSettings s = settings;
+
+		switch (s.mode)
+		{
+		case EAmbientOcclusionMode::Off:
+		case EAmbientOcclusionMode::On:
+		case EAmbientOcclusionMode::Debug:
+			break;
+		default:
+			s.mode = EAmbientOcclusionMode::On;
+		}
+
+		// Clamp rather than throw, so that a slider or script can sweep the values freely
+		s.radius = clamp(s.radius, 0.01f, 100.0f);
+		s.intensity = clamp(s.intensity, 0.0f, 4.0f);
+		s.bias = clamp(s.bias, 0.0f, s.radius);
+		s.maxDistance = clamp(s.maxDistance, 0.1f, 100000.0f);
+		s.sampleCount = clamp(s.sampleCount, 1, (int32)Maths::AmbientOcclusion::MAX_KERNEL_SAMPLES);
+
+		if (s.sampleCount != aoSettings.sampleCount || aoConstants.sampleCount == 0)
+		{
+			// Regenerate the kernel, as a kernel for n samples spreads its directions and lengths over n
+			Maths::AmbientOcclusion::GenerateHemisphereKernel(aoConstants.kernel, (uint32)s.sampleCount);
+		}
+
+		aoSettings = s;
+
+		aoConstants.radius = s.radius;
+		aoConstants.intensity = s.intensity;
+		aoConstants.bias = s.bias;
+		aoConstants.maxDistance = s.maxDistance;
+		aoConstants.sampleCount = (uint32)s.sampleCount;
+	}
+
+	AmbientOcclusionSettings GetAmbientOcclusion() const override
+	{
+		return aoSettings;
 	}
 
 	void AssignLightStateBufferToShaders()

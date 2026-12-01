@@ -31,6 +31,7 @@
 static_assert(sizeof(Rococo::Graphics::ObjectInstance) % 16 == 0);
 static_assert(sizeof(Rococo::Graphics::GuiScale) % 16 == 0);
 static_assert(sizeof(Rococo::Graphics::GlobalState) % 16 == 0);
+static_assert(sizeof(Rococo::Graphics::AOConstants) % 16 == 0);
 
 namespace Rococo::DX11
 {
@@ -46,6 +47,7 @@ using namespace Rococo::DX11;
 using namespace Rococo::Reflection;
 using namespace Rococo::Graphics;
 using namespace Rococo::Graphics::Textures;
+using namespace Rococo::Strings;
 
 class DX11AppRenderer :
 	public IDX11Renderer,
@@ -64,6 +66,10 @@ private:
 	IDXGIFactory1& factory;
 	AutoFree<IExpandingBuffer> scratchBuffer;
 	const UINT adapterIndex;
+	IShaderOptions& shaderOptions;
+
+	// The last value of the shader option "ambientOcclusion" that was applied, so that the option only overrides SetAmbientOcclusion when it changes
+	HString lastAmbientOcclusionOption;
 
 	AutoFree<IDX11TextureManager> textureManager;
 	AutoFree<IDX11Meshes> meshes;
@@ -387,6 +393,7 @@ public:
 		installation(_factory.installation), 
 		device(_factory.device), dc(_factory.dc), factory(_factory.factory),
 		adapterIndex(_factory.adapterIndex),
+		shaderOptions(options),
 		scratchBuffer(CreateExpandingBuffer(64_kilobytes)),
 		textureManager(CreateTextureManager(installation, device, dc, *this)),
 		meshes(CreateMeshManager(device, dc)),
@@ -713,6 +720,8 @@ public:
 			return;
 		}
 
+		SyncAmbientOcclusionWithShaderOptions();
+
 		pipeline->RALPipeline().RenderLayers(metrics, scene);
 
 		now = Time::TickCount();
@@ -743,6 +752,62 @@ public:
 		if (span.x > 0 && span.y > 0)
 		{
 			ResizeBuffers();
+		}
+	}
+
+	void SetAmbientOcclusion(const AmbientOcclusionSettings& settings) override
+	{
+		pipeline->RALPipeline().SetAmbientOcclusion(settings);
+	}
+
+	AmbientOcclusionSettings GetAmbientOcclusion() override
+	{
+		return pipeline->RALPipeline().GetAmbientOcclusion();
+	}
+
+	// Applies the shader option "ambientOcclusion" when its value changes, so that config_mplat.sxy or any script can switch AO with (shaders.Set "ambientOcclusion" "Debug"), "On" or "Off"
+	void SyncAmbientOcclusionWithShaderOptions()
+	{
+		for (size_t i = 0; i < shaderOptions.NumberOfOptions(); ++i)
+		{
+			cstr interfaceName = nullptr;
+			cstr className = nullptr;
+			shaderOptions.GetOption(i, OUT interfaceName, OUT className);
+
+			if (interfaceName == nullptr || className == nullptr || !Strings::Eq(interfaceName, "ambientOcclusion"))
+			{
+				continue;
+			}
+
+			if (lastAmbientOcclusionOption.length() > 0 && Strings::Eq(className, lastAmbientOcclusionOption.c_str()))
+			{
+				return;
+			}
+
+			// Recorded before validation, so a bad value throws once rather than every frame
+			lastAmbientOcclusionOption = className;
+
+			AmbientOcclusionSettings settings = GetAmbientOcclusion();
+
+			if (Strings::Eq(className, "Off"))
+			{
+				settings.mode = EAmbientOcclusionMode::Off;
+			}
+			else if (Strings::Eq(className, "On"))
+			{
+				settings.mode = EAmbientOcclusionMode::On;
+			}
+			else if (Strings::Eq(className, "Debug"))
+			{
+				settings.mode = EAmbientOcclusionMode::Debug;
+			}
+			else
+			{
+				Throw(0, "%s: shader option ambientOcclusion was '%s'. Use Off, On or Debug", __ROCOCO_FUNCTION__, className);
+			}
+
+			SetAmbientOcclusion(settings);
+			return;
 		}
 	}
 

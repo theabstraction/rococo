@@ -1,30 +1,12 @@
 #include "..\mplat.api.hlsl"
 #include "..\shadow.api.hlsl"
 #include "..\lights.api.hlsl"
+#include "g.api.hlsl"
 
 // normal element range is -1 to 1, so add + 1 and halve to normalize to [0,1]
 float3 NormalizeSignedValues(float3 s)
 {
     return 0.5f * (s + float3(1.0f, 1.0f, 1.0f));
-}
-
-float3 ReconstructGeometricNormal(int2 pixel, float3 P, float3 bumped)
-{
-    float3 pR = tx_GBuffer_Position.Load(int3(pixel + int2( 1,  0), 0)).xyz;
-    float3 pL = tx_GBuffer_Position.Load(int3(pixel + int2(-1,  0), 0)).xyz;
-    float3 pD = tx_GBuffer_Position.Load(int3(pixel + int2( 0,  1), 0)).xyz;
-    float3 pU = tx_GBuffer_Position.Load(int3(pixel + int2( 0, -1), 0)).xyz;
-
-    // choose the shorter difference on each axis so we never span a silhouette
-    float3 dx = (dot(pR - P, pR - P) < dot(P - pL, P - pL)) ? (pR - P) : (P - pL);
-    float3 dy = (dot(pD - P, pD - P) < dot(P - pU, P - pU)) ? (pD - P) : (P - pU);
-
-    float3 n = cross(dy, dx);
-    float len2 = dot(n, n);
-    if (len2 < 1e-12f) return bumped;          // degenerate, so fall back
-    n *= rsqrt(len2);
-    if (dot(n, bumped) < 0) n = -n;            // flip before blending, so the lerp never cancels out
-    return normalize(lerp(n, bumped, 0.5f));
 }
 
 float4 main(GPixelSpec spec) : SV_TARGET
@@ -35,10 +17,10 @@ float4 main(GPixelSpec spec) : SV_TARGET
     float4 depthAndNg = tx_GBuffer_Depth.Sample(spriteSampler, spec.uv);
     float depth = depthAndNg.x;
 
-    if (depth == 1.0f)
+    if (IsGBufferSky(depth))
     {
-        // We sampled a skybox pixel, so we only use the skybox pixel in raw form
-        return float4(albedo, 1.0f);
+        // We sampled a skybox pixel, so we only use the skybox pixel in raw form. The sky is unoccluded, so the AO debug view shows it white
+        return ao.isDebugView != 0 ? float4(1.0f, 1.0f, 1.0f, 1.0f) : float4(albedo, 1.0f);
     }
 
     float gloss = rawColourWithGloss.w;
@@ -74,6 +56,15 @@ float4 main(GPixelSpec spec) : SV_TARGET
     float3 reflected = SampleEnvironment(incident, normal, gloss) * Fenv;
 
     float3 ambient = light.ambient.xyz * diffuseColour * GetAmbientScale(normal, Ng);
+
+    // Ambient occlusion darkens the ambient term only. Direct light has its own shadow, and the environment reflection is left alone for now
+    float ambientVisibility = SampleAmbientVisibility(spec.uv);
+    ambient *= ambientVisibility;
+
+    if (ao.isDebugView != 0)
+    {
+        return float4(ambientVisibility.xxx, 1.0f);
+    }
 
     return float4(lit + reflected + ambient, 1.0f);
 }

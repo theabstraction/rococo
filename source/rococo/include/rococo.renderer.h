@@ -441,6 +441,10 @@ namespace Rococo::Graphics
 		virtual ID_TEXTURE GetWindowDepthBufferId() const = 0;
 		virtual IO::IInstallation& Installation() = 0;
 		virtual void RenderToBackBufferAndPresent(IScene& scene) = 0;
+		// Sets the screen space ambient occlusion of the G-buffer renderer. Out of range values are clamped. See AmbientOcclusionSettings in rococo.renderer.types.h.
+		// The shader option "ambientOcclusion" also sets the mode whenever its value changes: (shaders.Set "ambientOcclusion" "Off"), "On" or "Debug", in config_mplat.sxy or any script with the shader options
+		virtual void SetAmbientOcclusion(const AmbientOcclusionSettings& settings) = 0;
+		[[nodiscard]] virtual AmbientOcclusionSettings GetAmbientOcclusion() = 0;
 		virtual void SetCursorVisibility(bool isVisible) = 0;
 		virtual void SetEnvironmentMap(ID_CUBE_TEXTURE envId) = 0;
 

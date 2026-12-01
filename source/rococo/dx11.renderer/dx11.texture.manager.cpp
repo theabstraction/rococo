@@ -535,6 +535,12 @@ RAL::IRenderTargetSupervisor* CreateDynamicVec4TargetObject(cstr name, IDX11Text
 	return new DX11RenderTarget(DXGI_FORMAT_R32G32B32A32_FLOAT, name, textures, device);
 }
 
+RAL::IRenderTargetSupervisor* CreateDynamicOcclusionTargetObject(cstr name, IDX11TextureManager& textures, ID3D11Device& device)
+{
+	// Ambient occlusion is a visibility from 0 to 1 that is multiplied into the ambient light, so 8 bits are plenty
+	return new DX11RenderTarget(DXGI_FORMAT_R8_UNORM, name, textures, device);
+}
+
 struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 {
 	ID3D11Device& device;
@@ -583,6 +589,11 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 	RAL::IRenderTargetSupervisor* CreateDynamicVec4Target(cstr name) override
 	{
 		return CreateDynamicVec4TargetObject(name, *this, device);
+	}
+
+	RAL::IRenderTargetSupervisor* CreateDynamicOcclusionTarget(cstr name) override
+	{
+		return CreateDynamicOcclusionTargetObject(name, *this, device);
 	}
 
 	Textures::IMipMappedTextureArraySupervisor* DefineRGBATextureArray(uint32 numberOfElements, uint32 span, TextureArrayCreationFlags flags)

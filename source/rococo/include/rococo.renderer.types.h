@@ -27,7 +27,8 @@ namespace Rococo::Graphics
 		CBUFFER_INDEX_INSTANCE_BUFFER = 4,
 		CBUFFER_INDEX_SELECT_TEXTURE_DESC = 5,
 		CBUFFER_INDEX_SUNLIGHT = 6,
-		CBUFFER_INDEX_BONE_MATRICES = 7
+		CBUFFER_INDEX_BONE_MATRICES = 7,
+		CBUFFER_INDEX_AO = 8
 	};
 
 	enum TXUNIT // The enum values must match the tXXX registers specified in mplat.api.hlsl
@@ -47,7 +48,10 @@ namespace Rococo::Graphics
 		// The textures of the doll section being drawn. Dolls have their own texture units, separate from the material arrays, and each map is a plain 2D texture with its own span and format
 		TXUNIT_DOLL_COLOUR = 14,
 		TXUNIT_DOLL_NORMAL = 15,
-		TXUNIT_DOLL_SRMF = 16
+		TXUNIT_DOLL_SRMF = 16,
+
+		// The screen space ambient occlusion target, written by g.ssao.ps and read by g.final_pass.ps. 1 is unoccluded, 0 fully occluded
+		TXUNIT_AO = 17
 	};
 
 	namespace Fonts
@@ -216,5 +220,43 @@ namespace Rococo::Graphics
 		float b = 0;
 		float c = 0;
 	};
+
+	// The constants of the SSAO pass and of the final pass that applies it. Bound to b8, see AOConstants in mplat.types.hlsl. The size must be a multiple of 16 bytes
+	struct AOConstants
+	{
+		// xyz = the tangent space offset of each kernel sample as a fraction of the radius, +z along the normal. w = 0. See Maths::AmbientOcclusion::GenerateHemisphereKernel
+		Vec4 kernel[Maths::AmbientOcclusion::MAX_KERNEL_SAMPLES];
+
+		float radius;		// World units (metres) of the sampling hemisphere
+		float intensity;	// 0 gives no occlusion, 1 the computed occlusion, above 1 exaggerates it
+		float bias;			// World units. A sample counts as occluded only if the surface is at least this much in front of it, which stops flat surfaces occluding themselves
+		float maxDistance;	// View depth in world units beyond which AO fades out
+
+		Vec2 texelSize;		// The uv span of one texel of the AO target
+		Vec2 targetSpan;	// The pixel span of the AO target
+
+		uint32 sampleCount;	// 1 to MAX_KERNEL_SAMPLES
+		uint32 isEnabled;	// Non-zero if the final pass multiplies AO into the ambient term. When zero tx_AO is not read
+		uint32 isDebugView;	// Non-zero if the final pass outputs the AO as greyscale rather than the lit scene
+		uint32 padding;
+	};
 #pragma pack(pop)
+
+	enum class EAmbientOcclusionMode : int32
+	{
+		On = 0,
+		Off,
+		Debug
+	};
+
+	// Settings of the screen space ambient occlusion of the G-buffer renderer. See IRenderer::SetAmbientOcclusion
+	struct AmbientOcclusionSettings
+	{
+		EAmbientOcclusionMode mode = EAmbientOcclusionMode::On;
+		float radius = 0.5f;		// World units (metres) of the sampling hemisphere
+		float intensity = 1.0f;		// 0 to about 2. 1 is the computed occlusion
+		float bias = 0.025f;		// World units. Raise it if flat surfaces show speckled self-occlusion
+		float maxDistance = 50.0f;	// View depth in world units beyond which AO fades out
+		int32 sampleCount = 12;		// 1 to Maths::AmbientOcclusion::MAX_KERNEL_SAMPLES (16)
+	};
 }

@@ -716,11 +716,24 @@
 	)
 )
 
+(enum2 Int32 
+	(as.sxy Rococo.Graphics.EAmbientOcclusionMode "mplat")
+
+	// We don't want to define EAmbientOcclusionModeInterop, as its extraneous to MPLAT, inside the renderer
+	(as.cpp Rococo.MPlat.EAmbientOcclusionModeInterop)
+	(
+		(Off  0)
+		(On 1)
+		(Debug 2)
+	)
+)
+
 (interface (as.sxy Rococo.Graphics.IRendererConfig "mplat")
 	(as.cpp Rococo.Graphics.IRendererConfig)
 	(context factory Rococo.Platform)
 	(methods
-		(SetSampler (const SampleStateDef ssd)(SampleIndex index))
+		(SetAmbientOcclusionMode (EAmbientOcclusionMode ambientOcclusionMode))
+		(SetSampler (const SampleStateDef ssd)(SampleIndex index))		
 	)
 	(factory Rococo.Graphics.RendererConfig)
 )

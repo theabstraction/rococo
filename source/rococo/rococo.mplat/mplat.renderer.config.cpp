@@ -29,6 +29,13 @@ namespace ANON
 				(Samplers::AddressMode) ssd.w,
 				ssd.borderColour);
 		}
+
+		void SetAmbientOcclusionMode(Rococo::MPlat::EAmbientOcclusionModeInterop ambientOcclusionMode) override
+		{
+			AmbientOcclusionSettings settings = renderer.GetAmbientOcclusion();
+			settings.mode = (EAmbientOcclusionMode) (int32) ambientOcclusionMode;
+			renderer.SetAmbientOcclusion(settings);
+		}
 	};
 }
 

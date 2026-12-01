@@ -373,6 +373,17 @@ namespace
 		} anon;
 		TestExecuteBennyHill(s_bennyExe, s_sexyRoot, "parseenum.sxh", anon);
 	}
+
+	void TestParseEnum2()
+	{
+		struct ANON : public ISexCallback
+		{
+			virtual void OnSex(cr_sex s)
+			{
+			}
+		} anon;
+		TestExecuteBennyHill(s_bennyExe, s_sexyRoot, "parseenum2.sxh", anon);
+	}
 }
 
 void TruncateDirectory(char* fullpath)
@@ -405,6 +416,7 @@ int main(int argc, char* argv[])
 
 	strcat_s(s_sexyRoot, "\\");
 
+	TEST(TestParseEnum2);
 	TEST(TestParseNullInterface);
 	TEST(TestParseSimplestMethod);
 	TEST(TestParseSetterMethod);

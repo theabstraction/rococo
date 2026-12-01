@@ -673,8 +673,9 @@ void SetINLandHnames(EnumContext& ec, ParseContext& pc, cstr fqEnumName, cr_sex 
 	}
 }
 
-// Parses (enum <underlying-type> ...) and (enum2 <underlying-type> ...). Both share syntax and C++ generation. They differ only in the Sexy output:
-// enum generates one macro per value, enum2 generates a strong type, an alias and a Sexy (enum ...) definition
+// Parses (enum <underlying-type> ...) and (enum2 <underlying-type> ...). Both share syntax and C++ generation.
+// Sexy output differs: enum generates one macro per value in the interface *_sxh.sxy file; enum2 generates a strong type,
+// an alias and a Sexy (enum ...) definition in the Sexy types file (type.files / TypeFiles SexyTypes).
 void ParseEnum(cr_sex senumDef, ParseContext& pc, bool isEnum2)
 {
 	EnumDef def;
@@ -826,6 +827,11 @@ void ParseEnum(cr_sex senumDef, ParseContext& pc, bool isEnum2)
 	if (ec.asSexyEnum[0] == 0)
 	{
 		Throw(senumDef, "Missing as.sxy or as.both");
+	}
+
+	if (isEnum2 && *pc.sexyTypesFilename == 0)
+	{
+		Throw(senumDef, "enum2 requires a Sexy types file. Set (type.files <sexy-types> <cpp-types>) or (TypeFiles (SexyTypes ...) (CppTypes ...)) in the config");
 	}
 
 	if (ec.appendSexyFile[0] == 0)

@@ -26,6 +26,7 @@ namespace Rococo::Graphics
 	struct IGuiRenderContextSupervisor;
 	struct LightConstantBuffer;
 	struct RenderOutputTargets;
+	struct AmbientOcclusionSettings;
 	enum class ENVIRONMENTAL_MAP_TYPE;
 
 	namespace Samplers
@@ -89,6 +90,10 @@ namespace Rococo::RAL
 		virtual void RenderLayers(const Rococo::Graphics::GuiMetrics& metrics, Rococo::Graphics::IScene& scene) = 0;
 		virtual void SetBonePalette(const Rococo::Matrix4x4* matrices, uint32 count) = 0;
 
+		// Sets the screen space ambient occlusion of the object renderer. Out of range values are clamped
+		virtual void SetAmbientOcclusion(const Rococo::Graphics::AmbientOcclusionSettings& settings) = 0;
+		[[nodiscard]] virtual Rococo::Graphics::AmbientOcclusionSettings GetAmbientOcclusion() const = 0;
+
 		virtual Rococo::Graphics::IGui3D& Gui3D() = 0;
 		virtual Rococo::Graphics::IParticles& Particles() = 0;
 	};
@@ -144,6 +149,10 @@ namespace Rococo::RAL
 
 		// Invoked by a visitor to expose some internal data to instrumentation
 		virtual void ShowVenue(IMathsVisitor& visitor) = 0;
+
+		// Sets the screen space ambient occlusion. Out of range values are clamped. Renderers without AO ignore the settings
+		virtual void SetAmbientOcclusion(const Rococo::Graphics::AmbientOcclusionSettings& settings) = 0;
+		[[nodiscard]] virtual Rococo::Graphics::AmbientOcclusionSettings GetAmbientOcclusion() const = 0;
 	};
 
 	ROCOCO_INTERFACE IRAL_3D_Object_RendererSupervisor: IRAL_3D_Object_Renderer

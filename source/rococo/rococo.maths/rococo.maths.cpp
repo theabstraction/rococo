@@ -1341,3 +1341,83 @@ namespace Rococo::Rays
 		return true;
 	}
 }
+
+namespace Rococo::Maths::AmbientOcclusion
+{
+	// The van der Corput radical inverse in base 2: the bits of i mirrored about the binary point. It spreads 0, 1, 2... evenly over [0,1), each new value falling in the largest gap
+	static float RadicalInverseBase2(uint32 i)
+	{
+		i = (i << 16u) | (i >> 16u);
+		i = ((i & 0x55555555u) << 1u) | ((i & 0xAAAAAAAAu) >> 1u);
+		i = ((i & 0x33333333u) << 2u) | ((i & 0xCCCCCCCCu) >> 2u);
+		i = ((i & 0x0F0F0F0Fu) << 4u) | ((i & 0xF0F0F0F0u) >> 4u);
+		i = ((i & 0x00FF00FFu) << 8u) | ((i & 0xFF00FF00u) >> 8u);
+		return (float)i * 2.3283064365386963e-10f; // 1 / 2^32
+	}
+
+	void GenerateHemisphereKernel(Vec4* samples, uint32 nSamples)
+	{
+		if (samples == nullptr)
+		{
+			Throw(0, "%s: samples was null", __ROCOCO_FUNCTION__);
+		}
+
+		if (nSamples == 0 || nSamples > MAX_KERNEL_SAMPLES)
+		{
+			Throw(0, "%s: nSamples was %u. It must be from 1 to %u", __ROCOCO_FUNCTION__, nSamples, (uint32) MAX_KERNEL_SAMPLES);
+		}
+
+		// The angle between successive samples about the normal. Successive multiples of the golden angle never line up, so the directions spread evenly for any count
+		constexpr float GOLDEN_ANGLE = 2.39996323f;
+
+		// The fraction of the hemisphere's projected disc the samples use. 0.9 keeps cos(elevation from the normal) >= sqrt(0.1), about 17 degrees above the tangent plane,
+		// so samples on a flat surface do not dip under it from depth precision and occlude the surface itself
+		constexpr float DISC_FRACTION = 0.9f;
+
+		constexpr float NEAREST_FRACTION = 0.1f;
+
+		float halfStep = 0.5f / (float)nSamples;
+
+		for (uint32 i = 0; i < nSamples; i++)
+		{
+			// Cosine weighted elevation, taken from the radical inverse so that it does not correlate with the length, which rises with i
+			float u = DISC_FRACTION * (RadicalInverseBase2(i) + halfStep);
+			if (u > DISC_FRACTION) u = DISC_FRACTION;
+
+			float sinTheta = sqrtf(u);
+			float cosTheta = sqrtf(1.0f - u);
+
+			float phi = GOLDEN_ANGLE * (float)i;
+
+			float t = (float)(i + 1) / (float)nSamples;
+			float scale = NEAREST_FRACTION + (1.0f - NEAREST_FRACTION) * t * t;
+
+			samples[i] = Vec4{ sinTheta * cosf(phi) * scale, sinTheta * sinf(phi) * scale, cosTheta * scale, 0.0f };
+		}
+	}
+
+	Vec2i GetTargetSpan(Vec2i screenSpan, int32 downscale)
+	{
+		if (downscale < 1)
+		{
+			Throw(0, "%s: downscale was %d. It must be 1 or more", __ROCOCO_FUNCTION__, downscale);
+		}
+
+		if (screenSpan.x <= 0 || screenSpan.y <= 0)
+		{
+			return Vec2i{ 0, 0 };
+		}
+
+		return Vec2i{ (screenSpan.x + downscale - 1) / downscale, (screenSpan.y + downscale - 1) / downscale };
+	}
+
+	Vec2 GetTexelSize(Vec2i targetSpan)
+	{
+		if (targetSpan.x <= 0 || targetSpan.y <= 0)
+		{
+			return Vec2{ 0, 0 };
+		}
+
+		return Vec2{ 1.0f / (float)targetSpan.x, 1.0f / (float)targetSpan.y };
+	}
+}
