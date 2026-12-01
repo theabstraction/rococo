@@ -293,9 +293,9 @@ struct AOConstants
 	float blurPlaneTolerance;	// bilateral blur and upsample: distance from the plane of the centre, as a fraction of its depth, that gives a weight of exp(-1)
 	float blurNormalPower;	// bilateral blur and upsample: power of the dot product of the normals. 0 turns the normal test off
 	float slopeBiasScale;	// multiplies the depth change per G-buffer pixel at the centre, which is added to the bias
+	float tapScale;		// G-buffer pixels per texel of tx_AOTapDepth on each axis, 1 or ao.downscale
+	float tapDepthRelativeError;	// rounding of tx_AOTapDepth relative to depth, 1/1024 for 16 bit floats, 0 for the G-buffer depth
 	float padding1;
-	float padding2;
-	float padding3;
 	float4 rayOrigin;	// world position at linear depth d and NDC (x, y) = rayOrigin + d * (rayCentre + x * rayDX + y * rayDY). See ReconstructWorldPosition in g.api.hlsl
 	float4 rayCentre;
 	float4 rayDX;
@@ -345,6 +345,10 @@ Texture2D tx_dollSRMF : register(t16);
 // The compact AO target, see TXUNIT_AO: x = linear depth of the texel, 0 if it has no surface, yz = octahedral code of its AO surface normal, w = ambient visibility, 1 unoccluded.
 // g.ssao.blur.ps reads the raw target of g.ssao.ps here, and g.final_pass.ps the blurred target, only when ao.isEnabled is non-zero
 Texture2D tx_AO : register(t17);
+
+// The linear depth read by the SSAO taps of g.ssao.ps, see TXUNIT_AO_TAP_DEPTH: at half resolution the 16 bit copy written by g.ssao.depth.ps, x = the depth of the texel's
+// representative G-buffer pixel, 0 where there is no surface. At full resolution the G-buffer depth itself. ao.tapScale gives which
+Texture2D tx_AOTapDepth : register(t18);
 
 float3 ComputeEyeToWorldDirection(ObjectPixelVertex p)
 {

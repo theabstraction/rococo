@@ -57,11 +57,11 @@ namespace Rococo::Graphics
 		virtual RAL::IRenderTargetSupervisor* CreateDynamicNormalTarget(cstr name) = 0;
 		virtual RAL::IRenderTargetSupervisor* CreateDynamicVec4Target(cstr name) = 0;
 
-		// A render target with one 8-bit unorm channel that matches the span given to MatchSpan, such as the ambient occlusion target of the G-buffer renderer
-		virtual RAL::IRenderTargetSupervisor* CreateDynamicOcclusionTarget(cstr name) = 0;
-
 		// Creates a render target of four 16 bit floats per texel, sized by MatchSpan. The G-buffer renderer packs depth, normal and ambient occlusion into one for the AO passes
 		virtual RAL::IRenderTargetSupervisor* CreateDynamicHalfVec4Target(cstr name) = 0;
+
+		// Creates a render target of one 16 bit float per texel, sized by MatchSpan. The G-buffer renderer copies the linear depth into one at half resolution for the SSAO taps
+		virtual RAL::IRenderTargetSupervisor* CreateDynamicHalfFloatTarget(cstr name) = 0;
 
 		virtual ID_VOLATILE_BITMAP CreateVolatileBitmap(cstr pingPath) = 0;
 		virtual void Free() = 0;

@@ -1697,8 +1697,166 @@ void ValidateAOSeparableTileAverage()
 	}
 }
 
+void ValidateAORepresentativePixel()
+{
+	using namespace Rococo::Maths::AmbientOcclusion;
+
+	// Half resolution: the lower right pixel of each 2x2 block, for even and odd spans alike
+	Vec2i gSpan{ 3840, 2160 };
+	VALIDATE((GetRepresentativePixel(Vec2i{ 0, 0 }, gSpan, 2) == Vec2i{ 1, 1 }));
+	VALIDATE((GetRepresentativePixel(Vec2i{ 5, 7 }, gSpan, 2) == Vec2i{ 11, 15 }));
+	VALIDATE((GetRepresentativePixel(Vec2i{ 1919, 1079 }, gSpan, 2) == Vec2i{ 3839, 2159 }));
+
+	Vec2i oddSpan{ 3841, 2161 };
+	Vec2i oddAOSpan = GetTargetSpan(oddSpan, 2);
+	VALIDATE((GetRepresentativePixel(Vec2i{ 1000, 1000 }, oddSpan, 2) == Vec2i{ 2001, 2001 }));
+
+	// The last texel of an odd span covers only the last column, so its representative clamps onto it
+	VALIDATE((GetRepresentativePixel(Vec2i{ oddAOSpan.x - 1, oddAOSpan.y - 1 }, oddSpan, 2) == Vec2i{ 3840, 2160 }));
+
+	// Full resolution: each texel is its own pixel
+	VALIDATE((GetRepresentativePixel(Vec2i{ 17, 9 }, gSpan, 1) == Vec2i{ 17, 9 }));
+
+	// Out of range texels clamp to the G-buffer, an empty span gives the origin, and a downscale below 1 throws
+	VALIDATE((GetRepresentativePixel(Vec2i{ 5000, -3 }, gSpan, 2) == Vec2i{ 3839, 0 }));
+	VALIDATE((GetRepresentativePixel(Vec2i{ 5, 5 }, Vec2i{ 0, 10 }, 2) == Vec2i{ 0, 0 }));
+
+	bool threw = false;
+	try
+	{
+		Vec2i unused = GetRepresentativePixel(Vec2i{ 0, 0 }, gSpan, 0);
+		(void) unused;
+	}
+	catch (IException&)
+	{
+		threw = true;
+	}
+	VALIDATE(threw);
+}
+
+// The centre, in G-buffer pixel units, of the representative pixel of a tap texel along one axis
+static float AORepresentativeCentre(int32 texel, int32 gSpan, int32 downscale)
+{
+	using namespace Rococo::Maths::AmbientOcclusion;
+	return (float)GetRepresentativePixel(Vec2i{ texel, 0 }, Vec2i{ gSpan, 1 }, downscale).x + 0.5f;
+}
+
+void ValidateAONearestTapTexel()
+{
+	using namespace Rococo::Maths::AmbientOcclusion;
+
+	// At full resolution the tap texel is the pixel that contains the point, which is what m3 read from the G-buffer depth
+	Vec2i gSpan{ 1280, 720 };
+	for (float x = 0.0f; x < 1280.0f; x += 0.125f)
+	{
+		float y = 0.5f * x;
+		Vec2i t = GetNearestTapTexel(Vec2{ x, y }, gSpan, 1);
+		VALIDATE(t.x == (int32)floorf(x) && t.y == clamp((int32)floorf(y), 0, 719));
+	}
+
+	// At half resolution, of even and odd spans, the texel's representative is the nearest of all representatives, but in the last column of an odd span, and away from
+	// the screen edges it is at most 1 pixel away on each axis, so a tap is compared with a depth no more than 1 pixel from it on each axis
+	struct SpanCase { int32 g; int32 downscale; };
+	SpanCase cases[] = { { 3840, 2 }, { 3841, 2 }, { 2160, 2 }, { 2161, 2 }, { 7, 2 }, { 1280, 1 }, { 9, 1 } };
+	for (const SpanCase& c : cases)
+	{
+		int32 tapSpan = GetTargetSpan(Vec2i{ c.g, 1 }, c.downscale).x;
+		float k = (float)c.downscale;
+
+		for (float x = 0.0f; x < (float)c.g; x += 0.125f)
+		{
+			int32 t = GetNearestTapTexel(Vec2{ x, 0.5f }, Vec2i{ c.g, 4 }, c.downscale).x;
+			VALIDATE(t >= 0 && t < tapSpan);
+
+			float d = fabsf(x - AORepresentativeCentre(t, c.g, c.downscale));
+
+			float best = 1.0e9f;
+			for (int32 u = t - 3; u <= t + 3; u++)
+			{
+				if (u >= 0 && u < tapSpan)
+				{
+					best = fminf(best, fabsf(x - AORepresentativeCentre(u, c.g, c.downscale)));
+				}
+			}
+
+			if (x < (float)(c.g - 1))
+			{
+				VALIDATE(d <= best + 0.001f);
+			}
+
+			if (x >= k && x <= (float)c.g - k)
+			{
+				VALIDATE(d <= 0.5f * k + 0.001f);
+			}
+		}
+	}
+
+	// Points beyond the screen clamp to the edge texels, and an empty span gives the origin
+	VALIDATE((GetNearestTapTexel(Vec2{ -10.0f, 5000.0f }, Vec2i{ 3840, 2160 }, 2) == Vec2i{ 0, 1079 }));
+	VALIDATE((GetNearestTapTexel(Vec2{ 3.0f, 3.0f }, Vec2i{ 0, 0 }, 2) == Vec2i{ 0, 0 }));
+}
+
+// The value a 16 bit float render target stores for a positive normal float, rounding to nearest even, or towards zero if truncate is true
+static float AORoundToHalf(float f, bool truncate)
+{
+	int e;
+	frexpf(f, &e); // f = m * 2^e, 0.5 <= m < 1, so the 11 significant bits of a half step by 2^(e - 11)
+	float quantum = ldexpf(1.0f, e - 11);
+	float n = f / quantum;
+	return (truncate ? floorf(n) : nearbyintf(n)) * quantum;
+}
+
+void ValidateAOTapBias()
+{
+	using namespace Rococo::Maths::AmbientOcclusion;
+
+	// At full resolution reading the 32 bit depth, the bias is m3's: bias + slopeBiasScale * depthChange
+	VALIDATE(Approx(GetTapBias(0.025f, 1.0f, 0.01f, 1.0f, 0.0f, 30.0f), 0.035f));
+	VALIDATE(Approx(GetTapBias(0.025f, 2.0f, 0.01f, 1.0f, 0.0f, 30.0f), 0.045f));
+
+	// At half resolution the slope term doubles, and a 16 bit tap target adds its rounding, relative to the depth of the sample
+	VALIDATE(Approx(GetTapBias(0.025f, 1.0f, 0.01f, 2.0f, 0.0f, 30.0f), 0.045f));
+	VALIDATE(Approx(GetTapBias(0.025f, 1.0f, 0.01f, 2.0f, HALF_FLOAT_RELATIVE_ERROR, 30.0f), 0.045f + 30.0f / 1024.0f));
+
+	// HALF_FLOAT_RELATIVE_ERROR covers both roundings a 16 bit float render target may use, across the depths AO uses
+	for (float d = 0.0001f; d < 65000.0f; d *= 1.003f)
+	{
+		float probes[] = { d, nextafterf(ldexpf(1.0f, (int)ceilf(log2f(d))), 0.0f) };
+		for (float p : probes)
+		{
+			VALIDATE(fabsf(AORoundToHalf(p, false) - p) <= HALF_FLOAT_RELATIVE_ERROR * p);
+			VALIDATE(fabsf(AORoundToHalf(p, true) - p) <= HALF_FLOAT_RELATIVE_ERROR * p);
+		}
+	}
+
+	// On a plane, the depth at the nearest representative pixel differs from the depth under the tap by no more than the slope term at half resolution,
+	// so the plane does not occlude itself. Depth in G-buffer pixel units: z = c + a x + b y, whose largest change per pixel is max(|a|, |b|)
+	Vec2i gSpan{ 64, 36 };
+	float slopes[][2] = { { 0.01f, 0.0f }, { -0.03f, 0.02f }, { 0.5f, -0.5f }, { 0.0f, 2.0f } };
+	for (auto& ab : slopes)
+	{
+		float a = ab[0], b = ab[1];
+		float depthChange = fmaxf(fabsf(a), fabsf(b));
+		float slack = GetTapBias(0.0f, 1.0f, depthChange, 2.0f, 0.0f, 0.0f);
+
+		for (float y = 2.0f; y <= 34.0f; y += 0.25f)
+		{
+			for (float x = 2.0f; x <= 62.0f; x += 0.25f)
+			{
+				Vec2i t = GetNearestTapTexel(Vec2{ x, y }, gSpan, 2);
+				Vec2i r = GetRepresentativePixel(t, gSpan, 2);
+				float dz = a * (x - (r.x + 0.5f)) + b * (y - (r.y + 0.5f));
+				VALIDATE(fabsf(dz) <= slack + 0.0001f);
+			}
+		}
+	}
+}
+
 void ValidateAmbientOcclusionLib()
 {
+	ValidateAORepresentativePixel();
+	ValidateAONearestTapTexel();
+	ValidateAOTapBias();
 	ValidateOctahedralNormals();
 	ValidateAODepthRayBasis();
 	ValidateAOSeparableTileAverage();

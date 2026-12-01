@@ -51,7 +51,10 @@ namespace Rococo::Graphics
 		TXUNIT_DOLL_SRMF = 16,
 
 		// The screen space ambient occlusion target, written by g.ssao.ps and read by g.final_pass.ps. 1 is unoccluded, 0 fully occluded
-		TXUNIT_AO = 17
+		TXUNIT_AO = 17,
+
+		// The linear depth that the SSAO taps of g.ssao.ps read: the half resolution copy written by g.ssao.depth.ps, or the G-buffer depth at full resolution
+		TXUNIT_AO_TAP_DEPTH = 18
 	};
 
 	namespace Fonts
@@ -248,9 +251,9 @@ namespace Rococo::Graphics
 		float blurNormalPower;		// See AmbientOcclusionSettings
 
 		float slopeBiasScale;		// See AmbientOcclusionSettings
+		float tapScale;				// G-buffer pixels per texel of the tap depth target on each axis: 1 when the taps read the G-buffer depth, else the downscale
+		float tapDepthRelativeError;	// The rounding of the tap depth target relative to depth: Maths::AmbientOcclusion::HALF_FLOAT_RELATIVE_ERROR for 16 bit floats, 0 for the G-buffer depth
 		float padding1;
-		float padding2;
-		float padding3;
 
 		// xyz of each: the world position at linear depth d and NDC (x, y) is rayOrigin + d * (rayCentre + x * rayDX + y * rayDY). w = 0. See Maths::AmbientOcclusion::TryGetDepthRayBasis
 		Vec4 rayOrigin;

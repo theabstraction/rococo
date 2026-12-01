@@ -10,6 +10,7 @@
 #include <RAL\RAL.pipeline.h>
 #include <rococo.renderer.textures.h>
 #include <rococo.maths.h>
+#include <stddef.h>
 
 using namespace Rococo;
 using namespace Rococo::Graphics;
@@ -106,6 +107,7 @@ struct SingleRenderTarget : IGBuffers
 };
 
 static_assert(sizeof(AOConstants) == 528, "AOConstants must match the AOConstants of mplat.types.hlsl, which is 528 bytes");
+static_assert(offsetof(AOConstants, tapScale) == 452 && offsetof(AOConstants, tapDepthRelativeError) == 456 && offsetof(AOConstants, rayOrigin) == 464, "AOConstants fields must sit where mplat.types.hlsl packs them");
 
 struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 {
@@ -130,6 +132,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	ID_PIXEL_SHADER idFinalPassPS;
 	ID_PIXEL_SHADER idSSAOPS;
 	ID_PIXEL_SHADER idSSAOBlurPS;
+	ID_PIXEL_SHADER idSSAODepthPS;
 
 	RenderPhase phase = RenderPhase::None;
 	bool builtFirstPass = false;
@@ -154,6 +157,12 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	AutoFree<IRenderTargetSupervisor> aoBlurBuffer;
 	SingleRenderTarget aoBlurTarget;
 
+	// At half resolution the SSAO taps read aoTapDepthBuffer, a 16 bit copy of the linear depth of each AO texel's representative G-buffer pixel, written by g.ssao.depth.ps.
+	// At full resolution, or if that shader is missing, they read the G-buffer depth through gDepthView. See RenderSSAOTapDepth
+	AutoFree<IRenderTargetSupervisor> aoTapDepthBuffer;
+	SingleRenderTarget aoTapDepthTarget;
+	SingleRenderTarget gDepthView;
+
 	// The AO target that the final pass reads this frame: aoBlurTarget, or aoTarget if the blur is off or its shader is missing. Null when the final pass does not read AO
 	IGBuffers* aoResult = nullptr;
 
@@ -172,6 +181,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		idFinalPassPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.final_pass.ps");
 		idSSAOPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.ssao.ps");
 		idSSAOBlurPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.ssao.blur.ps");
+		idSSAODepthPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.ssao.depth.ps");
 
 		/*
 		struct VertexElement
@@ -239,6 +249,11 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 
 		aoBlurBuffer = ral.RALTextures().CreateDynamicHalfVec4Target("G.AmbientOcclusion.Blurred");
 		aoBlurTarget.target = aoBlurBuffer;
+
+		aoTapDepthBuffer = ral.RALTextures().CreateDynamicHalfFloatTarget("G.AmbientOcclusion.TapDepth");
+		aoTapDepthTarget.target = aoTapDepthBuffer;
+
+		gDepthView.target = G.DepthBuffer;
 
 		aoStateBuffer = ral.CreateConstantBuffer(sizeof AOConstants, 1);
 
@@ -427,21 +442,26 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	// Assumes the G-buffer has been rendered and that tx_AO is not bound, which RenderGBuffersToScreen ensures
 	void RenderSSAO()
 	{
+		Vec2i aoSpan = Maths::AmbientOcclusion::GetTargetSpan(gBufferSpan, aoSettings.downscale);
+
+		IGBuffers& tapDepth = RenderSSAOTapDepth(aoSpan);
+
 		if (!ral.Shaders().UseShaders(idFSQuadVS, idSSAOPS))
 		{
 			DisableAOForThisFrame();
 			return;
 		}
 
-		Vec2i aoSpan = Maths::AmbientOcclusion::GetTargetSpan(gBufferSpan, aoSettings.downscale);
 		aoBuffer->MatchSpan(aoSpan);
 
-		// Binding the AO target replaces the G-buffer render targets, so the G-buffer can then be read as shader resources without a read/write hazard. No depth buffer is bound, so there is no depth test
+		// Binding the AO target replaces the G-buffer and tap depth render targets, so they can then be read as shader resources without a read/write hazard. No depth buffer is bound, so there is no depth test
 		ral.RALTextures().SetRenderTarget(aoTarget, ID_TEXTURE::Invalid());
 		ral.ExpandViewportToEntireSpan(aoSpan);
 
 		renderStates.AssignGBufferToPS(G, TXUNIT_GBUFFER_START);
+		renderStates.AssignGBufferToPS(tapDepth, TXUNIT_AO_TAP_DEPTH);
 		DrawFullscreenQuad();
+		renderStates.ReleaseGBufferFromPS(tapDepth, TXUNIT_AO_TAP_DEPTH);
 		renderStates.ReleaseGBufferFromPS(G, TXUNIT_GBUFFER_START);
 
 		aoResult = &aoTarget;
@@ -450,6 +470,36 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		{
 			RenderSSAOBlur(aoSpan);
 		}
+	}
+
+	// At half resolution, copies the linear depth of each AO texel's representative G-buffer pixel into the 16 bit tap depth target with g.ssao.depth.ps, and returns that target.
+	// At full resolution, or if the shader is missing, returns the G-buffer depth instead, which the taps then read as m3 did. Either way it sets the tap constants of g.ssao.ps,
+	// ao.tapScale and ao.tapDepthRelativeError, to match, and copies the constants to b8
+	[[nodiscard]] IGBuffers& RenderSSAOTapDepth(Vec2i aoSpan)
+	{
+		IGBuffers* tapDepth = &gDepthView;
+		aoConstants.tapScale = 1.0f;
+		aoConstants.tapDepthRelativeError = 0.0f;
+
+		if (aoSettings.downscale > 1 && ral.Shaders().UseShaders(idFSQuadVS, idSSAODepthPS))
+		{
+			aoTapDepthBuffer->MatchSpan(aoSpan);
+
+			ral.RALTextures().SetRenderTarget(aoTapDepthTarget, ID_TEXTURE::Invalid());
+			ral.ExpandViewportToEntireSpan(aoSpan);
+
+			// g.ssao.depth.ps reads only the depth target of the G-buffer, but the G-buffer is bound as a block, as the other passes do
+			renderStates.AssignGBufferToPS(G, TXUNIT_GBUFFER_START);
+			DrawFullscreenQuad();
+			renderStates.ReleaseGBufferFromPS(G, TXUNIT_GBUFFER_START);
+
+			tapDepth = &aoTapDepthTarget;
+			aoConstants.tapScale = (float)aoSettings.downscale;
+			aoConstants.tapDepthRelativeError = Maths::AmbientOcclusion::HALF_FLOAT_RELATIVE_ERROR;
+		}
+
+		aoStateBuffer->CopyDataToBuffer(&aoConstants, sizeof aoConstants);
+		return *tapDepth;
 	}
 
 	// Blurs the compact AO target, read from tx_AO, into the blurred compact target with g.ssao.blur.ps, which reads nothing else. If the shader is missing the final pass reads the unblurred target

@@ -547,6 +547,13 @@ RAL::IRenderTargetSupervisor* CreateDynamicHalfVec4TargetObject(cstr name, IDX11
 	return new DX11RenderTarget(DXGI_FORMAT_R16G16B16A16_FLOAT, name, textures, device);
 }
 
+RAL::IRenderTargetSupervisor* CreateDynamicHalfFloatTargetObject(cstr name, IDX11TextureManager& textures, ID3D11Device& device)
+{
+	// The tap depth of the SSAO pass: 2 bytes per texel rather than 4 halves the footprint of the scattered tap reads, and the rounding, within 1/1024 of the depth,
+	// is added to the tap bias. See g.ssao.depth.ps.hlsl
+	return new DX11RenderTarget(DXGI_FORMAT_R16_FLOAT, name, textures, device);
+}
+
 struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 {
 	ID3D11Device& device;
@@ -597,14 +604,14 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 		return CreateDynamicVec4TargetObject(name, *this, device);
 	}
 
-	RAL::IRenderTargetSupervisor* CreateDynamicOcclusionTarget(cstr name) override
-	{
-		return CreateDynamicOcclusionTargetObject(name, *this, device);
-	}
-
 	RAL::IRenderTargetSupervisor* CreateDynamicHalfVec4Target(cstr name) override
 	{
 		return CreateDynamicHalfVec4TargetObject(name, *this, device);
+	}
+
+	RAL::IRenderTargetSupervisor* CreateDynamicHalfFloatTarget(cstr name) override
+	{
+		return CreateDynamicHalfFloatTargetObject(name, *this, device);
 	}
 
 	Textures::IMipMappedTextureArraySupervisor* DefineRGBATextureArray(uint32 numberOfElements, uint32 span, TextureArrayCreationFlags flags)

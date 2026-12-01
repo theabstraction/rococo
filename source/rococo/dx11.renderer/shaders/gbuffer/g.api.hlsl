@@ -64,11 +64,13 @@ float3 ReconstructWorldPosition(int2 pixel, float depth)
     return ao.rayOrigin.xyz + depth * ray;
 }
 
-// The G-buffer pixel whose depth and normal stand for the AO texel. At half resolution the AO texel covers 2x2 G-buffer pixels and this picks the lower right
+// The G-buffer pixel whose depth and normal stand for the AO texel. At half resolution the AO texel covers 2x2 G-buffer pixels and this picks the lower right, for odd spans too.
+// Integer maths, so g.ssao.depth.ps, g.ssao.ps and the taps' GetTapTexel agree exactly. CPU twin: Maths::AmbientOcclusion::GetRepresentativePixel
 int2 AOTexelToGPixel(int2 aoTexel)
 {
     int2 gSpan = int2(ao.gBufferSpan);
-    int2 pixel = int2((float2(aoTexel) + 0.5f) * ao.gBufferSpan / ao.targetSpan);
+    int scale = int(max(ao.downscale, 1u));
+    int2 pixel = aoTexel * scale + int2(scale >> 1, scale >> 1);
     return clamp(pixel, int2(0, 0), gSpan - int2(1, 1));
 }
 

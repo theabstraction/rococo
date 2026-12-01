@@ -706,6 +706,27 @@ namespace Rococo
 		// Finds the basis from the rows x, y and w of a world to screen matrix (clip = M * world). Returns false, with the basis zeroed, if clip w does not vary with depth,
 		// as for an orthographic projection, or the matrix is otherwise singular. The AO passes use it to rebuild world positions from the linear depth target
 		[[nodiscard]] bool TryGetDepthRayBasis(const Matrix4x4& worldToScreen, DepthRayBasis& basis);
+
+		// The SSAO taps of a half resolution AO target read a copy of the linear depth in 16 bit floats, see g.ssao.depth.ps.hlsl. A 16 bit float has 11 significant bits, and a render
+		// target write may round to nearest or towards zero, so the stored depth is within 1/1024 of the true depth, relative, for depths from 6.2e-5 to 65504
+		constexpr float HALF_FLOAT_RELATIVE_ERROR = 1.0f / 1024.0f;
+
+		// The G-buffer pixel whose depth and normal stand for the AO texel of an AO target 1/downscale of the G-buffer: aoTexel * downscale + downscale / 2, in integers, clamped to
+		// the G-buffer. At half resolution it is the lower right pixel of each 2x2 block, for odd spans as well as even. Throws if downscale < 1, gives {0,0} if gSpan is not positive.
+		// HLSL twin: AOTexelToGPixel in g.api.hlsl
+		[[nodiscard]] Vec2i GetRepresentativePixel(Vec2i aoTexel, Vec2i gSpan, int32 downscale);
+
+		// A tap depth target 1/downscale of the G-buffer holds, at each texel, the depth of its representative pixel (see GetRepresentativePixel). Given a point in G-buffer pixel units,
+		// pixel centres at +0.5, returns the texel whose representative centre is nearest: floor(gPosition / downscale - offset), offset = (downscale / 2 + 0.5) / downscale - 0.5,
+		// clamped to the target of span GetTargetSpan(gSpan, downscale). At downscale 1 that is the pixel containing the point, at 2 it is within 1 pixel on each axis away from the
+		// screen edges. Throws if downscale < 1, gives {0,0} if gSpan is not positive. HLSL twin: GetTapTexel in g.ssao.ps.hlsl
+		[[nodiscard]] Vec2i GetNearestTapTexel(Vec2 gPosition, Vec2i gSpan, int32 downscale);
+
+		// How far a tap's sample must lie behind the stored surface to count as occluded: bias + slopeBiasScale * depthChange * tapScale + relativeError * sampleDepth.
+		// depthChange is the largest change of depth per G-buffer pixel at the centre and tapScale the G-buffer pixels per tap texel, so the slope term covers the depth difference
+		// between a point and the nearest representative pixel on a plane. relativeError covers the rounding of the stored depth, HALF_FLOAT_RELATIVE_ERROR for a 16 bit tap target and
+		// 0 for the 32 bit G-buffer depth. HLSL twin: the bias of the taps in g.ssao.ps.hlsl
+		[[nodiscard]] float GetTapBias(float bias, float slopeBiasScale, float depthChange, float tapScale, float relativeError, float sampleDepth);
 	}
 
 	void ExpandZoneToContain(GuiRect& rect, const Vec2i& p);

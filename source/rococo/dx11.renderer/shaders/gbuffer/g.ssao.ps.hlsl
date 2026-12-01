@@ -3,8 +3,10 @@
 // g.final_pass.ps upsamples it and multiplies the visibility into the ambient term. Neither reads the full resolution G-buffer for its neighbours, only this compact target.
 // For each texel it places ao.sampleCount points in a hemisphere of ao.radius world units about the surface normal, projects each to the screen, and counts the points that lie behind
 // the surface stored at that pixel of the linear depth target. It reads no positions: the centre and its neighbours are rebuilt from the depth target with ReconstructWorldPosition,
-// so a texel reads 5 depths and 1 normal, plus 1 depth per tap.
-// The AO target may be 1/ao.downscale of the G-buffer. Each AO texel takes its centre from one G-buffer pixel, see AOTexelToGPixel in g.api.hlsl, but taps read the full resolution depth.
+// so a texel reads 5 depths and 1 normal of the full resolution G-buffer for its centre, plus 1 tap depth per kernel sample.
+// The AO target may be 1/ao.downscale of the G-buffer. Each AO texel takes its centre from one G-buffer pixel, see AOTexelToGPixel in g.api.hlsl, at full precision, so the
+// centre position, face normal and normal are those of m3. The taps read tx_AOTapDepth: at half resolution the 16 bit copy of the representative depths that g.ssao.depth.ps
+// writes, a quarter of the texels at half the bytes, which keeps the scattered tap reads in the texture caches; at full resolution the G-buffer depth itself.
 // The constants are set by RAL_G_Buffer_3D_Object_Renderer::UpdateAOStateBuffer in RAL.g-buffer.renderer.cpp, the kernel by Maths::AmbientOcclusion::GenerateHemisphereKernel
 // and the rotations by Maths::AmbientOcclusion::GenerateRotationTile
 #include "..\mplat.api.hlsl"
@@ -13,6 +15,13 @@
 float LoadLinearDepth(int2 pixel)
 {
     return tx_GBuffer_Depth.Load(int3(pixel, 0)).x;
+}
+
+// The texel of tx_AOTapDepth whose representative G-buffer pixel is nearest the point at uv: floor(uv * gBufferSpan / tapScale - offset), clamped. When ao.tapScale is 1 that is
+// the G-buffer pixel containing the point. CPU twin: Maths::AmbientOcclusion::GetNearestTapTexel, whose tests bound the distance to the representative
+int2 GetTapTexel(float2 uv, float2 tapTexelsPerUV, float tapOffset, int2 maxTapTexel)
+{
+    return clamp(int2(floor(uv * tapTexelsPerUV - tapOffset)), int2(0, 0), maxTapTexel);
 }
 
 // The kernel rotation (cos, sin) of the AO texel. The rotations repeat in 4x4 tiles, and every 4x4 block holds each of the 16 once, which g.ssao.blur.ps averages away
@@ -48,9 +57,18 @@ float4 main(GPixelSpec spec) : SV_TARGET
     float depthChange;
     float3 N = GetAOSurfaceNormal(pixel, P, depth, tx_GBuffer_Normal.Load(int3(pixel, 0)).xyz, depthChange);
 
-    // A tap is compared with the depth at the centre of the pixel it falls in, which differs from the depth of the surface under the tap by up to the depth change across a pixel.
-    // On floors seen at grazing angles that exceeds ao.bias, so the depth change at the centre is added to the bias
-    float bias = ao.bias + ao.slopeBiasScale * depthChange;
+    // A tap is compared with the depth at the nearest representative pixel of the tap depth target, which on a plane differs from the depth of the surface under the tap by up to
+    // ao.tapScale times the depth change across a pixel: half a pixel on each axis at full resolution, a whole pixel at half resolution. On floors seen at grazing angles that exceeds
+    // ao.bias, so the scaled depth change at the centre is added to the bias. The rounding of a 16 bit tap depth is added per tap, as it scales with the depth of the sample.
+    // CPU twin: Maths::AmbientOcclusion::GetTapBias, whose tests check both terms
+    float bias = ao.bias + ao.slopeBiasScale * depthChange * ao.tapScale;
+
+    // Constants of GetTapTexel. The representative of tap texel t is centred at t * scale + scale / 2 + 0.5 G-buffer pixels
+    // Unsigned, as fxc warns that signed integer division is slow
+    uint tapScale = uint(max(ao.tapScale, 1.0f));
+    int2 maxTapTexel = int2((uint2(gSpan) + (tapScale - 1u)) / tapScale) - int2(1, 1);
+    float2 tapTexelsPerUV = ao.gBufferSpan / float(tapScale);
+    float tapOffset = (float(tapScale >> 1u) + 0.5f) / float(tapScale) - 0.5f;
 
     // A tangent frame about N, rotated per texel
     float3 helper = abs(N.z) < 0.999f ? float3(0.0f, 0.0f, 1.0f) : float3(1.0f, 0.0f, 0.0f);
@@ -90,7 +108,7 @@ float4 main(GPixelSpec spec) : SV_TARGET
             continue;
         }
 
-        float sceneDepth = LoadLinearDepth(samplePixel);
+        float sceneDepth = tx_AOTapDepth.Load(int3(GetTapTexel(uv, tapTexelsPerUV, tapOffset, maxTapTexel), 0)).x;
 
         if (IsGBufferSky(sceneDepth) || !(sceneDepth > 0.0f))
         {
@@ -98,7 +116,7 @@ float4 main(GPixelSpec spec) : SV_TARGET
         }
 
         // The sample is occluded if the stored surface is in front of it. clip.w is the linear view depth of the sample, the same measure as the depth target
-        float isOccluded = (sceneDepth <= clip.w - bias) ? 1.0f : 0.0f;
+        float isOccluded = (sceneDepth <= clip.w - (bias + ao.tapDepthRelativeError * clip.w)) ? 1.0f : 0.0f;
 
         // Fade out occluders much nearer the eye than the centre, such as a pillar in front of a distant wall, so they do not draw dark halos around themselves
         float rangeCheck = smoothstep(0.0f, 1.0f, ao.radius / max(abs(depth - sceneDepth), 0.0001f));

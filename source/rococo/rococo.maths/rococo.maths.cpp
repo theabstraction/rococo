@@ -1421,6 +1421,45 @@ namespace Rococo::Maths::AmbientOcclusion
 		return Vec2{ 1.0f / (float)targetSpan.x, 1.0f / (float)targetSpan.y };
 	}
 
+	Vec2i GetRepresentativePixel(Vec2i aoTexel, Vec2i gSpan, int32 downscale)
+	{
+		if (downscale < 1)
+		{
+			Throw(0, "%s: downscale was %d. It must be 1 or more", __ROCOCO_FUNCTION__, downscale);
+		}
+
+		if (gSpan.x <= 0 || gSpan.y <= 0)
+		{
+			return Vec2i{ 0, 0 };
+		}
+
+		int32 x = aoTexel.x * downscale + downscale / 2;
+		int32 y = aoTexel.y * downscale + downscale / 2;
+		return Vec2i{ clamp(x, 0, gSpan.x - 1), clamp(y, 0, gSpan.y - 1) };
+	}
+
+	Vec2i GetNearestTapTexel(Vec2 gPosition, Vec2i gSpan, int32 downscale)
+	{
+		Vec2i tapSpan = GetTargetSpan(gSpan, downscale); // Throws if downscale < 1
+		if (tapSpan.x <= 0 || tapSpan.y <= 0)
+		{
+			return Vec2i{ 0, 0 };
+		}
+
+		// The representative of texel t is centred at t * downscale + downscale / 2 + 0.5, so the nearest texel to x is floor((x - downscale / 2 - 0.5) / downscale + 0.5)
+		float scale = (float)downscale;
+		float offset = ((float)(downscale / 2) + 0.5f) / scale - 0.5f;
+
+		float tx = clamp(floorf(gPosition.x / scale - offset), 0.0f, (float)(tapSpan.x - 1));
+		float ty = clamp(floorf(gPosition.y / scale - offset), 0.0f, (float)(tapSpan.y - 1));
+		return Vec2i{ (int32)tx, (int32)ty };
+	}
+
+	float GetTapBias(float bias, float slopeBiasScale, float depthChange, float tapScale, float relativeError, float sampleDepth)
+	{
+		return bias + slopeBiasScale * depthChange * tapScale + relativeError * sampleDepth;
+	}
+
 	void GenerateRotationTile(Vec2* rotations, uint32 nRotations)
 	{
 		if (rotations == nullptr)
