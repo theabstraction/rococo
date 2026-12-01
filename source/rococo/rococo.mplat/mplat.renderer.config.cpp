@@ -30,10 +30,29 @@ namespace ANON
 				ssd.borderColour);
 		}
 
+		// The Sexy enum (Rococo.sxh: Off 0, On 1, Debug 2) and the renderer enum (rococo.renderer.types.h: On 0, Off 1, Debug 2) differ in order, so map by name, never by value
+		static EAmbientOcclusionMode ToRendererMode(Rococo::MPlat::EAmbientOcclusionModeInterop mode)
+		{
+			using namespace Rococo::MPlat;
+
+			switch (mode)
+			{
+			case EAmbientOcclusionModeInterop::Off:
+				return EAmbientOcclusionMode::Off;
+			case EAmbientOcclusionModeInterop::On:
+				return EAmbientOcclusionMode::On;
+			case EAmbientOcclusionModeInterop::Debug:
+				return EAmbientOcclusionMode::Debug;
+			default:
+				// A value the script forged from an integer. Fall back to the renderer default rather than throw
+				return AmbientOcclusionSettings().mode;
+			}
+		}
+
 		void SetAmbientOcclusionMode(Rococo::MPlat::EAmbientOcclusionModeInterop ambientOcclusionMode) override
 		{
 			AmbientOcclusionSettings settings = renderer.GetAmbientOcclusion();
-			settings.mode = (EAmbientOcclusionMode) (int32) ambientOcclusionMode;
+			settings.mode = ToRendererMode(ambientOcclusionMode);
 			renderer.SetAmbientOcclusion(settings);
 		}
 	};

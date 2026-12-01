@@ -238,7 +238,19 @@ namespace Rococo::Graphics
 		uint32 sampleCount;	// 1 to MAX_KERNEL_SAMPLES
 		uint32 isEnabled;	// Non-zero if the final pass multiplies AO into the ambient term. When zero tx_AO is not read
 		uint32 isDebugView;	// Non-zero if the final pass outputs the AO as greyscale rather than the lit scene
-		uint32 padding;
+		uint32 downscale;	// The AO target is 1/downscale of the G-buffer span, 1 or 2
+
+		// xy = (cos, sin) of the kernel rotation of tile cell 2i, zw = that of cell 2i + 1. Cells run row by row. See Maths::AmbientOcclusion::GenerateRotationTile
+		Vec4 rotationTile[Maths::AmbientOcclusion::ROTATION_TILE_SIZE / 2];
+
+		Vec2 gBufferSpan;			// The pixel span of the G-buffer
+		float blurPlaneTolerance;	// See AmbientOcclusionSettings
+		float blurNormalPower;		// See AmbientOcclusionSettings
+
+		float slopeBiasScale;		// See AmbientOcclusionSettings
+		float padding1;
+		float padding2;
+		float padding3;
 	};
 #pragma pack(pop)
 
@@ -258,5 +270,10 @@ namespace Rococo::Graphics
 		float bias = 0.025f;		// World units. Raise it if flat surfaces show speckled self-occlusion
 		float maxDistance = 50.0f;	// View depth in world units beyond which AO fades out
 		int32 sampleCount = 12;		// 1 to Maths::AmbientOcclusion::MAX_KERNEL_SAMPLES (16)
+		int32 downscale = 2;		// 1 runs the SSAO pass at full resolution, 2 at half resolution with a depth aware upsample in the final pass
+		bool isBlurEnabled = true;	// Runs the 4x4 bilateral blur of the AO target, which removes the noise of the per pixel kernel rotation
+		float blurPlaneTolerance = 0.02f;	// Blur and upsample: a sample this far from the plane of the centre, as a fraction of the centre depth, gets weight exp(-1). Lower keeps edges sharper
+		float blurNormalPower = 4.0f;	// Blur and upsample: power of the dot product of the normals. Higher keeps creases sharper. 0 turns the normal test off
+		float slopeBiasScale = 1.0f;	// Adds this multiple of the depth change per pixel at the centre to the bias, which stops floors seen at grazing angles occluding themselves
 	};
 }

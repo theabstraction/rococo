@@ -669,6 +669,23 @@ namespace Rococo
 
 		// Returns the uv size of one texel of a target of the given span, or {0,0} if the span is not positive
 		[[nodiscard]] Vec2 GetTexelSize(Vec2i targetSpan);
+
+		// The per pixel rotation of the SSAO kernel repeats in tiles of ROTATION_TILE_WIDTH x ROTATION_TILE_WIDTH pixels. It must match AO_ROTATION_TILE_WIDTH in mplat.types.hlsl
+		enum { ROTATION_TILE_WIDTH = 4, ROTATION_TILE_SIZE = ROTATION_TILE_WIDTH * ROTATION_TILE_WIDTH };
+
+		// Fills rotations[0] to rotations[ROTATION_TILE_SIZE - 1], row by row, with the unit rotations (cos, sin) of a 4x4 pixel tile. Each is at the centre of one of 16 equal sectors of a turn,
+		// every sector is used once, edge neighbours differ by at least 3/16 of a turn and diagonal neighbours by at least 2/16, wrapping across tiles.
+		// So every 4x4 block of pixels sees each rotation once, and a 4x4 blur averages the rotation noise away. Throws if rotations is null or nRotations is not ROTATION_TILE_SIZE
+		void GenerateRotationTile(Vec2* rotations, uint32 nRotations);
+
+		// The bilateral weight of the AO blur and upsample for a sample at world position samplePos, given the centre pixel position, its unit face normal and its linear view depth:
+		// exp(-(d / (relativeTolerance * centreDepth))^2), where d is the distance of the sample from the plane of the centre. 1 anywhere on that plane, so floors seen at grazing angles still blur.
+		// A depth or tolerance of zero or less is treated as a tiny positive value. g.api.hlsl has the HLSL twin, AOPlaneWeight
+		[[nodiscard]] float GetPlaneWeight(const Vec3& centrePos, const Vec3& centreFaceNormal, float centreDepth, const Vec3& samplePos, float relativeTolerance);
+
+		// The bilateral weight of the AO blur and upsample from the unit normals of the centre and a sample: saturate(dot)^power, 0 when they face apart, 1 when power <= 0.
+		// g.api.hlsl has the HLSL twin, AONormalWeight
+		[[nodiscard]] float GetNormalWeight(const Vec3& centreNormal, const Vec3& sampleNormal, float power);
 	}
 
 	void ExpandZoneToContain(GuiRect& rect, const Vec2i& p);

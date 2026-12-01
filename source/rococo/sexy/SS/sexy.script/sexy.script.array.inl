@@ -59,7 +59,7 @@ namespace Rococo
 
 		   if (!elementType.IsPersistent())
 		   {
-			   Throw(0, "Could not allocate array of %s. Element type is not persistent. Check for non-persistent members such as handles.");
+			   Throw(0, "Could not allocate array of %s. Element type is not persistent. Check for non-persistent members such as handles.", GetFriendlyName(elementType));
 		   }
 
 		   int elementSize = elementType.InterfaceCount() > 0 ? sizeof(InterfacePointer) : elementType.SizeOfStruct();

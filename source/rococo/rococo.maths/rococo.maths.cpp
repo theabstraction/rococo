@@ -1420,4 +1420,69 @@ namespace Rococo::Maths::AmbientOcclusion
 
 		return Vec2{ 1.0f / (float)targetSpan.x, 1.0f / (float)targetSpan.y };
 	}
+
+	void GenerateRotationTile(Vec2* rotations, uint32 nRotations)
+	{
+		if (rotations == nullptr)
+		{
+			Throw(0, "%s: rotations was null", __ROCOCO_FUNCTION__);
+		}
+
+		if (nRotations != ROTATION_TILE_SIZE)
+		{
+			Throw(0, "%s: nRotations was %u. It must be %u", __ROCOCO_FUNCTION__, nRotations, (uint32) ROTATION_TILE_SIZE);
+		}
+
+		// The sector of each cell, row by row. Found by a search for the permutation of 0-15 that maximises the smallest difference between wrapped neighbours,
+		// diagonals included: at least 3 sectors along edges and 2 along diagonals. A quarter turn along edges is possible only with 1 sector along diagonals
+		static const uint8 sectorOfCell[ROTATION_TILE_SIZE] =
+		{
+			 2,  5, 13, 10,
+			 8, 15,  7,  0,
+			11,  4, 12,  3,
+			14,  9,  1,  6
+		};
+
+		constexpr float TWO_PI = 6.28318530718f;
+
+		for (uint32 i = 0; i < ROTATION_TILE_SIZE; i++)
+		{
+			float angle = TWO_PI * ((float)sectorOfCell[i] + 0.5f) / (float)ROTATION_TILE_SIZE;
+			rotations[i] = Vec2{ cosf(angle), sinf(angle) };
+		}
+	}
+
+	float GetPlaneWeight(const Vec3& centrePos, const Vec3& centreFaceNormal, float centreDepth, const Vec3& samplePos, float relativeTolerance)
+	{
+		constexpr float MIN_TOLERANCE = 1.0e-6f;
+		constexpr float MIN_DEPTH = 1.0e-4f;
+
+		float tolerance = max(relativeTolerance, MIN_TOLERANCE) * max(centreDepth, MIN_DEPTH);
+		float d = Dot(samplePos - centrePos, centreFaceNormal) / tolerance;
+		float d2 = d * d;
+
+		// exp(-80) is below anything a weight sum can use, and the test also turns NaN into 0
+		if (!(d2 < 80.0f))
+		{
+			return 0.0f;
+		}
+
+		return expf(-d2);
+	}
+
+	float GetNormalWeight(const Vec3& centreNormal, const Vec3& sampleNormal, float power)
+	{
+		if (power <= 0.0f)
+		{
+			return 1.0f;
+		}
+
+		float c = Dot(centreNormal, sampleNormal);
+		if (!(c > 0.0f))
+		{
+			return 0.0f;
+		}
+
+		return powf(min(c, 1.0f), power);
+	}
 }

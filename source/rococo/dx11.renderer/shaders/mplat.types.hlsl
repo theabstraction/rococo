@@ -270,7 +270,11 @@ cbuffer BoneMatricesState: register(b7)
 // This must match Maths::AmbientOcclusion::MAX_KERNEL_SAMPLES in rococo.maths.h
 #define AO_MAX_KERNEL_SAMPLES 16
 
-// Matches Rococo::Graphics::AOConstants in rococo.renderer.types.h. Read by g.ssao.ps and g.final_pass.ps
+// The per pixel rotation of the SSAO kernel repeats in tiles of AO_ROTATION_TILE_WIDTH x AO_ROTATION_TILE_WIDTH pixels of the AO target. This must match Maths::AmbientOcclusion::ROTATION_TILE_WIDTH
+#define AO_ROTATION_TILE_WIDTH 4
+#define AO_ROTATION_TILE_SIZE (AO_ROTATION_TILE_WIDTH * AO_ROTATION_TILE_WIDTH)
+
+// Matches Rococo::Graphics::AOConstants in rococo.renderer.types.h. Read by g.ssao.ps, g.ssao.blur.ps and g.final_pass.ps
 struct AOConstants
 {
 	float4 kernel[AO_MAX_KERNEL_SAMPLES]; // xyz = tangent space offset as a fraction of the radius, +z along the normal
@@ -283,7 +287,15 @@ struct AOConstants
 	uint sampleCount;
 	uint isEnabled;		// when 0 the final pass does not read tx_AO
 	uint isDebugView;	// when non-zero the final pass outputs AO as greyscale
-	uint padding;
+	uint downscale;		// the AO target is 1/downscale of the G-buffer span, 1 or 2
+	float4 rotationTile[AO_ROTATION_TILE_SIZE / 2]; // xy = (cos, sin) of the kernel rotation of tile cell 2i, zw = cell 2i + 1. Cells run row by row
+	float2 gBufferSpan;	// pixel span of the G-buffer
+	float blurPlaneTolerance;	// bilateral blur and upsample: distance from the plane of the centre, as a fraction of its depth, that gives a weight of exp(-1)
+	float blurNormalPower;	// bilateral blur and upsample: power of the dot product of the normals. 0 turns the normal test off
+	float slopeBiasScale;	// multiplies the depth change per G-buffer pixel at the centre, which is added to the bias
+	float padding1;
+	float padding2;
+	float padding3;
 };
 
 cbuffer AOState : register(b8)
@@ -326,7 +338,7 @@ Texture2D tx_dollColour : register(t14);
 Texture2D tx_dollNormal : register(t15);
 Texture2D tx_dollSRMF : register(t16);
 
-// The screen space ambient occlusion written by g.ssao.ps, see TXUNIT_AO. 1 is unoccluded. Only read when ao.isEnabled is non-zero
+// The screen space ambient occlusion, see TXUNIT_AO. 1 is unoccluded. g.ssao.blur.ps reads the raw AO of g.ssao.ps here, and g.final_pass.ps the blurred AO, only when ao.isEnabled is non-zero
 Texture2D tx_AO : register(t17);
 
 float3 ComputeEyeToWorldDirection(ObjectPixelVertex p)

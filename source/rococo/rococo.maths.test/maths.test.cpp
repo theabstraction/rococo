@@ -1386,8 +1386,157 @@ void ValidateAOTexelSize()
 	VALIDATE(none.x == 0.0f && none.y == 0.0f);
 }
 
+void ValidateAORotationTile()
+{
+	using namespace Rococo::Maths::AmbientOcclusion;
+
+	static_assert(ROTATION_TILE_WIDTH * ROTATION_TILE_WIDTH == ROTATION_TILE_SIZE);
+
+	Vec2 tile[ROTATION_TILE_SIZE];
+	GenerateRotationTile(tile, ROTATION_TILE_SIZE);
+
+	constexpr float TWO_PI = 6.28318531f;
+	constexpr float STEP = TWO_PI / (float)ROTATION_TILE_SIZE;
+
+	// Each cell is a unit rotation (cos, sin) at the centre of one of 16 equal sectors, and every sector is used once.
+	// So any 4x4 block of pixels, wherever it starts, sees each rotation exactly once, and a 4x4 box blur averages out the rotation noise
+	int32 sectorOfCell[ROTATION_TILE_SIZE];
+	bool sectorUsed[ROTATION_TILE_SIZE] = { 0 };
+
+	for (uint32 i = 0; i < ROTATION_TILE_SIZE; i++)
+	{
+		Vec2 r = tile[i];
+		VALIDATE(Approx(r.x * r.x + r.y * r.y, 1.0f));
+
+		float angle = atan2f(r.y, r.x);
+		if (angle < 0) angle += TWO_PI;
+
+		float sector = angle / STEP - 0.5f;
+		int32 k = (int32)floorf(sector + 0.5f);
+		VALIDATE(k >= 0 && k < (int32)ROTATION_TILE_SIZE);
+		VALIDATE(fabsf(sector - (float)k) < 0.001f);
+		VALIDATE(!sectorUsed[k]);
+		sectorUsed[k] = true;
+		sectorOfCell[i] = k;
+	}
+
+	auto circularSteps = [](int32 a, int32 b) -> int32
+	{
+		int32 d = abs(a - b) % (int32)ROTATION_TILE_SIZE;
+		return d < (int32)ROTATION_TILE_SIZE - d ? d : (int32)ROTATION_TILE_SIZE - d;
+	};
+
+	// The tile repeats across the screen, so neighbours wrap. Edge neighbours differ by at least 3/16 of a turn, diagonal neighbours by at least 2/16
+	for (int32 y = 0; y < ROTATION_TILE_WIDTH; y++)
+	{
+		for (int32 x = 0; x < ROTATION_TILE_WIDTH; x++)
+		{
+			int32 k = sectorOfCell[y * ROTATION_TILE_WIDTH + x];
+			int32 right = sectorOfCell[y * ROTATION_TILE_WIDTH + (x + 1) % ROTATION_TILE_WIDTH];
+			int32 below = sectorOfCell[((y + 1) % ROTATION_TILE_WIDTH) * ROTATION_TILE_WIDTH + x];
+			int32 belowRight = sectorOfCell[((y + 1) % ROTATION_TILE_WIDTH) * ROTATION_TILE_WIDTH + (x + 1) % ROTATION_TILE_WIDTH];
+			int32 belowLeft = sectorOfCell[((y + 1) % ROTATION_TILE_WIDTH) * ROTATION_TILE_WIDTH + (x + ROTATION_TILE_WIDTH - 1) % ROTATION_TILE_WIDTH];
+
+			VALIDATE(circularSteps(k, right) >= 3);
+			VALIDATE(circularSteps(k, below) >= 3);
+			VALIDATE(circularSteps(k, belowRight) >= 2);
+			VALIDATE(circularSteps(k, belowLeft) >= 2);
+		}
+	}
+
+	// Deterministic
+	Vec2 again[ROTATION_TILE_SIZE];
+	GenerateRotationTile(again, ROTATION_TILE_SIZE);
+	for (uint32 i = 0; i < ROTATION_TILE_SIZE; i++)
+	{
+		VALIDATE(again[i].x == tile[i].x && again[i].y == tile[i].y);
+	}
+
+	bool threwOnNull = false;
+	try
+	{
+		GenerateRotationTile(nullptr, ROTATION_TILE_SIZE);
+	}
+	catch (IException&)
+	{
+		threwOnNull = true;
+	}
+	VALIDATE(threwOnNull);
+
+	bool threwOnWrongCount = false;
+	try
+	{
+		GenerateRotationTile(tile, ROTATION_TILE_SIZE - 1);
+	}
+	catch (IException&)
+	{
+		threwOnWrongCount = true;
+	}
+	VALIDATE(threwOnWrongCount);
+}
+
+void ValidateAOPlaneWeight()
+{
+	using namespace Rococo::Maths::AmbientOcclusion;
+
+	// A floor 10 units from the eye. With a relative tolerance of 0.05 a sample 0.5 units off the plane of the centre gets exp(-1)
+	Vec3 P{ 3.0f, 0.0f, -7.0f };
+	Vec3 N{ 0.0f, 0.0f, 1.0f };
+	float depth = 10.0f;
+	float tolerance = 0.05f;
+
+	// Anywhere on the plane is the same surface, however far along it, which keeps the blur working on floors seen at grazing angles
+	VALIDATE(Approx(GetPlaneWeight(P, N, depth, P, tolerance), 1.0f));
+	VALIDATE(Approx(GetPlaneWeight(P, N, depth, Vec3{ 103.0f, -40.0f, -7.0f }, tolerance), 1.0f));
+
+	float above = GetPlaneWeight(P, N, depth, Vec3{ 3.0f, 0.0f, -6.5f }, tolerance);
+	float below = GetPlaneWeight(P, N, depth, Vec3{ 3.0f, 0.0f, -7.5f }, tolerance);
+	VALIDATE(Approx(above, expf(-1.0f)));
+	VALIDATE(Approx(below, above));
+
+	float nearer = GetPlaneWeight(P, N, depth, Vec3{ 3.0f, 0.0f, -6.75f }, tolerance);
+	float further = GetPlaneWeight(P, N, depth, Vec3{ 3.0f, 0.0f, -5.0f }, tolerance);
+	VALIDATE(nearer > above && above > further);
+	VALIDATE(further < 0.001f);
+
+	// The tolerance grows with the depth of the centre, as does the size of a pixel
+	VALIDATE(Approx(GetPlaneWeight(P, N, 20.0f, Vec3{ 3.0f, 0.0f, -6.0f }, tolerance), expf(-1.0f)));
+
+	// A depth or tolerance of zero or less does not divide by zero. Only the plane itself is then the same surface
+	VALIDATE(Approx(GetPlaneWeight(P, N, 0.0f, P, tolerance), 1.0f));
+	VALIDATE(GetPlaneWeight(P, N, 0.0f, Vec3{ 3.0f, 0.0f, -6.0f }, tolerance) < 0.001f);
+	VALIDATE(Approx(GetPlaneWeight(P, N, depth, Vec3{ 9.0f, 1.0f, -7.0f }, 0.0f), 1.0f));
+	VALIDATE(GetPlaneWeight(P, N, depth, Vec3{ 3.0f, 0.0f, -6.0f }, -1.0f) < 0.001f);
+}
+
+void ValidateAONormalWeight()
+{
+	using namespace Rococo::Maths::AmbientOcclusion;
+
+	Vec3 up{ 0.0f, 0.0f, 1.0f };
+	Vec3 east{ 1.0f, 0.0f, 0.0f };
+	Vec3 down{ 0.0f, 0.0f, -1.0f };
+	Vec3 sixtyDegrees{ 0.8660254f, 0.0f, 0.5f };
+
+	VALIDATE(Approx(GetNormalWeight(up, up, 4.0f), 1.0f));
+	VALIDATE(Approx(GetNormalWeight(up, east, 4.0f), 0.0f));
+	VALIDATE(GetNormalWeight(up, down, 4.0f) == 0.0f);
+	VALIDATE(Approx(GetNormalWeight(up, sixtyDegrees, 2.0f), 0.25f));
+	VALIDATE(Approx(GetNormalWeight(up, sixtyDegrees, 1.0f), 0.5f));
+
+	// A higher power is stricter
+	VALIDATE(GetNormalWeight(up, sixtyDegrees, 8.0f) < GetNormalWeight(up, sixtyDegrees, 2.0f));
+
+	// A power of zero or less turns the normal test off
+	VALIDATE(GetNormalWeight(up, down, 0.0f) == 1.0f);
+	VALIDATE(GetNormalWeight(up, east, -1.0f) == 1.0f);
+}
+
 void ValidateAmbientOcclusionLib()
 {
+	ValidateAORotationTile();
+	ValidateAOPlaneWeight();
+	ValidateAONormalWeight();
 	ValidateAOHemisphereKernel();
 	ValidateAOTargetSpan();
 	ValidateAOTexelSize();

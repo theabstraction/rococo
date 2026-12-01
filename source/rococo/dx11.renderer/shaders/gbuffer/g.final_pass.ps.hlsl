@@ -57,8 +57,9 @@ float4 main(GPixelSpec spec) : SV_TARGET
 
     float3 ambient = light.ambient.xyz * diffuseColour * GetAmbientScale(normal, Ng);
 
-    // Ambient occlusion darkens the ambient term only. Direct light has its own shadow, and the environment reflection is left alone for now
-    float ambientVisibility = SampleAmbientVisibility(spec.uv);
+    // Ambient occlusion darkens the ambient term only. Direct light has its own shadow, and the environment reflection is left alone for now.
+    // At half resolution the AO is upsampled with weights that respect silhouettes and creases, see SampleAmbientVisibility in g.api.hlsl
+    float ambientVisibility = SampleAmbientVisibility(int2(spec.position.xy), worldPosition, depth, normalAndMetalness.xyz);
     ambient *= ambientVisibility;
 
     if (ao.isDebugView != 0)

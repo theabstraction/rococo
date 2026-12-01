@@ -105,6 +105,8 @@ struct SingleRenderTarget : IGBuffers
 	}
 };
 
+static_assert(sizeof(AOConstants) == 464, "AOConstants must match the AOConstants of mplat.types.hlsl, which is 464 bytes");
+
 struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 {
 	struct FullScreenQuadVertex
@@ -127,6 +129,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	ID_VERTEX_SHADER idFSQuadVS;
 	ID_PIXEL_SHADER idFinalPassPS;
 	ID_PIXEL_SHADER idSSAOPS;
+	ID_PIXEL_SHADER idSSAOBlurPS;
 
 	RenderPhase phase = RenderPhase::None;
 	bool builtFirstPass = false;
@@ -144,11 +147,15 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 
 	GBuffers G;
 
-	// The SSAO target is 1/AO_TARGET_DOWNSCALE of the G-buffer span. 1 is full resolution. A half resolution target needs a bilateral upsample, which is not written yet
-	enum { AO_TARGET_DOWNSCALE = 1 };
-
+	// The SSAO pass writes the raw AO to aoBuffer, at 1/aoSettings.downscale of the G-buffer span. The blur pass writes the blurred AO to aoBlurBuffer, of the same span
 	AutoFree<IRenderTargetSupervisor> aoBuffer;
 	SingleRenderTarget aoTarget;
+	AutoFree<IRenderTargetSupervisor> aoBlurBuffer;
+	SingleRenderTarget aoBlurTarget;
+
+	// The AO target that the final pass reads this frame: aoBlurTarget, or aoTarget if the blur is off or its shader is missing. Null when the final pass does not read AO
+	IGBuffers* aoResult = nullptr;
+
 	AmbientOcclusionSettings aoSettings;
 	AOConstants aoConstants;
 	Vec2i gBufferSpan{ 0, 0 };
@@ -163,6 +170,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		idObjPS_Shadows = ral.Shaders().CreatePixelShader("!shaders/compiled/shadow.ps");
 		idFinalPassPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.final_pass.ps");
 		idSSAOPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.ssao.ps");
+		idSSAOBlurPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.ssao.blur.ps");
 
 		/*
 		struct VertexElement
@@ -228,9 +236,13 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		aoBuffer = ral.RALTextures().CreateDynamicOcclusionTarget("G.AmbientOcclusion");
 		aoTarget.target = aoBuffer;
 
+		aoBlurBuffer = ral.RALTextures().CreateDynamicOcclusionTarget("G.AmbientOcclusion.Blurred");
+		aoBlurTarget.target = aoBlurBuffer;
+
 		aoStateBuffer = ral.CreateConstantBuffer(sizeof AOConstants, 1);
 
 		aoConstants = AOConstants{};
+		SetRotationTile();
 		SetAmbientOcclusion(AmbientOcclusionSettings());
 	}
 
@@ -290,9 +302,11 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 
 		gBufferSpan = span;
 
+		aoResult = nullptr;
+
 		if (IsAmbientOcclusionActive())
 		{
-			UpdateAOStateBuffer(Maths::AmbientOcclusion::GetTargetSpan(span, AO_TARGET_DOWNSCALE));
+			UpdateAOStateBuffer(Maths::AmbientOcclusion::GetTargetSpan(span, aoSettings.downscale));
 			RenderSSAO();
 		}
 		else
@@ -352,12 +366,14 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		return aoSettings.mode != EAmbientOcclusionMode::Off;
 	}
 
-	// Copies the AO constants to b8 for g.ssao.ps and g.final_pass.ps. When AO is off the final pass sees isEnabled = 0, so it does not read tx_AO
+	// Copies the AO constants to b8 for the AO passes and g.final_pass.ps. When AO is off the final pass sees isEnabled = 0, so it does not read tx_AO
 	void UpdateAOStateBuffer(Vec2i aoSpan)
 	{
 		Vec2 texelSize = Maths::AmbientOcclusion::GetTexelSize(aoSpan);
 		aoConstants.texelSize = texelSize;
 		aoConstants.targetSpan = Vec2{ (float)aoSpan.x, (float)aoSpan.y };
+		aoConstants.gBufferSpan = Vec2{ (float)gBufferSpan.x, (float)gBufferSpan.y };
+		aoConstants.downscale = (uint32)aoSettings.downscale;
 		aoConstants.isEnabled = IsAmbientOcclusionActive() ? 1 : 0;
 		aoConstants.isDebugView = aoSettings.mode == EAmbientOcclusionMode::Debug ? 1 : 0;
 
@@ -365,19 +381,26 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		aoStateBuffer->AssignToPS(CBUFFER_INDEX_AO);
 	}
 
-	// Renders the ambient occlusion of the G-buffer into the AO target. Assumes the G-buffer has been rendered and that tx_AO is not bound, which RenderGBuffersToScreen ensures
+	// Tells the final pass not to read tx_AO this frame, as no AO target holds anything useful
+	void DisableAOForThisFrame()
+	{
+		aoResult = nullptr;
+		aoConstants.isEnabled = 0;
+		aoConstants.isDebugView = 0;
+		aoStateBuffer->CopyDataToBuffer(&aoConstants, sizeof aoConstants);
+	}
+
+	// Renders the ambient occlusion of the G-buffer into the AO target, then blurs it into the blurred AO target, and sets aoResult to the target the final pass reads.
+	// Assumes the G-buffer has been rendered and that tx_AO is not bound, which RenderGBuffersToScreen ensures
 	void RenderSSAO()
 	{
 		if (!ral.Shaders().UseShaders(idFSQuadVS, idSSAOPS))
 		{
-			// Without the shader the final pass must not read the AO target, which holds nothing useful
-			aoConstants.isEnabled = 0;
-			aoConstants.isDebugView = 0;
-			aoStateBuffer->CopyDataToBuffer(&aoConstants, sizeof aoConstants);
+			DisableAOForThisFrame();
 			return;
 		}
 
-		Vec2i aoSpan = Maths::AmbientOcclusion::GetTargetSpan(gBufferSpan, AO_TARGET_DOWNSCALE);
+		Vec2i aoSpan = Maths::AmbientOcclusion::GetTargetSpan(gBufferSpan, aoSettings.downscale);
 		aoBuffer->MatchSpan(aoSpan);
 
 		// Binding the AO target replaces the G-buffer render targets, so the G-buffer can then be read as shader resources without a read/write hazard. No depth buffer is bound, so there is no depth test
@@ -387,6 +410,36 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		renderStates.AssignGBufferToPS(G, TXUNIT_GBUFFER_START);
 		DrawFullscreenQuad();
 		renderStates.ReleaseGBufferFromPS(G, TXUNIT_GBUFFER_START);
+
+		aoResult = &aoTarget;
+
+		if (aoSettings.isBlurEnabled)
+		{
+			RenderSSAOBlur(aoSpan);
+		}
+	}
+
+	// Blurs the raw AO, read from tx_AO, into the blurred AO target with g.ssao.blur.ps. If the shader is missing the final pass reads the raw AO
+	void RenderSSAOBlur(Vec2i aoSpan)
+	{
+		if (!ral.Shaders().UseShaders(idFSQuadVS, idSSAOBlurPS))
+		{
+			return;
+		}
+
+		aoBlurBuffer->MatchSpan(aoSpan);
+
+		// Binding the blurred target replaces the raw AO target as the render target, so the raw AO can be read from tx_AO
+		ral.RALTextures().SetRenderTarget(aoBlurTarget, ID_TEXTURE::Invalid());
+		ral.ExpandViewportToEntireSpan(aoSpan);
+
+		renderStates.AssignGBufferToPS(G, TXUNIT_GBUFFER_START);
+		renderStates.AssignGBufferToPS(aoTarget, TXUNIT_AO);
+		DrawFullscreenQuad();
+		renderStates.ReleaseGBufferFromPS(aoTarget, TXUNIT_AO);
+		renderStates.ReleaseGBufferFromPS(G, TXUNIT_GBUFFER_START);
+
+		aoResult = &aoBlurTarget;
 	}
 
 	// Lights the G-buffer into the output targets, applying the AO target to the ambient term when AO is active
@@ -401,24 +454,46 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		ral.ExpandViewportToEntireSpan(span);
 		ral.RALTextures().SetRenderTarget(targets.depthTarget, targets.renderTarget);
 
-		bool readsAO = aoConstants.isEnabled != 0;
+		if (aoConstants.isEnabled != 0 && aoResult == nullptr)
+		{
+			// Should not happen, but the final pass must not read an AO target that was not written this frame
+			DisableAOForThisFrame();
+		}
+
+		IGBuffers* readAO = aoConstants.isEnabled != 0 ? aoResult : nullptr;
 
 		renderStates.AssignGBufferToPS(G, TXUNIT_GBUFFER_START);
 
-		if (readsAO)
+		if (readAO)
 		{
-			renderStates.AssignGBufferToPS(aoTarget, TXUNIT_AO);
+			renderStates.AssignGBufferToPS(*readAO, TXUNIT_AO);
 		}
 
 		DrawFullscreenQuad();
 
-		// Unbind tx_AO, so that the AO target can be a render target again next frame
-		if (readsAO)
+		// Unbind tx_AO, so that the AO targets can be render targets again next frame
+		if (readAO)
 		{
-			renderStates.ReleaseGBufferFromPS(aoTarget, TXUNIT_AO);
+			renderStates.ReleaseGBufferFromPS(*readAO, TXUNIT_AO);
 		}
 
 		renderStates.ReleaseGBufferFromPS(G, TXUNIT_GBUFFER_START);
+	}
+
+	// Copies the 4x4 tile of kernel rotations into the AO constants, two rotations to each Vec4
+	void SetRotationTile()
+	{
+		using namespace Maths::AmbientOcclusion;
+
+		Vec2 rotations[ROTATION_TILE_SIZE];
+		GenerateRotationTile(rotations, ROTATION_TILE_SIZE);
+
+		for (uint32 i = 0; i < ROTATION_TILE_SIZE / 2; i++)
+		{
+			const Vec2& a = rotations[2 * i];
+			const Vec2& b = rotations[2 * i + 1];
+			aoConstants.rotationTile[i] = Vec4{ a.x, a.y, b.x, b.y };
+		}
 	}
 
 	void SetAmbientOcclusion(const AmbientOcclusionSettings& settings) override
@@ -441,6 +516,10 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		s.bias = clamp(s.bias, 0.0f, s.radius);
 		s.maxDistance = clamp(s.maxDistance, 0.1f, 100000.0f);
 		s.sampleCount = clamp(s.sampleCount, 1, (int32)Maths::AmbientOcclusion::MAX_KERNEL_SAMPLES);
+		s.downscale = clamp(s.downscale, 1, 2);
+		s.blurPlaneTolerance = clamp(s.blurPlaneTolerance, 0.001f, 1.0f);
+		s.blurNormalPower = clamp(s.blurNormalPower, 0.0f, 64.0f);
+		s.slopeBiasScale = clamp(s.slopeBiasScale, 0.0f, 8.0f);
 
 		if (s.sampleCount != aoSettings.sampleCount || aoConstants.sampleCount == 0)
 		{
@@ -455,6 +534,10 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		aoConstants.bias = s.bias;
 		aoConstants.maxDistance = s.maxDistance;
 		aoConstants.sampleCount = (uint32)s.sampleCount;
+		aoConstants.downscale = (uint32)s.downscale;
+		aoConstants.blurPlaneTolerance = s.blurPlaneTolerance;
+		aoConstants.blurNormalPower = s.blurNormalPower;
+		aoConstants.slopeBiasScale = s.slopeBiasScale;
 	}
 
 	AmbientOcclusionSettings GetAmbientOcclusion() const override
