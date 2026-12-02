@@ -104,7 +104,7 @@ namespace GRANON
 			sb << (isMarkedForDeletion ? "mfd" : "~mfd") << " ";
 			sb << (preventInvalidationFromChildren ? "pifc" : "~pifc") << " ";
 			sb << (isCollapsed ? "isc" : "~isc") << " ";
-			sb << (isRenderingLast ? "isrl" : "~isrl") << " ";
+			sb << (isRenderingLast ? "isrl" : "~isrl");
 			sb << ", rc:" << refCount;
 			sb << ", cpd:" << childPadding;
 			sb << ", clp: " << (clippingPanel ? clippingPanel->Id() : -1LL);
@@ -563,9 +563,13 @@ namespace GRANON
 
 		ELayoutDirection layoutDirection = ELayoutDirection::LeftToRight;
 
-		int SumChildWidth()
+		// Measures the children along the layout direction for the fit pass. Children that expand to their parent on an axis contribute nothing to that axis,
+		// as their span on that axis is an output of our size, not an input. Using their span from the previous frame would make the result depend on history.
+		Vec2i MeasureChildrenForFit() const
 		{
-			int sum = 0;
+			int width = 0;
+			int height = 0;
+			int nVisibleChildren = 0;
 
 			for (auto* child : children)
 			{
@@ -574,61 +578,50 @@ namespace GRANON
 					continue;
 				}
 
-				sum += child->Span().x;
-			}
+				nVisibleChildren++;
 
-			return sum;
-		}
+				Vec2i childSpan = child->Span();
+				int dx = child->widthSizing == ESizingRule::ExpandToParent ? 0 : childSpan.x;
+				int dy = child->heightSizing == ESizingRule::ExpandToParent ? 0 : childSpan.y;
 
-		int MaxChildWidth()
-		{
-			int m = 0;
-
-			for (auto* child : children)
-			{
-				if (child->isCollapsed)
+				switch (layoutDirection)
 				{
-					continue;
+				case ELayoutDirection::LeftToRight:
+				case ELayoutDirection::RightToLeft:
+					width += dx;
+					height = max(height, dy);
+					break;
+				case ELayoutDirection::TopToBottom:
+				case ELayoutDirection::BottomToTop:
+					width = max(width, dx);
+					height += dy;
+					break;
+				default:
+					// Children keep their own offsets, so the extent is the furthest child edge
+					width = max(width, child->parentOffset.x + dx);
+					height = max(height, child->parentOffset.y + dy);
+					break;
 				}
-
-				m = max(child->Span().x, m);
 			}
 
-			return m;
-		}
+			// The gaps between visible children, consistent with the expand and positioning passes
+			int totalChildPadding = nVisibleChildren > 1 ? (nVisibleChildren - 1) * childPadding : 0;
 
-		int SumChildHeight()
-		{
-			int sum = 0;
-
-			for (auto* child : children)
+			switch (layoutDirection)
 			{
-				if (child->isCollapsed)
-				{
-					continue;
-				}
-
-				sum += child->Span().y;
+			case ELayoutDirection::LeftToRight:
+			case ELayoutDirection::RightToLeft:
+				width += totalChildPadding;
+				break;
+			case ELayoutDirection::TopToBottom:
+			case ELayoutDirection::BottomToTop:
+				height += totalChildPadding;
+				break;
+			default:
+				break;
 			}
 
-			return sum;
-		}
-
-		int MaxChildHeight()
-		{
-			int m = 0;
-
-			for (auto* child : children)
-			{
-				if (child->isCollapsed)
-				{
-					continue;
-				}
-
-				m = max(child->Span().y, m);
-			}
-
-			return m;
+			return { width, height };
 		}
 
 		void Layout() override
@@ -637,17 +630,18 @@ namespace GRANON
 			ShrinkToFitRecursive();
 
 			SetPanelLayoutRecursive(ELayoutPhase::BeforeExpand);
+
+			// LayoutAfterExpand is invoked inside ExpandToParentRecursive, per panel, once the panel's own span is final and before its children are expanded.
+			// Spans and offsets a widget gives its children there are then used by the rest of the tree in the same frame, rather than the next one.
 			ExpandToParentRecursive();
 
-			SetPanelLayoutRecursive(ELayoutPhase::AfterExpand);
 			SetAbsRectRecursive();
 		}
 
 		enum class ELayoutPhase
 		{
 			BeforeFit,
-			BeforeExpand,
-			AfterExpand
+			BeforeExpand
 		};
 
 		void SetPanelLayoutRecursive(ELayoutPhase phase)
@@ -660,11 +654,8 @@ namespace GRANON
 				case ELayoutPhase::BeforeFit:
 					layout->LayoutBeforeFit();
 					break;
-				case ELayoutPhase::BeforeExpand:
-					layout->LayoutBeforeExpand();
-					break;
 				default:
-					layout->LayoutAfterExpand();
+					layout->LayoutBeforeExpand();
 					break;
 				}
 			}
@@ -716,7 +707,9 @@ namespace GRANON
 				}
 				break;
 			case ELayoutDirection::RightToLeft:
-				dx = Width(absRect) - Padding().right;
+				// Children are right aligned within the padded area and keep their order, so the last child touches the right padding.
+				// Offsets are relative to the left/top padding, which the child adds back in its own SetAbsRectRecursive
+				dx = Width(absRect) - Padding().left - Padding().right;
 				for (auto i = children.rbegin(); i != children.rend(); ++i)
 				{
 					auto* child = *i;
@@ -727,10 +720,10 @@ namespace GRANON
 					}
 
 					dx -= child->Span().x;
-					dx -= childPadding;
 					child->parentOffset.x = dx;
 					child->parentOffset.y = 0;
 					child->SetAbsRectRecursive();
+					dx -= childPadding;
 				}
 				break;
 			case ELayoutDirection::TopToBottom:
@@ -749,7 +742,23 @@ namespace GRANON
 				}
 				break;
 			case ELayoutDirection::BottomToTop:
-				
+				// Mirrors RightToLeft: children are bottom aligned within the padded area and keep their order, so the last child touches the bottom padding
+				dy = Height(absRect) - Padding().top - Padding().bottom;
+				for (auto i = children.rbegin(); i != children.rend(); ++i)
+				{
+					auto* child = *i;
+
+					if (child->isCollapsed)
+					{
+						continue;
+					}
+
+					dy -= child->Span().y;
+					child->parentOffset.x = 0;
+					child->parentOffset.y = dy;
+					child->SetAbsRectRecursive();
+					dy -= childPadding;
+				}
 				break;
 			default:
 				for (auto* child : children)
@@ -814,6 +823,9 @@ namespace GRANON
 				{
 					int averageSpan = freeSpace / nExpandingChildren;
 
+					// Integer division leaves up to nExpandingChildren - 1 pixels over. Hand them out one each to the first expanding children so the row is filled exactly
+					int remainder = freeSpace % nExpandingChildren;
+
 					for (auto* child : children)
 					{
 						if (child->isCollapsed)
@@ -824,6 +836,12 @@ namespace GRANON
 						if (child->widthSizing == ESizingRule::ExpandToParent)
 						{
 							child->span.x = averageSpan;
+
+							if (remainder > 0)
+							{
+								child->span.x++;
+								remainder--;
+							}
 						}
 					}
 				}
@@ -899,6 +917,9 @@ namespace GRANON
 				{
 					int averageSpan = freeSpace / nExpandingChildren;
 
+					// Integer division leaves up to nExpandingChildren - 1 pixels over. Hand them out one each to the first expanding children so the row is filled exactly
+					int remainder = freeSpace % nExpandingChildren;
+
 					for (auto* child : children)
 					{
 						if (child->isCollapsed)
@@ -909,6 +930,12 @@ namespace GRANON
 						if (child->heightSizing == ESizingRule::ExpandToParent)
 						{
 							child->span.y = averageSpan;
+
+							if (remainder > 0)
+							{
+								child->span.y++;
+								remainder--;
+							}
 						}
 					}
 				}
@@ -934,6 +961,13 @@ namespace GRANON
 		}
 		void ExpandToParentRecursive()
 		{
+			// Our own span was set by our parent (or by a constant/fit rule) before we were reached, so is final for this frame
+			auto* layout = Cast<IGRWidgetLayout>(Widget());
+			if (layout)
+			{
+				layout->LayoutAfterExpand();
+			}
+
 			ExpandHorizontalSpansForChildren();
 			ExpandVerticalSpansForChildren();
 
@@ -960,31 +994,21 @@ namespace GRANON
 				child->ShrinkToFitRecursive();
 			}
 
-			int width = 0;
-			int height = 0;
-
-			switch (layoutDirection)
+			if (widthSizing != ESizingRule::FitChildren && heightSizing != ESizingRule::FitChildren)
 			{
-			case ELayoutDirection::LeftToRight:
-			case ELayoutDirection::RightToLeft:
-				width = SumChildWidth();
-				height = MaxChildHeight();
-				break;
-			case ELayoutDirection::TopToBottom:
-			case ELayoutDirection::BottomToTop:
-				width = MaxChildWidth();
-				height = SumChildHeight();
-				break;
+				return;
 			}
+
+			Vec2i fit = MeasureChildrenForFit();
 
 			if (widthSizing == ESizingRule::FitChildren)
 			{
-				span.x = width + Padding().left + Padding().right;
+				span.x = fit.x + Padding().left + Padding().right;
 			}
 
 			if (heightSizing == ESizingRule::FitChildren)
 			{
-				span.y = height + Padding().top + Padding().bottom;
+				span.y = fit.y + Padding().top + Padding().bottom;
 			}
 		}
 

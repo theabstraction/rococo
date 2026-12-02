@@ -221,20 +221,25 @@ struct CapturingIGRRenderContext: IGRRenderContext, IGRImages, IGRRenderContextD
 	{
 		Tab();
 
-		sb << "BeginRenderRecursive " << panel.Id() << " [" << panel.Desc() << "] ";
+		sb << "BeginRenderRecursive " << panel.Id() << " [";
+		AppendPrintable(panel.Desc());
+		sb << "] ";
 		AppendRect(clipRect);
 		sb << " " << (isRenderingFirstLayer ? "rendering-first-layer" : "not-rendering-first-layer");
 		sb << " focus: ";
 		sb << focusId;
+		sb << "\n";
 
 		tabCount++;
 	}
 
 	void EndRenderRecursive(IGRPanelSupervisor& panel) override
 	{
-		Tab();
 		tabCount--;
-		sb << "EndRenderRecursive " << panel.Id() << " [" << panel.Desc() << "]\n";
+		Tab();
+		sb << "EndRenderRecursive " << panel.Id() << " [";
+		AppendPrintable(panel.Desc());
+		sb << "]\n";
 	}
 
 	void TakesSnapshotRecursive(IGRPanelSupervisor& panel)
@@ -242,7 +247,9 @@ struct CapturingIGRRenderContext: IGRRenderContext, IGRImages, IGRRenderContextD
 		tabCount++;
 
 		Tab();
-		sb << "Panel " << panel.Id() << " [" << panel.Desc() << "] ";
+		sb << "Panel " << panel.Id() << " [";
+		AppendPrintable(panel.Desc());
+		sb << "] ";
 		AppendRect(panel.AbsRect());
 		sb << ": ";
 		panel.AppendDebugInfo(sb);
@@ -285,7 +292,9 @@ struct CapturingIGRRenderContext: IGRRenderContext, IGRImages, IGRRenderContextD
 	void TakeSnapshot(const char* snapShotName, IGRPanelSupervisor& panel) override
 	{
 		Tab();
-		sb << "Snapshot: " << snapShotName << "\n";
+		sb << "Snapshot: ";
+		AppendPrintable(snapShotName);
+		sb << "\n";
 		TakesSnapshotRecursive(panel);
 	}
 
@@ -366,6 +375,35 @@ struct CapturingIGRRenderContext: IGRRenderContext, IGRImages, IGRRenderContextD
 		return screenDimensions;
 	}
 
+	// Appends text with control characters (and DEL) replaced by '?', so that every log record stays on one readable line
+	void AppendPrintable(cstr text)
+	{
+		if (text == nullptr)
+		{
+			sb << "<null>";
+			return;
+		}
+
+		char chunk[128];
+		size_t len = 0;
+
+		for (cstr p = text; *p != 0; p++)
+		{
+			char c = *p;
+			chunk[len++] = ((c >= 0 && c < 32) || c == 127) ? '?' : c;
+
+			if (len == sizeof(chunk) - 1)
+			{
+				chunk[len] = 0;
+				sb << chunk;
+				len = 0;
+			}
+		}
+
+		chunk[len] = 0;
+		sb << chunk;
+	}
+
 	void AppendRect(const GuiRect& r)
 	{
 		sb.AppendFormat("%d %d %d %d", r.left, r.top, r.right, r.bottom);
@@ -385,7 +423,7 @@ struct CapturingIGRRenderContext: IGRRenderContext, IGRImages, IGRRenderContextD
 		AppendRect(absRect);
 		sb << ", #";
 		AppendColour(colour);
-		sb << ", Heading %f degrees\n" << heading.degrees;
+		sb.AppendFormat(", heading %.2f degrees\n", heading.degrees);
 	}
 
 	void DrawLine(Vec2i start, Vec2i end, RGBAb colour) override
@@ -402,41 +440,53 @@ struct CapturingIGRRenderContext: IGRRenderContext, IGRImages, IGRRenderContextD
 
 		auto& grImage = static_cast<GRImage&>(image);
 
-		sb.AppendFormat("DrawImageStretched %s %s span %d %d @", grImage.debugHint.c_str(), grImage.imagePath.c_str(), grImage.span.x, grImage.span.y);
+		sb << "DrawImageStretched ";
+		AppendPrintable(grImage.debugHint.c_str());
+		sb << " ";
+		AppendPrintable(grImage.imagePath.c_str());
+		sb.AppendFormat(" span %d %d @", grImage.span.x, grImage.span.y);
 		AppendRect(absRect);
 		sb << "\n";
 	}
 
+	// Appends the alignment flags as space separated words, or 'none', with no leading or trailing space
 	void AppendAlignment(GRAlignmentFlags flags)
 	{
-		if (flags.HasSomeFlags(EGRAlignment::Left))
+		struct FlagName
 		{
-			sb << " left";
+			EGRAlignment flag;
+			cstr name;
+		};
+
+		static const FlagName names[] =
+		{
+			{ EGRAlignment::Left, "left" },
+			{ EGRAlignment::Right, "right" },
+			{ EGRAlignment::Top, "top" },
+			{ EGRAlignment::Bottom, "bottom" },
+			{ EGRAlignment::AutoFonts, "auto-fonts" },
+			{ EGRAlignment::DrawAlignmentEdge, "draw-alignment-edge" }
+		};
+
+		bool isFirst = true;
+
+		for (auto& n : names)
+		{
+			if (flags.HasSomeFlags(n.flag))
+			{
+				if (!isFirst)
+				{
+					sb << " ";
+				}
+
+				sb << n.name;
+				isFirst = false;
+			}
 		}
 
-		if (flags.HasSomeFlags(EGRAlignment::Right))
+		if (isFirst)
 		{
-			sb << " right";
-		}
-
-		if (flags.HasSomeFlags(EGRAlignment::Top))
-		{
-			sb << " top";
-		}
-
-		if (flags.HasSomeFlags(EGRAlignment::Bottom))
-		{
-			sb << " bottom";
-		}
-
-		if (flags.HasSomeFlags(EGRAlignment::AutoFonts))
-		{
-			sb << " auto-fonts";
-		}
-
-		if (flags.HasSomeFlags(EGRAlignment::DrawAlignmentEdge))
-		{
-			sb << " draw-alignment-edge";
+			sb << "none";
 		}
 	}
 
@@ -446,9 +496,13 @@ struct CapturingIGRRenderContext: IGRRenderContext, IGRImages, IGRRenderContextD
 
 		auto& grImage = static_cast<GRImage&>(image);
 
-		sb.AppendFormat("DrawImageStretched %s %s span %d %d, @", grImage.debugHint.c_str(), grImage.imagePath.c_str(), grImage.span.x, grImage.span.y);
+		sb << "DrawImageUnstretched ";
+		AppendPrintable(grImage.debugHint.c_str());
+		sb << " ";
+		AppendPrintable(grImage.imagePath.c_str());
+		sb.AppendFormat(" span %d %d @", grImage.span.x, grImage.span.y);
 		AppendRect(absRect);
-		sb << "Align: ";
+		sb << ", align ";
 		AppendAlignment(alignment);
 		sb << "\n";
 	}
@@ -550,8 +604,7 @@ struct CapturingIGRRenderContext: IGRRenderContext, IGRImages, IGRRenderContextD
 		sb.AppendFormat("(%d %d), ", spacing.x, spacing.y);
 
 		// don't render the text, it may have control characters, confusing the analyst
-		sb << "text item, length: " << text.length << ", caret: ";
-		sb << "\n";
+		sb << "text item, length: " << text.length << "\n";
 	}
 
 	void DrawText(GRFontId fontId, const GuiRect& targetRect, GRAlignmentFlags alignment, Vec2i spacing, const fstring& text, RGBAb colour) override
@@ -568,8 +621,7 @@ struct CapturingIGRRenderContext: IGRRenderContext, IGRImages, IGRRenderContextD
 		sb.AppendFormat("(%d %d), ", spacing.x, spacing.y);
 
 		// don't render the text, it may have control characters, confusing the analyst
-		sb << "text item, length: " << text.length << ", caret: ";
-		sb << "\n";
+		sb << "text item, length: " << text.length << "\n";
 	}
 
 	void DrawTriangles(const GRTriangle* triangles, size_t nTriangles) override
@@ -581,10 +633,10 @@ struct CapturingIGRRenderContext: IGRRenderContext, IGRImages, IGRRenderContextD
 		for (size_t i = 0; i < nTriangles; i++)
 		{
 			auto& t = triangles[i];
-			sb << "(";
+			sb << " (";
 			sb << t.a.position.x << "," << t.a.position.y << " ";
 			sb << t.b.position.x << "," << t.b.position.y << " ";
-			sb << t.c.position.x << "," << t.c.position.y << ") ";
+			sb << t.c.position.x << "," << t.c.position.y << ")";
 		}
 
 		sb << "\n";
@@ -628,6 +680,24 @@ struct CapturingIGRRenderContext: IGRRenderContext, IGRImages, IGRRenderContextD
 		return false;
 	}
 
+	// Called by CmdLineFocusRenderer in place of drawing the focus overlay. Emits one line with the focus parameters.
+	void LogFocusOverlay(IGRPanel& panel, const GuiRect& clipRect)
+	{
+		Tab();
+		sb << "FocusOverlay " << panel.Id() << " [";
+		AppendPrintable(panel.Desc());
+		sb << "] rect ";
+		AppendRect(panel.AbsRect());
+		sb << ", clip ";
+		AppendRect(clipRect);
+		sb << ", style ";
+		AppendRectStyle(panel.RectStyle());
+		sb << ", radius " << panel.CornerRadius();
+		sb << ", w: ";
+		AppendPrintable(panel.Widget().GetImplementationTypeName());
+		sb << "\n";
+	}
+
 	IGRFonts& Fonts() override
 	{
 		return fonts;
@@ -636,6 +706,22 @@ struct CapturingIGRRenderContext: IGRRenderContext, IGRImages, IGRRenderContextD
 	IGRImages& Images() override
 	{
 		return *this;
+	}
+};
+
+// Replaces GetDefaultFocusRenderer() in the command line app: rather than drawing a highlight over the focused panel it logs the focus parameters
+struct CmdLineFocusRenderer : IGRSystemSubRenderer
+{
+	CapturingIGRRenderContext& logger;
+
+	CmdLineFocusRenderer(CapturingIGRRenderContext& _logger) : logger(_logger)
+	{
+	}
+
+	void Render(IGRPanel& panel, IGRRenderContext& g, const GuiRect& clipRect) override
+	{
+		UNUSED(g);
+		logger.LogFocusOverlay(panel, clipRect);
 	}
 };
 
@@ -804,7 +890,32 @@ struct GRMainFrameWindow: IEventCallback<GreatSex::LoadFrameException>
 
 const char* textSexml = "!tests/greatsex.test.sexml";
 
-void TestGreatSexCmdLine(GRMainFrameWindow& client, IGRSystem& gr, CapturingIGRRenderContext& rc, int maxFrames, const char* sexmlFilePath)
+// Depth first search for the first panel whose description matches desc. Returns nullptr if there is none.
+IGRPanel* FindPanelByDesc(IGRPanel& panel, cstr desc)
+{
+	if (Eq(panel.Desc(), desc))
+	{
+		return &panel;
+	}
+
+	for (int32 i = 0; ; i++)
+	{
+		auto* child = panel.GetChild(i);
+		if (!child)
+		{
+			return nullptr;
+		}
+
+		auto* match = FindPanelByDesc(*child, desc);
+		if (match)
+		{
+			return match;
+		}
+	}
+}
+
+// If focusPanelDesc is not null, the first panel with that description is given focus before the first frame is rendered
+void TestGreatSexCmdLine(GRMainFrameWindow& client, IGRSystem& gr, CapturingIGRRenderContext& rc, int maxFrames, const char* sexmlFilePath, cstr focusPanelDesc)
 {
 	GRIdWidget mainFrame{ "Main-Frame" };
 	auto& frame = gr.BindFrame(mainFrame);
@@ -825,6 +936,17 @@ void TestGreatSexCmdLine(GRMainFrameWindow& client, IGRSystem& gr, CapturingIGRR
 
 	client.LoadFrame(sexmlFilePath, frame, onConstruct);
 
+	if (focusPanelDesc)
+	{
+		auto* focusPanel = FindPanelByDesc(frame.Panel(), focusPanelDesc);
+		if (!focusPanel)
+		{
+			Throw(0, "%s: no panel with description '%s' in %s", __FUNCTION__, focusPanelDesc, sexmlFilePath);
+		}
+
+		gr.SetFocus(focusPanel->Id());
+	}
+
 	for (int i = 0; i < maxFrames; i++)
 	{
 		rc.AdvanceFrame();
@@ -843,8 +965,104 @@ void RunTest(Rococo::Function<void(IGRSystem& system)> f)
 	GRConfig config;
 	GRMainFrameWindow mainWindow(config);
 	CapturingIGRRenderContext rc(*mainWindow.installation, mainWindow.grCustodian->fonts);
-	mainWindow.grSystem->SetFocusOverlayRenderer(&GetDefaultFocusRenderer());
+	CmdLineFocusRenderer focusRenderer(rc);
+	mainWindow.grSystem->SetFocusOverlayRenderer(&focusRenderer);
 	f.Invoke(*mainWindow.grSystem);
+}
+
+// Runs a test that builds widgets in code and renders them with the capturing render context. The render log is discarded, the test checks rects itself
+void RunLayoutTest(cstr testName, Rococo::Function<void(IGRSystem& system, IGRRenderContext& rc)> f)
+{
+	GRConfig config;
+	GRMainFrameWindow mainWindow(config);
+	CapturingIGRRenderContext rc(*mainWindow.installation, mainWindow.grCustodian->fonts);
+	CmdLineFocusRenderer focusRenderer(rc);
+	mainWindow.grSystem->SetFocusOverlayRenderer(&focusRenderer);
+	rc.AdvanceFrame();
+	f.Invoke(*mainWindow.grSystem, rc);
+	printf_s("%s: passed\n", testName);
+}
+
+struct PanelRectRecord
+{
+	int64 id;
+	GuiRect rect;
+};
+
+static void AppendPanelRects(IGRPanel& panel, std::vector<PanelRectRecord>& records)
+{
+	records.push_back({ panel.Id(), panel.AbsRect() });
+
+	for (int32 i = 0; ; i++)
+	{
+		auto* child = panel.GetChild(i);
+		if (!child)
+		{
+			return;
+		}
+
+		AppendPanelRects(*child, records);
+	}
+}
+
+// Lays out the sexml twice and throws if any panel rect differs between the two frames, i.e. if layout needs more than one frame to settle
+void RunGreatSexSettleTest(cstr sexmlFilePath)
+{
+	GRConfig config;
+	GRMainFrameWindow mainWindow(config);
+	CapturingIGRRenderContext rc(*mainWindow.installation, mainWindow.grCustodian->fonts);
+	CmdLineFocusRenderer focusRenderer(rc);
+	mainWindow.grSystem->SetFocusOverlayRenderer(&focusRenderer);
+
+	auto& gr = *mainWindow.grSystem;
+
+	GRIdWidget mainFrame{ "Main-Frame" };
+	auto& frame = gr.BindFrame(mainFrame);
+	frame.MenuBar().Panel().Parent()->SetCollapsed(true);
+
+	SetSchemeColours_ThemeGrey(gr.Root().Scheme());
+	UseTestColourScheme(frame);
+
+	struct : IEventCallback<GreatSex::IGreatSexGenerator>
+	{
+		void OnEvent(GreatSex::IGreatSexGenerator& generator) override
+		{
+			GreatSex::AddTestOptions(generator);
+		}
+	} onConstruct;
+
+	if (!mainWindow.LoadFrame(sexmlFilePath, frame, onConstruct))
+	{
+		Throw(0, "%s: could not load %s", __FUNCTION__, sexmlFilePath);
+	}
+
+	std::vector<PanelRectRecord> firstFrame;
+	std::vector<PanelRectRecord> secondFrame;
+
+	rc.AdvanceFrame();
+	gr.RenderAllFrames(rc);
+	AppendPanelRects(frame.Panel(), firstFrame);
+
+	rc.AdvanceFrame();
+	gr.RenderAllFrames(rc);
+	AppendPanelRects(frame.Panel(), secondFrame);
+
+	if (firstFrame.size() != secondFrame.size())
+	{
+		Throw(0, "%s: panel count changed from %llu to %llu between the first and second frame", __FUNCTION__, (uint64) firstFrame.size(), (uint64) secondFrame.size());
+	}
+
+	for (size_t i = 0; i < firstFrame.size(); i++)
+	{
+		const auto& a = firstFrame[i];
+		const auto& b = secondFrame[i];
+		if (a.id != b.id || a.rect.left != b.rect.left || a.rect.top != b.rect.top || a.rect.right != b.rect.right || a.rect.bottom != b.rect.bottom)
+		{
+			Throw(0, "%s: panel %lld rect %d %d %d %d in the first frame became %d %d %d %d in the second", __FUNCTION__, a.id, a.rect.left, a.rect.top, a.rect.right, a.rect.bottom, b.rect.left, b.rect.top, b.rect.right, b.rect.bottom);
+		}
+	}
+
+	printf_s("%s: passed, %llu panels settled in one frame\n", __FUNCTION__, (uint64) firstFrame.size());
 }
 
 void RunGreatSexTest(cstr sexmlFilePath, int frameCount)
@@ -852,9 +1070,21 @@ void RunGreatSexTest(cstr sexmlFilePath, int frameCount)
 	GRConfig config;
 	GRMainFrameWindow mainWindow(config);
 	CapturingIGRRenderContext rc(*mainWindow.installation, mainWindow.grCustodian->fonts);
-	mainWindow.grSystem->SetFocusOverlayRenderer(&GetDefaultFocusRenderer());
+	CmdLineFocusRenderer focusRenderer(rc);
+	mainWindow.grSystem->SetFocusOverlayRenderer(&focusRenderer);
 	
-	TestGreatSexCmdLine(mainWindow, *mainWindow.grSystem, rc, frameCount, sexmlFilePath);
+	TestGreatSexCmdLine(mainWindow, *mainWindow.grSystem, rc, frameCount, sexmlFilePath, nullptr);
+}
+
+void RunGreatSexFocusTest(cstr sexmlFilePath, cstr focusPanelDesc, int frameCount)
+{
+	GRConfig config;
+	GRMainFrameWindow mainWindow(config);
+	CapturingIGRRenderContext rc(*mainWindow.installation, mainWindow.grCustodian->fonts);
+	CmdLineFocusRenderer focusRenderer(rc);
+	mainWindow.grSystem->SetFocusOverlayRenderer(&focusRenderer);
+
+	TestGreatSexCmdLine(mainWindow, *mainWindow.grSystem, rc, frameCount, sexmlFilePath, focusPanelDesc);
 }
 
 void RunTests();

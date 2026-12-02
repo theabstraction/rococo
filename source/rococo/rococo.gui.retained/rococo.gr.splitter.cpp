@@ -32,7 +32,8 @@ namespace GRANON
 		{
 			_panel.SetExpandToParentHorizontally();
 			_panel.SetExpandToParentVertically();
-			_panel.SetLayoutDirection(ELayoutDirection::LeftToRight);
+			// The children are positioned by LayoutAfterExpand with SetParentOffset, which a flowing (e.g LeftToRight) layout would overwrite
+			_panel.SetLayoutDirection(ELayoutDirection::None);
 			realDraggerStartPos = _draggerStartPos;
 		}
 
@@ -67,6 +68,7 @@ namespace GRANON
 
 		void LayoutAfterExpand() override
 		{
+			first->Panel().SetParentOffset({ 0,0 });
 			first->Panel().
 				SetExpandToParentVertically().SetConstantWidth(realDraggerStartPos).
 				SetLayoutDirection(ELayoutDirection::TopToBottom);
@@ -74,7 +76,7 @@ namespace GRANON
 			int offset = realDraggerStartPos + draggerThickness - 1;
 			second->Panel().
 				SetExpandToParentVertically().
-				SetConstantWidth(panel.Parent()->Span().x - offset).
+				SetConstantWidth(max(0, panel.Span().x - offset)).
 				SetParentOffset({ offset,0 }).SetLayoutDirection(ELayoutDirection::TopToBottom);
 		}
 

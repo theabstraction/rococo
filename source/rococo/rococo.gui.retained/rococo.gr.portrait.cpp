@@ -49,41 +49,39 @@ namespace GRANON
 
 		}
 
+		// Rects are relative to the top left of the portrait panel, so that layout does not depend on absolute positions, which are only computed after layout
 		GuiRect imageRect{ 0, 0, 0, 0 };
 		GuiRect band1Rect{ 0, 0, 0, 0 };
 		GuiRect band2Rect{ 0, 0, 0, 0 };
 
 		void ComputeRects()
 		{
-			GRAlignmentFlags alignment;
-
 			imageRect = GuiRect{ 0, 0, 0, 0 };
 			band1Rect = GuiRect{ 0, 0, 0, 0 };
 			band2Rect = GuiRect{ 0, 0, 0, 0 };
 
+			Vec2i targetSpan = panel.Span();
+			GuiRect targetRect{ 0, 0, targetSpan.x, targetSpan.y };
+
 			if (!image)
 			{
-				imageRect = panel.Parent()->AbsRect();
+				imageRect = targetRect;
 				return;
 			}
 
 			Vec2i span = image->Span();
 			if (span.x == 0 || span.y == 0)
 			{
-				imageRect = panel.Parent()->AbsRect();
+				imageRect = targetRect;
 				return;
 			}
 
-			double aspectRatio = span.x / (double)span.y;
-
-			GuiRect targetRect = panel.AbsRect();
-			Vec2i targetSpan = Span(targetRect);
-
-			if (targetSpan.x == 0 || targetSpan.y == 0)
+			if (targetSpan.x <= 0 || targetSpan.y <= 0)
 			{
 				return;
 			}
 
+			double aspectRatio = span.x / (double)span.y;
 			double targetAspectRatio = targetSpan.x / (double)targetSpan.y;
 
 			if (aspectRatio == targetAspectRatio)
@@ -100,8 +98,8 @@ namespace GRANON
 				targetRect.top = centre.y - correctedHeight / 2;
 				targetRect.bottom = centre.y + correctedHeight / 2;
 				imageRect = targetRect;
-				band1Rect = GuiRect{ targetRect.left, panel.AbsRect().top, targetRect.right, targetRect.top };
-				band2Rect = GuiRect{ targetRect.left, targetRect.bottom, targetRect.right, panel.AbsRect().bottom };
+				band1Rect = GuiRect{ targetRect.left, 0, targetRect.right, targetRect.top };
+				band2Rect = GuiRect{ targetRect.left, targetRect.bottom, targetRect.right, targetSpan.y };
 			}
 			else
 			{
@@ -109,26 +107,27 @@ namespace GRANON
 				targetRect.left = centre.x - correctedWidth / 2;
 				targetRect.right = centre.x + correctedWidth / 2;
 				imageRect = targetRect;
-				band1Rect = GuiRect{ panel.AbsRect().left, targetRect.top, targetRect.left, targetRect.bottom };
-				band2Rect = GuiRect{ targetRect.right, targetRect.top, panel.AbsRect().right, targetRect.bottom };
+				band1Rect = GuiRect{ 0, targetRect.top, targetRect.left, targetRect.bottom };
+				band2Rect = GuiRect{ targetRect.right, targetRect.top, targetSpan.x, targetRect.bottom };
 			}
 		}
 
 		void LayoutBeforeExpand() override
 		{
+		}
+
+		// Our span is final by the time this is called, and our client area has not yet been expanded, so its descendants lay out against this frame's image rect
+		void LayoutAfterExpand() override
+		{
 			ComputeRects();
 			clientArea->Panel().SetConstantSpan(Span(imageRect));
 
 			GRAnchorPadding padding;
-			padding.left = imageRect.left - panel.AbsRect().left;
-			padding.top = imageRect.top - panel.AbsRect().top;
+			padding.left = imageRect.left;
+			padding.top = imageRect.top;
 			padding.right = 0;
 			padding.bottom = 0;
 			panel.Set(padding);
-		}
-
-		void LayoutAfterExpand() override
-		{
 		}
 
 		EGREventRouting OnCursorClick(GRCursorEvent&) override
@@ -165,18 +164,25 @@ namespace GRANON
 			return *clientArea;
 		}
 
+		static GuiRect ToAbsolute(const GuiRect& relativeRect, Vec2i origin)
+		{
+			return GuiRect{ relativeRect.left + origin.x, relativeRect.top + origin.y, relativeRect.right + origin.x, relativeRect.bottom + origin.y };
+		}
+
 		void Render(IGRRenderContext& g) override
 		{
+			Vec2i origin = TopLeft(panel.AbsRect());
+
 			if (image)
 			{
-				g.DrawImageStretched(*image, imageRect);
+				g.DrawImageStretched(*image, ToAbsolute(imageRect, origin));
 				g.Flush();
 			}
 
 			RGBAb bandColour = clientArea->Panel().GetColour(EGRSchemeColourSurface::PORTRAIT_BAND_COLOUR, GRWRS());
-			g.DrawRect(band1Rect, bandColour);
+			g.DrawRect(ToAbsolute(band1Rect, origin), bandColour);
 			g.Flush();
-			g.DrawRect(band2Rect, bandColour);
+			g.DrawRect(ToAbsolute(band2Rect, origin), bandColour);
 			g.Flush();
 		}
 

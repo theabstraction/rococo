@@ -728,6 +728,7 @@ namespace Rococo::Gui
 		virtual IGRPanel* Parent() = 0;
 		virtual EGREventRouting NotifyAncestors(GRWidgetEvent& widgetEvent, IGRWidget& widget) = 0;
 		virtual IGRWidget& Widget() = 0;
+		// Sets the span without changing the sizing rules. If a rule is ExpandToParent, FitChildren or a percentage, the next layout overwrites that axis, so use SetConstantWidth/Height for a lasting size
 		virtual IGRPanel& Resize(Vec2i span) = 0;
 
 		virtual IGRPanel& SetFillStyle(EGRFillStyle style) = 0;
@@ -739,7 +740,8 @@ namespace Rococo::Gui
 		virtual IGRPanel& SetCornerRadius(int radius) = 0;
 		virtual int CornerRadius() const = 0;
 
-		// The (dx, dy) offset delta from the top left of the parent to the top left of the child
+		// The (dx, dy) offset delta from the top left of the parent (inside its left and top padding) to the top left of the child.
+		// Only lasts if the parent's layout direction is None: the flowing directions (the default is LeftToRight) recompute every child offset in each layout
 		virtual IGRPanel& SetParentOffset(Vec2i offset) = 0;
 		// Returns the child with the given index. If the index does not map to a child it returns nullptr
 		virtual IGRPanel* GetChild(int32 index) = 0;
@@ -916,8 +918,14 @@ namespace Rococo::Gui
 
 	ROCOCO_INTERFACE IGRWidgetLayout : IGRBase
 	{
+		// Called top-down for the whole tree before the fit pass. Spans of expanding panels and all absolute rects are still those of the previous frame
 		virtual void LayoutBeforeFit() = 0;
+
+		// Called top-down for the whole tree after the fit pass and before the expand pass
 		virtual void LayoutBeforeExpand() = 0;
+
+		// Called during the expand pass once this panel's own span is final for the frame, before its children are expanded.
+		// Spans, offsets and sizing rules set on children here are used by their descendants in the same frame. Absolute rects are still from the previous frame
 		virtual void LayoutAfterExpand() = 0;
 
 		ROCOCO_GUI_RETAINED_API static cstr InterfaceId();
