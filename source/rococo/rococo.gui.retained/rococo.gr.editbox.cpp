@@ -14,7 +14,7 @@ using namespace Rococo::Strings;
 
 namespace GRANON
 {
-	struct GREditBox : IGRWidgetEditBox, IGREditorMicromanager, IGRWidgetSupervisor
+	struct GREditBox : IGRWidgetEditBox, IGREditorMicromanager, IGRWidgetSupervisor, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 		std::vector<char> text;
@@ -462,12 +462,34 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (Gui::QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			return Gui::QueryForParticularInterface<IGRWidgetEditBox>(this, ppOutputArg, interfaceId);
 		}
 
 		IGRWidget& Widget() override
 		{
 			return *this;
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			int32 textLength = (int32)text.size();
+			if (textLength > 0 && text.back() == 0)
+			{
+				textLength--;
+			}
+			sb << ", len " << textLength;
+			sb << ", cap " << (int32)text.capacity();
+			sb << ", car " << caretPos;
+			sb << ", ro " << (isReadOnly ? "1" : "0");
+			sb << ", tab " << (skipTab ? "1" : "0");
+			sb << ", alig " << alignment.alignmentFlags;
+			sb << ", sp " << spacing.x << " " << spacing.y;
+			sb << ", fn " << (int32)fontId;
 		}
 
 		cstr GetImplementationTypeName() const override

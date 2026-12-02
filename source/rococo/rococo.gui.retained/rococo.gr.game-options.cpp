@@ -13,7 +13,7 @@ using namespace Rococo::Strings;
 
 namespace GRANON
 {
-	struct GRGameOptionsList : IGRWidgetGameOptions, IGRWidgetSupervisor, IGameOptionsBuilder, IGRWidgetInitializer, IEventCallback<ButtonEvent>, IGameOptionChangeNotifier
+	struct GRGameOptionsList : IGRWidgetGameOptions, IGRWidgetSupervisor, IGameOptionsBuilder, IGRWidgetInitializer, IEventCallback<ButtonEvent>, IGameOptionChangeNotifier, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 		IGameOptions& options;
@@ -277,6 +277,11 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			auto result = QueryForParticularInterface<IGRWidgetInitializer>(this, ppOutputArg, interfaceId);
 			if (result == EGRQueryInterfaceResult::SUCCESS)
 			{
@@ -289,6 +294,17 @@ namespace GRANON
 		IGRWidget& Widget()
 		{
 			return *this;
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", tol " << (config.TitlesOnLeft ? "1" : "0");
+			sb << ", nch " << (int32)mapNameToChoiceControl.size();
+			sb << ", nbl " << (int32)mapNameToBoolControl.size();
+			sb << ", nsc " << (int32)mapNameToScalarControl.size();
+			sb << ", nst " << (int32)mapNameToStringControl.size();
+			sb << ", ddc " << dropDownCount;
+			sb << ", scb " << (subscribeToCommitButtons ? "1" : "0");
 		}
 
 		cstr GetImplementationTypeName() const override

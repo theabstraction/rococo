@@ -30,7 +30,7 @@ namespace GRANON
 		int32 rowHeight;
 	};
 
-	struct GRTable : IGRWidgetTable, IGRWidgetSupervisor, IGRNavigator
+	struct GRTable : IGRWidgetTable, IGRWidgetSupervisor, IGRNavigator, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 
@@ -198,6 +198,11 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			if (ppOutputArg) *ppOutputArg = nullptr;
 			if (!interfaceId || *interfaceId == 0) return EGRQueryInterfaceResult::INVALID_ID;
 
@@ -331,6 +336,17 @@ namespace GRANON
 		IGRWidget& Widget() override
 		{
 			return *this;
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", ncol " << (int32)columnHeaders.size();
+			sb << ", nrow " << (int32)rows.size();
+			sb << ", cw";
+			for (const auto& column : columnHeaders)
+			{
+				sb << " " << column.width;
+			}
 		}
 
 		cstr GetImplementationTypeName() const override

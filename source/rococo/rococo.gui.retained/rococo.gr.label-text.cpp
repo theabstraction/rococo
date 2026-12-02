@@ -2,7 +2,6 @@
 #include <rococo.gui.retained.ex.h>
 #include <rococo.maths.i32.h>
 #include <rococo.strings.h>
-#include <memory>
 
 using namespace Rococo;
 using namespace Rococo::Gui;
@@ -32,7 +31,7 @@ namespace GRANON
 
 		}
 
-		void AppendToDebugger(Rococo::Strings::StringBuilder& sb)
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
 		{
 			sb << ", len: " << text.length();
 			sb << ", alig " << alignment.alignmentFlags;

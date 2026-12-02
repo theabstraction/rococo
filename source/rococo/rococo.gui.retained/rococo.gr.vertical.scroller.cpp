@@ -1,6 +1,7 @@
 // Copyright (c)2025 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 #include <rococo.gui.retained.ex.h>
 #include <rococo.maths.i32.h>
+#include <rococo.strings.h>
 #include <rococo.maths.h>
 #include <rococo.ui.h>
 #include <rococo.vkeys.h>
@@ -16,7 +17,7 @@ using namespace Rococo::Gui;
 
 namespace ANON
 {
-	struct GRVerticalScroller : IGRWidgetVerticalScroller, IGRWidgetSupervisor, IGRWidgetLayout
+	struct GRVerticalScroller : IGRWidgetVerticalScroller, IGRWidgetSupervisor, IGRWidgetLayout, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 		IGRScrollerEvents& events;
@@ -355,6 +356,11 @@ namespace ANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (Gui::QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			auto result = Gui::QueryForParticularInterface<IGRWidgetLayout>(this, ppOutputArg, interfaceId);
 			if (result == EGRQueryInterfaceResult::SUCCESS)
 			{
@@ -367,6 +373,16 @@ namespace ANON
 		IGRWidget& Widget() override
 		{
 			return *this;
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", spos " << sliderPosition;
+			sb << ", shgt " << sliderHeight;
+			sb.AppendFormat(", sz %d %d %d %d", sliderZone.left, sliderZone.top, sliderZone.right, sliderZone.bottom);
+			sb << ", drag " << (isDragging ? "1" : "0");
+			sb << ", cp " << clickPosition;
+			sb << ", dcp " << deltaClickPosition;
 		}
 
 		cstr GetImplementationTypeName() const override

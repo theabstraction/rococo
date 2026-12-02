@@ -9,7 +9,7 @@ using namespace Rococo::Gui;
 
 namespace GRANON
 {
-	struct GRSlider : IGRWidgetSlider, IGRWidgetSupervisor
+	struct GRSlider : IGRWidgetSlider, IGRWidgetSupervisor, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 
@@ -326,12 +326,30 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (Gui::QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			return Gui::QueryForParticularInterface<IGRWidgetSlider, GRSlider>(this, ppOutputArg, interfaceId);
 		}
 
 		IGRWidget& Widget()
 		{
 			return *this;
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", rs " << (isRaised ? "1" : "0");
+			sb << ", spos " << sliderPos;
+			sb.AppendFormat(", pos %.4f, min %.4f, max %.4f, q %.4f", position, minValue, maxValue, quantum);
+			sb << ", bc " << bulbCount;
+			sb << ", bg " << bulbHGap << " " << bulbVGap;
+			sb << ", dp " << guageDecimalPlaces;
+			sb << ", hbf " << (hideBackgroundWhenPartFilled ? "1" : "0");
+			sb << ", alig " << alignment.alignmentFlags;
+			sb << ", sp " << spacing.x << " " << spacing.y;
 		}
 
 		cstr GetImplementationTypeName() const override

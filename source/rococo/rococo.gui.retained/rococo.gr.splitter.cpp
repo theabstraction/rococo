@@ -1,6 +1,7 @@
 // Copyright (c)2025 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 #include <rococo.gui.retained.ex.h>
 #include <rococo.maths.i32.h>
+#include <rococo.strings.h>
 #include <rococo.impressario.inl>
 #include <vector>
 
@@ -9,7 +10,7 @@ namespace GRANON
 	using namespace Rococo;
 	using namespace Rococo::Gui;
 
-	struct GRSplitter : IGRWidgetSplitter, IGRWidgetSupervisor, IGRWidgetLayout
+	struct GRSplitter : IGRWidgetSplitter, IGRWidgetSupervisor, IGRWidgetLayout, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 		IGRWidgetDivision* first = nullptr;
@@ -224,6 +225,11 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (Gui::QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			auto result = Gui::QueryForParticularInterface<IGRWidgetLayout>(this, ppOutputArg, interfaceId);
 			if (result == EGRQueryInterfaceResult::SUCCESS)
 			{
@@ -249,6 +255,19 @@ namespace GRANON
 		IGRWidget& Widget() override
 		{
 			return *this;
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", hz " << (isHorizontal ? "1" : "0");
+			sb << ", dt " << draggerThickness;
+			sb << ", ds " << draggerStartPos;
+			sb << ", rds " << realDraggerStartPos;
+			sb << ", vds " << virtualDraggerStartPos;
+			sb << ", um " << (updateWithMouseMove ? "1" : "0");
+			sb << ", smin " << splitterMin;
+			sb << ", smax " << splitterMax;
+			sb.AppendFormat(", dr %d %d %d %d", draggerRect.left, draggerRect.top, draggerRect.right, draggerRect.bottom);
 		}
 
 		cstr GetImplementationTypeName() const override

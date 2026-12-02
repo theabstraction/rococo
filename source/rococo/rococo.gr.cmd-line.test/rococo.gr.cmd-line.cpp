@@ -251,7 +251,7 @@ struct CapturingIGRRenderContext: IGRRenderContext, IGRImages, IGRRenderContextD
 		if (pS)
 		{
 			cr_sex s = *pS;
-			sb << ", cr_sex %d %d to %d %d", s.Start().y, s.Start().x, s.End().y, s.End().x;
+			sb.AppendFormat(", cr_sex %d %d to %d %d", s.Start().y, s.Start().x, s.End().y, s.End().x);
 		}
 
 		auto& widget = panel.Widget();

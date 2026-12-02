@@ -14,7 +14,7 @@ namespace GRANON
 	using namespace Rococo::Gui;
 	using namespace Rococo::Strings;
 
-	struct GRMainFrame: IGRWidgetMainFrameSupervisor, IGRWidgetSupervisor, IGRWidgetLayout, IGRFocusNotifier
+	struct GRMainFrame: IGRWidgetMainFrameSupervisor, IGRWidgetSupervisor, IGRWidgetLayout, IGRFocusNotifier, IGRWidgetDebugger
 	{
 		cstr name;
 		IGRPanel& panel;
@@ -505,6 +505,11 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (Gui::QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			auto result = Gui::QueryForParticularInterface<IGRWidgetLayout>(this, ppOutputArg, interfaceId);
 			if (result == EGRQueryInterfaceResult::SUCCESS)
 			{
@@ -518,6 +523,15 @@ namespace GRANON
 			}
 
 			return Gui::QueryForParticularInterface<IGRWidgetMainFrame>(this, ppOutputArg, interfaceId);
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", lsp " << lastComputedSpan.x << " " << lastComputedSpan.y;
+			sb << ", nzs " << (int32)zoomScenarios.size();
+			sb.AppendFormat(", zl %.2f", (double)panel.Root().Custodian().ZoomLevel());
+			sb << ", hhl " << (int32)hoverHint.length();
+			sb << ", eh " << (eventHandler != nullptr ? "1" : "0");
 		}
 
 		cstr GetImplementationTypeName() const override

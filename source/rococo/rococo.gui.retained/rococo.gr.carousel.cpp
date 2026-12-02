@@ -13,7 +13,7 @@ using namespace Rococo::Strings;
 
 namespace GRANON
 {
-	struct GRCarousel : IGRWidgetCarousel, IGRWidgetSupervisor, IGRWidgetLayout
+	struct GRCarousel : IGRWidgetCarousel, IGRWidgetSupervisor, IGRWidgetLayout, IGRWidgetDebugger
 	{
 		struct Option
 		{
@@ -469,6 +469,11 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (Gui::QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			auto result = Gui::QueryForParticularInterface<IGRWidgetLayout>(this, ppOutputArg, interfaceId);
 			if (result == EGRQueryInterfaceResult::SUCCESS)
 			{
@@ -481,6 +486,16 @@ namespace GRANON
 		IGRWidget& Widget()
 		{
 			return *this;
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", nopt " << (int32)options.size();
+			sb << ", oi " << optionIndex;
+			sb.AppendFormat(", op %d %d %d %d", optionPadding.left, optionPadding.right, optionPadding.top, optionPadding.bottom);
+			sb << ", dd " << ((dropDown != nullptr && !dropDown->Panel().IsCollapsed()) ? "1" : "0");
+			sb << ", dis " << (isCarouselDisabledWhenDropDownVisible ? "1" : "0");
+			sb << ", fn " << (int32)fontId;
 		}
 
 		cstr GetImplementationTypeName() const override

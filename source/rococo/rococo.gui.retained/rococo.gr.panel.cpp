@@ -96,7 +96,7 @@ namespace GRANON
 			refCount = 1;
 		}
 
-		void AppendDebugInfo(Rococo::Strings::StringBuilder& sb)
+		void AppendDebugInfo(Rococo::Strings::StringBuilder& sb) override
 		{
 			sb.AppendFormat("PO: %d %d, ", parentOffset.x, parentOffset.y);
 			sb.AppendFormat("span: %d %d, ", span.x, span.y);

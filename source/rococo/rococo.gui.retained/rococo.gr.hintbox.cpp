@@ -8,7 +8,7 @@ using namespace Rococo::Gui;
 
 namespace GRANON
 {
-	struct GRHintBox : IGRWidgetDivisionWithText, IGRWidgetSupervisor
+	struct GRHintBox : IGRWidgetDivisionWithText, IGRWidgetSupervisor, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 
@@ -152,7 +152,20 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			return QueryForParticularInterface<IGRWidgetDivisionWithText>(this, ppOutputArg, interfaceId);
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb.AppendFormat(", tr %.2f", (double)transparency);
+			sb << ", alig " << alignment.alignmentFlags;
+			sb << ", sp " << spacing.x << " " << spacing.y;
+			sb << ", fn " << (int32)fontId;
 		}
 
 		cstr GetImplementationTypeName() const override

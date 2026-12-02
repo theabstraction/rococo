@@ -604,7 +604,7 @@ namespace GRANON
 		}
 	}
 
-	struct GRPropertyEditorTree: IGRWidgetPropertyEditorTree, IGRWidgetSupervisor, IGRWidgetCollapserEvents
+	struct GRPropertyEditorTree: IGRWidgetPropertyEditorTree, IGRWidgetSupervisor, IGRWidgetCollapserEvents, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 		Previewer previewer;
@@ -845,6 +845,11 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			return QueryForParticularInterface<IGRWidgetPropertyEditorTree>(this, ppOutputArg, interfaceId);
 		}
 
@@ -1320,6 +1325,24 @@ namespace GRANON
 				int sumTotalHeight = ComputeAndAssignCollapserHeights(*collapser);
 				viewport->SetDomainHeight(sumTotalHeight);
 			}
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", nf " << (int32)editorToPreviewField.size();
+			sb << ", rh " << rowHeight;
+			sb << ", ldp " << spec.LineDeltaPixels;
+			sb << ", lan " << (spec.LeftAlignNameplates ? "1" : "0");
+			sb << ", ncw " << spec.NameColumnDefaultWidth;
+			sb << ", vcw " << spec.ValueColumnDefaultWidth;
+			sb << ", ntd " << (int32)tableByDepth.size();
+			sb << ", mcw";
+			for (int32 width : maxColumnWidthByDepth)
+			{
+				sb << " " << width;
+			}
+			sb << ", vp " << (viewport != nullptr ? "1" : "0");
+			sb << ", vis " << (currentVisitation != nullptr ? "1" : "0");
 		}
 
 		cstr GetImplementationTypeName() const override

@@ -9,7 +9,7 @@ using namespace Rococo::Strings;
 
 namespace GRANON
 {
-	struct GRIcon : IGRWidgetIcon, IGRWidgetLayout, IGRWidgetSupervisor
+	struct GRIcon : IGRWidgetIcon, IGRWidgetLayout, IGRWidgetSupervisor, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 		
@@ -159,6 +159,11 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			auto result = QueryForParticularInterface<IGRWidgetLayout, GRIcon>(this, ppOutputArg, interfaceId);
 			if (result == EGRQueryInterfaceResult::SUCCESS)
 			{
@@ -171,6 +176,15 @@ namespace GRANON
 		IGRWidget& Widget()
 		{
 			return *this;
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", im " << (image != nullptr ? "1" : "0");
+			Vec2i imageSpan = ImageSpan();
+			sb << ", isp " << imageSpan.x << " " << imageSpan.y;
+			sb << ", pres " << (int32)presentation;
+			sb.AppendFormat(", ipad %d %d %d %d", imagePadding.left, imagePadding.right, imagePadding.top, imagePadding.bottom);
 		}
 
 		cstr GetImplementationTypeName() const override

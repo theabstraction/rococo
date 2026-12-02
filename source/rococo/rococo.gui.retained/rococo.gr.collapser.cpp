@@ -19,7 +19,7 @@ namespace GRANON
 
 	enum { TITLE_BAR_HEIGHT = 30 };
 
-	struct GRCollapser : IGRWidgetCollapser, IGRWidgetSupervisor
+	struct GRCollapser : IGRWidgetCollapser, IGRWidgetSupervisor, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 		IGRWidgetCollapserEvents& eventHandler;
@@ -223,8 +223,18 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (Gui::QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			GRCollapser* instance = (GRCollapser*)this;
 			return Gui::QueryForParticularInterface<IGRWidgetCollapser, GRCollapser>(instance, ppOutputArg, interfaceId);
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", col " << (IsCollapsed() ? "1" : "0");
 		}
 
 		cstr GetImplementationTypeName() const override

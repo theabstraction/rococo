@@ -11,7 +11,7 @@ using namespace Rococo::Gui;
 
 namespace GRANON
 {
-	struct GRButton : IGRWidgetButton, IGRWidgetSupervisor, IGRWidgetLayout
+	struct GRButton : IGRWidgetButton, IGRWidgetSupervisor, IGRWidgetLayout, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 		EGRClickCriterion clickCriterion = EGRClickCriterion::OnDown;
@@ -605,6 +605,11 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			auto result = QueryForParticularInterface<IGRWidgetButton, GRButton>(this, ppOutputArg, interfaceId);
 			if (result == EGRQueryInterfaceResult::SUCCESS)
 			{
@@ -617,6 +622,27 @@ namespace GRANON
 		IGRWidget& Widget()
 		{
 			return *this;
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", ck " << (int32)clickCriterion;
+			sb << ", ep " << (int32)eventPolicy;
+			sb << ", rs " << (isRaised ? "1" : "0");
+			sb << ", mn " << (isMenu ? "1" : "0");
+			sb << ", sm " << (forSubmenu ? "1" : "0");
+			sb << ", tg " << (isToggler ? "1" : "0");
+			sb << ", st " << (isStretched ? "1" : "0");
+			sb << ", ku " << (triggersOnKeyUp ? "1" : "0");
+			sb << ", spad " << spanPadding;
+			sb << ", alig " << alignment.alignmentFlags;
+			sb << ", sp " << spacing.x << " " << spacing.y;
+			sb << ", bs " << (int32)backSurface;
+			sb << ", ts " << (int32)textSurface;
+			sb << ", tl " << (int32)title.length();
+			sb << ", xx " << (expandToFitTextX ? "1" : "0");
+			sb << ", xy " << (expandToFitTextY ? "1" : "0");
+			sb << ", ns " << (int32)subscribers.size();
 		}
 
 		cstr GetImplementationTypeName() const override

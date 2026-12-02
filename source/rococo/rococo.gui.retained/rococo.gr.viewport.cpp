@@ -1,6 +1,7 @@
 // Copyright (c)2025 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 #include <rococo.gui.retained.ex.h>
 #include <rococo.maths.i32.h>
+#include <rococo.strings.h>
 #include <stdio.h>
 
 using namespace Rococo;
@@ -10,7 +11,7 @@ namespace ANON
 {
 	enum { scrollbarWidth = 16 };
 
-	struct GRViewportWidget : IGRWidgetViewport, IGRWidgetSupervisor, IGRScrollerEvents, IGRFocusNotifier, IGRWidgetLayout
+	struct GRViewportWidget : IGRWidgetViewport, IGRWidgetSupervisor, IGRScrollerEvents, IGRFocusNotifier, IGRWidgetLayout, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 		IGRWidgetDivision* clipArea = nullptr; // Represents the rectangle to the left of the scroller
@@ -421,6 +422,11 @@ namespace ANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (Gui::QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			if (ppOutputArg) *ppOutputArg = nullptr;
 			if (!interfaceId || *interfaceId == 0) return EGRQueryInterfaceResult::INVALID_ID;
 
@@ -467,6 +473,19 @@ namespace ANON
 		IGRWidget& Widget() override
 		{
 			return *this;
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", cop " << clientOffsetAreaParentOffset;
+			sb.AppendFormat(", pds %.2f", pageDeltaScale);
+			sb << ", ldp " << lineDeltaPixels;
+			sb << ", nrs " << (int32)notScrollableRectStyle;
+			sb << ", srs " << (int32)scrollableRectStyle;
+			sb << ", sdc " << (syncDomainToChildren ? "1" : "0");
+			sb << ", pfp " << (propagateFocusChangesToParent ? "1" : "0");
+			sb << ", nd " << nextDomain;
+			sb << ", lkd " << lastKnownDomainHeight;
 		}
 
 		cstr GetImplementationTypeName() const override

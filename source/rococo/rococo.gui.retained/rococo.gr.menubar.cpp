@@ -1,6 +1,7 @@
 // Copyright (c)2025 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 #include <rococo.gui.retained.ex.h>
 #include <rococo.maths.i32.h>
+#include <rococo.strings.h>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -150,7 +151,7 @@ namespace GRANON
 		root = new MenuBranch(*this, rootId, nullptr);
 	}
 
-	struct GRMenuBar : IGRWidgetMenuBar, IGRWidgetSupervisor, IGRWidgetLayout
+	struct GRMenuBar : IGRWidgetMenuBar, IGRWidgetSupervisor, IGRWidgetLayout, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 		GRMenuTree tree;
@@ -510,6 +511,11 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (Gui::QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			if (DoInterfaceNamesMatch(interfaceId, IGRWidgetLayout::InterfaceId()))
 			{
 				if (ppOutputArg)
@@ -524,6 +530,16 @@ namespace GRANON
 		IGRWidget& Widget()
 		{
 			return *this;
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", nbr " << (int32)tree.mapIdToBranch.size();
+			sb << ", nroot " << ((tree.root != nullptr) ? (int32)tree.root->children.size() : 0);
+			sb << ", act " << ((tree.root != nullptr && tree.IsActive()) ? "1" : "0");
+			sb << ", nid " << nextId;
+			sb << ", md " << maxDepth;
+			sb << ", dy " << (isDirty ? "1" : "0");
 		}
 
 		cstr GetImplementationTypeName() const override
