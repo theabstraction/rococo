@@ -227,7 +227,19 @@ struct GRFonts : IGRFonts
 
 		// Assume a fixed pitch font whose glyphs are 0.55 x the font height wide, rounded to the nearest pixel. That is close to the average glyph width of the proportional UI fonts
 		int glyphWidth = (fontHeight * 11 + 10) / 20;
-		return Vec2i{ text.length * glyphWidth + extraSpan.x, fontHeight + extraSpan.y };
+
+		// The text is UTF-8, and each code point is one glyph, however many bytes encode it
+		int32 nGlyphs = 0;
+		if (text.buffer != nullptr && text.length > 0)
+		{
+			const char* end = text.buffer + text.length;
+			for (const char* p = text.buffer; p < end; nGlyphs++)
+			{
+				ReadUTF8CodePoint(p, end);
+			}
+		}
+
+		return Vec2i{ nGlyphs * glyphWidth + extraSpan.x, fontHeight + extraSpan.y };
 	}
 
 	int GetFontHeight(GRFontId id) const override

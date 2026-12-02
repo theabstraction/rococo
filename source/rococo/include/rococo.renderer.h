@@ -155,6 +155,12 @@ namespace Rococo::Graphics
 	{
 		virtual ID_FONT CreateOSFont(Fonts::IArrayFontSet & glyphs, const Fonts::FontSpec & spec) = 0;
 		virtual Vec2i EvalSpan(ID_FONT id, const fstring& text) const = 0;
+
+		// Adds the code points of the UTF-8 text that the font lacks to its glyph set, so they render as themselves rather than as the default glyph.
+		// Adding glyphs rebuilds the font, which invalidates references from GetFontMetrics, so call it before taking them. A font holds a limited number of glyphs,
+		// and code points beyond the limit keep the default glyph
+		virtual void EnsureGlyphs(ID_FONT id, const fstring& text) = 0;
+
 		virtual const Fonts::ArrayFontMetrics& GetFontMetrics(ID_FONT idFont) const = 0;
 		virtual ID_FONT FindBestSmallerFont(ID_FONT idFont) const = 0;
 		virtual ID_FONT FindSmallestFont() const = 0;
@@ -496,6 +502,7 @@ namespace Rococo::Graphics
 	{
 		GuiRect outputRect;
 		uint32 unicode;
+		int32 byteOffset = 0; // Offset of the first byte of the code point in the UTF-8 text, so a caret held as a byte offset can be matched to its glyph
 	};
 
 	// Renders null terminated UTF-8 text. The glyph callback receives one event per code point

@@ -144,50 +144,56 @@ namespace GRANON
 			return panel;
 		}
 
-		void AddToCaretPos(int32 delta) override
+		// The text is UTF-8 and its length excludes the terminating nul
+		int32 TextLength() const
 		{
-			caretPos = clamp(caretPos + delta, 0, (int32) (text.size() - 1));
+			return (int32)text.size() - 1;
 		}
 
+		// The caret is a byte offset into the UTF-8 text, always at a code point boundary, and the delta is a number of code points
+		void AddToCaretPos(int32 delta) override
+		{
+			caretPos = MoveUTF8Offset(text.data(), TextLength(), caretPos, delta);
+		}
+
+		// A char is taken as the code point of the same value, so a byte of UTF-8 cannot be inserted on its own
 		void AppendCharAtCaret(char c) override
 		{
-			if (text.size() < text.capacity())
+			AppendCodePointAtCaret((char32_t)(unsigned char)c);
+		}
+
+		void AppendCodePointAtCaret(char32_t codePoint) override
+		{
+			char utf8[4];
+			int32 nBytes = EncodeUTF8(codePoint, utf8);
+
+			// The whole code point goes in, or nothing does
+			if (text.size() + (size_t)nBytes > text.capacity())
 			{
-				if (caretPos >= text.size() - 1)
-				{
-					text.back() = c;
-					text.push_back(0);
-				}
-				else
-				{
-					auto i = text.begin();
-					std::advance(i, caretPos);
-					text.insert(i, c);
-				}
-
-				caretPos++;
-
-				OnUpdate(EGREditorEventType::CharAppended);
+				return;
 			}
+
+			caretPos = AlignUTF8Offset(text.data(), TextLength(), caretPos);
+
+			auto i = text.begin();
+			std::advance(i, caretPos);
+			text.insert(i, utf8, utf8 + nBytes);
+
+			caretPos += nBytes;
+
+			OnUpdate(EGREditorEventType::CharAppended);
 		}
 
 		void BackspaceAtCaret() override
 		{
-			if (caretPos > 0 && text.size() > 1)
+			int32 end = AlignUTF8Offset(text.data(), TextLength(), caretPos);
+			int32 start = MoveUTF8Offset(text.data(), TextLength(), end, -1);
+			if (start < end)
 			{
-				if (caretPos >= text.size() - 1)
-				{
-					text.pop_back();
-					text.back() = 0;
-				}
-				else
-				{
-					auto i = text.begin();
-					std::advance(i, caretPos-1);
-					text.erase(i);
-				}
+				auto i = text.begin();
+				text.erase(i + start, i + end);
 
-				caretPos--;		
+				caretPos = start;
 
 				OnUpdate(EGREditorEventType::CharBackspaced);
 			}
@@ -195,20 +201,16 @@ namespace GRANON
 
 		void DeleteAtCaret() override
 		{
-			if (text.size() > 1)
+			int32 start = AlignUTF8Offset(text.data(), TextLength(), caretPos);
+			int32 end = MoveUTF8Offset(text.data(), TextLength(), start, 1);
+			if (start < end)
 			{
-				if (caretPos >= text.size() - 1)
-				{
-					return;
-				}
-				else
-				{
-					auto i = text.begin();
-					std::advance(i, caretPos);
-					text.erase(i);
+				auto i = text.begin();
+				text.erase(i + start, i + end);
 
-					OnUpdate(EGREditorEventType::CharDeleted);
-				}
+				caretPos = start;
+
+				OnUpdate(EGREditorEventType::CharDeleted);
 			}
 		}
 
@@ -421,12 +423,19 @@ namespace GRANON
 
 			size_t len = strlen(argText);
 
-			size_t newSize = min(len + 1, text.capacity());
-			text.resize(newSize);
+			// Truncate to the capacity, less the nul, at a code point boundary, so a multibyte character is never split
+			size_t maxLength = text.capacity() - 1;
+			int32 newLength = (int32) min(len, maxLength);
+			if ((size_t)newLength < len)
+			{
+				newLength = AlignUTF8Offset(argText, (int32) min(len, (size_t)0x7FFFFFFF), newLength);
+			}
 
-			SafeFormat(text.data(), newSize, "%s", argText);
+			text.resize((size_t)newLength + 1);
+			memcpy(text.data(), argText, (size_t)newLength);
+			text[(size_t)newLength] = 0;
 
-			caretPos = (int32) (newSize - 1);
+			caretPos = newLength;
 
 			OnUpdate(EGREditorEventType::SetText);
 		}
@@ -1029,9 +1038,11 @@ namespace Rococo::Gui
 						IGREditorMicromanager* manager = nullptr;
 						void Populate(cstr text) override
 						{
-							for (cstr p = text; *p != 0; p++)
+							// Clipboard text is UTF-8, so insert whole code points rather than bytes
+							const char* end = text + strlen(text);
+							for (const char* p = text; p < end; )
 							{
-								manager->AppendCharAtCaret(*p);
+								manager->AppendCodePointAtCaret(ReadUTF8CodePoint(p, end));
 							}
 						}
 					} cb;
@@ -1045,9 +1056,14 @@ namespace Rococo::Gui
 				}
 			}
 
-			if (keyEvent.osKeyEvent.unicode >= 32 && keyEvent.osKeyEvent.unicode <= 127)
+			int32 codePoint = keyEvent.osKeyEvent.unicode;
+
+			// Printable code points only: not the C0 and C1 controls or DEL, not lone surrogates, and nothing beyond Unicode
+			bool isControl = codePoint < 32 || (codePoint >= 0x7F && codePoint <= 0x9F);
+			bool isSurrogate = codePoint >= 0xD800 && codePoint <= 0xDFFF;
+			if (!isControl && !isSurrogate && codePoint <= 0x10FFFF)
 			{
-				manager.AppendCharAtCaret((char)keyEvent.osKeyEvent.unicode);
+				manager.AppendCodePointAtCaret((char32_t)codePoint);
 				return EGREventRouting::Terminate;
 			}
 		}

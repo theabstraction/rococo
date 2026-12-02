@@ -1,5 +1,6 @@
 #include <rococo.gui.retained.ex.h>
 #include <rococo.strings.ex.h>
+#include <rococo.strings.h>
 #include <rococo.vector.ex.h>
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
@@ -319,12 +320,15 @@ namespace ANON
 
 			alignment.Remove(EGRAlignment::Right).Add(EGRAlignment::Left);
 			int32 iAlignment = GRAlignment_To_RococoAlignment(alignment);
+
+			// Add any glyphs the text needs before taking a reference to the metrics, because adding glyphs replaces the font
+			rc->Resources().HQFontsResources().EnsureGlyphs(To_ID_FONT(fontId), editText);
 				
 			auto& metrics = rc->Resources().HQFontsResources().GetFontMetrics(To_ID_FONT(fontId));
 			
+			// The caret is a byte offset into the UTF-8 text at a code point boundary, as the edit box holds it, so it is matched to the glyph whose code point starts at that byte
 			struct : IEventCallback<GlyphContext>
 			{
-				int32 charPos = 0;
 				int32 caretPos = 0;
 				int32 caretWidth = 0;
 				Vec2i caretStart = {0,0};
@@ -333,19 +337,31 @@ namespace ANON
 
 				void OnEvent(GlyphContext& glyph) override
 				{
-					if (charPos == caretPos)
+					if (glyph.byteOffset == caretPos)
 					{
 						caretStart = BottomLeft(glyph.outputRect);
 						caretEnd = BottomRight(glyph.outputRect);
 					}
 
 					lastBottomRight = BottomRight(glyph.outputRect);
-
-					charPos++;
 				}
 			} glyphCallback;
 
-			glyphCallback.caretPos = caret.CaretPos;
+			if (text.length <= 0)
+			{
+				// The caret goes under the space that stands in for the empty text
+				glyphCallback.caretPos = 0;
+			}
+			else if (caret.CaretPos < 0 || caret.CaretPos >= text.length)
+			{
+				// At or beyond the end, or negative: no glyph matches, so the caret is drawn after the last glyph
+				glyphCallback.caretPos = -1;
+			}
+			else
+			{
+				// A caret inside a code point, which the edit box never produces, is moved to the start of the code point
+				glyphCallback.caretPos = Strings::AlignUTF8Offset(text.buffer, text.length, caret.CaretPos);
+			}
 			glyphCallback.caretWidth = metrics.imgWidth;
 
 			RGBAb transparent(0, 0, 0, 0);
@@ -365,7 +381,6 @@ namespace ANON
 				dxShift = (clipRect.right - glyphCallback.caretEnd.x);
 			}
 
-			glyphCallback.charPos = 0;
 			glyphCallback.caretStart = glyphCallback.caretEnd = { 0,0 };
 
 			Rococo::Graphics::RenderHQText(clipRect, iAlignment, *rc, To_ID_FONT(fontId), editText, colour, spacing, &glyphCallback, dxShift);
@@ -460,6 +475,7 @@ namespace ANON
 				for (;;)
 				{
 					// Evaluate and render with the font the search has reached, not the original font, so each smaller font is tried in turn
+					rc->Resources().HQFontsResources().EnsureGlyphs(autoFontId, text);
 					Vec2i pixelSpan = rc->Resources().HQFontsResources().EvalSpan(autoFontId, text);
 					
 					if (pixelSpan.x == 0 || pixelSpan.y == 0)
@@ -478,6 +494,7 @@ namespace ANON
 						if (!smallerFont)
 						{
 							ID_FONT smallestFont = rc->Resources().HQFontsResources().FindSmallestFont();
+							rc->Resources().HQFontsResources().EnsureGlyphs(smallestFont, text);
 							Rococo::Graphics::RenderHQText(targetRect, iAlignment, *rc, smallestFont, text, colour, spacing);
 							break;
 						}
@@ -488,6 +505,7 @@ namespace ANON
 			}
 			else
 			{
+				rc->Resources().HQFontsResources().EnsureGlyphs(To_ID_FONT(fontId), text);
 				Rococo::Graphics::RenderHQText(targetRect, iAlignment, *rc, To_ID_FONT(fontId), text, colour, spacing);
 			}
 
@@ -742,7 +760,10 @@ namespace ANON
 
 		Vec2i EvaluateMinimalSpan(GRFontId fontId, const fstring& text, Vec2i extraSpan) const override
 		{
-			return sysRenderer.GuiResources().HQFontsResources().EvalSpan(To_ID_FONT(fontId), text) + extraSpan;
+			// The span is that of the glyphs the text will be drawn with, so they are added to the font first
+			auto& hqFonts = sysRenderer.GuiResources().HQFontsResources();
+			hqFonts.EnsureGlyphs(To_ID_FONT(fontId), text);
+			return hqFonts.EvalSpan(To_ID_FONT(fontId), text) + extraSpan;
 		}
 
 		void RecordWidget(IGRWidget& widget) override

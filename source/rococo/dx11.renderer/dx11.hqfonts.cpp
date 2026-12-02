@@ -4,6 +4,7 @@
 #include <rococo.strings.h>
 #include <vector>
 #include <array>
+#include <algorithm>
 #include <math.h>
 
 using namespace Rococo;
@@ -179,31 +180,34 @@ namespace Rococo::DX11
 		return (int32)(scaledHeight < 0 ? scaledHeight - 0.5f : scaledHeight + 0.5f);
 	}
 
-	DX11::OSFont DuplicateScaled(DX11::OSFont& font, float zoomLevel, ID3D11Device& device, ID3D11DeviceContext& activeDC)
+	// Creates a copy of the font at the zoom level, with the extra glyphs, if any, added to its glyph set
+	DX11::OSFont DuplicateScaled(DX11::OSFont& font, float zoomLevel, ID3D11Device& device, ID3D11DeviceContext& activeDC, const std::vector<char32_t>* extraGlyphs = nullptr)
 	{
 		struct ANON : IEventCallback<const GlyphDesc>, IArrayFontSet
 		{
-			std::vector<GlyphDesc> newGlyphs;
+			std::vector<char32_t> newGlyphs;
 
 			void OnEvent(const GlyphDesc& src) override
 			{
-				newGlyphs.push_back(src);
+				newGlyphs.push_back(src.charCode);
 			}
 
 			void Populate(IFontGlyphBuilder& builder)
 			{
-				// Copy every glyph of the source font, not just ASCII 32 to 127, so a zoom keeps the extra characters an application added. Glyph codes are held as single UTF-16 units
-				for (auto& g : newGlyphs)
+				// Copy every glyph of the source font, not just ASCII 32 to 127, so a zoom keeps the extra characters an application added, including those beyond the Basic Multilingual Plane
+				for (char32_t g : newGlyphs)
 				{
-					if (g.charCode <= 0xFFFF)
-					{
-						builder.AddGlyph((wchar_t) g.charCode);
-					}
+					builder.AddCodePoint(g);
 				}
 			}
 		} glyphBuilder;
 
 		font.arrayFont->ForEachGlyph(glyphBuilder);
+
+		if (extraGlyphs)
+		{
+			glyphBuilder.newGlyphs.insert(glyphBuilder.newGlyphs.end(), extraGlyphs->begin(), extraGlyphs->end());
+		}
 
 		FontSpec newSpec = font.spec;
 		newSpec.height = ScaleFontHeight(font.spec.height, zoomLevel);
@@ -364,6 +368,73 @@ namespace Rococo::DX11
 			osFont.arrayFont->ForEachGlyph(addGlyphToTextureArray);
 
 			return ID_FONT{ i + ID_FONT_OSFONT_OFFSET };
+		}
+
+		// A texture array has at most D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION (2048) slices, and each glyph takes one
+		static constexpr int32 MAX_GLYPHS_PER_FONT = 2048;
+
+		std::vector<char32_t> missingGlyphs;
+
+		void EnsureGlyphs(ID_FONT rawId, const fstring& text) override
+		{
+			if (text.buffer == nullptr || text.length <= 0 || activeDC == nullptr)
+			{
+				return;
+			}
+
+			ID_FONT id = NormalizeFontId(rawId);
+			int32 index = id.value - ID_FONT_OSFONT_OFFSET;
+			if (index < 0 || index >= (int32)osFonts.size())
+			{
+				return;
+			}
+
+			auto& osFont = osFonts[(size_t)index];
+
+			int32 room = MAX_GLYPHS_PER_FONT - osFont.arrayFont->NumberOfGlyphs();
+			if (room <= 0)
+			{
+				// The font is full, so the code points it lacks keep the default glyph
+				return;
+			}
+
+			missingGlyphs.clear();
+
+			const char* end = text.buffer + text.length;
+			for (const char* p = text.buffer; p < end; )
+			{
+				char32_t codePoint = ReadUTF8CodePoint(p, end);
+
+				// Control characters have no glyph to show
+				if (codePoint < 0x20 || (codePoint >= 0x7F && codePoint <= 0x9F))
+				{
+					continue;
+				}
+
+				if (osFont.arrayFont->HasGlyph(codePoint) || std::find(missingGlyphs.begin(), missingGlyphs.end(), codePoint) != missingGlyphs.end())
+				{
+					continue;
+				}
+
+				if ((int32)missingGlyphs.size() >= room)
+				{
+					break;
+				}
+
+				missingGlyphs.push_back(codePoint);
+			}
+
+			if (missingGlyphs.empty())
+			{
+				return;
+			}
+
+			// Rebuild the font at the current zoom with the new glyphs. The font id and the cached spec are unchanged, so every user of the font sees the new glyphs
+			DX11::OSFont replacement = DuplicateScaled(osFont, zoomLevel, device, *activeDC, &missingGlyphs);
+			osFont.array->Free();
+			osFont.arrayFont->Free();
+			osFont.array = replacement.array;
+			osFont.arrayFont = replacement.arrayFont;
 		}
 
 		Vec2i EvalSpan(ID_FONT rawId, const fstring& text) const override

@@ -1184,12 +1184,13 @@ namespace Rococo::Graphics
 				const char* end = text + length;
 				for (const char* p = text; p < end; )
 				{
+					int32 byteOffset = (int32)(p - text);
 					char32_t codePoint = Strings::ReadUTF8CodePoint(p, end);
 					builder.Write(codePoint, &lastRect);
 
 					if (glyphCallback)
 					{
-						GlyphContext glyph{ Quantize(lastRect), (uint32)codePoint };
+						GlyphContext glyph{ Quantize(lastRect), (uint32)codePoint, byteOffset };
 						glyphCallback->OnEvent(glyph);
 					}
 				}

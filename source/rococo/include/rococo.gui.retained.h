@@ -249,7 +249,7 @@ namespace Rococo::Gui
 	{
 		// Either inserting (true) or overwriting (false)
 		bool IsInserting = false;
-		int32 CaretPos = 0; // Number of characters from left of string at which caret should be rendered
+		int32 CaretPos = 0; // Byte offset into the UTF-8 text, at a code point boundary, of the character at which the caret is rendered. At or beyond the text length, or negative, the caret is at the end
 		RGBAb CaretColour1;
 		RGBAb CaretColour2;
 
@@ -1792,7 +1792,7 @@ namespace Rococo::Gui
 		IGRWidgetEditBox* editor;
 		IGREditorMicromanager* manager;
 		EGREditorEventType editorEventType;
-		int32 caretPos;
+		int32 caretPos; // Byte offset into the UTF-8 text, at a code point boundary
 	};
 
 	struct IGRCustodian;

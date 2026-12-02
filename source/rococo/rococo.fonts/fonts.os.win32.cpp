@@ -80,6 +80,26 @@ struct AutoMemDC
 	}
 };
 
+static bool IsValidCodePoint(char32_t codePoint)
+{
+	return codePoint <= 0x10FFFF && (codePoint < 0xD800 || codePoint > 0xDFFF);
+}
+
+// Writes the UTF-16 units of a valid code point, a surrogate pair beyond the Basic Multilingual Plane, and returns the number of units
+static int ToUTF16(char32_t codePoint, wchar_t units[2])
+{
+	if (codePoint < 0x10000)
+	{
+		units[0] = (wchar_t)codePoint;
+		return 1;
+	}
+
+	char32_t v = codePoint - 0x10000;
+	units[0] = (wchar_t)(0xD800 + (v >> 10));
+	units[1] = (wchar_t)(0xDC00 + (v & 0x3FF));
+	return 2;
+}
+
 struct FontGlyphs : IFontGlyphBuilder
 {
 	std::unordered_map<char32_t, ArrayGlyph> codes;
@@ -102,6 +122,14 @@ struct FontGlyphs : IFontGlyphBuilder
 		codes[code] = ArrayGlyph{ 0,0,0 };
 	}
 
+	void AddCodePoint(char32_t codePoint) override
+	{
+		if (IsValidCodePoint(codePoint))
+		{
+			codes[codePoint] = ArrayGlyph{ 0,0,0,0 };
+		}
+	}
+
 	int32 ComputeMaxABCWidth(HDC hDC, bool isFixedWidth)
 	{
 		int32 width = 0;
@@ -112,7 +140,24 @@ struct FontGlyphs : IFontGlyphBuilder
 			ABC abc;
 
 			char32_t i = it.first;
-			if (isFixedWidth)
+			if (i > 0xFFFF)
+			{
+				// The width functions take single UTF-16 units, so a code point beyond the Basic Multilingual Plane is measured as its surrogate pair, with no overhang
+				wchar_t units[2];
+				int nUnits = ToUTF16(i, units);
+				SIZE span{ 0, 0 };
+				if (!GetTextExtentPoint32W(hDC, units, nUnits, &span))
+				{
+					span.cx = 0;
+				}
+
+				it.second.A = 0;
+				it.second.B = span.cx;
+				it.second.C = 0;
+
+				width = max(width, (int32)span.cx);
+			}
+			else if (isFixedWidth)
 			{
 				INT charWidth = 0;
 				if (!GetCharWidth32W(hDC, (UINT)i, (UINT)i, &charWidth))
@@ -291,6 +336,11 @@ struct WindowsArrayFont : IArrayFontSupervisor
 		return this->operator[]((char32_t)(uint32)unicode);
 	}
 
+	bool HasGlyph(char32_t codePoint) const override
+	{
+		return glyphs.codes.find(codePoint) != glyphs.codes.end();
+	}
+
 	const ArrayGlyph& operator[](char32_t unicode) override
 	{
 		auto i = glyphs.codes.find((uint32)unicode);
@@ -315,8 +365,16 @@ struct WindowsArrayFont : IArrayFontSupervisor
 	void GenerateImage(const char32_t charCode, Imaging::IImagePopulator<GRAYSCALE>& populator) override
 	{
 		wchar_t text[2] = { 0,0 };
-		// A single UTF-16 unit holds the whole Basic Multilingual Plane. Code points above it would need a surrogate pair, so they draw the default character
-		text[0] = charCode > 0xFFFF ? (wchar_t) DEFAULT_CHAR : (wchar_t) charCode;
+		// A code point beyond the Basic Multilingual Plane is drawn from its surrogate pair. Anything that is not a code point draws the default character
+		int nUnits = 1;
+		if (IsValidCodePoint(charCode))
+		{
+			nUnits = ToUTF16(charCode, text);
+		}
+		else
+		{
+			text[0] = (wchar_t)DEFAULT_CHAR;
+		}
 
 		RECT rect{ 0, 0, width, metrics.height };
 
@@ -340,7 +398,7 @@ struct WindowsArrayFont : IArrayFontSupervisor
 			rect.left += -A;
 		}
 
-		DrawTextW(hMemDC, text, 1, &rect, DT_BOTTOM | DT_LEFT | DT_NOCLIP | DT_SINGLELINE | DT_NOPREFIX);
+		DrawTextW(hMemDC, text, nUnits, &rect, DT_BOTTOM | DT_LEFT | DT_NOCLIP | DT_SINGLELINE | DT_NOPREFIX);
 
 		BITMAPINFO info = { 0 };
 		info.bmiHeader.biSize = sizeof(info.bmiHeader);

@@ -98,10 +98,10 @@ struct HQFonts : IHQFontsSupervisor, Fonts::IArrayFontSet
 
 	void AddUnicode32Char(int32 unicodeValue) override
 	{
-		// Glyphs are drawn from a single UTF-16 unit, so the whole Basic Multilingual Plane is supported
-		if (unicodeValue < 0 || unicodeValue > 0x0000FFFF)
+		// Any code point is supported, those beyond the Basic Multilingual Plane being drawn from their surrogate pairs. Surrogates themselves are not characters
+		if (unicodeValue < 0 || unicodeValue > 0x10FFFF || (unicodeValue >= 0xD800 && unicodeValue <= 0xDFFF))
 		{
-			Throw(0, "%s: Unicode character values must be between 0 and 0xFFFF", __ROCOCO_FUNCTION__);
+			Throw(0, "%s: Unicode character values must be between 0 and 0x10FFFF, and not surrogates (0xD800 to 0xDFFF). The value was 0x%X", __ROCOCO_FUNCTION__, unicodeValue);
 		}
 
 		glyphs.insert((uint32)unicodeValue);
@@ -111,15 +111,12 @@ struct HQFonts : IHQFontsSupervisor, Fonts::IArrayFontSet
 	{
 		if (s.length <= 0 || s.buffer == nullptr) return;
 
-		// The string is UTF-8, so add each code point rather than each byte. Code points beyond the Basic Multilingual Plane have no glyph and render as the default character, so they are skipped
+		// The string is UTF-8, so add each code point rather than each byte
 		const char* end = s.buffer + s.length;
 		for (const char* p = s.buffer; p < end; )
 		{
 			char32_t codePoint = ReadUTF8CodePoint(p, end);
-			if (codePoint <= 0xFFFF)
-			{
-				AddUnicode32Char((int32)codePoint);
-			}
+			AddUnicode32Char((int32)codePoint);
 		}
 	}
 
@@ -132,6 +129,12 @@ struct HQFonts : IHQFontsSupervisor, Fonts::IArrayFontSet
 
 		for (int32 i = unicodeStartChar; i <= unicodeEndChar; ++i)
 		{
+			// A range may span the surrogates, which are not characters, so they are skipped rather than rejected
+			if (i >= 0xD800 && i <= 0xDFFF)
+			{
+				continue;
+			}
+
 			AddUnicode32Char(i);
 		}
 	}
@@ -161,7 +164,7 @@ struct HQFonts : IHQFontsSupervisor, Fonts::IArrayFontSet
 	{
 		for (auto c : glyphs)
 		{
-			builder.AddGlyph((wchar_t)c);
+			builder.AddCodePoint(c);
 		}
 	}
 };

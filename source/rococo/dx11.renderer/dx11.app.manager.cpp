@@ -18,6 +18,7 @@
 
 #include <vector>
 #include <string.h>
+#include <rococo.strings.h>
 
 namespace ANON
 {
@@ -162,7 +163,9 @@ namespace ANON
 			WCHAR buffer[4] = { 0,0,0,0 };
 			UINT flags = 0;
 			int charsRead = ToUnicodeEx(virtualKeyCode, scancode, keystate, buffer, 4, flags, layout);
-			return (charsRead == 1) ? buffer[0] : 0;
+
+			// A character beyond the Basic Multilingual Plane arrives as a surrogate pair, two UTF-16 units
+			return (int32)Strings::SingleUTF16CodePoint(buffer, charsRead);
 		}
 
 		static inline bool IsDown(int vkCode)
@@ -268,7 +271,9 @@ namespace ANON
 			WCHAR buffer[4] = { 0,0,0,0 };
 			UINT flags = 0;
 			int charsRead = ToUnicodeEx(virtualKeyCode, scancode, keystate, buffer, 4, flags, layout);
-			return (charsRead == 1) ? buffer[0] : 0;
+
+			// A character beyond the Basic Multilingual Plane arrives as a surrogate pair, two UTF-16 units
+			return (int32)Strings::SingleUTF16CodePoint(buffer, charsRead);
 		}
 
 		void OnKeyboardEvent(const RAWKEYBOARD& rawKey, HKL hKeyboardLayout) override

@@ -37,6 +37,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <vector>
+#include <rococo.strings.h>
 
 using namespace Rococo;
 using namespace Rococo::GR;
@@ -226,7 +227,8 @@ namespace GRANON
 	};
 
 	// GUI text is UTF-8, so it is converted to UTF-16 for the W GDI functions. The A functions would read it in the ANSI code page and garble anything outside ASCII
-	// Malformed UTF-8 becomes U+FFFD. Short text uses the inline buffer, long text the heap
+	// Code points beyond the Basic Multilingual Plane become surrogate pairs and malformed UTF-8 becomes U+FFFD, decoded as Strings::ReadUTF8CodePoint decodes it,
+	// so a UTF-8 caret offset maps to a UTF-16 index with Strings::UTF8ToUTF16. Short text uses the inline buffer, long text the heap
 	struct UTF16Text
 	{
 		wchar_t inlineBuffer[256];
@@ -241,25 +243,22 @@ namespace GRANON
 				return;
 			}
 
-			int nWideChars = MultiByteToWideChar(CP_UTF8, 0, text.buffer, text.length, nullptr, 0);
+			int32 nWideChars = Strings::UTF8ToUTF16(text.buffer, text.length, nullptr, 0);
 			if (nWideChars <= 0)
 			{
 				return;
 			}
 
 			wchar_t* target = inlineBuffer;
-			if (nWideChars > (int)(sizeof(inlineBuffer) / sizeof(wchar_t)))
+			if (nWideChars > (int32)(sizeof(inlineBuffer) / sizeof(wchar_t)))
 			{
 				heapBuffer.resize((size_t)nWideChars);
 				target = heapBuffer.data();
 			}
 
-			int nConverted = MultiByteToWideChar(CP_UTF8, 0, text.buffer, text.length, target, nWideChars);
-			if (nConverted > 0)
-			{
-				buffer = target;
-				length = nConverted;
-			}
+			int32 nConverted = Strings::UTF8ToUTF16(text.buffer, text.length, target, nWideChars);
+			buffer = target;
+			length = nConverted;
 		}
 
 		UTF16Text(const UTF16Text&) = delete;
@@ -1135,46 +1134,57 @@ namespace GRANON
 
 			SelectFont(custodian, fontId, paintDC);
 
-			TEXTMETRICA tm;
-			GetTextMetricsA(paintDC, &tm);
+			TEXTMETRICW tm;
+			GetTextMetricsW(paintDC, &tm);
+
+			// The text is UTF-8 and the caret a byte offset at a code point boundary. GDI is given UTF-16, so the caret is mapped to the UTF-16 index of its code point,
+			// and the caret spans the whole code point at the caret, which is two UTF-16 units for a surrogate pair
+			UTF16Text wideText(text);
 
 			int caretLeftColumn = 0;
 			int caretRightColumn = 0;
 
-			SIZE textSpan;
-			GetTextExtentPoint32A(paintDC, text, text.length, &textSpan);
-
-			if (caret.CaretPos == 0)
+			SIZE textSpan{ 0, 0 };
+			if (wideText.length > 0 && !GetTextExtentPoint32W(paintDC, wideText.buffer, wideText.length, &textSpan))
 			{
-				caretLeftColumn = 0;
-
-				SIZE textSpanFirstChar;
-				GetTextExtentPoint32A(paintDC, text, 1, &textSpanFirstChar);
-				caretRightColumn = textSpanFirstChar.cx;
+				textSpan = { 0, 0 };
 			}
-			else if (caret.CaretPos < 0 || caret.CaretPos >= text.length)
+
+			int32 textLength = text.buffer != nullptr ? max(0, text.length) : 0;
+
+			if (caret.CaretPos < 0 || caret.CaretPos >= textLength)
 			{
 				// Caret is at the end
 				caretLeftColumn = textSpan.cx;
 
 				SIZE textSpanA;
 				// Caret is the span of the glyph 'A'
-				if (GetTextExtentPoint32A(paintDC, "A", 1, &textSpanA))
+				if (GetTextExtentPoint32W(paintDC, L"A", 1, &textSpanA))
 				{
 					caretRightColumn = caretLeftColumn + textSpanA.cx;
 				}
 			}
 			else
 			{
-				SIZE textSpanAtCaret;
-				if (GetTextExtentPoint32A(paintDC, text, caret.CaretPos, &textSpanAtCaret))
+				int32 caretByte = Strings::AlignUTF8Offset(text.buffer, textLength, caret.CaretPos);
+				int32 nextByte = Strings::MoveUTF8Offset(text.buffer, textLength, caretByte, 1);
+				int32 caretIndex = Strings::UTF8ToUTF16(text.buffer, caretByte, nullptr, 0);
+				int32 nextIndex = Strings::UTF8ToUTF16(text.buffer, nextByte, nullptr, 0);
 
-				caretLeftColumn = textSpanAtCaret.cx;
-				
+				SIZE textSpanAtCaret{ 0, 0 };
+				if (caretIndex > 0 && GetTextExtentPoint32W(paintDC, wideText.buffer, caretIndex, &textSpanAtCaret))
+				{
+					caretLeftColumn = textSpanAtCaret.cx;
+				}
+
 				SIZE textSpanAfterCaret;
-				if (GetTextExtentPoint32A(paintDC, text, caret.CaretPos + 1, &textSpanAfterCaret))
+				if (GetTextExtentPoint32W(paintDC, wideText.buffer, nextIndex, &textSpanAfterCaret))
 				{
 					caretRightColumn = textSpanAfterCaret.cx;
+				}
+				else
+				{
+					caretRightColumn = caretLeftColumn;
 				}
 			}
 
@@ -1237,7 +1247,7 @@ namespace GRANON
 				caretRightColumn += halfWidth - textSpan.cx / 2;
 			}
 
-			DrawTextA(paintDC, text, text.length, &rect, format);
+			DrawTextW(paintDC, wideText.buffer, wideText.length, &rect, format);
 
 			SetTextColor(paintDC, oldColour);
 
@@ -2232,7 +2242,8 @@ namespace GRANON
 			WCHAR buffer[4] = { 0,0,0,0 };
 			UINT flags = 0;
 			int charsRead = ToUnicodeEx(virtualKeyCode, scancode, keystate, buffer, 4, flags, layout);
-			return (charsRead == 1) ? buffer[0] : 0;
+			// A character beyond the Basic Multilingual Plane arrives as a surrogate pair, two UTF-16 units
+			return (int32)Strings::SingleUTF16CodePoint(buffer, charsRead);
 		}
 
 		std::vector<uint8> rawInputBuffer;

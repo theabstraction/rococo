@@ -14,6 +14,9 @@ namespace Rococo::Graphics::Fonts
 	{
 		virtual void AddGlyph(wchar_t code) = 0;
 		virtual void AddGlyph(unsigned char asciiValue) = 0;
+
+		// Adds any Unicode code point, including those beyond the Basic Multilingual Plane, which one wchar_t cannot hold. Surrogates and values above 0x10FFFF are ignored
+		virtual void AddCodePoint(char32_t codePoint) = 0;
 	};
 
 	struct ArrayGlyph
@@ -51,6 +54,9 @@ namespace Rococo::Graphics::Fonts
 		virtual const ArrayGlyph& operator[](unsigned char) = 0;
 		virtual const ArrayGlyph& operator[](wchar_t) = 0;
 		virtual const ArrayGlyph& operator[](char32_t) = 0;
+
+		// True if the code point is in the glyph set. The operator[] overloads return the default glyph, '?', for a code point that is not
+		[[nodiscard]] virtual bool HasGlyph(char32_t codePoint) const = 0;
 
 		virtual const ArrayFontMetrics& Metrics() const = 0;
 

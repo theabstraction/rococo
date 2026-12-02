@@ -709,8 +709,226 @@ void TestReadUTF8CodePoint(IGRSystem& gr, IGRRenderContext& rc)
 	}
 }
 
+// Compares the edit box text, as bytes, with the expected UTF-8
+static void ExpectEditText(IGRWidgetEditBox& editBox, const char* expected, cstr what)
+{
+	char text[64];
+	int32 size = editBox.GetTextAndLength(text, (int32) sizeof text);
+	int32 expectedLength = (int32)strlen(expected);
+	if (size != expectedLength + 1 || memcmp(text, expected, (size_t)expectedLength + 1) != 0)
+	{
+		char hex[256];
+		StackStringBuilder sb(hex, sizeof hex);
+		for (int32 i = 0; i + 1 < size && i < (int32) sizeof text; i++)
+		{
+			sb.AppendFormat("%2.2X ", (uint32)(uint8)text[i]);
+		}
+		Throw(0, "%s: expected %d bytes of UTF-8, but the edit box holds %d bytes: %s", what, expectedLength, size - 1, hex);
+	}
+}
+
+// Typed characters beyond ASCII are stored as UTF-8, and the caret is a byte offset that lands after each whole code point, including one beyond the Basic Multilingual Plane
+void TestEditBoxTypesUnicodeAsUTF8(IGRSystem& gr, IGRInputDriver& driver)
+{
+	auto& client = PrepTestFrame(gr, "UnicodeTyping");
+	auto& column = AddConstantDivision(client.Widget(), { 300, 200 });
+	column.Panel().SetLayoutDirection(ELayoutDirection::TopToBottom);
+	auto& editBox = AddEditBox(column.Widget(), "Editor");
+
+	driver.WaitFrames(1);
+	driver.Click(Centre(editBox.Panel()));
+	ExpectFocus(gr, editBox.Panel(), "Clicking the edit box focuses it");
+
+	driver.TypeText("a");
+	driver.KeyPress(0, 0xE9);    // e acute, two bytes
+	ExpectInt(DebugInt(editBox.Panel(), "car"), 3, "Caret after typing a and e-acute");
+	driver.KeyPress(0, 0x20AC);  // euro sign, three bytes
+	driver.KeyPress(0, 0x1F600); // grinning face, four bytes, a surrogate pair in UTF-16
+
+	ExpectEditText(editBox, "a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80", "Text after typing a, e-acute, euro and an emoji");
+	ExpectInt(DebugInt(editBox.Panel(), "car"), 10, "Caret after typing a, e-acute, euro and an emoji");
+
+	// Control characters, lone surrogates and values beyond Unicode are not text
+	driver.KeyPress(0, 0x7F);
+	driver.KeyPress(0, 0x85);
+	driver.KeyPress(0, 0xD800);
+	driver.KeyPress(0, 0x110000);
+	ExpectInt(DebugInt(editBox.Panel(), "len"), 10, "Length after keys that carry no text");
+}
+
+// The arrow keys, backspace and delete move over and remove whole code points, never part of one
+void TestEditBoxCaretMovesByCodePoint(IGRSystem& gr, IGRInputDriver& driver)
+{
+	auto& client = PrepTestFrame(gr, "CodePointCaret");
+	auto& column = AddConstantDivision(client.Widget(), { 300, 200 });
+	column.Panel().SetLayoutDirection(ELayoutDirection::TopToBottom);
+	auto& editBox = AddEditBox(column.Widget(), "Editor");
+	auto& panel = editBox.Panel();
+
+	driver.WaitFrames(1);
+	driver.Click(Centre(panel));
+	ExpectFocus(gr, panel, "Clicking the edit box focuses it");
+
+	// a (1 byte), e-acute (2 bytes), grinning face (4 bytes), b (1 byte)
+	editBox.SetText("a\xC3\xA9\xF0\x9F\x98\x80" "b");
+	ExpectInt(DebugInt(panel, "car"), 8, "Caret after SetText");
+
+	driver.KeyPress(VKCode_LEFT);
+	ExpectInt(DebugInt(panel, "car"), 7, "Caret after one left arrow");
+	driver.KeyPress(VKCode_LEFT);
+	ExpectInt(DebugInt(panel, "car"), 3, "Caret after two left arrows, before the emoji");
+	driver.KeyPress(VKCode_LEFT);
+	ExpectInt(DebugInt(panel, "car"), 1, "Caret after three left arrows, before the e-acute");
+	driver.KeyPress(VKCode_RIGHT);
+	ExpectInt(DebugInt(panel, "car"), 3, "Caret after a right arrow, after the e-acute");
+
+	driver.KeyPress(VKCode_BACKSPACE);
+	ExpectEditText(editBox, "a\xF0\x9F\x98\x80" "b", "Text after backspacing the e-acute");
+	ExpectInt(DebugInt(panel, "car"), 1, "Caret after backspacing the e-acute");
+
+	driver.KeyPress(VKCode_DELETE);
+	ExpectEditText(editBox, "ab", "Text after deleting the emoji");
+	ExpectInt(DebugInt(panel, "car"), 1, "Caret after deleting the emoji");
+
+	driver.KeyPress(VKCode_END);
+	ExpectInt(DebugInt(panel, "car"), 2, "Caret after end");
+	driver.KeyPress(VKCode_HOME);
+	ExpectInt(DebugInt(panel, "car"), 0, "Caret after home");
+}
+
+// SetText truncates at a code point boundary, and a typed code point that does not fit is not stored in part
+void TestEditBoxCapacityKeepsWholeCodePoints(IGRSystem& gr, IGRInputDriver& driver)
+{
+	auto& client = PrepTestFrame(gr, "CodePointCapacity");
+	auto& column = AddConstantDivision(client.Widget(), { 300, 200 });
+	column.Panel().SetLayoutDirection(ELayoutDirection::TopToBottom);
+
+	// Capacity 5 holds four bytes and the terminating nul
+	auto& editBox = CreateEditBox(column.Widget(), nullptr, 5);
+	editBox.Panel().SetExpandToParentHorizontally().SetConstantHeight(30).SetDesc("Editor");
+	auto& panel = editBox.Panel();
+
+	driver.WaitFrames(1);
+	driver.Click(Centre(panel));
+	ExpectFocus(gr, panel, "Clicking the edit box focuses it");
+
+	editBox.SetText("a\xC3\xA9\xF0\x9F\x98\x80");
+	ExpectEditText(editBox, "a\xC3\xA9", "SetText that would split the emoji");
+	ExpectInt(DebugInt(panel, "car"), 3, "Caret after the truncated SetText");
+
+	driver.KeyPress(0, 0xE9);
+	ExpectEditText(editBox, "a\xC3\xA9", "Typing an e-acute with one byte free");
+
+	driver.KeyPress(0, 'z');
+	ExpectEditText(editBox, "a\xC3\xA9z", "Typing z with one byte free");
+}
+
+// The UTF-8 caret helpers, and the UTF-16 conversion the GDI host uses for the wide API calls
+void TestUTF8CaretHelpers(IGRSystem& gr, IGRRenderContext& rc)
+{
+	UNUSED(gr);
+	UNUSED(rc);
+
+	// a (1), e-acute (2), grinning face (4), stray continuation byte (1), b (1)
+	const char text[] = "a\xC3\xA9\xF0\x9F\x98\x80\x80" "b";
+	const int32 length = (int32) sizeof(text) - 1;
+	ExpectInt(length, 9, "Test text length");
+
+	ExpectInt(MoveUTF8Offset(text, length, 0, 1), 1, "Move right from 0");
+	ExpectInt(MoveUTF8Offset(text, length, 1, 1), 3, "Move right over the e-acute");
+	ExpectInt(MoveUTF8Offset(text, length, 3, 1), 7, "Move right over the emoji");
+	ExpectInt(MoveUTF8Offset(text, length, 7, 1), 8, "Move right over the stray byte");
+	ExpectInt(MoveUTF8Offset(text, length, 8, 5), 9, "Move right past the end clamps");
+	ExpectInt(MoveUTF8Offset(text, length, 9, -2), 7, "Move left twice from the end");
+	ExpectInt(MoveUTF8Offset(text, length, 7, -1), 3, "Move left over the emoji");
+	ExpectInt(MoveUTF8Offset(text, length, 3, -100), 0, "Move left past the start clamps");
+	ExpectInt(MoveUTF8Offset(text, length, 5, 0), 3, "A zero move from inside the emoji goes to its start");
+	ExpectInt(MoveUTF8Offset(text, length, 5, 1), 7, "Move right from inside the emoji");
+	ExpectInt(MoveUTF8Offset(text, length, -4, 1), 1, "Move right from a negative offset");
+
+	ExpectInt(AlignUTF8Offset(text, length, 2), 1, "Align inside the e-acute");
+	ExpectInt(AlignUTF8Offset(text, length, 6), 3, "Align inside the emoji");
+	ExpectInt(AlignUTF8Offset(text, length, 7), 7, "Align on a boundary");
+	ExpectInt(AlignUTF8Offset(text, length, 100), 9, "Align beyond the end");
+
+	char out[4];
+	ExpectInt(EncodeUTF8(0x41, out), 1, "Encode A");
+	ExpectInt((uint8)out[0], 0x41, "Encode A byte");
+	ExpectInt(EncodeUTF8(0xE9, out), 2, "Encode e-acute");
+	ExpectInt(memcmp(out, "\xC3\xA9", 2), 0, "Encode e-acute bytes");
+	ExpectInt(EncodeUTF8(0x20AC, out), 3, "Encode euro");
+	ExpectInt(memcmp(out, "\xE2\x82\xAC", 3), 0, "Encode euro bytes");
+	ExpectInt(EncodeUTF8(0x1F600, out), 4, "Encode emoji");
+	ExpectInt(memcmp(out, "\xF0\x9F\x98\x80", 4), 0, "Encode emoji bytes");
+	ExpectInt(EncodeUTF8(0xD800, out), 3, "Encode a surrogate as U+FFFD");
+	ExpectInt(memcmp(out, "\xEF\xBF\xBD", 3), 0, "Encode a surrogate as U+FFFD bytes");
+	ExpectInt(EncodeUTF8(0x110000, out), 3, "Encode beyond Unicode as U+FFFD");
+
+	wchar_t wide[16];
+	int32 nWide = UTF8ToUTF16(text, length, wide, 16);
+	ExpectInt(nWide, 6, "UTF-16 units for a, e-acute, emoji pair, U+FFFD and b");
+	ExpectInt(wide[0], 'a', "UTF-16 unit 0");
+	ExpectInt(wide[1], 0xE9, "UTF-16 unit 1");
+	ExpectInt(wide[2], 0xD83D, "UTF-16 high surrogate");
+	ExpectInt(wide[3], 0xDE00, "UTF-16 low surrogate");
+	ExpectInt(wide[4], 0xFFFD, "UTF-16 replacement for the stray byte");
+	ExpectInt(wide[5], 'b', "UTF-16 unit 5");
+
+	ExpectInt(UTF8ToUTF16(text, 3, nullptr, 0), 2, "UTF-16 index of the caret after the e-acute");
+	ExpectInt(UTF8ToUTF16(text, 7, nullptr, 0), 4, "UTF-16 index of the caret after the emoji");
+	ExpectInt(UTF8ToUTF16(text, length, wide, 3), 6, "A short output buffer still reports the full length");
+
+	const wchar_t* p = wide;
+	const wchar_t* end = wide + nWide;
+	ExpectInt((int32)ReadUTF16CodePoint(p, end), 'a', "Read UTF-16 a");
+	ExpectInt((int32)ReadUTF16CodePoint(p, end), 0xE9, "Read UTF-16 e-acute");
+	ExpectInt((int32)ReadUTF16CodePoint(p, end), 0x1F600, "Read UTF-16 surrogate pair");
+	ExpectInt((int32)(p - wide), 4, "Reading a pair advances two units");
+
+	const wchar_t lone[2] = { (wchar_t)0xD83D, L'x' };
+	const wchar_t* q = lone;
+	ExpectInt((int32)ReadUTF16CodePoint(q, lone + 2), 0xFFFD, "Lone high surrogate");
+	ExpectInt((int32)(q - lone), 1, "A lone surrogate advances one unit");
+	ExpectInt((int32)ReadUTF16CodePoint(q, lone + 2), 'x', "Unit after a lone surrogate");
+
+	// The characters a key produces, as ToUnicodeEx returns them
+	const wchar_t pair[2] = { (wchar_t)0xD83D, (wchar_t)0xDE00 };
+	const wchar_t two[2] = { L'a', L'b' };
+	ExpectInt((int32)SingleUTF16CodePoint(L"a", 1), 'a', "One UTF-16 unit is one code point");
+	ExpectInt((int32)SingleUTF16CodePoint(pair, 2), 0x1F600, "A surrogate pair is one code point");
+	ExpectInt((int32)SingleUTF16CodePoint(pair, 1), 0, "A lone high surrogate is no code point");
+	ExpectInt((int32)SingleUTF16CodePoint(two, 2), 0, "Two characters are not one code point");
+	ExpectInt((int32)SingleUTF16CodePoint(two, 0), 0, "No characters");
+	ExpectInt((int32)SingleUTF16CodePoint(two, -1), 0, "ToUnicodeEx returns -1 for a dead key");
+}
+
+// The command line fonts give every code point one glyph, as a real font does, so the span of UTF-8 text does not depend on how many bytes encode it
+void TestCmdLineSpanCountsCodePoints(IGRSystem& gr, IGRRenderContext& rc)
+{
+	UNUSED(rc);
+
+	FontSpec spec;
+	spec.FontName = "Tahoma";
+	spec.CharHeight = 20;
+	GRFontId fontId = gr.Fonts().BindFontId(spec);
+
+	Vec2i ascii = gr.Fonts().EvaluateMinimalSpan(fontId, "ae"_fstring, { 0, 0 });
+	Vec2i accented = gr.Fonts().EvaluateMinimalSpan(fontId, fstring{ "a\xC3\xA9", 3 }, { 0, 0 });
+	Vec2i emoji = gr.Fonts().EvaluateMinimalSpan(fontId, fstring{ "a\xF0\x9F\x98\x80", 5 }, { 0, 0 });
+
+	ExpectInt(accented.x, ascii.x, "Span of a and e-acute compared with a and e");
+	ExpectInt(emoji.x, ascii.x, "Span of a and an emoji compared with a and e");
+}
+
 void RunTests()
 {
+	// Regression tests for the UTF-8 edit box and font fixes, registered first
+	RunInputTest("TestEditBoxTypesUnicodeAsUTF8", TestEditBoxTypesUnicodeAsUTF8);
+	RunInputTest("TestEditBoxCaretMovesByCodePoint", TestEditBoxCaretMovesByCodePoint);
+	RunInputTest("TestEditBoxCapacityKeepsWholeCodePoints", TestEditBoxCapacityKeepsWholeCodePoints);
+	RunLayoutTest("TestUTF8CaretHelpers", TestUTF8CaretHelpers);
+	RunLayoutTest("TestCmdLineSpanCountsCodePoints", TestCmdLineSpanCountsCodePoints);
+
 	// Regression tests for the GUI fixes, registered first
 	RunInputTest("TestSplitterDragFromZeroIsCancelledByNextDown", TestSplitterDragFromZeroIsCancelledByNextDown);
 	RunInputTest("TestScrollerNegativePositionMovesToEnd", TestScrollerNegativePositionMovesToEnd);

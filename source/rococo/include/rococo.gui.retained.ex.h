@@ -37,10 +37,16 @@ namespace Rococo::Gui
 	ROCOCO_GUI_RETAINED_API IGRSystemSupervisor* CreateGRSystem(GRConfig& config, IGRCustodian& custodian);
 
 	// Implemented by an editor widget, IGRCustodian will map key events to the method calls here to adjust the content of an editor 
+	// The text is UTF-8. CaretPos is a byte offset into it, always at a code point boundary, and AddToCaretPos moves it by whole code points
 	ROCOCO_INTERFACE IGREditorMicromanager
 	{
 		virtual void AddToCaretPos(int32 delta) = 0;
+
+		// Inserts the code point of the same value as c, so 0x80 to 0xFF are Latin-1 characters, not bytes of UTF-8
 		virtual void AppendCharAtCaret(char c) = 0;
+
+		// Inserts the code point as UTF-8, or nothing if the whole encoding does not fit
+		virtual void AppendCodePointAtCaret(char32_t codePoint) = 0;
 		virtual void BackspaceAtCaret() = 0;
 		virtual int32 CaretPos() const = 0;
 		virtual void DeleteAtCaret() = 0;

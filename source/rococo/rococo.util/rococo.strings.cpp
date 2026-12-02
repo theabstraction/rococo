@@ -1849,4 +1849,197 @@ namespace Rococo::Strings
 		p += 1 + nContinuationBytes;
 		return codePoint;
 	}
+
+	// Counts the code points in text[0, byteOffset), as ReadUTF8CodePoint decodes them. If byteOffset is inside a code point, that code point is not counted and boundary receives the offset of its start
+	static int32 CountUTF8CodePoints(const char* text, int32 length, int32 byteOffset, int32& boundary)
+	{
+		const char* p = text;
+		const char* end = text + length;
+		const char* target = text + byteOffset;
+		int32 count = 0;
+
+		while (p < end)
+		{
+			const char* start = p;
+			ReadUTF8CodePoint(p, end);
+			if (p > target)
+			{
+				boundary = (int32)(start - text);
+				return count;
+			}
+			count++;
+		}
+
+		boundary = length;
+		return count;
+	}
+
+	ROCOCO_API int32 AlignUTF8Offset(const char* text, int32 length, int32 byteOffset)
+	{
+		if (text == nullptr || length <= 0 || byteOffset <= 0)
+		{
+			return 0;
+		}
+
+		if (byteOffset >= length)
+		{
+			return length;
+		}
+
+		int32 boundary = 0;
+		CountUTF8CodePoints(text, length, byteOffset, boundary);
+		return boundary;
+	}
+
+	ROCOCO_API int32 MoveUTF8Offset(const char* text, int32 length, int32 byteOffset, int32 codePointDelta)
+	{
+		if (text == nullptr || length <= 0)
+		{
+			return 0;
+		}
+
+		byteOffset = byteOffset < 0 ? 0 : (byteOffset > length ? length : byteOffset);
+
+		int32 boundary = 0;
+		int32 index = CountUTF8CodePoints(text, length, byteOffset, boundary);
+
+		// Work in 64 bits, so that a huge delta, as home and end use, cannot overflow
+		int64 targetIndex = (int64)index + (int64)codePointDelta;
+		if (targetIndex <= 0)
+		{
+			return 0;
+		}
+
+		const char* p = text;
+		const char* end = text + length;
+		for (int64 i = 0; i < targetIndex && p < end; i++)
+		{
+			ReadUTF8CodePoint(p, end);
+		}
+
+		return (int32)(p - text);
+	}
+
+	ROCOCO_API int32 EncodeUTF8(char32_t codePoint, char output[4])
+	{
+		if (codePoint > 0x10FFFF || (codePoint >= 0xD800 && codePoint <= 0xDFFF))
+		{
+			codePoint = 0xFFFD;
+		}
+
+		if (codePoint < 0x80)
+		{
+			output[0] = (char)codePoint;
+			return 1;
+		}
+
+		if (codePoint < 0x800)
+		{
+			output[0] = (char)(0xC0 | (codePoint >> 6));
+			output[1] = (char)(0x80 | (codePoint & 0x3F));
+			return 2;
+		}
+
+		if (codePoint < 0x10000)
+		{
+			output[0] = (char)(0xE0 | (codePoint >> 12));
+			output[1] = (char)(0x80 | ((codePoint >> 6) & 0x3F));
+			output[2] = (char)(0x80 | (codePoint & 0x3F));
+			return 3;
+		}
+
+		output[0] = (char)(0xF0 | (codePoint >> 18));
+		output[1] = (char)(0x80 | ((codePoint >> 12) & 0x3F));
+		output[2] = (char)(0x80 | ((codePoint >> 6) & 0x3F));
+		output[3] = (char)(0x80 | (codePoint & 0x3F));
+		return 4;
+	}
+
+	ROCOCO_API char32_t ReadUTF16CodePoint(const wchar_t*& p, const wchar_t* end)
+	{
+		const char32_t REPLACEMENT_CHARACTER = 0xFFFD;
+
+		if (p >= end)
+		{
+			return REPLACEMENT_CHARACTER;
+		}
+
+		const char32_t unit = (char32_t)(uint16)*p;
+		if (unit < 0xD800 || unit > 0xDFFF)
+		{
+			p++;
+			return unit;
+		}
+
+		if (unit <= 0xDBFF && end - p >= 2)
+		{
+			const char32_t low = (char32_t)(uint16)p[1];
+			if (low >= 0xDC00 && low <= 0xDFFF)
+			{
+				p += 2;
+				return 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
+			}
+		}
+
+		// A low surrogate without a high surrogate, or a high surrogate without a low one
+		p++;
+		return REPLACEMENT_CHARACTER;
+	}
+
+	ROCOCO_API int32 UTF8ToUTF16(const char* text, int32 length, wchar_t* output, int32 capacity)
+	{
+		if (text == nullptr || length <= 0)
+		{
+			return 0;
+		}
+
+		if (output == nullptr || capacity < 0)
+		{
+			capacity = 0;
+		}
+
+		int32 nUnits = 0;
+
+		const char* end = text + length;
+		for (const char* p = text; p < end; )
+		{
+			char32_t codePoint = ReadUTF8CodePoint(p, end);
+			if (codePoint >= 0x10000)
+			{
+				char32_t v = codePoint - 0x10000;
+				if (nUnits + 1 < capacity)
+				{
+					output[nUnits] = (wchar_t)(0xD800 + (v >> 10));
+					output[nUnits + 1] = (wchar_t)(0xDC00 + (v & 0x3FF));
+				}
+				nUnits += 2;
+			}
+			else
+			{
+				if (nUnits < capacity)
+				{
+					output[nUnits] = (wchar_t)codePoint;
+				}
+				nUnits++;
+			}
+		}
+
+		return nUnits;
+	}
+
+	ROCOCO_API char32_t SingleUTF16CodePoint(const wchar_t* units, int32 count)
+	{
+		if (units == nullptr || count <= 0 || count > 2)
+		{
+			return 0;
+		}
+
+		const wchar_t* p = units;
+		const wchar_t* end = units + count;
+		char32_t codePoint = ReadUTF16CodePoint(p, end);
+
+		// A lone surrogate decodes as U+FFFD, which is not what the key produced
+		bool isReplacement = codePoint == 0xFFFD && (uint16)units[0] != 0xFFFD;
+		return (p == end && !isReplacement) ? codePoint : 0;
+	}
 }
