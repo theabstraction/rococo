@@ -241,6 +241,7 @@
     <ClInclude Include="..\..\source\rococo\rococo.audio\Audio.sxh.inl" />
     <ClInclude Include="..\..\source\rococo\rococo.audio\Audio_declarations.sxh.h" />
     <ClInclude Include="..\..\source\rococo\rococo.audio\config.xc.sexml" />
+    <ClInclude Include="..\..\source\rococo\rococo.audio\rococo.audio.internal.h" />
     <ClInclude Include="..\..\source\rococo\rococo.audio\rococo.audio.types.h" />
   </ItemGroup>
   <ItemGroup>
@@ -262,6 +263,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.audio\rococo.audio.player.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.audio\rococo.audio.sample.database.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.audio\rococo.audio.streamer.stereo.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.audio\rococo.audio.tests.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.audio\rococo.audio.X2.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.audio\rococo.audio.X3D.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.audio\rococo.mp3.win32.cpp" />

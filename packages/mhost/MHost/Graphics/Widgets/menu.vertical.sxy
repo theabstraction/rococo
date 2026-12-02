@@ -10,9 +10,9 @@
 (using Sys.Type.Strings)
 
 (struct QuadColour
-	(Int32 fontColour)
-	(Int32 backColour)
-	(Int32 tl tr bl br)
+	(RGBAb fontColour)
+	(RGBAb backColour)
+	(RGBAb tl tr bl br)
 )
 
 (alias QuadColour $.QuadColour)

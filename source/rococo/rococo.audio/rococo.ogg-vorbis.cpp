@@ -7,6 +7,9 @@
 
 #include <vorbis/vorbisfile.h>
 
+#include "rococo.audio.internal.h"
+
+#include <string.h>
 #include <vector>
 
 using namespace Rococo;
@@ -16,7 +19,7 @@ using namespace Rococo::Strings;
 
 namespace AudioAnon
 {
-	class OggVorbisFile
+	class OggVorbisFile: public Internal::IPCMChunkSource
 	{
 		size_t encodedLength;
 		const uint8* encodedData;
@@ -180,11 +183,21 @@ namespace AudioAnon
 			case 0: /* EOF */
 				break;
 			default:
+				if (result < 0)
+				{
+					// OV_EREAD, OV_EFAULT and the like. Returning them would be read as a byte count
+					Throw((int32) result, "ov_read failed with error %ld", result);
+				}
 				break;
 			}
 
 			int bytesRead = result;
 			return bytesRead;
+		}
+
+		int ReadChunk(char* buffer, int capacity) override
+		{
+			return Decode((uint8*)buffer, capacity);
 		}
 	};
 
@@ -198,8 +211,9 @@ namespace AudioAnon
 		struct OnLoad : IO::ILoadEventsCallback
 		{
 			std::vector<uint8>& encodedData;
+			cstr utf8Path;
 	
-			OnLoad(std::vector<uint8>& _encodedData): encodedData(_encodedData)
+			OnLoad(std::vector<uint8>& _encodedData, cstr _utf8Path): encodedData(_encodedData), utf8Path(_utf8Path)
 			{
 
 			}
@@ -212,7 +226,7 @@ namespace AudioAnon
 			{
 				if (fileLength > (int64) 128_megabytes)
 				{
-					Throw(0, "The Ogg-Vorbis decoder has a limit of 128 megabytes");
+					Throw(0, "%s is %lld bytes. The Ogg Vorbis loader takes files of up to %u bytes (128 MB)", utf8Path, fileLength, (uint32) 128_megabytes);
 				}
 
 				encodedData.resize(fileLength);
@@ -228,7 +242,7 @@ namespace AudioAnon
 					Throw(0, "reader.ReadData(...) did not read the expected buffer size");
 				}
 			}
-		} cb(encodedData);
+		} cb(encodedData, utf8Path);
 
 		ErrorCode errorCode;
 		if (!installation.TryLoadResource(utf8Path, cb, errorCode))
@@ -344,6 +358,12 @@ namespace AudioAnon
 				Throw(0, "The OGG file sample rate was %d Hz. The sample rate needs to be 44100 Hz, 22050 Hz or 11025 Hz for playback.", info.sampleRate);
 			}
 
+			if (scaleFactor != 1 && nChannels != 1)
+			{
+				// The expansion repeats each 16-bit value, which is only right for mono. Stereo would need whole frames repeated
+				Throw(0, "%s: The OGG file is %d Hz with %u channels. Only mono files can be played at 22050 Hz or 11025 Hz", utf8Path, info.sampleRate, nChannels);
+			}
+
 			// Assume 11:1 compression ratio. Increase ratio to 12 to try to minimize resizing
 			size_t approxDecompressedSize = (length * 12) & (0xFFFFFF00);
 
@@ -354,75 +374,9 @@ namespace AudioAnon
 				Throw(0, "%s: The audio buffer manager rejected the request to transcode", __ROCOCO_FUNCTION__);
 			}
 			
-			uint32 cursor = 0;
 			int32 resizeCount = 0;
+			uint32 cursor = Internal::DecodeAndExpandPCM16(f, scaleFactor, scratchBuffer, OUT resizeCount);
 
-			enum { CHUNK_SIZE = 512 };
-			char chunk[CHUNK_SIZE];
-
-			size_t expandedChunkSize = scaleFactor * CHUNK_SIZE;
-
-			while (true)
-			{
-				if (expandedChunkSize + cursor > scratchBuffer.size())
-				{
-					scratchBuffer.resize(cursor + expandedChunkSize);
-					resizeCount++;
-				}
-
-				char* target = scaleFactor != 1 ? chunk : (char*)scratchBuffer.data();
-				int bytesToRead = (int)CHUNK_SIZE;
-
-				int nBytesRead = f.Decode((uint8*) target, bytesToRead);
-
-				if (nBytesRead == 0)
-				{
-					// EOF
-					break;
-				}
-
-				if ((nBytesRead & 1) != 0)
-				{
-					Throw(0, "Expecting int16s in decoded output, but the number of bytes returned from the ready operation was odd");
-				}
-
-				if (scaleFactor == 1)
-				{
-					cursor += nBytesRead;
-					continue;
-				}
-
-				int16* end = (int16*) (chunk + nBytesRead);
-				int16* reader = (int16*)chunk;
-
-				int16* scratchWriter = (int16*)(scratchBuffer.data() + cursor);
-
-				switch (scaleFactor)
-				{
-				case 2:
-					while (reader < end)
-					{
-						*scratchWriter++ = *reader;
-						*scratchWriter++ = *reader++;
-					}
-					break;
-				case 4:
-					while (reader < end)
-					{
-						*scratchWriter++ = *reader;
-						*scratchWriter++ = *reader;
-						*scratchWriter++ = *reader;
-						*scratchWriter++ = *reader++;
-					}
-					break;
-				default:
-					Throw(0, "Bad scalefactor");
-				}
-
-				cursor += nBytesRead;
-			}
-
-		
 			PCMAudioLoadingMetrics metrics{ resizeCount };
 			audioBufferManager.Finalize(metrics);
 
@@ -439,6 +393,101 @@ namespace AudioAnon
 			delete this;
 		}
 	};
+}
+
+namespace Rococo::Audio::Internal
+{
+	uint32 DecodeAndExpandPCM16(IPCMChunkSource& source, size_t scaleFactor, std::vector<uint8>& scratchBuffer, OUT int32& resizeCount)
+	{
+		if (scaleFactor != 1 && scaleFactor != 2 && scaleFactor != 4)
+		{
+			Throw(0, "%s: Bad scale factor %llu. Expecting 1, 2 or 4", __ROCOCO_FUNCTION__, (unsigned long long) scaleFactor);
+		}
+
+		uint32 cursor = 0; // bytes written to the scratch buffer
+		resizeCount = 0;
+
+		enum { CHUNK_SIZE = 512 };
+		char chunk[CHUNK_SIZE];
+
+		size_t expandedChunkSize = scaleFactor * CHUNK_SIZE;
+
+		while (true)
+		{
+			size_t capacityNeeded = (size_t) cursor + expandedChunkSize;
+			if (capacityNeeded > 0xFFFFFFFFULL)
+			{
+				Throw(0, "%s: The decoded audio exceeds 4GB", __ROCOCO_FUNCTION__);
+			}
+
+			if (capacityNeeded > scratchBuffer.size())
+			{
+				scratchBuffer.resize(capacityNeeded);
+				resizeCount++;
+			}
+
+			// At 44.1 kHz decode straight into the scratch buffer at the cursor, otherwise into the chunk, which is then expanded into the scratch buffer
+			char* target = scaleFactor != 1 ? chunk : (char*)scratchBuffer.data() + cursor;
+
+			int nBytesRead = source.ReadChunk(target, (int)CHUNK_SIZE);
+
+			if (nBytesRead == 0)
+			{
+				// EOF
+				break;
+			}
+
+			if (nBytesRead < 0)
+			{
+				Throw(nBytesRead, "%s: The decoder returned error %d", __ROCOCO_FUNCTION__, nBytesRead);
+			}
+
+			if (nBytesRead > (int)CHUNK_SIZE)
+			{
+				Throw(0, "%s: The decoder returned %d bytes for a %d byte buffer", __ROCOCO_FUNCTION__, nBytesRead, (int)CHUNK_SIZE);
+			}
+
+			if ((nBytesRead & 1) != 0)
+			{
+				Throw(0, "Expecting int16s in decoded output, but the number of bytes returned from the ready operation was odd");
+			}
+
+			if (scaleFactor == 1)
+			{
+				cursor += (uint32) nBytesRead;
+				continue;
+			}
+
+			int16* end = (int16*) (chunk + nBytesRead);
+			int16* reader = (int16*)chunk;
+
+			int16* scratchWriter = (int16*)(scratchBuffer.data() + cursor);
+
+			if (scaleFactor == 2)
+			{
+				while (reader < end)
+				{
+					*scratchWriter++ = *reader;
+					*scratchWriter++ = *reader++;
+				}
+			}
+			else // 4
+			{
+				while (reader < end)
+				{
+					*scratchWriter++ = *reader;
+					*scratchWriter++ = *reader;
+					*scratchWriter++ = *reader;
+					*scratchWriter++ = *reader++;
+				}
+			}
+
+			// The cursor advances by what was written, which is scaleFactor times what was read
+			cursor += (uint32) (nBytesRead * scaleFactor);
+		}
+
+		return cursor;
+	}
 }
 
 namespace Rococo::Audio

@@ -4,6 +4,7 @@
 #include <rococo.xaudio2.h>
 #include <rococo.time.h>
 
+#include <stdlib.h>
 #include <vector>
 
 using namespace Rococo;
@@ -86,14 +87,25 @@ namespace AudioAnon
 			VALIDATE(hr, hr = sourceVoice->SubmitSourceBuffer(&x2buffer));
 		}
 
-		void StartPulling()
+		// Start and Stop are called on the concert thread and inside the XAudio2 callback, where an exception has no handler, so failures are reported, not thrown (review #20)
+		void StartPulling() override
 		{
-			sourceVoice->Start();
+			HRESULT hr = sourceVoice->Start();
+			if (FAILED(hr))
+			{
+				lastError = hr;
+				OS::AddThreadError(hr, "IXAudio2SourceVoice::Start failed: %s", GetX2Err(hr));
+			}
 		}
 
-		void Stop()
+		void Stop() override
 		{
-			sourceVoice->Stop();
+			HRESULT hr = sourceVoice->Stop();
+			if (FAILED(hr))
+			{
+				lastError = hr;
+				OS::AddThreadError(hr, "IXAudio2SourceVoice::Stop failed: %s", GetX2Err(hr));
+			}
 		}
 
 		~X2AudioVoice()
@@ -104,8 +116,17 @@ namespace AudioAnon
 
 		void Set3DParameters(const EmitterDSP& dsp) override
 		{
-			sourceVoice->SetOutputMatrix(&masterVoice, 1, 2, dsp.pMatrixCoefficients->all.speakers, 0);
-			sourceVoice->SetFrequencyRatio(dsp.DopplerFactor);
+			HRESULT hr;
+			if (dsp.pMatrixCoefficients)
+			{
+				VALIDATE(hr, hr = sourceVoice->SetOutputMatrix(&masterVoice, 1, 2, dsp.pMatrixCoefficients->all.speakers, 0));
+			}
+
+			// The voice was created with a maximum frequency ratio of 2. X3DAudio can return a larger Doppler factor, which SetFrequencyRatio rejects
+			float ratio = dsp.DopplerFactor;
+			if (!(ratio >= XAUDIO2_MIN_FREQ_RATIO)) ratio = XAUDIO2_MIN_FREQ_RATIO; // Also catches NaN
+			if (ratio > 2.0f) ratio = 2.0f;
+			VALIDATE(hr, hr = sourceVoice->SetFrequencyRatio(ratio));
 		}
 
 		void Free() override
@@ -131,7 +152,20 @@ namespace AudioAnon
 
 		STDMETHOD_(void, OnBufferEnd)(void*) override
 		{
-			completionHandler.OnSampleComplete(*this, context);
+			// This runs on the XAudio2 engine thread, which has no handler of its own: an exception escaping here would end the process
+			try
+			{
+				completionHandler.OnSampleComplete(*this, context);
+			}
+			catch (IException& ex)
+			{
+				lastError = (HRESULT) ex.ErrorCode();
+				OS::AddThreadError(ex.ErrorCode(), "XAudio2 voice callback: %s", ex.Message());
+			}
+			catch (...)
+			{
+				OS::AddThreadError(0, "XAudio2 voice callback: unknown exception");
+			}
 		};
 
 		STDMETHOD_(void, OnLoopEnd)(void*) override

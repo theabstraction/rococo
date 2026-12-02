@@ -24,11 +24,16 @@ namespace AudioAnon
 
 		AutoFree<IAudioStreamerSupervisor> musicStreamer;
 
+		// Set when the MP3 decoder could not be created (no MP3 decoder MFT, as on Windows N without the Media Feature Pack). 3D sounds still work
+		HString musicUnavailableReason;
+
 		OS::IdThread managementThreadId;
 
+		// Declared in dependency order, so that if the constructor throws the concert goes before the samples it reads and the 3D API that made its emitters.
+		// The destructor tears down explicitly
 		AutoFree<IAudio3DSupervisor> audio3D;
-		AutoFree<IConcert3DSupervisor> concert;
 		AutoFree<IAudioSampleDatabaseSupervisor> monoSamples;
+		AutoFree<IConcert3DSupervisor> concert;
 	public:
 		AudioPlayer(IAudioInstallationSupervisor& _installation, IOSAudioAPI& ref_osAPI, const AudioConfig& refConfig): installation(_installation), osAPI(ref_osAPI), config(refConfig)
 		{
@@ -37,9 +42,20 @@ namespace AudioAnon
 			managementThreadId = OS::GetCurrentThreadIdentifier();
 
 			enum { SAMPLES_PER_BLOCK = 4096 };
-			mp3musicStereoDecoder = Audio::CreateAudioDecoder_MP3_to_Stereo_16bit_int(_installation, SAMPLES_PER_BLOCK);
+			try
+			{
+				mp3musicStereoDecoder = Audio::CreateAudioDecoder_MP3_to_Stereo_16bit_int(_installation, SAMPLES_PER_BLOCK);
+			}
+			catch (IException& ex)
+			{
+				musicUnavailableReason = ex.Message();
+				Rococo::Debugging::Log("MP3 music is unavailable: %s\n", ex.Message());
+			}
 
-			musicStreamer = CreateStereoStreamer(osAPI, *mp3musicStereoDecoder);
+			if (mp3musicStereoDecoder)
+			{
+				musicStreamer = CreateStereoStreamer(osAPI, *mp3musicStereoDecoder);
+			}
 
 			float speedOfSoundMetresPerSecond = 343.0f;
 			audio3D = osAPI.Create3DAPI(speedOfSoundMetresPerSecond);
@@ -53,7 +69,20 @@ namespace AudioAnon
 
 		~AudioPlayer()
 		{
+			// The player thread stops the music voice as it exits
 			thread = nullptr;
+
+			// The streamer destroys its voice, waiting for XAudio2's callbacks, before the decoder those callbacks pull from goes
+			musicStreamer = nullptr;
+			mp3musicStereoDecoder = nullptr;
+
+			// No more OnSampleLoaded/MarkBadSample calls from the loader thread into the concert
+			if (monoSamples) monoSamples->StopLoading();
+
+			// The concert destroys its voices, which read the samples, so it goes before the sample database and the 3D API
+			concert = nullptr;
+			monoSamples = nullptr;
+			audio3D = nullptr;
 		}
 
 		void Free() override
@@ -69,7 +98,7 @@ namespace AudioAnon
 		// Implementation of IAudioSampleDatabaseEvents::OnSampleLoaded
 		void OnSampleLoaded(IAudioSample& sampleLoaded) override
 		{
-			concert->OnSampleLoaded(sampleLoaded);
+			if (concert) concert->OnSampleLoaded(sampleLoaded);
 		}
 
 		// Implementation of IAudioSampleDatabaseEvents::MarkBadSample
@@ -78,7 +107,10 @@ namespace AudioAnon
 			char msg[512];
 			SafeFormat(msg, "Bad audio file: %s (%s)", badSample.Name(), reason);
 			Rococo::Debugging::Log("%s", msg);
-			OS::AddThreadError(0, msg);
+			OS::AddThreadError(0, "%s", msg);
+
+			// Free the instruments waiting for it. The concert is created after the sample database, so a sample can fail before it exists
+			if (concert) concert->OnSampleFailed(badSample);
 		}
 
 		void SetMP3Music(const fstring& mp3pingPath)
@@ -100,6 +132,11 @@ namespace AudioAnon
 				char osErr[256];
 				osAPI.TranslateErrorCode(err, osErr, sizeof(osErr));
 				Throw(err, "%s: Thread error: %s.\n%s", __ROCOCO_FUNCTION__, msg, osErr);
+			}
+
+			if (!mp3musicStereoDecoder)
+			{
+				Throw(0, "%s: MP3 music is unavailable. The decoder could not be created: %s", __ROCOCO_FUNCTION__, musicUnavailableReason.c_str());
 			}
 
 			mp3musicStereoDecoder->StreamInputFile(mp3pingPath);
@@ -131,15 +168,21 @@ namespace AudioAnon
 		{
 			tc.SetRealTimePriority();
 
-			musicStreamer->Start();
-			musicStreamer->StreamCurrentBlock();
+			if (musicStreamer)
+			{
+				musicStreamer->Start();
+				musicStreamer->StreamCurrentBlock();
+			}
 
 			while (tc.IsRunning())
 			{
 				tc.SleepUntilAysncEvent(1000);
 			}
 
-			musicStreamer->Stop();
+			if (musicStreamer)
+			{
+				musicStreamer->Stop();
+			}
 
 			return 0;
 		}

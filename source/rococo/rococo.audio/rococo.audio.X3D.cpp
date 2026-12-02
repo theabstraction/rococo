@@ -1,5 +1,6 @@
 #include <rococo.xaudio2.h>
 #include <rococo.maths.h>
+#include <string.h>
 
 using namespace Rococo;
 using namespace Rococo::Audio;
