@@ -250,7 +250,10 @@ namespace ANON
 			{
 				d.panel->SetConstantWidth(Width(screenDimensions));
 				d.panel->SetConstantHeight(Height(screenDimensions));
+
+				g.Debugger().TakeSnapshot("pre-layout", *d.panel);				
 				d.panel->Layout();
+				g.Debugger().TakeSnapshot("post-layout", *d.panel);
 			}
 
 			for (auto& d : frameDescriptors)

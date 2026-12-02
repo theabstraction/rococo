@@ -130,6 +130,11 @@ namespace ANON
 		IGRFonts& Fonts() override;
 		IGRImages& Images() override;
 
+		IGRRenderContextDebugger& Debugger() override
+		{
+			return GetNullDebugger();
+		}
+
 		void DrawLastItems()
 		{
 			for (auto& task : lastTasks)

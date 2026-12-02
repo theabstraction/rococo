@@ -399,6 +399,11 @@ namespace GRANON
 			}
 		}
 
+		IGRRenderContextDebugger& Debugger() override
+		{
+			return GetNullDebugger();
+		}
+
 		// Get some kind of hover point for the cursor
 		Vec2i CursorHoverPoint() const override
 		{

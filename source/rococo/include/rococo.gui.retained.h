@@ -280,6 +280,10 @@ namespace Rococo::Gui
 		ROUNDED_WITH_BLUR
 	};
 
+	DECLARE_ROCOCO_INTERFACE IGRRenderContextDebugger;
+
+	ROCOCO_GUI_RETAINED_API IGRRenderContextDebugger& GetNullDebugger();
+
 	// The interface to the platform dependent rendering of the retained GUI
 	ROCOCO_INTERFACE IGRRenderContext
 	{
@@ -322,6 +326,8 @@ namespace Rococo::Gui
 
 		virtual IGRFonts& Fonts() = 0;
 		virtual IGRImages& Images() = 0;
+
+		virtual IGRRenderContextDebugger& Debugger() = 0;
 	};
 
 	enum class EGRSchemeColourSurface
@@ -828,6 +834,8 @@ namespace Rococo::Gui
 	// Interface used internally by the GUI retained implementation. Clients of the API only see IGRPanel(s)
 	ROCOCO_INTERFACE IGRPanelSupervisor : IGRPanel
 	{
+		// Serialize the panel interiors for debugging. Do not include id, desc or absRect
+		virtual void AppendDebugInfo(Strings::StringBuilder & sb) = 0;
 		// A dangerous function, particularly if called within a recursive query. Ensure it is not called on children that are referenced in the callstack
 		virtual void ClearChildren() = 0;
 		virtual void GarbageCollectRecursive() = 0;
@@ -839,6 +847,13 @@ namespace Rococo::Gui
 		virtual void SetWidget(IGRWidgetSupervisor& widget) = 0;
 		virtual void ReleasePanel() = 0;
 		virtual void OnTick(float dt) = 0;
+	};
+
+	ROCOCO_INTERFACE IGRRenderContextDebugger
+	{
+		virtual void BeginRenderRecursive(IGRPanelSupervisor & panel, const GuiRect& clipRect, bool isRenderingFirstLayer, int64 focusId) = 0;
+		virtual void EndRenderRecursive(IGRPanelSupervisor & panel) = 0;
+		virtual void TakeSnapshot(const char* snapShotName, IGRPanelSupervisor& panel) = 0;
 	};
 
 	enum class EGRQueryInterfaceResult
@@ -868,6 +883,13 @@ namespace Rococo::Gui
 	{
 		return &src != &target;
 	}
+
+	ROCOCO_INTERFACE IGRWidgetDebugger : IGRBase
+	{
+		// Append internal info to a debug string. Do not include panel info, the implementation name, control characters or arbitrary strings. Keep the logs simple
+		virtual void AppendToDebugger(Rococo::Strings::StringBuilder& sb) = 0;
+		[[nodiscard]] ROCOCO_GUI_RETAINED_API static cstr InterfaceId();
+	};
 
 	ROCOCO_INTERFACE IGRPanelWatcher : IGRBase
 	{

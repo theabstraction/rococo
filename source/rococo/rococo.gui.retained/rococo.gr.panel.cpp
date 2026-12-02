@@ -24,6 +24,44 @@ namespace GRANON
 		int isBottom : 1;
 	};
 
+	struct RenderRecursiveSection
+	{
+		IGRPanelSupervisor& panel;
+		IGRRenderContext& rc;
+
+		RenderRecursiveSection(IGRPanelSupervisor& _panel, IGRRenderContext& _rc, const GuiRect& clipRect, bool isRenderingFirstLayer, int64 focusId) : panel(_panel), rc(_rc)
+		{
+			rc.Debugger().BeginRenderRecursive(panel, clipRect, isRenderingFirstLayer, focusId);
+		}
+
+		~RenderRecursiveSection()
+		{
+			rc.Debugger().EndRenderRecursive(panel);
+		}
+	};
+
+	struct NullDebugger : IGRRenderContextDebugger
+	{
+		void BeginRenderRecursive(IGRPanelSupervisor& panel, const GuiRect& clipRect, bool isRenderingFirstLayer, int64 focusId) override
+		{
+			UNUSED(panel);
+			UNUSED(clipRect);
+			UNUSED(isRenderingFirstLayer);
+			UNUSED(focusId);
+		}
+
+		void EndRenderRecursive(IGRPanelSupervisor& panel) override
+		{
+			UNUSED(panel);
+		}
+
+		void TakeSnapshot(const char* snapShotName, IGRPanelSupervisor& panel) override
+		{
+			UNUSED(snapShotName);
+			UNUSED(panel);
+		}
+	};
+
 	struct GRPanel: IGRPanelSupervisor
 	{
 		GRPanel* parent;
@@ -56,6 +94,20 @@ namespace GRANON
 		GRPanel(IGRPanelRootSupervisor& _root, IGRPanelSupervisor* _parent): parent(static_cast<GRPanel*>(_parent)), root(_root), uniqueId(nextId++), clippingPanel(this)
 		{
 			refCount = 1;
+		}
+
+		void AppendDebugInfo(Rococo::Strings::StringBuilder& sb)
+		{
+			sb.AppendFormat("PO: %d %d, ", parentOffset.x, parentOffset.y);
+			sb.AppendFormat("span: %d %d, ", span.x, span.y);
+			sb.AppendFormat("padding: L%d T%d R%d B%d, ", padding.left, padding.top, padding.right, padding.bottom);
+			sb << (isMarkedForDeletion ? "mfd" : "~mfd") << " ";
+			sb << (preventInvalidationFromChildren ? "pifc" : "~pifc") << " ";
+			sb << (isCollapsed ? "isc" : "~isc") << " ";
+			sb << (isRenderingLast ? "isrl" : "~isrl") << " ";
+			sb << ", rc:" << refCount;
+			sb << ", cpd:" << childPadding;
+			sb << ", clp: " << (clippingPanel ? clippingPanel->Id() : -1LL);
 		}
 
 		void OnTick(float dt) override
@@ -1187,6 +1239,8 @@ namespace GRANON
 
 		void RenderRecursive(IGRRenderContext& g, const GuiRect& clipRect, bool isRenderingFirstLayer, int64 focusId) override
 		{
+			RenderRecursiveSection rrs(*this, g, clipRect, isRenderingFirstLayer, focusId);
+			
 			if (!widget || isCollapsed)
 			{
 				return;
@@ -1459,6 +1513,11 @@ namespace Rococo::Gui
 		va_end(args);
 	}
 
+	ROCOCO_GUI_RETAINED_API cstr IGRWidgetDebugger::InterfaceId()
+	{
+		return "IGRWidgetDebugger";
+	}
+
 	ROCOCO_GUI_RETAINED_API cstr IGRPanelWatcher::InterfaceId()
 	{
 		return "IGRPanelWatcher";
@@ -1558,5 +1617,11 @@ namespace Rococo::Gui
 	ROCOCO_GUI_RETAINED_API cstr IGRWidget::InterfaceId()
 	{
 		return "IGRWidget";
+	}
+
+	ROCOCO_GUI_RETAINED_API IGRRenderContextDebugger& GetNullDebugger()
+	{
+		static GRANON::NullDebugger debugger;
+		return debugger;
 	}
 }

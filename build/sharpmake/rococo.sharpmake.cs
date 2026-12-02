@@ -1259,6 +1259,28 @@ namespace Rococo
     }
 
     [Sharpmake.Generate]
+    public class RococoGuiRetainedCmdLineProject : RococoProject
+    {
+        public RococoGuiRetainedCmdLineProject() : base("rococo.gr.cmd-line.test")
+        {
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Exe);
+            conf.Defines.Add("ROCOCO_GUI_RETAINED_API=__declspec(dllimport)");
+            conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
+            conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");
+            conf.AddPublicDependency<RococoGuiRetainedProject>(target);
+            conf.AddPublicDependency<LibJPegProject>(target);
+            conf.AddPublicDependency<LibTiffProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
+            conf.AddPublicDependency<RococoGreatSexProject>(target);
+        }
+    }
+
+    [Sharpmake.Generate]
     public class RococoGreatSexProject : RococoProject
     {
         public RococoGreatSexProject() : base("rococo.great.sex")
@@ -2212,6 +2234,7 @@ namespace Rococo
             conf.AddProject<RococoFontsProject>(target);
             conf.AddProject<RococoFileBrowserProject>(target);
             conf.AddProject<RococoGuiRetainedProject>(target);
+            conf.AddProject<RococoGuiRetainedCmdLineProject>(target);
             conf.AddProject<RococoGreatSexProject>(target);
             conf.AddProject<RococoAudioProject>(target);
             conf.AddProject<RococoAudioTestProject>(target);
@@ -2446,6 +2469,7 @@ namespace Rococo
             arguments.Generate<RococoDX11RendererProject>();
             arguments.Generate<RococoFileBrowserProject>();
             arguments.Generate<RococoGuiRetainedProject>();
+            arguments.Generate<RococoGuiRetainedCmdLineProject>();
 
             arguments.Generate<RococoMPlatProject>();
             arguments.Generate<RococoMPlatDynamicProject>();

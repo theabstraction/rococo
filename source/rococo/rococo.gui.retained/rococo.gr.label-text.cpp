@@ -1,17 +1,19 @@
 // Copyright (c)2025 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 #include <rococo.gui.retained.ex.h>
 #include <rococo.maths.i32.h>
-#include <string>
+#include <rococo.strings.h>
+#include <memory>
 
 using namespace Rococo;
 using namespace Rococo::Gui;
+using namespace Rococo::Strings;
 
 namespace GRANON
 {
-	struct GRText : IGRWidgetText, IGRWidgetSupervisor, IGRWidgetLayout
+	struct GRText : IGRWidgetText, IGRWidgetSupervisor, IGRWidgetLayout, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
-		std::string text;
+		HString text;
 		GRFontId fontId = GRFontId::NONE;
 		GRAlignmentFlags alignment;
 		Vec2i spacing { 0,0 };
@@ -28,6 +30,18 @@ namespace GRANON
 		virtual ~GRText()
 		{
 
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb)
+		{
+			sb << ", len: " << text.length();
+			sb << ", alig " << alignment.alignmentFlags;
+			sb << ", sp " << spacing.x << " " << spacing.y;
+			sb << ", ls " << (int32)labelSurface;
+			sb << ", bs " << (int32)backSurface;
+			sb << ", ss " << (int32)shadowSurface;
+			sb << ", xh " << (expandToFitTextH ? "1" : "0");
+			sb << ", xv " << (expandToFitTextV ? "1" : "0");
 		}
 
 		void OnTick(float dt) override
@@ -162,9 +176,11 @@ namespace GRANON
 
 		IGRWidgetText& SetText(cstr text) override
 		{
-			if (strlen(text) > MAX_LENGTH)
+			if (StringLength(text) > MAX_LENGTH)
 			{
-				this->text = std::string(text, MAX_LENGTH);
+				char shortBuffer[MAX_LENGTH + 1];
+				SafeFormat(shortBuffer, MAX_LENGTH + 1, "%s", text);
+				this->text = shortBuffer;
 			}
 			else
 			{
@@ -194,6 +210,11 @@ namespace GRANON
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
 			if (Gui::QueryForParticularInterface<IGRWidgetLayout>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return  EGRQueryInterfaceResult::SUCCESS;
+			}
+
+			if (Gui::QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
 			{
 				return  EGRQueryInterfaceResult::SUCCESS;
 			}
