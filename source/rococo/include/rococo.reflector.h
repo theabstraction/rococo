@@ -50,6 +50,15 @@ namespace Rococo::Reflection
 
 		bool addThousandMarks = false;
 
+		// Editors that support it show integers in hexadecimal as well as decimal, while the value is not being edited
+		bool addHexView = false;
+
+		ReflectionMetaData& AddHexView()
+		{
+			addHexView = true;
+			return *this;
+		}
+
 		ReflectionMetaData& AddThousandMarks()
 		{
 			addThousandMarks = true;

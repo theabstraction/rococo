@@ -127,6 +127,28 @@ struct LoadEvents : Rococo::Imaging::IImageLoadEvents
 	}
 };
 
+// Maps the image macros used by GR widgets (such as the collapser) to content paths, as the GDI and mplat custodians do
+static cstr ResolveImageMacro(cstr imagePath)
+{
+	static const struct { cstr macro; cstr pingPath; } macros[] =
+	{
+		{ "$(COLLAPSER_EXPAND)", "!textures/toolbars/MAT/expanded.tif" },
+		{ "$(COLLAPSER_COLLAPSE)", "!textures/toolbars/MAT/collapsed.tif" },
+		{ "$(COLLAPSER_ELEMENT_EXPAND)", "!textures/toolbars/MAT/expanded.tif" },
+		{ "$(COLLAPSER_ELEMENT_INLINE)", "!textures/toolbars/MAT/collapsed.tif" },
+	};
+
+	for (auto& m : macros)
+	{
+		if (Strings::Eq(m.macro, imagePath))
+		{
+			return m.pingPath;
+		}
+	}
+
+	return imagePath;
+}
+
 struct GRImage : IGRImageSupervisor
 {
 	HString imagePath;
@@ -378,7 +400,7 @@ struct CapturingIGRRenderContext: IGRRenderContext, IGRImages, IGRRenderContextD
 
 		try
 		{
-			GRImage* i = new GRImage(installation, debugHint, imagePath);
+			GRImage* i = new GRImage(installation, debugHint, ResolveImageMacro(imagePath));
 			printf("Image size: %d %d\n", i->span.x, i->span.y);
 			return i;
 		}
@@ -817,7 +839,7 @@ struct GRCustodian: IGRCustodianSupervisor
 
 		try
 		{
-			GRImage* i = new GRImage(installation, debugHint, imagePath);
+			GRImage* i = new GRImage(installation, debugHint, ResolveImageMacro(imagePath));
 			return i;
 		}
 		catch(IException& e)

@@ -247,9 +247,11 @@
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.button.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.carousel.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.collapser.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.colour-picker.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.control-prompt.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.division.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.editbox.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.float-range.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.game-options.bool.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.game-options.choice.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.game-options.cpp" />
@@ -261,8 +263,10 @@
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.label-text.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.layout.fullscreen.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.mainframe.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.material-picker.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.menubar.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.panel.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.path-field.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.portrait.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.property-editor-tree.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.radio-buttons.cpp" />

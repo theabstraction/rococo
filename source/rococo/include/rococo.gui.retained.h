@@ -394,6 +394,7 @@ namespace Rococo::Gui
 		GAME_OPTION_BOTTOM_RIGHT,
 		GAME_OPTION_CHILD_SPACER, // Gives the colour of a spacer between game options
 		PORTRAIT_BAND_COLOUR, // Gives the colour of the bands that appear to the sides of the portrait when the aspect ratio of the panel does not match the image
+		INVALID_TEXT, // Text colour of an edit box whose validator rejects its text. If no colour is set for it, a light red is used
 		USER_DEFINED_START_INDEX = 7000 // Make this the last index, then users can cast a surface to this enum + delta of their choice
 	};
 
@@ -536,6 +537,16 @@ namespace Rococo::Gui
 
 		// The user clicks return or selects another control, usually treated as committing the edit
 		LostFocus
+	};
+
+	// How far an edit to a value in a property widget has got
+	enum class EGRValueChange
+	{
+		// The user changed the value without committing it, such as with a keystroke. Sent for each change
+		Editing,
+
+		// The value was committed, by Enter in an editor, a spinner arrow, a dialog, or a setter called with notify true
+		Committed
 	};
 
 	struct GRWidgetEvent
@@ -1313,6 +1324,14 @@ namespace Rococo::Gui
 		virtual void OnAddNameValue(IGRWidgetText& nameWidget, IGRWidgetEditBox& editorWidget) = 0;
 	};
 
+	// Optional notifications from a property editor tree as its values are edited
+	ROCOCO_INTERFACE IGRPropertyEditorChangeEvents
+	{
+		// Editing: the text in the editor of a field changed, such as with a keystroke. Nothing has been written back to the field yet.
+		// Committed: the editor lost focus and its text was parsed and written back to the field. The text is the value as shown after the write back
+		virtual void OnPropertyChanged(cstr fieldName, cstr text, EGRValueChange change, IGRWidgetEditBox& editor) = 0;
+	};
+
 	ROCOCO_INTERFACE IGRWidgetPropertyEditorTree : IGRBase
 	{
 		ROCOCO_GUI_RETAINED_API static cstr InterfaceId();
@@ -1321,6 +1340,9 @@ namespace Rococo::Gui
 		virtual IGRWidgetViewport& Viewport() = 0;
 		virtual void SetRowHeight(int height) = 0;
 		virtual void View(Reflection::IReflectionVisitation* visitation) = 0;
+
+		// The handler must remain valid while it is set, or until the tree is destroyed. Null removes it
+		virtual void SetChangeHandler(IGRPropertyEditorChangeEvents* handler) = 0;
 	};
 
 	ROCOCO_INTERFACE IGRWidgetGameOptions : IGRBase
@@ -1697,6 +1719,13 @@ namespace Rococo::Gui
 		[[nodiscard]] virtual IGRWidget& Widget() = 0;
 	};
 
+	// Decides whether the text of an edit box is acceptable. Invalid text is kept, so that the user can correct it, but it is drawn in the INVALID_TEXT colour
+	ROCOCO_INTERFACE IGREditValidator
+	{
+		// The text is the UTF-8 content of the editor. Return true if it is acceptable. Do not change the editor here
+		[[nodiscard]] virtual bool IsTextValid(IGRWidgetEditBox& editor, cstr text) = 0;
+	};
+
 	ROCOCO_INTERFACE IGRWidgetEditBox : IGRBase
 	{
 		ROCOCO_GUI_RETAINED_API static cstr InterfaceId();
@@ -1718,6 +1747,23 @@ namespace Rococo::Gui
 
 		// Returns true if and only if the box is in manual edit mode
 		[[nodiscard]] virtual bool IsEditing() const = 0;
+
+		// Assigns a validator, which is run whenever the text changes, and now. The validator must remain valid for the lifespan of the editor box, or until replaced. Null removes it
+		virtual IGRWidgetEditBox& SetValidator(IGREditValidator* validator) = 0;
+
+		// Runs the validator again, for when something it checks has changed outside the editor, such as the files on disk
+		virtual void Revalidate() = 0;
+
+		// Returns false if and only if a validator rejected the current text
+		[[nodiscard]] virtual bool IsValid() const = 0;
+
+		// In overwrite mode a typed character replaces the character at the caret, rather than being inserted before it, and the caret is drawn as a block. The Insert key toggles the mode
+		virtual IGRWidgetEditBox& SetOverwriting(bool isOverwriting) = 0;
+		[[nodiscard]] virtual bool IsOverwriting() const = 0;
+
+		// With hexDigits > 0, when the box is not being edited and holds a decimal integer, the value is also shown in hexadecimal, right aligned and dimmed, with at least hexDigits digits.
+		// Negative values are shown in two's complement. Values too big for the digits are shown with 16 digits. 0 turns the hex view off. The value is clamped from 0 to 16
+		virtual IGRWidgetEditBox& SetHexView(int32 hexDigits) = 0;
 	};
 
 	ROCOCO_INTERFACE IGRWidgetPortrait : IGRBase
@@ -1945,6 +1991,204 @@ namespace Rococo::Gui
 
 	// Creates an editor widget along with a filter. The filter has to be valid for the lifespan of the editor box
 	ROCOCO_GUI_RETAINED_API IGRWidgetEditBox& CreateEditBox(IGRWidget& parent, IGREditFilter* filter, int32 capacity = (int32) EGRPaths::MAX_FULL_PATH_LENGTH, GRFontId fontId = GRFontId::NONE);
+
+	DECLARE_ROCOCO_INTERFACE IGRWidgetColourPicker;
+
+	// Supplied by the host, such as the owner of a GDI or MPLAT custodian, to show a platform colour dialog for a colour picker. GR has no dependency on any dialog
+	ROCOCO_INTERFACE IGRColourDialog
+	{
+		// Show a colour dialog that starts with the initial colour. Return true and set chosenColour if the user chose a colour, or false if the user cancelled or there is no dialog
+		[[nodiscard]] virtual bool TryPickColour(IGRWidgetColourPicker& picker, RGBAb initialColour, RGBAb& chosenColour) = 0;
+	};
+
+	ROCOCO_INTERFACE IGRColourPickerEvents
+	{
+		// Editing: a channel box was typed into, and the colour is what the boxes would commit. Committed: a channel box lost focus, the dialog returned a colour, or SetColour was called with notify true
+		virtual void OnColourChanged(IGRWidgetColourPicker& picker, RGBAb colour, EGRValueChange change) = 0;
+	};
+
+	// A colour swatch followed by red, green, blue and alpha boxes, each with text in the colour of its channel. Clicking the swatch opens the colour dialog, if one is set
+	ROCOCO_INTERFACE IGRWidgetColourPicker : IGRBase
+	{
+		ROCOCO_GUI_RETAINED_API static cstr InterfaceId();
+		[[nodiscard]] virtual IGRPanel& Panel() = 0;
+		[[nodiscard]] virtual IGRWidget& Widget() = 0;
+
+		[[nodiscard]] virtual RGBAb Colour() const = 0;
+
+		// Sets the colour and the text of the channel boxes. With notify true the event handler is told of a committed change
+		virtual void SetColour(RGBAb colour, bool notify) = 0;
+
+		// The dialog must remain valid while it is set. Null, the default, means the swatch does nothing
+		virtual IGRWidgetColourPicker& SetColourDialog(IGRColourDialog* dialog) = 0;
+
+		// The handler must remain valid while it is set. Null removes it
+		virtual IGRWidgetColourPicker& SetEventHandler(IGRColourPickerEvents* eventHandler) = 0;
+
+		virtual IGRWidgetColourPicker& SetFont(GRFontId fontId) = 0;
+
+		// Opens the dialog, as clicking the swatch does. The dialog is shown the colour as opaque, and sets red, green and blue, keeping the alpha. Returns true if a colour was chosen
+		virtual bool OpenColourDialog() = 0;
+
+		// The swatch button
+		[[nodiscard]] virtual IGRWidgetButton& Swatch() = 0;
+
+		// The editor for a channel: 0 red, 1 green, 2 blue, 3 alpha. Returns nullptr for any other index
+		[[nodiscard]] virtual IGRWidgetEditBox* ChannelEditor(int32 channel) = 0;
+	};
+
+	// Creates a colour picker, which expands to the width of its parent, 24 pixels high. Set a colour dialog and an event handler to make use of it
+	ROCOCO_GUI_RETAINED_API IGRWidgetColourPicker& CreateColourPicker(IGRWidget& parent, GRFontId fontId = GRFontId::NONE);
+
+	DECLARE_ROCOCO_INTERFACE IGRWidgetPathField;
+
+	ROCOCO_INTERFACE IGRPathFieldEvents
+	{
+		// The browse button was clicked. The handler might show a file dialog, a path editor or anything else, and call field.SetPath with the result, now or later
+		virtual void OnBrowse(IGRWidgetPathField& field) = 0;
+
+		// Editing: the path was typed into. Committed: the editor lost focus, or SetPath was called with notify true
+		virtual void OnPathChanged(IGRWidgetPathField& field, cstr path, EGRValueChange change) = 0;
+	};
+
+	// An edit box for a path, followed by a browse button. The field knows nothing of files: browsing and validation go through the handlers the host wires in
+	ROCOCO_INTERFACE IGRWidgetPathField : IGRBase
+	{
+		ROCOCO_GUI_RETAINED_API static cstr InterfaceId();
+		[[nodiscard]] virtual IGRPanel& Panel() = 0;
+		[[nodiscard]] virtual IGRWidget& Widget() = 0;
+
+		// Sets the text of the editor, and validates it. With notify true the event handler is told of a committed change
+		virtual void SetPath(cstr path, bool notify) = 0;
+
+		// Copies the path to the buffer, truncating if needs be. Returns the length of the path, including the trailing nul
+		virtual int32 GetPath(char* buffer, int32 capacity) const = 0;
+
+		// The handler must remain valid while it is set. Null removes it
+		virtual IGRWidgetPathField& SetEventHandler(IGRPathFieldEvents* eventHandler) = 0;
+
+		// A path the validator rejects is drawn in the INVALID_TEXT colour. The validator must remain valid while it is set. Null removes it
+		virtual IGRWidgetPathField& SetValidator(IGREditValidator* validator) = 0;
+
+		// Returns false if and only if the validator rejected the path
+		[[nodiscard]] virtual bool IsValid() const = 0;
+
+		// Runs the validator again, for when what it checks, such as the files on disk, may have changed
+		virtual void Revalidate() = 0;
+
+		// Tells the event handler to browse, as clicking the browse button does
+		virtual void Browse() = 0;
+
+		[[nodiscard]] virtual IGRWidgetEditBox& Editor() = 0;
+		[[nodiscard]] virtual IGRWidgetButton& BrowseButton() = 0;
+	};
+
+	// Creates a path field, which expands to the width of its parent, 24 pixels high. The browse button has the title '...', and may be given an image with BrowseButton().SetImagePath(...)
+	ROCOCO_GUI_RETAINED_API IGRWidgetPathField& CreatePathField(IGRWidget& parent, int32 capacity = (int32)EGRPaths::MAX_FULL_PATH_LENGTH, GRFontId fontId = GRFontId::NONE);
+
+	// Supplies the names a material picker steps through. The picker has no link to a renderer
+	ROCOCO_INTERFACE IGRMaterialEnumerator
+	{
+		[[nodiscard]] virtual int32 MaterialCount() = 0;
+
+		// Returns the name at the index, or nullptr if the index is out of range. The pointer need only remain valid until the next call to the enumerator
+		[[nodiscard]] virtual cstr MaterialName(int32 index) = 0;
+	};
+
+	DECLARE_ROCOCO_INTERFACE IGRWidgetMaterialPicker;
+
+	ROCOCO_INTERFACE IGRMaterialPickerEvents
+	{
+		// Editing: the name was typed into. Committed: the editor lost focus, a spinner arrow or key changed the selection, or SetMaterial was called with notify true.
+		// picker.SelectedIndex() gives the index of the name in the enumerator, or -1 for the placeholder or an unknown name, and picker.IsValid() is false for an unknown name
+		virtual void OnMaterialChanged(IGRWidgetMaterialPicker& picker, cstr name, EGRValueChange change) = 0;
+	};
+
+	// An edit box for a material name between two spinner arrows. The arrows, and PgUp and PgDn in the editor, step through the names of the enumerator.
+	// A name the enumerator does not know is drawn in the INVALID_TEXT colour
+	ROCOCO_INTERFACE IGRWidgetMaterialPicker : IGRBase
+	{
+		ROCOCO_GUI_RETAINED_API static cstr InterfaceId();
+		[[nodiscard]] virtual IGRPanel& Panel() = 0;
+		[[nodiscard]] virtual IGRWidget& Widget() = 0;
+
+		// Sets the enumerator, which must remain valid while it is set, then looks up the name again
+		virtual IGRWidgetMaterialPicker& SetEnumerator(IGRMaterialEnumerator& enumerator) = 0;
+
+		// A placeholder, such as "random", is a valid name that comes before the first name of the enumerator. An empty editor is committed as the placeholder. Null or an empty string removes it
+		virtual IGRWidgetMaterialPicker& SetPlaceholder(cstr placeholder) = 0;
+
+		// The handler must remain valid while it is set. Null removes it
+		virtual IGRWidgetMaterialPicker& SetEventHandler(IGRMaterialPickerEvents* eventHandler) = 0;
+
+		// Sets the name in the editor and looks it up. With notify true the event handler is told of a committed change
+		virtual void SetMaterial(cstr name, bool notify) = 0;
+
+		// Copies the name to the buffer, truncating if needs be. Returns the length of the name, including the trailing nul
+		virtual int32 GetMaterial(char* buffer, int32 capacity) const = 0;
+
+		// Steps through the names, stopping at the placeholder, or the first name if there is no placeholder, and at the last name. From an unknown name a step right goes to the first name
+		// and a step left to the placeholder, or the first name. The event handler is told of a committed change if the selection changed
+		virtual void Advance(int32 delta) = 0;
+
+		// The index of the name in the enumerator, or -1 for the placeholder or an unknown name
+		[[nodiscard]] virtual int32 SelectedIndex() const = 0;
+
+		// Returns false if and only if the name is neither the placeholder nor a name of the enumerator
+		[[nodiscard]] virtual bool IsValid() const = 0;
+
+		// Looks up the name again, for when the names of the enumerator have changed
+		virtual void Refresh() = 0;
+
+		[[nodiscard]] virtual IGRWidgetEditBox& Editor() = 0;
+		[[nodiscard]] virtual IGRWidgetButton& PreviousButton() = 0;
+		[[nodiscard]] virtual IGRWidgetButton& NextButton() = 0;
+	};
+
+	// Creates a material picker, which expands to the width of its parent, 24 pixels high. The enumerator must remain valid while it is set
+	ROCOCO_GUI_RETAINED_API IGRWidgetMaterialPicker& CreateMaterialPicker(IGRWidget& parent, IGRMaterialEnumerator& enumerator, int32 capacity = (int32)EGRPaths::MAX_FULL_PATH_LENGTH, GRFontId fontId = GRFontId::NONE);
+
+	DECLARE_ROCOCO_INTERFACE IGRWidgetFloatRange;
+
+	ROCOCO_INTERFACE IGRFloatRangeEvents
+	{
+		// Editing: a box was typed into, and the values are what the boxes would commit. Committed: a box lost focus, or SetRange was called with notify true
+		virtual void OnRangeChanged(IGRWidgetFloatRange& range, double lower, double upper, EGRValueChange change) = 0;
+	};
+
+	// Two number boxes in a row, for the lower and upper ends of a range. Both ends are clamped to the limits, and the lower end is never more than the upper end.
+	// Text that would be clamped, or is not a number, is drawn in the INVALID_TEXT colour until it is committed
+	ROCOCO_INTERFACE IGRWidgetFloatRange : IGRBase
+	{
+		ROCOCO_GUI_RETAINED_API static cstr InterfaceId();
+		[[nodiscard]] virtual IGRPanel& Panel() = 0;
+		[[nodiscard]] virtual IGRWidget& Widget() = 0;
+
+		// Sets the limits, swapping them if minValue > maxValue, and clamps the range to them. Limits that are not finite are ignored
+		virtual void SetLimits(double minValue, double maxValue) = 0;
+
+		// Sets the range, swapping the ends if lower > upper, and clamping them to the limits. With notify true the event handler is told of a committed change
+		virtual void SetRange(double lower, double upper, bool notify) = 0;
+
+		[[nodiscard]] virtual double Lower() const = 0;
+		[[nodiscard]] virtual double Upper() const = 0;
+		[[nodiscard]] virtual double MinValue() const = 0;
+		[[nodiscard]] virtual double MaxValue() const = 0;
+
+		// The number of decimal places shown, from 0 to 9, after which trailing zeros are removed. The default is 3
+		virtual IGRWidgetFloatRange& SetDecimalPlaces(int32 decimalPlaces) = 0;
+
+		// The handler must remain valid while it is set. Null removes it
+		virtual IGRWidgetFloatRange& SetEventHandler(IGRFloatRangeEvents* eventHandler) = 0;
+
+		virtual IGRWidgetFloatRange& SetFont(GRFontId fontId) = 0;
+
+		[[nodiscard]] virtual IGRWidgetEditBox& LowerEditor() = 0;
+		[[nodiscard]] virtual IGRWidgetEditBox& UpperEditor() = 0;
+	};
+
+	// Creates a float range, which expands to the width of its parent, 24 pixels high. The range starts as the limits
+	ROCOCO_GUI_RETAINED_API IGRWidgetFloatRange& CreateFloatRange(IGRWidget& parent, double minValue, double maxValue, GRFontId fontId = GRFontId::NONE);
 
 	ROCOCO_GUI_RETAINED_API void SetSchemeColours_ThemeGrey(IGRScheme& scheme);
 	ROCOCO_GUI_RETAINED_API void SetPropertyEditorColours_PastelScheme(IGRPanel& framePanel);

@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include "rococo.gr.cmd-line.input.h"
 #include <string.h>
+#include <rococo.reflector.h>
 
 using namespace Rococo;
 using namespace Rococo::Gui;
@@ -920,8 +921,769 @@ void TestCmdLineSpanCountsCodePoints(IGRSystem& gr, IGRRenderContext& rc)
 	ExpectInt(emoji.x, ascii.x, "Span of a and an emoji compared with a and e");
 }
 
+
+// ---- Property widgets: overwrite mode, validators, hex views, colour picker, path field, material picker, float range and property tree change events ----
+
+static void ExpectTrue(bool condition, cstr what)
+{
+	if (!condition)
+	{
+		Throw(0, "%s: expected true, but got false", what);
+	}
+}
+
+static void ExpectDouble(double actual, double expected, cstr what)
+{
+	double delta = actual - expected;
+	if (delta < -1.0e-9 || delta > 1.0e-9)
+	{
+		Throw(0, "%s: expected %g, but got %g", what, expected, actual);
+	}
+}
+
+static void ExpectColour(RGBAb actual, RGBAb expected, cstr what)
+{
+	if (actual.red != expected.red || actual.green != expected.green || actual.blue != expected.blue || actual.alpha != expected.alpha)
+	{
+		Throw(0, "%s: expected colour %u %u %u %u, but got %u %u %u %u", what, expected.red, expected.green, expected.blue, expected.alpha, actual.red, actual.green, actual.blue, actual.alpha);
+	}
+}
+
+// Compares a widget debug field, as text, with the expected text. A null expected value means the field must be absent
+static void ExpectDebugText(IGRPanel& panel, cstr key, cstr expected, cstr what)
+{
+	AutoFree<IDynamicStringBuilder> dsb = CreateDynamicStringBuilder(64);
+	bool found = TryGetDebugField(panel, key, dsb->Builder());
+	if (expected == nullptr)
+	{
+		if (found)
+		{
+			Throw(0, "%s: expected no debug field %s, but found %s", what, key, (cstr) * dsb->Builder());
+		}
+		return;
+	}
+
+	if (!found)
+	{
+		Throw(0, "%s: panel %lld [%s] has no debug field %s", what, panel.Id(), panel.Desc(), key);
+	}
+
+	if (!Eq(*dsb->Builder(), expected))
+	{
+		Throw(0, "%s: expected debug field %s to be %s, but it is %s", what, key, expected, (cstr) * dsb->Builder());
+	}
+}
+
+// A 400 x 24 holder for a widget that expands to its parent
+static IGRWidgetDivision& AddWidgetHolder(IGRSystem& gr, cstr frameName)
+{
+	auto& client = PrepTestFrame(gr, frameName);
+	auto& column = AddConstantDivision(client.Widget(), { 400, 200 });
+	column.Panel().SetLayoutDirection(ELayoutDirection::TopToBottom);
+	return AddConstantDivision(column.Widget(), { 400, 24 });
+}
+
+// The Insert key toggles overwrite mode. Overwriting replaces the whole code point at the caret, whatever the sizes of the old and new encodings, and appends at the end of the text
+void TestEditBoxOverwriteMode(IGRSystem& gr, IGRInputDriver& driver)
+{
+	auto& client = PrepTestFrame(gr, "Overwrite");
+	auto& column = AddConstantDivision(client.Widget(), { 300, 200 });
+	column.Panel().SetLayoutDirection(ELayoutDirection::TopToBottom);
+	auto& editBox = AddEditBox(column.Widget(), "Editor");
+	auto& panel = editBox.Panel();
+
+	driver.WaitFrames(1);
+	driver.Click(Centre(panel));
+	driver.TypeText("abc");
+	ExpectInt(DebugInt(panel, "ovr"), 0, "A new edit box inserts");
+
+	driver.KeyPress(VKCode_HOME);
+	driver.KeyPress(VKCode_INSERT);
+	ExpectInt(DebugInt(panel, "ovr"), 1, "Insert switches to overwriting");
+	ExpectTrue(editBox.IsOverwriting(), "IsOverwriting after the Insert key");
+
+	driver.TypeText("X");
+	ExpectEditText(editBox, "Xbc", "Overwriting the first character");
+	ExpectInt(DebugInt(panel, "car"), 1, "Caret after overwriting the first character");
+
+	driver.KeyPress(VKCode_END);
+	driver.TypeText("d");
+	ExpectEditText(editBox, "Xbcd", "Overwriting at the end appends");
+
+	editBox.SetText("a\xC3\xA9" "b");
+	driver.KeyPress(VKCode_HOME);
+	driver.KeyPress(VKCode_RIGHT);
+	driver.TypeText("z");
+	ExpectEditText(editBox, "azb", "Overwriting a two byte e-acute with z");
+	ExpectInt(DebugInt(panel, "car"), 2, "Caret after overwriting the e-acute");
+
+	driver.KeyPress(0, 0x1F600);
+	ExpectEditText(editBox, "az\xF0\x9F\x98\x80", "Overwriting b with a four byte emoji");
+
+	driver.KeyPress(VKCode_INSERT);
+	ExpectInt(DebugInt(panel, "ovr"), 0, "Insert switches back to inserting");
+	driver.KeyPress(VKCode_HOME);
+	driver.TypeText("Y");
+	ExpectEditText(editBox, "Yaz\xF0\x9F\x98\x80", "Inserting again");
+
+	editBox.SetOverwriting(true);
+	ExpectInt(DebugInt(panel, "ovr"), 1, "SetOverwriting(true)");
+
+	// Ctrl+Insert is copy on Windows, and Shift+Insert is paste, so neither toggles the mode
+	GRModifiers ctrl;
+	ctrl.ctrl = true;
+	driver.SetModifiers(ctrl);
+	driver.KeyPress(VKCode_INSERT);
+	driver.SetModifiers(GRModifiers());
+	ExpectInt(DebugInt(panel, "ovr"), 1, "Ctrl+Insert leaves overwriting on");
+}
+
+// Overwriting a character with a longer encoding must still fit the capacity, otherwise nothing changes
+void TestEditBoxOverwriteKeepsCapacity(IGRSystem& gr, IGRInputDriver& driver)
+{
+	auto& client = PrepTestFrame(gr, "OverwriteCapacity");
+	auto& column = AddConstantDivision(client.Widget(), { 300, 200 });
+	column.Panel().SetLayoutDirection(ELayoutDirection::TopToBottom);
+
+	// Capacity 5 holds four bytes and the terminating nul
+	auto& editBox = CreateEditBox(column.Widget(), nullptr, 5);
+	editBox.Panel().SetExpandToParentHorizontally().SetConstantHeight(30).SetDesc("Editor");
+
+	driver.WaitFrames(1);
+	driver.Click(Centre(editBox.Panel()));
+	editBox.SetText("abcd");
+	editBox.SetOverwriting(true);
+	driver.KeyPress(VKCode_HOME);
+
+	driver.KeyPress(0, 0x1F600);
+	ExpectEditText(editBox, "abcd", "An emoji over a, which would need 7 bytes");
+
+	driver.KeyPress(0, 0xE9);
+	ExpectEditText(editBox, "abcd", "An e-acute over a, which would need 5 bytes");
+
+	driver.TypeText("Z");
+	ExpectEditText(editBox, "Zbcd", "Z over a");
+}
+
+// A validator runs whenever the text changes. Invalid text is kept, and the edit box reports it as invalid until it is corrected or the validator is removed
+void TestEditBoxValidator(IGRSystem& gr, IGRInputDriver& driver)
+{
+	struct NoX : IGREditValidator
+	{
+		int calls = 0;
+		bool rejectAll = false;
+
+		bool IsTextValid(IGRWidgetEditBox&, cstr text) override
+		{
+			calls++;
+			return !rejectAll && strchr(text, 'x') == nullptr;
+		}
+	} validator;
+
+	auto& client = PrepTestFrame(gr, "Validator");
+	auto& column = AddConstantDivision(client.Widget(), { 300, 200 });
+	column.Panel().SetLayoutDirection(ELayoutDirection::TopToBottom);
+	auto& editBox = AddEditBox(column.Widget(), "Editor");
+	auto& panel = editBox.Panel();
+
+	ExpectTrue(editBox.IsValid(), "An edit box without a validator is valid");
+
+	editBox.SetText("x");
+	editBox.SetValidator(&validator);
+	ExpectTrue(validator.calls > 0, "SetValidator validates the text at once");
+	ExpectInt(DebugInt(panel, "valid"), 0, "x is invalid as soon as the validator is set");
+	editBox.SetText("");
+
+	driver.WaitFrames(1);
+	driver.Click(Centre(panel));
+
+	driver.TypeText("ab");
+	ExpectInt(DebugInt(panel, "valid"), 1, "ab is valid");
+
+	driver.TypeText("x");
+	ExpectInt(DebugInt(panel, "valid"), 0, "abx is invalid");
+	ExpectTrue(!editBox.IsValid(), "IsValid for abx");
+	ExpectEditText(editBox, "abx", "Invalid text is kept");
+
+	driver.KeyPress(VKCode_BACKSPACE);
+	ExpectInt(DebugInt(panel, "valid"), 1, "Valid again after backspace");
+
+	editBox.SetText("xx");
+	ExpectInt(DebugInt(panel, "valid"), 0, "SetText validates");
+
+	editBox.SetText("ok");
+	ExpectInt(DebugInt(panel, "valid"), 1, "ok is valid");
+
+	validator.rejectAll = true;
+	ExpectInt(DebugInt(panel, "valid"), 1, "The validator is not run until the text changes or Revalidate is called");
+	editBox.Revalidate();
+	ExpectInt(DebugInt(panel, "valid"), 0, "Revalidate runs the validator again");
+
+	editBox.SetValidator(nullptr);
+	ExpectTrue(editBox.IsValid(), "Removing the validator makes the text valid");
+}
+
+// The hex view shows a decimal integer in hexadecimal while the box is not being edited
+void TestEditBoxHexView(IGRSystem& gr, IGRRenderContext& rc)
+{
+	auto& client = PrepTestFrame(gr, "HexView");
+	auto& column = AddConstantDivision(client.Widget(), { 300, 200 });
+	column.Panel().SetLayoutDirection(ELayoutDirection::TopToBottom);
+
+	auto& editBox = AddEditBox(column.Widget(), "Editor");
+	auto& panel = editBox.Panel();
+
+	editBox.SetText("255");
+	gr.RenderAllFrames(rc);
+	ExpectInt(DebugInt(panel, "hex"), 0, "The hex view is off by default");
+	ExpectDebugText(panel, "hexv", nullptr, "No hex value is shown by default");
+
+	editBox.SetHexView(8);
+	gr.RenderAllFrames(rc);
+	ExpectInt(DebugInt(panel, "hex"), 8, "SetHexView(8)");
+	ExpectDebugText(panel, "hexv", "0x000000FF", "255 in hex");
+
+	editBox.SetText("-1");
+	ExpectDebugText(panel, "hexv", "0xFFFFFFFF", "-1 in 32 bit two's complement");
+
+	editBox.SetText("1,000");
+	ExpectDebugText(panel, "hexv", "0x000003E8", "1,000 with a thousand mark");
+
+	editBox.SetText("4294967296");
+	ExpectDebugText(panel, "hexv", "0x0000000100000000", "A value too big for 8 digits");
+
+	editBox.SetText("-2147483649");
+	ExpectDebugText(panel, "hexv", "0xFFFFFFFF7FFFFFFF", "A negative value too big for 8 digits");
+
+	editBox.SetText("12abc");
+	ExpectDebugText(panel, "hexv", "-", "Text that is not an integer");
+
+	editBox.SetText("99999999999999999999");
+	ExpectDebugText(panel, "hexv", "-", "A value beyond 64 bits");
+
+	editBox.SetText("42");
+	gr.SetFocus(panel.Id());
+	ExpectDebugText(panel, "hexv", "-", "No hex value while editing");
+	gr.RenderAllFrames(rc);
+	gr.SetFocus(-1);
+
+	editBox.SetHexView(40);
+	ExpectInt(DebugInt(panel, "hex"), 16, "The hex digits are clamped to 16");
+	ExpectDebugText(panel, "hexv", "0x000000000000002A", "42 with 16 digits");
+
+	editBox.SetHexView(0);
+	ExpectDebugText(panel, "hexv", nullptr, "SetHexView(0) turns the hex view off");
+}
+
+// The colour picker imitates the deprecated Bloody colour editor: a swatch that opens a colour dialog the host supplies, and four channel boxes tinted by their channel
+void TestColourPicker(IGRSystem& gr, IGRInputDriver& driver)
+{
+	struct Events : IGRColourPickerEvents
+	{
+		int editing = 0;
+		int committed = 0;
+		RGBAb last{ 0,0,0,0 };
+
+		void OnColourChanged(IGRWidgetColourPicker&, RGBAb colour, EGRValueChange change) override
+		{
+			if (change == EGRValueChange::Editing) editing++; else committed++;
+			last = colour;
+		}
+	} events;
+
+	struct Dialog : IGRColourDialog
+	{
+		int calls = 0;
+		bool accept = true;
+		RGBAb initial{ 0,0,0,0 };
+		RGBAb result{ 1, 2, 3, 99 };
+
+		bool TryPickColour(IGRWidgetColourPicker&, RGBAb initialColour, RGBAb& chosenColour) override
+		{
+			calls++;
+			initial = initialColour;
+			if (accept)
+			{
+				chosenColour = result;
+				return true;
+			}
+			return false;
+		}
+	} dialog;
+
+	auto& holder = AddWidgetHolder(gr, "ColourPicker");
+	auto& picker = CreateColourPicker(holder.Widget());
+	picker.SetEventHandler(&events);
+
+	picker.SetColour(RGBAb(10, 20, 30, 40), false);
+	ExpectInt(events.committed, 0, "SetColour without notify");
+	ExpectColour(picker.Colour(), RGBAb(10, 20, 30, 40), "Colour after SetColour");
+	ExpectEditText(*picker.ChannelEditor(0), "10", "Red box");
+	ExpectEditText(*picker.ChannelEditor(1), "20", "Green box");
+	ExpectEditText(*picker.ChannelEditor(2), "30", "Blue box");
+	ExpectEditText(*picker.ChannelEditor(3), "40", "Alpha box");
+	ExpectTrue(picker.ChannelEditor(4) == nullptr, "There is no fifth channel");
+	ExpectTrue(picker.ChannelEditor(-1) == nullptr, "There is no channel -1");
+	ExpectInt(DebugInt(picker.Panel(), "rgba", 3), 40, "Alpha in the debug output");
+
+	ExpectColour(picker.ChannelEditor(0)->Panel().GetColour(EGRSchemeColourSurface::EDIT_TEXT, GRWRS()), RGBAb(255, 0, 0, 255), "Red box text");
+	ExpectColour(picker.ChannelEditor(1)->Panel().GetColour(EGRSchemeColourSurface::TEXT, GRWRS()), RGBAb(0, 255, 0, 255), "Green box text");
+	ExpectColour(picker.ChannelEditor(2)->Panel().GetColour(EGRSchemeColourSurface::TEXT, GRWRS()), RGBAb(0, 0, 255, 255), "Blue box text");
+	ExpectColour(picker.ChannelEditor(3)->Panel().GetColour(EGRSchemeColourSurface::TEXT, GRWRS()), RGBAb(128, 128, 128, 255), "Alpha box text");
+
+	driver.WaitFrames(1);
+
+	// The swatch is square, on the left, and the boxes share the rest of the row
+	ExpectInt(picker.Swatch().Panel().Span().x, 24, "Swatch width");
+	ExpectTrue(picker.ChannelEditor(0)->Panel().AbsRect().left >= picker.Swatch().Panel().AbsRect().right, "The red box is right of the swatch");
+
+	auto& red = *picker.ChannelEditor(0);
+	driver.Click(Centre(red.Panel()));
+	ExpectFocus(gr, red.Panel(), "Clicking the red box");
+	driver.KeyPress(VKCode_END);
+	driver.KeyPress(VKCode_BACKSPACE);
+	driver.KeyPress(VKCode_BACKSPACE);
+	driver.TypeText("200");
+	ExpectInt(events.editing, 5, "One editing event per keystroke");
+	ExpectInt(events.last.red, 200, "Red reported while editing");
+	ExpectInt(picker.Colour().red, 10, "Typing does not commit");
+
+	driver.KeyPress(VKCode_ENTER);
+	ExpectInt(events.committed, 1, "Enter commits");
+	ExpectColour(picker.Colour(), RGBAb(200, 20, 30, 40), "Colour after committing red");
+	ExpectFocus(gr, picker.ChannelEditor(1)->Panel(), "Enter moves on to the green box");
+
+	auto& green = *picker.ChannelEditor(1);
+	driver.KeyPress(VKCode_END);
+	driver.KeyPress(VKCode_BACKSPACE);
+	driver.KeyPress(VKCode_BACKSPACE);
+	driver.TypeText("300");
+	ExpectInt(DebugInt(green.Panel(), "valid"), 0, "300 is out of range");
+	ExpectInt(events.last.green, 255, "Green is reported clamped while editing");
+
+	driver.KeyPress(VKCode_ENTER);
+	ExpectInt(picker.Colour().green, 255, "Green is clamped on commit");
+	ExpectEditText(green, "255", "The green box shows the clamped value");
+	ExpectInt(DebugInt(green.Panel(), "valid"), 1, "The clamped value is valid");
+
+	// No dialog: the swatch does nothing
+	int committedBefore = events.committed;
+	driver.Click(Centre(picker.Swatch().Panel()));
+	ExpectInt(events.committed, committedBefore, "Swatch without a dialog");
+
+	picker.SetColourDialog(&dialog);
+	driver.Click(Centre(picker.Swatch().Panel()));
+	ExpectInt(dialog.calls, 1, "Clicking the swatch opens the dialog");
+	ExpectColour(dialog.initial, RGBAb(200, 255, 30, 255), "The dialog is shown the colour as opaque");
+	ExpectColour(picker.Colour(), RGBAb(1, 2, 3, 40), "The dialog sets red, green and blue, and the alpha is kept");
+	ExpectInt(events.committed, committedBefore + 1, "A colour from the dialog is committed");
+	ExpectEditText(*picker.ChannelEditor(0), "1", "Red box after the dialog");
+	ExpectEditText(*picker.ChannelEditor(3), "40", "Alpha box after the dialog");
+
+	dialog.accept = false;
+	ExpectTrue(!picker.OpenColourDialog(), "OpenColourDialog when the user cancels");
+	ExpectInt(dialog.calls, 2, "OpenColourDialog calls the dialog");
+	ExpectColour(picker.Colour(), RGBAb(1, 2, 3, 40), "Cancelling the dialog changes nothing");
+	ExpectInt(events.committed, committedBefore + 1, "Cancelling the dialog commits nothing");
+
+	picker.SetColourDialog(nullptr);
+	ExpectTrue(!picker.OpenColourDialog(), "OpenColourDialog without a dialog");
+	ExpectInt(dialog.calls, 2, "The removed dialog is not called");
+
+	picker.SetColour(RGBAb(5, 6, 7, 8), true);
+	ExpectInt(events.committed, committedBefore + 2, "SetColour with notify");
+	ExpectColour(events.last, RGBAb(5, 6, 7, 8), "The colour SetColour reports");
+}
+
+// The path field raises a browse event rather than opening any path editor, and shows paths its validator rejects as invalid
+void TestPathField(IGRSystem& gr, IGRInputDriver& driver)
+{
+	struct Events : IGRPathFieldEvents
+	{
+		int browses = 0;
+		int editing = 0;
+		int committed = 0;
+		HString lastPath;
+		bool setOnBrowse = true;
+
+		void OnBrowse(IGRWidgetPathField& field) override
+		{
+			browses++;
+			if (setOnBrowse)
+			{
+				field.SetPath("scripts/b.sxy", true);
+			}
+		}
+
+		void OnPathChanged(IGRWidgetPathField&, cstr path, EGRValueChange change) override
+		{
+			if (change == EGRValueChange::Editing) editing++; else committed++;
+			lastPath = path;
+		}
+	} events;
+
+	struct SxyOnly : IGREditValidator
+	{
+		bool IsTextValid(IGRWidgetEditBox&, cstr text) override
+		{
+			return EndsWith(text, ".sxy");
+		}
+	} validator;
+
+	auto& holder = AddWidgetHolder(gr, "PathField");
+	auto& field = CreatePathField(holder.Widget());
+	field.SetEventHandler(&events);
+	field.SetValidator(&validator);
+
+	field.SetPath("a.txt", false);
+	ExpectTrue(!field.IsValid(), "a.txt is rejected by the validator");
+	ExpectInt(DebugInt(field.Editor().Panel(), "valid"), 0, "The editor shows a.txt as invalid");
+	ExpectInt(events.committed, 0, "SetPath without notify");
+
+	driver.WaitFrames(1);
+	ExpectTrue(field.BrowseButton().Panel().AbsRect().left >= field.Editor().Panel().AbsRect().right, "The browse button is right of the editor");
+
+	driver.Click(Centre(field.BrowseButton().Panel()));
+	ExpectInt(events.browses, 1, "Clicking the browse button");
+	ExpectInt(events.committed, 1, "The browse handler set the path with notify");
+	ExpectTrue(Eq(events.lastPath.c_str(), "scripts/b.sxy"), "The path the browse handler set");
+	ExpectTrue(field.IsValid(), "scripts/b.sxy is valid");
+
+	char path[64];
+	ExpectInt(field.GetPath(path, (int32) sizeof path), 14, "GetPath length includes the nul");
+	ExpectTrue(Eq(path, "scripts/b.sxy"), "GetPath text");
+
+	driver.Click(Centre(field.Editor().Panel()));
+	driver.KeyPress(VKCode_END);
+	driver.TypeText("x");
+	ExpectInt(events.editing, 1, "Typing x");
+	ExpectTrue(Eq(events.lastPath.c_str(), "scripts/b.sxyx"), "The path while typing");
+	ExpectTrue(!field.IsValid(), "scripts/b.sxyx is invalid");
+
+	driver.KeyPress(VKCode_BACKSPACE);
+	ExpectInt(events.editing, 2, "Backspace");
+	ExpectTrue(field.IsValid(), "Valid again after backspace");
+
+	driver.KeyPress(VKCode_ENTER);
+	ExpectInt(events.committed, 2, "Enter commits the path");
+
+	events.setOnBrowse = false;
+	field.Browse();
+	ExpectInt(events.browses, 2, "Browse()");
+	ExpectInt(events.committed, 2, "A browse handler that sets nothing commits nothing");
+}
+
+// The material picker steps through names from an enumerator, with no link to a renderer
+void TestMaterialPicker(IGRSystem& gr, IGRInputDriver& driver)
+{
+	struct Names : IGRMaterialEnumerator
+	{
+		cstr names[3] = { "brick", "glass", "stone" };
+
+		int32 MaterialCount() override
+		{
+			return 3;
+		}
+
+		cstr MaterialName(int32 index) override
+		{
+			return (index >= 0 && index < 3) ? names[index] : nullptr;
+		}
+	} enumerator;
+
+	struct Events : IGRMaterialPickerEvents
+	{
+		int editing = 0;
+		int committed = 0;
+		HString last;
+		int32 lastIndex = -2;
+		bool lastValid = false;
+
+		void OnMaterialChanged(IGRWidgetMaterialPicker& picker, cstr name, EGRValueChange change) override
+		{
+			if (change == EGRValueChange::Editing) editing++; else committed++;
+			last = name;
+			lastIndex = picker.SelectedIndex();
+			lastValid = picker.IsValid();
+		}
+	} events;
+
+	auto& holder = AddWidgetHolder(gr, "MaterialPicker");
+	auto& picker = CreateMaterialPicker(holder.Widget(), enumerator);
+	picker.SetEventHandler(&events);
+	picker.SetPlaceholder("random");
+
+	picker.SetMaterial("glass", false);
+	ExpectInt(picker.SelectedIndex(), 1, "glass is name 1");
+	ExpectTrue(picker.IsValid(), "glass is valid");
+	ExpectInt(events.committed, 0, "SetMaterial without notify");
+
+	driver.WaitFrames(1);
+	ExpectTrue(picker.PreviousButton().Panel().AbsRect().right <= picker.Editor().Panel().AbsRect().left, "The previous arrow is left of the editor");
+	ExpectTrue(picker.NextButton().Panel().AbsRect().left >= picker.Editor().Panel().AbsRect().right, "The next arrow is right of the editor");
+
+	driver.Click(Centre(picker.NextButton().Panel()));
+	ExpectInt(picker.SelectedIndex(), 2, "Next from glass");
+	ExpectEditText(picker.Editor(), "stone", "Name after next");
+	ExpectInt(events.committed, 1, "Next commits");
+	ExpectTrue(Eq(events.last.c_str(), "stone"), "Name reported after next");
+
+	driver.Click(Centre(picker.NextButton().Panel()));
+	ExpectInt(picker.SelectedIndex(), 2, "Next stops at the last name");
+	ExpectInt(events.committed, 1, "Next at the last name commits nothing");
+
+	driver.Click(Centre(picker.PreviousButton().Panel()));
+	driver.Click(Centre(picker.PreviousButton().Panel()));
+	ExpectEditText(picker.Editor(), "brick", "Two steps back");
+	driver.Click(Centre(picker.PreviousButton().Panel()));
+	ExpectEditText(picker.Editor(), "random", "The placeholder comes before the first name");
+	ExpectInt(picker.SelectedIndex(), -1, "The placeholder has no index");
+	ExpectTrue(picker.IsValid(), "The placeholder is valid");
+	ExpectInt(events.committed, 4, "Three steps back commit three times");
+
+	driver.Click(Centre(picker.PreviousButton().Panel()));
+	ExpectEditText(picker.Editor(), "random", "Previous stops at the placeholder");
+	ExpectInt(events.committed, 4, "Previous at the placeholder commits nothing");
+
+	// Type an unknown name
+	driver.Click(Centre(picker.Editor().Panel()));
+	driver.KeyPress(VKCode_END);
+	for (int i = 0; i < 6; i++)
+	{
+		driver.KeyPress(VKCode_BACKSPACE);
+	}
+	ExpectTrue(picker.IsValid(), "An empty name stands for the placeholder");
+	driver.TypeText("xyz");
+	ExpectInt(events.editing, 9, "One editing event per keystroke");
+	ExpectTrue(!events.lastValid, "xyz is reported invalid");
+	ExpectInt(DebugInt(picker.Editor().Panel(), "valid"), 0, "The editor shows xyz as invalid");
+	ExpectInt(picker.SelectedIndex(), -1, "An unknown name has no index");
+
+	driver.KeyPress(VKCode_ENTER);
+	ExpectInt(events.committed, 5, "Enter commits the unknown name");
+	ExpectTrue(Eq(events.last.c_str(), "xyz"), "The committed unknown name");
+
+	// PgDn steps forward from an unknown name to the first name, and PgUp back to the placeholder
+	driver.Click(Centre(picker.Editor().Panel()));
+	driver.KeyPress(VKCode_PGDOWN);
+	ExpectEditText(picker.Editor(), "brick", "PgDn from an unknown name");
+	ExpectInt(events.committed, 6, "PgDn commits");
+	driver.KeyPress(VKCode_PGUP);
+	ExpectEditText(picker.Editor(), "random", "PgUp from the first name");
+
+	// An empty name is committed as the placeholder
+	driver.KeyPress(VKCode_END);
+	for (int i = 0; i < 6; i++)
+	{
+		driver.KeyPress(VKCode_BACKSPACE);
+	}
+	driver.KeyPress(VKCode_ENTER);
+	ExpectEditText(picker.Editor(), "random", "An empty name is committed as the placeholder");
+
+	// Without a placeholder the first name is the start, and the old placeholder is unknown
+	picker.SetPlaceholder(nullptr);
+	ExpectTrue(!picker.IsValid(), "random without the placeholder");
+	picker.Advance(-1);
+	ExpectEditText(picker.Editor(), "brick", "Previous from an unknown name without a placeholder");
+	picker.Advance(-1);
+	ExpectInt(picker.SelectedIndex(), 0, "Previous stops at the first name without a placeholder");
+	picker.Advance(5);
+	ExpectInt(picker.SelectedIndex(), 2, "A big step stops at the last name");
+
+	// The names change, and Refresh looks the name up again
+	picker.SetMaterial("marble", false);
+	ExpectTrue(!picker.IsValid(), "marble is unknown");
+	enumerator.names[2] = "marble";
+	picker.Refresh();
+	ExpectTrue(picker.IsValid(), "marble after the names changed");
+	ExpectInt(picker.SelectedIndex(), 2, "Index of marble");
+}
+
+// The float range clamps both ends to the limits and keeps the lower end at or below the upper end
+void TestFloatRange(IGRSystem& gr, IGRInputDriver& driver)
+{
+	struct Events : IGRFloatRangeEvents
+	{
+		int editing = 0;
+		int committed = 0;
+		double lower = -1;
+		double upper = -1;
+
+		void OnRangeChanged(IGRWidgetFloatRange&, double lowerValue, double upperValue, EGRValueChange change) override
+		{
+			if (change == EGRValueChange::Editing) editing++; else committed++;
+			lower = lowerValue;
+			upper = upperValue;
+		}
+	} events;
+
+	auto& holder = AddWidgetHolder(gr, "FloatRange");
+	auto& range = CreateFloatRange(holder.Widget(), 0.0, 10.0);
+	range.SetEventHandler(&events);
+
+	ExpectDouble(range.Lower(), 0.0, "The range starts at the minimum");
+	ExpectDouble(range.Upper(), 10.0, "The range starts at the maximum");
+
+	range.SetRange(2.0, 8.0, false);
+	ExpectEditText(range.LowerEditor(), "2", "Lower box");
+	ExpectEditText(range.UpperEditor(), "8", "Upper box");
+	ExpectInt(events.committed, 0, "SetRange without notify");
+
+	driver.WaitFrames(1);
+	ExpectTrue(range.UpperEditor().Panel().AbsRect().left >= range.LowerEditor().Panel().AbsRect().right, "The upper box is right of the lower box");
+
+	driver.Click(Centre(range.LowerEditor().Panel()));
+	driver.KeyPress(VKCode_END);
+	driver.KeyPress(VKCode_BACKSPACE);
+	driver.TypeText("9");
+	ExpectInt(DebugInt(range.LowerEditor().Panel(), "valid"), 0, "A lower end above the upper end is invalid");
+	ExpectInt(events.editing, 2, "One editing event per keystroke");
+	ExpectDouble(events.lower, 8.0, "The lower end is reported clamped to the upper end while editing");
+	ExpectDouble(range.Lower(), 2.0, "Typing does not commit");
+
+	driver.KeyPress(VKCode_ENTER);
+	ExpectDouble(range.Lower(), 8.0, "The lower end is clamped to the upper end");
+	ExpectEditText(range.LowerEditor(), "8", "The lower box after the clamp");
+	ExpectInt(DebugInt(range.LowerEditor().Panel(), "valid"), 1, "The clamped value is valid");
+	ExpectInt(events.committed, 1, "Enter commits");
+	ExpectFocus(gr, range.UpperEditor().Panel(), "Enter moves on to the upper box");
+
+	driver.KeyPress(VKCode_END);
+	driver.KeyPress(VKCode_BACKSPACE);
+	driver.TypeText("12");
+	ExpectInt(DebugInt(range.UpperEditor().Panel(), "valid"), 0, "12 is beyond the limit");
+	driver.KeyPress(VKCode_ENTER);
+	ExpectDouble(range.Upper(), 10.0, "The upper end is clamped to the limit");
+	ExpectEditText(range.UpperEditor(), "10", "The upper box after the clamp");
+	ExpectInt(events.committed, 2, "Second commit");
+
+	range.SetRange(9.0, 1.0, true);
+	ExpectDouble(range.Lower(), 1.0, "SetRange swaps reversed ends, lower");
+	ExpectDouble(range.Upper(), 9.0, "SetRange swaps reversed ends, upper");
+	ExpectInt(events.committed, 3, "SetRange with notify");
+
+	range.SetLimits(5.0, -5.0);
+	ExpectDouble(range.MinValue(), -5.0, "SetLimits swaps reversed limits, min");
+	ExpectDouble(range.MaxValue(), 5.0, "SetLimits swaps reversed limits, max");
+	ExpectDouble(range.Upper(), 5.0, "The upper end is clamped to the new limits");
+
+	range.SetDecimalPlaces(2);
+	range.SetRange(1.234, 2.5, false);
+	ExpectEditText(range.LowerEditor(), "1.23", "Two decimal places");
+	ExpectEditText(range.UpperEditor(), "2.5", "Trailing zeros are removed");
+
+	// Text that is not a number is invalid, and committing it restores the value
+	driver.Click(Centre(range.LowerEditor().Panel()));
+	driver.KeyPress(VKCode_END);
+	for (int i = 0; i < 4; i++)
+	{
+		driver.KeyPress(VKCode_BACKSPACE);
+	}
+	driver.TypeText("-");
+	ExpectInt(DebugInt(range.LowerEditor().Panel(), "valid"), 0, "A lone minus sign is invalid");
+	driver.KeyPress(VKCode_ENTER);
+	ExpectDouble(range.Lower(), 1.234, "Committing text that is not a number keeps the value");
+	ExpectEditText(range.LowerEditor(), "1.23", "Committing text that is not a number restores the box");
+}
+
+// The property tree reports edits as they are typed and after the write back, shows out of range values as invalid, and shows integers with the hex view metadata in hex
+void TestPropertyTreeEditsAndHexView(IGRSystem& gr, IGRInputDriver& driver)
+{
+	struct Target : Reflection::VisitationTarget
+	{
+		int32 Count = 42;
+		float Scale = 1.5f;
+
+		void Visit(Reflection::IReflectionVisitor& v) override
+		{
+			Reflection::Section section(v, "Target");
+			ROCOCO_REFLECT_EX(v, Count, Reflection::Mutable().Range(Count, 0, 100).AddHexView());
+			ROCOCO_REFLECT_EX(v, Scale, Reflection::Mutable().Range(Scale, 0.0f, 2.0f));
+		}
+	} target;
+
+	struct Population : IGRPropertyEditorPopulationEvents
+	{
+		IGRWidgetEditBox* editors[4] = { nullptr, nullptr, nullptr, nullptr };
+		int count = 0;
+
+		void OnAddNameValue(IGRWidgetText&, IGRWidgetEditBox& editor) override
+		{
+			if (count < 4) editors[count] = &editor;
+			count++;
+		}
+	} population;
+
+	struct Changes : IGRPropertyEditorChangeEvents
+	{
+		int editing = 0;
+		int committed = 0;
+		HString field;
+		HString text;
+
+		void OnPropertyChanged(cstr fieldName, cstr newText, EGRValueChange change, IGRWidgetEditBox&) override
+		{
+			if (change == EGRValueChange::Editing) editing++; else committed++;
+			field = fieldName;
+			text = newText;
+		}
+	} changes;
+
+	auto& client = PrepTestFrame(gr, "PropertyTree");
+	auto& holder = AddConstantDivision(client.Widget(), { 400, 300 });
+
+	PropertyEditorSpec spec;
+	auto& tree = CreatePropertyEditorTree(holder.Widget(), population, spec);
+	tree.SetRowHeight(24);
+	tree.SetChangeHandler(&changes);
+	tree.View(target.Visitation());
+
+	driver.WaitFrames(2);
+	ExpectInt(population.count, 2, "Two fields");
+
+	auto& countEditor = *population.editors[0];
+	auto& scaleEditor = *population.editors[1];
+
+	ExpectDebugText(countEditor.Panel(), "hexv", "0x0000002A", "Count shown in hex");
+	ExpectDebugText(scaleEditor.Panel(), "hexv", nullptr, "Scale has no hex view");
+
+	driver.Click(Centre(countEditor.Panel()));
+	ExpectFocus(gr, countEditor.Panel(), "Clicking the Count editor");
+	driver.KeyPress(VKCode_END);
+	driver.TypeText("7");
+	ExpectInt(changes.editing, 1, "A keystroke is reported");
+	ExpectTrue(Eq(changes.field.c_str(), "Count"), "The field name of the edit");
+	ExpectTrue(Eq(changes.text.c_str(), "427"), "The text of the edit");
+	ExpectInt(target.Count, 42, "Typing does not write back");
+	ExpectInt(DebugInt(countEditor.Panel(), "valid"), 0, "427 is out of range");
+
+	driver.KeyPress(VKCode_ENTER);
+	ExpectInt(target.Count, 100, "The write back clamps to the range, as before");
+	ExpectInt(changes.committed, 1, "The write back is reported");
+	ExpectTrue(Eq(changes.text.c_str(), "100"), "The committed text is the clamped value");
+	ExpectInt(DebugInt(countEditor.Panel(), "valid"), 1, "The clamped value is valid");
+	ExpectDebugText(countEditor.Panel(), "hexv", "0x00000064", "Count in hex after the write back");
+
+	ExpectFocus(gr, scaleEditor.Panel(), "Enter moves on to the Scale editor");
+	driver.KeyPress(VKCode_HOME);
+	driver.TypeText("5");
+	ExpectInt(DebugInt(scaleEditor.Panel(), "valid"), 0, "A Scale above 2 is out of range");
+	ExpectTrue(Eq(changes.field.c_str(), "Scale"), "The field name of the second edit");
+}
+
 void RunTests()
 {
+	// Tests for the property widgets and the edit box features they need, registered first
+	RunInputTest("TestEditBoxOverwriteMode", TestEditBoxOverwriteMode);
+	RunInputTest("TestEditBoxOverwriteKeepsCapacity", TestEditBoxOverwriteKeepsCapacity);
+	RunInputTest("TestEditBoxValidator", TestEditBoxValidator);
+	RunLayoutTest("TestEditBoxHexView", TestEditBoxHexView);
+	RunInputTest("TestColourPicker", TestColourPicker);
+	RunInputTest("TestPathField", TestPathField);
+	RunInputTest("TestMaterialPicker", TestMaterialPicker);
+	RunInputTest("TestFloatRange", TestFloatRange);
+	RunInputTest("TestPropertyTreeEditsAndHexView", TestPropertyTreeEditsAndHexView);
+
 	// Regression tests for the UTF-8 edit box and font fixes, registered first
 	RunInputTest("TestEditBoxTypesUnicodeAsUTF8", TestEditBoxTypesUnicodeAsUTF8);
 	RunInputTest("TestEditBoxCaretMovesByCodePoint", TestEditBoxCaretMovesByCodePoint);

@@ -9,6 +9,8 @@
 #include <unordered_map>
 #include <rococo.ui.h>
 #include <rococo.vkeys.h>
+#include <math.h>
+#include <stdlib.h>
 
 using namespace Rococo;
 using namespace Rococo::Gui;
@@ -604,6 +606,59 @@ namespace GRANON
 		}
 	}
 
+	// True if the text parses as the field type and lies within the field's min-max range. Fields without a range, and strings, are always valid
+	bool IsTextWithinRange(const PreviewField& field, cstr text)
+	{
+		if (!field.meta.hasMinmax)
+		{
+			return true;
+		}
+
+		switch (field.value.type)
+		{
+		case PrimitiveType::I32:
+		case PrimitiveType::I64:
+			{
+				Formatting::TryParseResult<int64> result = Formatting::TryParseInt64FromDecimalStringSkippingCetera(text);
+				if (result.code != Formatting::ETryParseResultCode::Success)
+				{
+					return false;
+				}
+
+				if (field.value.type == PrimitiveType::I32)
+				{
+					return result.Value >= (int64)field.meta.min.i32Value && result.Value <= (int64)field.meta.max.i32Value;
+				}
+
+				return result.Value >= field.meta.min.i64Value && result.Value <= field.meta.max.i64Value;
+			}
+		case PrimitiveType::F32:
+		case PrimitiveType::F64:
+			{
+				if (text == nullptr || *text == 0)
+				{
+					return false;
+				}
+
+				char* end = nullptr;
+				double d = strtod(text, &end);
+				if (end == text || *end != 0 || !isfinite(d))
+				{
+					return false;
+				}
+
+				if (field.value.type == PrimitiveType::F32)
+				{
+					return d >= (double)field.meta.min.f32Value && d <= (double)field.meta.max.f32Value;
+				}
+
+				return d >= field.meta.min.f64Value && d <= field.meta.max.f64Value;
+			}
+		default:
+			return true;
+		}
+	}
+
 	struct GRPropertyEditorTree: IGRWidgetPropertyEditorTree, IGRWidgetSupervisor, IGRWidgetCollapserEvents, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
@@ -613,9 +668,31 @@ namespace GRANON
 
 		std::unordered_map<size_t, PreviewField*> editorToPreviewField;
 
+		IGRPropertyEditorChangeEvents* changeHandler = nullptr;
+
+		// Shows the text of a field with a min-max range in the INVALID_TEXT colour while it is out of range. The write back still clamps the value
+		struct RangeValidator : IGREditValidator
+		{
+			GRPropertyEditorTree* tree = nullptr;
+
+			bool IsTextValid(IGRWidgetEditBox& editor, cstr text) override
+			{
+				auto* field = tree->FindField(editor);
+				return field ? IsTextWithinRange(*field, text) : true;
+			}
+		} rangeValidator;
+
+		PreviewField* FindField(IGRWidgetEditBox& editor)
+		{
+			size_t key = reinterpret_cast<size_t>(&editor);
+			auto i = editorToPreviewField.find(key);
+			return i != editorToPreviewField.end() ? i->second : nullptr;
+		}
+
 		GRPropertyEditorTree(IGRPanel& panel, IGRPropertyEditorPopulationEvents& _populationEventHandler, const PropertyEditorSpec& _spec) :
 			panel(panel), previewer(*this), populationEventHandler(_populationEventHandler), spec(_spec)
 		{
+			rangeValidator.tree = this;
 			panel.SetClipChildren(true);
 			panel.SetExpandToParentHorizontally();
 			panel.SetExpandToParentVertically();
@@ -774,13 +851,43 @@ namespace GRANON
 			}
 		}
 
+		void NotifyChange(IGRWidgetEditBox& editor, EGRValueChange change)
+		{
+			if (!changeHandler)
+			{
+				return;
+			}
+
+			auto* field = FindField(editor);
+			if (!field)
+			{
+				return;
+			}
+
+			std::vector<char> text(editor.Capacity() + 1);
+			editor.GetTextAndLength(text.data(), (int32)text.size());
+			changeHandler->OnPropertyChanged(field->fieldName.c_str(), text.data(), change, editor);
+		}
+
 		EGREventRouting OnEditorUpdated(GRWidgetEvent_EditorUpdated& update, IGRWidget& sender)
 		{
 			UNUSED(sender);
 			IGRWidgetEditBox& editor = *update.editor;
-			if (update.editorEventType == EGREditorEventType::LostFocus)
+			switch (update.editorEventType)
 			{
+			case EGREditorEventType::CharAppended:
+			case EGREditorEventType::CharBackspaced:
+			case EGREditorEventType::CharDeleted:
+				NotifyChange(editor, EGRValueChange::Editing);
+				break;
+			case EGREditorEventType::LostFocus:
 				UpdateValueFrom(editor);
+
+				// The editor now shows the value as written back, which may have been clamped or reformatted
+				NotifyChange(editor, EGRValueChange::Committed);
+				break;
+			default:
+				break;
 			}
 			return EGREventRouting::Terminate;
 		}
@@ -995,6 +1102,24 @@ namespace GRANON
 
 			size_t key = reinterpret_cast<size_t>(&valueText);
 			editorToPreviewField[key] = &field;
+
+			// The validator looks the field up by its editor, so it is set after the field is mapped
+			if (field.meta.hasMinmax && field.value.type != PrimitiveType::CSTR && field.value.type != PrimitiveType::HSTR)
+			{
+				valueText.SetValidator(&rangeValidator);
+			}
+
+			if (field.meta.addHexView)
+			{
+				if (field.value.type == PrimitiveType::I32)
+				{
+					valueText.SetHexView(8);
+				}
+				else if (field.value.type == PrimitiveType::I64)
+				{
+					valueText.SetHexView(16);
+				}
+			}
 
 			return controls;
 		}
@@ -1214,6 +1339,11 @@ namespace GRANON
 
 		int rowHeight = 30;
 
+		void SetChangeHandler(IGRPropertyEditorChangeEvents* changeHandler) override
+		{
+			this->changeHandler = changeHandler;
+		}
+
 		void SetRowHeight(int height) override
 		{
 			rowHeight = clamp(height, 16, 300);
@@ -1330,6 +1460,7 @@ namespace GRANON
 		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
 		{
 			sb << ", nf " << (int32)editorToPreviewField.size();
+			sb << ", chg " << (changeHandler ? "1" : "0");
 			sb << ", rh " << rowHeight;
 			sb << ", ldp " << spec.LineDeltaPixels;
 			sb << ", lan " << (spec.LeftAlignNameplates ? "1" : "0");

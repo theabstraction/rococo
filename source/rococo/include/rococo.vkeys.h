@@ -24,7 +24,8 @@ namespace Rococo::IO::VirtualKeys
 		VKCode_PGDOWN,
 		VKCode_HOME,
 		VKCode_END,
-		VKCode_ANTITAB
+		VKCode_ANTITAB,
+		VKCode_INSERT
 	};
 }
 #endif

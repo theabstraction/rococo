@@ -26,6 +26,11 @@ namespace GRANON
 		int32 updateLock = 0;
 		IGREditFilter* filter;
 		bool skipTab = false;
+		IGREditValidator* validator = nullptr;
+		bool isValid = true;
+		bool isValidating = false;
+		bool isOverwriting = false;
+		int32 hexDigits = 0;
 
 		struct UpdateLock
 		{
@@ -68,15 +73,31 @@ namespace GRANON
 			return caretPos;
 		}
 
+		// Runs the validator, if any, over the current text. A validator that edits the text does not recurse into itself
+		void Validate()
+		{
+			if (isValidating)
+			{
+				return;
+			}
+
+			isValidating = true;
+			isValid = validator ? validator->IsTextValid(*this, text.data()) : true;
+			isValidating = false;
+		}
+
 		void OnUpdate(EGREditorEventType editorEventType)
 		{
 			if (updateLock > 0)
 			{
-				// Prevent recursion
+				// Prevent recursion, but the text may have been changed by a handler (e.g. a write-back reformatting the value), so it is validated again
+				Validate();
 				return;
 			}
 
 			if (filter) filter->OnUpdate(*this, *this);
+
+			Validate();
 
 			UpdateLock lock(this);
 
@@ -167,16 +188,27 @@ namespace GRANON
 			char utf8[4];
 			int32 nBytes = EncodeUTF8(codePoint, utf8);
 
+			caretPos = AlignUTF8Offset(text.data(), TextLength(), caretPos);
+
+			// In overwrite mode the code point at the caret is replaced, whatever its encoded length. At the end of the text there is nothing to replace, so the code point is appended
+			int32 replacedBytes = 0;
+			if (isOverwriting && caretPos < TextLength())
+			{
+				replacedBytes = MoveUTF8Offset(text.data(), TextLength(), caretPos, 1) - caretPos;
+			}
+
 			// The whole code point goes in, or nothing does
-			if (text.size() + (size_t)nBytes > text.capacity())
+			if (text.size() - (size_t)replacedBytes + (size_t)nBytes > text.capacity())
 			{
 				return;
 			}
 
-			caretPos = AlignUTF8Offset(text.data(), TextLength(), caretPos);
-
 			auto i = text.begin();
 			std::advance(i, caretPos);
+			if (replacedBytes > 0)
+			{
+				i = text.erase(i, i + replacedBytes);
+			}
 			text.insert(i, utf8, utf8 + nBytes);
 
 			caretPos += nBytes;
@@ -234,18 +266,31 @@ namespace GRANON
 
 			if (!rs.value.bitValues.focused || isReadOnly)
 			{
+				EGRSchemeColourSurface surface = isReadOnly ? EGRSchemeColourSurface::READ_ONLY_TEXT : EGRSchemeColourSurface::TEXT;
+				RGBAb textColour = isValid ? panel.GetColour(surface, rs) : InvalidTextColour(rs);
+
 				if (text.size() > 0)
 				{
-					EGRSchemeColourSurface surface = isReadOnly ? EGRSchemeColourSurface::READ_ONLY_TEXT : EGRSchemeColourSurface::TEXT;
-					g.DrawText(fontId, rect, alignment, spacing, { text.data(), (int32)text.size() - 1 }, panel.GetColour(surface, rs));
+					g.DrawText(fontId, rect, alignment, spacing, { text.data(), (int32)text.size() - 1 }, textColour);
+				}
+
+				char hexView[24];
+				if (TryFormatHexView(hexView, sizeof hexView))
+				{
+					// The hex view is drawn faintly at the right of the box, so it does not obscure left aligned text
+					GRAlignmentFlags hexAlignment;
+					hexAlignment.Add(EGRAlignment::Right).Add(EGRAlignment::VCentre);
+					RGBAb hexColour = textColour;
+					hexColour.alpha = (uint8)(hexColour.alpha / 2);
+					g.DrawText(fontId, rect, hexAlignment, spacing, to_fstring(hexView), hexColour);
 				}
 			}
 			else
 			{
-				RGBAb textColour = panel.GetColour(EGRSchemeColourSurface::EDIT_TEXT, rs);
+				RGBAb textColour = isValid ? panel.GetColour(EGRSchemeColourSurface::EDIT_TEXT, rs) : InvalidTextColour(rs);
 
 				CaretSpec caret;
-				caret.IsInserting = true;
+				caret.IsInserting = !isOverwriting;
 				caret.CaretPos = caretPos;
 				caret.BlinksPerSecond = 2;
 				caret.CaretColour1 = textColour;
@@ -468,6 +513,125 @@ namespace GRANON
 			return *this;
 		}
 
+		RGBAb InvalidTextColour(const GRWidgetRenderState& rs) const
+		{
+			return panel.GetColour(EGRSchemeColourSurface::INVALID_TEXT, rs, RGBAb(255, 64, 64, 255));
+		}
+
+		IGRWidgetEditBox& SetValidator(IGREditValidator* validator) override
+		{
+			this->validator = validator;
+			Validate();
+			return *this;
+		}
+
+		void Revalidate() override
+		{
+			Validate();
+		}
+
+		bool IsValid() const override
+		{
+			return isValid;
+		}
+
+		IGRWidgetEditBox& SetOverwriting(bool isOverwriting) override
+		{
+			this->isOverwriting = isOverwriting;
+			return *this;
+		}
+
+		bool IsOverwriting() const override
+		{
+			return isOverwriting;
+		}
+
+		void ToggleOverwrite() override
+		{
+			isOverwriting = !isOverwriting;
+		}
+
+		IGRWidgetEditBox& SetHexView(int32 hexDigits) override
+		{
+			this->hexDigits = clamp(hexDigits, 0, 16);
+			return *this;
+		}
+
+		// Parses the text as a decimal integer, with an optional sign and thousand marks, and formats it in two's complement hex.
+		// The hex is padded to hexDigits; values that need more digits show all 16. Returns false if the hex view is off, the box is being edited, or the text is not an integer that fits 64 bits
+		bool TryFormatHexView(char* buffer, size_t capacity) const
+		{
+			if (hexDigits <= 0 || IsEditing())
+			{
+				return false;
+			}
+
+			const char* p = text.data();
+			bool isNegative = false;
+			if (*p == '-' || *p == '+')
+			{
+				isNegative = *p == '-';
+				p++;
+			}
+
+			uint64 magnitude = 0;
+			int nDigits = 0;
+			for (; *p != 0; p++)
+			{
+				if (*p == ',')
+				{
+					continue;
+				}
+
+				if (*p < '0' || *p > '9')
+				{
+					return false;
+				}
+
+				uint64 digit = (uint64)(*p - '0');
+				if (magnitude > (0xFFFF'FFFF'FFFF'FFFFULL - digit) / 10)
+				{
+					return false;
+				}
+
+				magnitude = magnitude * 10 + digit;
+				nDigits++;
+			}
+
+			if (nDigits == 0)
+			{
+				return false;
+			}
+
+			// Signed 64-bit range: -2^63 .. 2^63 - 1
+			if (isNegative ? magnitude > 0x8000'0000'0000'0000ULL : magnitude > 0x7FFF'FFFF'FFFF'FFFFULL)
+			{
+				return false;
+			}
+
+			uint64 bits = isNegative ? (~magnitude + 1) : magnitude;
+
+			int digits = hexDigits;
+			if (digits < 16)
+			{
+				uint64 mask = (1ULL << (4 * digits)) - 1;
+				int64 asSigned = (int64)bits;
+				int64 lowest = -(int64)(1ULL << (4 * digits - 1));
+				bool fits = isNegative ? asSigned >= lowest : (bits & ~mask) == 0;
+				if (fits)
+				{
+					bits &= mask;
+				}
+				else
+				{
+					digits = 16;
+				}
+			}
+
+			SafeFormat(buffer, capacity, "0x%0*llX", digits, (unsigned long long) bits);
+			return true;
+		}
+
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
 			if (Gui::QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
@@ -498,6 +662,14 @@ namespace GRANON
 			sb << ", alig " << alignment.alignmentFlags;
 			sb << ", sp " << spacing.x << " " << spacing.y;
 			sb << ", fn " << (int32)fontId;
+			sb << ", ovr " << (isOverwriting ? "1" : "0");
+			sb << ", valid " << (isValid ? "1" : "0");
+			sb << ", hex " << hexDigits;
+			if (hexDigits > 0)
+			{
+				char hexView[24];
+				sb << ", hexv " << (TryFormatHexView(hexView, sizeof hexView) ? hexView : "-");
+			}
 		}
 
 		cstr GetImplementationTypeName() const override
@@ -1014,6 +1186,14 @@ namespace Rococo::Gui
 			case IO::VirtualKeys::VKCode_END:
 				manager.AddToCaretPos(100'000'000);
 				return EGREventRouting::Terminate;
+			case IO::VirtualKeys::VKCode_INSERT:
+				// Ctrl+Insert (copy) and Shift+Insert (paste) are left to other handlers
+				if (!keyEvent.context.isCtrlHeld && !keyEvent.context.isShiftHeld && !keyEvent.context.isAltHeld)
+				{
+					manager.ToggleOverwrite();
+					return EGREventRouting::Terminate;
+				}
+				break;
 			case IO::VirtualKeys::VKCode_C:
 				if (keyEvent.context.isCtrlHeld)
 				{

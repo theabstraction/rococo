@@ -52,6 +52,9 @@ namespace Rococo::Gui
 		virtual void DeleteAtCaret() = 0;
 		virtual void Return() = 0;
 		virtual int32 GetTextAndLength(char* buffer, int32 receiveCapacity) const = 0;
+
+		// Switches between inserting and overwriting, as the Insert key does
+		virtual void ToggleOverwrite() = 0;
 	};
 
 	// The platform dependent implementation of the custodian handles events and routes to the UI appropriately

@@ -4,6 +4,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.gr.win32-gdi.test\rococo.gr.greatsex.test.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gr.win32-gdi.test\rococo.gr.options.test.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gr.win32-gdi.test\rococo.gr.property_editor_test.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.gr.win32-gdi.test\rococo.gr.property_widgets_test.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gr.win32-gdi.test\rococo.gr.render_tests.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gr.win32-gdi.test\rococo.gr.win32-gdi.test.main.cpp" />
   </ItemGroup>
