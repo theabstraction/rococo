@@ -6,6 +6,7 @@ namespace Rococo
 	struct IApp;
 	struct Platform;
 	struct KeyboardEvent;
+	struct KeyboardEventEx;
 	struct MouseEvent;
 
 	ROCOCO_INTERFACE IAppFactory
@@ -15,7 +16,7 @@ namespace Rococo
 
 	ROCOCO_INTERFACE IDirectAppControl
 	{
-		virtual bool TryGetNextKeyboardEvent(KeyboardEvent & k) = 0;
+		virtual bool TryGetNextKeyboardEvent(KeyboardEventEx& k) = 0;
 		virtual bool TryGetNextMouseEvent(MouseEvent& m) = 0;
 		virtual bool TryRouteSysMessages(uint32 sleepMS) = 0;
 		virtual void GetNextMouseDelta(Vec2& delta) = 0;

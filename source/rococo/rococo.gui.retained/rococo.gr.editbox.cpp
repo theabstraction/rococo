@@ -2,6 +2,7 @@
 #include <rococo.gui.retained.ex.h>
 #include <rococo.maths.i32.h>
 #include <vector>
+#include <string.h>
 #include <rococo.strings.h>
 
 #include <rococo.os.h> // For clipboard functions
@@ -104,12 +105,10 @@ namespace GRANON
 			}
 			else if (ce.click.LeftButtonUp && preppingSelect)
 			{
-				if (panel.Root().GR().GetFocusId() == panel.Id())
-				{
-					panel.Root().GR().SetFocus(-1);
-					OnUpdate(EGREditorEventType::LostFocus);
-				}
-				else
+				preppingSelect = false;
+
+				// Clicking an edit box that already has the focus keeps the focus, so the user can carry on typing
+				if (panel.Root().GR().GetFocusId() != panel.Id())
 				{
 					panel.FocusAndNotifyAncestors();
 

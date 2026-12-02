@@ -151,7 +151,7 @@ namespace GRANON
 			}
 			else if (ce.click.LeftButtonDown)
 			{
-				if (virtualDraggerStartPos > 0)
+				if (virtualDraggerStartPos >= 0)
 				{
 					// We lost focus and missed the previous mouse down
 					virtualDraggerStartPos = -1;

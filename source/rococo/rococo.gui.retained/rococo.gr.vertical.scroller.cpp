@@ -344,6 +344,7 @@ namespace ANON
 			{
 				auto m = GetMetrics();
 				this->sliderPosition = m.PixelRange;
+				return;
 			}
 
 			if (position > MAX_SCROLL_INT)

@@ -521,7 +521,7 @@ namespace Rococo::Gui
 		GET_HINT_HOVER, // Retrieve the last hint that was hovered over
 		SLIDER_HELD, // A slider was clicked down with the cursor
 		SLIDER_NEW_POS, // Slider position changed
-		UPDATED_CLIENTAREA_HEIGHT, // A viewport client-area control calculated its new height (passed to iMetaData). The viewport caches this and applies it during the next layout
+		UPDATED_CLIENTAREA_HEIGHT, // A viewport client-area control calculated its new height (passed to iMetaData). The viewport caches this and applies it in its LayoutAfterExpand, or else during the next layout
 		ARE_DESCENDANTS_OBSCURED,
 		USER_DEFINED = 1025
 	};
@@ -1480,7 +1480,10 @@ namespace Rococo::Gui
 	enum class EGRDebugFlags
 	{
 		None = 0,
-		ThrowWhenPanelIsZeroArea = 1
+		ThrowWhenPanelIsZeroArea = 1,
+
+		// Render the cursor coordinates in the top right of the screen after the frames. Off by default
+		ShowCursorCoordinates = 2
 	};
 
 	enum class EGRNavigationDirective

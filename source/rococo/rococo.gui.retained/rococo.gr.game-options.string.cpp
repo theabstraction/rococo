@@ -86,15 +86,16 @@ namespace GRANON
 			CopyAllColours(panel, editor->Panel(), EGRSchemeColourSurface::CAROUSEL_TEXT, EGRSchemeColourSurface::EDIT_TEXT);
 		}
 
+		// The height is set before the fit, so that the options list can sum the heights of its children in its LayoutBeforeExpand
 		void LayoutBeforeFit() override
 		{
-
+			int height = (int)(config.FontHeightToOptionHeightMultiplier * GetCustodian(panel).Fonts().GetFontHeight(config.TitleFontId));
+			panel.SetConstantHeight(height);
 		}
 
 		void LayoutBeforeExpand() override
 		{
-			int height = (int)(config.FontHeightToOptionHeightMultiplier * GetCustodian(panel).Fonts().GetFontHeight(config.TitleFontId));
-			panel.SetConstantHeight(height);
+
 		}
 
 		void LayoutAfterExpand() override

@@ -3,6 +3,8 @@
 #include <rococo.api.h>
 #include <rococo.strings.h>
 #include <unordered_map>
+#include <vector>
+#include <stdlib.h>
 #include <rococo.os.win32.global-ns.h>
 #include <rococo.window.h>
 #include <rococo.fonts.hq.h>
@@ -38,7 +40,7 @@ template<class T> struct AutoGDI
 
 	~AutoGDI()
 	{
-		if (!handle)
+		if (handle)
 		{
 			DeleteObject((HGDIOBJ)handle);
 		}
@@ -54,9 +56,26 @@ struct AutoDC
 
 	~AutoDC()
 	{
-		if (!handle)
+		if (handle)
 		{
 			ReleaseDC(nullptr, handle);
+		}
+	}
+};
+
+// A memory DC from CreateCompatibleDC, which is freed with DeleteDC rather than DeleteObject or ReleaseDC
+struct AutoMemDC
+{
+	HDC handle = nullptr;
+	operator HDC() { return handle; }
+
+	operator bool() const { return handle != nullptr; }
+
+	~AutoMemDC()
+	{
+		if (handle)
+		{
+			DeleteDC(handle);
 		}
 	}
 };
@@ -95,8 +114,12 @@ struct FontGlyphs : IFontGlyphBuilder
 			char32_t i = it.first;
 			if (isFixedWidth)
 			{
-				INT charWidth;
-				GetCharWidthW(hDC, i, i, &charWidth);
+				INT charWidth = 0;
+				if (!GetCharWidth32W(hDC, (UINT)i, (UINT)i, &charWidth))
+				{
+					// No width for the glyph, so it advances nothing rather than using an uninitialized width
+					charWidth = 0;
+				}
 
 				it.second.A = 0;
 				it.second.B = charWidth;
@@ -104,7 +127,7 @@ struct FontGlyphs : IFontGlyphBuilder
 
 				width = max(width, charWidth);
 			}
-			else if (GetCharABCWidthsW(hDC, i, i, &abc))
+			else if (GetCharABCWidthsW(hDC, (UINT)i, (UINT)i, &abc))
 			{
 				int a = abc.abcA;
 				uint32 b = abc.abcB;
@@ -116,6 +139,21 @@ struct FontGlyphs : IFontGlyphBuilder
 
 				int totalWidth = b;
 				width = max(width, totalWidth);
+			}
+			else
+			{
+				// GetCharABCWidthsW fails for fonts that are not TrueType and for some code points. Fall back to the advance width, and failing that a zero width glyph, rather than leaving the metrics unset
+				INT charWidth = 0;
+				if (!GetCharWidth32W(hDC, (UINT)i, (UINT)i, &charWidth))
+				{
+					charWidth = 0;
+				}
+
+				it.second.A = 0;
+				it.second.B = charWidth;
+				it.second.C = 0;
+
+				width = max(width, (int32)charWidth);
 			}
 
 			it.second.Index = enumerationIndex++;
@@ -129,7 +167,7 @@ struct WindowsArrayFont : IArrayFontSupervisor
 {
 	AutoGDI<HFONT> hFont;
 	AutoDC hdcDesktop;
-	AutoGDI<HDC> hMemDC;
+	AutoMemDC hMemDC;
 	HFONT hOldFont = nullptr;
 	HGDIOBJ hOldBitmap = nullptr;
 	FontGlyphs glyphs;
@@ -211,8 +249,8 @@ struct WindowsArrayFont : IArrayFontSupervisor
 		pixels.resize(width* metrics.height);
 		grayscale.resize(width* metrics.height);
 
-		auto hOldBitmap = SelectObject(hMemDC, hBitmap);
-		UNUSED(hOldBitmap);
+		// Keep the original bitmap in the member, so GenerateImage can deselect our bitmap before GetDIBits, and the destructor can restore it
+		hOldBitmap = SelectObject(hMemDC, hBitmap);
 
 		RECT rect = { 0, 0, width, metrics.height };
 
@@ -277,7 +315,8 @@ struct WindowsArrayFont : IArrayFontSupervisor
 	void GenerateImage(const char32_t charCode, Imaging::IImagePopulator<GRAYSCALE>& populator) override
 	{
 		wchar_t text[2] = { 0,0 };
-		text[0] = charCode > 32768 ? '?' : (wchar_t) charCode;
+		// A single UTF-16 unit holds the whole Basic Multilingual Plane. Code points above it would need a surrogate pair, so they draw the default character
+		text[0] = charCode > 0xFFFF ? (wchar_t) DEFAULT_CHAR : (wchar_t) charCode;
 
 		RECT rect{ 0, 0, width, metrics.height };
 
@@ -301,7 +340,7 @@ struct WindowsArrayFont : IArrayFontSupervisor
 			rect.left += -A;
 		}
 
-		DrawTextW(hMemDC, text, 1, &rect, DT_BOTTOM | DT_LEFT | DT_NOCLIP | DT_SINGLELINE);
+		DrawTextW(hMemDC, text, 1, &rect, DT_BOTTOM | DT_LEFT | DT_NOCLIP | DT_SINGLELINE | DT_NOPREFIX);
 
 		BITMAPINFO info = { 0 };
 		info.bmiHeader.biSize = sizeof(info.bmiHeader);

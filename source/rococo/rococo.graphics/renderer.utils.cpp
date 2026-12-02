@@ -8,9 +8,12 @@
 
 #include <limits>
 #include <new>
+#include <string.h>
+#include <math.h>
 
 #include <rococo.maths.h>
 #include <rococo.time.h>
+#include <rococo.strings.h>
 
 #ifndef ROCOCO_UTILS_EX_API
 #error "ROCOCO_UTILS_EX_API undefined";
@@ -1144,7 +1147,21 @@ namespace Rococo::Graphics
 	{
 		if (text == nullptr)
 		{
+			return RenderHQText(clipRect, alignment, grc, fontId, fstring{ "", 0 }, RGBAb(0, 0, 0, 0), spacing, glyphCallback, dxShift);
+		}
+
+		return RenderHQText(clipRect, alignment, grc, fontId, fstring{ text, (int32)strlen(text) }, colour, spacing, glyphCallback, dxShift);
+	}
+
+	ROCOCO_GRAPHICS_API GuiRect RenderHQText(const GuiRect& clipRect, int32 alignment, IGuiRenderContext& grc, ID_FONT fontId, const fstring& fText, RGBAb colour, Vec2i spacing, IEventCallback<GlyphContext>* glyphCallback, int dxShift)
+	{
+		cstr text = fText.buffer;
+		int32 length = fText.length;
+
+		if (text == nullptr || length < 0)
+		{
 			text = "";
+			length = 0;
 			colour = RGBAb(0, 0, 0, 0);
 		}
 
@@ -1152,6 +1169,7 @@ namespace Rococo::Graphics
 		struct : IHQTextJob
 		{
 			cstr text;
+			int32 length;
 			RGBAb colour;
 			Vec2 startPos;
 			GuiRectf lastRect = { 0,0,0,0 };
@@ -1162,13 +1180,16 @@ namespace Rococo::Graphics
 				builder.SetColour(colour);
 				builder.SetCursor(startPos);
 
-				for (const char* p = text; *p != 0; p++)
+				// Decode UTF-8 to code points. Casting each char to uint32 sign extended bytes above 0x7F to huge values
+				const char* end = text + length;
+				for (const char* p = text; p < end; )
 				{
-					builder.Write(*p, &lastRect);
+					char32_t codePoint = Strings::ReadUTF8CodePoint(p, end);
+					builder.Write(codePoint, &lastRect);
 
 					if (glyphCallback)
 					{
-						GlyphContext glyph{ Quantize(lastRect), (uint32)*p };
+						GlyphContext glyph{ Quantize(lastRect), (uint32)codePoint };
 						glyphCallback->OnEvent(glyph);
 					}
 				}
@@ -1176,6 +1197,7 @@ namespace Rococo::Graphics
 		} job;
 
 		job.text = text;
+		job.length = length;
 		job.colour = colour;
 		job.startPos = origin;
 		job.glyphCallback = nullptr;

@@ -2,6 +2,7 @@
 #include <rococo.gui.retained.ex.h>
 #include <vector>
 #include <stdio.h>
+#include <string.h>
 #include <string>
 #include <algorithm>
 #include <rococo.maths.i32.h>
@@ -291,7 +292,10 @@ namespace ANON
 
 			deferredRenderQueue.clear();
 
-			RenderDebugInfo(g);
+			if (HasDebugFlag(EGRDebugFlags::ShowCursorCoordinates))
+			{
+				RenderDebugInfo(g);
+			}
 		}
 
 		IGRSystemSubRenderer* focusOverlayRenderer = nullptr;

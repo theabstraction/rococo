@@ -3,6 +3,8 @@
 #include <rococo.os.h>
 #include <cstdio>
 #include <stdarg.h>
+#include <string.h>
+#include <stdlib.h>
 #include <sexy.types.h>
 #include <rococo.strings.h>
 #include <rococo.imaging.h>
@@ -222,8 +224,10 @@ struct GRFonts : IGRFonts
 	Vec2i EvaluateMinimalSpan(GRFontId fontId, const fstring& text, Vec2i extraSpan) const override
 	{
 		int fontHeight = GetFontHeight(fontId);
-		// assume fonts are square (fontHeight by fontHeight)
-		return Vec2i{ text.length * fontHeight + extraSpan.x, fontHeight + extraSpan.y };
+
+		// Assume a fixed pitch font whose glyphs are 0.55 x the font height wide, rounded to the nearest pixel. That is close to the average glyph width of the proportional UI fonts
+		int glyphWidth = (fontHeight * 11 + 10) / 20;
+		return Vec2i{ text.length * glyphWidth + extraSpan.x, fontHeight + extraSpan.y };
 	}
 
 	int GetFontHeight(GRFontId id) const override
@@ -834,9 +838,8 @@ struct GRCustodian: IGRCustodianSupervisor
 	// Given a font id and text string, uses the platform font definition to determine the minimam span containing it.
 	Vec2i EvaluateMinimalSpan(GRFontId fontId, const fstring& text, Vec2i extraSpan) const override
 	{
-		UNUSED(fontId);
-		const Vec2i charSize = { 24,24 };
-		return Vec2i{ text.length * charSize.x + extraSpan.x, charSize.y + extraSpan.y };
+		// Delegate to the fonts, so that the custodian and IGRFonts agree on the span of a string
+		return fonts.EvaluateMinimalSpan(fontId, text, extraSpan);
 	}
 
 	Windows::IWindow& Owner() override
@@ -1111,6 +1114,47 @@ static void AppendPanelRects(IGRPanel& panel, std::vector<PanelRectRecord>& reco
 	}
 }
 
+// The debug text of every panel and widget under the panel, without the render log
+static HString SnapshotText(CapturingIGRRenderContext& rc, IGRPanel& panel)
+{
+	rc.sb.Clear();
+	rc.TakesSnapshotRecursive(static_cast<IGRPanelSupervisor&>(panel));
+	fstring snapshot = *rc.sb;
+	HString text(snapshot.buffer);
+	rc.sb.Clear();
+	return text;
+}
+
+// Throws with the first differing line if the two snapshots differ
+static void ExpectSameSnapshots(cstr first, cstr second)
+{
+	cstr a = first;
+	cstr b = second;
+	int lineNumber = 1;
+
+	for (;;)
+	{
+		cstr endA = strchr(a, '\n');
+		cstr endB = strchr(b, '\n');
+		size_t lenA = endA ? (size_t)(endA - a) : strlen(a);
+		size_t lenB = endB ? (size_t)(endB - b) : strlen(b);
+
+		if (lenA != lenB || strncmp(a, b, lenA) != 0)
+		{
+			Throw(0, "Snapshot line %d differs between the first and second frame:\nframe 1: %.*s\nframe 2: %.*s", lineNumber, (int)lenA, a, (int)lenB, b);
+		}
+
+		if (!endA || !endB)
+		{
+			return;
+		}
+
+		a = endA + 1;
+		b = endB + 1;
+		lineNumber++;
+	}
+}
+
 // Lays out the sexml twice and throws if any panel rect differs between the two frames, i.e. if layout needs more than one frame to settle
 void RunGreatSexSettleTest(cstr sexmlFilePath)
 {
@@ -1148,10 +1192,12 @@ void RunGreatSexSettleTest(cstr sexmlFilePath)
 	rc.AdvanceFrame();
 	gr.RenderAllFrames(rc);
 	AppendPanelRects(frame.Panel(), firstFrame);
+	HString firstSnapshot = SnapshotText(rc, frame.Panel());
 
 	rc.AdvanceFrame();
 	gr.RenderAllFrames(rc);
 	AppendPanelRects(frame.Panel(), secondFrame);
+	HString secondSnapshot = SnapshotText(rc, frame.Panel());
 
 	if (firstFrame.size() != secondFrame.size())
 	{
@@ -1167,6 +1213,9 @@ void RunGreatSexSettleTest(cstr sexmlFilePath)
 			Throw(0, "%s: panel %lld rect %d %d %d %d in the first frame became %d %d %d %d in the second", __FUNCTION__, a.id, a.rect.left, a.rect.top, a.rect.right, a.rect.bottom, b.rect.left, b.rect.top, b.rect.right, b.rect.bottom);
 		}
 	}
+
+	// Widget state must settle in the first frame too, e.g. a viewport must know the height of its domain before it decides whether to show its scroller
+	ExpectSameSnapshots(firstSnapshot, secondSnapshot);
 
 	s_log.Line(ELogSection::Info, "RunGreatSexSettleTest: passed, %llu panels settled in one frame", (uint64) firstFrame.size());
 }

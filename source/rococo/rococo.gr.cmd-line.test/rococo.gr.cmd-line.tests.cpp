@@ -1,4 +1,5 @@
 #include <rococo.gui.retained.h>
+#include <rococo.gui.retained.ex.h>
 #include <rococo.io.h>
 #include <rococo.os.h>
 #include <cstdio>
@@ -526,8 +527,199 @@ void TestSetEventHandlerReturnsPrevious(IGRSystem& gr, IGRInputDriver& driver)
 	}
 }
 
+// A splitter dragged from x = 0 records a drag start of 0. If the button up is lost, the next button down must cancel that drag, as it does for any other start position
+void TestSplitterDragFromZeroIsCancelledByNextDown(IGRSystem& gr, IGRInputDriver& driver)
+{
+	auto& client = PrepTestFrame(gr, "SplitterAtZero");
+	auto& outer = AddConstantDivision(client.Widget(), { 500, 200 });
+	outer.Panel().SetLayoutDirection(ELayoutDirection::None);
+
+	// Hit testing excludes the left edge of a rect, so nothing at x = 0 can be clicked in a frame that starts at x = 0. Move the frame left, then the splitter so that its dragger begins at x = -1 and contains x = 0
+	auto* frame = gr.FindFrame(GRIdWidget{ "SplitterAtZero" });
+	if (!frame)
+	{
+		Throw(0, "Could not find the SplitterAtZero frame");
+	}
+	frame->Panel().SetParentOffset({ -20, 0 });
+
+	auto& holder = AddConstantDivision(outer.Widget(), { 500, 200 });
+	auto& splitter = CreateLeftToRightSplitter(holder.Widget(), 0, false);
+
+	driver.WaitFrames(1);
+	holder.Panel().SetParentOffset({ -1 - DebugInt(splitter.Panel(), "dr", 0), 0 });
+	driver.WaitFrames(1);
+
+	ExpectInt(DebugInt(splitter.Panel(), "dr", 0), -1, "Left edge of the dragger");
+
+	driver.MoveTo({ 0, 100 });
+	driver.ButtonDown(EGRMouseButton::Left);
+	ExpectInt(DebugInt(splitter.Panel(), "vds"), 0, "Drag start position after pressing the dragger at x = 0");
+
+	// The button up was lost, e.g. the window lost focus. The next button down cancels the drag
+	driver.ButtonDown(EGRMouseButton::Left);
+	ExpectInt(DebugInt(splitter.Panel(), "vds"), -1, "Drag start position after a second button down");
+
+	driver.ButtonUp(EGRMouseButton::Left);
+}
+
+// SetSliderPosition with a negative position moves the slider to the end of its range
+void TestScrollerNegativePositionMovesToEnd(IGRSystem& gr, IGRInputDriver& driver)
+{
+	auto& viewport = AddScrollingList(gr, "ScrollerToEnd");
+	driver.WaitFrames(2);
+
+	auto& scroller = viewport.VScroller().Scroller();
+	GRScrollerMetrics before = scroller.GetMetrics();
+	if (before.PixelRange <= 0)
+	{
+		Throw(0, "The scroller should have a positive pixel range, but it is %d", before.PixelRange);
+	}
+
+	scroller.SetSliderPosition(-1);
+
+	GRScrollerMetrics after = scroller.GetMetrics();
+	ExpectInt(after.SliderTopPosition, after.PixelRange, "Slider position after SetSliderPosition(-1)");
+}
+
+// Clicking an edit box that already has the focus keeps the focus there
+void TestClickFocusedEditBoxKeepsFocus(IGRSystem& gr, IGRInputDriver& driver)
+{
+	auto& client = PrepTestFrame(gr, "Refocus");
+	auto& column = AddConstantDivision(client.Widget(), { 300, 200 });
+	column.Panel().SetLayoutDirection(ELayoutDirection::TopToBottom);
+	auto& editBox = AddEditBox(column.Widget(), "Editor");
+
+	driver.WaitFrames(1);
+
+	driver.Click(Centre(editBox.Panel()));
+	ExpectFocus(gr, editBox.Panel(), "First click on the edit box");
+
+	driver.Click(Centre(editBox.Panel()));
+	ExpectFocus(gr, editBox.Panel(), "Second click on the already focused edit box");
+
+	driver.TypeText("ab");
+	ExpectInt(DebugInt(editBox.Panel(), "len"), 2, "Length after typing into the edit box after the second click");
+}
+
+// SetPresentation stores the presentation. EGRIconPresentation has a single value at present, so a value cast from an int is used to show the setter is not ignored
+void TestIconSetPresentation(IGRSystem& gr, IGRRenderContext& rc)
+{
+	auto& client = PrepTestFrame(gr, "Icon");
+	auto& icon = CreateIcon(client.Widget());
+
+	icon.SetPresentation((EGRIconPresentation)1);
+	gr.RenderAllFrames(rc);
+
+	ExpectInt(DebugInt(icon.Panel(), "pres"), 1, "Icon presentation after SetPresentation");
+}
+
+// Rendering a button must not change its alignment, so the alignment is the same however many frames are rendered
+void TestButtonAlignmentStableAcrossFrames(IGRSystem& gr, IGRRenderContext& rc)
+{
+	auto& client = PrepTestFrame(gr, "ButtonAlignment");
+	auto& holder = AddConstantDivision(client.Widget(), { 200, 40 });
+	auto& button = CreateButton(holder.Widget());
+	button.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+	button.SetTitle("Accept");
+
+	// Ask the button to substitute a better font when the title does not fit, which it does by adding AutoFonts to the alignment it draws with
+	FontSpec spec;
+	spec.FontName = "Tahoma";
+	spec.CharHeight = 20;
+	button.SetFontId(gr.Fonts().BindFontId(spec), true);
+
+	GRAlignmentFlags left;
+	left.Add(EGRAlignment::Left);
+	button.SetAlignment(left, { 4, 0 });
+
+	gr.RenderAllFrames(rc);
+	gr.RenderAllFrames(rc);
+
+	ExpectInt(DebugInt(button.Panel(), "alig"), left.alignmentFlags, "Button alignment after two frames");
+}
+
+// The custodian and the font interface must agree on the span of a string, and glyphs are narrower than they are high, as with real fonts
+void TestCmdLineSpansAgree(IGRSystem& gr, IGRRenderContext& rc)
+{
+	auto& client = PrepTestFrame(gr, "Spans");
+	gr.RenderAllFrames(rc);
+
+	FontSpec spec;
+	spec.FontName = "Tahoma";
+	spec.CharHeight = 20;
+	GRFontId fontId = gr.Fonts().BindFontId(spec);
+
+	Vec2i fontSpan = gr.Fonts().EvaluateMinimalSpan(fontId, "abcd"_fstring, { 2, 3 });
+	Vec2i custodianSpan = GetCustodian(client.Panel()).EvaluateMinimalSpan(fontId, "abcd"_fstring, { 2, 3 });
+
+	ExpectInt(custodianSpan.x, fontSpan.x, "Custodian span width compared with the font span width");
+	ExpectInt(custodianSpan.y, fontSpan.y, "Custodian span height compared with the font span height");
+
+	// 0.55 x 20 = 11 pixels per glyph
+	ExpectInt(fontSpan.x, 4 * 11 + 2, "Span width of four glyphs of a 20 pixel font");
+	ExpectInt(fontSpan.y, 20 + 3, "Span height of a 20 pixel font");
+}
+
+// ReadUTF8CodePoint decodes code points for the HQ font paths, and turns malformed UTF-8 into U+FFFD one byte at a time
+void TestReadUTF8CodePoint(IGRSystem& gr, IGRRenderContext& rc)
+{
+	UNUSED(gr);
+	UNUSED(rc);
+
+	struct Case
+	{
+		const char* bytes;
+		int32 nBytes;
+		uint32 expected[4];
+		int32 nExpected;
+		cstr what;
+	};
+
+	const Case cases[] =
+	{
+		{ "A", 1, { 0x41 }, 1, "ASCII" },
+		{ "\xC3\xA9", 2, { 0xE9 }, 1, "Two byte e-acute" },
+		{ "\xE2\x82\xAC", 3, { 0x20AC }, 1, "Three byte euro sign" },
+		{ "\xF0\x9F\x98\x80", 4, { 0x1F600 }, 1, "Four byte emoji" },
+		{ "\xE9", 1, { 0xFFFD }, 1, "Latin-1 byte that is not UTF-8" },
+		{ "\xE2\x82", 2, { 0xFFFD, 0xFFFD }, 2, "Truncated sequence" },
+		{ "\xC0\xAF", 2, { 0xFFFD, 0xFFFD }, 2, "Overlong encoding of a slash" },
+		{ "\xED\xA0\x80", 3, { 0xFFFD, 0xFFFD, 0xFFFD }, 3, "Encoded surrogate" },
+		{ "a\xC3\xA9" "b", 2, { 0x61, 0xFFFD }, 2, "Length cuts a sequence short" },
+	};
+
+	for (auto& c : cases)
+	{
+		const char* p = c.bytes;
+		const char* end = c.bytes + c.nBytes;
+		int32 n = 0;
+		while (p < end)
+		{
+			char32_t codePoint = ReadUTF8CodePoint(p, end);
+			if (n >= c.nExpected)
+			{
+				Throw(0, "%s: more code points than the %d expected", c.what, c.nExpected);
+			}
+
+			ExpectInt((int32)codePoint, (int32)c.expected[n], c.what);
+			n++;
+		}
+
+		ExpectInt(n, c.nExpected, c.what);
+	}
+}
+
 void RunTests()
 {
+	// Regression tests for the GUI fixes, registered first
+	RunInputTest("TestSplitterDragFromZeroIsCancelledByNextDown", TestSplitterDragFromZeroIsCancelledByNextDown);
+	RunInputTest("TestScrollerNegativePositionMovesToEnd", TestScrollerNegativePositionMovesToEnd);
+	RunInputTest("TestClickFocusedEditBoxKeepsFocus", TestClickFocusedEditBoxKeepsFocus);
+	RunLayoutTest("TestIconSetPresentation", TestIconSetPresentation);
+	RunLayoutTest("TestButtonAlignmentStableAcrossFrames", TestButtonAlignmentStableAcrossFrames);
+	RunLayoutTest("TestCmdLineSpansAgree", TestCmdLineSpansAgree);
+	RunLayoutTest("TestReadUTF8CodePoint", TestReadUTF8CodePoint);
+
 	// Scriptable input tests
 	RunInputTest("TestSetEventHandlerReturnsPrevious", TestSetEventHandlerReturnsPrevious);
 	RunInputTest("TestDragScrollerThumb", TestDragScrollerThumb);

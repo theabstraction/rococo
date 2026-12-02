@@ -362,18 +362,20 @@ namespace GRANON
 
 			if (!imageRendered)
 			{
+				// Render must not change the button state, so the AutoFonts flag goes on a copy of the alignment
+				GRAlignmentFlags textAlignment = alignment;
 				if (substituteBetterFontAccordingly)
 				{
-					alignment.Add(EGRAlignment::AutoFonts);
+					textAlignment.Add(EGRAlignment::AutoFonts);
 				}
 				else
 				{
-					alignment.Remove(EGRAlignment::AutoFonts);
+					textAlignment.Remove(EGRAlignment::AutoFonts);
 				}
 
 				RGBAb shadowColour = isMenu ? RGBAb(0,0,0,0) : panel.GetColour(EGRSchemeColourSurface::BUTTON_SHADOW, rs);
 				RGBAb colour = panel.GetColour(isMenu ? EGRSchemeColourSurface::MENU_BUTTON_TEXT : textSurface, rs);
-				DrawButtonText(panel, alignment, spacing, title.to_fstring(), colour, shadowColour, fontId, g);
+				DrawButtonText(panel, textAlignment, spacing, title.to_fstring(), colour, shadowColour, fontId, g);
 			}
 		}
 

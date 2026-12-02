@@ -692,7 +692,7 @@ namespace Rococo
 		{
 			virtual IGRCustodian& Custodian() = 0;
 			virtual void Render(Graphics::IGuiRenderContext& rc, IGRSystem& gr) = 0;
-			virtual EGREventRouting RouteKeyboardEvent(const KeyboardEvent& key, IGRSystem& gr) = 0;
+			virtual EGREventRouting RouteKeyboardEvent(const KeyboardEventEx& key, IGRSystem& gr) = 0;
 			virtual void RouteMouseEvent(const MouseEvent& me, const GRKeyContextFlags& context, IGRSystem& gr) = 0;
 			virtual void Free() = 0;
 		};

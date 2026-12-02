@@ -133,6 +133,9 @@ namespace Rococo::Strings
 	// Case insensitive check
 	ROCOCO_API bool EndsWithI(cstr bigString, cstr suffix);
 
+	// Decodes the UTF-8 code point at [p], advances [p] past it and returns it. [p] must be before [end]. A malformed, overlong or truncated sequence, or an encoded surrogate, returns U+FFFD and advances [p] by one byte, so a caller always makes progress
+	ROCOCO_API char32_t ReadUTF8CodePoint(const char*& p, const char* end);
+
 	ROCOCO_API bool StartsWith(crwstr bigString, crwstr prefix);
 
 	ROCOCO_API bool StartsWithI(cstr bigString, cstr prefix);

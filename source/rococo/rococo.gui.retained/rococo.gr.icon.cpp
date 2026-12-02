@@ -134,7 +134,7 @@ namespace GRANON
 
 		void SetPresentation(EGRIconPresentation presentation) override
 		{
-			presentation = EGRIconPresentation::ScaleAgainstFixedHeight;
+			this->presentation = presentation;
 		}
 
 		GRAnchorPadding imagePadding{ 0,0,0,0 };

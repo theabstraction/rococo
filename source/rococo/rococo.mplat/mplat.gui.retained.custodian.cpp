@@ -13,6 +13,7 @@
 #include <rococo.os.h>
 #include <rococo.hashtable.h>
 #include <rococo.time.h>
+#include <stdarg.h>
 #include <../rococo.gui.retained/rococo.gr.image-loading.inl>
 
 #include <sexy.types.h>
@@ -280,6 +281,29 @@ namespace ANON
 			lastTasks.push_back(task);
 		}
 
+		// BlinksPerSecond <= 0 shows CaretColour1, > 10 shows CaretColour2, and 1 to 10 alternates between them, each colour showing for half a blink
+		static RGBAb GetCaretColour(const CaretSpec& caret)
+		{
+			if (caret.BlinksPerSecond <= 0)
+			{
+				return caret.CaretColour1;
+			}
+
+			if (caret.BlinksPerSecond > 10)
+			{
+				return caret.CaretColour2;
+			}
+
+			auto halfBlinkTicks = Rococo::Time::TickHz() / (2 * (Rococo::Time::ticks) caret.BlinksPerSecond);
+			if (halfBlinkTicks == 0)
+			{
+				return caret.CaretColour1;
+			}
+
+			auto halfBlinks = Rococo::Time::TickCount() / halfBlinkTicks;
+			return (halfBlinks & 1) == 0 ? caret.CaretColour1 : caret.CaretColour2;
+		}
+
 		void DrawEditableText(GRFontId fontId, const GuiRect& clipRect, GRAlignmentFlags alignment, Vec2i spacing, const fstring& text, RGBAb colour, const CaretSpec& caret) override
 		{
 			if (!lastScissorRect.IsNormalized())
@@ -352,13 +376,26 @@ namespace ANON
 				glyphCallback.caretEnd = glyphCallback.caretStart + Vec2i{ metrics.imgWidth, 0 };
 			}
 
-			auto ticks = Rococo::Time::TickCount();
-			auto dticks = ticks % Rococo::Time::TickHz();
+			RGBAb caretColour = GetCaretColour(caret);
+			int lineThickness = max(1, caret.LineThickness);
 
-			float dt = dticks / (float)Rococo::Time::TickHz();
-
-			RGBAb blinkColour = dt > 0.5f ? caret.CaretColour1 : caret.CaretColour2;
-			Rococo::Graphics::DrawLine(*rc, 1, glyphCallback.caretStart, glyphCallback.caretEnd, blinkColour);
+			if (caret.IsInserting)
+			{
+				// Inserting: a line under the glyph at the caret, as the GDI host draws it
+				Rococo::Graphics::DrawLine(*rc, lineThickness, glyphCallback.caretStart, glyphCallback.caretEnd, caretColour);
+			}
+			else
+			{
+				// Overwriting: a box around the glyph at the caret, as the GDI host draws it
+				Vec2i bottomLeft = glyphCallback.caretStart;
+				Vec2i bottomRight = glyphCallback.caretEnd;
+				Vec2i topLeft = bottomLeft - Vec2i{ 0, metrics.height };
+				Vec2i topRight = bottomRight - Vec2i{ 0, metrics.height };
+				Rococo::Graphics::DrawLine(*rc, lineThickness, topLeft, topRight, caretColour);
+				Rococo::Graphics::DrawLine(*rc, lineThickness, topRight, bottomRight, caretColour);
+				Rococo::Graphics::DrawLine(*rc, lineThickness, bottomRight, bottomLeft, caretColour);
+				Rococo::Graphics::DrawLine(*rc, lineThickness, bottomLeft, topLeft, caretColour);
+			}
 
 			rc->FlushLayer();
 		}
@@ -422,7 +459,8 @@ namespace ANON
 
 				for (;;)
 				{
-					Vec2i pixelSpan =  rc->Resources().HQFontsResources().EvalSpan(To_ID_FONT(fontId), text);;
+					// Evaluate and render with the font the search has reached, not the original font, so each smaller font is tried in turn
+					Vec2i pixelSpan = rc->Resources().HQFontsResources().EvalSpan(autoFontId, text);
 					
 					if (pixelSpan.x == 0 || pixelSpan.y == 0)
 					{
@@ -431,7 +469,7 @@ namespace ANON
 
 					if (Width(targetRect) > pixelSpan.x)
 					{
-						Rococo::Graphics::RenderHQText(targetRect, iAlignment, *rc, To_ID_FONT(fontId), text, colour, spacing);
+						Rococo::Graphics::RenderHQText(targetRect, iAlignment, *rc, autoFontId, text, colour, spacing);
 						break;
 					}
 					else
@@ -685,7 +723,9 @@ namespace ANON
 			def.fontSize = spec.CharHeight;
 			def.isBold = spec.Bold;
 			def.isItalic = spec.Italic;
-			return (GRFontId) renderer.utils.GetHQFonts().BindFont(def, to_fstring(spec.FontName)).value;
+			// A null font name selects the default face
+			fstring fontFamily = spec.FontName ? to_fstring(spec.FontName) : ""_fstring;
+			return (GRFontId) renderer.utils.GetHQFonts().BindFont(def, fontFamily).value;
 		}
 
 		int GetFontHeight(GRFontId id) const override
@@ -710,9 +750,14 @@ namespace ANON
 			history.push_back(&widget);
 		}
 
-		EGREventRouting RouteKeyboardEvent(const KeyboardEvent& key, IGRSystem& gr) override
+		EGREventRouting RouteKeyboardEvent(const KeyboardEventEx& key, IGRSystem& gr) override
 		{
-			GRKeyEvent keyEvent{ *this, eventCount, key };
+			GRKeyContextFlags context{};
+			context.isCtrlHeld = key.isCtrlHeld;
+			context.isShiftHeld = key.isShiftHeld;
+			context.isAltHeld = key.isAltHeld;
+
+			GRKeyEvent keyEvent{ *this, eventCount, key, context };
 			lastRoutingStatus = gr.RouteKeyEvent(keyEvent);
 			if (lastRoutingStatus == EGREventRouting::NextHandler)
 			{

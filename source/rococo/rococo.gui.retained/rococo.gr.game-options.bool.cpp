@@ -72,15 +72,16 @@ namespace GRANON
 			MakeTransparent(button->Widget().Panel(), EGRSchemeColourSurface::BUTTON_EDGE_BOTTOM_RIGHT);
 		}
 
+		// The height is set before the fit, so that the options list can sum the heights of its children in its LayoutBeforeExpand
 		void LayoutBeforeFit() override
 		{
-
+			int height = (int)(config.FontHeightToOptionHeightMultiplier * GetCustodian(panel).Fonts().GetFontHeight(config.TitleFontId));
+			panel.SetConstantHeight(height);
 		}
 
 		void LayoutBeforeExpand() override
 		{
-			int height = (int)(config.FontHeightToOptionHeightMultiplier * GetCustodian(panel).Fonts().GetFontHeight(config.TitleFontId));
-			panel.SetConstantHeight(height);
+
 		}
 
 		void LayoutAfterExpand() override

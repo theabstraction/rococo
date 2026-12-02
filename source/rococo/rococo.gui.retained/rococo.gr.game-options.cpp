@@ -13,7 +13,7 @@ using namespace Rococo::Strings;
 
 namespace GRANON
 {
-	struct GRGameOptionsList : IGRWidgetGameOptions, IGRWidgetSupervisor, IGameOptionsBuilder, IGRWidgetInitializer, IEventCallback<ButtonEvent>, IGameOptionChangeNotifier, IGRWidgetDebugger
+	struct GRGameOptionsList : IGRWidgetGameOptions, IGRWidgetSupervisor, IGameOptionsBuilder, IGRWidgetInitializer, IEventCallback<ButtonEvent>, IGameOptionChangeNotifier, IGRWidgetDebugger, IGRWidgetLayout
 	{
 		IGRPanel& panel;
 		IGameOptions& options;
@@ -117,23 +117,54 @@ namespace GRANON
 					dropDownCount++;
 				}
 			}
+		}
 
+		void LayoutBeforeFit() override
+		{
+
+		}
+
+		// The option widgets set their constant heights in LayoutBeforeFit, so the domain height is known here, in the same frame, rather than one frame late in Render
+		void LayoutBeforeExpand() override
+		{
 			int nChildren = panel.EnumerateChildren(nullptr);
 
-			if (nChildren > 0)
-			{
-				auto* lastChild = panel.GetChild(nChildren - 1);
-				int domainHeight = lastChild->ParentOffset().y + lastChild->Span().y + panel.ChildPadding() + panel.Padding().bottom;
+			int domainHeight = panel.Padding().top;
+			int nVisibleChildren = 0;
 
-				GRWidgetEvent updatedDomainHeight;
-				updatedDomainHeight.eventType = EGRWidgetEventType::UPDATED_CLIENTAREA_HEIGHT;
-				updatedDomainHeight.clickPosition = Centre(panel.AbsRect());
-				updatedDomainHeight.iMetaData = domainHeight;
-				updatedDomainHeight.isCppOnly = true;
-				updatedDomainHeight.panelId = panel.Id();
-				updatedDomainHeight.sMetaData = GetImplementationTypeName();
-				panel.NotifyAncestors(updatedDomainHeight, *this);
+			for (int i = 0; i < nChildren; i++)
+			{
+				auto* child = panel.GetChild(i);
+				if (child->IsCollapsed())
+				{
+					continue;
+				}
+
+				domainHeight += child->Span().y;
+				nVisibleChildren++;
 			}
+
+			if (nVisibleChildren == 0)
+			{
+				return;
+			}
+
+			domainHeight += (nVisibleChildren - 1) * panel.ChildPadding();
+			domainHeight += panel.Padding().bottom;
+
+			GRWidgetEvent updatedDomainHeight;
+			updatedDomainHeight.eventType = EGRWidgetEventType::UPDATED_CLIENTAREA_HEIGHT;
+			updatedDomainHeight.clickPosition = Centre(panel.AbsRect());
+			updatedDomainHeight.iMetaData = domainHeight;
+			updatedDomainHeight.isCppOnly = true;
+			updatedDomainHeight.panelId = panel.Id();
+			updatedDomainHeight.sMetaData = GetImplementationTypeName();
+			panel.NotifyAncestors(updatedDomainHeight, *this);
+		}
+
+		void LayoutAfterExpand() override
+		{
+
 		}
 
 		EGREventRouting OnDropDownCollapsed(IGRWidget& sourceWidget)
@@ -283,6 +314,12 @@ namespace GRANON
 			}
 
 			auto result = QueryForParticularInterface<IGRWidgetInitializer>(this, ppOutputArg, interfaceId);
+			if (result == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return result;
+			}
+
+			result = QueryForParticularInterface<IGRWidgetLayout>(this, ppOutputArg, interfaceId);
 			if (result == EGRQueryInterfaceResult::SUCCESS)
 			{
 				return result;

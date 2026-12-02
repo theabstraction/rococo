@@ -35,12 +35,12 @@
 (Wheel -120 (At "GameOptions.Graphics/GRCarousel[6]/GRScrollableMenu/GRViewportWidget"))
 (ExpectFieldNot "GameOptions.Graphics/GRCarousel[6]/GRScrollableMenu/GRViewportWidget" cop 0)
 
-(Mark "Dragging the thumb scrolls the menu further")
+(Mark "Dragging the thumb up scrolls the menu back. The wheel has scrolled the menu to its end, so the thumb cannot go further down")
 (Remember thumb "GameOptions.Graphics/GRCarousel[6]/GRScrollableMenu/GRViewportWidget/GRVerticalScroller" spos)
 (Remember offset "GameOptions.Graphics/GRCarousel[6]/GRScrollableMenu/GRViewportWidget" cop)
 (Drag
-	(At "GameOptions.Graphics/GRCarousel[6]/GRScrollableMenu/GRViewportWidget/GRVerticalScroller" 8 200)
 	(At "GameOptions.Graphics/GRCarousel[6]/GRScrollableMenu/GRViewportWidget/GRVerticalScroller" 8 260)
+	(At "GameOptions.Graphics/GRCarousel[6]/GRScrollableMenu/GRViewportWidget/GRVerticalScroller" 8 200)
 	5
 )
 (ExpectChanged thumb "GameOptions.Graphics/GRCarousel[6]/GRScrollableMenu/GRViewportWidget/GRVerticalScroller" spos)

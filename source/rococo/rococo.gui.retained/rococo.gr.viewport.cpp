@@ -88,6 +88,9 @@ namespace ANON
 
 		void LayoutAfterExpand() override
 		{
+			// Apply any domain height that a client-area control sent during this layout, such as the options list in its LayoutBeforeExpand, so the domain is current in the frame it was computed
+			SetDomainHeight(nextDomain);
+
 			auto span = panel.Span();
 
 			int trueScrollBarWidth = scrollbarWidth;
@@ -237,9 +240,9 @@ namespace ANON
 					newOffset = (newOffset / lineDeltaPixels) * lineDeltaPixels;
 				}
 
-				clientOffsetAreaParentOffset = clamp(0, newOffset, lastKnownDomainHeight - clipAreaHeight);
+				clientOffsetAreaParentOffset = clamp(newOffset, 0, lastKnownDomainHeight - clipAreaHeight);
 
-				int newPosition = (int)(newOffset * scale);
+				int newPosition = (int)(clientOffsetAreaParentOffset * scale);
 				newPosition = clamp(newPosition, 0, m.PixelRange);
 
 				scroller.SetSliderPosition(newPosition);

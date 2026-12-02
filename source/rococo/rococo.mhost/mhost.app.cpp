@@ -967,7 +967,7 @@ namespace MHost
 		{
 			if (platform.graphics.GR.IsVisible())
 			{
-				KeyboardEvent keyEv;
+				KeyboardEventEx keyEv;
 				while (platform.graphics.GR.IsVisible() && control.TryGetNextKeyboardEvent(keyEv))
 				{
 					if (guiToggleKey == keyEv.VKey && !keyEv.IsUp())
@@ -983,7 +983,7 @@ namespace MHost
 				return false;
 			}
 
-			KeyboardEvent key;
+			KeyboardEventEx key;
 			if (control.TryGetNextKeyboardEvent(key))
 			{
 				if (guiToggleKey && key.VKey == (uint16)guiToggleKey)

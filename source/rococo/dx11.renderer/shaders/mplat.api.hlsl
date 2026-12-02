@@ -51,7 +51,7 @@ GuiPixelVertex ToGuiPixelVertex(GuiPixelVertexOpaque p_opaque)
     p.colour = p_opaque.colour;
     p.base = GetBaseVertexDataFromFloat3(p_opaque.base);
     p.sd = GetSpriteVertexDataFromFloat4(p_opaque.sd);
-    p.position = p_opaque.colour;
+    p.position = p_opaque.position; // This copied the colour, so a pixel shader reading p.position got the colour
     return p;
 }
 

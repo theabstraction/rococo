@@ -8,6 +8,10 @@
 #endif
 
 #include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+#include <ctype.h>
 #include <rococo.functional.h>
 #include <rococo.debugging.h>
 
@@ -1767,5 +1771,82 @@ namespace Rococo::Strings::CLI
 		{
 			CopyString(buffer, capacity, defaultString);
 		}
+	}
+}
+
+namespace Rococo::Strings
+{
+	ROCOCO_API char32_t ReadUTF8CodePoint(const char*& p, const char* end)
+	{
+		const char32_t REPLACEMENT_CHARACTER = 0xFFFD;
+
+		if (p >= end)
+		{
+			return REPLACEMENT_CHARACTER;
+		}
+
+		const uint8 lead = (uint8)*p;
+
+		if (lead < 0x80)
+		{
+			p++;
+			return lead;
+		}
+
+		int nContinuationBytes;
+		char32_t codePoint;
+		char32_t minCodePoint;
+
+		if ((lead & 0xE0) == 0xC0)
+		{
+			nContinuationBytes = 1;
+			codePoint = lead & 0x1F;
+			minCodePoint = 0x80;
+		}
+		else if ((lead & 0xF0) == 0xE0)
+		{
+			nContinuationBytes = 2;
+			codePoint = lead & 0x0F;
+			minCodePoint = 0x800;
+		}
+		else if ((lead & 0xF8) == 0xF0)
+		{
+			nContinuationBytes = 3;
+			codePoint = lead & 0x07;
+			minCodePoint = 0x10000;
+		}
+		else
+		{
+			// A continuation byte without a lead byte, or a byte that never appears in UTF-8
+			p++;
+			return REPLACEMENT_CHARACTER;
+		}
+
+		if (end - p <= nContinuationBytes)
+		{
+			p++;
+			return REPLACEMENT_CHARACTER;
+		}
+
+		for (int i = 1; i <= nContinuationBytes; i++)
+		{
+			const uint8 next = (uint8)p[i];
+			if ((next & 0xC0) != 0x80)
+			{
+				p++;
+				return REPLACEMENT_CHARACTER;
+			}
+
+			codePoint = (codePoint << 6) | (next & 0x3F);
+		}
+
+		if (codePoint < minCodePoint || codePoint > 0x10FFFF || (codePoint >= 0xD800 && codePoint <= 0xDFFF))
+		{
+			p++;
+			return REPLACEMENT_CHARACTER;
+		}
+
+		p += 1 + nContinuationBytes;
+		return codePoint;
 	}
 }
