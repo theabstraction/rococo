@@ -2,6 +2,10 @@
 <Project ToolsVersion="18.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="..\..\source\rococo\rococo.gr.cmd-line.test\rococo.gr.cmd-line.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.gr.cmd-line.test\rococo.gr.cmd-line.input.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gr.cmd-line.test\rococo.gr.cmd-line.tests.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\..\source\rococo\rococo.gr.cmd-line.test\rococo.gr.cmd-line.input.h" />
   </ItemGroup>
 </Project>

@@ -1832,7 +1832,12 @@ namespace GRANON
 
 		void RouteKeyboardEvent(const KeyboardEventEx& key, IGRSystem& gr) override
 		{
-			GRKeyEvent keyEvent{ *this, eventCount, key };
+			GRKeyContextFlags context{};
+			context.isCtrlHeld = key.isCtrlHeld;
+			context.isShiftHeld = key.isShiftHeld;
+			context.isAltHeld = key.isAltHeld;
+
+			GRKeyEvent keyEvent{ *this, eventCount, key, context };
 			lastRoutingStatus = gr.RouteKeyEvent(keyEvent);
 			if (lastRoutingStatus == EGREventRouting::NextHandler)
 			{

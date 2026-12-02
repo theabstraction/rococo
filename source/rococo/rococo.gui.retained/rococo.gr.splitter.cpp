@@ -127,6 +127,11 @@ namespace GRANON
 		{
 			if (ce.click.LeftButtonUp)
 			{
+				if (panel.Root().CapturedPanelId() == panel.Id())
+				{
+					panel.Root().ReleaseCursor();
+				}
+
 				if (panel.Id() == panel.Root().GR().GetFocusId())
 				{
 					panel.Root().GR().SetFocus(-1);
@@ -157,6 +162,9 @@ namespace GRANON
 				{
 					panel.FocusAndNotifyAncestors();
 					virtualDraggerStartPos = ce.position.x;
+
+					// Capture the cursor, so that the button up reaches the splitter even if the cursor has left it, as it does with a fast drag
+					panel.CaptureCursor();
 					return EGREventRouting::Terminate;
 				}
 			}

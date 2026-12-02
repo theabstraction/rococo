@@ -1,0 +1,72 @@
+// Input script for greatsex.test.sexml. The built-in tests of rococo.gr.cmd-line.test run it, and it can be run on its own with
+//   rococo.gr.cmd-line.test --sexml !tests/greatsex.test.sexml --script !tests/greatsex.test.gr-input --quiet
+// Points are given relative to panels found by selector rather than as screen coordinates, so that small layout changes do not break the script
+
+(Mark "Clicking a radio button shows its options and hides the others")
+(Click (At "OptionCategories/Audio"))
+(ExpectField "OptionCategories/Audio" rs 0)
+(ExpectField "OptionCategories/Graphics" rs 1)
+(ExpectField "GameOptions.Audio" collapsed 0)
+(ExpectField "GameOptions.Graphics" collapsed 1)
+(Click (At "OptionCategories/Graphics"))
+(ExpectField "GameOptions.Graphics" collapsed 0)
+(ExpectField "GameOptions.Audio" collapsed 1)
+(ExpectFocus "OptionCategories/Graphics")
+
+(Mark "The arrow keys move the focus between the radio buttons")
+(Key VK_DOWN)
+(ExpectFocus "OptionCategories/UI")
+(Key VK_UP)
+(ExpectFocus "OptionCategories/Graphics")
+
+(Mark "The carousel arrows step through the options")
+(ExpectField "GameOptions.Graphics/GRCarousel" oi 0)
+(Click (At "GameOptions.Graphics/GRCarousel/GRButton[1]"))
+(ExpectField "GameOptions.Graphics/GRCarousel" oi 1)
+(Click (At "GameOptions.Graphics/GRCarousel/GRButton[0]"))
+(ExpectField "GameOptions.Graphics/GRCarousel" oi 0)
+
+(Mark "Clicking a carousel opens its drop down menu")
+(Click (At "GameOptions.Graphics/GRCarousel[6]"))
+(ExpectField "GameOptions.Graphics/GRCarousel[6]" dd 1)
+(ExpectField "GameOptions.Graphics/GRCarousel[6]/GRScrollableMenu/GRViewportWidget" cop 0)
+
+(Mark "The mouse wheel scrolls the menu")
+(Wheel -120 (At "GameOptions.Graphics/GRCarousel[6]/GRScrollableMenu/GRViewportWidget"))
+(ExpectFieldNot "GameOptions.Graphics/GRCarousel[6]/GRScrollableMenu/GRViewportWidget" cop 0)
+
+(Mark "Dragging the thumb scrolls the menu further")
+(Remember thumb "GameOptions.Graphics/GRCarousel[6]/GRScrollableMenu/GRViewportWidget/GRVerticalScroller" spos)
+(Remember offset "GameOptions.Graphics/GRCarousel[6]/GRScrollableMenu/GRViewportWidget" cop)
+(Drag
+	(At "GameOptions.Graphics/GRCarousel[6]/GRScrollableMenu/GRViewportWidget/GRVerticalScroller" 8 200)
+	(At "GameOptions.Graphics/GRCarousel[6]/GRScrollableMenu/GRViewportWidget/GRVerticalScroller" 8 260)
+	5
+)
+(ExpectChanged thumb "GameOptions.Graphics/GRCarousel[6]/GRScrollableMenu/GRViewportWidget/GRVerticalScroller" spos)
+(ExpectChanged offset "GameOptions.Graphics/GRCarousel[6]/GRScrollableMenu/GRViewportWidget" cop)
+(ExpectField "GameOptions.Graphics/GRCarousel[6]/GRScrollableMenu/GRViewportWidget/GRVerticalScroller" drag 0)
+
+(Mark "Clicking an option selects it and closes the menu")
+(ExpectField "GameOptions.Graphics/GRCarousel[6]" oi 1)
+(Click (At "GameOptions.Graphics/GRCarousel[6]/GRScrollableMenu/1920 x 1080 144Hz"))
+(ExpectField "GameOptions.Graphics/GRCarousel[6]" dd 0)
+(ExpectField "GameOptions.Graphics/GRCarousel[6]" oi 9)
+(Snapshot "after selecting an option")
+
+(Mark "Typing into the edit box of a string option")
+(Click (At "OptionCategories/Gameplay"))
+(ExpectField "GameOptions.Gameplay" collapsed 0)
+(ExpectField "GameOptions.Gameplay/GREditBox" len 5)
+(Click (At "GameOptions.Gameplay/GREditBox"))
+(ExpectFocus "GameOptions.Gameplay/GREditBox")
+(ExpectField "GameOptions.Gameplay/GREditBox" car 5)
+(Type " Jr")
+(ExpectField "GameOptions.Gameplay/GREditBox" len 8)
+(ExpectField "GameOptions.Gameplay/GREditBox" car 8)
+(Key VK_HOME)
+(ExpectField "GameOptions.Gameplay/GREditBox" car 0)
+(Key VK_DELETE)
+(ExpectField "GameOptions.Gameplay/GREditBox" len 7)
+(Key VK_RETURN)
+(ExpectFocus "GameOptions.Gameplay/GRGameOptionStringWidget")

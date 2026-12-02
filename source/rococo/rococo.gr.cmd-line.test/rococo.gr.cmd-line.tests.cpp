@@ -6,17 +6,25 @@
 #include <rococo.maths.h>
 #include <rococo.great.sex.h>
 #include <rococo.functional.h>
+#include <rococo.vkeys.h>
+#include <stdlib.h>
+#include "rococo.gr.cmd-line.input.h"
+#include <string.h>
 
 using namespace Rococo;
 using namespace Rococo::Gui;
 using namespace Rococo::Sex;
 using namespace Rococo::Strings;
+using namespace Rococo::Gui::CmdLine;
+using namespace Rococo::IO::VirtualKeys;
 
 void RunGreatSexTest(cstr sexmlFilePath, int frameCount);
 void RunGreatSexFocusTest(cstr sexmlFilePath, cstr focusPanelDesc, int frameCount);
 void RunGreatSexSettleTest(cstr sexmlFilePath);
 void RunTest(Rococo::Function<void(IGRSystem& system)> f);
 void RunLayoutTest(cstr testName, Rococo::Function<void(IGRSystem& system, IGRRenderContext& rc)> f);
+void RunInputTest(cstr testName, Rococo::Function<void(IGRSystem& gr, IGRInputDriver& driver)> f);
+void RunGreatSexWithInput(cstr sexmlFilePath, int frameCount, cstr scriptPath, cstr focusPanelDesc);
 
 void TestConstructSystem(IGRSystem& system)
 {
@@ -162,8 +170,374 @@ void TestSplitterSecondPaneFollowsDragger(IGRSystem& gr, IGRRenderContext& rc)
 	ExpectRect(splitter.Second().Panel(), { 107, 0, 500, 200 }, "Splitter second pane");
 }
 
+static void ExpectInt(int32 actual, int32 expected, cstr what)
+{
+	if (actual != expected)
+	{
+		Throw(0, "%s: expected %d, but got %d", what, expected, actual);
+	}
+}
+
+static void ExpectFocus(IGRSystem& gr, IGRPanel& panel, cstr what)
+{
+	int64 focusId = gr.GetFocusId();
+	if (focusId != panel.Id())
+	{
+		auto* w = gr.FindWidget(focusId);
+		Throw(0, "%s: expected the focus to be %lld [%s], but it is %lld [%s]", what, panel.Id(), panel.Desc(), focusId, w ? w->Panel().Desc() : "<none>");
+	}
+}
+
+// Reads an integer, or the first integer of a list, from a widget debug field
+static int32 DebugInt(IGRPanel& panel, cstr key, int index = 0)
+{
+	AutoFree<IDynamicStringBuilder> dsb = CreateDynamicStringBuilder(64);
+	if (!TryGetDebugField(panel, key, dsb->Builder()))
+	{
+		Throw(0, "Panel %lld [%s] has no debug field %s", panel.Id(), panel.Desc(), key);
+	}
+
+	cstr p = *dsb->Builder();
+	for (int i = 0; i < index; i++)
+	{
+		p = strchr(p, ' ');
+		if (!p)
+		{
+			Throw(0, "Debug field %s of panel %lld [%s] has fewer than %d values", key, panel.Id(), panel.Desc(), index + 1);
+		}
+		p++;
+	}
+
+	return atoi(p);
+}
+
+static Vec2i Centre(IGRPanel& panel)
+{
+	GuiRect r = panel.AbsRect();
+	return { (r.left + r.right) / 2, (r.top + r.bottom) / 2 };
+}
+
+// A 300 x 200 viewport holding a list of ten rows 50 pixels high, so the list is 500 pixels high and can scroll 300 pixels
+static IGRWidgetViewport& AddScrollingList(IGRSystem& gr, cstr frameName)
+{
+	auto& client = PrepTestFrame(gr, frameName);
+	auto& holder = AddConstantDivision(client.Widget(), { 300, 200 });
+
+	auto& viewport = CreateViewportWidget(holder.Widget());
+	viewport.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically().SetDesc("List");
+
+	auto& list = viewport.ClientArea();
+	list.Panel().SetLayoutDirection(ELayoutDirection::TopToBottom);
+
+	for (int i = 0; i < 10; i++)
+	{
+		auto& row = CreateDivision(list.Widget());
+		row.Panel().SetExpandToParentHorizontally().SetConstantHeight(50);
+	}
+
+	viewport.SetDomainHeight(500);
+	return viewport;
+}
+
+// Drags the thumb of the vertical scroller of a viewport down by 60 pixels. The thumb and the list both move
+void TestDragScrollerThumb(IGRSystem& gr, IGRInputDriver& driver)
+{
+	auto& viewport = AddScrollingList(gr, "DragThumb");
+	driver.WaitFrames(2);
+
+	auto& scroller = viewport.VScroller().Scroller().Widget().Panel();
+	ExpectInt(scroller.IsCollapsed() ? 1 : 0, 0, "The list is taller than the viewport, so the scroller is visible");
+	ExpectInt(DebugInt(scroller, "spos"), 0, "Thumb position before the drag");
+	ExpectInt(viewport.GetOffset(), 0, "List offset before the drag");
+
+	int32 zoneLeft = DebugInt(scroller, "sz", 0);
+	int32 zoneTop = DebugInt(scroller, "sz", 1);
+	int32 zoneRight = DebugInt(scroller, "sz", 2);
+	int32 thumbHeight = DebugInt(scroller, "shgt");
+
+	Vec2i thumb{ (zoneLeft + zoneRight) / 2, zoneTop + 1 + thumbHeight / 2 };
+	driver.Drag(thumb, { thumb.x, thumb.y + 60 }, 6);
+
+	ExpectInt(DebugInt(scroller, "spos"), 60, "Thumb position after dragging it 60 pixels");
+	ExpectInt(DebugInt(scroller, "drag"), 0, "Dragging state after the button is released");
+
+	if (viewport.GetOffset() <= 0)
+	{
+		Throw(0, "Dragging the thumb down should scroll the list, but the offset is %d", viewport.GetOffset());
+	}
+
+	// The list must not scroll beyond its end, however far the thumb is dragged
+	Vec2i thumbNow{ thumb.x, thumb.y + 60 };
+	driver.Drag(thumbNow, { thumbNow.x, thumbNow.y + 1000 }, 4);
+	ExpectInt(viewport.GetOffset(), 300, "List offset after dragging the thumb past the end of the bar");
+}
+
+// Rolls the mouse wheel over a list in a viewport. One notch toward the user scrolls down, one notch away scrolls back up
+void TestWheelScrollsList(IGRSystem& gr, IGRInputDriver& driver)
+{
+	auto& viewport = AddScrollingList(gr, "WheelList");
+	driver.WaitFrames(2);
+
+	auto& scroller = viewport.VScroller().Scroller().Widget().Panel();
+
+	driver.MoveTo(Centre(viewport.ClientArea().Panel().GetChild(1) ? *viewport.ClientArea().Panel().GetChild(1) : viewport.Panel()));
+	driver.Wheel(-120);
+
+	int32 offset = viewport.GetOffset();
+	if (offset <= 0)
+	{
+		Throw(0, "One notch of the wheel toward the user should scroll the list down, but the offset is %d", offset);
+	}
+
+	if (DebugInt(scroller, "spos") <= 0)
+	{
+		Throw(0, "The thumb should follow the wheel, but its position is %d", DebugInt(scroller, "spos"));
+	}
+
+	driver.Wheel(120);
+	ExpectInt(viewport.GetOffset(), 0, "List offset after one notch back up");
+	ExpectInt(DebugInt(scroller, "spos"), 0, "Thumb position after one notch back up");
+
+	// Many notches down stop at the end of the list
+	for (int i = 0; i < 20; i++)
+	{
+		driver.Wheel(-120);
+	}
+
+	ExpectInt(viewport.GetOffset(), 300, "List offset after scrolling far past the end");
+}
+
+// Drags the splitter's dragger 100 pixels to the right. The first pane grows and the second pane follows the dragger
+void TestDragSplitter(IGRSystem& gr, IGRInputDriver& driver)
+{
+	auto& client = PrepTestFrame(gr, "SplitterDrag");
+	auto& holder = AddConstantDivision(client.Widget(), { 500, 200 });
+	auto& splitter = CreateLeftToRightSplitter(holder.Widget(), 100, false);
+
+	driver.WaitFrames(1);
+
+	ExpectRect(splitter.First().Panel(), { 0, 0, 100, 200 }, "First pane before the drag");
+
+	// The dragger is drawn from x = 101 to x = 107, between the panes
+	driver.Drag({ 104, 100 }, { 204, 100 }, 5);
+
+	ExpectRect(splitter.First().Panel(), { 0, 0, 200, 200 }, "First pane after the drag");
+	ExpectRect(splitter.Second().Panel(), { 207, 0, 500, 200 }, "Second pane after the drag");
+
+	// And back again, dragging a little past the left edge, which clamps the dragger at 0
+	driver.Drag({ 204, 100 }, { -20, 100 }, 4);
+	ExpectRect(splitter.First().Panel(), { 0, 0, 0, 200 }, "First pane after dragging past the left edge");
+	ExpectRect(splitter.Second().Panel(), { 7, 0, 500, 200 }, "Second pane after dragging past the left edge");
+}
+
+static IGRWidgetEditBox& AddEditBox(IGRWidget& parent, cstr desc)
+{
+	auto& editBox = CreateEditBox(parent, nullptr, 32);
+	editBox.Panel().SetExpandToParentHorizontally().SetConstantHeight(30).SetDesc(desc);
+	return editBox;
+}
+
+// Tab moves the focus to the next edit box and wraps around, the down and up arrows move it forward and back
+void TestKeyboardNavigation(IGRSystem& gr, IGRInputDriver& driver)
+{
+	auto& client = PrepTestFrame(gr, "KeyboardNavigation");
+	auto& column = AddConstantDivision(client.Widget(), { 300, 200 });
+	column.Panel().SetLayoutDirection(ELayoutDirection::TopToBottom).SetChildPadding(4);
+
+	auto& a = AddEditBox(column.Widget(), "EditA");
+	auto& b = AddEditBox(column.Widget(), "EditB");
+	auto& c = AddEditBox(column.Widget(), "EditC");
+
+	driver.WaitFrames(1);
+
+	driver.Click(Centre(a.Panel()));
+	ExpectFocus(gr, a.Panel(), "Clicking an edit box focuses it");
+
+	driver.KeyPress(VKCode_TAB);
+	ExpectFocus(gr, b.Panel(), "Tab from the first edit box");
+
+	driver.KeyPress(VKCode_TAB);
+	ExpectFocus(gr, c.Panel(), "Tab from the second edit box");
+
+	driver.KeyPress(VKCode_TAB);
+	ExpectFocus(gr, a.Panel(), "Tab from the last edit box wraps to the first");
+
+	driver.KeyPress(VKCode_DOWN);
+	ExpectFocus(gr, b.Panel(), "Down arrow from the first edit box");
+
+	driver.KeyPress(VKCode_UP);
+	ExpectFocus(gr, a.Panel(), "Up arrow from the second edit box");
+}
+
+// Typing into a focused edit box appends at the caret, and the arrow, home, end, backspace and delete keys edit around the caret
+void TestTypeIntoEditBox(IGRSystem& gr, IGRInputDriver& driver)
+{
+	auto& client = PrepTestFrame(gr, "Typing");
+	auto& column = AddConstantDivision(client.Widget(), { 300, 200 });
+	column.Panel().SetLayoutDirection(ELayoutDirection::TopToBottom);
+	auto& editBox = AddEditBox(column.Widget(), "Editor");
+
+	driver.WaitFrames(1);
+	driver.Click(Centre(editBox.Panel()));
+	ExpectFocus(gr, editBox.Panel(), "Clicking the edit box focuses it");
+
+	auto& panel = editBox.Panel();
+
+	driver.TypeText("hello");
+	ExpectInt(DebugInt(panel, "len"), 5, "Length after typing hello");
+	ExpectInt(DebugInt(panel, "car"), 5, "Caret after typing hello");
+
+	driver.KeyPress(VKCode_LEFT);
+	driver.KeyPress(VKCode_LEFT);
+	ExpectInt(DebugInt(panel, "car"), 3, "Caret after two left arrows");
+
+	driver.TypeText("X");
+	ExpectInt(DebugInt(panel, "len"), 6, "Length after inserting X");
+	ExpectInt(DebugInt(panel, "car"), 4, "Caret after inserting X");
+
+	char text[32];
+	int32 length = editBox.GetTextAndLength(text, sizeof text);
+	if (!Eq(text, "helXlo"))
+	{
+		Throw(0, "Expected the text helXlo, but it is %s (length %d)", text, length);
+	}
+
+	driver.KeyPress(VKCode_BACKSPACE);
+	ExpectInt(DebugInt(panel, "len"), 5, "Length after backspace");
+	ExpectInt(DebugInt(panel, "car"), 3, "Caret after backspace");
+
+	driver.KeyPress(VKCode_HOME);
+	ExpectInt(DebugInt(panel, "car"), 0, "Caret after home");
+
+	driver.KeyPress(VKCode_DELETE);
+	ExpectInt(DebugInt(panel, "len"), 4, "Length after delete");
+	ExpectInt(DebugInt(panel, "car"), 0, "Caret after delete");
+
+	driver.KeyPress(VKCode_END);
+	ExpectInt(DebugInt(panel, "car"), 4, "Caret after end");
+
+	length = editBox.GetTextAndLength(text, sizeof text);
+	if (!Eq(text, "ello"))
+	{
+		Throw(0, "Expected the text ello, but it is %s (length %d)", text, length);
+	}
+}
+
+// A widget that counts the key events routed to it and passes them on
+struct KeyCountingWidget : IGRWidgetSupervisor
+{
+	IGRPanel& panel;
+	int keyEvents = 0;
+
+	KeyCountingWidget(IGRPanel& _panel) : panel(_panel)
+	{
+	}
+
+	virtual ~KeyCountingWidget()
+	{
+	}
+
+	void Free() override { delete this; }
+	void OnTick(float dt) override { UNUSED(dt); }
+	EGREventRouting OnChildEvent(GRWidgetEvent&, IGRWidget&) override { return EGREventRouting::NextHandler; }
+	EGREventRouting OnCursorClick(GRCursorEvent&) override { return EGREventRouting::NextHandler; }
+	void OnCursorEnter() override {}
+	void OnCursorLeave() override {}
+	EGREventRouting OnCursorMove(GRCursorEvent&) override { return EGREventRouting::NextHandler; }
+	void Render(IGRRenderContext&) override {}
+	IGRPanel& Panel() override { return panel; }
+	cstr GetImplementationTypeName() const override { return "KeyCountingWidget"; }
+
+	EGREventRouting OnKeyEvent(GRKeyEvent&) override
+	{
+		keyEvents++;
+		return EGREventRouting::NextHandler;
+	}
+
+	EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
+	{
+		UNUSED(interfaceId);
+		if (ppOutputArg) *ppOutputArg = nullptr;
+		return EGRQueryInterfaceResult::NOT_IMPLEMENTED;
+	}
+};
+
+static KeyCountingWidget& AddKeyCounter(IGRSystem& gr, IGRWidget& parent)
+{
+	struct : IGRWidgetFactory
+	{
+		IGRWidget& CreateWidget(IGRPanel& panel) override
+		{
+			return *new KeyCountingWidget(panel);
+		}
+	} factory;
+
+	auto& widget = gr.AddWidget(parent.Panel(), factory);
+	widget.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+	return static_cast<KeyCountingWidget&>(widget);
+}
+
+// A key nobody handles visits the focused widget and then each of its ancestors once
+void TestUnhandledKeyVisitsEachAncestorOnce(IGRSystem& gr, IGRInputDriver& driver)
+{
+	auto& client = PrepTestFrame(gr, "KeyRouting");
+	auto& outer = AddKeyCounter(gr, client.Widget());
+	auto& middle = AddKeyCounter(gr, outer);
+	auto& inner = AddKeyCounter(gr, middle);
+	auto& innermost = AddKeyCounter(gr, inner);
+
+	driver.WaitFrames(1);
+	gr.SetFocus(innermost.Panel().Id());
+
+	driver.KeyDown(VKCode_Q, 'q');
+
+	ExpectInt(innermost.keyEvents, 1, "Key events routed to the focused widget");
+	ExpectInt(inner.keyEvents, 1, "Key events routed to its parent");
+	ExpectInt(middle.keyEvents, 1, "Key events routed to its grandparent");
+	ExpectInt(outer.keyEvents, 1, "Key events routed to its great grandparent");
+}
+
+// Assigning an event handler gives back the one it replaced, so that a temporary handler can restore it
+void TestSetEventHandlerReturnsPrevious(IGRSystem& gr, IGRInputDriver& driver)
+{
+	UNUSED(gr);
+
+	struct : IGREventHandler
+	{
+		EGREventRouting OnGREvent(GRWidgetEvent&) override
+		{
+			return EGREventRouting::Terminate;
+		}
+	} temporaryHandler;
+
+	auto& supervisor = driver.Host().GR();
+
+	IGREventHandler* driverHandler = supervisor.SetEventHandler(&temporaryHandler);
+	IGREventHandler* replaced = supervisor.SetEventHandler(driverHandler);
+
+	if (replaced != &temporaryHandler)
+	{
+		Throw(0, "SetEventHandler should return the handler it replaced");
+	}
+
+	if (driverHandler == &temporaryHandler)
+	{
+		Throw(0, "SetEventHandler returned the new handler rather than the one it replaced");
+	}
+}
+
 void RunTests()
 {
+	// Scriptable input tests
+	RunInputTest("TestSetEventHandlerReturnsPrevious", TestSetEventHandlerReturnsPrevious);
+	RunInputTest("TestDragScrollerThumb", TestDragScrollerThumb);
+	RunInputTest("TestWheelScrollsList", TestWheelScrollsList);
+	RunInputTest("TestDragSplitter", TestDragSplitter);
+	RunInputTest("TestKeyboardNavigation", TestKeyboardNavigation);
+	RunInputTest("TestTypeIntoEditBox", TestTypeIntoEditBox);
+	RunInputTest("TestUnhandledKeyVisitsEachAncestorOnce", TestUnhandledKeyVisitsEachAncestorOnce);
+	RunGreatSexWithInput("!tests/greatsex.test.sexml", 1, "!tests/greatsex.test.gr-input", nullptr);
+
 	RunLayoutTest("TestRightToLeftLayout", TestRightToLeftLayout);
 	RunLayoutTest("TestBottomToTopLayout", TestBottomToTopLayout);
 	RunLayoutTest("TestFitIncludesChildPadding", TestFitIncludesChildPadding);

@@ -632,20 +632,14 @@ namespace ANON
 			return &frameDescriptors.back().frame->Widget().Supervisor();
 		}
 
+		// Offers the key to the panel, then to each of its ancestors in turn, until one terminates the routing. Each panel sees the key once
 		EGREventRouting RouteKeyEventToPanelThenAncestors(IGRPanel& panel, GRKeyEvent& keyEvent)
 		{
-			auto result = panel.Widget().Manager().OnKeyEvent(keyEvent);
-			if (result == EGREventRouting::Terminate)
+			for (IGRPanel* target = &panel; target != nullptr; target = target->Parent())
 			{
-				return result;
-			}
-
-			for (auto* ancestor = panel.Parent(); ancestor != nullptr; ancestor = ancestor->Parent())
-			{
-				result = RouteKeyEventToPanelThenAncestors(*ancestor, keyEvent);
-				if (result == EGREventRouting::Terminate)
+				if (target->Widget().Manager().OnKeyEvent(keyEvent) == EGREventRouting::Terminate)
 				{
-					return result;
+					return EGREventRouting::Terminate;
 				}
 			}
 
@@ -698,10 +692,10 @@ namespace ANON
 
 		IGREventHandler* eventHandler = nullptr;
 
-		IGREventHandler* SetEventHandler(IGREventHandler* eventHandler) override
+		IGREventHandler* SetEventHandler(IGREventHandler* newEventHandler) override
 		{
 			IGREventHandler* oldEventHandler = eventHandler;
-			this->eventHandler = eventHandler;
+			eventHandler = newEventHandler;
 			return oldEventHandler;
 		}
 

@@ -11,12 +11,57 @@
 #include <unordered_map>
 #include <vector>
 #include <rococo.functional.h>
+#include <rococo.vector.ex.h>
+#include "rococo.gr.cmd-line.input.h"
 
 using namespace Rococo;
 using namespace Rococo::Gui;
 using namespace Rococo::Sex;
 using namespace Rococo::Strings;
 using namespace Rococo::Imaging;
+using namespace Rococo::Gui::CmdLine;
+
+// The command line log. Every line is printed to stdout if its section is enabled by the --log or --quiet options
+struct CmdLineLog : IGRCmdLineLog
+{
+	uint32 enabledSections = (uint32) ELogSection::All;
+
+	bool IsEnabled(ELogSection section) const override
+	{
+		return (enabledSections & (uint32)section) != 0;
+	}
+
+	void Line(ELogSection section, cstr format, ...) override
+	{
+		if (!IsEnabled(section))
+		{
+			return;
+		}
+
+		char line[2048];
+		va_list args;
+		va_start(args, format);
+		SafeVFormat(line, sizeof line, format, args);
+		va_end(args);
+
+		for (char* p = line; *p != 0; p++)
+		{
+			if ((*p >= 0 && *p < 32) || *p == 127)
+			{
+				*p = '?';
+			}
+		}
+
+		printf_s("%s\n", line);
+	}
+};
+
+static CmdLineLog s_log;
+
+IGRCmdLineLog& TheLog()
+{
+	return s_log;
+}
 
 
 void UseTestColourScheme(IGRWidgetMainFrame& frame)
@@ -183,6 +228,12 @@ struct GRFonts : IGRFonts
 
 	int GetFontHeight(GRFontId id) const override
 	{
+		if (id == GRFontId::NONE)
+		{
+			// Widgets such as the edit box use NONE for the default font. The win32 GDI host maps it to its first font, here we use the custodian's nominal 24 pixel font
+			return 24;
+		}
+
 		size_t index = (size_t)id;
 		if (index >= specs.size())
 		{
@@ -291,6 +342,11 @@ struct CapturingIGRRenderContext: IGRRenderContext, IGRImages, IGRRenderContextD
 
 	void TakeSnapshot(const char* snapShotName, IGRPanelSupervisor& panel) override
 	{
+		if (!s_log.IsEnabled(ELogSection::Snapshots))
+		{
+			return;
+		}
+
 		Tab();
 		sb << "Snapshot: ";
 		AppendPrintable(snapShotName);
@@ -766,12 +822,13 @@ struct GRCustodian: IGRCustodianSupervisor
 		return lastKnownControlType.length() == 0 ? "<unknown>" : lastKnownControlType;
 	}
 
-	// Takes a platform interpreted key event and translates to an editor delta event
+	std::vector<char> copyAndPasteBuffer;
+
+	// Takes a platform interpreted key event and translates to an editor delta event, as the win32 GDI custodian does
 	EGREventRouting TranslateToEditor(const GRKeyEvent& keyEvent, IGREditorMicromanager& manager) override
 	{
-		UNUSED(keyEvent);
-		UNUSED(manager);
-		return EGREventRouting::NextHandler;
+		Strings::CharBuilder builder(copyAndPasteBuffer);
+		return Gui::TranslateToEditor(Owner(), keyEvent, manager, builder);
 	}
 
 	// Given a font id and text string, uses the platform font definition to determine the minimam span containing it.
@@ -818,7 +875,7 @@ struct GRCustodian: IGRCustodianSupervisor
 
 	void OnFocusChanged(IGRPanel* srcPanel) override
 	{
-		printf("%s: %lld %s\n", __FUNCTION__, srcPanel ? srcPanel->Id() : -1, srcPanel ? srcPanel->Desc() : "<null>");
+		s_log.Line(ELogSection::Focus, "Focus %lld [%s]", srcPanel ? srcPanel->Id() : -1, srcPanel ? srcPanel->Desc() : "<null>");
 	}
 
 	// Set the zoom level for the user-interface. The value is clamped between 1 and 100
@@ -844,13 +901,22 @@ struct GRCustodian: IGRCustodianSupervisor
 		return GRAnchorPadding{ pixelPadding.left, pixelPadding.top, pixelPadding.right, pixelPadding.bottom };
 	}
 
-	// Logs info to the custodian. The higher the log level the lower the priority
+	// Logs info to the custodian. The higher the log level the lower the priority. Each message becomes one line in the Info section
 	void Log(const char* format, ...) override
 	{
+		char msg[1024];
 		va_list args;
 		va_start(args, format);
-		vprintf_s(format, args);
+		SafeVFormat(msg, sizeof msg, format, args);
 		va_end(args);
+
+		size_t len = strlen(msg);
+		while (len > 0 && (msg[len - 1] == '\n' || msg[len - 1] == '\r'))
+		{
+			msg[--len] = 0;
+		}
+
+		s_log.Line(ELogSection::Info, "Custodian: %s", msg);
 	}
 
 	void Free() override
@@ -914,6 +980,53 @@ IGRPanel* FindPanelByDesc(IGRPanel& panel, cstr desc)
 	}
 }
 
+// Renders all frames once and prints the render log if the Frames section is enabled
+void RenderAndLogFrame(IGRSystem& gr, CapturingIGRRenderContext& rc)
+{
+	rc.AdvanceFrame();
+	gr.RenderAllFrames(rc);
+
+	fstring txt = *rc.sb;
+
+	if (s_log.IsEnabled(ELogSection::Frames))
+	{
+		printf_s("Start-Of-Frame %d\n", rc.frameCount);
+		printf_s("%s", txt.buffer);
+		printf_s("End-Of-Frame %d\n", rc.frameCount);
+	}
+	else if (s_log.IsEnabled(ELogSection::Snapshots))
+	{
+		// Print only the snapshots: each 'Snapshot:' line and the more deeply indented 'Panel' lines that follow it
+		int snapshotIndent = -1;
+
+		cstr line = txt.buffer;
+		while (*line != 0)
+		{
+			cstr end = strchr(line, '\n');
+			if (!end) end = line + strlen(line);
+
+			int indent = 0;
+			while (line[indent] == ' ') indent++;
+
+			if (StartsWith(line + indent, "Snapshot:"))
+			{
+				snapshotIndent = indent;
+			}
+			else if (snapshotIndent >= 0 && !(indent > snapshotIndent && StartsWith(line + indent, "Panel ")))
+			{
+				snapshotIndent = -1;
+			}
+
+			if (snapshotIndent >= 0)
+			{
+				printf_s("%.*s\n", (int)(end - line), line);
+			}
+
+			line = *end == '\n' ? end + 1 : end;
+		}
+	}
+}
+
 // If focusPanelDesc is not null, the first panel with that description is given focus before the first frame is rendered
 void TestGreatSexCmdLine(GRMainFrameWindow& client, IGRSystem& gr, CapturingIGRRenderContext& rc, int maxFrames, const char* sexmlFilePath, cstr focusPanelDesc)
 {
@@ -949,14 +1062,7 @@ void TestGreatSexCmdLine(GRMainFrameWindow& client, IGRSystem& gr, CapturingIGRR
 
 	for (int i = 0; i < maxFrames; i++)
 	{
-		rc.AdvanceFrame();
-		client.grSystem->RenderAllFrames(rc);
-
-		fstring txt = *rc.sb;
-
-		printf_s("Start-Of-Frame %d\n", rc.frameCount);		
-		printf_s("%s", txt.buffer);
-		printf_s("End-Of-Frame %d\n", rc.frameCount);
+		RenderAndLogFrame(gr, rc);
 	}
 }
 
@@ -980,7 +1086,7 @@ void RunLayoutTest(cstr testName, Rococo::Function<void(IGRSystem& system, IGRRe
 	mainWindow.grSystem->SetFocusOverlayRenderer(&focusRenderer);
 	rc.AdvanceFrame();
 	f.Invoke(*mainWindow.grSystem, rc);
-	printf_s("%s: passed\n", testName);
+	s_log.Line(ELogSection::Info, "%s: passed", testName);
 }
 
 struct PanelRectRecord
@@ -1062,7 +1168,7 @@ void RunGreatSexSettleTest(cstr sexmlFilePath)
 		}
 	}
 
-	printf_s("%s: passed, %llu panels settled in one frame\n", __FUNCTION__, (uint64) firstFrame.size());
+	s_log.Line(ELogSection::Info, "RunGreatSexSettleTest: passed, %llu panels settled in one frame", (uint64) firstFrame.size());
 }
 
 void RunGreatSexTest(cstr sexmlFilePath, int frameCount)
@@ -1087,14 +1193,332 @@ void RunGreatSexFocusTest(cstr sexmlFilePath, cstr focusPanelDesc, int frameCoun
 	TestGreatSexCmdLine(mainWindow, *mainWindow.grSystem, rc, frameCount, sexmlFilePath, focusPanelDesc);
 }
 
+// Connects the input driver to the main window and the capturing render context
+struct CmdLineInputHost : IGRInputHost
+{
+	GRMainFrameWindow& window;
+	CapturingIGRRenderContext& rc;
+	IGRPanel* searchRoot = nullptr;
+
+	CmdLineInputHost(GRMainFrameWindow& _window, CapturingIGRRenderContext& _rc) : window(_window), rc(_rc)
+	{
+	}
+
+	IGRSystemSupervisor& GR() override
+	{
+		return *window.grSystem;
+	}
+
+	IGRCmdLineLog& Log() override
+	{
+		return s_log;
+	}
+
+	IGRPanel& SearchRoot() override
+	{
+		if (!searchRoot)
+		{
+			Throw(0, "%s: no search root was set for panel selectors", __ROCOCO_FUNCTION__);
+		}
+
+		return *searchRoot;
+	}
+
+	void RenderFrame() override
+	{
+		RenderAndLogFrame(*window.grSystem, rc);
+	}
+
+	void Snapshot(cstr name) override
+	{
+		if (!s_log.IsEnabled(ELogSection::Snapshots))
+		{
+			return;
+		}
+
+		// The render log of the last frame has been printed already, so the builder can be reused
+		rc.sb.Clear();
+		rc.TakeSnapshot(name, static_cast<IGRPanelSupervisor&>(SearchRoot()));
+		fstring txt = *rc.sb;
+		printf_s("%s", txt.buffer);
+		rc.sb.Clear();
+	}
+
+	void SetCursorHoverPoint(Vec2i pos) override
+	{
+		rc.SetCursorHoverPoint(pos);
+	}
+
+	Vec2i CursorHoverPoint() const override
+	{
+		return rc.CursorHoverPoint();
+	}
+};
+
+// Runs a test that builds widgets in code and drives them with injected input. The frame log is printed only if the Frames section is enabled
+void RunInputTest(cstr testName, Rococo::Function<void(IGRSystem& gr, IGRInputDriver& driver)> f)
+{
+	GRConfig config;
+	GRMainFrameWindow mainWindow(config);
+	CapturingIGRRenderContext rc(*mainWindow.installation, mainWindow.grCustodian->fonts);
+	CmdLineFocusRenderer focusRenderer(rc);
+	mainWindow.grSystem->SetFocusOverlayRenderer(&focusRenderer);
+
+	s_log.Line(ELogSection::Info, "%s: start", testName);
+
+	CmdLineInputHost host(mainWindow, rc);
+	AutoFree<IGRInputDriver> driver = CreateInputDriver(host);
+	f.Invoke(*mainWindow.grSystem, *driver);
+
+	s_log.Line(ELogSection::Info, "%s: passed", testName);
+}
+
+// Loads the sexml, gives focus to the first panel with the focus description (if not null), renders the frames, then runs the input script (if not null)
+void RunGreatSexWithInput(cstr sexmlFilePath, int frameCount, cstr scriptPath, cstr focusPanelDesc)
+{
+	GRConfig config;
+	GRMainFrameWindow mainWindow(config);
+	CapturingIGRRenderContext rc(*mainWindow.installation, mainWindow.grCustodian->fonts);
+	CmdLineFocusRenderer focusRenderer(rc);
+	mainWindow.grSystem->SetFocusOverlayRenderer(&focusRenderer);
+
+	auto& gr = *mainWindow.grSystem;
+
+	TestGreatSexCmdLine(mainWindow, gr, rc, frameCount, sexmlFilePath, focusPanelDesc);
+
+	if (scriptPath)
+	{
+		auto* frame = gr.FindFrame(GRIdWidget{ "Main-Frame" });
+		if (!frame)
+		{
+			Throw(0, "%s: could not find the Main-Frame", __ROCOCO_FUNCTION__);
+		}
+
+		CmdLineInputHost host(mainWindow, rc);
+		host.searchRoot = &frame->Panel();
+
+		AutoFree<IGRInputDriver> driver = CreateInputDriver(host);
+		RunInputScript(*driver, *mainWindow.installation, scriptPath);
+
+		s_log.Line(ELogSection::Info, "%s: passed", scriptPath);
+	}
+}
+
 void RunTests();
+
+static void PrintUsage()
+{
+	printf_s(
+		"Usage: rococo.gr.cmd-line.test [options]\n"
+		"  With no options the built-in tests are run.\n"
+		"  --tests              Run the built-in tests. This is the default if no sexml file is given\n"
+		"  --sexml <path>       Load a greatsex sexml file and render it. A ! prefix means the content folder, e.g. !tests/greatsex.test.sexml\n"
+		"  --frames <n>         Number of frames to render after loading the sexml, before any script runs (default 3, or 1 with --script)\n"
+		"  --script <path>      Run an input script against the loaded sexml. Requires --sexml\n"
+		"  --focus <desc>       Focus the first panel with the description before the first frame. Requires --sexml\n"
+		"  --quiet              Do not print the per frame render logs or snapshots\n"
+		"  --log <sections>     Comma separated list of the log sections to print, from:\n"
+		"                       frames, snapshots, input, events, focus, asserts, info, all, none. The default is all\n"
+		"  --help               Print this message\n"
+		"Input script commands, one S-expression each. A point is x y, or (At \"selector\") for a panel centre, or (At \"selector\" dx dy) from its top left:\n"
+		"  (MoveTo point) (Click [point]) (LeftDown) (LeftUp) (RightDown) (RightUp) (MiddleDown) (MiddleUp)\n"
+		"  (Drag point point [steps]) (Wheel delta [point]) (Key VK_name [Ctrl] [Shift] [Alt]) (KeyDown VK_name ...) (KeyUp VK_name ...)\n"
+		"  (Type \"text\") (Wait frames) (Mark \"text\") (Snapshot [\"name\"]) (Focus \"selector\")\n"
+		"  (ExpectFocus \"selector\"|none) (ExpectRect \"selector\" left top right bottom)\n"
+		"  (ExpectField \"selector\" key value) (ExpectFieldNot \"selector\" key value)\n"
+		"  (Remember label \"selector\" key) (ExpectChanged label \"selector\" key) (ExpectUnchanged label \"selector\" key)\n"
+		"A selector is a list of panel descriptions separated by /, each optionally followed by [n] for the nth match, or #id for a panel id\n"
+	);
+}
+
+struct CmdLineOptions
+{
+	bool runTests = false;
+	cstr sexmlPath = nullptr;
+	int frameCount = -1;
+	cstr scriptPath = nullptr;
+	cstr focusDesc = nullptr;
+	bool quiet = false;
+	cstr logSections = nullptr;
+	bool help = false;
+};
+
+// Returns false and prints the reason if the sections are not recognized
+static bool TryParseLogSections(cstr sections, OUT uint32& mask)
+{
+	struct SectionName
+	{
+		cstr name;
+		ELogSection section;
+	};
+
+	static const SectionName names[] =
+	{
+		{ "frames", ELogSection::Frames },
+		{ "snapshots", ELogSection::Snapshots },
+		{ "input", ELogSection::Input },
+		{ "events", ELogSection::Events },
+		{ "focus", ELogSection::Focus },
+		{ "asserts", ELogSection::Asserts },
+		{ "info", ELogSection::Info },
+		{ "all", ELogSection::All },
+		{ "none", ELogSection::None }
+	};
+
+	mask = 0;
+
+	cstr p = sections;
+	while (*p != 0)
+	{
+		cstr end = strchr(p, ',');
+		if (!end) end = p + strlen(p);
+
+		bool found = false;
+		for (auto& n : names)
+		{
+			if (strlen(n.name) == (size_t)(end - p) && _strnicmp(n.name, p, (size_t)(end - p)) == 0)
+			{
+				mask |= (uint32)n.section;
+				found = true;
+				break;
+			}
+		}
+
+		if (!found)
+		{
+			printf_s("Unknown log section '%.*s'\n", (int)(end - p), p);
+			return false;
+		}
+
+		p = *end == ',' ? end + 1 : end;
+	}
+
+	return true;
+}
+
+// Returns false and prints the reason if the arguments are not valid
+static bool TryParseArgs(int argc, char* argv[], OUT CmdLineOptions& options)
+{
+	for (int i = 1; i < argc; i++)
+	{
+		cstr arg = argv[i];
+
+		auto nextValue = [argc, argv, &i, arg]() -> cstr
+		{
+			if (i + 1 >= argc)
+			{
+				printf_s("Option %s needs a value\n", arg);
+				return nullptr;
+			}
+			return argv[++i];
+		};
+
+		if (Eq(arg, "--tests"))
+		{
+			options.runTests = true;
+		}
+		else if (Eq(arg, "--sexml"))
+		{
+			options.sexmlPath = nextValue();
+			if (options.sexmlPath == nullptr) return false;
+		}
+		else if (Eq(arg, "--script"))
+		{
+			options.scriptPath = nextValue();
+			if (options.scriptPath == nullptr) return false;
+		}
+		else if (Eq(arg, "--focus"))
+		{
+			options.focusDesc = nextValue();
+			if (options.focusDesc == nullptr) return false;
+		}
+		else if (Eq(arg, "--log"))
+		{
+			options.logSections = nextValue();
+			if (options.logSections == nullptr) return false;
+		}
+		else if (Eq(arg, "--frames"))
+		{
+			cstr value = nextValue();
+			if (!value) return false;
+
+			char* end = nullptr;
+			long n = strtol(value, &end, 10);
+			if (end == value || *end != 0 || n < 0 || n > 100000)
+			{
+				printf_s("--frames expects a number from 0 to 100000, not '%s'\n", value);
+				return false;
+			}
+			options.frameCount = (int)n;
+		}
+		else if (Eq(arg, "--quiet"))
+		{
+			options.quiet = true;
+		}
+		else if (Eq(arg, "--help") || Eq(arg, "-h") || Eq(arg, "/?"))
+		{
+			options.help = true;
+		}
+		else
+		{
+			printf_s("Unknown argument '%s'\n", arg);
+			return false;
+		}
+	}
+
+	if (!options.sexmlPath && (options.scriptPath || options.focusDesc || options.frameCount >= 0))
+	{
+		printf_s("--script, --focus and --frames need a --sexml file\n");
+		return false;
+	}
+
+	if (!options.sexmlPath)
+	{
+		options.runTests = true;
+	}
+
+	return true;
+}
 
 int mainProtected(int argc, char* argv[])
 {
-	UNUSED(argc);
-	UNUSED(argv);
+	CmdLineOptions options;
+	if (!TryParseArgs(argc, argv, OUT options))
+	{
+		PrintUsage();
+		return 2;
+	}
 
-	RunTests();
+	if (options.help)
+	{
+		PrintUsage();
+		return 0;
+	}
+
+	if (options.logSections)
+	{
+		if (!TryParseLogSections(options.logSections, OUT s_log.enabledSections))
+		{
+			PrintUsage();
+			return 2;
+		}
+	}
+
+	if (options.quiet)
+	{
+		s_log.enabledSections &= ~((uint32)ELogSection::Frames | (uint32)ELogSection::Snapshots);
+	}
+
+	if (options.runTests)
+	{
+		RunTests();
+	}
+
+	if (options.sexmlPath)
+	{
+		int frameCount = options.frameCount >= 0 ? options.frameCount : (options.scriptPath ? 1 : 3);
+		RunGreatSexWithInput(options.sexmlPath, frameCount, options.scriptPath, options.focusDesc);
+	}
 
 	return 0;
 }
@@ -1118,8 +1542,8 @@ int main(int argc, char* argv[])
 			puts("\n");
 		}
 
-		printf_s("%s", ex.Message());
-		fprintf_s(stderr, "%s", ex.Message());
+		printf_s("%s\n", ex.Message());
+		fprintf_s(stderr, "%s\n", ex.Message());
 		return ex.ErrorCode() != 0 ? ex.ErrorCode() : -1;
 	}
 }
