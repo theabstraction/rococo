@@ -2075,3 +2075,172 @@ namespace Rococo::Maths::VolumetricFog
 	}
 
 }
+
+namespace Rococo::Maths::AntiAliasing
+{
+	bool IsLumaEdge(float delta, float threshold, float maxNearbyDelta, float localContrastFactor)
+	{
+		if (!(delta > threshold))
+		{
+			return false;
+		}
+
+		return localContrastFactor <= 0.0f || delta * localContrastFactor >= maxNearbyDelta;
+	}
+
+	float GetEdgeEndHeight(bool isCrossingOnPixelSide, bool isCrossingOnNeighbourSide)
+	{
+		if (isCrossingOnPixelSide == isCrossingOnNeighbourSide)
+		{
+			return 0.0f;
+		}
+
+		return isCrossingOnPixelSide ? 0.5f : -0.5f;
+	}
+
+	// Adds the positive and negative parts of the integral over [x0, x1] of the line from (x0, y0) to (x1, y1), clipped to the pixel [0, 1]
+	static void AddClippedSegmentArea(float x0, float y0, float x1, float y1, MorphologicalArea& area)
+	{
+		float a = x0 > 0.0f ? x0 : 0.0f;
+		float b = x1 < 1.0f ? x1 : 1.0f;
+
+		if (!(b > a) || !(x1 > x0))
+		{
+			return;
+		}
+
+		float slope = (y1 - y0) / (x1 - x0);
+		float ya = y0 + slope * (a - x0);
+		float yb = y0 + slope * (b - x0);
+		float w = b - a;
+
+		if (ya >= 0.0f && yb >= 0.0f)
+		{
+			area.pixelTakesNeighbour += 0.5f * (ya + yb) * w;
+		}
+		else if (ya <= 0.0f && yb <= 0.0f)
+		{
+			area.neighbourTakesPixel -= 0.5f * (ya + yb) * w;
+		}
+		else
+		{
+			// The line crosses 0 at fraction t of the way from a to b, giving two triangles
+			float t = ya / (ya - yb);
+			float first = 0.5f * fabsf(ya) * t * w;
+			float second = 0.5f * fabsf(yb) * (1.0f - t) * w;
+
+			if (ya > 0.0f)
+			{
+				area.pixelTakesNeighbour += first;
+				area.neighbourTakesPixel += second;
+			}
+			else
+			{
+				area.neighbourTakesPixel += first;
+				area.pixelTakesNeighbour += second;
+			}
+		}
+	}
+
+	MorphologicalArea GetMorphologicalArea(int32 distanceBack, int32 distanceForward, float heightBack, float heightForward)
+	{
+		MorphologicalArea area;
+
+		if (heightBack == 0.0f && heightForward == 0.0f)
+		{
+			return area;
+		}
+
+		float xBack = -(float)(distanceBack > 0 ? distanceBack : 0);
+		float xForward = 1.0f + (float)(distanceForward > 0 ? distanceForward : 0);
+
+		if (heightBack * heightForward > 0.0f)
+		{
+			// A U shape: down to 0 at the middle of the edge and back up
+			float middle = 0.5f * (xBack + xForward);
+			AddClippedSegmentArea(xBack, heightBack, middle, 0.0f, area);
+			AddClippedSegmentArea(middle, 0.0f, xForward, heightForward, area);
+		}
+		else
+		{
+			// An L or Z shape: straight from end to end
+			AddClippedSegmentArea(xBack, heightBack, xForward, heightForward, area);
+		}
+
+		return area;
+	}
+
+	bool IsFxaaEdge(float lumaRange, float maxLuma, float edgeThreshold, float edgeThresholdMin)
+	{
+		float relative = maxLuma * edgeThreshold;
+		float threshold = relative > edgeThresholdMin ? relative : edgeThresholdMin;
+		return lumaRange >= threshold;
+	}
+
+	float GetFxaaSubpixelBlend(float lumaAverage, float lumaCentre, float lumaRange, float subpixelQuality)
+	{
+		if (!(lumaRange > 0.0f))
+		{
+			return 0.0f;
+		}
+
+		float a = fabsf(lumaAverage - lumaCentre) / lumaRange;
+		a = a < 0.0f ? 0.0f : (a > 1.0f ? 1.0f : a);
+		float b = a * a * (3.0f - 2.0f * a);
+		return b * b * subpixelQuality;
+	}
+
+	float GetFxaaEdgeBlend(float distanceNegative, float distancePositive, bool isNearerEndAStep)
+	{
+		float length = distanceNegative + distancePositive;
+
+		if (!isNearerEndAStep || !(length > 0.0f))
+		{
+			return 0.0f;
+		}
+
+		float nearer = distanceNegative < distancePositive ? distanceNegative : distancePositive;
+		return 0.5f - nearer / length;
+	}
+}
+
+namespace Rococo::Maths::Shadows
+{
+	float GetShadowFilterWeight(int32 offset, float fraction, int32 radius)
+	{
+		if (radius < 0)
+		{
+			radius = 0;
+		}
+
+		float f = fraction < 0.0f ? 0.0f : (fraction > 1.0f ? 1.0f : fraction);
+
+		if (offset == -radius)
+		{
+			return 1.0f - f;
+		}
+
+		if (offset == radius + 1)
+		{
+			return f;
+		}
+
+		return (offset > -radius && offset <= radius) ? 1.0f : 0.0f;
+	}
+
+	float GetShadowTexelWorldSize(float distance, float fovRadians, int32 mapSize)
+	{
+		if (mapSize <= 0)
+		{
+			return 0.0f;
+		}
+
+		return 2.0f * distance * tanf(0.5f * fovRadians) / (float)mapSize;
+	}
+
+	int32 GetShadowMapSize(int32 requestedSize)
+	{
+		int32 size = requestedSize < (int32)MIN_SHADOW_MAP_SIZE ? (int32)MIN_SHADOW_MAP_SIZE : (requestedSize > (int32)MAX_SHADOW_MAP_SIZE ? (int32)MAX_SHADOW_MAP_SIZE : requestedSize);
+		return size - size % 256;
+	}
+}

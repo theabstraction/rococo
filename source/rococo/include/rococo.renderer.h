@@ -467,6 +467,14 @@ namespace Rococo::Graphics
 		// Scripts set them through IRendererConfig: SetFogEnabled, SetFogDensity, SetFogScattering, SetFogQuality and SetFogLightIntensity
 		virtual void SetFog(const FogSettings& settings) = 0;
 		[[nodiscard]] virtual FogSettings GetFog() = 0;
+		// Sets the post process anti-aliasing, FXAA or SMAA on the tonemapped colour, before the GUI. Out of range values are clamped. See AntiAliasingSettings in rococo.renderer.types.h.
+		// Scripts set it through IRendererConfig: SetAntiAliasing, SetSMAAQuality and SetFXAAQuality
+		virtual void SetAntiAliasing(const AntiAliasingSettings& settings) = 0;
+		[[nodiscard]] virtual AntiAliasingSettings GetAntiAliasing() = 0;
+		// Sets the size of the shadow map, the filter of the shadows and their biases. Out of range values are clamped. See ShadowSettings in rococo.renderer.types.h.
+		// Scripts set it through IRendererConfig: SetShadowQuality and SetShadowBias
+		virtual void SetShadows(const ShadowSettings& settings) = 0;
+		[[nodiscard]] virtual ShadowSettings GetShadows() = 0;
 		virtual void SetCursorVisibility(bool isVisible) = 0;
 		virtual void SetEnvironmentMap(ID_CUBE_TEXTURE envId) = 0;
 

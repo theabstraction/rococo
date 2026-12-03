@@ -187,6 +187,67 @@ namespace ANON
 			settings.ambientIntensity = ambient;
 			renderer.SetFog(settings);
 		}
+
+		static EAntiAliasingMode ToRendererAntiAliasing(Rococo::MPlat::EAntiAliasingModeInterop mode)
+		{
+			using namespace Rococo::MPlat;
+
+			switch (mode)
+			{
+			case EAntiAliasingModeInterop::None:
+				return EAntiAliasingMode::None;
+			case EAntiAliasingModeInterop::FXAA:
+				return EAntiAliasingMode::FXAA;
+			case EAntiAliasingModeInterop::SMAA:
+				return EAntiAliasingMode::SMAA;
+			default:
+				// A value the script forged from an integer. Fall back to the renderer default rather than throw
+				return AntiAliasingSettings().mode;
+			}
+		}
+
+		void SetAntiAliasing(Rococo::MPlat::EAntiAliasingModeInterop mode) override
+		{
+			AntiAliasingSettings settings = renderer.GetAntiAliasing();
+			settings.mode = ToRendererAntiAliasing(mode);
+			renderer.SetAntiAliasing(settings);
+		}
+
+		void SetSMAAQuality(float edgeThreshold, float localContrastFactor, int32 maxSearchSteps) override
+		{
+			AntiAliasingSettings settings = renderer.GetAntiAliasing();
+			settings.smaaEdgeThreshold = edgeThreshold;
+			settings.smaaLocalContrastFactor = localContrastFactor;
+			settings.smaaMaxSearchSteps = maxSearchSteps;
+			renderer.SetAntiAliasing(settings);
+		}
+
+		void SetFXAAQuality(float subpixel, float edgeThreshold, float edgeThresholdMin) override
+		{
+			AntiAliasingSettings settings = renderer.GetAntiAliasing();
+			settings.fxaaSubpixel = subpixel;
+			settings.fxaaEdgeThreshold = edgeThreshold;
+			settings.fxaaEdgeThresholdMin = edgeThresholdMin;
+			renderer.SetAntiAliasing(settings);
+		}
+
+		void SetShadowQuality(int32 mapSize, int32 filterRadius, float normalOffset) override
+		{
+			ShadowSettings settings = renderer.GetShadows();
+			settings.mapSize = mapSize;
+			settings.filterRadius = filterRadius;
+			settings.normalOffset = normalOffset;
+			renderer.SetShadows(settings);
+		}
+
+		void SetShadowBias(int32 depthBias, float slopeScaledBias, float depthBiasClamp) override
+		{
+			ShadowSettings settings = renderer.GetShadows();
+			settings.depthBias = depthBias;
+			settings.slopeScaledBias = slopeScaledBias;
+			settings.depthBiasClamp = depthBiasClamp;
+			renderer.SetShadows(settings);
+		}
 	};
 }
 

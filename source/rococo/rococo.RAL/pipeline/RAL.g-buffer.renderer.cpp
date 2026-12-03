@@ -210,6 +210,28 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	FogSettings fogSettings;
 	FogConstants fogConstants;
 
+	// Post process anti-aliasing, see RenderAntiAliasing. With a mode other than None the tonemap writes aaSourceBuffer, 8 bit colour at the span of the output, rather than the output.
+	// FXAA reads it in one pass into the output. SMAA finds its edges into aaEdgesBuffer, the blend weights of the edges into aaWeightsBuffer, then blends it into the output
+	ID_PIXEL_SHADER idFXAAPS;
+	ID_PIXEL_SHADER idSMAAEdgesPS;
+	ID_PIXEL_SHADER idSMAAWeightsPS;
+	ID_PIXEL_SHADER idSMAABlendPS;
+	AutoFree<IRenderTargetSupervisor> aaSourceBuffer;
+	SingleRenderTarget aaSourceTarget;
+	AutoFree<IRenderTargetSupervisor> aaEdgesBuffer;
+	SingleRenderTarget aaEdgesTarget;
+	AutoFree<IRenderTargetSupervisor> aaWeightsBuffer;
+	SingleRenderTarget aaWeightsTarget;
+	AutoFree<IRALConstantDataBuffer> aaStateBuffer;
+	AntiAliasingSettings aaSettings;
+	AAConstants aaConstants;
+
+	// The shadow map, its filter in the final pass and the raster bias of the shadow pass. See SetShadows and GetShadowDensity_Box in shadow.api.hlsl
+	AutoFree<IRALConstantDataBuffer> shadowStateBuffer;
+	ShadowSettings shadowSettings;
+	ShadowConstants shadowConstants;
+	bool isShadowBiasSet = false;
+
 	// True from the moment the final pass lights the G-buffer into hdrBuffer until RenderPostProcessing tonemaps it into the output targets. False when the final pass wrote the output directly
 	bool isHDRFrame = false;
 	Vec2i hdrSpan{ 0, 0 };
@@ -280,8 +302,12 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		fullscreenQuadBuffer->CopyDataToBuffer(fullscreenQuadGeometry, sizeof fullscreenQuadGeometry);
 
 
-		// TODO - make this dynamic
+		// SetShadows, below, resizes it to ShadowSettings::mapSize
 		shadowBufferId = ral.RALTextures().CreateDepthTarget("ShadowBuffer", 2048, 2048);
+
+		shadowStateBuffer = ral.CreateConstantBuffer(sizeof ShadowConstants, 1);
+		shadowConstants = ShadowConstants{};
+		SetShadows(ShadowSettings());
 
 		G.ColourBuffer = ral.RALTextures().CreateDynamicRenderTarget("G.ColourBuffer");
 		G.DepthBuffer = ral.RALTextures().CreateDynamicDepthTarget("G.DepthBuffer");
@@ -347,6 +373,23 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		fogStateBuffer = ral.CreateConstantBuffer(sizeof FogConstants, 1);
 		fogConstants = FogConstants{};
 		SetFog(FogSettings());
+
+		idFXAAPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.aa.fxaa.ps");
+		idSMAAEdgesPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.aa.smaa.edges.ps");
+		idSMAAWeightsPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.aa.smaa.weights.ps");
+		idSMAABlendPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.aa.smaa.blend.ps");
+
+		// The anti-aliasing targets are created when MatchSpan first gives them a span, so they cost nothing until a mode needs them. The edges and weights are only used by SMAA
+		aaSourceBuffer = ral.RALTextures().CreateDynamicRenderTarget("G.AA.Source");
+		aaSourceTarget.target = aaSourceBuffer;
+		aaEdgesBuffer = ral.RALTextures().CreateDynamicRenderTarget("G.AA.Edges");
+		aaEdgesTarget.target = aaEdgesBuffer;
+		aaWeightsBuffer = ral.RALTextures().CreateDynamicRenderTarget("G.AA.Weights");
+		aaWeightsTarget.target = aaWeightsBuffer;
+
+		aaStateBuffer = ral.CreateConstantBuffer(sizeof AAConstants, 1);
+		aaConstants = AAConstants{};
+		SetAntiAliasing(AntiAliasingSettings());
 	}
 
 	void Free() override
@@ -414,6 +457,10 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		renderStates.DisableBlend();
 
 		ral.RALTextures().AssignToPS(TXUNIT_SHADOW, shadowBufferId);
+
+		// The filter of the shadow map for the final pass, b13
+		shadowStateBuffer->CopyDataToBuffer(&shadowConstants, sizeof shadowConstants);
+		shadowStateBuffer->AssignToPS(CBUFFER_INDEX_SHADOWS);
 		ral.RALTextures().AssignMaterialsToPS();
 
 		AssignLightStateBufferToShaders();
@@ -860,6 +907,81 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		return fogSettings;
 	}
 
+	void SetAntiAliasing(const AntiAliasingSettings& settings) override
+	{
+		AntiAliasingSettings s = settings;
+
+		switch (s.mode)
+		{
+		case EAntiAliasingMode::None:
+		case EAntiAliasingMode::FXAA:
+		case EAntiAliasingMode::SMAA:
+			break;
+		default:
+			s.mode = EAntiAliasingMode::None;
+		}
+
+		// Clamp rather than throw, so that a slider or script can sweep the values freely
+		s.smaaEdgeThreshold = clamp(s.smaaEdgeThreshold, 0.02f, 0.5f);
+		s.smaaLocalContrastFactor = clamp(s.smaaLocalContrastFactor, 0.0f, 8.0f);
+		s.smaaMaxSearchSteps = clamp(s.smaaMaxSearchSteps, 1, 64); // 64 is AA_MAX_SEARCH_STEPS of g.aa.smaa.weights.ps
+		s.fxaaSubpixel = clamp(s.fxaaSubpixel, 0.0f, 1.0f);
+		s.fxaaEdgeThreshold = clamp(s.fxaaEdgeThreshold, 0.063f, 0.333f);
+		s.fxaaEdgeThresholdMin = clamp(s.fxaaEdgeThresholdMin, 0.0f, 0.1f);
+
+		aaSettings = s;
+
+		aaConstants.smaaEdgeThreshold = s.smaaEdgeThreshold;
+		aaConstants.smaaLocalContrastFactor = s.smaaLocalContrastFactor;
+		aaConstants.smaaMaxSearchSteps = (uint32)s.smaaMaxSearchSteps;
+		aaConstants.mode = (uint32)s.mode;
+		aaConstants.fxaaSubpixel = s.fxaaSubpixel;
+		aaConstants.fxaaEdgeThreshold = s.fxaaEdgeThreshold;
+		aaConstants.fxaaEdgeThresholdMin = s.fxaaEdgeThresholdMin;
+	}
+
+	AntiAliasingSettings GetAntiAliasing() const override
+	{
+		return aaSettings;
+	}
+
+	void SetShadows(const ShadowSettings& settings) override
+	{
+		// Clamp rather than throw, so that a slider or script can sweep the values freely
+		ShadowSettings s = settings;
+		s.mapSize = Maths::Shadows::GetShadowMapSize(s.mapSize);
+		s.filterRadius = clamp(s.filterRadius, 0, (int32)Maths::Shadows::MAX_SHADOW_FILTER_RADIUS);
+		s.normalOffset = clamp(s.normalOffset, 0.0f, 8.0f);
+		s.depthBias = clamp(s.depthBias, 0, 100000);
+		s.slopeScaledBias = clamp(s.slopeScaledBias, 0.0f, 16.0f);
+		s.depthBiasClamp = clamp(s.depthBiasClamp, 0.0f, 0.1f);
+
+		Vec2i span = ral.RALTextures().GetTextureSpan(shadowBufferId);
+		if (span.x != s.mapSize || span.y != s.mapSize)
+		{
+			// The map is drawn afresh each frame, so nothing is lost. UpdateLightBuffer reads the new span for OOShadowTxWidth
+			ral.RALTextures().ResizeDepthTarget(shadowBufferId, s.mapSize, s.mapSize);
+		}
+
+		if (s.depthBias != shadowSettings.depthBias || s.slopeScaledBias != shadowSettings.slopeScaledBias || s.depthBiasClamp != shadowSettings.depthBiasClamp || !isShadowBiasSet)
+		{
+			renderStates.SetShadowRasterBias(s.depthBias, s.slopeScaledBias, s.depthBiasClamp);
+			isShadowBiasSet = true;
+		}
+
+		shadowSettings = s;
+
+		shadowConstants.filterRadius = (uint32)s.filterRadius;
+		shadowConstants.normalOffset = s.normalOffset;
+		shadowConstants.mapSize = (float)s.mapSize;
+		shadowConstants.padding = 0.0f;
+	}
+
+	ShadowSettings GetShadows() const override
+	{
+		return shadowSettings;
+	}
+
 	// Copies the 4x4 tile of kernel rotations into the AO constants, two rotations to each Vec4
 	void SetRotationTile()
 	{
@@ -1042,7 +1164,87 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		return nLevels;
 	}
 
-	// If the final pass lit the G-buffer into hdrBuffer this frame, blooms it, then tonemaps it into the output targets, and leaves them bound, with a viewport of their span and the GUI resources
+	// The anti-aliasing mode this frame can run: the mode of the settings, if its shaders are valid, else None, so a missing shader leaves the tonemap writing the output directly
+	[[nodiscard]] EAntiAliasingMode GetActiveAntiAliasingMode()
+	{
+		switch (aaSettings.mode)
+		{
+		case EAntiAliasingMode::FXAA:
+			return ral.Shaders().UseShaders(idFSQuadVS, idFXAAPS) ? EAntiAliasingMode::FXAA : EAntiAliasingMode::None;
+		case EAntiAliasingMode::SMAA:
+			{
+				bool isValid = ral.Shaders().UseShaders(idFSQuadVS, idSMAAEdgesPS) && ral.Shaders().UseShaders(idFSQuadVS, idSMAAWeightsPS) && ral.Shaders().UseShaders(idFSQuadVS, idSMAABlendPS);
+				return isValid ? EAntiAliasingMode::SMAA : EAntiAliasingMode::None;
+			}
+		default:
+			return EAntiAliasingMode::None;
+		}
+	}
+
+	// Draws one anti-aliasing pass, with the given pixel shader and the fullscreen quad, into dest, reading source from the given texture unit. dest is bound first, so that source,
+	// written by the previous pass, is no longer a render target when it is read. No depth buffer is bound
+	void RenderAntiAliasingPass(ID_PIXEL_SHADER idPS, SingleRenderTarget& dest, SingleRenderTarget& source, int sourceUnit)
+	{
+		ral.RALTextures().SetRenderTarget(dest, ID_TEXTURE::Invalid());
+		ral.ExpandViewportToEntireSpan(hdrSpan);
+
+		if (ral.Shaders().UseShaders(idFSQuadVS, idPS))
+		{
+			renderStates.AssignGBufferToPS(source, sourceUnit);
+			DrawFullscreenQuad();
+			renderStates.ReleaseGBufferFromPS(source, sourceUnit);
+		}
+	}
+
+	// Anti-aliases the tonemapped colour in aaSourceTarget into the output targets, with the given mode, FXAA or SMAA, and leaves the output targets bound with a viewport of their span.
+	// The GUI, overlays and text are drawn after this, so they are not blurred
+	void RenderAntiAliasing(EAntiAliasingMode mode, const RenderOutputTargets& targets)
+	{
+		aaConstants.texelSize = Maths::AmbientOcclusion::GetTexelSize(hdrSpan);
+		aaConstants.span = Vec2{ (float)hdrSpan.x, (float)hdrSpan.y };
+		aaConstants.mode = (uint32)mode;
+		aaStateBuffer->CopyDataToBuffer(&aaConstants, sizeof aaConstants);
+		aaStateBuffer->AssignToPS(CBUFFER_INDEX_ANTI_ALIASING);
+
+		if (mode == EAntiAliasingMode::SMAA)
+		{
+			aaEdgesBuffer->MatchSpan(hdrSpan);
+			aaWeightsBuffer->MatchSpan(hdrSpan);
+
+			// Pass 1, the edges, reads the colour. Pass 2, the blend weights, reads the edges
+			RenderAntiAliasingPass(idSMAAEdgesPS, aaEdgesTarget, aaSourceTarget, TXUNIT_AA_SOURCE);
+			RenderAntiAliasingPass(idSMAAWeightsPS, aaWeightsTarget, aaEdgesTarget, TXUNIT_AA_EDGES);
+		}
+
+		// The last pass writes the output, which is bound with its depth buffer as the GUI expects. The fullscreen quad does not test or write depth
+		ral.RALTextures().SetRenderTarget(targets.depthTarget, targets.renderTarget);
+		ral.ExpandViewportToEntireSpan(hdrSpan);
+
+		bool isSMAA = mode == EAntiAliasingMode::SMAA;
+
+		if (ral.Shaders().UseShaders(idFSQuadVS, isSMAA ? idSMAABlendPS : idFXAAPS))
+		{
+			renderStates.AssignGBufferToPS(aaSourceTarget, TXUNIT_AA_SOURCE);
+
+			if (isSMAA)
+			{
+				renderStates.AssignGBufferToPS(aaWeightsTarget, TXUNIT_AA_WEIGHTS);
+			}
+
+			DrawFullscreenQuad();
+
+			// Unbind the anti-aliasing targets, so that they can be render targets again next frame
+			if (isSMAA)
+			{
+				renderStates.ReleaseGBufferFromPS(aaWeightsTarget, TXUNIT_AA_WEIGHTS);
+			}
+
+			renderStates.ReleaseGBufferFromPS(aaSourceTarget, TXUNIT_AA_SOURCE);
+		}
+	}
+
+	// If the final pass lit the G-buffer into hdrBuffer this frame, blooms it, then tonemaps it into the output targets, or when anti-aliasing is on, into aaSourceBuffer, which RenderAntiAliasing
+	// then anti-aliases into the output targets. Leaves the output targets bound, with a viewport of their span and the GUI resources
 	// and default samplers bound, as the GUI that follows expects. If the final pass wrote the output directly this does nothing
 	void RenderPostProcessing(const RenderOutputTargets& targets) override
 	{
@@ -1058,7 +1260,19 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 
 		uint32 bloomLevels = RenderBloom();
 
-		ral.RALTextures().SetRenderTarget(targets.depthTarget, targets.renderTarget);
+		EAntiAliasingMode aaMode = GetActiveAntiAliasingMode();
+
+		if (aaMode != EAntiAliasingMode::None)
+		{
+			// The tonemap writes the 8 bit intermediate target, of the same format as the output, which the anti-aliasing reads. No depth buffer is bound
+			aaSourceBuffer->MatchSpan(hdrSpan);
+			ral.RALTextures().SetRenderTarget(aaSourceTarget, ID_TEXTURE::Invalid());
+		}
+		else
+		{
+			ral.RALTextures().SetRenderTarget(targets.depthTarget, targets.renderTarget);
+		}
+
 		ral.ExpandViewportToEntireSpan(hdrSpan);
 
 		// RenderGBuffersToScreen only renders to hdrBuffer if this shader is valid
@@ -1082,6 +1296,11 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 			}
 
 			renderStates.ReleaseGBufferFromPS(hdrTarget, TXUNIT_POST_SOURCE);
+		}
+
+		if (aaMode != EAntiAliasingMode::None)
+		{
+			RenderAntiAliasing(aaMode, targets);
 		}
 
 		renderStates.AssignGuiShaderResources();
@@ -1406,6 +1625,9 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	{
 		visitor.ShowString("Geometry this frame", "%lld triangles. %lld entities", trianglesThisFrame, entitiesThisFrame);
 		visitor.ShowString("Post processing", "exposure %g. %s tonemap. Bloom %s: strength %g, threshold %g, soft knee %g, radius %g, %d levels", postSettings.exposure, postSettings.tonemap == ETonemapOperator::Clamp ? "Clamp" : "ACES", postSettings.isBloomEnabled ? "on" : "off", postSettings.bloomStrength, postSettings.bloomThreshold, postSettings.bloomSoftKnee, postSettings.bloomRadius, postSettings.bloomMipCount);
+		cstr aaModeName = aaSettings.mode == EAntiAliasingMode::SMAA ? "SMAA" : (aaSettings.mode == EAntiAliasingMode::FXAA ? "FXAA" : "None");
+		visitor.ShowString("Anti-aliasing", "%s. SMAA: edge threshold %g, local contrast %g, %d search steps. FXAA: sub-pixel %g, edge threshold %g, minimum %g", aaModeName, aaSettings.smaaEdgeThreshold, aaSettings.smaaLocalContrastFactor, aaSettings.smaaMaxSearchSteps, aaSettings.fxaaSubpixel, aaSettings.fxaaEdgeThreshold, aaSettings.fxaaEdgeThresholdMin);
+		visitor.ShowString("Shadows", "%d x %d map. Filter radius %d (%d x %d texels). Normal offset %g texels. Raster bias %d, slope scaled %g, clamp %g", shadowSettings.mapSize, shadowSettings.mapSize, shadowSettings.filterRadius, 2 * shadowSettings.filterRadius + 1, 2 * shadowSettings.filterRadius + 1, shadowSettings.normalOffset, shadowSettings.depthBias, shadowSettings.slopeScaledBias, shadowSettings.depthBiasClamp);
 	}
 };
 

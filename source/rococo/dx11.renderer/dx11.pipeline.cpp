@@ -372,6 +372,19 @@ namespace Rococo::DX11
 			dc.RSSetState(shadowRasterizering);
 		}
 
+		void SetShadowRasterBias(int32 depthBias, float slopeScaledBias, float depthBiasClamp) override
+		{
+			// Create first, so that the old state survives if creation throws. AutoRelease assignment does not release what it held
+			ID3D11RasterizerState* replacement = DX11::CreateShadowRasterizer(device, depthBias, slopeScaledBias, depthBiasClamp);
+			ID3D11RasterizerState* old = shadowRasterizering;
+			shadowRasterizering = replacement;
+
+			if (old)
+			{
+				old->Release();
+			}
+		}
+
 		void UseObjectRasterizer() override
 		{
 			dc.RSSetState(objectRasterizering);

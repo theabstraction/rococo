@@ -31,7 +31,9 @@ namespace Rococo::Graphics
 		CBUFFER_INDEX_AO = 8,
 		CBUFFER_INDEX_POST_PROCESS = 9,
 		CBUFFER_INDEX_SCENE_LIGHTS = 10,
-		CBUFFER_INDEX_FOG = 11
+		CBUFFER_INDEX_FOG = 11,
+		CBUFFER_INDEX_ANTI_ALIASING = 12,
+		CBUFFER_INDEX_SHADOWS = 13
 	};
 
 	// Sampler slots beyond those that share the index of a TXUNIT. The value must match the sNN register in mplat.types.hlsl
@@ -73,7 +75,12 @@ namespace Rococo::Graphics
 		TXUNIT_POST_BLOOM = 20,
 
 		// The volumetric fog, written by g.volumetric.ps at 1/downscale of the G-buffer span and read by g.final_pass.ps: rgb the light scattered towards the eye, a the transmittance
-		TXUNIT_FOG = 21
+		TXUNIT_FOG = 21,
+
+		// The anti-aliasing passes: the tonemapped colour, the SMAA edges and the SMAA blend weights. See AAConstants
+		TXUNIT_AA_SOURCE = 22,
+		TXUNIT_AA_EDGES = 23,
+		TXUNIT_AA_WEIGHTS = 24
 	};
 
 	namespace Fonts
@@ -344,6 +351,28 @@ namespace Rococo::Graphics
 
 	static_assert(sizeof(PostProcessConstants) == 48, "PostProcessConstants must match PostProcessConstants of mplat.types.hlsl, which is 48 bytes");
 
+	// The shadow map of the shadow caster, sceneLights[0], and how the final pass filters it. Out of range values are clamped. See IRenderer::SetShadows
+	struct ShadowSettings
+	{
+		int32 mapSize = 2048;			// Texels on a side, 256 to 8192, rounded down to a multiple of 256. The map is 32 bit float depth. Bigger is sharper and costs mapSize squared x 4 bytes
+		int32 filterRadius = 2;			// 0 to 3. The final pass averages a box of 2 x filterRadius + 1 texels on a side, with bilinear ends, so edges ramp evenly with no ghost copies. 0 is one hardware 2x2 comparison
+		float normalOffset = 1.5f;		// 0 to 8. Receivers are pushed along their normal by this many shadow texels at grazing light, none when lit head on, to keep a surface from shadowing itself
+		int32 depthBias = 64;			// 0 to 100000. The constant raster depth bias of the shadow pass, in units of the precision of the 32 bit depth near the caster's depth
+		float slopeScaledBias = 1.5f;	// 0 to 16. The raster depth bias that grows with the slope of the caster's triangles, as seen from the light
+		float depthBiasClamp = 0.001f;	// 0 to 0.1. The largest raster depth bias, in shadow map depth units (0 at the near plane, 1 at the far plane)
+	};
+
+	// The constants of the shadow filter of the final pass, bound to b13. See ShadowConstants in mplat.types.hlsl. The size must be a multiple of 16 bytes
+	struct ShadowConstants
+	{
+		uint32 filterRadius;
+		float normalOffset;
+		float mapSize;
+		float padding;
+	};
+
+	static_assert(sizeof(ShadowConstants) == 16, "ShadowConstants must match ShadowConstants of mplat.types.hlsl, which is 16 bytes");
+
 	// The most lights a scene holds and the G-buffer renderer shades in one frame. This must match MAX_SCENE_LIGHTS in mplat.types.hlsl
 	enum { MAX_SCENE_LIGHTS = 32 };
 
@@ -466,4 +495,43 @@ namespace Rococo::Graphics
 	};
 
 	static_assert(sizeof(FogConstants) == 160, "FogConstants must match FogConstants of mplat.types.hlsl, which is 160 bytes");
+
+	// The post process anti-aliasing of the G-buffer renderer, run on the tonemapped colour before the GUI is drawn. See IRenderer::SetAntiAliasing
+	enum class EAntiAliasingMode : int32
+	{
+		None = 0,	// The tonemap writes the output directly
+		FXAA = 1,	// One pass in the style of FXAA 3.11 (quality): finds the edge through the pixel by luma, searches along it for its ends and reads across it by the fraction the ends give
+		SMAA = 2	// Three passes in the style of SMAA 1x: luma edges with local contrast adaptation, morphological blend weights from searches along the edges, and a neighbourhood blend
+	};
+
+	// Settings of the anti-aliasing. Out of range values are clamped. With a mode other than None the tonemap writes an 8 bit intermediate target, which the anti-aliasing reads
+	struct AntiAliasingSettings
+	{
+		EAntiAliasingMode mode = EAntiAliasingMode::None;
+		float smaaEdgeThreshold = 0.1f;			// 0.02 to 0.5. The luma step that makes an edge. SMAA's high preset is 0.1, ultra 0.05. Lower finds fainter edges
+		float smaaLocalContrastFactor = 2.0f;	// 0 to 8. An edge is dropped if a step beside it is more than this many times bigger. 0 turns this off
+		int32 smaaMaxSearchSteps = 16;			// 1 to 64. How many pixels each way the blend weight pass follows an edge to find its ends. Longer edges are treated as this long
+		float fxaaSubpixel = 0.75f;				// 0 to 1. FXAA's sub-pixel smoothing of single pixel detail. 0 is sharpest, 1 softest
+		float fxaaEdgeThreshold = 0.166f;		// 0.063 to 0.333. The luma range, as a fraction of the brightest luma, that FXAA treats as an edge. Lower is slower and softer
+		float fxaaEdgeThresholdMin = 0.0833f;	// 0 to 0.1. The luma range under which FXAA leaves dark areas alone
+	};
+
+	// The constants of the anti-aliasing passes. Bound to b12, see AAConstants in mplat.types.hlsl. The size must be a multiple of 16 bytes
+	struct AAConstants
+	{
+		Vec2 texelSize;		// 1 / the span of the targets, all of which have the span of the output
+		Vec2 span;
+
+		float smaaEdgeThreshold;
+		float smaaLocalContrastFactor;
+		uint32 smaaMaxSearchSteps;
+		uint32 mode;			// EAntiAliasingMode
+
+		float fxaaSubpixel;
+		float fxaaEdgeThreshold;
+		float fxaaEdgeThresholdMin;
+		uint32 padding;
+	};
+
+	static_assert(sizeof(AAConstants) == 48, "AAConstants must match AAConstants of mplat.types.hlsl, which is 48 bytes");
 }

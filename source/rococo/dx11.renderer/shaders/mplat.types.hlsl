@@ -392,6 +392,42 @@ cbuffer FogState : register(b11)
 	FogConstants fog;
 };
 
+// Matches Rococo::Graphics::AAConstants in rococo.renderer.types.h. Written by RAL_G_Buffer_3D_Object_Renderer::RenderAntiAliasing. Read by g.aa.*.ps
+struct AAConstants
+{
+	float2 texelSize;	// 1 / span
+	float2 span;		// the span of the output, and of the intermediate targets of the anti-aliasing
+
+	float smaaEdgeThreshold;
+	float smaaLocalContrastFactor;
+	uint smaaMaxSearchSteps;
+	uint mode;			// EAntiAliasingMode: 0 none, 1 FXAA, 2 SMAA
+
+	float fxaaSubpixel;
+	float fxaaEdgeThreshold;
+	float fxaaEdgeThresholdMin;
+	uint aaPadding;
+};
+
+cbuffer AAState : register(b12)
+{
+	AAConstants aa;
+};
+
+// Matches Rococo::Graphics::ShadowConstants in rococo.renderer.types.h. Written by RAL_G_Buffer_3D_Object_Renderer::SetShadows. Read by GetShadowDensity_Box in shadow.api.hlsl
+struct ShadowConstants
+{
+	uint filterRadius;		// 0 to 3. The box filter of the final pass is 2 x filterRadius + 1 texels on a side
+	float normalOffset;		// Receivers are pushed along their normal by this many shadow texels at grazing light
+	float mapSize;			// Texels on a side of the shadow map
+	float shadowPadding;
+};
+
+cbuffer ShadowState : register(b13)
+{
+	ShadowConstants shadow;
+};
+
 SamplerState fontSampler: register(s0);
 // s1 is the shadow comparison sampler, declared as shadowCmpSampler in shadow.api.hlsl
 SamplerState envSampler: register(s2);
@@ -445,6 +481,12 @@ Texture2D tx_PostBloom : register(t20);
 // The volumetric fog, see TXUNIT_FOG, at 1/fog.downscale of the G-buffer span: rgb the light the fog scatters towards the eye, a the transmittance from the eye to the surface.
 // Written by g.volumetric.ps and read by g.final_pass.ps only when fog.isEnabled is non-zero
 Texture2D tx_Fog : register(t21);
+
+// The anti-aliasing passes, see TXUNIT_AA_*: the tonemapped 8 bit colour, the edges of g.aa.smaa.edges.ps (x = an edge on the left of the pixel, y = an edge above it)
+// and the blend weights of g.aa.smaa.weights.ps (see g.aa.api.hlsl)
+Texture2D tx_AASource : register(t22);
+Texture2D tx_AAEdges : register(t23);
+Texture2D tx_AAWeights : register(t24);
 
 float3 ComputeEyeToWorldDirection(ObjectPixelVertex p)
 {

@@ -43,10 +43,15 @@ float4 main(GPixelSpec spec) : SV_TARGET
     float3 faceNormal = ReconstructFaceNormal(int2(spec.position.xy), worldPosition, normal);
     float3 Ng = normalize(lerp(faceNormal, normal, 0.5f));
 
-    // Normal offset along Ng (reconstructed from the position buffer), then 9-tap hardware PCF. Only sceneLights[0] casts a shadow, and only if hasShadowCaster is set,
-    // as otherwise the shadow map was not rendered this frame
-    float4 shadowPos = GetShadowPosNormalOffset(worldPosition, Ng);
-    float shadowDensity = GetShadowDensity_PCF9(shadowPos) * (hasShadowCaster != 0 ? 1.0f : 0.0f);
+    // Normal offset along Ng (reconstructed from the position buffer), then the box filter of ShadowSettings, see GetShadowDensity_Box. Only sceneLights[0] casts a shadow,
+    // and only if hasShadowCaster is set, as otherwise the shadow map was not rendered this frame. An if, so that frames without a caster skip the taps
+    float shadowDensity = 0.0f;
+
+    if (hasShadowCaster != 0)
+    {
+        float4 shadowPos = GetShadowPosNormalOffsetScaled(worldPosition, Ng, shadow.normalOffset);
+        shadowDensity = GetShadowDensity_Box(shadowPos, shadow.filterRadius);
+    }
 
     float3 incident = ComputeEyeToWorldDirectionG(spec, worldPosition);
 

@@ -45,8 +45,14 @@
 	(Bool hasDancer)
 	(Bool dancerIsOnSecond)
 	
-	// Exposure, bloom and tonemap of the renderer. F3 toggles the bloom, see World.ToggleBloom. F6 toggles the volumetric fog, see World.ToggleFog
+	// Exposure, bloom and tonemap of the renderer. F3 toggles the bloom, see World.ToggleBloom. F6 toggles the volumetric fog, see World.ToggleFog. F7 cycles the anti-aliasing, see World.CycleAntiAliasing. F8 cycles the shadow filter, see World.CycleShadowFilter
 	(IRendererConfig rendererConfig)
+	
+	// The anti-aliasing mode: 0 None, 1 FXAA, 2 SMAA. F7 cycles it, see World.CycleAntiAliasing. The renderer config has no getter for the mode, so the world keeps it
+	(Int32 aaIndex)
+	
+	// The radius of the shadow filter, 0 to 3. F8 cycles it, see World.CycleShadowFilter. The world keeps it, as the renderer config has no getter for it
+	(Int32 shadowFilterRadius)
 	
 	// True at night, when the sky is black and only the lights light the scene. F5 toggles it, see World.SetNight
 	(Bool isNight)
@@ -124,6 +130,8 @@
 	(this.rendererConfig = (RendererConfig))
 	(ApplyPostProcessConfig this.rendererConfig)
 	(ApplyFogConfig this.rendererConfig) // The volumetric fog and light shafts example. F6 toggles the fog. See T3D.Config.Fog in t3d_config.sxy
+	(this.ApplyAntiAliasingConfig) // The anti-aliasing example. F7 cycles None, FXAA and SMAA. See T3D.Config.AntiAliasing in t3d_config.sxy
+	(this.ApplyShadowConfig) // The shadow map size, filter and bias. F8 cycles the filter. See T3D.Config.Shadows in t3d_config.sxy
 	
 	(this.lastLogCheck = 0)
 	
@@ -278,6 +286,94 @@
 	)
 )
 
+// The anti-aliasing mode of an index of World.aaIndex: 0 None, 1 FXAA, 2 SMAA
+(function AntiAliasingModeOf (Int32 index)-> (Rococo.Graphics.EAntiAliasingMode mode):
+	(mode = .None)
+	(if (index == 1)
+		(mode = .FXAA)
+	)
+	(if (index == 2)
+		(mode = .SMAA)
+	)
+)
+
+// Gives the anti-aliasing of T3D.Config.AntiAliasing in t3d_config.sxy to the renderer, and sets the mode the world starts in
+(method World.ApplyAntiAliasingConfig -> :
+	(Float32 smaaEdgeThreshold = T3D.Config.AntiAliasing.SMAAEdgeThreshold)
+	(Float32 smaaLocalContrast = T3D.Config.AntiAliasing.SMAALocalContrastFactor)
+	(Int32 smaaSearchSteps = T3D.Config.AntiAliasing.SMAAMaxSearchSteps)
+	(this.rendererConfig.SetSMAAQuality smaaEdgeThreshold smaaLocalContrast smaaSearchSteps)
+	
+	(Float32 fxaaSubpixel = T3D.Config.AntiAliasing.FXAASubpixel)
+	(Float32 fxaaEdgeThreshold = T3D.Config.AntiAliasing.FXAAEdgeThreshold)
+	(Float32 fxaaEdgeThresholdMin = T3D.Config.AntiAliasing.FXAAEdgeThresholdMin)
+	(this.rendererConfig.SetFXAAQuality fxaaSubpixel fxaaEdgeThreshold fxaaEdgeThresholdMin)
+	
+	(Rococo.Graphics.EAntiAliasingMode startMode = T3D.Config.AntiAliasing.ModeAtStart)
+	(this.aaIndex = 0)
+	(if (startMode == .FXAA)
+		(this.aaIndex = 1)
+	)
+	(if (startMode == .SMAA)
+		(this.aaIndex = 2)
+	)
+	
+	(Rococo.Graphics.EAntiAliasingMode mode = (AntiAliasingModeOf this.aaIndex))
+	(this.rendererConfig.SetAntiAliasing mode)
+)
+
+// The anti-aliasing key, F7, cycles None, FXAA and SMAA. Look at the edges of the boxes against the floor and sky to compare them
+(method World.CycleAntiAliasing -> :
+	(this.aaIndex += 1)
+	(if (this.aaIndex > 2)
+		(this.aaIndex = 0)
+	)
+	
+	(Rococo.Graphics.EAntiAliasingMode mode = (AntiAliasingModeOf this.aaIndex))
+	(this.rendererConfig.SetAntiAliasing mode)
+	
+	(if (this.aaIndex == 0)
+		(this.Log "AA: none")
+	)
+	(if (this.aaIndex == 1)
+		(this.Log "AA: FXAA, one pass")
+	)
+	(if (this.aaIndex == 2)
+		(this.Log "AA: SMAA, edges, blend weights and neighbourhood blend")
+	)
+)
+
+// Gives the shadows of T3D.Config.Shadows in t3d_config.sxy to the renderer
+(method World.ApplyShadowConfig -> :
+	(Int32 mapSize = T3D.Config.Shadows.MapSize)
+	(Int32 filterRadius = T3D.Config.Shadows.FilterRadius)
+	(this.shadowFilterRadius = filterRadius)
+	(Float32 normalOffset = T3D.Config.Shadows.NormalOffset)
+	(this.rendererConfig.SetShadowQuality mapSize this.shadowFilterRadius normalOffset)
+	
+	(Int32 depthBias = T3D.Config.Shadows.DepthBias)
+	(Float32 slopeScaledBias = T3D.Config.Shadows.SlopeScaledBias)
+	(Float32 depthBiasClamp = T3D.Config.Shadows.DepthBiasClamp)
+	(this.rendererConfig.SetShadowBias depthBias slopeScaledBias depthBiasClamp)
+)
+
+// The shadow key, F8, cycles the radius of the shadow filter, 0 to 3, keeping the map size and the normal offset of the config. 0 shows the bare texels of the map
+(method World.CycleShadowFilter -> :
+	(this.shadowFilterRadius += 1)
+	(if (this.shadowFilterRadius > 3)
+		(this.shadowFilterRadius = 0)
+	)
+	
+	(Int32 mapSize = T3D.Config.Shadows.MapSize)
+	(Float32 normalOffset = T3D.Config.Shadows.NormalOffset)
+	(this.rendererConfig.SetShadowQuality mapSize this.shadowFilterRadius normalOffset)
+	
+	(Int32 side = (2 * this.shadowFilterRadius) + 1)
+	(IStringBuilder sb = (Sys.Type.NewParagraphBuilder))
+	(#build sb "Shadows: filter radius " this.shadowFilterRadius ", " side " x " side " texels")
+	(this.Log sb)
+)
+
 (method World.SnapToLandscape (Vec3 pos)(Float32 altitude)-> :
 	(this.wb = (WorldBuilder))
 	(TriangleScan scan)
@@ -346,6 +442,33 @@
 	)
 	
 	(gui.DrawText fogRect 0 this.tempBuilder 1 0xFFFFFFFF)
+	
+	// The anti-aliasing, under the fog line
+	(Rectf aaRect = 10 106 310 126)
+	(gui.FillRect aaRect 0xFF404020)
+	
+	(this.tempBuilder.Clear)
+	(if (this.aaIndex == 0)
+		(this.tempBuilder "AA: none. F7 cycles")
+	)
+	(if (this.aaIndex == 1)
+		(this.tempBuilder "AA: FXAA. F7 cycles")
+	)
+	(if (this.aaIndex == 2)
+		(this.tempBuilder "AA: SMAA. F7 cycles")
+	)
+	
+	(gui.DrawText aaRect 0 this.tempBuilder 1 0xFFFFFFFF)
+	
+	// The shadow filter, under the anti-aliasing line
+	(Rectf shadowRect = 10 130 310 150)
+	(gui.FillRect shadowRect 0xFF404020)
+	
+	(Int32 shadowSide = (2 * this.shadowFilterRadius) + 1)
+	(this.tempBuilder.Clear)
+	(#build this.tempBuilder "Shadows: " shadowSide "x" shadowSide " filter. F8 cycles")
+	
+	(gui.DrawText shadowRect 0 this.tempBuilder 1 0xFFFFFFFF)
 	
 	(Int64 logLifeTime = 4 * Sys.Time.TickHz)
 	

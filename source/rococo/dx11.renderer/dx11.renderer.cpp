@@ -795,6 +795,26 @@ public:
 		return pipeline->RALPipeline().GetFog();
 	}
 
+	void SetAntiAliasing(const AntiAliasingSettings& settings) override
+	{
+		pipeline->RALPipeline().SetAntiAliasing(settings);
+	}
+
+	AntiAliasingSettings GetAntiAliasing() override
+	{
+		return pipeline->RALPipeline().GetAntiAliasing();
+	}
+
+	void SetShadows(const ShadowSettings& settings) override
+	{
+		pipeline->RALPipeline().SetShadows(settings);
+	}
+
+	ShadowSettings GetShadows() override
+	{
+		return pipeline->RALPipeline().GetShadows();
+	}
+
 	// Applies the shader option "ambientOcclusion" when its value changes, so that config_mplat.sxy or any script can switch AO with (shaders.Set "ambientOcclusion" "Debug"), "On" or "Off"
 	void SyncAmbientOcclusionWithShaderOptions()
 	{

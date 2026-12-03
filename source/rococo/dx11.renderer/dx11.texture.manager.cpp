@@ -805,6 +805,38 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 		return id;
 	}
 
+	void ResizeDepthTarget(ID_TEXTURE id, int32 width, int32 height) override
+	{
+		TextureBind& t = GetTexture(id);
+
+		if (!t.depthView)
+		{
+			Throw(0, "%s: texture %llu is not a depth target", __ROCOCO_FUNCTION__, id.value);
+		}
+
+		// Create first, so that the old texture survives if creation throws. The device context keeps any views of the old texture that are bound until they are replaced
+		TextureBind replacement = DX11::CreateDepthTarget(device, width, height);
+
+		t.depthView->Release();
+
+		if (t.shaderView)
+		{
+			t.shaderView->Release();
+		}
+
+		if (t.renderView)
+		{
+			t.renderView->Release();
+		}
+
+		if (t.texture)
+		{
+			t.texture->Release();
+		}
+
+		t = replacement;
+	}
+
 	ID_VOLATILE_BITMAP CreateVolatileBitmap(cstr pingPath) override
 	{
 		auto i = nameToVolatileBitmap.find(pingPath);

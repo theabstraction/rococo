@@ -89,6 +89,26 @@ namespace Rococo
          return rs;
       }
 
+	  // The rasterizer of the shadow pass with a raster depth bias. See ShadowSettings in rococo.renderer.types.h
+	  ID3D11RasterizerState* CreateShadowRasterizer(ID3D11Device& device, int32 depthBias, float slopeScaledBias, float depthBiasClamp)
+	  {
+		  D3D11_RASTERIZER_DESC rd;
+		  rd.FillMode = D3D11_FILL_SOLID;
+		  rd.CullMode = D3D11_CULL_FRONT; // The back faces, from the light, are drawn, so the lit faces of closed casters are not compared with themselves
+		  rd.FrontCounterClockwise = FALSE;
+		  rd.DepthBias = depthBias;
+		  rd.DepthBiasClamp = depthBiasClamp;
+		  rd.SlopeScaledDepthBias = slopeScaledBias;
+		  rd.DepthClipEnable = TRUE;
+		  rd.ScissorEnable = FALSE;
+		  rd.MultisampleEnable = FALSE;
+		  rd.AntialiasedLineEnable = FALSE;
+
+		  ID3D11RasterizerState* rs = nullptr;
+		  VALIDATEDX11(device.CreateRasterizerState(&rd, &rs));
+		  return rs;
+	  }
+
 	  ID3D11RasterizerState* CreateShadowRasterizer(ID3D11Device& device)
 	  {
 		  D3D11_RASTERIZER_DESC rd;

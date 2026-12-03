@@ -71,6 +71,12 @@
 	// Turns the volumetric fog and light shafts on and off, see World.ToggleFog and T3D.Config.Fog in t3d_config.sxy
 	(Sys.Type.IString toggleFogKeyName = T3D.Config.Fog.FogKeyName)
 	(Int32 toggleFogKey = (keyboard.GetVKeyFromName toggleFogKeyName))
+	// Cycles the anti-aliasing, None, FXAA and SMAA, see World.CycleAntiAliasing and T3D.Config.AntiAliasing in t3d_config.sxy
+	(Sys.Type.IString cycleAntiAliasingKeyName = T3D.Config.AntiAliasing.AntiAliasingKeyName)
+	(Int32 cycleAntiAliasingKey = (keyboard.GetVKeyFromName cycleAntiAliasingKeyName))
+	// Cycles the radius of the shadow filter, 0 to 3, see World.CycleShadowFilter and T3D.Config.Shadows in t3d_config.sxy
+	(Sys.Type.IString cycleShadowFilterKeyName = T3D.Config.Shadows.ShadowKeyName)
+	(Int32 cycleShadowFilterKey = (keyboard.GetVKeyFromName cycleShadowFilterKeyName))
 	
 	(this.engine.SetGUIToggleKey guiToggleKey)
 	
@@ -135,6 +141,14 @@
 			
 			(if ((keyEvent.virtualKeyCode == toggleFogKey) and keyEvent.isUp)
 				(this.world.ToggleFog)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == cycleAntiAliasingKey) and keyEvent.isUp)
+				(this.world.CycleAntiAliasing)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == cycleShadowFilterKey) and keyEvent.isUp)
+				(this.world.CycleShadowFilter)
 			)
 			
 			(if ((keyEvent.virtualKeyCode == toggleAmbientOcclusionDebugKey) and keyEvent.isUp)

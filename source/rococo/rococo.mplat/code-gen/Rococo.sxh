@@ -750,6 +750,18 @@
 	)
 )
 
+(enum2 Int32 
+	(as.sxy Rococo.Graphics.EAntiAliasingMode "mplat")
+
+	// As with ETonemapOperatorInterop, RendererConfig maps this to the renderer's EAntiAliasingMode by name
+	(as.cpp Rococo.MPlat.EAntiAliasingModeInterop)
+	(
+		(None 0)
+		(FXAA 1)
+		(SMAA 2)
+	)
+)
+
 (interface (as.sxy Rococo.Graphics.IRendererConfig "mplat")
 	(as.cpp Rococo.Graphics.IRendererConfig)
 	(context factory Rococo.Platform)
@@ -779,6 +791,17 @@
 		(SetFogFilter (Bool isBlurEnabled)(Int32 blurRadius)(Bool isNoiseAnimated))
 		// Scales the light of the shadow caster (the shafts), of the other lights (the cones) and of the ambient light in the fog
 		(SetFogLightIntensity (Float32 mainLight)(Float32 otherLights)(Float32 ambient))
+		// Post process anti-aliasing of the tonemapped scene, before the GUI. FXAA is one pass, SMAA three, sharper on long edges. Out of range values are clamped. See AntiAliasingSettings in rococo.renderer.types.h
+		(SetAntiAliasing (EAntiAliasingMode mode))
+		// The luma step of an edge, 0.02 to 0.5, how much bigger a step beside it must be to drop it, 0 to 8 (0 keeps all), and how far the search follows an edge, 1 to 64 pixels
+		(SetSMAAQuality (Float32 edgeThreshold)(Float32 localContrastFactor)(Int32 maxSearchSteps))
+		// Sub-pixel smoothing, 0 to 1, the edge threshold relative to the brightest luma, 0.063 to 0.333, and the dark threshold, 0 to 0.1
+		(SetFXAAQuality (Float32 subpixel)(Float32 edgeThreshold)(Float32 edgeThresholdMin))
+		// The shadow map of the shadow caster: texels on a side, 256 to 8192, the radius of the box filter of the final pass, 0 to 3 (0 is one 2x2 comparison, r averages 2r+1 by 2r+1 texels),
+		// and the push of receivers along their normal at grazing light, 0 to 8 shadow texels. See ShadowSettings in rococo.renderer.types.h
+		(SetShadowQuality (Int32 mapSize)(Int32 filterRadius)(Float32 normalOffset))
+		// The raster depth bias of the shadow pass: constant, 0 to 100000 units of depth precision, slope scaled, 0 to 16, and the largest bias, 0 to 0.1 of the depth range
+		(SetShadowBias (Int32 depthBias)(Float32 slopeScaledBias)(Float32 depthBiasClamp))
 		(SetSampler (const SampleStateDef ssd)(SampleIndex index))		
 	)
 	(factory Rococo.Graphics.RendererConfig)

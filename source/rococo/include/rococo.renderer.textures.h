@@ -50,6 +50,9 @@ namespace Rococo::Graphics
 		virtual void SetRenderTarget(RAL::IGBuffers& g, ID_TEXTURE depthTarget) = 0;
 
 		virtual ID_TEXTURE CreateDepthTarget(cstr targetName, int32 width, int32 height) = 0;
+
+		// Replaces the texture of a depth target made by CreateDepthTarget with one of the given span, keeping its id. Its contents are lost. Throws if the id is not a depth target
+		virtual void ResizeDepthTarget(ID_TEXTURE id, int32 width, int32 height) = 0;
 		virtual ID_TEXTURE CreateRenderTarget(cstr renderTargetName, int32 width, int32 height, TextureFormat format) = 0;
 
 		virtual RAL::IRenderTargetSupervisor* CreateDynamicRenderTarget(cstr name) = 0;

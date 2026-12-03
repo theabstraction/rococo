@@ -42,3 +42,11 @@
 	(Clamp 1)
 )
 
+(strong EAntiAliasingMode (Int32))
+(alias EAntiAliasingMode Rococo.Graphics.EAntiAliasingMode)
+(enum Rococo.Graphics.EAntiAliasingMode
+	(None 0)
+	(FXAA 1)
+	(SMAA 2)
+)
+

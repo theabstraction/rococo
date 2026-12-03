@@ -2559,8 +2559,298 @@ void ValidateFogLib()
 	ValidateFogFilter();
 }
 
+// SMAA edge detection: the luma threshold and the local contrast adaptation
+void ValidateAAEdges()
+{
+	using namespace Maths::AntiAliasing;
+
+	VALIDATE(IsLumaEdge(0.2f, 0.1f, 0.2f, 2.0f));
+	VALIDATE(!IsLumaEdge(0.05f, 0.1f, 0.05f, 2.0f));
+	VALIDATE(!IsLumaEdge(0.1f, 0.1f, 0.1f, 2.0f)); // Over the threshold, not at it
+
+	// A faint edge beside a strong one is dropped, one at least half as strong is kept
+	VALIDATE(!IsLumaEdge(0.2f, 0.1f, 0.9f, 2.0f));
+	VALIDATE(IsLumaEdge(0.45f, 0.1f, 0.9f, 2.0f));
+
+	// A factor of 0 turns the adaptation off
+	VALIDATE(IsLumaEdge(0.2f, 0.1f, 0.9f, 0.0f));
+
+	// Luma of the tonemapped colour, as the shaders take it: white is 1, and green weighs most
+	VALIDATE(Approx(Maths::PostProcess::GetLuma(Vec3{ 1, 1, 1 }), 1.0f));
+	VALIDATE(Maths::PostProcess::GetLuma(Vec3{ 0, 1, 0 }) > Maths::PostProcess::GetLuma(Vec3{ 1, 0, 0 }));
+}
+
+// The morphological areas: the end heights, the shapes and their sums
+void ValidateAAAreas()
+{
+	using namespace Maths::AntiAliasing;
+
+	VALIDATE(GetEdgeEndHeight(true, false) == 0.5f);
+	VALIDATE(GetEdgeEndHeight(false, true) == -0.5f);
+	VALIDATE(GetEdgeEndHeight(true, true) == 0.0f);
+	VALIDATE(GetEdgeEndHeight(false, false) == 0.0f);
+
+	// Flat at both ends: nothing to blend
+	MorphologicalArea none = GetMorphologicalArea(2, 3, 0.0f, 0.0f);
+	VALIDATE(none.pixelTakesNeighbour == 0.0f && none.neighbourTakesPixel == 0.0f);
+
+	// A Z shape, an edge of 4 pixels from -1/2 to +1/2, one step of a staircase. The line crosses 0 at the middle
+	MorphologicalArea z3 = GetMorphologicalArea(3, 0, -0.5f, 0.5f);
+	VALIDATE(Approx(z3.pixelTakesNeighbour, 0.375f) && Approx(z3.neighbourTakesPixel, 0.0f));
+	MorphologicalArea z1 = GetMorphologicalArea(1, 2, -0.5f, 0.5f);
+	VALIDATE(Approx(z1.neighbourTakesPixel, 0.125f) && Approx(z1.pixelTakesNeighbour, 0.0f));
+
+	float zPositive = 0, zNegative = 0;
+	for (int32 k = 0; k < 4; k++)
+	{
+		MorphologicalArea a = GetMorphologicalArea(k, 3 - k, -0.5f, 0.5f);
+		zPositive += a.pixelTakesNeighbour;
+		zNegative += a.neighbourTakesPixel;
+		VALIDATE(a.pixelTakesNeighbour <= 0.5f && a.neighbourTakesPixel <= 0.5f);
+	}
+
+	// Two triangles of base 2 and height 1/2
+	VALIDATE(Approx(zPositive, 0.5f) && Approx(zNegative, 0.5f));
+
+	// A Z shape of odd length crosses 0 inside the middle pixel, which gets a little of both
+	MorphologicalArea zMiddle = GetMorphologicalArea(1, 1, -0.5f, 0.5f);
+	VALIDATE(Approx(zMiddle.pixelTakesNeighbour, 1.0f / 24.0f) && Approx(zMiddle.neighbourTakesPixel, 1.0f / 24.0f));
+
+	// An L shape: one step, the other end flat. The whole edge is one triangle of base 4 and height 1/2
+	MorphologicalArea l0 = GetMorphologicalArea(0, 3, 0.5f, 0.0f);
+	VALIDATE(Approx(l0.pixelTakesNeighbour, 0.4375f));
+	float lSum = 0;
+	for (int32 k = 0; k < 4; k++)
+	{
+		lSum += GetMorphologicalArea(k, 3 - k, 0.5f, 0.0f).pixelTakesNeighbour;
+	}
+	VALIDATE(Approx(lSum, 1.0f));
+
+	// A U shape: steps the same way at both ends. The line comes down to 0 at the middle and back up, two triangles of base 2 and height 1/2
+	VALIDATE(Approx(GetMorphologicalArea(0, 3, 0.5f, 0.5f).pixelTakesNeighbour, 0.375f));
+	VALIDATE(Approx(GetMorphologicalArea(1, 2, 0.5f, 0.5f).pixelTakesNeighbour, 0.125f));
+	float uSum = 0;
+	for (int32 k = 0; k < 4; k++)
+	{
+		uSum += GetMorphologicalArea(k, 3 - k, 0.5f, 0.5f).pixelTakesNeighbour;
+	}
+	VALIDATE(Approx(uSum, 1.0f));
+
+	// Mirroring the edge mirrors the areas, and flipping the heights swaps the two sides
+	for (int32 back = 0; back < 6; back++)
+	{
+		for (int32 forward = 0; forward < 6; forward++)
+		{
+			MorphologicalArea a = GetMorphologicalArea(back, forward, -0.5f, 0.5f);
+			MorphologicalArea mirrored = GetMorphologicalArea(forward, back, 0.5f, -0.5f);
+			VALIDATE(Approx(a.pixelTakesNeighbour, mirrored.pixelTakesNeighbour) && Approx(a.neighbourTakesPixel, mirrored.neighbourTakesPixel));
+
+			MorphologicalArea flipped = GetMorphologicalArea(back, forward, 0.5f, -0.5f);
+			VALIDATE(Approx(a.pixelTakesNeighbour, flipped.neighbourTakesPixel) && Approx(a.neighbourTakesPixel, flipped.pixelTakesNeighbour));
+		}
+	}
+
+	// Longer edges give smaller steps per pixel: the slope is 1 / the length
+	VALIDATE(GetMorphologicalArea(15, 0, -0.5f, 0.5f).pixelTakesNeighbour > GetMorphologicalArea(15, 16, -0.5f, 0.5f).pixelTakesNeighbour);
+
+	// A single pixel edge with steps at both ends that run opposite ways: the line runs from -1/2 to +1/2 across the pixel
+	MorphologicalArea single = GetMorphologicalArea(0, 0, -0.5f, 0.5f);
+	VALIDATE(Approx(single.pixelTakesNeighbour, 0.125f) && Approx(single.neighbourTakesPixel, 0.125f));
+
+	// Negative distances are treated as 0
+	MorphologicalArea negative = GetMorphologicalArea(-3, 0, 0.5f, 0.0f);
+	MorphologicalArea zero = GetMorphologicalArea(0, 0, 0.5f, 0.0f);
+	VALIDATE(Approx(negative.pixelTakesNeighbour, zero.pixelTakesNeighbour));
+}
+
+// FXAA 3.11: the edge test, the sub-pixel blend and the edge blend
+void ValidateAAFxaa()
+{
+	using namespace Maths::AntiAliasing;
+
+	VALIDATE(IsFxaaEdge(0.2f, 0.8f, 0.166f, 0.0833f));
+	VALIDATE(!IsFxaaEdge(0.1f, 0.8f, 0.166f, 0.0833f));	// Under 0.8 * 0.166
+	VALIDATE(!IsFxaaEdge(0.05f, 0.1f, 0.166f, 0.0833f));	// Under the minimum in the dark
+
+	VALIDATE(GetFxaaSubpixelBlend(0.5f, 0.5f, 0.4f, 0.75f) == 0.0f);
+	VALIDATE(Approx(GetFxaaSubpixelBlend(0.9f, 0.5f, 0.4f, 0.75f), 0.75f));
+	VALIDATE(Approx(GetFxaaSubpixelBlend(2.0f, 0.5f, 0.4f, 0.75f), 0.75f)); // Clamped
+	float a = 0.5f;
+	float b = a * a * (3.0f - 2.0f * a);
+	VALIDATE(Approx(GetFxaaSubpixelBlend(0.7f, 0.5f, 0.4f, 1.0f), b * b));
+	VALIDATE(GetFxaaSubpixelBlend(0.5f, 0.5f, 0.0f, 0.75f) == 0.0f); // No range, no blend
+
+	VALIDATE(Approx(GetFxaaEdgeBlend(0.0f, 8.0f, true), 0.5f));
+	VALIDATE(Approx(GetFxaaEdgeBlend(4.0f, 4.0f, true), 0.0f));
+	VALIDATE(Approx(GetFxaaEdgeBlend(2.0f, 6.0f, true), 0.25f));
+	VALIDATE(Approx(GetFxaaEdgeBlend(6.0f, 2.0f, true), 0.25f));
+	VALIDATE(GetFxaaEdgeBlend(2.0f, 6.0f, false) == 0.0f);
+	VALIDATE(GetFxaaEdgeBlend(0.0f, 0.0f, true) == 0.0f);
+}
+
+void ValidateAntiAliasingLib()
+{
+	ValidateAAEdges();
+	ValidateAAAreas();
+	ValidateAAFxaa();
+}
+
+
+// The lit fraction, in one axis, of a receiver at t, in texel units with texel k centred on k, beside an occluder that covers texels firstShadowed and above, through the box filter of
+// Maths::Shadows::GetShadowFilterWeight. The texels below firstShadowed are lit
+static float GetBoxFilterLitFraction1D(float t, int32 firstShadowed, int32 radius)
+{
+	using namespace Maths::Shadows;
+
+	int32 base = (int32)floorf(t);
+	float fraction = t - (float)base;
+
+	float lit = 0.0f;
+	for (int32 offset = -radius; offset <= radius + 1; offset++)
+	{
+		if (base + offset < firstShadowed)
+		{
+			lit += GetShadowFilterWeight(offset, fraction, radius);
+		}
+	}
+
+	return lit / (float)(2 * radius + 1);
+}
+
+// The lit fraction, in one axis, of the 3x3 tap PCF the final pass used before ShadowSettings: three hardware bilinear comparisons spacing texels apart, the spacing being the
+// shadowFudge of the light, 3 for the main light of t3d. Kept here to show why it banded
+static float GetSpacedPCFLitFraction1D(float t, int32 firstShadowed, float spacing)
+{
+	float lit = 0.0f;
+	for (int32 tap = -1; tap <= 1; tap++)
+	{
+		float p = t + spacing * (float)tap;
+		int32 base = (int32)floorf(p);
+		float fraction = p - (float)base;
+		float litBase = base < firstShadowed ? 1.0f : 0.0f;
+		float litNext = base + 1 < firstShadowed ? 1.0f : 0.0f;
+		lit += (1.0f - fraction) * litBase + fraction * litNext;
+	}
+
+	return lit / 3.0f;
+}
+
+// The box filter weights: their sum, their range, and that they slide continuously from one texel to the next
+void ValidateShadowFilterWeights()
+{
+	using namespace Maths::Shadows;
+
+	for (int32 radius = 0; radius <= MAX_SHADOW_FILTER_RADIUS; radius++)
+	{
+		for (int32 i = 0; i <= 16; i++)
+		{
+			float fraction = (float)i / 16.0f;
+
+			float sum = 0.0f;
+			for (int32 offset = -radius; offset <= radius + 1; offset++)
+			{
+				float w = GetShadowFilterWeight(offset, fraction, radius);
+				VALIDATE(w >= 0.0f && w <= 1.0f);
+				sum += w;
+			}
+
+			VALIDATE(Approx(sum, (float)(2 * radius + 1)));
+
+			// Nothing outside the box
+			VALIDATE(GetShadowFilterWeight(-radius - 1, fraction, radius) == 0.0f);
+			VALIDATE(GetShadowFilterWeight(radius + 2, fraction, radius) == 0.0f);
+		}
+
+		// The ends are bilinear: the near end loses what the far end gains
+		VALIDATE(Approx(GetShadowFilterWeight(-radius, 0.25f, radius), 0.75f));
+		VALIDATE(Approx(GetShadowFilterWeight(radius + 1, 0.25f, radius), 0.25f));
+
+		// Continuity: just short of the next texel the weights are those of the next texel at fraction 0, one offset along, so nothing jumps as the receiver crosses a texel
+		for (int32 offset = -radius; offset <= radius + 1; offset++)
+		{
+			float justShort = GetShadowFilterWeight(offset, 0.9999f, radius);
+			float next = GetShadowFilterWeight(offset - 1, 0.0f, radius);
+			VALIDATE(fabsf(justShort - next) < 0.001f);
+		}
+	}
+
+	// Radius 0 is the plain hardware bilinear comparison
+	VALIDATE(Approx(GetShadowFilterWeight(0, 0.3f, 0), 0.7f));
+	VALIDATE(Approx(GetShadowFilterWeight(1, 0.3f, 0), 0.3f));
+}
+
+// A shadow edge through the box filter is one even ramp, 2 * radius + 1 texels wide. Through the old spaced taps it is a staircase, a ghost of the edge per tap, which is the banding
+void ValidateShadowEdgeResponse()
+{
+	const int32 edge = 0;
+	const float step = 1.0f / 16.0f;
+
+	for (int32 radius = 1; radius <= Maths::Shadows::MAX_SHADOW_FILTER_RADIUS; radius++)
+	{
+		float expectedDrop = step / (float)(2 * radius + 1);
+
+		for (float t = -8.0f; t < 8.0f; t += step)
+		{
+			float a = GetBoxFilterLitFraction1D(t, edge, radius);
+			float b = GetBoxFilterLitFraction1D(t + step, edge, radius);
+
+			// Darker towards the occluder, never lighter
+			VALIDATE(b <= a + 0.0001f);
+
+			// Inside the penumbra it darkens at the same rate all the way, with no plateau
+			if (a < 0.9999f && b > 0.0001f)
+			{
+				VALIDATE(fabsf((a - b) - expectedDrop) < 0.0005f);
+			}
+		}
+
+		// Fully lit and fully shadowed beyond the box
+		VALIDATE(Approx(GetBoxFilterLitFraction1D(-(float)radius - 1.5f, edge, radius), 1.0f));
+		VALIDATE(Approx(GetBoxFilterLitFraction1D((float)radius + 0.5f, edge, radius), 0.0f));
+	}
+
+	// The old filter of t3d: taps 3 texels apart. Its penumbra has flat steps between narrow ramps, each ramp a copy of the edge
+	int32 plateaus = 0;
+	for (float t = -8.0f; t < 8.0f; t += step)
+	{
+		float a = GetSpacedPCFLitFraction1D(t, edge, 3.0f);
+		float b = GetSpacedPCFLitFraction1D(t + step, edge, 3.0f);
+		if (a > 0.01f && a < 0.99f && fabsf(a - b) < 0.0001f)
+		{
+			plateaus++;
+		}
+	}
+
+	VALIDATE(plateaus > 0);
+}
+
+void ValidateShadowMapSizes()
+{
+	using namespace Maths::Shadows;
+
+	VALIDATE(GetShadowMapSize(100) == 256);
+	VALIDATE(GetShadowMapSize(2048) == 2048);
+	VALIDATE(GetShadowMapSize(3000) == 2816);
+	VALIDATE(GetShadowMapSize(100000) == 8192);
+	VALIDATE(GetShadowMapSize(-5) == 256);
+
+	// The main light of t3d: a 90 degree frustum, 4.4 m above the floor, on 2048 texels gives texels 4.3 mm wide on the floor below it
+	VALIDATE(Approx(GetShadowTexelWorldSize(4.4f, 1.5707963f, 2048), 2.0f * 4.4f / 2048.0f));
+	VALIDATE(Approx(GetShadowTexelWorldSize(4.4f, 1.5707963f, 4096), 4.4f / 2048.0f));
+	VALIDATE(GetShadowTexelWorldSize(4.4f, 1.5707963f, 0) == 0.0f);
+}
+
+void ValidateShadowLib()
+{
+	ValidateShadowFilterWeights();
+	ValidateShadowEdgeResponse();
+	ValidateShadowMapSizes();
+}
+
 void test()
 {
+	ValidateShadowLib();
+	ValidateAntiAliasingLib();
 	ValidateFogLib();
 	ValidateLightingLib();
 	ValidatePostProcessLib();

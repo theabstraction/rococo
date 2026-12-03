@@ -303,3 +303,74 @@
 (alias GrilleSlatPitch T3D.Config.Fog.GrilleSlatPitch)
 (alias GrilleSlatWidth T3D.Config.Fog.GrilleSlatWidth)
 (alias GrilleSlatLength T3D.Config.Fog.GrilleSlatLength)
+
+(namespace T3D.Config.AntiAliasing)
+
+// Post process anti-aliasing. The renderer tonemaps the scene into an 8 bit target and smooths the stair steps of its edges into the screen, before the GUI is drawn, so the text stays sharp.
+// .FXAA is one pass that finds the edge through each pixel by luma and reads across it, cheap but a little soft. .SMAA is three passes: it finds the edges, follows each to its ends
+// to work out the line the steps came from, and blends each pixel by how much of the line covers it, sharper on long straight edges such as those of the boxes. The anti-aliasing key, F7,
+// cycles None, FXAA and SMAA, see World.CycleAntiAliasing. ApplyAntiAliasingConfig in t3d_world.sxy gives these to the renderer when the world is built. Out of range values are clamped by the
+// renderer, see AntiAliasingSettings in rococo.renderer.types.h
+
+// The key that cycles the anti-aliasing mode, a name that IKeyboard.GetVKeyFromName knows
+(function AntiAliasingKeyName -> (Sys.Type.IString keyName): (keyName = "F7"))
+
+// The mode when the world is built: .None, .FXAA or .SMAA
+(function ModeAtStart -> (Rococo.Graphics.EAntiAliasingMode mode): (mode = .SMAA))
+
+// SMAA: the luma step that makes an edge, 0.02 to 0.5. 0.1 is SMAA's high preset, 0.05 its ultra preset, which finds fainter edges
+(function SMAAEdgeThreshold -> (Float32 threshold): (threshold = 0.1))
+
+// SMAA: an edge is dropped if a step beside it is more than this many times bigger, 0 to 8, so faint edges along strong ones are not blurred. 0 keeps every edge
+(function SMAALocalContrastFactor -> (Float32 factor): (factor = 2))
+
+// SMAA: how many pixels each way an edge is followed to find its ends, 1 to 64. Longer edges are blended as if this long
+(function SMAAMaxSearchSteps -> (Int32 steps): (steps = 16))
+
+// FXAA: how much single pixel detail is smoothed, 0 to 1. 0 is sharpest, 0.75 the FXAA default, 1 softest
+(function FXAASubpixel -> (Float32 subpixel): (subpixel = 0.75))
+
+// FXAA: the luma range, as a fraction of the brightest luma around the pixel, that counts as an edge, 0.063 to 0.333, and the range under which dark areas are left alone, 0 to 0.1
+(function FXAAEdgeThreshold -> (Float32 threshold): (threshold = 0.166))
+(function FXAAEdgeThresholdMin -> (Float32 threshold): (threshold = 0.0833))
+
+(alias AntiAliasingKeyName T3D.Config.AntiAliasing.AntiAliasingKeyName)
+(alias ModeAtStart T3D.Config.AntiAliasing.ModeAtStart)
+(alias SMAAEdgeThreshold T3D.Config.AntiAliasing.SMAAEdgeThreshold)
+(alias SMAALocalContrastFactor T3D.Config.AntiAliasing.SMAALocalContrastFactor)
+(alias SMAAMaxSearchSteps T3D.Config.AntiAliasing.SMAAMaxSearchSteps)
+(alias FXAASubpixel T3D.Config.AntiAliasing.FXAASubpixel)
+(alias FXAAEdgeThreshold T3D.Config.AntiAliasing.FXAAEdgeThreshold)
+(alias FXAAEdgeThresholdMin T3D.Config.AntiAliasing.FXAAEdgeThresholdMin)
+
+(namespace T3D.Config.Shadows)
+
+// The shadow of the shadow caster, by day the main light, light slot 0, as it has MainLightPriority and the night lights are off. ApplyShadowConfig in t3d_world.sxy gives these to the
+// renderer through IRendererConfig when the world is built. Out of range values are clamped by the renderer, see ShadowSettings in rococo.renderer.types.h.
+// The shadow key, F8, cycles the filter radius 0 to 3, see World.CycleShadowFilter. The slats of the fog grille also cast shadows, by day too, as parallel stripes, see
+// T3D.Config.Fog.IsGrilleEnabled
+
+// The key that cycles the shadow filter, a name that IKeyboard.GetVKeyFromName knows
+(function ShadowKeyName -> (Sys.Type.IString keyName): (keyName = "F8"))
+
+// Texels on a side of the shadow map, 256 to 8192. The main light's 90 degree frustum gives 4.3 mm texels on the floor at 2048, 2.1 mm at 4096. 4096 costs 64 MB
+(function MapSize -> (Int32 size): (size = 2048))
+
+// The radius of the box filter, 0 to 3: 0 is one hardware 2x2 comparison, hard and stepped, r averages 2r+1 by 2r+1 texels, a soft, even edge. 2 is 5x5
+(function FilterRadius -> (Int32 radius): (radius = 2))
+
+// How far receivers are pushed along their normal at grazing light, in shadow texels, 0 to 8, so a surface does not shadow itself
+(function NormalOffset -> (Float32 offset): (offset = 1.5))
+
+// The raster depth bias of the shadow pass: constant, slope scaled, and the largest bias as a fraction of the depth range
+(function DepthBias -> (Int32 bias): (bias = 64))
+(function SlopeScaledBias -> (Float32 bias): (bias = 1.5))
+(function DepthBiasClamp -> (Float32 biasClamp): (biasClamp = 0.001))
+
+(alias ShadowKeyName T3D.Config.Shadows.ShadowKeyName)
+(alias MapSize T3D.Config.Shadows.MapSize)
+(alias FilterRadius T3D.Config.Shadows.FilterRadius)
+(alias NormalOffset T3D.Config.Shadows.NormalOffset)
+(alias DepthBias T3D.Config.Shadows.DepthBias)
+(alias SlopeScaledBias T3D.Config.Shadows.SlopeScaledBias)
+(alias DepthBiasClamp T3D.Config.Shadows.DepthBiasClamp)

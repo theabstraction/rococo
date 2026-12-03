@@ -298,6 +298,26 @@ namespace Rococo::RAL::Anon
 			return objectRenderer->GetFog();
 		}
 
+		void SetAntiAliasing(const AntiAliasingSettings& settings) override
+		{
+			objectRenderer->SetAntiAliasing(settings);
+		}
+
+		AntiAliasingSettings GetAntiAliasing() const override
+		{
+			return objectRenderer->GetAntiAliasing();
+		}
+
+		void SetShadows(const ShadowSettings& settings) override
+		{
+			objectRenderer->SetShadows(settings);
+		}
+
+		ShadowSettings GetShadows() const override
+		{
+			return objectRenderer->GetShadows();
+		}
+
 		void RegisterSubsystem(ISubsystemMonitor&, ID_SUBSYSTEM) override
 		{
 			

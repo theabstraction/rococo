@@ -810,6 +810,66 @@ namespace Rococo
 		[[nodiscard]] uint32 SelectLights(const LightCandidate* candidates, uint32 nCandidates, cr_vec3 eye, uint32 maxLights, uint32* order, uint32 capacity, OUT bool& hasShadowCaster);
 	}
 
+	// Helpers of the shadow map of the G-buffer renderer: the filter of the final pass, the normal offset of its receivers and the limits of the shadow settings.
+	// See GetShadowDensity_Box in shadow.api.hlsl, which twins GetShadowFilterWeight, and GetShadowPosNormalOffset, which twins GetShadowTexelWorldSize. Keep each pair in step
+	namespace Maths::Shadows
+	{
+		// The smallest and largest shadow map, in texels on a side, and the widest filter radius. See ShadowSettings in rococo.renderer.types.h
+		enum { MIN_SHADOW_MAP_SIZE = 256, MAX_SHADOW_MAP_SIZE = 8192, MAX_SHADOW_FILTER_RADIUS = 3 };
+
+		// The weight, 0 to 1, of the texel at offset texels from the texel at or below the receiver, in one axis, in a box filter of 2 * radius + 1 texels centred on the receiver
+		// with bilinear ends. fraction is how far, 0 to 1, the receiver lies past the centre of that texel. The weights of offsets -radius to radius + 1 sum to 2 * radius + 1, and
+		// slide smoothly with the fraction, so a shadow edge gives one even ramp, unlike taps spaced wider than a texel, which give a step and a ghost of the edge per tap.
+		// The 2D weight of a texel is the product of its x and y weights over (2 * radius + 1) squared. Radius 0 is one hardware bilinear comparison. Offsets outside the box weigh 0
+		[[nodiscard]] float GetShadowFilterWeight(int32 offset, float fraction, int32 radius);
+
+		// The width in world units of one shadow map texel at distance along the axis of a perspective shadow frustum of fovRadians, full angle, and mapSize texels on a side
+		[[nodiscard]] float GetShadowTexelWorldSize(float distance, float fovRadians, int32 mapSize);
+
+		// The shadow map size the renderer uses for a requested size: clamped to MIN_SHADOW_MAP_SIZE to MAX_SHADOW_MAP_SIZE and rounded down to a multiple of 256
+		[[nodiscard]] int32 GetShadowMapSize(int32 requestedSize);
+	}
+
+	// Helpers of the post process anti-aliasing of the G-buffer renderer, which runs on the tonemapped 8 bit colour: an FXAA 3.11 style pass, and an SMAA 1x style morphological pass of
+	// edge detection, blend weights and neighbourhood blending. See gbuffer/g.aa.api.hlsl and RAL.g-buffer.renderer.cpp. Each has an HLSL twin there, which must be kept in step with it.
+	// Edges are found on luma, Maths::PostProcess::GetLuma, of the tonemapped colour
+	namespace Maths::AntiAliasing
+	{
+		// SMAA edge detection: true if the luma step between a pixel and its neighbour is over the threshold and is not much smaller than the steps around it. A step counts only if
+		// delta * localContrastFactor >= maxNearbyDelta, the local contrast adaptation of SMAA, which drops the faint edges beside strong ones. A factor of 0 or less turns that test off.
+		// HLSL twin: IsLumaEdge
+		[[nodiscard]] bool IsLumaEdge(float delta, float threshold, float maxNearbyDelta, float localContrastFactor);
+
+		// The height, in pixels, of the end of a morphological edge, where the reconstructed line meets the crossing edge there: +1/2 when the crossing edge is on the side of the pixel
+		// being blended (its row for a horizontal edge, its column for a vertical edge), -1/2 when it is on the side of the neighbour across the edge, and 0 when there is no crossing edge,
+		// or one on both sides, where the end is not a step of a staircase. HLSL twin: EdgeEndHeight
+		[[nodiscard]] float GetEdgeEndHeight(bool isCrossingOnPixelSide, bool isCrossingOnNeighbourSide);
+
+		// The fractions of a pixel that the line reconstructed along a morphological edge gives to the colours either side of it
+		struct MorphologicalArea
+		{
+			float pixelTakesNeighbour = 0;	// Where the line runs into the pixel: how much of the neighbour's colour the pixel takes
+			float neighbourTakesPixel = 0;	// Where the line runs into the neighbour: how much of the pixel's colour the neighbour takes
+		};
+
+		// The MLAA/SMAA area of a pixel on an edge that runs distanceBack pixels before it and distanceForward pixels after it, with end heights heightBack and heightForward
+		// (GetEdgeEndHeight). The pixel covers [0, 1] along the edge, which runs from -distanceBack to 1 + distanceForward. The line goes straight from end to end, or for a U shape, ends of the
+		// same sign, down to 0 at the middle and back up. The areas are the integral of its positive and negative heights over the pixel, each at most 1/2. Two flat ends give nothing.
+		// HLSL twin: MorphologicalArea in g.aa.api.hlsl, which g.aa.smaa.weights.ps evaluates directly rather than reading an area texture
+		[[nodiscard]] MorphologicalArea GetMorphologicalArea(int32 distanceBack, int32 distanceForward, float heightBack, float heightForward);
+
+		// FXAA: true if the luma range of a pixel and its four neighbours is big enough to anti-alias: range >= max(edgeThresholdMin, maxLuma * edgeThreshold). HLSL twin: g.aa.fxaa.ps
+		[[nodiscard]] bool IsFxaaEdge(float lumaRange, float maxLuma, float edgeThreshold, float edgeThresholdMin);
+
+		// FXAA 3.11's sub-pixel blend: with a = saturate(|lumaAverage - lumaCentre| / lumaRange), (a^2 (3 - 2a))^2 * subpixelQuality, which smooths single pixel detail.
+		// lumaAverage is the weighted average of the 3x3 neighbourhood. HLSL twin: g.aa.fxaa.ps
+		[[nodiscard]] float GetFxaaSubpixelBlend(float lumaAverage, float lumaCentre, float lumaRange, float subpixelQuality);
+
+		// FXAA 3.11's edge blend: how far, as a fraction of a pixel, to shift the read across the edge, 1/2 - the distance to the nearer end / the length of the edge, or 0 when the luma at the
+		// nearer end shows that the pixel is on the far side of the step. Distances are in pixels from the pixel to either end. HLSL twin: g.aa.fxaa.ps
+		[[nodiscard]] float GetFxaaEdgeBlend(float distanceNegative, float distancePositive, bool isNearerEndAStep);
+	}
+
 	// Helpers for the volumetric fog and light shafts of the G-buffer renderer. See gbuffer/g.volumetric.ps.hlsl and RAL.g-buffer.renderer.cpp.
 	// Each has an HLSL twin in gbuffer/g.volumetric.api.hlsl, which must be kept in step with it. World up is +z
 	namespace Maths::VolumetricFog

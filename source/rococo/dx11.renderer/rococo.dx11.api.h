@@ -36,6 +36,7 @@ namespace Rococo
       ID3D11RasterizerState* CreateObjectRasterizer(ID3D11Device& device);
 	  ID3D11RasterizerState* CreateParticleRasterizer(ID3D11Device& device);
 	  ID3D11RasterizerState* CreateShadowRasterizer(ID3D11Device& device);
+	  ID3D11RasterizerState* CreateShadowRasterizer(ID3D11Device& device, int32 depthBias, float slopeScaledBias, float depthBiasClamp);
 	  ID3D11RasterizerState* CreateSkyRasterizer(ID3D11Device& device);
 	  ID3D11BlendState* CreateAlphaAdditiveBlend(ID3D11Device& device);
       ID3D11BlendState* CreateAlphaBlend(ID3D11Device& device);

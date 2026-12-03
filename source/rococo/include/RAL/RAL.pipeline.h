@@ -30,6 +30,8 @@ namespace Rococo::Graphics
 	struct PostProcessSettings;
 	struct LightingSettings;
 	struct FogSettings;
+	struct AntiAliasingSettings;
+	struct ShadowSettings;
 	enum class ENVIRONMENTAL_MAP_TYPE;
 
 	namespace Samplers
@@ -72,6 +74,9 @@ namespace Rococo::RAL
 
 		virtual void TargetShadowBuffer(ID_TEXTURE id) = 0;
 
+		// Sets the raster depth bias of the shadow pass, see TargetShadowBuffer: constant, in units of the depth precision, slope scaled, and the largest bias, in depth units
+		virtual void SetShadowRasterBias(int32 depthBias, float slopeScaledBias, float depthBiasClamp) = 0;
+
 		virtual void UseAdditiveBlend() = 0;
 		virtual void UseAlphaBlend() = 0;
 		virtual void UseAlphaAdditiveBlend() = 0;
@@ -108,6 +113,14 @@ namespace Rococo::RAL
 		// Sets the volumetric fog of the object renderer. Out of range values are clamped
 		virtual void SetFog(const Rococo::Graphics::FogSettings& settings) = 0;
 		[[nodiscard]] virtual Rococo::Graphics::FogSettings GetFog() const = 0;
+
+		// Sets the post process anti-aliasing. Out of range values are clamped
+		virtual void SetAntiAliasing(const Rococo::Graphics::AntiAliasingSettings& settings) = 0;
+		[[nodiscard]] virtual Rococo::Graphics::AntiAliasingSettings GetAntiAliasing() const = 0;
+
+		// Sets the shadow map size, filter and biases. Out of range values are clamped
+		virtual void SetShadows(const Rococo::Graphics::ShadowSettings& settings) = 0;
+		[[nodiscard]] virtual Rococo::Graphics::ShadowSettings GetShadows() const = 0;
 
 		virtual Rococo::Graphics::IGui3D& Gui3D() = 0;
 		virtual Rococo::Graphics::IParticles& Particles() = 0;
@@ -180,6 +193,14 @@ namespace Rococo::RAL
 		// Sets the volumetric fog of the object renderer. Out of range values are clamped
 		virtual void SetFog(const Rococo::Graphics::FogSettings& settings) = 0;
 		[[nodiscard]] virtual Rococo::Graphics::FogSettings GetFog() const = 0;
+
+		// Sets the post process anti-aliasing. Out of range values are clamped
+		virtual void SetAntiAliasing(const Rococo::Graphics::AntiAliasingSettings& settings) = 0;
+		[[nodiscard]] virtual Rococo::Graphics::AntiAliasingSettings GetAntiAliasing() const = 0;
+
+		// Sets the shadow map size, filter and biases. Out of range values are clamped
+		virtual void SetShadows(const Rococo::Graphics::ShadowSettings& settings) = 0;
+		[[nodiscard]] virtual Rococo::Graphics::ShadowSettings GetShadows() const = 0;
 
 		// Called by the pipeline after Render3DObjects and the other 3D layers drawn into the scene (light cones, plasma) and before the GUI. Renderers with an HDR target run the bloom chain
 		// and tonemap the scene into the output targets here, then leave the output targets bound with a full span viewport. Renderers that drew straight to the output do nothing
