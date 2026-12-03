@@ -112,6 +112,20 @@ namespace
 
 			window = Windows::CreateDialogWindow(config, this); // Specify 'this' as our window handler
 
+			// SetOverlappedWindowConfig sets left = CW_USEDEFAULT and top = 0. Windows then reads 'top' as the nCmdShow of the implicit ShowWindow
+			// for a WS_VISIBLE window, and 0 is SW_HIDE, so the window was created hidden and the message loop below waited on it for ever.
+			// Show it explicitly rather than rely on the creation flags, then check that it is visible, so that we exit rather than hang if it is not
+			ShowWindow(*window, SW_SHOWNORMAL); // The return value is the previous visibility, not an error code
+			if (!UpdateWindow(*window))
+			{
+				Throw(GetLastError(), "%s: UpdateWindow failed for the main window", __ROCOCO_FUNCTION__);
+			}
+
+			if (!IsWindowVisible(*window))
+			{
+				Throw(0, "%s: the main window is not visible after ShowWindow(SW_SHOWNORMAL)", __ROCOCO_FUNCTION__);
+			}
+
 			RECT clientRect;
 			GetClientRect(*window, &clientRect);
 
@@ -238,6 +252,28 @@ namespace
 
 #include <rococo.allocators.h>
 
+namespace
+{
+	// A process on a non-interactive window station (a service, or a CI agent that did not start a desktop session) has nobody to click the buttons
+	bool IsInteractiveWindowStation()
+	{
+		HWINSTA station = GetProcessWindowStation();
+		if (!station)
+		{
+			return false;
+		}
+
+		USEROBJECTFLAGS flags = { 0 };
+		DWORD nBytesNeeded = 0;
+		if (!GetUserObjectInformationA(station, UOI_FLAGS, &flags, sizeof(flags), &nBytesNeeded))
+		{
+			return false;
+		}
+
+		return (flags.dwFlags & WSF_VISIBLE) != 0;
+	}
+}
+
 int CALLBACK WinMain(HINSTANCE _hInstance, HINSTANCE /* hPrevInstance */, LPSTR lpCmdLine, int /* nCmdShow */)
 {
 	using namespace Rococo;
@@ -269,6 +305,12 @@ int CALLBACK WinMain(HINSTANCE _hInstance, HINSTANCE /* hPrevInstance */, LPSTR 
 			// Non-interactive: rococo.audio.test.exe -unit-tests[=<name filter>] > results.txt. The exit code is the number of failed tests
 			cstr filter = unitTests[11] == '=' ? unitTests + 12 : nullptr;
 			return Audio::RunAudioUnitTests(*audioInstallation, filter);
+		}
+
+		if (!IsInteractiveWindowStation())
+		{
+			// Without this the app would sit in its message loop for ever, waiting for input that cannot come
+			Throw(0, "The audio test is interactive and this process has no visible desktop. Run it from a desktop session, or run rococo.audio.test.exe -unit-tests");
 		}
 
 		Audio::AudioConfig audio_config{};
@@ -335,7 +377,17 @@ int CALLBACK WinMain(HINSTANCE _hInstance, HINSTANCE /* hPrevInstance */, LPSTR 
 	}
 	catch (IException& ex)
 	{
-		Rococo::Windows::ShowErrorBox(NoParent(), ex, "Test threw an exception");
-		return ex.ErrorCode();
+		if (IsInteractiveWindowStation())
+		{
+			Rococo::Windows::ShowErrorBox(NoParent(), ex, "Test threw an exception");
+		}
+		else
+		{
+			// A message box on a non-interactive window station waits for ever on a desktop nobody can see
+			OutputDebugStringA(ex.Message());
+			OutputDebugStringA("\n");
+		}
+
+		return ex.ErrorCode() != 0 ? ex.ErrorCode() : 1; // A failed run must not look like a pass
 	}
 }

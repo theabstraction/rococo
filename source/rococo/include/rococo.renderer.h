@@ -451,6 +451,10 @@ namespace Rococo::Graphics
 		// The shader option "ambientOcclusion" also sets the mode whenever its value changes: (shaders.Set "ambientOcclusion" "Off"), "On" or "Debug", in config_mplat.sxy or any script with the shader options
 		virtual void SetAmbientOcclusion(const AmbientOcclusionSettings& settings) = 0;
 		[[nodiscard]] virtual AmbientOcclusionSettings GetAmbientOcclusion() = 0;
+		// Sets the exposure, bloom and tonemap of the G-buffer renderer, which renders the lit scene to a 16 bit float target. Out of range values are clamped. See PostProcessSettings in rococo.renderer.types.h.
+		// Scripts set them through IRendererConfig: SetBloomEnabled, SetBloom, SetExposure and SetTonemap
+		virtual void SetPostProcessing(const PostProcessSettings& settings) = 0;
+		[[nodiscard]] virtual PostProcessSettings GetPostProcessing() = 0;
 		virtual void SetCursorVisibility(bool isVisible) = 0;
 		virtual void SetEnvironmentMap(ID_CUBE_TEXTURE envId) = 0;
 

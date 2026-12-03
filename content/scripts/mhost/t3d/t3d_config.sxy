@@ -62,3 +62,51 @@
 (alias MarySueEyesNormal T3D.Config.Dolls.MarySueEyesNormal)
 (alias MarySueEyelashesColour T3D.Config.Dolls.MarySueEyelashesColour)
 (alias ShowMarySueTranslucentSections T3D.Config.Dolls.ShowMarySueTranslucentSections)
+
+(namespace T3D.Config.PostProcess)
+
+// HDR and bloom. The renderer lights the scene into a 16 bit float target, multiplies it by the exposure, blooms the part that is brighter than the threshold, and tonemaps the sum to the screen.
+// ApplyPostProcessConfig in t3d_world.sxy gives these to the renderer through IRendererConfig when the world is built. Out of range values are clamped by the renderer.
+// The bloom key, F3, turns bloom on and off, see World.ToggleBloom. The tonemap stays on either way, so the difference on screen is the bloom alone
+
+// Multiplies the HDR colour before the bloom threshold and the tonemap. 1 leaves it as lit. 1/64 to 64
+(function Exposure -> (Float32 exposure): (exposure = 1.0))
+
+// The bloom, as a multiple of the blurred bright light added back to the scene. 0 for none, up to 8
+(function BloomStrength -> (Float32 strength): (strength = 0.6))
+
+// The exposed brightness, by the brightest of red, green and blue, above which a colour blooms. The light in the scene is 3, so its brightest diffuse highlights reach about 3.
+// At 1.5 only those highlights and the emissive orb bloom. At 1 much of the lit scene blooms too
+(function BloomThreshold -> (Float32 threshold): (threshold = 1.5))
+
+// 0 to 1. 0 cuts the bloom off hard at the threshold. Larger values ramp it in from threshold * (1 - softKnee), for a softer edge
+(function BloomSoftKnee -> (Float32 softKnee): (softKnee = 0.5))
+
+// The reach of each upsample, in texels of the level it reads. 1 is the usual 3x3 tent. 0.25 to 4. Larger values give a wider, softer glow
+(function BloomRadius -> (Float32 radius): (radius = 1.0))
+
+// The number of levels of the bloom chain. The first is half the span of the screen, and each further level halves it again, so each level widens the glow. 1 to 8
+(function BloomLevels -> (Int32 levels): (levels = 6))
+
+// The tonemap: .ACES, a fit of the ACES filmic curve that rolls the highlights off smoothly, or .Clamp, which clips everything over 1 as the renderer did before HDR
+(function Tonemap -> (Rococo.Graphics.ETonemapOperator tonemap): (tonemap = .ACES))
+
+// Whether the bloom is on when the world is built. F3 toggles it
+(function IsBloomEnabledAtStart -> (Bool isEnabled): (isEnabled = true))
+
+// The bloom example: a small orb that emits light, hovering at chest height between the bottle and MarySue, see AddBloomOrb in objects/t3d.objects.assorted.sxy
+// The emission is a multiple of the orb's colour added to its lit colour, so with the orange colour below an emissive of 10 takes it to about 10 6 1.5, far over the threshold.
+// Set the emissive to 1 or 2 to see a faint glow, or 0 to switch the orb off
+(function BloomOrbEmissive -> (Float32 emissive): (emissive = 10.0))
+(function BloomOrbRadius -> (Float32 radius): (radius = 0.08))
+
+(alias Exposure T3D.Config.PostProcess.Exposure)
+(alias BloomStrength T3D.Config.PostProcess.BloomStrength)
+(alias BloomThreshold T3D.Config.PostProcess.BloomThreshold)
+(alias BloomSoftKnee T3D.Config.PostProcess.BloomSoftKnee)
+(alias BloomRadius T3D.Config.PostProcess.BloomRadius)
+(alias BloomLevels T3D.Config.PostProcess.BloomLevels)
+(alias Tonemap T3D.Config.PostProcess.Tonemap)
+(alias IsBloomEnabledAtStart T3D.Config.PostProcess.IsBloomEnabledAtStart)
+(alias BloomOrbEmissive T3D.Config.PostProcess.BloomOrbEmissive)
+(alias BloomOrbRadius T3D.Config.PostProcess.BloomOrbRadius)

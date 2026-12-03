@@ -947,12 +947,31 @@
 (interface Rococo.Graphics.IRendererConfig
 	(SetAmbientOcclusionMode (Rococo.Graphics.EAmbientOcclusionMode ambientOcclusionMode) -> )
 
+	/*  The renderer lights the scene into a 16 bit float target, then blooms and tonemaps it to the screen. Out of range values are clamped. See PostProcessSettings in rococo.renderer.types.h */
+	(SetBloomEnabled (Bool isEnabled) -> )
+
+	(IsBloomEnabled  -> (Bool isEnabled))
+
+	(SetBloom (Float32 strength)(Float32 threshold)(Float32 softKnee) -> )
+
+	(SetBloomShape (Float32 radius)(Int32 levels) -> )
+
+	(SetExposure (Float32 exposure) -> )
+
+	(SetTonemap (Rococo.Graphics.ETonemapOperator tonemap) -> )
+
 	(SetSampler (const Rococo.SampleStateDef ssd)(Rococo.SampleIndex index) -> )
 )
 
 (class ProxyIRendererConfig (implements Rococo.Graphics.IRendererConfig) (Pointer hObject) (attribute not-serialized))
 	(method ProxyIRendererConfig.Construct (Pointer hObject): (this.hObject = hObject))
 	(method ProxyIRendererConfig.SetAmbientOcclusionMode (Rococo.Graphics.EAmbientOcclusionMode ambientOcclusionMode) ->  : (Rococo.Graphics.Native.IRendererConfigSetAmbientOcclusionMode this.hObject ambientOcclusionMode))
+	(method ProxyIRendererConfig.SetBloomEnabled (Bool isEnabled) ->  : (Rococo.Graphics.Native.IRendererConfigSetBloomEnabled this.hObject isEnabled))
+	(method ProxyIRendererConfig.IsBloomEnabled  -> (Bool isEnabled) : (Rococo.Graphics.Native.IRendererConfigIsBloomEnabled this.hObject  -> isEnabled))
+	(method ProxyIRendererConfig.SetBloom (Float32 strength)(Float32 threshold)(Float32 softKnee) ->  : (Rococo.Graphics.Native.IRendererConfigSetBloom this.hObject strength threshold softKnee))
+	(method ProxyIRendererConfig.SetBloomShape (Float32 radius)(Int32 levels) ->  : (Rococo.Graphics.Native.IRendererConfigSetBloomShape this.hObject radius levels))
+	(method ProxyIRendererConfig.SetExposure (Float32 exposure) ->  : (Rococo.Graphics.Native.IRendererConfigSetExposure this.hObject exposure))
+	(method ProxyIRendererConfig.SetTonemap (Rococo.Graphics.ETonemapOperator tonemap) ->  : (Rococo.Graphics.Native.IRendererConfigSetTonemap this.hObject tonemap))
 	(method ProxyIRendererConfig.SetSampler (const Rococo.SampleStateDef ssd)(Rococo.SampleIndex index) ->  : (Rococo.Graphics.Native.IRendererConfigSetSampler this.hObject ssd index))
 
 (factory Rococo.Graphics.RendererConfig Rococo.Graphics.IRendererConfig  :

@@ -31,6 +31,9 @@ namespace Rococo::Components
         ROID parent;
         Vec3 scale{ 1.0f, 1.0f, 1.0f };
 
+        // Light the body emits, in multiples of its albedo, added to its lit colour by the final pass. 0 for none. Values that take the colour past the bloom threshold make it bloom
+        float emissive = 0.0f;
+
         cr_m4x4 Model() const override
         {
             return model;
@@ -77,6 +80,17 @@ namespace Rococo::Components
         void SetScale(cr_vec3 scale) override
         {
             this->scale = scale;
+        }
+
+        float GetEmissive() const override
+        {
+            return emissive;
+        }
+
+        void SetEmissive(float emissive) override
+        {
+            // Negative light is meaningless, and NaN would poison the bloom chain. The final pass clamps the lit colour to the 16 bit float range
+            this->emissive = (emissive > 0.0f) ? emissive : 0.0f;
         }
 
         ID_SYS_MESH Mesh() const override

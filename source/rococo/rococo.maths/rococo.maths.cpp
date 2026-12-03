@@ -4,6 +4,7 @@
 #include <rococo.strings.h>
 
 #include <stdlib.h>
+#include <math.h>
 
 #ifdef _WIN32
 #include <DirectXMath.h>
@@ -1626,5 +1627,133 @@ namespace Rococo::Maths::AmbientOcclusion
 		};
 
 		return true;
+	}
+}
+
+namespace Rococo::Maths::PostProcess
+{
+	float ToneMapACESFitted(float x)
+	{
+		// !(x > 0) is also true for NaN
+		if (!(x > 0.0f))
+		{
+			return 0.0f;
+		}
+
+		// Above this the fit is within a hair of its limit, 2.51 / 2.43 > 1, so it saturates. It also keeps x * x finite
+		if (x > 1.0e6f)
+		{
+			return 1.0f;
+		}
+
+		constexpr float a = 2.51f;
+		constexpr float b = 0.03f;
+		constexpr float c = 2.43f;
+		constexpr float d = 0.59f;
+		constexpr float e = 0.14f;
+
+		float y = (x * (a * x + b)) / (x * (c * x + d) + e);
+		return y < 1.0f ? y : 1.0f;
+	}
+
+	float GetBloomThresholdFactor(float brightness, float threshold, float softKnee)
+	{
+		if (!(brightness > 0.0f))
+		{
+			return 0.0f;
+		}
+
+		if (!(threshold > 0.0f))
+		{
+			threshold = 0.0f;
+		}
+
+		softKnee = softKnee < 0.0f ? 0.0f : (softKnee > 1.0f ? 1.0f : softKnee);
+
+		float knee = threshold * softKnee;
+
+		float soft = brightness - threshold + knee;
+		soft = soft < 0.0f ? 0.0f : (soft > 2.0f * knee ? 2.0f * knee : soft);
+		soft = soft * soft / (4.0f * knee + 1.0e-5f);
+
+		float hard = brightness - threshold;
+		float kept = soft > hard ? soft : hard;
+
+		float factor = kept / (brightness > 1.0e-5f ? brightness : 1.0e-5f);
+		return factor < 0.0f ? 0.0f : (factor > 1.0f ? 1.0f : factor);
+	}
+
+	float GetLuma(const Vec3& colour)
+	{
+		return 0.2126f * colour.x + 0.7152f * colour.y + 0.0722f * colour.z;
+	}
+
+	float GetKarisWeight(const Vec3& colour)
+	{
+		float luma = GetLuma(colour);
+		return 1.0f / (1.0f + (luma > 0.0f ? luma : 0.0f));
+	}
+
+	Vec3 GetKarisAverage(const Vec3* samples, uint32 nSamples)
+	{
+		if (samples == nullptr)
+		{
+			Throw(0, "%s: samples was null", __ROCOCO_FUNCTION__);
+		}
+
+		if (nSamples == 0)
+		{
+			Throw(0, "%s: nSamples was 0", __ROCOCO_FUNCTION__);
+		}
+
+		Vec3 sum{ 0, 0, 0 };
+		float weightSum = 0.0f;
+
+		for (uint32 i = 0; i < nSamples; i++)
+		{
+			float w = GetKarisWeight(samples[i]);
+			sum.x += w * samples[i].x;
+			sum.y += w * samples[i].y;
+			sum.z += w * samples[i].z;
+			weightSum += w;
+		}
+
+		// Each weight is in (0, 1], so weightSum > 0
+		return Vec3{ sum.x / weightSum, sum.y / weightSum, sum.z / weightSum };
+	}
+
+	uint32 GetBloomMipSpans(Vec2i screenSpan, uint32 requestedMips, Vec2i* spans, uint32 capacity)
+	{
+		if (spans == nullptr && capacity != 0)
+		{
+			Throw(0, "%s: spans was null", __ROCOCO_FUNCTION__);
+		}
+
+		if (screenSpan.x <= 0 || screenSpan.y <= 0)
+		{
+			return 0;
+		}
+
+		uint32 maxMips = requestedMips;
+		if (maxMips > capacity) maxMips = capacity;
+		if (maxMips > (uint32)MAX_BLOOM_MIPS) maxMips = (uint32)MAX_BLOOM_MIPS;
+
+		Vec2i previous = screenSpan;
+		uint32 n = 0;
+
+		while (n < maxMips)
+		{
+			int32 shorter = previous.x < previous.y ? previous.x : previous.y;
+			if (shorter < 2)
+			{
+				break;
+			}
+
+			Vec2i level{ (previous.x + 1) / 2, (previous.y + 1) / 2 };
+			spans[n++] = level;
+			previous = level;
+		}
+
+		return n;
 	}
 }

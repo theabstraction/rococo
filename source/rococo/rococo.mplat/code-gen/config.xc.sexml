@@ -44,6 +44,7 @@
 (Primitive (Name SampleFilter)       (SexyType Rococo.SampleFilter)                   (CppType Rococo.Graphics.SampleFilter))
 (Primitive (Name SampleIndex)        (SexyType Rococo.SampleIndex)                    (CppType Rococo.Graphics.SampleIndex))
 (Primitive (Name EAmbientOcclusionMode)  (SexyType Rococo.Graphics.EAmbientOcclusionMode) (CppType Rococo.MPlat.EAmbientOcclusionModeInterop))
+(Primitive (Name ETonemapOperator)   (SexyType Rococo.Graphics.ETonemapOperator)      (CppType Rococo.MPlat.ETonemapOperatorInterop))
 (Primitive (Name ROID)               (SexyType Rococo.ROID)                           (CppType Rococo.Components.ROID))
 (Primitive (Name IdDollModel)        (SexyType Rococo.IdDollModel)					  (CppType Rococo.Dolls.IdDollModel))
 

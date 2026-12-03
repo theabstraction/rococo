@@ -81,6 +81,7 @@ GBufferOutput main(ObjectPixelVertex p)
     output.colour = float4(texel.xyz, gloss);
     output.normal = float4(normal, metalness);
     output.depth = float4(p.position.w, 0.0f, 0.0f, 0.0f);
-    output.position = float4(p.worldPosition.xyz, 1.0f);
+    // The w of the position target is 1 + the emissive of the instance, see g.final_pass.ps
+    output.position = float4(p.worldPosition.xyz, 1.0f + max(instance.emissive, 0.0f));
     return output;
 }

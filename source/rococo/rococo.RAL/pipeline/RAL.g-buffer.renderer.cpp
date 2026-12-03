@@ -108,6 +108,8 @@ struct SingleRenderTarget : IGBuffers
 
 static_assert(sizeof(AOConstants) == 528, "AOConstants must match the AOConstants of mplat.types.hlsl, which is 528 bytes");
 static_assert(offsetof(AOConstants, tapScale) == 452 && offsetof(AOConstants, tapDepthRelativeError) == 456 && offsetof(AOConstants, rayOrigin) == 464, "AOConstants fields must sit where mplat.types.hlsl packs them");
+static_assert(sizeof(PostProcessConstants) == 48, "PostProcessConstants must match the PostProcessConstants of mplat.types.hlsl, which is 48 bytes");
+static_assert(offsetof(PostProcessConstants, softKnee) == 16 && offsetof(PostProcessConstants, tonemapOperator) == 32, "PostProcessConstants fields must sit where mplat.types.hlsl packs them");
 
 struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 {
@@ -133,6 +135,10 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	ID_PIXEL_SHADER idSSAOPS;
 	ID_PIXEL_SHADER idSSAOBlurPS;
 	ID_PIXEL_SHADER idSSAODepthPS;
+	ID_PIXEL_SHADER idBloomPrefilterPS;
+	ID_PIXEL_SHADER idBloomDownsamplePS;
+	ID_PIXEL_SHADER idBloomUpsamplePS;
+	ID_PIXEL_SHADER idTonemapPS;
 
 	RenderPhase phase = RenderPhase::None;
 	bool builtFirstPass = false;
@@ -169,6 +175,23 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	AmbientOcclusionSettings aoSettings;
 	AOConstants aoConstants;
 	Vec2i gBufferSpan{ 0, 0 };
+
+	// HDR and bloom. The final pass lights the G-buffer into hdrBuffer, four 16 bit floats at the span of the output, rather than into the 8 bit output, and the light cones and plasma draw into it too.
+	// RenderPostProcessing then blooms it: g.bloom.prefilter.ps thresholds it into bloomBuffers[0], at half its span, g.bloom.downsample.ps halves that down the chain, and g.bloom.upsample.ps
+	// adds each level back into the level above it. Last g.tonemap.ps adds bloomBuffers[0] to hdrBuffer, tonemaps the sum and writes it to the output targets
+	AutoFree<IRenderTargetSupervisor> hdrBuffer;
+	SingleRenderTarget hdrTarget;
+	AutoFree<IRenderTargetSupervisor> bloomBuffers[Maths::PostProcess::MAX_BLOOM_MIPS];
+	SingleRenderTarget bloomTargets[Maths::PostProcess::MAX_BLOOM_MIPS];
+	Vec2i bloomSpans[Maths::PostProcess::MAX_BLOOM_MIPS];
+	AutoFree<IRALConstantDataBuffer> postStateBuffer;
+
+	PostProcessSettings postSettings;
+	PostProcessConstants postConstants;
+
+	// True from the moment the final pass lights the G-buffer into hdrBuffer until RenderPostProcessing tonemaps it into the output targets. False when the final pass wrote the output directly
+	bool isHDRFrame = false;
+	Vec2i hdrSpan{ 0, 0 };
 
 	RAL_G_Buffer_3D_Object_Renderer(IRAL& _ral, IRenderStates& _renderStates, IRenderPhases& _phases, IPipeline& _pipeline) : ral(_ral), renderStates(_renderStates), renderPhases(_phases), pipeline(_pipeline)
 	{
@@ -260,6 +283,30 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		aoConstants = AOConstants{};
 		SetRotationTile();
 		SetAmbientOcclusion(AmbientOcclusionSettings());
+
+		idBloomPrefilterPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.bloom.prefilter.ps");
+		idBloomDownsamplePS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.bloom.downsample.ps");
+		idBloomUpsamplePS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.bloom.upsample.ps");
+		idTonemapPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.tonemap.ps");
+
+		hdrBuffer = ral.RALTextures().CreateDynamicHalfVec4Target("G.HDR");
+		hdrTarget.target = hdrBuffer;
+
+		static const cstr bloomBufferNames[] = { "G.Bloom.0", "G.Bloom.1", "G.Bloom.2", "G.Bloom.3", "G.Bloom.4", "G.Bloom.5", "G.Bloom.6", "G.Bloom.7" };
+		static_assert(sizeof bloomBufferNames / sizeof bloomBufferNames[0] == Maths::PostProcess::MAX_BLOOM_MIPS, "There must be a name for each bloom level");
+
+		for (uint32 i = 0; i < Maths::PostProcess::MAX_BLOOM_MIPS; i++)
+		{
+			// The targets are created when MatchSpan first gives them a span, so the levels beyond PostProcessSettings::bloomMipCount cost nothing
+			bloomBuffers[i] = ral.RALTextures().CreateDynamicHalfVec4Target(bloomBufferNames[i]);
+			bloomTargets[i].target = bloomBuffers[i];
+			bloomSpans[i] = Vec2i{ 0, 0 };
+		}
+
+		postStateBuffer = ral.CreateConstantBuffer(sizeof PostProcessConstants, 1);
+
+		postConstants = PostProcessConstants{};
+		SetPostProcessing(PostProcessSettings());
 	}
 
 	void Free() override
@@ -373,8 +420,9 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		phase = RenderPhase::None;
 	}
 
-	// Draws the fullscreen quad with the shaders, render targets, viewport and shader resources that the caller has set. The quad writes no depth
-	void DrawFullscreenQuad()
+	// Draws the fullscreen quad with the shaders, render targets, viewport and shader resources that the caller has set. The quad writes no depth.
+	// An additive quad adds its colour to the render target, as the bloom upsamples do, otherwise it replaces it
+	void DrawFullscreenQuad(bool isAdditive = false)
 	{
 		ral.ClearBoundVertexBufferArray();
 		ral.BindVertexBuffer(fullscreenQuadBuffer, sizeof FullScreenQuadVertex, 0);
@@ -382,7 +430,16 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		renderStates.SetDrawTopology(PrimitiveTopology::TRIANGLELIST);
 		renderStates.UseSkyRasterizer();
 		renderStates.DisableWritesOnDepthState();
-		renderStates.DisableBlend();
+
+		if (isAdditive)
+		{
+			renderStates.UseAdditiveBlend();
+		}
+		else
+		{
+			renderStates.DisableBlend();
+		}
+
 		ral.Draw(6, 0);
 	}
 
@@ -523,17 +580,35 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		aoResult = &aoBlurTarget;
 	}
 
-	// Lights the G-buffer into the output targets, applying the AO target to the ambient term when AO is active
+	// Lights the G-buffer, applying the AO target to the ambient term when AO is active. The light goes to hdrBuffer, for RenderPostProcessing to bloom and tonemap into the output targets.
+	// It goes straight to the output targets, as it did before there was an HDR target, if the tonemap shader is missing or AO is in its debug view, which must show the raw visibility
 	void RenderGBuffersToScreen(const RenderOutputTargets& targets)
 	{
+		isHDRFrame = false;
+
+		Vec2i span = ral.RALTextures().GetRenderTargetSpan(targets.renderTarget);
+
+		bool isHDR = span.x > 0 && span.y > 0 && aoConstants.isDebugView == 0 && ral.Shaders().UseShaders(idFSQuadVS, idTonemapPS);
+
 		if (!ral.Shaders().UseShaders(idFSQuadVS, idFinalPassPS))
 		{
 			return;
 		}
 
-		Vec2i span = ral.RALTextures().GetRenderTargetSpan(targets.renderTarget);
 		ral.ExpandViewportToEntireSpan(span);
-		ral.RALTextures().SetRenderTarget(targets.depthTarget, targets.renderTarget);
+
+		if (isHDR)
+		{
+			// The output depth target stays bound, so that the light cones and plasma that follow are depth tested against the scene as they were when they drew to the output
+			hdrBuffer->MatchSpan(span);
+			ral.RALTextures().SetRenderTarget(hdrTarget, targets.depthTarget);
+			hdrSpan = span;
+			isHDRFrame = true;
+		}
+		else
+		{
+			ral.RALTextures().SetRenderTarget(targets.depthTarget, targets.renderTarget);
+		}
 
 		if (aoConstants.isEnabled != 0 && aoResult == nullptr)
 		{
@@ -626,6 +701,169 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		return aoSettings;
 	}
 
+	void SetPostProcessing(const PostProcessSettings& settings) override
+	{
+		PostProcessSettings s = settings;
+
+		switch (s.tonemap)
+		{
+		case ETonemapOperator::ACESFitted:
+		case ETonemapOperator::Clamp:
+			break;
+		default:
+			s.tonemap = ETonemapOperator::ACESFitted;
+		}
+
+		// Clamp rather than throw, so that a slider or script can sweep the values freely
+		s.exposure = clamp(s.exposure, 1.0f / 64.0f, 64.0f);
+		s.bloomStrength = clamp(s.bloomStrength, 0.0f, 8.0f);
+		s.bloomThreshold = clamp(s.bloomThreshold, 0.0f, 64.0f);
+		s.bloomSoftKnee = clamp(s.bloomSoftKnee, 0.0f, 1.0f);
+		s.bloomRadius = clamp(s.bloomRadius, 0.25f, 4.0f);
+		s.bloomMipCount = clamp(s.bloomMipCount, 1, (int32)Maths::PostProcess::MAX_BLOOM_MIPS);
+
+		postSettings = s;
+
+		postConstants.exposure = s.exposure;
+		postConstants.threshold = s.bloomThreshold;
+		postConstants.softKnee = s.bloomSoftKnee;
+		postConstants.upsampleRadius = s.bloomRadius;
+		postConstants.tonemapOperator = (uint32)s.tonemap;
+	}
+
+	PostProcessSettings GetPostProcessing() const override
+	{
+		return postSettings;
+	}
+
+	// Copies the post process constants to b9 for the bloom and tonemap passes. sourceSpan is the span of the texture the next pass reads from tx_PostSource, or for the tonemap,
+	// the span of the top bloom level. bloomLevels is the number of bloom levels summed into the top level, or 0 if the tonemap must not read tx_PostBloom
+	void UpdatePostStateBuffer(Vec2i sourceSpan, uint32 bloomLevels)
+	{
+		postConstants.sourceTexelSize = Maths::AmbientOcclusion::GetTexelSize(sourceSpan);
+		postConstants.isBloomEnabled = bloomLevels > 0 ? 1 : 0;
+		postConstants.bloomScale = bloomLevels > 0 ? postSettings.bloomStrength / (float)bloomLevels : 0.0f;
+
+		postStateBuffer->CopyDataToBuffer(&postConstants, sizeof postConstants);
+		postStateBuffer->AssignToPS(CBUFFER_INDEX_POST_PROCESS);
+	}
+
+	// Draws the fullscreen quad with the shaders bound by the caller into dest, reading source from tx_PostSource. Additive passes add to what dest holds, the others replace it
+	void RenderPostPass(SingleRenderTarget& dest, Vec2i destSpan, SingleRenderTarget& source, Vec2i sourceSpan, bool isAdditive)
+	{
+		dest.target->MatchSpan(destSpan);
+
+		// Binding dest first unbinds source as a render target, if it was one, so it can be read without a read/write hazard. No depth buffer is bound, so there is no depth test
+		ral.RALTextures().SetRenderTarget(dest, ID_TEXTURE::Invalid());
+		ral.ExpandViewportToEntireSpan(destSpan);
+
+		UpdatePostStateBuffer(sourceSpan, 0);
+
+		renderStates.AssignGBufferToPS(source, TXUNIT_POST_SOURCE);
+		DrawFullscreenQuad(isAdditive);
+		renderStates.ReleaseGBufferFromPS(source, TXUNIT_POST_SOURCE);
+	}
+
+	// Renders the bloom chain from hdrBuffer and returns the number of levels summed into bloomBuffers[0], which is 0 if bloom is off or its first shader is missing
+	[[nodiscard]] uint32 RenderBloom()
+	{
+		using namespace Maths::PostProcess;
+
+		if (!postSettings.isBloomEnabled || postSettings.bloomStrength <= 0.0f)
+		{
+			return 0;
+		}
+
+		uint32 nLevels = GetBloomMipSpans(hdrSpan, (uint32)postSettings.bloomMipCount, bloomSpans, MAX_BLOOM_MIPS);
+		if (nLevels == 0)
+		{
+			return 0;
+		}
+
+		if (!ral.Shaders().UseShaders(idFSQuadVS, idBloomPrefilterPS))
+		{
+			return 0;
+		}
+
+		RenderPostPass(bloomTargets[0], bloomSpans[0], hdrTarget, hdrSpan, false);
+
+		for (uint32 i = 1; i < nLevels; i++)
+		{
+			if (!ral.Shaders().UseShaders(idFSQuadVS, idBloomDownsamplePS))
+			{
+				// Bloom with the levels that were written
+				nLevels = i;
+				break;
+			}
+
+			RenderPostPass(bloomTargets[i], bloomSpans[i], bloomTargets[i - 1], bloomSpans[i - 1], false);
+		}
+
+		if (nLevels == 1)
+		{
+			return 1;
+		}
+
+		if (!ral.Shaders().UseShaders(idFSQuadVS, idBloomUpsamplePS))
+		{
+			// Only the top level reaches the tonemap
+			return 1;
+		}
+
+		for (uint32 i = nLevels - 1; i > 0; i--)
+		{
+			RenderPostPass(bloomTargets[i - 1], bloomSpans[i - 1], bloomTargets[i], bloomSpans[i], true);
+		}
+
+		return nLevels;
+	}
+
+	// If the final pass lit the G-buffer into hdrBuffer this frame, blooms it, then tonemaps it into the output targets, and leaves them bound, with a viewport of their span and the GUI resources
+	// and default samplers bound, as the GUI that follows expects. If the final pass wrote the output directly this does nothing
+	void RenderPostProcessing(const RenderOutputTargets& targets) override
+	{
+		if (!isHDRFrame)
+		{
+			return;
+		}
+
+		isHDRFrame = false;
+
+		// The light cones and plasma may have changed the samplers. The post process passes read through postSampler, s9
+		renderStates.ResetSamplersToDefaults();
+
+		uint32 bloomLevels = RenderBloom();
+
+		ral.RALTextures().SetRenderTarget(targets.depthTarget, targets.renderTarget);
+		ral.ExpandViewportToEntireSpan(hdrSpan);
+
+		// RenderGBuffersToScreen only renders to hdrBuffer if this shader is valid
+		if (ral.Shaders().UseShaders(idFSQuadVS, idTonemapPS))
+		{
+			UpdatePostStateBuffer(bloomLevels > 0 ? bloomSpans[0] : hdrSpan, bloomLevels);
+
+			renderStates.AssignGBufferToPS(hdrTarget, TXUNIT_POST_SOURCE);
+
+			if (bloomLevels > 0)
+			{
+				renderStates.AssignGBufferToPS(bloomTargets[0], TXUNIT_POST_BLOOM);
+			}
+
+			DrawFullscreenQuad();
+
+			// Unbind the HDR and bloom targets, so that they can be render targets again next frame
+			if (bloomLevels > 0)
+			{
+				renderStates.ReleaseGBufferFromPS(bloomTargets[0], TXUNIT_POST_BLOOM);
+			}
+
+			renderStates.ReleaseGBufferFromPS(hdrTarget, TXUNIT_POST_SOURCE);
+		}
+
+		renderStates.AssignGuiShaderResources();
+		renderStates.ResetSamplersToDefaults();
+	}
+
 	void AssignLightStateBufferToShaders()
 	{
 		lightStateBuffer->AssignToGS(CBUFFER_INDEX_CURRENT_SPOTLIGHT);
@@ -701,6 +939,8 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 			// dc.DrawInstances crashed the debugger, replace with single instance render call for now
 			instanceBuffer->CopyDataToBuffer(instances + i, sizeof(ObjectInstance));
 			instanceBuffer->AssignToVS(CBUFFER_INDEX_INSTANCE_BUFFER);
+			// The G-buffer pixel shaders read the emissive of the instance
+			instanceBuffer->AssignToPS(CBUFFER_INDEX_INSTANCE_BUFFER);
 
 			if (m.numberOfSections == 0)
 			{
@@ -778,6 +1018,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	void ShowVenue(IMathsVisitor& visitor) override
 	{
 		visitor.ShowString("Geometry this frame", "%lld triangles. %lld entities", trianglesThisFrame, entitiesThisFrame);
+		visitor.ShowString("Post processing", "exposure %g. %s tonemap. Bloom %s: strength %g, threshold %g, soft knee %g, radius %g, %d levels", postSettings.exposure, postSettings.tonemap == ETonemapOperator::Clamp ? "Clamp" : "ACES", postSettings.isBloomEnabled ? "on" : "off", postSettings.bloomStrength, postSettings.bloomThreshold, postSettings.bloomSoftKnee, postSettings.bloomRadius, postSettings.bloomMipCount);
 	}
 };
 

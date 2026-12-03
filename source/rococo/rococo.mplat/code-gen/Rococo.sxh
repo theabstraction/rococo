@@ -728,11 +728,29 @@
 	)
 )
 
+(enum2 Int32 
+	(as.sxy Rococo.Graphics.ETonemapOperator "mplat")
+
+	// As with EAmbientOcclusionModeInterop, the interop enum stays out of the renderer, which has its own ETonemapOperator. RendererConfig maps one to the other by name
+	(as.cpp Rococo.MPlat.ETonemapOperatorInterop)
+	(
+		(ACES 0)
+		(Clamp 1)
+	)
+)
+
 (interface (as.sxy Rococo.Graphics.IRendererConfig "mplat")
 	(as.cpp Rococo.Graphics.IRendererConfig)
 	(context factory Rococo.Platform)
 	(methods
 		(SetAmbientOcclusionMode (EAmbientOcclusionMode ambientOcclusionMode))
+		// The renderer lights the scene into a 16 bit float target, then blooms and tonemaps it to the screen. Out of range values are clamped. See PostProcessSettings in rococo.renderer.types.h
+		(SetBloomEnabled (Bool isEnabled))
+		(IsBloomEnabled -> (Bool isEnabled))
+		(SetBloom (Float32 strength)(Float32 threshold)(Float32 softKnee))
+		(SetBloomShape (Float32 radius)(Int32 levels))
+		(SetExposure (Float32 exposure))
+		(SetTonemap (ETonemapOperator tonemap))
 		(SetSampler (const SampleStateDef ssd)(SampleIndex index))		
 	)
 	(factory Rococo.Graphics.RendererConfig)

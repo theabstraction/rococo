@@ -21,3 +21,10 @@
 	(Debug 2)
 )
 
+(strong ETonemapOperator (Int32))
+(alias ETonemapOperator Rococo.Graphics.ETonemapOperator)
+(enum Rococo.Graphics.ETonemapOperator
+	(ACES 0)
+	(Clamp 1)
+)
+

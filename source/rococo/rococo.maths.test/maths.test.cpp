@@ -19,6 +19,7 @@
 #endif
 
 #include <stdio.h>
+#include <math.h>
 #include <string>
 
 using namespace Rococo;
@@ -1868,6 +1869,202 @@ void ValidateAmbientOcclusionLib()
 	ValidateAOTexelSize();
 }
 
+// The tonemap curve of g.tonemap.ps: Narkowicz's fit of the ACES filmic curve, x(2.51x + 0.03) / (x(2.43x + 0.59) + 0.14), saturated
+void ValidatePPToneMapACES()
+{
+	using namespace Rococo::Maths::PostProcess;
+
+	VALIDATE(ToneMapACESFitted(0.0f) == 0.0f);
+
+	// Negative and NaN inputs give black rather than a negative or NaN output
+	VALIDATE(ToneMapACESFitted(-1.0f) == 0.0f);
+	float nan = Rococo::Maths::IEEE475::BinaryToFloat(0x7FC00000);
+	VALIDATE(ToneMapACESFitted(nan) == 0.0f);
+
+	// Reference values worked out by hand from the fit
+	VALIDATE(Approx(ToneMapACESFitted(1.0f), 2.54f / 3.16f));
+	VALIDATE(Approx(ToneMapACESFitted(0.18f), 0.0867240f / 0.3249320f));
+	VALIDATE(Approx(ToneMapACESFitted(0.5f), 0.6425f / 1.0425f));
+
+	// Bright values roll off to white and never go above it
+	VALIDATE(ToneMapACESFitted(1000.0f) == 1.0f);
+	VALIDATE(ToneMapACESFitted(1.0e30f) == 1.0f);
+
+	// Monotonic: brighter input is never darker output
+	float last = 0.0f;
+	for (int i = 1; i <= 4000; i++)
+	{
+		float x = 0.005f * (float)i;
+		float y = ToneMapACESFitted(x);
+		VALIDATE(y >= last);
+		VALIDATE(y <= 1.0f);
+		last = y;
+	}
+
+	// The shoulder compresses: well above 1 the slope is much less than at the toe
+	VALIDATE(ToneMapACESFitted(4.0f) - ToneMapACESFitted(2.0f) < 0.1f);
+	VALIDATE(ToneMapACESFitted(0.2f) - ToneMapACESFitted(0.1f) > 0.1f);
+}
+
+// The bright pass of g.bloom.prefilter.ps: the fraction of a colour that blooms, from its brightest channel, with a quadratic soft knee about the threshold
+void ValidatePPBloomThreshold()
+{
+	using namespace Rococo::Maths::PostProcess;
+
+	// Threshold 1, soft knee 0.5, so the knee runs from 0.5 to 1.5
+	VALIDATE(GetBloomThresholdFactor(0.0f, 1.0f, 0.5f) == 0.0f);
+	VALIDATE(GetBloomThresholdFactor(0.4f, 1.0f, 0.5f) == 0.0f);
+	VALIDATE(GetBloomThresholdFactor(0.5f, 1.0f, 0.5f) == 0.0f);
+
+	// In the knee: (b - t + k)^2 / 4k, as a fraction of b
+	VALIDATE(Approx(GetBloomThresholdFactor(1.0f, 1.0f, 0.5f), 0.125f));
+	VALIDATE(Approx(GetBloomThresholdFactor(0.75f, 1.0f, 0.5f), (0.0625f / 2.0f) / 0.75f));
+
+	// At the top of the knee the curve meets the hard threshold b - t, so there is no step
+	VALIDATE(Approx(GetBloomThresholdFactor(1.5f, 1.0f, 0.5f), 0.5f / 1.5f));
+	VALIDATE(fabsf(GetBloomThresholdFactor(1.49f, 1.0f, 0.5f) - GetBloomThresholdFactor(1.51f, 1.0f, 0.5f)) < 0.01f);
+
+	// Above the knee: (b - t) / b
+	VALIDATE(Approx(GetBloomThresholdFactor(3.0f, 1.0f, 0.5f), 2.0f / 3.0f));
+	VALIDATE(Approx(GetBloomThresholdFactor(12.0f, 1.0f, 0.5f), 11.0f / 12.0f));
+
+	// No knee is a hard threshold
+	VALIDATE(GetBloomThresholdFactor(0.99f, 1.0f, 0.0f) == 0.0f);
+	VALIDATE(Approx(GetBloomThresholdFactor(2.0f, 1.0f, 0.0f), 0.5f));
+
+	// A threshold of zero blooms everything
+	VALIDATE(Approx(GetBloomThresholdFactor(0.25f, 0.0f, 0.0f), 1.0f));
+	VALIDATE(Approx(GetBloomThresholdFactor(0.25f, 0.0f, 1.0f), 1.0f));
+
+	// Always in [0, 1], rising with brightness, and safe with bad input
+	float last = 0.0f;
+	for (int i = 0; i <= 2000; i++)
+	{
+		float b = 0.01f * (float)i;
+		float f = GetBloomThresholdFactor(b, 1.0f, 0.5f);
+		VALIDATE(f >= 0.0f && f <= 1.0f);
+		VALIDATE(f * b >= last - 0.00001f); // The blooming part, f * b, never falls as b rises
+		last = f * b;
+	}
+
+	VALIDATE(GetBloomThresholdFactor(-1.0f, 1.0f, 0.5f) == 0.0f);
+	float nan = Rococo::Maths::IEEE475::BinaryToFloat(0x7FC00000);
+	VALIDATE(GetBloomThresholdFactor(nan, 1.0f, 0.5f) == 0.0f);
+}
+
+// The Karis average of the first bloom downsample, which weights each sample by 1 / (1 + luma) so that one very bright pixel cannot flicker as a big square of bloom
+void ValidatePPKarisAverage()
+{
+	using namespace Rococo::Maths::PostProcess;
+
+	VALIDATE(GetKarisWeight(Vec3{ 0, 0, 0 }) == 1.0f);
+	VALIDATE(Approx(GetKarisWeight(Vec3{ 1, 1, 1 }), 0.5f));
+
+	// Luma uses the Rec. 709 weights, so green counts most
+	VALIDATE(Approx(GetLuma(Vec3{ 1, 0, 0 }), 0.2126f));
+	VALIDATE(Approx(GetLuma(Vec3{ 0, 1, 0 }), 0.7152f));
+	VALIDATE(Approx(GetLuma(Vec3{ 0, 0, 1 }), 0.0722f));
+	VALIDATE(GetKarisWeight(Vec3{ 0, 1, 0 }) < GetKarisWeight(Vec3{ 0, 0, 1 }));
+
+	// Equal samples average to themselves
+	Vec3 same[4] = { { 2, 2, 2 }, { 2, 2, 2 }, { 2, 2, 2 }, { 2, 2, 2 } };
+	Vec3 a = GetKarisAverage(same, 4);
+	VALIDATE(Approx(a, Vec3{ 2, 2, 2 }));
+
+	// A firefly among dark samples: the plain average grows without limit, the Karis average stays under 1/3 however bright it is
+	for (float bright : { 10.0f, 1000.0f, 60000.0f })
+	{
+		Vec3 firefly[4] = { { bright, bright, bright }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 } };
+		Vec3 k = GetKarisAverage(firefly, 4);
+		VALIDATE(k.x < 1.0f / 3.0f && k.x > 0.0f);
+		VALIDATE(Approx(k.x, k.y) && Approx(k.y, k.z));
+	}
+
+	bool threwOnNull = false;
+	try
+	{
+		Vec3 bad = GetKarisAverage(nullptr, 4);
+		VALIDATE(bad.x == 0); // Not reached
+	}
+	catch (IException&)
+	{
+		threwOnNull = true;
+	}
+	VALIDATE(threwOnNull);
+
+	bool threwOnNone = false;
+	try
+	{
+		Vec3 bad = GetKarisAverage(same, 0);
+		VALIDATE(bad.x == 0); // Not reached
+	}
+	catch (IException&)
+	{
+		threwOnNone = true;
+	}
+	VALIDATE(threwOnNone);
+}
+
+// The spans of the bloom mip chain: each level half the one above, rounding up, the first half the screen, stopping when a level can no longer be halved
+void ValidatePPBloomMipSpans()
+{
+	using namespace Rococo::Maths::PostProcess;
+
+	Vec2i spans[MAX_BLOOM_MIPS];
+
+	// 4K, six levels
+	uint32 n = GetBloomMipSpans({ 3840, 2160 }, 6, spans, MAX_BLOOM_MIPS);
+	VALIDATE(n == 6);
+	VALIDATE(spans[0].x == 1920 && spans[0].y == 1080);
+	VALIDATE(spans[1].x == 960 && spans[1].y == 540);
+	VALIDATE(spans[2].x == 480 && spans[2].y == 270);
+	VALIDATE(spans[3].x == 240 && spans[3].y == 135);
+	VALIDATE(spans[4].x == 120 && spans[4].y == 68);
+	VALIDATE(spans[5].x == 60 && spans[5].y == 34);
+
+	// Odd spans round up, so every texel of a level is covered by the one below
+	n = GetBloomMipSpans({ 1921, 1081 }, 2, spans, MAX_BLOOM_MIPS);
+	VALIDATE(n == 2);
+	VALIDATE(spans[0].x == 961 && spans[0].y == 541);
+	VALIDATE(spans[1].x == 481 && spans[1].y == 271);
+
+	// A small window runs out of levels: 8x4 gives 4x2 and 2x1, then the short side cannot be halved
+	n = GetBloomMipSpans({ 8, 4 }, 6, spans, MAX_BLOOM_MIPS);
+	VALIDATE(n == 2);
+	VALIDATE(spans[0].x == 4 && spans[0].y == 2);
+	VALIDATE(spans[1].x == 2 && spans[1].y == 1);
+
+	VALIDATE(GetBloomMipSpans({ 1, 1 }, 6, spans, MAX_BLOOM_MIPS) == 0);
+	VALIDATE(GetBloomMipSpans({ 0, 1080 }, 6, spans, MAX_BLOOM_MIPS) == 0);
+	VALIDATE(GetBloomMipSpans({ -5, 1080 }, 6, spans, MAX_BLOOM_MIPS) == 0);
+	VALIDATE(GetBloomMipSpans({ 1920, 1080 }, 0, spans, MAX_BLOOM_MIPS) == 0);
+
+	// Never more than asked for, than the capacity, or than MAX_BLOOM_MIPS
+	VALIDATE(GetBloomMipSpans({ 3840, 2160 }, 6, spans, 3) == 3);
+	VALIDATE(GetBloomMipSpans({ 65536, 65536 }, 100, spans, MAX_BLOOM_MIPS) == MAX_BLOOM_MIPS);
+	VALIDATE(spans[MAX_BLOOM_MIPS - 1].x == 256 && spans[MAX_BLOOM_MIPS - 1].y == 256);
+
+	bool threwOnNull = false;
+	try
+	{
+		uint32 bad = GetBloomMipSpans({ 1920, 1080 }, 6, nullptr, MAX_BLOOM_MIPS);
+		VALIDATE(bad == 0); // Not reached
+	}
+	catch (IException&)
+	{
+		threwOnNull = true;
+	}
+	VALIDATE(threwOnNull);
+}
+
+void ValidatePostProcessLib()
+{
+	ValidatePPToneMapACES();
+	ValidatePPBloomThreshold();
+	ValidatePPKarisAverage();
+	ValidatePPBloomMipSpans();
+}
+
 void TestRays()
 {
 	TestRayInteresectWithScreen1();
@@ -1875,6 +2072,8 @@ void TestRays()
 
 void test()
 {
+	ValidatePostProcessLib();
+
 	ValidateAmbientOcclusionLib();
 
 	ValidateRotationConventions();

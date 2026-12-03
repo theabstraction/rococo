@@ -45,6 +45,9 @@
 	(Bool hasDancer)
 	(Bool dancerIsOnSecond)
 	
+	// Exposure, bloom and tonemap of the renderer. F3 toggles the bloom, see World.ToggleBloom
+	(IRendererConfig rendererConfig)
+	
 	// General purpose tempBuilder
 	(IStringBuilder tempBuilder)
 )
@@ -115,6 +118,9 @@
 	
 	(this.tempBuilder = (NewPathBuilder))
 	
+	(this.rendererConfig = (RendererConfig))
+	(ApplyPostProcessConfig this.rendererConfig)
+	
 	(this.lastLogCheck = 0)
 	
 	(ISceneBuilder scene (SceneBuilder))
@@ -122,6 +128,7 @@
 	
 	(AddBottle scene)
 	(AddDoll scene this) // MarySue (content/models/MarySue.doll.s) dancing to content/models/animation/DiscoDance.anim.s. Slow to load, so comment this out when not needed
+	(AddBloomOrb scene) // The bloom example: an emissive orb beside MarySue. F3 toggles the bloom. See T3D.Config.PostProcess in t3d_config.sxy
 	(AddFloor scene)
 	(AddBrick scene)
 //	(AddLandscape scene)
@@ -150,6 +157,35 @@
 		else
 			(this.Log "Dancer: crossfading to the disco dance")
 		)
+	)
+)
+
+// Gives the exposure, bloom and tonemap of T3D.Config.PostProcess in t3d_config.sxy to the renderer
+(function ApplyPostProcessConfig (IRendererConfig rc)-> :
+	(Float32 exposure = T3D.Config.PostProcess.Exposure)
+	(Float32 strength = T3D.Config.PostProcess.BloomStrength)
+	(Float32 threshold = T3D.Config.PostProcess.BloomThreshold)
+	(Float32 softKnee = T3D.Config.PostProcess.BloomSoftKnee)
+	(Float32 radius = T3D.Config.PostProcess.BloomRadius)
+	(Int32 levels = T3D.Config.PostProcess.BloomLevels)
+	(ETonemapOperator tonemap = T3D.Config.PostProcess.Tonemap)
+	(Bool isBloomEnabled = T3D.Config.PostProcess.IsBloomEnabledAtStart)
+	
+	(rc.SetExposure exposure)
+	(rc.SetBloom strength threshold softKnee)
+	(rc.SetBloomShape radius levels)
+	(rc.SetTonemap tonemap)
+	(rc.SetBloomEnabled isBloomEnabled)
+)
+
+// Turns the bloom on or off, leaving the exposure and tonemap as they are, so the difference on screen is the bloom alone. Called by the bloom key, F3, in the input thread
+(method World.ToggleBloom -> :
+	(Bool isEnabled = (not this.rendererConfig.IsBloomEnabled))
+	(this.rendererConfig.SetBloomEnabled isEnabled)
+	(if isEnabled
+		(this.Log "Bloom: on")
+	else
+		(this.Log "Bloom: off")
 	)
 )
 
@@ -182,6 +218,19 @@
 	(#build this.tempBuilder "Elevation: " camera.elevation ", Bearing: " camera.bearing)
 	
 	(gui.DrawText menuRect 0 this.tempBuilder 1 0xFFFFFFFF)
+	
+	// The state of the bloom, under the camera line, so that it is plain which way round a comparison is
+	(Rectf bloomRect = 10 34 310 54)
+	(gui.FillRect bloomRect 0xFF404020)
+	
+	(this.tempBuilder.Clear)
+	(if this.rendererConfig.IsBloomEnabled
+		(this.tempBuilder "Bloom: on. F3 toggles")
+	else
+		(this.tempBuilder "Bloom: off. F3 toggles")
+	)
+	
+	(gui.DrawText bloomRect 0 this.tempBuilder 1 0xFFFFFFFF)
 	
 	(Int64 logLifeTime = 4 * Sys.Time.TickHz)
 	

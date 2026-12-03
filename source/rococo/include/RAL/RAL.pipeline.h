@@ -27,6 +27,7 @@ namespace Rococo::Graphics
 	struct LightConstantBuffer;
 	struct RenderOutputTargets;
 	struct AmbientOcclusionSettings;
+	struct PostProcessSettings;
 	enum class ENVIRONMENTAL_MAP_TYPE;
 
 	namespace Samplers
@@ -94,6 +95,10 @@ namespace Rococo::RAL
 		virtual void SetAmbientOcclusion(const Rococo::Graphics::AmbientOcclusionSettings& settings) = 0;
 		[[nodiscard]] virtual Rococo::Graphics::AmbientOcclusionSettings GetAmbientOcclusion() const = 0;
 
+		// Sets the exposure, bloom and tonemap of the object renderer. Out of range values are clamped
+		virtual void SetPostProcessing(const Rococo::Graphics::PostProcessSettings& settings) = 0;
+		[[nodiscard]] virtual Rococo::Graphics::PostProcessSettings GetPostProcessing() const = 0;
+
 		virtual Rococo::Graphics::IGui3D& Gui3D() = 0;
 		virtual Rococo::Graphics::IParticles& Particles() = 0;
 	};
@@ -153,6 +158,14 @@ namespace Rococo::RAL
 		// Sets the screen space ambient occlusion. Out of range values are clamped. Renderers without AO ignore the settings
 		virtual void SetAmbientOcclusion(const Rococo::Graphics::AmbientOcclusionSettings& settings) = 0;
 		[[nodiscard]] virtual Rococo::Graphics::AmbientOcclusionSettings GetAmbientOcclusion() const = 0;
+
+		// Sets the exposure, bloom and tonemap. Out of range values are clamped. Renderers without an HDR target ignore the settings
+		virtual void SetPostProcessing(const Rococo::Graphics::PostProcessSettings& settings) = 0;
+		[[nodiscard]] virtual Rococo::Graphics::PostProcessSettings GetPostProcessing() const = 0;
+
+		// Called by the pipeline after Render3DObjects and the other 3D layers drawn into the scene (light cones, plasma) and before the GUI. Renderers with an HDR target run the bloom chain
+		// and tonemap the scene into the output targets here, then leave the output targets bound with a full span viewport. Renderers that drew straight to the output do nothing
+		virtual void RenderPostProcessing(const Rococo::Graphics::RenderOutputTargets& targets) = 0;
 	};
 
 	ROCOCO_INTERFACE IRAL_3D_Object_RendererSupervisor: IRAL_3D_Object_Renderer

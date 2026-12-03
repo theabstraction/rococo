@@ -55,6 +55,66 @@ namespace ANON
 			settings.mode = ToRendererMode(ambientOcclusionMode);
 			renderer.SetAmbientOcclusion(settings);
 		}
+
+		void SetBloomEnabled(boolean32 isEnabled) override
+		{
+			PostProcessSettings settings = renderer.GetPostProcessing();
+			settings.isBloomEnabled = isEnabled != 0;
+			renderer.SetPostProcessing(settings);
+		}
+
+		boolean32 IsBloomEnabled() override
+		{
+			return renderer.GetPostProcessing().isBloomEnabled ? 1 : 0;
+		}
+
+		void SetBloom(float strength, float threshold, float softKnee) override
+		{
+			PostProcessSettings settings = renderer.GetPostProcessing();
+			settings.bloomStrength = strength;
+			settings.bloomThreshold = threshold;
+			settings.bloomSoftKnee = softKnee;
+			renderer.SetPostProcessing(settings);
+		}
+
+		void SetBloomShape(float radius, int32 levels) override
+		{
+			PostProcessSettings settings = renderer.GetPostProcessing();
+			settings.bloomRadius = radius;
+			settings.bloomMipCount = levels;
+			renderer.SetPostProcessing(settings);
+		}
+
+		void SetExposure(float exposure) override
+		{
+			PostProcessSettings settings = renderer.GetPostProcessing();
+			settings.exposure = exposure;
+			renderer.SetPostProcessing(settings);
+		}
+
+		// The Sexy enum (Rococo.sxh) and the renderer enum (rococo.renderer.types.h) are separate types, so map by name, never by value, as for the AO mode
+		static ETonemapOperator ToRendererTonemap(Rococo::MPlat::ETonemapOperatorInterop tonemap)
+		{
+			using namespace Rococo::MPlat;
+
+			switch (tonemap)
+			{
+			case ETonemapOperatorInterop::ACES:
+				return ETonemapOperator::ACESFitted;
+			case ETonemapOperatorInterop::Clamp:
+				return ETonemapOperator::Clamp;
+			default:
+				// A value the script forged from an integer. Fall back to the renderer default rather than throw
+				return PostProcessSettings().tonemap;
+			}
+		}
+
+		void SetTonemap(Rococo::MPlat::ETonemapOperatorInterop tonemap) override
+		{
+			PostProcessSettings settings = renderer.GetPostProcessing();
+			settings.tonemap = ToRendererTonemap(tonemap);
+			renderer.SetPostProcessing(settings);
+		}
 	};
 }
 

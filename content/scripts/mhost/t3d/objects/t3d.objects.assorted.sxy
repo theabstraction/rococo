@@ -41,6 +41,7 @@
 	(alias AddLight T3D.Objects.AddLight)
 	(alias AddFloor T3D.Objects.AddFloor)
 	(alias AddLandscape T3D.Objects.AddLandscape)
+	(alias AddBloomOrb T3D.Objects.AddBloomOrb)
 
 (function MakeHuman (IString meshName) -> :
 	(IRodTesselator human (RodTesselator))
@@ -194,6 +195,66 @@
 	(bottle.SetMeshByName "potion.1")
 	
 	(scene.AddStatics bottleId)
+)
+
+// The bloom example. A small orange orb that emits light, hovering at chest height between the bottle and MarySue, a little in front of her, so that its glow spreads over her and the floor behind.
+// The emission is set per body with IBody.SetEmissive: a multiple of the body's colour that the final pass adds to its lit colour. 0, the default for every body, emits nothing.
+// The renderer then blooms whatever is brighter than T3D.Config.PostProcess.BloomThreshold, so the orb glows and the bright highlights of the scene glow a little. F3 toggles the bloom.
+// The emission does not light anything else: the orb is not a light, and the glow is only the bloom
+(function MakeBloomOrb (IString meshName)(Float32 radius) -> :
+	(IRodTesselator orb (RodTesselator))
+	(orb.Clear)
+	
+	(IMaterialBuilder mb (MaterialBuilder))
+	
+	(MaterialVertexData glow)
+	(mb.PopulateMaterialTextures (#MaterialCategoryMarble) 0 glow)
+	
+	// An alpha of 0 makes the colour the albedo, with nothing of the material texture
+	(glow.colour = (Sys.Type.ToRGBAb 1.0 0.55 0.15 0))
+	(glow.gloss = 0)
+	
+	(orb.SetMaterialTop glow)
+	(orb.SetMaterialMiddle glow)
+	(orb.SetMaterialBottom glow)
+	(orb.UseSmoothNormals)
+	
+	// The sphere sits on the origin of the rod, so its centre is at a height of radius
+	(orb.AddSphere radius 12 16)
+	
+	// A light source casts no shadow
+	(orb.CopyToMeshBuilder meshName false false false)
+)
+
+(function AddBloomOrb (ISceneBuilder scene)-> :
+	(Float32 radius = T3D.Config.PostProcess.BloomOrbRadius)
+	(Float32 emissive = T3D.Config.PostProcess.BloomOrbEmissive)
+	
+	(MakeBloomOrb "bloom.orb.1" radius)
+	
+	// MarySue stands at 1 4.2 0 facing the camera at the origin, see AddDoll. The orb is to the left of her as the camera sees it, at x 0.3, 0.7 m from her and 0.4 m nearer the camera, to keep it out of the way of her arms as she dances. Move it if it is not.
+	(Matrix4x4 model = 
+		(1 0 0 0.3)
+		(0 1 0 3.8)
+		(0 0 1 0) 
+		(0 0 0 1)
+	)
+	
+	// The centre of the orb is 1.2 m above the floor
+	(model.r2.w = 1.2 - radius)
+	
+	(Vec3 scale = 1 1 1)
+	
+	(IECS ecs (Rococo.ECS.GetECS))
+	(ROID orbId = ecs.NewROID)
+	
+	(IBody orb (AddBody orbId))
+	(orb.SetScale scale)
+	(orb.SetModelMatrix model)
+	(orb.SetMeshByName "bloom.orb.1")
+	(orb.SetEmissive emissive)
+	
+	(scene.AddStatics orbId)
 )
 
 // Stage 2 of doll rendering: loads the doll and puts its skinned meshes into the scene as dynamic objects. Without TextureDoll the doll is flat coloured.

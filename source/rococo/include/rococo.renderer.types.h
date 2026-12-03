@@ -28,7 +28,15 @@ namespace Rococo::Graphics
 		CBUFFER_INDEX_SELECT_TEXTURE_DESC = 5,
 		CBUFFER_INDEX_SUNLIGHT = 6,
 		CBUFFER_INDEX_BONE_MATRICES = 7,
-		CBUFFER_INDEX_AO = 8
+		CBUFFER_INDEX_AO = 8,
+		CBUFFER_INDEX_POST_PROCESS = 9
+	};
+
+	// Sampler slots beyond those that share the index of a TXUNIT. The value must match the sNN register in mplat.types.hlsl
+	enum SAMPLER_INDEX
+	{
+		// Linear filtering, clamped to the edge. Used by the bloom and tonemap passes, see postSampler in mplat.types.hlsl
+		SAMPLER_INDEX_POST_PROCESS = 9
 	};
 
 	enum TXUNIT // The enum values must match the tXXX registers specified in mplat.api.hlsl
@@ -54,7 +62,13 @@ namespace Rococo::Graphics
 		TXUNIT_AO = 17,
 
 		// The linear depth that the SSAO taps of g.ssao.ps read: the half resolution copy written by g.ssao.depth.ps, or the G-buffer depth at full resolution
-		TXUNIT_AO_TAP_DEPTH = 18
+		TXUNIT_AO_TAP_DEPTH = 18,
+
+		// The input of a post processing pass: the HDR scene for the bloom bright pass and the tonemap, the level above for a bloom downsample, the level below for an upsample
+		TXUNIT_POST_SOURCE = 19,
+
+		// The bloom read by the tonemap pass: the top level of the bloom chain, after the upsamples
+		TXUNIT_POST_BLOOM = 20
 	};
 
 	namespace Fonts
@@ -191,7 +205,7 @@ namespace Rococo::Graphics
 	{
 		Matrix4x4 orientation;
 		Vec3 scale;
-		float unused;
+		float emissive;		// The G-buffer renderer adds albedo * emissive to the lit colour, so a value well above 1 glows and blooms. 0 for objects that do not emit light. See IBody.SetEmissive
 		RGBA highlightColour;
 	};
 
@@ -285,4 +299,43 @@ namespace Rococo::Graphics
 		float blurNormalPower = 4.0f;	// Blur and upsample: power of the dot product of the normals. Higher keeps creases sharper. 0 turns the normal test off
 		float slopeBiasScale = 1.0f;	// Adds this multiple of the depth change per pixel at the centre to the bias, which stops floors seen at grazing angles occluding themselves
 	};
+
+	// How g.tonemap.ps maps the exposed HDR colour to the 8 bit output
+	enum class ETonemapOperator : int32
+	{
+		ACESFitted = 0,	// Narkowicz's fit of the ACES filmic curve, see Maths::PostProcess::ToneMapACESFitted. Highlights roll off rather than clip
+		Clamp = 1		// Clamps to [0,1], as the renderer did before it had an HDR target. Useful to compare
+	};
+
+	// Settings of the HDR post processing of the G-buffer renderer: exposure, bloom and tonemap. See IRenderer::SetPostProcessing.
+	// The lit scene is rendered to a 16 bit float target, then the bloom chain runs on it, and the tonemap pass writes the result to the output
+	struct PostProcessSettings
+	{
+		bool isBloomEnabled = true;		// When false the bloom passes are skipped entirely. The exposure and tonemap still apply
+		float exposure = 1.0f;			// Multiplies the HDR colour before the bloom bright pass and the tonemap. 1/64 to 64
+		ETonemapOperator tonemap = ETonemapOperator::ACESFitted;
+		float bloomStrength = 0.5f;		// 0 to 8. How much of the blurred bright part is added back. 0 adds none, but still runs the passes if bloom is enabled
+		float bloomThreshold = 1.0f;	// 0 to 64. The exposed brightness, by the brightest channel, above which a colour blooms. 1 is the brightest an 8 bit display shows
+		float bloomSoftKnee = 0.5f;		// 0 to 1. Widens the threshold into a smooth ramp from threshold * (1 - softKnee) to threshold * (1 + softKnee). 0 is a hard cut
+		float bloomRadius = 1.0f;		// 0.25 to 4. The reach of each tent upsample, in texels of the smaller level. Larger is softer and wider
+		int32 bloomMipCount = 6;		// 1 to Maths::PostProcess::MAX_BLOOM_MIPS. Each level halves the span, so more levels give a wider glow. Fewer are used if the window is small
+	};
+
+	// The constants of the bloom and tonemap passes. Bound to b9, see PostProcessConstants in mplat.types.hlsl. The size must be a multiple of 16 bytes
+	struct PostProcessConstants
+	{
+		Vec2 sourceTexelSize;	// The uv span of one texel of the texture the pass reads from tx_PostSource
+		float exposure;			// See PostProcessSettings
+		float threshold;		// See PostProcessSettings
+
+		float softKnee;			// See PostProcessSettings
+		float bloomScale;		// bloomStrength / the number of bloom levels used this frame, as each level adds its own blur to the top level
+		float upsampleRadius;	// See PostProcessSettings::bloomRadius
+		uint32 isBloomEnabled;	// When zero the tonemap pass does not read tx_PostBloom
+
+		uint32 tonemapOperator;	// ETonemapOperator
+		uint32 padding[3];
+	};
+
+	static_assert(sizeof(PostProcessConstants) == 48, "PostProcessConstants must match PostProcessConstants of mplat.types.hlsl, which is 48 bytes");
 }

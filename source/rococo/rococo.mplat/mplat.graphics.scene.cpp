@@ -283,7 +283,7 @@ namespace
 
 			  if (body->Mesh())
 			  {
-				  ObjectInstance instance{ body->Model(), body->Scale(), 0.0f, RGBA(0, 0, 0, 0) };
+				  ObjectInstance instance{ body->Model(), body->Scale(), body->GetEmissive(), RGBA(0, 0, 0, 0) };
 				  drawQueue.push_back(instance);
 				  RenderAndFlushDrawQueue(body->Mesh(), r);
 			  }
@@ -334,7 +334,7 @@ namespace
 				  meshId = body->Mesh();
 			  }
 
-			  ObjectInstance instance{ body->Model(), Vec3 {1.0f, 1.0f, 1.0f}, 1.0f, RGBA(0, 0, 0, 0) };
+			  ObjectInstance instance{ body->Model(), Vec3 {1.0f, 1.0f, 1.0f}, body->GetEmissive(), RGBA(0, 0, 0, 0) };
 			  drawQueue.push_back(instance);
 
 			  if (hasProvidedPalette)

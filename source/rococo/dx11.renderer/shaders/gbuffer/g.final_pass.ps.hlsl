@@ -24,7 +24,10 @@ float4 main(GPixelSpec spec) : SV_TARGET
     }
 
     float gloss = rawColourWithGloss.w;
-    float3 worldPosition = tx_GBuffer_Position.Sample(spriteSampler, spec.uv).xyz;
+    // The w of the position target is 1 + the emissive of the object, see g.object.ps. 1 means no emission, which is also the clear value
+    float4 positionAndEmission = tx_GBuffer_Position.Sample(spriteSampler, spec.uv);
+    float3 worldPosition = positionAndEmission.xyz;
+    float emissive = max(positionAndEmission.w - 1.0f, 0.0f);
     float4 normalAndMetalness = tx_GBuffer_Normal.Sample(spriteSampler, spec.uv);
     float3 normal = normalize(normalAndMetalness.xyz);   // bumped
     float metalness = saturate(normalAndMetalness.w);
@@ -76,5 +79,10 @@ float4 main(GPixelSpec spec) : SV_TARGET
         return float4(ambientVisibility.xxx, 1.0f);
     }
 
-    return float4(lit + reflected + ambient, 1.0f);
+    // Emission is added after the shadow and AO: the surface gives off its own light. A value well above 1 is what the bloom bright pass picks up
+    float3 emitted = albedo * emissive;
+
+    // The output is a 16 bit float HDR target, see RenderGBuffersToScreen, so the colour is kept below the largest 16 bit float rather than saturated. g.tonemap.ps maps it to the display
+    float3 colour = lit + reflected + ambient + emitted;
+    return float4(min(colour, float3(65504.0f, 65504.0f, 65504.0f)), 1.0f);
 }

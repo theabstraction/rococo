@@ -42,6 +42,7 @@ namespace Rococo::RAL::Anon
 
 		Time::Timer guiRenderTimer = "guiRenderTimer";
 		Time::Timer plasmaRenderTimer = "plasmaRenderTimer";
+		Time::Timer postProcessTimer = "postProcessTimer";
 		Time::Timer objectRenderTimer = "objectRenderTimer";
 		Time::Timer objectRendererInitTime = "objectRendererInitTime";
 
@@ -115,6 +116,9 @@ namespace Rococo::RAL::Anon
 			renderStates.SetSamplerDefaults(TXUNIT_NOISE_PERMUTATION, Filter::Point, AddressMode::Wrap, AddressMode::Wrap, AddressMode::Clamp, RGBA(0, 0, 0, 1.0f));
 			renderStates.SetSamplerDefaults(TXUNIT_NOISE_GRADIENT_LOOKUP, Filter::Point, AddressMode::Wrap, AddressMode::Clamp, AddressMode::Clamp, RGBA(0, 0, 0, 1.0f));
 			renderStates.SetSamplerDefaults(TXUNIT_MATERIALS_NORMAL, Filter::Linear, AddressMode::Wrap, AddressMode::Wrap, AddressMode::Wrap, red);
+
+			// The bloom and tonemap passes filter their inputs bilinearly and must not wrap or read a border at the edges of the screen
+			renderStates.SetSamplerDefaults(SAMPLER_INDEX_POST_PROCESS, Filter::Linear, AddressMode::Clamp, AddressMode::Clamp, AddressMode::Clamp, transparent);
 		}
 
 		void AssignGlobalStateBufferToShaders()
@@ -235,6 +239,9 @@ namespace Rococo::RAL::Anon
 
 			TIME_FUNCTION_CALL(plasmaRenderTimer, particles->RenderPlasma());
 
+			// The light cones and plasma were drawn into the HDR target of the object renderer, if it has one. This blooms and tonemaps it into the output targets, which it leaves bound for the GUI
+			TIME_FUNCTION_CALL(postProcessTimer, objectRenderer->RenderPostProcessing(outputTargets));
+
 			if (IsRenderingToWindow())
 			{
 				TIME_FUNCTION_CALL(guiRenderTimer, renderStates.Gui().RenderGui(scene, metrics));
@@ -259,6 +266,16 @@ namespace Rococo::RAL::Anon
 		AmbientOcclusionSettings GetAmbientOcclusion() const override
 		{
 			return objectRenderer->GetAmbientOcclusion();
+		}
+
+		void SetPostProcessing(const PostProcessSettings& settings) override
+		{
+			objectRenderer->SetPostProcessing(settings);
+		}
+
+		PostProcessSettings GetPostProcessing() const override
+		{
+			return objectRenderer->GetPostProcessing();
 		}
 
 		void RegisterSubsystem(ISubsystemMonitor&, ID_SUBSYSTEM) override

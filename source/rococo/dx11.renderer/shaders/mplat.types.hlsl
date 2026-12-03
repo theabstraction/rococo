@@ -59,7 +59,7 @@ struct ObjectInstance
 {
 	float4x4 modelToWorldMatrix;
 	float3 scale;
-	float unused;
+	float emissive; // The G-buffer object shaders write it to the w of the position target, and g.final_pass.ps adds albedo * emissive to the lit colour
 	float4 highlightColour;
 };
 
@@ -307,6 +307,25 @@ cbuffer AOState : register(b8)
 	AOConstants ao;
 };
 
+// Matches Rococo::Graphics::PostProcessConstants in rococo.renderer.types.h. Read by g.bloom.prefilter.ps, g.bloom.downsample.ps, g.bloom.upsample.ps and g.tonemap.ps
+struct PostProcessConstants
+{
+	float2 sourceTexelSize;	// uv span of one texel of tx_PostSource
+	float exposure;			// multiplies the HDR colour before the bright pass and the tonemap
+	float threshold;		// exposed brightness, by the brightest channel, above which a colour blooms
+	float softKnee;			// 0 to 1, widens the threshold into a quadratic ramp
+	float bloomScale;		// bloom strength divided by the number of bloom levels
+	float upsampleRadius;	// reach of the tent upsample in texels of tx_PostSource
+	uint isBloomEnabled;	// when 0 g.tonemap.ps does not read tx_PostBloom
+	uint tonemapOperator;	// 0 ACES fitted, 1 clamp. See ETonemapOperator
+	uint3 padding;
+};
+
+cbuffer PostProcessState : register(b9)
+{
+	PostProcessConstants post;
+};
+
 SamplerState fontSampler: register(s0);
 // s1 is the shadow comparison sampler, declared as shadowCmpSampler in shadow.api.hlsl
 SamplerState envSampler: register(s2);
@@ -316,6 +335,7 @@ SamplerState spriteSampler: register(s5);
 SamplerState glyphSampler: register(s6);
 SamplerState noisePermutationSampler : register(s7);
 SamplerState noiseGradientSampler : register(s8);
+SamplerState postSampler : register(s9); // Linear, clamped to the edge. See SAMPLER_INDEX_POST_PROCESS
 SamplerState normalSampler : register(s13);
 
 Texture2D tx_FontSprite: register(t0);
@@ -349,6 +369,12 @@ Texture2D tx_AO : register(t17);
 // The linear depth read by the SSAO taps of g.ssao.ps, see TXUNIT_AO_TAP_DEPTH: at half resolution the 16 bit copy written by g.ssao.depth.ps, x = the depth of the texel's
 // representative G-buffer pixel, 0 where there is no surface. At full resolution the G-buffer depth itself. ao.tapScale gives which
 Texture2D tx_AOTapDepth : register(t18);
+
+// The input of a post processing pass, see TXUNIT_POST_SOURCE: the HDR scene for g.bloom.prefilter.ps and g.tonemap.ps, the bloom level above for g.bloom.downsample.ps, the level below for g.bloom.upsample.ps
+Texture2D tx_PostSource : register(t19);
+
+// The top level of the bloom chain, read by g.tonemap.ps when post.isBloomEnabled is non-zero. See TXUNIT_POST_BLOOM
+Texture2D tx_PostBloom : register(t20);
 
 float3 ComputeEyeToWorldDirection(ObjectPixelVertex p)
 {

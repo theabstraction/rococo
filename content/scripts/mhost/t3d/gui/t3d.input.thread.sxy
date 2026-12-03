@@ -61,7 +61,10 @@
 	(Sys.Type.IString toggleDanceKeyName = T3D.Config.Dolls.ToggleDanceKeyName)
 	(Int32 toggleAmbientOcclusionKey = (keyboard.GetVKeyFromName "F2"))	
 	(Int32 toggleDanceKey = (keyboard.GetVKeyFromName toggleDanceKeyName))
-	(Int32 toggleAmbientOcclusionDebugKey = (keyboard.GetVKeyFromName "F3"))
+	// The AO debug view was on F3, which is now the bloom key
+	(Int32 toggleAmbientOcclusionDebugKey = (keyboard.GetVKeyFromName "F4"))
+	// Turns the bloom on and off, see World.ToggleBloom and T3D.Config.PostProcess in t3d_config.sxy
+	(Int32 toggleBloomKey = (keyboard.GetVKeyFromName "F3"))
 	
 	(this.engine.SetGUIToggleKey guiToggleKey)
 	
@@ -114,6 +117,10 @@
 			// To add another key: look up its vkey above with keyboard.GetVKeyFromName, and test for it here, as for the keys above
 			(if ((keyEvent.virtualKeyCode == toggleDanceKey) and keyEvent.isUp)
 				(this.world.ToggleDancerAnimation)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == toggleBloomKey) and keyEvent.isUp)
+				(this.world.ToggleBloom)
 			)
 			
 			(if ((keyEvent.virtualKeyCode == toggleAmbientOcclusionDebugKey) and keyEvent.isUp)

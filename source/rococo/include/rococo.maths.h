@@ -729,6 +729,38 @@ namespace Rococo
 		[[nodiscard]] float GetTapBias(float bias, float slopeBiasScale, float depthChange, float tapScale, float relativeError, float sampleDepth);
 	}
 
+	// Helpers for the HDR post processing of the G-buffer renderer: the bloom chain and the tonemap. See g.bloom.*.ps.hlsl, g.tonemap.ps.hlsl and RAL.g-buffer.renderer.cpp.
+	// Each has an HLSL twin in gbuffer/g.post.api.hlsl, which must be kept in step with it
+	namespace Maths::PostProcess
+	{
+		// The most levels the bloom chain may have. RAL.g-buffer.renderer.cpp sizes its bloom targets by it, and PostProcessSettings::bloomMipCount is clamped to it
+		enum { MAX_BLOOM_MIPS = 8 };
+
+		// Narkowicz's fit of the ACES filmic tonemap curve: x(2.51x + 0.03) / (x(2.43x + 0.59) + 0.14), saturated. 0 maps to 0, 1 to about 0.80, and large values roll off to 1.
+		// Negative and NaN inputs give 0. HLSL twin: ToneMapACESFitted
+		[[nodiscard]] float ToneMapACESFitted(float x);
+
+		// The fraction of a colour whose brightest channel is brightness that the bloom bright pass keeps. Below threshold - knee it is 0, above threshold + knee it is (brightness - threshold) / brightness,
+		// and between the two it follows the quadratic (brightness - threshold + knee)^2 / (4 knee), which meets both without a step. knee = threshold * softKnee, softKnee in [0, 1].
+		// The result is in [0, 1]. Non-positive and NaN brightness give 0. HLSL twin: BloomThresholdFactor
+		[[nodiscard]] float GetBloomThresholdFactor(float brightness, float threshold, float softKnee);
+
+		// The Rec. 709 luma of a linear colour: 0.2126 r + 0.7152 g + 0.0722 b. HLSL twin: Luma
+		[[nodiscard]] float GetLuma(const Vec3& colour);
+
+		// The Karis weight of a sample, 1 / (1 + luma), with which the first bloom downsample averages, so that a single very bright pixel cannot dominate a block. HLSL twin: KarisWeight
+		[[nodiscard]] float GetKarisWeight(const Vec3& colour);
+
+		// The Karis weighted average of samples[0] to samples[nSamples - 1]: the sum of w_i * s_i over the sum of w_i, w_i = GetKarisWeight(s_i). One sample of any brightness among n - 1 black samples
+		// averages to less than 1 / (n - 1) per channel. Throws if samples is null or nSamples is 0. HLSL twin: KarisAverage4
+		[[nodiscard]] Vec3 GetKarisAverage(const Vec3* samples, uint32 nSamples);
+
+		// Fills spans[0] to spans[n - 1] with the spans of the bloom mip chain and returns n. spans[0] is half the screen span and each level is half the one before, rounding up.
+		// A level is added only while the shorter side of the level before it (the screen for spans[0]) is at least 2, and n is at most requestedMips, capacity and MAX_BLOOM_MIPS.
+		// A non-positive screen span gives 0. Throws if spans is null and capacity is not 0
+		[[nodiscard]] uint32 GetBloomMipSpans(Vec2i screenSpan, uint32 requestedMips, Vec2i* spans, uint32 capacity);
+	}
+
 	void ExpandZoneToContain(GuiRect& rect, const Vec2i& p);
 	void ExpandZoneToContain(GuiRectf& rect, const Vec2& p);
 }

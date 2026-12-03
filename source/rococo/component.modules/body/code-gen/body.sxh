@@ -7,10 +7,12 @@
 		(const GetModel (out Matrix4x4 model)->  )
 		(const GetScale (out Vec3 scale) -> )
 		(const Parent -> (ROID parent))
+		(const GetEmissive -> (Float32 emissive))
 		
 		(SetModelMatrix (const Matrix4x4 model)-> )		
 		(SetParent(ROID parent)  -> )
         (SetScale (const Vec3 scale) -> )
+		(SetEmissive (Float32 emissive) -> )
 		(SetMeshByName (const IString mesh) -> )
 	)
 	
