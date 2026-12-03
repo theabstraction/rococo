@@ -380,6 +380,11 @@ struct FogConstants
 	uint isEnabled;		// When 0 g.final_pass.ps does not read tx_Fog
 	uint downscale;		// The fog target is 1/downscale of the G-buffer span
 	uint maxLights;
+
+	uint frameIndex;	// the dither of the march changes with it when isNoiseAnimated
+	uint isNoiseAnimated;
+	uint blurRadius;	// taps to each side of the centre, g.volumetric.blur.ps
+	uint blurIsVertical;	// 0 blurs along x, 1 along y
 };
 
 cbuffer FogState : register(b11)

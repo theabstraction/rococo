@@ -253,6 +253,11 @@
 	(Int32 downscale = T3D.Config.Fog.Downscale)
 	(rc.SetFogQuality steps maxDistance downscale)
 	
+	(Bool isBlurEnabled = T3D.Config.Fog.IsBlurEnabled)
+	(Int32 blurRadius = T3D.Config.Fog.BlurRadius)
+	(Bool isNoiseAnimated = T3D.Config.Fog.IsNoiseAnimated)
+	(rc.SetFogFilter isBlurEnabled blurRadius isNoiseAnimated)
+	
 	(Float32 mainLight = T3D.Config.Fog.MainLightIntensity)
 	(Float32 otherLights = T3D.Config.Fog.OtherLightIntensity)
 	(Float32 ambient = T3D.Config.Fog.AmbientIntensity)

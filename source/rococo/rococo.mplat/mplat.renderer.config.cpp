@@ -170,6 +170,15 @@ namespace ANON
 			renderer.SetFog(settings);
 		}
 
+		void SetFogFilter(boolean32 isBlurEnabled, int32 blurRadius, boolean32 isNoiseAnimated) override
+		{
+			FogSettings settings = renderer.GetFog();
+			settings.isBlurEnabled = isBlurEnabled != 0;
+			settings.blurRadius = blurRadius;
+			settings.isNoiseAnimated = isNoiseAnimated != 0;
+			renderer.SetFog(settings);
+		}
+
 		void SetFogLightIntensity(float mainLight, float otherLights, float ambient) override
 		{
 			FogSettings settings = renderer.GetFog();

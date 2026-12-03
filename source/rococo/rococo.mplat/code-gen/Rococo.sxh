@@ -775,6 +775,8 @@
 		(SetFogScattering (Float32 red)(Float32 green)(Float32 blue)(Float32 anisotropy))
 		// Samples per ray, 4 to 64, how far the rays go, and the fog target is 1/downscale of the screen on each axis, 1 to 4
 		(SetFogQuality (Int32 steps)(Float32 maxDistance)(Int32 downscale))
+		// A depth aware blur of the fog before it is upsampled, along x then along y, over 1 to 3 texels each side. It hides the dither of the march. isNoiseAnimated changes the dither every frame, which shimmers without a temporal filter
+		(SetFogFilter (Bool isBlurEnabled)(Int32 blurRadius)(Bool isNoiseAnimated))
 		// Scales the light of the shadow caster (the shafts), of the other lights (the cones) and of the ambient light in the fog
 		(SetFogLightIntensity (Float32 mainLight)(Float32 otherLights)(Float32 ambient))
 		(SetSampler (const SampleStateDef ssd)(SampleIndex index))		

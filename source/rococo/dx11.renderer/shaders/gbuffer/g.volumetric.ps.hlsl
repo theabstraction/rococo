@@ -43,7 +43,8 @@ float4 main(GPixelSpec spec) : SV_TARGET
     int2 pixel = FogTexelToGPixel(texel);
     float depth = GetFogDepth(pixel);
 
-    float2 uv = (float2(pixel) + 0.5f) / fog.gBufferSpan;
+    // The ray goes through the centre of the fog texel's block of pixels, where the upsample reads the texel, not through the pixel the depth is read from
+    float2 uv = FogTexelCentreUV(texel);
     float2 ndc = float2(2.0f * uv.x - 1.0f, 1.0f - 2.0f * uv.y);
     float3 ray = fog.rayCentre.xyz + ndc.x * fog.rayDX.xyz + ndc.y * fog.rayDY.xyz;
     float rayLength = max(length(ray), 1.0e-6f);
@@ -57,7 +58,10 @@ float4 main(GPixelSpec spec) : SV_TARGET
 
     uint nSteps = clamp(fog.stepCount, 1u, FOG_MAX_STEPS);
     float stepFraction = 1.0f / float(nSteps);
-    float jitter = InterleavedGradientNoise(float2(texel));
+    // One step of dither, see Maths::VolumetricFog::GetFogFrameJitter: interleaved gradient noise at the texel, shifted by 5.588238 per frame, mod 64, when the noise is animated.
+    // The blur of g.volumetric.blur.ps and the upsample smooth it
+    float frameShift = fog.isNoiseAnimated != 0 ? 5.588238f * float(fog.frameIndex & 63u) : 0.0f;
+    float jitter = InterleavedGradientNoise(float2(texel) + frameShift.xx);
 
     uint nLights = min(min(sceneLightCount, fog.maxLights), (uint)MAX_SCENE_LIGHTS);
     float g = fog.scattering.w;

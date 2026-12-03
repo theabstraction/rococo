@@ -35,13 +35,21 @@ float HeightFogOpticalDepth(float3 start, float3 end, float density, float heigh
     return density > 0.0f ? density * exp(exponent) * len * shape : 0.0f;
 }
 
-// The G-buffer pixel whose depth the fog texel ray marches to: at fog.downscale 2 the lower right of its 2x2 block, as AOTexelToGPixel picks for AO
+// The G-buffer pixel whose depth the fog texel ray marches to: at fog.downscale 2 the lower right of its 2x2 block, as AOTexelToGPixel picks for AO. Only its depth is used: the ray goes
+// through the centre of the block, see FogTexelCentreUV
 int2 FogTexelToGPixel(int2 fogTexel)
 {
     int2 gSpan = int2(fog.gBufferSpan);
     int scale = int(max(fog.downscale, 1u));
     int2 pixel = fogTexel * scale + int2(scale >> 1, scale >> 1);
     return clamp(pixel, int2(0, 0), gSpan - int2(1, 1));
+}
+
+// The UV, in the G-buffer, of the centre of the block of pixels that the fog texel stands for, scale * t + scale / 2 in pixel units. C++ twin: Maths::VolumetricFog::GetFogTexelCentre
+float2 FogTexelCentreUV(int2 fogTexel)
+{
+    float scale = float(max(fog.downscale, 1u));
+    return saturate((float2(fogTexel) * scale + 0.5f * scale) / fog.gBufferSpan);
 }
 
 // The linear depth of a G-buffer pixel, with the sky and pixels with no surface at FOG_SKY_DEPTH
@@ -65,8 +73,10 @@ float4 SampleVolumetricFog(int2 pixel, float pixelDepth)
     int scale = int(max(fog.downscale, 1u));
     int2 fogMax = max(int2(fog.fogSpan) - int2(1, 1), int2(0, 0));
 
-    // The centre of fog texel t lies at the centre of G-buffer pixel t * scale + (scale >> 1)
-    float2 u = (float2(pixel) - float(scale >> 1)) / float(scale);
+    // Fog texel t is marched through the centre of its block of scale x scale pixels, at scale * t + scale / 2 in pixel units where pixel p covers [p, p + 1), see g.volumetric.ps.
+    // The centre of pixel p is at p + 1/2, so the pixel reads the fog at texel coordinate (p + 1/2 - scale / 2) / scale. At scale 2 every pixel reads a quarter and three quarters of two texels,
+    // never one texel whole, so the texels' noise is smoothed alike everywhere. C++ twin: Maths::VolumetricFog::GetFogUpsampleCoordinate
+    float2 u = (float2(pixel) + 0.5f - 0.5f * float(scale)) / float(scale);
     float2 base = floor(u);
     float2 f = u - base;
     int2 t0 = int2(base);

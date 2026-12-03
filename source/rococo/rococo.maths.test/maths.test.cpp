@@ -2432,11 +2432,131 @@ void ValidateFogMarch()
 	VALIDATE(thick.inscatter.x < 0.0001f);
 }
 
+// The fog target sits at the centre of each block of downscale x downscale pixels, and the upsample reads it from there, so that every pixel of a block sees the fog texels at
+// the same fractions. If the texel were marched through one pixel of its block, the pixels would alternate between reading it whole and reading a blend of two, which shows as a
+// fixed pattern of grain, strong on every other pixel, over the noise of the dither
+void ValidateFogUpsampleGrid()
+{
+	using namespace Maths::VolumetricFog;
+
+	// Centres, in pixel units where pixel p covers [p, p + 1)
+	VALIDATE(Approx(GetFogTexelCentre(0, 1), 0.5f));
+	VALIDATE(Approx(GetFogTexelCentre(0, 2), 1.0f));
+	VALIDATE(Approx(GetFogTexelCentre(3, 2), 7.0f));
+	VALIDATE(Approx(GetFogTexelCentre(1, 4), 6.0f));
+
+	// At full resolution texel and pixel coincide
+	for (int32 p = 0; p < 8; p++)
+	{
+		VALIDATE(Approx(GetFogUpsampleCoordinate(p, 1), (float)p));
+	}
+
+	// Each block of pixels averages to its own texel, so the upsample is centred on the grid, for every downscale
+	for (int32 downscale = 2; downscale <= 4; downscale++)
+	{
+		for (int32 t = 0; t < 5; t++)
+		{
+			float sum = 0;
+			for (int32 k = 0; k < downscale; k++)
+			{
+				sum += GetFogUpsampleCoordinate(t * downscale + k, downscale);
+			}
+
+			VALIDATE(Approx(sum / (float)downscale, (float)t));
+		}
+	}
+
+	// At half resolution every pixel sees a quarter of one neighbouring texel and three quarters of the other, never the whole of one: every pixel has the same weights
+	for (int32 p = 0; p < 16; p++)
+	{
+		float u = GetFogUpsampleCoordinate(p, 2);
+		float f = u - floorf(u);
+		VALIDATE(Approx(f, 0.25f) || Approx(f, 0.75f));
+	}
+
+	// The centre of a texel is where the upsample coordinate of the pixels at the middle of its block lands: coordinates round-trip through the centre
+	for (int32 t = 0; t < 6; t++)
+	{
+		float centre = GetFogTexelCentre(t, 2);
+		float u = (centre - 0.5f * 2.0f) / 2.0f;
+		VALIDATE(Approx(u, (float)t));
+	}
+}
+
+// The separable depth aware blur of the fog target, and the dither of the march
+void ValidateFogFilter()
+{
+	using namespace Maths::VolumetricFog;
+
+	// Gaussian tap weights: 1 in the middle, symmetric, falling with the offset, 0 beyond the radius
+	for (int32 radius = 1; radius <= 3; radius++)
+	{
+		VALIDATE(Approx(GetFogBlurTapWeight(0, radius), 1.0f));
+
+		for (int32 o = 1; o <= radius; o++)
+		{
+			VALIDATE(Approx(GetFogBlurTapWeight(o, radius), GetFogBlurTapWeight(-o, radius)));
+			VALIDATE(GetFogBlurTapWeight(o, radius) > 0.0f);
+			VALIDATE(GetFogBlurTapWeight(o, radius) < GetFogBlurTapWeight(o - 1, radius));
+		}
+
+		VALIDATE(GetFogBlurTapWeight(radius + 1, radius) == 0.0f);
+		VALIDATE(GetFogBlurTapWeight(-radius - 1, radius) == 0.0f);
+	}
+
+	// The outermost tap is still worth having, or the larger radius would do nothing
+	VALIDATE(GetFogBlurTapWeight(3, 3) > 0.1f);
+
+	// A radius of 0 or less takes the centre tap only
+	VALIDATE(Approx(GetFogBlurTapWeight(0, 0), 1.0f));
+	VALIDATE(GetFogBlurTapWeight(1, 0) == 0.0f);
+
+	// A wider radius spreads the weight wider
+	VALIDATE(GetFogBlurTapWeight(1, 3) > GetFogBlurTapWeight(1, 1));
+
+	// The depth weight is 1 at the same depth and falls with the difference relative to the depth: a step across a silhouette is nearly ignored, a slope is not
+	VALIDATE(Approx(GetFogDepthWeight(10.0f, 10.0f, 0.1f), 1.0f));
+	VALIDATE(Approx(GetFogDepthWeight(10.1f, 10.0f, 0.1f), expf(-0.1f)));
+	VALIDATE(GetFogDepthWeight(10.0f, 5.0f, 0.1f) < 1.0e-4f);
+	VALIDATE(GetFogDepthWeight(1.0e6f, 5.0f, 0.1f) == 0.0f);
+	VALIDATE(Approx(GetFogDepthWeight(9.0f, 10.0f, 0.1f), GetFogDepthWeight(11.0f, 10.0f, 0.1f)));
+
+	// Blurring along one axis then the other is a blur over the square: the 2D weights are the products of the 1D weights, and each pass sums its weights to normalise
+	float sum1 = 0;
+	for (int32 o = -2; o <= 2; o++)
+	{
+		sum1 += GetFogBlurTapWeight(o, 2);
+	}
+	VALIDATE(sum1 > 3.0f && sum1 < 4.0f);
+
+	// The frame jitter is in [0, 1) and does not change when it is not animated
+	for (uint32 frame = 0; frame < 70; frame++)
+	{
+		float j = GetFogFrameJitter(7.0f, 11.0f, frame, true);
+		VALIDATE(j >= 0.0f && j < 1.0f);
+		VALIDATE(Approx(GetFogFrameJitter(7.0f, 11.0f, frame, false), GetInterleavedGradientNoise(7.0f, 11.0f)));
+	}
+
+	// Animated, it differs from frame to frame, and repeats every 64 frames
+	VALIDATE(!Approx(GetFogFrameJitter(7.0f, 11.0f, 0, true), GetFogFrameJitter(7.0f, 11.0f, 1, true)));
+	VALIDATE(Approx(GetFogFrameJitter(7.0f, 11.0f, 5, true), GetFogFrameJitter(7.0f, 11.0f, 69, true)));
+
+	// Over the frames each texel visits the whole range, so averaging frames gives the middle of it
+	double sum = 0;
+	for (uint32 frame = 0; frame < 64; frame++)
+	{
+		sum += GetFogFrameJitter(3.0f, 9.0f, frame, true);
+	}
+	VALIDATE(fabs(sum / 64.0 - 0.5) < 0.1);
+}
+
 void ValidateFogLib()
 {
 	ValidateFogPhase();
 	ValidateFogOpticalDepth();
 	ValidateFogMarch();
+	ValidateFogUpsampleGrid();
+	ValidateFogFilter();
 }
 
 void test()

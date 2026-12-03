@@ -426,6 +426,9 @@ namespace Rococo::Graphics
 		float otherLightIntensity = 1.0f;	// 0 to 64. Scales the light of the other scene lights, the visible cones
 		float ambientIntensity = 1.0f;	// 0 to 64. Scales the ambient light the fog scatters. The ambient scale of LightingSettings applies too, so at night there is none
 		int32 maxLights = 8;			// 1 to MAX_SCENE_LIGHTS. The fog gathers the light of the first maxLights of the lights the final pass shades, the shadow caster first
+		bool isBlurEnabled = true;		// Blurs the fog target before the upsample, along x then along y, each tap weighted by how near its depth is to the centre's, so fog does not bleed across silhouettes. Hides the dither of the march
+		int32 blurRadius = 2;			// 1 to 3. Taps to each side of the centre of the blur, in texels of the fog target. 2 is 5 taps along each axis
+		bool isNoiseAnimated = false;	// The dither of the march changes from frame to frame, repeating every 64 frames. The eye averages it over time, but with no temporal filter of the fog it shimmers, so it is off by default
 	};
 
 	// The constants of the volumetric fog pass and the fog upsample of the final pass. Bound to b11, see FogConstants in mplat.types.hlsl. The size must be a multiple of 16 bytes
@@ -455,7 +458,12 @@ namespace Rococo::Graphics
 		uint32 isEnabled;	// When 0 the final pass does not read tx_Fog
 		uint32 downscale;
 		uint32 maxLights;
+
+		uint32 frameIndex;	// Counts frames, for the dither of the march when isNoiseAnimated
+		uint32 isNoiseAnimated;
+		uint32 blurRadius;	// Taps to each side of the centre of g.volumetric.blur.ps
+		uint32 blurIsVertical;	// 0 blurs along x, 1 along y
 	};
 
-	static_assert(sizeof(FogConstants) == 144, "FogConstants must match FogConstants of mplat.types.hlsl, which is 144 bytes");
+	static_assert(sizeof(FogConstants) == 160, "FogConstants must match FogConstants of mplat.types.hlsl, which is 160 bytes");
 }

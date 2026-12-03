@@ -832,6 +832,26 @@ namespace Rococo
 		// HLSL twin: InterleavedGradientNoise in shadow.api.hlsl
 		[[nodiscard]] float GetInterleavedGradientNoise(float x, float y);
 
+		// Where the fog texel of the given index sits, in pixels of the G-buffer where pixel p covers [p, p + 1): at the centre of its block of downscale x downscale pixels, downscale * texel + downscale / 2.
+		// g.volumetric.ps marches the ray through this point. HLSL twin: the ray of g.volumetric.ps and FogTexelToGPixel in g.volumetric.api.hlsl
+		[[nodiscard]] float GetFogTexelCentre(int32 texel, int32 downscale);
+
+		// The coordinate in the fog target, in texels where texel t is centred on t, at which the upsample reads the fog for the G-buffer pixel: (pixel + 1/2 - downscale/2) / downscale. At full resolution it is the pixel.
+		// At downscale 2 the pixels of each block read a quarter and three quarters of two texels, the same for each pixel, so the fog texels' noise is smoothed the same everywhere. HLSL twin: SampleVolumetricFog
+		[[nodiscard]] float GetFogUpsampleCoordinate(int32 pixel, int32 downscale);
+
+		// The weight of the tap at the given offset, in texels, of the separable blur of the fog target: a Gaussian exp(-offset^2 / (2 sigma^2)) with sigma = radius / 2 + 1/2, so the outermost tap
+		// is still worth about a quarter. 0 beyond the radius. A radius of 0 or less takes the centre tap only. HLSL twin: g.volumetric.blur.ps
+		[[nodiscard]] float GetFogBlurTapWeight(int32 offset, int32 radius);
+
+		// The weight of a fog texel of the given depth for a pixel of the given depth, in the blur and the upsample: exp(-|texelDepth - pixelDepth| / (tolerance * pixelDepth)), 1 at the same depth,
+		// falling with the depth difference relative to the depth, so that fog does not bleed across silhouettes. HLSL twin: FogDepthWeight
+		[[nodiscard]] float GetFogDepthWeight(float texelDepth, float pixelDepth, float tolerance);
+
+		// The dither of the march at a fog texel: interleaved gradient noise at the texel. When animated it is taken at the texel shifted by 5.588238 * (frame mod 64) along both axes, Jimenez's
+		// sequence for temporal use, so that each frame's noise differs and the frames average out. HLSL twin: the jitter of g.volumetric.ps
+		[[nodiscard]] float GetFogFrameJitter(float x, float y, uint32 frame, bool isAnimated);
+
 		// What a ray march has gathered so far: the light scattered towards the eye and the fraction of the light from behind that still gets through
 		struct ScatteringState
 		{

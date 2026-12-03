@@ -2034,4 +2034,44 @@ namespace Rococo::Maths::VolumetricFog
 		state.inscatter = state.inscatter + scatteredLight * (state.transmittance * (1.0f - stepTransmittance));
 		state.transmittance *= stepTransmittance;
 	}
+	float GetFogTexelCentre(int32 texel, int32 downscale)
+	{
+		int32 scale = downscale > 1 ? downscale : 1;
+		return (float)(scale * texel) + 0.5f * (float)scale;
+	}
+
+	float GetFogUpsampleCoordinate(int32 pixel, int32 downscale)
+	{
+		float scale = (float)(downscale > 1 ? downscale : 1);
+		return ((float)pixel + 0.5f - 0.5f * scale) / scale;
+	}
+
+	float GetFogBlurTapWeight(int32 offset, int32 radius)
+	{
+		int32 r = radius > 0 ? radius : 0;
+		int32 o = offset < 0 ? -offset : offset;
+
+		if (o > r)
+		{
+			return 0.0f;
+		}
+
+		float sigma = 0.5f * (float)r + 0.5f;
+		float x = (float)o / sigma;
+		return expf(-0.5f * x * x);
+	}
+
+	float GetFogDepthWeight(float texelDepth, float pixelDepth, float tolerance)
+	{
+		float t = tolerance > 1.0e-3f ? tolerance : 1.0e-3f;
+		float d = pixelDepth > 1.0e-3f ? pixelDepth : 1.0e-3f;
+		return expf(-fabsf(texelDepth - pixelDepth) / (t * d));
+	}
+
+	float GetFogFrameJitter(float x, float y, uint32 frame, bool isAnimated)
+	{
+		float shift = isAnimated ? 5.588238f * (float)(frame & 63u) : 0.0f;
+		return GetInterleavedGradientNoise(x + shift, y + shift);
+	}
+
 }

@@ -109,7 +109,7 @@ struct SingleRenderTarget : IGBuffers
 
 static_assert(sizeof(AOConstants) == 528, "AOConstants must match the AOConstants of mplat.types.hlsl, which is 528 bytes");
 static_assert(offsetof(AOConstants, tapScale) == 452 && offsetof(AOConstants, tapDepthRelativeError) == 456 && offsetof(AOConstants, rayOrigin) == 464, "AOConstants fields must sit where mplat.types.hlsl packs them");
-static_assert(offsetof(FogConstants, density) == 80 && offsetof(FogConstants, gBufferSpan) == 112 && offsetof(FogConstants, stepCount) == 128, "FogConstants fields must sit where mplat.types.hlsl packs them");
+static_assert(offsetof(FogConstants, density) == 80 && offsetof(FogConstants, gBufferSpan) == 112 && offsetof(FogConstants, stepCount) == 128 && offsetof(FogConstants, frameIndex) == 144 && offsetof(FogConstants, blurIsVertical) == 156, "FogConstants fields must sit where mplat.types.hlsl packs them");
 static_assert(sizeof(PostProcessConstants) == 48, "PostProcessConstants must match the PostProcessConstants of mplat.types.hlsl, which is 48 bytes");
 static_assert(offsetof(PostProcessConstants, softKnee) == 16 && offsetof(PostProcessConstants, tonemapOperator) == 32, "PostProcessConstants fields must sit where mplat.types.hlsl packs them");
 static_assert(offsetof(SceneLightState, lights) == 32 && sizeof(SceneLightConstants) == 64, "SceneLightState fields must sit where mplat.types.hlsl packs them");
@@ -200,8 +200,12 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	// Volumetric fog and light shafts. g.volumetric.ps ray marches the fog into fogBuffer, four 16 bit floats at 1/fogSettings.downscale of the G-buffer span: rgb the light scattered
 	// towards the eye and a the transmittance. The final pass upsamples it and applies it to the lit scene, before the bloom. See RenderVolumetricFog
 	ID_PIXEL_SHADER idVolumetricPS;
+	ID_PIXEL_SHADER idVolumetricBlurPS;
 	AutoFree<IRenderTargetSupervisor> fogBuffer;
 	SingleRenderTarget fogTarget;
+	AutoFree<IRenderTargetSupervisor> fogBlurBuffer;
+	SingleRenderTarget fogBlurTarget;
+	uint32 fogFrameIndex = 0;
 	AutoFree<IRALConstantDataBuffer> fogStateBuffer;
 	FogSettings fogSettings;
 	FogConstants fogConstants;
@@ -330,10 +334,15 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		SetLighting(LightingSettings());
 
 		idVolumetricPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.volumetric.ps");
+		idVolumetricBlurPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.volumetric.blur.ps");
 
 		// The fog target is created when MatchSpan first gives it a span, so it costs nothing until the fog is enabled
 		fogBuffer = ral.RALTextures().CreateDynamicHalfVec4Target("G.Fog");
 		fogTarget.target = fogBuffer;
+
+		// The blur writes the fog blurred along x here, and back along y into fogBuffer
+		fogBlurBuffer = ral.RALTextures().CreateDynamicHalfVec4Target("G.Fog.Blurred");
+		fogBlurTarget.target = fogBlurBuffer;
 
 		fogStateBuffer = ral.CreateConstantBuffer(sizeof FogConstants, 1);
 		fogConstants = FogConstants{};
@@ -755,6 +764,10 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 			return;
 		}
 
+		// The dither counts frames, for isNoiseAnimated. The blur passes set blurIsVertical themselves
+		fogConstants.frameIndex = fogFrameIndex++;
+		fogConstants.blurIsVertical = 0;
+
 		UpdateFogStateBuffer(true, fogSpan);
 
 		fogBuffer->MatchSpan(fogSpan);
@@ -765,7 +778,42 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 
 		renderStates.AssignGBufferToPS(G, TXUNIT_GBUFFER_START);
 		DrawFullscreenQuad();
+
+		if (fogSettings.isBlurEnabled)
+		{
+			RenderVolumetricFogBlur(fogSpan);
+		}
+
 		renderStates.ReleaseGBufferFromPS(G, TXUNIT_GBUFFER_START);
+	}
+
+	// Blurs the fog target with g.volumetric.blur.ps, along x into the blur target, then along y back into the fog target, so the final pass reads fogTarget either way. The G-buffer stays bound for the depths.
+	// If the shader is missing the fog is left unblurred
+	void RenderVolumetricFogBlur(Vec2i fogSpan)
+	{
+		if (!ral.Shaders().UseShaders(idFSQuadVS, idVolumetricBlurPS))
+		{
+			return;
+		}
+
+		fogBlurBuffer->MatchSpan(fogSpan);
+
+		for (uint32 pass = 0; pass < 2; pass++)
+		{
+			IGBuffers& source = pass == 0 ? static_cast<IGBuffers&>(fogTarget) : static_cast<IGBuffers&>(fogBlurTarget);
+			IGBuffers& destination = pass == 0 ? static_cast<IGBuffers&>(fogBlurTarget) : static_cast<IGBuffers&>(fogTarget);
+
+			fogConstants.blurIsVertical = pass;
+			fogStateBuffer->CopyDataToBuffer(&fogConstants, sizeof fogConstants);
+
+			// Binding the destination replaces the source as the render target, so the source can be read from tx_Fog
+			ral.RALTextures().SetRenderTarget(destination, ID_TEXTURE::Invalid());
+			ral.ExpandViewportToEntireSpan(fogSpan);
+
+			renderStates.AssignGBufferToPS(source, TXUNIT_FOG);
+			DrawFullscreenQuad();
+			renderStates.ReleaseGBufferFromPS(source, TXUNIT_FOG);
+		}
 	}
 
 	void SetFog(const FogSettings& settings) override
@@ -787,6 +835,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		s.otherLightIntensity = clamp(s.otherLightIntensity, 0.0f, 64.0f);
 		s.ambientIntensity = clamp(s.ambientIntensity, 0.0f, 64.0f);
 		s.maxLights = clamp(s.maxLights, 1, (int32)MAX_SCENE_LIGHTS);
+		s.blurRadius = clamp(s.blurRadius, 1, 3);
 
 		fogSettings = s;
 
@@ -802,6 +851,8 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		fogConstants.stepCount = (uint32)s.stepCount;
 		fogConstants.downscale = (uint32)s.downscale;
 		fogConstants.maxLights = (uint32)s.maxLights;
+		fogConstants.blurRadius = (uint32)s.blurRadius;
+		fogConstants.isNoiseAnimated = s.isNoiseAnimated ? 1 : 0;
 	}
 
 	FogSettings GetFog() const override
