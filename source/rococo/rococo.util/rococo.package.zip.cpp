@@ -32,10 +32,6 @@ namespace std
 		}
 	};
 
-	bool operator == (const U8FilePath& a, const U8FilePath& b)
-	{
-		return Eq(a, b);
-	}
 }
 
 namespace Rococo::Strings
@@ -54,7 +50,17 @@ namespace ANON
 	static auto newLine = "\n"_fstring;
 	static auto tab = "\t"_fstring;
 
-	typedef std::unordered_map<U8FilePath, int> TU8FilePathMap;
+	// The map compares the text of its keys. An operator == declared in namespace std is not found from std::equal_to under two-phase lookup,
+	// which then compared the keys as pointers through their conversion to const char*, so the directory cache listed one entry per file
+	struct U8FilePathEquals
+	{
+		bool operator() (const U8FilePath& a, const U8FilePath& b) const
+		{
+			return Eq(a.buf, b.buf);
+		}
+	};
+
+	typedef std::unordered_map<U8FilePath, int, std::hash<U8FilePath>, U8FilePathEquals> TU8FilePathMap;
 
 	void ValidateStringAndAdvance(const fstring& s, const char*& header, size_t& bufferLength)
 	{

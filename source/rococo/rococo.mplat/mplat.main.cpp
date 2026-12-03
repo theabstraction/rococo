@@ -8,6 +8,8 @@
 
 #include <rococo.sexy.ide.h>
 #include <rococo.win32.rendering.h>
+#include <rococo.null.renderer.h>
+#include <rococo.mplat.startup.h>
 
 #include <rococo.strings.h>
 #include <rococo.imaging.h>
@@ -36,6 +38,7 @@
 #include <vector>
 #include <algorithm>
 #include <unordered_set>
+#include <stdio.h>
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -314,6 +317,30 @@ Rococo::Strings::CLI::CommandLineOption cmdOptionPIX =
 	"Load PIX prerequisites. Required when attaching PIX."_fstring
 };
 
+Rococo::Strings::CLI::CommandLineOption cmdOptionNullRenderer =
+{
+	"-null-renderer"_fstring,
+	"Renders with the null renderer of rococo.null.renderer.dll and a null main window that is never shown, rather than DX11. Needs no GPU, display or compiled shaders. Errors go to stderr rather than to message boxes"_fstring
+};
+
+Rococo::Strings::CLI::CommandLineOption cmdOptionNullRendererFrames =
+{
+	"-frames:"_fstring,
+	"With -null-renderer, the frames to run before the application shuts down through its normal path, a positive decimal int32. Overrides MPlatStartupOptions::nullRendererFrames. Defaults to 1"_fstring
+};
+
+Rococo::Strings::CLI::CommandLineOption cmdOptionNullRendererReport =
+{
+	"-renderer-report"_fstring,
+	"With -null-renderer, prints the counts of the draw calls and resource creations to stdout at exit"_fstring
+};
+
+Rococo::Strings::CLI::CommandLineOption cmdOptionNullRendererLog =
+{
+	"-renderer-log"_fstring,
+	"With -null-renderer and -renderer-report, adds a line to the report for each resource created"_fstring
+};
+
 const Rococo::Strings::CLI::CommandLineOption* options[] =
 {
 	&cmdOptionHelp,
@@ -324,8 +351,68 @@ const Rococo::Strings::CLI::CommandLineOption* options[] =
 	&cmdOptionDisableWindowsAssociationInDX11,
 	&cmdOptionInt32_AllocScriptsInitial.spec,
 	&cmdOptionInt32_AllocImagesInitial.spec,
-	&cmdOptionInt32_windowFontSize.spec
+	&cmdOptionInt32_windowFontSize.spec,
+	&cmdOptionNullRenderer,
+	&cmdOptionNullRendererFrames,
+	&cmdOptionNullRendererReport,
+	&cmdOptionNullRendererLog
 };
+
+bool IsNullRendererSelected(const MPlatStartupOptions& startup)
+{
+	return startup.useNullRenderer || Rococo::Strings::CLI::HasSwitch(cmdOptionNullRenderer);
+}
+
+// Keeps rococo.null.renderer.dll loaded for as long as the factory it made. Declare it before the factory, so that it is destroyed after it
+struct NullRendererModule
+{
+	HMODULE hModule = nullptr;
+
+	NullRendererModule() = default;
+	NullRendererModule(const NullRendererModule&) = delete;
+	NullRendererModule& operator = (const NullRendererModule&) = delete;
+
+	~NullRendererModule()
+	{
+		if (hModule)
+		{
+			FreeLibrary(hModule);
+		}
+	}
+};
+
+// The DLL is loaded only when the null renderer is selected, so the DX11 path neither loads it nor depends on it
+IGraphicsWindowFactory* CreateNullRendererWindowFactory(NullRendererModule& module, IO::IInstallation& installation, IGraphicsLogger& logger, const FactorySpec& factorySpec, const MPlatStartupOptions& startup)
+{
+	using namespace Rococo::Graphics::NullRenderer;
+
+	module.hModule = LoadLibraryA(NULL_RENDERER_DLL);
+	if (module.hModule == nullptr)
+	{
+		Throw(GetLastError(), "The null renderer was selected, but %s could not be loaded", NULL_RENDERER_DLL);
+	}
+
+	auto resolveSpec = (FN_Rococo_ResolveNullRendererSpec)GetProcAddress(module.hModule, NULL_RENDERER_RESOLVE_FUNCTION);
+	auto createFactory = (FN_Rococo_CreateNullGraphicsWindowFactory)GetProcAddress(module.hModule, NULL_RENDERER_FACTORY_FUNCTION);
+	if (resolveSpec == nullptr || createFactory == nullptr)
+	{
+		Throw(GetLastError(), "%s lacks %s or %s", NULL_RENDERER_DLL, NULL_RENDERER_RESOLVE_FUNCTION, NULL_RENDERER_FACTORY_FUNCTION);
+	}
+
+	// The command line overrides the startup API, and with neither NULL_RENDERER_DEFAULT_FRAMES keeps a headless run from running forever
+	NullRendererSpec nullSpec;
+	resolveSpec(GetCommandLineA(), startup.nullRendererFrames, startup.printNullRendererReport, NULL_RENDERER_DEFAULT_FRAMES, nullSpec);
+
+	IGraphicsWindowFactory* nullFactory = createFactory(installation, logger, factorySpec, nullSpec);
+	if (nullFactory == nullptr)
+	{
+		Throw(0, "%s returned no factory", NULL_RENDERER_FACTORY_FUNCTION);
+	}
+
+	printf("mplat: null renderer selected, %d frame(s)\n", nullSpec.maxFrames);
+	fflush(stdout);
+	return nullFactory;
+}
 
 void ThrowWhenHelpInformationNeeded()
 {
@@ -457,7 +544,7 @@ void LinkComponents(IECSSupervisor& ecs, Platform& platform)
 	ECS::LinkToECS_ISkeletonComponentTable(ecs, platform.world.rigs.Skeles());
 }
 
-int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cstr title, HICON hLargeIcon, HICON hSmallIcon)
+int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cstr title, HICON hLargeIcon, HICON hSmallIcon, const MPlatStartupOptions& startup)
 {
 	using namespace Rococo::Components;
 
@@ -573,7 +660,12 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 	factorySpec.smallIcon = hSmallIcon;
 	factorySpec.preparePix = Rococo::Strings::CLI::HasSwitch(cmdOptionPIX);
 
-	AutoFree<IGraphicsWindowFactory> factory = CreateGraphicsWindowFactory(*installation, *logger, factorySpec, *shaderOptions);
+	Rococo::MPlatImpl::SetHeadlessScriptErrors(IsNullRendererSelected(startup));
+
+	NullRendererModule nullRendererModule;
+	AutoFree<IGraphicsWindowFactory> factory = IsNullRendererSelected(startup) ?
+		CreateNullRendererWindowFactory(nullRendererModule, *installation, *logger, factorySpec, startup) :
+		CreateGraphicsWindowFactory(*installation, *logger, factorySpec, *shaderOptions);
 
 	bool dwa = Rococo::Strings::CLI::HasSwitch(cmdOptionDisableWindowsAssociationInDX11);
 
@@ -807,11 +899,11 @@ struct MainLoop : public IMainloop
 	}
 };
 
-int Main(HINSTANCE hInstance, IAppFactory& appFactory, cstr title, HICON hLargeIcon, HICON hSmallIcon)
+int Main(HINSTANCE hInstance, IAppFactory& appFactory, cstr title, HICON hLargeIcon, HICON hSmallIcon, const MPlatStartupOptions& startup)
 {
 	MainLoop mainLoop;
 	mainLoop.appFactory = &appFactory;
-	return InitPlatformAndExecuteMainLoop(hInstance, mainLoop, title, hLargeIcon, hSmallIcon);
+	return InitPlatformAndExecuteMainLoop(hInstance, mainLoop, title, hLargeIcon, hSmallIcon, startup);
 }
 
 struct DirectMainLoop : public IMainloop
@@ -825,16 +917,42 @@ struct DirectMainLoop : public IMainloop
 	}
 };
 
-int Main(HINSTANCE hInstance, IDirectAppFactory& appFactory, cstr title, HICON hLargeIcon, HICON hSmallIcon)
+int Main(HINSTANCE hInstance, IDirectAppFactory& appFactory, cstr title, HICON hLargeIcon, HICON hSmallIcon, const MPlatStartupOptions& startup)
 {
 	DirectMainLoop mainloop;
 	mainloop.appFactory = &appFactory;
-	return InitPlatformAndExecuteMainLoop(hInstance, mainloop, title, hLargeIcon, hSmallIcon);
+	return InitPlatformAndExecuteMainLoop(hInstance, mainloop, title, hLargeIcon, hSmallIcon, startup);
+}
+
+// A headless run has no one to close a message box, so with the null renderer the error goes to stderr
+void ReportCrash(IException& ex, cstr title, const MPlatStartupOptions& startup)
+{
+	char text[256];
+	SafeFormat(text, "%s crashed", title);
+
+	if (IsNullRendererSelected(startup))
+	{
+		char description[4096];
+		Rococo::OS::BuildExceptionString(description, sizeof(description), ex, true);
+		fprintf(stderr, "%s: %s\n", text, description);
+		fflush(stderr);
+	}
+	else
+	{
+		Windows::ShowErrorBox(NoParent(), ex, text);
+	}
+}
+
+// A crash must not look like success to whoever started a headless run, so with the null renderer an error code of 0 becomes 1
+int CrashExitCode(IException& ex, const MPlatStartupOptions& startup)
+{
+	int code = ex.ErrorCode();
+	return (code == 0 && IsNullRendererSelected(startup)) ? 1 : code;
 }
 
 namespace Rococo
 {
-	int M_Platorm_Win64_Main(HINSTANCE hInstance, IAppFactory& factory, cstr title, HICON hLarge, HICON hSmall)
+	int M_Platorm_Win64_MainEx(HINSTANCE hInstance, IAppFactory& factory, cstr title, HICON hLarge, HICON hSmall, const MPlatStartupOptions& startup)
 	{
 		int errCode = 0;
 
@@ -842,14 +960,12 @@ namespace Rococo
 
 		try
 		{
-			errCode = Main(hInstance, factory, title, hLarge, hSmall);
+			errCode = Main(hInstance, factory, title, hLarge, hSmall, startup);
 		}
 		catch (IException& ex)
 		{
-			char text[256];
-			SafeFormat(text, "%s crashed", title);
-			Windows::ShowErrorBox(NoParent(), ex, text);
-			errCode = ex.ErrorCode();
+			ReportCrash(ex, title, startup);
+			errCode = CrashExitCode(ex, startup);
 		}
 
 		Rococo::OS::TerminateRococoOS();
@@ -857,7 +973,7 @@ namespace Rococo
 		return errCode;
 	}
 
-	int M_Platorm_Win64_MainDirect(HINSTANCE hInstance, IDirectAppFactory& factory, cstr title, HICON hLarge, HICON hSmall)
+	int M_Platorm_Win64_MainDirectEx(HINSTANCE hInstance, IDirectAppFactory& factory, cstr title, HICON hLarge, HICON hSmall, const MPlatStartupOptions& startup)
 	{
 		int errCode = 0;
 
@@ -865,18 +981,28 @@ namespace Rococo
 
 		try
 		{
-			errCode = Main(hInstance, factory, title, hLarge, hSmall);
+			errCode = Main(hInstance, factory, title, hLarge, hSmall, startup);
 		}
 		catch (IException& ex)
 		{
-			char text[256];
-			SafeFormat(text, "%s crashed", title);
-			Windows::ShowErrorBox(NoParent(), ex, text);
-			errCode = ex.ErrorCode();
+			ReportCrash(ex, title, startup);
+			errCode = CrashExitCode(ex, startup);
 		}
 
 		Rococo::OS::TerminateRococoOS();
 
 		return errCode;
+	}
+
+	int M_Platorm_Win64_Main(HINSTANCE hInstance, IAppFactory& factory, cstr title, HICON hLarge, HICON hSmall)
+	{
+		MPlatStartupOptions defaultOptions;
+		return M_Platorm_Win64_MainEx(hInstance, factory, title, hLarge, hSmall, defaultOptions);
+	}
+
+	int M_Platorm_Win64_MainDirect(HINSTANCE hInstance, IDirectAppFactory& factory, cstr title, HICON hLarge, HICON hSmall)
+	{
+		MPlatStartupOptions defaultOptions;
+		return M_Platorm_Win64_MainDirectEx(hInstance, factory, title, hLarge, hSmall, defaultOptions);
 	}
 }

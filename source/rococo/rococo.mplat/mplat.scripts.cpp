@@ -9,6 +9,7 @@
 #include <rococo.io.h>
 #include <ctype.h>
 #include <string.h>
+#include <stdio.h>
 #include <3D\rococo.material-builder.h>
 
 using namespace Rococo::Strings;
@@ -290,6 +291,18 @@ namespace Rococo
 	{
 		bool QueryYesNo(IWindow& ownerWindow, cstr message);
 
+		static bool s_areScriptErrorsHeadless = false;
+
+		void SetHeadlessScriptErrors(bool isHeadless)
+		{
+			s_areScriptErrorsHeadless = isHeadless;
+		}
+
+		bool AreScriptErrorsHeadless()
+		{
+			return s_areScriptErrorsHeadless;
+		}
+
 		void InitScriptSystem(IO::IInstallation& installation)
 		{
 			WideFilePath srcpath;
@@ -330,6 +343,15 @@ namespace Rococo
 					SafeFormat(fmsg, "%s: %s", source, msg);
 					if (onScriptCrash) onScriptCrash->Populate(fmsg);
 					platform.os.ios.FireUnstable();
+
+					if (AreScriptErrorsHeadless())
+					{
+						// No one is there to drive the debugger loop that Retry enters, so report the error and terminate the script
+						fprintf(stderr, "mplat: script error (headless, terminating): %s\n", fmsg);
+						fflush(stderr);
+						return IDE::EScriptExceptionFlow::Terminate;
+					}
+
 					return IDE::EScriptExceptionFlow::Retry;
 				}
 

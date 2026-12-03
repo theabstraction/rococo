@@ -1180,6 +1180,47 @@ namespace Rococo
     }
 
     [Sharpmake.Generate]
+    public class RococoNullRendererProject : RococoProject
+    {
+        public RococoNullRendererProject() : base("rococo.null.renderer")
+        {
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Dll);
+            conf.AddPublicDependency<RococoUtilsProject>(target);
+            conf.AddPublicDependency<RococoGraphicsProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
+            conf.AddPublicDependency<RococoFontsProject>(target);
+            conf.AddPublicDependency<RococoSEXMLProject>(target);
+            conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
+            conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");
+        }
+    }
+
+    [Sharpmake.Generate]
+    public class RococoNullRendererTestProject : RococoProject
+    {
+        public RococoNullRendererTestProject() : base("rococo.null.renderer.test")
+        {
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Exe);
+            conf.AddPublicDependency<RococoUtilsProject>(target);
+            conf.AddPublicDependency<RococoNullRendererProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
+            conf.AddPrivateDependency<RococoMPlatDynamicProject>(target, DependencySetting.OnlyBuildOrder);
+            conf.Defines.Add("SCRIPTEXPORT_API=__declspec(dllimport)");
+            conf.Options.Add(Sharpmake.Options.Vc.Linker.SubSystem.Console);
+        }
+    }
+
+    [Sharpmake.Generate]
     public class RococoDX11HLSLMonitorProject : RococoProject
     {
         public RococoDX11HLSLMonitorProject() : base("dx11.hlsl.monitor")
@@ -1365,6 +1406,7 @@ namespace Rococo
             conf.AddPublicDependency<RococoMPlatProject>(target);
             conf.AddPublicDependency<RococoDollsProject>(target);
             conf.AddPublicDependency<RococoDX11RendererProject>(target);
+            conf.AddPrivateDependency<RococoNullRendererProject>(target, DependencySetting.OnlyBuildOrder); // Loaded with LoadLibrary when -null-renderer is given, so it is not linked
             conf.Defines.Add("ROCOCO_DOLLS_API=__declspec(dllimport)");
             conf.Defines.Add("SCRIPTEXPORT_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
@@ -2239,6 +2281,7 @@ namespace Rococo
             conf.AddProject<RococoAudioProject>(target);
             conf.AddProject<RococoAudioTestProject>(target);
             conf.AddProject<RococoECSTestProject>(target);
+            conf.AddProject<RococoNullRendererTestProject>(target);
             conf.AddProject<RococoUtilsTestProject>(target);
             conf.AddProject<RococoIncludeProject>(target);
             conf.AddProject<SexyIncludeProject>(target);
@@ -2250,6 +2293,7 @@ namespace Rococo
             conf.AddProject<RococoRALPipelineProject>(target);
             conf.AddProject<RococoMPlatProject>(target);
             conf.AddProject<RococoMPlatDynamicProject>(target);
+            conf.AddProject<RococoNullRendererProject>(target);
             conf.AddProject<RococoMHostProject>(target);
             conf.AddProject<RococoMathsTestProject>(target);
         }
@@ -2467,6 +2511,8 @@ namespace Rococo
             arguments.Generate<RococoSexyMathSexProject>();
             arguments.Generate<RococoFontsProject>();
             arguments.Generate<RococoDX11RendererProject>();
+            arguments.Generate<RococoNullRendererProject>();
+            arguments.Generate<RococoNullRendererTestProject>();
             arguments.Generate<RococoFileBrowserProject>();
             arguments.Generate<RococoGuiRetainedProject>();
             arguments.Generate<RococoGuiRetainedCmdLineProject>();

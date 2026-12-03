@@ -12,6 +12,7 @@
 #include <rococo.events.h>
 #include <rococo.allocators.h>
 #include <rococo.functional.h>
+#include <rococo.package.h>
 #include <sexy.types.h>
 #include <stdio.h>
 #include <string.h>
@@ -777,11 +778,98 @@ struct NamedTest
 	void (*fn)();
 };
 
+// The Rococo.Package v1.0.0.0 layout: a text header that lists each file and its length, then each file followed by a null and a new line
+struct TempPackage
+{
+	wchar_t path[MAX_PATH];
+
+	TempPackage(cstr name, const char* const* files, size_t nFiles)
+	{
+		wchar_t dir[MAX_PATH];
+		GetTempPathW(MAX_PATH, dir);
+		SafeFormat(path, L"%lsrococo.util.test.%hs", dir, name);
+
+		std::string fileList;
+		for (size_t i = 0; i < nFiles; i++)
+		{
+			fileList += files[i];
+			fileList += "\t1\n";
+		}
+		fileList += "\n";
+
+		char fileCount[16];
+		SafeFormat(fileCount, "%llu", (unsigned long long) nFiles);
+
+		std::string afterLength = "\nStringFormat:UTF8\nByteOrder:AGEM\nFiles:";
+		afterLength += fileCount;
+		afterLength += "\n\n";
+		afterLength += fileList;
+
+		const char* version = "Rococo.Package:v1.0.0.0\nHeaderLength:";
+		size_t headerLength = strlen(version) + 8 + afterLength.size();
+
+		char headerLengthField[16];
+		SafeFormat(headerLengthField, "%8llu", (unsigned long long) headerLength);
+
+		std::string data = version;
+		data += headerLengthField;
+		data += afterLength;
+
+		for (size_t i = 0; i < nFiles; i++)
+		{
+			data += 'x';
+			data += '\0';
+			data += '\n';
+		}
+
+		IO::SaveBinaryFile(path, (const uint8*)data.data(), data.size());
+	}
+
+	~TempPackage()
+	{
+		DeleteFileW(path);
+	}
+};
+
+struct DirectoryList : Strings::IStringPopulator
+{
+	std::vector<std::string> dirs;
+
+	void Populate(cstr dir) override
+	{
+		dirs.push_back(dir);
+	}
+};
+
+// Several files in one directory must give one entry in the directory cache. The map's key equality has to compare the text, not the addresses of the keys
+void PackageDirectoryCacheListsEachSubdirectoryOnce()
+{
+	const char* files[] = { "Dir/a.sxy", "Dir/b.sxy", "Dir/Sub/c.sxy", "Dir/Sub/d.sxy", "Top.sxy" };
+	TempPackage file("dirs.sxyz", files, sizeof(files) / sizeof(files[0]));
+
+	AutoFree<IPackageSupervisor> package = OpenZipPackage(file.path, "dirs");
+
+	CHECK(package->BuildDirectoryCache("") == 1);
+	DirectoryList root;
+	package->ForEachDirInCache(root);
+	CHECK(root.dirs.size() == 1);
+	CHECK(root.dirs[0] == "Dir/");
+
+	CHECK(package->BuildDirectoryCache("Dir/") == 1);
+	DirectoryList dir;
+	package->ForEachDirInCache(dir);
+	CHECK(dir.dirs.size() == 1);
+	CHECK(dir.dirs[0] == "Dir/Sub/");
+
+	CHECK(package->BuildDirectoryCache("Dir/Sub/") == 0);
+}
+
 #define NAMED_TEST(f) { #f, f }
 
 // Run order: newest tests first
 static const NamedTest s_tests[] =
 {
+	NAMED_TEST(PackageDirectoryCacheListsEachSubdirectoryOnce),
 	NAMED_TEST(EndsWithDoesNotReadBeforeTheString),
 	NAMED_TEST(AppendAsciiCodeWritesTwoHexDigits),
 	NAMED_TEST(AppendEscapedSexyStringEscapesControlsAmpersandAndQuote),

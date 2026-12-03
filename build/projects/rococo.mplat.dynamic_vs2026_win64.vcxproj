@@ -329,6 +329,11 @@
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
+    <ProjectReference Include="rococo.null.renderer_vs2026_win64.vcxproj">
+      <Project>{BB904774-738E-4686-B6BB-6A592B5B09E0}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
     <ProjectReference Include="rococo.fonts_vs2026_win64.vcxproj">
       <Project>{BAA490B7-4021-5D58-3902-C607A9FAF4F5}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>

@@ -137,6 +137,10 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.mplat", "projects\ro
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.mplat.dynamic", "projects\rococo.mplat.dynamic_vs2026_win64.vcxproj", "{8934E55E-5308-1F4B-9ED3-67C00E32B2B8}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.null.renderer", "projects\rococo.null.renderer_vs2026_win64.vcxproj", "{BB904774-738E-4686-B6BB-6A592B5B09E0}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.null.renderer.test", "projects\rococo.null.renderer.test_vs2026_win64.vcxproj", "{3C00F33C-2D2C-463E-A86E-924C6017A777}"
+EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.packager", "projects\rococo.packager_vs2026_win64.vcxproj", "{44479F74-BB5D-7505-7138-0842194D4AD3}"
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.sex.inference", "projects\rococo.sex.inference_vs2026_win64.vcxproj", "{D43CB6DD-B547-D523-B0B2-E17F31A5B83F}"
@@ -377,6 +381,14 @@ Global
 		{8934E55E-5308-1F4B-9ED3-67C00E32B2B8}.Debug|x64.Build.0 = Debug|x64
 		{8934E55E-5308-1F4B-9ED3-67C00E32B2B8}.Release|x64.ActiveCfg = Release|x64
 		{8934E55E-5308-1F4B-9ED3-67C00E32B2B8}.Release|x64.Build.0 = Release|x64
+		{BB904774-738E-4686-B6BB-6A592B5B09E0}.Debug|x64.ActiveCfg = Debug|x64
+		{BB904774-738E-4686-B6BB-6A592B5B09E0}.Debug|x64.Build.0 = Debug|x64
+		{BB904774-738E-4686-B6BB-6A592B5B09E0}.Release|x64.ActiveCfg = Release|x64
+		{BB904774-738E-4686-B6BB-6A592B5B09E0}.Release|x64.Build.0 = Release|x64
+		{3C00F33C-2D2C-463E-A86E-924C6017A777}.Debug|x64.ActiveCfg = Debug|x64
+		{3C00F33C-2D2C-463E-A86E-924C6017A777}.Debug|x64.Build.0 = Debug|x64
+		{3C00F33C-2D2C-463E-A86E-924C6017A777}.Release|x64.ActiveCfg = Release|x64
+		{3C00F33C-2D2C-463E-A86E-924C6017A777}.Release|x64.Build.0 = Release|x64
 		{44479F74-BB5D-7505-7138-0842194D4AD3}.Debug|x64.ActiveCfg = Debug|x64
 		{44479F74-BB5D-7505-7138-0842194D4AD3}.Debug|x64.Build.0 = Debug|x64
 		{44479F74-BB5D-7505-7138-0842194D4AD3}.Release|x64.ActiveCfg = Release|x64

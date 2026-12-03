@@ -21,3 +21,15 @@ int M_Platorm_Dll_Win64_MainDirect(HINSTANCE hInstance, IDirectAppFactory& facto
 {
 	return M_Platorm_Win64_MainDirect(hInstance, factory, appName, hLarge, hSmall);
 }
+
+extern "C" _declspec(dllexport)
+int M_Platorm_Dll_Win64_MainEx(HINSTANCE hInstance, IAppFactory& factory, cstr appName, HICON hLarge, HICON hSmall, const MPlatStartupOptions& options)
+{
+	return M_Platorm_Win64_MainEx(hInstance, factory, appName, hLarge, hSmall, options);
+}
+
+extern "C" _declspec(dllexport)
+int M_Platorm_Dll_Win64_MainDirectEx(HINSTANCE hInstance, IDirectAppFactory& factory, cstr appName, HICON hLarge, HICON hSmall, const MPlatStartupOptions& options)
+{
+	return M_Platorm_Win64_MainDirectEx(hInstance, factory, appName, hLarge, hSmall, options);
+}
