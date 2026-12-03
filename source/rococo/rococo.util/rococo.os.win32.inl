@@ -1427,6 +1427,14 @@ namespace Rococo::IO
 {
 	WideFilePath contentDirectoryOverride;
 
+	// System form, trailing separator included, so ConvertSysPathToPingPath can match the directory against a system path
+	static void MakeSysDirectory(WideFilePath& dir)
+	{
+		NormalizePath(dir);
+		EndDirectoryWithSlash(dir.buf, WideFilePath::CAPACITY);
+		ToSysPath(dir.buf);
+	}
+
 	ROCOCO_API void SetContentDirectoryOverride(crwstr directory)
 	{
 		if (directory == nullptr)
@@ -1434,14 +1442,14 @@ namespace Rococo::IO
 			Throw(0, "SetContentDirectoryOverride: null argument");
 		}
 
-		if (!IO::IsDirectory(directory))
-		{
-			Throw(0, "No such content directory: %ls", directory);
-		}
-
 		Format(contentDirectoryOverride, L"%ls", directory);
 
-		IO::EndDirectoryWithSlash(contentDirectoryOverride.buf, WideFilePath::CAPACITY);
+		MakeSysDirectory(contentDirectoryOverride);
+
+		if (!IO::IsDirectory(contentDirectoryOverride))
+		{
+			Throw(0, "No such content directory: %ls", contentDirectoryOverride);
+		}
 	}
 }
 
@@ -1505,12 +1513,16 @@ namespace WIN32_ANON
 
 		Installation(IOS& _os, crwstr contentPath) : os(_os)
 		{
-			if (!IO::IsDirectory(contentPath))
-			{
-				Throw(0, "No such content directory: %ls", contentPath);
-			}
-
 			len = Format(contentDirectory, L"%ls", contentPath);
+
+			IO::MakeSysDirectory(contentDirectory);
+
+			len = (int32) wcslen(contentDirectory);
+
+			if (!IO::IsDirectory(contentDirectory))
+			{
+				Throw(0, "No such content directory: %ls", contentDirectory);
+			}
 		}
 
 		void AddAssetDirectoryOverride(crwstr assetDirectory, cstr pingPathPrefix) override
@@ -1518,12 +1530,7 @@ namespace WIN32_ANON
 			AssetDirBinding newAssetDir;
 			Format(newAssetDir.assetDirectory, L"%ls", assetDirectory);
 
-			NormalizePath(newAssetDir.assetDirectory);
-
-			EndDirectoryWithSlash(newAssetDir.assetDirectory.buf, WideFilePath::CAPACITY);
-
-			// ConvertSysPathToPingPath compares system paths with this directory, so it has to be in system form, trailing slash included
-			ToSysPath(newAssetDir.assetDirectory.buf);
+			IO::MakeSysDirectory(newAssetDir.assetDirectory);
 
 			newAssetDir.requiredPrefix = pingPathPrefix;
 			assetDirectories.push_back(newAssetDir);
@@ -2468,14 +2475,7 @@ namespace Rococo::IO
 
 	ROCOCO_API IInstallationSupervisor* CreateInstallationDirect(crwstr contentDirectory, IOS& os)
 	{
-		wchar_t slash[2] = { 0 };
-		slash[0] = Rococo::IO::GetFileSeparator();
-
-		if (!Rococo::Strings::EndsWith(contentDirectory, slash))
-		{
-			Throw(0, "Content %ls did not end with %ls", contentDirectory, slash);
-		}
-
+		// A trailing slash is not required: Installation(IOS&, crwstr) normalises slashes and adds one.
 		bool assumeAbsolute = false;
 
 		size_t len = wcslen(contentDirectory);
@@ -4608,7 +4608,7 @@ namespace Rococo::Strings::CLI
 	ROCOCO_API int GetClampedCommandLineOption(const CommandLineOptionInt32& option)
 	{
 		const auto cmd = GetCommandLineA();
-		const auto fullArg = strstr(cmd, option.spec.prefix);
+		const auto fullArg = FindCommandLinePrefix(cmd, option.spec.prefix);
 
 		int value = option.defaultValue;
 
@@ -4624,7 +4624,7 @@ namespace Rococo::Strings::CLI
 	bool HasSwitch(const CommandLineOption& option)
 	{
 		const auto cmd = GetCommandLineA();
-		const auto fullArg = strstr(cmd, option.prefix);
+		const auto fullArg = FindCommandLinePrefix(cmd, option.prefix);
 
 		if (!fullArg)
 		{

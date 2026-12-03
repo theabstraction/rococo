@@ -452,7 +452,11 @@ namespace Rococo::Strings
 
 		ROCOCO_API bool HasSwitch(const CommandLineOption& option);
 
-		// Example, if prefix = '-title:' and a command line contains a substring -title:MHOST or -title:"MHOST" then string 'MHOST' will be copied to the buffer, otherwise the [defaultString] is used. Do not supply null for any argument
+		// Returns the first occurrence of [prefix] that begins at the start of [commandLine], or immediately after whitespace or a quote. Returns nullptr if there is none.
+		ROCOCO_API cstr FindCommandLinePrefix(cstr commandLine, const fstring& prefix);
+
+		// Example, if prefix = '-title:' and a command line contains a substring -title:MHOST or -title:"MHOST" then string 'MHOST' will be copied to the buffer, otherwise the [defaultString] is used. Do not supply null for any argument.
+		// The prefix is matched only at the start of the command line, or immediately after whitespace or a quote, so that -view: is not found inside -preview:.
 		ROCOCO_API void GetCommandLineArgument(const fstring& prefix, cstr commandLine, char* buffer, size_t capacity, cstr defaultString);
 	}
 

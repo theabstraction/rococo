@@ -1804,9 +1804,35 @@ namespace Rococo
 
 namespace Rococo::Strings::CLI
 {
+	ROCOCO_API cstr FindCommandLinePrefix(cstr commandLine, const fstring& prefix)
+	{
+		if (commandLine == nullptr || prefix.buffer == nullptr || prefix.length <= 0)
+		{
+			return nullptr;
+		}
+
+		for (cstr p = commandLine; *p != 0; )
+		{
+			cstr hit = strstr(p, prefix);
+			if (hit == nullptr)
+			{
+				return nullptr;
+			}
+
+			if (hit == commandLine || isspace((unsigned char) hit[-1]) || hit[-1] == '"')
+			{
+				return hit;
+			}
+
+			p = hit + 1;
+		}
+
+		return nullptr;
+	}
+
 	ROCOCO_API void GetCommandLineArgument(const fstring& prefix, cstr commandLine, char* buffer, size_t capacity, cstr defaultString)
 	{
-		cstr directive = strstr(commandLine, prefix);
+		cstr directive = FindCommandLinePrefix(commandLine, prefix);
 		if (directive == nullptr)
 		{
 			CopyString(buffer, capacity, defaultString);

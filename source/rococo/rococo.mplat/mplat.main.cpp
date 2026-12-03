@@ -266,6 +266,12 @@ Rococo::Strings::CLI::CommandLineOption cmdOptionTitle =
 	"Assigns a caption to the main window and other elements of the application"_fstring
 };
 
+Rococo::Strings::CLI::CommandLineOption cmdOptionContent =
+{
+	"-content:"_fstring,
+	"Overrides the content directory that would otherwise be found via content.indicator.txt. Accepts / or \\ slashes, with or without a trailing slash"_fstring
+};
+
 Rococo::Strings::CLI::CommandLineOption cmdOptionFontScale =
 {
 	"-font.scale"_fstring,
@@ -346,6 +352,7 @@ const Rococo::Strings::CLI::CommandLineOption* options[] =
 	&cmdOptionHelp,
 	&cmdOptionPIX,
 	&cmdOptionTitle,
+	&cmdOptionContent,
 	&cmdOptionFontScale,
 	&cmdOptionFontFaceName,
 	&cmdOptionDisableWindowsAssociationInDX11,
@@ -521,7 +528,7 @@ void GetMainWindowSpec(WindowSpec& ws, HINSTANCE hInstance, IConfigSupervisor& c
 void FormatMainWindowFont(LOGFONTA& font)
 {
 	font = { 0 };
-	Rococo::Strings::CLI::GetCommandLineArgument("font.facename:"_fstring, GetCommandLineA(), font.lfFaceName, LF_FACESIZE, "Consolas");
+	Rococo::Strings::CLI::GetCommandLineArgument("-font.facename:"_fstring, GetCommandLineA(), font.lfFaceName, LF_FACESIZE, "Consolas");
 	font.lfHeight = Rococo::Strings::CLI::GetClampedCommandLineOption(cmdOptionInt32_windowFontSize);
 }
 
@@ -588,6 +595,16 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 	AutoFree<IShaderOptionsSupervisor> shaderOptions = Construction::CreateShaderOptions();
 
 	AutoFree<IO::IOSSupervisor> os = IO::GetIOS();
+
+	char contentDir[MAX_PATH];
+	Rococo::Strings::CLI::GetCommandLineArgument("-content:"_fstring, GetCommandLineA(), contentDir, sizeof contentDir, "");
+	if (*contentDir)
+	{
+		WideFilePath wContentDir;
+		Assign(wContentDir, contentDir);
+		IO::SetContentDirectoryOverride(wContentDir);
+	}
+
 	AutoFree<IO::IInstallationSupervisor> installation = CreateInstallation(L"content.indicator.txt", *os);
 	AutoFree<IConfigSupervisor> config = CreateConfig();
 
