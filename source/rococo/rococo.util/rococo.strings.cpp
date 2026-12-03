@@ -147,6 +147,7 @@ namespace StringsAnon
 				va_list args;
 				va_start(args, format);
 				int nChars = SafeVFormat(internalBuffer.data() + startSize, sublen, format, args);
+				va_end(args);
 
 				if (nChars < 0 || nChars >= (sublen - 1))
 				{
@@ -286,15 +287,16 @@ namespace Rococo::Strings
 {
 	char ToHex(int32 c)
 	{
-		static const char* const digits = "01234567890ABCDEF";
+		static const char* const digits = "0123456789ABCDEF";
 		return digits[c & 0xF];
 	}
 
 	ROCOCO_API void AppendAsciiCode(StringBuilder& sb, char c)
 	{
 		char buf[3] = { 0,0,0 };
-		buf[0] = ToHex(c >> 16);
-		buf[1] = ToHex(c);
+		uint8 uc = (uint8)c;
+		buf[0] = ToHex(uc >> 4);
+		buf[1] = ToHex(uc);
 		sb << buf;
 	}
 
@@ -311,8 +313,10 @@ namespace Rococo::Strings
 			case '\r': sb << "&r"; break;
 			case '\n': sb << "&n"; break;
 			case '\t': sb << "&t"; break;
+			case '&': sb << "&&"; break;
+			case '"': sb << "&\""; break;
 			default:
-				if (c < 31 || c > 127)
+				if ((uint8)c < 32 || (uint8)c > 126)
 				{
 					sb << "&x";
 					AppendAsciiCode(sb, c);
@@ -438,6 +442,7 @@ namespace Rococo::Strings
 		va_list args;
 		va_start(args, format);
 		int count = SafeVFormat(path.buf, path.CAPACITY, format, args);
+		va_end(args);
 		if (count == -1)
 		{
 			Throw(0, "%s failed. Buffer length exceeded. Format String: %s", __ROCOCO_FUNCTION__, format);
@@ -450,6 +455,7 @@ namespace Rococo::Strings
 		va_list args;
 		va_start(args, format);
 		int count = SafeVFormat(path.buf, path.CAPACITY, format, args);
+		va_end(args);
 		if (count == -1)
 		{
 			Throw(0, "%s failed. Buffer length exceeded. Format String: %ls", __ROCOCO_FUNCTION__, format);
@@ -500,6 +506,12 @@ namespace Rococo::Strings
 	ROCOCO_API int ForEachOccurence(cr_substring text, cr_substring searchTerm, Rococo::Function<void(cr_substring match)> lambda)
 	{
 		int count = 0;
+
+		if (!searchTerm)
+		{
+			// An empty term matches everywhere without advancing, so it has no occurences
+			return 0;
+		}
 
 		Substring specimen = text;
 		for (;;)
@@ -677,11 +689,21 @@ namespace Rococo::Strings
 		if (!item) return;
 
 		auto len = Length(item);
-		char* stackbuffer = (char*)alloca(len + 1);
-		memcpy_s(stackbuffer, len + 1, item.start, len);
-		stackbuffer[len] = 0;
 
-		populator.Populate(stackbuffer);
+		// Short items are copied to the stack, long items to the heap, so that the stack size does not depend on the input
+		char stackbuffer[256];
+		std::vector<char> heapbuffer;
+		char* buffer = stackbuffer;
+		if (len >= sizeof stackbuffer)
+		{
+			heapbuffer.resize(len + 1);
+			buffer = heapbuffer.data();
+		}
+
+		memcpy(buffer, item.start, len);
+		buffer[len] = 0;
+
+		populator.Populate(buffer);
 	}
 
 	ROCOCO_API cstr ReverseFind(char c, cr_substring token)
@@ -797,10 +819,12 @@ namespace Rococo::Strings
 		va_start(args, format);
 
 #ifdef _WIN32
-		return vprintf_s(format, args);
+		int result = vprintf_s(format, args);
 #else
-		return vprintf(format, args);
+		int result = vprintf(format, args);
 #endif
+		va_end(args);
+		return result;
 	}
 
 #ifdef _WIN32
@@ -889,14 +913,18 @@ namespace Rococo::Strings
 	{
 		va_list args;
 		va_start(args, format);
-		return SafeVFormat(buffer, capacity, format, args);
+		int count = SafeVFormat(buffer, capacity, format, args);
+		va_end(args);
+		return count;
 	}
 
 	ROCOCO_API int SafeFormat(ROCOCO_WIDECHAR* buffer, size_t capacity, crwstr format, ...)
 	{
 		va_list args;
 		va_start(args, format);
-		return SafeVFormat(buffer, capacity, format, args);
+		int count = SafeVFormat(buffer, capacity, format, args);
+		va_end(args);
+		return count;
 	}
 
 	ROCOCO_API int SecureFormat(char* buffer, size_t capacity, const char* format, ...)
@@ -904,6 +932,7 @@ namespace Rococo::Strings
 		va_list args;
 		va_start(args, format);
 		int count = SafeVFormat(buffer, capacity, format, args);
+		va_end(args);
 		if (count == -1)
 		{
 			Throw(0, "SecureFormat failed. Buffer length exceeded. Format String: %s", format);
@@ -916,6 +945,7 @@ namespace Rococo::Strings
 		va_list args;
 		va_start(args, format);
 		int count = SafeVFormat(buffer, capacity, format, args);
+		va_end(args);
 		if (count == -1)
 		{
 			Throw(0, "SecureFormat failed. Buffer length exceeded. Format String: %ls", format);
@@ -931,9 +961,10 @@ namespace Rococo::Strings
 	ROCOCO_API void SplitString(const char* text, size_t length, IStringPopulator& onSubString, cstr delimiter)
 	{
 		if (length == 0) length = rlen(text);
-		size_t bytecount = sizeof(char) * (length + 1);
-		char* buf = (char*)_alloca(bytecount);
-		memcpy_s(buf, bytecount, text, bytecount);
+		// Heap copy, so that the stack size does not depend on the input. Only length chars are read, text[length] need not exist
+		std::vector<char> copy(length + 1);
+		char* buf = copy.data();
+		memcpy(buf, text, length);
 		buf[length] = 0;
 
 		char* next_token = nullptr;
@@ -1021,14 +1052,45 @@ namespace Rococo::Strings
 		return nullptr;
 	}
 
+	// Returns a pointer to the final dot of the filename, or nullptr if the filename has no dot. Dots in directory names are ignored
 	ROCOCO_API cstr GetFileExtension(cstr s)
 	{
-		return GetRightSubstringAfter(s, '.');
+		for (cstr q = GetFinalNull(s); q > s; )
+		{
+			--q;
+
+			if (*q == '/' || *q == '\\')
+			{
+				return nullptr;
+			}
+
+			if (*q == '.')
+			{
+				return q;
+			}
+		}
+
+		return nullptr;
 	}
 
 	ROCOCO_API crwstr GetFileExtension(crwstr s)
 	{
-		return GetRightSubstringAfter(s, L'.');
+		for (crwstr q = GetFinalNull(s); q > s; )
+		{
+			--q;
+
+			if (*q == L'/' || *q == L'\\')
+			{
+				return nullptr;
+			}
+
+			if (*q == L'.')
+			{
+				return q;
+			}
+		}
+
+		return nullptr;
 	}
 
 	ROCOCO_API bool Eq(const char* a, const char* b)
@@ -1045,6 +1107,10 @@ namespace Rococo::Strings
 	{
 		size_t len = strlen(suffix);
 		size_t lenBig = strlen(bigString);
+		if (len > lenBig)
+		{
+			return false;
+		}
 		const char* t = bigString + lenBig - len;
 		return Eq(suffix, t);
 	}
@@ -1053,6 +1119,10 @@ namespace Rococo::Strings
 	{
 		size_t len = strlen(suffix);
 		size_t lenBig = bigString.length;
+		if (len > lenBig)
+		{
+			return false;
+		}
 		const char* t = bigString + lenBig - len;
 		return Eq(suffix, t);
 	}
@@ -1061,6 +1131,10 @@ namespace Rococo::Strings
 	{
 		size_t len = strlen(suffix);
 		size_t lenBig = strlen(bigString);
+		if (len > lenBig)
+		{
+			return false;
+		}
 		const char* t = bigString + lenBig - len;
 
 #ifdef _WIN32
@@ -1106,6 +1180,7 @@ namespace Rococo::Strings
 		va_list args;
 		va_start(args, format);
 		int charsCopied = SafeVFormat(buffer + ulen, capacity - ulen, format, args);
+		va_end(args);
 		if (charsCopied > 0)
 		{
 			length += charsCopied;
@@ -1440,8 +1515,11 @@ namespace Rococo::Strings
 
 		int distance = toupper(source[lenSrc - 1]) == toupper(target[lenTarget - 1]) ? 0 : 1;
 
-		char* sourcePrefix = (char*)alloca(lenSrc);
-		char* targetPrefix = (char*)alloca(lenTarget);
+		// Heap copies, the recursion depth is already lenSrc + lenTarget frames, so the frames should not grow with the input too
+		std::vector<char> sourcePrefixBuffer(lenSrc);
+		std::vector<char> targetPrefixBuffer(lenTarget);
+		char* sourcePrefix = sourcePrefixBuffer.data();
+		char* targetPrefix = targetPrefixBuffer.data();
 
 		memcpy(sourcePrefix, source, lenSrc - 1);
 		memcpy(targetPrefix, target, lenTarget - 1);

@@ -105,7 +105,7 @@ namespace Rococo
 
 		~AutoHKEY()
 		{
-			if (!hKey)
+			if (hKey)
 			{
 				RegCloseKey(hKey);
 			}
@@ -474,7 +474,9 @@ namespace Rococo
 					LARGE_INTEGER len;
 					if (!GetFileSizeEx(hFile, &len))
 					{
-						Throw(GetLastError(), "Error computing file size: %ls\n", sysPath);
+						DWORD err = GetLastError();
+						CloseHandle(hFile);
+						Throw(err, "Error computing file size: %ls\n", sysPath);
 					}
 
 					length = len.QuadPart;
@@ -497,6 +499,11 @@ namespace Rococo
 
 				~Win32ROBinMapping()
 				{
+					if (pMem != NULL)
+					{
+						UnmapViewOfFile(pMem);
+					}
+
 					if (hMap != NULL)
 					{
 						CloseHandle(hMap);
@@ -552,7 +559,7 @@ namespace Rococo
 			HRESULT hr = PathCchCanonicalizeEx(OUT out.buf, WideFilePath::CAPACITY, in, PATHCCH_NONE);
 			if FAILED(hr)
 			{
-				Throw(hr, "Failed to normalize path for %ls", path.buf);
+				Throw(hr, "Failed to normalize path for %s", path.buf);
 			}
 
 			Assign(path, out);
@@ -803,6 +810,8 @@ namespace
 			}
 			else
 			{
+				// Placement new constructed this object, so run the destructor (DeleteCriticalSection) before freeing the memory
+				this->~CriticalSection();
 				free(this);
 			}
 		}
@@ -917,6 +926,8 @@ namespace Rococo::OS
 		BOOL status = CreateProcessW(executable, commandLine.data(), NULL, NULL, FALSE, 0, NULL, NULL, &info, &pInfo);
 		if (status)
 		{
+			// Only the process handle is kept
+			CloseHandle(pInfo.hThread);
 			processes.push_back(pInfo);
 
 			if (processes.size() == 1)
@@ -934,7 +945,8 @@ namespace Rococo::OS
 		auto result = (INT_PTR)ShellExecuteW(hMsgSink, L"open", executable, commandLine, NULL, SW_SHOW);
 		if (result < 32)
 		{
-			Throw(GetLastError(), "Error spawning [%s: '%s']", __ROCOCO_FUNCTION__, executable, commandLine);
+			// ShellExecute returns its error code as the result, it does not set the last error
+			Throw((int)result, "%s: error spawning '%ls' '%ls'", __ROCOCO_FUNCTION__, executable, commandLine ? commandLine : L"");
 		}
 	}
 
@@ -1013,6 +1025,10 @@ namespace Rococo::OS
 		else
 		{
 			void* buffer = malloc(sizeof CriticalSection);
+			if (!buffer)
+			{
+				Throw(0, "%s: insufficient memory", __ROCOCO_FUNCTION__);
+			}
 			return new (buffer) CriticalSection(src);
 		}
 	}
@@ -1038,8 +1054,12 @@ namespace Rococo::OS
 			{
 				Resume();
 				isRunning = false;
-				QueueUserAPC(WakeUp, (HANDLE)hThread, 0);
-				WaitForSingleObject((HANDLE)hThread, INFINITE);
+				if (hThread)
+				{
+					QueueUserAPC(WakeUp, (HANDLE)hThread, 0);
+					WaitForSingleObject((HANDLE)hThread, INFINITE);
+					CloseHandle((HANDLE)hThread);
+				}
 				DeleteCriticalSection(&sync);
 			}
 
@@ -1122,15 +1142,29 @@ namespace Rococo::OS
 				catch (IException& ex)
 				{
 					c->supervisor->threadErrorMessage = ex.Message();
-					c->supervisor->threadErrorRaised = true;
 					c->supervisor->threadErrorCode = ex.ErrorCode();
+					c->supervisor->threadErrorRaised = true;
 					return ex.ErrorCode();
+				}
+				catch (...)
+				{
+					// Any other exception escaping the thread procedure would terminate the process
+					c->supervisor->threadErrorMessage = "Unhandled exception in thread job. Not an IException";
+					c->supervisor->threadErrorCode = -1;
+					c->supervisor->threadErrorRaised = true;
+					return (uint32)-1;
 				}
 			}
 		};
 
 		supervisor->context = { job, supervisor };
 		supervisor->hThread = _beginthreadex(nullptr, stacksize, ANON::ThreadProc, &supervisor->context, CREATE_SUSPENDED, &supervisor->id);
+		if (supervisor->hThread == 0)
+		{
+			int err = errno;
+			supervisor->Free();
+			Throw(err, "%s: _beginthreadex failed", __ROCOCO_FUNCTION__);
+		}
 		return supervisor;
 	}
 
@@ -1163,6 +1197,7 @@ namespace Rococo::OS
 		va_start(arglist, format);
 		char line[4096];
 		SafeVFormat(line, sizeof(line), format, arglist);
+		va_end(arglist);
 		ThreadErrorDesc desc;
 		desc.errorCode = errorCode;
 		desc.message = line;
@@ -1241,7 +1276,7 @@ namespace Rococo::OS
 		Time::ticks count = Time::TickCount();
 		Time::ticks target = count + (Time::TickHz() * milliseconds / 1000);
 
-		while (target < Time::TickCount())
+		while (Time::TickCount() < target)
 		{
 			MsgWaitForMultipleObjects(0, nullptr, FALSE, 25, QS_ALLINPUT);
 
@@ -1866,7 +1901,7 @@ namespace WIN32_ANON
 			IO::ToUnixPath(pingRoot.buf);
 			if (pingRoot[len - 1] != '/')
 			{
-				Throw(0, "Installation::Macro(..., pingFolder): %s did not end with slash '/' character");
+				Throw(0, "Installation::Macro(..., pingFolder): %s did not end with slash '/' character", pingFolder);
 			}
 
 			auto i = macroToSubdir.find(name);
@@ -1951,7 +1986,10 @@ namespace WIN32_ANON
 				CloseHandle(HANDLE(hThread));
 			}
 
-			CloseHandle(hMonitorDirectory);
+			if (hMonitorDirectory != INVALID_HANDLE_VALUE)
+			{
+				CloseHandle(hMonitorDirectory);
+			}
 		}
 
 		void Free() override
@@ -2026,13 +2064,13 @@ namespace WIN32_ANON
 			{
 				if (i->Action == FILE_ACTION_MODIFIED)
 				{
-					size_t nChars = info.FileNameLength >> 1;
+					size_t nChars = i->FileNameLength >> 1;
 					if (nChars < _MAX_PATH - 1)
 					{
 						WideFilePath nullTerminatedFilename;
 						for (DWORD j = 0; j < nChars; ++j)
 						{
-							nullTerminatedFilename.buf[j] = info.FileName[j];
+							nullTerminatedFilename.buf[j] = i->FileName[j];
 						}
 						nullTerminatedFilename.buf[nChars] = 0;
 
@@ -2062,20 +2100,45 @@ namespace WIN32_ANON
 				DWORD bytesReturned = 0;
 				HANDLE hMonitorDirectory = 0;
 				int exitCode = 0;
+				bool isPending = false; // True while a ReadDirectoryChangesW call may still write into raw and ovl
 
-				void OnScan()
+				void OnScan(DWORD dwErrorCode, DWORD dwNumberOfBytesTransfered)
 				{
-					auto& info = *(FILE_NOTIFY_INFORMATION*)raw.data();
-					os->OnScan(info);
+					isPending = false;
+
+					if (dwErrorCode == ERROR_OPERATION_ABORTED || !os->isRunning)
+					{
+						// Cancelled on shutdown
+						return;
+					}
+
+					if (dwErrorCode != NO_ERROR)
+					{
+						exitCode = (int) dwErrorCode;
+						return;
+					}
+
+					// Zero bytes means the notifications overflowed the buffer, so there is nothing to parse
+					if (dwNumberOfBytesTransfered != 0)
+					{
+						try
+						{
+							auto& info = *(FILE_NOTIFY_INFORMATION*)raw.data();
+							os->OnScan(info);
+						}
+						catch (...)
+						{
+							// An exception must not unwind through the completion routine. The notification is dropped
+						}
+					}
+
 					exitCode = QueueScan();
 				}
 
 				static void WINAPI OnScan(DWORD dwErrorCode, DWORD dwNumberOfBytesTransfered, LPOVERLAPPED lpOverlapped)
 				{
-					UNUSED(dwErrorCode);
-					UNUSED(dwNumberOfBytesTransfered);
 					Context* This = (Context*)lpOverlapped->hEvent;
-					This->OnScan();
+					This->OnScan(dwErrorCode, dwNumberOfBytesTransfered);
 				}
 
 				int QueueScan()
@@ -2087,6 +2150,7 @@ namespace WIN32_ANON
 					}
 					else
 					{
+						isPending = true;
 						return NO_ERROR;
 					}
 				}
@@ -2109,6 +2173,16 @@ namespace WIN32_ANON
 				SleepEx(INFINITE, TRUE);
 			}
 
+			if (c.isPending)
+			{
+				// The context is on this stack, so the pending read must complete before we return. Its completion routine runs in an alertable wait
+				CancelIoEx(hMonitorDirectory, &c.ovl);
+				while (c.isPending)
+				{
+					SleepEx(100, TRUE);
+				}
+			}
+
 			return c.exitCode;
 		}
 
@@ -2125,12 +2199,12 @@ namespace WIN32_ANON
 				Throw(0, "%s: [absPath] must end with '\\'", __ROCOCO_FUNCTION__);
 			}
 
-			monitorDirectoryRoot = absPath;
-
 			if (isRunning || hMonitorDirectory != INVALID_HANDLE_VALUE)
 			{
 				Throw(0, "A directory is already being monitored");
 			}
+
+			monitorDirectoryRoot = absPath;
 
 			DWORD shareFlags = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 			hMonitorDirectory = CreateFileW(absPath, GENERIC_READ, shareFlags, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
@@ -2141,6 +2215,14 @@ namespace WIN32_ANON
 
 			isRunning = true;
 			hThread = _beginthreadex(nullptr, 65536, thread_monitor_directory, this, 0, &threadId);
+			if (hThread == 0)
+			{
+				int err = errno;
+				isRunning = false;
+				CloseHandle(hMonitorDirectory);
+				hMonitorDirectory = INVALID_HANDLE_VALUE;
+				Throw(err, "%s: _beginthreadex failed", __ROCOCO_FUNCTION__);
+			}
 		}
 
 		bool IsFileExistant(cstr absPath) const override
@@ -2189,7 +2271,10 @@ namespace WIN32_ANON
 			if (hFile == INVALID_HANDLE_VALUE) Throw(HRESULT_FROM_WIN32(GetLastError()), "Win32OS::LoadResource failed: Error opening file %ls", absPath);
 
 			LARGE_INTEGER len;
-			GetFileSizeEx(hFile, &len);
+			if (!GetFileSizeEx(hFile, &len))
+			{
+				Throw(HRESULT_FROM_WIN32(GetLastError()), "Win32OS::LoadResource failed: Cannot determine the size of %ls", absPath);
+			}
 
 			if (len.QuadPart == 0)
 			{
@@ -2198,7 +2283,7 @@ namespace WIN32_ANON
 
 			if (maxFileLength > 0 && len.QuadPart > maxFileLength)
 			{
-				Throw(0, "Win32OS::LoadResource failed: File <%s> was too large at over %lld bytes", absPath, maxFileLength);
+				Throw(0, "Win32OS::LoadResource failed: File <%ls> was too large at over %lld bytes", absPath, maxFileLength);
 			}
 
 			buffer.Resize(len.QuadPart + 1); // This gives us space for a nul terminating character
@@ -2216,12 +2301,12 @@ namespace WIN32_ANON
 				DWORD bytesRead = 0;
 				if (!ReadFile(hFile, data + offset, chunk, &bytesRead, nullptr))
 				{
-					Throw(HRESULT_FROM_WIN32(GetLastError()), "Error reading file <%s>", absPath);
+					Throw(HRESULT_FROM_WIN32(GetLastError()), "Error reading file <%ls>", absPath);
 				}
 
 				if (bytesRead != chunk)
 				{
-					Throw(0, "Win32OS::LoadResource: Error reading file <%s>. Failed to read chunk", absPath);
+					Throw(0, "Win32OS::LoadResource: Error reading file <%ls>. Failed to read chunk", absPath);
 				}
 
 				offset += (ptrdiff_t)chunk;
@@ -2240,40 +2325,42 @@ namespace WIN32_ANON
 				return false;
 			}
 
-			try
+			LARGE_INTEGER len;
+			if (!GetFileSizeEx(hFile, &len))
 			{
-				LARGE_INTEGER len;
-				if (!GetFileSizeEx(hFile, &len))
+				sysErrorCode = (ErrorCode)HRESULT_FROM_WIN32(GetLastError());
+				return false;
+			}
+
+			// Thrown for read failures, which are reported through sysErrorCode. Exceptions thrown by the callback propagate to the caller with their message intact
+			struct LoadError : IException
+			{
+				int code;
+
+				LoadError(int _code) : code(_code)
 				{
 
 				}
 
-				cb.OnFileOpen(len.QuadPart);
-
-				struct LoadError : IException
+				cstr Message() const override
 				{
-					int code;
+					return __ROCOCO_FUNCTION__;
+				}
 
-					LoadError(int _code) : code(_code)
-					{
+				int32 ErrorCode() const override
+				{
+					return (int32)code;
+				}
 
-					}
+				Debugging::IStackFrameEnumerator* StackFrames() override
+				{
+					return nullptr;
+				}
+			};
 
-					cstr Message() const override
-					{
-						return __ROCOCO_FUNCTION__;
-					}
-
-					int32 ErrorCode() const override
-					{
-						return (int32)code;
-					}
-
-					Debugging::IStackFrameEnumerator* StackFrames() override
-					{
-						return nullptr;
-					}
-				};
+			try
+			{
+				cb.OnFileOpen(len.QuadPart);
 
 				struct Reader : ILoadEventReader
 				{
@@ -2298,7 +2385,7 @@ namespace WIN32_ANON
 
 				return true;
 			}
-			catch (IException& ex)
+			catch (LoadError& ex)
 			{
 				sysErrorCode = (ErrorCode)ex.ErrorCode();
 				return false;
@@ -2311,7 +2398,10 @@ namespace WIN32_ANON
 			if (hFile == INVALID_HANDLE_VALUE) Throw(HRESULT_FROM_WIN32(GetLastError()), "Win32OS::LoadResource failed: Error opening file %ls", absPath);
 
 			LARGE_INTEGER len;
-			GetFileSizeEx(hFile, &len);
+			if (!GetFileSizeEx(hFile, &len))
+			{
+				Throw(HRESULT_FROM_WIN32(GetLastError()), "Win32OS::LoadResource failed: Cannot determine the size of %ls", absPath);
+			}
 
 			cb.OnFileOpen(len.QuadPart);
 
@@ -2327,7 +2417,7 @@ namespace WIN32_ANON
 					DWORD bytesReadAPI;
 					if (!ReadFile(hFile, buffer, capacity, &bytesReadAPI, nullptr))
 					{
-						Throw(HRESULT_FROM_WIN32(GetLastError()), "Error reading file <%s>", absPath);
+						Throw(HRESULT_FROM_WIN32(GetLastError()), "Error reading file <%ls>", absPath);
 					}
 
 					bytesRead = bytesReadAPI;
@@ -2510,6 +2600,7 @@ namespace Rococo::OS
 		va_start(arglist, format);
 		char line[4096];
 		SafeVFormat(line, sizeof(line), format, arglist);
+		va_end(arglist);
 		OutputDebugStringA(line);
 #else
 		UNUSED(format);
@@ -2636,7 +2727,7 @@ namespace Rococo::IO
 
 		if (StrStrW(subdirectory, L"%") != nullptr)
 		{
-			Throw(0, "%s: subdirectory %ls contained an illegal character '%'", __ROCOCO_FUNCTION__, subdirectory);
+			Throw(0, "%s: subdirectory %ls contained an illegal character '%%'", __ROCOCO_FUNCTION__, subdirectory);
 		}
 
 		if (StrStrW(subdirectory, L"$") != nullptr)
@@ -2649,24 +2740,26 @@ namespace Rococo::IO
 			Throw(0, "%s: subdirectory %ls must not begin with a slash character '\\'", __ROCOCO_FUNCTION__, subdirectory);
 		}
 
-		PWSTR path;
+		PWSTR path = nullptr;
 		HRESULT hr = SHGetKnownFolderPath(FOLDERID_Documents, 0, NULL, &path);
 		if (FAILED(hr) || path == nullptr)
 		{
+			CoTaskMemFree(path);
 			Throw(hr, "Failed to identify user documents folder. Win32 issue?");
 		}
 
-		std::vector<wchar_t> fullPath;
-		fullPath.resize(wcslen(path) + 2 + wcslen(subdirectory));
-		wnsprintfW(fullPath.data(), MAX_PATH, L"%ws\\%ws", path, subdirectory);
+		// The path is copied so that the shell's memory can be freed before anything can throw
+		std::wstring fullPath = path;
+		CoTaskMemFree(path);
+		fullPath += L"\\";
+		fullPath += subdirectory;
 
-		int len = wnsprintfW(fullPath.data(), MAX_PATH, L"%s\\%s", path, subdirectory);
-		if (len >= MAX_PATH)
+		if (fullPath.size() >= MAX_PATH)
 		{
-			Throw(hr, "%s: path too long: %ls", __ROCOCO_FUNCTION__, fullPath.data());
+			Throw(0, "%s: path too long: %ls", __ROCOCO_FUNCTION__, fullPath.c_str());
 		}
 
-		if (!CreateDirectoryW(fullPath.data(), nullptr))
+		if (!CreateDirectoryW(fullPath.c_str(), nullptr))
 		{
 			hr = GetLastError();
 			if (hr == ERROR_ALREADY_EXISTS)
@@ -2674,7 +2767,7 @@ namespace Rococo::IO
 				// We ensured the directory exists
 				return;
 			}
-			Throw(hr, "%s: could not create subdirectory %ls", __ROCOCO_FUNCTION__, fullPath.data());
+			Throw(hr, "%s: could not create subdirectory %ls", __ROCOCO_FUNCTION__, fullPath.c_str());
 		}
 	}
 
@@ -2693,8 +2786,9 @@ namespace Rococo::IO
 
 			try
 			{
+				// Sized for path + '\\' + relativePath + nul, so nothing is truncated
 				absPath.resize(wcslen(path) + 2 + wcslen(relativePath));
-				wnsprintfW(absPath.data(), MAX_PATH, L"%ls\\%ls", path, relativePath);
+				wnsprintfW(absPath.data(), (int)absPath.size(), L"%ls\\%ls", path, relativePath);
 				CoTaskMemFree(path);
 			}
 			catch (...)
@@ -2705,8 +2799,8 @@ namespace Rococo::IO
 		}
 		break;
 		case TargetDirectory_Root:
-			absPath.resize(MAX_PATH);
-			memcpy(absPath.data(), relativePath, wcslen(relativePath) * sizeof(wchar_t) + 2);
+			// Copy including the nul terminator. The vector is sized to the path, so long paths do not overflow it
+			absPath.assign(relativePath, relativePath + wcslen(relativePath) + 1);
 			break;
 		default:
 			Throw(0, "Rococo::IO::SaveAsciiTextFile(... %ls): Unrecognized target directory", relativePath);
@@ -2760,7 +2854,8 @@ namespace Rococo::IO
 
 		if (!onLoad.match)
 		{
-			SaveAsciiTextFile(target, fullPath.data(), text);
+			// SaveAsciiTextFile resolves the target directory itself, so it takes the original filename, not fullPath
+			SaveAsciiTextFile(target, filename, text);
 		}
 
 		return onLoad.match;
@@ -2893,7 +2988,7 @@ namespace Rococo::IO
 			try
 			{
 				fullPath.resize(wcslen(path) + 2 + wcslen(filename));
-				wnsprintfW(fullPath.data(), MAX_PATH, L"%ls\\%ls", path, filename);
+				wnsprintfW(fullPath.data(), (int)fullPath.size(), L"%ls\\%ls", path, filename);
 				CoTaskMemFree(path);
 			}
 			catch (...)
@@ -2931,14 +3026,30 @@ namespace Rococo::IO
 		SaveAsciiTextFile(target, wPath, text);
 	}
 
+	// Returns the user documents folder. The caller must CoTaskMemFree the result
+	static wchar_t* GetUserDocumentsPath(cstr function)
+	{
+		wchar_t* userDocPath = nullptr;
+		HRESULT hr = SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &userDocPath);
+		if (FAILED(hr) || userDocPath == nullptr)
+		{
+			CoTaskMemFree(userDocPath);
+			Throw(hr, "%s: Failed to identify user documents folder", function);
+		}
+		return userDocPath;
+	}
+
 	ROCOCO_API void GetUserPath(wchar_t* fullpath, size_t capacity, cstr shortname)
 	{
-		wchar_t* userDocPath;
-		SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &userDocPath);
+		wchar_t* userDocPath = GetUserDocumentsPath(__ROCOCO_FUNCTION__);
 
 		size_t nChars = wcslen(userDocPath) + 2 + strlen(shortname);
 
-		if (nChars > capacity) Throw(0, "Rococo::IO::GetUserPath -> Insufficient capacity in result buffer");
+		if (nChars > capacity)
+		{
+			CoTaskMemFree(userDocPath);
+			Throw(0, "Rococo::IO::GetUserPath -> Insufficient capacity in result buffer");
+		}
 
 		_snwprintf_s(fullpath, capacity, capacity, L"%ls\\%hs", userDocPath, shortname);
 
@@ -2947,13 +3058,13 @@ namespace Rococo::IO
 
 	ROCOCO_API void DeleteUserFile(cstr filename)
 	{
-		wchar_t* userDocPath;
-		SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &userDocPath);
+		wchar_t* userDocPath = GetUserDocumentsPath(__ROCOCO_FUNCTION__);
 
+		// Heap, so that the stack size does not depend on the input
 		size_t nChars = wcslen(userDocPath) + 2 + strlen(filename);
-		size_t sizeOfBuffer = sizeof(wchar_t) * nChars;
-		wchar_t* fullPath = (wchar_t*)alloca(sizeOfBuffer);
-		_snwprintf_s(fullPath, nChars, nChars, L"%ls\\%hs", userDocPath, filename);
+		std::vector<wchar_t> fullPathBuffer(nChars);
+		wchar_t* fullPath = fullPathBuffer.data();
+		_snwprintf_s(fullPath, nChars, _TRUNCATE, L"%ls\\%hs", userDocPath, filename);
 		CoTaskMemFree(userDocPath);
 
 		BOOL success = DeleteFileW(fullPath);
@@ -2966,13 +3077,13 @@ namespace Rococo::IO
 
 	ROCOCO_API void SaveUserFile(cstr filename, cstr s)
 	{
-		wchar_t* userDocPath;
-		SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &userDocPath);
+		wchar_t* userDocPath = GetUserDocumentsPath(__ROCOCO_FUNCTION__);
 
+		// Heap, so that the stack size does not depend on the input
 		size_t nChars = wcslen(userDocPath) + 2 + strlen(filename);
-		size_t sizeOfBuffer = sizeof(wchar_t) * nChars;
-		wchar_t* fullPath = (wchar_t*)alloca(sizeOfBuffer);
-		_snwprintf_s(fullPath, nChars, nChars, L"%ls\\%hs", userDocPath, filename);
+		std::vector<wchar_t> fullPathBuffer(nChars);
+		wchar_t* fullPath = fullPathBuffer.data();
+		_snwprintf_s(fullPath, nChars, _TRUNCATE, L"%ls\\%hs", userDocPath, filename);
 		CoTaskMemFree(userDocPath);
 
 		HANDLE hFile = CreateFileW(fullPath, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -3404,10 +3515,11 @@ namespace Rococo::IO
 
 			if (hSearch == INVALID_HANDLE_VALUE)
 			{
-				HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
-				if (hr != ERROR_FILE_NOT_FOUND)
+				// GetLastError is a Win32 code, compare it before converting it to an HRESULT
+				DWORD err = GetLastError();
+				if (err != ERROR_FILE_NOT_FOUND)
 				{
-					Throw(hr, "%s: %ls\n", __ROCOCO_FUNCTION__, fullSearchFilter);
+					Throw(HRESULT_FROM_WIN32(err), "%s: %ls\n", __ROCOCO_FUNCTION__, fullSearchFilter);
 				}
 				return;
 			}
@@ -3415,6 +3527,12 @@ namespace Rococo::IO
 
 		void RouteSearchResults(crwstr root, IEventCallback<FileItemData>& onFile, void* containerContext, bool recurse)
 		{
+			if (hSearch == INVALID_HANDLE_VALUE)
+			{
+				// Nothing matched the filter, so rootFindData was never filled in
+				return;
+			}
+
 			if (root == nullptr)
 			{
 				root = rootDirectory;
@@ -3488,10 +3606,11 @@ namespace Rococo::IO
 
 			if (hSearch == INVALID_HANDLE_VALUE)
 			{
-				HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
-				if (hr != ERROR_FILE_NOT_FOUND)
+				// GetLastError is a Win32 code, compare it before converting it to an HRESULT
+				DWORD err = GetLastError();
+				if (err != ERROR_FILE_NOT_FOUND)
 				{
-					Throw(hr, "%s: %ls\n", __ROCOCO_FUNCTION__, fullSearchFilter);
+					Throw(HRESULT_FROM_WIN32(err), "%s: %ls\n", __ROCOCO_FUNCTION__, fullSearchFilter);
 				}
 				return;
 			}
@@ -3514,6 +3633,7 @@ namespace Rococo::IO
 					U8FileItemData u8Context;
 					u8Context.containerContext = itemW.containerContext;
 					u8Context.containerRelRoot = u8ContainerRelRoot;
+					u8Context.itemRelContainer = u8ItemRelContainer;
 					u8Context.fullPath = u8FullPath;
 					u8Context.isDirectory = itemW.isDirectory;
 					u8Context.outContext = itemW.outContext;
@@ -3523,6 +3643,12 @@ namespace Rococo::IO
 				}
 			} onFile;
 			onFile.onFileU8 = &onFileU8;
+
+			if (hSearch == INVALID_HANDLE_VALUE)
+			{
+				// Nothing matched the filter, so rootFindData was never filled in
+				return;
+			}
 
 			if (root == nullptr)
 			{
@@ -3726,7 +3852,13 @@ namespace Rococo::IO
 
 			if (maxLength != 0 && len.QuadPart >= (LONGLONG)maxLength)
 			{
-				Throw(GetLastError(), "LoadBinaryFile: File too large - length must be less than %llu bytes.\n%ls", filename);
+				Throw(0, "LoadBinaryFile: File too large - length must be less than %llu bytes.\n%ls", maxLength, filename);
+			}
+
+			if (len.QuadPart >= (LONGLONG) 2_gigabytes)
+			{
+				// ReadBuffer takes a DWORD, so with no maxLength a larger file would be read only in part
+				Throw(0, "LoadBinaryFile: File too large - length must be less than 2 gigabytes.\n%ls", filename);
 			}
 
 			uint8* startOfBuffer = loader.LockWriter(len.QuadPart);
@@ -3740,6 +3872,11 @@ namespace Rococo::IO
 			{
 				loader.Unlock();
 				Throw(ex.ErrorCode(), "IBinaryFileLoader: %s.\n%ls", ex.Message(), filename);
+			}
+			catch (...)
+			{
+				loader.Unlock();
+				throw;
 			}
 
 		} // File is no longer locked
@@ -3807,7 +3944,7 @@ namespace Rococo::IO
 
 		if (len.QuadPart >= (int64)capacity)
 		{
-			Throw(GetLastError(), "LoadAsciiTextFile: File too large - length must be less than %llu bytes.\n%ls", filename, capacity);
+			Throw(0, "LoadAsciiTextFile: File too large - length must be less than %llu bytes.\n%ls", (unsigned long long)capacity, filename);
 		}
 
 		try
@@ -4185,7 +4322,8 @@ namespace Rococo::Debugging
 
 			if (SymGetSymFromAddr(hProcess, frame.AddrPC.Offset, NULL, symbol))
 			{
-				Strings::SafeFormat(functionName, symbol->Name, _TRUNCATE);
+				// Copy, not format. Symbol names such as operator% are not format strings
+				strncpy_s(functionName, symbol->Name, _TRUNCATE);
 			}
 
 			DWORD  offset = 0;
@@ -4354,6 +4492,12 @@ namespace Rococo::Windows
 		{
 			// Assume a windows stanard wheel, in which deltas are in units of 120
 			wheelDelta = wheelDelta / 120;
+		}
+
+		if (scrollByPage)
+		{
+			// WHEEL_PAGESCROLL is UINT_MAX, which as an int32 is -1, so multiplying by it would flip the direction. Return the number of pages
+			return wheelDelta;
 		}
 
 		return wheelDelta * (int32)scrollLines;
@@ -4540,9 +4684,13 @@ namespace Rococo::Debugging
 
 		char output[1024];
 		int len = Strings::SafeVFormat(output, sizeof output, format, args);
+		va_end(args);
 		OutputDebugStringA(output);
 
+		// The formatting consumed args, so start a new list for the second use
+		va_start(args, format);
 		vprintf_s(format, args);
+		va_end(args);
 
 		return len;
 	}

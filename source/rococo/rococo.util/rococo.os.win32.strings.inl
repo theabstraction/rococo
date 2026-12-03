@@ -11,6 +11,7 @@ namespace Rococo::Strings
 		va_list args;
 		va_start(args, format);
 		int len = SafeVFormat(message, sizeof message, format, args);
+		va_end(args);
 
 		OutputDebugStringA(message);
 
@@ -21,9 +22,10 @@ namespace Rococo::Strings
 
 	ROCOCO_API int SafeVFormat(ROCOCO_WIDECHAR* buffer, size_t capacity, crwstr format, va_list args)
 	{
-		int count = _vsnwprintf_s(buffer, capacity, capacity, format, args);
+		// _TRUNCATE: output that does not fit is truncated and -1 returned. Passing capacity as the count instead would invoke the invalid parameter handler, which aborts by default
+		int count = _vsnwprintf_s(buffer, capacity, _TRUNCATE, format, args);
 
-		if (count >= capacity)
+		if (count < 0 || (size_t) count >= capacity)
 		{
 			return -1;
 		}
@@ -46,6 +48,10 @@ namespace Rococo::Strings
 	{
 		size_t len = wcslen(suffix);
 		size_t lenBig = wcslen(bigString);
+		if (len > lenBig)
+		{
+			return false;
+		}
 		crwstr t = bigString + lenBig - len;
 		return Eq(suffix, t);
 	}

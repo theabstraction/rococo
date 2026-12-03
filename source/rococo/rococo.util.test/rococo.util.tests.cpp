@@ -1,0 +1,858 @@
+// rococo.util tests. Run with no arguments to run every test in order, or with a test name to run just that test.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <rococo.types.h>
+#include <rococo.debugging.h>
+#include <rococo.os.h>
+#include <rococo.strings.h>
+#include <rococo.parse.h>
+#include <rococo.reflector.h>
+#include <rococo.io.h>
+#include <rococo.events.h>
+#include <rococo.allocators.h>
+#include <rococo.functional.h>
+#include <sexy.types.h>
+#include <stdio.h>
+#include <string.h>
+#include <malloc.h>
+#include <new>
+#include <limits>
+#include <vector>
+#include <string>
+
+using namespace Rococo;
+using namespace Rococo::Strings;
+
+static void validateEq(cstr a, cstr b, cstr function, int line)
+{
+	if (a == nullptr && b == nullptr)
+	{
+		return;
+	}
+
+	if (a == nullptr || b == nullptr || !Eq(a, b))
+	{
+		Throw(0, "\t%s #%d: Validation failure. LHS(%s) != RHS(%s)", function, line, a ? a : "<null>", b ? b : "<null>");
+	}
+}
+
+#define ValidateEq(a, b) validateEq(a, b, __ROCOCO_FUNCTION__, __LINE__);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Tests for the rococo.util review fixes. Each throws an IException on failure.
+// ---------------------------------------------------------------------------------------------------------------------
+
+namespace Rococo::Parse
+{
+	ROCOCO_API bool IsDecimal(cstr x);
+}
+
+namespace Rococo::Windows
+{
+	ROCOCO_API int32 WheelDeltaToScrollLines(int32 wheelDelta, bool& scrollByPage);
+}
+
+#define CHECK(condition) if (!(condition)) Throw(0, "\t%s #%d: Check failed: %s", __ROCOCO_FUNCTION__, __LINE__, #condition);
+
+template<class LAMBDA> bool Throws(LAMBDA lambda)
+{
+	try
+	{
+		lambda();
+	}
+	catch (IException&)
+	{
+		return true;
+	}
+
+	return false;
+}
+
+template<class LAMBDA> HString ThrownMessage(LAMBDA lambda)
+{
+	try
+	{
+		lambda();
+	}
+	catch (IException& ex)
+	{
+		return HString(ex.Message());
+	}
+
+	return HString("<nothing thrown>");
+}
+
+void EndsWithDoesNotReadBeforeTheString()
+{
+	// The bytes before the string spell the suffix. Reading before the string would see them and report a match
+	char block[] = "ab";
+	cstr b = block + 1;
+	CHECK(!EndsWith(b, "ab"));
+	CHECK(!EndsWithI(b, "AB"));
+	CHECK(!EndsWith(fstring{ b, 1 }, "ab"));
+
+	wchar_t wblock[] = L"ab";
+	CHECK(!EndsWith(wblock + 1, L"ab"));
+
+	CHECK(EndsWith("image.png", ".png"));
+	CHECK(EndsWith("b", "b"));
+	CHECK(!EndsWith("a", ".png"));
+	CHECK(EndsWith(L"image.png", L".png"));
+	CHECK(EndsWithI("IMAGE.PNG", ".png"));
+}
+
+void AppendAsciiCodeWritesTwoHexDigits()
+{
+	char buf[16];
+	{
+		StackStringBuilder sb(buf, sizeof buf);
+		AppendAsciiCode(sb, (char)0x0B);
+		ValidateEq(buf, "0B");
+	}
+	{
+		StackStringBuilder sb(buf, sizeof buf);
+		AppendAsciiCode(sb, (char)0x7F);
+		ValidateEq(buf, "7F");
+	}
+	{
+		StackStringBuilder sb(buf, sizeof buf);
+		AppendAsciiCode(sb, (char)(unsigned char)0xE9);
+		ValidateEq(buf, "E9");
+	}
+	{
+		StackStringBuilder sb(buf, sizeof buf);
+		AppendAsciiCode(sb, (char)0x1A);
+		ValidateEq(buf, "1A");
+	}
+}
+
+void AppendEscapedSexyStringEscapesControlsAmpersandAndQuote()
+{
+	char buf[64];
+	StackStringBuilder sb(buf, sizeof buf);
+	AppendEscapedSexyString(sb, "a\x1F" "b\x7F" "c&d\"e\n");
+	// The sexy parser reads &x as two hex digits, && as & and &" as "
+	ValidateEq(buf, "a&x1Fb&x7Fc&&d&\"e&n");
+}
+
+void TryParseDecimalNegativeWithLeadingZeros()
+{
+	using namespace Rococo::Parse;
+
+	int32 i32 = 0;
+	CHECK(TryParseDecimal(i32, "-02147483648") == PARSERESULT_GOOD);
+	CHECK(i32 == std::numeric_limits<int32>::min());
+
+	CHECK(TryParseDecimal(i32, "-0002147483649") == PARSERESULT_OVERFLOW);
+
+	int64 i64 = 0;
+	CHECK(TryParseDecimal(i64, "-09223372036854775808") == PARSERESULT_GOOD);
+	CHECK(i64 == std::numeric_limits<int64>::min());
+}
+
+void TryParseDecimalDetectsOverflow()
+{
+	using namespace Rococo::Parse;
+
+	int32 i32 = 0;
+	CHECK(TryParseDecimal(i32, "2147483647") == PARSERESULT_GOOD);
+	CHECK(i32 == 2147483647);
+	CHECK(TryParseDecimal(i32, "-2147483648") == PARSERESULT_GOOD);
+	CHECK(i32 == std::numeric_limits<int32>::min());
+	CHECK(TryParseDecimal(i32, "2147483648") == PARSERESULT_OVERFLOW);
+	CHECK(TryParseDecimal(i32, "-2147483649") == PARSERESULT_OVERFLOW);
+	CHECK(TryParseDecimal(i32, "10000000000") == PARSERESULT_OVERFLOW);
+	CHECK(TryParseDecimal(i32, "99999999999999999999") == PARSERESULT_OVERFLOW);
+	CHECK(TryParseDecimal(i32, "00000000000000000042") == PARSERESULT_GOOD);
+	CHECK(i32 == 42);
+	CHECK(TryParseDecimal(i32, "+17") == PARSERESULT_GOOD);
+	CHECK(i32 == 17);
+
+	int64 i64 = 0;
+	CHECK(TryParseDecimal(i64, "9223372036854775807") == PARSERESULT_GOOD);
+	CHECK(i64 == std::numeric_limits<int64>::max());
+	CHECK(TryParseDecimal(i64, "-9223372036854775808") == PARSERESULT_GOOD);
+	CHECK(i64 == std::numeric_limits<int64>::min());
+	CHECK(TryParseDecimal(i64, "9223372036854775808") == PARSERESULT_OVERFLOW);
+	CHECK(TryParseDecimal(i64, "100000000000000000000") == PARSERESULT_OVERFLOW);
+	CHECK(TryParseDecimal(i64, "-12") == PARSERESULT_GOOD);
+	CHECK(i64 == -12);
+}
+
+void TryParseDecimalRejectsEmpty()
+{
+	using namespace Rococo::Parse;
+
+	int32 i32 = 0;
+	CHECK(TryParseDecimal(i32, "") == PARSERESULT_BAD_DECIMAL_DIGIT);
+	CHECK(TryParseDecimal(i32, "-") == PARSERESULT_BAD_DECIMAL_DIGIT);
+	CHECK(TryParseDecimal(i32, "+") == PARSERESULT_BAD_DECIMAL_DIGIT);
+	CHECK(TryParseDecimal(i32, "12a") == PARSERESULT_BAD_DECIMAL_DIGIT);
+
+	int64 i64 = 0;
+	CHECK(TryParseDecimal(i64, "") == PARSERESULT_BAD_DECIMAL_DIGIT);
+	CHECK(TryParseDecimal(i64, "-") == PARSERESULT_BAD_DECIMAL_DIGIT);
+}
+
+void IsDecimalRejectsJunk()
+{
+	using namespace Rococo::Parse;
+
+	CHECK(IsDecimal("1"));
+	CHECK(IsDecimal("-1.5"));
+	CHECK(IsDecimal("1.5e3"));
+	CHECK(IsDecimal("1.5E-3"));
+	CHECK(IsDecimal(".5"));
+	CHECK(IsDecimal("1."));
+	CHECK(!IsDecimal("1.abc"));
+	CHECK(!IsDecimal("1.5.5"));
+	CHECK(!IsDecimal("1.5x"));
+	CHECK(!IsDecimal("-"));
+	CHECK(!IsDecimal("+"));
+	CHECK(!IsDecimal("."));
+	CHECK(!IsDecimal("1e"));
+	CHECK(!IsDecimal("1e+"));
+	CHECK(!IsDecimal(""));
+}
+
+void TryParseFloatDetectsDoubleOverflow()
+{
+	using namespace Rococo::Parse;
+
+	double d = 0;
+	CHECK(TryParseFloat(d, "1e999") == PARSERESULT_OVERFLOW);
+	CHECK(TryParseFloat(d, "-1e999") == PARSERESULT_OVERFLOW);
+
+	std::string big = "1";
+	big.append(400, '0');
+	CHECK(TryParseFloat(d, big.c_str()) == PARSERESULT_OVERFLOW);
+
+	CHECK(TryParseFloat(d, "2.5") == PARSERESULT_GOOD);
+	CHECK(d == 2.5);
+
+	float f = 0;
+	CHECK(TryParseFloat(f, "1e99") == PARSERESULT_OVERFLOW);
+}
+
+void FullRangeFloatAndDoubleIncludeNegatives()
+{
+	using namespace Rococo::Reflection;
+
+	auto mf = ReflectionMetaData::Default().FullRange(0.0f);
+	CHECK(mf.hasMinmax);
+	CHECK(mf.min.f32Value == std::numeric_limits<float>::lowest());
+	CHECK(mf.max.f32Value == std::numeric_limits<float>::max());
+
+	auto md = ReflectionMetaData::Default().FullRange(0.0);
+	CHECK(md.min.f64Value == std::numeric_limits<double>::lowest());
+	CHECK(md.max.f64Value == std::numeric_limits<double>::max());
+}
+
+void GetFileExtensionIgnoresDotsInDirectories()
+{
+	CHECK(GetFileExtension("c:\\a.b\\file") == nullptr);
+	CHECK(GetFileExtension("c:/a.b/file") == nullptr);
+	ValidateEq(GetFileExtension("c:\\a.b\\file.txt"), ".txt");
+	ValidateEq(GetFileExtension("file.tar.gz"), ".gz");
+	ValidateEq(GetFileExtension(".hidden"), ".hidden");
+	CHECK(GetFileExtension("") == nullptr);
+	CHECK(GetFileExtension("noext") == nullptr);
+
+	CHECK(GetFileExtension(L"c:\\a.b\\file") == nullptr);
+	CHECK(wcscmp(GetFileExtension(L"c:\\a.b\\file.txt"), L".txt") == 0);
+}
+
+void TrySwapExtensionWithDotsInDirectories()
+{
+	U8FilePath path;
+	SafeFormat(path.buf, "c:/a.b/file");
+	CHECK(IO::TrySwapExtension(path, nullptr, ".x"));
+	ValidateEq(path.buf, "c:/a.b/file.x");
+
+	SafeFormat(path.buf, "c:/a.b/file");
+	CHECK(!IO::TrySwapExtension(path, ".b", ".x"));
+	ValidateEq(path.buf, "c:/a.b/file");
+
+	SafeFormat(path.buf, "c:/a.b/file.png");
+	CHECK(IO::TrySwapExtension(path, ".png", ".dds"));
+	ValidateEq(path.buf, "c:/a.b/file.dds");
+}
+
+void ForEachOccurenceWithEmptyTerm()
+{
+	cstr text = "abcabc";
+	Substring sText{ text, text + 6 };
+	Substring sEmpty{ text, text };
+
+	int calls = 0;
+	int count = ForEachOccurence(sText, sEmpty, [&calls](cr_substring) { calls++; });
+	CHECK(count == 0);
+	CHECK(calls == 0);
+
+	cstr term = "bc";
+	Substring sTerm{ term, term + 2 };
+	count = ForEachOccurence(sText, sTerm, [&calls](cr_substring) { calls++; });
+	CHECK(count == 2);
+	CHECK(calls == 2);
+}
+
+// Scribbles over memory as it is freed, so that reading a freed string is visible
+struct ScribblingAllocator : IAllocator
+{
+	void* Allocate(size_t capacity) override
+	{
+		return malloc(capacity);
+	}
+
+	void FreeData(void* data) override
+	{
+		if (data)
+		{
+			// volatile, otherwise the optimizer removes the stores as dead before free
+			volatile uint8* bytes = (volatile uint8*)data;
+			size_t len = _msize(data);
+			for (size_t i = 0; i < len; i++) bytes[i] = 0xDD;
+			free(data);
+		}
+	}
+
+	void* Reallocate(void* ptr, size_t capacity) override
+	{
+		return realloc(ptr, capacity);
+	}
+
+	void AtRelease(FN_AllocatorReleaseFunction) override
+	{
+	}
+
+	size_t EvaluateHeapSize() override
+	{
+		return 0;
+	}
+};
+
+void HStringAssignFromInteriorPointer()
+{
+	static ScribblingAllocator scribbler;
+	SetStringAllocator(&scribbler);
+
+	try
+	{
+		HString s = "hello world";
+		s = s.c_str() + 6;
+		ValidateEq(s.c_str(), "world");
+		CHECK(s.length() == 5);
+
+		HString t = "same";
+		t = t.c_str();
+		ValidateEq(t.c_str(), "same");
+	}
+	catch (...)
+	{
+		SetStringAllocator(nullptr);
+		throw;
+	}
+
+	SetStringAllocator(nullptr);
+}
+
+// An in-memory carpenter table: one Int32 column and one String column
+struct MemoryBinarySource : IO::IBinarySource
+{
+	std::vector<uint8> bytes;
+	size_t readPos = 0;
+
+	void String(cstr s)
+	{
+		size_t len = strlen(s);
+		bytes.push_back((uint8)len);
+		bytes.insert(bytes.end(), (const uint8*)s, (const uint8*)s + len);
+	}
+
+	template<class T> void Pod(T value)
+	{
+		bytes.insert(bytes.end(), (const uint8*)&value, (const uint8*)&value + sizeof(T));
+	}
+
+	uint32 Read(uint32 capacity, void* pElements) override
+	{
+		if (readPos + capacity > bytes.size())
+		{
+			Throw(0, "MemoryBinarySource: read past end");
+		}
+
+		memcpy(pElements, bytes.data() + readPos, capacity);
+		readPos += capacity;
+		return capacity;
+	}
+
+	void Free() override
+	{
+	}
+};
+
+void ParseTableRowsReadsStrings()
+{
+	MemoryBinarySource src;
+	src.String("Rococo.Carpenter.BinaryTable");
+	src.String("1.0.0.0");
+	src.String("[BeginMagic");
+	src.Pod<int32>(0x12345678);
+	src.Pod<int64>(0x12345678ABCDEF42);
+	src.Pod<float>(3.1415926535897931f);
+	src.Pod<double>(3.1415926535897931);
+	src.String("EndMagic]");
+	src.String("Source: test.xlsx");
+	src.String("Table: Numbers");
+	src.Pod<int32>(2);
+	src.String("[BeginColumns:");
+	src.Pod<int32>(2);
+	src.String("Types");
+	src.String("Int32");
+	src.String("String");
+	src.String("C++Types");
+	src.String("int32");
+	src.String("HString");
+	src.String("Titles");
+	src.String("Number");
+	src.String("Name");
+	src.String("EndColumns]");
+	src.String("[BeginRows");
+	src.Pod<int32>(0);
+	src.Pod<int32>(1);
+	src.String("one");
+	src.Pod<int32>(1);
+	src.Pod<int32>(2);
+	src.String("two");
+	src.String("EndRows]");
+
+	struct Builder : IO::ITableRowBuilder
+	{
+		std::string excel, table, titles, rows;
+
+		void OnColumns(int numberOfColumns, const IO::ColumnHeader* headers) override
+		{
+			for (int i = 0; i < numberOfColumns; i++)
+			{
+				titles += headers[i].name;
+				titles += ";";
+			}
+		}
+
+		void OnHeaders(const IO::TableRowHeaders& headers) override
+		{
+			excel = headers.ExcelFile;
+			table = headers.TableName;
+		}
+
+		void OnRow(IO::ITableRowData& row) override
+		{
+			int32 n = row.NextInt32();
+			fstring s = row.NextTempString();
+			char buf[64];
+			SafeFormat(buf, "%d=%s;", n, s.buffer);
+			rows += buf;
+		}
+	} builder;
+
+	IO::ParseTableRows(src, builder);
+
+	ValidateEq(builder.excel.c_str(), "test.xlsx");
+	ValidateEq(builder.table.c_str(), "Numbers");
+	ValidateEq(builder.titles.c_str(), "Number;Name;");
+	ValidateEq(builder.rows.c_str(), "1=one;2=two;");
+}
+
+struct SmallEvent : Events::EventArgs
+{
+	int32 a;
+	int32 b;
+};
+
+void PostCopiesOnlyTheEventSize()
+{
+	static_assert(sizeof(SmallEvent) == 16);
+
+	// Put the event in the last 16 bytes of a page, followed by a page that cannot be read
+	SYSTEM_INFO si;
+	GetSystemInfo(&si);
+	size_t pageSize = si.dwPageSize;
+
+	uint8* pages = (uint8*)VirtualAlloc(nullptr, 2 * pageSize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+	CHECK(pages != nullptr);
+	DWORD oldProtect;
+	CHECK(VirtualProtect(pages + pageSize, pageSize, PAGE_NOACCESS, &oldProtect));
+
+	struct Observer : Events::IObserver
+	{
+		int32 a = 0;
+		int32 b = 0;
+		int count = 0;
+
+		void OnEvent(Events::Event& ev) override
+		{
+			auto& se = (SmallEvent&)ev.args;
+			a = se.a;
+			b = se.b;
+			count++;
+		}
+	} observer;
+
+	try
+	{
+		AutoFree<Events::IPublisherSupervisor> publisher = Events::CreatePublisher();
+		auto id = publisher->CreateEventIdFromVolatileString("test.small-event");
+		publisher->Subscribe(&observer, id);
+
+		SmallEvent* ev = new (pages + pageSize - sizeof(SmallEvent)) SmallEvent();
+		ev->a = 17;
+		ev->b = 42;
+		publisher->Post(*ev, id);
+		publisher->Deliver();
+
+		CHECK(observer.count == 1);
+		CHECK(observer.a == 17);
+		CHECK(observer.b == 42);
+		publisher->Unsubscribe(&observer);
+	}
+	catch (...)
+	{
+		VirtualFree(pages, 0, MEM_RELEASE);
+		throw;
+	}
+
+	VirtualFree(pages, 0, MEM_RELEASE);
+}
+
+// A minimal atomic s-expression with a source, enough for Sex::Throw(...) to build its exception
+struct MockSource : Sex::ISourceCode
+{
+	Vec2i origin{ 1,1 };
+	cstr text = "token";
+
+	refcount_t AddRef() override { return 1; }
+	refcount_t Release() override { return 1; }
+	const Vec2i& Origin() const override { return origin; }
+	cstr SourceStart() const override { return text; }
+	const int SourceLength() const override { return 5; }
+	cstr Name() const override { return "mock.sxy"; }
+	const IPackage* Package() const override { return nullptr; }
+};
+
+struct MockExpression;
+
+struct MockTree : Sex::ISParserTree
+{
+	MockSource source;
+	Sex::ISExpression* root = nullptr;
+
+	refcount_t AddRef() override { return 1; }
+	refcount_t Release() override { return 1; }
+	Sex::ISExpression& Root() override { return *root; }
+	const Sex::ISExpression& Root() const override { return *root; }
+	Sex::ISParser& Parser() override { Throw(0, "MockTree::Parser not implemented"); }
+	const Sex::ISourceCode& Source() const override { return source; }
+	size_t EnumerateComments(Sex::cr_sex, Rococo::Function<void(cstr item)>) const override { return 0; }
+	void Lock(Sex::ISTransformResolver&) override {}
+	void Unlock() override {}
+};
+
+struct MockExpression : Sex::ISExpression
+{
+	MockTree tree;
+
+	MockExpression() { tree.root = this; }
+
+	cstr c_str() const override { return "token"; }
+	const Vec2i Start() const override { return { 1,1 }; }
+	const Vec2i End() const override { return { 6,1 }; }
+	Sex::EXPRESSION_TYPE Type() const override { return Sex::EXPRESSION_TYPE_ATOMIC; }
+	const sexstring String() const override { return nullptr; }
+	const Sex::ISParserTree& Tree() const override { return tree; }
+	int NumberOfElements() const override { return 0; }
+	const Sex::ISExpression& GetElement(int) const override { Throw(0, "MockExpression has no elements"); }
+	int GetIndexOf(const Sex::ISExpression&) const override { return -1; }
+	const Sex::ISExpression* Parent() const override { return nullptr; }
+	const Sex::ISExpression* GetOriginal() const override { return this; }
+	bool operator == (const char* token) const override { return Eq(token, "token"); }
+	void Free() override {}
+	int TransformationDepth() const override { return 0; }
+	Sex::IExpressionTransform& TransformThis(Sex::ISExpressionTransformations&) const override { Throw(0, "MockExpression cannot transform"); }
+};
+
+void ThrowSexWithLongMessage()
+{
+	MockExpression s;
+
+	std::string longText(5000, 'A');
+	HString msg = ThrownMessage([&s, &longText]() { Sex::Throw(s, "%s", longText.c_str()); });
+
+	// The message is truncated to fit, but must still begin with the formatted text
+	CHECK(StartsWith(msg.c_str(), "AAAAAAAAAA"));
+	CHECK(msg.length() > 4000);
+
+	HString shortMsg = ThrownMessage([&s]() { Sex::Throw(s, "short %d", 7); });
+	CHECK(StartsWith(shortMsg.c_str(), "short 7"));
+	CHECK(strstr(shortMsg.c_str(), "(near token)") != nullptr);
+}
+
+void PathFromAsciiRejectsLongPaths()
+{
+	struct Guarded
+	{
+		U32FilePath path;
+		char32_t guard[1024];
+	} g;
+
+	for (auto& c : g.guard) c = U'#';
+
+	std::string longPath(400, 'a');
+	CHECK(Throws([&g, &longPath]() { IO::PathFromAscii(longPath.c_str(), g.path); }));
+	CHECK(g.guard[0] == U'#');
+
+	std::string okPath(259, 'b');
+	IO::PathFromAscii(okPath.c_str(), g.path);
+	CHECK(g.path.buf[258] == U'b' && g.path.buf[259] == 0);
+}
+
+void PathFromWideRejectsLongPaths()
+{
+	struct Guarded
+	{
+		U32FilePath path;
+		char32_t guard[1024];
+	} g;
+
+	for (auto& c : g.guard) c = U'#';
+
+	std::wstring longPath(400, L'a');
+	CHECK(Throws([&g, &longPath]() { IO::PathFromWide(longPath.c_str(), g.path); }));
+	CHECK(g.guard[0] == U'#');
+
+	std::wstring okPath(259, L'b');
+	IO::PathFromWide(okPath.c_str(), g.path);
+	CHECK(g.path.buf[258] == U'b' && g.path.buf[259] == 0);
+}
+
+void AlignedFreeAcceptsNull()
+{
+	Memory::rococo_aligned_free(nullptr);
+
+	void* p = Memory::rococo_aligned_malloc(16, 100);
+	CHECK(p != nullptr);
+	CHECK(((uintptr_t)p & 15) == 0);
+	Memory::rococo_aligned_free(p);
+}
+
+void WideFormatOverflowThrows()
+{
+	std::wstring longText(400, L'w');
+	WideFilePath path;
+	CHECK(Throws([&path, &longText]() { Format(path, L"%ls", longText.c_str()); }));
+
+	wchar_t small[8];
+	int result = SafeFormat(small, L"%ls", L"0123456789");
+	CHECK(result < 0);
+
+	CHECK(SafeFormat(small, L"%ls", L"0123") == 4);
+	CHECK(wcscmp(small, L"0123") == 0);
+}
+
+// A file in the temp directory, deleted when the test ends
+struct TempFile
+{
+	wchar_t path[MAX_PATH];
+
+	TempFile(cstr name, size_t length)
+	{
+		wchar_t dir[MAX_PATH];
+		GetTempPathW(MAX_PATH, dir);
+		SafeFormat(path, L"%lsrococo.util.test.%hs", dir, name);
+
+		std::vector<char> data(length, 'x');
+		IO::SaveBinaryFile(path, (const uint8*)data.data(), data.size());
+	}
+
+	~TempFile()
+	{
+		DeleteFileW(path);
+	}
+};
+
+void LoadAsciiTextFileTooLargeThrows()
+{
+	TempFile file("too-large.txt", 100);
+
+	char buffer[16];
+	HString msg = ThrownMessage([&buffer, &file]() { IO::LoadAsciiTextFile(buffer, sizeof buffer, file.path); });
+	CHECK(strstr(msg.c_str(), "too large") != nullptr);
+	CHECK(strstr(msg.c_str(), "rococo.util.test.too-large.txt") != nullptr);
+	CHECK(strstr(msg.c_str(), "16") != nullptr);
+}
+
+void LoadBinaryFileTooLargeThrows()
+{
+	TempFile file("too-large.bin", 100);
+
+	struct Loader : IO::IBinaryFileLoader
+	{
+		std::vector<uint8> data;
+		uint8* LockWriter(size_t length) override { data.resize(length); return data.data(); }
+		void Unlock() override {}
+	} loader;
+
+	HString msg = ThrownMessage([&loader, &file]() { IO::LoadBinaryFile(loader, file.path, 10); });
+	CHECK(strstr(msg.c_str(), "too large") != nullptr);
+	CHECK(strstr(msg.c_str(), "rococo.util.test.too-large.bin") != nullptr);
+
+	IO::LoadBinaryFile(loader, file.path, 1000);
+	CHECK(loader.data.size() == 100);
+}
+
+void EnsureUserDocumentFolderRejectsPercent()
+{
+	HString msg = ThrownMessage([]() { IO::EnsureUserDocumentFolderExists(L"rococo-util-test%bad"); });
+	CHECK(strstr(msg.c_str(), "illegal character '%'") != nullptr);
+}
+
+void InstallationMacroWithoutSlashThrows()
+{
+	wchar_t dir[MAX_PATH];
+	GetTempPathW(MAX_PATH, dir);
+
+	AutoFree<IO::IOSSupervisor> os = IO::GetIOS();
+	AutoFree<IO::IInstallationSupervisor> installation = IO::CreateInstallationDirect(dir, *os);
+
+	HString msg = ThrownMessage([&installation]() { installation->Macro("#mymacro", "!no/slash"); });
+	CHECK(strstr(msg.c_str(), "!no/slash") != nullptr);
+	CHECK(strstr(msg.c_str(), "did not end with slash") != nullptr);
+}
+
+void WheelDeltaInPageScrollMode()
+{
+	UINT oldLines = 3;
+	SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &oldLines, 0);
+
+	// Not persisted (fWinIni = 0) and restored below
+	CHECK(SystemParametersInfoW(SPI_SETWHEELSCROLLLINES, WHEEL_PAGESCROLL, nullptr, 0));
+
+	bool byPage = false;
+	int32 up = Rococo::Windows::WheelDeltaToScrollLines(120, byPage);
+	bool upByPage = byPage;
+	int32 down = Rococo::Windows::WheelDeltaToScrollLines(-240, byPage);
+	bool downByPage = byPage;
+
+	SystemParametersInfoW(SPI_SETWHEELSCROLLLINES, oldLines, nullptr, 0);
+
+	CHECK(upByPage && downByPage);
+	CHECK(up == 1);
+	CHECK(down == -2);
+
+	CHECK(SystemParametersInfoW(SPI_SETWHEELSCROLLLINES, 3, nullptr, 0));
+	int32 lines = Rococo::Windows::WheelDeltaToScrollLines(120, byPage);
+	SystemParametersInfoW(SPI_SETWHEELSCROLLLINES, oldLines, nullptr, 0);
+	CHECK(!byPage);
+	CHECK(lines == 3);
+}
+
+void SecureHashOfHalfAGigabyte()
+{
+	// 2^29 bytes is 2^32 bits, the first length whose bit count does not fit in 32 bits
+	std::vector<char> zeros(size_t(1) << 29, 0);
+
+	SecureHashInfo info;
+	GetSecureHashInfo(info, zeros.data(), zeros.size());
+	// head -c 536870912 /dev/zero | sha256sum
+	ValidateEq(info.hash, "9acca8e8c22201155389f65abbf6bc9723edc7384ead80503839f49dcc56d767");
+
+	SecureHashInfo abc;
+	GetSecureHashInfo(abc, "abc", 3);
+	ValidateEq(abc.hash, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+}
+
+struct NamedTest
+{
+	cstr name;
+	void (*fn)();
+};
+
+#define NAMED_TEST(f) { #f, f }
+
+// Run order: newest tests first
+static const NamedTest s_tests[] =
+{
+	NAMED_TEST(EndsWithDoesNotReadBeforeTheString),
+	NAMED_TEST(AppendAsciiCodeWritesTwoHexDigits),
+	NAMED_TEST(AppendEscapedSexyStringEscapesControlsAmpersandAndQuote),
+	NAMED_TEST(TryParseDecimalNegativeWithLeadingZeros),
+	NAMED_TEST(TryParseDecimalDetectsOverflow),
+	NAMED_TEST(TryParseDecimalRejectsEmpty),
+	NAMED_TEST(IsDecimalRejectsJunk),
+	NAMED_TEST(TryParseFloatDetectsDoubleOverflow),
+	NAMED_TEST(FullRangeFloatAndDoubleIncludeNegatives),
+	NAMED_TEST(GetFileExtensionIgnoresDotsInDirectories),
+	NAMED_TEST(TrySwapExtensionWithDotsInDirectories),
+	NAMED_TEST(ForEachOccurenceWithEmptyTerm),
+	NAMED_TEST(HStringAssignFromInteriorPointer),
+	NAMED_TEST(ParseTableRowsReadsStrings),
+	NAMED_TEST(PostCopiesOnlyTheEventSize),
+	NAMED_TEST(ThrowSexWithLongMessage),
+	NAMED_TEST(PathFromAsciiRejectsLongPaths),
+	NAMED_TEST(PathFromWideRejectsLongPaths),
+	NAMED_TEST(AlignedFreeAcceptsNull),
+	NAMED_TEST(WideFormatOverflowThrows),
+	NAMED_TEST(LoadAsciiTextFileTooLargeThrows),
+	NAMED_TEST(LoadBinaryFileTooLargeThrows),
+	NAMED_TEST(EnsureUserDocumentFolderRejectsPercent),
+	NAMED_TEST(InstallationMacroWithoutSlashThrows),
+	NAMED_TEST(WheelDeltaInPageScrollMode),
+//	NAMED_TEST(SecureHashOfHalfAGigabyte), -> this takes a while, so only uncomment when SHA implementation changes
+};
+
+// Returns the number of failed tests, or -1 if a named test does not exist
+static int RunTests(cstr only)
+{
+	int failures = 0;
+	bool found = false;
+
+	for (auto& t : s_tests)
+	{
+		if (only && !Eq(only, t.name))
+		{
+			continue;
+		}
+
+		found = true;
+
+		printf("%s...", t.name);
+		fflush(stdout);
+
+		try
+		{
+			t.fn();
+			printf("completed\n");
+		}
+		catch (IException& ex)
+		{
+			printf("FAILED\n%s\n", ex.Message());
+			failures++;
+		}
+
+		fflush(stdout);
+	}
+
+	if (only && !found)
+	{
+		printf("No test named %s\n", only);
+		return -1;
+	}
+
+	printf("%d test(s) failed\n", failures);
+	return failures;
+}
+
+int main(int argc, char* argv[])
+{
+	return RunTests(argc > 1 ? argv[1] : nullptr);
+}

@@ -3,6 +3,7 @@
 #include <rococo.strings.h>
 #include <rococo.validators.h>
 #include <memory.h>
+#include <limits>
 
 using namespace Rococo;
 using namespace Rococo::Parse;
@@ -40,7 +41,7 @@ namespace
 	template<> double GetInfinity<double>()
 	{
 		DoubleBits X;
-		X.HexValue = 0x7FFF000000000000;
+		X.HexValue = 0x7FF0000000000000;
 		return X.DoubleValue;
 	}
 
@@ -170,10 +171,15 @@ namespace
 		{
 			char c = s[j];
 			T unit = (T)(c - '0');
-			T value = unit * base;
-			base *= 10.0;
 
-			y += value;
+			if (unit != 0)
+			{
+				// Zeros are skipped, because once base overflows to infinity 0 * infinity would make y a NaN
+				T value = unit * base;
+				y += value;
+			}
+
+			base *= 10.0;
 
 			if (IsInfinity(y))
 			{
@@ -453,9 +459,26 @@ namespace Rococo::Parse
 		enum STATE { STATE_START, STATE_MANTISSA_BEFORE_POINT, STATE_MANTISSA_AFTER_POINT, STATE_EXPONENT_START, STATE_EXPONENT_BEFORE_POINT, STATE_EXPONENT_AFTER_POINT } state;
 		state = STATE_START;
 
+		// A decimal needs at least one mantissa digit, and if it has an exponent, at least one exponent digit
+		bool hasMantissaDigit = false;
+		bool hasExponentDigit = false;
+
 		for (cstr p = x; *p != 0; p++)
 		{
 			char c = *p;
+
+			if (IsDigit(c))
+			{
+				if (state == STATE_START || state == STATE_MANTISSA_BEFORE_POINT || state == STATE_MANTISSA_AFTER_POINT)
+				{
+					hasMantissaDigit = true;
+				}
+				else
+				{
+					hasExponentDigit = true;
+				}
+			}
+
 			switch (state)
 			{
 			case STATE_START:
@@ -541,9 +564,31 @@ namespace Rococo::Parse
 				}
 				break;
 			case STATE_MANTISSA_AFTER_POINT:
+				if (IsDigit(c))
+				{
+					// still reading the mantissa after the point
+				}
+				else if (c == 'E' || c == 'e')
+				{
+					state = STATE_EXPONENT_START;
+				}
+				else
+				{
+					return false;
+				}
 				break;
 			}
 
+		}
+
+		if (!hasMantissaDigit)
+		{
+			return false;
+		}
+
+		if (state == STATE_EXPONENT_START || state == STATE_EXPONENT_BEFORE_POINT || state == STATE_EXPONENT_AFTER_POINT)
+		{
+			return hasExponentDigit;
 		}
 
 		return true;
@@ -588,7 +633,8 @@ namespace Rococo::Parse
 		return PARSERESULT_UNHANDLED_TYPE;
 	}
 
-	ROCOCO_API PARSERESULT TryParseDecimal(OUT int32& value, IN cstr valueLiteral)
+	// Parses [+-]digits into a signed integer type T, accumulating the magnitude in the unsigned type U
+	template<class T, class U> static PARSERESULT TryParseSignedDecimal(OUT T& value, IN cstr valueLiteral)
 	{
 		bool isPositive = true;
 		cstr valueDigits = valueLiteral;
@@ -603,107 +649,52 @@ namespace Rococo::Parse
 			valueDigits++;
 		}
 
-		int32 x = 0;
-		int32 exponent = 1;
+		if (*valueDigits == 0)
+		{
+			// Empty, or a sign with no digits
+			return PARSERESULT_BAD_DECIMAL_DIGIT;
+		}
 
-		int len = StringLength(valueDigits);
-
-		for (int i = len - 1; i >= 0; --i)
+		for (cstr p = valueDigits; *p != 0; p++)
 		{
 			int32 g;
-			if (TryGetDigit(OUT g, valueDigits[i]))
-			{
-				x += g * exponent;
-
-				if ((x & 0x80000000) != 0)
-				{
-					if (!isPositive)
-					{
-						// Edge case, int.min = -int.max -1, which is the case when the sign bit flips, and the rest of the bits are zero
-						for (int j = i - 1; j >= 0; --i)
-						{
-							if (valueDigits[j] != '0')
-							{
-								return PARSERESULT_OVERFLOW;
-							}
-						}
-
-						value = 0x80000000;
-						return x == 0x80000000 ? PARSERESULT_GOOD : PARSERESULT_OVERFLOW;
-					}
-					// The sign bit flipped, so we overflowed
-					return PARSERESULT_OVERFLOW;
-				}
-			}
-			else
+			if (!TryGetDigit(OUT g, *p))
 			{
 				return PARSERESULT_BAD_DECIMAL_DIGIT;
 			}
-
-			exponent *= 10;
 		}
 
-		value = isPositive ? x : -x;
+		// The magnitude of T's min is one more than its max
+		const U maxMagnitude = (U)std::numeric_limits<T>::max() + (isPositive ? 0 : 1);
+
+		U x = 0;
+
+		for (cstr p = valueDigits; *p != 0; p++)
+		{
+			int32 g;
+			TryGetDigit(OUT g, *p);
+
+			if (x > (maxMagnitude - (U)g) / 10)
+			{
+				return PARSERESULT_OVERFLOW;
+			}
+
+			x = x * 10 + (U)g;
+		}
+
+		// Unsigned negation wraps modulo 2^N, so the min value converts back exactly
+		value = (T)(isPositive ? x : (U)0 - x);
 		return PARSERESULT_GOOD;
+	}
+
+	ROCOCO_API PARSERESULT TryParseDecimal(OUT int32& value, IN cstr valueLiteral)
+	{
+		return TryParseSignedDecimal<int32, uint32>(OUT value, IN valueLiteral);
 	}
 
 	ROCOCO_API PARSERESULT TryParseDecimal(OUT int64& value, IN cstr valueLiteral)
 	{
-		bool isPositive = true;
-		cstr valueDigits = valueLiteral;
-
-		if (valueLiteral[0] == '-')
-		{
-			isPositive = false;
-			valueDigits++;
-		}
-		else if (valueLiteral[0] == '+')
-		{
-			valueDigits++;
-		}
-
-		int64 x = 0;
-		int64 exponent = 1;
-
-		int len = StringLength(valueDigits);
-
-		for (int i = len - 1; i >= 0; --i)
-		{
-			int32 g;
-			if (TryGetDigit(OUT g, valueDigits[i]))
-			{
-				x += ((int64)g) * exponent;
-
-				if ((x & 0x8000000000000000) != 0)
-				{
-					if (!isPositive)
-					{
-						// Edge case, int.min = -int.max -1, which is the case when the sign bit flips, and the rest of the bits are zero
-						for (int j = i - 1; j >= 0; --i)
-						{
-							if (valueDigits[j] != '0')
-							{
-								return PARSERESULT_OVERFLOW;
-							}
-						}
-
-						value = 0x8000000000000000;
-						return x == 0x8000000000000000 ? PARSERESULT_GOOD : PARSERESULT_OVERFLOW;
-					}
-					// The sign bit flipped, so we overflowed
-					return PARSERESULT_OVERFLOW;
-				}
-			}
-			else
-			{
-				return PARSERESULT_BAD_DECIMAL_DIGIT;
-			}
-
-			exponent *= 10;
-		}
-
-		value = isPositive ? x : -x;
-		return PARSERESULT_GOOD;
+		return TryParseSignedDecimal<int64, uint64>(OUT value, IN valueLiteral);
 	}
 
 	ROCOCO_API bool ContainsPoint(cstr s)

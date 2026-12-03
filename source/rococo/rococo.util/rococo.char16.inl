@@ -54,7 +54,8 @@ namespace Rococo::Strings
 
 		for (auto src = source; *src != 0; src++, pos++)
 		{
-			if (pos - buf >= maxChars)
+			// Leave room for the terminating nul
+			if (pos - buf >= maxChars - 1)
 			{
 				buf[maxChars - 1] = 0;
 				return;

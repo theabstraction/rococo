@@ -229,7 +229,7 @@ namespace Rococo
 
 				if (c < 32 || c > 127)
 				{
-					Throw(0, "Cannot convert Unicode to ascii. Character value out of range at position #llu", p - src.buf);
+					Throw(0, "Cannot convert Unicode to ascii. Character value out of range at position #%llu", (unsigned long long)(p - src.buf));
 				}
 				else
 				{
@@ -253,11 +253,11 @@ namespace Rococo
 
 				if (c < 32 || c > 32767)
 				{
-					Throw(0, "Cannot convert Unicode to wide char. Character value out of range at position #llu", p - src.buf);
+					Throw(0, "Cannot convert Unicode to wide char. Character value out of range at position #%llu", (unsigned long long)(p - src.buf));
 				}
 				else
 				{
-					*q = (char)*p;
+					*q = (ROCOCO_WIDECHAR)*p;
 				}
 
 				p++, q++;
@@ -275,8 +275,15 @@ namespace Rococo
 			{
 				if (*p < 32 || *p > 127)
 				{
-					Throw(0, "Cannot convert 8-bit to char32_t. Character value out of range at position #llu", p - ascii_string);
+					Throw(0, "Cannot convert 8-bit to char32_t. Character value out of range at position #%llu", (unsigned long long)(p - ascii_string));
 				}
+
+				if (q - path.buf >= U32FilePath::CAPACITY - 1)
+				{
+					path.buf[0] = 0;
+					Throw(0, "Cannot convert 8-bit to char32_t. The path was longer than %llu characters", (unsigned long long)(U32FilePath::CAPACITY - 1));
+				}
+
 				*q++ = *p++;
 			}
 
@@ -292,8 +299,15 @@ namespace Rococo
 			{
 				if (*p < 32 || *p >= 32767)
 				{
-					Throw(0, "Cannot convert wide to char32_t. Character value out of range at position #llu", p - wide_string);
+					Throw(0, "Cannot convert wide to char32_t. Character value out of range at position #%llu", (unsigned long long)(p - wide_string));
 				}
+
+				if (q - path.buf >= U32FilePath::CAPACITY - 1)
+				{
+					path.buf[0] = 0;
+					Throw(0, "Cannot convert wide to char32_t. The path was longer than %llu characters", (unsigned long long)(U32FilePath::CAPACITY - 1));
+				}
+
 				*q++ = *p++;
 			}
 
@@ -374,6 +388,7 @@ namespace Rococo
 		RococoException ex;
 
 		SafeVFormat(ex.msg, sizeof(ex.msg), format, args);
+		va_end(args);
 
 		ex.errorCode = errorCode;
 
@@ -394,7 +409,7 @@ namespace Rococo
 		throw ex;
 	}
 
-	ROCOCO_API void ThrowMissingResourceFile(ErrorCode /* code */, cstr description, cstr filename)
+	ROCOCO_API void ThrowMissingResourceFile(ErrorCode code, cstr description, cstr filename)
 	{
 		struct MissingResourceFile : IException
 		{
@@ -418,6 +433,7 @@ namespace Rococo
 		} err;
 
 		SafeFormat(err.message, "%s: %s", description, filename);
+		err.code = code;
 		throw err;
 	}
 
@@ -429,6 +445,7 @@ namespace Rococo
 		RococoException ex;
 
 		SafeVFormat(ex.msg, sizeof(ex.msg), format, args);
+		va_end(args);
 
 		ex.errorCode = displacement;
 

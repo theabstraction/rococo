@@ -165,13 +165,18 @@ namespace Rococo::Memory::ANON
                 return Allocate(capacity);
             }
             reallocCount++;
-            return realloc(ptr, capacity);
+            void* buf = realloc(ptr, capacity);
+            if (buf == nullptr && capacity != 0)
+            {
+                throw std::bad_alloc();
+            }
+            return buf;
         }
 
         void AtRelease(FN_AllocatorReleaseFunction fn) override
         {
             auto i = std::find(atReleaseQueue.begin(), atReleaseQueue.end(), fn);
-            if (i != atReleaseQueue.end())
+            if (i == atReleaseQueue.end())
             {
                 atReleaseQueue.push_back(fn);
             }
@@ -438,8 +443,28 @@ namespace Rococo::Memory::ANON
 
         void* Reallocate(void* old, size_t capacity) override
         {
-            UNUSED(old);
-            return Allocate(capacity);
+            if (old == nullptr)
+            {
+                return Allocate(capacity);
+            }
+
+            // realloc keeps the contents and releases the old block, then the tracking record moves with the data
+            void* buffer = realloc(old, capacity);
+            if (buffer == nullptr)
+            {
+                throw std::bad_alloc();
+            }
+
+            auto i = mapAllocToData.find(old);
+            if (i != mapAllocToData.end())
+            {
+                TrackingData data = i->second;
+                data.capacity = capacity;
+                mapAllocToData.erase(i);
+                mapAllocToData.insert(std::make_pair(buffer, data));
+            }
+
+            return buffer;
         }
 
         void Free() override
@@ -618,6 +643,9 @@ namespace Rococo::Memory
 
     ROCOCO_API void rococo_aligned_free(void* pData)
     {
-        free(((void**)pData)[-1]);
+        if (pData)
+        {
+            free(((void**)pData)[-1]);
+        }
     }
 } // Rococo::Memory
