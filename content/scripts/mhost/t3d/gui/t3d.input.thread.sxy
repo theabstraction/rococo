@@ -68,6 +68,9 @@
 	// Switches night mode, lit only by spotlights, on and off, see World.ToggleNight and T3D.Config.Lights in t3d_config.sxy
 	(Sys.Type.IString toggleNightKeyName = T3D.Config.Lights.NightKeyName)
 	(Int32 toggleNightKey = (keyboard.GetVKeyFromName toggleNightKeyName))
+	// Turns the volumetric fog and light shafts on and off, see World.ToggleFog and T3D.Config.Fog in t3d_config.sxy
+	(Sys.Type.IString toggleFogKeyName = T3D.Config.Fog.FogKeyName)
+	(Int32 toggleFogKey = (keyboard.GetVKeyFromName toggleFogKeyName))
 	
 	(this.engine.SetGUIToggleKey guiToggleKey)
 	
@@ -128,6 +131,10 @@
 			
 			(if ((keyEvent.virtualKeyCode == toggleNightKey) and keyEvent.isUp)
 				(this.world.ToggleNight)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == toggleFogKey) and keyEvent.isUp)
+				(this.world.ToggleFog)
 			)
 			
 			(if ((keyEvent.virtualKeyCode == toggleAmbientOcclusionDebugKey) and keyEvent.isUp)

@@ -2,6 +2,7 @@
 #include "..\shadow.api.hlsl"
 #include "..\lights.api.hlsl"
 #include "g.api.hlsl"
+#include "g.volumetric.api.hlsl"
 
 // normal element range is -1 to 1, so add + 1 and halve to normalize to [0,1]
 float3 NormalizeSignedValues(float3 s)
@@ -20,7 +21,13 @@ float4 main(GPixelSpec spec) : SV_TARGET
     if (IsGBufferSky(depth))
     {
         // We sampled a skybox pixel, so we only use the skybox pixel in raw form, scaled by the sky lighting, which is 0 at night. The sky is unoccluded, so the AO debug view shows it white
-        return ao.isDebugView != 0 ? float4(1.0f, 1.0f, 1.0f, 1.0f) : float4(albedo * skyScale, 1.0f);
+        if (ao.isDebugView != 0)
+        {
+            return float4(1.0f, 1.0f, 1.0f, 1.0f);
+        }
+
+        // The fog in front of the sky, out to fog.maxDistance, hazes it, and at night shows the light the fog scatters against the black
+        return float4(ApplyVolumetricFog(albedo * skyScale, int2(spec.position.xy), FOG_SKY_DEPTH), 1.0f);
     }
 
     float gloss = rawColourWithGloss.w;
@@ -95,5 +102,9 @@ float4 main(GPixelSpec spec) : SV_TARGET
 
     // The output is a 16 bit float HDR target, see RenderGBuffersToScreen, so the colour is kept below the largest 16 bit float rather than saturated. g.tonemap.ps maps it to the display
     float3 colour = lit + reflected + ambient + emitted;
+
+    // The volumetric fog between the eye and the surface dims it and adds the light the fog scatters towards the eye: the light shafts and the visible cones of the spotlights
+    colour = ApplyVolumetricFog(colour, int2(spec.position.xy), depth);
+
     return float4(min(colour, float3(65504.0f, 65504.0f, 65504.0f)), 1.0f);
 }

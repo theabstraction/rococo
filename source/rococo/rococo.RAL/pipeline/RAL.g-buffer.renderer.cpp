@@ -109,6 +109,7 @@ struct SingleRenderTarget : IGBuffers
 
 static_assert(sizeof(AOConstants) == 528, "AOConstants must match the AOConstants of mplat.types.hlsl, which is 528 bytes");
 static_assert(offsetof(AOConstants, tapScale) == 452 && offsetof(AOConstants, tapDepthRelativeError) == 456 && offsetof(AOConstants, rayOrigin) == 464, "AOConstants fields must sit where mplat.types.hlsl packs them");
+static_assert(offsetof(FogConstants, density) == 80 && offsetof(FogConstants, gBufferSpan) == 112 && offsetof(FogConstants, stepCount) == 128, "FogConstants fields must sit where mplat.types.hlsl packs them");
 static_assert(sizeof(PostProcessConstants) == 48, "PostProcessConstants must match the PostProcessConstants of mplat.types.hlsl, which is 48 bytes");
 static_assert(offsetof(PostProcessConstants, softKnee) == 16 && offsetof(PostProcessConstants, tonemapOperator) == 32, "PostProcessConstants fields must sit where mplat.types.hlsl packs them");
 static_assert(offsetof(SceneLightState, lights) == 32 && sizeof(SceneLightConstants) == 64, "SceneLightState fields must sit where mplat.types.hlsl packs them");
@@ -195,6 +196,15 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 
 	PostProcessSettings postSettings;
 	PostProcessConstants postConstants;
+
+	// Volumetric fog and light shafts. g.volumetric.ps ray marches the fog into fogBuffer, four 16 bit floats at 1/fogSettings.downscale of the G-buffer span: rgb the light scattered
+	// towards the eye and a the transmittance. The final pass upsamples it and applies it to the lit scene, before the bloom. See RenderVolumetricFog
+	ID_PIXEL_SHADER idVolumetricPS;
+	AutoFree<IRenderTargetSupervisor> fogBuffer;
+	SingleRenderTarget fogTarget;
+	AutoFree<IRALConstantDataBuffer> fogStateBuffer;
+	FogSettings fogSettings;
+	FogConstants fogConstants;
 
 	// True from the moment the final pass lights the G-buffer into hdrBuffer until RenderPostProcessing tonemaps it into the output targets. False when the final pass wrote the output directly
 	bool isHDRFrame = false;
@@ -318,6 +328,16 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		sceneLightStateBuffer = ral.CreateConstantBuffer(sizeof SceneLightState, 1);
 		memset(&sceneLightState, 0, sizeof sceneLightState);
 		SetLighting(LightingSettings());
+
+		idVolumetricPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.volumetric.ps");
+
+		// The fog target is created when MatchSpan first gives it a span, so it costs nothing until the fog is enabled
+		fogBuffer = ral.RALTextures().CreateDynamicHalfVec4Target("G.Fog");
+		fogTarget.target = fogBuffer;
+
+		fogStateBuffer = ral.CreateConstantBuffer(sizeof FogConstants, 1);
+		fogConstants = FogConstants{};
+		SetFog(FogSettings());
 	}
 
 	void Free() override
@@ -413,6 +433,9 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		{
 			UpdateAOStateBuffer(Vec2i{ 0, 0 });
 		}
+
+		// The fog reads the G-buffer depth, the shadow map, the light of b1 and the scene lights of b10, all of which are ready now. The final pass reads the result
+		RenderVolumetricFog(scene);
 
 		RenderGBuffersToScreen(targets);
 	}
@@ -655,7 +678,20 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 			renderStates.AssignGBufferToPS(*readAO, TXUNIT_AO);
 		}
 
+		bool readFog = fogConstants.isEnabled != 0;
+
+		if (readFog)
+		{
+			renderStates.AssignGBufferToPS(fogTarget, TXUNIT_FOG);
+		}
+
 		DrawFullscreenQuad();
+
+		// Unbind tx_Fog, so that the fog target can be a render target again next frame
+		if (readFog)
+		{
+			renderStates.ReleaseGBufferFromPS(fogTarget, TXUNIT_FOG);
+		}
 
 		// Unbind tx_AO, so that the AO targets can be render targets again next frame
 		if (readAO)
@@ -664,6 +700,113 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		}
 
 		renderStates.ReleaseGBufferFromPS(G, TXUNIT_GBUFFER_START);
+	}
+
+	[[nodiscard]] bool IsFogActive() const
+	{
+		// The AO debug view shows the raw ambient visibility, which the fog would hide
+		return fogSettings.isEnabled && aoSettings.mode != EAmbientOcclusionMode::Debug;
+	}
+
+	// Copies the fog constants to b11 for g.volumetric.ps and g.final_pass.ps. When isEnabled is false the final pass does not read tx_Fog
+	void UpdateFogStateBuffer(bool isEnabled, Vec2i fogSpan)
+	{
+		fogConstants.gBufferSpan = Vec2{ (float)gBufferSpan.x, (float)gBufferSpan.y };
+		fogConstants.fogSpan = Vec2{ (float)fogSpan.x, (float)fogSpan.y };
+		fogConstants.isEnabled = isEnabled ? 1 : 0;
+
+		fogStateBuffer->CopyDataToBuffer(&fogConstants, sizeof fogConstants);
+		fogStateBuffer->AssignToPS(CBUFFER_INDEX_FOG);
+	}
+
+	// Ray marches the volumetric fog into the fog target, see g.volumetric.ps.hlsl, if it is enabled. Leaves the fog constants of b11 saying whether the final pass should read the target.
+	// Assumes the G-buffer, the shadow map, b1 and b10 hold this frame's scene, and that tx_Fog is not bound, which RenderGBuffersToScreen ensures
+	void RenderVolumetricFog(IScene& scene)
+	{
+		if (!IsFogActive())
+		{
+			UpdateFogStateBuffer(false, Vec2i{ 0, 0 });
+			return;
+		}
+
+		Matrix4x4 worldToScreen, worldToCamera, cameraToScreen;
+		Vec4 eye, viewDir;
+		scene.GetCamera(worldToScreen, worldToCamera, cameraToScreen, eye, viewDir);
+
+		// The fog keeps its own copy of the basis, as that of the AO constants is only set when AO is on
+		Maths::AmbientOcclusion::DepthRayBasis basis;
+		if (!Maths::AmbientOcclusion::TryGetDepthRayBasis(worldToScreen, basis))
+		{
+			// The camera has no perspective, so the rays cannot be rebuilt from the linear depth
+			UpdateFogStateBuffer(false, Vec2i{ 0, 0 });
+			return;
+		}
+
+		fogConstants.rayOrigin = Vec4::FromVec3(basis.origin, 0.0f);
+		fogConstants.rayCentre = Vec4::FromVec3(basis.centre, 0.0f);
+		fogConstants.rayDX = Vec4::FromVec3(basis.dx, 0.0f);
+		fogConstants.rayDY = Vec4::FromVec3(basis.dy, 0.0f);
+
+		Vec2i fogSpan = Maths::AmbientOcclusion::GetTargetSpan(gBufferSpan, fogSettings.downscale);
+
+		if (fogSpan.x <= 0 || fogSpan.y <= 0 || !ral.Shaders().UseShaders(idFSQuadVS, idVolumetricPS))
+		{
+			UpdateFogStateBuffer(false, Vec2i{ 0, 0 });
+			return;
+		}
+
+		UpdateFogStateBuffer(true, fogSpan);
+
+		fogBuffer->MatchSpan(fogSpan);
+
+		// Binding the fog target replaces the G-buffer render targets, so the G-buffer can then be read as a shader resource. No depth buffer is bound, so there is no depth test
+		ral.RALTextures().SetRenderTarget(fogTarget, ID_TEXTURE::Invalid());
+		ral.ExpandViewportToEntireSpan(fogSpan);
+
+		renderStates.AssignGBufferToPS(G, TXUNIT_GBUFFER_START);
+		DrawFullscreenQuad();
+		renderStates.ReleaseGBufferFromPS(G, TXUNIT_GBUFFER_START);
+	}
+
+	void SetFog(const FogSettings& settings) override
+	{
+		// Clamp rather than throw, so that a slider or script can sweep the values freely
+		FogSettings s = settings;
+		s.density = clamp(s.density, 0.0f, 10.0f);
+		s.heightFalloff = clamp(s.heightFalloff, 0.0f, 10.0f);
+		s.baseHeight = clamp(s.baseHeight, -100000.0f, 100000.0f);
+		s.scattering.red = clamp(s.scattering.red, 0.0f, 16.0f);
+		s.scattering.green = clamp(s.scattering.green, 0.0f, 16.0f);
+		s.scattering.blue = clamp(s.scattering.blue, 0.0f, 16.0f);
+		s.scattering.alpha = 1.0f;
+		s.anisotropy = clamp(s.anisotropy, -0.95f, 0.95f);
+		s.stepCount = clamp(s.stepCount, 4, 64);
+		s.maxDistance = clamp(s.maxDistance, 1.0f, 1000.0f);
+		s.downscale = clamp(s.downscale, 1, 4);
+		s.mainLightIntensity = clamp(s.mainLightIntensity, 0.0f, 64.0f);
+		s.otherLightIntensity = clamp(s.otherLightIntensity, 0.0f, 64.0f);
+		s.ambientIntensity = clamp(s.ambientIntensity, 0.0f, 64.0f);
+		s.maxLights = clamp(s.maxLights, 1, (int32)MAX_SCENE_LIGHTS);
+
+		fogSettings = s;
+
+		fogConstants.scattering = Vec4{ s.scattering.red, s.scattering.green, s.scattering.blue, s.anisotropy };
+		fogConstants.density = s.density;
+		fogConstants.heightFalloff = s.heightFalloff;
+		fogConstants.baseHeight = s.baseHeight;
+		fogConstants.maxDistance = s.maxDistance;
+		fogConstants.mainLightIntensity = s.mainLightIntensity;
+		fogConstants.otherLightIntensity = s.otherLightIntensity;
+		fogConstants.ambientIntensity = s.ambientIntensity;
+		fogConstants.depthTolerance = 0.1f;
+		fogConstants.stepCount = (uint32)s.stepCount;
+		fogConstants.downscale = (uint32)s.downscale;
+		fogConstants.maxLights = (uint32)s.maxLights;
+	}
+
+	FogSettings GetFog() const override
+	{
+		return fogSettings;
 	}
 
 	// Copies the 4x4 tile of kernel rotations into the AO constants, two rotations to each Vec4
@@ -1053,7 +1196,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 			bool isCone = desc.model == ELightModel::Cone;
 			s.position = Vec4{ light.position.x, light.position.y, light.position.z, isCone ? desc.range : 0.0f };
 			s.direction = Vec4{ light.direction.x, light.direction.y, light.direction.z, (float)(int32)desc.model };
-			s.colour = Vec4{ light.colour.red, light.colour.green, light.colour.blue, 0.0f };
+			s.colour = Vec4{ light.colour.red, light.colour.green, light.colour.blue, desc.fogIntensity };
 
 			if (isCone)
 			{

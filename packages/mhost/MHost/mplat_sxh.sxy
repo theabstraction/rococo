@@ -319,6 +319,9 @@
 
 	(LightCapacity  -> (Int32 capacity))
 
+	/*  Scales the light of a light slot in the volumetric fog, its shafts or visible cone. 1 by default, 0 for none. SetLight and SetSpotlight reset it to 1, so set it after them */
+	(SetLightFogIntensity (Int32 index)(Float32 intensity) -> )
+
 	(SetSkyBox (Rococo.IdCubeTexture cubeId) -> )
 )
 
@@ -337,6 +340,7 @@
 	(method ProxyISceneBuilder.SetLightPriority (Int32 index)(Int32 priority) ->  : (Rococo.Graphics.Native.ISceneBuilderSetLightPriority this.hObject index priority))
 	(method ProxyISceneBuilder.SetLightShadows (Int32 index)(Bool castsShadows) ->  : (Rococo.Graphics.Native.ISceneBuilderSetLightShadows this.hObject index castsShadows))
 	(method ProxyISceneBuilder.LightCapacity  -> (Int32 capacity) : (Rococo.Graphics.Native.ISceneBuilderLightCapacity this.hObject  -> capacity))
+	(method ProxyISceneBuilder.SetLightFogIntensity (Int32 index)(Float32 intensity) ->  : (Rococo.Graphics.Native.ISceneBuilderSetLightFogIntensity this.hObject index intensity))
 	(method ProxyISceneBuilder.SetSkyBox (Rococo.IdCubeTexture cubeId) ->  : (Rococo.Graphics.Native.ISceneBuilderSetSkyBox this.hObject cubeId))
 
 (factory Rococo.Graphics.SceneBuilder Rococo.Graphics.ISceneBuilder  :
@@ -985,6 +989,23 @@
 	/*  The most lights shaded in a frame, the shadow caster included, 1 to 32 */
 	(SetLightLimit (Int32 maxLights) -> )
 
+	/*  Volumetric fog and light shafts: a ray march through height fog that gathers the light of the scene lights, the shadow caster through the shadow map. Out of range values are clamped. See FogSettings in rococo.renderer.types.h */
+	(SetFogEnabled (Bool isEnabled) -> )
+
+	(IsFogEnabled  -> (Bool isEnabled))
+
+	/*  Extinction per world unit at baseHeight, falling by exp(-heightFalloff * (z - baseHeight)) with height z */
+	(SetFogDensity (Float32 density)(Float32 heightFalloff)(Float32 baseHeight) -> )
+
+	/*  The colour the fog scatters, and the Henyey-Greenstein g, -0.95 to 0.95. Above 0 the fog glows most looking towards a light */
+	(SetFogScattering (Float32 red)(Float32 green)(Float32 blue)(Float32 anisotropy) -> )
+
+	/*  Samples per ray, 4 to 64, how far the rays go, and the fog target is 1/downscale of the screen on each axis, 1 to 4 */
+	(SetFogQuality (Int32 steps)(Float32 maxDistance)(Int32 downscale) -> )
+
+	/*  Scales the light of the shadow caster (the shafts), of the other lights (the cones) and of the ambient light in the fog */
+	(SetFogLightIntensity (Float32 mainLight)(Float32 otherLights)(Float32 ambient) -> )
+
 	(SetSampler (const Rococo.SampleStateDef ssd)(Rococo.SampleIndex index) -> )
 )
 
@@ -999,6 +1020,12 @@
 	(method ProxyIRendererConfig.SetTonemap (Rococo.Graphics.ETonemapOperator tonemap) ->  : (Rococo.Graphics.Native.IRendererConfigSetTonemap this.hObject tonemap))
 	(method ProxyIRendererConfig.SetSkyLighting (Float32 sky)(Float32 ambient)(Float32 reflection) ->  : (Rococo.Graphics.Native.IRendererConfigSetSkyLighting this.hObject sky ambient reflection))
 	(method ProxyIRendererConfig.SetLightLimit (Int32 maxLights) ->  : (Rococo.Graphics.Native.IRendererConfigSetLightLimit this.hObject maxLights))
+	(method ProxyIRendererConfig.SetFogEnabled (Bool isEnabled) ->  : (Rococo.Graphics.Native.IRendererConfigSetFogEnabled this.hObject isEnabled))
+	(method ProxyIRendererConfig.IsFogEnabled  -> (Bool isEnabled) : (Rococo.Graphics.Native.IRendererConfigIsFogEnabled this.hObject  -> isEnabled))
+	(method ProxyIRendererConfig.SetFogDensity (Float32 density)(Float32 heightFalloff)(Float32 baseHeight) ->  : (Rococo.Graphics.Native.IRendererConfigSetFogDensity this.hObject density heightFalloff baseHeight))
+	(method ProxyIRendererConfig.SetFogScattering (Float32 red)(Float32 green)(Float32 blue)(Float32 anisotropy) ->  : (Rococo.Graphics.Native.IRendererConfigSetFogScattering this.hObject red green blue anisotropy))
+	(method ProxyIRendererConfig.SetFogQuality (Int32 steps)(Float32 maxDistance)(Int32 downscale) ->  : (Rococo.Graphics.Native.IRendererConfigSetFogQuality this.hObject steps maxDistance downscale))
+	(method ProxyIRendererConfig.SetFogLightIntensity (Float32 mainLight)(Float32 otherLights)(Float32 ambient) ->  : (Rococo.Graphics.Native.IRendererConfigSetFogLightIntensity this.hObject mainLight otherLights ambient))
 	(method ProxyIRendererConfig.SetSampler (const Rococo.SampleStateDef ssd)(Rococo.SampleIndex index) ->  : (Rococo.Graphics.Native.IRendererConfigSetSampler this.hObject ssd index))
 
 (factory Rococo.Graphics.RendererConfig Rococo.Graphics.IRendererConfig  :

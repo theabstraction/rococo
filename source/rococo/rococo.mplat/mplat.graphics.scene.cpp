@@ -249,6 +249,14 @@ namespace
 		  }
 	  }
 
+	  void SetLightFogIntensity(int32 index, float intensity) override
+	  {
+		  if (index >= 0 && index < MAX_LIGHTS)
+		  {
+			  lightDescs[index].fogIntensity = intensity > 0.0f ? intensity : 0.0f;
+		  }
+	  }
+
 	  int32 LightCapacity() override
 	  {
 		  return MAX_LIGHTS;

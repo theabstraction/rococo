@@ -43,6 +43,7 @@
 	(alias AddLandscape T3D.Objects.AddLandscape)
 	(alias AddBloomOrb T3D.Objects.AddBloomOrb)
 	(alias AddNightLights T3D.Objects.AddNightLights)
+	(alias AddFogGrille T3D.Objects.AddFogGrille)
 
 (function MakeHuman (IString meshName) -> :
 	(IRodTesselator human (RodTesselator))
@@ -816,6 +817,86 @@
 	(scene.AddStatics lightConeId)
 	
 	(scene.SetLight light 0)
+	
+	// The volumetric fog example: a grille below the light, which its light falls through in shafts. See T3D.Config.Fog in t3d_config.sxy
+	(Bool isGrilleEnabled = T3D.Config.Fog.IsGrilleEnabled)
+	(if isGrilleEnabled
+		(AddFogGrille scene light.position light.direction)
+	)
+)
+
+// A slat of the grille of the volumetric fog example: a thin dark box, slatLength along x, slatWidth along y, that casts shadows
+(function MakeFogGrilleSlat (IString meshName)(Float32 slatLength)(Float32 slatWidth)-> :
+	(IRodTesselator rod (RodTesselator))
+	(rod.Clear)
+	
+	(IMaterialBuilder mb (MaterialBuilder))
+	
+	(MaterialVertexData metal)
+	// An alpha of 0 makes the colour the albedo, with nothing of the material texture
+	(metal.colour = (Sys.Type.ToRGBAb 0.12 0.12 0.12 0.0))
+	(mb.PopulateMaterialTextures (#MaterialCategoryMarble) 0 metal)
+	(metal.gloss = 0.2)
+	
+	(rod.SetMaterialTop metal)
+	(rod.SetMaterialMiddle metal)
+	(rod.SetMaterialBottom metal)
+	
+	(Float32 x = (0.5 * slatLength))
+	(Float32 y = (0.5 * slatWidth))
+	(Float32 minusX = (0 - x))
+	(Float32 minusY = (0 - y))
+	
+	(Vec2 b0 = minusX y)
+	(Vec2 b1 = x y)
+	(Vec2 b2 = x minusY)
+	(Vec2 b3 = minusX minusY)
+	(rod.AddBox 0.03 b0 b1 b2 b3)
+	
+	(rod.CopyToMeshBuilder meshName false false true)
+)
+
+// The grille of the volumetric fog example, see T3D.Config.Fog in t3d_config.sxy: level slats across the beam of the main light, T3D.Config.Fog.GrilleDistance along its axis
+// from lightPos, so that with the fog on its light falls through the gaps in shafts. The slats run along x, across the tilt of the light, and are spaced along y
+(function AddFogGrille (ISceneBuilder scene)(Vec3 lightPos)(Vec3 lightDir)-> :
+	(Float32 distance = T3D.Config.Fog.GrilleDistance)
+	(Int32 count = T3D.Config.Fog.GrilleSlatCount)
+	(Float32 pitch = T3D.Config.Fog.GrilleSlatPitch)
+	(Float32 slatWidth = T3D.Config.Fog.GrilleSlatWidth)
+	(Float32 slatLength = T3D.Config.Fog.GrilleSlatLength)
+	
+	(MakeFogGrilleSlat "fog.grille.slat" slatLength slatWidth)
+	
+	(Float32 cx = (lightPos.x + (distance * lightDir.x)))
+	(Float32 cy = (lightPos.y + (distance * lightDir.y)))
+	(Float32 cz = (lightPos.z + (distance * lightDir.z)))
+	
+	// The span from the first slat to the last, (count - 1) * pitch, summed, as an Int32 does not convert to a Float32 by itself
+	(Float32 span = 0)
+	(for (Int32 i = 1)(i < count)(i += 1)
+		(span += pitch)
+	)
+	
+	(Float32 y = (cy - (0.5 * span)))
+	
+	(Vec3 noScale = 1 1 1)
+	(IECS ecs (Rococo.ECS.GetECS))
+	
+	(for (Int32 j = 0)(j < count)(j += 1)
+		(Vec3 slatPos = cx y cz)
+		(Matrix4x4 model)
+		(Sys.Geometry.M4x4.MakeTranslateMatrix slatPos model)
+		
+		(ROID slatId = ecs.NewROID)
+		(IBody slat (AddBody slatId))
+		(slat.SetScale noScale)
+		(slat.SetModelMatrix model)
+		(slat.SetMeshByName "fog.grille.slat")
+		
+		(scene.AddStatics slatId)
+		
+		(y += pitch)
+	)
 )
 
 // The night lights of T3D.Config.Lights in t3d_config.sxy, put in their light slots switched off. World.SetNight switches them on and off. The main light, slot 0, is given
@@ -835,6 +916,8 @@
 		(if ((slot > 0) and (slot < capacity))
 			(T3D.Config.Lights.NightLight i light)
 			(scene.SetSpotlight light slot)
+			(Float32 fogIntensity = (T3D.Config.Fog.NightLightFogIntensity i))
+			(scene.SetLightFogIntensity slot fogIntensity)
 			(scene.SetLightEnabled slot false)
 		)
 	)

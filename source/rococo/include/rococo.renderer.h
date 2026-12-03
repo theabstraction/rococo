@@ -463,6 +463,10 @@ namespace Rococo::Graphics
 		// Scripts set them through IRendererConfig: SetSkyLighting and SetLightLimit
 		virtual void SetLighting(const LightingSettings& settings) = 0;
 		[[nodiscard]] virtual LightingSettings GetLighting() = 0;
+		// Sets the volumetric fog and light shafts of the G-buffer renderer. Out of range values are clamped. See FogSettings in rococo.renderer.types.h.
+		// Scripts set them through IRendererConfig: SetFogEnabled, SetFogDensity, SetFogScattering, SetFogQuality and SetFogLightIntensity
+		virtual void SetFog(const FogSettings& settings) = 0;
+		[[nodiscard]] virtual FogSettings GetFog() = 0;
 		virtual void SetCursorVisibility(bool isVisible) = 0;
 		virtual void SetEnvironmentMap(ID_CUBE_TEXTURE envId) = 0;
 

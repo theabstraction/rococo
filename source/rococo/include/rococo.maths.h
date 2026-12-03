@@ -810,6 +810,41 @@ namespace Rococo
 		[[nodiscard]] uint32 SelectLights(const LightCandidate* candidates, uint32 nCandidates, cr_vec3 eye, uint32 maxLights, uint32* order, uint32 capacity, OUT bool& hasShadowCaster);
 	}
 
+	// Helpers for the volumetric fog and light shafts of the G-buffer renderer. See gbuffer/g.volumetric.ps.hlsl and RAL.g-buffer.renderer.cpp.
+	// Each has an HLSL twin in gbuffer/g.volumetric.api.hlsl, which must be kept in step with it. World up is +z
+	namespace Maths::VolumetricFog
+	{
+		// The Henyey-Greenstein phase function: the fraction of light scattered per steradian at angle theta from the direction of travel, (1 - g^2) / (4 pi (1 + g^2 - 2 g cosTheta)^1.5).
+		// g > 0 scatters forwards, so light shafts glow when looked at towards the light, g = 0 scatters equally every way, and g < 0 scatters back. g is clamped to [-0.99, 0.99] and cosTheta
+		// to [-1, 1]. It integrates to 1 over the sphere. HLSL twin: HenyeyGreensteinPhase
+		[[nodiscard]] float GetHenyeyGreensteinPhase(float cosTheta, float g);
+
+		// The optical depth along the segment from start to end through height fog of extinction density * exp(-heightFalloff * (z - baseHeight)) per unit length: the exact integral,
+		// density * exp(-heightFalloff * (start.z - baseHeight)) * length * (1 - exp(-a)) / a with a = heightFalloff * (end.z - start.z), using a series when a is near 0.
+		// A non-positive density gives 0 and a negative falloff is treated as 0, uniform fog. The exponent is capped at 40, so fog far below the base stays finite. HLSL twin: HeightFogOpticalDepth
+		[[nodiscard]] float GetHeightFogOpticalDepth(cr_vec3 start, cr_vec3 end, float density, float heightFalloff, float baseHeight);
+
+		// The fraction of the way along a ray at which sample i of nSamples is taken: (i + jitter) / nSamples, so each sample is somewhere in its own equal segment. jitter is clamped to
+		// [0, 1), and a per pixel jitter turns the banding of a few samples into noise that the upsample smooths. Gives 0 if nSamples is 0. HLSL twin: the sample position in g.volumetric.ps
+		[[nodiscard]] float GetRayMarchSampleFraction(uint32 i, uint32 nSamples, float jitter);
+
+		// Jimenez's interleaved gradient noise, frac(52.9829189 * frac(0.06711056 x + 0.00583715 y)), in [0, 1): a dither that differs strongly between neighbouring pixels.
+		// HLSL twin: InterleavedGradientNoise in shadow.api.hlsl
+		[[nodiscard]] float GetInterleavedGradientNoise(float x, float y);
+
+		// What a ray march has gathered so far: the light scattered towards the eye and the fraction of the light from behind that still gets through
+		struct ScatteringState
+		{
+			Vec3 inscatter{ 0, 0, 0 };
+			float transmittance = 1.0f;
+		};
+
+		// Adds a step of the march of the given optical depth, in which scatteredLight is the light scattered towards the eye per unit of optical depth (the light arriving times the phase
+		// function times the albedo): inscatter += transmittance * (1 - exp(-opticalDepth)) * scatteredLight, then transmittance *= exp(-opticalDepth). With the same light at every step
+		// the sum is scatteredLight * (1 - the total transmittance), however the steps are cut. Negative optical depths are treated as 0. HLSL twin: the loop of g.volumetric.ps
+		void AddScatteringStep(ScatteringState& state, float opticalDepth, cr_vec3 scatteredLight);
+	}
+
 	void ExpandZoneToContain(GuiRect& rect, const Vec2i& p);
 	void ExpandZoneToContain(GuiRectf& rect, const Vec2& p);
 }

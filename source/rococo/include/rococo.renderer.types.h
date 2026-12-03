@@ -30,7 +30,8 @@ namespace Rococo::Graphics
 		CBUFFER_INDEX_BONE_MATRICES = 7,
 		CBUFFER_INDEX_AO = 8,
 		CBUFFER_INDEX_POST_PROCESS = 9,
-		CBUFFER_INDEX_SCENE_LIGHTS = 10
+		CBUFFER_INDEX_SCENE_LIGHTS = 10,
+		CBUFFER_INDEX_FOG = 11
 	};
 
 	// Sampler slots beyond those that share the index of a TXUNIT. The value must match the sNN register in mplat.types.hlsl
@@ -69,7 +70,10 @@ namespace Rococo::Graphics
 		TXUNIT_POST_SOURCE = 19,
 
 		// The bloom read by the tonemap pass: the top level of the bloom chain, after the upsamples
-		TXUNIT_POST_BLOOM = 20
+		TXUNIT_POST_BLOOM = 20,
+
+		// The volumetric fog, written by g.volumetric.ps at 1/downscale of the G-buffer span and read by g.final_pass.ps: rgb the light scattered towards the eye, a the transmittance
+		TXUNIT_FOG = 21
 	};
 
 	namespace Fonts
@@ -365,6 +369,7 @@ namespace Rococo::Graphics
 		float cosOuter = 0.0f;		// Cone lights: cosine of the outer half angle, beyond which there is no light
 		float attenuation = 0;		// Cone lights: the k of 1 / (1 + k d^2) with distance d
 		Degrees outerAngle{ 90.0f };// Cone lights: the outer half angle, which sets the bounds and the shadow frustum
+		float fogIntensity = 1.0f;	// Scales the light of this light in the volumetric fog. 0 gives it no shaft or visible cone
 	};
 
 	// How much the sky and the environment light the scene in the G-buffer renderer, and how many lights it shades. See IRenderer::SetLighting.
@@ -382,7 +387,7 @@ namespace Rococo::Graphics
 	{
 		Vec4 position;	// xyz world position, w the range of a cone light
 		Vec4 direction;	// xyz unit axis, w the ELightModel
-		Vec4 colour;	// rgb the colour times the intensity
+		Vec4 colour;	// rgb the colour times the intensity, w LightDesc::fogIntensity
 		Vec4 cone;		// Cone lights: cosInner, cosOuter, attenuation, 0. Legacy lights: cutoffCosAngle, cutoffPower, attenuationRate, 0
 	};
 
@@ -402,4 +407,55 @@ namespace Rococo::Graphics
 
 	static_assert(sizeof(SceneLightConstants) == 64, "SceneLightConstants must match SceneLight of mplat.types.hlsl, which is 64 bytes");
 	static_assert(sizeof(SceneLightState) == 32 + 64 * MAX_SCENE_LIGHTS, "SceneLightState must match SceneLightState of mplat.types.hlsl");
+
+	// Settings of the volumetric fog and light shafts of the G-buffer renderer. See IRenderer::SetFog. A ray march through height fog, at 1/downscale of the G-buffer span, gathers the light
+	// of the scene lights scattered towards the eye, the shadow caster through the shadow map, so its light falls in shafts, and the others without shadows. The final pass upsamples it and
+	// adds it to the lit scene, dimming what is behind the fog, before the bloom and tonemap. Out of range values are clamped
+	struct FogSettings
+	{
+		bool isEnabled = false;			// When false the fog pass is skipped and the final pass reads no fog
+		float density = 0.04f;			// 0 to 10. The extinction per world unit at baseHeight. 0.04 dims light to 67% over 10 units
+		float heightFalloff = 0.25f;	// 0 to 10. The density falls by exp(-heightFalloff * (z - baseHeight)) with height z. 0 is uniform fog
+		float baseHeight = 0.0f;		// The height of the given density, in world units
+		RGBA scattering = RGBA(1.0f, 1.0f, 1.0f, 1.0f); // 0 to 16 per channel. The colour of the light the fog scatters, as a fraction of what it absorbs and scatters. The alpha is unused
+		float anisotropy = 0.3f;		// -0.95 to 0.95. The g of the Henyey-Greenstein phase function. Above 0 the fog glows most looking towards a light
+		int32 stepCount = 24;			// 4 to 64. Samples along each ray. Fewer is cheaper and noisier
+		float maxDistance = 40.0f;		// 1 to 1000. The ray march stops here, or at the surface if that is nearer. The sky counts as this far
+		int32 downscale = 2;			// 1 to 4. The fog target is 1/downscale of the G-buffer span on each axis
+		float mainLightIntensity = 1.0f;	// 0 to 64. Scales the light of the shadow caster, the shafts
+		float otherLightIntensity = 1.0f;	// 0 to 64. Scales the light of the other scene lights, the visible cones
+		float ambientIntensity = 1.0f;	// 0 to 64. Scales the ambient light the fog scatters. The ambient scale of LightingSettings applies too, so at night there is none
+		int32 maxLights = 8;			// 1 to MAX_SCENE_LIGHTS. The fog gathers the light of the first maxLights of the lights the final pass shades, the shadow caster first
+	};
+
+	// The constants of the volumetric fog pass and the fog upsample of the final pass. Bound to b11, see FogConstants in mplat.types.hlsl. The size must be a multiple of 16 bytes
+	struct FogConstants
+	{
+		Vec4 rayOrigin;		// The world position at linear depth d and NDC (x, y) is rayOrigin + d * (rayCentre + x * rayDX + y * rayDY), see Maths::AmbientOcclusion::TryGetDepthRayBasis
+		Vec4 rayCentre;
+		Vec4 rayDX;
+		Vec4 rayDY;
+
+		Vec4 scattering;	// rgb FogSettings::scattering, w FogSettings::anisotropy
+
+		float density;		// See FogSettings
+		float heightFalloff;
+		float baseHeight;
+		float maxDistance;
+
+		float mainLightIntensity;
+		float otherLightIntensity;
+		float ambientIntensity;
+		float depthTolerance;	// The upsample weighs a fog texel down by exp(-|depth difference| / (depthTolerance * depth))
+
+		Vec2 gBufferSpan;	// Pixel span of the G-buffer
+		Vec2 fogSpan;		// Pixel span of the fog target
+
+		uint32 stepCount;
+		uint32 isEnabled;	// When 0 the final pass does not read tx_Fog
+		uint32 downscale;
+		uint32 maxLights;
+	};
+
+	static_assert(sizeof(FogConstants) == 144, "FogConstants must match FogConstants of mplat.types.hlsl, which is 144 bytes");
 }

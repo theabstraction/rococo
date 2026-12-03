@@ -45,7 +45,7 @@
 	(Bool hasDancer)
 	(Bool dancerIsOnSecond)
 	
-	// Exposure, bloom and tonemap of the renderer. F3 toggles the bloom, see World.ToggleBloom
+	// Exposure, bloom and tonemap of the renderer. F3 toggles the bloom, see World.ToggleBloom. F6 toggles the volumetric fog, see World.ToggleFog
 	(IRendererConfig rendererConfig)
 	
 	// True at night, when the sky is black and only the lights light the scene. F5 toggles it, see World.SetNight
@@ -123,6 +123,7 @@
 	
 	(this.rendererConfig = (RendererConfig))
 	(ApplyPostProcessConfig this.rendererConfig)
+	(ApplyFogConfig this.rendererConfig) // The volumetric fog and light shafts example. F6 toggles the fog. See T3D.Config.Fog in t3d_config.sxy
 	
 	(this.lastLogCheck = 0)
 	
@@ -234,6 +235,44 @@
 	)
 )
 
+// Gives the volumetric fog of T3D.Config.Fog in t3d_config.sxy to the renderer. The fog key, F6, turns it on and off, see World.ToggleFog
+(function ApplyFogConfig (IRendererConfig rc)-> :
+	(Float32 density = T3D.Config.Fog.Density)
+	(Float32 heightFalloff = T3D.Config.Fog.HeightFalloff)
+	(Float32 baseHeight = T3D.Config.Fog.BaseHeight)
+	(rc.SetFogDensity density heightFalloff baseHeight)
+	
+	(Float32 red = T3D.Config.Fog.ScatteringRed)
+	(Float32 green = T3D.Config.Fog.ScatteringGreen)
+	(Float32 blue = T3D.Config.Fog.ScatteringBlue)
+	(Float32 anisotropy = T3D.Config.Fog.Anisotropy)
+	(rc.SetFogScattering red green blue anisotropy)
+	
+	(Int32 steps = T3D.Config.Fog.Steps)
+	(Float32 maxDistance = T3D.Config.Fog.MaxDistance)
+	(Int32 downscale = T3D.Config.Fog.Downscale)
+	(rc.SetFogQuality steps maxDistance downscale)
+	
+	(Float32 mainLight = T3D.Config.Fog.MainLightIntensity)
+	(Float32 otherLights = T3D.Config.Fog.OtherLightIntensity)
+	(Float32 ambient = T3D.Config.Fog.AmbientIntensity)
+	(rc.SetFogLightIntensity mainLight otherLights ambient)
+	
+	(Bool isFogEnabled = T3D.Config.Fog.IsFogEnabledAtStart)
+	(rc.SetFogEnabled isFogEnabled)
+)
+
+// The fog key, F6, turns the volumetric fog on and off. Best seen with F5, night, when the spotlights show their cones
+(method World.ToggleFog -> :
+	(Bool isEnabled = (not this.rendererConfig.IsFogEnabled))
+	(this.rendererConfig.SetFogEnabled isEnabled)
+	(if isEnabled
+		(this.Log "Fog: on. The main light shines through the grille in shafts, and at night the spotlights show their cones")
+	else
+		(this.Log "Fog: off")
+	)
+)
+
 (method World.SnapToLandscape (Vec3 pos)(Float32 altitude)-> :
 	(this.wb = (WorldBuilder))
 	(TriangleScan scan)
@@ -289,6 +328,19 @@
 	)
 	
 	(gui.DrawText nightRect 0 this.tempBuilder 1 0xFFFFFFFF)
+	
+	// The volumetric fog, under the night line
+	(Rectf fogRect = 10 82 310 102)
+	(gui.FillRect fogRect 0xFF404020)
+	
+	(this.tempBuilder.Clear)
+	(if this.rendererConfig.IsFogEnabled
+		(this.tempBuilder "Fog: on, light shafts and cones. F6 toggles")
+	else
+		(this.tempBuilder "Fog: off. F6 toggles")
+	)
+	
+	(gui.DrawText fogRect 0 this.tempBuilder 1 0xFFFFFFFF)
 	
 	(Int64 logLifeTime = 4 * Sys.Time.TickHz)
 	

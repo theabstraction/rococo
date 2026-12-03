@@ -131,6 +131,53 @@ namespace ANON
 			settings.maxLights = maxLights;
 			renderer.SetLighting(settings);
 		}
+
+		void SetFogEnabled(boolean32 isEnabled) override
+		{
+			FogSettings settings = renderer.GetFog();
+			settings.isEnabled = isEnabled != 0;
+			renderer.SetFog(settings);
+		}
+
+		boolean32 IsFogEnabled() override
+		{
+			return renderer.GetFog().isEnabled ? 1 : 0;
+		}
+
+		void SetFogDensity(float density, float heightFalloff, float baseHeight) override
+		{
+			FogSettings settings = renderer.GetFog();
+			settings.density = density;
+			settings.heightFalloff = heightFalloff;
+			settings.baseHeight = baseHeight;
+			renderer.SetFog(settings);
+		}
+
+		void SetFogScattering(float red, float green, float blue, float anisotropy) override
+		{
+			FogSettings settings = renderer.GetFog();
+			settings.scattering = RGBA(red, green, blue, 1.0f);
+			settings.anisotropy = anisotropy;
+			renderer.SetFog(settings);
+		}
+
+		void SetFogQuality(int32 steps, float maxDistance, int32 downscale) override
+		{
+			FogSettings settings = renderer.GetFog();
+			settings.stepCount = steps;
+			settings.maxDistance = maxDistance;
+			settings.downscale = downscale;
+			renderer.SetFog(settings);
+		}
+
+		void SetFogLightIntensity(float mainLight, float otherLights, float ambient) override
+		{
+			FogSettings settings = renderer.GetFog();
+			settings.mainLightIntensity = mainLight;
+			settings.otherLightIntensity = otherLights;
+			settings.ambientIntensity = ambient;
+			renderer.SetFog(settings);
+		}
 	};
 }
 

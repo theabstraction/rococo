@@ -1962,3 +1962,76 @@ namespace Rococo::Maths::Lighting
 		return n;
 	}
 }
+
+namespace Rococo::Maths::VolumetricFog
+{
+	float GetHenyeyGreensteinPhase(float cosTheta, float g)
+	{
+		float c = cosTheta < -1.0f ? -1.0f : (cosTheta > 1.0f ? 1.0f : cosTheta);
+		float k = g < -0.99f ? -0.99f : (g > 0.99f ? 0.99f : g);
+
+		float k2 = k * k;
+		float denominator = 1.0f + k2 - 2.0f * k * c;
+		return (1.0f - k2) / (4.0f * PI() * denominator * sqrtf(denominator));
+	}
+
+	float GetHeightFogOpticalDepth(cr_vec3 start, cr_vec3 end, float density, float heightFalloff, float baseHeight)
+	{
+		if (!(density > 0.0f))
+		{
+			return 0.0f;
+		}
+
+		float len = Length(end - start);
+		if (!(len > 0.0f))
+		{
+			return 0.0f;
+		}
+
+		float k = heightFalloff > 0.0f ? heightFalloff : 0.0f;
+
+		float exponent = -k * (start.z - baseHeight);
+		if (exponent > 40.0f) exponent = 40.0f;
+
+		float a = k * (end.z - start.z);
+
+		// (1 - e^-a) / a, which tends to 1 - a/2 + a^2/6 as a tends to 0
+		float shape = fabsf(a) < 1.0e-3f ? 1.0f - 0.5f * a + a * a / 6.0f : (1.0f - expf(-a)) / a;
+
+		return density * expf(exponent) * len * shape;
+	}
+
+	float GetRayMarchSampleFraction(uint32 i, uint32 nSamples, float jitter)
+	{
+		if (nSamples == 0)
+		{
+			return 0.0f;
+		}
+
+		constexpr float justBelowOne = 0.99999994f;
+		float j = jitter > 0.0f ? (jitter < justBelowOne ? jitter : justBelowOne) : 0.0f;
+		float f = ((float)i + j) / (float)nSamples;
+		return f < justBelowOne ? f : justBelowOne;
+	}
+
+	float GetInterleavedGradientNoise(float x, float y)
+	{
+		float inner = 0.06711056f * x + 0.00583715f * y;
+		inner -= floorf(inner);
+		float outer = 52.9829189f * inner;
+		outer -= floorf(outer);
+		return outer < 1.0f ? outer : 0.0f;
+	}
+
+	void AddScatteringStep(ScatteringState& state, float opticalDepth, cr_vec3 scatteredLight)
+	{
+		if (!(opticalDepth > 0.0f))
+		{
+			return;
+		}
+
+		float stepTransmittance = expf(-opticalDepth);
+		state.inscatter = state.inscatter + scatteredLight * (state.transmittance * (1.0f - stepTransmittance));
+		state.transmittance *= stepTransmittance;
+	}
+}

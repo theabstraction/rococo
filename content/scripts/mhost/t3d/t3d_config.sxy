@@ -209,3 +209,88 @@
 (alias NightLightCount T3D.Config.Lights.NightLightCount)
 (alias NightLightsCastShadows T3D.Config.Lights.NightLightsCastShadows)
 (alias NightLight T3D.Config.Lights.NightLight)
+
+(namespace T3D.Config.Fog)
+
+// Volumetric fog and light shafts. The renderer ray marches height fog between the eye and the scene and gathers the light the fog scatters towards the eye: the main light, which casts
+// the shadow, shines through the gaps of the grille below it in shafts, and at night the spotlights show their coloured cones. The fog key, F6, turns it on and off, see World.ToggleFog.
+// ApplyFogConfig in t3d_world.sxy gives these to the renderer through IRendererConfig when the world is built. Out of range values are clamped by the renderer, see FogSettings
+// in rococo.renderer.types.h. F5, night, shows the cones best, as the black sky leaves only the light the fog scatters
+
+// The name of the key, as in packages/mhost/MHost/_Init/keys.sxy. F1 to F5 are taken
+(function FogKeyName -> (Sys.Type.IString keyName): (keyName = "F6"))
+
+// Whether the fog is on when the world is built. F6 toggles it
+(function IsFogEnabledAtStart -> (Bool isEnabled): (isEnabled = false))
+
+// The extinction per metre at BaseHeight: 0.04 dims what is 10 m away to 67%. 0 to 10.
+// The fog thins by exp(-HeightFalloff * (z - BaseHeight)) with height z, so it lies thickest on the floor, whose top is at 0.25. A HeightFalloff of 0 is fog of the same density everywhere
+(function Density -> (Float32 density): (density = 0.04))
+(function HeightFalloff -> (Float32 falloff): (falloff = 0.3))
+(function BaseHeight -> (Float32 height): (height = 0.25))
+
+// The colour the fog scatters, 0 to 16 each. 1 1 1 is grey fog; less blue gives a warm haze
+(function ScatteringRed -> (Float32 red): (red = 1.0))
+(function ScatteringGreen -> (Float32 green): (green = 1.0))
+(function ScatteringBlue -> (Float32 blue): (blue = 1.0))
+
+// The g of the Henyey-Greenstein phase function, -0.95 to 0.95. 0 scatters the same every way. Above 0 the shafts glow brighter the more you look towards the light,
+// and dimmer looking along it, away from it, as the camera does at the start. 0.3 keeps them visible both ways
+(function Anisotropy -> (Float32 g): (g = 0.3))
+
+// Samples along each ray, 4 to 64. Fewer is cheaper: the samples are dithered, so few give noise rather than bands
+(function Steps -> (Int32 steps): (steps = 24))
+
+// How far the rays go, 1 to 1000 metres. The sky counts as this far, so this sets how much the fog hazes the sky
+(function MaxDistance -> (Float32 distance): (distance = 30.0))
+
+// The fog is ray marched at 1/Downscale of the screen on each axis, 1 to 4, and upsampled. 2 costs a quarter of full resolution
+(function Downscale -> (Int32 downscale): (downscale = 2))
+
+// How brightly the fog shows the light of the main light (the shafts), of the other lights (the night cones) and the ambient light, 0 to 64 each.
+// The ambient light is 0 at night, see T3D.Config.Lights.NightAmbientScale
+(function MainLightIntensity -> (Float32 intensity): (intensity = 4.0))
+(function OtherLightIntensity -> (Float32 intensity): (intensity = 3.0))
+(function AmbientIntensity -> (Float32 intensity): (intensity = 0.25))
+
+// How brightly the fog shows each night light, T3D.Config.Lights.NightLight index, on top of OtherLightIntensity, through ISceneBuilder.SetLightFogIntensity. 0 hides its cone.
+// The orange point light in the bloom orb gets half, so it gives a soft glow rather than a ball of fog
+(function NightLightFogIntensity (Int32 index)-> (Float32 intensity):
+	(intensity = 1.0)
+	(if (index == 4)
+		(intensity = 0.5)
+	)
+)
+
+// The grille, which cuts the light of the main light into shafts: thin dark slats, level, below the light, see AddFogGrille in objects/t3d.objects.assorted.sxy.
+// It lies GrilleDistance metres along the axis of the light, its slats GrilleSlatLength long, GrilleSlatWidth wide and GrilleSlatPitch apart, centre to centre.
+// The slats cast shadows, by day too, so set IsGrilleEnabled to false to have the scene as it was
+(function IsGrilleEnabled -> (Bool isEnabled): (isEnabled = true))
+(function GrilleDistance -> (Float32 distance): (distance = 1.2))
+(function GrilleSlatCount -> (Int32 count): (count = 10))
+(function GrilleSlatPitch -> (Float32 pitch): (pitch = 0.2))
+(function GrilleSlatWidth -> (Float32 width): (width = 0.08))
+(function GrilleSlatLength -> (Float32 slatLength): (slatLength = 2.0))
+
+(alias FogKeyName T3D.Config.Fog.FogKeyName)
+(alias IsFogEnabledAtStart T3D.Config.Fog.IsFogEnabledAtStart)
+(alias Density T3D.Config.Fog.Density)
+(alias HeightFalloff T3D.Config.Fog.HeightFalloff)
+(alias BaseHeight T3D.Config.Fog.BaseHeight)
+(alias ScatteringRed T3D.Config.Fog.ScatteringRed)
+(alias ScatteringGreen T3D.Config.Fog.ScatteringGreen)
+(alias ScatteringBlue T3D.Config.Fog.ScatteringBlue)
+(alias Anisotropy T3D.Config.Fog.Anisotropy)
+(alias Steps T3D.Config.Fog.Steps)
+(alias MaxDistance T3D.Config.Fog.MaxDistance)
+(alias Downscale T3D.Config.Fog.Downscale)
+(alias MainLightIntensity T3D.Config.Fog.MainLightIntensity)
+(alias OtherLightIntensity T3D.Config.Fog.OtherLightIntensity)
+(alias AmbientIntensity T3D.Config.Fog.AmbientIntensity)
+(alias NightLightFogIntensity T3D.Config.Fog.NightLightFogIntensity)
+(alias IsGrilleEnabled T3D.Config.Fog.IsGrilleEnabled)
+(alias GrilleDistance T3D.Config.Fog.GrilleDistance)
+(alias GrilleSlatCount T3D.Config.Fog.GrilleSlatCount)
+(alias GrilleSlatPitch T3D.Config.Fog.GrilleSlatPitch)
+(alias GrilleSlatWidth T3D.Config.Fog.GrilleSlatWidth)
+(alias GrilleSlatLength T3D.Config.Fog.GrilleSlatLength)

@@ -1242,17 +1242,17 @@ void ValidateAOHemisphereKernel()
 
 	for (uint32 i = 0; i < N; i++)
 	{
-		cr_vec4 s = kernel[i];
+		cr_vec4 k = kernel[i];
 
 		// The kernel is in tangent space with +z along the surface normal, so every sample is in the upper hemisphere and clear of the tangent plane
-		VALIDATE(s.w == 0.0f);
-		VALIDATE(s.z > 0.0f);
+		VALIDATE(k.w == 0.0f);
+		VALIDATE(k.z > 0.0f);
 
-		float len = Length(AsVec3(s));
+		float len = Length(AsVec3(k));
 		VALIDATE(len >= 0.0999f && len <= 1.0001f);
 
 		// At least about 17 degrees above the tangent plane, so flat surfaces do not occlude themselves
-		VALIDATE(s.z / len >= 0.3f);
+		VALIDATE(k.z / len >= 0.3f);
 
 		// Samples get further from the centre as the index rises, so more of them test the near field
 		if (i > 0)
@@ -1260,8 +1260,8 @@ void ValidateAOHemisphereKernel()
 			VALIDATE(len + 0.0001f >= Length(AsVec3(kernel[i - 1])));
 		}
 
-		meanXY.x += s.x / len;
-		meanXY.y += s.y / len;
+		meanXY.x += k.x / len;
+		meanXY.y += k.y / len;
 	}
 
 	// The directions spread around the normal rather than leaning to one side
@@ -2139,9 +2139,9 @@ void ValidateLightingCone()
 	VALIDATE(narrow.cosOuter <= 1.0f && narrow.cosOuter > 0.99f && narrow.cosInner >= narrow.cosOuter);
 }
 
-static bool IsInside(const Sphere& s, cr_vec3 p)
+static bool IsInside(const Sphere& sphere, cr_vec3 p)
 {
-	return Length(p - s.centre) <= s.radius + 0.0001f;
+	return Length(p - sphere.centre) <= sphere.radius + 0.0001f;
 }
 
 // The bounding sphere of what a spotlight lights: the sector of the sphere of its range inside the outer angle
@@ -2279,8 +2279,169 @@ void ValidateLightingLib()
 	ValidateLightingSelection();
 }
 
+// The Henyey-Greenstein phase function of the volumetric fog: (1 - g^2) / (4 pi (1 + g^2 - 2 g cos)^1.5)
+void ValidateFogPhase()
+{
+	using namespace Maths::VolumetricFog;
+
+	// g = 0 scatters equally in every direction: 1 / (4 pi)
+	float isotropic = 1.0f / (4.0f * PI());
+	VALIDATE(Approx(GetHenyeyGreensteinPhase(1.0f, 0.0f), isotropic));
+	VALIDATE(Approx(GetHenyeyGreensteinPhase(-1.0f, 0.0f), isotropic));
+	VALIDATE(Approx(GetHenyeyGreensteinPhase(0.3f, 0.0f), isotropic));
+
+	// g = 0.5 forward: (1 - 0.25) / (4 pi (1.25 - 1)^1.5) = 0.75 / (4 pi 0.125) = 6 / (4 pi), and backward 0.75 / (4 pi 2.25^1.5) = 0.75 / (4 pi 3.375)
+	VALIDATE(Approx(GetHenyeyGreensteinPhase(1.0f, 0.5f), 6.0f / (4.0f * PI())));
+	VALIDATE(Approx(GetHenyeyGreensteinPhase(-1.0f, 0.5f), (0.75f / 3.375f) / (4.0f * PI())));
+
+	// Negative g mirrors positive g
+	VALIDATE(Approx(GetHenyeyGreensteinPhase(-1.0f, -0.5f), GetHenyeyGreensteinPhase(1.0f, 0.5f)));
+
+	// The phase integrates to 1 over the sphere: the integral of p(cos) 2 pi dcos from -1 to 1
+	float gs[] = { -0.7f, 0.0f, 0.3f, 0.8f };
+	for (float g : gs)
+	{
+		enum { N = 4000 };
+		double sum = 0;
+		for (int i = 0; i < N; i++)
+		{
+			float c = -1.0f + (2.0f * (float)i + 1.0f) / (float)N;
+			sum += GetHenyeyGreensteinPhase(c, g) * 2.0 * PI() * (2.0 / N);
+		}
+		VALIDATE(fabs(sum - 1.0) < 0.01);
+	}
+
+	// g is clamped to [-0.99, 0.99] and the cosine to [-1, 1], so nothing is infinite
+	VALIDATE(Approx(GetHenyeyGreensteinPhase(1.0f, 1.0f), GetHenyeyGreensteinPhase(1.0f, 0.99f)));
+	VALIDATE(Approx(GetHenyeyGreensteinPhase(3.0f, 0.5f), GetHenyeyGreensteinPhase(1.0f, 0.5f)));
+}
+
+// The optical depth of height fog, density * exp(-falloff * (z - baseHeight)), along a straight segment
+void ValidateFogOpticalDepth()
+{
+	using namespace Maths::VolumetricFog;
+
+	// Uniform fog: density times length
+	VALIDATE(Approx(GetHeightFogOpticalDepth(Vec3{ 0, 0, 0 }, Vec3{ 3, 4, 0 }, 0.2f, 0.0f, 0.0f), 1.0f));
+
+	// A level segment at height z sees density * exp(-falloff (z - base)) all along it
+	VALIDATE(Approx(GetHeightFogOpticalDepth(Vec3{ 0, 0, 2 }, Vec3{ 10, 0, 2 }, 0.1f, 0.5f, 1.0f), 0.1f * expf(-0.5f) * 10.0f));
+
+	// A vertical segment from 0 to 4 with falloff 0.5 about base 0: density * (1 - e^-2) / 0.5
+	float vertical = 0.3f * (1.0f - expf(-2.0f)) / 0.5f;
+	VALIDATE(Approx(GetHeightFogOpticalDepth(Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 4 }, 0.3f, 0.5f, 0.0f), vertical));
+
+	// The same either way along the segment
+	VALIDATE(Approx(GetHeightFogOpticalDepth(Vec3{ 0, 0, 4 }, Vec3{ 0, 0, 0 }, 0.3f, 0.5f, 0.0f), vertical));
+
+	// It adds up over the parts of a segment, and matches a fine numerical integration of a slanted segment
+	Vec3 a{ -2, 1, 0.5f }, b{ 6, -3, 3.5f };
+	Vec3 mid = (a + b) * 0.5f;
+	float whole = GetHeightFogOpticalDepth(a, b, 0.25f, 0.8f, 1.0f);
+	float parts = GetHeightFogOpticalDepth(a, mid, 0.25f, 0.8f, 1.0f) + GetHeightFogOpticalDepth(mid, b, 0.25f, 0.8f, 1.0f);
+	VALIDATE(Approx(whole, parts));
+
+	enum { M = 10000 };
+	double numeric = 0;
+	float len = Length(b - a);
+	for (int i = 0; i < M; i++)
+	{
+		float t = ((float)i + 0.5f) / (float)M;
+		float z = a.z + t * (b.z - a.z);
+		numeric += 0.25 * exp(-0.8 * (z - 1.0)) * len / M;
+	}
+	VALIDATE(fabs(numeric - whole) < 0.0005);
+
+	// Nearly level segments use the series, without a jump at the switch
+	float nearLevel = GetHeightFogOpticalDepth(Vec3{ 0, 0, 1.0f }, Vec3{ 10, 0, 1.00001f }, 0.1f, 0.5f, 0.0f);
+	VALIDATE(Approx(nearLevel, 0.1f * expf(-0.5f * 1.000005f) * 10.0f));
+
+	// No density, no length, or a negative density or falloff give 0 or uniform fog
+	VALIDATE(GetHeightFogOpticalDepth(Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 }, 0.3f, 0.5f, 0.0f) == 0.0f);
+	VALIDATE(GetHeightFogOpticalDepth(Vec3{ 0, 0, 0 }, Vec3{ 1, 0, 0 }, -0.3f, 0.5f, 0.0f) == 0.0f);
+	VALIDATE(Approx(GetHeightFogOpticalDepth(Vec3{ 0, 0, 5 }, Vec3{ 1, 0, 5 }, 0.3f, -1.0f, 0.0f), 0.3f));
+
+	// Far below the base the exponent is capped, so the result stays finite
+	float deep = GetHeightFogOpticalDepth(Vec3{ 0, 0, -1000 }, Vec3{ 1, 0, -1000 }, 1.0f, 1.0f, 0.0f);
+	VALIDATE(deep > 0.0f && deep < 1.0e20f);
+}
+
+// The ray march: where the samples go, the dither, and the single scattering sum
+void ValidateFogMarch()
+{
+	using namespace Maths::VolumetricFog;
+
+	// Sample i of n sits at (i + jitter) / n of the way along the ray
+	VALIDATE(Approx(GetRayMarchSampleFraction(0, 4, 0.5f), 0.125f));
+	VALIDATE(Approx(GetRayMarchSampleFraction(3, 4, 0.5f), 0.875f));
+	VALIDATE(Approx(GetRayMarchSampleFraction(1, 4, 0.0f), 0.25f));
+	VALIDATE(GetRayMarchSampleFraction(3, 4, 1.0f) < 1.0f);
+	VALIDATE(GetRayMarchSampleFraction(0, 4, -1.0f) == 0.0f);
+	VALIDATE(GetRayMarchSampleFraction(0, 0, 0.5f) == 0.0f);
+
+	// Interleaved gradient noise is in [0, 1) and spreads evenly over a block of pixels
+	double sum = 0;
+	int buckets[4] = { 0, 0, 0, 0 };
+	for (int y = 0; y < 64; y++)
+	{
+		for (int x = 0; x < 64; x++)
+		{
+			float n = GetInterleavedGradientNoise((float)x, (float)y);
+			VALIDATE(n >= 0.0f && n < 1.0f);
+			sum += n;
+			buckets[(int)(n * 4.0f) & 3]++;
+		}
+	}
+	VALIDATE(fabs(sum / 4096.0 - 0.5) < 0.02);
+	for (int b : buckets)
+	{
+		VALIDATE(b > 900 && b < 1150);
+	}
+
+	// Jimenez's constants: frac(52.9829189 * frac(0.06711056 x + 0.00583715 y))
+	float expected = 52.9829189f * (0.06711056f * 3.0f + 0.00583715f * 5.0f);
+	expected -= floorf(expected);
+	VALIDATE(Approx(GetInterleavedGradientNoise(3.0f, 5.0f), expected));
+
+	// The scattering sum telescopes: with the same light at every step, the in-scattered light is the light times one minus the total transmittance, however the steps are cut
+	ScatteringState state;
+	VALIDATE(state.transmittance == 1.0f && state.inscatter.x == 0.0f);
+
+	float steps[] = { 0.1f, 0.4f, 0.05f, 0.7f, 0.25f };
+	float total = 0;
+	for (float tau : steps)
+	{
+		AddScatteringStep(state, tau, Vec3{ 2.0f, 1.0f, 0.5f });
+		total += tau;
+	}
+
+	float T = expf(-total);
+	VALIDATE(Approx(state.transmittance, T));
+	VALIDATE(Approx(state.inscatter, Vec3{ 2.0f, 1.0f, 0.5f } * (1.0f - T)));
+
+	// No fog lets everything through and adds nothing, and negative optical depth is treated as 0
+	ScatteringState clear;
+	AddScatteringStep(clear, 0.0f, Vec3{ 5, 5, 5 });
+	AddScatteringStep(clear, -1.0f, Vec3{ 5, 5, 5 });
+	VALIDATE(clear.transmittance == 1.0f && clear.inscatter.x == 0.0f);
+
+	// Light that enters behind thick fog is mostly hidden
+	ScatteringState thick;
+	AddScatteringStep(thick, 10.0f, Vec3{ 0, 0, 0 });
+	AddScatteringStep(thick, 1.0f, Vec3{ 1, 1, 1 });
+	VALIDATE(thick.inscatter.x < 0.0001f);
+}
+
+void ValidateFogLib()
+{
+	ValidateFogPhase();
+	ValidateFogOpticalDepth();
+	ValidateFogMarch();
+}
+
 void test()
 {
+	ValidateFogLib();
 	ValidateLightingLib();
 	ValidatePostProcessLib();
 

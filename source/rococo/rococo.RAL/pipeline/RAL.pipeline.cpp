@@ -288,6 +288,16 @@ namespace Rococo::RAL::Anon
 			return objectRenderer->GetLighting();
 		}
 
+		void SetFog(const FogSettings& settings) override
+		{
+			objectRenderer->SetFog(settings);
+		}
+
+		FogSettings GetFog() const override
+		{
+			return objectRenderer->GetFog();
+		}
+
 		void RegisterSubsystem(ISubsystemMonitor&, ID_SUBSYSTEM) override
 		{
 			

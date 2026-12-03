@@ -338,7 +338,7 @@ struct SceneLight
 {
 	float4 position;	// xyz world position, w the range of a cone light
 	float4 direction;	// xyz unit axis, w the light model
-	float4 colour;		// rgb the colour times the intensity
+	float4 colour;		// rgb the colour times the intensity, w the scale of its light in the volumetric fog
 	float4 cone;		// Cone lights: cosInner, cosOuter, attenuation. Legacy lights: cutoffCosAngle, cutoffPower, attenuationRate
 };
 
@@ -352,6 +352,39 @@ cbuffer SceneLightState : register(b10)
 	float reflectionScale;	// multiplies the reflection of the environment
 	uint3 sceneLightPadding;
 	SceneLight sceneLights[MAX_SCENE_LIGHTS];
+};
+
+// Matches Rococo::Graphics::FogConstants in rococo.renderer.types.h. Written by RAL_G_Buffer_3D_Object_Renderer::UpdateFogStateBuffer. Read by g.volumetric.ps and g.final_pass.ps
+struct FogConstants
+{
+	float4 rayOrigin;	// The world position at linear depth d and NDC (x, y) is rayOrigin + d * (rayCentre + x * rayDX + y * rayDY)
+	float4 rayCentre;
+	float4 rayDX;
+	float4 rayDY;
+	float4 scattering;	// rgb the colour the fog scatters, w the anisotropy g of the Henyey-Greenstein phase
+
+	float density;		// extinction per world unit at baseHeight
+	float heightFalloff;	// the density falls by exp(-heightFalloff * (z - baseHeight))
+	float baseHeight;
+	float maxDistance;	// world units
+
+	float mainLightIntensity;	// scales sceneLights[0], the shadow caster, if there is one
+	float otherLightIntensity;	// scales the other scene lights
+	float ambientIntensity;		// scales the ambient light the fog scatters
+	float depthTolerance;		// the upsample weighs a fog texel by exp(-|depth difference| / (depthTolerance * depth))
+
+	float2 gBufferSpan;
+	float2 fogSpan;
+
+	uint stepCount;
+	uint isEnabled;		// When 0 g.final_pass.ps does not read tx_Fog
+	uint downscale;		// The fog target is 1/downscale of the G-buffer span
+	uint maxLights;
+};
+
+cbuffer FogState : register(b11)
+{
+	FogConstants fog;
 };
 
 SamplerState fontSampler: register(s0);
@@ -403,6 +436,10 @@ Texture2D tx_PostSource : register(t19);
 
 // The top level of the bloom chain, read by g.tonemap.ps when post.isBloomEnabled is non-zero. See TXUNIT_POST_BLOOM
 Texture2D tx_PostBloom : register(t20);
+
+// The volumetric fog, see TXUNIT_FOG, at 1/fog.downscale of the G-buffer span: rgb the light the fog scatters towards the eye, a the transmittance from the eye to the surface.
+// Written by g.volumetric.ps and read by g.final_pass.ps only when fog.isEnabled is non-zero
+Texture2D tx_Fog : register(t21);
 
 float3 ComputeEyeToWorldDirection(ObjectPixelVertex p)
 {

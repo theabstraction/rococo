@@ -785,6 +785,16 @@ public:
 		return pipeline->RALPipeline().GetLighting();
 	}
 
+	void SetFog(const FogSettings& settings) override
+	{
+		pipeline->RALPipeline().SetFog(settings);
+	}
+
+	FogSettings GetFog() override
+	{
+		return pipeline->RALPipeline().GetFog();
+	}
+
 	// Applies the shader option "ambientOcclusion" when its value changes, so that config_mplat.sxy or any script can switch AO with (shaders.Set "ambientOcclusion" "Debug"), "On" or "Off"
 	void SyncAmbientOcclusionWithShaderOptions()
 	{
