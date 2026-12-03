@@ -1835,10 +1835,10 @@ namespace Rococo::Strings::CLI
 		{
 			arg.start = directive + prefix.length;
 			cstr p;
-			for (p = arg.start; !isblank(*p) && *p != 0; p++)
+			for (p = arg.start; *p != 0 && !isblank((unsigned char) *p); p++)
 			{
 			}
-			arg.finish = p + 1;
+			arg.finish = p; // finish is exclusive: stop at the blank, do not take it into the value
 		}
 
 		if (arg)

@@ -1522,6 +1522,9 @@ namespace WIN32_ANON
 
 			EndDirectoryWithSlash(newAssetDir.assetDirectory.buf, WideFilePath::CAPACITY);
 
+			// ConvertSysPathToPingPath compares system paths with this directory, so it has to be in system form, trailing slash included
+			ToSysPath(newAssetDir.assetDirectory.buf);
+
 			newAssetDir.requiredPrefix = pingPathPrefix;
 			assetDirectories.push_back(newAssetDir);
 		}
@@ -3423,14 +3426,19 @@ namespace Rococo::IO
 
 	ROCOCO_API void EndDirectoryWithSlash(char* pathname, size_t capacity)
 	{
-		cstr finalChar = GetFinalNull(pathname);
-
-		if (pathname == nullptr || pathname == finalChar)
+		if (pathname == nullptr)
 		{
 			Throw(0, "Invalid pathname in call to EndDirectoryWithSlash");
 		}
 
-		bool isSlashed = finalChar[-1] == L'\\' || finalChar[-1] == L'/';
+		cstr finalChar = GetFinalNull(pathname);
+
+		if (pathname == finalChar)
+		{
+			Throw(0, "Invalid pathname in call to EndDirectoryWithSlash");
+		}
+
+		bool isSlashed = finalChar[-1] == '\\' || finalChar[-1] == '/';
 		if (!isSlashed)
 		{
 			if (finalChar >= (pathname + capacity - 1))
@@ -3438,17 +3446,34 @@ namespace Rococo::IO
 				Throw(0, "Insufficient room in directory buffer to trail with slash");
 			}
 
+			// Terminate in the style the path already uses, so that a system path stays a system path:
+			// the last separator decides, and a path with no separators at all gets a '/'
+			char slash = '/';
+			for (cstr q = finalChar; q > pathname; q--)
+			{
+				if (q[-1] == '\\' || q[-1] == '/')
+				{
+					slash = q[-1];
+					break;
+				}
+			}
+
 			char* mutablePath = const_cast<char*>(finalChar);
-			mutablePath[0] = L'/';
+			mutablePath[0] = slash;
 			mutablePath[1] = 0;
 		}
 	}
 
 	ROCOCO_API void EndDirectoryWithSlash(wchar_t* pathname, size_t capacity)
 	{
+		if (pathname == nullptr)
+		{
+			Throw(0, "Invalid pathname in call to EndDirectoryWithSlash");
+		}
+
 		crwstr finalChar = GetFinalNull(pathname);
 
-		if (pathname == nullptr || pathname == finalChar)
+		if (pathname == finalChar)
 		{
 			Throw(0, "Invalid pathname in call to EndDirectoryWithSlash");
 		}
@@ -3461,8 +3486,20 @@ namespace Rococo::IO
 				Throw(0, "Insufficient room in directory buffer to trail with slash");
 			}
 
+			// Terminate in the style the path already uses, so that a system path stays a system path:
+			// the last separator decides, and a path with no separators at all gets a '/'
+			wchar_t slash = L'/';
+			for (crwstr q = finalChar; q > pathname; q--)
+			{
+				if (q[-1] == L'\\' || q[-1] == L'/')
+				{
+					slash = q[-1];
+					break;
+				}
+			}
+
 			wchar_t* mutablePath = const_cast<wchar_t*>(finalChar);
-			mutablePath[0] = L'/';
+			mutablePath[0] = slash;
 			mutablePath[1] = 0;
 		}
 	}

@@ -864,11 +864,263 @@ void PackageDirectoryCacheListsEachSubdirectoryOnce()
 	CHECK(package->BuildDirectoryCache("Dir/Sub/") == 0);
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Command line arguments and trailing directory slashes
+// ---------------------------------------------------------------------------------------------------------------------
+
+static HString CommandLineArg(const fstring& prefix, cstr commandLine)
+{
+	char buffer[260];
+	CLI::GetCommandLineArgument(prefix, commandLine, buffer, sizeof buffer, "<default>");
+	return HString(buffer);
+}
+
+void GetCommandLineArgumentStopsAtTheBlank()
+{
+	// An unquoted value ends before the blank. It used to include the blank, so '-assets:Z:\a -level:x' gave 'Z:\a ' with a trailing space.
+	HString assets = CommandLineArg("-assets:"_fstring, "-null-renderer -assets:Z:\\a\\b\\ -level:!x");
+	ValidateEq(assets.c_str(), "Z:\\a\\b\\");
+
+	HString level = CommandLineArg("-level:"_fstring, "-null-renderer -assets:Z:\\a\\b\\ -level:!x");
+	ValidateEq(level.c_str(), "!x");
+
+	HString onlyArg = CommandLineArg("-assets:"_fstring, "-assets:Z:\\a");
+	ValidateEq(onlyArg.c_str(), "Z:\\a");
+}
+
+void GetCommandLineArgumentStopsAtATab()
+{
+	HString value = CommandLineArg("-a:"_fstring, "-a:foo\t-b:1");
+	ValidateEq(value.c_str(), "foo");
+}
+
+void GetCommandLineArgumentQuotedValueKeepsBlanks()
+{
+	HString value = CommandLineArg("-assets:"_fstring, "-assets:\"C:\\a b\\c\" -x:1");
+	ValidateEq(value.c_str(), "C:\\a b\\c");
+}
+
+void GetCommandLineArgumentEmptyValueGivesDefault()
+{
+	// An empty value used to come back as the single blank that followed the prefix
+	HString blankThenArg = CommandLineArg("-assets:"_fstring, "-assets: -x:1");
+	ValidateEq(blankThenArg.c_str(), "<default>");
+
+	HString atEnd = CommandLineArg("-assets:"_fstring, "-x:1 -assets:");
+	ValidateEq(atEnd.c_str(), "<default>");
+
+	HString quotedEmpty = CommandLineArg("-assets:"_fstring, "-assets:\"\" -x:1");
+	ValidateEq(quotedEmpty.c_str(), "<default>");
+}
+
+void GetCommandLineArgumentMissingGivesDefault()
+{
+	HString value = CommandLineArg("-assets:"_fstring, "-null-renderer -frames:30");
+	ValidateEq(value.c_str(), "<default>");
+}
+
+void GetCommandLineArgumentTruncatesToCapacity()
+{
+	char buffer[8];
+	memset(buffer, 'X', sizeof buffer);
+	CLI::GetCommandLineArgument("-a:"_fstring, "-a:abcdef -b:1", buffer, 4, "<default>");
+	CHECK(buffer[0] == 'a' && buffer[1] == 'b' && buffer[2] == 'c' && buffer[3] == 0);
+	CHECK(buffer[4] == 'X' && buffer[5] == 'X' && buffer[6] == 'X' && buffer[7] == 'X');
+}
+
+template<class CHAR> void CopyText(CHAR* dst, size_t capacity, const CHAR* src)
+{
+	size_t i = 0;
+	for (; src[i] != 0 && i + 1 < capacity; i++)
+	{
+		dst[i] = src[i];
+	}
+	dst[i] = 0;
+}
+
+void EndDirectoryWithSlashKeepsTheSlashStyleOfThePath()
+{
+	// Wide. Backslash paths used to get a '/' appended: 'Z:\a\b' became 'Z:\a\b/'
+	wchar_t w[260];
+
+	CopyText(w, 260, L"Z:\\a\\b");
+	IO::EndDirectoryWithSlash(w, 260);
+	CHECK(wcscmp(w, L"Z:\\a\\b\\") == 0);
+
+	CopyText(w, 260, L"Z:/a/b");
+	IO::EndDirectoryWithSlash(w, 260);
+	CHECK(wcscmp(w, L"Z:/a/b/") == 0);
+
+	// A path with no separator at all keeps the old '/'
+	CopyText(w, 260, L"textures");
+	IO::EndDirectoryWithSlash(w, 260);
+	CHECK(wcscmp(w, L"textures/") == 0);
+
+	// A mixed path follows its last separator
+	CopyText(w, 260, L"Z:\\a/b");
+	IO::EndDirectoryWithSlash(w, 260);
+	CHECK(wcscmp(w, L"Z:\\a/b/") == 0);
+
+	CopyText(w, 260, L"Z:/a\\b");
+	IO::EndDirectoryWithSlash(w, 260);
+	CHECK(wcscmp(w, L"Z:/a\\b\\") == 0);
+
+	// The narrow overload had the same bug
+	char n[260];
+
+	CopyText(n, 260, "Z:\\a\\b");
+	IO::EndDirectoryWithSlash(n, 260);
+	CHECK(strcmp(n, "Z:\\a\\b\\") == 0);
+
+	CopyText(n, 260, "Z:/a/b");
+	IO::EndDirectoryWithSlash(n, 260);
+	CHECK(strcmp(n, "Z:/a/b/") == 0);
+
+	CopyText(n, 260, "textures");
+	IO::EndDirectoryWithSlash(n, 260);
+	CHECK(strcmp(n, "textures/") == 0);
+
+	CopyText(n, 260, "Z:\\a/b");
+	IO::EndDirectoryWithSlash(n, 260);
+	CHECK(strcmp(n, "Z:\\a/b/") == 0);
+}
+
+void EndDirectoryWithSlashLeavesSlashedPathsAlone()
+{
+	wchar_t w[260];
+
+	CopyText(w, 260, L"Z:\\a\\b\\");
+	IO::EndDirectoryWithSlash(w, 260);
+	CHECK(wcscmp(w, L"Z:\\a\\b\\") == 0);
+
+	CopyText(w, 260, L"Z:/a/b/");
+	IO::EndDirectoryWithSlash(w, 260);
+	CHECK(wcscmp(w, L"Z:/a/b/") == 0);
+
+	char n[260];
+
+	CopyText(n, 260, "Z:\\a\\b\\");
+	IO::EndDirectoryWithSlash(n, 260);
+	CHECK(strcmp(n, "Z:\\a\\b\\") == 0);
+
+	CopyText(n, 260, "Z:/a/b/");
+	IO::EndDirectoryWithSlash(n, 260);
+	CHECK(strcmp(n, "Z:/a/b/") == 0);
+}
+
+void EndDirectoryWithSlashRejectsNullEmptyAndFullBuffers()
+{
+	CHECK(Throws([]() { IO::EndDirectoryWithSlash((wchar_t*)nullptr, 10); }));
+	CHECK(Throws([]() { IO::EndDirectoryWithSlash((char*)nullptr, 10); }));
+
+	wchar_t w[16];
+	w[0] = 0;
+	CHECK(Throws([&w]() { IO::EndDirectoryWithSlash(w, 16); }));
+
+	char n[16];
+	n[0] = 0;
+	CHECK(Throws([&n]() { IO::EndDirectoryWithSlash(n, 16); }));
+
+	// 'abc' + slash + nul needs 5 elements
+	CopyText(w, 16, L"abc");
+	CHECK(Throws([&w]() { IO::EndDirectoryWithSlash(w, 4); }));
+	IO::EndDirectoryWithSlash(w, 5);
+	CHECK(wcscmp(w, L"abc/") == 0);
+
+	CopyText(n, 16, "abc");
+	CHECK(Throws([&n]() { IO::EndDirectoryWithSlash(n, 4); }));
+	IO::EndDirectoryWithSlash(n, 5);
+	CHECK(strcmp(n, "abc/") == 0);
+}
+
+static void CheckAssetDirectoryRoundTrips(bool forwardSlashes, bool trailingSlash)
+{
+	wchar_t tempDir[MAX_PATH];
+	DWORD nTemp = GetTempPathW(MAX_PATH, tempDir);
+	CHECK(nTemp > 0 && nTemp < MAX_PATH);
+
+	// The asset directory must be outside the content directory, or the content directory claims the path first
+	wchar_t contentDir[MAX_PATH];
+	swprintf(contentDir, MAX_PATH, L"%lsrococo-util-test-content", tempDir);
+	CHECK(CreateDirectoryW(contentDir, nullptr) || GetLastError() == ERROR_ALREADY_EXISTS);
+
+	// CreateInstallationDirect demands the content directory ends with a backslash
+	wchar_t contentDirWithSlash[MAX_PATH];
+	swprintf(contentDirWithSlash, MAX_PATH, L"%ls\\", contentDir);
+
+	wchar_t assetDir[MAX_PATH];
+	swprintf(assetDir, MAX_PATH, L"%lsrococo-util-test-assets", tempDir);
+	CHECK(CreateDirectoryW(assetDir, nullptr) || GetLastError() == ERROR_ALREADY_EXISTS);
+
+	// The directory is the one the caller typed: no trailing slash, in the style they typed it
+	wchar_t typed[MAX_PATH];
+	swprintf(typed, MAX_PATH, L"%ls%ls", assetDir, trailingSlash ? L"\\" : L"");
+	if (forwardSlashes)
+	{
+		for (wchar_t* s = typed; *s != 0; ++s)
+		{
+			if (*s == L'\\') *s = L'/';
+		}
+	}
+
+	AutoFree<IO::IOSSupervisor> os = IO::GetIOS();
+	AutoFree<IO::IInstallationSupervisor> installation = IO::CreateInstallationDirect(contentDirWithSlash, *os);
+	installation->AddAssetDirectoryOverride(typed, "!textures/hv/materials/");
+
+	WideFilePath sysPath;
+	installation->ConvertPingPathToSysPath("!textures/hv/materials/hi-rez/metal.sexml", sysPath);
+
+	// The system path of an asset is a system path, so it starts with the asset directory in the system form (all backslashes on Windows)
+	CHECK(wcsstr(sysPath, L"/") == nullptr);
+	CHECK(wcsstr(sysPath, L"rococo-util-test-assets\\textures\\hv\\materials\\hi-rez\\metal.sexml") != nullptr);
+
+	// ...and so converts back to the ping path. It used to throw 'did not begin with a known content or asset folder'
+	U8FilePath pingPath;
+	installation->ConvertSysPathToPingPath(sysPath, pingPath);
+	ValidateEq(pingPath, "!textures/hv/materials/hi-rez/metal.sexml");
+
+	CHECK(RemoveDirectoryW(assetDir));
+	CHECK(RemoveDirectoryW(contentDir));
+}
+
+void AssetDirectoryOverrideWithoutTrailingSlashRoundTrips()
+{
+	CheckAssetDirectoryRoundTrips(false, false);
+}
+
+void AssetDirectoryOverrideWithForwardSlashesAndNoTrailingSlashRoundTrips()
+{
+	CheckAssetDirectoryRoundTrips(true, false);
+}
+
+void AssetDirectoryOverrideWithForwardSlashesAndTrailingSlashRoundTrips()
+{
+	CheckAssetDirectoryRoundTrips(true, true);
+}
+
+void AssetDirectoryOverrideWithTrailingBackslashRoundTrips()
+{
+	CheckAssetDirectoryRoundTrips(false, true);
+}
+
 #define NAMED_TEST(f) { #f, f }
 
 // Run order: newest tests first
 static const NamedTest s_tests[] =
 {
+	NAMED_TEST(GetCommandLineArgumentStopsAtTheBlank),
+	NAMED_TEST(GetCommandLineArgumentStopsAtATab),
+	NAMED_TEST(GetCommandLineArgumentQuotedValueKeepsBlanks),
+	NAMED_TEST(GetCommandLineArgumentEmptyValueGivesDefault),
+	NAMED_TEST(GetCommandLineArgumentMissingGivesDefault),
+	NAMED_TEST(GetCommandLineArgumentTruncatesToCapacity),
+	NAMED_TEST(EndDirectoryWithSlashKeepsTheSlashStyleOfThePath),
+	NAMED_TEST(EndDirectoryWithSlashLeavesSlashedPathsAlone),
+	NAMED_TEST(EndDirectoryWithSlashRejectsNullEmptyAndFullBuffers),
+	NAMED_TEST(AssetDirectoryOverrideWithoutTrailingSlashRoundTrips),
+	NAMED_TEST(AssetDirectoryOverrideWithForwardSlashesAndNoTrailingSlashRoundTrips),
+	NAMED_TEST(AssetDirectoryOverrideWithForwardSlashesAndTrailingSlashRoundTrips),
+	NAMED_TEST(AssetDirectoryOverrideWithTrailingBackslashRoundTrips),
 	NAMED_TEST(PackageDirectoryCacheListsEachSubdirectoryOnce),
 	NAMED_TEST(EndsWithDoesNotReadBeforeTheString),
 	NAMED_TEST(AppendAsciiCodeWritesTwoHexDigits),
