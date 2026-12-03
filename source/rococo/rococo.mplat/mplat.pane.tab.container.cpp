@@ -20,6 +20,8 @@ struct Tab
 };
 
 auto evPopulateTabs = "tabs.populate"_event;
+auto evTabSelected = "tabs.selected"_event;
+auto evSelectTab = "tabs.select"_event;
 
 class TabContainer : public BasePane, public GUI::ITabContainer, public IObserver
 {
@@ -31,9 +33,56 @@ class TabContainer : public BasePane, public GUI::ITabContainer, public IObserve
 	size_t tabSelect = 0;
 	std::string populatorName;
 
+	// The tab last announced in a TabSelectedEvent, so that an event is only published when the selection changes
+	size_t announcedTab = (size_t) -1;
+
+	// Publishes a TabSelectedEvent if the selected tab is not the one last announced
+	void AnnounceTabSelection(bool force)
+	{
+		if (populatorName.empty() || tabSelect >= tabs.size())
+		{
+			return;
+		}
+
+		if (!force && announcedTab == tabSelect)
+		{
+			return;
+		}
+
+		announcedTab = tabSelect;
+
+		TabSelectedEvent selected;
+		selected.populatorName = populatorName.c_str();
+		selected.tabPopulator = tabs[tabSelect].panelText.c_str();
+		selected.tabIndex = (int32) tabSelect;
+		publisher.Publish(selected, evTabSelected);
+	}
+
 	void OnEvent(Event& ev) override
 	{
 		bool replaceTabs = false;
+
+		if (evSelectTab == ev)
+		{
+			auto& s = As<SelectTabEvent>(ev);
+
+			if (populatorName.empty() || s.populatorName == nullptr || s.tabPopulator == nullptr || !Eq(s.populatorName, populatorName.c_str()))
+			{
+				return;
+			}
+
+			for (size_t i = 0; i < tabs.size(); ++i)
+			{
+				if (Eq(s.tabPopulator, tabs[i].panelText.c_str()))
+				{
+					tabSelect = i;
+					AnnounceTabSelection(false);
+					return;
+				}
+			}
+
+			return;
+		}
 
 		if (evPopulateTabs == ev)
 		{
@@ -89,6 +138,9 @@ class TabContainer : public BasePane, public GUI::ITabContainer, public IObserve
 
 					tabs.push_back(tab);
 				}
+
+				// A new tab list selects the first tab, which views of the tabs need to know even if the first tab was already selected
+				AnnounceTabSelection(true);
 			}
 		}
 	}
@@ -114,7 +166,20 @@ public:
 		tabs.push_back(tab);
 	}
 
-	bool AppendEvent(const KeyboardEventEx& k, const Vec2i&, const Vec2i&) override
+	bool AppendEvent(const KeyboardEventEx& k, const Vec2i& focusPoint, const Vec2i& absTopLeft) override
+	{
+		bool isConsumed = AppendKeyboardEvent(k, focusPoint, absTopLeft);
+		AnnounceTabSelection(false);
+		return isConsumed;
+	}
+
+	void AppendEvent(const MouseEvent& me, const Vec2i& absTopLeft) override
+	{
+		AppendMouseEvent(me, absTopLeft);
+		AnnounceTabSelection(false);
+	}
+
+	bool AppendKeyboardEvent(const KeyboardEventEx& k, const Vec2i&, const Vec2i&)
 	{
 		Key key = keyboard.GetKeyFromEvent(k);
 		if (key.isPressed)
@@ -168,7 +233,7 @@ public:
 		return false;
 	}
 
-	void AppendEvent(const MouseEvent& me, const Vec2i&) override
+	void AppendMouseEvent(const MouseEvent& me, const Vec2i&)
 	{
 		if (tabs.empty()) return;
 
@@ -489,6 +554,7 @@ public:
 
 		this->populatorName = populatorName;
 		publisher.Subscribe(this, evPopulateTabs);
+		publisher.Subscribe(this, evSelectTab);
 	}
 };
 

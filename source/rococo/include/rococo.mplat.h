@@ -487,6 +487,23 @@ namespace Rococo
 		cstr populatorName;
 	};
 
+	// Published as "tabs.selected" by a tab container whose populator name is set, whenever its selected tab changes, whether by the mouse, the keyboard, a new tab list or a SelectTabEvent.
+	// The strings are valid for the duration of the call
+	struct TabSelectedEvent : Events::EventArgs
+	{
+		cstr populatorName; // The populator name of the container, as published in PopulateTabsEvent
+		cstr tabPopulator; // The populator of the selected tab, as published in PopulateTabsEvent::TabRef
+		int32 tabIndex;
+	};
+
+	// Post or publish as "tabs.select" to select the tab with the given populator in the tab container with the given populator name.
+	// Nothing happens if there is no such tab. If the selection changes the container publishes a TabSelectedEvent
+	struct SelectTabEvent : Events::EventArgs
+	{
+		cstr populatorName;
+		cstr tabPopulator;
+	};
+
 	struct ICommandHandler
 	{
 
