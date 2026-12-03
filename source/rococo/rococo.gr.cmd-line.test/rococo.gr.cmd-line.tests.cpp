@@ -1175,7 +1175,7 @@ void TestEditBoxHexView(IGRSystem& gr, IGRRenderContext& rc)
 	ExpectDebugText(panel, "hexv", nullptr, "SetHexView(0) turns the hex view off");
 }
 
-// The colour picker imitates the deprecated Bloody colour editor: a swatch that opens a colour dialog the host supplies, and four channel boxes tinted by their channel
+// The colour picker is a swatch that opens a colour dialog the host supplies, and four channel boxes tinted by their channel
 void TestColourPicker(IGRSystem& gr, IGRInputDriver& driver)
 {
 	struct Events : IGRColourPickerEvents

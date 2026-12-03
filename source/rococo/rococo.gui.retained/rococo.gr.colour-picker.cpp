@@ -10,7 +10,7 @@ using namespace Rococo::Strings;
 
 namespace GRANON
 {
-	// A colour swatch followed by red, green, blue and alpha boxes, after the colour editor of the deprecated Bloody property widgets
+	// A colour swatch followed by red, green, blue and alpha boxes
 	struct GRColourPicker : IGRWidgetColourPicker, IGRWidgetSupervisor, IGRWidgetLayout, IGRWidgetDebugger, IGREditValidator
 	{
 		enum { ROW_HEIGHT = 24, CHANNEL_CAPACITY = 4 };
@@ -44,7 +44,7 @@ namespace GRANON
 			MakeTransparent(swatch->Panel(), EGRSchemeColourSurface::BUTTON);
 			MakeTransparent(swatch->Panel(), EGRSchemeColourSurface::BUTTON_IMAGE_FOG);
 
-			// The tints of the Bloody colour editor
+			// The tints of the channel boxes
 			static const RGBAb tints[4] = { RGBAb(255, 0, 0, 255), RGBAb(0, 255, 0, 255), RGBAb(0, 0, 255, 255), RGBAb(128, 128, 128, 255) };
 			static const cstr descs[4] = { "Red", "Green", "Blue", "Alpha" };
 
@@ -207,7 +207,7 @@ namespace GRANON
 				return false;
 			}
 
-			// As in Bloody, the dialog sets red, green and blue, and the alpha is kept
+			// The dialog sets red, green and blue, and the alpha is kept
 			colour = RGBAb(chosen.red, chosen.green, chosen.blue, colour.alpha);
 			UpdateEditors();
 			Notify(colour, EGRValueChange::Committed);

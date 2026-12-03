@@ -2,7 +2,6 @@
 <Project ToolsVersion="18.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.archive.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.bloody.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.component.template.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.components.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.components.factories.cpp" />

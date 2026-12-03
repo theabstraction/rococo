@@ -21,7 +21,7 @@
 #include <components/rococo.components.animation.h>
 #include <mplat.components.decl.h>
 #include <rococo.mplat.types.h>
-#include <rococo.mplat.editors.h>
+#include <rococo.ui.element.h>
 #include <rococo.subsystems.h>
 
 #include <3D/rococo.mesh-builder.h>
@@ -658,7 +658,6 @@ namespace Rococo
 		virtual void SaveBinary(crwstr pathname, const void* buffer, size_t nChars) = 0;
 		virtual void ShowErrorBox(Windows::IWindow& parent, IException& ex, cstr message) = 0;
 		virtual IVariableEditor* CreateVariableEditor(Windows::IWindow& parent, const Vec2i& span, int32 labelWidth, cstr appQueryName, cstr defaultTab, cstr defaultTooltip, IVariableEditorEventHandler* eventHandler = nullptr, const Vec2i* topLeft = nullptr) = 0;
-		virtual IBloodyPropertySetEditorSupervisor* CreateBloodyPropertySetEditor(IEventCallback<BloodyNotifyArgs>& onDirty, IScriptCompilationEventHandler& onCompileUIPanel) = 0;
 		virtual fstring ToShortString(Graphics::MaterialCategory value) const = 0;
 		virtual IMathsVenue* Venue() = 0;
 		virtual void BrowseFiles(IBrowserRulesFactory& factory, IScriptCompilationEventHandler* onCompile) = 0;

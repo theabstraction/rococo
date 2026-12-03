@@ -144,11 +144,6 @@ public:
 		return this;
 	}
 
-	IBloodyPropertySetEditorSupervisor* CreateBloodyPropertySetEditor(IEventCallback<BloodyNotifyArgs>& onDirty, IScriptCompilationEventHandler& onCompileUIPanel) override
-	{
-		return Rococo::CreateBloodyPropertySetEditor(*platform, onDirty, onCompileUIPanel);
-	}
-
 	void AddSubtitle(cstr subtitle)
 	{
 		char fullTitle[256];

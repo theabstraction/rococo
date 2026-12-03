@@ -269,7 +269,6 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.archive.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.bloody.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.component.template.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>

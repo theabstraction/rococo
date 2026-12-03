@@ -13,10 +13,6 @@ rococo.windows
 	* Most tools that use rococo.windows should be modified to use gui.retained.
 	* However Windows is the recommended future development platform, so not all tools need to be available on other platforms.
 
-mplat.bloody
-	* Deprecated API used by Hyperverse for managing property editors. Platform independent. To be replaced with gui.retained
-	  or scripted UIs.
-
 rococo.file.browser
 	* Platform independent file browser in C++. Potentially can be refactored or spliced into gui.retained.
 
@@ -30,7 +26,6 @@ rococo.mhost
 	  for future purposes for a while.
 
 
-New work should not use mplat.bloody!
 New UI that needs no scripting should use rococo.gui.retained.
 High quality tools that need not be platform independent should use rococo.windows
 Consumer oriented complex UIs should be scriptable to make it easy to tweak the UI at runtime.

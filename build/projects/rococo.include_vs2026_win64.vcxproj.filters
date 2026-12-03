@@ -153,7 +153,6 @@
     <ClInclude Include="..\..\source\rococo\include\rococo.mouse.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.mplat.dolls.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.mplat.dynamic.inl" />
-    <ClInclude Include="..\..\source\rococo\include\rococo.mplat.editors.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.mplat.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.mplat.main.inl" />
     <ClInclude Include="..\..\source\rococo\include\rococo.mplat.types.h" />
@@ -199,6 +198,7 @@
     <ClInclude Include="..\..\source\rococo\include\rococo.try-catch.native.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.types.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.types.inference.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.ui.element.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.ui.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.ui.joystick.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.validators.h" />

@@ -12,7 +12,7 @@ using namespace Rococo::Strings;
 
 namespace GRANON
 {
-	// An edit box for a material name between two spinner arrows, after the material editor of the deprecated Bloody property widgets.
+	// An edit box for a material name between two spinner arrows.
 	// The names come from an enumerator, so the picker has no link to a renderer
 	struct GRMaterialPicker : IGRWidgetMaterialPicker, IGRWidgetSupervisor, IGRWidgetLayout, IGRWidgetDebugger, IGREditValidator
 	{
