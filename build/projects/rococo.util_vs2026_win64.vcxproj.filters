@@ -6,7 +6,6 @@
     <ClCompile Include="..\..\source\rococo\rococo.util\rococo.base.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.util\rococo.binaries.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.util\rococo.heap.string.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.util\rococo.json.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.util\rococo.observer.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.util\rococo.os.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.util\rococo.os.ex.cpp" />
