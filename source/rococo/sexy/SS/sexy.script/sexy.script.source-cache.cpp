@@ -565,16 +565,18 @@ namespace Rococo
 			{
 				try
 				{
+					// Not a real script: a sentinel that tells the compiler to compile everything added so far
+					if (EndsWith(implicitFile, "partial-compile.sxy"))
+					{
+						ss.PartialCompile();
+						continue;
+					}
+
 					auto& includedModule = sources.GetSource(implicitFile);
 
 					ss.ValidateSecureFile(implicitFile, includedModule.Source().SourceStart(), includedModule.Source().SourceLength());
 
 					ss.AddTree(includedModule);
-
-					if (EndsWith(implicitFile, "partial-compile.sxy"))
-					{
-						ss.PartialCompile();
-					}
 				}
 				catch (IException& ex)
 				{

@@ -1177,6 +1177,127 @@ namespace
 		validate(x == robbysize);
 	}
 
+	void TestPartialCompileSentinelSkipsHashCheck(IPublicScriptSystem& ss)
+	{
+		// !scripts/interop/partial-compile.sxy is a compile-up-to-here sentinel, not a real script.
+		// InitSexyScript hashed every implicit include, so a loaded native.hashes.sxy (which has no
+		// sentinel entry, correctly) made both Debug and Release throw "No hash for [..partial-compile.sxy]".
+		// Requires $(BIN)native.hashes.sxy, as the other tests that load native sources do.
+
+		bool missingThrew = false;
+		try
+		{
+			ss.ValidateSecureFile("!scripts/native/not-in-hash-file.sxy", "(namespace Dummy)\n", 18);
+		}
+		catch (IException& ex)
+		{
+			missingThrew = strstr(ex.Message(), "No hash for") != nullptr;
+		}
+		validate(missingThrew);
+
+		ss.ValidateSecureFile("!scripts/interop/partial-compile.sxy", "// sentinel\n", 12);
+
+		struct Includes : IScriptEnumerator
+		{
+			size_t Count() const override
+			{
+				return 1;
+			}
+
+			cstr ResourceName(size_t) const override
+			{
+				return "!scripts/interop/partial-compile.sxy";
+			}
+		} includes;
+
+		struct DummyAllocator : IAllocator
+		{
+			void* Allocate(size_t) override { Throw(0, "Test allocator should not be used"); }
+			void FreeData(void*) override {}
+			void* Reallocate(void*, size_t) override { Throw(0, "Test allocator should not be used"); }
+			void AtRelease(FN_AllocatorReleaseFunction) override {}
+			size_t EvaluateHeapSize() override { return 0; }
+		} dummyAlloc;
+
+		struct Sources : ISourceCache
+		{
+			DummyAllocator& alloc;
+			bool askedForSentinel = false;
+			Sources(DummyAllocator& a) : alloc(a) {}
+
+			IAllocator& Allocator() const override
+			{
+				return alloc;
+			}
+
+			ISParserTree& GetSource(cstr resourceName, const Sex::ISExpression*) override
+			{
+				if (resourceName && EndsWith(resourceName, "partial-compile.sxy"))
+				{
+					askedForSentinel = true;
+				}
+				Throw(0, "GetSource should not be called for the partial-compile sentinel (asked for %s)", resourceName ? resourceName : "null");
+			}
+
+			int LoadSourceAsTextFileElseReturnErrorCode(cstr, IStringPopulator&) override
+			{
+				return -1;
+			}
+
+			void Free() override
+			{
+			}
+
+			void Release(cstr) override
+			{
+			}
+
+			void ReleaseAll() override
+			{
+			}
+
+			IMathsVenue* Venue() override
+			{
+				return nullptr;
+			}
+
+			void AddPackage(IPackage*) override
+			{
+			}
+
+			void RegisterPackages(IPublicScriptSystem&) override
+			{
+			}
+		} sources(dummyAlloc);
+
+		cstr mainSrc =
+			"(namespace EntryPoint)\n"
+			"(function Main -> (Int32 result): (result = 1))\n"
+			"(alias Main EntryPoint.Main)\n";
+
+		Auto<ISourceCode> scMain = ss.SParser().ProxySourceBuffer(mainSrc, -1, Vec2i{ 0,0 }, "main.sxy");
+		Auto<ISParserTree> mainTree(ss.SParser().CreateTree(scMain()));
+
+		struct Handler : IScriptCompilationEventHandler
+		{
+			void OnInitSexyScript(ScriptCompileArgs&) override
+			{
+			}
+
+			void OnAddedMainModuleBeforePartialCompile(ScriptCompileArgs&) override
+			{
+			}
+
+			IScriptEnumerator* ImplicitIncludes() override
+			{
+				return nullptr;
+			}
+		} handler;
+
+		InitSexyScript(*mainTree, ss, sources, includes, handler, nullptr);
+		validate(!sources.askedForSentinel);
+	}
+
 	void TestLocalVariable(IPublicScriptSystem& ss)
 	{
 		cstr srcCode =
@@ -26506,6 +26627,7 @@ R"(
 
 		TEST(TestRaw);
 		TEST(TestPartialCompiles);
+		TEST(TestPartialCompileSentinelSkipsHashCheck);
 		TEST3(TestConsoleOutput2);
 
 		TEST(TestMacroSiblings);

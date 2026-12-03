@@ -3053,6 +3053,11 @@ namespace Rococo::Script
 
 		void ValidateSecureFile(cstr fileId, const char* source, size_t length) override
 		{
+			if (fileId && EndsWith(fileId, "partial-compile.sxy"))
+			{
+				return;
+			}
+
 			if (!hashes.empty())
 			{
 				auto i = hashes.find(fileId);
