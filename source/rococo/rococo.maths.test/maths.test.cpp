@@ -2847,8 +2847,497 @@ void ValidateShadowLib()
 	ValidateShadowMapSizes();
 }
 
+// The GPU particle physics of Maths::Particles. Each function has an HLSL twin in shaders/particles.api.hlsl
+static Maths::Particles::ParticlePhysics NoPhysics()
+{
+	Maths::Particles::ParticlePhysics physics;
+	memset(&physics, 0, sizeof physics);
+	return physics;
+}
+
+static Maths::Particles::ParticleState ParticleAt(Vec3 position, Vec3 velocity)
+{
+	Maths::Particles::ParticleState p;
+	memset(&p, 0, sizeof p);
+	p.position = position;
+	p.velocity = velocity;
+	p.lifeSpan = 1000.0f;
+	return p;
+}
+
+void ValidateParticleRandom()
+{
+	using namespace Maths::Particles;
+
+	// Uniform enough in [0, 1): the mean and the fraction in each tenth
+	enum { N = 100000 };
+	int32 bins[10] = { 0 };
+	double sum = 0;
+	for (uint32 i = 0; i < N; i++)
+	{
+		float u = ToUnitFloat(ParticleHash(i));
+		VALIDATE(u >= 0.0f && u < 1.0f);
+		sum += u;
+		bins[(int32)(u * 10.0f)]++;
+	}
+
+	VALIDATE(fabs(sum / N - 0.5) < 0.01);
+	for (int32 b = 0; b < 10; b++)
+	{
+		VALIDATE(abs(bins[b] - N / 10) < N / 100);
+	}
+
+	// Neighbouring seeds give unrelated values
+	VALIDATE(ParticleHash(1) != ParticleHash(2));
+	VALIDATE(ParticleHash(0) != 0);
+}
+
+// Gravity alone is a parabola, and drag converges on the terminal velocity, which the implicit drag reaches without overshoot at any step
+void ValidateParticleIntegration()
+{
+	using namespace Maths::Particles;
+
+	{
+		auto physics = NoPhysics();
+		physics.gravity = { 0, 0, -9.81f };
+		auto p = ParticleAt({ 0,0,0 }, { 1, 0, 5 });
+
+		const float dt = 0.001f;
+		for (int32 i = 0; i < 1000; i++)
+		{
+			IntegrateParticle(p, physics, nullptr, 0, 0.0f, dt);
+		}
+
+		// x = vt, z = v0 t - g t^2 / 2, to the first order error of semi-implicit Euler
+		VALIDATE(fabsf(p.position.x - 1.0f) < 0.001f);
+		VALIDATE(fabsf(p.position.z - (5.0f - 0.5f * 9.81f)) < 0.01f);
+		VALIDATE(fabsf(p.velocity.z - (5.0f - 9.81f)) < 0.001f);
+		VALIDATE(fabsf(p.age - 1.0f) < 0.0001f);
+	}
+
+	// Linear drag: terminal velocity g / k, relative to the wind
+	for (float dt : { 0.001f, 0.1f, 1.0f, 10.0f })
+	{
+		auto physics = NoPhysics();
+		physics.gravity = { 0, 0, -9.81f };
+		physics.linearDrag = 2.0f;
+		physics.wind = { 3.0f, 0, 0 };
+		auto p = ParticleAt({ 0,0,0 }, { 0, 0, 0 });
+
+		float lastSpeed = 0;
+		for (int32 i = 0; i < (int32)(20.0f / dt) + 20; i++)
+		{
+			IntegrateParticle(p, physics, nullptr, 0, 0.0f, dt);
+			float speed = -p.velocity.z;
+			VALIDATE(speed <= 9.81f / 2.0f + 0.0001f); // Never overshoots
+			VALIDATE(speed >= lastSpeed - 0.0001f);
+			lastSpeed = speed;
+		}
+
+		VALIDATE(fabsf(p.velocity.z + 9.81f / 2.0f) < 0.001f);
+		VALIDATE(fabsf(p.velocity.x - 3.0f) < 0.001f);
+	}
+
+	// Quadratic drag: terminal speed sqrt(g / k)
+	{
+		auto physics = NoPhysics();
+		physics.gravity = { 0, 0, -9.81f };
+		physics.quadraticDrag = 0.5f;
+		auto p = ParticleAt({ 0,0,0 }, { 0, 0, 0 });
+		for (int32 i = 0; i < 10000; i++)
+		{
+			IntegrateParticle(p, physics, nullptr, 0, 0.0f, 0.01f);
+		}
+
+		VALIDATE(fabsf(-p.velocity.z - sqrtf(9.81f / 0.5f)) < 0.01f);
+	}
+
+	// Spin
+	{
+		auto physics = NoPhysics();
+		auto p = ParticleAt({ 0,0,0 }, { 0, 0, 0 });
+		p.spin = 2.0f;
+		IntegrateParticle(p, physics, nullptr, 0, 0.0f, 0.25f);
+		VALIDATE(fabsf(p.rotation - 0.5f) < 0.0001f);
+	}
+}
+
+// Heat cools exponentially and lifts the particle by buoyancy per unit of heat, so hot smoke shoots up and slows as it cools
+void ValidateParticleBuoyancy()
+{
+	using namespace Maths::Particles;
+
+	auto physics = NoPhysics();
+	physics.buoyancy = 4.0f;
+	physics.heatDecay = 0.5f;
+
+	auto p = ParticleAt({ 0,0,0 }, { 0,0,0 });
+	p.heat = 2.0f;
+
+	const float dt = 0.001f;
+	for (int32 i = 0; i < 2000; i++)
+	{
+		IntegrateParticle(p, physics, nullptr, 0, 0.0f, dt);
+	}
+
+	// heat(t) = h0 exp(-kt) and vz(t) = b h0 (1 - exp(-kt)) / k
+	float t = 2.0f;
+	VALIDATE(fabsf(p.heat - 2.0f * expf(-0.5f * t)) < 0.001f);
+	float vz = 4.0f * 2.0f * (1.0f - expf(-0.5f * t)) / 0.5f;
+	VALIDATE(fabsf(p.velocity.z - vz) < 0.02f);
+	VALIDATE(p.velocity.x == 0 && p.velocity.y == 0);
+
+	// A cold particle with gravity falls, a hot one with buoyancy beating gravity rises
+	physics.gravity = { 0, 0, -9.81f };
+	auto cold = ParticleAt({ 0,0,0 }, { 0,0,0 });
+	auto hot = ParticleAt({ 0,0,0 }, { 0,0,0 });
+	hot.heat = 5.0f;
+	physics.heatDecay = 0.0f;
+	IntegrateParticle(cold, physics, nullptr, 0, 0.0f, 0.1f);
+	IntegrateParticle(hot, physics, nullptr, 0, 0.0f, 0.1f);
+	VALIDATE(cold.velocity.z < 0);
+	VALIDATE(hot.velocity.z > 0);
+}
+
+// The curl noise is divergence free: the central difference divergence is zero to rounding, and its curl matches the numerical curl of its potential
+void ValidateParticleCurlNoise()
+{
+	using namespace Maths::Particles;
+
+	const float h = 0.002f;
+	float maxDivergence = 0;
+	float maxGradient = 0;
+	float sumSq = 0;
+
+	for (uint32 i = 0; i < 500; i++)
+	{
+		Vec3 p{ 20.0f * ToUnitFloat(ParticleHash(3 * i)) - 10.0f, 20.0f * ToUnitFloat(ParticleHash(3 * i + 1)) - 10.0f, 20.0f * ToUnitFloat(ParticleHash(3 * i + 2)) - 10.0f };
+		float phase = 0.37f * i;
+
+		Vec3 dx = (GetCurlNoise(p + Vec3{ h,0,0 }, phase) - GetCurlNoise(p - Vec3{ h,0,0 }, phase)) * (0.5f / h);
+		Vec3 dy = (GetCurlNoise(p + Vec3{ 0,h,0 }, phase) - GetCurlNoise(p - Vec3{ 0,h,0 }, phase)) * (0.5f / h);
+		Vec3 dz = (GetCurlNoise(p + Vec3{ 0,0,h }, phase) - GetCurlNoise(p - Vec3{ 0,0,h }, phase)) * (0.5f / h);
+
+		float divergence = dx.x + dy.y + dz.z;
+		maxDivergence = max(maxDivergence, fabsf(divergence));
+		maxGradient = max(maxGradient, max(fabsf(dx.x), max(fabsf(dy.y), fabsf(dz.z))));
+
+		// The analytic curl matches the numerical curl of the potential
+		Vec3 px = (GetCurlNoisePotential(p + Vec3{ h,0,0 }, phase) - GetCurlNoisePotential(p - Vec3{ h,0,0 }, phase)) * (0.5f / h);
+		Vec3 py = (GetCurlNoisePotential(p + Vec3{ 0,h,0 }, phase) - GetCurlNoisePotential(p - Vec3{ 0,h,0 }, phase)) * (0.5f / h);
+		Vec3 pz = (GetCurlNoisePotential(p + Vec3{ 0,0,h }, phase) - GetCurlNoisePotential(p - Vec3{ 0,0,h }, phase)) * (0.5f / h);
+		Vec3 numericalCurl{ py.z - pz.y, pz.x - px.z, px.y - py.x };
+		Vec3 curl = GetCurlNoise(p, phase);
+		VALIDATE(Length(curl - numericalCurl) < 0.01f);
+
+		sumSq += LengthSq(curl);
+	}
+
+	// The terms of the divergence are of the order of 1, yet they cancel
+	VALIDATE(maxGradient > 0.5f);
+	VALIDATE(maxDivergence < 0.01f);
+
+	// Components of the order of 1
+	float rms = sqrtf(sumSq / 500.0f);
+	VALIDATE(rms > 0.3f && rms < 3.0f);
+}
+
+// Bounces: restitution of the normal speed, friction on the tangential speed, the point put back on the plane, and nothing for a particle leaving the plane
+void ValidateParticleCollision()
+{
+	using namespace Maths::Particles;
+
+	{
+		Vec3 pos{ 1, 2, -0.1f };
+		Vec3 vel{ 4, 0, -10 };
+		VALIDATE(CollideWithPlane(pos, vel, Vec3{ 0,0,1 }, 0.0f, 0.5f, 0.25f));
+		VALIDATE(Approx(pos.z, 0.0f) && Approx(pos.x, 1.0f));
+		VALIDATE(Approx(vel.z, 5.0f));
+		VALIDATE(Approx(vel.x, 3.0f));
+	}
+
+	{
+		// In front of the plane: untouched
+		Vec3 pos{ 0, 0, 0.1f };
+		Vec3 vel{ 0, 0, -10 };
+		VALIDATE(!CollideWithPlane(pos, vel, Vec3{ 0,0,1 }, 0.0f, 0.5f, 0.25f));
+		VALIDATE(vel.z == -10.0f);
+	}
+
+	{
+		// Behind but already leaving: pushed out, velocity kept
+		Vec3 pos{ 0, 0, -0.1f };
+		Vec3 vel{ 0, 0, 2 };
+		VALIDATE(CollideWithPlane(pos, vel, Vec3{ 0,0,1 }, 0.0f, 0.5f, 0.25f));
+		VALIDATE(Approx(pos.z, 0.0f) && vel.z == 2.0f);
+	}
+
+	{
+		// A tilted plane through 0 0 1
+		Vec3 n = Normalize(Vec3{ 1, 0, 1 });
+		float d = -Dot(n, Vec3{ 0,0,1 });
+		Vec3 pos{ 0, 0, 0.5f };
+		Vec3 vel = -n * 2.0f;
+		VALIDATE(CollideWithPlane(pos, vel, n, d, 1.0f, 0.0f));
+		VALIDATE(fabsf(Dot(n, pos) + d) < 0.0001f);
+		VALIDATE(Length(vel - n * 2.0f) < 0.0001f);
+	}
+
+	// A ball dropped with restitution e on the ground rebounds to e^2 of its height
+	{
+		auto physics = NoPhysics();
+		physics.gravity = { 0, 0, -9.81f };
+		physics.flags = PARTICLE_COLLIDE_GROUND;
+		physics.restitution = 0.5f;
+		auto p = ParticleAt({ 0,0,1 }, { 0,0,0 });
+
+		float peakAfterBounce = 0;
+		bool bounced = false;
+		for (int32 i = 0; i < 1500; i++)
+		{
+			IntegrateParticle(p, physics, nullptr, 0, 0.0f, 0.0005f);
+			VALIDATE(p.position.z >= 0.0f);
+			if (p.velocity.z > 0) bounced = true;
+			if (bounced) peakAfterBounce = max(peakAfterBounce, p.position.z);
+		}
+
+		VALIDATE(bounced);
+		VALIDATE(fabsf(peakAfterBounce - 0.25f) < 0.01f);
+	}
+}
+
+// Radial bursts: unit directions inside the cone, uniform over the cap, so a sphere burst has no bias, and uniform points in the ball
+void ValidateParticleBursts()
+{
+	using namespace Maths::Particles;
+
+	Vec3 axes[] = { {0,0,1}, {0,0,-1}, Normalize(Vec3{1,2,3}), {1,0,0} };
+
+	for (Vec3 axis : axes)
+	{
+		for (float cosHalf : { 1.0f, 0.8f, 0.0f, -1.0f })
+		{
+			enum { N = 20000 };
+			double sumDot = 0;
+			Vec3 sum{ 0,0,0 };
+			for (uint32 i = 0; i < N; i++)
+			{
+				Vec3 d = GetConeDirection(axis, cosHalf, ToUnitFloat(ParticleHash(2 * i)), ToUnitFloat(ParticleHash(2 * i + 1)));
+				VALIDATE(fabsf(Length(d) - 1.0f) < 0.0001f);
+				float c = Dot(d, axis);
+				VALIDATE(c >= cosHalf - 0.0001f);
+				sumDot += c;
+				sum += d;
+			}
+
+			// Uniform over a cap: the mean cosine is (1 + cosHalf) / 2 and the mean direction lies along the axis
+			VALIDATE(fabs(sumDot / N - 0.5 * (1.0 + cosHalf)) < 0.01);
+			Vec3 mean = sum * (1.0f / N);
+			Vec3 across = mean - axis * Dot(mean, axis);
+			VALIDATE(Length(across) < 0.02f);
+		}
+	}
+
+	// Uniform in the ball: an eighth of the points within half the radius
+	{
+		enum { N = 40000 };
+		int32 inner = 0;
+		for (uint32 i = 0; i < N; i++)
+		{
+			Vec3 p = GetPointInBall(ToUnitFloat(ParticleHash(3 * i)), ToUnitFloat(ParticleHash(3 * i + 1)), ToUnitFloat(ParticleHash(3 * i + 2)));
+			float r = Length(p);
+			VALIDATE(r <= 1.0001f);
+			if (r < 0.5f) inner++;
+		}
+
+		VALIDATE(fabs(inner / (double)N - 0.125) < 0.01);
+	}
+
+	// The basis is orthonormal for any axis, including the poles
+	for (Vec3 n : { Vec3{ 0,0,1 }, Vec3{ 0,0,-1 }, Normalize(Vec3{ 1,-2,0.5f }), Vec3{ 0,1,0 } })
+	{
+		Vec3 t, b;
+		GetOrthonormalBasis(n, t, b);
+		VALIDATE(fabsf(Length(t) - 1) < 0.0001f && fabsf(Length(b) - 1) < 0.0001f);
+		VALIDATE(fabsf(Dot(t, n)) < 0.0001f && fabsf(Dot(b, n)) < 0.0001f && fabsf(Dot(t, b)) < 0.0001f);
+	}
+}
+
+// Attractors pull towards their centre and fade to nothing at their radius, vortices swirl right handed about the axis, and the field mask picks the fields
+void ValidateParticleForceFields()
+{
+	using namespace Maths::Particles;
+
+	ForceField f;
+	memset(&f, 0, sizeof f);
+	f.centre = { 1, 1, 1 };
+	f.radius = 2.0f;
+	f.axis = { 0, 0, 1 };
+	f.strength = 3.0f;
+	f.softening = 0.1f;
+
+	// Towards the centre, (1 - r/R)^2 of the strength
+	Vec3 a = GetForceFieldAcceleration(f, Vec3{ 2, 1, 1 });
+	VALIDATE(Approx(a.x, -3.0f * 0.25f) && Approx(a.y, 0.0f) && Approx(a.z, 0.0f));
+
+	// Nothing beyond the radius, and at the centre
+	VALIDATE(LengthSq(GetForceFieldAcceleration(f, Vec3{ 3.5f, 1, 1 })) == 0.0f);
+	VALIDATE(LengthSq(GetForceFieldAcceleration(f, Vec3{ 1, 1, 1 })) < 0.0001f);
+
+	// Off when the radius is zero
+	f.radius = 0;
+	VALIDATE(LengthSq(GetForceFieldAcceleration(f, Vec3{ 2, 1, 1 })) == 0.0f);
+
+	// A vortex: at +x of the axis it pushes +y, anticlockwise looking down from +z
+	f.radius = 2.0f;
+	f.strength = 0;
+	f.swirl = 2.0f;
+	a = GetForceFieldAcceleration(f, Vec3{ 2, 1, 1 });
+	VALIDATE(Approx(a.x, 0.0f) && Approx(a.y, 2.0f * 0.25f) && Approx(a.z, 0.0f));
+
+	// Axial pull lifts
+	f.swirl = 0;
+	f.axialPull = 1.0f;
+	a = GetForceFieldAcceleration(f, Vec3{ 2, 1, 1 });
+	VALIDATE(Approx(a.z, 0.25f));
+
+	// The mask: field 0 acts only if bit 0 is set
+	auto physics = NoPhysics();
+	auto p = ParticleAt({ 2, 1, 1 }, { 0,0,0 });
+	physics.fieldMask = 0;
+	VALIDATE(LengthSq(GetParticleAcceleration(p, physics, &f, 1, 0.0f)) == 0.0f);
+	physics.fieldMask = 1;
+	VALIDATE(Approx(GetParticleAcceleration(p, physics, &f, 1, 0.0f).z, 0.25f));
+
+	// The horizontal attractor of a candle flame pulls in x and y only, with the full force at any range
+	physics.fieldMask = 0;
+	physics.attractor = { 0, 0, 10 };
+	physics.attractorForce = 30.0f;
+	physics.flags = PARTICLE_HORIZONTAL_ATTRACTOR;
+	p.position = { 1, 0, 0 };
+	a = GetParticleAcceleration(p, physics, nullptr, 0, 0.0f);
+	VALIDATE(a.z == 0.0f && a.x < 0 && Approx(a.y, 0.0f));
+	VALIDATE(Approx(a.x, -30.0f * 1.0f / sqrtf(101.0f)));
+}
+
+// The curves over life lerp between keys and hold at the ends, as the CPU candle flame did
+void ValidateParticleSpectrum()
+{
+	using namespace Maths::Particles;
+
+	auto s0 = EvaluateSpectrum(nullptr, 0, 0.5f);
+	VALIDATE(s0.colour.red == 1.0f && s0.colour.alpha == 1.0f && s0.sizeScale == 1.0f && s0.emissive == 1.0f);
+
+	SpectrumKey keys[3];
+	keys[0] = { RGBA(1, 0, 0, 0), 0.0f, 2.0f, 4.0f, 0 };
+	keys[1] = { RGBA(0.85f, 0.85f, 0, 0.5f), 0.25f, 1.0f, 2.0f, 0 };
+	keys[2] = { RGBA(0.1f, 0.25f, 0.5f, 0.5f), 1.0f, 0.5f, 1.0f, 0 };
+
+	auto sample = EvaluateSpectrum(keys, 3, 0.125f);
+	VALIDATE(Approx(sample.colour.red, 0.925f) && Approx(sample.colour.green, 0.425f) && Approx(sample.colour.alpha, 0.25f));
+	VALIDATE(Approx(sample.sizeScale, 1.5f) && Approx(sample.emissive, 3.0f));
+
+	sample = EvaluateSpectrum(keys, 3, 1.0f);
+	VALIDATE(Approx(sample.colour.blue, 0.5f) && Approx(sample.sizeScale, 0.5f));
+
+	sample = EvaluateSpectrum(keys + 1, 2, 0.1f); // Before the first key: the first key holds
+	VALIDATE(Approx(sample.colour.red, 0.85f));
+
+	VALIDATE(Approx(GetRelativeLifeLeft(0.0f, 2.0f), 1.0f));
+	VALIDATE(Approx(GetRelativeLifeLeft(1.5f, 2.0f), 0.25f));
+	VALIDATE(GetRelativeLifeLeft(3.0f, 2.0f) == 0.0f);
+	VALIDATE(GetRelativeLifeLeft(1.0f, 0.0f) == 0.0f);
+
+	// Soft particles
+	VALIDATE(GetSoftParticleFade(10.0f, 9.0f, 0.5f) == 1.0f);
+	VALIDATE(Approx(GetSoftParticleFade(10.0f, 9.75f, 0.5f), 0.5f));
+	VALIDATE(GetSoftParticleFade(10.0f, 10.5f, 0.5f) == 0.0f);
+	VALIDATE(GetSoftParticleFade(10.0f, 9.99f, 0.0f) == 1.0f);
+	VALIDATE(GetSoftParticleFade(10.0f, 10.01f, 0.0f) == 0.0f);
+}
+
+// Emission accumulates fractions, the dead list bounds emission, and a model of the dead and alive lists of the GPU keeps every particle in exactly one list
+void ValidateParticlePool()
+{
+	using namespace Maths::Particles;
+
+	float accumulator = 0;
+	uint32 total = 0;
+	for (int32 i = 0; i < 1000; i++)
+	{
+		total += TakeEmissionCount(accumulator, 37.0f, 1.0f / 60.0f);
+		VALIDATE(accumulator >= 0.0f && accumulator < 1.0f);
+	}
+
+	VALIDATE(abs((int32)total - 617) <= 1); // 37 * 1000 / 60
+	VALIDATE(TakeEmissionCount(accumulator, 0.0f, 1.0f) == 0);
+	VALIDATE(TakeEmissionCount(accumulator, -5.0f, 1.0f) == 0);
+
+	VALIDATE(GetEmitBudget(100, 30) == 30);
+	VALIDATE(GetEmitBudget(10, 30) == 10);
+	VALIDATE(GetThreadGroupCount(0, 256) == 0);
+	VALIDATE(GetThreadGroupCount(1, 256) == 1);
+	VALIDATE(GetThreadGroupCount(256, 256) == 1);
+	VALIDATE(GetThreadGroupCount(257, 256) == 2);
+
+	VALIDATE(GetParticleCapacity(0) == MIN_PARTICLE_CAPACITY);
+	VALIDATE(GetParticleCapacity(5000) == 5120);
+	VALIDATE(GetParticleCapacity(1 << 30) == MAX_PARTICLE_CAPACITY);
+	VALIDATE(GetParticleCapacity(DEFAULT_PARTICLE_CAPACITY) == DEFAULT_PARTICLE_CAPACITY);
+	VALIDATE(EstimateParticleMemory(131072) == 131072 * 140); // 17.5 MiB, see the cost estimates in particles.api.hlsl
+
+	// A model of the frame of the GPU: emit pops the dead list onto the current alive list, simulate moves survivors to the next alive list and the dead to the dead list, then the lists swap
+	enum { CAPACITY = 1024 };
+	std::vector<uint32> dead, alive, next;
+	std::vector<float> lifeLeft(CAPACITY, 0.0f);
+	for (uint32 i = 0; i < CAPACITY; i++) dead.push_back(CAPACITY - 1 - i);
+
+	for (uint32 frame = 0; frame < 500; frame++)
+	{
+		uint32 requested = (frame % 50 == 0) ? 700 : 13; // Bursts beyond the free particles
+		uint32 budget = GetEmitBudget(requested, (uint32)dead.size());
+		for (uint32 j = 0; j < budget; j++)
+		{
+			uint32 index = dead.back();
+			dead.pop_back();
+			lifeLeft[index] = 0.05f + ToUnitFloat(ParticleHash(frame * 4096 + j));
+			alive.push_back(index);
+		}
+
+		next.clear();
+		for (uint32 index : alive)
+		{
+			lifeLeft[index] -= 1.0f / 60.0f;
+			if (lifeLeft[index] > 0) next.push_back(index); else dead.push_back(index);
+		}
+
+		std::swap(alive, next);
+
+		VALIDATE(alive.size() + dead.size() == CAPACITY);
+	}
+
+	std::vector<int32> seen(CAPACITY, 0);
+	for (uint32 index : alive) seen[index]++;
+	for (uint32 index : dead) seen[index]++;
+	for (int32 n : seen) VALIDATE(n == 1);
+}
+
+void ValidateParticleLib()
+{
+	ValidateParticleRandom();
+	ValidateParticleIntegration();
+	ValidateParticleBuoyancy();
+	ValidateParticleCurlNoise();
+	ValidateParticleCollision();
+	ValidateParticleBursts();
+	ValidateParticleForceFields();
+	ValidateParticleSpectrum();
+	ValidateParticlePool();
+}
+
 void test()
 {
+	ValidateParticleLib();
 	ValidateShadowLib();
 	ValidateAntiAliasingLib();
 	ValidateFogLib();

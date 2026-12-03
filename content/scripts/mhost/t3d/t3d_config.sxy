@@ -374,3 +374,56 @@
 (alias DepthBias T3D.Config.Shadows.DepthBias)
 (alias SlopeScaledBias T3D.Config.Shadows.SlopeScaledBias)
 (alias DepthBiasClamp T3D.Config.Shadows.DepthBiasClamp)
+
+(namespace T3D.Config.Particles)
+
+// The GPU particle examples, built by World.ApplyParticleConfig in t3d_world.sxy through IParticleSystem: an explosion of sparks and smoke that the explosion key, F9, sets off again,
+// a fire with rising smoke, a spell vortex swirling about the bloom orb, and a candle flame. Positions are in metres, x right, y away from the camera at the start, z up, the floor at 0.
+// MarySue stands at 1 4.2 0 and the bloom orb is at 0.3 3.8 1.2, see AddDoll and AddBloomOrb in objects/t3d.objects.assorted.sxy.
+// The particle counts and rates below are tuned by eye. The GPU costs in comments are ESTIMATES for a mid range GPU at 1080p, not measurements
+
+// False turns the GPU particle system off: nothing is simulated or drawn
+(function IsEnabled -> (Bool isEnabled): (isEnabled = true))
+
+// The most particles alive at once, 1024 to 1048576. Each costs 140 bytes of GPU memory, so 131072 is about 18 MB. The examples together keep an estimated 1600 alive, with up to
+// 1900 more for a few seconds after each explosion. The simulation dispatches over the whole capacity, an estimated 0.1 ms at 131072
+(function Capacity -> (Int32 capacity): (capacity = 131072))
+
+// The key that sets the explosion off again, a name that IKeyboard.GetVKeyFromName knows
+(function ExplosionKeyName -> (Sys.Type.IString keyName): (keyName = "F9"))
+
+// The explosion: sparks that fall under gravity and bounce on the floor, and a ball of fire turning to smoke that rises and spreads. It goes off when the world is built and on F9
+(function ExplosionPosition (Sys.Maths.Vec3 pos)-> : (pos.x = -2.0)(pos.y = 6.0)(pos.z = 0))
+(function ExplosionSparks -> (Int32 count): (count = 1500))
+(function ExplosionSmoke -> (Int32 count): (count = 400))
+
+// The fire: flames lifted by their heat, and smoke above them drifting downwind
+(function FirePosition (Sys.Maths.Vec3 pos)-> : (pos.x = 2.5)(pos.y = 6.0)(pos.z = 0))
+(function FireFlamesPerSecond -> (Float32 rate): (rate = 300))
+(function FireSmokePerSecond -> (Float32 rate): (rate = 40))
+(function FireWind (Sys.Maths.Vec3 wind)-> : (wind.x = 0.3)(wind.y = 0.1)(wind.z = 0))
+
+// The spell: sparkles drawn into a vortex, force field 0, centred on the bloom orb. Swirl and pull are m/s^2 at the centre, fading to nothing at the radius
+(function SpellSparklesPerSecond -> (Float32 rate): (rate = 300))
+(function SpellVortexRadius -> (Float32 radius): (radius = 0.9))
+(function SpellVortexSwirl -> (Float32 swirl): (swirl = 8.0))
+(function SpellVortexPull -> (Float32 pull): (pull = 3.0))
+
+// The candle, with the flame of the candles of the Hyperverse sectors, see files/candles.sxy of the GPU particle delivery
+(function CandlePosition (Sys.Maths.Vec3 pos)-> : (pos.x = -0.6)(pos.y = 2.6)(pos.z = 0))
+
+(alias IsEnabled T3D.Config.Particles.IsEnabled)
+(alias Capacity T3D.Config.Particles.Capacity)
+(alias ExplosionKeyName T3D.Config.Particles.ExplosionKeyName)
+(alias ExplosionPosition T3D.Config.Particles.ExplosionPosition)
+(alias ExplosionSparks T3D.Config.Particles.ExplosionSparks)
+(alias ExplosionSmoke T3D.Config.Particles.ExplosionSmoke)
+(alias FirePosition T3D.Config.Particles.FirePosition)
+(alias FireFlamesPerSecond T3D.Config.Particles.FireFlamesPerSecond)
+(alias FireSmokePerSecond T3D.Config.Particles.FireSmokePerSecond)
+(alias FireWind T3D.Config.Particles.FireWind)
+(alias SpellSparklesPerSecond T3D.Config.Particles.SpellSparklesPerSecond)
+(alias SpellVortexRadius T3D.Config.Particles.SpellVortexRadius)
+(alias SpellVortexSwirl T3D.Config.Particles.SpellVortexSwirl)
+(alias SpellVortexPull T3D.Config.Particles.SpellVortexPull)
+(alias CandlePosition T3D.Config.Particles.CandlePosition)

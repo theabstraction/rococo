@@ -85,6 +85,64 @@
 )
 (alias FlameDef Rococo.FlameDef)
 
+// An emitter of the GPU particle system, see IParticleSystem.AddEmitter and IParticleSystem.GetDefaultEmitter, which fills in the defaults.
+// Matches the C++ struct Rococo::ParticleEmitterDef of rococo.mplat.h field for field. Positions and heights are relative to the body the emitter follows, in world axes.
+// Units are metres, seconds and degrees, +z up
+(struct ParticleEmitterDef
+	(Bool isAlphaBlended)			// Smoke and dust cover the scene with alpha blending. Otherwise the particles add light, as fire, sparks and spells
+	(Float32 rate)					// Particles per second
+	(Int32 burstCount)				// Particles emitted at once when the emitter is added
+	(Sys.Maths.Vec3 offset)			// Of the centre of the spawn region from the body
+	(Float32 spawnRadius)			// Particles start within a ball of this radius
+	(Sys.Maths.Vec3 spawnExtent)	// plus a box of these half extents
+	(Sys.Maths.Vec3 direction)		// The axis of the emission cone. Zero gives up
+	(Float32 coneAngle)				// Degrees, the half angle: 0 a jet, 90 a hemisphere, 180 a sphere burst
+	(Float32 minSpeed maxSpeed)		// m/s along the cone
+	(Sys.Maths.Vec3 velocityJitter)	// Plus a uniform velocity within these half extents
+	(Float32 minLifeSpan maxLifeSpan)
+	(Float32 minStartSize maxStartSize)	// Half width of the billboard at birth
+	(Float32 minEndSize maxEndSize)		// and at death. The spectrum scales both
+	(Float32 minSpin maxSpin)		// Degrees per second
+	(Float32 initialHeat)			// Heat at birth. Lifts by buoyancy per unit
+	(Float32 heatDecay)				// Per second, heat = initialHeat * exp(-heatDecay * age)
+	(Float32 buoyancy)				// m/s^2 of lift per unit of heat
+	(Sys.Maths.Vec3 gravity)		// m/s^2
+	(Sys.Maths.Vec3 wind)			// m/s, the air velocity that drag pulls towards
+	(Float32 linearDrag)			// Per second
+	(Float32 quadraticDrag)			// Per metre
+	(Float32 turbulence)			// m/s^2 of divergence free curl noise
+	(Float32 turbulenceScale)		// Per metre, the spatial frequency of the noise
+	(Float32 turbulenceSpeed)		// How fast the noise changes
+	(Sys.Maths.Vec3 attractorOffset)	// Of the attractor from the body
+	(Float32 attractorForce)		// m/s^2 towards the attractor. Negative repels
+	(Bool isAttractorHorizontal)	// Pull in x and y only, as the convection of a candle flame
+	(Float32 attractorSpawnBlend)	// 0 to 1, how far start velocities turn towards the attractor
+	(Bool collidesWithGround)		// Bounce off the plane groundHeight above the body
+	(Float32 groundHeight)
+	(Bool collidesWithScene)		// Bounce off the visible scene through the G-buffer depth
+	(Float32 restitution)			// 0 to 1, the normal speed kept by a bounce
+	(Float32 friction)				// 0 to 1, the tangential speed lost in a bounce
+	(Bool hasHeightLimits)			// Kill particles below minHeight or above maxHeight, relative to the body
+	(Float32 minHeight maxHeight)
+	(Int32 fieldMask)				// Bit i set: force field i acts on the particles
+	(Float32 emissive)				// Multiplies the colours of the spectrum
+	(Float32 softDistance)			// Metres over which the particles fade into the scene behind them
+)
+(alias ParticleEmitterDef Rococo.ParticleEmitterDef)
+
+// A force field of the GPU particle system that follows a body, see IParticleSystem.SetForceField. Matches Rococo::ParticleForceFieldDef of rococo.mplat.h.
+// Inside the radius it pulls towards the centre with strength, swirls about the axis with swirl and pushes along the axis with axialPull, all fading as (1 - r/radius)^2
+(struct ParticleForceFieldDef
+	(Sys.Maths.Vec3 offset)			// Of the centre from the body
+	(Float32 radius)
+	(Sys.Maths.Vec3 axis)			// Of the vortex. Zero gives up
+	(Float32 swirl)					// m/s^2, anticlockwise looking down the axis
+	(Float32 strength)				// m/s^2 towards the centre. Negative repels
+	(Float32 softening)				// Metres. Inside it the pull eases to zero at the centre
+	(Float32 axialPull)				// m/s^2 along the axis
+)
+(alias ParticleForceFieldDef Rococo.ParticleForceFieldDef)
+
 (struct SampleStateDef
 	(SampleMethod method)
 	(SampleFilter u)

@@ -205,6 +205,9 @@ namespace Rococo::RAL
 		// Called by the pipeline after Render3DObjects and the other 3D layers drawn into the scene (light cones, plasma) and before the GUI. Renderers with an HDR target run the bloom chain
 		// and tonemap the scene into the output targets here, then leave the output targets bound with a full span viewport. Renderers that drew straight to the output do nothing
 		virtual void RenderPostProcessing(const Rococo::Graphics::RenderOutputTargets& targets) = 0;
+
+		// The G-buffer of the last Render3DObjects (colour, linear depth, normal and position), which layers drawn after it read, as the GPU particles do. Null if the renderer has none
+		[[nodiscard]] virtual IGBuffers* GetSceneGBuffers() = 0;
 	};
 
 	ROCOCO_INTERFACE IRAL_3D_Object_RendererSupervisor: IRAL_3D_Object_Renderer

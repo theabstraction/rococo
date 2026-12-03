@@ -80,7 +80,10 @@ namespace Rococo::Graphics
 		// The anti-aliasing passes: the tonemapped colour, the SMAA edges and the SMAA blend weights. See AAConstants
 		TXUNIT_AA_SOURCE = 22,
 		TXUNIT_AA_EDGES = 23,
-		TXUNIT_AA_WEIGHTS = 24
+		TXUNIT_AA_WEIGHTS = 24,
+
+		// The draw list of the GPU particles, bound to the vertex shader particles.vs as a structured buffer of GPUParticleDraw. See particles.api.hlsl
+		TXUNIT_PARTICLE_DRAW_LIST = 25
 	};
 
 	namespace Fonts
@@ -534,4 +537,77 @@ namespace Rococo::Graphics
 	};
 
 	static_assert(sizeof(AAConstants) == 48, "AAConstants must match AAConstants of mplat.types.hlsl, which is 48 bytes");
+
+	// One emitter slot of the GPU particle system, 480 bytes, an element of the emitter constant buffer of particles.emit.cs and particles.simulate.cs. HLSL twin: struct GPUEmitter in
+	// particles.api.hlsl. Positions are world space. See IGPUParticles::SetEmitter
+	struct GPUParticleEmitter
+	{
+		Maths::Particles::ParticlePhysics physics;
+
+		Vec3 spawnCentre;		// The centre of the spawn region
+		float spawnRadius;		// Particles start uniformly within a ball of this radius about the centre, plus the box below
+		Vec3 spawnExtent;		// Half extents of a box about the centre, added to the ball
+		uint32 emitFirst;		// Set by the renderer: the first thread of the emit dispatch that emits for this emitter
+
+		Vec3 direction;			// Unit axis of the emission cone
+		float cosHalfAngle;		// Cosine of the half angle of the cone: 1 a jet, 0 a hemisphere, -1 a sphere burst
+		Vec3 velocityJitter;	// Plus a uniform velocity in -jitter to +jitter on each axis
+		uint32 emitCount;		// Particles emitted this frame
+
+		float minSpeed;			// m/s along the cone direction
+		float maxSpeed;
+		float minLifeSpan;		// Seconds
+		float maxLifeSpan;
+
+		float minStartSize;		// Half widths of the billboard, metres
+		float maxStartSize;
+		float minEndSize;
+		float maxEndSize;
+
+		float minSpin;			// Radians per second
+		float maxSpin;
+		float initialHeat;		// See ParticlePhysics::buoyancy
+		float attractorSpawnBlend; // 0 to 1. How far the start velocity is turned towards the attractor offset, as the CPU candle flame did with 0.3
+
+		float softDistance;		// Metres. The depth over which the particles fade out as they meet the scene. 0 gives hard edges
+		float emissive;			// Multiplies the colour of the spectrum
+		uint32 numberOfKeys;	// Keys of the spectrum in use, 0 to MAX_SPECTRUM_KEYS
+		uint32 seed;			// Varies the random numbers of the emitter
+
+		Maths::Particles::SpectrumKey keys[Maths::Particles::MAX_SPECTRUM_KEYS];
+	};
+
+	static_assert(sizeof(GPUParticleEmitter) == 480, "GPUParticleEmitter must match GPUEmitter of particles.api.hlsl, which is 480 bytes");
+
+	// The per frame constants of the compute shaders of the GPU particle system. HLSL twin: cbuffer ParticleFrame in particles.api.hlsl
+	struct GPUParticleFrame
+	{
+		Matrix4x4 worldToScreen;	// For collisions with the G-buffer
+
+		float time;					// Seconds of simulation
+		float dt;					// Seconds of this step
+		uint32 capacity;
+		uint32 totalEmit;			// Threads of the emit dispatch: the sum of emitCount over the emitters
+
+		uint32 numberOfEmitters;
+		uint32 numberOfFields;
+		uint32 frameSeed;
+		uint32 hasDepth;			// 1 if the G-buffer depth, normal and position targets are bound to the compute shaders and the particle pixel shader
+
+		Vec2 span;					// Of the G-buffer
+		float depthThickness;		// Metres. A particle collides with the G-buffer only when it is at most this far behind the surface, as the G-buffer has no back faces
+		float padding;
+
+		Maths::Particles::ForceField fields[Maths::Particles::MAX_FORCE_FIELDS];
+	};
+
+	static_assert(sizeof(GPUParticleFrame) == 496, "GPUParticleFrame must match ParticleFrame of particles.api.hlsl");
+
+	// What the GPU particle system draws, see IGPUParticles
+	struct GPUParticleSettings
+	{
+		int32 capacity = Maths::Particles::DEFAULT_PARTICLE_CAPACITY;	// Clamped and rounded by Maths::Particles::GetParticleCapacity
+		boolean32 isEnabled = 1;		// When 0 nothing is simulated or drawn, and the particle buffers are kept
+		float depthThickness = 0.25f;	// See GPUParticleFrame::depthThickness
+	};
 }

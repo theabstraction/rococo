@@ -145,6 +145,13 @@ struct HLSL_Monitor: IO::IShaderMonitor, ID3DInclude, IEventCallback<FileModifie
 			return;
 		}
 
+		if (EndsWith(filename, ".cs.hlsl"))
+		{
+			// A compute shader, such as those of the GPU particle system
+			Compile(filename, "cs_5_0");
+			return;
+		}
+
 		char message[256];
 		SafeFormat(message, "Skipping file - it appears to be an intermediary");
 		Log(IO::EShaderLogPriority::Info, filename, message);

@@ -830,6 +830,175 @@ namespace Rococo
 		[[nodiscard]] int32 GetShadowMapSize(int32 requestedSize);
 	}
 
+	// The physics of the GPU particle system: the per particle laws of motion of particles.simulate.cs, the emission of particles.emit.cs and the curves over life of particles.vs.
+	// Each function here has an HLSL twin in shaders/particles.api.hlsl that must be kept in step with it. The structs match the HLSL structs of the same names byte for byte.
+	// Units are metres, seconds and radians, +z is up. See IGPUParticles in rococo.renderer.h and IParticleSystem in Rococo.sxh
+	namespace Maths::Particles
+	{
+		enum
+		{
+			MAX_SPECTRUM_KEYS = 8,				// Keys of the colour, size and emissive curve of an emitter
+			MAX_FORCE_FIELDS = 8,				// Attractors, repulsors and vortices shared by every emitter, each emitter picking them by its fieldMask
+			MAX_EMITTERS = 64,					// Emitter slots of the GPU particle system
+			THREAD_GROUP_SIZE = 256,			// Threads of a group of particles.emit.cs and particles.simulate.cs
+			MIN_PARTICLE_CAPACITY = 1024,
+			MAX_PARTICLE_CAPACITY = 1048576,
+			DEFAULT_PARTICLE_CAPACITY = 131072
+		};
+
+		// The bits of ParticlePhysics::flags
+		enum EParticlePhysicsFlags : uint32
+		{
+			PARTICLE_COLLIDE_GROUND = 1,		// Bounce off the plane z = groundHeight
+			PARTICLE_COLLIDE_DEPTH = 2,			// Bounce off the surfaces of the G-buffer, the visible scene, where the particle is on screen
+			PARTICLE_HORIZONTAL_ATTRACTOR = 4,	// The emitter attractor pulls only in x and y, as the convection of a candle flame
+			PARTICLE_KILL_OUTSIDE_HEIGHTS = 8,	// Particles die below minHeight or above maxHeight
+			PARTICLE_ALPHA_BLEND = 16			// Drawn over the scene with premultiplied alpha blending, as smoke and dust, otherwise added to it, as fire, sparks and spells
+		};
+
+		// The state of one particle, 64 bytes. HLSL twin: struct GPUParticle
+		struct ParticleState
+		{
+			Vec3 position;
+			float age;			// Seconds since it was emitted
+			Vec3 velocity;
+			float lifeSpan;		// Seconds it lives
+			float heat;			// Arbitrary units. Gives a lift of ParticlePhysics::buoyancy per unit and cools exponentially at heatDecay per second
+			float rotation;		// Radians, of the billboard about the view axis
+			float spin;			// Radians per second
+			uint32 emitterIndex;
+			float startSize;	// Half width of the billboard, metres, at birth
+			float endSize;		// Half width at death
+			uint32 seed;		// Random seed of the particle
+			uint32 isAlive;
+		};
+
+		static_assert(sizeof(ParticleState) == 64, "ParticleState must match GPUParticle of particles.api.hlsl");
+
+		// The laws of motion of the particles of one emitter, 96 bytes. HLSL twin: struct ParticlePhysics
+		struct ParticlePhysics
+		{
+			Vec3 gravity;			// m/s^2, typically 0 0 -9.81
+			float linearDrag;		// 1/s. Acceleration -linearDrag * (velocity - wind)
+			Vec3 wind;				// m/s. The air velocity that drag pulls the particles towards
+			float quadraticDrag;	// 1/m. Acceleration -quadraticDrag * |velocity - wind| * (velocity - wind)
+			Vec3 attractor;			// World position of the emitter attractor
+			float attractorForce;	// m/s^2 towards the attractor, any distance. Negative repels
+			float buoyancy;			// m/s^2 of lift per unit of heat
+			float heatDecay;		// 1/s. heat(t) = heat(0) * exp(-heatDecay * t)
+			float turbulence;		// m/s^2 amplitude of the curl noise acceleration
+			float turbulenceScale;	// 1/m, the spatial frequency of the curl noise
+			float turbulenceSpeed;	// How fast the curl noise evolves, radians of phase per second
+			float groundHeight;		// z of the ground plane, if PARTICLE_COLLIDE_GROUND
+			float restitution;		// 0 to 1. The fraction of the normal speed kept by a bounce
+			float friction;			// 0 to 1. The fraction of the tangential speed lost in a bounce
+			uint32 flags;			// EParticlePhysicsFlags
+			float minHeight;		// Kill heights, world z, if PARTICLE_KILL_OUTSIDE_HEIGHTS
+			float maxHeight;
+			uint32 fieldMask;		// Bit i set: force field i acts on the particles
+		};
+
+		static_assert(sizeof(ParticlePhysics) == 96, "ParticlePhysics must match ParticlePhysics of particles.api.hlsl");
+
+		// A force field, 48 bytes. HLSL twin: struct ForceField. Within radius of the centre it pulls with strength and swirls about the axis with swirl, both fading as (1 - r/radius)^2
+		struct ForceField
+		{
+			Vec3 centre;
+			float radius;		// Metres. Zero or less turns the field off
+			Vec3 axis;			// Unit axis of the vortex
+			float swirl;		// m/s^2 tangential acceleration about the axis, right handed (anticlockwise looking down the axis). Negative swirls the other way
+			float strength;		// m/s^2 radial acceleration towards the centre. Negative repels
+			float softening;	// Metres. Within this distance of the centre the radial pull eases to zero rather than flipping direction
+			float axialPull;	// m/s^2 along the axis, a vortex that lifts or sucks down
+			float pad;
+		};
+
+		static_assert(sizeof(ForceField) == 48, "ForceField must match ForceField of particles.api.hlsl");
+
+		// One key of the curve over life of an emitter, 32 bytes. HLSL twin: struct SpectrumKey. Keys are in ascending order of relativeLifeLeft: 1 at birth, 0 at death
+		struct SpectrumKey
+		{
+			RGBA colour;			// rgb colour, a opacity
+			float relativeLifeLeft;
+			float sizeScale;		// Multiplies the size lerped from start size to end size
+			float emissive;			// Multiplies the colour, the HDR radiance of the particle
+			float pad;
+		};
+
+		static_assert(sizeof(SpectrumKey) == 32, "SpectrumKey must match SpectrumKey of particles.api.hlsl");
+
+		// The value of the curve at a time of life. Before the first key and after the last the end keys hold. No keys gives white, opaque, size scale 1, emissive 1
+		struct SpectrumSample
+		{
+			RGBA colour;
+			float sizeScale;
+			float emissive;
+		};
+
+		// An integer hash, PCG (O'Neill) output permutation. HLSL twin: ParticleHash
+		[[nodiscard]] uint32 ParticleHash(uint32 x);
+
+		// A float in [0, 1) from the top 24 bits of a hash. HLSL twin: ToUnitFloat
+		[[nodiscard]] float ToUnitFloat(uint32 hash);
+
+		// The vector potential whose curl is GetCurlNoise. Exposed for tests
+		[[nodiscard]] Vec3 GetCurlNoisePotential(cr_vec3 p, float phase);
+
+		// Divergence free noise: the analytic curl of a sum of two octaves of trigonometric potentials, so the flow neither gathers nor thins particles, as turbulent air.
+		// Components are of the order of 1. phase animates it. HLSL twin: CurlNoise
+		[[nodiscard]] Vec3 GetCurlNoise(cr_vec3 p, float phase);
+
+		// The acceleration a force field gives a particle at p. HLSL twin: ForceFieldAcceleration
+		[[nodiscard]] Vec3 GetForceFieldAcceleration(const ForceField& field, cr_vec3 p);
+
+		// The acceleration on the particle from everything but drag. time is seconds of the simulation. HLSL twin: ParticleAcceleration
+		[[nodiscard]] Vec3 GetParticleAcceleration(const ParticleState& p, const ParticlePhysics& physics, const ForceField* fields, uint32 nFields, float time);
+
+		// Advances a particle by dt: semi-implicit Euler with drag applied implicitly, v' = wind + (v - wind + a dt) / (1 + (linearDrag + quadraticDrag |v - wind|) dt), which is stable for any
+		// drag and step and converges to the terminal velocity. Then x' = x + v' dt, heat cools, age and rotation advance, and the particle bounces off the ground if the physics says so.
+		// HLSL twin: IntegrateParticle
+		void IntegrateParticle(ParticleState& p, const ParticlePhysics& physics, const ForceField* fields, uint32 nFields, float time, float dt);
+
+		// If the point is behind the plane n.x + d = 0, n a unit normal, moves it onto the plane and reflects the normal velocity, keeping restitution of it, and keeps
+		// (1 - friction) of the tangential velocity. Returns true if it collided. Velocity moving away from the plane is not reflected. HLSL twin: CollideWithPlane
+		bool CollideWithPlane(Vec3& position, Vec3& velocity, cr_vec3 normal, float d, float restitution, float friction);
+
+		// A unit direction uniformly distributed over the spherical cap of the unit axis whose half angle has cosine cosHalfAngle: 1 the axis only, 0 a hemisphere, -1 the whole sphere.
+		// u1 and u2 are uniform in [0, 1). HLSL twin: ConeDirection
+		[[nodiscard]] Vec3 GetConeDirection(cr_vec3 axis, float cosHalfAngle, float u1, float u2);
+
+		// A point uniformly distributed in the unit ball from three uniforms in [0, 1). HLSL twin: PointInBall
+		[[nodiscard]] Vec3 GetPointInBall(float u1, float u2, float u3);
+
+		// Two unit vectors perpendicular to the unit vector n and to each other (Duff et al. 2017). HLSL twin: OrthonormalBasis
+		void GetOrthonormalBasis(cr_vec3 n, Vec3& tangent, Vec3& bitangent);
+
+		// The relative life left of a particle, 1 at birth to 0 at death. HLSL twin: RelativeLifeLeft
+		[[nodiscard]] float GetRelativeLifeLeft(float age, float lifeSpan);
+
+		// The curve of the keys, in ascending order of relativeLifeLeft, at relativeLifeLeft, lerping between neighbouring keys. HLSL twin: EvaluateSpectrum
+		[[nodiscard]] SpectrumSample EvaluateSpectrum(const SpectrumKey* keys, uint32 nKeys, float relativeLifeLeft);
+
+		// The opacity factor of a soft particle at view depth particleDepth in front of the scene at sceneDepth: 0 where it meets the scene, rising to 1 at softDistance in front.
+		// softDistance of 0 or less gives 1 in front of the scene and 0 behind it. HLSL twin: SoftParticleFade
+		[[nodiscard]] float GetSoftParticleFade(float sceneDepth, float particleDepth, float softDistance);
+
+		// Adds ratePerSecond * dt to the accumulator and takes out the whole particles, which it returns. The fraction carries to the next frame, so any rate is met on average
+		[[nodiscard]] uint32 TakeEmissionCount(float& accumulator, float ratePerSecond, float dt);
+
+		// The number of particles that can be emitted: the request, limited by the free particles of the dead list. HLSL twin: the guard of particles.emit.cs
+		[[nodiscard]] uint32 GetEmitBudget(uint32 requested, uint32 deadCount);
+
+		// Thread groups to dispatch to cover count items at groupSize items per group
+		[[nodiscard]] uint32 GetThreadGroupCount(uint32 count, uint32 groupSize);
+
+		// The capacity the renderer uses for a requested capacity: clamped to MIN_PARTICLE_CAPACITY to MAX_PARTICLE_CAPACITY and rounded up to a multiple of THREAD_GROUP_SIZE
+		[[nodiscard]] uint32 GetParticleCapacity(int32 requested);
+
+		// An estimate of the GPU memory, in bytes, of a particle pool of the capacity: the particle buffer (64 bytes a particle), the dead list (4), two alive lists (8) and two draw lists (64), 140 bytes a particle
+		[[nodiscard]] size_t EstimateParticleMemory(uint32 capacity);
+	}
+
 	// Helpers of the post process anti-aliasing of the G-buffer renderer, which runs on the tonemapped 8 bit colour: an FXAA 3.11 style pass, and an SMAA 1x style morphological pass of
 	// edge detection, blend weights and neighbourhood blending. See gbuffer/g.aa.api.hlsl and RAL.g-buffer.renderer.cpp. Each has an HLSL twin there, which must be kept in step with it.
 	// Edges are found on luma, Maths::PostProcess::GetLuma, of the tonemapped colour

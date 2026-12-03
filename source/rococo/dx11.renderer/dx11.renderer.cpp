@@ -90,6 +90,9 @@ private:
 
 	AutoFree<IDX11Pipeline> pipeline;
 
+	// The GPU particle system, see dx11.gpu.particles.cpp
+	AutoFree<IDX11GPUParticles> gpuParticles;
+
 	size_t EnumerateScreenModes(Rococo::Function<void(const ScreenMode&)> onMode) override
 	{
 		AutoRelease<IDXGIOutput> output = currentWindowBacking->GetOutput();
@@ -402,6 +405,7 @@ public:
 		RenderBundle bundle{ installation, *this, *this, *shaders, *textureManager, *meshes, *this, *this, device, dc, *this, *this };
 
 		pipeline = CreateDX11Pipeline(bundle);
+		gpuParticles = CreateGPUParticles(device, dc, installation);
 		lastTick = Time::TickCount();
 	}
 
@@ -700,6 +704,16 @@ public:
 	IParticles& Particles() override
 	{
 		return pipeline->RALPipeline().Particles();
+	}
+
+	IGPUParticles& GPUParticles() override
+	{
+		return *gpuParticles;
+	}
+
+	void RenderGPUParticles(IGBuffers* G, const Matrix4x4& worldToScreen) override
+	{
+		gpuParticles->Render(G, worldToScreen);
 	}
 
 	void RenderToBackBufferAndPresent(IScene& scene) override

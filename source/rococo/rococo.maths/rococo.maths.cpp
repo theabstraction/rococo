@@ -2244,3 +2244,308 @@ namespace Rococo::Maths::Shadows
 		return size - size % 256;
 	}
 }
+
+namespace Rococo::Maths::Particles
+{
+	uint32 ParticleHash(uint32 x)
+	{
+		uint32 state = x * 747796405u + 2891336453u;
+		uint32 word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+		return (word >> 22u) ^ word;
+	}
+
+	float ToUnitFloat(uint32 hash)
+	{
+		return (float)(hash >> 8) * (1.0f / 16777216.0f);
+	}
+
+	// The phases of the six trigonometric terms of an octave of the curl noise potential
+	static void GetCurlPhases(float phase, float phases[6])
+	{
+		phases[0] = phase;
+		phases[1] = 0.71f * phase + 1.7f;
+		phases[2] = 0.83f * phase + 2.9f;
+		phases[3] = 1.13f * phase + 0.4f;
+		phases[4] = 0.67f * phase + 4.1f;
+		phases[5] = 0.97f * phase + 5.3f;
+	}
+
+	// One octave: the potential (A(y,z), B(z,x), C(x,y)) with A = sin(y + a) cos(1.3z + b), B = sin(1.1z + c) cos(0.9x + d), C = sin(1.2x + e) cos(1.05y + f)
+	static Vec3 CurlOctavePotential(cr_vec3 q, float phase)
+	{
+		float ph[6];
+		GetCurlPhases(phase, ph);
+		return Vec3
+		{
+			sinf(q.y + ph[0]) * cosf(1.3f * q.z + ph[1]),
+			sinf(1.1f * q.z + ph[2]) * cosf(0.9f * q.x + ph[3]),
+			sinf(1.2f * q.x + ph[4]) * cosf(1.05f * q.y + ph[5])
+		};
+	}
+
+	// The curl of CurlOctavePotential, (dC/dy - dB/dz, dA/dz - dC/dx, dB/dx - dA/dy)
+	static Vec3 CurlOctave(cr_vec3 q, float phase)
+	{
+		float ph[6];
+		GetCurlPhases(phase, ph);
+
+		float ya = q.y + ph[0], zb = 1.3f * q.z + ph[1], zc = 1.1f * q.z + ph[2], xd = 0.9f * q.x + ph[3], xe = 1.2f * q.x + ph[4], yf = 1.05f * q.y + ph[5];
+
+		return Vec3
+		{
+			-1.05f * sinf(xe) * sinf(yf) - 1.1f * cosf(zc) * cosf(xd),
+			-1.3f * sinf(ya) * sinf(zb) - 1.2f * cosf(xe) * cosf(yf),
+			-0.9f * sinf(zc) * sinf(xd) - cosf(ya) * cosf(zb)
+		};
+	}
+
+	// The second octave is at 2.07 times the frequency, offset and with its own phase, and half the amplitude of potential. The sum is halved
+	static const float CURL_OCTAVE2_FREQUENCY = 2.07f;
+	static const Vec3 CURL_OCTAVE2_OFFSET{ 5.2f, 1.3f, 7.7f };
+
+	Vec3 GetCurlNoisePotential(cr_vec3 p, float phase)
+	{
+		Vec3 q2 = p * CURL_OCTAVE2_FREQUENCY + CURL_OCTAVE2_OFFSET;
+		return 0.5f * (CurlOctavePotential(p, phase) + 0.5f * CurlOctavePotential(q2, 1.31f * phase + 3.0f));
+	}
+
+	Vec3 GetCurlNoise(cr_vec3 p, float phase)
+	{
+		Vec3 q2 = p * CURL_OCTAVE2_FREQUENCY + CURL_OCTAVE2_OFFSET;
+		return 0.5f * (CurlOctave(p, phase) + (0.5f * CURL_OCTAVE2_FREQUENCY) * CurlOctave(q2, 1.31f * phase + 3.0f));
+	}
+
+	Vec3 GetForceFieldAcceleration(const ForceField& field, cr_vec3 p)
+	{
+		if (field.radius <= 0)
+		{
+			return Vec3{ 0,0,0 };
+		}
+
+		Vec3 toCentre = field.centre - p;
+		float r = sqrtf(LengthSq(toCentre));
+		if (r >= field.radius)
+		{
+			return Vec3{ 0,0,0 };
+		}
+
+		float fade = 1.0f - r / field.radius;
+		fade *= fade;
+
+		float softR = r > field.softening ? r : field.softening;
+		Vec3 a = softR > 0 ? toCentre * (field.strength * fade / softR) : Vec3{ 0,0,0 };
+
+		Vec3 fromCentre = -toCentre;
+		Vec3 perpendicular = fromCentre - field.axis * Dot(fromCentre, field.axis);
+		float rp = sqrtf(LengthSq(perpendicular));
+		if (rp > 1.0e-6f)
+		{
+			a += Cross(field.axis, perpendicular) * (field.swirl * fade / rp);
+		}
+
+		a += field.axis * (field.axialPull * fade);
+		return a;
+	}
+
+	Vec3 GetParticleAcceleration(const ParticleState& p, const ParticlePhysics& physics, const ForceField* fields, uint32 nFields, float time)
+	{
+		Vec3 a = physics.gravity;
+		a.z += physics.buoyancy * p.heat;
+
+		if (physics.turbulence != 0)
+		{
+			a += GetCurlNoise(p.position * physics.turbulenceScale, time * physics.turbulenceSpeed) * physics.turbulence;
+		}
+
+		if (physics.attractorForce != 0)
+		{
+			Vec3 toAttractor = physics.attractor - p.position;
+			float lenSq = LengthSq(toAttractor);
+			if (lenSq > 1.0e-12f)
+			{
+				Vec3 dir = toAttractor * (1.0f / sqrtf(lenSq));
+				if (physics.flags & PARTICLE_HORIZONTAL_ATTRACTOR)
+				{
+					dir.z = 0;
+				}
+
+				a += dir * physics.attractorForce;
+			}
+		}
+
+		if (fields)
+		{
+			for (uint32 i = 0; i < nFields && i < MAX_FORCE_FIELDS; i++)
+			{
+				if (physics.fieldMask & (1u << i))
+				{
+					a += GetForceFieldAcceleration(fields[i], p.position);
+				}
+			}
+		}
+
+		return a;
+	}
+
+	bool CollideWithPlane(Vec3& position, Vec3& velocity, cr_vec3 normal, float d, float restitution, float friction)
+	{
+		float height = Dot(normal, position) + d;
+		if (height >= 0)
+		{
+			return false;
+		}
+
+		position -= normal * height;
+
+		float vn = Dot(normal, velocity);
+		if (vn < 0)
+		{
+			Vec3 tangential = velocity - normal * vn;
+			velocity = tangential * (1.0f - friction) - normal * (vn * restitution);
+		}
+
+		return true;
+	}
+
+	void IntegrateParticle(ParticleState& p, const ParticlePhysics& physics, const ForceField* fields, uint32 nFields, float time, float dt)
+	{
+		Vec3 a = GetParticleAcceleration(p, physics, fields, nFields, time);
+
+		Vec3 relative = p.velocity - physics.wind;
+		float drag = physics.linearDrag + physics.quadraticDrag * sqrtf(LengthSq(relative));
+		p.velocity = physics.wind + (relative + a * dt) * (1.0f / (1.0f + drag * dt));
+
+		p.position += p.velocity * dt;
+		p.heat *= expf(-physics.heatDecay * dt);
+		p.age += dt;
+		p.rotation += p.spin * dt;
+
+		if (physics.flags & PARTICLE_COLLIDE_GROUND)
+		{
+			CollideWithPlane(p.position, p.velocity, Vec3{ 0, 0, 1 }, -physics.groundHeight, physics.restitution, physics.friction);
+		}
+	}
+
+	void GetOrthonormalBasis(cr_vec3 n, Vec3& tangent, Vec3& bitangent)
+	{
+		float sign = n.z >= 0 ? 1.0f : -1.0f;
+		float a = -1.0f / (sign + n.z);
+		float b = n.x * n.y * a;
+		tangent = Vec3{ 1.0f + sign * n.x * n.x * a, sign * b, -sign * n.x };
+		bitangent = Vec3{ b, sign + n.y * n.y * a, -n.y };
+	}
+
+	Vec3 GetConeDirection(cr_vec3 axis, float cosHalfAngle, float u1, float u2)
+	{
+		float z = 1.0f - u1 * (1.0f - cosHalfAngle);
+		float r = sqrtf(max(0.0f, 1.0f - z * z));
+		float phi = 6.28318530718f * u2;
+
+		Vec3 t, b;
+		GetOrthonormalBasis(axis, t, b);
+		return t * (r * cosf(phi)) + b * (r * sinf(phi)) + axis * z;
+	}
+
+	Vec3 GetPointInBall(float u1, float u2, float u3)
+	{
+		return GetConeDirection(Vec3{ 0,0,1 }, -1.0f, u1, u2) * cbrtf(u3);
+	}
+
+	float GetRelativeLifeLeft(float age, float lifeSpan)
+	{
+		if (lifeSpan <= 0)
+		{
+			return 0;
+		}
+
+		float t = 1.0f - age / lifeSpan;
+		return t < 0 ? 0 : (t > 1.0f ? 1.0f : t);
+	}
+
+	static SpectrumSample ToSample(const SpectrumKey& key)
+	{
+		return SpectrumSample{ key.colour, key.sizeScale, key.emissive };
+	}
+
+	SpectrumSample EvaluateSpectrum(const SpectrumKey* keys, uint32 nKeys, float relativeLifeLeft)
+	{
+		if (keys == nullptr || nKeys == 0)
+		{
+			return SpectrumSample{ RGBA(1.0f, 1.0f, 1.0f, 1.0f), 1.0f, 1.0f };
+		}
+
+		if (relativeLifeLeft <= keys[0].relativeLifeLeft)
+		{
+			return ToSample(keys[0]);
+		}
+
+		for (uint32 i = 0; i + 1 < nKeys; i++)
+		{
+			const SpectrumKey& left = keys[i];
+			const SpectrumKey& right = keys[i + 1];
+			if (relativeLifeLeft < right.relativeLifeLeft)
+			{
+				float span = right.relativeLifeLeft - left.relativeLifeLeft;
+				float f = span > 0 ? (relativeLifeLeft - left.relativeLifeLeft) / span : 0.0f;
+				return SpectrumSample
+				{
+					RGBA(Lerp(left.colour.red, right.colour.red, f), Lerp(left.colour.green, right.colour.green, f), Lerp(left.colour.blue, right.colour.blue, f), Lerp(left.colour.alpha, right.colour.alpha, f)),
+					Lerp(left.sizeScale, right.sizeScale, f),
+					Lerp(left.emissive, right.emissive, f)
+				};
+			}
+		}
+
+		return ToSample(keys[nKeys - 1]);
+	}
+
+	float GetSoftParticleFade(float sceneDepth, float particleDepth, float softDistance)
+	{
+		float gap = sceneDepth - particleDepth;
+		if (softDistance <= 0)
+		{
+			return gap > 0 ? 1.0f : 0.0f;
+		}
+
+		float f = gap / softDistance;
+		return f < 0 ? 0 : (f > 1.0f ? 1.0f : f);
+	}
+
+	uint32 TakeEmissionCount(float& accumulator, float ratePerSecond, float dt)
+	{
+		if (ratePerSecond <= 0 || dt <= 0)
+		{
+			return 0;
+		}
+
+		accumulator += ratePerSecond * dt;
+		float whole = floorf(accumulator);
+		accumulator -= whole;
+		return (uint32)whole;
+	}
+
+	uint32 GetEmitBudget(uint32 requested, uint32 deadCount)
+	{
+		return requested < deadCount ? requested : deadCount;
+	}
+
+	uint32 GetThreadGroupCount(uint32 count, uint32 groupSize)
+	{
+		return groupSize == 0 ? 0 : (count + groupSize - 1) / groupSize;
+	}
+
+	uint32 GetParticleCapacity(int32 requested)
+	{
+		int64 n = requested;
+		if (n < MIN_PARTICLE_CAPACITY) n = MIN_PARTICLE_CAPACITY;
+		if (n > MAX_PARTICLE_CAPACITY) n = MAX_PARTICLE_CAPACITY;
+		n = ((n + THREAD_GROUP_SIZE - 1) / THREAD_GROUP_SIZE) * THREAD_GROUP_SIZE;
+		return (uint32)n;
+	}
+
+	size_t EstimateParticleMemory(uint32 capacity)
+	{
+		// The particle (64 bytes), its dead list entry (4), its entries in the two alive lists (8) and in the two draw lists, of 32 byte GPUParticleDraw (64)
+		return (size_t)capacity * (sizeof(ParticleState) + 4 + 8 + 64);
+	}
+}

@@ -45,7 +45,7 @@
 	(Bool hasDancer)
 	(Bool dancerIsOnSecond)
 	
-	// Exposure, bloom and tonemap of the renderer. F3 toggles the bloom, see World.ToggleBloom. F6 toggles the volumetric fog, see World.ToggleFog. F7 cycles the anti-aliasing, see World.CycleAntiAliasing. F8 cycles the shadow filter, see World.CycleShadowFilter
+	// Exposure, bloom and tonemap of the renderer. F3 toggles the bloom, see World.ToggleBloom. F6 toggles the volumetric fog, see World.ToggleFog. F7 cycles the anti-aliasing, see World.CycleAntiAliasing. F8 cycles the shadow filter, see World.CycleShadowFilter. F9 sets off the particle explosion, see World.Explode
 	(IRendererConfig rendererConfig)
 	
 	// The anti-aliasing mode: 0 None, 1 FXAA, 2 SMAA. F7 cycles it, see World.CycleAntiAliasing. The renderer config has no getter for the mode, so the world keeps it
@@ -56,6 +56,12 @@
 	
 	// True at night, when the sky is black and only the lights light the scene. F5 toggles it, see World.SetNight
 	(Bool isNight)
+	
+	// The GPU particle examples of T3D.Config.Particles: the explosion, the fire and smoke, the spell vortex and the candle. F9 sets the explosion off again, see World.Explode
+	(IParticleSystem particles)
+	(ROID sparksId)
+	(ROID smokeBurstId)
+	(Bool isParticlesEnabled)
 	
 	// General purpose tempBuilder
 	(IStringBuilder tempBuilder)
@@ -137,6 +143,8 @@
 	
 	(ISceneBuilder scene (SceneBuilder))
 	(scene.Clear)
+	
+	(this.ApplyParticleConfig scene) // The GPU particle examples: explosion, fire and smoke, spell vortex and candle. F9 sets off the explosion. See T3D.Config.Particles in t3d_config.sxy
 	
 	(AddBottle scene)
 	(AddDoll scene this) // MarySue (content/models/MarySue.doll.s) dancing to content/models/animation/DiscoDance.anim.s. Slow to load, so comment this out when not needed
@@ -374,6 +382,276 @@
 	(this.Log sb)
 )
 
+// Builds the GPU particle examples of T3D.Config.Particles in t3d_config.sxy. Each emitter and force field follows the body of a ghost, see AddParticleGhost in
+// objects/t3d.objects.assorted.sxy. ecs.DeprecateAll in World.Construct removes the ghosts of the last run, and with them their emitters, and IParticleSystem.Clear kills their particles
+(method World.ApplyParticleConfig (ISceneBuilder scene)-> :
+	(this.particles = (ParticleSystem))
+	(this.particles.Clear)
+	
+	(Int32 capacity = T3D.Config.Particles.Capacity)
+	(this.particles.SetCapacity capacity)
+	
+	(Bool isEnabled = T3D.Config.Particles.IsEnabled)
+	(this.isParticlesEnabled = isEnabled)
+	(this.particles.SetEnabled this.isParticlesEnabled)
+	
+	(this.AddExplosion)
+	(this.AddFire)
+	(this.AddSpellVortex)
+	
+	(Vec3 candlePos)
+	(T3D.Config.Particles.CandlePosition candlePos)
+	(ROID wickId = (AddCandle scene candlePos))
+	(AddCandleFlame this.particles wickId)
+)
+
+// The explosion. Sparks: an additive burst in an 80 degree cone, falling under gravity with a little air drag, bouncing off the floor plane and the scene through the depth buffer.
+// Smoke: an alpha blended burst in all directions, a ball of fire for its first moments that turns to smoke, held back by drag, lifted by heat that cools, and stirred by curl noise
+(method World.AddExplosion -> :
+	(IParticleSystem particles = this.particles)
+	
+	(Vec3 pos)
+	(T3D.Config.Particles.ExplosionPosition pos)
+	(this.sparksId = (AddParticleGhost pos))
+	(this.smokeBurstId = (AddParticleGhost pos))
+	
+	(ParticleEmitterDef sparks)
+	(particles.GetDefaultEmitter sparks)
+	(Int32 configSparkCount = T3D.Config.Particles.ExplosionSparks)
+	(sparks.burstCount = configSparkCount)
+	(sparks.offset = 0 0 0.2)
+	(sparks.direction = 0 0 1)
+	(sparks.coneAngle = 80)
+	(sparks.minSpeed = 3)
+	(sparks.maxSpeed = 9)
+	(sparks.minLifeSpan = 0.8)
+	(sparks.maxLifeSpan = 1.6)
+	(sparks.minStartSize = 0.015)
+	(sparks.maxStartSize = 0.03)
+	(sparks.minEndSize = 0.005)
+	(sparks.maxEndSize = 0.01)
+	(sparks.gravity = 0 0 -9.81)
+	(sparks.quadraticDrag = 0.2)
+	(sparks.collidesWithGround = true)
+	(sparks.groundHeight = 0)
+	(sparks.collidesWithScene = true)
+	(sparks.restitution = 0.4)
+	(sparks.friction = 0.3)
+	(sparks.emissive = 8)
+	(sparks.softDistance = 0.02)
+	(particles.AddEmitter sparks this.sparksId)
+	
+	(particles.ClearSpectrum)
+	(Vec4 whiteHot = 1 1 0.9 1)
+	(particles.SetSpectrumKey whiteHot 1 1 2)
+	(Vec4 orange = 1 0.5 0.1 1)
+	(particles.SetSpectrumKey orange 0.6 1 1)
+	(Vec4 red = 0.8 0.1 0 0)
+	(particles.SetSpectrumKey red 0 0.5 0.5)
+	(particles.ApplySpectrum this.sparksId)
+	
+	(ParticleEmitterDef smoke)
+	(particles.GetDefaultEmitter smoke)
+	(smoke.isAlphaBlended = true)
+	(Int32 configSmokeCount = T3D.Config.Particles.ExplosionSmoke)
+	(smoke.burstCount = configSmokeCount)
+	(smoke.offset = 0 0 0.3)
+	(smoke.spawnRadius = 0.2)
+	(smoke.coneAngle = 180)
+	(smoke.minSpeed = 0.5)
+	(smoke.maxSpeed = 2.5)
+	(smoke.minLifeSpan = 2.5)
+	(smoke.maxLifeSpan = 4)
+	(smoke.minStartSize = 0.15)
+	(smoke.maxStartSize = 0.25)
+	(smoke.minEndSize = 0.6)
+	(smoke.maxEndSize = 0.9)
+	(smoke.minSpin = -30)
+	(smoke.maxSpin = 30)
+	(smoke.linearDrag = 2)
+	(smoke.initialHeat = 1)
+	(smoke.heatDecay = 0.5)
+	(smoke.buoyancy = 1.5)
+	(smoke.turbulence = 1.5)
+	(smoke.turbulenceScale = 1.2)
+	(smoke.turbulenceSpeed = 0.6)
+	(smoke.collidesWithGround = true)
+	(smoke.restitution = 0)
+	(smoke.friction = 0.5)
+	(smoke.softDistance = 0.3)
+	(particles.AddEmitter smoke this.smokeBurstId)
+	
+	(particles.ClearSpectrum)
+	(Vec4 fireball = 1 0.6 0.2 1)
+	(particles.SetSpectrumKey fireball 1 0.5 6)
+	(Vec4 soot = 0.3 0.25 0.2 0.8)
+	(particles.SetSpectrumKey soot 0.8 0.8 1)
+	(Vec4 grey = 0.2 0.2 0.2 0.5)
+	(particles.SetSpectrumKey grey 0.4 1 1)
+	(Vec4 clear = 0.25 0.25 0.25 0)
+	(particles.SetSpectrumKey clear 0 1.2 1)
+	(particles.ApplySpectrum this.smokeBurstId)
+)
+
+// The explosion key, F9, sets the explosion off again: a burst of sparks and a burst of smoke
+(method World.Explode -> :
+	(Int32 sparks = T3D.Config.Particles.ExplosionSparks)
+	(Int32 smoke = T3D.Config.Particles.ExplosionSmoke)
+	(this.particles.Burst this.sparksId sparks)
+	(this.particles.Burst this.smokeBurstId smoke)
+	(this.Log "Particles: boom")
+)
+
+// The fire. Flames: additive, lifted by buoyancy from heat that cools quickly, so they rise, slow and die, flickering in fine curl noise. Smoke: alpha blended, from above the flames,
+// lifted by a gentler heat that lasts, spreading as it grows and drifting downwind, as drag pulls it to the speed of the wind
+(method World.AddFire -> :
+	(IParticleSystem particles = this.particles)
+	
+	(Vec3 pos)
+	(T3D.Config.Particles.FirePosition pos)
+	(ROID flamesId = (AddParticleGhost pos))
+	(ROID smokeId = (AddParticleGhost pos))
+	
+	(Vec3 wind)
+	(T3D.Config.Particles.FireWind wind)
+	
+	(ParticleEmitterDef flames)
+	(particles.GetDefaultEmitter flames)
+	(Float32 configRate = T3D.Config.Particles.FireFlamesPerSecond)
+	(flames.rate = configRate)
+	(flames.offset = 0 0 0.05)
+	(flames.spawnRadius = 0.12)
+	(flames.spawnExtent = 0 0 0.02)
+	(flames.coneAngle = 15)
+	(flames.minSpeed = 0.2)
+	(flames.maxSpeed = 0.5)
+	(flames.minLifeSpan = 0.6)
+	(flames.maxLifeSpan = 1.0)
+	(flames.minStartSize = 0.06)
+	(flames.maxStartSize = 0.1)
+	(flames.minEndSize = 0.02)
+	(flames.maxEndSize = 0.04)
+	(flames.initialHeat = 1)
+	(flames.heatDecay = 1.5)
+	(flames.buoyancy = 3)
+	(flames.linearDrag = 1.5)
+	(flames.wind = wind)
+	(flames.turbulence = 2)
+	(flames.turbulenceScale = 3)
+	(flames.turbulenceSpeed = 1.5)
+	(flames.emissive = 3)
+	(flames.softDistance = 0.1)
+	(particles.AddEmitter flames flamesId)
+	
+	(particles.ClearSpectrum)
+	(Vec4 core = 1 0.9 0.6 1)
+	(particles.SetSpectrumKey core 1 0.6 2)
+	(Vec4 orange = 1 0.55 0.1 1)
+	(particles.SetSpectrumKey orange 0.7 1 1.5)
+	(Vec4 red = 0.8 0.15 0.02 0.8)
+	(particles.SetSpectrumKey red 0.3 0.8 1)
+	(Vec4 ember = 0.3 0.02 0 0)
+	(particles.SetSpectrumKey ember 0 0.4 0.5)
+	(particles.ApplySpectrum flamesId)
+	
+	(ParticleEmitterDef smoke)
+	(particles.GetDefaultEmitter smoke)
+	(smoke.isAlphaBlended = true)
+	(Float32 configSmokeRate = T3D.Config.Particles.FireSmokePerSecond)
+	(smoke.rate = configSmokeRate)
+	(smoke.offset = 0 0 0.6)
+	(smoke.spawnRadius = 0.1)
+	(smoke.coneAngle = 20)
+	(smoke.minSpeed = 0.3)
+	(smoke.maxSpeed = 0.5)
+	(smoke.minLifeSpan = 4)
+	(smoke.maxLifeSpan = 6)
+	(smoke.minStartSize = 0.12)
+	(smoke.maxStartSize = 0.18)
+	(smoke.minEndSize = 0.8)
+	(smoke.maxEndSize = 1.1)
+	(smoke.minSpin = -20)
+	(smoke.maxSpin = 20)
+	(smoke.initialHeat = 1)
+	(smoke.heatDecay = 0.3)
+	(smoke.buoyancy = 0.6)
+	(smoke.linearDrag = 0.8)
+	(smoke.wind = wind)
+	(smoke.turbulence = 0.6)
+	(smoke.turbulenceScale = 0.8)
+	(smoke.turbulenceSpeed = 0.4)
+	(smoke.softDistance = 0.4)
+	(particles.AddEmitter smoke smokeId)
+	
+	(particles.ClearSpectrum)
+	(Vec4 birth = 0.15 0.14 0.13 0)
+	(particles.SetSpectrumKey birth 1 1 1)
+	(Vec4 thick = 0.18 0.17 0.16 0.45)
+	(particles.SetSpectrumKey thick 0.85 1 1)
+	(Vec4 thin = 0.3 0.3 0.3 0.25)
+	(particles.SetSpectrumKey thin 0.4 1 1)
+	(Vec4 gone = 0.4 0.4 0.4 0)
+	(particles.SetSpectrumKey gone 0 1 1)
+	(particles.ApplySpectrum smokeId)
+)
+
+// The spell. Force field 0 is a vortex about the vertical axis through the centre of the bloom orb, pulling inwards and a little upwards, and swirling. The sparkles are born in a
+// ball about the orb and pick up field 0 with their field mask, so they are drawn into orbits about it, damped by drag and jittered by curl noise
+(method World.AddSpellVortex -> :
+	(IParticleSystem particles = this.particles)
+	
+	// The centre of the orb, see AddBloomOrb in objects/t3d.objects.assorted.sxy
+	(Vec3 orbCentre = 0.3 3.8 1.2)
+	(ROID spellId = (AddParticleGhost orbCentre))
+	
+	(ParticleForceFieldDef vortex)
+	(vortex.offset = 0 0 0)
+	(Float32 configRadius = T3D.Config.Particles.SpellVortexRadius)
+	(vortex.radius = configRadius)
+	(vortex.axis = 0 0 1)
+	(Float32 configSwirl = T3D.Config.Particles.SpellVortexSwirl)
+	(vortex.swirl = configSwirl)
+	(Float32 configStrength = T3D.Config.Particles.SpellVortexPull)
+	(vortex.strength = configStrength)
+	(vortex.softening = 0.15)
+	(vortex.axialPull = 0.2)
+	(particles.SetForceField 0 vortex spellId)
+	
+	(ParticleEmitterDef sparkles)
+	(particles.GetDefaultEmitter sparkles)
+	(Float32 configRate = T3D.Config.Particles.SpellSparklesPerSecond)
+	(sparkles.rate = configRate)
+	(sparkles.spawnRadius = 0.7)
+	(sparkles.coneAngle = 180)
+	(sparkles.minSpeed = 0)
+	(sparkles.maxSpeed = 0.2)
+	(sparkles.minLifeSpan = 2)
+	(sparkles.maxLifeSpan = 3)
+	(sparkles.minStartSize = 0.012)
+	(sparkles.maxStartSize = 0.02)
+	(sparkles.minEndSize = 0.004)
+	(sparkles.maxEndSize = 0.008)
+	(sparkles.linearDrag = 2.5)
+	(sparkles.turbulence = 0.5)
+	(sparkles.turbulenceScale = 4)
+	(sparkles.turbulenceSpeed = 1)
+	(sparkles.fieldMask = 1)
+	(sparkles.emissive = 6)
+	(sparkles.softDistance = 0.05)
+	(particles.AddEmitter sparkles spellId)
+	
+	(particles.ClearSpectrum)
+	(Vec4 violetIn = 0.6 0.3 1 0)
+	(particles.SetSpectrumKey violetIn 1 1 1)
+	(Vec4 violet = 0.5 0.4 1 1)
+	(particles.SetSpectrumKey violet 0.85 1 1)
+	(Vec4 cyan = 0.2 0.8 1 1)
+	(particles.SetSpectrumKey cyan 0.3 1 1)
+	(Vec4 blueOut = 0.1 0.3 1 0)
+	(particles.SetSpectrumKey blueOut 0 1 1)
+	(particles.ApplySpectrum spellId)
+)
+
 (method World.SnapToLandscape (Vec3 pos)(Float32 altitude)-> :
 	(this.wb = (WorldBuilder))
 	(TriangleScan scan)
@@ -469,6 +747,19 @@
 	(#build this.tempBuilder "Shadows: " shadowSide "x" shadowSide " filter. F8 cycles")
 	
 	(gui.DrawText shadowRect 0 this.tempBuilder 1 0xFFFFFFFF)
+	
+	// The GPU particles, under the shadow line
+	(Rectf particleRect = 10 154 310 174)
+	(gui.FillRect particleRect 0xFF404020)
+	
+	(this.tempBuilder.Clear)
+	(if this.isParticlesEnabled
+		(this.tempBuilder "Particles: GPU. F9 explodes")
+	else
+		(this.tempBuilder "Particles: off, see T3D.Config.Particles")
+	)
+	
+	(gui.DrawText particleRect 0 this.tempBuilder 1 0xFFFFFFFF)
 	
 	(Int64 logLifeTime = 4 * Sys.Time.TickHz)
 	

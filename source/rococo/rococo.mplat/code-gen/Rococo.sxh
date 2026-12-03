@@ -296,14 +296,36 @@
 	(as.cpp Rococo.Entities.IParticleSystem)
 	(context factory Rococo.Platform)
 	(methods
+		// The particles are simulated and drawn on the GPU. Each emitter follows the body of its ROID and is removed with it, its particles living out their lives.
+		// The spectrum is the curve over the life of the particles of an emitter: relativeLifeTime is the life left, 1 at birth and 0 at death. ClearSpectrum, then SetSpectrum or
+		// SetSpectrumKey for up to 8 keys, then ApplySpectrum gives the curve to the emitter of the ROID. Without a spectrum particles are white and opaque
 		(ApplySpectrum (ROID id))
 		(ClearSpectrum)
 		(SetSpectrum (const RGBA colour)(Float32 relativeLifeTime))
+		// A key with a size scale, multiplying the size lerped from the start size to the end size, and an emissive, multiplying the colour
+		(SetSpectrumKey (const RGBA colour)(Float32 relativeLifeTime)(Float32 sizeScale)(Float32 emissive))
 		
+		// Dust motes drifting about the body, about [particles] alive at once, within [range] of it in x and y, and between minHeight and maxHeight above it
 		(AddDust  (Int32 particles)(Metres meanParticleSize)(Metres range)(Metres minHeight)(Metres maxHeight)(RGBAb colour)(ROID id))
+		// A candle flame: a vertical jet of about flameDef.particleCount particles, swaying towards a wandering attractor above the body
 		(AddVerticalFlame  (const FlameDef flameDef)(ROID id))
+		// The defaults of a general emitter, see ParticleEmitterDef in mplat_types.sxy: nothing emitted, additive, 1 second lives, 5 cm, no forces. Change what is needed and AddEmitter it
+		(GetDefaultEmitter (out ParticleEmitterDef def))
+		// Adds an emitter that follows the body of the ROID, replacing any emitter it had. Emits def.burstCount particles at once and def.rate per second after
+		(AddEmitter (const ParticleEmitterDef def)(ROID id))
+		// The emitter of the ROID emits [count] particles at once, as an explosion
+		(Burst (ROID id)(Int32 count))
+		// Sets force field [index], 0 to 7, which follows the body of the ROID: an attractor, repulsor or vortex. Emitters pick the fields that act on them with ParticleEmitterDef.fieldMask
+		(SetForceField (Int32 index)(const ParticleForceFieldDef field)(ROID id))
+		(ClearForceField (Int32 index))
+		// The most particles alive at once, 1024 to 1048576, by default 131072, each 140 bytes of GPU memory. Changing it kills every particle
+		(SetCapacity (Int32 maxParticles))
+		// When disabled nothing is simulated or drawn
+		(SetEnabled (Bool isEnabled))
+		// Removes every emitter and force field and kills every particle
 		(Clear)
-		(Snuff (ROID id))		
+		// Removes the emitter of the ROID. Its particles live out their lives
+		(Snuff (ROID id))
 	)
 	(factory Rococo.Entities.ParticleSystem)
 )

@@ -159,6 +159,10 @@ namespace Rococo::RAL
 
 		// Sets the specified texture to be the render target, then executes the pixel shader for (0,0) to (1,1), filling in the texture with the output from the shader
 		virtual void Fill(ID_TEXTURE renderTargetId, ID_PIXEL_SHADER pixelShaderId) = 0;
+
+		// Emits, simulates and draws the GPU particles into the bound render and depth targets, after the caller has set the depth test without writes and a rasterizer without culling.
+		// G is the G-buffer of the frame, read for soft particles and collisions, or null for none. worldToScreen is GlobalState::worldMatrixAndProj. See IGPUParticles in rococo.renderer.h
+		virtual void RenderGPUParticles(IGBuffers* G, const Matrix4x4& worldToScreen) = 0;
 	};
 
 	ID_TEXTURE GeneratePermuationTexture(IRAL& ral);

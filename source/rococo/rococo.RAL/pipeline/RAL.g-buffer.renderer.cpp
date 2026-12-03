@@ -982,6 +982,11 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		return shadowSettings;
 	}
 
+	IGBuffers* GetSceneGBuffers() override
+	{
+		return &G;
+	}
+
 	// Copies the 4x4 tile of kernel rotations into the AO constants, two rotations to each Vec4
 	void SetRotationTile()
 	{

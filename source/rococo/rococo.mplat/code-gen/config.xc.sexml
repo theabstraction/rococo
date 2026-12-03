@@ -82,6 +82,8 @@
 (Struct (Name VertexTriangle)        (SexyType Rococo.VertexTriangle)                 (CppType Rococo.Graphics.VertexTriangle))
 (Struct (Name AABB2d)                (SexyType Rococo.AAB2d)                          (CppType AABB2d))
 (Struct (Name FlameDef)              (SexyType Rococo.FlameDef)                       (CppType FlameDef))
+(Struct (Name ParticleEmitterDef)    (SexyType Rococo.ParticleEmitterDef)             (CppType Rococo.ParticleEmitterDef))
+(Struct (Name ParticleForceFieldDef) (SexyType Rococo.ParticleForceFieldDef)          (CppType Rococo.ParticleForceFieldDef))
 (Struct (Name SampleStateDef)        (SexyType Rococo.SampleStateDef)                 (CppType Rococo.Graphics.SampleStateDef))
 (Struct (Name FontMetrics)           (SexyType Rococo.Graphics.FontMetrics)           (CppType Rococo.Graphics.FontMetrics))
 (Struct (Name BitmapLocation)        (SexyType MPlat.BitmapLocation)                  (CppType Rococo.Graphics.Textures.BitmapLocation))

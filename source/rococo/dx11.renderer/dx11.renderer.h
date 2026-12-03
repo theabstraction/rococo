@@ -256,6 +256,17 @@ namespace Rococo::DX11
 		Rococo::RAL::IRAL& RAL;
 	};
 
+	// The GPU particle system, see dx11.gpu.particles.cpp
+	ROCOCO_INTERFACE IDX11GPUParticles : Rococo::Graphics::IGPUParticles
+	{
+		// Emits, simulates and draws the particles into the bound render target, with the bound depth buffer. G gives the G-buffer for soft particles and collisions, or null if there is none.
+		// worldToScreen is the matrix of the global state
+		virtual void Render(RAL::IGBuffers* G, const Matrix4x4& worldToScreen) = 0;
+		virtual void Free() = 0;
+	};
+
+	IDX11GPUParticles* CreateGPUParticles(ID3D11Device& device, ID3D11DeviceContext& dc, IO::IInstallation& installation);
+
 	IDX11Gui* CreateDX11Gui(RenderBundle& bundle);
 	IDX11Pipeline* CreateDX11Pipeline(RenderBundle& bundle);
 

@@ -180,18 +180,48 @@
 
 
 (interface Rococo.Entities.IParticleSystem
+	/*  The particles are simulated and drawn on the GPU. Each emitter follows the body of its ROID and is removed with it, its particles living out their lives. */
+	/*  The spectrum is the curve over the life of the particles of an emitter: relativeLifeTime is the life left, 1 at birth and 0 at death. ClearSpectrum, then SetSpectrum or */
+	/*  SetSpectrumKey for up to 8 keys, then ApplySpectrum gives the curve to the emitter of the ROID. Without a spectrum particles are white and opaque */
 	(ApplySpectrum (Rococo.ROID id) -> )
 
 	(ClearSpectrum  -> )
 
 	(SetSpectrum (const Sys.Maths.Vec4 colour)(Float32 relativeLifeTime) -> )
 
+	/*  A key with a size scale, multiplying the size lerped from the start size to the end size, and an emissive, multiplying the colour */
+	(SetSpectrumKey (const Sys.Maths.Vec4 colour)(Float32 relativeLifeTime)(Float32 sizeScale)(Float32 emissive) -> )
+
+	/*  Dust motes drifting about the body, about [particles] alive at once, within [range] of it in x and y, and between minHeight and maxHeight above it */
 	(AddDust (Int32 particles)(Sys.SI.Metres meanParticleSize)(Sys.SI.Metres range)(Sys.SI.Metres minHeight)(Sys.SI.Metres maxHeight)(Sys.Type.RGBAb colour)(Rococo.ROID id) -> )
 
+	/*  A candle flame: a vertical jet of about flameDef.particleCount particles, swaying towards a wandering attractor above the body */
 	(AddVerticalFlame (const Rococo.FlameDef flameDef)(Rococo.ROID id) -> )
 
+	/*  The defaults of a general emitter, see ParticleEmitterDef in mplat_types.sxy: nothing emitted, additive, 1 second lives, 5 cm, no forces. Change what is needed and AddEmitter it */
+	(GetDefaultEmitter (out Rococo.ParticleEmitterDef def) -> )
+
+	/*  Adds an emitter that follows the body of the ROID, replacing any emitter it had. Emits def.burstCount particles at once and def.rate per second after */
+	(AddEmitter (const Rococo.ParticleEmitterDef def)(Rococo.ROID id) -> )
+
+	/*  The emitter of the ROID emits [count] particles at once, as an explosion */
+	(Burst (Rococo.ROID id)(Int32 count) -> )
+
+	/*  Sets force field [index], 0 to 7, which follows the body of the ROID: an attractor, repulsor or vortex. Emitters pick the fields that act on them with ParticleEmitterDef.fieldMask */
+	(SetForceField (Int32 index)(const Rococo.ParticleForceFieldDef field)(Rococo.ROID id) -> )
+
+	(ClearForceField (Int32 index) -> )
+
+	/*  The most particles alive at once, 1024 to 1048576, by default 131072, each 140 bytes of GPU memory. Changing it kills every particle */
+	(SetCapacity (Int32 maxParticles) -> )
+
+	/*  When disabled nothing is simulated or drawn */
+	(SetEnabled (Bool isEnabled) -> )
+
+	/*  Removes every emitter and force field and kills every particle */
 	(Clear  -> )
 
+	/*  Removes the emitter of the ROID. Its particles live out their lives */
 	(Snuff (Rococo.ROID id) -> )
 )
 
@@ -200,8 +230,16 @@
 	(method ProxyIParticleSystem.ApplySpectrum (Rococo.ROID id) ->  : (Rococo.Entities.Native.IParticleSystemApplySpectrum this.hObject id))
 	(method ProxyIParticleSystem.ClearSpectrum  ->  : (Rococo.Entities.Native.IParticleSystemClearSpectrum this.hObject ))
 	(method ProxyIParticleSystem.SetSpectrum (const Sys.Maths.Vec4 colour)(Float32 relativeLifeTime) ->  : (Rococo.Entities.Native.IParticleSystemSetSpectrum this.hObject colour relativeLifeTime))
+	(method ProxyIParticleSystem.SetSpectrumKey (const Sys.Maths.Vec4 colour)(Float32 relativeLifeTime)(Float32 sizeScale)(Float32 emissive) ->  : (Rococo.Entities.Native.IParticleSystemSetSpectrumKey this.hObject colour relativeLifeTime sizeScale emissive))
 	(method ProxyIParticleSystem.AddDust (Int32 particles)(Sys.SI.Metres meanParticleSize)(Sys.SI.Metres range)(Sys.SI.Metres minHeight)(Sys.SI.Metres maxHeight)(Sys.Type.RGBAb colour)(Rococo.ROID id) ->  : (Rococo.Entities.Native.IParticleSystemAddDust this.hObject particles meanParticleSize range minHeight maxHeight colour id))
 	(method ProxyIParticleSystem.AddVerticalFlame (const Rococo.FlameDef flameDef)(Rococo.ROID id) ->  : (Rococo.Entities.Native.IParticleSystemAddVerticalFlame this.hObject flameDef id))
+	(method ProxyIParticleSystem.GetDefaultEmitter (out Rococo.ParticleEmitterDef def) ->  : (Rococo.Entities.Native.IParticleSystemGetDefaultEmitter this.hObject def))
+	(method ProxyIParticleSystem.AddEmitter (const Rococo.ParticleEmitterDef def)(Rococo.ROID id) ->  : (Rococo.Entities.Native.IParticleSystemAddEmitter this.hObject def id))
+	(method ProxyIParticleSystem.Burst (Rococo.ROID id)(Int32 count) ->  : (Rococo.Entities.Native.IParticleSystemBurst this.hObject id count))
+	(method ProxyIParticleSystem.SetForceField (Int32 index)(const Rococo.ParticleForceFieldDef field)(Rococo.ROID id) ->  : (Rococo.Entities.Native.IParticleSystemSetForceField this.hObject index field id))
+	(method ProxyIParticleSystem.ClearForceField (Int32 index) ->  : (Rococo.Entities.Native.IParticleSystemClearForceField this.hObject index))
+	(method ProxyIParticleSystem.SetCapacity (Int32 maxParticles) ->  : (Rococo.Entities.Native.IParticleSystemSetCapacity this.hObject maxParticles))
+	(method ProxyIParticleSystem.SetEnabled (Bool isEnabled) ->  : (Rococo.Entities.Native.IParticleSystemSetEnabled this.hObject isEnabled))
 	(method ProxyIParticleSystem.Clear  ->  : (Rococo.Entities.Native.IParticleSystemClear this.hObject ))
 	(method ProxyIParticleSystem.Snuff (Rococo.ROID id) ->  : (Rococo.Entities.Native.IParticleSystemSnuff this.hObject id))
 

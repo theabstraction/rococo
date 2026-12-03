@@ -130,6 +130,72 @@ namespace Rococo
 		float attractorForce;
 	};
 
+	// An emitter of the GPU particle system, see IParticleSystem.AddEmitter and IParticleSystem.GetDefaultEmitter. Matches struct ParticleEmitterDef of mplat_types.sxy field for field.
+	// Positions and heights are relative to the body the emitter follows, in world axes. Units are metres, seconds and degrees, +z up. See Maths::Particles for the laws of motion
+	struct ParticleEmitterDef
+	{
+		boolean32 isAlphaBlended;	// Smoke and dust cover the scene with alpha blending. Otherwise the particles add light, as fire, sparks and spells
+		float rate;					// Particles emitted per second, continuously
+		int32 burstCount;			// Particles emitted at once when the emitter is added. IParticleSystem.Burst emits more
+		Vec3 offset;				// Of the centre of the spawn region from the body
+		float spawnRadius;			// Particles start uniformly within a ball of this radius
+		Vec3 spawnExtent;			// plus a uniform offset within a box of these half extents
+		Vec3 direction;				// The axis of the emission cone. Zero gives up
+		float coneAngle;			// Degrees, the half angle of the cone: 0 a jet, 90 a hemisphere, 180 a sphere burst
+		float minSpeed;				// m/s along the cone
+		float maxSpeed;
+		Vec3 velocityJitter;		// Plus a uniform velocity within these half extents
+		float minLifeSpan;			// Seconds
+		float maxLifeSpan;
+		float minStartSize;			// Half width of the billboard at birth, metres
+		float maxStartSize;
+		float minEndSize;			// and at death. The spectrum scales both
+		float maxEndSize;
+		float minSpin;				// Degrees per second of the billboard about the view axis
+		float maxSpin;
+		float initialHeat;			// Heat at birth, which lifts the particle by buoyancy per unit
+		float heatDecay;			// Per second: heat(t) = initialHeat * exp(-heatDecay * t)
+		float buoyancy;				// m/s^2 of lift per unit of heat
+		Vec3 gravity;				// m/s^2, 0 0 -9.81 for sparks and debris
+		Vec3 wind;					// m/s, the air velocity drag pulls towards
+		float linearDrag;			// Per second
+		float quadraticDrag;		// Per metre
+		float turbulence;			// m/s^2 of divergence free curl noise
+		float turbulenceScale;		// Per metre, the spatial frequency of the noise
+		float turbulenceSpeed;		// How fast the noise changes
+		Vec3 attractorOffset;		// Of the attractor from the body
+		float attractorForce;		// m/s^2 towards the attractor. Negative repels
+		boolean32 isAttractorHorizontal; // Pull in x and y only, as the convection of a candle flame
+		float attractorSpawnBlend;	// 0 to 1, how far start velocities turn towards the attractor
+		boolean32 collidesWithGround; // Bounce off the plane groundHeight above the body
+		float groundHeight;
+		boolean32 collidesWithScene; // Bounce off the visible scene through the G-buffer depth
+		float restitution;			// 0 to 1, the normal speed kept by a bounce
+		float friction;				// 0 to 1, the tangential speed lost in a bounce
+		boolean32 hasHeightLimits;	// Kill particles below minHeight or above maxHeight, relative to the body
+		float minHeight;
+		float maxHeight;
+		int32 fieldMask;			// Bit i set: force field i of IParticleSystem.SetForceField acts on the particles
+		float emissive;				// Multiplies the colours of the spectrum, the HDR radiance
+		float softDistance;			// Metres over which the particles fade into the scene behind them
+	};
+
+	static_assert(sizeof(ParticleEmitterDef) == 232, "ParticleEmitterDef must match ParticleEmitterDef of mplat_types.sxy");
+
+	// A force field of the GPU particle system that follows a body, see IParticleSystem.SetForceField. Matches struct ParticleForceFieldDef of mplat_types.sxy field for field
+	struct ParticleForceFieldDef
+	{
+		Vec3 offset;		// Of the centre from the body
+		float radius;		// Metres. Beyond it the field does nothing, and inside it fades as (1 - r/radius)^2
+		Vec3 axis;			// Of the vortex. Zero gives up
+		float swirl;		// m/s^2 about the axis, anticlockwise looking down it. Negative swirls the other way
+		float strength;		// m/s^2 towards the centre. Negative repels, as a blast
+		float softening;	// Metres. Inside it the pull eases to zero at the centre
+		float axialPull;	// m/s^2 along the axis
+	};
+
+	static_assert(sizeof(ParticleForceFieldDef) == 44, "ParticleForceFieldDef must match ParticleForceFieldDef of mplat_types.sxy");
+
 	namespace Graphics
 	{
 		struct SampleStateDef;
@@ -341,10 +407,11 @@ namespace Rococo
 			virtual void Free() = 0;
 		};
 
+		// The particle system of scripts. Its emitters follow bodies of the ECS and drive the GPU particle system of the renderer, which calls it back each frame to update them.
+		// See mplat.entities.particles.cpp and IGPUParticles in rococo.renderer.h
 		ROCOCO_INTERFACE IParticleSystemSupervisor : IParticleSystem
 		{
 			virtual void Free() = 0;
-			virtual void AdvanceParticleSimulation(ID_ENTITY id, Graphics::IRenderer& renderer) = 0;
 		};
 
 		IParticleSystemSupervisor* CreateParticleSystem(Graphics::IRenderer& renderer);

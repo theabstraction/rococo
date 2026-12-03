@@ -437,6 +437,41 @@ namespace Rococo::Graphics
 		int DY;
 	};
 
+	struct IGPUParticles;
+
+	// Fills the emitter slots of the GPU particle system each frame, before the particles are simulated. See IGPUParticles::SetEmitterSource. Implemented by the particle system of mplat
+	ROCOCO_INTERFACE IGPUParticleEmitterSource
+	{
+		// dt is the seconds of the step about to be simulated
+		virtual void UpdateEmitters(float dt, IGPUParticles& particles) = 0;
+	};
+
+	// The GPU particle system of the renderer: a pool of particles in structured buffers that compute shaders emit, simulate and kill, through a dead list and two alive lists,
+	// and that are drawn as soft camera facing billboards into the HDR target after the light cones and before the bloom, with DrawInstancedIndirect, so the CPU never reads the counts.
+	// Alpha blended particles (smoke, dust) are drawn first and additive particles (fire, sparks, spells) after them, unsorted. See particles.api.hlsl and Maths::Particles
+	ROCOCO_INTERFACE IGPUParticles
+	{
+		// Sets the capacity, enable flag and collision depth. Changing the capacity reallocates the buffers and kills every particle. Out of range values are clamped
+		virtual void SetSettings(const GPUParticleSettings& settings) = 0;
+		[[nodiscard]] virtual GPUParticleSettings GetSettings() const = 0;
+
+		// Sets an emitter slot, 0 to MAX_EMITTERS - 1, and the particles it emits in this frame. Call from IGPUParticleEmitterSource::UpdateEmitters each frame for every emitter.
+		// The slot keeps its physics for its particles until it is set again or cleared, so do not reuse a slot until the particles of its last emitter are dead
+		virtual void SetEmitter(uint32 slot, const GPUParticleEmitter& emitter) = 0;
+
+		// The slot emits nothing more. Its particles are simulated with its last physics until they die
+		virtual void ClearEmitter(uint32 slot) = 0;
+
+		// Sets one of the MAX_FORCE_FIELDS force fields. A radius of 0 turns it off
+		virtual void SetForceField(uint32 index, const Maths::Particles::ForceField& field) = 0;
+
+		// Kills every particle at the start of the next frame
+		virtual void KillAll() = 0;
+
+		// The source is called each frame to fill the emitter slots. Null for none
+		virtual void SetEmitterSource(IGPUParticleEmitterSource* source) = 0;
+	};
+
 	ROCOCO_INTERFACE IRenderer : IRendererMetrics
 	{
 		virtual IGuiResources & GuiResources() = 0;
@@ -445,6 +480,8 @@ namespace Rococo::Graphics
 		virtual IMeshes& Meshes() = 0;
 		virtual IShaders& Shaders() = 0;
 		virtual IParticles& Particles() = 0;
+		// The GPU particle system. Scripts reach it through IParticleSystem, see mplat.entities.particles.cpp
+		virtual IGPUParticles& GPUParticles() = 0;
 		virtual size_t EnumerateScreenModes(Rococo::Function<void(const ScreenMode&)> onMode) = 0;
 		virtual void ExpandViewportToEntireSpan(Vec2i span) = 0;
 		virtual void CaptureMouse(bool enable) = 0;

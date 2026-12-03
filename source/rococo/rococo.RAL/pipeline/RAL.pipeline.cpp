@@ -42,6 +42,7 @@ namespace Rococo::RAL::Anon
 
 		Time::Timer guiRenderTimer = "guiRenderTimer";
 		Time::Timer plasmaRenderTimer = "plasmaRenderTimer";
+		Time::Timer gpuParticleTimer = "gpuParticleTimer";
 		Time::Timer postProcessTimer = "postProcessTimer";
 		Time::Timer objectRenderTimer = "objectRenderTimer";
 		Time::Timer objectRendererInitTime = "objectRendererInitTime";
@@ -239,7 +240,12 @@ namespace Rococo::RAL::Anon
 
 			TIME_FUNCTION_CALL(plasmaRenderTimer, particles->RenderPlasma());
 
-			// The light cones and plasma were drawn into the HDR target of the object renderer, if it has one. This blooms and tonemaps it into the output targets, which it leaves bound for the GUI
+			// The GPU particles: emitted, simulated and drawn into the HDR target, softened against and bouncing off the G-buffer of the frame. See IGPUParticles in rococo.renderer.h
+			renderStates.DisableWritesOnDepthState();
+			renderStates.UseParticleRasterizer();
+			TIME_FUNCTION_CALL(gpuParticleTimer, ral.RenderGPUParticles(objectRenderer->GetSceneGBuffers(), currentGlobalState.worldMatrixAndProj));
+
+			// The light cones, plasma and GPU particles were drawn into the HDR target of the object renderer, if it has one. This blooms and tonemaps it into the output targets, which it leaves bound for the GUI
 			TIME_FUNCTION_CALL(postProcessTimer, objectRenderer->RenderPostProcessing(outputTargets));
 
 			if (IsRenderingToWindow())

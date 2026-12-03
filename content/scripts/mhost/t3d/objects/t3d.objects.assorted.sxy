@@ -44,6 +44,9 @@
 	(alias AddBloomOrb T3D.Objects.AddBloomOrb)
 	(alias AddNightLights T3D.Objects.AddNightLights)
 	(alias AddFogGrille T3D.Objects.AddFogGrille)
+	(alias AddParticleGhost T3D.Objects.AddParticleGhost)
+	(alias AddCandle T3D.Objects.AddCandle)
+	(alias AddCandleFlame T3D.Objects.AddCandleFlame)
 
 (function MakeHuman (IString meshName) -> :
 	(IRodTesselator human (RodTesselator))
@@ -989,4 +992,138 @@
 	)
 	
 	*/
+)
+
+// A ghost for the GPU particle examples: an entity with a body but no mesh, not in the scene, so nothing is drawn. Emitters and force fields of IParticleSystem follow the body of
+// their ROID and are removed with it, so the ghost is where they are. See World.ApplyParticleConfig in t3d_world.sxy
+(function AddParticleGhost (Vec3 pos)-> (ROID id):
+	(IECS ecs (Rococo.ECS.GetECS))
+	(id = ecs.NewROID)
+	
+	(Matrix4x4 model = 
+		(1 0 0 0)
+		(0 1 0 0)
+		(0 0 1 0) 
+		(0 0 0 1)
+	)
+	
+	(model.r0.w = pos.x)
+	(model.r1.w = pos.y)
+	(model.r2.w = pos.z)
+	
+	(Vec3 scale = 1 1 1)
+	
+	(IBody ghost (AddBody id))
+	(ghost.SetScale scale)
+	(ghost.SetModelMatrix model)
+)
+
+// The candle of the Hyperverse sectors, see files/candles.sxy of the GPU particle delivery: a wax tube 25 cm tall with a 2 cm wick on top
+(function MakeCandle (IString meshName) -> :
+	(IRodTesselator candle (RodTesselator))
+	(candle.Clear)
+	
+	(IMaterialBuilder mb (MaterialBuilder))
+	
+	(MaterialVertexData wax)
+	(mb.PopulateMaterialTextures (#MaterialCategoryMarble) 0 wax)
+	(wax.colour = (Sys.Type.ToRGBAb 0.92 0.95 0.9 0))
+	(wax.gloss = 0.05)
+	
+	(candle.SetMaterialTop wax)
+	(candle.SetMaterialMiddle wax)
+	(candle.SetMaterialBottom wax)
+	(candle.AddTube 0.25 0.02 0.02 8)
+	
+	(MaterialVertexData wick)
+	(mb.PopulateMaterialTextures (#MaterialCategoryMarble) 0 wick)
+	(wick.colour = (Sys.Type.ToRGBAb 0 0 0 0))
+	(wick.gloss = 0)
+	
+	(MaterialVertexData wickTip)
+	(mb.PopulateMaterialTextures (#MaterialCategoryMarble) 0 wickTip)
+	(wickTip.colour = (Sys.Type.ToRGBAb 1 1 0 0))
+	(wickTip.gloss = 0)
+	
+	(candle.SetMaterialTop wickTip)
+	(candle.SetMaterialMiddle wickTip)
+	(candle.SetMaterialBottom wick)
+	(candle.AddTube 0.02 0.002 0.002 3)
+	
+	(candle.CopyToMeshBuilder meshName false false true)
+)
+
+// Adds a candle standing on the floor at pos and returns the ROID of a ghost at the top of its wick, for its flame
+(function AddCandle (ISceneBuilder scene)(Vec3 pos)-> (ROID wickId):
+	(MakeCandle "candle.1")
+	
+	(Matrix4x4 model = 
+		(1 0 0 0)
+		(0 1 0 0)
+		(0 0 1 0) 
+		(0 0 0 1)
+	)
+	
+	(model.r0.w = pos.x)
+	(model.r1.w = pos.y)
+	(model.r2.w = pos.z)
+	
+	(Vec3 scale = 1 1 1)
+	
+	(IECS ecs (Rococo.ECS.GetECS))
+	(ROID candleId = ecs.NewROID)
+	
+	(IBody candle (AddBody candleId))
+	(candle.SetScale scale)
+	(candle.SetModelMatrix model)
+	(candle.SetMeshByName "candle.1")
+	
+	(scene.AddStatics candleId)
+	
+	(Vec3 wickPos = pos)
+	(wickPos.z = pos.z + 0.27)
+	(wickId = (AddParticleGhost wickPos))
+)
+
+// The flame of the candles of the Hyperverse sectors, as files/candles.sxy of the GPU particle delivery has it: a vertical jet of about 400 particles swaying towards a wandering
+// attractor 1 m above the wick, blue at the base, yellow, then red as it dies
+(function AddCandleFlame (IParticleSystem particles)(ROID wickId)-> :
+	(FlameDef flameDef)
+	(flameDef.minStartParticleSize = 0.01)
+	(flameDef.maxStartParticleSize = 0.02)
+	(flameDef.minEndParticleSize = 0.1)
+	(flameDef.maxEndParticleSize = 0.15)
+	(flameDef.particleCount = 400)
+	(flameDef.minLifeSpan = 0.1)
+	(flameDef.maxLifeSpan = 0.3)
+	(flameDef.initialVelocityRange = 0.4)
+	(flameDef.initialSpawnPosRange = 0.01)
+	(flameDef.jetSpeed = 0.5)
+	(flameDef.attractorHeight = 1)
+	(flameDef.attractorMaxRange = 1.25)
+	(flameDef.attractorMinRange = 0.5)
+	(flameDef.attractorSpawnPosRange = 0.1)
+	(flameDef.attractorAIduration = 0.1)
+	(flameDef.attractorResetProbability = 0.05)
+	(flameDef.attractorDriftFactor = 0.05)
+	(flameDef.attractorPerturbFactor = 0.05)
+	(flameDef.attractorForce = 30)
+	
+	(particles.AddVerticalFlame flameDef wickId)
+	
+	(particles.ClearSpectrum)
+	
+	(Vec4 blue = 0.1 0.25 0.5 0.5)
+	(particles.SetSpectrum blue 1)
+	
+	(Vec4 yellow = 0.75 0.75 1 0.5)
+	(particles.SetSpectrum yellow 0.75)
+	
+	(Vec4 yellow2 = 0.85 0.85 0 0.5)
+	(particles.SetSpectrum yellow2 0.25)
+	
+	(Vec4 red = 1 0 0 0)
+	(particles.SetSpectrum red 0)
+	
+	(particles.ApplySpectrum wickId)
 )
