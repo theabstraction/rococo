@@ -342,6 +342,10 @@ namespace Rococo::Graphics
 
 		// The number of elements in the lightArray
 		uint32 count;
+
+		// Null, or points to count elements, descs[i] describing lightArray[i]: whether it is enabled, its model, priority and whether it may cast the shadow.
+		// When null every light with a non-zero direction is an enabled legacy light that may cast the shadow, of priority -i, so lightArray[0] casts the shadow, as before there were descs
+		const LightDesc* descs;
 	};
 
 	enum class EShadowCasterFilter
@@ -455,6 +459,10 @@ namespace Rococo::Graphics
 		// Scripts set them through IRendererConfig: SetBloomEnabled, SetBloom, SetExposure and SetTonemap
 		virtual void SetPostProcessing(const PostProcessSettings& settings) = 0;
 		[[nodiscard]] virtual PostProcessSettings GetPostProcessing() = 0;
+		// Sets how much the sky and environment light the scene in the G-buffer renderer, and the most lights it shades. Out of range values are clamped. See LightingSettings in rococo.renderer.types.h.
+		// Scripts set them through IRendererConfig: SetSkyLighting and SetLightLimit
+		virtual void SetLighting(const LightingSettings& settings) = 0;
+		[[nodiscard]] virtual LightingSettings GetLighting() = 0;
 		virtual void SetCursorVisibility(bool isVisible) = 0;
 		virtual void SetEnvironmentMap(ID_CUBE_TEXTURE envId) = 0;
 

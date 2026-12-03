@@ -326,6 +326,34 @@ cbuffer PostProcessState : register(b9)
 	PostProcessConstants post;
 };
 
+// This must match MAX_SCENE_LIGHTS in rococo.renderer.types.h
+#define MAX_SCENE_LIGHTS 32
+
+// How a scene light is shaded. Matches ELightModel in rococo.renderer.types.h
+#define LIGHT_MODEL_LEGACY 0
+#define LIGHT_MODEL_CONE 1
+
+// Matches Rococo::Graphics::SceneLightConstants in rococo.renderer.types.h
+struct SceneLight
+{
+	float4 position;	// xyz world position, w the range of a cone light
+	float4 direction;	// xyz unit axis, w the light model
+	float4 colour;		// rgb the colour times the intensity
+	float4 cone;		// Cone lights: cosInner, cosOuter, attenuation. Legacy lights: cutoffCosAngle, cutoffPower, attenuationRate
+};
+
+// Matches Rococo::Graphics::SceneLightState in rococo.renderer.types.h. Read by g.final_pass.ps. sceneLights[0] is the light of b1, which casts the shadow when hasShadowCaster is non-zero
+cbuffer SceneLightState : register(b10)
+{
+	uint sceneLightCount;
+	uint hasShadowCaster;
+	float skyScale;			// multiplies the sky
+	float ambientScale;		// multiplies the ambient term
+	float reflectionScale;	// multiplies the reflection of the environment
+	uint3 sceneLightPadding;
+	SceneLight sceneLights[MAX_SCENE_LIGHTS];
+};
+
 SamplerState fontSampler: register(s0);
 // s1 is the shadow comparison sampler, declared as shadowCmpSampler in shadow.api.hlsl
 SamplerState envSampler: register(s2);

@@ -12,6 +12,20 @@
 )
 (alias HQFontDef Rococo.HQFontDef)
 
+(struct SpotlightSpec
+	(Sys.Maths.Vec3 position)
+	(Sys.Maths.Vec3 direction)
+	(Sys.Maths.Vec4 colour)
+	(Float32 intensity)
+	(Float32 range)
+	(Float32 attenuation)
+	(Sys.Maths.Degrees innerAngle)
+	(Sys.Maths.Degrees outerAngle)
+	(Int32 priority)
+	(Bool castsShadows)
+)
+(alias SpotlightSpec Rococo.SpotlightSpec)
+
 (namespace Rococo.Graphics)
 (strong EAmbientOcclusionMode (Int32))
 (alias EAmbientOcclusionMode Rococo.Graphics.EAmbientOcclusionMode)

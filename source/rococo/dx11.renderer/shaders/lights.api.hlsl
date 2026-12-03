@@ -115,6 +115,71 @@ float GetDiffuseAndSpecularG(GPixelSpec v, float3 normal, float3 Ng, float3 worl
     return GetDiffuseG(v, normal, L, Ldir) * k;
 }
 
+// The scene lights of the deferred path. Each has a C++ twin in Maths::Lighting, rococo.maths.h, which must be kept in step with it
+
+// saturate(1 - (d / range)^4)^2 / (1 + attenuation * d^2), 1 at the light and 0 from the range on. C++ twin: Maths::Lighting::GetLightDistanceFalloff
+float GetLightDistanceFalloff(float distance, float range, float attenuation)
+{
+    float d = max(distance, 0.0f);
+    float q = d / max(range, 1.0e-6f);
+    float q2 = q * q;
+    float window = saturate(1.0f - q2 * q2);
+    float falloff = (window * window) / (1.0f + max(attenuation, 0.0f) * d * d);
+    return range > 0.0f ? falloff : 0.0f;
+}
+
+// smoothstep(cosOuter, cosInner, cosAngle), a hard edge if cosInner <= cosOuter. C++ twin: Maths::Lighting::GetSpotConeFactor
+float GetSpotConeFactor(float cosAngle, float cosInner, float cosOuter)
+{
+    float t = saturate((cosAngle - cosOuter) / max(cosInner - cosOuter, 1.0e-6f));
+    float smooth = t * t * (3.0f - 2.0f * t);
+    float hard = cosAngle >= cosOuter ? 1.0f : 0.0f;
+    return cosInner > cosOuter ? smooth : hard;
+}
+
+// The legacy model of a scene light, the terms GetDiffuseAndSpecularG gives for the light of b1, but with the parameters of the scene light: the cutoff of GetSpotlightIntensity and
+// R^(2 attenuationRate) of GetDiffuseG. pow is written as exp2 and log2, so that fxc sees no pow of a value it cannot prove is positive. Returns x = the cone, y = the diffuse falloff
+float2 GetLegacySceneLightTerms(SceneLight sl, float3 L, float3 Ldir)
+{
+    float R2 = max(dot(L, L), 1.0e-12f);
+    float incidence = saturate(dot(Ldir, sl.direction.xyz));
+    float radialAttenuation = saturate(sl.cone.x - incidence);
+    float spot = incidence * pow(saturate(1.0f - radialAttenuation), sl.cone.y);
+    float falloff = exp2(sl.cone.z * log2(R2));
+    return float2(spot, falloff);
+}
+
+// The cone model of a scene light, see GetSpotConeFactor and GetLightDistanceFalloff. Returns x = the cone, y = the distance falloff
+float2 GetConeSceneLightTerms(SceneLight sl, float3 L, float3 Ldir)
+{
+    float spot = GetSpotConeFactor(dot(Ldir, sl.direction.xyz), sl.cone.x, sl.cone.y);
+    float falloff = GetLightDistanceFalloff(length(L), sl.position.w, sl.cone.z);
+    return float2(spot, falloff);
+}
+
+// Deferred path. The diffuse term of a scene light, and its specular, coloured for metals, before the light colour and any shadow. clarity is the fog, as GetDiffuseAndSpecularG computes it.
+// For a legacy light it gives the same as GetDiffuseAndSpecularG does for the same light in b1
+float GetSceneLightDiffuseAndSpecularG(SceneLight sl, float3 normal, float3 Ng, float3 worldPosition, float3 incident, float gloss, float3 F0, float clarity, out float3 specular)
+{
+    float3 L = worldPosition - sl.position.xyz;
+    float3 Ldir = normalize(L);
+
+    float2 terms;
+    if (sl.direction.w < 0.5f)
+    {
+        terms = GetLegacySceneLightTerms(sl, L, Ldir);
+    }
+    else
+    {
+        terms = GetConeSceneLightTerms(sl, L, Ldir);
+    }
+
+    float k = terms.x * clarity * GetTerminatorFade(Ng, Ldir);
+
+    specular = GetNormalisedSpecular(normal, incident, Ldir, gloss, F0) * k;
+    return saturate(-dot(Ldir, normal)) * terms.y * k;
+}
+
 // Legacy combined term, still used by fog, scroll and no-texture shaders
 float GetDiffuseSpecularAndFoggedLighting(ObjectPixelVertex v)
 {

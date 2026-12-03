@@ -761,6 +761,55 @@ namespace Rococo
 		[[nodiscard]] uint32 GetBloomMipSpans(Vec2i screenSpan, uint32 requestedMips, Vec2i* spans, uint32 capacity);
 	}
 
+	// Helpers for the scene lights of the G-buffer renderer: the spotlight model, culling the lights to the view and choosing which light casts the shadow. See RAL.g-buffer.renderer.cpp
+	// and gbuffer/g.final_pass.ps.hlsl. The shading functions have HLSL twins in lights.api.hlsl, which must be kept in step with them
+	namespace Maths::Lighting
+	{
+		// The cosines of the inner and outer half angles of a spotlight cone
+		struct SpotCosines
+		{
+			float cosInner;
+			float cosOuter;
+		};
+
+		// The fraction of a light that reaches distance from it: saturate(1 - (distance / range)^4)^2 / (1 + attenuation * distance^2). It is 1 at the light and falls smoothly to 0 at the range,
+		// where the light can be culled. Negative distances are treated as 0, negative attenuation as 0, and a non-positive range gives 0. HLSL twin: GetLightDistanceFalloff
+		[[nodiscard]] float GetLightDistanceFalloff(float distance, float range, float attenuation);
+
+		// The fraction of a spotlight in a direction whose cosine with the spotlight axis is cosAngle: smoothstep(cosOuter, cosInner, cosAngle), so 1 within the inner angle and 0 beyond the
+		// outer. When cosInner <= cosOuter the edge is hard, 1 if cosAngle >= cosOuter else 0. HLSL twin: GetSpotConeFactor
+		[[nodiscard]] float GetSpotConeFactor(float cosAngle, float cosInner, float cosOuter);
+
+		// The cosines of the half angles of a cone. The outer angle is clamped to [0.01, 180] degrees and the inner to [0, outer]. An outer angle of 180 degrees is a point light
+		[[nodiscard]] SpotCosines GetSpotCosines(Degrees innerAngle, Degrees outerAngle);
+
+		// The smallest sphere about the axis that bounds the sector of the sphere of radius range about position within outerAngle of direction. Below 60 degrees it is centred
+		// range / (2 cos outerAngle) along the axis with that radius, which passes through the light and the rim of the sector. From 60 degrees, or if direction is zero, it is the sphere
+		// of the range about the light
+		[[nodiscard]] Sphere GetSpotlightBoundingSphere(cr_vec3 position, cr_vec3 direction, float range, Degrees outerAngle);
+
+		// The six planes of the view frustum of a world to screen matrix (clip = M * world, with D3D clip depth 0 <= z <= w): left, right, bottom, top, near and far, each (n, d) with
+		// n a unit normal into the frustum, so that a point p is inside when n.p + d >= 0
+		void GetFrustumPlanes(const Matrix4x4& worldToScreen, Vec4 planes[6]);
+
+		// True if the sphere is entirely on the outer side of one of the planes from GetFrustumPlanes. Some spheres near the corners outside the frustum give false, which is safe for culling
+		[[nodiscard]] bool IsSphereOutsideFrustum(const Vec4 planes[6], const Sphere& sphere);
+
+		// A light offered to SelectLights
+		struct LightCandidate
+		{
+			Vec3 position;
+			int32 priority;			// Higher first
+			boolean32 castsShadows; // The light may cast the shadow
+			boolean32 isVisible;	// The light is enabled and lights something in view. Other lights are skipped
+		};
+
+		// Puts the indices of the visible candidates in the order the renderer shades them into order[] and returns how many, at most maxLights and capacity. Lights are ranked by priority,
+		// highest first, then by their distance from the eye, nearest first, then by index. order[0] is the best ranked light that casts shadows, and hasShadowCaster is true, or if no visible
+		// light casts shadows it is the best ranked light and hasShadowCaster is false. The rest follow by rank. Throws if order is null and capacity is not 0
+		[[nodiscard]] uint32 SelectLights(const LightCandidate* candidates, uint32 nCandidates, cr_vec3 eye, uint32 maxLights, uint32* order, uint32 capacity, OUT bool& hasShadowCaster);
+	}
+
 	void ExpandZoneToContain(GuiRect& rect, const Vec2i& p);
 	void ExpandZoneToContain(GuiRectf& rect, const Vec2& p);
 }

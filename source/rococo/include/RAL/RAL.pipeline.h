@@ -28,6 +28,7 @@ namespace Rococo::Graphics
 	struct RenderOutputTargets;
 	struct AmbientOcclusionSettings;
 	struct PostProcessSettings;
+	struct LightingSettings;
 	enum class ENVIRONMENTAL_MAP_TYPE;
 
 	namespace Samplers
@@ -99,6 +100,10 @@ namespace Rococo::RAL
 		virtual void SetPostProcessing(const Rococo::Graphics::PostProcessSettings& settings) = 0;
 		[[nodiscard]] virtual Rococo::Graphics::PostProcessSettings GetPostProcessing() const = 0;
 
+		// Sets the sky and environment lighting and the light limit of the object renderer. Out of range values are clamped
+		virtual void SetLighting(const Rococo::Graphics::LightingSettings& settings) = 0;
+		[[nodiscard]] virtual Rococo::Graphics::LightingSettings GetLighting() const = 0;
+
 		virtual Rococo::Graphics::IGui3D& Gui3D() = 0;
 		virtual Rococo::Graphics::IParticles& Particles() = 0;
 	};
@@ -162,6 +167,10 @@ namespace Rococo::RAL
 		// Sets the exposure, bloom and tonemap. Out of range values are clamped. Renderers without an HDR target ignore the settings
 		virtual void SetPostProcessing(const Rococo::Graphics::PostProcessSettings& settings) = 0;
 		[[nodiscard]] virtual Rococo::Graphics::PostProcessSettings GetPostProcessing() const = 0;
+
+		// Sets how much the sky and environment light the scene, and the most lights shaded in a frame. Out of range values are clamped. Renderers with one light ignore the light limit
+		virtual void SetLighting(const Rococo::Graphics::LightingSettings& settings) = 0;
+		[[nodiscard]] virtual Rococo::Graphics::LightingSettings GetLighting() const = 0;
 
 		// Called by the pipeline after Render3DObjects and the other 3D layers drawn into the scene (light cones, plasma) and before the GUI. Renderers with an HDR target run the bloom chain
 		// and tonemap the scene into the output targets here, then leave the output targets bound with a full span viewport. Renderers that drew straight to the output do nothing

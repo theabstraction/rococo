@@ -110,3 +110,102 @@
 (alias IsBloomEnabledAtStart T3D.Config.PostProcess.IsBloomEnabledAtStart)
 (alias BloomOrbEmissive T3D.Config.PostProcess.BloomOrbEmissive)
 (alias BloomOrbRadius T3D.Config.PostProcess.BloomOrbRadius)
+
+(namespace T3D.Config.Lights)
+
+// Night mode, the multiple lights example. The night key, F5, switches the scene between day and a night lit only by spotlights, see World.SetNight in t3d_world.sxy.
+// At night the sky is black, the sky and environment add nothing (no ambient light, no reflections), and the coloured spotlights below come on around MarySue.
+// The main light of AddLight in objects/t3d.objects.assorted.sxy stays as it is, in light slot 0, and keeps casting the shadow, as it has the highest priority of the lights that cast shadows.
+// The renderer shades up to 32 lights in its final pass, but only one light casts a shadow: the visible light of the highest priority that casts shadows, ties going to the one nearest the eye.
+// A spotlight with castsShadows true can take the shadow over only if its priority is above MainLightPriority. The others light the scene without shadows
+
+// The name of the key, as in packages/mhost/MHost/_Init/keys.sxy. F1 to F4 are taken
+(function NightKeyName -> (Sys.Type.IString keyName): (keyName = "F5"))
+
+// Whether the world is built at night
+(function IsNightAtStart -> (Bool isNight): (isNight = false))
+
+// The priority of the main light, given to light slot 0 with ISceneBuilder.SetLightPriority. Higher than the night lights, so it keeps the shadow
+(function MainLightPriority -> (Int32 priority): (priority = 100))
+
+// What the sky and environment give at night, through IRendererConfig.SetSkyLighting: the brightness of the sky, the ambient light and the reflections of the environment map.
+// 0 0 0 is a black sky, with the scene lit only by the lights. By day they are 1 1 1
+(function NightSkyScale -> (Float32 scale): (scale = 0))
+(function NightAmbientScale -> (Float32 scale): (scale = 0))
+(function NightReflectionScale -> (Float32 scale): (scale = 0))
+
+// The night lights take the light slots from NightLightFirstSlot on, one for each of NightLight 0 to NightLightCount - 1. Slot 0 is the main light. ISceneBuilder.LightCapacity slots exist
+(function NightLightFirstSlot -> (Int32 slot): (slot = 1))
+(function NightLightCount -> (Int32 count): (count = 5))
+
+// Whether the night lights may cast the shadow. Their priorities are below MainLightPriority, so even with true the main light keeps the shadow while it is in view
+(function NightLightsCastShadows -> (Bool castsShadows): (castsShadows = false))
+
+// The night lights. MarySue stands at 1 4.2 0, see AddDoll, so four spotlights at about 3 m up point at her chest from her sides, behind and in front, and an orange point light,
+// a spotlight with an outer angle of 180 degrees, sits in the bloom orb so that it lights the floor and her as the orb glows.
+// colour is multiplied by intensity. The light falls smoothly to 0 at range, and by 1 / (1 + attenuation * d * d) with distance d before that.
+// innerAngle and outerAngle are half angles from the axis: full light within the inner angle, fading to none at the outer
+(function NightLight (Int32 index)(Rococo.SpotlightSpec light)-> :
+	(Float32 targetX = 1.0)
+	(Float32 targetY = 4.2)
+	(Float32 targetZ = 1.0)
+	
+	(light.intensity = 4.0)
+	(light.range = 9.0)
+	(light.attenuation = 0.1)
+	(light.innerAngle = 14)
+	(light.outerAngle = 24)
+	(light.priority = 10 - index)
+	(light.castsShadows = NightLightsCastShadows)
+	
+	(if (index == 0) // Red, from the right of the screen
+		(light.position = 3.6 4.2 3.2)
+		(light.colour = 1.0 0.1 0.06 1.0)
+	)
+	
+	(if (index == 1) // Blue, from the left of the screen
+		(light.position = -1.6 4.2 3.2)
+		(light.colour = 0.12 0.3 1.0 1.0)
+	)
+	
+	(if (index == 2) // Green, from behind her, as a rim light
+		(light.position = 1.0 6.8 3.4)
+		(light.colour = 0.2 1.0 0.3 1.0)
+	)
+	
+	(if (index == 3) // Warm white, from in front, a little wider and dimmer
+		(light.position = 1.0 1.4 3.0)
+		(light.colour = 1.0 0.8 0.55 1.0)
+		(light.intensity = 3.0)
+		(light.innerAngle = 18)
+		(light.outerAngle = 30)
+	)
+	
+	(if (index == 4) // Orange point light in the bloom orb, see AddBloomOrb
+		(light.position = 0.3 3.8 1.2)
+		(light.colour = 1.0 0.55 0.15 1.0)
+		(light.intensity = 1.5)
+		(light.range = 2.5)
+		(light.attenuation = 1.0)
+		(light.innerAngle = 180)
+		(light.outerAngle = 180)
+		(targetX = 0.3)
+		(targetY = 3.8)
+		(targetZ = 0.0)
+	)
+	
+	(light.direction.x = targetX - light.position.x)
+	(light.direction.y = targetY - light.position.y)
+	(light.direction.z = targetZ - light.position.z)
+)
+
+(alias NightKeyName T3D.Config.Lights.NightKeyName)
+(alias IsNightAtStart T3D.Config.Lights.IsNightAtStart)
+(alias MainLightPriority T3D.Config.Lights.MainLightPriority)
+(alias NightSkyScale T3D.Config.Lights.NightSkyScale)
+(alias NightAmbientScale T3D.Config.Lights.NightAmbientScale)
+(alias NightReflectionScale T3D.Config.Lights.NightReflectionScale)
+(alias NightLightFirstSlot T3D.Config.Lights.NightLightFirstSlot)
+(alias NightLightCount T3D.Config.Lights.NightLightCount)
+(alias NightLightsCastShadows T3D.Config.Lights.NightLightsCastShadows)
+(alias NightLight T3D.Config.Lights.NightLight)

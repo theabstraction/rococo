@@ -369,7 +369,16 @@
 		(ClearLights)
 		(SetClearColour (Float32 red)(Float32 green)(Float32 blue)(Float32 alpha))
 		(SetEnvironmentMap (IdCubeTexture cubeId))
+		// Sets light slot index to a legacy light, enabled, of priority -index, that may cast the shadow. Ignored if the index is outside [0, LightCapacity)
 		(SetLight(const LightSpec light)(Int32 index))
+		// Sets light slot index to a cone light, a point light if the outer angle is 180 degrees, enabled. Ignored if the index is outside [0, LightCapacity)
+		(SetSpotlight (const SpotlightSpec light)(Int32 index))
+		// Switches a light slot on or off without forgetting its light
+		(SetLightEnabled (Int32 index)(Bool isEnabled))
+		// The shadow caster is the visible light of the highest priority that casts shadows, ties going to the nearest to the eye
+		(SetLightPriority (Int32 index)(Int32 priority))
+		(SetLightShadows (Int32 index)(Bool castsShadows))
+		(LightCapacity -> (Int32 capacity))
 		(SetSkyBox (IdCubeTexture cubeId))		
 	)
 	(factory Rococo.Graphics.SceneBuilder)
@@ -751,6 +760,10 @@
 		(SetBloomShape (Float32 radius)(Int32 levels))
 		(SetExposure (Float32 exposure))
 		(SetTonemap (ETonemapOperator tonemap))
+		// Multiplies the sky, the ambient term of the lights and the reflection of the environment. 0 0 0 gives a night scene lit only by its lights. Clamped to 0 to 16. See LightingSettings in rococo.renderer.types.h
+		(SetSkyLighting (Float32 sky)(Float32 ambient)(Float32 reflection))
+		// The most lights shaded in a frame, the shadow caster included, 1 to 32
+		(SetLightLimit (Int32 maxLights))
 		(SetSampler (const SampleStateDef ssd)(SampleIndex index))		
 	)
 	(factory Rococo.Graphics.RendererConfig)

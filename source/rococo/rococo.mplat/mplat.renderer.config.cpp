@@ -115,6 +115,22 @@ namespace ANON
 			settings.tonemap = ToRendererTonemap(tonemap);
 			renderer.SetPostProcessing(settings);
 		}
+
+		void SetSkyLighting(float sky, float ambient, float reflection) override
+		{
+			LightingSettings settings = renderer.GetLighting();
+			settings.skyScale = sky;
+			settings.ambientScale = ambient;
+			settings.reflectionScale = reflection;
+			renderer.SetLighting(settings);
+		}
+
+		void SetLightLimit(int32 maxLights) override
+		{
+			LightingSettings settings = renderer.GetLighting();
+			settings.maxLights = maxLights;
+			renderer.SetLighting(settings);
+		}
 	};
 }
 

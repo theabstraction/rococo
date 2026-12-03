@@ -101,3 +101,16 @@
 	(Bool isItalic)
 	(Bool isBold)
 )))
+
+(DefStruct (Name SpotlightSpec)      (SexyType Rococo.SpotlightSpec)                  (CppType Rococo.SpotlightSpec) (' Fields (
+	(Vec3 position)
+	(Vec3 direction)
+	(RGBA colour)
+	(Float32 intensity)
+	(Float32 range)
+	(Float32 attenuation)
+	(Degrees innerAngle)
+	(Degrees outerAngle)
+	(Int32 priority)
+	(Bool castsShadows)
+)))

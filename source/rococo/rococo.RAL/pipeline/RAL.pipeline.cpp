@@ -278,6 +278,16 @@ namespace Rococo::RAL::Anon
 			return objectRenderer->GetPostProcessing();
 		}
 
+		void SetLighting(const LightingSettings& settings) override
+		{
+			objectRenderer->SetLighting(settings);
+		}
+
+		LightingSettings GetLighting() const override
+		{
+			return objectRenderer->GetLighting();
+		}
+
 		void RegisterSubsystem(ISubsystemMonitor&, ID_SUBSYSTEM) override
 		{
 			

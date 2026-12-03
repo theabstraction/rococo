@@ -4,6 +4,8 @@
 #include <components/rococo.components.skeleton.h>
 #include <vector>
 #include <algorithm>
+#include <string.h>
+#include <math.h>
 
 #include <rococo.textures.h>
 #include "mplat.components.h"
@@ -33,8 +35,10 @@ namespace
 
       RGBA clearColour{ 0,0,0,1 };
 
-	  enum { MAX_LIGHTS = 1 };
+	  // Each slot holds a light for the renderer, lights[i] with lightDescs[i] saying whether it is enabled, its model, priority and whether it may cast the shadow
+	  enum { MAX_LIGHTS = MAX_SCENE_LIGHTS };
 	  LightConstantBuffer lights[MAX_LIGHTS] = { 0 };
+	  LightDesc lightDescs[MAX_LIGHTS];
 
 	  IScenePopulator* populator = nullptr;
 
@@ -88,7 +92,7 @@ namespace
 
 	  Lights GetLights() const override
 	  {
-		  return { lights, MAX_LIGHTS };
+		  return { lights, MAX_LIGHTS, lightDescs };
 	  }
 
 	  void SetPopulator(IScenePopulator* populator) override
@@ -119,6 +123,11 @@ namespace
 	  void ClearLights() override
 	  {
 		  memset(lights, 0, sizeof(lights));
+
+		  for (auto& desc : lightDescs)
+		  {
+			  desc = LightDesc();
+		  }
 	  }
 
 	  void SetLight(const LightSpec& spec,  int index) override
@@ -143,7 +152,107 @@ namespace
 		  lights[index].ambient = spec.ambience;
 		  lights[index].fogConstant = spec.fogConstant;
 		  lights[index].shadowFudge = spec.shadowFudge;
+
+		  lightDescs[index] = LightDesc();
+		  lightDescs[index].model = ELightModel::Legacy;
+		  lightDescs[index].isEnabled = 1;
+		  lightDescs[index].castsShadows = 1;
+		  lightDescs[index].priority = -index; // The lower the index the higher the priority, as when the index was the priority
       }
+
+	  void SetSpotlight(const SpotlightSpec& spec, int32 index) override
+	  {
+		  if (index < 0 || index >= MAX_LIGHTS)
+		  {
+			  return;
+		  }
+
+		  using namespace Rococo::Maths::Lighting;
+
+		  float outer = spec.outerAngle.degrees;
+		  outer = outer < 0.01f ? 0.01f : (outer > 180.0f ? 180.0f : outer);
+
+		  SpotCosines cosines = GetSpotCosines(spec.innerAngle, Degrees{ outer });
+
+		  Vec3 direction;
+		  if (!TryNormalize(spec.direction, direction))
+		  {
+			  direction = Vec3{ 0, 0, -1.0f };
+		  }
+
+		  float range = spec.range > 0.01f ? (float)spec.range : 0.01f;
+		  float intensity = spec.intensity > 0.0f ? spec.intensity : 0.0f;
+
+		  LightConstantBuffer& light = lights[index];
+		  memset(&light, 0, sizeof light);
+
+		  light.position = Vec4::FromVec3(spec.position, 1.0f);
+		  light.direction = Vec4::FromVec3(direction, 0.0f);
+		  light.colour = RGBA(spec.colour.red * intensity, spec.colour.green * intensity, spec.colour.blue * intensity, 1.0f);
+		  light.ambient = RGBA(0, 0, 0, 0);
+
+		  // Should the light cast the shadow, its shadow frustum spans the cone, capped as the projection of a wide cone wastes the shadow map
+		  float shadowFov = 2.0f * outer > 160.0f ? 160.0f : 2.0f * outer;
+		  light.fov = Degrees{ shadowFov };
+		  light.cosHalfFov = cosf(light.fov * 0.5f);
+		  light.nearPlane = Metres{ 0.05f < range * 0.5f ? 0.05f : range * 0.5f };
+		  light.farPlane = Metres{ range };
+		  light.cutoffCosAngle = cosines.cosOuter;
+		  light.cutoffPower = 1.0f;
+		  light.attenuationRate = 0.0f;
+		  light.fogConstant = 0.0f;
+		  light.shadowFudge = 1.0f;
+		  light.hasCone = 0;
+
+		  LightDesc& desc = lightDescs[index];
+		  desc = LightDesc();
+		  desc.model = ELightModel::Cone;
+		  desc.isEnabled = 1;
+		  desc.castsShadows = spec.castsShadows ? 1 : 0;
+		  desc.priority = spec.priority;
+		  desc.range = range;
+		  desc.cosInner = cosines.cosInner;
+		  desc.cosOuter = cosines.cosOuter;
+		  desc.attenuation = spec.attenuation > 0.0f ? spec.attenuation : 0.0f;
+		  desc.outerAngle = Degrees{ outer };
+	  }
+
+	  void SetLightEnabled(int32 index, boolean32 isEnabled) override
+	  {
+		  if (index < 0 || index >= MAX_LIGHTS)
+		  {
+			  return;
+		  }
+
+		  if (isEnabled && LengthSq(lights[index].direction) == 0)
+		  {
+			  // The slot holds no light
+			  return;
+		  }
+
+		  lightDescs[index].isEnabled = isEnabled ? 1 : 0;
+	  }
+
+	  void SetLightPriority(int32 index, int32 priority) override
+	  {
+		  if (index >= 0 && index < MAX_LIGHTS)
+		  {
+			  lightDescs[index].priority = priority;
+		  }
+	  }
+
+	  void SetLightShadows(int32 index, boolean32 castsShadows) override
+	  {
+		  if (index >= 0 && index < MAX_LIGHTS)
+		  {
+			  lightDescs[index].castsShadows = castsShadows ? 1 : 0;
+		  }
+	  }
+
+	  int32 LightCapacity() override
+	  {
+		  return MAX_LIGHTS;
+	  }
 
       void Free() override
       {

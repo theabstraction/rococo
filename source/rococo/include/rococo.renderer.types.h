@@ -29,7 +29,8 @@ namespace Rococo::Graphics
 		CBUFFER_INDEX_SUNLIGHT = 6,
 		CBUFFER_INDEX_BONE_MATRICES = 7,
 		CBUFFER_INDEX_AO = 8,
-		CBUFFER_INDEX_POST_PROCESS = 9
+		CBUFFER_INDEX_POST_PROCESS = 9,
+		CBUFFER_INDEX_SCENE_LIGHTS = 10
 	};
 
 	// Sampler slots beyond those that share the index of a TXUNIT. The value must match the sNN register in mplat.types.hlsl
@@ -338,4 +339,67 @@ namespace Rococo::Graphics
 	};
 
 	static_assert(sizeof(PostProcessConstants) == 48, "PostProcessConstants must match PostProcessConstants of mplat.types.hlsl, which is 48 bytes");
+
+	// The most lights a scene holds and the G-buffer renderer shades in one frame. This must match MAX_SCENE_LIGHTS in mplat.types.hlsl
+	enum { MAX_SCENE_LIGHTS = 32 };
+
+	// How the G-buffer renderer shades a light
+	enum class ELightModel : int32
+	{
+		// The light of ISceneBuilder::SetLight: the cutoff angle and power, and attenuation rate of the LightSpec, with unlimited range. It is never culled
+		Legacy = 0,
+
+		// The light of ISceneBuilder::SetSpotlight: a cone with an inner and outer angle and a range, see Maths::Lighting. An outer angle of 180 degrees is a point light
+		Cone = 1
+	};
+
+	// What the renderer needs to know of a light beyond its LightConstantBuffer: whether to shade it, how, and whether it may cast the shadow. See Lights
+	struct LightDesc
+	{
+		ELightModel model = ELightModel::Legacy;
+		boolean32 isEnabled = 0;
+		boolean32 castsShadows = 0;	// The light may be the one light that casts the shadow
+		int32 priority = 0;			// The shadow caster is the visible light of the highest priority that casts shadows, ties going to the nearest to the eye. See Maths::Lighting::SelectLights
+		float range = 0;			// Cone lights: distance at which the light falls to 0
+		float cosInner = 1.0f;		// Cone lights: cosine of the inner half angle, within which the light is full
+		float cosOuter = 0.0f;		// Cone lights: cosine of the outer half angle, beyond which there is no light
+		float attenuation = 0;		// Cone lights: the k of 1 / (1 + k d^2) with distance d
+		Degrees outerAngle{ 90.0f };// Cone lights: the outer half angle, which sets the bounds and the shadow frustum
+	};
+
+	// How much the sky and the environment light the scene in the G-buffer renderer, and how many lights it shades. See IRenderer::SetLighting.
+	// A night scene, lit only by its lights, has all three scales 0
+	struct LightingSettings
+	{
+		float skyScale = 1.0f;			// 0 to 16. Multiplies the skybox colour where no geometry was drawn. 0 gives a black sky
+		float ambientScale = 1.0f;		// 0 to 16. Multiplies the ambient term of the lights
+		float reflectionScale = 1.0f;	// 0 to 16. Multiplies the reflection of the environment map
+		int32 maxLights = MAX_SCENE_LIGHTS; // 1 to MAX_SCENE_LIGHTS. The most lights shaded in a frame, the shadow caster included. The lowest ranked visible lights are dropped first
+	};
+
+	// One light as the final pass of the G-buffer renderer shades it. See SceneLight in mplat.types.hlsl
+	struct SceneLightConstants
+	{
+		Vec4 position;	// xyz world position, w the range of a cone light
+		Vec4 direction;	// xyz unit axis, w the ELightModel
+		Vec4 colour;	// rgb the colour times the intensity
+		Vec4 cone;		// Cone lights: cosInner, cosOuter, attenuation, 0. Legacy lights: cutoffCosAngle, cutoffPower, attenuationRate, 0
+	};
+
+	// The lights of the final pass of the G-buffer renderer. Bound to b10, see SceneLightState in mplat.types.hlsl. The size must be a multiple of 16 bytes
+	struct SceneLightState
+	{
+		uint32 lightCount;		// lights[0] to lights[lightCount - 1] are shaded
+		uint32 hasShadowCaster;	// When non-zero lights[0] casts the shadow of the shadow map, otherwise nothing does
+		float skyScale;			// See LightingSettings
+		float ambientScale;		// See LightingSettings
+
+		float reflectionScale;	// See LightingSettings
+		uint32 padding[3];
+
+		SceneLightConstants lights[MAX_SCENE_LIGHTS];
+	};
+
+	static_assert(sizeof(SceneLightConstants) == 64, "SceneLightConstants must match SceneLight of mplat.types.hlsl, which is 64 bytes");
+	static_assert(sizeof(SceneLightState) == 32 + 64 * MAX_SCENE_LIGHTS, "SceneLightState must match SceneLightState of mplat.types.hlsl");
 }

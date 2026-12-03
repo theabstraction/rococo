@@ -303,7 +303,21 @@
 
 	(SetEnvironmentMap (Rococo.IdCubeTexture cubeId) -> )
 
+	/*  Sets light slot index to a legacy light, enabled, of priority -index, that may cast the shadow. Ignored if the index is outside [0, LightCapacity) */
 	(SetLight (const Rococo.LightSpec light)(Int32 index) -> )
+
+	/*  Sets light slot index to a cone light, a point light if the outer angle is 180 degrees, enabled. Ignored if the index is outside [0, LightCapacity) */
+	(SetSpotlight (const Rococo.SpotlightSpec light)(Int32 index) -> )
+
+	/*  Switches a light slot on or off without forgetting its light */
+	(SetLightEnabled (Int32 index)(Bool isEnabled) -> )
+
+	/*  The shadow caster is the visible light of the highest priority that casts shadows, ties going to the nearest to the eye */
+	(SetLightPriority (Int32 index)(Int32 priority) -> )
+
+	(SetLightShadows (Int32 index)(Bool castsShadows) -> )
+
+	(LightCapacity  -> (Int32 capacity))
 
 	(SetSkyBox (Rococo.IdCubeTexture cubeId) -> )
 )
@@ -318,6 +332,11 @@
 	(method ProxyISceneBuilder.SetClearColour (Float32 red)(Float32 green)(Float32 blue)(Float32 alpha) ->  : (Rococo.Graphics.Native.ISceneBuilderSetClearColour this.hObject red green blue alpha))
 	(method ProxyISceneBuilder.SetEnvironmentMap (Rococo.IdCubeTexture cubeId) ->  : (Rococo.Graphics.Native.ISceneBuilderSetEnvironmentMap this.hObject cubeId))
 	(method ProxyISceneBuilder.SetLight (const Rococo.LightSpec light)(Int32 index) ->  : (Rococo.Graphics.Native.ISceneBuilderSetLight this.hObject light index))
+	(method ProxyISceneBuilder.SetSpotlight (const Rococo.SpotlightSpec light)(Int32 index) ->  : (Rococo.Graphics.Native.ISceneBuilderSetSpotlight this.hObject light index))
+	(method ProxyISceneBuilder.SetLightEnabled (Int32 index)(Bool isEnabled) ->  : (Rococo.Graphics.Native.ISceneBuilderSetLightEnabled this.hObject index isEnabled))
+	(method ProxyISceneBuilder.SetLightPriority (Int32 index)(Int32 priority) ->  : (Rococo.Graphics.Native.ISceneBuilderSetLightPriority this.hObject index priority))
+	(method ProxyISceneBuilder.SetLightShadows (Int32 index)(Bool castsShadows) ->  : (Rococo.Graphics.Native.ISceneBuilderSetLightShadows this.hObject index castsShadows))
+	(method ProxyISceneBuilder.LightCapacity  -> (Int32 capacity) : (Rococo.Graphics.Native.ISceneBuilderLightCapacity this.hObject  -> capacity))
 	(method ProxyISceneBuilder.SetSkyBox (Rococo.IdCubeTexture cubeId) ->  : (Rococo.Graphics.Native.ISceneBuilderSetSkyBox this.hObject cubeId))
 
 (factory Rococo.Graphics.SceneBuilder Rococo.Graphics.ISceneBuilder  :
@@ -960,6 +979,12 @@
 
 	(SetTonemap (Rococo.Graphics.ETonemapOperator tonemap) -> )
 
+	/*  Multiplies the sky, the ambient term of the lights and the reflection of the environment. 0 0 0 gives a night scene lit only by its lights. Clamped to 0 to 16. See LightingSettings in rococo.renderer.types.h */
+	(SetSkyLighting (Float32 sky)(Float32 ambient)(Float32 reflection) -> )
+
+	/*  The most lights shaded in a frame, the shadow caster included, 1 to 32 */
+	(SetLightLimit (Int32 maxLights) -> )
+
 	(SetSampler (const Rococo.SampleStateDef ssd)(Rococo.SampleIndex index) -> )
 )
 
@@ -972,6 +997,8 @@
 	(method ProxyIRendererConfig.SetBloomShape (Float32 radius)(Int32 levels) ->  : (Rococo.Graphics.Native.IRendererConfigSetBloomShape this.hObject radius levels))
 	(method ProxyIRendererConfig.SetExposure (Float32 exposure) ->  : (Rococo.Graphics.Native.IRendererConfigSetExposure this.hObject exposure))
 	(method ProxyIRendererConfig.SetTonemap (Rococo.Graphics.ETonemapOperator tonemap) ->  : (Rococo.Graphics.Native.IRendererConfigSetTonemap this.hObject tonemap))
+	(method ProxyIRendererConfig.SetSkyLighting (Float32 sky)(Float32 ambient)(Float32 reflection) ->  : (Rococo.Graphics.Native.IRendererConfigSetSkyLighting this.hObject sky ambient reflection))
+	(method ProxyIRendererConfig.SetLightLimit (Int32 maxLights) ->  : (Rococo.Graphics.Native.IRendererConfigSetLightLimit this.hObject maxLights))
 	(method ProxyIRendererConfig.SetSampler (const Rococo.SampleStateDef ssd)(Rococo.SampleIndex index) ->  : (Rococo.Graphics.Native.IRendererConfigSetSampler this.hObject ssd index))
 
 (factory Rococo.Graphics.RendererConfig Rococo.Graphics.IRendererConfig  :

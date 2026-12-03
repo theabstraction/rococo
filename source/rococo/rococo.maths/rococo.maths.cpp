@@ -1757,3 +1757,208 @@ namespace Rococo::Maths::PostProcess
 		return n;
 	}
 }
+
+namespace Rococo::Maths::Lighting
+{
+	static float Saturate(float x)
+	{
+		return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x);
+	}
+
+	float GetLightDistanceFalloff(float distance, float range, float attenuation)
+	{
+		if (!(range > 0.0f))
+		{
+			return 0.0f;
+		}
+
+		float d = distance > 0.0f ? distance : 0.0f;
+		float k = attenuation > 0.0f ? attenuation : 0.0f;
+
+		float q = d / range;
+		float q2 = q * q;
+		float window = Saturate(1.0f - q2 * q2);
+		return (window * window) / (1.0f + k * d * d);
+	}
+
+	float GetSpotConeFactor(float cosAngle, float cosInner, float cosOuter)
+	{
+		if (cosInner <= cosOuter)
+		{
+			return cosAngle >= cosOuter ? 1.0f : 0.0f;
+		}
+
+		float t = Saturate((cosAngle - cosOuter) / (cosInner - cosOuter));
+		return t * t * (3.0f - 2.0f * t);
+	}
+
+	SpotCosines GetSpotCosines(Degrees innerAngle, Degrees outerAngle)
+	{
+		float outer = outerAngle.degrees;
+		if (!(outer >= 0.01f)) outer = 0.01f;
+		if (outer > 180.0f) outer = 180.0f;
+
+		float inner = innerAngle.degrees;
+		if (!(inner >= 0.0f)) inner = 0.0f;
+		if (inner > outer) inner = outer;
+
+		constexpr float degreesToRadians = PI() / 180.0f;
+		return SpotCosines{ cosf(inner * degreesToRadians), cosf(outer * degreesToRadians) };
+	}
+
+	Sphere GetSpotlightBoundingSphere(cr_vec3 position, cr_vec3 direction, float range, Degrees outerAngle)
+	{
+		float r = range > 0.0f ? range : 0.0f;
+
+		float len = Length(direction);
+		float cosOuter = cosf(outerAngle.degrees * (PI() / 180.0f));
+
+		if (len <= 0.0f || !(outerAngle.degrees < 60.0f) || cosOuter <= 0.5f)
+		{
+			return Sphere{ position, r };
+		}
+
+		Vec3 axis = direction * (1.0f / len);
+		float c = r / (2.0f * cosOuter);
+		return Sphere{ position + axis * c, c };
+	}
+
+	static Vec4 AddRows(const Vec4& a, const Vec4& b, float sign)
+	{
+		return Vec4{ a.x + sign * b.x, a.y + sign * b.y, a.z + sign * b.z, a.w + sign * b.w };
+	}
+
+	static Vec4 NormalizePlane(const Vec4& p)
+	{
+		float len = sqrtf(p.x * p.x + p.y * p.y + p.z * p.z);
+		if (len <= 0.0f)
+		{
+			// A degenerate plane culls nothing
+			return Vec4{ 0.0f, 0.0f, 0.0f, 1.0f };
+		}
+
+		float s = 1.0f / len;
+		return Vec4{ p.x * s, p.y * s, p.z * s, p.w * s };
+	}
+
+	void GetFrustumPlanes(const Matrix4x4& m, Vec4 planes[6])
+	{
+		// Gribb and Hartmann: with clip = M * p, the conditions -w <= x <= w, -w <= y <= w and 0 <= z <= w are each a plane in p
+		planes[0] = NormalizePlane(AddRows(m.row3, m.row0, 1.0f));		// left:   w + x >= 0
+		planes[1] = NormalizePlane(AddRows(m.row3, m.row0, -1.0f));	// right:  w - x >= 0
+		planes[2] = NormalizePlane(AddRows(m.row3, m.row1, 1.0f));		// bottom: w + y >= 0
+		planes[3] = NormalizePlane(AddRows(m.row3, m.row1, -1.0f));	// top:    w - y >= 0
+		planes[4] = NormalizePlane(m.row2);								// near:   z >= 0
+		planes[5] = NormalizePlane(AddRows(m.row3, m.row2, -1.0f));	// far:    w - z >= 0
+	}
+
+	bool IsSphereOutsideFrustum(const Vec4 planes[6], const Sphere& sphere)
+	{
+		for (int i = 0; i < 6; i++)
+		{
+			const Vec4& p = planes[i];
+			float s = p.x * sphere.centre.x + p.y * sphere.centre.y + p.z * sphere.centre.z + p.w;
+			if (s < -sphere.radius)
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	static float DistanceSq(cr_vec3 a, cr_vec3 b)
+	{
+		Vec3 d = a - b;
+		return d.x * d.x + d.y * d.y + d.z * d.z;
+	}
+
+	// True if candidate i ranks before candidate j
+	static bool RanksBefore(const LightCandidate* c, uint32 i, uint32 j, cr_vec3 eye)
+	{
+		if (c[i].priority != c[j].priority)
+		{
+			return c[i].priority > c[j].priority;
+		}
+
+		float di = DistanceSq(c[i].position, eye);
+		float dj = DistanceSq(c[j].position, eye);
+		if (di != dj)
+		{
+			return di < dj;
+		}
+
+		return i < j;
+	}
+
+	uint32 SelectLights(const LightCandidate* candidates, uint32 nCandidates, cr_vec3 eye, uint32 maxLights, uint32* order, uint32 capacity, OUT bool& hasShadowCaster)
+	{
+		hasShadowCaster = false;
+
+		if (order == nullptr && capacity != 0)
+		{
+			Throw(0, "%s: order was null with capacity %u", __ROCOCO_FUNCTION__, capacity);
+		}
+
+		uint32 limit = maxLights < capacity ? maxLights : capacity;
+		if (limit == 0 || nCandidates == 0 || candidates == nullptr)
+		{
+			return 0;
+		}
+
+		// The shadow caster
+		uint32 caster = (uint32)-1;
+		for (uint32 i = 0; i < nCandidates; i++)
+		{
+			if (candidates[i].isVisible && candidates[i].castsShadows)
+			{
+				if (caster == (uint32)-1 || RanksBefore(candidates, i, caster, eye))
+				{
+					caster = i;
+				}
+			}
+		}
+
+		uint32 n = 0;
+		if (caster != (uint32)-1)
+		{
+			order[n++] = caster;
+			hasShadowCaster = true;
+		}
+
+		// The rest by rank, an insertion into order[first..n) that keeps at most limit entries
+		uint32 first = n;
+		for (uint32 i = 0; i < nCandidates; i++)
+		{
+			if (!candidates[i].isVisible || i == caster)
+			{
+				continue;
+			}
+
+			uint32 slot = n;
+			while (slot > first && RanksBefore(candidates, i, order[slot - 1], eye))
+			{
+				slot--;
+			}
+
+			if (slot >= limit)
+			{
+				continue;
+			}
+
+			uint32 end = n < limit ? n : limit - 1;
+			for (uint32 k = end; k > slot; k--)
+			{
+				order[k] = order[k - 1];
+			}
+
+			order[slot] = i;
+			if (n < limit)
+			{
+				n++;
+			}
+		}
+
+		return n;
+	}
+}

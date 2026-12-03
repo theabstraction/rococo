@@ -174,7 +174,7 @@ namespace MHost
 
 		Lights GetLights() const override
 		{
-			return Lights{ nullptr, 0 };
+			return Lights{ nullptr, 0, nullptr };
 		}
 
 		void RenderShadowPass(const DepthRenderData&, IRenderContext&, EShadowCasterFilter)  override

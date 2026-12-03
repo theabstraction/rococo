@@ -11,6 +11,7 @@
 #include <rococo.renderer.textures.h>
 #include <rococo.maths.h>
 #include <stddef.h>
+#include <string.h>
 
 using namespace Rococo;
 using namespace Rococo::Graphics;
@@ -110,6 +111,7 @@ static_assert(sizeof(AOConstants) == 528, "AOConstants must match the AOConstant
 static_assert(offsetof(AOConstants, tapScale) == 452 && offsetof(AOConstants, tapDepthRelativeError) == 456 && offsetof(AOConstants, rayOrigin) == 464, "AOConstants fields must sit where mplat.types.hlsl packs them");
 static_assert(sizeof(PostProcessConstants) == 48, "PostProcessConstants must match the PostProcessConstants of mplat.types.hlsl, which is 48 bytes");
 static_assert(offsetof(PostProcessConstants, softKnee) == 16 && offsetof(PostProcessConstants, tonemapOperator) == 32, "PostProcessConstants fields must sit where mplat.types.hlsl packs them");
+static_assert(offsetof(SceneLightState, lights) == 32 && sizeof(SceneLightConstants) == 64, "SceneLightState fields must sit where mplat.types.hlsl packs them");
 
 struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 {
@@ -185,6 +187,11 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	SingleRenderTarget bloomTargets[Maths::PostProcess::MAX_BLOOM_MIPS];
 	Vec2i bloomSpans[Maths::PostProcess::MAX_BLOOM_MIPS];
 	AutoFree<IRALConstantDataBuffer> postStateBuffer;
+
+	// The lights the final pass shades, bound to b10, and the sky lighting and light limit. See UpdateSceneLightBuffer
+	AutoFree<IRALConstantDataBuffer> sceneLightStateBuffer;
+	SceneLightState sceneLightState;
+	LightingSettings lightingSettings;
 
 	PostProcessSettings postSettings;
 	PostProcessConstants postConstants;
@@ -307,6 +314,10 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 
 		postConstants = PostProcessConstants{};
 		SetPostProcessing(PostProcessSettings());
+
+		sceneLightStateBuffer = ral.CreateConstantBuffer(sizeof SceneLightState, 1);
+		memset(&sceneLightState, 0, sizeof sceneLightState);
+		SetLighting(LightingSettings());
 	}
 
 	void Free() override
@@ -335,15 +346,32 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		G.MatchSpan(span);
 
 		Lights lights = scene.GetLights();
-		if (lights.lightArray != nullptr && lights.count > 0 && LengthSq(lights.lightArray[0].direction) > 0)
-		{
-			// The first light has the highest priority, and provides the shadows
-			ShadowRenderData shadows;
-			PrepareShadowDepthDescFromLight(lights.lightArray[0], shadows);
-			RenderToShadowBuffer(shadows, scene);
 
-			UpdateLightBuffer(shadows, lights.lightArray[0]);
+		// The lights are culled to the view and ranked, see SelectSceneLights. The first casts the shadow if hasShadowCaster is true. All of them are shaded by the final pass
+		uint32 lightOrder[MAX_SCENE_LIGHTS];
+		bool hasShadowCaster = false;
+		uint32 nLights = SelectSceneLights(scene, lights, lightOrder, hasShadowCaster);
+
+		if (nLights > 0)
+		{
+			const LightConstantBuffer& primary = lights.lightArray[lightOrder[0]];
+
+			ShadowRenderData shadows;
+			PrepareShadowDepthDescFromLight(primary, shadows);
+
+			if (hasShadowCaster)
+			{
+				RenderToShadowBuffer(shadows, scene);
+			}
+
+			UpdateLightBuffer(shadows, ComposePrimaryLight(lights, lightOrder[0]));
 		}
+		else
+		{
+			UpdateLightBufferWithoutLights();
+		}
+
+		UpdateSceneLightBuffer(lights, lightOrder, nLights, hasShadowCaster);
 			
 		ral.RALTextures().SetRenderTarget(G, targets.depthTarget);
 		ral.ExpandViewportToEntireSpan(span);
@@ -618,6 +646,8 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 
 		IGBuffers* readAO = aoConstants.isEnabled != 0 ? aoResult : nullptr;
 
+		sceneLightStateBuffer->AssignToPS(CBUFFER_INDEX_SCENE_LIGHTS);
+
 		renderStates.AssignGBufferToPS(G, TXUNIT_GBUFFER_START);
 
 		if (readAO)
@@ -891,6 +921,169 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		light.OOShadowTxWidth = shadowSpan.x > 0 ? (1.0f / shadowSpan.x) : 1.0f;
 
 		lightStateBuffer->CopyDataToBuffer(&light, sizeof light);
+	}
+
+	// The desc of light i, for scenes that give no descs: an enabled legacy light that may cast the shadow, of priority -i, so the first light casts the shadow as it did before there were descs
+	[[nodiscard]] static LightDesc GetLightDesc(const Lights& lights, uint32 i)
+	{
+		if (lights.descs)
+		{
+			return lights.descs[i];
+		}
+
+		LightDesc desc;
+		desc.model = ELightModel::Legacy;
+		desc.isEnabled = 1;
+		desc.castsShadows = 1;
+		desc.priority = -(int32)i;
+		return desc;
+	}
+
+	// Puts the indices of the lights the final pass shades this frame into order[], at most lightingSettings.maxLights, and returns how many. Lights that are disabled, have no direction
+	// or, for cone lights, light nothing in the view frustum are skipped. order[0] casts the shadow if hasShadowCaster is true. See Maths::Lighting::SelectLights
+	[[nodiscard]] uint32 SelectSceneLights(IScene& scene, const Lights& lights, uint32 order[MAX_SCENE_LIGHTS], OUT bool& hasShadowCaster)
+	{
+		using namespace Maths::Lighting;
+
+		hasShadowCaster = false;
+
+		if (lights.lightArray == nullptr || lights.count == 0)
+		{
+			return 0;
+		}
+
+		uint32 nCandidates = lights.count < (uint32)MAX_SCENE_LIGHTS ? lights.count : (uint32)MAX_SCENE_LIGHTS;
+
+		Matrix4x4 worldToScreen, worldToCamera, cameraToScreen;
+		Vec4 eye, viewDir;
+		scene.GetCamera(worldToScreen, worldToCamera, cameraToScreen, eye, viewDir);
+
+		Vec4 frustum[6];
+		GetFrustumPlanes(worldToScreen, frustum);
+
+		LightCandidate candidates[MAX_SCENE_LIGHTS];
+
+		for (uint32 i = 0; i < nCandidates; i++)
+		{
+			const LightConstantBuffer& light = lights.lightArray[i];
+			LightDesc desc = GetLightDesc(lights, i);
+
+			Vec3 position = light.position;
+			Vec3 direction = light.direction;
+
+			bool isVisible = desc.isEnabled && LengthSq(direction) > 0;
+
+			if (isVisible && desc.model == ELightModel::Cone)
+			{
+				Sphere bounds = GetSpotlightBoundingSphere(position, direction, desc.range, desc.outerAngle);
+				isVisible = !IsSphereOutsideFrustum(frustum, bounds);
+			}
+
+			candidates[i].position = position;
+			candidates[i].priority = desc.priority;
+			candidates[i].castsShadows = desc.castsShadows ? 1 : 0;
+			candidates[i].isVisible = isVisible ? 1 : 0;
+		}
+
+		Vec3 eyePosition = eye;
+		return SelectLights(candidates, nCandidates, eyePosition, (uint32)lightingSettings.maxLights, order, MAX_SCENE_LIGHTS, OUT hasShadowCaster);
+	}
+
+	// The light of b1, which gives the shadow and the fog, ambient light and specular of the forward shaders: the primary light. A cone light has no ambient light or fog of its own,
+	// so it takes them from the first enabled legacy light, if there is one, which in a scene set up with ISceneBuilder::SetLight is the main light
+	[[nodiscard]] static LightConstantBuffer ComposePrimaryLight(const Lights& lights, uint32 primaryIndex)
+	{
+		LightConstantBuffer light = lights.lightArray[primaryIndex];
+
+		if (GetLightDesc(lights, primaryIndex).model == ELightModel::Legacy)
+		{
+			return light;
+		}
+
+		light.ambient = RGBA(0, 0, 0, 0);
+		light.fogConstant = 0;
+
+		uint32 n = lights.count < (uint32)MAX_SCENE_LIGHTS ? lights.count : (uint32)MAX_SCENE_LIGHTS;
+		for (uint32 i = 0; i < n; i++)
+		{
+			LightDesc desc = GetLightDesc(lights, i);
+			if (desc.isEnabled && desc.model == ELightModel::Legacy && LengthSq(lights.lightArray[i].direction) > 0)
+			{
+				light.ambient = lights.lightArray[i].ambient;
+				light.fogConstant = lights.lightArray[i].fogConstant;
+				break;
+			}
+		}
+
+		return light;
+	}
+
+	// With no lights b1 holds a black light without fog, so nothing is lit from a stale light
+	void UpdateLightBufferWithoutLights()
+	{
+		LightConstantBuffer light;
+		memset(&light, 0, sizeof light);
+		light.direction = Vec4{ 0, 0, -1.0f, 0 };
+		light.worldToShadowBuffer = Matrix4x4::Identity();
+		light.shadowFudge = 1.0f;
+
+		Vec2i shadowSpan = ral.RALTextures().GetTextureSpan(shadowBufferId);
+		light.OOShadowTxWidth = shadowSpan.x > 0 ? (1.0f / shadowSpan.x) : 1.0f;
+
+		lightStateBuffer->CopyDataToBuffer(&light, sizeof light);
+	}
+
+	// Copies the lights of order[0] to order[nLights - 1] and the sky lighting to b10 for the final pass
+	void UpdateSceneLightBuffer(const Lights& lights, const uint32* order, uint32 nLights, bool hasShadowCaster)
+	{
+		sceneLightState.lightCount = nLights;
+		sceneLightState.hasShadowCaster = (hasShadowCaster && nLights > 0) ? 1 : 0;
+		sceneLightState.skyScale = lightingSettings.skyScale;
+		sceneLightState.ambientScale = lightingSettings.ambientScale;
+		sceneLightState.reflectionScale = lightingSettings.reflectionScale;
+
+		for (uint32 k = 0; k < nLights; k++)
+		{
+			uint32 i = order[k];
+			const LightConstantBuffer& light = lights.lightArray[i];
+			LightDesc desc = GetLightDesc(lights, i);
+
+			SceneLightConstants& s = sceneLightState.lights[k];
+
+			bool isCone = desc.model == ELightModel::Cone;
+			s.position = Vec4{ light.position.x, light.position.y, light.position.z, isCone ? desc.range : 0.0f };
+			s.direction = Vec4{ light.direction.x, light.direction.y, light.direction.z, (float)(int32)desc.model };
+			s.colour = Vec4{ light.colour.red, light.colour.green, light.colour.blue, 0.0f };
+
+			if (isCone)
+			{
+				s.cone = Vec4{ desc.cosInner, desc.cosOuter, desc.attenuation, 0.0f };
+			}
+			else
+			{
+				s.cone = Vec4{ light.cutoffCosAngle, light.cutoffPower, light.attenuationRate, 0.0f };
+			}
+		}
+
+		// The final pass reads only lights[0] to lights[lightCount - 1]
+		sceneLightStateBuffer->CopyDataToBuffer(&sceneLightState, sizeof sceneLightState);
+		sceneLightStateBuffer->AssignToPS(CBUFFER_INDEX_SCENE_LIGHTS);
+	}
+
+	void SetLighting(const LightingSettings& settings) override
+	{
+		// Clamp rather than throw, so that a slider or script can sweep the values freely
+		LightingSettings s = settings;
+		s.skyScale = clamp(s.skyScale, 0.0f, 16.0f);
+		s.ambientScale = clamp(s.ambientScale, 0.0f, 16.0f);
+		s.reflectionScale = clamp(s.reflectionScale, 0.0f, 16.0f);
+		s.maxLights = clamp(s.maxLights, 1, (int32)MAX_SCENE_LIGHTS);
+		lightingSettings = s;
+	}
+
+	LightingSettings GetLighting() const override
+	{
+		return lightingSettings;
 	}
 
 	void Draw(RALMeshBuffer& m, const ObjectInstance* instances, uint32 nInstances)

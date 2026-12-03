@@ -19,8 +19,8 @@ float4 main(GPixelSpec spec) : SV_TARGET
 
     if (IsGBufferSky(depth))
     {
-        // We sampled a skybox pixel, so we only use the skybox pixel in raw form. The sky is unoccluded, so the AO debug view shows it white
-        return ao.isDebugView != 0 ? float4(1.0f, 1.0f, 1.0f, 1.0f) : float4(albedo, 1.0f);
+        // We sampled a skybox pixel, so we only use the skybox pixel in raw form, scaled by the sky lighting, which is 0 at night. The sky is unoccluded, so the AO debug view shows it white
+        return ao.isDebugView != 0 ? float4(1.0f, 1.0f, 1.0f, 1.0f) : float4(albedo * skyScale, 1.0f);
     }
 
     float gloss = rawColourWithGloss.w;
@@ -36,9 +36,10 @@ float4 main(GPixelSpec spec) : SV_TARGET
     float3 faceNormal = ReconstructFaceNormal(int2(spec.position.xy), worldPosition, normal);
     float3 Ng = normalize(lerp(faceNormal, normal, 0.5f));
 
-    // Normal offset along Ng (reconstructed from the position buffer), then 9-tap hardware PCF
+    // Normal offset along Ng (reconstructed from the position buffer), then 9-tap hardware PCF. Only sceneLights[0] casts a shadow, and only if hasShadowCaster is set,
+    // as otherwise the shadow map was not rendered this frame
     float4 shadowPos = GetShadowPosNormalOffset(worldPosition, Ng);
-    float shadowDensity = GetShadowDensity_PCF9(shadowPos);
+    float shadowDensity = GetShadowDensity_PCF9(shadowPos) * (hasShadowCaster != 0 ? 1.0f : 0.0f);
 
     float3 incident = ComputeEyeToWorldDirectionG(spec, worldPosition);
 
@@ -50,17 +51,27 @@ float4 main(GPixelSpec spec) : SV_TARGET
     // What is reflected is not diffused
     float3 diffuseColour = albedo * (1.0f - Fenv) * (1.0f - metalness);
 
-    // The following computation requires global value 'light' to have been assigned to the shader
-    float3 specular;
-    float diffuse = GetDiffuseAndSpecularG(spec, normal, Ng, worldPosition, incident, gloss, F0, specular);
+    // Every scene light the renderer chose this frame, see SelectSceneLights in RAL.g-buffer.renderer.cpp. sceneLights[0] is the light of b1, the shadow caster when there is one.
+    // The fog of the light of b1 applies to all of them, as it depends only on the distance from the eye
+    float clarity = GetClarityAcrossSpan(worldPosition - global.eye.xyz);
+    uint nLights = min(sceneLightCount, (uint)MAX_SCENE_LIGHTS);
 
-    float3 lit = (diffuseColour * diffuse + specular) * light.colour.xyz;
-    lit = lerp(lit, float3(0.0f, 0.0f, 0.0f), shadowDensity);
+    float3 lit = float3(0.0f, 0.0f, 0.0f);
+
+    [loop]
+    for (uint i = 0; i < nLights; i++)
+    {
+        float3 specular;
+        float diffuse = GetSceneLightDiffuseAndSpecularG(sceneLights[i], normal, Ng, worldPosition, incident, gloss, F0, clarity, specular);
+        float3 contribution = (diffuseColour * diffuse + specular) * sceneLights[i].colour.xyz;
+        float visibility = i == 0 ? 1.0f - shadowDensity : 1.0f;
+        lit += contribution * visibility;
+    }
 
     // The environment is added, not blended: it is the light reflected from the surroundings, which the shadow of the light does not block
-    float3 reflected = SampleEnvironment(incident, normal, gloss) * Fenv;
+    float3 reflected = SampleEnvironment(incident, normal, gloss) * Fenv * reflectionScale;
 
-    float3 ambient = light.ambient.xyz * diffuseColour * GetAmbientScale(normal, Ng);
+    float3 ambient = light.ambient.xyz * diffuseColour * GetAmbientScale(normal, Ng) * ambientScale;
 
     // Ambient occlusion darkens the ambient term only. Direct light has its own shadow, and the environment reflection is left alone for now.
     // At half resolution the AO is upsampled with weights that respect silhouettes and creases, see SampleAmbientVisibility in g.api.hlsl. It compares the compact AO texels

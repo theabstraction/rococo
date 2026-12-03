@@ -48,6 +48,9 @@
 	// Exposure, bloom and tonemap of the renderer. F3 toggles the bloom, see World.ToggleBloom
 	(IRendererConfig rendererConfig)
 	
+	// True at night, when the sky is black and only the lights light the scene. F5 toggles it, see World.SetNight
+	(Bool isNight)
+	
 	// General purpose tempBuilder
 	(IStringBuilder tempBuilder)
 )
@@ -133,7 +136,11 @@
 	(AddBrick scene)
 //	(AddLandscape scene)
 	(AddLight scene this)
+	(AddNightLights scene) // The multiple lights example: coloured spotlights for night mode, switched off until F5 turns night on. See T3D.Config.Lights in t3d_config.sxy
 //	(Rigs.AddRigs scene this)
+	
+	(Bool isNightAtStart = T3D.Config.Lights.IsNightAtStart)
+	(this.SetNight isNightAtStart)
 	
 	(this.SnapToLandscape this.cameraPos 1.75)
 )
@@ -189,6 +196,44 @@
 	)
 )
 
+// Switches night mode on or off. At night the night lights of T3D.Config.Lights come on and the sky and environment lighting go to the night values, by default 0 0 0 for a black sky
+// and a scene lit only by the lights. By day the night lights are off and the sky lighting is back to 1 1 1. The main light, slot 0, is left as it is either way
+(method World.SetNight (Bool isNight)-> :
+	(this.isNight = isNight)
+	
+	(ISceneBuilder scene (SceneBuilder))
+	(Int32 first = T3D.Config.Lights.NightLightFirstSlot)
+	(Int32 count = T3D.Config.Lights.NightLightCount)
+	(Int32 capacity = scene.LightCapacity)
+	
+	(for (Int32 i = 0)(i < count)(i += 1)
+		(Int32 slot = first + i)
+		(if ((slot > 0) and (slot < capacity))
+			(scene.SetLightEnabled slot isNight)
+		)
+	)
+	
+	(if isNight
+		(Float32 sky = T3D.Config.Lights.NightSkyScale)
+		(Float32 ambient = T3D.Config.Lights.NightAmbientScale)
+		(Float32 reflection = T3D.Config.Lights.NightReflectionScale)
+		(this.rendererConfig.SetSkyLighting sky ambient reflection)
+	else
+		(this.rendererConfig.SetSkyLighting 1.0 1.0 1.0)
+	)
+)
+
+// Called by the night key, F5, in the input thread
+(method World.ToggleNight -> :
+	(Bool isNight = (not this.isNight))
+	(this.SetNight isNight)
+	(if this.isNight
+		(this.Log "Night: on. The sky is black and the scene is lit by spotlights")
+	else
+		(this.Log "Night: off")
+	)
+)
+
 (method World.SnapToLandscape (Vec3 pos)(Float32 altitude)-> :
 	(this.wb = (WorldBuilder))
 	(TriangleScan scan)
@@ -231,6 +276,19 @@
 	)
 	
 	(gui.DrawText bloomRect 0 this.tempBuilder 1 0xFFFFFFFF)
+	
+	// Night mode, under the bloom line
+	(Rectf nightRect = 10 58 310 78)
+	(gui.FillRect nightRect 0xFF404020)
+	
+	(this.tempBuilder.Clear)
+	(if this.isNight
+		(this.tempBuilder "Night: on, lit by spotlights. F5 toggles")
+	else
+		(this.tempBuilder "Night: off. F5 toggles")
+	)
+	
+	(gui.DrawText nightRect 0 this.tempBuilder 1 0xFFFFFFFF)
 	
 	(Int64 logLifeTime = 4 * Sys.Time.TickHz)
 	

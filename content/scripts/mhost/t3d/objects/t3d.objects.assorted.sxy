@@ -42,6 +42,7 @@
 	(alias AddFloor T3D.Objects.AddFloor)
 	(alias AddLandscape T3D.Objects.AddLandscape)
 	(alias AddBloomOrb T3D.Objects.AddBloomOrb)
+	(alias AddNightLights T3D.Objects.AddNightLights)
 
 (function MakeHuman (IString meshName) -> :
 	(IRodTesselator human (RodTesselator))
@@ -815,6 +816,28 @@
 	(scene.AddStatics lightConeId)
 	
 	(scene.SetLight light 0)
+)
+
+// The night lights of T3D.Config.Lights in t3d_config.sxy, put in their light slots switched off. World.SetNight switches them on and off. The main light, slot 0, is given
+// T3D.Config.Lights.MainLightPriority, above the night lights, so that it keeps casting the shadow at night
+(function AddNightLights (ISceneBuilder scene)-> :
+	(Int32 mainPriority = T3D.Config.Lights.MainLightPriority)
+	(scene.SetLightPriority 0 mainPriority)
+	(scene.SetLightShadows 0 true)
+	
+	(Int32 first = T3D.Config.Lights.NightLightFirstSlot)
+	(Int32 count = T3D.Config.Lights.NightLightCount)
+	(Int32 capacity = scene.LightCapacity)
+	(SpotlightSpec light)
+	
+	(for (Int32 i = 0)(i < count)(i += 1)
+		(Int32 slot = first + i)
+		(if ((slot > 0) and (slot < capacity))
+			(T3D.Config.Lights.NightLight i light)
+			(scene.SetSpotlight light slot)
+			(scene.SetLightEnabled slot false)
+		)
+	)
 )
 
 (function AddLandscape (ISceneBuilder scene) -> :

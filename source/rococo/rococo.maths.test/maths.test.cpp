@@ -2070,8 +2070,218 @@ void TestRays()
 	TestRayInteresectWithScreen1();
 }
 
+// Distance falloff of the cone lights: a smooth window that reaches 0 at the range, over 1 + attenuation * d^2
+void ValidateLightingFalloff()
+{
+	using namespace Maths::Lighting;
+
+	VALIDATE(Approx(GetLightDistanceFalloff(0.0f, 10.0f, 1.0f), 1.0f));
+	VALIDATE(Approx(GetLightDistanceFalloff(10.0f, 10.0f, 1.0f), 0.0f));
+	VALIDATE(Approx(GetLightDistanceFalloff(15.0f, 10.0f, 1.0f), 0.0f));
+
+	// window (1 - 0.2^4)^2 = 0.99680256, over 1 + 4
+	VALIDATE(Approx(GetLightDistanceFalloff(2.0f, 10.0f, 1.0f), 0.99680256f / 5.0f));
+
+	// No attenuation leaves only the window
+	VALIDATE(Approx(GetLightDistanceFalloff(2.0f, 10.0f, 0.0f), 0.99680256f));
+
+	// A light with no range lights nothing, and a negative distance is treated as 0
+	VALIDATE(GetLightDistanceFalloff(0.0f, 0.0f, 1.0f) == 0.0f);
+	VALIDATE(GetLightDistanceFalloff(1.0f, -5.0f, 1.0f) == 0.0f);
+	VALIDATE(Approx(GetLightDistanceFalloff(-3.0f, 10.0f, 1.0f), 1.0f));
+
+	// Negative attenuation would brighten with distance, so it is treated as 0
+	VALIDATE(Approx(GetLightDistanceFalloff(2.0f, 10.0f, -1.0f), 0.99680256f));
+
+	float previous = 2.0f;
+	for (int i = 0; i <= 20; i++)
+	{
+		float f = GetLightDistanceFalloff(0.5f * i, 10.0f, 0.5f);
+		VALIDATE(f <= previous && f >= 0.0f && f <= 1.0f);
+		previous = f;
+	}
+}
+
+// The cone of a spotlight: full inside the inner angle, none outside the outer angle, a smoothstep between
+void ValidateLightingCone()
+{
+	using namespace Maths::Lighting;
+
+	float cosInner = cosf(20.0f * PI() / 180.0f);
+	float cosOuter = cosf(40.0f * PI() / 180.0f);
+
+	VALIDATE(Approx(GetSpotConeFactor(1.0f, cosInner, cosOuter), 1.0f));
+	VALIDATE(Approx(GetSpotConeFactor(cosInner, cosInner, cosOuter), 1.0f));
+	VALIDATE(Approx(GetSpotConeFactor(cosOuter, cosInner, cosOuter), 0.0f));
+	VALIDATE(Approx(GetSpotConeFactor(-1.0f, cosInner, cosOuter), 0.0f));
+	VALIDATE(Approx(GetSpotConeFactor(0.5f * (cosInner + cosOuter), cosInner, cosOuter), 0.5f));
+
+	// A hard edged cone
+	VALIDATE(GetSpotConeFactor(0.9f, 0.8f, 0.8f) == 1.0f);
+	VALIDATE(GetSpotConeFactor(0.7f, 0.8f, 0.8f) == 0.0f);
+
+	// An outer angle of 180 degrees is a point light, lit in every direction
+	SpotCosines point = GetSpotCosines(Degrees{ 180.0f }, Degrees{ 180.0f });
+	VALIDATE(Approx(point.cosInner, -1.0f) && Approx(point.cosOuter, -1.0f));
+	VALIDATE(GetSpotConeFactor(-1.0f, point.cosInner, point.cosOuter) == 1.0f);
+
+	// The angles are half angles, from the axis. The inner angle is clamped to the outer angle, and the outer to (0, 180]
+	SpotCosines spot = GetSpotCosines(Degrees{ 20.0f }, Degrees{ 40.0f });
+	VALIDATE(Approx(spot.cosInner, cosInner) && Approx(spot.cosOuter, cosOuter));
+
+	SpotCosines inverted = GetSpotCosines(Degrees{ 50.0f }, Degrees{ 40.0f });
+	VALIDATE(Approx(inverted.cosInner, cosOuter) && Approx(inverted.cosOuter, cosOuter));
+
+	SpotCosines wide = GetSpotCosines(Degrees{ -10.0f }, Degrees{ 400.0f });
+	VALIDATE(Approx(wide.cosInner, 1.0f) && Approx(wide.cosOuter, -1.0f));
+
+	SpotCosines narrow = GetSpotCosines(Degrees{ 0.0f }, Degrees{ 0.0f });
+	VALIDATE(narrow.cosOuter <= 1.0f && narrow.cosOuter > 0.99f && narrow.cosInner >= narrow.cosOuter);
+}
+
+static bool IsInside(const Sphere& s, cr_vec3 p)
+{
+	return Length(p - s.centre) <= s.radius + 0.0001f;
+}
+
+// The bounding sphere of what a spotlight lights: the sector of the sphere of its range inside the outer angle
+void ValidateLightingBounds()
+{
+	using namespace Maths::Lighting;
+
+	Vec3 apex{ 1.0f, 2.0f, 3.0f };
+	Vec3 dir{ 0.0f, 0.0f, -1.0f };
+
+	// 30 degrees: centred R / (2 cos 30) along the axis, with that radius
+	Sphere s30 = GetSpotlightBoundingSphere(apex, dir, 10.0f, Degrees{ 30.0f });
+	float c = 10.0f / (2.0f * cosf(30.0f * PI() / 180.0f));
+	VALIDATE(Approx(s30.radius, c));
+	VALIDATE(Approx(s30.centre, apex + dir * c));
+
+	VALIDATE(IsInside(s30, apex));
+	VALIDATE(IsInside(s30, apex + dir * 10.0f));
+
+	float rimAxial = 10.0f * cosf(30.0f * PI() / 180.0f);
+	float rimRadial = 10.0f * sinf(30.0f * PI() / 180.0f);
+	VALIDATE(IsInside(s30, apex + dir * rimAxial + Vec3{ rimRadial, 0.0f, 0.0f }));
+	VALIDATE(IsInside(s30, apex + dir * rimAxial + Vec3{ 0.0f, -rimRadial, 0.0f }));
+
+	// Wide cones and point lights are bounded by the sphere of the range about the light
+	Sphere s70 = GetSpotlightBoundingSphere(apex, dir, 10.0f, Degrees{ 70.0f });
+	VALIDATE(Approx(s70.centre, apex) && Approx(s70.radius, 10.0f));
+
+	Sphere sPoint = GetSpotlightBoundingSphere(apex, dir, 4.0f, Degrees{ 180.0f });
+	VALIDATE(Approx(sPoint.centre, apex) && Approx(sPoint.radius, 4.0f));
+
+	// A zero direction cannot give an axis, so the sphere of the range is used
+	Sphere sNoDir = GetSpotlightBoundingSphere(apex, Vec3{ 0.0f, 0.0f, 0.0f }, 4.0f, Degrees{ 30.0f });
+	VALIDATE(Approx(sNoDir.centre, apex) && Approx(sNoDir.radius, 4.0f));
+
+	// The axis is normalised
+	Sphere sLong = GetSpotlightBoundingSphere(apex, Vec3{ 0.0f, 0.0f, -5.0f }, 10.0f, Degrees{ 30.0f });
+	VALIDATE(Approx(sLong.centre, s30.centre) && Approx(sLong.radius, s30.radius));
+}
+
+// Culling spheres against the view frustum of a camera at the origin looking along -z
+void ValidateLightingFrustum()
+{
+	using namespace Maths::Lighting;
+
+	Matrix4x4 worldToScreen = Matrix4x4::GetRHProjectionMatrix(Degrees{ 60.0f }, 1.0f, 0.1f, 100.0f);
+
+	Vec4 planes[6];
+	GetFrustumPlanes(worldToScreen, planes);
+
+	VALIDATE(!IsSphereOutsideFrustum(planes, Sphere{ Vec3{ 0.0f, 0.0f, -10.0f }, 1.0f }));
+	VALIDATE(IsSphereOutsideFrustum(planes, Sphere{ Vec3{ 0.0f, 0.0f, 10.0f }, 1.0f }));
+	VALIDATE(IsSphereOutsideFrustum(planes, Sphere{ Vec3{ 0.0f, 0.0f, -200.0f }, 1.0f }));
+	VALIDATE(!IsSphereOutsideFrustum(planes, Sphere{ Vec3{ 0.0f, 0.0f, -200.0f }, 150.0f }));
+	VALIDATE(IsSphereOutsideFrustum(planes, Sphere{ Vec3{ 50.0f, 0.0f, -10.0f }, 1.0f }));
+	VALIDATE(IsSphereOutsideFrustum(planes, Sphere{ Vec3{ 0.0f, -50.0f, -10.0f }, 1.0f }));
+
+	// Straddling the near plane and the side planes
+	VALIDATE(!IsSphereOutsideFrustum(planes, Sphere{ Vec3{ 0.0f, 0.0f, 0.5f }, 1.0f }));
+	VALIDATE(!IsSphereOutsideFrustum(planes, Sphere{ Vec3{ 7.0f, 0.0f, -10.0f }, 2.0f }));
+}
+
+// The shadow caster is the visible light with shadows on of the highest priority, ties broken by the nearest to the eye, then the lowest index.
+// The other visible lights follow in the same order. If no visible light casts shadows the first light is simply the best of them, without a shadow
+void ValidateLightingSelection()
+{
+	using namespace Maths::Lighting;
+
+	LightCandidate c[4];
+	c[0] = { Vec3{ 10.0f, 0.0f, 0.0f }, 0, 1, 1 };
+	c[1] = { Vec3{ 1.0f, 0.0f, 0.0f }, 0, 1, 1 };
+	c[2] = { Vec3{ 0.0f, 0.0f, 0.0f }, 5, 0, 1 };
+	c[3] = { Vec3{ 0.0f, 0.0f, 0.0f }, 9, 1, 0 }; // culled or disabled
+
+	Vec3 eye{ 0.0f, 0.0f, 0.0f };
+	uint32 order[8] = { 99, 99, 99, 99, 99, 99, 99, 99 };
+	bool hasShadowCaster = false;
+
+	uint32 n = SelectLights(c, 4, eye, 8, order, 8, OUT hasShadowCaster);
+	VALIDATE(n == 3);
+	VALIDATE(hasShadowCaster);
+	VALIDATE(order[0] == 1 && order[1] == 2 && order[2] == 0);
+
+	// Capped by the light limit and the capacity
+	n = SelectLights(c, 4, eye, 2, order, 8, OUT hasShadowCaster);
+	VALIDATE(n == 2 && order[0] == 1 && order[1] == 2);
+
+	n = SelectLights(c, 4, eye, 8, order, 1, OUT hasShadowCaster);
+	VALIDATE(n == 1 && order[0] == 1 && hasShadowCaster);
+
+	// A nearer eye changes the tie break
+	n = SelectLights(c, 4, Vec3{ 9.0f, 0.0f, 0.0f }, 8, order, 8, OUT hasShadowCaster);
+	VALIDATE(n == 3 && order[0] == 0 && order[1] == 2 && order[2] == 1);
+
+	// Without casters the best light comes first, without a shadow
+	c[0].castsShadows = 0;
+	c[1].castsShadows = 0;
+	n = SelectLights(c, 4, eye, 8, order, 8, OUT hasShadowCaster);
+	VALIDATE(n == 3 && !hasShadowCaster);
+	VALIDATE(order[0] == 2 && order[1] == 1 && order[2] == 0);
+
+	// Full ties go to the lower index
+	LightCandidate same[3];
+	same[0] = { Vec3{ 1.0f, 0.0f, 0.0f }, 2, 1, 1 };
+	same[1] = { Vec3{ 1.0f, 0.0f, 0.0f }, 2, 1, 1 };
+	same[2] = { Vec3{ 1.0f, 0.0f, 0.0f }, 2, 1, 1 };
+	n = SelectLights(same, 3, eye, 8, order, 8, OUT hasShadowCaster);
+	VALIDATE(n == 3 && order[0] == 0 && order[1] == 1 && order[2] == 2 && hasShadowCaster);
+
+	// Nothing to select
+	n = SelectLights(c, 0, eye, 8, order, 8, OUT hasShadowCaster);
+	VALIDATE(n == 0 && !hasShadowCaster);
+
+	n = SelectLights(c, 4, eye, 0, order, 8, OUT hasShadowCaster);
+	VALIDATE(n == 0 && !hasShadowCaster);
+
+	bool threw = false;
+	try
+	{
+		n = SelectLights(c, 4, eye, 8, nullptr, 8, OUT hasShadowCaster);
+	}
+	catch (IException&)
+	{
+		threw = true;
+	}
+	VALIDATE(threw);
+}
+
+void ValidateLightingLib()
+{
+	ValidateLightingFalloff();
+	ValidateLightingCone();
+	ValidateLightingBounds();
+	ValidateLightingFrustum();
+	ValidateLightingSelection();
+}
+
 void test()
 {
+	ValidateLightingLib();
 	ValidatePostProcessLib();
 
 	ValidateAmbientOcclusionLib();

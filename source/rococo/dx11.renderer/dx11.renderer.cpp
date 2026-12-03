@@ -775,6 +775,16 @@ public:
 		return pipeline->RALPipeline().GetPostProcessing();
 	}
 
+	void SetLighting(const LightingSettings& settings) override
+	{
+		pipeline->RALPipeline().SetLighting(settings);
+	}
+
+	LightingSettings GetLighting() override
+	{
+		return pipeline->RALPipeline().GetLighting();
+	}
+
 	// Applies the shader option "ambientOcclusion" when its value changes, so that config_mplat.sxy or any script can switch AO with (shaders.Set "ambientOcclusion" "Debug"), "On" or "Off"
 	void SyncAmbientOcclusionWithShaderOptions()
 	{

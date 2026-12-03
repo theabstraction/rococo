@@ -65,6 +65,9 @@
 	(Int32 toggleAmbientOcclusionDebugKey = (keyboard.GetVKeyFromName "F4"))
 	// Turns the bloom on and off, see World.ToggleBloom and T3D.Config.PostProcess in t3d_config.sxy
 	(Int32 toggleBloomKey = (keyboard.GetVKeyFromName "F3"))
+	// Switches night mode, lit only by spotlights, on and off, see World.ToggleNight and T3D.Config.Lights in t3d_config.sxy
+	(Sys.Type.IString toggleNightKeyName = T3D.Config.Lights.NightKeyName)
+	(Int32 toggleNightKey = (keyboard.GetVKeyFromName toggleNightKeyName))
 	
 	(this.engine.SetGUIToggleKey guiToggleKey)
 	
@@ -121,6 +124,10 @@
 			
 			(if ((keyEvent.virtualKeyCode == toggleBloomKey) and keyEvent.isUp)
 				(this.world.ToggleBloom)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == toggleNightKey) and keyEvent.isUp)
+				(this.world.ToggleNight)
 			)
 			
 			(if ((keyEvent.virtualKeyCode == toggleAmbientOcclusionDebugKey) and keyEvent.isUp)
