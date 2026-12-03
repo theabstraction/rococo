@@ -66,13 +66,25 @@ namespace ANON
 		bool hasFocus = true;
 		Rococo::DX11::IDX11Renderer& renderer;
 		bool linkedToDX11Controls;
-		RAWKEYBOARD lastKeyEvent;
+		Rococo::KeyboardEvent lastKeyEvent = {};
 
 		AutoFree<DX11::IDX11WindowBacking> backing;
 
 		void CaptureEvents(IAppEventHandler* handler)
 		{
 			this->handler = handler;
+		}
+
+		void SetLastKeyEvent(const RAWKEYBOARD& k)
+		{
+			lastKeyEvent.scanCode = k.MakeCode;
+			lastKeyEvent.Flags = k.Flags;
+			lastKeyEvent.Reserved = k.Reserved;
+			lastKeyEvent.VKey = k.VKey;
+			lastKeyEvent.Message = k.Message;
+			lastKeyEvent.extraInfo = (int32)k.ExtraInformation;
+			// VcodeToUnicode is a private static in dx11.app.manager.cpp, not reachable here.
+			lastKeyEvent.unicode = 0;
 		}
 
 		LRESULT RouteInput(HWND hWnd, WPARAM wParam, LPARAM lParam)
@@ -110,7 +122,7 @@ namespace ANON
 			}
 			else if (raw->header.dwType == RIM_TYPEKEYBOARD)
 			{
-				lastKeyEvent = raw->data.keyboard;
+				SetLastKeyEvent(raw->data.keyboard);
 				if (handler) handler->OnKeyboardEvent(raw->data.keyboard, keyboardLayout);
 			}
 			else
@@ -137,6 +149,7 @@ namespace ANON
 							}
 							if (raw->header.dwType == RIM_TYPEKEYBOARD && hasFocus)
 							{
+								SetLastKeyEvent(raw->data.keyboard);
 								if (handler) handler->OnKeyboardEvent(raw->data.keyboard, keyboardLayout);
 							}
 							raw = reinterpret_cast<RAWINPUT*>(reinterpret_cast<BYTE*>(raw) + raw->header.dwSize);
@@ -279,7 +292,7 @@ namespace ANON
 
 		const Rococo::KeyboardEvent& GetLastKeyEvent() const override
 		{
-			return *reinterpret_cast<const Rococo::KeyboardEvent*>(&lastKeyEvent);
+			return lastKeyEvent;
 		}
 
 		void PostConstruct()
