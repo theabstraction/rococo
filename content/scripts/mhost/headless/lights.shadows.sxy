@@ -1,0 +1,136 @@
+// headless-frames: 12
+// headless-expect: exit 0
+// headless-expect: frames == N
+// headless-expect: drawCalls > 0
+// headless-expect: shadowPasses > 0
+// headless-expect: settingsChanges > 0
+// headless-expect: shadowMap == 1024
+// headless-expect: maxLights == 16
+// The lights of the t3d world: the main light of AddLight in slot 0, which casts the shadow, and the five coloured night spotlights of T3D.Config.Lights, switched on and off with the sky lighting as the night key does.
+// Every few frames the script changes the shadow caster, moves a spotlight, and sets the shadow map, filter and bias of IRendererConfig. Only assets of the content directory are used
+
+(' #import (mhost "MHost"))
+
+(' #include
+	"!scripts/mhost/headless/headless.common.sxy"
+	"!scripts/mhost/t3d/t3d_config.sxy"
+	"!scripts/mhost/t3d/objects/t3d.objects.assorted.sxy"
+)
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using Sys.Maths)
+(using Sys.Type)
+
+(using MPlat)
+(using MHost)
+(using MHost.OS)
+
+(using Rococo)
+(using Rococo.Graphics)
+(using Rococo.Entities)
+(using Rococo.ECS)
+
+(using T3D)
+(using T3D.Objects)
+(using Headless)
+
+(class LightsScenario
+	(implements Headless.IScenario)
+	(IEngine engine)
+	(ISceneBuilder scene)
+	(IRendererConfig rc)
+	(Vec3 eye)
+	(Bool isNight)
+)
+
+(method LightsScenario.Construct (IEngine engine) : 
+	(this.engine = engine)
+	(this.scene = (SceneBuilder))
+	(this.rc = (RendererConfig))
+	(this.eye = 0 0 2.0)
+	(this.isNight = false)
+)
+
+(method LightsScenario.Advance (Int32 frameIndex) -> :
+	(PlaceCamera this.eye 0 0)
+	
+	// Day and night alternate every four frames
+	(Int32 phase = frameIndex / 4)
+	(Int32 remainder = frameIndex - (phase * 4))
+	(if (remainder == 0)
+		(Int32 oddBit = phase - ((phase / 2) * 2))
+		(this.isNight = (oddBit == 1))
+		(SetNight this.scene this.rc this.isNight)
+	)
+	
+	// The shadow filter radius cycles through 0 to 3
+	(Int32 radius = frameIndex - ((frameIndex / 4) * 4))
+	(ApplyShadows this.rc 1024 radius)
+	
+	// Hand the shadow to the first night light, whose priority is then above the main light's, and back
+	(Int32 first = T3D.Config.Lights.NightLightFirstSlot)
+	(if (remainder == 1)
+		(this.scene.SetLightShadows first true)
+		(this.scene.SetLightPriority first 200)
+	)
+	(if (remainder == 3)
+		(this.scene.SetLightShadows first false)
+		(this.scene.SetLightPriority first 10)
+	)
+	
+	// Move the orange point light of the orb about
+	(Float32 t = Sys.Maths.I32.ToFloat32 frameIndex)
+	(SpotlightSpec orange)
+	(T3D.Config.Lights.NightLight 4 orange)
+	(orange.position.x = 0.3 + (0.5 * (Sys.Maths.F32.Sin t)))
+	(Int32 orangeSlot = first + 4)
+	(this.scene.SetSpotlight orange orangeSlot)
+	(this.scene.SetLightFogIntensity orangeSlot 0.5)
+	(this.scene.SetLightEnabled orangeSlot this.isNight)
+)
+
+(method LightsScenario.RenderGui (IGui gui) -> :
+)
+
+(factory Headless.NewLightsScenario Headless.IScenario (IEngine engine) :
+	(construct LightsScenario engine)
+)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(SetupFonts)
+	(IdCubeTexture cubeId = SetupMaterials)
+	
+	(IEngine engine (Engine))
+	(ISceneBuilder scene (SceneBuilder))
+	(scene.Clear)
+	(scene.SetSkyBox cubeId)
+	(scene.SetEnvironmentMap cubeId)
+	(SetupCamera)
+	
+	(Int32 capacity = scene.LightCapacity)
+	(Int32 first = T3D.Config.Lights.NightLightFirstSlot)
+	(Int32 count = T3D.Config.Lights.NightLightCount)
+	(Check (capacity >= (first + count)) "The scene does not have a light slot for each night light of T3D.Config.Lights")
+	
+	(IRendererConfig rc (RendererConfig))
+	(rc.SetLightLimit 16)
+	(rc.SetShadowQuality 1024 1 1.0)
+	
+	(IECS ecs (GetECS))
+	(ecs.DeprecateAll)
+	
+	(IWorld world (T3D.NewHeadlessWorld))
+	
+	(AddBottle scene)
+	(AddBloomOrb scene)
+	(AddFloor scene)
+	(AddBrick scene)
+	(AddLight scene world)
+	(AddNightLights scene)
+	
+	(IScenario scenario (Headless.NewLightsScenario engine))
+	(RunScenario engine scenario)
+)

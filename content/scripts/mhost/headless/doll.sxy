@@ -1,0 +1,111 @@
+// headless-frames: 12
+// headless-expect: exit 0
+// headless-expect: frames == N
+// headless-expect: drawCalls > 0
+// headless-expect: bonePalettes > 0
+// headless-expect: meshesCreated >= 4
+// A skinned doll: MarySue of content/models/MarySue.doll.s, as AddDoll in t3d.objects.assorted.sxy builds her, but without TextureDoll, as her textures are not in the content directory, so she is flat coloured.
+// She plays the disco dance of content/models/animation/DiscoDance.anim.s through an animation portfolio, and at the sixth frame crossfades to the second animation, content/models/animation/PracticeFencing.anim.s, so that the bone palettes of both sub models are updated each frame
+
+(' #import (mhost "MHost"))
+
+(' #include
+	"!scripts/mhost/headless/headless.common.sxy"
+	"!scripts/mhost/t3d/t3d_config.sxy"
+	"!scripts/mhost/t3d/objects/t3d.objects.assorted.sxy"
+)
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using Sys.Maths)
+(using Sys.Type)
+
+(using MPlat)
+(using MHost)
+(using MHost.OS)
+
+(using Rococo)
+(using Rococo.Components.Body)
+(using Rococo.Graphics)
+(using Rococo.Entities)
+(using Rococo.ECS)
+
+(using T3D)
+(using T3D.Objects)
+(using Headless)
+
+(class DollScenario
+	(implements Headless.IScenario)
+	(IEngine engine)
+	(Rococo.Dolls.IDollHouse dolls)
+	(ROID bodyId)
+	(ROID faceId)
+	(Vec3 eye)
+)
+
+(method DollScenario.Construct (IEngine engine)(Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(ROID faceId) : 
+	(this.engine = engine)
+	(this.dolls = dolls)
+	(this.bodyId = bodyId)
+	(this.faceId = faceId)
+	(this.eye = 0 0 2.0)
+)
+
+(method DollScenario.Advance (Int32 frameIndex) -> :
+	(PlaceCamera this.eye 0 0)
+	
+	(if (frameIndex == 6)
+		(PlayDancerAnimation this.dolls this.bodyId this.faceId true 0.25)
+	)
+)
+
+(method DollScenario.RenderGui (IGui gui) -> :
+)
+
+(factory Headless.NewDollScenario Headless.IScenario (IEngine engine)(Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(ROID faceId) :
+	(construct DollScenario engine dolls bodyId faceId)
+)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(SetupFonts)
+	(IdCubeTexture cubeId = SetupMaterials)
+	
+	(IEngine engine (Engine))
+	(ISceneBuilder scene (SceneBuilder))
+	(scene.Clear)
+	(scene.SetSkyBox cubeId)
+	(scene.SetEnvironmentMap cubeId)
+	(SetupCamera)
+	
+	(IECS ecs (GetECS))
+	(ecs.DeprecateAll)
+	
+	(IWorld world (T3D.NewHeadlessWorld))
+	(AddFloor scene)
+	(AddLight scene world)
+	
+	// AddDoll of t3d.objects.assorted.sxy without TextureDoll
+	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
+	(Rococo.IdDollModel dollId = (dolls.LoadDoll "!models/MarySue.doll.s"))
+	(DefineDollPortfolio dolls dollId)
+	
+	(Matrix4x4 model = 
+		( 0  1 0 1.0)
+		(-1  0 0 4.2)
+		( 0  0 1 0)
+		( 0  0 0 1)
+	)
+	
+	(ROID bodyId = ecs.NewROID)
+	(ROID faceId = ecs.NewROID)
+	
+	(AddDollSubModel scene dolls dollId "Body" model bodyId)
+	(AddDollSubModel scene dolls dollId "Face" model faceId)
+	(PlayDancerAnimation dolls bodyId faceId false 0.0)
+	(world.SetDancer bodyId faceId)
+	
+	(IScenario scenario (Headless.NewDollScenario engine dolls bodyId faceId))
+	(RunScenario engine scenario)
+)

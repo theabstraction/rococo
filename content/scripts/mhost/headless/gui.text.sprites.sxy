@@ -1,0 +1,120 @@
+// headless-expect: exit 0
+// headless-expect: frames == N
+// headless-expect: guiTriangles > 0
+// headless-expect: spritesAdded > 0
+// headless-expect: spriteBuilds > 0
+// headless-expect: osFonts >= 5
+// headless-expect: textRenders > 0
+// headless-expect: hqTextRenders > 0
+// The 2D user interface: filled rectangles and borders, text in each of the fonts of mhost_startup.sxy (the text is measured with EvalTextSpan too), sprites from content/textures/toolbars drawn at a position, scaled and stretched,
+// and the retained mode GR, built from content/tests/greatsex.test.sexml, with the menu buttons of the GUI overlay as t3d_init.sxy adds. Only assets of the content directory are used
+
+(' #import (mhost "MHost"))
+
+(' #include
+	"!scripts/mhost/headless/headless.common.sxy"
+)
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using Sys.Maths)
+(using Sys.Type)
+
+(using MPlat)
+(using MHost)
+(using MHost.OS)
+
+(using Rococo)
+(using Rococo.Graphics)
+(using Headless)
+
+(class GuiScenario
+	(implements Headless.IScenario)
+	(IEngine engine)
+	(IdSprite nextSprite)
+	(IdSprite saveSprite)
+	(IStringBuilder text)
+)
+
+(method GuiScenario.Construct (IEngine engine) : 
+	(this.engine = engine)
+	(this.nextSprite = (engine.FindSprite "!textures/toolbars/MAT/next.tif"))
+	(this.saveSprite = (engine.FindSprite "!textures/toolbars/save.tif"))
+	(this.text = (Sys.Type.NewParagraphBuilder))
+)
+
+(method GuiScenario.Advance (Int32 frameIndex) -> :
+)
+
+(method GuiScenario.RenderGui (IGui gui) -> :
+	(Vec2 span = gui.GetScreenSpan)
+	(Check (span.x > 0) "The GUI has no width")
+	(Check (span.y > 0) "The GUI has no height")
+	(Int32 nFonts = gui.GetNumberOfFonts)
+	(Check (nFonts > 0) "No fonts were created by SetupFonts")
+	
+	(Rectf panel = 10 10 410 210)
+	(gui.FillRect panel 0xFF404020)
+	(gui.DrawBorder panel 2.0 0xFFFFFFFF 0xFF00FF00 0xFF0000FF 0xFFFF0000)
+	
+	// One line of text in each font
+	(for (Int32 font = 0)(font < nFonts)(font += 1)
+		(Float32 y = 14.0 + (24.0 * (Sys.Maths.I32.ToFloat32 font)))
+		(Float32 yEnd = y + 22.0)
+		(Rectf line = 14 y 400 yEnd)
+		(this.text.Clear)
+		(#build this.text "Font " font ": The quick brown fox")
+		(gui.DrawText line 0 this.text font 0xFFFFFFFF)
+		
+		(Vec2 textSpan)
+		(gui.EvalTextSpan this.text font textSpan)
+		(Check (textSpan.x > 0) "EvalTextSpan gave a zero width")
+	)
+	
+	// Aligned and clipped text
+	(Rectf right = 420 10 820 40)
+	(gui.FillRect right 0xFF204040)
+	(this.text.Clear)
+	(this.text "Right aligned text")
+	(gui.DrawText right (#AlignmentFlagsRight) this.text 1 0xFFFFFF00)
+	
+	(Rectf clipped = 420 50 520 70)
+	(this.text.Clear)
+	(this.text "Clipped to a small rectangle by the clip rectangle")
+	(gui.DrawClippedText clipped 0 this.text 1 0xFFFFFFFF clipped)
+	
+	(Rectf soft = 420 80 820 110)
+	(gui.DrawLeftAligned soft this.text 0 16 0xFF00FFFF 800.0 810.0)
+	
+	// Sprites: positioned, scaled and stretched
+	(Vec2 pos = 430 130)
+	(gui.DrawSprite pos 0 this.nextSprite)
+	(Vec2 scaledPos = 500 130)
+	(gui.DrawScaledColouredSprite scaledPos 0 this.saveSprite 1.0 0xFFFFFFFF 2.0)
+	(Rectf stretch = 600 120 760 200)
+	(gui.StretchSprite stretch this.saveSprite)
+)
+
+(factory Headless.NewGuiScenario Headless.IScenario (IEngine engine) :
+	(construct GuiScenario engine)
+)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(SetupFonts)
+	(IdCubeTexture cubeId = SetupMaterials)
+	(SetupSprites)
+	
+	(IEngine engine (Engine))
+	
+	// The same buttons as t3d_init.sxy
+	(IGuiOverlay overlay (MHost.GuiOverlay))
+	(overlay.ClearMenus)
+	(overlay.AddMenu "TestId" 42 "Scripts.Test")
+	
+	(engine.SetGreatSexOverlay "!tests/greatsex.test.sexml")
+	
+	(IScenario scenario (Headless.NewGuiScenario engine))
+	(RunScenario engine scenario)
+)

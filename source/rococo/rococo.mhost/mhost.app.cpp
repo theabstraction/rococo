@@ -403,6 +403,12 @@ namespace MHost
 			{
 				void OnEvent(LoadFrameException& ex) override
 				{
+					if (Rococo::OS::IsHeadless())
+					{
+						// A modal message box would wait forever for a user that is not there, so end the script with the error
+						Throw(ex.errorCode, "%s: %s", ex.filename, ex.message);
+					}
+
 					Windows::ShowErrorBox(p->os.mainWindow, ex.errorCode, ex.message, ex.filename);
 				}
 

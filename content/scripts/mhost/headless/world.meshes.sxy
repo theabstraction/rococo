@@ -1,0 +1,89 @@
+// headless-expect: exit 0
+// headless-expect: frames == N
+// headless-expect: drawCalls > 0
+// headless-expect: meshesCreated >= 6
+// headless-expect: materialsDefined > 0
+// The meshes and materials of the t3d world: the bottle, the bloom orb, the floor, the bricks, a procedural landscape and a candle, each made by the builders of t3d.objects.assorted.sxy from the materials of
+// content/textures/hv/materials/hi-rez, under the sky box of content/textures/t3d/skybox/YokohamaSmall. The camera orbits the origin. No file outside the content directory is used
+
+(' #import (mhost "MHost"))
+
+(' #include
+	"!scripts/mhost/headless/headless.common.sxy"
+	"!scripts/mhost/t3d/t3d_config.sxy"
+	"!scripts/mhost/t3d/objects/t3d.objects.assorted.sxy"
+)
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using Sys.Maths)
+(using Sys.Type)
+
+(using MPlat)
+(using MHost)
+(using MHost.OS)
+
+(using Rococo)
+(using Rococo.Graphics)
+(using Rococo.Entities)
+(using Rococo.ECS)
+
+(using T3D)
+(using T3D.Objects)
+(using Headless)
+
+(class MeshesScenario
+	(implements Headless.IScenario)
+	(IEngine engine)
+	(Vec3 eye)
+)
+
+(method MeshesScenario.Construct (IEngine engine) : 
+	(this.engine = engine)
+	(this.eye = 0 0 2.0)
+)
+
+(method MeshesScenario.Advance (Int32 frameIndex) -> :
+	(Float32 bearing = Sys.Maths.I32.ToFloat32 frameIndex)
+	(bearing = bearing * 2.0)
+	(PlaceCamera this.eye bearing 0)
+)
+
+(method MeshesScenario.RenderGui (IGui gui) -> :
+)
+
+(factory Headless.NewMeshesScenario Headless.IScenario (IEngine engine) :
+	(construct MeshesScenario engine)
+)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(SetupFonts)
+	(IdCubeTexture cubeId = SetupMaterials)
+	
+	(IEngine engine (Engine))
+	(ISceneBuilder scene (SceneBuilder))
+	(scene.Clear)
+	(scene.SetSkyBox cubeId)
+	(scene.SetEnvironmentMap cubeId)
+	(SetupCamera)
+	
+	(IECS ecs (GetECS))
+	(ecs.DeprecateAll)
+	
+	(IWorld world (T3D.NewHeadlessWorld))
+	
+	(AddBottle scene)
+	(AddBloomOrb scene)
+	(AddFloor scene)
+	(AddBrick scene)
+	(AddLandscape scene)
+	(AddLight scene world)
+	
+	(Vec3 candlePos = 2 3 0)
+	(ROID wickId = (AddCandle scene candlePos))
+	
+	(IScenario scenario (Headless.NewMeshesScenario engine))
+	(RunScenario engine scenario)
+)

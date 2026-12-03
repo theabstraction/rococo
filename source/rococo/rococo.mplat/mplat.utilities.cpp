@@ -77,7 +77,11 @@ public:
 
 	~Utilities()
 	{
-		platform->plumbing.publisher.Unsubscribe(this);
+		// platform is null if the platform failed to start before SetPlatform was called
+		if (platform)
+		{
+			platform->plumbing.publisher.Unsubscribe(this);
+		}
 	}
 
 	Rococo::Graphics::IHQFonts& GetHQFonts()

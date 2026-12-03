@@ -1,0 +1,16 @@
+// headless-expect: exit nonzero
+// headless-expect: output "Could not find bitmap"
+// A script that gives the GR a sheet which refers to sprites that were not loaded. The mhost loader used to show a modal message box for this error, which waits for ever in a headless run. Under -null-renderer it has to end the script with the error and a non-zero exit code
+
+(' #import (mhost "MHost"))
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using MHost)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(IEngine engine (Engine))
+	(engine.SetGreatSexOverlay "!tests/greatsex.test.sexml")
+)

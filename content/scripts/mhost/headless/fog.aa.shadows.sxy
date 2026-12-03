@@ -1,0 +1,133 @@
+// headless-frames: 12
+// headless-expect: exit 0
+// headless-expect: frames == N
+// headless-expect: drawCalls > 0
+// headless-expect: settingsChanges > 20
+// headless-expect: fogOn == 1
+// headless-expect: bloomOn == 1
+// headless-expect: shadowMap == 2048
+// headless-expect: maxLights == 24
+// The volumetric fog, the anti-aliasing and the shadows of IRendererConfig, as t3d configures them with T3D.Config.Fog, T3D.Config.AntiAliasing and T3D.Config.Shadows, under the night lights and the fog grille of AddLight.
+// The anti-aliasing cycles None, FXAA and SMAA each frame, the shadow filter radius cycles 0 to 3, and the fog is switched off and on. Each setting that has a getter is checked after it is set. Only assets of the content directory are used
+
+(' #import (mhost "MHost"))
+
+(' #include
+	"!scripts/mhost/headless/headless.common.sxy"
+	"!scripts/mhost/t3d/t3d_config.sxy"
+	"!scripts/mhost/t3d/objects/t3d.objects.assorted.sxy"
+)
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using Sys.Maths)
+(using Sys.Type)
+
+(using MPlat)
+(using MHost)
+(using MHost.OS)
+
+(using Rococo)
+(using Rococo.Graphics)
+(using Rococo.Entities)
+(using Rococo.ECS)
+
+(using T3D)
+(using T3D.Objects)
+(using Headless)
+
+(class FogScenario
+	(implements Headless.IScenario)
+	(IEngine engine)
+	(ISceneBuilder scene)
+	(IRendererConfig rc)
+	(Vec3 eye)
+)
+
+(method FogScenario.Construct (IEngine engine) : 
+	(this.engine = engine)
+	(this.scene = (SceneBuilder))
+	(this.rc = (RendererConfig))
+	(this.eye = 0 0 2.0)
+)
+
+(method FogScenario.Advance (Int32 frameIndex) -> :
+	(PlaceCamera this.eye 0 0)
+	
+	// None, FXAA, SMAA in turn
+	(Int32 aaIndex = frameIndex - ((frameIndex / 3) * 3))
+	(EAntiAliasingMode mode = .None)
+	(if (aaIndex == 1)
+		(mode = .FXAA)
+	)
+	(if (aaIndex == 2)
+		(mode = .SMAA)
+	)
+	(ApplyAntiAliasing this.rc mode)
+	
+	// The shadow filter radius cycles 0 to 3, with the map size of T3D.Config.Shadows
+	(Int32 radius = frameIndex - ((frameIndex / 4) * 4))
+	(Int32 mapSize = T3D.Config.Shadows.MapSize)
+	(ApplyShadows this.rc mapSize radius)
+	
+	// The fog is off for every fifth frame
+	(Int32 fifth = frameIndex - ((frameIndex / 5) * 5))
+	(if (fifth == 4)
+		(this.rc.SetFogEnabled false)
+		(Check (not this.rc.IsFogEnabled) "SetFogEnabled false did not stick")
+	else
+		(this.rc.SetFogEnabled true)
+		(Check this.rc.IsFogEnabled "SetFogEnabled true did not stick")
+	)
+	
+	// The fog moves with the camera: thicker and thinner, and the dither animated on odd frames
+	(Float32 t = Sys.Maths.I32.ToFloat32 frameIndex)
+	(Float32 density = T3D.Config.Fog.Density)
+	(Float32 falloff = T3D.Config.Fog.HeightFalloff)
+	(Float32 baseHeight = T3D.Config.Fog.BaseHeight)
+	(density = density * (1.0 + (0.25 * (Sys.Maths.F32.Sin t))))
+	(this.rc.SetFogDensity density falloff baseHeight)
+)
+
+(method FogScenario.RenderGui (IGui gui) -> :
+)
+
+(factory Headless.NewFogScenario Headless.IScenario (IEngine engine) :
+	(construct FogScenario engine)
+)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(SetupFonts)
+	(IdCubeTexture cubeId = SetupMaterials)
+	
+	(IEngine engine (Engine))
+	(ISceneBuilder scene (SceneBuilder))
+	(scene.Clear)
+	(scene.SetSkyBox cubeId)
+	(scene.SetEnvironmentMap cubeId)
+	(SetupCamera)
+	
+	(IRendererConfig rc (RendererConfig))
+	(ApplyPostProcess rc)
+	(ApplyFog rc)
+	(rc.SetLightLimit 24)
+	(Check rc.IsBloomEnabled "The bloom should be enabled by ApplyPostProcess")
+	
+	(IECS ecs (GetECS))
+	(ecs.DeprecateAll)
+	
+	(IWorld world (T3D.NewHeadlessWorld))
+	
+	(AddBottle scene)
+	(AddBloomOrb scene)
+	(AddFloor scene)
+	(AddBrick scene)
+	(AddLight scene world)
+	(AddNightLights scene)
+	(SetNight scene rc true)
+	
+	(IScenario scenario (Headless.NewFogScenario engine))
+	(RunScenario engine scenario)
+)

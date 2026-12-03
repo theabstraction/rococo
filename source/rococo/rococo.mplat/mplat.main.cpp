@@ -694,7 +694,10 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 
 	SetWindowTextA(mainWindow->Window(), title);
 
-	AutoFree<IDebuggerWindow> debuggerWindow(CreateDebuggerWindow(mainWindow->Window(), *appControl, *installation));
+	// A null renderer run has no one to drive the debugger window, so the script debugger writes to stdout instead, and never waits for input
+	AutoFree<IDebuggerWindow> debuggerWindow(IsNullRendererSelected(startup) ?
+		GetConsoleAsDebuggerWindow(GetStdoutFormatter(), GetConsoleColourController()) :
+		CreateDebuggerWindow(mainWindow->Window(), *appControl, *installation));
 
 	int32 maxEntities = config->GetInt("mplat.instances.entities.max"_fstring);
 	if (maxEntities <= 0) Throw(0, "Int32 \"mplat.instances.entities.max\" defined in '!scripts/config_mplat.sxy' was not positive");

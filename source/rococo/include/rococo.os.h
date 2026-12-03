@@ -224,6 +224,10 @@ namespace Rococo::OS
 	ROCOCO_API void TripDebugger();
 	ROCOCO_API void PrintDebug(const char* format, ...);	
 	[[nodiscard]] ROCOCO_API bool IsDebugging();
+
+	// A headless run has no one to answer a modal message box, as with the null renderer of mplat. Code that would show a box should end with an error instead. Set by mplat, false by default
+	ROCOCO_API void SetHeadless(bool isHeadless);
+	[[nodiscard]] ROCOCO_API bool IsHeadless();
 	ROCOCO_API void BreakOnThrow(Flags::BreakFlag flag);
 
 	// Merge Flags::BreakFlag to provide the argument to SetBreakPoints

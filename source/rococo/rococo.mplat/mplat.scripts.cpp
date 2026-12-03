@@ -295,6 +295,7 @@ namespace Rococo
 
 		void SetHeadlessScriptErrors(bool isHeadless)
 		{
+			OS::SetHeadless(isHeadless);
 			s_areScriptErrorsHeadless = isHeadless;
 		}
 
@@ -346,9 +347,7 @@ namespace Rococo
 
 					if (AreScriptErrorsHeadless())
 					{
-						// No one is there to drive the debugger loop that Retry enters, so report the error and terminate the script
-						fprintf(stderr, "mplat: script error (headless, terminating): %s\n", fmsg);
-						fflush(stderr);
+						// No one is there to drive the debugger loop that Retry enters. The script debugger of a null renderer run writes the message, the source position and the script call stack to stdout, see InitPlatformAndExecuteMainLoop, so terminate the script
 						return IDE::EScriptExceptionFlow::Terminate;
 					}
 

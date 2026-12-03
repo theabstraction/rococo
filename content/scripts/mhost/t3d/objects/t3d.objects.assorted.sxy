@@ -37,6 +37,8 @@
 	
 	(alias AddBottle T3D.Objects.AddBottle)
 	(alias AddDoll T3D.Objects.AddDoll)
+	(alias AddDollSubModel T3D.Objects.AddDollSubModel)
+	(alias DefineDollPortfolio T3D.Objects.DefineDollPortfolio)
 	(alias AddBrick T3D.Objects.AddBrick)
 	(alias AddLight T3D.Objects.AddLight)
 	(alias AddFloor T3D.Objects.AddFloor)

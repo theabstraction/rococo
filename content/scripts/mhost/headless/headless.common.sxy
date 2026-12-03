@@ -1,0 +1,291 @@
+// Shared by the headless scripts of this directory, which run under mhost -null-renderer -frames:N and use only files of the content directory.
+// A script includes this file, t3d_config.sxy and t3d.objects.assorted.sxy, see the header of world.meshes.sxy.
+// A script makes a class that implements Headless.IScenario, and gives it to Headless.RunScenario, which renders frames until the host shuts down after the frames requested on the command line.
+// Headless.Check throws if a condition is false. A script error ends mhost with a non-zero exit code when the null renderer is selected.
+
+(using Sys)
+(using Sys.Maths)
+(using Sys.Maths.F32)
+(using Sys.Maths.I32)
+(using Sys.Geometry.F32)
+(using Sys.Geometry.Q)
+(using Sys.Geometry.M4x4)
+(using Sys.Type)
+
+(using MPlat)
+(using MHost)
+(using MHost.OS)
+(using MHost.Graphics)
+(using MHost.Geometry)
+
+(using Rococo)
+(using Rococo.Graphics)
+(using Rococo.Audio)
+(using Rococo.Entities)
+(using Rococo.ECS)
+
+(namespace Headless)
+	(alias Check Headless.Check)
+	(alias SetupFonts Headless.SetupFonts)
+	(alias SetupMaterials Headless.SetupMaterials)
+	(alias SetupSprites Headless.SetupSprites)
+	(alias SetupCamera Headless.SetupCamera)
+	(alias PlaceCamera Headless.PlaceCamera)
+	(alias ApplyPostProcess Headless.ApplyPostProcess)
+	(alias ApplyFog Headless.ApplyFog)
+	(alias ApplyAntiAliasing Headless.ApplyAntiAliasing)
+	(alias ApplyShadows Headless.ApplyShadows)
+	(alias SetNight Headless.SetNight)
+	(alias RunScenario Headless.RunScenario)
+
+(interface Headless.IScenario
+	(Advance (Int32 frameIndex) -> )
+	(RenderGui (IGui gui) -> )
+)
+
+(function Check (Bool condition)(IString message) -> :
+	(if (not condition)
+		(Sys.Throw 0 message)
+	)
+)
+
+// The fonts of mhost_startup.sxy, which the GUI and the GR need
+(function SetupFonts -> :
+	(IHQFonts fonts (HQFonts))
+	
+	(fonts.Build (#HQFontMenuFont))
+	(fonts.SetFaceName "Consolas")
+	(fonts.AddRange 32 126)
+	(fonts.SetHeight 16)
+	(fonts.Commit)
+	
+	(fonts.Build (#HQFontEditorFont))
+	(fonts.SetFaceName "Courier New")
+	(fonts.MakeBold)
+	(fonts.AddRange 32 127)
+	(fonts.SetHeight 24)
+	(fonts.Commit)
+
+	(fonts.Build (#HQFontTitleFont))
+	(fonts.SetFaceName "Tahoma")
+	(fonts.AddRange 32 127)
+	(fonts.SetHeight 80)
+	(fonts.Commit)
+	
+	(fonts.Build (#HQFontDebuggerFont))
+	(fonts.SetFaceName "Consolas")
+	(fonts.AddRange 32 127)
+	(fonts.SetHeight 28)
+	(fonts.Commit)
+	
+	(fonts.Build (#HQFontInfoFont))
+	(fonts.SetFaceName "Times New Roman")
+	(fonts.AddRange 32 127)
+	(fonts.SetHeight 28)
+	(fonts.Commit)
+)
+
+// The materials and the sky box of mhost_startup.sxy. The material arrays are in content/textures/hv/materials/hi-rez and the sky box in content/textures/t3d/skybox/YokohamaSmall
+(function SetupMaterials -> (IdCubeTexture cubeId):
+	(IMaterialBuilder mb (Rococo.Graphics.MaterialBuilder))
+	(cubeId = (mb.CreateCubeTexture "!textures/t3d/skybox/YokohamaSmall/" "jpg"))
+	(mb.LoadMaterialArray "!textures/hv/materials/hi-rez/")
+	
+	(Int32 numberOfRocks = (mb.CountMaterialsInCategory (#MaterialCategoryRock)))
+	(Check (numberOfRocks > 0) "No rock materials were defined by content/textures/hv/materials/hi-rez")
+	(Int32 numberOfMarbles = (mb.CountMaterialsInCategory (#MaterialCategoryMarble)))
+	(Check (numberOfMarbles > 0) "No marble materials were defined by content/textures/hv/materials/hi-rez")
+)
+
+// The sprites of t3d_init.sxy, all from content/textures/toolbars
+(function SetupSprites -> :
+	(ISpriteBuilder sprites (SpriteBuilder))
+	// The GR sheets of content/tests refer to this one by name, and the GR custodian needs sprites to be loaded first
+	(sprites.AddSprite "!textures/test/AI-castle.jpg")
+	(sprites.AddEachSpriteInDirectory "!textures/prompts/xbox")
+	(sprites.AddEachSpriteInDirectory "!textures/prompts/keyboard")
+	(sprites.AddEachSpriteInDirectory "!textures/toolbars")
+	(sprites.AddEachSpriteInDirectory "!textures/toolbars/MAT")
+	(sprites.AddEachSpriteInDirectory "!textures/toolbars/3rd-party/www.aha-soft.com")
+	(sprites.LoadAllSprites)
+)
+
+(function SetupCamera -> :
+	(ICamera camera (Camera))
+	(camera.SetRHProjection 60 0.1 1000.0)
+)
+
+// The same rotation as GetWorldToCameraQuat in t3d.sxy. A bearing of 0 looks along +Y, an elevation of 0 along the horizon
+(function PlaceCamera (Vec3 position)(Float32 bearing)(Float32 elevation) -> :
+	(Degrees invElevation = -90 - elevation)
+	
+	(Quat invElevationQ)
+	(Sys.Geometry.Q.GetRotationQuat invElevation 1 0 0 invElevationQ)
+	
+	(Degrees thetaXY = bearing)
+	
+	(Quat invBearingQ)
+	(Sys.Geometry.Q.GetRotationQuat thetaXY 0 0 1 invBearingQ)
+	
+	(Quat q = invBearingQ * invElevationQ)
+	
+	(ICamera camera (Camera))
+	(camera.SetPosition position)
+	(camera.SetOrientation q)
+)
+
+// The exposure, bloom and tonemap of T3D.Config.PostProcess in t3d_config.sxy
+(function ApplyPostProcess (IRendererConfig rc) -> :
+	(Float32 exposure = T3D.Config.PostProcess.Exposure)
+	(Float32 strength = T3D.Config.PostProcess.BloomStrength)
+	(Float32 threshold = T3D.Config.PostProcess.BloomThreshold)
+	(Float32 softKnee = T3D.Config.PostProcess.BloomSoftKnee)
+	(Float32 radius = T3D.Config.PostProcess.BloomRadius)
+	(Int32 levels = T3D.Config.PostProcess.BloomLevels)
+	(ETonemapOperator tonemap = T3D.Config.PostProcess.Tonemap)
+	
+	(rc.SetExposure exposure)
+	(rc.SetBloom strength threshold softKnee)
+	(rc.SetBloomShape radius levels)
+	(rc.SetTonemap tonemap)
+	(rc.SetBloomEnabled true)
+	(Check rc.IsBloomEnabled "SetBloomEnabled true did not stick")
+)
+
+// The volumetric fog of T3D.Config.Fog in t3d_config.sxy, switched on
+(function ApplyFog (IRendererConfig rc) -> :
+	(Float32 density = T3D.Config.Fog.Density)
+	(Float32 heightFalloff = T3D.Config.Fog.HeightFalloff)
+	(Float32 baseHeight = T3D.Config.Fog.BaseHeight)
+	(rc.SetFogDensity density heightFalloff baseHeight)
+	
+	(Float32 red = T3D.Config.Fog.ScatteringRed)
+	(Float32 green = T3D.Config.Fog.ScatteringGreen)
+	(Float32 blue = T3D.Config.Fog.ScatteringBlue)
+	(Float32 anisotropy = T3D.Config.Fog.Anisotropy)
+	(rc.SetFogScattering red green blue anisotropy)
+	
+	(Int32 steps = T3D.Config.Fog.Steps)
+	(Float32 maxDistance = T3D.Config.Fog.MaxDistance)
+	(Int32 downscale = T3D.Config.Fog.Downscale)
+	(rc.SetFogQuality steps maxDistance downscale)
+	
+	(Bool isBlurEnabled = T3D.Config.Fog.IsBlurEnabled)
+	(Int32 blurRadius = T3D.Config.Fog.BlurRadius)
+	(Bool isNoiseAnimated = T3D.Config.Fog.IsNoiseAnimated)
+	(rc.SetFogFilter isBlurEnabled blurRadius isNoiseAnimated)
+	
+	(Float32 mainLight = T3D.Config.Fog.MainLightIntensity)
+	(Float32 otherLights = T3D.Config.Fog.OtherLightIntensity)
+	(Float32 ambient = T3D.Config.Fog.AmbientIntensity)
+	(rc.SetFogLightIntensity mainLight otherLights ambient)
+	
+	(rc.SetFogEnabled true)
+	(Check rc.IsFogEnabled "SetFogEnabled true did not stick")
+)
+
+// The anti-aliasing quality of T3D.Config.AntiAliasing in t3d_config.sxy, with the mode given
+(function ApplyAntiAliasing (IRendererConfig rc)(EAntiAliasingMode mode) -> :
+	(Float32 smaaEdgeThreshold = T3D.Config.AntiAliasing.SMAAEdgeThreshold)
+	(Float32 smaaLocalContrast = T3D.Config.AntiAliasing.SMAALocalContrastFactor)
+	(Int32 smaaSearchSteps = T3D.Config.AntiAliasing.SMAAMaxSearchSteps)
+	(rc.SetSMAAQuality smaaEdgeThreshold smaaLocalContrast smaaSearchSteps)
+	
+	(Float32 fxaaSubpixel = T3D.Config.AntiAliasing.FXAASubpixel)
+	(Float32 fxaaEdgeThreshold = T3D.Config.AntiAliasing.FXAAEdgeThreshold)
+	(Float32 fxaaEdgeThresholdMin = T3D.Config.AntiAliasing.FXAAEdgeThresholdMin)
+	(rc.SetFXAAQuality fxaaSubpixel fxaaEdgeThreshold fxaaEdgeThresholdMin)
+	
+	(rc.SetAntiAliasing mode)
+)
+
+// The normal offset and bias of T3D.Config.Shadows in t3d_config.sxy, with the shadow map size and filter radius given
+(function ApplyShadows (IRendererConfig rc)(Int32 mapSize)(Int32 filterRadius) -> :
+	(Float32 normalOffset = T3D.Config.Shadows.NormalOffset)
+	(rc.SetShadowQuality mapSize filterRadius normalOffset)
+	
+	(Int32 depthBias = T3D.Config.Shadows.DepthBias)
+	(Float32 slopeScaledBias = T3D.Config.Shadows.SlopeScaledBias)
+	(Float32 depthBiasClamp = T3D.Config.Shadows.DepthBiasClamp)
+	(rc.SetShadowBias depthBias slopeScaledBias depthBiasClamp)
+)
+
+// Switches the night lights that AddNightLights put in the slots of T3D.Config.Lights on or off, and the sky and environment lighting with them, as World.SetNight does in t3d_world.sxy
+(function SetNight (ISceneBuilder scene)(IRendererConfig rc)(Bool isNight) -> :
+	(Int32 first = T3D.Config.Lights.NightLightFirstSlot)
+	(Int32 count = T3D.Config.Lights.NightLightCount)
+	(Int32 capacity = scene.LightCapacity)
+	
+	(for (Int32 i = 0)(i < count)(i += 1)
+		(Int32 slot = first + i)
+		(if ((slot > 0) and (slot < capacity))
+			(scene.SetLightEnabled slot isNight)
+		)
+	)
+	
+	(if isNight
+		(Float32 sky = T3D.Config.Lights.NightSkyScale)
+		(Float32 ambient = T3D.Config.Lights.NightAmbientScale)
+		(Float32 reflection = T3D.Config.Lights.NightReflectionScale)
+		(rc.SetSkyLighting sky ambient reflection)
+	else
+		(rc.SetSkyLighting 1.0 1.0 1.0)
+	)
+)
+
+// The world of the headless scripts. It is what T3D.IWorld needs for the object builders of t3d.objects.assorted.sxy, without the camera, the input, the config and the doll textures of World in t3d_world.sxy
+(namespace T3D)
+(using T3D)
+
+(class HeadlessWorld (defines T3D.IWorld)
+	(ROID dancerBodyId)
+	(ROID dancerFaceId)
+	(Bool hasDancer)
+	(IWorldBuilder wb)
+)
+
+(method HeadlessWorld.Construct : 
+	(this.hasDancer = false)
+	(this.wb = (WorldBuilder))
+)
+
+(method HeadlessWorld.SetDancer (ROID bodyId)(ROID faceId)-> :
+	(this.dancerBodyId = bodyId)
+	(this.dancerFaceId = faceId)
+	(this.hasDancer = true)
+)
+
+(method HeadlessWorld.HasDancer -> (Bool hasDancer) :
+	(hasDancer = this.hasDancer)
+)
+
+(method HeadlessWorld.SnapToLandscape (Vec3 pos)(Float32 altitude)-> :
+	(TriangleScan scan)
+	(Float32 height = this.wb.GetHeightAt pos.x pos.y scan)
+	(if (scan.id != 0)
+		(pos.z = height + altitude)
+	)
+)
+
+(factory T3D.NewHeadlessWorld T3D.IWorld : (construct HeadlessWorld))
+
+(namespace Headless)
+(using Headless)
+
+// Renders frames until the host shuts down, that is after the number of frames of -frames:N, calling the scenario before each one
+(function RunScenario (IEngine engine)(IScenario scenario) -> :
+	(Int32 frameIndex = 0)
+	(while engine.IsRunning
+		(scenario.Advance frameIndex)
+		
+		(GuiPopulator populator =
+			(closure (IGui gui) -> : 
+				(scenario.RenderGui gui)
+			)
+		)
+		
+		(engine.Render populator)
+		(engine.YieldForSystemMessages 1)
+		(frameIndex += 1)
+	)
+)

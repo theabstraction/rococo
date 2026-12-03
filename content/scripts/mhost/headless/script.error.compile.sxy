@@ -1,0 +1,17 @@
+// headless-expect: exit nonzero
+// headless-expect: output "NoSuchHeadlessFunction"
+// headless-expect: output "Specimen: (Line "
+// A script that calls a function that does not exist, a compile error found when Main is compiled. The host has to print the error with its source position and exit non-zero, never waiting for input
+
+(' #import (mhost "MHost"))
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using MHost)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(IEngine engine (Engine))
+	(NoSuchHeadlessFunction engine)
+)

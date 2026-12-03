@@ -948,7 +948,7 @@ namespace Rococo
 	{
 		Rococo::IInstallationManagerSupervisor* CreateIMS(IO::IInstallation& installation);
 
-		// Headless runs (the null renderer) cannot use the interactive script debugger, so script errors terminate the script and go to stderr
+		// Headless runs (the null renderer) cannot use the interactive script debugger, so script errors terminate the script, and the message, source position and script call stack go to the stdout debugger of InitPlatformAndExecuteMainLoop
 		void SetHeadlessScriptErrors(bool isHeadless);
 		bool AreScriptErrorsHeadless();
 

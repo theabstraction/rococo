@@ -1352,6 +1352,18 @@ namespace Rococo::OS
 		return IsDebuggerPresent() ? true : false;
 	}
 
+	static bool s_isHeadless = false;
+
+	ROCOCO_API void SetHeadless(bool isHeadless)
+	{
+		s_isHeadless = isHeadless;
+	}
+
+	ROCOCO_API bool IsHeadless()
+	{
+		return s_isHeadless;
+	}
+
 	// Bounded memory is one VirtualAlloc reservation, rounded up to the allocation granularity (64K):
 	//   [lower guard: 1 page, reserved][usable: nBytes rounded up to whole pages, committed read/write][upper guard: rest of the reservation, reserved]
 	// Reserved but uncommitted pages fault on any access (EXCEPTION_ACCESS_VIOLATION), so they act as PAGE_NOACCESS guards.
