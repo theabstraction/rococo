@@ -18,11 +18,6 @@ namespace Rococo // declarations herein are to help intellisense do its job.
 {
 	struct IKeyboard;	
 
-	namespace GUI
-	{
-		struct IPaneBuilder;
-	}
-
 	namespace Configuration
 	{
 		struct IConfig;
@@ -156,11 +151,6 @@ Rococo::Graphics::IShaderOptionsConfig* FactoryConstructRococoGraphicsShaderOpti
 Rococo::Entities::IMobiles* FactoryConstructRococoEntitiesMobiles(Rococo::Entities::IMobiles* m)
 {
    return m;
-}
-
-Rococo::GUI::IPaneBuilder* FactoryConstructRococoGUIPaneBuilder(Rococo::GUI::IPaneBuilder* pb)
-{
-   return pb;
 }
 
 Rococo::Entities::IParticleSystem* FactoryConstructRococoEntitiesParticleSystem(Rococo::Platform* platform)

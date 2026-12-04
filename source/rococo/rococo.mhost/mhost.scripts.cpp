@@ -96,7 +96,6 @@ namespace MHost
 		AddNativeCallSecurityFromMHostPackage(args, "MHost.Native");
 		AddNativeCallSecurityFromMHostPackage(args, "MPlat.Native");
 		AddNativeCallSecurityFromMHostPackage(args, "Rococo.Native");
-		AddNativeCallSecurityFromMHostPackage(args, "Rococo.GUI.Native");
 		AddNativeCallSecurityFromMHostPackage(args, "Rococo.ECS.Native");
 		AddNativeCallSecurityFromMHostPackage(args, "Rococo.Audio.Native");
 		AddNativeCallSecurityFromMHostPackage(args, "Rococo.Configuration.Native");

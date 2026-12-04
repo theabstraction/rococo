@@ -29,7 +29,6 @@
 #include <sexy.script.h>
 
 #include <mplat.to.app.events.inl>
-#include "mplat.panel.base.h"
 #include "mplat.components.h"
 #include "mplat.editor.h"
 
@@ -62,9 +61,7 @@ namespace Rococo
 {
 	namespace MPlatImpl
 	{
-		GUI::IPaneContainer* CreatePaneContainer(Platform& platform);
-		IMathsVenue& GetOSVenue();
-		IGuiStackSupervisor* CreateGui(IPublisher& publisher, ISourceCache& cache, IRenderer& renderer, IUtilities& utils);
+		IGuiStackSupervisor* CreateGui();
 	}
 }
 
@@ -101,113 +98,6 @@ namespace Rococo
 		IMeshBuilderSupervisor* CreateMeshBuilder(IRenderer& renderer);
 	}
 }
-
-struct PlatformTabs: IObserver, IUIElement, public IMathsVenue
-{
-	Platform& platform;
-	IMathsVenue* venue = nullptr;
-
-	PlatformTabs(Platform& _platform):
-		platform(_platform)
-	{
-		platform.plumbing.publisher.Subscribe(this, evUIPopulate);
-	}
-
-	~PlatformTabs()
-	{
-		platform.plumbing.publisher.Unsubscribe(this);
-	}
-
-
-	virtual void ShowVenue(IMathsVisitor& visitor)
-	{
-		platform.graphics.renderer.ShowWindowVenue(visitor);
-	}
-
-	void OnEvent(Event& ev) override
-	{
-		auto& pop = As<UIPopulate>(ev);
-
-		venue = nullptr;
-
-		if (Eq(pop.name, "overlay.window"))
-		{
-			pop.renderElement = this;
-			venue = this;
-		}
-		else if (Eq(pop.name, "overlay.renderer"))
-		{
-			pop.renderElement = this;
-			venue = platform.graphics.renderer.Venue();
-		}
-		else if (Eq(pop.name, "overlay.camera"))
-		{
-			pop.renderElement = this;
-			venue = &platform.graphics.camera.Venue();
-		}
-		else if (Eq(pop.name, "overlay.textures"))
-		{
-			pop.renderElement = this;
-			venue = platform.graphics.renderer.TextureVenue();
-		}
-		else if (Eq(pop.name, "overlay.meshes"))
-		{
-			pop.renderElement = this;
-			venue = platform.graphics.meshes.Venue();
-		}
-		else if (Eq(pop.name, "overlay.os"))
-		{
-			pop.renderElement = this;
-			venue = &GetOSVenue();
-		}
-		else if (Eq(pop.name, "overlay.cache"))
-		{
-			pop.renderElement = this;
-			venue = platform.scripts.sourceCache.Venue();
-		}
-		else if (Eq(pop.name, "overlay.performance"))
-		{
-			pop.renderElement = this;
-			venue = platform.plumbing.utilities.Venue();
-		}
-		else
-		{
-		}
-	}
-
-	bool OnKeyboardEvent(const KeyboardEventEx& key)  override
-	{
-		return platform.misc.mathsVisitor.AppendKeyboardEvent(key);
-	}
-
-	void OnRawMouseEvent(const MouseEvent& me) override
-	{
-		platform.misc.mathsVisitor.AppendMouseEvent(me);
-	}
-
-	void OnMouseMove(Vec2i, Vec2i, int)  override
-	{
-
-	}
-
-	void OnMouseLClick(Vec2i cursorPos, bool clickedDown) override
-	{
-		if (!clickedDown) platform.misc.mathsVisitor.SelectAtPos(cursorPos);
-	}
-
-	void OnMouseRClick(Vec2i, bool)  override
-	{
-
-	}
-
-	void Render(IGuiRenderContext& rc, const GuiRect& absRect)  override
-	{
-		platform.misc.mathsVisitor.Clear();
-		if (venue) venue->ShowVenue(platform.misc.mathsVisitor);
-		platform.misc.mathsVisitor.Render(rc, absRect, 4);
-	}
-
-};
 
 HINSTANCE g_Instance = nullptr;
 cstr g_largeIcon = nullptr;
@@ -747,8 +637,7 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 	AutoFree<Entities::IParticleSystemSupervisor> particles = Entities::CreateParticleSystem(mainWindow->Renderer());
 	AutoFree<Graphics::IRendererConfigSupervisor> rendererConfig = Graphics::CreateRendererConfig(mainWindow->Renderer());
 	AutoFree<IUtilitiesSupervisor> utilities = CreateUtilities(*installation, mainWindow->Renderer());
-	AutoFree<IMathsVisitorSupervisor> mathsVisitor = CreateMathsVisitor(*utilities, *publisher);
-	AutoFree<IGuiStackSupervisor> gui = CreateGui(*publisher, *sourceCache, mainWindow->Renderer(), *utilities);
+	AutoFree<IGuiStackSupervisor> gui = CreateGui();
 	AutoFree<Graphics::IMessagingSupervisor> messaging = Graphics::CreateMessaging();
 
 	Tesselators tesselators{ *rimTesselator, *rodTesselator };
@@ -771,41 +660,6 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 
 	AutoFree<Rococo::MPEditor::IMPEditorSupervisor> editor = Rococo::MPEditor::CreateMPlatEditor(*GR);
 
-	struct PanelCompilationHandlerProxy : IScriptCompilationEventHandler, IDesignator<IScriptCompilationEventHandler>, IScriptEnumerator
-	{
-		IScriptCompilationEventHandler* target = nullptr;
-		void OnInitSexyScript(ScriptCompileArgs& args) override
-		{
-			if (target) target->OnInitSexyScript(args);
-		}
-
-		void OnAddedMainModuleBeforePartialCompile(ScriptCompileArgs&) override
-		{
-		}
-
-		IScriptEnumerator* ImplicitIncludes() override
-		{
-			return this;
-		}
-
-		size_t Count() const override
-		{
-			IScriptEnumerator* inner = target ? target->ImplicitIncludes() : nullptr;
-			return inner ? inner->Count() : 0;
-		}
-
-		cstr ResourceName(size_t index) const override
-		{
-			IScriptEnumerator* inner = target ? target->ImplicitIncludes() : nullptr;
-			return inner ? inner->ResourceName(index) : nullptr;
-		}
-
-		void Designate(IScriptCompilationEventHandler* object)
-		{
-			target = object;
-		}
-	} panelCompilationHandler;
-
 	AutoFree<ISubsystemsSupervisor> subsystems = CreateSubsystemMonitor();
 
 	Platform platform
@@ -817,7 +671,7 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 		{ *os, *installation, *ims, *appControl, mainWindow->Window(), title, *mainWindow },
 
 		// Platform scripting
-		{ panelCompilationHandler, panelCompilationHandler, *sourceCache, *debuggerWindow, *ssFactory },
+		{ *sourceCache, *debuggerWindow, *ssFactory },
 
 		// Plaform hardware
 		{ *keyboard, *audio, *xbox360stick },
@@ -843,7 +697,6 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 
 		// Platform miscellaneous interfaces
 		{
-			*mathsVisitor,
 			*subsystems
 		},
 
@@ -857,8 +710,6 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 	gui->PostConstruct(&platform);
 	utilities->SetPlatform(platform);
 	messaging->PostCreate(platform);
-
-	PlatformTabs tabs(platform);
 
 	PerformSanityTests();
 

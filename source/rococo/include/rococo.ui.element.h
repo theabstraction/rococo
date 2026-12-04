@@ -26,9 +26,4 @@ namespace Rococo
 		virtual void Render(Graphics::IGuiRenderContext& rc, const GuiRect& absRect) = 0;
 	};
 
-	struct UIPopulate : public Rococo::Events::EventArgs
-	{
-		IUIElement* renderElement;
-		cstr name;
-	};
 }

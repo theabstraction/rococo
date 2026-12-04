@@ -108,6 +108,7 @@
 	(construct ProxyIRigBuilder pObject)
 )
 
+(namespace Rococo)
 
 (interface Rococo.IKeyboard
 	(ClearActions  -> )

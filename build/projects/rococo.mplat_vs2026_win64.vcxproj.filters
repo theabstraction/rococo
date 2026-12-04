@@ -11,7 +11,6 @@
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.entities.mobiles.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.entities.particles.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.entities.rigs.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.file.browser.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.geometry.octree.loose.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.geometry.quadtree.loose.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.camera.cpp" />
@@ -33,25 +32,12 @@
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.hqfonts.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.keyboard.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.main.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.maths.visitor.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.monitors.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.os.win32.venue.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.overlay.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.pane.array-box.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.pane.base.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.pane.context-menu.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.pane.enumlist.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.pane.label.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.pane.radiobutton.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.pane.scrollbar.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.pane.slider.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.pane.tab.container.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.pane.textoutput.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.renderer.config.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.scripts.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.sexml.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.subsystems.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.test.app.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.tests.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.utilities.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.world.builder.cpp" />
@@ -160,49 +146,7 @@
     <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.Graphics.SampleMethod.sxh.h">
       <Filter>code-gen</Filter>
     </ClInclude>
-    <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.GUI.IArrayBox.sxh.h">
-      <Filter>code-gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.GUI.IContextMenuPane.sxh.h">
-      <Filter>code-gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.GUI.IEnumListPane.sxh.h">
-      <Filter>code-gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.GUI.IFramePane.sxh.h">
-      <Filter>code-gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.GUI.ILabelPane.sxh.h">
-      <Filter>code-gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.GUI.IPane.sxh.h">
-      <Filter>code-gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.GUI.IPaneBuilder.sxh.h">
-      <Filter>code-gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.GUI.IPaneContainer.sxh.h">
-      <Filter>code-gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.GUI.IRadioButton.sxh.h">
-      <Filter>code-gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.GUI.IScroller.sxh.h">
-      <Filter>code-gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.GUI.ISlider.sxh.h">
-      <Filter>code-gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.GUI.ITabContainer.sxh.h">
-      <Filter>code-gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.GUI.ITextOutputPane.sxh.h">
-      <Filter>code-gen</Filter>
-    </ClInclude>
     <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.IArchive.sxh.h">
-      <Filter>code-gen</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.IContextMenu.sxh.h">
       <Filter>code-gen</Filter>
     </ClInclude>
     <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.IInstallationManager.sxh.h">
@@ -239,7 +183,6 @@
     <ClInclude Include="..\..\source\rococo\rococo.mplat\mplat.components.h" />
     <ClInclude Include="..\..\source\rococo\rococo.mplat\mplat.editor.h" />
     <ClInclude Include="..\..\source\rococo\rococo.mplat\mplat.landscapes.h" />
-    <ClInclude Include="..\..\source\rococo\rococo.mplat\mplat.panel.base.h" />
   </ItemGroup>
   <ItemGroup>
     <CustomBuild Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.sxh">

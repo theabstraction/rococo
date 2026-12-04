@@ -4,51 +4,16 @@
 #include <rococo.hashtable.h>
 #include <rococo.ringbuffer.h>
 #include <rococo.time.h>
-#include <rococo.ui.h>
-#include <mplat/mplat.events.h>
 #include <vector>
+#include <stdarg.h>
 
 using namespace Rococo;
-using namespace Rococo::Events;
 using namespace Rococo::Strings;
-using namespace Rococo::Events;
 using namespace Rococo::Graphics;
 
-namespace Rococo
+// The platform's log funnel. It keeps the messages and file errors logged while no listener is set, and draws them in RenderLog
+class GuiStack : public IGuiStackSupervisor
 {
-	namespace MPlatImpl
-	{
-		IPaneBuilderSupervisor* CreateDebuggingOverlay(Platform& platform);
-		IPaneBuilderSupervisor* CreateScriptedPanel(Platform& platform, cstr filename, IScriptCompilationEventHandler* onCompile, IScriptEnumerator* implicitIncludes);
-	}
-}
-
-class GuiStack : public IGuiStackSupervisor, public IObserver
-{
-	struct PanelDesc
-	{
-		IPaneSupervisor* panel;
-		bool isModal;
-	};
-	std::vector<PanelDesc> panels;
-
-	struct CommandHandler
-	{
-		HString helpString;
-		ICommandHandler* handler;
-		FN_OnCommand method;
-	};
-
-	IPublisher& publisher;
-	ISourceCache& sourceCache;
-	IRenderer& renderer;
-	IUtilities& utilities;
-
-	stringmap<CommandHandler> handlers;
-	stringmap<IUIElement*> renderElements;
-
-	IKeyboardSink* keyboardSink = nullptr;
-
 	struct Message
 	{
 		char text[128];
@@ -65,20 +30,9 @@ class GuiStack : public IGuiStackSupervisor, public IObserver
 public:
 	Platform* platform = nullptr; // initialized in PostContruct
 
-	GuiStack(IPublisher& _publisher, ISourceCache& _sourceCache, IRenderer& _renderer, IUtilities& _utilities) :
-		publisher(_publisher),
-		sourceCache(_sourceCache),
-		renderer(_renderer),
-		utilities(_utilities),
+	GuiStack() :
 		messageLog(3)
 	{
-		publisher.Subscribe(this, evUIInvoke);
-		publisher.Subscribe(this, evUIPopulate);
-	}
-
-	~GuiStack()
-	{
-		publisher.Unsubscribe(this);
 	}
 
 	void PostConstruct(Platform* platform) override
@@ -89,24 +43,6 @@ public:
 	void Free() override
 	{
 		delete this;
-	}
-
-	int Count() const override
-	{
-		return (int32) panels.size();
-	}
-
-	void AttachKeyboardSink(IKeyboardSink* ks) override
-	{
-		keyboardSink = ks;
-	}
-
-	void DetachKeyboardSink(IKeyboardSink* ks) override
-	{
-		if (ks == keyboardSink)
-		{
-			keyboardSink = nullptr;
-		}
 	}
 
 	IGuiLogListener* logListener = nullptr;
@@ -187,179 +123,6 @@ public:
 		messages.push_back(message);
 	}
 
-	bool HighFrameRateImproves() const override
-	{
-		return !scrollingMessages.empty();
-	}
-
-	IKeyboardSink* CurrentKeyboardSink() override
-	{
-		return keyboardSink;
-	}
-
-	bool overwriting = false;
-
-	bool IsOverwriting() const  override
-	{
-		return overwriting;
-	}
-
-	void ToggleOverwriteMode() override
-	{
-		overwriting = !overwriting;
-	}
-
-	void AppendEvent(const MouseEvent& me) override
-	{
-		platform->graphics.renderer.GuiResources().SetSysCursor(EWindowCursor_Default);
-
-		if (panels.empty())
-		{
-			DirectMouseEvent dme(me);
-			publisher.Publish(dme, evUIMouseEvent);
-			if (dme.consumed) return;
-		}
-
-		for (auto i = panels.rbegin(); i != panels.rend(); ++i)
-		{
-			if (IsPointInRect(me.cursorPos, i->panel->ClientRect()))
-			{
-				i->panel->AppendEvent(me, { 0,0 });
-
-				if (i->isModal)
-				{
-					break;
-				}
-			}
-		}
-	}
-
-	bool AppendEvent(const KeyboardEventEx& ke) override
-	{
-		if (keyboardSink && keyboardSink->OnKeyboardEvent(ke))
-		{
-			return true;
-		}
-
-		if (ke.VKey == Rococo::IO::VirtualKeys::VKCode_INSERT && ke.IsUp())
-		{
-			ToggleOverwriteMode();
-		}
-
-		GuiMetrics metrics;
-		renderer.GetGuiMetrics(metrics);
-
-		for (auto i = panels.rbegin(); i != panels.rend(); ++i)
-		{
-			if (IsPointInRect(metrics.cursorPosition, i->panel->ClientRect()))
-			{
-				if (i->panel->AppendEvent(ke, metrics.cursorPosition, { 0,0 }))
-				{
-					return true;
-				}
-			}
-		}
-
-		return false;
-	}
-
-	void OnEvent(Event& ev) override
-	{
-		if (ev == evUIInvoke)
-		{
-			auto& ui = As<UIInvoke>(ev);
-
-			// The command consists of a directive separated from its arguments by a space
-			char directive[256];
-			const char* p = ui.command;
-			for (int i = 0; i < 256; ++i)
-			{
-				if (p[i] == 0 || p[i] == ' ')
-				{
-					directive[i] = 0;
-					break;
-				}
-				else
-				{
-					directive[i] = p[i];
-				}
-			}
-
-			directive[255] = 0;
-
-			auto i = handlers.find(directive);
-			if (i != handlers.end())
-			{
-				FN_OnCommand method = i->second.method;
-				ICommandHandler* obj = i->second.handler;
-				method(obj, ui.command);
-			}
-			else
-			{
-				Throw(0, "Unhandled UIInvoke handler for \"%s\". Review the REGISTER_UI_EVENT_HANDLER(...) sections in code", directive);
-			}
-		}
-		else if (ev == evUIPopulate)
-		{
-			auto& pop = As<UIPopulate>(ev);
-
-			if (pop.renderElement == nullptr)
-			{
-				auto i = renderElements.find(pop.name);
-				if (i != renderElements.end())
-				{
-					pop.renderElement = i->second;
-				}
-				else
-				{
-					// Unhandled population event;
-				}
-			}
-		}
-	}
-
-	void RegisterPopulator(cstr name, IUIElement* renderElement) override
-	{
-		renderElements[name] = renderElement;
-	}
-
-	void UnregisterPopulator(IUIElement* renderElement) override
-	{
-		auto i = renderElements.begin();
-		while (i != renderElements.end())
-		{
-			if (i->second == renderElement)
-			{
-				i = renderElements.erase(i);
-			}
-			else
-			{
-				i++;
-			}
-		}
-	}
-
-	void RegisterEventHandler(ICommandHandler* handler, FN_OnCommand method, cstr cmd, cstr helpString) override
-	{
-		handlers[cmd] = { HString(helpString == nullptr ? "" : helpString), handler, method };
-	}
-
-	void UnregisterEventHandler(ICommandHandler* handler)
-	{
-		auto i = handlers.begin();
-		while (i != handlers.end())
-		{
-			if (i->second.handler == handler)
-			{
-				i = handlers.erase(i);
-			}
-			else
-			{
-				i++;
-			}
-		}
-	}
-
 	enum { MessageHeightPixels = 32 };
 
 	bool HasRoomForMessage(const GuiRect& logRect) const
@@ -425,66 +188,20 @@ public:
 		}
 	}
 
-	void Render(IGuiRenderContext& grc) override
+	void RenderLog(IGuiRenderContext& grc) override
 	{
-		GuiMetrics metrics;
-		grc.Renderer().GetGuiMetrics(metrics);
-
-		if (metrics.screenSpan != lastSpan)
-		{
-			lastSpan = metrics.screenSpan;
-			GuiRect screenRect{ 0, 0, lastSpan.x, lastSpan.y };
-
-			for (auto& p : panels)
-			{
-				p.panel->SetRect(screenRect);
-			}
-		}
-
-		if (lastSpan.x == 0 || lastSpan.y == 0) return;
-
-		RenderPanels(grc);
-		RenderScrollingLog(grc);
-		RenderFileErrors(grc);
-	}
-
-	void RenderPanels(IGuiRenderContext& grc)
-	{
-		if (panels.empty())
+		if (logListener)
 		{
 			return;
 		}
 
-		Modality modality;
-		modality.isUnderModal = false;
+		GuiMetrics metrics;
+		grc.Renderer().GetGuiMetrics(metrics);
 
-		for (size_t i = 0; i < panels.size() - 1; ++i)
-		{
-			auto& p = panels[i];
-			auto& rect = p.panel->ClientRect();
-			modality.isModal = p.isModal;
-			modality.isTop = false;
-			modality.isUnderModal = false;
+		if (metrics.screenSpan.x == 0 || metrics.screenSpan.y == 0) return;
 
-			for (size_t j = i + 1; j < panels.size(); ++j)
-			{
-				if (panels[j].isModal)
-				{
-					modality.isUnderModal = true;
-					break;
-				}
-			}
-
-			p.panel->Render(grc, { rect.left, rect.top }, modality);
-		}
-
-		auto& p = panels.back();
-		auto& rect = p.panel->ClientRect();
-
-		modality.isUnderModal = false;
-		modality.isTop = true;
-		modality.isModal = p.isModal;
-		p.panel->Render(grc, { rect.left, rect.top }, modality);
+		RenderScrollingLog(grc);
+		RenderFileErrors(grc);
 	}
 
 	void RenderFileErrors(IGuiRenderContext& grc)
@@ -568,49 +285,15 @@ public:
 
 		ScrollMessages(logRect);
 	}
-
-	Vec2i lastSpan = { 0,0 };
-
-	void PushTop(IPaneSupervisor* panel, bool isModal) override
-	{
-		panels.push_back({ panel,isModal });
-
-		GuiRect screenRect{ 0, 0, lastSpan.x, lastSpan.y };
-		panel->SetRect(screenRect);
-	}
-
-	IPaneSupervisor* Pop() override
-	{
-		if (panels.empty()) Throw(0, "GuiStack: panels empty, nothing to pop");
-
-		auto* p = panels.back().panel;
-		panels.pop_back();
-		return p;
-	}
-
-	IPaneSupervisor* Top() override
-	{
-		return panels.empty() ? nullptr : panels.back().panel;
-	}
-
-	IPaneBuilderSupervisor* BindPanelToScript(cstr scriptName, IScriptCompilationEventHandler* onCompile, IScriptEnumerator* implicitIncludes) override
-	{
-		return Rococo::MPlatImpl::CreateScriptedPanel(*platform, scriptName, onCompile, implicitIncludes);
-	}
-
-	IPaneBuilderSupervisor* GuiStack::CreateDebuggingOverlay()
-	{
-		return Rococo::MPlatImpl::CreateDebuggingOverlay(*platform);
-	}
 };
 
 namespace Rococo
 {
 	namespace MPlatImpl
 	{
-		IGuiStackSupervisor* CreateGui(IPublisher& publisher, ISourceCache& cache, IRenderer& renderer, IUtilities& utils)
+		IGuiStackSupervisor* CreateGui()
 		{
-			return new GuiStack(publisher, cache, renderer, utils);
+			return new GuiStack();
 		}
 	}
 }

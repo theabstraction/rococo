@@ -13,7 +13,6 @@
 
 #include <rococo.hashtable.h>
 #include <rococo.variable.editor.h>
-#include <rococo.file.browser.h>
 #include <rococo.sexy.api.h>
 #include <rococo.time.h>
 #include <rococo.io.h>
@@ -34,7 +33,6 @@ static auto evFileUpdated = "OnFileUpdated"_event;
 
 namespace Rococo::MPlatImpl
 {
-	GUI::IScrollbar* CreateScrollbar(bool _isVertical);
 	// Note - implicityIncludes is NULL, MPlat defaults are used, which may conflict with security.
 	void RunEnvironmentScriptImpl(ScriptPerformanceStats& stats, Platform& platform, IScriptEnumerator* implicitIncludes, IScriptCompilationEventHandler& _onScriptEvent, const char* name, bool addPlatform, bool shutdownOnFail, bool trace, int32 id, Strings::IStringPopulator* onScriptCrash, StringBuilder* declarationBuilder);
 }
@@ -60,10 +58,7 @@ public:
 
 class Utilities :
 	public IUtilitiesSupervisor,
-	public IMathsVenue,
-	public IObserver,
-	public Browser::IBrowserFileChangeNotification,
-	public IContextMenuEvents
+	public IMathsVenue
 {
 	IO::IInstallation& installation;
 	IRenderer& renderer;
@@ -73,15 +68,6 @@ class Utilities :
 public:
 	Utilities(IO::IInstallation& _installation, IRenderer& _renderer) : installation(_installation), renderer(_renderer)
 	{
-	}
-
-	~Utilities()
-	{
-		// platform is null if the platform failed to start before SetPlatform was called
-		if (platform)
-		{
-			platform->plumbing.publisher.Unsubscribe(this);
-		}
 	}
 
 	Rococo::Graphics::IHQFonts& GetHQFonts()
@@ -99,7 +85,6 @@ public:
 		this->platform = &platform;
 		textTesselator = Graphics::CreateTextTesselator(platform);
 		hqFonts = Graphics::CreateHQFonts(platform.graphics.renderer.GuiResources().HQFontsResources());
-		platform.plumbing.publisher.Subscribe(this, evUIInvoke);
 	}
 
 	void ShowBusy(bool enable, cstr title, cstr messageFormat, ...)
@@ -113,21 +98,6 @@ public:
 		SafeVFormat(busy.pingPath.buf, busy.pingPath.CAPACITY, messageFormat, args);
 		platform->plumbing.publisher.Publish(busy, Rococo::Events::evBusy);
 	}
-
-	void OnEvent(Event& ev) override
-	{
-		auto& args = As<UIInvoke>(ev);
-		if (Eq(args.command, "file.browswer.ui.select"))
-		{
-			OnBrowserSelect();
-		}
-		else if (Eq(args.command, "file.browswer.ui.cancel"))
-		{
-			OnBrowserCancel();
-		}
-	}
-
-	GUI::IScrollbar* CreateScrollbar(bool _isVertical) override;
 
 	Graphics::ITextTesselator& GetTextTesselator() override
 	{
@@ -401,111 +371,6 @@ public:
 		}
 	}
 
-	AutoFree<IMPlatFileBrowser> browser;
-	AutoFree<IPaneBuilderSupervisor> browsingPane;
-
-	void BrowseFiles(IBrowserRulesFactory& factory, IScriptCompilationEventHandler* onCompile)  override
-	{
-		if (!browser)
-		{
-			browser = CreateMPlatFileBrowser(platform->plumbing.publisher, platform->os.installation, platform->graphics.gui, platform->hardware.keyboard, *this);
-		}
-
-		if (!browsingPane)
-		{
-			browsingPane = platform->graphics.gui.BindPanelToScript(factory.GetPanePingPath(), onCompile, nullptr);
-		}
-
-		browser->Engage(factory);
-
-		platform->graphics.gui.PushTop(browsingPane->Supervisor(), true);
-	}
-
-	void OnFileSelect(const U32FilePath& path, bool doubleClick)
-	{
-		UNUSED(path);
-		if (doubleClick)
-		{
-			OnBrowserSelect();
-		}
-	}
-
-	void OnBrowserSelect()
-	{
-		auto* old = platform->graphics.gui.Pop();
-
-		// Assume the top is a file browser
-		if (browser->Select())
-		{
-			browser = nullptr;
-			browsingPane = nullptr;
-		}
-		else
-		{
-			platform->graphics.gui.PushTop(old, true);
-		}
-	}
-
-	void OnBrowserCancel()
-	{
-		// Assume the top is a file browser
-		platform->graphics.gui.Pop();
-		browser = nullptr;
-		browsingPane = nullptr;
-	}
-
-	AutoFree<IPaneBuilderSupervisor> contextMenuPane;
-	AutoFree<IContextMenuSupervisor> contextMenu;
-
-	EventIdRef evGetPopupRef = "mplat.default.contextmenu"_event;
-
-	IContextMenuSupervisor& GetContextMenu()
-	{
-		if (!contextMenu)
-		{
-			contextMenu = MPlatImpl::CreateContextMenu(platform->plumbing.publisher, *this);
-		}
-
-		return *contextMenu;
-	}
-
-	void CloseContextMenu()
-	{
-		if (platform->graphics.gui.Top() == contextMenuPane->Supervisor())
-		{
-			platform->graphics.gui.Pop();
-		}
-		else
-		{
-			Throw(0, "Expecting context menu to be the top level of the gui stack");
-		}
-	}
-
-	/* IContextMenuEvent::OnItemSelected */
-	void OnItemSelected(IContextMenuSupervisor&) override
-	{
-		CloseContextMenu();
-	}
-
-	/* IContextMenuEvent::OnClickOutsideControls */
-	void OnClickOutsideControls(IContextMenuSupervisor&) override
-	{
-		CloseContextMenu();
-	}
-
-	IContextMenu& PopupContextMenu(IScriptCompilationEventHandler& onCompile)
-	{
-		IContextMenuSupervisor& cm = GetContextMenu();
-
-		if (!contextMenuPane)
-		{
-			contextMenuPane = platform->graphics.gui.BindPanelToScript("!scripts/panels/panel.context-menu.sxy", &onCompile, nullptr);
-		}
-
-		platform->graphics.gui.PushTop(contextMenuPane->Supervisor(), true);
-
-		return cm;
-	}
 };
 
 namespace Rococo
@@ -517,9 +382,4 @@ namespace Rococo
 			return new Utilities(installation, renderer);
 		}
 	}
-}
-
-GUI::IScrollbar* Utilities::CreateScrollbar(bool _isVertical)
-{
-	return Rococo::MPlatImpl::CreateScrollbar(_isVertical);
 }

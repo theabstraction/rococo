@@ -250,24 +250,9 @@ namespace Rococo
 
 	IConfigSupervisor* CreateConfig();
 
-	ROCOCO_INTERFACE IMathsVisitorSupervisor : public IMathsVisitor
-	{
-		 virtual bool AppendKeyboardEvent(const KeyboardEvent & key) = 0;
-		 virtual void AppendMouseEvent(const MouseEvent& ev) = 0;
-
-		 virtual void CancelSelect() = 0;
-		 virtual void SelectAtPos(Vec2i pos) = 0;
-
-		 virtual void Render(Graphics::IGuiRenderContext& grc, const GuiRect& absRect, int padding) = 0;
-
-		 virtual void Free() = 0;
-	};
-
 	struct IUtilities;
 	struct IKeyboardSupervisor;
 	struct ScriptCompileArgs;
-
-	IMathsVisitorSupervisor* CreateMathsVisitor(IUtilities& utilities, Events::IPublisher& publisher);
 
 	void Run_MPLat_EnvironmentScript(Platform& platform, IScriptCompilationEventHandler& _onScriptEvent, const char* name, bool addPlatform);
 
@@ -421,58 +406,6 @@ namespace Rococo
 
 	struct Platform;
 
-	struct MPlatColourScheme
-	{
-		RGBAb topLeft;
-		RGBAb bottomRight;
-		RGBAb topLeftEdge;
-		RGBAb bottomRightEdge;
-		RGBAb fontColour;
-
-		RGBAb hi_topLeft;
-		RGBAb hi_bottomRight;
-		RGBAb hi_topLeftEdge;
-		RGBAb hi_bottomRightEdge;
-		RGBAb hi_fontColour;
-	};
-
-	struct Modality
-	{
-		bool isTop;
-		bool isModal;
-		bool isUnderModal;
-	};
-
-	struct KeyboardEventEx;
-
-	struct IPaneSupervisor : virtual GUI::IPane
-	{
-		virtual bool AppendEvent(const KeyboardEventEx& me, const Vec2i& focusPoint, const Vec2i& absTopLeft) = 0;
-		virtual void AppendEvent(const MouseEvent& me, const Vec2i& absTopLeft) = 0;
-
-		virtual const GuiRect& ClientRect() const = 0;
-		virtual void SetScheme(const MPlatColourScheme& scheme) = 0;
-		virtual const MPlatColourScheme& Scheme() const = 0;
-
-		virtual IPaneSupervisor* operator[](int index) = 0;
-		virtual int Children() const = 0;
-
-		virtual void AddChild(IPaneSupervisor* child) = 0;
-		virtual void RemoveChild(IPaneSupervisor* child) = 0;
-		virtual void FreeAllChildren() = 0;
-
-		virtual void Free() = 0;
-		virtual void Render(Graphics::IGuiRenderContext& grc, const Vec2i& topLeft, const Modality& modality) = 0;
-		virtual void SetParent(IPaneSupervisor* parent) = 0;
-	};
-
-	struct IPaneBuilderSupervisor : public GUI::IPaneBuilder
-	{
-		virtual void Free() = 0;
-		virtual void Render(Graphics::IGuiRenderContext& grc, const Vec2i& topLeft, const Modality& modality) = 0;
-		virtual IPaneSupervisor* Supervisor() = 0;
-	};
-
 	struct PopulateTabsEvent : Events::EventArgs
 	{
 		struct TabRef
@@ -487,32 +420,6 @@ namespace Rococo
 		cstr populatorName;
 	};
 
-	// Published as "tabs.selected" by a tab container whose populator name is set, whenever its selected tab changes, whether by the mouse, the keyboard, a new tab list or a SelectTabEvent.
-	// The strings are valid for the duration of the call
-	struct TabSelectedEvent : Events::EventArgs
-	{
-		cstr populatorName; // The populator name of the container, as published in PopulateTabsEvent
-		cstr tabPopulator; // The populator of the selected tab, as published in PopulateTabsEvent::TabRef
-		int32 tabIndex;
-	};
-
-	// Post or publish as "tabs.select" to select the tab with the given populator in the tab container with the given populator name.
-	// Nothing happens if there is no such tab. If the selection changes the container publishes a TabSelectedEvent
-	struct SelectTabEvent : Events::EventArgs
-	{
-		cstr populatorName;
-		cstr tabPopulator;
-	};
-
-	struct ICommandHandler
-	{
-
-	};
-
-	typedef void(*FN_OnCommand)(ICommandHandler* context, cstr command);
-
-	struct IKeyboardSink;
-
 	// Receives the messages and file errors that the GUI stack would otherwise show in its own log, so that an application can show them with another GUI.
 	// The methods are called on the thread that logged, so an implementation that is not thread safe has to queue what it is given
 	struct IGuiLogListener
@@ -522,46 +429,19 @@ namespace Rococo
 		virtual void OnFileErrorsCleared(cstr file) = 0;
 	};
 
+	// The log funnel of the platform: the messages and file errors that mplat, scripts and applications log.
+	// While no listener is set the platform keeps them, and RenderLog draws them
 	struct IGUIStack
 	{
-		virtual void AppendEvent(const MouseEvent& me) = 0;
-		// Returns true if some UI control consumed the keyboard event
-		virtual bool AppendEvent(const KeyboardEventEx& ke) = 0;
-		virtual void AttachKeyboardSink(IKeyboardSink* ks) = 0;
-		virtual void DetachKeyboardSink(IKeyboardSink* ks) = 0;
-		virtual bool IsOverwriting() const = 0;
 		virtual void LogMessage(const char* format, ...) = 0;
 		virtual void ClearFileError(cstr file) = 0;
 		virtual void ShowFileError(cstr file, cstr message) = 0;
-		virtual void ToggleOverwriteMode() = 0;
-		// Returns true if the gui believes a high frame rate improves the user experience
-		virtual bool HighFrameRateImproves() const = 0;
-		virtual IKeyboardSink* CurrentKeyboardSink() = 0;
 
-		/*
-		*	N.B if the onCompile parameter is supplied then some of the mplat.sxh interfaces
-		*   are added that may be useful in panel generation. A application can also add native
-		*   interfaces and functions using the onCompile implementation
-		*/
-		virtual IPaneBuilderSupervisor* BindPanelToScript(cstr scriptName, IScriptCompilationEventHandler* onCompile, IScriptEnumerator* implicitIncludes) = 0;
-		virtual void Render(Graphics::IGuiRenderContext& grc) = 0;
-		virtual void PushTop(IPaneSupervisor* panel, bool isModal) = 0;
-		virtual IPaneSupervisor* Pop() = 0;
-		virtual IPaneSupervisor* Top() = 0;
-		virtual void RegisterEventHandler(ICommandHandler* context, FN_OnCommand method, cstr cmd, cstr helpString = nullptr) = 0;
-		virtual void UnregisterEventHandler(ICommandHandler* handler) = 0;
-		virtual void RegisterPopulator(cstr name, IUIElement* renderElement) = 0;
-		virtual void UnregisterPopulator(IUIElement* renderElement) = 0;
-		// Number of panes in the stack
-		virtual int32 Count() const = 0;
-
-		// While a listener is set, LogMessage, ShowFileError and ClearFileError go to it and the GUI stack no longer draws them. Pass nullptr to restore the stack's own log. The listener is not owned
+		// While a listener is set, LogMessage, ShowFileError and ClearFileError go to it and RenderLog draws nothing. Pass nullptr to restore the platform's own log. The listener is not owned
 		virtual void SetLogListener(IGuiLogListener* listener) = 0;
 
-		template<class T> inline void UnregisterEventHandler(T* handler)
-		{
-			UnregisterEventHandler(reinterpret_cast<ICommandHandler*>(handler));
-		}
+		// Draws the scrolling log and the file errors kept while no listener was set. An application without a listener calls it after drawing its own GUI
+		virtual void RenderLog(Graphics::IGuiRenderContext& grc) = 0;
 	};
 
 	ROCOCO_INTERFACE IGuiStackSupervisor : public IGUIStack
@@ -591,60 +471,8 @@ namespace Rococo
 		crwstr shortName;
 	};
 
-	namespace Events
-	{
-		struct ScrollEvent;
-	}
-
-	struct IMPlatFileBrowser;
-
-	namespace GUI
-	{
-		ROCOCO_INTERFACE IScrollbar
-		{
-			virtual void GetScrollState(Events::ScrollEvent & s) = 0;
-			virtual void SetScrollState(const Events::ScrollEvent& s) = 0;
-
-			virtual bool AppendEvent(const KeyboardEvent& k, Events::ScrollEvent& updateStatus) = 0;
-			virtual bool AppendEvent(const MouseEvent& me, const Vec2i& absTopLeft, Events::ScrollEvent& updateStatus) = 0;
-			virtual void Free() = 0;
-			virtual void Render(Graphics::IGuiRenderContext& grc, const GuiRect& absRect, const Modality& modality, RGBAb hilightColour, RGBAb baseColour, RGBAb hi_sliderCol, RGBAb sliderCol, RGBAb hilightEdge, RGBAb baseEdge, IEventCallback<Events::ScrollEvent>& populator, const Events::EventIdRef& populationEventId) = 0;
-		};
-	}
-
-	ROCOCO_INTERFACE IBrowserRules
-	{
-		virtual void GetRoot(U32FilePath& path) const = 0;
-		virtual cstr GetLastError() const = 0;
-		virtual void GetInitialFilename(U32FilePath& path) const = 0;
-		virtual void GetCaption(char* caption, size_t capacity) = 0;
-		virtual bool Select(const U32FilePath & browserSelection) = 0;
-		virtual void Free() = 0;
-	};
-
-	ROCOCO_INTERFACE IBrowserRulesFactory
-	{
-		virtual IBrowserRules * CreateRules() = 0;
-		virtual cstr GetPanePingPath() const = 0;
-	};
-
-	ROCOCO_INTERFACE IContextMenuSupervisor : public IContextMenu
-	{
-		virtual void AppendEvent(const KeyboardEvent& me) = 0;
-		virtual void AppendEvent(const MouseEvent & me) = 0;
-		virtual void Render(Graphics::IGuiRenderContext & grc) = 0;
-		virtual void Free() = 0;
-	};
-
-	ROCOCO_INTERFACE IContextMenuEvents
-	{
-		virtual void OnClickOutsideControls(IContextMenuSupervisor& menu) = 0;
-		virtual void OnItemSelected(IContextMenuSupervisor & menu) = 0;
-	};
-
 	namespace MPlatImpl
 	{
-		IContextMenuSupervisor* CreateContextMenu(Events::IPublisher& publisher, IContextMenuEvents& eventHandler);
 		void ValidateSafePathToWrite(IO::IInstallation& installation, Rococo::Script::IPublicScriptSystem& ss, cstr pathname);
 		void ValidateSafePathToRead(IO::IInstallation& installation, Rococo::Script::IPublicScriptSystem& ss, cstr pathname);
 	}
@@ -653,7 +481,6 @@ namespace Rococo
 	ROCOCO_INTERFACE IUtilities
 	{
 		virtual void AddSubtitle(cstr subtitle) = 0;
-		virtual GUI::IScrollbar* CreateScrollbar(bool _isVertical) = 0;
 		virtual void EnumerateFiles(IEventCallback<crwstr>& cb, cstr pingPathDirectory) = 0;
 		virtual Graphics::ITextTesselator& GetTextTesselator() = 0;
 		virtual bool GetSaveLocation(Windows::IWindow& parent, SaveDesc& sd) = 0;
@@ -672,10 +499,7 @@ namespace Rococo
 		virtual IVariableEditor* CreateVariableEditor(Windows::IWindow& parent, const Vec2i& span, int32 labelWidth, cstr appQueryName, cstr defaultTab, cstr defaultTooltip, IVariableEditorEventHandler* eventHandler = nullptr, const Vec2i* topLeft = nullptr) = 0;
 		virtual fstring ToShortString(Graphics::MaterialCategory value) const = 0;
 		virtual IMathsVenue* Venue() = 0;
-		virtual void BrowseFiles(IBrowserRulesFactory& factory, IScriptCompilationEventHandler* onCompile) = 0;
 		virtual void ShowBusy(bool enable, cstr title, cstr messageFormat, ...) = 0;
-		virtual IContextMenuSupervisor& GetContextMenu() = 0;
-		virtual IContextMenu& PopupContextMenu(IScriptCompilationEventHandler& onCompile) = 0;
 		virtual Rococo::Graphics::IHQFonts& GetHQFonts() = 0;
 	};
 
@@ -880,10 +704,6 @@ namespace Rococo
 
 	struct PlatformScripts
 	{
-		IDesignator<IScriptCompilationEventHandler>& panelCompilationDesignator;
-
-		IScriptCompilationEventHandler& panelCompilationHandler;
-
 		// Script source cache
 		ISourceCache& sourceCache;
 
@@ -943,7 +763,6 @@ namespace Rococo
 
 	struct PlatformMisc
 	{	
-		IMathsVisitorSupervisor& mathsVisitor;
 		ISubsystems& subSystems;
 	};
 
@@ -961,33 +780,6 @@ namespace Rococo
 		Tesselators& tesselators;		
 	};
 
-	namespace Events
-	{
-		struct ScrollEvent : public Events::EventArgs
-		{
-			int32 logicalMinValue;
-			int32 logicalMaxValue;
-			int32 logicalValue;
-			int32 logicalPageSize;
-			int32 rowSize; // Value delta for right clicks and mouse wheel events
-			boolean32 fromScrollbar;
-		};
-	}
-
-	ROCOCO_INTERFACE IMPlatFileBrowser
-	{
-		// Select returns false if the path is an invalid selection, otherwise triggers selection events
-		virtual bool Select() = 0;
-		virtual void Engage(IBrowserRulesFactory& factory) = 0;
-		virtual void Free() = 0;
-	};
-
-	namespace Browser
-	{
-		struct IBrowserFileChangeNotification;
-	}
-
-	IMPlatFileBrowser* CreateMPlatFileBrowser(Events::IPublisher& publisher, IO::IInstallation& installation, IGUIStack& gui, IKeyboardSupervisor& keyboard, Browser::IBrowserFileChangeNotification& onChange);
 }
 
 namespace Rococo
@@ -1034,23 +826,6 @@ namespace Rococo
 		);
 	}
 }
-
-#define REGISTER_UI_EVENT_HANDLER(guistack, instance, classname, methodname, cmd, helpString)  \
-{                                                                                          \
-   using namespace Rococo;                                                                 \
-   IGUIStack& g = guistack;                                                                \
-   ICommandHandler* handler = reinterpret_cast<ICommandHandler*>(instance);                \
-   struct ANON                                                                             \
-   {                                                                                       \
-      static void OnCommand(ICommandHandler *obj, cstr commandText)                        \
-      {                                                                                    \
-         auto* pInstance = reinterpret_cast<classname*>(obj);                              \
-         pInstance->methodname(commandText);                                               \
-      }                                                                                    \
-   };                                                                                      \
-   g.RegisterEventHandler(handler, ANON::OnCommand, cmd, helpString);                      \
-}
-        
 
 namespace Rococo::Entities
 {

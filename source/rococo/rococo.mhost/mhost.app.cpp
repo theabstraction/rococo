@@ -50,9 +50,6 @@ namespace MHost
 	Rococo::Reflection::IReflectionTarget& GetTestTarget();
 	void RegisterMHostPackage(ScriptCompileArgs& args, IPackage* package);
 
-	auto evPopulateBusyCategoryId = "busy.category"_event;
-	auto evPopulateBusyResourceId = "busy.resource"_event;
-
 	void RunMHostEnvironmentScript(Platform& platform, IEngineSupervisor* engine, IGuiOverlaySupervisor* guiOverlay, cstr name, bool releaseAfterUse, bool trace, IPackage& package, Strings::IStringPopulator* onScriptCrash, StringBuilder* declarationBuilder);
 
 	namespace UI
@@ -113,7 +110,7 @@ namespace MHost
 				platform.graphics.GR_Custodian.Render(grc, platform.graphics.GR);
 			}
 
-			platform.graphics.gui.Render(grc);
+			platform.graphics.gui.RenderLog(grc);
 		}
 
 		void RenderObjects(IRenderContext& rc, EShadowCasterFilter filter)  override
@@ -132,9 +129,12 @@ namespace MHost
 		}
 	};
 
+	// Presented while the app is busy loading resources: the clear colour, with the busy category and resource drawn at the left of the screen
 	struct EmptyScene : public IScene
 	{
-		EmptyScene()
+		const Rococo::Events::BusyEvent* busy;
+
+		EmptyScene(const Rococo::Events::BusyEvent* _busy = nullptr): busy(_busy)
 		{
 		}
 
@@ -154,8 +154,20 @@ namespace MHost
 		{
 		}
 
-		void RenderGui(IGuiRenderContext&)  override
+		void RenderGui(IGuiRenderContext& grc)  override
 		{
+			if (!busy)
+			{
+				return;
+			}
+
+			GuiMetrics metrics;
+			grc.Renderer().GetGuiMetrics(metrics);
+
+			enum { BUSY_FONT_HEIGHT = 24 };
+			int32 y = metrics.screenSpan.y / 2;
+			Rococo::Graphics::RenderVerticalCentredText(grc, busy->message ? busy->message : "", RGBAb(255, 255, 255), BUSY_FONT_HEIGHT, { 16, y - BUSY_FONT_HEIGHT });
+			Rococo::Graphics::RenderVerticalCentredText(grc, busy->pingPath.buf, RGBAb(192, 192, 192), BUSY_FONT_HEIGHT, { 16, y + BUSY_FONT_HEIGHT });
 		}
 
 		ID_CUBE_TEXTURE GetEnvironmentMap() const override
@@ -183,26 +195,6 @@ namespace MHost
 		}
 	};
 
-	struct PanelCompileOptions : Rococo::IScriptCompilationEventHandler
-	{
-		IPackage* package = nullptr;
-
-		void OnInitSexyScript(ScriptCompileArgs& args) override
-		{
-			RegisterMHostPackage(args, package);
-			AddMHostNativeCallSecurity(args);
-		}
-
-		void OnAddedMainModuleBeforePartialCompile(ScriptCompileArgs&) override
-		{
-		}
-
-		IScriptEnumerator* ImplicitIncludes() override
-		{
-			return Rococo::NoImplicitIncludes();
-		}
-	};
-
 	class App : 
 		public IDirectApp, 
 		public IEventCallback<FileModifiedArgs>,
@@ -216,10 +208,6 @@ namespace MHost
 	{
 		Platform& platform;
 		IDirectAppControl& control;
-		PanelCompileOptions panelCompileOptions;
-
-		AutoFree<IPaneBuilderSupervisor> busyPanel;
-
 		AppSceneManager sceneManager;
 
 		HString mainScript;
@@ -262,51 +250,11 @@ namespace MHost
 			}
 		}
 
-		// Busy event handler responds to resource loading and renders progress panel
+		// Busy event handler responds to resource loading and presents a frame with the progress text
 		void OnBusy(const Rococo::Events::BusyEvent& be)
 		{
-			struct BusyEventCapture : public IObserver
-			{
-				IPublisher& publisher;
-				const Rococo::Events::BusyEvent& be;
-				BusyEventCapture(IPublisher& _publisher, const Rococo::Events::BusyEvent& _be) : 
-					publisher(_publisher), be(_be)
-				{
-					publisher.Subscribe(this, evPopulateBusyCategoryId);
-					publisher.Subscribe(this, evPopulateBusyResourceId);
-				}
-
-				~BusyEventCapture()
-				{
-					publisher.Unsubscribe(this);
-				}
-
-				void OnEvent(Event& ev) override
-				{
-					if (ev == evPopulateBusyCategoryId)
-					{
-						auto& te = As<TextOutputEvent>(ev);
-						if (te.isGetting)
-						{
-							CopyString(te.text, sizeof(te.text), be.message);
-						}
-					}
-					else if (ev == evPopulateBusyResourceId)
-					{
-						auto& te = As<TextOutputEvent>(ev);
-						if (te.isGetting)
-						{
-							CopyString(te.text, sizeof(te.text), be.pingPath.buf);
-						}
-					}
-				}
-			} ec(platform.plumbing.publisher, be);
-
-			platform.graphics.gui.PushTop(busyPanel->Supervisor(), true);
-
-			EmptyScene emptyScene;
-			platform.graphics.renderer.RenderToBackBufferAndPresent(emptyScene);
-			platform.graphics.gui.Pop();
+			EmptyScene busyScene(&be);
+			platform.graphics.renderer.RenderToBackBufferAndPresent(busyScene);
 		}
 
 		void SetRunningScriptContext(IPublicScriptSystem* ss)
@@ -321,18 +269,8 @@ namespace MHost
 				auto& be = As <Rococo::Events::BusyEvent>(ev);
 				if (be.isNowBusy)
 				{
-					if (platform.graphics.gui.Top() != busyPanel->Supervisor())
-					{
-						OnBusy(be);
-					}
+					OnBusy(be);
 				}
-			}
-			else if (ev == evPopulateBusyCategoryId)
-			{
-			}
-
-			else if (ev == evPopulateBusyResourceId)
-			{
 			}
 		}
 
@@ -351,8 +289,6 @@ namespace MHost
 		App(Platform& _platform, IDirectAppControl& _control, const AppArgs& args) :
 			platform(_platform), control(_control), sceneManager(_platform)
 		{
-			busyPanel = platform.graphics.gui.BindPanelToScript("!scripts/panel.opening.sxy", nullptr, Rococo::NoImplicitIncludes());
-
 			platform.plumbing.publisher.Subscribe(this, Rococo::Events::evBusy);
 
 			this->mainScript = args.mainScript;
@@ -361,9 +297,6 @@ namespace MHost
 			platform.os.installation.ConvertPingPathToSysPath("!packages/mhost_1000.sxyz", sysPathMHost);
 			this->packageMHost = OpenZipPackage(sysPathMHost, "mhost");
 			platform.scripts.sourceCache.AddPackage(packageMHost);
-			panelCompileOptions.package = packageMHost;
-
-			platform.scripts.panelCompilationDesignator.Designate(&panelCompileOptions);
 
 			if (*GetAssetOverridePath())
 			{
