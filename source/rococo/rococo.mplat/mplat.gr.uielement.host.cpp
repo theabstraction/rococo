@@ -81,9 +81,19 @@ namespace
 			me.uButtons.data.buttonData = (uint16)(int16)ce.wheelDelta;
 			me.cursorPos = ce.position;
 
-			Vec2i delta = hasLastCursorPos ? ce.position - lastCursorPos : Vec2i{ 0, 0 };
-			me.dx = delta.x;
-			me.dy = delta.y;
+			// Prefer the raw deltas of the mouse event being routed, since the cursor may be pinned while hidden, as in mouse look
+			const MouseEvent* source = custodian.CurrentMouseEvent();
+			if (source)
+			{
+				me.dx = source->dx;
+				me.dy = source->dy;
+			}
+			else
+			{
+				Vec2i delta = hasLastCursorPos ? ce.position - lastCursorPos : Vec2i{ 0, 0 };
+				me.dx = delta.x;
+				me.dy = delta.y;
+			}
 
 			me.contextFlags.isCtrlHeld = ce.context.isCtrlHeld ? 1 : 0;
 			me.contextFlags.isShiftHeld = ce.context.isShiftHeld ? 1 : 0;

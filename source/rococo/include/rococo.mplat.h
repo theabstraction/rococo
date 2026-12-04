@@ -788,6 +788,9 @@ namespace Rococo
 
 			// Creates a foreign host widget under the parent, and an adapter that hands the host's rendering and input to an IUIElement. The caller owns the adapter
 			[[nodiscard]] virtual IMPlatUIElementHost* CreateUIElementHost(IGRWidget& parent) = 0;
+
+			// The mouse event that RouteMouseEvent is routing, or nullptr outside of RouteMouseEvent. It carries the raw movement deltas, which GR cursor events lack
+			[[nodiscard]] virtual const MouseEvent* CurrentMouseEvent() = 0;
 		};
 
 		// Drives an IUIElement, such as a map view, from a GR foreign host widget, so that the element is drawn and gets input as part of a GR frame.

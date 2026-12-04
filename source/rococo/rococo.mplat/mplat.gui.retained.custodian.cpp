@@ -801,6 +801,15 @@ namespace ANON
 			static_assert(sizeof GRCursorClick == sizeof uint16);
 
 			history.clear();
+
+			// Exposed to foreign content through CurrentMouseEvent for the duration of the routing
+			struct CurrentMouseEventScope
+			{
+				const MouseEvent*& current;
+				CurrentMouseEventScope(const MouseEvent*& _current, const MouseEvent& me) : current(_current) { current = &me; }
+				~CurrentMouseEventScope() { current = nullptr; }
+			} scope(currentMouseEvent, me);
+
 			if (me.uButtons.data.buttonFlags != 0)
 			{
 				GRCursorEvent cursorEvent{ *this, me.cursorPos, eventCount, *(GRCursorClick*)&me.uButtons.data.buttonFlags, EGRCursorIcon::Unspecified, (int)(int16) me.uButtons.data.buttonData, context };
@@ -837,6 +846,13 @@ namespace ANON
 		IGuiRenderContext* CurrentRenderContext() override
 		{
 			return renderer.rc;
+		}
+
+		const MouseEvent* currentMouseEvent = nullptr;
+
+		const MouseEvent* CurrentMouseEvent() override
+		{
+			return currentMouseEvent;
 		}
 
 		IMPlatUIElementHost* CreateUIElementHost(IGRWidget& parent) override
