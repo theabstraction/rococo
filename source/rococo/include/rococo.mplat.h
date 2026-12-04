@@ -768,8 +768,12 @@ namespace Rococo
 	{
 		struct IGRSystem;
 		struct IGRCustodian;
+		struct IGRWidget;
+		struct IGRWidgetForeignHost;
 		struct GRKeyContextFlags;
 		enum class EGREventRouting;
+
+		struct IMPlatUIElementHost;
 
 		struct IMPlatGuiCustodianSupervisor
 		{
@@ -777,6 +781,26 @@ namespace Rococo
 			virtual void Render(Graphics::IGuiRenderContext& rc, IGRSystem& gr) = 0;
 			virtual EGREventRouting RouteKeyboardEvent(const KeyboardEventEx& key, IGRSystem& gr) = 0;
 			virtual void RouteMouseEvent(const MouseEvent& me, const GRKeyContextFlags& context, IGRSystem& gr) = 0;
+			virtual void Free() = 0;
+
+			// The render context of the Render call in progress, or nullptr outside of Render
+			[[nodiscard]] virtual Graphics::IGuiRenderContext* CurrentRenderContext() = 0;
+
+			// Creates a foreign host widget under the parent, and an adapter that hands the host's rendering and input to an IUIElement. The caller owns the adapter
+			[[nodiscard]] virtual IMPlatUIElementHost* CreateUIElementHost(IGRWidget& parent) = 0;
+		};
+
+		// Drives an IUIElement, such as a map view, from a GR foreign host widget, so that the element is drawn and gets input as part of a GR frame.
+		// Made by IMPlatGuiCustodianSupervisor::CreateUIElementHost. GR owns the host widget, the creator owns the adapter. The element must outlive its binding: unbind it with SetElement(nullptr) before it is freed
+		struct IMPlatUIElementHost
+		{
+			// The host widget, or nullptr once GR has deleted it
+			[[nodiscard]] virtual IGRWidgetForeignHost* Host() = 0;
+
+			// Binds the element, or unbinds it with nullptr. The adapter does not own the element
+			virtual void SetElement(IUIElement* element) = 0;
+			[[nodiscard]] virtual IUIElement* Element() = 0;
+
 			virtual void Free() = 0;
 		};
 	}

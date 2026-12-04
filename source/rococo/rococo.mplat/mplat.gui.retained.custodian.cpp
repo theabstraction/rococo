@@ -34,6 +34,9 @@ namespace Rococo::Gui
 	{
 		return ID_FONT{ static_cast<int>(id) };
 	}
+
+	// mplat.gr.uielement.host.cpp
+	IMPlatUIElementHost* CreateMPlatUIElementHost(IGRWidget& parent, IMPlatGuiCustodianSupervisor& custodian);
 }
 
 namespace ANON
@@ -829,6 +832,16 @@ namespace ANON
 		IGRCustodian& Custodian() override
 		{
 			return *this;
+		}
+
+		IGuiRenderContext* CurrentRenderContext() override
+		{
+			return renderer.rc;
+		}
+
+		IMPlatUIElementHost* CreateUIElementHost(IGRWidget& parent) override
+		{
+			return CreateMPlatUIElementHost(parent, *this);
 		}
 
 		void Free() override

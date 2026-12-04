@@ -1267,6 +1267,40 @@ namespace Rococo::Gui
 		virtual void SetTransparency(float f = 1.0f) = 0;
 	};
 
+	// The content of a foreign host widget: drawing and input handled by code outside of GR, such as a map view or a 3D viewport
+	ROCOCO_INTERFACE IGRForeignContent
+	{
+		// Draw the content in the host panel's rect. Children and panels drawn after the host are rendered on top of it
+		virtual void OnForeignRender(IGRPanel& hostPanel, IGRRenderContext& g) = 0;
+
+		// Cursor events that land in the host's own area (see IGRWidgetForeignHost::IsInOwnArea), or any cursor event while the host has the cursor captured
+		virtual EGREventRouting OnForeignCursorClick(IGRPanel& hostPanel, GRCursorEvent& ce) = 0;
+		virtual EGREventRouting OnForeignCursorMove(IGRPanel& hostPanel, GRCursorEvent& ce) = 0;
+
+		// Keys routed to the host when it has the focus
+		virtual EGREventRouting OnForeignKeyEvent(IGRPanel& hostPanel, GRKeyEvent& ke) = 0;
+
+		// The host widget is being deleted. The content must not refer to it again
+		virtual void OnForeignHostDestroyed(IGRPanel& hostPanel) = 0;
+	};
+
+	// A widget that occupies its panel's rect and hands rendering and input to an IGRForeignContent.
+	// A button down in the host's own area focuses the host and captures the cursor until every button is up, so that a drag that leaves the host still ends in it.
+	// Panels that overlap the host, its children and the siblings after it, are drawn over it and take the cursor events that land on them
+	ROCOCO_INTERFACE IGRWidgetForeignHost : IGRBase
+	{
+		ROCOCO_GUI_RETAINED_API static cstr InterfaceId();
+		[[nodiscard]] virtual IGRPanel& Panel() = 0;
+		[[nodiscard]] virtual IGRWidget& Widget() = 0;
+
+		// Binds the content, or unbinds it with nullptr. The host does not own the content
+		virtual void SetContent(IGRForeignContent* content) = 0;
+		[[nodiscard]] virtual IGRForeignContent* Content() = 0;
+
+		// True if the point is inside the host's rect and outside every visible child of the host and every visible sibling after the host
+		[[nodiscard]] virtual bool IsInOwnArea(Vec2i absPosition) = 0;
+	};
+
 	ROCOCO_INTERFACE IGRWidgetDivisionWithText : IGRWidgetDivision
 	{
 		virtual void SetAlignment(GRAlignmentFlags flags) = 0;
@@ -1859,6 +1893,7 @@ namespace Rococo::Gui
 	ROCOCO_GUI_RETAINED_API IGRWidgetControlPrompt& CreateControlPrompt(IGRWidget& parent);
 	ROCOCO_GUI_RETAINED_API IGRWidgetDivision& CreateDivision(IGRWidget& parent);
 	ROCOCO_GUI_RETAINED_API IGRWidgetDivisionWithText& CreateHintBox(IGRWidget& parent);
+	ROCOCO_GUI_RETAINED_API IGRWidgetForeignHost& CreateForeignHost(IGRWidget& parent);
 	ROCOCO_GUI_RETAINED_API void SetFocusWithNoCallback(IGRPanel& panel);
 
 	struct PropertyEditorSpec

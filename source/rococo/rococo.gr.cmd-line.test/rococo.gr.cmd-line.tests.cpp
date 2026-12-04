@@ -1671,6 +1671,128 @@ void TestPropertyTreeEditsAndHexView(IGRSystem& gr, IGRInputDriver& driver)
 	ExpectTrue(Eq(changes.field.c_str(), "Scale"), "The field name of the second edit");
 }
 
+// Records what a foreign host hands to its content
+struct RecordingForeignContent : IGRForeignContent
+{
+	int32 renders = 0;
+	int32 clicks = 0;
+	int32 downs = 0;
+	int32 ups = 0;
+	int32 wheels = 0;
+	int32 moves = 0;
+	int32 movesOutsideHost = 0;
+	int32 keys = 0;
+	int32 destroyed = 0;
+	GuiRect lastRenderRect{ 0,0,0,0 };
+
+	void OnForeignRender(IGRPanel& hostPanel, IGRRenderContext&) override
+	{
+		renders++;
+		lastRenderRect = hostPanel.AbsRect();
+	}
+
+	EGREventRouting OnForeignCursorClick(IGRPanel&, GRCursorEvent& ce) override
+	{
+		clicks++;
+		if (ce.click.LeftButtonDown) downs++;
+		if (ce.click.LeftButtonUp) ups++;
+		if (ce.click.MouseVWheel) wheels++;
+		return EGREventRouting::Terminate;
+	}
+
+	EGREventRouting OnForeignCursorMove(IGRPanel& hostPanel, GRCursorEvent& ce) override
+	{
+		moves++;
+		if (!IsPointInRect(ce.position, hostPanel.AbsRect()))
+		{
+			movesOutsideHost++;
+		}
+		return EGREventRouting::Terminate;
+	}
+
+	EGREventRouting OnForeignKeyEvent(IGRPanel&, GRKeyEvent&) override
+	{
+		keys++;
+		return EGREventRouting::Terminate;
+	}
+
+	void OnForeignHostDestroyed(IGRPanel&) override
+	{
+		destroyed++;
+	}
+};
+
+// A foreign host gets the clicks, moves, wheel and keys over its own area. A button down focuses it and captures the cursor, so a drag that ends outside the host
+// still ends in it. A child of the host and a sibling drawn after it take the clicks that land on them. Deleting the host tells the content
+void TestForeignHostRoutesInput(IGRSystem& gr, IGRInputDriver& driver)
+{
+	auto& client = PrepTestFrame(gr, "ForeignHost");
+	client.Panel().SetLayoutDirection(ELayoutDirection::None);
+
+	auto& host = CreateForeignHost(client.Widget());
+	host.Panel().SetConstantSpan({ 400, 300 }).SetParentOffset({ 50, 50 }).SetDesc("Host");
+	host.Panel().SetLayoutDirection(ELayoutDirection::None);
+
+	auto& child = CreateDivision(host.Widget());
+	child.Panel().SetConstantSpan({ 50, 50 }).SetParentOffset({ 300, 200 }).SetDesc("HostChild");
+
+	// The sibling comes after the host, so it is drawn over the host's top left corner
+	auto& overlay = CreateDivision(client.Widget());
+	overlay.Panel().SetConstantSpan({ 100, 100 }).SetParentOffset({ 60, 60 }).SetDesc("Overlay");
+
+	RecordingForeignContent content;
+	host.SetContent(&content);
+	ExpectTrue(host.Content() == &content, "The host gives back its content");
+
+	driver.WaitFrames(1);
+	ExpectRect(host.Panel(), { 50, 50, 450, 350 }, "Host rect");
+	ExpectTrue(content.renders > 0, "The host renders its content");
+	ExpectRect(host.Panel(), content.lastRenderRect, "The content renders in the host rect");
+
+	ExpectTrue(host.IsInOwnArea({ 300, 300 }), "A point on the host only is in its own area");
+	ExpectTrue(!host.IsInOwnArea(Centre(overlay.Panel())), "A point on the overlay is not in the host's own area");
+	ExpectTrue(!host.IsInOwnArea(Centre(child.Panel())), "A point on the host's child is not in its own area");
+	ExpectTrue(!host.IsInOwnArea({ 500, 300 }), "A point outside the host is not in its own area");
+
+	driver.Click({ 300, 300 });
+	ExpectInt(content.downs, 1, "Left button down on the host");
+	ExpectInt(content.ups, 1, "Left button up on the host");
+	ExpectFocus(gr, host.Panel(), "Clicking the host focuses it");
+	ExpectInt(DebugInt(host.Panel(), "captured"), 0, "The capture ends when the button is up");
+	ExpectInt(DebugInt(host.Panel(), "held"), 0, "No buttons held after the click");
+
+	int32 clicksBefore = content.clicks;
+	driver.Click(Centre(overlay.Panel()));
+	driver.Click(Centre(child.Panel()));
+	ExpectInt(content.clicks, clicksBefore, "Clicks on the overlay and on the host's child do not reach the content");
+
+	driver.KeyPress(VKCode_Q, 'q');
+	ExpectInt(content.keys, 2, "Key down and key up reach the focused host");
+
+	// Drag out of the host and release outside it
+	driver.MoveTo({ 300, 300 });
+	driver.ButtonDown(EGRMouseButton::Left);
+	ExpectInt(DebugInt(host.Panel(), "captured"), 1, "A button down captures the cursor");
+	driver.MoveTo({ 600, 300 });
+	driver.MoveTo({ 700, 500 });
+	ExpectTrue(content.movesOutsideHost >= 2, "The captured host gets the moves outside its rect");
+	driver.ButtonUp(EGRMouseButton::Left);
+	ExpectInt(content.ups, 2, "The button up outside the host reaches the content");
+	ExpectInt(DebugInt(host.Panel(), "captured"), 0, "The capture ends with the button up outside the host");
+
+	int32 movesBefore = content.moves;
+	driver.MoveTo({ 700, 400 });
+	ExpectInt(content.moves, movesBefore, "Moves outside the host without a capture do not reach the content");
+
+	driver.MoveTo({ 300, 300 });
+	driver.Wheel(120);
+	ExpectInt(content.wheels, 1, "The wheel over the host reaches the content");
+
+	host.Panel().MarkForDelete();
+	driver.WaitFrames(2);
+	ExpectInt(content.destroyed, 1, "Deleting the host tells the content");
+}
+
 void RunTests()
 {
 	// Tests for the property widgets and the edit box features they need, registered first
@@ -1708,6 +1830,7 @@ void RunTests()
 	RunInputTest("TestKeyboardNavigation", TestKeyboardNavigation);
 	RunInputTest("TestTypeIntoEditBox", TestTypeIntoEditBox);
 	RunInputTest("TestUnhandledKeyVisitsEachAncestorOnce", TestUnhandledKeyVisitsEachAncestorOnce);
+	RunInputTest("TestForeignHostRoutesInput", TestForeignHostRoutesInput);
 	RunGreatSexWithInput("!tests/greatsex.test.sexml", 1, "!tests/greatsex.test.gr-input", nullptr);
 
 	RunLayoutTest("TestRightToLeftLayout", TestRightToLeftLayout);

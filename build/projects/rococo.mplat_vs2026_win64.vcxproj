@@ -297,6 +297,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.sprite_builder.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.tess.rim.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.text.tesselator.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.gr.uielement.host.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.gui.retained.custodian.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.guistack.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.hqfonts.cpp" />
