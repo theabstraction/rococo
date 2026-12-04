@@ -89,6 +89,11 @@
 	(Float32 baseHeight = T3D.Config.Fog.BaseHeight)
 	(density = density * (1.0 + (0.25 * (Sys.Maths.F32.Sin t))))
 	(this.rc.SetFogDensity density falloff baseHeight)
+	
+	// The ambient occlusion: radius, intensity and sample count change each frame. The mode stays as it was
+	(Int32 samples = 4 + (radius * 4))
+	(Float32 aoRadius = 0.5 + (0.25 * (Sys.Maths.I32.ToFloat32 radius)))
+	(this.rc.SetAmbientOcclusionQuality aoRadius 1.0 samples)
 )
 
 (method FogScenario.RenderGui (IGui gui) -> :

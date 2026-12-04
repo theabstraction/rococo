@@ -1009,6 +1009,9 @@
 	(SetShadowBias (Int32 depthBias)(Float32 slopeScaledBias)(Float32 depthBiasClamp) -> )
 
 	(SetSampler (const Rococo.SampleStateDef ssd)(Rococo.Graphics.SampleIndex index) -> )
+
+	/*  The screen space ambient occlusion: the radius of its sampling hemisphere in world units, 0.01 to 100, how much of the occlusion is applied, 0 to 4, and the samples of each pixel, 1 to 16. The mode is SetAmbientOcclusionMode. See AmbientOcclusionSettings in rococo.renderer.types.h */
+	(SetAmbientOcclusionQuality (Float32 radius)(Float32 intensity)(Int32 sampleCount) -> )
 )
 
 (class ProxyIRendererConfig (implements Rococo.Graphics.IRendererConfig) (Pointer hObject) (attribute not-serialized))
@@ -1035,6 +1038,7 @@
 	(method ProxyIRendererConfig.SetShadowQuality (Int32 mapSize)(Int32 filterRadius)(Float32 normalOffset) ->  : (Rococo.Graphics.Native.IRendererConfigSetShadowQuality this.hObject mapSize filterRadius normalOffset))
 	(method ProxyIRendererConfig.SetShadowBias (Int32 depthBias)(Float32 slopeScaledBias)(Float32 depthBiasClamp) ->  : (Rococo.Graphics.Native.IRendererConfigSetShadowBias this.hObject depthBias slopeScaledBias depthBiasClamp))
 	(method ProxyIRendererConfig.SetSampler (const Rococo.SampleStateDef ssd)(Rococo.Graphics.SampleIndex index) ->  : (Rococo.Graphics.Native.IRendererConfigSetSampler this.hObject ssd index))
+	(method ProxyIRendererConfig.SetAmbientOcclusionQuality (Float32 radius)(Float32 intensity)(Int32 sampleCount) ->  : (Rococo.Graphics.Native.IRendererConfigSetAmbientOcclusionQuality this.hObject radius intensity sampleCount))
 
 (factory Rococo.Graphics.RendererConfig Rococo.Graphics.IRendererConfig  :
 	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForIRendererConfig0 ))

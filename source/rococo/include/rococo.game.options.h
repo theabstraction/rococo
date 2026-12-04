@@ -10,6 +10,8 @@ namespace Rococo::Gui
 
 namespace Rococo::Game::Options
 {
+	DECLARE_ROCOCO_INTERFACE IGameOptions;
+
 	ROCOCO_INTERFACE IGameOptionChangeNotifier
 	{
 		// Note that potentially an infinite loop could occur if this becomes recursive

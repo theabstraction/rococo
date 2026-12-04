@@ -107,9 +107,17 @@ namespace GRANON
 			dropDown->AddOption(name, caption, hint);
 		}
 
-		void Advance(int delta)
+		// The keys left and right advance the choice as the arrows do: the choice is made, so the owner of the carousel hears of it
+		void Advance(int delta) override
 		{
+			if (options.empty())
+			{
+				return;
+			}
+
 			optionIndex += delta;
+			NotifyAncestorChange();
+			NotifySelectionChanged(panel, EGRSelectionChangeOrigin::CarouselLRArrows);
 		}
 
 		void FlipDropDown() override

@@ -698,6 +698,17 @@ namespace
 
 		void Run() override
 		{
+			// IRendererConfig reaches the renderer: the quality of the ambient occlusion sets its radius, intensity and sample count, and leaves the rest of its settings alone
+			AmbientOcclusionSettings before = platform.graphics.renderer.GetAmbientOcclusion();
+			platform.graphics.rendererConfig.SetAmbientOcclusionQuality(0.75f, 1.5f, 12);
+			AmbientOcclusionSettings after = platform.graphics.renderer.GetAmbientOcclusion();
+			VALIDATE(after.radius == 0.75f);
+			VALIDATE(after.intensity == 1.5f);
+			VALIDATE(after.sampleCount == 12);
+			VALIDATE(after.mode == before.mode);
+			VALIDATE(after.bias == before.bias);
+			VALIDATE(after.maxDistance == before.maxDistance);
+
 			// The frame loop of a direct app, as mhost's: route the system messages, then render and present, until WM_QUIT
 			while (control.TryRouteSysMessages(0))
 			{

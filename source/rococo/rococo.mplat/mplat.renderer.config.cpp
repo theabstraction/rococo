@@ -248,6 +248,15 @@ namespace ANON
 			settings.depthBiasClamp = depthBiasClamp;
 			renderer.SetShadows(settings);
 		}
+
+		void SetAmbientOcclusionQuality(float radius, float intensity, int32 sampleCount) override
+		{
+			AmbientOcclusionSettings settings = renderer.GetAmbientOcclusion();
+			settings.radius = radius;
+			settings.intensity = intensity;
+			settings.sampleCount = sampleCount;
+			renderer.SetAmbientOcclusion(settings);
+		}
 	};
 }
 

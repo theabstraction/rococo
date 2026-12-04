@@ -753,7 +753,7 @@
 (function IMeshBuilderSetSpecialSpotlightShader5  (Pointer hObject)(Sys.Type.IString fqName)(Sys.Type.IString vsSpotlightPingPath)(Sys.Type.IString psSpotlightPingPath)(Bool alphaBlending) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3428))
 (alias IMeshBuilderSetSpecialSpotlightShader5 Rococo.Graphics.Native.IMeshBuilderSetSpecialSpotlightShader)
 
-(function IMaterialBuilderCountMaterialsInCategory13  (Pointer hObject)(Rococo.MaterialCategory category) -> (Int32 count) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3109))
+(function IMaterialBuilderCountMaterialsInCategory13  (Pointer hObject)(Rococo.Graphics.MaterialCategory category) -> (Int32 count) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3109))
 (alias IMaterialBuilderCountMaterialsInCategory13 Rococo.Graphics.Native.IMaterialBuilderCountMaterialsInCategory)
 
 (function IRimTesselatorCloseLoop17  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 4223))
@@ -762,13 +762,13 @@
 (function IQuadStackTesselatorIntrude19  (Pointer hObject)(const Sys.Maths.Rectf window)(Float32 depth)(Float32 depthUvScale)(const Rococo.MaterialVertexData rimMat)(const Rococo.MaterialVertexData innerMat) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5189))
 (alias IQuadStackTesselatorIntrude19 Rococo.Graphics.Native.IQuadStackTesselatorIntrude)
 
-(function IWorldBuilderAddMeshToQuadtree21  (Pointer hObject)(Rococo.ROID id) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7103))
+(function IWorldBuilderAddMeshToQuadtree21  (Pointer hObject)(Rococo.ROID id) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7127))
 (alias IWorldBuilderAddMeshToQuadtree21 Rococo.Native.IWorldBuilderAddMeshToQuadtree)
 
-(function IRendererConfigSetShadowBias24  (Pointer hObject)(Int32 depthBias)(Float32 slopeScaledBias)(Float32 depthBiasClamp) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6816))
+(function IRendererConfigSetShadowBias24  (Pointer hObject)(Int32 depthBias)(Float32 slopeScaledBias)(Float32 depthBiasClamp) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6839))
 (alias IRendererConfigSetShadowBias24 Rococo.Graphics.Native.IRendererConfigSetShadowBias)
 
-(function IRendererConfigSetBloomShape29  (Pointer hObject)(Float32 radius)(Int32 levels) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6800))
+(function IRendererConfigSetBloomShape29  (Pointer hObject)(Float32 radius)(Int32 levels) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6823))
 (alias IRendererConfigSetBloomShape29 Rococo.Graphics.Native.IRendererConfigSetBloomShape)
 
 (function IRodTesselatorAddTube32  (Pointer hObject)(Sys.SI.Metres length)(Sys.SI.Metres bottomRadius)(Sys.SI.Metres topRadius)(Int32 nDivs) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5739))
@@ -780,7 +780,7 @@
 (function GetHandleForIMessaging036   -> (Pointer hObject) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2852))
 (alias GetHandleForIMessaging036 Rococo.Graphics.Native.GetHandleForIMessaging0)
 
-(function IRendererConfigSetAmbientOcclusionMode41  (Pointer hObject)(Rococo.Graphics.EAmbientOcclusionMode ambientOcclusionMode) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6796))
+(function IRendererConfigSetAmbientOcclusionMode41  (Pointer hObject)(Rococo.Graphics.EAmbientOcclusionMode ambientOcclusionMode) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6819))
 (alias IRendererConfigSetAmbientOcclusionMode41 Rococo.Graphics.Native.IRendererConfigSetAmbientOcclusionMode)
 
 (function IMeshBuilderAddTriangleEx47  (Pointer hObject)(const Rococo.VertexTriangle t) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3418))
@@ -798,7 +798,7 @@
 (function IConfigGetBool64  (Pointer hObject)(Sys.Type.IString name) -> (Bool value) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1680))
 (alias IConfigGetBool64 Rococo.Configuration.Native.IConfigGetBool)
 
-(function IRendererConfigSetAntiAliasing69  (Pointer hObject)(Rococo.Graphics.EAntiAliasingMode mode) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6812))
+(function IRendererConfigSetAntiAliasing69  (Pointer hObject)(Rococo.Graphics.EAntiAliasingMode mode) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6835))
 (alias IRendererConfigSetAntiAliasing69 Rococo.Graphics.Native.IRendererConfigSetAntiAliasing)
 
 (function AddConfig70  (Sys.Type.ComponentRef outputRef) (ROID id) ->  : (source "D:\work\rococo\source\rococo\component.modules\configuration\code-gen\config.sxh.inl" 72))
@@ -819,7 +819,7 @@
 (function ILandscapeTesselatorCommitToMesh82  (Pointer hObject)(Sys.Type.IString meshName) -> (Rococo.IdMesh id) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5943))
 (alias ILandscapeTesselatorCommitToMesh82 Rococo.Graphics.Native.ILandscapeTesselatorCommitToMesh)
 
-(function IArchiveLoadVec387  (Pointer hObject)(Sys.Type.IString key)(out Sys.Maths.Vec3 targetVariable)(Float32 defaultX)(Float32 defaultY)(Float32 defaultZ) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6944))
+(function IArchiveLoadVec387  (Pointer hObject)(Sys.Type.IString key)(out Sys.Maths.Vec3 targetVariable)(Float32 defaultX)(Float32 defaultY)(Float32 defaultZ) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6968))
 (alias IArchiveLoadVec387 Rococo.Native.IArchiveLoadVec3)
 
 (function EnumerateFiles90  (Sys.Type.IString filter)(MPlat.OnFileName callback)-> : (source "Rococo::MPlatImpl::RunEnvironmentScriptImpl::ScriptContext::OnAddedMainModuleBeforePartialCompile" 393))
@@ -876,7 +876,7 @@
 (function ISceneBuilderSetLightFogIntensity145  (Pointer hObject)(Int32 index)(Float32 intensity) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2805))
 (alias ISceneBuilderSetLightFogIntensity145 Rococo.Graphics.Native.ISceneBuilderSetLightFogIntensity)
 
-(function IRendererConfigSetSMAAQuality146  (Pointer hObject)(Float32 edgeThreshold)(Float32 localContrastFactor)(Int32 maxSearchSteps) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6813))
+(function IRendererConfigSetSMAAQuality146  (Pointer hObject)(Float32 edgeThreshold)(Float32 localContrastFactor)(Int32 maxSearchSteps) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6836))
 (alias IRendererConfigSetSMAAQuality146 Rococo.Graphics.Native.IRendererConfigSetSMAAQuality)
 
 (function IDollHousePlayPortfolioAnimation149  (Pointer hObject)(Rococo.ROID entityId)(Sys.Type.IString shortName)(Bool loop)(Float32 speed)(Float32 blendSeconds) -> (Int32 matchedBones) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3949))
@@ -903,7 +903,7 @@
 (function IRimTesselatorClear166  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 4225))
 (alias IRimTesselatorClear166 Rococo.Graphics.Native.IRimTesselatorClear)
 
-(function IRendererConfigIsFogEnabled169  (Pointer hObject) -> (Bool isEnabled) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6806))
+(function IRendererConfigIsFogEnabled169  (Pointer hObject) -> (Bool isEnabled) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6829))
 (alias IRendererConfigIsFogEnabled169 Rococo.Graphics.Native.IRendererConfigIsFogEnabled)
 
 (function IRimTesselatorPerimeterVertices170  (Pointer hObject) -> (Int32 count) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 4228))
@@ -912,10 +912,10 @@
 (function GetHandleForIMeshBuilder0173   -> (Pointer hObject) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3415))
 (alias GetHandleForIMeshBuilder0173 Rococo.Graphics.Native.GetHandleForIMeshBuilder0)
 
-(function IWorldBuilderGetHeightAt182  (Pointer hObject)(Float32 x)(Float32 y)(out Rococo.TriangleScan t) -> (Float32 height) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7104))
+(function IWorldBuilderGetHeightAt182  (Pointer hObject)(Float32 x)(Float32 y)(out Rococo.TriangleScan t) -> (Float32 height) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7128))
 (alias IWorldBuilderGetHeightAt182 Rococo.Native.IWorldBuilderGetHeightAt)
 
-(function ICameraOrientateToEntity183  (Pointer hObject)(Rococo.ROID id)(Int32 flags) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2460))
+(function ICameraOrientateToEntity183  (Pointer hObject)(Rococo.ROID id)(Rococo.Graphics.OrientationFlags flags) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2460))
 (alias ICameraOrientateToEntity183 Rococo.Graphics.Native.ICameraOrientateToEntity)
 
 (function IAnimationAddKeyFrame189  (Pointer hObject)(const Sys.Type.IString frameName)(Sys.SI.Seconds duration)(Bool loopAnimation) ->  : (source "D:\work\rococo\source\rococo\component.modules\animation\code-gen\animation.sxh.inl" 117))
@@ -930,10 +930,10 @@
 (function IFieldTesselatorDestruct197  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 4635))
 (alias IFieldTesselatorDestruct197 Rococo.Graphics.Native.IFieldTesselatorDestruct)
 
-(function IRendererConfigSetSkyLighting198  (Pointer hObject)(Float32 sky)(Float32 ambient)(Float32 reflection) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6803))
+(function IRendererConfigSetSkyLighting198  (Pointer hObject)(Float32 sky)(Float32 ambient)(Float32 reflection) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6826))
 (alias IRendererConfigSetSkyLighting198 Rococo.Graphics.Native.IRendererConfigSetSkyLighting)
 
-(function GetHandleForIInstallation0199   -> (Pointer hObject) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6997))
+(function GetHandleForIInstallation0199   -> (Pointer hObject) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7021))
 (alias GetHandleForIInstallation0199 Rococo.Native.GetHandleForIInstallation0)
 
 (function IQuadStackTesselatorAddCuboid204  (Pointer hObject)(Float32 v0)(Float32 v1)(Float32 t0)(Float32 t1)(Float32 thickness)(Float32 uvScale)(const Rococo.MaterialVertexData rodMat) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5182))
@@ -945,7 +945,7 @@
 (function IRimTesselatorSetTransform206  (Pointer hObject)(const Sys.Maths.Matrix4x4 transform) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 4234))
 (alias IRimTesselatorSetTransform206 Rococo.Graphics.Native.IRimTesselatorSetTransform)
 
-(function IArchiveLoadF32208  (Pointer hObject)(Sys.Type.IString key)(Float32 defaultValue) -> (Float32 value) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6942))
+(function IArchiveLoadF32208  (Pointer hObject)(Sys.Type.IString key)(Float32 defaultValue) -> (Float32 value) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6966))
 (alias IArchiveLoadF32208 Rococo.Native.IArchiveLoadF32)
 
 (function IRimTesselatorMakeElipse210  (Pointer hObject)(Int32 numberOfSides)(Float32 sx)(Float32 sy) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 4224))
@@ -999,7 +999,7 @@
 (function IMeshBuilderAddBoneWeights266  (Pointer hObject)(const Rococo.BoneWeights a)(const Rococo.BoneWeights b)(const Rococo.BoneWeights c) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3420))
 (alias IMeshBuilderAddBoneWeights266 Rococo.Graphics.Native.IMeshBuilderAddBoneWeights)
 
-(function IMaterialBuilderGetMaterialCateogry271  (Pointer hObject)(Rococo.MaterialId id) -> (Rococo.MaterialCategory category) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3108))
+(function IMaterialBuilderGetMaterialCateogry271  (Pointer hObject)(Rococo.MaterialId id) -> (Rococo.Graphics.MaterialCategory category) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3108))
 (alias IMaterialBuilderGetMaterialCateogry271 Rococo.Graphics.Native.IMaterialBuilderGetMaterialCateogry)
 
 (function IKeyboardBindAction274  (Pointer hObject)(Sys.Type.IString keyName)(Sys.Type.IString actionName) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1486))
@@ -1014,7 +1014,7 @@
 (function ISceneBuilderSetEnvironmentMap284  (Pointer hObject)(Rococo.IdCubeTexture cubeId) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2798))
 (alias ISceneBuilderSetEnvironmentMap284 Rococo.Graphics.Native.ISceneBuilderSetEnvironmentMap)
 
-(function IRendererConfigSetFogLightIntensity292  (Pointer hObject)(Float32 mainLight)(Float32 otherLights)(Float32 ambient) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6811))
+(function IRendererConfigSetFogLightIntensity292  (Pointer hObject)(Float32 mainLight)(Float32 otherLights)(Float32 ambient) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6834))
 (alias IRendererConfigSetFogLightIntensity292 Rococo.Graphics.Native.IRendererConfigSetFogLightIntensity)
 
 (function ICameraClear297  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2451))
@@ -1035,10 +1035,10 @@
 (function IFieldTesselatorGetPerturbedSubQuad311  (Pointer hObject)(Int32 i)(Int32 j)(out Rococo.QuadVertices q) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 4643))
 (alias IFieldTesselatorGetPerturbedSubQuad311 Rococo.Graphics.Native.IFieldTesselatorGetPerturbedSubQuad)
 
-(function IWorldBuilderGetTriangleAt313  (Pointer hObject)(const Sys.Maths.Vec2 position)(out Rococo.TriangleScan t) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7105))
+(function IWorldBuilderGetTriangleAt313  (Pointer hObject)(const Sys.Maths.Vec2 position)(out Rococo.TriangleScan t) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7129))
 (alias IWorldBuilderGetTriangleAt313 Rococo.Native.IWorldBuilderGetTriangleAt)
 
-(function IHQFontsBuild314  (Pointer hObject)(Rococo.EHQFont font) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6335))
+(function IHQFontsBuild314  (Pointer hObject)(Rococo.Graphics.HQFont font) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6335))
 (alias IHQFontsBuild314 Rococo.Graphics.Native.IHQFontsBuild)
 
 (function IMeshBuilderAddPhysicsHull316  (Pointer hObject)(const Sys.Maths.Triangle t) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3421))
@@ -1050,7 +1050,7 @@
 (function IHQFontsAddCharacters324  (Pointer hObject)(Sys.Type.IString s) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6343))
 (alias IHQFontsAddCharacters324 Rococo.Graphics.Native.IHQFontsAddCharacters)
 
-(function IMaterialBuilderPopulateRandomMaterialTextures325  (Pointer hObject)(Rococo.MaterialCategory category)(out Rococo.MaterialVertexData mvd) -> (Rococo.MaterialId id) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3114))
+(function IMaterialBuilderPopulateRandomMaterialTextures325  (Pointer hObject)(Rococo.Graphics.MaterialCategory category)(out Rococo.MaterialVertexData mvd) -> (Rococo.MaterialId id) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3114))
 (alias IMaterialBuilderPopulateRandomMaterialTextures325 Rococo.Graphics.Native.IMaterialBuilderPopulateRandomMaterialTextures)
 
 (function IMeshBuilderAddMesh328  (Pointer hObject)(const Sys.Maths.Matrix4x4 transform)(Sys.Type.IString sourceName) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3416))
@@ -1071,19 +1071,19 @@
 (function IQuadStackTesselatorClearOutput346  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5186))
 (alias IQuadStackTesselatorClearOutput346 Rococo.Graphics.Native.IQuadStackTesselatorClearOutput)
 
-(function IMaterialBuilderGetMaterialId347  (Pointer hObject)(Rococo.MaterialCategory category)(Int32 index) -> (Rococo.MaterialId id) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3110))
+(function IMaterialBuilderGetMaterialId347  (Pointer hObject)(Rococo.Graphics.MaterialCategory category)(Int32 index) -> (Rococo.MaterialId id) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3110))
 (alias IMaterialBuilderGetMaterialId347 Rococo.Graphics.Native.IMaterialBuilderGetMaterialId)
 
 (function IFieldTesselatorSetUV350  (Pointer hObject)(const Sys.Maths.Vec2 uvA)(const Sys.Maths.Vec2 uvC) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 4639))
 (alias IFieldTesselatorSetUV350 Rococo.Graphics.Native.IFieldTesselatorSetUV)
 
-(function ISoftBoxBuilderClear351  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7249))
+(function ISoftBoxBuilderClear351  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7273))
 (alias ISoftBoxBuilderClear351 Rococo.Graphics.Native.ISoftBoxBuilderClear)
 
 (function IRimTesselatorGetTopTriangle354  (Pointer hObject)(Int32 index)(out Sys.Maths.Triangle pos)(out Sys.Maths.Triangle2d uv)(Float32 z) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 4233))
 (alias IRimTesselatorGetTopTriangle354 Rococo.Graphics.Native.IRimTesselatorGetTopTriangle)
 
-(function IRendererConfigSetLightLimit357  (Pointer hObject)(Int32 maxLights) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6804))
+(function IRendererConfigSetLightLimit357  (Pointer hObject)(Int32 maxLights) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6827))
 (alias IRendererConfigSetLightLimit357 Rococo.Graphics.Native.IRendererConfigSetLightLimit)
 
 (function IQuadStackTesselatorDestruct358  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5188))
@@ -1113,7 +1113,7 @@
 (function AddAnimation371  (Sys.Type.ComponentRef outputRef) (ROID id) ->  : (source "D:\work\rococo\source\rococo\component.modules\animation\code-gen\animation.sxh.inl" 72))
 (alias AddAnimation371 Rococo.Components.Animation.Native.AddAnimation)
 
-(function IMaterialBuilderPopulateMaterialTextures372  (Pointer hObject)(Rococo.MaterialCategory category)(Int32 index)(out Rococo.MaterialVertexData mvd) -> (Rococo.MaterialId id) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3115))
+(function IMaterialBuilderPopulateMaterialTextures372  (Pointer hObject)(Rococo.Graphics.MaterialCategory category)(Int32 index)(out Rococo.MaterialVertexData mvd) -> (Rococo.MaterialId id) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3115))
 (alias IMaterialBuilderPopulateMaterialTextures372 Rococo.Graphics.Native.IMaterialBuilderPopulateMaterialTextures)
 
 (function GetAnimation373  (Sys.Type.ComponentRef outputRef) (ROID id) ->  : (source "D:\work\rococo\source\rococo\component.modules\animation\code-gen\animation.sxh.inl" 73))
@@ -1125,13 +1125,13 @@
 (function IMaterialBuilderGetMaterialDirect375  (Pointer hObject)(Sys.Type.IString pingPath) -> (Rococo.MaterialId id) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3111))
 (alias IMaterialBuilderGetMaterialDirect375 Rococo.Graphics.Native.IMaterialBuilderGetMaterialDirect)
 
-(function ISoftBoxBuilderCreateRoundCornersShelf376  (Pointer hObject)(const Rococo.Graphics.RoundCornersShelfSpec shelfSpec) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7251))
+(function ISoftBoxBuilderCreateRoundCornersShelf376  (Pointer hObject)(const Rococo.Graphics.RoundCornersShelfSpec shelfSpec) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7275))
 (alias ISoftBoxBuilderCreateRoundCornersShelf376 Rococo.Graphics.Native.ISoftBoxBuilderCreateRoundCornersShelf)
 
 (function DestructAnimation377  ->  : (source "D:\work\rococo\source\rococo\component.modules\animation\code-gen\animation.sxh.inl" 74))
 (alias DestructAnimation377 Rococo.Components.Animation.Native.DestructAnimation)
 
-(function IRendererConfigSetFogFilter378  (Pointer hObject)(Bool isBlurEnabled)(Int32 blurRadius)(Bool isNoiseAnimated) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6810))
+(function IRendererConfigSetFogFilter378  (Pointer hObject)(Bool isBlurEnabled)(Int32 blurRadius)(Bool isNoiseAnimated) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6833))
 (alias IRendererConfigSetFogFilter378 Rococo.Graphics.Native.IRendererConfigSetFogFilter)
 
 (function IBodyGetScale379  (Pointer hObject)(out Sys.Maths.Vec3 scale) ->  : (source "D:\work\rococo\source\rococo\component.modules\body\code-gen\body.sxh.inl" 218))
@@ -1149,13 +1149,13 @@
 (function IRodTesselatorAddBox383  (Pointer hObject)(Sys.SI.Metres length)(const Sys.Maths.Vec2 a)(const Sys.Maths.Vec2 b)(const Sys.Maths.Vec2 c)(const Sys.Maths.Vec2 d) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5733))
 (alias IRodTesselatorAddBox383 Rococo.Graphics.Native.IRodTesselatorAddBox)
 
-(function IRendererConfigSetFogScattering384  (Pointer hObject)(Float32 red)(Float32 green)(Float32 blue)(Float32 anisotropy) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6808))
+(function IRendererConfigSetFogScattering384  (Pointer hObject)(Float32 red)(Float32 green)(Float32 blue)(Float32 anisotropy) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6831))
 (alias IRendererConfigSetFogScattering384 Rococo.Graphics.Native.IRendererConfigSetFogScattering)
 
 (function IRigBuilderSetParentOfChild385  (Pointer hObject)(Sys.Type.IString parent)(Sys.Type.IString ofChild) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1370))
 (alias IRigBuilderSetParentOfChild385 Rococo.Entities.Native.IRigBuilderSetParentOfChild)
 
-(function IRendererConfigSetBloom386  (Pointer hObject)(Float32 strength)(Float32 threshold)(Float32 softKnee) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6799))
+(function IRendererConfigSetBloom386  (Pointer hObject)(Float32 strength)(Float32 threshold)(Float32 softKnee) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6822))
 (alias IRendererConfigSetBloom386 Rococo.Graphics.Native.IRendererConfigSetBloom)
 
 (function IBodySetEmissive387  (Pointer hObject)(Float32 emissive) ->  : (source "D:\work\rococo\source\rococo\component.modules\body\code-gen\body.sxh.inl" 224))
@@ -1173,7 +1173,7 @@
 (function ICameraGetPixelDirection391  (Pointer hObject)(const Sys.Maths.Vec2 zeroCentredFrustumPos)(out Sys.Maths.Vec3 worldSpaceRayDirectionFromCameraEye) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2467))
 (alias ICameraGetPixelDirection391 Rococo.Graphics.Native.ICameraGetPixelDirection)
 
-(function ISoftBoxBuilderGetTriangle392  (Pointer hObject)(Int32 index)(out Rococo.Graphics.SoftBoxTriangle outTriangle) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7256))
+(function ISoftBoxBuilderGetTriangle392  (Pointer hObject)(Int32 index)(out Rococo.Graphics.SoftBoxTriangle outTriangle) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7280))
 (alias ISoftBoxBuilderGetTriangle392 Rococo.Graphics.Native.ISoftBoxBuilderGetTriangle)
 
 (function DestructBody393  ->  : (source "D:\work\rococo\source\rococo\component.modules\body\code-gen\body.sxh.inl" 74))
@@ -1221,7 +1221,7 @@
 (function IMaterialBuilderGetNormalTextureSliceIndex407  (Pointer hObject)(Rococo.MaterialId id) -> (Float32 normalSliceIndex) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3107))
 (alias IMaterialBuilderGetNormalTextureSliceIndex407 Rococo.Graphics.Native.IMaterialBuilderGetNormalTextureSliceIndex)
 
-(function IMaterialBuilderGetRandomMaterialId408  (Pointer hObject)(Rococo.MaterialCategory category) -> (Rococo.MaterialId id) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3112))
+(function IMaterialBuilderGetRandomMaterialId408  (Pointer hObject)(Rococo.Graphics.MaterialCategory category) -> (Rococo.MaterialId id) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3112))
 (alias IMaterialBuilderGetRandomMaterialId408 Rococo.Graphics.Native.IMaterialBuilderGetRandomMaterialId)
 
 (function IMaterialBuilderSetMaterialMacro409  (Pointer hObject)(Sys.Type.IString pingPath) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3113))
@@ -1263,10 +1263,10 @@
 (function IMeshBuilderAddQuad421  (Pointer hObject)(Rococo.QuadVertices q) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3417))
 (alias IMeshBuilderAddQuad421 Rococo.Graphics.Native.IMeshBuilderAddQuad)
 
-(function IArchiveSaveF32422  (Pointer hObject)(Sys.Type.IString key)(Float32 value) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6943))
+(function IArchiveSaveF32422  (Pointer hObject)(Sys.Type.IString key)(Float32 value) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6967))
 (alias IArchiveSaveF32422 Rococo.Native.IArchiveSaveF32)
 
-(function GetHandleForISoftBoxBuilder0423   -> (Pointer hObject) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7248))
+(function GetHandleForISoftBoxBuilder0423   -> (Pointer hObject) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7272))
 (alias GetHandleForISoftBoxBuilder0423 Rococo.Graphics.Native.GetHandleForISoftBoxBuilder0)
 
 (function IMeshBuilderAddTriangle424  (Pointer hObject)(const Rococo.ObjectVertex a)(const Rococo.ObjectVertex b)(const Rococo.ObjectVertex c) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 3419))
@@ -1347,7 +1347,7 @@
 (function ICameraFollowEntity449  (Pointer hObject)(Rococo.ROID id) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2457))
 (alias ICameraFollowEntity449 Rococo.Graphics.Native.ICameraFollowEntity)
 
-(function ICameraOrientateWithEntity450  (Pointer hObject)(Rococo.ROID id)(Int32 flags) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2459))
+(function ICameraOrientateWithEntity450  (Pointer hObject)(Rococo.ROID id)(Rococo.Graphics.OrientationFlags flags) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2459))
 (alias ICameraOrientateWithEntity450 Rococo.Graphics.Native.ICameraOrientateWithEntity)
 
 (function ICameraGetPosition451  (Pointer hObject)(out Sys.Maths.Vec3 position) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2461))
@@ -1509,7 +1509,7 @@
 (function IQuadStackTesselatorPushQuad503  (Pointer hObject)(const Rococo.QuadVertices quad)(const Rococo.MaterialVertexData material) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5195))
 (alias IQuadStackTesselatorPushQuad503 Rococo.Graphics.Native.IQuadStackTesselatorPushQuad)
 
-(function ISoftBoxBuilderNumberOfTriangles504  (Pointer hObject) -> (Int32 nTriangles) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7255))
+(function ISoftBoxBuilderNumberOfTriangles504  (Pointer hObject) -> (Int32 nTriangles) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7279))
 (alias ISoftBoxBuilderNumberOfTriangles504 Rococo.Graphics.Native.ISoftBoxBuilderNumberOfTriangles)
 
 (function IQuadStackTesselatorScaleEdges505  (Pointer hObject)(Float32 left)(Float32 right)(Float32 low)(Float32 high)(Bool preserveUVs) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5197))
@@ -1554,7 +1554,7 @@
 (function IRodTesselatorGetOrigin518  (Pointer hObject)(out Sys.Maths.Vec3 origin) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5747))
 (alias IRodTesselatorGetOrigin518 Rococo.Graphics.Native.IRodTesselatorGetOrigin)
 
-(function IRendererConfigIsBloomEnabled519  (Pointer hObject) -> (Bool isEnabled) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6798))
+(function IRendererConfigIsBloomEnabled519  (Pointer hObject) -> (Bool isEnabled) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6821))
 (alias IRendererConfigIsBloomEnabled519 Rococo.Graphics.Native.IRendererConfigIsBloomEnabled)
 
 (function IRodTesselatorPopNextTriangle520  (Pointer hObject)(out Rococo.VertexTriangle t) -> (Bool wasPopped) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5748))
@@ -1596,173 +1596,176 @@
 (function ITextTesselatorTrySetFont532  (Pointer hObject)(Sys.Type.IString name)(Float32 dotSize) -> (Bool isSet) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6117))
 (alias ITextTesselatorTrySetFont532 Rococo.Graphics.Native.ITextTesselatorTrySetFont)
 
-(function GetHandleForIRendererConfig0533   -> (Pointer hObject) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6795))
+(function GetHandleForIRendererConfig0533   -> (Pointer hObject) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6818))
 (alias GetHandleForIRendererConfig0533 Rococo.Graphics.Native.GetHandleForIRendererConfig0)
 
-(function IRendererConfigSetBloomEnabled534  (Pointer hObject)(Bool isEnabled) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6797))
+(function IRendererConfigSetBloomEnabled534  (Pointer hObject)(Bool isEnabled) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6820))
 (alias IRendererConfigSetBloomEnabled534 Rococo.Graphics.Native.IRendererConfigSetBloomEnabled)
 
-(function IRendererConfigSetExposure535  (Pointer hObject)(Float32 exposure) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6801))
+(function IRendererConfigSetExposure535  (Pointer hObject)(Float32 exposure) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6824))
 (alias IRendererConfigSetExposure535 Rococo.Graphics.Native.IRendererConfigSetExposure)
 
-(function IRendererConfigSetTonemap536  (Pointer hObject)(Rococo.Graphics.ETonemapOperator tonemap) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6802))
+(function IRendererConfigSetTonemap536  (Pointer hObject)(Rococo.Graphics.ETonemapOperator tonemap) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6825))
 (alias IRendererConfigSetTonemap536 Rococo.Graphics.Native.IRendererConfigSetTonemap)
 
-(function IRendererConfigSetFogEnabled537  (Pointer hObject)(Bool isEnabled) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6805))
+(function IRendererConfigSetFogEnabled537  (Pointer hObject)(Bool isEnabled) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6828))
 (alias IRendererConfigSetFogEnabled537 Rococo.Graphics.Native.IRendererConfigSetFogEnabled)
 
-(function IRendererConfigSetFogDensity538  (Pointer hObject)(Float32 density)(Float32 heightFalloff)(Float32 baseHeight) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6807))
+(function IRendererConfigSetFogDensity538  (Pointer hObject)(Float32 density)(Float32 heightFalloff)(Float32 baseHeight) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6830))
 (alias IRendererConfigSetFogDensity538 Rococo.Graphics.Native.IRendererConfigSetFogDensity)
 
-(function IRendererConfigSetFogQuality539  (Pointer hObject)(Int32 steps)(Float32 maxDistance)(Int32 downscale) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6809))
+(function IRendererConfigSetFogQuality539  (Pointer hObject)(Int32 steps)(Float32 maxDistance)(Int32 downscale) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6832))
 (alias IRendererConfigSetFogQuality539 Rococo.Graphics.Native.IRendererConfigSetFogQuality)
 
-(function IRendererConfigSetFXAAQuality540  (Pointer hObject)(Float32 subpixel)(Float32 edgeThreshold)(Float32 edgeThresholdMin) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6814))
+(function IRendererConfigSetFXAAQuality540  (Pointer hObject)(Float32 subpixel)(Float32 edgeThreshold)(Float32 edgeThresholdMin) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6837))
 (alias IRendererConfigSetFXAAQuality540 Rococo.Graphics.Native.IRendererConfigSetFXAAQuality)
 
-(function IInstallationSetPingPathMacro541  (Pointer hObject)(Sys.Type.IString key)(Sys.Type.IString pingPathValue) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6998))
+(function IInstallationSetPingPathMacro541  (Pointer hObject)(Sys.Type.IString key)(Sys.Type.IString pingPathValue) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7022))
 (alias IInstallationSetPingPathMacro541 Rococo.Native.IInstallationSetPingPathMacro)
 
-(function IRendererConfigSetShadowQuality542  (Pointer hObject)(Int32 mapSize)(Int32 filterRadius)(Float32 normalOffset) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6815))
+(function IRendererConfigSetShadowQuality542  (Pointer hObject)(Int32 mapSize)(Int32 filterRadius)(Float32 normalOffset) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6838))
 (alias IRendererConfigSetShadowQuality542 Rococo.Graphics.Native.IRendererConfigSetShadowQuality)
 
-(function IRendererConfigSetSampler543  (Pointer hObject)(const Rococo.SampleStateDef ssd)(Rococo.SampleIndex index) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6817))
+(function IRendererConfigSetSampler543  (Pointer hObject)(const Rococo.SampleStateDef ssd)(Rococo.Graphics.SampleIndex index) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6840))
 (alias IRendererConfigSetSampler543 Rococo.Graphics.Native.IRendererConfigSetSampler)
 
-(function ILandscapeTesselatorAddQuadField544  (Pointer hObject)(Int32 base2exponentDivisions)(Sys.SI.Metres span) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5941))
-(alias ILandscapeTesselatorAddQuadField544 Rococo.Graphics.Native.ILandscapeTesselatorAddQuadField)
+(function IRendererConfigSetAmbientOcclusionQuality544  (Pointer hObject)(Float32 radius)(Float32 intensity)(Int32 sampleCount) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6841))
+(alias IRendererConfigSetAmbientOcclusionQuality544 Rococo.Graphics.Native.IRendererConfigSetAmbientOcclusionQuality)
 
-(function ILandscapeTesselatorClear545  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5942))
-(alias ILandscapeTesselatorClear545 Rococo.Graphics.Native.ILandscapeTesselatorClear)
+(function ILandscapeTesselatorAddQuadField545  (Pointer hObject)(Int32 base2exponentDivisions)(Sys.SI.Metres span) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5941))
+(alias ILandscapeTesselatorAddQuadField545 Rococo.Graphics.Native.ILandscapeTesselatorAddQuadField)
 
-(function ILandscapeTesselatorGenerateByRecursiveSubdivision546  (Pointer hObject)(Sys.SI.Metres maxAltitude) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5944))
-(alias ILandscapeTesselatorGenerateByRecursiveSubdivision546 Rococo.Graphics.Native.ILandscapeTesselatorGenerateByRecursiveSubdivision)
+(function ILandscapeTesselatorClear546  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5942))
+(alias ILandscapeTesselatorClear546 Rococo.Graphics.Native.ILandscapeTesselatorClear)
 
-(function ILandscapeTesselatorGetBounds547  (Pointer hObject)(out Sys.Maths.Vec3 minPoint)(out Sys.Maths.Vec3 maxPoint) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5945))
-(alias ILandscapeTesselatorGetBounds547 Rococo.Graphics.Native.ILandscapeTesselatorGetBounds)
+(function ILandscapeTesselatorGenerateByRecursiveSubdivision547  (Pointer hObject)(Sys.SI.Metres maxAltitude) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5944))
+(alias ILandscapeTesselatorGenerateByRecursiveSubdivision547 Rococo.Graphics.Native.ILandscapeTesselatorGenerateByRecursiveSubdivision)
 
-(function ILandscapeTesselatorRaiseMountain548  (Pointer hObject)(const Sys.Maths.Vec3 atPosition)(Sys.SI.Metres deltaHeight)(Sys.SI.Metres spread) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5946))
-(alias ILandscapeTesselatorRaiseMountain548 Rococo.Graphics.Native.ILandscapeTesselatorRaiseMountain)
+(function ILandscapeTesselatorGetBounds548  (Pointer hObject)(out Sys.Maths.Vec3 minPoint)(out Sys.Maths.Vec3 maxPoint) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5945))
+(alias ILandscapeTesselatorGetBounds548 Rococo.Graphics.Native.ILandscapeTesselatorGetBounds)
 
-(function ILandscapeTesselatorSetHeights549  (Pointer hObject)(const Sys.Maths.Vec2i p0)(const Sys.Maths.Vec2i p1)(Sys.SI.Metres height) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5947))
-(alias ILandscapeTesselatorSetHeights549 Rococo.Graphics.Native.ILandscapeTesselatorSetHeights)
+(function ILandscapeTesselatorRaiseMountain549  (Pointer hObject)(const Sys.Maths.Vec3 atPosition)(Sys.SI.Metres deltaHeight)(Sys.SI.Metres spread) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5946))
+(alias ILandscapeTesselatorRaiseMountain549 Rococo.Graphics.Native.ILandscapeTesselatorRaiseMountain)
 
-(function ILandscapeTesselatorSetSeed550  (Pointer hObject)(Int64 seedNumber) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5948))
-(alias ILandscapeTesselatorSetSeed550 Rococo.Graphics.Native.ILandscapeTesselatorSetSeed)
+(function ILandscapeTesselatorSetHeights550  (Pointer hObject)(const Sys.Maths.Vec2i p0)(const Sys.Maths.Vec2i p1)(Sys.SI.Metres height) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5947))
+(alias ILandscapeTesselatorSetHeights550 Rococo.Graphics.Native.ILandscapeTesselatorSetHeights)
 
-(function IConfigGetText551  (Pointer hObject)(Sys.Type.IString name)(Sys.Type.IStringBuilder text) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1681))
-(alias IConfigGetText551 Rococo.Configuration.Native.IConfigGetText)
+(function ILandscapeTesselatorSetSeed551  (Pointer hObject)(Int64 seedNumber) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5948))
+(alias ILandscapeTesselatorSetSeed551 Rococo.Graphics.Native.ILandscapeTesselatorSetSeed)
 
-(function ILandscapeTesselatorTranslateEachCell552  (Pointer hObject)(const Sys.Maths.Vec3 delta) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5949))
-(alias ILandscapeTesselatorTranslateEachCell552 Rococo.Graphics.Native.ILandscapeTesselatorTranslateEachCell)
+(function IConfigGetText552  (Pointer hObject)(Sys.Type.IString name)(Sys.Type.IStringBuilder text) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1681))
+(alias IConfigGetText552 Rococo.Configuration.Native.IConfigGetText)
 
-(function GetHandleForIKeyboard0553   -> (Pointer hObject) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1482))
-(alias GetHandleForIKeyboard0553 Rococo.Native.GetHandleForIKeyboard0)
+(function ILandscapeTesselatorTranslateEachCell553  (Pointer hObject)(const Sys.Maths.Vec3 delta) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 5949))
+(alias ILandscapeTesselatorTranslateEachCell553 Rococo.Graphics.Native.ILandscapeTesselatorTranslateEachCell)
 
-(function IKeyboardClearActions554  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1483))
-(alias IKeyboardClearActions554 Rococo.Native.IKeyboardClearActions)
+(function GetHandleForIKeyboard0554   -> (Pointer hObject) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1482))
+(alias GetHandleForIKeyboard0554 Rococo.Native.GetHandleForIKeyboard0)
 
-(function IKeyboardGetVKeyFromName555  (Pointer hObject)(Sys.Type.IString name) -> (Int32 vkCode) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1484))
-(alias IKeyboardGetVKeyFromName555 Rococo.Native.IKeyboardGetVKeyFromName)
+(function IKeyboardClearActions555  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1483))
+(alias IKeyboardClearActions555 Rococo.Native.IKeyboardClearActions)
 
-(function IKeyboardSetKeyName556  (Pointer hObject)(Sys.Type.IString name)(Int32 vkeyCode) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1485))
-(alias IKeyboardSetKeyName556 Rococo.Native.IKeyboardSetKeyName)
+(function IKeyboardGetVKeyFromName556  (Pointer hObject)(Sys.Type.IString name) -> (Int32 vkCode) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1484))
+(alias IKeyboardGetVKeyFromName556 Rococo.Native.IKeyboardGetVKeyFromName)
 
-(function IKeyboardSaveCppHeader557  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1487))
-(alias IKeyboardSaveCppHeader557 Rococo.Native.IKeyboardSaveCppHeader)
+(function IKeyboardSetKeyName557  (Pointer hObject)(Sys.Type.IString name)(Int32 vkeyCode) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1485))
+(alias IKeyboardSetKeyName557 Rococo.Native.IKeyboardSetKeyName)
 
-(function GetHandleForIParticleSystem0558   -> (Pointer hObject) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2156))
-(alias GetHandleForIParticleSystem0558 Rococo.Entities.Native.GetHandleForIParticleSystem0)
+(function IKeyboardSaveCppHeader558  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1487))
+(alias IKeyboardSaveCppHeader558 Rococo.Native.IKeyboardSaveCppHeader)
 
-(function IParticleSystemApplySpectrum559  (Pointer hObject)(Rococo.ROID id) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2157))
-(alias IParticleSystemApplySpectrum559 Rococo.Entities.Native.IParticleSystemApplySpectrum)
+(function GetHandleForIParticleSystem0559   -> (Pointer hObject) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2156))
+(alias GetHandleForIParticleSystem0559 Rococo.Entities.Native.GetHandleForIParticleSystem0)
 
-(function IParticleSystemSetSpectrum560  (Pointer hObject)(const Sys.Maths.Vec4 colour)(Float32 relativeLifeTime) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2159))
-(alias IParticleSystemSetSpectrum560 Rococo.Entities.Native.IParticleSystemSetSpectrum)
+(function IParticleSystemApplySpectrum560  (Pointer hObject)(Rococo.ROID id) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2157))
+(alias IParticleSystemApplySpectrum560 Rococo.Entities.Native.IParticleSystemApplySpectrum)
 
-(function IParticleSystemSetSpectrumKey561  (Pointer hObject)(const Sys.Maths.Vec4 colour)(Float32 relativeLifeTime)(Float32 sizeScale)(Float32 emissive) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2160))
-(alias IParticleSystemSetSpectrumKey561 Rococo.Entities.Native.IParticleSystemSetSpectrumKey)
+(function IParticleSystemSetSpectrum561  (Pointer hObject)(const Sys.Maths.Vec4 colour)(Float32 relativeLifeTime) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2159))
+(alias IParticleSystemSetSpectrum561 Rococo.Entities.Native.IParticleSystemSetSpectrum)
 
-(function IParticleSystemAddDust562  (Pointer hObject)(Int32 particles)(Sys.SI.Metres meanParticleSize)(Sys.SI.Metres range)(Sys.SI.Metres minHeight)(Sys.SI.Metres maxHeight)(Sys.Type.RGBAb colour)(Rococo.ROID id) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2161))
-(alias IParticleSystemAddDust562 Rococo.Entities.Native.IParticleSystemAddDust)
+(function IParticleSystemSetSpectrumKey562  (Pointer hObject)(const Sys.Maths.Vec4 colour)(Float32 relativeLifeTime)(Float32 sizeScale)(Float32 emissive) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2160))
+(alias IParticleSystemSetSpectrumKey562 Rococo.Entities.Native.IParticleSystemSetSpectrumKey)
 
-(function IParticleSystemAddVerticalFlame563  (Pointer hObject)(const Rococo.FlameDef flameDef)(Rococo.ROID id) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2162))
-(alias IParticleSystemAddVerticalFlame563 Rococo.Entities.Native.IParticleSystemAddVerticalFlame)
+(function IParticleSystemAddDust563  (Pointer hObject)(Int32 particles)(Sys.SI.Metres meanParticleSize)(Sys.SI.Metres range)(Sys.SI.Metres minHeight)(Sys.SI.Metres maxHeight)(Sys.Type.RGBAb colour)(Rococo.ROID id) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2161))
+(alias IParticleSystemAddDust563 Rococo.Entities.Native.IParticleSystemAddDust)
 
-(function ISoftBoxBuilderCreateSoftBoxTop564  (Pointer hObject)(const Rococo.Graphics.SoftBoxTopSpec topSpec) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7250))
-(alias ISoftBoxBuilderCreateSoftBoxTop564 Rococo.Graphics.Native.ISoftBoxBuilderCreateSoftBoxTop)
+(function IParticleSystemAddVerticalFlame564  (Pointer hObject)(const Rococo.FlameDef flameDef)(Rococo.ROID id) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2162))
+(alias IParticleSystemAddVerticalFlame564 Rococo.Entities.Native.IParticleSystemAddVerticalFlame)
 
-(function IParticleSystemSetForceField565  (Pointer hObject)(Int32 index)(const Rococo.ParticleForceFieldDef field)(Rococo.ROID id) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2166))
-(alias IParticleSystemSetForceField565 Rococo.Entities.Native.IParticleSystemSetForceField)
+(function ISoftBoxBuilderCreateSoftBoxTop565  (Pointer hObject)(const Rococo.Graphics.SoftBoxTopSpec topSpec) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7274))
+(alias ISoftBoxBuilderCreateSoftBoxTop565 Rococo.Graphics.Native.ISoftBoxBuilderCreateSoftBoxTop)
 
-(function IParticleSystemGetDefaultEmitter566  (Pointer hObject)(out Rococo.ParticleEmitterDef def) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2163))
-(alias IParticleSystemGetDefaultEmitter566 Rococo.Entities.Native.IParticleSystemGetDefaultEmitter)
+(function IParticleSystemSetForceField566  (Pointer hObject)(Int32 index)(const Rococo.ParticleForceFieldDef field)(Rococo.ROID id) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2166))
+(alias IParticleSystemSetForceField566 Rococo.Entities.Native.IParticleSystemSetForceField)
 
-(function IParticleSystemBurst567  (Pointer hObject)(Rococo.ROID id)(Int32 count) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2165))
-(alias IParticleSystemBurst567 Rococo.Entities.Native.IParticleSystemBurst)
+(function IParticleSystemGetDefaultEmitter567  (Pointer hObject)(out Rococo.ParticleEmitterDef def) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2163))
+(alias IParticleSystemGetDefaultEmitter567 Rococo.Entities.Native.IParticleSystemGetDefaultEmitter)
 
-(function IParticleSystemClearForceField568  (Pointer hObject)(Int32 index) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2167))
-(alias IParticleSystemClearForceField568 Rococo.Entities.Native.IParticleSystemClearForceField)
+(function IParticleSystemBurst568  (Pointer hObject)(Rococo.ROID id)(Int32 count) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2165))
+(alias IParticleSystemBurst568 Rococo.Entities.Native.IParticleSystemBurst)
 
-(function IParticleSystemSetCapacity569  (Pointer hObject)(Int32 maxParticles) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2168))
-(alias IParticleSystemSetCapacity569 Rococo.Entities.Native.IParticleSystemSetCapacity)
+(function IParticleSystemClearForceField569  (Pointer hObject)(Int32 index) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2167))
+(alias IParticleSystemClearForceField569 Rococo.Entities.Native.IParticleSystemClearForceField)
 
-(function IParticleSystemSetEnabled570  (Pointer hObject)(Bool isEnabled) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2169))
-(alias IParticleSystemSetEnabled570 Rococo.Entities.Native.IParticleSystemSetEnabled)
+(function IParticleSystemSetCapacity570  (Pointer hObject)(Int32 maxParticles) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2168))
+(alias IParticleSystemSetCapacity570 Rococo.Entities.Native.IParticleSystemSetCapacity)
 
-(function IParticleSystemClear571  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2170))
-(alias IParticleSystemClear571 Rococo.Entities.Native.IParticleSystemClear)
+(function IParticleSystemSetEnabled571  (Pointer hObject)(Bool isEnabled) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2169))
+(alias IParticleSystemSetEnabled571 Rococo.Entities.Native.IParticleSystemSetEnabled)
 
-(function IParticleSystemSnuff572  (Pointer hObject)(Rococo.ROID id) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2171))
-(alias IParticleSystemSnuff572 Rococo.Entities.Native.IParticleSystemSnuff)
+(function IParticleSystemClear572  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2170))
+(alias IParticleSystemClear572 Rococo.Entities.Native.IParticleSystemClear)
 
-(function IHQFontsBindFont573  (Pointer hObject)(Rococo.HQFontDef fontDef)(const Sys.Type.IString fontFamily) -> (Rococo.IdFont fontId) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6334))
-(alias IHQFontsBindFont573 Rococo.Graphics.Native.IHQFontsBindFont)
+(function IParticleSystemSnuff573  (Pointer hObject)(Rococo.ROID id) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 2171))
+(alias IParticleSystemSnuff573 Rococo.Entities.Native.IParticleSystemSnuff)
 
-(function IHQFontsSetHeight574  (Pointer hObject)(Int32 dyPixels) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6339))
-(alias IHQFontsSetHeight574 Rococo.Graphics.Native.IHQFontsSetHeight)
+(function IHQFontsBindFont574  (Pointer hObject)(Rococo.HQFontDef fontDef)(const Sys.Type.IString fontFamily) -> (Rococo.IdFont fontId) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6334))
+(alias IHQFontsBindFont574 Rococo.Graphics.Native.IHQFontsBindFont)
 
-(function IHQFontsMakeItalics575  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6340))
-(alias IHQFontsMakeItalics575 Rococo.Graphics.Native.IHQFontsMakeItalics)
+(function IHQFontsSetHeight575  (Pointer hObject)(Int32 dyPixels) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6339))
+(alias IHQFontsSetHeight575 Rococo.Graphics.Native.IHQFontsSetHeight)
 
-(function IHQFontsAddRange576  (Pointer hObject)(Int32 unicodeStarChar)(Int32 unicodeEndChar) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6344))
-(alias IHQFontsAddRange576 Rococo.Graphics.Native.IHQFontsAddRange)
+(function IHQFontsMakeItalics576  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6340))
+(alias IHQFontsMakeItalics576 Rococo.Graphics.Native.IHQFontsMakeItalics)
 
-(function IHQFontsSetZoomLevel577  (Pointer hObject)(Float32 zoomLevel) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6346))
-(alias IHQFontsSetZoomLevel577 Rococo.Graphics.Native.IHQFontsSetZoomLevel)
+(function IHQFontsAddRange577  (Pointer hObject)(Int32 unicodeStarChar)(Int32 unicodeEndChar) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6344))
+(alias IHQFontsAddRange577 Rococo.Graphics.Native.IHQFontsAddRange)
 
-(function ISoftBoxBuilderGetQuad578  (Pointer hObject)(Int32 index)(out Rococo.Graphics.SoftBoxQuad outQuad) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7252))
-(alias ISoftBoxBuilderGetQuad578 Rococo.Graphics.Native.ISoftBoxBuilderGetQuad)
+(function IHQFontsSetZoomLevel578  (Pointer hObject)(Float32 zoomLevel) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6346))
+(alias IHQFontsSetZoomLevel578 Rococo.Graphics.Native.IHQFontsSetZoomLevel)
 
-(function ISoftBoxBuilderNumberOfQuads579  (Pointer hObject) -> (Int32 nQuads) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7253))
-(alias ISoftBoxBuilderNumberOfQuads579 Rococo.Graphics.Native.ISoftBoxBuilderNumberOfQuads)
+(function ISoftBoxBuilderGetQuad579  (Pointer hObject)(Int32 index)(out Rococo.Graphics.SoftBoxQuad outQuad) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7276))
+(alias ISoftBoxBuilderGetQuad579 Rococo.Graphics.Native.ISoftBoxBuilderGetQuad)
 
-(function ISoftBoxBuilderSetTextureScale580  (Pointer hObject)(Float32 uvScale) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7254))
-(alias ISoftBoxBuilderSetTextureScale580 Rococo.Graphics.Native.ISoftBoxBuilderSetTextureScale)
+(function ISoftBoxBuilderNumberOfQuads580  (Pointer hObject) -> (Int32 nQuads) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7277))
+(alias ISoftBoxBuilderNumberOfQuads580 Rococo.Graphics.Native.ISoftBoxBuilderNumberOfQuads)
 
-(function IConfigInt581  (Pointer hObject)(Sys.Type.IString name)(Int32 value) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1674))
-(alias IConfigInt581 Rococo.Configuration.Native.IConfigInt)
+(function ISoftBoxBuilderSetTextureScale581  (Pointer hObject)(Float32 uvScale) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7278))
+(alias ISoftBoxBuilderSetTextureScale581 Rococo.Graphics.Native.ISoftBoxBuilderSetTextureScale)
 
-(function IConfigFloat582  (Pointer hObject)(Sys.Type.IString name)(Float32 value) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1675))
-(alias IConfigFloat582 Rococo.Configuration.Native.IConfigFloat)
+(function IConfigInt582  (Pointer hObject)(Sys.Type.IString name)(Int32 value) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1674))
+(alias IConfigInt582 Rococo.Configuration.Native.IConfigInt)
 
-(function IConfigBool583  (Pointer hObject)(Sys.Type.IString name)(Bool value) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1676))
-(alias IConfigBool583 Rococo.Configuration.Native.IConfigBool)
+(function IConfigFloat583  (Pointer hObject)(Sys.Type.IString name)(Float32 value) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1675))
+(alias IConfigFloat583 Rococo.Configuration.Native.IConfigFloat)
 
-(function IConfigText584  (Pointer hObject)(Sys.Type.IString name)(Sys.Type.IString value) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1677))
-(alias IConfigText584 Rococo.Configuration.Native.IConfigText)
+(function IConfigBool584  (Pointer hObject)(Sys.Type.IString name)(Bool value) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1676))
+(alias IConfigBool584 Rococo.Configuration.Native.IConfigBool)
 
-(function IConfigGetFloat585  (Pointer hObject)(Sys.Type.IString name) -> (Float32 value) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1679))
-(alias IConfigGetFloat585 Rococo.Configuration.Native.IConfigGetFloat)
+(function IConfigText585  (Pointer hObject)(Sys.Type.IString name)(Sys.Type.IString value) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1677))
+(alias IConfigText585 Rococo.Configuration.Native.IConfigText)
 
-(function GetHandleForIArchive0586   -> (Pointer hObject) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6941))
-(alias GetHandleForIArchive0586 Rococo.Native.GetHandleForIArchive0)
+(function IConfigGetFloat586  (Pointer hObject)(Sys.Type.IString name) -> (Float32 value) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 1679))
+(alias IConfigGetFloat586 Rococo.Configuration.Native.IConfigGetFloat)
 
-(function IArchiveSaveVec3587  (Pointer hObject)(Sys.Type.IString key)(const Sys.Maths.Vec3 value) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6945))
-(alias IArchiveSaveVec3587 Rococo.Native.IArchiveSaveVec3)
+(function GetHandleForIArchive0587   -> (Pointer hObject) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6965))
+(alias GetHandleForIArchive0587 Rococo.Native.GetHandleForIArchive0)
 
-(function GetHandleForIWorldBuilder0588   -> (Pointer hObject) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7102))
-(alias GetHandleForIWorldBuilder0588 Rococo.Native.GetHandleForIWorldBuilder0)
+(function IArchiveSaveVec3588  (Pointer hObject)(Sys.Type.IString key)(const Sys.Maths.Vec3 value) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 6969))
+(alias IArchiveSaveVec3588 Rococo.Native.IArchiveSaveVec3)
 
-(function IWorldBuilderNew589  (Pointer hObject)(Sys.SI.Metres span)(Sys.SI.Metres minSpan) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7106))
-(alias IWorldBuilderNew589 Rococo.Native.IWorldBuilderNew)
+(function GetHandleForIWorldBuilder0589   -> (Pointer hObject) : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7126))
+(alias GetHandleForIWorldBuilder0589 Rococo.Native.GetHandleForIWorldBuilder0)
+
+(function IWorldBuilderNew590  (Pointer hObject)(Sys.SI.Metres span)(Sys.SI.Metres minSpan) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7130))
+(alias IWorldBuilderNew590 Rococo.Native.IWorldBuilderNew)
