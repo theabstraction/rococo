@@ -144,10 +144,10 @@
 (alias ParticleForceFieldDef Rococo.ParticleForceFieldDef)
 
 (struct SampleStateDef
-	(SampleMethod method)
-	(SampleFilter u)
-	(SampleFilter v)
-	(SampleFilter w)
+	(Rococo.Graphics.SampleMethod method)
+	(Rococo.Graphics.SampleFilter u)
+	(Rococo.Graphics.SampleFilter v)
+	(Rococo.Graphics.SampleFilter w)
 	(Sys.Maths.Vec4 borderColour)
 )
 (alias SampleStateDef Rococo.SampleStateDef)
@@ -247,15 +247,11 @@
 
 (alias SoftBoxTopSpec Rococo.Graphics.SoftBoxTopSpec)
 
-(strong ESoftBoxVertexPurpose (Int32))
-
-(alias ESoftBoxVertexPurpose Rococo.Graphics.ESoftBoxVertexPurpose)
-
 (struct SoftBoxVertex
 	(Vec3 position)
 	(Vec3 normal)
 	(Vec2 uv)
-	(ESoftBoxVertexPurpose purpose)
+	(Rococo.Graphics.ESoftBoxVertexPurpose purpose)
 )
 
 (alias SoftBoxVertex Rococo.Graphics.SoftBoxVertex)
@@ -283,7 +279,6 @@
 (alias RoundCornersShelfSpec Rococo.Graphics.RoundCornersShelfSpec)
 
 (strong IdFont	   			(Int32))
-(strong EHQFont    		    (Int32))
 (strong IdMesh     		    (Int32))
 (strong IdEntity			(Int64))
 (strong IdSysMesh           (Int64))
@@ -292,10 +287,6 @@
 (strong IdPose              (Int64))
 (strong LayoutId      		(Int32))
 (strong MaterialId        (Float32))
-(strong MaterialCategory    (Int32))
-(strong SampleMethod        (Int32))
-(strong SampleFilter        (Int32))
-(strong SampleIndex     	(Int32))
 (strong IdDollModel			(Int32))
 
  // 0 = none/undefined, 1+ = index. -ve = invalid 
@@ -308,7 +299,6 @@
 (strong IdSprite (Int32))
 
 (alias IdSprite Rococo.IdSprite)
-(alias EHQFont Rococo.EHQFont)
 (alias IdMesh Rococo.IdMesh)
 (alias IdSysMesh Rococo.IdSysMesh)
 (alias IdCubeTexture Rococo.IdCubeTexture)
@@ -316,9 +306,5 @@
 (alias IdPose Rococo.IdPose)
 (alias LayoutId Rococo.LayoutId)
 (alias MaterialId Rococo.MaterialId)
-(alias MaterialCategory Rococo.MaterialCategory)
-(alias SampleMethod Rococo.SampleMethod)
-(alias SampleFilter Rococo.SampleFilter)
-(alias SampleIndex Rococo.SampleIndex)
 (alias Sys.Type.ROID Rococo.ROID)
 (alias IdDollModel Rococo.IdDollModel)

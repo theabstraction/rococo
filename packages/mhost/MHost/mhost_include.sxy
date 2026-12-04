@@ -3,11 +3,8 @@
 
 (archetype MHost.GuiPopulator (MHost.IGui gui) -> )
 
-(strong GuiEventId (Int64))
-(alias GuiEventId MHost.GuiTypes.GuiEventId)
-
 (struct GuiEvent
-	(GuiEventId eventId)
+	(MHost.GuiTypes.GuiEventId eventId)
 	(Sys.Maths.Vec2i buttonPos)
 	(Int64 metaId)
 	(Pointer metaString)

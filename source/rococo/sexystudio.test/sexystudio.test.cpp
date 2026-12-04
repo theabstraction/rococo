@@ -2696,10 +2696,14 @@ void TestNamespaceAppendsStruct()
 
 	ValidateEmitted(__ROCOCO_FUNCTION__, editor.log, R"EXPECT(
 		Item: Rococo.Graphics.Camera
+		Item: Rococo.Graphics.EAmbientOcclusionMode
+		Item: Rococo.Graphics.EAntiAliasingMode
 		Item: Rococo.Graphics.ESoftBoxVertexPurpose
+		Item: Rococo.Graphics.ETonemapOperator
 		Item: Rococo.Graphics.FieldTesselator
 		Item: Rococo.Graphics.FontMetrics
 		Item: Rococo.Graphics.GetSoftBoxBuilder
+		Item: Rococo.Graphics.HQFont
 		Item: Rococo.Graphics.HQFonts
 		Item: Rococo.Graphics.ICamera
 		Item: Rococo.Graphics.IFieldTesselator
@@ -2719,13 +2723,18 @@ void TestNamespaceAppendsStruct()
 		Item: Rococo.Graphics.ITextTesselator
 		Item: Rococo.Graphics.LandscapeTesselator
 		Item: Rococo.Graphics.MaterialBuilder
+		Item: Rococo.Graphics.MaterialCategory
 		Item: Rococo.Graphics.MeshBuilder
 		Item: Rococo.Graphics.Messaging
+		Item: Rococo.Graphics.OrientationFlags
 		Item: Rococo.Graphics.QuadStackTesselator
 		Item: Rococo.Graphics.RendererConfig
 		Item: Rococo.Graphics.RimTesselator
 		Item: Rococo.Graphics.RodTesselator
 		Item: Rococo.Graphics.RoundCornersShelfSpec
+		Item: Rococo.Graphics.SampleFilter
+		Item: Rococo.Graphics.SampleIndex
+		Item: Rococo.Graphics.SampleMethod
 		Item: Rococo.Graphics.SceneBuilder
 		Item: Rococo.Graphics.ShaderOptions
 		Item: Rococo.Graphics.SoftBoxQuad
@@ -2832,54 +2841,7 @@ void TestPromptForMacro4()
 	CodeCompleter().UpdateAutoComplete(editor);
 
 	ValidateEmitted(__ROCOCO_FUNCTION__, editor.log, R"EXPECT(
-		Item: #Rococo.Graphics.ESoftBoxVertexPurposeCentreBottom
-		Item: #Rococo.Graphics.ESoftBoxVertexPurposeCentreTop
-		Item: #Rococo.Graphics.ESoftBoxVertexPurposeEastBottom
-		Item: #Rococo.Graphics.ESoftBoxVertexPurposeEastTop
-		Item: #Rococo.Graphics.ESoftBoxVertexPurposeNEBottom
-		Item: #Rococo.Graphics.ESoftBoxVertexPurposeNECorner
-		Item: #Rococo.Graphics.ESoftBoxVertexPurposeNWBottom
-		Item: #Rococo.Graphics.ESoftBoxVertexPurposeNWCorner
-		Item: #Rococo.Graphics.ESoftBoxVertexPurposeNone
-		Item: #Rococo.Graphics.ESoftBoxVertexPurposeNorthBottom
-		Item: #Rococo.Graphics.ESoftBoxVertexPurposeNorthTop
-		Item: #Rococo.Graphics.ESoftBoxVertexPurposeSEBottom
-		Item: #Rococo.Graphics.ESoftBoxVertexPurposeSECorner
-		Item: #Rococo.Graphics.ESoftBoxVertexPurposeSWBottom
-		Item: #Rococo.Graphics.ESoftBoxVertexPurposeSWCorner
-		Item: #Rococo.Graphics.ESoftBoxVertexPurposeSouthBottom
-		Item: #Rococo.Graphics.ESoftBoxVertexPurposeSouthTop
-		Item: #Rococo.Graphics.ESoftBoxVertexPurposeWestBottom
-		Item: #Rococo.Graphics.ESoftBoxVertexPurposeWestTop
-		Item: #Rococo.Graphics.HQFontDebuggerFont
-		Item: #Rococo.Graphics.HQFontEditorFont
-		Item: #Rococo.Graphics.HQFontEmperorFont
-		Item: #Rococo.Graphics.HQFontInfoFont
-		Item: #Rococo.Graphics.HQFontMenuFont
-		Item: #Rococo.Graphics.HQFontTitleFont
-		Item: #Rococo.Graphics.MaterialCategoryMarble
-		Item: #Rococo.Graphics.MaterialCategoryMetal
-		Item: #Rococo.Graphics.MaterialCategoryRock
-		Item: #Rococo.Graphics.MaterialCategoryStone
-		Item: #Rococo.Graphics.MaterialCategoryWood
 		Item: #Rococo.Graphics.Native
-		Item: #Rococo.Graphics.OrientationFlagsElevation
-		Item: #Rococo.Graphics.OrientationFlagsHeading
-		Item: #Rococo.Graphics.OrientationFlagsNone
-		Item: #Rococo.Graphics.OrientationFlagsTilt
-		Item: #Rococo.Graphics.SampleFilterBorder
-		Item: #Rococo.Graphics.SampleFilterClamp
-		Item: #Rococo.Graphics.SampleFilterMirror
-		Item: #Rococo.Graphics.SampleFilterWrap
-		Item: #Rococo.Graphics.SampleIndexEnvironmentalMap
-		Item: #Rococo.Graphics.SampleIndexFonts
-		Item: #Rococo.Graphics.SampleIndexHQFontGlyphs
-		Item: #Rococo.Graphics.SampleIndexMaterials
-		Item: #Rococo.Graphics.SampleIndexShadowMap
-		Item: #Rococo.Graphics.SampleIndexSprites
-		Item: #Rococo.Graphics.SampleIndexTextureSelector
-		Item: #Rococo.Graphics.SampleMethodLinear
-		Item: #Rococo.Graphics.SampleMethodPoint
 		Show
 	)EXPECT");
 }
@@ -3073,6 +3035,32 @@ void TestQualifiedEnumFullyQualified()
 	)EXPECT");
 }
 
+// An enum2 from a BennyHill sxh lists its values in declaration order, as a script enum does (Rococo.Graphics.MaterialCategory, see interop types.sxy)
+void TestQualifiedEnumInteropEnum2()
+{
+	Intro(__ROCOCO_FUNCTION__);
+
+	cstr file =
+		R"<CODE>(
+(function Meow -> :
+	(Rococo.Graphics.MaterialCategory category = Rococo.Graphics.MaterialCategory@
+)<CODE>";
+
+	FileDesc desc(file, '@');
+	TestEditor editor(desc.Text(), desc.CaretPos());
+
+	CodeCompleter().UpdateAutoComplete(editor);
+
+	ValidateEmitted(__ROCOCO_FUNCTION__, editor.log, R"EXPECT(
+		Item: Rock
+		Item: Stone
+		Item: Marble
+		Item: Metal
+		Item: Wood
+		Show
+	)EXPECT");
+}
+
 // A partial value narrows the list, case sensitive, as member completion does (qst.Move)
 void TestQualifiedEnumPrefix()
 {
@@ -3246,7 +3234,7 @@ void TestQualifiedEnumUnknownType()
 }
 
 // Types that exist but carry no enum values: a strong type without an enum (Sys.Type.ROID), a struct (Vec3), and a strong type whose
-// values are macros rather than an enum (Rococo.Graphics.ESoftBoxVertexPurpose, see mplat_sxh.sxy)
+// values are macros rather than an enum (Rococo.LayoutId, see mplat_types.sxy and mplat_gui_sxh.sxy)
 void TestQualifiedEnumNoValues()
 {
 	Intro(__ROCOCO_FUNCTION__);
@@ -3256,7 +3244,7 @@ void TestQualifiedEnumNoValues()
 		"\n(function Meow -> :\n\t(ROID id = ROID@\n)",
 		"\n(function Meow -> :\n\t(Sys.Type.ROID id = Sys.Type.ROID@\n)",
 		"\n(function Meow -> :\n\t(Vec3 v = Vec3@\n)",
-		"\n(function Meow -> :\n\t(Rococo.Graphics.ESoftBoxVertexPurpose p = Rococo.Graphics.ESoftBoxVertexPurpose@\n)"
+		"\n(function Meow -> :\n\t(Rococo.LayoutId p = Rococo.LayoutId@\n)"
 	};
 
 	for (cstr file : files)
@@ -3426,6 +3414,7 @@ void MainProtected2()
 
 	TestQualifiedEnumShortName();
 	TestQualifiedEnumFullyQualified();
+	TestQualifiedEnumInteropEnum2();
 	TestQualifiedEnumPrefix();
 	TestQualifiedEnumFullyQualifiedPrefix();
 	TestQualifiedEnumPrefixNoMatch();

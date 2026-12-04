@@ -945,7 +945,7 @@
 		(toolTip.right -= 4)
 		(toolTip.bottom -= 4)
 		(toolTip.top = (toolTip.bottom - 16))
-		(Int32 align = ((#AlignmentFlagsRight) + (#AlignmentFlagsBottom)))
+		(AlignmentFlags align = (.Right | .Bottom))
 
 		(g.DrawText toolTip align "right-click here to generate a random name" this.sysFont 0xFFC0C0C0)
 	)

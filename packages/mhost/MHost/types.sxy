@@ -26,7 +26,80 @@
 )
 (alias SpotlightSpec Rococo.SpotlightSpec)
 
+/*  EvMouseFlags correspond to the Win32 RAWINPUT flags for mouse events */
+(namespace Rococo)
+(strong EvMouseFlags (Int32))
+(alias EvMouseFlags Rococo.EvMouseFlags)
+(enum Rococo.EvMouseFlags
+	(None 0)
+	(LDown 1)
+	(LUp 2)
+	(RDown 4)
+	(RUp 8)
+	(MDown 16)
+	(MUp 32)
+	(MWheel 1024)
+)
+
 (namespace Rococo.Graphics)
+(strong OrientationFlags (Int32))
+(alias OrientationFlags Rococo.Graphics.OrientationFlags)
+(enum Rococo.Graphics.OrientationFlags
+	(None 0)
+	(Heading 1)
+	(Elevation 2)
+	(Tilt 4)
+)
+
+(strong MaterialCategory (Int32))
+(alias MaterialCategory Rococo.Graphics.MaterialCategory)
+(enum Rococo.Graphics.MaterialCategory
+	(Rock 0)
+	(Stone 1)
+	(Marble 2)
+	(Metal 3)
+	(Wood 4)
+)
+
+(strong HQFont (Int32))
+(alias HQFont Rococo.Graphics.HQFont)
+(enum Rococo.Graphics.HQFont
+	(DebuggerFont 0)
+	(EditorFont 1)
+	(TitleFont 2)
+	(EmperorFont 3)
+	(InfoFont 4)
+	(MenuFont 5)
+)
+
+(strong SampleMethod (Int32))
+(alias SampleMethod Rococo.Graphics.SampleMethod)
+(enum Rococo.Graphics.SampleMethod
+	(Point 0)
+	(Linear 1)
+)
+
+(strong SampleFilter (Int32))
+(alias SampleFilter Rococo.Graphics.SampleFilter)
+(enum Rococo.Graphics.SampleFilter
+	(Border 0)
+	(Mirror 1)
+	(Wrap 2)
+	(Clamp 3)
+)
+
+(strong SampleIndex (Int32))
+(alias SampleIndex Rococo.Graphics.SampleIndex)
+(enum Rococo.Graphics.SampleIndex
+	(Fonts 0)
+	(ShadowMap 1)
+	(EnvironmentalMap 2)
+	(TextureSelector 3)
+	(Materials 4)
+	(Sprites 5)
+	(HQFontGlyphs 6)
+)
+
 (strong EAmbientOcclusionMode (Int32))
 (alias EAmbientOcclusionMode Rococo.Graphics.EAmbientOcclusionMode)
 (enum Rococo.Graphics.EAmbientOcclusionMode
@@ -48,5 +121,30 @@
 	(None 0)
 	(FXAA 1)
 	(SMAA 2)
+)
+
+/*  ESoftBoxVertexPurpose are associated with each SoftBoxVertex and help the caller identify the purpose of each vertex */
+(strong ESoftBoxVertexPurpose (Int32))
+(alias ESoftBoxVertexPurpose Rococo.Graphics.ESoftBoxVertexPurpose)
+(enum Rococo.Graphics.ESoftBoxVertexPurpose
+	(None 0)
+	(CentreTop 1)
+	(WestTop 2)
+	(EastTop 3)
+	(NorthTop 4)
+	(SouthTop 5)
+	(NWCorner 6)
+	(NECorner 7)
+	(SWCorner 8)
+	(SECorner 10)
+	(CentreBottom 11)
+	(WestBottom 12)
+	(EastBottom 13)
+	(NorthBottom 14)
+	(SouthBottom 15)
+	(NWBottom 16)
+	(NEBottom 17)
+	(SWBottom 18)
+	(SEBottom 19)
 )
 

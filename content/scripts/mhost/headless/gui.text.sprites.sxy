@@ -78,7 +78,7 @@
 	(gui.FillRect right 0xFF204040)
 	(this.text.Clear)
 	(this.text "Right aligned text")
-	(gui.DrawText right (#AlignmentFlagsRight) this.text 1 0xFFFFFF00)
+	(gui.DrawText right .Right this.text 1 0xFFFFFF00)
 	
 	(Rectf clipped = 420 50 520 70)
 	(this.text.Clear)

@@ -17,13 +17,13 @@
 (function Main (Int32 id) -> (Int32 exitCode):
 	(IHQFonts fonts (HQFonts))
 	
-	(fonts.Build (#HQFontMenuFont))
+	(fonts.Build .MenuFont)
 	(fonts.SetFaceName "Consolas")
 	(fonts.AddRange 32 126)
 	(fonts.SetHeight 16)
 	(fonts.Commit)
 	
-	(fonts.Build (#HQFontEditorFont))
+	(fonts.Build .EditorFont)
 	(fonts.SetFaceName "Courier New")
 	(fonts.MakeBold)
 	(fonts.AddRange 32 127)
@@ -31,20 +31,20 @@
 	(fonts.SetHeight 24)
 	(fonts.Commit)
 
-	(fonts.Build (#HQFontTitleFont))
+	(fonts.Build .TitleFont)
 	(fonts.SetFaceName "Tahoma")
 	(fonts.AddRange 32 127)
 	(fonts.SetHeight 80)
 	(fonts.Commit)
 	
-	(fonts.Build (#HQFontDebuggerFont))
+	(fonts.Build .DebuggerFont)
 	(fonts.SetFaceName "Consolas")
 	(fonts.AddRange 32 127)
 	(fonts.AddCharacters "£")
 	(fonts.SetHeight 28)
 	(fonts.Commit)
 	
-	(fonts.Build (#HQFontInfoFont))
+	(fonts.Build .InfoFont)
 	(fonts.SetFaceName "Times New Roman")
 	(fonts.AddRange 32 127)
 	(fonts.AddCharacters "£")

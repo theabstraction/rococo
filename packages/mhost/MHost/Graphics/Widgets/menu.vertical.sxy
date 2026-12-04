@@ -38,7 +38,7 @@
 	(implements $.IVerticalMenu)
 	(implements IEventHandler)
 	(array MenuItem items)
-	(Int32 alignment)
+	(Rococo.AlignmentFlags alignment)
 	(Int32 fontIndex)
 	(Float32 borderThickness)
 	(QuadColour coloursLow)
@@ -57,7 +57,7 @@
 (method VerticalMenu.Construct (Int32 maxEntries):
 	(array MenuItem items maxEntries)
 	(this.items = items)
-	(this.alignment = 0)
+	(this.alignment = .None)
 	(this.fontIndex = 0)
 	(this.fontFamily = "Courier New")
 	(UseDefaultColourScheme this.coloursLow this.coloursHigh)
@@ -74,10 +74,10 @@
 	(this.coloursHigh = high)
 	(this.bkLow = bkLow)
 	(this.bkHigh = bkHigh)
-	(this.alignment = 0)
+	(this.alignment = .None)
 ) 
 
-(method VerticalMenu.SetStyle (Int32 textAlignment)(Float32 borderThickness)(IString fontFamily)-> :
+(method VerticalMenu.SetStyle (Rococo.AlignmentFlags textAlignment)(Float32 borderThickness)(IString fontFamily)-> :
 	(this.alignment = textAlignment)
 	(this.borderThickness = borderThickness)
 	(this.fontFamily = fontFamily)

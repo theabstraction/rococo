@@ -58,7 +58,7 @@
 	
 	(MaterialVertexData glass)
 	(AnyColour 0 255 0 255 0 255 48 224 -> glass.colour)
-	(matBuilder.PopulateRandomMaterialTextures (#MaterialCategoryMarble) glass)
+	(matBuilder.PopulateRandomMaterialTextures .Marble glass)
 	(glass.gloss = 0.2)
 	
 	(human.SetMaterialTop glass)
@@ -91,7 +91,7 @@
 	
 	(MaterialVertexData glass)
 	(glass.colour = (Sys.Type.ToRGBAb 0.65 0.65 1 0.2))
-	(matBuilder.PopulateRandomMaterialTextures (#MaterialCategoryMarble) glass)
+	(matBuilder.PopulateRandomMaterialTextures .Marble glass)
 	(glass.gloss = 0.2)
 	
 	(bottle.SetMaterialTop glass)
@@ -112,7 +112,7 @@
 	(bottle.AddTube neckLength topWidth (scale * 0.08) divs)
 	
 	(MaterialVertexData stopper)
-	(matBuilder.PopulateMaterialTextures (#MaterialCategoryMarble) 0 stopper)
+	(matBuilder.PopulateMaterialTextures .Marble 0 stopper)
 	(stopper.gloss = 0.2)
 	(stopper.colour = (Sys.Type.ToRGBAb 0 1 0 1))
 	(bottle.SetMaterialTop stopper)
@@ -137,7 +137,7 @@
 	
 	(MaterialVertexData marble)
 	(marble.colour = (Sys.Type.ToRGBAb 0.25 0.25 0.25 1.0))
-	(mb.PopulateMaterialTextures (#MaterialCategoryRock) 1 marble)
+	(mb.PopulateMaterialTextures .Rock 1 marble)
 	(marble.gloss = 0.1)
 	
 	(rod.SetMaterialTop marble)
@@ -163,7 +163,7 @@
 	
 	(MaterialVertexData marble)
 	(AnyColour 200 255 0 0 0 0 192 192 -> marble.colour)
-	(mb.PopulateRandomMaterialTextures (#MaterialCategoryMarble) marble)
+	(mb.PopulateRandomMaterialTextures .Marble marble)
 	(marble.gloss = 0.1)
 	
 	(rod.SetMaterialTop marble)
@@ -215,7 +215,7 @@
 	(IMaterialBuilder mb (MaterialBuilder))
 	
 	(MaterialVertexData glow)
-	(mb.PopulateMaterialTextures (#MaterialCategoryMarble) 0 glow)
+	(mb.PopulateMaterialTextures .Marble 0 glow)
 	
 	// An alpha of 0 makes the colour the albedo, with nothing of the material texture
 	(glow.colour = (Sys.Type.ToRGBAb 1.0 0.55 0.15 0))
@@ -424,7 +424,7 @@
 	(IMaterialBuilder mats (MaterialBuilder))
 	(MaterialVertexData glass)
 	(glass.colour = (Sys.Type.ToRGBAb 0.65 0.65 1 0.2))
-	(mats.PopulateMaterialTextures (#MaterialCategoryMarble) 0 glass)
+	(mats.PopulateMaterialTextures .Marble 0 glass)
 	(glass.gloss = 0.6)
 	
 	(IMeshBuilder mb (MeshBuilder))
@@ -487,7 +487,7 @@
 	(IMaterialBuilder mats (MaterialBuilder))
 	(MaterialVertexData glass)
 	(glass.colour = (Sys.Type.ToRGBAb 0.65 0.65 1 0.2))
-	(mats.PopulateMaterialTextures (#MaterialCategoryMarble) 0 glass)
+	(mats.PopulateMaterialTextures .Marble 0 glass)
 	(glass.gloss = 0.2)
 	
 	(IMeshBuilder mb (MeshBuilder))
@@ -550,7 +550,7 @@
 	(IMaterialBuilder mats (MaterialBuilder))
 	(MaterialVertexData glass)
 	(glass.colour = (Sys.Type.ToRGBAb 0.65 0.65 1 0.2))
-	(mats.PopulateMaterialTextures (#MaterialCategoryMarble) 0 glass)
+	(mats.PopulateMaterialTextures .Marble 0 glass)
 	(glass.gloss = 0.2)
 	
 	(IMeshBuilder mb (MeshBuilder))
@@ -602,7 +602,7 @@
 	(IMaterialBuilder mats (MaterialBuilder))
 	(MaterialVertexData glass)
 	(glass.colour = (Sys.Type.ToRGBAb 0.65 0.65 1 0.2))
-	(mats.PopulateMaterialTextures (#MaterialCategoryMarble) 0 glass)
+	(mats.PopulateMaterialTextures .Marble 0 glass)
 	(glass.gloss = 0.1)
 	
 	(IMeshBuilder mb (MeshBuilder))
@@ -840,7 +840,7 @@
 	(MaterialVertexData metal)
 	// An alpha of 0 makes the colour the albedo, with nothing of the material texture
 	(metal.colour = (Sys.Type.ToRGBAb 0.12 0.12 0.12 0.0))
-	(mb.PopulateMaterialTextures (#MaterialCategoryMarble) 0 metal)
+	(mb.PopulateMaterialTextures .Marble 0 metal)
 	(metal.gloss = 0.2)
 	
 	(rod.SetMaterialTop metal)
@@ -1028,7 +1028,7 @@
 	(IMaterialBuilder mb (MaterialBuilder))
 	
 	(MaterialVertexData wax)
-	(mb.PopulateMaterialTextures (#MaterialCategoryMarble) 0 wax)
+	(mb.PopulateMaterialTextures .Marble 0 wax)
 	(wax.colour = (Sys.Type.ToRGBAb 0.92 0.95 0.9 0))
 	(wax.gloss = 0.05)
 	
@@ -1038,12 +1038,12 @@
 	(candle.AddTube 0.25 0.02 0.02 8)
 	
 	(MaterialVertexData wick)
-	(mb.PopulateMaterialTextures (#MaterialCategoryMarble) 0 wick)
+	(mb.PopulateMaterialTextures .Marble 0 wick)
 	(wick.colour = (Sys.Type.ToRGBAb 0 0 0 0))
 	(wick.gloss = 0)
 	
 	(MaterialVertexData wickTip)
-	(mb.PopulateMaterialTextures (#MaterialCategoryMarble) 0 wickTip)
+	(mb.PopulateMaterialTextures .Marble 0 wickTip)
 	(wickTip.colour = (Sys.Type.ToRGBAb 1 1 0 0))
 	(wickTip.gloss = 0)
 	

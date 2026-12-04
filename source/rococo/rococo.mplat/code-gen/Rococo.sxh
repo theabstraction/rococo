@@ -11,7 +11,7 @@
 )
 
 // EvMouseFlags correspond to the Win32 RAWINPUT flags for mouse events
-(enum Int32
+(enum2 Int32
 	(as.sxy Rococo.EvMouseFlags "mplat_gui")
 	(as.cpp Rococo.EvMouseFlags)
 	(
@@ -20,8 +20,8 @@
 		(LUp       0x2)
 		(RDown     0x4)
 		(RUp       0x8)
-		(MDown    0x20)
-		(MUp      0x40)
+		(MDown    0x10)
+		(MUp      0x20)
 		(MWheel  0x400)
 	)
 )
@@ -147,7 +147,7 @@
 	(factory Rococo.Entities.ParticleSystem)
 )
 
-(enum Int32
+(enum2 Int32
 	(as.sxy Rococo.Graphics.OrientationFlags "mplat")
 	(as.cpp Rococo.Graphics.OrientationFlags)
 	(
@@ -171,8 +171,8 @@
 		(SetOrientation (const Quat orientation))
 		(FollowEntity (ROID id))
 		(MoveToEntity (ROID id))
-		(OrientateWithEntity (ROID id)(Int32 flags))
-		(OrientateToEntity(ROID id)(Int32 flags))
+		(OrientateWithEntity (ROID id)(OrientationFlags flags))
+		(OrientateToEntity(ROID id)(OrientationFlags flags))
 		(const GetPosition (out Vec3 position))
 		(const GetOrientation (out Quat orientation))
 		(const GetWorld (out Matrix4x4 world))
@@ -234,7 +234,7 @@
 	(factory Rococo.Graphics.Messaging)
 )
 
-(enum Int32
+(enum2 Int32
 	(as.sxy Rococo.Graphics.MaterialCategory "mplat")
 	(as.cpp Rococo.Graphics.MaterialCategory)
 	(
@@ -498,7 +498,7 @@
 	(factory Rococo.Graphics.TextTesselator)
 )
 
-(enum Int32
+(enum2 Int32
 	(as.sxy Rococo.Graphics.HQFont "mplat")
 	(as.cpp Rococo.Graphics.HQFont)
 	(
@@ -532,7 +532,7 @@
 	(factory Rococo.Graphics.HQFonts)
 )
 
-(enum Int32
+(enum2 Int32
 	(as.sxy Rococo.Graphics.SampleMethod "mplat")
 	(as.cpp Rococo.Graphics.SampleMethod)
 	(
@@ -541,7 +541,7 @@
 	)
 )
 
-(enum Int32
+(enum2 Int32
 	(as.sxy Rococo.Graphics.SampleFilter "mplat")
 	(as.cpp Rococo.Graphics.SampleFilter)
 	(
@@ -552,7 +552,7 @@
 	)
 )
 
-(enum Int32
+(enum2 Int32
 	(as.sxy Rococo.Graphics.SampleIndex "mplat")
 	(as.cpp Rococo.Graphics.SampleIndex)
 	(
@@ -680,7 +680,7 @@
 )
 
 // ESoftBoxVertexPurpose are associated with each SoftBoxVertex and help the caller identify the purpose of each vertex
-(enum Int32
+(enum2 Int32
 	(as.sxy Rococo.Graphics.ESoftBoxVertexPurpose "mplat")
 	(as.cpp Rococo.Graphics.ESoftBoxVertexPurpose)
 	(

@@ -100,7 +100,7 @@
 
 (struct Cloud
 	(Vec2 position)
-	(Int32 alignment)
+	(AlignmentFlags alignment)
 	(Float32 scale)
 	(RGBAb colour)
 	(RGBA baseColour)
@@ -177,22 +177,22 @@
 		(this.largeStars.Push s)
 	)
 	
-	(Int32 alignMirror = (#AlignmentFlagsMirror))
-	(Int32 alignFlip = (#AlignmentFlagsFlip))
+	(AlignmentFlags alignMirror = .Mirror)
+	(AlignmentFlags alignFlip = .Flip)
 	
 	(RGBAb white = 0xFFFFFFFF)
 	
 	(for (i = 0)(i < 150)(i += 1)
-		(Cloud cloud = (-1000 -1000) 0 0 white (1 1 1 1)(0 0))
+		(Cloud cloud = (-1000 -1000) .None 0 white (1 1 1 1)(0 0))
 		
-		(cloud.alignment = 0)
+		(cloud.alignment = .None)
 		
 		(if ((AnyFloat 0 1) > 0.5)
-			(cloud.alignment += alignMirror)
+			(cloud.alignment |= alignMirror)
 		)
 		
 		(if ((AnyFloat 0 1) > 0.5)
-			(cloud.alignment += alignFlip)
+			(cloud.alignment |= alignFlip)
 		)
 		
 		
@@ -206,16 +206,16 @@
 	)
 	
 	(for (i = 0)(i < 150)(i += 1)
-		(Cloud cloud = (-1000 -1000) 0 0 0xFFFFFFFF (1 1 1 1)(0 0))
+		(Cloud cloud = (-1000 -1000) .None 0 0xFFFFFFFF (1 1 1 1)(0 0))
 		
-		(cloud.alignment = 0)
+		(cloud.alignment = .None)
 		
 		(if ((AnyFloat 0 1) > 0.5)
-			(cloud.alignment += alignMirror)
+			(cloud.alignment |= alignMirror)
 		)
 		
 		(if ((AnyFloat 0 1) > 0.5)
-			(cloud.alignment += alignFlip)
+			(cloud.alignment |= alignFlip)
 		)
 		
 		(cloud.baseColour.a = AnyFloat 0.05 0.1)
@@ -246,10 +246,10 @@
 (archetype Harrier.OnEntity (Entity e)->)
 
 (function DrawPlayer (World w)(IGui gui) -> :
-	(Int32 alignmentFlags = 0) // centred
+	(AlignmentFlags alignmentFlags = .None) // centred
 	
 	(if (not w.playerFacesRight)
-		(alignmentFlags = (#AlignmentFlagsMirror))
+		(alignmentFlags = .Mirror)
 	)
 	
 	(gui.DrawSprite w.player.screenPosition alignmentFlags w.player.image.spriteId)
@@ -326,7 +326,7 @@
 )
 
 (function RenderSpace (World w) (IGui gc)-> :
-	(Int32 alignmentFlags = 0) // centred
+	(AlignmentFlags alignmentFlags = .None) // centred
 	
 	(Float32 y = (w.worldPosition.y - 800))
 	(Vec2 moonPos = 750 y)
@@ -364,7 +364,7 @@
 	(#build infoLine "World - TopLeft: (" w.worldPosition.x ", " w.worldPosition.y ") ")  
 	
 	(Rectf rect = 0 0 w.screenSpan.x 40)
-	(gc.DrawText rect (#AlignmentFlagsLeft) infoLine 7 0xFFFFFFFF)
+	(gc.DrawText rect .Left infoLine 7 0xFFFFFFFF)
 )
 
 (method World.RenderGui (IGui gc) -> :
@@ -409,10 +409,10 @@
 	(Vec2 deltaEx = delta * deltaQuotient)
 	(Vec2 shadowPos = this.player.screenPosition + deltaEx)
 	
-	(Int32 alignmentFlags = 0) // centred
+	(AlignmentFlags alignmentFlags = .None) // centred
 	
 	(if (not this.playerFacesRight)
-		(alignmentFlags = (#AlignmentFlagsMirror))
+		(alignmentFlags = .Mirror)
 	)
 	
 	(gc.DrawScaledColouredSprite shadowPos alignmentFlags this.player.image.spriteId 0.5 (MHost.Graphics.ToRGBAb shadowColour) alpha)

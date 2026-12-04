@@ -264,7 +264,7 @@ namespace Mplat::CameraCode
             }
         }
 
-        void OrientateWithEntity(ID_ENTITY id, int32 flags) override
+        void OrientateWithEntity(ID_ENTITY id, OrientationFlags flags) override
         {
             UNUSED(flags);
             orientationGuideId = id;
@@ -272,7 +272,7 @@ namespace Mplat::CameraCode
             isFPSlinked = true;
         }
 
-        void OrientateToEntity(ID_ENTITY id, int32 flags) override
+        void OrientateToEntity(ID_ENTITY id, OrientationFlags flags) override
         {
             UNUSED(id);
             UNUSED(flags);

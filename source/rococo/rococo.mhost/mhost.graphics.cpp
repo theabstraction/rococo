@@ -74,7 +74,7 @@ struct Gui : public MHost::IGui
 	//     /   |
 	//    /    |
 	//   b-----a
-	void DrawSprite(const Vec2& pixelPos, int32 alignmentFlags, IdSprite spriteId) override
+	void DrawSprite(const Vec2& pixelPos, Rococo::AlignmentFlags alignmentFlags, IdSprite spriteId) override
 	{
 		auto* sprite = gc.FindSprite(spriteId);
 		if (!sprite) return;
@@ -93,7 +93,7 @@ struct Gui : public MHost::IGui
 			swap(txUV.left, txUV.right);
 		}
 
-		Vec2 topLeftPos = GetTopLeftPos(pixelPos, span, alignmentFlags);
+		Vec2 topLeftPos = GetTopLeftPos(pixelPos, span, (int32) alignmentFlags);
 
 		topLeftPos.x = floorf(topLeftPos.x);
 		topLeftPos.y = floorf(topLeftPos.y);
@@ -113,7 +113,7 @@ struct Gui : public MHost::IGui
 		gc.AddTriangle(&t[1].a);
 	}
 
-	void DrawScaledColouredSprite(const Vec2& pixelPos, int32 alignmentFlags, IdSprite spriteId, float blendFactor, RGBAb colour, float scaleFactor)
+	void DrawScaledColouredSprite(const Vec2& pixelPos, Rococo::AlignmentFlags alignmentFlags, IdSprite spriteId, float blendFactor, RGBAb colour, float scaleFactor)
 	{
 		auto* sprite = gc.FindSprite(spriteId);
 		if (!sprite)
@@ -137,7 +137,7 @@ struct Gui : public MHost::IGui
 
 		span *= scaleFactor;
 
-		Vec2 topLeftPos = GetTopLeftPos(pixelPos, span, alignmentFlags);
+		Vec2 topLeftPos = GetTopLeftPos(pixelPos, span, (int32) alignmentFlags);
 
 		topLeftPos.x = floorf(topLeftPos.x);
 		topLeftPos.y = floorf(topLeftPos.y);
@@ -157,7 +157,7 @@ struct Gui : public MHost::IGui
 		gc.AddTriangle(&t[1].a);
 	}
 
-	void DrawColouredSprite(const Vec2& pixelPos, int32 alignmentFlags, IdSprite spriteId, float spriteToColourLerpFactor, RGBAb colour) override
+	void DrawColouredSprite(const Vec2& pixelPos, Rococo::AlignmentFlags alignmentFlags, IdSprite spriteId, float spriteToColourLerpFactor, RGBAb colour) override
 	{
 		auto* sprite = gc.FindSprite(spriteId);
 		if (!sprite)
@@ -169,7 +169,7 @@ struct Gui : public MHost::IGui
 
 		Vec2 span = Span(txUV);
 
-		Vec2 topLeftPos = GetTopLeftPos(pixelPos, span, alignmentFlags);
+		Vec2 topLeftPos = GetTopLeftPos(pixelPos, span, (int32) alignmentFlags);
 
 		topLeftPos.x = floorf(topLeftPos.x);
 		topLeftPos.y = floorf(topLeftPos.y);
@@ -235,14 +235,14 @@ struct Gui : public MHost::IGui
 		gc.AddTriangle(&t.a);
 	}
 
-	void DrawClippedText(const Rococo::GuiRectf& rect, int32 alignmentFlags, const fstring& text, int32 fontIndex, RGBAb colour, const Rococo::GuiRectf& clipRect) override
+	void DrawClippedText(const Rococo::GuiRectf& rect, Rococo::AlignmentFlags alignmentFlags, const fstring& text, int32 fontIndex, RGBAb colour, const Rococo::GuiRectf& clipRect) override
 	{
-		Rococo::Graphics::DrawClippedText(gc, rect, alignmentFlags, text, fontIndex, colour, clipRect);
+		Rococo::Graphics::DrawClippedText(gc, rect, (int32) alignmentFlags, text, fontIndex, colour, clipRect);
 	}
 
-	void DrawTextWithCaret(const Rococo::GuiRectf& rect, int32 alignmentFlags, const fstring& text, int32 fontIndex, RGBAb colour, const Rococo::GuiRectf& clipRect, int32 caretPos) override
+	void DrawTextWithCaret(const Rococo::GuiRectf& rect, Rococo::AlignmentFlags alignmentFlags, const fstring& text, int32 fontIndex, RGBAb colour, const Rococo::GuiRectf& clipRect, int32 caretPos) override
 	{
-		Rococo::Graphics::DrawTextWithCaret(gc, rect, alignmentFlags, text, fontIndex, colour, clipRect, caretPos);
+		Rococo::Graphics::DrawTextWithCaret(gc, rect, (int32) alignmentFlags, text, fontIndex, colour, clipRect, caretPos);
 	}
 
 	void DrawLeftAligned(const Rococo::GuiRectf& rect, const fstring& text, int32 fontIndex, int32 fontHeight, RGBAb colour, float32 softRightEdge, float32 hardRightEdge) override
@@ -250,9 +250,9 @@ struct Gui : public MHost::IGui
 		Rococo::Graphics::DrawLeftAligned(gc, rect, text, fontIndex, fontHeight, colour, softRightEdge, hardRightEdge);
 	}
 
-	void DrawText(const GuiRectf& rect, int32 alignmentFlags, const fstring& text, int32 fontIndex, RGBAb colour) override
+	void DrawText(const GuiRectf& rect, Rococo::AlignmentFlags alignmentFlags, const fstring& text, int32 fontIndex, RGBAb colour) override
 	{
-		Rococo::Graphics::DrawText(gc, rect, alignmentFlags, text, fontIndex, colour);
+		Rococo::Graphics::DrawText(gc, rect, (int32) alignmentFlags, text, fontIndex, colour);
 	}
 
 	void GetScreenSpan(Vec2& span) const override

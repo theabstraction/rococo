@@ -102,7 +102,7 @@
 	)
 	
 	(Int32 textColour = (GetTextColourAtRectUnderCursor this.outerRect gui true))
-	(gui.DrawClippedText this.innerRect (#AlignmentFlagsLeft) text this.fontIndex textColour this.outerRect)
+	(gui.DrawClippedText this.innerRect .Left text this.fontIndex textColour this.outerRect)
 	
 	(DrawStandardControlBorder gui this.outerRect true this.glowing)
 )

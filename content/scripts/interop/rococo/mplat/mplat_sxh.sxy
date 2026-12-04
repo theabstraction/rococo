@@ -1,59 +1,3 @@
-(namespace Rococo.Graphics)
-(macro Rococo.Graphics.OrientationFlagsNone in out (out.AddAtomic "0x0"))
-(macro Rococo.Graphics.OrientationFlagsHeading in out (out.AddAtomic "0x1"))
-(macro Rococo.Graphics.OrientationFlagsElevation in out (out.AddAtomic "0x2"))
-(macro Rococo.Graphics.OrientationFlagsTilt in out (out.AddAtomic "0x4"))
-
-(macro Rococo.Graphics.MaterialCategoryRock in out (out.AddAtomic "0x0"))
-(macro Rococo.Graphics.MaterialCategoryStone in out (out.AddAtomic "0x1"))
-(macro Rococo.Graphics.MaterialCategoryMarble in out (out.AddAtomic "0x2"))
-(macro Rococo.Graphics.MaterialCategoryMetal in out (out.AddAtomic "0x3"))
-(macro Rococo.Graphics.MaterialCategoryWood in out (out.AddAtomic "0x4"))
-
-(macro Rococo.Graphics.HQFontDebuggerFont in out (out.AddAtomic "0x0"))
-(macro Rococo.Graphics.HQFontEditorFont in out (out.AddAtomic "0x1"))
-(macro Rococo.Graphics.HQFontTitleFont in out (out.AddAtomic "0x2"))
-(macro Rococo.Graphics.HQFontEmperorFont in out (out.AddAtomic "0x3"))
-(macro Rococo.Graphics.HQFontInfoFont in out (out.AddAtomic "0x4"))
-(macro Rococo.Graphics.HQFontMenuFont in out (out.AddAtomic "0x5"))
-
-(macro Rococo.Graphics.SampleMethodPoint in out (out.AddAtomic "0x0"))
-(macro Rococo.Graphics.SampleMethodLinear in out (out.AddAtomic "0x1"))
-
-(macro Rococo.Graphics.SampleFilterBorder in out (out.AddAtomic "0x0"))
-(macro Rococo.Graphics.SampleFilterMirror in out (out.AddAtomic "0x1"))
-(macro Rococo.Graphics.SampleFilterWrap in out (out.AddAtomic "0x2"))
-(macro Rococo.Graphics.SampleFilterClamp in out (out.AddAtomic "0x3"))
-
-(macro Rococo.Graphics.SampleIndexFonts in out (out.AddAtomic "0x0"))
-(macro Rococo.Graphics.SampleIndexShadowMap in out (out.AddAtomic "0x1"))
-(macro Rococo.Graphics.SampleIndexEnvironmentalMap in out (out.AddAtomic "0x2"))
-(macro Rococo.Graphics.SampleIndexTextureSelector in out (out.AddAtomic "0x3"))
-(macro Rococo.Graphics.SampleIndexMaterials in out (out.AddAtomic "0x4"))
-(macro Rococo.Graphics.SampleIndexSprites in out (out.AddAtomic "0x5"))
-(macro Rococo.Graphics.SampleIndexHQFontGlyphs in out (out.AddAtomic "0x6"))
-
-/*  ESoftBoxVertexPurpose are associated with each SoftBoxVertex and help the caller identify the purpose of each vertex */
-(macro Rococo.Graphics.ESoftBoxVertexPurposeNone in out (out.AddAtomic "0x0"))
-(macro Rococo.Graphics.ESoftBoxVertexPurposeCentreTop in out (out.AddAtomic "0x1"))
-(macro Rococo.Graphics.ESoftBoxVertexPurposeWestTop in out (out.AddAtomic "0x2"))
-(macro Rococo.Graphics.ESoftBoxVertexPurposeEastTop in out (out.AddAtomic "0x3"))
-(macro Rococo.Graphics.ESoftBoxVertexPurposeNorthTop in out (out.AddAtomic "0x4"))
-(macro Rococo.Graphics.ESoftBoxVertexPurposeSouthTop in out (out.AddAtomic "0x5"))
-(macro Rococo.Graphics.ESoftBoxVertexPurposeNWCorner in out (out.AddAtomic "0x6"))
-(macro Rococo.Graphics.ESoftBoxVertexPurposeNECorner in out (out.AddAtomic "0x7"))
-(macro Rococo.Graphics.ESoftBoxVertexPurposeSWCorner in out (out.AddAtomic "0x8"))
-(macro Rococo.Graphics.ESoftBoxVertexPurposeSECorner in out (out.AddAtomic "0xA"))
-(macro Rococo.Graphics.ESoftBoxVertexPurposeCentreBottom in out (out.AddAtomic "0xB"))
-(macro Rococo.Graphics.ESoftBoxVertexPurposeWestBottom in out (out.AddAtomic "0xC"))
-(macro Rococo.Graphics.ESoftBoxVertexPurposeEastBottom in out (out.AddAtomic "0xD"))
-(macro Rococo.Graphics.ESoftBoxVertexPurposeNorthBottom in out (out.AddAtomic "0xE"))
-(macro Rococo.Graphics.ESoftBoxVertexPurposeSouthBottom in out (out.AddAtomic "0xF"))
-(macro Rococo.Graphics.ESoftBoxVertexPurposeNWBottom in out (out.AddAtomic "0x10"))
-(macro Rococo.Graphics.ESoftBoxVertexPurposeNEBottom in out (out.AddAtomic "0x11"))
-(macro Rococo.Graphics.ESoftBoxVertexPurposeSWBottom in out (out.AddAtomic "0x12"))
-(macro Rococo.Graphics.ESoftBoxVertexPurposeSEBottom in out (out.AddAtomic "0x13"))
-
 (namespace Rococo.Entities)
 
 (interface Rococo.Entities.IRigBuilder
@@ -267,9 +211,9 @@
 
 	(MoveToEntity (Rococo.ROID id) -> )
 
-	(OrientateWithEntity (Rococo.ROID id)(Int32 flags) -> )
+	(OrientateWithEntity (Rococo.ROID id)(Rococo.Graphics.OrientationFlags flags) -> )
 
-	(OrientateToEntity (Rococo.ROID id)(Int32 flags) -> )
+	(OrientateToEntity (Rococo.ROID id)(Rococo.Graphics.OrientationFlags flags) -> )
 
 	(GetPosition (out Sys.Maths.Vec3 position) -> )
 
@@ -297,8 +241,8 @@
 	(method ProxyICamera.SetOrientation (const Sys.Maths.Quat orientation) ->  : (Rococo.Graphics.Native.ICameraSetOrientation this.hObject orientation))
 	(method ProxyICamera.FollowEntity (Rococo.ROID id) ->  : (Rococo.Graphics.Native.ICameraFollowEntity this.hObject id))
 	(method ProxyICamera.MoveToEntity (Rococo.ROID id) ->  : (Rococo.Graphics.Native.ICameraMoveToEntity this.hObject id))
-	(method ProxyICamera.OrientateWithEntity (Rococo.ROID id)(Int32 flags) ->  : (Rococo.Graphics.Native.ICameraOrientateWithEntity this.hObject id flags))
-	(method ProxyICamera.OrientateToEntity (Rococo.ROID id)(Int32 flags) ->  : (Rococo.Graphics.Native.ICameraOrientateToEntity this.hObject id flags))
+	(method ProxyICamera.OrientateWithEntity (Rococo.ROID id)(Rococo.Graphics.OrientationFlags flags) ->  : (Rococo.Graphics.Native.ICameraOrientateWithEntity this.hObject id flags))
+	(method ProxyICamera.OrientateToEntity (Rococo.ROID id)(Rococo.Graphics.OrientationFlags flags) ->  : (Rococo.Graphics.Native.ICameraOrientateToEntity this.hObject id flags))
 	(method ProxyICamera.GetPosition (out Sys.Maths.Vec3 position) ->  : (Rococo.Graphics.Native.ICameraGetPosition this.hObject position))
 	(method ProxyICamera.GetOrientation (out Sys.Maths.Quat orientation) ->  : (Rococo.Graphics.Native.ICameraGetOrientation this.hObject orientation))
 	(method ProxyICamera.GetWorld (out Sys.Maths.Matrix4x4 world) ->  : (Rococo.Graphics.Native.ICameraGetWorld this.hObject world))
@@ -411,23 +355,23 @@
 
 	(GetNormalTextureSliceIndex (Rococo.MaterialId id) -> (Float32 normalSliceIndex))
 
-	(GetMaterialCateogry (Rococo.MaterialId id) -> (Rococo.MaterialCategory category))
+	(GetMaterialCateogry (Rococo.MaterialId id) -> (Rococo.Graphics.MaterialCategory category))
 
-	(CountMaterialsInCategory (Rococo.MaterialCategory category) -> (Int32 count))
+	(CountMaterialsInCategory (Rococo.Graphics.MaterialCategory category) -> (Int32 count))
 
-	(GetMaterialId (Rococo.MaterialCategory category)(Int32 index) -> (Rococo.MaterialId id))
+	(GetMaterialId (Rococo.Graphics.MaterialCategory category)(Int32 index) -> (Rococo.MaterialId id))
 
 	(GetMaterialDirect (Sys.Type.IString pingPath) -> (Rococo.MaterialId id))
 
-	(GetRandomMaterialId (Rococo.MaterialCategory category) -> (Rococo.MaterialId id))
+	(GetRandomMaterialId (Rococo.Graphics.MaterialCategory category) -> (Rococo.MaterialId id))
 
 	(SetMaterialMacro (Sys.Type.IString pingPath) -> )
 
 	/*  Populates the texture fields of the MVD, nothing else */
-	(PopulateRandomMaterialTextures (Rococo.MaterialCategory category)(out Rococo.MaterialVertexData mvd) -> (Rococo.MaterialId id))
+	(PopulateRandomMaterialTextures (Rococo.Graphics.MaterialCategory category)(out Rococo.MaterialVertexData mvd) -> (Rococo.MaterialId id))
 
 	/*  Populates the texture fields of the MVD, nothing else */
-	(PopulateMaterialTextures (Rococo.MaterialCategory category)(Int32 index)(out Rococo.MaterialVertexData mvd) -> (Rococo.MaterialId id))
+	(PopulateMaterialTextures (Rococo.Graphics.MaterialCategory category)(Int32 index)(out Rococo.MaterialVertexData mvd) -> (Rococo.MaterialId id))
 )
 
 (class ProxyIMaterialBuilder (implements Rococo.Graphics.IMaterialBuilder) (Pointer hObject) (attribute not-serialized))
@@ -436,14 +380,14 @@
 	(method ProxyIMaterialBuilder.LoadMaterialArray (Sys.Type.IString folder) ->  : (Rococo.Graphics.Native.IMaterialBuilderLoadMaterialArray this.hObject folder))
 	(method ProxyIMaterialBuilder.GetColourTextureSliceIndex (Rococo.MaterialId id) -> (Float32 colourSliceIndex) : (Rococo.Graphics.Native.IMaterialBuilderGetColourTextureSliceIndex this.hObject id -> colourSliceIndex))
 	(method ProxyIMaterialBuilder.GetNormalTextureSliceIndex (Rococo.MaterialId id) -> (Float32 normalSliceIndex) : (Rococo.Graphics.Native.IMaterialBuilderGetNormalTextureSliceIndex this.hObject id -> normalSliceIndex))
-	(method ProxyIMaterialBuilder.GetMaterialCateogry (Rococo.MaterialId id) -> (Rococo.MaterialCategory category) : (Rococo.Graphics.Native.IMaterialBuilderGetMaterialCateogry this.hObject id -> category))
-	(method ProxyIMaterialBuilder.CountMaterialsInCategory (Rococo.MaterialCategory category) -> (Int32 count) : (Rococo.Graphics.Native.IMaterialBuilderCountMaterialsInCategory this.hObject category -> count))
-	(method ProxyIMaterialBuilder.GetMaterialId (Rococo.MaterialCategory category)(Int32 index) -> (Rococo.MaterialId id) : (Rococo.Graphics.Native.IMaterialBuilderGetMaterialId this.hObject category index -> id))
+	(method ProxyIMaterialBuilder.GetMaterialCateogry (Rococo.MaterialId id) -> (Rococo.Graphics.MaterialCategory category) : (Rococo.Graphics.Native.IMaterialBuilderGetMaterialCateogry this.hObject id -> category))
+	(method ProxyIMaterialBuilder.CountMaterialsInCategory (Rococo.Graphics.MaterialCategory category) -> (Int32 count) : (Rococo.Graphics.Native.IMaterialBuilderCountMaterialsInCategory this.hObject category -> count))
+	(method ProxyIMaterialBuilder.GetMaterialId (Rococo.Graphics.MaterialCategory category)(Int32 index) -> (Rococo.MaterialId id) : (Rococo.Graphics.Native.IMaterialBuilderGetMaterialId this.hObject category index -> id))
 	(method ProxyIMaterialBuilder.GetMaterialDirect (Sys.Type.IString pingPath) -> (Rococo.MaterialId id) : (Rococo.Graphics.Native.IMaterialBuilderGetMaterialDirect this.hObject pingPath -> id))
-	(method ProxyIMaterialBuilder.GetRandomMaterialId (Rococo.MaterialCategory category) -> (Rococo.MaterialId id) : (Rococo.Graphics.Native.IMaterialBuilderGetRandomMaterialId this.hObject category -> id))
+	(method ProxyIMaterialBuilder.GetRandomMaterialId (Rococo.Graphics.MaterialCategory category) -> (Rococo.MaterialId id) : (Rococo.Graphics.Native.IMaterialBuilderGetRandomMaterialId this.hObject category -> id))
 	(method ProxyIMaterialBuilder.SetMaterialMacro (Sys.Type.IString pingPath) ->  : (Rococo.Graphics.Native.IMaterialBuilderSetMaterialMacro this.hObject pingPath))
-	(method ProxyIMaterialBuilder.PopulateRandomMaterialTextures (Rococo.MaterialCategory category)(out Rococo.MaterialVertexData mvd) -> (Rococo.MaterialId id) : (Rococo.Graphics.Native.IMaterialBuilderPopulateRandomMaterialTextures this.hObject category mvd -> id))
-	(method ProxyIMaterialBuilder.PopulateMaterialTextures (Rococo.MaterialCategory category)(Int32 index)(out Rococo.MaterialVertexData mvd) -> (Rococo.MaterialId id) : (Rococo.Graphics.Native.IMaterialBuilderPopulateMaterialTextures this.hObject category index mvd -> id))
+	(method ProxyIMaterialBuilder.PopulateRandomMaterialTextures (Rococo.Graphics.MaterialCategory category)(out Rococo.MaterialVertexData mvd) -> (Rococo.MaterialId id) : (Rococo.Graphics.Native.IMaterialBuilderPopulateRandomMaterialTextures this.hObject category mvd -> id))
+	(method ProxyIMaterialBuilder.PopulateMaterialTextures (Rococo.Graphics.MaterialCategory category)(Int32 index)(out Rococo.MaterialVertexData mvd) -> (Rococo.MaterialId id) : (Rococo.Graphics.Native.IMaterialBuilderPopulateMaterialTextures this.hObject category index mvd -> id))
 
 (factory Rococo.Graphics.MaterialBuilder Rococo.Graphics.IMaterialBuilder  :
 	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForIMaterialBuilder0 ))
@@ -959,7 +903,7 @@
 (interface Rococo.Graphics.IHQFonts
 	(BindFont (Rococo.HQFontDef fontDef)(const Sys.Type.IString fontFamily) -> (Rococo.IdFont fontId))
 
-	(Build (Rococo.EHQFont font) -> )
+	(Build (Rococo.Graphics.HQFont font) -> )
 
 	(Clear  -> )
 
@@ -987,7 +931,7 @@
 (class ProxyIHQFonts (implements Rococo.Graphics.IHQFonts) (Pointer hObject) (attribute not-serialized))
 	(method ProxyIHQFonts.Construct (Pointer hObject): (this.hObject = hObject))
 	(method ProxyIHQFonts.BindFont (Rococo.HQFontDef fontDef)(const Sys.Type.IString fontFamily) -> (Rococo.IdFont fontId) : (Rococo.Graphics.Native.IHQFontsBindFont this.hObject fontDef fontFamily -> fontId))
-	(method ProxyIHQFonts.Build (Rococo.EHQFont font) ->  : (Rococo.Graphics.Native.IHQFontsBuild this.hObject font))
+	(method ProxyIHQFonts.Build (Rococo.Graphics.HQFont font) ->  : (Rococo.Graphics.Native.IHQFontsBuild this.hObject font))
 	(method ProxyIHQFonts.Clear  ->  : (Rococo.Graphics.Native.IHQFontsClear this.hObject ))
 	(method ProxyIHQFonts.GetHeight (Rococo.IdFont font) -> (Int32 pixelHeight) : (Rococo.Graphics.Native.IHQFontsGetHeight this.hObject font -> pixelHeight))
 	(method ProxyIHQFonts.SetFaceName (Sys.Type.IString name) ->  : (Rococo.Graphics.Native.IHQFontsSetFaceName this.hObject name))
@@ -1064,7 +1008,7 @@
 	/*  The raster depth bias of the shadow pass: constant, 0 to 100000 units of depth precision, slope scaled, 0 to 16, and the largest bias, 0 to 0.1 of the depth range */
 	(SetShadowBias (Int32 depthBias)(Float32 slopeScaledBias)(Float32 depthBiasClamp) -> )
 
-	(SetSampler (const Rococo.SampleStateDef ssd)(Rococo.SampleIndex index) -> )
+	(SetSampler (const Rococo.SampleStateDef ssd)(Rococo.Graphics.SampleIndex index) -> )
 )
 
 (class ProxyIRendererConfig (implements Rococo.Graphics.IRendererConfig) (Pointer hObject) (attribute not-serialized))
@@ -1090,7 +1034,7 @@
 	(method ProxyIRendererConfig.SetFXAAQuality (Float32 subpixel)(Float32 edgeThreshold)(Float32 edgeThresholdMin) ->  : (Rococo.Graphics.Native.IRendererConfigSetFXAAQuality this.hObject subpixel edgeThreshold edgeThresholdMin))
 	(method ProxyIRendererConfig.SetShadowQuality (Int32 mapSize)(Int32 filterRadius)(Float32 normalOffset) ->  : (Rococo.Graphics.Native.IRendererConfigSetShadowQuality this.hObject mapSize filterRadius normalOffset))
 	(method ProxyIRendererConfig.SetShadowBias (Int32 depthBias)(Float32 slopeScaledBias)(Float32 depthBiasClamp) ->  : (Rococo.Graphics.Native.IRendererConfigSetShadowBias this.hObject depthBias slopeScaledBias depthBiasClamp))
-	(method ProxyIRendererConfig.SetSampler (const Rococo.SampleStateDef ssd)(Rococo.SampleIndex index) ->  : (Rococo.Graphics.Native.IRendererConfigSetSampler this.hObject ssd index))
+	(method ProxyIRendererConfig.SetSampler (const Rococo.SampleStateDef ssd)(Rococo.Graphics.SampleIndex index) ->  : (Rococo.Graphics.Native.IRendererConfigSetSampler this.hObject ssd index))
 
 (factory Rococo.Graphics.RendererConfig Rococo.Graphics.IRendererConfig  :
 	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForIRendererConfig0 ))

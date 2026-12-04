@@ -1,0 +1,25 @@
+(namespace Rococo)
+(strong AlignmentFlags (Int32))
+(alias AlignmentFlags Rococo.AlignmentFlags)
+(enum Rococo.AlignmentFlags
+	(None 0)
+	(Left 1)
+	(Right 2)
+	(Bottom 4)
+	(Top 8)
+	(Mirror 16)
+	(Flip 32)
+	(Clipped 64)
+)
+
+(namespace MHost.GuiTypes)
+(strong GuiEventId (Int64))
+(alias GuiEventId MHost.GuiTypes.GuiEventId)
+(enum MHost.GuiTypes.GuiEventId
+	(None 0)
+	(GRisMadeVisible 1)
+	(GRisHidden 2)
+	(OverlayButtonClick 3)
+	(LogMessage 4)
+)
+

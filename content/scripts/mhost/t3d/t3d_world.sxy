@@ -776,8 +776,8 @@
 	
 	(Rectf itemRect = 10 y0 1200 y1)
 	
-	(Int32 alignment = (Sys.Maths.I32.BitwiseOr (#AlignmentFlagsLeft) (#AlignmentFlagsBottom)))
-	(alignment = (Sys.Maths.I32.BitwiseOr alignment (#AlignmentFlagsTop)))
+	(AlignmentFlags alignment = (.Left | .Bottom))
+	(alignment |= .Top)
 	
 	(foreach item # this.logItems
 		(gui.FillRect itemRect 0x40404020)

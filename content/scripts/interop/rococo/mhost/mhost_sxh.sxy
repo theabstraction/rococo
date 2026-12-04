@@ -1,20 +1,3 @@
-(namespace Rococo)
-(macro Rococo.AlignmentFlagsNone in out (out.AddAtomic "0x0"))
-(macro Rococo.AlignmentFlagsLeft in out (out.AddAtomic "0x1"))
-(macro Rococo.AlignmentFlagsRight in out (out.AddAtomic "0x2"))
-(macro Rococo.AlignmentFlagsBottom in out (out.AddAtomic "0x4"))
-(macro Rococo.AlignmentFlagsTop in out (out.AddAtomic "0x8"))
-(macro Rococo.AlignmentFlagsMirror in out (out.AddAtomic "0x10"))
-(macro Rococo.AlignmentFlagsFlip in out (out.AddAtomic "0x20"))
-(macro Rococo.AlignmentFlagsClipped in out (out.AddAtomic "0x40"))
-
-(namespace MHost.GuiTypes)
-(macro MHost.GuiTypes.EvIdNone in out (out.AddAtomic "0x0"))
-(macro MHost.GuiTypes.EvIdGRisMadeVisible in out (out.AddAtomic "0x1"))
-(macro MHost.GuiTypes.EvIdGRisHidden in out (out.AddAtomic "0x2"))
-(macro MHost.GuiTypes.EvIdOverlayButtonClick in out (out.AddAtomic "0x3"))
-(macro MHost.GuiTypes.EvIdLogMessage in out (out.AddAtomic "0x4"))
-
 (namespace MHost)
 
 (interface MHost.IGui
@@ -26,21 +9,21 @@
 
 	(FillRect (const Sys.Maths.Rectf rect)(Sys.Type.RGBAb colour) -> )
 
-	(DrawColouredSprite (const Sys.Maths.Vec2 pixelPos)(Int32 alignmentFlags)(Rococo.IdSprite spriteId)(Float32 blendFactor)(Sys.Type.RGBAb colour) -> )
+	(DrawColouredSprite (const Sys.Maths.Vec2 pixelPos)(Rococo.AlignmentFlags alignmentFlags)(Rococo.IdSprite spriteId)(Float32 blendFactor)(Sys.Type.RGBAb colour) -> )
 
 	(DrawLeftAligned (const Sys.Maths.Rectf rect)(Sys.Type.IString text)(Int32 fontIndex)(Int32 fontHeight)(Sys.Type.RGBAb colour)(Float32 rightHardEdge)(Float32 rightSoftEdge) -> )
 
-	(DrawScaledColouredSprite (const Sys.Maths.Vec2 pixelPos)(Int32 alignmentFlags)(Rococo.IdSprite spriteId)(Float32 blendFactor)(Sys.Type.RGBAb colour)(Float32 scaleFactor) -> )
+	(DrawScaledColouredSprite (const Sys.Maths.Vec2 pixelPos)(Rococo.AlignmentFlags alignmentFlags)(Rococo.IdSprite spriteId)(Float32 blendFactor)(Sys.Type.RGBAb colour)(Float32 scaleFactor) -> )
 
-	(DrawSprite (const Sys.Maths.Vec2 pixelPos)(Int32 alignmentFlags)(Rococo.IdSprite spriteId) -> )
+	(DrawSprite (const Sys.Maths.Vec2 pixelPos)(Rococo.AlignmentFlags alignmentFlags)(Rococo.IdSprite spriteId) -> )
 
 	(StretchSprite (const Sys.Maths.Rectf rect)(Rococo.IdSprite spriteId) -> )
 
-	(DrawClippedText (const Sys.Maths.Rectf rect)(Int32 alignmentFlags)(Sys.Type.IString text)(Int32 fontIndex)(Sys.Type.RGBAb colour)(const Sys.Maths.Rectf clipRect) -> )
+	(DrawClippedText (const Sys.Maths.Rectf rect)(Rococo.AlignmentFlags alignmentFlags)(Sys.Type.IString text)(Int32 fontIndex)(Sys.Type.RGBAb colour)(const Sys.Maths.Rectf clipRect) -> )
 
-	(DrawTextWithCaret (const Sys.Maths.Rectf rect)(Int32 alignmentFlags)(Sys.Type.IString text)(Int32 fontIndex)(Sys.Type.RGBAb colour)(const Sys.Maths.Rectf clipRect)(Int32 caretPos) -> )
+	(DrawTextWithCaret (const Sys.Maths.Rectf rect)(Rococo.AlignmentFlags alignmentFlags)(Sys.Type.IString text)(Int32 fontIndex)(Sys.Type.RGBAb colour)(const Sys.Maths.Rectf clipRect)(Int32 caretPos) -> )
 
-	(DrawText (const Sys.Maths.Rectf rect)(Int32 alignmentFlags)(Sys.Type.IString text)(Int32 fontIndex)(Sys.Type.RGBAb colour) -> )
+	(DrawText (const Sys.Maths.Rectf rect)(Rococo.AlignmentFlags alignmentFlags)(Sys.Type.IString text)(Int32 fontIndex)(Sys.Type.RGBAb colour) -> )
 
 	(EvalTextSpan (Sys.Type.IString text)(Int32 fontIndex)(out Sys.Maths.Vec2 pixelSpan) -> )
 
@@ -64,14 +47,14 @@
 	(method ProxyIGui.DrawQuad (const MPlat.GuiQuad q) ->  : (MHost.Native.IGuiDrawQuad this.hObject q))
 	(method ProxyIGui.DrawBorder (const Sys.Maths.Rectf rect)(Float32 pxThickness)(Sys.Type.RGBAb tl)(Sys.Type.RGBAb tr)(Sys.Type.RGBAb bl)(Sys.Type.RGBAb br) ->  : (MHost.Native.IGuiDrawBorder this.hObject rect pxThickness tl tr bl br))
 	(method ProxyIGui.FillRect (const Sys.Maths.Rectf rect)(Sys.Type.RGBAb colour) ->  : (MHost.Native.IGuiFillRect this.hObject rect colour))
-	(method ProxyIGui.DrawColouredSprite (const Sys.Maths.Vec2 pixelPos)(Int32 alignmentFlags)(Rococo.IdSprite spriteId)(Float32 blendFactor)(Sys.Type.RGBAb colour) ->  : (MHost.Native.IGuiDrawColouredSprite this.hObject pixelPos alignmentFlags spriteId blendFactor colour))
+	(method ProxyIGui.DrawColouredSprite (const Sys.Maths.Vec2 pixelPos)(Rococo.AlignmentFlags alignmentFlags)(Rococo.IdSprite spriteId)(Float32 blendFactor)(Sys.Type.RGBAb colour) ->  : (MHost.Native.IGuiDrawColouredSprite this.hObject pixelPos alignmentFlags spriteId blendFactor colour))
 	(method ProxyIGui.DrawLeftAligned (const Sys.Maths.Rectf rect)(Sys.Type.IString text)(Int32 fontIndex)(Int32 fontHeight)(Sys.Type.RGBAb colour)(Float32 rightHardEdge)(Float32 rightSoftEdge) ->  : (MHost.Native.IGuiDrawLeftAligned this.hObject rect text fontIndex fontHeight colour rightHardEdge rightSoftEdge))
-	(method ProxyIGui.DrawScaledColouredSprite (const Sys.Maths.Vec2 pixelPos)(Int32 alignmentFlags)(Rococo.IdSprite spriteId)(Float32 blendFactor)(Sys.Type.RGBAb colour)(Float32 scaleFactor) ->  : (MHost.Native.IGuiDrawScaledColouredSprite this.hObject pixelPos alignmentFlags spriteId blendFactor colour scaleFactor))
-	(method ProxyIGui.DrawSprite (const Sys.Maths.Vec2 pixelPos)(Int32 alignmentFlags)(Rococo.IdSprite spriteId) ->  : (MHost.Native.IGuiDrawSprite this.hObject pixelPos alignmentFlags spriteId))
+	(method ProxyIGui.DrawScaledColouredSprite (const Sys.Maths.Vec2 pixelPos)(Rococo.AlignmentFlags alignmentFlags)(Rococo.IdSprite spriteId)(Float32 blendFactor)(Sys.Type.RGBAb colour)(Float32 scaleFactor) ->  : (MHost.Native.IGuiDrawScaledColouredSprite this.hObject pixelPos alignmentFlags spriteId blendFactor colour scaleFactor))
+	(method ProxyIGui.DrawSprite (const Sys.Maths.Vec2 pixelPos)(Rococo.AlignmentFlags alignmentFlags)(Rococo.IdSprite spriteId) ->  : (MHost.Native.IGuiDrawSprite this.hObject pixelPos alignmentFlags spriteId))
 	(method ProxyIGui.StretchSprite (const Sys.Maths.Rectf rect)(Rococo.IdSprite spriteId) ->  : (MHost.Native.IGuiStretchSprite this.hObject rect spriteId))
-	(method ProxyIGui.DrawClippedText (const Sys.Maths.Rectf rect)(Int32 alignmentFlags)(Sys.Type.IString text)(Int32 fontIndex)(Sys.Type.RGBAb colour)(const Sys.Maths.Rectf clipRect) ->  : (MHost.Native.IGuiDrawClippedText this.hObject rect alignmentFlags text fontIndex colour clipRect))
-	(method ProxyIGui.DrawTextWithCaret (const Sys.Maths.Rectf rect)(Int32 alignmentFlags)(Sys.Type.IString text)(Int32 fontIndex)(Sys.Type.RGBAb colour)(const Sys.Maths.Rectf clipRect)(Int32 caretPos) ->  : (MHost.Native.IGuiDrawTextWithCaret this.hObject rect alignmentFlags text fontIndex colour clipRect caretPos))
-	(method ProxyIGui.DrawText (const Sys.Maths.Rectf rect)(Int32 alignmentFlags)(Sys.Type.IString text)(Int32 fontIndex)(Sys.Type.RGBAb colour) ->  : (MHost.Native.IGuiDrawText this.hObject rect alignmentFlags text fontIndex colour))
+	(method ProxyIGui.DrawClippedText (const Sys.Maths.Rectf rect)(Rococo.AlignmentFlags alignmentFlags)(Sys.Type.IString text)(Int32 fontIndex)(Sys.Type.RGBAb colour)(const Sys.Maths.Rectf clipRect) ->  : (MHost.Native.IGuiDrawClippedText this.hObject rect alignmentFlags text fontIndex colour clipRect))
+	(method ProxyIGui.DrawTextWithCaret (const Sys.Maths.Rectf rect)(Rococo.AlignmentFlags alignmentFlags)(Sys.Type.IString text)(Int32 fontIndex)(Sys.Type.RGBAb colour)(const Sys.Maths.Rectf clipRect)(Int32 caretPos) ->  : (MHost.Native.IGuiDrawTextWithCaret this.hObject rect alignmentFlags text fontIndex colour clipRect caretPos))
+	(method ProxyIGui.DrawText (const Sys.Maths.Rectf rect)(Rococo.AlignmentFlags alignmentFlags)(Sys.Type.IString text)(Int32 fontIndex)(Sys.Type.RGBAb colour) ->  : (MHost.Native.IGuiDrawText this.hObject rect alignmentFlags text fontIndex colour))
 	(method ProxyIGui.EvalTextSpan (Sys.Type.IString text)(Int32 fontIndex)(out Sys.Maths.Vec2 pixelSpan) ->  : (MHost.Native.IGuiEvalTextSpan this.hObject text fontIndex pixelSpan))
 	(method ProxyIGui.GetFontDescription (Int32 fontIndex)(Sys.Type.IStringBuilder familyName)(out MHost.Graphics.FontDesc fd) ->  : (MHost.Native.IGuiGetFontDescription this.hObject fontIndex familyName fd))
 	(method ProxyIGui.GetNumberOfFonts  -> (Int32 numberOfFonts) : (MHost.Native.IGuiGetNumberOfFonts this.hObject  -> numberOfFonts))

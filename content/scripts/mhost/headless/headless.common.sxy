@@ -53,32 +53,32 @@
 (function SetupFonts -> :
 	(IHQFonts fonts (HQFonts))
 	
-	(fonts.Build (#HQFontMenuFont))
+	(fonts.Build .MenuFont)
 	(fonts.SetFaceName "Consolas")
 	(fonts.AddRange 32 126)
 	(fonts.SetHeight 16)
 	(fonts.Commit)
 	
-	(fonts.Build (#HQFontEditorFont))
+	(fonts.Build .EditorFont)
 	(fonts.SetFaceName "Courier New")
 	(fonts.MakeBold)
 	(fonts.AddRange 32 127)
 	(fonts.SetHeight 24)
 	(fonts.Commit)
 
-	(fonts.Build (#HQFontTitleFont))
+	(fonts.Build .TitleFont)
 	(fonts.SetFaceName "Tahoma")
 	(fonts.AddRange 32 127)
 	(fonts.SetHeight 80)
 	(fonts.Commit)
 	
-	(fonts.Build (#HQFontDebuggerFont))
+	(fonts.Build .DebuggerFont)
 	(fonts.SetFaceName "Consolas")
 	(fonts.AddRange 32 127)
 	(fonts.SetHeight 28)
 	(fonts.Commit)
 	
-	(fonts.Build (#HQFontInfoFont))
+	(fonts.Build .InfoFont)
 	(fonts.SetFaceName "Times New Roman")
 	(fonts.AddRange 32 127)
 	(fonts.SetHeight 28)
@@ -91,9 +91,9 @@
 	(cubeId = (mb.CreateCubeTexture "!textures/t3d/skybox/YokohamaSmall/" "jpg"))
 	(mb.LoadMaterialArray "!textures/hv/materials/hi-rez/")
 	
-	(Int32 numberOfRocks = (mb.CountMaterialsInCategory (#MaterialCategoryRock)))
+	(Int32 numberOfRocks = (mb.CountMaterialsInCategory .Rock))
 	(Check (numberOfRocks > 0) "No rock materials were defined by content/textures/hv/materials/hi-rez")
-	(Int32 numberOfMarbles = (mb.CountMaterialsInCategory (#MaterialCategoryMarble)))
+	(Int32 numberOfMarbles = (mb.CountMaterialsInCategory .Marble))
 	(Check (numberOfMarbles > 0) "No marble materials were defined by content/textures/hv/materials/hi-rez")
 )
 

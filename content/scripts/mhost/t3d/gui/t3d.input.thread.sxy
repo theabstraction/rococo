@@ -180,18 +180,18 @@
 		)
 		
 		(while (this.engine.GetNextMouseEvent mouseEvent)
-			(if (Sys.Maths.I32.HasFlags mouseEvent.buttons (#EvMouseFlagsRUp))
+			(if (mouseEvent.buttons & EvMouseFlags@RUp)
 				(this.isViewLocked = (not this.isViewLocked))
 			)
 		)
 		
 		(while (guiOverlay.GetNextGuiEvent guiEvent)
-			(if (guiEvent.eventId == (#EvIdGRisMadeVisible))
+			(if (guiEvent.eventId == .GRisMadeVisible)
 				(this.overlayHandler.BuildMenus)
 				(continue)
 			)
 			
-			(if (guiEvent.eventId == (#EvIdOverlayButtonClick))
+			(if (guiEvent.eventId == .OverlayButtonClick)
 				(eventString.Clear)
 				(guiOverlay.AppendEventString eventString guiEvent)
 				(T3D.Gui.ButtonArgs buttonArgs = 0)
@@ -199,7 +199,7 @@
 				(continue)
 			)
 			
-			(if (guiEvent.eventId == (#EvIdLogMessage))
+			(if (guiEvent.eventId == .LogMessage)
 				(eventString.Clear)
 				(guiOverlay.AppendEventString eventString guiEvent)
 				(this.world.Log eventString)

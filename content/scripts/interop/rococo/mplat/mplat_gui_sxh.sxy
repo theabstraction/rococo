@@ -2,13 +2,3 @@
 (macro Rococo.LayoutIdNone in out (out.AddAtomic "0x0"))
 (macro Rococo.LayoutIdMaximizeOnlyChild in out (out.AddAtomic "0x1"))
 
-/*  EvMouseFlags correspond to the Win32 RAWINPUT flags for mouse events */
-(macro Rococo.EvMouseFlagsNone in out (out.AddAtomic "0x0"))
-(macro Rococo.EvMouseFlagsLDown in out (out.AddAtomic "0x1"))
-(macro Rococo.EvMouseFlagsLUp in out (out.AddAtomic "0x2"))
-(macro Rococo.EvMouseFlagsRDown in out (out.AddAtomic "0x4"))
-(macro Rococo.EvMouseFlagsRUp in out (out.AddAtomic "0x8"))
-(macro Rococo.EvMouseFlagsMDown in out (out.AddAtomic "0x20"))
-(macro Rococo.EvMouseFlagsMUp in out (out.AddAtomic "0x40"))
-(macro Rococo.EvMouseFlagsMWheel in out (out.AddAtomic "0x400"))
-

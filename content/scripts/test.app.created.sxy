@@ -489,7 +489,7 @@
 	(matBuilder.LoadMaterialArray "#m/" 1024)
 	
 	(IHQFonts fonts (HQFonts))
-	(fonts.Build (#HQFontEditorFont))
+	(fonts.Build .EditorFont)
 	(fonts.SetFaceName "Courier New")
 	(fonts.MakeBold)
 	(fonts.AddRange 32 127)
@@ -497,14 +497,14 @@
 	(fonts.SetHeight 24)
 	(fonts.Commit)
 
-	(fonts.Build (#HQFontTitleFont))
+	(fonts.Build .TitleFont)
 	(fonts.SetFaceName "Tahoma")
 	//(fonts.MakeBold)
 	(fonts.AddRange 32 127)
 	(fonts.SetHeight 80)
 	(fonts.Commit)
 	
-	(fonts.Build (#HQFontDebuggerFont))
+	(fonts.Build .DebuggerFont)
 	(fonts.SetFaceName "Consolas")
 	//(fonts.MakeBold)
 	(fonts.AddRange 32 127)
@@ -512,7 +512,7 @@
 	(fonts.SetHeight 28)
 	(fonts.Commit)
 
-	(fonts.Build (#HQFontInfoFont))
+	(fonts.Build .InfoFont)
 	(fonts.SetFaceName "Times New Roman")
 	(fonts.AddRange 32 127)
 	(fonts.AddCharacters "£")

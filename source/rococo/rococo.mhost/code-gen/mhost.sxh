@@ -5,7 +5,7 @@
 	(MHost.Graphics.FloatToColourComponent (Float32 c)->(Int32 ic) :  MHost::Graphics::FloatToColourComponent)
 )
 
-(enum Int32
+(enum2 Int32
 	(as.sxy Rococo.AlignmentFlags "../packages/mhost/MHost/mhost")
 	(as.cpp Rococo.AlignmentFlags)
 	(
@@ -20,8 +20,8 @@
 	)
 )
 
-(enum Int64
-	(as.sxy MHost.GuiTypes.EvId "../packages/mhost/MHost/mhost")
+(enum2 Int64
+	(as.sxy MHost.GuiTypes.GuiEventId "../packages/mhost/MHost/mhost")
 	(as.cpp MHost.GuiTypes.GuiEventId)
 	(
 		(None 0)
@@ -41,14 +41,14 @@
 		(DrawQuad (const GuiQuad q))
 		(DrawBorder  (const Rectf rect)(Float32 pxThickness)(RGBAb tl)(RGBAb tr)(RGBAb bl)(RGBAb br))
 		(FillRect (const Rectf rect)(RGBAb colour))
-		(DrawColouredSprite (const Vec2 pixelPos)(Int32 alignmentFlags)(IdSprite spriteId)(Float32 blendFactor)(RGBAb colour))
+		(DrawColouredSprite (const Vec2 pixelPos)(AlignmentFlags alignmentFlags)(IdSprite spriteId)(Float32 blendFactor)(RGBAb colour))
 		(DrawLeftAligned (const Rectf rect)(IString text)(Int32 fontIndex)(Int32 fontHeight)(RGBAb colour)(Float32 rightHardEdge)(Float32 rightSoftEdge))
-		(DrawScaledColouredSprite (const Vec2 pixelPos)(Int32 alignmentFlags)(IdSprite spriteId)(Float32 blendFactor)(RGBAb colour)(Float32 scaleFactor))
-		(DrawSprite (const Vec2 pixelPos)(Int32 alignmentFlags)(IdSprite spriteId))
+		(DrawScaledColouredSprite (const Vec2 pixelPos)(AlignmentFlags alignmentFlags)(IdSprite spriteId)(Float32 blendFactor)(RGBAb colour)(Float32 scaleFactor))
+		(DrawSprite (const Vec2 pixelPos)(AlignmentFlags alignmentFlags)(IdSprite spriteId))
 		(StretchSprite (const Rectf rect)(IdSprite spriteId))
-		(DrawClippedText (const Rectf rect)(Int32 alignmentFlags)(IString text)(Int32 fontIndex)(RGBAb colour)(const Rectf clipRect))
-		(DrawTextWithCaret (const Rectf rect)(Int32 alignmentFlags)(IString text)(Int32 fontIndex)(RGBAb colour)(const Rectf clipRect)(Int32 caretPos))
-		(DrawText (const Rectf rect)(Int32 alignmentFlags)(IString text)(Int32 fontIndex)(RGBAb colour))
+		(DrawClippedText (const Rectf rect)(AlignmentFlags alignmentFlags)(IString text)(Int32 fontIndex)(RGBAb colour)(const Rectf clipRect))
+		(DrawTextWithCaret (const Rectf rect)(AlignmentFlags alignmentFlags)(IString text)(Int32 fontIndex)(RGBAb colour)(const Rectf clipRect)(Int32 caretPos))
+		(DrawText (const Rectf rect)(AlignmentFlags alignmentFlags)(IString text)(Int32 fontIndex)(RGBAb colour))
 		(EvalTextSpan (IString text)(Int32 fontIndex)(out Vec2 pixelSpan))
 		(const GetFontDescription (Int32 fontIndex)(IStringBuilder familyName)(out FontDesc fd))
 		(const GetNumberOfFonts -> (Int32 numberOfFonts))
