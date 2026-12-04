@@ -2,8 +2,13 @@
 #include <rococo.dolls.h>
 #include <rococo.strings.h>
 #include <rococo.hashtable.h>
+#include <rococo.maths.h>
 #include <vector>
+#include <unordered_map>
+#include <algorithm>
+#include <initializer_list>
 #include <math.h>
+#include <string.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -12,6 +17,10 @@ using namespace Rococo::Dolls::Geometry;
 
 namespace Rococo::Dolls::Filtering
 {
+	// rococo.maths.h has a Rococo::Triangle of three positions. Here a triangle is three vertex indices
+	using Triangle = Rococo::Dolls::Geometry::Triangle;
+	using Vertex = Rococo::Dolls::Geometry::Vertex;
+
 	struct FilteredSection final : ISection
 	{
 		int32 materialIndex = 0;
@@ -183,6 +192,28 @@ namespace Rococo::Dolls::Filtering
 			}
 		}
 
+		if (spec.cullRootBones.nElements > 0 && spec.cullRootBones.data == nullptr)
+		{
+			Throw(0, "CreateFilteredDoll(%s): null cull bone array", name);
+		}
+
+		for (size_t i = 0; i < spec.cullRootBones.nElements; i++)
+		{
+			cstr bone = spec.cullRootBones.data[i];
+			if (bone == nullptr || *bone == 0)
+			{
+				Throw(0, "CreateFilteredDoll(%s): cull bone %llu is blank", name, (unsigned long long)i);
+			}
+
+			for (size_t j = 0; j < spec.keepRootBones.nElements; j++)
+			{
+				if (Eq(bone, spec.keepRootBones.data[j]))
+				{
+					Throw(0, "CreateFilteredDoll(%s): the bone '%s' is both kept and culled", name, bone);
+				}
+			}
+		}
+
 		if (!isfinite(spec.weightThreshold) || spec.weightThreshold < 0.0f || spec.weightThreshold > 1.0f)
 		{
 			Throw(0, "CreateFilteredDoll(%s): the weight threshold %g is not in the range [0, 1]", name, spec.weightThreshold);
@@ -217,29 +248,45 @@ namespace Rococo::Dolls::Filtering
 		}
 	}
 
-	// isKept[bone] is 1 for the root bones of the spec and their descendants. A parent always precedes its children in a doll, so one pass in bone order finds every descendant
+	// isKept[bone] is 1 if the nearest bone, among the bone and its ancestors, that is a keep or cull root of the spec is a keep root. A parent always precedes its children in a doll, so one pass in bone order decides every bone
 	[[nodiscard]] static std::vector<uint8> MarkKeptBones(cstr name, const ISubModel& subModel, const FilteredDollSpec& spec)
 	{
 		auto bones = subModel.GetBoneArray();
-		std::vector<uint8> isKept(bones.nElements, 0);
 
-		for (size_t i = 0; i < spec.keepRootBones.nElements; i++)
+		enum : uint8 { INHERIT = 0, KEEP = 1, CULL = 2 };
+		std::vector<uint8> roots(bones.nElements, INHERIT);
+
+		auto markRoots = [&](const ArrayInternal<cstr>& names, uint8 mark)
 		{
-			cstr rootName = spec.keepRootBones.data[i];
-			int32 root = subModel.GetBoneIndex(rootName);
-			if (root < 0 || (size_t)root >= bones.nElements)
+			for (size_t i = 0; i < names.nElements; i++)
 			{
-				Throw(0, "CreateFilteredDoll(%s): sub model %s has no bone '%s'", name, subModel.Name(), rootName);
+				cstr rootName = names.data[i];
+				int32 root = subModel.GetBoneIndex(rootName);
+				if (root < 0 || (size_t)root >= bones.nElements)
+				{
+					Throw(0, "CreateFilteredDoll(%s): sub model %s has no bone '%s'", name, subModel.Name(), rootName);
+				}
+				roots[root] = mark;
 			}
-			isKept[root] = 1;
-		}
+		};
+
+		markRoots(spec.keepRootBones, KEEP);
+		markRoots(spec.cullRootBones, CULL);
+
+		std::vector<uint8> isKept(bones.nElements, 0);
 
 		for (size_t i = 0; i < bones.nElements; i++)
 		{
-			int32 parent = bones.data[i].parentBoneId;
-			if (parent >= 0 && (size_t)parent < i && isKept[parent])
+			if (roots[i] != INHERIT)
 			{
-				isKept[i] = 1;
+				isKept[i] = roots[i] == KEEP ? 1 : 0;
+				continue;
+			}
+
+			int32 parent = bones.data[i].parentBoneId;
+			if (parent >= 0 && (size_t)parent < i)
+			{
+				isKept[i] = isKept[parent];
 			}
 		}
 
@@ -278,8 +325,420 @@ namespace Rococo::Dolls::Filtering
 		return (float)((double)kept / (double)total);
 	}
 
-	static void FilterLod(const ILod& src, const std::vector<uint8>& isKept, float threshold, FilteredLod& dest)
+	// ---- Capping the cut
+
+	// A vertex position as a key, so that vertices split for UV or normal seams, which share a position, are one point of the surface. -0 and +0 are the same point
+	struct PositionKey
 	{
+		uint32 x, y, z;
+
+		bool operator == (const PositionKey& other) const
+		{
+			return x == other.x && y == other.y && z == other.z;
+		}
+	};
+
+	struct PositionKeyHash
+	{
+		size_t operator()(const PositionKey& k) const
+		{
+			uint64 h = 1469598103934665603ULL;
+			for (uint32 v : { k.x, k.y, k.z })
+			{
+				h ^= v;
+				h *= 1099511628211ULL;
+			}
+			return (size_t)h;
+		}
+	};
+
+	[[nodiscard]] static uint32 FloatBits(float f)
+	{
+		if (f == 0.0f)
+		{
+			f = 0.0f;
+		}
+
+		uint32 bits;
+		memcpy(&bits, &f, sizeof bits);
+		return bits;
+	}
+
+	[[nodiscard]] static PositionKey ToKey(cr_vec3 p)
+	{
+		return { FloatBits(p.x), FloatBits(p.y), FloatBits(p.z) };
+	}
+
+	// Gives each distinct position of the vertices a point index, from 0
+	[[nodiscard]] static std::vector<int32> WeldByPosition(const ArrayInternal<Vertex>& vertices, OUT int32& nPoints)
+	{
+		std::unordered_map<PositionKey, int32, PositionKeyHash> points;
+		points.reserve(vertices.nElements);
+
+		std::vector<int32> pointOf(vertices.nElements);
+		for (size_t i = 0; i < vertices.nElements; i++)
+		{
+			auto entry = points.emplace(ToKey(vertices.data[i].position), (int32)points.size());
+			pointOf[i] = entry.first->second;
+		}
+
+		nPoints = (int32)points.size();
+		return pointOf;
+	}
+
+	[[nodiscard]] static uint64 EdgeKey(int32 a, int32 b)
+	{
+		uint32 lo = (uint32)(a < b ? a : b);
+		uint32 hi = (uint32)(a < b ? b : a);
+		return ((uint64)hi << 32) | lo;
+	}
+
+	// An edge of a kept triangle that no other kept triangle has, as the triangle runs along it, from vertex 'from' to vertex 'to' of the filtered LOD
+	struct BoundaryEdge
+	{
+		int32 fromPoint;
+		int32 toPoint;
+		int32 from;
+		int32 to;
+		int32 section;
+		bool isCut;		// Another source triangle had the edge, so the cut made it a boundary
+		bool isUsed;
+	};
+
+	// +1 if the triangles of the LOD wind anticlockwise about the vertex normals, seen from outside, and -1 if they wind clockwise. Decided by the sum over all triangles, so a few odd triangles do not change it
+	[[nodiscard]] static float WindingSign(const ILod& lod)
+	{
+		auto vertices = lod.GetVertexArray();
+		double sum = 0;
+
+		for (int32 s = 0; s < lod.GetSectionCount(); s++)
+		{
+			auto triangles = lod.GetSection(s).GetTriangleArray();
+			for (size_t t = 0; t < triangles.nElements; t++)
+			{
+				const Vertex& a = vertices.data[triangles.data[t].A];
+				const Vertex& b = vertices.data[triangles.data[t].B];
+				const Vertex& c = vertices.data[triangles.data[t].C];
+				Vec3 n = Cross(b.position - a.position, c.position - a.position);
+				Vec3 vertexNormals = a.normal + b.normal + c.normal;
+				sum += (double)Dot(n, vertexNormals);
+			}
+		}
+
+		return sum >= 0 ? 1.0f : -1.0f;
+	}
+
+	// The influences of the centroid of a hole: the mean of the weights of the loop's vertices for each bone, the heaviest Vertex::MAX_INFLUENCES of them, with the same total as the first loop vertex
+	static void AverageInfluences(const std::vector<const Vertex*>& loop, Influence (&out)[Vertex::MAX_INFLUENCES])
+	{
+		struct BoneSum
+		{
+			int32 boneId;
+			int64 weight;
+		};
+
+		std::vector<BoneSum> sums;
+		int64 total = 0;
+
+		for (const Vertex* v : loop)
+		{
+			int64 vertexTotal = 0;
+			for (const Influence& i : v->influences)
+			{
+				if (i.weight > 0) vertexTotal += i.weight;
+			}
+
+			if (vertexTotal == 0)
+			{
+				continue;
+			}
+
+			for (const Influence& i : v->influences)
+			{
+				if (i.weight <= 0) continue;
+
+				auto s = std::find_if(sums.begin(), sums.end(), [&i](const BoneSum& x) { return x.boneId == i.boneId; });
+				if (s == sums.end())
+				{
+					sums.push_back({ i.boneId, 0 });
+					s = sums.end() - 1;
+				}
+
+				// Each vertex counts equally, as if its weights summed to 65535
+				s->weight += (int64)i.weight * 65535 / vertexTotal;
+			}
+
+			total += 65535;
+		}
+
+		for (Influence& i : out)
+		{
+			i = Influence{};
+		}
+
+		if (sums.empty() || total == 0)
+		{
+			// Every loop vertex was weightless, so the centroid is too, as SelectTopInfluences treats a weightless vertex as on bone 0
+			return;
+		}
+
+		std::sort(sums.begin(), sums.end(), [](const BoneSum& a, const BoneSum& b) { return a.weight != b.weight ? a.weight > b.weight : a.boneId < b.boneId; });
+
+		size_t nKept = std::min(sums.size(), (size_t)Vertex::MAX_INFLUENCES);
+		int64 keptSum = 0;
+		for (size_t k = 0; k < nKept; k++) keptSum += sums[k].weight;
+
+		int32 assigned = 0;
+		for (size_t k = 0; k < nKept; k++)
+		{
+			out[k].boneId = sums[k].boneId;
+			out[k].weight = (int32)(sums[k].weight * 65535 / keptSum);
+			assigned += out[k].weight;
+		}
+
+		// The rounding remainder goes to the heaviest bone, so the weights sum to 65535 exactly
+		out[0].weight += 65535 - assigned;
+	}
+
+	// Adds the vertices and fan triangles that close one hole. The loop is the boundary edges in the order they join, each wound as its kept triangle runs along it
+	static void CapLoop(const std::vector<BoundaryEdge*>& loop, float windingSign, FilteredLod& dest)
+	{
+		if (loop.size() < 3)
+		{
+			// Two edges that run between the same two points close themselves, there is no area to cap
+			return;
+		}
+
+		// The loop's vertices are those the edges start from
+		std::vector<const Vertex*> loopVertices;
+		loopVertices.reserve(loop.size());
+
+		Vec3 centre{ 0,0,0 };
+		for (const BoundaryEdge* e : loop)
+		{
+			const Vertex& v = dest.vertices[e->from];
+			loopVertices.push_back(&v);
+			centre = centre + v.position;
+		}
+		centre = centre * (1.0f / (float)loop.size());
+
+		// The cap triangle of the edge from -> to runs centre, to, from: the edge is crossed the other way to its kept triangle, so the cap winds as the kept triangles do. The sum of the cross products is twice the cap's area vector
+		Vec3 area{ 0,0,0 };
+		for (const BoundaryEdge* e : loop)
+		{
+			cr_vec3 from = dest.vertices[e->from].position;
+			cr_vec3 to = dest.vertices[e->to].position;
+			area = area + Cross(to - centre, from - centre);
+		}
+
+		float length = Length(area);
+		if (length < 1.0e-12f)
+		{
+			return;
+		}
+
+		Vec3 normal = area * (windingSign / length);
+
+		Vec3 axis = fabsf(normal.z) < 0.9f ? Vec3{ 0, 0, 1.0f } : Vec3{ 1.0f, 0, 0 };
+		Vec3 tangent = Normalize(Cross(axis, normal));
+		Vec3 bitangent = Cross(normal, tangent);
+
+		// The cap is not in the source's UV layout, so every cap vertex takes the UV, and colour, of the first loop vertex, which gives the cap the colour of the skin next to it
+		const Vertex& first = *loopVertices[0];
+
+		auto makeCapVertex = [&](const Vertex& source) -> int32
+		{
+			Vertex v = source;
+			v.uv = first.uv;
+			v.colour = first.colour;
+			v.normal = normal;
+			v.tangent = tangent;
+			v.bitangent = bitangent;
+			dest.vertices.push_back(v);
+			return (int32)dest.vertices.size() - 1;
+		};
+
+		Vertex centreVertex = first;
+		centreVertex.position = centre;
+		AverageInfluences(loopVertices, centreVertex.influences);
+		int32 centreIndex = makeCapVertex(centreVertex);
+
+		// One cap vertex per loop point, as the loop vertices have the normals of the sides. The loop visits each point once, so the cap vertex of edge k's start is edge (k-1)'s end
+		std::vector<int32> capOf(loop.size());
+		for (size_t k = 0; k < loop.size(); k++)
+		{
+			capOf[k] = makeCapVertex(dest.vertices[loop[k]->from]);
+		}
+
+		std::vector<Triangle>& triangles = dest.sections[(size_t)loop[0]->section].triangles;
+		for (size_t k = 0; k < loop.size(); k++)
+		{
+			int32 from = capOf[k];
+			int32 to = capOf[(k + 1) % loop.size()];
+			triangles.push_back(Triangle{ centreIndex, to, from });
+		}
+	}
+
+	// A loop that passes through a point twice, as where two holes touch at a corner, is split there into loops that pass through each point once, and each is capped with its own fan.
+	// A fan over a loop that visits a point twice would have that point's spoke twice
+	static void CapSimpleLoops(const std::vector<BoundaryEdge*>& loop, float windingSign, FilteredLod& dest)
+	{
+		std::vector<BoundaryEdge*> stack;
+		std::unordered_map<int32, size_t> positionOnStack;
+		std::vector<BoundaryEdge*> simple;
+
+		for (BoundaryEdge* e : loop)
+		{
+			auto previous = positionOnStack.find(e->fromPoint);
+			if (previous != positionOnStack.end())
+			{
+				// The edges since the point was last left form a closed loop of their own
+				size_t start = previous->second;
+				simple.assign(stack.begin() + (ptrdiff_t)start, stack.end());
+				for (size_t k = start; k < stack.size(); k++)
+				{
+					positionOnStack.erase(stack[k]->fromPoint);
+				}
+				stack.resize(start);
+				CapLoop(simple, windingSign, dest);
+			}
+
+			positionOnStack[e->fromPoint] = stack.size();
+			stack.push_back(e);
+		}
+
+		CapLoop(stack, windingSign, dest);
+	}
+
+	// Closes the holes that the filter cut in dest, the filtered copy of src. sourceOf maps each vertex of dest to the vertex of src it copies
+	static void CapCuts(const ILod& src, const std::vector<int32>& sourceOf, FilteredLod& dest)
+	{
+		auto sourceVertices = src.GetVertexArray();
+
+		int32 nPoints = 0;
+		std::vector<int32> pointOfSource = WeldByPosition(sourceVertices, OUT nPoints);
+
+		// How many source triangles have each edge, by point
+		std::unordered_map<uint64, int32> sourceEdgeUse;
+		sourceEdgeUse.reserve(sourceVertices.nElements * 3);
+		for (int32 s = 0; s < src.GetSectionCount(); s++)
+		{
+			auto triangles = src.GetSection(s).GetTriangleArray();
+			for (size_t t = 0; t < triangles.nElements; t++)
+			{
+				const Triangle& tri = triangles.data[t];
+				int32 p[3] = { pointOfSource[tri.A], pointOfSource[tri.B], pointOfSource[tri.C] };
+				for (int k = 0; k < 3; k++)
+				{
+					sourceEdgeUse[EdgeKey(p[k], p[(k + 1) % 3])]++;
+				}
+			}
+		}
+
+		// The same for the kept triangles
+		std::unordered_map<uint64, int32> keptEdgeUse;
+		keptEdgeUse.reserve(dest.vertices.size() * 3);
+		for (const FilteredSection& section : dest.sections)
+		{
+			for (const Triangle& tri : section.triangles)
+			{
+				int32 p[3] = { pointOfSource[sourceOf[tri.A]], pointOfSource[sourceOf[tri.B]], pointOfSource[sourceOf[tri.C]] };
+				for (int k = 0; k < 3; k++)
+				{
+					keptEdgeUse[EdgeKey(p[k], p[(k + 1) % 3])]++;
+				}
+			}
+		}
+
+		// The boundary of the kept mesh: the edges that only one kept triangle has
+		std::vector<BoundaryEdge> boundary;
+		for (int32 s = 0; s < (int32)dest.sections.size(); s++)
+		{
+			for (const Triangle& tri : dest.sections[s].triangles)
+			{
+				int32 v[3] = { tri.A, tri.B, tri.C };
+				for (int k = 0; k < 3; k++)
+				{
+					int32 from = v[k];
+					int32 to = v[(k + 1) % 3];
+					int32 fromPoint = pointOfSource[sourceOf[from]];
+					int32 toPoint = pointOfSource[sourceOf[to]];
+					uint64 key = EdgeKey(fromPoint, toPoint);
+					if (keptEdgeUse[key] == 1)
+					{
+						boundary.push_back(BoundaryEdge{ fromPoint, toPoint, from, to, s, sourceEdgeUse[key] >= 2, false });
+					}
+				}
+			}
+		}
+
+		if (boundary.empty())
+		{
+			return;
+		}
+
+		std::unordered_multimap<int32, size_t> edgesFrom;
+		edgesFrom.reserve(boundary.size());
+		for (size_t i = 0; i < boundary.size(); i++)
+		{
+			edgesFrom.emplace(boundary[i].fromPoint, i);
+		}
+
+		float windingSign = WindingSign(src);
+
+		// Follows each boundary edge to the next until the loop returns to where it began. Where a point starts more than one boundary edge, as where two holes touch, any unused one is taken: the loop still closes
+		std::vector<BoundaryEdge*> loop;
+		for (BoundaryEdge& start : boundary)
+		{
+			if (start.isUsed)
+			{
+				continue;
+			}
+
+			loop.clear();
+			start.isUsed = true;
+			loop.push_back(&start);
+
+			bool isCut = start.isCut;
+			int32 at = start.toPoint;
+			while (at != start.fromPoint)
+			{
+				BoundaryEdge* next = nullptr;
+				auto range = edgesFrom.equal_range(at);
+				for (auto i = range.first; i != range.second; ++i)
+				{
+					BoundaryEdge& candidate = boundary[i->second];
+					if (!candidate.isUsed)
+					{
+						next = &candidate;
+						break;
+					}
+				}
+
+				if (!next)
+				{
+					// The boundary is not a closed loop, which a manifold mesh does not have. The open run is left as it is
+					loop.clear();
+					break;
+				}
+
+				next->isUsed = true;
+				isCut = isCut || next->isCut;
+				loop.push_back(next);
+				at = next->toPoint;
+			}
+
+			if (isCut && !loop.empty())
+			{
+				CapSimpleLoops(loop, windingSign, dest);
+			}
+		}
+	}
+
+	static void FilterLod(const ILod& src, const std::vector<uint8>& isKept, const FilteredDollSpec& spec, FilteredLod& dest)
+	{
+		float threshold = spec.weightThreshold;
+
 		auto vertices = src.GetVertexArray();
 
 		std::vector<float> scores(vertices.nElements);
@@ -321,12 +780,14 @@ namespace Rococo::Dolls::Filtering
 		}
 
 		// Second pass: the kept vertices, in their original order, and the triangles re-indexed to them
+		std::vector<int32> sourceOf;
 		for (size_t i = 0; i < vertices.nElements; i++)
 		{
 			if (newIndex[i] != UNUSED_VERTEX)
 			{
 				newIndex[i] = (int32)dest.vertices.size();
 				dest.vertices.push_back(vertices.data[i]);
+				sourceOf.push_back((int32)i);
 			}
 		}
 
@@ -338,6 +799,11 @@ namespace Rococo::Dolls::Filtering
 				tri.B = newIndex[tri.B];
 				tri.C = newIndex[tri.C];
 			}
+		}
+
+		if (spec.capCuts)
+		{
+			CapCuts(src, sourceOf, dest);
 		}
 	}
 
@@ -377,7 +843,7 @@ namespace Rococo::Dolls::Filtering
 		dest.lods.resize(src.GetLODCount());
 		for (int32 lod = 0; lod < src.GetLODCount(); lod++)
 		{
-			FilterLod(src.Lod(lod), isKept, spec.weightThreshold, dest.lods[lod]);
+			FilterLod(src.Lod(lod), isKept, spec, dest.lods[lod]);
 		}
 
 		if (dest.lods.empty() || CountTriangles(dest.lods[0]) == 0)

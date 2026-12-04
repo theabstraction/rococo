@@ -105,6 +105,11 @@ namespace Rococo::Dolls
 		// The bones whose subtrees are kept, such as clavicle_l, clavicle_r, thigh_l and thigh_r for the arms and legs of MarySue. Every sub model that is kept has to have every one of them. There has to be at least one
 		ArrayInternal<cstr> keepRootBones { nullptr, 0 };
 
+		// The bones whose subtrees are cut out of the kept subtrees, such as spine_03 to keep the pelvis and lower torso but not the chest, neck and head. A root may be kept again under a culled bone, as clavicle_l is under spine_03.
+		// Whether a bone is kept is decided by the nearest bone, among itself and its ancestors, that is in either list: kept if it is in keepRootBones, culled if it is in cullRootBones, and culled if neither list has any of them.
+		// Every name has to be that of a bone of every kept sub model, and no bone may be in both lists. May be empty
+		ArrayInternal<cstr> cullRootBones { nullptr, 0 };
+
 		// The sub models that are dropped altogether, such as Face. Every name has to be that of a sub model of the doll, and at least one sub model has to be left
 		ArrayInternal<cstr> dropSubModels { nullptr, 0 };
 
@@ -112,11 +117,17 @@ namespace Rococo::Dolls
 		// A triangle is kept when the average score of its three vertices is at least the threshold, so 0.5 cuts the seams at the shoulders and hips about half way across the blend between torso and limb.
 		// Lower thresholds keep more of the torso around the seams. The threshold has to be in the range [0, 1]
 		float weightThreshold = 0.5f;
+
+		// Closes the holes the cut leaves, such as the tops of the thighs, so that a mesh drawn with back faces culled is not seen through. A hole is a loop of edges that the kept triangles use once,
+		// at least one of which two source triangles shared, so holes the source doll already had, such as MarySue's neck, are closed only where the cut meets them. Edges are matched by vertex position, not index, so UV seams do not count as holes.
+		// A loop is closed by a fan of triangles from its centroid, wound as the kept triangles are, with a flat normal, the UV of one vertex of the loop, and the skin weights of the loop vertices, averaged at the centroid
+		bool capCuts = true;
 	};
 
 	// Creates a doll from the source doll that has only the triangles of the bones that the spec keeps. The caller owns the result and has to call Free() on it. The source doll is not changed and may be freed first.
 	//  - The skeleton of every sub model that is kept is copied unchanged: the same bones, in the same order, with the same names, parents and bind transforms, so animations, portfolios and bone indices work as they do for the source doll.
 	//  - Every LOD of a kept sub model keeps the triangles that pass the weight threshold, and the vertices they use, in their original order. The triangles are re-indexed to the kept vertices. Vertices keep all their influences, including those on bones whose own triangles were dropped, so the seams skin as before.
+	//  - If spec.capCuts is set, the cap vertices follow the kept vertices, and the cap triangles of a hole follow the kept triangles of the section of the first edge of the hole. Without it nothing is added to the source's vertices and triangles.
 	//  - Sections are kept, even if they lose all their triangles, so section indices, and so section textures, are the same as those of the source doll.
 	// Throws if the spec is invalid, or LOD0 of a kept sub model would have no triangles
 	[[nodiscard]] ROCOCO_DOLLS_API IDollModelSupervisor* CreateFilteredDoll(const IDollModel& source, IdDollModel id, cstr name, const FilteredDollSpec& spec);

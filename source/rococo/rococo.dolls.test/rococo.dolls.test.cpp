@@ -7,6 +7,11 @@
 #include <string.h>
 #include <math.h>
 #include <map>
+#include <set>
+#include <array>
+#include <tuple>
+#include <unordered_map>
+#include <stdint.h>
 #include <limits>
 #include <wchar.h>
 #include <vector>
@@ -4064,6 +4069,9 @@ FilteredDollSpec LimbsSpec(float threshold = 0.5f)
 	spec.keepRootBones = { limbRoots, 4 };
 	spec.dropSubModels = { dropFace, 1 };
 	spec.weightThreshold = threshold;
+
+	// The counts and the vertex mapping below are those of the cut alone. The caps are tested by TestFilteredDollCaps
+	spec.capCuts = false;
 	return spec;
 }
 
@@ -4369,9 +4377,276 @@ void TestGetBoneWorld(const IDollModel& doll)
 	VALIDATE(Throws([&]() { (void) pose->GetBoneWorld(pose->BoneCount()); }));
 }
 
+// ---- Caps: the holes the cut leaves are closed
+
+// Positions as keys, so vertices split for UV and normal seams are one point of the surface
+struct PointWelder
+{
+	std::map<std::tuple<float, float, float>, int32> points;
+
+	int32 operator()(const Vec3& p)
+	{
+		auto key = std::make_tuple(p.x == 0 ? 0.0f : p.x, p.y == 0 ? 0.0f : p.y, p.z == 0 ? 0.0f : p.z);
+		auto i = points.find(key);
+		if (i != points.end()) return i->second;
+		int32 id = (int32)points.size();
+		points[key] = id;
+		return id;
+	}
+};
+
+uint64 UndirectedEdge(int32 a, int32 b)
+{
+	return a < b ? (((uint64)(uint32)b << 32) | (uint32)a) : (((uint64)(uint32)a << 32) | (uint32)b);
+}
+
+uint64 DirectedEdge(int32 from, int32 to)
+{
+	return ((uint64)(uint32)from << 32) | (uint32)to;
+}
+
+struct CapStats
+{
+	size_t capTriangles = 0;
+	size_t capVertices = 0;
+	size_t cutBoundaryEdges = 0;		// Edges of the derived mesh that only one triangle has and that two source triangles shared. 0 if the cut is closed
+	size_t sourceBoundaryEdges = 0;		// Edges that only one triangle has in the source too, such as MarySue's neck
+	size_t badlyWoundCapEdges = 0;		// Edges of cap triangles that the triangle across them does not run the other way along
+};
+
+// Compares a capped LOD with the same LOD filtered without caps. The capped LOD has to start with the uncapped one, vertex for vertex and triangle for triangle in each section, and every boundary edge it has left has to be a boundary of the source
+CapStats ValidateCappedLod(const Geometry::ILod& source, const Geometry::ILod& uncapped, const Geometry::ILod& capped)
+{
+	CapStats stats;
+
+	auto sv = source.GetVertexArray();
+	auto uv = uncapped.GetVertexArray();
+	auto cv = capped.GetVertexArray();
+	VALIDATE(cv.nElements >= uv.nElements);
+	for (size_t i = 0; i < uv.nElements; i++)
+	{
+		VALIDATE(SameVertex(uv.data[i], cv.data[i]));
+	}
+	stats.capVertices = cv.nElements - uv.nElements;
+
+	VALIDATE(capped.GetSectionCount() == uncapped.GetSectionCount());
+
+	PointWelder weld;
+
+	std::unordered_map<uint64, int32> sourceUse;
+	for (int32 s = 0; s < source.GetSectionCount(); s++)
+	{
+		auto t = source.GetSection(s).GetTriangleArray();
+		for (size_t i = 0; i < t.nElements; i++)
+		{
+			int32 p[3] = { weld(sv.data[t.data[i].A].position), weld(sv.data[t.data[i].B].position), weld(sv.data[t.data[i].C].position) };
+			for (int k = 0; k < 3; k++) sourceUse[UndirectedEdge(p[k], p[(k + 1) % 3])]++;
+		}
+	}
+
+	std::unordered_map<uint64, int32> cappedUse;
+	std::unordered_map<uint64, int32> cappedDirected;
+	std::vector<std::array<int32, 3>> capTriangles;
+
+	for (int32 s = 0; s < capped.GetSectionCount(); s++)
+	{
+		auto ut = uncapped.GetSection(s).GetTriangleArray();
+		auto ct = capped.GetSection(s).GetTriangleArray();
+		VALIDATE(ct.nElements >= ut.nElements);
+
+		for (size_t i = 0; i < ct.nElements; i++)
+		{
+			const Geometry::Triangle& tri = ct.data[i];
+			VALIDATE(tri.A >= 0 && (size_t)tri.A < cv.nElements && tri.B >= 0 && (size_t)tri.B < cv.nElements && tri.C >= 0 && (size_t)tri.C < cv.nElements);
+
+			if (i < ut.nElements)
+			{
+				VALIDATE(tri.A == ut.data[i].A && tri.B == ut.data[i].B && tri.C == ut.data[i].C);
+			}
+
+			int32 p[3] = { weld(cv.data[tri.A].position), weld(cv.data[tri.B].position), weld(cv.data[tri.C].position) };
+			for (int k = 0; k < 3; k++)
+			{
+				cappedUse[UndirectedEdge(p[k], p[(k + 1) % 3])]++;
+				cappedDirected[DirectedEdge(p[k], p[(k + 1) % 3])]++;
+			}
+
+			if (i >= ut.nElements)
+			{
+				capTriangles.push_back({ p[0], p[1], p[2] });
+
+				// Cap vertices are only used by caps
+				VALIDATE((size_t)tri.A >= uv.nElements && (size_t)tri.B >= uv.nElements && (size_t)tri.C >= uv.nElements);
+			}
+		}
+
+		stats.capTriangles += ct.nElements - ut.nElements;
+	}
+
+	for (auto& e : cappedUse)
+	{
+		if (e.second == 1)
+		{
+			auto i = sourceUse.find(e.first);
+			if (i != sourceUse.end() && i->second == 1)
+			{
+				stats.sourceBoundaryEdges++;
+			}
+			else
+			{
+				stats.cutBoundaryEdges++;
+			}
+		}
+	}
+
+	for (auto& t : capTriangles)
+	{
+		for (int k = 0; k < 3; k++)
+		{
+			auto across = cappedDirected.find(DirectedEdge(t[(k + 1) % 3], t[k]));
+			if (across == cappedDirected.end() || across->second != 1)
+			{
+				stats.badlyWoundCapEdges++;
+			}
+		}
+	}
+
+	// The centroid of each cap has averaged weights, which sum to 65535 as the source weights do
+	for (size_t i = uv.nElements; i < cv.nElements; i++)
+	{
+		int64 sum = 0;
+		for (auto& influence : cv.data[i].influences) if (influence.weight > 0) sum += influence.weight;
+		VALIDATE(sum == 65535 || sum == 0 || sum > 65000);
+		float n2 = Dot(cv.data[i].normal, cv.data[i].normal);
+		VALIDATE(n2 > 0.999f && n2 < 1.001f);
+	}
+
+	return stats;
+}
+
+// The caps of a filtered doll: every LOD of the capped doll is the uncapped doll plus caps, the cut leaves no boundary edge, the caps wind as the triangles around them, and the skeleton is that of the source
+void ValidateCaps(const IDollModel& doll, const FilteredDollSpec& specNoCaps, cstr label, OUT size_t& lod0CapTriangles)
+{
+	FilteredDollSpec specCaps = specNoCaps;
+	specCaps.capCuts = true;
+
+	AutoFree<IDollModelSupervisor> uncapped = CreateFilteredDoll(doll, IdDollModel(1100), "uncapped", specNoCaps);
+	AutoFree<IDollModelSupervisor> capped = CreateFilteredDoll(doll, IdDollModel(1101), "capped", specCaps);
+
+	const Geometry::ISubModel& sourceBody = doll.GetSubModel(0);
+	const Geometry::ISubModel& body = capped->GetSubModel(0);
+	ValidateSameSkeleton(sourceBody, body);
+
+	VALIDATE(body.GetLODCount() == sourceBody.GetLODCount());
+	for (int32 lod = 0; lod < body.GetLODCount(); lod++)
+	{
+		CapStats noCaps = ValidateCappedLod(sourceBody.Lod(lod), uncapped->GetSubModel(0).Lod(lod), uncapped->GetSubModel(0).Lod(lod));
+		CapStats stats = ValidateCappedLod(sourceBody.Lod(lod), uncapped->GetSubModel(0).Lod(lod), body.Lod(lod));
+		printf("Filtered doll %s LOD%d: %llu triangles + %llu cap triangles and %llu cap vertices. Open edges of the cut: %llu before capping, %llu after. Source boundary edges left: %llu. Badly wound cap edges: %llu\n", label, lod,
+			(unsigned long long)CountLodTriangles(uncapped->GetSubModel(0).Lod(lod)), (unsigned long long)stats.capTriangles, (unsigned long long)stats.capVertices,
+			(unsigned long long)noCaps.cutBoundaryEdges, (unsigned long long)stats.cutBoundaryEdges, (unsigned long long)stats.sourceBoundaryEdges, (unsigned long long)stats.badlyWoundCapEdges);
+
+		VALIDATE(noCaps.cutBoundaryEdges > 0);
+		VALIDATE(stats.capTriangles > 0);
+		VALIDATE(stats.cutBoundaryEdges == 0);
+		VALIDATE(stats.badlyWoundCapEdges == 0);
+
+		if (lod == 0) lod0CapTriangles = stats.capTriangles;
+	}
+}
+
+// The caps face out of the body: up at the tops of the thighs and the lower torso, and towards the middle of the body at the shoulders, whose holes face the chest
+void ValidateCapNormals(const IDollModel& doll, const FilteredDollSpec& specNoCaps, bool isThighCut)
+{
+	FilteredDollSpec specCaps = specNoCaps;
+	specCaps.capCuts = true;
+	AutoFree<IDollModelSupervisor> uncapped = CreateFilteredDoll(doll, IdDollModel(1102), "uncapped", specNoCaps);
+	AutoFree<IDollModelSupervisor> capped = CreateFilteredDoll(doll, IdDollModel(1103), "capped", specCaps);
+
+	auto uv = uncapped->GetSubModel(0).Lod(0).GetVertexArray();
+	auto cv = capped->GetSubModel(0).Lod(0).GetVertexArray();
+
+	int32 up = 0, inwards = 0, other = 0;
+	for (size_t i = uv.nElements; i < cv.nElements; i++)
+	{
+		const Geometry::Vertex& v = cv.data[i];
+		if (v.position.z < 1.15f)
+		{
+			// The thigh cuts follow the groin, so their caps face up and towards the middle, about 50 degrees from the vertical. The waist cap faces straight up
+			if (v.normal.z > 0.5f) up++; else other++;
+		}
+		else
+		{
+			// MarySue faces +X, with her left at +Y
+			if (v.normal.y * v.position.y < 0) inwards++; else other++;
+		}
+	}
+
+	printf("Filtered doll caps (%s): %d cap vertices face up, %d face the chest, %d face elsewhere\n", isThighCut ? "thighs" : "waist", up, inwards, other);
+	VALIDATE(up > 0 && inwards > 0 && other == 0);
+}
+
+static cstr const waistRoots[3] = { "pelvis", "clavicle_l", "clavicle_r" };
+static cstr const chestCull[1] = { "spine_03" };
+
+FilteredDollSpec WaistSpec()
+{
+	FilteredDollSpec spec = LimbsSpec();
+	spec.keepRootBones = { waistRoots, 3 };
+	spec.cullRootBones = { chestCull, 1 };
+	return spec;
+}
+
+void TestFilteredDollCaps(const IDollModel& doll)
+{
+	// Capping is the default
+	FilteredDollSpec defaults;
+	VALIDATE(defaults.capCuts);
+	VALIDATE(defaults.cullRootBones.nElements == 0);
+
+	size_t limbsCaps = 0, waistCaps = 0;
+	ValidateCaps(doll, LimbsSpec(), "limbs capped", OUT limbsCaps);
+	ValidateCapNormals(doll, LimbsSpec(), true);
+
+	// Keeping the pelvis and lower torso and culling the chest: the arms are kept again under the culled spine_03. Worked out independently from MarySue.doll.s
+	AutoFree<IDollModelSupervisor> waist = CreateFilteredDoll(doll, IdDollModel(1104), "waist", WaistSpec());
+	VALIDATE(CountLodTriangles(waist->GetSubModel(0).Lod(0)) == 56736);
+	ValidateSameSkeleton(doll.GetSubModel(0), waist->GetSubModel(0));
+	ValidateCaps(doll, WaistSpec(), "waist capped", OUT waistCaps);
+	ValidateCapNormals(doll, WaistSpec(), false);
+
+	printf("Filtered doll caps: LOD0 cap triangles %llu for the limbs, %llu for the waist cut\n", (unsigned long long)limbsCaps, (unsigned long long)waistCaps);
+
+	// The culled bones have to exist, and a bone cannot be both kept and culled
+	cstr noSuchBone[1] = { "no_such_bone" };
+	FilteredDollSpec badCull = WaistSpec();
+	badCull.cullRootBones = { noSuchBone, 1 };
+	VALIDATE(Throws([&]() { AutoFree<IDollModelSupervisor> d = CreateFilteredDoll(doll, IdDollModel(1), "x", badCull); }));
+
+	cstr pelvisCull[1] = { "pelvis" };
+	FilteredDollSpec both = WaistSpec();
+	both.cullRootBones = { pelvisCull, 1 };
+	VALIDATE(Throws([&]() { AutoFree<IDollModelSupervisor> d = CreateFilteredDoll(doll, IdDollModel(1), "x", both); }));
+
+	cstr blankCull[1] = { "" };
+	FilteredDollSpec blank = WaistSpec();
+	blank.cullRootBones = { blankCull, 1 };
+	VALIDATE(Throws([&]() { AutoFree<IDollModelSupervisor> d = CreateFilteredDoll(doll, IdDollModel(1), "x", blank); }));
+
+	// A kept root below a culled bone is kept: culling root still keeps the head, but no Body triangle is wholly on the head, so with a threshold of 1 LOD0 is empty, which is rejected
+	cstr rootCull[1] = { "root" };
+	cstr headKeep[1] = { "head" };
+	FilteredDollSpec nothing = LimbsSpec();
+	nothing.keepRootBones = { headKeep, 1 };
+	nothing.cullRootBones = { rootCull, 1 };
+	nothing.weightThreshold = 1.0f;
+	VALIDATE(Throws([&]() { AutoFree<IDollModelSupervisor> d = CreateFilteredDoll(doll, IdDollModel(1), "x", nothing); }));
+}
+
 void TestFilteredDolls(const IDollModel& doll, IDollLoader& loader)
 {
 	TestFilteredDollLimbs(doll);
+	TestFilteredDollCaps(doll);
 	TestFilteredDollErrors(doll);
 	TestFilteredDollLoader(doll, loader);
 	TestGetBoneWorld(doll);

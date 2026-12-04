@@ -830,8 +830,27 @@ namespace Rococo::Dolls
 
 			IdDollModel DeriveFilteredDoll(IdDollModel sourceId, const fstring& derivedName, const fstring& keepRootBones, const fstring& dropSubModels, float weightThreshold) override
 			{
+				std::vector<HString> listedNames;
+				SplitNameList(keepRootBones, OUT listedNames);
+
+				// A name that starts with a minus sign, such as -spine_03, is a bone whose subtree is culled from the kept subtrees, see FilteredDollSpec::cullRootBones
 				std::vector<HString> rootNames;
-				SplitNameList(keepRootBones, OUT rootNames);
+				std::vector<HString> cullNames;
+				for (const HString& s : listedNames)
+				{
+					if (s.c_str()[0] == '-')
+					{
+						if (s.c_str()[1] == 0)
+						{
+							Throw(0, "IDollHouse.DeriveFilteredDoll: a minus sign in the bone list '%s' is not followed by a bone name", (cstr) keepRootBones);
+						}
+						cullNames.push_back(HString(s.c_str() + 1));
+					}
+					else
+					{
+						rootNames.push_back(s);
+					}
+				}
 
 				std::vector<HString> dropNames;
 				SplitNameList(dropSubModels, OUT dropNames);
@@ -840,11 +859,16 @@ namespace Rococo::Dolls
 				std::vector<cstr> roots;
 				for (const HString& s : rootNames) roots.push_back(s.c_str());
 
+				std::vector<cstr> culls;
+				for (const HString& s : cullNames) culls.push_back(s.c_str());
+
 				std::vector<cstr> drops;
 				for (const HString& s : dropNames) drops.push_back(s.c_str());
 
 				FilteredDollSpec spec;
 				spec.keepRootBones = { roots.data(), roots.size() };
+				spec.cullRootBones = { culls.data(), culls.size() };
+				spec.capCuts = true;
 				spec.dropSubModels = { drops.data(), drops.size() };
 				spec.weightThreshold = weightThreshold;
 

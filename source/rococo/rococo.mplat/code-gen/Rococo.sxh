@@ -342,6 +342,8 @@
 
 		// Derives a doll that keeps only the triangles of some bones of the source doll, such as the arms and legs for a first person view, in which the player sees their limbs and the GPU does not draw their head and chest. See CreateFilteredDoll in rococo.dolls.h
 		// keepRootBones lists the bones whose subtrees are kept, separated by spaces or commas, such as "clavicle_l clavicle_r thigh_l thigh_r". dropSubModels lists the sub models that are dropped altogether in the same way, such as "Face", and may be blank.
+		// A bone in keepRootBones with a minus sign in front, such as -spine_03, has its subtree culled from the kept subtrees, so "pelvis -spine_03 clavicle_l clavicle_r" keeps the arms, legs, hips and lower torso but not the chest, neck and head.
+		// The holes the cut leaves are closed with caps, so the body is not seen through where it was cut.
 		// A triangle is kept when the average, over its three vertices, of the fraction of the vertex weight that is on kept bones is at least weightThreshold, which is in the range [0, 1]. 0.5 cuts the shoulder and hip seams about half way.
 		// The skeleton is copied unchanged, so the derived doll plays the same animations and portfolios, and its section indices are those of the source. Its renderer meshes are its own, named as for LoadDoll with derivedName as the doll name, so they can be textured, hidden and made to cast no shadow without changing the source doll.
 		// Deriving again with the same derived name returns the doll made the first time. Throws if a bone or sub model is not found, or LOD0 of a kept sub model would have no triangles
