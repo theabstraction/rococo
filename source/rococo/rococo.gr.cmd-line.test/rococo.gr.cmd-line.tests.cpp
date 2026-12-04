@@ -1722,6 +1722,67 @@ struct RecordingForeignContent : IGRForeignContent
 	}
 };
 
+// A widget that counts the cursor moves routed to it and passes them on
+struct MoveCountingWidget : KeyCountingWidget
+{
+	int moves = 0;
+
+	MoveCountingWidget(IGRPanel& _panel) : KeyCountingWidget(_panel)
+	{
+	}
+
+	EGREventRouting OnCursorMove(GRCursorEvent&) override
+	{
+		moves++;
+		return EGREventRouting::NextHandler;
+	}
+
+	cstr GetImplementationTypeName() const override { return "MoveCountingWidget"; }
+};
+
+// A frame bound later is offered the cursor first. Once collapsed it must pass the moves to the frame beneath, even before the next layout
+void TestCollapsedFrameIgnoresCursorMoves(IGRSystem& gr, IGRInputDriver& driver)
+{
+	auto& lower = PrepTestFrame(gr, "LowerFrame");
+
+	struct : IGRWidgetFactory
+	{
+		IGRWidget& CreateWidget(IGRPanel& panel) override
+		{
+			return *new MoveCountingWidget(panel);
+		}
+	} factory;
+
+	auto& counter = static_cast<MoveCountingWidget&>(gr.AddWidget(lower.Panel(), factory));
+	counter.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+
+	auto& upper = gr.BindFrame(GRIdWidget{ "UpperFrame" });
+	upper.MenuBar().Panel().Parent()->SetCollapsed(true);
+
+	driver.WaitFrames(1);
+	Vec2i centre = Centre(counter.Panel());
+
+	driver.MoveTo(centre);
+	driver.MoveTo(centre + Vec2i{ 5, 5 });
+	ExpectInt(counter.moves, 0, "The visible upper frame takes the cursor moves");
+
+	// Collapse the upper frame without a layout, so its rect is stale
+	upper.Panel().SetCollapsed(true);
+	driver.MoveTo(centre);
+	ExpectTrue(counter.moves > 0, "A move over a collapsed frame reaches the frame beneath, before a layout");
+
+	int movesBefore = counter.moves;
+	driver.WaitFrames(1);
+	driver.MoveTo(centre + Vec2i{ 5, 5 });
+	ExpectTrue(counter.moves > movesBefore, "A move over a collapsed frame reaches the frame beneath, after a layout");
+
+	upper.Panel().SetCollapsed(false);
+	driver.WaitFrames(1);
+	movesBefore = counter.moves;
+	driver.MoveTo(centre);
+	ExpectInt(counter.moves, movesBefore, "The upper frame, shown again, takes the cursor moves again");
+}
+
 // A foreign host gets the clicks, moves, wheel and keys over its own area. A button down focuses it and captures the cursor, so a drag that ends outside the host
 // still ends in it. A child of the host and a sibling drawn after it take the clicks that land on them. Deleting the host tells the content
 void TestForeignHostRoutesInput(IGRSystem& gr, IGRInputDriver& driver)
@@ -1831,6 +1892,7 @@ void RunTests()
 	RunInputTest("TestTypeIntoEditBox", TestTypeIntoEditBox);
 	RunInputTest("TestUnhandledKeyVisitsEachAncestorOnce", TestUnhandledKeyVisitsEachAncestorOnce);
 	RunInputTest("TestForeignHostRoutesInput", TestForeignHostRoutesInput);
+	RunInputTest("TestCollapsedFrameIgnoresCursorMoves", TestCollapsedFrameIgnoresCursorMoves);
 	RunGreatSexWithInput("!tests/greatsex.test.sexml", 1, "!tests/greatsex.test.gr-input", nullptr);
 
 	RunLayoutTest("TestRightToLeftLayout", TestRightToLeftLayout);

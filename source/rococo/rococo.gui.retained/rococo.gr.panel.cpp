@@ -1358,7 +1358,8 @@ namespace GRANON
 
 		void BuildCursorMovementHistoryRecursive(GRCursorEvent& ce, IGRPanelEventBuilder& eb) override
 		{
-			if (!IsPointInRect(ce.position, absRect))
+			// A collapsed panel keeps its last rect until the next layout, so it must not take the cursor moves of what is beneath it
+			if (isCollapsed || !IsPointInRect(ce.position, absRect))
 			{
 				return;
 			}
