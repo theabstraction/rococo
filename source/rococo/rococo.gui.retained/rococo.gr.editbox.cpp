@@ -253,6 +253,112 @@ namespace GRANON
 			prepReturn = true;
 		}
 
+		// A key the focused edit box has seen go down and is waiting to confirm on the key up, so that a host that acts on key ups does not see it
+		struct PendingEditorKey
+		{
+			uint16 vkey;
+			bool hasActed;
+		};
+
+		std::vector<PendingEditorKey> pendingEditorKeys;
+
+		void ClearPendingEditorKeys()
+		{
+			pendingEditorKeys.clear();
+		}
+
+		PendingEditorKey* FindPendingEditorKey(uint16 vkey)
+		{
+			for (auto& pending : pendingEditorKeys)
+			{
+				if (pending.vkey == vkey)
+				{
+					return &pending;
+				}
+			}
+
+			return nullptr;
+		}
+
+		bool TakePendingEditorKey(uint16 vkey, bool& hasActed)
+		{
+			for (auto i = pendingEditorKeys.begin(); i != pendingEditorKeys.end(); ++i)
+			{
+				if (i->vkey == vkey)
+				{
+					hasActed = i->hasActed;
+					pendingEditorKeys.erase(i);
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		// Backspace, delete, enter, the caret keys, insert, and copy or paste: the first key down is recorded and the edit waits for the key up that confirms it
+		static bool IsDeferredEditorKey(const GRKeyEvent& keyEvent)
+		{
+			switch (keyEvent.osKeyEvent.VKey)
+			{
+			case IO::VirtualKeys::VKCode_BACKSPACE:
+			case IO::VirtualKeys::VKCode_DELETE:
+			case IO::VirtualKeys::VKCode_ENTER:
+			case IO::VirtualKeys::VKCode_LEFT:
+			case IO::VirtualKeys::VKCode_RIGHT:
+			case IO::VirtualKeys::VKCode_HOME:
+			case IO::VirtualKeys::VKCode_END:
+				return true;
+			case IO::VirtualKeys::VKCode_INSERT:
+				return !keyEvent.context.isCtrlHeld && !keyEvent.context.isShiftHeld && !keyEvent.context.isAltHeld;
+			case IO::VirtualKeys::VKCode_C:
+			case IO::VirtualKeys::VKCode_V:
+				return keyEvent.context.isCtrlHeld;
+			default:
+				return false;
+			}
+		}
+
+		// Printable unicode is inserted when it goes down, as WM_CHAR-style text input does, so that typing is not delayed until the key comes up
+		static bool IsPrintableCharacter(const GRKeyEvent& keyEvent)
+		{
+			int32 codePoint = keyEvent.osKeyEvent.unicode;
+			bool isControl = codePoint < 32 || (codePoint >= 0x7F && codePoint <= 0x9F);
+			bool isSurrogate = codePoint >= 0xD800 && codePoint <= 0xDFFF;
+			return !isControl && !isSurrogate && codePoint <= 0x10FFFF;
+		}
+
+		EGREventRouting TranslateAndAct(GRKeyEvent& keyEvent)
+		{
+			return panel.Root().Custodian().TranslateToEditor(keyEvent, *this);
+		}
+
+		// Apply the edit of a deferred key, as if the key had gone down now. The event is a key up, so a down event is made from it
+		void ConfirmDeferredEditorKey(GRKeyEvent& keyEvent)
+		{
+			KeyboardEvent downKey = keyEvent.osKeyEvent;
+			downKey.Flags = (uint16)(downKey.Flags & ~0x0001);
+			downKey.Message = 0x0100; // WM_KEYDOWN
+			GRKeyEvent downEvent{ keyEvent.history, keyEvent.eventId, downKey, keyEvent.context };
+			TranslateAndAct(downEvent);
+		}
+
+		void ConfirmReturnIfPrepared()
+		{
+			if (!prepReturn)
+			{
+				return;
+			}
+
+			prepReturn = false;
+			MoveFocusToNextTargetOrNextSiblingOrAncestorThatAcceptsFocus(*this);
+
+			if (!panel.HasFocus())
+			{
+				ClearPendingEditorKeys();
+				OnUpdate(EGREditorEventType::LostFocus);
+			}
+		}
+
 		void Render(IGRRenderContext& g) override
 		{
 			auto rect = panel.AbsRect();
@@ -380,6 +486,77 @@ namespace GRANON
 
 		EGREventRouting OnKeyEvent(GRKeyEvent& keyEvent) override		
 		{
+			if (!panel.HasFocus())
+			{
+				ClearPendingEditorKeys();
+			}
+
+			uint16 vkey = (uint16) keyEvent.osKeyEvent.VKey;
+
+			if (panel.HasFocus() && !isReadOnly)
+			{
+				if (keyEvent.osKeyEvent.IsUp())
+				{
+					bool hasActed = false;
+					if (TakePendingEditorKey(vkey, hasActed))
+					{
+						if (!hasActed)
+						{
+							ConfirmDeferredEditorKey(keyEvent);
+						}
+
+						if (vkey == IO::VirtualKeys::VKCode_ENTER)
+						{
+							ConfirmReturnIfPrepared();
+						}
+
+						return EGREventRouting::Terminate;
+					}
+				}
+				else
+				{
+					if (vkey == IO::VirtualKeys::VKCode_TAB && skipTab)
+					{
+						return EGREventRouting::NextHandler;
+					}
+
+					if (PendingEditorKey* pending = FindPendingEditorKey(vkey))
+					{
+						// The key is held and is repeating: each further key down performs the edit, as typematic key downs did before
+						if (vkey == IO::VirtualKeys::VKCode_ENTER)
+						{
+							// Enter waits for the key up that confirms it. It is not repeated
+							return EGREventRouting::Terminate;
+						}
+
+						EGREventRouting routing = TranslateAndAct(keyEvent);
+						if (routing == EGREventRouting::Terminate)
+						{
+							pending->hasActed = true;
+						}
+
+						return routing;
+					}
+
+					if (IsPrintableCharacter(keyEvent))
+					{
+						EGREventRouting routing = TranslateAndAct(keyEvent);
+						if (routing == EGREventRouting::Terminate)
+						{
+							pendingEditorKeys.push_back(PendingEditorKey{ vkey, true });
+						}
+
+						return routing;
+					}
+
+					if (IsDeferredEditorKey(keyEvent))
+					{
+						pendingEditorKeys.push_back(PendingEditorKey{ vkey, false });
+						return EGREventRouting::Terminate;
+					}
+				}
+			}
+
 			if (panel.HasFocus())
 			{
 				if (keyEvent.osKeyEvent.IsUp())
@@ -389,15 +566,7 @@ namespace GRANON
 					case IO::VirtualKeys::VKCode_ENTER:
 						if (prepReturn)
 						{
-							prepReturn = false;
-
-							MoveFocusToNextTargetOrNextSiblingOrAncestorThatAcceptsFocus(*this);
-
-							if (!panel.HasFocus())
-							{
-								OnUpdate(EGREditorEventType::LostFocus);
-							}
-
+							ConfirmReturnIfPrepared();
 							return EGREventRouting::Terminate;
 						}
 					}
@@ -417,7 +586,7 @@ namespace GRANON
 
 			if (!isReadOnly)
 			{
-				return panel.Root().Custodian().TranslateToEditor(keyEvent, *this);
+				return TranslateAndAct(keyEvent);
 			}
 			else
 			{

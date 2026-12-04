@@ -797,6 +797,111 @@ void TestEditBoxCaretMovesByCodePoint(IGRSystem& gr, IGRInputDriver& driver)
 	ExpectInt(DebugInt(panel, "car"), 0, "Caret after home");
 }
 
+// The focused edit box records the key down of backspace, delete, enter and the caret keys, and performs the edit on the matching key up, which it terminates so that a host that acts
+// on key ups, as an application's hot keys do, does not see it. Printable characters are inserted on the key down, and their key up is still terminated. A typematic key down of a
+// held backspace deletes a character before the key up. F5 still goes through
+void TestEditBoxConsumesKeyUpOfKeysItUsed(IGRSystem& gr, IGRInputDriver& driver)
+{
+	auto& client = PrepTestFrame(gr, "KeyUpConsumed");
+	auto& counter = AddKeyCounter(gr, client.Widget());
+	auto& column = AddConstantDivision(counter, { 300, 200 });
+	column.Panel().SetLayoutDirection(ELayoutDirection::TopToBottom);
+	auto& editBox = AddEditBox(column.Widget(), "Editor");
+
+	driver.WaitFrames(1);
+	driver.Click(Centre(editBox.Panel()));
+	ExpectFocus(gr, editBox.Panel(), "Clicking the edit box focuses it");
+
+	editBox.SetText("0.5");
+	counter.keyEvents = 0;
+
+	if (driver.KeyDown(VKCode_BACKSPACE, 0) != EGREventRouting::Terminate)
+	{
+		Throw(0, "The edit box should terminate the key down of backspace");
+	}
+
+	ExpectEditText(editBox, "0.5", "Text after the key down of backspace, which waits for the key up");
+
+	if (driver.KeyUp(VKCode_BACKSPACE) != EGREventRouting::Terminate)
+	{
+		Throw(0, "The edit box should terminate the key up of backspace, and perform the edit");
+	}
+
+	ExpectInt(counter.keyEvents, 0, "Key events that reached an ancestor after backspace");
+	ExpectEditText(editBox, "0.", "Text after the key up of backspace");
+
+	// A held backspace repeats as further key downs before the key up. The first key down waits, each repeat deletes one character, and a key up after a repeat only consumes the key
+	if (driver.KeyDown(VKCode_BACKSPACE, 0) != EGREventRouting::Terminate)
+	{
+		Throw(0, "The edit box should terminate the first key down of a held backspace");
+	}
+
+	ExpectEditText(editBox, "0.", "Text after the first key down of a held backspace");
+
+	if (driver.KeyDown(VKCode_BACKSPACE, 0) != EGREventRouting::Terminate)
+	{
+		Throw(0, "The edit box should terminate a typematic key down of backspace");
+	}
+
+	ExpectEditText(editBox, "0", "Text after a typematic key down of backspace");
+
+	if (driver.KeyUp(VKCode_BACKSPACE) != EGREventRouting::Terminate)
+	{
+		Throw(0, "The edit box should terminate the key up of a held backspace");
+	}
+
+	ExpectInt(counter.keyEvents, 0, "Key events that reached an ancestor after a held backspace");
+	ExpectEditText(editBox, "0", "Text after the key up of a held backspace, which must not delete again");
+
+	editBox.SetText("0.5");
+	counter.keyEvents = 0;
+
+	if (driver.KeyDown(VKCode_BACKSPACE, 0) != EGREventRouting::Terminate)
+	{
+		Throw(0, "The edit box should terminate the key down of backspace, the second time");
+	}
+
+	if (driver.KeyUp(VKCode_BACKSPACE) != EGREventRouting::Terminate)
+	{
+		Throw(0, "The edit box should terminate the key up of backspace, the second time");
+	}
+
+	ExpectEditText(editBox, "0.", "Text after backspace, the second time");
+
+	// The caret is at the end of the text, so delete changes nothing, but the edit box still uses the key
+	driver.KeyPress(VKCode_DELETE);
+	ExpectInt(counter.keyEvents, 0, "Key events that reached an ancestor after delete at the end of the text");
+	ExpectEditText(editBox, "0.", "Text after delete at the end of the text");
+
+	driver.KeyPress(VKCode_HOME);
+	driver.KeyPress(VKCode_DELETE);
+	driver.KeyPress(VKCode_END);
+	driver.KeyPress(VKCode_LEFT);
+	driver.KeyPress(VKCode_RIGHT);
+	ExpectInt(counter.keyEvents, 0, "Key events that reached an ancestor after home, delete, end, left and right");
+	ExpectEditText(editBox, ".", "Text after home and delete");
+
+	driver.TypeText("e5");
+	ExpectInt(counter.keyEvents, 0, "Key events that reached an ancestor after typing e5");
+	ExpectEditText(editBox, ".e5", "Text after typing e5");
+
+	// Keys that the edit box does not use still go to its ancestors, down and up
+	driver.KeyPress(VKCode_F5);
+	ExpectInt(counter.keyEvents, 2, "Key events that reached an ancestor after F5");
+
+	driver.KeyPress(VKCode_PGUP);
+	ExpectInt(counter.keyEvents, 4, "Key events that reached an ancestor after page up");
+
+	// A key that goes down and up again after being used is used again, so the first key up leaves no state behind to eat a later key up
+	driver.KeyPress(VKCode_BACKSPACE);
+	if (driver.KeyUp(VKCode_BACKSPACE) == EGREventRouting::Terminate)
+	{
+		Throw(0, "A key up without a key down should not be terminated by the edit box");
+	}
+
+	ExpectInt(counter.keyEvents, 5, "Key events that reached an ancestor after a lone key up of backspace");
+}
+
 // SetText truncates at a code point boundary, and a typed code point that does not fit is not stored in part
 void TestEditBoxCapacityKeepsWholeCodePoints(IGRSystem& gr, IGRInputDriver& driver)
 {
@@ -1891,6 +1996,7 @@ void RunTests()
 	RunInputTest("TestKeyboardNavigation", TestKeyboardNavigation);
 	RunInputTest("TestTypeIntoEditBox", TestTypeIntoEditBox);
 	RunInputTest("TestUnhandledKeyVisitsEachAncestorOnce", TestUnhandledKeyVisitsEachAncestorOnce);
+	RunInputTest("TestEditBoxConsumesKeyUpOfKeysItUsed", TestEditBoxConsumesKeyUpOfKeysItUsed);
 	RunInputTest("TestForeignHostRoutesInput", TestForeignHostRoutesInput);
 	RunInputTest("TestCollapsedFrameIgnoresCursorMoves", TestCollapsedFrameIgnoresCursorMoves);
 	RunGreatSexWithInput("!tests/greatsex.test.sexml", 1, "!tests/greatsex.test.gr-input", nullptr);
