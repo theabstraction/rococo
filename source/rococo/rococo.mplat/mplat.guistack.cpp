@@ -109,6 +109,13 @@ public:
 		}
 	}
 
+	IGuiLogListener* logListener = nullptr;
+
+	void SetLogListener(IGuiLogListener* listener) override
+	{
+		logListener = listener;
+	}
+
 	void LogMessage(const char* format, ...)
 	{
 		va_list argList;
@@ -116,6 +123,13 @@ public:
 
 		Message message;
 		SafeVFormat(message.text, sizeof(message), format, argList);
+
+		if (logListener)
+		{
+			va_end(argList);
+			logListener->OnLogMessage(message.text);
+			return;
+		}
 
 		auto* next = messageLog.GetBackSlot();
 		while (next == nullptr)
@@ -133,6 +147,12 @@ public:
 
 	void ClearFileError(cstr file) override
 	{
+		if (logListener)
+		{
+			logListener->OnFileErrorsCleared(file);
+			return;
+		}
+
 		auto i = mapFileNameToErrorMessages.find(file);
 		if (i != mapFileNameToErrorMessages.end())
 		{
@@ -142,6 +162,12 @@ public:
 
 	void ShowFileError(cstr file, cstr message) override
 	{
+		if (logListener)
+		{
+			logListener->OnFileError(file, message);
+			return;
+		}
+
 		auto i = mapFileNameToErrorMessages.find(file);
 		if (i == mapFileNameToErrorMessages.end())
 		{

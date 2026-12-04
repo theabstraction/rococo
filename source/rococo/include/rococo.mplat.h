@@ -513,6 +513,15 @@ namespace Rococo
 
 	struct IKeyboardSink;
 
+	// Receives the messages and file errors that the GUI stack would otherwise show in its own log, so that an application can show them with another GUI.
+	// The methods are called on the thread that logged, so an implementation that is not thread safe has to queue what it is given
+	struct IGuiLogListener
+	{
+		virtual void OnLogMessage(cstr text) = 0;
+		virtual void OnFileError(cstr file, cstr message) = 0;
+		virtual void OnFileErrorsCleared(cstr file) = 0;
+	};
+
 	struct IGUIStack
 	{
 		virtual void AppendEvent(const MouseEvent& me) = 0;
@@ -545,6 +554,9 @@ namespace Rococo
 		virtual void UnregisterPopulator(IUIElement* renderElement) = 0;
 		// Number of panes in the stack
 		virtual int32 Count() const = 0;
+
+		// While a listener is set, LogMessage, ShowFileError and ClearFileError go to it and the GUI stack no longer draws them. Pass nullptr to restore the stack's own log. The listener is not owned
+		virtual void SetLogListener(IGuiLogListener* listener) = 0;
 
 		template<class T> inline void UnregisterEventHandler(T* handler)
 		{
