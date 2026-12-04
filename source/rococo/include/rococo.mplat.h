@@ -245,6 +245,10 @@ namespace Rococo
 	{
 		virtual cstr GetText(cstr name) const = 0;
 		virtual bool TryGetInt(cstr name, int& value, int defaultValue) const = 0;
+
+		// If a float of the name has been set, as by (#float <name> <value>) in a config script, gives its value and returns true. Otherwise gives the default and returns false, and the config is not changed.
+		// GetFloat cannot tell a missing float from one set to zero, so use this for settings whose defaults are not zero
+		virtual bool TryGetFloat(cstr name, float& value, float defaultValue) const = 0;
 		virtual void Free() = 0;
 	};
 

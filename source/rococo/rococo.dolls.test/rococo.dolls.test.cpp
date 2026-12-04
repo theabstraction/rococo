@@ -4052,6 +4052,332 @@ void TestSectionTexturing(const IDollModel& doll)
 	printf("Section texturing tests passed\n");
 }
 
+// ---- Filtered dolls: the limbs only doll of a first person view ----
+
+// The roots of the arms and legs of MarySue. The torso (pelvis, spine, chest muscle drivers), neck and head bones are not under them
+static cstr const limbRoots[4] = { "clavicle_l", "clavicle_r", "thigh_l", "thigh_r" };
+static cstr const dropFace[1] = { "Face" };
+
+FilteredDollSpec LimbsSpec(float threshold = 0.5f)
+{
+	FilteredDollSpec spec;
+	spec.keepRootBones = { limbRoots, 4 };
+	spec.dropSubModels = { dropFace, 1 };
+	spec.weightThreshold = threshold;
+	return spec;
+}
+
+size_t CountLodTriangles(const Geometry::ILod& lod)
+{
+	size_t count = 0;
+	for (int32 s = 0; s < lod.GetSectionCount(); s++)
+	{
+		count += lod.GetSection(s).GetTriangleArray().nElements;
+	}
+	return count;
+}
+
+bool SameVertex(const Geometry::Vertex& a, const Geometry::Vertex& b)
+{
+	return memcmp(&a, &b, sizeof(Geometry::Vertex)) == 0;
+}
+
+// The skeleton of the derived sub model has to be that of the source: same count, order, names, parents and bind transforms. The names are copies, so the derived doll does not depend on the source
+void ValidateSameSkeleton(const Geometry::ISubModel& source, const Geometry::ISubModel& derived)
+{
+	auto a = source.GetBoneArray();
+	auto b = derived.GetBoneArray();
+	VALIDATE(a.nElements == b.nElements);
+
+	for (size_t i = 0; i < a.nElements; i++)
+	{
+		const Geometry::Bone& x = a.data[i];
+		const Geometry::Bone& y = b.data[i];
+		VALIDATE(x.boneId == y.boneId);
+		VALIDATE(x.parentBoneId == y.parentBoneId);
+		VALIDATE(Eq(x.boneName, y.boneName));
+		VALIDATE(x.boneName != y.boneName);
+		VALIDATE(memcmp(&x.transform, &y.transform, sizeof(Geometry::Transform)) == 0);
+		VALIDATE(derived.GetBoneIndex(x.boneName) == (int32)i);
+	}
+
+	VALIDATE(derived.GetBoneIndex("no_such_bone") == -1);
+}
+
+// Every derived vertex has to be a source vertex, in source order, so each maps to the source vertex it came from. Every derived triangle, mapped back, has to be a triangle of the same source section, in order.
+// So no triangle refers to a dropped vertex, no vertex is left unused, and nothing is invented. Returns the triangle count
+size_t ValidateDerivedLod(const Geometry::ILod& source, const Geometry::ILod& derived)
+{
+	auto sv = source.GetVertexArray();
+	auto dv = derived.GetVertexArray();
+	VALIDATE(dv.nElements <= sv.nElements);
+
+	std::vector<int32> toSource(dv.nElements, -1);
+	size_t j = 0;
+	for (size_t i = 0; i < dv.nElements; i++)
+	{
+		while (j < sv.nElements && !SameVertex(sv.data[j], dv.data[i])) j++;
+		VALIDATE(j < sv.nElements);
+		toSource[i] = (int32)j++;
+	}
+
+	VALIDATE(derived.GetSectionCount() == source.GetSectionCount());
+
+	std::vector<uint8> isUsed(dv.nElements, 0);
+	size_t nTriangles = 0;
+
+	for (int32 s = 0; s < source.GetSectionCount(); s++)
+	{
+		const Geometry::ISection& ss = source.GetSection(s);
+		const Geometry::ISection& ds = derived.GetSection(s);
+		VALIDATE(ss.MaterialIndex() == ds.MaterialIndex());
+
+		auto st = ss.GetTriangleArray();
+		auto dt = ds.GetTriangleArray();
+
+		size_t k = 0;
+		for (size_t t = 0; t < dt.nElements; t++)
+		{
+			const Geometry::Triangle& tri = dt.data[t];
+			VALIDATE(tri.A >= 0 && (size_t)tri.A < dv.nElements);
+			VALIDATE(tri.B >= 0 && (size_t)tri.B < dv.nElements);
+			VALIDATE(tri.C >= 0 && (size_t)tri.C < dv.nElements);
+			isUsed[tri.A] = isUsed[tri.B] = isUsed[tri.C] = 1;
+
+			int32 a = toSource[tri.A], b = toSource[tri.B], c = toSource[tri.C];
+			while (k < st.nElements && !(st.data[k].A == a && st.data[k].B == b && st.data[k].C == c)) k++;
+			VALIDATE(k < st.nElements);
+			k++;
+		}
+
+		nTriangles += dt.nElements;
+	}
+
+	for (uint8 used : isUsed)
+	{
+		VALIDATE(used == 1);
+	}
+
+	return nTriangles;
+}
+
+// Vertex and triangle counts of the four LODs of the Body of MarySue, as kept by the limbs spec. Worked out independently from MarySue.doll.s with a script that scores all 12 influences of each vertex
+struct LodCounts
+{
+	size_t vertices;
+	size_t triangles;
+};
+
+void ValidateLimbCounts(const IDollModel& derived, const LodCounts (&expected)[4], cstr label)
+{
+	const Geometry::ISubModel& body = derived.GetSubModel(0);
+	VALIDATE(body.GetLODCount() == 4);
+	for (int32 lod = 0; lod < 4; lod++)
+	{
+		size_t nVertices = body.Lod(lod).GetVertexArray().nElements;
+		size_t nTriangles = CountLodTriangles(body.Lod(lod));
+		printf("Filtered doll %s LOD%d: %llu vertices, %llu triangles\n", label, lod, (unsigned long long)nVertices, (unsigned long long)nTriangles);
+		VALIDATE(nVertices == expected[lod].vertices);
+		VALIDATE(nTriangles == expected[lod].triangles);
+	}
+}
+
+void TestFilteredDollLimbs(const IDollModel& doll)
+{
+	const Geometry::ISubModel& sourceBody = doll.GetSubModel(0);
+	const Geometry::ISubModel& sourceFace = doll.GetSubModel(1);
+	VALIDATE(Eq(sourceBody.Name(), "Body"));
+	VALIDATE(Eq(sourceFace.Name(), "Face"));
+
+	// The doll as loaded: 60816 body triangles and 34514 face triangles at LOD0
+	size_t bodyBefore = CountLodTriangles(sourceBody.Lod(0));
+	size_t faceBefore = CountLodTriangles(sourceFace.Lod(0));
+	VALIDATE(bodyBefore == 60816);
+	VALIDATE(faceBefore == 34514);
+
+	AutoFree<IDollModelSupervisor> limbs = CreateFilteredDoll(doll, IdDollModel(1000), "MarySue.limbs", LimbsSpec());
+	VALIDATE(limbs->Id().value == 1000);
+	VALIDATE(Eq(limbs->Name(), "MarySue.limbs"));
+	VALIDATE(limbs->SubModelCount() == 1);
+
+	const Geometry::ISubModel& body = limbs->GetSubModel(0);
+	VALIDATE(Eq(body.Name(), "Body"));
+	VALIDATE(Throws([&]() { (void) limbs->GetSubModel(1); }));
+
+	ValidateSameSkeleton(sourceBody, body);
+
+	VALIDATE(body.GetLODCount() == sourceBody.GetLODCount());
+	for (int32 lod = 0; lod < body.GetLODCount(); lod++)
+	{
+		(void) ValidateDerivedLod(sourceBody.Lod(lod), body.Lod(lod));
+	}
+
+	const LodCounts expected[4] = { { 28608, 53498 }, { 7624, 13365 }, { 3610, 5946 }, { 1095, 1680 } };
+	ValidateLimbCounts(*limbs, expected, "limbs 0.5");
+
+	printf("Filtered doll: LOD0 triangles %llu (body %llu + face %llu) before, %llu after\n", (unsigned long long)(bodyBefore + faceBefore), (unsigned long long)bodyBefore, (unsigned long long)faceBefore, (unsigned long long)CountLodTriangles(body.Lod(0)));
+
+	// The palette only has the bones that the kept vertices use. The pelvis and spine bones that only torso vertices use are gone, but the kept seam vertices keep their torso influences
+	AutoFree<Skinning::ISubModelSkin> sourceSkin = Skinning::BuildSubModelSkin(sourceBody.Lod(0), (int32)sourceBody.GetBoneArray().nElements, 1024);
+	AutoFree<Skinning::ISubModelSkin> limbSkin = Skinning::BuildSubModelSkin(body.Lod(0), (int32)body.GetBoneArray().nElements, 1024);
+	printf("Filtered doll: palette %llu bones before, %llu after\n", (unsigned long long)sourceSkin->PaletteBones().nElements, (unsigned long long)limbSkin->PaletteBones().nElements);
+	VALIDATE(limbSkin->PaletteBones().nElements <= sourceSkin->PaletteBones().nElements);
+
+	// The source doll is unchanged
+	VALIDATE(CountLodTriangles(sourceBody.Lod(0)) == 60816);
+
+	// The derived doll does not depend on the source for its bone names
+	VALIDATE(body.GetBoneIndex("hand_l") == sourceBody.GetBoneIndex("hand_l"));
+
+	// Threshold 0 keeps every triangle, threshold 1 only those wholly on the limbs
+	AutoFree<IDollModelSupervisor> all = CreateFilteredDoll(doll, IdDollModel(1001), "MarySue.all", LimbsSpec(0.0f));
+	const LodCounts expectedAll[4] = { { 32334, 60816 }, { 8568, 15196 }, { 3974, 6632 }, { 1239, 1952 } };
+	ValidateLimbCounts(*all, expectedAll, "limbs 0");
+
+	AutoFree<IDollModelSupervisor> strict = CreateFilteredDoll(doll, IdDollModel(1002), "MarySue.strict", LimbsSpec(1.0f));
+	const LodCounts expectedStrict[4] = { { 25042, 46798 }, { 6665, 11678 }, { 3230, 5310 }, { 894, 1384 } };
+	ValidateLimbCounts(*strict, expectedStrict, "limbs 1");
+	(void) ValidateDerivedLod(sourceBody.Lod(0), strict->GetSubModel(0).Lod(0));
+
+	// Without dropping the Face, the Face has to have the limb roots as well, and it does not, so the spec is rejected
+	FilteredDollSpec keepFace = LimbsSpec();
+	keepFace.dropSubModels = { nullptr, 0 };
+	VALIDATE(Throws([&]() { AutoFree<IDollModelSupervisor> d = CreateFilteredDoll(doll, IdDollModel(1), "x", keepFace); }));
+}
+
+void TestFilteredDollErrors(const IDollModel& doll)
+{
+	auto expectThrow = [&doll](const FilteredDollSpec& spec, cstr name)
+	{
+		VALIDATE(Throws([&]() { AutoFree<IDollModelSupervisor> d = CreateFilteredDoll(doll, IdDollModel(1), name, spec); }));
+	};
+
+	expectThrow(LimbsSpec(), "");
+	expectThrow(LimbsSpec(), nullptr);
+	expectThrow(LimbsSpec(-0.01f), "x");
+	expectThrow(LimbsSpec(1.01f), "x");
+	expectThrow(LimbsSpec(std::numeric_limits<float>::quiet_NaN()), "x");
+	expectThrow(LimbsSpec(std::numeric_limits<float>::infinity()), "x");
+
+	FilteredDollSpec noRoots = LimbsSpec();
+	noRoots.keepRootBones = { nullptr, 0 };
+	expectThrow(noRoots, "x");
+
+	cstr badRoots[2] = { "clavicle_l", "no_such_bone" };
+	FilteredDollSpec badRoot = LimbsSpec();
+	badRoot.keepRootBones = { badRoots, 2 };
+	expectThrow(badRoot, "x");
+
+	cstr blankRoots[1] = { "" };
+	FilteredDollSpec blankRoot = LimbsSpec();
+	blankRoot.keepRootBones = { blankRoots, 1 };
+	expectThrow(blankRoot, "x");
+
+	cstr badDrops[1] = { "Tail" };
+	FilteredDollSpec badDrop = LimbsSpec();
+	badDrop.dropSubModels = { badDrops, 1 };
+	expectThrow(badDrop, "x");
+
+	cstr bothDrops[2] = { "Face", "Body" };
+	FilteredDollSpec dropAll = LimbsSpec();
+	dropAll.dropSubModels = { bothDrops, 2 };
+	expectThrow(dropAll, "x");
+
+	// The head of MarySue is her Face sub model. In the Body no triangle is wholly on the head and neck bones, so keeping just them, with a threshold of 1, leaves LOD0 empty, which is rejected
+	cstr headRoot[1] = { "head" };
+	FilteredDollSpec headOnly = LimbsSpec(1.0f);
+	headOnly.keepRootBones = { headRoot, 1 };
+	expectThrow(headOnly, "x");
+}
+
+void TestFilteredDollLoader(const IDollModel& doll, IDollLoader& loader)
+{
+	int nLoads = 0;
+	auto& limbs = loader.DeriveFilteredDoll(doll.Id(), "MarySue.limbs", LimbsSpec(), [&nLoads](const IDollModel&) { nLoads++; });
+	VALIDATE(nLoads == 1);
+	VALIDATE(limbs.Id().value != doll.Id().value);
+	VALIDATE(loader.Find(limbs.Id()) == &limbs);
+	VALIDATE(loader.Find("MarySue.limbs") == &limbs);
+	VALIDATE(loader.Find(doll.Id()) == &doll);
+	VALIDATE(CountLodTriangles(limbs.GetSubModel(0).Lod(0)) == 53498);
+
+	// Deriving again under the same name returns the first doll, without calling onLoad, so scripts can run again
+	auto& again = loader.DeriveFilteredDoll(doll.Id(), "MarySue.limbs", LimbsSpec(0.0f), [&nLoads](const IDollModel&) { nLoads++; });
+	VALIDATE(&again == &limbs);
+	VALIDATE(nLoads == 1);
+
+	// Failures keep nothing
+	FilteredDollSpec bad = LimbsSpec();
+	bad.weightThreshold = 2.0f;
+	VALIDATE(Throws([&]() { (void) loader.DeriveFilteredDoll(doll.Id(), "MarySue.bad", bad, [](const IDollModel&) {}); }));
+	VALIDATE(loader.Find("MarySue.bad") == nullptr);
+
+	VALIDATE(Throws([&]() { (void) loader.DeriveFilteredDoll(doll.Id(), "MarySue.onload", LimbsSpec(), [](const IDollModel&) { Throw(0, "onLoad failed"); }); }));
+	VALIDATE(loader.Find("MarySue.onload") == nullptr);
+
+	VALIDATE(Throws([&]() { (void) loader.DeriveFilteredDoll(IdDollModel(0), "MarySue.none", LimbsSpec(), [](const IDollModel&) {}); }));
+	VALIDATE(Throws([&]() { (void) loader.DeriveFilteredDoll(doll.Id(), "", LimbsSpec(), [](const IDollModel&) {}); }));
+	VALIDATE(loader.Find("MarySue.none") == nullptr);
+
+	// The ids of later dolls follow on from those kept
+	auto& strict = loader.DeriveFilteredDoll(doll.Id(), "MarySue.strict", LimbsSpec(1.0f), [](const IDollModel&) {});
+	VALIDATE(strict.Id().value == limbs.Id().value + 1);
+	VALIDATE(loader.Find(strict.Id()) == &strict);
+}
+
+// GetBoneWorld is the bone's transform in model space: at the bind pose its position is the bind origin, and when posed, the palette matrix (world * inverse bind world) takes the bind origin to it
+void TestGetBoneWorld(const IDollModel& doll)
+{
+	using namespace Skinning;
+
+	const Geometry::ISubModel& body = doll.GetSubModel(0);
+	auto bones = body.GetBoneArray();
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(bones);
+
+	int32 head = body.GetBoneIndex("head");
+	int32 hand = body.GetBoneIndex("hand_l");
+	int32 upperArm = body.GetBoneIndex("upperarm_l");
+	VALIDATE(head > 0 && hand > 0 && upperArm > 0);
+
+	for (int32 bone = 0; bone < pose->BoneCount(); bone++)
+	{
+		Vec3 p = pose->GetBoneWorld(bone).GetPosition();
+		VALIDATE(NearlyEqual3(p, pose->BindOrigin(bone), 1.0e-4f));
+	}
+
+	// MarySue's head is about 1.6 m up
+	Vec3 headPos = pose->GetBoneWorld(head).GetPosition();
+	printf("GetBoneWorld: head bone at %.3f %.3f %.3f\n", headPos.x, headPos.y, headPos.z);
+	VALIDATE(headPos.z > 1.3f && headPos.z < 1.9f);
+
+	pose->SetRotation(upperArm, Matrix4x4::RotateRHAnticlockwiseXThenYThenZ(Degrees{ 10 }, Degrees{ -40 }, Degrees{ 70 }));
+
+	std::vector<int32> all(bones.nElements);
+	for (size_t i = 0; i < all.size(); i++) all[i] = (int32)i;
+	std::vector<Matrix4x4> palette;
+	ComputePalette(*pose, all, palette);
+
+	Vec3 posedHand = pose->GetBoneWorld(hand).GetPosition();
+	Vec3 viaPalette = Apply(palette[hand], pose->BindOrigin(hand));
+	VALIDATE(NearlyEqual3(posedHand, viaPalette, 1.0e-4f));
+	VALIDATE(!NearlyEqual3(posedHand, pose->BindOrigin(hand), 1.0e-2f));
+
+	// Bones that are not descendants of the turned bone do not move
+	VALIDATE(NearlyEqual3(pose->GetBoneWorld(head).GetPosition(), headPos, 1.0e-5f));
+
+	VALIDATE(Throws([&]() { (void) pose->GetBoneWorld(-1); }));
+	VALIDATE(Throws([&]() { (void) pose->GetBoneWorld(pose->BoneCount()); }));
+}
+
+void TestFilteredDolls(const IDollModel& doll, IDollLoader& loader)
+{
+	TestFilteredDollLimbs(doll);
+	TestFilteredDollErrors(doll);
+	TestFilteredDollLoader(doll, loader);
+	TestGetBoneWorld(doll);
+	printf("Filtered doll tests passed\n");
+}
+
 int main(int argc, char* argv[])
 {
 	UNUSED(argc);
@@ -4071,6 +4397,7 @@ int main(int argc, char* argv[])
 		auto& doll = LoadDoll("!models/MarySue.doll.s", *loader);
 		VALIDATE(doll.Id().value > 0);
 		TestSectionTexturing(doll);
+		TestFilteredDolls(doll, *loader);
 		TestUnrealToRococoConversion(doll);
 		TestSkinning(doll);
 		TestAnimation(doll);

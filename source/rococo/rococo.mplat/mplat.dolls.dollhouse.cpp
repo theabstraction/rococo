@@ -9,8 +9,10 @@
 #include <rococo.dolls.skinning.h>
 #include <rococo.maths.h>
 #include "rococo.mplat.dolls.h"
+#include <components/rococo.components.body.h>
 #include <vector>
 #include <math.h>
+#include <string.h>
 #include <map>
 #include <unordered_map>
 
@@ -794,6 +796,110 @@ namespace Rococo::Dolls
 				looks[sectionIndex].isHidden = !isVisible;
 
 				ApplySectionLooks(dollId, subModel, subModelIndex, dollName);
+			}
+
+			// Splits a list of names separated by blanks or commas, such as "clavicle_l, clavicle_r thigh_l thigh_r", into its names
+			static void SplitNameList(const fstring& list, std::vector<HString>& names)
+			{
+				names.clear();
+
+				auto isSeparator = [](char c) { return c == ' ' || c == ',' || c == '\t' || c == '\r' || c == '\n'; };
+
+				int32 i = 0;
+				while (i < list.length)
+				{
+					while (i < list.length && isSeparator(list.buffer[i])) i++;
+
+					int32 start = i;
+					while (i < list.length && !isSeparator(list.buffer[i])) i++;
+
+					if (i > start)
+					{
+						char name[MAX_FQ_NAME_LEN + 1];
+						int32 length = i - start;
+						if (length > MAX_FQ_NAME_LEN)
+						{
+							Throw(0, "IDollHouse.DeriveFilteredDoll: the name starting '%.32s' in the list is longer than %d characters", list.buffer + start, (int32) MAX_FQ_NAME_LEN);
+						}
+						memcpy(name, list.buffer + start, (size_t) length);
+						name[length] = 0;
+						names.push_back(HString(name));
+					}
+				}
+			}
+
+			IdDollModel DeriveFilteredDoll(IdDollModel sourceId, const fstring& derivedName, const fstring& keepRootBones, const fstring& dropSubModels, float weightThreshold) override
+			{
+				std::vector<HString> rootNames;
+				SplitNameList(keepRootBones, OUT rootNames);
+
+				std::vector<HString> dropNames;
+				SplitNameList(dropSubModels, OUT dropNames);
+
+				// The spec refers to the strings, which live until the doll is made
+				std::vector<cstr> roots;
+				for (const HString& s : rootNames) roots.push_back(s.c_str());
+
+				std::vector<cstr> drops;
+				for (const HString& s : dropNames) drops.push_back(s.c_str());
+
+				FilteredDollSpec spec;
+				spec.keepRootBones = { roots.data(), roots.size() };
+				spec.dropSubModels = { drops.data(), drops.size() };
+				spec.weightThreshold = weightThreshold;
+
+				// The derived doll has no file, so the name is used as it is, not made canonical as a ping path is
+				auto& doll = dollLoader.DeriveFilteredDoll(sourceId, derivedName, spec,
+					[this](const IDollModel& model)
+					{
+						MapToRenderer(model);
+					}
+				);
+
+				return doll.Id();
+			}
+
+			void SetShadowCasting(IdDollModel dollId, const fstring& subModelName, boolean32 castsShadows) override
+			{
+				int32 subModelIndex;
+				cstr dollName;
+				const Geometry::ISubModel& subModel = FindSubModel("SetShadowCasting", dollId, subModelName, OUT subModelIndex, OUT dollName);
+
+				char meshName[MAX_FQ_NAME_LEN + 1];
+				FormatDollMeshName(meshName, dollName, subModel.Name(), 0);
+
+				char skinnedMeshName[MAX_FQ_NAME_LEN + 1];
+				FormatSkinnedDollMeshName(skinnedMeshName, dollName, subModel.Name(), 0);
+
+				for (cstr name : { (cstr) meshName, (cstr) skinnedMeshName })
+				{
+					ID_SYS_MESH meshId;
+					AABB bounds;
+					if (!meshes.TryGetByName(name, OUT meshId, OUT bounds))
+					{
+						Throw(0, "IDollHouse.SetShadowCasting: the renderer has no mesh named %s", name);
+					}
+
+					renderer.Meshes().SetShadowCasting(meshId, castsShadows);
+				}
+			}
+
+			boolean32 GetBoneWorld(ROID entityId, const fstring& boneName, Matrix4x4& world) override
+			{
+				SkinnedBody& body = GetSkinnedBody("GetBoneWorld", entityId);
+
+				int32 boneIndex = body.subModel.GetBoneIndex(boneName);
+				if (boneIndex < 0)
+				{
+					world = Matrix4x4::Identity();
+					return false;
+				}
+
+				auto bodyComponent = Components::API::ForIBodyComponent::Get(entityId);
+				Matrix4x4 model = bodyComponent ? bodyComponent->Model() : Matrix4x4::Identity();
+
+				world = model * body.pose->GetBoneWorld(boneIndex);
+				return true;
 			}
 
 			void StopAnimation(ROID entityId, float blendSeconds) override

@@ -297,6 +297,22 @@ namespace Rococo::Dolls::Skinning
 				palette[i] = world[bone] * inverseBindWorld[bone];
 			}
 		}
+
+		Matrix4x4 GetBoneWorld(int32 bone) const override
+		{
+			ValidateBone("GetBoneWorld", bone);
+
+			// world(bone) = local(root) * ... * local(parent) * local(bone). The chain is walked from the bone to the root, so each local transform is put in front of what has been built so far
+			// This does not touch the scratch world array of ComputePalette, so it is const, and costs one product per ancestor
+			Matrix4x4 result = Matrix4x4::Identity();
+			for (int32 i = bone; i >= 0; i = parents[i])
+			{
+				Matrix4x4 local = (hasLocalOverride[i] ? localOverride[i] : bindLocal[i]) * rotationDelta[i];
+				result = local * result;
+			}
+
+			return result;
+		}
 	};
 
 	ISkeletonPose* CreateSkeletonPose(ArrayInternal<Bone> bones)

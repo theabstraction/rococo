@@ -99,6 +99,28 @@ namespace Rococo::Dolls
 		TextOnly         // The s-expression file was parsed, but the binary cache could not be written. The load still succeeded
 	};
 
+	// What CreateFilteredDoll keeps of a doll, such as just the arms and legs, for a first person view in which the player sees their own limbs but the GPU does not draw the head and chest
+	struct FilteredDollSpec
+	{
+		// The bones whose subtrees are kept, such as clavicle_l, clavicle_r, thigh_l and thigh_r for the arms and legs of MarySue. Every sub model that is kept has to have every one of them. There has to be at least one
+		ArrayInternal<cstr> keepRootBones { nullptr, 0 };
+
+		// The sub models that are dropped altogether, such as Face. Every name has to be that of a sub model of the doll, and at least one sub model has to be left
+		ArrayInternal<cstr> dropSubModels { nullptr, 0 };
+
+		// A vertex scores the fraction of its influence weight that is on the kept bones, from 0 to 1.
+		// A triangle is kept when the average score of its three vertices is at least the threshold, so 0.5 cuts the seams at the shoulders and hips about half way across the blend between torso and limb.
+		// Lower thresholds keep more of the torso around the seams. The threshold has to be in the range [0, 1]
+		float weightThreshold = 0.5f;
+	};
+
+	// Creates a doll from the source doll that has only the triangles of the bones that the spec keeps. The caller owns the result and has to call Free() on it. The source doll is not changed and may be freed first.
+	//  - The skeleton of every sub model that is kept is copied unchanged: the same bones, in the same order, with the same names, parents and bind transforms, so animations, portfolios and bone indices work as they do for the source doll.
+	//  - Every LOD of a kept sub model keeps the triangles that pass the weight threshold, and the vertices they use, in their original order. The triangles are re-indexed to the kept vertices. Vertices keep all their influences, including those on bones whose own triangles were dropped, so the seams skin as before.
+	//  - Sections are kept, even if they lose all their triangles, so section indices, and so section textures, are the same as those of the source doll.
+	// Throws if the spec is invalid, or LOD0 of a kept sub model would have no triangles
+	[[nodiscard]] ROCOCO_DOLLS_API IDollModelSupervisor* CreateFilteredDoll(const IDollModel& source, IdDollModel id, cstr name, const FilteredDollSpec& spec);
+
 	ROCOCO_INTERFACE IDollLoader
 	{
 		virtual IDollModel& LoadFromSExprString(fstring s_expression, cstr sourceName, Rococo::Function<void (const IDollModel&)> onLoad) = 0;
@@ -118,6 +140,11 @@ namespace Rococo::Dolls
 		// Attempts to find the model with the given source name. If blank is supplied, throws
 		// Otherwise returns the doll or null if no match
 		virtual IDollModel* Find(cstr sourceName) = 0;
+
+		// Derives a doll from the doll with the source id using CreateFilteredDoll, and keeps it under the derived name, which has to differ from the names of the other dolls, as it is the name Find and the doll house use.
+		// If a doll already has the derived name it is returned and onLoad is not called, as for the other loaders, so scripts can run again. The derived doll has no source file and no binary cache.
+		// onLoad is called once for a new doll, before it is kept, and if it throws then nothing is kept. Throws if the source id is invalid or the spec is rejected by CreateFilteredDoll
+		virtual IDollModel& DeriveFilteredDoll(IdDollModel sourceId, cstr derivedName, const FilteredDollSpec& spec, Rococo::Function<void(const IDollModel&)> onLoad) = 0;
 	};
 
 	ROCOCO_INTERFACE IDollLoaderSupervisor : IDollLoader

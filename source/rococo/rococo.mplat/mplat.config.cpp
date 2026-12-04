@@ -108,6 +108,19 @@ namespace
           }
       }
 
+      bool TryGetFloat(cstr name, float& value, float defaultValue) const override
+      {
+          auto i = mapToFloat.find(name);
+          if (i != mapToFloat.end())
+          {
+              value = i->second;
+              return true;
+          }
+
+          value = defaultValue;
+          return false;
+      }
+
       void Free() override
       {
          delete this;

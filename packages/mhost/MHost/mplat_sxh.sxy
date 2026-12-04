@@ -496,6 +496,20 @@
 
 	/*  Shows or hides a section of LOD0 of a sub model, for every instance of the doll model, static and skinned. Hidden sections are not drawn in any pass */
 	(SetSectionVisible (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Bool isVisible) -> )
+
+	/*  Derives a doll that keeps only the triangles of some bones of the source doll, such as the arms and legs for a first person view, in which the player sees their limbs and the GPU does not draw their head and chest. See CreateFilteredDoll in rococo.dolls.h */
+	/*  keepRootBones lists the bones whose subtrees are kept, separated by spaces or commas, such as "clavicle_l clavicle_r thigh_l thigh_r". dropSubModels lists the sub models that are dropped altogether in the same way, such as "Face", and may be blank. */
+	/*  A triangle is kept when the average, over its three vertices, of the fraction of the vertex weight that is on kept bones is at least weightThreshold, which is in the range [0, 1]. 0.5 cuts the shoulder and hip seams about half way. */
+	/*  The skeleton is copied unchanged, so the derived doll plays the same animations and portfolios, and its section indices are those of the source. Its renderer meshes are its own, named as for LoadDoll with derivedName as the doll name, so they can be textured, hidden and made to cast no shadow without changing the source doll. */
+	/*  Deriving again with the same derived name returns the doll made the first time. Throws if a bone or sub model is not found, or LOD0 of a kept sub model would have no triangles */
+	(DeriveFilteredDoll (Rococo.IdDollModel sourceId)(Sys.Type.IString derivedName)(Sys.Type.IString keepRootBones)(Sys.Type.IString dropSubModels)(Float32 weightThreshold) -> (Rococo.IdDollModel derivedId))
+
+	/*  Turns shadow casting on or off for the meshes of LOD0 of a sub model, static and skinned, for every instance of the doll model. A derived doll has meshes of its own, so its shadows can be turned off, as for a first person body that should not shadow the view, while the source doll still casts shadows */
+	(SetShadowCasting (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Bool castsShadows) -> )
+
+	/*  Gets the world transform of a bone of a skinned body as it is posed now: the model matrix of the entity's body component times the bone's transform in doll model space (ISkeletonPose::GetBoneWorld). An entity without a body component is taken to be at the origin. */
+	/*  The position of the bone is the translation of the matrix, so a first person camera can be put at the head bone. Returns false, and the identity, if the skeleton has no bone of that name. Throws if the entity was not bound with BindSkinnedBody */
+	(GetBoneWorld (Rococo.ROID entityId)(Sys.Type.IString boneName)(out Sys.Maths.Matrix4x4 world) -> (Bool wasFound))
 )
 
 (class ProxyIDollHouse (implements Rococo.Dolls.IDollHouse) (Pointer hObject) (attribute not-serialized))
@@ -518,6 +532,9 @@
 	(method ProxyIDollHouse.GetSectionCount (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName) -> (Int32 count) : (Rococo.Dolls.Native.IDollHouseGetSectionCount this.hObject dollId subModelName -> count))
 	(method ProxyIDollHouse.SetSectionTextures (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Sys.Type.IString colourPingPath)(Sys.Type.IString normalPingPath)(Sys.Type.IString srmfPingPath)(Bool alphaClip) ->  : (Rococo.Dolls.Native.IDollHouseSetSectionTextures this.hObject dollId subModelName sectionIndex colourPingPath normalPingPath srmfPingPath alphaClip))
 	(method ProxyIDollHouse.SetSectionVisible (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Bool isVisible) ->  : (Rococo.Dolls.Native.IDollHouseSetSectionVisible this.hObject dollId subModelName sectionIndex isVisible))
+	(method ProxyIDollHouse.DeriveFilteredDoll (Rococo.IdDollModel sourceId)(Sys.Type.IString derivedName)(Sys.Type.IString keepRootBones)(Sys.Type.IString dropSubModels)(Float32 weightThreshold) -> (Rococo.IdDollModel derivedId) : (Rococo.Dolls.Native.IDollHouseDeriveFilteredDoll this.hObject sourceId derivedName keepRootBones dropSubModels weightThreshold -> derivedId))
+	(method ProxyIDollHouse.SetShadowCasting (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Bool castsShadows) ->  : (Rococo.Dolls.Native.IDollHouseSetShadowCasting this.hObject dollId subModelName castsShadows))
+	(method ProxyIDollHouse.GetBoneWorld (Rococo.ROID entityId)(Sys.Type.IString boneName)(out Sys.Maths.Matrix4x4 world) -> (Bool wasFound) : (Rococo.Dolls.Native.IDollHouseGetBoneWorld this.hObject entityId boneName world -> wasFound))
 
 (factory Rococo.Dolls.DollHouse Rococo.Dolls.IDollHouse  :
 	(Pointer pObject = (Rococo.Dolls.Native.GetHandleForIDollHouse0 ))

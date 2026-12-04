@@ -1122,6 +1122,43 @@ namespace Rococo::Dolls
 				auto i = nameToDollModel.find(sourceName);
 				return i == nameToDollModel.end() ? nullptr : i->second;
 			}
+
+			IDollModel& DeriveFilteredDoll(IdDollModel sourceId, cstr derivedName, const FilteredDollSpec& spec, Rococo::Function<void(const IDollModel&)> onLoad) override
+			{
+				if (derivedName == nullptr || *derivedName == 0)
+				{
+					Throw(0, "%s: blank derivedName supplied", __FUNCTION__);
+				}
+
+				// Find throws for an id out of range, and returns nullptr for id 0
+				IDollModel* source = Find(sourceId);
+				if (!source)
+				{
+					Throw(0, "%s(%s): invalid source doll id %d", __FUNCTION__, derivedName, sourceId.value);
+				}
+
+				auto i = nameToDollModel.insert(derivedName, nullptr);
+				if (!i.second)
+				{
+					return *i.first->second;
+				}
+
+				try
+				{
+					AutoFree<IDollModelSupervisor> doll = CreateFilteredDoll(*source, IdDollModel((int32)(dollModels.size() + 1)), i.first->first, spec);
+					i.first->second = doll;
+					onLoad(*doll);
+					dollModels.push_back(doll);
+					doll.Detach();
+				}
+				catch (...)
+				{
+					nameToDollModel.erase(i.first);
+					throw;
+				}
+
+				return *i.first->second;
+			}
 		};
 	}
 

@@ -69,6 +69,11 @@ namespace Rococo::Dolls::Skinning
 
 		// Fills the palette with world(bone) * inverse(bindWorld(bone)) for each bone in paletteBones. The palette has to have room for paletteBones.nElements matrices
 		virtual void ComputePalette(ArrayInternal<int32> paletteBones, Matrix4x4* palette) = 0;
+
+		// Returns world(bone), the transform of the bone in the doll's model space as it is posed now, i.e its local transforms (bind pose or override) and rotations concatenated from the root.
+		// The translation is the position of the bone's origin, and at the bind pose it is BindOrigin(bone). To place something at a bone of a doll body, such as a first person camera at the head, multiply by the model matrix of the body.
+		// Throws if the bone index is out of range
+		[[nodiscard]] virtual Matrix4x4 GetBoneWorld(int32 bone) const = 0;
 	};
 
 	// Bones must be in the order of the doll: a parent is always before its children. Throws if a bind pose matrix is singular.
