@@ -3,6 +3,7 @@
 #include <components/rococo.components.body.h>
 #include <rococo.io.h>
 #include <rococo.dolls.h>
+#include <3D/rococo.mesh.deformers.h>
 #include <vector>
 #include <algorithm>
 
@@ -260,6 +261,11 @@ namespace
 			  Throw(0, "Cannot AddMesh(..., %s) as the the vertices are weighted", mesh.buffer);
 		  }
 
+		  if (i->second->pVertexArray == nullptr && i->second->nVertices > 0)
+		  {
+			  Throw(0, "MeshBuilder::AddMesh(..., %s) fail. The mesh was not preserved: build it with End(preserveCopy = true) so that its vertices can be copied and modified", (cstr)mesh);
+		  }
+
 		  auto* v = i->second->pVertexArray;
 
 		  for (size_t j = 0; j < i->second->nVertices; j++)
@@ -269,6 +275,83 @@ namespace
 			  TransformPosition(transform, v0.position, v1.position);
 			  TransformDirection(transform, v0.normal, v1.normal);
 			  vertices.push_back(v1);
+		  }
+	  }
+
+	  const MeshBinding& GetPreservedMesh(cstr function, cstr fqName) const
+	  {
+		  auto i = meshes.find(fqName);
+		  if (i == meshes.end())
+		  {
+			  Throw(0, "MeshBuilder::%s(%s): mesh not found", function, fqName);
+		  }
+
+		  if (i->second->pVertexArray == nullptr && i->second->nVertices > 0)
+		  {
+			  Throw(0, "MeshBuilder::%s(%s): the mesh was not preserved. Build it with End(preserveCopy = true) to read it back", function, fqName);
+		  }
+
+		  return *i->second;
+	  }
+
+	  int32 GetTriangleCount(const fstring& fqName) override
+	  {
+		  auto& mesh = GetPreservedMesh("GetTriangleCount", (cstr)fqName);
+		  return (int32)(mesh.nVertices / 3);
+	  }
+
+	  void GetTriangle(const fstring& fqName, int32 index, VertexTriangle& t) override
+	  {
+		  auto& mesh = GetPreservedMesh("GetTriangle", (cstr)fqName);
+		  int32 nTriangles = (int32)(mesh.nVertices / 3);
+		  if (index < 0 || index >= nTriangles)
+		  {
+			  Throw(0, "MeshBuilder::GetTriangle(%s, %d): the index is out of range. The mesh has %d triangles", (cstr)fqName, index, nTriangles);
+		  }
+
+		  const ObjectVertex* v = mesh.pVertexArray + 3 * (size_t)index;
+		  t.a = v[0];
+		  t.b = v[1];
+		  t.c = v[2];
+	  }
+
+	  void ThrowIfNotBuilding(cstr function) const
+	  {
+		  if (*name == 0) Throw(0, "MeshBuilder::%s - Call MeshBuilder.Begin() first, then add the vertices to modify", function);
+	  }
+
+	  void BendVertices(float z0, float bendStart, float bendEnd, float curvature) override
+	  {
+		  ThrowIfNotBuilding("BendVertices");
+		  Deformers::BendSpec spec{ z0, bendStart, bendEnd, curvature };
+		  Deformers::Bend(vertices.data(), vertices.size(), spec);
+	  }
+
+	  void TaperVertices(float z0, float z1, float scaleAtZ0, float scaleAtZ1) override
+	  {
+		  ThrowIfNotBuilding("TaperVertices");
+		  Deformers::Taper(vertices.data(), vertices.size(), z0, z1, scaleAtZ0, scaleAtZ1);
+	  }
+
+	  void TwistVertices(float z0, float z1, float degreesAtZ0, float degreesAtZ1) override
+	  {
+		  ThrowIfNotBuilding("TwistVertices");
+		  constexpr float radiansPerDegree = 3.14159265358979f / 180.0f;
+		  Deformers::Twist(vertices.data(), vertices.size(), z0, z1, degreesAtZ0 * radiansPerDegree, degreesAtZ1 * radiansPerDegree);
+	  }
+
+	  void TransformVertices(const Matrix4x4& transform) override
+	  {
+		  ThrowIfNotBuilding("TransformVertices");
+		  Deformers::TransformTriangles(vertices.data(), vertices.size(), transform);
+
+		  // A mirroring transform swaps the second and third vertex of each triangle, so the bone weights go with them
+		  if (!weights.empty() && weights.size() == vertices.size() && Determinant(transform) < 0)
+		  {
+			  for (size_t j = 0; j + 2 < weights.size(); j += 3)
+			  {
+				  std::swap(weights[j + 1], weights[j + 2]);
+			  }
 		  }
 	  }
 

@@ -290,6 +290,26 @@
 		(SetSpecialAmbientShader (IString fqName)(IString vsAmbientPingPath)(IString psAmbientPingPath)(Bool alphaBlending))
 		(SetSpecialSpotlightShader (IString fqName)(IString vsSpotlightPingPath)(IString psSpotlightPingPath)(Bool alphaBlending))
 		(Span (out Vec3 span)(IString fqName))
+
+		// Mesh modifiers. Each changes the vertices added since Begin, positions and normals together, so a modified copy of a mesh is made by (Begin newName) (AddMesh identity sourceName) then modifiers then (End ...).
+		// AddMesh needs the source to have been built with End preserveCopy true. Begin and End with the source's own name replace it in place (End with preserveCopy true keeps it modifiable).
+		// Bend, taper and twist work along the z axis; for another axis, TransformVertices it onto z, modify, then transform back.
+
+		// Bends the mesh, made straight along z, round a circular arc in the x-z plane: s = z - z0; nothing moves where s <= bendStart, the axis follows an arc of the given curvature (1/radius, positive bends towards +x) from bendStart to bendEnd, and runs on straight along the final tangent beyond it. Lengths along the axis are kept
+		(BendVertices (Float32 z0)(Float32 bendStart)(Float32 bendEnd)(Float32 curvature))
+
+		// Scales x and y by a factor running linearly from scaleAtZ0 at z0 to scaleAtZ1 at z1, held outside that range
+		(TaperVertices (Float32 z0)(Float32 z1)(Float32 scaleAtZ0)(Float32 scaleAtZ1))
+
+		// Turns x and y about the z axis by an angle running linearly from degreesAtZ0 at z0 to degreesAtZ1 at z1, held outside that range
+		(TwistVertices (Float32 z0)(Float32 z1)(Float32 degreesAtZ0)(Float32 degreesAtZ1))
+
+		// Applies an affine transform. Normals go by the inverse transpose, and a mirroring transform has the winding of each triangle put right
+		(TransformVertices (const Matrix4x4 transform))
+
+		// Read-back of a mesh built with End preserveCopy true: the number of its triangles, and a triangle by index. Both throw if the mesh is unknown or was not preserved
+		(GetTriangleCount (IString fqName) -> (Int32 nTriangles))
+		(GetTriangle (IString fqName)(Int32 index)(out VertexTriangle t))
 	)
 	(factory Rococo.Graphics.MeshBuilder)
 )

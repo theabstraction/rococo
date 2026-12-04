@@ -1421,6 +1421,12 @@ namespace Rococo::Graphics
 			void SetSpecialAmbientShader(const fstring&, const fstring&, const fstring&, boolean32) override {}
 			void SetSpecialSpotlightShader(const fstring&, const fstring&, const fstring&, boolean32) override {}
 			void Span(Vec3&, const fstring&) override {}
+			void BendVertices(float, float, float, float) override {}
+			void TaperVertices(float, float, float, float) override {}
+			void TwistVertices(float, float, float, float) override {}
+			void TransformVertices(const Matrix4x4&) override {}
+			int32 GetTriangleCount(const fstring&) override { return 0; }
+			void GetTriangle(const fstring& name, int32, VertexTriangle&) override { Throw(0, "%s: the isolated rod tesselator has no meshes to read back (%s)", __ROCOCO_FUNCTION__, (cstr)name); }
 		};
 			
 		static NullMeshBuilder s_NullMeshBuilder;

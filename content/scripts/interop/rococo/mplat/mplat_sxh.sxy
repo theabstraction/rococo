@@ -423,6 +423,26 @@
 	(SetSpecialSpotlightShader (Sys.Type.IString fqName)(Sys.Type.IString vsSpotlightPingPath)(Sys.Type.IString psSpotlightPingPath)(Bool alphaBlending) -> )
 
 	(Span (out Sys.Maths.Vec3 span)(Sys.Type.IString fqName) -> )
+
+	/*  Mesh modifiers. Each changes the vertices added since Begin, positions and normals together, so a modified copy of a mesh is made by (Begin newName) (AddMesh identity sourceName) then modifiers then (End ...). */
+	/*  AddMesh needs the source to have been built with End preserveCopy true. Begin and End with the source's own name replace it in place (End with preserveCopy true keeps it modifiable). */
+	/*  Bend, taper and twist work along the z axis; for another axis, TransformVertices it onto z, modify, then transform back. */
+	/*  Bends the mesh, made straight along z, round a circular arc in the x-z plane: s = z - z0; nothing moves where s <= bendStart, the axis follows an arc of the given curvature (1/radius, positive bends towards +x) from bendStart to bendEnd, and runs on straight along the final tangent beyond it. Lengths along the axis are kept */
+	(BendVertices (Float32 z0)(Float32 bendStart)(Float32 bendEnd)(Float32 curvature) -> )
+
+	/*  Scales x and y by a factor running linearly from scaleAtZ0 at z0 to scaleAtZ1 at z1, held outside that range */
+	(TaperVertices (Float32 z0)(Float32 z1)(Float32 scaleAtZ0)(Float32 scaleAtZ1) -> )
+
+	/*  Turns x and y about the z axis by an angle running linearly from degreesAtZ0 at z0 to degreesAtZ1 at z1, held outside that range */
+	(TwistVertices (Float32 z0)(Float32 z1)(Float32 degreesAtZ0)(Float32 degreesAtZ1) -> )
+
+	/*  Applies an affine transform. Normals go by the inverse transpose, and a mirroring transform has the winding of each triangle put right */
+	(TransformVertices (const Sys.Maths.Matrix4x4 transform) -> )
+
+	/*  Read-back of a mesh built with End preserveCopy true: the number of its triangles, and a triangle by index. Both throw if the mesh is unknown or was not preserved */
+	(GetTriangleCount (Sys.Type.IString fqName) -> (Int32 nTriangles))
+
+	(GetTriangle (Sys.Type.IString fqName)(Int32 index)(out Rococo.VertexTriangle t) -> )
 )
 
 (class ProxyIMeshBuilder (implements Rococo.Graphics.IMeshBuilder) (Pointer hObject) (attribute not-serialized))
@@ -441,6 +461,12 @@
 	(method ProxyIMeshBuilder.SetSpecialAmbientShader (Sys.Type.IString fqName)(Sys.Type.IString vsAmbientPingPath)(Sys.Type.IString psAmbientPingPath)(Bool alphaBlending) ->  : (Rococo.Graphics.Native.IMeshBuilderSetSpecialAmbientShader this.hObject fqName vsAmbientPingPath psAmbientPingPath alphaBlending))
 	(method ProxyIMeshBuilder.SetSpecialSpotlightShader (Sys.Type.IString fqName)(Sys.Type.IString vsSpotlightPingPath)(Sys.Type.IString psSpotlightPingPath)(Bool alphaBlending) ->  : (Rococo.Graphics.Native.IMeshBuilderSetSpecialSpotlightShader this.hObject fqName vsSpotlightPingPath psSpotlightPingPath alphaBlending))
 	(method ProxyIMeshBuilder.Span (out Sys.Maths.Vec3 span)(Sys.Type.IString fqName) ->  : (Rococo.Graphics.Native.IMeshBuilderSpan this.hObject span fqName))
+	(method ProxyIMeshBuilder.BendVertices (Float32 z0)(Float32 bendStart)(Float32 bendEnd)(Float32 curvature) ->  : (Rococo.Graphics.Native.IMeshBuilderBendVertices this.hObject z0 bendStart bendEnd curvature))
+	(method ProxyIMeshBuilder.TaperVertices (Float32 z0)(Float32 z1)(Float32 scaleAtZ0)(Float32 scaleAtZ1) ->  : (Rococo.Graphics.Native.IMeshBuilderTaperVertices this.hObject z0 z1 scaleAtZ0 scaleAtZ1))
+	(method ProxyIMeshBuilder.TwistVertices (Float32 z0)(Float32 z1)(Float32 degreesAtZ0)(Float32 degreesAtZ1) ->  : (Rococo.Graphics.Native.IMeshBuilderTwistVertices this.hObject z0 z1 degreesAtZ0 degreesAtZ1))
+	(method ProxyIMeshBuilder.TransformVertices (const Sys.Maths.Matrix4x4 transform) ->  : (Rococo.Graphics.Native.IMeshBuilderTransformVertices this.hObject transform))
+	(method ProxyIMeshBuilder.GetTriangleCount (Sys.Type.IString fqName) -> (Int32 nTriangles) : (Rococo.Graphics.Native.IMeshBuilderGetTriangleCount this.hObject fqName -> nTriangles))
+	(method ProxyIMeshBuilder.GetTriangle (Sys.Type.IString fqName)(Int32 index)(out Rococo.VertexTriangle t) ->  : (Rococo.Graphics.Native.IMeshBuilderGetTriangle this.hObject fqName index t))
 
 (factory Rococo.Graphics.MeshBuilder Rococo.Graphics.IMeshBuilder  :
 	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForIMeshBuilder0 ))

@@ -164,6 +164,7 @@
   <ItemGroup>
     <ClInclude Include="..\..\source\rococo\include\3D\rococo.material-builder.h" />
     <ClInclude Include="..\..\source\rococo\include\3D\rococo.mesh-builder.h" />
+    <ClInclude Include="..\..\source\rococo\include\3D\rococo.mesh.deformers.h" />
     <ClInclude Include="..\..\source\rococo\include\allocators\rococo.allocator.malloc.h" />
     <ClInclude Include="..\..\source\rococo\include\allocators\rococo.allocator.via.interface.h" />
     <ClInclude Include="..\..\source\rococo\include\allocators\rococo.allocators.dll.inl" />

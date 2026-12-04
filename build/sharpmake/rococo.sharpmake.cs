@@ -579,6 +579,7 @@ namespace Rococo
         {
             StandardInit(conf, target, Configuration.OutputType.Exe);
             conf.AddPublicDependency<RococoUtilsProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
             conf.Options.Add(Sharpmake.Options.Vc.Linker.SubSystem.Console);
         }
     }

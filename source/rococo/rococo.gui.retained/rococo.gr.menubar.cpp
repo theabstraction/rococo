@@ -304,7 +304,8 @@ namespace GRANON
 				largestMinimalSpan.y = max(minimalSpan.y, largestMinimalSpan.y);
 			}			
 
-			largestMinimalSpan.y = 0;
+			// The items of a drop down are as tall as their tallest caption, and at least as tall as the menu bar they drop from. Zero here gives the items no height, so that they cannot be seen or clicked
+			largestMinimalSpan.y = max(largestMinimalSpan.y, barSpan.y);
 
 			if (depth > 0)
 			{

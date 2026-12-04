@@ -14,6 +14,10 @@
 #include <rococo.functional.h>
 #include <rococo.package.h>
 #include <sexy.types.h>
+#include <rococo.maths.h>
+#include <rococo.renderer.types.h>
+#include <3D/rococo.mesh.deformers.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <malloc.h>
@@ -1103,11 +1107,198 @@ void AssetDirectoryOverrideWithTrailingBackslashRoundTrips()
 	CheckAssetDirectoryRoundTrips(false, true);
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Tests for the mesh deformers (3D/rococo.mesh.deformers.h in rococo.maths), which IMeshBuilder's BendVertices, TaperVertices, TwistVertices and TransformVertices apply.
+// The normal checks deform a small triangle lying in the tangent plane of each test vertex and compare the deformed vertex normal with the normal of the deformed triangle.
+// ---------------------------------------------------------------------------------------------------------------------
+
+using namespace Rococo::Graphics;
+
+static bool Near(float a, float b, float tolerance)
+{
+	return fabsf(a - b) <= tolerance;
+}
+
+static ObjectVertex MakeVertex(float x, float y, float z, float nx, float ny, float nz)
+{
+	ObjectVertex v{};
+	v.position = Vec3{ x, y, z };
+	v.normal = Normalize(Vec3{ nx, ny, nz });
+	return v;
+}
+
+// Deforms the vertex and a tiny triangle in its tangent plane, and checks that the deformed normal is the normal of the deformed tangent plane
+template<class DEFORM> static void CheckNormalFollowsSurface(const ObjectVertex& v0, DEFORM deform)
+{
+	Vec3 n = v0.normal;
+	Vec3 helper = fabsf(n.x) < 0.9f ? Vec3{ 1, 0, 0 } : Vec3{ 0, 1, 0 };
+	Vec3 t1 = Normalize(Cross(n, helper));
+	Vec3 t2 = Cross(n, t1);
+
+	const float h = 1.0e-3f;
+	ObjectVertex tri[3] = { v0, v0, v0 };
+	tri[1].position = v0.position + t1 * h;
+	tri[2].position = v0.position + t2 * h;
+	deform(tri, 3);
+
+	Vec3 surfaceNormal = Normalize(Cross(tri[1].position - tri[0].position, tri[2].position - tri[0].position));
+	float d = Dot(surfaceNormal, tri[0].normal);
+	if (d < 0.999f)
+	{
+		Throw(0, "\t%s: the deformed normal (%g %g %g) was not the surface normal (%g %g %g): dot %g", __ROCOCO_FUNCTION__, tri[0].normal.x, tri[0].normal.y, tri[0].normal.z, surfaceNormal.x, surfaceNormal.y, surfaceNormal.z, d);
+	}
+}
+
+static const ObjectVertex s_deformerSamples[] =
+{
+	MakeVertex(0.02f, 0.01f, 0.1f, 1, 0, 0),
+	MakeVertex(0.03f, -0.004f, 0.4f, 0.3f, 0.5f, 0.8f),
+	MakeVertex(-0.05f, 0.02f, 0.65f, -0.7f, 0.2f, 0.4f),
+	MakeVertex(0.01f, 0.03f, 0.9f, 0, 1, 0.2f),
+	MakeVertex(0.2f, -0.1f, 1.3f, 0.1f, -0.3f, -0.9f),
+};
+
+void BendFollowsTheArcAndKeepsLengths()
+{
+	Deformers::BendSpec spec{ 0.1f, 0.2f, 0.8f, 1.5f };
+	float k = spec.curvature;
+
+	float x, z, c, s;
+	Deformers::BendPoint(spec, 0.03f, 0.25f, x, z, c, s);
+	CHECK(Near(x, 0.03f, 1.0e-6f) && Near(z, 0.25f, 1.0e-6f) && c == 1.0f && s == 0.0f); // before the arc nothing moves
+
+	// The end of the arc: the axis has turned through k * arcLength, and is on the circle of radius 1/k about (1/k, z0 + bendStart)
+	float arcLength = spec.bendEnd - spec.bendStart;
+	Deformers::BendPoint(spec, 0, spec.z0 + spec.bendEnd, x, z, c, s);
+	float theta = k * arcLength;
+	CHECK(Near(c, cosf(theta), 1.0e-5f) && Near(s, sinf(theta), 1.0e-5f));
+	float dx = x - 1.0f / k;
+	float dz = z - (spec.z0 + spec.bendStart);
+	CHECK(Near(sqrtf(dx * dx + dz * dz), 1.0f / k, 1.0e-4f));
+
+	// Beyond the arc the axis runs on straight along the final tangent (sin theta, cos theta), keeping lengths
+	float x2, z2;
+	Deformers::BendPoint(spec, 0, spec.z0 + spec.bendEnd + 0.3f, x2, z2, c, s);
+	CHECK(Near(x2 - x, 0.3f * sinf(theta), 1.0e-4f) && Near(z2 - z, 0.3f * cosf(theta), 1.0e-4f));
+
+	// Lengths along the axis are kept within the arc: sum the chords of a fine subdivision
+	float length = 0;
+	float px = 0, pz = spec.z0;
+	for (int i = 1; i <= 1000; i++)
+	{
+		float zi = spec.z0 + 1.0f * i / 1000.0f;
+		float xi, zo;
+		Deformers::BendPoint(spec, 0, zi, xi, zo, c, s);
+		length += sqrtf((xi - px) * (xi - px) + (zo - pz) * (zo - pz));
+		px = xi; pz = zo;
+	}
+	CHECK(Near(length, 1.0f, 1.0e-3f));
+
+	// A curvature below 1.0e-6 is no bend, and a negative curvature bends towards -x
+	Deformers::BendSpec flat{ 0, 0, 1, 1.0e-7f };
+	Deformers::BendPoint(flat, 0.1f, 0.5f, x, z, c, s);
+	CHECK(x == 0.1f && z == 0.5f);
+	Deformers::BendSpec negative{ 0, 0, 1, -1.0f };
+	Deformers::BendPoint(negative, 0, 1.0f, x, z, c, s);
+	CHECK(x < -0.1f);
+}
+
+void BendTakesTheNormalsWithTheSurface()
+{
+	for (float k : { 1.5f, -2.0f, 0.04f })
+	{
+		Deformers::BendSpec spec{ 0.1f, 0.2f, 0.8f, k };
+		for (auto& v : s_deformerSamples)
+		{
+			CheckNormalFollowsSurface(v, [&spec](ObjectVertex* vertices, size_t n) { Deformers::Bend(vertices, n, spec); });
+		}
+	}
+
+	ObjectVertex v = s_deformerSamples[0];
+	Deformers::BendSpec bad{ 0, 0.5f, 0.2f, 1.0f };
+	CHECK(Throws([&v, &bad]() { Deformers::Bend(&v, 1, bad); }));
+}
+
+void TaperScalesAcrossTheAxis()
+{
+	ObjectVertex v[3] = { MakeVertex(1, 1, -1, 0, 0, 1), MakeVertex(1, 1, 0.5f, 0, 0, 1), MakeVertex(1, 1, 3, 0, 0, 1) };
+	Deformers::Taper(v, 3, 0, 1, 1.0f, 0.5f);
+	CHECK(Near(v[0].position.x, 1.0f, 1.0e-6f) && Near(v[1].position.x, 0.75f, 1.0e-6f) && Near(v[2].position.y, 0.5f, 1.0e-6f));
+	CHECK(Near(v[1].position.z, 0.5f, 1.0e-6f));
+
+	for (float s1 : { 0.5f, 2.0f, -0.5f })
+	{
+		for (auto& sample : s_deformerSamples)
+		{
+			CheckNormalFollowsSurface(sample, [s1](ObjectVertex* vertices, size_t n) { Deformers::Taper(vertices, n, 0.0f, 1.0f, 1.0f, s1); });
+		}
+	}
+
+	CHECK(Throws([&v]() { Deformers::Taper(v, 3, 1, 1, 1, 1); }));
+}
+
+void TwistTurnsAboutTheAxis()
+{
+	const float pi = 3.14159265f;
+	ObjectVertex v[2] = { MakeVertex(1, 0, 1, 1, 0, 0), MakeVertex(1, 0, 0.5f, 1, 0, 0) };
+	Deformers::Twist(v, 2, 0, 1, 0, 0.5f * pi);
+	CHECK(Near(v[0].position.x, 0, 1.0e-5f) && Near(v[0].position.y, 1, 1.0e-5f));
+	CHECK(Near(v[1].position.x, cosf(0.25f * pi), 1.0e-5f) && Near(v[1].position.y, sinf(0.25f * pi), 1.0e-5f));
+
+	for (auto& sample : s_deformerSamples)
+	{
+		CheckNormalFollowsSurface(sample, [pi](ObjectVertex* vertices, size_t n) { Deformers::Twist(vertices, n, 0.0f, 1.0f, -0.3f, 2.0f * pi); });
+	}
+
+	CHECK(Throws([&v]() { Deformers::Twist(v, 2, 0, -1, 0, 1); }));
+}
+
+void TransformTrianglesMovesNormalsAndKeepsTheWinding()
+{
+	Matrix4x4 shear =
+	{
+		{ 2.0f, 0.5f, 0.0f, 1.0f },
+		{ 0.0f, 1.0f, 0.3f, 2.0f },
+		{ 0.1f, 0.0f, 0.5f, 3.0f },
+		{ 0.0f, 0.0f, 0.0f, 1.0f }
+	};
+
+	Matrix4x4 mirror =
+	{
+		{ -1.0f, 0.0f, 0.0f, 0.0f },
+		{ 0.0f, 1.0f, 0.0f, 0.0f },
+		{ 0.0f, 0.0f, 1.0f, 0.0f },
+		{ 0.0f, 0.0f, 0.0f, 1.0f }
+	};
+
+	for (auto& sample : s_deformerSamples)
+	{
+		CheckNormalFollowsSurface(sample, [&shear](ObjectVertex* vertices, size_t n) { Deformers::TransformTriangles(vertices, n, shear); });
+	}
+
+	// A triangle wound so that its face normal is its vertex normal keeps that agreement when mirrored
+	ObjectVertex t[3] = { MakeVertex(0, 0, 0, 0, 0, 1), MakeVertex(1, 0, 0, 0, 0, 1), MakeVertex(0, 1, 0, 0, 0, 1) };
+	Deformers::TransformTriangles(t, 3, mirror);
+	Vec3 face = Cross(t[1].position - t[0].position, t[2].position - t[0].position);
+	CHECK(Dot(face, t[0].normal) > 0);
+	CHECK(Near(t[2].position.x, -1.0f, 1.0e-6f)); // the second and third vertices were swapped
+
+	Matrix4x4 singular = Matrix4x4::Identity();
+	singular.row2.z = 0;
+	CHECK(Throws([&t, &singular]() { Deformers::TransformTriangles(t, 3, singular); }));
+	CHECK(Throws([&t]() { Deformers::TransformTriangles(t, 2, Matrix4x4::Identity()); }));
+}
+
 #define NAMED_TEST(f) { #f, f }
 
 // Run order: newest tests first
 static const NamedTest s_tests[] =
 {
+	NAMED_TEST(BendFollowsTheArcAndKeepsLengths),
+	NAMED_TEST(BendTakesTheNormalsWithTheSurface),
+	NAMED_TEST(TaperScalesAcrossTheAxis),
+	NAMED_TEST(TwistTurnsAboutTheAxis),
+	NAMED_TEST(TransformTrianglesMovesNormalsAndKeepsTheWinding),
 	NAMED_TEST(GetCommandLineArgumentStopsAtTheBlank),
 	NAMED_TEST(GetCommandLineArgumentStopsAtATab),
 	NAMED_TEST(GetCommandLineArgumentQuotedValueKeepsBlanks),
