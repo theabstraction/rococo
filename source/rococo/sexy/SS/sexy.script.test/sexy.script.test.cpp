@@ -47,6 +47,7 @@
 
 #include <memory.h>
 #include <vector>
+#include <unordered_set>
 #include <string.h>
 #include <stdlib.h>
 
@@ -24947,6 +24948,140 @@ R"(
 		validate(doubleFrees == 0);
 	}
 
+	// Macro expansion builds its output with an ExpressionBuilder tree (see sys.reflection.inl: AddAtomic, AddCompound, Copy), owned by the transform
+	// the script system created for the macro instance. Destroying the script system has to free every block that tree allocated.
+	// Previously ExpressionTransform::Free deleted the transform without releasing its RootExpression, so each expanded macro leaked its whole output tree
+	namespace MacroLeak
+	{
+		// Wraps the current sexy allocator and tracks the blocks allocated through it that have not been freed
+		struct LiveBlockCounter : IAllocator
+		{
+			IAllocator& inner;
+			std::unordered_set<void*> live;
+
+			LiveBlockCounter(IAllocator& _inner) : inner(_inner) {}
+
+			void* Allocate(size_t capacity) override
+			{
+				void* p = inner.Allocate(capacity);
+				live.insert(p);
+				return p;
+			}
+
+			void FreeData(void* data) override
+			{
+				live.erase(data);
+				inner.FreeData(data);
+			}
+
+			void* Reallocate(void* ptr, size_t capacity) override
+			{
+				void* p = inner.Reallocate(ptr, capacity);
+				if (p != ptr)
+				{
+					live.erase(ptr);
+					live.insert(p);
+				}
+				return p;
+			}
+
+			void AtRelease(FN_AllocatorReleaseFunction fn) override
+			{
+				inner.AtRelease(fn);
+			}
+
+			size_t EvaluateHeapSize() override
+			{
+				return inner.EvaluateHeapSize();
+			}
+		};
+	}
+
+	namespace MacroLeak
+	{
+		const char* macroCode =
+			"(using Sys.Maths)"
+			"(using Sys.Reflection)"
+			"(macro Sys.Maths.square in out"
+			"	(Sys.ValidateSubscriptRange in.ChildCount 2 3 \"macro square supports one argument only\")"
+			"	(IExpressionBuilder lhs = out.AddCompound)"
+			"	(lhs.Copy (in.Child 1))"
+			"	(out.AddAtomic \"*\")"
+			"	(IExpressionBuilder rhs = out.AddCompound)"
+			"	(rhs.Copy (in.Child 1))"
+			")";
+
+		// Builds, runs and destroys a script system of its own, with the sexy allocator wrapped to count the blocks allocated and not yet freed. Returns the live count
+		size_t RunAndCountLiveBlocks(cstr mainCode, int32& result)
+		{
+			IAllocator& original = Rococo::Memory::GetSexyAllocator();
+			LiveBlockCounter counter(original);
+			Rococo::Memory::SetSexyAllocator(&counter);
+
+			try
+			{
+				ProgramInitParameters pip;
+				pip.MaxProgramBytes = 32768;
+#ifdef _DEBUG
+				pip.useDebugLibs = true;
+#else
+				pip.useDebugLibs = false;
+#endif
+				CScriptSystemProxy ssp(pip, s_logger);
+				auto& ss2 = ssp();
+				Secure(ss2);
+
+				Auto<ISourceCode> sc1 = ss2.SParser().ProxySourceBuffer(macroCode, -1, Vec2i{ 0,0 }, "TestMacroTransformsAreFreed_Macro");
+				Auto<ISParserTree> tree1(ss2.SParser().CreateTree(sc1()));
+
+				Auto<ISourceCode> sc2 = ss2.SParser().ProxySourceBuffer(mainCode, -1, Vec2i{ 0,0 }, "TestMacroTransformsAreFreed_Main");
+				Auto<ISParserTree> tree2(ss2.SParser().CreateTree(sc2()));
+
+				VM::IVirtualMachine& vm = StandardTestInit(ss2, tree1(), tree2());
+
+				vm.Push(0);
+				ValidateExecution(vm.Execute(VM::ExecutionFlags(false, true)));
+				result = vm.PopInt32();
+				ss2.PublicProgramObject().FreeLeakedObjects();
+			} // the script system, its parse trees and its macro transforms are destroyed here
+			catch (...)
+			{
+				Rococo::Memory::SetSexyAllocator(&original);
+				throw;
+			}
+
+			Rococo::Memory::SetSexyAllocator(&original);
+			return counter.live.size();
+		}
+	}
+
+	void TestMacroTransformsAreFreedWithScriptSystem(IPublicScriptSystem& ss)
+	{
+		UNUSED(ss);
+
+		cstr macroUseCode =
+			"(using Sys.Maths)"
+			"(namespace EntryPoint)"
+			"   (alias Main EntryPoint.Main)"
+			"(function Main -> (Int32 result):"
+			"	(Int32 i = 7)"
+			"	(result = (#square i))"
+			"	(result += (#square result))"
+			")";
+
+		// The first script system of the process makes some one-off allocations that outlive it, so run a throwaway one first
+		int32 warmUpResult = 0;
+		MacroLeak::RunAndCountLiveBlocks(macroUseCode, warmUpResult);
+
+		int32 result = 0;
+		size_t liveBlocks = MacroLeak::RunAndCountLiveBlocks(macroUseCode, result);
+		printf("Macro result: %d, blocks still live after script system teardown: %llu\n", result, (unsigned long long) liveBlocks);
+
+		validate(warmUpResult == 49 + 49 * 49);
+		validate(result == 49 + 49 * 49);
+		validate(liveBlocks == 0);
+	}
+
 	// Finding 10: the numeric appends format into rep[32] / rep[64]. A width over 31 (allowed up to 255) makes SafeFormat return -1 and the append silently does nothing,
 	// even when ThrowIfAppendWouldTruncate is set
 	void TestFsbAuditWideFormatAppendsNothing(IPublicScriptSystem& ss)
@@ -26255,6 +26390,9 @@ R"(
 	void RunPositiveSuccesses()
 	{
 		validate(true);
+
+		// Owns its script system and the allocator that counts live blocks, so keep it first in the order
+		TEST(TestMacroTransformsAreFreedWithScriptSystem);
 
 		TEST(TestNativeHandle);
 
