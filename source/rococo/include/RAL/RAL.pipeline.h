@@ -34,6 +34,7 @@ namespace Rococo::Graphics
 	struct ShadowSettings;
 	struct ReflectionCubeSettings;
 	struct IReflectionSource;
+	struct FluidSettings;
 	enum class ENVIRONMENTAL_MAP_TYPE;
 
 	namespace Samplers
@@ -127,6 +128,10 @@ namespace Rococo::RAL
 		// Sets the dynamic reflection cube. Out of range values are clamped. See ReflectionCubeSettings in rococo.renderer.types.h
 		virtual void SetReflectionCube(const Rococo::Graphics::ReflectionCubeSettings& settings) = 0;
 		[[nodiscard]] virtual Rococo::Graphics::ReflectionCubeSettings GetReflectionCube() const = 0;
+
+		// Sets the look of the fluid surfaces drawn with FLUID_PIXEL_SHADER. Out of range values are clamped. See FluidSettings in rococo.renderer.types.h
+		virtual void SetFluid(const Rococo::Graphics::FluidSettings& settings) = 0;
+		[[nodiscard]] virtual Rococo::Graphics::FluidSettings GetFluid() const = 0;
 
 		// Sets the app object that places the reflection cube and draws its faces, or null for none. See IRenderer::SetReflectionSource
 		virtual void SetReflectionSource(Rococo::Graphics::IReflectionSource* source) = 0;

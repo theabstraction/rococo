@@ -113,6 +113,11 @@ namespace Rococo::RAL::Anon
 		CubeRenderTarget reflectionCube;
 		ReflectionFaceScene reflectionScene;
 		int64 reflectionFrameIndex = 0;
+
+		// The fluid surfaces, see FluidSettings. The constants go to the shaders in GlobalState, with the time since the pipeline was created
+		FluidSettings fluidSettings;
+		FluidConstants fluidConstants;
+		Time::ticks startTicks = Time::TickCount();
 		uint32 reflectionFacesRendered = 0; // Bit i is set once face i of reflectionCube has been rendered. The cube is reflected once all six are
 		Time::Timer reflectionRenderTimer = "reflectionRenderTimer";
 
@@ -125,6 +130,7 @@ namespace Rococo::RAL::Anon
 			globalStateBuffer = ral.CreateConstantBuffer(sizeof GlobalState, 1);
 			sunlightStateBuffer = ral.CreateConstantBuffer(sizeof Vec4, 1);
 			ambientBuffer = ral.CreateConstantBuffer(sizeof AmbientData, 1);
+			Maths::Fluid::GetConstants(fluidSettings, OUT fluidConstants);
 
 			SetSamplerDefaults();
 
@@ -193,6 +199,18 @@ namespace Rococo::RAL::Anon
 		ReflectionCubeSettings GetReflectionCube() const override
 		{
 			return reflectionSettings;
+		}
+
+		void SetFluid(const FluidSettings& settings) override
+		{
+			fluidSettings = settings;
+			Maths::Fluid::ClampSettings(IN OUT fluidSettings);
+			Maths::Fluid::GetConstants(fluidSettings, OUT fluidConstants);
+		}
+
+		FluidSettings GetFluid() const override
+		{
+			return fluidSettings;
 		}
 
 		void SetReflectionSource(IReflectionSource* source) override
@@ -342,6 +360,9 @@ namespace Rococo::RAL::Anon
 			float aspectRatio = metrics.screenSpan.y / (float)metrics.screenSpan.x;
 			g.aspect = { aspectRatio,0,0,0 };
 			g.guiScale = renderStates.Gui().GetGuiScale();
+
+			g.time = { Maths::Fluid::WrapShaderTime((double)(Time::TickCount() - startTicks) / (double)Time::TickHz()), 0, 0, 0 };
+			g.fluid = fluidConstants;
 
 			globalStateBuffer->CopyDataToBuffer(&g, sizeof g);
 

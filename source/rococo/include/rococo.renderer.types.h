@@ -232,6 +232,41 @@ namespace Rococo::Graphics
 		float OOSpriteWidth;
 	};
 
+	// The ping path of the G-buffer pixel shader of fluid surfaces, compiled from gbuffer/g.fluid.ps.hlsl. An app draws a fluid surface by giving the triangles of the surface a mesh section
+	// whose psAmbientShader is this shader, see IMeshes::SetMeshSections. The vertices of the section carry the fluid of each surface: the colour rgb is the colour of the fluid seen
+	// at depth, the colour alpha its turbidity, 0 clear to 1, which scales FluidSettings::absorption, the gloss the depth of the fluid in metres beneath the surface, and the material
+	// and uvs those of the bed of the fluid, seen through the surface
+	constexpr cstr FLUID_PIXEL_SHADER = "!shaders/compiled/g.fluid.ps";
+
+	// The look of fluid surfaces drawn with FLUID_PIXEL_SHADER, see IRenderer::SetFluid. The surface is opaque in the G-buffer: the shader ripples its normal with two layers of scrolling
+	// noise, blends the bed of the fluid with the colour of the fluid by how much light survives the refracted path to the bed and back, and has the final pass reflect the environment,
+	// the dynamic reflection cube when it is on, otherwise the sky box, by its own Fresnel term. Out of range values are clamped, see Maths::Fluid::ClampSettings
+	struct FluidSettings
+	{
+		float rippleScale = 1.5f;		// 0.05 to 50. Ripples per metre of the coarse layer
+		float rippleDetail = 2.7f;		// 1 to 16. The fine layer has rippleDetail times the ripples per metre of the coarse layer
+		float rippleSpeed = 0.15f;		// 0 to 10 metres per second. The coarse layer scrolls at this speed, the fine layer at 0.7 of it
+		float rippleDirectionDegrees = 30.0f; // The direction the coarse layer scrolls, anticlockwise from the world's X axis. The fine layer scrolls 100 degrees anticlockwise of it
+		float rippleStrength = 0.35f;	// 0 to 4. The slope of the coarse ripples. The fine layer has half the slope. 0 is a flat mirror
+		float fresnelPower = 5.0f;		// 1 to 16. F = F0 + (1 - F0) (1 - N.V)^fresnelPower. 5 is Schlick's approximation
+		float fresnelF0 = 0.02f;		// 0 to 1. The reflectance looking straight down. 0.02 is water
+		float absorption = 8.0f;		// 0 to 100 per metre. The light reaching the bed and back is exp(-absorption x turbidity x path length)
+		float refraction = 0.05f;		// 0 to 1. The shift of the bed's uvs per metre of the refracted ray's horizontal travel to the bed
+		float gloss = 0.95f;			// 0 to 1. The gloss of the reflection, 1 mirror sharp
+	};
+
+	// The constants of the fluid shader, in GlobalState, see FluidConstants in mplat.types.hlsl and Maths::Fluid::GetConstants. Each ripple layer's noise is sampled at
+	// worldXY * z + xy * time, and its slope scaled by w
+	struct FluidConstants
+	{
+		Vec4 coarseRipples;	// xy scroll in noise cells per second, z noise cells per metre, w slope
+		Vec4 fineRipples;	// as coarseRipples
+		Vec4 surface;		// x fresnelPower, y fresnelF0, z gloss, w absorption per metre
+		Vec4 path;			// x refraction, y the ratio of refractive indices of air and fluid, z the least cosine of a refracted ray, which bounds its path length, w unused
+	};
+
+	static_assert(sizeof(FluidConstants) == 64, "FluidConstants must match FluidConstants of mplat.types.hlsl");
+
 	struct GlobalState
 	{
 		Matrix4x4 worldMatrixAndProj;
@@ -241,8 +276,12 @@ namespace Rococo::Graphics
 		Vec4 eye;
 		Vec4 viewDir;
 		Vec4 aspect;
+		Vec4 time;				// x seconds since the pipeline started, wrapped to [0, 3600), yzw unused
+		FluidConstants fluid;	// See FluidSettings
 		// TODO - delete this line: float OOShadowTxWidth;
 	};
+
+	static_assert(sizeof(GlobalState) == 336, "GlobalState must match GlobalState of mplat.types.hlsl");
 
 	struct AmbientData
 	{

@@ -529,6 +529,10 @@ namespace Rococo::Graphics
 		// The cube is rendered only while there is a reflection source, see SetReflectionSource
 		virtual void SetReflectionCube(const ReflectionCubeSettings& settings) = 0;
 		[[nodiscard]] virtual ReflectionCubeSettings GetReflectionCube() = 0;
+		// Sets the look of the fluid surfaces, the mesh sections drawn with FLUID_PIXEL_SHADER: their ripples, Fresnel reflection and the absorption of the light that reaches their beds.
+		// Out of range values are clamped. See FluidSettings in rococo.renderer.types.h
+		virtual void SetFluid(const FluidSettings& settings) = 0;
+		[[nodiscard]] virtual FluidSettings GetFluid() = 0;
 		// Sets the app object that places the reflection cube and draws its faces, or null for none, in which case shiny surfaces reflect the sky box's cube. The source must outlive its use, so clear it before freeing it
 		virtual void SetReflectionSource(IReflectionSource* source) = 0;
 		virtual void SetCursorVisibility(bool isVisible) = 0;

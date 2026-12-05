@@ -756,7 +756,6 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 			Throw(0, "%s: the cube is not a cube render target with mips", __ROCOCO_FUNCTION__);
 		}
 
-		dc.OMSetRenderTargets(0, nullptr, nullptr);
 		dc.GenerateMips(view);
 	}
 

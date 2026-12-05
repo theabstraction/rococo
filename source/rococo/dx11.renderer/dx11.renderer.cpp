@@ -839,6 +839,16 @@ public:
 		return pipeline->RALPipeline().GetReflectionCube();
 	}
 
+	void SetFluid(const FluidSettings& settings) override
+	{
+		pipeline->RALPipeline().SetFluid(settings);
+	}
+
+	FluidSettings GetFluid() override
+	{
+		return pipeline->RALPipeline().GetFluid();
+	}
+
 	void SetReflectionSource(IReflectionSource* source) override
 	{
 		pipeline->RALPipeline().SetReflectionSource(source);

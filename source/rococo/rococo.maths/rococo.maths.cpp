@@ -2664,3 +2664,86 @@ namespace Rococo::Maths::Particles
 		return (size_t)capacity * (sizeof(ParticleState) + 4 + 8 + 64);
 	}
 }
+
+namespace Rococo::Maths::Fluid
+{
+	static float ClampFinite(float x, float low, float high, float fallback)
+	{
+		if (!isfinite(x)) return fallback;
+		return x < low ? low : (x > high ? high : x);
+	}
+
+	void ClampSettings(IN OUT Graphics::FluidSettings& s)
+	{
+		Graphics::FluidSettings defaults;
+		s.rippleScale = ClampFinite(s.rippleScale, 0.05f, 50.0f, defaults.rippleScale);
+		s.rippleDetail = ClampFinite(s.rippleDetail, 1.0f, 16.0f, defaults.rippleDetail);
+		s.rippleSpeed = ClampFinite(s.rippleSpeed, 0.0f, 10.0f, defaults.rippleSpeed);
+		s.rippleDirectionDegrees = isfinite(s.rippleDirectionDegrees) ? fmodf(s.rippleDirectionDegrees, 360.0f) : defaults.rippleDirectionDegrees;
+		s.rippleStrength = ClampFinite(s.rippleStrength, 0.0f, 4.0f, defaults.rippleStrength);
+		s.fresnelPower = ClampFinite(s.fresnelPower, 1.0f, 16.0f, defaults.fresnelPower);
+		s.fresnelF0 = ClampFinite(s.fresnelF0, 0.0f, 1.0f, defaults.fresnelF0);
+		s.absorption = ClampFinite(s.absorption, 0.0f, 100.0f, defaults.absorption);
+		s.refraction = ClampFinite(s.refraction, 0.0f, 1.0f, defaults.refraction);
+		s.gloss = ClampFinite(s.gloss, 0.0f, 1.0f, defaults.gloss);
+	}
+
+	static Vec4 GetRippleLayer(float cellsPerMetre, float metresPerSecond, float degrees, float slope)
+	{
+		float radians = degrees * 3.14159265358979f / 180.0f;
+		float cellsPerSecond = cellsPerMetre * metresPerSecond;
+		return Vec4{ cosf(radians) * cellsPerSecond, sinf(radians) * cellsPerSecond, cellsPerMetre, slope };
+	}
+
+	void GetConstants(const Graphics::FluidSettings& settings, OUT Graphics::FluidConstants& c)
+	{
+		Graphics::FluidSettings s = settings;
+		ClampSettings(s);
+
+		c.coarseRipples = GetRippleLayer(s.rippleScale, s.rippleSpeed, s.rippleDirectionDegrees, s.rippleStrength);
+		c.fineRipples = GetRippleLayer(s.rippleScale * s.rippleDetail, 0.7f * s.rippleSpeed, s.rippleDirectionDegrees + 100.0f, 0.5f * s.rippleStrength);
+		c.surface = Vec4{ s.fresnelPower, s.fresnelF0, s.gloss, s.absorption };
+		c.path = Vec4{ s.refraction, 1.0f / REFRACTIVE_INDEX, MIN_PATH_COSINE, 0.0f };
+	}
+
+	float WrapShaderTime(double seconds)
+	{
+		if (!isfinite(seconds) || seconds <= 0) return 0.0f;
+		float t = (float)fmod(seconds, (double)SHADER_TIME_PERIOD);
+		return t < (float)SHADER_TIME_PERIOD ? t : 0.0f;
+	}
+
+	static float Saturate(float x)
+	{
+		return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x);
+	}
+
+	float GetFresnel(float cosView, float F0, float power)
+	{
+		return F0 + (1.0f - F0) * powf(Saturate(1.0f - Saturate(cosView)), power);
+	}
+
+	float GetTransmittance(float cosView, float airToFluid, float depth, float absorption, float turbidity)
+	{
+		float c = Saturate(cosView);
+		float sinRefracted2 = airToFluid * airToFluid * (1.0f - c * c);
+		float cosRefracted = sqrtf(Saturate(1.0f - sinRefracted2));
+		float pathLength = (depth > 0.0f ? depth : 0.0f) / (cosRefracted > MIN_PATH_COSINE ? cosRefracted : MIN_PATH_COSINE);
+		return expf(-absorption * turbidity * pathLength);
+	}
+
+	float EncodeFresnel(float F)
+	{
+		return -0.5f - 0.5f * Saturate(F);
+	}
+
+	bool IsFluid(float normalW)
+	{
+		return normalW <= -0.25f;
+	}
+
+	float DecodeFresnel(float normalW)
+	{
+		return Saturate(-2.0f * normalW - 1.0f);
+	}
+}

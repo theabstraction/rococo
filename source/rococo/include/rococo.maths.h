@@ -24,6 +24,8 @@ namespace Rococo::Graphics
 {
 	struct ReflectionCubeSettings;
 	struct ReflectionFaceCamera;
+	struct FluidSettings;
+	struct FluidConstants;
 }
 
 namespace Rococo
@@ -858,6 +860,46 @@ namespace Rococo
 		// Its view is right handed, as the view of the scene's camera is, so the winding of the triangles, and so the back face culling, is the same as in the main view.
 		// Throws if the face index is not 0 to 5, or the planes are not 0 < near < far
 		void GetFaceCamera(int32 faceIndex, cr_vec3 eye, float nearPlane, float farPlane, OUT Graphics::ReflectionFaceCamera& camera);
+	}
+
+	// The fluid surfaces of the G-buffer renderer, see FluidSettings in rococo.renderer.types.h. The functions that say so have HLSL twins in gbuffer/g.fluid.ps.hlsl and gbuffer/g.final_pass.ps.hlsl
+	// that must be kept in step with them
+	namespace Maths::Fluid
+	{
+		// The period of the shader time, GlobalState::time.x, in seconds
+		enum { SHADER_TIME_PERIOD = 3600 };
+
+		// The refractive index of the fluid. Water's
+		constexpr float REFRACTIVE_INDEX = 1.33f;
+
+		// The least cosine of the angle of a refracted ray to the normal, which bounds the length of its path to the bed
+		constexpr float MIN_PATH_COSINE = 0.1f;
+
+		// Clamps the settings to the limits given in FluidSettings. A value that is not finite takes its default
+		void ClampSettings(IN OUT Graphics::FluidSettings& settings);
+
+		// The constants of the fluid shader for the settings, which are clamped as ClampSettings clamps them
+		void GetConstants(const Graphics::FluidSettings& settings, OUT Graphics::FluidConstants& constants);
+
+		// The shader time of a time in seconds, wrapped to [0, SHADER_TIME_PERIOD). Negative and non-finite times give 0
+		[[nodiscard]] float WrapShaderTime(double seconds);
+
+		// HLSL twin. The Fresnel reflectance F0 + (1 - F0)(1 - cosView)^power of a surface seen at cosView, the cosine of the angle between its normal and the direction to the eye.
+		// cosView is saturated
+		[[nodiscard]] float GetFresnel(float cosView, float F0, float power);
+
+		// HLSL twin. The fraction of the light that crosses the fluid to the bed depth metres below and back, exp(-absorption x turbidity x path), along the view ray refracted by Snell's law
+		// at the surface. The path is depth / max(cos refracted, MIN_PATH_COSINE). airToFluid is the ratio of the refractive indices of air and the fluid. Negative depths count as 0
+		[[nodiscard]] float GetTransmittance(float cosView, float airToFluid, float depth, float absorption, float turbidity);
+
+		// HLSL twin. The w of the G-buffer normal that the fluid shader writes, -(0.5 + 0.5 F), so the final pass can tell fluid from metalness, which is 0 to 1, and read F. F is saturated
+		[[nodiscard]] float EncodeFresnel(float F);
+
+		// HLSL twin. True if the w of a G-buffer normal is that of a fluid, w <= -0.25
+		[[nodiscard]] bool IsFluid(float normalW);
+
+		// HLSL twin. The F of a w that EncodeFresnel wrote, saturate(-2w - 1)
+		[[nodiscard]] float DecodeFresnel(float normalW);
 	}
 
 	// The physics of the GPU particle system: the per particle laws of motion of particles.simulate.cs, the emission of particles.emit.cs and the curves over life of particles.vs.

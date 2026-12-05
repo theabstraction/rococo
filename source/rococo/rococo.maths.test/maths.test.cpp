@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <math.h>
 #include <string>
+#include <limits>
 
 using namespace Rococo;
 using namespace Rococo::Strings;
@@ -2853,47 +2854,47 @@ void ValidateReflectionCubeSettings()
 {
 	using namespace Maths::ReflectionCube;
 
-	Graphics::ReflectionCubeSettings defaults;
-	Graphics::ReflectionCubeSettings s = defaults;
-	ClampSettings(s);
-	VALIDATE(s.faceSpan == 64 && s.facesPerFrame == 1 && s.framesPerUpdate == 1 && s.nearPlane == defaults.nearPlane && s.farPlane == defaults.farPlane);
+	Graphics::ReflectionCubeSettings defaultSettings;
+	Graphics::ReflectionCubeSettings settings = defaultSettings;
+	ClampSettings(settings);
+	VALIDATE(settings.faceSpan == 64 && settings.facesPerFrame == 1 && settings.framesPerUpdate == 1 && settings.nearPlane == defaultSettings.nearPlane && settings.farPlane == defaultSettings.farPlane);
 
 	// Face spans are powers of two from 16 to 256, rounded down
 	int32 spans[][2] = { { 100, 64 }, { 128, 128 }, { 129, 128 }, { 8, 16 }, { -3, 16 }, { 1000, 256 }, { 255, 128 }, { 256, 256 } };
 	for (auto& span : spans)
 	{
-		s = defaults;
-		s.faceSpan = span[0];
-		ClampSettings(s);
-		VALIDATE(s.faceSpan == span[1]);
+		settings = defaultSettings;
+		settings.faceSpan = span[0];
+		ClampSettings(settings);
+		VALIDATE(settings.faceSpan == span[1]);
 	}
 
-	s = defaults;
-	s.facesPerFrame = 0;
-	s.framesPerUpdate = 0;
-	ClampSettings(s);
-	VALIDATE(s.facesPerFrame == 1 && s.framesPerUpdate == 1);
+	settings = defaultSettings;
+	settings.facesPerFrame = 0;
+	settings.framesPerUpdate = 0;
+	ClampSettings(settings);
+	VALIDATE(settings.facesPerFrame == 1 && settings.framesPerUpdate == 1);
 
-	s.facesPerFrame = 9;
-	s.framesPerUpdate = 1000;
-	ClampSettings(s);
-	VALIDATE(s.facesPerFrame == 6 && s.framesPerUpdate == MAX_FRAMES_PER_UPDATE);
+	settings.facesPerFrame = 9;
+	settings.framesPerUpdate = 1000;
+	ClampSettings(settings);
+	VALIDATE(settings.facesPerFrame == 6 && settings.framesPerUpdate == MAX_FRAMES_PER_UPDATE);
 
-	s = defaults;
-	s.nearPlane = 0;
-	s.farPlane = 0.5f;
-	ClampSettings(s);
-	VALIDATE(Approx(s.nearPlane, 0.01f) && Approx(s.farPlane, 1.01f));
+	settings = defaultSettings;
+	settings.nearPlane = 0;
+	settings.farPlane = 0.5f;
+	ClampSettings(settings);
+	VALIDATE(Approx(settings.nearPlane, 0.01f) && Approx(settings.farPlane, 1.01f));
 
-	s.nearPlane = 50.0f;
-	s.farPlane = 1.0e9f;
-	ClampSettings(s);
-	VALIDATE(Approx(s.nearPlane, 10.0f) && s.farPlane == 10000.0f);
+	settings.nearPlane = 50.0f;
+	settings.farPlane = 1.0e9f;
+	ClampSettings(settings);
+	VALIDATE(Approx(settings.nearPlane, 10.0f) && settings.farPlane == 10000.0f);
 
-	s.nearPlane = nanf("");
-	s.farPlane = HUGE_VALF;
-	ClampSettings(s);
-	VALIDATE(s.nearPlane == defaults.nearPlane && s.farPlane == defaults.farPlane);
+	settings.nearPlane = nanf("");
+	settings.farPlane = HUGE_VALF;
+	ClampSettings(settings);
+	VALIDATE(settings.nearPlane == defaultSettings.nearPlane && settings.farPlane == defaultSettings.farPlane);
 }
 
 void ValidateReflectionCubeSchedule()
@@ -3578,9 +3579,114 @@ void ValidateParticleLib()
 	ValidateParticlePool();
 }
 
+// The fluid surfaces of Maths::Fluid. See FluidSettings in rococo.renderer.types.h
+void ValidateFluidLib()
+{
+	using namespace Rococo::Maths::Fluid;
+
+	Graphics::FluidSettings defaultSettings;
+	Graphics::FluidSettings settings = defaultSettings;
+	ClampSettings(settings);
+	VALIDATE(settings.rippleScale == defaultSettings.rippleScale && settings.rippleDetail == defaultSettings.rippleDetail && settings.rippleSpeed == defaultSettings.rippleSpeed);
+	VALIDATE(settings.rippleDirectionDegrees == defaultSettings.rippleDirectionDegrees && settings.rippleStrength == defaultSettings.rippleStrength);
+	VALIDATE(settings.fresnelPower == defaultSettings.fresnelPower && settings.fresnelF0 == defaultSettings.fresnelF0 && settings.absorption == defaultSettings.absorption);
+	VALIDATE(settings.refraction == defaultSettings.refraction && settings.gloss == defaultSettings.gloss);
+
+	settings.rippleScale = 0.0f;
+	settings.rippleDetail = 100.0f;
+	settings.rippleSpeed = -1.0f;
+	settings.rippleDirectionDegrees = 390.0f;
+	settings.rippleStrength = 9.0f;
+	settings.fresnelPower = 0.0f;
+	settings.fresnelF0 = 2.0f;
+	settings.absorption = -3.0f;
+	settings.refraction = 5.0f;
+	settings.gloss = std::numeric_limits<float>::quiet_NaN();
+	ClampSettings(settings);
+	VALIDATE(settings.rippleScale == 0.05f && settings.rippleDetail == 16.0f && settings.rippleSpeed == 0.0f);
+	VALIDATE(Approx(settings.rippleDirectionDegrees, 30.0f) && settings.rippleStrength == 4.0f);
+	VALIDATE(settings.fresnelPower == 1.0f && settings.fresnelF0 == 1.0f && settings.absorption == 0.0f && settings.refraction == 1.0f);
+	VALIDATE(settings.gloss == defaultSettings.gloss);
+
+	settings = defaultSettings;
+	settings.rippleSpeed = std::numeric_limits<float>::infinity();
+	settings.rippleDirectionDegrees = std::numeric_limits<float>::infinity();
+	ClampSettings(settings);
+	VALIDATE(settings.rippleSpeed == defaultSettings.rippleSpeed && settings.rippleDirectionDegrees == defaultSettings.rippleDirectionDegrees);
+
+	// The coarse layer scrolls along its direction at rippleSpeed metres per second, rippleScale noise cells per metre. The fine layer is rippleDetail finer, at 0.7 of the speed, 100 degrees round, half the slope
+	Graphics::FluidSettings layers;
+	layers.rippleScale = 2.0f;
+	layers.rippleDetail = 3.0f;
+	layers.rippleSpeed = 0.5f;
+	layers.rippleDirectionDegrees = 0.0f;
+	layers.rippleStrength = 0.4f;
+	Graphics::FluidConstants c;
+	GetConstants(layers, c);
+	VALIDATE(Approx(c.coarseRipples.x, 1.0f) && Approx(c.coarseRipples.y, 0.0f) && Approx(c.coarseRipples.z, 2.0f) && Approx(c.coarseRipples.w, 0.4f));
+	VALIDATE(Approx(c.fineRipples.z, 6.0f) && Approx(c.fineRipples.w, 0.2f));
+	float fineCellsPerSecond = 6.0f * 0.35f;
+	VALIDATE(Approx(c.fineRipples.x, fineCellsPerSecond * cosf(100.0f * 3.14159265f / 180.0f)));
+	VALIDATE(Approx(c.fineRipples.y, fineCellsPerSecond * sinf(100.0f * 3.14159265f / 180.0f)));
+	VALIDATE(Approx(c.surface.x, layers.fresnelPower) && Approx(c.surface.y, layers.fresnelF0) && Approx(c.surface.z, layers.gloss) && Approx(c.surface.w, layers.absorption));
+	VALIDATE(Approx(c.path.x, layers.refraction) && Approx(c.path.y, 1.0f / REFRACTIVE_INDEX) && Approx(c.path.z, MIN_PATH_COSINE));
+
+	// The constants come from clamped settings
+	layers.rippleScale = 1000.0f;
+	GetConstants(layers, c);
+	VALIDATE(c.coarseRipples.z == 50.0f);
+
+	VALIDATE(WrapShaderTime(0.0) == 0.0f);
+	VALIDATE(WrapShaderTime(-5.0) == 0.0f);
+	VALIDATE(WrapShaderTime(std::numeric_limits<double>::quiet_NaN()) == 0.0f);
+	VALIDATE(Approx(WrapShaderTime(12.5), 12.5f));
+	VALIDATE(Approx(WrapShaderTime(3600.0 * 1000.0 + 7.25), 7.25f));
+	VALIDATE(WrapShaderTime(3600.0) == 0.0f);
+	VALIDATE(WrapShaderTime(3599.99999999) < (float)SHADER_TIME_PERIOD);
+
+	// Fresnel: F0 head on, 1 at grazing, rising in between
+	VALIDATE(Approx(GetFresnel(1.0f, 0.02f, 5.0f), 0.02f));
+	VALIDATE(Approx(GetFresnel(0.0f, 0.02f, 5.0f), 1.0f));
+	VALIDATE(Approx(GetFresnel(-1.0f, 0.02f, 5.0f), 1.0f));
+	VALIDATE(Approx(GetFresnel(2.0f, 0.02f, 5.0f), 0.02f));
+	VALIDATE(Approx(GetFresnel(0.5f, 0.02f, 5.0f), 0.02f + 0.98f / 32.0f));
+	VALIDATE(GetFresnel(0.3f, 0.02f, 5.0f) > GetFresnel(0.6f, 0.02f, 5.0f));
+
+	// Transmittance: head on the path is the depth, so exp(-a t d)
+	float eta = 1.0f / REFRACTIVE_INDEX;
+	VALIDATE(Approx(GetTransmittance(1.0f, eta, 0.5f, 8.0f, 0.5f), expf(-2.0f)));
+	VALIDATE(GetTransmittance(1.0f, eta, 0.0f, 8.0f, 1.0f) == 1.0f);
+	VALIDATE(GetTransmittance(1.0f, eta, -1.0f, 8.0f, 1.0f) == 1.0f);
+	VALIDATE(GetTransmittance(1.0f, eta, 3.0f, 0.0f, 1.0f) == 1.0f);
+	VALIDATE(GetTransmittance(1.0f, eta, 3.0f, 8.0f, 0.0f) == 1.0f);
+
+	// At grazing the refracted ray leaves at the critical angle, sin = 1 / 1.33, so the path is longer than the depth but bounded
+	float cosCritical = sqrtf(1.0f - eta * eta);
+	VALIDATE(Approx(GetTransmittance(0.0f, eta, 0.5f, 1.0f, 1.0f), expf(-0.5f / cosCritical)));
+	VALIDATE(GetTransmittance(0.2f, eta, 0.5f, 8.0f, 1.0f) < GetTransmittance(0.9f, eta, 0.5f, 8.0f, 1.0f));
+
+	// With no refraction a grazing ray'settings path is bounded by MIN_PATH_COSINE
+	VALIDATE(Approx(GetTransmittance(0.0f, 1.0f, 0.1f, 1.0f, 1.0f), expf(-0.1f / MIN_PATH_COSINE)));
+
+	// The G-buffer normal w: metalness 0 to 1 is not fluid, a fluid'settings F round trips
+	VALIDATE(!IsFluid(0.0f) && !IsFluid(1.0f) && !IsFluid(-0.2f));
+	VALIDATE(IsFluid(EncodeFresnel(0.0f)) && IsFluid(EncodeFresnel(1.0f)) && IsFluid(EncodeFresnel(-5.0f)));
+	VALIDATE(EncodeFresnel(0.0f) == -0.5f && EncodeFresnel(1.0f) == -1.0f && EncodeFresnel(7.0f) == -1.0f);
+	for (float F = 0.0f; F <= 1.0f; F += 0.125f)
+	{
+		VALIDATE(Approx(DecodeFresnel(EncodeFresnel(F)), F));
+	}
+
+	// The 16 bit SNORM normal target holds w to 1/32767, so F survives to within 1/16000
+	float w = EncodeFresnel(0.37f);
+	float stored = roundf(w * 32767.0f) / 32767.0f;
+	VALIDATE(fabsf(DecodeFresnel(stored) - 0.37f) < 1.0f / 16000.0f);
+}
+
 void test()
 {
 	ValidateParticleLib();
+	ValidateFluidLib();
 	ValidateShadowLib();
 	ValidateReflectionCubeLib();
 	ValidateAntiAliasingLib();

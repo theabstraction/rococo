@@ -44,6 +44,15 @@ struct GuiScale
 	float OOSpriteWidth;
 };
 
+// Matches Rococo::Graphics::FluidConstants in rococo.renderer.types.h. Written by Maths::Fluid::GetConstants. Read by gbuffer/g.fluid.ps
+struct FluidConstants
+{
+	float4 coarseRipples;	// xy scroll in noise cells per second, z noise cells per metre, w slope
+	float4 fineRipples;		// as coarseRipples
+	float4 surface;			// x fresnelPower, y fresnelF0, z gloss, w absorption per metre
+	float4 path;			// x refraction, y the ratio of refractive indices of air and fluid, z the least cosine of a refracted ray, w unused
+};
+
 struct GlobalState
 {
 	float4x4 worldToScreenMatrix;
@@ -53,6 +62,8 @@ struct GlobalState
 	float4 eye;
 	float4 viewDir;
 	float4 aspect;
+	float4 time;			// x seconds since the pipeline started, wrapped to [0, 3600), yzw unused
+	FluidConstants fluid;	// See FluidSettings in rococo.renderer.types.h
 };
 
 struct ObjectInstance
@@ -498,7 +509,8 @@ float3 ComputeEyeToWorldDirectionG(GPixelSpec p, float3 worldPosition)
     return normalize(worldPosition - global.eye.xyz);
 }
 
-// colour.xyz = albedo, colour.w = gloss. normal.xyz = the world normal, bumped, normal.w = metalness, 0 for dielectrics and 1 for bare metal. Shaders without a metalness write 0
+// colour.xyz = albedo, colour.w = gloss. normal.xyz = the world normal, bumped, normal.w = metalness, 0 for dielectrics and 1 for bare metal. Shaders without a metalness write 0.
+// g.fluid.ps writes -(0.5 + 0.5 F) to normal.w, F the Fresnel term of the fluid, see Maths::Fluid::EncodeFresnel. The normal target is SNORM, so w is -1 to 1
 struct GBufferOutput
 {
     float4 colour : SV_TARGET0;

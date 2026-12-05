@@ -60,6 +60,12 @@ float4 main(GPixelSpec spec) : SV_TARGET
     float3 F0 = lerp(DIELECTRIC_F0.xxx, albedo, metalness);
     float3 Fenv = GetEnvironmentFresnel(dot(normal, -incident), F0, gloss);
 
+    // Fluid surfaces, see g.fluid.ps, write -(0.5 + 0.5 F) to the w of the normal, below any metalness, with F their own Fresnel term, rippled and with the fluid's F0 and power.
+    // A step and a lerp, not a branch, so every pixel takes the same path. Twins Maths::Fluid::IsFluid and DecodeFresnel. Metalness, saturate(w), is 0 for them
+    float fluidMask = step(normalAndMetalness.w, -0.25f);
+    float fluidFresnel = saturate(-2.0f * normalAndMetalness.w - 1.0f);
+    Fenv = lerp(Fenv, fluidFresnel.xxx, fluidMask);
+
     // What is reflected is not diffused
     float3 diffuseColour = albedo * (1.0f - Fenv) * (1.0f - metalness);
 

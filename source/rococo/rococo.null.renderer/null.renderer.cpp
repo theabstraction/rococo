@@ -86,6 +86,7 @@ namespace
 		AntiAliasingSettings antiAliasing;
 		ShadowSettings shadows;
 		ReflectionCubeSettings reflectionCube;
+		FluidSettings fluid;
 		IReflectionSource* reflectionSource = nullptr;
 		GPUParticleSettings gpuParticleSettings;
 		IGPUParticleEmitterSource* emitterSource = nullptr;
@@ -342,6 +343,17 @@ namespace
 		}
 
 		ReflectionCubeSettings GetReflectionCube() override { return reflectionCube; }
+
+		void SetFluid(const FluidSettings& settings) override
+		{
+			fluid = settings;
+			Maths::Fluid::ClampSettings(IN OUT fluid);
+			counters.settingsChanges++;
+			resourceLog.Log("fluid: ripples %g per metre, detail %g, %g m/s at %g degrees, strength %g, fresnel power %g F0 %g, absorption %g per metre, refraction %g, gloss %g",
+				fluid.rippleScale, fluid.rippleDetail, fluid.rippleSpeed, fluid.rippleDirectionDegrees, fluid.rippleStrength, fluid.fresnelPower, fluid.fresnelF0, fluid.absorption, fluid.refraction, fluid.gloss);
+		}
+
+		FluidSettings GetFluid() override { return fluid; }
 
 		void SetReflectionSource(IReflectionSource* source) override
 		{
