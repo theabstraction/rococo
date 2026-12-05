@@ -16,7 +16,8 @@ namespace GRANON
 	// The names come from an enumerator, so the picker has no link to a renderer
 	struct GRMaterialPicker : IGRWidgetMaterialPicker, IGRWidgetSupervisor, IGRWidgetLayout, IGRWidgetDebugger, IGREditValidator
 	{
-		enum { ROW_HEIGHT = 24 };
+		// The height and the gap between the parts at a UI zoom level of 1. The picker is built with them scaled by the zoom level, which scales its font
+		enum { ROW_HEIGHT = 24, TEXT_INDENT = 4, CHILD_PADDING = 2 };
 
 		// Positions in the list: the placeholder comes before name 0, and an unknown name has no position
 		enum { POSITION_UNKNOWN = -2, POSITION_PLACEHOLDER = -1 };
@@ -34,8 +35,8 @@ namespace GRANON
 		{
 			panel.SetLayoutDirection(ELayoutDirection::LeftToRight);
 			panel.SetExpandToParentHorizontally();
-			panel.SetConstantHeight(ROW_HEIGHT);
-			panel.SetChildPadding(2);
+			panel.SetConstantHeight(ScaleByUIZoom(panel, ROW_HEIGHT));
+			panel.SetChildPadding(ScaleByUIZoom(panel, CHILD_PADDING));
 		}
 
 		virtual ~GRMaterialPicker()
@@ -51,7 +52,7 @@ namespace GRANON
 			{
 				button.SetFontId(fontId);
 			}
-			button.Panel().SetConstantWidth(ROW_HEIGHT).SetExpandToParentVertically().SetDesc(desc);
+			button.Panel().SetConstantWidth(ScaleByUIZoom(panel, ROW_HEIGHT)).SetExpandToParentVertically().SetDesc(desc);
 			return button;
 		}
 
@@ -64,7 +65,7 @@ namespace GRANON
 
 			GRAlignmentFlags alignment;
 			alignment.Add(EGRAlignment::Left).Add(EGRAlignment::VCentre);
-			editor->SetAlignment(alignment, { 4, 0 });
+			editor->SetAlignment(alignment, { ScaleByUIZoom(panel, TEXT_INDENT), 0 });
 
 			nextButton = &AddArrow(">", "Next", fontId);
 

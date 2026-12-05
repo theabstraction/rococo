@@ -13,7 +13,8 @@ namespace GRANON
 	// An edit box for a path, followed by a browse button. Browsing goes to a wirable handler, so the field has no link to any file dialog or path editor
 	struct GRPathField : IGRWidgetPathField, IGRWidgetSupervisor, IGRWidgetLayout, IGRWidgetDebugger
 	{
-		enum { ROW_HEIGHT = 24 };
+		// The height, the text indent and the gap between the parts at a UI zoom level of 1. The field is built with them scaled by the zoom level, which scales its font
+		enum { ROW_HEIGHT = 24, TEXT_INDENT = 4, CHILD_PADDING = 2 };
 
 		IGRPanel& panel;
 		IGRWidgetEditBox* editor = nullptr;
@@ -26,8 +27,8 @@ namespace GRANON
 		{
 			panel.SetLayoutDirection(ELayoutDirection::LeftToRight);
 			panel.SetExpandToParentHorizontally();
-			panel.SetConstantHeight(ROW_HEIGHT);
-			panel.SetChildPadding(2);
+			panel.SetConstantHeight(ScaleByUIZoom(panel, ROW_HEIGHT));
+			panel.SetChildPadding(ScaleByUIZoom(panel, CHILD_PADDING));
 		}
 
 		virtual ~GRPathField()
@@ -41,7 +42,7 @@ namespace GRANON
 
 			GRAlignmentFlags alignment;
 			alignment.Add(EGRAlignment::Left).Add(EGRAlignment::VCentre);
-			editor->SetAlignment(alignment, { 4, 0 });
+			editor->SetAlignment(alignment, { ScaleByUIZoom(panel, TEXT_INDENT), 0 });
 
 			browseButton = &CreateButton(*this);
 			browseButton->SetEventPolicy(EGREventPolicy::NotifyAncestors);
@@ -50,7 +51,7 @@ namespace GRANON
 			{
 				browseButton->SetFontId(fontId);
 			}
-			browseButton->Panel().SetConstantWidth(ROW_HEIGHT + 8).SetExpandToParentVertically().SetDesc("Browse");
+			browseButton->Panel().SetConstantWidth(ScaleByUIZoom(panel, ROW_HEIGHT + 8)).SetExpandToParentVertically().SetDesc("Browse");
 		}
 
 		// The text of the editor, which the caller may keep only until the editor changes

@@ -15,7 +15,8 @@ namespace GRANON
 	// Two number boxes for the lower and upper ends of a range. Both ends are clamped to the limits, and the lower end is never above the upper end
 	struct GRFloatRange : IGRWidgetFloatRange, IGRWidgetSupervisor, IGRWidgetLayout, IGRWidgetDebugger, IGREditValidator
 	{
-		enum { ROW_HEIGHT = 24, EDITOR_CAPACITY = 32 };
+		// The height and the gap between the boxes at a UI zoom level of 1. The range is built with them scaled by the zoom level, which scales its font
+		enum { ROW_HEIGHT = 24, EDITOR_CAPACITY = 32, TEXT_INDENT = 4, CHILD_PADDING = 2 };
 
 		IGRPanel& panel;
 		IGRWidgetEditBox* lowerEditor = nullptr;
@@ -31,8 +32,8 @@ namespace GRANON
 		{
 			panel.SetLayoutDirection(ELayoutDirection::LeftToRight);
 			panel.SetExpandToParentHorizontally();
-			panel.SetConstantHeight(ROW_HEIGHT);
-			panel.SetChildPadding(2);
+			panel.SetConstantHeight(ScaleByUIZoom(panel, ROW_HEIGHT));
+			panel.SetChildPadding(ScaleByUIZoom(panel, CHILD_PADDING));
 		}
 
 		virtual ~GRFloatRange()
@@ -46,7 +47,7 @@ namespace GRANON
 
 			GRAlignmentFlags alignment;
 			alignment.Add(EGRAlignment::Left).Add(EGRAlignment::VCentre);
-			editor.SetAlignment(alignment, { 4, 0 });
+			editor.SetAlignment(alignment, { ScaleByUIZoom(panel, TEXT_INDENT), 0 });
 			return editor;
 		}
 

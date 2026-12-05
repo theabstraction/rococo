@@ -900,6 +900,32 @@ namespace Rococo
 
 		// HLSL twin. The F of a w that EncodeFresnel wrote, saturate(-2w - 1)
 		[[nodiscard]] float DecodeFresnel(float normalW);
+
+		// The forward pass of fluid surfaces, gbuffer/g.fluid.forward.ps.hlsl, whose twins follow. Linear depths are those of the G-buffer depth target, the view depth of a pixel
+
+		// A G-buffer depth at or beyond this is taken to be the sky, behind any fluid
+		constexpr float SKY_DEPTH = 1.0e6f;
+
+		// HLSL twin. The depth of the scene behind a fluid surface from the G-buffer depth: the sky, whose depth is exactly 1, see IsGBufferSky, and depths that are not positive or not finite
+		// give SKY_DEPTH
+		[[nodiscard]] float GetDepthBehindFluid(float gBufferDepth);
+
+		// HLSL twin. The shift, in fractions of the screen, of where the scene behind the surface is sampled. viewTilt is the camera space x and y of the rippled normal minus the flat normal.
+		// The screen's v runs down where the camera's y runs up. The shift is viewTilt x offsetScale, scaled by the thickness up to a metre, so the shallows bend little, and each axis is
+		// clamped to +-maxOffset. thickness is in metres, negatives count as 0
+		[[nodiscard]] Vec2 GetRefractionOffset(Vec2 viewTilt, float offsetScale, float maxOffset, float thickness);
+
+		// HLSL twin. True if the scene at the shifted sample, of linear depth depthAtOffset, is behind the surface, of linear depth surfaceDepth, so it may be shown through the surface.
+		// If it is not, the sample is of something in front of the fluid, and the unshifted sample is used instead
+		[[nodiscard]] bool IsRefractionSampleBehind(float surfaceDepth, float depthAtOffset);
+
+		// HLSL twin. The length in metres of the view ray through the fluid, from the surface to the scene behind: (depthBehind - surfaceDepth) x eyeDistance / surfaceDepth, the depth difference
+		// stretched along the ray from the eye. eyeDistance is the distance from the eye to the surface. Negative thicknesses give 0
+		[[nodiscard]] float GetViewPathLength(float surfaceDepth, float depthBehind, float eyeDistance);
+
+		// HLSL twin. Beer-Lambert: the fraction of the light from behind the surface that crosses pathLength metres of fluid, exp(-absorption x turbidity x pathLength).
+		// turbidity is saturated, negative paths count as 0
+		[[nodiscard]] float GetAbsorption(float pathLength, float absorption, float turbidity);
 	}
 
 	// The physics of the GPU particle system: the per particle laws of motion of particles.simulate.cs, the emission of particles.emit.cs and the curves over life of particles.vs.

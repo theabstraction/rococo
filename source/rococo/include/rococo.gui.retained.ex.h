@@ -107,6 +107,10 @@ namespace Rococo::Gui
 	ROCOCO_GUI_RETAINED_API void DrawPanelBackground(IGRPanel& panel, IGRRenderContext& g);
 	ROCOCO_GUI_RETAINED_API void DrawPanelBackgroundEx(IGRPanel& panel, IGRRenderContext& g, EGRSchemeColourSurface back, EGRSchemeColourSurface bottomLeftSurface, EGRSchemeColourSurface topRightSurface, float alphaScale = 1.0f, bool raised = false, bool focused = false);
 	ROCOCO_GUI_RETAINED_API void DrawGameOptionBackground(IGRWidgetText& title, IGRPanel& panel, IGRRenderContext& rc);
+
+	// A span given in pixels at a UI zoom level of 1, scaled by the custodian's current zoom level (IGRCustodian::ZoomLevel) and rounded to the nearest pixel.
+	// The zoom scales the fonts, so the widgets that hold text scale their heights and paddings with this when they are built, so that the text is not clipped
+	[[nodiscard]] ROCOCO_GUI_RETAINED_API int32 ScaleByUIZoom(IGRPanel& panel, int32 pixelsAtZoom1);
 	// Dynamic casting methods
 	[[nodiscard]] ROCOCO_GUI_RETAINED_API bool DoInterfaceNamesMatch(cstr a, cstr b);
 

@@ -238,9 +238,16 @@ namespace Rococo::Graphics
 	// and uvs those of the bed of the fluid, seen through the surface
 	constexpr cstr FLUID_PIXEL_SHADER = "!shaders/compiled/g.fluid.ps";
 
-	// The look of fluid surfaces drawn with FLUID_PIXEL_SHADER, see IRenderer::SetFluid. The surface is opaque in the G-buffer: the shader ripples its normal with two layers of scrolling
-	// noise, blends the bed of the fluid with the colour of the fluid by how much light survives the refracted path to the bed and back, and has the final pass reflect the environment,
-	// the dynamic reflection cube when it is on, otherwise the sky box, by its own Fresnel term. Out of range values are clamped, see Maths::Fluid::ClampSettings
+	// The pixel shader of the forward pass of fluid surfaces, compiled from gbuffer/g.fluid.forward.ps.hlsl. The G-buffer renderer draws the sections whose psAmbientShader is FLUID_PIXEL_SHADER
+	// with it, after the final pass, when FluidSettings::isForwardPassEnabled is true. Apps do not set it on sections
+	constexpr cstr FLUID_FORWARD_PIXEL_SHADER = "!shaders/compiled/g.fluid.forward.ps";
+
+	// The look of fluid surfaces drawn with FLUID_PIXEL_SHADER, see IRenderer::SetFluid. Both paths ripple the normal with two layers of scrolling noise.
+	// The forward pass, FLUID_FORWARD_PIXEL_SHADER, is the main view's: the fluid is left out of the G-buffer and drawn after the final pass has lit the scene into the HDR target. It shows the lit scene
+	// behind the surface, shifted by the ripples, absorbs it by Beer-Lambert over the thickness of fluid the view ray crosses, mixes in the fluid's lit colour, then adds the reflection of the
+	// environment by the Fresnel term and sharp highlights of the scene lights. The faces of the reflection cube, and every view when isForwardPassEnabled is false, draw the fluid opaque in
+	// the G-buffer instead: the bed's material, dimmed to the fluid's colour, with the final pass reflecting the environment by the fluid's Fresnel term. Out of range values are clamped,
+	// see Maths::Fluid::ClampSettings
 	struct FluidSettings
 	{
 		float rippleScale = 1.5f;		// 0.05 to 50. Ripples per metre of the coarse layer
@@ -250,9 +257,15 @@ namespace Rococo::Graphics
 		float rippleStrength = 0.35f;	// 0 to 4. The slope of the coarse ripples. The fine layer has half the slope. 0 is a flat mirror
 		float fresnelPower = 5.0f;		// 1 to 16. F = F0 + (1 - F0) (1 - N.V)^fresnelPower. 5 is Schlick's approximation
 		float fresnelF0 = 0.02f;		// 0 to 1. The reflectance looking straight down. 0.02 is water
-		float absorption = 8.0f;		// 0 to 100 per metre. The light reaching the bed and back is exp(-absorption x turbidity x path length)
+		float absorption = 1.5f;		// 0 to 100 per metre. The light from the bed that crosses the fluid is exp(-absorption x turbidity x path length)
 		float refraction = 0.05f;		// 0 to 1. The shift of the bed's uvs per metre of the refracted ray's horizontal travel to the bed
-		float gloss = 0.95f;			// 0 to 1. The gloss of the reflection, 1 mirror sharp
+		float gloss = 0.95f;			// 0 to 1. The gloss of the reflection in the G-buffer path, 1 mirror sharp
+		bool isForwardPassEnabled = true;	// The main view draws fluid in the forward pass. False draws it in the G-buffer, as the reflection cube's faces always do
+		float reflectionRoughness = 0.35f;	// 0 to 1. The mip of the environment cube the forward pass reflects, 0 the sharpest. 1 is the first mip down
+		float refractionOffset = 0.04f;	// 0 to 0.5. The forward pass shifts the scene behind the surface by this fraction of the screen per unit of ripple tilt, at a metre of fluid or more
+		float maxRefractionOffset = 0.05f;	// 0 to 0.25. The forward pass's shift, on each axis, is clamped to this fraction of the screen
+		float specularPower = 800.0f;	// 16 to 4096. The Blinn-Phong exponent of the highlights of the scene lights in the forward pass
+		float specularStrength = 1.0f;	// 0 to 10. Scales the forward pass's highlights, which are energy normalised and times the Fresnel term
 	};
 
 	// The constants of the fluid shader, in GlobalState, see FluidConstants in mplat.types.hlsl and Maths::Fluid::GetConstants. Each ripple layer's noise is sampled at
@@ -263,9 +276,11 @@ namespace Rococo::Graphics
 		Vec4 fineRipples;	// as coarseRipples
 		Vec4 surface;		// x fresnelPower, y fresnelF0, z gloss, w absorption per metre
 		Vec4 path;			// x refraction, y the ratio of refractive indices of air and fluid, z the least cosine of a refracted ray, which bounds its path length, w unused
+		Vec4 forward;		// The forward pass: x the mip of the reflection, y the refraction offset, z the most refraction offset, w the specular power
+		Vec4 highlights;	// The forward pass: x the specular strength, yzw unused
 	};
 
-	static_assert(sizeof(FluidConstants) == 64, "FluidConstants must match FluidConstants of mplat.types.hlsl");
+	static_assert(sizeof(FluidConstants) == 96, "FluidConstants must match FluidConstants of mplat.types.hlsl");
 
 	struct GlobalState
 	{
@@ -281,7 +296,7 @@ namespace Rococo::Graphics
 		// TODO - delete this line: float OOShadowTxWidth;
 	};
 
-	static_assert(sizeof(GlobalState) == 336, "GlobalState must match GlobalState of mplat.types.hlsl");
+	static_assert(sizeof(GlobalState) == 368, "GlobalState must match GlobalState of mplat.types.hlsl");
 
 	struct AmbientData
 	{

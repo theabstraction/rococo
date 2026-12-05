@@ -2686,6 +2686,11 @@ namespace Rococo::Maths::Fluid
 		s.absorption = ClampFinite(s.absorption, 0.0f, 100.0f, defaults.absorption);
 		s.refraction = ClampFinite(s.refraction, 0.0f, 1.0f, defaults.refraction);
 		s.gloss = ClampFinite(s.gloss, 0.0f, 1.0f, defaults.gloss);
+		s.reflectionRoughness = ClampFinite(s.reflectionRoughness, 0.0f, 1.0f, defaults.reflectionRoughness);
+		s.refractionOffset = ClampFinite(s.refractionOffset, 0.0f, 0.5f, defaults.refractionOffset);
+		s.maxRefractionOffset = ClampFinite(s.maxRefractionOffset, 0.0f, 0.25f, defaults.maxRefractionOffset);
+		s.specularPower = ClampFinite(s.specularPower, 16.0f, 4096.0f, defaults.specularPower);
+		s.specularStrength = ClampFinite(s.specularStrength, 0.0f, 10.0f, defaults.specularStrength);
 	}
 
 	static Vec4 GetRippleLayer(float cellsPerMetre, float metresPerSecond, float degrees, float slope)
@@ -2704,6 +2709,8 @@ namespace Rococo::Maths::Fluid
 		c.fineRipples = GetRippleLayer(s.rippleScale * s.rippleDetail, 0.7f * s.rippleSpeed, s.rippleDirectionDegrees + 100.0f, 0.5f * s.rippleStrength);
 		c.surface = Vec4{ s.fresnelPower, s.fresnelF0, s.gloss, s.absorption };
 		c.path = Vec4{ s.refraction, 1.0f / REFRACTIVE_INDEX, MIN_PATH_COSINE, 0.0f };
+		c.forward = Vec4{ s.reflectionRoughness, s.refractionOffset, s.maxRefractionOffset, s.specularPower };
+		c.highlights = Vec4{ s.specularStrength, 0.0f, 0.0f, 0.0f };
 	}
 
 	float WrapShaderTime(double seconds)
@@ -2745,5 +2752,50 @@ namespace Rococo::Maths::Fluid
 	float DecodeFresnel(float normalW)
 	{
 		return Saturate(-2.0f * normalW - 1.0f);
+	}
+
+	float GetDepthBehindFluid(float gBufferDepth)
+	{
+		// The sky's depth is exactly 1, see IsGBufferSky in g.api.hlsl
+		if (!isfinite(gBufferDepth) || gBufferDepth <= 0.0f || gBufferDepth == 1.0f)
+		{
+			return SKY_DEPTH;
+		}
+
+		return gBufferDepth < SKY_DEPTH ? gBufferDepth : SKY_DEPTH;
+	}
+
+	Vec2 GetRefractionOffset(Vec2 viewTilt, float offsetScale, float maxOffset, float thickness)
+	{
+		float k = offsetScale * Saturate(thickness);
+		float m = maxOffset > 0.0f ? maxOffset : 0.0f;
+		float u = viewTilt.x * k;
+		float v = -viewTilt.y * k;
+		u = u < -m ? -m : (u > m ? m : u);
+		v = v < -m ? -m : (v > m ? m : v);
+		return Vec2{ u, v };
+	}
+
+	bool IsRefractionSampleBehind(float surfaceDepth, float depthAtOffset)
+	{
+		return depthAtOffset >= surfaceDepth;
+	}
+
+	float GetViewPathLength(float surfaceDepth, float depthBehind, float eyeDistance)
+	{
+		float thickness = depthBehind - surfaceDepth;
+		if (!(thickness > 0.0f))
+		{
+			return 0.0f;
+		}
+
+		float stretch = eyeDistance / (surfaceDepth > 1.0e-4f ? surfaceDepth : 1.0e-4f);
+		return thickness * (stretch > 1.0f ? stretch : 1.0f);
+	}
+
+	float GetAbsorption(float pathLength, float absorption, float turbidity)
+	{
+		float path = pathLength > 0.0f ? pathLength : 0.0f;
+		return expf(-absorption * Saturate(turbidity) * path);
 	}
 }

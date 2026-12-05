@@ -12,6 +12,7 @@
 #include <rococo.maths.h>
 #include <stddef.h>
 #include <string.h>
+#include <vector>
 
 using namespace Rococo;
 using namespace Rococo::Graphics;
@@ -245,6 +246,25 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	// The cube the sky box bound to tx_cubeMap this frame, which the final pass reflects if there is no reflection map
 	ID_CUBE_TEXTURE skyCubeId;
 
+	// The forward pass of fluid surfaces, see FluidSettings and RenderFluidForward. When it is on for the frame, the G-buffer pass records the sections drawn with FLUID_PIXEL_SHADER, rather
+	// than drawing them, and after the final pass has lit the scene into hdrBuffer, g.copy.ps copies it into fluidSceneBuffer, then the recorded sections are drawn into hdrBuffer with
+	// FLUID_FORWARD_PIXEL_SHADER, reading the copy and the G-buffer depth, which is that of the scene behind the fluid
+	struct FluidDraw
+	{
+		RALMeshBuffer* mesh;
+		ObjectInstance instance;
+		int32 sectionIndex;		// -1 for a mesh with no sections, drawn whole
+	};
+
+	ID_PIXEL_SHADER idFluidGBufferPS;
+	ID_PIXEL_SHADER idFluidForwardPS;
+	ID_PIXEL_SHADER idCopyPS;
+	AutoFree<IRenderTargetSupervisor> fluidSceneBuffer;
+	SingleRenderTarget fluidSceneTarget;
+	std::vector<FluidDraw> fluidDraws;
+	bool isFluidForwardFrame = false;
+	size_t fluidDrawsLastFrame = 0;
+
 	RAL_G_Buffer_3D_Object_Renderer(IRAL& _ral, IRenderStates& _renderStates, IRenderPhases& _phases, IPipeline& _pipeline) : ral(_ral), renderStates(_renderStates), renderPhases(_phases), pipeline(_pipeline)
 	{
 
@@ -347,6 +367,13 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 
 		hdrBuffer = ral.RALTextures().CreateDynamicHalfVec4Target("G.HDR");
 		hdrTarget.target = hdrBuffer;
+
+		// The fluid forward pass. Its target is created when MatchSpan first gives it a span, so it costs nothing in scenes without fluid
+		idFluidGBufferPS = ral.Shaders().CreatePixelShader(FLUID_PIXEL_SHADER);
+		idFluidForwardPS = ral.Shaders().CreatePixelShader(FLUID_FORWARD_PIXEL_SHADER);
+		idCopyPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.copy.ps");
+		fluidSceneBuffer = ral.RALTextures().CreateDynamicHalfVec4Target("G.Fluid.Scene");
+		fluidSceneTarget.target = fluidSceneBuffer;
 
 		static const cstr bloomBufferNames[] = { "G.Bloom.0", "G.Bloom.1", "G.Bloom.2", "G.Bloom.3", "G.Bloom.4", "G.Bloom.5", "G.Bloom.6", "G.Bloom.7" };
 		static_assert(sizeof bloomBufferNames / sizeof bloomBufferNames[0] == Maths::PostProcess::MAX_BLOOM_MIPS, "There must be a name for each bloom level");
@@ -456,6 +483,10 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		}
 
 		UpdateSceneLightBuffer(lights, lightOrder, nLights, hasShadowCaster);
+
+		// Decided before the G-buffer pass, which leaves the fluid out of the G-buffer if the forward pass is to draw it
+		fluidDraws.clear();
+		isFluidForwardFrame = IsFluidForwardPassAvailable(targets);
 			
 		ral.RALTextures().SetRenderTarget(G, targets.depthTarget);
 		ral.ExpandViewportToEntireSpan(span);
@@ -782,6 +813,145 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		}
 
 		renderStates.ReleaseGBufferFromPS(G, TXUNIT_GBUFFER_START);
+
+		fluidDrawsLastFrame = fluidDraws.size();
+
+		if (isHDRFrame)
+		{
+			RenderFluidForward(targets);
+		}
+
+		fluidDraws.clear();
+	}
+
+	// True if the main view's fluid is to be drawn by the forward pass this frame: it is enabled, this is not the reflection renderer, and the final pass will light the scene into hdrBuffer,
+	// as RenderGBuffersToScreen decides, with the shaders of the pass valid. Otherwise the fluid is drawn in the G-buffer with FLUID_PIXEL_SHADER
+	[[nodiscard]] bool IsFluidForwardPassAvailable(const RenderOutputTargets& targets)
+	{
+		if (isReflectionRenderer || !pipeline.GetFluid().isForwardPassEnabled || aoSettings.mode == EAmbientOcclusionMode::Debug)
+		{
+			return false;
+		}
+
+		Vec2i span = ral.RALTextures().GetRenderTargetSpan(targets.renderTarget);
+		if (span.x <= 0 || span.y <= 0)
+		{
+			return false;
+		}
+
+		return ral.Shaders().UseShaders(idFSQuadVS, idTonemapPS) && ral.Shaders().UseShaders(idFSQuadVS, idFinalPassPS) && ral.Shaders().UseShaders(idFSQuadVS, idCopyPS)
+			&& ral.Shaders().UseShaders(idObjVS, idFluidForwardPS);
+	}
+
+	// Records a fluid section, or a fluid mesh with no sections, for the forward pass, if the section's or mesh's shader is FLUID_PIXEL_SHADER and the pass is on this frame.
+	// Returns true if it was recorded, in which case the G-buffer pass does not draw it
+	[[nodiscard]] bool TryDeferFluid(RALMeshBuffer& m, ID_PIXEL_SHADER psAmbient, const ObjectInstance& instance, int32 sectionIndex)
+	{
+		if (!isFluidForwardFrame || phase != RenderPhase::DetermineAmbient || psAmbient != idFluidGBufferPS || !idFluidGBufferPS)
+		{
+			return false;
+		}
+
+		fluidDraws.push_back(FluidDraw{ &m, instance, sectionIndex });
+		return true;
+	}
+
+	// The forward pass of fluid surfaces, see FluidSettings and gbuffer/g.fluid.forward.ps.hlsl. Copies the lit scene in hdrBuffer into fluidSceneBuffer, then draws the fluid recorded by
+	// the G-buffer pass into hdrBuffer, depth tested against the scene, reading the copy at t19, the G-buffer at t9 to t12, the fog at t21 and the environment at t2.
+	// Leaves hdrBuffer and the output depth target bound, as the final pass left them, with every texture it read unbound
+	void RenderFluidForward(const RenderOutputTargets& targets)
+	{
+		if (fluidDraws.empty())
+		{
+			return;
+		}
+
+		// Binding the copy as the only render target unbinds hdrBuffer, so it can be read
+		fluidSceneBuffer->MatchSpan(hdrSpan);
+		ral.RALTextures().SetRenderTarget(fluidSceneTarget, ID_TEXTURE::Invalid());
+		ral.ExpandViewportToEntireSpan(hdrSpan);
+
+		bool isCopied = ral.Shaders().UseShaders(idFSQuadVS, idCopyPS);
+		if (isCopied)
+		{
+			renderStates.AssignGBufferToPS(hdrTarget, TXUNIT_POST_SOURCE);
+			DrawFullscreenQuad();
+			renderStates.ReleaseGBufferFromPS(hdrTarget, TXUNIT_POST_SOURCE);
+		}
+
+		// Binding hdrBuffer again unbinds the copy as a render target, so it can be read
+		ral.RALTextures().SetRenderTarget(hdrTarget, targets.depthTarget);
+		ral.ExpandViewportToEntireSpan(hdrSpan);
+
+		if (!isCopied)
+		{
+			return;
+		}
+
+		renderStates.AssignGBufferToPS(fluidSceneTarget, TXUNIT_POST_SOURCE);
+		renderStates.AssignGBufferToPS(G, TXUNIT_GBUFFER_START);
+
+		bool readFog = fogConstants.isEnabled != 0;
+		if (readFog)
+		{
+			renderStates.AssignGBufferToPS(fogTarget, TXUNIT_FOG);
+		}
+
+		sceneLightStateBuffer->AssignToPS(CBUFFER_INDEX_SCENE_LIGHTS);
+
+		if (reflectionMapId)
+		{
+			ral.SetEnvironmentMap(reflectionMapId);
+		}
+
+		renderStates.UseObjectRasterizer();
+		renderStates.UseObjectDepthState();
+		renderStates.DisableBlend();
+
+		for (const FluidDraw& d : fluidDraws)
+		{
+			RALMeshBuffer& m = *d.mesh;
+			if (!m.vertexBuffer || !ral.Shaders().UseShaders(m.vsAmbientShader ? m.vsAmbientShader : idObjVS, idFluidForwardPS))
+			{
+				continue;
+			}
+
+			renderStates.SetDrawTopology(m.topology);
+
+			ral.ClearBoundVertexBufferArray();
+			ral.BindVertexBuffer(m.vertexBuffer, sizeof ObjectVertex, 0);
+			ral.CommitBoundVertexBuffers();
+
+			instanceBuffer->CopyDataToBuffer(&d.instance, sizeof(ObjectInstance));
+			instanceBuffer->AssignToVS(CBUFFER_INDEX_INSTANCE_BUFFER);
+			instanceBuffer->AssignToPS(CBUFFER_INDEX_INSTANCE_BUFFER);
+
+			if (d.sectionIndex < 0)
+			{
+				ral.Draw(m.numberOfVertices, 0);
+				trianglesThisFrame += m.numberOfVertices / 3;
+			}
+			else if ((uint32)d.sectionIndex < m.numberOfSections)
+			{
+				const RALMeshSection& s = m.sections[d.sectionIndex];
+				ral.Draw(s.vertexCount, s.firstVertex);
+				trianglesThisFrame += s.vertexCount / 3;
+			}
+		}
+
+		// Unbind what was read, so that the reflection cube, the copy, the G-buffer and the fog target can be render targets again
+		if (reflectionMapId)
+		{
+			ral.SetEnvironmentMap(skyCubeId);
+		}
+
+		if (readFog)
+		{
+			renderStates.ReleaseGBufferFromPS(fogTarget, TXUNIT_FOG);
+		}
+
+		renderStates.ReleaseGBufferFromPS(G, TXUNIT_GBUFFER_START);
+		renderStates.ReleaseGBufferFromPS(fluidSceneTarget, TXUNIT_POST_SOURCE);
 	}
 
 	[[nodiscard]] bool IsFogActive() const
@@ -1581,12 +1751,17 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 
 			if (m.numberOfSections == 0)
 			{
+				if (TryDeferFluid(m, m.psAmbientShader, instances[i], -1))
+				{
+					continue;
+				}
+
 				ral.Draw(m.numberOfVertices, 0);
 				trianglesThisFrame += m.numberOfVertices / 3;
 			}
 			else
 			{
-				DrawSections(m);
+				DrawSections(m, instances[i]);
 			}
 		}
 
@@ -1606,8 +1781,8 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	}
 
 	// Draws the sections of a mesh that are not hidden. In the ambient phase each section has its own pixel shader and textures, which is how dolls are textured.
-	// In the other phases the shaders set by the caller are kept, as they do not sample the section textures
-	void DrawSections(const RALMeshBuffer& m)
+	// In the other phases the shaders set by the caller are kept, as they do not sample the section textures. Fluid sections are left to the forward pass if it is on, see TryDeferFluid
+	void DrawSections(RALMeshBuffer& m, const ObjectInstance& instance)
 	{
 		ID_VERTEX_SHADER vsAmbient = m.vsAmbientShader ? m.vsAmbientShader : idObjVS;
 		ID_PIXEL_SHADER psAmbient = m.psAmbientShader ? m.psAmbientShader : idObjPS;
@@ -1616,6 +1791,11 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		{
 			const RALMeshSection& s = m.sections[j];
 			if (s.isHidden || s.vertexCount == 0)
+			{
+				continue;
+			}
+
+			if (TryDeferFluid(m, s.psAmbientShader, instance, (int32)j))
 			{
 				continue;
 			}
@@ -1663,6 +1843,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		visitor.ShowString("Post processing", "exposure %g. %s tonemap. Bloom %s: strength %g, threshold %g, soft knee %g, radius %g, %d levels", postSettings.exposure, postSettings.tonemap == ETonemapOperator::Clamp ? "Clamp" : "ACES", postSettings.isBloomEnabled ? "on" : "off", postSettings.bloomStrength, postSettings.bloomThreshold, postSettings.bloomSoftKnee, postSettings.bloomRadius, postSettings.bloomMipCount);
 		cstr aaModeName = aaSettings.mode == EAntiAliasingMode::SMAA ? "SMAA" : (aaSettings.mode == EAntiAliasingMode::FXAA ? "FXAA" : "None");
 		visitor.ShowString("Anti-aliasing", "%s. SMAA: edge threshold %g, local contrast %g, %d search steps. FXAA: sub-pixel %g, edge threshold %g, minimum %g", aaModeName, aaSettings.smaaEdgeThreshold, aaSettings.smaaLocalContrastFactor, aaSettings.smaaMaxSearchSteps, aaSettings.fxaaSubpixel, aaSettings.fxaaEdgeThreshold, aaSettings.fxaaEdgeThresholdMin);
+		visitor.ShowString("Fluid", "%s. %llu fluid draw(s) in the forward pass last frame", pipeline.GetFluid().isForwardPassEnabled ? "Forward pass" : "G-buffer", (unsigned long long) fluidDrawsLastFrame);
 		visitor.ShowString("Shadows", "%d x %d map. Filter radius %d (%d x %d texels). Normal offset %g texels. Raster bias %d, slope scaled %g, clamp %g", shadowSettings.mapSize, shadowSettings.mapSize, shadowSettings.filterRadius, 2 * shadowSettings.filterRadius + 1, 2 * shadowSettings.filterRadius + 1, shadowSettings.normalOffset, shadowSettings.depthBias, shadowSettings.slopeScaledBias, shadowSettings.depthBiasClamp);
 	}
 };

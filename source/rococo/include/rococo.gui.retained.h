@@ -1237,6 +1237,12 @@ namespace Rococo::Gui
 		virtual bool AddButton(GRMenuItemId parentMenu, const GRMenuButtonItem& item) = 0;
 		virtual void ClearMenus() = 0;
 		virtual GRMenuItemId AddSubMenu(GRMenuItemId parentMenu, const GRMenuSubMenu& subMenu) = 0;
+
+		// The font of the items of the bar and of its sub menus. GRFontId::NONE, the default, is the custodian's default font
+		virtual void SetItemFont(GRFontId fontId) = 0;
+
+		// The space either side of an item's caption, in pixels at a UI zoom level of 1. The default is 10. The items are rebuilt with it scaled by the zoom level, as the zoom scales their font
+		virtual void SetItemPadding(int32 pixelsAtZoom1) = 0;
 	};
 
 	ROCOCO_INTERFACE IGRWidgetFactory
@@ -1525,6 +1531,11 @@ namespace Rococo::Gui
 		}
 
 		virtual void ClearZoomsScenarios() = 0;
+
+		// The height of the title bar, which holds the menu bar and the top right tools, in pixels at a UI zoom level of 1. The default is 30.
+		// The title bar is laid out with the height scaled by the zoom level, as the zoom scales the fonts of the menus
+		virtual void SetTitleBarHeight(int32 pixelsAtZoom1) = 0;
+		[[nodiscard]] virtual int32 TitleBarHeight() const = 0;
 	};
 
 	ROCOCO_INTERFACE IGRWidgetMainFrameSupervisor: IGRWidgetMainFrame

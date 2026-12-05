@@ -353,6 +353,8 @@ namespace
 			counters.settingsChanges++;
 			resourceLog.Log("fluid: ripples %g per metre, detail %g, %g m/s at %g degrees, strength %g, fresnel power %g F0 %g, absorption %g per metre, refraction %g, gloss %g",
 				fluid.rippleScale, fluid.rippleDetail, fluid.rippleSpeed, fluid.rippleDirectionDegrees, fluid.rippleStrength, fluid.fresnelPower, fluid.fresnelF0, fluid.absorption, fluid.refraction, fluid.gloss);
+			resourceLog.Log("fluid: %s, reflection mip %g, refraction offset %g at most %g, specular power %g strength %g",
+				fluid.isForwardPassEnabled ? "forward pass" : "G-buffer", fluid.reflectionRoughness, fluid.refractionOffset, fluid.maxRefractionOffset, fluid.specularPower, fluid.specularStrength);
 		}
 
 		FluidSettings GetFluid() override { return fluid; }

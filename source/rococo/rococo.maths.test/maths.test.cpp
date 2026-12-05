@@ -3579,6 +3579,96 @@ void ValidateParticleLib()
 	ValidateParticlePool();
 }
 
+// The forward pass of fluid surfaces, the CPU twins of gbuffer/g.fluid.forward.ps.hlsl and its settings
+void ValidateFluidForwardPass()
+{
+	using namespace Rococo::Maths::Fluid;
+
+	// The defaults survive the clamp, and the forward pass is on by default
+	Graphics::FluidSettings defaultSettings;
+	Graphics::FluidSettings settings = defaultSettings;
+	ClampSettings(settings);
+	VALIDATE(settings.isForwardPassEnabled && settings.reflectionRoughness == defaultSettings.reflectionRoughness && settings.refractionOffset == defaultSettings.refractionOffset);
+	VALIDATE(settings.maxRefractionOffset == defaultSettings.maxRefractionOffset && settings.specularPower == defaultSettings.specularPower && settings.specularStrength == defaultSettings.specularStrength);
+
+	// Out of range values are clamped, values that are not finite take their defaults, and the switch is left alone
+	settings.isForwardPassEnabled = false;
+	settings.reflectionRoughness = 3.0f;
+	settings.refractionOffset = -1.0f;
+	settings.maxRefractionOffset = 1.0f;
+	settings.specularPower = 1.0f;
+	settings.specularStrength = std::numeric_limits<float>::quiet_NaN();
+	ClampSettings(settings);
+	VALIDATE(!settings.isForwardPassEnabled && settings.reflectionRoughness == 1.0f && settings.refractionOffset == 0.0f && settings.maxRefractionOffset == 0.25f);
+	VALIDATE(settings.specularPower == 16.0f && settings.specularStrength == defaultSettings.specularStrength);
+
+	settings.specularPower = 1.0e9f;
+	settings.reflectionRoughness = -std::numeric_limits<float>::infinity();
+	ClampSettings(settings);
+	VALIDATE(settings.specularPower == 4096.0f && settings.reflectionRoughness == defaultSettings.reflectionRoughness);
+
+	// The constants of the forward pass
+	Graphics::FluidSettings forward;
+	forward.reflectionRoughness = 0.5f;
+	forward.refractionOffset = 0.1f;
+	forward.maxRefractionOffset = 0.02f;
+	forward.specularPower = 300.0f;
+	forward.specularStrength = 2.0f;
+	Graphics::FluidConstants c;
+	GetConstants(forward, c);
+	VALIDATE(c.forward.x == 0.5f && c.forward.y == 0.1f && c.forward.z == 0.02f && c.forward.w == 300.0f && c.highlights.x == 2.0f);
+
+	forward.specularPower = 0.0f;
+	GetConstants(forward, c);
+	VALIDATE(c.forward.w == 16.0f);
+
+	// The sky, depth exactly 1, and depths that are not positive or not finite are infinitely far behind the fluid
+	VALIDATE(GetDepthBehindFluid(1.0f) == SKY_DEPTH);
+	VALIDATE(GetDepthBehindFluid(0.0f) == SKY_DEPTH && GetDepthBehindFluid(-2.0f) == SKY_DEPTH);
+	VALIDATE(GetDepthBehindFluid(std::numeric_limits<float>::quiet_NaN()) == SKY_DEPTH && GetDepthBehindFluid(std::numeric_limits<float>::infinity()) == SKY_DEPTH);
+	VALIDATE(GetDepthBehindFluid(3.5f) == 3.5f && GetDepthBehindFluid(0.25f) == 0.25f);
+	VALIDATE(GetDepthBehindFluid(1.0e9f) == SKY_DEPTH);
+
+	// The refraction offset: the tilt times the scale at a metre or more of fluid, v against the camera's y, scaled down in the shallows, clamped on each axis
+	Vec2 o = GetRefractionOffset(Vec2{ 0.1f, 0.2f }, 0.1f, 0.05f, 2.0f);
+	VALIDATE(Approx(o.x, 0.01f) && Approx(o.y, -0.02f));
+	o = GetRefractionOffset(Vec2{ 0.1f, 0.2f }, 0.1f, 0.05f, 0.5f);
+	VALIDATE(Approx(o.x, 0.005f) && Approx(o.y, -0.01f));
+	o = GetRefractionOffset(Vec2{ 0.1f, 0.2f }, 0.1f, 0.05f, 0.0f);
+	VALIDATE(o.x == 0.0f && o.y == 0.0f);
+	o = GetRefractionOffset(Vec2{ 0.1f, 0.2f }, 0.1f, 0.05f, -1.0f);
+	VALIDATE(o.x == 0.0f && o.y == 0.0f);
+	o = GetRefractionOffset(Vec2{ 3.0f, -4.0f }, 0.1f, 0.05f, 1.0f);
+	VALIDATE(o.x == 0.05f && o.y == 0.05f);
+	o = GetRefractionOffset(Vec2{ -3.0f, 4.0f }, 0.1f, 0.05f, 1.0f);
+	VALIDATE(o.x == -0.05f && o.y == -0.05f);
+	o = GetRefractionOffset(Vec2{ 3.0f, 4.0f }, 0.1f, -1.0f, 1.0f);
+	VALIDATE(o.x == 0.0f && o.y == 0.0f);
+
+	// A shifted sample in front of the surface is not shown through it. The same depth is behind
+	VALIDATE(IsRefractionSampleBehind(2.0f, 2.5f) && IsRefractionSampleBehind(2.0f, 2.0f) && !IsRefractionSampleBehind(2.0f, 1.5f));
+	VALIDATE(IsRefractionSampleBehind(2.0f, GetDepthBehindFluid(1.0f)));
+
+	// The path: the depth difference stretched along the ray. Head on, the eye distance equals the depth, so the path is the thickness
+	VALIDATE(Approx(GetViewPathLength(2.0f, 2.6f, 2.0f), 0.6f));
+	VALIDATE(Approx(GetViewPathLength(2.0f, 2.6f, 4.0f), 1.2f));
+	VALIDATE(GetViewPathLength(2.0f, 1.5f, 2.0f) == 0.0f && GetViewPathLength(2.0f, 2.0f, 2.0f) == 0.0f);
+	VALIDATE(Approx(GetViewPathLength(2.0f, 2.6f, 1.0f), 0.6f));
+	VALIDATE(GetViewPathLength(0.0f, 1.0f, 1.0f) > 0.0f);
+
+	// Beer-Lambert
+	VALIDATE(Approx(GetAbsorption(1.0f, 2.0f, 0.5f), expf(-1.0f)));
+	VALIDATE(Approx(GetAbsorption(0.5f, 2.0f, 1.0f) * GetAbsorption(0.5f, 2.0f, 1.0f), GetAbsorption(1.0f, 2.0f, 1.0f)));
+	VALIDATE(GetAbsorption(0.0f, 8.0f, 1.0f) == 1.0f && GetAbsorption(-3.0f, 8.0f, 1.0f) == 1.0f);
+	VALIDATE(GetAbsorption(3.0f, 0.0f, 1.0f) == 1.0f && GetAbsorption(3.0f, 8.0f, 0.0f) == 1.0f && GetAbsorption(3.0f, 8.0f, -1.0f) == 1.0f);
+	VALIDATE(Approx(GetAbsorption(1.0f, 2.0f, 5.0f), expf(-2.0f)));
+	VALIDATE(GetAbsorption(SKY_DEPTH, 1.0f, 1.0f) == 0.0f);
+
+	// A pool of the defaults: a metre of the pool.sxy water, turbidity 0x90 / 255, seen head on, lets through some but not all of the bed
+	float poolTransmittance = GetAbsorption(GetViewPathLength(3.0f, 3.6f, 3.0f), 1.5f, 144.0f / 255.0f);
+	VALIDATE(poolTransmittance > 0.4f && poolTransmittance < 0.8f);
+}
+
 // The fluid surfaces of Maths::Fluid. See FluidSettings in rococo.renderer.types.h
 void ValidateFluidLib()
 {
@@ -3676,6 +3766,8 @@ void ValidateFluidLib()
 	{
 		VALIDATE(Approx(DecodeFresnel(EncodeFresnel(F)), F));
 	}
+
+	ValidateFluidForwardPass();
 
 	// The 16 bit SNORM normal target holds w to 1/32767, so F survives to within 1/16000
 	float w = EncodeFresnel(0.37f);

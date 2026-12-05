@@ -13,7 +13,8 @@ namespace GRANON
 	// A colour swatch followed by red, green, blue and alpha boxes
 	struct GRColourPicker : IGRWidgetColourPicker, IGRWidgetSupervisor, IGRWidgetLayout, IGRWidgetDebugger, IGREditValidator
 	{
-		enum { ROW_HEIGHT = 24, CHANNEL_CAPACITY = 4 };
+		// The height and the gap between the parts at a UI zoom level of 1. The picker is built with them scaled by the zoom level, which scales its font
+		enum { ROW_HEIGHT = 24, CHANNEL_CAPACITY = 4, TEXT_INDENT = 4, CHILD_PADDING = 2 };
 
 		IGRPanel& panel;
 		IGRWidgetButton* swatch = nullptr;
@@ -26,8 +27,8 @@ namespace GRANON
 		{
 			panel.SetLayoutDirection(ELayoutDirection::LeftToRight);
 			panel.SetExpandToParentHorizontally();
-			panel.SetConstantHeight(ROW_HEIGHT);
-			panel.SetChildPadding(2);
+			panel.SetConstantHeight(ScaleByUIZoom(panel, ROW_HEIGHT));
+			panel.SetChildPadding(ScaleByUIZoom(panel, CHILD_PADDING));
 		}
 
 		virtual ~GRColourPicker()
@@ -38,7 +39,7 @@ namespace GRANON
 		{
 			swatch = &CreateButton(*this);
 			swatch->SetEventPolicy(EGREventPolicy::NotifyAncestors);
-			swatch->Panel().SetConstantWidth(ROW_HEIGHT).SetExpandToParentVertically().SetDesc("Swatch");
+			swatch->Panel().SetConstantWidth(ScaleByUIZoom(panel, ROW_HEIGHT)).SetExpandToParentVertically().SetDesc("Swatch");
 
 			// The swatch is drawn by the picker, beneath the button, so the button face is transparent and only its edges show
 			MakeTransparent(swatch->Panel(), EGRSchemeColourSurface::BUTTON);
@@ -55,7 +56,7 @@ namespace GRANON
 			{
 				auto& editor = CreateEditBox(*this, &GetUnsignedFilter(), CHANNEL_CAPACITY, fontId);
 				editor.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically().SetDesc(descs[i]);
-				editor.SetAlignment(alignment, { 4, 0 });
+				editor.SetAlignment(alignment, { ScaleByUIZoom(panel, TEXT_INDENT), 0 });
 				SetUniformColourForAllRenderStates(editor.Panel(), EGRSchemeColourSurface::TEXT, tints[i]);
 				SetUniformColourForAllRenderStates(editor.Panel(), EGRSchemeColourSurface::EDIT_TEXT, tints[i]);
 				channels[i] = &editor;
@@ -237,7 +238,7 @@ namespace GRANON
 		void LayoutBeforeFit() override
 		{
 			// The swatch is square
-			int height = panel.Span().y > 0 ? panel.Span().y : (int) ROW_HEIGHT;
+			int height = panel.Span().y > 0 ? panel.Span().y : ScaleByUIZoom(panel, ROW_HEIGHT);
 			swatch->Panel().SetConstantWidth(height);
 		}
 

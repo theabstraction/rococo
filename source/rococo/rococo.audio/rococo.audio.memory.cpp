@@ -40,7 +40,9 @@ DEFINE_FACTORY_DLL_IALLOCATOR_AS_BLOCK(audioAllocator, 128, Audio)
 
 #include <allocators/rococo.allocators.inl>
 
-DeclareAllocator(TrackingAllocator, AudioModule, g_allocator)
+// Audio allocates from the streaming and loader threads, so a tracking allocator is the wrong default here.
+// The DLL factory above is already a block allocator; DefaultAllocator only records totals, with no per-block map.
+DeclareAllocator(DefaultAllocator, AudioModule, g_allocator)
 Rococo::Memory::AllocatorMonitor<AudioModule> monitor; // When the progam terminates this object is cleared up and triggers the allocator log
 OVERRIDE_MODULE_ALLOCATORS_WITH_FUNCTOR(g_allocator)
 

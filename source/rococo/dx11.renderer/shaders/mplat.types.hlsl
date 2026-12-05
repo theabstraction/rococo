@@ -44,13 +44,15 @@ struct GuiScale
 	float OOSpriteWidth;
 };
 
-// Matches Rococo::Graphics::FluidConstants in rococo.renderer.types.h. Written by Maths::Fluid::GetConstants. Read by gbuffer/g.fluid.ps
+// Matches Rococo::Graphics::FluidConstants in rococo.renderer.types.h. Written by Maths::Fluid::GetConstants. Read by gbuffer/g.fluid.ps and gbuffer/g.fluid.forward.ps
 struct FluidConstants
 {
 	float4 coarseRipples;	// xy scroll in noise cells per second, z noise cells per metre, w slope
 	float4 fineRipples;		// as coarseRipples
 	float4 surface;			// x fresnelPower, y fresnelF0, z gloss, w absorption per metre
 	float4 path;			// x refraction, y the ratio of refractive indices of air and fluid, z the least cosine of a refracted ray, w unused
+	float4 forward;			// The forward pass: x the mip of the reflection, y the refraction offset, z the most refraction offset, w the specular power
+	float4 highlights;		// The forward pass: x the specular strength, yzw unused
 };
 
 struct GlobalState

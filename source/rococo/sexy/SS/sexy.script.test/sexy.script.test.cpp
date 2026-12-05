@@ -25055,6 +25055,117 @@ R"(
 		}
 	}
 
+	void TestMacroTransformsSurviveASecondCompile(IPublicScriptSystem& ss)
+	{
+		UNUSED(ss);
+
+		cstr macroUseCode =
+			"(using Sys.Maths)"
+			"(namespace EntryPoint)"
+			"   (alias Main EntryPoint.Main)"
+			"(function Main -> (Int32 result):"
+			"	(Int32 i = 7)"
+			"	(result = (#square i))"
+			"	(result += (#square result))"
+			")";
+
+		IAllocator& original = Rococo::Memory::GetSexyAllocator();
+
+		auto findSquareInstance = [](auto& self, cr_sex s) -> const ISExpression*
+		{
+			if (s.Type() == EXPRESSION_TYPE_COMPOUND)
+			{
+				if (s.NumberOfElements() > 0 && s.GetElement(0) == "#square")
+				{
+					return &s;
+				}
+
+				for (int i = 0; i < s.NumberOfElements(); ++i)
+				{
+					if (auto* found = self(self, s.GetElement(i)))
+					{
+						return found;
+					}
+				}
+			}
+			return nullptr;
+		};
+
+		auto runTwice = [&](int32& result) -> size_t
+		{
+			MacroLeak::LiveBlockCounter counter(original);
+			Rococo::Memory::SetSexyAllocator(&counter);
+
+			try
+			{
+				ProgramInitParameters pip;
+				pip.MaxProgramBytes = 32768;
+#ifdef _DEBUG
+				pip.useDebugLibs = true;
+#else
+				pip.useDebugLibs = false;
+#endif
+				CScriptSystemProxy ssp(pip, s_logger);
+				auto& ss2 = ssp();
+				Secure(ss2);
+
+				Auto<ISourceCode> sc1 = ss2.SParser().ProxySourceBuffer(MacroLeak::macroCode, -1, Vec2i{ 0,0 }, "TestMacroTransformsSurviveASecondCompile_Macro");
+				Auto<ISParserTree> tree1(ss2.SParser().CreateTree(sc1()));
+
+				Auto<ISourceCode> sc2 = ss2.SParser().ProxySourceBuffer(macroUseCode, -1, Vec2i{ 0,0 }, "TestMacroTransformsSurviveASecondCompile_Main");
+				Auto<ISParserTree> tree2(ss2.SParser().CreateTree(sc2()));
+
+				ss2.AddTree(tree1());
+				ss2.Compile();
+				ss2.AddTree(tree2());
+				ss2.PartialCompile();
+
+				const INamespace* ns = ss2.PublicProgramObject().GetRootNamespace().FindSubspace("EntryPoint");
+				validate(ns != NULL);
+				validate(SetProgramAndEntryPoint(ss2.PublicProgramObject(), *ns, "Main"));
+
+				VM::IVirtualMachine& vm = ss2.PublicProgramObject().VirtualMachine();
+				vm.Push(0);
+				ValidateExecution(vm.Execute(VM::ExecutionFlags(false, true)));
+				result = vm.PopInt32();
+
+				const ISExpression* squareInstance = findSquareInstance(findSquareInstance, tree2().Root());
+				validate(squareInstance != nullptr);
+
+				// BeginPartialCompilation calls Clear(). The #square instance is the same expression,
+				// and must be free to receive a new transform. If stale transforms are left in the container,
+				// this throws "Transform for expression already exists".
+				ss2.BeginPartialCompilation(nullptr);
+				auto& iss = static_cast<IScriptSystem&>(ss2);
+				ISExpressionBuilder* rebuilt = iss.CreateMacroTransform(*squareInstance);
+				validate(rebuilt != nullptr);
+				rebuilt->AddAtomic("i");
+
+				ss2.PublicProgramObject().FreeLeakedObjects();
+			} // the script system, its parse trees and its macro transforms are destroyed here
+			catch (...)
+			{
+				Rococo::Memory::SetSexyAllocator(&original);
+				throw;
+			}
+
+			Rococo::Memory::SetSexyAllocator(&original);
+			return counter.live.size();
+		};
+
+		// The first script system of the process makes some one-off allocations that outlive it, so run a throwaway one first
+		int32 warmUpResult = 0;
+		runTwice(warmUpResult);
+
+		int32 result = 0;
+		size_t liveBlocks = runTwice(result);
+		printf("Second transform after Clear: result %d, blocks still live after script system teardown: %llu\n", result, (unsigned long long) liveBlocks);
+
+		validate(warmUpResult == 49 + 49 * 49);
+		validate(result == 49 + 49 * 49);
+		validate(liveBlocks == 0);
+	}
+
 	void TestMacroTransformsAreFreedWithScriptSystem(IPublicScriptSystem& ss)
 	{
 		UNUSED(ss);
@@ -26391,7 +26502,8 @@ R"(
 	{
 		validate(true);
 
-		// Owns its script system and the allocator that counts live blocks, so keep it first in the order
+		// Own their script systems and the allocator that counts live blocks, so keep them first in the order
+		TEST(TestMacroTransformsSurviveASecondCompile);
 		TEST(TestMacroTransformsAreFreedWithScriptSystem);
 
 		TEST(TestNativeHandle);

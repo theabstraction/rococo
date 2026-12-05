@@ -241,12 +241,42 @@ namespace GRANON
 			isDirty = true;
 		}
 
-		enum { BUTTON_X_PADDING = 10 };
+		// The space either side of a caption at a UI zoom level of 1, and the font of the items
+		int32 itemPadding = 10;
+		GRFontId itemFontId = GRFontId::NONE;
+
+		// The zoom level when the item widgets were last built. The zoom scales the fonts, so the widgets are rebuilt when it changes
+		float builtZoomLevel = 1.0f;
+
+		void SetItemFont(GRFontId fontId) override
+		{
+			if (itemFontId != fontId)
+			{
+				itemFontId = fontId;
+				isDirty = true;
+			}
+		}
+
+		void SetItemPadding(int32 pixelsAtZoom1) override
+		{
+			pixelsAtZoom1 = max(0, pixelsAtZoom1);
+			if (itemPadding != pixelsAtZoom1)
+			{
+				itemPadding = pixelsAtZoom1;
+				isDirty = true;
+			}
+		}
+
+		int32 ButtonXPadding()
+		{
+			return ScaleByUIZoom(panel, itemPadding);
+		}
 
 		Vec2i ShrinkPanelToFitText(IGRWidgetButton& button, Vec2i& lastPos)
 		{
 			Vec2i minimalSpan = button.MinimalSpan();
-			Vec2i newSpan = { minimalSpan.x + 2 * BUTTON_X_PADDING,  minimalSpan.y };
+			int32 xPadding = ButtonXPadding();
+			Vec2i newSpan = { minimalSpan.x + 2 * xPadding,  minimalSpan.y };
 			button.Panel().SetParentOffset({ lastPos.x, -lastPos.y });
 			button.Panel().SetConstantWidth(newSpan.x);
 			button.Panel().SetExpandToParentVertically();
@@ -262,21 +292,29 @@ namespace GRANON
 			if (item.button != nullptr)
 			{
 				auto& button = CreateMenuButton(*this);
+				if (itemFontId != GRFontId::NONE)
+				{
+					button.SetFontId(itemFontId, false);
+				}
 				button.SetTitle(item.button->text.c_str());
 				button.SetMetaData({ item.button->iMetaData, item.button->sMetaData.c_str() }, item.button->isEventHandlerCppOnly);
 				button.SetEventPolicy(EGREventPolicy::NotifyAncestors);
 				button.SetClickCriterion(EGRClickCriterion::OnDownThenUp);
-				button.SetAlignment(alignment, { BUTTON_X_PADDING,0});
+				button.SetAlignment(alignment, { ButtonXPadding(), 0 });
 				return ShrinkPanelToFitText(button, lastPos);
 			}
 			else if (item.branch != nullptr)
 			{
 				auto& button = CreateMenuButton(*this, true);
+				if (itemFontId != GRFontId::NONE)
+				{
+					button.SetFontId(itemFontId, false);
+				}
 				button.SetTitle(item.branch->text.c_str());
 				button.SetMetaData({ item.branch->id.id, "<sub-menu-id>" }, false);
 				button.SetEventPolicy(EGREventPolicy::NotifyAncestors);
 				button.SetClickCriterion(EGRClickCriterion::OnDownThenUp);
-				button.SetAlignment(alignment, { BUTTON_X_PADDING,0 });
+				button.SetAlignment(alignment, { ButtonXPadding(), 0 });
 				return ShrinkPanelToFitText(button, lastPos);
 			}
 			else
@@ -323,8 +361,8 @@ namespace GRANON
 					if (newChildPanel)
 					{
 						newChildPanel->SetConstantHeight(largestMinimalSpan.y);
-						newChildPanel->SetConstantWidth(largestMinimalSpan.x + 2 * BUTTON_X_PADDING);
-						newChildPanel->Resize({ largestMinimalSpan.x + 2 * BUTTON_X_PADDING, largestMinimalSpan.y });
+						newChildPanel->SetConstantWidth(largestMinimalSpan.x + 2 * ButtonXPadding());
+						newChildPanel->Resize({ largestMinimalSpan.x + 2 * ButtonXPadding(), largestMinimalSpan.y });
 						newChildPanel->SetParentOffset(vertPos);
 						vertPos.y += largestMinimalSpan.y;
 					}
@@ -393,8 +431,15 @@ namespace GRANON
 
 		void LayoutBeforeExpand() override
 		{
+			float zoomLevel = panel.Root().Custodian().ZoomLevel();
+			if (zoomLevel != builtZoomLevel)
+			{
+				isDirty = true;
+			}
+
 			if (isDirty)
 			{
+				builtZoomLevel = zoomLevel;
 				ConstructWidgetsFromMenuTree();
 				isDirty = false;
 			}

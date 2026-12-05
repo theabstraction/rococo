@@ -6,6 +6,7 @@
 
 
 #include <rococo.strings.h>
+#include <cmath>
 
 using namespace Rococo::Strings;
 
@@ -1565,6 +1566,17 @@ namespace Rococo::Gui
 		}
 
 		return false;
+	}
+
+	ROCOCO_GUI_RETAINED_API int32 ScaleByUIZoom(IGRPanel& panel, int32 pixelsAtZoom1)
+	{
+		float zoomLevel = panel.Root().Custodian().ZoomLevel();
+		if (!(zoomLevel > 0))
+		{
+			return pixelsAtZoom1;
+		}
+
+		return (int32)std::lround(pixelsAtZoom1 * zoomLevel);
 	}
 
 	ROCOCO_GUI_RETAINED_API IGRPanel* TrySetDeepFocus(IGRPanel& panel)

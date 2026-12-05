@@ -655,7 +655,7 @@ namespace Rococo::Script
 		nf->NativeCallback(nf->e);
 	}
 
-	void AddNativeCallViaTree(REF TMapFQNToNativeCall& nativeCalls, REF IModuleBuilder& module, REF IScriptSystem& ss, IN const INamespace& ns, IN FN_NATIVE_CALL callback, void* context, IN Sex::ISParserTree& tree, IN int nativeCallIndex, cstr sourceFile, int lineNumber, bool checkName, int popBytes, IN const NativeSecurityHandler* security)
+	void AddNativeCallViaTree(REF TMapFQNToNativeCall& nativeCalls, REF IModuleBuilder& module, REF IScriptSystem& ss, IN const INamespace& ns, IN FN_NATIVE_CALL callback, void* context, IN Sex::ISParserTree& tree, IN int nativeCallIndex, cstr sourceFile, int lineNumber, bool checkName, int popBytes, IN const NativeSecurityHandler* security, bool ignoreDuplicateNativeCalls)
 	{
 		cr_sex archetype = tree.Root();
 		AssertCompound(archetype);
@@ -693,6 +693,12 @@ namespace Rococo::Script
 		auto fqn = nativeCalls.find(fullyQualifiedName.Text);
 		if (fqn != nativeCalls.end())
 		{
+			if (ignoreDuplicateNativeCalls)
+			{
+				// BeginPartialCompilation has already registered this call; Clear() keeps nativeCalls and rebinds them into the new namespace tree
+				return;
+			}
+
 			Throw(archetype, "%s: Duplicate native call name: %s. %s line %d", __func__, fullyQualifiedName.Text, sourceFile, lineNumber);
 		}
 
@@ -1319,6 +1325,9 @@ namespace Rococo::Script
 		int nextId;
 
 		TTransformMap mapExpressionToTransform;
+
+		// nativeCalls survives Clear(), so a later BeginPartialCompilation must not try to register the same names again
+		bool nativeCallsDeclared = false;
 
 		bool usesSysIO;
 
@@ -2593,7 +2602,15 @@ namespace Rococo::Script
 
 			symbols.clear();
 
+			// The container owns the transforms. The map only caches them, so clear the container first, then the cache
+			transforms->ClearTransforms();
 			mapExpressionToTransform.clear();
+
+			for (auto i : nativeCalls)
+			{
+				i.second->compiled = false;
+				i.second->declaredSomewhere = false;
+			}
 			
 			scripts->ExceptionLogic().Clear();
 			progObjProxy->GetRootNamespace().Clear();
@@ -2698,6 +2715,8 @@ namespace Rococo::Script
 			}
 
 			InstallNativeCallNamespaces(IN nativeCalls, REF ProgramObject().GetRootNamespace());
+
+			nativeCallsDeclared = true;
 		}
 
 		void PartialCompile(StringBuilder* declarationBuilder) override
@@ -2880,7 +2899,7 @@ namespace Rococo::Script
 				Auto<ISParserTree> tree = SParser().CreateTree(src());
 
 				auto* module = nativeCallTargetModule == nullptr ? &ProgramObject().IntrinsicModule() : nativeCallTargetModule;
-				AddNativeCallViaTree(REF nativeCalls, REF *module, IN *this, IN ns, IN callback, IN context, IN tree(), IN nativeCallIndex, IN sourceFile, IN lineNumber, IN checkName, IN popBytes, IN security);
+				AddNativeCallViaTree(REF nativeCalls, REF *module, IN *this, IN ns, IN callback, IN context, IN tree(), IN nativeCallIndex, IN sourceFile, IN lineNumber, IN checkName, IN popBytes, IN security, nativeCallsDeclared);
 				nativeCallIndex++;
 			}
 			catch (ParseException& e)
