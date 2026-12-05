@@ -244,6 +244,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.null.renderer\null.options.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.null.renderer\null.renderer.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.null.renderer\null.resources.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.null.renderer\null.snapshots.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

@@ -8,6 +8,7 @@
 #include <rococo.types.h>
 #include <rococo.renderer.h>
 #include <rococo.renderer.textures.h>
+#include <rococo.renderer.snapshots.h>
 #include <rococo.null.renderer.h>
 
 namespace Rococo::Graphics::NullRenderer
@@ -29,9 +30,23 @@ namespace Rococo::Graphics::NullRenderer
 	ROCOCO_INTERFACE INullTextureManagerSupervisor : ITextureManager
 	{
 		[[nodiscard]] virtual size_t TextureCount() const = 0;
+
+		// Records a volatile bitmap made from pixels, as the DX11 renderer makes the images of snapshots, and returns it. The same name gives the same bitmap
+		[[nodiscard]] virtual ID_VOLATILE_BITMAP SetVolatileBitmapPixels(cstr name, Vec2i span) = 0;
 	};
 
 	INullTextureManagerSupervisor* CreateNullTextureManager(NullRendererContext& context);
+
+	ROCOCO_INTERFACE IRenderTargetSnapshotsSupervisor : IRenderTargetSnapshots
+	{
+		virtual void Free() = 0;
+	};
+
+	// The span of the test pattern targets of the null renderer's snapshots
+	constexpr Vec2i TEST_PATTERN_SPAN{ 96, 54 };
+
+	// The snapshots of the null renderer, of test pattern targets. See null.snapshots.cpp
+	IRenderTargetSnapshotsSupervisor* CreateNullSnapshots(NullRendererContext& context, INullTextureManagerSupervisor& textures);
 
 	ROCOCO_INTERFACE INullMaterialsSupervisor : IMaterials
 	{

@@ -198,6 +198,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.maths\rococo.mesh.deformers.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.maths\rococo.quad.tree.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.maths\rococo.random.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.maths\rococo.snapshots.decode.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

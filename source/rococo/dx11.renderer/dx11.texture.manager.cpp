@@ -406,9 +406,19 @@ struct VolatileTextureItem
 	int32 lastError = 0;
 };
 
+struct DX11RenderTarget;
+
+// The dynamic render targets that exist, so that render target snapshots can find them by name. The texture manager owns it, and the targets remove themselves from it when freed,
+// unless the texture manager went first, in which case it cleared their pointers to it
+struct DynamicTargetRegistry
+{
+	std::vector<DX11RenderTarget*> targets;
+};
+
 struct DX11RenderTarget : RAL::IRenderTargetSupervisor, RAL::ISysRenderTarget, RAL::ISysShaderView
 {
 	HString name;
+	DynamicTargetRegistry* registry = nullptr;
 	ID3D11RenderTargetView* view = nullptr;
 	ID3D11ShaderResourceView* shaderView = nullptr;
 	ID3D11Texture2D* texture2D = nullptr;
@@ -425,6 +435,12 @@ struct DX11RenderTarget : RAL::IRenderTargetSupervisor, RAL::ISysRenderTarget, R
 
 	~DX11RenderTarget()
 	{
+		if (registry)
+		{
+			auto& targets = registry->targets;
+			targets.erase(std::remove(targets.begin(), targets.end(), this), targets.end());
+		}
+
 		if (view) view->Release();
 		view = nullptr;
 
@@ -571,6 +587,7 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 	std::unordered_map<ID_TEXTURE, IDX11BitmapArray*, ID_TEXTURE> genericTextureArray;
 	AutoFree<IDX11MaterialsSupervisor> materials;
 	TextureBind backBuffer;
+	DynamicTargetRegistry dynamicTargets;
 
 	DX11TextureManager(IO::IInstallation& installation, ID3D11Device& _device, ID3D11DeviceContext& _dc, IDX11SpecialResources& _specialResources):
 		device(_device),
@@ -584,34 +601,114 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 
 	}
 
+	RAL::IRenderTargetSupervisor* RegisterDynamicTarget(RAL::IRenderTargetSupervisor* target)
+	{
+		// The CreateDynamic...Object functions of this file all make a DX11RenderTarget
+		auto* dx11Target = static_cast<DX11RenderTarget*>(target);
+		dx11Target->registry = &dynamicTargets;
+		dynamicTargets.targets.push_back(dx11Target);
+		return target;
+	}
+
+	void ForEachSnapshotSource(Rococo::Function<void(cstr name, ID3D11Texture2D& texture)> onSource) override
+	{
+		for (auto* target : dynamicTargets.targets)
+		{
+			if (target->texture2D)
+			{
+				onSource(target->name.c_str(), *target->texture2D);
+			}
+		}
+
+		for (auto& i : mapNameToTexture)
+		{
+			size_t index = i.second.value - 1;
+			if (index >= textures.size())
+			{
+				continue;
+			}
+
+			auto& t = textures[index];
+			if (t.texture && (t.renderView || t.depthView))
+			{
+				onSource((cstr) i.first, *t.texture);
+			}
+		}
+	}
+
+	ID_VOLATILE_BITMAP SetVolatileBitmapPixels(cstr name, const RGBAb* pixels, Vec2i span) override
+	{
+		if (name == nullptr || name[0] != '#')
+		{
+			Throw(0, "%s: the name must begin with #", __ROCOCO_FUNCTION__);
+		}
+
+		if (pixels == nullptr || span.x <= 0 || span.y <= 0)
+		{
+			Throw(0, "%s(%s): no pixels, or a span of %d x %d", __ROCOCO_FUNCTION__, name, span.x, span.y);
+		}
+
+		D3D11_TEXTURE2D_DESC desc;
+		desc.Width = (UINT)span.x;
+		desc.Height = (UINT)span.y;
+		desc.MipLevels = 1;
+		desc.ArraySize = 1;
+		desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		desc.SampleDesc.Count = 1;
+		desc.SampleDesc.Quality = 0;
+		desc.Usage = D3D11_USAGE_IMMUTABLE;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		desc.CPUAccessFlags = 0;
+		desc.MiscFlags = 0;
+
+		D3D11_SUBRESOURCE_DATA data;
+		data.pSysMem = pixels;
+		data.SysMemPitch = (UINT)(span.x * sizeof(RGBAb));
+		data.SysMemSlicePitch = 0;
+
+		ID3D11Texture2D* tx2D = nullptr;
+		VALIDATEDX11(device.CreateTexture2D(&desc, &data, &tx2D));
+
+		ID_VOLATILE_BITMAP id = CreateVolatileBitmap(name);
+		auto& item = idToVolatileBitmapSpec[id.value];
+		if (item.tx2D)
+		{
+			item.tx2D->Release();
+		}
+
+		item.tx2D = tx2D;
+		item.lastError = 0;
+		return id;
+	}
+
 	RAL::IRenderTargetSupervisor* CreateDynamicRenderTarget(cstr name) override
 	{
-		return CreateDynamicRenderTargetObject(name, *this, device);
+		return RegisterDynamicTarget(CreateDynamicRenderTargetObject(name, *this, device));
 	}
 
 	RAL::IRenderTargetSupervisor* CreateDynamicDepthTarget(cstr name) override
 	{
-		return CreateDynamicDepthTargetObject(name, *this, device);
+		return RegisterDynamicTarget(CreateDynamicDepthTargetObject(name, *this, device));
 	}
 
 	RAL::IRenderTargetSupervisor* CreateDynamicNormalTarget(cstr name) override
 	{
-		return CreateDynamicNormalTargetObject(name, *this, device);
+		return RegisterDynamicTarget(CreateDynamicNormalTargetObject(name, *this, device));
 	}
 
 	RAL::IRenderTargetSupervisor* CreateDynamicVec4Target(cstr name) override
 	{
-		return CreateDynamicVec4TargetObject(name, *this, device);
+		return RegisterDynamicTarget(CreateDynamicVec4TargetObject(name, *this, device));
 	}
 
 	RAL::IRenderTargetSupervisor* CreateDynamicHalfVec4Target(cstr name) override
 	{
-		return CreateDynamicHalfVec4TargetObject(name, *this, device);
+		return RegisterDynamicTarget(CreateDynamicHalfVec4TargetObject(name, *this, device));
 	}
 
 	RAL::IRenderTargetSupervisor* CreateDynamicHalfFloatTarget(cstr name) override
 	{
-		return CreateDynamicHalfFloatTargetObject(name, *this, device);
+		return RegisterDynamicTarget(CreateDynamicHalfFloatTargetObject(name, *this, device));
 	}
 
 	Textures::IMipMappedTextureArraySupervisor* DefineRGBATextureArray(uint32 numberOfElements, uint32 span, TextureArrayCreationFlags flags)
@@ -793,6 +890,12 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 
 	virtual ~DX11TextureManager()
 	{
+		// Targets freed after the texture manager must not touch its registry
+		for (auto* target : dynamicTargets.targets)
+		{
+			target->registry = nullptr;
+		}
+
 		for (auto& t : textures)
 		{
 			if (t.texture) t.texture->Release();

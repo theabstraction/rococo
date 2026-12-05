@@ -17,6 +17,7 @@
 #include <rococo.maths.h>
 #include <rococo.renderer.types.h>
 #include <3D/rococo.mesh.deformers.h>
+#include <rococo.renderer.snapshots.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -1391,6 +1392,167 @@ void TubeTrianglesCapsAndCounts()
 	CHECK(Throws([&defaults, &mat, &bottom, &top, &small]() { Rods::AddTubeTriangles(defaults, mat, bottom, top, small.data(), small.size()); }));
 }
 
+// The render target snapshot decoder, see rococo.renderer.snapshots.h
+
+void SnapshotHalfToFloatDecodesNormalsSubnormalsAndSpecials()
+{
+	using namespace Rococo::Graphics::Snapshots;
+	CHECK(HalfToFloat(0x3C00) == 1.0f);
+	CHECK(HalfToFloat(0xC000) == -2.0f);
+	CHECK(HalfToFloat(0x7BFF) == 65504.0f);
+	CHECK(HalfToFloat(0x3555) > 0.333f && HalfToFloat(0x3555) < 0.334f);
+	CHECK(HalfToFloat(0x0001) == ldexpf(1.0f, -24));
+	CHECK(HalfToFloat(0x8001) == -ldexpf(1.0f, -24));
+	CHECK(HalfToFloat(0x0000) == 0.0f);
+	CHECK(signbit(HalfToFloat(0x8000)));
+	CHECK(isinf(HalfToFloat(0x7C00)) && HalfToFloat(0x7C00) > 0);
+	CHECK(isinf(HalfToFloat(0xFC00)) && HalfToFloat(0xFC00) < 0);
+	CHECK(isnan(HalfToFloat(0x7E00)));
+}
+
+void SnapshotFitSpanKeepsTheAspectAndNeverEnlarges()
+{
+	using namespace Rococo::Graphics::Snapshots;
+	Vec2i a = FitSpan({ 1920, 1080 }, { 256, 256 });
+	CHECK(a.x == 256 && a.y == 144);
+	Vec2i b = FitSpan({ 100, 50 }, { 400, 400 });
+	CHECK(b.x == 100 && b.y == 50);
+	Vec2i c = FitSpan({ 2048, 2048 }, { 320, 180 });
+	CHECK(c.x == 180 && c.y == 180);
+	Vec2i d = FitSpan({ 4000, 1 }, { 100, 100 });
+	CHECK(d.x == 100 && d.y == 1);
+	CHECK(Throws([]() { auto s = FitSpan({ 0, 10 }, { 10, 10 }); UNUSED(s); }));
+	CHECK(Throws([]() { auto s = FitSpan({ 10, 10 }, { 10, -1 }); UNUSED(s); }));
+}
+
+void SnapshotChooseViewSuitsTheFormatAndName()
+{
+	using namespace Rococo::Graphics;
+	using namespace Rococo::Graphics::Snapshots;
+	CHECK(ChooseView(ESnapshotTexelFormat::RGBA8_UNorm, "G.ColourBuffer") == ESnapshotView::Colour);
+	CHECK(ChooseView(ESnapshotTexelFormat::R32_Float, "G.DepthBuffer") == ESnapshotView::Range);
+	CHECK(ChooseView(ESnapshotTexelFormat::RGBA16_SNorm, "G.NormalBuffer") == ESnapshotView::Normal);
+	CHECK(ChooseView(ESnapshotTexelFormat::RGBA16_Float, "G.HDR") == ESnapshotView::HDR);
+	CHECK(ChooseView(ESnapshotTexelFormat::RGBA16_Float, "G.AmbientOcclusion.Blurred") == ESnapshotView::AlphaRange);
+	CHECK(ChooseView(ESnapshotTexelFormat::RGBA32_Float, "G.PositionBuffer") == ESnapshotView::ChannelRange);
+	CHECK(ChooseView(ESnapshotTexelFormat::D24_UNorm_S8_UInt, nullptr) == ESnapshotView::Range);
+	CHECK(BytesPerTexel(ESnapshotTexelFormat::RGBA32_Float) == 16);
+	CHECK(BytesPerTexel(ESnapshotTexelFormat::Unknown) == 0);
+}
+
+void SnapshotDecodeRangeMapsDepthToGreyAndShowsNaNInMagenta()
+{
+	using namespace Rococo::Graphics;
+	using namespace Rococo::Graphics::Snapshots;
+
+	float depth[4] = { 1.0f, 2.0f, nanf(""), 3.0f };
+	SnapshotSource source;
+	source.texels = (const uint8*)depth;
+	source.rowPitch = sizeof depth;
+	source.span = { 4, 1 };
+	source.format = ESnapshotTexelFormat::R32_Float;
+
+	RGBAb out[4];
+	auto result = Decode(source, ESnapshotView::Auto, "G.DepthBuffer", out, { 4, 1 });
+	CHECK(result.view == ESnapshotView::Range);
+	CHECK(result.minValue == 1.0f && result.maxValue == 3.0f);
+	CHECK(result.nonFiniteCount == 1);
+	CHECK(out[0].red == 0 && out[0].green == 0 && out[0].blue == 0 && out[0].alpha == 255);
+	CHECK(out[1].red == 128 && out[1].green == 128);
+	CHECK(out[2].red == 255 && out[2].green == 0 && out[2].blue == 255);
+	CHECK(out[3].red == 255 && out[3].blue == 255 && out[3].green == 255);
+
+	// A flat target has no range, so it shows mid grey rather than dividing by zero
+	float flat[2] = { 5.0f, 5.0f };
+	source.texels = (const uint8*)flat;
+	source.rowPitch = sizeof flat;
+	source.span = { 2, 1 };
+	auto flatResult = Decode(source, ESnapshotView::Range, nullptr, out, { 2, 1 });
+	CHECK(flatResult.minValue == 5.0f && flatResult.maxValue == 5.0f);
+	CHECK(out[0].red == 128 && out[1].red == 128);
+}
+
+void SnapshotDecodeNormalsHDRAndAlphaRange()
+{
+	using namespace Rococo::Graphics;
+	using namespace Rococo::Graphics::Snapshots;
+
+	int16 normal[4] = { 32767, -32767, 0, 32767 };
+	SnapshotSource source;
+	source.texels = (const uint8*)normal;
+	source.rowPitch = sizeof normal;
+	source.span = { 1, 1 };
+	source.format = ESnapshotTexelFormat::RGBA16_SNorm;
+
+	RGBAb out[2];
+	auto n = Decode(source, ESnapshotView::Auto, "G.NormalBuffer", out, { 1, 1 });
+	CHECK(n.view == ESnapshotView::Normal);
+	CHECK(out[0].red == 255 && out[0].green == 0 && out[0].blue == 128);
+
+	// 1.0 tonemaps to 0.5, which gamma corrects to 0.7297, or 186 of 255. 0 stays black
+	uint16 hdr[8] = { 0x3C00, 0x0000, 0x3C00, 0x3C00,   0x0000, 0x0000, 0x0000, 0x0000 };
+	source.texels = (const uint8*)hdr;
+	source.rowPitch = sizeof hdr;
+	source.span = { 2, 1 };
+	source.format = ESnapshotTexelFormat::RGBA16_Float;
+	auto h = Decode(source, ESnapshotView::Auto, "G.HDR", out, { 2, 1 });
+	CHECK(h.view == ESnapshotView::HDR);
+	CHECK(out[0].red == 186 && out[0].green == 0 && out[0].blue == 186);
+	CHECK(out[1].red == 0 && out[1].green == 0 && out[1].blue == 0);
+
+	// The AO targets keep the visibility in the fourth channel: 1 in the first texel, 0 in the second
+	auto a = Decode(source, ESnapshotView::Auto, "G.AmbientOcclusion", out, { 2, 1 });
+	CHECK(a.view == ESnapshotView::AlphaRange);
+	CHECK(a.minValue == 0.0f && a.maxValue == 1.0f);
+	CHECK(out[0].red == 255 && out[1].red == 0);
+}
+
+void SnapshotDecodeSamplesTheNearestTexelAndRespectsThePitch()
+{
+	using namespace Rococo::Graphics;
+	using namespace Rococo::Graphics::Snapshots;
+
+	// Two rows of four BGRA texels, with four bytes of padding at the end of each row. The texel in row y, column x has blue 10x + y
+	uint8 texels[2][20] = {};
+	for (int y = 0; y < 2; y++)
+	{
+		for (int x = 0; x < 4; x++)
+		{
+			texels[y][4 * x + 0] = (uint8)(10 * x + y);
+			texels[y][4 * x + 1] = 7;
+			texels[y][4 * x + 2] = 200;
+			texels[y][4 * x + 3] = 0;
+		}
+		texels[y][16] = 0xEE;
+	}
+
+	SnapshotSource source;
+	source.texels = &texels[0][0];
+	source.rowPitch = 20;
+	source.span = { 4, 2 };
+	source.format = ESnapshotTexelFormat::BGRA8_UNorm;
+
+	// Halving each axis samples columns 1 and 3 of row 1
+	RGBAb out[2];
+	auto result = Decode(source, ESnapshotView::Auto, nullptr, out, { 2, 1 });
+	CHECK(result.view == ESnapshotView::Colour);
+	CHECK(out[0].blue == 11 && out[0].red == 200 && out[0].green == 7 && out[0].alpha == 255);
+	CHECK(out[1].blue == 31);
+
+	uint32 first = Checksum(out, 2);
+	out[1].blue = 32;
+	CHECK(Checksum(out, 2) != first);
+
+	source.rowPitch = 15;
+	CHECK(Throws([&source, &out]() { Decode(source, ESnapshotView::Colour, nullptr, out, { 2, 1 }); }));
+	source.rowPitch = 20;
+	source.format = ESnapshotTexelFormat::Unknown;
+	CHECK(Throws([&source, &out]() { Decode(source, ESnapshotView::Colour, nullptr, out, { 2, 1 }); }));
+	source.format = ESnapshotTexelFormat::BGRA8_UNorm;
+	CHECK(Throws([&source, &out]() { Decode(source, ESnapshotView::Colour, nullptr, out, { 0, 1 }); }));
+	CHECK(Throws([&source, &out]() { Decode(source, (ESnapshotView)99, nullptr, out, { 2, 1 }); }));
+}
+
 #define NAMED_TEST(f) { #f, f }
 
 // Run order: newest tests first
@@ -1398,6 +1560,12 @@ static const NamedTest s_tests[] =
 {
 	NAMED_TEST(TubeSideNormalsAreOutwardUnitFrustumNormals),
 	NAMED_TEST(TubeTrianglesCapsAndCounts),
+	NAMED_TEST(SnapshotHalfToFloatDecodesNormalsSubnormalsAndSpecials),
+	NAMED_TEST(SnapshotFitSpanKeepsTheAspectAndNeverEnlarges),
+	NAMED_TEST(SnapshotChooseViewSuitsTheFormatAndName),
+	NAMED_TEST(SnapshotDecodeRangeMapsDepthToGreyAndShowsNaNInMagenta),
+	NAMED_TEST(SnapshotDecodeNormalsHDRAndAlphaRange),
+	NAMED_TEST(SnapshotDecodeSamplesTheNearestTexelAndRespectsThePitch),
 	NAMED_TEST(BendFollowsTheArcAndKeepsLengths),
 	NAMED_TEST(BendTakesTheNormalsWithTheSurface),
 	NAMED_TEST(TaperScalesAcrossTheAxis),

@@ -6,6 +6,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.null.renderer\null.options.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.null.renderer\null.renderer.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.null.renderer\null.resources.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.null.renderer\null.snapshots.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\source\rococo\rococo.null.renderer\null.renderer.internal.h" />

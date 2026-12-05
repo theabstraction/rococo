@@ -47,6 +47,7 @@ namespace Rococo::RAL
 
 namespace Rococo::Graphics
 {
+	DECLARE_ROCOCO_INTERFACE IRenderTargetSnapshots;
 	enum class TextureFormat : uint32;
 
 	namespace Textures
@@ -554,6 +555,9 @@ namespace Rococo::Graphics
 		virtual bool IsFullscreen() = 0;
 		virtual void SwitchToFullscreen() = 0;
 		virtual void RegisterSubsystem(ISubsystemMonitor& monitor, ID_SUBSYSTEM platformId) = 0;
+
+		// Copies render targets, such as the G-buffer, shadow map and bloom chain, into images that a debugger can show. See rococo.renderer.snapshots.h
+		[[nodiscard]] virtual IRenderTargetSnapshots& Snapshots() = 0;
 	};
 
 	struct GlyphCallbackArgs

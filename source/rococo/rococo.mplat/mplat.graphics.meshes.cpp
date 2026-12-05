@@ -4,6 +4,7 @@
 #include <rococo.io.h>
 #include <rococo.dolls.h>
 #include <3D/rococo.mesh.deformers.h>
+#include <RAL/RAL.h>
 #include <vector>
 #include <algorithm>
 
@@ -212,15 +213,24 @@ namespace
 
 		  std::sort(names.begin(), names.end());
 
+		  // The mesh builder makes triangle lists, so a mesh has a third as many triangles as vertices
+		  uint64 totalTriangles = 0;
+
 		  for(auto& m: names)
 		  {
 			  char desc[256];
 			  renderer.Meshes().GetMeshDesc(desc, m.item.second->id);
 
+			  uint32 triangles = renderer.Meshes().GetBuffer(m.item.second->id).numberOfVertices / 3;
+			  totalTriangles += triangles;
+
 		//	  auto& b = m.item.second->bounds;
-			  visitor.ShowSelectableString("overlay.select.mesh", (cstr) m.item.first, "%5llu %s", m.item.second->id.value, desc);
+			  visitor.ShowSelectableString("overlay.select.mesh", (cstr) m.item.first, "%5llu %7u triangles %s", m.item.second->id.value, triangles, desc);
 		//	  visitor.ShowString(" -> bounds", "(%f, %f, %f) to (%f, %f, %f)", b.minXYZ.x, b.minXYZ.y, b.minXYZ.z, b.maxXYZ.x, b.maxXYZ.y, b.maxXYZ.z);
 		  }
+
+		  visitor.ShowDecimal("Mesh builder meshes", (int64) names.size());
+		  visitor.ShowDecimal("Mesh builder triangles", totalTriangles);
 
 		  names.clear();
 	  }

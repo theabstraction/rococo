@@ -68,6 +68,7 @@ namespace
 		AutoFree<INullShadersSupervisor> shaders;
 		AutoFree<INullMeshesSupervisor> meshes;
 		AutoFree<INullGuiSupervisor> gui;
+		AutoFree<IRenderTargetSnapshotsSupervisor> snapshots;
 
 		Windows::IWindow* window = nullptr;
 		Vec2i screenSpan{ 1, 1 };
@@ -103,6 +104,7 @@ namespace
 			shaders = CreateNullShaders(context);
 			meshes = CreateNullMeshes(context);
 			gui = CreateNullGui(context, *this, *textures, *materials);
+			snapshots = CreateNullSnapshots(context, *textures);
 		}
 
 		void Free() override
@@ -445,6 +447,11 @@ namespace
 			visitor.ShowDecimal("Draw calls", counters.drawCalls);
 			visitor.ShowDecimal("Live meshes", counters.meshesLive);
 			visitor.ShowDecimal("Textures created", counters.texturesCreated);
+		}
+
+		IRenderTargetSnapshots& Snapshots() override
+		{
+			return *snapshots;
 		}
 
 		bool IsFullscreen() override { return isFullscreen; }

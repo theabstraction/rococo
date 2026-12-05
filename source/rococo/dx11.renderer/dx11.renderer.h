@@ -22,6 +22,7 @@
 #include "rococo.functional.h"
 #include "rococo.dds.h"
 #include <rococo.renderer.textures.h>
+#include <rococo.renderer.snapshots.h>
 #include <RAL/RAL.h>
 
 namespace Rococo::RAL
@@ -215,9 +216,23 @@ namespace Rococo::DX11
 		[[nodiscard]] virtual IDX11Materials& Materials() = 0;
 		[[nodiscard]] virtual IDX11CubeTextures& DX11CubeTextures() = 0;
 		[[nodiscard]] virtual ID3D11Texture2D* GetVolatileBitmap(ID_VOLATILE_BITMAP id) = 0;
+
+		// Calls back with the name and texture of each render and depth target that has a texture: the dynamic targets, such as those of the G-buffer, and the named targets, such as the shadow map. The textures are valid during the callback only
+		virtual void ForEachSnapshotSource(Rococo::Function<void(cstr name, ID3D11Texture2D& texture)> onSource) = 0;
+
+		// Makes a texture of the 8 bit colour pixels the image of the volatile bitmap with the given name, replacing any image it had, and returns the bitmap. Begin the name with #, so that it is not taken for a file
+		virtual ID_VOLATILE_BITMAP SetVolatileBitmapPixels(cstr name, const RGBAb* pixels, Vec2i span) = 0;
 	};
 
 	IDX11TextureManager* CreateTextureManager(IO::IInstallation& installation, ID3D11Device& device, ID3D11DeviceContext& dc, IDX11SpecialResources& specialResources);
+
+	ROCOCO_INTERFACE IDX11SnapshotsSupervisor : Rococo::Graphics::IRenderTargetSnapshots
+	{
+		virtual void Free() = 0;
+	};
+
+	// The render target snapshots of the DX11 renderer, see dx11.snapshots.cpp
+	IDX11SnapshotsSupervisor* CreateSnapshots(ID3D11Device& device, ID3D11DeviceContext& dc, IDX11TextureManager& textures);
 
 	ROCOCO_INTERFACE IDX11Meshes: public Rococo::Graphics::IMeshes
 	{

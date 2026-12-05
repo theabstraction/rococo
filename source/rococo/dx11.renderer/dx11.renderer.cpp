@@ -93,6 +93,9 @@ private:
 	// The GPU particle system, see dx11.gpu.particles.cpp
 	AutoFree<IDX11GPUParticles> gpuParticles;
 
+	// Copies render targets into images for debuggers, see dx11.snapshots.cpp
+	AutoFree<IDX11SnapshotsSupervisor> snapshots;
+
 	size_t EnumerateScreenModes(Rococo::Function<void(const ScreenMode&)> onMode) override
 	{
 		AutoRelease<IDXGIOutput> output = currentWindowBacking->GetOutput();
@@ -406,6 +409,7 @@ public:
 
 		pipeline = CreateDX11Pipeline(bundle);
 		gpuParticles = CreateGPUParticles(device, dc, installation);
+		snapshots = CreateSnapshots(device, dc, *textureManager);
 		lastTick = Time::TickCount();
 	}
 
@@ -917,6 +921,11 @@ public:
 	{
 		auto rendererId = monitor.Register(*this, platformId);
 		pipeline->RegisterSubsystem(monitor, rendererId);
+	}
+
+	IRenderTargetSnapshots& Snapshots() override
+	{
+		return *snapshots;
 	}
 
 	[[nodiscard]] cstr SubsystemName() const override

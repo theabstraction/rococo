@@ -323,6 +323,23 @@ namespace
 			return textures.size() + cubes.size() + volatileBitmaps.size();
 		}
 
+		ID_VOLATILE_BITMAP SetVolatileBitmapPixels(cstr name, Vec2i span) override
+		{
+			for (size_t i = 0; i < volatileBitmaps.size(); i++)
+			{
+				if (Eq(volatileBitmaps[i].name.c_str(), name))
+				{
+					volatileBitmaps[i].span = span;
+					return ID_VOLATILE_BITMAP(i);
+				}
+			}
+
+			volatileBitmaps.push_back(TextureRecord{ name, span, TextureFormat::F_RGBA_32_BIT, ETextureKind::VolatileBitmap });
+			context.counters.texturesCreated++;
+			context.log.Log("volatile bitmap '%s' from pixels, %d x %d", name, span.x, span.y);
+			return ID_VOLATILE_BITMAP(volatileBitmaps.size() - 1);
+		}
+
 		bool TryGetTextureDesc(TextureDesc& desc, ID_TEXTURE id) const override
 		{
 			auto* t = FindRecord(id);
