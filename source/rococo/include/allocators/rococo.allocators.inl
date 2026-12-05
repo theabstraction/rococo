@@ -160,12 +160,13 @@ namespace Rococo::Memory
 
 		void* ModuleAllocate(std::size_t nBytes)
 		{
-			stats.totalAllocationSize += nBytes;
-			stats.totalAllocations++;
-
 			auto* data = allocatorFunctions.Allocate(nBytes);
 
+			// Modules allocate from any thread, so the metrics are only updated under the lock
 			OS::Lock lock(criticalSection);
+
+			stats.totalAllocationSize += nBytes;
+			stats.totalAllocations++;
 
 #ifdef _DEBUG
 			memset(data, 0xCD, nBytes);
@@ -189,9 +190,9 @@ namespace Rococo::Memory
 
 		void ModuleFree(void* buffer)
 		{
-			stats.totalFrees++;
-
 			OS::Lock lock(criticalSection);
+
+			stats.totalFrees++;
 
 			if (buffer)
 			{
