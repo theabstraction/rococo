@@ -250,6 +250,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.colour-picker.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.control-prompt.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.division.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.edge-dragger.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.editbox.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.float-range.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.foreign-host.cpp" />

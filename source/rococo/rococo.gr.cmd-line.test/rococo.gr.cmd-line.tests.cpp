@@ -1959,6 +1959,117 @@ void TestForeignHostRoutesInput(IGRSystem& gr, IGRInputDriver& driver)
 	ExpectInt(content.destroyed, 1, "Deleting the host tells the content");
 }
 
+// A compact colour picker is only as wide as its swatch and four boxes that each fit three digits, with the gaps, and is left aligned in a parent that is wider.
+// A picker that is not compact expands to the width of its parent
+void TestColourPickerCompact(IGRSystem& gr, IGRInputDriver& driver)
+{
+	auto& holder = AddWidgetHolder(gr, "CompactColourPicker");
+	auto& picker = CreateColourPicker(holder.Widget());
+	ExpectTrue(!picker.IsCompact(), "A colour picker is not compact by default");
+	driver.WaitFrames(2);
+	ExpectInt(Width(picker.Panel().AbsRect()), 400, "The picker expands to its parent");
+
+	picker.SetCompact(true);
+	ExpectTrue(picker.IsCompact(), "The picker is compact after SetCompact");
+	driver.WaitFrames(2);
+
+	int32 digits = gr.Fonts().EvaluateMinimalSpan(GRFontId::NONE, to_fstring("255"), Vec2i{ 0, 0 }).x;
+	int32 channelWidth = digits + 2 * 4 + 2;
+	int32 height = Height(picker.Panel().AbsRect());
+	ExpectInt(height, 24, "The picker's height");
+
+	for (int32 i = 0; i < 4; i++)
+	{
+		ExpectInt(Width(picker.ChannelEditor(i)->Panel().AbsRect()), channelWidth, "A channel box fits three digits and its indent");
+	}
+
+	ExpectInt(Width(picker.Swatch().Panel().AbsRect()), height, "The swatch is square");
+	ExpectInt(Width(picker.Panel().AbsRect()), height + 4 * channelWidth + 4 * 2, "The compact picker is its parts and the gaps between them");
+	ExpectInt(picker.CompactWidth(height), Width(picker.Panel().AbsRect()), "The picker reports the width it is when compact");
+	ExpectInt(picker.Panel().AbsRect().left, holder.Panel().AbsRect().left, "The compact picker is left aligned");
+	ExpectTrue(Width(picker.Panel().AbsRect()) < 400, "The compact picker leaves room in a wide parent");
+
+	picker.SetCompact(false);
+	driver.WaitFrames(2);
+	ExpectInt(Width(picker.Panel().AbsRect()), 400, "The picker expands again when it is no longer compact");
+}
+
+struct RecordingEdgeEvents : IGREdgeDraggerEvents
+{
+	int32 begins = 0;
+	int32 moves = 0;
+	int32 ends = 0;
+	int32 lastDelta = 0;
+
+	void OnEdgeDragged(IGRWidgetEdgeDragger&, EGREdgeDragPhase phase, int32 deltaX) override
+	{
+		switch (phase)
+		{
+		case EGREdgeDragPhase::Begin: begins++; break;
+		case EGREdgeDragPhase::Move: moves++; break;
+		case EGREdgeDragPhase::End: ends++; break;
+		}
+
+		lastDelta = deltaX;
+	}
+};
+
+// The edge dragger tells its handler of a drag live, with the distance moved since the button went down, captures the cursor so the button up still reaches it outside its strip,
+// and ignores clicks that are not on it
+void TestEdgeDragger(IGRSystem& gr, IGRInputDriver& driver)
+{
+	auto& client = PrepTestFrame(gr, "EdgeDragger");
+	client.Panel().SetLayoutDirection(ELayoutDirection::None);
+
+	auto& panel = CreateDivision(client.Widget());
+	panel.Panel().SetConstantSpan({ 300, 200 }).SetParentOffset({ 200, 0 }).SetDesc("Panel");
+
+	auto& edge = CreateEdgeDragger(client.Widget());
+	edge.Panel().SetConstantSpan({ 6, 200 }).SetParentOffset({ 194, 0 }).SetDesc("Edge");
+
+	RecordingEdgeEvents events;
+	edge.SetEventHandler(&events);
+
+	driver.WaitFrames(2);
+	ExpectRect(edge.Panel(), { 194, 0, 200, 200 }, "The edge strip");
+	ExpectTrue(!edge.IsDragging(), "The edge is not being dragged to begin with");
+
+	// A click on the panel is not on the strip
+	driver.Click({ 300, 100 });
+	ExpectInt(events.begins, 0, "A click on the panel does not begin a drag");
+
+	driver.MoveTo({ 197, 100 });
+	driver.ButtonDown(EGRMouseButton::Left);
+	ExpectInt(events.begins, 1, "The button down on the strip begins a drag");
+	ExpectTrue(edge.IsDragging(), "The edge is being dragged");
+	ExpectInt(events.lastDelta, 0, "The drag begins with a delta of 0");
+
+	driver.MoveTo({ 150, 100 });
+	ExpectInt(events.moves, 1, "A move gives one event");
+	ExpectInt(events.lastDelta, -47, "The delta is the distance moved since the button went down");
+
+	// The cursor is far from the strip now, and the moves still reach it
+	driver.MoveTo({ 20, 100 });
+	ExpectInt(events.lastDelta, -177, "The moves reach the captured strip when the cursor is far from it");
+	ExpectInt(events.ends, 0, "The drag has not ended");
+
+	driver.ButtonUp(EGRMouseButton::Left);
+	ExpectInt(events.ends, 1, "The button up ends the drag, though the cursor is not over the strip");
+	ExpectInt(events.lastDelta, -177, "The final delta");
+	ExpectTrue(!edge.IsDragging(), "The edge is not being dragged after the button up");
+
+	int32 movesBefore = events.moves;
+	driver.MoveTo({ 100, 100 });
+	ExpectInt(events.moves, movesBefore, "Moves after the drag are not reported");
+
+	// A handler that is removed hears nothing
+	edge.SetEventHandler(nullptr);
+	driver.MoveTo({ 197, 100 });
+	driver.ButtonDown(EGRMouseButton::Left);
+	driver.ButtonUp(EGRMouseButton::Left);
+	ExpectInt(events.begins, 1, "A removed handler is not told");
+}
+
 void RunTests()
 {
 	// Tests for the property widgets and the edit box features they need, registered first
@@ -1967,6 +2078,8 @@ void RunTests()
 	RunInputTest("TestEditBoxValidator", TestEditBoxValidator);
 	RunLayoutTest("TestEditBoxHexView", TestEditBoxHexView);
 	RunInputTest("TestColourPicker", TestColourPicker);
+	RunInputTest("TestColourPickerCompact", TestColourPickerCompact);
+	RunInputTest("TestEdgeDragger", TestEdgeDragger);
 	RunInputTest("TestPathField", TestPathField);
 	RunInputTest("TestMaterialPicker", TestMaterialPicker);
 	RunInputTest("TestFloatRange", TestFloatRange);

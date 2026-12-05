@@ -1446,6 +1446,45 @@ namespace Rococo::Gui
 		virtual IEventImpressario<int>& EvOnSplitSizeChanged() = 0;
 	};
 
+	enum class EGREdgeDragPhase
+	{
+		// The left button went down on the edge dragger, which now has the cursor captured. The delta is 0
+		Begin,
+
+		// The cursor moved while the button is held. The delta is the distance the cursor has moved right of where it was at Begin, negative when it is to the left
+		Move,
+
+		// The button went up, or the drag was lost. The delta is the final one
+		End
+	};
+
+	DECLARE_ROCOCO_INTERFACE IGRWidgetEdgeDragger;
+
+	ROCOCO_INTERFACE IGREdgeDraggerEvents
+	{
+		// Called live, on every cursor move of a drag. The owner resizes whatever has the edge, so its layout follows the cursor
+		virtual void OnEdgeDragged(IGRWidgetEdgeDragger& dragger, EGREdgeDragPhase phase, int32 deltaX) = 0;
+	};
+
+	// A vertical strip that is dragged left and right to move the edge of a neighbouring panel that is docked to the right or the left of a larger area, such as a property panel over a map.
+	// It does what IGRWidgetSplitter's dragger does, with the same cursor icon, colour surfaces (SPLITTER_BACKGROUND and SPLITTER_EDGE) and cursor capture, but it does not lay out two panes
+	// that fill their parent. The splitter divides its parent in two and moves the divider within it, so it cannot widen a panel that has a fixed right edge, and
+	// a splitter big enough to cover the room the panel might grow into would take the clicks of whatever lies beneath. The strip is as large as its panel says, and the owner moves it
+	ROCOCO_INTERFACE IGRWidgetEdgeDragger : IGRBase
+	{
+		ROCOCO_GUI_RETAINED_API static cstr InterfaceId();
+		[[nodiscard]] virtual IGRPanel& Panel() = 0;
+		[[nodiscard]] virtual IGRWidget& Widget() = 0;
+
+		// The handler must remain valid while it is set. Null removes it
+		virtual IGRWidgetEdgeDragger& SetEventHandler(IGREdgeDraggerEvents* eventHandler) = 0;
+
+		[[nodiscard]] virtual bool IsDragging() const = 0;
+	};
+
+	// Creates an edge dragger. The owner gives its panel the span and offset, and draws it after, so over, what it divides
+	ROCOCO_GUI_RETAINED_API IGRWidgetEdgeDragger& CreateEdgeDragger(IGRWidget& parent);
+
 	struct IGRWidgetCollapser;
 
 	ROCOCO_INTERFACE IGRWidgetCollapserEvents
@@ -2081,9 +2120,17 @@ namespace Rococo::Gui
 
 		// The editor for a channel: 0 red, 1 green, 2 blue, 3 alpha. Returns nullptr for any other index
 		[[nodiscard]] virtual IGRWidgetEditBox* ChannelEditor(int32 channel) = 0;
+
+		// A compact picker is as wide as its swatch and four boxes that each fit a three digit value in the font at the UI zoom level, with their paddings, instead of expanding to the width of its parent.
+		// The parts are left aligned, and the rest of the parent is left empty. Not compact by default. Declared last, so the vtable slots of the earlier methods do not move
+		virtual IGRWidgetColourPicker& SetCompact(bool isCompact) = 0;
+		[[nodiscard]] virtual bool IsCompact() const = 0;
+
+		// The width a compact picker is when it is the given number of pixels high, which is also the width of its swatch: the swatch, four boxes, and the gaps between the parts, at the current UI zoom level
+		[[nodiscard]] virtual int32 CompactWidth(int32 height) = 0;
 	};
 
-	// Creates a colour picker, which expands to the width of its parent, 24 pixels high. Set a colour dialog and an event handler to make use of it
+	// Creates a colour picker, which expands to the width of its parent unless it is made compact, 24 pixels high at a UI zoom level of 1. Set a colour dialog and an event handler to make use of it
 	ROCOCO_GUI_RETAINED_API IGRWidgetColourPicker& CreateColourPicker(IGRWidget& parent, GRFontId fontId = GRFontId::NONE);
 
 	DECLARE_ROCOCO_INTERFACE IGRWidgetPathField;

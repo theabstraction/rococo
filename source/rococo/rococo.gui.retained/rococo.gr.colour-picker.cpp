@@ -23,6 +23,13 @@ namespace GRANON
 		IGRColourPickerEvents* eventHandler = nullptr;
 		RGBAb colour{ 0, 0, 0, 255 };
 
+		// A compact picker is only as wide as its parts need. The width of a channel box is cached with the font and zoom level it was measured at, as measuring is not free
+		bool isCompact = false;
+		GRFontId channelFontId = GRFontId::NONE;
+		float measuredZoom = 0;
+		GRFontId measuredFontId = GRFontId::NONE;
+		int32 compactChannelWidth = 0;
+
 		GRColourPicker(IGRPanel& _panel) : panel(_panel)
 		{
 			panel.SetLayoutDirection(ELayoutDirection::LeftToRight);
@@ -37,6 +44,7 @@ namespace GRANON
 
 		void PostConstruct(GRFontId fontId)
 		{
+			channelFontId = fontId;
 			swatch = &CreateButton(*this);
 			swatch->SetEventPolicy(EGREventPolicy::NotifyAncestors);
 			swatch->Panel().SetConstantWidth(ScaleByUIZoom(panel, ROW_HEIGHT)).SetExpandToParentVertically().SetDesc("Swatch");
@@ -185,11 +193,53 @@ namespace GRANON
 
 		IGRWidgetColourPicker& SetFont(GRFontId fontId) override
 		{
+			channelFontId = fontId;
 			for (auto* editor : channels)
 			{
 				editor->SetFont(fontId);
 			}
 			return *this;
+		}
+
+		IGRWidgetColourPicker& SetCompact(bool _isCompact) override
+		{
+			isCompact = _isCompact;
+
+			if (!isCompact)
+			{
+				panel.SetExpandToParentHorizontally();
+				for (auto* editor : channels)
+				{
+					editor->Panel().SetExpandToParentHorizontally();
+				}
+			}
+
+			return *this;
+		}
+
+		bool IsCompact() const override
+		{
+			return isCompact;
+		}
+
+		int32 CompactWidth(int32 height) override
+		{
+			return height + 4 * CompactChannelWidth() + 4 * ScaleByUIZoom(panel, CHILD_PADDING);
+		}
+
+		// The width of a box that holds the largest channel value, 255, and its indent either side and room for the caret
+		int32 CompactChannelWidth()
+		{
+			float zoom = panel.Root().Custodian().ZoomLevel();
+			if (compactChannelWidth == 0 || zoom != measuredZoom || channelFontId != measuredFontId)
+			{
+				int32 digitsWidth = panel.Root().GR().Fonts().EvaluateMinimalSpan(channelFontId, to_fstring("255"), Vec2i{ 0, 0 }).x;
+				compactChannelWidth = digitsWidth + 2 * ScaleByUIZoom(panel, TEXT_INDENT) + ScaleByUIZoom(panel, CHILD_PADDING);
+				measuredZoom = zoom;
+				measuredFontId = channelFontId;
+			}
+
+			return compactChannelWidth;
 		}
 
 		bool OpenColourDialog() override
@@ -240,6 +290,18 @@ namespace GRANON
 			// The swatch is square
 			int height = panel.Span().y > 0 ? panel.Span().y : ScaleByUIZoom(panel, ROW_HEIGHT);
 			swatch->Panel().SetConstantWidth(height);
+
+			if (isCompact)
+			{
+				int32 channelWidth = CompactChannelWidth();
+				for (auto* editor : channels)
+				{
+					editor->Panel().SetConstantWidth(channelWidth);
+				}
+
+				// The swatch, the four boxes and the four gaps between the five parts
+				panel.SetConstantWidth(CompactWidth(height));
+			}
 		}
 
 		void LayoutBeforeExpand() override
@@ -366,6 +428,7 @@ namespace GRANON
 			sb << ", rgba " << (int32)colour.red << " " << (int32)colour.green << " " << (int32)colour.blue << " " << (int32)colour.alpha;
 			sb << ", dlg " << (dialog ? "1" : "0");
 			sb << ", evh " << (eventHandler ? "1" : "0");
+			sb << ", compact " << (isCompact ? "1" : "0");
 		}
 
 		cstr GetImplementationTypeName() const override
