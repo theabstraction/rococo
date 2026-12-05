@@ -2689,14 +2689,15 @@ namespace Rococo
 					return nullptr;
 				}
 
+				// The decimal parser takes the optional sign itself, so pass the whole token. Skipping two characters is only right for the 0x hex prefix
 				int32 value32;
-				if (TryParseDecimal(OUT value32, value + 2) == PARSERESULT_GOOD)
+				if (TryParseDecimal(OUT value32, value) == PARSERESULT_GOOD)
 				{
 					return &ce.Object.Common().TypeInt32();
 				}
 
 				int64 value64;
-				if (TryParseDecimal(OUT value64, value + 2) == PARSERESULT_GOOD)
+				if (TryParseDecimal(OUT value64, value) == PARSERESULT_GOOD)
 				{
 					return &ce.Object.Common().TypeInt64();
 				}
