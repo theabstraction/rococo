@@ -32,6 +32,8 @@ namespace Rococo::Graphics
 	struct FogSettings;
 	struct AntiAliasingSettings;
 	struct ShadowSettings;
+	struct ReflectionCubeSettings;
+	struct IReflectionSource;
 	enum class ENVIRONMENTAL_MAP_TYPE;
 
 	namespace Samplers
@@ -122,6 +124,13 @@ namespace Rococo::RAL
 		virtual void SetShadows(const Rococo::Graphics::ShadowSettings& settings) = 0;
 		[[nodiscard]] virtual Rococo::Graphics::ShadowSettings GetShadows() const = 0;
 
+		// Sets the dynamic reflection cube. Out of range values are clamped. See ReflectionCubeSettings in rococo.renderer.types.h
+		virtual void SetReflectionCube(const Rococo::Graphics::ReflectionCubeSettings& settings) = 0;
+		[[nodiscard]] virtual Rococo::Graphics::ReflectionCubeSettings GetReflectionCube() const = 0;
+
+		// Sets the app object that places the reflection cube and draws its faces, or null for none. See IRenderer::SetReflectionSource
+		virtual void SetReflectionSource(Rococo::Graphics::IReflectionSource* source) = 0;
+
 		virtual Rococo::Graphics::IGui3D& Gui3D() = 0;
 		virtual Rococo::Graphics::IParticles& Particles() = 0;
 	};
@@ -208,6 +217,9 @@ namespace Rococo::RAL
 
 		// The G-buffer of the last Render3DObjects (colour, linear depth, normal and position), which layers drawn after it read, as the GPU particles do. Null if the renderer has none
 		[[nodiscard]] virtual IGBuffers* GetSceneGBuffers() = 0;
+
+		// Sets the cube that the final pass reflects in place of the sky box's cube, which the sky box still shows, or an invalid id for the sky box's cube. See the reflection cube of RAL.pipeline.cpp
+		virtual void SetReflectionMap(Rococo::ID_CUBE_TEXTURE cubeId) = 0;
 	};
 
 	ROCOCO_INTERFACE IRAL_3D_Object_RendererSupervisor: IRAL_3D_Object_Renderer
@@ -216,6 +228,10 @@ namespace Rococo::RAL
 	};
 
 	RAL_PIPELINE_API IRAL_3D_Object_RendererSupervisor* CreateRAL_3D_Object_G_Buffer_Renderer(IRAL& ral, IRenderStates& renderStates, IRenderPhases& phases, IPipeline& pipeline);
+
+	// The G-buffer renderer of the faces of the reflection cube. It renders no shadow map, ambient occlusion, fog, bloom or anti-aliasing, and its final pass writes the lit colour, unexposed, straight into
+	// the output render target, which for the reflection cube is a face of four 16 bit floats. So what a face holds is what the main view's HDR target holds before its exposure and tonemap
+	RAL_PIPELINE_API IRAL_3D_Object_RendererSupervisor* CreateRAL_3D_Object_Reflection_Renderer(IRAL& ral, IRenderStates& renderStates, IRenderPhases& phases, IPipeline& pipeline);
 
 	ROCOCO_INTERFACE IRAL_BoneStateBuffer
 	{

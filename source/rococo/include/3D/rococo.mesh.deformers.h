@@ -13,6 +13,8 @@
 namespace Rococo::Graphics
 {
 	struct ObjectVertex;
+	struct VertexTriangle;
+	struct MaterialVertexData;
 }
 
 namespace Rococo::Graphics::Deformers
@@ -44,4 +46,31 @@ namespace Rococo::Graphics::Deformers
 	// Applies an affine transform to triangles (nVertices must be a multiple of 3). Normals go by the inverse transpose of the 3x3 part.
 	// A transform with a negative determinant mirrors the mesh, so the second and third vertices of each triangle are swapped to keep the winding. Throws if the 3x3 part is singular
 	void TransformTriangles(ObjectVertex* vertices, size_t nVertices, cr_m4x4 transform);
+}
+
+// Rod geometry: pure functions behind IRodTesselator primitives, unit tested in rococo.util.test
+namespace Rococo::Graphics::Rods
+{
+	// A tube (a cone frustum) along local z from 0 to length, bottomRadius at z = 0 and topRadius at z = length, with nDivs sides, and optional discs closing each end
+	struct TubeSpec
+	{
+		float length;
+		float bottomRadius;
+		float topRadius;
+		int32 nDivs;
+		bool bottomCap;
+		bool topCap;
+		float uvScale;
+	};
+
+	// The outward unit normal of the side of the frustum at angle theta about z: (cos, sin, (bottomRadius - topRadius) / length), normalized.
+	// For a zero length the side is flat and faces up (bottom wider) or down; for equal radii it is radial
+	[[nodiscard]] Vec3 FrustumSideNormal(float sinTheta, float cosTheta, float length, float bottomRadius, float topRadius);
+
+	// The triangles AddTubeTriangles writes: 2 per side, plus nDivs for each cap. Throws if nDivs < 3
+	[[nodiscard]] size_t TubeTriangleCount(const TubeSpec& spec);
+
+	// Writes the tube's triangles to out (capacity at least TubeTriangleCount), in this order: the bottom disc (if any) at bottomOrigin, the sides at bottomOrigin, the top disc (if any) at topOrigin.
+	// Every vertex has the material mat. Returns the number written. Throws if nDivs < 3 or the capacity is too small
+	size_t AddTubeTriangles(const TubeSpec& spec, const MaterialVertexData& mat, cr_vec3 bottomOrigin, cr_vec3 topOrigin, VertexTriangle* out, size_t capacity);
 }

@@ -1,6 +1,7 @@
 #include <rococo.mplat.h>
 #include <vector>
 #include <rococo.rings.inl>
+#include <3D/rococo.mesh.deformers.h>
 
 using namespace Rococo;
 using namespace Rococo::Graphics;
@@ -32,6 +33,8 @@ namespace ANON
 		std::vector<ObjectVertex> tempBuffer2;
 
 		bool smoothNormals = true;
+		bool tubeBottomCap = true; // AddTube closes the bottom of each tube with a disc unless SetTubeCaps turns it off. The tesselator is shared by scripts, so Clear turns both back on
+		bool tubeTopCap = true;
 		MaterialVertexData top { RGBAb(255, 255, 255), TextureSliceId(0), TextureSliceId(0), 0 };
 		MaterialVertexData middle { RGBAb(128, 128, 128), TextureSliceId(0), TextureSliceId(0), 0.1f };
 		MaterialVertexData bottom{ RGBAb(0, 0, 0), TextureSliceId(0), TextureSliceId(0), 0.2f };
@@ -950,52 +953,6 @@ namespace ANON
 			origin += direction * outerRadius;
 		}
 
-		void AddDisc(Metres radius, int32 nDivs, cr_vec3 normal)
-		{
-			float dTheta = Degrees{ 360.0f / nDivs };
-			float theta0 = 0;
-
-			float s0 = 0;
-			float c0 = 1;
-
-			for (int div = 0; div < nDivs; ++div)
-			{
-				float theta = theta0 + dTheta;
-
-				float s1 = Sin(Degrees{ theta });
-				float c1 = Cos(Degrees{ theta });
-
-				Triangle t
-				{
-					{ 0,    0,     0 },
-					{ c1 * radius, s1 * radius, 0 },
-					{ c0 * radius, s0 * radius, 0 }
-				};
-
-				Vec2 uvB = { t.B.x * uvScale * 0.25f, t.B.y * uvScale * 0.25f };
-				Vec2 uvC = { t.C.x * uvScale * 0.25f, t.C.y * uvScale * 0.25f };
-
-				VertexTriangle vt
-				{
-					{ t.A + origin, normal, {0,0}, middle },
-					{ t.B + origin, normal, uvB,  middle },
-					{ t.C + origin, normal, uvC,  middle }
-				};
-
-				if (normal.z < 0)
-				{
-					std::swap(vt.b, vt.c);
-				}
-
-				triangles.push_back(vt);
-
-				s0 = s1;
-				c0 = c1;
-
-				theta0 = theta;
-			}
-		}
-
 		void AddTube(Metres length, Metres bottomRadius, Metres topRadius, int32 nDivs) override
 		{
 			if (nDivs < 3)
@@ -1003,82 +960,23 @@ namespace ANON
 				Throw(0, "RodTesselator::AddTube(...): nDivs must be >= 3");
 			}
 
-			AddDisc(bottomRadius, nDivs, { 0,0,-1 });
+			Rods::TubeSpec spec{ length, bottomRadius, topRadius, nDivs, tubeBottomCap, tubeTopCap, uvScale };
 
-			float dTheta = Degrees{ 360.0f / nDivs };
-			float theta0 = 0;
+			size_t nTriangles = Rods::TubeTriangleCount(spec);
+			size_t first = triangles.size();
+			triangles.resize(first + nTriangles);
 
-			float s0 = 0;
-			float c0 = 1;
+			Vec3 topOrigin = origin + direction * length;
+			size_t written = Rods::AddTubeTriangles(spec, middle, origin, topOrigin, triangles.data() + first, nTriangles);
+			triangles.resize(first + written);
 
-			for (int div = 0; div < nDivs; ++div)
-			{
-				float theta = theta0 + dTheta;
+			origin = topOrigin;
+		}
 
-				float s1 = Sin(Degrees{ theta });
-				float c1 = Cos(Degrees{ theta });
-
-				Quad q{
-					{ c0 * topRadius, s0 * topRadius, length },
-					{ c1 * topRadius, s1 * topRadius, length },
-					{ c1 * bottomRadius, s1 * bottomRadius, 0 },
-					{ c0 * bottomRadius, s0 * bottomRadius, 0 }
-				};
-
-				struct
-				{
-					float R1;
-					float R0;
-					float length;
-
-					Vec3 operator()(float sinTheta, float cosTheta)
-					{
-						Vec3 gradTheta = { -sinTheta, cosTheta };
-						Vec3 gradLength = Vec3{ cosTheta, sinTheta, 0 } *(float)(R0 - R1) + Vec3{0, 0, 1};
-						return Normalize(Cross (gradTheta, gradLength));
-					}
-				} normal;
-
-				normal.length = length;
-				normal.R0 = bottomRadius;
-				normal.R1 = topRadius;
-
-				Quad Nq
-				{
-					normal(s0, c0),
-					normal(s1, c1),
-					normal(s1, c1),
-					normal(s0, c0),
-				};
-
-				float DV = length * uvScale / (2.0f * PI());
-
-				float rad = 0.5f * uvScale *(topRadius + bottomRadius);
-
-				float ua = rad * theta0 / 360.0f;
-				float ub = rad * theta / 360.0f;
-				float uc = rad * theta / 360.0f;
-				float ud = rad * theta0 / 360.0f;
-
-				ObjectQuad oq
-				{
-					{ q.a + origin, Nq.a,{ ua, DV }, middle },
-					{ q.b + origin, Nq.b,{ ub, DV }, middle },
-					{ q.c + origin, Nq.c,{ uc, 0 }, middle },
-					{ q.d + origin, Nq.d,{ ud, 0 }, middle },
-				};
-
-				AddQuad(oq);
-
-				s0 = s1;
-				c0 = c1;
-
-				theta0 = theta;
-			}
-
-			origin += direction * length;
-
-			AddDisc(topRadius, nDivs, { 0,0,1 });
+		void SetTubeCaps(boolean32 addBottomDisc, boolean32 addTopDisc) override
+		{
+			tubeBottomCap = addBottomDisc != 0;
+			tubeTopCap = addTopDisc != 0;
 		}
 
 		void AddVertex(cr_vec2 v) override
@@ -1094,6 +992,8 @@ namespace ANON
 			origin = { 0,0,0 };
 			vertices.clear();
 			blendLists.clear();
+			tubeBottomCap = true;
+			tubeTopCap = true;
 		}
 
 		void ClearVertices() override

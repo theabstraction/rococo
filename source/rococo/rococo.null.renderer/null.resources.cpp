@@ -244,6 +244,48 @@ namespace
 			return *this;
 		}
 
+		CubeRenderTarget CreateCubeRenderTarget(cstr name, int32 faceSpan, bool hasMips) override
+		{
+			if (faceSpan < 1 || faceSpan > 4096)
+			{
+				Throw(0, "%s(%s): faceSpan %d. It must be 1 to 4096", __ROCOCO_FUNCTION__, name, faceSpan);
+			}
+
+			CubeRenderTarget target;
+			target.faceSpan = faceSpan;
+			target.hasMips = hasMips;
+
+			for (int i = 0; i < 6; i++)
+			{
+				char faceName[260];
+				SafeFormat(faceName, "%s.face%d", name, i);
+				target.faces[i] = AddTexture(faceName, { faceSpan, faceSpan }, TextureFormat::F_UNKNOWN, ETextureKind::RenderTarget);
+			}
+
+			char depthName[260];
+			SafeFormat(depthName, "%s.depth", name);
+			target.depth = AddTexture(depthName, { faceSpan, faceSpan }, TextureFormat::F_32_BIT_FLOAT, ETextureKind::DepthTarget);
+
+			cubes.push_back(TextureRecord{ name, { faceSpan, faceSpan }, TextureFormat::F_UNKNOWN, ETextureKind::CubeTexture });
+			context.counters.texturesCreated++;
+			target.cube = ID_CUBE_TEXTURE(cubes.size());
+			context.log.Log("cube render target '%s' %d x %d%s -> ID_CUBE_TEXTURE %llu", name, faceSpan, faceSpan, hasMips ? " with mips" : "", (uint64)target.cube.value);
+			return target;
+		}
+
+		void ReleaseCubeRenderTarget(const CubeRenderTarget& target) override
+		{
+			context.log.Log("cube render target ID_CUBE_TEXTURE %llu released", (uint64)target.cube.value);
+		}
+
+		void GenerateCubeMips(const CubeRenderTarget& target) override
+		{
+			if (!target.hasMips || target.cube.value == 0 || target.cube.value > cubes.size())
+			{
+				Throw(0, "%s: the cube is not a cube render target with mips", __ROCOCO_FUNCTION__);
+			}
+		}
+
 		ID_CUBE_TEXTURE CreateCubeTexture(cstr path, cstr extension) override
 		{
 			char name[260];

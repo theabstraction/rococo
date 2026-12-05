@@ -651,6 +651,112 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 		return cubeTextures->GetShaderView(id);
 	}
 
+	CubeRenderTarget CreateCubeRenderTarget(cstr name, int32 faceSpan, bool hasMips) override
+	{
+		if (faceSpan < 1 || faceSpan > 4096)
+		{
+			Throw(0, "%s(%s): faceSpan %d. It must be 1 to 4096", __ROCOCO_FUNCTION__, name, faceSpan);
+		}
+
+		D3D11_TEXTURE2D_DESC desc = { 0 };
+		desc.Width = (UINT)faceSpan;
+		desc.Height = (UINT)faceSpan;
+		desc.MipLevels = hasMips ? 0 : 1;
+		desc.ArraySize = 6;
+		desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+		desc.SampleDesc.Count = 1;
+		desc.Usage = D3D11_USAGE_DEFAULT;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+		desc.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE | (hasMips ? D3D11_RESOURCE_MISC_GENERATE_MIPS : 0);
+
+		AutoRelease<ID3D11Texture2D> cube;
+		VALIDATEDX11(device.CreateTexture2D(&desc, nullptr, &cube));
+
+		D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc;
+		ZeroMemory(&viewDesc, sizeof(viewDesc));
+		viewDesc.Format = desc.Format;
+		viewDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE;
+		viewDesc.TextureCube.MostDetailedMip = 0;
+		viewDesc.TextureCube.MipLevels = (UINT)-1;
+
+		AutoRelease<ID3D11ShaderResourceView> cubeView;
+		VALIDATEDX11(device.CreateShaderResourceView(cube, &viewDesc, &cubeView));
+
+		CubeRenderTarget target;
+		target.faceSpan = faceSpan;
+		target.hasMips = hasMips;
+
+		for (UINT face = 0; face < 6; face++)
+		{
+			D3D11_RENDER_TARGET_VIEW_DESC faceDesc;
+			ZeroMemory(&faceDesc, sizeof(faceDesc));
+			faceDesc.Format = desc.Format;
+			faceDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
+			faceDesc.Texture2DArray.MipSlice = 0;
+			faceDesc.Texture2DArray.FirstArraySlice = face;
+			faceDesc.Texture2DArray.ArraySize = 1;
+
+			ID3D11RenderTargetView* faceView = nullptr;
+			VALIDATEDX11(device.CreateRenderTargetView(cube, &faceDesc, &faceView));
+
+			// Each face holds a reference to the cube, which the destructor and ReleaseCubeRenderTarget release
+			TextureBind tb;
+			tb.texture = cube;
+			tb.texture->AddRef();
+			tb.renderView = faceView;
+			cube->GetDesc(&tb.desc);
+			textures.push_back(tb);
+			target.faces[face] = ID_TEXTURE(textures.size());
+		}
+
+		textures.push_back(DX11::CreateDepthTarget(device, faceSpan, faceSpan));
+		target.depth = ID_TEXTURE(textures.size());
+
+		target.cube = cubeTextures->AddCubeTexture(cube.Detach(), cubeView.Detach());
+		return target;
+	}
+
+	void ReleaseTextureBind(ID_TEXTURE id)
+	{
+		size_t index = id.value - 1;
+		if (index >= textures.size())
+		{
+			return;
+		}
+
+		auto& t = textures[index];
+		if (t.texture) t.texture->Release();
+		if (t.shaderView) t.shaderView->Release();
+		if (t.renderView) t.renderView->Release();
+		if (t.depthView) t.depthView->Release();
+		t.texture = nullptr;
+		t.shaderView = nullptr;
+		t.renderView = nullptr;
+		t.depthView = nullptr;
+	}
+
+	void ReleaseCubeRenderTarget(const CubeRenderTarget& target) override
+	{
+		for (auto face : target.faces)
+		{
+			ReleaseTextureBind(face);
+		}
+
+		ReleaseTextureBind(target.depth);
+		cubeTextures->ReleaseCubeTexture(target.cube);
+	}
+
+	void GenerateCubeMips(const CubeRenderTarget& target) override
+	{
+		auto* view = cubeTextures->GetShaderView(target.cube);
+		if (!view || !target.hasMips)
+		{
+			Throw(0, "%s: the cube is not a cube render target with mips", __ROCOCO_FUNCTION__);
+		}
+
+		dc.GenerateMips(view);
+	}
+
 	ID_CUBE_TEXTURE CreateSkyboxCubeIdFromMaterialArrayIndices(int32 XMaxFace, int32 XMinFace, int32 YMaxFace, int32 YMinFace, int32 ZMaxFace, int32 ZMinFace) override
 	{
 		return cubeTextures->CreateCubeTextureFromMaterialArray(XMaxFace, XMinFace, YMaxFace, YMinFace, ZMaxFace, ZMinFace, materials->GetTextureColourArrayForMaterial( MaterialId { 1 }));

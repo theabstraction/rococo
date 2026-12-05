@@ -66,8 +66,8 @@ namespace Rococo::DX11
 		{
 			for (auto& t : cubeTextureArray)
 			{
-				t.shaderView->Release();
-				t.texture->Release();
+				if (t.shaderView) t.shaderView->Release();
+				if (t.texture) t.texture->Release();
 			}
 		}
 
@@ -238,7 +238,40 @@ namespace Rococo::DX11
 			size_t index = CUBE_ID_BASE + cubeTextureArray.size();
 			return ID_CUBE_TEXTURE(index);
 		}
+
+		ID_CUBE_TEXTURE AddCubeTexture(ID3D11Texture2D* texture, ID3D11ShaderResourceView* shaderView) override;
+		void ReleaseCubeTexture(ID_CUBE_TEXTURE id) override;
 	};
+
+	ID_CUBE_TEXTURE CubeTextures::AddCubeTexture(ID3D11Texture2D* texture, ID3D11ShaderResourceView* shaderView)
+	{
+		if (!texture || !shaderView)
+		{
+			Throw(0, "%s: null texture or shader view", __ROCOCO_FUNCTION__);
+		}
+
+		TextureBind tb;
+		texture->GetDesc(&tb.desc);
+		tb.texture = texture;
+		tb.shaderView = shaderView;
+		cubeTextureArray.push_back(tb);
+		return ID_CUBE_TEXTURE(CUBE_ID_BASE + cubeTextureArray.size());
+	}
+
+	void CubeTextures::ReleaseCubeTexture(ID_CUBE_TEXTURE id)
+	{
+		size_t index = id.value - CUBE_ID_BASE - 1;
+		if (index >= cubeTextureArray.size())
+		{
+			return;
+		}
+
+		auto& t = cubeTextureArray[index];
+		if (t.shaderView) t.shaderView->Release();
+		if (t.texture) t.texture->Release();
+		t.shaderView = nullptr;
+		t.texture = nullptr;
+	}
 
 	IDX11CubeTextures* CreateCubeTextureManager(ID3D11Device& device, ID3D11DeviceContext& dc)
 	{

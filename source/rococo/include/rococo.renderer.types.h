@@ -376,6 +376,35 @@ namespace Rococo::Graphics
 
 	static_assert(sizeof(ShadowConstants) == 16, "ShadowConstants must match ShadowConstants of mplat.types.hlsl, which is 16 bytes");
 
+	// Settings of the dynamic reflection cube of the G-buffer renderer. See IRenderer::SetReflectionCube. A low resolution cube map is rendered from the origin given by the app's
+	// IReflectionSource, a few faces a frame, and the final pass reflects it in place of the sky box's cube, so shiny surfaces reflect the world and the app's own objects, such as the player.
+	// Each face is a G-buffer pass of what the app draws for it, the sky box and a final pass, with no shadows, ambient occlusion, fog, bloom or anti-aliasing. Out of range values are clamped,
+	// see Maths::ReflectionCube::ClampSettings
+	struct ReflectionCubeSettings
+	{
+		bool isEnabled = false;			// When false no faces are rendered and the final pass reflects the sky box's cube
+		int32 faceSpan = 64;			// Texels on a side of each face, 16 to 256, rounded down to a power of two. Each texel is four 16 bit floats, so the 64 texel cube is 192 KB, 256 KB with its mips
+		int32 facesPerFrame = 1;		// 1 to 6 faces rendered in each frame that updates the cube. 6 renders the whole cube at once
+		int32 framesPerUpdate = 1;		// 1 to 60. The cube is updated every framesPerUpdate frames. With 1 face per frame and 1 frame per update every face is redrawn every 6 frames
+		float nearPlane = 0.05f;		// 0.01 to 10 metres
+		float farPlane = 100.0f;		// nearPlane + 1 to 10000 metres
+		bool isMipChainEnabled = true;	// Generates the mips of the cube after each update, which the final pass samples for rough surfaces. Without them every gloss reflects a sharp image
+	};
+
+	// The camera of one face of the reflection cube, see Maths::ReflectionCube::GetFaceCamera. Face indices are those of D3D11 cube maps, 0 +X, 1 -X, 2 +Y, 3 -Y, 4 +Z and 5 -Z,
+	// in the cube space of SampleEnvironment in mplat.api.hlsl, whose Y and Z axes are the world's Z and Y axes. So face 2 looks up the world's Z axis and face 4 along the world's Y axis
+	struct ReflectionFaceCamera
+	{
+		Matrix4x4 worldToCamera;
+		Matrix4x4 cameraToScreen;
+		Matrix4x4 worldToScreen;
+		Vec3 eye;
+		Vec3 forward;	// The world direction of the centre of the face
+		int32 faceIndex;
+		float nearPlane;
+		float farPlane;
+	};
+
 	// The most lights a scene holds and the G-buffer renderer shades in one frame. This must match MAX_SCENE_LIGHTS in mplat.types.hlsl
 	enum { MAX_SCENE_LIGHTS = 32 };
 

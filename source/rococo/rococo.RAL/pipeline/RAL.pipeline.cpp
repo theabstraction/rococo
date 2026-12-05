@@ -7,6 +7,7 @@
 #include <rococo.renderer.types.h>
 #include <rococo.renderer.h>
 #include <rococo.renderer.textures.h>
+#include <rococo.maths.h>
 #include <rococo.time.h>
 #include <rococo.visitors.h>
 #include <rococo.reflector.h>
@@ -20,6 +21,61 @@ using namespace Rococo::Graphics::Samplers;
 
 namespace Rococo::RAL::Anon
 {
+	// The scene of a face of the reflection cube. It has the camera of the face, and its objects are those the reflection source draws for the face. The rest is the view's scene
+	struct ReflectionFaceScene : IScene
+	{
+		IScene* viewScene = nullptr;
+		IReflectionSource* source = nullptr;
+		ReflectionFaceCamera face;
+
+		RGBA GetClearColour() const override
+		{
+			return viewScene->GetClearColour();
+		}
+
+		void OnGuiResize(Vec2i) override
+		{
+		}
+
+		void RenderGui(IGuiRenderContext&) override
+		{
+		}
+
+		void GetCamera(Matrix4x4& worldToScreen, Matrix4x4& worldToCamera, Matrix4x4& proj, Vec4& eye, Vec4& viewDir) override
+		{
+			worldToScreen = face.worldToScreen;
+			worldToCamera = face.worldToCamera;
+			proj = face.cameraToScreen;
+			eye = Vec4::FromVec3(face.eye, 1.0f);
+			viewDir = Vec4::FromVec3(face.forward, 0.0f);
+		}
+
+		ID_CUBE_TEXTURE GetEnvironmentMap() const override
+		{
+			return viewScene->GetEnvironmentMap();
+		}
+
+		ID_CUBE_TEXTURE GetSkyboxCubeId() const override
+		{
+			return viewScene->GetSkyboxCubeId();
+		}
+
+		void RenderObjects(IRenderContext& rc, EShadowCasterFilter filter) override
+		{
+			source->RenderReflectionObjects(face, rc, filter);
+		}
+
+		Lights GetLights() const override
+		{
+			return viewScene->GetLights();
+		}
+
+		void RenderShadowPass(const DepthRenderData&, IRenderContext&, EShadowCasterFilter) override
+		{
+			// The reflection renderer renders no shadow map
+		}
+	};
+
 	struct RALPipeline: IPipelineSupervisor, IRenderPhases, ISubsystem, IReflectionTarget
 	{
 		IRAL& ral;
@@ -50,6 +106,19 @@ namespace Rococo::RAL::Anon
 		ID_TEXTURE noisePermutationTextureId;
 		ID_TEXTURE noiseGradientTextureId;
 
+		// The dynamic reflection cube, see ReflectionCubeSettings and IReflectionSource. The reflection renderer is created when the cube is first rendered
+		AutoFree<IRAL_3D_Object_RendererSupervisor> reflectionRenderer;
+		ReflectionCubeSettings reflectionSettings;
+		IReflectionSource* reflectionSource = nullptr;
+		CubeRenderTarget reflectionCube;
+		ReflectionFaceScene reflectionScene;
+		int64 reflectionFrameIndex = 0;
+		uint32 reflectionFacesRendered = 0; // Bit i is set once face i of reflectionCube has been rendered. The cube is reflected once all six are
+		Time::Timer reflectionRenderTimer = "reflectionRenderTimer";
+
+		// The renderer that DrawViaObjectRenderer draws with. It is the reflection renderer while the faces of the reflection cube are rendered
+		IRAL_3D_Object_Renderer* activeObjectRenderer = nullptr;
+
 		RALPipeline(IRenderStates& _renderStates, IRAL& _ral): 
 			renderStates(_renderStates), ral(_ral)
 		{
@@ -65,6 +134,7 @@ namespace Rococo::RAL::Anon
 			gui3D = CreateGui3D(_ral, _renderStates, *this);
 			TIME_FUNCTION_CALL(objectRendererInitTime, objectRenderer = CreateRAL_3D_Object_G_Buffer_Renderer(_ral, _renderStates, *this, *this));
 			boneBuffer = CreateRALBoneStateBuffer(_ral, _renderStates);
+			activeObjectRenderer = objectRenderer;
 
 			// Comment out InitResources(1) to force some initialization during the first frame. This allows initialization to be profiles in graphics debuggers.
 		//	InitResources(1);
@@ -88,6 +158,132 @@ namespace Rococo::RAL::Anon
 		void Free() override
 		{
 			delete this;
+		}
+
+		~RALPipeline()
+		{
+			ReleaseReflectionCube();
+		}
+
+		void ReleaseReflectionCube()
+		{
+			if (reflectionCube.cube)
+			{
+				objectRenderer->SetReflectionMap(ID_CUBE_TEXTURE::Invalid());
+				ral.RALTextures().ReleaseCubeRenderTarget(reflectionCube);
+				reflectionCube = CubeRenderTarget();
+			}
+
+			reflectionFacesRendered = 0;
+		}
+
+		void SetReflectionCube(const ReflectionCubeSettings& settings) override
+		{
+			ReflectionCubeSettings s = settings;
+			Maths::ReflectionCube::ClampSettings(IN OUT s);
+
+			if (!s.isEnabled || s.faceSpan != reflectionCube.faceSpan || s.isMipChainEnabled != reflectionCube.hasMips)
+			{
+				ReleaseReflectionCube();
+			}
+
+			reflectionSettings = s;
+		}
+
+		ReflectionCubeSettings GetReflectionCube() const override
+		{
+			return reflectionSettings;
+		}
+
+		void SetReflectionSource(IReflectionSource* source) override
+		{
+			if (source != reflectionSource)
+			{
+				// The faces of the old source are not those of the new one
+				reflectionFacesRendered = 0;
+				objectRenderer->SetReflectionMap(ID_CUBE_TEXTURE::Invalid());
+			}
+
+			reflectionSource = source;
+		}
+
+		// Renders the faces of the reflection cube due this frame, then has the object renderer reflect the cube if all six faces have been rendered. Each face is a G-buffer pass, sky box and final pass,
+		// without shadows, AO, fog or post processing, at the span of a face, of the objects the reflection source draws for it
+		void RenderReflectionCube(const GuiMetrics& metrics, IScene& scene)
+		{
+			if (!reflectionSettings.isEnabled || !reflectionSource)
+			{
+				objectRenderer->SetReflectionMap(ID_CUBE_TEXTURE::Invalid());
+				return;
+			}
+
+			int32 faces[Maths::ReflectionCube::FACE_COUNT];
+			int32 nFaces = Maths::ReflectionCube::GetFacesToDraw(reflectionFrameIndex++, reflectionSettings.facesPerFrame, reflectionSettings.framesPerUpdate, OUT faces);
+
+			Vec3 origin;
+			if (nFaces > 0 && reflectionSource->TryGetReflectionOrigin(OUT origin))
+			{
+				if (!reflectionCube.cube)
+				{
+					reflectionCube = ral.RALTextures().CreateCubeRenderTarget("ReflectionCube", reflectionSettings.faceSpan, reflectionSettings.isMipChainEnabled);
+					reflectionFacesRendered = 0;
+				}
+
+				if (!reflectionRenderer)
+				{
+					reflectionRenderer = CreateRAL_3D_Object_Reflection_Renderer(ral, renderStates, *this, *this);
+				}
+
+				// The cube must not be bound to a shader while its faces are render targets
+				objectRenderer->SetReflectionMap(ID_CUBE_TEXTURE::Invalid());
+
+				GuiMetrics faceMetrics = metrics;
+				faceMetrics.screenSpan = { reflectionCube.faceSpan, reflectionCube.faceSpan };
+
+				reflectionScene.viewScene = &scene;
+				reflectionScene.source = reflectionSource;
+
+				activeObjectRenderer = reflectionRenderer;
+
+				try
+				{
+					for (int32 i = 0; i < nFaces; i++)
+					{
+						int32 faceIndex = faces[i];
+						Maths::ReflectionCube::GetFaceCamera(faceIndex, origin, reflectionSettings.nearPlane, reflectionSettings.farPlane, OUT reflectionScene.face);
+
+						RenderOutputTargets faceTargets;
+						faceTargets.renderTarget = reflectionCube.faces[faceIndex];
+						faceTargets.depthTarget = reflectionCube.depth;
+
+						ral.ExpandViewportToEntireSpan(faceMetrics.screenSpan);
+						renderStates.SetAndClearCurrentRenderBuffers(scene.GetClearColour(), faceTargets);
+						UpdateGlobalState(faceMetrics, reflectionScene);
+						renderStates.ResetSamplersToDefaults();
+						renderStates.AssignGuiShaderResources();
+						InitResources(metrics.frameIndex);
+
+						reflectionRenderer->Render3DObjects(reflectionScene, faceTargets, *skybox);
+
+						reflectionFacesRendered |= 1u << faceIndex;
+					}
+				}
+				catch (...)
+				{
+					activeObjectRenderer = objectRenderer;
+					throw;
+				}
+
+				activeObjectRenderer = objectRenderer;
+
+				if (reflectionCube.hasMips)
+				{
+					ral.RALTextures().GenerateCubeMips(reflectionCube);
+				}
+			}
+
+			constexpr uint32 ALL_FACES = (1u << Maths::ReflectionCube::FACE_COUNT) - 1;
+			objectRenderer->SetReflectionMap(reflectionFacesRendered == ALL_FACES ? reflectionCube.cube : ID_CUBE_TEXTURE::Invalid());
 		}
 
 		void InitResources(int64 frameIndex)
@@ -167,7 +363,7 @@ namespace Rococo::RAL::Anon
 
 		void DrawViaObjectRenderer(RALMeshBuffer& m, const ObjectInstance* instances, uint32 nInstances) override
 		{
-			objectRenderer->Draw(m, instances, nInstances);
+			activeObjectRenderer->Draw(m, instances, nInstances);
 		}
 
 		void RenderIlluminatedEntites(IScene& scene)
@@ -217,6 +413,8 @@ namespace Rococo::RAL::Anon
 			ID_CUBE_TEXTURE envId = scene.GetEnvironmentMap();
 			ral.SetEnvironmentMap(envId);
 
+			TIME_FUNCTION_CALL(reflectionRenderTimer, RenderReflectionCube(metrics, scene));
+
 			TextureDesc desc;
 			ral.RALTextures().TryGetTextureDesc(OUT desc, outputTargets.depthTarget);
 
@@ -257,6 +455,10 @@ namespace Rococo::RAL::Anon
 		void ShowVenue(IMathsVisitor& visitor)
 		{
 			objectRenderer->ShowVenue(visitor);
+
+			const auto& r = reflectionSettings;
+			visitor.ShowString("Reflection cube", "%s%s. %d x %d faces%s, %d face(s) every %d frame(s). Planes %g to %g. Faces rendered 0x%X", r.isEnabled ? "On" : "Off", reflectionSource ? "" : " (no source)",
+				r.faceSpan, r.faceSpan, r.isMipChainEnabled ? " with mips" : "", r.facesPerFrame, r.framesPerUpdate, r.nearPlane, r.farPlane, reflectionFacesRendered);
 		}
 
 		void SetBonePalette(const Matrix4x4* matrices, uint32 count) override

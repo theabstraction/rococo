@@ -4,6 +4,7 @@
 #include <rococo.renderer.types.h>
 #include <3D/rococo.mesh.deformers.h>
 #include <math.h>
+#include <utility>
 
 namespace Rococo::Graphics::Deformers
 {
@@ -270,5 +271,152 @@ namespace Rococo::Graphics::Deformers
 				vertices[i + 2] = temp;
 			}
 		}
+	}
+}
+
+namespace Rococo::Graphics::Rods
+{
+	Vec3 FrustumSideNormal(float sinTheta, float cosTheta, float length, float bottomRadius, float topRadius)
+	{
+		// The side is P(theta, z) = (R(z) cos theta, R(z) sin theta, z) with R(z) = bottomRadius + (topRadius - bottomRadius) z / length.
+		// dP/dtheta x dP/dz is parallel to (cos, sin, -dR/dz) = (cos, sin, (bottomRadius - topRadius) / length). Scaled by |length| so a zero length is well defined
+		float absLength = fabsf(length);
+		float sign = length < 0 ? -1.0f : 1.0f;
+		Vec3 n{ cosTheta * absLength, sinTheta * absLength, (bottomRadius - topRadius) * sign };
+		float len2 = n.x * n.x + n.y * n.y + n.z * n.z;
+		if (len2 < 1.0e-24f)
+		{
+			return Vec3{ cosTheta, sinTheta, 0 };
+		}
+
+		float invLen = 1.0f / sqrtf(len2);
+		return Vec3{ n.x * invLen, n.y * invLen, n.z * invLen };
+	}
+
+	size_t TubeTriangleCount(const TubeSpec& spec)
+	{
+		if (spec.nDivs < 3)
+		{
+			Throw(0, "%s: nDivs must be >= 3", __ROCOCO_FUNCTION__);
+		}
+
+		size_t nDivs = (size_t)spec.nDivs;
+		size_t count = 2 * nDivs;
+		if (spec.bottomCap) count += nDivs;
+		if (spec.topCap) count += nDivs;
+		return count;
+	}
+
+	namespace
+	{
+		size_t AddDisc(float radius, int32 nDivs, cr_vec3 normal, float uvScale, const MaterialVertexData& mat, cr_vec3 origin, VertexTriangle* out)
+		{
+			float dTheta = 360.0f / nDivs;
+			float theta0 = 0;
+
+			float s0 = 0;
+			float c0 = 1;
+
+			for (int32 div = 0; div < nDivs; ++div)
+			{
+				float theta = theta0 + dTheta;
+
+				float s1 = Sin(Degrees{ theta });
+				float c1 = Cos(Degrees{ theta });
+
+				Vec3 A{ 0, 0, 0 };
+				Vec3 B{ c1 * radius, s1 * radius, 0 };
+				Vec3 C{ c0 * radius, s0 * radius, 0 };
+
+				Vec2 uvB = { B.x * uvScale * 0.25f, B.y * uvScale * 0.25f };
+				Vec2 uvC = { C.x * uvScale * 0.25f, C.y * uvScale * 0.25f };
+
+				VertexTriangle vt
+				{
+					{ A + origin, normal, {0,0}, mat },
+					{ B + origin, normal, uvB,  mat },
+					{ C + origin, normal, uvC,  mat }
+				};
+
+				if (normal.z < 0)
+				{
+					std::swap(vt.b, vt.c);
+				}
+
+				out[div] = vt;
+
+				s0 = s1;
+				c0 = c1;
+
+				theta0 = theta;
+			}
+
+			return (size_t)nDivs;
+		}
+	}
+
+	size_t AddTubeTriangles(const TubeSpec& spec, const MaterialVertexData& mat, cr_vec3 bottomOrigin, cr_vec3 topOrigin, VertexTriangle* out, size_t capacity)
+	{
+		size_t needed = TubeTriangleCount(spec);
+		if (out == nullptr || capacity < needed)
+		{
+			Throw(0, "%s: the output holds %llu triangles but the tube needs %llu", __ROCOCO_FUNCTION__, (unsigned long long) capacity, (unsigned long long) needed);
+		}
+
+		size_t written = 0;
+
+		if (spec.bottomCap)
+		{
+			written += AddDisc(spec.bottomRadius, spec.nDivs, { 0,0,-1 }, spec.uvScale, mat, bottomOrigin, out + written);
+		}
+
+		float dTheta = 360.0f / spec.nDivs;
+		float theta0 = 0;
+
+		float s0 = 0;
+		float c0 = 1;
+
+		float DV = spec.length * spec.uvScale / (2.0f * PI());
+		float rad = 0.5f * spec.uvScale * (spec.topRadius + spec.bottomRadius);
+
+		for (int32 div = 0; div < spec.nDivs; ++div)
+		{
+			float theta = theta0 + dTheta;
+
+			float s1 = Sin(Degrees{ theta });
+			float c1 = Cos(Degrees{ theta });
+
+			Vec3 qa{ c0 * spec.topRadius, s0 * spec.topRadius, spec.length };
+			Vec3 qb{ c1 * spec.topRadius, s1 * spec.topRadius, spec.length };
+			Vec3 qc{ c1 * spec.bottomRadius, s1 * spec.bottomRadius, 0 };
+			Vec3 qd{ c0 * spec.bottomRadius, s0 * spec.bottomRadius, 0 };
+
+			Vec3 n0 = FrustumSideNormal(s0, c0, spec.length, spec.bottomRadius, spec.topRadius);
+			Vec3 n1 = FrustumSideNormal(s1, c1, spec.length, spec.bottomRadius, spec.topRadius);
+
+			float ua = rad * theta0 / 360.0f;
+			float ub = rad * theta / 360.0f;
+
+			ObjectVertex a{ qa + bottomOrigin, n0, { ua, DV }, mat };
+			ObjectVertex b{ qb + bottomOrigin, n1, { ub, DV }, mat };
+			ObjectVertex c{ qc + bottomOrigin, n1, { ub, 0 }, mat };
+			ObjectVertex d{ qd + bottomOrigin, n0, { ua, 0 }, mat };
+
+			// The split of each side quad matches RodTesselator::AddQuad
+			out[written++] = VertexTriangle{ a, b, c };
+			out[written++] = VertexTriangle{ c, d, a };
+
+			s0 = s1;
+			c0 = c1;
+
+			theta0 = theta;
+		}
+
+		if (spec.topCap)
+		{
+			written += AddDisc(spec.topRadius, spec.nDivs, { 0,0,1 }, spec.uvScale, mat, topOrigin, out + written);
+		}
+
+		return written;
 	}
 }

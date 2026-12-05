@@ -101,6 +101,12 @@ namespace Rococo::DX11
 		virtual void Free() = 0;
 		virtual ID3D11ShaderResourceView* GetShaderView(ID_CUBE_TEXTURE id) = 0;
 		virtual ID_CUBE_TEXTURE CreateCubeTextureFromMaterialArray(int32 XMaxFace, int32 XMinFace, int32 YMaxFace, int32 YMinFace, int32 ZMaxFace, int32 ZMinFace, IDX11BitmapArray& materialArray) = 0;
+
+		// Gives a cube texture and its shader view an id. The cube textures own both from then on, and release them when freed, or by ReleaseCubeTexture
+		virtual ID_CUBE_TEXTURE AddCubeTexture(ID3D11Texture2D* texture, ID3D11ShaderResourceView* shaderView) = 0;
+
+		// Releases the texture and shader view of a cube texture. The id then has no shader view. Ids that are not of a cube texture are ignored
+		virtual void ReleaseCubeTexture(ID_CUBE_TEXTURE id) = 0;
 	};
 
 	IDX11CubeTextures* CreateCubeTextureManager(ID3D11Device& device, ID3D11DeviceContext& dc);

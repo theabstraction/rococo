@@ -364,6 +364,19 @@ namespace Rococo::Graphics
 		virtual void RenderShadowPass(const DepthRenderData& drd, IRenderContext& rc, EShadowCasterFilter filter) = 0; // Do not change lights from here
 	};
 
+	// The app's side of the dynamic reflection cube, see IRenderer::SetReflectionSource and ReflectionCubeSettings. The renderer asks it where the cube is this frame, then has it draw the objects of each face it renders
+	ROCOCO_INTERFACE IReflectionSource
+	{
+		// Gives the world position the faces are rendered from this frame. Return false to render no faces this frame, in which case shiny surfaces reflect the faces rendered before, if all six have been,
+		// or else the sky box's cube. The origin should be clear of the objects the app draws, as a face cannot show an object around its eye. So a cube that reflects the player's face is
+		// rendered from in front of the player, not from the player's eye
+		virtual bool TryGetReflectionOrigin(OUT Vec3& origin) = 0;
+
+		// Draws the objects seen in a face of the cube, as IScene::RenderObjects draws those of the view. The camera of the face is given, so the app can choose what is visible from it,
+		// and the app draws the reflection's own version of its objects, such as the player's whole body, face and all, rather than the first person body. Do not change lights from here
+		virtual void RenderReflectionObjects(const ReflectionFaceCamera& face, IRenderContext& rc, EShadowCasterFilter filter) = 0;
+	};
+
 	ROCOCO_INTERFACE IGuiRenderContextSupervisor : IGuiRenderContext
 	{
 		virtual void RenderGui(IScene & scene, const GuiMetrics & metrics) = 0;
@@ -512,6 +525,12 @@ namespace Rococo::Graphics
 		// Scripts set it through IRendererConfig: SetShadowQuality and SetShadowBias
 		virtual void SetShadows(const ShadowSettings& settings) = 0;
 		[[nodiscard]] virtual ShadowSettings GetShadows() = 0;
+		// Sets the size, update rate and planes of the dynamic reflection cube of the G-buffer renderer, and turns it on or off. Out of range values are clamped. See ReflectionCubeSettings in rococo.renderer.types.h.
+		// The cube is rendered only while there is a reflection source, see SetReflectionSource
+		virtual void SetReflectionCube(const ReflectionCubeSettings& settings) = 0;
+		[[nodiscard]] virtual ReflectionCubeSettings GetReflectionCube() = 0;
+		// Sets the app object that places the reflection cube and draws its faces, or null for none, in which case shiny surfaces reflect the sky box's cube. The source must outlive its use, so clear it before freeing it
+		virtual void SetReflectionSource(IReflectionSource* source) = 0;
 		virtual void SetCursorVisibility(bool isVisible) = 0;
 		virtual void SetEnvironmentMap(ID_CUBE_TEXTURE envId) = 0;
 

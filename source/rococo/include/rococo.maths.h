@@ -20,6 +20,12 @@ namespace DirectX
    struct XMFLOAT4X4;
 }
 
+namespace Rococo::Graphics
+{
+	struct ReflectionCubeSettings;
+	struct ReflectionFaceCamera;
+}
+
 namespace Rococo
 {
 	inline void swap(float& a, float& b)
@@ -828,6 +834,30 @@ namespace Rococo
 
 		// The shadow map size the renderer uses for a requested size: clamped to MIN_SHADOW_MAP_SIZE to MAX_SHADOW_MAP_SIZE and rounded down to a multiple of 256
 		[[nodiscard]] int32 GetShadowMapSize(int32 requestedSize);
+	}
+
+	// The dynamic reflection cube of the G-buffer renderer: the limits of its settings, the faces drawn in a frame and the camera of each face. See ReflectionCubeSettings in rococo.renderer.types.h.
+	// The faces are sampled by SampleEnvironment in mplat.api.hlsl, which looks up the world direction (x, y, z) at the cube direction (x, z, y). GetFaceDirection twins that swizzle. Keep them in step
+	namespace Maths::ReflectionCube
+	{
+		enum { FACE_COUNT = 6, MIN_FACE_SPAN = 16, MAX_FACE_SPAN = 256, MAX_FRAMES_PER_UPDATE = 60 };
+
+		// Clamps the settings to the limits given in ReflectionCubeSettings. A face span that is not a power of two is rounded down to one. A near or far plane that is not finite takes its default
+		void ClampSettings(IN OUT Graphics::ReflectionCubeSettings& settings);
+
+		// Writes the indices of the faces drawn in the frame with the given index, counted from the frame the cube was created in, and returns how many there are. A frame that is a multiple of framesPerUpdate
+		// draws facesPerFrame faces, following on from the faces of the update before, so the faces are drawn in turn, 0 to 5 and round again, and no face waits more than 6 / facesPerFrame updates.
+		// Other frames draw none. facesPerFrame and framesPerUpdate are clamped as ClampSettings clamps them, and a negative frame index is taken as 0
+		[[nodiscard]] int32 GetFacesToDraw(int64 frameIndex, int32 facesPerFrame, int32 framesPerUpdate, OUT int32 (&faces)[FACE_COUNT]);
+
+		// The unit world direction of the point (u, v) of a face, with u from -1 at the left of the face to 1 at the right and v from -1 at the top to 1 at the bottom, as D3D11 lays out the faces of a cube.
+		// Throws if the face index is not 0 to 5
+		[[nodiscard]] Vec3 GetFaceDirection(int32 faceIndex, float u, float v);
+
+		// The camera that draws a face from the eye: a 90 degree square frustum centred on the direction of the middle of the face, that puts the world direction of (u, v) of the face at (u, -v) on the screen.
+		// Its view is right handed, as the view of the scene's camera is, so the winding of the triangles, and so the back face culling, is the same as in the main view.
+		// Throws if the face index is not 0 to 5, or the planes are not 0 < near < far
+		void GetFaceCamera(int32 faceIndex, cr_vec3 eye, float nearPlane, float farPlane, OUT Graphics::ReflectionFaceCamera& camera);
 	}
 
 	// The physics of the GPU particle system: the per particle laws of motion of particles.simulate.cs, the emission of particles.emit.cs and the curves over life of particles.vs.

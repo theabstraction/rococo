@@ -3,6 +3,7 @@
 #include <rococo.maths.h>
 #include <rococo.strings.h>
 #include <DirectXMath.h>
+#include <rococo.renderer.types.h>
 
 #include <rococo.strings.h>
 #include <rococo.map.h>
@@ -2847,6 +2848,248 @@ void ValidateShadowLib()
 	ValidateShadowMapSizes();
 }
 
+// The dynamic reflection cube of Maths::ReflectionCube. See ReflectionCubeSettings in rococo.renderer.types.h
+void ValidateReflectionCubeSettings()
+{
+	using namespace Maths::ReflectionCube;
+
+	Graphics::ReflectionCubeSettings defaults;
+	Graphics::ReflectionCubeSettings s = defaults;
+	ClampSettings(s);
+	VALIDATE(s.faceSpan == 64 && s.facesPerFrame == 1 && s.framesPerUpdate == 1 && s.nearPlane == defaults.nearPlane && s.farPlane == defaults.farPlane);
+
+	// Face spans are powers of two from 16 to 256, rounded down
+	int32 spans[][2] = { { 100, 64 }, { 128, 128 }, { 129, 128 }, { 8, 16 }, { -3, 16 }, { 1000, 256 }, { 255, 128 }, { 256, 256 } };
+	for (auto& span : spans)
+	{
+		s = defaults;
+		s.faceSpan = span[0];
+		ClampSettings(s);
+		VALIDATE(s.faceSpan == span[1]);
+	}
+
+	s = defaults;
+	s.facesPerFrame = 0;
+	s.framesPerUpdate = 0;
+	ClampSettings(s);
+	VALIDATE(s.facesPerFrame == 1 && s.framesPerUpdate == 1);
+
+	s.facesPerFrame = 9;
+	s.framesPerUpdate = 1000;
+	ClampSettings(s);
+	VALIDATE(s.facesPerFrame == 6 && s.framesPerUpdate == MAX_FRAMES_PER_UPDATE);
+
+	s = defaults;
+	s.nearPlane = 0;
+	s.farPlane = 0.5f;
+	ClampSettings(s);
+	VALIDATE(Approx(s.nearPlane, 0.01f) && Approx(s.farPlane, 1.01f));
+
+	s.nearPlane = 50.0f;
+	s.farPlane = 1.0e9f;
+	ClampSettings(s);
+	VALIDATE(Approx(s.nearPlane, 10.0f) && s.farPlane == 10000.0f);
+
+	s.nearPlane = nanf("");
+	s.farPlane = HUGE_VALF;
+	ClampSettings(s);
+	VALIDATE(s.nearPlane == defaults.nearPlane && s.farPlane == defaults.farPlane);
+}
+
+void ValidateReflectionCubeSchedule()
+{
+	using namespace Maths::ReflectionCube;
+
+	int32 faces[FACE_COUNT];
+
+	// One face a frame draws the faces in turn
+	for (int32 frame = 0; frame < 12; frame++)
+	{
+		VALIDATE(GetFacesToDraw(frame, 1, 1, faces) == 1 && faces[0] == frame % 6);
+	}
+
+	// Every face every frame
+	VALIDATE(GetFacesToDraw(7, 6, 1, faces) == 6);
+	for (int32 i = 0; i < 6; i++)
+	{
+		VALIDATE(faces[i] == i);
+	}
+
+	// Four faces a frame follow on from the faces of the frame before
+	VALIDATE(GetFacesToDraw(0, 4, 1, faces) == 4 && faces[0] == 0 && faces[3] == 3);
+	VALIDATE(GetFacesToDraw(1, 4, 1, faces) == 4 && faces[0] == 4 && faces[1] == 5 && faces[2] == 0 && faces[3] == 1);
+
+	// Updates every 3 frames
+	VALIDATE(GetFacesToDraw(0, 1, 3, faces) == 1 && faces[0] == 0);
+	VALIDATE(GetFacesToDraw(1, 1, 3, faces) == 0);
+	VALIDATE(GetFacesToDraw(2, 1, 3, faces) == 0);
+	VALIDATE(GetFacesToDraw(3, 1, 3, faces) == 1 && faces[0] == 1);
+
+	// Out of range arguments are clamped
+	VALIDATE(GetFacesToDraw(-5, 0, 0, faces) == 1 && faces[0] == 0);
+	VALIDATE(GetFacesToDraw(2, 10, -1, faces) == 6);
+
+	// From the start, every face is drawn within the first ceil(6 / facesPerFrame) updates, and no face waits longer than that between draws
+	for (int32 perFrame = 1; perFrame <= 6; perFrame++)
+	{
+		for (int32 perUpdate = 1; perUpdate <= 4; perUpdate++)
+		{
+			int32 updatesForAll = (6 + perFrame - 1) / perFrame;
+			int64 lastDrawn[6] = { -1, -1, -1, -1, -1, -1 };
+			for (int64 frame = 0; frame < 120; frame++)
+			{
+				int32 n = GetFacesToDraw(frame, perFrame, perUpdate, faces);
+				for (int32 i = 0; i < n; i++)
+				{
+					int32 f = faces[i];
+					VALIDATE(f >= 0 && f < 6);
+					int64 previous = lastDrawn[f];
+					VALIDATE(previous < 0 ? frame < updatesForAll * perUpdate : frame - previous <= updatesForAll * perUpdate);
+					lastDrawn[f] = frame;
+				}
+			}
+
+			for (int32 f = 0; f < 6; f++)
+			{
+				VALIDATE(lastDrawn[f] >= 0);
+			}
+		}
+	}
+}
+
+// The face and (u, v) at which a D3D11 cube texture is sampled in cube space direction c, by the major axis of c. This is what tx_cubeMap.SampleLevel does in SampleEnvironment
+static void LookUpCubeTexel(cr_vec3 c, int32& face, float& u, float& v)
+{
+	float ax = fabsf(c.x), ay = fabsf(c.y), az = fabsf(c.z);
+	if (ax >= ay && ax >= az)
+	{
+		face = c.x > 0 ? 0 : 1;
+		u = (c.x > 0 ? -c.z : c.z) / ax;
+		v = -c.y / ax;
+	}
+	else if (ay >= az)
+	{
+		face = c.y > 0 ? 2 : 3;
+		u = c.x / ay;
+		v = (c.y > 0 ? c.z : -c.z) / ay;
+	}
+	else
+	{
+		face = c.z > 0 ? 4 : 5;
+		u = (c.z > 0 ? c.x : -c.x) / az;
+		v = -c.y / az;
+	}
+}
+
+void ValidateReflectionCubeFaces()
+{
+	using namespace Maths::ReflectionCube;
+
+	// The centres of the faces. SampleEnvironment swaps Y and Z, so face 2 (+Y) looks up the world's Z axis, and face 4 (+Z) along the world's Y axis
+	VALIDATE(Approx(GetFaceDirection(0, 0, 0), Vec3{ 1, 0, 0 }));
+	VALIDATE(Approx(GetFaceDirection(1, 0, 0), Vec3{ -1, 0, 0 }));
+	VALIDATE(Approx(GetFaceDirection(2, 0, 0), Vec3{ 0, 0, 1 }));
+	VALIDATE(Approx(GetFaceDirection(3, 0, 0), Vec3{ 0, 0, -1 }));
+	VALIDATE(Approx(GetFaceDirection(4, 0, 0), Vec3{ 0, 1, 0 }));
+	VALIDATE(Approx(GetFaceDirection(5, 0, 0), Vec3{ 0, -1, 0 }));
+
+	// The world direction of a point of a face is the direction at which the shader's swizzled look up finds that point, at 49 points of every face
+	for (int32 face = 0; face < 6; face++)
+	{
+		for (int32 i = 0; i < 7; i++)
+		{
+			for (int32 j = 0; j < 7; j++)
+			{
+				float u = -0.9f + 0.3f * (float)i;
+				float v = -0.9f + 0.3f * (float)j;
+				Vec3 d = GetFaceDirection(face, u, v);
+				VALIDATE(Approx(Length(d), 1.0f));
+
+				Vec3 cubeDirection{ d.x, d.z, d.y };
+				int32 foundFace;
+				float foundU, foundV;
+				LookUpCubeTexel(cubeDirection, foundFace, foundU, foundV);
+				VALIDATE(foundFace == face && Approx(foundU, u) && Approx(foundV, v));
+			}
+		}
+	}
+
+	bool threw = false;
+	try
+	{
+		Vec3 never = GetFaceDirection(6, 0, 0);
+		UNUSED(never);
+	}
+	catch (IException&)
+	{
+		threw = true;
+	}
+	VALIDATE(threw);
+}
+
+void ValidateReflectionCubeCameras()
+{
+	using namespace Maths::ReflectionCube;
+
+	Vec3 eye{ 3.0f, -2.0f, 1.6f };
+
+	for (int32 face = 0; face < 6; face++)
+	{
+		Graphics::ReflectionFaceCamera camera;
+		GetFaceCamera(face, eye, 0.05f, 100.0f, camera);
+
+		VALIDATE(camera.faceIndex == face && Approx(camera.eye, eye) && Approx(camera.forward, GetFaceDirection(face, 0, 0)));
+
+		// Right handed, as the main view is, so triangles keep their winding: right x up is the camera's +Z, which is backwards
+		const Matrix4x4& w = camera.worldToCamera;
+		Vec3 right{ w.row0.x, w.row0.y, w.row0.z };
+		Vec3 up{ w.row1.x, w.row1.y, w.row1.z };
+		Vec3 back{ w.row2.x, w.row2.y, w.row2.z };
+		VALIDATE(Approx(Cross(right, up), back));
+		VALIDATE(Approx(back, -camera.forward));
+
+		// The eye is the origin of the camera
+		Vec4 eyeInCamera = w * Vec4{ eye.x, eye.y, eye.z, 1.0f };
+		VALIDATE(Approx(Vec3{ eyeInCamera.x, eyeInCamera.y, eyeInCamera.z }, Vec3{ 0, 0, 0 }));
+
+		// What the face shows at (u, v) is on the screen at (u, -v), in front of the near plane and behind the far plane
+		for (int32 i = 0; i < 5; i++)
+		{
+			for (int32 j = 0; j < 5; j++)
+			{
+				float u = -0.8f + 0.4f * (float)i;
+				float v = -0.8f + 0.4f * (float)j;
+				Vec3 p = eye + GetFaceDirection(face, u, v) * 7.0f;
+				Vec4 clip = camera.worldToScreen * Vec4{ p.x, p.y, p.z, 1.0f };
+				VALIDATE(clip.w > 0);
+				VALIDATE(Approx(clip.x / clip.w, u) && Approx(clip.y / clip.w, -v));
+				float depth = clip.z / clip.w;
+				VALIDATE(depth > 0 && depth < 1.0f);
+			}
+		}
+	}
+
+	bool threw = false;
+	try
+	{
+		Graphics::ReflectionFaceCamera camera;
+		GetFaceCamera(0, eye, 0, 100.0f, camera);
+	}
+	catch (IException&)
+	{
+		threw = true;
+	}
+	VALIDATE(threw);
+}
+
+void ValidateReflectionCubeLib()
+{
+	ValidateReflectionCubeSettings();
+	ValidateReflectionCubeSchedule();
+	ValidateReflectionCubeFaces();
+	ValidateReflectionCubeCameras();
+}
+
 // The GPU particle physics of Maths::Particles. Each function has an HLSL twin in shaders/particles.api.hlsl
 static Maths::Particles::ParticlePhysics NoPhysics()
 {
@@ -3339,6 +3582,7 @@ void test()
 {
 	ValidateParticleLib();
 	ValidateShadowLib();
+	ValidateReflectionCubeLib();
 	ValidateAntiAliasingLib();
 	ValidateFogLib();
 	ValidateLightingLib();

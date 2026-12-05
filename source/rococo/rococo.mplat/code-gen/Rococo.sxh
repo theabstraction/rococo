@@ -475,7 +475,10 @@
 		(AddSphere (Metres radius)(Int32 nRings)(Int32 nDivs))
 		(AddTorus (Metres innerRadius)(Metres outerRadius)(Int32 nRings)(Int32 nDivs))
 		(AddBowl (Metres radius1)(Metres radius2)(Int32 nRings)(Int32 startRing)(Int32 endRing)(Int32 nDivs))
+		// A tube (cone frustum) of the given length from the origin along z, from bottomRadius to topRadius, with outward normals; the origin advances by the length. Each end is closed by a disc as SetTubeCaps says (both by default)
 		(AddTube (Metres length)(Metres bottomRadius)(Metres topRadius)(Int32 nDivs))
+		// Whether AddTube closes the bottom and the top of each tube with a disc. Both are on by default, and Clear turns both back on (the tesselator is shared by scripts). Leave the bottom off to stack tubes with no hidden discs inside
+		(SetTubeCaps (Bool addBottomDisc)(Bool addTopDisc))
 		(AddVertex (const Vec2 v))
 		(Advance (Metres distance))
 		(Clear)		

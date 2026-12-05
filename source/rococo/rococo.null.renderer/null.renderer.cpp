@@ -85,6 +85,8 @@ namespace
 		FogSettings fog;
 		AntiAliasingSettings antiAliasing;
 		ShadowSettings shadows;
+		ReflectionCubeSettings reflectionCube;
+		IReflectionSource* reflectionSource = nullptr;
 		GPUParticleSettings gpuParticleSettings;
 		IGPUParticleEmitterSource* emitterSource = nullptr;
 		bool isEmitterSlotUsed[Maths::Particles::MAX_EMITTERS] = { false };
@@ -329,6 +331,27 @@ namespace
 		AntiAliasingSettings GetAntiAliasing() override { return antiAliasing; }
 		void SetShadows(const ShadowSettings& settings) override { shadows = settings; counters.settingsChanges++; }
 		ShadowSettings GetShadows() override { return shadows; }
+
+		void SetReflectionCube(const ReflectionCubeSettings& settings) override
+		{
+			reflectionCube = settings;
+			Maths::ReflectionCube::ClampSettings(IN OUT reflectionCube);
+			counters.settingsChanges++;
+			resourceLog.Log("reflection cube %s: %d x %d faces%s, %d face(s) every %d frame(s), planes %g to %g", reflectionCube.isEnabled ? "on" : "off", reflectionCube.faceSpan, reflectionCube.faceSpan, reflectionCube.isMipChainEnabled ? " with mips" : "",
+				reflectionCube.facesPerFrame, reflectionCube.framesPerUpdate, reflectionCube.nearPlane, reflectionCube.farPlane);
+		}
+
+		ReflectionCubeSettings GetReflectionCube() override { return reflectionCube; }
+
+		void SetReflectionSource(IReflectionSource* source) override
+		{
+			if (source != reflectionSource)
+			{
+				resourceLog.Log("reflection source %s", source ? "set" : "cleared");
+			}
+
+			reflectionSource = source;
+		}
 
 		void SetCursorVisibility(bool isVisible) override
 		{

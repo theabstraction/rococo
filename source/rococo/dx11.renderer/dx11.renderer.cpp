@@ -829,6 +829,21 @@ public:
 		return pipeline->RALPipeline().GetShadows();
 	}
 
+	void SetReflectionCube(const ReflectionCubeSettings& settings) override
+	{
+		pipeline->RALPipeline().SetReflectionCube(settings);
+	}
+
+	ReflectionCubeSettings GetReflectionCube() override
+	{
+		return pipeline->RALPipeline().GetReflectionCube();
+	}
+
+	void SetReflectionSource(IReflectionSource* source) override
+	{
+		pipeline->RALPipeline().SetReflectionSource(source);
+	}
+
 	// Applies the shader option "ambientOcclusion" when its value changes, so that config_mplat.sxy or any script can switch AO with (shaders.Set "ambientOcclusion" "Debug"), "On" or "Off"
 	void SyncAmbientOcclusionWithShaderOptions()
 	{

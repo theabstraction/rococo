@@ -42,8 +42,29 @@ namespace Rococo::Graphics
 		TextureFormat format;
 	};
 
+	// A cube texture whose faces are render targets, see ITextureManager::CreateCubeRenderTarget. Each face has its own id, so it can be the renderTarget of RenderOutputTargets,
+	// and depth is a depth target of the span of a face, for drawing into the faces
+	struct CubeRenderTarget
+	{
+		ID_CUBE_TEXTURE cube;
+		ID_TEXTURE faces[6];
+		ID_TEXTURE depth;
+		int32 faceSpan = 0;
+		bool hasMips = false;
+	};
+
 	ROCOCO_INTERFACE ITextureManager
 	{
+		// Creates a cube texture of four 16 bit floats per texel, faceSpan texels on a side, whose faces are render targets, with a full mip chain if hasMips, and a depth target of the span of a face.
+		// The faces are in the order of D3D11 cube maps, +X, -X, +Y, -Y, +Z and -Z. The cube can be bound as an environment map. Throws if faceSpan is not 1 to 4096, or the device fails
+		virtual CubeRenderTarget CreateCubeRenderTarget(cstr name, int32 faceSpan, bool hasMips) = 0;
+
+		// Releases the textures of a cube render target. Its ids then refer to nothing, and bind nothing
+		virtual void ReleaseCubeRenderTarget(const CubeRenderTarget& target) = 0;
+
+		// Fills mips 1 and on of a cube render target made with mips from its mip 0. Throws if the cube is not one
+		virtual void GenerateCubeMips(const CubeRenderTarget& target) = 0;
+
 		virtual void AssignToPS(uint32 unitId, ID_TEXTURE texture) = 0;
 		virtual void AssignMaterialsToPS() = 0;
 		virtual void SetRenderTarget(ID_TEXTURE depthTarget, ID_TEXTURE renderTarget) = 0;

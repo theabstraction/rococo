@@ -1,6 +1,7 @@
 #include <rococo.SI.h>
 #include <rococo.api.h>
 #include <rococo.maths.h>
+#include <rococo.renderer.types.h>
 #include <rococo.strings.h>
 
 #include <stdlib.h>
@@ -2242,6 +2243,120 @@ namespace Rococo::Maths::Shadows
 	{
 		int32 size = requestedSize < (int32)MIN_SHADOW_MAP_SIZE ? (int32)MIN_SHADOW_MAP_SIZE : (requestedSize > (int32)MAX_SHADOW_MAP_SIZE ? (int32)MAX_SHADOW_MAP_SIZE : requestedSize);
 		return size - size % 256;
+	}
+}
+
+namespace Rococo::Maths::ReflectionCube
+{
+	static int32 ClampInt(int32 x, int32 low, int32 high)
+	{
+		return x < low ? low : (x > high ? high : x);
+	}
+
+	static float ClampFloat(float x, float low, float high)
+	{
+		return x < low ? low : (x > high ? high : x);
+	}
+
+	void ClampSettings(IN OUT Graphics::ReflectionCubeSettings& s)
+	{
+		Graphics::ReflectionCubeSettings defaults;
+
+		int32 span = ClampInt(s.faceSpan, MIN_FACE_SPAN, MAX_FACE_SPAN);
+		int32 powerOfTwo = MIN_FACE_SPAN;
+		while (powerOfTwo * 2 <= span)
+		{
+			powerOfTwo *= 2;
+		}
+		s.faceSpan = powerOfTwo;
+
+		s.facesPerFrame = ClampInt(s.facesPerFrame, 1, FACE_COUNT);
+		s.framesPerUpdate = ClampInt(s.framesPerUpdate, 1, MAX_FRAMES_PER_UPDATE);
+
+		if (!isfinite(s.nearPlane)) s.nearPlane = defaults.nearPlane;
+		if (!isfinite(s.farPlane)) s.farPlane = defaults.farPlane;
+
+		s.nearPlane = ClampFloat(s.nearPlane, 0.01f, 10.0f);
+		s.farPlane = ClampFloat(s.farPlane, s.nearPlane + 1.0f, 10000.0f);
+	}
+
+	int32 GetFacesToDraw(int64 frameIndex, int32 facesPerFrame, int32 framesPerUpdate, OUT int32 (&faces)[FACE_COUNT])
+	{
+		int32 count = ClampInt(facesPerFrame, 1, FACE_COUNT);
+		int64 interval = ClampInt(framesPerUpdate, 1, MAX_FRAMES_PER_UPDATE);
+		int64 frame = frameIndex < 0 ? 0 : frameIndex;
+
+		if (frame % interval != 0)
+		{
+			return 0;
+		}
+
+		int64 update = frame / interval;
+		int32 first = (int32)((update * count) % FACE_COUNT);
+
+		for (int32 i = 0; i < count; i++)
+		{
+			faces[i] = (first + i) % FACE_COUNT;
+		}
+
+		return count;
+	}
+
+	// The direction of (u, v) of a face in cube space, by the D3D11 (and OpenGL) layout of the faces of a cube, which is left handed
+	static Vec3 GetCubeSpaceDirection(int32 faceIndex, float u, float v)
+	{
+		switch (faceIndex)
+		{
+		case 0: return Vec3{ 1.0f, -v, -u };
+		case 1: return Vec3{ -1.0f, -v, u };
+		case 2: return Vec3{ u, 1.0f, v };
+		case 3: return Vec3{ u, -1.0f, -v };
+		case 4: return Vec3{ u, -v, 1.0f };
+		case 5: return Vec3{ -u, -v, -1.0f };
+		default:
+			Throw(0, "%s: face index %d is not 0 to 5", __ROCOCO_FUNCTION__, faceIndex);
+		}
+	}
+
+	// SampleEnvironment looks up world direction (x, y, z) at cube direction (x, z, y), so the world direction of cube direction c is (c.x, c.z, c.y). Unnormalized
+	static Vec3 GetWorldDirectionUnnormalized(int32 faceIndex, float u, float v)
+	{
+		Vec3 c = GetCubeSpaceDirection(faceIndex, u, v);
+		return Vec3{ c.x, c.z, c.y };
+	}
+
+	Vec3 GetFaceDirection(int32 faceIndex, float u, float v)
+	{
+		Vec3 w = GetWorldDirectionUnnormalized(faceIndex, u, v);
+		return w * (1.0f / Length(w));
+	}
+
+	void GetFaceCamera(int32 faceIndex, cr_vec3 eye, float nearPlane, float farPlane, OUT Graphics::ReflectionFaceCamera& camera)
+	{
+		if (!(nearPlane > 0) || !(farPlane > nearPlane))
+		{
+			Throw(0, "%s: the near plane %g and far plane %g must satisfy 0 < near < far", __ROCOCO_FUNCTION__, nearPlane, farPlane);
+		}
+
+		// The world directions of the centre of the face and of a step of 1 in u and in v. Each is a unit axis of the world
+		Vec3 forward = GetWorldDirectionUnnormalized(faceIndex, 0, 0);
+		Vec3 right = GetWorldDirectionUnnormalized(faceIndex, 1.0f, 0) - forward;
+		Vec3 up = forward - GetWorldDirectionUnnormalized(faceIndex, 0, 1.0f);
+
+		// The camera looks down its -Z axis, with +X to the right and +Y up. The swizzle of the cube space, a reflection, undoes the left handedness of the face layout, so (right, up, -forward) is right handed
+		Matrix4x4& w = camera.worldToCamera;
+		w.row0 = Vec4{ right.x, right.y, right.z, -Dot(right, eye) };
+		w.row1 = Vec4{ up.x, up.y, up.z, -Dot(up, eye) };
+		w.row2 = Vec4{ -forward.x, -forward.y, -forward.z, Dot(forward, eye) };
+		w.row3 = Vec4{ 0, 0, 0, 1.0f };
+
+		camera.cameraToScreen = Matrix4x4::GetRHProjectionMatrix(Degrees{ 90.0f }, 1.0f, nearPlane, farPlane);
+		camera.worldToScreen = camera.cameraToScreen * camera.worldToCamera;
+		camera.eye = eye;
+		camera.forward = forward;
+		camera.faceIndex = faceIndex;
+		camera.nearPlane = nearPlane;
+		camera.farPlane = farPlane;
 	}
 }
 

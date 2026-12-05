@@ -236,6 +236,15 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	bool isHDRFrame = false;
 	Vec2i hdrSpan{ 0, 0 };
 
+	// True for the renderer of the faces of the reflection cube, see CreateRAL_3D_Object_Reflection_Renderer. It renders no shadow map, AO or fog, and its final pass writes straight to the output target
+	bool isReflectionRenderer = false;
+
+	// The cube the final pass reflects, in place of the sky box's cube, which the sky box still shows. Invalid for the sky box's cube. See SetReflectionMap
+	ID_CUBE_TEXTURE reflectionMapId;
+
+	// The cube the sky box bound to tx_cubeMap this frame, which the final pass reflects if there is no reflection map
+	ID_CUBE_TEXTURE skyCubeId;
+
 	RAL_G_Buffer_3D_Object_Renderer(IRAL& _ral, IRenderStates& _renderStates, IRenderPhases& _phases, IPipeline& _pipeline) : ral(_ral), renderStates(_renderStates), renderPhases(_phases), pipeline(_pipeline)
 	{
 
@@ -424,6 +433,9 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		bool hasShadowCaster = false;
 		uint32 nLights = SelectSceneLights(scene, lights, lightOrder, hasShadowCaster);
 
+		// The faces of the reflection cube are lit without shadows. A shadow map for each face would cost a shadow pass a face
+		hasShadowCaster = hasShadowCaster && !isReflectionRenderer;
+
 		if (nLights > 0)
 		{
 			const LightConstantBuffer& primary = lights.lightArray[lightOrder[0]];
@@ -451,6 +463,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		renderStates.ClearGBuffers(G);
 
 		skybox.DrawSkyBox(scene);
+		skyCubeId = scene.GetSkyboxCubeId();
 
 		renderStates.UseObjectDepthState();
 
@@ -552,7 +565,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 
 	[[nodiscard]] bool IsAmbientOcclusionActive() const
 	{
-		return aoSettings.mode != EAmbientOcclusionMode::Off;
+		return aoSettings.mode != EAmbientOcclusionMode::Off && !isReflectionRenderer;
 	}
 
 	// Copies the AO constants to b8 for the AO passes and g.final_pass.ps. When AO is off the final pass sees isEnabled = 0, so it does not read tx_AO
@@ -695,7 +708,8 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 
 		Vec2i span = ral.RALTextures().GetRenderTargetSpan(targets.renderTarget);
 
-		bool isHDR = span.x > 0 && span.y > 0 && aoConstants.isDebugView == 0 && ral.Shaders().UseShaders(idFSQuadVS, idTonemapPS);
+		// The reflection renderer writes the unexposed light straight into the face of the cube, which is four 16 bit floats, so the main view's final pass reflects light as its HDR target holds it
+		bool isHDR = !isReflectionRenderer && span.x > 0 && span.y > 0 && aoConstants.isDebugView == 0 && ral.Shaders().UseShaders(idFSQuadVS, idTonemapPS);
 
 		if (!ral.Shaders().UseShaders(idFSQuadVS, idFinalPassPS))
 		{
@@ -741,7 +755,19 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 			renderStates.AssignGBufferToPS(fogTarget, TXUNIT_FOG);
 		}
 
+		// The sky box bound its cube to tx_cubeMap, which the final pass reflects. It reflects the reflection cube instead, if there is one
+		if (reflectionMapId)
+		{
+			ral.SetEnvironmentMap(reflectionMapId);
+		}
+
 		DrawFullscreenQuad();
+
+		// Unbind the reflection cube, so that its faces can be render targets again next frame. The sky box's cube goes back, as the sky box left it
+		if (reflectionMapId)
+		{
+			ral.SetEnvironmentMap(skyCubeId);
+		}
 
 		// Unbind tx_Fog, so that the fog target can be a render target again next frame
 		if (readFog)
@@ -761,7 +787,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	[[nodiscard]] bool IsFogActive() const
 	{
 		// The AO debug view shows the raw ambient visibility, which the fog would hide
-		return fogSettings.isEnabled && aoSettings.mode != EAmbientOcclusionMode::Debug;
+		return fogSettings.isEnabled && aoSettings.mode != EAmbientOcclusionMode::Debug && !isReflectionRenderer;
 	}
 
 	// Copies the fog constants to b11 for g.volumetric.ps and g.final_pass.ps. When isEnabled is false the final pass does not read tx_Fog
@@ -1612,6 +1638,11 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		}
 	}
 
+	void SetReflectionMap(ID_CUBE_TEXTURE cubeId) override
+	{
+		reflectionMapId = cubeId;
+	}
+
 	void SetAccumulativeBlending()
 	{
 		if (builtFirstPass)
@@ -1641,5 +1672,21 @@ namespace Rococo::RAL
 	RAL_PIPELINE_API IRAL_3D_Object_RendererSupervisor* CreateRAL_3D_Object_G_Buffer_Renderer(IRAL& ral, IRenderStates& renderStates, IRenderPhases& phases, IPipeline& pipeline)
 	{
 		return new RAL_G_Buffer_3D_Object_Renderer(ral, renderStates, phases, pipeline);
+	}
+
+	RAL_PIPELINE_API IRAL_3D_Object_RendererSupervisor* CreateRAL_3D_Object_Reflection_Renderer(IRAL& ral, IRenderStates& renderStates, IRenderPhases& phases, IPipeline& pipeline)
+	{
+		auto* renderer = new RAL_G_Buffer_3D_Object_Renderer(ral, renderStates, phases, pipeline);
+		renderer->isReflectionRenderer = true;
+
+		// It renders no shadows, so its shadow map is the smallest there is
+		ShadowSettings noShadows;
+		noShadows.mapSize = Maths::Shadows::MIN_SHADOW_MAP_SIZE;
+		renderer->SetShadows(noShadows);
+
+		AmbientOcclusionSettings noAO;
+		noAO.mode = EAmbientOcclusionMode::Off;
+		renderer->SetAmbientOcclusion(noAO);
+		return renderer;
 	}
 }

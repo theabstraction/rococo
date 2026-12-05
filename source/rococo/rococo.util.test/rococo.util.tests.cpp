@@ -1289,11 +1289,115 @@ void TransformTrianglesMovesNormalsAndKeepsTheWinding()
 	CHECK(Throws([&t]() { Deformers::TransformTriangles(t, 2, Matrix4x4::Identity()); }));
 }
 
+// The rod tesselator's tube side: the normal is the outward unit normal of the cone frustum, perpendicular to the slant, for tubes that narrow, widen or keep their radius
+void TubeSideNormalsAreOutwardUnitFrustumNormals()
+{
+	struct Case { float length, r0, r1; };
+	const Case cases[] = { { 0.5f, 0.04f, 0.02f }, { 0.5f, 0.02f, 0.04f }, { 0.01f, 0.18f, 0.24f }, { 2.0f, 0.3f, 0.3f }, { 0.3f, 0.1f, 0.0f }, { -0.4f, 0.05f, 0.02f } };
+
+	for (auto& k : cases)
+	{
+		for (int i = 0; i < 12; i++)
+		{
+			float theta = 0.5236f * (float)i + 0.1f;
+			float s = sinf(theta), c = cosf(theta);
+			Vec3 n = Rods::FrustumSideNormal(s, c, k.length, k.r0, k.r1);
+
+			float len = sqrtf(n.x * n.x + n.y * n.y + n.z * n.z);
+			CHECK(fabsf(len - 1.0f) < 1.0e-5f);
+
+			// outward: along the radial direction
+			CHECK(n.x * c + n.y * s > 0);
+
+			// perpendicular to the slant from the bottom rim to the top rim
+			Vec3 slant{ (k.r1 - k.r0) * c, (k.r1 - k.r0) * s, k.length };
+			CHECK(fabsf(n.x * slant.x + n.y * slant.y + n.z * slant.z) < 1.0e-5f);
+
+			// the analytic normal (cos, sin, (r0 - r1) / length), normalized
+			float az = (k.r0 - k.r1) / k.length;
+			float al = sqrtf(1.0f + az * az);
+			CHECK(fabsf(n.x - c / al) < 1.0e-5f);
+			CHECK(fabsf(n.y - s / al) < 1.0e-5f);
+			CHECK(fabsf(n.z - az / al) < 1.0e-5f);
+		}
+	}
+
+	// A tube that narrows upwards faces up, one that widens faces down, and an untapered one is radial: (cos, sin, 0) as before the fix
+	CHECK(Rods::FrustumSideNormal(0, 1, 0.5f, 0.04f, 0.02f).z > 0);
+	CHECK(Rods::FrustumSideNormal(0, 1, 0.5f, 0.02f, 0.04f).z < 0);
+	Vec3 straight = Rods::FrustumSideNormal(0.6f, 0.8f, 1.0f, 0.1f, 0.1f);
+	CHECK(fabsf(straight.x - 0.8f) < 1.0e-6f && fabsf(straight.y - 0.6f) < 1.0e-6f && straight.z == 0);
+
+	// A zero length tube is a flat ring: it faces up if the bottom is wider, and is radial if the radii match
+	CHECK(fabsf(Rods::FrustumSideNormal(0, 1, 0, 0.2f, 0.1f).z - 1.0f) < 1.0e-6f);
+	CHECK(fabsf(Rods::FrustumSideNormal(0, 1, 0, 0.1f, 0.1f).x - 1.0f) < 1.0e-6f);
+}
+
+static int CountDiscTriangles(const std::vector<VertexTriangle>& tris, float normalZ)
+{
+	int count = 0;
+	for (auto& t : tris)
+	{
+		if (t.a.normal.z == normalZ && t.b.normal.z == normalZ && t.c.normal.z == normalZ) count++;
+	}
+	return count;
+}
+
+// The rod tesselator's tube: triangle counts with and without the end discs, the discs only where asked for, every normal unit length, and the winding of the rod tesselator
+// (Cross(b - a, c - a) points into the solid, against the normals)
+void TubeTrianglesCapsAndCounts()
+{
+	MaterialVertexData mat{};
+	Vec3 bottom{ 1, 2, 3 };
+	Vec3 top{ 1, 2, 3.5f };
+
+	for (int caps = 0; caps < 4; caps++)
+	{
+		Rods::TubeSpec spec{ 0.5f, 0.04f, 0.02f, 8, (caps & 1) == 0, (caps & 2) == 0, 1.0f };
+		size_t expected = 16 + (spec.bottomCap ? 8 : 0) + (spec.topCap ? 8 : 0);
+		CHECK(Rods::TubeTriangleCount(spec) == expected);
+
+		std::vector<VertexTriangle> tris(expected);
+		size_t written = Rods::AddTubeTriangles(spec, mat, bottom, top, tris.data(), tris.size());
+		CHECK(written == expected);
+
+		CHECK(CountDiscTriangles(tris, -1.0f) == (spec.bottomCap ? 8 : 0));
+		CHECK(CountDiscTriangles(tris, 1.0f) == (spec.topCap ? 8 : 0));
+
+		for (auto& t : tris)
+		{
+			const ObjectVertex* v[3] = { &t.a, &t.b, &t.c };
+			Vec3 sum{ 0,0,0 };
+			for (auto* p : v)
+			{
+				float len = sqrtf(p->normal.x * p->normal.x + p->normal.y * p->normal.y + p->normal.z * p->normal.z);
+				CHECK(fabsf(len - 1.0f) < 1.0e-5f);
+				CHECK(p->position.z >= bottom.z - 1.0e-6f && p->position.z <= top.z + 1.0e-6f);
+				sum = sum + p->normal;
+			}
+
+			Vec3 g = Cross(t.b.position - t.a.position, t.c.position - t.a.position);
+			CHECK(Dot(g, sum) < 0);
+		}
+	}
+
+	// The default of the rod tesselator is both discs, as before SetTubeCaps
+	Rods::TubeSpec defaults{ 1.0f, 0.1f, 0.1f, 3, true, true, 1.0f };
+	CHECK(Rods::TubeTriangleCount(defaults) == 12);
+
+	Rods::TubeSpec tooFew{ 1.0f, 0.1f, 0.1f, 2, true, true, 1.0f };
+	CHECK(Throws([&tooFew]() { (void) Rods::TubeTriangleCount(tooFew); }));
+	std::vector<VertexTriangle> small(5);
+	CHECK(Throws([&defaults, &mat, &bottom, &top, &small]() { Rods::AddTubeTriangles(defaults, mat, bottom, top, small.data(), small.size()); }));
+}
+
 #define NAMED_TEST(f) { #f, f }
 
 // Run order: newest tests first
 static const NamedTest s_tests[] =
 {
+	NAMED_TEST(TubeSideNormalsAreOutwardUnitFrustumNormals),
+	NAMED_TEST(TubeTrianglesCapsAndCounts),
 	NAMED_TEST(BendFollowsTheArcAndKeepsLengths),
 	NAMED_TEST(BendTakesTheNormalsWithTheSurface),
 	NAMED_TEST(TaperScalesAcrossTheAxis),

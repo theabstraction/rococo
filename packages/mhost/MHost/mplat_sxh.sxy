@@ -790,7 +790,11 @@
 
 	(AddBowl (Sys.SI.Metres radius1)(Sys.SI.Metres radius2)(Int32 nRings)(Int32 startRing)(Int32 endRing)(Int32 nDivs) -> )
 
+	/*  A tube (cone frustum) of the given length from the origin along z, from bottomRadius to topRadius, with outward normals; the origin advances by the length. Each end is closed by a disc as SetTubeCaps says (both by default) */
 	(AddTube (Sys.SI.Metres length)(Sys.SI.Metres bottomRadius)(Sys.SI.Metres topRadius)(Int32 nDivs) -> )
+
+	/*  Whether AddTube closes the bottom and the top of each tube with a disc. Both are on by default, and Clear turns both back on (the tesselator is shared by scripts). Leave the bottom off to stack tubes with no hidden discs inside */
+	(SetTubeCaps (Bool addBottomDisc)(Bool addTopDisc) -> )
 
 	(AddVertex (const Sys.Maths.Vec2 v) -> )
 
@@ -844,6 +848,7 @@
 	(method ProxyIRodTesselator.AddTorus (Sys.SI.Metres innerRadius)(Sys.SI.Metres outerRadius)(Int32 nRings)(Int32 nDivs) ->  : (Rococo.Graphics.Native.IRodTesselatorAddTorus this.hObject innerRadius outerRadius nRings nDivs))
 	(method ProxyIRodTesselator.AddBowl (Sys.SI.Metres radius1)(Sys.SI.Metres radius2)(Int32 nRings)(Int32 startRing)(Int32 endRing)(Int32 nDivs) ->  : (Rococo.Graphics.Native.IRodTesselatorAddBowl this.hObject radius1 radius2 nRings startRing endRing nDivs))
 	(method ProxyIRodTesselator.AddTube (Sys.SI.Metres length)(Sys.SI.Metres bottomRadius)(Sys.SI.Metres topRadius)(Int32 nDivs) ->  : (Rococo.Graphics.Native.IRodTesselatorAddTube this.hObject length bottomRadius topRadius nDivs))
+	(method ProxyIRodTesselator.SetTubeCaps (Bool addBottomDisc)(Bool addTopDisc) ->  : (Rococo.Graphics.Native.IRodTesselatorSetTubeCaps this.hObject addBottomDisc addTopDisc))
 	(method ProxyIRodTesselator.AddVertex (const Sys.Maths.Vec2 v) ->  : (Rococo.Graphics.Native.IRodTesselatorAddVertex this.hObject v))
 	(method ProxyIRodTesselator.Advance (Sys.SI.Metres distance) ->  : (Rococo.Graphics.Native.IRodTesselatorAdvance this.hObject distance))
 	(method ProxyIRodTesselator.Clear  ->  : (Rococo.Graphics.Native.IRodTesselatorClear this.hObject ))
