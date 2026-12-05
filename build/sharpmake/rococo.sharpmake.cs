@@ -821,6 +821,22 @@ namespace Rococo
 
 
     [Sharpmake.Generate]
+    public class RococoHashUpdaterProject : RococoProject
+    {
+        public RococoHashUpdaterProject() : base("rococo.hash.updater")
+        {
+            SetSourcePath(Name);
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Exe);
+            conf.AddPublicDependency<RococoUtilsProject>(target);
+        }
+    }
+
+    [Sharpmake.Generate]
     public class RococoDollsProject : RococoProject
     {
         public RococoDollsProject() : base("rococo.dolls")
@@ -1815,6 +1831,7 @@ namespace Rococo
             conf.Output = Configuration.OutputType.None; // Required to create dependencies in a compiled/not-generated object
 
             conf.AddPrivateDependency<RococoPackagerProject>(target, DependencySetting.OnlyBuildOrder);
+            conf.AddPrivateDependency<RococoHashUpdaterProject>(target, DependencySetting.OnlyBuildOrder);
             conf.AddPrivateDependency<RococoDollsProject>(target, DependencySetting.OnlyBuildOrder);
             conf.AddPrivateDependency<RococoAudioProject>(target, DependencySetting.OnlyBuildOrder);
             conf.AddPrivateDependency<RococoMPlatProject>(target, DependencySetting.OnlyBuildOrder);
@@ -1856,6 +1873,7 @@ namespace Rococo
 
             conf.AddPrivateDependency<RococoDollsProject>(target, DependencySetting.OnlyBuildOrder);
             conf.AddPrivateDependency<RococoPackagerProject>(target, DependencySetting.OnlyBuildOrder);
+            conf.AddPrivateDependency<RococoHashUpdaterProject>(target, DependencySetting.OnlyBuildOrder);
             conf.AddPrivateDependency<RococoAudioProject>(target, DependencySetting.OnlyBuildOrder);
             conf.AddPrivateDependency<RococoMPlatProject>(target, DependencySetting.OnlyBuildOrder);
             conf.AddPrivateDependency<RococoMHostProject>(target, DependencySetting.OnlyBuildOrder);
@@ -2270,6 +2288,7 @@ namespace Rococo
             conf.AddProject<RococoDollsProject>(target);
             conf.AddProject<RococoDollsTestProject>(target);
             conf.AddProject<RococoPackagerProject>(target);
+            conf.AddProject<RococoHashUpdaterProject>(target);
             conf.AddProject<RococoWindowsProject>(target);
             conf.AddProject<RococoSexyIDEProject>(target);
             conf.AddProject<RococoSexyCmdProject>(target);
@@ -2506,6 +2525,7 @@ namespace Rococo
             arguments.Generate<RococoDollsProject>();
             arguments.Generate<RococoDollsTestProject>();
             arguments.Generate<RococoPackagerProject>();
+            arguments.Generate<RococoHashUpdaterProject>();
             arguments.Generate<RococoWindowsProject>();
             arguments.Generate<RococoSexyIDEProject>();
             arguments.Generate<RococoSexyCmdProject>();

@@ -2976,9 +2976,11 @@ namespace Rococo::Script
 				WideFilePath fullPath;
 				Format(fullPath, L"%ls%hs", srcEnvironment.buf, sexySourceFile);
 
+				size_t sourceLength = 0;
+
 				try
 				{
-					IO::LoadAsciiTextFile(sourceBuffer.data(), sourceBuffer.size(), fullPath);
+					sourceLength = IO::LoadAsciiTextFile(sourceBuffer.data(), sourceBuffer.size(), fullPath);
 				}
 				catch (Rococo::IException&)
 				{
@@ -2988,7 +2990,8 @@ namespace Rococo::Script
 				U8FilePath pingPath;
 				Format(pingPath, "!scripts/native/%s", sexySourceFile);
 
-				ValidateSecureFile(pingPath, sourceBuffer.data(), sourceBuffer.size());
+				// Hash only the bytes of the file. The buffer is reused for every native source, so hashing all of it would also hash what earlier, longer files left beyond this file's end, and the hash would depend on load order
+				ValidateSecureFile(pingPath, sourceBuffer.data(), sourceLength);
 
 				src.Src = sexParserProxy().DuplicateSourceBuffer(sourceBuffer.data(), -1, Vec2i{ 1,1 }, pingPath);
 				src.Tree = sexParserProxy().CreateTree(*src.Src);

@@ -1,8 +1,8 @@
 // Sexy hash file. For the script system to accept a native source file the SHA256 hash of the source code has to match that defined in this file, which is read from the BIN directory of the executable
 
-(require-hash-of !scripts/native/Sys.Type.sxy		  = a5b2f65f931f165c96715c2eee3ffa53cb1d383e9aaeff02d18cf97c02e9b267)
-(require-hash-of !scripts/native/Sys.Maths.sxy		  = f44f5b66381183469eb3d782ff8d3db7ab0c88d7c45ddfca724e822c5ef2c704)
-(require-hash-of !scripts/native/Sys.Type.Strings.sxy = cb876a2074eec2deb323fa5604b03d701a552799c47bb8757b0456b1e55f7c9b)
-(require-hash-of !scripts/native/Sys.IO.sxy 		  = fd048dfa57636bcaa0a4ad389b0746f5ee20f54cfabf76006dc7cbd0228567d0)
-(require-hash-of !scripts/native/Sys.Reflection.sxy   = 78b613566255066d77fd5657d2d809b07b9d0a5ba875de019c365c3dc0d9aa6a)
-(require-hash-of mhost                                = 9da3cfeb98d43acceb4406cf17cfaa181d40a64b01a3b60a32c66376a40e2437)
+(require-hash-of !scripts/native/Sys.Type.sxy		  = 1137faa0729b6ddcae5cfb807ae724f24069dc78765d15522992ebfadf3987c2)
+(require-hash-of !scripts/native/Sys.Maths.sxy		  = c75fd5603a8ad1ed8e34d541c03a90e94e29097c10b8b7c9d9b0ae2181d11710)
+(require-hash-of !scripts/native/Sys.Type.Strings.sxy = 0e86ad57287ff99b6b65f0496ed3882ee4122049df78a52bb0a7776f3d9c7a63)
+(require-hash-of !scripts/native/Sys.IO.sxy 		  = 9e852e64c3a844f223d1e2e4a43644c8f23c2045ab5ad83d2a640b1c5b40ad5b)
+(require-hash-of !scripts/native/Sys.Reflection.sxy   = 20d7bf2f5ef64d74d704665fa69838151f385eb81da0eac51e210923e9377f18)
+(require-hash-of mhost                                = ae1e7315bc398865300351c9ef5051f56e0edd53f87eb829bd2fae49385661c4)
