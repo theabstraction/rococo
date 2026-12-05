@@ -233,7 +233,7 @@ namespace Rococo::DX11
 			}
 
 			pTexCube->GetDesc(&desc);
-
+			pTexCube->AddRef();
 			cubeTextureArray.push_back(TextureBind{ desc, pTexCube.Detach(), view });
 			size_t index = CUBE_ID_BASE + cubeTextureArray.size();
 			return ID_CUBE_TEXTURE(index);

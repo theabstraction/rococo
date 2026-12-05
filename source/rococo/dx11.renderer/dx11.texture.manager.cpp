@@ -712,6 +712,8 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 		textures.push_back(DX11::CreateDepthTarget(device, faceSpan, faceSpan));
 		target.depth = ID_TEXTURE(textures.size());
 
+		cube->AddRef();
+		cubeView->AddRef();
 		target.cube = cubeTextures->AddCubeTexture(cube.Detach(), cubeView.Detach());
 		return target;
 	}
@@ -754,6 +756,7 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 			Throw(0, "%s: the cube is not a cube render target with mips", __ROCOCO_FUNCTION__);
 		}
 
+		dc.OMSetRenderTargets(0, nullptr, nullptr);
 		dc.GenerateMips(view);
 	}
 
