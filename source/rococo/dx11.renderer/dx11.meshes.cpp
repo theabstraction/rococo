@@ -40,8 +40,13 @@ struct DX11Meshes : public IDX11Meshes
 
 	ID_SYS_MESH CreateTriangleMesh(const ObjectVertex* vertices, uint32 nVertices, const BoneWeights* weights) override
 	{
-		auto* meshBuffer = vertices ? DX11::CreateRALImmutableVertexBuffer(device, dc, vertices, nVertices) : nullptr;
-		auto* weightsBuffer = weights ? DX11::CreateRALImmutableVertexBuffer(device, dc, weights, nVertices) : nullptr;
+		char meshName[64];
+		SafeFormat(meshName, "Mesh %llu vertices", (unsigned long long) meshBuffers.size());
+		char weightsName[64];
+		SafeFormat(weightsName, "Mesh %llu bone weights", (unsigned long long) meshBuffers.size());
+
+		auto* meshBuffer = vertices ? DX11::CreateRALImmutableVertexBuffer(device, dc, vertices, nVertices, meshName) : nullptr;
+		auto* weightsBuffer = weights ? DX11::CreateRALImmutableVertexBuffer(device, dc, weights, nVertices, weightsName) : nullptr;
 		meshBuffers.push_back(RAL::RALMeshBuffer{ meshBuffer, weightsBuffer, nVertices, RAL::PrimitiveTopology::TRIANGLELIST, ID_PIXEL_SHADER(), ID_PIXEL_SHADER(), ID_VERTEX_SHADER(), ID_VERTEX_SHADER(), false, false });
 		int32 index = (int32)meshBuffers.size();
 		return ID_SYS_MESH(index - 1);
@@ -49,7 +54,10 @@ struct DX11Meshes : public IDX11Meshes
 
 	ID_SYS_MESH CreateSkyMesh(const SkyVertex* vertices, uint32 nVertices) override
 	{
-		auto* meshBuffer = vertices ? DX11::CreateRALImmutableVertexBuffer(device, dc, vertices, nVertices) : nullptr;
+		char meshName[64];
+		SafeFormat(meshName, "Sky mesh %llu vertices", (unsigned long long) meshBuffers.size());
+
+		auto* meshBuffer = vertices ? DX11::CreateRALImmutableVertexBuffer(device, dc, vertices, nVertices, meshName) : nullptr;
 		meshBuffers.push_back(RAL::RALMeshBuffer{ meshBuffer, nullptr, nVertices, RAL::PrimitiveTopology::TRIANGLELIST, ID_PIXEL_SHADER(), ID_PIXEL_SHADER(), ID_VERTEX_SHADER(), ID_VERTEX_SHADER(), false, false });
 		int32 index = (int32)meshBuffers.size();
 		return ID_SYS_MESH(index - 1);
@@ -204,8 +212,13 @@ struct DX11Meshes : public IDX11Meshes
 
 		m.numberOfVertices = nVertices;
 
-		auto* newMesh = vertices != nullptr ? DX11::CreateRALImmutableVertexBuffer(device, dc, vertices, nVertices) : nullptr;
-		auto* newWeights = weights != nullptr ? DX11::CreateRALImmutableVertexBuffer(device, dc, weights, nVertices) : nullptr;
+		char meshName[64];
+		SafeFormat(meshName, "Mesh %llu vertices", (unsigned long long) id.value);
+		char weightsName[64];
+		SafeFormat(weightsName, "Mesh %llu bone weights", (unsigned long long) id.value);
+
+		auto* newMesh = vertices != nullptr ? DX11::CreateRALImmutableVertexBuffer(device, dc, vertices, nVertices, meshName) : nullptr;
+		auto* newWeights = weights != nullptr ? DX11::CreateRALImmutableVertexBuffer(device, dc, weights, nVertices, weightsName) : nullptr;
 
 		if (m.vertexBuffer) m.vertexBuffer->Free();
 		m.vertexBuffer = newMesh;

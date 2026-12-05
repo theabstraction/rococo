@@ -56,7 +56,7 @@ namespace Rococo::DX11
 		}
 	}
 
-	TextureBind CreateDepthTarget(ID3D11Device& device, int32 width, int32 height)
+	TextureBind CreateDepthTarget(ID3D11Device& device, int32 width, int32 height, cstr debugName)
 	{
 		ID3D11Texture2D* tex2D = nullptr;
 		ID3D11DepthStencilView* depthView = nullptr;
@@ -78,6 +78,7 @@ namespace Rococo::DX11
 			desc.SampleDesc.Quality = 0;
 			desc.Usage = D3D11_USAGE_DEFAULT;
 			VALIDATEDX11(device.CreateTexture2D(&desc, nullptr, &tex2D));
+			NameDX11Object(tex2D, debugName);
 
 			D3D11_DEPTH_STENCIL_VIEW_DESC sdesc;
 			sdesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
@@ -85,6 +86,7 @@ namespace Rococo::DX11
 			sdesc.Format = DXGI_FORMAT_D32_FLOAT;
 			sdesc.Flags = 0;
 			VALIDATEDX11(device.CreateDepthStencilView(tex2D, &sdesc, &depthView));
+			NameDX11Object(depthView, debugName, "dsv");
 
 			D3D11_SHADER_RESOURCE_VIEW_DESC rdesc;
 			rdesc.Texture2D.MipLevels = 1;
@@ -92,6 +94,7 @@ namespace Rococo::DX11
 			rdesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 			rdesc.Format = DXGI_FORMAT_R32_FLOAT;
 			VALIDATEDX11(device.CreateShaderResourceView(tex2D, &rdesc, &srv));
+			NameDX11Object(srv, debugName, "srv");
 		}
 		catch (IException&)
 		{
@@ -105,7 +108,7 @@ namespace Rococo::DX11
 		return { desc, tex2D, srv, nullptr, depthView };
 	}
 
-	TextureBind CreateRenderTarget(ID3D11Device& device, int32 width, int32 height, TextureFormat format)
+	TextureBind CreateRenderTarget(ID3D11Device& device, int32 width, int32 height, TextureFormat format, cstr debugName)
 	{
 		ID3D11Texture2D* tex = nullptr;
 		ID3D11ShaderResourceView* srv = nullptr;
@@ -163,6 +166,7 @@ namespace Rococo::DX11
 			desc.SampleDesc.Quality = 0;
 			desc.Usage = D3D11_USAGE_DEFAULT;
 			VALIDATEDX11(device.CreateTexture2D(&desc, nullptr, &tex));
+			NameDX11Object(tex, debugName);
 
 			D3D11_SHADER_RESOURCE_VIEW_DESC rdesc;
 
@@ -179,6 +183,7 @@ namespace Rococo::DX11
 			rdesc.ViewDimension = width > 1 ? D3D11_SRV_DIMENSION_TEXTURE2D : D3D11_SRV_DIMENSION_TEXTURE1D;
 			rdesc.Format = viewDescFormat;
 			VALIDATEDX11(device.CreateShaderResourceView(tex, &rdesc, &srv));
+			NameDX11Object(srv, debugName, "srv");
 
 			D3D11_RENDER_TARGET_VIEW_DESC rtdesc;
 			rtdesc.ViewDimension = width > 1 ? D3D11_RTV_DIMENSION_TEXTURE2D : D3D11_RTV_DIMENSION_TEXTURE1D;
@@ -192,6 +197,7 @@ namespace Rococo::DX11
 			}
 			rtdesc.Format = viewDescFormat;
 			VALIDATEDX11(device.CreateRenderTargetView(tex, &rtdesc, &rtv));
+			NameDX11Object(rtv, debugName, "rtv");
 		}
 		catch (IException&)
 		{

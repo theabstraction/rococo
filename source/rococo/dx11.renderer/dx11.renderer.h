@@ -17,6 +17,7 @@
 #include <rococo.textures.h>
 #include <d3d11.h>
 #include "rococo.dx11.api.h"
+#include "dx11.debug.names.h"
 #include "rococo.renderer.h"
 #include "rococo.fonts.h"
 #include "rococo.functional.h"
@@ -77,8 +78,8 @@ namespace Rococo::DX11
 		virtual void SetActiveDC(ID3D11DeviceContext* dc) = 0;
 	};
 
-	IDX11BitmapArray* CreateDX11BitmapArray(ID3D11Device& device, ID3D11DeviceContext& activeDC, bool genMipMaps);
-	IDX11BitmapArray* LoadAlphaBitmapArray(ID3D11Device& device, Vec2i span, int32 nElements, Rococo::Graphics::ITextureLoadEnumerator& enumerator, ID3D11DeviceContext& activeDC, bool genMipMaps);
+	IDX11BitmapArray* CreateDX11BitmapArray(ID3D11Device& device, ID3D11DeviceContext& activeDC, bool genMipMaps, cstr debugName);
+	IDX11BitmapArray* LoadAlphaBitmapArray(ID3D11Device& device, Vec2i span, int32 nElements, Rococo::Graphics::ITextureLoadEnumerator& enumerator, ID3D11DeviceContext& activeDC, bool genMipMaps, cstr debugName);
 
 	ROCOCO_INTERFACE IDX11FontRenderer
 	{
@@ -142,8 +143,8 @@ namespace Rococo::DX11
 
 	void GetTextureDesc(Rococo::Graphics::TextureDesc& desc, ID3D11Texture2D& texture);
 	void ShowVenueForDevice(IMathsVisitor& visitor, ID3D11Device& device);
-	TextureBind CreateDepthTarget(ID3D11Device& device, int32 width, int32 height);
-	TextureBind CreateRenderTarget(ID3D11Device& device, int32 width, int32 height, Rococo::Graphics::TextureFormat format);
+	TextureBind CreateDepthTarget(ID3D11Device& device, int32 width, int32 height, cstr debugName);
+	TextureBind CreateRenderTarget(ID3D11Device& device, int32 width, int32 height, Rococo::Graphics::TextureFormat format, cstr debugName);
 
 	bool PrepareDepthRenderFromLight(const Rococo::Graphics::LightConstantBuffer& light, Rococo::Graphics::DepthRenderData& drd);
 

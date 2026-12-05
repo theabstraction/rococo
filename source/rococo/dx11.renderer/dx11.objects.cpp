@@ -86,6 +86,7 @@ namespace Rococo
 
          ID3D11RasterizerState* rs = nullptr;
          VALIDATEDX11(device.CreateRasterizerState(&objRenderingDesc, &rs));
+         NameDX11Object(rs, "ObjectRasterizer");
          return rs;
       }
 
@@ -106,6 +107,7 @@ namespace Rococo
 
 		  ID3D11RasterizerState* rs = nullptr;
 		  VALIDATEDX11(device.CreateRasterizerState(&rd, &rs));
+		  NameDX11Object(rs, "ShadowRasterizer");
 		  return rs;
 	  }
 
@@ -124,6 +126,7 @@ namespace Rococo
 
 		  ID3D11RasterizerState* rs = nullptr;
 		  VALIDATEDX11(device.CreateRasterizerState(&rd, &rs));
+		  NameDX11Object(rs, "ShadowRasterizer");
 		  return rs;
 	  }
 
@@ -142,6 +145,7 @@ namespace Rococo
 
 		  ID3D11RasterizerState* rs = nullptr;
 		  VALIDATEDX11(device.CreateRasterizerState(&rd, &rs));
+		  NameDX11Object(rs, "SkyRasterizer");
 		  return rs;
 	  }
 
@@ -153,6 +157,7 @@ namespace Rococo
 
          ID3D11BlendState* noBlend = nullptr;
          VALIDATEDX11(device.CreateBlendState(&disableBlendDesc, &noBlend));
+         NameDX11Object(noBlend, "NoBlend");
          return noBlend;
       }
 
@@ -175,6 +180,7 @@ namespace Rococo
 
 		  ID3D11BlendState* alphaBlend = nullptr;
 		  VALIDATEDX11(device.CreateBlendState(&alphaBlendDesc, &alphaBlend));
+		  NameDX11Object(alphaBlend, "AlphaAdditiveBlend");
 		  return alphaBlend;
 	  }
 
@@ -193,6 +199,7 @@ namespace Rococo
 
 		  ID3D11BlendState* d11Blend = nullptr;
 		  VALIDATEDX11(device.CreateBlendState(&blendDesc, &d11Blend));
+		  NameDX11Object(d11Blend, "AdditiveBlend");
 		  return d11Blend;
 	  }
    }

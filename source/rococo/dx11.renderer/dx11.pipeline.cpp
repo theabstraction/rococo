@@ -42,6 +42,7 @@ namespace Rococo::DX11
 
 		ID3D11SamplerState* state = nullptr;
 		VALIDATEDX11(device.CreateSamplerState(&desc, &state));
+		NameDX11Object(state, "ShadowComparisonSampler");
 		return state;
 	}
 
@@ -253,7 +254,11 @@ namespace Rococo::DX11
 			RAL_pipeline = RAL::CreatePipeline(*this, bundle.RAL);
 
 			// Bound even if no script calls SetSampler for the shadow slot, as SampleCmp with a non-comparison sampler is undefined
-			defaultSamplers[SHADOW_MAP_SAMPLER_INDEX] = CreateShadowComparisonSampler(device);
+			// RAL::CreatePipeline has usually set this already through SetSamplerDefaults(TXUNIT_SHADOW...), so only create it if it is missing, else the first sampler leaks
+			if (!defaultSamplers[SHADOW_MAP_SAMPLER_INDEX])
+			{
+				defaultSamplers[SHADOW_MAP_SAMPLER_INDEX] = CreateShadowComparisonSampler(device);
+			}
 
 		}
 
@@ -374,15 +379,10 @@ namespace Rococo::DX11
 
 		void SetShadowRasterBias(int32 depthBias, float slopeScaledBias, float depthBiasClamp) override
 		{
-			// Create first, so that the old state survives if creation throws. AutoRelease assignment does not release what it held
+			// Create first, so that the old state survives if creation throws. AutoRelease::operator = (const T*) releases the state it held and adopts the new
+			// pointer without an AddRef, so the old state must not be released here as well
 			ID3D11RasterizerState* replacement = DX11::CreateShadowRasterizer(device, depthBias, slopeScaledBias, depthBiasClamp);
-			ID3D11RasterizerState* old = shadowRasterizering;
 			shadowRasterizering = replacement;
-
-			if (old)
-			{
-				old->Release();
-			}
 		}
 
 		void UseObjectRasterizer() override

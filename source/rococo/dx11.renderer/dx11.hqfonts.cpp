@@ -213,7 +213,9 @@ namespace Rococo::DX11
 		newSpec.height = ScaleFontHeight(font.spec.height, zoomLevel);
 		AutoFree<IArrayFontSupervisor> newFont = CreateOSFont(glyphBuilder, newSpec);
 
-		AutoFree<IDX11BitmapArray> new_array2D = CreateDX11BitmapArray(device, activeDC, false);
+		char arrayName[128];
+		SafeFormat(arrayName, "HQ font %s height %d", font.spec.fontName ? font.spec.fontName : "default", newSpec.height);
+		AutoFree<IDX11BitmapArray> new_array2D = CreateDX11BitmapArray(device, activeDC, false, arrayName);
 		OSFont osFont{ newFont, font.spec, font.spec.fontName, new_array2D };
 		
 		struct : IEventCallback<const Fonts::GlyphDesc>
@@ -334,7 +336,9 @@ namespace Rococo::DX11
 			scaledSpec.height = ScaleFontHeight(spec.height, zoomLevel);
 
 			Fonts::IArrayFontSupervisor* new_Font = Fonts::CreateOSFont(glyphs, scaledSpec);
-			IDX11BitmapArray* new_array2D = CreateDX11BitmapArray(device, *activeDC, false);
+			char arrayName[128];
+			SafeFormat(arrayName, "HQ font %s height %d", spec.fontName ? spec.fontName : "default", scaledSpec.height);
+			IDX11BitmapArray* new_array2D = CreateDX11BitmapArray(device, *activeDC, false, arrayName);
 			OSFont osFont{ new_Font, spec, spec.fontName, new_array2D };
 			osFont.spec.fontName = osFont.fontFamily;
 			osFonts.push_back(osFont); // osFonts manages lifetime, so we can release our references

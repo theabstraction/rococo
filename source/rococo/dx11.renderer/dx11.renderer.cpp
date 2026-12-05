@@ -158,14 +158,22 @@ private:
 		return uniqueModes.size();
 	}
 
+	// The RAL interface does not name its buffers, so the debug layer names are made of a creation number and the size of the elements.
+	// Match the element size to the sizeof in the RAL code to find the owner of a leaked buffer. The number is only used by debug builds
+	uint32 nRALBuffersCreated = 0;
+
 	IRALVertexDataBuffer* CreateDynamicVertexBuffer(size_t sizeofStruct, size_t nElements) override
 	{
-		return new DX11_RAL_DynamicVertexBuffer(device, dc, sizeofStruct, nElements);
+		char debugName[96];
+		SafeFormat(debugName, "RAL dynamic vertex buffer %u (%llu bytes x %llu)", nRALBuffersCreated++, (unsigned long long) sizeofStruct, (unsigned long long) nElements);
+		return new DX11_RAL_DynamicVertexBuffer(device, dc, sizeofStruct, nElements, debugName);
 	}
 
 	IRALConstantDataBuffer* CreateConstantBuffer(size_t sizeofStruct, size_t nElements) override
 	{
-		return new DX11_RALConstantBuffer(device, dc, sizeofStruct, nElements);
+		char debugName[96];
+		SafeFormat(debugName, "RAL constant buffer %u (%llu bytes x %llu)", nRALBuffersCreated++, (unsigned long long) sizeofStruct, (unsigned long long) nElements);
+		return new DX11_RALConstantBuffer(device, dc, sizeofStruct, nElements, debugName);
 	}
 
 	ITextureManager& RALTextures() override
@@ -240,7 +248,7 @@ private:
 				{1,1}, {1,-1}, {-1,-1}
 			};
 
-			unitSquare = CreateImmutableVertexBuffer(device, vertices, 6);
+			unitSquare = CreateImmutableVertexBuffer(device, vertices, 6, "Filler unit square");
 		}
 
 		if (!fillerRasterizering)
@@ -259,6 +267,7 @@ private:
 			ZeroMemory(&desc, sizeof(desc));
 			desc.DepthFunc = D3D11_COMPARISON_ALWAYS;
 			VALIDATEDX11(device.CreateDepthStencilState(&desc, &fillerDepthStencilState));
+			NameDX11Object(fillerDepthStencilState, "Filler depth stencil state");
 		}
 
 		if (!shaders->UseShaders(vsFillerId, pixelShaderId))

@@ -120,6 +120,10 @@ struct MipMappedTextureArray : Textures::IMipMappedTextureArraySupervisor
 		{
 			VALIDATEDX11(device.CreateTexture2D(&textureArrayDesc, nullptr, &tb.texture));
 			tb.texture->GetDesc(&tb.desc);
+
+			char arrayName[128];
+			SafeFormat(arrayName, "MipMappedTextureArray %s %ux%u x %u", formatName, span, span, numberOfElements);
+			NameDX11Object(tb.texture, arrayName);
 		}
 		catch (IException& ex)
 		{
@@ -151,6 +155,10 @@ struct MipMappedTextureArray : Textures::IMipMappedTextureArraySupervisor
 		{
 			VALIDATEDX11(device.CreateTexture2D(&textureForExport, nullptr, &tbExportTexture.texture));
 			tbExportTexture.texture->GetDesc(&tbExportTexture.desc);
+
+			char exportName[128];
+			SafeFormat(exportName, "MipMappedTextureArray %s %ux%u export staging", formatName, span, span);
+			NameDX11Object(tbExportTexture.texture, exportName);
 		}
 		catch (IException& ex)
 		{
@@ -195,6 +203,7 @@ struct MipMappedTextureArray : Textures::IMipMappedTextureArraySupervisor
 		desc.Texture2DArray.MipLevels = (UINT)-1;
 		desc.Texture2DArray.MostDetailedMip = mipSlice;
 
+		// This view is transient, it is released when the function returns, so it is not named
 		HRESULT hr = device.CreateShaderResourceView(tb.texture, &desc, &pShaderResourceView);
 		if FAILED(hr)
 		{
@@ -493,12 +502,14 @@ struct DX11RenderTarget : RAL::IRenderTargetSupervisor, RAL::ISysRenderTarget, R
 		desc.CPUAccessFlags = 0;
 		desc.MiscFlags = 0;
 		VALIDATEDX11(device.CreateTexture2D(&desc, NULL, &texture2D));
+		NameDX11Object(texture2D, name);
 
 		D3D11_RENDER_TARGET_VIEW_DESC rtdesc;
 		rtdesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
 		rtdesc.Texture1D.MipSlice = 0;
 		rtdesc.Format = format;
 		VALIDATEDX11(device.CreateRenderTargetView(texture2D, &rtdesc, &view));
+		NameDX11Object(view, name, "rtv");
 
 		D3D11_SHADER_RESOURCE_VIEW_DESC shaderDesc;
 		shaderDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
@@ -506,6 +517,7 @@ struct DX11RenderTarget : RAL::IRenderTargetSupervisor, RAL::ISysRenderTarget, R
 		shaderDesc.Texture2D.MostDetailedMip = 0;
 		shaderDesc.Format = format;
 		VALIDATEDX11(device.CreateShaderResourceView(texture2D, &shaderDesc, &shaderView));
+		NameDX11Object(shaderView, name, "srv");
 	}
 
 	RAL::ISysRenderTarget& SysRenderTarget() override
@@ -668,6 +680,7 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 
 		ID3D11Texture2D* tx2D = nullptr;
 		VALIDATEDX11(device.CreateTexture2D(&desc, &data, &tx2D));
+		NameDX11Object(tx2D, name);
 
 		ID_VOLATILE_BITMAP id = CreateVolatileBitmap(name);
 		auto& item = idToVolatileBitmapSpec[id.value];
@@ -768,6 +781,7 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 
 		AutoRelease<ID3D11Texture2D> cube;
 		VALIDATEDX11(device.CreateTexture2D(&desc, nullptr, &cube));
+		NameDX11Object(cube, name);
 
 		D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc;
 		ZeroMemory(&viewDesc, sizeof(viewDesc));
@@ -778,6 +792,7 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 
 		AutoRelease<ID3D11ShaderResourceView> cubeView;
 		VALIDATEDX11(device.CreateShaderResourceView(cube, &viewDesc, &cubeView));
+		NameDX11Object(cubeView, name, "srv");
 
 		CubeRenderTarget target;
 		target.faceSpan = faceSpan;
@@ -796,6 +811,10 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 			ID3D11RenderTargetView* faceView = nullptr;
 			VALIDATEDX11(device.CreateRenderTargetView(cube, &faceDesc, &faceView));
 
+			char faceName[160];
+			SafeFormat(faceName, "%s.face%u", name, face);
+			NameDX11Object(faceView, faceName, "rtv");
+
 			// Each face holds a reference to the cube, which the destructor and ReleaseCubeRenderTarget release
 			TextureBind tb;
 			tb.texture = cube;
@@ -806,7 +825,9 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 			target.faces[face] = ID_TEXTURE(textures.size());
 		}
 
-		textures.push_back(DX11::CreateDepthTarget(device, faceSpan, faceSpan));
+		char depthName[160];
+		SafeFormat(depthName, "%s.depth", name);
+		textures.push_back(DX11::CreateDepthTarget(device, faceSpan, faceSpan, depthName));
 		target.depth = ID_TEXTURE(textures.size());
 
 		cube->AddRef();
@@ -925,7 +946,7 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 		auto i = nameToGenericTextureId.find(uniqueName);
 		if (i != nameToGenericTextureId.end()) return i->second;
 
-		IDX11BitmapArray* array = DX11::LoadAlphaBitmapArray(device, span, nElements, enumerator, dc, false);
+		IDX11BitmapArray* array = DX11::LoadAlphaBitmapArray(device, span, nElements, enumerator, dc, false, uniqueName);
 
 		auto id = ID_TEXTURE{ (size_t)array | 0x8000000000000000LL };
 		nameToGenericTextureId[uniqueName] = id;
@@ -1007,7 +1028,7 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 
 	ID_TEXTURE CreateDepthTarget(cstr targetName, int32 width, int32 height) override
 	{
-		TextureBind tb = DX11::CreateDepthTarget(device, width, height);
+		TextureBind tb = DX11::CreateDepthTarget(device, width, height, targetName);
 		textures.push_back(tb);
 		ID_TEXTURE id = ID_TEXTURE{ textures.size() };
 		char name[32];
@@ -1026,7 +1047,18 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 		}
 
 		// Create first, so that the old texture survives if creation throws. The device context keeps any views of the old texture that are bound until they are replaced
-		TextureBind replacement = DX11::CreateDepthTarget(device, width, height);
+		// Keep the name the target was created with, so that it can be recognized in a live object report. Resizes are rare, so a search is fine
+		cstr depthName = "ResizedDepthTarget";
+		for (auto& i : mapNameToTexture)
+		{
+			if (i.second == id)
+			{
+				depthName = (cstr)i.first;
+				break;
+			}
+		}
+
+		TextureBind replacement = DX11::CreateDepthTarget(device, width, height, depthName);
 
 		t.depthView->Release();
 
@@ -1119,7 +1151,7 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 
 	ID_TEXTURE CreateRenderTarget(cstr renderTargetName, int32 width, int32 height, TextureFormat format) override
 	{
-		TextureBind tb = DX11::CreateRenderTarget(device, width, height, format);
+		TextureBind tb = DX11::CreateRenderTarget(device, width, height, format, renderTargetName);
 		textures.push_back(tb);
 		auto id = ID_TEXTURE(textures.size());
 		char name[32];
@@ -1208,7 +1240,8 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 				{
 					span = { 0,0 };
 				}
-				tx2D->Release();
+				// QueryInterface leaves tx2D null if it fails
+				if (tx2D) tx2D->Release();
 				bbResource->Release();
 				return span;
 			}

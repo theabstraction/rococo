@@ -57,6 +57,11 @@ namespace Rococo::DX11
 
 		ID3D11SamplerState* state = nullptr;
 		VALIDATEDX11(device.CreateSamplerState(&desc, &state));
+
+		// Identical sampler states are shared by the device, so one name may stand for several users
+		char samplerName[96];
+		Strings::SafeFormat(samplerName, "Sampler filter %d address %d %d %d", (int)filter, (int)u, (int)v, (int)w);
+		NameDX11Object(state, samplerName);
 		return state;
 	}
 }

@@ -28,8 +28,11 @@ struct DX11BitmapArray : public IDX11BitmapArray
 
     bool genMipMaps;
 
-    DX11BitmapArray(ID3D11Device& _device, ID3D11DeviceContext& dc, bool _genMipMaps) :
-        device(_device), activeDC(&dc), genMipMaps(_genMipMaps)
+    // The name given to the texture and its view in the debug layer, see NameDX11Object
+    HString debugName;
+
+    DX11BitmapArray(ID3D11Device& _device, ID3D11DeviceContext& dc, bool _genMipMaps, cstr _debugName) :
+        device(_device), activeDC(&dc), genMipMaps(_genMipMaps), debugName(_debugName)
     {
     }
 
@@ -149,6 +152,7 @@ struct DX11BitmapArray : public IDX11BitmapArray
             colourSpriteArray.MiscFlags = 0;
             if (genMipMaps) colourSpriteArray.MiscFlags |= D3D11_RESOURCE_MISC_GENERATE_MIPS;
             VALIDATEDX11(device.CreateTexture2D(&colourSpriteArray, nullptr, &tb.texture));
+            NameDX11Object(tb.texture, debugName.c_str());
             tb.texture->GetDesc(&tb.desc);
         }
 
@@ -200,6 +204,7 @@ struct DX11BitmapArray : public IDX11BitmapArray
             alphArray.MiscFlags = 0;
             if (genMipMaps) alphArray.MiscFlags |= D3D11_RESOURCE_MISC_GENERATE_MIPS;
             VALIDATEDX11(device.CreateTexture2D(&alphArray, nullptr, &tb.texture));
+            NameDX11Object(tb.texture, debugName.c_str());
             tb.texture->GetDesc(&tb.desc);
         }
 
@@ -331,6 +336,7 @@ struct DX11BitmapArray : public IDX11BitmapArray
             ddsArray.CPUAccessFlags = 0;
             ddsArray.MiscFlags = 0; // GENERATE_MIPS is illegal for BC formats, the mips come from the file
             VALIDATEDX11(device.CreateTexture2D(&ddsArray, nullptr, &tb.texture));
+            NameDX11Object(tb.texture, debugName.c_str());
             tb.texture->GetDesc(&tb.desc);
 
             // Stops GenMipMaps from calling GenerateMips on a resource that lacks D3D11_RESOURCE_MISC_GENERATE_MIPS
@@ -404,6 +410,7 @@ struct DX11BitmapArray : public IDX11BitmapArray
       
         ID3D11ShaderResourceView* view = nullptr;
         VALIDATEDX11(device.CreateShaderResourceView(tb.texture, &desc, &view));
+        NameDX11Object(view, debugName.c_str(), "srv");
 
         if (view == nullptr)
         {
@@ -428,14 +435,14 @@ struct DX11BitmapArray : public IDX11BitmapArray
 
 namespace Rococo::DX11
 {
-    IDX11BitmapArray* CreateDX11BitmapArray(ID3D11Device& device, ID3D11DeviceContext& dc, bool genMipMaps)
+    IDX11BitmapArray* CreateDX11BitmapArray(ID3D11Device& device, ID3D11DeviceContext& dc, bool genMipMaps, cstr debugName)
     {
-        return new DX11BitmapArray(device, dc, genMipMaps);
+        return new DX11BitmapArray(device, dc, genMipMaps, debugName);
     }
 
-    IDX11BitmapArray* LoadAlphaBitmapArray(ID3D11Device& device, Vec2i span, int32 nElements, ITextureLoadEnumerator& enumerator, ID3D11DeviceContext& dc, bool genMipMaps)
+    IDX11BitmapArray* LoadAlphaBitmapArray(ID3D11Device& device, Vec2i span, int32 nElements, ITextureLoadEnumerator& enumerator, ID3D11DeviceContext& dc, bool genMipMaps, cstr debugName)
     {
-        IDX11BitmapArray* array = CreateDX11BitmapArray(device, dc, genMipMaps);
+        IDX11BitmapArray* array = CreateDX11BitmapArray(device, dc, genMipMaps, debugName);
 
         try
         {

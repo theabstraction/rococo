@@ -122,6 +122,7 @@ namespace Rococo::DX11
 
 			// Textures with D3D11_RESOURCE_MISC_GENERATE_MIPS cannot be given initial data
 			VALIDATEDX11(device.CreateTexture2D(&desc, nullptr, &pTexCube));
+			NameDX11Object(pTexCube, path);
 
 			D3D11_TEXTURE2D_DESC createdDesc;
 			pTexCube->GetDesc(&createdDesc);
@@ -144,6 +145,8 @@ namespace Rococo::DX11
 				pTexCube->Release();
 				Throw(hr, "DX11Renderer::CreateCubeTexture: Error creating shader resource view for cube texture");
 			}
+
+			NameDX11Object(view, path, "srv");
 
 			dc.GenerateMips(view);
 
@@ -199,6 +202,10 @@ namespace Rococo::DX11
 			AutoRelease<ID3D11Texture2D> pTexCube = nullptr;
 			VALIDATEDX11(device.CreateTexture2D(&desc, nullptr, &pTexCube));
 
+			char skyboxName[128];
+			Strings::SafeFormat(skyboxName, "Skybox cube from material array [%d %d %d %d %d %d]", XMaxFace, XMinFace, YMaxFace, YMinFace, ZMaxFace, ZMinFace);
+			NameDX11Object(pTexCube, skyboxName);
+
 			ID3D11ShaderResourceView* view = nullptr;
 			D3D11_SHADER_RESOURCE_VIEW_DESC srDesc;
 			srDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -209,9 +216,11 @@ namespace Rococo::DX11
 			HRESULT hr = device.CreateShaderResourceView(pTexCube, &srDesc, &view);
 			if FAILED(hr)
 			{
-				pTexCube->Release();
+				// pTexCube is an AutoRelease, so it releases the texture as the exception unwinds
 				Throw(hr, "DX11Renderer::SyncCubeTexture: Error creating shader resource view for cube texture");
 			}
+
+			NameDX11Object(view, skyboxName, "srv");
 
 			for (UINT i = 0; i < 6; ++i)
 			{

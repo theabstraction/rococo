@@ -5,6 +5,7 @@
     <ClCompile Include="..\..\source\rococo\dx11.renderer\dx11.bitmap.array.cpp" />
     <ClCompile Include="..\..\source\rococo\dx11.renderer\dx11.cube.texture.cpp" />
     <ClCompile Include="..\..\source\rococo\dx11.renderer\dx11.debug.draw.cpp" />
+    <ClCompile Include="..\..\source\rococo\dx11.renderer\dx11.debug.names.cpp" />
     <ClCompile Include="..\..\source\rococo\dx11.renderer\dx11.depth.cpp" />
     <ClCompile Include="..\..\source\rococo\dx11.renderer\dx11.device.cpp" />
     <ClCompile Include="..\..\source\rococo\dx11.renderer\dx11.dialog.cpp" />
@@ -31,6 +32,7 @@
     <ClCompile Include="..\..\source\rococo\dx11.renderer\dx11.window.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\..\source\rococo\dx11.renderer\dx11.debug.names.h" />
     <ClInclude Include="..\..\source\rococo\dx11.renderer\dx11.factory.h" />
     <ClInclude Include="..\..\source\rococo\dx11.renderer\dx11.imports.inl" />
     <ClInclude Include="..\..\source\rococo\dx11.renderer\dx11.renderer.h" />

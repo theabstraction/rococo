@@ -66,6 +66,7 @@ namespace
          };
 
          VALIDATEDX11(device.CreateTexture2D(&colourSprite, nullptr, &texture));
+         DX11::NameDX11Object(texture, name.c_str());
          dc.UpdateSubresource(texture, 0, nullptr, data, span.x * sizeof(RGBAb), 0);
       }
 
@@ -100,6 +101,7 @@ namespace
          level0Def.SysMemSlicePitch = 0;
 
          VALIDATEDX11(device.CreateTexture2D(&alphaImmutableSprite, &level0Def, &texture));
+         DX11::NameDX11Object(texture, name.c_str());
       }
    public:
       TextureParser(ID3D11Device& _device, ID3D11DeviceContext& _dc, cstr filename, bool _allowAlpha, bool _allowColour) :
@@ -181,8 +183,11 @@ namespace Rococo
               Throw(hr, "Failed to get a ID3D11Texture2D interface for %s", resourceName);
           }
 
-          texture2D->AddRef();
+          // QueryInterface added the reference that the bind holds on the texture. The view needs an AddRef, as the loader releases its own reference when it is freed
           texture->SysTexture().TextureView().AddRef();
+
+          NameDX11Object(texture2D, resourceName);
+          NameDX11Object(&texture->SysTexture().TextureView(), resourceName, "srv");
 
           D3D11_TEXTURE2D_DESC desc;
           texture2D->GetDesc(&desc);
@@ -217,6 +222,9 @@ namespace Rococo
 
           ID3D11ShaderResourceView* view = &texture->SysTexture().TextureView();
           view->AddRef();
+
+          NameDX11Object(texture2D, resourceName);
+          NameDX11Object(view, resourceName, "srv");
 
           D3D11_TEXTURE2D_DESC desc;
           texture2D->GetDesc(&desc);
@@ -263,6 +271,7 @@ namespace Rococo
             Throw(hr, "Failed to CreateShaderResourceVie for %s", resourceName);
          }
 
+         NameDX11Object(view, resourceName, "srv");
          dc.GenerateMips(view);
 
          D3D11_TEXTURE2D_DESC tdesc;
@@ -346,6 +355,8 @@ namespace Rococo
             alpha->Release();
             Throw(hr, "Failed to CreateShaderResourceVie for %s", resourceName);
          }
+
+         NameDX11Object(view, resourceName, "srv");
 
          D3D11_TEXTURE2D_DESC tdesc;
          alpha->GetDesc(&tdesc);

@@ -158,6 +158,7 @@ namespace
 			stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
 			stagingDesc.MiscFlags = 0;
 
+			// The staging texture lives only for the duration of this call, so it is not named
 			AutoRelease<ID3D11Texture2D> staging;
 			VALIDATEDX11(device.CreateTexture2D(&stagingDesc, nullptr, &staging));
 

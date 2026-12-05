@@ -45,7 +45,7 @@ namespace ANON
 		AutoRelease<ID3D11UnorderedAccessView> uav;
 		AutoRelease<ID3D11ShaderResourceView> srv;
 
-		void Create(ID3D11Device& device, UINT stride, UINT count, bool isAppend, bool hasSRV)
+		void Create(ID3D11Device& device, UINT stride, UINT count, bool isAppend, bool hasSRV, cstr debugName)
 		{
 			Release();
 
@@ -57,6 +57,7 @@ namespace ANON
 			desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
 			desc.StructureByteStride = stride;
 			VALIDATEDX11(device.CreateBuffer(&desc, nullptr, &buffer));
+			DX11::NameDX11Object(buffer, debugName);
 
 			D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc;
 			ZeroMemory(&uavDesc, sizeof uavDesc);
@@ -66,6 +67,7 @@ namespace ANON
 			uavDesc.Buffer.NumElements = count;
 			uavDesc.Buffer.Flags = isAppend ? D3D11_BUFFER_UAV_FLAG_APPEND : 0;
 			VALIDATEDX11(device.CreateUnorderedAccessView(buffer, &uavDesc, &uav));
+			DX11::NameDX11Object(uav, debugName, "uav");
 
 			if (hasSRV)
 			{
@@ -76,6 +78,7 @@ namespace ANON
 				srvDesc.Buffer.FirstElement = 0;
 				srvDesc.Buffer.NumElements = count;
 				VALIDATEDX11(device.CreateShaderResourceView(buffer, &srvDesc, &srv));
+				DX11::NameDX11Object(srv, debugName, "srv");
 			}
 		}
 
@@ -209,18 +212,23 @@ namespace ANON
 		{
 			LoadShaderCode("!shaders/compiled/particles.init.cs");
 			VALIDATEDX11(device.CreateComputeShader(loaderBuffer->GetData(), loaderBuffer->Length(), nullptr, &initCS));
+			DX11::NameDX11Object(initCS, "!shaders/compiled/particles.init.cs");
 
 			LoadShaderCode("!shaders/compiled/particles.emit.cs");
 			VALIDATEDX11(device.CreateComputeShader(loaderBuffer->GetData(), loaderBuffer->Length(), nullptr, &emitCS));
+			DX11::NameDX11Object(emitCS, "!shaders/compiled/particles.emit.cs");
 
 			LoadShaderCode("!shaders/compiled/particles.simulate.cs");
 			VALIDATEDX11(device.CreateComputeShader(loaderBuffer->GetData(), loaderBuffer->Length(), nullptr, &simulateCS));
+			DX11::NameDX11Object(simulateCS, "!shaders/compiled/particles.simulate.cs");
 
 			LoadShaderCode("!shaders/compiled/particles.vs");
 			VALIDATEDX11(device.CreateVertexShader(loaderBuffer->GetData(), loaderBuffer->Length(), nullptr, &particleVS));
+			DX11::NameDX11Object(particleVS, "!shaders/compiled/particles.vs");
 
 			LoadShaderCode("!shaders/compiled/particles.ps");
 			VALIDATEDX11(device.CreatePixelShader(loaderBuffer->GetData(), loaderBuffer->Length(), nullptr, &particlePS));
+			DX11::NameDX11Object(particlePS, "!shaders/compiled/particles.ps");
 
 			// Premultiplied alpha: additive particles give alpha 0 and add, alpha blended particles cover the scene by their alpha. See particles.ps
 			D3D11_BLEND_DESC blendDesc;
@@ -235,9 +243,10 @@ namespace ANON
 			rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
 			rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
 			VALIDATEDX11(device.CreateBlendState(&blendDesc, &premultipliedBlend));
+			DX11::NameDX11Object(premultipliedBlend, "GPU particles premultiplied blend");
 		}
 
-		static ID3D11Buffer* CreateDynamicConstantBuffer(ID3D11Device& device, UINT sizeofBuffer)
+		static ID3D11Buffer* CreateDynamicConstantBuffer(ID3D11Device& device, UINT sizeofBuffer, cstr debugName)
 		{
 			D3D11_BUFFER_DESC desc;
 			ZeroMemory(&desc, sizeof desc);
@@ -247,13 +256,14 @@ namespace ANON
 			desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
 			ID3D11Buffer* buffer = nullptr;
 			VALIDATEDX11(device.CreateBuffer(&desc, nullptr, &buffer));
+			DX11::NameDX11Object(buffer, debugName);
 			return buffer;
 		}
 
 		void CreateFixedBuffers()
 		{
-			frameBuffer = CreateDynamicConstantBuffer(device, sizeof(GPUParticleFrame));
-			emitterBuffer = CreateDynamicConstantBuffer(device, sizeof(GPUParticleEmitter) * MAX_EMITTERS);
+			frameBuffer = CreateDynamicConstantBuffer(device, sizeof(GPUParticleFrame), "GPU particles frame constants");
+			emitterBuffer = CreateDynamicConstantBuffer(device, sizeof(GPUParticleEmitter) * MAX_EMITTERS, "GPU particles emitter constants");
 
 			// The target of CopyStructureCount, so default usage
 			D3D11_BUFFER_DESC countsDesc;
@@ -264,6 +274,7 @@ namespace ANON
 			ParticleCounts zeroCounts = { 0, 0, { 0, 0 } };
 			D3D11_SUBRESOURCE_DATA countsData = { &zeroCounts, 0, 0 };
 			VALIDATEDX11(device.CreateBuffer(&countsDesc, &countsData, &countsBuffer));
+			DX11::NameDX11Object(countsBuffer, "GPU particles counts");
 
 			DrawInstancedArgs args[2] = { { 6, 0, 0, 0 }, { 6, 0, 0, 0 } };
 			D3D11_BUFFER_DESC argsDesc;
@@ -274,16 +285,17 @@ namespace ANON
 			argsDesc.MiscFlags = D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS;
 			D3D11_SUBRESOURCE_DATA argsData = { args, 0, 0 };
 			VALIDATEDX11(device.CreateBuffer(&argsDesc, &argsData, &drawArgs));
+			DX11::NameDX11Object(drawArgs, "GPU particles draw args");
 		}
 
 		void CreatePool(uint32 newCapacity)
 		{
-			particles.Create(device, sizeof(ParticleState), newCapacity, false, false);
-			deadList.Create(device, sizeof(uint32), newCapacity, true, false);
-			aliveLists[0].Create(device, sizeof(uint32), newCapacity, true, true);
-			aliveLists[1].Create(device, sizeof(uint32), newCapacity, true, true);
-			drawAlpha.Create(device, 32, newCapacity, true, true);
-			drawAdditive.Create(device, 32, newCapacity, true, true);
+			particles.Create(device, sizeof(ParticleState), newCapacity, false, false, "GPU particles state");
+			deadList.Create(device, sizeof(uint32), newCapacity, true, false, "GPU particles dead list");
+			aliveLists[0].Create(device, sizeof(uint32), newCapacity, true, true, "GPU particles alive list 0");
+			aliveLists[1].Create(device, sizeof(uint32), newCapacity, true, true, "GPU particles alive list 1");
+			drawAlpha.Create(device, 32, newCapacity, true, true, "GPU particles draw list alpha");
+			drawAdditive.Create(device, 32, newCapacity, true, true, "GPU particles draw list additive");
 			capacity = newCapacity;
 			currentAlive = 0;
 			needsInit = true;

@@ -369,7 +369,9 @@ struct DX11Materials : IDX11MaterialsSupervisor
 		if (i.second)
 		{
 			// Fresh insert
-			i.first->second = CreateDX11BitmapArray(device, dc, true);
+			char arrayName[128];
+			SafeFormat(arrayName, "Material textures type %d %dx%d format %d", (int)type, span.x, span.y, (int)format);
+			i.first->second = CreateDX11BitmapArray(device, dc, true, arrayName);
 			i.first->second->ResetWidth(span.x, span.y);
 		}
 

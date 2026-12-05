@@ -506,7 +506,7 @@ struct DX11Gui : IDX11Gui, IDX11FontRenderer, Fonts::IGlyphRenderer, IGuiResourc
     {
         static_assert(GUI_BUFFER_VERTEX_CAPACITY % 3 == 0, "Capacity must be divisible by 3");
 
-        textureDescBuffer = DX11::CreateConstantBuffer<TextureDescState>(device);
+        textureDescBuffer = DX11::CreateConstantBuffer<TextureDescState>(device, "GUI texture description constants");
 
         idGuiVS = loader.DX11Shaders().CreateVertexShader("!shaders/compiled/gui.vs", DX11::GetGuiVertexDesc(), DX11::NumberOfGuiVertexElements());
         idGuiRawVS = loader.DX11Shaders().CreateVertexShader("!shaders/compiled/gui.raw.vs", DX11::GetGuiVertexDesc(), DX11::NumberOfGuiVertexElements());
@@ -515,12 +515,12 @@ struct DX11Gui : IDX11Gui, IDX11FontRenderer, Fonts::IGlyphRenderer, IGuiResourc
         idHQPS = loader.DX11Shaders().CreatePixelShader("!shaders/compiled/HQ-font.ps");
         idSelectedTexturePS = loader.DX11Shaders().CreatePixelShader("!shaders/compiled/gui.texture.select.ps");
 
-        guiBuffer = DX11::CreateDynamicVertexBuffer<GuiVertex>(device, GUI_BUFFER_VERTEX_CAPACITY);
+        guiBuffer = DX11::CreateDynamicVertexBuffer<GuiVertex>(device, GUI_BUFFER_VERTEX_CAPACITY, "GUI vertex buffer");
         alphaBlend = DX11::CreateAlphaBlend(device);
         spriteRasterizering = DX11::CreateSpriteRasterizer(device);
         guiDepthState = DX11::CreateGuiDepthStencilState(device);
 
-        spriteArray = CreateDX11BitmapArray(device, dc, false);
+        spriteArray = CreateDX11BitmapArray(device, dc, false, "GUI sprite array");
         spriteArrayBuilder = CreateBitmapArrayBuilder(loader, *spriteArray);
 
         cstr csvName = "!font1.csv";
@@ -774,6 +774,7 @@ struct DX11Gui : IDX11Gui, IDX11FontRenderer, Fonts::IGlyphRenderer, IGuiResourc
             desc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 
             AutoRelease<ID3D11ShaderResourceView> view;
+            // This view is created each time the bitmap is selected and released at the end of the scope, so it is not named. Naming it would add work to every draw
             VALIDATEDX11(device.CreateShaderResourceView(tx2D, &desc, &view));
             dc.PSSetShaderResources(TXUNIT_SELECT, 1, &view);
         }
@@ -1095,6 +1096,7 @@ namespace Rococo::DX11
 
         ID3D11RasterizerState* sr = nullptr;
         VALIDATEDX11(device.CreateRasterizerState(&spriteRenderingDesc, &sr));
+        NameDX11Object(sr, "SpriteRasterizer");
         return sr;
     }
 
@@ -1116,6 +1118,7 @@ namespace Rococo::DX11
 
         ID3D11BlendState* alphaBlend = nullptr;
         VALIDATEDX11(device.CreateBlendState(&alphaBlendDesc, &alphaBlend));
+        NameDX11Object(alphaBlend, "AlphaBlend");
         return alphaBlend;
     }
 
