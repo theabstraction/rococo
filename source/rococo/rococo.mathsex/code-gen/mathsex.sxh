@@ -47,17 +47,11 @@
 	// Uses pythagoras theorem in two dimensions to compute the length of a three vector
 	(Sys.Geometry.F32.LengthVec2 (const Vec2 a) -> (Float32 len) : Rococo::Length)
 	
-	// Uses pythagoras theorem in three dimensions to compute the length of the x, y and z components of the four vector. The w component is ignored.
-	(Sys.Geometry.F32.LengthVec4 (Vec4 a) -> (Float32 len) : Rococo::Length)
-	
 	// Uses pythagoras theorem in three dimensions to compute the square of the length of a three vector
 	(Sys.Geometry.F32.LengthSq (const Vec3 a) -> (Float32 lenSq) : Rococo::LengthSq)
 	
 	// Uses pythagoras theorem in two dimensions to compute the length of a two vector
 	(Sys.Geometry.F32.LengthSqVec2 (const Vec2 a) -> (Float32 lenSq) : Rococo::LengthSq)
-	
-	// Uses pythagoras theorem in three dimensions to compute the square of the length of the x, y and z components of the four vector. The w component is ignored.
-	(Sys.Geometry.F32.LengthSqVec4 (const Vec4 a) -> (Float32 lenSq) : Rococo::Length)
 	
 	// normalizes the vector, unless the components are zero. 
 	(Sys.Geometry.F32.SafeNormalize (Vec3 n) -> : Rococo::Maths::SafeNormalize)
@@ -84,6 +78,41 @@
 	(Sys.Geometry.F32.LerpVec3 (const Vec3 a)(const Vec3 b)(Float32 t)(out Vec3 mixed)-> : Rococo::Maths::LerpVec3)
 	
 	(Sys.Geometry.F32.TryGetCommonSegment (out Vec3 a)(out Vec3 b)(const Quad p)(const Quad q)-> (Bool matched): Rococo::Maths::TryGetCommonSegment)
+
+	// Computes the two vector lerp from a to b, with t = 0 resulting in a and t = 1 resulting in b
+	(Sys.Geometry.F32.LerpVec2 (const Vec2 a)(const Vec2 b)(Float32 t)(out Vec2 mixed)-> : Rococo::Maths::F32::LerpVec2)
+
+	// Distance between two three vectors
+	(Sys.Geometry.F32.Distance (const Vec3 a)(const Vec3 b)->(Float32 distance) : Rococo::Maths::F32::DistanceVec3)
+
+	// Distance between two two vectors
+	(Sys.Geometry.F32.DistanceVec2 (const Vec2 a)(const Vec2 b)->(Float32 distance) : Rococo::Maths::F32::DistanceVec2)
+
+	// Square of the distance between two three vectors
+	(Sys.Geometry.F32.DistanceSq (const Vec3 a)(const Vec3 b)->(Float32 distanceSq) : Rococo::Maths::F32::DistanceSqVec3)
+
+	// Square of the distance between two two vectors
+	(Sys.Geometry.F32.DistanceSqVec2 (const Vec2 a)(const Vec2 b)->(Float32 distanceSq) : Rococo::Maths::F32::DistanceSqVec2)
+
+	// Intersects segment a0-a1 with segment b0-b1. The points are a0 + t (a1 - a0) and b0 + u (b1 - b0), and the result is true iff 0 <= t <= 1 and 0 <= u <= 1 (end points count).
+	// tu.x receives t and tu.y receives u. They are set when the segments are not parallel even if the segments miss, in which case they locate the crossing of the infinite lines.
+	// Parallel, collinear and degenerate segments return false with tu = (0, 0)
+	(Sys.Geometry.F32.IntersectSegmentsVec2 (const Vec2 a0)(const Vec2 a1)(const Vec2 b0)(const Vec2 b1)(out Vec2 tu)->(Bool intersects) : Rococo::Maths::F32::IntersectSegmentsVec2)
+
+	// True if p is inside triangle abc or on its boundary, whichever the winding. A degenerate triangle contains nothing
+	(Sys.Geometry.F32.PointInTriangleVec2 (const Vec2 p)(const Vec2 a)(const Vec2 b)(const Vec2 c)->(Bool inside) : Rococo::Maths::F32::PointInTriangleVec2)
+
+	// The parameter t in [0, 1] of the point a + t (b - a) on segment a-b that is closest to p. Zero if a == b
+	(Sys.Geometry.F32.ClosestParamOnSegment (const Vec3 p)(const Vec3 a)(const Vec3 b)->(Float32 t) : Rococo::Maths::F32::ClosestParamOnSegmentVec3)
+
+	// The parameter t in [0, 1] of the point a + t (b - a) on segment a-b that is closest to p. Zero if a == b
+	(Sys.Geometry.F32.ClosestParamOnSegmentVec2 (const Vec2 p)(const Vec2 a)(const Vec2 b)->(Float32 t) : Rococo::Maths::F32::ClosestParamOnSegmentVec2)
+
+	// The point on segment a-b that is closest to p
+	(Sys.Geometry.F32.ClosestPointOnSegment (const Vec3 p)(const Vec3 a)(const Vec3 b)(out Vec3 closest)-> : Rococo::Maths::F32::ClosestPointOnSegmentVec3)
+
+	// The point on segment a-b that is closest to p
+	(Sys.Geometry.F32.ClosestPointOnSegmentVec2 (const Vec2 p)(const Vec2 a)(const Vec2 b)(out Vec2 closest)-> : Rococo::Maths::F32::ClosestPointOnSegmentVec2)
 
 	// Compute the quaternion corresponding to a rotation of theta about the specified axis
 	(Sys.Geometry.Q.GetRotationQuat (Degrees theta)(Float32 i)(Float32 j)(Float32 k)(out Quat q)-> : Rococo::Maths::GetRotationQuat)

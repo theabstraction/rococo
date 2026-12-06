@@ -372,6 +372,8 @@ namespace Rococo
    } // Maths
 }// Rococo
 
+#include "mathsex.geometry.inl"
+
 using namespace Rococo;
 using namespace Rococo::Script;
 using namespace Rococo::Compiler;

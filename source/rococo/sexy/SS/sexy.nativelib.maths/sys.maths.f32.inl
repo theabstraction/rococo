@@ -484,6 +484,61 @@ namespace
 		WriteOutput(y, _sf, -_offset);
 	}
 
+	// Lerp(a)(b)(t) -> a * (1 - t) + b * t. t is not clamped, so t = 0 gives a and t = 1 gives b exactly
+	void NativeSysMathsF32Lerp(NativeCallEnvironment& _nce)
+	{
+		Rococo::uint8* _sf = _nce.cpu.SF();
+		ptrdiff_t _offset = 2 * sizeof(size_t);
+		float32 t;
+		_offset += sizeof(t);
+		ReadInput(t, _sf, -_offset);
+
+		float32 b;
+		_offset += sizeof(b);
+		ReadInput(b, _sf, -_offset);
+
+		float32 a;
+		_offset += sizeof(a);
+		ReadInput(a, _sf, -_offset);
+
+		float32 mixed = a * (1.0f - t) + b * t;
+		_offset += sizeof(mixed);
+		WriteOutput(mixed, _sf, -_offset);
+	}
+
+	// SmoothStep(edge0)(edge1)(x), GLSL style: 0 for x <= edge0, 1 for x >= edge1 and 3t^2 - 2t^3 between, where t = (x - edge0) / (edge1 - edge0). If the edges are equal it is a step at that edge
+	void NativeSysMathsF32SmoothStep(NativeCallEnvironment& _nce)
+	{
+		Rococo::uint8* _sf = _nce.cpu.SF();
+		ptrdiff_t _offset = 2 * sizeof(size_t);
+		float32 x;
+		_offset += sizeof(x);
+		ReadInput(x, _sf, -_offset);
+
+		float32 edge1;
+		_offset += sizeof(edge1);
+		ReadInput(edge1, _sf, -_offset);
+
+		float32 edge0;
+		_offset += sizeof(edge0);
+		ReadInput(edge0, _sf, -_offset);
+
+		float32 y;
+		if (edge0 == edge1)
+		{
+			y = x < edge0 ? 0.0f : 1.0f;
+		}
+		else
+		{
+			float32 t = (x - edge0) / (edge1 - edge0);
+			t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+			y = t * t * (3.0f - 2.0f * t);
+		}
+
+		_offset += sizeof(y);
+		WriteOutput(y, _sf, -_offset);
+	}
+
 	void NativeSysMathsF32MaxOf(NativeCallEnvironment& _nce)
 	{
 		Rococo::uint8* _sf = _nce.cpu.SF();
@@ -705,6 +760,8 @@ namespace Sys { namespace Maths { namespace F32 {
 		ss.AddNativeCall(ns, NativeSysMathsF32ErrorFunction, nullptr, ("ErrorFunction(Float32 x) -> (Float32 y)"), __FILE__, __LINE__);
 		ss.AddNativeCall(ns, NativeSysMathsF32MaxOf, nullptr, ("MaxOf(Float32 x)(Float32 y) -> (Float32 maxValue)"), __FILE__, __LINE__);
 		ss.AddNativeCall(ns, NativeSysMathsF32MinOf, nullptr, ("MinOf(Float32 x)(Float32 y) -> (Float32 minValue)"), __FILE__, __LINE__);
+		ss.AddNativeCall(ns, NativeSysMathsF32Lerp, nullptr, ("Lerp(Float32 a)(Float32 b)(Float32 t) -> (Float32 mixed)"), __FILE__, __LINE__);
+		ss.AddNativeCall(ns, NativeSysMathsF32SmoothStep, nullptr, ("SmoothStep(Float32 edge0)(Float32 edge1)(Float32 x) -> (Float32 y)"), __FILE__, __LINE__);
 		ss.AddNativeCall(ns, NativeSysMathsF32RoundToNearest, nullptr, ("RoundToNearest(Float32 x) -> (Float32 y)"), __FILE__, __LINE__);
 		ss.AddNativeCall(ns, NativeSysMathsF32IsInfinity, nullptr, ("IsInfinity(Float32 x) -> (Bool isInfinity)"), __FILE__, __LINE__);
 		ss.AddNativeCall(ns, NativeSysMathsF32IsFinite, nullptr, ("IsFinite(Float32 x) -> (Bool isFinite)"), __FILE__, __LINE__);
