@@ -3,7 +3,7 @@
 (function FastStringBuilderAppendBool1  (Sys.Type.IStringBuilder sb) (Bool x) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.script.unity.cpp" 124))
 (alias FastStringBuilderAppendBool1 Sys.Strings.Native.FastStringBuilderAppendBool)
 
-(function Log102 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 703))
+(function Log102 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 758))
 (alias Log102 Sys.Maths.F32.Log10)
 
 (function DestructStringBuilder3  (Sys.Type.IStringBuilder sb)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.script.unity.cpp" 110))
@@ -39,13 +39,13 @@
 (function AlignedMalloc13  (Int32 capacity) (Int32 alignment)-> (Pointer data) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.script.unity.cpp" 103))
 (alias AlignedMalloc13 Sys.Native.AlignedMalloc)
 
-(function Exp14 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 698))
+(function Exp14 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 753))
 (alias Exp14 Sys.Maths.F32.Exp)
 
 (function StringStartsWith15  (IString bigString)(IString prefix) -> (Bool isSo) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.script.unity.cpp" 136))
 (alias StringStartsWith15 Sys.Strings.Native.StringStartsWith)
 
-(function MaxOf16 (Float32 x)(Float32 y) -> (Float32 maxValue) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 706))
+(function MaxOf16 (Float32 x)(Float32 y) -> (Float32 maxValue) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 761))
 (alias MaxOf16 Sys.Maths.F32.MaxOf)
 
 (function AlignedFree17  (Pointer data)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.script.unity.cpp" 104))
@@ -60,7 +60,7 @@
 (function MinValue20  -> (Int32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 429))
 (alias MinValue20 Sys.Maths.I32.MinValue)
 
-(function RectfToRecti21  (Sys.Maths.Rectf rectf)(Sys.Maths.Recti recti)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 730))
+(function RectfToRecti21  (Sys.Maths.Rectf rectf)(Sys.Maths.Recti recti)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 787))
 (alias RectfToRecti21 Sys.Maths.F32.RectfToRecti)
 
 (function _DynamicCast22  (Pointer interface) (Pointer instanceRef) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.script.unity.cpp" 105))
@@ -93,7 +93,7 @@
 (function StringCompareI31   (Pointer s) (Pointer t) -> (Int32 diff) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.script.unity.cpp" 114))
 (alias StringCompareI31 Sys.Strings.Native.StringCompareI)
 
-(function Abs32 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 490))
+(function Abs32 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 545))
 (alias Abs32 Sys.Maths.F64.Abs)
 
 (function FastStringBuilderAppendIString33  (Sys.Type.IStringBuilder sb) (Pointer src) (Int32 srclength) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.script.unity.cpp" 117))
@@ -135,7 +135,7 @@
 (function FastStringBuilderAppendAsHex45  (Sys.Type.IStringBuilder sb) ->  : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.script.unity.cpp" 128))
 (alias FastStringBuilderAppendAsHex45 Sys.Strings.Native.FastStringBuilderAppendAsHex)
 
-(function MaxOf46 (Float64 x)(Float64 y) -> (Float64 maxValue) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 502))
+(function MaxOf46 (Float64 x)(Float64 y) -> (Float64 maxValue) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 557))
 (alias MaxOf46 Sys.Maths.F64.MaxOf)
 
 (function GetInputType47  (Int32 methodIndex)(Int32 inputIndex)(Sys.Type.Pointer pStruct) -> (Sys.Reflection.IStructure argType) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.reflection\sys.reflection.inl" 837))
@@ -171,7 +171,7 @@
 (function Mod57 (Int32 numerator)(Int32 denominator) -> (Int32 remainder) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 431))
 (alias Mod57 Sys.Maths.I32.Mod)
 
-(function Sin58 (Float64 radians) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 483))
+(function Sin58 (Float64 radians) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 538))
 (alias Sin58 Sys.Maths.F64.Sin)
 
 (function FastStringBuilderSetLength59  (Sys.Type.IStringBuilder sb)(Int32 length) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.script.unity.cpp" 133))
@@ -204,7 +204,7 @@
 (function ExpressionIndexOf68  (Pointer sParentHandle) (Pointer sChildHandle) -> (Int32 index) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.reflection\sys.reflection.inl" 825))
 (alias ExpressionIndexOf68 Sys.Reflection.Native.ExpressionIndexOf)
 
-(function ArcTan69 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 692))
+(function ArcTan69 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 747))
 (alias ArcTan69 Sys.Maths.F32.ArcTan)
 
 (function AssertPascalCaseNamespace70  (Sys.Type.IString s) (Int32 maxLength)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.script.unity.cpp" 148))
@@ -222,7 +222,7 @@
 (function WriteAsHex74  (Sys.IO.IWriter writer)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1507))
 (alias WriteAsHex74 Sys.IO.Native.WriteAsHex)
 
-(function Floor75 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 495))
+(function Floor75 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 550))
 (alias Floor75 Sys.Maths.F64.Floor)
 
 (function IsAlphaNumeric76  (Int32 c)->(Bool isSo) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.script.unity.cpp" 147))
@@ -243,7 +243,7 @@
 (function GetOutputType81  (Int32 methodIndex)(Int32 outputIndex)(Sys.Type.Pointer pStruct) -> (Sys.Reflection.IStructure argType) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.reflection\sys.reflection.inl" 838))
 (alias GetOutputType81 Sys.Reflection.Native.GetOutputType)
 
-(function ErrorFunction82 (Float64 x) -> (Float64 y) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 501))
+(function ErrorFunction82 (Float64 x) -> (Float64 y) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 556))
 (alias ErrorFunction82 Sys.Maths.F64.ErrorFunction)
 
 (function ExpressionBuilderAddCompound83  (Pointer builderPtr) -> (Sys.Reflection.IExpressionBuilder child) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.reflection\sys.reflection.inl" 852))
@@ -252,13 +252,13 @@
 (function ExpressionAppendSourceNameTo84  (Pointer sPtr) (IStringBuilder sb) ->  : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.reflection\sys.reflection.inl" 826))
 (alias ExpressionAppendSourceNameTo84 Sys.Reflection.Native.ExpressionAppendSourceNameTo)
 
-(function ToInt6485 (Float32 x) -> (Int64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 719))
+(function ToInt6485 (Float32 x) -> (Int64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 776))
 (alias ToInt6485 Sys.Maths.F32.ToInt64)
 
 (function ExpressionAppendTextTo86   (Pointer sPtr) (Sys.Type.IStringBuilder sb)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.reflection\sys.reflection.inl" 829))
 (alias ExpressionAppendTextTo86 Sys.Reflection.Native.ExpressionAppendTextTo)
 
-(function ToFloat6487 (Float32 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 720))
+(function ToFloat6487 (Float32 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 777))
 (alias ToFloat6487 Sys.Maths.F32.ToFloat64)
 
 (function ModuleCount88  -> (Int32 count) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.reflection\sys.reflection.inl" 834))
@@ -273,7 +273,7 @@
 (function IsMethodOutputOfType91 (Int32 methodIndex)(Int32 inputIndex) (Sys.Reflection.IStructure argTypeCandidate)(Sys.Type.Pointer pStruct)-> (Bool match) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.reflection\sys.reflection.inl" 840))
 (alias IsMethodOutputOfType91 Sys.Reflection.Native.IsMethodOutputOfType)
 
-(function IsQuietNan92 (Float64 x) -> (Bool isNan) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 508))
+(function IsQuietNan92 (Float64 x) -> (Bool isNan) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 565))
 (alias IsQuietNan92 Sys.Maths.F64.IsQuietNan)
 
 (function GetModule93  (Int32 index) -> (Sys.Reflection.IModule module) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.reflection\sys.reflection.inl" 841))
@@ -291,7 +291,7 @@
 (function GetInterfaceCount97  (Pointer structPtr) -> (Int32 count) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.reflection\sys.reflection.inl" 846))
 (alias GetInterfaceCount97 Sys.Reflection.Native.GetInterfaceCount)
 
-(function RoundToNearest98 (Float64 x) -> (Float64 y) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 504))
+(function RoundToNearest98 (Float64 x) -> (Float64 y) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 561))
 (alias RoundToNearest98 Sys.Maths.F64.RoundToNearest)
 
 (function GetInterfaceName99  (Pointer structPtr) -> (IString nameOrNull) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.reflection\sys.reflection.inl" 847))
@@ -315,7 +315,7 @@
 (function ExpressionBuilderAddCopy105  (Pointer builderPtr) (Pointer xpressPtr) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.reflection\sys.reflection.inl" 854))
 (alias ExpressionBuilderAddCopy105 Sys.Reflection.Native.ExpressionBuilderAddCopy)
 
-(function QuietNan106  -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 715))
+(function QuietNan106  -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 772))
 (alias QuietNan106 Sys.Maths.F32.QuietNan)
 
 (function ExpressionBuilderAddCopyToString107  (Pointer builderPtr) (Pointer xpressPtr) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.reflection\sys.reflection.inl" 855))
@@ -324,425 +324,437 @@
 (function ExpressionBuilderSubstitute108  (Pointer builderPtr) (Pointer inputPtr) (Pointer formatPtr) -> (Int32 errorCount) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.reflection\sys.reflection.inl" 856))
 (alias ExpressionBuilderSubstitute108 Sys.Reflection.Native.ExpressionBuilderSubstitute)
 
-(function Mod109 (Float32 x)(Float32 y) -> (Float32 xMody) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 685))
+(function Mod109 (Float32 x)(Float32 y) -> (Float32 xMody) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 740))
 (alias Mod109 Sys.Maths.F32.Mod)
 
-(function Clamp110 (Float32 x)(Float32 lower)(Float32 upper) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 686))
+(function Clamp110 (Float32 x)(Float32 lower)(Float32 upper) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 741))
 (alias Clamp110 Sys.Maths.F32.Clamp)
 
-(function Sin111 (Float32 radians) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 687))
+(function Sin111 (Float32 radians) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 742))
 (alias Sin111 Sys.Maths.F32.Sin)
 
-(function Cos112 (Float32 radians) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 688))
+(function Cos112 (Float32 radians) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 743))
 (alias Cos112 Sys.Maths.F32.Cos)
 
-(function ToInt32113 (Float32 x) -> (Int32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 718))
+(function ToInt32113 (Float32 x) -> (Int32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 775))
 (alias ToInt32113 Sys.Maths.F32.ToInt32)
 
-(function Tan114 (Float32 radians) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 689))
+(function Tan114 (Float32 radians) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 744))
 (alias Tan114 Sys.Maths.F32.Tan)
 
-(function ArcSin115 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 690))
+(function ArcSin115 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 745))
 (alias ArcSin115 Sys.Maths.F32.ArcSin)
 
-(function ArcCos116 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 691))
+(function ArcCos116 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 746))
 (alias ArcCos116 Sys.Maths.F32.ArcCos)
 
-(function ArcTanYX117 (Float32 y)(Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 693))
+(function ArcTanYX117 (Float32 y)(Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 748))
 (alias ArcTanYX117 Sys.Maths.F32.ArcTanYX)
 
-(function Abs118 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 694))
+(function Abs118 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 749))
 (alias Abs118 Sys.Maths.F32.Abs)
 
-(function ArcTan119 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 488))
+(function ArcTan119 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 543))
 (alias ArcTan119 Sys.Maths.F64.ArcTan)
 
-(function Sinh120 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 695))
+(function Sinh120 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 750))
 (alias Sinh120 Sys.Maths.F32.Sinh)
 
 (function ToInt32121 (Int64 x) -> (Int32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 253))
 (alias ToInt32121 Sys.Maths.I64.ToInt32)
 
-(function Cosh122 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 696))
+(function Cosh122 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 751))
 (alias Cosh122 Sys.Maths.F32.Cosh)
 
 (function Abs123 (Int32 x) -> (Int32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 424))
 (alias Abs123 Sys.Maths.I32.Abs)
 
-(function Tanh124 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 697))
+(function Tanh124 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 752))
 (alias Tanh124 Sys.Maths.F32.Tanh)
 
-(function Floor125 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 699))
+(function Floor125 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 754))
 (alias Floor125 Sys.Maths.F32.Floor)
 
-(function Ceiling126 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 700))
+(function Ceiling126 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 755))
 (alias Ceiling126 Sys.Maths.F32.Ceiling)
 
-(function Power127 (Float32 base)(Float32 exponent) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 701))
+(function Power127 (Float32 base)(Float32 exponent) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 756))
 (alias Power127 Sys.Maths.F32.Power)
 
 (function WriteAsSpecG128  (Sys.IO.IWriter writer)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1510))
 (alias WriteAsSpecG128 Sys.IO.Native.WriteAsSpecG)
 
-(function LogN129 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 702))
+(function LogN129 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 757))
 (alias LogN129 Sys.Maths.F32.LogN)
 
-(function SquareRoot130 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 704))
+(function SquareRoot130 (Float32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 759))
 (alias SquareRoot130 Sys.Maths.F32.SquareRoot)
 
-(function ErrorFunction131 (Float32 x) -> (Float32 y) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 705))
+(function ErrorFunction131 (Float32 x) -> (Float32 y) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 760))
 (alias ErrorFunction131 Sys.Maths.F32.ErrorFunction)
 
-(function MinOf132 (Float32 x)(Float32 y) -> (Float32 minValue) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 707))
+(function MinOf132 (Float32 x)(Float32 y) -> (Float32 minValue) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 762))
 (alias MinOf132 Sys.Maths.F32.MinOf)
 
-(function IsDirectory133  (IString path) -> (Bool isDirectory) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1499))
-(alias IsDirectory133 Sys.IO.IsDirectory)
+(function Lerp133 (Float32 a)(Float32 b)(Float32 t) -> (Float32 mixed) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 763))
+(alias Lerp133 Sys.Maths.F32.Lerp)
 
-(function RoundToNearest134 (Float32 x) -> (Float32 y) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 708))
-(alias RoundToNearest134 Sys.Maths.F32.RoundToNearest)
+(function SubtractVec2fVec2f134 (Sys.Maths.Vec2 a)(Sys.Maths.Vec2 b)(Sys.Maths.Vec2 diff)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 780))
+(alias SubtractVec2fVec2f134 Sys.Maths.F32.SubtractVec2fVec2f)
 
-(function IsInfinity135 (Float32 x) -> (Bool isInfinity) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 709))
-(alias IsInfinity135 Sys.Maths.F32.IsInfinity)
+(function SmoothStep135 (Float32 edge0)(Float32 edge1)(Float32 x) -> (Float32 y) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 764))
+(alias SmoothStep135 Sys.Maths.F32.SmoothStep)
 
-(function IsFinite136 (Float32 x) -> (Bool isFinite) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 710))
-(alias IsFinite136 Sys.Maths.F32.IsFinite)
+(function IsDirectory136  (IString path) -> (Bool isDirectory) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1499))
+(alias IsDirectory136 Sys.IO.IsDirectory)
 
-(function IsNormal137 (Float32 x) -> (Bool isNormal) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 711))
-(alias IsNormal137 Sys.Maths.F32.IsNormal)
+(function RoundToNearest137 (Float32 x) -> (Float32 y) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 765))
+(alias RoundToNearest137 Sys.Maths.F32.RoundToNearest)
 
-(function IsNan138 (Float32 x) -> (Bool isNan) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 712))
-(alias IsNan138 Sys.Maths.F32.IsNan)
+(function IsInfinity138 (Float32 x) -> (Bool isInfinity) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 766))
+(alias IsInfinity138 Sys.Maths.F32.IsInfinity)
 
-(function IsSignalNan139 (Float32 x) -> (Bool isNan) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 713))
-(alias IsSignalNan139 Sys.Maths.F32.IsSignalNan)
+(function IsFinite139 (Float32 x) -> (Bool isFinite) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 767))
+(alias IsFinite139 Sys.Maths.F32.IsFinite)
 
-(function IsQuietNan140 (Float32 x) -> (Bool isNan) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 714))
-(alias IsQuietNan140 Sys.Maths.F32.IsQuietNan)
+(function IsNormal140 (Float32 x) -> (Bool isNormal) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 768))
+(alias IsNormal140 Sys.Maths.F32.IsNormal)
 
-(function MinValue141  -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 716))
-(alias MinValue141 Sys.Maths.F32.MinValue)
+(function IsNan141 (Float32 x) -> (Bool isNan) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 769))
+(alias IsNan141 Sys.Maths.F32.IsNan)
 
-(function MaxValue142  -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 717))
-(alias MaxValue142 Sys.Maths.F32.MaxValue)
+(function IsSignalNan142 (Float32 x) -> (Bool isNan) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 770))
+(alias IsSignalNan142 Sys.Maths.F32.IsSignalNan)
 
-(function BitwiseXor143 (Int32 x)(Int32 y) -> (Int32 result) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 438))
-(alias BitwiseXor143 Sys.Maths.I32.BitwiseXor)
+(function IsQuietNan143 (Float32 x) -> (Bool isNan) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 771))
+(alias IsQuietNan143 Sys.Maths.F32.IsQuietNan)
 
-(function AddVec2fVec2f144 (Sys.Maths.Vec2 a)(Sys.Maths.Vec2 b)(Sys.Maths.Vec2 sum)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 722))
-(alias AddVec2fVec2f144 Sys.Maths.F32.AddVec2fVec2f)
+(function MinValue144  -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 773))
+(alias MinValue144 Sys.Maths.F32.MinValue)
 
-(function SubtractVec2fVec2f145 (Sys.Maths.Vec2 a)(Sys.Maths.Vec2 b)(Sys.Maths.Vec2 diff)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 723))
-(alias SubtractVec2fVec2f145 Sys.Maths.F32.SubtractVec2fVec2f)
+(function MaxValue145  -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 774))
+(alias MaxValue145 Sys.Maths.F32.MaxValue)
 
-(function ToFloat32146 (Int32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 433))
-(alias ToFloat32146 Sys.Maths.I32.ToFloat32)
+(function BitwiseXor146 (Int32 x)(Int32 y) -> (Int32 result) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 438))
+(alias BitwiseXor146 Sys.Maths.I32.BitwiseXor)
 
-(function MultiplyVec2fFloat32147 (Sys.Maths.Vec2 a)(Float32 scale)(Sys.Maths.Vec2 product)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 724))
-(alias MultiplyVec2fFloat32147 Sys.Maths.F32.MultiplyVec2fFloat32)
+(function AddVec2fVec2f147 (Sys.Maths.Vec2 a)(Sys.Maths.Vec2 b)(Sys.Maths.Vec2 sum)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 779))
+(alias AddVec2fVec2f147 Sys.Maths.F32.AddVec2fVec2f)
 
-(function DivideVec2fFloat32148 (Sys.Maths.Vec2 a)(Float32 scale)(Sys.Maths.Vec2 product)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 725))
-(alias DivideVec2fFloat32148 Sys.Maths.F32.DivideVec2fFloat32)
+(function ToFloat32148 (Int32 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 433))
+(alias ToFloat32148 Sys.Maths.I32.ToFloat32)
 
-(function BitwiseNot149 (Int32 x) -> (Int32 notX) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 437))
-(alias BitwiseNot149 Sys.Maths.I32.BitwiseNot)
+(function MultiplyVec2fFloat32149 (Sys.Maths.Vec2 a)(Float32 scale)(Sys.Maths.Vec2 product)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 781))
+(alias MultiplyVec2fFloat32149 Sys.Maths.F32.MultiplyVec2fFloat32)
 
-(function IsNotEqVec2fVec2f150 (Sys.Maths.Vec2 a)(Sys.Maths.Vec2 b)->(Bool result) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 726))
-(alias IsNotEqVec2fVec2f150 Sys.Maths.F32.IsNotEqVec2fVec2f)
+(function DivideVec2fFloat32150 (Sys.Maths.Vec2 a)(Float32 scale)(Sys.Maths.Vec2 product)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 782))
+(alias DivideVec2fFloat32150 Sys.Maths.F32.DivideVec2fFloat32)
 
-(function IsEqVec2fVec2f151 (Sys.Maths.Vec2 a)(Sys.Maths.Vec2  b)->(Bool result) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 727))
-(alias IsEqVec2fVec2f151 Sys.Maths.F32.IsEqVec2fVec2f)
+(function BitwiseNot151 (Int32 x) -> (Int32 notX) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 437))
+(alias BitwiseNot151 Sys.Maths.I32.BitwiseNot)
 
-(function IsNotEqVec3fVec3f152 (Sys.Maths.Vec3 a)(Sys.Maths.Vec3 b)->(Bool result) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 728))
-(alias IsNotEqVec3fVec3f152 Sys.Maths.F32.IsNotEqVec3fVec3f)
+(function IsNotEqVec2fVec2f152 (Sys.Maths.Vec2 a)(Sys.Maths.Vec2 b)->(Bool result) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 783))
+(alias IsNotEqVec2fVec2f152 Sys.Maths.F32.IsNotEqVec2fVec2f)
 
-(function IsEqVec3fVec3f153 (Sys.Maths.Vec3 a)(Sys.Maths.Vec3  b)->(Bool result) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 729))
-(alias IsEqVec3fVec3f153 Sys.Maths.F32.IsEqVec3fVec3f)
+(function IsEqVec2fVec2f153 (Sys.Maths.Vec2 a)(Sys.Maths.Vec2  b)->(Bool result) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 784))
+(alias IsEqVec2fVec2f153 Sys.Maths.F32.IsEqVec2fVec2f)
 
-(function Clamp154 (Float64 x)(Float64 lower)(Float64 upper) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 482))
-(alias Clamp154 Sys.Maths.F64.Clamp)
+(function IsNotEqVec3fVec3f154 (Sys.Maths.Vec3 a)(Sys.Maths.Vec3 b)->(Bool result) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 785))
+(alias IsNotEqVec3fVec3f154 Sys.Maths.F32.IsNotEqVec3fVec3f)
 
-(function Cos155 (Float64 radians) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 484))
-(alias Cos155 Sys.Maths.F64.Cos)
+(function IsEqVec3fVec3f155 (Sys.Maths.Vec3 a)(Sys.Maths.Vec3  b)->(Bool result) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f32.inl" 786))
+(alias IsEqVec3fVec3f155 Sys.Maths.F32.IsEqVec3fVec3f)
 
-(function Tan156 (Float64 radians) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 485))
-(alias Tan156 Sys.Maths.F64.Tan)
+(function Clamp156 (Float64 x)(Float64 lower)(Float64 upper) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 537))
+(alias Clamp156 Sys.Maths.F64.Clamp)
 
-(function ArcSin157 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 486))
-(alias ArcSin157 Sys.Maths.F64.ArcSin)
+(function Cos157 (Float64 radians) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 539))
+(alias Cos157 Sys.Maths.F64.Cos)
 
-(function ArcCos158 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 487))
-(alias ArcCos158 Sys.Maths.F64.ArcCos)
+(function Tan158 (Float64 radians) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 540))
+(alias Tan158 Sys.Maths.F64.Tan)
 
-(function ArcTanYX159 (Float64 y)(Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 489))
-(alias ArcTanYX159 Sys.Maths.F64.ArcTanYX)
+(function ArcSin159 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 541))
+(alias ArcSin159 Sys.Maths.F64.ArcSin)
 
-(function AppendCmdKeyAndValue160  (Int32 argIndex)(IStringBuilder sbKey)(IStringBuilder sbValue)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1492))
-(alias AppendCmdKeyAndValue160 Sys.IO.AppendCmdKeyAndValue)
+(function ArcCos160 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 542))
+(alias ArcCos160 Sys.Maths.F64.ArcCos)
 
-(function Sinh161 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 491))
-(alias Sinh161 Sys.Maths.F64.Sinh)
+(function ArcTanYX161 (Float64 y)(Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 544))
+(alias ArcTanYX161 Sys.Maths.F64.ArcTanYX)
 
-(function Cosh162 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 492))
-(alias Cosh162 Sys.Maths.F64.Cosh)
+(function AppendCmdKeyAndValue162  (Int32 argIndex)(IStringBuilder sbKey)(IStringBuilder sbValue)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1492))
+(alias AppendCmdKeyAndValue162 Sys.IO.AppendCmdKeyAndValue)
 
-(function Log10163 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 499))
-(alias Log10163 Sys.Maths.F64.Log10)
+(function Sinh163 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 546))
+(alias Sinh163 Sys.Maths.F64.Sinh)
 
-(function Tanh164 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 493))
-(alias Tanh164 Sys.Maths.F64.Tanh)
+(function Cosh164 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 547))
+(alias Cosh164 Sys.Maths.F64.Cosh)
 
-(function Exp165 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 494))
-(alias Exp165 Sys.Maths.F64.Exp)
+(function Log10165 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 554))
+(alias Log10165 Sys.Maths.F64.Log10)
 
-(function Ceiling166 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 496))
-(alias Ceiling166 Sys.Maths.F64.Ceiling)
+(function Tanh166 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 548))
+(alias Tanh166 Sys.Maths.F64.Tanh)
 
-(function Power167 (Float64 base)(Float64 exponent) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 497))
-(alias Power167 Sys.Maths.F64.Power)
+(function Exp167 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 549))
+(alias Exp167 Sys.Maths.F64.Exp)
 
-(function LogN168 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 498))
-(alias LogN168 Sys.Maths.F64.LogN)
+(function Ceiling168 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 551))
+(alias Ceiling168 Sys.Maths.F64.Ceiling)
 
-(function SquareRoot169 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 500))
-(alias SquareRoot169 Sys.Maths.F64.SquareRoot)
+(function Power169 (Float64 base)(Float64 exponent) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 552))
+(alias Power169 Sys.Maths.F64.Power)
 
-(function MinOf170 (Float64 x)(Float64 y) -> (Float64 minValue) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 503))
-(alias MinOf170 Sys.Maths.F64.MinOf)
+(function LogN170 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 553))
+(alias LogN170 Sys.Maths.F64.LogN)
 
-(function IsInfinity171 (Float64 x) -> (Bool isInfinity) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 505))
-(alias IsInfinity171 Sys.Maths.F64.IsInfinity)
+(function SquareRoot171 (Float64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 555))
+(alias SquareRoot171 Sys.Maths.F64.SquareRoot)
 
-(function IsNan172 (Float64 x) -> (Bool isNan) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 506))
-(alias IsNan172 Sys.Maths.F64.IsNan)
+(function MinOf172 (Float64 x)(Float64 y) -> (Float64 minValue) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 558))
+(alias MinOf172 Sys.Maths.F64.MinOf)
 
-(function IsSignalNan173 (Float64 x) -> (Bool isNan) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 507))
-(alias IsSignalNan173 Sys.Maths.F64.IsSignalNan)
+(function Lerp173 (Float64 a)(Float64 b)(Float64 t) -> (Float64 mixed) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 559))
+(alias Lerp173 Sys.Maths.F64.Lerp)
 
-(function IsNormal174 (Float64 x) -> (Bool isNormal) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 509))
-(alias IsNormal174 Sys.Maths.F64.IsNormal)
+(function SmoothStep174 (Float64 edge0)(Float64 edge1)(Float64 x) -> (Float64 y) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 560))
+(alias SmoothStep174 Sys.Maths.F64.SmoothStep)
 
-(function IsFinite175 (Float64 x) -> (Bool isFinite) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 510))
-(alias IsFinite175 Sys.Maths.F64.IsFinite)
+(function IsInfinity175 (Float64 x) -> (Bool isInfinity) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 562))
+(alias IsInfinity175 Sys.Maths.F64.IsInfinity)
 
-(function QuietNan176  -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 511))
-(alias QuietNan176 Sys.Maths.F64.QuietNan)
+(function IsNan176 (Float64 x) -> (Bool isNan) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 563))
+(alias IsNan176 Sys.Maths.F64.IsNan)
 
-(function MinValue177  -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 512))
-(alias MinValue177 Sys.Maths.F64.MinValue)
+(function IsSignalNan177 (Float64 x) -> (Bool isNan) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 564))
+(alias IsSignalNan177 Sys.Maths.F64.IsSignalNan)
 
-(function MaxValue178  -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 513))
-(alias MaxValue178 Sys.Maths.F64.MaxValue)
+(function IsNormal178 (Float64 x) -> (Bool isNormal) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 566))
+(alias IsNormal178 Sys.Maths.F64.IsNormal)
 
-(function ToInt32179 (Float64 x) -> (Int32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 514))
-(alias ToInt32179 Sys.Maths.F64.ToInt32)
+(function IsFinite179 (Float64 x) -> (Bool isFinite) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 567))
+(alias IsFinite179 Sys.Maths.F64.IsFinite)
 
-(function WriteAsSpecF180  (Sys.IO.IWriter writer)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1509))
-(alias WriteAsSpecF180 Sys.IO.Native.WriteAsSpecF)
+(function QuietNan180  -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 568))
+(alias QuietNan180 Sys.Maths.F64.QuietNan)
 
-(function ToInt64181 (Float64 x) -> (Int64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 515))
-(alias ToInt64181 Sys.Maths.F64.ToInt64)
+(function MinValue181  -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 569))
+(alias MinValue181 Sys.Maths.F64.MinValue)
 
-(function ToFloat32182 (Float64 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 516))
-(alias ToFloat32182 Sys.Maths.F64.ToFloat32)
+(function MaxValue182  -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 570))
+(alias MaxValue182 Sys.Maths.F64.MaxValue)
 
-(function SubtractVec2iVec2i183 (Sys.Maths.Vec2i a)(Sys.Maths.Vec2i b)(Sys.Maths.Vec2i diff)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 442))
-(alias SubtractVec2iVec2i183 Sys.Maths.I32.SubtractVec2iVec2i)
+(function ToInt32183 (Float64 x) -> (Int32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 571))
+(alias ToInt32183 Sys.Maths.F64.ToInt32)
 
-(function SeedRandom184  (Int32 x) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 420))
-(alias SeedRandom184 Sys.Maths.SeedRandom)
+(function WriteAsSpecF184  (Sys.IO.IWriter writer)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1509))
+(alias WriteAsSpecF184 Sys.IO.Native.WriteAsSpecF)
 
-(function AppendCmdArg185  (IString argIndex)(IStringBuilder sb)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1491))
-(alias AppendCmdArg185 Sys.IO.AppendCmdArg)
+(function ToInt64185 (Float64 x) -> (Int64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 572))
+(alias ToInt64185 Sys.Maths.F64.ToInt64)
 
-(function Clamp186 (Int32 x)(Int32 lower)(Int32 upper) -> (Int32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 423))
-(alias Clamp186 Sys.Maths.I32.Clamp)
+(function ToFloat32186 (Float64 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.f64.inl" 573))
+(alias ToFloat32186 Sys.Maths.F64.ToFloat32)
 
-(function LeftShift187 (Int32 x)(Int32 bitCount) -> (Int32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 425))
-(alias LeftShift187 Sys.Maths.I32.LeftShift)
+(function SubtractVec2iVec2i187 (Sys.Maths.Vec2i a)(Sys.Maths.Vec2i b)(Sys.Maths.Vec2i diff)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 442))
+(alias SubtractVec2iVec2i187 Sys.Maths.I32.SubtractVec2iVec2i)
 
-(function RightShift188 (Int32 x)(Int32 bitCount) -> (Int32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 426))
-(alias RightShift188 Sys.Maths.I32.RightShift)
+(function SeedRandom188  (Int32 x) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 420))
+(alias SeedRandom188 Sys.Maths.SeedRandom)
 
-(function MaxOf189 (Int32 x)(Int32 y) -> (Int32 maxValue) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 427))
-(alias MaxOf189 Sys.Maths.I32.MaxOf)
+(function AppendCmdArg189  (IString argIndex)(IStringBuilder sb)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1491))
+(alias AppendCmdArg189 Sys.IO.AppendCmdArg)
 
-(function MinOf190 (Int32 x)(Int32 y) -> (Int32 minValue) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 428))
-(alias MinOf190 Sys.Maths.I32.MinOf)
+(function Clamp190 (Int32 x)(Int32 lower)(Int32 upper) -> (Int32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 423))
+(alias Clamp190 Sys.Maths.I32.Clamp)
 
-(function MaxValue191  -> (Int32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 430))
-(alias MaxValue191 Sys.Maths.I32.MaxValue)
+(function LeftShift191 (Int32 x)(Int32 bitCount) -> (Int32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 425))
+(alias LeftShift191 Sys.Maths.I32.LeftShift)
 
-(function BitwiseAnd192 (Int32 x)(Int32 y) -> (Int32 result) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 435))
-(alias BitwiseAnd192 Sys.Maths.I32.BitwiseAnd)
+(function RightShift192 (Int32 x)(Int32 bitCount) -> (Int32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 426))
+(alias RightShift192 Sys.Maths.I32.RightShift)
 
-(function WriteIString193  (Sys.IO.IWriter writer) (IString s)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1515))
-(alias WriteIString193 Sys.IO.Native.WriteIString)
+(function MaxOf193 (Int32 x)(Int32 y) -> (Int32 maxValue) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 427))
+(alias MaxOf193 Sys.Maths.I32.MaxOf)
 
-(function FromString194  (IString text)->(Int32 value)(Bool isOk) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 440))
-(alias FromString194 Sys.Maths.I32.FromString)
+(function MinOf194 (Int32 x)(Int32 y) -> (Int32 minValue) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 428))
+(alias MinOf194 Sys.Maths.I32.MinOf)
 
-(function FromARGB195  (Int32 alphaByte)(Int32 redByte)(Int32 greenByte)(Int32 blueByte)->(Int32 argb) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 443))
-(alias FromARGB195 Sys.Maths.I32.FromARGB)
+(function MaxValue195  -> (Int32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 430))
+(alias MaxValue195 Sys.Maths.I32.MaxValue)
 
-(function IsAlphaNumeric196  (Int32 c) -> (Bool isSo) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 446))
-(alias IsAlphaNumeric196 Sys.Type.IsAlphaNumeric)
+(function BitwiseAnd196 (Int32 x)(Int32 y) -> (Int32 result) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 435))
+(alias BitwiseAnd196 Sys.Maths.I32.BitwiseAnd)
 
-(function WritePointer197  (Sys.IO.IWriter writer) (Pointer x)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1520))
-(alias WritePointer197 Sys.IO.Native.WritePointer)
+(function WriteIString197  (Sys.IO.IWriter writer) (IString s)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1515))
+(alias WriteIString197 Sys.IO.Native.WriteIString)
 
-(function Clamp198 (Int64 x)(Int64 lower)(Int64 upper) -> (Int64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 244))
-(alias Clamp198 Sys.Maths.I64.Clamp)
+(function FromString198  (IString text)->(Int32 value)(Bool isOk) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 440))
+(alias FromString198 Sys.Maths.I32.FromString)
 
-(function Abs199 (Int64 x) -> (Int64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 245))
-(alias Abs199 Sys.Maths.I64.Abs)
+(function FromARGB199  (Int32 alphaByte)(Int32 redByte)(Int32 greenByte)(Int32 blueByte)->(Int32 argb) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 443))
+(alias FromARGB199 Sys.Maths.I32.FromARGB)
 
-(function LeftShift200 (Int64 x)(Int64 bitCount) -> (Int64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 246))
-(alias LeftShift200 Sys.Maths.I64.LeftShift)
+(function IsAlphaNumeric200  (Int32 c) -> (Bool isSo) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i32.inl" 446))
+(alias IsAlphaNumeric200 Sys.Type.IsAlphaNumeric)
 
-(function RightShift201 (Int64 x)(Int64 bitCount) -> (Int64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 247))
-(alias RightShift201 Sys.Maths.I64.RightShift)
+(function WritePointer201  (Sys.IO.IWriter writer) (Pointer x)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1520))
+(alias WritePointer201 Sys.IO.Native.WritePointer)
 
-(function MinOf202 (Int64 x)(Int64 y) -> (Int64 minValue) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 249))
-(alias MinOf202 Sys.Maths.I64.MinOf)
+(function Clamp202 (Int64 x)(Int64 lower)(Int64 upper) -> (Int64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 244))
+(alias Clamp202 Sys.Maths.I64.Clamp)
 
-(function MinValue203  -> (Int64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 250))
-(alias MinValue203 Sys.Maths.I64.MinValue)
+(function Abs203 (Int64 x) -> (Int64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 245))
+(alias Abs203 Sys.Maths.I64.Abs)
 
-(function MaxValue204  -> (Int64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 251))
-(alias MaxValue204 Sys.Maths.I64.MaxValue)
+(function LeftShift204 (Int64 x)(Int64 bitCount) -> (Int64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 246))
+(alias LeftShift204 Sys.Maths.I64.LeftShift)
 
-(function Mod205 (Int64 numerator)(Int64 denominator) -> (Int64 remainder) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 252))
-(alias Mod205 Sys.Maths.I64.Mod)
+(function RightShift205 (Int64 x)(Int64 bitCount) -> (Int64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 247))
+(alias RightShift205 Sys.Maths.I64.RightShift)
 
-(function ToFloat32206 (Int64 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 254))
-(alias ToFloat32206 Sys.Maths.I64.ToFloat32)
+(function MinOf206 (Int64 x)(Int64 y) -> (Int64 minValue) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 249))
+(alias MinOf206 Sys.Maths.I64.MinOf)
 
-(function ToFloat64207 (Int64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 255))
-(alias ToFloat64207 Sys.Maths.I64.ToFloat64)
+(function MinValue207  -> (Int64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 250))
+(alias MinValue207 Sys.Maths.I64.MinValue)
 
-(function GenUnique208  -> (Int64 sessionValue) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 256))
-(alias GenUnique208 Sys.Maths.I64.GenUnique)
+(function MaxValue208  -> (Int64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 251))
+(alias MaxValue208 Sys.Maths.I64.MaxValue)
 
-(function FromString209  (IString text)->(Int64 value)(Bool isOk) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 257))
-(alias FromString209 Sys.Maths.I64.FromString)
+(function Mod209 (Int64 numerator)(Int64 denominator) -> (Int64 remainder) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 252))
+(alias Mod209 Sys.Maths.I64.Mod)
 
-(function GetHandleForICoroutineControl0210   -> (Pointer hObject) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.coroutines\coroutines.sxh.inl" 94))
-(alias GetHandleForICoroutineControl0210 Sys.Native.GetHandleForICoroutineControl0)
+(function ToFloat32210 (Int64 x) -> (Float32 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 254))
+(alias ToFloat32210 Sys.Maths.I64.ToFloat32)
 
-(function ICoroutineControlAdd211  (Pointer hObject)(Sys.ICoroutine coroutine) -> (Int64 id) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.coroutines\coroutines.sxh.inl" 95))
-(alias ICoroutineControlAdd211 Sys.Native.ICoroutineControlAdd)
+(function ToFloat64211 (Int64 x) -> (Float64 value) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 255))
+(alias ToFloat64211 Sys.Maths.I64.ToFloat64)
 
-(function AppendDirectorySeparator212  (IStringBuilder sb) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1497))
-(alias AppendDirectorySeparator212 Sys.IO.AppendDirectorySeparator)
+(function GenUnique212  -> (Int64 sessionValue) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 256))
+(alias GenUnique212 Sys.Maths.I64.GenUnique)
 
-(function ICoroutineControlContinue213  (Pointer hObject) -> (Int64 id) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.coroutines\coroutines.sxh.inl" 96))
-(alias ICoroutineControlContinue213 Sys.Native.ICoroutineControlContinue)
+(function FromString213  (IString text)->(Int64 value)(Bool isOk) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.maths\sys.maths.i64.inl" 257))
+(alias FromString213 Sys.Maths.I64.FromString)
 
-(function ICoroutineControlRelease214  (Pointer hObject)(Int64 id) ->  : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.coroutines\coroutines.sxh.inl" 97))
-(alias ICoroutineControlRelease214 Sys.Native.ICoroutineControlRelease)
+(function GetHandleForICoroutineControl0214   -> (Pointer hObject) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.coroutines\coroutines.sxh.inl" 94))
+(alias GetHandleForICoroutineControl0214 Sys.Native.GetHandleForICoroutineControl0)
 
-(function ICoroutineControlReleaseAll215  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.coroutines\coroutines.sxh.inl" 98))
-(alias ICoroutineControlReleaseAll215 Sys.Native.ICoroutineControlReleaseAll)
+(function ICoroutineControlAdd215  (Pointer hObject)(Sys.ICoroutine coroutine) -> (Int64 id) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.coroutines\coroutines.sxh.inl" 95))
+(alias ICoroutineControlAdd215 Sys.Native.ICoroutineControlAdd)
 
-(function GetStdOut216  -> (Sys.IO.IWriter stdout) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1485))
-(alias GetStdOut216 Sys.IO.GetStdOut)
+(function AppendDirectorySeparator216  (IStringBuilder sb) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1497))
+(alias AppendDirectorySeparator216 Sys.IO.AppendDirectorySeparator)
 
-(function GetStdErr217  -> (Sys.IO.IWriter stdout) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1486))
-(alias GetStdErr217 Sys.IO.GetStdErr)
+(function ICoroutineControlContinue217  (Pointer hObject) -> (Int64 id) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.coroutines\coroutines.sxh.inl" 96))
+(alias ICoroutineControlContinue217 Sys.Native.ICoroutineControlContinue)
 
-(function WriteToFile218  (IString path) -> (Sys.IO.IFileWriter writer) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1487))
-(alias WriteToFile218 Sys.IO.WriteToFile)
+(function ICoroutineControlRelease218  (Pointer hObject)(Int64 id) ->  : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.coroutines\coroutines.sxh.inl" 97))
+(alias ICoroutineControlRelease218 Sys.Native.ICoroutineControlRelease)
 
-(function CommandLine219  -> (IString path) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1488))
-(alias CommandLine219 Sys.IO.CommandLine)
+(function ICoroutineControlReleaseAll219  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.nativelib.coroutines\coroutines.sxh.inl" 98))
+(alias ICoroutineControlReleaseAll219 Sys.Native.ICoroutineControlReleaseAll)
 
-(function AppendEnvironmentVariable220  (IString variableName)(IStringBuilder sb)->(Int32 length) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1489))
-(alias AppendEnvironmentVariable220 Sys.IO.AppendEnvironmentVariable)
+(function GetStdOut220  -> (Sys.IO.IWriter stdout) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1485))
+(alias GetStdOut220 Sys.IO.GetStdOut)
 
-(function CloseWriter221  (Sys.IO.IWriter writer) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1533))
-(alias CloseWriter221 Sys.IO.Native.CloseWriter)
+(function GetStdErr221  -> (Sys.IO.IWriter stdout) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1486))
+(alias GetStdErr221 Sys.IO.GetStdErr)
 
-(function SetRightAlign222  (Sys.IO.IWriter writer) (Bool rightAlign)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1529))
-(alias SetRightAlign222 Sys.IO.Native.SetRightAlign)
+(function WriteToFile222  (IString path) -> (Sys.IO.IFileWriter writer) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1487))
+(alias WriteToFile222 Sys.IO.WriteToFile)
 
-(function AppendError223  (Int32 errNumber)(IStringBuilder sb)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1490))
-(alias AppendError223 Sys.IO.AppendError)
+(function CommandLine223  -> (IString path) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1488))
+(alias CommandLine223 Sys.IO.CommandLine)
 
-(function GetCmdArgCount224  -> (Int32 argCount) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1493))
-(alias GetCmdArgCount224 Sys.IO.GetCmdArgCount)
+(function AppendEnvironmentVariable224  (IString variableName)(IStringBuilder sb)->(Int32 length) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1489))
+(alias AppendEnvironmentVariable224 Sys.IO.AppendEnvironmentVariable)
 
-(function SetZeroPrefix225  (Sys.IO.IWriter writer) (Bool useZeroPrefix)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1531))
-(alias SetZeroPrefix225 Sys.IO.Native.SetZeroPrefix)
+(function CloseWriter225  (Sys.IO.IWriter writer) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1533))
+(alias CloseWriter225 Sys.IO.Native.CloseWriter)
 
-(function ExePath226  -> (IString name) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1495))
-(alias ExePath226 Sys.IO.ExePath)
+(function SetRightAlign226  (Sys.IO.IWriter writer) (Bool rightAlign)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1529))
+(alias SetRightAlign226 Sys.IO.Native.SetRightAlign)
 
-(function SetWriterBuffering227  (Sys.IO.IWriter writer)(Int32 length)(Int32 mode)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1524))
-(alias SetWriterBuffering227 Sys.IO.Native.SetWriterBuffering)
+(function AppendError227  (Int32 errNumber)(IStringBuilder sb)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1490))
+(alias AppendError227 Sys.IO.AppendError)
 
-(function AppendCurrentDirectory228  (IStringBuilder sb) -> (Int32 length) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1496))
-(alias AppendCurrentDirectory228 Sys.IO.AppendCurrentDirectory)
+(function GetCmdArgCount228  -> (Int32 argCount) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1493))
+(alias GetCmdArgCount228 Sys.IO.GetCmdArgCount)
 
-(function WriteAsFormat229  (Sys.IO.IWriter writer)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1506))
-(alias WriteAsFormat229 Sys.IO.Native.WriteAsFormat)
+(function SetZeroPrefix229  (Sys.IO.IWriter writer) (Bool useZeroPrefix)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1531))
+(alias SetZeroPrefix229 Sys.IO.Native.SetZeroPrefix)
 
-(function AssertDirectory230  (IString path) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1498))
-(alias AssertDirectory230 Sys.IO.AssertDirectory)
+(function ExePath230  -> (IString name) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1495))
+(alias ExePath230 Sys.IO.ExePath)
 
-(function LoadAndAppendToStringBuilder231  (IStringBuilder sb)(IString path) (Int32 maxKB) ->  : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1500))
-(alias LoadAndAppendToStringBuilder231 Sys.IO.LoadAndAppendToStringBuilder)
+(function SetWriterBuffering231  (Sys.IO.IWriter writer)(Int32 length)(Int32 mode)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1524))
+(alias SetWriterBuffering231 Sys.IO.Native.SetWriterBuffering)
 
-(function WriteChar232  (Sys.IO.IWriter writer)(Int32 asciiValue)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1504))
-(alias WriteChar232 Sys.IO.Native.WriteChar)
+(function AppendCurrentDirectory232  (IStringBuilder sb) -> (Int32 length) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1496))
+(alias AppendCurrentDirectory232 Sys.IO.AppendCurrentDirectory)
 
-(function WriteAsDecimal233  (Sys.IO.IWriter writer)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1505))
-(alias WriteAsDecimal233 Sys.IO.Native.WriteAsDecimal)
+(function WriteAsFormat233  (Sys.IO.IWriter writer)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1506))
+(alias WriteAsFormat233 Sys.IO.Native.WriteAsFormat)
 
-(function WriteAsSpecE234  (Sys.IO.IWriter writer)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1508))
-(alias WriteAsSpecE234 Sys.IO.Native.WriteAsSpecE)
+(function AssertDirectory234  (IString path) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1498))
+(alias AssertDirectory234 Sys.IO.AssertDirectory)
 
-(function WriteAsUnsigned235  (Sys.IO.IWriter writer)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1511))
-(alias WriteAsUnsigned235 Sys.IO.Native.WriteAsUnsigned)
+(function LoadAndAppendToStringBuilder235  (IStringBuilder sb)(IString path) (Int32 maxKB) ->  : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1500))
+(alias LoadAndAppendToStringBuilder235 Sys.IO.LoadAndAppendToStringBuilder)
 
-(function WriteIExpressionBuilder236  (Sys.IO.IWriter writer) (Sys.Reflection.IExpressionBuilder s)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1514))
-(alias WriteIExpressionBuilder236 Sys.IO.Native.WriteIExpressionBuilder)
+(function WriteChar236  (Sys.IO.IWriter writer)(Int32 asciiValue)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1504))
+(alias WriteChar236 Sys.IO.Native.WriteChar)
 
-(function WriteBool237  (Sys.IO.IWriter writer)(Bool x)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1512))
-(alias WriteBool237 Sys.IO.Native.WriteBool)
+(function WriteAsDecimal237  (Sys.IO.IWriter writer)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1505))
+(alias WriteAsDecimal237 Sys.IO.Native.WriteAsDecimal)
 
-(function WriteInt32238  (Sys.IO.IWriter writer) (Int32 x)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1516))
-(alias WriteInt32238 Sys.IO.Native.WriteInt32)
+(function WriteAsSpecE238  (Sys.IO.IWriter writer)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1508))
+(alias WriteAsSpecE238 Sys.IO.Native.WriteAsSpecE)
 
-(function WriteInt64239  (Sys.IO.IWriter writer) (Int64 x)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1517))
-(alias WriteInt64239 Sys.IO.Native.WriteInt64)
+(function WriteAsUnsigned239  (Sys.IO.IWriter writer)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1511))
+(alias WriteAsUnsigned239 Sys.IO.Native.WriteAsUnsigned)
 
-(function WriteFloat32240  (Sys.IO.IWriter writer) (Float32 x)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1518))
-(alias WriteFloat32240 Sys.IO.Native.WriteFloat32)
+(function WriteIExpressionBuilder240  (Sys.IO.IWriter writer) (Sys.Reflection.IExpressionBuilder s)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1514))
+(alias WriteIExpressionBuilder240 Sys.IO.Native.WriteIExpressionBuilder)
 
-(function WriteFloat64241  (Sys.IO.IWriter writer) (Float64 x)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1519))
-(alias WriteFloat64241 Sys.IO.Native.WriteFloat64)
+(function WriteBool241  (Sys.IO.IWriter writer)(Bool x)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1512))
+(alias WriteBool241 Sys.IO.Native.WriteBool)
 
-(function WriteSubstring242  (Sys.IO.IWriter writer) (IString s) (Int32 startPos) (Int32 numberOfChars) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1521))
-(alias WriteSubstring242 Sys.IO.Native.WriteSubstring)
+(function WriteInt32242  (Sys.IO.IWriter writer) (Int32 x)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1516))
+(alias WriteInt32242 Sys.IO.Native.WriteInt32)
 
-(function FlushWriter243  (Sys.IO.IWriter writer)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1523))
-(alias FlushWriter243 Sys.IO.Native.FlushWriter)
+(function WriteInt64243  (Sys.IO.IWriter writer) (Int64 x)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1517))
+(alias WriteInt64243 Sys.IO.Native.WriteInt64)
 
-(function GetFileLength244  (Sys.IO.IFileWriter writer) -> (Int64 length) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1525))
-(alias GetFileLength244 Sys.IO.Native.GetFileLength)
+(function WriteFloat32244  (Sys.IO.IWriter writer) (Float32 x)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1518))
+(alias WriteFloat32244 Sys.IO.Native.WriteFloat32)
 
-(function GetFilePosition245  (Sys.IO.IFileWriter writer) -> (Int64 position) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1526))
-(alias GetFilePosition245 Sys.IO.Native.GetFilePosition)
+(function WriteFloat64245  (Sys.IO.IWriter writer) (Float64 x)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1519))
+(alias WriteFloat64245 Sys.IO.Native.WriteFloat64)
 
-(function SetFilePosition246  (Sys.IO.IFileWriter writer) (Int64 position) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1527))
-(alias SetFilePosition246 Sys.IO.Native.SetFilePosition)
+(function WriteSubstring246  (Sys.IO.IWriter writer) (IString s) (Int32 startPos) (Int32 numberOfChars) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1521))
+(alias WriteSubstring246 Sys.IO.Native.WriteSubstring)
 
-(function SetPrecision247  (Sys.IO.IWriter writer) (Int32 precision)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1528))
-(alias SetPrecision247 Sys.IO.Native.SetPrecision)
+(function FlushWriter247  (Sys.IO.IWriter writer)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1523))
+(alias FlushWriter247 Sys.IO.Native.FlushWriter)
 
-(function SetWidth248  (Sys.IO.IWriter writer) (Int32 width)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1530))
-(alias SetWidth248 Sys.IO.Native.SetWidth)
+(function GetFileLength248  (Sys.IO.IFileWriter writer) -> (Int64 length) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1525))
+(alias GetFileLength248 Sys.IO.Native.GetFileLength)
 
-(function UseDefaultFormatting249  (Sys.IO.IWriter writer) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1532))
-(alias UseDefaultFormatting249 Sys.IO.Native.UseDefaultFormatting)
+(function GetFilePosition249  (Sys.IO.IFileWriter writer) -> (Int64 position) : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1526))
+(alias GetFilePosition249 Sys.IO.Native.GetFilePosition)
+
+(function SetFilePosition250  (Sys.IO.IFileWriter writer) (Int64 position) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1527))
+(alias SetFilePosition250 Sys.IO.Native.SetFilePosition)
+
+(function SetPrecision251  (Sys.IO.IWriter writer) (Int32 precision)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1528))
+(alias SetPrecision251 Sys.IO.Native.SetPrecision)
+
+(function SetWidth252  (Sys.IO.IWriter writer) (Int32 width)-> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1530))
+(alias SetWidth252 Sys.IO.Native.SetWidth)
+
+(function UseDefaultFormatting253  (Sys.IO.IWriter writer) -> : (source "D:\work\rococo\source\rococo\sexy\SS\sexy.script\sexy.sys.io.cpp" 1532))
+(alias UseDefaultFormatting253 Sys.IO.Native.UseDefaultFormatting)

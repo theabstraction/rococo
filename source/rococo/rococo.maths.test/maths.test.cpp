@@ -1165,6 +1165,7 @@ void TestCodeInferenceInterfaces()
 
 using namespace Rococo;
 
+/*
 void EnumerateDogs(Function<void(cstr dogName)> callback)
 {
 	Function<void(cstr dogName)> f = callback;
@@ -1200,9 +1201,21 @@ void EnumerateCats(SmallStackFunction<void(cstr catName)> callback)
 void TestDelegates()
 {
 	Matrix4x4 i {1,2};
-	EnumerateDogs([i](cstr dogName) { printf("dogName: %s\n", dogName); });
-	EnumerateCats([i](cstr catName) { printf("catName: %s\n", catName); });
+	EnumerateDogs(
+		[i](cstr dogName) 
+		{ 
+			printf("dogName: %s\n", dogName); 
+		}
+	);
+
+	EnumerateCats(
+		[i](cstr catName) 
+		{ 
+			printf("catName: %s\n", catName);
+		}
+	);
 }
+*/
 
 void TestRayInteresectWithScreen1()
 {
@@ -2892,7 +2905,7 @@ void ValidateReflectionCubeSettings()
 	VALIDATE(Approx(settings.nearPlane, 10.0f) && settings.farPlane == 10000.0f);
 
 	settings.nearPlane = nanf("");
-	settings.farPlane = HUGE_VALF;
+	settings.farPlane = std::numeric_limits<float>::infinity();
 	ClampSettings(settings);
 	VALIDATE(settings.nearPlane == defaultSettings.nearPlane && settings.farPlane == defaultSettings.farPlane);
 }
@@ -3792,8 +3805,8 @@ void test()
 	ValidateEulerAndQuatNormalization();
 
 	TestRays();
-	return;
 
+	/*
 	TestDelegates();
 
 	TestCodeInference();
@@ -3813,6 +3826,8 @@ void test()
 	//	ValidateQuadTreeLib();
 	ValidateCollisionLib();
 	ValidateProjectionLib();
+
+	*/
 
 	printf("rococo.maths.test finished\n");
 }

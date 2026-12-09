@@ -403,6 +403,50 @@
 		(GetTopTriangle (Int32 index)(out Triangle pos)(out Triangle2d uv)(Float32 z))
 		
 		(SetTransform (const Matrix4x4 transform))
+
+		// SOLIDS WITH FULL VERTICES. Extrude makes a solid of the closed loop: the loop in the x-y plane of the rim's own space, extruded along its z axis, with flat caps (ear clipped, concave loops included) and a rim quad on each edge.
+		// Its triangles come back as VertexTriangles with positions, normals, texture coordinates and the material, in the space of the transform (SetTransform), wound as SetWinding says. The methods above do not use these settings.
+
+		// Restores the settings of Extrude, and the transform, to their defaults: the identity transform, a zeroed material, UV scale 1 and origin (0 0), normals out of the solid, Cross(b - a, c - a) against the normals and a crease angle of 0.
+		// The tesselator is shared by scripts, so call this before the other settings
+		(ResetExtrusion)
+
+		// The material of every vertex that Extrude makes
+		(SetMaterial (const MaterialVertexData mat))
+
+		// Texture coordinates are metres times uvScale, with uvOrigin taken from the loop's x and y first. A cap uses x and y. A rim quad uses two of x, y and z of the rim's space: z and y when the mean normal of its run of smooth quads
+		// (or its own normal, when it is not smooth) is more along x than y, else x and z. So a smooth run, such as the soffit of an arch, has one mapping with no seams
+		(SetUVMapping (Float32 uvScale)(const Vec2 uvOrigin))
+
+		// True, the default: the normals point out of the solid. False: into it, for a hollow such as a recess or a tunnel seen from inside
+		(SetFacing (Bool normalsOutwards))
+
+		// False, the default and Rococo's convention (as the rod tesselator): Cross(b - a, c - a) of each triangle points against its normals. True: along them. The winding is decided after the transform, so a reflection is allowed
+		(SetWinding (Bool crossAlongNormals))
+
+		// A point that turns the loop by less than maxTurn is smooth, as if added by AddPointEx with isSmooth true. 0, the default, makes only the points flagged smooth
+		(SetCreaseAngle (Degrees maxTurn))
+
+		// Adds a point as AddPoint does, with two flags for Extrude. isSmooth: the rim normals at this point are the mean of the two edges' normals, so the quads either side are shaded as one surface.
+		// At the end of a run of smooth points the normal is turned on as far again, so an arc made of chords has the radial normal at its ends too. skipEdgeToNext: no rim quad on the edge from this point to the next
+		// (to the first, for the last point), such as an edge that another piece covers
+		(AddPointEx (const Vec2 p)(Bool isSmooth)(Bool skipEdgeToNext))
+
+		// Makes the solid of the closed loop from zLow to zHigh, replacing the last one made: the cap at zLow (facing -z), the cap at zHigh (facing +z) and the rim quads, each if asked. Returns the number of triangles.
+		// The perimeter is not changed. Triangles with no area (the ear clipper leaves some where points are nearly in line) are left out and counted by DroppedTriangles. Throws if the loop is not closed or has no area
+		(Extrude (Float32 zLow)(Float32 zHigh)(Bool lowCap)(Bool highCap)(Bool rimQuads) -> (Int32 nTriangles))
+
+		// Gets a triangle that the last Extrude made, 0 <= index < nTriangles. The caps come first, then the rim quads, in the order of the loop's edges, two triangles each
+		(GetExtrudedTriangle (Int32 index)(out VertexTriangle t))
+
+		// The number of triangles with no area that the last Extrude left out
+		(DroppedTriangles -> (Int32 count))
+
+		// The area that the closed loop encloses, by the shoelace sum, in the rim's own space
+		(LoopArea -> (Float32 area))
+
+		// The area of one cap that the last Extrude made, in the rim's own space, the sum of its triangles. It is LoopArea unless the loop crosses itself or the ear clipper could not finish it
+		(CapArea -> (Float32 area))
 	)
 	(factory Rococo.Graphics.RimTesselator)
 )
