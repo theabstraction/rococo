@@ -632,7 +632,7 @@
 	/*  The perimeter is not changed. Triangles with no area (the ear clipper leaves some where points are nearly in line) are left out and counted by DroppedTriangles. Throws if the loop is not closed or has no area */
 	(Extrude (Float32 zLow)(Float32 zHigh)(Bool lowCap)(Bool highCap)(Bool rimQuads) -> (Int32 nTriangles))
 
-	/*  Gets a triangle that the last Extrude made, 0 <= index < nTriangles. The caps come first, then the rim quads, in the order of the loop's edges, two triangles each */
+	/*  Gets a triangle that the last Extrude made, 0 <= index < nTriangles. The caps come first, then the rim quads, in the order of the loop's edges, two triangles each, then those of each hole */
 	(GetExtrudedTriangle (Int32 index)(out Rococo.VertexTriangle t) -> )
 
 	/*  The number of triangles with no area that the last Extrude left out */
@@ -643,6 +643,19 @@
 
 	/*  The area of one cap that the last Extrude made, in the rim's own space, the sum of its triangles. It is LoopArea unless the loop crosses itself or the ear clipper could not finish it */
 	(CapArea  -> (Float32 area))
+
+	/*  HOLES. After CloseLoop, BeginHole starts a hole: the points added until CloseHole (AddPoint, AddPointXY or AddPointEx, with their flags) are its loop, in either direction, closed by CloseHole (at least 3 points). */
+	/*  A hole must be inside the loop and outside the other holes, touching neither. Extrude cuts the holes out of the caps, joining each to the loop by a bridge from its point of greatest x, and gives each hole's edges */
+	/*  rim quads, after the loop's, facing into the hole (out of the solid) unless SetFacing says otherwise, with the smooth and skip flags of its points. Points in line, on the loops or on a bridge, are kept, so the caps */
+	/*  have no T-junctions. LoopArea is the loop's area less the holes'. Clear removes the holes; the methods above Extrude do not see them */
+	(BeginHole  -> )
+
+	(CloseHole  -> )
+
+	/*  PERIMETER UVs. The rim quads of the next Extrudes get texture coordinates along the loop instead of SetUVMapping's: along, the length of the loop in the rim's own space from its first point to the vertex */
+	/*  (from the start of the vertex's own edge if restartAtEachEdge), and across, zHigh - z, both times uvScale. u is along and v across, or the other way round if alongIsV. Each hole has its own along from its first point. */
+	/*  The caps keep SetUVMapping. ResetExtrusion turns this off */
+	(SetPerimeterUVs (Float32 uvScale)(Bool restartAtEachEdge)(Bool alongIsV) -> )
 )
 
 (class ProxyIRimTesselator (implements Rococo.Graphics.IRimTesselator) (Pointer hObject) (attribute not-serialized))
@@ -673,6 +686,9 @@
 	(method ProxyIRimTesselator.DroppedTriangles  -> (Int32 count) : (Rococo.Graphics.Native.IRimTesselatorDroppedTriangles this.hObject  -> count))
 	(method ProxyIRimTesselator.LoopArea  -> (Float32 area) : (Rococo.Graphics.Native.IRimTesselatorLoopArea this.hObject  -> area))
 	(method ProxyIRimTesselator.CapArea  -> (Float32 area) : (Rococo.Graphics.Native.IRimTesselatorCapArea this.hObject  -> area))
+	(method ProxyIRimTesselator.BeginHole  ->  : (Rococo.Graphics.Native.IRimTesselatorBeginHole this.hObject ))
+	(method ProxyIRimTesselator.CloseHole  ->  : (Rococo.Graphics.Native.IRimTesselatorCloseHole this.hObject ))
+	(method ProxyIRimTesselator.SetPerimeterUVs (Float32 uvScale)(Bool restartAtEachEdge)(Bool alongIsV) ->  : (Rococo.Graphics.Native.IRimTesselatorSetPerimeterUVs this.hObject uvScale restartAtEachEdge alongIsV))
 
 (factory Rococo.Graphics.RimTesselator Rococo.Graphics.IRimTesselator  :
 	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForIRimTesselator0 ))
