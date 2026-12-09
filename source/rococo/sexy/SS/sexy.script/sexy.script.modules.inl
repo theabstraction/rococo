@@ -3095,7 +3095,7 @@ namespace Rococo::Script
 				"Could not find macro amongst all the namespaces specified with 'using' directives in the module.\n"
 				"Macros must be compiled before the source files that invoke them.\n"
 				"Ensure that your build system used partial compilation as each source module was appended.\n";
-		   Throw(s[0], msg);
+		   Throw(s[0], "%s: %s", msg, macroNameExcludingHash);
 	   }
 
 	  // auto& ss = script.System();
