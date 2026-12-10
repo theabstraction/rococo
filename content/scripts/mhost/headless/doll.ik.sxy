@@ -1,0 +1,362 @@
+// headless-frames: 40
+// headless-expect: exit 0
+// headless-expect: frames == N
+// headless-expect: bonePalettes > 0
+// Doll IK: MarySue (Body, Face and Hair, flat coloured as in doll.sxy) stands at her bind pose with her root on a 20 cm step and her right foot over the floor beside it.
+// Foot IK drops her pelvis 20 cm so the right foot reaches the floor, and bends the left knee so the left foot stays on the step. She looks at a target that sweeps from her right to her left, and up and down,
+// beyond the head's limits at both ends. The Face and Hair follow the Body's IK, and the Face turns its eyes. Every frame checks the solve of the frame before, and a failure throws, which ends mhost with a non-zero exit code.
+// The rates are 0 (instant), so the checks are exact; with the default rates the head and feet ease in. See the IK methods of IDollHouse in Rococo.sxh
+
+(' #import (mhost "MHost"))
+
+(' #include
+	"!scripts/mhost/headless/headless.common.sxy"
+	"!scripts/mhost/t3d/t3d_config.sxy"
+	"!scripts/mhost/t3d/objects/t3d.objects.assorted.sxy"
+)
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using Sys.Maths)
+(using Sys.Type)
+
+(using MPlat)
+(using MHost)
+(using MHost.OS)
+
+(using Rococo)
+(using Rococo.Components.Body)
+(using Rococo.Graphics)
+(using Rococo.Entities)
+(using Rococo.ECS)
+
+(using T3D)
+(using T3D.Objects)
+(using Headless)
+
+(namespace IKTest)
+
+// The step, the pelvis drop and the tolerances, metres and degrees
+(function StepHeight -> (Float32 h): (h = 0.2))
+(function FootTolerance -> (Float32 t): (t = 0.005))
+(function AngleTolerance -> (Float32 t): (t = 1.5))
+
+(function IKAbs (Float32 x) -> (Float32 y):
+	(if (x < 0) (y = (0 - x)) else (y = x))
+)
+
+(function IKNear (Float32 a)(Float32 b)(Float32 tolerance) -> (Bool isNear):
+	(Float32 d = (a - b))
+	(Float32 ad = (IKAbs d))
+	(isNear = (ad < tolerance))
+)
+
+(function IKClamp (Float32 x)(Float32 lo)(Float32 hi) -> (Float32 y):
+	(y = x)
+	(if (y < lo) (y = lo))
+	(if (y > hi) (y = hi))
+)
+
+(function BonePosition (Rococo.Dolls.IDollHouse dolls)(ROID id)(IString boneName)(out Vec3 p) -> :
+	(Matrix4x4 m)
+	(Bool found = (dolls.GetBoneWorld id boneName m))
+	(Check found "IK test: a bone was not found")
+	(p.x = m.r0.w)
+	(p.y = m.r1.w)
+	(p.z = m.r2.w)
+)
+
+// Yaw (anticlockwise about Z from forward f, positive to the left) and pitch (up from the horizontal) of v, in degrees. f is horizontal and unit length
+(function YawOf (Vec3 v)(Vec3 f) -> (Float32 yaw):
+	(Float32 along = ((v.x * f.x) + (v.y * f.y)))
+	(Float32 left = ((v.y * f.x) - (v.x * f.y)))
+	(Float32 radians = (Sys.Maths.F32.ArcTanYX left along))
+	(yaw = (radians * 57.2957795))
+)
+
+(function PitchOf (Vec3 v) -> (Float32 pitch):
+	(Float32 h2 = ((v.x * v.x) + (v.y * v.y)))
+	(Float32 h = (Sys.Maths.F32.SquareRoot h2))
+	(Float32 radians = (Sys.Maths.F32.ArcTanYX v.z h))
+	(pitch = (radians * 57.2957795))
+)
+
+// The angle between two vectors in degrees
+(function AngleBetween (Vec3 a)(Vec3 b) -> (Float32 degrees):
+	(Float32 dot = (((a.x * b.x) + (a.y * b.y)) + (a.z * b.z)))
+	(Float32 cx = ((a.y * b.z) - (a.z * b.y)))
+	(Float32 cy = ((a.z * b.x) - (a.x * b.z)))
+	(Float32 cz = ((a.x * b.y) - (a.y * b.x)))
+	(Float32 c2 = (((cx * cx) + (cy * cy)) + (cz * cz)))
+	(Float32 c = (Sys.Maths.F32.SquareRoot c2))
+	(Float32 radians = (Sys.Maths.F32.ArcTanYX c dot))
+	(degrees = (radians * 57.2957795))
+)
+
+(alias StepHeight IKTest.StepHeight)
+(alias FootTolerance IKTest.FootTolerance)
+(alias AngleTolerance IKTest.AngleTolerance)
+(alias IKNear IKTest.IKNear)
+(alias IKAbs IKTest.IKAbs)
+(alias IKClamp IKTest.IKClamp)
+(alias BonePosition IKTest.BonePosition)
+(alias YawOf IKTest.YawOf)
+(alias PitchOf IKTest.PitchOf)
+(alias AngleBetween IKTest.AngleBetween)
+
+(class DollIKScenario
+	(implements Headless.IScenario)
+	(IEngine engine)
+	(Rococo.Dolls.IDollHouse dolls)
+	(ROID bodyId)
+	(ROID faceId)
+	(ROID hairId)
+	(Bool hasHair)
+	(Vec3 eye)
+	(Vec3 forward)       // the world direction she faces
+	(Vec3 headBind)      // her head at the bind pose, before IK
+	(Vec3 leftBind)      // her ankles and pelvis at the bind pose
+	(Vec3 rightBind)
+	(Vec3 pelvisBind)
+	(Vec3 lastTarget)    // the target set in the frame before
+	(Int32 checks)
+	(Int32 clampedFrames)
+)
+
+(method DollIKScenario.Construct (IEngine engine)(Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(ROID faceId)(ROID hairId)(Bool hasHair)(Vec3 forward)(Vec3 headBind)(Vec3 leftBind)(Vec3 rightBind)(Vec3 pelvisBind) :
+	(this.engine = engine)
+	(this.dolls = dolls)
+	(this.bodyId = bodyId)
+	(this.faceId = faceId)
+	(this.hairId = hairId)
+	(this.hasHair = hasHair)
+	(this.eye = 0 0 2.0)
+	(this.forward = forward)
+	(this.headBind = headBind)
+	(this.leftBind = leftBind)
+	(this.rightBind = rightBind)
+	(this.pelvisBind = pelvisBind)
+	(this.checks = 0)
+	(this.clampedFrames = 0)
+)
+
+// The feet, the pelvis and the followers, as solved in the frame before
+(method DollIKScenario.CheckFeet -> :
+	(Vec3 left)
+	(BonePosition this.dolls this.bodyId "foot_l" left)
+	(Vec3 right)
+	(BonePosition this.dolls this.bodyId "foot_r" right)
+	(Vec3 pelvis)
+	(BonePosition this.dolls this.bodyId "pelvis" pelvis)
+	(Float32 step = (StepHeight))
+	(Float32 tolerance = (FootTolerance))
+
+	(Float32 rightGoal = (this.rightBind.z - step))
+	(Float32 pelvisGoal = (this.pelvisBind.z - step))
+	(Check (IKNear left.z this.leftBind.z tolerance) "IK test: the left foot left the step")
+	(Check (IKNear right.z rightGoal tolerance) "IK test: the right foot did not reach the floor")
+	(Check (IKNear pelvis.z pelvisGoal tolerance) "IK test: the pelvis did not drop by the step height")
+	(Float32 xyGap = ((IKAbs (left.x - this.leftBind.x)) + (IKAbs (left.y - this.leftBind.y))))
+	(Check (xyGap < tolerance) "IK test: the left foot slid")
+
+	(Float32 offset = (this.dolls.GetPelvisOffset this.bodyId))
+	(Float32 drop = (0 - step))
+	(Check (IKNear offset drop tolerance) "IK test: GetPelvisOffset was not minus the step height")
+
+	// The Face and Hair follow: their head bones are where the Body's is
+	(Vec3 head)
+	(BonePosition this.dolls this.bodyId "head" head)
+	(Vec3 faceHead)
+	(BonePosition this.dolls this.faceId "head" faceHead)
+	(Float32 faceGap = (((IKAbs (faceHead.x - head.x)) + (IKAbs (faceHead.y - head.y))) + (IKAbs (faceHead.z - head.z))))
+	(Check (faceGap < 0.002) "IK test: the Face head did not follow the Body")
+	(if this.hasHair
+		(Vec3 hairHead)
+		(BonePosition this.dolls this.hairId "head" hairHead)
+		(Float32 hairGap = (((IKAbs (hairHead.x - head.x)) + (IKAbs (hairHead.y - head.y))) + (IKAbs (hairHead.z - head.z))))
+		(Check (hairGap < 0.002) "IK test: the Hair head did not follow the Body")
+	)
+	(this.checks += 1)
+)
+
+// The head looks at the target of the frame before, clamped to 70 degrees of yaw and 35 up / 45 down of pitch
+(method DollIKScenario.CheckLook -> :
+	(Vec3 head)
+	(BonePosition this.dolls this.bodyId "head" head)
+	(Float32 wx = (this.lastTarget.x - head.x))
+	(Float32 wy = (this.lastTarget.y - head.y))
+	(Float32 wz = (this.lastTarget.z - head.z))
+	(Vec3 want = wx wy wz)
+	(Vec3 got)
+	(Float32 weight = (this.dolls.GetLookDirection this.bodyId got))
+	(Check (weight > 0.999) "IK test: the look-at weight was not 1")
+
+	(Float32 wantYaw = (YawOf want this.forward))
+	(Float32 wantPitch = (PitchOf want))
+	(Float32 yawGoal = (IKClamp wantYaw -70 70))
+	(Float32 pitchGoal = (IKClamp wantPitch -45 35))
+	(Float32 gotYaw = (YawOf got this.forward))
+	(Float32 gotPitch = (PitchOf got))
+	(Float32 tolerance = (AngleTolerance))
+	(Check (IKNear gotYaw yawGoal tolerance) "IK test: the head yaw was not the clamped target yaw")
+	(Check (IKNear gotPitch pitchGoal tolerance) "IK test: the head pitch was not the clamped target pitch")
+
+	(Float32 absYaw = (IKAbs wantYaw))
+	(if (absYaw > 70) (this.clampedFrames += 1))
+
+	// Within 60 degrees the eyes of the Face look straight at it
+	(if (absYaw < 60)
+		(Vec3 eyePos)
+		(BonePosition this.dolls this.faceId "facial_l_eye" eyePos)
+		(Float32 ex = (this.lastTarget.x - eyePos.x))
+		(Float32 ey = (this.lastTarget.y - eyePos.y))
+		(Float32 ez = (this.lastTarget.z - eyePos.z))
+		(Vec3 eyeWant = ex ey ez)
+		(Vec3 eyeGot)
+		(Float32 eyeWeight = (this.dolls.GetLookDirection this.faceId eyeGot))
+		(Float32 eyeError = (AngleBetween eyeWant eyeGot))
+		(Check (eyeError < tolerance) "IK test: the left eye did not look at the target")
+	)
+	(this.checks += 1)
+)
+
+(method DollIKScenario.Advance (Int32 frameIndex) -> :
+	(PlaceCamera this.eye 0 0)
+
+	(if (frameIndex > 1)
+		(this.CheckFeet)
+		(this.CheckLook)
+	)
+
+	// The target sweeps from 110 degrees to her right to 110 to her left, 2 m from her head, and bobs up and down
+	(Float32 fi = (Sys.Maths.I32.ToFloat32 frameIndex))
+	(Float32 yawDegrees = ((fi * 5.6) - 110))
+	(Float32 yaw = (yawDegrees * 0.0174532925))
+	(Float32 bob = (fi * 0.7))
+	(Float32 rise = (2.5 * (Sys.Maths.F32.Sin bob)))
+	(Float32 c = (Sys.Maths.F32.Cos yaw))
+	(Float32 s = (Sys.Maths.F32.Sin yaw))
+	// left of forward f is (-f.y, f.x)
+	(Float32 dx = (2 * ((c * this.forward.x) - (s * this.forward.y))))
+	(Float32 dy = (2 * ((c * this.forward.y) + (s * this.forward.x))))
+	// A struct is initialised from atoms only, so the components are locals first
+	(Float32 tx = (this.headBind.x + dx))
+	(Float32 ty = (this.headBind.y + dy))
+	(Float32 tz = (this.headBind.z + rise))
+	(Vec3 target = tx ty tz)
+	(this.lastTarget = target)
+	(this.dolls.SetLookAt this.bodyId target 1)
+	(this.dolls.SetLookAt this.faceId target 1)
+
+	// By frame 30 the checks of frames 2 to 30 have run, two a frame. (The host may stop before the last frame index reaches the script.)
+	(if (frameIndex == 30)
+		(Check (this.checks == 58) "IK test: the checks did not all run")
+		(Check (this.clampedFrames > 4) "IK test: the target never went beyond the yaw limit")
+	)
+)
+
+(method DollIKScenario.RenderGui (IGui gui) -> :
+)
+
+(factory Headless.NewDollIKScenario Headless.IScenario (IEngine engine)(Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(ROID faceId)(ROID hairId)(Bool hasHair)(Vec3 forward)(Vec3 headBind)(Vec3 leftBind)(Vec3 rightBind)(Vec3 pelvisBind) :
+	(construct DollIKScenario engine dolls bodyId faceId hairId hasHair forward headBind leftBind rightBind pelvisBind)
+)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(SetupFonts)
+	(IdCubeTexture cubeId = SetupMaterials)
+
+	(IEngine engine (Engine))
+	(ISceneBuilder scene (SceneBuilder))
+	(scene.Clear)
+	(scene.SetSkyBox cubeId)
+	(scene.SetEnvironmentMap cubeId)
+	(SetupCamera)
+
+	(IECS ecs (GetECS))
+	(ecs.DeprecateAll)
+
+	(IWorld world (T3D.NewHeadlessWorld))
+	(AddFloor scene)
+	(AddLight scene world)
+
+	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
+	(Rococo.IdDollModel dollId = (dolls.LoadDoll "!models/MarySue.doll.s"))
+
+	// Her root is on the step, 20 cm up, turned as in doll.sxy
+	(Float32 step = (StepHeight))
+	(Matrix4x4 model =
+		( 0  1 0 1.0)
+		(-1  0 0 4.2)
+		( 0  0 1 0.2) // StepHeight
+		( 0  0 0 1)
+	)
+
+	(ROID bodyId = ecs.NewROID)
+	(ROID faceId = ecs.NewROID)
+	(AddDollSubModel scene dolls dollId "Body" model bodyId)
+	(AddDollSubModel scene dolls dollId "Face" model faceId)
+
+	(Bool hasHair = T3D.Config.Dolls.ShowMarySueHair)
+	(ROID hairId)
+	(if hasHair
+		(hairId = ecs.NewROID)
+		(AddDollSubModel scene dolls dollId "Hair" model hairId)
+	)
+
+	// MarySue faces her model +X, which this model matrix turns to world -Y: the first column of the matrix
+	(Vec3 forward = model.r0.x model.r1.x model.r2.x)
+
+	// The bind pose, before any IK
+	(Vec3 headBind)
+	(BonePosition dolls bodyId "head" headBind)
+	(Vec3 leftBind)
+	(BonePosition dolls bodyId "foot_l" leftBind)
+	(Vec3 rightBind)
+	(BonePosition dolls bodyId "foot_r" rightBind)
+	(Vec3 pelvisBind)
+	(BonePosition dolls bodyId "pelvis" pelvisBind)
+
+	// The floor: the ground at z = 0, and a step under her left foot that ends half way to her right foot, on the axis her feet are apart along
+	(Float32 apartX = (IKAbs (rightBind.x - leftBind.x)))
+	(Float32 apartY = (IKAbs (rightBind.y - leftBind.y)))
+	(Float32 x0 = (leftBind.x - 0.5))
+	(Float32 x1 = (leftBind.x + 0.5))
+	(Float32 y0 = (leftBind.y - 0.5))
+	(Float32 y1 = (leftBind.y + 0.5))
+	(if (apartX > apartY)
+		(Check (apartX > 0.1) "IK test: the feet were expected to be apart")
+		(x0 = (0.5 * (leftBind.x + rightBind.x)))
+		(x1 = (leftBind.x + (3 * (leftBind.x - x0))))
+	else
+		(Check (apartY > 0.1) "IK test: the feet were expected to be apart")
+		(y0 = (0.5 * (leftBind.y + rightBind.y)))
+		(y1 = (leftBind.y + (3 * (leftBind.y - y0))))
+	)
+	(Vec3 up = 0 0 1)
+	(dolls.ClearIKFloor)
+	(dolls.SetIKFloorPlane 0 up)
+	(dolls.AddIKFloorStep x0 y0 x1 y1 step)
+
+	// Body: foot IK and look-at, instant so the checks are exact. The default bones are thigh_x calf_x foot_x, pelvis and neck_01 neck_02 head
+	(dolls.SetFootRates bodyId 0 0)
+	(dolls.SetFootLimits bodyId 0.35 0.1 0.6 0.6 30)
+	(dolls.EnableFootIK bodyId true)
+	(dolls.SetLookAtLimits bodyId 70 35 45 30 20)
+	(dolls.SetLookAtRates bodyId 0 0)
+
+	// Face: follows the Body, and turns only its eyes. Hair: follows the Body
+	(dolls.FollowIK faceId bodyId)
+	(dolls.SetLookAtBones faceId "" "facial_l_eye facial_r_eye")
+	(Vec3 modelForward = 1 0 0)
+	(dolls.SetIKForward faceId modelForward)
+	(dolls.SetLookAtRates faceId 0 0)
+	(if hasHair
+		(dolls.FollowIK hairId bodyId)
+	)
+
+	(IScenario scenario (Headless.NewDollIKScenario engine dolls bodyId faceId hairId hasHair forward headBind leftBind rightBind pelvisBind))
+	(RunScenario engine scenario)
+)

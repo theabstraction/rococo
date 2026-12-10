@@ -491,6 +491,61 @@
 	/*  Gets the world transform of a bone of a skinned body as it is posed now: the model matrix of the entity's body component times the bone's transform in doll model space (ISkeletonPose::GetBoneWorld). An entity without a body component is taken to be at the origin. */
 	/*  The position of the bone is the translation of the matrix, so a first person camera can be put at the head bone. Returns false, and the identity, if the skeleton has no bone of that name. Throws if the entity was not bound with BindSkinnedBody */
 	(GetBoneWorld (Rococo.ROID entityId)(Sys.Type.IString boneName)(out Sys.Maths.Matrix4x4 world) -> (Bool wasFound))
+
+	/*  ---- IK, see rococo.dolls.ik.h. It runs each frame after the animation is sampled and before skinning, and fades in and out. Each call throws if the entity was not bound with BindSkinnedBody, or a bone is not found ---- */
+	/*  Turns the look-at chain (by default neck_01 neck_02 head) and the eyes (facial_l_eye facial_r_eye, of a sub model that has them) to look at a world point. The weight, 0 to 1, eases in at the blend rate */
+	(SetLookAt (Rococo.ROID entityId)(const Sys.Maths.Vec3 target)(Float32 weight) -> )
+
+	/*  Eases the look-at out, back to the animation */
+	(ClearLookAt (Rococo.ROID entityId) -> )
+
+	/*  The look-at chain, root first, and the eye bones, separated by spaces or commas. Either may be blank, as for a Face that follows the Body and only turns its eyes */
+	(SetLookAtBones (Rococo.ROID entityId)(Sys.Type.IString chainBones)(Sys.Type.IString eyeBones) -> )
+
+	/*  Limits of the head relative to the body's forward, and of the eyes relative to the head, in degrees. Defaults 70 35 45 30 20 */
+	(SetLookAtLimits (Rococo.ROID entityId)(Float32 yawDegrees)(Float32 pitchUpDegrees)(Float32 pitchDownDegrees)(Float32 eyeYawDegrees)(Float32 eyePitchDegrees) -> )
+
+	/*  How fast the look direction follows the target and how fast the weight eases, per second. 0 is instant. Defaults 8 and 4. Limb targets ease at the blend rate too */
+	(SetLookAtRates (Rococo.ROID entityId)(Float32 turnRate)(Float32 blendRate) -> )
+
+	/*  Gets the world direction of the last bone of the look-at chain (or the first eye) as it was solved in the last frame, and returns the look-at weight. The direction is the doll's forward if no look-at was solved */
+	(GetLookDirection (Rococo.ROID entityId)(out Sys.Maths.Vec3 worldDirection) -> (Float32 weight))
+
+	/*  Plants the feet on the IK floor (the host's, or the test floor of SetIKFloorPlane and AddIKFloorStep): each foot reaches the floor under it, the pelvis drops to let the lower foot down, and the feet tilt to the floor. Eases in and out */
+	(EnableFootIK (Rococo.ROID entityId)(Bool isEnabled) -> )
+
+	/*  The legs, root first, such as "thigh_l calf_l foot_l" and "thigh_r calf_r foot_r", and the pelvis. These are the defaults */
+	(SetFootBones (Rococo.ROID entityId)(Sys.Type.IString leftLeg)(Sys.Type.IString rightLeg)(Sys.Type.IString pelvis) -> )
+
+	/*  In metres: how far the pelvis drops and rises, how far a floor can be above and below the animated sole, and the largest tilt of a foot in degrees. Defaults 0.35 0.1 0.6 0.6 30 */
+	(SetFootLimits (Rococo.ROID entityId)(Float32 maxPelvisDrop)(Float32 maxPelvisRaise)(Float32 maxStepUp)(Float32 maxStepDown)(Float32 maxFootTiltDegrees) -> )
+
+	/*  How fast the pelvis and feet follow the floor, and how fast foot IK eases in and out, per second. 0 is instant. Defaults 12 and 4 */
+	(SetFootRates (Rococo.ROID entityId)(Float32 rate)(Float32 blendRate) -> )
+
+	/*  The vertical move of the pelvis in the last frame, metres, negative is down */
+	(GetPelvisOffset (Rococo.ROID entityId) -> (Float32 offset))
+
+	/*  Two bone IK of a limb, root first, such as "upperarm_l lowerarm_l hand_l": the end reaches the world target and the middle joint bends towards the world pole. Up to 4 limbs. Weight 0 to 1, eased */
+	(SetLimbTarget (Rococo.ROID entityId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 target)(const Sys.Maths.Vec3 pole)(Float32 weight) -> )
+
+	(ClearLimbTarget (Rococo.ROID entityId)(Sys.Type.IString chainBones) -> )
+
+	/*  The direction the doll faces in model space at its bind pose. By default it is from the ankles to the balls of the feet, +X for MarySue */
+	(SetIKForward (Rococo.ROID entityId)(const Sys.Maths.Vec3 modelForward) -> )
+
+	/*  Gives the follower the IK of the leader each frame, for the bones they share by name, so the Face and Hair of a doll move with the Body. The follower's own look-at, such as its eyes, is solved on top. A leader cannot follow */
+	(FollowIK (Rococo.ROID followerId)(Rococo.ROID leaderId) -> )
+
+	/*  Removes the IK of the entity, its rig and what it follows, and returns it to the animation */
+	(ClearIK (Rococo.ROID entityId) -> )
+
+	/*  The test floor of foot IK, used when the host gives none: a plane through (0, 0, baseHeight) with an upward normal, and flat topped boxes such as steps. ClearIKFloor removes both, and then there is no floor */
+	(ClearIKFloor  -> )
+
+	(SetIKFloorPlane (Float32 baseHeight)(const Sys.Maths.Vec3 normal) -> )
+
+	(AddIKFloorStep (Float32 x0)(Float32 y0)(Float32 x1)(Float32 y1)(Float32 height) -> )
 )
 
 (class ProxyIDollHouse (implements Rococo.Dolls.IDollHouse) (Pointer hObject) (attribute not-serialized))
@@ -518,6 +573,25 @@
 	(method ProxyIDollHouse.DeriveFilteredDoll (Rococo.IdDollModel sourceId)(Sys.Type.IString derivedName)(Sys.Type.IString keepRootBones)(Sys.Type.IString dropSubModels)(Float32 weightThreshold) -> (Rococo.IdDollModel derivedId) : (Rococo.Dolls.Native.IDollHouseDeriveFilteredDoll this.hObject sourceId derivedName keepRootBones dropSubModels weightThreshold -> derivedId))
 	(method ProxyIDollHouse.SetShadowCasting (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Bool castsShadows) ->  : (Rococo.Dolls.Native.IDollHouseSetShadowCasting this.hObject dollId subModelName castsShadows))
 	(method ProxyIDollHouse.GetBoneWorld (Rococo.ROID entityId)(Sys.Type.IString boneName)(out Sys.Maths.Matrix4x4 world) -> (Bool wasFound) : (Rococo.Dolls.Native.IDollHouseGetBoneWorld this.hObject entityId boneName world -> wasFound))
+	(method ProxyIDollHouse.SetLookAt (Rococo.ROID entityId)(const Sys.Maths.Vec3 target)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLookAt this.hObject entityId target weight))
+	(method ProxyIDollHouse.ClearLookAt (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseClearLookAt this.hObject entityId))
+	(method ProxyIDollHouse.SetLookAtBones (Rococo.ROID entityId)(Sys.Type.IString chainBones)(Sys.Type.IString eyeBones) ->  : (Rococo.Dolls.Native.IDollHouseSetLookAtBones this.hObject entityId chainBones eyeBones))
+	(method ProxyIDollHouse.SetLookAtLimits (Rococo.ROID entityId)(Float32 yawDegrees)(Float32 pitchUpDegrees)(Float32 pitchDownDegrees)(Float32 eyeYawDegrees)(Float32 eyePitchDegrees) ->  : (Rococo.Dolls.Native.IDollHouseSetLookAtLimits this.hObject entityId yawDegrees pitchUpDegrees pitchDownDegrees eyeYawDegrees eyePitchDegrees))
+	(method ProxyIDollHouse.SetLookAtRates (Rococo.ROID entityId)(Float32 turnRate)(Float32 blendRate) ->  : (Rococo.Dolls.Native.IDollHouseSetLookAtRates this.hObject entityId turnRate blendRate))
+	(method ProxyIDollHouse.GetLookDirection (Rococo.ROID entityId)(out Sys.Maths.Vec3 worldDirection) -> (Float32 weight) : (Rococo.Dolls.Native.IDollHouseGetLookDirection this.hObject entityId worldDirection -> weight))
+	(method ProxyIDollHouse.EnableFootIK (Rococo.ROID entityId)(Bool isEnabled) ->  : (Rococo.Dolls.Native.IDollHouseEnableFootIK this.hObject entityId isEnabled))
+	(method ProxyIDollHouse.SetFootBones (Rococo.ROID entityId)(Sys.Type.IString leftLeg)(Sys.Type.IString rightLeg)(Sys.Type.IString pelvis) ->  : (Rococo.Dolls.Native.IDollHouseSetFootBones this.hObject entityId leftLeg rightLeg pelvis))
+	(method ProxyIDollHouse.SetFootLimits (Rococo.ROID entityId)(Float32 maxPelvisDrop)(Float32 maxPelvisRaise)(Float32 maxStepUp)(Float32 maxStepDown)(Float32 maxFootTiltDegrees) ->  : (Rococo.Dolls.Native.IDollHouseSetFootLimits this.hObject entityId maxPelvisDrop maxPelvisRaise maxStepUp maxStepDown maxFootTiltDegrees))
+	(method ProxyIDollHouse.SetFootRates (Rococo.ROID entityId)(Float32 rate)(Float32 blendRate) ->  : (Rococo.Dolls.Native.IDollHouseSetFootRates this.hObject entityId rate blendRate))
+	(method ProxyIDollHouse.GetPelvisOffset (Rococo.ROID entityId) -> (Float32 offset) : (Rococo.Dolls.Native.IDollHouseGetPelvisOffset this.hObject entityId -> offset))
+	(method ProxyIDollHouse.SetLimbTarget (Rococo.ROID entityId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 target)(const Sys.Maths.Vec3 pole)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLimbTarget this.hObject entityId chainBones target pole weight))
+	(method ProxyIDollHouse.ClearLimbTarget (Rococo.ROID entityId)(Sys.Type.IString chainBones) ->  : (Rococo.Dolls.Native.IDollHouseClearLimbTarget this.hObject entityId chainBones))
+	(method ProxyIDollHouse.SetIKForward (Rococo.ROID entityId)(const Sys.Maths.Vec3 modelForward) ->  : (Rococo.Dolls.Native.IDollHouseSetIKForward this.hObject entityId modelForward))
+	(method ProxyIDollHouse.FollowIK (Rococo.ROID followerId)(Rococo.ROID leaderId) ->  : (Rococo.Dolls.Native.IDollHouseFollowIK this.hObject followerId leaderId))
+	(method ProxyIDollHouse.ClearIK (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseClearIK this.hObject entityId))
+	(method ProxyIDollHouse.ClearIKFloor  ->  : (Rococo.Dolls.Native.IDollHouseClearIKFloor this.hObject ))
+	(method ProxyIDollHouse.SetIKFloorPlane (Float32 baseHeight)(const Sys.Maths.Vec3 normal) ->  : (Rococo.Dolls.Native.IDollHouseSetIKFloorPlane this.hObject baseHeight normal))
+	(method ProxyIDollHouse.AddIKFloorStep (Float32 x0)(Float32 y0)(Float32 x1)(Float32 y1)(Float32 height) ->  : (Rococo.Dolls.Native.IDollHouseAddIKFloorStep this.hObject x0 y0 x1 y1 height))
 
 (factory Rococo.Dolls.DollHouse Rococo.Dolls.IDollHouse  :
 	(Pointer pObject = (Rococo.Dolls.Native.GetHandleForIDollHouse0 ))

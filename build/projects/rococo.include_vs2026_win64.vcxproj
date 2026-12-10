@@ -217,6 +217,7 @@
     <ClInclude Include="..\..\source\rococo\include\rococo.debugging.profile.inl" />
     <ClInclude Include="..\..\source\rococo\include\rococo.DirectX.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.dolls.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.dolls.ik.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.dolls.skinning.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.domme.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.dx12.h" />

@@ -184,6 +184,9 @@ namespace Rococo::Dolls::Skinning
 		std::vector<uint8> hasLocalOverride;
 		std::vector<Matrix4x4> world; // scratch
 		std::vector<Vec3> bindOrigins;
+		std::vector<Matrix4x4> ikCorrection; // The IK layer, see rococo.dolls.ik.h
+		std::vector<uint8> hasIKCorrection;
+		int32 ikCorrectionCount = 0;
 
 		SkeletonPose(ArrayInternal<Bone> bones)
 		{
@@ -196,6 +199,8 @@ namespace Rococo::Dolls::Skinning
 			hasLocalOverride.assign(n, 0);
 			world.resize(n);
 			bindOrigins.resize(n);
+			ikCorrection.assign(n, Matrix4x4::Identity());
+			hasIKCorrection.assign(n, 0);
 
 			std::vector<Matrix4x4> bindWorld(n);
 
@@ -279,11 +284,18 @@ namespace Rococo::Dolls::Skinning
 			rotationDelta[bone] = rotation;
 		}
 
+		// The local transform with the IK correction
+		[[nodiscard]] Matrix4x4 PosedLocal(size_t i) const
+		{
+			Matrix4x4 local = (hasLocalOverride[i] ? localOverride[i] : bindLocal[i]) * rotationDelta[i];
+			return hasIKCorrection[i] ? local * ikCorrection[i] : local;
+		}
+
 		void ComputePalette(ArrayInternal<int32> paletteBones, Matrix4x4* palette) override
 		{
 			for (size_t i = 0; i < parents.size(); i++)
 			{
-				Matrix4x4 local = (hasLocalOverride[i] ? localOverride[i] : bindLocal[i]) * rotationDelta[i];
+				Matrix4x4 local = PosedLocal(i);
 				world[i] = parents[i] >= 0 ? world[parents[i]] * local : local;
 			}
 
@@ -307,11 +319,48 @@ namespace Rococo::Dolls::Skinning
 			Matrix4x4 result = Matrix4x4::Identity();
 			for (int32 i = bone; i >= 0; i = parents[i])
 			{
-				Matrix4x4 local = (hasLocalOverride[i] ? localOverride[i] : bindLocal[i]) * rotationDelta[i];
-				result = local * result;
+				result = PosedLocal(i) * result;
 			}
 
 			return result;
+		}
+
+		Matrix4x4 GetBoneLocal(int32 bone) const override
+		{
+			ValidateBone("GetBoneLocal", bone);
+			return (hasLocalOverride[bone] ? localOverride[bone] : bindLocal[bone]) * rotationDelta[bone];
+		}
+
+		void SetIKCorrection(int32 bone, const Matrix4x4& correction) override
+		{
+			ValidateBone("SetIKCorrection", bone);
+			if (!hasIKCorrection[bone])
+			{
+				hasIKCorrection[bone] = 1;
+				ikCorrectionCount++;
+			}
+			ikCorrection[bone] = correction;
+		}
+
+		bool TryGetIKCorrection(int32 bone, OUT Matrix4x4& correction) const override
+		{
+			ValidateBone("TryGetIKCorrection", bone);
+			correction = hasIKCorrection[bone] ? ikCorrection[bone] : Matrix4x4::Identity();
+			return hasIKCorrection[bone] != 0;
+		}
+
+		void ClearIKCorrections() override
+		{
+			if (ikCorrectionCount > 0)
+			{
+				hasIKCorrection.assign(parents.size(), 0);
+				ikCorrectionCount = 0;
+			}
+		}
+
+		bool HasIKCorrections() const override
+		{
+			return ikCorrectionCount > 0;
 		}
 	};
 

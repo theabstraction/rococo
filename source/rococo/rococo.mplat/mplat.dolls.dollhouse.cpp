@@ -7,6 +7,7 @@
 #include <rococo.renderer.textures.h>
 #include <RAL/RAL.h>
 #include <rococo.dolls.skinning.h>
+#include <rococo.dolls.ik.h>
 #include <rococo.maths.h>
 #include "rococo.mplat.dolls.h"
 #include <components/rococo.components.body.h>
@@ -119,6 +120,18 @@ namespace Rococo::Dolls
 			}
 		};
 
+		// The IK of an entity: its own rig, if a script has set one up, and the leader it follows, if any (IDollHouse.FollowIK). The rig and map refer to the sub model bound to the entity when it was made.
+		// Unlike the pose and the playback, which are in the entity's components, the IK is kept by the doll house, and entries of entities that are no longer bound are dropped by Update
+		struct IKBody
+		{
+			ROID id;
+			const Geometry::ISubModel* subModel = nullptr;
+			AutoFree<IK::IDollRig> rig;
+			ROID leader;
+			const Geometry::ISubModel* leaderSubModel = nullptr; // The sub model the map was made for
+			std::vector<int32> leaderMap; // leaderMap[i] is the leader bone of bone i, or -1
+		};
+
 		// How a script has dressed one section of a sub model: its textures, the pixel shader variant that samples just those textures, and whether it is drawn
 		// See IDollHouse.SetSectionTextures, IDollHouse.SetSectionHairShading, IDollHouse.SetSectionVisible and IDollHouse.SetSectionTwoSided
 		struct SectionLook
@@ -154,6 +167,11 @@ namespace Rococo::Dolls
 			// The section looks of sub models that a script has textured or partly hidden, keyed by (doll id, sub model index). There is one look per section of LOD0
 			// The looks apply to both the static and the skinned mesh of the sub model, and so to every instance of the doll model
 			std::map<SkinKey, std::vector<SectionLook>> sectionLooks;
+
+			// IK, see rococo.dolls.ik.h. A list, as there are few bodies with IK, and leaders are solved before their followers
+			std::vector<IKBody> ikBodies;
+			AutoFree<IK::IStepFloorSupervisor> testFloor = IK::CreateStepFloor(); // The floor of IDollHouse.SetIKFloorPlane and AddIKFloorStep
+			const IK::IDollFloorQuery* hostFloor = nullptr; // The floor of SetFloorQuery, which replaces the test floor
 
 			DollHouseImpl(IRenderer& _renderer, IMeshBuilderSupervisor& _meshes, IDollLoader& _dollLoader) : renderer(_renderer), meshes(_meshes), dollLoader(_dollLoader)
 			{
@@ -198,6 +216,11 @@ namespace Rococo::Dolls
 				return *this;
 			}
 
+			void SetFloorQuery(const IK::IDollFloorQuery* query) override
+			{
+				hostFloor = query;
+			}
+
 			// Called once per frame by the scene's AdvanceAnimations, never from rendering, which can happen several times a frame.
 			// The animation components of deprecated entities are not enumerated, so the bodies of entities that are no longer active are not advanced, and die with their entities.
 			void Update(Seconds dt) override
@@ -227,6 +250,360 @@ namespace Rococo::Dolls
 						return EFlowLogic::CONTINUE;
 					}
 				);
+
+				UpdateIK(dtSeconds);
+			}
+
+			[[nodiscard]] const IK::IDollFloorQuery* CurrentFloor() const
+			{
+				if (hostFloor) return hostFloor;
+				return testFloor->IsEmpty() ? nullptr : static_cast<const IK::IDollFloorQuery*>(testFloor);
+			}
+
+			// The pose of an entity if it is still bound to the sub model, else null
+			[[nodiscard]] static Skinning::ISkeletonPose* BoundPose(ROID id, const Geometry::ISubModel* subModel, OUT Ref<ISkeletonComponent>& skeleton)
+			{
+				skeleton = Components::API::ForISkeletonComponent::Get(id);
+				if (!skeleton || skeleton->DollSubModel() != subModel)
+				{
+					return nullptr;
+				}
+				return skeleton->DollPose();
+			}
+
+			[[nodiscard]] IKBody* FindIKBody(ROID id)
+			{
+				for (auto& b : ikBodies)
+				{
+					if (b.id == id) return &b;
+				}
+				return nullptr;
+			}
+
+			// IK runs after the animation is sampled, every frame, as targets and floors move even when the animation does not.
+			// The IK corrections of each pose are cleared and solved again: leaders first, then followers, which copy their leader's corrections before solving their own rig (such as the eyes of a Face)
+			void UpdateIK(float dtSeconds)
+			{
+				if (ikBodies.empty())
+				{
+					return;
+				}
+
+				IK::DollSurroundings surroundings;
+				surroundings.floor = CurrentFloor();
+
+				bool hasDead = false;
+
+				for (int pass = 0; pass < 2; pass++)
+				{
+					for (auto& b : ikBodies)
+					{
+						bool isFollower = (bool) b.leader;
+						if ((pass == 0) == isFollower)
+						{
+							continue;
+						}
+
+						Ref<ISkeletonComponent> skeleton;
+						auto* pose = BoundPose(b.id, b.subModel, OUT skeleton);
+						if (!pose)
+						{
+							b.subModel = nullptr; // marks it dead
+							hasDead = true;
+							continue;
+						}
+
+						bool hadCorrections = pose->HasIKCorrections();
+						pose->ClearIKCorrections();
+
+						if (isFollower)
+						{
+							IKBody* leader = FindIKBody(b.leader);
+							Ref<ISkeletonComponent> leaderSkeleton;
+							auto* leaderPose = leader ? BoundPose(leader->id, leader->subModel, OUT leaderSkeleton) : nullptr;
+							if (leaderPose)
+							{
+								if (b.leaderSubModel != leader->subModel)
+								{
+									auto followerBones = b.subModel->GetBoneArray();
+									b.leaderMap.resize(followerBones.nElements);
+									int32 matched = IK::MapBonesByName(leader->subModel->GetBoneArray(), followerBones, b.leaderMap.data(), (int32)b.leaderMap.size());
+									UNUSED(matched);
+									b.leaderSubModel = leader->subModel;
+								}
+
+								IK::CopyIKCorrections(*leaderPose, *pose, { b.leaderMap.data(), b.leaderMap.size() });
+							}
+						}
+
+						if (b.rig && b.rig->IsActive())
+						{
+							auto body = Components::API::ForIBodyComponent::Get(b.id);
+							Matrix4x4 model = body ? body->Model() : Matrix4x4::Identity();
+							b.rig->Solve(*pose, model, dtSeconds, surroundings);
+						}
+
+						if (hadCorrections || pose->HasIKCorrections())
+						{
+							skeleton->MarkPaletteStale();
+						}
+					}
+				}
+
+				if (hasDead)
+				{
+					std::vector<IKBody> alive;
+					for (auto& b : ikBodies)
+					{
+						if (b.subModel) alive.push_back(std::move(b));
+					}
+					ikBodies.swap(alive);
+				}
+			}
+
+			// The IK of an entity bound with BindSkinnedBody, made on first use. Throws if it is not bound
+			IKBody& GetIKBody(cstr functionName, ROID entityId)
+			{
+				DollBody body = GetDollBody(functionName, entityId);
+				IKBody* b = FindIKBody(entityId);
+				if (b && b->subModel != &body.subModel)
+				{
+					// Bound again to another sub model since the IK was made
+					b->rig = nullptr;
+					b->subModel = &body.subModel;
+					b->leaderSubModel = nullptr;
+				}
+
+				if (!b)
+				{
+					ikBodies.push_back(IKBody());
+					b = &ikBodies.back();
+					b->id = entityId;
+					b->subModel = &body.subModel;
+				}
+				return *b;
+			}
+
+			IK::IDollRig& GetRig(cstr functionName, ROID entityId)
+			{
+				IKBody& b = GetIKBody(functionName, entityId);
+				if (!b.rig)
+				{
+					b.rig = IK::CreateDollRig(b.subModel->GetBoneArray());
+				}
+				return *b.rig;
+			}
+
+			// Script errors in IK calls name the call
+			template<class FN> void WithRig(cstr functionName, ROID entityId, FN fn)
+			{
+				IK::IDollRig& rig = GetRig(functionName, entityId);
+				try
+				{
+					fn(rig);
+				}
+				catch (IException& ex)
+				{
+					Throw(ex.ErrorCode(), "IDollHouse.%s: %s", functionName, ex.Message());
+				}
+			}
+
+			void SetLookAt(ROID entityId, const Vec3& target, float weight) override
+			{
+				WithRig("SetLookAt", entityId, [&target, weight](IK::IDollRig& rig) { rig.SetLookAt(target, weight); });
+			}
+
+			void ClearLookAt(ROID entityId) override
+			{
+				WithRig("ClearLookAt", entityId, [](IK::IDollRig& rig) { rig.ClearLookAt(); });
+			}
+
+			void SetLookAtBones(ROID entityId, const fstring& chainBones, const fstring& eyeBones) override
+			{
+				WithRig("SetLookAtBones", entityId, [&chainBones, &eyeBones](IK::IDollRig& rig) { rig.SetLookAtBones(chainBones, eyeBones); });
+			}
+
+			void SetLookAtLimits(ROID entityId, float yawDegrees, float pitchUpDegrees, float pitchDownDegrees, float eyeYawDegrees, float eyePitchDegrees) override
+			{
+				WithRig("SetLookAtLimits", entityId, [=](IK::IDollRig& rig)
+					{
+						IK::LookAtSettings settings = rig.GetLookAtSettings();
+						settings.yawLimit = ValidAngle("SetLookAtLimits", yawDegrees, 180.0f);
+						settings.pitchUpLimit = ValidAngle("SetLookAtLimits", pitchUpDegrees, 89.0f);
+						settings.pitchDownLimit = ValidAngle("SetLookAtLimits", pitchDownDegrees, 89.0f);
+						settings.eyeYawLimit = ValidAngle("SetLookAtLimits", eyeYawDegrees, 90.0f);
+						settings.eyePitchLimit = ValidAngle("SetLookAtLimits", eyePitchDegrees, 89.0f);
+						rig.SetLookAtSettings(settings);
+					}
+				);
+			}
+
+			[[nodiscard]] static float ValidAngle(cstr functionName, float degrees, float maxDegrees)
+			{
+				if (!isfinite(degrees) || degrees < 0 || degrees > maxDegrees)
+				{
+					Throw(0, "%s: %g degrees was not in the range 0 to %g", functionName, degrees, maxDegrees);
+				}
+				return degrees;
+			}
+
+			[[nodiscard]] static float ValidRange(cstr functionName, cstr what, float value, float maxValue)
+			{
+				if (!isfinite(value) || value < 0 || value > maxValue)
+				{
+					Throw(0, "%s: %s was %g. It has to be in the range 0 to %g", functionName, what, value, maxValue);
+				}
+				return value;
+			}
+
+			void SetLookAtRates(ROID entityId, float turnRate, float blendRate) override
+			{
+				WithRig("SetLookAtRates", entityId, [=](IK::IDollRig& rig)
+					{
+						IK::LookAtSettings settings = rig.GetLookAtSettings();
+						settings.turnRate = ValidRange("SetLookAtRates", "turnRate", turnRate, 1000.0f);
+						settings.blendRate = ValidRange("SetLookAtRates", "blendRate", blendRate, 1000.0f);
+						rig.SetLookAtSettings(settings);
+					}
+				);
+			}
+
+			float GetLookDirection(ROID entityId, Vec3& worldDirection) override
+			{
+				IK::IDollRig& rig = GetRig("GetLookDirection", entityId);
+				auto body = Components::API::ForIBodyComponent::Get(entityId);
+				Matrix4x4 model = body ? body->Model() : Matrix4x4::Identity();
+				const auto& report = rig.LastReport();
+				Vec3 d;
+				TransformDirection(model, report.lookDirection, OUT d);
+				worldDirection = Normalize(d);
+				return report.lookWeight;
+			}
+
+			void EnableFootIK(ROID entityId, boolean32 isEnabled) override
+			{
+				WithRig("EnableFootIK", entityId, [isEnabled](IK::IDollRig& rig) { rig.EnableFootIK(isEnabled ? true : false); });
+			}
+
+			void SetFootBones(ROID entityId, const fstring& leftLeg, const fstring& rightLeg, const fstring& pelvis) override
+			{
+				WithRig("SetFootBones", entityId, [&](IK::IDollRig& rig) { rig.SetFootBones(leftLeg, rightLeg, pelvis); });
+			}
+
+			void SetFootLimits(ROID entityId, float maxPelvisDrop, float maxPelvisRaise, float maxStepUp, float maxStepDown, float maxFootTiltDegrees) override
+			{
+				WithRig("SetFootLimits", entityId, [=](IK::IDollRig& rig)
+					{
+						IK::FootSettings settings = rig.GetFootSettings();
+						settings.maxPelvisDrop = ValidRange("SetFootLimits", "maxPelvisDrop", maxPelvisDrop, 2.0f);
+						settings.maxPelvisRaise = ValidRange("SetFootLimits", "maxPelvisRaise", maxPelvisRaise, 2.0f);
+						settings.maxStepUp = ValidRange("SetFootLimits", "maxStepUp", maxStepUp, 2.0f);
+						settings.maxStepDown = ValidRange("SetFootLimits", "maxStepDown", maxStepDown, 2.0f);
+						settings.maxFootTilt = ValidAngle("SetFootLimits", maxFootTiltDegrees, 80.0f);
+						rig.SetFootSettings(settings);
+					}
+				);
+			}
+
+			void SetFootRates(ROID entityId, float rate, float blendRate) override
+			{
+				WithRig("SetFootRates", entityId, [=](IK::IDollRig& rig)
+					{
+						IK::FootSettings settings = rig.GetFootSettings();
+						settings.rate = ValidRange("SetFootRates", "rate", rate, 1000.0f);
+						settings.blendRate = ValidRange("SetFootRates", "blendRate", blendRate, 1000.0f);
+						rig.SetFootSettings(settings);
+					}
+				);
+			}
+
+			float GetPelvisOffset(ROID entityId) override
+			{
+				return GetRig("GetPelvisOffset", entityId).LastReport().pelvisOffset;
+			}
+
+			void SetLimbTarget(ROID entityId, const fstring& chainBones, const Vec3& target, const Vec3& pole, float weight) override
+			{
+				WithRig("SetLimbTarget", entityId, [&](IK::IDollRig& rig) { rig.SetLimbTarget(chainBones, target, pole, weight); });
+			}
+
+			void ClearLimbTarget(ROID entityId, const fstring& chainBones) override
+			{
+				WithRig("ClearLimbTarget", entityId, [&](IK::IDollRig& rig) { rig.ClearLimbTarget(chainBones); });
+			}
+
+			void SetIKForward(ROID entityId, const Vec3& modelForward) override
+			{
+				WithRig("SetIKForward", entityId, [&](IK::IDollRig& rig) { rig.SetModelForward(modelForward); });
+			}
+
+			void FollowIK(ROID followerId, ROID leaderId) override
+			{
+				if (followerId == leaderId)
+				{
+					Throw(0, "IDollHouse.FollowIK: an entity cannot follow itself");
+				}
+
+				IKBody& leader = GetIKBody("FollowIK", leaderId);
+				if (leader.leader)
+				{
+					Throw(0, "IDollHouse.FollowIK: entity #%llX follows another, so it cannot lead", (unsigned long long) leaderId.Value());
+				}
+
+				IKBody& follower = GetIKBody("FollowIK", followerId); // may move leader in the vector, so leader is not used after this
+
+				for (auto& b : ikBodies)
+				{
+					if (b.leader == followerId)
+					{
+						Throw(0, "IDollHouse.FollowIK: entity #%llX leads others, so it cannot follow", (unsigned long long) followerId.Value());
+					}
+				}
+
+				follower.leader = leaderId;
+				follower.leaderSubModel = nullptr;
+			}
+
+			void ClearIK(ROID entityId) override
+			{
+				for (auto i = ikBodies.begin(); i != ikBodies.end(); ++i)
+				{
+					if (i->id == entityId)
+					{
+						Ref<ISkeletonComponent> skeleton;
+						auto* pose = BoundPose(i->id, i->subModel, OUT skeleton);
+						if (pose && pose->HasIKCorrections())
+						{
+							pose->ClearIKCorrections();
+							skeleton->MarkPaletteStale();
+						}
+						ikBodies.erase(i);
+						break;
+					}
+				}
+
+				for (auto& b : ikBodies)
+				{
+					if (b.leader == entityId)
+					{
+						b.leader = ROID();
+					}
+				}
+			}
+
+			void ClearIKFloor() override
+			{
+				testFloor->Clear();
+			}
+
+			void SetIKFloorPlane(float baseHeight, const Vec3& normal) override
+			{
+				testFloor->SetPlane(baseHeight, normal);
+			}
+
+			void AddIKFloorStep(float x0, float y0, float x1, float y1, float height) override
+			{
+				testFloor->AddStep(x0, y0, x1, y1, height);
 			}
 
 			// Builds a bind pose mesh from the LOD
@@ -485,6 +862,15 @@ namespace Rococo::Dolls
 				skeleton->BindDollPose(subModel, Skinning::CreateSkeletonPose(subModel.GetBoneArray()), { paletteBones.data(), paletteBones.size() });
 				animation->BindDollMixer(mixer.Detach());
 				hasBoundBodies = true;
+
+				// A body bound again starts without IK. What it follows, or leads, is kept, and the bone maps are made again
+				IKBody* ik = FindIKBody(entityId);
+				if (ik)
+				{
+					ik->rig = nullptr;
+					ik->subModel = &subModel;
+					ik->leaderSubModel = nullptr;
+				}
 			}
 
 			boolean32 SetBoneRotation(ROID entityId, const fstring& boneName, float xDegrees, float yDegrees, float zDegrees) override

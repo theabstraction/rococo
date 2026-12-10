@@ -54,7 +54,7 @@ namespace Rococo::Dolls::Skinning
 		// The position of the bone's origin in the bind pose, in doll model space. This is the pivot for rotations of the bone.
 		[[nodiscard]] virtual Vec3 BindOrigin(int32 bone) const = 0;
 
-		// Returns every bone to the bind pose: clears all rotations and all local transform overrides
+		// Returns every bone to the bind pose: clears all rotations and all local transform overrides. IK corrections are kept, as the IK layer is cleared and solved again by its owner (see ClearIKCorrections)
 		virtual void ResetPose() = 0;
 
 		// Sets a rotation relative to the bone's current local transform (the bind pose, or the override below). Throws if the bone index is out of range
@@ -74,6 +74,25 @@ namespace Rococo::Dolls::Skinning
 		// The translation is the position of the bone's origin, and at the bind pose it is BindOrigin(bone). To place something at a bone of a doll body, such as a first person camera at the head, multiply by the model matrix of the body.
 		// Throws if the bone index is out of range
 		[[nodiscard]] virtual Matrix4x4 GetBoneWorld(int32 bone) const = 0;
+
+		// ---- The IK layer, see rococo.dolls.ik.h ----
+		// The local transform of a bone is (bind pose local or SetLocalTransform override) * SetRotation rotation * IK correction. The correction is in the bone's own space, so it can rotate the bone about its origin or move it.
+		// It is the identity unless IK sets it. Corrections are separate from the animation, so a rig can clear and solve them again each frame from the animated pose.
+
+		// The local transform of the bone without its IK correction: (bind pose local or override) * rotation. Throws if the bone index is out of range
+		[[nodiscard]] virtual Matrix4x4 GetBoneLocal(int32 bone) const = 0;
+
+		// Sets the IK correction of the bone. Throws if the bone index is out of range
+		virtual void SetIKCorrection(int32 bone, const Matrix4x4& correction) = 0;
+
+		// Gets the IK correction of the bone and returns true, or returns false, giving the identity, if it has none. Throws if the bone index is out of range
+		[[nodiscard]] virtual bool TryGetIKCorrection(int32 bone, OUT Matrix4x4& correction) const = 0;
+
+		// Removes every IK correction
+		virtual void ClearIKCorrections() = 0;
+
+		// True if any bone has an IK correction
+		[[nodiscard]] virtual bool HasIKCorrections() const = 0;
 	};
 
 	// Bones must be in the order of the doll: a parent is always before its children. Throws if a bind pose matrix is singular.

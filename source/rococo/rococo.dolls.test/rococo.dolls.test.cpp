@@ -1,5 +1,6 @@
 #include <rococo.dolls.h>
 #include <rococo.dolls.skinning.h>
+#include <rococo.dolls.ik.h>
 #include <rococo.io.h>
 #include <rococo.os.h>
 #include <rococo.time.h>
@@ -469,8 +470,9 @@ void TestSubModelSkin(const Geometry::ISubModel& subModel)
 		VALIDATE(IsNearlyIdentity(m, 1.0e-3f));
 	}
 
-	// Rotating one bone changes the palette of that bone and its descendants only
-	int32 armBone = subModel.GetBoneIndex("upperarm_l");
+	// Rotating one bone changes the palette of that bone and its descendants only. The Hair is skinned to the head and has no arms, so it turns the head
+	cstr turnedBoneName = subModel.GetBoneIndex("upperarm_l") >= 0 ? "upperarm_l" : "head";
+	int32 armBone = subModel.GetBoneIndex(turnedBoneName);
 	VALIDATE(armBone >= 0);
 
 	pose->SetRotation(armBone, Euler(0, 0, 45));
@@ -504,7 +506,7 @@ void TestSubModelSkin(const Geometry::ISubModel& subModel)
 
 	VALIDATE(nMoved > 0);
 
-	printf("Sub model %s: palette of %llu bones of %llu. Rotating upperarm_l moved %llu\n", subModel.Name(), (unsigned long long) paletteBones.nElements, (unsigned long long) bones.nElements, (unsigned long long) nMoved);
+	printf("Sub model %s: palette of %llu bones of %llu. Rotating %s moved %llu\n", subModel.Name(), (unsigned long long) paletteBones.nElements, (unsigned long long) bones.nElements, turnedBoneName, (unsigned long long) nMoved);
 }
 
 // The skin data is only as good as the exporter. These checks print warnings rather than failing, as they are not caused by the code under test.
@@ -1343,8 +1345,9 @@ void TestPlaybackOnDoll(const IDollModel& doll, const IDollAnimation& anim)
 		auto weights = skin->VertexWeights();
 		AutoFree<ISkeletonPose> pose = CreateSkeletonPose(bones);
 
-		// Every body bone has a channel. The face shares a few bones with the body (the spine, neck and head), and the rest of the face rig is untouched by the animation
-		if (Eq(subModel.Name(), "Body"))
+		// Every body bone has a channel. The face shares a few bones with the body (the spine, neck and head), and the rest of the face rig is untouched by the animation.
+		// The Hair has only the chain from the root to the head, all of which are body bones, so all of its bones have channels
+		if (Eq(subModel.Name(), "Body") || Eq(subModel.Name(), "Hair"))
 		{
 			VALIDATE(binding->MatchedBoneCount() == (int32)bones.nElements);
 		}
@@ -1421,7 +1424,7 @@ void TestFaceFollowsBody(const IDollModel& doll, const IDollAnimation& anim)
 {
 	using namespace Skinning;
 
-	VALIDATE(doll.SubModelCount() == 2);
+	VALIDATE(doll.SubModelCount() >= 2); // Body and Face, and the Hair since it was added to content/models
 	const auto& body = doll.GetSubModel(0);
 	const auto& face = doll.GetSubModel(1);
 	auto bodyBones = body.GetBoneArray();
@@ -5027,6 +5030,569 @@ void TestFilteredDolls(const IDollModel& doll, IDollLoader& loader)
 	printf("Filtered doll tests passed\n");
 }
 
+// ---- IK: rococo.dolls.ik.h ----
+
+float AngleBetweenDegrees(const Vec3& a, const Vec3& b)
+{
+	// atan2 of the cross and dot products keeps its precision for small angles, where acos does not
+	return atan2f(Length(Cross3(a, b)), Dot3(a, b)) * RADIANS_TO_DEGREES_QUOTIENT();
+}
+
+Vec3 Rotate3(const Matrix4x4& m, const Vec3& v)
+{
+	Vec3 result;
+	TransformDirection(m, v, OUT result);
+	return result;
+}
+
+void TestIKRotations()
+{
+	using namespace IK;
+
+	// 90 degrees anticlockwise about Z takes X to Y, the right hand rule
+	Vec3 y = Rotate3(RotationAboutAxis(Vec3{ 0, 0, 2 }, PI() * 0.5f), Vec3{ 1, 0, 0 });
+	VALIDATE(NearlyEqual3(y, Vec3{ 0, 1, 0 }, 1.0e-5f));
+
+	// A zero axis is the identity
+	VALIDATE(IsNearlyIdentity(RotationAboutAxis(Vec3{ 0, 0, 0 }, 1.0f), 0));
+
+	const Vec3 pairs[][2] =
+	{
+		{ { 1, 0, 0 }, { 0, 1, 0 } },
+		{ { 0.3f, -0.2f, 0.9f }, { -0.7f, 0.1f, 0.2f } },
+		{ { 0, 0, 1 }, { 0, 0, 1 } },
+		{ { 0, 0, 1 }, { 0, 0, -1 } }, // Opposite
+		{ { 1, 2, 3 }, { -1, -2, -3 } },
+	};
+
+	for (auto& p : pairs)
+	{
+		Matrix4x4 r = RotationBetween(p[0], p[1]);
+		Vec3 mapped = Rotate3(r, Normalize(p[0]));
+		VALIDATE(NearlyEqual3(mapped, Normalize(p[1]), 1.0e-5f));
+
+		// Rotations keep lengths
+		Vec3 other = Rotate3(r, Vec3{ 0.5f, -1.5f, 2.0f });
+		VALIDATE(NearlyEqual(Length(other), Length(Vec3{ 0.5f, -1.5f, 2.0f }), 1.0e-5f));
+	}
+
+	// Yaw is anticlockwise about Z from forward, pitch is up
+	Vec3 forward{ 0, 1, 0 };
+	YawPitch left = GetYawPitch(Vec3{ -1, 1, 0 }, forward);
+	VALIDATE(NearlyEqual(left.yaw, 45, 1.0e-3f) && NearlyEqual(left.pitch, 0, 1.0e-3f));
+	YawPitch up = GetYawPitch(Vec3{ 0, 1, 1 }, forward);
+	VALIDATE(NearlyEqual(up.yaw, 0, 1.0e-3f) && NearlyEqual(up.pitch, 45, 1.0e-3f));
+
+	for (float yaw : { -170.0f, -60.0f, 0.0f, 25.0f, 120.0f })
+	{
+		for (float pitch : { -80.0f, -10.0f, 0.0f, 33.0f })
+		{
+			YawPitch yp = GetYawPitch(DirectionFromYawPitch(YawPitch{ yaw, pitch }, Vec3{ 1, 1, 0 }), Vec3{ 1, 1, 0 });
+			VALIDATE(NearlyEqual(yp.yaw, yaw, 1.0e-3f) && NearlyEqual(yp.pitch, pitch, 1.0e-3f));
+		}
+	}
+
+	YawPitch clamped = ClampYawPitch(YawPitch{ 120, -70 }, 70, 35, 45);
+	VALIDATE(clamped.yaw == 70 && clamped.pitch == -45);
+	clamped = ClampYawPitch(YawPitch{ -120, 50 }, 70, 35, 45);
+	VALIDATE(clamped.yaw == -70 && clamped.pitch == 35);
+	clamped = ClampYawPitch(YawPitch{ 10, 5 }, 70, 35, 45);
+	VALIDATE(clamped.yaw == 10 && clamped.pitch == 5);
+
+	printf("IK rotations, yaw and pitch: passed\n");
+}
+
+void ValidateLimbLengths(const IK::TwoBoneSolution& s, const Vec3& root, float upper, float lower)
+{
+	VALIDATE(NearlyEqual(Length(s.mid - root), upper, 1.0e-4f));
+	VALIDATE(NearlyEqual(Length(s.end - s.mid), lower, 1.0e-4f));
+	VALIDATE(isfinite(s.mid.x) && isfinite(s.mid.y) && isfinite(s.mid.z) && isfinite(s.end.x) && isfinite(s.end.y) && isfinite(s.end.z));
+}
+
+void TestTwoBoneSolver()
+{
+	using namespace IK;
+
+	// A straight leg hanging down from the hip, 0.5 m thigh and 0.45 m calf
+	Vec3 hip{ 0, 0, 1 }, knee{ 0, 0, 0.5f }, ankle{ 0, 0, 0.05f };
+	Vec3 pole{ 0, 1, 0.5f }; // In front of the knee
+
+	// In reach: the ankle is on the target, the lengths are kept, and the knee bends towards the pole (+Y)
+	Vec3 target{ 0.1f, 0.2f, 0.3f };
+	TwoBoneSolution s = SolveTwoBone(hip, knee, ankle, target, pole);
+	VALIDATE(s.isInReach);
+	VALIDATE(NearlyEqual3(s.end, target, 1.0e-4f));
+	ValidateLimbLengths(s, hip, 0.5f, 0.45f);
+
+	Vec3 along = Normalize(target - hip);
+	Vec3 kneeOut = (s.mid - hip) - along * Dot3(s.mid - hip, along);
+	Vec3 poleOut = (pole - hip) - along * Dot3(pole - hip, along);
+	VALIDATE(Dot3(kneeOut, poleOut) > 0);
+	VALIDATE(Length(kneeOut) > 0.05f);
+
+	// The pole on the other side bends the knee the other way
+	TwoBoneSolution back = SolveTwoBone(hip, knee, ankle, target, Vec3{ 0, -1, 0.5f });
+	Vec3 kneeBack = (back.mid - hip) - along * Dot3(back.mid - hip, along);
+	VALIDATE(Dot3(kneeBack, poleOut) < 0);
+	VALIDATE(NearlyEqual3(back.end, target, 1.0e-4f));
+
+	// Out of reach: the leg points at the target, a millimetre short of straight
+	Vec3 far{ 0, 2, -3 };
+	s = SolveTwoBone(hip, knee, ankle, far, pole);
+	VALIDATE(!s.isInReach);
+	ValidateLimbLengths(s, hip, 0.5f, 0.45f);
+	VALIDATE(AngleBetweenDegrees(s.end - hip, far - hip) < 0.01f);
+	VALIDATE(NearlyEqual(Length(s.end - hip), 0.95f - 0.001f, 1.0e-4f));
+
+	// Too near to fold to: the end is short of the target, the lengths are kept
+	Vec3 near{ 0, 0.01f, 0.99f };
+	s = SolveTwoBone(hip, knee, ankle, near, pole);
+	VALIDATE(!s.isInReach);
+	ValidateLimbLengths(s, hip, 0.5f, 0.45f);
+	VALIDATE(NearlyEqual(Length(s.end - hip), 0.05f + 0.001f, 1.0e-4f));
+
+	// The target at the root: finite, the lengths are kept
+	s = SolveTwoBone(hip, knee, ankle, hip, pole);
+	ValidateLimbLengths(s, hip, 0.5f, 0.45f);
+
+	// The pole on the line to the target: the knee keeps the side it bends to now
+	Vec3 bentKnee{ 0, 0.1f, 0.52f };
+	Vec3 bentAnkle = bentKnee + Normalize(Vec3{ 0, -0.1f, -0.47f }) * 0.45f;
+	Vec3 down{ 0, 0, 0.2f };
+	s = SolveTwoBone(hip, bentKnee, bentAnkle, down, Vec3{ 0, 0, -5 });
+	VALIDATE(s.isInReach);
+	VALIDATE(s.mid.y > 0.05f);
+	ValidateLimbLengths(s, hip, Length(bentKnee - hip), 0.45f);
+
+	// A straight limb with the pole on the line: an arbitrary bend, but a valid one
+	s = SolveTwoBone(hip, knee, ankle, down, Vec3{ 0, 0, -5 });
+	VALIDATE(s.isInReach);
+	VALIDATE(NearlyEqual3(s.end, down, 1.0e-4f));
+	ValidateLimbLengths(s, hip, 0.5f, 0.45f);
+
+	// Degenerate bones do not blow up
+	s = SolveTwoBone(hip, hip, ankle, target, pole);
+	VALIDATE(!s.isInReach);
+
+	printf("IK two bone solver: passed (reach, out of reach, folded, zero distance, pole side, lengths)\n");
+}
+
+void TestStepFloor()
+{
+	using namespace IK;
+
+	AutoFree<IStepFloorSupervisor> floor = CreateStepFloor();
+	FloorHit sample;
+	VALIDATE(floor->IsEmpty());
+	VALIDATE(!floor->TryGetFloor(Vec3{ 0, 0, 10 }, Metres{ 0 }, Metres{ 100 }, OUT sample));
+
+	floor->SetPlane(0, Vec3{ 0, 0, 1 });
+	floor->AddStep(0.0f, -1.0f, 1.0f, 1.0f, 0.2f);
+	floor->AddStep(0.5f, -1.0f, 0.2f, 1.0f, 0.4f); // corners in any order
+
+	VALIDATE(floor->TryGetFloor(Vec3{ -0.5f, 0, 1 }, Metres{ 0 }, Metres{ 100 }, OUT sample) && NearlyEqual(sample.height, 0, 1.0e-6f));
+	VALIDATE(!floor->TryGetFloor(Vec3{ -0.5f, 0, 1 }, Metres{ 0.1f }, Metres{ 0.5f }, OUT sample)); // the ground is 1 m down, beyond searchDown
+	VALIDATE(floor->TryGetFloor(Vec3{ 0.3f, 0, 0.1f }, Metres{ 0.1f }, Metres{ 0.5f }, OUT sample) && NearlyEqual(sample.height, 0.2f, 1.0e-6f)); // up 0.1 reaches the 0.2 step, not the 0.4 one
+	VALIDATE(floor->TryGetFloor(Vec3{ 0.1f, 0, 1 }, Metres{ 0 }, Metres{ 100 }, OUT sample) && NearlyEqual(sample.height, 0.2f, 1.0e-6f));
+	VALIDATE(floor->TryGetFloor(Vec3{ 0.3f, 0, 1 }, Metres{ 0 }, Metres{ 100 }, OUT sample) && NearlyEqual(sample.height, 0.4f, 1.0e-6f));
+	VALIDATE(floor->TryGetFloor(Vec3{ 0.3f, 0, 0.3f }, Metres{ 0 }, Metres{ 100 }, OUT sample) && NearlyEqual(sample.height, 0.2f, 1.0e-6f)); // the 0.4 step is above zTop
+
+	// A slope rising along +X by 0.1 per metre
+	floor->Clear();
+	floor->SetPlane(0, Vec3{ -0.1f, 0, 1 });
+	VALIDATE(floor->TryGetFloor(Vec3{ 2, 5, 10 }, Metres{ 0 }, Metres{ 100 }, OUT sample) && NearlyEqual(sample.height, 0.2f, 1.0e-5f));
+	VALIDATE(sample.normal.x < 0 && sample.normal.z > 0.99f);
+
+	bool threw = false;
+	try { floor->SetPlane(0, Vec3{ 1, 0, 0 }); }
+	catch (IException&) { threw = true; }
+	VALIDATE(threw);
+
+	threw = false;
+	try { floor->AddStep(0, 0, 0, 1, 0); }
+	catch (IException&) { threw = true; }
+	VALIDATE(threw);
+
+	printf("IK step floor: passed\n");
+}
+
+// A small biped with identity bind rotations, facing +Y: hips 1 m up, 0.5 m thighs, 0.45 m calves, ankles 5 cm up, a neck and head 0.6 m above the hips
+struct IKBiped
+{
+	Geometry::Bone bones[14];
+
+	IKBiped()
+	{
+		bones[0] = MakeBone(0, -1, "root", Vec3{ 0, 0, 0 });
+		bones[1] = MakeBone(1, 0, "pelvis", Vec3{ 0, 0, 1 });
+		bones[2] = MakeBone(2, 1, "thigh_l", Vec3{ 0.1f, 0, 0 });
+		bones[3] = MakeBone(3, 2, "calf_l", Vec3{ 0, 0, -0.5f });
+		bones[4] = MakeBone(4, 3, "foot_l", Vec3{ 0, 0, -0.45f });
+		bones[5] = MakeBone(5, 4, "ball_l", Vec3{ 0, 0.12f, -0.04f });
+		bones[6] = MakeBone(6, 1, "thigh_r", Vec3{ -0.1f, 0, 0 });
+		bones[7] = MakeBone(7, 6, "calf_r", Vec3{ 0, 0, -0.5f });
+		bones[8] = MakeBone(8, 7, "foot_r", Vec3{ 0, 0, -0.45f });
+		bones[9] = MakeBone(9, 8, "ball_r", Vec3{ 0, 0.12f, -0.04f });
+		bones[10] = MakeBone(10, 1, "spine_01", Vec3{ 0, 0, 0.3f });
+		bones[11] = MakeBone(11, 10, "neck_01", Vec3{ 0, 0, 0.2f });
+		bones[12] = MakeBone(12, 11, "neck_02", Vec3{ 0, 0, 0.05f });
+		bones[13] = MakeBone(13, 12, "head", Vec3{ 0, 0, 0.05f });
+	}
+
+	ArrayInternal<Geometry::Bone> Array() { return ArrayInternal<Geometry::Bone>{ bones, 14 }; }
+};
+
+Vec3 BonePosition(const Skinning::ISkeletonPose& pose, const Matrix4x4& model, int32 bone)
+{
+	return Apply(model, pose.GetBoneWorld(bone).GetPosition());
+}
+
+// The head's forward in world space. The biped's bind rotations are the identity, so a bone's forward is its +Y
+Vec3 BipedHeadForward(const Skinning::ISkeletonPose& pose, const Matrix4x4& model)
+{
+	return Rotate3(model * pose.GetBoneWorld(13), Vec3{ 0, 1, 0 });
+}
+
+void TestFootPlanting()
+{
+	using namespace IK;
+	using namespace Skinning;
+
+	IKBiped biped;
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(biped.Array());
+	AutoFree<IDollRig> rig = CreateDollRig(biped.Array());
+	VALIDATE(NearlyEqual3(rig->ModelForward(), Vec3{ 0, 1, 0 }, 1.0e-5f)); // from foot to ball
+
+	FootSettings fs;
+	fs.rate = 0; // instant, so one solve settles
+	fs.blendRate = 0;
+	rig->SetFootSettings(fs);
+	rig->EnableFootIK(true);
+
+	AutoFree<IStepFloorSupervisor> floor = CreateStepFloor();
+	floor->SetPlane(0, Vec3{ 0, 0, 1 });
+	floor->AddStep(0.0f, -1.0f, 1.0f, 1.0f, 0.15f); // under the left foot only, at x = 0.1
+
+	// Standing on the ground, the left foot steps up 15 cm, the pelvis stays
+	Matrix4x4 model = Matrix4x4::Identity();
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{ floor });
+	VALIDATE(NearlyEqual(BonePosition(*pose, model, 4).z, 0.2f, 2.0e-3f));
+	VALIDATE(NearlyEqual(BonePosition(*pose, model, 8).z, 0.05f, 2.0e-3f));
+	VALIDATE(NearlyEqual(BonePosition(*pose, model, 1).z, 1.0f, 1.0e-4f));
+	VALIDATE(NearlyEqual(rig->LastReport().pelvisOffset, 0, 1.0e-5f));
+
+	// Placed on the step (z = 0.15, turned to face -X, moved), the right foot is over the lower ground: the pelvis drops 15 cm and the right leg reaches down, the left knee bends forward
+	pose->ClearIKCorrections();
+	model = Matrix4x4::Translate(Vec3{ 3, 4, 0.15f }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ 90 });
+	Vec3 leftAnkleWorld = BonePosition(*pose, model, 4);
+	Vec3 rightAnkleWorld = BonePosition(*pose, model, 8);
+	floor->Clear();
+	floor->SetPlane(0, Vec3{ 0, 0, 1 });
+	// The model turns +X to +Y, so the left foot (model x = 0.1) is at world y = 4.1 and the right at y = 3.9
+	floor->AddStep(2.0f, 4.0f, 4.0f, 5.0f, 0.15f);
+
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{ floor });
+	Vec3 pelvisWorld = BonePosition(*pose, model, 1);
+	VALIDATE(NearlyEqual(pelvisWorld.z, 1.0f, 2.0e-3f)); // 1.15 - 0.15
+	VALIDATE(NearlyEqual(rig->LastReport().pelvisOffset, -0.15f, 1.0e-3f));
+	VALIDATE(NearlyEqual(BonePosition(*pose, model, 4).z, leftAnkleWorld.z, 2.0e-3f)); // stays on the step
+	VALIDATE(NearlyEqual(BonePosition(*pose, model, 8).z, rightAnkleWorld.z - 0.15f, 2.0e-3f)); // on the ground
+	VALIDATE(NearlyEqual(BonePosition(*pose, model, 4).x, leftAnkleWorld.x, 2.0e-3f) && NearlyEqual(BonePosition(*pose, model, 4).y, leftAnkleWorld.y, 2.0e-3f));
+
+	// Lengths are kept
+	Vec3 hipL = BonePosition(*pose, model, 2), kneeL = BonePosition(*pose, model, 3), ankleL = BonePosition(*pose, model, 4);
+	VALIDATE(NearlyEqual(Length(kneeL - hipL), 0.5f, 1.0e-4f) && NearlyEqual(Length(ankleL - kneeL), 0.45f, 1.0e-4f));
+
+	// The left knee bent forward, which is world -X for this model
+	Vec3 worldForward = Rotate3(model, Vec3{ 0, 1, 0 });
+	VALIDATE(Dot3(kneeL - (hipL + ankleL) * 0.5f, worldForward) > 0.05f);
+
+	// The feet keep the animated orientation on a flat floor
+	VALIDATE(AngleBetweenDegrees(Rotate3(pose->GetBoneWorld(4), Vec3{ 0, 1, 0 }), Vec3{ 0, 1, 0 }) < 0.01f);
+	VALIDATE(rig->LastReport().limbsOutOfReach == 0);
+
+	// A slope of 10 degrees tilts the feet to it
+	pose->ClearIKCorrections();
+	floor->Clear();
+	float slope = 10.0f * DEGREES_TO_RADIANS_QUOTIENT();
+	floor->SetPlane(0.15f, Vec3{ -sinf(slope), 0, cosf(slope) });
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{ floor });
+	Vec3 soleUp = Rotate3(model * pose->GetBoneWorld(4), Vec3{ 0, 0, 1 });
+	VALIDATE(AngleBetweenDegrees(soleUp, Vec3{ -sinf(slope), 0, cosf(slope) }) < 0.1f);
+
+	// The weight eases in: with a blend rate, the first solve moves only part of the way
+	fs.blendRate = 4;
+	rig->SetFootSettings(fs);
+	rig->EnableFootIK(false);
+	pose->ClearIKCorrections();
+	rig->Solve(*pose, model, 10.0f, DollSurroundings{ floor }); // eases out to 0
+	VALIDATE(rig->LastReport().footWeight == 0);
+	rig->EnableFootIK(true);
+	pose->ClearIKCorrections();
+	floor->Clear();
+	floor->SetPlane(0, Vec3{ 0, 0, 1 });
+	floor->AddStep(2.0f, 4.0f, 4.0f, 5.0f, 0.15f);
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{ floor });
+	float w = rig->LastReport().footWeight;
+	VALIDATE(NearlyEqual(w, 1.0f - expf(-4.0f / 60.0f), 1.0e-4f));
+	VALIDATE(NearlyEqual(rig->LastReport().pelvisOffset, -0.15f * w, 1.0e-4f));
+
+	printf("IK foot planting: passed (step up, pelvis drop %.3f m, slope tilt, easing)\n", 0.15f);
+}
+
+void TestLookAt()
+{
+	using namespace IK;
+	using namespace Skinning;
+
+	IKBiped biped;
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(biped.Array());
+	AutoFree<IDollRig> rig = CreateDollRig(biped.Array());
+
+	LookAtSettings ls;
+	ls.turnRate = 0;
+	ls.blendRate = 0;
+	rig->SetLookAtSettings(ls);
+
+	Matrix4x4 model = Matrix4x4::Translate(Vec3{ -2, 1, 0.5f }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ -30 });
+	Vec3 head = BonePosition(*pose, model, 13);
+	Vec3 worldForward = Rotate3(model, Vec3{ 0, 1, 0 });
+	Vec3 worldLeft = Rotate3(model, Vec3{ -1, 0, 0 });
+	Vec3 up{ 0, 0, 1 };
+
+	// Within the limits the head looks at the target
+	Vec3 target = head + worldForward * 2.0f + worldLeft * 1.0f + up * 0.5f;
+	rig->SetLookAt(target, 1.0f);
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
+	VALIDATE(AngleBetweenDegrees(BipedHeadForward(*pose, model), target - head) < 0.5f);
+	VALIDATE(rig->LastReport().lookWeight == 1.0f);
+
+	// The neck bones share the turn: each turns, and the head origin stays near the neck
+	Matrix4x4 neck1;
+	VALIDATE(pose->TryGetIKCorrection(11, OUT neck1) && !IsNearlyIdentity(neck1, 1.0e-3f));
+	Matrix4x4 neck2;
+	VALIDATE(pose->TryGetIKCorrection(12, OUT neck2) && !IsNearlyIdentity(neck2, 1.0e-3f));
+
+	// Behind to the left: the yaw is clamped to 70 degrees
+	pose->ClearIKCorrections();
+	target = head - worldForward * 2.0f + worldLeft * 1.0f;
+	rig->SetLookAt(target, 1.0f);
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
+	YawPitch yp = GetYawPitch(BipedHeadForward(*pose, model), worldForward);
+	VALIDATE(NearlyEqual(yp.yaw, 70.0f, 0.5f) && NearlyEqual(yp.pitch, 0, 0.5f));
+
+	// Far up to the right: yaw -45, pitch clamped to 35
+	pose->ClearIKCorrections();
+	target = head + worldForward * 1.0f - worldLeft * 1.0f + up * 5.0f;
+	rig->SetLookAt(target, 1.0f);
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
+	yp = GetYawPitch(BipedHeadForward(*pose, model), worldForward);
+	VALIDATE(NearlyEqual(yp.yaw, -45.0f, 0.5f) && NearlyEqual(yp.pitch, 35.0f, 0.5f));
+
+	// Down: clamped to -45
+	pose->ClearIKCorrections();
+	target = head + worldForward * 0.2f - up * 5.0f;
+	rig->SetLookAt(target, 1.0f);
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
+	yp = GetYawPitch(BipedHeadForward(*pose, model), worldForward);
+	VALIDATE(NearlyEqual(yp.yaw, 0, 0.5f) && NearlyEqual(yp.pitch, -45.0f, 0.5f));
+
+	// Half weight turns half way
+	pose->ClearIKCorrections();
+	target = head + worldForward * 1.0f + worldLeft * 1.0f; // yaw 45
+	rig->SetLookAt(target, 0.5f);
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
+	yp = GetYawPitch(BipedHeadForward(*pose, model), worldForward);
+	VALIDATE(NearlyEqual(yp.yaw, 22.5f, 0.5f));
+
+	// Smoothing: from settled at yaw 45, a jump to yaw -45 moves the fraction 1 - exp(-8/60) of the way in one frame of 1/60 s
+	ls.turnRate = 8;
+	rig->SetLookAtSettings(ls);
+	rig->SetLookAt(target, 1.0f);
+	pose->ClearIKCorrections();
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
+	target = head + worldForward * 1.0f - worldLeft * 1.0f; // yaw -45
+	rig->SetLookAt(target, 1.0f);
+	pose->ClearIKCorrections();
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
+	yp = GetYawPitch(BipedHeadForward(*pose, model), worldForward);
+	float expected = 45.0f - 90.0f * (1.0f - expf(-8.0f / 60.0f));
+	VALIDATE(NearlyEqual(yp.yaw, expected, 0.5f));
+
+	// ClearLookAt with an instant blend returns the head to the animation
+	rig->ClearLookAt();
+	pose->ClearIKCorrections();
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
+	VALIDATE(!rig->IsActive());
+	VALIDATE(!pose->HasIKCorrections());
+	VALIDATE(AngleBetweenDegrees(BipedHeadForward(*pose, model), worldForward) < 0.01f);
+
+	// Bad bone names and chains throw
+	bool threw = false;
+	try { rig->SetLookAtBones("neck_01 nose", ""); }
+	catch (IException&) { threw = true; }
+	VALIDATE(threw);
+
+	threw = false;
+	try { rig->SetLookAtBones("head neck_01", ""); }
+	catch (IException&) { threw = true; }
+	VALIDATE(threw);
+
+	threw = false;
+	try { rig->SetFootBones("thigh_l calf_r foot_l", "thigh_r calf_r foot_r", "pelvis"); }
+	catch (IException&) { threw = true; }
+	VALIDATE(threw);
+
+	threw = false;
+	try { rig->SetLimbTarget("thigh_l calf_l", Vec3{ 0,0,0 }, Vec3{ 0,1,0 }, 1); }
+	catch (IException&) { threw = true; }
+	VALIDATE(threw);
+
+	// A limb target: the right ankle reaches a world point
+	rig->SetLimbTarget("thigh_r calf_r foot_r", Apply(model, Vec3{ -0.1f, 0.4f, 0.4f }), Apply(model, Vec3{ -0.1f, 2, 0.5f }), 1.0f);
+	pose->ClearIKCorrections();
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
+	VALIDATE(NearlyEqual3(BonePosition(*pose, model, 8), Apply(model, Vec3{ -0.1f, 0.4f, 0.4f }), 1.0e-3f));
+	VALIDATE(rig->LastReport().limbsSolved == 1 && rig->LastReport().limbsOutOfReach == 0);
+
+	// A follower skeleton with the same bones, in another order, gets the same pose through CopyIKCorrections
+	Geometry::Bone followerBones[4] = { biped.bones[0], biped.bones[1], biped.bones[10], biped.bones[11] };
+	followerBones[2].parentBoneId = 1; followerBones[2].boneId = 2;
+	followerBones[3].parentBoneId = 2; followerBones[3].boneId = 3;
+	AutoFree<ISkeletonPose> follower = CreateSkeletonPose(ArrayInternal<Geometry::Bone>{ followerBones, 4 });
+	int32 map[4];
+	VALIDATE(MapBonesByName(biped.Array(), ArrayInternal<Geometry::Bone>{ followerBones, 4 }, map, 4) == 4);
+	VALIDATE(map[2] == 10 && map[3] == 11);
+
+	rig->ClearLimbTarget("thigh_r calf_r foot_r");
+	rig->SetLookAt(head + worldForward + worldLeft, 1.0f);
+	ls.turnRate = 0;
+	rig->SetLookAtSettings(ls);
+	pose->ClearIKCorrections();
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
+	CopyIKCorrections(*pose, *follower, ArrayInternal<int32>{ map, 4 });
+	VALIDATE(NearlyEqual3(Rotate3(follower->GetBoneWorld(3), Vec3{ 0, 1, 0 }), Rotate3(pose->GetBoneWorld(11), Vec3{ 0, 1, 0 }), 1.0e-5f));
+	VALIDATE(NearlyEqual3(follower->GetBoneWorld(3).GetPosition(), pose->GetBoneWorld(11).GetPosition(), 1.0e-5f));
+
+	printf("IK look-at: passed (aim, yaw and pitch clamps, weight, smoothing, clear, bad bones, limb target, follower)\n");
+}
+
+// Foot planting and look-at on MarySue: the defaults find her bones, she faces the way her feet point, and the Face and Hair follow the Body
+void TestIKOnDoll(const IDollModel& doll)
+{
+	using namespace IK;
+	using namespace Skinning;
+
+	const Geometry::ISubModel& body = doll.GetSubModel(0);
+	auto bones = body.GetBoneArray();
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(bones);
+	AutoFree<IDollRig> rig = CreateDollRig(bones);
+
+	Vec3 forward = rig->ModelForward();
+	printf("IK on %s: model forward (%.3f, %.3f, %.3f)\n", body.Name(), forward.x, forward.y, forward.z);
+
+	int32 head = body.GetBoneIndex("head");
+	int32 footL = body.GetBoneIndex("foot_l");
+	int32 footR = body.GetBoneIndex("foot_r");
+	int32 pelvis = body.GetBoneIndex("pelvis");
+	int32 calfL = body.GetBoneIndex("calf_l");
+	int32 thighL = body.GetBoneIndex("thigh_l");
+	VALIDATE(head > 0 && footL > 0 && footR > 0 && pelvis > 0 && calfL > 0 && thighL > 0);
+
+	Matrix4x4 model = Matrix4x4::Translate(Vec3{ 1, 4.2f, 0.2f }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ -90 });
+	Vec3 leftAnkle = BonePosition(*pose, model, footL);
+	Vec3 rightAnkle = BonePosition(*pose, model, footR);
+	Vec3 pelvisBefore = BonePosition(*pose, model, pelvis);
+
+	// She stands on a 20 cm step with her right foot over the ground beside it: the box runs from 30 cm beyond her left ankle to half way to her right ankle
+	AutoFree<IStepFloorSupervisor> floor = CreateStepFloor();
+	floor->SetPlane(0, Vec3{ 0, 0, 1 });
+	Vec3 between = (leftAnkle + rightAnkle) * 0.5f;
+	float x0 = leftAnkle.x - 0.3f, x1 = leftAnkle.x + 0.3f, y0 = leftAnkle.y - 0.3f, y1 = leftAnkle.y + 0.3f;
+	if (fabsf(rightAnkle.x - leftAnkle.x) > fabsf(rightAnkle.y - leftAnkle.y))
+	{
+		if (rightAnkle.x > leftAnkle.x) x1 = between.x; else x0 = between.x;
+	}
+	else
+	{
+		if (rightAnkle.y > leftAnkle.y) y1 = between.y; else y0 = between.y;
+	}
+	floor->AddStep(x0, y0, x1, y1, 0.2f);
+
+	FootSettings fs;
+	fs.rate = 0;
+	fs.blendRate = 0;
+	rig->SetFootSettings(fs);
+	rig->EnableFootIK(true);
+
+	LookAtSettings ls;
+	ls.turnRate = 0;
+	ls.blendRate = 0;
+	rig->SetLookAtSettings(ls);
+
+	Vec3 headBefore = BonePosition(*pose, model, head);
+	Vec3 worldForward = Rotate3(model, forward);
+	Vec3 target = headBefore + worldForward * 2.0f + Vec3{ 0, 0, 0.3f } + Cross(Vec3{ 0, 0, 1 }, worldForward) * 0.8f;
+	rig->SetLookAt(target, 1.0f);
+
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{ floor });
+	const RigReport& r = rig->LastReport();
+
+	Vec3 pelvisAfter = BonePosition(*pose, model, pelvis);
+	printf("IK on %s: pelvis dropped %.4f m, left ankle %.4f -> %.4f, right ankle %.4f -> %.4f, %d limbs, %d out of reach\n", body.Name(), pelvisBefore.z - pelvisAfter.z,
+		leftAnkle.z, BonePosition(*pose, model, footL).z, rightAnkle.z, BonePosition(*pose, model, footR).z, r.limbsSolved, r.limbsOutOfReach);
+
+	VALIDATE(NearlyEqual(pelvisBefore.z - pelvisAfter.z, 0.2f, 3.0e-3f));
+	VALIDATE(NearlyEqual(BonePosition(*pose, model, footL).z, leftAnkle.z, 3.0e-3f));
+	VALIDATE(NearlyEqual(BonePosition(*pose, model, footR).z, rightAnkle.z - 0.2f, 3.0e-3f));
+	VALIDATE(r.limbsSolved == 2 && r.limbsOutOfReach == 0);
+
+	// Bone lengths of the left leg are kept
+	float thighLength = Length(pose->BindOrigin(calfL) - pose->BindOrigin(thighL));
+	VALIDATE(NearlyEqual(Length(BonePosition(*pose, model, calfL) - BonePosition(*pose, model, thighL)), thighLength, 1.0e-3f));
+
+	// The head looks at the target: its forward, the model forward carried by the head's rotation from the bind pose, points at it
+	Matrix4x4 headWorld = model * pose->GetBoneWorld(head);
+	Vec3 lookDir = Rotate3(model, r.lookDirection);
+	Vec3 headNow = headWorld.GetPosition();
+	float error = AngleBetweenDegrees(lookDir, target - headNow);
+	printf("IK on %s: head look error %.3f degrees\n", body.Name(), error);
+	VALIDATE(error < 1.0f);
+
+	// The Face follows: its head bone matches the Body's
+	const Geometry::ISubModel& face = doll.GetSubModel(1);
+	AutoFree<ISkeletonPose> facePose = CreateSkeletonPose(face.GetBoneArray());
+	std::vector<int32> map(face.GetBoneArray().nElements);
+	int32 shared = MapBonesByName(bones, face.GetBoneArray(), map.data(), (int32)map.size());
+	CopyIKCorrections(*pose, *facePose, ArrayInternal<int32>{ map.data(), map.size() });
+	int32 faceHead = face.GetBoneIndex("head");
+	VALIDATE(faceHead > 0);
+	float headGap = Length(Apply(model, facePose->GetBoneWorld(faceHead).GetPosition()) - headNow);
+	float axisGap = AngleBetweenDegrees(Rotate3(facePose->GetBoneWorld(faceHead), Vec3{ 1, 0, 0 }), Rotate3(pose->GetBoneWorld(head), Vec3{ 1, 0, 0 }));
+	printf("IK on %s: %d bones shared with %s, follower head gap %.5f m, %.4f degrees\n", face.Name(), shared, body.Name(), headGap, axisGap);
+	VALIDATE(headGap < 1.0e-3f && axisGap < 0.1f);
+
+	// The Face's own rig aims the eyes
+	AutoFree<IDollRig> faceRig = CreateDollRig(face.GetBoneArray());
+	faceRig->SetModelForward(forward);
+	faceRig->SetLookAtBones("", "facial_l_eye facial_r_eye");
+	faceRig->SetLookAtSettings(ls);
+	faceRig->SetLookAt(target, 1.0f);
+	faceRig->Solve(*facePose, model, 1.0f / 60.0f, DollSurroundings{});
+	float eyeError = AngleBetweenDegrees(Rotate3(model, faceRig->LastReport().lookDirection), target - Apply(model, facePose->GetBoneWorld(face.GetBoneIndex("facial_l_eye")).GetPosition()));
+	printf("IK on %s: left eye look error %.3f degrees\n", face.Name(), eyeError);
+	VALIDATE(eyeError < 1.0f);
+}
+
+void TestIK()
+{
+	TestIKRotations();
+	TestTwoBoneSolver();
+	TestStepFloor();
+	TestFootPlanting();
+	TestLookAt();
+}
+
 int main(int argc, char* argv[])
 {
 	UNUSED(argc);
@@ -5038,6 +5604,7 @@ int main(int argc, char* argv[])
 	{
 		// The tests of crossfading are first. They need no doll
 		TestCrossfade();
+		TestIK();
 
 		AutoFree<IDollLoaderSupervisor> loader = CreateDollLoader();
 		AutoFree<IO::IOSSupervisor> ios = IO::GetIOS();
@@ -5047,6 +5614,7 @@ int main(int argc, char* argv[])
 		VALIDATE(doll.Id().value > 0);
 		TestSectionTexturing(doll);
 		TestFilteredDolls(doll, *loader);
+		TestIKOnDoll(doll);
 		TestUnrealToRococoConversion(doll);
 		TestSkinning(doll);
 		TestAnimation(doll);

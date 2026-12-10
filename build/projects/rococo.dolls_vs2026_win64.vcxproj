@@ -244,6 +244,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.cache.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.filter.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.ik.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.portfolio.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.sampling.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.skinning.cpp" />
