@@ -146,6 +146,94 @@ namespace Rococo::Dolls::IK
 		return RotationAboutAxis(axis, atan2f(s, c));
 	}
 
+	namespace
+	{
+		// The unit quaternion of a rotation matrix of the IK, with s >= 0. The IK's matrices rotate column vectors, as FromQuatAndThenTranspose makes them, so GetRotationQuat is given the transpose
+		[[nodiscard]] Quat QuatOf(cr_m4x4 rotation)
+		{
+			Quat q;
+			Matrix4x4::GetRotationQuat(TransposeMatrix(rotation), OUT q);
+			Quat unit;
+			if (!TryNormalize(q, OUT unit))
+			{
+				return Quat();
+			}
+			return unit.s < 0 ? Quat(unit.v * -1.0f, -unit.s) : unit;
+		}
+
+		// The matrix with the columns x, y and z
+		[[nodiscard]] Matrix4x4 FromColumns(cr_vec3 x, cr_vec3 y, cr_vec3 z)
+		{
+			Matrix4x4 m;
+			m.row0 = Vec4{ x.x, y.x, z.x, 0 };
+			m.row1 = Vec4{ x.y, y.y, z.y, 0 };
+			m.row2 = Vec4{ x.z, y.z, z.z, 0 };
+			m.row3 = Vec4{ 0, 0, 0, 1 };
+			return m;
+		}
+	}
+
+	float RotationAngle(cr_m4x4 rotation, OUT Vec3& axis)
+	{
+		Quat q = QuatOf(rotation);
+		float sinHalf = Length(q.v);
+		if (!(sinHalf > 1.0e-7f) || !TryUnit(q.v, OUT axis))
+		{
+			axis = Vec3{ 0, 0, 1 };
+			return 0;
+		}
+		return 2.0f * atan2f(sinHalf, q.s);
+	}
+
+	Matrix4x4 ClampRotation(cr_m4x4 rotation, float maxRadians)
+	{
+		Vec3 axis;
+		float angle = RotationAngle(rotation, OUT axis);
+		float limit = fabsf(maxRadians);
+		if (!(angle > limit) || !isfinite(limit))
+		{
+			return rotation;
+		}
+		return RotationAboutAxis(axis, limit);
+	}
+
+	float TwistAbout(cr_m4x4 rotation, cr_vec3 axis)
+	{
+		Vec3 n;
+		if (!TryUnit(axis, OUT n))
+		{
+			return 0;
+		}
+
+		// The twist is the quaternion (n (q.v . n), q.s), normalized. s >= 0, so the angle is in [-pi, pi]
+		Quat q = QuatOf(rotation);
+		float along = Dot(q.v, n);
+		if (fabsf(along) < 1.0e-7f && fabsf(q.s) < 1.0e-7f)
+		{
+			return 0; // a half turn about a perpendicular axis has no twist
+		}
+		return 2.0f * atan2f(along, q.s);
+	}
+
+	bool TryMakeFrame(cr_vec3 x, cr_vec3 side, OUT Matrix4x4& frame)
+	{
+		Vec3 ux, uside;
+		if (!TryUnit(x, OUT ux) || !TryUnit(side, OUT uside))
+		{
+			return false;
+		}
+
+		Vec3 perpendicular = uside - ux * Dot(uside, ux);
+		Vec3 uy;
+		if (!(Length(perpendicular) > 0.0087f) || !TryUnit(perpendicular, OUT uy)) // sin(0.5 degrees)
+		{
+			return false;
+		}
+
+		frame = FromColumns(ux, uy, Cross(ux, uy));
+		return true;
+	}
+
 	TwoBoneSolution SolveTwoBone(cr_vec3 root, cr_vec3 mid, cr_vec3 end, cr_vec3 target, cr_vec3 pole)
 	{
 		float upperLength = Length(mid - root);
@@ -363,9 +451,54 @@ namespace Rococo::Dolls::IK
 			float goalWeight = 0;
 			float weight = 0;
 			bool isInUse = false;
+
+			// The end orientation of SetLimbEndOrientation
+			Vec3 worldFingers{ 0, 0, 1 };
+			Vec3 worldPalm{ 0, 1, 0 };
+			float endGoalWeight = 0;
+			float endWeight = 0;
+			Matrix4x4 endFrameLocal;     // The columns are the fingers, palm and their cross product of the end bone, in its own space
+			Matrix4x4 bindRelation;      // The rotation of the end relative to the middle bone at the bind pose, the neutral wrist
+			Vec3 endOffset{ 0, 0, 0 };   // The point of the end bone put on the target, in its own space
+
+			[[nodiscard]] bool IsIdle() const
+			{
+				return weight == 0 && goalWeight == 0 && endWeight == 0 && endGoalWeight == 0;
+			}
 		};
 
-		enum { MAX_LIMBS = 4 };
+		enum { MAX_LIMBS = 4, MAX_GRIPS = 4, MAX_FINGERS = 5, MAX_FINGER_JOINTS = 4 };
+
+		struct Finger
+		{
+			BoneIndex joints[MAX_FINGER_JOINTS];
+			Vec3 axisLocal[MAX_FINGER_JOINTS]; // The bend axis of each joint, in the joint's own space, so a positive turn about it curls the finger
+			int32 jointCount = 0;
+		};
+
+		struct Grip
+		{
+			Finger fingers[MAX_FINGERS];
+			int32 fingerCount = 0;
+			float curl = 0;
+			float goalWeight = 0;
+			float weight = 0;
+			bool isInUse = false;
+
+			[[nodiscard]] bool HasSameBones(const Grip& other) const
+			{
+				if (fingerCount != other.fingerCount) return false;
+				for (int32 i = 0; i < fingerCount; i++)
+				{
+					if (fingers[i].jointCount != other.fingers[i].jointCount) return false;
+					for (int32 j = 0; j < fingers[i].jointCount; j++)
+					{
+						if (fingers[i].joints[j] != other.fingers[i].joints[j]) return false;
+					}
+				}
+				return true;
+			}
+		};
 
 		struct DollRig final : IDollRig
 		{
@@ -402,6 +535,9 @@ namespace Rococo::Dolls::IK
 			bool hasFootHistory = false;
 
 			Limb limbs[MAX_LIMBS];
+			Grip grips[MAX_GRIPS];
+			HandSettings handSettings;
+			std::vector<int32> subtreeSize; // The number of descendants of each bone
 
 			RigReport report{};
 
@@ -422,6 +558,7 @@ namespace Rococo::Dolls::IK
 				world.resize(n);
 				dirty.assign(n, 0);
 				touched.assign(n, 0);
+				subtreeSize.assign(n, 0);
 
 				for (size_t i = 0; i < n; i++)
 				{
@@ -444,6 +581,14 @@ namespace Rococo::Dolls::IK
 					Matrix4x4::FromQuatAndThenTranspose(unitRotation, OUT rotation);
 					Matrix4x4 local = Matrix4x4::Translate(b.transform.translation) * rotation * Matrix4x4::Scale(b.transform.scale.x, b.transform.scale.y, b.transform.scale.z);
 					bindWorld[i] = b.parentBoneId >= 0 ? bindWorld[b.parentBoneId] * local : local;
+				}
+
+				for (size_t i = n; i-- > 1; )
+				{
+					if (parents[i] >= 0)
+					{
+						subtreeSize[parents[i]] += subtreeSize[i] + 1;
+					}
 				}
 
 				// Defaults, of the bones the skeleton has
@@ -707,26 +852,335 @@ namespace Rococo::Dolls::IK
 					Throw(0, "IDollRig.SetLimbTarget: the target and pole have to be finite");
 				}
 
-				Limb* slot = nullptr;
+				Limb& slot = LimbSlot("IDollRig.SetLimbTarget", chainBones, chain);
+				slot.worldTarget = worldTarget;
+				slot.worldPole = worldPole;
+				slot.goalWeight = Clamp01(weight);
+			}
+
+			// The slot of the chain, or a new one, with its weights at 0. Throws if there is no room
+			[[nodiscard]] Limb& LimbSlot(cstr functionName, cstr chainBones, const BoneChain2& chain)
+			{
 				for (auto& limb : limbs)
 				{
 					if (limb.isInUse && limb.chain == chain)
 					{
-						slot = &limb;
+						return limb;
+					}
+				}
+
+				for (auto& limb : limbs)
+				{
+					if (!limb.isInUse)
+					{
+						limb = Limb{};
+						limb.isInUse = true;
+						limb.chain = chain;
+						limb.endFrameLocal = ComputeEndFrame(chain);
+						limb.bindRelation = TransposeMatrix(RotationPart(bindWorld[chain.mid.value])) * RotationPart(bindWorld[chain.end.value]);
+						return limb;
+					}
+				}
+
+				Throw(0, "%s: there is no room for '%s'. A rig has at most %d limbs. Clear one with ClearLimbTarget", functionName, chainBones, (int)MAX_LIMBS);
+			}
+
+			// The bones directly under the bone
+			void GetChildren(BoneIndex bone, std::vector<BoneIndex>& children) const
+			{
+				children.clear();
+				for (int32 i = bone.value + 1; i < (int32)parents.size(); i++)
+				{
+					if (parents[i] == bone.value)
+					{
+						children.push_back(BoneIndex(i));
+					}
+				}
+			}
+
+			// The child with the most descendants, so a finger chain goes on down the finger rather than into a helper bone such as a bulge corrective. Invalid if there are no children
+			[[nodiscard]] BoneIndex MainChild(BoneIndex bone) const
+			{
+				BoneIndex best = BoneIndex::Invalid();
+				for (int32 i = bone.value + 1; i < (int32)parents.size(); i++)
+				{
+					if (parents[i] == bone.value && (!best || subtreeSize[i] > subtreeSize[best.value]))
+					{
+						best = BoneIndex(i);
+					}
+				}
+				return best;
+			}
+
+			// The sum of Cross(b - a, c - b) over consecutive bind positions a, b, c of the bones, the bend axis of a chain weighted by its bone lengths. False if the chain is straight to within about two degrees, or has fewer than three bones
+			[[nodiscard]] bool TryGetBindBendAxis(const BoneIndex* chain, int32 count, OUT Vec3& unitAxis) const
+			{
+				Vec3 sum{ 0, 0, 0 };
+				float scale = 0;
+				for (int32 i = 0; i + 2 < count; i++)
+				{
+					Vec3 s1 = BindOrigin(chain[i + 1]) - BindOrigin(chain[i]);
+					Vec3 s2 = BindOrigin(chain[i + 2]) - BindOrigin(chain[i + 1]);
+					sum += Cross(s1, s2);
+					scale += Length(s1) * Length(s2);
+				}
+
+				if (!(scale > 0) || !(Length(sum) > 0.035f * scale)) // sin(2 degrees)
+				{
+					return false;
+				}
+
+				return TryUnit(sum, OUT unitAxis);
+			}
+
+			// The fingers, palm and their cross product of the end bone of the chain, as the columns of a rotation in the end bone's space. See SetLimbEndOrientation in rococo.dolls.ik.h
+			[[nodiscard]] Matrix4x4 ComputeEndFrame(const BoneChain2& chain) const
+			{
+				BoneIndex end = chain.end;
+				Vec3 origin = BindOrigin(end);
+
+				// The fingers point to the mean of the descendants, else along the middle bone
+				Vec3 sum{ 0, 0, 0 };
+				int32 count = 0;
+				for (int32 i = end.value + 1; i < (int32)parents.size(); i++)
+				{
+					if (IsDescendant(BoneIndex(i), end))
+					{
+						sum += BindOrigin(BoneIndex(i));
+						count++;
+					}
+				}
+
+				Vec3 fingers;
+				if (count == 0 || !TryUnit(sum * (1.0f / (float)count) - origin, OUT fingers))
+				{
+					if (!TryUnit(origin - BindOrigin(chain.mid), OUT fingers))
+					{
+						fingers = modelForward;
+					}
+				}
+
+				// The palm faces the way the finger chains bend: each chain goes from the end down the main child of each bone. Chains that bend another way from the rest, such as a thumb, are left out
+				std::vector<BoneIndex> children;
+				GetChildren(end, children);
+				std::vector<Vec3> axes;
+				for (BoneIndex child : children)
+				{
+					// The chain starts at the child, as the step from the end to a finger root is the splay of the finger, not its bend
+					BoneIndex chainBones[16];
+					int32 n = 0;
+					for (BoneIndex b = child; b && n < 16; b = MainChild(b))
+					{
+						chainBones[n++] = b;
+					}
+
+					Vec3 axis;
+					if (TryGetBindBendAxis(chainBones, n, OUT axis))
+					{
+						axes.push_back(axis);
+					}
+				}
+
+				Vec3 meanAxis{ 0, 0, 0 };
+				for (auto& a : axes) meanAxis += a;
+
+				Vec3 unitMean;
+				Vec3 palm;
+				bool hasPalm = false;
+				if (TryUnit(meanAxis, OUT unitMean))
+				{
+					Vec3 agreed{ 0, 0, 0 };
+					for (auto& a : axes)
+					{
+						if (Dot(a, unitMean) > 0.5f) agreed += a; // within 60 degrees
+					}
+
+					Vec3 bendAxis;
+					hasPalm = (TryUnit(agreed, OUT bendAxis) || TryUnit(meanAxis, OUT bendAxis)) && TryUnit(Cross(bendAxis, fingers), OUT palm);
+				}
+
+				Matrix4x4 frame;
+				if (!(hasPalm && TryMakeFrame(fingers, palm, OUT frame)) && !TryMakeFrame(fingers, modelForward, OUT frame) && !TryMakeFrame(fingers, MODEL_UP * -1.0f, OUT frame))
+				{
+					frame = Matrix4x4::Identity();
+				}
+
+				return TransposeMatrix(RotationPart(bindWorld[end.value])) * frame;
+			}
+
+			void SetLimbEndOrientation(cstr chainBones, cr_vec3 worldFingers, cr_vec3 worldPalm, float weight) override
+			{
+				BoneChain2 chain = ParseChain2("IDollRig.SetLimbEndOrientation", chainBones);
+
+				Matrix4x4 frame;
+				if (!TryMakeFrame(worldFingers, worldPalm, OUT frame))
+				{
+					Throw(0, "IDollRig.SetLimbEndOrientation: the fingers (%g, %g, %g) and palm (%g, %g, %g) have to be finite, non zero and not parallel", worldFingers.x, worldFingers.y, worldFingers.z, worldPalm.x, worldPalm.y, worldPalm.z);
+				}
+
+				if (!isfinite(weight))
+				{
+					Throw(0, "IDollRig.SetLimbEndOrientation: the weight was not finite");
+				}
+
+				Limb& slot = LimbSlot("IDollRig.SetLimbEndOrientation", chainBones, chain);
+				slot.worldFingers = worldFingers;
+				slot.worldPalm = worldPalm;
+				slot.endGoalWeight = Clamp01(weight);
+			}
+
+			void SetLimbEndOffset(cstr chainBones, cr_vec3 localOffset) override
+			{
+				BoneChain2 chain = ParseChain2("IDollRig.SetLimbEndOffset", chainBones);
+				if (!isfinite(localOffset.x) || !isfinite(localOffset.y) || !isfinite(localOffset.z) || Length(localOffset) > 1.0f)
+				{
+					Throw(0, "IDollRig.SetLimbEndOffset: the offset (%g, %g, %g) has to be finite and at most a metre long", localOffset.x, localOffset.y, localOffset.z);
+				}
+
+				Limb& slot = LimbSlot("IDollRig.SetLimbEndOffset", chainBones, chain);
+				slot.endOffset = localOffset;
+			}
+
+			// Parses "a b c; d e f" into fingers, with their bend axes. Throws on bad input
+			void ParseGrip(cstr functionName, cstr fingerChains, OUT Grip& grip) const
+			{
+				grip = Grip{};
+				if (fingerChains == nullptr || *fingerChains == 0)
+				{
+					Throw(0, "%s: no fingers were given", functionName);
+				}
+
+				std::vector<BoneIndex> bones;
+				char segment[512];
+				cstr p = fingerChains;
+				while (*p)
+				{
+					size_t len = 0;
+					while (p[len] && p[len] != ';') len++;
+					if (len >= sizeof(segment))
+					{
+						Throw(0, "%s: a finger in '%s' was too long", functionName, fingerChains);
+					}
+
+					memcpy(segment, p, len);
+					segment[len] = 0;
+					p += len;
+					if (*p == ';') p++;
+
+					ParseBones(functionName, segment, bones);
+					if (bones.empty())
+					{
+						continue; // blank between semicolons
+					}
+
+					if (grip.fingerCount == MAX_FINGERS)
+					{
+						Throw(0, "%s: '%s' has more than %d fingers", functionName, fingerChains, (int)MAX_FINGERS);
+					}
+
+					if (bones.size() > MAX_FINGER_JOINTS)
+					{
+						Throw(0, "%s: the finger '%s' has more than %d bones", functionName, segment, (int)MAX_FINGER_JOINTS);
+					}
+
+					Finger& f = grip.fingers[grip.fingerCount++];
+					f.jointCount = (int32)bones.size();
+					for (int32 i = 0; i < f.jointCount; i++)
+					{
+						if (i > 0 && !IsDescendant(bones[i], bones[i - 1]))
+						{
+							Throw(0, "%s: in the finger '%s' each bone has to be a descendant of the one before it", functionName, segment);
+						}
+						f.joints[i] = bones[i];
+					}
+				}
+
+				if (grip.fingerCount == 0)
+				{
+					Throw(0, "%s: no fingers were given in '%s'", functionName, fingerChains);
+				}
+
+				// The bend axis of each finger, from the bone before its root, through its joints, to the main child of its last joint
+				Vec3 axes[MAX_FINGERS];
+				bool isBent[MAX_FINGERS];
+				Vec3 sum{ 0, 0, 0 };
+				for (int32 i = 0; i < grip.fingerCount; i++)
+				{
+					const Finger& f = grip.fingers[i];
+					BoneIndex chain[MAX_FINGER_JOINTS + 2];
+					int32 n = 0;
+					int32 parent = parents[f.joints[0].value];
+					if (parent >= 0) chain[n++] = BoneIndex(parent);
+					for (int32 j = 0; j < f.jointCount; j++) chain[n++] = f.joints[j];
+					BoneIndex tip = MainChild(f.joints[f.jointCount - 1]);
+					if (tip) chain[n++] = tip;
+
+					isBent[i] = TryGetBindBendAxis(chain, n, OUT axes[i]);
+					if (isBent[i]) sum += axes[i];
+				}
+
+				Vec3 mean;
+				if (!TryUnit(sum, OUT mean))
+				{
+					Throw(0, "%s: every finger of '%s' is straight at the bind pose, so the way they bend is not known", functionName, fingerChains);
+				}
+
+				for (int32 i = 0; i < grip.fingerCount; i++)
+				{
+					Finger& f = grip.fingers[i];
+					Vec3 axis = axes[i];
+					if (!isBent[i])
+					{
+						// The mean axis, made perpendicular to the finger
+						Vec3 along;
+						BoneIndex next = f.jointCount > 1 ? f.joints[1] : MainChild(f.joints[0]);
+						bool isPerpendicular = next && TryUnit(BindOrigin(next) - BindOrigin(f.joints[0]), OUT along) && TryUnit(mean - along * Dot(mean, along), OUT axis);
+						if (!isPerpendicular)
+						{
+							axis = mean;
+						}
+					}
+
+					for (int32 j = 0; j < f.jointCount; j++)
+					{
+						Vec3 local = TransformedDirection(TransposeMatrix(RotationPart(bindWorld[f.joints[j].value])), axis);
+						if (!TryUnit(local, OUT f.axisLocal[j]))
+						{
+							f.axisLocal[j] = Vec3{ 1, 0, 0 };
+						}
+					}
+				}
+			}
+
+			void SetGrip(cstr fingerChains, float curl, float weight) override
+			{
+				if (!isfinite(curl) || !isfinite(weight))
+				{
+					Throw(0, "IDollRig.SetGrip: the curl and weight have to be finite");
+				}
+
+				Grip parsed;
+				ParseGrip("IDollRig.SetGrip", fingerChains, OUT parsed);
+
+				Grip* slot = nullptr;
+				for (auto& g : grips)
+				{
+					if (g.isInUse && g.HasSameBones(parsed))
+					{
+						slot = &g;
 						break;
 					}
 				}
 
 				if (!slot)
 				{
-					for (auto& limb : limbs)
+					for (auto& g : grips)
 					{
-						if (!limb.isInUse)
+						if (!g.isInUse)
 						{
-							slot = &limb;
+							slot = &g;
+							*slot = parsed;
 							slot->isInUse = true;
-							slot->chain = chain;
-							slot->weight = 0;
 							break;
 						}
 					}
@@ -734,12 +1188,34 @@ namespace Rococo::Dolls::IK
 
 				if (!slot)
 				{
-					Throw(0, "IDollRig.SetLimbTarget: there is no room for '%s'. A rig has at most %d limbs. Clear one with ClearLimbTarget", chainBones, (int) MAX_LIMBS);
+					Throw(0, "IDollRig.SetGrip: there is no room for '%s'. A rig has at most %d grips. Clear one with ClearGrip", fingerChains, (int)MAX_GRIPS);
 				}
 
-				slot->worldTarget = worldTarget;
-				slot->worldPole = worldPole;
+				slot->curl = Clamp01(curl);
 				slot->goalWeight = Clamp01(weight);
+			}
+
+			void ClearGrip(cstr fingerChains) override
+			{
+				Grip parsed;
+				ParseGrip("IDollRig.ClearGrip", fingerChains, OUT parsed);
+				for (auto& g : grips)
+				{
+					if (g.isInUse && g.HasSameBones(parsed))
+					{
+						g.goalWeight = 0;
+					}
+				}
+			}
+
+			void SetHandSettings(const HandSettings& settings) override
+			{
+				handSettings = settings;
+			}
+
+			const HandSettings& GetHandSettings() const override
+			{
+				return handSettings;
 			}
 
 			void ClearLimbTarget(cstr chainBones) override
@@ -750,6 +1226,7 @@ namespace Rococo::Dolls::IK
 					if (limb.isInUse && limb.chain == chain)
 					{
 						limb.goalWeight = 0;
+						limb.endGoalWeight = 0;
 					}
 				}
 			}
@@ -776,7 +1253,11 @@ namespace Rococo::Dolls::IK
 				if (isFootEnabled || footWeight > 0) return true;
 				for (auto& limb : limbs)
 				{
-					if (limb.isInUse && (limb.goalWeight > 0 || limb.weight > 0)) return true;
+					if (limb.isInUse && !limb.IsIdle()) return true;
+				}
+				for (auto& g : grips)
+				{
+					if (g.isInUse && (g.goalWeight > 0 || g.weight > 0)) return true;
 				}
 				return false;
 			}
@@ -980,19 +1461,152 @@ namespace Rococo::Dolls::IK
 			{
 				for (auto& limb : limbs)
 				{
-					if (!limb.isInUse || !(limb.weight > 0))
+					if (!limb.isInUse)
 					{
 						continue;
 					}
 
-					Vec3 end = Position(limb.chain.end);
-					Vec3 target = TransformedPosition(inverseModel, limb.worldTarget);
-					Vec3 pole = TransformedPosition(inverseModel, limb.worldPole);
-					Vec3 blendedTarget = Lerp(end, target, limb.weight);
+					if (limb.weight > 0)
+					{
+						SolveLimbPosition(limb, inverseModel);
+					}
+					else if (limb.endWeight > 0)
+					{
+						SolveEndOrientation(limb, inverseModel);
+					}
+				}
+			}
 
-					bool inReach = SolveChain(limb.chain, blendedTarget, pole);
-					report.limbsSolved++;
-					if (!inReach) report.limbsOutOfReach++;
+			// The model space point of the end that goes on the target: the end bone's origin plus its offset turned by the rotation
+			[[nodiscard]] Vec3 EndEffector(const Limb& limb, cr_m4x4 endRotation) const
+			{
+				return Position(limb.chain.end) + TransformedDirection(endRotation, limb.endOffset);
+			}
+
+			// Puts the end effector of the limb (the end bone's origin plus its offset) on the target, then turns the end to its orientation, if it has one.
+			// With no offset this is a single two bone solve. With an offset the wrist target is the target less the offset turned by the rotation the end will have, which the solve changes, so:
+			// without an end orientation the end rides the forearm, and up to eight passes converge on it, stopping within a tenth of a millimetre; with one, the wrist is placed again for the solved orientation, which is then put back, so the point lands on the target and the hand keeps its turn
+			void SolveLimbPosition(const Limb& limb, cr_m4x4 inverseModel)
+			{
+				BoneIndex end = limb.chain.end;
+				Vec3 target = TransformedPosition(inverseModel, limb.worldTarget);
+				Vec3 pole = TransformedPosition(inverseModel, limb.worldPole);
+				bool hasOffset = Length(limb.endOffset) > 1.0e-6f;
+
+				// The weight blends the effector from where the animation put it to the target
+				Vec3 blendedTarget = Lerp(EndEffector(limb, RotationPart(world[end.value])), target, limb.weight);
+
+				bool inReach = true;
+				int32 passes = (hasOffset && limb.endWeight <= 0) ? 8 : 1;
+				for (int32 i = 0; i < passes; i++)
+				{
+					Matrix4x4 rotation = RotationPart(world[end.value]);
+					inReach = SolveChain(limb.chain, blendedTarget - TransformedDirection(rotation, limb.endOffset), pole);
+					if (Length(EndEffector(limb, RotationPart(world[end.value])) - blendedTarget) < 1.0e-4f)
+					{
+						break; // within a tenth of a millimetre
+					}
+				}
+
+				if (limb.endWeight > 0)
+				{
+					SolveEndOrientation(limb, inverseModel);
+
+					if (hasOffset)
+					{
+						Matrix4x4 solved = RotationPart(world[end.value]);
+						inReach = SolveChain(limb.chain, blendedTarget - TransformedDirection(solved, limb.endOffset), pole);
+						RotateBone(end, solved * TransposeMatrix(RotationPart(world[end.value])));
+					}
+				}
+
+				report.limbsSolved++;
+				if (!inReach) report.limbsOutOfReach++;
+			}
+
+			// Turns the end of the limb to its target orientation, after its position is solved. The roll about the middle bone goes to the middle bone, and the rest is clamped to the wrist cone
+			void SolveEndOrientation(const Limb& limb, cr_m4x4 inverseModel)
+			{
+				Matrix4x4 targetFrame;
+				if (!TryMakeFrame(TransformedDirection(inverseModel, limb.worldFingers), TransformedDirection(inverseModel, limb.worldPalm), OUT targetFrame))
+				{
+					return;
+				}
+
+				const HandSettings& hs = handSettings;
+				float w = limb.endWeight;
+				BoneIndex mid = limb.chain.mid, end = limb.chain.end;
+				bool isClamped = false;
+
+				// The rotation of the end that puts its finger and palm frame on the target frame
+				Matrix4x4 desired = targetFrame * TransposeMatrix(limb.endFrameLocal);
+
+				// The roll about the middle bone, relative to the neutral wrist, twists the middle bone. Its end stays where it is, as it is on the axis
+				Vec3 axis;
+				if (TryUnit(Position(end) - Position(mid), OUT axis))
+				{
+					Matrix4x4 neutral = RotationPart(world[mid.value]) * limb.bindRelation;
+					float twist = TwistAbout(desired * TransposeMatrix(neutral), axis);
+					float maxTwist = Radians(Degrees{ fabsf(hs.maxForearmTwist) });
+					if (fabsf(twist) > maxTwist + 1.0e-4f)
+					{
+						isClamped = true;
+					}
+					twist = ClampRange(twist, -maxTwist, maxTwist) * w;
+					if (fabsf(twist) > 1.0e-6f)
+					{
+						RotateBone(mid, RotationAboutAxis(axis, twist));
+					}
+				}
+
+				// What is left is clamped to the wrist cone about the neutral wrist
+				Matrix4x4 neutral = RotationPart(world[mid.value]) * limb.bindRelation;
+				Matrix4x4 deviation = desired * TransposeMatrix(neutral);
+				Vec3 swingAxis;
+				float swing = RotationAngle(deviation, OUT swingAxis);
+				float maxSwing = Radians(Degrees{ fabsf(hs.maxWristSwing) });
+				if (swing > maxSwing + 1.0e-4f)
+				{
+					isClamped = true;
+					deviation = RotationAboutAxis(swingAxis, maxSwing);
+				}
+
+				// The end turns from where it is by the weight of the way to the goal
+				Matrix4x4 goal = deviation * neutral;
+				Vec3 turnAxis;
+				float turn = RotationAngle(goal * TransposeMatrix(RotationPart(world[end.value])), OUT turnAxis);
+				if (turn * w > 1.0e-6f)
+				{
+					RotateBone(end, RotationAboutAxis(turnAxis, turn * w));
+				}
+
+				report.endsOriented++;
+				if (isClamped) report.endsClamped++;
+			}
+
+			// Curls the fingers of the grips about their bend axes, root joint first, so each joint carries the ones beyond it
+			void SolveGrips()
+			{
+				for (auto& g : grips)
+				{
+					if (!g.isInUse || !(g.weight > 0) || !(g.curl > 0))
+					{
+						continue;
+					}
+
+					for (int32 i = 0; i < g.fingerCount; i++)
+					{
+						const Finger& f = g.fingers[i];
+						for (int32 j = 0; j < f.jointCount; j++)
+						{
+							float angle = Radians(Degrees{ handSettings.maxCurl[j] }) * g.curl * g.weight;
+							if (angle != 0)
+							{
+								RotateBone(f.joints[j], RotationAboutAxis(TransformedDirection(world[f.joints[j].value], f.axisLocal[j]), angle));
+							}
+						}
+						report.fingersCurled++;
+					}
 				}
 			}
 
@@ -1113,9 +1727,21 @@ namespace Rococo::Dolls::IK
 					if (limb.isInUse)
 					{
 						limb.weight = EaseTowards(limb.weight, limb.goalWeight, lookSettings.blendRate, dt);
-						if (limb.weight == 0 && limb.goalWeight == 0)
+						limb.endWeight = EaseTowards(limb.endWeight, limb.endGoalWeight, lookSettings.blendRate, dt);
+						if (limb.IsIdle())
 						{
 							limb.isInUse = false;
+						}
+					}
+				}
+				for (auto& g : grips)
+				{
+					if (g.isInUse)
+					{
+						g.weight = EaseTowards(g.weight, g.goalWeight, lookSettings.blendRate, dt);
+						if (g.weight == 0 && g.goalWeight == 0)
+						{
+							g.isInUse = false;
 						}
 					}
 				}
@@ -1144,9 +1770,10 @@ namespace Rococo::Dolls::IK
 
 				Matrix4x4 inverseModel = InvertMatrix(model);
 
-				// Feet first, as the pelvis carries the rest of the body. Then the hands, then the head, which looks from where the body ended up
+				// Feet first, as the pelvis carries the rest of the body. Then the limbs, each placed and then its end turned, then the fingers, which curl in the space of the hand that carries them, then the head, which looks from where the body ended up
 				SolveFeet(model, inverseModel, dt, surroundings.floor);
 				SolveLimbs(inverseModel);
+				SolveGrips();
 				SolveLookAt(inverseModel, dt);
 
 				for (int32 i = 0; i < n; i++)

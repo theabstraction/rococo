@@ -532,6 +532,52 @@ namespace Rococo::Dolls
 				WithRig("ClearLimbTarget", entityId, [&](IK::IDollRig& rig) { rig.ClearLimbTarget(chainBones); });
 			}
 
+			void SetLimbEndOrientation(ROID entityId, const fstring& chainBones, const Vec3& fingers, const Vec3& palm, float weight) override
+			{
+				WithRig("SetLimbEndOrientation", entityId, [&](IK::IDollRig& rig) { rig.SetLimbEndOrientation(chainBones, fingers, palm, weight); });
+			}
+
+			void SetLimbEndOffset(ROID entityId, const fstring& chainBones, const Vec3& localOffset) override
+			{
+				WithRig("SetLimbEndOffset", entityId, [&](IK::IDollRig& rig) { rig.SetLimbEndOffset(chainBones, localOffset); });
+			}
+
+			void SetWristLimits(ROID entityId, float maxSwingDegrees, float maxTwistDegrees) override
+			{
+				WithRig("SetWristLimits", entityId, [=](IK::IDollRig& rig)
+					{
+						IK::HandSettings settings = rig.GetHandSettings();
+						settings.maxWristSwing = ValidAngle("SetWristLimits", maxSwingDegrees, 180.0f);
+						settings.maxForearmTwist = ValidAngle("SetWristLimits", maxTwistDegrees, 180.0f);
+						rig.SetHandSettings(settings);
+					}
+				);
+			}
+
+			void SetGrip(ROID entityId, const fstring& fingers, float curl, float weight) override
+			{
+				WithRig("SetGrip", entityId, [&](IK::IDollRig& rig) { rig.SetGrip(fingers, curl, weight); });
+			}
+
+			void ClearGrip(ROID entityId, const fstring& fingers) override
+			{
+				WithRig("ClearGrip", entityId, [&](IK::IDollRig& rig) { rig.ClearGrip(fingers); });
+			}
+
+			void SetGripLimits(ROID entityId, float joint1Degrees, float joint2Degrees, float joint3Degrees, float joint4Degrees) override
+			{
+				WithRig("SetGripLimits", entityId, [=](IK::IDollRig& rig)
+					{
+						IK::HandSettings settings = rig.GetHandSettings();
+						settings.maxCurl[0] = ValidAngle("SetGripLimits", joint1Degrees, 180.0f);
+						settings.maxCurl[1] = ValidAngle("SetGripLimits", joint2Degrees, 180.0f);
+						settings.maxCurl[2] = ValidAngle("SetGripLimits", joint3Degrees, 180.0f);
+						settings.maxCurl[3] = ValidAngle("SetGripLimits", joint4Degrees, 180.0f);
+						rig.SetHandSettings(settings);
+					}
+				);
+			}
+
 			void SetIKForward(ROID entityId, const Vec3& modelForward) override
 			{
 				WithRig("SetIKForward", entityId, [&](IK::IDollRig& rig) { rig.SetModelForward(modelForward); });

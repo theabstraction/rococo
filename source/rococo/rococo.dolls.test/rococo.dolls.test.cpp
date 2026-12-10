@@ -5478,6 +5478,431 @@ void TestLookAt()
 }
 
 // Foot planting and look-at on MarySue: the defaults find her bones, she faces the way her feet point, and the Face and Hair follow the Body
+// The rotation of a rigid matrix, without its translation
+Matrix4x4 RotationOnly(const Matrix4x4& m)
+{
+	Matrix4x4 r = m;
+	r.SetPosition(Vec3{ 0, 0, 0 });
+	r.row3 = Vec4{ 0, 0, 0, 1 };
+	return r;
+}
+
+// The angle between two rotations, degrees
+float RotationErrorDegrees(const Matrix4x4& a, const Matrix4x4& b)
+{
+	Vec3 axis;
+	return Degrees(Radians{ IK::RotationAngle(RotationOnly(a) * TransposeMatrix(RotationOnly(b)), OUT axis) });
+}
+
+Matrix4x4 AboutAxisDegrees(Vec3 axis, float degrees)
+{
+	return IK::RotationAboutAxis(axis, Radians(Degrees{ degrees }));
+}
+
+void TestHandRotations()
+{
+	using namespace IK;
+
+	// RotationAngle inverts RotationAboutAxis
+	Vec3 axis;
+	Vec3 n = Normalize(Vec3{ 1, -2, 0.5f });
+	float angle = RotationAngle(RotationAboutAxis(n, 1.2f), OUT axis);
+	VALIDATE(NearlyEqual(angle, 1.2f, 1.0e-4f) && NearlyEqual3(axis, n, 1.0e-4f));
+	angle = RotationAngle(RotationAboutAxis(n, -0.7f), OUT axis);
+	VALIDATE(NearlyEqual(angle, 0.7f, 1.0e-4f) && NearlyEqual3(axis, n * -1.0f, 1.0e-4f));
+	VALIDATE(RotationAngle(Matrix4x4::Identity(), OUT axis) == 0);
+
+	// ClampRotation cuts the angle and keeps the axis
+	VALIDATE(RotationErrorDegrees(ClampRotation(AboutAxisDegrees(n, 100), Radians(Degrees{ 70 })), AboutAxisDegrees(n, 70)) < 0.01f);
+	VALIDATE(RotationErrorDegrees(ClampRotation(AboutAxisDegrees(n, 50), Radians(Degrees{ 70 })), AboutAxisDegrees(n, 50)) < 0.01f);
+
+	// TwistAbout finds the twist of swing * twist
+	Vec3 z{ 0, 0, 1 };
+	Matrix4x4 swingTwist = AboutAxisDegrees(Vec3{ 1, 0, 0 }, 35) * AboutAxisDegrees(z, 50);
+	VALIDATE(NearlyEqual(Degrees(Radians{ TwistAbout(swingTwist, z) }), 50.0f, 0.01f));
+	VALIDATE(NearlyEqual(Degrees(Radians{ TwistAbout(swingTwist, z * -1.0f) }), -50.0f, 0.01f));
+	VALIDATE(NearlyEqual(TwistAbout(AboutAxisDegrees(Vec3{ 0, 1, 0 }, 80), z), 0, 1.0e-5f));
+
+	// TryMakeFrame builds a right handed frame and refuses parallel or bad vectors
+	Matrix4x4 frame;
+	VALIDATE(TryMakeFrame(Vec3{ 2, 0, 0 }, Vec3{ 1, 3, 0 }, OUT frame));
+	VALIDATE(RotationErrorDegrees(frame, Matrix4x4::Identity()) < 0.01f);
+	VALIDATE(!TryMakeFrame(Vec3{ 1, 0, 0 }, Vec3{ -2, 0, 0 }, OUT frame));
+	VALIDATE(!TryMakeFrame(Vec3{ 0, 0, 0 }, Vec3{ 0, 1, 0 }, OUT frame));
+	VALIDATE(!TryMakeFrame(Vec3{ 1, 0, NAN }, Vec3{ 0, 1, 0 }, OUT frame));
+
+	printf("IK hand rotations: passed (angle, clamp, twist, frame)\n");
+}
+
+// An arm hanging from a shoulder 1.5 m up, with identity bind rotations, so the doll faces +Y: a hand with index and middle fingers bent towards +Y about +X, a straight pinky, and a thumb that bends another way
+struct IKArm
+{
+	enum { BONE_COUNT = 20 };
+	Geometry::Bone bones[BONE_COUNT];
+
+	IKArm()
+	{
+		bones[0] = MakeBone(0, -1, "root", Vec3{ 0, 0, 0 });
+		bones[1] = MakeBone(1, 0, "upperarm_r", Vec3{ 0, 0, 1.5f });
+		bones[2] = MakeBone(2, 1, "lowerarm_r", Vec3{ 0, 0, -0.3f });
+		bones[3] = MakeBone(3, 2, "hand_r", Vec3{ 0, 0, -0.25f });
+		bones[4] = MakeBone(4, 3, "index_metacarpal_r", Vec3{ 0.02f, 0, -0.03f });
+		bones[5] = MakeBone(5, 4, "index_01_r", Vec3{ 0, 0, -0.06f });
+		bones[6] = MakeBone(6, 5, "index_02_r", Vec3{ 0, 0.01f, -0.04f });
+		bones[7] = MakeBone(7, 6, "index_03_r", Vec3{ 0, 0.015f, -0.025f });
+		bones[8] = MakeBone(8, 7, "index_tip_r", Vec3{ 0, 0.015f, -0.02f });
+		bones[9] = MakeBone(9, 3, "middle_metacarpal_r", Vec3{ 0, 0, -0.03f });
+		bones[10] = MakeBone(10, 9, "middle_01_r", Vec3{ 0, 0, -0.06f });
+		bones[11] = MakeBone(11, 10, "middle_02_r", Vec3{ 0, 0.01f, -0.04f });
+		bones[12] = MakeBone(12, 11, "middle_03_r", Vec3{ 0, 0.015f, -0.025f });
+		bones[13] = MakeBone(13, 3, "thumb_01_r", Vec3{ 0.03f, 0.01f, -0.01f });
+		bones[14] = MakeBone(14, 13, "thumb_02_r", Vec3{ 0.02f, 0, -0.02f });
+		bones[15] = MakeBone(15, 14, "thumb_03_r", Vec3{ 0.01f, 0, -0.02f });
+		bones[16] = MakeBone(16, 3, "pinky_metacarpal_r", Vec3{ -0.02f, 0, -0.03f });
+		bones[17] = MakeBone(17, 16, "pinky_01_r", Vec3{ 0, 0, -0.05f });
+		bones[18] = MakeBone(18, 17, "pinky_02_r", Vec3{ 0, 0, -0.03f });
+		bones[19] = MakeBone(19, 18, "pinky_03_r", Vec3{ 0, 0, -0.02f });
+	}
+
+	ArrayInternal<Geometry::Bone> Array() { return ArrayInternal<Geometry::Bone>{ bones, BONE_COUNT }; }
+};
+
+// The rotation of bone k relative to its parent, as posed, in model space
+Matrix4x4 RelativeRotation(const Skinning::ISkeletonPose& pose, int32 parent, int32 k)
+{
+	return TransposeMatrix(RotationOnly(pose.GetBoneWorld(parent))) * RotationOnly(pose.GetBoneWorld(k));
+}
+
+void TestHandOrientation()
+{
+	using namespace IK;
+	using namespace Skinning;
+
+	IKArm arm;
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(arm.Array());
+	AutoFree<IDollRig> rig = CreateDollRig(arm.Array());
+
+	LookAtSettings ls;
+	ls.blendRate = 0; // limb and hand weights ease at the look-at blend rate, so they are instant
+	rig->SetLookAtSettings(ls);
+
+	Matrix4x4 model = Matrix4x4::Translate(Vec3{ 2, -1, 0.5f }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ 30 });
+	cstr chain = "upperarm_r lowerarm_r hand_r";
+	const int32 HAND = 3, FOREARM = 2;
+
+	// The hand's own frame at the bind pose: the fingers point to the mean of its descendants, and the palm faces the way the index and middle fingers bend, about +X, so it faces +Y. The thumb bends another way and the pinky is straight, so neither counts
+	Vec3 handOrigin = pose->BindOrigin(HAND);
+	Vec3 sum{ 0, 0, 0 };
+	for (int32 i = 4; i < IKArm::BONE_COUNT; i++) sum += pose->BindOrigin(i);
+	Vec3 fingersBind = Normalize(sum * (1.0f / (IKArm::BONE_COUNT - 4)) - handOrigin);
+	Vec3 palmBind = Normalize(Cross(Vec3{ 1, 0, 0 }, fingersBind));
+	VALIDATE(palmBind.y > 0.9f);
+
+	Vec3 handWorldBefore = BonePosition(*pose, model, HAND);
+
+	// Turns the bind frame of the hand by q, in model space, and asks for that in world space
+	auto setTarget = [&](const Matrix4x4& q, float weight)
+	{
+		rig->SetLimbEndOrientation(chain, Rotate3(model, Rotate3(q, fingersBind)), Rotate3(model, Rotate3(q, palmBind)), weight);
+		pose->ClearIKCorrections();
+		rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
+	};
+
+	// Within the cone, with no roll about the forearm: the hand reaches the orientation exactly, and stays where it was. The forearm does not move
+	Matrix4x4 q = AboutAxisDegrees(Vec3{ 1, 0, 0 }, 40);
+	setTarget(q, 1.0f);
+	VALIDATE(RotationErrorDegrees(pose->GetBoneWorld(HAND), q) < 0.05f);
+	VALIDATE(RotationErrorDegrees(pose->GetBoneWorld(FOREARM), Matrix4x4::Identity()) < 0.05f);
+	VALIDATE(NearlyEqual3(BonePosition(*pose, model, HAND), handWorldBefore, 1.0e-5f));
+	VALIDATE(rig->LastReport().endsOriented == 1 && rig->LastReport().endsClamped == 0 && rig->LastReport().limbsSolved == 0);
+
+	// Half weight turns half way
+	setTarget(q, 0.5f);
+	VALIDATE(RotationErrorDegrees(pose->GetBoneWorld(HAND), AboutAxisDegrees(Vec3{ 1, 0, 0 }, 20)) < 0.05f);
+
+	// Beyond the cone the swing is clamped to the wrist limit about the same axis, and the hand stays put
+	setTarget(AboutAxisDegrees(Vec3{ 1, 0, 0 }, 100), 1.0f);
+	VALIDATE(RotationErrorDegrees(pose->GetBoneWorld(HAND), AboutAxisDegrees(Vec3{ 1, 0, 0 }, 70)) < 0.05f);
+	VALIDATE(NearlyEqual3(BonePosition(*pose, model, HAND), handWorldBefore, 1.0e-5f));
+	VALIDATE(rig->LastReport().endsClamped == 1);
+
+	// A narrower cone from the settings
+	HandSettings hs = rig->GetHandSettings();
+	hs.maxWristSwing = 30;
+	rig->SetHandSettings(hs);
+	setTarget(AboutAxisDegrees(Vec3{ 1, 0, 0 }, 40), 1.0f);
+	VALIDATE(RotationErrorDegrees(pose->GetBoneWorld(HAND), AboutAxisDegrees(Vec3{ 1, 0, 0 }, 30)) < 0.05f);
+	hs.maxWristSwing = 70;
+	rig->SetHandSettings(hs);
+
+	// A roll about the forearm goes to the forearm, and the wrist stays neutral
+	Vec3 z{ 0, 0, 1 };
+	setTarget(AboutAxisDegrees(z, 60), 1.0f);
+	VALIDATE(RotationErrorDegrees(pose->GetBoneWorld(HAND), AboutAxisDegrees(z, 60)) < 0.05f);
+	VALIDATE(RotationErrorDegrees(pose->GetBoneWorld(FOREARM), AboutAxisDegrees(z, 60)) < 0.05f);
+	VALIDATE(RotationErrorDegrees(RelativeRotation(*pose, FOREARM, HAND), Matrix4x4::Identity()) < 0.05f);
+	VALIDATE(NearlyEqual3(BonePosition(*pose, model, HAND), handWorldBefore, 1.0e-5f));
+	VALIDATE(rig->LastReport().endsClamped == 0);
+
+	// A roll beyond the forearm limit: the forearm twists 90 degrees and the wrist takes the other 30, within its cone, so the hand still gets there
+	setTarget(AboutAxisDegrees(z, 120), 1.0f);
+	VALIDATE(RotationErrorDegrees(pose->GetBoneWorld(FOREARM), AboutAxisDegrees(z, 90)) < 0.05f);
+	VALIDATE(RotationErrorDegrees(pose->GetBoneWorld(HAND), AboutAxisDegrees(z, 120)) < 0.05f);
+	VALIDATE(rig->LastReport().endsClamped == 1);
+
+	// With a limb target: the hand reaches the point, then turns
+	Vec3 point = handOrigin + Vec3{ 0, 0.1f, 0.1f };
+	rig->SetLimbTarget(chain, Apply(model, point), Apply(model, Vec3{ 0, 1, 1.2f }), 1.0f);
+	setTarget(q, 1.0f);
+	const RigReport& r = rig->LastReport();
+	VALIDATE(r.limbsSolved == 1 && r.limbsOutOfReach == 0 && r.endsOriented == 1);
+	VALIDATE(NearlyEqual3(BonePosition(*pose, model, HAND), Apply(model, point), 1.0e-3f));
+	float limbError = RotationErrorDegrees(pose->GetBoneWorld(HAND), q);
+	printf("IK hand orientation with a limb target: %.4f degrees from the target, %d clamped\n", limbError, r.endsClamped);
+	VALIDATE(r.endsClamped == 1 || limbError < 0.05f);
+
+	// An end offset puts that point of the hand, near the palm centre, on the target instead of the wrist. Alone, the hand rides the forearm
+	Vec3 palmCentre{ 0.0f, 0.02f, -0.06f };
+	rig->SetLimbEndOrientation(chain, Vec3{ 1, 0, 0 }, Vec3{ 0, 1, 0 }, 0);
+	rig->SetLimbEndOffset(chain, palmCentre);
+	pose->ClearIKCorrections();
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{}); // eases the orientation out at once
+	pose->ClearIKCorrections();
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
+	auto effector = [&]() { return Apply(model, pose->GetBoneWorld(HAND).GetPosition() + Rotate3(pose->GetBoneWorld(HAND), palmCentre)); };
+	float offsetError = Length(effector() - Apply(model, point));
+	printf("IK hand end offset, no orientation: effector %.6f m from the target, %d ends turned\n", offsetError, rig->LastReport().endsOriented);
+	VALIDATE(rig->LastReport().endsOriented == 0 && rig->LastReport().limbsOutOfReach == 0);
+	VALIDATE(offsetError < 1.0e-3f);
+	VALIDATE(Length(BonePosition(*pose, model, HAND) - Apply(model, point)) > 0.05f); // the wrist is not on the target
+
+	// With an orientation: the point lands on the target and the hand has the orientation
+	Matrix4x4 q20 = AboutAxisDegrees(Vec3{ 1, 0, 0 }, 20);
+	setTarget(q20, 1.0f);
+	offsetError = Length(effector() - Apply(model, point));
+	float offsetTurnError = RotationErrorDegrees(pose->GetBoneWorld(HAND), q20);
+	printf("IK hand end offset with orientation: effector %.6f m from the target, %.4f degrees from the orientation, %d clamped\n", offsetError, offsetTurnError, rig->LastReport().endsClamped);
+	VALIDATE(rig->LastReport().endsClamped == 0);
+	VALIDATE(offsetError < 1.0e-3f && offsetTurnError < 0.05f);
+
+	// Back to zero offset: the wrist goes on the target again
+	rig->SetLimbEndOffset(chain, Vec3{ 0, 0, 0 });
+	setTarget(q, 1.0f);
+	VALIDATE(NearlyEqual3(BonePosition(*pose, model, HAND), Apply(model, point), 1.0e-3f));
+
+	// ClearLimbTarget clears the orientation too, and the arm returns to the animation
+	rig->ClearLimbTarget(chain);
+	pose->ClearIKCorrections();
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
+	VALIDATE(!rig->IsActive());
+	VALIDATE(!pose->HasIKCorrections());
+
+	// Bad input throws
+	bool threw = false;
+	try { rig->SetLimbEndOrientation(chain, Vec3{ 1, 0, 0 }, Vec3{ 2, 0, 0 }, 1); }
+	catch (IException&) { threw = true; }
+	VALIDATE(threw);
+
+	threw = false;
+	try { rig->SetLimbEndOrientation(chain, Vec3{ 1, 0, 0 }, Vec3{ 0, NAN, 0 }, 1); }
+	catch (IException&) { threw = true; }
+	VALIDATE(threw);
+
+	threw = false;
+	try { rig->SetLimbEndOrientation("upperarm_r hand_r lowerarm_r", Vec3{ 1, 0, 0 }, Vec3{ 0, 1, 0 }, 1); }
+	catch (IException&) { threw = true; }
+	VALIDATE(threw);
+
+	threw = false;
+	try { rig->SetLimbEndOffset(chain, Vec3{ 0, NAN, 0 }); }
+	catch (IException&) { threw = true; }
+	VALIDATE(threw);
+
+	threw = false;
+	try { rig->SetLimbEndOffset(chain, Vec3{ 0, 2, 0 }); }
+	catch (IException&) { threw = true; }
+	VALIDATE(threw);
+
+	printf("IK hand orientation: passed (in cone, weight, cone clamp, settings, forearm roll, roll clamp, with limb target, end offset, clear, bad input)\n");
+}
+
+void TestGrip()
+{
+	using namespace IK;
+	using namespace Skinning;
+
+	IKArm arm;
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(arm.Array());
+	AutoFree<IDollRig> rig = CreateDollRig(arm.Array());
+
+	LookAtSettings ls;
+	ls.blendRate = 0;
+	rig->SetLookAtSettings(ls);
+
+	Matrix4x4 model = Matrix4x4::Translate(Vec3{ -3, 1, 0 }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ -75 });
+	auto solve = [&]()
+	{
+		pose->ClearIKCorrections();
+		rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
+	};
+
+	// The pinky is straight at the bind pose, so it bends about the mean axis of the others, +X, as the index does
+	cstr fingers = "index_01_r index_02_r index_03_r; pinky_01_r, pinky_02_r, pinky_03_r";
+
+	// No curl is the animation
+	rig->SetGrip(fingers, 0, 1.0f);
+	solve();
+	VALIDATE(rig->IsActive());
+	VALIDATE(!pose->HasIKCorrections());
+	VALIDATE(rig->LastReport().fingersCurled == 0);
+
+	// Full curl bends each joint by its limit about +X: 80, 100 and 70 degrees by default
+	Vec3 x{ 1, 0, 0 };
+	rig->SetGrip(fingers, 1.0f, 1.0f);
+	solve();
+	VALIDATE(rig->LastReport().fingersCurled == 2);
+	const int32 index[4] = { 4, 5, 6, 7 }, pinky[4] = { 16, 17, 18, 19 };
+	const float limits[3] = { 80, 100, 70 };
+	for (int32 j = 0; j < 3; j++)
+	{
+		float indexError = RotationErrorDegrees(RelativeRotation(*pose, index[j], index[j + 1]), AboutAxisDegrees(x, limits[j]));
+		float pinkyError = RotationErrorDegrees(RelativeRotation(*pose, pinky[j], pinky[j + 1]), AboutAxisDegrees(x, limits[j]));
+		VALIDATE(indexError < 0.05f && pinkyError < 0.05f);
+	}
+
+	// The first bone of the finger swings towards the palm, +Y, and the bones keep their lengths. The middle finger and the hand are untouched
+	Vec3 firstBone = pose->GetBoneWorld(6).GetPosition() - pose->GetBoneWorld(5).GetPosition();
+	VALIDATE(firstBone.y > 0.035f); // 0.01 at the bind pose
+	VALIDATE(NearlyEqual(Length(pose->GetBoneWorld(6).GetPosition() - pose->GetBoneWorld(5).GetPosition()), Length(pose->BindOrigin(6) - pose->BindOrigin(5)), 1.0e-5f));
+	VALIDATE(RotationErrorDegrees(pose->GetBoneWorld(11), Matrix4x4::Identity()) < 0.01f);
+	VALIDATE(RotationErrorDegrees(pose->GetBoneWorld(3), Matrix4x4::Identity()) < 0.01f);
+
+	// Half curl at half weight is a quarter of the limits
+	rig->SetGrip(fingers, 0.5f, 0.5f);
+	solve();
+	VALIDATE(RotationErrorDegrees(RelativeRotation(*pose, 5, 6), AboutAxisDegrees(x, 25)) < 0.05f);
+
+	// The limits come from the settings
+	HandSettings hs = rig->GetHandSettings();
+	hs.maxCurl[1] = 45;
+	rig->SetHandSettings(hs);
+	rig->SetGrip(fingers, 1.0f, 1.0f);
+	solve();
+	VALIDATE(RotationErrorDegrees(RelativeRotation(*pose, 5, 6), AboutAxisDegrees(x, 45)) < 0.05f);
+
+	// The same chains, spaced another way, are the same grip
+	rig->ClearGrip("index_01_r,index_02_r,index_03_r;pinky_01_r pinky_02_r pinky_03_r");
+	solve();
+	VALIDATE(!rig->IsActive());
+	VALIDATE(!pose->HasIKCorrections());
+
+	// Bad grips throw
+	auto throws = [&](cstr chains, float curl)
+	{
+		try { rig->SetGrip(chains, curl, 1.0f); }
+		catch (IException&) { return true; }
+		return false;
+	};
+
+	VALIDATE(throws("pinky_01_r pinky_02_r pinky_03_r", 1)); // straight, so the bend is not known
+	VALIDATE(throws("index_metacarpal_r index_01_r index_02_r index_03_r index_tip_r", 1)); // five bones
+	VALIDATE(throws("index_02_r index_01_r", 1)); // not parent to child
+	VALIDATE(throws("index_01_r index_nail_r", 1)); // no such bone
+	VALIDATE(throws(" ; ", 1)); // no fingers
+	VALIDATE(throws("index_01_r", NAN));
+
+	printf("IK grip: passed (zero curl, full curl axes and angles, palm side, lengths, weight, settings, clear, bad grips)\n");
+}
+
+// The hand of MarySue: the frame the rig finds for her right hand, an orientation, and a grip of her right fingers
+void TestHandsOnDoll(const Geometry::ISubModel& body)
+{
+	using namespace IK;
+	using namespace Skinning;
+
+	auto bones = body.GetBoneArray();
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(bones);
+	AutoFree<IDollRig> rig = CreateDollRig(bones);
+
+	LookAtSettings ls;
+	ls.blendRate = 0;
+	rig->SetLookAtSettings(ls);
+
+	int32 hand = body.GetBoneIndex("hand_r");
+	int32 lowerarm = body.GetBoneIndex("lowerarm_r");
+	VALIDATE(hand > 0 && lowerarm > 0);
+
+	Matrix4x4 model = Matrix4x4::Identity();
+	Vec3 handBefore = pose->GetBoneWorld(hand).GetPosition();
+
+	// Near the frame she has at the bind pose, from the bones by hand: fingers to the mean of the bones under hand_r, palm the way index to pinky bend
+	Vec3 expectedFingers = Normalize(Vec3{ 0.624f, -0.323f, -0.712f });
+	Vec3 expectedPalm = Normalize(Vec3{ -0.056f, 0.89f, -0.453f });
+	cstr chain = "upperarm_r lowerarm_r hand_r";
+	rig->SetLimbEndOrientation(chain, expectedFingers, expectedPalm, 1.0f);
+	pose->ClearIKCorrections();
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
+
+	// The rig's own fingers and palm at the bind pose are the targets carried back by the turn it made
+	Matrix4x4 handNow = RotationOnly(pose->GetBoneWorld(hand));
+	// The bind rotation of the hand is that of a fresh pose
+	AutoFree<ISkeletonPose> bindPose = CreateSkeletonPose(bones);
+	Matrix4x4 bindHand = RotationOnly(bindPose->GetBoneWorld(hand));
+	Matrix4x4 bindToNow = handNow * TransposeMatrix(bindHand);
+	Vec3 rigFingers = Rotate3(TransposeMatrix(bindToNow), expectedFingers);
+	Vec3 rigPalm = Rotate3(TransposeMatrix(bindToNow), expectedPalm);
+	const RigReport& r = rig->LastReport();
+	float turnDegrees = RotationErrorDegrees(handNow, bindHand);
+	printf("IK hands on %s: hand_r at (%.3f %.3f %.3f), the rig's fingers (%.3f %.3f %.3f) and palm (%.3f %.3f %.3f), turned %.2f degrees, %d clamped\n", body.Name(),
+		handBefore.x, handBefore.y, handBefore.z, rigFingers.x, rigFingers.y, rigFingers.z, rigPalm.x, rigPalm.y, rigPalm.z, turnDegrees, r.endsClamped);
+	VALIDATE(r.endsOriented == 1 && r.endsClamped == 0);
+	VALIDATE(turnDegrees < 10.0f);
+	VALIDATE(NearlyEqual3(pose->GetBoneWorld(hand).GetPosition(), handBefore, 1.0e-4f));
+
+	// Gripping a vertical pole in front of her: fingers wrap horizontally across her front, palm forward (+X). The forearm takes the roll
+	rig->SetLimbEndOrientation(chain, Vec3{ 0, 1, 0 }, Vec3{ 1, 0, 0 }, 1.0f);
+	rig->SetGrip("index_01_r index_02_r index_03_r; middle_01_r middle_02_r middle_03_r; ring_01_r ring_02_r ring_03_r; pinky_01_r pinky_02_r pinky_03_r", 0.8f, 1.0f);
+	rig->SetGrip("thumb_01_r thumb_02_r thumb_03_r", 0.5f, 1.0f);
+	pose->ClearIKCorrections();
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
+	printf("IK hands on %s: pole grip, %d ends turned, %d clamped, %d fingers curled, hand moved %.6f m\n", body.Name(), r.endsOriented, r.endsClamped, r.fingersCurled,
+		Length(pose->GetBoneWorld(hand).GetPosition() - handBefore));
+	VALIDATE(r.endsOriented == 1 && r.fingersCurled == 5);
+	VALIDATE(NearlyEqual3(pose->GetBoneWorld(hand).GetPosition(), handBefore, 1.0e-4f));
+
+	// The curled index tip is nearer the palm side than it was
+	int32 indexTip = body.GetBoneIndex("index_03_r");
+	int32 index1 = body.GetBoneIndex("index_01_r");
+	VALIDATE(indexTip > 0 && index1 > 0);
+	Vec3 palmNow = Rotate3(RotationOnly(pose->GetBoneWorld(hand)) * TransposeMatrix(bindHand), rigPalm);
+	float before = Dot(bindPose->GetBoneWorld(indexTip).GetPosition() - bindPose->GetBoneWorld(index1).GetPosition(), rigPalm);
+	float after = Dot(pose->GetBoneWorld(indexTip).GetPosition() - pose->GetBoneWorld(index1).GetPosition(), Normalize(palmNow));
+	printf("IK hands on %s: index tip towards the palm %.4f m at the bind pose, %.4f m curled\n", body.Name(), before, after);
+	VALIDATE(after > before + 0.005f);
+
+	// The palm centre of hand_r, half way from the wrist to the base of the middle finger, in the space of hand_r. It is the end offset to give SetLimbEndOffset
+	int32 middle1 = body.GetBoneIndex("middle_01_r");
+	int32 upperarm = body.GetBoneIndex("upperarm_r");
+	VALIDATE(middle1 > 0 && upperarm > 0);
+	Vec3 palmCentre = Rotate3(TransposeMatrix(bindHand), (bindPose->GetBoneWorld(middle1).GetPosition() - bindPose->GetBoneWorld(hand).GetPosition()) * 0.5f);
+	printf("IK hands on %s: palm centre offset of hand_r (%.4f %.4f %.4f), %.4f m from the wrist\n", body.Name(), palmCentre.x, palmCentre.y, palmCentre.z, Length(palmCentre));
+
+	// The hand raised to a pole: the palm centre goes 18 cm above the shoulder, 15 cm forward and 20 cm out, palm facing out to the pole, fingers forward
+	rig->ClearGrip("thumb_01_r thumb_02_r thumb_03_r");
+	Vec3 grip = bindPose->GetBoneWorld(upperarm).GetPosition() + Vec3{ 0.15f, -0.2f, 0.18f };
+	rig->SetLimbEndOffset(chain, palmCentre);
+	rig->SetLimbTarget(chain, grip, grip + Vec3{ -0.3f, -0.5f, -0.4f }, 1.0f);
+	rig->SetLimbEndOrientation(chain, Vec3{ 1, 0, 0 }, Vec3{ 0, -1, 0 }, 1.0f);
+	pose->ClearIKCorrections();
+	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
+	Matrix4x4 handPosed = pose->GetBoneWorld(hand);
+	Vec3 effector = handPosed.GetPosition() + Rotate3(handPosed, palmCentre);
+	float gripError = Length(effector - grip);
+	printf("IK hands on %s: raised grip, palm centre %.5f m from the target, wrist %.4f m from it, %d out of reach, %d clamped\n", body.Name(), gripError, Length(handPosed.GetPosition() - grip), r.limbsOutOfReach, r.endsClamped);
+	VALIDATE(r.limbsOutOfReach == 0);
+	VALIDATE(gripError < 2.0e-3f);
+}
+
 void TestIKOnDoll(const IDollModel& doll)
 {
 	using namespace IK;
@@ -5582,6 +6007,8 @@ void TestIKOnDoll(const IDollModel& doll)
 	float eyeError = AngleBetweenDegrees(Rotate3(model, faceRig->LastReport().lookDirection), target - Apply(model, facePose->GetBoneWorld(face.GetBoneIndex("facial_l_eye")).GetPosition()));
 	printf("IK on %s: left eye look error %.3f degrees\n", face.Name(), eyeError);
 	VALIDATE(eyeError < 1.0f);
+
+	TestHandsOnDoll(body);
 }
 
 void TestIK()
@@ -5591,6 +6018,9 @@ void TestIK()
 	TestStepFloor();
 	TestFootPlanting();
 	TestLookAt();
+	TestHandRotations();
+	TestHandOrientation();
+	TestGrip();
 }
 
 int main(int argc, char* argv[])

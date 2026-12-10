@@ -2,7 +2,7 @@
 #include <rococo.dolls.skinning.h>
 #include <rococo.SI.h>
 
-// Inverse kinematics for dolls: look-at, two bone limbs and foot planting. Implemented in rococo.dolls.ik.cpp, which is part of rococo.dolls
+// Inverse kinematics for dolls: look-at, two bone limbs with hand orientation, finger grips and foot planting. Implemented in rococo.dolls.ik.cpp, which is part of rococo.dolls
 //
 // Where it runs: after animation sampling (IAnimationMixer::Sample sets the local transforms of the pose) and before skinning (ISkeletonPose::ComputePalette).
 // A rig reads the posed skeleton, solves, and writes its result as IK corrections of the pose (ISkeletonPose::SetIKCorrection), a layer above the animation and SetRotation, so the animation is never overwritten
@@ -37,6 +37,18 @@ namespace Rococo::Dolls::IK
 
 	// A rotation of radians about the axis, anticlockwise looking down the axis towards the origin. The axis is normalized. A zero axis gives the identity
 	[[nodiscard]] ROCOCO_DOLLS_API Matrix4x4 RotationAboutAxis(cr_vec3 axis, float radians);
+
+	// The angle of a rotation matrix, radians from 0 to pi, and its unit axis, so that RotationAboutAxis(axis, angle) gives the rotation back. The axis is (0, 0, 1) when the angle is 0
+	[[nodiscard]] ROCOCO_DOLLS_API float RotationAngle(cr_m4x4 rotation, OUT Vec3& axis);
+
+	// The rotation with its angle cut down to maxRadians about the same axis. A rotation within the limit is returned as it is
+	[[nodiscard]] ROCOCO_DOLLS_API Matrix4x4 ClampRotation(cr_m4x4 rotation, float maxRadians);
+
+	// The swing-twist split of a rotation about the unit axis, rotation = swing * twist, where twist turns about the axis and swing about an axis perpendicular to it. Returns the twist, radians from -pi to pi, anticlockwise looking down the axis
+	[[nodiscard]] ROCOCO_DOLLS_API float TwistAbout(cr_m4x4 rotation, cr_vec3 axis);
+
+	// The rotation whose columns are the unit vector along x, the unit part of side perpendicular to it, and their cross product, x cross y. False, leaving frame unchanged, if either is zero, not finite, or they are parallel to within half a degree
+	[[nodiscard]] ROCOCO_DOLLS_API bool TryMakeFrame(cr_vec3 x, cr_vec3 side, OUT Matrix4x4& frame);
 
 	// Yaw and pitch of a direction in the frame of a character facing forward, with Z up. Yaw is anticlockwise about Z from forward (positive to the left), pitch is up from the horizontal. Degrees
 	struct YawPitch
@@ -120,6 +132,14 @@ namespace Rococo::Dolls::IK
 		float blendRate = 4.0f;        // How fast the foot IK weight eases in and out, per second
 	};
 
+	// The hands: end orientations of limbs (IDollRig::SetLimbEndOrientation) and grips (IDollRig::SetGrip)
+	struct HandSettings
+	{
+		float maxWristSwing = 70.0f;    // How far an end orientation may turn the hand from its bind pose relation to the forearm, in any direction, degrees. A target further than this is clamped to it
+		float maxForearmTwist = 90.0f;  // How far the forearm twists about its length to carry the roll of an end orientation, degrees. The wrist does not roll, so the roll goes to the forearm, as it does in pronation
+		float maxCurl[4] = { 80.0f, 100.0f, 70.0f, 60.0f }; // The bend at full curl of the first to fourth joint of each finger of a grip, root first, degrees
+	};
+
 	// What the rig did in its last solve, for self checks and debugging. Positions and directions are in doll model space
 	struct RigReport
 	{
@@ -131,6 +151,9 @@ namespace Rococo::Dolls::IK
 		float footLift[2];       // The vertical move of the left and right foot targets, before the pelvis move
 		int32 limbsSolved;       // The two bone limbs solved, feet included
 		int32 limbsOutOfReach;   // Those whose target was out of reach
+		int32 endsOriented;      // The limb ends turned by SetLimbEndOrientation
+		int32 endsClamped;       // Those whose target was beyond HandSettings.maxWristSwing of the forearm, or whose roll was beyond maxForearmTwist
+		int32 fingersCurled;     // The fingers curled by grips
 	};
 
 	// The IK of one skinned body. It refers to the bones by index, so it is only used with poses of the skeleton it was made for.
@@ -166,8 +189,31 @@ namespace Rococo::Dolls::IK
 		// Setting the same chain again moves its target. Up to 4 limbs, feet aside. Limb weights ease at the look-at blend rate. Throws if a bone is not found, the chain is not parent to child, or there is no room
 		virtual void SetLimbTarget(cstr chainBones, cr_vec3 worldTarget, cr_vec3 worldPole, float weight) = 0;
 
-		// Eases the weight of the limb to 0. Does nothing if there is no such limb
+		// Eases the weight of the limb to 0, and of its end orientation. Does nothing if there is no such limb
 		virtual void ClearLimbTarget(cstr chainBones) = 0;
+
+		// Turns the end bone of a two bone chain, such as hand_r of "upperarm_r lowerarm_r hand_r", so that its fingers point along the world direction fingers and its palm faces the world direction palm. palm need only be roughly perpendicular to fingers.
+		// It is solved after the position of the limb, with its own weight, 0 to 1, eased at the look-at blend rate, and keeps the position of the end. It shares the slot of the limb, so it works with or without SetLimbTarget, and ClearLimbTarget clears both.
+		// The end bone's own finger and palm directions come from the bind pose: the fingers point from the end bone to the mean of its descendants (else along the middle bone), and the palm faces the side the finger chains below it bend to (else the model forward).
+		// The roll of the target about the middle bone becomes a twist of the middle bone, up to HandSettings.maxForearmTwist, and the rest is clamped to a cone of maxWristSwing about the bind pose relation of the end to the middle bone, so a bad target cannot snap the hand back.
+		// Throws if the directions are not finite, are zero or parallel, a bone is not found, the chain is not parent to child, or there is no room
+		virtual void SetLimbEndOrientation(cstr chainBones, cr_vec3 worldFingers, cr_vec3 worldPalm, float weight) = 0;
+
+		// The point of the end bone that SetLimbTarget puts on the target, in the end bone's own space, metres, such as the centre of the palm rather than the wrist. Zero, the default, is the bone's origin.
+		// With an end orientation the point is placed for the orientation the hand ends up with, so the palm centre lands on the target and the hand turns about it. It shares the slot of the limb. Throws if the offset is not finite or longer than a metre, a bone is not found or there is no room
+		virtual void SetLimbEndOffset(cstr chainBones, cr_vec3 localOffset) = 0;
+
+		// Curls fingers on top of the animation. fingerChains lists fingers separated by semicolons, each 1 to 4 bones root first, separated by spaces or commas, such as "index_01_r index_02_r index_03_r; middle_01_r middle_02_r middle_03_r".
+		// curl 0 leaves the fingers as animated, 1 bends joint k of each finger by HandSettings.maxCurl[k]. Both curl and weight are clamped to 0 to 1, and the weight eases at the look-at blend rate. Setting the same chains again changes the curl.
+		// Each finger bends about the axis of its bend at the bind pose, from the bone before its root to its last bone, so a rig needs fingers that are slightly bent at the bind pose, as most are. A straight finger takes the mean axis of the others in the grip.
+		// Up to 4 grips of up to 5 fingers each. Throws if a bone is not found, a finger is not parent to child or has more than 4 bones, the curl is not finite, every finger is straight at the bind pose, or there is no room
+		virtual void SetGrip(cstr fingerChains, float curl, float weight) = 0;
+
+		// Eases the weight of the grip with exactly those chains to 0. Does nothing if there is no such grip
+		virtual void ClearGrip(cstr fingerChains) = 0;
+
+		virtual void SetHandSettings(const HandSettings& settings) = 0;
+		[[nodiscard]] virtual const HandSettings& GetHandSettings() const = 0;
 
 		// The direction the doll faces in model space at the bind pose. Initially it is taken from the feet (foot to ball), or the eyes (head to eyes), and is +Y without either. Horizontal, normalized. Throws if it is vertical or zero
 		virtual void SetModelForward(cr_vec3 forward) = 0;
