@@ -72,9 +72,10 @@ float4 Transform_Instance_To_World(float4 v)
 	return mul(instance.modelToWorldMatrix, v);
 }
 
+// The model position is scaled along each model axis by instance.scale, see IBody.SetScale, and then transformed by the model matrix
 float4 Transform_Instance_To_World_Scaled(float3 v)
 {
-    float4 hSv = float4(instance.scale.x * v.x, instance.scale.x * v.y,  instance.scale.x * v.z, 1.0f);
+    float4 hSv = float4(instance.scale * v, 1.0f);
 	return mul(instance.modelToWorldMatrix, hSv);
 }
 
@@ -119,9 +120,14 @@ float4 ComputeWorldPosition(ObjectVertex v)
     return Transform_Instance_To_World_Scaled(v.modelPosition);
 }
 
+// A surface scaled by instance.scale has the normal of the model normal divided by the scale. A uniform scale gives back the model normal. The scale is positive
 float3 ComputeWorldNormal(ObjectVertex v)
 {
-    return Transform_Instance_To_World(float4(v.modelNormal.xyz, 0.0f)).xyz;
+    float3 inverseScale = 1.0f / max(abs(instance.scale), float3(0.000001f, 0.000001f, 0.000001f));
+    float3 scaledNormal = v.modelNormal.xyz * inverseScale;
+    float lengthSq = dot(scaledNormal, scaledNormal);
+    float3 modelNormal = (lengthSq > 0.0f) ? (scaledNormal * rsqrt(lengthSq)) : v.modelNormal.xyz;
+    return Transform_Instance_To_World(float4(modelNormal, 0.0f)).xyz;
 }
 
 float4 SampleMaterialByVectors(float2 uv, float index, float4 colour)

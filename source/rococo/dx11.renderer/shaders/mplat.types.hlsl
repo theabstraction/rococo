@@ -71,7 +71,7 @@ struct GlobalState
 struct ObjectInstance
 {
 	float4x4 modelToWorldMatrix;
-	float3 scale;
+	float3 scale;	// scales the model position along each model axis before the model matrix, see IBody.SetScale. Positive. Skinned objects ignore it
 	float emissive; // The G-buffer object shaders write it to the w of the position target, and g.final_pass.ps adds albedo * emissive to the lit colour
 	float4 highlightColour;
 };

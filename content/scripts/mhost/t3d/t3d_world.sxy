@@ -909,20 +909,19 @@
 	(Float32 floorTop = T3D.Config.IK.FloorTopHeight)
 	(Float32 step = (IKStepHeight this.ikStepIndex))
 	
-	// The step block is 1 m tall and stands on the floor top. A step of no height is moved under the floor, out of sight.
-	// The renderer draws an object with its model matrix only: IBody.SetScale is not passed to the shaders, so the z scale is put in the model matrix (its third column)
+	// The step block mesh is 1 m tall from z = 0, and the body scale (1 1 step) squeezes it to the step height, with its model matrix a plain translation to the floor top.
+	// A step of no height is moved under the floor, out of sight
 	(IBody stepBody = this.ikStepBody)
+	(Vec3 stepScale = 1 1 step)
 	(Matrix4x4 stepModel)
 	(stepBody.GetModel stepModel)
-	(stepModel.r0.z = 0)
-	(stepModel.r1.z = 0)
 	(if (step > 0)
-		(stepModel.r2.z = step)
 		(stepModel.r2.w = floorTop)
 	else
-		(stepModel.r2.z = 1)
+		(stepScale.z = 1)
 		(stepModel.r2.w = (floorTop - 1.0))
 	)
+	(stepBody.SetScale stepScale)
 	(stepBody.SetModelMatrix stepModel)
 	
 	(Float32 rootZ = (floorTop + step))
@@ -1043,12 +1042,14 @@
 	(Float32 step = (IKStepHeight this.ikStepIndex))
 	(Float32 stepTop = (floorTop + step))
 	
-	// The step block mesh is 1 m tall from z = 0, and its model matrix holds the z scale in r2.z and the base in r2.w
+	// The step block mesh is 1 m tall from z = 0, its body scale holds the height of the block and its model matrix the base in r2.w
 	(IBody stepBody = this.ikStepBody)
 	(Matrix4x4 stepModel)
 	(stepBody.GetModel stepModel)
+	(Vec3 blockScale)
+	(stepBody.GetScale blockScale)
 	(Float32 blockBase = stepModel.r2.w)
-	(Float32 blockTop = (blockBase + stepModel.r2.z))
+	(Float32 blockTop = (blockBase + blockScale.z))
 	
 	(Vec3 left)
 	(GetDollBonePosition this.ikDolls this.ikBodyId "foot_l" left)
@@ -1073,7 +1074,7 @@
 	(Float32 targetPitch = ((Sys.Maths.F32.ArcTanYX tz targetHorizontal) * 57.29578))
 	
 	(IStringBuilder sb = (Sys.Type.NewParagraphBuilder))
-	(#build sb "SHOWIK-CHECK step " step " m, floor top " floorTop ", IK step top " stepTop ", block base " blockBase ", block top " blockTop ", block z scale " stepModel.r2.z)
+	(#build sb "SHOWIK-CHECK step " step " m, floor top " floorTop ", IK step top " stepTop ", block base " blockBase ", block top " blockTop ", block z scale " blockScale.z)
 	(Sys.Print sb)
 	(IStringBuilder sbFeet = (Sys.Type.NewParagraphBuilder))
 	(#build sbFeet "SHOWIK-CHECK left foot " left.x " " left.y " " left.z ", right foot " right.x " " right.y " " right.z ", step x " this.ikStepX0 " to " this.ikStepX1 ", y " this.ikStepY0 " to " this.ikStepY1)
@@ -1090,6 +1091,12 @@
 		(if (topGap < 0) (topGap = (0 - topGap)))
 		(if (topGap > 0.001)
 			(Sys.Throw 0 "SHOWIK-CHECK: the top of the step block is not at the IK step top")
+		)
+		// the model matrix must not scale z as well, or the body scale would be applied twice
+		(Float32 matrixZGap = (stepModel.r2.z - 1.0))
+		(if (matrixZGap < 0) (matrixZGap = (0 - matrixZGap)))
+		(if (matrixZGap > 0.0001)
+			(Sys.Throw 0 "SHOWIK-CHECK: the model matrix of the step block scales z, but the body scale already does")
 		)
 		(if (not leftOverStep)
 			(Sys.Throw 0 "SHOWIK-CHECK: her left foot is not over the step")
