@@ -83,7 +83,13 @@ namespace Rococo::Graphics
 		TXUNIT_AA_WEIGHTS = 24,
 
 		// The draw list of the GPU particles, bound to the vertex shader particles.vs as a structured buffer of GPUParticleDraw. See particles.api.hlsl
-		TXUNIT_PARTICLE_DRAW_LIST = 25
+		TXUNIT_PARTICLE_DRAW_LIST = 25,
+
+		// The ORM maps of the materials, a texture array: R = ambient occlusion, G = roughness, B = metallic, all linear (glTF packing). See SampleMaterialOrm in mplat.api.hlsl
+		TXUNIT_MATERIALS_ORM = 26,
+
+		// A buffer of floats indexed by colour slice: the ORM slice of the material + 1, or 0 if the material has no ORM map. Unbound (reads 0) when no material has one
+		TXUNIT_MATERIALS_ORM_SLOTS = 27
 	};
 
 	namespace Fonts

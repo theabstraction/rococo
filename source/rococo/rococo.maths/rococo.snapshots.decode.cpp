@@ -66,6 +66,10 @@ namespace Rococo::Graphics::Snapshots
 			case ESnapshotTexelFormat::R32_Float:
 				t.r = ReadFloat(p);
 				break;
+			case ESnapshotTexelFormat::RG32_Float:
+				t.r = ReadFloat(p);
+				t.g = ReadFloat(p + 4);
+				break;
 			case ESnapshotTexelFormat::RGBA16_Float:
 				t.r = HalfToFloat(ReadUInt16(p));
 				t.g = HalfToFloat(ReadUInt16(p + 2));
@@ -203,6 +207,7 @@ namespace Rococo::Graphics::Snapshots
 			return 2;
 		case ESnapshotTexelFormat::RGBA16_Float:
 		case ESnapshotTexelFormat::RGBA16_SNorm:
+		case ESnapshotTexelFormat::RG32_Float:
 			return 8;
 		case ESnapshotTexelFormat::RGBA32_Float:
 			return 16;
@@ -221,6 +226,7 @@ namespace Rococo::Graphics::Snapshots
 		case ESnapshotTexelFormat::R8_UNorm:
 		case ESnapshotTexelFormat::R16_Float:
 		case ESnapshotTexelFormat::R32_Float:
+		case ESnapshotTexelFormat::RG32_Float:
 		case ESnapshotTexelFormat::D24_UNorm_S8_UInt:
 			return ESnapshotView::Range;
 		case ESnapshotTexelFormat::RGBA16_SNorm:
@@ -283,6 +289,7 @@ namespace Rococo::Graphics::Snapshots
 		case ESnapshotTexelFormat::RGBA16_SNorm: return "RGBA16SN";
 		case ESnapshotTexelFormat::RGBA32_Float: return "RGBA32F";
 		case ESnapshotTexelFormat::D24_UNorm_S8_UInt: return "D24S8";
+		case ESnapshotTexelFormat::RG32_Float: return "RG32F";
 		default: return "Unknown";
 		}
 	}

@@ -153,6 +153,13 @@ namespace Rococo::DX11
 		virtual void ShowVenue(IMathsVisitor& visitor) = 0;
 		virtual IDX11BitmapArray& GetTextureColourArrayForMaterial(Graphics::MaterialId id) = 0;
 		virtual IDX11BitmapArray& GetTextureNormalArrayForMaterial(Graphics::MaterialId id) = 0;
+
+		// The texture array of the materials' ORM maps (R = ambient occlusion, G = roughness, B = metallic, linear), bound to TXUNIT_MATERIALS_ORM. Null if no material has an ORM map
+		[[nodiscard]] virtual ID3D11ShaderResourceView* OrmArrayView() = 0;
+
+		// The lookup from colour slice to ORM slice + 1, 0 for a material without an ORM map, bound to TXUNIT_MATERIALS_ORM_SLOTS. Null if no material has an ORM map,
+		// in which case the shaders read 0 from the unbound slot and use no ORM map
+		[[nodiscard]] virtual ID3D11ShaderResourceView* OrmLookupView() = 0;
 	};
 
 	ROCOCO_INTERFACE IDX11MaterialsSupervisor : IDX11Materials

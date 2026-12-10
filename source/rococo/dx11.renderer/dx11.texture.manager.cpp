@@ -548,7 +548,9 @@ RAL::IRenderTargetSupervisor* CreateDynamicRenderTargetObject(cstr name, IDX11Te
 
 RAL::IRenderTargetSupervisor* CreateDynamicDepthTargetObject(cstr name, IDX11TextureManager& textures, ID3D11Device& device)
 {
-	return new DX11RenderTarget(DXGI_FORMAT_R32_FLOAT, name, textures, device);
+	// The G-buffer depth target. x = the linear view depth, which needs the full 32 bits. y = the occlusion of the material's ORM map (1 - its AO), which g.final_pass.ps
+	// applies to the ambient light. No other G-buffer target had a free channel: colour.w is the gloss, normal.w the metalness and position.w the emission. See GBufferOutput
+	return new DX11RenderTarget(DXGI_FORMAT_R32G32_FLOAT, name, textures, device);
 }
 
 RAL::IRenderTargetSupervisor* CreateDynamicNormalTargetObject(cstr name, IDX11TextureManager& textures, ID3D11Device& device)
@@ -988,6 +990,11 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 
 			auto* nview = materials->GetTextureNormalArrayForMaterial(id).View();
 			dc.PSSetShaderResources(TXUNIT_MATERIALS_NORMAL, 1, &nview);
+
+			// Both are null when no material has an ORM map. Binding null clears any views of an earlier material set, and the shaders then read slot 0, no ORM map
+			ID3D11ShaderResourceView* ormViews[2] = { materials->OrmArrayView(), materials->OrmLookupView() };
+			static_assert(TXUNIT_MATERIALS_ORM_SLOTS == TXUNIT_MATERIALS_ORM + 1, "The ORM array and its lookup are bound together");
+			dc.PSSetShaderResources(TXUNIT_MATERIALS_ORM, 2, ormViews);
 		}
 	}
 

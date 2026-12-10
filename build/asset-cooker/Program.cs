@@ -308,16 +308,22 @@ directory name, followed by an integer index:
     <dir>/<dir><index>.tif(f)     e.g.  brick/brick01.tif
     <dir>/<dir><index>_n.tif(f)   optional normal in the same folder
     <dir>/<dir><index>_SRMF.tif(f) optional data map(s) in the same folder
+    <dir>/<dir><index>_orm.tif(f)  optional ORM map in the same folder
 
 Data maps are packed data (specular, roughness, metal ...), so they are linear:
 BC7_UNORM, no -srgb. The suffixes treated as data are: {string.Join("  ", Inventory.DataSuffixes)}
-(edit Inventory.DataSuffixes in Program.cs to add more, e.g. _ORM).
+(edit Inventory.DataSuffixes in Program.cs to add more).
+
+An ORM map packs ambient occlusion in R, roughness in G and metallic in B, linear,
+at the same resolution as its colour map. The renderer picks up <stem>_orm.dds
+beside <stem>.dds without any change to the material file.
 
 Cooked files are written to the same relative path under the output root:
 
     <out>/<relative-dir>/<dir><index>.dds
     <out>/<relative-dir>/<dir><index>_n.dds
     <out>/<relative-dir>/<dir><index>_SRMF.dds
+    <out>/<relative-dir>/<dir><index>_orm.dds
 
 Cook-all: if a folder contains a file named cook-all.txt, every .tif/.tiff/.png
 in that folder and in all of its subfolders is cooked as well, whatever it is
@@ -325,6 +331,7 @@ called. No naming convention and no colour partner is needed:
 
     <anything>_n.tif/.tiff/.png     cooked as a normal map
     <anything>_SRMF.tif/.tiff/.png  cooked as a data map (linear)
+    <anything>_orm.tif/.tiff/.png   cooked as a data map (linear)
     <anything>.tif/.tiff/.png       cooked as a colour map
 
 (In that order of precedence: _n, then a data suffix, then colour.)
@@ -466,8 +473,10 @@ sealed class Inventory
     const string CookAllMarker = "cook-all.txt";
 
     // Stem suffixes (before the extension) of packed data maps, which are linear, not sRGB.
-    // Add more here, e.g. "_ORM". Compared case-insensitively. "_n" always means normal map.
-    public static readonly string[] DataSuffixes = ["_SRMF"];
+    // Add more here. Compared case-insensitively. "_n" always means normal map.
+    // _orm: occlusion, roughness, metallic in R, G, B (glTF packing). The renderer finds <stem>_orm.dds beside the colour map <stem>.dds by itself,
+    // and it must have the colour map's span (see dx11.materials.cpp)
+    public static readonly string[] DataSuffixes = ["_SRMF", "_orm"];
 
     static MapKind Classify(string stem)
     {

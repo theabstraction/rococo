@@ -16,9 +16,11 @@ Both `.tif` and `.tiff` are accepted. The optional normal map must sit in the sa
 
 TIFFs that do not match this pattern are left alone. They are listed when you pass `--verbose`. Colour maps with no normal, and `_n` files with no matching colour map, are always reported.
 
-## Data maps (`_SRMF`)
+## Data maps (`_SRMF`, `_orm`)
 
-Packed data maps (specular, roughness, metal and so on) must not be treated as colour. A stem ending in `_SRMF` (case-insensitive) is cooked as a linear data map: `BC7_UNORM`, `-m 0`, and no `-srgb`, `-srgbi`, `-srgbo` or `-sepalpha`. The suffix list is the single array `Inventory.DataSuffixes` in `Program.cs`; add `"_ORM"` etc. there. The format comes from `--data-format` (default `BC7_UNORM`).
+Packed data maps (specular, roughness, metal and so on) must not be treated as colour. A stem ending in `_SRMF` or `_orm` (case-insensitive) is cooked as a linear data map: `BC7_UNORM`, `-m 0`, and no `-srgb`, `-srgbi`, `-srgbo` or `-sepalpha`. The suffix list is the single array `Inventory.DataSuffixes` in `Program.cs`; add more there.
+
+An `_orm` map is the glTF packing: R = ambient occlusion (white = unoccluded), G = roughness (white = fully rough), B = metallic (white = bare metal), all linear, at the same resolution as its colour map. `brick/brick01_orm.tif` cooks to `brick/brick01_orm.dds`, and the DX11 renderer loads it for any material whose colour map is `brick/brick01.dds`, with no change to the `.sexml` material file (a material may also name one with `(OrmMap <pingpath>)`, or turn it off with `(OrmMap "")`). A material without one renders exactly as before. The format comes from `--data-format` (default `BC7_UNORM`).
 
     texconv -nologo -y -f BC7_UNORM -m 0 -o <outDir> <file>_SRMF.tif
 
@@ -34,7 +36,7 @@ If a folder contains a file named `cook-all.txt` (any case), every `.tif`, `.tif
     assets\chars\hero\Body.png      ->  assets-cooked\chars\hero\Body.dds     (colour, BC7_UNORM_SRGB)
     assets\chars\hero\Body_n.png    ->  assets-cooked\chars\hero\Body_n.dds   (normal, BC5_UNORM)
 
-A stem ending in `_n` is a normal map, a stem ending in a data suffix (`_SRMF`) is a linear data map, and anything else is a colour map. A file matched by both this and the naming convention is cooked once. If two files would write the same `.dds` (`Body.png` and `Body.tif`), a warning is printed and the first in case-insensitive path order is cooked; a naming-convention job always wins. A `cook-all.txt` inside another cook-all folder changes nothing. `--force`, `--dry-run`, `--verbose` and the up-to-date check work as for any other job.
+A stem ending in `_n` is a normal map, a stem ending in a data suffix (`_SRMF`, `_orm`) is a linear data map, and anything else is a colour map. A file matched by both this and the naming convention is cooked once. If two files would write the same `.dds` (`Body.png` and `Body.tif`), a warning is printed and the first in case-insensitive path order is cooked; a naming-convention job always wins. A `cook-all.txt` inside another cook-all folder changes nothing. `--force`, `--dry-run`, `--verbose` and the up-to-date check work as for any other job.
 
 ## Build and run
 

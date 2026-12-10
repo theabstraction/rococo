@@ -230,6 +230,39 @@ float4 SampleMaterial(ObjectPixelVertex v)
     return SampleMaterialByVectors(v.uv_and_gloss.xy, v.textureIndices.x, v.colour);
 }
 
+// What the ORM map of a material gives the G-buffer. See SampleMaterialOrm
+struct MaterialOrm
+{
+    float gloss;      // to colour.w of the G-buffer
+    float metalness;  // to normal.w
+    float occlusion;  // to depth.y: 1 - the ambient occlusion of the map, 0 unoccluded
+};
+
+// The ORM map of the material of the vertex (R = ambient occlusion, G = roughness, B = metallic, linear), found through the colour slice, see tx_materialOrmSlots.
+// How the per vertex gloss and the map combine:
+//   No ORM map:   gloss = the vertex gloss, metalness = 0, occlusion = 0. Exactly what the G-buffer shaders wrote before ORM maps, so materials without one look the same.
+//   With an ORM map: gloss = saturate(vertex gloss * (1 - roughness)). The vertex gloss scales the smoothness of the map: a gloss of 1 shows the map as it is,
+//                 0.5 halves its smoothness and 0 makes the surface fully rough. So scripts keep control of how glossy a material with an ORM map is.
+//                 metalness = the B of the map. occlusion = 1 - the R of the map.
+// The map is always sampled and the result chosen with a select, not a branch, as the slot can differ between the pixels of a quad, and a branch would put the
+// gradient sample in varying flow control. With no ORM map the sample reads slice 0, or the unbound slot, and is discarded by the select
+MaterialOrm SampleMaterialOrm(ObjectPixelVertex v)
+{
+    float vertexGloss = v.uv_and_gloss.z;
+
+    uint colourSlice = (uint) max(v.textureIndices.x + 0.5f, 0.0f);
+    float ormSlot = tx_materialOrmSlots.Load((int)colourSlice);
+    bool hasOrm = ormSlot >= 0.5f;
+
+    float3 orm = tx_materialOrm.Sample(matSampler, float3(v.uv_and_gloss.xy, max(ormSlot - 1.0f, 0.0f))).xyz;
+
+    MaterialOrm m;
+    m.gloss = hasOrm ? saturate(vertexGloss * (1.0f - orm.y)) : vertexGloss;
+    m.metalness = hasOrm ? saturate(orm.z) : 0.0f;
+    m.occlusion = hasOrm ? saturate(1.0f - orm.x) : 0.0f;
+    return m;
+}
+
 float3x3 CotangentFrame(float3 N, float3 worldPos, float2 uv)
 {
     float3 dp1 = ddx(worldPos);

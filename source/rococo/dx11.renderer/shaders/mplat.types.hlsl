@@ -501,6 +501,14 @@ Texture2D tx_AASource : register(t22);
 Texture2D tx_AAEdges : register(t23);
 Texture2D tx_AAWeights : register(t24);
 
+// The ORM maps of the materials, see TXUNIT_MATERIALS_ORM: R = ambient occlusion (1 unoccluded), G = roughness, B = metallic, all linear (glTF packing).
+// Sampled with matSampler at the slice that tx_materialOrmSlots gives for the colour slice of the material. See SampleMaterialOrm in mplat.api.hlsl
+Texture2DArray tx_materialOrm : register(t26);
+
+// Indexed by colour slice: the ORM slice of the material + 1, or 0 if the material has no ORM map. See TXUNIT_MATERIALS_ORM_SLOTS.
+// When no material has an ORM map the slot is unbound, and loads from it return 0, so every material reads as having none
+Buffer<float> tx_materialOrmSlots : register(t27);
+
 float3 ComputeEyeToWorldDirection(ObjectPixelVertex p)
 {
     return normalize(p.worldPosition.xyz - global.eye.xyz);
@@ -513,6 +521,9 @@ float3 ComputeEyeToWorldDirectionG(GPixelSpec p, float3 worldPosition)
 
 // colour.xyz = albedo, colour.w = gloss. normal.xyz = the world normal, bumped, normal.w = metalness, 0 for dielectrics and 1 for bare metal. Shaders without a metalness write 0.
 // g.fluid.ps writes -(0.5 + 0.5 F) to normal.w, F the Fresnel term of the fluid, see Maths::Fluid::EncodeFresnel. The normal target is SNORM, so w is -1 to 1
+// depth.x = the linear view depth. depth.y = the occlusion of the material, 1 - the ambient occlusion of its ORM map, which darkens only the ambient light in g.final_pass.ps.
+// It is stored as occlusion rather than visibility so that the 0 that shaders without an ORM map write, and the 0 of the clear value (1,0,0,1), both mean unoccluded.
+// The depth target is two 32 bit floats (R32G32_FLOAT) for this. z and w are not stored
 struct GBufferOutput
 {
     float4 colour : SV_TARGET0;

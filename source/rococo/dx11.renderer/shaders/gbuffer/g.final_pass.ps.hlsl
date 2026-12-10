@@ -103,6 +103,11 @@ float4 main(GPixelSpec spec) : SV_TARGET
     float ambientVisibility = SampleAmbientVisibility(int2(spec.position.xy), depth, aoNormal);
     ambient *= ambientVisibility;
 
+    // The ambient occlusion of the material's ORM map, baked into the texture, darkens the ambient term only, as the screen space AO does. The G-buffer stores the occlusion,
+    // 1 - AO, in the y of the depth target, which is 0 for materials without an ORM map and for every other G-buffer shader, so the factor is then exactly 1
+    float materialVisibility = 1.0f - saturate(depthAndNg.y);
+    ambient *= materialVisibility;
+
     if (ao.isDebugView != 0)
     {
         return float4(ambientVisibility.xxx, 1.0f);

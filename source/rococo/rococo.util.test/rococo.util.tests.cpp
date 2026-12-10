@@ -1470,6 +1470,18 @@ void SnapshotDecodeRangeMapsDepthToGreyAndShowsNaNInMagenta()
 	auto flatResult = Decode(source, ESnapshotView::Range, nullptr, out, { 2, 1 });
 	CHECK(flatResult.minValue == 5.0f && flatResult.maxValue == 5.0f);
 	CHECK(out[0].red == 128 && out[1].red == 128);
+
+	// The G-buffer depth target is RG32F, the linear depth then the occlusion of the material's ORM map. Range shows the depth alone
+	float depthAndOcclusion[6] = { 1.0f, 0.75f, 2.0f, 0.0f, 3.0f, 1.0f };
+	source.texels = (const uint8*)depthAndOcclusion;
+	source.rowPitch = sizeof depthAndOcclusion;
+	source.span = { 3, 1 };
+	source.format = ESnapshotTexelFormat::RG32_Float;
+	CHECK(BytesPerTexel(ESnapshotTexelFormat::RG32_Float) == 8);
+	auto rgResult = Decode(source, ESnapshotView::Auto, "G.DepthBuffer", out, { 3, 1 });
+	CHECK(rgResult.view == ESnapshotView::Range);
+	CHECK(rgResult.minValue == 1.0f && rgResult.maxValue == 3.0f);
+	CHECK(out[0].red == 0 && out[1].red == 128 && out[2].red == 255);
 }
 
 void SnapshotDecodeNormalsHDRAndAlphaRange()

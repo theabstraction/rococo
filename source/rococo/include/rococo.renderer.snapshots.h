@@ -20,7 +20,8 @@ namespace Rococo::Graphics
 		RGBA16_Float,		// four 16 bit floats
 		RGBA16_SNorm,		// four signed 16 bit integers, -32767 to 32767 for -1 to 1
 		RGBA32_Float,		// four 32 bit floats
-		D24_UNorm_S8_UInt	// a 24 bit depth in the low bits of a 32 bit word, and an 8 bit stencil in the high bits
+		D24_UNorm_S8_UInt,	// a 24 bit depth in the low bits of a 32 bit word, and an 8 bit stencil in the high bits
+		RG32_Float			// two 32 bit floats. The G-buffer depth target: x the linear depth, y the occlusion of the material's ORM map
 	};
 
 	// How a snapshot maps texels to the colours it shows. Texels that are not finite show as magenta in every view

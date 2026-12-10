@@ -33,6 +33,8 @@ namespace
 		case DXGI_FORMAT_R32_TYPELESS:
 		case DXGI_FORMAT_D32_FLOAT:
 			return ESnapshotTexelFormat::R32_Float;
+		case DXGI_FORMAT_R32G32_FLOAT:
+			return ESnapshotTexelFormat::RG32_Float;
 		case DXGI_FORMAT_R16G16B16A16_FLOAT:
 			return ESnapshotTexelFormat::RGBA16_Float;
 		case DXGI_FORMAT_R16G16B16A16_SNORM:

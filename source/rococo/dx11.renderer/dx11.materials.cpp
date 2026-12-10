@@ -17,7 +17,7 @@ using namespace Rococo::Sex::SEXML;
 
 struct TxTableId
 {
-	enum class Type : int32 { Colour, Normal, Roughness } type;
+	enum class Type : int32 { Colour, Normal, Orm } type;
 	int32 span;
 	DXGI_FORMAT format;
 
@@ -74,6 +74,15 @@ struct MaterialDef
 	MaterialTextureSlot colourSlot;
 	MaterialTextureSlot normalSlot;
 
+	// The ORM map: R = ambient occlusion, G = roughness, B = metallic, all linear (glTF packing). Either the (OrmMap <pingpath>) of the material,
+	// or, when the material has no OrmMap, the colour map's ping path with _orm before its extension, used only if that file exists. Empty for none
+	HString ormMap;
+
+	// True if ormMap was derived from the colour map rather than given by (OrmMap ...), so that a missing file means no ORM map, not an error
+	bool isOrmMapOptional;
+
+	MaterialTextureSlot ormSlot;
+
 	MaterialTextureSlot& GetSlot(TxTableId::Type type)
 	{
 		switch (type)
@@ -82,6 +91,8 @@ struct MaterialDef
 			return colourSlot;
 		case TxTableId::Type::Normal:
 			return normalSlot;
+		case TxTableId::Type::Orm:
+			return ormSlot;
 		default:
 			Throw(0, "Bad slot: %d", (int)type);
 		}
@@ -101,6 +112,13 @@ struct DX11Materials : IDX11MaterialsSupervisor
 	ID3D11DeviceContext& dc;
 
 	AutoFree<IDDSLoaderSupervisor> ddLoader;
+
+	// The texture array that holds the ORM maps of the materials, null if no material has one. See BuildOrmLookup
+	IDX11BitmapArray* ormArray = nullptr;
+
+	// The lookup from colour slice to ORM slice + 1 (0 for a material without an ORM map), and its view, which the pixel shaders read as tx_materialOrmSlots
+	AutoRelease<ID3D11Buffer> ormLookupBuffer;
+	AutoRelease<ID3D11ShaderResourceView> ormLookupView;
 
 	DX11Materials(IO::IInstallation& _installation, ID3D11Device& _device, ID3D11DeviceContext& _dc): device(_device), dc(_dc),
 		installation(_installation)
@@ -136,6 +154,12 @@ struct DX11Materials : IDX11MaterialsSupervisor
 		int maxWidth = 0;
 		for (auto& i : mapTextureTableIdToTextureArray)
 		{
+			if (i.first.type == TxTableId::Type::Orm)
+			{
+				// The metrics are those of the colour and normal arrays, as they were before ORM maps
+				continue;
+			}
+
 			sum += (int) i.second->TextureCount();
 			maxWidth = max(maxWidth, i.first.span);
 		}
@@ -186,6 +210,7 @@ struct DX11Materials : IDX11MaterialsSupervisor
 			(ColourMap <pingpath>)
 			(NormalMap <pingpath>)
 			(RoughnessMap <pingpath>)
+			(OrmMap <pingpath>) - optional. Without it, the colour map's ping path with _orm before the extension is used if that file exists. (OrmMap "") means none
 			(Diffuse 0xRGBA)
 			(Emission 0xRGBA)
 		)
@@ -230,15 +255,53 @@ struct DX11Materials : IDX11MaterialsSupervisor
 			Throw(mat.S(), "Duplicate material name '%s'. Original defined in %s line %d", name, original.srcPath.c_str(), original.srcIndex);
 		}
 
-		materialDefs.emplace_back(MaterialDef{ currentSrcPath, mat.S().Start().y + 1, name, colourMap, normalMap, roughnessMap, diffuse, emission});
+		auto& def = materialDefs.emplace_back(MaterialDef{ currentSrcPath, mat.S().Start().y + 1, name, colourMap, normalMap, roughnessMap, diffuse, emission});
+
+		const ISEXMLAttribute* aOrmMap = mat.FindAttributeByName("OrmMap");
+		if (aOrmMap)
+		{
+			def.ormMap = AsString(aOrmMap->Value()).c_str();
+			def.isOrmMapOptional = false;
+		}
+		else
+		{
+			MakeOrmPathFromColourPath(colourMap, def.ormMap);
+			def.isOrmMapOptional = true;
+		}
 
 		i.first->second = (int) materialDefs.size();
+	}
+
+	// "!a/b/stone1.dds" gives "!a/b/stone1_orm.dds", as the normal map of a cooked texture is stone1_n.dds. An empty colour path gives an empty ORM path
+	static void MakeOrmPathFromColourPath(cstr colourPath, OUT HString& ormPath)
+	{
+		ormPath = "";
+
+		if (colourPath == nullptr || *colourPath == 0)
+		{
+			return;
+		}
+
+		cstr ext = GetFileExtension(colourPath);
+		size_t stemLength = (ext && *ext) ? (size_t)(ext - colourPath) : strlen(colourPath);
+
+		U8FilePath path;
+		if (stemLength + 4 /* _orm */ + strlen(ext ? ext : "") >= sizeof(path.buf))
+		{
+			Throw(0, "%s: colour map path too long to derive an ORM map path: %s", __ROCOCO_FUNCTION__, colourPath);
+		}
+
+		Format(path, "%.*s_orm%s", (int)stemLength, colourPath, ext ? ext : "");
+		ormPath = path.buf;
 	}
 
 	AutoFree<IExpandingBuffer> matBufferFile = CreateExpandingBuffer(32_kilobytes);
 
 	void ClearMaterials() override
 	{
+		ormLookupView = nullptr;
+		ormLookupBuffer = nullptr;
+		ormArray = nullptr;
 		materialDefs.clear();
 		mapMaterialNameToIndex.clear();
 		mapTextureTableIdToTextureArray.clear();
@@ -450,14 +513,25 @@ struct DX11Materials : IDX11MaterialsSupervisor
 		}
 	}
 
-	void ReserveTexture(MaterialDef& def, cstr pingPath, TxTableId::Type type)
+	// Returns false, reserving nothing, if [isOptional] and the file does not exist
+	bool ReserveTexture(MaterialDef& def, cstr pingPath, TxTableId::Type type, bool isOptional = false)
 	{
 		if (!*pingPath)
 		{
-			return;
+			return false;
 		}
 
-		installation.LoadResource(pingPath, *matBufferFile, 32_megabytes);
+		if (isOptional)
+		{
+			if (!installation.TryLoadResource(pingPath, *matBufferFile, 32_megabytes))
+			{
+				return false;
+			}
+		}
+		else
+		{
+			installation.LoadResource(pingPath, *matBufferFile, 32_megabytes);
+		}
 
 		DecompressImageFile(*matBufferFile, pingPath,
 			[this, &def, type](const Vec2i& span, const RGBAb* data)
@@ -479,6 +553,52 @@ struct DX11Materials : IDX11MaterialsSupervisor
 				this->ReserveTextureBuffer(def, type, span, format);
 			}
 		);
+
+		return true;
+	}
+
+	static bool IsSRGB(DXGI_FORMAT format)
+	{
+		switch (format)
+		{
+		case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+		case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+		case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
+		case DXGI_FORMAT_BC1_UNORM_SRGB:
+		case DXGI_FORMAT_BC2_UNORM_SRGB:
+		case DXGI_FORMAT_BC3_UNORM_SRGB:
+		case DXGI_FORMAT_BC7_UNORM_SRGB:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	// A missing derived ORM map is not an error. A malformed one is: it must be linear and match the span of its colour map, so that one uv addresses both.
+	// The DX11 renderer is the interactive renderer (headless runs use the null renderer, which loads no textures), so these errors throw
+	void ValidateOrm(const MaterialDef& def) const
+	{
+		const MaterialTextureSlot& orm = def.ormSlot;
+		if (orm.textures == nullptr)
+		{
+			return;
+		}
+
+		if (IsSRGB(orm.tableId.format))
+		{
+			Throw(0, "ORM map %s has the sRGB format %d. ORM maps are linear data: cook them as data maps (BC7_UNORM, no -srgb)", def.ormMap.c_str(), (int)orm.tableId.format);
+		}
+
+		const MaterialTextureSlot& colour = def.colourSlot;
+		if (colour.textures == nullptr)
+		{
+			Throw(0, "ORM map %s has no colour map. The ORM map is found through the colour slice of the material", def.ormMap.c_str());
+		}
+
+		if (colour.tableId.span != orm.tableId.span)
+		{
+			Throw(0, "ORM map %s is %d x %d but its colour map %s is %d x %d. They must have the same span", def.ormMap.c_str(), orm.tableId.span, orm.tableId.span, def.colourMap.c_str(), colour.tableId.span, colour.tableId.span);
+		}
 	}
 
 	FORCE_NOT_INLINE void ReserveMaterial(MaterialDef& def)
@@ -490,6 +610,14 @@ struct DX11Materials : IDX11MaterialsSupervisor
 
 		ReserveTexture(def, colourPingPath, TxTableId::Type::Colour);
 		ReserveTexture(def, normalPingPath, TxTableId::Type::Normal);
+
+		if (!ReserveTexture(def, def.ormMap.c_str(), TxTableId::Type::Orm, def.isOrmMapOptional))
+		{
+			// No derived _orm file beside the colour map, which is the usual case, so the material has no ORM map
+			def.ormMap = "";
+		}
+
+		ValidateOrm(def);
 	}
 
 	void CommitTexture(MaterialDef& def, cstr pingPath, TxTableId::Type type)
@@ -529,6 +657,88 @@ struct DX11Materials : IDX11MaterialsSupervisor
 
 		CommitTexture(def, colourPingPath, TxTableId::Type::Colour);
 		CommitTexture(def, normalPingPath, TxTableId::Type::Normal);
+		CommitTexture(def, def.ormMap.c_str(), TxTableId::Type::Orm);
+	}
+
+	// Finds the one ORM array, which every ORM map must share, and builds the lookup from the colour slices of the bound colour array (that of material 1,
+	// see AssignMaterialsToPS) to ORM slice + 1. With no ORM maps nothing is created and the views stay null: the shaders then read slot 0, no ORM map
+	void BuildOrmLookup()
+	{
+		ormLookupView = nullptr;
+		ormLookupBuffer = nullptr;
+		ormArray = nullptr;
+
+		const MaterialDef* firstOrm = nullptr;
+		for (auto& def : materialDefs)
+		{
+			if (def.ormSlot.textures == nullptr)
+			{
+				continue;
+			}
+
+			if (firstOrm == nullptr)
+			{
+				firstOrm = &def;
+				ormArray = def.ormSlot.textures;
+			}
+			else if (def.ormSlot.textures != ormArray)
+			{
+				Throw(0, "ORM map %s (material %s, %d x %d, format %d) differs in span or format from ORM map %s (material %s, %d x %d, format %d). All ORM maps must share one span and format",
+					def.ormMap.c_str(), def.name.c_str(), def.ormSlot.tableId.span, def.ormSlot.tableId.span, (int)def.ormSlot.tableId.format,
+					firstOrm->ormMap.c_str(), firstOrm->name.c_str(), firstOrm->ormSlot.tableId.span, firstOrm->ormSlot.tableId.span, (int)firstOrm->ormSlot.tableId.format);
+			}
+		}
+
+		if (ormArray == nullptr || materialDefs.empty())
+		{
+			return;
+		}
+
+		IDX11BitmapArray* boundColours = materialDefs[0].colourSlot.textures;
+		if (boundColours == nullptr || boundColours->TextureCount() == 0)
+		{
+			return;
+		}
+
+		size_t nSlices = boundColours->TextureCount();
+		std::vector<float> slots(nSlices, 0.0f);
+
+		for (auto& def : materialDefs)
+		{
+			// A material whose colour map is in another array is not addressed by the colour slices of the bound array, so it has no entry
+			if (def.ormSlot.textures != nullptr && def.colourSlot.textures == boundColours && def.colourSlot.index < nSlices)
+			{
+				slots[def.colourSlot.index] = (float)(def.ormSlot.index + 1);
+			}
+		}
+
+		D3D11_BUFFER_DESC desc{};
+		desc.ByteWidth = (UINT)(sizeof(float) * nSlices);
+		desc.Usage = D3D11_USAGE_IMMUTABLE;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+		D3D11_SUBRESOURCE_DATA initial{};
+		initial.pSysMem = slots.data();
+
+		VALIDATEDX11(device.CreateBuffer(&desc, &initial, &ormLookupBuffer));
+
+		D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc{};
+		viewDesc.Format = DXGI_FORMAT_R32_FLOAT;
+		viewDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+		viewDesc.Buffer.FirstElement = 0;
+		viewDesc.Buffer.NumElements = (UINT)nSlices;
+
+		VALIDATEDX11(device.CreateShaderResourceView(ormLookupBuffer, &viewDesc, &ormLookupView));
+	}
+
+	ID3D11ShaderResourceView* OrmArrayView() override
+	{
+		return ormArray ? ormArray->View() : nullptr;
+	}
+
+	ID3D11ShaderResourceView* OrmLookupView() override
+	{
+		return ormLookupView.IsNull() ? nullptr : &*ormLookupView;
 	}
 
 	void CommitMaterials() override
@@ -562,6 +772,8 @@ struct DX11Materials : IDX11MaterialsSupervisor
 			IDX11BitmapArray* textures = i.second;
 			textures->GenMipMaps();
 		}
+
+		BuildOrmLookup();
 	}
 
 	MaterialId GetMaterialId(cstr name) const
