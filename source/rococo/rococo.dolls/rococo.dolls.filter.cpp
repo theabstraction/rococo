@@ -4,6 +4,7 @@
 #include <rococo.hashtable.h>
 #include <rococo.maths.h>
 #include <vector>
+#include <memory>
 #include <unordered_map>
 #include <algorithm>
 #include <initializer_list>
@@ -108,7 +109,8 @@ namespace Rococo::Dolls::Filtering
 	{
 		IdDollModel id;
 		HString name;
-		std::vector<FilteredSubModel> subModels;
+		// Heap sub models, so that neither filtering nor resizing the array moves one, and the bone names that its bones point to stay put
+		std::vector<std::unique_ptr<FilteredSubModel>> subModels;
 
 		FilteredDoll(IdDollModel _id, cstr _name) : id(_id), name(_name)
 		{
@@ -136,7 +138,7 @@ namespace Rococo::Dolls::Filtering
 			{
 				Throw(0, "FilteredDoll %s: bad sub model index %d", name.c_str(), index);
 			}
-			return subModels[i];
+			return *subModels[i];
 		}
 
 		void Free() override
@@ -248,8 +250,48 @@ namespace Rococo::Dolls::Filtering
 		}
 	}
 
-	// isKept[bone] is 1 if the nearest bone, among the bone and its ancestors, that is a keep or cull root of the spec is a keep root. A parent always precedes its children in a doll, so one pass in bone order decides every bone
-	[[nodiscard]] static std::vector<uint8> MarkKeptBones(cstr name, const ISubModel& subModel, const FilteredDollSpec& spec)
+	// True if any sub model of the doll has a bone of this name, so the doll's skeleton as a whole has it
+	[[nodiscard]] static bool DollHasBone(const IDollModel& doll, cstr boneName)
+	{
+		for (int32 i = 0; i < doll.SubModelCount(); i++)
+		{
+			if (doll.GetSubModel(i).GetBoneIndex(boneName) >= 0)
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	// Every kept and culled root has to be a bone of some sub model of the doll, so a misspelt name is rejected.
+	// A sub model that lacks the bone is fine: it has nothing to keep or cull for it
+	static void ValidateRootBones(const IDollModel& source, cstr name, const FilteredDollSpec& spec)
+	{
+		struct NamedList
+		{
+			const ArrayInternal<cstr>& names;
+			cstr kind;
+		};
+
+		const NamedList lists[2] = { { spec.keepRootBones, "root bone" }, { spec.cullRootBones, "cull bone" } };
+
+		for (const NamedList& list : lists)
+		{
+			for (size_t i = 0; i < list.names.nElements; i++)
+			{
+				cstr boneName = list.names.data[i];
+				if (!DollHasBone(source, boneName))
+				{
+					Throw(0, "CreateFilteredDoll(%s): no sub model of doll %s has the %s '%s'", name, source.Name(), list.kind, boneName);
+				}
+			}
+		}
+	}
+
+	// isKept[bone] is 1 if the nearest bone, among the bone and its ancestors, that is a keep or cull root of the spec is a keep root. A parent always precedes its children in a doll, so one pass in bone order decides every bone.
+	// A keep or cull root that this sub model does not have is skipped. ValidateRootBones has already checked that some sub model of the doll has it
+	[[nodiscard]] static std::vector<uint8> MarkKeptBones(const ISubModel& subModel, const FilteredDollSpec& spec)
 	{
 		auto bones = subModel.GetBoneArray();
 
@@ -260,13 +302,11 @@ namespace Rococo::Dolls::Filtering
 		{
 			for (size_t i = 0; i < names.nElements; i++)
 			{
-				cstr rootName = names.data[i];
-				int32 root = subModel.GetBoneIndex(rootName);
-				if (root < 0 || (size_t)root >= bones.nElements)
+				int32 root = subModel.GetBoneIndex(names.data[i]);
+				if (root >= 0 && (size_t)root < bones.nElements)
 				{
-					Throw(0, "CreateFilteredDoll(%s): sub model %s has no bone '%s'", name, subModel.Name(), rootName);
+					roots[root] = mark;
 				}
-				roots[root] = mark;
 			}
 		};
 
@@ -817,11 +857,13 @@ namespace Rococo::Dolls::Filtering
 		return count;
 	}
 
-	static void FilterSubModel(cstr name, const ISubModel& src, const FilteredDollSpec& spec, FilteredSubModel& dest)
+	// Builds the filtered sub model. Returns false if LOD0 has no triangles left, as when the sub model is the Hair and the spec keeps the limbs:
+	// the caller leaves such a sub model out of the derived doll, rather than keeping an empty mesh or rejecting the spec
+	[[nodiscard]] static bool FilterSubModel(cstr name, const ISubModel& src, const FilteredDollSpec& spec, FilteredSubModel& dest)
 	{
-		dest.name = src.Name();
+		std::vector<uint8> isKept = MarkKeptBones(src, spec);
 
-		std::vector<uint8> isKept = MarkKeptBones(name, src, spec);
+		dest.name = src.Name();
 
 		// The skeleton is copied unchanged, so bone indices, parents and bind transforms are those of the source
 		auto bones = src.GetBoneArray();
@@ -846,10 +888,7 @@ namespace Rococo::Dolls::Filtering
 			FilterLod(src.Lod(lod), isKept, spec, dest.lods[lod]);
 		}
 
-		if (dest.lods.empty() || CountTriangles(dest.lods[0]) == 0)
-		{
-			Throw(0, "CreateFilteredDoll(%s): LOD0 of sub model %s has no triangles left with a weight threshold of %g", name, src.Name(), spec.weightThreshold);
-		}
+		return !(dest.lods.empty() || CountTriangles(dest.lods[0]) == 0);
 	}
 }
 
@@ -860,30 +899,35 @@ namespace Rococo::Dolls
 		using namespace Rococo::Dolls::Filtering;
 
 		ValidateSpec(source, name, spec);
+		ValidateRootBones(source, name, spec);
 
 		AutoFree<FilteredDoll> doll = new FilteredDoll(id, name);
 
-		int32 nKept = 0;
-		for (int32 i = 0; i < source.SubModelCount(); i++)
-		{
-			if (!IsDropped(source.GetSubModel(i).Name(), spec))
-			{
-				nKept++;
-			}
-		}
+		// The sub models are built before the doll's array is sized, as it is only known afterwards how many keep triangles.
+		// Each is on the heap, so moving the pointers into the doll's array does not move a sub model, and the bone names that its bones point to stay put
+		std::vector<std::unique_ptr<FilteredSubModel>> built;
 
-		// The size is known up front, so the sub models never move once they are built
-		doll->subModels.resize(nKept);
-
-		int32 index = 0;
 		for (int32 i = 0; i < source.SubModelCount(); i++)
 		{
 			const ISubModel& subModel = source.GetSubModel(i);
-			if (!IsDropped(subModel.Name(), spec))
+			if (IsDropped(subModel.Name(), spec))
 			{
-				FilterSubModel(name, subModel, spec, doll->subModels[index++]);
+				continue;
+			}
+
+			std::unique_ptr<FilteredSubModel> filtered = std::make_unique<FilteredSubModel>();
+			if (FilterSubModel(name, subModel, spec, *filtered))
+			{
+				built.push_back(std::move(filtered));
 			}
 		}
+
+		if (built.empty())
+		{
+			Throw(0, "CreateFilteredDoll(%s): no sub model of %s has any triangles of the kept bones left with a weight threshold of %g", name, source.Name(), spec.weightThreshold);
+		}
+
+		doll->subModels = std::move(built);
 
 		return doll.Detach();
 	}

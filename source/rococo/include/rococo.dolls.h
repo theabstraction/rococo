@@ -105,16 +105,16 @@ namespace Rococo::Dolls
 	// What CreateFilteredDoll keeps of a doll, such as just the arms and legs, for a first person view in which the player sees their own limbs but the GPU does not draw the head and chest
 	struct FilteredDollSpec
 	{
-		// The bones whose subtrees are kept, such as clavicle_l, clavicle_r, thigh_l and thigh_r for the arms and legs of MarySue. Every sub model that is kept has to have every one of them. There has to be at least one
+		// The bones whose subtrees are kept, such as clavicle_l, clavicle_r, thigh_l and thigh_r for the arms and legs of MarySue. Every name has to be a bone of some sub model of the doll, so a misspelt name is rejected, but a sub model that lacks the bone is fine: it has nothing to keep for it. There has to be at least one
 		ArrayInternal<cstr> keepRootBones { nullptr, 0 };
 
 		// The bones whose subtrees are cut out of the kept subtrees, such as spine_03 to keep the pelvis and lower torso but not the chest, neck and head. A root may be kept again under a culled bone, as clavicle_l is under spine_03.
 		// Whether a bone is kept is decided by the nearest bone, among itself and its ancestors, that is in either list: kept if it is in keepRootBones, culled if it is in cullRootBones, and culled if neither list has any of them.
-		// Every name has to be that of a bone of every kept sub model, and no bone may be in both lists. May be empty
+		// Every name has to be a bone of some sub model of the doll, and no bone may be in both lists. May be empty
 		ArrayInternal<cstr> cullRootBones { nullptr, 0 };
 
 		// The sub models that are dropped altogether, such as Face. Every name has to be that of a sub model of the doll, and at least one sub model has to be left.
-		// The Hair only has the bones from the root to the head, so a spec that keeps the limbs has to drop it as well as the Face, as "Face Hair", when the doll has hair
+		// A sub model that the filter leaves with no triangles in LOD0, such as the Hair, which only has the bones from the root to the head, when the spec keeps the limbs, is left out of the derived doll, so it need not be listed here
 		ArrayInternal<cstr> dropSubModels { nullptr, 0 };
 
 		// A vertex scores the fraction of its influence weight that is on the kept bones, from 0 to 1.
@@ -133,7 +133,8 @@ namespace Rococo::Dolls
 	//  - Every LOD of a kept sub model keeps the triangles that pass the weight threshold, and the vertices they use, in their original order. The triangles are re-indexed to the kept vertices. Vertices keep all their influences, including those on bones whose own triangles were dropped, so the seams skin as before.
 	//  - If spec.capCuts is set, the cap vertices follow the kept vertices, and the cap triangles of a hole follow the kept triangles of the section of the first edge of the hole. Without it nothing is added to the source's vertices and triangles.
 	//  - Sections are kept, even if they lose all their triangles, so section indices, and so section textures, are the same as those of the source doll.
-	// Throws if the spec is invalid, or LOD0 of a kept sub model would have no triangles
+	//  - A sub model that is not dropped by name, but whose LOD0 has no triangles of the kept bones left, is left out of the derived doll, so the derived doll can have fewer sub models than the source. The sub models that are left keep their source order.
+	// Throws if the spec is invalid, if a kept or culled root bone is in no sub model of the doll, or if no sub model has any triangles of the kept bones left
 	[[nodiscard]] ROCOCO_DOLLS_API IDollModelSupervisor* CreateFilteredDoll(const IDollModel& source, IdDollModel id, cstr name, const FilteredDollSpec& spec);
 
 	ROCOCO_INTERFACE IDollLoader

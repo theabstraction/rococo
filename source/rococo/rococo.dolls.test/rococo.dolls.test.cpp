@@ -4540,10 +4540,77 @@ void TestFilteredDollLimbs(const IDollModel& doll)
 	ValidateLimbCounts(*strict, expectedStrict, "limbs 1");
 	(void) ValidateDerivedLod(sourceBody.Lod(0), strict->GetSubModel(0).Lod(0));
 
-	// Without dropping the Face, the Face has to have the limb roots as well, and it does not, so the spec is rejected
+	// Without dropping the Face or the Hair, the Face and the Hair lack some of the limb roots, but they are bones of the Body, so the spec is accepted.
+	// A sub model that keeps no triangles, such as the Hair, which is bound to the head, is left out of the derived doll
 	FilteredDollSpec keepFace = LimbsSpec();
 	keepFace.dropSubModels = { nullptr, 0 };
-	VALIDATE(Throws([&]() { AutoFree<IDollModelSupervisor> d = CreateFilteredDoll(doll, IdDollModel(1), "x", keepFace); }));
+	AutoFree<IDollModelSupervisor> withFace = CreateFilteredDoll(doll, IdDollModel(1003), "MarySue.limbs.with-face", keepFace);
+
+	printf("Filtered doll with nothing dropped:");
+	for (int32 i = 0; i < withFace->SubModelCount(); i++)
+	{
+		printf(" %s", withFace->GetSubModel(i).Name());
+	}
+	printf("\n");
+
+	bool hasBody = false;
+	for (int32 i = 0; i < withFace->SubModelCount(); i++)
+	{
+		const Geometry::ISubModel& sub = withFace->GetSubModel(i);
+		VALIDATE(!Eq(sub.Name(), "Hair"));
+		VALIDATE(CountLodTriangles(sub.Lod(0)) > 0);
+		hasBody = hasBody || Eq(sub.Name(), "Body");
+	}
+	VALIDATE(hasBody);
+	VALIDATE(CountLodTriangles(withFace->GetSubModel(0).Lod(0)) == 53498);
+}
+
+// MarySue has three sub models, the Body, the Face and the Hair. The Hair has only the chain of bones from the root to the head, so a limb filter names bones, such as clavicle_l, that the Hair lacks.
+// That used to throw "sub model Hair has no bone 'clavicle_l'". Now the Hair is left out of the derived doll, and a bone that no sub model has is still rejected
+void TestFilteredDollHeadOnlySubModel(const IDollModel& doll)
+{
+	VALIDATE(doll.SubModelCount() == 3);
+	const Geometry::ISubModel& hair = doll.GetSubModel(2);
+	VALIDATE(Eq(hair.Name(), "Hair"));
+	for (cstr root : limbRoots)
+	{
+		VALIDATE(hair.GetBoneIndex(root) < 0);
+	}
+
+	// The limbs spec drops the Face by name, and not the Hair
+	FilteredDollSpec spec = LimbsSpec();
+	AutoFree<IDollModelSupervisor> limbs = CreateFilteredDoll(doll, IdDollModel(1010), "MarySue.limbs.hair", spec);
+	VALIDATE(limbs->SubModelCount() == 1);
+	VALIDATE(Eq(limbs->GetSubModel(0).Name(), "Body"));
+
+	// The first person spec of HV: the pelvis and the clavicles kept, the chest and head culled at spine_03, the Face dropped
+	cstr fpsKeep[3] = { "pelvis", "clavicle_l", "clavicle_r" };
+	cstr fpsCull[1] = { "spine_03" };
+	FilteredDollSpec fps = LimbsSpec();
+	fps.keepRootBones = { fpsKeep, 3 };
+	fps.cullRootBones = { fpsCull, 1 };
+	fps.capCuts = true;
+	AutoFree<IDollModelSupervisor> firstPerson = CreateFilteredDoll(doll, IdDollModel(1011), "MarySue.first-person", fps);
+
+	bool hasBody = false;
+	for (int32 i = 0; i < firstPerson->SubModelCount(); i++)
+	{
+		printf("First person filtered doll sub model %d: %s, LOD0 %llu triangles\n", i, firstPerson->GetSubModel(i).Name(), (unsigned long long) CountLodTriangles(firstPerson->GetSubModel(i).Lod(0)));
+		VALIDATE(!Eq(firstPerson->GetSubModel(i).Name(), "Hair"));
+		hasBody = hasBody || Eq(firstPerson->GetSubModel(i).Name(), "Body");
+	}
+	VALIDATE(hasBody);
+
+	// A misspelt bone, in no sub model of the doll, is rejected, whether it is kept or culled
+	cstr badKeep[2] = { "clavicle_l", "clavical_l" };
+	FilteredDollSpec badRoot = LimbsSpec();
+	badRoot.keepRootBones = { badKeep, 2 };
+	VALIDATE(Throws([&]() { AutoFree<IDollModelSupervisor> d = CreateFilteredDoll(doll, IdDollModel(1), "x", badRoot); }));
+
+	cstr badCull[1] = { "spine_O3" };
+	FilteredDollSpec badCullSpec = fps;
+	badCullSpec.cullRootBones = { badCull, 1 };
+	VALIDATE(Throws([&]() { AutoFree<IDollModelSupervisor> d = CreateFilteredDoll(doll, IdDollModel(1), "x", badCullSpec); }));
 }
 
 void TestFilteredDollErrors(const IDollModel& doll)
@@ -4579,16 +4646,19 @@ void TestFilteredDollErrors(const IDollModel& doll)
 	badDrop.dropSubModels = { badDrops, 1 };
 	expectThrow(badDrop, "x");
 
+	// Dropping the Body and the Face leaves the Hair, which has no limb bones and keeps no triangles, so every sub model is gone, which is rejected
 	cstr bothDrops[2] = { "Face", "Body" };
 	FilteredDollSpec dropAll = LimbsSpec();
 	dropAll.dropSubModels = { bothDrops, 2 };
 	expectThrow(dropAll, "x");
 
-	// The head of MarySue is her Face sub model. In the Body no triangle is wholly on the head and neck bones, so keeping just them, with a threshold of 1, leaves LOD0 empty, which is rejected
+	// In the Body no triangle is wholly on the head and neck bones, the Face is dropped by name, and the Hair, bound to the head, is kept by a head spec, so the derived doll is the Hair alone
 	cstr headRoot[1] = { "head" };
 	FilteredDollSpec headOnly = LimbsSpec(1.0f);
 	headOnly.keepRootBones = { headRoot, 1 };
-	expectThrow(headOnly, "x");
+	AutoFree<IDollModelSupervisor> head = CreateFilteredDoll(doll, IdDollModel(1030), "MarySue.head-only", headOnly);
+	VALIDATE(head->SubModelCount() == 1);
+	VALIDATE(Eq(head->GetSubModel(0).Name(), "Hair"));
 }
 
 void TestFilteredDollLoader(const IDollModel& doll, IDollLoader& loader)
@@ -4926,14 +4996,24 @@ void TestFilteredDollCaps(const IDollModel& doll)
 	blank.cullRootBones = { blankCull, 1 };
 	VALIDATE(Throws([&]() { AutoFree<IDollModelSupervisor> d = CreateFilteredDoll(doll, IdDollModel(1), "x", blank); }));
 
-	// A kept root below a culled bone is kept: culling root still keeps the head, but no Body triangle is wholly on the head, so with a threshold of 1 LOD0 is empty, which is rejected
+	// A kept root below a culled bone is kept: culling root still keeps the head, but no Body triangle is wholly on the head, so with a threshold of 1 LOD0 is empty.
+	// The Hair, bound to the head, is kept by this spec, so the Face and the Hair are dropped by name for the derived doll to be empty, which is rejected
 	cstr rootCull[1] = { "root" };
 	cstr headKeep[1] = { "head" };
+	cstr dropFaceHair[2] = { "Face", "Hair" };
 	FilteredDollSpec nothing = LimbsSpec();
 	nothing.keepRootBones = { headKeep, 1 };
 	nothing.cullRootBones = { rootCull, 1 };
+	nothing.dropSubModels = { dropFaceHair, 2 };
 	nothing.weightThreshold = 1.0f;
 	VALIDATE(Throws([&]() { AutoFree<IDollModelSupervisor> d = CreateFilteredDoll(doll, IdDollModel(1), "x", nothing); }));
+
+	// With only the Face dropped by name, the Hair is left, so the same spec gives a derived doll of the Hair alone
+	FilteredDollSpec hairOnlySpec = nothing;
+	hairOnlySpec.dropSubModels = { dropFace, 1 };
+	AutoFree<IDollModelSupervisor> hairOnly = CreateFilteredDoll(doll, IdDollModel(1020), "MarySue.head", hairOnlySpec);
+	VALIDATE(hairOnly->SubModelCount() == 1);
+	VALIDATE(Eq(hairOnly->GetSubModel(0).Name(), "Hair"));
 }
 
 void TestFilteredDolls(const IDollModel& doll, IDollLoader& loader)
@@ -4941,6 +5021,7 @@ void TestFilteredDolls(const IDollModel& doll, IDollLoader& loader)
 	TestFilteredDollLimbs(doll);
 	TestFilteredDollCaps(doll);
 	TestFilteredDollErrors(doll);
+	TestFilteredDollHeadOnlySubModel(doll);
 	TestFilteredDollLoader(doll, loader);
 	TestGetBoneWorld(doll);
 	printf("Filtered doll tests passed\n");
