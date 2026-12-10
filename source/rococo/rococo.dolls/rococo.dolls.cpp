@@ -167,13 +167,18 @@ namespace Rococo::Dolls
 
 			std::vector<SubModel> subModels;
 
-			// The doll that the binary cache fills in
+			// The doll that the binary cache fills in. ReadBinary adds the Hair if the payload has it
 			explicit DollModel(IdDollModel _id) : id(_id)
 			{
 				subModels.resize(2);
 				subModels[0].name = "Body";
 				subModels[1].name = "Face";
 			}
+
+			// The sub models of a doll are Body and Face, in that order, then optionally Hair. The Hair is the hair cards of a groom, such as a MetaHuman's, exported as a sub model with its own skeleton:
+			// the chain of bones from the root to the head, with the same names and bind transforms as in the Face, and every vertex bound rigidly to the head. So it is skinned and animated as the Face is,
+			// sharing the chain with the Body, and the doll house draws and textures it by its name, as for the other sub models.
+			enum { SUB_MODELS_WITHOUT_HAIR = 2, SUB_MODELS_WITH_HAIR = 3 };
 
 			DollModel(IdDollModel _id, cr_sex sRoot): id(_id)
 			{
@@ -185,9 +190,9 @@ namespace Rococo::Dolls
 				cr_sex s = sRoot[0];
 
 				AssertCompound(s);
-				if (s.NumberOfElements() != 6)
+				if (s.NumberOfElements() != 6 && s.NumberOfElements() != 7)
 				{
-					Throw(s, "Expecting 6 elements (Sexy.Doll (Version ...)(Units ...) (Space ...)(Body ...) (Face...))");
+					Throw(s, "Expecting 6 or 7 elements (Sexy.Doll (Version ...)(Units ...) (Space ...)(Body ...) (Face...) [(Hair ...)])");
 				}
 
 				AssertAtomicLiteral(s[0], "Sexy.Doll", "Expecting 'Sexy.Doll'");
@@ -234,12 +239,29 @@ namespace Rococo::Dolls
 				AssertAtomicLiteral(sBody[0], "Body", "Expecting 'Body'");
 				AssertAtomicLiteral(sFace[0], "Face", "Expecting 'Face'");
 
-				subModels.resize(2);
+				if (s.NumberOfElements() == SUB_MODELS_WITH_HAIR + 4)
+				{
+					cr_sex sHair = s[6];
+					if (sHair.NumberOfElements() < 1)
+					{
+						Throw(sHair, "Expecting at least 1 elements for (Hair ...)");
+					}
+
+					AssertAtomicLiteral(sHair[0], "Hair", "Expecting 'Hair'. The only sub model allowed after the Face is the Hair");
+				}
+
+				subModels.resize(s.NumberOfElements() - 4);
 
 				subModels[0].name = "Body";
 				subModels[1].name = "Face";
 				LoadModel(sBody, subModels[0]);
 				LoadModel(sFace, subModels[1]);
+
+				if (subModels.size() == SUB_MODELS_WITH_HAIR)
+				{
+					subModels[2].name = "Hair";
+					LoadModel(s[6], subModels[2]);
+				}
 			}
 
 			void LoadModel(cr_sex s, SubModel& model)
@@ -688,7 +710,7 @@ namespace Rococo::Dolls
 				}
 			}
 
-			// ---- Binary cache. The payload is: u32 subModelCount (2), then for each of Body and Face:
+			// ---- Binary cache. The payload is: u32 subModelCount (2, or 3 with the Hair), then for each of Body, Face and, if there are 3, Hair:
 			//   u32 boneCount, then for each bone: i32 parentBoneId, name, 10 floats (rotation xyzw, scale xyz, translation xyz)
 			//   u32 lodCount, then for each LOD:
 			//     u32 vertexCount, then for each vertex: 14 floats (position, uv, tangent, bitangent, normal), 4 bytes of colour, u8 influenceCount, then that many (i32 boneId, i32 weight)
@@ -867,14 +889,23 @@ namespace Rococo::Dolls
 
 			void ReadBinary(IBinaryCacheReader& r)
 			{
+				// The count was already in the format, and a binary of a doll without the Hair is as it was, so the Hair did not change the format version
 				uint32 nSubModels = r.U32();
-				if (nSubModels != 2)
+				if (nSubModels != SUB_MODELS_WITHOUT_HAIR && nSubModels != SUB_MODELS_WITH_HAIR)
 				{
-					Throw(0, "Binary cache: expecting 2 sub-models, found %u", nSubModels);
+					Throw(0, "Binary cache: expecting %d or %d sub-models, found %u", (int32)SUB_MODELS_WITHOUT_HAIR, (int32)SUB_MODELS_WITH_HAIR, nSubModels);
 				}
 
-				ReadSubModelBinary(r, subModels[0]);
-				ReadSubModelBinary(r, subModels[1]);
+				if (nSubModels == SUB_MODELS_WITH_HAIR)
+				{
+					subModels.resize(SUB_MODELS_WITH_HAIR);
+					subModels[2].name = "Hair";
+				}
+
+				for (SubModel& model : subModels)
+				{
+					ReadSubModelBinary(r, model);
+				}
 			}
 
 			static void WriteTransformBinary(IBinaryCacheWriter& w, const Transform& t)

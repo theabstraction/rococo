@@ -77,6 +77,9 @@ namespace Rococo::Dolls
 
 	ROCOCO_ID(IdDollModel, int32, 0);
 
+	// A doll loaded from a .doll.s file has the sub models Body and Face, in that order, and optionally a third, Hair, which is the hair cards of a groom.
+	// The Hair has its own skeleton, the chain of bones from the root to the head of the Face, with every vertex bound rigidly to the head, so it is animated as the Face is.
+	// The (Hair ...) block of the file has the same layout as (Body ...) and (Face ...). A derived doll has whichever of them CreateFilteredDoll kept
 	ROCOCO_INTERFACE IDollModel
 	{
 		virtual IdDollModel Id() const = 0;
@@ -110,7 +113,8 @@ namespace Rococo::Dolls
 		// Every name has to be that of a bone of every kept sub model, and no bone may be in both lists. May be empty
 		ArrayInternal<cstr> cullRootBones { nullptr, 0 };
 
-		// The sub models that are dropped altogether, such as Face. Every name has to be that of a sub model of the doll, and at least one sub model has to be left
+		// The sub models that are dropped altogether, such as Face. Every name has to be that of a sub model of the doll, and at least one sub model has to be left.
+		// The Hair only has the bones from the root to the head, so a spec that keeps the limbs has to drop it as well as the Face, as "Face Hair", when the doll has hair
 		ArrayInternal<cstr> dropSubModels { nullptr, 0 };
 
 		// A vertex scores the fraction of its influence weight that is on the kept bones, from 0 to 1.

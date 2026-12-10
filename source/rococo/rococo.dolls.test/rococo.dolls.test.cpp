@@ -1480,6 +1480,120 @@ void TestFaceFollowsBody(const IDollModel& doll, const IDollAnimation& anim)
 	printf("Face and body agree on the posed position of their %llu shared bones\n", (unsigned long long) nShared);
 }
 
+// The Hair of a doll, as the UE5 exporter writes it for the cards of a groom, has its own skeleton: the chain of Face bones from the root to the head, with the names and bind transforms of the Face,
+// and every vertex bound rigidly to the head. This builds such a Hair from the Face of MarySue, with a quad of cards above her head, and checks that the dance carries the cards with the head of the Body,
+// as when the doll house plays the same animation on the Body and on the Hair
+void TestHairFollowsBody(const IDollModel& doll, const IDollAnimation& anim)
+{
+	using namespace Skinning;
+
+	const auto& body = doll.GetSubModel(0);
+	const auto& face = doll.GetSubModel(1);
+	VALIDATE(Eq(body.Name(), "Body") && Eq(face.Name(), "Face"));
+
+	auto faceBones = face.GetBoneArray();
+	int32 faceHead = face.GetBoneIndex("head");
+	int32 bodyHead = body.GetBoneIndex("head");
+	VALIDATE(faceHead > 0 && bodyHead > 0);
+
+	// The chain from the root of the Face to its head, root first, as the exporter writes it
+	std::vector<int32> chain;
+	for (int32 bone = faceHead; bone >= 0; bone = faceBones.data[bone].parentBoneId)
+	{
+		chain.insert(chain.begin(), bone);
+	}
+
+	AutoFree<ISkeletonPose> faceBind = CreateSkeletonPose(faceBones);
+	Vec3 h = faceBind->BindOrigin(faceHead);
+	const Vec3 cards[4] = { { h.x - 0.1f, h.y, h.z + 0.12f }, { h.x + 0.1f, h.y, h.z + 0.12f }, { h.x + 0.1f, h.y, h.z + 0.2f }, { h.x - 0.1f, h.y, h.z + 0.2f } };
+
+	AutoFree<IDynamicStringBuilder> dsb = CreateDynamicStringBuilder(64_kilobytes);
+	auto& sb = dsb->Builder();
+	sb << "(Sexy.Doll (Version 1.0.0.0) (Units metres) (Space local)\n";
+
+	// A Body and a Face of one triangle, which the test does not use
+	for (cstr name : { "Body", "Face" })
+	{
+		sb << "(" << name << " (Bones 1 (Bone 0 root child-of -1 (Transform (Scale 1 1 1)(Rotn 0 0 0 1)(Tran 0 0 0))))\n"
+			"(LODs 1 (LOD 0 (Vertices 3\n"
+			"(Vertex 0 (Pos 0 0 0)(Tan 1 0 0)(BiT 0 1 0)(Nor 0 0 1)(RGBA 255 255 255 255)(UV 0 0)(Influences (0 1)))\n"
+			"(Vertex 1 (Pos 1 0 0)(Tan 1 0 0)(BiT 0 1 0)(Nor 0 0 1)(RGBA 255 255 255 255)(UV 1 0)(Influences (0 1)))\n"
+			"(Vertex 2 (Pos 0 1 0)(Tan 1 0 0)(BiT 0 1 0)(Nor 0 0 1)(RGBA 255 255 255 255)(UV 0 1)(Influences (0 1))))\n"
+			"(Sections 1 (Section 0 material 0 (Triangles 1 (0 1 2)))))))\n";
+	}
+
+	int32 hairHead = (int32)chain.size() - 1;
+
+	sb.AppendFormat("(Hair (Bones %d\n", (int32)chain.size());
+	for (size_t i = 0; i < chain.size(); i++)
+	{
+		const Geometry::Bone& bone = faceBones.data[chain[i]];
+		const Geometry::Transform& t = bone.transform;
+		sb.AppendFormat("(Bone %d %s child-of %d (Transform (Scale %.9g %.9g %.9g)(Rotn %.9g %.9g %.9g %.9g)(Tran %.9g %.9g %.9g)))\n", (int32)i, bone.boneName, (int32)i - 1,
+			t.scale.x, t.scale.y, t.scale.z, t.rotation.v.x, t.rotation.v.y, t.rotation.v.z, t.rotation.s, t.translation.x, t.translation.y, t.translation.z);
+	}
+	sb << ")\n(LODs 1 (LOD 0 (Vertices 4\n";
+	for (int32 v = 0; v < 4; v++)
+	{
+		sb.AppendFormat("(Vertex %d (Pos %.9g %.9g %.9g)(Tan 1 0 0)(BiT 0 0 1)(Nor 0 -1 0)(RGBA 255 255 255 255)(UV %d %d)(Influences (%d 65535)))\n", v, cards[v].x, cards[v].y, cards[v].z, (v == 1 || v == 2) ? 1 : 0, v < 2 ? 1 : 0, hairHead);
+	}
+	sb << ")\n(Sections 1 (Section 0 material 0 (Triangles 2 (0 1 2)(0 2 3)))))))\n)";
+
+	AutoFree<IDollLoaderSupervisor> loader = CreateDollLoader();
+	cstr text = (*sb).buffer;
+	const IDollModel& hairDoll = loader->LoadFromSExprString(fstring{ text, (int32)strlen(text) }, "!models/HairFollowsBody.doll.s", [](const IDollModel&) {});
+	VALIDATE(hairDoll.SubModelCount() == 3);
+	const auto& hair = hairDoll.GetSubModel(2);
+	VALIDATE(Eq(hair.Name(), "Hair"));
+
+	auto hairBones = hair.GetBoneArray();
+	AutoFree<IAnimationBinding> bodyBinding = CreateAnimationBinding(anim, body.GetBoneArray());
+	AutoFree<IAnimationBinding> hairBinding = CreateAnimationBinding(anim, hairBones);
+
+	// Every bone of the chain is a bone of the Body, so the dance drives all of them
+	VALIDATE(hairBinding->MatchedBoneCount() == (int32)hairBones.nElements);
+
+	AutoFree<ISkeletonPose> bodyPose = CreateSkeletonPose(body.GetBoneArray());
+	AutoFree<ISkeletonPose> hairPose = CreateSkeletonPose(hairBones);
+	VALIDATE(NearlyEqual3(hairPose->BindOrigin(hairHead), bodyPose->BindOrigin(bodyHead), 1.0e-3f));
+
+	AutoFree<ISubModelSkin> skin = BuildSubModelSkin(hair.Lod(0), (int32)hairBones.nElements, 1024);
+	VALIDATE(skin->PaletteBones().nElements == 1 && skin->PaletteBones().data[0] == hairHead);
+
+	const std::vector<int32> hairPaletteBones = { hairHead };
+	const std::vector<int32> bodyPaletteBones = { bodyHead };
+	auto vertices = hair.Lod(0).GetVertexArray();
+
+	float maxMovement = 0;
+	for (float t : { 0.0f, 2.5f, 5.0f, 9.1f, 13.0f })
+	{
+		SampleAnimation(*bodyBinding, t, true, *bodyPose);
+		SampleAnimation(*hairBinding, t, true, *hairPose);
+
+		std::vector<Matrix4x4> hairPalette, bodyPalette;
+		ComputePalette(*hairPose, hairPaletteBones, hairPalette);
+		ComputePalette(*bodyPose, bodyPaletteBones, bodyPalette);
+
+		for (size_t i = 0; i < vertices.nElements; i++)
+		{
+			Vec3 onHair = Apply(hairPalette[0], vertices.data[i].position);
+			Vec3 onBody = Apply(bodyPalette[0], vertices.data[i].position);
+			if (!NearlyEqual3(onHair, onBody, 1.0e-3f))
+			{
+				printf("Hair vertex %llu at %.1f s: hair (%f %f %f) body head (%f %f %f)\n", (unsigned long long) i, t, onHair.x, onHair.y, onHair.z, onBody.x, onBody.y, onBody.z);
+			}
+			VALIDATE(NearlyEqual3(onHair, onBody, 1.0e-3f));
+
+			Vec3 bind = vertices.data[i].position;
+			float movement = fmaxf(fabsf(onHair.x - bind.x), fmaxf(fabsf(onHair.y - bind.y), fabsf(onHair.z - bind.z)));
+			maxMovement = fmaxf(maxMovement, movement);
+		}
+	}
+
+	VALIDATE(maxMovement > 0.01f);
+	printf("Hair of %llu chain bones follows the head of the Body through the dance. The cards moved up to %.3f metres from the bind pose\n", (unsigned long long) hairBones.nElements, maxMovement);
+}
+
 // ---- Animation portfolio tests ----
 
 template<class FUNC>
@@ -1828,6 +1942,7 @@ void TestPlayback(const IDollModel& doll)
 	VALIDATE(dance != nullptr);
 	TestPlaybackOnDoll(doll, *dance);
 	TestFaceFollowsBody(doll, *dance);
+	TestHairFollowsBody(doll, *dance);
 	TestPortfolios(doll, *dance);
 	TestCrossfadeOnDoll(doll, *dance);
 }
@@ -2536,9 +2651,10 @@ namespace CacheTests
 	// What a binary that the loader accepted must satisfy, whatever the bytes were. These are the conditions that keep the consumers of the data inside their arrays
 	bool DollIsSafe(const IDollModel& doll)
 	{
-		if (doll.SubModelCount() != 2) return false;
+		// Body and Face, and optionally Hair
+		if (doll.SubModelCount() != 2 && doll.SubModelCount() != 3) return false;
 
-		for (int32 m = 0; m < 2; m++)
+		for (int32 m = 0; m < doll.SubModelCount(); m++)
 		{
 			auto& model = doll.GetSubModel(m);
 			auto bones = model.GetBoneArray();
@@ -2617,13 +2733,16 @@ namespace CacheTests
 
 	// ---- A tiny doll, as text and as the bytes that the binary of it must have ----
 
-	HString TinyDollText()
+	// With withHair, the doll has a third sub model, the Hair, which is the same as the Body and the Face, so that its binary is TinyDollPayload with DollTweaks::hair
+	HString TinyDollText(bool withHair = false)
 	{
 		AutoFree<IDynamicStringBuilder> dsb = CreateDynamicStringBuilder(64_kilobytes);
 		auto& sb = dsb->Builder();
 		sb << "(Sexy.Doll (Version 1.0.0.0) (Units metres) (Space local)\n";
-		for (cstr name : { "Body", "Face" })
+		const cstr names[3] = { "Body", "Face", "Hair" };
+		for (int32 n = 0; n < (withHair ? 3 : 2); n++)
 		{
+			cstr name = names[n];
 			sb << "(" << name << " (Bones 2\n"
 				"(Bone 0 root child-of -1 (Transform (Scale 1 1 1)(Rotn 0 0 0 1)(Tran 0 0 0)))\n"
 				"(Bone 1 tip child-of 0 (Transform (Scale 2 1 0.5)(Rotn 0.5 0.5 0.5 0.5)(Tran 0 0.5 -0.25))))\n"
@@ -2665,6 +2784,7 @@ namespace CacheTests
 		bool emptyLod = false;   // a first LOD with no vertices and a section with no triangles. Set lodCount to 2
 		bool noSections = false; // a LOD with vertices and no sections
 		bool zeroWeights = false;
+		bool hair = false;       // a third sub model, the Hair, the same as the Body and the Face. Set subModels to 3 to agree
 	};
 
 	void AddTinyDollSubModel(Bytes& p, const DollTweaks& t)
@@ -2743,6 +2863,7 @@ namespace CacheTests
 		p.U32(t.subModels);
 		AddTinyDollSubModel(p, t);
 		AddTinyDollSubModel(p, t);
+		if (t.hair) AddTinyDollSubModel(p, t);
 		for (uint32 i = 0; i < t.trailing; i++) p.U8(0xAB);
 		if (t.cutPayload) p.v.resize(p.v.size() - 4);
 		return p;
@@ -2962,6 +3083,168 @@ namespace CacheTests
 		VALIDATE(Eq(b.Name(), ping) && b.Id().value == 1);
 		VALIDATE(SameAnimation(b, *reference.animation));
 		VALIDATE(AnimationIsSafe(b));
+	}
+
+	// ---- The optional Hair sub model ----
+
+	// A doll with the Hair that the UE5 exporter writes for the cards of a groom: the chain root, neck, head, with the names and bind transforms of the Face, and each vertex bound to the head alone at full weight
+	HString HairDollText(cstr hairName = "Hair")
+	{
+		HString tiny = TinyDollText();
+
+		AutoFree<IDynamicStringBuilder> dsb = CreateDynamicStringBuilder(64_kilobytes);
+		auto& sb = dsb->Builder();
+
+		// The tiny doll without its closing parenthesis, then the Hair
+		for (size_t i = 0; i + 1 < tiny.length(); i++)
+		{
+			sb.AppendChar(tiny.c_str()[i]);
+		}
+
+		sb << "(" << hairName << " (Bones 3\n"
+			"(Bone 0 root child-of -1 (Transform (Scale 1 1 1)(Rotn 0 0 0 1)(Tran 0 0 0)))\n"
+			"(Bone 1 neck child-of 0 (Transform (Scale 1 1 1)(Rotn 0 0 0 1)(Tran 0 0 1.5)))\n"
+			"(Bone 2 head child-of 1 (Transform (Scale 1 1 1)(Rotn 0 0 0 1)(Tran 0 0 0.1))))\n"
+			"(LODs 1 (LOD 0 (Vertices 4\n"
+			"(Vertex 0 (Pos -0.1 0 1.7)(Tan 1 0 0)(BiT 0 0 1)(Nor 0 -1 0)(RGBA 255 255 255 255)(UV 0 1)(Influences (2 65535)))\n"
+			"(Vertex 1 (Pos 0.1 0 1.7)(Tan 1 0 0)(BiT 0 0 1)(Nor 0 -1 0)(RGBA 255 255 255 255)(UV 1 1)(Influences (2 65535)))\n"
+			"(Vertex 2 (Pos 0.1 0 1.9)(Tan 1 0 0)(BiT 0 0 1)(Nor 0 -1 0)(RGBA 255 255 255 255)(UV 1 0)(Influences (2 65535)))\n"
+			"(Vertex 3 (Pos -0.1 0 1.9)(Tan 1 0 0)(BiT 0 0 1)(Nor 0 -1 0)(RGBA 255 255 255 255)(UV 0 0)(Influences (2 65535)))\n"
+			")\n"
+			"(Sections 1 (Section 0 material 0 (Triangles 2 (0 1 2)(0 2 3)))))))\n";
+		sb << ")";
+		return HString((*sb).buffer);
+	}
+
+	// A doll with the Hair parses, caches and loads back from the binary the same
+	void TestHairDollCache(Sandbox& sb)
+	{
+		cstr ping = "!models/Hair.doll.s";
+		HString text = HairDollText();
+		sb.WriteText(ping, text);
+		WideFilePath bin = sb.BinaryPathOf(ping);
+		sb.Delete(bin);
+
+		DollReference reference(text, ping);
+		VALIDATE(reference.doll->SubModelCount() == 3);
+
+		AutoFree<IDollLoaderSupervisor> loaderA = CreateDollLoader();
+		CacheOutcome outcome;
+		auto& a = LoadDollCached(*loaderA, sb, ping, outcome);
+		VALIDATE(outcome == CacheOutcome::BuiltBinary);
+		VALIDATE(sb.Exists(bin));
+		VALIDATE(SameDoll(a, *reference.doll));
+
+		VALIDATE(a.SubModelCount() == 3);
+		VALIDATE(Eq(a.GetSubModel(0).Name(), "Body"));
+		VALIDATE(Eq(a.GetSubModel(1).Name(), "Face"));
+		VALIDATE(Eq(a.GetSubModel(2).Name(), "Hair"));
+
+		const Geometry::ISubModel& hair = a.GetSubModel(2);
+		VALIDATE(hair.GetBoneArray().nElements == 3);
+		VALIDATE(hair.GetBoneIndex("head") == 2);
+		VALIDATE(hair.GetLODCount() == 1);
+		VALIDATE(hair.Lod(0).GetSectionCount() == 1);
+		VALIDATE(hair.Lod(0).GetSection(0).GetTriangleArray().nElements == 2);
+
+		auto vertices = hair.Lod(0).GetVertexArray();
+		VALIDATE(vertices.nElements == 4);
+		for (size_t i = 0; i < vertices.nElements; i++)
+		{
+			VALIDATE(vertices.data[i].influences[0].boneId == 2 && vertices.data[i].influences[0].weight == 65535);
+			VALIDATE(vertices.data[i].influences[1].weight == 0);
+		}
+
+		// The skin of the hair has the head alone in its palette, at full weight
+		AutoFree<Skinning::ISubModelSkin> skin = Skinning::BuildSubModelSkin(hair.Lod(0), 3, 1024);
+		VALIDATE(skin->PaletteBones().nElements == 1 && skin->PaletteBones().data[0] == 2);
+		auto weights = skin->VertexWeights();
+		VALIDATE(weights.nElements == 4);
+		for (size_t i = 0; i < weights.nElements; i++)
+		{
+			VALIDATE(weights.data[i].bone[0] == 0 && weights.data[i].weight[0] == 65535);
+		}
+
+		// A new loader gets the Hair from the binary
+		AutoFree<IDollLoaderSupervisor> loaderB = CreateDollLoader();
+		auto& b = LoadDollCached(*loaderB, sb, ping, outcome);
+		VALIDATE(outcome == CacheOutcome::LoadedBinary);
+		VALIDATE(SameDoll(b, *reference.doll));
+		VALIDATE(DollIsSafe(b));
+		VALIDATE(Eq(b.GetSubModel(2).Name(), "Hair"));
+
+		// The binary of a doll with the Hair is the documented layout: the count of sub models is 3, and the Hair follows the Face
+		cstr tinyPing = "!models/TinyHair.doll.s";
+		sb.WriteText(tinyPing, TinyDollText(true));
+		WideFilePath tinyBin = sb.BinaryPathOf(tinyPing);
+		sb.Delete(tinyBin);
+		DollReference tinyReference(TinyDollText(true), tinyPing);
+		VALIDATE(FreshDollLoad(sb, tinyPing, tinyReference.doll) == CacheOutcome::BuiltBinary);
+
+		DollTweaks withHair;
+		withHair.subModels = 3;
+		withHair.hair = true;
+		Bytes expectedFile = MakeFile(DOLL_MAGIC, sb.Stamp(sb.SysPath(tinyPing)), TinyDollPayload(withHair));
+		VALIDATE(sb.Read(tinyBin) == expectedFile.v);
+		VALIDATE(FreshDollLoad(sb, tinyPing, tinyReference.doll) == CacheOutcome::LoadedBinary);
+	}
+
+	// A doll without the Hair loads as before, and so does a binary written before the Hair, as the format did not change for it
+	void TestDollWithoutHair(Sandbox& sb)
+	{
+		cstr ping = "!models/NoHair.doll.s";
+		HString text = TinyDollText();
+		sb.WriteText(ping, text);
+		WideFilePath src = sb.SysPath(ping);
+		WideFilePath bin = sb.BinaryPathOf(ping);
+		sb.Delete(bin);
+
+		DollReference reference(text, ping);
+		VALIDATE(reference.doll->SubModelCount() == 2);
+		for (int32 i = 0; i < reference.doll->SubModelCount(); i++)
+		{
+			VALIDATE(!Eq(reference.doll->GetSubModel(i).Name(), "Hair"));
+		}
+
+		// The binary of a doll with two sub models, as the loader wrote it before the Hair was added, is still current
+		IO::FileStamp sourceStamp = sb.Stamp(src);
+		sb.WriteBytes(bin, MakeFile(DOLL_MAGIC, sourceStamp, TinyDollPayload(DollTweaks())));
+		sb.SetTime(bin, sourceStamp.writeTime + ONE_SECOND);
+
+		bool safe = false;
+		VALIDATE(FreshDollLoad(sb, ping, reference.doll, &safe) == CacheOutcome::LoadedBinary);
+		VALIDATE(safe);
+	}
+
+	// The Hair is the only sub model after the Face, and there is only one of it
+	void TestHairPlacement()
+	{
+		auto Rejected = [](const HString& text)
+		{
+			AutoFree<IDollLoaderSupervisor> loader = CreateDollLoader();
+			return Throws([&loader, &text]()
+				{
+					(void) loader->LoadFromSExprString(fstring{ text.c_str(), (int32)text.length() }, "!models/Placement.doll.s", [](const IDollModel&) {});
+				});
+		};
+
+		VALIDATE(!Rejected(HairDollText()));
+		VALIDATE(Rejected(HairDollText("Hat")));
+		VALIDATE(Rejected(HairDollText("Face")));
+
+		// Two Hair blocks: the doll with the Hair, without its closing parenthesis, then the Hair again with the closing parenthesis
+		HString one = HairDollText();
+		const char* hairStart = strstr(one.c_str(), "(Hair ");
+		VALIDATE(hairStart != nullptr);
+
+		AutoFree<IDynamicStringBuilder> dsb = CreateDynamicStringBuilder(64_kilobytes);
+		auto& sb = dsb->Builder();
+		for (size_t i = 0; i + 1 < one.length(); i++)
+		{
+			sb.AppendChar(one.c_str()[i]);
+		}
+		sb << hairStart;
+		VALIDATE(Rejected(HString((*sb).buffer)));
 	}
 
 	// ---- The date compare ----
@@ -3951,6 +4234,9 @@ void TestCache()
 	CacheTests::TestDollStaleness(sandbox);
 	CacheTests::TestAnimationStaleness(sandbox);
 	CacheTests::TestCacheFailures(sandbox);
+	CacheTests::TestHairDollCache(sandbox);
+	CacheTests::TestDollWithoutHair(sandbox);
+	CacheTests::TestHairPlacement();
 //	CacheTests::TestHostileDolls(sandbox);
 //	CacheTests::TestHostileAnimations(sandbox);
 //	CacheTests::FuzzBinaries(sandbox, true, 2000);
