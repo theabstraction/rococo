@@ -2631,6 +2631,15 @@ namespace Rococo::Script
 
 			reflectedReflectedClassInstances.clear();
 
+			// Represent() allocates a CReflectedClass per native object from the sexy allocator, and nothing freed them when the script system was cleared or destroyed,
+			// so every environment script that handed a native object to Sexy, such as HV's sector layout, triangle and brick lists, leaked one block
+			for (auto i : representations)
+			{
+				AlignedFree(i.second);
+			}
+
+			representations.clear();
+
 			typeToMethodMap.clear();
 
 			for (auto j = sreflectMap.begin(); j != sreflectMap.end(); ++j)

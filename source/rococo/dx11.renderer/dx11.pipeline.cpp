@@ -394,6 +394,13 @@ namespace Rococo::DX11
 			// Create first, so that the old state survives if creation throws. AutoRelease::operator = (const T*) releases the state it held and adopts the new
 			// pointer without an AddRef, so the old state must not be released here as well
 			ID3D11RasterizerState* replacement = DX11::CreateShadowRasterizer(device, depthBias, slopeScaledBias, depthBiasClamp);
+			if (replacement == shadowRasterizering)
+			{
+				// D3D11 returns the existing state object, with its reference count raised, when a state with the same description is created again.
+				// The HV reflection renderer does this on creation, and AutoRelease::operator = does nothing when assigned the pointer it already holds, so release that extra reference
+				replacement->Release();
+				return;
+			}
 			shadowRasterizering = replacement;
 		}
 
