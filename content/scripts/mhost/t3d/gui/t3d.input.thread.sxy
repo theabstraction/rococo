@@ -93,6 +93,9 @@
 	(Int32 ikStepKey = (keyboard.GetVKeyFromName ikStepKeyName))
 	(Sys.Type.IString ikFreezeKeyName = T3D.Config.IK.FreezeTargetKeyName)
 	(Int32 ikFreezeKey = (keyboard.GetVKeyFromName ikFreezeKeyName))
+	// H switches MarySue between the disco dance and her bind pose
+	(Sys.Type.IString ikDanceKeyName = T3D.Config.IK.DanceKeyName)
+	(Int32 ikDanceKey = (keyboard.GetVKeyFromName ikDanceKeyName))
 	
 	(this.engine.SetGUIToggleKey guiToggleKey)
 	
@@ -190,6 +193,10 @@
 			
 			(if ((keyEvent.virtualKeyCode == ikFreezeKey) and keyEvent.isUp)
 				(this.world.ToggleIKTargetFrozen)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == ikDanceKey) and keyEvent.isUp)
+				(this.world.ToggleIKDance)
 			)
 			
 			(if ((keyEvent.virtualKeyCode == toggleAmbientOcclusionDebugKey) and keyEvent.isUp)

@@ -97,7 +97,15 @@
 	(Float32 ikStepY0)
 	(Float32 ikStepX1)
 	(Float32 ikStepY1)
-	(Bool ikChecked)         // true once the headless self-check of CheckShowIKStep has run
+	(Bool ikChecked)         // true once the headless self-check of CheckShowIKStep has finished
+	(Bool ikDancing)         // true while she plays the disco dance, false in her bind pose. H toggles it, see World.ToggleIKDance
+	(Float32 ikDanceSeconds) // the length of the disco dance
+	(Float32 ikCheckClock)   // seconds since the start, for the self-check, unlike ikTime it does not stop when the target is frozen
+	(Int32 ikCheckFrames)
+	(Int32 ikOnSlabPlanted)  // samples of a foot planted in the dance with its ball over the slab
+	(Int32 ikOffSlabPlanted) // samples of a foot planted in the dance with its ball off the slab
+	(Int32 ikLeftLifted)     // samples of her left foot lifted by the dance, over the slab
+	(Int32 ikRightLifted)    // samples of her right foot lifted by the dance, off the slab
 )
 
 (method World.UpdateMouseLook (Vec2 delta)-> :
@@ -764,8 +772,8 @@
 	
 	(Float32 floorTop = T3D.Config.IK.FloorTopHeight)
 	(this.ikStepIndex = T3D.Config.IK.StartStepIndex)
-	(Float32 step = (IKStepHeight this.ikStepIndex))
-	(Float32 rootZ = (floorTop + step))
+	// Her root is on the floor top, not on the step: foot IK lifts the foot that is over the slab up to the slab, and leaves the other on the floor, so the dance keeps its own lifts and steps
+	(Float32 rootZ = floorTop)
 	
 	(Matrix4x4 model = 
 		( 0  1 0 1.0)
@@ -839,6 +847,18 @@
 		(y0 = y1)
 		(y1 = swapY)
 	)
+	
+	// The disco dance keeps her left foot on her left side, world x 1.15 to 1.40 at the ball and 1.07 to 1.45 at the ankle, and her right foot on her right side, x 0.78 to 1.02 at the ankle.
+	// The middle of her feet is x 1.0, where the ankle of her right foot reaches, so the inner edge moves 5 cm towards her left foot: the slab is under her left foot through the dance and never under her right
+	(Float32 innerShift = 0.05)
+	(if (apartX > apartY)
+		(if (leftBind.x > rightBind.x)
+			(x0 += innerShift)
+		else
+			(x1 -= innerShift)
+		)
+	)
+	
 	(this.ikStepX0 = x0)
 	(this.ikStepY0 = y0)
 	(this.ikStepX1 = x1)
@@ -899,6 +919,15 @@
 	(this.ikTargetFrozen = false)
 	(this.ikTime = 0)
 	
+	// The disco dance, as the t3d dancer plays it. The portfolio is defined once for the doll, and defining it again is accepted
+	(DefineDollPortfolio dolls dollId)
+	(this.ikDanceSeconds = (dolls.LoadAnimation "!models/animation/DiscoDance.anim.s"))
+	(this.ikDancing = T3D.Config.IK.DanceAtStart)
+	(this.ikCheckClock = 0)
+	(if this.ikDancing
+		(this.PlayIKDance 0)
+	)
+	
 	(this.ApplyIKStep)
 	(this.PlaceIKTarget)
 	(this.ApplyIKLookAt)
@@ -924,7 +953,7 @@
 	(stepBody.SetScale stepScale)
 	(stepBody.SetModelMatrix stepModel)
 	
-	(Float32 rootZ = (floorTop + step))
+	(Float32 rootZ = floorTop)
 	(IBody body = this.ikBodyBody)
 	(Matrix4x4 m)
 	(body.GetModel m)
@@ -988,7 +1017,7 @@
 	// The centre of the sweep is her head with the pelvis at its bind height, so the orb does not follow the pelvis down
 	(Float32 step = (IKStepHeight this.ikStepIndex))
 	(Float32 floorTop = T3D.Config.IK.FloorTopHeight)
-	(Float32 hz = ((this.ikHead.z + floorTop) + step))
+	(Float32 hz = (this.ikHead.z + floorTop))
 	
 	(Float32 tx = (this.ikHead.x + dx))
 	(Float32 ty = (this.ikHead.y + dy))
@@ -1011,6 +1040,30 @@
 	(targetBody.SetModelMatrix m)
 )
 
+// Plays the disco dance on the Body, the Face and the Hair of MarySue, as PlayDancerAnimation does for the t3d dancer, crossfading from the pose on show over blendSeconds
+(method World.PlayIKDance (Float32 blendSeconds)-> :
+	(PlayDancerAnimation this.ikDolls this.ikBodyId this.ikFaceId this.ikHairId this.ikHasHair false blendSeconds)
+)
+
+// H switches her between the disco dance and her bind pose, crossfading over T3D.Config.Dolls.ToggleBlendSeconds. The dance starts again from its beginning
+(method World.ToggleIKDance -> :
+	(if this.isShowIK
+		(Float32 blendSeconds = T3D.Config.Dolls.ToggleBlendSeconds)
+		(this.ikDancing = (not this.ikDancing))
+		(if this.ikDancing
+			(this.PlayIKDance blendSeconds)
+			(this.Log "MarySue: disco dance")
+		else
+			(this.ikDolls.StopAnimation this.ikBodyId blendSeconds)
+			(this.ikDolls.StopAnimation this.ikFaceId blendSeconds)
+			(if this.ikHasHair
+				(this.ikDolls.StopAnimation this.ikHairId blendSeconds)
+			)
+			(this.Log "MarySue: bind pose")
+		)
+	)
+)
+
 // Called once a frame by show.marysue.ik.sxy with the time since the frame before, in seconds
 (method World.AdvanceShowIK (Float32 dt)-> :
 	(if (not this.isShowIK)
@@ -1019,6 +1072,7 @@
 	(if (not this.ikTargetFrozen)
 		(this.ikTime += dt)
 	)
+	(this.ikCheckClock += dt)
 	(this.PlaceIKTarget)
 	(if this.ikLookAtEnabled
 		(this.ikDolls.SetLookAt this.ikBodyId this.ikTarget 1)
@@ -1027,88 +1081,175 @@
 	(this.CheckShowIKStep)
 )
 	
-// Headless self-check of ShowMarySueIK, once, 3 s after the start, when the feet and the head have eased: prints where the step block, the IK step and the feet are, and throws if the top of the
-// visible step block is not at the IK step top, if her left foot is not over the step, or if the ball of her left foot is more than 1 cm from the top of the step
+// Headless self-check of ShowMarySueIK. Checks the step block at 3 s, then, while she dances, samples both feet every frame from 3 s to 3 s plus one length of the dance, and prints and judges the counts at the end.
+// It throws if the top of the visible step block is not at the IK step top, if the model matrix of the block scales z as well as the body scale, if a foot that is planted in the dance and over the slab
+// has its ball more than 1.5 cm from the top of the slab, if a foot that is planted in the dance and off the slab has its ball more than 1.5 cm from the floor, or if there is no planted sample on the slab or none off it.
+// In her bind pose it checks instead, as before, that the ball of her left foot is within 1 cm of the top of the step
 (method World.CheckShowIKStep -> :
 	(if this.ikChecked
 		(return)
 	)
-	(if (this.ikTime < 3.0)
+	(if (this.ikCheckClock < 3.0)
 		(return)
 	)
-	(this.ikChecked = true)
 	
 	(Float32 floorTop = T3D.Config.IK.FloorTopHeight)
 	(Float32 step = (IKStepHeight this.ikStepIndex))
 	(Float32 stepTop = (floorTop + step))
 	
-	// The step block mesh is 1 m tall from z = 0, its body scale holds the height of the block and its model matrix the base in r2.w
-	(IBody stepBody = this.ikStepBody)
-	(Matrix4x4 stepModel)
-	(stepBody.GetModel stepModel)
-	(Vec3 blockScale)
-	(stepBody.GetScale blockScale)
-	(Float32 blockBase = stepModel.r2.w)
-	(Float32 blockTop = (blockBase + blockScale.z))
+	(if (this.ikCheckFrames == 0)
+		// The step block mesh is 1 m tall from z = 0, its body scale holds the height of the block and its model matrix the base in r2.w
+		(IBody stepBody = this.ikStepBody)
+		(Matrix4x4 stepModel)
+		(stepBody.GetModel stepModel)
+		(Vec3 blockScale)
+		(stepBody.GetScale blockScale)
+		(Float32 blockBase = stepModel.r2.w)
+		(Float32 blockTop = (blockBase + blockScale.z))
+		
+		(Vec3 left)
+		(GetDollBonePosition this.ikDolls this.ikBodyId "foot_l" left)
+		(Vec3 right)
+		(GetDollBonePosition this.ikDolls this.ikBodyId "foot_r" right)
+		(Vec3 leftBall)
+		(GetDollBonePosition this.ikDolls this.ikBodyId "ball_l" leftBall)
+		(Vec3 rightBall)
+		(GetDollBonePosition this.ikDolls this.ikBodyId "ball_r" rightBall)
+		
+		(Vec3 head)
+		(GetDollBonePosition this.ikDolls this.ikBodyId "head" head)
+		(Vec3 look)
+		(Float32 lookWeight = (this.ikDolls.GetLookDirection this.ikBodyId look))
+		(Float32 lookHorizontal = (Sys.Maths.F32.SquareRoot ((look.x * look.x) + (look.y * look.y))))
+		(Float32 lookPitch = ((Sys.Maths.F32.ArcTanYX look.z lookHorizontal) * 57.29578))
+		(Float32 tx = (this.ikTarget.x - head.x))
+		(Float32 ty = (this.ikTarget.y - head.y))
+		(Float32 tz = (this.ikTarget.z - head.z))
+		(Float32 targetHorizontal = (Sys.Maths.F32.SquareRoot ((tx * tx) + (ty * ty))))
+		(Float32 targetPitch = ((Sys.Maths.F32.ArcTanYX tz targetHorizontal) * 57.29578))
+		
+		(IStringBuilder sb = (Sys.Type.NewParagraphBuilder))
+		(#build sb "SHOWIK-CHECK step " step " m, floor top " floorTop ", IK step top " stepTop ", block base " blockBase ", block top " blockTop ", block z scale " blockScale.z)
+		(Sys.Print sb)
+		(IStringBuilder sbFeet = (Sys.Type.NewParagraphBuilder))
+		(#build sbFeet "SHOWIK-CHECK left foot " left.x " " left.y " " left.z ", right foot " right.x " " right.y " " right.z ", step x " this.ikStepX0 " to " this.ikStepX1 ", y " this.ikStepY0 " to " this.ikStepY1)
+		(Sys.Print sbFeet)
+		(IStringBuilder sbBalls = (Sys.Type.NewParagraphBuilder))
+		(#build sbBalls "SHOWIK-CHECK left ball " leftBall.x " " leftBall.y " " leftBall.z ", right ball " rightBall.x " " rightBall.y " " rightBall.z)
+		(Sys.Print sbBalls)
+		(IStringBuilder sbLook = (Sys.Type.NewParagraphBuilder))
+		(#build sbLook "SHOWIK-CHECK look direction pitch " lookPitch " degrees, target from head pitch " targetPitch " degrees, look weight " lookWeight)
+		(Sys.Print sbLook)
+		
+		(if (step > 0)
+			(Float32 topGap = (blockTop - stepTop))
+			(if (topGap < 0) (topGap = (0 - topGap)))
+			(if (topGap > 0.001)
+				(Sys.Throw 0 "SHOWIK-CHECK: the top of the step block is not at the IK step top")
+			)
+			// the model matrix must not scale z as well, or the body scale would be applied twice
+			(Float32 matrixZGap = (stepModel.r2.z - 1.0))
+			(if (matrixZGap < 0) (matrixZGap = (0 - matrixZGap)))
+			(if (matrixZGap > 0.0001)
+				(Sys.Throw 0 "SHOWIK-CHECK: the model matrix of the step block scales z, but the body scale already does")
+			)
+			(if (not this.ikDancing)
+				(Bool leftBallOverStep = (((leftBall.x >= this.ikStepX0) and (leftBall.x <= this.ikStepX1)) and ((leftBall.y >= this.ikStepY0) and (leftBall.y <= this.ikStepY1))))
+				(if (not leftBallOverStep)
+					(Sys.Throw 0 "SHOWIK-CHECK: her left foot is not over the step")
+				)
+				// ball_l is the ball of the left foot, about 1 cm above the sole. The ankle bone foot_l is about 8 cm above it
+				(Float32 footGap = (leftBall.z - stepTop))
+				(if (footGap < 0) (footGap = (0 - footGap)))
+				(if (footGap > 0.01)
+					(Sys.Throw 0 "SHOWIK-CHECK: the ball of her left foot is more than 1 cm from the top of the step")
+				)
+			)
+		)
+		
+		(if (not this.ikDancing)
+			(this.ikChecked = true)
+			(Sys.Print "SHOWIK-CHECK passed")
+			(return)
+		)
+	)
 	
-	(Vec3 left)
-	(GetDollBonePosition this.ikDolls this.ikBodyId "foot_l" left)
-	(Vec3 right)
-	(GetDollBonePosition this.ikDolls this.ikBodyId "foot_r" right)
-	(Vec3 leftBall)
-	(GetDollBonePosition this.ikDolls this.ikBodyId "ball_l" leftBall)
-	(Vec3 rightBall)
-	(GetDollBonePosition this.ikDolls this.ikBodyId "ball_r" rightBall)
-	(Bool leftOverStep = (((left.x >= this.ikStepX0) and (left.x <= this.ikStepX1)) and ((left.y >= this.ikStepY0) and (left.y <= this.ikStepY1))))
+	(this.ikCheckFrames += 1)
 	
-	(Vec3 head)
-	(GetDollBonePosition this.ikDolls this.ikBodyId "head" head)
-	(Vec3 look)
-	(Float32 lookWeight = (this.ikDolls.GetLookDirection this.ikBodyId look))
-	(Float32 lookHorizontal = (Sys.Maths.F32.SquareRoot ((look.x * look.x) + (look.y * look.y))))
-	(Float32 lookPitch = ((Sys.Maths.F32.ArcTanYX look.z lookHorizontal) * 57.29578))
-	(Float32 tx = (this.ikTarget.x - head.x))
-	(Float32 ty = (this.ikTarget.y - head.y))
-	(Float32 tz = (this.ikTarget.z - head.z))
-	(Float32 targetHorizontal = (Sys.Maths.F32.SquareRoot ((tx * tx) + (ty * ty))))
-	(Float32 targetPitch = ((Sys.Maths.F32.ArcTanYX tz targetHorizontal) * 57.29578))
+	// Sample both feet. The ball of a foot is about 1 cm above its sole, and the dance lifts a foot by up to 8 cm
+	(Vec3 ballL)
+	(GetDollBonePosition this.ikDolls this.ikBodyId "ball_l" ballL)
+	(Vec3 ballR)
+	(GetDollBonePosition this.ikDolls this.ikBodyId "ball_r" ballR)
+	(this.CheckShowIKDanceFoot ballL true floorTop stepTop step)
+	(this.CheckShowIKDanceFoot ballR false floorTop stepTop step)
 	
-	(IStringBuilder sb = (Sys.Type.NewParagraphBuilder))
-	(#build sb "SHOWIK-CHECK step " step " m, floor top " floorTop ", IK step top " stepTop ", block base " blockBase ", block top " blockTop ", block z scale " blockScale.z)
-	(Sys.Print sb)
-	(IStringBuilder sbFeet = (Sys.Type.NewParagraphBuilder))
-	(#build sbFeet "SHOWIK-CHECK left foot " left.x " " left.y " " left.z ", right foot " right.x " " right.y " " right.z ", step x " this.ikStepX0 " to " this.ikStepX1 ", y " this.ikStepY0 " to " this.ikStepY1)
-	(Sys.Print sbFeet)
-	(IStringBuilder sbBalls = (Sys.Type.NewParagraphBuilder))
-	(#build sbBalls "SHOWIK-CHECK left ball " leftBall.x " " leftBall.y " " leftBall.z ", right ball " rightBall.x " " rightBall.y " " rightBall.z)
-	(Sys.Print sbBalls)
-	(IStringBuilder sbLook = (Sys.Type.NewParagraphBuilder))
-	(#build sbLook "SHOWIK-CHECK look direction pitch " lookPitch " degrees, target from head pitch " targetPitch " degrees, look weight " lookWeight)
-	(Sys.Print sbLook)
+	(Float32 sampleEnd = (3.0 + this.ikDanceSeconds))
+	(if (this.ikCheckClock < sampleEnd)
+		(return)
+	)
+	(this.ikChecked = true)
+	
+	(IStringBuilder sbCounts = (Sys.Type.NewParagraphBuilder))
+	(#build sbCounts "SHOWIK-CHECK dance " this.ikDanceSeconds " s, frames sampled " this.ikCheckFrames ", planted samples on the slab " this.ikOnSlabPlanted ", planted samples off the slab " this.ikOffSlabPlanted ", left foot lifted over the slab " this.ikLeftLifted ", right foot lifted off the slab " this.ikRightLifted)
+	(Sys.Print sbCounts)
 	
 	(if (step > 0)
-		(Float32 topGap = (blockTop - stepTop))
-		(if (topGap < 0) (topGap = (0 - topGap)))
-		(if (topGap > 0.001)
-			(Sys.Throw 0 "SHOWIK-CHECK: the top of the step block is not at the IK step top")
+		(if (this.ikOnSlabPlanted == 0)
+			(Sys.Throw 0 "SHOWIK-CHECK: no planted sample of a foot was on the slab, so the slab does not interact with the dance")
 		)
-		// the model matrix must not scale z as well, or the body scale would be applied twice
-		(Float32 matrixZGap = (stepModel.r2.z - 1.0))
-		(if (matrixZGap < 0) (matrixZGap = (0 - matrixZGap)))
-		(if (matrixZGap > 0.0001)
-			(Sys.Throw 0 "SHOWIK-CHECK: the model matrix of the step block scales z, but the body scale already does")
-		)
-		(if (not leftOverStep)
-			(Sys.Throw 0 "SHOWIK-CHECK: her left foot is not over the step")
-		)
-		// ball_l is the ball of the left foot, about 1 cm above the sole. The ankle bone foot_l is about 8 cm above it
-		(Float32 footGap = (leftBall.z - stepTop))
-		(if (footGap < 0) (footGap = (0 - footGap)))
-		(if (footGap > 0.01)
-			(Sys.Throw 0 "SHOWIK-CHECK: the ball of her left foot is more than 1 cm from the top of the step")
+		(if (this.ikOffSlabPlanted == 0)
+			(Sys.Throw 0 "SHOWIK-CHECK: no planted sample of a foot was off the slab, so the dance does not use the floor beside the slab")
 		)
 	)
 	(Sys.Print "SHOWIK-CHECK passed")
+)
+
+// One foot of one sampled frame of the dance self-check. ball is the world position of its ball bone. The foot is planted in the dance if the ball is no more than 1.5 cm above the lowest ball of the dance,
+// which is about 1.4 cm above the model z = 0 sole plane. The bones read here are after foot IK, which moves a foot by the height of the floor or slab under it, so the height of the ball in the animation is
+// the height of the ball above the surface under it: rootZ is the floor top, and the IK adds (surface - rootZ)
+(method World.CheckShowIKDanceFoot (Vec3 ball)(Bool isLeft)(Float32 floorTop)(Float32 stepTop)(Float32 step)-> :
+	(Bool overSlab = (((ball.x >= this.ikStepX0) and (ball.x <= this.ikStepX1)) and ((ball.y >= this.ikStepY0) and (ball.y <= this.ikStepY1))))
+	(if (step <= 0)
+		(overSlab = false)
+	)
+	(Float32 surface = floorTop)
+	(if overSlab
+		(surface = stepTop)
+	)
+	
+	(Float32 lowestBall = 0.014)
+	(Float32 plantedMargin = 0.015)
+	(Float32 liftedMargin = 0.025)
+	(Float32 tolerance = 0.015)
+	
+	(Float32 animationBall = (ball.z - surface))
+	(Float32 aboveLowest = (animationBall - lowestBall))
+	
+	(if (aboveLowest <= plantedMargin)
+		(Float32 gap = (ball.z - surface))
+		(if (gap < 0) (gap = (0 - gap)))
+		(if overSlab
+			(this.ikOnSlabPlanted += 1)
+			(if (gap > (tolerance + lowestBall))
+				(Sys.Throw 0 "SHOWIK-CHECK: a foot planted in the dance is over the slab, but the ball of the foot is more than 1.5 cm from the top of the slab")
+			)
+		else
+			(this.ikOffSlabPlanted += 1)
+			(if (gap > (tolerance + lowestBall))
+				(Sys.Throw 0 "SHOWIK-CHECK: a foot planted in the dance is off the slab, but the ball of the foot is more than 1.5 cm from the floor")
+			)
+		)
+	else
+		(if (aboveLowest > liftedMargin)
+			(if (overSlab and isLeft)
+				(this.ikLeftLifted += 1)
+			)
+			(if ((not overSlab) and (not isLeft))
+				(this.ikRightLifted += 1)
+			)
+		)
+	)
 )
 
 // F10 turns foot IK on and off
@@ -1352,6 +1493,18 @@
 			(#build this.tempBuilder "Target: frozen. " freezeKey " unfreezes")
 		else
 			(#build this.tempBuilder "Target: moving. " freezeKey " freezes")
+		)
+		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
+		
+		(ikRect.top = 106)
+		(ikRect.bottom = 126)
+		(gui.FillRect ikRect 0xFF404020)
+		(this.tempBuilder.Clear)
+		(IString danceKey = T3D.Config.IK.DanceKeyName)
+		(if this.ikDancing
+			(#build this.tempBuilder "MarySue: disco dance. " danceKey " switches to the bind pose")
+		else
+			(#build this.tempBuilder "MarySue: bind pose. " danceKey " switches to the disco dance")
 		)
 		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
 	)

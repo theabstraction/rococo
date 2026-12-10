@@ -401,7 +401,10 @@ namespace
 				  meshId = body->Mesh();
 			  }
 
-			  ObjectInstance instance{ body->Model(), Vec3 {1.0f, 1.0f, 1.0f}, body->GetEmissive(), RGBA(0, 0, 0, 0) };
+			  // A skinned entity is drawn with the skinned vertex shaders, which ignore instance.scale. An unskinned dynamic entity, such as the ShowMarySueIK step block,
+			  // is drawn with the object vertex shaders, which scale by instance.scale, see IBody.SetScale
+			  Vec3 scale = hasPalette ? Vec3 {1.0f, 1.0f, 1.0f} : body->Scale();
+			  ObjectInstance instance{ body->Model(), scale, body->GetEmissive(), RGBA(0, 0, 0, 0) };
 			  drawQueue.push_back(instance);
 
 			  if (hasPalette)

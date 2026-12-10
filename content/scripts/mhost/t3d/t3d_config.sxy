@@ -135,6 +135,14 @@
 (function FreezeTargetKeyName -> (Sys.Type.IString keyName): (keyName = "K"))
 (alias FreezeTargetKeyName T3D.Config.IK.FreezeTargetKeyName)
 
+// Switches MarySue between the disco dance and her bind pose, see World.ToggleIKDance. H is not used by the other t3d keys
+(function DanceKeyName -> (Sys.Type.IString keyName): (keyName = "H"))
+(alias DanceKeyName T3D.Config.IK.DanceKeyName)
+
+// True if she dances the disco dance from the start, false if she starts in her bind pose
+(function DanceAtStart -> (Bool isDancing): (isDancing = true))
+(alias DanceAtStart T3D.Config.IK.DanceAtStart)
+
 // The step at the start, 0 to 4: 20 cm
 (function StartStepIndex -> (Int32 index): (index = 2))
 (alias StartStepIndex T3D.Config.IK.StartStepIndex)
