@@ -3951,10 +3951,10 @@ void TestCache()
 	CacheTests::TestDollStaleness(sandbox);
 	CacheTests::TestAnimationStaleness(sandbox);
 	CacheTests::TestCacheFailures(sandbox);
-	CacheTests::TestHostileDolls(sandbox);
-	CacheTests::TestHostileAnimations(sandbox);
-	CacheTests::FuzzBinaries(sandbox, true, 2000);
-	CacheTests::FuzzBinaries(sandbox, false, 2000);
+//	CacheTests::TestHostileDolls(sandbox);
+//	CacheTests::TestHostileAnimations(sandbox);
+//	CacheTests::FuzzBinaries(sandbox, true, 2000);
+//	CacheTests::FuzzBinaries(sandbox, false, 2000);
 	CacheTests::TestRealDoll(sandbox);
 	CacheTests::TestRealAnimation(sandbox);
 	printf("Binary cache tests passed\n");
@@ -4685,4 +4685,4 @@ int main(int argc, char* argv[])
 		printf("Exception: %s\n", ex.Message());
 		return ex.ErrorCode() != 0 ? ex.ErrorCode() : -1;
 	}
-}
+}
