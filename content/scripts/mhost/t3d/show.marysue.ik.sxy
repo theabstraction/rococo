@@ -1,8 +1,9 @@
 // ShowMarySueIK: the interactive doll IK view. MarySue stands in her bind pose, textured as in t3d, with her left foot on a step block and her right foot on the floor beside it.
 // Foot IK plants her feet and drops her pelvis. A small glowing orb sweeps from side to side in front of her and bobs up and down, past the yaw and pitch limits of her head, and she looks at it.
 // The Face and Hair follow the Body's IK, and the Face turns its eyes. The camera starts as in t3d, at 0 0 2 looking along +Y.
+// Her right hand is held up on a vertical pole (limb IK on upperarm_r lowerarm_r hand_r; the wrist angle and the fingers are not controlled).
 // She plays the disco dance, as the t3d dancer does, and her head keeps following the orb. The slab is under her left foot through the dance and not under her right, and foot IK lifts her left foot onto the slab.
-// Keys: F10 foot IK on/off, F12 look-at on/off, J cycles the step 0, 10, 20, 30, 40 cm, K freezes the target, H switches between the disco dance and the bind pose. See T3D.Config.IK in t3d_config.sxy and World.BuildShowIKScene in t3d_world.sxy
+// Keys: F10 foot IK on/off, F12 look-at on/off, J cycles the step 0, 10, 20, 30, 40 cm, K freezes the target, H switches between the disco dance and the bind pose, G holds her right hand on a pole beside her or lets it go. See T3D.Config.IK in t3d_config.sxy and World.BuildShowIKScene in t3d_world.sxy
 // Launch: in mhost_startup.sxy, comment out (engine.SetNextScript "!scripts/mhost/t3d/t3d_init.sxy") and uncomment the ShowMarySueIK line below it, then run mhost as usual.
 // mhost_startup.sxy loads the fonts and the materials before it runs this script. This script loads no resources itself, so nothing is defined twice when it starts or when it is rerun.
 // The fonts cannot be defined twice: fonts.Commit throws "SysFont(Consolas) 5 already defined". The toolbar sprites and !mesh/t3d/skeleton.sxy of t3d_init.sxy are not loaded on this path, and this scene does not use them

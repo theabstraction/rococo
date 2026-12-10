@@ -53,6 +53,7 @@
 	(alias TextureDoll T3D.Objects.TextureDoll)
 	(alias MakeIKStepBlock T3D.Objects.MakeIKStepBlock)
 	(alias MakeIKTarget T3D.Objects.MakeIKTarget)
+	(alias MakeIKPole T3D.Objects.MakeIKPole)
 
 (function MakeHuman (IString meshName) -> :
 	(IRodTesselator human (RodTesselator))
@@ -1212,6 +1213,28 @@
 	(Vec2 se = x1 y0)
 	(Vec2 sw = x0 y0)
 	(rod.AddBox 1.0 nw ne se sw)
+	
+	(rod.CopyToMeshBuilder meshId false false true)
+)
+
+// ShowMarySueIK: the pole her right hand holds, a vertical tube of the given radius and height with its axis through the mesh origin, from z = 0 up
+(function MakeIKPole (IString meshId)(Float32 radius)(Float32 height)-> :
+	(IRodTesselator rod (RodTesselator))
+	(rod.Clear)
+	
+	(IMaterialBuilder mb (MaterialBuilder))
+	
+	(MaterialVertexData steel)
+	(mb.PopulateMaterialTextures .Marble 0 steel)
+	(steel.colour = (Sys.Type.ToRGBAb 0.55 0.58 0.62 0))
+	(steel.gloss = 0.6)
+	
+	(rod.SetMaterialTop steel)
+	(rod.SetMaterialMiddle steel)
+	(rod.SetMaterialBottom steel)
+	(rod.UseSmoothNormals)
+	
+	(rod.AddTube height radius radius 16)
 	
 	(rod.CopyToMeshBuilder meshId false false true)
 )

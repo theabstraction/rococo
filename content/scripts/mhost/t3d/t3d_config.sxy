@@ -143,6 +143,44 @@
 (function DanceAtStart -> (Bool isDancing): (isDancing = true))
 (alias DanceAtStart T3D.Config.IK.DanceAtStart)
 
+// Holds her right hand on a vertical pole while the rest of her body plays the dance, see World.ToggleIKGrip and World.ApplyIKGrip. G is not used by the other t3d keys
+(function GripKeyName -> (Sys.Type.IString keyName): (keyName = "G"))
+(alias GripKeyName T3D.Config.IK.GripKeyName)
+
+// True if her right hand holds the pole from the start
+(function GripAtStart -> (Bool isGripping): (isGripping = true))
+(alias GripAtStart T3D.Config.IK.GripAtStart)
+
+// The arm that holds the pole, root first, as IDollHouse.SetLimbTarget takes it. Her right arm
+(function GripBones -> (Sys.Type.IString bones): (bones = "upperarm_r lowerarm_r hand_r"))
+(alias GripBones T3D.Config.IK.GripBones)
+
+// The pole stands on the floor top at this world x and y, metres, beside her right side. She stands at x 1.0, y 4.2 facing -y, so her right is -x
+(function PoleX -> (Float32 metres): (metres = 0.78))
+(function PoleY -> (Float32 metres): (metres = 4.02))
+(alias PoleX T3D.Config.IK.PoleX)
+(alias PoleY T3D.Config.IK.PoleY)
+
+// The radius of the pole and its height above the floor top, metres
+(function PoleRadius -> (Float32 metres): (metres = 0.025))
+(function PoleHeight -> (Float32 metres): (metres = 2.05))
+(alias PoleRadius T3D.Config.IK.PoleRadius)
+(alias PoleHeight T3D.Config.IK.PoleHeight)
+
+// The height of the grip point on the pole above the floor top, metres. Her shoulder is about 1.4 m above the floor top, so this is a raised hand
+(function GripHeight -> (Float32 metres): (metres = 1.50))
+(alias GripHeight T3D.Config.IK.GripHeight)
+
+// Where her right elbow aims, relative to the grip point: this far to her right and this far below it, metres, so the elbow points outwards and down
+(function GripElbowOutwards -> (Float32 metres): (metres = 0.3))
+(function GripElbowDown -> (Float32 metres): (metres = 0.5))
+(alias GripElbowOutwards T3D.Config.IK.GripElbowOutwards)
+(alias GripElbowDown T3D.Config.IK.GripElbowDown)
+
+// The self-check counts the dance frames in which her right hand is more than this far from the grip point, metres
+(function GripTolerance -> (Float32 metres): (metres = 0.03))
+(alias GripTolerance T3D.Config.IK.GripTolerance)
+
 // The step at the start, 0 to 4: 20 cm
 (function StartStepIndex -> (Int32 index): (index = 2))
 (alias StartStepIndex T3D.Config.IK.StartStepIndex)

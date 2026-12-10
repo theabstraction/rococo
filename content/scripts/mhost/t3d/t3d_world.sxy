@@ -106,6 +106,24 @@
 	(Int32 ikOffSlabPlanted) // samples of a foot planted in the dance with its ball off the slab
 	(Int32 ikLeftLifted)     // samples of her left foot lifted by the dance, over the slab
 	(Int32 ikRightLifted)    // samples of her right foot lifted by the dance, off the slab
+	(Bool ikGripOn)            // true while her right hand is held on the pole by a limb target. G toggles it, see World.ToggleIKGrip
+	(Vec3 ikGrip)              // the grip point on the pole, world
+	(Vec3 ikGripElbow)         // where her right elbow aims, world
+	(IBody ikPoleBody)
+	(ROID ikPoleId)
+	(Int32 ikGripSamples)      // samples of the dance self-check taken with the grip on
+	(Int32 ikGripMisses)       // of those, the samples with her right hand more than T3D.Config.IK.GripTolerance from the grip point
+	(Int32 ikGripUnreachable)  // samples where the grip point is further from her right shoulder than her arm is long
+	(Float32 ikGripWorst)      // the largest distance of her right hand from the grip point over the samples, metres
+	(Float32 ikShoulderSumX)   // sums over the samples of her right shoulder, for its average
+	(Float32 ikShoulderSumY)
+	(Float32 ikShoulderSumZ)
+	(Float32 ikElbowSumX)      // sums over the samples of her right elbow, for its average
+	(Float32 ikElbowSumY)
+	(Float32 ikElbowSumZ)
+	(Float32 ikShoulderGripMin) // the smallest and largest distance of her right shoulder from the grip point over the samples
+	(Float32 ikShoulderGripMax)
+	(Float32 ikArmLength)      // her right upper arm and forearm, metres
 )
 
 (method World.UpdateMouseLook (Vec2 delta)-> :
@@ -903,6 +921,46 @@
 	(scene.AddDynamicObject targetId)
 	(this.ikTargetId = targetId)
 	
+	// The pole her right hand holds, a vertical tube from the floor top. Added as the slab is, as a dynamic object with a body scale of 1
+	(Float32 poleX = T3D.Config.IK.PoleX)
+	(Float32 poleY = T3D.Config.IK.PoleY)
+	(Float32 poleRadius = T3D.Config.IK.PoleRadius)
+	(Float32 poleHeight = T3D.Config.IK.PoleHeight)
+	(MakeIKPole "ik.pole.1" poleRadius poleHeight)
+	(Matrix4x4 poleModel = 
+		(1 0 0 0)
+		(0 1 0 0)
+		(0 0 1 0)
+		(0 0 0 1)
+	)
+	(poleModel.r0.w = poleX)
+	(poleModel.r1.w = poleY)
+	(poleModel.r2.w = floorTop)
+	(Vec3 poleScale = 1 1 1)
+	(ROID poleId = ecs.NewROID)
+	(this.ikPoleBody = (AddBody poleId))
+	(IBody poleBody = this.ikPoleBody)
+	(poleBody.SetScale poleScale)
+	(poleBody.SetModelMatrix poleModel)
+	(poleBody.SetMeshByName "ik.pole.1")
+	(scene.AddDynamicObject poleId)
+	(this.ikPoleId = poleId)
+	
+	// The grip point is on the axis of the pole, and her right elbow aims outwards (to her right) and down from it. Her right is the forward vector turned clockwise, (f.y, -f.x)
+	(Float32 gripZ = (floorTop + T3D.Config.IK.GripHeight))
+	(Vec3 grip = poleX poleY gripZ)
+	(this.ikGrip = grip)
+	(Float32 outwards = T3D.Config.IK.GripElbowOutwards)
+	(Float32 down = T3D.Config.IK.GripElbowDown)
+	(Float32 rightX = this.ikForward.y)
+	(Float32 rightY = (0 - this.ikForward.x))
+	(Float32 elbowX = (poleX + (outwards * rightX)))
+	(Float32 elbowY = (poleY + (outwards * rightY)))
+	(Float32 elbowZ = (gripZ - down))
+	(Vec3 elbow = elbowX elbowY elbowZ)
+	(this.ikGripElbow = elbow)
+	(this.ikShoulderGripMin = 100)
+	
 	// IK, as in doll.ik.sxy, but with the default rates so the head and feet ease
 	(dolls.SetFootLimits bodyId 0.35 0.1 0.6 0.6 30)
 	(dolls.SetLookAtLimits bodyId 70 35 45 30 20)
@@ -931,6 +989,9 @@
 	(this.ApplyIKStep)
 	(this.PlaceIKTarget)
 	(this.ApplyIKLookAt)
+	
+	(this.ikGripOn = T3D.Config.IK.GripAtStart)
+	(this.ApplyIKGrip)
 )
 
 // Sets the step height of ikStepIndex: the step block is scaled in z, the doll's root is put on top of the step, and the IK floor is the floor top and a step under her left foot
@@ -991,6 +1052,30 @@
 	else
 		(this.ikDolls.ClearLookAt this.ikBodyId)
 		(this.ikDolls.ClearLookAt this.ikFaceId)
+	)
+)
+
+// Holds her right hand on the grip point of the pole, or lets it go. The limb target is kept by the rig in world space until it is cleared, so one call is enough, and not one a frame.
+// It is solved after the dance is sampled and her feet and pelvis are corrected, and before her head looks at the orb, and it eases in and out
+(method World.ApplyIKGrip -> :
+	(IString bones = T3D.Config.IK.GripBones)
+	(if this.ikGripOn
+		(this.ikDolls.SetLimbTarget this.ikBodyId bones this.ikGrip this.ikGripElbow 1)
+	else
+		(this.ikDolls.ClearLimbTarget this.ikBodyId bones)
+	)
+)
+
+// G holds her right hand on the pole or lets it go
+(method World.ToggleIKGrip -> :
+	(if this.isShowIK
+		(this.ikGripOn = (not this.ikGripOn))
+		(this.ApplyIKGrip)
+		(if this.ikGripOn
+			(this.Log "Right hand: on the pole")
+		else
+			(this.Log "Right hand: free")
+		)
 	)
 )
 
@@ -1085,6 +1170,7 @@
 // It throws if the top of the visible step block is not at the IK step top, if the model matrix of the block scales z as well as the body scale, if a foot that is planted in the dance and over the slab
 // has its ball more than 1.5 cm from the top of the slab, if a foot that is planted in the dance and off the slab has its ball more than 1.5 cm from the floor, or if there is no planted sample on the slab or none off it.
 // In her bind pose it checks instead, as before, that the ball of her left foot is within 1 cm of the top of the step
+// With her right hand on the pole it also counts the dance frames in which that hand is more than T3D.Config.IK.GripTolerance from the grip point, logs the count and the worst distance with the shoulder statistics, and throws if there are any
 (method World.CheckShowIKStep -> :
 	(if this.ikChecked
 		(return)
@@ -1168,6 +1254,9 @@
 		)
 		
 		(if (not this.ikDancing)
+			// In her bind pose the right hand is only logged: the grip point is placed for the dance, and the bind pose may not reach it
+			(this.SampleIKGrip)
+			(this.LogIKGrip "bind pose")
 			(this.ikChecked = true)
 			(Sys.Print "SHOWIK-CHECK passed")
 			(return)
@@ -1183,6 +1272,7 @@
 	(GetDollBonePosition this.ikDolls this.ikBodyId "ball_r" ballR)
 	(this.CheckShowIKDanceFoot ballL true floorTop stepTop step)
 	(this.CheckShowIKDanceFoot ballR false floorTop stepTop step)
+	(this.SampleIKGrip)
 	
 	(Float32 sampleEnd = (3.0 + this.ikDanceSeconds))
 	(if (this.ikCheckClock < sampleEnd)
@@ -1193,6 +1283,14 @@
 	(IStringBuilder sbCounts = (Sys.Type.NewParagraphBuilder))
 	(#build sbCounts "SHOWIK-CHECK dance " this.ikDanceSeconds " s, frames sampled " this.ikCheckFrames ", planted samples on the slab " this.ikOnSlabPlanted ", planted samples off the slab " this.ikOffSlabPlanted ", left foot lifted over the slab " this.ikLeftLifted ", right foot lifted off the slab " this.ikRightLifted)
 	(Sys.Print sbCounts)
+	(this.LogIKGrip "dance")
+	
+	// If she held the pole for the whole dance, her right hand has to have stayed on the grip point, within the tolerance, on every frame
+	(if (this.ikGripSamples == this.ikCheckFrames)
+		(if (this.ikGripMisses > 0)
+			(Sys.Throw 0 "SHOWIK-CHECK: her right hand was further from the grip point than T3D.Config.IK.GripTolerance on some frames of the dance")
+		)
+	)
 	
 	(if (step > 0)
 		(if (this.ikOnSlabPlanted == 0)
@@ -1203,6 +1301,74 @@
 		)
 	)
 	(Sys.Print "SHOWIK-CHECK passed")
+)
+
+// One frame of the right arm of the self-check. The shoulder statistics are taken whether she holds the pole or not, so the grip point can be placed from them: where her shoulder is on average, and how far
+// the grip point is from it. With the grip on, her right hand (the wrist bone hand_r, which the two bone solve puts on the grip point) is also measured from the grip point
+(method World.SampleIKGrip -> :
+	(Vec3 shoulder)
+	(GetDollBonePosition this.ikDolls this.ikBodyId "upperarm_r" shoulder)
+	(Vec3 elbow)
+	(GetDollBonePosition this.ikDolls this.ikBodyId "lowerarm_r" elbow)
+	(Vec3 hand)
+	(GetDollBonePosition this.ikDolls this.ikBodyId "hand_r" hand)
+	
+	(Float32 upper = (Sys.Geometry.F32.Distance shoulder elbow))
+	(Float32 lower = (Sys.Geometry.F32.Distance elbow hand))
+	(Float32 armLength = (upper + lower))
+	(this.ikArmLength = armLength)
+	
+	(Float32 shoulderGrip = (Sys.Geometry.F32.Distance shoulder this.ikGrip))
+	(this.ikShoulderSumX += shoulder.x)
+	(this.ikShoulderSumY += shoulder.y)
+	(this.ikShoulderSumZ += shoulder.z)
+	(this.ikElbowSumX += elbow.x)
+	(this.ikElbowSumY += elbow.y)
+	(this.ikElbowSumZ += elbow.z)
+	(if (shoulderGrip < this.ikShoulderGripMin)
+		(this.ikShoulderGripMin = shoulderGrip)
+	)
+	(if (shoulderGrip > this.ikShoulderGripMax)
+		(this.ikShoulderGripMax = shoulderGrip)
+	)
+	
+	(if this.ikGripOn
+		(this.ikGripSamples += 1)
+		(Float32 handGap = (Sys.Geometry.F32.Distance hand this.ikGrip))
+		(Float32 tolerance = T3D.Config.IK.GripTolerance)
+		(if (handGap > tolerance)
+			(this.ikGripMisses += 1)
+		)
+		(if (handGap > this.ikGripWorst)
+			(this.ikGripWorst = handGap)
+		)
+		(if (shoulderGrip > armLength)
+			(this.ikGripUnreachable += 1)
+		)
+	)
+)
+
+// Logs the right arm statistics of SampleIKGrip, one builder to a line
+(method World.LogIKGrip (IString phase)-> :
+	(Int32 samples = this.ikCheckFrames)
+	(if (samples < 1)
+		(samples = 1)
+	)
+	(Float32 count = (Sys.Maths.I32.ToFloat32 samples))
+	(Float32 averageX = (this.ikShoulderSumX / count))
+	(Float32 averageY = (this.ikShoulderSumY / count))
+	(Float32 averageZ = (this.ikShoulderSumZ / count))
+	(Float32 elbowX = (this.ikElbowSumX / count))
+	(Float32 elbowY = (this.ikElbowSumY / count))
+	(Float32 elbowZ = (this.ikElbowSumZ / count))
+	
+	(IStringBuilder sbShoulder = (Sys.Type.NewParagraphBuilder))
+	(#build sbShoulder "SHOWIK-CHECK right arm " phase ": shoulder average " averageX " " averageY " " averageZ ", elbow average " elbowX " " elbowY " " elbowZ ", arm length " this.ikArmLength ", grip " this.ikGrip.x " " this.ikGrip.y " " this.ikGrip.z)
+	(Sys.Print sbShoulder)
+	
+	(IStringBuilder sbReach = (Sys.Type.NewParagraphBuilder))
+	(#build sbReach "SHOWIK-CHECK right arm " phase ": shoulder to grip " this.ikShoulderGripMin " to " this.ikShoulderGripMax " m, samples with the grip on " this.ikGripSamples ", hand more than tolerance from the grip " this.ikGripMisses ", grip out of reach " this.ikGripUnreachable ", worst hand distance " this.ikGripWorst " m")
+	(Sys.Print sbReach)
 )
 
 // One foot of one sampled frame of the dance self-check. ball is the world position of its ball bone. The foot is planted in the dance if the ball is no more than 1.5 cm above the lowest ball of the dance,
@@ -1505,6 +1671,18 @@
 			(#build this.tempBuilder "MarySue: disco dance. " danceKey " switches to the bind pose")
 		else
 			(#build this.tempBuilder "MarySue: bind pose. " danceKey " switches to the disco dance")
+		)
+		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
+		
+		(ikRect.top = 130)
+		(ikRect.bottom = 150)
+		(gui.FillRect ikRect 0xFF404020)
+		(this.tempBuilder.Clear)
+		(IString gripKey = T3D.Config.IK.GripKeyName)
+		(if this.ikGripOn
+			(#build this.tempBuilder "Right hand: on the pole. " gripKey " lets go")
+		else
+			(#build this.tempBuilder "Right hand: free. " gripKey " grips the pole")
 		)
 		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
 	)

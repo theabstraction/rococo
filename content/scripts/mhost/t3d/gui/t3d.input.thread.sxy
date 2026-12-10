@@ -96,6 +96,9 @@
 	// H switches MarySue between the disco dance and her bind pose
 	(Sys.Type.IString ikDanceKeyName = T3D.Config.IK.DanceKeyName)
 	(Int32 ikDanceKey = (keyboard.GetVKeyFromName ikDanceKeyName))
+	// G holds her right hand on the pole or lets it go
+	(Sys.Type.IString ikGripKeyName = T3D.Config.IK.GripKeyName)
+	(Int32 ikGripKey = (keyboard.GetVKeyFromName ikGripKeyName))
 	
 	(this.engine.SetGUIToggleKey guiToggleKey)
 	
@@ -197,6 +200,10 @@
 			
 			(if ((keyEvent.virtualKeyCode == ikDanceKey) and keyEvent.isUp)
 				(this.world.ToggleIKDance)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == ikGripKey) and keyEvent.isUp)
+				(this.world.ToggleIKGrip)
 			)
 			
 			(if ((keyEvent.virtualKeyCode == toggleAmbientOcclusionDebugKey) and keyEvent.isUp)
