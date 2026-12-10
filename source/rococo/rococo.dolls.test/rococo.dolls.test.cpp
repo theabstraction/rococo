@@ -5035,7 +5035,7 @@ void TestFilteredDolls(const IDollModel& doll, IDollLoader& loader)
 float AngleBetweenDegrees(const Vec3& a, const Vec3& b)
 {
 	// atan2 of the cross and dot products keeps its precision for small angles, where acos does not
-	return atan2f(Length(Cross3(a, b)), Dot3(a, b)) * RADIANS_TO_DEGREES_QUOTIENT();
+	return Degrees(Radians{ atan2f(Length(Cross(a, b)), Dot(a, b)) });
 }
 
 Vec3 Rotate3(const Matrix4x4& m, const Vec3& v)
@@ -5125,15 +5125,15 @@ void TestTwoBoneSolver()
 	ValidateLimbLengths(s, hip, 0.5f, 0.45f);
 
 	Vec3 along = Normalize(target - hip);
-	Vec3 kneeOut = (s.mid - hip) - along * Dot3(s.mid - hip, along);
-	Vec3 poleOut = (pole - hip) - along * Dot3(pole - hip, along);
-	VALIDATE(Dot3(kneeOut, poleOut) > 0);
+	Vec3 kneeOut = (s.mid - hip) - along * Dot(s.mid - hip, along);
+	Vec3 poleOut = (pole - hip) - along * Dot(pole - hip, along);
+	VALIDATE(Dot(kneeOut, poleOut) > 0);
 	VALIDATE(Length(kneeOut) > 0.05f);
 
 	// The pole on the other side bends the knee the other way
 	TwoBoneSolution back = SolveTwoBone(hip, knee, ankle, target, Vec3{ 0, -1, 0.5f });
-	Vec3 kneeBack = (back.mid - hip) - along * Dot3(back.mid - hip, along);
-	VALIDATE(Dot3(kneeBack, poleOut) < 0);
+	Vec3 kneeBack = (back.mid - hip) - along * Dot(back.mid - hip, along);
+	VALIDATE(Dot(kneeBack, poleOut) < 0);
 	VALIDATE(NearlyEqual3(back.end, target, 1.0e-4f));
 
 	// Out of reach: the leg points at the target, a millimetre short of straight
@@ -5305,7 +5305,7 @@ void TestFootPlanting()
 
 	// The left knee bent forward, which is world -X for this model
 	Vec3 worldForward = Rotate3(model, Vec3{ 0, 1, 0 });
-	VALIDATE(Dot3(kneeL - (hipL + ankleL) * 0.5f, worldForward) > 0.05f);
+	VALIDATE(Dot(kneeL - (hipL + ankleL) * 0.5f, worldForward) > 0.05f);
 
 	// The feet keep the animated orientation on a flat floor
 	VALIDATE(AngleBetweenDegrees(Rotate3(pose->GetBoneWorld(4), Vec3{ 0, 1, 0 }), Vec3{ 0, 1, 0 }) < 0.01f);

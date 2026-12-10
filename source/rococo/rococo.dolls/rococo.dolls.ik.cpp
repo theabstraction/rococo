@@ -18,14 +18,30 @@ namespace Rococo::Dolls::IK
 		constexpr float TINY = 1.0e-6f;
 		const Vec3 MODEL_UP{ 0, 0, 1 };
 
-		[[nodiscard]] Vec3 MulDirection(cr_m4x4 m, cr_vec3 v)
+		// TransformDirection and TransformPosition of rococo.maths, returning the result
+		[[nodiscard]] Vec3 TransformedDirection(cr_m4x4 m, cr_vec3 v)
 		{
-			return Vec3{ m.row0.x * v.x + m.row0.y * v.y + m.row0.z * v.z, m.row1.x * v.x + m.row1.y * v.y + m.row1.z * v.z, m.row2.x * v.x + m.row2.y * v.y + m.row2.z * v.z };
+			Vec3 result;
+			TransformDirection(m, v, OUT result);
+			return result;
 		}
 
-		[[nodiscard]] Vec3 MulPosition(cr_m4x4 m, cr_vec3 v)
+		[[nodiscard]] Vec3 TransformedPosition(cr_m4x4 m, cr_vec3 v)
 		{
-			return MulDirection(m, v) + Vec3{ m.row0.w, m.row1.w, m.row2.w };
+			Vec3 result;
+			TransformPosition(m, v, OUT result);
+			return result;
+		}
+
+		// The unit vector along v. False, leaving unit unchanged, if v is too short or not finite
+		[[nodiscard]] bool TryUnit(cr_vec3 v, OUT Vec3& unit)
+		{
+			// TryNormalize of rococo.maths refuses vectors under about 3e-4 long, so the length is checked here, at a micron, as the IK did before
+			if (!isfinite(v.x) || !isfinite(v.y) || !isfinite(v.z) || !(Length(v) > TINY))
+			{
+				return false;
+			}
+			return TryNormalize(v, OUT unit);
 		}
 
 		// The rotation of a rigid matrix, without its translation
@@ -37,23 +53,12 @@ namespace Rococo::Dolls::IK
 			return r;
 		}
 
-		[[nodiscard]] bool TryUnit(cr_vec3 v, OUT Vec3& unit)
-		{
-			float len = Length(v);
-			if (!(len > TINY) || !isfinite(len))
-			{
-				return false;
-			}
-			unit = v * (1.0f / len);
-			return true;
-		}
-
 		// A unit vector perpendicular to the unit vector
 		[[nodiscard]] Vec3 AnyPerpendicular(cr_vec3 unit)
 		{
 			Vec3 helper = fabsf(unit.z) < 0.9f ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 };
-			Vec3 p = Cross(unit, helper);
-			return p * (1.0f / Length(p));
+			Vec3 p;
+			return TryNormalize(Cross(unit, helper), OUT p) ? p : Vec3{ 0, 0, 1 };
 		}
 
 		// The fraction of the way a value moves to its goal in dt seconds at the rate. Rates of 0 or less are instant
@@ -74,7 +79,7 @@ namespace Rococo::Dolls::IK
 
 		[[nodiscard]] float EaseTowards(float value, float goal, float rate, float dt)
 		{
-			float next = value + (goal - value) * EaseFraction(rate, dt);
+			float next = Lerp(value, goal, EaseFraction(rate, dt));
 			return fabsf(next - goal) < 1.0e-4f ? goal : next;
 		}
 
@@ -112,15 +117,12 @@ namespace Rococo::Dolls::IK
 			return Matrix4x4::Identity();
 		}
 
-		float c = cosf(radians);
-		float s = sinf(radians);
-		float t = 1.0f - c;
+		// The quaternion (n sin(t/2), cos(t/2)) of the rotation, turned into a matrix for column vectors by rococo.maths
+		float half = 0.5f * radians;
+		Quat q(n * sinf(half), cosf(half));
 
 		Matrix4x4 m;
-		m.row0 = Vec4{ t * n.x * n.x + c,       t * n.x * n.y - s * n.z, t * n.x * n.z + s * n.y, 0 };
-		m.row1 = Vec4{ t * n.x * n.y + s * n.z, t * n.y * n.y + c,       t * n.y * n.z - s * n.x, 0 };
-		m.row2 = Vec4{ t * n.x * n.z - s * n.y, t * n.y * n.z + s * n.x, t * n.z * n.z + c,       0 };
-		m.row3 = Vec4{ 0, 0, 0, 1 };
+		Matrix4x4::FromQuatAndThenTranspose(q, OUT m);
 		return m;
 	}
 
@@ -214,8 +216,8 @@ namespace Rococo::Dolls::IK
 		float horizontal = sqrtf(x * x + y * y);
 
 		YawPitch yp;
-		yp.yaw = (horizontal > TINY ? atan2f(y, x) : 0.0f) * RADIANS_TO_DEGREES_QUOTIENT();
-		yp.pitch = atan2f(direction.z, horizontal) * RADIANS_TO_DEGREES_QUOTIENT();
+		yp.yaw = Degrees(Radians{ horizontal > TINY ? atan2f(y, x) : 0.0f });
+		yp.pitch = Degrees(Radians{ atan2f(direction.z, horizontal) });
 		return yp;
 	}
 
@@ -228,8 +230,8 @@ namespace Rococo::Dolls::IK
 		}
 
 		Vec3 left = Cross(MODEL_UP, f);
-		float yaw = angles.yaw * DEGREES_TO_RADIANS_QUOTIENT();
-		float pitch = angles.pitch * DEGREES_TO_RADIANS_QUOTIENT();
+		float yaw = Radians(Degrees{ angles.yaw });
+		float pitch = Radians(Degrees{ angles.pitch });
 		float cp = cosf(pitch);
 		return f * (cosf(yaw) * cp) + left * (sinf(yaw) * cp) + MODEL_UP * sinf(pitch);
 	}
@@ -557,7 +559,7 @@ namespace Rococo::Dolls::IK
 				{
 					// Bind rotations are orthonormal, so the inverse is the transpose
 					Matrix4x4 inverseRotation = TransposeMatrix(RotationPart(bindWorld[i]));
-					Vec3 local = MulDirection(inverseRotation, modelForward);
+					Vec3 local = TransformedDirection(inverseRotation, modelForward);
 					Vec3 unit;
 					localForward[i] = TryUnit(local, OUT unit) ? unit : Vec3{ 0, 1, 0 };
 				}
@@ -842,7 +844,7 @@ namespace Rococo::Dolls::IK
 
 			[[nodiscard]] Vec3 Forward(BoneIndex bone) const
 			{
-				Vec3 f = MulDirection(world[bone.value], localForward[bone.value]);
+				Vec3 f = TransformedDirection(world[bone.value], localForward[bone.value]);
 				Vec3 unit;
 				return TryUnit(f, OUT unit) ? unit : modelForward;
 			}
@@ -893,7 +895,7 @@ namespace Rococo::Dolls::IK
 
 				const FootSettings& fs = footSettings;
 				Vec3 modelUp;
-				if (!TryUnit(MulDirection(inverseModel, Vec3{ 0, 0, 1 }), OUT modelUp))
+				if (!TryUnit(TransformedDirection(inverseModel, Vec3{ 0, 0, 1 }), OUT modelUp))
 				{
 					modelUp = MODEL_UP;
 				}
@@ -905,11 +907,11 @@ namespace Rococo::Dolls::IK
 				for (int k = 0; k < 2; k++)
 				{
 					ankles[k] = Position(legs[k].end);
-					Vec3 worldAnkle = MulPosition(model, ankles[k]);
+					Vec3 worldAnkle = TransformedPosition(model, ankles[k]);
 
 					// The sole plane of the animation is the model's z = 0, so a foot on it rests on the floor under it
 					Vec3 soleModel{ ankles[k].x, ankles[k].y, 0 };
-					Vec3 worldSole = MulPosition(model, soleModel);
+					Vec3 worldSole = TransformedPosition(model, soleModel);
 
 					UNUSED(worldAnkle);
 					FloorHit sample;
@@ -917,7 +919,7 @@ namespace Rococo::Dolls::IK
 					{
 						lift[k] = ClampRange(sample.height - worldSole.z, -fabsf(fs.maxStepDown), fabsf(fs.maxStepUp));
 						Vec3 n;
-						normals[k] = TryUnit(MulDirection(inverseModel, sample.normal), OUT n) ? n : modelUp;
+						normals[k] = TryUnit(TransformedDirection(inverseModel, sample.normal), OUT n) ? n : modelUp;
 					}
 					else
 					{
@@ -929,8 +931,8 @@ namespace Rococo::Dolls::IK
 				float f = hasFootHistory ? EaseFraction(fs.rate, dt) : 1.0f;
 				for (int k = 0; k < 2; k++)
 				{
-					smoothedLift[k] += (lift[k] - smoothedLift[k]) * f;
-					Vec3 blended = smoothedNormal[k] + (normals[k] - smoothedNormal[k]) * f;
+					smoothedLift[k] = Lerp(smoothedLift[k], lift[k], f);
+					Vec3 blended = Lerp(smoothedNormal[k], normals[k], f);
 					Vec3 unit;
 					smoothedNormal[k] = TryUnit(blended, OUT unit) ? unit : modelUp;
 				}
@@ -961,7 +963,7 @@ namespace Rococo::Dolls::IK
 
 					Vec3 axis = Cross(modelUp, smoothedNormal[k]);
 					float angle = atan2f(Length(axis), Dot(modelUp, smoothedNormal[k]));
-					float maxTilt = fabsf(fs.maxFootTilt) * DEGREES_TO_RADIANS_QUOTIENT();
+					float maxTilt = Radians(Degrees{ fabsf(fs.maxFootTilt) });
 					if (angle > maxTilt) angle = maxTilt;
 					if (angle > 1.0e-4f)
 					{
@@ -984,9 +986,9 @@ namespace Rococo::Dolls::IK
 					}
 
 					Vec3 end = Position(limb.chain.end);
-					Vec3 target = MulPosition(inverseModel, limb.worldTarget);
-					Vec3 pole = MulPosition(inverseModel, limb.worldPole);
-					Vec3 blendedTarget = end + (target - end) * limb.weight;
+					Vec3 target = TransformedPosition(inverseModel, limb.worldTarget);
+					Vec3 pole = TransformedPosition(inverseModel, limb.worldPole);
+					Vec3 blendedTarget = Lerp(end, target, limb.weight);
 
 					bool inReach = SolveChain(limb.chain, blendedTarget, pole);
 					report.limbsSolved++;
@@ -999,8 +1001,8 @@ namespace Rococo::Dolls::IK
 			{
 				Vec3 f = Forward(reference);
 				YawPitch now = GetYawPitch(f, modelForward);
-				float yaw = WrapDegrees(goal.yaw - now.yaw) * fraction * DEGREES_TO_RADIANS_QUOTIENT();
-				float pitch = (goal.pitch - now.pitch) * fraction * DEGREES_TO_RADIANS_QUOTIENT();
+				float yaw = Radians(Degrees{ WrapDegrees(goal.yaw - now.yaw) * fraction });
+				float pitch = Radians(Degrees{ (goal.pitch - now.pitch) * fraction });
 
 				// Pitch about the horizontal right of the reference forward (positive is up), then yaw about up (positive is left), so neither disturbs the other
 				Vec3 right = Cross(Horizontal(f), MODEL_UP);
@@ -1024,7 +1026,7 @@ namespace Rococo::Dolls::IK
 				}
 
 				const LookAtSettings& ls = lookSettings;
-				Vec3 target = MulPosition(inverseModel, lookTarget);
+				Vec3 target = TransformedPosition(inverseModel, lookTarget);
 
 				if (!lookChain.empty())
 				{
