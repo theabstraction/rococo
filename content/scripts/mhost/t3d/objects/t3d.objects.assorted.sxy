@@ -1190,7 +1190,7 @@
 )
 
 // ShowMarySueIK: the visible step block under one foot of MarySue, a box from x0 to x1 and y0 to y1 in world x and y, 1 m tall from z = 0.
-// The body that uses it is scaled in z to the step height, see World.ApplyIKStep in t3d_world.sxy
+// Its model matrix scales it in z to the step height, see World.ApplyIKStep in t3d_world.sxy. IBody.SetScale does not reach the shaders
 (function MakeIKStepBlock (IString meshId)(Float32 x0)(Float32 y0)(Float32 x1)(Float32 y1)-> :
 	(IRodTesselator rod (RodTesselator))
 	(rod.Clear)

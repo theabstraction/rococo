@@ -97,6 +97,7 @@
 	(Float32 ikStepY0)
 	(Float32 ikStepX1)
 	(Float32 ikStepY1)
+	(Bool ikChecked)         // true once the headless self-check of CheckShowIKStep has run
 )
 
 (method World.UpdateMouseLook (Vec2 delta)-> :
@@ -908,17 +909,18 @@
 	(Float32 floorTop = T3D.Config.IK.FloorTopHeight)
 	(Float32 step = (IKStepHeight this.ikStepIndex))
 	
-	// The step block is 1 m tall and stands on the floor top. A step of no height is moved under the floor, out of sight
+	// The step block is 1 m tall and stands on the floor top. A step of no height is moved under the floor, out of sight.
+	// The renderer draws an object with its model matrix only: IBody.SetScale is not passed to the shaders, so the z scale is put in the model matrix (its third column)
 	(IBody stepBody = this.ikStepBody)
-	(Vec3 stepScale = 1 1 step)
 	(Matrix4x4 stepModel)
 	(stepBody.GetModel stepModel)
+	(stepModel.r0.z = 0)
+	(stepModel.r1.z = 0)
 	(if (step > 0)
-		(stepBody.SetScale stepScale)
+		(stepModel.r2.z = step)
 		(stepModel.r2.w = floorTop)
 	else
-		(stepScale.z = 1)
-		(stepBody.SetScale stepScale)
+		(stepModel.r2.z = 1)
 		(stepModel.r2.w = (floorTop - 1.0))
 	)
 	(stepBody.SetModelMatrix stepModel)
@@ -1023,6 +1025,83 @@
 		(this.ikDolls.SetLookAt this.ikBodyId this.ikTarget 1)
 		(this.ikDolls.SetLookAt this.ikFaceId this.ikTarget 1)
 	)
+	(this.CheckShowIKStep)
+)
+	
+// Headless self-check of ShowMarySueIK, once, 3 s after the start, when the feet and the head have eased: prints where the step block, the IK step and the feet are, and throws if the top of the
+// visible step block is not at the IK step top, if her left foot is not over the step, or if the ball of her left foot is more than 1 cm from the top of the step
+(method World.CheckShowIKStep -> :
+	(if this.ikChecked
+		(return)
+	)
+	(if (this.ikTime < 3.0)
+		(return)
+	)
+	(this.ikChecked = true)
+	
+	(Float32 floorTop = T3D.Config.IK.FloorTopHeight)
+	(Float32 step = (IKStepHeight this.ikStepIndex))
+	(Float32 stepTop = (floorTop + step))
+	
+	// The step block mesh is 1 m tall from z = 0, and its model matrix holds the z scale in r2.z and the base in r2.w
+	(IBody stepBody = this.ikStepBody)
+	(Matrix4x4 stepModel)
+	(stepBody.GetModel stepModel)
+	(Float32 blockBase = stepModel.r2.w)
+	(Float32 blockTop = (blockBase + stepModel.r2.z))
+	
+	(Vec3 left)
+	(GetDollBonePosition this.ikDolls this.ikBodyId "foot_l" left)
+	(Vec3 right)
+	(GetDollBonePosition this.ikDolls this.ikBodyId "foot_r" right)
+	(Vec3 leftBall)
+	(GetDollBonePosition this.ikDolls this.ikBodyId "ball_l" leftBall)
+	(Vec3 rightBall)
+	(GetDollBonePosition this.ikDolls this.ikBodyId "ball_r" rightBall)
+	(Bool leftOverStep = (((left.x >= this.ikStepX0) and (left.x <= this.ikStepX1)) and ((left.y >= this.ikStepY0) and (left.y <= this.ikStepY1))))
+	
+	(Vec3 head)
+	(GetDollBonePosition this.ikDolls this.ikBodyId "head" head)
+	(Vec3 look)
+	(Float32 lookWeight = (this.ikDolls.GetLookDirection this.ikBodyId look))
+	(Float32 lookHorizontal = (Sys.Maths.F32.SquareRoot ((look.x * look.x) + (look.y * look.y))))
+	(Float32 lookPitch = ((Sys.Maths.F32.ArcTanYX look.z lookHorizontal) * 57.29578))
+	(Float32 tx = (this.ikTarget.x - head.x))
+	(Float32 ty = (this.ikTarget.y - head.y))
+	(Float32 tz = (this.ikTarget.z - head.z))
+	(Float32 targetHorizontal = (Sys.Maths.F32.SquareRoot ((tx * tx) + (ty * ty))))
+	(Float32 targetPitch = ((Sys.Maths.F32.ArcTanYX tz targetHorizontal) * 57.29578))
+	
+	(IStringBuilder sb = (Sys.Type.NewParagraphBuilder))
+	(#build sb "SHOWIK-CHECK step " step " m, floor top " floorTop ", IK step top " stepTop ", block base " blockBase ", block top " blockTop ", block z scale " stepModel.r2.z)
+	(Sys.Print sb)
+	(IStringBuilder sbFeet = (Sys.Type.NewParagraphBuilder))
+	(#build sbFeet "SHOWIK-CHECK left foot " left.x " " left.y " " left.z ", right foot " right.x " " right.y " " right.z ", step x " this.ikStepX0 " to " this.ikStepX1 ", y " this.ikStepY0 " to " this.ikStepY1)
+	(Sys.Print sbFeet)
+	(IStringBuilder sbBalls = (Sys.Type.NewParagraphBuilder))
+	(#build sbBalls "SHOWIK-CHECK left ball " leftBall.x " " leftBall.y " " leftBall.z ", right ball " rightBall.x " " rightBall.y " " rightBall.z)
+	(Sys.Print sbBalls)
+	(IStringBuilder sbLook = (Sys.Type.NewParagraphBuilder))
+	(#build sbLook "SHOWIK-CHECK look direction pitch " lookPitch " degrees, target from head pitch " targetPitch " degrees, look weight " lookWeight)
+	(Sys.Print sbLook)
+	
+	(if (step > 0)
+		(Float32 topGap = (blockTop - stepTop))
+		(if (topGap < 0) (topGap = (0 - topGap)))
+		(if (topGap > 0.001)
+			(Sys.Throw 0 "SHOWIK-CHECK: the top of the step block is not at the IK step top")
+		)
+		(if (not leftOverStep)
+			(Sys.Throw 0 "SHOWIK-CHECK: her left foot is not over the step")
+		)
+		// ball_l is the ball of the left foot, about 1 cm above the sole. The ankle bone foot_l is about 8 cm above it
+		(Float32 footGap = (leftBall.z - stepTop))
+		(if (footGap < 0) (footGap = (0 - footGap)))
+		(if (footGap > 0.01)
+			(Sys.Throw 0 "SHOWIK-CHECK: the ball of her left foot is more than 1 cm from the top of the step")
+		)
+	)
+	(Sys.Print "SHOWIK-CHECK passed")
 )
 
 // F10 turns foot IK on and off
