@@ -123,6 +123,13 @@
 	(SMAA 2)
 )
 
+(strong ERenderScale (Int32))
+(alias ERenderScale Rococo.Graphics.ERenderScale)
+(enum Rococo.Graphics.ERenderScale
+	(Full 0)
+	(Half 1)
+)
+
 /*  ESoftBoxVertexPurpose are associated with each SoftBoxVertex and help the caller identify the purpose of each vertex */
 (strong ESoftBoxVertexPurpose (Int32))
 (alias ESoftBoxVertexPurpose Rococo.Graphics.ESoftBoxVertexPurpose)

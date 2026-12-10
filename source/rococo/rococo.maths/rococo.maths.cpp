@@ -2205,6 +2205,65 @@ namespace Rococo::Maths::AntiAliasing
 	}
 }
 
+namespace Rococo::Maths::RenderScale
+{
+	using Rococo::Graphics::ERenderScale;
+
+	int32 GetDivisor(ERenderScale scale)
+	{
+		switch (scale)
+		{
+		case ERenderScale::Half:
+			return 2;
+		case ERenderScale::Full:
+		default:
+			return 1;
+		}
+	}
+
+	ERenderScale GetValidScale(ERenderScale scale)
+	{
+		return scale == ERenderScale::Half ? ERenderScale::Half : ERenderScale::Full;
+	}
+
+	Vec2i GetSceneSpan(Vec2i outputSpan, ERenderScale scale)
+	{
+		// The divisor is at least 1, so GetTargetSpan does not throw. It rounds up, so a span of 1 stays 1
+		return AmbientOcclusion::GetTargetSpan(outputSpan, GetDivisor(scale));
+	}
+
+	Vec2i GetScenePixel(Vec2i outputPixel, Vec2i outputSpan, Vec2i sceneSpan)
+	{
+		if (outputSpan.x <= 0 || outputSpan.y <= 0 || sceneSpan.x <= 0 || sceneSpan.y <= 0)
+		{
+			Throw(0, "%s: the output span %d x %d and the scene span %d x %d must be positive", __ROCOCO_FUNCTION__, outputSpan.x, outputSpan.y, sceneSpan.x, sceneSpan.y);
+		}
+
+		// 64 bit integers, so that the product of a large span and a large pixel cannot overflow
+		int64 x = ((2LL * outputPixel.x + 1) * sceneSpan.x) / (2LL * outputSpan.x);
+		int64 y = ((2LL * outputPixel.y + 1) * sceneSpan.y) / (2LL * outputSpan.y);
+
+		// Floor division for negative positions, which are off the screen and clamp to 0
+		if (outputPixel.x < 0) x = 0;
+		if (outputPixel.y < 0) y = 0;
+
+		if (x > sceneSpan.x - 1) x = sceneSpan.x - 1;
+		if (y > sceneSpan.y - 1) y = sceneSpan.y - 1;
+
+		return Vec2i{ (int32)x, (int32)y };
+	}
+
+	Vec2 GetOutputPosition(Vec2i scenePixel, Vec2i outputSpan, Vec2i sceneSpan)
+	{
+		if (outputSpan.x <= 0 || outputSpan.y <= 0 || sceneSpan.x <= 0 || sceneSpan.y <= 0)
+		{
+			Throw(0, "%s: the output span %d x %d and the scene span %d x %d must be positive", __ROCOCO_FUNCTION__, outputSpan.x, outputSpan.y, sceneSpan.x, sceneSpan.y);
+		}
+
+		return Vec2{ ((float)scenePixel.x + 0.5f) * (float)outputSpan.x / (float)sceneSpan.x, ((float)scenePixel.y + 0.5f) * (float)outputSpan.y / (float)sceneSpan.y };
+	}
+}
+
 namespace Rococo::Maths::Shadows
 {
 	float GetShadowFilterWeight(int32 offset, float fraction, int32 radius)

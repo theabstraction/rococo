@@ -85,6 +85,7 @@ namespace
 		LightingSettings lighting;
 		FogSettings fog;
 		AntiAliasingSettings antiAliasing;
+		RenderScaleSettings renderScale;
 		ShadowSettings shadows;
 		ReflectionCubeSettings reflectionCube;
 		FluidSettings fluid;
@@ -158,6 +159,7 @@ namespace
 			sb.AppendFormat("  GPU emitter updates/sets: %llu / %llu (force fields %llu, kill alls %llu)\n", counters.gpuEmitterUpdates, counters.gpuEmittersSet, counters.gpuForceFieldsSet, counters.gpuKillAlls);
 			sb.AppendFormat("  settings changes:         %llu\n", counters.settingsChanges);
 			sb.AppendFormat("  screen span:              %d x %d\n", screenSpan.x, screenSpan.y);
+			sb.AppendFormat("  render scale:             %s (3D targets %d x %d)\n", renderScale.scale == ERenderScale::Half ? "half" : "full", Maths::RenderScale::GetSceneSpan(screenSpan, renderScale.scale).x, Maths::RenderScale::GetSceneSpan(screenSpan, renderScale.scale).y);
 			sb.AppendFormat("  settings: AO mode %d, bloom %s, exposure %g, AA mode %d, shadow map %d, fog %s, max lights %d, particle capacity %d\n",
 				(int32)ambientOcclusion.mode, postProcessing.isBloomEnabled ? "on" : "off", (double)postProcessing.exposure, (int32)antiAliasing.mode,
 				shadows.mapSize, fog.isEnabled ? "on" : "off", lighting.maxLights, gpuParticleSettings.capacity);
@@ -332,6 +334,16 @@ namespace
 		FogSettings GetFog() override { return fog; }
 		void SetAntiAliasing(const AntiAliasingSettings& settings) override { antiAliasing = settings; counters.settingsChanges++; }
 		AntiAliasingSettings GetAntiAliasing() override { return antiAliasing; }
+
+		void SetRenderScale(const RenderScaleSettings& settings) override
+		{
+			renderScale.scale = Maths::RenderScale::GetValidScale(settings.scale);
+			counters.settingsChanges++;
+			resourceLog.Log("render scale: %s, 3D targets %d x %d of the %d x %d output", renderScale.scale == ERenderScale::Half ? "half" : "full",
+				Maths::RenderScale::GetSceneSpan(screenSpan, renderScale.scale).x, Maths::RenderScale::GetSceneSpan(screenSpan, renderScale.scale).y, screenSpan.x, screenSpan.y);
+		}
+
+		RenderScaleSettings GetRenderScale() override { return renderScale; }
 		void SetShadows(const ShadowSettings& settings) override { shadows = settings; counters.settingsChanges++; }
 		ShadowSettings GetShadows() override { return shadows; }
 

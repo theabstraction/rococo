@@ -47,6 +47,7 @@
 (Primitive (Name EAmbientOcclusionMode)  (SexyType Rococo.Graphics.EAmbientOcclusionMode) (CppType Rococo.MPlat.EAmbientOcclusionModeInterop))
 (Primitive (Name ETonemapOperator)   (SexyType Rococo.Graphics.ETonemapOperator)      (CppType Rococo.MPlat.ETonemapOperatorInterop))
 (Primitive (Name EAntiAliasingMode)  (SexyType Rococo.Graphics.EAntiAliasingMode)     (CppType Rococo.MPlat.EAntiAliasingModeInterop))
+(Primitive (Name ERenderScale)       (SexyType Rococo.Graphics.ERenderScale)          (CppType Rococo.MPlat.ERenderScaleInterop))
 (Primitive (Name ROID)               (SexyType Rococo.ROID)                           (CppType Rococo.Components.ROID))
 (Primitive (Name IdDollModel)        (SexyType Rococo.IdDollModel)					  (CppType Rococo.Dolls.IdDollModel))
 

@@ -77,6 +77,9 @@
 	// Cycles the radius of the shadow filter, 0 to 3, see World.CycleShadowFilter and T3D.Config.Shadows in t3d_config.sxy
 	(Sys.Type.IString cycleShadowFilterKeyName = T3D.Config.Shadows.ShadowKeyName)
 	(Int32 cycleShadowFilterKey = (keyboard.GetVKeyFromName cycleShadowFilterKeyName))
+	// Toggles the 3D render scale between Full and Half of the screen, see World.ToggleRenderScale and T3D.Config.RenderScale in t3d_config.sxy
+	(Sys.Type.IString toggleRenderScaleKeyName = T3D.Config.RenderScale.RenderScaleKeyName)
+	(Int32 toggleRenderScaleKey = (keyboard.GetVKeyFromName toggleRenderScaleKeyName))
 	// Sets off the GPU particle explosion again, see World.Explode and T3D.Config.Particles in t3d_config.sxy
 	(Sys.Type.IString explosionKeyName = T3D.Config.Particles.ExplosionKeyName)
 	(Int32 explosionKey = (keyboard.GetVKeyFromName explosionKeyName))
@@ -152,6 +155,10 @@
 			
 			(if ((keyEvent.virtualKeyCode == cycleShadowFilterKey) and keyEvent.isUp)
 				(this.world.CycleShadowFilter)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == toggleRenderScaleKey) and keyEvent.isUp)
+				(this.world.ToggleRenderScale)
 			)
 			
 			(if ((keyEvent.virtualKeyCode == explosionKey) and keyEvent.isUp)

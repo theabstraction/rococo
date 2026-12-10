@@ -377,6 +377,18 @@ namespace Rococo::DX11
 			dc.RSSetState(shadowRasterizering);
 		}
 
+		void ClearDepthTarget(ID_TEXTURE depthTargetId) override
+		{
+			auto& depthBind = textures.GetTexture(depthTargetId);
+
+			if (!depthBind.depthView)
+			{
+				Throw(0, "%s: texture %llu is not a depth target", __ROCOCO_FUNCTION__, (unsigned long long) depthTargetId.value);
+			}
+
+			dc.ClearDepthStencilView(depthBind.depthView, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+		}
+
 		void SetShadowRasterBias(int32 depthBias, float slopeScaledBias, float depthBiasClamp) override
 		{
 			// Create first, so that the old state survives if creation throws. AutoRelease::operator = (const T*) releases the state it held and adopts the new

@@ -31,6 +31,7 @@ namespace Rococo::Graphics
 	struct LightingSettings;
 	struct FogSettings;
 	struct AntiAliasingSettings;
+	struct RenderScaleSettings;
 	struct ShadowSettings;
 	struct ReflectionCubeSettings;
 	struct IReflectionSource;
@@ -77,6 +78,9 @@ namespace Rococo::RAL
 
 		virtual void TargetShadowBuffer(ID_TEXTURE id) = 0;
 
+		// Clears the depth and stencil of the depth target to 1 and 0. The target is not bound by the call. Throws if the id is not a depth target
+		virtual void ClearDepthTarget(ID_TEXTURE depthTargetId) = 0;
+
 		// Sets the raster depth bias of the shadow pass, see TargetShadowBuffer: constant, in units of the depth precision, slope scaled, and the largest bias, in depth units
 		virtual void SetShadowRasterBias(int32 depthBias, float slopeScaledBias, float depthBiasClamp) = 0;
 
@@ -120,6 +124,10 @@ namespace Rococo::RAL
 		// Sets the post process anti-aliasing. Out of range values are clamped
 		virtual void SetAntiAliasing(const Rococo::Graphics::AntiAliasingSettings& settings) = 0;
 		[[nodiscard]] virtual Rococo::Graphics::AntiAliasingSettings GetAntiAliasing() const = 0;
+
+		// Sets the scale of the 3D render targets relative to the output. The GUI stays at the span of the output. An out of range scale is taken as Full
+		virtual void SetRenderScale(const Rococo::Graphics::RenderScaleSettings& settings) = 0;
+		[[nodiscard]] virtual Rococo::Graphics::RenderScaleSettings GetRenderScale() const = 0;
 
 		// Sets the shadow map size, filter and biases. Out of range values are clamped
 		virtual void SetShadows(const Rococo::Graphics::ShadowSettings& settings) = 0;
@@ -211,6 +219,10 @@ namespace Rococo::RAL
 		// Sets the post process anti-aliasing. Out of range values are clamped
 		virtual void SetAntiAliasing(const Rococo::Graphics::AntiAliasingSettings& settings) = 0;
 		[[nodiscard]] virtual Rococo::Graphics::AntiAliasingSettings GetAntiAliasing() const = 0;
+
+		// Sets the scale of the 3D render targets relative to the output. The GUI stays at the span of the output. An out of range scale is taken as Full
+		virtual void SetRenderScale(const Rococo::Graphics::RenderScaleSettings& settings) = 0;
+		[[nodiscard]] virtual Rococo::Graphics::RenderScaleSettings GetRenderScale() const = 0;
 
 		// Sets the shadow map size, filter and biases. Out of range values are clamped
 		virtual void SetShadows(const Rococo::Graphics::ShadowSettings& settings) = 0;

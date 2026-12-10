@@ -213,6 +213,29 @@ namespace ANON
 			renderer.SetAntiAliasing(settings);
 		}
 
+		static ERenderScale ToRendererRenderScale(Rococo::MPlat::ERenderScaleInterop scale)
+		{
+			using namespace Rococo::MPlat;
+
+			switch (scale)
+			{
+			case ERenderScaleInterop::Full:
+				return ERenderScale::Full;
+			case ERenderScaleInterop::Half:
+				return ERenderScale::Half;
+			default:
+				// A value the script forged from an integer. Fall back to the renderer default rather than throw
+				return RenderScaleSettings().scale;
+			}
+		}
+
+		void SetRenderScale(Rococo::MPlat::ERenderScaleInterop scale) override
+		{
+			RenderScaleSettings settings = renderer.GetRenderScale();
+			settings.scale = ToRendererRenderScale(scale);
+			renderer.SetRenderScale(settings);
+		}
+
 		void SetSMAAQuality(float edgeThreshold, float localContrastFactor, int32 maxSearchSteps) override
 		{
 			AntiAliasingSettings settings = renderer.GetAntiAliasing();

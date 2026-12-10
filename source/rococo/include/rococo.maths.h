@@ -26,6 +26,7 @@ namespace Rococo::Graphics
 	struct ReflectionFaceCamera;
 	struct FluidSettings;
 	struct FluidConstants;
+	enum class ERenderScale : int32;
 }
 
 namespace Rococo
@@ -1095,6 +1096,27 @@ namespace Rococo
 
 		// An estimate of the GPU memory, in bytes, of a particle pool of the capacity: the particle buffer (64 bytes a particle), the dead list (4), two alive lists (8) and two draw lists (64), 140 bytes a particle
 		[[nodiscard]] size_t EstimateParticleMemory(uint32 capacity);
+	}
+
+	// Helpers for the 3D render scale of the G-buffer renderer, which sizes the 3D render targets as a fraction of the output. See Graphics::ERenderScale and RAL.g-buffer.renderer.cpp
+	namespace Maths::RenderScale
+	{
+		// The number by which the scale divides each side of the output span: 1 for Full, 2 for Half. Any other value, which a script can forge from an integer, is taken as Full
+		[[nodiscard]] int32 GetDivisor(Graphics::ERenderScale scale);
+
+		// The scale as the renderer applies it: the scale itself, or Full if it is not one of the enumerated values
+		[[nodiscard]] Graphics::ERenderScale GetValidScale(Graphics::ERenderScale scale);
+
+		// The span of the 3D render targets for an output of the given span: each side divided by the divisor of the scale, rounded up, so every output pixel is covered, and at least 1.
+		// A non-positive output span gives {0,0}
+		[[nodiscard]] Vec2i GetSceneSpan(Vec2i outputSpan, Graphics::ERenderScale scale);
+
+		// The 3D pixel that covers the centre of an output pixel, for mapping a screen position, which is in output pixels, to a pixel of the 3D targets, such as the G-buffer or the depth buffer.
+		// floor((output + 1/2) * sceneSpan / outputSpan), clamped to the scene span. Throws if either span is not positive
+		[[nodiscard]] Vec2i GetScenePixel(Vec2i outputPixel, Vec2i outputSpan, Vec2i sceneSpan);
+
+		// The output position of the centre of a pixel of the 3D targets: (scene + 1/2) * outputSpan / sceneSpan, in output pixels. Throws if either span is not positive
+		[[nodiscard]] Vec2 GetOutputPosition(Vec2i scenePixel, Vec2i outputSpan, Vec2i sceneSpan);
 	}
 
 	// Helpers of the post process anti-aliasing of the G-buffer renderer, which runs on the tonemapped 8 bit colour: an FXAA 3.11 style pass, and an SMAA 1x style morphological pass of

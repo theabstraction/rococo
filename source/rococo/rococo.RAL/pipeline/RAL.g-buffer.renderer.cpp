@@ -143,6 +143,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	ID_PIXEL_SHADER idBloomDownsamplePS;
 	ID_PIXEL_SHADER idBloomUpsamplePS;
 	ID_PIXEL_SHADER idTonemapPS;
+	ID_PIXEL_SHADER idUpscalePS;
 
 	RenderPhase phase = RenderPhase::None;
 	bool builtFirstPass = false;
@@ -235,7 +236,28 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 
 	// True from the moment the final pass lights the G-buffer into hdrBuffer until RenderPostProcessing tonemaps it into the output targets. False when the final pass wrote the output directly
 	bool isHDRFrame = false;
+
+	// The span of hdrBuffer, which is the span of the 3D targets of the frame, sceneSpan. The bloom chain, the anti-aliasing and the tonemap all work at this span
 	Vec2i hdrSpan{ 0, 0 };
+
+	// The 3D render scale, see ERenderScale and Maths::RenderScale. A frame is scaled when the scale is not Full and the frame can be: see IsRenderScaleActive. In a scaled frame every 3D target,
+	// from the G-buffer to the bloom chain and the anti-aliasing, has the span sceneSpan, which is the output span divided by the scale. The output is only written by the last pass, g.upscale.ps, which stretches
+	// the tonemapped and anti-aliased 3D image, kept in sceneColourBuffer, bilinearly over the whole output, and the GUI that follows is drawn at the span of the output, unscaled.
+	// In an unscaled frame sceneSpan is outputSpan and none of this is used
+	RenderScaleSettings renderScaleSettings;
+	bool isScaledFrame = false;
+	Vec2i outputSpan{ 0, 0 };
+	Vec2i sceneSpan{ 0, 0 };
+
+	// The depth buffer the 3D passes of the frame test against and write: that of the output targets, or in a scaled frame sceneDepthId, a depth target of the span sceneSpan, which the depth
+	// of the output cannot stand in for as it is the wrong span. sceneDepthSpan is its span, 1 x 1 while it is not in use, so that it holds no memory until the scale is turned on
+	ID_TEXTURE frameDepthTarget;
+	ID_TEXTURE sceneDepthId;
+	Vec2i sceneDepthSpan{ 0, 0 };
+
+	// The tonemapped 3D image of a scaled frame, 8 bit colour of the span sceneSpan, which g.upscale.ps reads
+	AutoFree<IRenderTargetSupervisor> sceneColourBuffer;
+	SingleRenderTarget sceneColourTarget;
 
 	// True for the renderer of the faces of the reflection cube, see CreateRAL_3D_Object_Reflection_Renderer. It renders no shadow map, AO or fog, and its final pass writes straight to the output target
 	bool isReflectionRenderer = false;
@@ -364,6 +386,11 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		idBloomDownsamplePS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.bloom.downsample.ps");
 		idBloomUpsamplePS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.bloom.upsample.ps");
 		idTonemapPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.tonemap.ps");
+		idUpscalePS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.upscale.ps");
+
+		// The scaled frame targets are created when a scaled frame first gives them a span, so they cost nothing at the Full scale
+		sceneColourBuffer = ral.RALTextures().CreateDynamicRenderTarget("G.Scene.Scaled");
+		sceneColourTarget.target = sceneColourBuffer;
 
 		hdrBuffer = ral.RALTextures().CreateDynamicHalfVec4Target("G.HDR");
 		hdrTarget.target = hdrBuffer;
@@ -444,12 +471,20 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		
 		builtFirstPass = false;
 
-		Vec2i span = ral.RALTextures().GetTextureSpan(targets.renderTarget ? targets.renderTarget : ral.GetWindowDepthBufferId());
+		Vec2i outSpan = ral.RALTextures().GetTextureSpan(targets.renderTarget ? targets.renderTarget : ral.GetWindowDepthBufferId());
 		
-		if (span.x <= 0 || span.y <= 0)
+		if (outSpan.x <= 0 || outSpan.y <= 0)
 		{
 			return;
 		}
+
+		// Decided before anything is sized: every 3D target of the frame, and every viewport, takes its span from span, which is the span of the output unless the frame is scaled
+		outputSpan = outSpan;
+		isScaledFrame = IsRenderScaleActive();
+		sceneSpan = isScaledFrame ? Maths::RenderScale::GetSceneSpan(outSpan, renderScaleSettings.scale) : outSpan;
+		Vec2i span = sceneSpan;
+
+		frameDepthTarget = PrepareFrameDepthTarget(targets, span);
 
 		G.MatchSpan(span);
 
@@ -488,7 +523,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		fluidDraws.clear();
 		isFluidForwardFrame = IsFluidForwardPassAvailable(targets);
 			
-		ral.RALTextures().SetRenderTarget(G, targets.depthTarget);
+		ral.RALTextures().SetRenderTarget(G, frameDepthTarget);
 		ral.ExpandViewportToEntireSpan(span);
 
 		renderStates.ClearGBuffers(G);
@@ -538,6 +573,50 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		RenderVolumetricFog(scene);
 
 		RenderGBuffersToScreen(targets);
+	}
+
+	// True if this frame is rendered at the 3D render scale of the settings rather than at the span of the output. It needs the main view, a scale other than Full, the tonemap that
+	// stretches the 3D image, and the upscale. Anything else, such as the faces of the reflection cube, whose spans are their own, or the AO debug view, which the lighting pass
+	// writes straight to the output, is rendered at the full span
+	[[nodiscard]] bool IsRenderScaleActive()
+	{
+		if (isReflectionRenderer || renderScaleSettings.scale == ERenderScale::Full || aoSettings.mode == EAmbientOcclusionMode::Debug)
+		{
+			return false;
+		}
+
+		return ral.Shaders().UseShaders(idFSQuadVS, idTonemapPS) && ral.Shaders().UseShaders(idFSQuadVS, idUpscalePS) && ral.Shaders().UseShaders(idFSQuadVS, idFinalPassPS);
+	}
+
+	// Returns the depth target of the 3D passes of the frame, and clears it for a scaled frame. An unscaled frame uses the depth target of the output, which the pipeline has cleared. A scaled frame uses sceneDepthId,
+	// which is created the first time one is needed and resized when the span changes. After a scaled frame the first unscaled frame shrinks it and the scaled colour target to 1 x 1, to give back their memory
+	[[nodiscard]] ID_TEXTURE PrepareFrameDepthTarget(const RenderOutputTargets& targets, Vec2i span)
+	{
+		if (!isScaledFrame)
+		{
+			if (sceneDepthId && (sceneDepthSpan.x != 1 || sceneDepthSpan.y != 1))
+			{
+				ral.RALTextures().ResizeDepthTarget(sceneDepthId, 1, 1);
+				sceneDepthSpan = Vec2i{ 1, 1 };
+				sceneColourBuffer->MatchSpan(Vec2i{ 1, 1 });
+			}
+
+			return targets.depthTarget;
+		}
+
+		if (!sceneDepthId)
+		{
+			sceneDepthId = ral.RALTextures().CreateDepthTarget("G.SceneDepth", span.x, span.y);
+			sceneDepthSpan = span;
+		}
+		else if (sceneDepthSpan.x != span.x || sceneDepthSpan.y != span.y)
+		{
+			ral.RALTextures().ResizeDepthTarget(sceneDepthId, span.x, span.y);
+			sceneDepthSpan = span;
+		}
+
+		renderStates.ClearDepthTarget(sceneDepthId);
+		return sceneDepthId;
 	}
 
 	// Render the scene from the POV of the light-source into the depth-shadow-buffer
@@ -737,7 +816,8 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	{
 		isHDRFrame = false;
 
-		Vec2i span = ral.RALTextures().GetRenderTargetSpan(targets.renderTarget);
+		// The light goes to hdrBuffer at the span of the 3D targets. An unscaled frame has the span of the output, as it always did
+		Vec2i span = isScaledFrame ? sceneSpan : ral.RALTextures().GetRenderTargetSpan(targets.renderTarget);
 
 		// The reflection renderer writes the unexposed light straight into the face of the cube, which is four 16 bit floats, so the main view's final pass reflects light as its HDR target holds it
 		bool isHDR = !isReflectionRenderer && span.x > 0 && span.y > 0 && aoConstants.isDebugView == 0 && ral.Shaders().UseShaders(idFSQuadVS, idTonemapPS);
@@ -751,9 +831,9 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 
 		if (isHDR)
 		{
-			// The output depth target stays bound, so that the light cones and plasma that follow are depth tested against the scene as they were when they drew to the output
+			// The depth target of the 3D passes stays bound, so that the light cones and plasma that follow are depth tested against the scene as they were when they drew to the output
 			hdrBuffer->MatchSpan(span);
-			ral.RALTextures().SetRenderTarget(hdrTarget, targets.depthTarget);
+			ral.RALTextures().SetRenderTarget(hdrTarget, frameDepthTarget);
 			hdrSpan = span;
 			isHDRFrame = true;
 		}
@@ -818,7 +898,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 
 		if (isHDRFrame)
 		{
-			RenderFluidForward(targets);
+			RenderFluidForward();
 		}
 
 		fluidDraws.clear();
@@ -859,7 +939,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	// The forward pass of fluid surfaces, see FluidSettings and gbuffer/g.fluid.forward.ps.hlsl. Copies the lit scene in hdrBuffer into fluidSceneBuffer, then draws the fluid recorded by
 	// the G-buffer pass into hdrBuffer, depth tested against the scene, reading the copy at t19, the G-buffer at t9 to t12, the fog at t21 and the environment at t2.
 	// Leaves hdrBuffer and the output depth target bound, as the final pass left them, with every texture it read unbound
-	void RenderFluidForward(const RenderOutputTargets& targets)
+	void RenderFluidForward()
 	{
 		if (fluidDraws.empty())
 		{
@@ -880,7 +960,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		}
 
 		// Binding hdrBuffer again unbinds the copy as a render target, so it can be read
-		ral.RALTextures().SetRenderTarget(hdrTarget, targets.depthTarget);
+		ral.RALTextures().SetRenderTarget(hdrTarget, frameDepthTarget);
 		ral.ExpandViewportToEntireSpan(hdrSpan);
 
 		if (!isCopied)
@@ -1141,6 +1221,17 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		return aaSettings;
 	}
 
+	void SetRenderScale(const RenderScaleSettings& settings) override
+	{
+		// An out of range scale is taken as Full, so that a script cannot leave the renderer with a span it cannot compute
+		renderScaleSettings.scale = Maths::RenderScale::GetValidScale(settings.scale);
+	}
+
+	RenderScaleSettings GetRenderScale() const override
+	{
+		return renderScaleSettings;
+	}
+
 	void SetShadows(const ShadowSettings& settings) override
 	{
 		// Clamp rather than throw, so that a slider or script can sweep the values freely
@@ -1397,7 +1488,40 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		}
 	}
 
+	// Binds the target that the last 3D post process pass writes: the output with its depth buffer, or in a scaled frame sceneColourBuffer, which has no depth and which RenderUpscale then stretches over the output
+	void BindTonemapDestination(const RenderOutputTargets& targets)
+	{
+		if (isScaledFrame)
+		{
+			sceneColourBuffer->MatchSpan(hdrSpan);
+			ral.RALTextures().SetRenderTarget(sceneColourTarget, ID_TEXTURE::Invalid());
+		}
+		else
+		{
+			ral.RALTextures().SetRenderTarget(targets.depthTarget, targets.renderTarget);
+		}
+	}
+
+	// Stretches the tonemapped and anti-aliased 3D image of a scaled frame, in sceneColourBuffer, over the whole output with bilinear filtering, and leaves the output bound with a viewport of its full span,
+	// as the GUI, overlays and text that follow expect. They are drawn at the span of the output and never pass through this
+	void RenderUpscale(const RenderOutputTargets& targets)
+	{
+		// Binding the output unbinds sceneColourBuffer as a render target, so it can be read
+		ral.RALTextures().SetRenderTarget(targets.depthTarget, targets.renderTarget);
+		ral.ExpandViewportToEntireSpan(outputSpan);
+
+		// IsRenderScaleActive has checked that the shaders are valid
+		if (ral.Shaders().UseShaders(idFSQuadVS, idUpscalePS))
+		{
+			UpdatePostStateBuffer(hdrSpan, 0);
+			renderStates.AssignGBufferToPS(sceneColourTarget, TXUNIT_POST_SOURCE);
+			DrawFullscreenQuad();
+			renderStates.ReleaseGBufferFromPS(sceneColourTarget, TXUNIT_POST_SOURCE);
+		}
+	}
+
 	// Anti-aliases the tonemapped colour in aaSourceTarget into the output targets, with the given mode, FXAA or SMAA, and leaves the output targets bound with a viewport of their span.
+	// In a scaled frame the destination is instead sceneColourBuffer, at the scene span: the anti-aliasing works on the pixels that were rendered, before the upscale stretches them.
 	// The GUI, overlays and text are drawn after this, so they are not blurred
 	void RenderAntiAliasing(EAntiAliasingMode mode, const RenderOutputTargets& targets)
 	{
@@ -1417,8 +1541,8 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 			RenderAntiAliasingPass(idSMAAWeightsPS, aaWeightsTarget, aaEdgesTarget, TXUNIT_AA_EDGES);
 		}
 
-		// The last pass writes the output, which is bound with its depth buffer as the GUI expects. The fullscreen quad does not test or write depth
-		ral.RALTextures().SetRenderTarget(targets.depthTarget, targets.renderTarget);
+		// The last pass writes the output, which is bound with its depth buffer as the GUI expects, or in a scaled frame the scaled colour target. The fullscreen quad does not test or write depth
+		BindTonemapDestination(targets);
 		ral.ExpandViewportToEntireSpan(hdrSpan);
 
 		bool isSMAA = mode == EAntiAliasingMode::SMAA;
@@ -1471,7 +1595,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		}
 		else
 		{
-			ral.RALTextures().SetRenderTarget(targets.depthTarget, targets.renderTarget);
+			BindTonemapDestination(targets);
 		}
 
 		ral.ExpandViewportToEntireSpan(hdrSpan);
@@ -1502,6 +1626,11 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		if (aaMode != EAntiAliasingMode::None)
 		{
 			RenderAntiAliasing(aaMode, targets);
+		}
+
+		if (isScaledFrame)
+		{
+			RenderUpscale(targets);
 		}
 
 		renderStates.AssignGuiShaderResources();
@@ -1843,6 +1972,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		visitor.ShowString("Post processing", "exposure %g. %s tonemap. Bloom %s: strength %g, threshold %g, soft knee %g, radius %g, %d levels", postSettings.exposure, postSettings.tonemap == ETonemapOperator::Clamp ? "Clamp" : "ACES", postSettings.isBloomEnabled ? "on" : "off", postSettings.bloomStrength, postSettings.bloomThreshold, postSettings.bloomSoftKnee, postSettings.bloomRadius, postSettings.bloomMipCount);
 		cstr aaModeName = aaSettings.mode == EAntiAliasingMode::SMAA ? "SMAA" : (aaSettings.mode == EAntiAliasingMode::FXAA ? "FXAA" : "None");
 		visitor.ShowString("Anti-aliasing", "%s. SMAA: edge threshold %g, local contrast %g, %d search steps. FXAA: sub-pixel %g, edge threshold %g, minimum %g", aaModeName, aaSettings.smaaEdgeThreshold, aaSettings.smaaLocalContrastFactor, aaSettings.smaaMaxSearchSteps, aaSettings.fxaaSubpixel, aaSettings.fxaaEdgeThreshold, aaSettings.fxaaEdgeThresholdMin);
+		visitor.ShowString("Render scale", "%s. 3D targets %d x %d. Output %d x %d%s", renderScaleSettings.scale == ERenderScale::Half ? "Half" : "Full", sceneSpan.x, sceneSpan.y, outputSpan.x, outputSpan.y, isScaledFrame ? " (scaled)" : "");
 		visitor.ShowString("Fluid", "%s. %llu fluid draw(s) in the forward pass last frame", pipeline.GetFluid().isForwardPassEnabled ? "Forward pass" : "G-buffer", (unsigned long long) fluidDrawsLastFrame);
 		visitor.ShowString("Shadows", "%d x %d map. Filter radius %d (%d x %d texels). Normal offset %g texels. Raster bias %d, slope scaled %g, clamp %g", shadowSettings.mapSize, shadowSettings.mapSize, shadowSettings.filterRadius, 2 * shadowSettings.filterRadius + 1, 2 * shadowSettings.filterRadius + 1, shadowSettings.normalOffset, shadowSettings.depthBias, shadowSettings.slopeScaledBias, shadowSettings.depthBiasClamp);
 	}

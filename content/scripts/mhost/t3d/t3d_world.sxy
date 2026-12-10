@@ -45,11 +45,14 @@
 	(Bool hasDancer)
 	(Bool dancerIsOnSecond)
 	
-	// Exposure, bloom and tonemap of the renderer. F3 toggles the bloom, see World.ToggleBloom. F6 toggles the volumetric fog, see World.ToggleFog. F7 cycles the anti-aliasing, see World.CycleAntiAliasing. F8 cycles the shadow filter, see World.CycleShadowFilter. F9 sets off the particle explosion, see World.Explode
+	// Exposure, bloom and tonemap of the renderer. F3 toggles the bloom, see World.ToggleBloom. F6 toggles the volumetric fog, see World.ToggleFog. F7 cycles the anti-aliasing, see World.CycleAntiAliasing. F8 cycles the shadow filter, see World.CycleShadowFilter. F9 sets off the particle explosion, see World.Explode. F11 toggles the 3D render scale, see World.ToggleRenderScale
 	(IRendererConfig rendererConfig)
 	
 	// The anti-aliasing mode: 0 None, 1 FXAA, 2 SMAA. F7 cycles it, see World.CycleAntiAliasing. The renderer config has no getter for the mode, so the world keeps it
 	(Int32 aaIndex)
+	
+	// The 3D render scale: true for .Half. F11 toggles it, see World.ToggleRenderScale. The renderer config has no getter for it, so the world keeps it
+	(Bool isHalfRenderScale)
 	
 	// The radius of the shadow filter, 0 to 3. F8 cycles it, see World.CycleShadowFilter. The world keeps it, as the renderer config has no getter for it
 	(Int32 shadowFilterRadius)
@@ -137,6 +140,7 @@
 	(ApplyPostProcessConfig this.rendererConfig)
 	(ApplyFogConfig this.rendererConfig) // The volumetric fog and light shafts example. F6 toggles the fog. See T3D.Config.Fog in t3d_config.sxy
 	(this.ApplyAntiAliasingConfig) // The anti-aliasing example. F7 cycles None, FXAA and SMAA. See T3D.Config.AntiAliasing in t3d_config.sxy
+	(this.ApplyRenderScaleConfig) // The 3D render scale, Full or Half of the screen. F11 toggles it. See T3D.Config.RenderScale in t3d_config.sxy
 	(this.ApplyShadowConfig) // The shadow map size, filter and bias. F8 cycles the filter. See T3D.Config.Shadows in t3d_config.sxy
 	
 	(this.lastLogCheck = 0)
@@ -348,6 +352,30 @@
 	)
 	(if (this.aaIndex == 2)
 		(this.Log "AA: SMAA, edges, blend weights and neighbourhood blend")
+	)
+)
+
+// Gives the render scale of T3D.Config.RenderScale in t3d_config.sxy to the renderer, and sets the scale the world starts in
+(method World.ApplyRenderScaleConfig -> :
+	(Rococo.Graphics.ERenderScale startScale = T3D.Config.RenderScale.ScaleAtStart)
+	(this.isHalfRenderScale = false)
+	(if (startScale == .Half)
+		(this.isHalfRenderScale = true)
+	)
+	
+	(this.rendererConfig.SetRenderScale startScale)
+)
+
+// The render scale key, F11, toggles the 3D render targets between Full and Half of the screen. Only the 3D image changes: the GUI, including this text, stays at the full size of the screen
+(method World.ToggleRenderScale -> :
+	(this.isHalfRenderScale = (not this.isHalfRenderScale))
+	
+	(if this.isHalfRenderScale
+		(this.rendererConfig.SetRenderScale .Half)
+		(this.Log "Render scale: half, the 3D image is a quarter of the pixels and stretched")
+	else
+		(this.rendererConfig.SetRenderScale .Full)
+		(this.Log "Render scale: full")
 	)
 )
 
@@ -760,6 +788,19 @@
 	)
 	
 	(gui.DrawText particleRect 0 this.tempBuilder 1 0xFFFFFFFF)
+	
+	// The render scale, under the particle line. This text is drawn at the full size of the screen whatever the scale
+	(Rectf scaleRect = 10 178 310 198)
+	(gui.FillRect scaleRect 0xFF404020)
+	
+	(this.tempBuilder.Clear)
+	(if this.isHalfRenderScale
+		(this.tempBuilder "3D scale: half. F11 toggles")
+	else
+		(this.tempBuilder "3D scale: full. F11 toggles")
+	)
+	
+	(gui.DrawText scaleRect 0 this.tempBuilder 1 0xFFFFFFFF)
 	
 	(Int64 logLifeTime = 4 * Sys.Time.TickHz)
 	

@@ -8,7 +8,7 @@
 // headless-expect: shadowMap == 2048
 // headless-expect: maxLights == 24
 // The volumetric fog, the anti-aliasing and the shadows of IRendererConfig, as t3d configures them with T3D.Config.Fog, T3D.Config.AntiAliasing and T3D.Config.Shadows, under the night lights and the fog grille of AddLight.
-// The anti-aliasing cycles None, FXAA and SMAA each frame, the shadow filter radius cycles 0 to 3, and the fog is switched off and on. Each setting that has a getter is checked after it is set. Only assets of the content directory are used
+// The anti-aliasing cycles None, FXAA and SMAA each frame, the 3D render scale alternates Full and Half, the shadow filter radius cycles 0 to 3, and the fog is switched off and on. Each setting that has a getter is checked after it is set. Only assets of the content directory are used
 
 (' #import (mhost "MHost"))
 
@@ -66,6 +66,14 @@
 		(mode = .SMAA)
 	)
 	(ApplyAntiAliasing this.rc mode)
+	
+	// The 3D render scale toggles between Half and Full every frame, which makes the renderer recreate its 3D targets each time
+	(Int32 scaleIndex = frameIndex - ((frameIndex / 2) * 2))
+	(ERenderScale scale = .Full)
+	(if (scaleIndex == 1)
+		(scale = .Half)
+	)
+	(ApplyRenderScale this.rc scale)
 	
 	// The shadow filter radius cycles 0 to 3, with the map size of T3D.Config.Shadows
 	(Int32 radius = frameIndex - ((frameIndex / 4) * 4))

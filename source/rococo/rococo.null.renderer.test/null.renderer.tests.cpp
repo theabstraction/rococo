@@ -650,6 +650,19 @@ namespace
 
 		VALIDATE(rig.Counters().settingsChanges == 4);
 
+		// The 3D render scale: Full until it is set, Half when set, and Full again for a value that is not a scale
+		VALIDATE(renderer.GetRenderScale().scale == ERenderScale::Full);
+		RenderScaleSettings renderScale;
+		renderScale.scale = ERenderScale::Half;
+		renderer.SetRenderScale(renderScale);
+		VALIDATE(renderer.GetRenderScale().scale == ERenderScale::Half);
+		renderScale.scale = (ERenderScale)99;
+		renderer.SetRenderScale(renderScale);
+		VALIDATE(renderer.GetRenderScale().scale == ERenderScale::Full);
+		renderScale.scale = ERenderScale::Half;
+		renderer.SetRenderScale(renderScale);
+		VALIDATE(rig.Counters().settingsChanges == 7);
+
 		Matrix4x4 bones[2] = { Matrix4x4::Identity(), Matrix4x4::Identity() };
 		IRenderContext* rc = nullptr;
 		struct : IScene

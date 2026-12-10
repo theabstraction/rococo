@@ -588,6 +588,21 @@ namespace Rococo::Graphics
 
 	static_assert(sizeof(FogConstants) == 160, "FogConstants must match FogConstants of mplat.types.hlsl, which is 160 bytes");
 
+	// The size of the 3D render targets (the G-buffer, ambient occlusion, fog, HDR, bloom and the 3D depth buffer) relative to the output, the back buffer, in each direction.
+	// The GUI and overlays always draw at the size of the output. See IRenderer::SetRenderScale and Maths::RenderScale in rococo.maths.h. More fractions can be added as values,
+	// with a divisor in Maths::RenderScale::GetDivisor
+	enum class ERenderScale : int32
+	{
+		Full = 0,	// The 3D render targets have the span of the output
+		Half = 1	// The 3D render targets have half the span of the output in each direction, rounded up, a quarter of the pixels. The tonemapped 3D image is upscaled bilinearly to the output before the GUI
+	};
+
+	// The settings of the 3D render scale. An out of range scale is taken as Full. Changing the scale makes the renderer recreate its span dependent targets the next time it renders
+	struct RenderScaleSettings
+	{
+		ERenderScale scale = ERenderScale::Full;
+	};
+
 	// The post process anti-aliasing of the G-buffer renderer, run on the tonemapped colour before the GUI is drawn. See IRenderer::SetAntiAliasing
 	enum class EAntiAliasingMode : int32
 	{

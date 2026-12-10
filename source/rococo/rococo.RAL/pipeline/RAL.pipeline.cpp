@@ -537,6 +537,16 @@ namespace Rococo::RAL::Anon
 			return objectRenderer->GetAntiAliasing();
 		}
 
+		void SetRenderScale(const RenderScaleSettings& settings) override
+		{
+			objectRenderer->SetRenderScale(settings);
+		}
+
+		RenderScaleSettings GetRenderScale() const override
+		{
+			return objectRenderer->GetRenderScale();
+		}
+
 		void SetShadows(const ShadowSettings& settings) override
 		{
 			objectRenderer->SetShadows(settings);

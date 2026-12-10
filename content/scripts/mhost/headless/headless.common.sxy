@@ -35,6 +35,7 @@
 	(alias ApplyFog Headless.ApplyFog)
 	(alias ApplyAntiAliasing Headless.ApplyAntiAliasing)
 	(alias ApplyShadows Headless.ApplyShadows)
+	(alias ApplyRenderScale Headless.ApplyRenderScale)
 	(alias SetNight Headless.SetNight)
 	(alias RunScenario Headless.RunScenario)
 
@@ -197,6 +198,11 @@
 	(rc.SetFXAAQuality fxaaSubpixel fxaaEdgeThreshold fxaaEdgeThresholdMin)
 	
 	(rc.SetAntiAliasing mode)
+)
+
+// The 3D render scale, given by the scenario. T3D.Config.RenderScale.ScaleAtStart is what t3d starts in
+(function ApplyRenderScale (IRendererConfig rc)(ERenderScale scale) -> :
+	(rc.SetRenderScale scale)
 )
 
 // The normal offset and bias of T3D.Config.Shadows in t3d_config.sxy, with the shadow map size and filter radius given

@@ -832,6 +832,16 @@ public:
 		return pipeline->RALPipeline().GetAntiAliasing();
 	}
 
+	void SetRenderScale(const RenderScaleSettings& settings) override
+	{
+		pipeline->RALPipeline().SetRenderScale(settings);
+	}
+
+	RenderScaleSettings GetRenderScale() override
+	{
+		return pipeline->RALPipeline().GetRenderScale();
+	}
+
 	void SetShadows(const ShadowSettings& settings) override
 	{
 		pipeline->RALPipeline().SetShadows(settings);

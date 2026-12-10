@@ -283,9 +283,11 @@ namespace Rococo::Memory
 	template<class T>
 	class FastAllocator
 	{
-		AllocatorFunctions allocatorFunctions;
+		// A reference, not a copy. The module's table starts as the first-time functions, which allocate the DLL allocator on first use, and is overwritten by the functions that use it.
+		// A copy taken at static initialization would stay on the first-time functions, whose deallocator discards the buffer
+		AllocatorFunctions& allocatorFunctions;
 	public:
-		FastAllocator(AllocatorFunctions _allocatorFunctions) : allocatorFunctions(_allocatorFunctions)
+		FastAllocator(AllocatorFunctions& _allocatorFunctions) : allocatorFunctions(_allocatorFunctions)
 		{
 
 		}
@@ -308,9 +310,10 @@ namespace Rococo::Memory
 	template<class T>
 	class DefaultAllocator
 	{
-		AllocatorFunctions allocatorFunctions;
+		// A reference, not a copy. See FastAllocator
+		AllocatorFunctions& allocatorFunctions;
 	public:
-		DefaultAllocator(AllocatorFunctions _allocatorFunctions) : allocatorFunctions(_allocatorFunctions)
+		DefaultAllocator(AllocatorFunctions& _allocatorFunctions) : allocatorFunctions(_allocatorFunctions)
 		{
 
 		}

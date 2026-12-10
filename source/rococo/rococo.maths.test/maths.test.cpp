@@ -3788,8 +3788,119 @@ void ValidateFluidLib()
 	VALIDATE(fabsf(DecodeFresnel(stored) - 0.37f) < 1.0f / 16000.0f);
 }
 
+// The 3D render scale of the G-buffer renderer, Maths::RenderScale. See ERenderScale in rococo.renderer.types.h
+void ValidateRenderScaleLib()
+{
+	using namespace Rococo::Maths::RenderScale;
+	using Rococo::Graphics::ERenderScale;
+
+	VALIDATE(GetDivisor(ERenderScale::Full) == 1);
+	VALIDATE(GetDivisor(ERenderScale::Half) == 2);
+
+	// A scale that a script forged from an integer is Full
+	ERenderScale forged = (ERenderScale)77;
+	VALIDATE(GetDivisor(forged) == 1);
+	VALIDATE(GetValidScale(forged) == ERenderScale::Full);
+	VALIDATE(GetValidScale((ERenderScale)-1) == ERenderScale::Full);
+	VALIDATE(GetValidScale(ERenderScale::Half) == ERenderScale::Half);
+	VALIDATE(GetValidScale(ERenderScale::Full) == ERenderScale::Full);
+
+	// The default of the settings is Full, so a renderer nobody configures renders as it always did
+	Rococo::Graphics::RenderScaleSettings defaults;
+	VALIDATE(defaults.scale == ERenderScale::Full);
+
+	// Full is the output span, Half rounds up so that every output pixel is covered
+	VALIDATE((GetSceneSpan(Vec2i{ 1920, 1080 }, ERenderScale::Full) == Vec2i{ 1920, 1080 }));
+	VALIDATE((GetSceneSpan(Vec2i{ 1920, 1080 }, ERenderScale::Half) == Vec2i{ 960, 540 }));
+	VALIDATE((GetSceneSpan(Vec2i{ 1921, 1081 }, ERenderScale::Half) == Vec2i{ 961, 541 }));
+	VALIDATE((GetSceneSpan(Vec2i{ 3840, 2160 }, ERenderScale::Half) == Vec2i{ 1920, 1080 }));
+	VALIDATE((GetSceneSpan(Vec2i{ 1, 1 }, ERenderScale::Half) == Vec2i{ 1, 1 }));
+	VALIDATE((GetSceneSpan(Vec2i{ 2, 1 }, ERenderScale::Half) == Vec2i{ 1, 1 }));
+	VALIDATE((GetSceneSpan(Vec2i{ 1920, 1080 }, forged) == Vec2i{ 1920, 1080 }));
+	VALIDATE((GetSceneSpan(Vec2i{ 0, 0 }, ERenderScale::Half) == Vec2i{ 0, 0 }));
+
+	// For every output span the scene covers the output: twice the scene is at least the output, and less than the output plus 2
+	for (int32 w = 1; w <= 70; w++)
+	{
+		for (int32 h = 1; h <= 70; h += 3)
+		{
+			Vec2i halfSpan = GetSceneSpan(Vec2i{ w, h }, ERenderScale::Half);
+			VALIDATE(halfSpan.x * 2 >= w && halfSpan.x * 2 < w + 2);
+			VALIDATE(halfSpan.y * 2 >= h && halfSpan.y * 2 < h + 2);
+		}
+	}
+
+	// Output pixels 2n and 2n+1 share the 3D pixel n of an even span
+	Vec2i outSpan{ 1920, 1080 };
+	Vec2i sceneSpan = GetSceneSpan(outSpan, ERenderScale::Half);
+	VALIDATE((GetScenePixel(Vec2i{ 0, 0 }, outSpan, sceneSpan) == Vec2i{ 0, 0 }));
+	VALIDATE((GetScenePixel(Vec2i{ 1, 1 }, outSpan, sceneSpan) == Vec2i{ 0, 0 }));
+	VALIDATE((GetScenePixel(Vec2i{ 2, 3 }, outSpan, sceneSpan) == Vec2i{ 1, 1 }));
+	VALIDATE((GetScenePixel(Vec2i{ 1919, 1079 }, outSpan, sceneSpan) == Vec2i{ 959, 539 }));
+	VALIDATE((GetScenePixel(Vec2i{ 960, 540 }, outSpan, sceneSpan) == Vec2i{ 480, 270 }));
+
+	// Off the screen clamps to the nearest 3D pixel
+	VALIDATE((GetScenePixel(Vec2i{ -5, -1 }, outSpan, sceneSpan) == Vec2i{ 0, 0 }));
+	VALIDATE((GetScenePixel(Vec2i{ 5000, 4000 }, outSpan, sceneSpan) == Vec2i{ 959, 539 }));
+
+	// Full scale is the identity
+	VALIDATE((GetScenePixel(Vec2i{ 123, 456 }, outSpan, outSpan) == Vec2i{ 123, 456 }));
+
+	// An odd output span: the last output pixel, which only half covers the last 3D pixel, maps to it
+	Vec2i oddOut{ 7, 5 };
+	Vec2i oddScene = GetSceneSpan(oddOut, ERenderScale::Half);
+	VALIDATE((oddScene == Vec2i{ 4, 3 }));
+	for (int32 x = 0; x < oddOut.x; x++)
+	{
+		Vec2i p = GetScenePixel(Vec2i{ x, 0 }, oddOut, oddScene);
+		VALIDATE(p.x >= 0 && p.x < oddScene.x);
+	}
+	VALIDATE((GetScenePixel(Vec2i{ 6, 4 }, oddOut, oddScene) == Vec2i{ 3, 2 }));
+
+	// The 3D pixel that covers an output pixel contains the output pixel centre: GetOutputPosition is its centre, within half a 3D pixel of the output centre
+	for (int32 x = 0; x < outSpan.x; x += 7)
+	{
+		for (int32 y = 0; y < outSpan.y; y += 5)
+		{
+			Vec2i p = GetScenePixel(Vec2i{ x, y }, outSpan, sceneSpan);
+			Vec2 c = GetOutputPosition(p, outSpan, sceneSpan);
+			VALIDATE(fabsf(c.x - (x + 0.5f)) <= 1.0f + 0.0001f);
+			VALIDATE(fabsf(c.y - (y + 0.5f)) <= 1.0f + 0.0001f);
+		}
+	}
+
+	Vec2 corner = GetOutputPosition(Vec2i{ 0, 0 }, outSpan, sceneSpan);
+	VALIDATE(Approx(corner.x, 1.0f) && Approx(corner.y, 1.0f));
+	Vec2 identity = GetOutputPosition(Vec2i{ 3, 4 }, outSpan, outSpan);
+	VALIDATE(Approx(identity.x, 3.5f) && Approx(identity.y, 4.5f));
+
+	// A span that is not positive throws, rather than dividing by zero
+	bool threw = false;
+	try
+	{
+		(void) GetScenePixel(Vec2i{ 0, 0 }, Vec2i{ 0, 10 }, Vec2i{ 5, 5 });
+	}
+	catch (IException&)
+	{
+		threw = true;
+	}
+	VALIDATE(threw);
+
+	threw = false;
+	try
+	{
+		(void) GetOutputPosition(Vec2i{ 0, 0 }, Vec2i{ 10, 10 }, Vec2i{ 5, 0 });
+	}
+	catch (IException&)
+	{
+		threw = true;
+	}
+	VALIDATE(threw);
+}
+
 void test()
 {
+	ValidateRenderScaleLib();
 	ValidateParticleLib();
 	ValidateFluidLib();
 	ValidateShadowLib();

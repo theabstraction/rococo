@@ -343,6 +343,22 @@
 (alias FXAAEdgeThreshold T3D.Config.AntiAliasing.FXAAEdgeThreshold)
 (alias FXAAEdgeThresholdMin T3D.Config.AntiAliasing.FXAAEdgeThresholdMin)
 
+(namespace T3D.Config.RenderScale)
+
+// The size of the 3D render targets relative to the screen. .Full renders the G-buffers, the lighting, the ambient occlusion, the fog, the bloom and the anti-aliasing at the size of the screen.
+// .Half renders them at half the width and half the height, a quarter of the pixels, and stretches the finished 3D image bilinearly over the screen before the GUI, which is always drawn at the full size of the screen,
+// so the text and the overlays stay sharp. ApplyRenderScaleConfig in t3d_world.sxy gives this to the renderer when the world is built, and the key, F11, toggles it, see World.ToggleRenderScale.
+// An unknown value is taken as .Full by the renderer. See ERenderScale in rococo.renderer.types.h. The ambient occlusion debug view is always drawn at the full size, whatever the scale
+
+// The key that toggles the render scale between .Full and .Half, a name that IKeyboard.GetVKeyFromName knows
+(function RenderScaleKeyName -> (Sys.Type.IString keyName): (keyName = "F11"))
+
+// The scale when the world is built: .Full or .Half
+(function ScaleAtStart -> (Rococo.Graphics.ERenderScale scale): (scale = .Full))
+
+(alias RenderScaleKeyName T3D.Config.RenderScale.RenderScaleKeyName)
+(alias ScaleAtStart T3D.Config.RenderScale.ScaleAtStart)
+
 (namespace T3D.Config.Shadows)
 
 // The shadow of the shadow caster, by day the main light, light slot 0, as it has MainLightPriority and the night lights are off. ApplyShadowConfig in t3d_world.sxy gives these to the

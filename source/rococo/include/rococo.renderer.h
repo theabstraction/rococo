@@ -522,6 +522,11 @@ namespace Rococo::Graphics
 		// Scripts set it through IRendererConfig: SetAntiAliasing, SetSMAAQuality and SetFXAAQuality
 		virtual void SetAntiAliasing(const AntiAliasingSettings& settings) = 0;
 		[[nodiscard]] virtual AntiAliasingSettings GetAntiAliasing() = 0;
+		// Sets the size of the 3D render targets relative to the output (the back buffer): Full, or Half in each direction. The GUI and overlays are always drawn at the size of the output, and the 3D image
+		// is upscaled bilinearly to the output before them. GetGuiMetrics, the cursor position and the span of the window are in output pixels whatever the scale. An out of range scale is taken as Full.
+		// The renderer recreates the span dependent targets the next time it renders. Scripts set it through IRendererConfig: SetRenderScale. See RenderScaleSettings in rococo.renderer.types.h
+		virtual void SetRenderScale(const RenderScaleSettings& settings) = 0;
+		[[nodiscard]] virtual RenderScaleSettings GetRenderScale() = 0;
 		// Sets the size of the shadow map, the filter of the shadows and their biases. Out of range values are clamped. See ShadowSettings in rococo.renderer.types.h.
 		// Scripts set it through IRendererConfig: SetShadowQuality and SetShadowBias
 		virtual void SetShadows(const ShadowSettings& settings) = 0;

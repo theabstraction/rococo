@@ -696,6 +696,17 @@
 	)
 )
 
+(enum2 Int32 
+	(as.sxy Rococo.Graphics.ERenderScale "mplat")
+
+	// As with ETonemapOperatorInterop, RendererConfig maps this to the renderer's ERenderScale by name
+	(as.cpp Rococo.MPlat.ERenderScaleInterop)
+	(
+		(Full 0)
+		(Half 1)
+	)
+)
+
 (interface (as.sxy Rococo.Graphics.IRendererConfig "mplat")
 	(as.cpp Rococo.Graphics.IRendererConfig)
 	(context factory Rococo.Platform)
@@ -739,6 +750,9 @@
 		(SetSampler (const SampleStateDef ssd)(SampleIndex index))		
 		// The screen space ambient occlusion: the radius of its sampling hemisphere in world units, 0.01 to 100, how much of the occlusion is applied, 0 to 4, and the samples of each pixel, 1 to 16. The mode is SetAmbientOcclusionMode. See AmbientOcclusionSettings in rococo.renderer.types.h
 		(SetAmbientOcclusionQuality (Float32 radius)(Float32 intensity)(Int32 sampleCount))
+		// The size of the 3D render targets, the G-buffers and everything lit, bloomed and anti-aliased from them, relative to the screen: Full, or Half in each direction (a quarter of the pixels).
+		// The 3D image is stretched bilinearly over the screen before the GUI, which is always drawn at the full size of the screen. Out of range values are taken as Full. See RenderScaleSettings in rococo.renderer.types.h
+		(SetRenderScale (ERenderScale scale))
 	)
 	(factory Rococo.Graphics.RendererConfig)
 )
