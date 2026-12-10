@@ -34,8 +34,6 @@
 (Primitive (Name IdEntity)          (SexyType Sys.Type.ROID)               (CppType Rococo.Components.ROID))
 (Primitive (Name IdSysMesh)         (SexyType Int64)                       (CppType ID_SYS_MESH))
 (Primitive (Name IdCubeTexture)     (SexyType Int64)                       (CppType ID_CUBE_TEXTURE))
-(Primitive (Name IdSkeleton)        (SexyType Int64)                       (CppType ID_SKELETON))
-(Primitive (Name IdPose)            (SexyType Int64)                       (CppType ID_POSE))
 (Primitive (Name LayoutId)          (SexyType Int32)                       (CppType ELayoutAlgorithm))
 (Primitive (Name MaterialId)        (SexyType Float32)                     (CppType MaterialId))
 (Primitive (Name MaterialCategory)  (SexyType Int32)                       (CppType Rococo.Graphics.MaterialCategory))

@@ -161,7 +161,6 @@
 //	(AddLandscape scene)
 	(AddLight scene this)
 	(AddNightLights scene) // The multiple lights example: coloured spotlights for night mode, switched off until F5 turns night on. See T3D.Config.Lights in t3d_config.sxy
-//	(Rigs.AddRigs scene this)
 	
 	(Bool isNightAtStart = T3D.Config.Lights.IsNightAtStart)
 	(this.SetNight isNightAtStart)

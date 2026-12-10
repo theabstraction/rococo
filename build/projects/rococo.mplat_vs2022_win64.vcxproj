@@ -203,7 +203,6 @@
     <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.ELayoutAlgorithm.sxh.h" />
     <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.Entities.IMobiles.sxh.h" />
     <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.Entities.IParticleSystem.sxh.h" />
-    <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.Entities.IRigBuilder.sxh.h" />
     <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.EvMouseFlags.sxh.h" />
     <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.Graphics.ESoftBoxVertexPurpose.sxh.h" />
     <ClInclude Include="..\..\source\rococo\rococo.mplat\code-gen\Rococo.Graphics.HQFont.sxh.h" />
@@ -271,7 +270,6 @@
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.entities.animation.debug.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.entities.mobiles.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.entities.particles.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.entities.rigs.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.file.browser.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.geometry.octree.loose.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.geometry.quadtree.loose.cpp" />

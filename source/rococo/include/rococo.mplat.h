@@ -12,7 +12,6 @@
 #include <rococo.app.h>
 #include <rococo.os.h>
 #include <rococo.events.h>
-#include <rococo.animation.types.h>
 #include <rococo.dolls.h>
 
 #include <components/rococo.component.entities.h>
@@ -50,11 +49,6 @@ namespace Rococo
 	namespace IO
 	{
 		DECLARE_ROCOCO_INTERFACE IShaderMonitorEventsProxy;
-	}
-
-	namespace Entities
-	{
-		DECLARE_ROCOCO_INTERFACE IRigs;
 	}
 
 	namespace Audio
@@ -262,10 +256,7 @@ namespace Rococo
 
 	namespace Entities
 	{
-		struct IBone;
 		struct IAnimation;
-		struct ISkeleton;
-		struct ISkeletons;
 
 		ROCOCO_INTERFACE IEntityCallback
 		{
@@ -383,14 +374,6 @@ namespace Rococo
 
 		IMobilesSupervisor* CreateMobilesSupervisor(Rococo::IECS& ecs);
 
-		ROCOCO_INTERFACE IRigs
-		{
-			virtual IRigBuilder & Builder() = 0;
-			virtual ISkeletons & Skeles() = 0;
-			virtual ISkeletons& Poses() = 0;
-			virtual void Free() = 0;
-		};
-
 		// The particle system of scripts. Its emitters follow bodies of the ECS and drive the GPU particle system of the renderer, which calls it back each frame to update them.
 		// See mplat.entities.particles.cpp and IGPUParticles in rococo.renderer.h
 		ROCOCO_INTERFACE IParticleSystemSupervisor : IParticleSystem
@@ -399,8 +382,6 @@ namespace Rococo
 		};
 
 		IParticleSystemSupervisor* CreateParticleSystem(Graphics::IRenderer& renderer);
-
-		IRigs* CreateRigBuilder();
 	}
 
 	struct Platform;
@@ -725,8 +706,6 @@ namespace Rococo
 
 		Entities::IParticleSystemSupervisor& particles;
 
-		Entities::IRigs& rigs;	
-		
 		Rococo::IWorldBuilder& worldBuilder;
 
 		// (E)ntity(C)omponent(S)ystem

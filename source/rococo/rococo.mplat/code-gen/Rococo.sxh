@@ -26,31 +26,6 @@
 	)
 )
 
-(interface 
-	(as.sxy Rococo.Entities.IRigBuilder "mplat")
-	(as.cpp Rococo.Entities.IRigBuilder)
-	(context factory Rococo.Entities.IRigs)
-	(methods
-		(ClearBuilder)
-		(ClearPoses)
-		(ClearSkeletons)
-		(AddBone (IString name))
-		(AddBoneX (IString name)(IString parent)(Metres length) (Float32 dx)(Float32 dy)(Float32 dz)(Degrees rX)(Degrees rY)(Degrees rZ))
-		(SetLength (IString name)(Metres length))
-		(SetScale (IString name)(Float32 sx)(Float32 sy)(Float32 sz))
-		(SetVec3OffsetFromParent (IString name) (const Vec3 positionOffset))
-		(SetOffsetFromParent (IString name) (Float32 dx)(Float32 dy)(Float32 dz))
-		(SetQuatFromParent (IString name) (const Quat quatFromParent) (Bool validateQuat))
-		(SetRotationFromParent (IString name) (Degrees rX)(Degrees rY)(Degrees rZ))
-		(SetParentOfChild (IString parent)(IString ofChild))
-		(CommitToSkeleton (IString name)->(IdSkeleton id))
-		(CommitToPose (IString name)->(IdPose id))
-	)
-
-	(factory Rococo.Entities.RigBuilder)
-)
-
-
 (interface
 	(as.sxy Rococo.IKeyboard "mplat")
 	(as.cpp Rococo.IKeyboard)

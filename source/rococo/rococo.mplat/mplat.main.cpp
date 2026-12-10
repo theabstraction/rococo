@@ -614,7 +614,6 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 	AutoFree<Audio::IAudioInstallationSupervisor> audioInstallation = Audio::CreateAudioInstallation(*installation);
 	AutoFree<Audio::IAudioSupervisor> audio = Audio::CreateAudioSupervisor(*audioInstallation, *osAudio, audio_config);
 
-	AutoFree<Rococo::Entities::IRigs> rigs = Rococo::Entities::CreateRigBuilder();
 	AutoFree<Graphics::IMeshBuilderSupervisor> meshes = Graphics::CreateMeshBuilder(mainWindow->Renderer());
 
 	AutoFree<Dolls::IDollLoaderSupervisor> dollLoader = Dolls::CreateDollLoader();
@@ -677,7 +676,7 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 		{ *keyboard, *audio, *xbox360stick },
 
 		// Platform world
-		{ *mobiles, *particles, *rigs, *world, *ecs, *dollLoader, dollHouse->Interop()},
+		{ *mobiles, *particles, *world, *ecs, *dollLoader, dollHouse->Interop()},
 
 		// Platform data
 		{

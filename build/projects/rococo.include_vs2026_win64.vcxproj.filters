@@ -96,8 +96,6 @@
     <ClInclude Include="..\..\source\rococo\include\rococo.abstract.editor.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.abstract.editor.win32.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.allocators.h" />
-    <ClInclude Include="..\..\source\rococo\include\rococo.animation.h" />
-    <ClInclude Include="..\..\source\rococo\include\rococo.animation.types.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.api.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.api.qualifiers.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.app.h" />

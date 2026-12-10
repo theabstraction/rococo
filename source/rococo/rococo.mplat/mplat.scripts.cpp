@@ -27,7 +27,6 @@ namespace Rococo // declarations herein are to help intellisense do its job.
 	{
 		struct IMobiles;
 		struct IParticleSystem;
-		struct IRigs;
 	}
 
 	namespace Graphics
@@ -46,11 +45,6 @@ namespace Rococo // declarations herein are to help intellisense do its job.
 
 		IFieldTesselator* CreateFieldTesselator();
 	}
-}
-
-Rococo::Entities::IRigBuilder* FactoryConstructRococoEntitiesRigBuilder(Rococo::Entities::IRigs* rigs)
-{
-	return &rigs->Builder();
 }
 
 Rococo::IWorldBuilder* FactoryConstructRococoWorldBuilder(Rococo::Platform* platform)
@@ -364,7 +358,6 @@ namespace Rococo
 						Rococo::Components::Generated::Interop::AddComponentNatives(args.ss, &platform.world.ECS);
 						Audio::DLL_AddNativeCalls_RococoAudioIAudio(args.ss, &platform.hardware.audio);
 						Graphics::Interop::AddNativeCalls_RococoGraphicsIMaterialBuilder(args.ss, &platform.graphics.materials);
-						Entities::Interop::AddNativeCalls_RococoEntitiesIRigBuilder(args.ss, &platform.world.rigs);
 						Graphics::Interop::AddNativeCalls_RococoGraphicsIMeshBuilder(args.ss, &platform.graphics.meshes);
 						Rococo::Dolls::Interop::AddNativeCalls_RococoDollsIDollHouse(args.ss, &platform.world.dollHouse);
 						Entities::Interop::AddNativeCalls_RococoEntitiesIMobiles(args.ss, &platform.world.mobiles);

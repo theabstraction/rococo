@@ -1,57 +1,3 @@
-(namespace Rococo.Entities)
-
-(interface Rococo.Entities.IRigBuilder
-	(ClearBuilder  -> )
-
-	(ClearPoses  -> )
-
-	(ClearSkeletons  -> )
-
-	(AddBone (Sys.Type.IString name) -> )
-
-	(AddBoneX (Sys.Type.IString name)(Sys.Type.IString parent)(Sys.SI.Metres length)(Float32 dx)(Float32 dy)(Float32 dz)(Sys.Maths.Degrees rX)(Sys.Maths.Degrees rY)(Sys.Maths.Degrees rZ) -> )
-
-	(SetLength (Sys.Type.IString name)(Sys.SI.Metres length) -> )
-
-	(SetScale (Sys.Type.IString name)(Float32 sx)(Float32 sy)(Float32 sz) -> )
-
-	(SetVec3OffsetFromParent (Sys.Type.IString name)(const Sys.Maths.Vec3 positionOffset) -> )
-
-	(SetOffsetFromParent (Sys.Type.IString name)(Float32 dx)(Float32 dy)(Float32 dz) -> )
-
-	(SetQuatFromParent (Sys.Type.IString name)(const Sys.Maths.Quat quatFromParent)(Bool validateQuat) -> )
-
-	(SetRotationFromParent (Sys.Type.IString name)(Sys.Maths.Degrees rX)(Sys.Maths.Degrees rY)(Sys.Maths.Degrees rZ) -> )
-
-	(SetParentOfChild (Sys.Type.IString parent)(Sys.Type.IString ofChild) -> )
-
-	(CommitToSkeleton (Sys.Type.IString name) -> (Rococo.IdSkeleton id))
-
-	(CommitToPose (Sys.Type.IString name) -> (Rococo.IdPose id))
-)
-
-(class ProxyIRigBuilder (implements Rococo.Entities.IRigBuilder) (Pointer hObject) (attribute not-serialized))
-	(method ProxyIRigBuilder.Construct (Pointer hObject): (this.hObject = hObject))
-	(method ProxyIRigBuilder.ClearBuilder  ->  : (Rococo.Entities.Native.IRigBuilderClearBuilder this.hObject ))
-	(method ProxyIRigBuilder.ClearPoses  ->  : (Rococo.Entities.Native.IRigBuilderClearPoses this.hObject ))
-	(method ProxyIRigBuilder.ClearSkeletons  ->  : (Rococo.Entities.Native.IRigBuilderClearSkeletons this.hObject ))
-	(method ProxyIRigBuilder.AddBone (Sys.Type.IString name) ->  : (Rococo.Entities.Native.IRigBuilderAddBone this.hObject name))
-	(method ProxyIRigBuilder.AddBoneX (Sys.Type.IString name)(Sys.Type.IString parent)(Sys.SI.Metres length)(Float32 dx)(Float32 dy)(Float32 dz)(Sys.Maths.Degrees rX)(Sys.Maths.Degrees rY)(Sys.Maths.Degrees rZ) ->  : (Rococo.Entities.Native.IRigBuilderAddBoneX this.hObject name parent length dx dy dz rX rY rZ))
-	(method ProxyIRigBuilder.SetLength (Sys.Type.IString name)(Sys.SI.Metres length) ->  : (Rococo.Entities.Native.IRigBuilderSetLength this.hObject name length))
-	(method ProxyIRigBuilder.SetScale (Sys.Type.IString name)(Float32 sx)(Float32 sy)(Float32 sz) ->  : (Rococo.Entities.Native.IRigBuilderSetScale this.hObject name sx sy sz))
-	(method ProxyIRigBuilder.SetVec3OffsetFromParent (Sys.Type.IString name)(const Sys.Maths.Vec3 positionOffset) ->  : (Rococo.Entities.Native.IRigBuilderSetVec3OffsetFromParent this.hObject name positionOffset))
-	(method ProxyIRigBuilder.SetOffsetFromParent (Sys.Type.IString name)(Float32 dx)(Float32 dy)(Float32 dz) ->  : (Rococo.Entities.Native.IRigBuilderSetOffsetFromParent this.hObject name dx dy dz))
-	(method ProxyIRigBuilder.SetQuatFromParent (Sys.Type.IString name)(const Sys.Maths.Quat quatFromParent)(Bool validateQuat) ->  : (Rococo.Entities.Native.IRigBuilderSetQuatFromParent this.hObject name quatFromParent validateQuat))
-	(method ProxyIRigBuilder.SetRotationFromParent (Sys.Type.IString name)(Sys.Maths.Degrees rX)(Sys.Maths.Degrees rY)(Sys.Maths.Degrees rZ) ->  : (Rococo.Entities.Native.IRigBuilderSetRotationFromParent this.hObject name rX rY rZ))
-	(method ProxyIRigBuilder.SetParentOfChild (Sys.Type.IString parent)(Sys.Type.IString ofChild) ->  : (Rococo.Entities.Native.IRigBuilderSetParentOfChild this.hObject parent ofChild))
-	(method ProxyIRigBuilder.CommitToSkeleton (Sys.Type.IString name) -> (Rococo.IdSkeleton id) : (Rococo.Entities.Native.IRigBuilderCommitToSkeleton this.hObject name -> id))
-	(method ProxyIRigBuilder.CommitToPose (Sys.Type.IString name) -> (Rococo.IdPose id) : (Rococo.Entities.Native.IRigBuilderCommitToPose this.hObject name -> id))
-
-(factory Rococo.Entities.RigBuilder Rococo.Entities.IRigBuilder  :
-	(Pointer pObject = (Rococo.Entities.Native.GetHandleForIRigBuilder0 ))
-	(construct ProxyIRigBuilder pObject)
-)
-
 (namespace Rococo)
 
 (interface Rococo.IKeyboard
@@ -103,6 +49,7 @@
 	(construct ProxyISpriteBuilder pObject)
 )
 
+(namespace Rococo.Entities)
 
 (interface Rococo.Entities.IMobiles
 	(Link (Rococo.ROID id) -> )

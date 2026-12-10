@@ -35,8 +35,6 @@
 (Primitive (Name IdMesh)             (SexyType Rococo.IdMesh)                         (CppType Rococo.ID_MESH))
 (Primitive (Name IdSysMesh)          (SexyType Rococo.IdSysMesh)                      (CppType Rococo.ID_SYS_MESH))
 (Primitive (Name IdCubeTexture)      (SexyType Rococo.IdCubeTexture)                  (CppType Rococo.ID_CUBE_TEXTURE))
-(Primitive (Name IdSkeleton)         (SexyType Rococo.IdSkeleton)                     (CppType Rococo.ID_SKELETON))
-(Primitive (Name IdPose)             (SexyType Rococo.IdPose)                         (CppType Rococo.ID_POSE))
 (Primitive (Name LayoutId)           (SexyType Rococo.LayoutId)                       (CppType Rococo.ELayoutAlgorithm))
 (Primitive (Name MaterialId)         (SexyType Rococo.MaterialId)                     (CppType Rococo.Graphics.MaterialId))
 (Primitive (Name MaterialCategory)   (SexyType Rococo.Graphics.MaterialCategory)      (CppType Rococo.Graphics.MaterialCategory))
