@@ -89,7 +89,10 @@ namespace Rococo::Graphics
 		TXUNIT_MATERIALS_ORM = 26,
 
 		// A buffer of floats indexed by colour slice: the ORM slice of the material + 1, or 0 if the material has no ORM map. Unbound (reads 0) when no material has one
-		TXUNIT_MATERIALS_ORM_SLOTS = 27
+		TXUNIT_MATERIALS_ORM_SLOTS = 27,
+
+		// The strand direction map of a hair section of a doll, linear RGB, read by the hair variants of the doll pixel shaders. See IDollHouse.SetSectionHairShading and hair.api.hlsl
+		TXUNIT_DOLL_HAIR_TANGENT = 28
 	};
 
 	namespace Fonts
@@ -501,6 +504,11 @@ namespace Rococo::Graphics
 		float ambientScale = 1.0f;		// 0 to 16. Multiplies the ambient term of the lights
 		float reflectionScale = 1.0f;	// 0 to 16. Multiplies the reflection of the environment map
 		int32 maxLights = MAX_SCENE_LIGHTS; // 1 to MAX_SCENE_LIGHTS. The most lights shaded in a frame, the shadow caster included. The lowest ranked visible lights are dropped first
+
+		// The anisotropic sheen of hair pixels, the doll sections with hair shading (IDollHouse.SetSectionHairShading), which replaces their round specular highlight. See GetHairSheen in hair.api.hlsl
+		float hairSheenStrength = 0.2f;	// 0 to 16. Scales both lobes of the sheen. 0 turns it off
+		float hairSheenShift = 0.08f;	// -1 to 1. Tilts the strand tangent along the normal: the white lobe moves towards the root, the hair coloured lobe the other way by 1.5 x this
+		float hairSheenExponent = 80.0f;// 1 to 1000. The sharpness of the white lobe. The hair coloured lobe is four times as broad
 	};
 
 	// One light as the final pass of the G-buffer renderer shades it. See SceneLight in mplat.types.hlsl
@@ -521,7 +529,9 @@ namespace Rococo::Graphics
 		float ambientScale;		// See LightingSettings
 
 		float reflectionScale;	// See LightingSettings
-		uint32 padding[3];
+		float hairSheenStrength;// See LightingSettings
+		float hairSheenShift;	// See LightingSettings
+		float hairSheenExponent;// See LightingSettings
 
 		SceneLightConstants lights[MAX_SCENE_LIGHTS];
 	};

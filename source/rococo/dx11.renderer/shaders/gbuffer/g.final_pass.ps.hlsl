@@ -1,6 +1,7 @@
 #include "..\mplat.api.hlsl"
 #include "..\shadow.api.hlsl"
 #include "..\lights.api.hlsl"
+#include "..\hair.api.hlsl"
 #include "g.api.hlsl"
 #include "g.volumetric.api.hlsl"
 
@@ -17,6 +18,10 @@ float4 main(GPixelSpec spec) : SV_TARGET
 
     float4 depthAndNg = tx_GBuffer_Depth.Sample(spriteSampler, spec.uv);
     float depth = depthAndNg.x;
+
+    // The y is the material occlusion, or, at or above HAIR_TANGENT_FLAG, the strand direction of a hair pixel, see hair.api.hlsl. Loaded, not sampled, so a code is never blended with its neighbours
+    float depthY = tx_GBuffer_Depth.Load(int3(spec.position.xy, 0)).y;
+    bool isHair = IsHairPixel(depthY);
 
     if (IsGBufferSky(depth))
     {
@@ -76,11 +81,19 @@ float4 main(GPixelSpec spec) : SV_TARGET
 
     float3 lit = float3(0.0f, 0.0f, 0.0f);
 
+    float3 strand = isHair ? DecodeHairTangent(depthY) : float3(0.0f, 0.0f, 1.0f);
+
     [loop]
     for (uint i = 0; i < nLights; i++)
     {
         float3 specular;
         float diffuse = GetSceneLightDiffuseAndSpecularG(sceneLights[i], normal, Ng, worldPosition, incident, gloss, F0, clarity, specular);
+
+        // Hair has the sheen of its strands instead of the round highlight, with the same cone, fog and terminator fade as the specular
+        if (isHair)
+        {
+            specular = GetSceneLightHairSheenG(sceneLights[i], strand, normal, Ng, worldPosition, incident, albedo, hairSheen, clarity);
+        }
         float3 contribution = (diffuseColour * diffuse + specular) * sceneLights[i].colour.xyz;
         float visibility = i == 0 ? 1.0f - shadowDensity : 1.0f;
         lit += contribution * visibility;
@@ -105,7 +118,7 @@ float4 main(GPixelSpec spec) : SV_TARGET
 
     // The ambient occlusion of the material's ORM map, baked into the texture, darkens the ambient term only, as the screen space AO does. The G-buffer stores the occlusion,
     // 1 - AO, in the y of the depth target, which is 0 for materials without an ORM map and for every other G-buffer shader, so the factor is then exactly 1
-    float materialVisibility = 1.0f - saturate(depthAndNg.y);
+    float materialVisibility = isHair ? 1.0f : 1.0f - saturate(depthY);
     ambient *= materialVisibility;
 
     if (ao.isDebugView != 0)

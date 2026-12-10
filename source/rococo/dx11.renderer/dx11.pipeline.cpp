@@ -211,6 +211,7 @@ namespace Rococo::DX11
 		AutoRelease<ID3D11RasterizerState> particleRasterizering;
 		AutoRelease<ID3D11RasterizerState> skyRasterizering;
 		AutoRelease<ID3D11RasterizerState> shadowRasterizering;
+		AutoRelease<ID3D11RasterizerState> twoSidedShadowRasterizering;
 
 		AutoRelease<ID3D11BlendState> alphaBlend;
 		AutoRelease<ID3D11BlendState> alphaAdditiveBlend;
@@ -243,6 +244,7 @@ namespace Rococo::DX11
 			particleRasterizering = DX11::CreateParticleRasterizer(device);
 			skyRasterizering = DX11::CreateSkyRasterizer(device);
 			shadowRasterizering = DX11::CreateShadowRasterizer(device);
+			twoSidedShadowRasterizering = DX11::CreateShadowRasterizer(device, 0, 0.0f, 0.0f, true);
 
 			alphaAdditiveBlend = DX11::CreateAlphaAdditiveBlend(device);
 			disableBlend = DX11::CreateNoBlend(device);
@@ -393,17 +395,39 @@ namespace Rococo::DX11
 
 		void SetShadowRasterBias(int32 depthBias, float slopeScaledBias, float depthBiasClamp) override
 		{
-			// Create first, so that the old state survives if creation throws. AutoRelease::operator = (const T*) releases the state it held and adopts the new
-			// pointer without an AddRef, so the old state must not be released here as well
-			ID3D11RasterizerState* replacement = DX11::CreateShadowRasterizer(device, depthBias, slopeScaledBias, depthBiasClamp);
-			if (replacement == shadowRasterizering)
+			// Create both first, so that the old states survive if creation throws. The two sided rasterizer has the same biases, for two sided alpha clipped sections such as hair cards
+			ID3D11RasterizerState* oneSided = DX11::CreateShadowRasterizer(device, depthBias, slopeScaledBias, depthBiasClamp, false);
+			ID3D11RasterizerState* twoSided = nullptr;
+			try
 			{
-				// D3D11 returns the existing state object, with its reference count raised, when a state with the same description is created again.
-				// The HV reflection renderer does this on creation, and AutoRelease::operator = does nothing when assigned the pointer it already holds, so release that extra reference
+				twoSided = DX11::CreateShadowRasterizer(device, depthBias, slopeScaledBias, depthBiasClamp, true);
+			}
+			catch (...)
+			{
+				oneSided->Release();
+				throw;
+			}
+
+			AdoptRasterizer(shadowRasterizering, oneSided);
+			AdoptRasterizer(twoSidedShadowRasterizering, twoSided);
+		}
+
+		// Makes the holder hold the replacement, which carries one reference. AutoRelease::operator = (const T*) releases the state it held and adopts the new pointer without an AddRef,
+		// so the old state must not be released here as well. D3D11 returns the existing state object, with its reference count raised, when a state with the same description is created again.
+		// The HV reflection renderer does this on creation, and AutoRelease::operator = does nothing when assigned the pointer it already holds, so that extra reference is released here
+		static void AdoptRasterizer(AutoRelease<ID3D11RasterizerState>& holder, ID3D11RasterizerState* replacement)
+		{
+			if (replacement == static_cast<ID3D11RasterizerState*>(holder))
+			{
 				replacement->Release();
 				return;
 			}
-			shadowRasterizering = replacement;
+			holder = replacement;
+		}
+
+		void UseTwoSidedShadowRasterizer(bool isTwoSided) override
+		{
+			dc.RSSetState(isTwoSided ? twoSidedShadowRasterizering : shadowRasterizering);
 		}
 
 		void UseObjectRasterizer() override
@@ -601,6 +625,7 @@ namespace Rococo::DX11
 				Reflect(v, "particleRasterizering", *particleRasterizering);
 				Reflect(v, "skyRasterizering", *skyRasterizering);
 				Reflect(v, "shadowRasterizering", *shadowRasterizering);
+				Reflect(v, "twoSidedShadowRasterizering", *twoSidedShadowRasterizering);
 			}
 
 

@@ -116,6 +116,12 @@ static class Program
         stats.Skipped += coverageStats.Skipped;
         stats.Failed += coverageStats.Failed;
 
+        // After the coverage maps, as the scalp cap takes its colour from the hair tint. It reads the head colour map from the assets, else from the output root
+        var scalpStats = options.NoScalp ? new CookStats() : ScalpCaps.Run(texconv, options);
+        stats.Cooked += scalpStats.Cooked;
+        stats.Skipped += scalpStats.Skipped;
+        stats.Failed += scalpStats.Failed;
+
         Console.WriteLine("Summary");
         Console.WriteLine($"  Colour maps found:     {inventory.ColourMaps.Count}");
         Console.WriteLine($"  With normals:          {inventory.ColourMaps.Count - inventory.ColourWithoutNormal.Count}");
@@ -131,6 +137,7 @@ static class Program
         Console.WriteLine($"  Cook-all also by name: {inventory.CookAllAlsoByConvention}");
         Console.WriteLine($"  Cook-all collisions:   {inventory.CookAllCollisions}");
         Console.WriteLine($"  Coverage maps:         {(options.NoHair ? 0 : CoverageMaps.Specs.Length)}");
+        Console.WriteLine($"  Scalp caps:            {(options.NoScalp ? 0 : ScalpCaps.Specs.Length)}");
         Console.WriteLine($"  Cooked:                {stats.Cooked}");
         Console.WriteLine($"  Skipped (up to date):  {stats.Skipped}");
         Console.WriteLine($"  Failed:                {stats.Failed}");
@@ -163,6 +170,18 @@ sealed class Options
     public int HairTintBlue { get; init; } = CoverageMaps.DefaultTintBlue;
     public int HairClipAtRaw { get; init; } = CoverageMaps.DefaultClipAtRaw;
     public string? HairSource { get; init; }
+    public string? HairDoll { get; init; }
+    public float HairRootDarken { get; init; } = CoverageMaps.DefaultRootDarken;
+    public float HairTipLighten { get; init; } = CoverageMaps.DefaultTipLighten;
+    public float HairVariation { get; init; } = CoverageMaps.DefaultVariation;
+    public bool NoScalp { get; init; }
+    public string? ScalpDoll { get; init; }
+    public float ScalpStrength { get; init; } = ScalpCaps.DefaultStrength;
+    public float ScalpDarken { get; init; } = ScalpCaps.DefaultDarken;
+    public float ScalpRadiusMm { get; init; } = ScalpCaps.DefaultRadiusMm;
+    public float ScalpDistanceMm { get; init; } = ScalpCaps.DefaultDistanceMm;
+    public float ScalpRootFraction { get; init; } = ScalpCaps.DefaultRootFraction;
+    public int ScalpBlurTexels { get; init; } = ScalpCaps.DefaultBlurTexels;
 
     const string DefaultAssets = @"D:\work\assets";
     const string DefaultOut = @"D:\work\assets-cooked";
@@ -194,6 +213,18 @@ sealed class Options
         var hairTint = (Red: CoverageMaps.DefaultTintRed, Green: CoverageMaps.DefaultTintGreen, Blue: CoverageMaps.DefaultTintBlue);
         var hairClipAtRaw = CoverageMaps.DefaultClipAtRaw;
         string? hairSource = null;
+        string? hairDoll = null;
+        var hairRootDarken = CoverageMaps.DefaultRootDarken;
+        var hairTipLighten = CoverageMaps.DefaultTipLighten;
+        var hairVariation = CoverageMaps.DefaultVariation;
+        var noScalp = false;
+        string? scalpDoll = null;
+        var scalpStrength = ScalpCaps.DefaultStrength;
+        var scalpDarken = ScalpCaps.DefaultDarken;
+        var scalpRadiusMm = ScalpCaps.DefaultRadiusMm;
+        var scalpDistanceMm = ScalpCaps.DefaultDistanceMm;
+        var scalpRootFraction = ScalpCaps.DefaultRootFraction;
+        var scalpBlurTexels = ScalpCaps.DefaultBlurTexels;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -290,6 +321,47 @@ sealed class Options
                 case "--hair-source":
                     if (!RequireValue(args, ref i, arg, out hairSource, out error)) return false;
                     break;
+                case "--hair-doll":
+                    if (!RequireValue(args, ref i, arg, out hairDoll, out error)) return false;
+                    break;
+                case "--hair-root-darken":
+                    if (!RequireFloat(args, ref i, arg, 0.0f, 4.0f, out hairRootDarken, out error)) return false;
+                    break;
+                case "--hair-tip-lighten":
+                    if (!RequireFloat(args, ref i, arg, 0.0f, 4.0f, out hairTipLighten, out error)) return false;
+                    break;
+                case "--hair-variation":
+                    if (!RequireFloat(args, ref i, arg, 0.0f, 1.0f, out hairVariation, out error)) return false;
+                    break;
+                case "--no-scalp":
+                    noScalp = true;
+                    break;
+                case "--scalp-doll":
+                    if (!RequireValue(args, ref i, arg, out scalpDoll, out error)) return false;
+                    break;
+                case "--scalp-strength":
+                    if (!RequireFloat(args, ref i, arg, 0.0f, 1.0f, out scalpStrength, out error)) return false;
+                    break;
+                case "--scalp-darken":
+                    if (!RequireFloat(args, ref i, arg, 0.0f, 2.0f, out scalpDarken, out error)) return false;
+                    break;
+                case "--scalp-radius":
+                    if (!RequireFloat(args, ref i, arg, 1.0f, 100.0f, out scalpRadiusMm, out error)) return false;
+                    break;
+                case "--scalp-distance":
+                    if (!RequireFloat(args, ref i, arg, 1.0f, 100.0f, out scalpDistanceMm, out error)) return false;
+                    break;
+                case "--scalp-root":
+                    if (!RequireFloat(args, ref i, arg, 0.0f, 1.0f, out scalpRootFraction, out error)) return false;
+                    break;
+                case "--scalp-blur":
+                    if (!RequireValue(args, ref i, arg, out var blurText, out error)) return false;
+                    if (!int.TryParse(blurText, out scalpBlurTexels) || scalpBlurTexels < 0 || scalpBlurTexels > 64)
+                    {
+                        error = "--scalp-blur must be an integer 0 to 64.";
+                        return false;
+                    }
+                    break;
                 default:
                     error = $"Unknown argument: {arg}";
                     return false;
@@ -324,7 +396,19 @@ sealed class Options
             HairTintGreen = hairTint.Green,
             HairTintBlue = hairTint.Blue,
             HairClipAtRaw = hairClipAtRaw,
-            HairSource = hairSource
+            HairSource = hairSource,
+            HairDoll = hairDoll,
+            HairRootDarken = hairRootDarken,
+            HairTipLighten = hairTipLighten,
+            HairVariation = hairVariation,
+            NoScalp = noScalp,
+            ScalpDoll = scalpDoll,
+            ScalpStrength = scalpStrength,
+            ScalpDarken = scalpDarken,
+            ScalpRadiusMm = scalpRadiusMm,
+            ScalpDistanceMm = scalpDistanceMm,
+            ScalpRootFraction = scalpRootFraction,
+            ScalpBlurTexels = scalpBlurTexels
         };
         return true;
     }
@@ -340,6 +424,18 @@ sealed class Options
 
         value = args[++i];
         error = null;
+        return true;
+    }
+
+    static bool RequireFloat(string[] args, ref int i, string name, float min, float max, out float value, out string? error)
+    {
+        value = 0;
+        if (!RequireValue(args, ref i, name, out var text, out error)) return false;
+        if (!float.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out value) || value < min || value > max)
+        {
+            error = $"{name} must be a number {min.ToString(System.Globalization.CultureInfo.InvariantCulture)} to {max.ToString(System.Globalization.CultureInfo.InvariantCulture)}.";
+            return false;
+        }
         return true;
     }
 
@@ -414,6 +510,18 @@ Options:
   --hair-tint <r,g,b>       8 bit sRGB tint of the coverage maps (default: 92,60,38)
   --hair-clip-at <n>        Raw coverage 1 to 255 that becomes alpha 0.5, the alpha clip threshold (default: 32)
   --hair-source <file>      Image whose alpha is the coverage, instead of the one named in CoverageMaps.Specs
+  --hair-doll <file>        Doll file whose hair cards give the root to tip colour (default: content/models/MarySue.doll.s, found above the working directory)
+  --hair-root-darken <f>    Linear tint x this at the hair roots, 0 to 4 (default: {CoverageMaps.DefaultRootDarken.ToString(System.Globalization.CultureInfo.InvariantCulture)})
+  --hair-tip-lighten <f>    Linear tint x this at the hair tips, 0 to 4 (default: {CoverageMaps.DefaultTipLighten.ToString(System.Globalization.CultureInfo.InvariantCulture)})
+  --hair-variation <f>      Per-strand brightness and warmth variation, 0 to 1 (default: {CoverageMaps.DefaultVariation.ToString(System.Globalization.CultureInfo.InvariantCulture)})
+  --no-scalp                Do not make the scalp caps, such as textures/dolls/MarySue/V1/HeadHairCap.dds
+  --scalp-doll <file>       Doll file of the scalp cap (default: content/models/MarySue.doll.s, found above the working directory)
+  --scalp-strength <f>      Share of the cap colour where the hair grows, 0 to 1 (default: {ScalpCaps.DefaultStrength.ToString(System.Globalization.CultureInfo.InvariantCulture)})
+  --scalp-darken <f>        Cap colour = hair tint x this, in linear space (default: {ScalpCaps.DefaultDarken.ToString(System.Globalization.CultureInfo.InvariantCulture)})
+  --scalp-radius <mm>       Distance from a hair root at which the cap fades out (default: {ScalpCaps.DefaultRadiusMm.ToString(System.Globalization.CultureInfo.InvariantCulture)})
+  --scalp-distance <mm>     Hair root samples further than this from the head are ignored (default: {ScalpCaps.DefaultDistanceMm.ToString(System.Globalization.CultureInfo.InvariantCulture)})
+  --scalp-root <f>          How far along each card, from its root, counts as root, 0 to 1 (default: {ScalpCaps.DefaultRootFraction.ToString(System.Globalization.CultureInfo.InvariantCulture)})
+  --scalp-blur <texels>     Blur radius of the cap's edge, in texels of a 2048 map (default: {ScalpCaps.DefaultBlurTexels})
   --help                    Show this help
 
 Colour texconv line (defaults):

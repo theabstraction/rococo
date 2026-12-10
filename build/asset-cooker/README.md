@@ -44,18 +44,61 @@ A tinted coverage map is a colour map made from the alpha channel of another ima
 
     textures\dolls\MarySue\V1\Hair\hair.messy.card.atlas.tangent.(png|tif|tiff|tga|dds)  ->  textures\dolls\MarySue\V1\Hair.dds
 
-The source is the first of those under the assets root, otherwise `hair.messy.card.atlas.tangent.dds` under the output root, which is what the cook-all step makes from the PNG. The step runs after the normal cook, so one run cooks the atlas and then makes `Hair.dds`. The colour is a flat tint, as the MetaHuman hair colour comes from material parameters and not from a texture, and the alpha is the raw coverage rescaled so that a raw value of `--hair-clip-at` (default 32, of 255) becomes 0.5 and twice that or more is opaque.
+The source is the first of those under the assets root, otherwise `hair.messy.card.atlas.tangent.dds` under the output root, which is what the cook-all step makes from the PNG. The step runs after the normal cook, so one run cooks the atlas and then makes `Hair.dds`. The alpha is the raw coverage rescaled so that a raw value of `--hair-clip-at` (default 32, of 255) becomes 0.5 and twice that or more is opaque. The MetaHuman hair colour comes from material parameters and not from a texture, so the colour is the `--hair-tint`, shaded from root to tip:
+
+1. The hair cards are the connected pieces of the `Hair` of `content\models\MarySue.doll.s` (found as for the scalp caps, or given with `--hair-doll`). The atlas runs along each strand in V with the root at the low V end, so a point of a card is `t = (v - vMin) / (vMax - vMin)`, 0 at the root and 1 at the tip (`HairCards.cs`).
+2. The cards are drawn into the atlas with `t` at their vertices, averaged where cards share texels. Texels outside every card take the `t` of their neighbours, so the mips and filtering at card edges see the card's colour.
+3. The tint, in linear space, is multiplied by `--hair-root-darken` at the root, rising (eased, so most of the length is near the tint) to `--hair-tip-lighten` at the tip. Each atlas column, a strand, as the strands run along V, gets a hashed brightness and warmth of up to `--hair-variation`, so the strands do not all match.
+
+Without the doll file the tint is flat, as it was before, and a warning says so.
 
 texconv runs twice for each map, with the encoder options of the other maps: first to decode the source to an uncompressed DDS that the tool reads, and then to compress the tinted result:
 
     texconv -nologo -y -f BC7_UNORM_SRGB -m 0 -srgb -keepcoverage 0.5 -o <outDir> Hair.dds
 
-`-keepcoverage 0.5` keeps the share of pixels above the alpha test threshold in every mip, so that thin strands do not vanish at distance. The output is skipped when it is newer than its source, so after changing `--hair-tint` or `--hair-clip-at` rerun with `--force`. A missing source is a warning and not a failure. `--no-hair` skips the step.
+`-keepcoverage 0.5` keeps the share of pixels above the alpha test threshold in every mip, so that thin strands do not vanish at distance. The output is skipped when it is newer than its source and the doll file, so after changing `--hair-tint`, `--hair-clip-at` or the root to tip options rerun with `--force`. A missing source is a warning and not a failure. `--no-hair` skips the step.
+
+The same step also cooks the RGB of the atlas, the strand direction of the cards, as a linear map for the hair sheen of the doll (`IDollHouse.SetSectionHairShading`, `hair.api.hlsl`):
+
+    textures\dolls\MarySue\V1\Hair\hair.messy.card.atlas.tangent.*  ->  textures\dolls\MarySue\V1\HairTangent.dds
+
+The atlas is cooked as an sRGB colour map, but its bytes are a direction, `(d + 1) / 2`, so they are kept exactly: texconv decodes it with `-f R8G8B8A8_UNORM_SRGB -srgb`, which converts nothing, the alpha is made opaque, and the result is compressed with `-f BC7_UNORM -m 0` and no `-srgb`. It is made, skipped and forced with `Hair.dds`.
 
     --hair-tint <r,g,b>       8 bit sRGB tint (default: 92,60,38)
     --hair-clip-at <n>        raw coverage 1 to 255 that becomes alpha 0.5 (default: 32)
     --hair-source <file>      use this image's alpha instead of the one in CoverageMaps.Specs
+    --hair-doll <file>        doll file of the hair cards (default: content\models\MarySue.doll.s above the working directory)
+    --hair-root-darken <f>    linear tint x this at the roots (default: 0.5)
+    --hair-tip-lighten <f>    linear tint x this at the tips (default: 1.25)
+    --hair-variation <f>      per-strand brightness and warmth variation, 0 to 1 (default: 0.2)
     --no-hair                 do not make the coverage maps
+
+## Scalp caps (the doll's head under the hair)
+
+The hair cards leave gaps through which the scalp shows. MetaHumans hide them by painting a hair coloured cap into the head's colour map, and a scalp cap does the same from the doll file, so no one paints it by hand. The caps are listed in `ScalpCaps.Specs` in `ScalpCaps.cs` (doll file, head sub model and section, hair sub model, source stem, output path). Today there is one:
+
+    content\models\MarySue.doll.s (Face section 0, Hair) + textures\dolls\MarySue\V1\Head.(png|tif|tiff|tga|dds)  ->  textures\dolls\MarySue\V1\HeadHairCap.dds
+
+The doll file is found by walking up from the working directory (`build`, for `build.assets.bat`) and from the tool for `content\models\MarySue.doll.s`, or given with `--scalp-doll`. The head colour map is the first of those under the assets root, otherwise `Head.dds` under the output root. `Head.dds` itself is not changed: MHost uses `HeadHairCap.dds` instead while the hair is on (`MarySueScalpTint` in `content\scripts\mhost\t3d\t3d_config.sxy`).
+
+How the cap is found, on LOD 0 of the doll:
+
+1. The hair cards are the connected pieces of the Hair. The card atlas runs along each strand in V with the root at the low V end, so a point of a card is `t = (v - vMin) / (vMax - vMin)` from root (0) to tip (1).
+2. The root end of each card (`t` up to `--scalp-root`) is sampled every 2 mm and projected onto the closest triangle of the head section. Samples further than `--scalp-distance` from the head are dropped, so the fringe and the loose ends that lie over the face do not paint it.
+3. Each head vertex is weighted by its distance to the nearest projected root: full within half of `--scalp-radius`, fading to nothing at `--scalp-radius`, then averaged with its neighbours twice for a soft hairline.
+4. The weights are drawn into the head's UV space, spread 8 texels into the gutters round the UV islands, and box blurred twice by `--scalp-blur` texels (of a 2048 map).
+5. The skin is blended in linear space towards the hair tint (`--hair-tint`) times `--scalp-darken`, by `--scalp-strength` times the mask. The alpha and the skin outside the cap are unchanged.
+
+The result is compressed as any colour map (`BC7_UNORM_SRGB`, `-m 0`, `-srgb`). The output is skipped when it is newer than both the head colour map and the doll file, so after changing an option rerun with `--force`. A missing doll file or head colour map is a warning; a doll file without the head section or the Hair is a failure. `--no-scalp` skips the step.
+
+    --scalp-doll <file>       the doll file (default: content\models\MarySue.doll.s above the working directory)
+    --scalp-strength <f>      share of the cap colour where the hair grows, 0 to 1 (default: 0.9)
+    --scalp-darken <f>        cap colour = hair tint x this, in linear space (default: 0.7)
+    --scalp-radius <mm>       distance from a root at which the cap fades out (default: 10)
+    --scalp-distance <mm>     root samples further than this from the head are ignored (default: 12)
+    --scalp-root <f>          how far along each card, from the root, counts as root (default: 0.3)
+    --scalp-blur <texels>     blur radius of the cap's edge, in texels of a 2048 map (default: 4)
+    --no-scalp                do not make the scalp caps
 
 ## Build and run
 

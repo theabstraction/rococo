@@ -363,7 +363,7 @@ cbuffer SceneLightState : register(b10)
 	float skyScale;			// multiplies the sky
 	float ambientScale;		// multiplies the ambient term
 	float reflectionScale;	// multiplies the reflection of the environment
-	uint3 sceneLightPadding;
+	float3 hairSheen;		// the sheen of hair pixels: x = strength, y = shift, z = exponent. See GetHairSheen in hair.api.hlsl
 	SceneLight sceneLights[MAX_SCENE_LIGHTS];
 };
 
@@ -476,6 +476,9 @@ Texture2DArray tx_normals : register(t13);
 Texture2D tx_dollColour : register(t14);
 Texture2D tx_dollNormal : register(t15);
 Texture2D tx_dollSRMF : register(t16);
+
+// The strand direction map of a hair section, see TXUNIT_DOLL_HAIR_TANGENT and DOLL_HAIR_TANGENT in doll.g.api.hlsl: RGB = the tangent space direction of the strands * 0.5 + 0.5, linear. Sampled with matSampler
+Texture2D tx_dollHairTangent : register(t28);
 
 // The compact AO target, see TXUNIT_AO: x = linear depth of the texel, 0 if it has no surface, yz = octahedral code of its AO surface normal, w = ambient visibility, 1 unoccluded.
 // g.ssao.blur.ps reads the raw target of g.ssao.ps here, and g.final_pass.ps the blurred target, only when ao.isEnabled is non-zero

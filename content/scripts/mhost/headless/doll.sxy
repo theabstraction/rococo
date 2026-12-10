@@ -108,7 +108,7 @@
 	(AddDollSubModel scene dolls dollId "Body" model bodyId)
 	(AddDollSubModel scene dolls dollId "Face" model faceId)
 	
-	// The hair cards, as AddDoll in t3d.objects.assorted.sxy adds them. TextureDoll, which textures the Hair and turns off its shadow, is not called here
+	// The hair cards, as AddDoll in t3d.objects.assorted.sxy adds them. TextureDoll, which textures the Hair and sets its shadow casting, is not called here
 	(Bool hasHair = T3D.Config.Dolls.ShowMarySueHair)
 	(ROID hairId)
 	(if hasHair

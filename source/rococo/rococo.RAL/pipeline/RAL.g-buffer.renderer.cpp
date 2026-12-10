@@ -134,6 +134,15 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	ID_PIXEL_SHADER idObjGBufferPS;
 	ID_VERTEX_SHADER idObjVS_Shadows;
 	ID_VERTEX_SHADER idSkinnedObjVS_Shadows;
+
+	// The shadow pass shaders of alpha clipped sections, such as hair cards, which pass the uv on to a pixel shader that discards the texels of the colour map whose alpha is under 0.5.
+	// See RAL::RALMeshSection::isAlphaClipped and DrawSections
+	ID_VERTEX_SHADER idObjVS_ShadowsClip;
+	ID_VERTEX_SHADER idSkinnedObjVS_ShadowsClip;
+	ID_PIXEL_SHADER idObjPS_ShadowsClip;
+
+	// True while RenderToShadowBuffer draws the skinned casters, so DrawSections knows which shadow vertex shaders are in use
+	bool isSkinnedShadowPass = false;
 	ID_VERTEX_SHADER idFSQuadVS;
 	ID_PIXEL_SHADER idFinalPassPS;
 	ID_PIXEL_SHADER idSSAOPS;
@@ -295,6 +304,8 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		idObjGBufferPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.object.ps");
 		idObjVS_Shadows = ral.Shaders().CreateObjectVertexShader("!shaders/compiled/shadow.vs");
 		idObjPS_Shadows = ral.Shaders().CreatePixelShader("!shaders/compiled/shadow.ps");
+		idObjVS_ShadowsClip = ral.Shaders().CreateObjectVertexShader("!shaders/compiled/shadow.clip.vs");
+		idObjPS_ShadowsClip = ral.Shaders().CreatePixelShader("!shaders/compiled/shadow.clip.ps");
 		idFinalPassPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.final_pass.ps");
 		idSSAOPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.ssao.ps");
 		idSSAOBlurPS = ral.Shaders().CreatePixelShader("!shaders/compiled/g.ssao.blur.ps");
@@ -331,6 +342,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		};
 
 		idSkinnedObjVS_Shadows = ral.Shaders().CreateVertexShader("!shaders/compiled/skinned.shadow.vs", skinnedVertexElements);
+		idSkinnedObjVS_ShadowsClip = ral.Shaders().CreateVertexShader("!shaders/compiled/skinned.shadow.clip.vs", skinnedVertexElements);
 
 		instanceBuffer = ral.CreateConstantBuffer(sizeof ObjectInstance, 1);
 		depthRenderStateBuffer = ral.CreateConstantBuffer(sizeof DepthRenderData, 1);
@@ -631,7 +643,9 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		phase = RenderPhase::DetermineShadowVolumes;
 
 		// The scene will callback with the Draw(...) method of this class for each skinned shadow casters, such as a viking warrior
+		isSkinnedShadowPass = true;
 		scene.RenderShadowPass(shadowRenderData, ral.RenderContext(), EShadowCasterFilter::SkinnedCastersOnly);
+		isSkinnedShadowPass = false;
 
 		ral.Shaders().UseShaders(idObjVS_Shadows, idObjPS_Shadows);
 
@@ -1784,6 +1798,9 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		sceneLightState.skyScale = lightingSettings.skyScale;
 		sceneLightState.ambientScale = lightingSettings.ambientScale;
 		sceneLightState.reflectionScale = lightingSettings.reflectionScale;
+		sceneLightState.hairSheenStrength = lightingSettings.hairSheenStrength;
+		sceneLightState.hairSheenShift = lightingSettings.hairSheenShift;
+		sceneLightState.hairSheenExponent = lightingSettings.hairSheenExponent;
 
 		for (uint32 k = 0; k < nLights; k++)
 		{
@@ -1821,6 +1838,9 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 		s.ambientScale = clamp(s.ambientScale, 0.0f, 16.0f);
 		s.reflectionScale = clamp(s.reflectionScale, 0.0f, 16.0f);
 		s.maxLights = clamp(s.maxLights, 1, (int32)MAX_SCENE_LIGHTS);
+		s.hairSheenStrength = clamp(s.hairSheenStrength, 0.0f, 16.0f);
+		s.hairSheenShift = clamp(s.hairSheenShift, -1.0f, 1.0f);
+		s.hairSheenExponent = clamp(s.hairSheenExponent, 1.0f, 1000.0f);
 		lightingSettings = s;
 	}
 
@@ -1912,7 +1932,8 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 	// Draws the sections of a mesh that are not hidden. In the ambient phase each section has its own pixel shader and textures, which is how dolls are textured.
 	// In the other phases the shaders set by the caller are kept, as they do not sample the section textures. Fluid sections are left to the forward pass if it is on, see TryDeferFluid
 	// Two sided sections, such as hair cards, are drawn without back face culling in the ambient phase, which draws to the G-buffer with the object rasterizer, see RAL::RALMeshSection::isTwoSided.
-	// The shadow phase keeps the culling of the shadow rasterizer
+	// In the shadow phase alpha clipped sections with a colour map are drawn with the clip shadow shaders and their colour map, so they cast the shadow of what the G-buffer shows, and without culling if they are
+	// two sided too. Other sections keep the shaders and the culling of the shadow pass
 	void DrawSections(RALMeshBuffer& m, const ObjectInstance& instance)
 	{
 		ID_VERTEX_SHADER vsAmbient = m.vsAmbientShader ? m.vsAmbientShader : idObjVS;
@@ -1942,6 +1963,7 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 				if (s.colour) ral.RALTextures().AssignToPS(TXUNIT_DOLL_COLOUR, s.colour);
 				if (s.normal) ral.RALTextures().AssignToPS(TXUNIT_DOLL_NORMAL, s.normal);
 				if (s.srmf) ral.RALTextures().AssignToPS(TXUNIT_DOLL_SRMF, s.srmf);
+				if (s.hairTangent) ral.RALTextures().AssignToPS(TXUNIT_DOLL_HAIR_TANGENT, s.hairTangent);
 			}
 
 			bool drawBackFaces = s.isTwoSided && phase == RenderPhase::DetermineAmbient;
@@ -1950,12 +1972,35 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 				renderStates.UseTwoSidedObjectRasterizer(true);
 			}
 
+			bool clipShadow = s.isAlphaClipped && s.colour && phase == RenderPhase::DetermineShadowVolumes;
+			bool castBackFaces = clipShadow && s.isTwoSided;
+			if (clipShadow)
+			{
+				ral.Shaders().UseShaders(isSkinnedShadowPass ? idSkinnedObjVS_ShadowsClip : idObjVS_ShadowsClip, idObjPS_ShadowsClip);
+				ral.RALTextures().AssignToPS(TXUNIT_DOLL_COLOUR, s.colour);
+
+				if (castBackFaces)
+				{
+					renderStates.UseTwoSidedShadowRasterizer(true);
+				}
+			}
+
 			ral.Draw(s.vertexCount, s.firstVertex);
 			trianglesThisFrame += s.vertexCount / 3;
 
 			if (drawBackFaces)
 			{
 				renderStates.UseTwoSidedObjectRasterizer(false);
+			}
+
+			if (clipShadow)
+			{
+				ral.Shaders().UseShaders(isSkinnedShadowPass ? idSkinnedObjVS_Shadows : idObjVS_Shadows, idObjPS_Shadows);
+
+				if (castBackFaces)
+				{
+					renderStates.UseTwoSidedShadowRasterizer(false);
+				}
 			}
 		}
 	}

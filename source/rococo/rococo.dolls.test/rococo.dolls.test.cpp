@@ -1089,7 +1089,7 @@ void TestFrameSelection()
 
 	// A time that is not a number is treated as zero
 	Check(ComputeAnimationFrames(3, 2.0f, NAN, true), 0, 1, 0.0f);
-	Check(ComputeAnimationFrames(3, 2.0f, INFINITY, false), 0, 0, 0.0f);
+	Check(ComputeAnimationFrames(3, 2.0f, std::numeric_limits<float>::infinity(), false), 0, 0, 0.0f);
 
 	bool threw = false;
 	try { (void) ComputeAnimationFrames(0, 2.0f, 0.0f, false); } catch (IException&) { threw = true; }
@@ -4253,13 +4253,14 @@ void TestSectionPixelShaderVariants()
 {
 	using namespace Rococo::Dolls::Texturing;
 
-	auto PS = [](bool colour, bool normal, bool srmf, bool clip)
+	auto PS = [](bool colour, bool normal, bool srmf, bool clip, bool hair = false)
 	{
 		SectionMaps maps;
 		maps.hasColour = colour;
 		maps.hasNormal = normal;
 		maps.hasSRMF = srmf;
 		maps.alphaClip = clip;
+		maps.hasHairTangent = hair;
 		return GetSectionPixelShader(maps);
 	};
 
@@ -4281,12 +4282,18 @@ void TestSectionPixelShaderVariants()
 	VALIDATE(Throws([&]() { (void) PS(false, false, true,  false); }));
 	VALIDATE(Throws([&]() { (void) PS(false, false, false, true); }));
 	VALIDATE(Throws([&]() { (void) PS(false, true,  true,  true); }));
+	VALIDATE(Throws([&]() { (void) PS(false, false, false, false, true); }));
+
+	// Hair shading
+	VALIDATE(Eq(PS(true, false, false, false, true), "!shaders/compiled/doll.g.c.hair.ps"));
+	VALIDATE(Eq(PS(true, false, false, true,  true), "!shaders/compiled/doll.g.c.clip.hair.ps"));
+	VALIDATE(Eq(PS(true, true,  true,  true,  true), "!shaders/compiled/doll.g.cns.clip.hair.ps"));
 
 	// Every variant is distinct
 	std::vector<HString> seen;
-	for (int i = 0; i < 8; i++)
+	for (int i = 0; i < 16; i++)
 	{
-		cstr ps = PS(true, (i & 1) != 0, (i & 2) != 0, (i & 4) != 0);
+		cstr ps = PS(true, (i & 1) != 0, (i & 2) != 0, (i & 4) != 0, (i & 8) != 0);
 		for (auto& s : seen)
 		{
 			VALIDATE(!Eq(s.c_str(), ps));

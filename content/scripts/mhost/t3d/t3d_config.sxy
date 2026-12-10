@@ -55,8 +55,8 @@
 // Set it to false for a doll file without Hair, such as one exported before the hair was supported
 (function ShowMarySueHair -> (Bool show): (show = true))
 
-// The colour map of the hair: a flat brown tint, with the coverage of the UE hair cards in its alpha channel, which the doll alpha clip shader reads (it discards alpha under 0.5).
-// It is made by AssetCooker (build\build.assets.bat) from hair.messy.card.atlas.tangent in textures/dolls/MarySue/V1/Hair, whose alpha is the coverage, see CoverageMaps.cs. The tint and the clip level are the --hair-tint and --hair-clip-at options. The MetaHuman hair colour comes from the MI_Hair_Cards material parameters, so the tint is a guess to retune by eye.
+// The colour map of the hair: a brown tint, darker at the roots and lighter at the tips with a little variation from strand to strand, with the coverage of the UE hair cards in its alpha channel, which the doll alpha clip shader reads (it discards alpha under 0.5).
+// It is made by AssetCooker (build\build.assets.bat) from hair.messy.card.atlas.tangent in textures/dolls/MarySue/V1/Hair, whose alpha is the coverage, see CoverageMaps.cs. The tint and the clip level are the --hair-tint and --hair-clip-at options, and the root to tip shading the --hair-root-darken, --hair-tip-lighten and --hair-variation options. The MetaHuman hair colour comes from the MI_Hair_Cards material parameters, so the tint is a guess to retune by eye.
 // The hair has no normal map or SRMF map yet. Blank paths are allowed, and the Hair section is then drawn by a pixel shader variant that does not sample those maps.
 // While the colour path is blank, TextureDoll does not call SetSectionTextures for the Hair, so the cards are drawn flat coloured in their vertex colour, without alpha clipping.
 // A path that is set but names a missing file throws, as for the other doll textures
@@ -66,6 +66,28 @@
 
 // With true the Hair section is two sided: the backs of the hair cards are drawn too, lit as if they faced the viewer, so the crown is not bald where the cards are seen from behind or above. With false their back faces are culled, as for the other sections
 (function MarySueHairTwoSided -> (Bool isTwoSided): (isTwoSided = true))
+
+// With true the hair casts shadows. The shadow pass alpha clips the cards with the alpha of MarySueHairColour, as the G-buffer does, and casts from both sides of two sided cards, so the shadow is of the strands.
+// While MarySueHairColour is blank there is no clip, so the hair casts no shadow whatever this says. With false the hair casts no shadow
+(function MarySueHairShadows -> (Bool castsShadows): (castsShadows = true))
+
+// The strand direction map of the hair, for its sheen. With a path, the final pass lights the hair with two highlights stretched across the strands, a white one and a hair coloured one, instead of the round highlight of other surfaces.
+// It is made by AssetCooker with Hair.dds, from the RGB of hair.messy.card.atlas.tangent, kept linear, see CoverageMaps.cs. Blank turns the sheen off. Like the clip, it needs MarySueHairColour, so it is skipped while that is blank
+(function MarySueHairTangent -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/HairTangent.dds"))
+
+// The sheen of the hair, given to the renderer by ApplyHairSheenConfig in t3d_world.sxy through IRendererConfig.SetHairSheen. Out of range values are clamped by the renderer.
+// Strength 0 to 16 scales both highlights, and 0 turns them off. Shift -1 to 1 slides the white highlight towards the roots and the hair coloured one towards the tips.
+// Exponent 1 to 1000: the higher, the narrower the white highlight. The hair coloured one is four times as broad. To retune by eye
+(function HairSheenStrength -> (Float32 strength): (strength = 0.2))
+(function HairSheenShift -> (Float32 shift): (shift = 0.08))
+(function HairSheenExponent -> (Float32 exponent): (exponent = 80.0))
+
+// The scalp cap. Where the hair grows, MetaHumans paint a hair coloured cap into the head's colour map, so that the scalp seen through the gaps between the hair cards reads as hair rather than as pale skin.
+// HeadHairCap.dds is Head.dds with that cap: AssetCooker (build\build.assets.bat) finds the scalp under the roots of the hair cards of content\models\MarySue.doll.s and blends in the hair tint, darkened, see ScalpCaps.cs.
+// The cap is tuned with the --scalp-strength, --scalp-darken, --scalp-radius, --scalp-distance, --scalp-root and --scalp-blur options, and takes its colour from --hair-tint. After changing them rerun with --force.
+// With true, and with ShowMarySueHair true, TextureDoll gives the head section of the Face MarySueHeadHairCapColour instead of MarySueHeadColour. With false, or without the hair, the head has the plain skin of MarySueHeadColour
+(function MarySueScalpTint -> (Bool isTinted): (isTinted = true))
+(function MarySueHeadHairCapColour -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/HeadHairCap.dds"))
 
 (alias MarySueBodyColour T3D.Config.Dolls.MarySueBodyColour)
 (alias MarySueBodyNormal T3D.Config.Dolls.MarySueBodyNormal)
@@ -84,6 +106,13 @@
 (alias MarySueHairNormal T3D.Config.Dolls.MarySueHairNormal)
 (alias MarySueHairSRMF T3D.Config.Dolls.MarySueHairSRMF)
 (alias MarySueHairTwoSided T3D.Config.Dolls.MarySueHairTwoSided)
+(alias MarySueHairShadows T3D.Config.Dolls.MarySueHairShadows)
+(alias MarySueHairTangent T3D.Config.Dolls.MarySueHairTangent)
+(alias HairSheenStrength T3D.Config.Dolls.HairSheenStrength)
+(alias HairSheenShift T3D.Config.Dolls.HairSheenShift)
+(alias HairSheenExponent T3D.Config.Dolls.HairSheenExponent)
+(alias MarySueScalpTint T3D.Config.Dolls.MarySueScalpTint)
+(alias MarySueHeadHairCapColour T3D.Config.Dolls.MarySueHeadHairCapColour)
 
 (namespace T3D.Config.PostProcess)
 

@@ -120,15 +120,18 @@ namespace Rococo::Dolls
 		};
 
 		// How a script has dressed one section of a sub model: its textures, the pixel shader variant that samples just those textures, and whether it is drawn
-		// See IDollHouse.SetSectionTextures, IDollHouse.SetSectionVisible and IDollHouse.SetSectionTwoSided
+		// See IDollHouse.SetSectionTextures, IDollHouse.SetSectionHairShading, IDollHouse.SetSectionVisible and IDollHouse.SetSectionTwoSided
 		struct SectionLook
 		{
 			ID_PIXEL_SHADER psAmbient; // Invalid for the default shading by vertex colour
+			Texturing::SectionMaps maps; // The maps that chose psAmbient
 			ID_TEXTURE colour;
 			ID_TEXTURE normal;
 			ID_TEXTURE srmf;
+			ID_TEXTURE hairTangent; // The strand direction map of hair shading, see IDollHouse.SetSectionHairShading
 			bool isHidden = false;
 			bool isTwoSided = false; // Back faces are drawn too, see RAL::RALMeshSection::isTwoSided
+			bool isAlphaClipped = false; // The colour map alpha clips the section, in the shadow pass too, see RAL::RALMeshSection::isAlphaClipped
 
 			[[nodiscard]] bool IsDefault() const
 			{
@@ -725,8 +728,10 @@ namespace Rococo::Dolls
 							section.colour = look.colour;
 							section.normal = look.normal;
 							section.srmf = look.srmf;
+							section.hairTangent = look.hairTangent;
 							section.isHidden = look.isHidden;
 							section.isTwoSided = look.isTwoSided;
+							section.isAlphaClipped = look.isAlphaClipped;
 						}
 					}
 				}
@@ -773,11 +778,16 @@ namespace Rococo::Dolls
 					Throw(0, "IDollHouse.SetSectionTextures: section index %d is out of range. Sub model %s has %d sections [0, %d]", sectionIndex, subModel.Name(), nSections, nSections - 1);
 				}
 
+				const SectionLook& previous = GetSectionLooks("SetSectionTextures", dollId, subModel, subModelIndex, sectionIndex)[sectionIndex];
+
 				Texturing::SectionMaps maps;
 				maps.hasColour = colourPingPath.length > 0;
 				maps.hasNormal = normalPingPath.length > 0;
 				maps.hasSRMF = srmfPingPath.length > 0;
 				maps.alphaClip = alphaClip ? true : false;
+
+				// Hair shading set by SetSectionHairShading is kept while the section has a colour map, as the hair variants need one
+				maps.hasHairTangent = previous.maps.hasHairTangent && maps.hasColour;
 
 				// Everything that can throw is done before the look changes, so a bad path leaves the section as it was
 				SectionLook look;
@@ -787,9 +797,12 @@ namespace Rococo::Dolls
 					// Throws if a normal map, SRMF map or alpha clip is requested without a colour map
 					cstr pixelShader = Texturing::GetSectionPixelShader(maps);
 
+					look.maps = maps;
+					look.isAlphaClipped = maps.alphaClip;
 					look.colour = LoadSectionTexture(colourPingPath);
 					look.normal = LoadSectionTexture(normalPingPath);
 					look.srmf = LoadSectionTexture(srmfPingPath);
+					look.hairTangent = maps.hasHairTangent ? previous.hairTangent : ID_TEXTURE::Invalid();
 
 					if (pixelShader)
 					{
@@ -804,6 +817,40 @@ namespace Rococo::Dolls
 				auto& looks = GetSectionLooks("SetSectionTextures", dollId, subModel, subModelIndex, sectionIndex);
 				look.isHidden = looks[sectionIndex].isHidden;
 				look.isTwoSided = looks[sectionIndex].isTwoSided;
+				looks[sectionIndex] = look;
+
+				ApplySectionLooks(dollId, subModel, subModelIndex, dollName);
+			}
+
+			void SetSectionHairShading(IdDollModel dollId, const fstring& subModelName, int32 sectionIndex, const fstring& tangentPingPath) override
+			{
+				int32 subModelIndex;
+				cstr dollName;
+				const Geometry::ISubModel& subModel = FindSubModel("SetSectionHairShading", dollId, subModelName, OUT subModelIndex, OUT dollName);
+
+				auto& looks = GetSectionLooks("SetSectionHairShading", dollId, subModel, subModelIndex, sectionIndex);
+
+				// Everything that can throw is done before the look changes, so a bad path leaves the section as it was
+				SectionLook look = looks[sectionIndex];
+
+				try
+				{
+					look.maps.hasHairTangent = tangentPingPath.length > 0;
+					if (look.maps.hasHairTangent && !look.maps.hasColour)
+					{
+						Throw(0, "the section has no colour map. Call SetSectionTextures with a colour map first");
+					}
+
+					look.hairTangent = LoadSectionTexture(tangentPingPath);
+
+					cstr pixelShader = Texturing::GetSectionPixelShader(look.maps);
+					look.psAmbient = pixelShader ? renderer.Shaders().CreatePixelShader(pixelShader) : ID_PIXEL_SHADER::Invalid();
+				}
+				catch (IException& ex)
+				{
+					Throw(ex.ErrorCode(), "IDollHouse.SetSectionHairShading(%s, %s, section %d): %s", dollName, subModel.Name(), sectionIndex, ex.Message());
+				}
+
 				looks[sectionIndex] = look;
 
 				ApplySectionLooks(dollId, subModel, subModelIndex, dollName);

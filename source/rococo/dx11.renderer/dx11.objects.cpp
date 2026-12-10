@@ -112,12 +112,14 @@ namespace Rococo
 		  return rs;
 	  }
 
-	  // The rasterizer of the shadow pass with a raster depth bias. See ShadowSettings in rococo.renderer.types.h
-	  ID3D11RasterizerState* CreateShadowRasterizer(ID3D11Device& device, int32 depthBias, float slopeScaledBias, float depthBiasClamp)
+	  // The rasterizer of the shadow pass with a raster depth bias. See ShadowSettings in rococo.renderer.types.h.
+	  // The two sided rasterizer does not cull, for two sided alpha clipped sections such as hair cards, see RAL::RALMeshSection::isAlphaClipped. Its description can match that of the two sided object rasterizer,
+	  // when the biases are 0, and D3D11 then returns that state object with its reference count raised, so it is not given a debug name, which would rename the other
+	  ID3D11RasterizerState* CreateShadowRasterizer(ID3D11Device& device, int32 depthBias, float slopeScaledBias, float depthBiasClamp, bool isTwoSided)
 	  {
 		  D3D11_RASTERIZER_DESC rd;
 		  rd.FillMode = D3D11_FILL_SOLID;
-		  rd.CullMode = D3D11_CULL_FRONT; // The back faces, from the light, are drawn, so the lit faces of closed casters are not compared with themselves
+		  rd.CullMode = isTwoSided ? D3D11_CULL_NONE : D3D11_CULL_FRONT; // The back faces, from the light, are drawn, so the lit faces of closed casters are not compared with themselves
 		  rd.FrontCounterClockwise = FALSE;
 		  rd.DepthBias = depthBias;
 		  rd.DepthBiasClamp = depthBiasClamp;
@@ -129,7 +131,10 @@ namespace Rococo
 
 		  ID3D11RasterizerState* rs = nullptr;
 		  VALIDATEDX11(device.CreateRasterizerState(&rd, &rs));
-		  NameDX11Object(rs, "ShadowRasterizer");
+		  if (!isTwoSided)
+		  {
+			  NameDX11Object(rs, "ShadowRasterizer");
+		  }
 		  return rs;
 	  }
 

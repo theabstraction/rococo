@@ -367,10 +367,14 @@ namespace Rococo::Dolls
 
 			// Pixels with colour map alpha under one half are discarded, for alpha tested cards such as eyelashes
 			bool alphaClip = false;
+
+			// Hair shading: a strand direction map gives the direction of the hair, which the final pass lights with an anisotropic sheen. See IDollHouse.SetSectionHairShading
+			bool hasHairTangent = false;
 		};
 
 		// Returns the ping path of the compiled G-buffer pixel shader variant for the maps, such as !shaders/compiled/doll.g.cn.ps for colour and normal maps.
-		// Returns nullptr if there are no maps, as the section then keeps the default doll shading. Throws if there is a normal map, an SRMF map or alpha clipping without a colour map
+		// Returns nullptr if there are no maps, as the section then keeps the default doll shading. Throws if there is a normal map, an SRMF map, alpha clipping or hair shading without a colour map.
+		// The hair shading variants are named doll.g.<maps>[.clip].hair.ps
 		[[nodiscard]] ROCOCO_DOLLS_API cstr GetSectionPixelShader(const SectionMaps& maps);
 
 		struct SectionVertexRange

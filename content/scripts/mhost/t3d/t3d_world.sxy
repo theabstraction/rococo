@@ -140,6 +140,7 @@
 	
 	(this.rendererConfig = (RendererConfig))
 	(ApplyPostProcessConfig this.rendererConfig)
+	(ApplyHairSheenConfig this.rendererConfig)
 	(ApplyFogConfig this.rendererConfig) // The volumetric fog and light shafts example. F6 toggles the fog. See T3D.Config.Fog in t3d_config.sxy
 	(this.ApplyAntiAliasingConfig) // The anti-aliasing example. F7 cycles None, FXAA and SMAA. See T3D.Config.AntiAliasing in t3d_config.sxy
 	(this.ApplyRenderScaleConfig) // The 3D render scale, Full or Half of the screen. F11 toggles it. See T3D.Config.RenderScale in t3d_config.sxy
@@ -208,6 +209,14 @@
 	(rc.SetBloomShape radius levels)
 	(rc.SetTonemap tonemap)
 	(rc.SetBloomEnabled isBloomEnabled)
+)
+
+// Gives the hair sheen of T3D.Config.Dolls in t3d_config.sxy to the renderer. It lights the doll sections given a strand direction map by IDollHouse.SetSectionHairShading, see TextureDoll
+(function ApplyHairSheenConfig (IRendererConfig rc)-> :
+	(Float32 strength = T3D.Config.Dolls.HairSheenStrength)
+	(Float32 shift = T3D.Config.Dolls.HairSheenShift)
+	(Float32 exponent = T3D.Config.Dolls.HairSheenExponent)
+	(rc.SetHairSheen strength shift exponent)
 )
 
 // Turns the bloom on or off, leaving the exposure and tonemap as they are, so the difference on screen is the bloom alone. Called by the bloom key, F3, in the input thread

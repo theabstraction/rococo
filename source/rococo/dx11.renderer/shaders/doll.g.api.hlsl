@@ -2,12 +2,19 @@
 //   DOLL_NORMAL_MAP 1 - perturbs the normal with the tangent space normal map in tx_dollNormal
 //   DOLL_SRMF_MAP 1   - takes the gloss and the metalness from the SRMF map in tx_dollSRMF
 //   DOLL_ALPHA_CLIP 1 - discards the pixels whose colour map alpha is under DOLL_ALPHA_CLIP_THRESHOLD, for alpha tested cards such as eyelashes
+//   DOLL_HAIR_TANGENT 1 - hair shading: reads the strand direction from the map in tx_dollHairTangent and writes it, in world space, to the y of the depth target, so the final pass lights
+//                         the pixel with the anisotropic sheen of hair. See hair.api.hlsl. Optional, 0 if not defined, so the variants without it do not define it
 // Every variant turns the normal of a back face to the viewer. Only two sided sections (IDollHouse.SetSectionTwoSided) draw back faces, as the others are culled, so one sided sections are unchanged and no variant is needed for it
 // The colour map in tx_dollColour is always sampled. The variant is chosen per section on the CPU, by Rococo::Dolls::Texturing::GetSectionPixelShader in rococo.dolls.texturing.cpp,
 // so a section without a normal map never samples one or builds a tangent frame, and a section without an SRMF map never samples one. Sections without maps use g.object.ps as before.
 // Like g.object.ps it writes all four G-buffer targets.
 
 #include "mplat.api.hlsl"
+#include "hair.api.hlsl"
+
+#ifndef DOLL_HAIR_TANGENT
+#define DOLL_HAIR_TANGENT 0
+#endif
 
 #ifndef DOLL_NORMAL_MAP
 #error "Define DOLL_NORMAL_MAP as 0 or 1 before including doll.g.api.hlsl"
@@ -51,6 +58,25 @@ float3 GetDollBumpedWorldNormal(ObjectPixelVertex p, float3 N, float2 uv)
 }
 #endif
 
+#if DOLL_HAIR_TANGENT
+// The world space direction of the strand at the pixel, from root to tip, at right angles to N. The map holds the direction in the tangent space of the card, whose U and V axes come from
+// the screen space derivatives, as for normal maps. The strands of the card atlas run along V, from the root at low V, so the direction is turned to point along +V, whatever sign the map uses
+float3 GetDollStrandTangent(ObjectPixelVertex p, float3 N, float2 uv)
+{
+    float3 tn = tx_dollHairTangent.Sample(matSampler, uv).xyz * 2.0f - 1.0f;
+    float3x3 TBN = CotangentFrame(N, p.worldPosition, uv);
+    float3 alongV = TBN[1];
+
+    float3 t = mul(tn, TBN);
+    t -= N * dot(t, N);
+    t = dot(t, alongV) < 0.0f ? -t : t;
+
+    float3 fallback = alongV - N * dot(alongV, N);
+    t = dot(t, t) > 1.0e-8f ? t : fallback;
+    return t * rsqrt(max(dot(t, t), 1.0e-12f));
+}
+#endif
+
 GBufferOutput main(ObjectPixelVertex p, bool isFrontFace : SV_IsFrontFace)
 {
     float2 uv = p.uv_and_gloss.xy;
@@ -84,7 +110,12 @@ GBufferOutput main(ObjectPixelVertex p, bool isFrontFace : SV_IsFrontFace)
     GBufferOutput output;
     output.colour = float4(texel.xyz, gloss);
     output.normal = float4(normal, metalness);
+#if DOLL_HAIR_TANGENT
+    // The y of the depth target carries the strand direction instead of a material occlusion, see hair.api.hlsl
+    output.depth = float4(p.position.w, EncodeHairTangent(GetDollStrandTangent(p, N, uv)), 0.0f, 0.0f);
+#else
     output.depth = float4(p.position.w, 0.0f, 0.0f, 0.0f);
+#endif
     // The w of the position target is 1 + the emissive of the instance, see g.final_pass.ps
     output.position = float4(p.worldPosition.xyz, 1.0f + max(instance.emissive, 0.0f));
     return output;

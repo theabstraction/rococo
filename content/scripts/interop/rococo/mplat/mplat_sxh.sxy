@@ -520,6 +520,9 @@
 	/*  Textures a section of LOD0 of a sub model, for every instance of the doll model, static and skinned. The paths are ping paths of DDS files, such as !textures/dolls/MarySue/V1/Head.dds. A blank normal or SRMF path means the section has no such map, and the pixel shader variant without that map is used. With alphaClip, pixels whose colour alpha is under 0.5 are discarded, as for eyelashes. Blank paths throughout restore the default shading by vertex colour. Throws if a normal map, SRMF map or alpha clip is given without a colour map, or a texture or shader cannot be loaded, in which case the section is unchanged */
 	(SetSectionTextures (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Sys.Type.IString colourPingPath)(Sys.Type.IString normalPingPath)(Sys.Type.IString srmfPingPath)(Bool alphaClip) -> )
 
+	/*  Gives a textured section of LOD0 of a sub model hair shading, for every instance of the doll model: the final pass lights it with an anisotropic sheen along the strands instead of a round highlight, see IRendererConfig.SetHairSheen. The ping path is a linear DDS strand direction map in the UVs of the colour map, RGB = (direction + 1) / 2 in tangent space, x along U and y along V, such as !textures/dolls/MarySue/V1/HairTangent.dds. A blank path turns hair shading off. It is kept when SetSectionTextures changes the maps while a colour map remains. Throws if the section has no colour map, or the texture or shader cannot be loaded, in which case the section is unchanged */
+	(SetSectionHairShading (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Sys.Type.IString tangentPingPath) -> )
+
 	/*  Shows or hides a section of LOD0 of a sub model, for every instance of the doll model, static and skinned. Hidden sections are not drawn in any pass */
 	(SetSectionVisible (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Bool isVisible) -> )
 
@@ -562,6 +565,7 @@
 	(method ProxyIDollHouse.PlayPortfolioAnimation (Rococo.ROID entityId)(Sys.Type.IString shortName)(Bool loop)(Float32 speed)(Float32 blendSeconds) -> (Int32 matchedBones) : (Rococo.Dolls.Native.IDollHousePlayPortfolioAnimation this.hObject entityId shortName loop speed blendSeconds -> matchedBones))
 	(method ProxyIDollHouse.GetSectionCount (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName) -> (Int32 count) : (Rococo.Dolls.Native.IDollHouseGetSectionCount this.hObject dollId subModelName -> count))
 	(method ProxyIDollHouse.SetSectionTextures (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Sys.Type.IString colourPingPath)(Sys.Type.IString normalPingPath)(Sys.Type.IString srmfPingPath)(Bool alphaClip) ->  : (Rococo.Dolls.Native.IDollHouseSetSectionTextures this.hObject dollId subModelName sectionIndex colourPingPath normalPingPath srmfPingPath alphaClip))
+	(method ProxyIDollHouse.SetSectionHairShading (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Sys.Type.IString tangentPingPath) ->  : (Rococo.Dolls.Native.IDollHouseSetSectionHairShading this.hObject dollId subModelName sectionIndex tangentPingPath))
 	(method ProxyIDollHouse.SetSectionVisible (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Bool isVisible) ->  : (Rococo.Dolls.Native.IDollHouseSetSectionVisible this.hObject dollId subModelName sectionIndex isVisible))
 	(method ProxyIDollHouse.SetSectionTwoSided (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Bool isTwoSided) ->  : (Rococo.Dolls.Native.IDollHouseSetSectionTwoSided this.hObject dollId subModelName sectionIndex isTwoSided))
 	(method ProxyIDollHouse.DeriveFilteredDoll (Rococo.IdDollModel sourceId)(Sys.Type.IString derivedName)(Sys.Type.IString keepRootBones)(Sys.Type.IString dropSubModels)(Float32 weightThreshold) -> (Rococo.IdDollModel derivedId) : (Rococo.Dolls.Native.IDollHouseDeriveFilteredDoll this.hObject sourceId derivedName keepRootBones dropSubModels weightThreshold -> derivedId))
@@ -1097,6 +1101,9 @@
 	/*  The most lights shaded in a frame, the shadow caster included, 1 to 32 */
 	(SetLightLimit (Int32 maxLights) -> )
 
+	/*  The anisotropic sheen of hair shaded doll sections (IDollHouse.SetSectionHairShading). strength 0 to 16 scales it, 0 turns it off. shift -1 to 1 slides the white highlight towards the root and the hair coloured one towards the tip. exponent 1 to 1000 sharpens the white highlight. Out of range values are clamped. See LightingSettings in rococo.renderer.types.h */
+	(SetHairSheen (Float32 strength)(Float32 shift)(Float32 exponent) -> )
+
 	/*  Volumetric fog and light shafts: a ray march through height fog that gathers the light of the scene lights, the shadow caster through the shadow map. Out of range values are clamped. See FogSettings in rococo.renderer.types.h */
 	(SetFogEnabled (Bool isEnabled) -> )
 
@@ -1154,6 +1161,7 @@
 	(method ProxyIRendererConfig.SetTonemap (Rococo.Graphics.ETonemapOperator tonemap) ->  : (Rococo.Graphics.Native.IRendererConfigSetTonemap this.hObject tonemap))
 	(method ProxyIRendererConfig.SetSkyLighting (Float32 sky)(Float32 ambient)(Float32 reflection) ->  : (Rococo.Graphics.Native.IRendererConfigSetSkyLighting this.hObject sky ambient reflection))
 	(method ProxyIRendererConfig.SetLightLimit (Int32 maxLights) ->  : (Rococo.Graphics.Native.IRendererConfigSetLightLimit this.hObject maxLights))
+	(method ProxyIRendererConfig.SetHairSheen (Float32 strength)(Float32 shift)(Float32 exponent) ->  : (Rococo.Graphics.Native.IRendererConfigSetHairSheen this.hObject strength shift exponent))
 	(method ProxyIRendererConfig.SetFogEnabled (Bool isEnabled) ->  : (Rococo.Graphics.Native.IRendererConfigSetFogEnabled this.hObject isEnabled))
 	(method ProxyIRendererConfig.IsFogEnabled  -> (Bool isEnabled) : (Rococo.Graphics.Native.IRendererConfigIsFogEnabled this.hObject  -> isEnabled))
 	(method ProxyIRendererConfig.SetFogDensity (Float32 density)(Float32 heightFalloff)(Float32 baseHeight) ->  : (Rococo.Graphics.Native.IRendererConfigSetFogDensity this.hObject density heightFalloff baseHeight))

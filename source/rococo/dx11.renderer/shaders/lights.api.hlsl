@@ -1,4 +1,5 @@
 #include "mplat.types.hlsl"
+#include "hair.api.hlsl"
 
 // Defined in mplat.api.hlsl. Declared here so this file doesn't depend on include order
 float GetClarity(ObjectPixelVertex v);
@@ -155,6 +156,16 @@ float2 GetConeSceneLightTerms(SceneLight sl, float3 L, float3 Ldir)
     float spot = GetSpotConeFactor(dot(Ldir, sl.direction.xyz), sl.cone.x, sl.cone.y);
     float falloff = GetLightDistanceFalloff(length(L), sl.position.w, sl.cone.z);
     return float2(spot, falloff);
+}
+
+// Deferred path. The sheen of a scene light on a hair pixel, which replaces its specular, with the same cone, fog and terminator fade. See GetHairSheen in hair.api.hlsl, included above
+float3 GetSceneLightHairSheenG(SceneLight sl, float3 strand, float3 normal, float3 Ng, float3 worldPosition, float3 incident, float3 albedo, float3 sheen, float clarity)
+{
+    float3 L = worldPosition - sl.position.xyz;
+    float3 Ldir = normalize(L);
+    float2 terms = sl.direction.w < 0.5f ? GetLegacySceneLightTerms(sl, L, Ldir) : GetConeSceneLightTerms(sl, L, Ldir);
+    float k = terms.x * clarity * GetTerminatorFade(Ng, Ldir);
+    return GetHairSheen(strand, normal, incident, Ldir, albedo, sheen) * k;
 }
 
 // Deferred path. The diffuse term of a scene light, and its specular, coloured for metals, before the light colour and any shadow. clarity is the fog, as GetDiffuseAndSpecularG computes it.

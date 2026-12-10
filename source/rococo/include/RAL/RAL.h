@@ -96,12 +96,19 @@ namespace Rococo::RAL
 		ID_TEXTURE normal;
 		ID_TEXTURE srmf;
 
+		// The strand direction map of a hair section, assigned to TXUNIT_DOLL_HAIR_TANGENT in the ambient phase, for the hair variants of the doll pixel shaders. Invalid for other sections
+		ID_TEXTURE hairTangent;
+
 		// A hidden section is not drawn in any phase
 		bool isHidden;
 
 		// A two sided section is drawn without back face culling in the G-buffer phase, so cards such as hair are seen from both sides. The doll pixel shaders turn the normal of a back face to the viewer.
-		// The shadow phase culls as it does for the rest of the mesh
+		// The shadow phase culls as it does for the rest of the mesh, unless the section is also alpha clipped, when it casts from both sides, as cards do
 		bool isTwoSided;
+
+		// An alpha clipped section, such as hair cards or eyelashes, discards the texels of its colour map whose alpha is under 0.5 in the G-buffer phase, see DOLL_ALPHA_CLIP in doll.g.api.hlsl.
+		// If it has a colour map it does the same in the shadow phase, with shadow.clip.ps, so it casts the shadow of what is drawn and not of solid cards
+		bool isAlphaClipped;
 	};
 
 	struct RALMeshBuffer

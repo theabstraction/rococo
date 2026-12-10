@@ -125,6 +125,15 @@ namespace ANON
 			renderer.SetLighting(settings);
 		}
 
+		void SetHairSheen(float strength, float shift, float exponent) override
+		{
+			LightingSettings settings = renderer.GetLighting();
+			settings.hairSheenStrength = strength;
+			settings.hairSheenShift = shift;
+			settings.hairSheenExponent = exponent;
+			renderer.SetLighting(settings);
+		}
+
 		void SetLightLimit(int32 maxLights) override
 		{
 			LightingSettings settings = renderer.GetLighting();

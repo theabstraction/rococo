@@ -358,6 +358,7 @@
 	(IString bodyNormal = T3D.Config.Dolls.MarySueBodyNormal)
 	(IString bodySRMF = T3D.Config.Dolls.MarySueBodySRMF)
 	(IString headColour = T3D.Config.Dolls.MarySueHeadColour)
+	(IString headHairCapColour = T3D.Config.Dolls.MarySueHeadHairCapColour)
 	(IString headNormal = T3D.Config.Dolls.MarySueHeadNormal)
 	(IString headSRMF = T3D.Config.Dolls.MarySueHeadSRMF)
 	(IString teethColour = T3D.Config.Dolls.MarySueTeethColour)
@@ -369,9 +370,18 @@
 	(IString hairNormal = T3D.Config.Dolls.MarySueHairNormal)
 	(IString hairSRMF = T3D.Config.Dolls.MarySueHairSRMF)
 	
+	(Bool showHair = T3D.Config.Dolls.ShowMarySueHair)
+	(Bool scalpTint = T3D.Config.Dolls.MarySueScalpTint)
+	
 	// Colour, normal and SRMF
 	(dolls.SetSectionTextures dollId "Body" 0 bodyColour bodyNormal bodySRMF false)
-	(dolls.SetSectionTextures dollId "Face" 0 headColour headNormal headSRMF false)
+	
+	// With the hair on, the head's colour map has a hair coloured cap where the hair grows, so the gaps between the hair cards do not show pale scalp, see MarySueScalpTint in t3d_config.sxy
+	(if (showHair and scalpTint)
+		(dolls.SetSectionTextures dollId "Face" 0 headHairCapColour headNormal headSRMF false)
+	else
+		(dolls.SetSectionTextures dollId "Face" 0 headColour headNormal headSRMF false)
+	)
 	
 	// Colour and normal. There is no SRMF map for the teeth or the eyes. Both eyes share the textures, which are loaded once
 	(dolls.SetSectionTextures dollId "Face" 1 teethColour teethNormal "" false)
@@ -388,21 +398,27 @@
 	(dolls.SetSectionVisible dollId "Face" 7 showTranslucent)
 	(dolls.SetSectionVisible dollId "Face" 8 showTranslucent)
 	
-	(Bool showHair = T3D.Config.Dolls.ShowMarySueHair)
 	(if showHair
 		// The Hair has one section, section 0, whose material index is 1. Its colour map is a tint with the card coverage in alpha, see MarySueHairColour in t3d_config.sxy. If the colour path is blank this call is skipped and the cards are drawn flat coloured in their vertex colour.
 		// With a colour path the cards are alpha clipped: pixels whose alpha is under 0.5 are discarded. An alpha clip needs a colour map, which is why the call is skipped while the path is blank
 		(Int32 hairColourLength = hairColour.Length)
 		(if (hairColourLength > 0)
 			(dolls.SetSectionTextures dollId "Hair" 0 hairColour hairNormal hairSRMF true)
+			
+			// The sheen along the strands, from the strand direction map. A blank path leaves the round highlight. See MarySueHairTangent in t3d_config.sxy
+			(IString hairTangent = T3D.Config.Dolls.MarySueHairTangent)
+			(dolls.SetSectionHairShading dollId "Hair" 0 hairTangent)
 		)
 		
 		// The hair cards are seen from both sides, so their back faces are drawn too, see MarySueHairTwoSided in t3d_config.sxy
 		(Bool hairTwoSided = T3D.Config.Dolls.MarySueHairTwoSided)
 		(dolls.SetSectionTwoSided dollId "Hair" 0 hairTwoSided)
 		
-		// The shadow pass has no alpha clip yet, so the hair cards would cast the shadows of solid rectangles. Until it has, the Hair casts no shadow
-		(dolls.SetShadowCasting dollId "Hair" false)
+		// The shadow pass alpha clips the hair cards with their colour map, from both sides as they are two sided, so they cast the shadows of their strands. Without a colour map there is no clip,
+		// and the cards would cast the shadows of solid rectangles, so then the Hair casts no shadow. See MarySueHairShadows in t3d_config.sxy
+		(Bool hairShadows = T3D.Config.Dolls.MarySueHairShadows)
+		(Bool castsHairShadows = (hairShadows and (hairColourLength > 0)))
+		(dolls.SetShadowCasting dollId "Hair" castsHairShadows)
 	)
 )
 

@@ -91,6 +91,9 @@ namespace Rococo::RAL
 
 		// Sets the rasterizer of objects with back face culling (false), as UseObjectRasterizer does, or without it (true), for two sided mesh sections. Unlike UseObjectRasterizer the depth stencil state is left as it is
 		virtual void UseTwoSidedObjectRasterizer(bool isTwoSided) = 0;
+
+		// Sets the rasterizer of the shadow pass, with the raster bias of SetShadowRasterBias, culling as TargetShadowBuffer does (false) or not culling (true), for two sided alpha clipped mesh sections such as hair cards
+		virtual void UseTwoSidedShadowRasterizer(bool isTwoSided) = 0;
 		virtual void UseObjectDepthState() = 0;
 		virtual void UseParticleRasterizer() = 0;
 		virtual void UsePlasmaBlend() = 0;
