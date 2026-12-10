@@ -83,6 +83,16 @@
 	// Sets off the GPU particle explosion again, see World.Explode and T3D.Config.Particles in t3d_config.sxy
 	(Sys.Type.IString explosionKeyName = T3D.Config.Particles.ExplosionKeyName)
 	(Int32 explosionKey = (keyboard.GetVKeyFromName explosionKeyName))
+
+	// ShowMarySueIK: F10 foot IK, F12 look-at, J the step height, K freezing the target. See T3D.Config.IK in t3d_config.sxy
+	(Sys.Type.IString ikFootKeyName = T3D.Config.IK.FootIKKeyName)
+	(Int32 ikFootKey = (keyboard.GetVKeyFromName ikFootKeyName))
+	(Sys.Type.IString ikLookAtKeyName = T3D.Config.IK.LookAtKeyName)
+	(Int32 ikLookAtKey = (keyboard.GetVKeyFromName ikLookAtKeyName))
+	(Sys.Type.IString ikStepKeyName = T3D.Config.IK.StepKeyName)
+	(Int32 ikStepKey = (keyboard.GetVKeyFromName ikStepKeyName))
+	(Sys.Type.IString ikFreezeKeyName = T3D.Config.IK.FreezeTargetKeyName)
+	(Int32 ikFreezeKey = (keyboard.GetVKeyFromName ikFreezeKeyName))
 	
 	(this.engine.SetGUIToggleKey guiToggleKey)
 	
@@ -163,6 +173,23 @@
 			
 			(if ((keyEvent.virtualKeyCode == explosionKey) and keyEvent.isUp)
 				(this.world.Explode)
+			)
+
+			// ShowMarySueIK keys. In the usual t3d scene these do nothing
+			(if ((keyEvent.virtualKeyCode == ikFootKey) and keyEvent.isUp)
+				(this.world.ToggleIKFeet)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == ikLookAtKey) and keyEvent.isUp)
+				(this.world.ToggleIKLookAt)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == ikStepKey) and keyEvent.isUp)
+				(this.world.CycleIKStep)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == ikFreezeKey) and keyEvent.isUp)
+				(this.world.ToggleIKTargetFrozen)
 			)
 			
 			(if ((keyEvent.virtualKeyCode == toggleAmbientOcclusionDebugKey) and keyEvent.isUp)

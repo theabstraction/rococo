@@ -70,6 +70,33 @@
 	
 	// General purpose tempBuilder
 	(IStringBuilder tempBuilder)
+	
+	// ShowMarySueIK, see show.marysue.ik.sxy and World.BuildShowIKScene. False in the usual t3d scene
+	(Bool isShowIK)
+	(Rococo.Dolls.IDollHouse ikDolls)
+	(ROID ikBodyId)
+	(ROID ikFaceId)
+	(ROID ikHairId)
+	(Bool ikHasHair)
+	(ROID ikStepId)
+	(ROID ikTargetId)
+	(IBody ikBodyBody)
+	(IBody ikFaceBody)
+	(IBody ikHairBody)
+	(IBody ikStepBody)
+	(IBody ikTargetBody)
+	(Bool ikFeetEnabled)
+	(Bool ikLookAtEnabled)
+	(Bool ikTargetFrozen)
+	(Int32 ikStepIndex)     // 0 to 4: 0, 10, 20, 30 and 40 cm
+	(Float32 ikTime)        // seconds the target has been moving, stopped while it is frozen
+	(Vec3 ikForward)        // the world direction she faces
+	(Vec3 ikHead)           // her head with the pelvis at its bind height, for the centre of the target's sweep
+	(Vec3 ikTarget)         // the target orb's centre
+	(Float32 ikStepX0)      // the step rectangle in world x and y
+	(Float32 ikStepY0)
+	(Float32 ikStepX1)
+	(Float32 ikStepY1)
 )
 
 (method World.UpdateMouseLook (Vec2 delta)-> :
@@ -122,7 +149,8 @@
 	)
 )
 
-(method World.Construct : 
+(method World.Construct (Bool isShowIK): 
+	(this.isShowIK = isShowIK)
 	(this.archive = (GetArchive))
 	(this.archive.LoadVec3 "world.cameraPos" this.cameraPos 0 0 2.0)
 	
@@ -151,13 +179,21 @@
 	(ISceneBuilder scene (SceneBuilder))
 	(scene.Clear)
 	
-	(this.ApplyParticleConfig scene) // The GPU particle examples: explosion, fire and smoke, spell vortex and candle. F9 sets off the explosion. See T3D.Config.Particles in t3d_config.sxy
+	(if (not this.isShowIK)
+		(this.ApplyParticleConfig scene) // The GPU particle examples: explosion, fire and smoke, spell vortex and candle. F9 sets off the explosion. See T3D.Config.Particles in t3d_config.sxy
+	)
 	
-	(AddBottle scene)
-	(AddDoll scene this) // MarySue (content/models/MarySue.doll.s) dancing to content/models/animation/DiscoDance.anim.s. Slow to load, so comment this out when not needed
-	(AddBloomOrb scene) // The bloom example: an emissive orb beside MarySue. F3 toggles the bloom. See T3D.Config.PostProcess in t3d_config.sxy
-	(AddFloor scene)
-	(AddBrick scene)
+	(if this.isShowIK
+		// ShowMarySueIK: the floor and the light, and MarySue standing on the step with the target orb. No bottle, bloom orb, bricks or particles, so nothing hides her feet or the step
+		(AddFloor scene)
+		(this.BuildShowIKScene scene)
+	else
+		(AddBottle scene)
+		(AddDoll scene this) // MarySue (content/models/MarySue.doll.s) dancing to content/models/animation/DiscoDance.anim.s. Slow to load, so comment this out when not needed
+		(AddBloomOrb scene) // The bloom example: an emissive orb beside MarySue. F3 toggles the bloom. See T3D.Config.PostProcess in t3d_config.sxy
+		(AddFloor scene)
+		(AddBrick scene)
+	)
 //	(AddLandscape scene)
 	(AddLight scene this)
 	(AddNightLights scene) // The multiple lights example: coloured spotlights for night mode, switched off until F5 turns night on. See T3D.Config.Lights in t3d_config.sxy
@@ -535,6 +571,9 @@
 
 // The explosion key, F9, sets the explosion off again: a burst of sparks and a burst of smoke
 (method World.Explode -> :
+	(if this.isShowIK
+		(return) // ShowMarySueIK builds no particles
+	)
 	(Int32 sparks = T3D.Config.Particles.ExplosionSparks)
 	(Int32 smoke = T3D.Config.Particles.ExplosionSmoke)
 	(this.particles.Burst this.sparksId sparks)
@@ -701,7 +740,344 @@
 	)
 )
 
-(factory T3D.NewWorld T3D.IWorld : (construct World))
+// ---- ShowMarySueIK, the interactive doll IK script !scripts/mhost/t3d/show.marysue.ik.sxy. See T3D.Config.IK in t3d_config.sxy ----
+
+// The height of the step above the floor for a step index 0 to 4, metres
+(function IKStepHeight (Int32 index) -> (Float32 height):
+	(height = 0.1 * (Sys.Maths.I32.ToFloat32 index))
+)
+
+(alias IKStepHeight T3D.IKStepHeight)
+
+// Builds MarySue (Body, Face and Hair, textured as AddDoll textures her) in her bind pose, turned as AddDoll turns her, with the step block under her left foot and the target orb.
+// Her root is on top of the step, so her left foot is on the step and her right foot is over the floor beside it, as in the headless doll.ik.sxy. Foot IK drops her pelvis so the right foot reaches the floor.
+// The camera starts at the default of t3d, 0 0 2 looking along +Y, whatever the saved camera of t3d is, and is not saved while it moves
+(method World.BuildShowIKScene (ISceneBuilder scene)-> :
+	(this.cameraPos = 0 0 2.0)
+	(this.cameraOrientation = 0 0 0)
+	
+	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
+	(this.ikDolls = dolls)
+	(Rococo.IdDollModel dollId = (dolls.LoadDoll "!models/MarySue.doll.s"))
+	(TextureDoll dolls dollId)
+	
+	(Float32 floorTop = T3D.Config.IK.FloorTopHeight)
+	(this.ikStepIndex = T3D.Config.IK.StartStepIndex)
+	(Float32 step = (IKStepHeight this.ikStepIndex))
+	(Float32 rootZ = (floorTop + step))
+	
+	(Matrix4x4 model = 
+		( 0  1 0 1.0)
+		(-1  0 0 4.2)
+		( 0  0 1 0)
+		( 0  0 0 1)
+	)
+	(model.r2.w = rootZ)
+	
+	(IECS ecs (Rococo.ECS.GetECS))
+	(ROID bodyId = ecs.NewROID)
+	(ROID faceId = ecs.NewROID)
+	(AddDollSubModel scene dolls dollId "Body" model bodyId)
+	(AddDollSubModel scene dolls dollId "Face" model faceId)
+	
+	(Bool hasHair = T3D.Config.Dolls.ShowMarySueHair)
+	(ROID hairId)
+	(if hasHair
+		(hairId = ecs.NewROID)
+		(AddDollSubModel scene dolls dollId "Hair" model hairId)
+	)
+	
+	(this.ikBodyBody = (GetBody bodyId))
+	(this.ikFaceBody = (GetBody faceId))
+	(if hasHair
+		(this.ikHairBody = (GetBody hairId))
+	)
+	(this.ikBodyId = bodyId)
+	(this.ikFaceId = faceId)
+	(this.ikHairId = hairId)
+	(this.ikHasHair = hasHair)
+	
+	// MarySue faces her model +X, which this model matrix turns to world -Y: the first column of the matrix
+	(Vec3 forward = model.r0.x model.r1.x model.r2.x)
+	(this.ikForward = forward)
+	
+	// The bind pose, before any IK
+	(Vec3 leftBind)
+	(GetDollBonePosition dolls bodyId "foot_l" leftBind)
+	(Vec3 rightBind)
+	(GetDollBonePosition dolls bodyId "foot_r" rightBind)
+	(Vec3 headBind)
+	(GetDollBonePosition dolls bodyId "head" headBind)
+	// Stored with the doll's root at z = 0, so PlaceIKTarget can put it back at the root of the current step
+	(headBind.z = (headBind.z - rootZ))
+	(this.ikHead = headBind)
+	
+	// The step: under her left foot, ending half way to her right foot, on the axis her feet are apart along, as in doll.ik.sxy
+	(Float32 apartX = (rightBind.x - leftBind.x))
+	(Float32 apartY = (rightBind.y - leftBind.y))
+	(if (apartX < 0) (apartX = (0 - apartX)))
+	(if (apartY < 0) (apartY = (0 - apartY)))
+	(Float32 x0 = (leftBind.x - 0.5))
+	(Float32 x1 = (leftBind.x + 0.5))
+	(Float32 y0 = (leftBind.y - 0.5))
+	(Float32 y1 = (leftBind.y + 0.5))
+	(if (apartX > apartY)
+		(x0 = (0.5 * (leftBind.x + rightBind.x)))
+		(x1 = (leftBind.x + (3 * (leftBind.x - x0))))
+	else
+		(y0 = (0.5 * (leftBind.y + rightBind.y)))
+		(y1 = (leftBind.y + (3 * (leftBind.y - y0))))
+	)
+	(if (x0 > x1)
+		(Float32 swapX = x0)
+		(x0 = x1)
+		(x1 = swapX)
+	)
+	(if (y0 > y1)
+		(Float32 swapY = y0)
+		(y0 = y1)
+		(y1 = swapY)
+	)
+	(this.ikStepX0 = x0)
+	(this.ikStepY0 = y0)
+	(this.ikStepX1 = x1)
+	(this.ikStepY1 = y1)
+	
+	// The visible step block, on top of the floor mesh, its height set by ApplyIKStep
+	(MakeIKStepBlock "ik.step.1" x0 y0 x1 y1)
+	(Matrix4x4 stepModel = 
+		(1 0 0 0)
+		(0 1 0 0)
+		(0 0 1 0)
+		(0 0 0 1)
+	)
+	(stepModel.r2.w = floorTop)
+	(Vec3 stepScale = 1 1 1)
+	(ROID stepId = ecs.NewROID)
+	(this.ikStepBody = (AddBody stepId))
+	(IBody stepBody = this.ikStepBody)
+	(stepBody.SetScale stepScale)
+	(stepBody.SetModelMatrix stepModel)
+	(stepBody.SetMeshByName "ik.step.1")
+	(scene.AddDynamicObject stepId)
+	(this.ikStepId = stepId)
+	
+	// The target orb, moved every frame by AdvanceShowIK
+	(Float32 radius = T3D.Config.IK.TargetRadius)
+	(MakeIKTarget "ik.target.1" radius)
+	(Matrix4x4 targetModel = 
+		(1 0 0 0)
+		(0 1 0 0)
+		(0 0 1 0)
+		(0 0 0 1)
+	)
+	(Vec3 noScale = 1 1 1)
+	(ROID targetId = ecs.NewROID)
+	(this.ikTargetBody = (AddBody targetId))
+	(IBody targetBody = this.ikTargetBody)
+	(targetBody.SetScale noScale)
+	(targetBody.SetModelMatrix targetModel)
+	(targetBody.SetMeshByName "ik.target.1")
+	(targetBody.SetEmissive 1.5)
+	(scene.AddDynamicObject targetId)
+	(this.ikTargetId = targetId)
+	
+	// IK, as in doll.ik.sxy, but with the default rates so the head and feet ease
+	(dolls.SetFootLimits bodyId 0.35 0.1 0.6 0.6 30)
+	(dolls.SetLookAtLimits bodyId 70 35 45 30 20)
+	(dolls.FollowIK faceId bodyId)
+	(dolls.SetLookAtBones faceId "" "facial_l_eye facial_r_eye")
+	(Vec3 modelForward = 1 0 0)
+	(dolls.SetIKForward faceId modelForward)
+	(if hasHair
+		(dolls.FollowIK hairId bodyId)
+	)
+	
+	(this.ikFeetEnabled = true)
+	(this.ikLookAtEnabled = true)
+	(this.ikTargetFrozen = false)
+	(this.ikTime = 0)
+	
+	(this.ApplyIKStep)
+	(this.PlaceIKTarget)
+	(this.ApplyIKLookAt)
+)
+
+// Sets the step height of ikStepIndex: the step block is scaled in z, the doll's root is put on top of the step, and the IK floor is the floor top and a step under her left foot
+(method World.ApplyIKStep -> :
+	(Float32 floorTop = T3D.Config.IK.FloorTopHeight)
+	(Float32 step = (IKStepHeight this.ikStepIndex))
+	
+	// The step block is 1 m tall and stands on the floor top. A step of no height is moved under the floor, out of sight
+	(IBody stepBody = this.ikStepBody)
+	(Vec3 stepScale = 1 1 step)
+	(Matrix4x4 stepModel)
+	(stepBody.GetModel stepModel)
+	(if (step > 0)
+		(stepBody.SetScale stepScale)
+		(stepModel.r2.w = floorTop)
+	else
+		(stepScale.z = 1)
+		(stepBody.SetScale stepScale)
+		(stepModel.r2.w = (floorTop - 1.0))
+	)
+	(stepBody.SetModelMatrix stepModel)
+	
+	(Float32 rootZ = (floorTop + step))
+	(IBody body = this.ikBodyBody)
+	(Matrix4x4 m)
+	(body.GetModel m)
+	(m.r2.w = rootZ)
+	(body.SetModelMatrix m)
+	
+	(IBody face = this.ikFaceBody)
+	(face.GetModel m)
+	(m.r2.w = rootZ)
+	(face.SetModelMatrix m)
+	
+	(if this.ikHasHair
+		(IBody hair = this.ikHairBody)
+		(hair.GetModel m)
+		(m.r2.w = rootZ)
+		(hair.SetModelMatrix m)
+	)
+	
+	(Vec3 up = 0 0 1)
+	(this.ikDolls.ClearIKFloor)
+	(this.ikDolls.SetIKFloorPlane floorTop up)
+	(if (step > 0)
+		(Float32 stepTop = (floorTop + step))
+		(this.ikDolls.AddIKFloorStep this.ikStepX0 this.ikStepY0 this.ikStepX1 this.ikStepY1 stepTop)
+	)
+	
+	(this.ikDolls.EnableFootIK this.ikBodyId this.ikFeetEnabled)
+)
+
+// Turns look-at on or off on the Body and the Face, whose eyes look at the target too
+(method World.ApplyIKLookAt -> :
+	(if this.ikLookAtEnabled
+		(this.ikDolls.SetLookAt this.ikBodyId this.ikTarget 1)
+		(this.ikDolls.SetLookAt this.ikFaceId this.ikTarget 1)
+	else
+		(this.ikDolls.ClearLookAt this.ikBodyId)
+		(this.ikDolls.ClearLookAt this.ikFaceId)
+	)
+)
+
+// The target orb sweeps from side to side of her forward and bobs up and down about her head, past the yaw and pitch limits of the head at both ends
+(method World.PlaceIKTarget -> :
+	(Float32 sweepDegrees = T3D.Config.IK.TargetSweepDegrees)
+	(Float32 sweepSeconds = T3D.Config.IK.TargetSweepSeconds)
+	(Float32 bobSeconds = T3D.Config.IK.TargetBobSeconds)
+	(Float32 bobMetres = T3D.Config.IK.TargetBobMetres)
+	(Float32 distance = T3D.Config.IK.TargetDistance)
+	
+	(Float32 sweepPhase = ((6.2831853 * this.ikTime) / sweepSeconds))
+	(Float32 yawDegrees = (sweepDegrees * (Sys.Maths.F32.Sin sweepPhase)))
+	(Float32 yaw = (yawDegrees * 0.0174532925))
+	(Float32 bobPhase = ((6.2831853 * this.ikTime) / bobSeconds))
+	(Float32 rise = (bobMetres * (Sys.Maths.F32.Sin bobPhase)))
+	
+	(Float32 c = (Sys.Maths.F32.Cos yaw))
+	(Float32 s = (Sys.Maths.F32.Sin yaw))
+	// left of forward f is (-f.y, f.x)
+	(Float32 dx = (distance * ((c * this.ikForward.x) - (s * this.ikForward.y))))
+	(Float32 dy = (distance * ((c * this.ikForward.y) + (s * this.ikForward.x))))
+	
+	// The centre of the sweep is her head with the pelvis at its bind height, so the orb does not follow the pelvis down
+	(Float32 step = (IKStepHeight this.ikStepIndex))
+	(Float32 floorTop = T3D.Config.IK.FloorTopHeight)
+	(Float32 hz = ((this.ikHead.z + floorTop) + step))
+	
+	(Float32 tx = (this.ikHead.x + dx))
+	(Float32 ty = (this.ikHead.y + dy))
+	(Float32 tz = (hz + rise))
+	(Vec3 target = tx ty tz)
+	(this.ikTarget = target)
+	
+	// The sphere's centre is one radius above the origin of its mesh
+	(Float32 radius = T3D.Config.IK.TargetRadius)
+	(IBody targetBody = this.ikTargetBody)
+	(Matrix4x4 m = 
+		(1 0 0 0)
+		(0 1 0 0)
+		(0 0 1 0)
+		(0 0 0 1)
+	)
+	(m.r0.w = tx)
+	(m.r1.w = ty)
+	(m.r2.w = (tz - radius))
+	(targetBody.SetModelMatrix m)
+)
+
+// Called once a frame by show.marysue.ik.sxy with the time since the frame before, in seconds
+(method World.AdvanceShowIK (Float32 dt)-> :
+	(if (not this.isShowIK)
+		(return)
+	)
+	(if (not this.ikTargetFrozen)
+		(this.ikTime += dt)
+	)
+	(this.PlaceIKTarget)
+	(if this.ikLookAtEnabled
+		(this.ikDolls.SetLookAt this.ikBodyId this.ikTarget 1)
+		(this.ikDolls.SetLookAt this.ikFaceId this.ikTarget 1)
+	)
+)
+
+// F10 turns foot IK on and off
+(method World.ToggleIKFeet -> :
+	(if this.isShowIK
+		(this.ikFeetEnabled = (not this.ikFeetEnabled))
+		(this.ikDolls.EnableFootIK this.ikBodyId this.ikFeetEnabled)
+		(if this.ikFeetEnabled
+			(this.Log "Foot IK: on")
+		else
+			(this.Log "Foot IK: off")
+		)
+	)
+)
+
+// F12 turns look-at on and off
+(method World.ToggleIKLookAt -> :
+	(if this.isShowIK
+		(this.ikLookAtEnabled = (not this.ikLookAtEnabled))
+		(this.ApplyIKLookAt)
+		(if this.ikLookAtEnabled
+			(this.Log "Look-at: on")
+		else
+			(this.Log "Look-at: off")
+		)
+	)
+)
+
+// J cycles the step: 0, 10, 20, 30, 40 cm, then 0 again
+(method World.CycleIKStep -> :
+	(if this.isShowIK
+		(this.ikStepIndex += 1)
+		(if (this.ikStepIndex > 4)
+			(this.ikStepIndex = 0)
+		)
+		(this.ApplyIKStep)
+	)
+)
+
+// K freezes and unfreezes the target orb
+(method World.ToggleIKTargetFrozen -> :
+	(if this.isShowIK
+		(this.ikTargetFrozen = (not this.ikTargetFrozen))
+		(if this.ikTargetFrozen
+			(this.Log "Target: frozen")
+		else
+			(this.Log "Target: moving")
+		)
+	)
+)
+
+(factory T3D.NewWorld T3D.IWorld : (construct World false))
+
+// The world of ShowMarySueIK, see show.marysue.ik.sxy
+(factory T3D.NewShowIKWorld T3D.IWorld : (construct World true))
 
 (function ShrinkRect (Rectf target)(Float32 dx)(Float32 dy)-> :
 	(target.left += dx)
@@ -840,8 +1216,60 @@
 		(itemRect.top -= 44)
 		(itemRect.bottom -= 44)
 	)
+	
+	// ShowMarySueIK, on the right, with its keys. See T3D.Config.IK in t3d_config.sxy
+	(if this.isShowIK
+		(Vec2 ikSpan = gui.GetScreenSpan)
+		(Float32 ikLeft = (ikSpan.x - 470))
+		(Float32 ikRight = (ikSpan.x - 10))
+		
+		(Rectf ikRect = ikLeft 10 ikRight 30)
+		(gui.FillRect ikRect 0xFF404020)
+		(this.tempBuilder.Clear)
+		(IString footKey = T3D.Config.IK.FootIKKeyName)
+		(if this.ikFeetEnabled
+			(#build this.tempBuilder "Foot IK: on. " footKey " toggles")
+		else
+			(#build this.tempBuilder "Foot IK: off. " footKey " toggles")
+		)
+		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
+		
+		(ikRect.top = 34)
+		(ikRect.bottom = 54)
+		(gui.FillRect ikRect 0xFF404020)
+		(this.tempBuilder.Clear)
+		(IString lookKey = T3D.Config.IK.LookAtKeyName)
+		(if this.ikLookAtEnabled
+			(#build this.tempBuilder "Look-at: on. " lookKey " toggles")
+		else
+			(#build this.tempBuilder "Look-at: off. " lookKey " toggles")
+		)
+		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
+		
+		(ikRect.top = 58)
+		(ikRect.bottom = 78)
+		(gui.FillRect ikRect 0xFF404020)
+		(this.tempBuilder.Clear)
+		(IString stepKey = T3D.Config.IK.StepKeyName)
+		(Float32 stepCm = (100 * (IKStepHeight this.ikStepIndex)))
+		(Float32 pelvis = (this.ikDolls.GetPelvisOffset this.ikBodyId))
+		(this.tempBuilder.SetFormat 0 0 false false)
+		(#build this.tempBuilder "Step: " stepCm " cm. " stepKey " cycles. Pelvis offset " pelvis " m")
+		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
+		
+		(ikRect.top = 82)
+		(ikRect.bottom = 102)
+		(gui.FillRect ikRect 0xFF404020)
+		(this.tempBuilder.Clear)
+		(IString freezeKey = T3D.Config.IK.FreezeTargetKeyName)
+		(if this.ikTargetFrozen
+			(#build this.tempBuilder "Target: frozen. " freezeKey " unfreezes")
+		else
+			(#build this.tempBuilder "Target: moving. " freezeKey " freezes")
+		)
+		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
+	)
 )
-
 (method World.Log (IString text) -> :
 	(IStringBuilder memo = (NewPathBuilder))
 	(memo text)

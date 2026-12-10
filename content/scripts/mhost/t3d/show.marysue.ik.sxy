@@ -1,0 +1,184 @@
+// ShowMarySueIK: the interactive doll IK view. MarySue stands in her bind pose, textured as in t3d, with her left foot on a step block and her right foot on the floor beside it.
+// Foot IK plants her feet and drops her pelvis. A small glowing orb sweeps from side to side in front of her and bobs up and down, past the yaw and pitch limits of her head, and she looks at it.
+// The Face and Hair follow the Body's IK, and the Face turns its eyes. The camera starts as in t3d, at 0 0 2 looking along +Y.
+// Keys: F10 foot IK on/off, F12 look-at on/off, J cycles the step 0, 10, 20, 30, 40 cm, K freezes the target. See T3D.Config.IK in t3d_config.sxy and World.BuildShowIKScene in t3d_world.sxy
+// Launch: in mhost_startup.sxy, comment out (engine.SetNextScript "!scripts/mhost/t3d/t3d_init.sxy") and uncomment the ShowMarySueIK line below it, then run mhost as usual.
+// mhost_startup.sxy loads the fonts and the materials before it runs this script. This script loads no resources itself, so nothing is defined twice when it starts or when it is rerun.
+// The fonts cannot be defined twice: fonts.Commit throws "SysFont(Consolas) 5 already defined". The toolbar sprites and !mesh/t3d/skeleton.sxy of t3d_init.sxy are not loaded on this path, and this scene does not use them
+
+(' #import (mhost "MHost"))
+
+(' #include
+	"!scripts/mhost/t3d/t3d_world.sxy"
+	"!scripts/mhost/t3d/t3d_config.sxy"
+	"!scripts/mhost/t3d/gui/t3d.menus.sxy"
+	"!scripts/mhost/t3d/gui/t3d.input.thread.sxy"
+	"!scripts/mhost/t3d/strings/t3d.strings.sxy"	
+	"!scripts/mhost/t3d/objects/t3d.objects.assorted.sxy"
+)
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using Sys.Maths)
+(using Sys.Maths.F32)
+(using Sys.Type)
+(using Sys.Random)
+(using Sys.Type.Strings)
+
+(using MPlat)
+(using MHost)
+(using MHost.GuiTypes)
+(using MHost.OS)
+(using MHost.Graphics)
+(using MHost.Events)
+(using MHost.Geometry)
+
+(using Rococo)
+(using Rococo.Graphics)
+(using Rococo.Entities)
+(using Rococo.Audio)
+
+(using Sys.Geometry.F32)
+(using Sys.Geometry.Q)
+(using Sys.Maths.I32)
+
+(namespace T3D)
+(using T3D)
+
+(struct CommandButton
+	(Rectf rect)
+	(IString text)
+)
+
+(class GameBundle (defines T3D.IBundle)
+	(ISpriteBuilder spriteBuilder)
+	(IEngine engine)
+	(T3D.Gui.IInputThread inputThread)
+	(ICoroutineControl coroutines)
+	(IWorld world)
+	(Float32 frameDT)
+)
+
+(method GameBundle.Construct : 
+	(this.spriteBuilder = (SpriteBuilder))	
+	(this.engine = (Engine))
+	(this.coroutines = (Coroutines))
+	(this.world = (NewShowIKWorld))
+	(this.inputThread = (T3D.Gui.NewGuiInputThread this.engine this.world))
+	(this.coroutines.Add this.inputThread)
+)
+
+(method GameBundle.UIControl -> (IUIControl uiControl): 
+	(uiControl = this.inputThread.UIControl)
+)
+
+(method GameBundle.Engine -> (IEngine engine):
+	(engine = this.engine)
+)
+
+(method GameBundle.AddCoroutine -> (ICoroutine coroutine):
+	(coroutines.Add coroutine)
+)
+
+(factory T3D.NewGameBundle T3D.IBundle : (construct GameBundle))
+
+(function GetWorldToCameraQuat (WorldOrientation world)(out Quat q)-> :
+	/*
+	(struct WorldOrientation
+		(Degrees bearing) // 0 = North, 90 = East, 180 = South, 270 = West
+		(Degrees elevation) // 0 = forward, 90 = up, -90 = down
+		(Degrees roll) // anti-clockwise roll about direction vector
+	)
+	*/
+	
+	/* A world to camera quaternion gives the rotation and roll required to map a direction and roll
+	defined in a WorldOrientation vector to an object facing -ve z, with x to the right and y up */
+	
+	// Consider the case of three rotations mapping -z to a direction N. The inverse transformation
+	// of three rotations is three inverse rotations in reverse order. e.g (Rx.Ry.Rz)' = Rz'.Ry'.Rx'
+	
+	(Degrees invElevation = -90 - world.elevation)
+	
+	(Quat invElevationYQ)
+	(Sys.Geometry.Q.GetRotationQuat invElevation 1 0 0 invElevationYQ)
+	
+	(Degrees invBearing = 0 - world.bearing)
+	
+	(Degrees thetaXY = 0 - invBearing)
+	
+	(Quat invBearingZQ)
+	(Sys.Geometry.Q.GetRotationQuat thetaXY 0 0 1 invBearingZQ)
+	
+	(Quat zy = invBearingZQ * invElevationYQ)
+
+	(q = zy)
+)
+
+(function AdvanceCoroutines (ICoroutineControl coroutines)-> :
+	(while (coroutines.Continue > 0)
+		// Some coroutine did something interesting
+	)
+
+	// Either there are no coroutines or all are in a wait state
+)
+
+(function RenderWorldThenUI (IWorld world)(IEngine engine) -> :
+	(GuiPopulator overlay =
+			(closure (IGui gui) -> : 
+				(world.RenderGui gui)
+			)
+	)
+
+	(engine.Render overlay)	
+)
+
+(method GameBundle.Run -> :
+	(ISceneBuilder scene (SceneBuilder))
+	(ICamera camera (Camera))
+	(camera.SetRHProjection 60 0.1 1000.0)
+	
+	(IWorld world = this.world)
+	
+	(IAudio audio (GetAudio))
+	
+	(AudioSource3D source)
+	(source.priority = 1)
+	(source.volume = 1.0)
+	(source.position = 10 0 2)
+	(source.dopplerVelocity = 0 0 0)
+		
+	(IMaterialBuilder matBuilder (MaterialBuilder))
+	(IdCubeTexture cubeId = (matBuilder.CreateCubeTexture "!textures/t3d/skybox/YokohamaSmall/" "jpg"))
+	(scene.SetSkyBox cubeId)
+	(scene.SetEnvironmentMap cubeId)
+
+	
+	(while this.engine.IsRunning
+		(AdvanceCoroutines this.coroutines)
+		
+		(world.AdvanceShowIK this.frameDT)
+		
+		(Vec3 playerEyePosition = world.GetPlayerEyePos)
+		(camera.SetPosition playerEyePosition)
+		
+		(WorldOrientation cameraOrientation = world.GetCameraOrientation)
+		
+		(Quat cameraQuat = GetWorldToCameraQuat cameraOrientation)
+		
+		(camera.SetOrientation cameraQuat)
+		
+		(RenderWorldThenUI this.world this.engine)
+
+		(this.frameDT = (this.engine.YieldForSystemMessages 5))
+	)
+		
+	(this.coroutines.ReleaseAll)
+)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(Sys.Random.Seed 0)
+	(IBundle bundle (NewGameBundle))
+	(bundle.Run)
+)

@@ -49,6 +49,10 @@
 	(alias AddParticleGhost T3D.Objects.AddParticleGhost)
 	(alias AddCandle T3D.Objects.AddCandle)
 	(alias AddCandleFlame T3D.Objects.AddCandleFlame)
+	(alias GetDollBonePosition T3D.Objects.GetDollBonePosition)
+	(alias TextureDoll T3D.Objects.TextureDoll)
+	(alias MakeIKStepBlock T3D.Objects.MakeIKStepBlock)
+	(alias MakeIKTarget T3D.Objects.MakeIKTarget)
 
 (function MakeHuman (IString meshName) -> :
 	(IRodTesselator human (RodTesselator))
@@ -1183,4 +1187,65 @@
 	(particles.SetSpectrum red 0)
 	
 	(particles.ApplySpectrum wickId)
+)
+
+// ShowMarySueIK: the visible step block under one foot of MarySue, a box from x0 to x1 and y0 to y1 in world x and y, 1 m tall from z = 0.
+// The body that uses it is scaled in z to the step height, see World.ApplyIKStep in t3d_world.sxy
+(function MakeIKStepBlock (IString meshId)(Float32 x0)(Float32 y0)(Float32 x1)(Float32 y1)-> :
+	(IRodTesselator rod (RodTesselator))
+	(rod.Clear)
+	
+	(IMaterialBuilder mb (MaterialBuilder))
+	
+	(MaterialVertexData stone)
+	// An alpha of 0 makes the colour the albedo, with nothing of the material texture. A warm sandstone so the step stands out from the grey floor
+	(stone.colour = (Sys.Type.ToRGBAb 0.62 0.45 0.28 0))
+	(mb.PopulateMaterialTextures .Marble 0 stone)
+	(stone.gloss = 0.1)
+	
+	(rod.SetMaterialTop stone)
+	(rod.SetMaterialMiddle stone)
+	(rod.SetMaterialBottom stone)
+	
+	(Vec2 nw = x0 y1)
+	(Vec2 ne = x1 y1)
+	(Vec2 se = x1 y0)
+	(Vec2 sw = x0 y0)
+	(rod.AddBox 1.0 nw ne se sw)
+	
+	(rod.CopyToMeshBuilder meshId false false true)
+)
+
+// ShowMarySueIK: the look-at target, a small sphere of the given radius that glows a little so that it is easy to follow. Its centre is one radius above the origin of the mesh, as for the bloom orb
+(function MakeIKTarget (IString meshId)(Float32 radius)-> :
+	(IRodTesselator orb (RodTesselator))
+	(orb.Clear)
+	
+	(IMaterialBuilder mb (MaterialBuilder))
+	
+	(MaterialVertexData glow)
+	(mb.PopulateMaterialTextures .Marble 0 glow)
+	(glow.colour = (Sys.Type.ToRGBAb 0.2 0.9 1.0 0))
+	(glow.gloss = 0)
+	
+	(orb.SetMaterialTop glow)
+	(orb.SetMaterialMiddle glow)
+	(orb.SetMaterialBottom glow)
+	(orb.UseSmoothNormals)
+	
+	(orb.AddSphere radius 12 16)
+	
+	(orb.CopyToMeshBuilder meshId false false false)
+)
+
+// The world position of a bone of a doll sub model, from the translation of IDollHouse.GetBoneWorld. Throws if the sub model has no bone of that name
+(function GetDollBonePosition (Rococo.Dolls.IDollHouse dolls)(ROID id)(IString boneName)(out Vec3 p)-> :
+	(Matrix4x4 m)
+	(Bool found = (dolls.GetBoneWorld id boneName m))
+	(if (not found)
+		(Sys.Throw 0 "GetDollBonePosition: the doll sub model has no bone of that name")
+	)
+	(p.x = m.r0.w)
+	(p.y = m.r1.w)
+	(p.z = m.r2.w)
 )

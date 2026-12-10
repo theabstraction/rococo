@@ -114,6 +114,56 @@
 (alias MarySueScalpTint T3D.Config.Dolls.MarySueScalpTint)
 (alias MarySueHeadHairCapColour T3D.Config.Dolls.MarySueHeadHairCapColour)
 
+(namespace T3D.Config.IK)
+
+// ShowMarySueIK, the interactive doll IK script !scripts/mhost/t3d/show.marysue.ik.sxy. MarySue stands in her bind pose with one foot on a step and looks at a small orb that sweeps past her yaw and pitch limits.
+// The keys below are names that IKeyboard.GetVKeyFromName knows, and none of them is used by the other t3d keys (A D W S SPACEBAR L T F1 to F9 F11)
+
+// Turns foot IK on and off, see World.ToggleIKFeet
+(function FootIKKeyName -> (Sys.Type.IString keyName): (keyName = "F10"))
+(alias FootIKKeyName T3D.Config.IK.FootIKKeyName)
+
+// Turns look-at on and off, see World.ToggleIKLookAt
+(function LookAtKeyName -> (Sys.Type.IString keyName): (keyName = "F12"))
+(alias LookAtKeyName T3D.Config.IK.LookAtKeyName)
+
+// Cycles the height of the step above the floor: 0, 10, 20, 30 and 40 cm, see World.CycleIKStep
+(function StepKeyName -> (Sys.Type.IString keyName): (keyName = "J"))
+(alias StepKeyName T3D.Config.IK.StepKeyName)
+
+// Freezes and unfreezes the target orb where it is, see World.ToggleIKTargetFrozen
+(function FreezeTargetKeyName -> (Sys.Type.IString keyName): (keyName = "K"))
+(alias FreezeTargetKeyName T3D.Config.IK.FreezeTargetKeyName)
+
+// The step at the start, 0 to 4: 20 cm
+(function StartStepIndex -> (Int32 index): (index = 2))
+(alias StartStepIndex T3D.Config.IK.StartStepIndex)
+
+// The top of the floor mesh of MakeFloor in objects/t3d.objects.assorted.sxy, which is a box 0.25 m tall from z = 0. The doll, the step block and the IK floor plane are measured from it
+(function FloorTopHeight -> (Float32 height): (height = 0.25))
+(alias FloorTopHeight T3D.Config.IK.FloorTopHeight)
+
+// How far the target orb sweeps to each side of her forward, degrees. More than the 70 degree yaw limit of the head, so the head stops at its limit while the orb goes on
+(function TargetSweepDegrees -> (Float32 degrees): (degrees = 110))
+(alias TargetSweepDegrees T3D.Config.IK.TargetSweepDegrees)
+
+// How far the target orb rises and falls about her head, metres, and how far it is from her head, metres. 2.5 m up or down at 2 m away is about 51 degrees of pitch, past the 35 up and 45 down limits
+(function TargetBobMetres -> (Float32 metres): (metres = 2.5))
+(function TargetDistance -> (Float32 metres): (metres = 2.0))
+(alias TargetBobMetres T3D.Config.IK.TargetBobMetres)
+(alias TargetDistance T3D.Config.IK.TargetDistance)
+
+// The radius of the target orb, metres
+(function TargetRadius -> (Float32 metres): (metres = 0.08))
+(alias TargetRadius T3D.Config.IK.TargetRadius)
+
+// Seconds for one full sweep from side to side and back, and for one full bob up and down
+(function TargetSweepSeconds -> (Float32 seconds): (seconds = 12.0))
+(function TargetBobSeconds -> (Float32 seconds): (seconds = 7.0))
+(alias TargetSweepSeconds T3D.Config.IK.TargetSweepSeconds)
+(alias TargetBobSeconds T3D.Config.IK.TargetBobSeconds)
+
+
 (namespace T3D.Config.PostProcess)
 
 // HDR and bloom. The renderer lights the scene into a 16 bit float target, multiplies it by the exposure, blooms the part that is brighter than the threshold, and tonemaps the sum to the screen.
