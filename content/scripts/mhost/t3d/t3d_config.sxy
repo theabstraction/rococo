@@ -50,6 +50,20 @@
 // The saliva, eye shell, eye edge and cartilage sections of the Face are meant to be translucent, and have no textures. With false they are hidden. With true they are drawn opaque in their vertex colour
 (function ShowMarySueTranslucentSections -> (Bool show): (show = false))
 
+// The hair of MarySue, the optional (Hair ...) sub model of the doll file, which AddDoll in objects/t3d.objects.assorted.sxy adds as a third sub model.
+// The doll house cannot be asked whether a doll has a sub model, and adding a missing one throws, so this switch decides whether the Hair is added, textured and animated.
+// Set it to false for a doll file without Hair, such as one exported before the hair was supported
+(function ShowMarySueHair -> (Bool show): (show = true))
+
+// The colour map of the hair: a flat brown tint, with the coverage of the UE hair cards in its alpha channel, which the doll alpha clip shader reads (it discards alpha under 0.5).
+// It is made by the make_hair_dds.py tool from hair.messy.card.atlas.tangent.dds in textures/dolls/MarySue/V1/Hair, whose alpha is the coverage. The MetaHuman hair colour comes from the MI_Hair_Cards material parameters, so the tint is a guess to retune by eye.
+// The hair has no normal map or SRMF map yet. Blank paths are allowed, and the Hair section is then drawn by a pixel shader variant that does not sample those maps.
+// While the colour path is blank, TextureDoll does not call SetSectionTextures for the Hair, so the cards are drawn flat coloured in their vertex colour, without alpha clipping.
+// A path that is set but names a missing file throws, as for the other doll textures
+(function MarySueHairColour -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Hair.dds"))
+(function MarySueHairNormal -> (Sys.Type.IString pingPath): (pingPath = ""))
+(function MarySueHairSRMF -> (Sys.Type.IString pingPath): (pingPath = ""))
+
 (alias MarySueBodyColour T3D.Config.Dolls.MarySueBodyColour)
 (alias MarySueBodyNormal T3D.Config.Dolls.MarySueBodyNormal)
 (alias MarySueBodySRMF T3D.Config.Dolls.MarySueBodySRMF)
@@ -62,6 +76,10 @@
 (alias MarySueEyesNormal T3D.Config.Dolls.MarySueEyesNormal)
 (alias MarySueEyelashesColour T3D.Config.Dolls.MarySueEyelashesColour)
 (alias ShowMarySueTranslucentSections T3D.Config.Dolls.ShowMarySueTranslucentSections)
+(alias ShowMarySueHair T3D.Config.Dolls.ShowMarySueHair)
+(alias MarySueHairColour T3D.Config.Dolls.MarySueHairColour)
+(alias MarySueHairNormal T3D.Config.Dolls.MarySueHairNormal)
+(alias MarySueHairSRMF T3D.Config.Dolls.MarySueHairSRMF)
 
 (namespace T3D.Config.PostProcess)
 

@@ -246,6 +246,8 @@
 (class HeadlessWorld (defines T3D.IWorld)
 	(ROID dancerBodyId)
 	(ROID dancerFaceId)
+	(ROID dancerHairId) // the invalid ROID 0 when dancerHasHair is false
+	(Bool dancerHasHair)
 	(Bool hasDancer)
 	(IWorldBuilder wb)
 )
@@ -255,9 +257,11 @@
 	(this.wb = (WorldBuilder))
 )
 
-(method HeadlessWorld.SetDancer (ROID bodyId)(ROID faceId)-> :
+(method HeadlessWorld.SetDancer (ROID bodyId)(ROID faceId)(ROID hairId)(Bool hasHair)-> :
 	(this.dancerBodyId = bodyId)
 	(this.dancerFaceId = faceId)
+	(this.dancerHairId = hairId)
+	(this.dancerHasHair = hasHair)
 	(this.hasDancer = true)
 )
 

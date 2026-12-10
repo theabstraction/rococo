@@ -319,19 +319,30 @@
 	(Int32 matchedBones = (dolls.PlayPortfolioAnimation subModelId animationName isLooping speed blendSeconds))
 )
 
-// Plays the first (disco) or the second animation of the portfolio on the body and the face of the dancer, crossfading from what is on show over blendSeconds.
+// Plays the first (disco) or the second animation of the portfolio on the body, the face and the hair of the dancer, crossfading from what is on show over blendSeconds.
+// hasHair is false when the doll has no Hair, and then hairId is not used, see T3D.Config.Dolls.ShowMarySueHair in t3d_config.sxy
 // The second animation starts at T3D.Config.Dolls.SecondAnimationStartSeconds and runs at T3D.Config.Dolls.SecondAnimationSpeed, which are stand-ins until the real second animation is checked in.
-(function PlayDancerAnimation (Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(ROID faceId)(Bool isSecond)(Float32 blendSeconds)-> :
+(function PlayDancerAnimation (Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(ROID faceId)(ROID hairId)(Bool hasHair)(Bool isSecond)(Float32 blendSeconds)-> :
 	(if isSecond
 		(Float32 speed = T3D.Config.Dolls.SecondAnimationSpeed)
 		(Float32 startSeconds = T3D.Config.Dolls.SecondAnimationStartSeconds)
 		(PlayDollPortfolioAnimation dolls bodyId "MarySue" false "second" true speed blendSeconds)
 		(PlayDollPortfolioAnimation dolls faceId "MarySue" true "second" true speed blendSeconds)
+		(if hasHair
+			(PlayDollPortfolioAnimation dolls hairId "MarySue" true "second" true speed blendSeconds)
+		)
 		(dolls.SetAnimationTime bodyId startSeconds)
 		(dolls.SetAnimationTime faceId startSeconds)
+		(if hasHair
+			(dolls.SetAnimationTime hairId startSeconds)
+		)
 	else
 		(PlayDollPortfolioAnimation dolls bodyId "MarySue" false "disco" true 1.0 blendSeconds)
 		(PlayDollPortfolioAnimation dolls faceId "MarySue" true "disco" true 1.0 blendSeconds)
+		(if hasHair
+			// The Hair has only the chain of bones from the root to the head, so it is a partial rig, as the Face is
+			(PlayDollPortfolioAnimation dolls hairId "MarySue" true "disco" true 1.0 blendSeconds)
+		)
 	)
 )
 
@@ -354,6 +365,9 @@
 	(IString eyesColour = T3D.Config.Dolls.MarySueEyesColour)
 	(IString eyesNormal = T3D.Config.Dolls.MarySueEyesNormal)
 	(IString eyelashesColour = T3D.Config.Dolls.MarySueEyelashesColour)
+	(IString hairColour = T3D.Config.Dolls.MarySueHairColour)
+	(IString hairNormal = T3D.Config.Dolls.MarySueHairNormal)
+	(IString hairSRMF = T3D.Config.Dolls.MarySueHairSRMF)
 	
 	// Colour, normal and SRMF
 	(dolls.SetSectionTextures dollId "Body" 0 bodyColour bodyNormal bodySRMF false)
@@ -373,6 +387,19 @@
 	(dolls.SetSectionVisible dollId "Face" 5 showTranslucent)
 	(dolls.SetSectionVisible dollId "Face" 7 showTranslucent)
 	(dolls.SetSectionVisible dollId "Face" 8 showTranslucent)
+	
+	(Bool showHair = T3D.Config.Dolls.ShowMarySueHair)
+	(if showHair
+		// The Hair has one section, section 0, whose material index is 1. Its colour map is a tint with the card coverage in alpha, see MarySueHairColour in t3d_config.sxy. If the colour path is blank this call is skipped and the cards are drawn flat coloured in their vertex colour.
+		// With a colour path the cards are alpha clipped: pixels whose alpha is under 0.5 are discarded. An alpha clip needs a colour map, which is why the call is skipped while the path is blank
+		(Int32 hairColourLength = hairColour.Length)
+		(if (hairColourLength > 0)
+			(dolls.SetSectionTextures dollId "Hair" 0 hairColour hairNormal hairSRMF true)
+		)
+		
+		// The shadow pass has no alpha clip yet, so the hair cards would cast the shadows of solid rectangles. Until it has, the Hair casts no shadow
+		(dolls.SetShadowCasting dollId "Hair" false)
+	)
 )
 
 (function AddDoll (ISceneBuilder scene)(IWorld world)-> :
@@ -399,6 +426,14 @@
 	(AddDollSubModel scene dolls dollId "Body" model bodyId)
 	(AddDollSubModel scene dolls dollId "Face" model faceId)
 	
+	// The hair cards, bound rigidly to the head bone of the Hair skeleton, which is the chain of the Face from the root to the head. hairId stays the invalid ROID 0 when there is no Hair
+	(Bool hasHair = T3D.Config.Dolls.ShowMarySueHair)
+	(ROID hairId)
+	(if hasHair
+		(hairId = ecs.NewROID)
+		(AddDollSubModel scene dolls dollId "Hair" model hairId)
+	)
+	
 	// To pose the doll by hand instead of animating her, comment out the PlayDancerAnimation line, and uncomment the following to turn the left upper arm 45 degrees
 	// (RotateDollBone dolls bodyId "upperarm_l" 0 0 45)
 	// (RotateDollBone dolls faceId "upperarm_l" 0 0 45)
@@ -406,8 +441,8 @@
 	// Each sub model has its own pose, so play the animation on both. Looping, at normal speed. Without these lines the doll stays in her bind pose.
 	// The Body is an exact match for the portfolio. The Face shares only some bones with it, which is why it is given true for allowPartialRig
 	// The last argument is the crossfade time in seconds. 0 snaps. The T key toggles to the second animation with a crossfade, see World.ToggleDancerAnimation
-	(PlayDancerAnimation dolls bodyId faceId false 0.0)
-	(world.SetDancer bodyId faceId)
+	(PlayDancerAnimation dolls bodyId faceId hairId hasHair false 0.0)
+	(world.SetDancer bodyId faceId hairId hasHair)
 	
 	// Animations can also be played straight from a file, without a portfolio:
 	// (PlayDollAnimation dolls bodyId "!models/animation/DiscoDance.anim.s" true 1.0 0.0)

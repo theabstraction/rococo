@@ -42,14 +42,18 @@
 	(Rococo.Dolls.IDollHouse dolls)
 	(ROID bodyId)
 	(ROID faceId)
+	(ROID hairId)
+	(Bool hasHair)
 	(Vec3 eye)
 )
 
-(method DollScenario.Construct (IEngine engine)(Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(ROID faceId) : 
+(method DollScenario.Construct (IEngine engine)(Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(ROID faceId)(ROID hairId)(Bool hasHair) : 
 	(this.engine = engine)
 	(this.dolls = dolls)
 	(this.bodyId = bodyId)
 	(this.faceId = faceId)
+	(this.hairId = hairId)
+	(this.hasHair = hasHair)
 	(this.eye = 0 0 2.0)
 )
 
@@ -57,15 +61,15 @@
 	(PlaceCamera this.eye 0 0)
 	
 	(if (frameIndex == 6)
-		(PlayDancerAnimation this.dolls this.bodyId this.faceId true 0.25)
+		(PlayDancerAnimation this.dolls this.bodyId this.faceId this.hairId this.hasHair true 0.25)
 	)
 )
 
 (method DollScenario.RenderGui (IGui gui) -> :
 )
 
-(factory Headless.NewDollScenario Headless.IScenario (IEngine engine)(Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(ROID faceId) :
-	(construct DollScenario engine dolls bodyId faceId)
+(factory Headless.NewDollScenario Headless.IScenario (IEngine engine)(Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(ROID faceId)(ROID hairId)(Bool hasHair) :
+	(construct DollScenario engine dolls bodyId faceId hairId hasHair)
 )
 
 (function Main (Int32 id) -> (Int32 exitCode):
@@ -103,9 +107,18 @@
 	
 	(AddDollSubModel scene dolls dollId "Body" model bodyId)
 	(AddDollSubModel scene dolls dollId "Face" model faceId)
-	(PlayDancerAnimation dolls bodyId faceId false 0.0)
-	(world.SetDancer bodyId faceId)
 	
-	(IScenario scenario (Headless.NewDollScenario engine dolls bodyId faceId))
+	// The hair cards, as AddDoll in t3d.objects.assorted.sxy adds them. TextureDoll, which textures the Hair and turns off its shadow, is not called here
+	(Bool hasHair = T3D.Config.Dolls.ShowMarySueHair)
+	(ROID hairId)
+	(if hasHair
+		(hairId = ecs.NewROID)
+		(AddDollSubModel scene dolls dollId "Hair" model hairId)
+	)
+	
+	(PlayDancerAnimation dolls bodyId faceId hairId hasHair false 0.0)
+	(world.SetDancer bodyId faceId hairId hasHair)
+	
+	(IScenario scenario (Headless.NewDollScenario engine dolls bodyId faceId hairId hasHair))
 	(RunScenario engine scenario)
 )

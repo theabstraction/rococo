@@ -42,6 +42,8 @@
 	// The dancing doll, which T3D.Config.Dolls.ToggleDanceKeyName toggles between two animations
 	(ROID dancerBodyId)
 	(ROID dancerFaceId)
+	(ROID dancerHairId) // the invalid ROID 0 when dancerHasHair is false
+	(Bool dancerHasHair)
 	(Bool hasDancer)
 	(Bool dancerIsOnSecond)
 	
@@ -166,9 +168,11 @@
 	(this.SnapToLandscape this.cameraPos 1.75)
 )
 
-(method World.SetDancer (ROID bodyId)(ROID faceId)-> :
+(method World.SetDancer (ROID bodyId)(ROID faceId)(ROID hairId)(Bool hasHair)-> :
 	(this.dancerBodyId = bodyId)
 	(this.dancerFaceId = faceId)
+	(this.dancerHairId = hairId)
+	(this.dancerHasHair = hasHair)
 	(this.hasDancer = true)
 	(this.dancerIsOnSecond = false)
 )
@@ -179,7 +183,7 @@
 		(this.dancerIsOnSecond = (not this.dancerIsOnSecond))
 		(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
 		(Float32 blendSeconds = T3D.Config.Dolls.ToggleBlendSeconds)
-		(PlayDancerAnimation dolls this.dancerBodyId this.dancerFaceId this.dancerIsOnSecond blendSeconds)
+		(PlayDancerAnimation dolls this.dancerBodyId this.dancerFaceId this.dancerHairId this.dancerHasHair this.dancerIsOnSecond blendSeconds)
 		(if this.dancerIsOnSecond
 			(this.Log "Dancer: crossfading to the second animation")
 		else
