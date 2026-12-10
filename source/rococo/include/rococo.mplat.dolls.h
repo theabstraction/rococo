@@ -1,16 +1,11 @@
 #pragma once
 #include <rococo.dolls.h>
 
-namespace Rococo
-{
-	struct IECS;
-}
-
 namespace Rococo::Graphics
 {
 	DECLARE_ROCOCO_INTERFACE IRenderer;
 	DECLARE_ROCOCO_INTERFACE IMeshBuilderSupervisor;
-	DECLARE_ROCOCO_INTERFACE IBonePaletteProvider;
+	DECLARE_ROCOCO_INTERFACE IEntityAnimator;
 }
 
 namespace Rococo::Dolls
@@ -23,11 +18,12 @@ namespace Rococo::Dolls
 		virtual void Free() = 0;
 		virtual IDollHouse& Interop() = 0;
 
-		// The poses of skinned doll bodies, to be given to the scene with ISceneSupervisor::SetBonePaletteProvider
-		virtual Graphics::IBonePaletteProvider& PaletteProvider() = 0;
+		// Advances the animation playback of skinned doll bodies, to be given to the scene with ISceneSupervisor::SetEntityAnimator
+		virtual Graphics::IEntityAnimator& Animator() = 0;
 	};
 
-	// The doll house keeps the bodies of entities that are active in the ECS: the bodies of entities that are deprecated are discarded by the next IBonePaletteProvider::Update
-	// The ecs has to outlive the doll house.
-	[[nodiscard]] IDollHouseSupervisor* CreateDollHouse(Graphics::IRenderer& renderer, Graphics::IMeshBuilderSupervisor& meshes, IDollLoader& dollLoader, IECS& ecs);
+	// The doll house keeps what is shared by every doll body: the doll models' renderer meshes, the animation loader and the portfolio library.
+	// The pose of each skinned body is kept by the entity's skeleton component and its animation playback by its animation component, which BindSkinnedBody adds, so they die with the entity.
+	// The ecs and the skeleton and animation component tables have to outlive the doll house, which unbinds the doll state of every entity when it is freed.
+	[[nodiscard]] IDollHouseSupervisor* CreateDollHouse(Graphics::IRenderer& renderer, Graphics::IMeshBuilderSupervisor& meshes, IDollLoader& dollLoader);
 }

@@ -37,11 +37,4 @@ namespace Rococo::Entities
 		/// <returns>true if and only if *ppSkeleton was set to a valid skeleton pointer</returns>
 		[[nodiscard]] virtual bool TryGet(ID_SKELETON id, ISkeleton** ppSkeleton) = 0;
 	};
-
-	struct AnimationAdvanceArgs
-	{
-		ISkeleton& puppet;
-		ISkeletons& poses;
-		const Seconds dt;
-	};
 }

@@ -1,6 +1,4 @@
 #include <rococo.mplat.h>
-#include <rococo.animation.h>
-#include <components/rococo.components.animation.h>
 #include <components/rococo.components.skeleton.h>
 #include <vector>
 #include <algorithm>
@@ -27,8 +25,7 @@ namespace
 	  std::vector<ID_ENTITY> dynamics;
 	  std::vector<ID_ENTITY> statics;
       std::vector<ObjectInstance> drawQueue;
-	  std::vector<Matrix4x4> palette; // Scratch space for the skinning matrices of one entity
-	  IBonePaletteProvider* paletteProvider = nullptr;
+	  IEntityAnimator* animator = nullptr;
       Rococo::Graphics::ICameraSupervisor& camera;
 
 	  GlobalState state;
@@ -45,12 +42,10 @@ namespace
 	  ID_CUBE_TEXTURE skyboxId;
 	  ID_CUBE_TEXTURE environmentMap;
 
-	  IRigs& rigs;
-
 	  AutoFree<IRodTesselatorSupervisor> debugTesselator;
    public:
-      Scene(IECS& _ecs, ICameraSupervisor& _camera, IRigs& _rigs) :
-         ecs(_ecs), camera(_camera), rigs(_rigs),
+      Scene(IECS& _ecs, ICameraSupervisor& _camera) :
+         ecs(_ecs), camera(_camera),
 		 debugTesselator(CreateIsolatedRodTesselator())
       {
 		  debugTesselator->SetUVScale(1.0f);
@@ -274,32 +269,9 @@ namespace
 
 	  void AdvanceAnimations(Seconds dt) override
 	  {
-		  if (paletteProvider)
+		  if (animator)
 		  {
-			  paletteProvider->Update(dt);
-		  }
-
-		  auto& poses = rigs.Poses();
-		  // auto& skeles = rigs.Skeles();
-
-		  for (auto id : dynamics)
-		  {
-			  auto skeletonComponent = API::ForISkeletonComponent::Get(id);
-			  auto animationComponent = API::ForIAnimationComponent::Get(id);
-			  if (skeletonComponent && animationComponent)
-			  {
-				  auto* skele = skeletonComponent->Skeleton();
-				  if (skele)
-				  {
-					  AnimationAdvanceArgs args
-					  {
-						  *skele,
-						  poses,
-						  dt
-					  };
-					  animationComponent->Advance(args);
-				  }
-			  }
+			  animator->Update(dt);
 		  }
 	  }
 
@@ -340,9 +312,9 @@ namespace
 		  dynamics.push_back(id);
 	  }
 
-	  void SetBonePaletteProvider(IBonePaletteProvider* provider) override
+	  void SetEntityAnimator(IEntityAnimator* newAnimator) override
 	  {
-		  paletteProvider = provider;
+		  animator = newAnimator;
 	  }
 
 	  void OnGuiResize(Vec2i) override
@@ -366,25 +338,6 @@ namespace
 		  if (drawQueue.empty()) return;
 		  rc.Draw(meshId, &drawQueue[0], (uint32)drawQueue.size());
 		  drawQueue.clear();
-	  }
-
-	  // Appends the matrix for the bone, followed by the matrices of its descendants, to the palette
-	  void AddBoneMatrix(cr_m4x4 parentMatrix, IBone& bone)
-	  {
-		  if (palette.size() >= BoneMatrices::BONE_MATRIX_CAPACITY)
-		  {
-			  BonePath bp;
-			  bone.GetFullName(bp);
-			  Throw(0, "Too many bones in bone: %s", bp.text);
-		  }
-
-		  Matrix4x4 boneMatrix = parentMatrix * bone.GetMatrix();
-		  palette.push_back(boneMatrix);
-
-		  for (auto* child : bone)
-		  {
-			  AddBoneMatrix(boneMatrix, *child);
-		  }
 	  }
 
 	  void RenderEntities_InternalStatic(IRenderContext& r)
@@ -424,26 +377,23 @@ namespace
 				  Throw(0, "Scene: Unexpected missing entity with id #%lld", i.Value());
 			  }
 
-			  auto skeletonComponent = API::ForISkeletonComponent::Get(i);
-			 
-			  auto* skeleton = skeletonComponent ? skeletonComponent->Skeleton() : nullptr;
-
 			  if (body->Mesh() != meshId)
 			  {
 				  RenderAndFlushDrawQueue(meshId, r);
 				  meshId = body->Mesh();
 			  }
 
-			  // Entities without a skeleton component may have a palette from elsewhere, such as a doll
-			  const Matrix4x4* providedPalette = nullptr;
-			  uint32 nProvidedMatrices = 0;
-			  bool hasProvidedPalette = !skeleton && paletteProvider && paletteProvider->TryGetBonePalette(i, OUT providedPalette, OUT nProvidedMatrices);
+			  // A skinned entity, such as a doll body, has a pose in its skeleton component
+			  auto skeletonComponent = API::ForISkeletonComponent::Get(i);
+			  const Matrix4x4* palette = nullptr;
+			  uint32 nMatrices = 0;
+			  bool hasPalette = skeletonComponent && skeletonComponent->TryGetBonePalette(OUT palette, OUT nMatrices);
 
-			  if (hasProvidedPalette)
+			  if (hasPalette)
 			  {
-				  if (nProvidedMatrices > BoneMatrices::BONE_MATRIX_CAPACITY)
+				  if (nMatrices > BoneMatrices::BONE_MATRIX_CAPACITY)
 				  {
-					  Throw(0, "Scene: the bone palette provider gave %u matrices to entity #%lld. The maximum is %u", nProvidedMatrices, i.Value(), (uint32) BoneMatrices::BONE_MATRIX_CAPACITY);
+					  Throw(0, "Scene: the skeleton component of entity #%lld has %u palette matrices. The maximum is %u", i.Value(), nMatrices, (uint32) BoneMatrices::BONE_MATRIX_CAPACITY);
 				  }
 
 				  // Anything queued was queued for an earlier palette
@@ -454,26 +404,10 @@ namespace
 			  ObjectInstance instance{ body->Model(), Vec3 {1.0f, 1.0f, 1.0f}, body->GetEmissive(), RGBA(0, 0, 0, 0) };
 			  drawQueue.push_back(instance);
 
-			  if (hasProvidedPalette)
+			  if (hasPalette)
 			  {
-				  r.SetBonePalette(providedPalette, nProvidedMatrices);
-				  RenderAndFlushDrawQueue(meshId, r);
-				  meshId = ID_SYS_MESH::Invalid();
-			  }
-			  else if (skeleton)
-			  {
-				  auto* root = skeleton->Root();
-				  if (root)
-				  {
-					  palette.clear();
-					  for (auto* child : *root)
-					  {
-						  AddBoneMatrix(root->GetMatrix(), *child);
-					  }
-
-					  // The palette is uploaded immediately, so it has to be set after the previous entity's draw and before this entity's draw
-					  r.SetBonePalette(palette.data(), (uint32) palette.size());
-				  }
+				  // The palette is uploaded immediately, so it has to be set after the previous entity's draw and before this entity's draw
+				  r.SetBonePalette(palette, nMatrices);
 				  RenderAndFlushDrawQueue(meshId, r);
 				  meshId = ID_SYS_MESH::Invalid();
 			  }
@@ -519,9 +453,9 @@ namespace Rococo
 {
    namespace Graphics
    {
-      ISceneSupervisor* CreateScene(IECS& ecs, ICameraSupervisor& camera, IRigs& rigs)
+      ISceneSupervisor* CreateScene(IECS& ecs, ICameraSupervisor& camera)
       {
-         return new Scene(ecs, camera, rigs);
+         return new Scene(ecs, camera);
       }
    }
 }

@@ -438,7 +438,7 @@ void LinkComponents(IECSSupervisor& ecs, Platform& platform)
 
 	Rococo::Components::Body::BodyComponentCreationArgs args { platform.graphics.meshes.MeshDictionary()};
 	ECS::LinkToECS_IBodyComponentTable(ecs, args);
-	ECS::LinkToECS_ISkeletonComponentTable(ecs, platform.world.rigs.Skeles());
+	ECS::LinkToECS_ISkeletonComponentTable(ecs);
 }
 
 int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cstr title, HICON hLargeIcon, HICON hSmallIcon, const MPlatStartupOptions& startup)
@@ -624,12 +624,12 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 
 	ComponentAutoRelease componentReleaser; // Ensure this is created before the ecs system, as component tables must remain valid for the lifetime of the ECS - the ECS references them
 	AutoFree<IECSSupervisor> ecs = CreateECS(32_megabytes);
-	AutoFree<Dolls::IDollHouseSupervisor> dollHouse = Dolls::CreateDollHouse(mainWindow->Renderer(), *meshes, *dollLoader, *ecs); // After the ecs, which the doll house uses, and before the scene, which uses the doll house's palettes
+	AutoFree<Dolls::IDollHouseSupervisor> dollHouse = Dolls::CreateDollHouse(mainWindow->Renderer(), *meshes, *dollLoader); // After the ecs and the component tables, which have to outlive it, and before the scene, which advances its animations
 	AutoFree<Graphics::IMaterialBuilderSupervisor> materialBuilder = Graphics::Construction::CreateMaterialsBuilder(mainWindow->Renderer(), *publisher);
 	AutoFree<Entities::IMobilesSupervisor> mobiles = Entities::CreateMobilesSupervisor(*ecs);
 	AutoFree<Graphics::ICameraSupervisor> camera = Graphics::CreateCamera(*mobiles, mainWindow->Renderer());
-	AutoFree<Graphics::ISceneSupervisor> scene = Graphics::CreateScene(*ecs, *camera, *rigs);
-	scene->SetBonePaletteProvider(&dollHouse->PaletteProvider());
+	AutoFree<Graphics::ISceneSupervisor> scene = Graphics::CreateScene(*ecs, *camera);
+	scene->SetEntityAnimator(&dollHouse->Animator());
 	AutoFree<IKeyboardSupervisor> keyboard = CreateKeyboardSupervisor(mainWindow->Window());
 	AutoFree<Graphics::ISpriteBuilderSupervisor> spriteBuilder = Graphics::CreateSpriteBuilderSupervisor(mainWindow->Renderer());
 	AutoFree<Graphics::IRimTesselatorSupervisor> rimTesselator = Graphics::CreateRimTesselator();

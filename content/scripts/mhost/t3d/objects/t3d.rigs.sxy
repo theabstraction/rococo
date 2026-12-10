@@ -227,15 +227,10 @@
 	(wormBody.SetModelMatrix wormToWorld)
 	(wormBody.SetMeshByName "worm-mesh")
 	
-	(ISkeleton skeleton (AddSkeleton wormBodyId))
-	(skeleton.SetSkeletonByName "worm")
-	
 	(scene.AddDynamicObject wormBodyId)
 	(scene.AddDebugObject wormBodyId)
 	
-	(IAnimation animation (AddAnimation wormBodyId))
-	(animation.AddKeyFrame "worm-straight" 4 false)
-	(animation.AddKeyFrame "worm-bent" 4 false)
+	// The worm is no longer animated: rig builder skeletons and key frame animation are no longer attached to entities. Skinned animation is done with dolls, see IDollHouse.BindSkinnedBody
 )
 
 (namespace T3D.Rigs)

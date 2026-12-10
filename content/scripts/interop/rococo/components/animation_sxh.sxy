@@ -1,7 +1,6 @@
 (namespace Rococo.Components.Animation)
 
 (interface Rococo.Components.Animation.IAnimation
-	(AddKeyFrame (const Sys.Type.IString frameName)(Sys.SI.Seconds duration)(Bool loopAnimation) -> )
 )
 
 (class ProxyIAnimation
@@ -43,5 +42,4 @@
 	(construct ProxyIAnimation id ref)
 )
 
-(method ProxyIAnimation.AddKeyFrame (const Sys.Type.IString frameName)(Sys.SI.Seconds duration)(Bool loopAnimation) ->  : (Rococo.Components.Animation.Native.IAnimationAddKeyFrame this.ref.hComponent frameName duration loopAnimation))
 

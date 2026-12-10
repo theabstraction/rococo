@@ -10,15 +10,19 @@
 #include <rococo.maths.h>
 #include "rococo.mplat.dolls.h"
 #include <components/rococo.components.body.h>
+#include <components/rococo.components.skeleton.h>
+#include <components/rococo.components.animation.h>
 #include <vector>
 #include <math.h>
 #include <string.h>
 #include <map>
-#include <unordered_map>
 
 using namespace Rococo::Graphics;
 using namespace Rococo::Strings;
 using Rococo::Components::ROID;
+using Rococo::Components::Ref;
+using Rococo::Components::ISkeletonComponent;
+using Rococo::Components::IAnimationComponent;
 
 namespace Rococo::Dolls
 {
@@ -90,37 +94,28 @@ namespace Rococo::Dolls
 		// The key is the id of the doll model and the index of the sub model
 		typedef std::pair<int32, int32> SkinKey;
 
-		// A skinned doll sub model in the scene. It has its own pose.
-		struct SkinnedBody
+		// A skinned doll sub model in the scene, which is an entity bound with BindSkinnedBody.
+		// The pose is in the entity's skeleton component and the playback in its animation component, which die with the entity, so the doll house keeps nothing per entity.
+		// This gathers them for the duration of a call: the refs keep the components alive until it goes out of scope.
+		struct DollBody
 		{
-			const Geometry::ISubModel& subModel; // Doll models live as long as the doll loader
-			const std::vector<int32>& paletteBones; // Owned by the doll house's skinnedSubModels, whose nodes are stable
-			AutoFree<Skinning::ISkeletonPose> pose;
-			std::vector<Matrix4x4> palette;
-			bool isPaletteStale = true;
-
-			// Animation playback state: the playing animation and its clock, and while crossfading, the animation that it replaces.
-			// Animations live as long as the doll house's animation loader.
-			AutoFree<Skinning::IAnimationMixer> mixer;
-
-			// The animations that can be played by short name, or null. Portfolios live as long as the doll house's portfolio library.
-			IAnimationPortfolio* portfolio = nullptr;
-
-			SkinnedBody(const Geometry::ISubModel& _subModel, const std::vector<int32>& _paletteBones) :
-				subModel(_subModel), paletteBones(_paletteBones), pose(Skinning::CreateSkeletonPose(_subModel.GetBoneArray())), mixer(Skinning::CreateAnimationMixer(_subModel.GetBoneArray()))
-			{
-			}
-
-			void Free()
-			{
-				delete this;
-			}
+			Ref<ISkeletonComponent> skeleton;
+			Ref<IAnimationComponent> animation;
+			const Geometry::ISubModel& subModel;
+			Skinning::ISkeletonPose& pose;
+			Skinning::IAnimationMixer& mixer;
 
 			// Poses the skeleton as the playing animation is at the current time, blended with the animation it is replacing if there is a crossfade under way
 			void SampleAnimation()
 			{
-				mixer->Sample(*pose);
-				isPaletteStale = true;
+				mixer.Sample(pose);
+				skeleton->MarkPaletteStale();
+			}
+
+			void ResetPose()
+			{
+				pose.ResetPose();
+				skeleton->MarkPaletteStale();
 			}
 		};
 
@@ -140,23 +135,48 @@ namespace Rococo::Dolls
 			}
 		};
 
-		struct DollHouseImpl : IDollHouseSupervisor, IDollHouse, IBonePaletteProvider
+		struct DollHouseImpl : IDollHouseSupervisor, IDollHouse, IEntityAnimator
 		{
 			IRenderer& renderer;
 			IMeshBuilderSupervisor& meshes;
 			IDollLoader& dollLoader;
-			IECS& ecs;
 			AutoFree<IDollAnimationLoaderSupervisor> animationLoader = CreateDollAnimationLoader();
 			AutoFree<IAnimationPortfolioLibrarySupervisor> portfolios = CreateAnimationPortfolioLibrary();
 			std::map<SkinKey, SkinnedSubModel> skinnedSubModels;
-			std::unordered_map<uint64, AutoFree<SkinnedBody>> skinnedBodies; // Keyed by ROID value
+
+			// True once BindSkinnedBody has given an entity a pose and a mixer, which means the skeleton and animation component tables are linked
+			bool hasBoundBodies = false;
 
 			// The section looks of sub models that a script has textured or partly hidden, keyed by (doll id, sub model index). There is one look per section of LOD0
 			// The looks apply to both the static and the skinned mesh of the sub model, and so to every instance of the doll model
 			std::map<SkinKey, std::vector<SectionLook>> sectionLooks;
 
-			DollHouseImpl(IRenderer& _renderer, IMeshBuilderSupervisor& _meshes, IDollLoader& _dollLoader, IECS& _ecs) : renderer(_renderer), meshes(_meshes), dollLoader(_dollLoader), ecs(_ecs)
+			DollHouseImpl(IRenderer& _renderer, IMeshBuilderSupervisor& _meshes, IDollLoader& _dollLoader) : renderer(_renderer), meshes(_meshes), dollLoader(_dollLoader)
 			{
+			}
+
+			~DollHouseImpl()
+			{
+				// The component tables outlive the doll house. Their doll state refers to the animations and portfolios that die with it, so it is released now.
+				// The tables are only touched if a body was bound, as calling an ECS table API before the table is linked is not allowed
+				if (!hasBoundBodies)
+				{
+					return;
+				}
+
+				Components::API::ForIAnimationComponent::ForEach([](ROID, IAnimationComponent& animation)
+					{
+						animation.UnbindDollMixer();
+						return EFlowLogic::CONTINUE;
+					}
+				);
+
+				Components::API::ForISkeletonComponent::ForEach([](ROID, ISkeletonComponent& skeleton)
+					{
+						skeleton.UnbindDollPose();
+						return EFlowLogic::CONTINUE;
+					}
+				);
 			}
 
 			void Free() override
@@ -169,72 +189,40 @@ namespace Rococo::Dolls
 				return *this;
 			}
 
-			IBonePaletteProvider& PaletteProvider() override
+			IEntityAnimator& Animator() override
 			{
 				return *this;
 			}
 
-			bool TryGetBonePalette(ID_ENTITY id, const Matrix4x4*& palette, uint32& nMatrices) override
-			{
-				auto i = skinnedBodies.find(id.Value());
-				if (i == skinnedBodies.end())
-				{
-					return false;
-				}
-
-				SkinnedBody& body = *i->second;
-				if (body.isPaletteStale)
-				{
-					body.palette.resize(body.paletteBones.size());
-					body.pose->ComputePalette({ body.paletteBones.data(), body.paletteBones.size() }, body.palette.data());
-					body.isPaletteStale = false;
-				}
-
-				palette = body.palette.data();
-				nMatrices = (uint32) body.palette.size();
-				return true;
-			}
-
 			// Called once per frame by the scene's AdvanceAnimations, never from rendering, which can happen several times a frame.
-			// Skinned bodies belong to ECS entities. When an entity is deprecated, by Deprecate, by DeprecateAll (which scripts do when they restart) or by garbage collection,
-			// the ECS does not tell the doll house, as the doll house is not a component table (tables have to be linked before the first entity is made, and are generated from component definitions).
-			// So once a frame, here, we drop the bodies of entities that are no longer active. The ROID includes the salt, so a body is never mistaken for that of a new entity that reuses the slot.
-			// This means a body can only be bound to an entity that is active in the ECS.
-			void RemoveBodiesOfInactiveEntities()
-			{
-				for (auto i = skinnedBodies.begin(); i != skinnedBodies.end(); )
-				{
-					if (!ecs.IsActive(ROID(i->first)))
-					{
-						i = skinnedBodies.erase(i);
-					}
-					else
-					{
-						++i;
-					}
-				}
-			}
-
+			// The animation components of deprecated entities are not enumerated, so the bodies of entities that are no longer active are not advanced, and die with their entities.
 			void Update(Seconds dt) override
 			{
-				RemoveBodiesOfInactiveEntities();
-
 				float dtSeconds = dt.value;
-				if (!isfinite(dtSeconds) || dtSeconds <= 0.0f)
+				if (!hasBoundBodies || !isfinite(dtSeconds) || dtSeconds <= 0.0f)
 				{
 					return;
 				}
 
-				for (auto& i : skinnedBodies)
-				{
-					SkinnedBody& body = *i.second;
-
-					// A clamped animation holds its last frame, so the mixer only asks for posing when time or a crossfade has moved
-					if (body.mixer->Advance(dtSeconds))
+				Components::API::ForIAnimationComponent::ForEach([dtSeconds](ROID id, IAnimationComponent& animation)
 					{
-						body.SampleAnimation();
+						auto* mixer = animation.DollMixer();
+
+						// A clamped animation holds its last frame, so the mixer only asks for posing when time or a crossfade has moved
+						if (mixer && mixer->Advance(dtSeconds))
+						{
+							auto skeleton = Components::API::ForISkeletonComponent::Get(id);
+							auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+							if (pose)
+							{
+								mixer->Sample(*pose);
+								skeleton->MarkPaletteStale();
+							}
+						}
+
+						return EFlowLogic::CONTINUE;
 					}
-				}
+				);
 			}
 
 			// Builds a bind pose mesh from the LOD
@@ -431,14 +419,22 @@ namespace Rococo::Dolls
 				populator.Populate(meshName);
 			}
 
-			SkinnedBody& GetSkinnedBody(cstr functionName, ROID entityId)
+			// The doll body of an entity that was bound with BindSkinnedBody. Throws if it was not, or if its skeleton or animation component was removed or unbound
+			DollBody GetDollBody(cstr functionName, ROID entityId)
 			{
-				auto i = skinnedBodies.find(entityId.Value());
-				if (i == skinnedBodies.end())
+				auto skeleton = Components::API::ForISkeletonComponent::Get(entityId);
+				auto animation = Components::API::ForIAnimationComponent::Get(entityId);
+
+				auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+				auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
+				auto* mixer = animation ? animation->DollMixer() : nullptr;
+
+				if (!pose || !subModel || !mixer)
 				{
 					Throw(0, "IDollHouse.%s: entity #%llX has not been bound to a doll with BindSkinnedBody", functionName, (unsigned long long) entityId.Value());
 				}
-				return *i->second;
+
+				return DollBody{ skeleton, animation, *subModel, *pose, *mixer };
 			}
 
 			void BindSkinnedBody(ROID entityId, IdDollModel id, const fstring& subModelName) override
@@ -458,14 +454,38 @@ namespace Rococo::Dolls
 					Throw(0, "IDollHouse.BindSkinnedBody: Doll %s sub model '%s' has no skinned mesh", dollName, (cstr) subModelName);
 				}
 
-				// A body bound twice starts again at the bind pose, and is not playing an animation
-				AutoFree<SkinnedBody> body = new SkinnedBody(subModel, skin->second.paletteBones);
-				skinnedBodies[entityId.Value()] = body.Detach();
+				// The entity may already have the components, such as a skeleton component that IMobiles.Link added for the first person orientation, which is kept
+				auto skeleton = Components::API::ForISkeletonComponent::Get(entityId);
+				if (!skeleton)
+				{
+					skeleton = Components::API::ForISkeletonComponent::Add(entityId);
+				}
+
+				auto animation = Components::API::ForIAnimationComponent::Get(entityId);
+				if (!animation)
+				{
+					animation = Components::API::ForIAnimationComponent::Add(entityId);
+				}
+
+				// Add returns an empty ref for an entity that is not active in the ECS
+				if (!skeleton || !animation)
+				{
+					Throw(0, "IDollHouse.BindSkinnedBody: entity #%llX is not active in the ECS", (unsigned long long) entityId.Value());
+				}
+
+				const std::vector<int32>& paletteBones = skin->second.paletteBones;
+
+				// A body bound twice starts again at the bind pose, and is not playing an animation. The components take ownership of the pose and the mixer.
+				// The mixer is made first, so that if anything throws the entity keeps the pose and mixer it had, which match each other
+				AutoFree<Skinning::IAnimationMixer> mixer = Skinning::CreateAnimationMixer(subModel.GetBoneArray());
+				skeleton->BindDollPose(subModel, Skinning::CreateSkeletonPose(subModel.GetBoneArray()), { paletteBones.data(), paletteBones.size() });
+				animation->BindDollMixer(mixer.Detach());
+				hasBoundBodies = true;
 			}
 
 			boolean32 SetBoneRotation(ROID entityId, const fstring& boneName, float xDegrees, float yDegrees, float zDegrees) override
 			{
-				SkinnedBody& body = GetSkinnedBody("SetBoneRotation", entityId);
+				DollBody body = GetDollBody("SetBoneRotation", entityId);
 
 				int32 boneIndex = body.subModel.GetBoneIndex(boneName);
 				if (boneIndex < 0)
@@ -473,16 +493,15 @@ namespace Rococo::Dolls
 					return false;
 				}
 
-				body.pose->SetRotation(boneIndex, Matrix4x4::RotateRHAnticlockwiseXThenYThenZ(Degrees{ xDegrees }, Degrees{ yDegrees }, Degrees{ zDegrees }));
-				body.isPaletteStale = true;
+				body.pose.SetRotation(boneIndex, Matrix4x4::RotateRHAnticlockwiseXThenYThenZ(Degrees{ xDegrees }, Degrees{ yDegrees }, Degrees{ zDegrees }));
+				body.skeleton->MarkPaletteStale();
 				return true;
 			}
 
 			void ResetPose(ROID entityId) override
 			{
-				SkinnedBody& body = GetSkinnedBody("ResetPose", entityId);
-				body.pose->ResetPose();
-				body.isPaletteStale = true;
+				DollBody body = GetDollBody("ResetPose", entityId);
+				body.ResetPose();
 			}
 
 			void AppendDollModelName(IStringPopulator& populator, IdDollModel id) override
@@ -535,7 +554,7 @@ namespace Rococo::Dolls
 
 			// Starts the animation on the body at time 0, replacing the one that was playing and any rotations set by SetBoneRotation. Returns the number of bones that have a channel
 			// If blendSeconds is more than zero then the pose on show fades to the new animation over that time, and a zero blendSeconds snaps to it
-			int32 StartAnimation(cstr functionName, SkinnedBody& body, const IDollAnimation& animation, cstr animationName, boolean32 loop, float speed, float blendSeconds)
+			int32 StartAnimation(cstr functionName, DollBody& body, const IDollAnimation& animation, cstr animationName, boolean32 loop, float speed, float blendSeconds)
 			{
 				if (!isfinite(speed))
 				{
@@ -554,15 +573,15 @@ namespace Rococo::Dolls
 					Throw(0, "IDollHouse.%s: none of the %d channels of animation '%s' matched a bone of sub model '%s'", functionName, animation.ChannelCount(), animationName, body.subModel.Name());
 				}
 
-				body.pose->ResetPose();
-				int32 mixedBones = body.mixer->Play(animation, loop ? true : false, speed, blendSeconds);
+				body.pose.ResetPose();
+				int32 mixedBones = body.mixer.Play(animation, loop ? true : false, speed, blendSeconds);
 				body.SampleAnimation();
 				return mixedBones;
 			}
 
 			int32 PlayAnimation(ROID entityId, const fstring& pingPathAnimation, boolean32 loop, float speed, float blendSeconds) override
 			{
-				SkinnedBody& body = GetSkinnedBody("PlayAnimation", entityId);
+				DollBody body = GetDollBody("PlayAnimation", entityId);
 				const IDollAnimation& animation = GetLoadedAnimation("PlayAnimation", pingPathAnimation);
 				return StartAnimation("PlayAnimation", body, animation, (cstr) pingPathAnimation, loop, speed, blendSeconds);
 			}
@@ -618,25 +637,26 @@ namespace Rococo::Dolls
 
 			int32 BindAnimationPortfolio(ROID entityId, const fstring& portfolioName, boolean32 allowPartialRig) override
 			{
-				SkinnedBody& body = GetSkinnedBody("BindAnimationPortfolio", entityId);
+				DollBody body = GetDollBody("BindAnimationPortfolio", entityId);
 				IAnimationPortfolio& portfolio = GetPortfolio("BindAnimationPortfolio", portfolioName);
 
 				auto bones = body.subModel.GetBoneArray();
 				portfolio.ThrowIfIncompatible(bones, allowPartialRig ? RigMatch::Partial : RigMatch::Exact);
 
-				body.portfolio = &portfolio;
+				body.animation->SetPortfolio(&portfolio);
 				return portfolio.Compare(bones).sharedBones;
 			}
 
 			int32 PlayPortfolioAnimation(ROID entityId, const fstring& shortName, boolean32 loop, float speed, float blendSeconds) override
 			{
-				SkinnedBody& body = GetSkinnedBody("PlayPortfolioAnimation", entityId);
-				if (!body.portfolio)
+				DollBody body = GetDollBody("PlayPortfolioAnimation", entityId);
+				IAnimationPortfolio* portfolio = body.animation->Portfolio();
+				if (!portfolio)
 				{
 					Throw(0, "IDollHouse.PlayPortfolioAnimation: entity #%llX has no animation portfolio. Give it one with BindAnimationPortfolio", (unsigned long long) entityId.Value());
 				}
 
-				const IDollAnimation& animation = body.portfolio->Get((cstr) shortName);
+				const IDollAnimation& animation = portfolio->Get((cstr) shortName);
 				return StartAnimation("PlayPortfolioAnimation", body, animation, (cstr) shortName, loop, speed, blendSeconds);
 			}
 
@@ -910,7 +930,7 @@ namespace Rococo::Dolls
 
 			boolean32 GetBoneWorld(ROID entityId, const fstring& boneName, Matrix4x4& world) override
 			{
-				SkinnedBody& body = GetSkinnedBody("GetBoneWorld", entityId);
+				DollBody body = GetDollBody("GetBoneWorld", entityId);
 
 				int32 boneIndex = body.subModel.GetBoneIndex(boneName);
 				if (boneIndex < 0)
@@ -922,25 +942,25 @@ namespace Rococo::Dolls
 				auto bodyComponent = Components::API::ForIBodyComponent::Get(entityId);
 				Matrix4x4 model = bodyComponent ? bodyComponent->Model() : Matrix4x4::Identity();
 
-				world = model * body.pose->GetBoneWorld(boneIndex);
+				world = model * body.pose.GetBoneWorld(boneIndex);
 				return true;
 			}
 
 			void StopAnimation(ROID entityId, float blendSeconds) override
 			{
-				SkinnedBody& body = GetSkinnedBody("StopAnimation", entityId);
+				DollBody body = GetDollBody("StopAnimation", entityId);
 
 				if (!isfinite(blendSeconds) || blendSeconds < 0.0f)
 				{
 					Throw(0, "IDollHouse.StopAnimation: blendSeconds was %f. It has to be zero or more", blendSeconds);
 				}
 
-				if (!body.mixer->IsPlaying() && !body.mixer->IsBlending())
+				if (!body.mixer.IsPlaying() && !body.mixer.IsBlending())
 				{
 					return;
 				}
 
-				body.mixer->Stop(blendSeconds);
+				body.mixer.Stop(blendSeconds);
 
 				if (blendSeconds > 0.0f)
 				{
@@ -949,20 +969,19 @@ namespace Rococo::Dolls
 				}
 				else
 				{
-					body.pose->ResetPose();
-					body.isPaletteStale = true;
+					body.ResetPose();
 				}
 			}
 
 			void SetAnimationTime(ROID entityId, float seconds) override
 			{
-				SkinnedBody& body = GetSkinnedBody("SetAnimationTime", entityId);
-				if (!body.mixer->IsPlaying())
+				DollBody body = GetDollBody("SetAnimationTime", entityId);
+				if (!body.mixer.IsPlaying())
 				{
 					Throw(0, "IDollHouse.SetAnimationTime: entity #%llX is not playing an animation", (unsigned long long) entityId.Value());
 				}
 
-				body.mixer->SetTime(seconds);
+				body.mixer.SetTime(seconds);
 				body.SampleAnimation();
 			}
 
@@ -992,8 +1011,8 @@ namespace Rococo::Dolls
 		};
 	}
 
-	IDollHouseSupervisor* CreateDollHouse(IRenderer& renderer, IMeshBuilderSupervisor& meshes, IDollLoader& dollLoader, IECS& ecs)
+	IDollHouseSupervisor* CreateDollHouse(IRenderer& renderer, IMeshBuilderSupervisor& meshes, IDollLoader& dollLoader)
 	{
-		return new Impl::DollHouseImpl(renderer, meshes, dollLoader, ecs);
+		return new Impl::DollHouseImpl(renderer, meshes, dollLoader);
 	}
 }

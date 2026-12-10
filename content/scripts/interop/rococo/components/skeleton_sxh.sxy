@@ -1,9 +1,6 @@
 (namespace Rococo.Components.Skeleton)
 
 (interface Rococo.Components.Skeleton.ISkeleton
-	(SetSkeletonByName (Sys.Type.IString name) -> )
-
-	(GetSkeletonName (Sys.Type.IStringBuilder sb) -> )
 )
 
 (class ProxyISkeleton
@@ -45,6 +42,4 @@
 	(construct ProxyISkeleton id ref)
 )
 
-(method ProxyISkeleton.SetSkeletonByName (Sys.Type.IString name) ->  : (Rococo.Components.Skeleton.Native.ISkeletonSetSkeletonByName this.ref.hComponent name))
-(method ProxyISkeleton.GetSkeletonName (Sys.Type.IStringBuilder sb) ->  : (Rococo.Components.Skeleton.Native.ISkeletonGetSkeletonName this.ref.hComponent sb))
 

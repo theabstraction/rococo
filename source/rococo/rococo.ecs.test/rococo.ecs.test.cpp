@@ -102,6 +102,35 @@ int main(int argc, char* argv[])
 
 		VALIDATE(a.Life().GetRefCount() == 1);
 
+		// A new animation component has no doll playback until the doll house binds a mixer, and a portfolio needs a mixer
+		VALIDATE(a->DollMixer() == nullptr);
+		VALIDATE(a->Portfolio() == nullptr);
+
+		bool threw = false;
+		try
+		{
+			a->BindDollMixer(nullptr);
+		}
+		catch (IException&)
+		{
+			threw = true;
+		}
+		VALIDATE(threw);
+
+		threw = false;
+		try
+		{
+			a->SetPortfolio(nullptr);
+		}
+		catch (IException&)
+		{
+			threw = true;
+		}
+		VALIDATE(threw);
+
+		a->UnbindDollMixer(); // Does nothing when there is no mixer
+		VALIDATE(a->DollMixer() == nullptr);
+
 		auto b = API::ForIAnimationComponent::Get(id);
 		VALIDATE(b);
 
