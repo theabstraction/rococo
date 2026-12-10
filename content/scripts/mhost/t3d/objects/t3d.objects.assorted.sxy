@@ -397,6 +397,10 @@
 			(dolls.SetSectionTextures dollId "Hair" 0 hairColour hairNormal hairSRMF true)
 		)
 		
+		// The hair cards are seen from both sides, so their back faces are drawn too, see MarySueHairTwoSided in t3d_config.sxy
+		(Bool hairTwoSided = T3D.Config.Dolls.MarySueHairTwoSided)
+		(dolls.SetSectionTwoSided dollId "Hair" 0 hairTwoSided)
+		
 		// The shadow pass has no alpha clip yet, so the hair cards would cast the shadows of solid rectangles. Until it has, the Hair casts no shadow
 		(dolls.SetShadowCasting dollId "Hair" false)
 	)

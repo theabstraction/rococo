@@ -90,6 +90,28 @@ namespace Rococo
          return rs;
       }
 
+	  // The object rasterizer without back face culling, for two sided mesh sections such as hair cards, see RAL::RALMeshSection::isTwoSided.
+	  // Its description can match that of the sky rasterizer, and D3D11 returns the existing state object, with its reference count raised, when a state with the same description is created again.
+	  // So it may be the sky's state object. Each holder releases its own reference, which is safe, but the object is not given a debug name here, as that could rename the sky rasterizer
+	  ID3D11RasterizerState* CreateTwoSidedObjectRasterizer(ID3D11Device& device)
+	  {
+		  D3D11_RASTERIZER_DESC rd;
+		  rd.FillMode = D3D11_FILL_SOLID;
+		  rd.CullMode = D3D11_CULL_NONE;
+		  rd.FrontCounterClockwise = FALSE; // As for the object rasterizer, so SV_IsFrontFace is true for the faces that the object rasterizer draws
+		  rd.DepthBias = 0;
+		  rd.DepthBiasClamp = 0.0f;
+		  rd.SlopeScaledDepthBias = 0.0f;
+		  rd.DepthClipEnable = TRUE;
+		  rd.ScissorEnable = FALSE;
+		  rd.MultisampleEnable = FALSE;
+		  rd.AntialiasedLineEnable = FALSE;
+
+		  ID3D11RasterizerState* rs = nullptr;
+		  VALIDATEDX11(device.CreateRasterizerState(&rd, &rs));
+		  return rs;
+	  }
+
 	  // The rasterizer of the shadow pass with a raster depth bias. See ShadowSettings in rococo.renderer.types.h
 	  ID3D11RasterizerState* CreateShadowRasterizer(ID3D11Device& device, int32 depthBias, float slopeScaledBias, float depthBiasClamp)
 	  {

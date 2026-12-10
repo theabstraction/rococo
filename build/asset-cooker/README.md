@@ -38,6 +38,25 @@ If a folder contains a file named `cook-all.txt` (any case), every `.tif`, `.tif
 
 A stem ending in `_n` is a normal map, a stem ending in a data suffix (`_SRMF`, `_orm`) is a linear data map, and anything else is a colour map. A file matched by both this and the naming convention is cooked once. If two files would write the same `.dds` (`Body.png` and `Body.tif`), a warning is printed and the first in case-insensitive path order is cooked; a naming-convention job always wins. A `cook-all.txt` inside another cook-all folder changes nothing. `--force`, `--dry-run`, `--verbose` and the up-to-date check work as for any other job.
 
+## Coverage maps (the doll hair)
+
+A tinted coverage map is a colour map made from the alpha channel of another image, for alpha tested cards such as the hair cards of a doll. Unreal exports the card coverage in the alpha of an atlas whose RGB is a tangent, and the doll pixel shader wants a colour map with the coverage in alpha, as it discards the pixels whose alpha is under 0.5 (`DOLL_ALPHA_CLIP_THRESHOLD` in `doll.g.api.hlsl`). The maps are listed in `CoverageMaps.Specs` in `CoverageMaps.cs`, one line each (source stem, output path). Today there is one:
+
+    textures\dolls\MarySue\V1\Hair\hair.messy.card.atlas.tangent.(png|tif|tiff|tga|dds)  ->  textures\dolls\MarySue\V1\Hair.dds
+
+The source is the first of those under the assets root, otherwise `hair.messy.card.atlas.tangent.dds` under the output root, which is what the cook-all step makes from the PNG. The step runs after the normal cook, so one run cooks the atlas and then makes `Hair.dds`. The colour is a flat tint, as the MetaHuman hair colour comes from material parameters and not from a texture, and the alpha is the raw coverage rescaled so that a raw value of `--hair-clip-at` (default 32, of 255) becomes 0.5 and twice that or more is opaque.
+
+texconv runs twice for each map, with the encoder options of the other maps: first to decode the source to an uncompressed DDS that the tool reads, and then to compress the tinted result:
+
+    texconv -nologo -y -f BC7_UNORM_SRGB -m 0 -srgb -keepcoverage 0.5 -o <outDir> Hair.dds
+
+`-keepcoverage 0.5` keeps the share of pixels above the alpha test threshold in every mip, so that thin strands do not vanish at distance. The output is skipped when it is newer than its source, so after changing `--hair-tint` or `--hair-clip-at` rerun with `--force`. A missing source is a warning and not a failure. `--no-hair` skips the step.
+
+    --hair-tint <r,g,b>       8 bit sRGB tint (default: 92,60,38)
+    --hair-clip-at <n>        raw coverage 1 to 255 that becomes alpha 0.5 (default: 32)
+    --hair-source <file>      use this image's alpha instead of the one in CoverageMaps.Specs
+    --no-hair                 do not make the coverage maps
+
 ## Build and run
 
 Requires the .NET 8 SDK.

@@ -2,6 +2,7 @@
 //   DOLL_NORMAL_MAP 1 - perturbs the normal with the tangent space normal map in tx_dollNormal
 //   DOLL_SRMF_MAP 1   - takes the gloss and the metalness from the SRMF map in tx_dollSRMF
 //   DOLL_ALPHA_CLIP 1 - discards the pixels whose colour map alpha is under DOLL_ALPHA_CLIP_THRESHOLD, for alpha tested cards such as eyelashes
+// Every variant turns the normal of a back face to the viewer. Only two sided sections (IDollHouse.SetSectionTwoSided) draw back faces, as the others are culled, so one sided sections are unchanged and no variant is needed for it
 // The colour map in tx_dollColour is always sampled. The variant is chosen per section on the CPU, by Rococo::Dolls::Texturing::GetSectionPixelShader in rococo.dolls.texturing.cpp,
 // so a section without a normal map never samples one or builds a tangent frame, and a section without an SRMF map never samples one. Sections without maps use g.object.ps as before.
 // Like g.object.ps it writes all four G-buffer targets.
@@ -50,7 +51,7 @@ float3 GetDollBumpedWorldNormal(ObjectPixelVertex p, float3 N, float2 uv)
 }
 #endif
 
-GBufferOutput main(ObjectPixelVertex p)
+GBufferOutput main(ObjectPixelVertex p, bool isFrontFace : SV_IsFrontFace)
 {
     float2 uv = p.uv_and_gloss.xy;
     float4 texel = tx_dollColour.Sample(matSampler, uv);
@@ -60,6 +61,9 @@ GBufferOutput main(ObjectPixelVertex p)
 #endif
 
     float3 N = normalize(p.worldNormal.xyz);
+
+    // A back face of a two sided section, such as the far side of a hair card, is lit as if it faced the viewer. The normal map frame is built from the turned normal
+    N = isFrontFace ? N : -N;
 
 #if DOLL_NORMAL_MAP
     float3 normal = GetDollBumpedWorldNormal(p, N, uv);

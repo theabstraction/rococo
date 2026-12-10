@@ -98,6 +98,10 @@ namespace Rococo::RAL
 
 		// A hidden section is not drawn in any phase
 		bool isHidden;
+
+		// A two sided section is drawn without back face culling in the G-buffer phase, so cards such as hair are seen from both sides. The doll pixel shaders turn the normal of a back face to the viewer.
+		// The shadow phase culls as it does for the rest of the mesh
+		bool isTwoSided;
 	};
 
 	struct RALMeshBuffer

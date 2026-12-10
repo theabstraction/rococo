@@ -207,6 +207,7 @@ namespace Rococo::DX11
 
 		AutoRelease<ID3D11RasterizerState> spriteRasterizering;
 		AutoRelease<ID3D11RasterizerState> objectRasterizering;
+		AutoRelease<ID3D11RasterizerState> twoSidedObjectRasterizering;
 		AutoRelease<ID3D11RasterizerState> particleRasterizering;
 		AutoRelease<ID3D11RasterizerState> skyRasterizering;
 		AutoRelease<ID3D11RasterizerState> shadowRasterizering;
@@ -238,6 +239,7 @@ namespace Rococo::DX11
 
 			spriteRasterizering = DX11::CreateSpriteRasterizer(device);
 			objectRasterizering = DX11::CreateObjectRasterizer(device);
+			twoSidedObjectRasterizering = DX11::CreateTwoSidedObjectRasterizer(device);
 			particleRasterizering = DX11::CreateParticleRasterizer(device);
 			skyRasterizering = DX11::CreateSkyRasterizer(device);
 			shadowRasterizering = DX11::CreateShadowRasterizer(device);
@@ -408,6 +410,11 @@ namespace Rococo::DX11
 		{
 			dc.RSSetState(objectRasterizering);
 			dc.OMSetDepthStencilState(objDepthState, 0);
+		}
+
+		void UseTwoSidedObjectRasterizer(bool isTwoSided) override
+		{
+			dc.RSSetState(isTwoSided ? twoSidedObjectRasterizering : objectRasterizering);
 		}
 
 		void UseParticleRasterizer() override
@@ -590,6 +597,7 @@ namespace Rococo::DX11
 
 				Reflect(v, "spriteRasterizering", *spriteRasterizering);
 				Reflect(v, "objectRasterizering", *objectRasterizering);
+				Reflect(v, "twoSidedObjectRasterizering", *twoSidedObjectRasterizering);
 				Reflect(v, "particleRasterizering", *particleRasterizering);
 				Reflect(v, "skyRasterizering", *skyRasterizering);
 				Reflect(v, "shadowRasterizering", *shadowRasterizering);

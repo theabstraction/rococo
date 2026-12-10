@@ -1911,6 +1911,8 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 
 	// Draws the sections of a mesh that are not hidden. In the ambient phase each section has its own pixel shader and textures, which is how dolls are textured.
 	// In the other phases the shaders set by the caller are kept, as they do not sample the section textures. Fluid sections are left to the forward pass if it is on, see TryDeferFluid
+	// Two sided sections, such as hair cards, are drawn without back face culling in the ambient phase, which draws to the G-buffer with the object rasterizer, see RAL::RALMeshSection::isTwoSided.
+	// The shadow phase keeps the culling of the shadow rasterizer
 	void DrawSections(RALMeshBuffer& m, const ObjectInstance& instance)
 	{
 		ID_VERTEX_SHADER vsAmbient = m.vsAmbientShader ? m.vsAmbientShader : idObjVS;
@@ -1942,8 +1944,19 @@ struct RAL_G_Buffer_3D_Object_Renderer : IRAL_3D_Object_RendererSupervisor
 				if (s.srmf) ral.RALTextures().AssignToPS(TXUNIT_DOLL_SRMF, s.srmf);
 			}
 
+			bool drawBackFaces = s.isTwoSided && phase == RenderPhase::DetermineAmbient;
+			if (drawBackFaces)
+			{
+				renderStates.UseTwoSidedObjectRasterizer(true);
+			}
+
 			ral.Draw(s.vertexCount, s.firstVertex);
 			trianglesThisFrame += s.vertexCount / 3;
+
+			if (drawBackFaces)
+			{
+				renderStates.UseTwoSidedObjectRasterizer(false);
+			}
 		}
 	}
 

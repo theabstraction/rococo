@@ -120,7 +120,7 @@ namespace Rococo::Dolls
 		};
 
 		// How a script has dressed one section of a sub model: its textures, the pixel shader variant that samples just those textures, and whether it is drawn
-		// See IDollHouse.SetSectionTextures and IDollHouse.SetSectionVisible
+		// See IDollHouse.SetSectionTextures, IDollHouse.SetSectionVisible and IDollHouse.SetSectionTwoSided
 		struct SectionLook
 		{
 			ID_PIXEL_SHADER psAmbient; // Invalid for the default shading by vertex colour
@@ -128,10 +128,11 @@ namespace Rococo::Dolls
 			ID_TEXTURE normal;
 			ID_TEXTURE srmf;
 			bool isHidden = false;
+			bool isTwoSided = false; // Back faces are drawn too, see RAL::RALMeshSection::isTwoSided
 
-			bool IsDefault() const
+			[[nodiscard]] bool IsDefault() const
 			{
-				return !psAmbient && !isHidden;
+				return !psAmbient && !isHidden && !isTwoSided;
 			}
 		};
 
@@ -725,6 +726,7 @@ namespace Rococo::Dolls
 							section.normal = look.normal;
 							section.srmf = look.srmf;
 							section.isHidden = look.isHidden;
+							section.isTwoSided = look.isTwoSided;
 						}
 					}
 				}
@@ -801,6 +803,7 @@ namespace Rococo::Dolls
 
 				auto& looks = GetSectionLooks("SetSectionTextures", dollId, subModel, subModelIndex, sectionIndex);
 				look.isHidden = looks[sectionIndex].isHidden;
+				look.isTwoSided = looks[sectionIndex].isTwoSided;
 				looks[sectionIndex] = look;
 
 				ApplySectionLooks(dollId, subModel, subModelIndex, dollName);
@@ -814,6 +817,18 @@ namespace Rococo::Dolls
 
 				auto& looks = GetSectionLooks("SetSectionVisible", dollId, subModel, subModelIndex, sectionIndex);
 				looks[sectionIndex].isHidden = !isVisible;
+
+				ApplySectionLooks(dollId, subModel, subModelIndex, dollName);
+			}
+
+			void SetSectionTwoSided(IdDollModel dollId, const fstring& subModelName, int32 sectionIndex, boolean32 isTwoSided) override
+			{
+				int32 subModelIndex;
+				cstr dollName;
+				const Geometry::ISubModel& subModel = FindSubModel("SetSectionTwoSided", dollId, subModelName, OUT subModelIndex, OUT dollName);
+
+				auto& looks = GetSectionLooks("SetSectionTwoSided", dollId, subModel, subModelIndex, sectionIndex);
+				looks[sectionIndex].isTwoSided = isTwoSided ? true : false;
 
 				ApplySectionLooks(dollId, subModel, subModelIndex, dollName);
 			}

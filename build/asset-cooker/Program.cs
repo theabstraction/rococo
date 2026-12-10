@@ -110,6 +110,12 @@ static class Program
         var jobs = inventory.BuildJobs(options);
         var stats = Cooker.Run(texconv, options, jobs);
 
+        // After the cook, as a coverage map may be made from a source image that was just cooked into the output root
+        var coverageStats = options.NoHair ? new CookStats() : CoverageMaps.Run(texconv, options);
+        stats.Cooked += coverageStats.Cooked;
+        stats.Skipped += coverageStats.Skipped;
+        stats.Failed += coverageStats.Failed;
+
         Console.WriteLine("Summary");
         Console.WriteLine($"  Colour maps found:     {inventory.ColourMaps.Count}");
         Console.WriteLine($"  With normals:          {inventory.ColourMaps.Count - inventory.ColourWithoutNormal.Count}");
@@ -124,6 +130,7 @@ static class Program
         Console.WriteLine($"  Cook-all data:         {inventory.CookAllFiles.Count(f => f.Kind == MapKind.Data)}");
         Console.WriteLine($"  Cook-all also by name: {inventory.CookAllAlsoByConvention}");
         Console.WriteLine($"  Cook-all collisions:   {inventory.CookAllCollisions}");
+        Console.WriteLine($"  Coverage maps:         {(options.NoHair ? 0 : CoverageMaps.Specs.Length)}");
         Console.WriteLine($"  Cooked:                {stats.Cooked}");
         Console.WriteLine($"  Skipped (up to date):  {stats.Skipped}");
         Console.WriteLine($"  Failed:                {stats.Failed}");
@@ -150,6 +157,12 @@ sealed class Options
     public bool NoGpu { get; init; }
     public int? GpuIndex { get; init; }
     public string? BcFlags { get; init; }
+    public bool NoHair { get; init; }
+    public int HairTintRed { get; init; } = CoverageMaps.DefaultTintRed;
+    public int HairTintGreen { get; init; } = CoverageMaps.DefaultTintGreen;
+    public int HairTintBlue { get; init; } = CoverageMaps.DefaultTintBlue;
+    public int HairClipAtRaw { get; init; } = CoverageMaps.DefaultClipAtRaw;
+    public string? HairSource { get; init; }
 
     const string DefaultAssets = @"D:\work\assets";
     const string DefaultOut = @"D:\work\assets-cooked";
@@ -177,6 +190,10 @@ sealed class Options
         var noGpu = false;
         int? gpuIndex = null;
         string? bcFlags = null;
+        var noHair = false;
+        var hairTint = (Red: CoverageMaps.DefaultTintRed, Green: CoverageMaps.DefaultTintGreen, Blue: CoverageMaps.DefaultTintBlue);
+        var hairClipAtRaw = CoverageMaps.DefaultClipAtRaw;
+        string? hairSource = null;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -246,6 +263,33 @@ sealed class Options
                 case "--bc":
                     if (!RequireValue(args, ref i, arg, out bcFlags, out error)) return false;
                     break;
+                case "--no-hair":
+                    noHair = true;
+                    break;
+                case "--hair-tint":
+                    if (!RequireValue(args, ref i, arg, out var tintText, out error)) return false;
+                    var tintParts = tintText.Split(',');
+                    if (tintParts.Length != 3 ||
+                        !int.TryParse(tintParts[0], out var tintRed) || tintRed < 0 || tintRed > 255 ||
+                        !int.TryParse(tintParts[1], out var tintGreen) || tintGreen < 0 || tintGreen > 255 ||
+                        !int.TryParse(tintParts[2], out var tintBlue) || tintBlue < 0 || tintBlue > 255)
+                    {
+                        error = "--hair-tint must be three integers 0 to 255 separated by commas, such as 92,60,38.";
+                        return false;
+                    }
+                    hairTint = (tintRed, tintGreen, tintBlue);
+                    break;
+                case "--hair-clip-at":
+                    if (!RequireValue(args, ref i, arg, out var clipText, out error)) return false;
+                    if (!int.TryParse(clipText, out hairClipAtRaw) || hairClipAtRaw < 1 || hairClipAtRaw > 255)
+                    {
+                        error = "--hair-clip-at must be an integer 1 to 255.";
+                        return false;
+                    }
+                    break;
+                case "--hair-source":
+                    if (!RequireValue(args, ref i, arg, out hairSource, out error)) return false;
+                    break;
                 default:
                     error = $"Unknown argument: {arg}";
                     return false;
@@ -274,7 +318,13 @@ sealed class Options
             InvertY = invertY,
             NoGpu = noGpu,
             GpuIndex = gpuIndex,
-            BcFlags = bcFlags
+            BcFlags = bcFlags,
+            NoHair = noHair,
+            HairTintRed = hairTint.Red,
+            HairTintGreen = hairTint.Green,
+            HairTintBlue = hairTint.Blue,
+            HairClipAtRaw = hairClipAtRaw,
+            HairSource = hairSource
         };
         return true;
     }
@@ -360,6 +410,10 @@ Options:
   --nogpu                   Pass -nogpu (force CPU BC6H/BC7 compression)
   --gpu <index>             Pass -gpu <index> (DirectCompute adapter)
   --bc <flags>              Pass -bc <flags> (u, d, q, x — see texconv docs)
+  --no-hair                 Do not make the coverage maps, such as textures/dolls/MarySue/V1/Hair.dds
+  --hair-tint <r,g,b>       8 bit sRGB tint of the coverage maps (default: 92,60,38)
+  --hair-clip-at <n>        Raw coverage 1 to 255 that becomes alpha 0.5, the alpha clip threshold (default: 32)
+  --hair-source <file>      Image whose alpha is the coverage, instead of the one named in CoverageMaps.Specs
   --help                    Show this help
 
 Colour texconv line (defaults):
@@ -370,6 +424,10 @@ Normal texconv line (defaults):
 
 Data texconv line (defaults, linear):
   texconv -nologo -y -f BC7_UNORM -m 0 -o <outDir> <file>_SRMF.tif
+
+Coverage maps (after the cook): the tinted colour maps of CoverageMaps.Specs are made from the alpha of
+a source image, with texconv -keepcoverage 0.5 so that alpha tested cards keep their coverage in the mips.
+See CoverageMaps.cs and the README.
 
 An existing .dds is skipped when it is newer than or equal to its source TIFF,
 unless --force is set. The process exits with code 1 if any conversion fails.");
@@ -908,6 +966,17 @@ static class Cooker
             args.Add("-inverty");
         }
 
+        AddEncoderArgs(args, options);
+
+        args.Add("-o");
+        args.Add(job.OutputDir);
+        args.Add(job.InputPath);
+        return args;
+    }
+
+    // The -nogpu, -gpu and -bc texconv arguments
+    public static void AddEncoderArgs(List<string> args, Options options)
+    {
         if (options.NoGpu)
             args.Add("-nogpu");
         else if (options.GpuIndex is int gpu)
@@ -921,14 +990,9 @@ static class Cooker
             args.Add("-bc");
             args.Add(options.BcFlags);
         }
-
-        args.Add("-o");
-        args.Add(job.OutputDir);
-        args.Add(job.InputPath);
-        return args;
     }
 
-    static (int ExitCode, string StdOut, string StdErr) Invoke(string texconv, List<string> args, string workingDir)
+    public static (int ExitCode, string StdOut, string StdErr) Invoke(string texconv, List<string> args, string workingDir)
     {
         var start = new ProcessStartInfo
         {
@@ -952,7 +1016,7 @@ static class Cooker
         return (process.ExitCode, stdout, stderr);
     }
 
-    static string FormatCommandLine(string texconv, List<string> args)
+    public static string FormatCommandLine(string texconv, List<string> args)
     {
         static string Q(string s) =>
             s.IndexOfAny([' ', '\t', '"']) >= 0 ? "\"" + s.Replace("\"", "\\\"") + "\"" : s;
@@ -960,7 +1024,7 @@ static class Cooker
         return Q(texconv) + " " + string.Join(' ', args.Select(Q));
     }
 
-    static string Indent(string label, string text)
+    public static string Indent(string label, string text)
     {
         var lines = text.Replace("\r\n", "\n").TrimEnd().Split('\n');
         return string.Join('\n', lines.Select((l, i) => i == 0 ? $"      {label}: {l}" : $"      {l}"));

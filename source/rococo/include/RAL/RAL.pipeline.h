@@ -88,6 +88,9 @@ namespace Rococo::RAL
 		virtual void UseAlphaBlend() = 0;
 		virtual void UseAlphaAdditiveBlend() = 0;
 		virtual void UseObjectRasterizer() = 0;
+
+		// Sets the rasterizer of objects with back face culling (false), as UseObjectRasterizer does, or without it (true), for two sided mesh sections. Unlike UseObjectRasterizer the depth stencil state is left as it is
+		virtual void UseTwoSidedObjectRasterizer(bool isTwoSided) = 0;
 		virtual void UseObjectDepthState() = 0;
 		virtual void UseParticleRasterizer() = 0;
 		virtual void UsePlasmaBlend() = 0;
