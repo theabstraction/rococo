@@ -645,6 +645,52 @@
 
 	(SetBreathingSettings (Rococo.ROID entityId)(const Rococo.Dolls.BreathConfig settings) -> )
 
+	/*  ---- Hand contacts: bracing on a wall, grabbing a ledge, holding a door handle, reaching for a prop. See IKReport.contactsActive, contactsReached, contactWeight and contactGap ---- */
+	/*  The defaults of a contact: a wall in front (normal 0 -1 0, up 0 0 1), weight 1, blendRate 6, maxReachFraction 0.95, palmOffset 0.02. Fill in the point, normal and up */
+	(GetDefaultHandContact (out Rococo.Dolls.HandContact contact) -> )
+
+	/*  Puts the palm of a two bone limb, such as "upperarm_r lowerarm_r hand_r", at the contact's point plus its normal (out of the surface, towards the doll) times palmOffset, turned to the surface as the kind says, easing in and out at blendRate. */
+	/*  The palm point is the limb's end offset (SetLimbEndOffset) or the hand bone. A point beyond maxReachFraction of the arm's length is reached for and not touched. A walking doll's arm is left to the contact and does not swing, until ClearHandContact. */
+	/*  SetLimbTarget and the like on the limb replace the contact. Kind None clears it. Throws if a bone is not found, a value is not finite or out of range (blendRate 0 to 1000, maxReachFraction 0.1 to 1, palmOffset 0 to 0.5), the normal is zero, or the up is zero or along the normal */
+	(SetHandContact (Rococo.ROID entityId)(Sys.Type.IString chainBones)(Rococo.Dolls.EHandContactKind kind)(const Rococo.Dolls.HandContact contact) -> )
+
+	/*  Eases the hand off its contact, back to the animation (or the walk's swing). Does nothing if the limb has no contact */
+	(ClearHandContact (Rococo.ROID entityId)(Sys.Type.IString chainBones) -> )
+
+	/*  True while the limb has a contact, easing in, held or easing out */
+	(HasHandContact (Rococo.ROID entityId)(Sys.Type.IString chainBones) -> (Bool hasContact))
+
+	/*  ---- Posture: crouching and sitting, with the pelvis lowered over the feet, knees forward, and the walk spine (SetWalkSpine) pitched forward. See IKReport.postureDrop, crouchBlend, seatBlend and posturePitch ---- */
+	/*  Eases to the posture at PostureConfig.blendRate. Crouching, a walk goes at crouchSpeedFraction of its speed and does not run; seated it stops. Throws if the posture is not Standing and there are no foot bones (SetFootBones) */
+	(SetPosture (Rococo.ROID entityId)(Rococo.Dolls.EPosture posture) -> )
+
+	(GetPosture (Rococo.ROID entityId) -> (Rococo.Dolls.EPosture posture))
+
+	/*  See PostureConfig. Setting throws if a value is out of range */
+	(GetPostureSettings (Rococo.ROID entityId)(out Rococo.Dolls.PostureConfig settings) -> )
+
+	(SetPostureSettings (Rococo.ROID entityId)(const Rococo.Dolls.PostureConfig settings) -> )
+
+	/*  ---- Two dolls: look-at and limb targets that follow another doll's bones or held props each frame, with no script polling. The dolls are solved in order, so a target doll is posed, IK included, before the doll that follows it. */
+	/*  Two dolls that follow each other (a cycle) use the other's pose of the last frame for one of them. A pairing ends by itself when its doll, bone or prop goes ---- */
+	/*  Looks at a bone of another doll, such as "head", with the weight, 0 to 1, each frame. Replaces the viewer's SetLookAt until ClearPairedTargets, SetLookAt or ClearLookAt. */
+	/*  Throws if a doll is not bound (BindSkinnedBody), they are the same doll, the bone is not found, the weight is not finite, or the viewer has no look-at bones (SetLookAtBones) */
+	(SetLookAtDoll (Rococo.ROID viewerId)(Rococo.ROID targetDollId)(Sys.Type.IString targetBoneName)(Float32 weight) -> )
+
+	/*  Reaches the end of a two bone limb for a point in the space of another doll's bone, such as its wrist for a hand-off or its shoulder for a tap, each frame, bending the limb's middle joint the way it bends as posed. Weight 0 to 1, eased. */
+	/*  Replaces the limb's own target until ClearPairedTargets or a SetLimbTarget of the limb. Throws if a doll is not bound, they are the same doll, a bone is not found, the chain is not a two bone chain, or a value is not finite */
+	(SetLimbTargetOnDollBone (Rococo.ROID entityId)(Sys.Type.IString limbChain)(Rococo.ROID otherDollId)(Sys.Type.IString otherBoneName)(const Sys.Maths.Vec3 localOffset)(Float32 weight) -> )
+
+	/*  As SetLimbTargetOnDollBone, for a point in the space of a prop the other doll holds (AttachToDollBone, AttachToDollHand), such as the blade of its sword for a parry, or the handle of what it hands over, placed from the other doll's solved bone this frame. */
+	/*  Throws as SetLimbTargetOnDollBone does, or if the prop is not held by the other doll */
+	(SetLimbTargetOnDollProp (Rococo.ROID entityId)(Sys.Type.IString limbChain)(Rococo.ROID otherDollId)(Rococo.ROID otherPropId)(const Sys.Maths.Vec3 localOffset)(Float32 weight) -> )
+
+	/*  Ends the paired look-at and limb targets of the doll, which ease back to the animation. Does nothing if it has none */
+	(ClearPairedTargets (Rococo.ROID entityId) -> )
+
+	/*  The paired look-at and limb targets the doll has, 0 once they have ended */
+	(GetPairedTargetCount (Rococo.ROID entityId) -> (Int32 count))
+
 	/*  ---- Props held by dolls (bone sockets). Each frame, after the animation and IK of the doll, the model matrix of a held prop's body is set to the doll's model matrix times the posed bone times the socket, so the prop stays in the hand. There are no bone names in C++ ---- */
 	/*  Holds the prop, an entity with a body component, at a socket fixed to a bone of the doll, such as "hand_l": the prop's origin is at the position, its +Z along axisZ and its +Y along axisY (made perpendicular to axisZ), all in the bone's own space, metres. */
 	/*  Attaching a held prop again moves it to the new socket. Throws if the doll was not bound with BindSkinnedBody, the bone is not found, the prop has no body or is the doll, or the axes are zero or parallel */
@@ -813,6 +859,19 @@
 	(method ProxyIDollHouse.SetBreathingBones (Rococo.ROID entityId)(Sys.Type.IString chestBones)(Sys.Type.IString shoulderBones) ->  : (Rococo.Dolls.Native.IDollHouseSetBreathingBones this.hObject entityId chestBones shoulderBones))
 	(method ProxyIDollHouse.GetBreathingSettings (Rococo.ROID entityId)(out Rococo.Dolls.BreathConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseGetBreathingSettings this.hObject entityId settings))
 	(method ProxyIDollHouse.SetBreathingSettings (Rococo.ROID entityId)(const Rococo.Dolls.BreathConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseSetBreathingSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.GetDefaultHandContact (out Rococo.Dolls.HandContact contact) ->  : (Rococo.Dolls.Native.IDollHouseGetDefaultHandContact this.hObject contact))
+	(method ProxyIDollHouse.SetHandContact (Rococo.ROID entityId)(Sys.Type.IString chainBones)(Rococo.Dolls.EHandContactKind kind)(const Rococo.Dolls.HandContact contact) ->  : (Rococo.Dolls.Native.IDollHouseSetHandContact this.hObject entityId chainBones kind contact))
+	(method ProxyIDollHouse.ClearHandContact (Rococo.ROID entityId)(Sys.Type.IString chainBones) ->  : (Rococo.Dolls.Native.IDollHouseClearHandContact this.hObject entityId chainBones))
+	(method ProxyIDollHouse.HasHandContact (Rococo.ROID entityId)(Sys.Type.IString chainBones) -> (Bool hasContact) : (Rococo.Dolls.Native.IDollHouseHasHandContact this.hObject entityId chainBones -> hasContact))
+	(method ProxyIDollHouse.SetPosture (Rococo.ROID entityId)(Rococo.Dolls.EPosture posture) ->  : (Rococo.Dolls.Native.IDollHouseSetPosture this.hObject entityId posture))
+	(method ProxyIDollHouse.GetPosture (Rococo.ROID entityId) -> (Rococo.Dolls.EPosture posture) : (Rococo.Dolls.Native.IDollHouseGetPosture this.hObject entityId -> posture))
+	(method ProxyIDollHouse.GetPostureSettings (Rococo.ROID entityId)(out Rococo.Dolls.PostureConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseGetPostureSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.SetPostureSettings (Rococo.ROID entityId)(const Rococo.Dolls.PostureConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseSetPostureSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.SetLookAtDoll (Rococo.ROID viewerId)(Rococo.ROID targetDollId)(Sys.Type.IString targetBoneName)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLookAtDoll this.hObject viewerId targetDollId targetBoneName weight))
+	(method ProxyIDollHouse.SetLimbTargetOnDollBone (Rococo.ROID entityId)(Sys.Type.IString limbChain)(Rococo.ROID otherDollId)(Sys.Type.IString otherBoneName)(const Sys.Maths.Vec3 localOffset)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLimbTargetOnDollBone this.hObject entityId limbChain otherDollId otherBoneName localOffset weight))
+	(method ProxyIDollHouse.SetLimbTargetOnDollProp (Rococo.ROID entityId)(Sys.Type.IString limbChain)(Rococo.ROID otherDollId)(Rococo.ROID otherPropId)(const Sys.Maths.Vec3 localOffset)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLimbTargetOnDollProp this.hObject entityId limbChain otherDollId otherPropId localOffset weight))
+	(method ProxyIDollHouse.ClearPairedTargets (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseClearPairedTargets this.hObject entityId))
+	(method ProxyIDollHouse.GetPairedTargetCount (Rococo.ROID entityId) -> (Int32 count) : (Rococo.Dolls.Native.IDollHouseGetPairedTargetCount this.hObject entityId -> count))
 	(method ProxyIDollHouse.AttachToDollBone (Rococo.ROID propId)(Rococo.ROID dollId)(Sys.Type.IString boneName)(const Sys.Maths.Vec3 position)(const Sys.Maths.Vec3 axisZ)(const Sys.Maths.Vec3 axisY) ->  : (Rococo.Dolls.Native.IDollHouseAttachToDollBone this.hObject propId dollId boneName position axisZ axisY))
 	(method ProxyIDollHouse.AttachToDollHand (Rococo.ROID propId)(Rococo.ROID dollId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 position)(const Sys.Maths.Vec3 axisZ)(const Sys.Maths.Vec3 axisY) ->  : (Rococo.Dolls.Native.IDollHouseAttachToDollHand this.hObject propId dollId chainBones position axisZ axisY))
 	(method ProxyIDollHouse.DetachFromDoll (Rococo.ROID propId) ->  : (Rococo.Dolls.Native.IDollHouseDetachFromDoll this.hObject propId))

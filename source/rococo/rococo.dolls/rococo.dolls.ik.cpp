@@ -523,6 +523,19 @@ namespace Rococo::Dolls::IK
 			Vec3 anchorFingers{ 0, 0, 1 };
 			Vec3 anchorPalm{ 0, 1, 0 };
 
+			// SetLimbTargetBending and hand contacts: the pole is taken each solve from the way the limb bends as posed
+			bool isBending = false;
+
+			// SetHandContact: the contact, the model space point the palm point should be on, before the reach limit, and whether the limit moved it
+			HandContactTarget contact;
+			Vec3 contactGoal{ 0, 0, 0 };
+			bool isContactClamped = false;
+
+			[[nodiscard]] bool HasContact() const
+			{
+				return contact.kind != EHandContactKind::None;
+			}
+
 			[[nodiscard]] bool IsAnchored() const
 			{
 				return targetAnchor || endAnchor;
@@ -663,6 +676,12 @@ namespace Rococo::Dolls::IK
 			bool hasFootHistory = false;
 
 			Limb limbs[MAX_LIMBS];
+
+			// The posture of SetPosture: the eased shares of the crouch and the seat, 0 to 1
+			EPosture posture = EPosture::Standing;
+			PostureSettings postureSettings;
+			float crouchBlend = 0;
+			float seatBlend = 0;
 
 			// The end offsets of SetLimbEndOffset belong to the chain, not to the slot of its target, so they outlive a slot that eases out and goes idle
 			struct EndOffset
@@ -1325,6 +1344,8 @@ namespace Rococo::Dolls::IK
 				}
 
 				Limb& slot = LimbSlot("IDollRig.SetLimbTarget", chainBones, chain);
+				ForgetContact(slot);
+				slot.isBending = false;
 				slot.targetAnchor = BoneIndex::Invalid();
 				slot.worldTarget = worldTarget;
 				slot.worldPole = worldPole;
@@ -1498,6 +1519,7 @@ namespace Rococo::Dolls::IK
 				}
 
 				Limb& slot = LimbSlot("IDollRig.SetLimbEndOrientation", chainBones, chain);
+				ForgetContact(slot);
 				slot.endAnchor = BoneIndex::Invalid();
 				slot.worldFingers = worldFingers;
 				slot.worldPalm = worldPalm;
@@ -1596,6 +1618,8 @@ namespace Rococo::Dolls::IK
 				}
 
 				Limb& slot = LimbSlot("IDollRig.SetLimbTargetOnBone", chainBones, chain);
+				ForgetContact(slot);
+				slot.isBending = false;
 				slot.targetAnchor = anchor;
 				slot.anchorTarget = anchorPoint;
 				slot.worldPole = worldPole;
@@ -1619,12 +1643,369 @@ namespace Rococo::Dolls::IK
 				}
 
 				Limb& slot = LimbSlot("IDollRig.SetLimbEndOrientationOnBone", chainBones, chain);
+				ForgetContact(slot);
 				slot.endAnchor = anchor;
 				slot.anchorFingers = anchorFingers;
 				slot.anchorPalm = anchorPalm;
 				slot.endGoalWeight = Clamp01(weight);
 			}
 
+			// A target or orientation set on a limb with a hand contact replaces the contact: its turn eases out, unless an orientation is being set, and the limb eases at HandSettings.limbBlendRate again
+			static void ForgetContact(Limb& slot)
+			{
+				if (slot.HasContact())
+				{
+					slot.contact.kind = EHandContactKind::None;
+					slot.endGoalWeight = 0;
+					slot.isBending = false;
+					slot.isContactClamped = false;
+				}
+			}
+
+			void SetLimbTargetBending(cstr chainBones, cr_vec3 worldTarget, float weight) override
+			{
+				BoneChain2 chain = ParseChain2("IDollRig.SetLimbTargetBending", chainBones);
+
+				if (!isfinite(worldTarget.x) || !isfinite(worldTarget.y) || !isfinite(worldTarget.z) || !isfinite(weight))
+				{
+					Throw(0, "IDollRig.SetLimbTargetBending: the target and weight have to be finite");
+				}
+
+				Limb& slot = LimbSlot("IDollRig.SetLimbTargetBending", chainBones, chain);
+				ForgetContact(slot);
+				slot.isBending = true;
+				slot.targetAnchor = BoneIndex::Invalid();
+				slot.worldTarget = worldTarget;
+				slot.goalWeight = Clamp01(weight);
+			}
+
+			[[nodiscard]] static bool IsFinite3(cr_vec3 v)
+			{
+				return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
+			}
+
+			void SetHandContact(cstr chainBones, const HandContactTarget& target) override
+			{
+				cstr fn = "IDollRig.SetHandContact";
+				BoneChain2 chain = ParseChain2(fn, chainBones);
+
+				if (target.kind == EHandContactKind::None)
+				{
+					ClearHandContact(chainBones);
+					return;
+				}
+
+				switch (target.kind)
+				{
+				case EHandContactKind::WallBrace:
+				case EHandContactKind::LedgeGrab:
+				case EHandContactKind::DoorHandle:
+				case EHandContactKind::PropReach:
+					break;
+				default:
+					Throw(0, "%s: unknown contact kind %d for '%s'", fn, (int)target.kind, chainBones);
+				}
+
+				if (!IsFinite3(target.worldPoint) || !IsFinite3(target.worldNormal) || !IsFinite3(target.worldUp) || !isfinite(target.weight))
+				{
+					Throw(0, "%s: the point (%g, %g, %g), normal (%g, %g, %g), up (%g, %g, %g) and weight (%g) of '%s' have to be finite", fn, target.worldPoint.x, target.worldPoint.y, target.worldPoint.z,
+						target.worldNormal.x, target.worldNormal.y, target.worldNormal.z, target.worldUp.x, target.worldUp.y, target.worldUp.z, target.weight, chainBones);
+				}
+
+				if (!isfinite(target.blendRate) || target.blendRate < 0 || target.blendRate > 1000.0f)
+				{
+					Throw(0, "%s: blendRate was %g. It has to be from 0 to 1000", fn, target.blendRate);
+				}
+
+				if (!isfinite(target.maxReachFraction) || target.maxReachFraction < 0.1f || target.maxReachFraction > 1.0f)
+				{
+					Throw(0, "%s: maxReachFraction was %g. It has to be from 0.1 to 1", fn, target.maxReachFraction);
+				}
+
+				if (!isfinite(target.palmOffset) || target.palmOffset < 0 || target.palmOffset > 0.5f)
+				{
+					Throw(0, "%s: palmOffset was %g. It has to be from 0 to 0.5 metres", fn, target.palmOffset);
+				}
+
+				Vec3 normal;
+				if (!TryUnit(target.worldNormal, OUT normal))
+				{
+					Throw(0, "%s: the normal of the contact of '%s' is zero", fn, chainBones);
+				}
+
+				Matrix4x4 frame;
+				if (!TryMakeFrame(normal, target.worldUp, OUT frame))
+				{
+					Throw(0, "%s: the up (%g, %g, %g) of the contact of '%s' is zero or parallel to its normal (%g, %g, %g)", fn, target.worldUp.x, target.worldUp.y, target.worldUp.z, chainBones, normal.x, normal.y, normal.z);
+				}
+
+				Limb& slot = LimbSlot(fn, chainBones, chain);
+				slot.targetAnchor = BoneIndex::Invalid();
+				slot.endAnchor = BoneIndex::Invalid();
+				slot.isBending = true;
+				slot.contact = target;
+				slot.contact.worldNormal = normal;
+				slot.goalWeight = Clamp01(target.weight);
+				slot.endGoalWeight = slot.goalWeight;
+
+				// Its goals now, so a solve before the next pose sees a sensible target. Solve puts them in place for the pose
+				slot.worldTarget = ContactPalmPoint(slot.contact);
+				ContactDirections(slot.contact, OUT slot.worldFingers, OUT slot.worldPalm);
+			}
+
+			void ClearHandContact(cstr chainBones) override
+			{
+				BoneChain2 chain = ParseChain2("IDollRig.ClearHandContact", chainBones);
+				for (auto& limb : limbs)
+				{
+					if (limb.isInUse && limb.chain == chain && limb.HasContact())
+					{
+						// The contact stays, so the hand eases off it at its own rate, from where it is
+						limb.goalWeight = 0;
+						limb.endGoalWeight = 0;
+					}
+				}
+			}
+
+			bool HasHandContact(cstr chainBones) const override
+			{
+				BoneChain2 chain = ParseChain2("IDollRig.HasHandContact", chainBones);
+				for (auto& limb : limbs)
+				{
+					if (limb.isInUse && limb.chain == chain && limb.HasContact())
+					{
+						return true;
+					}
+				}
+				return false;
+			}
+
+			// Where the palm point goes for a contact with a unit normal: off the surface by palmOffset, along the normal, or for a ledge along the up, as the palm lies on its top
+			[[nodiscard]] static Vec3 ContactPalmPoint(const HandContactTarget& c)
+			{
+				if (c.kind == EHandContactKind::LedgeGrab)
+				{
+					Vec3 up = c.worldUp - c.worldNormal * Dot(c.worldUp, c.worldNormal);
+					Vec3 unitUp;
+					if (TryUnit(up, OUT unitUp))
+					{
+						return c.worldPoint + unitUp * c.palmOffset;
+					}
+				}
+				return c.worldPoint + c.worldNormal * c.palmOffset;
+			}
+
+			// The world finger and palm directions of a contact, from its unit normal and its up, by kind. See EHandContactKind
+			static void ContactDirections(const HandContactTarget& c, OUT Vec3& fingers, OUT Vec3& palm)
+			{
+				Vec3 n = c.worldNormal;
+				Vec3 up = c.worldUp - n * Dot(c.worldUp, n);
+				Vec3 unitUp;
+				if (!TryUnit(up, OUT unitUp))
+				{
+					unitUp = AnyPerpendicular(n);
+				}
+
+				switch (c.kind)
+				{
+				case EHandContactKind::LedgeGrab:
+					palm = unitUp * -1.0f;
+					fingers = n * -1.0f;
+					break;
+				case EHandContactKind::DoorHandle:
+					{
+						palm = n * -1.0f;
+						Vec3 across = Cross(unitUp, n);
+						fingers = across.z > 1.0e-4f ? across * -1.0f : across; // down across a level handle
+					}
+					break;
+				default:
+					palm = n * -1.0f;
+					fingers = unitUp;
+					break;
+				}
+			}
+
+			// Puts the goals of the hand contacts in place for the pose as it is now: the palm point's target on the surface, cut back to maxReachFraction of the limb's length from its root, and the turn of the hand
+			void UpdateContactGoals(cr_m4x4 model, cr_m4x4 inverseModel)
+			{
+				for (auto& limb : limbs)
+				{
+					if (!limb.isInUse || !limb.HasContact())
+					{
+						continue;
+					}
+
+					const HandContactTarget& c = limb.contact;
+					Vec3 goal = TransformedPosition(inverseModel, ContactPalmPoint(c));
+					limb.contactGoal = goal;
+
+					Vec3 root = Position(limb.chain.root);
+					Vec3 mid = Position(limb.chain.mid);
+					float length = Length(mid - root) + Length(Position(limb.chain.end) - mid) + Length(limb.endOffset);
+					float maxReach = length * c.maxReachFraction;
+					Vec3 fromRoot = goal - root;
+					float distance = Length(fromRoot);
+					limb.isContactClamped = distance > maxReach && distance > 1.0e-6f;
+					Vec3 reached = limb.isContactClamped ? root + fromRoot * (maxReach / distance) : goal;
+
+					limb.worldTarget = TransformedPosition(model, reached);
+					ContactDirections(c, OUT limb.worldFingers, OUT limb.worldPalm);
+				}
+			}
+
+			// How the hand contacts went, after the limbs are solved
+			void ReportContacts()
+			{
+				for (auto& limb : limbs)
+				{
+					if (!limb.isInUse || !limb.HasContact())
+					{
+						continue;
+					}
+
+					report.contactsActive++;
+					report.contactWeight = limb.weight > report.contactWeight ? limb.weight : report.contactWeight;
+					float gap = Length(EndEffector(limb, RotationPart(world[limb.chain.end.value])) - limb.contactGoal);
+					report.contactGap = gap > report.contactGap ? gap : report.contactGap;
+					if (gap < 1.0e-3f && limb.weight >= 0.999f && limb.goalWeight > 0)
+					{
+						report.contactsReached++;
+					}
+				}
+			}
+
+			// A pole for a limb that bends as posed: in front of its middle joint, on the side it bends to now, or, straight, the side it bent to at the bind pose, turned with its root bone, or else forward
+			[[nodiscard]] Vec3 BendingPole(const BoneChain2& chain) const
+			{
+				Vec3 a = Position(chain.root), b = Position(chain.mid), c = Position(chain.end);
+				Vec3 along;
+				if (TryUnit(c - a, OUT along))
+				{
+					Vec3 bend;
+					Vec3 perpendicular = (b - a) - along * Dot(b - a, along);
+					if (Length(perpendicular) > 0.01f && TryUnit(perpendicular, OUT bend))
+					{
+						return b + bend * 0.5f;
+					}
+
+					Vec3 ba = bindWorld[chain.root.value].GetPosition(), bb = bindWorld[chain.mid.value].GetPosition(), bc = bindWorld[chain.end.value].GetPosition();
+					Vec3 bindAlong;
+					if (TryUnit(bc - ba, OUT bindAlong))
+					{
+						Vec3 bindPerpendicular = (bb - ba) - bindAlong * Dot(bb - ba, bindAlong);
+						if (Length(bindPerpendicular) > 0.005f)
+						{
+							// From the bind pose into the root bone's space, and out by where the root is now
+							Vec3 local = TransformedDirection(TransposeMatrix(RotationPart(bindWorld[chain.root.value])), bindPerpendicular);
+							Vec3 now = TransformedDirection(world[chain.root.value], local);
+							Vec3 sideNow = now - along * Dot(now, along);
+							if (TryUnit(sideNow, OUT bend))
+							{
+								return b + bend * 0.5f;
+							}
+						}
+					}
+				}
+				return b + modelForward * 0.5f;
+			}
+
+			// ---- Posture ----
+
+			void SetPosture(EPosture value) override
+			{
+				switch (value)
+				{
+				case EPosture::Standing:
+				case EPosture::Crouching:
+				case EPosture::Seated:
+					break;
+				default:
+					Throw(0, "IDollRig.SetPosture: unknown posture %d", (int)value);
+				}
+
+				if (value != EPosture::Standing && (!pelvis || !legs[0].IsValid() || !legs[1].IsValid()))
+				{
+					Throw(0, "IDollRig.SetPosture: the rig has no foot bones. Call SetFootBones first, as the posture lowers the pelvis and bends the legs");
+				}
+
+				posture = value;
+			}
+
+			EPosture GetPosture() const override
+			{
+				return posture;
+			}
+
+			void SetPostureSettings(const PostureSettings& s) override
+			{
+				auto check = [](cstr name, float value, float lo, float hi)
+					{
+						if (!isfinite(value) || value < lo || value > hi)
+						{
+							Throw(0, "IDollRig.SetPostureSettings: %s was %g. It has to be from %g to %g", name, value, lo, hi);
+						}
+					};
+				check("crouchDropMetres", s.crouchDropMetres, 0, 1.5f);
+				check("seatDropMetres", s.seatDropMetres, 0, 1.5f);
+				check("blendRate", s.blendRate, 0, 1000.0f);
+				check("crouchSpeedFraction", s.crouchSpeedFraction, 0.05f, 1.0f);
+				check("crouchSpinePitch", s.crouchSpinePitch.degrees, -60.0f, 60.0f);
+				check("seatSpinePitch", s.seatSpinePitch.degrees, -60.0f, 60.0f);
+				postureSettings = s;
+			}
+
+			const PostureSettings& GetPostureSettings() const override
+			{
+				return postureSettings;
+			}
+
+			float PostureSpeedFraction() const override
+			{
+				float crouched = Lerp(1.0f, postureSettings.crouchSpeedFraction, crouchBlend);
+				return crouched * (1.0f - seatBlend);
+			}
+
+			[[nodiscard]] bool HasPosture() const
+			{
+				return posture != EPosture::Standing || crouchBlend > 0 || seatBlend > 0;
+			}
+
+			// Lowers the pelvis by the eased drop of the posture and solves the legs back to where their ankles were, each foot keeping its turn, with the knees bent forward over the feet
+			void SolvePosture()
+			{
+				const PostureSettings& ps = postureSettings;
+				float drop = crouchBlend * ps.crouchDropMetres + seatBlend * ps.seatDropMetres;
+				report.crouchBlend = crouchBlend;
+				report.seatBlend = seatBlend;
+				if (!pelvis || !legs[0].IsValid() || !legs[1].IsValid() || !(drop > 0))
+				{
+					return;
+				}
+
+				Vec3 ankles[2];
+				Matrix4x4 footRotation[2];
+				for (int k = 0; k < 2; k++)
+				{
+					ankles[k] = Position(legs[k].end);
+					footRotation[k] = RotationPart(world[legs[k].end.value]);
+				}
+
+				TranslateBone(pelvis, MODEL_UP * -drop);
+
+				for (int k = 0; k < 2; k++)
+				{
+					const BoneChain2& leg = legs[k];
+					Vec3 pole = Position(leg.mid) + modelForward * 0.5f;
+					bool inReach = SolveChain(leg, ankles[k], pole);
+					if (!inReach) report.limbsOutOfReach++;
+
+					Matrix4x4 now = RotationPart(world[leg.end.value]);
+					RotateBone(leg.end, footRotation[k] * TransposeMatrix(now));
+				}
+
+				report.postureDrop = drop;
+			}
 			Matrix4x4 LimbEndFrame(cstr chainBones) const override
 			{
 				BoneChain2 chain = ParseChain2("IDollRig.LimbEndFrame", chainBones);
@@ -2056,6 +2437,7 @@ namespace Rococo::Dolls::IK
 					if (ls.isInUse) return true;
 				}
 				if (IsBreathing()) return true;
+				if (HasPosture()) return true;
 				return false;
 			}
 
@@ -2473,6 +2855,12 @@ namespace Rococo::Dolls::IK
 				return Position(limb.chain.end) + TransformedDirection(endRotation, limb.endOffset);
 			}
 
+			// The share of the way to its goal a limb goes for an eased weight: the weight, or its smoothstep for a hand contact
+			[[nodiscard]] static float BlendOf(const Limb& limb, float weight)
+			{
+				return limb.HasContact() ? weight * weight * (3.0f - 2.0f * weight) : weight;
+			}
+
 			// Puts the end effector of the limb (the end bone's origin plus its offset) on the target, then turns the end to its orientation, if it has one.
 			// With no offset this is a single two bone solve. With an offset the wrist target is the target less the offset turned by the rotation the end will have, which the solve changes, so:
 			// without an end orientation the end rides the forearm, and up to eight passes converge on it, stopping within a tenth of a millimetre; with one, the wrist is placed again for the solved orientation, which is then put back, so the point lands on the target and the hand keeps its turn
@@ -2480,11 +2868,11 @@ namespace Rococo::Dolls::IK
 			{
 				BoneIndex end = limb.chain.end;
 				Vec3 target = TransformedPosition(inverseModel, limb.worldTarget);
-				Vec3 pole = TransformedPosition(inverseModel, limb.worldPole);
+				Vec3 pole = limb.isBending ? BendingPole(limb.chain) : TransformedPosition(inverseModel, limb.worldPole);
 				bool hasOffset = Length(limb.endOffset) > 1.0e-6f;
 
-				// The weight blends the effector from where the animation put it to the target
-				Vec3 blendedTarget = Lerp(EndEffector(limb, RotationPart(world[end.value])), target, limb.weight);
+				// The weight blends the effector from where the animation put it to the target. A hand contact blends on a smoothstep of it, so the hand sets off and arrives gently
+				Vec3 blendedTarget = Lerp(EndEffector(limb, RotationPart(world[end.value])), target, BlendOf(limb, limb.weight));
 
 				bool inReach = true;
 				int32 passes = (hasOffset && limb.endWeight <= 0) ? 8 : 1;
@@ -2524,7 +2912,7 @@ namespace Rococo::Dolls::IK
 				}
 
 				const HandSettings& hs = handSettings;
-				float w = limb.endWeight;
+				float w = BlendOf(limb, limb.endWeight);
 				BoneIndex mid = limb.chain.mid, end = limb.chain.end;
 				bool isClamped = false;
 
@@ -2663,14 +3051,20 @@ namespace Rococo::Dolls::IK
 				if (fabsf(leanPitch) < 1.0e-6f && leanGoalPitch == 0) leanPitch = 0;
 				if (fabsf(leanRoll) < 1.0e-6f && leanGoalRoll == 0) leanRoll = 0;
 
-				if (leanSpine.empty() || (leanPitch == 0 && leanRoll == 0))
+				// The posture pitches the torso too, on top of the lean
+				const PostureSettings& ps = postureSettings;
+				float posturePitch = Radians(Degrees{ crouchBlend * ps.crouchSpinePitch.degrees + seatBlend * ps.seatSpinePitch.degrees });
+
+				if (leanSpine.empty() || (leanPitch == 0 && leanRoll == 0 && posturePitch == 0))
 				{
 					return;
 				}
 
+				report.posturePitch = Degrees(Radians{ posturePitch });
+
 				Vec3 left = Cross(MODEL_UP, modelForward);
 				float n = (float)leanSpine.size();
-				Matrix4x4 step = RotationAboutAxis(left, leanPitch / n) * RotationAboutAxis(modelForward, -leanRoll / n);
+				Matrix4x4 step = RotationAboutAxis(left, (leanPitch + posturePitch) / n) * RotationAboutAxis(modelForward, -leanRoll / n);
 				for (BoneIndex b : leanSpine)
 				{
 					RotateBone(b, step);
@@ -2989,8 +3383,9 @@ namespace Rococo::Dolls::IK
 				{
 					if (limb.isInUse)
 					{
-						limb.weight = EaseTowards(limb.weight, limb.goalWeight, handSettings.limbBlendRate, dt);
-						limb.endWeight = EaseTowards(limb.endWeight, limb.endGoalWeight, handSettings.limbBlendRate, dt);
+						float rate = limb.HasContact() ? limb.contact.blendRate : handSettings.limbBlendRate;
+						limb.weight = EaseTowards(limb.weight, limb.goalWeight, rate, dt);
+						limb.endWeight = EaseTowards(limb.endWeight, limb.endGoalWeight, rate, dt);
 						if (limb.IsIdle())
 						{
 							limb.isInUse = false;
@@ -3011,6 +3406,9 @@ namespace Rococo::Dolls::IK
 				}
 
 				AdvanceSprings(dt);
+
+				crouchBlend = EaseTowards(crouchBlend, posture == EPosture::Crouching ? 1.0f : 0.0f, postureSettings.blendRate, dt);
+				seatBlend = EaseTowards(seatBlend, posture == EPosture::Seated ? 1.0f : 0.0f, postureSettings.blendRate, dt);
 
 				report = RigReport{};
 				report.lookDirection = modelForward;
@@ -3039,13 +3437,17 @@ namespace Rococo::Dolls::IK
 
 				// Feet first, as the pelvis carries the rest of the body. Then the spine and clavicles follow through for far reaching limbs, bringing the shoulders nearer their targets,
 				// then the limbs, each placed and then its end turned, then the fingers, which curl in the space of the hand that carries them, then the head, which looks from where the body ended up
+				// The posture lowers the pelvis after the feet are planted, keeping them where they are, and pitches the torso with the lean. Hand contacts take their goals from the body as it then is
 				SolveFeet(model, inverseModel, dt, surroundings.floor);
+				SolvePosture();
 				SolveLean(dt);
 				SolveSpineSpring();
 				SolveBreathing(dt);
 				UpdateAnchoredGoals(model); // so the follow-through of an anchored limb reaches for where its anchor is before the limbs are solved
+				UpdateContactGoals(model, inverseModel);
 				SolveReach(inverseModel, dt);
 				SolveLimbs(model, inverseModel);
+				ReportContacts();
 				SolveLimbSprings(inverseModel);
 				SolveGrips();
 				SolveLookAt(inverseModel, dt);

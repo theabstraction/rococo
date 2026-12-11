@@ -51,6 +51,8 @@
 (Primitive (Name EAnimationSlot)     (SexyType Rococo.Dolls.EAnimationSlot)           (CppType Rococo.MPlat.EAnimationSlotInterop))
 (Primitive (Name EWalkFoot)          (SexyType Rococo.Dolls.EWalkFoot)                (CppType Rococo.MPlat.EWalkFootInterop))
 (Primitive (Name EWalkState)         (SexyType Rococo.Dolls.EWalkState)               (CppType Rococo.MPlat.EWalkStateInterop))
+(Primitive (Name EHandContactKind)   (SexyType Rococo.Dolls.EHandContactKind)         (CppType Rococo.MPlat.EHandContactKindInterop))
+(Primitive (Name EPosture)           (SexyType Rococo.Dolls.EPosture)                 (CppType Rococo.MPlat.EPostureInterop))
 
 // (Struct (Name <name>) (SexyType <sexy-name>) (CppType <cpp-name>))  maps <name> found in the sxh file to the <sexy-name> in the generated sxy file, and <cpp-name> in the c++ files
 // Arguments that are struct are passed by reference in the script system. They may not be used as output arguments. It is assumed that the structures are defined elsewhere.
@@ -157,6 +159,35 @@
 	(Degrees breathPitch)
 	(Float32 breathLift)
 	(Float32 breathPhase)
+	(Int32 contactsActive)
+	(Int32 contactsReached)
+	(Float32 contactWeight)
+	(Float32 contactGap)
+	(Float32 postureDrop)
+	(Float32 crouchBlend)
+	(Float32 seatBlend)
+	(Degrees posturePitch)
+)))
+
+// A contact of a hand with the world, see IDollHouse.SetHandContact and HandContactTarget in rococo.dolls.ik.h, whose fields these are (its kind is a separate argument). World space. GetDefaultHandContact gives the defaults
+(DefStruct (Name HandContact)        (SexyType Rococo.Dolls.HandContact)              (CppType Rococo.Dolls.HandContact) (' Fields (
+	(Vec3 worldPoint)
+	(Vec3 worldNormal)
+	(Vec3 worldUp)
+	(Float32 weight)
+	(Float32 blendRate)
+	(Float32 maxReachFraction)
+	(Float32 palmOffset)
+)))
+
+// Crouching and sitting, see IDollHouse.GetPostureSettings and SetPostureSettings, and PostureSettings in rococo.dolls.ik.h, whose fields and defaults these are
+(DefStruct (Name PostureConfig)      (SexyType Rococo.Dolls.PostureConfig)            (CppType Rococo.Dolls.PostureConfig) (' Fields (
+	(Float32 crouchDropMetres)
+	(Float32 seatDropMetres)
+	(Float32 blendRate)
+	(Float32 crouchSpeedFraction)
+	(Degrees crouchSpinePitch)
+	(Degrees seatSpinePitch)
 )))
 
 // The damped springs of secondary motion, see IDollHouse.GetSpringSettings and SetSpringSettings, and SpringSettings in rococo.dolls.ik.h, whose fields and defaults these are

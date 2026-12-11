@@ -332,6 +332,31 @@
 	)
 )
 
+// What a hand does at a contact, see IDollHouse.SetHandContact and EHandContactKind in rococo.dolls.ik.h. WallBrace: palm flat on the surface, fingers up it. LedgeGrab: palm down on the top, fingers over the edge.
+// DoorHandle: palm towards the handle, knuckles along its axis (the contact's up). PropReach: palm towards the point, fingers up. None clears the contact
+(enum2 Int32
+	(as.sxy Rococo.Dolls.EHandContactKind "mplat")
+	(as.cpp Rococo.MPlat.EHandContactKindInterop)
+	(
+		(None 0)
+		(WallBrace 1)
+		(LedgeGrab 2)
+		(DoorHandle 3)
+		(PropReach 4)
+	)
+)
+
+// The posture of a doll, see IDollHouse.SetPosture and EPosture in rococo.dolls.ik.h
+(enum2 Int32
+	(as.sxy Rococo.Dolls.EPosture "mplat")
+	(as.cpp Rococo.MPlat.EPostureInterop)
+	(
+		(Standing 0)
+		(Crouching 1)
+		(Seated 2)
+	)
+)
+
 (interface
 	(as.sxy Rococo.Dolls.IDollHouse "mplat")
 	(as.cpp Rococo.Dolls.IDollHouse)
@@ -509,6 +534,42 @@
 		// The breathing, see BreathConfig. Setting throws if a value is out of range
 		(GetBreathingSettings (ROID entityId)(out BreathConfig settings))
 		(SetBreathingSettings (ROID entityId)(const BreathConfig settings))
+
+		// ---- Hand contacts: bracing on a wall, grabbing a ledge, holding a door handle, reaching for a prop. See IKReport.contactsActive, contactsReached, contactWeight and contactGap ----
+		// The defaults of a contact: a wall in front (normal 0 -1 0, up 0 0 1), weight 1, blendRate 6, maxReachFraction 0.95, palmOffset 0.02. Fill in the point, normal and up
+		(GetDefaultHandContact (out HandContact contact))
+		// Puts the palm of a two bone limb, such as "upperarm_r lowerarm_r hand_r", at the contact's point plus its normal (out of the surface, towards the doll) times palmOffset, turned to the surface as the kind says, easing in and out at blendRate.
+		// The palm point is the limb's end offset (SetLimbEndOffset) or the hand bone. A point beyond maxReachFraction of the arm's length is reached for and not touched. A walking doll's arm is left to the contact and does not swing, until ClearHandContact.
+		// SetLimbTarget and the like on the limb replace the contact. Kind None clears it. Throws if a bone is not found, a value is not finite or out of range (blendRate 0 to 1000, maxReachFraction 0.1 to 1, palmOffset 0 to 0.5), the normal is zero, or the up is zero or along the normal
+		(SetHandContact (ROID entityId)(IString chainBones)(EHandContactKind kind)(const HandContact contact))
+		// Eases the hand off its contact, back to the animation (or the walk's swing). Does nothing if the limb has no contact
+		(ClearHandContact (ROID entityId)(IString chainBones))
+		// True while the limb has a contact, easing in, held or easing out
+		(HasHandContact (ROID entityId)(IString chainBones) -> (Bool hasContact))
+
+		// ---- Posture: crouching and sitting, with the pelvis lowered over the feet, knees forward, and the walk spine (SetWalkSpine) pitched forward. See IKReport.postureDrop, crouchBlend, seatBlend and posturePitch ----
+		// Eases to the posture at PostureConfig.blendRate. Crouching, a walk goes at crouchSpeedFraction of its speed and does not run; seated it stops. Throws if the posture is not Standing and there are no foot bones (SetFootBones)
+		(SetPosture (ROID entityId)(EPosture posture))
+		(GetPosture (ROID entityId) -> (EPosture posture))
+		// See PostureConfig. Setting throws if a value is out of range
+		(GetPostureSettings (ROID entityId)(out PostureConfig settings))
+		(SetPostureSettings (ROID entityId)(const PostureConfig settings))
+
+		// ---- Two dolls: look-at and limb targets that follow another doll's bones or held props each frame, with no script polling. The dolls are solved in order, so a target doll is posed, IK included, before the doll that follows it.
+		// Two dolls that follow each other (a cycle) use the other's pose of the last frame for one of them. A pairing ends by itself when its doll, bone or prop goes ----
+		// Looks at a bone of another doll, such as "head", with the weight, 0 to 1, each frame. Replaces the viewer's SetLookAt until ClearPairedTargets, SetLookAt or ClearLookAt.
+		// Throws if a doll is not bound (BindSkinnedBody), they are the same doll, the bone is not found, the weight is not finite, or the viewer has no look-at bones (SetLookAtBones)
+		(SetLookAtDoll (ROID viewerId)(ROID targetDollId)(IString targetBoneName)(Float32 weight))
+		// Reaches the end of a two bone limb for a point in the space of another doll's bone, such as its wrist for a hand-off or its shoulder for a tap, each frame, bending the limb's middle joint the way it bends as posed. Weight 0 to 1, eased.
+		// Replaces the limb's own target until ClearPairedTargets or a SetLimbTarget of the limb. Throws if a doll is not bound, they are the same doll, a bone is not found, the chain is not a two bone chain, or a value is not finite
+		(SetLimbTargetOnDollBone (ROID entityId)(IString limbChain)(ROID otherDollId)(IString otherBoneName)(const Vec3 localOffset)(Float32 weight))
+		// As SetLimbTargetOnDollBone, for a point in the space of a prop the other doll holds (AttachToDollBone, AttachToDollHand), such as the blade of its sword for a parry, or the handle of what it hands over, placed from the other doll's solved bone this frame.
+		// Throws as SetLimbTargetOnDollBone does, or if the prop is not held by the other doll
+		(SetLimbTargetOnDollProp (ROID entityId)(IString limbChain)(ROID otherDollId)(ROID otherPropId)(const Vec3 localOffset)(Float32 weight))
+		// Ends the paired look-at and limb targets of the doll, which ease back to the animation. Does nothing if it has none
+		(ClearPairedTargets (ROID entityId))
+		// The paired look-at and limb targets the doll has, 0 once they have ended
+		(GetPairedTargetCount (ROID entityId) -> (Int32 count))
 
 		// ---- Props held by dolls (bone sockets). Each frame, after the animation and IK of the doll, the model matrix of a held prop's body is set to the doll's model matrix times the posed bone times the socket, so the prop stays in the hand. There are no bone names in C++ ----
 		// Holds the prop, an entity with a body component, at a socket fixed to a bone of the doll, such as "hand_l": the prop's origin is at the position, its +Z along axisZ and its +Y along axisY (made perpendicular to axisZ), all in the bone's own space, metres.

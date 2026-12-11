@@ -1,0 +1,69 @@
+// headless-frames: 4
+// headless-expect: exit nonzero
+// headless-expect: output "the normal of the contact"
+// Hand contacts, an error: a contact needs a surface normal to set the palm against, and a zero normal has none, so IDollHouse.SetHandContact says so rather than turning the hand anywhere.
+// The doll is that of T3D.Config.Dolls (MarySue today). The script sets a contact with a zero normal on her left arm, so mhost reports the error and exits with a non-zero code. See doll.contacts.sxy for contacts at work
+
+(' #import (mhost "MHost"))
+
+(' #include
+	"!scripts/mhost/headless/headless.common.sxy"
+	"!scripts/mhost/t3d/t3d_config.sxy"
+	"!scripts/mhost/t3d/objects/t3d.objects.assorted.sxy"
+)
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using Sys.Maths)
+(using Sys.Type)
+
+(using MPlat)
+(using MHost)
+(using MHost.OS)
+
+(using Rococo)
+(using Rococo.Components.Body)
+(using Rococo.Graphics)
+(using Rococo.Entities)
+(using Rococo.ECS)
+
+(using T3D)
+(using T3D.Objects)
+(using Headless)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(IdCubeTexture cubeId = SetupMaterials)
+	(IECS ecs (GetECS))
+	(ecs.DeprecateAll)
+
+	(ISceneBuilder scene (SceneBuilder))
+	(scene.Clear)
+
+	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
+	(IString dollPath = T3D.Config.Dolls.DollPath)
+	(Rococo.IdDollModel dollId = (dolls.LoadDoll dollPath))
+
+	(Matrix4x4 model =
+		( 1  0 0 0)
+		( 0  1 0 0)
+		( 0  0 1 0)
+		( 0  0 0 1)
+	)
+
+	(ROID bodyId = ecs.NewROID)
+	(AddDollSubModel scene dolls dollId "Body" model bodyId)
+
+	// Native errors are not caught by a script try/catch: the exception ends the script
+	(Rococo.Dolls.HandContact contact)
+	(dolls.GetDefaultHandContact contact)
+	(contact.worldNormal.x = 0)
+	(contact.worldNormal.y = 0)
+	(contact.worldNormal.z = 0)
+	(Rococo.Dolls.EHandContactKind kind)
+	(kind = .WallBrace)
+	(IString arm = T3D.Config.Dolls.LeftArmBones)
+	(dolls.SetHandContact bodyId arm kind contact)
+	(Sys.Print "Contacts error test: SetHandContact did not throw")
+)

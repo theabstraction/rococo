@@ -197,6 +197,49 @@ namespace Rococo::Dolls::IK
 		float blendRate = 8.0f;              // How fast the follow-through eases towards its demand, per second, so a target crossing startFraction or jumping does not snap the torso. 0 is instant
 	};
 
+	// What a hand does at a contact (IDollRig::SetHandContact). The kind sets how the end of the limb turns to the surface, from the surface's normal, which points out of it towards the doll, and its up.
+	// The end bone's own fingers and palm come from the bind pose, as for SetLimbEndOrientation, so any skeleton can brace, grab and hold
+	enum class EHandContactKind : int32
+	{
+		None = 0,       // No contact: SetHandContact with None clears the contact, as ClearHandContact does
+		WallBrace = 1,  // The palm flat on the surface, facing into it (-worldNormal), the fingers along worldUp, as when leaning on a wall
+		LedgeGrab = 2,  // The palm down on the top of a ledge (facing -worldUp), the fingers over its edge, away from the doll (-worldNormal), where worldNormal is the outward normal of the ledge's face
+		DoorHandle = 3, // The palm towards the handle (facing -worldNormal) with the knuckles along the handle's axis, worldUp, and the fingers pointing down across it (or across it either way for an upright handle), so a grip wraps them round it
+		PropReach = 4   // The palm towards the point (facing -worldNormal), the fingers along worldUp, as when touching or picking up a prop
+	};
+
+	// A contact of a hand with the world (IDollRig::SetHandContact). Positions and directions are in world space
+	struct HandContactTarget
+	{
+		Vec3 worldPoint{ 0, 0, 0 };     // The point on the surface the palm goes to
+		Vec3 worldNormal{ 0, -1, 0 };   // The surface normal at the point, pointing out of the surface, towards the doll. Normalized
+		Vec3 worldUp{ 0, 0, 1 };        // Up along the surface, or the axis of a handle. Made perpendicular to the normal; it may not be parallel to it
+		EHandContactKind kind = EHandContactKind::WallBrace;
+		float weight = 1.0f;            // 0 to 1, clamped. The contact eases to it at blendRate
+		float blendRate = 6.0f;         // How fast the contact eases in and out, per second, for the hand's position and its turn. 0 is instant
+		float maxReachFraction = 0.95f; // The furthest the hand goes from the limb's root, as a fraction of its length (upper and lower bones plus the end offset). A point further away is reached for along the line to it, and not touched. 0.1 to 1
+		float palmOffset = 0.02f;       // How far off the surface the palm point (the end offset of the limb, SetLimbEndOffset, or the end bone's origin) stays, along the normal (along the up for LedgeGrab, as the palm is on the top), metres,
+		                                // such as half the thickness of the hand. 0 to 0.5
+	};
+
+	// The posture of the body (IDollRig::SetPosture): the pelvis drops, the knees bend forward over the feet and the spine pitches forward, on top of the animation, foot planting and walking
+	enum class EPosture : int32
+	{
+		Standing = 0,  // As animated
+		Crouching = 1, // The pelvis drops crouchDropMetres and the torso pitches crouchSpinePitch. A walking doll walks at crouchSpeedFraction of its speed, and does not run
+		Seated = 2     // The pelvis drops seatDropMetres to a seat, the feet kept where they were, and the torso pitches seatSpinePitch. A walking doll stops
+	};
+
+	struct PostureSettings
+	{
+		float crouchDropMetres = 0.3f;   // How far the pelvis drops in a crouch, 0 to 1.5 metres
+		float seatDropMetres = 0.45f;    // How far the pelvis drops to sit, 0 to 1.5 metres
+		float blendRate = 4.0f;          // How fast the posture eases from one to another, per second. 0 is instant
+		float crouchSpeedFraction = 0.5f; // The fraction of the walking speed a crouching doll walks at, 0.05 to 1
+		Degrees crouchSpinePitch{ 15.0f }; // The forward pitch of the lean spine (SetLeanSpine) in a crouch, -60 to 60 degrees
+		Degrees seatSpinePitch{ 5.0f };    // ...and when seated
+	};
+
 	// What the rig did in its last solve, for self checks and debugging. Positions and directions are in doll model space
 	struct RigReport
 	{
@@ -231,6 +274,14 @@ namespace Rococo::Dolls::IK
 		Degrees breathPitch;     // The chest pitch of breathing, back positive, and the shoulder lift, metres
 		float breathLift;
 		float breathPhase;       // The phase of the breath, 0 to 1, 0 at the bottom of the breath
+		int32 contactsActive;    // The hand contacts (SetHandContact) with a weight, easing in, held or easing out
+		int32 contactsReached;   // Those whose palm point is on its contact, within a millimetre, at full weight
+		float contactWeight;     // The largest eased weight of a hand contact
+		float contactGap;        // The largest distance of an active contact's palm point from where it should be, metres: 0 once reached, more while easing or when the contact is out of reach
+		float postureDrop;       // How far the posture lowered the pelvis, metres (SetPosture). Not part of pelvisOffset
+		float crouchBlend;       // The eased share of the crouch and of the seat, 0 to 1
+		float seatBlend;
+		Degrees posturePitch;    // The forward pitch of the lean spine for the posture
 	};
 
 	// The IK of one skinned body. It refers to the bones by index, so it is only used with poses of the skeleton it was made for.
@@ -351,6 +402,41 @@ namespace Rococo::Dolls::IK
 		// Turns the end of a two bone chain, as SetLimbEndOrientation does, to finger and palm directions fixed in the anchor bone's own space, which go into the world each solve from where the anchor ended up.
 		// SetLimbEndOrientation on the chain replaces the anchored orientation with a world one. Throws as SetLimbTargetOnBone does, or if the directions are zero or parallel
 		virtual void SetLimbEndOrientationOnBone(cstr chainBones, cstr anchorBone, cr_vec3 anchorFingers, cr_vec3 anchorPalm, float weight) = 0;
+
+		// As SetLimbTarget, with no pole: each solve the middle joint bends towards the side the limb bends to as posed (as animated, after the feet, lean and posture), or, for a straight limb, the side it bent to at the bind pose, or forward.
+		// For targets that move with something else, such as another doll's hand (IDollHouse.SetLimbTargetOnDollBone), where no fixed pole would do. Throws as SetLimbTarget does
+		virtual void SetLimbTargetBending(cstr chainBones, cr_vec3 worldTarget, float weight) = 0;
+
+		// ---- Hand contacts: bracing on a wall, grabbing a ledge, holding a handle, reaching for a prop ----
+
+		// Puts the palm of a two bone limb, such as "upperarm_r lowerarm_r hand_r", on a surface: the palm point (the end offset of SetLimbEndOffset, or the end bone's origin) goes to target.worldPoint + target.worldNormal * palmOffset (the up for a ledge),
+		// and the end turns to the surface as target.kind says (EHandContactKind), within HandSettings.maxWristSwing and maxForearmTwist. The elbow bends the way the arm bends as posed (SetLimbTargetBending).
+		// Position and turn ease in and out together at target.blendRate. A point beyond maxReachFraction of the limb's length is reached for along the line to it, so the hand stops short, never in the surface. The limb's reach
+		// follow-through (SetLimbReachBones) turns the clavicle and spine towards it as for any target. The contact shares the limb's slot: SetLimbTarget, SetLimbTargetOnBone, SetLimbEndOrientation and its OnBone form replace it,
+		// and setting the contact replaces them. Setting it again moves it, keeping the weight it has. Kind None clears it. Up to 4 limbs. See RigReport.contactsActive, contactsReached, contactWeight and contactGap.
+		// Throws if a bone is not found, the chain is not parent to child, a value is not finite or out of range (blendRate 0 to 1000, maxReachFraction 0.1 to 1, palmOffset 0 to 0.5), the normal is zero, the up is zero or parallel to the normal,
+		// the kind is unknown, or there is no room
+		virtual void SetHandContact(cstr chainBones, const HandContactTarget& target) = 0;
+
+		// Eases the contact of the limb out at its blendRate, after which the limb is as animated and its slot is freed. Does nothing if the limb has no contact. Throws if a bone is not found or the chain is not parent to child
+		virtual void ClearHandContact(cstr chainBones) = 0;
+
+		// True if the limb has a contact, easing in, held or easing out. Throws as ClearHandContact does
+		[[nodiscard]] virtual bool HasHandContact(cstr chainBones) const = 0;
+
+		// ---- Posture: standing, crouching and seated ----
+
+		// Eases the body to the posture at PostureSettings.blendRate: the pelvis (SetFootBones) drops by the posture's drop, the legs bend with the knees forward over the feet, which stay where they were (on their floors with foot IK,
+		// or where the walk or the animation put them), and the lean spine (SetLeanSpine), if any, pitches forward. Standing, the default, changes nothing. Throws if the posture is unknown or the rig has no foot bones (SetFootBones)
+		virtual void SetPosture(EPosture posture) = 0;
+		[[nodiscard]] virtual EPosture GetPosture() const = 0;
+
+		// Throws if a value is not finite or out of range, see PostureSettings
+		virtual void SetPostureSettings(const PostureSettings& settings) = 0;
+		[[nodiscard]] virtual const PostureSettings& GetPostureSettings() const = 0;
+
+		// The fraction of its speed the doll can walk at in its posture as eased now: 1 standing, PostureSettings.crouchSpeedFraction crouched and 0 seated, blending between them. IDollWalker scales its speed by it
+		[[nodiscard]] virtual float PostureSpeedFraction() const = 0;
 
 		// The frame of the end bone of the chain that SetLimbEndOrientation turns, in the end bone's own space: the columns are the fingers, the palm (the direction it faces) and their cross product, and the translation is the end offset of the limb (SetLimbEndOffset), or zero.
 		// It comes from the bind pose, as described at SetLimbEndOrientation, so a host can place a prop in a hand without knowing how the hand bone's axes are laid out. Throws if a bone is not found or the chain is not parent to child

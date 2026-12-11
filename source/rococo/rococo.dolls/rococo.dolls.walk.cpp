@@ -1224,7 +1224,8 @@ namespace Rococo::Dolls::IK
 				// Sideways and backwards are slower. Running blends in when asked for more than runThresholdSpeed nearly along the facing
 				float c = TravelForwards(), sn = TravelSideways();
 				float direction = c >= 0 ? c * c + sn * sn * ws.strafeSpeedFraction : c * c * ws.backpedalSpeedFraction + sn * sn * ws.strafeSpeedFraction;
-				bool wantsRun = !IsEasingIn() && wantSpeed > ws.runThresholdSpeed && c > 0.906f; // within 25 degrees
+				float postureSpeed = rig.PostureSpeedFraction(); // crouched slower, seated not at all (IDollRig::SetPosture)
+				bool wantsRun = !IsEasingIn() && wantSpeed > ws.runThresholdSpeed && c > 0.906f && postureSpeed > 0.99f; // within 25 degrees, and standing
 				runBlend += ((wantsRun ? 1.0f : 0.0f) - runBlend) * RateFraction(ws.runBlendRate, dt);
 				if (runBlend < 1.0e-4f) runBlend = 0;
 				if (runBlend > 1.0f - 1.0e-4f) runBlend = 1.0f;
@@ -1233,6 +1234,7 @@ namespace Rococo::Dolls::IK
 				goal = goal < limit ? goal : limit;
 				goal *= alignment;
 				goal *= StairStrideScale(); // on stairs the stride is shorter, and so the pace
+				goal *= postureSpeed;
 
 				// The stride is the speed times the step period, at most the longest step
 				float cap = MaxStepNow() / PeriodNow();

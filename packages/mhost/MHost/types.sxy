@@ -61,8 +61,37 @@
 	(Sys.Maths.Degrees breathPitch)
 	(Float32 breathLift)
 	(Float32 breathPhase)
+	(Int32 contactsActive)
+	(Int32 contactsReached)
+	(Float32 contactWeight)
+	(Float32 contactGap)
+	(Float32 postureDrop)
+	(Float32 crouchBlend)
+	(Float32 seatBlend)
+	(Sys.Maths.Degrees posturePitch)
 )
 (alias IKReport Rococo.Dolls.IKReport)
+
+(struct HandContact
+	(Sys.Maths.Vec3 worldPoint)
+	(Sys.Maths.Vec3 worldNormal)
+	(Sys.Maths.Vec3 worldUp)
+	(Float32 weight)
+	(Float32 blendRate)
+	(Float32 maxReachFraction)
+	(Float32 palmOffset)
+)
+(alias HandContact Rococo.Dolls.HandContact)
+
+(struct PostureConfig
+	(Float32 crouchDropMetres)
+	(Float32 seatDropMetres)
+	(Float32 blendRate)
+	(Float32 crouchSpeedFraction)
+	(Sys.Maths.Degrees crouchSpinePitch)
+	(Sys.Maths.Degrees seatSpinePitch)
+)
+(alias PostureConfig Rococo.Dolls.PostureConfig)
 
 (struct SpringConfig
 	(Float32 stiffness)
@@ -287,6 +316,27 @@
 	(Walking 2)
 	(Settling 3)
 	(EasingIn 4)
+)
+
+/*  What a hand does at a contact, see IDollHouse.SetHandContact and EHandContactKind in rococo.dolls.ik.h. WallBrace: palm flat on the surface, fingers up it. LedgeGrab: palm down on the top, fingers over the edge. */
+/*  DoorHandle: palm towards the handle, knuckles along its axis (the contact's up). PropReach: palm towards the point, fingers up. None clears the contact */
+(strong EHandContactKind (Int32))
+(alias EHandContactKind Rococo.Dolls.EHandContactKind)
+(enum Rococo.Dolls.EHandContactKind
+	(None 0)
+	(WallBrace 1)
+	(LedgeGrab 2)
+	(DoorHandle 3)
+	(PropReach 4)
+)
+
+/*  The posture of a doll, see IDollHouse.SetPosture and EPosture in rococo.dolls.ik.h */
+(strong EPosture (Int32))
+(alias EPosture Rococo.Dolls.EPosture)
+(enum Rococo.Dolls.EPosture
+	(Standing 0)
+	(Crouching 1)
+	(Seated 2)
 )
 
 (strong HQFont (Int32))

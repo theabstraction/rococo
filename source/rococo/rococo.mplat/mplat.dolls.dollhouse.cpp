@@ -135,6 +135,21 @@ namespace Rococo::Dolls
 			ROID leader;
 			const Geometry::ISubModel* leaderSubModel = nullptr; // The sub model the map was made for
 			std::vector<int32> leaderMap; // leaderMap[i] is the leader bone of bone i, or -1
+
+			// Two dolls (IDollHouse.SetLookAtDoll, SetLimbTargetOnDollBone, SetLimbTargetOnDollProp): targets put into the world each frame from another doll's posed bone, or from a prop it holds, before this body's rig is solved
+			struct PairedTarget
+			{
+				ROID other;                                         // The doll whose bone or held prop is followed
+				const Geometry::ISubModel* otherSubModel = nullptr; // The sub model the bone index refers to. The pairing ends if the doll is bound to another
+				int32 bone = -1;                                    // The bone of the other doll, unused for a prop
+				ROID prop;                                          // The prop held by the other doll, or none for a bone
+				Vec3 localOffset{ 0, 0, 0 };                        // The point in the bone's or prop's space
+				float weight = 0;
+				HString chain;                                      // The limb that reaches, blank for the look-at
+			};
+			bool hasPairedLook = false;
+			PairedTarget pairedLook;
+			std::vector<PairedTarget> pairedLimbs;
 		};
 
 		// A prop held by a doll (IDollHouse.AttachToDollBone, AttachToDollHand): each frame, after the doll's animation and IK, the model matrix of the prop's body is set to the doll's model matrix times the bone's world transform in doll model space times the socket
@@ -184,7 +199,7 @@ namespace Rococo::Dolls
 			// The looks apply to both the static and the skinned mesh of the sub model, and so to every instance of the doll model
 			std::map<SkinKey, std::vector<SectionLook>> sectionLooks;
 
-			// IK, see rococo.dolls.ik.h. A list, as there are few bodies with IK, and leaders are solved before their followers
+			// IK, see rococo.dolls.ik.h. A list, as there are few bodies with IK, and leaders are solved before their followers, and dolls before those whose paired targets follow them
 			std::vector<IKBody> ikBodies;
 			AutoFree<IK::IStepFloorSupervisor> testFloor = IK::CreateStepFloor(); // The floor of IDollHouse.SetIKFloorPlane and AddIKFloorStep
 			const IK::IDollFloorQuery* hostFloor = nullptr; // The floor of SetFloorQuery, which replaces the test floor
@@ -477,6 +492,7 @@ namespace Rococo::Dolls
 				TransformPosition(s.socket, propPoint, OUT anchorPoint);
 				HString anchor = s.boneName;
 				WithRig("SetLimbTargetOnProp", dollId, [&](IK::IDollRig& rig) { rig.SetLimbTargetOnBone(chainBones, anchor, anchorPoint, pole, weight); });
+				DropPairedLimb(dollId, chainBones);
 				NoteHostArm(dollId, chainBones, weight > 0);
 			}
 
@@ -531,86 +547,57 @@ namespace Rococo::Dolls
 
 				bool hasDead = false;
 
+				// Leaders and dolls in the first pass, followers in the second. Within a pass a body whose paired targets follow other dolls waits until those dolls are solved, so it reaches for their solved bones.
+				// If every body left waits on another, they wait on each other: a look-at, which needs no millimetres, stops waiting first, so two dolls looking at each other still order their hands, and if that is not enough the first is solved with the others' poses as they are
+				solvedIK.assign(ikBodies.size(), 0);
 				for (int pass = 0; pass < 2; pass++)
 				{
-					for (auto& b : ikBodies)
+					for (;;)
 					{
-						bool isFollower = (bool) b.leader;
-						if ((pass == 0) == isFollower)
+						bool hasLeft = false, hasSolved = false;
+						for (int strictness = 0; strictness < 2 && !hasSolved; strictness++)
 						{
-							continue;
-						}
-
-						Ref<ISkeletonComponent> skeleton;
-						auto* pose = BoundPose(b.id, b.subModel, OUT skeleton);
-						if (!pose)
-						{
-							b.subModel = nullptr; // marks it dead
-							hasDead = true;
-							continue;
-						}
-
-						bool hadCorrections = pose->HasIKCorrections();
-						pose->ClearIKCorrections();
-
-						if (isFollower)
-						{
-							IKBody* leader = FindIKBody(b.leader);
-							Ref<ISkeletonComponent> leaderSkeleton;
-							auto* leaderPose = leader ? BoundPose(leader->id, leader->subModel, OUT leaderSkeleton) : nullptr;
-							if (leaderPose)
+							for (size_t i = 0; i < ikBodies.size(); i++)
 							{
-								if (b.leaderSubModel != leader->subModel)
+								IKBody& b = ikBodies[i];
+								if (solvedIK[i] || (pass == 0) == (bool)b.leader)
 								{
-									auto followerBones = b.subModel->GetBoneArray();
-									b.leaderMap.resize(followerBones.nElements);
-									int32 matched = IK::MapBonesByName(leader->subModel->GetBoneArray(), followerBones, b.leaderMap.data(), (int32)b.leaderMap.size());
-									UNUSED(matched);
-									b.leaderSubModel = leader->subModel;
+									continue;
 								}
 
-								IK::CopyIKCorrections(*leaderPose, *pose, { b.leaderMap.data(), b.leaderMap.size() });
-							}
-						}
-
-						// A walk with a fixed time step (SetWalkTimeStep) solves its rig with the same step, as do the bodies that follow its IK, so the eyes of a Face keep pace with the head of the Body
-						float bodyDt = (b.walker && b.walkTimeStep > 0) ? b.walkTimeStep : dtSeconds;
-						if (isFollower && !(b.walker && b.walkTimeStep > 0))
-						{
-							const IKBody* walkLeader = FindIKBody(b.leader);
-							if (walkLeader && walkLeader->walker && walkLeader->walkTimeStep > 0)
-							{
-								bodyDt = walkLeader->walkTimeStep;
-							}
-						}
-
-						if (b.walker && b.walker->Report().state != EWalkState::Off)
-						{
-							// The walk moves the body, and the bodies that follow its IK, such as the Face and Hair, before the rig is solved. Followers are solved in the second pass, so they are solved at the new model matrix too
-							b.walker->Advance(bodyDt, *pose, surroundings.floor);
-							Matrix4x4 walkModel = b.walker->Model();
-							auto walkBody = Components::API::ForIBodyComponent::Get(b.id);
-							if (walkBody) walkBody->SetModelMatrix(walkModel);
-							for (auto& f : ikBodies)
-							{
-								if (f.leader == b.id)
+								hasLeft = true;
+								if (IsWaitingOnPairs(b, pass, strictness == 0))
 								{
-									auto followerBody = Components::API::ForIBodyComponent::Get(f.id);
-									if (followerBody) followerBody->SetModelMatrix(walkModel);
+									continue;
+								}
+
+								SolveIKBody(b, pass, dtSeconds, surroundings, hasDead);
+								solvedIK[i] = 1;
+								hasSolved = true;
+							}
+
+							if (!hasLeft)
+							{
+								break;
+							}
+						}
+
+						if (!hasLeft)
+						{
+							break;
+						}
+
+						if (!hasSolved)
+						{
+							for (size_t i = 0; i < ikBodies.size(); i++)
+							{
+								if (!solvedIK[i] && (pass == 0) != (bool)ikBodies[i].leader)
+								{
+									SolveIKBody(ikBodies[i], pass, dtSeconds, surroundings, hasDead);
+									solvedIK[i] = 1;
+									break;
 								}
 							}
-						}
-
-						if (b.rig && b.rig->IsActive())
-						{
-							auto body = Components::API::ForIBodyComponent::Get(b.id);
-							Matrix4x4 model = body ? body->Model() : Matrix4x4::Identity();
-							b.rig->Solve(*pose, model, bodyDt, surroundings);
-						}
-
-						if (hadCorrections || pose->HasIKCorrections())
-						{
-							skeleton->MarkPaletteStale();
 						}
 					}
 				}
@@ -623,6 +610,195 @@ namespace Rococo::Dolls
 						if (b.subModel) alive.push_back(std::move(b));
 					}
 					ikBodies.swap(alive);
+				}
+			}
+
+			std::vector<uint8> solvedIK; // Scratch of UpdateIK: solvedIK[i] is 1 once ikBodies[i] is solved this frame
+
+			// True if a paired target of the body follows a doll with IK in the same pass that is not yet solved this frame. The look-at counts only if withLook is true
+			[[nodiscard]] bool IsWaitingOnPairs(const IKBody& b, int pass, bool withLook) const
+			{
+				auto waitsOn = [&](ROID other)
+					{
+						for (size_t j = 0; j < ikBodies.size(); j++)
+						{
+							const IKBody& o = ikBodies[j];
+							if (o.id == other && &o != &b)
+							{
+								return !solvedIK[j] && (pass == 0) != (bool)o.leader;
+							}
+						}
+						return false;
+					};
+
+				if (withLook && b.hasPairedLook && waitsOn(b.pairedLook.other))
+				{
+					return true;
+				}
+
+				for (auto& p : b.pairedLimbs)
+				{
+					if (waitsOn(p.other))
+					{
+						return true;
+					}
+				}
+				return false;
+			}
+
+			// The world point of a paired target from the other doll as it is posed now, IK included. False if the doll is no longer bound to the sub model, it has no body, or the prop is no longer held by it
+			[[nodiscard]] bool TryGetPairedPoint(const IKBody::PairedTarget& p, OUT Vec3& worldPoint)
+			{
+				Ref<ISkeletonComponent> skeleton;
+				auto* pose = BoundPose(p.other, p.otherSubModel, OUT skeleton);
+				auto otherBody = Components::API::ForIBodyComponent::Get(p.other);
+				if (!pose || !otherBody)
+				{
+					return false;
+				}
+
+				Matrix4x4 boneToWorld;
+				if (p.prop)
+				{
+					PropSocket* s = FindSocket(p.prop);
+					if (!s || s->doll != p.other || s->subModel != p.otherSubModel || !Components::API::ForIBodyComponent::Get(p.prop))
+					{
+						return false;
+					}
+					boneToWorld = otherBody->Model() * pose->GetBoneWorld(s->bone) * s->socket;
+				}
+				else
+				{
+					if (p.bone < 0 || p.bone >= pose->BoneCount())
+					{
+						return false;
+					}
+					boneToWorld = otherBody->Model() * pose->GetBoneWorld(p.bone);
+				}
+
+				TransformPosition(boneToWorld, p.localOffset, OUT worldPoint);
+				return isfinite(worldPoint.x) && isfinite(worldPoint.y) && isfinite(worldPoint.z);
+			}
+
+			// Gives the rig of the body the targets of its pairs, from the other dolls as they are now. Pairs whose doll, bone or prop has gone end, and their limbs and look-at ease back to the animation
+			void ApplyPairedTargets(IKBody& b)
+			{
+				if (!b.rig)
+				{
+					b.hasPairedLook = false;
+					b.pairedLimbs.clear();
+					return;
+				}
+
+				if (b.hasPairedLook)
+				{
+					Vec3 point;
+					if (TryGetPairedPoint(b.pairedLook, OUT point))
+					{
+						b.rig->SetLookAt(point, b.pairedLook.weight);
+					}
+					else
+					{
+						b.hasPairedLook = false;
+						b.rig->ClearLookAt();
+					}
+				}
+
+				for (size_t i = 0; i < b.pairedLimbs.size(); )
+				{
+					auto& p = b.pairedLimbs[i];
+					Vec3 point;
+					if (TryGetPairedPoint(p, OUT point))
+					{
+						b.rig->SetLimbTargetBending(p.chain, point, p.weight);
+						i++;
+					}
+					else
+					{
+						HString chain = p.chain;
+						b.pairedLimbs.erase(b.pairedLimbs.begin() + (ptrdiff_t)i);
+						b.rig->ClearLimbTarget(chain);
+						NoteHostArm(b.id, chain, false);
+					}
+				}
+			}
+
+			void SolveIKBody(IKBody& b, int pass, float dtSeconds, const IK::DollSurroundings& surroundings, bool& hasDead)
+			{
+				bool isFollower = pass == 1;
+
+				Ref<ISkeletonComponent> skeleton;
+				auto* pose = BoundPose(b.id, b.subModel, OUT skeleton);
+				if (!pose)
+				{
+					b.subModel = nullptr; // marks it dead
+					hasDead = true;
+					return;
+				}
+
+				bool hadCorrections = pose->HasIKCorrections();
+				pose->ClearIKCorrections();
+
+				if (isFollower)
+				{
+					IKBody* leader = FindIKBody(b.leader);
+					Ref<ISkeletonComponent> leaderSkeleton;
+					auto* leaderPose = leader ? BoundPose(leader->id, leader->subModel, OUT leaderSkeleton) : nullptr;
+					if (leaderPose)
+					{
+						if (b.leaderSubModel != leader->subModel)
+						{
+							auto followerBones = b.subModel->GetBoneArray();
+							b.leaderMap.resize(followerBones.nElements);
+							int32 matched = IK::MapBonesByName(leader->subModel->GetBoneArray(), followerBones, b.leaderMap.data(), (int32)b.leaderMap.size());
+							UNUSED(matched);
+							b.leaderSubModel = leader->subModel;
+						}
+
+						IK::CopyIKCorrections(*leaderPose, *pose, { b.leaderMap.data(), b.leaderMap.size() });
+					}
+				}
+
+				// A walk with a fixed time step (SetWalkTimeStep) solves its rig with the same step, as do the bodies that follow its IK, so the eyes of a Face keep pace with the head of the Body
+				float bodyDt = (b.walker && b.walkTimeStep > 0) ? b.walkTimeStep : dtSeconds;
+				if (isFollower && !(b.walker && b.walkTimeStep > 0))
+				{
+					const IKBody* walkLeader = FindIKBody(b.leader);
+					if (walkLeader && walkLeader->walker && walkLeader->walkTimeStep > 0)
+					{
+						bodyDt = walkLeader->walkTimeStep;
+					}
+				}
+
+				if (b.walker && b.walker->Report().state != EWalkState::Off)
+				{
+					// The walk moves the body, and the bodies that follow its IK, such as the Face and Hair, before the rig is solved. Followers are solved in the second pass, so they are solved at the new model matrix too
+					b.walker->Advance(bodyDt, *pose, surroundings.floor);
+					Matrix4x4 walkModel = b.walker->Model();
+					auto walkBody = Components::API::ForIBodyComponent::Get(b.id);
+					if (walkBody) walkBody->SetModelMatrix(walkModel);
+					for (auto& f : ikBodies)
+					{
+						if (f.leader == b.id)
+						{
+							auto followerBody = Components::API::ForIBodyComponent::Get(f.id);
+							if (followerBody) followerBody->SetModelMatrix(walkModel);
+						}
+					}
+				}
+
+				ApplyPairedTargets(b);
+
+				if (b.rig && b.rig->IsActive())
+				{
+					auto body = Components::API::ForIBodyComponent::Get(b.id);
+					Matrix4x4 model = body ? body->Model() : Matrix4x4::Identity();
+					b.rig->Solve(*pose, model, bodyDt, surroundings);
+				}
+
+				if (hadCorrections || pose->HasIKCorrections())
+				{
+					skeleton->MarkPaletteStale();
 				}
 			}
 
@@ -677,11 +853,13 @@ namespace Rococo::Dolls
 			void SetLookAt(ROID entityId, const Vec3& target, float weight) override
 			{
 				WithRig("SetLookAt", entityId, [&target, weight](IK::IDollRig& rig) { rig.SetLookAt(target, weight); });
+				DropPairedLook(entityId);
 			}
 
 			void ClearLookAt(ROID entityId) override
 			{
 				WithRig("ClearLookAt", entityId, [](IK::IDollRig& rig) { rig.ClearLookAt(); });
+				DropPairedLook(entityId);
 			}
 
 			void SetLookAtBones(ROID entityId, const fstring& chainBones, const fstring& eyeBones) override
@@ -807,12 +985,14 @@ namespace Rococo::Dolls
 			void SetLimbTarget(ROID entityId, const fstring& chainBones, const Vec3& target, const Vec3& pole, float weight) override
 			{
 				WithRig("SetLimbTarget", entityId, [&](IK::IDollRig& rig) { rig.SetLimbTarget(chainBones, target, pole, weight); });
+				DropPairedLimb(entityId, chainBones);
 				NoteHostArm(entityId, chainBones, weight > 0);
 			}
 
 			void ClearLimbTarget(ROID entityId, const fstring& chainBones) override
 			{
 				WithRig("ClearLimbTarget", entityId, [&](IK::IDollRig& rig) { rig.ClearLimbTarget(chainBones); });
+				DropPairedLimb(entityId, chainBones);
 				NoteHostArm(entityId, chainBones, false);
 			}
 
@@ -918,6 +1098,293 @@ namespace Rococo::Dolls
 				);
 			}
 
+			// ---- Hand contacts ----
+
+			void GetDefaultHandContact(Rococo::Dolls::HandContact& out) override
+			{
+				IK::HandContactTarget t;
+				out.worldPoint = t.worldPoint;
+				out.worldNormal = t.worldNormal;
+				out.worldUp = t.worldUp;
+				out.weight = t.weight;
+				out.blendRate = t.blendRate;
+				out.maxReachFraction = t.maxReachFraction;
+				out.palmOffset = t.palmOffset;
+			}
+
+			[[nodiscard]] static IK::EHandContactKind ToContactKind(Rococo::MPlat::EHandContactKindInterop kind)
+			{
+				switch (kind)
+				{
+				case Rococo::MPlat::EHandContactKindInterop::None:       return IK::EHandContactKind::None;
+				case Rococo::MPlat::EHandContactKindInterop::WallBrace:  return IK::EHandContactKind::WallBrace;
+				case Rococo::MPlat::EHandContactKindInterop::LedgeGrab:  return IK::EHandContactKind::LedgeGrab;
+				case Rococo::MPlat::EHandContactKindInterop::DoorHandle: return IK::EHandContactKind::DoorHandle;
+				case Rococo::MPlat::EHandContactKindInterop::PropReach:  return IK::EHandContactKind::PropReach;
+				default:
+					Throw(0, "IDollHouse.SetHandContact: unknown contact kind %d", (int)kind);
+				}
+			}
+
+			void SetHandContact(ROID entityId, const fstring& chainBones, Rococo::MPlat::EHandContactKindInterop kind, const Rococo::Dolls::HandContact& contact) override
+			{
+				IK::HandContactTarget t;
+				t.kind = ToContactKind(kind);
+				t.worldPoint = contact.worldPoint;
+				t.worldNormal = contact.worldNormal;
+				t.worldUp = contact.worldUp;
+				t.weight = contact.weight;
+				t.blendRate = contact.blendRate;
+				t.maxReachFraction = contact.maxReachFraction;
+				t.palmOffset = contact.palmOffset;
+				WithRig("SetHandContact", entityId, [&](IK::IDollRig& rig) { rig.SetHandContact(chainBones, t); });
+				DropPairedLimb(entityId, chainBones);
+				NoteHostArm(entityId, chainBones, t.kind != IK::EHandContactKind::None && t.weight > 0);
+			}
+
+			void ClearHandContact(ROID entityId, const fstring& chainBones) override
+			{
+				bool hadContact = false;
+				WithRig("ClearHandContact", entityId, [&](IK::IDollRig& rig) { hadContact = rig.HasHandContact(chainBones); rig.ClearHandContact(chainBones); });
+				if (hadContact)
+				{
+					NoteHostArm(entityId, chainBones, false);
+				}
+			}
+
+			boolean32 HasHandContact(ROID entityId, const fstring& chainBones) override
+			{
+				bool hasContact = false;
+				WithRig("HasHandContact", entityId, [&](IK::IDollRig& rig) { hasContact = rig.HasHandContact(chainBones); });
+				return hasContact ? 1 : 0;
+			}
+
+			// ---- Posture ----
+
+			void SetPosture(ROID entityId, Rococo::MPlat::EPostureInterop posture) override
+			{
+				IK::EPosture p;
+				switch (posture)
+				{
+				case Rococo::MPlat::EPostureInterop::Standing:  p = IK::EPosture::Standing; break;
+				case Rococo::MPlat::EPostureInterop::Crouching: p = IK::EPosture::Crouching; break;
+				case Rococo::MPlat::EPostureInterop::Seated:    p = IK::EPosture::Seated; break;
+				default:
+					Throw(0, "IDollHouse.SetPosture: unknown posture %d", (int)posture);
+				}
+				WithRig("SetPosture", entityId, [p](IK::IDollRig& rig) { rig.SetPosture(p); });
+			}
+
+			Rococo::MPlat::EPostureInterop GetPosture(ROID entityId) override
+			{
+				switch (GetRig("GetPosture", entityId).GetPosture())
+				{
+				case IK::EPosture::Crouching: return Rococo::MPlat::EPostureInterop::Crouching;
+				case IK::EPosture::Seated:    return Rococo::MPlat::EPostureInterop::Seated;
+				default:                      return Rococo::MPlat::EPostureInterop::Standing;
+				}
+			}
+
+			void GetPostureSettings(ROID entityId, Rococo::Dolls::PostureConfig& out) override
+			{
+				const IK::PostureSettings& s = GetRig("GetPostureSettings", entityId).GetPostureSettings();
+				out.crouchDropMetres = s.crouchDropMetres;
+				out.seatDropMetres = s.seatDropMetres;
+				out.blendRate = s.blendRate;
+				out.crouchSpeedFraction = s.crouchSpeedFraction;
+				out.crouchSpinePitch = s.crouchSpinePitch;
+				out.seatSpinePitch = s.seatSpinePitch;
+			}
+
+			void SetPostureSettings(ROID entityId, const Rococo::Dolls::PostureConfig& in) override
+			{
+				IK::PostureSettings s;
+				s.crouchDropMetres = in.crouchDropMetres;
+				s.seatDropMetres = in.seatDropMetres;
+				s.blendRate = in.blendRate;
+				s.crouchSpeedFraction = in.crouchSpeedFraction;
+				s.crouchSpinePitch = in.crouchSpinePitch;
+				s.seatSpinePitch = in.seatSpinePitch;
+				WithRig("SetPostureSettings", entityId, [&s](IK::IDollRig& rig) { rig.SetPostureSettings(s); });
+			}
+
+			// ---- Two dolls ----
+
+			// The other doll of a pairing, its sub model and the bone, which must be bound, other than the doll itself and, for a bone, have the bone. Throws otherwise
+			void ResolvePairedDoll(cstr functionName, ROID entityId, ROID otherDollId, cstr boneName, OUT IKBody::PairedTarget& p)
+			{
+				if (otherDollId == entityId)
+				{
+					Throw(0, "IDollHouse.%s: entity #%llX cannot pair with itself", functionName, (unsigned long long) entityId.Value());
+				}
+
+				DollBody other = GetDollBody(functionName, otherDollId);
+				if (!Components::API::ForIBodyComponent::Get(otherDollId))
+				{
+					Throw(0, "IDollHouse.%s: entity #%llX has no body component", functionName, (unsigned long long) otherDollId.Value());
+				}
+
+				p.other = otherDollId;
+				p.otherSubModel = &other.subModel;
+				if (boneName)
+				{
+					p.bone = other.subModel.GetBoneIndex(boneName);
+					if (p.bone < 0)
+					{
+						Throw(0, "IDollHouse.%s: sub model '%s' of entity #%llX has no bone '%s'", functionName, other.subModel.Name(), (unsigned long long) otherDollId.Value(), boneName);
+					}
+				}
+			}
+
+			[[nodiscard]] static bool SameChain(cstr a, cstr b)
+			{
+				// Bone lists compare by their names, whatever separates them
+				auto next = [](cstr& s, char* name, size_t capacity)
+					{
+						while (*s == ' ' || *s == ',' || *s == '\t') s++;
+						size_t n = 0;
+						while (*s && *s != ' ' && *s != ',' && *s != '\t')
+						{
+							if (n + 1 < capacity) name[n++] = *s;
+							s++;
+						}
+						name[n] = 0;
+						return n > 0;
+					};
+
+				char x[128], y[128];
+				for (;;)
+				{
+					bool hasX = next(a, x, sizeof x);
+					bool hasY = next(b, y, sizeof y);
+					if (hasX != hasY) return false;
+					if (!hasX) return true;
+					if (!EqI(x, y)) return false;
+				}
+			}
+
+			void DropPairedLook(ROID entityId)
+			{
+				IKBody* b = FindIKBody(entityId);
+				if (b) b->hasPairedLook = false;
+			}
+
+			void DropPairedLimb(ROID entityId, cstr chainBones)
+			{
+				IKBody* b = FindIKBody(entityId);
+				if (!b) return;
+				for (auto i = b->pairedLimbs.begin(); i != b->pairedLimbs.end(); ++i)
+				{
+					if (SameChain(i->chain, chainBones))
+					{
+						b->pairedLimbs.erase(i);
+						return;
+					}
+				}
+			}
+
+			void SetLookAtDoll(ROID viewerId, ROID targetDollId, const fstring& targetBoneName, float weight) override
+			{
+				IKBody::PairedTarget p;
+				ResolvePairedDoll("SetLookAtDoll", viewerId, targetDollId, (cstr) targetBoneName, OUT p);
+				if (!isfinite(weight))
+				{
+					Throw(0, "IDollHouse.SetLookAtDoll: the weight was not finite");
+				}
+				p.weight = weight < 0 ? 0.0f : (weight > 1.0f ? 1.0f : weight);
+
+				Vec3 point;
+				if (!TryGetPairedPoint(p, OUT point))
+				{
+					Throw(0, "IDollHouse.SetLookAtDoll: the bone '%s' of entity #%llX has no world position", (cstr) targetBoneName, (unsigned long long) targetDollId.Value());
+				}
+
+				WithRig("SetLookAtDoll", viewerId, [&](IK::IDollRig& rig) { rig.SetLookAt(point, p.weight); });
+				IKBody& b = GetIKBody("SetLookAtDoll", viewerId);
+				b.pairedLook = p;
+				b.hasPairedLook = true;
+			}
+
+			void AddPairedLimb(cstr functionName, ROID entityId, const fstring& limbChain, IKBody::PairedTarget& p, const Vec3& localOffset, float weight)
+			{
+				if (!isfinite(localOffset.x) || !isfinite(localOffset.y) || !isfinite(localOffset.z) || !isfinite(weight))
+				{
+					Throw(0, "IDollHouse.%s: the offset and weight have to be finite", functionName);
+				}
+
+				p.localOffset = localOffset;
+				p.weight = weight < 0 ? 0.0f : (weight > 1.0f ? 1.0f : weight);
+				p.chain = limbChain;
+
+				Vec3 point;
+				if (!TryGetPairedPoint(p, OUT point))
+				{
+					Throw(0, "IDollHouse.%s: the target on entity #%llX has no world position", functionName, (unsigned long long) p.other.Value());
+				}
+
+				// The rig checks the chain and makes its slot now, so a bad chain throws here and not in a later frame
+				WithRig(functionName, entityId, [&](IK::IDollRig& rig) { rig.SetLimbTargetBending(limbChain, point, p.weight); });
+
+				IKBody& b = GetIKBody(functionName, entityId);
+				for (auto& q : b.pairedLimbs)
+				{
+					if (SameChain(q.chain, limbChain))
+					{
+						q = p;
+						NoteHostArm(entityId, limbChain, p.weight > 0);
+						return;
+					}
+				}
+				b.pairedLimbs.push_back(p);
+				NoteHostArm(entityId, limbChain, p.weight > 0);
+			}
+
+			void SetLimbTargetOnDollBone(ROID entityId, const fstring& limbChain, ROID otherDollId, const fstring& otherBoneName, const Vec3& localOffset, float weight) override
+			{
+				IKBody::PairedTarget p;
+				ResolvePairedDoll("SetLimbTargetOnDollBone", entityId, otherDollId, (cstr) otherBoneName, OUT p);
+				AddPairedLimb("SetLimbTargetOnDollBone", entityId, limbChain, p, localOffset, weight);
+			}
+
+			void SetLimbTargetOnDollProp(ROID entityId, const fstring& limbChain, ROID otherDollId, ROID otherPropId, const Vec3& localOffset, float weight) override
+			{
+				IKBody::PairedTarget p;
+				ResolvePairedDoll("SetLimbTargetOnDollProp", entityId, otherDollId, nullptr, OUT p);
+				const PropSocket& s = GetHeldProp("SetLimbTargetOnDollProp", otherDollId, otherPropId);
+				p.prop = otherPropId;
+				p.bone = s.bone;
+				AddPairedLimb("SetLimbTargetOnDollProp", entityId, limbChain, p, localOffset, weight);
+			}
+
+			void ClearPairedTargets(ROID entityId) override
+			{
+				IKBody* b = FindIKBody(entityId);
+				if (!b || !b->rig)
+				{
+					return;
+				}
+
+				if (b->hasPairedLook)
+				{
+					b->hasPairedLook = false;
+					b->rig->ClearLookAt();
+				}
+
+				std::vector<IKBody::PairedTarget> limbs;
+				limbs.swap(b->pairedLimbs);
+				for (auto& p : limbs)
+				{
+					b->rig->ClearLimbTarget(p.chain);
+					NoteHostArm(entityId, p.chain, false);
+				}
+			}
+
+			int32 GetPairedTargetCount(ROID entityId) override
+			{
+				IKBody* b = FindIKBody(entityId);
+				return b ? (int32)b->pairedLimbs.size() + (b->hasPairedLook ? 1 : 0) : 0;
+			}
+
 			void GetIKReport(ROID entityId, Rococo::Dolls::IKReport& out) override
 			{
 				const IK::RigReport& r = GetRig("GetIKReport", entityId).LastReport();
@@ -955,6 +1422,14 @@ namespace Rococo::Dolls
 				out.breathPitch = r.breathPitch;
 				out.breathLift = r.breathLift;
 				out.breathPhase = r.breathPhase;
+				out.contactsActive = r.contactsActive;
+				out.contactsReached = r.contactsReached;
+				out.contactWeight = r.contactWeight;
+				out.contactGap = r.contactGap;
+				out.postureDrop = r.postureDrop;
+				out.crouchBlend = r.crouchBlend;
+				out.seatBlend = r.seatBlend;
+				out.posturePitch = r.posturePitch;
 			}
 
 			void SetFootPushLift(ROID entityId, boolean32 isEnabled, float maxPelvisLift) override

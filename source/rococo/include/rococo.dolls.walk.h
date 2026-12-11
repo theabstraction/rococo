@@ -21,6 +21,7 @@
 //  - Asked for more than runThresholdSpeed, the walk blends into a run: shorter, longer, higher swings, and the next foot lifts before the swinging one lands, so both feet are in the air (the flight), the pelvis lowest at mid stance.
 //  - Landing from flight, a step down or a host's NotifyLanding dips the pelvis on a damped spring. The torso leans into acceleration and banks into turns (IDollRig::SetBodyLean on the spine of SetLeanSpine).
 //  - Free arms swing against the leg on their side, hung from the shoulder as the torso leans and banks: their targets are fixed to the bone that carries the arm (IDollRig::SetLimbTargetOnBone), so they ride the lean.
+//  - The posture of the rig (IDollRig::SetPosture) scales the speed by IDollRig::PostureSpeedFraction: a crouching doll walks slower, and lower, as the rig drops its pelvis over the walk's feet, and does not run; a seated doll stops.
 //    An arm the host is using (SetArmBusy, which IDollHouse sets itself when a script gives the arm a target) is left to the host.
 //  - Stairs: a step onto a floor stairMinRiseMetres or more above or below the foot's own is a stair step. The stride shortens (stairStrideFraction) and the body slows with it, the swinging foot lifts higher (stairLiftExtraMetres) and earlier going up,
 //    its landing moves so the whole sole is on one tread, and a swinging heel or ball that would clip a riser or a step's nose is lifted clear of it. The torso pitches forward climbing (stairLeanUp) and leans back a little descending (stairLeanDown).

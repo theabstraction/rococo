@@ -8023,6 +8023,415 @@ void TestBreathing()
 	printf("Breathing: passed\n");
 }
 
+// ---- Hand contacts, posture and two dolls ----
+
+Vec3 MatrixColumn(const Matrix4x4& m, int j)
+{
+	const float* r0 = &m.row0.x;
+	const float* r1 = &m.row1.x;
+	const float* r2 = &m.row2.x;
+	return Vec3{ r0[j], r1[j], r2[j] };
+}
+
+// Wall brace, ledge grab and door handle on the left arm of the walk biped, solved in the world of a turned and moved model: the palm point lands on the contact with zero penetration, the palm turns to the surface,
+// the hand glides in and out at the contact's rate, a contact out of reach stops short of the surface, and bad contacts throw
+void TestHandContacts()
+{
+	using namespace IK;
+	using namespace Skinning;
+
+	WalkBiped biped;
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(biped.Array());
+	AutoFree<IDollRig> rig = CreateDollRig(biped.Array());
+	HandSettings hs = rig->GetHandSettings();
+	hs.maxWristSwing = 110.0f; // the biped's hand hangs straight down the forearm at the bind pose, so a flat palm on a wall in front needs a wrist bent further than the default 70
+	hs.maxForearmTwist = 120.0f;
+	rig->SetHandSettings(hs);
+
+	const int32 SHOULDER_L = 14, HAND_L = 16;
+	cstr arm = "upperarm_l lowerarm_l hand_l";
+	const float dt = 1.0f / 60.0f;
+	Matrix4x4 model = Matrix4x4::Translate(Vec3{ 1, 2, 0.1f }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ 30 });
+	auto toWorld = [&](Vec3 p) { return Apply(model, p); };
+	auto dirToWorld = [&](Vec3 d) { return Rotate3(model, d); };
+	auto solve = [&]() -> const RigReport&
+		{
+			pose->ClearIKCorrections();
+			rig->Solve(*pose, model, dt, DollSurroundings{});
+			return rig->LastReport();
+		};
+
+	Matrix4x4 handFrame = rig->LimbEndFrame(arm);
+	Vec3 fingersLocal = MatrixColumn(handFrame, 0), palmLocal = MatrixColumn(handFrame, 1);
+	auto handWorld = [&]() { return model * pose->GetBoneWorld(HAND_L); };
+	Vec3 animatedHand = BonePosition(*pose, model, HAND_L);
+	Vec3 shoulder = BonePosition(*pose, model, SHOULDER_L);
+	float armLength = 0.28f + 0.25f;
+
+	// Errors: unknown chains, values not finite or out of range, a zero normal, an up along the normal, an unknown kind
+	HandContactTarget wall;
+	wall.kind = EHandContactKind::WallBrace;
+	wall.worldPoint = toWorld(Vec3{ 0.25f, 0.35f, 1.5f });
+	wall.worldNormal = dirToWorld(Vec3{ 0, -1, 0 });
+	wall.worldUp = dirToWorld(Vec3{ 0, 0, 1 });
+	wall.blendRate = 6.0f;
+	wall.palmOffset = 0.02f;
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	VALIDATE(Throws([&]() { rig->SetHandContact("upperarm_l lowerarm_l nohand", wall); }));
+	VALIDATE(Throws([&]() { rig->SetHandContact("upperarm_l hand_l", wall); }));
+	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.worldPoint.x = nan; rig->SetHandContact(arm, t); }));
+	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.worldNormal = Vec3{ 0, 0, 0 }; rig->SetHandContact(arm, t); }));
+	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.worldUp = t.worldNormal * 2.0f; rig->SetHandContact(arm, t); }));
+	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.weight = nan; rig->SetHandContact(arm, t); }));
+	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.blendRate = -1; rig->SetHandContact(arm, t); }));
+	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.maxReachFraction = 0.05f; rig->SetHandContact(arm, t); }));
+	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.palmOffset = 0.6f; rig->SetHandContact(arm, t); }));
+	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.kind = (EHandContactKind)99; rig->SetHandContact(arm, t); }));
+	VALIDATE(!rig->HasHandContact(arm) && !rig->IsActive());
+
+	// The wall brace eases in: no frame jumps, the palm point never goes behind the wall plane, and after two seconds it is on the wall, palm flat to it
+	rig->SetHandContact(arm, wall);
+	VALIDATE(rig->HasHandContact(arm));
+	Vec3 n = wall.worldNormal;
+	Vec3 surface = wall.worldPoint;
+	Vec3 last = animatedHand;
+	float worstStep = 0, worstPenetration = 0, previousWeight = 0;
+	bool isMonotonic = true;
+	for (int i = 0; i < 120; i++)
+	{
+		const RigReport& r = solve();
+		Vec3 hand = BonePosition(*pose, model, HAND_L);
+		worstStep = WalkMax(worstStep, Length(hand - last));
+		last = hand;
+		worstPenetration = WalkMax(worstPenetration, -(Dot(hand - surface, n) - (i == 119 ? wall.palmOffset : 0.0f)));
+		if (r.contactWeight < previousWeight) isMonotonic = false;
+		previousWeight = r.contactWeight;
+	}
+	const RigReport& braced = rig->LastReport();
+	Vec3 hand = BonePosition(*pose, model, HAND_L);
+	float gap = Length(hand - (surface + n * wall.palmOffset));
+	Vec3 palm = Rotate3(handWorld(), palmLocal);
+	Vec3 fingers = Rotate3(handWorld(), fingersLocal);
+	float palmError = AngleBetweenDegrees(palm, n * -1.0f);
+	float fingerError = AngleBetweenDegrees(fingers, wall.worldUp);
+	printf("Hand contact wall brace: step %.4f m/frame, penetration %.5f m, gap %.5f m, palm %.3f deg off the wall normal, fingers %.3f deg off up, weight %.4f, reached %d of %d, %d clamped\n",
+		worstStep, worstPenetration, gap, palmError, fingerError, braced.contactWeight, braced.contactsReached, braced.contactsActive, braced.endsClamped);
+	VALIDATE(isMonotonic && worstStep < 0.07f && worstPenetration < 1.0e-4f); // the start is 0.67 m from the wall point, at a blend rate of 6
+	VALIDATE(gap < 1.0e-3f && braced.contactsActive == 1 && braced.contactsReached == 1 && braced.contactGap < 1.0e-3f && braced.contactWeight == 1.0f);
+	VALIDATE(palmError < 1.0f && fingerError < 1.0f && braced.limbsOutOfReach == 0);
+
+	// Cleared, it eases off at its own rate and the arm is as animated, the slot freed
+	rig->ClearHandContact(arm);
+	worstStep = 0;
+	last = hand;
+	for (int i = 0; i < 180; i++)
+	{
+		solve();
+		Vec3 h = BonePosition(*pose, model, HAND_L);
+		worstStep = WalkMax(worstStep, Length(h - last));
+		last = h;
+	}
+	float home = Length(BonePosition(*pose, model, HAND_L) - animatedHand);
+	printf("Hand contact released: step %.4f m/frame, %.6f m from the animation\n", worstStep, home);
+	VALIDATE(worstStep < 0.07f && home < 1.0e-4f && !rig->HasHandContact(arm) && rig->LastReport().contactsActive == 0);
+
+	// Out of reach: a wall 0.9 m ahead. The hand stops at maxReachFraction of the arm from the shoulder, short of the wall
+	HandContactTarget far = wall;
+	far.worldPoint = toWorld(Vec3{ 0.25f, 0.9f, 1.5f });
+	far.blendRate = 0;
+	rig->SetHandContact(arm, far);
+	const RigReport& short1 = solve();
+	Vec3 farHand = BonePosition(*pose, model, HAND_L);
+	float fromShoulder = Length(farHand - BonePosition(*pose, model, SHOULDER_L));
+	printf("Hand contact out of reach: hand %.4f m from the shoulder (limit %.4f), gap %.4f m, reached %d\n", fromShoulder, far.maxReachFraction * armLength, short1.contactGap, short1.contactsReached);
+	VALIDATE(short1.contactsReached == 0 && short1.contactsActive == 1 && short1.contactGap > 0.3f && short1.limbsOutOfReach == 0);
+	VALIDATE(fromShoulder < far.maxReachFraction * armLength + 1.0e-3f && Dot(farHand - far.worldPoint, far.worldNormal) > 0.3f);
+	UNUSED(shoulder);
+
+	// The spine follows through towards it with SetReachSpine and SetLimbReachBones, as for any far target
+	rig->SetReachSpine("spine_01");
+	rig->SetLimbReachBones(arm, "");
+	for (int i = 0; i < 60; i++) solve();
+	VALIDATE(rig->LastReport().limbsAssisted == 1 && rig->LastReport().spineTurn.degrees > 1.0f);
+	rig->ClearLimbReachBones(arm);
+	for (int i = 0; i < 120; i++) solve();
+
+	// A ledge at 1.25 m, its face 0.3 m ahead: the palm lies on its top, palm down, fingers over the edge
+	HandContactTarget ledge = wall;
+	ledge.kind = EHandContactKind::LedgeGrab;
+	ledge.worldPoint = toWorld(Vec3{ 0.2f, 0.3f, 1.25f });
+	ledge.blendRate = 0;
+	rig->SetHandContact(arm, ledge);
+	const RigReport& grabbed = solve();
+	Vec3 ledgeHand = BonePosition(*pose, model, HAND_L);
+	float ledgeGap = Length(ledgeHand - (ledge.worldPoint + ledge.worldUp * ledge.palmOffset));
+	float ledgePalm = AngleBetweenDegrees(Rotate3(handWorld(), palmLocal), ledge.worldUp * -1.0f);
+	float ledgeFingers = AngleBetweenDegrees(Rotate3(handWorld(), fingersLocal), ledge.worldNormal * -1.0f);
+	printf("Hand contact ledge: gap %.5f m, palm %.3f deg off down, fingers %.3f deg off over the edge, reached %d\n", ledgeGap, ledgePalm, ledgeFingers, grabbed.contactsReached);
+	VALIDATE(ledgeGap < 1.0e-3f && grabbed.contactsReached == 1 && ledgePalm < 1.0f && ledgeFingers < 1.0f);
+
+	// A level door handle across the doll's front: palm to the door, knuckles along the handle, fingers down across it
+	HandContactTarget door = wall;
+	door.kind = EHandContactKind::DoorHandle;
+	door.worldPoint = toWorld(Vec3{ 0.3f, 0.3f, 1.2f });
+	door.worldUp = dirToWorld(Vec3{ 1, 0, 0 });
+	door.blendRate = 0;
+	door.palmOffset = 0.03f;
+	rig->SetHandContact(arm, door);
+	const RigReport& held = solve();
+	Vec3 doorHand = BonePosition(*pose, model, HAND_L);
+	float doorGap = Length(doorHand - (door.worldPoint + door.worldNormal * door.palmOffset));
+	float doorPalm = AngleBetweenDegrees(Rotate3(handWorld(), palmLocal), door.worldNormal * -1.0f);
+	float doorFingers = AngleBetweenDegrees(Rotate3(handWorld(), fingersLocal), Vec3{ 0, 0, -1 });
+	printf("Hand contact door handle: gap %.5f m, palm %.3f deg off the door, fingers %.3f deg off down, reached %d\n", doorGap, doorPalm, doorFingers, held.contactsReached);
+	VALIDATE(doorGap < 1.0e-3f && held.contactsReached == 1 && doorPalm < 1.0f && doorFingers < 1.0f);
+
+	// A limb target replaces the contact; kind None clears it
+	rig->SetLimbTarget(arm, toWorld(Vec3{ 0.3f, 0.2f, 1.0f }), toWorld(Vec3{ 1, 0, 1 }), 1.0f);
+	VALIDATE(!rig->HasHandContact(arm));
+	rig->SetHandContact(arm, door);
+	VALIDATE(rig->HasHandContact(arm));
+	HandContactTarget none = door;
+	none.kind = EHandContactKind::None;
+	rig->SetHandContact(arm, none);
+	for (int i = 0; i < 2; i++) solve();
+	VALIDATE(!rig->HasHandContact(arm));
+
+	printf("IK hand contacts: passed\n");
+}
+
+// Crouching and sitting with feet planted on the floor: the pelvis eases down to the posture's drop with no jumps, the feet stay where they are with nothing out of reach, the knees go forward and the spine pitches,
+// standing again restores the pose exactly, and standing by default changes nothing
+void TestPosture()
+{
+	using namespace IK;
+	using namespace Skinning;
+
+	IKBiped biped;
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(biped.Array());
+	AutoFree<IDollRig> rig = CreateDollRig(biped.Array());
+	AutoFree<IDollRig> plain = CreateDollRig(biped.Array());
+
+	const int32 PELVIS = 1, KNEE_L = 3, ANKLE_L = 4, KNEE_R = 7, ANKLE_R = 8, HEAD = 13;
+	VALIDATE(Throws([&]() { rig->SetPosture(EPosture::Crouching); })); // no foot bones yet
+	VALIDATE(Throws([&]() { rig->SetPosture((EPosture)7); }));
+	rig->SetPosture(EPosture::Standing); // standing needs no legs
+
+	PostureSettings ps = rig->GetPostureSettings();
+	VALIDATE(ps.crouchDropMetres == 0.3f && ps.seatDropMetres == 0.45f && ps.blendRate == 4.0f && ps.crouchSpeedFraction == 0.5f && ps.crouchSpinePitch.degrees == 15.0f && ps.seatSpinePitch.degrees == 5.0f);
+	VALIDATE(Throws([&]() { PostureSettings bad = ps; bad.crouchDropMetres = -0.1f; rig->SetPostureSettings(bad); }));
+	VALIDATE(Throws([&]() { PostureSettings bad = ps; bad.seatDropMetres = 2.0f; rig->SetPostureSettings(bad); }));
+	VALIDATE(Throws([&]() { PostureSettings bad = ps; bad.crouchSpeedFraction = 0; rig->SetPostureSettings(bad); }));
+	VALIDATE(Throws([&]() { PostureSettings bad = ps; bad.crouchSpinePitch = Degrees{ 70 }; rig->SetPostureSettings(bad); }));
+	VALIDATE(Throws([&]() { PostureSettings bad = ps; bad.blendRate = std::numeric_limits<float>::quiet_NaN(); rig->SetPostureSettings(bad); }));
+	VALIDATE(rig->PostureSpeedFraction() == 1.0f);
+
+	FootSettings fs;
+	fs.rate = 0;
+	fs.blendRate = 0;
+	for (IDollRig* r : { rig.operator->(), plain.operator->() })
+	{
+		r->SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
+		r->SetFootSettings(fs);
+		r->EnableFootIK(true);
+		r->SetLeanSpine("spine_01");
+	}
+
+	AutoFree<IStepFloorSupervisor> floor = CreateStepFloor();
+	floor->SetPlane(0.05f, Vec3{ 0, 0, 1 }); // the feet's soles are on z = 0 in the model, so the floor lifts them 5 cm
+	const float dt = 1.0f / 60.0f;
+	Matrix4x4 model = Matrix4x4::Translate(Vec3{ -1, 0.5f, 0 }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ -40 });
+	auto solveWith = [&](IDollRig& r) -> const RigReport&
+		{
+			pose->ClearIKCorrections();
+			r.Solve(*pose, model, dt, DollSurroundings{ floor });
+			return r.LastReport();
+		};
+
+	// Standing, the default, is the same pose as a rig that never heard of postures
+	solveWith(*plain);
+	Vec3 plainHead = BonePosition(*pose, model, HEAD), plainAnkle = BonePosition(*pose, model, ANKLE_L);
+	const RigReport& standing = solveWith(*rig);
+	VALIDATE(standing.postureDrop == 0 && standing.crouchBlend == 0 && standing.seatBlend == 0 && standing.posturePitch.degrees == 0);
+	VALIDATE(Length(BonePosition(*pose, model, HEAD) - plainHead) < 1.0e-6f && Length(BonePosition(*pose, model, ANKLE_L) - plainAnkle) < 1.0e-6f);
+	Vec3 ankles[2] = { BonePosition(*pose, model, ANKLE_L), BonePosition(*pose, model, ANKLE_R) };
+	float standingPelvis = BonePosition(*pose, model, PELVIS).z;
+	Vec3 forward = Rotate3(model, Vec3{ 0, 1, 0 });
+
+	struct Watch { float worstStep = 0, worstAnkle = 0, minKneeForward = 1; int32 outOfReach = 0; };
+	auto run = [&](EPosture p, int frames) -> Watch
+		{
+			rig->SetPosture(p);
+			Watch w;
+			float lastPelvis = BonePosition(*pose, model, PELVIS).z;
+			for (int i = 0; i < frames; i++)
+			{
+				const RigReport& r = solveWith(*rig);
+				float z = BonePosition(*pose, model, PELVIS).z;
+				w.worstStep = WalkMax(w.worstStep, fabsf(z - lastPelvis));
+				lastPelvis = z;
+				w.outOfReach += r.limbsOutOfReach;
+				w.worstAnkle = WalkMax(w.worstAnkle, Length(BonePosition(*pose, model, ANKLE_L) - ankles[0]));
+				w.worstAnkle = WalkMax(w.worstAnkle, Length(BonePosition(*pose, model, ANKLE_R) - ankles[1]));
+				if (r.postureDrop > 0.05f)
+				{
+					// The knees forward of the ankles
+					w.minKneeForward = WalkMin(w.minKneeForward, Dot(BonePosition(*pose, model, KNEE_L) - BonePosition(*pose, model, ANKLE_L), forward));
+					w.minKneeForward = WalkMin(w.minKneeForward, Dot(BonePosition(*pose, model, KNEE_R) - BonePosition(*pose, model, ANKLE_R), forward));
+				}
+			}
+			return w;
+		};
+
+	Watch crouch = run(EPosture::Crouching, 180);
+	const RigReport& crouched = rig->LastReport();
+	float crouchPelvis = BonePosition(*pose, model, PELVIS).z;
+	printf("Posture crouch: pelvis %.4f -> %.4f m (drop %.4f), step %.4f m/frame, ankles moved %.6f m, knees %.3f m forward, spine pitch %.2f deg, speed fraction %.3f, %d out of reach\n",
+		standingPelvis, crouchPelvis, crouched.postureDrop, crouch.worstStep, crouch.worstAnkle, crouch.minKneeForward, crouched.posturePitch.degrees, rig->PostureSpeedFraction(), crouch.outOfReach);
+	VALIDATE(rig->GetPosture() == EPosture::Crouching && crouched.crouchBlend == 1.0f && crouched.seatBlend == 0);
+	VALIDATE(NearlyEqual(crouched.postureDrop, 0.3f, 1.0e-5f) && NearlyEqual(standingPelvis - crouchPelvis, 0.3f, 1.0e-3f));
+	VALIDATE(crouch.worstStep < 0.025f && crouch.worstAnkle < 1.0e-3f && crouch.outOfReach == 0 && crouch.minKneeForward > 0.05f);
+	VALIDATE(NearlyEqual(crouched.posturePitch.degrees, 15.0f, 1.0e-3f) && NearlyEqual(rig->PostureSpeedFraction(), 0.5f, 1.0e-5f));
+	VALIDATE(crouched.footPlanted[0] && crouched.footPlanted[1]);
+
+	Watch seat = run(EPosture::Seated, 180);
+	const RigReport& seated = rig->LastReport();
+	float seatPelvis = BonePosition(*pose, model, PELVIS).z;
+	printf("Posture seated: pelvis %.4f m (drop %.4f), step %.4f m/frame, ankles moved %.6f m, knees %.3f m forward, spine pitch %.2f deg, speed fraction %.3f, %d out of reach\n",
+		seatPelvis, seated.postureDrop, seat.worstStep, seat.worstAnkle, seat.minKneeForward, seated.posturePitch.degrees, rig->PostureSpeedFraction(), seat.outOfReach);
+	VALIDATE(NearlyEqual(seated.postureDrop, 0.45f, 1.0e-5f) && NearlyEqual(standingPelvis - seatPelvis, 0.45f, 1.0e-3f) && seated.seatBlend == 1.0f && seated.crouchBlend == 0);
+	VALIDATE(seat.worstStep < 0.025f && seat.worstAnkle < 1.0e-3f && seat.outOfReach == 0 && seat.minKneeForward > 0.05f && rig->PostureSpeedFraction() == 0);
+
+	Watch stand = run(EPosture::Standing, 240);
+	const RigReport& stood = rig->LastReport();
+	float headError = Length(BonePosition(*pose, model, HEAD) - plainHead);
+	printf("Posture standing again: pelvis %.4f m, head %.6f m from the plain rig's, step %.4f m/frame\n", BonePosition(*pose, model, PELVIS).z, headError, stand.worstStep);
+	VALIDATE(stood.postureDrop == 0 && stood.crouchBlend == 0 && stood.seatBlend == 0 && headError < 1.0e-5f && stand.worstStep < 0.035f && stand.worstAnkle < 1.0e-3f);
+	VALIDATE(rig->PostureSpeedFraction() == 1.0f);
+
+	printf("IK posture: passed\n");
+}
+
+// A crouching doll walks at crouchSpeedFraction of the speed with its pelvis lower and does not run; seated it stops; standing it walks and runs as before
+void TestWalkCrouch()
+{
+	auto measure = [](IK::EPosture posture, float speed, float& topSpeed, float& pelvisZ, float& runBlend, int32& outOfReach, float& toeBelow)
+		{
+			WalkRun run;
+			if (posture != IK::EPosture::Standing)
+			{
+				IK::PostureSettings ps = run.rig->GetPostureSettings();
+				ps.blendRate = 0;
+				run.rig->SetPostureSettings(ps);
+				run.rig->SetPosture(posture);
+			}
+			run.Start();
+			topSpeed = 0;
+			runBlend = 0;
+			pelvisZ = 0;
+			for (int i = 0; i < 300; i++)
+			{
+				run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, speed });
+				run.Frame();
+				if (i > 120)
+				{
+					topSpeed = WalkMax(topSpeed, Length(run.walker->Report().velocity));
+					runBlend = WalkMax(runBlend, run.walker->Report().runBlend);
+					pelvisZ += BonePosition(*run.pose, run.walker->Model(), 1).z / 179.0f;
+				}
+			}
+			outOfReach = run.rigOutOfReach + run.walker->Report().outOfReachFrames;
+			toeBelow = run.worstToeBelow;
+			VALIDATE(run.alternationBreaks == 0);
+		};
+
+	float standSpeed, standPelvis, standRun, crouchSpeed, crouchPelvis, crouchRun, seatSpeed, seatPelvis, seatRun, crouchRunSpeed, crouchRunPelvis, crouchRunBlend;
+	int32 standOut, crouchOut, seatOut, crouchRunOut;
+	float standToe, crouchToe, seatToe, crouchRunToe;
+	measure(IK::EPosture::Standing, 0.9f, standSpeed, standPelvis, standRun, standOut, standToe);
+	measure(IK::EPosture::Crouching, 0.9f, crouchSpeed, crouchPelvis, crouchRun, crouchOut, crouchToe);
+	measure(IK::EPosture::Crouching, 3.0f, crouchRunSpeed, crouchRunPelvis, crouchRunBlend, crouchRunOut, crouchRunToe);
+	measure(IK::EPosture::Seated, 0.9f, seatSpeed, seatPelvis, seatRun, seatOut, seatToe);
+	printf("Walk crouch: standing %.3f m/s pelvis %.3f m; crouched %.3f m/s pelvis %.3f m (%d out of reach, toe %.4f m); crouched asked to run %.3f m/s, run blend %.3f; seated %.3f m/s\n",
+		standSpeed, standPelvis, crouchSpeed, crouchPelvis, crouchOut, crouchToe, crouchRunSpeed, crouchRunBlend, seatSpeed);
+	VALIDATE(standOut == 0 && crouchOut == 0 && crouchRunOut == 0);
+	VALIDATE(crouchSpeed > 0.4f * standSpeed && crouchSpeed < 0.6f * standSpeed);
+	VALIDATE(standPelvis - crouchPelvis > 0.25f);
+	VALIDATE(crouchRunBlend == 0 && crouchRunSpeed < 0.6f * standSpeed + 0.05f);
+	VALIDATE(seatSpeed < 0.02f);
+	VALIDATE(crouchToe < 0.001f && crouchRunToe < 0.001f);
+	printf("Walk crouch: passed\n");
+}
+
+// Two dolls, each with its own rig and pose: A's left hand reaches for a point on B's right hand, and A's right hand for a point on a prop held in B's left hand, each frame after B is solved, as the doll house orders them.
+// B's hands move every frame. A's hands land on B's solved bones within a tenth of a millimetre, and A's head looks at B's
+void TestPairedRigs()
+{
+	using namespace IK;
+	using namespace Skinning;
+
+	WalkBiped bipedA, bipedB;
+	AutoFree<ISkeletonPose> poseA = CreateSkeletonPose(bipedA.Array());
+	AutoFree<ISkeletonPose> poseB = CreateSkeletonPose(bipedB.Array());
+	AutoFree<IDollRig> rigA = CreateDollRig(bipedA.Array());
+	AutoFree<IDollRig> rigB = CreateDollRig(bipedB.Array());
+	InstantHands(*rigA);
+	InstantHands(*rigB);
+	rigA->SetLookAtBones("neck_01 neck_02 head", "");
+	LookAtSettings ls = rigA->GetLookAtSettings();
+	ls.turnRate = 0;
+	ls.blendRate = 0;
+	rigA->SetLookAtSettings(ls);
+
+	const int32 HAND_L = 16, HAND_R = 19, HEAD = 13;
+	// A at the origin facing +Y, B 0.9 m ahead facing A
+	Matrix4x4 modelA = Matrix4x4::Identity();
+	Matrix4x4 modelB = Matrix4x4::Translate(Vec3{ 0, 0.9f, 0 }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ 180 });
+	Matrix4x4 socket = Matrix4x4::Translate(Vec3{ 0.0f, 0.0f, -0.08f }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ 25 }); // a prop in B's left hand
+	Vec3 propPoint{ 0.02f, 0.0f, -0.05f };  // a point on the prop, such as its blade
+	Vec3 wristPoint{ 0.0f, 0.0f, -0.03f };  // a point in the space of B's right hand
+	const float dt = 1.0f / 60.0f;
+
+	float worstHand = 0, worstProp = 0, worstLook = 0;
+	int32 outOfReach = 0;
+	for (int i = 0; i < 120; i++)
+	{
+		float t = (float)i * dt;
+		float sway = 0.05f * sinf(3.0f * t);
+
+		// B moves its hands, solved first
+		poseB->ClearIKCorrections();
+		rigB->SetLimbTarget("upperarm_r lowerarm_r hand_r", Vec3{ 0.2f + sway, 0.45f, 1.3f }, Vec3{ 0.6f, 0.9f, 1.0f }, 1.0f);
+		rigB->SetLimbTarget("upperarm_l lowerarm_l hand_l", Vec3{ -0.2f, 0.47f - sway, 1.25f }, Vec3{ -0.6f, 0.9f, 1.0f }, 1.0f);
+		rigB->Solve(*poseB, modelB, dt, DollSurroundings{});
+
+		// A takes its targets from B as solved this frame
+		Vec3 bWrist = Apply(modelB * poseB->GetBoneWorld(HAND_R), wristPoint);
+		Vec3 bProp = Apply(modelB * poseB->GetBoneWorld(HAND_L) * socket, propPoint);
+		Vec3 bHead = BonePosition(*poseB, modelB, HEAD);
+		poseA->ClearIKCorrections();
+		rigA->SetLimbTargetBending("upperarm_l lowerarm_l hand_l", bWrist, 1.0f);
+		rigA->SetLimbTargetBending("upperarm_r lowerarm_r hand_r", bProp, 1.0f);
+		rigA->SetLookAt(bHead, 1.0f);
+		rigA->Solve(*poseA, modelA, dt, DollSurroundings{});
+		outOfReach += rigA->LastReport().limbsOutOfReach;
+
+		worstHand = WalkMax(worstHand, Length(BonePosition(*poseA, modelA, HAND_L) - bWrist));
+		worstProp = WalkMax(worstProp, Length(BonePosition(*poseA, modelA, HAND_R) - bProp));
+		Vec3 toB = bHead - BonePosition(*poseA, modelA, HEAD);
+		worstLook = WalkMax(worstLook, AngleBetweenDegrees(BipedHeadForward(*poseA, modelA), toB));
+	}
+
+	// The elbows bend the way the arms bend as posed: out to the sides, not through the body
+	Vec3 elbowL = BonePosition(*poseA, modelA, 15), elbowR = BonePosition(*poseA, modelA, 18);
+	printf("Paired rigs: A's hand on B's hand %.6f m, on B's prop %.6f m, look %.3f deg off B's head, elbows x %.3f %.3f m, %d out of reach\n", worstHand, worstProp, worstLook, elbowL.x, elbowR.x, outOfReach);
+	VALIDATE(worstHand < 1.0e-4f && worstProp < 1.0e-4f && worstLook < 0.5f && outOfReach == 0);
+	VALIDATE(elbowL.x > -0.05f && elbowR.x < 0.05f);
+	VALIDATE(Throws([&]() { rigA->SetLimbTargetBending("upperarm_l hand_l", Vec3{ 0, 0, 0 }, 1.0f); }));
+	VALIDATE(Throws([&]() { rigA->SetLimbTargetBending("upperarm_l lowerarm_l hand_l", Vec3{ std::numeric_limits<float>::quiet_NaN(), 0, 0 }, 1.0f); }));
+	printf("IK paired rigs: passed\n");
+}
+
 void TestWalk()
 {
 	TestWalkErrors();
@@ -8042,6 +8451,10 @@ void TestWalk()
 	TestSecondaryMotion();
 	TestBreathing();
 	TestEyes();
+	TestHandContacts();
+	TestPosture();
+	TestWalkCrouch();
+	TestPairedRigs();
 }
 
 // ---- Body slots (EAnimationSlot): animations on the LowerBody, UpperBody and Head of a body at once ----
