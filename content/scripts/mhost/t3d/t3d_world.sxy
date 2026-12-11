@@ -1240,6 +1240,7 @@
 
 // B gives her the staff or stands it back on the floor
 (method World.ToggleIKStaff -> :
+	(this.CancelShowIKCheck)
 	(if this.isShowIK
 		(this.ikStaffOn = (not this.ikStaffOn))
 		(if (not this.ikStaffOn)
@@ -1256,6 +1257,7 @@
 
 // N shifts the staff between her left hand and both hands. Her right hand lets go of the pole to take the staff
 (method World.ToggleIKStaffTwoHanded -> :
+	(this.CancelShowIKCheck)
 	(if (not this.isShowIK)
 		(return)
 	)
@@ -1450,6 +1452,7 @@
 
 // G holds her right hand on the pole or lets it go
 (method World.ToggleIKGrip -> :
+	(this.CancelShowIKCheck)
 	(if (this.isShowIK and this.ikWalkOn)
 		(this.Log "Right hand: the pole stays put while she walks")
 		(return)
@@ -1523,6 +1526,7 @@
 
 // H switches her between the disco dance and her bind pose, crossfading over T3D.Config.Dolls.ToggleBlendSeconds. The dance starts again from its beginning
 (method World.ToggleIKDance -> :
+	(this.CancelShowIKCheck)
 	(if this.isShowIK
 		(Float32 blendSeconds = T3D.Config.Dolls.ToggleBlendSeconds)
 		(this.ikDancing = (not this.ikDancing))
@@ -2034,8 +2038,18 @@
 	(this.ikWalkOn = false)
 )
 
+// A key pressed in ShowMarySueIK changes the startup setup that the headless self-check of CheckShowIKStep assumes (the disco dance on the slab, her right hand on the pole), so the check is dropped rather than judging what the key changed. Left alone, the check runs and judges as before
+(method World.CancelShowIKCheck -> :
+	(if ((not this.isShowIK) or this.ikChecked)
+		(return)
+	)
+	(this.ikChecked = true)
+	(this.Log "SHOWIK-CHECK: cancelled by a key press")
+)
+
 // P: starts her walking from where she stands, or asks her to stop, or, while she settles, to walk on
 (method World.ToggleIKWalk -> :
+	(this.CancelShowIKCheck)
 	(if (not this.isShowIK)
 		(return)
 	)
@@ -2057,6 +2071,7 @@
 
 // She leaves the dance for her bind pose (the walk is not an animation), lets go of the pole, and the gait starts from her root, heading and ankles as they are now. Foot IK is off while she walks: the gait plants her feet
 (method World.StartIKWalk -> :
+	(this.CancelShowIKCheck)
 	(Rococo.Dolls.IDollHouse dolls = this.ikDolls)
 	(ROID bodyId = this.ikBodyId)
 	(if this.ikDancing
@@ -2223,6 +2238,7 @@
 
 // F10 turns foot IK on and off
 (method World.ToggleIKFeet -> :
+	(this.CancelShowIKCheck)
 	(if this.isShowIK
 		(this.ikFeetEnabled = (not this.ikFeetEnabled))
 		// While she walks the gait places her feet, and foot IK comes back on as this says when she stops
@@ -2239,6 +2255,7 @@
 
 // F12 turns look-at on and off
 (method World.ToggleIKLookAt -> :
+	(this.CancelShowIKCheck)
 	(if this.isShowIK
 		(this.ikLookAtEnabled = (not this.ikLookAtEnabled))
 		(this.ApplyIKLookAt)
@@ -2252,6 +2269,7 @@
 
 // J cycles the step: 0, 10, 20, 30, 40 cm, then 0 again
 (method World.CycleIKStep -> :
+	(this.CancelShowIKCheck)
 	(if this.isShowIK
 		(this.ikStepIndex += 1)
 		(if (this.ikStepIndex > 4)
@@ -2263,6 +2281,7 @@
 
 // K freezes and unfreezes the target orb
 (method World.ToggleIKTargetFrozen -> :
+	(this.CancelShowIKCheck)
 	(if this.isShowIK
 		(this.ikTargetFrozen = (not this.ikTargetFrozen))
 		(if this.ikTargetFrozen
