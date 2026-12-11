@@ -78,6 +78,24 @@
 (alias LeftHandBone T3D.Config.Dolls.LeftHandBone)
 (alias RightHandBone T3D.Config.Dolls.RightHandBone)
 
+// The hips (the roots of the legs) and the arms, root first, with their shoulders and elbows, which the procedural walk (T3D.Walk in objects/t3d.walk.sxy) measures and poses the doll by
+(function LeftHipBone -> (Sys.Type.IString bone): (bone = "thigh_l"))
+(function RightHipBone -> (Sys.Type.IString bone): (bone = "thigh_r"))
+(function LeftArmBones -> (Sys.Type.IString bones): (bones = "upperarm_l lowerarm_l hand_l"))
+(function RightArmBones -> (Sys.Type.IString bones): (bones = "upperarm_r lowerarm_r hand_r"))
+(function LeftShoulderBone -> (Sys.Type.IString bone): (bone = "upperarm_l"))
+(function RightShoulderBone -> (Sys.Type.IString bone): (bone = "upperarm_r"))
+(function LeftElbowBone -> (Sys.Type.IString bone): (bone = "lowerarm_l"))
+(function RightElbowBone -> (Sys.Type.IString bone): (bone = "lowerarm_r"))
+(alias LeftHipBone T3D.Config.Dolls.LeftHipBone)
+(alias RightHipBone T3D.Config.Dolls.RightHipBone)
+(alias LeftArmBones T3D.Config.Dolls.LeftArmBones)
+(alias RightArmBones T3D.Config.Dolls.RightArmBones)
+(alias LeftShoulderBone T3D.Config.Dolls.LeftShoulderBone)
+(alias RightShoulderBone T3D.Config.Dolls.RightShoulderBone)
+(alias LeftElbowBone T3D.Config.Dolls.LeftElbowBone)
+(alias RightElbowBone T3D.Config.Dolls.RightElbowBone)
+
 // The look-at chain of the Body, root first, and the eyes of the Face, as IDollHouse.SetLookAtBones takes them. LeftEyeBone is the eye the headless test measures
 (function LookAtChainBones -> (Sys.Type.IString bones): (bones = "neck_01 neck_02 head"))
 (function EyeBones -> (Sys.Type.IString bones): (bones = "facial_l_eye facial_r_eye"))
@@ -518,6 +536,102 @@
 (alias TargetSweepSeconds T3D.Config.IK.TargetSweepSeconds)
 (alias TargetBobSeconds T3D.Config.IK.TargetBobSeconds)
 
+
+(namespace T3D.Config.Walk)
+
+// ---- Procedural walking: T3D.Walk in objects/t3d.walk.sxy, a gait driven by rules, not a walk animation. In ShowMarySueIK, P sets her walking to and fro across the floor and over the step, and P again stops her, see World.ToggleIKWalk.
+// The bones are those of T3D.Config.Dolls. Distances are metres, times seconds. The headless test doll.walk.sxy checks the gait with these values
+
+// Starts and stops the walk, see World.ToggleIKWalk. P is not used by the other t3d keys
+(function WalkKeyName -> (Sys.Type.IString keyName): (keyName = "P"))
+(alias WalkKeyName T3D.Config.Walk.WalkKeyName)
+
+// True if she walks from the start. False keeps ShowMarySueIK and its self-check as they were
+(function WalkAtStart -> (Bool isWalking): (isWalking = false))
+(alias WalkAtStart T3D.Config.Walk.WalkAtStart)
+
+// The walking speed, and the seconds a foot takes to swing from one spot to the next. A step is speed times (StepSeconds + DoubleSupportSeconds) long, at most MaxStepMetres, which caps the speed
+(function Speed -> (Float32 metresPerSecond): (metresPerSecond = 0.9))
+(function StepSeconds -> (Float32 seconds): (seconds = 0.5))
+(function MaxStepMetres -> (Float32 metres): (metres = 0.6))
+(alias Speed T3D.Config.Walk.Speed)
+(alias StepSeconds T3D.Config.Walk.StepSeconds)
+(alias MaxStepMetres T3D.Config.Walk.MaxStepMetres)
+
+// The least time both feet are planted between two swings
+(function DoubleSupportSeconds -> (Float32 seconds): (seconds = 0.06))
+(alias DoubleSupportSeconds T3D.Config.Walk.DoubleSupportSeconds)
+
+// Moving, the foot that is not ahead of the other swings once it is this far behind its place under the hip, or TurnTriggerMetres from that place as she turns. Stopped, a foot further than SettleMetres from its place steps into it
+(function TriggerMetres -> (Float32 metres): (metres = 0.04))
+(function TurnTriggerMetres -> (Float32 metres): (metres = 0.15))
+(function SettleMetres -> (Float32 metres): (metres = 0.04))
+(alias TriggerMetres T3D.Config.Walk.TriggerMetres)
+(alias TurnTriggerMetres T3D.Config.Walk.TurnTriggerMetres)
+(alias SettleMetres T3D.Config.Walk.SettleMetres)
+
+// How high the ankle of the swinging foot lifts at mid swing, above the line from where it took off to where it lands
+(function LiftMetres -> (Float32 metres): (metres = 0.08))
+(alias LiftMetres T3D.Config.Walk.LiftMetres)
+
+// How fast she turns, and how fast she speeds up and slows down, metres a second a second
+(function TurnRate -> (Sys.Maths.Degrees degreesPerSecond): (degreesPerSecond = 120))
+(function Acceleration -> (Float32 metresPerSecondSquared): (metresPerSecondSquared = 1.5))
+(alias TurnRate T3D.Config.Walk.TurnRate)
+(alias Acceleration T3D.Config.Walk.Acceleration)
+
+// The pelvis: lowered by CrouchMetres from her bind height so the knees keep a bend, raised by BobMetres at mid swing, and shifted ShiftMetres towards the stance foot at mid swing.
+// It also drops so each leg reaches its foot with at most LegStretch of its length, which lowers it at double support, and rises again at RiseRate a second
+(function CrouchMetres -> (Float32 metres): (metres = 0.03))
+(function BobMetres -> (Float32 metres): (metres = 0.015))
+(function ShiftMetres -> (Float32 metres): (metres = 0.03))
+(function LegStretch -> (Float32 fraction): (fraction = 0.97))
+(function RiseRate -> (Float32 rate): (rate = 10))
+(alias CrouchMetres T3D.Config.Walk.CrouchMetres)
+(alias BobMetres T3D.Config.Walk.BobMetres)
+(alias ShiftMetres T3D.Config.Walk.ShiftMetres)
+(alias LegStretch T3D.Config.Walk.LegStretch)
+(alias RiseRate T3D.Config.Walk.RiseRate)
+
+// The most the pelvis drops below CrouchMetres to let a leg reach a foot left far behind, as when she turns sharply. Such a foot steps next, out of turn if it must (IWalkGait.ForcedSteps)
+(function MaxPelvisDropMetres -> (Float32 metres): (metres = 0.2))
+(alias MaxPelvisDropMetres T3D.Config.Walk.MaxPelvisDropMetres)
+
+// A planted foot further than this fraction of its leg's reach (LegStretch) from under its hip steps next, out of turn if it must
+(function ForcedStepReach -> (Float32 fraction): (fraction = 0.8))
+(alias ForcedStepReach T3D.Config.Walk.ForcedStepReach)
+
+// The planted leg holds the body back: once a planted foot is this fraction of its leg's reach from under its hip the body slows, and at LeashEndReach it waits for the other foot to step. Keeps her from outrunning a foot left behind in a sharp turn
+(function LeashStartReach -> (Float32 fraction): (fraction = 0.4))
+(alias LeashStartReach T3D.Config.Walk.LeashStartReach)
+
+(function LeashEndReach -> (Float32 fraction): (fraction = 0.55))
+(alias LeashEndReach T3D.Config.Walk.LeashEndReach)
+
+// The knees bend towards a point this far ahead of the middle of each leg. True keeps the feet as they are at the bind pose, flat, as the legs move (IDollHouse.SetLimbEndOrientation)
+(function KneePoleMetres -> (Float32 metres): (metres = 0.6))
+(function FlatFeet -> (Bool isFlat): (isFlat = true))
+(alias KneePoleMetres T3D.Config.Walk.KneePoleMetres)
+(alias FlatFeet T3D.Config.Walk.FlatFeet)
+
+// The arms that hold nothing hang ArmHangFraction of their length below the shoulder and ArmOutwards out to the side, and swing ArmSwingMetres forwards and back against the foot on their side. False leaves the arms as posed
+(function ArmSwing -> (Bool isSwinging): (isSwinging = true))
+(function ArmHangFraction -> (Float32 fraction): (fraction = 0.8))
+(function ArmOutwards -> (Float32 metres): (metres = 0.12))
+(function ArmSwingMetres -> (Float32 metres): (metres = 0.15))
+(alias ArmSwing T3D.Config.Walk.ArmSwing)
+(alias ArmHangFraction T3D.Config.Walk.ArmHangFraction)
+(alias ArmOutwards T3D.Config.Walk.ArmOutwards)
+(alias ArmSwingMetres T3D.Config.Walk.ArmSwingMetres)
+
+// ShowMarySueIK walks her to and fro between where she stands and a point PatrolMetres away, along her forward turned PatrolTurn to her left, so she passes the pole and steps down off the step and back up onto it.
+// She turns for the next point when she is within PatrolArriveMetres of it
+(function PatrolMetres -> (Float32 metres): (metres = 2.5))
+(function PatrolTurn -> (Sys.Maths.Degrees degrees): (degrees = 20))
+(function PatrolArriveMetres -> (Float32 metres): (metres = 0.3))
+(alias PatrolMetres T3D.Config.Walk.PatrolMetres)
+(alias PatrolTurn T3D.Config.Walk.PatrolTurn)
+(alias PatrolArriveMetres T3D.Config.Walk.PatrolArriveMetres)
 
 (namespace T3D.Config.PostProcess)
 

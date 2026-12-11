@@ -29,6 +29,7 @@
 (namespace T3D)
 (using T3D)
 (using T3D.Objects)
+(using T3D.Walk)
 
 (class World (defines T3D.IWorld)
 	(Vec3 cameraPos)
@@ -155,6 +156,22 @@
 	(Float32 ikShoulderGripMin) // the smallest and largest distance of her right shoulder from the grip point over the samples
 	(Float32 ikShoulderGripMax)
 	(Float32 ikArmLength)      // her right upper arm and forearm, metres
+	(T3D.Walk.IWalkGait ikWalk)      // procedural walking, see T3D.Walk in objects/t3d.walk.sxy. P starts and stops it, see World.ToggleIKWalk
+	(T3D.Walk.IWalkFloor ikWalkFloor) // the floor her feet land on: the floor top and the step, kept as the IK floor by ApplyIKStep
+	(Bool ikWalkOn)            // true from P until she has stopped and her feet have settled
+	(Bool ikWalkStopping)      // true once P has asked her to stop
+	(Bool ikWalkWarm)          // true once her legs have eased onto the feet of the gait, so she starts moving only then and no foot slides
+	(Bool ikWalkToB)           // true while she walks to ikWalkB, false while she walks back to ikWalkA
+	(Vec3 ikWalkA)             // the ends of her walk to and fro, world
+	(Vec3 ikWalkB)
+	(Matrix4x4 ikWalkStartModel) // the model matrix she was built with, whose rotation the gait turns
+	(Float32 ikWalkStartYaw)   // the heading of that model matrix, degrees anticlockwise from +x
+	(Vec3 ikHeadLocal)         // ikHead in her body frame (forward, left, up), so the target orb's sweep follows her as she walks
+	(Vec3 ikStaffShoulderLocal) // ikStaffShoulder in her body frame, so the staff swing turns with her
+	(Float32 ikLeftArmLength)  // her arms, shoulder to elbow to wrist, metres
+	(Float32 ikRightArmLength)
+	(Bool ikWalkLeftArm)       // true while the walk swings her left arm, which holds nothing
+	(Bool ikWalkRightArm)
 )
 
 (method World.UpdateMouseLook (Vec2 delta)-> :
@@ -876,6 +893,9 @@
 	(headBind.z = (headBind.z - rootZ))
 	(this.ikHead = headBind)
 	
+	// The procedural walk measures her legs and arms here, at her bind pose
+	(this.BuildIKWalk model)
+	
 	// The step: under her left foot, ending half way to her right foot, on the axis her feet are apart along, as in doll.ik.sxy
 	(Float32 apartX = (rightBind.x - leftBind.x))
 	(Float32 apartY = (rightBind.y - leftBind.y))
@@ -1084,6 +1104,10 @@
 	(this.ikStaffOn = T3D.Config.IK.StaffAtStart)
 	(this.ikStaffTwoHanded = false)
 	(this.ApplyIKStaff)
+	
+	(if T3D.Config.Walk.WalkAtStart
+		(this.StartIKWalk)
+	)
 )
 
 // The staff of MakeStaff (the rod tesselator), standing on the floor at StaffRestX, StaffRestY until B gives it to her. The bones, palm points and swing are those of T3D.Config.IK, as the rig and doll house know no bone names
@@ -1340,6 +1364,29 @@
 	(stepBody.SetScale stepScale)
 	(stepBody.SetModelMatrix stepModel)
 	
+	// The floor her feet land on when she walks is the IK floor
+	(if (this.ikWalkFloor ?)
+		(this.ikWalkFloor.SetBaseHeight floorTop)
+		(this.ikWalkFloor.ClearSteps)
+		(if (step > 0)
+			(Float32 walkStepTop = (floorTop + step))
+			(this.ikWalkFloor.AddStep this.ikStepX0 this.ikStepY0 this.ikStepX1 this.ikStepY1 walkStepTop)
+		)
+	)
+	
+	(Vec3 up = 0 0 1)
+	(this.ikDolls.ClearIKFloor)
+	(this.ikDolls.SetIKFloorPlane floorTop up)
+	(if (step > 0)
+		(Float32 stepTop = (floorTop + step))
+		(this.ikDolls.AddIKFloorStep this.ikStepX0 this.ikStepY0 this.ikStepX1 this.ikStepY1 stepTop)
+	)
+	
+	// While she walks the gait places her root and her feet
+	(if this.ikWalkOn
+		(return)
+	)
+	
 	(Float32 rootZ = floorTop)
 	(IBody body = this.ikBodyBody)
 	(Matrix4x4 m)
@@ -1357,14 +1404,6 @@
 		(hair.GetModel m)
 		(m.r2.w = rootZ)
 		(hair.SetModelMatrix m)
-	)
-	
-	(Vec3 up = 0 0 1)
-	(this.ikDolls.ClearIKFloor)
-	(this.ikDolls.SetIKFloorPlane floorTop up)
-	(if (step > 0)
-		(Float32 stepTop = (floorTop + step))
-		(this.ikDolls.AddIKFloorStep this.ikStepX0 this.ikStepY0 this.ikStepX1 this.ikStepY1 stepTop)
 	)
 	
 	(this.ikDolls.EnableFootIK this.ikBodyId this.ikFeetEnabled)
@@ -1411,6 +1450,10 @@
 
 // G holds her right hand on the pole or lets it go
 (method World.ToggleIKGrip -> :
+	(if (this.isShowIK and this.ikWalkOn)
+		(this.Log "Right hand: the pole stays put while she walks")
+		(return)
+	)
 	(if this.isShowIK
 		// Her right hand leaves the staff to take the pole
 		(if ((not this.ikGripOn) and this.ikStaffTwoHanded)
@@ -1506,6 +1549,7 @@
 		(this.ikTime += dt)
 	)
 	(this.ikCheckClock += dt)
+	(this.AdvanceIKWalk dt)
 	(this.PlaceIKTarget)
 	(if this.ikLookAtEnabled
 		(this.ikDolls.SetLookAt this.ikBodyId this.ikTarget 1)
@@ -1948,11 +1992,243 @@
 	)
 )
 
+// ---- Procedural walking in ShowMarySueIK: T3D.Walk in objects/t3d.walk.sxy and T3D.Config.Walk. P sets her walking to and fro, P again stops her ----
+
+// Measures her for the gait at her bind pose, as she was built with the model matrix model: her legs and feet (WalkMeasureDoll) and her arms. The floor her feet land on is set by ApplyIKStep.
+// The walk goes to and fro from where she stands to PatrolMetres along her forward turned PatrolTurn to her left
+(method World.BuildIKWalk (Matrix4x4 model)-> :
+	(Rococo.Dolls.IDollHouse dolls = this.ikDolls)
+	(ROID bodyId = this.ikBodyId)
+	(this.ikWalkStartModel = model)
+	(Float32 startYaw = (Sys.Maths.F32.ArcTanYX this.ikForward.y this.ikForward.x))
+	(this.ikWalkStartYaw = (startYaw * 57.2957795))
+	
+	(Float32 floorTop = T3D.Config.IK.FloorTopHeight)
+	(T3D.Walk.IWalkFloor floor (T3D.Walk.NewWalkStepFloor floorTop))
+	(this.ikWalkFloor = floor)
+	(T3D.Walk.IWalkGait gait (T3D.Walk.NewWalkGait floor))
+	(this.ikWalk = gait)
+	(WalkMeasureDoll dolls bodyId model gait)
+	
+	(IString leftShoulder = T3D.Config.Dolls.LeftShoulderBone)
+	(IString leftElbow = T3D.Config.Dolls.LeftElbowBone)
+	(IString leftHand = T3D.Config.Dolls.LeftHandBone)
+	(IString rightShoulder = T3D.Config.Dolls.RightShoulderBone)
+	(IString rightElbow = T3D.Config.Dolls.RightElbowBone)
+	(IString rightHand = T3D.Config.Dolls.RightHandBone)
+	(this.ikLeftArmLength = (WalkArmLength dolls bodyId leftShoulder leftElbow leftHand))
+	(this.ikRightArmLength = (WalkArmLength dolls bodyId rightShoulder rightElbow rightHand))
+	
+	(Vec3 a = model.r0.w model.r1.w 0)
+	(this.ikWalkA = a)
+	(Degrees turn = T3D.Config.Walk.PatrolTurn)
+	(Radians turnRadians = (Sys.Maths.ToRadians turn))
+	(Float32 turnValue = turnRadians.Value)
+	(Float32 patrolYaw = (startYaw + turnValue))
+	(Float32 patrol = T3D.Config.Walk.PatrolMetres)
+	(Float32 bx = (a.x + (patrol * (Sys.Maths.F32.Cos patrolYaw))))
+	(Float32 by = (a.y + (patrol * (Sys.Maths.F32.Sin patrolYaw))))
+	(Vec3 b = bx by 0)
+	(this.ikWalkB = b)
+	(this.ikWalkToB = true)
+	(this.ikWalkOn = false)
+)
+
+// P: starts her walking from where she stands, or asks her to stop, or, while she settles, to walk on
+(method World.ToggleIKWalk -> :
+	(if (not this.isShowIK)
+		(return)
+	)
+	(IString walkKey = T3D.Config.Walk.WalkKeyName)
+	(if (not this.ikWalkOn)
+		(this.StartIKWalk)
+		(IStringBuilder sb = (NewPathBuilder))
+		(#build sb "Walk: walking. " walkKey " stops her")
+		(this.Log sb)
+		(return)
+	)
+	(this.ikWalkStopping = (not this.ikWalkStopping))
+	(if this.ikWalkStopping
+		(this.Log "Walk: stopping")
+	else
+		(this.Log "Walk: walking on")
+	)
+)
+
+// She leaves the dance for her bind pose (the walk is not an animation), lets go of the pole, and the gait starts from her root, heading and ankles as they are now. Foot IK is off while she walks: the gait plants her feet
+(method World.StartIKWalk -> :
+	(Rococo.Dolls.IDollHouse dolls = this.ikDolls)
+	(ROID bodyId = this.ikBodyId)
+	(if this.ikDancing
+		(Float32 blendSeconds = T3D.Config.Dolls.ToggleBlendSeconds)
+		(this.ikDancing = false)
+		(dolls.StopAnimation this.ikBodyId blendSeconds)
+		(dolls.StopAnimation this.ikFaceId blendSeconds)
+		(if this.ikHasHair
+			(dolls.StopAnimation this.ikHairId blendSeconds)
+		)
+		(this.Log "MarySue: bind pose")
+	)
+	(if this.ikGripOn
+		(this.ikGripOn = false)
+		(this.ApplyIKGrip)
+		(this.Log "Right hand: free")
+	)
+	(dolls.EnableFootIK bodyId false)
+	
+	(Matrix4x4 m)
+	(this.ikBodyBody.GetModel m)
+	(Vec3 root = m.r0.w m.r1.w m.r2.w)
+	(Float32 yaw = (Sys.Maths.F32.ArcTanYX this.ikForward.y this.ikForward.x))
+	(Float32 yawDegrees = (yaw * 57.2957795))
+	(IString leftFoot = T3D.Config.Dolls.LeftFootBone)
+	(IString rightFoot = T3D.Config.Dolls.RightFootBone)
+	(Vec3 leftAnkle)
+	(GetDollBonePosition dolls bodyId leftFoot leftAnkle)
+	(Vec3 rightAnkle)
+	(GetDollBonePosition dolls bodyId rightFoot rightAnkle)
+	(this.ikWalk.Start root yawDegrees leftAnkle rightAnkle)
+	
+	// Her head (the centre of the orb's sweep) and the shoulder of the staff swing in her body frame, so they follow her as she walks and turns
+	(Vec3 forward = this.ikForward.x this.ikForward.y 0)
+	(Float32 lx = (0 - this.ikForward.y))
+	(Vec3 left = lx this.ikForward.x 0)
+	(Float32 headDx = (this.ikHead.x - root.x))
+	(Float32 headDy = (this.ikHead.y - root.y))
+	(Vec3 headD = headDx headDy 0)
+	(this.ikHeadLocal.x = (Sys.Geometry.F32.Dot headD forward))
+	(this.ikHeadLocal.y = (Sys.Geometry.F32.Dot headD left))
+	(this.ikHeadLocal.z = 0)
+	(this.ikStaffShoulderLocal.x = (Sys.Geometry.F32.Dot this.ikStaffShoulder forward))
+	(this.ikStaffShoulderLocal.y = (Sys.Geometry.F32.Dot this.ikStaffShoulder left))
+	(this.ikStaffShoulderLocal.z = this.ikStaffShoulder.z)
+	(this.ikWalkOn = true)
+	(this.ikWalkStopping = false)
+	(this.ikWalkWarm = false)
+)
+
+// Each frame while she walks: steers her to the end of the walk she is heading for, advances the gait, puts her Body, Face and Hair at its root and heading, her legs on its feet, and swings the arms that hold nothing.
+// The target orb, the staff swing and her forward follow her. When she has stopped and settled, her legs and swinging arms ease back and foot IK is as F10 left it
+(method World.AdvanceIKWalk (Float32 dt)-> :
+	(if (not this.ikWalkOn)
+		(return)
+	)
+	(Rococo.Dolls.IDollHouse dolls = this.ikDolls)
+	(ROID bodyId = this.ikBodyId)
+	(T3D.Walk.IWalkGait gait = this.ikWalk)
+	
+	(Vec3 root)
+	(gait.GetRoot root)
+	(if (this.ikWalkStopping or (not this.ikWalkWarm))
+		(gait.SetIntent 0 0 0)
+	else
+		(Vec3 goal = this.ikWalkA)
+		(if this.ikWalkToB (goal = this.ikWalkB))
+		(Float32 arrive = T3D.Config.Walk.PatrolArriveMetres)
+		(Float32 distance = (WalkFlatDistance root goal))
+		(if (distance < arrive)
+			(this.ikWalkToB = (not this.ikWalkToB))
+			(if this.ikWalkToB (goal = this.ikWalkB) else (goal = this.ikWalkA))
+		)
+		(Float32 dx = (goal.x - root.x))
+		(Float32 dy = (goal.y - root.y))
+		(Float32 speed = T3D.Config.Walk.Speed)
+		(gait.SetIntent dx dy speed)
+	)
+	(gait.Advance dt)
+	
+	(Matrix4x4 model)
+	(WalkModelMatrix gait this.ikWalkStartModel this.ikWalkStartYaw model)
+	(this.ikBodyBody.SetModelMatrix model)
+	(this.ikFaceBody.SetModelMatrix model)
+	(if this.ikHasHair
+		(this.ikHairBody.SetModelMatrix model)
+	)
+	
+	(Bool isFlat = T3D.Config.Walk.FlatFeet)
+	(WalkDriveLegs dolls bodyId gait isFlat)
+	
+	// Arms that hold nothing swing; the staff and the pole keep the arms that hold them
+	(Bool isSwinging = T3D.Config.Walk.ArmSwing)
+	(Bool leftFree = (isSwinging and (not this.ikStaffOn)))
+	(Bool rightFree = (isSwinging and (not (this.ikGripOn or this.ikStaffTwoHanded))))
+	(IString leftArm = T3D.Config.Dolls.LeftArmBones)
+	(IString rightArm = T3D.Config.Dolls.RightArmBones)
+	(if leftFree
+		(IString leftShoulder = T3D.Config.Dolls.LeftShoulderBone)
+		(WalkDriveArm dolls bodyId gait .Left leftArm leftShoulder this.ikLeftArmLength)
+	)
+	(this.ikWalkLeftArm = leftFree)
+	(if rightFree
+		(IString rightShoulder = T3D.Config.Dolls.RightShoulderBone)
+		(WalkDriveArm dolls bodyId gait .Right rightArm rightShoulder this.ikRightArmLength)
+	)
+	(this.ikWalkRightArm = rightFree)
+	
+	// Her forward, the centre of the orb's sweep and the shoulder of the staff swing turn and move with her
+	(Vec3 forward)
+	(gait.GetForward forward)
+	(this.ikForward = forward)
+	(Vec3 head)
+	(gait.ToWorldPoint this.ikHeadLocal head)
+	(this.ikHead.x = head.x)
+	(this.ikHead.y = head.y)
+	(Vec3 shoulder)
+	(gait.ToWorldDirection this.ikStaffShoulderLocal shoulder)
+	(this.ikStaffShoulder = shoulder)
+	
+	(if (not this.ikWalkWarm)
+		(IString leftLeg = T3D.Config.Dolls.LeftLegBones)
+		(IString rightLeg = T3D.Config.Dolls.RightLegBones)
+		(Float32 wl = (dolls.GetLimbWeight bodyId leftLeg))
+		(Float32 wr = (dolls.GetLimbWeight bodyId rightLeg))
+		(if ((wl > 0.99) and (wr > 0.99))
+			(this.ikWalkWarm = true)
+		)
+	)
+	
+	(WalkState state = gait.CurrentState)
+	(if (this.ikWalkStopping and (state == .Standing))
+		(this.EndIKWalk)
+	)
+)
+
+// She has stopped: her legs and the arms the walk swung ease back to her pose, and foot IK is as F10 left it
+(method World.EndIKWalk -> :
+	(Rococo.Dolls.IDollHouse dolls = this.ikDolls)
+	(ROID bodyId = this.ikBodyId)
+	(IString leftLeg = T3D.Config.Dolls.LeftLegBones)
+	(IString rightLeg = T3D.Config.Dolls.RightLegBones)
+	(dolls.ClearLimbTarget bodyId leftLeg)
+	(dolls.ClearLimbTarget bodyId rightLeg)
+	(if this.ikWalkLeftArm
+		(IString leftArm = T3D.Config.Dolls.LeftArmBones)
+		(dolls.ClearLimbTarget bodyId leftArm)
+	)
+	(if this.ikWalkRightArm
+		(IString rightArm = T3D.Config.Dolls.RightArmBones)
+		(dolls.ClearLimbTarget bodyId rightArm)
+	)
+	(this.ikWalkLeftArm = false)
+	(this.ikWalkRightArm = false)
+	(dolls.EnableFootIK bodyId this.ikFeetEnabled)
+	(this.ikWalk.Stop)
+	(this.ikWalkOn = false)
+	(this.ikWalkStopping = false)
+	(IString walkKey = T3D.Config.Walk.WalkKeyName)
+	(IStringBuilder sb = (NewPathBuilder))
+	(#build sb "Walk: standing. " walkKey " walks her again")
+	(this.Log sb)
+)
+
 // F10 turns foot IK on and off
 (method World.ToggleIKFeet -> :
 	(if this.isShowIK
 		(this.ikFeetEnabled = (not this.ikFeetEnabled))
-		(this.ikDolls.EnableFootIK this.ikBodyId this.ikFeetEnabled)
+		// While she walks the gait places her feet, and foot IK comes back on as this says when she stops
+		(if (not this.ikWalkOn)
+			(this.ikDolls.EnableFootIK this.ikBodyId this.ikFeetEnabled)
+		)
 		(if this.ikFeetEnabled
 			(this.Log "Foot IK: on")
 		else
@@ -2232,6 +2508,34 @@
 			)
 		else
 			(#build this.tempBuilder "Staff: on the floor. " staffKey " gives it to her")
+		)
+		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
+		
+		(ikRect.top = 178)
+		(ikRect.bottom = 198)
+		(gui.FillRect ikRect 0xFF404020)
+		(this.tempBuilder.Clear)
+		(this.tempBuilder.SetFormat 2 0 false false)
+		(IString walkKey = T3D.Config.Walk.WalkKeyName)
+		(if this.ikWalkOn
+			(Int32 steps = this.ikWalk.StepCount)
+			(Float32 walkSpeed = this.ikWalk.Speed)
+			(WalkFoot swinging = this.ikWalk.SwingFoot)
+			(IString foot = "both feet planted")
+			(if (swinging == .Left) (foot = "left foot swinging"))
+			(if (swinging == .Right) (foot = "right foot swinging"))
+			(WalkState walkState = this.ikWalk.CurrentState)
+			(IString doing = "walking")
+			(if (not this.ikWalkWarm) (doing = "easing in"))
+			(if (walkState == .Settling) (doing = "settling"))
+			(if (walkState == .Standing) (doing = "standing"))
+			(if this.ikWalkStopping
+				(#build this.tempBuilder "Walk: stopping, " doing ", " foot ", step " steps)
+			else
+				(#build this.tempBuilder "Walk: " doing ", " foot ", step " steps ", " walkSpeed " m/s. " walkKey " stops")
+			)
+		else
+			(#build this.tempBuilder "Walk: off. " walkKey " walks her to and fro")
 		)
 		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
 	)

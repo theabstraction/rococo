@@ -104,6 +104,9 @@
 	(Int32 ikStaffKey = (keyboard.GetVKeyFromName ikStaffKeyName))
 	(Sys.Type.IString ikStaffTwoHandedKeyName = T3D.Config.IK.StaffTwoHandedKeyName)
 	(Int32 ikStaffTwoHandedKey = (keyboard.GetVKeyFromName ikStaffTwoHandedKeyName))
+	// P sets her walking to and fro by the procedural gait (T3D.Walk), and stops her
+	(Sys.Type.IString ikWalkKeyName = T3D.Config.Walk.WalkKeyName)
+	(Int32 ikWalkKey = (keyboard.GetVKeyFromName ikWalkKeyName))
 	
 	(this.engine.SetGUIToggleKey guiToggleKey)
 	
@@ -217,6 +220,10 @@
 			
 			(if ((keyEvent.virtualKeyCode == ikStaffTwoHandedKey) and keyEvent.isUp)
 				(this.world.ToggleIKStaffTwoHanded)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == ikWalkKey) and keyEvent.isUp)
+				(this.world.ToggleIKWalk)
 			)
 			
 			(if ((keyEvent.virtualKeyCode == toggleAmbientOcclusionDebugKey) and keyEvent.isUp)
