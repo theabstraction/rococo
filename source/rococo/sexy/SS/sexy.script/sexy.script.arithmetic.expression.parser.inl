@@ -309,7 +309,7 @@ namespace Rococo
 								MemberDef def;
 								if (builder.TryGetVariableByName(OUT def, variable))
 								{
-									Throw(parent, "%s was not a literal type or a known identifier. The instances %s is recognized, but if %s was meant to be a method call, try wrapping it in parenthesis", variable, method);
+									Throw(parent, "%s was not a literal type or a known identifier. The instance %s is recognized, but if %s was meant to be a method call, try wrapping it in parenthesis", token, variable, method);
 								}
 
 								Throw(parent, "%s was not a literal type or a known identifier. If it was meant to be a method call, try wrapping it in parenthesis", token);

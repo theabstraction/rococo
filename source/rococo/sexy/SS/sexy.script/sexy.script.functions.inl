@@ -2249,6 +2249,14 @@ namespace Rococo
 
 			if (instanceStruct->IsStrongType() && Eq(methodName, "Value"))
 			{
+				if (instanceStruct->GetMember(0).UnderlyingType() != returnTypeStruct)
+				{
+					auto varType = instanceStruct->GetMember(0).UnderlyingType()->VarType();
+					if (varType != returnType)
+					{
+						Throw(s, "Type mismatch and implicit conversion not possible: %s to %s", GetFriendlyName(*instanceStruct), returnTypeStruct ? GetFriendlyName(*returnTypeStruct) : "primitive target");
+					}
+				}
 				// We have a pseudo function .Value -> (InnerType value) for strong types
 				ce.Builder.AssignVariableToRegister(instance, VM::REGISTER_D7);
 				return true;
