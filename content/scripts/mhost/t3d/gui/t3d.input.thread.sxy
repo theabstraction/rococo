@@ -107,6 +107,9 @@
 	// P sets her walking to and fro by the procedural gait (T3D.Walk), and stops her
 	(Sys.Type.IString ikWalkKeyName = T3D.Config.Walk.WalkKeyName)
 	(Int32 ikWalkKey = (keyboard.GetVKeyFromName ikWalkKeyName))
+	// M cycles her walk through walking, running, strafing and backpedalling
+	(Sys.Type.IString ikWalkModeKeyName = T3D.Config.Walk.WalkModeKeyName)
+	(Int32 ikWalkModeKey = (keyboard.GetVKeyFromName ikWalkModeKeyName))
 	
 	(this.engine.SetGUIToggleKey guiToggleKey)
 	
@@ -224,6 +227,10 @@
 			
 			(if ((keyEvent.virtualKeyCode == ikWalkKey) and keyEvent.isUp)
 				(this.world.ToggleIKWalk)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == ikWalkModeKey) and keyEvent.isUp)
+				(this.world.CycleIKWalkMode)
 			)
 			
 			(if ((keyEvent.virtualKeyCode == toggleAmbientOcclusionDebugKey) and keyEvent.isUp)

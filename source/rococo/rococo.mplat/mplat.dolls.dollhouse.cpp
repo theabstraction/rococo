@@ -130,6 +130,8 @@ namespace Rococo::Dolls
 			AutoFree<IK::IDollRig> rig;
 			AutoFree<IK::IDollWalker> walker; // Procedural walking with the rig (IDollHouse.SetWalkLegs, StartWalk), declared after the rig, which it refers to, so it is freed first
 			float walkTimeStep = 0; // IDollHouse.SetWalkTimeStep: a fixed time step for the walker, or 0 for the frame time
+			Vec3 walkFacing{ 0, 0, 0 }; // IDollHouse.SetWalkFacing, kept for each SetWalkIntent. Zero faces the travel
+			float walkSpeed = 0;        // The speed of the last SetWalkIntent, for SetWalkFacing
 			ROID leader;
 			const Geometry::ISubModel* leaderSubModel = nullptr; // The sub model the map was made for
 			std::vector<int32> leaderMap; // leaderMap[i] is the leader bone of bone i, or -1
@@ -571,8 +573,16 @@ namespace Rococo::Dolls
 							}
 						}
 
-						// A walk with a fixed time step (SetWalkTimeStep) solves its rig with the same step
+						// A walk with a fixed time step (SetWalkTimeStep) solves its rig with the same step, as do the bodies that follow its IK, so the eyes of a Face keep pace with the head of the Body
 						float bodyDt = (b.walker && b.walkTimeStep > 0) ? b.walkTimeStep : dtSeconds;
+						if (isFollower && !(b.walker && b.walkTimeStep > 0))
+						{
+							const IKBody* walkLeader = FindIKBody(b.leader);
+							if (walkLeader && walkLeader->walker && walkLeader->walkTimeStep > 0)
+							{
+								bodyDt = walkLeader->walkTimeStep;
+							}
+						}
 
 						if (b.walker && b.walker->Report().state != EWalkState::Off)
 						{
@@ -928,6 +938,44 @@ namespace Rococo::Dolls
 				out.limbsAssisted = r.limbsAssisted;
 				out.spineTurn = r.spineTurn;
 				out.clavicleTurn = r.clavicleTurn;
+				out.eyeYaw = r.eyeYaw;
+				out.eyePitch = r.eyePitch;
+				out.eyeDirection = r.eyeDirection;
+				out.leanPitch = r.leanPitch;
+				out.leanRoll = r.leanRoll;
+			}
+
+			void SetEyeBones(ROID entityId, const fstring& eyeBones) override
+			{
+				WithRig("SetEyeBones", entityId, [&eyeBones](IK::IDollRig& rig) { rig.SetEyeBones(eyeBones); });
+			}
+
+			void GetEyeSettings(ROID entityId, Rococo::Dolls::EyeConfig& out) override
+			{
+				const IK::EyeSettings& s = GetRig("GetEyeSettings", entityId).GetEyeSettings();
+				out.maxYaw = s.maxYaw;
+				out.maxPitch = s.maxPitch;
+				out.trackRate = s.trackRate;
+				out.saccadeSeconds = s.saccadeSeconds;
+				out.saccadeAmplitude = s.saccadeAmplitude;
+				out.saccadeSeed = s.saccadeSeed;
+			}
+
+			void SetEyeSettings(ROID entityId, const Rococo::Dolls::EyeConfig& in) override
+			{
+				IK::EyeSettings s;
+				s.maxYaw = in.maxYaw;
+				s.maxPitch = in.maxPitch;
+				s.trackRate = in.trackRate;
+				s.saccadeSeconds = in.saccadeSeconds;
+				s.saccadeAmplitude = in.saccadeAmplitude;
+				s.saccadeSeed = in.saccadeSeed;
+				WithRig("SetEyeSettings", entityId, [&s](IK::IDollRig& rig) { rig.SetEyeSettings(s); });
+			}
+
+			void SetWalkSpine(ROID entityId, const fstring& spineBones) override
+			{
+				WithRig("SetWalkSpine", entityId, [&spineBones](IK::IDollRig& rig) { rig.SetLeanSpine(spineBones); });
 			}
 
 			// ---- Procedural walking, see rococo.dolls.walk.h ----
@@ -1022,6 +1070,36 @@ namespace Rococo::Dolls
 				out.armSwingMetres = s.armSwingMetres;
 				out.armHangFraction = s.armHangFraction;
 				out.armOutwardsMetres = s.armOutwardsMetres;
+				out.strafeSpeedFraction = s.strafeSpeedFraction;
+				out.backpedalSpeedFraction = s.backpedalSpeedFraction;
+				out.footClearanceMetres = s.footClearanceMetres;
+				out.strafeSwingOutMetres = s.strafeSwingOutMetres;
+				out.ballStrikePitch = s.ballStrikePitch;
+				out.pivotTurnRate = s.pivotTurnRate;
+				out.runThresholdSpeed = s.runThresholdSpeed;
+				out.runSpeed = s.runSpeed;
+				out.runStepSeconds = s.runStepSeconds;
+				out.runFlightSeconds = s.runFlightSeconds;
+				out.runMaxStepMetres = s.runMaxStepMetres;
+				out.runLiftMetres = s.runLiftMetres;
+				out.runCrouchMetres = s.runCrouchMetres;
+				out.runBounceMetres = s.runBounceMetres;
+				out.runAcceleration = s.runAcceleration;
+				out.runBlendRate = s.runBlendRate;
+				out.runArmSwingMetres = s.runArmSwingMetres;
+				out.runArmHangFraction = s.runArmHangFraction;
+				out.runLandingImpact = s.runLandingImpact;
+				out.landingDipMetres = s.landingDipMetres;
+				out.maxLandingDipMetres = s.maxLandingDipMetres;
+				out.landingStiffness = s.landingStiffness;
+				out.landingDamping = s.landingDamping;
+				out.autoLandingDropMetres = s.autoLandingDropMetres;
+				out.leanPerAcceleration = s.leanPerAcceleration;
+				out.runLean = s.runLean;
+				out.bankPerAcceleration = s.bankPerAcceleration;
+				out.maxLeanPitch = s.maxLeanPitch;
+				out.maxLeanRoll = s.maxLeanRoll;
+				out.leanRate = s.leanRate;
 			}
 
 			void SetWalkSettings(ROID entityId, const Rococo::Dolls::WalkConfig& in) override
@@ -1063,6 +1141,36 @@ namespace Rococo::Dolls
 				s.armSwingMetres = in.armSwingMetres;
 				s.armHangFraction = in.armHangFraction;
 				s.armOutwardsMetres = in.armOutwardsMetres;
+				s.strafeSpeedFraction = in.strafeSpeedFraction;
+				s.backpedalSpeedFraction = in.backpedalSpeedFraction;
+				s.footClearanceMetres = in.footClearanceMetres;
+				s.strafeSwingOutMetres = in.strafeSwingOutMetres;
+				s.ballStrikePitch = in.ballStrikePitch;
+				s.pivotTurnRate = in.pivotTurnRate;
+				s.runThresholdSpeed = in.runThresholdSpeed;
+				s.runSpeed = in.runSpeed;
+				s.runStepSeconds = in.runStepSeconds;
+				s.runFlightSeconds = in.runFlightSeconds;
+				s.runMaxStepMetres = in.runMaxStepMetres;
+				s.runLiftMetres = in.runLiftMetres;
+				s.runCrouchMetres = in.runCrouchMetres;
+				s.runBounceMetres = in.runBounceMetres;
+				s.runAcceleration = in.runAcceleration;
+				s.runBlendRate = in.runBlendRate;
+				s.runArmSwingMetres = in.runArmSwingMetres;
+				s.runArmHangFraction = in.runArmHangFraction;
+				s.runLandingImpact = in.runLandingImpact;
+				s.landingDipMetres = in.landingDipMetres;
+				s.maxLandingDipMetres = in.maxLandingDipMetres;
+				s.landingStiffness = in.landingStiffness;
+				s.landingDamping = in.landingDamping;
+				s.autoLandingDropMetres = in.autoLandingDropMetres;
+				s.leanPerAcceleration = in.leanPerAcceleration;
+				s.runLean = in.runLean;
+				s.bankPerAcceleration = in.bankPerAcceleration;
+				s.maxLeanPitch = in.maxLeanPitch;
+				s.maxLeanRoll = in.maxLeanRoll;
+				s.leanRate = in.leanRate;
 				WithWalker("SetWalkSettings", entityId, [&](IK::IDollWalker& walker) { walker.SetSettings(s); });
 			}
 
@@ -1086,7 +1194,29 @@ namespace Rococo::Dolls
 
 			void SetWalkIntent(ROID entityId, const Vec3& direction, float speed) override
 			{
-				WithWalker("SetWalkIntent", entityId, [&](IK::IDollWalker& walker) { walker.SetIntent(IK::WalkIntent{ direction, speed }); });
+				GetWalker("SetWalkIntent", entityId);
+				IKBody& b = GetIKBody("SetWalkIntent", entityId);
+				WithWalker("SetWalkIntent", entityId, [&](IK::IDollWalker& w) { w.SetIntent(IK::WalkIntent{ direction, speed, b.walkFacing }); });
+				b.walkSpeed = speed;
+			}
+
+			void SetWalkFacing(ROID entityId, const Vec3& facing) override
+			{
+				GetWalker("SetWalkFacing", entityId);
+				IKBody& b = GetIKBody("SetWalkFacing", entityId);
+				if (!isfinite(facing.x) || !isfinite(facing.y))
+				{
+					Throw(0, "IDollHouse.SetWalkFacing: the facing has to be finite");
+				}
+				// The facing goes with the speed of the last SetWalkIntent, and a zero direction keeps its direction
+				Vec3 flat{ facing.x, facing.y, 0 };
+				WithWalker("SetWalkFacing", entityId, [&](IK::IDollWalker& w) { w.SetIntent(IK::WalkIntent{ Vec3{ 0, 0, 0 }, b.walkSpeed, flat }); });
+				b.walkFacing = flat;
+			}
+
+			void NotifyWalkLanding(ROID entityId, float impactSpeed) override
+			{
+				WithWalker("NotifyWalkLanding", entityId, [impactSpeed](IK::IDollWalker& walker) { walker.NotifyLanding(impactSpeed); });
 			}
 
 			void StopWalk(ROID entityId) override
@@ -1150,6 +1280,18 @@ namespace Rococo::Dolls
 				out.rightReach = r.feet[1].reach;
 				out.leftPlanted = r.feet[0].isPlanted ? 1 : 0;
 				out.rightPlanted = r.feet[1].isPlanted ? 1 : 0;
+				out.velocity = r.velocity;
+				out.travelHeading = r.travelHeading;
+				out.hasFacing = r.hasFacing ? 1 : 0;
+				out.isAirborne = r.isAirborne ? 1 : 0;
+				out.flightFrames = r.flightFrames;
+				out.runBlend = r.runBlend;
+				out.landings = r.landings;
+				out.landingDip = r.landingDip;
+				out.footGap = r.footGap;
+				out.crossoverFrames = r.crossoverFrames;
+				out.leanPitch = r.leanPitch;
+				out.leanRoll = r.leanRoll;
 			}
 
 			void GetWalkWorldPoint(ROID entityId, const Vec3& bodyPoint, Vec3& worldPoint) override

@@ -126,6 +126,19 @@ namespace Rococo::Dolls::IK
 		float blendRate = 4.0f;        // How fast the look-at weight eases in and out, per second
 	};
 
+	// The eyes of the look-at (IDollRig::SetLookAtBones or SetEyeBones). Each eye turns towards the target faster than the head and neck do, so the gaze leads and the head follows, within its limits of the head's forward.
+	// The eyes hold their direction in the body's frame between frames, so as the head turns under them they stay on the target. maxYaw and maxPitch are LookAtSettings.eyeYawLimit and eyePitchLimit: setting either struct sets both
+	struct EyeSettings
+	{
+		Degrees maxYaw{ 30.0f };            // How far an eye turns left or right of the head's forward
+		Degrees maxPitch{ 20.0f };          // How far it turns up or down
+		float trackRate = 25.0f;            // How fast the eyes follow the target, per second. 0 is instant, as are the eyes of a look-at whose LookAtSettings.turnRate is 0, so a test that snaps the head snaps the eyes too.
+		                                    // Never slower than the head: the rate used is the larger of this and LookAtSettings.turnRate
+		float saccadeSeconds = 1.5f;        // Saccades: the gaze jumps to a new point near the target about this often, from 0.6 to 1.4 times it, by a hash of saccadeSeed and the jump's number, so every run is the same
+		Degrees saccadeAmplitude{ 0.0f };   // How far, at most, the gaze jumps from the target, in yaw and half that in pitch. 0, the default, turns saccades off
+		int32 saccadeSeed = 1;
+	};
+
 	struct FootSettings
 	{
 		float maxPelvisDrop = 0.35f;   // How far the pelvis drops to let a foot reach a lower floor, metres
@@ -176,6 +189,11 @@ namespace Rococo::Dolls::IK
 		int32 limbsAssisted;     // The limbs whose clavicle or spine followed through (ReachSettings) in this solve
 		Degrees spineTurn;       // The turn of the spine for reach follow-through, summed over the spine bones
 		Degrees clavicleTurn;    // The largest turn of a clavicle for reach follow-through
+		Degrees eyeYaw;          // The first eye after the solve relative to the forward of its parent, the head: yaw (left positive) and pitch (up positive). Zero without eyes or look-at
+		Degrees eyePitch;
+		Vec3 eyeDirection;       // The forward of the first eye after the solve, unit length, or the doll's forward without eyes or look-at
+		Degrees leanPitch;       // The torso lean applied (SetBodyLean), forward positive...
+		Degrees leanRoll;        // ...and to the left positive
 	};
 
 	// The IK of one skinned body. It refers to the bones by index, so it is only used with poses of the skeleton it was made for.
@@ -197,6 +215,21 @@ namespace Rococo::Dolls::IK
 
 		virtual void SetLookAtSettings(const LookAtSettings& settings) = 0;
 		[[nodiscard]] virtual const LookAtSettings& GetLookAtSettings() const = 0;
+
+		// Replaces the eye bones of SetLookAtBones, keeping the look-at chain, such as "facial_l_eye facial_r_eye". Blank for none. Throws if a bone is not in the skeleton, in which case the eyes are unchanged
+		virtual void SetEyeBones(cstr eyeBones) = 0;
+
+		// Throws if a value is not finite or out of range: limits 0 to 89 degrees, rates 0 to 1000, saccadeSeconds 0.05 to 60, saccadeAmplitude 0 to 10 degrees
+		virtual void SetEyeSettings(const EyeSettings& settings) = 0;
+		[[nodiscard]] virtual const EyeSettings& GetEyeSettings() const = 0;
+
+		// The spine that leans the torso (SetBodyLean), root first, such as "spine_01 spine_02 spine_03", up to 8 bones. Blank for none. The lean is spread evenly over the bones and solved after the feet and before reach follow-through,
+		// the limbs and the look-at, so they work from the leaning body, and the head looks at its target from it. Throws as SetReachSpine does: a bone not found, not a descendant of the one before, or carrying the legs of SetFootBones
+		virtual void SetLeanSpine(cstr spineBones) = 0;
+
+		// Leans the torso of the lean spine in the body's frame: pitch forward (positive) or back, and roll to the doll's left (positive) or right. The lean eases to it at ReachSettings.blendRate. IDollWalker sets it each frame as the body accelerates and turns.
+		// Zero eases the torso upright. Throws if not finite or beyond 45 degrees
+		virtual void SetBodyLean(Degrees pitchForward, Degrees rollLeft) = 0;
 
 		// The bones of each leg, root first, such as "thigh_l calf_l foot_l" and "thigh_r calf_r foot_r", and the pelvis that drops to let the lower foot reach its floor. Throws if a bone is not in the skeleton, or the chain is not parent to child
 		virtual void SetFootBones(cstr leftLeg, cstr rightLeg, cstr pelvis) = 0;

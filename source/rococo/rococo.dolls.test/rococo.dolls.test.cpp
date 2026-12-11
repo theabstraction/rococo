@@ -6719,6 +6719,7 @@ void TestIK()
 
 // The larger of two floats
 float WalkMax(float a, float b) { return a > b ? a : b; }
+float WalkMin(float a, float b) { return a < b ? a : b; }
 
 // IKBiped with arms: shoulders under the top of the spine, arms hanging straight down. Faces +Y
 struct WalkBiped
@@ -6757,7 +6758,7 @@ struct WalkRun
 	int32 alternationBreaks = 0;
 	int32 swingsStarted = 0;
 	EWalkFoot lastStarted = EWalkFoot::None;
-	EWalkFoot swingBefore = EWalkFoot::None;
+	int32 stepsSeen = 0;
 	float worstSlip = 0;          // how far the sole point a planted foot turns about (its heel, or its ball when the heel is raised) moved over a stance
 	float worstTargetError = 0;   // posed ankle to the walker's target
 	float worstFlatDrop = 0;      // pelvisDrop while both floors are at 0
@@ -6794,6 +6795,8 @@ struct WalkRun
 		Matrix4x4 model = Matrix4x4::Translate(at) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ heading.degrees - 90.0f });
 		pose->ClearIKCorrections();
 		walker->Start(*pose, model, floor);
+		stepsSeen = 0;
+		lastStarted = EWalkFoot::None;
 		for (int i = 0; i < 2; i++)
 		{
 			wasPlanted[i] = true;
@@ -6818,13 +6821,14 @@ struct WalkRun
 		const IK::WalkReport& r = walker->Report();
 		rigOutOfReach += rig->LastReport().limbsOutOfReach;
 
-		if (r.swingFoot != EWalkFoot::None && swingBefore == EWalkFoot::None)
+		// Each landing is of the other foot from the one before. Counted by landings, as a run swings both feet at once
+		if (r.steps != stepsSeen)
 		{
-			if (lastStarted != EWalkFoot::None && r.swingFoot == lastStarted) alternationBreaks++;
-			lastStarted = r.swingFoot;
+			if (lastStarted != EWalkFoot::None && r.lastSwingFoot == lastStarted) alternationBreaks++;
+			lastStarted = r.lastSwingFoot;
 			swingsStarted++;
+			stepsSeen = r.steps;
 		}
-		swingBefore = r.swingFoot;
 
 		bool bothFlat = fabsf(r.feet[0].floorHeight) < 0.001f && fabsf(r.feet[1].floorHeight) < 0.001f;
 		if (bothFlat) worstFlatDrop = WalkMax(worstFlatDrop, r.pelvisDrop);
@@ -7148,6 +7152,470 @@ void TestWalkBusyArm()
 	printf("Walk busy arm: passed\n");
 }
 
+// ---- Any direction, running, landings, lean and eyes ----
+
+// Gathers what the locomotion tests check, a frame at a time
+struct LocoWatch
+{
+	float minGap = 1.0e9f;        // footGap while moving
+	float maxHeadingOff = 0;      // how far the heading strayed from a held facing, degrees
+	float maxSpeed = 0;           // the speed along the velocity
+	float maxLandingRoll = -90;   // roll of a foot on its landing frame, toes down positive
+	float minLandingRoll = 90;
+	float maxAnkleLift = 0;       // a swinging ankle target above its floor, less the ankle height of a planted one
+	int32 airborneFrames = 0;
+	bool planted[2] = { true, true };
+
+	void Watch(WalkRun& run, float facingDegrees, bool checkHeading)
+	{
+		const IK::WalkReport& r = run.walker->Report();
+		if (r.state == EWalkState::Walking && Length(r.velocity) > 0.2f) minGap = WalkMin(minGap, r.footGap);
+		if (checkHeading)
+		{
+			float off = fabsf(fmodf(r.heading.degrees - facingDegrees + 540.0f, 360.0f) - 180.0f);
+			maxHeadingOff = WalkMax(maxHeadingOff, off);
+		}
+		maxSpeed = WalkMax(maxSpeed, Length(r.velocity));
+		if (r.isAirborne) airborneFrames++;
+		for (int i = 0; i < 2; i++)
+		{
+			const IK::WalkFootReport& f = r.feet[i];
+			if (f.isPlanted && !planted[i])
+			{
+				maxLandingRoll = WalkMax(maxLandingRoll, f.roll.degrees);
+				minLandingRoll = WalkMin(minLandingRoll, f.roll.degrees);
+			}
+			if (!f.isPlanted) maxAnkleLift = WalkMax(maxAnkleLift, f.ankle.z - f.floorHeight - 0.05f); // the biped's ankle is 5 cm above its sole
+			planted[i] = f.isPlanted;
+		}
+	}
+};
+
+// Strafes left and right and backpedals while facing +X: the feet never cross, the facing holds, the body goes the way it is asked, slower than a walk forwards
+void TestWalkAnyDirection()
+{
+	struct Case { cstr name; Vec3 direction; float fraction; bool backwards; };
+	const Case cases[3] =
+	{
+		{ "strafe left", Vec3{ 0, 1, 0 }, 0.6f, false },
+		{ "strafe right", Vec3{ 0, -1, 0 }, 0.6f, false },
+		{ "backpedal", Vec3{ -1, 0, 0 }, 0.55f, true },
+	};
+
+	for (const Case& c : cases)
+	{
+		WalkRun run;
+		run.Start();
+		LocoWatch watch;
+		for (int i = 0; i < 240; i++)
+		{
+			run.walker->SetIntent(IK::WalkIntent{ c.direction, 0.9f, Vec3{ 1, 0, 0 } });
+			run.Frame();
+			watch.Watch(run, 0, true);
+		}
+		const IK::WalkReport& r = run.walker->Report();
+		Vec3 travelled = r.root;
+		VALIDATE(r.hasFacing);
+		VALIDATE(run.StopAndSettle(4.0f));
+		run.Print(c.name);
+		printf("Walk %s: travelled (%.3f %.3f) m, top speed %.3f m/s, heading off %.2f deg, least foot gap %.4f m, crossovers %d, landing roll %.1f to %.1f deg\n",
+			c.name, travelled.x, travelled.y, watch.maxSpeed, watch.maxHeadingOff, watch.minGap, run.walker->Report().crossoverFrames, watch.minLandingRoll, watch.maxLandingRoll);
+
+		float along = Dot(Vec3{ travelled.x, travelled.y, 0 }, c.direction);
+		VALIDATE(along > 1.2f && along < 0.9f * c.fraction * 4.0f + 0.1f);                  // 4 s at up to the capped speed
+		VALIDATE(fabsf(Dot(Vec3{ travelled.x, travelled.y, 0 }, Cross(c.direction, Vec3{ 0, 0, 1 }))) < 0.1f); // straight
+		VALIDATE(watch.maxSpeed < 0.9f * c.fraction + 0.05f);
+		VALIDATE(watch.maxHeadingOff < 1.0f);
+		VALIDATE(run.walker->Report().crossoverFrames == 0);
+		VALIDATE(watch.minGap > 0.06f - 0.005f);
+		VALIDATE(run.alternationBreaks == 0 && run.rigOutOfReach == 0 && run.walker->Report().outOfReachFrames == 0);
+		VALIDATE(run.worstSlip < 0.001f && run.worstTargetError < 0.0005f && run.worstToeBelow < 0.001f);
+		VALIDATE(watch.airborneFrames == 0);
+		if (c.backwards) VALIDATE(watch.maxLandingRoll > 5.0f);  // ball first
+		else VALIDATE(watch.maxLandingRoll < 3.0f && watch.minLandingRoll > -3.0f); // pure strafe: the heel strike is mostly gone
+		printf("Walk %s: passed\n", c.name);
+	}
+}
+
+// Turns 180 degrees on the spot: the feet pivot in steps, the body stays where it is, and stands facing the other way
+void TestWalkPivot()
+{
+	WalkRun run;
+	run.Start();
+	Vec3 startRoot = run.walker->Report().root;
+	float worstDrift = 0;
+	bool settled = false;
+	for (int i = 0; i < 600 && !settled; i++)
+	{
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 0, 0, 0 }, 0, Vec3{ -1, 0.0001f, 0 } });
+		run.Frame();
+		const IK::WalkReport& r = run.walker->Report();
+		worstDrift = WalkMax(worstDrift, Length(Vec3{ r.root.x - startRoot.x, r.root.y - startRoot.y, 0 }));
+		settled = r.state == EWalkState::Standing && fabsf(fabsf(r.heading.degrees) - 180.0f) < 0.5f && i > 10;
+	}
+	const IK::WalkReport& r = run.walker->Report();
+	run.Print("pivot");
+	printf("Walk pivot: heading %.2f deg after %.2f s, drift %.4f m, %d steps\n", r.heading.degrees, run.frames * run.dt, worstDrift, r.steps);
+	VALIDATE(settled);
+	VALIDATE(r.steps >= 3);
+	VALIDATE(worstDrift < 0.15f);
+	VALIDATE(run.rigOutOfReach == 0 && r.outOfReachFrames == 0 && run.worstTargetError < 0.0005f);
+	VALIDATE(run.worstSlip < 0.001f);
+	VALIDATE(fabsf(Dot(r.feet[0].heel - r.feet[1].heel, r.forward)) < 0.1f); // the feet end side by side across the new facing
+	printf("Walk pivot: passed\n");
+}
+
+// Runs: above runThresholdSpeed the gait blends to a run with a flight phase, a higher lift and longer strides, then slows back to a walk and stops
+void TestWalkRun()
+{
+	WalkRun run;
+	run.Start();
+	LocoWatch walkWatch, runWatch, backWatch;
+	for (int i = 0; i < 120; i++)
+	{
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 0.9f });
+		run.Frame();
+		walkWatch.Watch(run, 0, false);
+	}
+	VALIDATE(run.walker->Report().runBlend == 0 && run.walker->Report().flightFrames == 0);
+	int32 stepsBefore = run.walker->Report().steps;
+	float maxBlend = 0;
+	for (int i = 0; i < 300; i++)
+	{
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 3.0f });
+		run.Frame();
+		if (i > 120) runWatch.Watch(run, 0, false);
+		maxBlend = WalkMax(maxBlend, run.walker->Report().runBlend);
+	}
+	int32 flights = run.walker->Report().flightFrames;
+	int32 runSteps = run.walker->Report().steps - stepsBefore;
+	int32 landingsRunning = run.walker->Report().landings;
+	for (int i = 0; i < 240; i++)
+	{
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 0.9f });
+		run.Frame();
+		if (i > 150) backWatch.Watch(run, 0, false);
+	}
+	float blendAfter = run.walker->Report().runBlend;
+	int32 flightsAfter = run.walker->Report().flightFrames;
+	VALIDATE(run.StopAndSettle(4.0f));
+	run.Print("run");
+	printf("Walk run: blend %.3f, %d flight frames (%d airborne in the last 3 s), %d steps in 5 s, top speed %.3f m/s, lift %.3f m (walk %.3f m), %d landings, back to a walk: blend %.3f, speed %.3f m/s, %d new flight frames\n",
+		maxBlend, flights, runWatch.airborneFrames, runSteps, runWatch.maxSpeed, runWatch.maxAnkleLift, walkWatch.maxAnkleLift, landingsRunning, blendAfter, backWatch.maxSpeed, run.walker->Report().flightFrames - flightsAfter);
+	VALIDATE(maxBlend > 0.99f);
+	VALIDATE(flights > 20 && runWatch.airborneFrames > 10);
+	VALIDATE(runWatch.maxSpeed > 2.7f && runWatch.maxSpeed < 3.1f);
+	VALIDATE(runWatch.maxAnkleLift > walkWatch.maxAnkleLift + 0.04f);
+	VALIDATE(landingsRunning > 3);
+	VALIDATE(blendAfter < 0.05f && backWatch.maxSpeed < 0.95f && backWatch.airborneFrames == 0);
+	VALIDATE(run.alternationBreaks == 0 && run.walker->Report().forcedSteps == 0);
+	VALIDATE(run.rigOutOfReach == 0 && run.walker->Report().outOfReachFrames == 0);
+	VALIDATE(run.worstSlip < 0.001f && run.worstToeBelow < 0.001f);
+	printf("Walk run: passed\n");
+}
+
+// A landing dips the pelvis on the spring and it comes back: NotifyLanding, and a drop off a ledge seen by the walker
+void TestWalkLanding()
+{
+	{
+		WalkRun run;
+		run.Start();
+		VALIDATE(Throws([&]() { run.walker->NotifyLanding(-1.0f); }));
+		VALIDATE(Throws([&]() { run.walker->NotifyLanding(std::numeric_limits<float>::quiet_NaN()); }));
+		float rootBefore = run.walker->Report().root.z;
+		run.walker->NotifyLanding(2.0f);
+		float deepest = 0, lowest = rootBefore;
+		int32 deepestFrame = 0;
+		for (int i = 0; i < 90; i++)
+		{
+			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 0, 0, 0 }, 0 });
+			run.Frame();
+			const IK::WalkReport& r = run.walker->Report();
+			if (r.landingDip > deepest) { deepest = r.landingDip; deepestFrame = i; }
+			lowest = WalkMin(lowest, r.root.z);
+		}
+		const IK::WalkReport& r = run.walker->Report();
+		printf("Walk landing: 2 m/s dips %.4f m at frame %d, root down %.4f m, after 1.5 s %.6f m, %d landings\n", deepest, deepestFrame, rootBefore - lowest, r.landingDip, r.landings);
+		VALIDATE(r.landings == 1);
+		VALIDATE(fabsf(deepest - 2.0f * 0.05f) < 0.01f);          // landingDipMetres per 1 m/s, at the spring's deepest, which falls between frames
+		VALIDATE(fabsf((rootBefore - lowest) - deepest) < 0.002f);
+		VALIDATE(deepestFrame > 2 && deepestFrame < 20);
+		VALIDATE(fabsf(r.landingDip) < 0.001f && fabsf(r.root.z - rootBefore) < 0.001f);
+		VALIDATE(run.rigOutOfReach == 0 && run.walker->Report().outOfReachFrames == 0);
+
+		// A hard landing is capped at maxLandingDipMetres
+		run.walker->NotifyLanding(20.0f);
+		float hard = 0;
+		for (int i = 0; i < 30; i++) { run.Frame(); hard = WalkMax(hard, run.walker->Report().landingDip); }
+		printf("Walk landing: 20 m/s dips %.4f m\n", hard);
+		VALIDATE(hard <= 0.2f + 0.001f && hard > 0.15f);
+	}
+
+	// Walking off a 20 cm ledge: the step down is an impact of its own, 8 cm beyond autoLandingDropMetres
+	{
+		WalkRun run;
+		run.floor->AddStep(-1.0f, -1.0f, 0.6f, 1.0f, 0.2f);
+		run.Start(Vec3{ 0, 0, 0.2f });
+		VALIDATE(run.walker->Report().landings == 0);
+		float deepest = 0;
+		for (int i = 0; i < 180; i++)
+		{
+			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 0.9f });
+			run.Frame();
+			deepest = WalkMax(deepest, run.walker->Report().landingDip);
+		}
+		int32 landings = run.walker->Report().landings;
+		VALIDATE(run.StopAndSettle(4.0f));
+		run.Print("ledge");
+		float expected = 0.05f * sqrtf(2.0f * 9.81f * (0.2f - 0.12f));
+		printf("Walk ledge: %d landings, dip %.4f m (%.4f m at the spring's deepest)\n", landings, deepest, expected);
+		VALIDATE(landings == 2); // a step down for each foot
+		VALIDATE(deepest > 0.8f * expected && deepest < expected + 0.002f);
+		VALIDATE(run.alternationBreaks == 0 && run.rigOutOfReach == 0 && run.walker->Report().outOfReachFrames == 0);
+	}
+	printf("Walk landing: passed\n");
+}
+
+// The torso leans into acceleration and banks into turns, within its limits, and stands up again at rest
+void TestWalkLean()
+{
+	WalkRun run;
+	VALIDATE(Throws([&]() { run.rig->SetLeanSpine("pelvis"); }));       // carries the legs
+	VALIDATE(Throws([&]() { run.rig->SetLeanSpine("spine_01 spine_x"); }));
+	VALIDATE(Throws([&]() { run.rig->SetBodyLean(Degrees{ 50 }, Degrees{ 0 }); }));
+	run.rig->SetLeanSpine("spine_01");
+	run.Start();
+
+	float accelPitch = 0, runPitch = 0, maxPitch = 0, bankLeft = 0, bankRight = 0, maxRoll = 0;
+	for (int i = 0; i < 30; i++)
+	{
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 0.9f });
+		run.Frame();
+		accelPitch = WalkMax(accelPitch, run.walker->Report().leanPitch.degrees);
+	}
+	for (int i = 0; i < 240; i++)
+	{
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 3.0f });
+		run.Frame();
+		if (i > 180) runPitch = WalkMax(runPitch, run.walker->Report().leanPitch.degrees);
+		maxPitch = WalkMax(maxPitch, fabsf(run.walker->Report().leanPitch.degrees));
+	}
+
+	// The rig leans the spine as the walker asks: the spine's up tips forward by about the pitch
+	const IK::RigReport& rr = run.rig->LastReport();
+	Matrix4x4 model = run.walker->Model();
+	Vec3 spineUp = Normalize(BonePosition(*run.pose, model, 11) - BonePosition(*run.pose, model, 10));
+	Vec3 forward = run.walker->Report().forward;
+	float tipped = asinf(WalkMax(-1.0f, WalkMin(1.0f, Dot(spineUp, forward)))) / DEGREES_TO_RADIANS_QUOTIENT();
+	printf("Walk lean: rig pitch %.2f roll %.2f deg, spine tips %.2f deg forward\n", rr.leanPitch.degrees, rr.leanRoll.degrees, tipped);
+	VALIDATE(fabsf(rr.leanPitch.degrees - run.walker->Report().leanPitch.degrees) < 1.0f);
+	VALIDATE(fabsf(tipped - rr.leanPitch.degrees) < 1.0f);
+
+	// A circle to the left, then to the right, at a walk
+	for (int i = 0; i < 360; i++)
+	{
+		float a = (i / 60.0f) * 1.2f;
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ cosf(a), sinf(a), 0 }, 0.9f });
+		run.Frame();
+		if (i > 120) bankLeft = WalkMax(bankLeft, run.walker->Report().leanRoll.degrees);
+		maxRoll = WalkMax(maxRoll, fabsf(run.walker->Report().leanRoll.degrees));
+	}
+	float a0 = 360 / 60.0f * 1.2f;
+	for (int i = 0; i < 360; i++)
+	{
+		float a = a0 - (i / 60.0f) * 1.2f;
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ cosf(a), sinf(a), 0 }, 0.9f });
+		run.Frame();
+		if (i > 120) bankRight = WalkMax(bankRight, -run.walker->Report().leanRoll.degrees);
+		maxRoll = WalkMax(maxRoll, fabsf(run.walker->Report().leanRoll.degrees));
+	}
+	VALIDATE(run.StopAndSettle(4.0f));
+	for (int i = 0; i < 120; i++) run.Frame();
+	const IK::WalkReport& r = run.walker->Report();
+	run.Print("lean");
+	printf("Walk lean: accelerating %.2f, running %.2f, most %.2f deg forward; banks %.2f left, %.2f right, most %.2f deg; at rest %.3f, %.3f deg\n",
+		accelPitch, runPitch, maxPitch, bankLeft, bankRight, maxRoll, r.leanPitch.degrees, r.leanRoll.degrees);
+	VALIDATE(accelPitch > 1.0f);
+	VALIDATE(runPitch > 5.0f);
+	VALIDATE(maxPitch <= 15.0f + 0.001f && maxRoll <= 10.0f + 0.001f);
+	VALIDATE(bankLeft > 1.0f && bankRight > 1.0f);
+	VALIDATE(fabsf(r.leanPitch.degrees) < 0.1f && fabsf(r.leanRoll.degrees) < 0.1f);
+	VALIDATE(fabsf(run.rig->LastReport().leanPitch.degrees) < 0.1f);
+	VALIDATE(run.rigOutOfReach == 0 && r.outOfReachFrames == 0 && run.worstSlip < 0.001f);
+
+	// Clamped: a strong lean per acceleration stops at maxLeanPitch
+	IK::WalkSettings ws = run.walker->GetSettings();
+	ws.leanPerAcceleration = Degrees{ 20 };
+	ws.runLean = Degrees{ 20 };
+	ws.maxLeanPitch = Degrees{ 6 };
+	run.walker->SetSettings(ws);
+	float clamped = 0;
+	for (int i = 0; i < 120; i++)
+	{
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 3.0f });
+		run.Frame();
+		clamped = WalkMax(clamped, fabsf(run.walker->Report().leanPitch.degrees));
+	}
+	printf("Walk lean: clamped at %.3f deg\n", clamped);
+	VALIDATE(clamped <= 6.001f && clamped > 5.0f);
+	printf("Walk lean: passed\n");
+}
+
+// WalkBiped with two eyes in the head, 8 cm forward and 3 cm to either side
+struct EyeBiped
+{
+	Geometry::Bone bones[22];
+
+	EyeBiped()
+	{
+		WalkBiped body;
+		for (int i = 0; i < 20; i++) bones[i] = body.bones[i];
+		bones[20] = MakeBone(20, 13, "eye_l", Vec3{ 0.03f, 0.08f, 0.05f });
+		bones[21] = MakeBone(21, 13, "eye_r", Vec3{ -0.03f, 0.08f, 0.05f });
+	}
+
+	ArrayInternal<Geometry::Bone> Array() { return ArrayInternal<Geometry::Bone>{ bones, 22 }; }
+};
+
+// Yaw of a direction about world z, degrees anticlockwise from +Y, the biped's forward
+float YawFromY(const Vec3& d)
+{
+	return atan2f(-d.x, d.y) / DEGREES_TO_RADIANS_QUOTIENT();
+}
+
+// The eyes lead the head, within their limits, and saccades are deterministic
+void TestEyes()
+{
+	using namespace IK;
+	EyeBiped biped;
+	AutoFree<Skinning::ISkeletonPose> pose = Skinning::CreateSkeletonPose(biped.Array());
+	AutoFree<IDollRig> rig = CreateDollRig(biped.Array());
+	Matrix4x4 model = Matrix4x4::Identity();
+	float dt = 1.0f / 60.0f;
+
+	VALIDATE(Throws([&]() { rig->SetEyeBones("eye_l eye_x"); }));
+	rig->SetLookAtBones("neck_01 neck_02 head", "eye_l eye_r");
+	VALIDATE(Throws([&]() { rig->SetEyeBones("eye_q"); }));
+	auto badEyes = [&](auto change)
+		{
+			EyeSettings s;
+			change(s);
+			return Throws([&]() { rig->SetEyeSettings(s); });
+		};
+	VALIDATE(badEyes([](EyeSettings& s) { s.maxYaw = Degrees{ 95 }; }));
+	VALIDATE(badEyes([](EyeSettings& s) { s.maxPitch = Degrees{ -1 }; }));
+	VALIDATE(badEyes([](EyeSettings& s) { s.trackRate = -1; }));
+	VALIDATE(badEyes([](EyeSettings& s) { s.saccadeSeconds = 0; }));
+	VALIDATE(badEyes([](EyeSettings& s) { s.saccadeAmplitude = Degrees{ 20 }; }));
+	VALIDATE(badEyes([](EyeSettings& s) { s.trackRate = std::numeric_limits<float>::quiet_NaN(); }));
+
+	LookAtSettings ls = rig->GetLookAtSettings();
+	ls.blendRate = 0;
+	rig->SetLookAtSettings(ls); // the head eases at turnRate 8, the eyes at 25
+	VALIDATE(rig->GetEyeSettings().maxYaw.degrees == ls.eyeYawLimit);
+
+	Vec3 eyeAt = BonePosition(*pose, model, 20);
+	auto solve = [&]()
+		{
+			pose->ClearIKCorrections();
+			rig->Solve(*pose, model, dt, DollSurroundings{});
+			return rig->LastReport();
+		};
+
+	// Looking ahead, then 50 degrees to the left: after a tenth of a second the eyes are further round than the head. The first look snaps, as there is no direction to ease from
+	rig->SetLookAt(eyeAt + Vec3{ 0, 2.0f, 0 }, 1.0f);
+	for (int i = 0; i < 30; i++) solve();
+	Vec3 target = eyeAt + Vec3{ -sinf(50.0f * DEGREES_TO_RADIANS_QUOTIENT()), cosf(50.0f * DEGREES_TO_RADIANS_QUOTIENT()), 0 } * 2.0f;
+	rig->SetLookAt(target, 1.0f);
+	RigReport early;
+	for (int i = 0; i < 6; i++) early = solve();
+	float eyeEarly = YawFromY(early.eyeDirection), headEarly = YawFromY(early.lookDirection);
+	for (int i = 0; i < 180; i++) solve();
+	RigReport late = solve();
+	Vec3 eyeNow = BonePosition(*pose, model, 20);
+	float onTarget = AngleBetweenDegrees(late.eyeDirection, target - eyeNow);
+	printf("IK eyes: after 0.1 s eyes at %.2f, head at %.2f deg; after 3 s %.3f deg off the target, eyes %.2f deg of the head\n", eyeEarly, headEarly, onTarget, late.eyeYaw.degrees);
+	VALIDATE(eyeEarly > headEarly + 10.0f);
+	VALIDATE(late.eyeYaw.degrees >= 0 && late.eyeYaw.degrees <= 30.001f);
+	VALIDATE(onTarget < 1.0f);
+
+	// Far behind to the left the head stops at its yaw limit and the eyes at theirs
+	Vec3 behind = eyeAt + Vec3{ -1.5f, -1.0f, 0 };
+	rig->SetLookAt(behind, 1.0f);
+	for (int i = 0; i < 240; i++) solve();
+	RigReport clamped = solve();
+	printf("IK eyes: behind, head %.2f deg, eyes %.2f deg of the head\n", YawFromY(clamped.lookDirection), clamped.eyeYaw.degrees);
+	VALIDATE(fabsf(clamped.eyeYaw.degrees - 30.0f) < 0.05f);
+
+	// High above: the eye pitch is clamped at maxPitch
+	EyeSettings es = rig->GetEyeSettings();
+	es.maxPitch = Degrees{ 10 };
+	rig->SetEyeSettings(es);
+	VALIDATE(rig->GetLookAtSettings().eyePitchLimit == 10.0f);
+	rig->SetLookAt(eyeAt + Vec3{ 0, 1.0f, 3.0f }, 1.0f);
+	for (int i = 0; i < 240; i++) solve();
+	RigReport up = solve();
+	printf("IK eyes: above, eye pitch %.2f deg\n", up.eyePitch.degrees);
+	VALIDATE(fabsf(up.eyePitch.degrees - 10.0f) < 0.05f);
+
+	// Saccades: with a fixed target the gaze jumps about it, within the amplitude, and two rigs do the same
+	auto saccades = [&](IDollRig& r, Skinning::ISkeletonPose& p, float* yaws, int n)
+		{
+			LookAtSettings l = r.GetLookAtSettings();
+			l.blendRate = 0;
+			l.turnRate = 0;
+			r.SetLookAtSettings(l);
+			EyeSettings e;
+			e.saccadeAmplitude = Degrees{ 3 };
+			e.saccadeSeconds = 0.4f;
+			e.saccadeSeed = 7;
+			r.SetEyeSettings(e);
+			r.SetLookAt(eyeAt + Vec3{ 0, 2.0f, 0 }, 1.0f);
+			for (int i = 0; i < n; i++)
+			{
+				p.ClearIKCorrections();
+				r.Solve(p, model, dt, DollSurroundings{});
+				yaws[i] = YawFromY(r.LastReport().eyeDirection);
+			}
+		};
+	const int N = 240;
+	float a[N], b[N];
+	saccades(*rig, *pose, a, N);
+	AutoFree<Skinning::ISkeletonPose> pose2 = Skinning::CreateSkeletonPose(biped.Array());
+	AutoFree<IDollRig> rig2 = CreateDollRig(biped.Array());
+	rig2->SetLookAtBones("neck_01 neck_02 head", "eye_l eye_r");
+	saccades(*rig2, *pose2, b, N);
+	int jumps = 0;
+	float most = 0, worstDiff = 0;
+	for (int i = 60; i < N; i++)
+	{
+		if (fabsf(a[i] - a[i - 1]) > 0.5f) jumps++;
+		most = WalkMax(most, fabsf(a[i]));
+		worstDiff = WalkMax(worstDiff, fabsf(a[i] - b[i]));
+	}
+	printf("IK eyes: saccades %d jumps in 3 s, most %.2f deg off, rigs differ by %.5f deg\n", jumps, most, worstDiff);
+	VALIDATE(jumps >= 3);
+	VALIDATE(most <= 3.0f + 0.3f && most > 0.5f);
+	VALIDATE(worstDiff < 1.0e-4f);
+
+	// Eyes alone, without a look-at chain, and blank eyes turn them off
+	AutoFree<IDollRig> eyesOnly = CreateDollRig(biped.Array());
+	eyesOnly->SetEyeBones("eye_l eye_r");
+	LookAtSettings el = eyesOnly->GetLookAtSettings();
+	el.blendRate = 0;
+	el.turnRate = 0;
+	eyesOnly->SetLookAtSettings(el);
+	eyesOnly->SetLookAt(eyeAt + Vec3{ -0.5f, 2.0f, 0 }, 1.0f);
+	pose->ClearIKCorrections();
+	eyesOnly->Solve(*pose, model, dt, DollSurroundings{});
+	float alone = AngleBetweenDegrees(eyesOnly->LastReport().eyeDirection, Vec3{ -0.5f, 2.0f, 0 });
+	printf("IK eyes: eyes alone %.3f deg off\n", alone);
+	VALIDATE(alone < 0.5f);
+	eyesOnly->SetEyeBones("");
+	VALIDATE(Throws([&]() { eyesOnly->SetLookAt(eyeAt, 1.0f); }));
+	printf("IK eyes: passed\n");
+}
+
 void TestWalk()
 {
 	TestWalkErrors();
@@ -7157,6 +7625,12 @@ void TestWalk()
 	TestWalkSlope();
 	TestWalkRoll();
 	TestWalkBusyArm();
+	TestWalkAnyDirection();
+	TestWalkPivot();
+	TestWalkRun();
+	TestWalkLanding();
+	TestWalkLean();
+	TestEyes();
 }
 
 // ---- Body slots (EAnimationSlot): animations on the LowerBody, UpperBody and Head of a body at once ----

@@ -16,6 +16,10 @@
 //  - The pelvis follows the floor of the stance feet less crouchMetres, bobs at mid swing, shifts towards the stance foot, and drops so each leg reaches its foot. It rises smoothly and drops at once. A planted leg near the end of its reach, or one that would pull the pelvis down too far, slows the body (the leash).
 //    A planted foot behind the body that its leg cannot reach raises its heel, turning about the ball up to toeOffPitch, before the pelvis drops for it.
 //  - Feet planted on a slope align to the floor normal within the ankle limits. A swinging foot rolls: toes down as it pushes off (toeOffPitch), toes up before it lands (heelStrikePitch), and after touchdown it eases flat onto the floor (footSettleRate).
+//  - The facing (WalkIntent.facing) may differ from the travel: the stride then runs along the travel, the leading foot of a sideways step reaching out and the trailing one closing up beside it, never crossing (footClearanceMetres),
+//    backwards steps land ball first, and the knees point along the facing. With no speed and a facing to turn to the doll turns on the spot in pivot steps.
+//  - Asked for more than runThresholdSpeed, the walk blends into a run: shorter, longer, higher swings, and the next foot lifts before the swinging one lands, so both feet are in the air (the flight), the pelvis lowest at mid stance.
+//  - Landing from flight, a step down or a host's NotifyLanding dips the pelvis on a damped spring. The torso leans into acceleration and banks into turns (IDollRig::SetBodyLean on the spine of SetLeanSpine).
 //  - Free arms swing against the leg on their side. An arm the host is using (SetArmBusy, which IDollHouse sets itself when a script gives the arm a target) is left to the host.
 //
 // Conventions as in rococo.dolls.ik.h: world space metres, Z up. Angles are Degrees, rates are per second (a rate r closes the fraction 1 - exp(-r dt) of a gap each frame, 0 is instant).
@@ -92,13 +96,52 @@ namespace Rococo::Dolls::IK
 		float armSwingMetres = 0.15f;         // How far a free hand swings forwards and back against the foot on its side
 		float armHangFraction = 0.8f;         // How far below the shoulder a free hand hangs, as a fraction of the arm's length
 		float armOutwardsMetres = 0.12f;      // How far out to its side a free hand hangs
+
+		// ---- Any direction: strafing and backpedalling (WalkIntent.facing) and turning on the spot ----
+		float strafeSpeedFraction = 0.6f;     // The fastest walk sideways, as a fraction of speed. Between, the fastest speed blends by the direction of travel relative to the facing
+		float backpedalSpeedFraction = 0.55f; // The fastest walk backwards, as a fraction of speed
+		float footClearanceMetres = 0.06f;    // With a facing (WalkIntent.facing), the least gap across the facing between the ankles: a foot never lands nearer the other foot's side than this, so strafing and backpedalling feet never cross
+		float strafeSwingOutMetres = 0.03f;   // Stepping sideways the swinging foot arcs this far out from the other foot at mid swing
+		Degrees ballStrikePitch{ 10.0f };     // Stepping backwards a foot lands ball first, toes down by this, then the heel lowers. Toe off and heel strike fade as the travel turns sideways, and fade out backwards
+		Degrees pivotTurnRate{ 120.0f };      // How fast the facing turns while the body is nearly still (under 0.2 m/s), as when turning on the spot. With a facing the turn also waits for a planted foot twisted more than twice maxFootTwist from it to step
+
+		// ---- Running: asked for more than runThresholdSpeed, the gait blends to a run with a flight phase (both feet in the air) ----
+		float runThresholdSpeed = 1.8f;       // A speed asked for above this runs, if the travel is within 25 degrees of the facing. Below it the walk is capped at speed
+		float runSpeed = 3.0f;                // The fastest run, metres a second
+		float runStepSeconds = 0.42f;         // How long a foot swings when running
+		float runFlightSeconds = 0.1f;        // How long both feet are in the air between steps when running fully: the next foot lifts this long before the swinging one lands
+		float runMaxStepMetres = 1.1f;        // The longest stride running. The run's speed is capped at runMaxStepMetres / (runStepSeconds - runFlightSeconds)
+		float runLiftMetres = 0.16f;          // How high a swinging ankle lifts when running
+		float runCrouchMetres = 0.06f;        // How far the pelvis is below standing height when running
+		float runBounceMetres = 0.05f;        // The pelvis rises and falls this much, top to bottom, highest in flight and lowest at mid stance
+		float runAcceleration = 3.0f;         // Metres a second a second when running
+		float runBlendRate = 3.0f;            // How fast the gait blends between walking and running, per second
+		float runArmSwingMetres = 0.28f;      // Running, the hands pump further and hang higher, the elbows bent
+		float runArmHangFraction = 0.55f;
+		float runLandingImpact = 0.6f;        // Landing from flight compresses the pelvis as an impact of this many metres a second does (NotifyLanding), times the run blend
+
+		// ---- Landing: an impact (NotifyLanding, a step down more than autoLandingDropMetres, or a landing from flight) dips the pelvis on a damped spring ----
+		float landingDipMetres = 0.05f;       // The deepest dip for each metre a second of impact speed...
+		float maxLandingDipMetres = 0.2f;     // ...up to this
+		float landingStiffness = 150.0f;      // The spring: its stiffness, per second per second, and its damping, per second. 150 and 16 recover in about half a second with little overshoot
+		float landingDamping = 16.0f;
+		float autoLandingDropMetres = 0.12f;  // A foot landing more than this below the floor it left is an impact of the speed of a fall from the height above it
+
+		// ---- Torso lean, applied by the rig to the spine of IDollRig::SetLeanSpine ----
+		Degrees leanPerAcceleration{ 3.0f };  // Pitch forward for each metre a second a second of acceleration along the facing; braking pitches back
+		Degrees runLean{ 8.0f };              // Pitch forward when running fully
+		Degrees bankPerAcceleration{ 4.0f };  // Roll into the turn for each metre a second a second of acceleration across the facing, such as the centripetal speed times turn rate
+		Degrees maxLeanPitch{ 15.0f };        // The most the torso pitches or rolls
+		Degrees maxLeanRoll{ 10.0f };
+		float leanRate = 5.0f;                // How fast the lean follows its goal, per second
 	};
 
 	// What the host wants the body to do. The walker steers towards it
 	struct WalkIntent
 	{
 		Vec3 direction{ 1, 0, 0 };  // World direction to walk in. Only x and y count. Zero keeps the direction asked for before
-		float speed = 0;            // Metres a second, capped at WalkSettings.speed. 0 stops the body, and then it settles its feet
+		float speed = 0;            // Metres a second. Up to runThresholdSpeed the walk is capped at WalkSettings.speed (less sideways and backwards), above it the doll runs up to runSpeed. 0 stops the body, and then it settles its feet
+		Vec3 facing{ 0, 0, 0 };     // World direction to face, x and y. Zero, the default, faces the way the body travels (letting go of a facing with a zero direction keeps the body facing as it is). Otherwise the body turns to face it, and walks in direction whichever way that is: sideways strafes, backwards backpedals, and with speed 0 it turns on the spot
 	};
 
 	// One foot as the walker left it after the last Advance, world space
@@ -134,6 +177,19 @@ namespace Rococo::Dolls::IK
 		float stagger;               // How far apart the feet are along the heading, relative to their places, metres
 		float worstOffset;           // The larger distance of a foot from its place under its hip, seen from above, metres
 		WalkFootReport feet[2];      // Left, right
+
+		Vec3 velocity;               // World velocity of the body, metres a second
+		Degrees travelHeading;       // The direction the body travels, degrees anticlockwise from world +x. The heading is the facing
+		bool hasFacing;              // True while WalkIntent.facing holds the facing apart from the travel
+		bool isAirborne;             // Both feet in the air: the flight of a run
+		int32 flightFrames;          // Frames since Start in which both feet were in the air
+		float runBlend;              // 0 walking to 1 running
+		int32 landings;              // Impacts since Start: NotifyLanding, steps down beyond autoLandingDropMetres and landings from flight
+		float landingDip;            // How far the landing spring has the pelvis below where it would be, metres
+		float footGap;               // The gap across the facing between the ankle targets, the left leg of SetLegs on its side of the right, metres. Negative would be crossed feet
+		int32 crossoverFrames;       // Frames since Start in which footGap was under half of footClearanceMetres. Strafing and backpedalling should never allow it; a sharp turn of the default walk may bring the feet that close
+		Degrees leanPitch;           // The torso lean given to the rig: forward positive...
+		Degrees leanRoll;            // ...and to the left positive
 	};
 
 	// Walks one doll with its rig. Made by CreateDollWalker for the skeleton the rig was made for
@@ -155,7 +211,11 @@ namespace Rococo::Dolls::IK
 		// The walker turns off foot IK (IDollRig::EnableFootIK), as it plants the feet itself. Throws if there are no legs. Starting again restarts from the pose
 		virtual void Start(const Skinning::ISkeletonPose& pose, cr_m4x4 model, const IDollFloorQuery* floor) = 0;
 
+		// Throws if a value is not finite
 		virtual void SetIntent(const WalkIntent& intent) = 0;
+
+		// An impact the host knows of, such as the landing of a jump, at impactSpeed metres a second downwards: the pelvis dips on the landing spring (landingDipMetres) and recovers. Throws if not finite or negative. Does nothing when Off
+		virtual void NotifyLanding(float impactSpeed) = 0;
 
 		// An arm the host uses, such as a hand holding a prop, is not swung. Setting it free again lets the walk swing it back in. Does nothing for an arm SetArms left blank
 		virtual void SetArmBusy(EWalkFoot side, bool isBusy) = 0;

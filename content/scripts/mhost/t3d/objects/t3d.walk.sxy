@@ -1,6 +1,6 @@
 // Procedural walking: a gait that is a small state machine and solver, not an animation. The gait is C++ now, IDollWalker in rococo.dolls.walk.h, run each frame by the doll house (IDollHouse.StartWalk and the Walk methods).
 // It was prototyped here in Sexy, and the rules are as they were: planted feet pinned in the world, one foot swinging at a time, the trailing foot stepping, the stride aimed ahead of the body, settling steps when she stops, the pelvis following the feet, the leash, and free arms swinging.
-// The C++ adds feet that lie on sloping floors, toe off and heel strike. See T3D.Config.Walk in t3d_config.sxy, World.ToggleIKWalk in t3d_world.sxy and the headless test doll.walk.sxy.
+// The C++ adds feet that lie on sloping floors, toe off and heel strike, walking in any direction (IDollHouse.SetWalkFacing), running, landings and the lean of the torso. See T3D.Config.Walk in t3d_config.sxy, World.ToggleIKWalk in t3d_world.sxy and the headless test doll.walk.sxy.
 // The walk knows no bones: this file gives it the legs and arms of T3D.Config.Dolls and the settings of T3D.Config.Walk, so any doll with two legs can walk
 
 (using Sys)
@@ -21,7 +21,7 @@
 	(d = (Sys.Geometry.F32.DistanceVec2 a2 b2))
 )
 
-// Gives the walk of the doll's body its legs, its arms (none if T3D.Config.Walk.ArmSwing is false) and the settings of T3D.Config.Walk. Call it before IDollHouse.StartWalk
+// Gives the walk of the doll's body its legs, its arms (none if T3D.Config.Walk.ArmSwing is false), the spine it leans (T3D.Config.Dolls.WalkSpineBones) and the settings of T3D.Config.Walk. Call it before IDollHouse.StartWalk
 (function WalkSetUpDoll (Rococo.Dolls.IDollHouse dolls)(ROID bodyId) -> :
 	(IString leftLeg = T3D.Config.Dolls.LeftLegBones)
 	(IString rightLeg = T3D.Config.Dolls.RightLegBones)
@@ -33,6 +33,8 @@
 	else
 		(dolls.SetWalkArms bodyId "" "")
 	)
+	(IString spine = T3D.Config.Dolls.WalkSpineBones)
+	(dolls.SetWalkSpine bodyId spine)
 	(WalkApplyConfig dolls bodyId)
 )
 
@@ -117,6 +119,42 @@
 	(c.armSwingMetres = armSwing)
 	(c.armHangFraction = armHang)
 	(c.armOutwardsMetres = armOut)
+
+	(Float32 strafeFraction = T3D.Config.Walk.StrafeSpeedFraction)
+	(Float32 backpedalFraction = T3D.Config.Walk.BackpedalSpeedFraction)
+	(Float32 clearance = T3D.Config.Walk.FootClearanceMetres)
+	(c.strafeSpeedFraction = strafeFraction)
+	(c.backpedalSpeedFraction = backpedalFraction)
+	(c.footClearanceMetres = clearance)
+
+	(Float32 runThreshold = T3D.Config.Walk.RunThresholdSpeed)
+	(Float32 runSpeed = T3D.Config.Walk.RunSpeed)
+	(Float32 runStep = T3D.Config.Walk.RunStepSeconds)
+	(Float32 runFlight = T3D.Config.Walk.RunFlightSeconds)
+	(Float32 runLift = T3D.Config.Walk.RunLiftMetres)
+	(Float32 runArmSwing = T3D.Config.Walk.RunArmSwingMetres)
+	(c.runThresholdSpeed = runThreshold)
+	(c.runSpeed = runSpeed)
+	(c.runStepSeconds = runStep)
+	(c.runFlightSeconds = runFlight)
+	(c.runLiftMetres = runLift)
+	(c.runArmSwingMetres = runArmSwing)
+
+	(Float32 landingDip = T3D.Config.Walk.LandingDipMetres)
+	(Float32 autoLandingDrop = T3D.Config.Walk.AutoLandingDropMetres)
+	(c.landingDipMetres = landingDip)
+	(c.autoLandingDropMetres = autoLandingDrop)
+
+	(Degrees leanPerAcceleration = T3D.Config.Walk.LeanPerAcceleration)
+	(Degrees runLean = T3D.Config.Walk.RunLean)
+	(Degrees bankPerAcceleration = T3D.Config.Walk.BankPerAcceleration)
+	(Degrees maxLeanPitch = T3D.Config.Walk.MaxLeanPitch)
+	(Degrees maxLeanRoll = T3D.Config.Walk.MaxLeanRoll)
+	(c.leanPerAcceleration = leanPerAcceleration)
+	(c.runLean = runLean)
+	(c.bankPerAcceleration = bankPerAcceleration)
+	(c.maxLeanPitch = maxLeanPitch)
+	(c.maxLeanRoll = maxLeanRoll)
 
 	(dolls.SetWalkSettings bodyId c)
 )

@@ -434,6 +434,11 @@
 		(SetLookAtLimits (ROID entityId)(Degrees yaw)(Degrees pitchUp)(Degrees pitchDown)(Degrees eyeYaw)(Degrees eyePitch))
 		// How fast the look direction follows the target and how fast the weight eases, per second. 0 is instant. Defaults 8 and 4. Limbs and grips have their own rates, see SetHandRates
 		(SetLookAtRates (ROID entityId)(Float32 turnRate)(Float32 blendRate))
+		// Replaces the eyes of SetLookAtBones, keeping its chain, such as "facial_l_eye facial_r_eye". Blank for none. The eyes lead the head and hold on the target as it turns, within their limits (EyeConfig). Throws if a bone is not found
+		(SetEyeBones (ROID entityId)(IString eyeBones))
+		// How the eyes track: their limits off the head (the eye limits of SetLookAtLimits), how fast they follow, and saccades, off by default. Get them, change what you need and set them. Setting throws if a value is out of range
+		(GetEyeSettings (ROID entityId)(out EyeConfig settings))
+		(SetEyeSettings (ROID entityId)(const EyeConfig settings))
 		// Gets the world direction of the last bone of the look-at chain (or the first eye) as it was solved in the last frame, and returns the look-at weight. The direction is the doll's forward if no look-at was solved
 		(GetLookDirection (ROID entityId)(out Vec3 worldDirection) -> (Float32 weight))
 		// Plants the feet on the IK floor (the host's, or the test floor of SetIKFloorPlane and AddIKFloorStep): each foot reaches the floor under it, the pelvis drops to let the lower foot down, and the feet tilt to the floor. Eases in and out. Enabling throws if the body has no legs (SetFootBones)
@@ -530,10 +535,17 @@
 		(SetWalkSettings (ROID entityId)(const WalkConfig settings))
 		// Starts walking from where the doll stands now: its model matrix gives the heading and the root, and the feet are planted on the floor under the ankles. Foot IK is turned off, as the walk plants the feet. Starting again restarts
 		(StartWalk (ROID entityId))
-		// A fixed time step for the walk of the doll, in seconds, used each frame instead of the frame time, so a headless test or a replay walks the same every run. 0, the default, uses the frame time. Throws if negative or over 0.25 s
+		// A fixed time step for the walk of the doll, in seconds, used each frame instead of the frame time by the walk, its rig and the rigs of the bodies that follow its IK (FollowIK), so a headless test or a replay walks the same every run. 0, the default, uses the frame time. Throws if negative or over 0.25 s
 		(SetWalkTimeStep (ROID entityId)(Float32 seconds))
-		// Where to walk: a world direction (x and y count; zero keeps the last) and a speed in metres a second up to WalkConfig.speed. Speed 0 stops the body and it settles its feet. The walk turns and speeds up as WalkConfig says
+		// Where to walk: a world direction (x and y count; zero keeps the last) and a speed in metres a second up to WalkConfig.speed, or runSpeed above runThresholdSpeed. Speed 0 stops the body and it settles its feet. The walk turns and speeds up as WalkConfig says
 		(SetWalkIntent (ROID entityId)(const Vec3 direction)(Float32 speed))
+		// The world direction to face while walking, x and y, kept for each SetWalkIntent. The body walks in the direction of SetWalkIntent whichever way it faces: sideways it strafes, backwards it backpedals, and stopped it turns on the spot.
+		// Zero, the default, faces the way it travels. Above WalkConfig.runThresholdSpeed, travelling the way it faces, it runs, up to runSpeed. Throws if not finite
+		(SetWalkFacing (ROID entityId)(const Vec3 facing))
+		// An impact the script knows of, such as the landing of a jump, at impactSpeed metres a second downwards: the pelvis dips on the landing spring (WalkConfig.landingDipMetres and on) and recovers. Steps down and landings from a run are seen by the walk. Throws if negative
+		(NotifyWalkLanding (ROID entityId)(Float32 impactSpeed))
+		// The spine bones the walk leans into acceleration and turns, root first, such as "spine_01 spine_02 spine_03", up to 8 bones (WalkConfig.leanPerAcceleration and on). Blank for none, the default. Throws if a bone is not found or carries the legs
+		(SetWalkSpine (ROID entityId)(IString spineBones))
 		// Ends the walk at once, wherever the feet are: the legs and the arms it swung ease back to the animation. Foot IK stays off until EnableFootIK. Does nothing if it is not walking
 		(StopWalk (ROID entityId))
 		// What the walk is doing, and which foot is in the air, Off and None if it is not walking

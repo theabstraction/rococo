@@ -217,7 +217,30 @@ namespace Rococo::Dolls::IK
 			Vec3 normal{ 0, 0, 1 };   // its normal
 			float along = 0;          // how far the foot is ahead of its place under the hip, along the heading
 			float off = 0;            // how far it is from that place, seen from above
+			float facingAlong = 0;    // how far it is ahead of its place under the hip along the facing, without the sideways stride of a strafe. The same as along when the body travels the way it faces
 			float reach = 0;          // hip to shown ankle over the leg's length
+			float ballRoll = 0;       // the toes down roll of a foot that landed ball first, easing out as the heel lowers
+		};
+
+		// The swing of a foot, world space. Two swing at once only in the flight of a run
+		struct Swing
+		{
+			bool active = false;
+			bool moving = false;      // a step of the walk, not a settling step
+			float t = 0;              // 0 to 1 through the swing
+			float seconds = 0.5f;     // how long it swings, fixed when it lifts
+			float lift = 0.08f;
+			float toeOff = 0;         // radians, toes down as it pushes off
+			float strike = 0;         // radians, toes up as the heel strikes, negative for toes down as the ball lands first
+			float swingOut = 0;       // metres out from the other foot at mid swing
+			int32 order = 0;          // the order in which the swings began
+			Vec3 fromPos{ 0, 0, 0 };
+			FootTurn fromTurn;
+			float fromGround = 0;
+			Vec3 toPos{ 0, 0, 0 };
+			FootTurn toTurn;
+			float toGround = 0;
+			Vec3 toNormal{ 0, 0, 1 };
 		};
 
 		struct FloorSample
@@ -258,22 +281,38 @@ namespace Rococo::Dolls::IK
 			bool snapRoot = true;
 
 			Foot feet[2];
-			EWalkFoot swing = EWalkFoot::None;
-			EWalkFoot lastSwing = EWalkFoot::None;
-			bool swingMoving = false;
-			float swingT = 0;
+			Swing swings[2];
+			int32 swingOrder = 0;
+			EWalkFoot swing = EWalkFoot::None;      // the foot that lifted last of those in the air, or None
+			EWalkFoot lastSwing = EWalkFoot::None;  // the foot that landed last
 			float supportClock = 0;
-			Vec3 swingFromPos{ 0, 0, 0 };
-			FootTurn swingFromTurn;
-			float swingFromGround = 0;
-			Vec3 swingToPos{ 0, 0, 0 };
-			FootTurn swingToTurn;
-			float swingToGround = 0;
-			Vec3 swingToNormal{ 0, 0, 1 };
+
+			// Facing apart from the travel (WalkIntent.facing). In the default the travel is the heading
+			float travelYaw = 0;
+			Vec3 facingWant{ 1, 0, 0 };
+			bool hasFacing = false;
+
+			float runBlend = 0;       // 0 walking, 1 running
+
+			// The landing spring: how far the pelvis is dipped, metres, and how fast it moves down
+			float dip = 0;
+			float dipVelocity = 0;
+			float dipPerVelocity = 0.06f; // the deepest dip of the spring for an initial speed of 1 m/s, from the stiffness and damping
+			int32 landings = 0;
+
+			// The torso lean, radians, from the smoothed acceleration of the body
+			float leanPitch = 0;
+			float leanRoll = 0;
+			Vec3 lastVelocity{ 0, 0, 0 };
+			Vec3 smoothedAcceleration{ 0, 0, 0 };
+			bool hasVelocity = false;
 
 			int32 steps = 0;
 			int32 forcedSteps = 0;
 			int32 outOfReachFrames = 0;
+			int32 flightFrames = 0;
+			int32 crossoverFrames = 0;
+			float footGap = 0;
 
 			WalkReport report{};
 
@@ -312,6 +351,7 @@ namespace Rococo::Dolls::IK
 				}
 
 				ClearReport();
+				dipPerVelocity = MeasureDipPerVelocity(ws.landingStiffness, ws.landingDamping);
 			}
 
 			void Free() override
@@ -611,7 +651,98 @@ namespace Rococo::Dolls::IK
 				CheckRange("armSwingMetres", s.armSwingMetres, 0, 2.0f);
 				CheckRange("armHangFraction", s.armHangFraction, 0, 1.0f);
 				CheckRange("armOutwardsMetres", s.armOutwardsMetres, -2.0f, 2.0f);
+				CheckRange("strafeSpeedFraction", s.strafeSpeedFraction, 0.05f, 1.0f);
+				CheckRange("backpedalSpeedFraction", s.backpedalSpeedFraction, 0.05f, 1.0f);
+				CheckRange("footClearanceMetres", s.footClearanceMetres, 0, 1.0f);
+				CheckRange("strafeSwingOutMetres", s.strafeSwingOutMetres, 0, 1.0f);
+				CheckRange("ballStrikePitch", s.ballStrikePitch, 0, 89.0f);
+				CheckRange("pivotTurnRate", s.pivotTurnRate, 1.0f, 3600.0f);
+				CheckRange("runThresholdSpeed", s.runThresholdSpeed, 0.01f, 20.0f);
+				CheckRange("runSpeed", s.runSpeed, 0.01f, 20.0f);
+				CheckRange("runStepSeconds", s.runStepSeconds, 0.05f, 10.0f);
+				CheckRange("runFlightSeconds", s.runFlightSeconds, 0, 10.0f);
+				if (!(2.0f * s.runFlightSeconds < s.runStepSeconds - 0.05f))
+				{
+					Throw(0, "IDollWalker.SetSettings: runFlightSeconds (%g) has to be under half of runStepSeconds (%g) less 0.025 s, so a foot is on the ground between flights", s.runFlightSeconds, s.runStepSeconds);
+				}
+				CheckRange("runMaxStepMetres", s.runMaxStepMetres, 0.01f, 10.0f);
+				CheckRange("runLiftMetres", s.runLiftMetres, 0, 2.0f);
+				CheckRange("runCrouchMetres", s.runCrouchMetres, 0, 2.0f);
+				CheckRange("runBounceMetres", s.runBounceMetres, 0, 1.0f);
+				CheckRange("runAcceleration", s.runAcceleration, 0.01f, 100.0f);
+				CheckRange("runBlendRate", s.runBlendRate, 0, 1000.0f);
+				CheckRange("runArmSwingMetres", s.runArmSwingMetres, 0, 2.0f);
+				CheckRange("runArmHangFraction", s.runArmHangFraction, 0, 1.0f);
+				CheckRange("runLandingImpact", s.runLandingImpact, 0, 20.0f);
+				CheckRange("landingDipMetres", s.landingDipMetres, 0, 1.0f);
+				CheckRange("maxLandingDipMetres", s.maxLandingDipMetres, 0, 1.0f);
+				CheckRange("landingStiffness", s.landingStiffness, 1.0f, 10000.0f);
+				CheckRange("landingDamping", s.landingDamping, 0.1f, 1000.0f);
+				CheckRange("autoLandingDropMetres", s.autoLandingDropMetres, 0.01f, 10.0f);
+				CheckRange("leanPerAcceleration", s.leanPerAcceleration, 0, 20.0f);
+				CheckRange("runLean", s.runLean, 0, 45.0f);
+				CheckRange("bankPerAcceleration", s.bankPerAcceleration, 0, 20.0f);
+				CheckRange("maxLeanPitch", s.maxLeanPitch, 0, 45.0f);
+				CheckRange("maxLeanRoll", s.maxLeanRoll, 0, 45.0f);
+				CheckRange("leanRate", s.leanRate, 0, 1000.0f);
 				ws = s;
+				dipPerVelocity = MeasureDipPerVelocity(ws.landingStiffness, ws.landingDamping);
+			}
+
+			// The deepest dip of the landing spring, x'' = -stiffness x - damping x', from x = 0 at a speed of 1 m/s
+			[[nodiscard]] static float MeasureDipPerVelocity(float stiffness, float damping)
+			{
+				float x = 0, v = 1.0f, peak = 0;
+				const float h = 0.0005f;
+				for (int32 i = 0; i < 8000 && v > 0; i++)
+				{
+					v += (-stiffness * x - damping * v) * h;
+					x += v * h;
+					peak = x > peak ? x : peak;
+				}
+				return peak > 1.0e-5f ? peak : 1.0e-5f;
+			}
+
+			// ---- The gait between walking and running, by runBlend ----
+
+			[[nodiscard]] float StepSecondsNow() const { return Lerp(ws.stepSeconds, ws.runStepSeconds, runBlend); }
+
+			// Both feet planted between steps when positive, both in the air when negative (the flight)
+			[[nodiscard]] float DoubleSupportNow() const { return Lerp(ws.doubleSupportSeconds, -ws.runFlightSeconds, runBlend); }
+
+			// From the lift of one foot to the lift of the other
+			[[nodiscard]] float PeriodNow() const { return StepSecondsNow() + DoubleSupportNow(); }
+
+			[[nodiscard]] float MaxStepNow() const { return Lerp(ws.maxStepMetres, ws.runMaxStepMetres, runBlend); }
+			[[nodiscard]] float AccelerationNow() const { return Lerp(ws.acceleration, ws.runAcceleration, runBlend); }
+			[[nodiscard]] float CrouchNow() const { return Lerp(ws.crouchMetres, ws.runCrouchMetres, runBlend); }
+
+			// The time over which a landed foot is aimed half a stride ahead: the step period walking, the time on the ground running, so a running foot lands as far ahead as it leaves behind
+			[[nodiscard]] float StrideSecondsNow() const { return Lerp(ws.stepSeconds + ws.doubleSupportSeconds, ws.runStepSeconds - 2.0f * ws.runFlightSeconds, runBlend); }
+
+			[[nodiscard]] float StrideFor(float v) const
+			{
+				float stride = v * StrideSecondsNow();
+				float cap = MaxStepNow();
+				return stride < cap ? stride : cap;
+			}
+
+			// The side of the body frame foot i is on, from the legs at the bind pose: 1 for +y (the body's left), -1 for its right. The legs SetLegs names left and right are taken as given, so a doll whose 'left' leg is on its right still walks
+			[[nodiscard]] float Sigma(int i) const
+			{
+				float gap = legs[i].ankle.y - legs[1 - i].ankle.y;
+				return gap >= 0 ? 1.0f : -1.0f;
+			}
+
+			// The sideways part of the travel relative to the facing, -1 to 1, to the left positive
+			[[nodiscard]] float TravelSideways() const
+			{
+				return sinf(WrapRadians(travelYaw - yaw));
+			}
+
+			[[nodiscard]] float TravelForwards() const
+			{
+				return cosf(WrapRadians(travelYaw - yaw));
 			}
 
 			const WalkSettings& GetSettings() const override
@@ -729,13 +860,29 @@ namespace Rococo::Dolls::IK
 
 				swing = EWalkFoot::None;
 				lastSwing = EWalkFoot::None;
-				swingT = 0;
+				swings[0] = Swing{};
+				swings[1] = Swing{};
+				swingOrder = 0;
 				supportClock = ws.doubleSupportSeconds;
 				steps = 0;
 				forcedSteps = 0;
 				outOfReachFrames = 0;
+				flightFrames = 0;
+				crossoverFrames = 0;
 				snapRoot = true;
 				state = EWalkState::EasingIn;
+				travelYaw = yaw;
+				hasFacing = false;
+				facingWant = Forward(yaw);
+				runBlend = 0;
+				dip = 0;
+				dipVelocity = 0;
+				landings = 0;
+				leanPitch = 0;
+				leanRoll = 0;
+				hasVelocity = false;
+				smoothedAcceleration = Vec3{ 0, 0, 0 };
+				rig.SetBodyLean(Degrees{ 0 }, Degrees{ 0 });
 
 				for (auto& arm : arms)
 				{
@@ -750,9 +897,9 @@ namespace Rococo::Dolls::IK
 
 			void SetIntent(const WalkIntent& intent) override
 			{
-				if (!isfinite(intent.direction.x) || !isfinite(intent.direction.y) || !isfinite(intent.speed))
+				if (!isfinite(intent.direction.x) || !isfinite(intent.direction.y) || !isfinite(intent.speed) || !isfinite(intent.facing.x) || !isfinite(intent.facing.y))
 				{
-					Throw(0, "IDollWalker.SetIntent: the direction and speed have to be finite");
+					Throw(0, "IDollWalker.SetIntent: the direction, speed and facing have to be finite");
 				}
 
 				float len = sqrtf(intent.direction.x * intent.direction.x + intent.direction.y * intent.direction.y);
@@ -761,8 +908,79 @@ namespace Rococo::Dolls::IK
 					want = Vec3{ intent.direction.x / len, intent.direction.y / len, 0 };
 				}
 
-				float capped = intent.speed < ws.speed ? intent.speed : ws.speed;
+				float faceLen = sqrtf(intent.facing.x * intent.facing.x + intent.facing.y * intent.facing.y);
+				if (faceLen > 1.0e-4f)
+				{
+					facingWant = Vec3{ intent.facing.x / faceLen, intent.facing.y / faceLen, 0 };
+					hasFacing = true;
+				}
+				else
+				{
+					if (hasFacing && len <= 1.0e-4f)
+					{
+						// Letting go of the facing with no new direction, as a stop does, keeps the body facing the way it does now, rather than turning it to the last travel, which may be sideways or behind
+						want = Forward(yaw);
+					}
+					hasFacing = false;
+				}
+
+				// Up to the fastest walk, or the fastest run. Steer caps a walk at speed
+				float fastest = ws.runSpeed > ws.speed ? ws.runSpeed : ws.speed;
+				float capped = intent.speed < fastest ? intent.speed : fastest;
 				wantSpeed = capped > 0 ? capped : 0;
+			}
+
+			void NotifyLanding(float impactSpeed) override
+			{
+				if (!isfinite(impactSpeed) || impactSpeed < 0)
+				{
+					Throw(0, "IDollWalker.NotifyLanding: the impact speed (%g) has to be finite and not negative", impactSpeed);
+				}
+
+				if (state == EWalkState::Off)
+				{
+					return;
+				}
+
+				Impact(impactSpeed);
+			}
+
+			// The landing spring takes the impact: the pelvis dips landingDipMetres for each metre a second, up to maxLandingDipMetres
+			void Impact(float impactSpeed)
+			{
+				if (!(impactSpeed > 0))
+				{
+					return;
+				}
+
+				float depth = impactSpeed * ws.landingDipMetres;
+				depth = depth < ws.maxLandingDipMetres ? depth : ws.maxLandingDipMetres;
+				dipVelocity += depth / dipPerVelocity;
+				landings++;
+			}
+
+			// Moves the landing spring on by dt in steps of at most 1/240 s
+			void AdvanceDip(float dt)
+			{
+				if (dip == 0 && dipVelocity == 0)
+				{
+					return;
+				}
+
+				int32 n = (int32)ceilf(dt * 240.0f);
+				n = n < 1 ? 1 : (n > 240 ? 240 : n);
+				float h = dt / (float)n;
+				for (int32 i = 0; i < n; i++)
+				{
+					dipVelocity += (-ws.landingStiffness * dip - ws.landingDamping * dipVelocity) * h;
+					dip += dipVelocity * h;
+				}
+
+				if (fabsf(dip) < 1.0e-5f && fabsf(dipVelocity) < 1.0e-4f)
+				{
+					dip = 0;
+					dipVelocity = 0;
+				}
 			}
 
 			EWalkFoot ArmOfChain(cstr chainBones) const override
@@ -817,6 +1035,13 @@ namespace Rococo::Dolls::IK
 					}
 				}
 
+				rig.SetBodyLean(Degrees{ 0 }, Degrees{ 0 });
+				leanPitch = 0;
+				leanRoll = 0;
+				dip = 0;
+				dipVelocity = 0;
+				swings[0].active = false;
+				swings[1].active = false;
 				state = EWalkState::Off;
 				swing = EWalkFoot::None;
 				FillReport();
@@ -875,17 +1100,16 @@ namespace Rococo::Dolls::IK
 				}
 
 				Steer(dt);
+				UpdateLean(dt);
 				AdvanceSwing(dt, floor);
 				MeasureFeet();
-				if (swing == EWalkFoot::None)
-				{
-					TryStep(dt, floor);
-				}
+				TryStep(dt, floor);
 				SettleFeet(dt);
 				UpdateBody(dt);
 				UpdateState();
 				DriveLegs();
 				DriveArms(pose);
+				CountFrame();
 				FillReport();
 			}
 
@@ -894,36 +1118,98 @@ namespace Rococo::Dolls::IK
 				return state == EWalkState::EasingIn;
 			}
 
-			// Turns the heading towards the direction asked for at turnRate, eases the speed towards the speed asked for (less while the heading is far off, and nothing while easing in), and moves the root
+			// The swing begun first of those in the air, whose phase the pelvis follows, or -1
+			[[nodiscard]] int PrimarySwing() const
+			{
+				if (swings[0].active && swings[1].active) return swings[0].order < swings[1].order ? 0 : 1;
+				if (swings[0].active) return 0;
+				if (swings[1].active) return 1;
+				return -1;
+			}
+
+			// The swing begun last, or -1
+			[[nodiscard]] int NewestSwing() const
+			{
+				if (swings[0].active && swings[1].active) return swings[0].order > swings[1].order ? 0 : 1;
+				return PrimarySwing();
+			}
+
+			[[nodiscard]] int ActiveSwings() const
+			{
+				return (swings[0].active ? 1 : 0) + (swings[1].active ? 1 : 0);
+			}
+
+			// Turns the facing towards the facing asked for (or the direction asked for, by default) at turnRate, the travel towards the direction asked for, eases the speed towards the speed asked for
+			// (less while the travel is far off, sideways or backwards, more running, and nothing while easing in), and moves the root along the travel
 			void Steer(float dt)
 			{
 				float goal = IsEasingIn() ? 0.0f : wantSpeed;
 				float wantYaw = atan2f(want.y, want.x);
-				float delta = WrapRadians(wantYaw - yaw);
-				float maxTurn = Radiansf(ws.turnRate) * dt;
+				float faceYaw = hasFacing ? atan2f(facingWant.y, facingWant.x) : wantYaw;
+				float delta = WrapRadians(faceYaw - yaw);
+
+				// Nearly still, the facing turns at pivotTurnRate. With a facing (WalkIntent.facing) the turn also waits for a planted foot twisted far from it to step, so a turn on the spot goes in pivot steps.
+				// Without one the walk turns as it always has, so the default gait is unchanged
+				float rate = speed < 0.2f ? Radiansf(ws.pivotTurnRate) : Radiansf(ws.turnRate);
+				float maxTwist = Radiansf(ws.maxFootTwist);
+				float worstTwist = 0;
+				for (int i = 0; i < 2; i++)
+				{
+					if (!swings[i].active && Twist(i) > worstTwist) worstTwist = Twist(i);
+				}
+				float turnLeash = hasFacing ? Clampf((2.4f * maxTwist - worstTwist) / (0.6f * maxTwist), 0, 1) : 1.0f;
+				float maxTurn = rate * dt * turnLeash;
 				float turn = Clampf(delta, -maxTurn, maxTurn);
 				if (!IsEasingIn())
 				{
 					yaw = WrapRadians(yaw + turn);
 				}
 
-				// The speed falls as the cosine of the heading error scaled so it reaches 0 at turnSlowdown: she stands to turn sharply, and only walks on when she is nearly round,
+				// The travel. By default it is the heading. With a facing it turns towards the direction asked for at turnRate, at once while the body is still
+				float travelGoal = hasFacing ? wantYaw : yaw;
+				float travelDelta = WrapRadians(travelGoal - travelYaw);
+				if (!hasFacing && fabsf(travelDelta) < 1.0e-4f)
+				{
+					travelYaw = yaw;
+				}
+				else if (speed < 0.05f && hasFacing)
+				{
+					travelYaw = travelGoal;
+				}
+				else if (!IsEasingIn())
+				{
+					float maxTravelTurn = 2.0f * Radiansf(ws.turnRate) * dt;
+					travelYaw = WrapRadians(travelYaw + Clampf(travelDelta, -maxTravelTurn, maxTravelTurn));
+				}
+
+				// The speed falls as the cosine of the error of the travel scaled so it reaches 0 at turnSlowdown: she stands to turn sharply, and only walks on when she is nearly round,
 				// so she does not leave a planted foot behind her on the outside of the turn
 				float slowdown = Radiansf(ws.turnSlowdown);
-				float scaled = fabsf(WrapRadians(wantYaw - yaw)) * (0.5f * PI_F / (slowdown < 0.5f * PI_F ? slowdown : 0.5f * PI_F));
+				float travelError = hasFacing ? WrapRadians(wantYaw - travelYaw) : WrapRadians(wantYaw - yaw);
+				float scaled = fabsf(travelError) * (0.5f * PI_F / (slowdown < 0.5f * PI_F ? slowdown : 0.5f * PI_F));
 				float alignment = scaled < 0.5f * PI_F ? cosf(scaled) : 0.0f;
+
+				// Sideways and backwards are slower. Running blends in when asked for more than runThresholdSpeed nearly along the facing
+				float c = TravelForwards(), sn = TravelSideways();
+				float direction = c >= 0 ? c * c + sn * sn * ws.strafeSpeedFraction : c * c * ws.backpedalSpeedFraction + sn * sn * ws.strafeSpeedFraction;
+				bool wantsRun = !IsEasingIn() && wantSpeed > ws.runThresholdSpeed && c > 0.906f; // within 25 degrees
+				runBlend += ((wantsRun ? 1.0f : 0.0f) - runBlend) * RateFraction(ws.runBlendRate, dt);
+				if (runBlend < 1.0e-4f) runBlend = 0;
+				if (runBlend > 1.0f - 1.0e-4f) runBlend = 1.0f;
+
+				float limit = Lerp(ws.speed * direction, ws.runSpeed, runBlend);
+				goal = goal < limit ? goal : limit;
 				goal *= alignment;
 
-				// The stride is the speed times the step period, at most maxStepMetres
-				float period = ws.stepSeconds + ws.doubleSupportSeconds;
-				float cap = ws.maxStepMetres / period;
+				// The stride is the speed times the step period, at most the longest step
+				float cap = MaxStepNow() / PeriodNow();
 				goal = goal < cap ? goal : cap;
 
 				// The planted leg holds the body back: from leashStartReach of the leg's reach from under its hip the body slows, and it stops at leashEndReach, until the other foot steps
 				float leash = 1;
 				for (int i = 0; i < 2; i++)
 				{
-					if (swing == (i == 0 ? EWalkFoot::Left : EWalkFoot::Right))
+					if (swings[i].active)
 					{
 						continue;
 					}
@@ -935,14 +1221,13 @@ namespace Rococo::Dolls::IK
 					float l = Clampf((endR - span) / lengthR, 0, 1);
 					leash = l < leash ? l : leash;
 
-					// How far the pelvis would have to drop below its natural height for the leg to reach the foot, with the heel raised as far as it may be, counted by how much the foot is to the side of the hip rather than behind it,
+					// How far the pelvis would have to drop below its natural height for the leg to reach the foot, with the heel raised as far as it may be, counted by how much the foot is to the side of the hip rather than behind it, along the travel,
 					// or turned from the heading. A foot straight behind is the stride, which the heel raise and the bob take up, and it steps next. A foot left to the side or turned, as in a sharp turn, holds the body back
 					Vec3 hip = HipWorld(i);
 					float dx = feet[i].pinned.x - hip.x, dy = feet[i].pinned.y - hip.y;
-					float across = fabsf(-dx * sinf(yaw) + dy * cosf(yaw));
+					float across = fabsf(-dx * sinf(travelYaw) + dy * cosf(travelYaw));
 					float flat = sqrtf(dx * dx + dy * dy);
 					float sideways = flat > 0.001f ? across / flat : 0;
-					float maxTwist = Radiansf(ws.maxFootTwist);
 					float turned = maxTwist > 0.001f ? Clampf(Twist(i) / maxTwist, 0, 1) : 1.0f;
 					float drop = DropFor(i) * (sideways > turned ? sideways : turned);
 					float d = Clampf((ws.leashEndDropMetres - drop) / (ws.leashEndDropMetres - ws.leashStartDropMetres), 0, 1);
@@ -951,7 +1236,7 @@ namespace Rococo::Dolls::IK
 
 				goal *= leash;
 				goalSpeed = goal;
-				float maxDv = ws.acceleration * dt;
+				float maxDv = AccelerationNow() * dt;
 				speed += Clampf(goal - speed, -maxDv, maxDv);
 				if (leash < 1 && speed > goal)
 				{
@@ -963,60 +1248,111 @@ namespace Rococo::Dolls::IK
 				}
 
 				float travel = speed * dt;
-				root.x += travel * cosf(yaw);
-				root.y += travel * sinf(yaw);
+				root.x += travel * cosf(travelYaw);
+				root.y += travel * sinf(travelYaw);
 			}
 
-			[[nodiscard]] int SwingIndex() const
+			// The torso leans into the acceleration of the body, smoothed, along the facing (pitch) and across it (roll, banking into turns), and forward when running
+			void UpdateLean(float dt)
 			{
-				return swing == EWalkFoot::Left ? 0 : 1;
+				Vec3 velocity = Forward(travelYaw) * speed;
+				if (!hasVelocity)
+				{
+					lastVelocity = velocity;
+					hasVelocity = true;
+				}
+
+				if (dt > 0)
+				{
+					Vec3 acceleration = (velocity - lastVelocity) * (1.0f / dt);
+					smoothedAcceleration = smoothedAcceleration + (acceleration - smoothedAcceleration) * RateFraction(2.0f * ws.leanRate, dt);
+				}
+				lastVelocity = velocity;
+
+				float along = Dot(smoothedAcceleration, Forward(yaw));
+				float across = Dot(smoothedAcceleration, Leftward(yaw));
+				float maxPitch = Radiansf(ws.maxLeanPitch);
+				float maxRoll = Radiansf(ws.maxLeanRoll);
+				float pitchGoal = Clampf(Radiansf(ws.leanPerAcceleration) * along + Radiansf(ws.runLean) * runBlend, -maxPitch, maxPitch);
+				float rollGoal = Clampf(Radiansf(ws.bankPerAcceleration) * across, -maxRoll, maxRoll);
+				if (IsEasingIn())
+				{
+					pitchGoal = 0;
+					rollGoal = 0;
+				}
+
+				float k = RateFraction(ws.leanRate, dt);
+				leanPitch += (pitchGoal - leanPitch) * k;
+				leanRoll += (rollGoal - leanRoll) * k;
+				if (fabsf(leanPitch) < 1.0e-5f) leanPitch = 0;
+				if (fabsf(leanRoll) < 1.0e-5f) leanRoll = 0;
+				rig.SetBodyLean(Degrees{ leanPitch / DEGREES_TO_RADIANS_QUOTIENT() }, Degrees{ leanRoll / DEGREES_TO_RADIANS_QUOTIENT() });
 			}
 
-			// Moves the swinging foot along its arc, rolling it, and plants it when it lands
+			// Moves the swinging feet along their arcs, rolling them, and plants each when it lands
 			void AdvanceSwing(float dt, const IDollFloorQuery* floor)
 			{
-				if (swing == EWalkFoot::None)
+				for (int i = 0; i < 2; i++)
 				{
-					return;
+					Swing& sw = swings[i];
+					if (!sw.active)
+					{
+						continue;
+					}
+
+					sw.t += dt / sw.seconds;
+
+					// The foot keeps aiming at where it should land as the body moves and turns, until the last quarter of the swing, when it settles on its spot
+					if (sw.t < 0.75f)
+					{
+						AimSwing(i, floor);
+					}
+
+					Foot& f = feet[i];
+					if (sw.t >= 1)
+					{
+						bool fromFlight = swings[1 - i].active;
+						sw.t = 1;
+						f.pinned = sw.toPos;
+						f.turn = sw.toTurn;
+						f.turn.roll = -sw.strike; // the heel strikes, and SettleFeet lays the foot down, or the ball lands and RaiseHeel lowers the heel
+						f.ballRoll = f.turn.roll > 0 ? f.turn.roll : 0;
+						f.ground = sw.toGround;
+						f.normal = sw.toNormal;
+						lastSwing = FootOf(i);
+						sw.active = false;
+						steps++;
+						supportClock = 0;
+
+						// A step down beyond autoLandingDropMetres lands as a fall from the height above it, and a landing from flight as runLandingImpact
+						float drop = sw.fromGround - sw.toGround;
+						float impact = drop > ws.autoLandingDropMetres ? sqrtf(2.0f * 9.81f * (drop - ws.autoLandingDropMetres)) : 0.0f;
+						if (fromFlight)
+						{
+							float flightImpact = ws.runLandingImpact * runBlend;
+							impact = flightImpact > impact ? flightImpact : impact;
+						}
+						Impact(impact);
+					}
+					else
+					{
+						float s = SmoothStep01(sw.t);
+						f.pinned = SwingArc(sw.fromPos, sw.toPos, sw.t, sw.lift);
+						if (sw.swingOut > 0)
+						{
+							f.pinned = f.pinned + Leftward(yaw) * (Sigma(i) * sw.swingOut * sinf(PI_F * sw.t));
+						}
+						f.turn.yaw = sw.fromTurn.yaw + WrapRadians(sw.toTurn.yaw - sw.fromTurn.yaw) * s;
+						f.turn.slopePitch = Lerp(sw.fromTurn.slopePitch, sw.toTurn.slopePitch, s);
+						f.turn.slopeRoll = Lerp(sw.fromTurn.slopeRoll, sw.toTurn.slopeRoll, s);
+						f.turn.roll = SwingRoll(sw.t, sw.fromTurn.roll, sw.toeOff, sw.strike);
+						f.ground = sw.fromGround < sw.toGround ? sw.fromGround : sw.toGround;
+						f.normal = sw.toNormal;
+					}
 				}
 
-				swingT += dt / ws.stepSeconds;
-
-				// The foot keeps aiming at where it should land as the body moves and turns, until the last quarter of the swing, when it settles on its spot
-				if (swingT < 0.75f)
-				{
-					AimSwing(floor);
-				}
-
-				int i = SwingIndex();
-				Foot& f = feet[i];
-				float toeOff = ws.orientFeet ? Radiansf(ws.toeOffPitch) : 0.0f;
-				float heelStrike = ws.orientFeet ? Radiansf(ws.heelStrikePitch) : 0.0f;
-
-				if (swingT >= 1)
-				{
-					swingT = 1;
-					f.pinned = swingToPos;
-					f.turn = swingToTurn;
-					f.turn.roll = -heelStrike; // the heel strikes, and SettleFeet lays the foot down
-					f.ground = swingToGround;
-					f.normal = swingToNormal;
-					lastSwing = swing;
-					swing = EWalkFoot::None;
-					steps++;
-					supportClock = 0;
-				}
-				else
-				{
-					float s = SmoothStep01(swingT);
-					f.pinned = SwingArc(swingFromPos, swingToPos, swingT, ws.liftMetres);
-					f.turn.yaw = swingFromTurn.yaw + WrapRadians(swingToTurn.yaw - swingFromTurn.yaw) * s;
-					f.turn.slopePitch = Lerp(swingFromTurn.slopePitch, swingToTurn.slopePitch, s);
-					f.turn.slopeRoll = Lerp(swingFromTurn.slopeRoll, swingToTurn.slopeRoll, s);
-					f.turn.roll = SwingRoll(swingT, swingFromTurn.roll, toeOff, heelStrike);
-					f.ground = swingFromGround < swingToGround ? swingFromGround : swingToGround;
-					f.normal = swingToNormal;
-				}
+				int newest = NewestSwing();
+				swing = newest < 0 ? EWalkFoot::None : FootOf(newest);
 			}
 
 			// Planted feet: the roll of heel strike eases to 0, and the alignment eases to the floor's, about the heel, so the heel stays put
@@ -1025,7 +1361,7 @@ namespace Rococo::Dolls::IK
 				float k = RateFraction(ws.footSettleRate, dt);
 				for (int i = 0; i < 2; i++)
 				{
-					if (swing != EWalkFoot::None && SwingIndex() == i)
+					if (swings[i].active)
 					{
 						continue;
 					}
@@ -1051,16 +1387,26 @@ namespace Rococo::Dolls::IK
 				}
 			}
 
-			// How far each foot is ahead of, and away from, its place under the hip (the ankle of the bind pose, turned with the body)
+			// Where foot i should be under its hip: its place at the bind pose turned with the body, moved along the travel by its part of a sideways stride,
+			// the leading foot of a strafe further out and the trailing one nearer, so the feet keep apart. Without sideways travel it is the place under the hip
+			[[nodiscard]] Vec3 FootPlace(int i) const
+			{
+				float bias = Sigma(i) * TravelSideways() * 0.5f * StrideFor(speed);
+				return BodyPoint(root, yaw, legs[i].ankle) + Forward(travelYaw) * bias;
+			}
+
+			// How far each foot is ahead of, and away from, its place (FootPlace), along the travel, and ahead of its place under the hip along the facing
 			void MeasureFeet()
 			{
+				Vec3 travel = Forward(travelYaw);
 				Vec3 forward = Forward(yaw);
 				for (int i = 0; i < 2; i++)
 				{
-					Vec3 place = BodyPoint(root, yaw, legs[i].ankle);
+					Vec3 place = FootPlace(i);
 					Vec3 d = feet[i].pinned - place;
-					feet[i].along = Dot(d, forward);
+					feet[i].along = Dot(d, travel);
 					feet[i].off = FlatDistance(feet[i].pinned, place);
+					feet[i].facingAlong = Dot(feet[i].pinned - BodyPoint(root, yaw, legs[i].ankle), forward);
 				}
 			}
 
@@ -1080,9 +1426,10 @@ namespace Rococo::Dolls::IK
 			}
 
 			// With both feet planted for doubleSupportSeconds, chooses the next swinging foot.
-			// Moving (Mark's rule): the foot that is behind the other along the heading swings once it is triggerMetres behind its place under the hip, or turnTriggerMetres from that place as the body turns, or twisted maxFootTwist from the heading.
-			// When the feet are level, the foot that did not swing last goes. Stopped: the trailing foot steps up when the feet are more than settleMetres apart along the heading and it is that far from its place, else the foot further from its place steps into it if it is more than settleMetres away, or a twisted foot turns.
-			// A planted foot that its leg can hardly reach (forcedStepReach) steps first whatever the rules say, and counts as a forced step if it stepped last too
+			// Moving (Mark's rule): the foot that is behind the other along the travel swings once it is triggerMetres behind its place under the hip, or turnTriggerMetres from that place as the body turns, or twisted maxFootTwist from the heading.
+			// When the feet are level, the foot that did not swing last goes. Stopped: the trailing foot steps up when the feet are more than settleMetres apart along the travel and it is that far from its place, else the foot further from its place steps into it if it is more than settleMetres away, or a twisted foot turns.
+			// A planted foot that its leg can hardly reach (forcedStepReach) steps first whatever the rules say, and counts as a forced step if it stepped last too.
+			// Running (DoubleSupportNow negative), the planted foot lifts runFlightSeconds before the swinging one lands, if it is behind its place: the flight
 			void TryStep(float dt, const IDollFloorQuery* floor)
 			{
 				if (IsEasingIn())
@@ -1090,13 +1437,34 @@ namespace Rococo::Dolls::IK
 					return;
 				}
 
-				supportClock += dt;
-				if (supportClock < ws.doubleSupportSeconds)
+				int active = ActiveSwings();
+				if (active == 2)
 				{
 					return;
 				}
 
 				bool isMoving = IsMoving();
+				float support = DoubleSupportNow();
+
+				if (active == 1)
+				{
+					int i = swings[0].active ? 0 : 1;
+					int j = 1 - i;
+					const Swing& sw = swings[i];
+					float remaining = (1.0f - sw.t) * sw.seconds;
+					if (support < 0 && isMoving && sw.moving && remaining <= -support && feet[j].along < 0)
+					{
+						BeginStep(j, true, floor);
+					}
+					return;
+				}
+
+				supportClock += dt;
+				if (supportClock < (support > 0 ? support : 0.0f))
+				{
+					return;
+				}
+
 				float limit[2], span[2];
 				for (int i = 0; i < 2; i++)
 				{
@@ -1147,7 +1515,7 @@ namespace Rococo::Dolls::IK
 				}
 				else
 				{
-					// Stopped: with the feet apart along the heading the trailing foot comes up beside the other, as a walk stops in alternation; else the foot further from its place, or the more twisted one
+					// Stopped: with the feet apart along the travel the trailing foot comes up beside the other, as a walk stops in alternation; else the foot further from its place, or the more twisted one
 					float settleTwist = 0.3f * maxTwist;
 					int worst = feet[leading].off > feet[trailing].off ? leading : trailing;
 					if (level > ws.settleMetres && feet[trailing].off > ws.settleMetres)
@@ -1168,75 +1536,108 @@ namespace Rococo::Dolls::IK
 				}
 			}
 
-			// Lifts the foot towards its next spot (AimSwing)
+			// Lifts the foot towards its next spot (AimSwing). The swing's time, lift and roll are those of the gait as it is now: toe off and heel strike along the facing, fading sideways,
+			// and stepping backwards a landing ball first
 			void BeginStep(int i, bool isMoving, const IDollFloorQuery* floor)
 			{
 				const Foot& f = feet[i];
-				swingFromPos = f.pinned;
-				swingFromTurn = f.turn; // the swing rolls on from the heel rise, or a heel strike not yet laid down
-				swingFromGround = f.ground;
+				Swing& sw = swings[i];
+				sw = Swing{};
+				sw.active = true;
+				sw.moving = isMoving;
+				sw.t = 0;
+				sw.seconds = StepSecondsNow();
+				sw.lift = Lerp(ws.liftMetres, ws.runLiftMetres, runBlend);
+				sw.order = ++swingOrder;
+				sw.fromPos = f.pinned;
+				sw.fromTurn = f.turn; // the swing rolls on from the heel rise, or a heel strike not yet laid down
+				sw.fromGround = f.ground;
+
+				float forwards = 1.0f, backwards = 0, sideways = 0;
+				if (isMoving)
+				{
+					float c = TravelForwards();
+					forwards = c > 0 ? c : 0.0f;
+					backwards = c < 0 ? -c : 0.0f;
+					sideways = fabsf(TravelSideways());
+				}
+
+				sw.toeOff = ws.orientFeet ? Radiansf(ws.toeOffPitch) * forwards : 0.0f;
+				sw.strike = ws.orientFeet ? Radiansf(ws.heelStrikePitch) * forwards - Radiansf(ws.ballStrikePitch) * backwards : 0.0f;
+				sw.swingOut = ws.strafeSwingOutMetres * sideways;
+
 				swing = FootOf(i);
-				swingMoving = isMoving;
-				swingT = 0;
-				AimSwing(floor);
+				AimSwing(i, floor);
 			}
 
-			// Where the swinging foot lands. Moving: half a stride ahead of where the body will be when it lands (Travel over the rest of the swing), the stride being the speed it will have then times the step period, so the last step of a stop lands beside the other foot.
-			// Stopped: its place under the hip where the body comes to rest. Either way beside the hip, heading with the body, and on the floor
-			void AimSwing(const IDollFloorQuery* floor)
+			// Where the swinging foot lands. Moving: half a stride ahead along the travel of where the body will be when it lands (Travel over the rest of the swing), the stride being the speed it will have then times the step period,
+			// so the last step of a stop lands beside the other foot. Sideways, the leading foot reaches half a stride further and the trailing foot half a stride less, so it closes up beside the other.
+			// Stopped: its place under the hip where the body comes to rest. Either way beside the hip, heading with the body, on the floor
+			void AimSwing(int i, const IDollFloorQuery* floor)
 			{
-				int i = SwingIndex();
+				Swing& sw = swings[i];
 				Vec3 local = legs[i].ankle;
-				float remaining = (1.0f - swingT) * ws.stepSeconds;
+				float remaining = (1.0f - sw.t) * sw.seconds;
+				float accel = AccelerationNow();
 				float lead;
-				if (swingMoving)
+				if (sw.moving)
 				{
-					float travel = Travel(speed, goalSpeed, ws.acceleration, remaining);
-					float change = ws.acceleration * remaining;
+					float travel = Travel(speed, goalSpeed, accel, remaining);
+					float change = accel * remaining;
 					float landingSpeed = speed + Clampf(goalSpeed - speed, -change, change);
-					float stride = landingSpeed * (ws.stepSeconds + ws.doubleSupportSeconds);
-					stride = stride < ws.maxStepMetres ? stride : ws.maxStepMetres;
-					lead = travel + 0.5f * stride;
+					float stride = StrideFor(landingSpeed);
+					lead = travel + 0.5f * stride + Sigma(i) * TravelSideways() * 0.5f * stride;
 				}
 				else
 				{
-					float rest = speed / ws.acceleration;
-					lead = Travel(speed, 0, ws.acceleration, rest);
+					float rest = speed / accel;
+					lead = Travel(speed, 0, accel, rest);
 				}
 
-				local.x += lead;
 				local.z = 0;
-				Vec3 spot = BodyPoint(root, yaw, local);
+				Vec3 spot = BodyPoint(root, yaw, local) + Forward(travelYaw) * lead;
+
+				// With a facing apart from the travel the feet never cross: the landing keeps footClearanceMetres to its own side of the other foot, across the facing. The default walk, which travels the way it faces, is left as it was
+				int o = 1 - i;
+				Vec3 left = Leftward(yaw);
+				Vec3 other = swings[o].active ? swings[o].toPos : feet[o].pinned;
+				float mine = Dot(spot - root, left);
+				float theirs = Dot(other - root, left);
+				if (hasFacing && Sigma(i) * (mine - theirs) < ws.footClearanceMetres)
+				{
+					spot = spot + left * (theirs + Sigma(i) * ws.footClearanceMetres - mine);
+				}
 
 				// The floor is searched from the floor the foot stands on now, so a step within maxStepUpMetres or maxStepDownMetres of it is found
-				float reference = feet[1 - i].ground > swingFromGround ? feet[1 - i].ground : swingFromGround;
+				float reference = feet[o].ground > sw.fromGround ? feet[o].ground : sw.fromGround;
 				FloorSample s = SampleFloor(floor, spot.x, spot.y, reference);
-				swingToTurn = FootTurn{};
-				swingToTurn.yaw = yaw;
-				Align(s.normal, yaw, OUT swingToTurn.slopePitch, OUT swingToTurn.slopeRoll);
-				swingToGround = s.height;
-				swingToNormal = s.normal;
-				swingToPos = StandingAnkle(i, Vec3{ spot.x, spot.y, s.height }, swingToTurn);
+				sw.toTurn = FootTurn{};
+				sw.toTurn.yaw = yaw;
+				Align(s.normal, yaw, OUT sw.toTurn.slopePitch, OUT sw.toTurn.slopeRoll);
+				sw.toGround = s.height;
+				sw.toNormal = s.normal;
+				sw.toPos = StandingAnkle(i, Vec3{ spot.x, spot.y, s.height }, sw.toTurn);
 			}
 
-			// The root: the floor of the stance feet less crouchMetres, plus bobMetres at mid swing, shifted shiftMetres towards the stance foot at mid swing, and dropped so that each leg reaches its foot. It rises at riseRate and drops at once.
-			// The rolled ankle targets are found first, as the legs reach for them
+			// The root: the floor of the stance feet less the crouch, plus the bob at mid swing (walking) or the bounce (running: highest in flight, lowest at mid stance), shifted towards the stance foot at mid swing when walking,
+			// and dropped so that each leg reaches its foot. It rises at riseRate (faster running) and drops at once. Then the landing spring dips it. The rolled ankle targets are found first, as the legs reach for them
 			void UpdateBody(float dt)
 			{
-				float phase = 0;
-				float side = 0;
-				if (swing != EWalkFoot::None)
-				{
-					phase = sinf(PI_F * swingT);
-					side = swing == EWalkFoot::Left ? -1.0f : 1.0f;
-				}
+				int p = PrimarySwing();
+				float t = p >= 0 ? swings[p].t : 0.0f;
+				float phase = p >= 0 ? sinf(PI_F * t) : 0.0f;
+				float side = p < 0 ? 0.0f : (p == 0 ? -1.0f : 1.0f);
 
 				float ground;
-				if (swing == EWalkFoot::Left)
+				if (swings[0].active && swings[1].active)
+				{
+					ground = feet[0].ground < feet[1].ground ? feet[0].ground : feet[1].ground;
+				}
+				else if (swings[0].active)
 				{
 					ground = feet[1].ground;
 				}
-				else if (swing == EWalkFoot::Right)
+				else if (swings[1].active)
 				{
 					ground = feet[0].ground;
 				}
@@ -1245,10 +1646,13 @@ namespace Rococo::Dolls::IK
 					ground = feet[0].ground > feet[1].ground ? feet[0].ground : feet[1].ground;
 				}
 
-				float bob = ws.bobMetres * phase;
-				float natural = ground - ws.crouchMetres + bob;
+				float walkBob = ws.bobMetres * phase;
+				float runBob = 0.5f * ws.runBounceMetres * (p >= 0 ? cosf(2.0f * PI_F * t) : -1.0f);
+				float bob = Lerp(walkBob, runBob, runBlend);
+				float crouch = CrouchNow();
+				float natural = ground - crouch + bob;
 
-				Vec3 origin = BodyPoint(Vec3{ root.x, root.y, 0 }, yaw, Vec3{ 0, ws.shiftMetres * phase * side, 0 });
+				Vec3 origin = BodyPoint(Vec3{ root.x, root.y, 0 }, yaw, Vec3{ 0, ws.shiftMetres * phase * side * (1.0f - runBlend), 0 });
 
 				for (int i = 0; i < 2; i++)
 				{
@@ -1271,7 +1675,7 @@ namespace Rococo::Dolls::IK
 
 				// The pelvis drops at most maxPelvisDropMetres below the lower of the feet's floors, so a leg on lower floor behind a step up can still reach
 				float lowGround = feet[0].ground < feet[1].ground ? feet[0].ground : feet[1].ground;
-				float lowest = lowGround - ws.crouchMetres - ws.maxPelvisDropMetres;
+				float lowest = lowGround - crouch - ws.maxPelvisDropMetres;
 				if (z < lowest)
 				{
 					z = lowest;
@@ -1279,8 +1683,9 @@ namespace Rococo::Dolls::IK
 
 				if (!snapRoot && z > root.z)
 				{
-					float k = ws.riseRate * dt;
-					if (ws.riseRate > 0 && k < 1)
+					float riseRate = ws.riseRate * (1.0f + 3.0f * runBlend);
+					float k = riseRate * dt;
+					if (riseRate > 0 && k < 1)
 					{
 						z = root.z + (z - root.z) * k;
 					}
@@ -1288,7 +1693,8 @@ namespace Rococo::Dolls::IK
 
 				snapRoot = false;
 				root.z = z;
-				origin.z = z;
+				AdvanceDip(dt);
+				origin.z = z - dip;
 				shown = origin;
 				naturalZ = natural;
 
@@ -1305,20 +1711,26 @@ namespace Rococo::Dolls::IK
 				const Foot& f = feet[i];
 				Vec3 hip = BodyPoint(Vec3{ shown.x, shown.y, 0 }, yaw, legs[i].hip);
 				FootTurn t = f.turn;
-				if (ws.orientFeet && f.along < 0 && legs[i].toeForward > 0 && t.roll >= 0)
+				if (ws.orientFeet && IsBehind(f) && legs[i].toeForward > 0 && t.roll >= 0)
 				{
 					t.roll = Radiansf(ws.toeOffPitch);
 				}
-				return (f.ground - ws.crouchMetres) - ReachRootZ(hip, RolledAnkle(i, f.pinned, t), Reach(i));
+				return (f.ground - CrouchNow()) - ReachRootZ(hip, RolledAnkle(i, f.pinned, t), Reach(i));
+			}
+
+			// A foot behind its place under the hip along the facing, by more than a centimetre, so a foot beside the hip, as in a strafe, does not raise its heel for rounding
+			[[nodiscard]] static bool IsBehind(const Foot& f)
+			{
+				return f.facingAlong < -0.01f;
 			}
 
 			[[nodiscard]] bool IsPlanted(int i) const
 			{
-				return !(swing != EWalkFoot::None && SwingIndex() == i);
+				return !swings[i].active;
 			}
 
 			// A planted foot behind its hip that its leg cannot reach with the pelvis at its natural height (for a root height of 0, hip is the hip at that root) rises onto its ball, as a heel does in late stance,
-			// by as little as lets the leg reach, up to toeOffPitch. So the pelvis need not drop for a trailing leg, and the swing then rolls on from it into toe off
+			// by as little as lets the leg reach, up to toeOffPitch. So the pelvis need not drop for a trailing leg, and the swing then rolls on from it into toe off. A foot that landed ball first lowers its heel at footSettleRate
 			void RaiseHeel(int i, cr_vec3 hip, float goalZ, float dt)
 			{
 				Foot& f = feet[i];
@@ -1327,18 +1739,28 @@ namespace Rococo::Dolls::IK
 					return;
 				}
 
-				if (!IsMoving() && swing == EWalkFoot::None)
+				if (f.ballRoll > 0)
+				{
+					f.ballRoll *= 1.0f - RateFraction(ws.footSettleRate, dt);
+					if (f.ballRoll < 1.0e-3f) f.ballRoll = 0;
+				}
+
+				if (!IsMoving() && ActiveSwings() == 0)
 				{
 					// Standing she stands flat footed, and the pelvis comes down instead. A raised heel eases down about its toe
 					float k = ws.footSettleRate * dt;
 					f.turn.roll = (ws.footSettleRate > 0 && k < 1) ? f.turn.roll * (1 - k) : 0;
 					if (f.turn.roll < 1.0e-3f) f.turn.roll = 0;
+					f.ballRoll = f.ballRoll < f.turn.roll ? f.ballRoll : f.turn.roll;
 					return;
 				}
 
-				f.turn.roll = 0;
+				// A heel no longer needing to be raised eases down at footSettleRate rather than slapping down in a frame
+				float settle = ws.footSettleRate * dt;
+				float eased = (ws.footSettleRate > 0 && settle < 1) ? f.turn.roll * (1 - settle) : 0;
+				f.turn.roll = eased > f.ballRoll ? eased : f.ballRoll;
 				float maxRoll = Radiansf(ws.toeOffPitch);
-				if (maxRoll <= 0 || f.along >= 0 || ReachRootZ(hip, f.pinned, Reach(i)) >= goalZ)
+				if (maxRoll <= 0 || !IsBehind(f) || ReachRootZ(hip, f.pinned, Reach(i)) >= goalZ)
 				{
 					return;
 				}
@@ -1347,7 +1769,7 @@ namespace Rococo::Dolls::IK
 				t.roll = maxRoll;
 				if (ReachRootZ(hip, RolledAnkle(i, f.pinned, t), Reach(i)) < goalZ)
 				{
-					f.turn.roll = maxRoll;
+					f.turn.roll = maxRoll > f.ballRoll ? maxRoll : f.ballRoll;
 					return;
 				}
 
@@ -1357,7 +1779,7 @@ namespace Rococo::Dolls::IK
 					t.roll = 0.5f * (lo + hi);
 					if (ReachRootZ(hip, RolledAnkle(i, f.pinned, t), Reach(i)) < goalZ) lo = t.roll; else hi = t.roll;
 				}
-				f.turn.roll = hi;
+				f.turn.roll = hi > f.ballRoll ? hi : f.ballRoll;
 			}
 
 			// Walking while the body wants to move; then Settling while it stops and steps its feet into place; then Standing
@@ -1376,11 +1798,12 @@ namespace Rococo::Dolls::IK
 
 				float stagger = fabsf(feet[0].along - feet[1].along);
 				float settleTwist = 0.3f * Radiansf(ws.maxFootTwist);
-				bool isSettled = feet[0].off <= ws.settleMetres && feet[1].off <= ws.settleMetres && stagger <= ws.settleMetres && Twist(0) <= settleTwist && Twist(1) <= settleTwist;
-				state = (swing == EWalkFoot::None && speed < 0.01f && isSettled) ? EWalkState::Standing : EWalkState::Settling;
+				bool isFacing = !hasFacing || fabsf(WrapRadians(atan2f(facingWant.y, facingWant.x) - yaw)) < 0.01f;
+				bool isSettled = isFacing && feet[0].off <= ws.settleMetres && feet[1].off <= ws.settleMetres && stagger <= ws.settleMetres && Twist(0) <= settleTwist && Twist(1) <= settleTwist;
+				state = (ActiveSwings() == 0 && speed < 0.01f && isSettled) ? EWalkState::Standing : EWalkState::Settling;
 			}
 
-			// The ankles of the legs on the feet by two bone limb IK, the knees bending forwards, and the feet turned as the walker turns them
+			// The ankles of the legs on the feet by two bone limb IK, the knees bending along the facing, and the feet turned as the walker turns them
 			void DriveLegs()
 			{
 				Vec3 forward = Forward(yaw);
@@ -1413,17 +1836,35 @@ namespace Rococo::Dolls::IK
 				}
 			}
 
-			// The arm on the side of a foot swings against that foot: -1 (back) when the foot is half the longest step ahead of its place, 1 (forward) when it is that far behind
-			[[nodiscard]] float ArmSwing(int i) const
+			// The frame's counts: both feet in the air, and the gap across the facing between the ankle targets
+			void CountFrame()
 			{
-				float half = 0.5f * ws.maxStepMetres;
-				return Clampf(-feet[i].along / half, -1.0f, 1.0f);
+				if (swings[0].active && swings[1].active)
+				{
+					flightFrames++;
+				}
+
+				footGap = Sigma(0) * Dot(feet[0].shown - feet[1].shown, Leftward(yaw));
+				if (footGap < 0.5f * ws.footClearanceMetres)
+				{
+					crossoverFrames++;
+				}
 			}
 
-			// Hangs a free arm from its shoulder, armHangFraction of its length down and armOutwardsMetres out to its side, and swings it armSwingMetres forwards and back against the foot on its side, the elbow bending back
+			// The arm on the side of a foot swings against that foot: -1 (back) when the foot is half the longest step ahead of its place under the hip, along the facing, 1 (forward) when it is that far behind
+			[[nodiscard]] float ArmSwing(int i) const
+			{
+				float half = 0.5f * Lerp(ws.maxStepMetres, 0.6f * ws.runMaxStepMetres, runBlend);
+				return Clampf(-feet[i].facingAlong / half, -1.0f, 1.0f);
+			}
+
+			// Hangs a free arm from its shoulder, armHangFraction of its length down and armOutwardsMetres out to its side, and swings it armSwingMetres forwards and back against the foot on its side, the elbow bending back.
+			// Running the hands pump further and hang higher (runArmSwingMetres, runArmHangFraction)
 			void DriveArms(const ISkeletonPose& pose)
 			{
 				Matrix4x4 model = Model();
+				float swingMetres = Lerp(ws.armSwingMetres, ws.runArmSwingMetres, runBlend);
+				float hang = Lerp(ws.armHangFraction, ws.runArmHangFraction, runBlend);
 				for (int i = 0; i < 2; i++)
 				{
 					WalkArm& arm = arms[i];
@@ -1435,7 +1876,7 @@ namespace Rococo::Dolls::IK
 					Vec3 shoulder;
 					TransformPosition(model, pose.GetBoneWorld(arm.bones.root).GetPosition(), OUT shoulder);
 					float sideSign = i == 0 ? 1.0f : -1.0f;
-					Vec3 handLocal{ ws.armSwingMetres * ArmSwing(i), ws.armOutwardsMetres * sideSign, -ws.armHangFraction * arm.length };
+					Vec3 handLocal{ swingMetres * ArmSwing(i), ws.armOutwardsMetres * sideSign, -hang * arm.length };
 					Vec3 hand = shoulder + ToWorldDirection(handLocal);
 					Vec3 elbowOffset = ToWorldDirection(Vec3{ -0.5f, 0.2f * sideSign, 0 });
 					Vec3 pole = Lerp(shoulder, hand, 0.5f) + elbowOffset;
@@ -1446,10 +1887,11 @@ namespace Rococo::Dolls::IK
 
 			void FillReport()
 			{
+				int newest = NewestSwing();
 				report.state = state;
 				report.swingFoot = swing;
 				report.lastSwingFoot = lastSwing;
-				report.swingProgress = swingT;
+				report.swingProgress = newest >= 0 ? swings[newest].t : 0.0f;
 				report.steps = steps;
 				report.forcedSteps = forcedSteps;
 				report.outOfReachFrames = outOfReachFrames;
@@ -1474,8 +1916,21 @@ namespace Rococo::Dolls::IK
 					r.slopePitch = Degrees{ f.turn.slopePitch / DEGREES_TO_RADIANS_QUOTIENT() };
 					r.slopeRoll = Degrees{ f.turn.slopeRoll / DEGREES_TO_RADIANS_QUOTIENT() };
 					r.reach = f.reach;
-					r.isPlanted = !(swing != EWalkFoot::None && SwingIndex() == i);
+					r.isPlanted = !swings[i].active;
 				}
+
+				report.velocity = Forward(travelYaw) * speed;
+				report.travelHeading = Degrees{ travelYaw / DEGREES_TO_RADIANS_QUOTIENT() };
+				report.hasFacing = hasFacing;
+				report.isAirborne = state != EWalkState::Off && swings[0].active && swings[1].active;
+				report.flightFrames = flightFrames;
+				report.runBlend = runBlend;
+				report.landings = landings;
+				report.landingDip = dip;
+				report.footGap = footGap;
+				report.crossoverFrames = crossoverFrames;
+				report.leanPitch = Degrees{ leanPitch / DEGREES_TO_RADIANS_QUOTIENT() };
+				report.leanRoll = Degrees{ leanRoll / DEGREES_TO_RADIANS_QUOTIENT() };
 			}
 		};
 	}

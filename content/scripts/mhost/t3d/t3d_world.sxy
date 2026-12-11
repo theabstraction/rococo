@@ -164,6 +164,8 @@
 	(Vec3 ikWalkB)
 	(Vec3 ikHeadLocal)         // ikHead in her body frame (forward, left, up), so the target orb's sweep follows her as she walks
 	(Vec3 ikStaffShoulderLocal) // ikStaffShoulder in her body frame, so the staff swing turns with her
+	(Int32 ikWalkMode)         // M cycles it, see World.CycleIKWalkMode: 0 walking, 1 running, 2 strafing, 3 walking out and backpedalling back
+	(Bool ikSaccadesOn)        // true once M has turned on the saccades of her eyes
 )
 
 (method World.UpdateMouseLook (Vec2 delta)-> :
@@ -2002,6 +2004,8 @@
 	(this.ikWalkB = b)
 	(this.ikWalkToB = true)
 	(this.ikWalkOn = false)
+	(this.ikWalkMode = 0)
+	(this.ikSaccadesOn = false)
 )
 
 // A key pressed in ShowMarySueIK changes the startup setup that the headless self-check of CheckShowIKStep assumes (the disco dance on the slab, her right hand on the pole), so the check is dropped rather than judging what the key changed. Left alone, the check runs and judges as before
@@ -2033,6 +2037,55 @@
 	else
 		(this.Log "Walk: walking on")
 	)
+)
+
+// M: the next walk mode: walking, running, strafing, then walking out and backpedalling back, and walking again. Starts her walking if she is not, and turns on the saccades of her eyes (T3D.Config.IK.EyeSaccadeAmplitude)
+(method World.CycleIKWalkMode -> :
+	(this.CancelShowIKCheck)
+	(if (not this.isShowIK)
+		(return)
+	)
+	(this.ikWalkMode += 1)
+	(if (this.ikWalkMode > 3)
+		(this.ikWalkMode = 0)
+	)
+	(if (not this.ikSaccadesOn)
+		(this.ikSaccadesOn = true)
+		(this.ApplyIKEyes)
+		(this.Log "Eyes: saccades on")
+	)
+	(IString mode = (this.IKWalkModeName))
+	(IStringBuilder sb = (NewPathBuilder))
+	(#build sb "Walk mode: " mode)
+	(this.Log sb)
+	(if (not this.ikWalkOn)
+		(this.StartIKWalk)
+	else
+		(this.ikWalkStopping = false)
+	)
+)
+
+(method World.IKWalkModeName -> (IString name):
+	(name = "walking")
+	(if (this.ikWalkMode == 1) (name = "running"))
+	(if (this.ikWalkMode == 2) (name = "strafing"))
+	(if (this.ikWalkMode == 3) (name = "backpedalling back"))
+)
+
+// The eyes of the Face: the track rate of T3D.Config.IK, and the saccades once M has turned them on
+(method World.ApplyIKEyes -> :
+	(Rococo.Dolls.IDollHouse dolls = this.ikDolls)
+	(Rococo.Dolls.EyeConfig eyes)
+	(dolls.GetEyeSettings this.ikFaceId eyes)
+	(Float32 trackRate = T3D.Config.IK.EyeTrackRate)
+	(eyes.trackRate = trackRate)
+	(if this.ikSaccadesOn
+		(Degrees amplitude = T3D.Config.IK.EyeSaccadeAmplitude)
+		(Float32 seconds = T3D.Config.IK.EyeSaccadeSeconds)
+		(eyes.saccadeAmplitude = amplitude)
+		(eyes.saccadeSeconds = seconds)
+	)
+	(dolls.SetEyeSettings this.ikFaceId eyes)
 )
 
 // She leaves the dance for her bind pose (the walk is not an animation), lets go of the pole, and the walk starts from her root, heading and ankles as they are now. The walk turns foot IK off while she walks, as it plants her feet
@@ -2111,6 +2164,24 @@
 		(Float32 dy = (goal.y - root.y))
 		(Vec3 direction = dx dy 0)
 		(Float32 speed = T3D.Config.Walk.Speed)
+		
+		// The walk mode (M): running asks for RunSpeed; strafing faces across the walk, to the left of A to B, so she strafes right to B and left back to A; backpedalling faces B both ways
+		(Vec3 facing = 0 0 0)
+		(Float32 abx = (this.ikWalkB.x - this.ikWalkA.x))
+		(Float32 aby = (this.ikWalkB.y - this.ikWalkA.y))
+		(if (this.ikWalkMode == 1)
+			(Float32 runSpeed = T3D.Config.Walk.RunSpeed)
+			(speed = runSpeed)
+		)
+		(if (this.ikWalkMode == 2)
+			(facing.x = (0 - aby))
+			(facing.y = abx)
+		)
+		(if (this.ikWalkMode == 3)
+			(facing.x = abx)
+			(facing.y = aby)
+		)
+		(dolls.SetWalkFacing bodyId facing)
 		(dolls.SetWalkIntent bodyId direction speed)
 	)
 	
@@ -2457,10 +2528,13 @@
 			(if (walkState == .EasingIn) (doing = "easing in"))
 			(if (walkState == .Settling) (doing = "settling"))
 			(if (walkState == .Standing) (doing = "standing"))
+			(IString mode = (this.IKWalkModeName))
+			(IString modeKey = T3D.Config.Walk.WalkModeKeyName)
+			(Float32 runBlend = walkStatus.runBlend)
 			(if this.ikWalkStopping
 				(#build this.tempBuilder "Walk: stopping, " doing ", " foot ", step " steps)
 			else
-				(#build this.tempBuilder "Walk: " doing ", " foot ", step " steps ", " walkSpeed " m/s. " walkKey " stops")
+				(#build this.tempBuilder "Walk (" mode ", " modeKey " next): " doing ", " foot ", step " steps ", " walkSpeed " m/s, run " runBlend ". " walkKey " stops")
 			)
 		else
 			(#build this.tempBuilder "Walk: off. " walkKey " walks her to and fro")

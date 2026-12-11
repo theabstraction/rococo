@@ -118,6 +118,10 @@
 (function LeftClavicleBone -> (Sys.Type.IString bone): (bone = "clavicle_l"))
 (function RightClavicleBone -> (Sys.Type.IString bone): (bone = "clavicle_r"))
 (alias ReachSpineBones T3D.Config.Dolls.ReachSpineBones)
+
+// The spine the walk leans into acceleration and banks into turns (IDollHouse.SetWalkSpine, T3D.Config.Walk.LeanPerAcceleration and on), root first. Blank for no lean
+(function WalkSpineBones -> (Sys.Type.IString bones): (bones = "spine_01 spine_02 spine_03 spine_04"))
+(alias WalkSpineBones T3D.Config.Dolls.WalkSpineBones)
 (alias LeftClavicleBone T3D.Config.Dolls.LeftClavicleBone)
 (alias RightClavicleBone T3D.Config.Dolls.RightClavicleBone)
 
@@ -537,6 +541,15 @@
 (alias TargetBobSeconds T3D.Config.IK.TargetBobSeconds)
 
 
+// The eyes of the Face (T3D.Config.Dolls.EyeBones) lead her head to the target at EyeTrackRate a second, see IDollHouse.SetEyeSettings. Saccades, small jumps of the gaze about the target, are off at the start,
+// so ShowMarySueIK and its self-check are as they were; the walk mode key (T3D.Config.Walk.WalkModeKeyName) turns them on, jumping up to EyeSaccadeAmplitude about every EyeSaccadeSeconds
+(function EyeTrackRate -> (Float32 rate): (rate = 25))
+(function EyeSaccadeSeconds -> (Float32 seconds): (seconds = 1.2))
+(function EyeSaccadeAmplitude -> (Sys.Maths.Degrees degrees): (degrees = 1.5))
+(alias EyeTrackRate T3D.Config.IK.EyeTrackRate)
+(alias EyeSaccadeSeconds T3D.Config.IK.EyeSaccadeSeconds)
+(alias EyeSaccadeAmplitude T3D.Config.IK.EyeSaccadeAmplitude)
+
 (namespace T3D.Config.Walk)
 
 // ---- Procedural walking: IDollWalker in rococo.dolls.walk.h, run by the doll house, set up by T3D.Walk in objects/t3d.walk.sxy: a gait driven by rules, not a walk animation. In ShowMarySueIK, P sets her walking to and fro across the floor and over the step, and P again stops her, see World.ToggleIKWalk.
@@ -659,6 +672,51 @@
 (alias ArmHangFraction T3D.Config.Walk.ArmHangFraction)
 (alias ArmOutwards T3D.Config.Walk.ArmOutwards)
 (alias ArmSwingMetres T3D.Config.Walk.ArmSwingMetres)
+
+// ---- Any direction, running, landings and lean. In ShowMarySueIK, M cycles her walk to and fro through walking, running, strafing (facing across the walk) and walking out and backpedalling back, see World.CycleIKWalkMode.
+// M is not used by the other t3d keys, and the walk is as it was until M is pressed
+(function WalkModeKeyName -> (Sys.Type.IString keyName): (keyName = "M"))
+(alias WalkModeKeyName T3D.Config.Walk.WalkModeKeyName)
+
+// Strafing and backpedalling are slower than walking forwards, by these fractions of Speed. The feet keep FootClearanceMetres apart across her facing, so they never cross
+(function StrafeSpeedFraction -> (Float32 fraction): (fraction = 0.6))
+(function BackpedalSpeedFraction -> (Float32 fraction): (fraction = 0.55))
+(function FootClearanceMetres -> (Float32 metres): (metres = 0.06))
+(alias StrafeSpeedFraction T3D.Config.Walk.StrafeSpeedFraction)
+(alias BackpedalSpeedFraction T3D.Config.Walk.BackpedalSpeedFraction)
+(alias FootClearanceMetres T3D.Config.Walk.FootClearanceMetres)
+
+// Asked for more than RunThresholdSpeed, travelling the way she faces, she runs, up to RunSpeed: RunStepSeconds a swing, RunFlightSeconds of it with both feet off the floor, the ankles lifting RunLiftMetres and the hands pumping RunArmSwingMetres
+(function RunThresholdSpeed -> (Float32 metresPerSecond): (metresPerSecond = 1.8))
+(function RunSpeed -> (Float32 metresPerSecond): (metresPerSecond = 3.0))
+(function RunStepSeconds -> (Float32 seconds): (seconds = 0.42))
+(function RunFlightSeconds -> (Float32 seconds): (seconds = 0.1))
+(function RunLiftMetres -> (Float32 metres): (metres = 0.16))
+(function RunArmSwingMetres -> (Float32 metres): (metres = 0.28))
+(alias RunThresholdSpeed T3D.Config.Walk.RunThresholdSpeed)
+(alias RunSpeed T3D.Config.Walk.RunSpeed)
+(alias RunStepSeconds T3D.Config.Walk.RunStepSeconds)
+(alias RunFlightSeconds T3D.Config.Walk.RunFlightSeconds)
+(alias RunLiftMetres T3D.Config.Walk.RunLiftMetres)
+(alias RunArmSwingMetres T3D.Config.Walk.RunArmSwingMetres)
+
+// A landing dips her pelvis LandingDipMetres for each metre a second of impact, on a damped spring, and it comes back. A step down more than AutoLandingDropMetres lands as a fall from the height beyond it, as does each landing of a run
+(function LandingDipMetres -> (Float32 metres): (metres = 0.05))
+(function AutoLandingDropMetres -> (Float32 metres): (metres = 0.12))
+(alias LandingDipMetres T3D.Config.Walk.LandingDipMetres)
+(alias AutoLandingDropMetres T3D.Config.Walk.AutoLandingDropMetres)
+
+// Her torso (T3D.Config.Dolls.WalkSpineBones) leans LeanPerAcceleration forwards for each metre a second a second she speeds up, RunLean more when running, and banks BankPerAcceleration into turns, at most MaxLeanPitch and MaxLeanRoll
+(function LeanPerAcceleration -> (Sys.Maths.Degrees degrees): (degrees = 3))
+(function RunLean -> (Sys.Maths.Degrees degrees): (degrees = 8))
+(function BankPerAcceleration -> (Sys.Maths.Degrees degrees): (degrees = 4))
+(function MaxLeanPitch -> (Sys.Maths.Degrees degrees): (degrees = 15))
+(function MaxLeanRoll -> (Sys.Maths.Degrees degrees): (degrees = 10))
+(alias LeanPerAcceleration T3D.Config.Walk.LeanPerAcceleration)
+(alias RunLean T3D.Config.Walk.RunLean)
+(alias BankPerAcceleration T3D.Config.Walk.BankPerAcceleration)
+(alias MaxLeanPitch T3D.Config.Walk.MaxLeanPitch)
+(alias MaxLeanRoll T3D.Config.Walk.MaxLeanRoll)
 
 // ShowMarySueIK walks her to and fro between where she stands and a point PatrolMetres away, along her forward turned PatrolTurn to her left, so she passes the pole and steps down off the step and back up onto it.
 // She turns for the next point when she is within PatrolArriveMetres of it

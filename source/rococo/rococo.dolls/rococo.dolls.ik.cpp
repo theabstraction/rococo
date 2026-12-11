@@ -606,6 +606,20 @@ namespace Rococo::Dolls::IK
 			YawPitch lookSmoothed{ 0, 0 };
 			bool hasLookSmoothed = false;
 
+			// The eyes: each holds its own smoothed direction, yaw and pitch in the body's frame, and the gaze jumps by a shared saccade offset
+			EyeSettings eyeSettings;
+			std::vector<YawPitch> eyeSmoothed;
+			bool hasEyeSmoothed = false;
+			YawPitch saccadeOffset{ 0, 0 };
+			float saccadeClock = 0;
+			float saccadeWait = 0;
+			uint32 saccadeIndex = 0;
+
+			// The torso lean of SetBodyLean, spread over the lean spine. Radians
+			std::vector<BoneIndex> leanSpine;
+			float leanGoalPitch = 0, leanGoalRoll = 0;
+			float leanPitch = 0, leanRoll = 0;
+
 			BoneChain2 legs[2];
 			BoneIndex pelvis;
 			FootSettings footSettings;
@@ -869,7 +883,91 @@ namespace Rococo::Dolls::IK
 
 				lookChain = chain;
 				eyes = newEyes;
+				hasEyeSmoothed = false;
 				UpdateGuessedForward();
+			}
+
+			void SetEyeBones(cstr eyeBones) override
+			{
+				std::vector<BoneIndex> newEyes;
+				ParseBones("IDollRig.SetEyeBones", eyeBones, newEyes);
+				eyes = newEyes;
+				hasEyeSmoothed = false;
+				UpdateGuessedForward();
+			}
+
+			static void CheckEyeRange(cstr name, float value, float lo, float hi)
+			{
+				if (!isfinite(value) || value < lo || value > hi)
+				{
+					Throw(0, "IDollRig.SetEyeSettings: %s was %g. It has to be from %g to %g", name, value, lo, hi);
+				}
+			}
+
+			void SetEyeSettings(const EyeSettings& settings) override
+			{
+				CheckEyeRange("maxYaw", settings.maxYaw.degrees, 0, 89.0f);
+				CheckEyeRange("maxPitch", settings.maxPitch.degrees, 0, 89.0f);
+				CheckEyeRange("trackRate", settings.trackRate, 0, 1000.0f);
+				CheckEyeRange("saccadeSeconds", settings.saccadeSeconds, 0.05f, 60.0f);
+				CheckEyeRange("saccadeAmplitude", settings.saccadeAmplitude.degrees, 0, 10.0f);
+				eyeSettings = settings;
+				lookSettings.eyeYawLimit = settings.maxYaw.degrees;
+				lookSettings.eyePitchLimit = settings.maxPitch.degrees;
+				if (settings.saccadeAmplitude.degrees == 0)
+				{
+					saccadeOffset = YawPitch{ 0, 0 };
+				}
+			}
+
+			const EyeSettings& GetEyeSettings() const override
+			{
+				return eyeSettings;
+			}
+
+			void SetLeanSpine(cstr spineBones) override
+			{
+				cstr fn = "IDollRig.SetLeanSpine";
+				std::vector<BoneIndex> spine;
+				ParseBones(fn, spineBones, spine);
+				if (spine.size() > MAX_SPINE_BONES)
+				{
+					Throw(0, "%s: '%s' names %llu bones. The most is %d", fn, spineBones, (unsigned long long) spine.size(), (int)MAX_SPINE_BONES);
+				}
+
+				for (size_t i = 1; i < spine.size(); i++)
+				{
+					if (!IsDescendant(spine[i], spine[i - 1]))
+					{
+						Throw(0, "%s: in '%s' bone '%s' is not a descendant of '%s'", fn, spineBones, names[spine[i].value].c_str(), names[spine[i - 1].value].c_str());
+					}
+				}
+
+				if (pelvis)
+				{
+					for (BoneIndex b : spine)
+					{
+						for (const BoneChain2& leg : legs)
+						{
+							if (b == leg.root || IsDescendant(leg.root, b))
+							{
+								Throw(0, "%s: '%s' carries the leg from '%s', so leaning it would undo foot planting. Give the spine bones above the legs", fn, names[b.value].c_str(), names[leg.root.value].c_str());
+							}
+						}
+					}
+				}
+
+				leanSpine = spine;
+			}
+
+			void SetBodyLean(Degrees pitchForward, Degrees rollLeft) override
+			{
+				if (!isfinite(pitchForward.degrees) || !isfinite(rollLeft.degrees) || fabsf(pitchForward.degrees) > 45.0f || fabsf(rollLeft.degrees) > 45.0f)
+				{
+					Throw(0, "IDollRig.SetBodyLean: the pitch (%g) and roll (%g) have to be finite and within 45 degrees", pitchForward.degrees, rollLeft.degrees);
+				}
+				leanGoalPitch = Radians(pitchForward);
+				leanGoalRoll = Radians(rollLeft);
 			}
 
 			void SetLookAt(cr_vec3 worldTarget, float weight) override
@@ -895,6 +993,8 @@ namespace Rococo::Dolls::IK
 			void SetLookAtSettings(const LookAtSettings& settings) override
 			{
 				lookSettings = settings;
+				eyeSettings.maxYaw = Degrees{ settings.eyeYawLimit };
+				eyeSettings.maxPitch = Degrees{ settings.eyePitchLimit };
 			}
 
 			const LookAtSettings& GetLookAtSettings() const override
@@ -922,6 +1022,14 @@ namespace Rococo::Dolls::IK
 					if (s == left.root || s == right.root || IsDescendant(left.root, s) || IsDescendant(right.root, s))
 					{
 						Throw(0, "IDollRig.SetFootBones: the reach spine bone '%s' carries the legs, so its follow-through would undo foot planting. Give SetReachSpine bones above the legs", names[s.value].c_str());
+					}
+				}
+
+				for (BoneIndex s : leanSpine)
+				{
+					if (s == left.root || s == right.root || IsDescendant(left.root, s) || IsDescendant(right.root, s))
+					{
+						Throw(0, "IDollRig.SetFootBones: the lean spine bone '%s' carries the legs, so leaning it would undo foot planting. Give SetLeanSpine bones above the legs", names[s.value].c_str());
 					}
 				}
 
@@ -1685,6 +1793,7 @@ namespace Rococo::Dolls::IK
 				{
 					if (r.isInUse && r.amount > 0) return true;
 				}
+				if (!leanSpine.empty() && (leanGoalPitch != 0 || leanGoalRoll != 0 || leanPitch != 0 || leanRoll != 0)) return true;
 				return false;
 			}
 
@@ -2214,6 +2323,66 @@ namespace Rococo::Dolls::IK
 				RotateBone(bone, RotationAboutAxis(MODEL_UP, yaw) * RotationAboutAxis(unitRight, pitch));
 			}
 
+			// A hash of the seed and an index, 0 to 1
+			[[nodiscard]] static float Hash01(int32 seed, uint32 index)
+			{
+				uint32 h = (uint32)seed * 0x9E3779B1u ^ (index + 0x7F4A7C15u) * 0x85EBCA77u;
+				h ^= h >> 15;
+				h *= 0x2C1B3C6Du;
+				h ^= h >> 12;
+				h *= 0x297A2D39u;
+				h ^= h >> 15;
+				return (float)(h & 0xFFFFFF) / (float)0xFFFFFF;
+			}
+
+			// The gaze jumps to a new offset from the target every 0.6 to 1.4 saccadeSeconds, by the hash of the seed and the jump's number
+			void UpdateSaccade(float dt)
+			{
+				const EyeSettings& es = eyeSettings;
+				if (!(es.saccadeAmplitude.degrees > 0))
+				{
+					saccadeOffset = YawPitch{ 0, 0 };
+					return;
+				}
+
+				saccadeClock += dt;
+				if (saccadeClock < saccadeWait)
+				{
+					return;
+				}
+
+				saccadeClock = 0;
+				saccadeIndex++;
+				float a = es.saccadeAmplitude.degrees;
+				saccadeOffset.yaw = a * (2.0f * Hash01(es.saccadeSeed, 3 * saccadeIndex) - 1.0f);
+				saccadeOffset.pitch = 0.5f * a * (2.0f * Hash01(es.saccadeSeed, 3 * saccadeIndex + 1) - 1.0f);
+				saccadeWait = es.saccadeSeconds * (0.6f + 0.8f * Hash01(es.saccadeSeed, 3 * saccadeIndex + 2));
+			}
+
+			// Leans the torso: the lean eases to its goal, and each bone of the lean spine turns by an even share, pitch about the body's left, then roll about its forward
+			void SolveLean(float dt)
+			{
+				leanPitch = EaseTowards(leanPitch, leanGoalPitch, reachSettings.blendRate, dt);
+				leanRoll = EaseTowards(leanRoll, leanGoalRoll, reachSettings.blendRate, dt);
+				if (fabsf(leanPitch) < 1.0e-6f && leanGoalPitch == 0) leanPitch = 0;
+				if (fabsf(leanRoll) < 1.0e-6f && leanGoalRoll == 0) leanRoll = 0;
+
+				if (leanSpine.empty() || (leanPitch == 0 && leanRoll == 0))
+				{
+					return;
+				}
+
+				Vec3 left = Cross(MODEL_UP, modelForward);
+				float n = (float)leanSpine.size();
+				Matrix4x4 step = RotationAboutAxis(left, leanPitch / n) * RotationAboutAxis(modelForward, -leanRoll / n);
+				for (BoneIndex b : leanSpine)
+				{
+					RotateBone(b, step);
+				}
+				report.leanPitch = Degrees(Radians{ leanPitch });
+				report.leanRoll = Degrees(Radians{ leanRoll });
+			}
+
 			void SolveLookAt(cr_m4x4 inverseModel, float dt)
 			{
 				report.lookWeight = lookWeight;
@@ -2221,6 +2390,7 @@ namespace Rococo::Dolls::IK
 				if (!(lookWeight > 0) || (lookChain.empty() && eyes.empty()))
 				{
 					hasLookSmoothed = false;
+					hasEyeSmoothed = false;
 					return;
 				}
 
@@ -2267,9 +2437,25 @@ namespace Rococo::Dolls::IK
 					report.lookDirection = Forward(head);
 				}
 
-				// Each eye aims at the target, within its limits of the forward of its parent, the head
-				for (BoneIndex eye : eyes)
+				// Each eye aims at the target, within its limits of the forward of its parent, the head. It follows faster than the head (EyeSettings.trackRate) and holds its direction in the body's frame between frames,
+				// so the gaze leads the head and stays on the target as the head turns under it. The saccade offset jumps the gaze about the target
+				UpdateSaccade(dt);
+				if (eyeSmoothed.size() != eyes.size())
 				{
+					eyeSmoothed.assign(eyes.size(), YawPitch{ 0, 0 });
+					hasEyeSmoothed = false;
+				}
+
+				float eyeRate = 0;
+				if (ls.turnRate > 0 && eyeSettings.trackRate > 0)
+				{
+					eyeRate = eyeSettings.trackRate > ls.turnRate ? eyeSettings.trackRate : ls.turnRate;
+				}
+				float eyeFraction = (hasEyeSmoothed && eyeRate > 0) ? EaseFraction(eyeRate, dt) : 1.0f;
+
+				for (size_t k = 0; k < eyes.size(); k++)
+				{
+					BoneIndex eye = eyes[k];
 					int32 parent = parents[eye.value];
 					BoneIndex reference = parent >= 0 ? BoneIndex(parent) : eye;
 
@@ -2281,14 +2467,40 @@ namespace Rococo::Dolls::IK
 
 					YawPitch want = GetYawPitch(toTarget, modelForward);
 					YawPitch base = GetYawPitch(Forward(reference), modelForward);
-					YawPitch relative{ WrapDegrees(want.yaw - base.yaw), want.pitch - base.pitch };
+					YawPitch relative{ WrapDegrees(want.yaw - base.yaw) + saccadeOffset.yaw, want.pitch - base.pitch + saccadeOffset.pitch };
 					relative = ClampYawPitch(relative, ls.eyeYawLimit, ls.eyePitchLimit, ls.eyePitchLimit);
+					YawPitch goal{ base.yaw + relative.yaw, base.pitch + relative.pitch };
+
+					YawPitch& smoothed = eyeSmoothed[k];
+					if (eyeFraction >= 1.0f)
+					{
+						smoothed = goal;
+					}
+					else
+					{
+						smoothed.yaw += WrapDegrees(goal.yaw - smoothed.yaw) * eyeFraction;
+						smoothed.pitch += (goal.pitch - smoothed.pitch) * eyeFraction;
+					}
+
+					// Within the limits of the head as it is now
+					YawPitch held{ WrapDegrees(smoothed.yaw - base.yaw), smoothed.pitch - base.pitch };
+					held = ClampYawPitch(held, ls.eyeYawLimit, ls.eyePitchLimit, ls.eyePitchLimit);
+					smoothed = YawPitch{ base.yaw + held.yaw, base.pitch + held.pitch };
 
 					YawPitch animated = GetYawPitch(Forward(eye), modelForward);
-					YawPitch goal{ base.yaw + relative.yaw, base.pitch + relative.pitch };
-					YawPitch blended{ animated.yaw + WrapDegrees(goal.yaw - animated.yaw) * lookWeight, animated.pitch + (goal.pitch - animated.pitch) * lookWeight };
+					YawPitch blended{ animated.yaw + WrapDegrees(smoothed.yaw - animated.yaw) * lookWeight, animated.pitch + (smoothed.pitch - animated.pitch) * lookWeight };
 					TurnTowards(eye, eye, blended, 1.0f);
+
+					if (k == 0)
+					{
+						YawPitch solved = GetYawPitch(Forward(eye), modelForward);
+						YawPitch head = GetYawPitch(Forward(reference), modelForward);
+						report.eyeYaw = Degrees{ WrapDegrees(solved.yaw - head.yaw) };
+						report.eyePitch = Degrees{ solved.pitch - head.pitch };
+						report.eyeDirection = Forward(eye);
+					}
 				}
+				hasEyeSmoothed = !eyes.empty();
 
 				if (lookChain.empty() && !eyes.empty())
 				{
@@ -2334,6 +2546,7 @@ namespace Rococo::Dolls::IK
 
 				report = RigReport{};
 				report.lookDirection = modelForward;
+				report.eyeDirection = modelForward;
 
 				if (!IsActive())
 				{
@@ -2359,6 +2572,7 @@ namespace Rococo::Dolls::IK
 				// Feet first, as the pelvis carries the rest of the body. Then the spine and clavicles follow through for far reaching limbs, bringing the shoulders nearer their targets,
 				// then the limbs, each placed and then its end turned, then the fingers, which curl in the space of the hand that carries them, then the head, which looks from where the body ended up
 				SolveFeet(model, inverseModel, dt, surroundings.floor);
+				SolveLean(dt);
 				UpdateAnchoredGoals(model); // so the follow-through of an anchored limb reaches for where its anchor is before the limbs are solved
 				SolveReach(inverseModel, dt);
 				SolveLimbs(model, inverseModel);

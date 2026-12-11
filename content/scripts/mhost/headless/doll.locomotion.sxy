@@ -1,0 +1,400 @@
+// headless-frames: 420
+// headless-expect: exit 0
+// headless-expect: frames == N
+// headless-expect: bonePalettes > 0
+// headless-expect: output "Locomotion test: passed"
+// Walking in any direction, running, a landing, the lean of the torso, and eyes that lead the head, through the doll house: the Body and Face of the doll of T3D.Config.Dolls (MarySue today) in her bind pose,
+// set up by T3D.Walk (t3d/objects/t3d.walk.sxy) with the bones of T3D.Config.Dolls and the settings of T3D.Config.Walk. The walk's time step is a fixed 1/30 s (SetWalkTimeStep) and the limb rates are 0 (instant).
+// She faces -y throughout the first part: she strafes to her left for 2 s and backpedals for 2 s (IDollHouse.SetWalkFacing), then lets go of the facing and runs ahead for 3 s, stops, and lands from a jump (NotifyWalkLanding).
+// Checks: strafing and backpedalling hold her facing (to 3 degrees), go the way asked and slower than a walk, and the feet never cross (WalkStatus.crossoverFrames); the run blends in fully, has both feet in the air
+// in its flight phase, goes faster than a walk and leans her torso forwards (WalkStatus and IKReport leanPitch); the landing dips her pelvis and it recovers; no limb out of reach.
+// Her head eases to a look-at target that jumps from side to side each second while the eyes of the Face lead it (IKReport.eyeYaw of the Face), never beyond the eye limit, also with saccades on.
+// A failed check throws, which ends mhost with a non-zero exit code. No C++ knows the doll's bone names
+
+(' #import (mhost "MHost"))
+
+(' #include
+	"!scripts/mhost/headless/headless.common.sxy"
+	"!scripts/mhost/t3d/t3d_config.sxy"
+	"!scripts/mhost/t3d/objects/t3d.objects.assorted.sxy"
+	"!scripts/mhost/t3d/objects/t3d.walk.sxy"
+)
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using Sys.Maths)
+(using Sys.Type)
+
+(using MPlat)
+(using MHost)
+(using MHost.OS)
+
+(using Rococo)
+(using Rococo.Components.Body)
+(using Rococo.Graphics)
+(using Rococo.Entities)
+(using Rococo.ECS)
+
+(using T3D)
+(using T3D.Objects)
+(using T3D.Walk)
+(using Headless)
+
+(namespace LocomotionTest)
+
+(function LocoAbs (Float32 x) -> (Float32 y):
+	(if (x < 0) (y = (0 - x)) else (y = x))
+)
+
+(alias LocoAbs LocomotionTest.LocoAbs)
+
+(class DollLocomotionScenario
+	(implements Headless.IScenario)
+	(Rococo.Dolls.IDollHouse dolls)
+	(ROID bodyId)
+	(ROID faceId)
+	(Vec3 eye)
+	(Vec3 start)            // her root at the start, world
+	(Float32 clock)         // seconds of the fixed time step
+	(Int32 phase)           // 0 standing, 1 strafing left, 2 backpedalling, 3 running, 4 stopping, 5 landing, 6 done
+	(Float32 phaseClock)
+	(Bool stoodSeen)
+	(Vec3 phaseStart)       // her root when the phase began
+	(Float32 strafed)       // how far she went to her left strafing, and back backpedalling
+	(Float32 backpedalled)
+	(Float32 worstFacing)   // how far her heading strayed from -90 degrees while she held the facing
+	(Float32 fastestFaced)  // her fastest speed while she held the facing
+	(Int32 crossovers)      // WalkStatus.crossoverFrames at the end of the backpedal
+	(Float32 fastestRun)
+	(Float32 mostRunBlend)
+	(Int32 airborneFrames)
+	(Float32 mostLean)      // WalkStatus.leanPitch while running, degrees
+	(Float32 mostRigLean)   // IKReport.leanPitch of the Body
+	(Float32 deepestDip)
+	(Float32 dipAtEnd)
+	(Int32 outOfReach)
+	(Float32 worstEyeYaw)   // the largest eye yaw of the Face off its head, degrees
+	(Float32 lookSide)      // 1 the target is to her left, -1 to her right
+	(Float32 lookClock)
+	(Int32 leads)           // jumps of the target after which the eyes led the head towards it
+	(Int32 jumps)
+	(Bool jumpLed)
+	(Bool saccadesOn)
+)
+
+(method DollLocomotionScenario.Construct (Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(ROID faceId)(Vec3 start) :
+	(this.dolls = dolls)
+	(this.bodyId = bodyId)
+	(this.faceId = faceId)
+	(this.eye = 0 0 2.0)
+	(this.start = start)
+	(this.phaseStart = start)
+	(this.phase = 0)
+	(this.lookSide = 1)
+)
+
+// The look-at target: 2 m from her head, 40 degrees to the side of lookSide from her heading, at head height. It jumps to the other side every second
+(method DollLocomotionScenario.Look (Float32 dt) -> :
+	(this.lookClock += dt)
+	(if (this.lookClock > 1.0)
+		(this.lookClock = 0)
+		(this.lookSide = (0 - this.lookSide))
+		(this.jumps += 1)
+		(this.jumpLed = false)
+	)
+	(Rococo.Dolls.WalkStatus s)
+	(this.dolls.GetWalkStatus this.bodyId s)
+	(IString headBone = T3D.Config.Dolls.HeadBone)
+	(Vec3 head)
+	(GetDollBonePosition this.dolls this.bodyId headBone head)
+	(Degrees heading = s.heading)
+	(Float32 headingDegrees = heading.Value)
+	(Float32 side = (40 * this.lookSide))
+	(Float32 yaw = ((headingDegrees + side) * 0.0174532925))
+	(Float32 tx = (head.x + (2 * (Sys.Maths.F32.Cos yaw))))
+	(Float32 ty = (head.y + (2 * (Sys.Maths.F32.Sin yaw))))
+	(Vec3 target = tx ty head.z)
+	(this.dolls.SetLookAt this.bodyId target 1)
+	(this.dolls.SetLookAt this.faceId target 1)
+)
+
+// The eyes of the Face in the last solve: never beyond the eye limit, and soon after a jump, turned further towards the new side than the head has turned
+(method DollLocomotionScenario.MeasureEyes -> :
+	(Rococo.Dolls.IKReport face)
+	(this.dolls.GetIKReport this.faceId face)
+	(Degrees ey = face.eyeYaw)
+	(Float32 eyeYaw = ey.Value)
+	(Float32 size = (LocoAbs eyeYaw))
+	(if (size > this.worstEyeYaw) (this.worstEyeYaw = size))
+	(Float32 towards = (eyeYaw * this.lookSide))
+	// A boolean expression has two operands: the conditions are paired
+	(Bool isFresh = ((this.jumps > 0) and (not this.jumpLed)))
+	(Bool isLeading = ((this.lookClock < 0.3) and (towards > 5)))
+	(if (isFresh and isLeading)
+		(this.jumpLed = true)
+		(this.leads += 1)
+	)
+)
+
+(method DollLocomotionScenario.Measure -> :
+	(Rococo.Dolls.WalkStatus s)
+	(this.dolls.GetWalkStatus this.bodyId s)
+	(Rococo.Dolls.IKReport report)
+	(this.dolls.GetIKReport this.bodyId report)
+	(Int32 missed = report.limbsOutOfReach)
+	(if (missed > 0) (this.outOfReach += 1))
+	(Float32 speed = s.speed)
+	(Vec3 v = s.velocity)
+	(Float32 travel = (Sys.Geometry.F32.Length v))
+	(Degrees heading = s.heading)
+	(Float32 yaw = heading.Value)
+	(if ((this.phase == 1) or (this.phase == 2))
+		(Float32 off = (LocoAbs (yaw + 90)))
+		(if (off > this.worstFacing) (this.worstFacing = off))
+		(if (travel > this.fastestFaced) (this.fastestFaced = travel))
+	)
+	(if (this.phase == 3)
+		(if (travel > this.fastestRun) (this.fastestRun = travel))
+		(Float32 blend = s.runBlend)
+		(if (blend > this.mostRunBlend) (this.mostRunBlend = blend))
+		(if s.isAirborne (this.airborneFrames += 1))
+		(Degrees lp = s.leanPitch)
+		(Float32 lean = lp.Value)
+		(if (lean > this.mostLean) (this.mostLean = lean))
+		(Degrees rlp = report.leanPitch)
+		(Float32 rigLean = rlp.Value)
+		(if (rigLean > this.mostRigLean) (this.mostRigLean = rigLean))
+	)
+	(if (this.phase == 5)
+		(Float32 dip = s.landingDip)
+		(if (dip > this.deepestDip) (this.deepestDip = dip))
+		(this.dipAtEnd = dip)
+	)
+	(this.MeasureEyes)
+)
+
+(method DollLocomotionScenario.NextPhase -> :
+	(Rococo.Dolls.WalkStatus s)
+	(this.dolls.GetWalkStatus this.bodyId s)
+	(Vec3 root = s.root)
+	(if (this.phase == 1)
+		(this.strafed = (root.x - this.phaseStart.x))
+	)
+	(if (this.phase == 2)
+		(this.backpedalled = (root.y - this.phaseStart.y))
+		(this.crossovers = s.crossoverFrames)
+	)
+	(this.phaseStart = root)
+	(this.phase += 1)
+	(this.phaseClock = 0)
+)
+
+// Tells the walk what to do in each phase
+(method DollLocomotionScenario.Steer (Float32 dt) -> :
+	(this.phaseClock += dt)
+	(Float32 speed = T3D.Config.Walk.Speed)
+	(Vec3 still = 0 0 0)
+	(Vec3 facingAhead = 0 -1 0)
+	(Vec3 noFacing = 0 0 0)
+	(if (this.phase == 0)
+		(this.dolls.SetWalkIntent this.bodyId still 0)
+		(if (this.phaseClock > 0.5) (this.NextPhase))
+		(return)
+	)
+	(if (this.phase == 1)
+		// Her left, facing -y, is +x
+		(Vec3 left = 1 0 0)
+		(this.dolls.SetWalkFacing this.bodyId facingAhead)
+		(this.dolls.SetWalkIntent this.bodyId left speed)
+		(if (this.phaseClock > 2.0) (this.NextPhase))
+		(return)
+	)
+	(if (this.phase == 2)
+		(Vec3 back = 0 1 0)
+		(this.dolls.SetWalkIntent this.bodyId back speed)
+		(if (this.phaseClock > 2.0) (this.NextPhase))
+		(return)
+	)
+	(if (this.phase == 3)
+		(if (not this.saccadesOn)
+			// Saccades on the eyes from here on: the gaze jumps about the target, still within the eye limit
+			(this.saccadesOn = true)
+			(Rococo.Dolls.EyeConfig eyes)
+			(this.dolls.GetEyeSettings this.faceId eyes)
+			(Degrees amplitude = 1.5)
+			(eyes.saccadeAmplitude = amplitude)
+			(eyes.saccadeSeconds = 0.5)
+			(this.dolls.SetEyeSettings this.faceId eyes)
+		)
+		(Float32 runSpeed = T3D.Config.Walk.RunSpeed)
+		(Vec3 ahead = 0 -1 0)
+		(this.dolls.SetWalkFacing this.bodyId noFacing)
+		(this.dolls.SetWalkIntent this.bodyId ahead runSpeed)
+		(if (this.phaseClock > 3.0) (this.NextPhase))
+		(return)
+	)
+	(if (this.phase == 4)
+		(this.dolls.SetWalkIntent this.bodyId still 0)
+		(Rococo.Dolls.EWalkState state = (this.dolls.GetWalkState this.bodyId))
+		(if ((state == .Standing) and (not this.stoodSeen))
+			(this.stoodSeen = true)
+			(this.phaseClock = 0)
+		)
+		(if (this.stoodSeen and (this.phaseClock > 0.3))
+			(this.dolls.NotifyWalkLanding this.bodyId 1.5)
+			(this.NextPhase)
+		)
+		(return)
+	)
+	(if (this.phase == 5)
+		(this.dolls.SetWalkIntent this.bodyId still 0)
+		(if (this.phaseClock > 2.0)
+			(this.Judge)
+			(this.phase = 6)
+		)
+	)
+)
+
+(method DollLocomotionScenario.Advance (Int32 frameIndex) -> :
+	(PlaceCamera this.eye 0 0)
+	(if (this.phase == 6)
+		(return)
+	)
+	(if (frameIndex > 0) (this.Measure))
+	(Float32 dt = 0.0333333)
+	(this.clock += dt)
+	(Check (this.clock < 30) "Locomotion test: she did not finish in 30 s")
+	(this.Look dt)
+	(this.Steer dt)
+)
+
+(method DollLocomotionScenario.Judge -> :
+	(Rococo.Dolls.WalkStatus s)
+	(this.dolls.GetWalkStatus this.bodyId s)
+	(Rococo.Dolls.WalkConfig c)
+	(this.dolls.GetWalkSettings this.bodyId c)
+	(Rococo.Dolls.EyeConfig eyes)
+	(this.dolls.GetEyeSettings this.faceId eyes)
+	(Degrees maxYaw = eyes.maxYaw)
+	(Float32 eyeLimit = (maxYaw.Value + 0.05))
+	(Float32 walkSpeed = c.speed)
+	(Float32 dipPerSpeed = c.landingDipMetres)
+	(Float32 expectedDip = (1.5 * dipPerSpeed))
+	(Int32 flights = s.flightFrames)
+	(Int32 landings = s.landings)
+	(Int32 walkOutOfReach = s.outOfReachFrames)
+
+	(IStringBuilder sb = (NewParagraphBuilder))
+	(sb.SetFormat 4 0 false false)
+	(#build sb "Locomotion test: strafed " this.strafed " m, backpedalled " this.backpedalled " m, facing held to " this.worstFacing " deg, fastest " this.fastestFaced " m/s, crossovers " this.crossovers)
+	(Sys.Print sb)
+	(IStringBuilder sb2 = (NewParagraphBuilder))
+	(sb2.SetFormat 4 0 false false)
+	(#build sb2 "Locomotion test: run blend " this.mostRunBlend ", fastest " this.fastestRun " m/s, " this.airborneFrames " airborne frames (" flights " flight frames), lean " this.mostLean " deg (rig " this.mostRigLean "), " landings " landings")
+	(Sys.Print sb2)
+	(IStringBuilder sb3 = (NewParagraphBuilder))
+	(sb3.SetFormat 4 0 false false)
+	(#build sb3 "Locomotion test: landing dip " this.deepestDip " m (spring " expectedDip "), after 2 s " this.dipAtEnd " m; eyes led the head after " this.leads " of " this.jumps " jumps, most " this.worstEyeYaw " deg off the head; out of reach " this.outOfReach " frames (walk " walkOutOfReach ")")
+	(Sys.Print sb3)
+
+	(Float32 slowest = (0.5 * walkSpeed))
+	(Float32 fastestAllowed = (walkSpeed * 0.65))
+	(Check (this.strafed > 0.5) "Locomotion test: she did not strafe to her left")
+	(Check (this.backpedalled > 0.4) "Locomotion test: she did not backpedal")
+	(Check (this.worstFacing < 3) "Locomotion test: her facing was not held while strafing and backpedalling")
+	(Check (this.fastestFaced < fastestAllowed) "Locomotion test: strafing or backpedalling was not slower than a walk")
+	(Check (this.crossovers == 0) "Locomotion test: her feet crossed")
+	(Check (this.mostRunBlend > 0.95) "Locomotion test: the run did not blend in")
+	(Check (this.airborneFrames > 3) "Locomotion test: the run had no flight phase")
+	(Check (this.fastestRun > 2.0) "Locomotion test: the run was not faster than a walk")
+	(Check (this.mostLean > 3) "Locomotion test: the torso did not lean forwards running")
+	(Check (this.mostRigLean > 3) "Locomotion test: the rig did not lean the torso")
+	(Check (this.deepestDip > (0.6 * expectedDip)) "Locomotion test: the landing did not dip her pelvis")
+	(Check (this.deepestDip < (expectedDip + 0.01)) "Locomotion test: the landing dipped too far")
+	(Check ((LocoAbs this.dipAtEnd) < 0.002) "Locomotion test: the landing dip did not recover")
+	(Check (this.jumps >= 8) "Locomotion test: too few jumps of the look-at target")
+	(Check (this.leads >= (this.jumps - 1)) "Locomotion test: the eyes did not lead the head")
+	(Check (this.worstEyeYaw < eyeLimit) "Locomotion test: an eye turned beyond its limit")
+	(Check (this.outOfReach == 0) "Locomotion test: a limb was out of reach")
+	(Check (walkOutOfReach == 0) "Locomotion test: the walk asked a leg to reach too far")
+	(Sys.Print "Locomotion test: passed")
+)
+
+(method DollLocomotionScenario.RenderGui (IGui gui) -> :
+)
+
+(factory Headless.NewDollLocomotionScenario Headless.IScenario (Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(ROID faceId)(Vec3 start) :
+	(construct DollLocomotionScenario dolls bodyId faceId start)
+)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(SetupFonts)
+	(IdCubeTexture cubeId = SetupMaterials)
+
+	(IEngine engine (Engine))
+	(ISceneBuilder scene (SceneBuilder))
+	(scene.Clear)
+	(scene.SetSkyBox cubeId)
+	(scene.SetEnvironmentMap cubeId)
+	(SetupCamera)
+
+	(IECS ecs (GetECS))
+	(ecs.DeprecateAll)
+
+	(IWorld world (T3D.NewHeadlessWorld))
+	(AddFloor scene)
+	(AddLight scene world)
+
+	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
+	(IString dollPath = T3D.Config.Dolls.DollPath)
+	(Rococo.IdDollModel dollId = (dolls.LoadDoll dollPath))
+
+	// She stands at x 1.0, y 4.2 facing -y, as in ShowMarySueIK, with her root on the floor top
+	(Float32 floorTop = T3D.Config.IK.FloorTopHeight)
+	(Matrix4x4 model =
+		( 0  1 0 1.0)
+		(-1  0 0 4.2)
+		( 0  0 1 0)
+		( 0  0 0 1)
+	)
+	(model.r2.w = floorTop)
+
+	(ROID bodyId = ecs.NewROID)
+	(ROID faceId = ecs.NewROID)
+	(AddDollSubModel scene dolls dollId "Body" model bodyId)
+	(AddDollSubModel scene dolls dollId "Face" model faceId)
+	(dolls.SetHandRates bodyId 0 0)
+
+	(Vec3 up = 0 0 1)
+	(dolls.ClearIKFloor)
+	(dolls.SetIKFloorPlane floorTop up)
+
+	// The head eases at 8 a second and the eyes of the Face at their track rate, so the eyes lead
+	(IString lookChain = T3D.Config.Dolls.LookAtChainBones)
+	(IString eyeBones = T3D.Config.Dolls.EyeBones)
+	(dolls.SetLookAtBones bodyId lookChain "")
+	(dolls.SetLookAtLimits bodyId 70 35 45 30 20)
+	(dolls.SetLookAtRates bodyId 8 0)
+	(dolls.FollowIK faceId bodyId)
+	(dolls.SetLookAtBones faceId "" eyeBones)
+	(dolls.SetLookAtRates faceId 8 0)
+	(Rococo.Dolls.EyeConfig eyes)
+	(dolls.GetEyeSettings faceId eyes)
+	(Float32 trackRate = T3D.Config.IK.EyeTrackRate)
+	(eyes.trackRate = trackRate)
+	(dolls.SetEyeSettings faceId eyes)
+
+	(Vec3 modelForward)
+	(T3D.Config.Dolls.ModelForward modelForward)
+	(dolls.SetIKForward bodyId modelForward)
+	(dolls.SetIKForward faceId modelForward)
+	(WalkSetUpDoll dolls bodyId)
+	(dolls.SetWalkTimeStep bodyId 0.0333333)
+	(dolls.StartWalk bodyId)
+
+	(Vec3 start = 1.0 4.2 floorTop)
+	(IScenario scenario (Headless.NewDollLocomotionScenario dolls bodyId faceId start))
+	(RunScenario engine scenario)
+)
