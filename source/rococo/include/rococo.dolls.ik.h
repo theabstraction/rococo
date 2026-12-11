@@ -222,6 +222,25 @@ namespace Rococo::Dolls::IK
 		                                // such as half the thickness of the hand. 0 to 0.5
 	};
 
+	// A two bone limb measured on a pose (IDollRig::MeasureLimb), for a controller that chooses a hand before it reaches, such as IDollReach
+	struct LimbMeasure
+	{
+		Vec3 rootWorld{ 0, 0, 0 }; // The root of the chain, such as the shoulder, in world space, on the pose as it is
+		float length = 0;          // The upper and lower bones plus the end offset (SetLimbEndOffset), metres
+	};
+
+	// How the hand contact of one limb went in the last solve (IDollRig::GetHandContactStatus). World space
+	struct HandContactStatus
+	{
+		bool hasContact = false;      // The limb has a contact, easing in, held or easing out
+		bool isSolved = false;        // The contact has been solved since it was set, so gap and effectorWorld are of it
+		bool isClamped = false;       // Its palm point was beyond maxReachFraction of the limb from the root (after the reach follow-through), so the hand stopped short
+		float weight = 0;             // The eased weight
+		float goalWeight = 0;         // The weight it eases to: 0 once it is cleared
+		float gap = 0;                // The distance of the end effector from the palm point's goal on the surface, metres
+		Vec3 effectorWorld{ 0, 0, 0 }; // The end effector after the solve: the end offset of the limb, or the end bone's origin
+	};
+
 	// The posture of the body (IDollRig::SetPosture): the pelvis drops, the knees bend forward over the feet and the spine pitches forward, on top of the animation, foot planting and walking
 	enum class EPosture : int32
 	{
@@ -420,8 +439,8 @@ namespace Rococo::Dolls::IK
 
 		// Puts the palm of a two bone limb, such as "upperarm_r lowerarm_r hand_r", on a surface: the palm point (the end offset of SetLimbEndOffset, or the end bone's origin) goes to target.worldPoint + target.worldNormal * palmOffset (the up for a ledge),
 		// and the end turns to the surface as target.kind says (EHandContactKind), within HandSettings.maxWristSwing and maxForearmTwist. The elbow bends the way the arm bends as posed (SetLimbTargetBending).
-		// Position and turn ease in and out together at target.blendRate. A point beyond maxReachFraction of the limb's length is reached for along the line to it, so the hand stops short, never in the surface. The limb's reach
-		// follow-through (SetLimbReachBones) turns the clavicle and spine towards it as for any target. The contact shares the limb's slot: SetLimbTarget, SetLimbTargetOnBone, SetLimbEndOrientation and its OnBone form replace it,
+		// Position and turn ease in and out together at target.blendRate. A point beyond maxReachFraction of the limb's length from its root, as the reach follow-through leaves the root, is reached for along the line to it, so the hand stops short,
+		// never in the surface. The limb's reach follow-through (SetLimbReachBones) turns the clavicle and spine towards the point itself, so it brings the shoulder nearer a far contact. The contact shares the limb's slot: SetLimbTarget, SetLimbTargetOnBone, SetLimbEndOrientation and its OnBone form replace it,
 		// and setting the contact replaces them. Setting it again moves it, keeping the weight it has. Kind None clears it. Up to 4 limbs. See RigReport.contactsActive, contactsReached, contactWeight and contactGap.
 		// Throws if a bone is not found, the chain is not parent to child, a value is not finite or out of range (blendRate 0 to 1000, maxReachFraction 0.1 to 1, palmOffset 0 to 0.5), the normal is zero, the up is zero or parallel to the normal,
 		// the kind is unknown, or there is no room
@@ -432,6 +451,16 @@ namespace Rococo::Dolls::IK
 
 		// True if the limb has a contact, easing in, held or easing out. Throws as ClearHandContact does
 		[[nodiscard]] virtual bool HasHandContact(cstr chainBones) const = 0;
+
+		// How the contact of the limb went in the last solve. A limb with no contact gives hasContact false and zeros. Throws as ClearHandContact does
+		[[nodiscard]] virtual HandContactStatus GetHandContactStatus(cstr chainBones) const = 0;
+
+		// The root of a two bone chain, such as the shoulder of "upperarm_r lowerarm_r hand_r", on the pose as it is now (the animation and any IK corrections in it) in the world of the model matrix,
+		// and the length of the limb, bones and end offset. Needs no solve. Throws if a bone is not found, the chain is not parent to child, or the pose does not have the rig's bone count
+		[[nodiscard]] virtual LimbMeasure MeasureLimb(const Skinning::ISkeletonPose& pose, cr_m4x4 model, cstr chainBones) const = 0;
+
+		// The end offset of the chain (SetLimbEndOffset), zero if it has none. Throws if a bone is not found or the chain is not parent to child
+		[[nodiscard]] virtual Vec3 GetLimbEndOffset(cstr chainBones) const = 0;
 
 		// ---- Posture: standing, crouching and seated ----
 

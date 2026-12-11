@@ -357,6 +357,41 @@
 	)
 )
 
+// A hand of a reach, see IDollHouse.StartReach and EReachHand in rococo.dolls.reach.h. Auto lets the doll house choose: the nearest free arm that can reach, else the nearest busy one
+(enum2 Int32
+	(as.sxy Rococo.Dolls.EReachHand "mplat")
+	(as.cpp Rococo.MPlat.EReachHandInterop)
+	(
+		(None 0)
+		(Left 1)
+		(Right 2)
+		(Auto 3)
+	)
+)
+
+// What a reaching hand does, see EReachKind in rococo.dolls.reach.h. Press: the fingertip onto a button. Grip: the palm round a handle, knuckles along its axis
+(enum2 Int32
+	(as.sxy Rococo.Dolls.EReachKind "mplat")
+	(as.cpp Rococo.MPlat.EReachKindInterop)
+	(
+		(Press 0)
+		(Grip 1)
+	)
+)
+
+// Where a reach is, see EReachState in rococo.dolls.reach.h: Idle, Reaching (easing out to the target), Contact (on it: press the button now), Acting (holding a handle the host moves), Releasing (easing back)
+(enum2 Int32
+	(as.sxy Rococo.Dolls.EReachState "mplat")
+	(as.cpp Rococo.MPlat.EReachStateInterop)
+	(
+		(Idle 0)
+		(Reaching 1)
+		(Contact 2)
+		(Acting 3)
+		(Releasing 4)
+	)
+)
+
 (interface
 	(as.sxy Rococo.Dolls.IDollHouse "mplat")
 	(as.cpp Rococo.Dolls.IDollHouse)
@@ -546,6 +581,30 @@
 		(ClearHandContact (ROID entityId)(IString chainBones))
 		// True while the limb has a contact, easing in, held or easing out
 		(HasHandContact (ROID entityId)(IString chainBones) -> (Bool hasContact))
+
+		// ---- Reaching: a hand goes out to press a button or grip a lever's handle and comes back, on top of the hand contacts. See rococo.dolls.reach.h. Each call throws if the entity was not bound with BindSkinnedBody ----
+		// The arms that reach, two bone chains root first, such as "upperarm_l lowerarm_l hand_l". Either may be blank. Throws if a chain is not found or not parent to child, or a reach is under way
+		(SetReachArms (ROID entityId)(IString leftArm)(IString rightArm))
+		// The fingertip that presses and the palm point that grips, in the hand bone's own space, metres. A zero palm is the limb's own end offset. Throws if the side is not Left or Right, or an offset is over a metre
+		(SetReachHandPoints (ROID entityId)(EReachHand side)(const Vec3 fingertip)(const Vec3 palm))
+		// A busy hand, such as one holding a weapon, is chosen by Auto only when no free hand can reach
+		(SetReachHandBusy (ROID entityId)(EReachHand side)(Bool isBusy))
+		// See ReachConfig. Setting throws if a value is out of range
+		(GetReachSettings (ROID entityId)(out ReachConfig settings))
+		(SetReachSettings (ROID entityId)(const ReachConfig settings))
+		// The hand that would reach for the world point now: the hand asked for if it can, with Auto a free hand, else a busy hand, else None
+		(ChooseReachHand (ROID entityId)(const Vec3 worldPoint)(EReachHand hand) -> (EReachHand chosen))
+		// Starts a reach for the point on a surface whose normal points out towards the doll, with the axis up the surface (or along a handle). Returns the hand, or None, starting nothing, if none can reach. The arm is taken from the walk until the reach is Idle again
+		(StartReach (ROID entityId)(EReachKind kind)(const Vec3 worldPoint)(const Vec3 worldNormal)(const Vec3 worldAxis)(EReachHand hand) -> (EReachHand chosen))
+		// Moves the target of the reach, as a lever's handle swings while Acting. Does nothing while Idle or Releasing
+		(MoveReachTarget (ROID entityId)(const Vec3 worldPoint)(const Vec3 worldNormal)(const Vec3 worldAxis))
+		// From Contact to Acting. False in any other state
+		(ActOnReach (ROID entityId) -> (Bool isActing))
+		// Eases the hand back from any state but Idle
+		(ReleaseReach (ROID entityId))
+		(GetReachState (ROID entityId) -> (EReachState state))
+		(GetReachHand (ROID entityId) -> (EReachHand hand))
+		(GetReachReport (ROID entityId)(out ReachReport report))
 
 		// ---- Posture: crouching and sitting, with the pelvis lowered over the feet, knees forward, and the walk spine (SetWalkSpine) pitched forward. See IKReport.postureDrop, crouchBlend, seatBlend and posturePitch ----
 		// Eases to the posture at PostureConfig.blendRate. Crouching, a walk goes at crouchSpeedFraction of its speed and does not run; seated it stops. Throws if the posture is not Standing and there are no foot bones (SetFootBones)

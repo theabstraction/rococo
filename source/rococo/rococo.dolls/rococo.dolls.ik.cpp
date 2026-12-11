@@ -530,6 +530,9 @@ namespace Rococo::Dolls::IK
 			HandContactTarget contact;
 			Vec3 contactGoal{ 0, 0, 0 };
 			bool isContactClamped = false;
+			bool isContactSolved = false;      // ReportContacts has measured the contact since it was set
+			float contactGap = 0;              // The distance of the end effector from contactGoal after the last solve, metres
+			Vec3 contactEffector{ 0, 0, 0 };   // The end effector after the last solve, model space
 
 			[[nodiscard]] bool HasContact() const
 			{
@@ -596,6 +599,7 @@ namespace Rococo::Dolls::IK
 		struct DollRig final : IDollRig
 		{
 			std::vector<int32> parents;
+			Matrix4x4 lastModel = Matrix4x4::Identity(); // The model matrix of the last solve, for GetHandContactStatus
 			std::vector<HString> names;
 			std::vector<Matrix4x4> bindWorld;
 			std::vector<Vec3> localForward; // The model forward at the bind pose, in each bone's space
@@ -1750,6 +1754,10 @@ namespace Rococo::Dolls::IK
 				}
 
 				Limb& slot = LimbSlot(fn, chainBones, chain);
+				if (!slot.HasContact())
+				{
+					slot.isContactSolved = false;
+				}
 				slot.targetAnchor = BoneIndex::Invalid();
 				slot.endAnchor = BoneIndex::Invalid();
 				slot.isBending = true;
@@ -1788,6 +1796,62 @@ namespace Rococo::Dolls::IK
 					}
 				}
 				return false;
+			}
+
+			HandContactStatus GetHandContactStatus(cstr chainBones) const override
+			{
+				BoneChain2 chain = ParseChain2("IDollRig.GetHandContactStatus", chainBones);
+				HandContactStatus status;
+				for (auto& limb : limbs)
+				{
+					if (limb.isInUse && limb.chain == chain && limb.HasContact())
+					{
+						status.hasContact = true;
+						status.isSolved = limb.isContactSolved;
+						status.isClamped = limb.isContactSolved && limb.isContactClamped;
+						status.weight = limb.weight;
+						status.goalWeight = limb.goalWeight;
+						status.gap = limb.isContactSolved ? limb.contactGap : 0.0f;
+						status.effectorWorld = limb.isContactSolved ? TransformedPosition(lastModel, limb.contactEffector) : Vec3{ 0, 0, 0 };
+						break;
+					}
+				}
+				return status;
+			}
+
+			// The world of a bone of the pose, from its ancestors' locals and IK corrections
+			[[nodiscard]] Matrix4x4 PoseWorld(const ISkeletonPose& pose, int32 bone) const
+			{
+				Matrix4x4 m = Matrix4x4::Identity();
+				for (int32 i = bone; i >= 0; i = parents[i])
+				{
+					Matrix4x4 correction;
+					Matrix4x4 local = pose.TryGetIKCorrection(i, OUT correction) ? pose.GetBoneLocal(i) * correction : pose.GetBoneLocal(i);
+					m = local * m;
+				}
+				return m;
+			}
+
+			LimbMeasure MeasureLimb(const ISkeletonPose& pose, cr_m4x4 model, cstr chainBones) const override
+			{
+				BoneChain2 chain = ParseChain2("IDollRig.MeasureLimb", chainBones);
+				if (pose.BoneCount() != (int32)parents.size())
+				{
+					Throw(0, "IDollRig.MeasureLimb: the pose has %d bones, but the rig was made for %d", pose.BoneCount(), (int32)parents.size());
+				}
+
+				LimbMeasure m;
+				m.rootWorld = TransformedPosition(model, PoseWorld(pose, chain.root.value).GetPosition());
+				Vec3 root = bindWorld[chain.root.value].GetPosition();
+				Vec3 mid = bindWorld[chain.mid.value].GetPosition();
+				Vec3 end = bindWorld[chain.end.value].GetPosition();
+				m.length = Length(mid - root) + Length(end - mid) + Length(RememberedEndOffset(chain));
+				return m;
+			}
+
+			Vec3 GetLimbEndOffset(cstr chainBones) const override
+			{
+				return RememberedEndOffset(ParseChain2("IDollRig.GetLimbEndOffset", chainBones));
 			}
 
 			// Where the palm point goes for a contact with a unit normal: off the surface by palmOffset, along the normal, or for a ledge along the up, as the palm lies on its top
@@ -1850,17 +1914,32 @@ namespace Rococo::Dolls::IK
 					Vec3 goal = TransformedPosition(inverseModel, ContactPalmPoint(c));
 					limb.contactGoal = goal;
 
+					// The goal itself, so the reach follow-through turns towards the contact, not towards where the arm can get to now. ClampContactGoals cuts it back after the follow-through
+					limb.worldTarget = TransformedPosition(model, goal);
+					ContactDirections(c, OUT limb.worldFingers, OUT limb.worldPalm);
+				}
+			}
+
+			// A contact beyond maxReachFraction of the limb from its root, as the reach follow-through left it, is reached for along the line to it, so the hand stops short of the surface
+			void ClampContactGoals(cr_m4x4 model)
+			{
+				for (auto& limb : limbs)
+				{
+					if (!limb.isInUse || !limb.HasContact())
+					{
+						continue;
+					}
+
+					Vec3 goal = limb.contactGoal;
 					Vec3 root = Position(limb.chain.root);
 					Vec3 mid = Position(limb.chain.mid);
 					float length = Length(mid - root) + Length(Position(limb.chain.end) - mid) + Length(limb.endOffset);
-					float maxReach = length * c.maxReachFraction;
+					float maxReach = length * limb.contact.maxReachFraction;
 					Vec3 fromRoot = goal - root;
 					float distance = Length(fromRoot);
 					limb.isContactClamped = distance > maxReach && distance > 1.0e-6f;
 					Vec3 reached = limb.isContactClamped ? root + fromRoot * (maxReach / distance) : goal;
-
 					limb.worldTarget = TransformedPosition(model, reached);
-					ContactDirections(c, OUT limb.worldFingers, OUT limb.worldPalm);
 				}
 			}
 
@@ -1876,7 +1955,10 @@ namespace Rococo::Dolls::IK
 
 					report.contactsActive++;
 					report.contactWeight = limb.weight > report.contactWeight ? limb.weight : report.contactWeight;
-					float gap = Length(EndEffector(limb, RotationPart(world[limb.chain.end.value])) - limb.contactGoal);
+					limb.contactEffector = EndEffector(limb, RotationPart(world[limb.chain.end.value]));
+					float gap = Length(limb.contactEffector - limb.contactGoal);
+					limb.contactGap = gap;
+					limb.isContactSolved = true;
 					report.contactGap = gap > report.contactGap ? gap : report.contactGap;
 					if (gap < 1.0e-3f && limb.weight >= 0.999f && limb.goalWeight > 0)
 					{
@@ -3469,8 +3551,10 @@ namespace Rococo::Dolls::IK
 				SolveSpineSpring();
 				SolveBreathing(dt);
 				UpdateAnchoredGoals(model); // so the follow-through of an anchored limb reaches for where its anchor is before the limbs are solved
+				lastModel = model;
 				UpdateContactGoals(model, inverseModel);
 				SolveReach(inverseModel, dt);
+				ClampContactGoals(model);
 				SolveLimbs(model, inverseModel);
 				ReportContacts();
 				SolveLimbSprings(inverseModel);

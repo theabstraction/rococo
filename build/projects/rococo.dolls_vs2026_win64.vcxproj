@@ -250,6 +250,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.skinning.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.texturing.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.walk.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.reach.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

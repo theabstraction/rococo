@@ -83,6 +83,27 @@
 )
 (alias HandContact Rococo.Dolls.HandContact)
 
+(struct ReachConfig
+	(Float32 blendRate)
+	(Float32 maxReachFraction)
+	(Float32 pressOffset)
+	(Float32 gripOffset)
+	(Float32 contactMetres)
+	(Float32 outOfReachSeconds)
+	(Float32 maxReachSeconds)
+	(Float32 extraReachMetres)
+)
+(alias ReachConfig Rococo.Dolls.ReachConfig)
+
+(struct ReachReport
+	(Float32 weight)
+	(Float32 gap)
+	(Float32 stateSeconds)
+	(Bool isOutOfReach)
+	(Int32 contacts)
+)
+(alias ReachReport Rococo.Dolls.ReachReport)
+
 (struct PostureConfig
 	(Float32 crouchDropMetres)
 	(Float32 seatDropMetres)
@@ -340,6 +361,35 @@
 	(Standing 0)
 	(Crouching 1)
 	(Seated 2)
+)
+
+/*  A hand of a reach, see IDollHouse.StartReach and EReachHand in rococo.dolls.reach.h. Auto lets the doll house choose: the nearest free arm that can reach, else the nearest busy one */
+(strong EReachHand (Int32))
+(alias EReachHand Rococo.Dolls.EReachHand)
+(enum Rococo.Dolls.EReachHand
+	(None 0)
+	(Left 1)
+	(Right 2)
+	(Auto 3)
+)
+
+/*  What a reaching hand does, see EReachKind in rococo.dolls.reach.h. Press: the fingertip onto a button. Grip: the palm round a handle, knuckles along its axis */
+(strong EReachKind (Int32))
+(alias EReachKind Rococo.Dolls.EReachKind)
+(enum Rococo.Dolls.EReachKind
+	(Press 0)
+	(Grip 1)
+)
+
+/*  Where a reach is, see EReachState in rococo.dolls.reach.h: Idle, Reaching (easing out to the target), Contact (on it: press the button now), Acting (holding a handle the host moves), Releasing (easing back) */
+(strong EReachState (Int32))
+(alias EReachState Rococo.Dolls.EReachState)
+(enum Rococo.Dolls.EReachState
+	(Idle 0)
+	(Reaching 1)
+	(Contact 2)
+	(Acting 3)
+	(Releasing 4)
 )
 
 (strong HQFont (Int32))

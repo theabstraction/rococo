@@ -9,6 +9,7 @@
 #include <rococo.dolls.skinning.h>
 #include <rococo.dolls.ik.h>
 #include <rococo.dolls.walk.h>
+#include <rococo.dolls.reach.h>
 #include <rococo.maths.h>
 #include "rococo.mplat.dolls.h"
 #include <components/rococo.components.body.h>
@@ -129,6 +130,8 @@ namespace Rococo::Dolls
 			const Geometry::ISubModel* subModel = nullptr;
 			AutoFree<IK::IDollRig> rig;
 			AutoFree<IK::IDollWalker> walker; // Procedural walking with the rig (IDollHouse.SetWalkLegs, StartWalk), declared after the rig, which it refers to, so it is freed first
+			AutoFree<IK::IDollReach> reach;   // Reaching to press and pull (IDollHouse.StartReach), on the rig, which it refers to, so declared after it
+			bool reachTookArm[2] = { false, false }; // The reach took the left or right arm from the walk (NoteHostArm), to give back once its contact has eased out
 			float walkTimeStep = 0; // IDollHouse.SetWalkTimeStep: a fixed time step for the walker, or 0 for the frame time
 			Vec3 walkFacing{ 0, 0, 0 }; // IDollHouse.SetWalkFacing, kept for each SetWalkIntent. Zero faces the travel
 			float walkSpeed = 0;        // The speed of the last SetWalkIntent, for SetWalkFacing
@@ -789,6 +792,14 @@ namespace Rococo::Dolls
 
 				ApplyPairedTargets(b);
 
+				if (b.reach && b.rig)
+				{
+					// The reach reads how its hand went in the last solve and gives the rig its contact for this one, at the model matrix the walk has just set
+					auto reachBody = Components::API::ForIBodyComponent::Get(b.id);
+					b.reach->Advance(bodyDt, *pose, reachBody ? reachBody->Model() : Matrix4x4::Identity());
+					GiveBackReachArms(b);
+				}
+
 				if (b.rig && b.rig->IsActive())
 				{
 					auto body = Components::API::ForIBodyComponent::Get(b.id);
@@ -810,8 +821,10 @@ namespace Rococo::Dolls
 				if (b && b->subModel != &body.subModel)
 				{
 					// Bound again to another sub model since the IK was made
+					b->reach = nullptr;
 					b->walker = nullptr;
 					b->rig = nullptr;
+					b->reachTookArm[0] = b->reachTookArm[1] = false;
 					b->subModel = &body.subModel;
 					b->leaderSubModel = nullptr;
 				}
@@ -1157,6 +1170,245 @@ namespace Rococo::Dolls
 				bool hasContact = false;
 				WithRig("HasHandContact", entityId, [&](IK::IDollRig& rig) { hasContact = rig.HasHandContact(chainBones); });
 				return hasContact ? 1 : 0;
+			}
+
+			// ---- Reaching, see rococo.dolls.reach.h ----
+
+			[[nodiscard]] static IK::EReachHand ToReachHand(Rococo::MPlat::EReachHandInterop hand)
+			{
+				switch (hand)
+				{
+				case Rococo::MPlat::EReachHandInterop::None:  return IK::EReachHand::None;
+				case Rococo::MPlat::EReachHandInterop::Left:  return IK::EReachHand::Left;
+				case Rococo::MPlat::EReachHandInterop::Right: return IK::EReachHand::Right;
+				case Rococo::MPlat::EReachHandInterop::Auto:  return IK::EReachHand::Auto;
+				default:
+					Throw(0, "IDollHouse: unknown reach hand %d", (int)hand);
+				}
+			}
+
+			[[nodiscard]] static Rococo::MPlat::EReachHandInterop FromReachHand(IK::EReachHand hand)
+			{
+				switch (hand)
+				{
+				case IK::EReachHand::Left:  return Rococo::MPlat::EReachHandInterop::Left;
+				case IK::EReachHand::Right: return Rococo::MPlat::EReachHandInterop::Right;
+				case IK::EReachHand::Auto:  return Rococo::MPlat::EReachHandInterop::Auto;
+				default:                    return Rococo::MPlat::EReachHandInterop::None;
+				}
+			}
+
+			[[nodiscard]] static IK::EReachKind ToReachKind(Rococo::MPlat::EReachKindInterop kind)
+			{
+				switch (kind)
+				{
+				case Rococo::MPlat::EReachKindInterop::Press: return IK::EReachKind::Press;
+				case Rococo::MPlat::EReachKindInterop::Grip:  return IK::EReachKind::Grip;
+				default:
+					Throw(0, "IDollHouse.StartReach: unknown reach kind %d", (int)kind);
+				}
+			}
+
+			// The reach of an entity, made with its rig on first use
+			IK::IDollReach& GetReach(cstr functionName, ROID entityId)
+			{
+				IK::IDollRig& rig = GetRig(functionName, entityId);
+				IKBody& b = GetIKBody(functionName, entityId);
+				if (!b.reach)
+				{
+					b.reach = IK::CreateDollReach(rig);
+				}
+				return *b.reach;
+			}
+
+			// Script errors in reach calls name the call
+			template<class FN> void WithReach(cstr functionName, ROID entityId, FN fn)
+			{
+				IK::IDollReach& reach = GetReach(functionName, entityId);
+				try
+				{
+					fn(reach);
+				}
+				catch (IException& ex)
+				{
+					Throw(ex.ErrorCode(), "IDollHouse.%s: %s", functionName, ex.Message());
+				}
+			}
+
+			// The pose and model matrix of a bound entity, for a reach to measure the arms on
+			Skinning::ISkeletonPose& ReachPose(cstr functionName, ROID entityId, OUT Matrix4x4& model, OUT Ref<ISkeletonComponent>& skeleton)
+			{
+				IKBody& b = GetIKBody(functionName, entityId);
+				auto* pose = BoundPose(entityId, b.subModel, OUT skeleton);
+				if (!pose)
+				{
+					Throw(0, "IDollHouse.%s: the entity has no pose", functionName);
+				}
+				auto body = Components::API::ForIBodyComponent::Get(entityId);
+				model = body ? body->Model() : Matrix4x4::Identity();
+				return *pose;
+			}
+
+			// Gives the walk back an arm the reach took once the arm's contact has eased out
+			void GiveBackReachArms(IKBody& b)
+			{
+				for (int32 i = 0; i < 2; i++)
+				{
+					if (!b.reachTookArm[i])
+					{
+						continue;
+					}
+
+					cstr chain = b.reach->ArmChain(i == 0 ? IK::EReachHand::Left : IK::EReachHand::Right);
+					if (*chain == 0 || !b.rig->HasHandContact(chain))
+					{
+						b.reachTookArm[i] = false;
+						if (*chain) NoteHostArm(b.id, chain, false);
+					}
+				}
+			}
+
+			void SetReachArms(ROID entityId, const fstring& leftArm, const fstring& rightArm) override
+			{
+				WithReach("SetReachArms", entityId, [&](IK::IDollReach& reach) { reach.SetArms(leftArm, rightArm); });
+			}
+
+			void SetReachHandPoints(ROID entityId, Rococo::MPlat::EReachHandInterop side, const Vec3& fingertip, const Vec3& palm) override
+			{
+				WithReach("SetReachHandPoints", entityId, [&](IK::IDollReach& reach)
+					{
+						IK::EReachHand hand = ToReachHand(side);
+						reach.SetFingertip(hand, fingertip);
+						reach.SetPalm(hand, palm);
+					}
+				);
+			}
+
+			void SetReachHandBusy(ROID entityId, Rococo::MPlat::EReachHandInterop side, boolean32 isBusy) override
+			{
+				WithReach("SetReachHandBusy", entityId, [&](IK::IDollReach& reach) { reach.SetHandBusy(ToReachHand(side), isBusy != 0); });
+			}
+
+			void GetReachSettings(ROID entityId, Rococo::Dolls::ReachConfig& out) override
+			{
+				const IK::DollReachSettings& s = GetReach("GetReachSettings", entityId).Settings();
+				out.blendRate = s.blendRate;
+				out.maxReachFraction = s.maxReachFraction;
+				out.pressOffset = s.pressOffset;
+				out.gripOffset = s.gripOffset;
+				out.contactMetres = s.contactMetres;
+				out.outOfReachSeconds = s.outOfReachSeconds;
+				out.maxReachSeconds = s.maxReachSeconds;
+				out.extraReachMetres = s.extraReachMetres;
+			}
+
+			void SetReachSettings(ROID entityId, const Rococo::Dolls::ReachConfig& in) override
+			{
+				IK::DollReachSettings s;
+				s.blendRate = in.blendRate;
+				s.maxReachFraction = in.maxReachFraction;
+				s.pressOffset = in.pressOffset;
+				s.gripOffset = in.gripOffset;
+				s.contactMetres = in.contactMetres;
+				s.outOfReachSeconds = in.outOfReachSeconds;
+				s.maxReachSeconds = in.maxReachSeconds;
+				s.extraReachMetres = in.extraReachMetres;
+				WithReach("SetReachSettings", entityId, [&s](IK::IDollReach& reach) { reach.SetSettings(s); });
+			}
+
+			Rococo::MPlat::EReachHandInterop ChooseReachHand(ROID entityId, const Vec3& worldPoint, Rococo::MPlat::EReachHandInterop hand) override
+			{
+				IK::EReachHand chosen = IK::EReachHand::None;
+				WithReach("ChooseReachHand", entityId, [&](IK::IDollReach& reach)
+					{
+						Matrix4x4 model;
+						Ref<ISkeletonComponent> skeleton;
+						auto& pose = ReachPose("ChooseReachHand", entityId, OUT model, OUT skeleton);
+						chosen = reach.ChooseHand(pose, model, worldPoint, ToReachHand(hand));
+					}
+				);
+				return FromReachHand(chosen);
+			}
+
+			Rococo::MPlat::EReachHandInterop StartReach(ROID entityId, Rococo::MPlat::EReachKindInterop kind, const Vec3& worldPoint, const Vec3& worldNormal, const Vec3& worldAxis, Rococo::MPlat::EReachHandInterop hand) override
+			{
+				IK::EReachHand chosen = IK::EReachHand::None;
+				WithReach("StartReach", entityId, [&](IK::IDollReach& reach)
+					{
+						IK::ReachTarget t;
+						t.kind = ToReachKind(kind);
+						t.worldPoint = worldPoint;
+						t.worldNormal = worldNormal;
+						t.worldAxis = worldAxis;
+						Matrix4x4 model;
+						Ref<ISkeletonComponent> skeleton;
+						auto& pose = ReachPose("StartReach", entityId, OUT model, OUT skeleton);
+						chosen = reach.Start(pose, model, t, ToReachHand(hand));
+					}
+				);
+
+				if (chosen != IK::EReachHand::None)
+				{
+					IKBody& b = GetIKBody("StartReach", entityId);
+					int32 i = chosen == IK::EReachHand::Left ? 0 : 1;
+					b.reachTookArm[i] = true;
+					DropPairedLimb(entityId, b.reach->ArmChain(chosen));
+					NoteHostArm(entityId, b.reach->ArmChain(chosen), true);
+				}
+				return FromReachHand(chosen);
+			}
+
+			void MoveReachTarget(ROID entityId, const Vec3& worldPoint, const Vec3& worldNormal, const Vec3& worldAxis) override
+			{
+				WithReach("MoveReachTarget", entityId, [&](IK::IDollReach& reach)
+					{
+						IK::ReachTarget t;
+						t.kind = reach.Status().kind;
+						t.worldPoint = worldPoint;
+						t.worldNormal = worldNormal;
+						t.worldAxis = worldAxis;
+						reach.MoveTarget(t);
+					}
+				);
+			}
+
+			boolean32 ActOnReach(ROID entityId) override
+			{
+				bool isActing = false;
+				WithReach("ActOnReach", entityId, [&isActing](IK::IDollReach& reach) { isActing = reach.Act(); });
+				return isActing ? 1 : 0;
+			}
+
+			void ReleaseReach(ROID entityId) override
+			{
+				WithReach("ReleaseReach", entityId, [](IK::IDollReach& reach) { reach.Release(); });
+			}
+
+			Rococo::MPlat::EReachStateInterop GetReachState(ROID entityId) override
+			{
+				switch (GetReach("GetReachState", entityId).Status().state)
+				{
+				case IK::EReachState::Reaching:  return Rococo::MPlat::EReachStateInterop::Reaching;
+				case IK::EReachState::Contact:   return Rococo::MPlat::EReachStateInterop::Contact;
+				case IK::EReachState::Acting:    return Rococo::MPlat::EReachStateInterop::Acting;
+				case IK::EReachState::Releasing: return Rococo::MPlat::EReachStateInterop::Releasing;
+				default:                         return Rococo::MPlat::EReachStateInterop::Idle;
+				}
+			}
+
+			Rococo::MPlat::EReachHandInterop GetReachHand(ROID entityId) override
+			{
+				return FromReachHand(GetReach("GetReachHand", entityId).Status().hand);
+			}
+
+			void GetReachReport(ROID entityId, Rococo::Dolls::ReachReport& out) override
+			{
+				const IK::ReachStatus& s = GetReach("GetReachReport", entityId).Status();
+				out.weight = s.weight;
+				out.gap = s.gap;
+				out.stateSeconds = s.stateSeconds;
+				out.isOutOfReach = s.isOutOfReach ? 1 : 0;
+				out.contacts = s.contacts;
 			}
 
 			// ---- Posture ----

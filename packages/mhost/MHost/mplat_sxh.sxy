@@ -660,6 +660,42 @@
 	/*  True while the limb has a contact, easing in, held or easing out */
 	(HasHandContact (Rococo.ROID entityId)(Sys.Type.IString chainBones) -> (Bool hasContact))
 
+	/*  ---- Reaching: a hand goes out to press a button or grip a lever's handle and comes back, on top of the hand contacts. See rococo.dolls.reach.h. Each call throws if the entity was not bound with BindSkinnedBody ---- */
+	/*  The arms that reach, two bone chains root first, such as "upperarm_l lowerarm_l hand_l". Either may be blank. Throws if a chain is not found or not parent to child, or a reach is under way */
+	(SetReachArms (Rococo.ROID entityId)(Sys.Type.IString leftArm)(Sys.Type.IString rightArm) -> )
+
+	/*  The fingertip that presses and the palm point that grips, in the hand bone's own space, metres. A zero palm is the limb's own end offset. Throws if the side is not Left or Right, or an offset is over a metre */
+	(SetReachHandPoints (Rococo.ROID entityId)(Rococo.Dolls.EReachHand side)(const Sys.Maths.Vec3 fingertip)(const Sys.Maths.Vec3 palm) -> )
+
+	/*  A busy hand, such as one holding a weapon, is chosen by Auto only when no free hand can reach */
+	(SetReachHandBusy (Rococo.ROID entityId)(Rococo.Dolls.EReachHand side)(Bool isBusy) -> )
+
+	/*  See ReachConfig. Setting throws if a value is out of range */
+	(GetReachSettings (Rococo.ROID entityId)(out Rococo.Dolls.ReachConfig settings) -> )
+
+	(SetReachSettings (Rococo.ROID entityId)(const Rococo.Dolls.ReachConfig settings) -> )
+
+	/*  The hand that would reach for the world point now: the hand asked for if it can, with Auto a free hand, else a busy hand, else None */
+	(ChooseReachHand (Rococo.ROID entityId)(const Sys.Maths.Vec3 worldPoint)(Rococo.Dolls.EReachHand hand) -> (Rococo.Dolls.EReachHand chosen))
+
+	/*  Starts a reach for the point on a surface whose normal points out towards the doll, with the axis up the surface (or along a handle). Returns the hand, or None, starting nothing, if none can reach. The arm is taken from the walk until the reach is Idle again */
+	(StartReach (Rococo.ROID entityId)(Rococo.Dolls.EReachKind kind)(const Sys.Maths.Vec3 worldPoint)(const Sys.Maths.Vec3 worldNormal)(const Sys.Maths.Vec3 worldAxis)(Rococo.Dolls.EReachHand hand) -> (Rococo.Dolls.EReachHand chosen))
+
+	/*  Moves the target of the reach, as a lever's handle swings while Acting. Does nothing while Idle or Releasing */
+	(MoveReachTarget (Rococo.ROID entityId)(const Sys.Maths.Vec3 worldPoint)(const Sys.Maths.Vec3 worldNormal)(const Sys.Maths.Vec3 worldAxis) -> )
+
+	/*  From Contact to Acting. False in any other state */
+	(ActOnReach (Rococo.ROID entityId) -> (Bool isActing))
+
+	/*  Eases the hand back from any state but Idle */
+	(ReleaseReach (Rococo.ROID entityId) -> )
+
+	(GetReachState (Rococo.ROID entityId) -> (Rococo.Dolls.EReachState state))
+
+	(GetReachHand (Rococo.ROID entityId) -> (Rococo.Dolls.EReachHand hand))
+
+	(GetReachReport (Rococo.ROID entityId)(out Rococo.Dolls.ReachReport report) -> )
+
 	/*  ---- Posture: crouching and sitting, with the pelvis lowered over the feet, knees forward, and the walk spine (SetWalkSpine) pitched forward. See IKReport.postureDrop, crouchBlend, seatBlend and posturePitch ---- */
 	/*  Eases to the posture at PostureConfig.blendRate. Crouching, a walk goes at crouchSpeedFraction of its speed and does not run; seated it stops. Throws if the posture is not Standing and there are no foot bones (SetFootBones) */
 	(SetPosture (Rococo.ROID entityId)(Rococo.Dolls.EPosture posture) -> )
@@ -867,6 +903,19 @@
 	(method ProxyIDollHouse.SetHandContact (Rococo.ROID entityId)(Sys.Type.IString chainBones)(Rococo.Dolls.EHandContactKind kind)(const Rococo.Dolls.HandContact contact) ->  : (Rococo.Dolls.Native.IDollHouseSetHandContact this.hObject entityId chainBones kind contact))
 	(method ProxyIDollHouse.ClearHandContact (Rococo.ROID entityId)(Sys.Type.IString chainBones) ->  : (Rococo.Dolls.Native.IDollHouseClearHandContact this.hObject entityId chainBones))
 	(method ProxyIDollHouse.HasHandContact (Rococo.ROID entityId)(Sys.Type.IString chainBones) -> (Bool hasContact) : (Rococo.Dolls.Native.IDollHouseHasHandContact this.hObject entityId chainBones -> hasContact))
+	(method ProxyIDollHouse.SetReachArms (Rococo.ROID entityId)(Sys.Type.IString leftArm)(Sys.Type.IString rightArm) ->  : (Rococo.Dolls.Native.IDollHouseSetReachArms this.hObject entityId leftArm rightArm))
+	(method ProxyIDollHouse.SetReachHandPoints (Rococo.ROID entityId)(Rococo.Dolls.EReachHand side)(const Sys.Maths.Vec3 fingertip)(const Sys.Maths.Vec3 palm) ->  : (Rococo.Dolls.Native.IDollHouseSetReachHandPoints this.hObject entityId side fingertip palm))
+	(method ProxyIDollHouse.SetReachHandBusy (Rococo.ROID entityId)(Rococo.Dolls.EReachHand side)(Bool isBusy) ->  : (Rococo.Dolls.Native.IDollHouseSetReachHandBusy this.hObject entityId side isBusy))
+	(method ProxyIDollHouse.GetReachSettings (Rococo.ROID entityId)(out Rococo.Dolls.ReachConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseGetReachSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.SetReachSettings (Rococo.ROID entityId)(const Rococo.Dolls.ReachConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseSetReachSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.ChooseReachHand (Rococo.ROID entityId)(const Sys.Maths.Vec3 worldPoint)(Rococo.Dolls.EReachHand hand) -> (Rococo.Dolls.EReachHand chosen) : (Rococo.Dolls.Native.IDollHouseChooseReachHand this.hObject entityId worldPoint hand -> chosen))
+	(method ProxyIDollHouse.StartReach (Rococo.ROID entityId)(Rococo.Dolls.EReachKind kind)(const Sys.Maths.Vec3 worldPoint)(const Sys.Maths.Vec3 worldNormal)(const Sys.Maths.Vec3 worldAxis)(Rococo.Dolls.EReachHand hand) -> (Rococo.Dolls.EReachHand chosen) : (Rococo.Dolls.Native.IDollHouseStartReach this.hObject entityId kind worldPoint worldNormal worldAxis hand -> chosen))
+	(method ProxyIDollHouse.MoveReachTarget (Rococo.ROID entityId)(const Sys.Maths.Vec3 worldPoint)(const Sys.Maths.Vec3 worldNormal)(const Sys.Maths.Vec3 worldAxis) ->  : (Rococo.Dolls.Native.IDollHouseMoveReachTarget this.hObject entityId worldPoint worldNormal worldAxis))
+	(method ProxyIDollHouse.ActOnReach (Rococo.ROID entityId) -> (Bool isActing) : (Rococo.Dolls.Native.IDollHouseActOnReach this.hObject entityId -> isActing))
+	(method ProxyIDollHouse.ReleaseReach (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseReleaseReach this.hObject entityId))
+	(method ProxyIDollHouse.GetReachState (Rococo.ROID entityId) -> (Rococo.Dolls.EReachState state) : (Rococo.Dolls.Native.IDollHouseGetReachState this.hObject entityId -> state))
+	(method ProxyIDollHouse.GetReachHand (Rococo.ROID entityId) -> (Rococo.Dolls.EReachHand hand) : (Rococo.Dolls.Native.IDollHouseGetReachHand this.hObject entityId -> hand))
+	(method ProxyIDollHouse.GetReachReport (Rococo.ROID entityId)(out Rococo.Dolls.ReachReport report) ->  : (Rococo.Dolls.Native.IDollHouseGetReachReport this.hObject entityId report))
 	(method ProxyIDollHouse.SetPosture (Rococo.ROID entityId)(Rococo.Dolls.EPosture posture) ->  : (Rococo.Dolls.Native.IDollHouseSetPosture this.hObject entityId posture))
 	(method ProxyIDollHouse.GetPosture (Rococo.ROID entityId) -> (Rococo.Dolls.EPosture posture) : (Rococo.Dolls.Native.IDollHouseGetPosture this.hObject entityId -> posture))
 	(method ProxyIDollHouse.GetPostureSettings (Rococo.ROID entityId)(out Rococo.Dolls.PostureConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseGetPostureSettings this.hObject entityId settings))

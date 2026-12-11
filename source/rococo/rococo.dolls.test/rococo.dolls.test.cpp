@@ -2,6 +2,7 @@
 #include <rococo.dolls.skinning.h>
 #include <rococo.dolls.ik.h>
 #include <rococo.dolls.walk.h>
+#include <rococo.dolls.reach.h>
 #include <rococo.io.h>
 #include <rococo.os.h>
 #include <rococo.time.h>
@@ -8525,6 +8526,202 @@ void TestHandContacts()
 	printf("IK hand contacts: passed\n");
 }
 
+// IDollReach on the walk biped, in the world of a turned and moved model: a press puts the fingertip on a button and comes into Contact, a grip holds a lever's handle as it swings while Acting,
+// release eases the hand back to the animation with the end offset put back, a target out of reach gives up without Contact, Auto chooses the free hand, and bad input throws
+void TestDollReach()
+{
+	using namespace IK;
+	using namespace Skinning;
+
+	WalkBiped biped;
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(biped.Array());
+	AutoFree<IDollRig> rig = CreateDollRig(biped.Array());
+	HandSettings hs = rig->GetHandSettings();
+	hs.maxWristSwing = 110.0f; // as for TestHandContacts: the biped's hand hangs straight down the forearm
+	hs.maxForearmTwist = 120.0f;
+	rig->SetHandSettings(hs);
+
+	const int32 HAND_L = 16, HAND_R = 19;
+	cstr left = "upperarm_l lowerarm_l hand_l";
+	cstr right = "upperarm_r lowerarm_r hand_r";
+	const float dt = 1.0f / 60.0f;
+	Matrix4x4 model = Matrix4x4::Translate(Vec3{ 1, 2, 0.1f }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ 30 });
+	auto toWorld = [&](Vec3 p) { return Apply(model, p); };
+	auto dirToWorld = [&](Vec3 d) { return Rotate3(model, d); };
+
+	AutoFree<IDollReach> reach = CreateDollReach(*rig);
+	const ReachStatus& s = reach->Status();
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+
+	auto frame = [&]()
+		{
+			reach->Advance(dt, *pose, model);
+			pose->ClearIKCorrections();
+			rig->Solve(*pose, model, dt, DollSurroundings{});
+		};
+
+	// Errors
+	VALIDATE(Throws([&]() { reach->SetArms("upperarm_l lowerarm_l nohand", right); }));
+	VALIDATE(Throws([&]() { reach->SetArms(left, "upperarm_r hand_r"); }));
+	VALIDATE(Throws([&]() { reach->SetFingertip(EReachHand::Auto, Vec3{ 0, 0, 0 }); }));
+	VALIDATE(Throws([&]() { reach->SetFingertip(EReachHand::Left, Vec3{ 0, 0, 2 }); }));
+	VALIDATE(Throws([&]() { reach->SetPalm(EReachHand::Right, Vec3{ nan, 0, 0 }); }));
+	VALIDATE(Throws([&]() { DollReachSettings bad = reach->Settings(); bad.contactMetres = 0; reach->SetSettings(bad); }));
+	VALIDATE(Throws([&]() { DollReachSettings bad = reach->Settings(); bad.maxReachFraction = 1.5f; reach->SetSettings(bad); }));
+	VALIDATE(Throws([&]() { DollReachSettings bad = reach->Settings(); bad.blendRate = nan; reach->SetSettings(bad); }));
+	reach->SetArms(left, right);
+	VALIDATE(strcmp(reach->ArmChain(EReachHand::Left), left) == 0 && strcmp(reach->ArmChain(EReachHand::Right), right) == 0);
+
+	const Vec3 tipLocal{ 0, 0, -0.08f }, palmLocal{ 0, 0, -0.05f }, heldOffset{ 0, 0, -0.03f };
+	reach->SetFingertip(EReachHand::Left, tipLocal);
+	reach->SetFingertip(EReachHand::Right, tipLocal);
+	reach->SetPalm(EReachHand::Left, palmLocal);
+	rig->SetLimbEndOffset(left, heldOffset); // the host's own end offset, which the reach has to put back
+
+	ReachTarget button;
+	button.kind = EReachKind::Press;
+	button.worldPoint = toWorld(Vec3{ 0.25f, 0.35f, 1.45f });
+	button.worldNormal = dirToWorld(Vec3{ 0, -1, 0 });
+	button.worldAxis = dirToWorld(Vec3{ 0, 0, 1 });
+	VALIDATE(Throws([&]() { ReachTarget t = button; t.worldNormal = Vec3{ 0, 0, 0 }; (void)reach->Start(*pose, model, t, EReachHand::Auto); }));
+	VALIDATE(Throws([&]() { ReachTarget t = button; t.worldAxis = t.worldNormal; (void)reach->Start(*pose, model, t, EReachHand::Auto); }));
+	VALIDATE(Throws([&]() { ReachTarget t = button; t.worldPoint.z = nan; (void)reach->Start(*pose, model, t, EReachHand::Auto); }));
+	VALIDATE(Throws([&]() { (void)reach->Start(*pose, model, button, EReachHand::None); }));
+	VALIDATE(s.state == EReachState::Idle && s.hand == EReachHand::None && !reach->Act());
+
+	pose->ClearIKCorrections();
+	rig->Solve(*pose, model, dt, DollSurroundings{});
+	Vec3 animatedLeft = BonePosition(*pose, model, HAND_L);
+
+	// Choosing: the left of the chest goes to the left hand, to the right when the left is busy and the right can reach, to the busy left when only it can, and far off to none
+	Vec3 nearLeft = toWorld(Vec3{ 0.3f, 0.3f, 1.4f });
+	Vec3 farLeft = toWorld(Vec3{ 0.55f, 0.3f, 1.45f });
+	Vec3 beyond = toWorld(Vec3{ 0, 1.3f, 1.4f });
+	VALIDATE(reach->ChooseHand(*pose, model, nearLeft, EReachHand::Auto) == EReachHand::Left);
+	reach->SetHandBusy(EReachHand::Left, true);
+	VALIDATE(reach->IsHandBusy(EReachHand::Left) && !reach->IsHandBusy(EReachHand::Right));
+	VALIDATE(reach->ChooseHand(*pose, model, nearLeft, EReachHand::Auto) == EReachHand::Right);
+	VALIDATE(reach->ChooseHand(*pose, model, farLeft, EReachHand::Auto) == EReachHand::Left);
+	VALIDATE(reach->ChooseHand(*pose, model, farLeft, EReachHand::Right) == EReachHand::None);
+	VALIDATE(reach->ChooseHand(*pose, model, beyond, EReachHand::Auto) == EReachHand::None);
+	reach->SetHandBusy(EReachHand::Left, false);
+
+	// Out of reach at Start: nothing starts
+	ReachTarget far = button;
+	far.worldPoint = beyond;
+	VALIDATE(reach->Start(*pose, model, far, EReachHand::Auto) == EReachHand::None && s.isOutOfReach && s.state == EReachState::Idle && !rig->HasHandContact(left));
+
+	// A press: the fingertip goes onto the button and the reach comes into Contact, once, with no frame jumps
+	VALIDATE(reach->Start(*pose, model, button, EReachHand::Auto) == EReachHand::Left && s.state == EReachState::Reaching && !s.isOutOfReach);
+	VALIDATE(Length(rig->GetLimbEndOffset(left) - tipLocal) < 1.0e-6f);
+	int32 contactFrame = -1;
+	float worstStep = 0;
+	Vec3 last = animatedLeft;
+	for (int i = 0; i < 120 && contactFrame < 0; i++)
+	{
+		frame();
+		Vec3 h = BonePosition(*pose, model, HAND_L);
+		worstStep = WalkMax(worstStep, Length(h - last));
+		last = h;
+		if (s.state == EReachState::Contact) contactFrame = i;
+	}
+	Vec3 tip = Apply(model * pose->GetBoneWorld(HAND_L), tipLocal);
+	Vec3 pressGoal = button.worldPoint + button.worldNormal * reach->Settings().pressOffset;
+	float tipGap = Length(tip - pressGoal);
+	printf("Reach press: contact after %d frames, fingertip %.4f m from the button, step %.4f m/frame, weight %.3f\n", contactFrame, tipGap, worstStep, s.weight);
+	VALIDATE(contactFrame > 0 && tipGap <= reach->Settings().contactMetres + 1.0e-4f && s.contacts == 1 && s.hand == EReachHand::Left && s.kind == EReachKind::Press);
+	VALIDATE(worstStep < 0.09f); // the hand starts 0.6 m from the button at a blend rate of 8, so the first frame eases it 13% of the way
+	for (int i = 0; i < 10; i++) frame();
+	VALIDATE(s.state == EReachState::Contact && s.contacts == 1);
+
+	// Released: the hand eases back to the animation, the reach is Idle and the host's end offset is back
+	reach->Release();
+	VALIDATE(s.state == EReachState::Releasing);
+	int32 idleFrame = -1;
+	for (int i = 0; i < 240 && idleFrame < 0; i++)
+	{
+		frame();
+		if (s.state == EReachState::Idle) idleFrame = i;
+	}
+	for (int i = 0; i < 2; i++) frame();
+	float home = Length(BonePosition(*pose, model, HAND_L) - animatedLeft);
+	printf("Reach released: idle after %d frames, hand %.6f m from the animation\n", idleFrame, home);
+	VALIDATE(idleFrame > 0 && home < 1.0e-3f && !rig->HasHandContact(left) && Length(rig->GetLimbEndOffset(left) - heldOffset) < 1.0e-6f);
+
+	// A grip on a lever's handle, swung down its arc while Acting: the palm point follows it
+	ReachTarget handle;
+	handle.kind = EReachKind::Grip;
+	Vec3 pivot{ 0.25f, 0.45f, 1.2f };
+	auto handleAt = [&](float degrees)
+		{
+			float r = degrees * 3.14159265f / 180.0f;
+			ReachTarget t = handle;
+			Vec3 arm{ 0, -0.15f * cosf(r), 0.15f * sinf(r) };  // from the pivot, towards the doll, tipped up
+			t.worldPoint = toWorld(pivot + arm);
+			t.worldNormal = dirToWorld(Vec3{ 0, -cosf(r), sinf(r) });
+			t.worldAxis = dirToWorld(Vec3{ 1, 0, 0 });
+			return t;
+		};
+	VALIDATE(reach->Start(*pose, model, handleAt(30.0f), EReachHand::Left) == EReachHand::Left);
+	for (int i = 0; i < 120 && s.state == EReachState::Reaching; i++) frame();
+	VALIDATE(s.state == EReachState::Contact && s.contacts == 2 && s.kind == EReachKind::Grip);
+	VALIDATE(Length(rig->GetLimbEndOffset(left) - palmLocal) < 1.0e-6f);
+	VALIDATE(reach->Act() && s.state == EReachState::Acting && !reach->Act());
+	float worstFollow = 0;
+	for (int i = 0; i <= 60; i++)
+	{
+		ReachTarget t = handleAt(30.0f - i);
+		reach->MoveTarget(t);
+		frame();
+		Vec3 palm = Apply(model * pose->GetBoneWorld(HAND_L), palmLocal);
+		worstFollow = WalkMax(worstFollow, Length(palm - (t.worldPoint + t.worldNormal * reach->Settings().gripOffset)));
+	}
+	printf("Reach grip: the palm followed the handle down 60 degrees to within %.4f m\n", worstFollow);
+	VALIDATE(s.state == EReachState::Acting && worstFollow < 0.01f);
+	VALIDATE(Throws([&]() { ReachTarget t = handleAt(0); t.kind = EReachKind::Press; reach->MoveTarget(t); }));
+	reach->Release();
+	for (int i = 0; i < 240 && s.state != EReachState::Idle; i++) frame();
+	VALIDATE(s.state == EReachState::Idle && Length(rig->GetLimbEndOffset(left) - heldOffset) < 1.0e-6f);
+
+	// Out of reach in the solve: with a generous extraReachMetres Start takes it, the hand stops short, and the reach gives up with no Contact
+	DollReachSettings generous = reach->Settings();
+	generous.extraReachMetres = 0.6f;
+	reach->SetSettings(generous);
+	ReachTarget wide = button;
+	wide.worldPoint = toWorld(Vec3{ 0.25f, 0.85f, 1.45f });
+	VALIDATE(reach->Start(*pose, model, wide, EReachHand::Left) == EReachHand::Left);
+	int32 gaveUp = -1;
+	for (int i = 0; i < 240 && gaveUp < 0; i++)
+	{
+		frame();
+		if (s.state == EReachState::Releasing) gaveUp = i;
+	}
+	printf("Reach out of reach: gave up after %d frames, gap %.3f m\n", gaveUp, s.gap);
+	VALIDATE(gaveUp > 0 && s.isOutOfReach && s.contacts == 2);
+	for (int i = 0; i < 240 && s.state != EReachState::Idle; i++) frame();
+	VALIDATE(s.state == EReachState::Idle && Length(rig->GetLimbEndOffset(left) - heldOffset) < 1.0e-6f);
+	reach->SetSettings(DollReachSettings{});
+
+	// Changing hands: a reach with the right hand while the left reaches eases the left off and puts its offset back
+	VALIDATE(reach->Start(*pose, model, button, EReachHand::Left) == EReachHand::Left);
+	for (int i = 0; i < 10; i++) frame();
+	ReachTarget rightButton = button;
+	rightButton.worldPoint = toWorld(Vec3{ -0.25f, 0.35f, 1.45f });
+	VALIDATE(reach->Start(*pose, model, rightButton, EReachHand::Auto) == EReachHand::Right && s.hand == EReachHand::Right);
+	VALIDATE(Throws([&]() { reach->SetArms(left, right); })); // under way
+	for (int i = 0; i < 120 && s.state == EReachState::Reaching; i++) frame();
+	for (int i = 0; i < 120 && rig->HasHandContact(left); i++) frame();
+	frame();
+	Vec3 rightTip = Apply(model * pose->GetBoneWorld(HAND_R), tipLocal);
+	VALIDATE(s.state == EReachState::Contact && s.contacts == 3 && Length(rightTip - (rightButton.worldPoint + rightButton.worldNormal * reach->Settings().pressOffset)) <= 0.0101f);
+	VALIDATE(!rig->HasHandContact(left) && Length(rig->GetLimbEndOffset(left) - heldOffset) < 1.0e-6f);
+	reach->Release();
+	for (int i = 0; i < 240 && s.state != EReachState::Idle; i++) frame();
+	VALIDATE(s.state == EReachState::Idle && !rig->HasHandContact(right) && Length(rig->GetLimbEndOffset(right)) == 0);
+
+	printf("IK reach: passed\n");
+}
+
 // Crouching and sitting with feet planted on the floor: the pelvis eases down to the posture's drop with no jumps, the feet stay where they are with nothing out of reach, the knees go forward and the spine pitches,
 // standing again restores the pose exactly, and standing by default changes nothing
 void TestPosture()
@@ -8781,6 +8978,7 @@ void TestWalk()
 	TestBreathing();
 	TestEyes();
 	TestHandContacts();
+	TestDollReach();
 	TestPosture();
 	TestWalkCrouch();
 	TestPairedRigs();
