@@ -539,7 +539,7 @@
 
 (namespace T3D.Config.Walk)
 
-// ---- Procedural walking: T3D.Walk in objects/t3d.walk.sxy, a gait driven by rules, not a walk animation. In ShowMarySueIK, P sets her walking to and fro across the floor and over the step, and P again stops her, see World.ToggleIKWalk.
+// ---- Procedural walking: IDollWalker in rococo.dolls.walk.h, run by the doll house, set up by T3D.Walk in objects/t3d.walk.sxy: a gait driven by rules, not a walk animation. In ShowMarySueIK, P sets her walking to and fro across the floor and over the step, and P again stops her, see World.ToggleIKWalk.
 // The bones are those of T3D.Config.Dolls. Distances are metres, times seconds. The headless test doll.walk.sxy checks the gait with these values
 
 // Starts and stops the walk, see World.ToggleIKWalk. P is not used by the other t3d keys
@@ -580,6 +580,13 @@
 (alias TurnRate T3D.Config.Walk.TurnRate)
 (alias Acceleration T3D.Config.Walk.Acceleration)
 
+// She slows as the way she is asked to go turns away from her heading, and stands to turn when it is TurnSlowdown or more off, so she does not leave a planted foot behind on the outside of a sharp turn (as at the ends of her walk to and fro).
+// A planted foot steps once her heading has turned MaxFootTwist from the foot's own heading
+(function TurnSlowdown -> (Sys.Maths.Degrees degrees): (degrees = 60))
+(function MaxFootTwist -> (Sys.Maths.Degrees degrees): (degrees = 35))
+(alias TurnSlowdown T3D.Config.Walk.TurnSlowdown)
+(alias MaxFootTwist T3D.Config.Walk.MaxFootTwist)
+
 // The pelvis: lowered by CrouchMetres from her bind height so the knees keep a bend, raised by BobMetres at mid swing, and shifted ShiftMetres towards the stance foot at mid swing.
 // It also drops so each leg reaches its foot with at most LegStretch of its length, which lowers it at double support, and rises again at RiseRate a second
 (function CrouchMetres -> (Float32 metres): (metres = 0.03))
@@ -593,7 +600,7 @@
 (alias LegStretch T3D.Config.Walk.LegStretch)
 (alias RiseRate T3D.Config.Walk.RiseRate)
 
-// The most the pelvis drops below CrouchMetres to let a leg reach a foot left far behind, as when she turns sharply. Such a foot steps next, out of turn if it must (IWalkGait.ForcedSteps)
+// The most the pelvis drops below CrouchMetres under the lower stance floor to let a leg reach a foot left far behind, as behind a step up. Such a foot steps next, out of turn if it must (WalkStatus.forcedSteps)
 (function MaxPelvisDropMetres -> (Float32 metres): (metres = 0.2))
 (alias MaxPelvisDropMetres T3D.Config.Walk.MaxPelvisDropMetres)
 
@@ -608,11 +615,40 @@
 (function LeashEndReach -> (Float32 fraction): (fraction = 0.55))
 (alias LeashEndReach T3D.Config.Walk.LeashEndReach)
 
-// The knees bend towards a point this far ahead of the middle of each leg. True keeps the feet as they are at the bind pose, flat, as the legs move (IDollHouse.SetLimbEndOrientation)
+// The planted leg also holds the body back once it would pull the pelvis LeashStartDropMetres below its height over that foot's floor, with the heel raised, and stops it at LeashEndDropMetres. This catches a foot left to the side in a turn, which the reach leash misses
+(function LeashStartDropMetres -> (Float32 metres): (metres = 0.025))
+(function LeashEndDropMetres -> (Float32 metres): (metres = 0.055))
+(alias LeashStartDropMetres T3D.Config.Walk.LeashStartDropMetres)
+(alias LeashEndDropMetres T3D.Config.Walk.LeashEndDropMetres)
+
+// A floor more than MaxStepUpMetres above the stance floor, or MaxStepDownMetres below it, is not stepped onto
+(function MaxStepUpMetres -> (Float32 metres): (metres = 0.5))
+(function MaxStepDownMetres -> (Float32 metres): (metres = 0.8))
+(alias MaxStepUpMetres T3D.Config.Walk.MaxStepUpMetres)
+(alias MaxStepDownMetres T3D.Config.Walk.MaxStepDownMetres)
+
+// The knees bend towards a point this far ahead of the middle of each leg
 (function KneePoleMetres -> (Float32 metres): (metres = 0.6))
-(function FlatFeet -> (Bool isFlat): (isFlat = true))
 (alias KneePoleMetres T3D.Config.Walk.KneePoleMetres)
-(alias FlatFeet T3D.Config.Walk.FlatFeet)
+
+// The feet. OrientFeet true: the walk turns each foot (IDollHouse.SetLimbEndOrientation) to its own heading, its floor and its roll; false leaves them as the leg IK leaves them.
+// AlignFeetToFloor true: a planted foot lies on a sloping floor, pitching at most MaxAnklePitch and rolling at most MaxAnkleRoll to its side; false keeps the feet level.
+// A swinging foot points its toes ToeOffPitch down as it pushes off, turning about the ball, and HeelStrikePitch up as it lands, turning about the heel, then eases flat onto the floor at FootSettleRate a second.
+// A planted foot behind her that its leg cannot reach raises its heel, up to ToeOffPitch, before her pelvis drops for it
+(function OrientFeet -> (Bool isOriented): (isOriented = true))
+(function AlignFeetToFloor -> (Bool isAligned): (isAligned = true))
+(function MaxAnklePitch -> (Sys.Maths.Degrees degrees): (degrees = 25))
+(function MaxAnkleRoll -> (Sys.Maths.Degrees degrees): (degrees = 15))
+(function ToeOffPitch -> (Sys.Maths.Degrees degrees): (degrees = 20))
+(function HeelStrikePitch -> (Sys.Maths.Degrees degrees): (degrees = 15))
+(function FootSettleRate -> (Float32 rate): (rate = 12))
+(alias OrientFeet T3D.Config.Walk.OrientFeet)
+(alias AlignFeetToFloor T3D.Config.Walk.AlignFeetToFloor)
+(alias MaxAnklePitch T3D.Config.Walk.MaxAnklePitch)
+(alias MaxAnkleRoll T3D.Config.Walk.MaxAnkleRoll)
+(alias ToeOffPitch T3D.Config.Walk.ToeOffPitch)
+(alias HeelStrikePitch T3D.Config.Walk.HeelStrikePitch)
+(alias FootSettleRate T3D.Config.Walk.FootSettleRate)
 
 // The arms that hold nothing hang ArmHangFraction of their length below the shoulder and ArmOutwards out to the side, and swing ArmSwingMetres forwards and back against the foot on their side. False leaves the arms as posed
 (function ArmSwing -> (Bool isSwinging): (isSwinging = true))

@@ -44,6 +44,7 @@ namespace Rococo
 	namespace Dolls
 	{
 		DECLARE_ROCOCO_INTERFACE IDollLoader;
+		DECLARE_ROCOCO_INTERFACE IDollHouseSupervisor;
 	}
 
 	namespace IO
@@ -714,6 +715,9 @@ namespace Rococo
 		Rococo::Dolls::IDollLoader& dollLoader;
 
 		Rococo::Dolls::IDollHouse& dollHouse;
+
+		// The C++ side of the doll house, for the host: SetFloorQuery gives foot IK and procedural walking the host's floors, such as HV's sector floors, in place of the test floor of IDollHouse.SetIKFloorPlane
+		Rococo::Dolls::IDollHouseSupervisor& dollHouseSupervisor;
 	};
 
 	struct PlatformData

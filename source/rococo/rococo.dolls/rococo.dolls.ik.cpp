@@ -339,9 +339,21 @@ namespace Rococo::Dolls::IK
 			float x0, y0, x1, y1, height;
 		};
 
+		struct Ramp
+		{
+			Vec2 start;
+			Vec2 axis;       // unit, start to end
+			float length;
+			float halfWidth;
+			float startHeight;
+			float endHeight;
+			Vec3 normal;
+		};
+
 		struct StepFloor final : IStepFloorSupervisor
 		{
 			std::vector<StepBox> boxes;
+			std::vector<Ramp> ramps;
 			bool hasPlane = false;
 			float planeHeight = 0;
 			Vec3 planeNormal{ 0, 0, 1 };
@@ -354,6 +366,7 @@ namespace Rococo::Dolls::IK
 			void Clear() override
 			{
 				boxes.clear();
+				ramps.clear();
 				hasPlane = false;
 			}
 
@@ -380,9 +393,32 @@ namespace Rococo::Dolls::IK
 				boxes.push_back(StepBox{ x0 < x1 ? x0 : x1, y0 < y1 ? y0 : y1, x0 < x1 ? x1 : x0, y0 < y1 ? y1 : y0, height });
 			}
 
+			void AddRamp(cr_vec2 start, cr_vec2 end, float width, float startHeight, float endHeight) override
+			{
+				Vec2 d{ end.x - start.x, end.y - start.y };
+				float length = sqrtf(d.x * d.x + d.y * d.y);
+				bool isFinite = isfinite(start.x) && isfinite(start.y) && isfinite(end.x) && isfinite(end.y) && isfinite(width) && isfinite(startHeight) && isfinite(endHeight);
+				if (!isFinite || !(length >= 0.01f) || !(width > 0) || fabsf(endHeight - startHeight) > 5.67f * length) // tan 80 degrees
+				{
+					Throw(0, "IStepFloor.AddRamp: the ramp (%g, %g) at %g to (%g, %g) at %g, %g wide, has to be finite, at least a centimetre long, with a width, and less steep than 80 degrees", start.x, start.y, startHeight, end.x, end.y, endHeight, width);
+				}
+
+				Ramp r;
+				r.start = start;
+				r.axis = Vec2{ d.x / length, d.y / length };
+				r.length = length;
+				r.halfWidth = 0.5f * width;
+				r.startHeight = startHeight;
+				r.endHeight = endHeight;
+				float slope = (endHeight - startHeight) / length;
+				Vec3 n{ -slope * r.axis.x, -slope * r.axis.y, 1.0f };
+				r.normal = n * (1.0f / Length(n));
+				ramps.push_back(r);
+			}
+
 			bool IsEmpty() const override
 			{
-				return boxes.empty() && !hasPlane;
+				return boxes.empty() && ramps.empty() && !hasPlane;
 			}
 
 			bool TryGetFloor(cr_vec3 footWorldPos, Metres searchUp, Metres searchDown, OUT FloorHit& outHit) const override
@@ -410,6 +446,25 @@ namespace Rococo::Dolls::IK
 					{
 						outHit.height = b.height;
 						outHit.normal = Vec3{ 0, 0, 1 };
+						found = true;
+					}
+				}
+
+				for (auto& r : ramps)
+				{
+					float px = x - r.start.x, py = y - r.start.y;
+					float along = px * r.axis.x + py * r.axis.y;
+					float across = -px * r.axis.y + py * r.axis.x;
+					if (along < 0 || along > r.length || fabsf(across) > r.halfWidth)
+					{
+						continue;
+					}
+
+					float z = r.startHeight + (r.endHeight - r.startHeight) * (along / r.length);
+					if (z <= zTop && z >= zBottom && (!found || z > outHit.height))
+					{
+						outHit.height = z;
+						outHit.normal = r.normal;
 						found = true;
 					}
 				}

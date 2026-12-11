@@ -1,14 +1,7 @@
-// Procedural walking: a gait that is a small physics and state machine, not an animation. See T3D.Config.Walk in t3d_config.sxy, World.ToggleIKWalk in t3d_world.sxy and the headless test doll.walk.sxy.
-// The gait knows no bones and no doll: it is told each leg (hip and ankle) in the body frame of the bind pose (x forward, y left, z up, from the root) and the floor (IWalkFloor), and it says where the feet, the root and the hips are.
-// The doll is then posed by two bone limb IK on the legs (WalkDriveLegs), with the bone names of T3D.Config.Dolls, so any doll with two legs can walk.
-// The rules:
-//   - A planted foot is pinned in world space while the body moves over it, so it cannot slide.
-//   - Only one foot swings at a time. When the body moves, or wants to, the foot that is behind the other and has fallen TriggerMetres behind its place under the hip becomes the swinging foot (Mark's rule).
-//     After the first step the feet alternate: the foot that just landed is ahead, so the other is the next to swing.
-//   - The swinging foot lands half a stride ahead of where the body will be when it lands, beside the hip, on the floor (IWalkFloor.HeightAt), along an arc that lifts LiftMetres at mid swing.
-//   - When the body stops, a foot that is more than SettleMetres from its place under the hip steps there, so she ends standing with her feet together.
-//   - The root drops so each leg reaches its foot (LegStretch of its length), which bobs the pelvis down at double support and up at mid stance, plus BobMetres at mid swing, and shifts ShiftMetres towards the stance foot.
-// Sexy: a method of a class with an output cannot be called on this (see the hv-wall-script-authoring skill), so the class calls only void methods on itself and free functions
+// Procedural walking: a gait that is a small state machine and solver, not an animation. The gait is C++ now, IDollWalker in rococo.dolls.walk.h, run each frame by the doll house (IDollHouse.StartWalk and the Walk methods).
+// It was prototyped here in Sexy, and the rules are as they were: planted feet pinned in the world, one foot swinging at a time, the trailing foot stepping, the stride aimed ahead of the body, settling steps when she stops, the pelvis following the feet, the leash, and free arms swinging.
+// The C++ adds feet that lie on sloping floors, toe off and heel strike. See T3D.Config.Walk in t3d_config.sxy, World.ToggleIKWalk in t3d_world.sxy and the headless test doll.walk.sxy.
+// The walk knows no bones: this file gives it the legs and arms of T3D.Config.Dolls and the settings of T3D.Config.Walk, so any doll with two legs can walk
 
 (using Sys)
 (using Sys.Maths)
@@ -17,123 +10,9 @@
 
 (namespace T3D.Walk)
 
-// Which foot. None while no foot swings
-(strong WalkFoot (Int32))
-(alias WalkFoot T3D.Walk.WalkFoot)
-(enum T3D.Walk.WalkFoot (None 0) (Left 1) (Right 2))
-
-// What the gait is doing. Off: not walking. Standing: both feet planted and in place. Walking: the body wants to move. Settling: the body has stopped and a foot is stepping into place
-(strong WalkState (Int32))
-(alias WalkState T3D.Walk.WalkState)
-(enum T3D.Walk.WalkState (Off 0) (Standing 1) (Walking 2) (Settling 3))
-
-(using T3D.Walk)
-
-	(alias WalkOther T3D.Walk.WalkOther)
-	(alias WalkWrapRadians T3D.Walk.WalkWrapRadians)
-	(alias WalkBodyPoint T3D.Walk.WalkBodyPoint)
-	(alias WalkBodyDirection T3D.Walk.WalkBodyDirection)
 	(alias WalkFlatDistance T3D.Walk.WalkFlatDistance)
-	(alias WalkSwingArc T3D.Walk.WalkSwingArc)
-	(alias WalkReachRootZ T3D.Walk.WalkReachRootZ)
-	(alias WalkTravel T3D.Walk.WalkTravel)
-	(alias WalkModelMatrix T3D.Walk.WalkModelMatrix)
-	(alias WalkMeasureDoll T3D.Walk.WalkMeasureDoll)
-	(alias WalkDriveLegs T3D.Walk.WalkDriveLegs)
-	(alias WalkDriveArm T3D.Walk.WalkDriveArm)
-	(alias WalkArmLength T3D.Walk.WalkArmLength)
-	(alias WalkBoneInBody T3D.Walk.WalkBoneInBody)
-	(alias WalkFootFrameInBody T3D.Walk.WalkFootFrameInBody)
-	(alias WalkDriveLeg T3D.Walk.WalkDriveLeg)
-
-// ---- The floor the feet land on ----
-// A plane at a base height and flat topped boxes, as the test floor of foot IK (IDollHouse.SetIKFloorPlane and AddIKFloorStep), which scripts cannot query. The top of the highest box under a point wins
-(class WalkStepFloor (defines T3D.Walk.IWalkFloor)
-	(Float32 baseHeight)
-	(array Float32 boxes)  // x0 y0 x1 y1 top, five per box
-)
-
-(method WalkStepFloor.Construct (Float32 baseHeight) :
-	(this.baseHeight = baseHeight)
-	(array Float32 boxes 20)
-	(this.boxes = boxes)
-)
-
-(method WalkStepFloor.SetBaseHeight (Float32 baseHeight) -> :
-	(this.baseHeight = baseHeight)
-)
-
-(method WalkStepFloor.ClearSteps -> :
-	(this.boxes.Clear)
-)
-
-(method WalkStepFloor.AddStep (Float32 x0)(Float32 y0)(Float32 x1)(Float32 y1)(Float32 top) -> :
-	(this.boxes.Push x0)
-	(this.boxes.Push y0)
-	(this.boxes.Push x1)
-	(this.boxes.Push y1)
-	(this.boxes.Push top)
-)
-
-(method WalkStepFloor.HeightAt (Float32 x)(Float32 y) -> (Float32 z) :
-	(z = this.baseHeight)
-	(Int32 n = this.boxes.Length)
-	(for (Int32 i = 0)(i < n)(i += 5)
-		(Float32 x0 = (this.boxes i))
-		(Int32 i1 = (i + 1))
-		(Float32 y0 = (this.boxes i1))
-		(Int32 i2 = (i + 2))
-		(Float32 x1 = (this.boxes i2))
-		(Int32 i3 = (i + 3))
-		(Float32 y1 = (this.boxes i3))
-		(Int32 i4 = (i + 4))
-		(Float32 top = (this.boxes i4))
-		(if (((x >= x0) and (x <= x1)) and ((y >= y0) and (y <= y1)))
-			(if (top > z) (z = top))
-		)
-	)
-)
-
-(factory T3D.Walk.NewWalkStepFloor T3D.Walk.IWalkFloor (Float32 baseHeight) : (construct WalkStepFloor baseHeight))
-
-// ---- Small helpers ----
-
-(function WalkOther (WalkFoot foot) -> (WalkFoot other):
-	(if (foot == .Left) (other = .Right) else (other = .Left))
-)
-
-// An angle brought into -pi to pi, radians
-(function WalkWrapRadians (Float32 a) -> (Float32 wrapped):
-	(wrapped = a)
-	(while (wrapped > 3.14159265) (wrapped -= 6.2831853))
-	(while (wrapped < -3.14159265) (wrapped += 6.2831853))
-)
-
-// A point of the body frame (x forward, y left, z up) put into the world for a root and a heading of yaw radians, anticlockwise from +x
-(function WalkBodyPoint (Vec3 root)(Float32 yaw)(Vec3 local)(out Vec3 world) -> :
-	(Vec3 turned)
-	(WalkBodyDirection yaw local turned)
-	(Sys.Geometry.F32.AddVec3fVec3f root turned world)
-)
-
-// A direction of the body frame put into the world for a heading of yaw radians
-(function WalkBodyDirection (Float32 yaw)(Vec3 local)(out Vec3 world) -> :
-	(Float32 c = (Sys.Maths.F32.Cos yaw))
-	(Float32 s = (Sys.Maths.F32.Sin yaw))
-	(Float32 ns = (0 - s))
-	(Vec3 forward = c s 0)
-	(Vec3 left = ns c 0)
-	(Vec3 up = 0 0 1)
-	(Vec3 a)
-	(Sys.Geometry.F32.MultiplyVec3fFloat32 forward local.x a)
-	(Vec3 b)
-	(Sys.Geometry.F32.MultiplyVec3fFloat32 left local.y b)
-	(Vec3 c3)
-	(Sys.Geometry.F32.MultiplyVec3fFloat32 up local.z c3)
-	(Vec3 ab)
-	(Sys.Geometry.F32.AddVec3fVec3f a b ab)
-	(Sys.Geometry.F32.AddVec3fVec3f ab c3 world)
-)
+	(alias WalkSetUpDoll T3D.Walk.WalkSetUpDoll)
+	(alias WalkApplyConfig T3D.Walk.WalkApplyConfig)
 
 // The distance between two points seen from above
 (function WalkFlatDistance (Vec3 a)(Vec3 b) -> (Float32 d):
@@ -142,766 +21,102 @@
 	(d = (Sys.Geometry.F32.DistanceVec2 a2 b2))
 )
 
-// Where the swinging foot is at t, 0 to 1, of its swing from one planted spot to the next: smoothly along the ground, rising early when it steps up and dropping late when it steps down, so it clears the edge, plus lift times sin(pi t)
-(function WalkSwingArc (Vec3 from)(Vec3 to)(Float32 t)(Float32 lift)(out Vec3 p) -> :
-	(Float32 s = (Sys.Maths.F32.SmoothStep 0 1 t))
-	(Sys.Geometry.F32.LerpVec3 from to s p)
-	(Float32 rise = (to.z - from.z))
-	(Float32 base = from.z)
-	(if (rise > 0)
-		(Float32 early = (3 * t))
-		(Float32 up = (Sys.Maths.F32.SmoothStep 0 1 early))
-		(base = (from.z + (rise * up)))
-	else
-		(Float32 late = ((3 * t) - 2))
-		(Float32 down = (Sys.Maths.F32.SmoothStep 0 1 late))
-		(base = (from.z + (rise * down)))
-	)
-	(Float32 angle = (3.14159265 * t))
-	(Float32 arc = (lift * (Sys.Maths.F32.Sin angle)))
-	(p.z = (base + arc))
-)
-
-// How far the body travels in seconds from speed v, easing towards the speed goal at accel metres a second a second
-(function WalkTravel (Float32 v)(Float32 goal)(Float32 accel)(Float32 seconds) -> (Float32 distance):
-	(Float32 gap = (goal - v))
-	(Float32 a = accel)
-	(if (gap < 0)
-		(gap = (0 - gap))
-		(a = (0 - accel))
-	)
-	(Float32 reach = (gap / accel))
-	(if (reach >= seconds)
-		(distance = ((v * seconds) + ((0.5 * a) * (seconds * seconds))))
-	else
-		(Float32 rest = (seconds - reach))
-		(distance = (((v * reach) + ((0.5 * a) * (reach * reach))) + (goal * rest)))
-	)
-	(if (distance < 0) (distance = 0))
-)
-
-// The highest root height at which a leg whose hip is at hip (world, for a root height of 0) reaches its foot with a leg of reach metres. Below the foot's height less the hip's if it cannot reach at all
-(function WalkReachRootZ (Vec3 hip)(Vec3 foot)(Float32 reach) -> (Float32 rootZ):
-	(Float32 h = (WalkFlatDistance hip foot))
-	(if (h >= reach)
-		(rootZ = (foot.z - hip.z))
-	else
-		(Float32 rr = ((reach * reach) - (h * h)))
-		(Float32 v = (Sys.Maths.F32.SquareRoot rr))
-		(rootZ = ((foot.z + v) - hip.z))
-	)
-)
-
-// ---- The gait ----
-(class WalkGait (defines T3D.Walk.IWalkGait)
-	(T3D.Walk.IWalkFloor floor)
-	(Vec3 hipL)            // the hips and ankles at the bind pose, body frame: x forward, y left, z up, from the root. The ankle's z is its height above the floor
-	(Vec3 hipR)
-	(Vec3 ankleL)
-	(Vec3 ankleR)
-	(Float32 reachL)       // hip to ankle at the bind pose times LegStretch, metres
-	(Float32 reachR)
-	(Vec3 fingersL)        // the directions of the foot ends (IDollHouse.GetLimbEndFrame) at the bind pose, body frame, for SetLimbEndOrientation
-	(Vec3 palmL)
-	(Vec3 fingersR)
-	(Vec3 palmR)
-	(WalkState state)
-	(Vec3 root)            // x and y travel with the body, z is the root height solved each frame
-	(Vec3 shown)           // the root with the weight shift: the model origin of the doll
-	(Float32 yaw)          // the heading, radians anticlockwise from +x: forward is (cos yaw, sin yaw)
-	(Float32 speed)        // metres a second along the heading
-	(Float32 wantX)        // the direction and speed asked for by SetIntent
-	(Float32 wantY)
-	(Float32 wantSpeed)
-	(Float32 goalSpeed)    // the speed the body is easing towards this frame
-	(Vec3 footL)           // the ankles, world. A planted ankle does not move
-	(Vec3 footR)
-	(WalkFoot swing)       // the foot in the air, or None
-	(WalkFoot lastSwing)   // the foot that swung last, or None before the first step
-	(Vec3 swingFrom)
-	(Vec3 swingTo)
-	(Bool swingMoving)     // true for a step while she moves, false for a step into place when she has stopped
-	(Int32 forcedSteps)    // steps taken out of turn because a planted foot was out of reach
-	(Float32 swingT)       // 0 to 1 through the swing
-	(Float32 supportClock) // seconds since the last landing
-	(Int32 steps)
-	(Bool snapRoot)        // true until the first frame, so the root does not ease up from where it was
-	(Float32 alongL)       // how far each foot is ahead of its place under the hip, along the heading, metres
-	(Float32 alongR)
-	(Float32 offL)         // how far each foot is from its place under the hip, seen from above, metres
-	(Float32 offR)
-	(Float32 walkSpeed)    // T3D.Config.Walk, read once
-	(Float32 stepSeconds)
-	(Float32 doubleSupport)
-	(Float32 maxStep)
-	(Float32 trigger)
-	(Float32 turnTrigger)
-	(Float32 lift)
-	(Float32 settle)
-	(Float32 turnRate)     // radians a second
-	(Float32 accel)
-	(Float32 bobAmp)
-	(Float32 shiftAmp)
-	(Float32 crouch)
-	(Float32 stretch)
-	(Float32 riseRate)
-	(Float32 maxDrop)
-	(Float32 forcedReach)    // ForcedStepReach
-	(Float32 leashStart)     // LeashStartReach
-	(Float32 leashEnd)       // LeashEndReach
-)
-
-(method WalkGait.Construct (T3D.Walk.IWalkFloor floor) :
-	(this.floor = floor)
-	(this.state = .Off)
-	(this.swing = .None)
-	(this.lastSwing = .None)
-	(this.walkSpeed = T3D.Config.Walk.Speed)
-	(this.stepSeconds = T3D.Config.Walk.StepSeconds)
-	(this.doubleSupport = T3D.Config.Walk.DoubleSupportSeconds)
-	(this.maxStep = T3D.Config.Walk.MaxStepMetres)
-	(this.trigger = T3D.Config.Walk.TriggerMetres)
-	(this.turnTrigger = T3D.Config.Walk.TurnTriggerMetres)
-	(this.lift = T3D.Config.Walk.LiftMetres)
-	(this.settle = T3D.Config.Walk.SettleMetres)
-	(Degrees turnDegrees = T3D.Config.Walk.TurnRate)
-	(Radians turnRadians = (Sys.Maths.ToRadians turnDegrees))
-	(this.turnRate = turnRadians.Value)
-	(this.accel = T3D.Config.Walk.Acceleration)
-	(this.bobAmp = T3D.Config.Walk.BobMetres)
-	(this.shiftAmp = T3D.Config.Walk.ShiftMetres)
-	(this.crouch = T3D.Config.Walk.CrouchMetres)
-	(this.stretch = T3D.Config.Walk.LegStretch)
-	(this.riseRate = T3D.Config.Walk.RiseRate)
-	(this.maxDrop = T3D.Config.Walk.MaxPelvisDropMetres)
-	(this.forcedReach = T3D.Config.Walk.ForcedStepReach)
-	(this.leashStart = T3D.Config.Walk.LeashStartReach)
-	(this.leashEnd = T3D.Config.Walk.LeashEndReach)
-	(this.wantX = 1)
-)
-
-// A leg at the bind pose, body frame: the hip (the root of the leg chain) and the ankle (its end)
-(method WalkGait.SetLeg (WalkFoot foot)(Vec3 hip)(Vec3 ankle) -> :
-	(Float32 length = (Sys.Geometry.F32.Distance hip ankle))
-	(Float32 reach = (length * this.stretch))
-	(if (foot == .Left)
-		(this.hipL = hip)
-		(this.ankleL = ankle)
-		(this.reachL = reach)
-	else
-		(this.hipR = hip)
-		(this.ankleR = ankle)
-		(this.reachR = reach)
-	)
-)
-
-// The finger and palm directions of the end of a leg at the bind pose, body frame, which keep the foot as it is at the bind pose (flat) as the body turns
-(method WalkGait.SetFootFrame (WalkFoot foot)(Vec3 fingers)(Vec3 palm) -> :
-	(if (foot == .Left)
-		(this.fingersL = fingers)
-		(this.palmL = palm)
-	else
-		(this.fingersR = fingers)
-		(this.palmR = palm)
-	)
-)
-
-// Starts the gait standing, with the root at root, heading yawDegrees anticlockwise from +x, and the ankles planted on the floor under where they are now, world
-(method WalkGait.Start (Vec3 root)(Float32 yawDegrees)(Vec3 leftAnkle)(Vec3 rightAnkle) -> :
-	(this.root = root)
-	(this.shown = root)
-	(this.yaw = (yawDegrees * 0.0174532925))
-	(this.speed = 0)
-	(this.wantSpeed = 0)
-	(this.wantX = (Sys.Maths.F32.Cos this.yaw))
-	(this.wantY = (Sys.Maths.F32.Sin this.yaw))
-	(Float32 floorL = (this.floor.HeightAt leftAnkle.x leftAnkle.y))
-	(Float32 floorR = (this.floor.HeightAt rightAnkle.x rightAnkle.y))
-	(Float32 zl = (floorL + this.ankleL.z))
-	(Float32 zr = (floorR + this.ankleR.z))
-	(Vec3 l = leftAnkle.x leftAnkle.y zl)
-	(Vec3 r = rightAnkle.x rightAnkle.y zr)
-	(this.footL = l)
-	(this.footR = r)
-	(this.swing = .None)
-	(this.lastSwing = .None)
-	(this.swingT = 0)
-	(this.supportClock = this.doubleSupport)
-	(this.steps = 0)
-	(this.forcedSteps = 0)
-	(this.snapRoot = true)
-	(this.state = .Standing)
-	(this.MeasureFeet)
-	(this.UpdateBody 0)
-)
-
-// Walk along the direction (x, y) at speed metres a second, capped by Speed and by the longest step. A speed of 0 stops her, and then she settles her feet
-(method WalkGait.SetIntent (Float32 x)(Float32 y)(Float32 speed) -> :
-	(Vec2 d = x y)
-	(Float32 len = (Sys.Geometry.F32.LengthVec2 d))
-	(if (len > 0.0001)
-		(this.wantX = x)
-		(this.wantY = y)
-	)
-	(Float32 capped = (Sys.Maths.F32.MinOf speed this.walkSpeed))
-	(if (capped < 0) (capped = 0))
-	(this.wantSpeed = capped)
-)
-
-// Ends the gait at once, wherever the feet are
-(method WalkGait.Stop -> :
-	(this.state = .Off)
-	(this.swing = .None)
-)
-
-(method WalkGait.Advance (Float32 dt) -> :
-	(if (this.state == .Off)
-		(return)
-	)
-	(this.Steer dt)
-	(this.AdvanceSwing dt)
-	(this.MeasureFeet)
-	(if (this.swing == .None)
-		(this.TryStep dt)
-	)
-	(this.UpdateBody dt)
-	(this.UpdateState)
-)
-
-// Turns the heading towards the direction asked for at TurnRate, eases the speed towards the speed asked for, slower while the heading is far off, and moves the root
-(method WalkGait.Steer (Float32 dt) -> :
-	(Float32 goal = this.wantSpeed)
-	(Float32 wantYaw = (Sys.Maths.F32.ArcTanYX this.wantY this.wantX))
-	(Float32 gap = (wantYaw - this.yaw))
-	(Float32 delta = (WalkWrapRadians gap))
-	(Float32 maxTurn = (this.turnRate * dt))
-	(Float32 minTurn = (0 - maxTurn))
-	(Float32 turn = (Sys.Maths.F32.Clamp delta minTurn maxTurn))
-	(Float32 turned = (this.yaw + turn))
-	(this.yaw = (WalkWrapRadians turned))
-	(Float32 alignment = (Sys.Maths.F32.Cos delta))
-	(if (alignment < 0) (alignment = 0))
-	(goal = (goal * alignment))
-	
-	// The stride is speed times the step period, at most MaxStepMetres, so the speed is at most that over the period
-	(Float32 period = (this.stepSeconds + this.doubleSupport))
-	(Float32 cap = (this.maxStep / period))
-	(goal = (Sys.Maths.F32.MinOf goal cap))
-	
-	// The planted leg holds the body back: once a planted foot is LeashStartReach of its leg's reach (LegStretch) from under its hip the body slows, and it stops at LeashEndReach, until the other foot steps.
-	// Without this the body outruns a foot left behind in a sharp turn and the pelvis has to drop to keep it
-	(Float32 leash = 1)
-	(if (this.swing != .Left)
-		(Vec3 hipL)
-		(this.GetHip .Left hipL)
-		(Float32 spanL = (WalkFlatDistance hipL this.footL))
-		(Float32 endL = (this.leashEnd * this.reachL))
-		(Float32 startL = (this.leashStart * this.reachL))
-		(Float32 lengthL = (Sys.Maths.F32.MaxOf (endL - startL) 0.001))
-		(Float32 slackL = (endL - spanL))
-		(leash = (Sys.Maths.F32.Clamp (slackL / lengthL) 0 1))
-	)
-	(if (this.swing != .Right)
-		(Vec3 hipR)
-		(this.GetHip .Right hipR)
-		(Float32 spanR = (WalkFlatDistance hipR this.footR))
-		(Float32 endR = (this.leashEnd * this.reachR))
-		(Float32 startR = (this.leashStart * this.reachR))
-		(Float32 lengthR = (Sys.Maths.F32.MaxOf (endR - startR) 0.001))
-		(Float32 slackR = (endR - spanR))
-		(Float32 leashR = (Sys.Maths.F32.Clamp (slackR / lengthR) 0 1))
-		(leash = (Sys.Maths.F32.MinOf leash leashR))
-	)
-	(goal = (goal * leash))
-	(this.goalSpeed = goal)
-	(Float32 dv = (goal - this.speed))
-	(Float32 maxDv = (this.accel * dt))
-	(Float32 minDv = (0 - maxDv))
-	(dv = (Sys.Maths.F32.Clamp dv minDv maxDv))
-	(this.speed = (this.speed + dv))
-	(if (leash < 1) (this.speed = (Sys.Maths.F32.MinOf this.speed goal)))
-	(if (this.speed < 0.0001) (this.speed = 0))
-	
-	(Float32 travel = (this.speed * dt))
-	(Float32 dx = (travel * (Sys.Maths.F32.Cos this.yaw)))
-	(Float32 dy = (travel * (Sys.Maths.F32.Sin this.yaw)))
-	(this.root.x = (this.root.x + dx))
-	(this.root.y = (this.root.y + dy))
-)
-
-// Moves the swinging foot along its arc, and plants it when it lands
-(method WalkGait.AdvanceSwing (Float32 dt) -> :
-	(if (this.swing == .None)
-		(return)
-	)
-	(this.swingT = (this.swingT + (dt / this.stepSeconds)))
-	// The foot keeps aiming at where it should land as the body moves and turns, until the last quarter of the swing, when it settles on its spot
-	(if (this.swingT < 0.75)
-		(this.AimSwing)
-	)
-	(if (this.swingT >= 1)
-		(this.swingT = 1)
-		(if (this.swing == .Left)
-			(this.footL = this.swingTo)
-		else
-			(this.footR = this.swingTo)
-		)
-		(this.lastSwing = this.swing)
-		(this.swing = .None)
-		(this.steps += 1)
-		(this.supportClock = 0)
-	else
-		(Vec3 p)
-		(WalkSwingArc this.swingFrom this.swingTo this.swingT this.lift p)
-		(if (this.swing == .Left)
-			(this.footL = p)
-		else
-			(this.footR = p)
-		)
-	)
-)
-
-// How far each foot is ahead of, and away from, its place under the hip (the ankle of the bind pose, turned with the body)
-(method WalkGait.MeasureFeet -> :
-	(Float32 fx = (Sys.Maths.F32.Cos this.yaw))
-	(Float32 fy = (Sys.Maths.F32.Sin this.yaw))
-	(Vec3 forward = fx fy 0)
-	(Vec3 placeL)
-	(WalkBodyPoint this.root this.yaw this.ankleL placeL)
-	(Vec3 placeR)
-	(WalkBodyPoint this.root this.yaw this.ankleR placeR)
-	(Vec3 dl)
-	(Sys.Geometry.F32.SubtractVec3fVec3f this.footL placeL dl)
-	(Vec3 dr)
-	(Sys.Geometry.F32.SubtractVec3fVec3f this.footR placeR dr)
-	(this.alongL = (Sys.Geometry.F32.Dot dl forward))
-	(this.alongR = (Sys.Geometry.F32.Dot dr forward))
-	(this.offL = (WalkFlatDistance this.footL placeL))
-	(this.offR = (WalkFlatDistance this.footR placeR))
-)
-
-// With both feet planted for DoubleSupportSeconds, chooses the next swinging foot.
-// Moving (Mark's rule): the foot that is behind the other along the heading swings once it is TriggerMetres behind its place under the hip, or TurnTriggerMetres from that place as she turns. When the feet are level, the foot that did not swing last goes.
-// In a straight walk or a walking turn the foot that just landed is ahead, so the feet alternate; turning on the spot a foot may step twice, as a person pivots.
-// Stopped: the foot further from its place steps into it if it is more than SettleMetres away, or if the feet are more than SettleMetres apart along the heading.
-// A planted foot that its leg can hardly reach (ForcedStepReach) steps first whatever the rules say, and counts as a forced step (ForcedSteps) if it stepped last too
-(method WalkGait.TryStep (Float32 dt) -> :
-	(this.supportClock = (this.supportClock + dt))
-	(if (this.supportClock < this.doubleSupport)
-		(return)
-	)
-	(Bool isMoving = ((this.wantSpeed > 0.01) or (this.speed > 0.05)))
-	
-	(Vec3 hipL)
-	(this.GetHip .Left hipL)
-	(Vec3 hipR)
-	(this.GetHip .Right hipR)
-	(Float32 spanL = (WalkFlatDistance hipL this.footL))
-	(Float32 spanR = (WalkFlatDistance hipR this.footR))
-	(Float32 limitL = (this.forcedReach * this.reachL))
-	(Float32 limitR = (this.forcedReach * this.reachR))
-	(if ((spanL > limitL) or (spanR > limitR))
-		(WalkFoot far = .Left)
-		(if ((spanR - limitR) > (spanL - limitL)) (far = .Right))
-		(if (this.lastSwing == far) (this.forcedSteps += 1))
-		(this.BeginStep far isMoving)
-		(return)
-	)
-	
-	// The trailing foot, or when the feet are level the one that did not swing last
-	(WalkFoot trailing = .Left)
-	(if (this.alongR < this.alongL) (trailing = .Right))
-	(Float32 level = (this.alongL - this.alongR))
-	(if (level < 0) (level = (0 - level)))
-	(if (level < 0.02)
-		(if (this.lastSwing == .None)
-			(if (this.offR > this.offL) (trailing = .Right) else (trailing = .Left))
-		else
-			(trailing = (WalkOther this.lastSwing))
-		)
-	)
-	(WalkFoot leading = (WalkOther trailing))
-	(Float32 alongT = this.alongL)
-	(Float32 offT = this.offL)
-	(Float32 offLead = this.offR)
-	(if (trailing == .Right)
-		(alongT = this.alongR)
-		(offT = this.offR)
-		(offLead = this.offL)
-	)
-	
-	(if isMoving
-		(Float32 behind = (0 - this.trigger))
-		(if ((alongT < behind) or (offT > this.turnTrigger))
-			(this.BeginStep trailing true)
-			(return)
-		)
-		(if (offLead > this.turnTrigger)
-			(this.BeginStep leading true)
-		)
-	else
-		// Stopped: the foot further from its place
-		(WalkFoot worst = trailing)
-		(Float32 offWorst = offT)
-		(if (offLead > offT)
-			(worst = leading)
-			(offWorst = offLead)
-		)
-		(if ((offWorst > this.settle) or (level > this.settle))
-			(this.BeginStep worst false)
-		)
-	)
-)
-
-// Lifts the foot towards its next spot (AimSwing)
-(method WalkGait.BeginStep (WalkFoot foot)(Bool isMoving) -> :
-	(if (foot == .Left)
-		(this.swingFrom = this.footL)
-	else
-		(this.swingFrom = this.footR)
-	)
-	(this.swing = foot)
-	(this.swingMoving = isMoving)
-	(this.swingT = 0)
-	(this.AimSwing)
-)
-
-// Where the swinging foot lands. Moving: half a stride ahead of where the body will be when it lands (WalkTravel over the rest of the swing), the stride being the speed it will have then times the step period, so the last step of a stop lands beside the other foot.
-// Stopped: its place under the hip where the body comes to rest. Either way beside the hip, turned with the body, and on the floor
-(method WalkGait.AimSwing -> :
-	(Vec3 local = this.ankleL)
-	(if (this.swing == .Right) (local = this.ankleR))
-	(Float32 remaining = ((1 - this.swingT) * this.stepSeconds))
-	(Float32 lead = 0)
-	(if this.swingMoving
-		(Float32 travel = (WalkTravel this.speed this.goalSpeed this.accel remaining))
-		(Float32 change = (this.accel * remaining))
-		(Float32 gap = (this.goalSpeed - this.speed))
-		(Float32 minChange = (0 - change))
-		(gap = (Sys.Maths.F32.Clamp gap minChange change))
-		(Float32 landingSpeed = (this.speed + gap))
-		(Float32 period = (this.stepSeconds + this.doubleSupport))
-		(Float32 stride = (landingSpeed * period))
-		(stride = (Sys.Maths.F32.MinOf stride this.maxStep))
-		(lead = (travel + (0.5 * stride)))
-	else
-		(Float32 rest = (this.speed / this.accel))
-		(lead = (WalkTravel this.speed 0 this.accel rest))
-	)
-	(local.x = (local.x + lead))
-	(Vec3 target)
-	(WalkBodyPoint this.root this.yaw local target)
-	(Float32 floorZ = (this.floor.HeightAt target.x target.y))
-	(target.z = (floorZ + local.z))
-	(this.swingTo = target)
-)
-
-// The root: the floor of the stance feet less CrouchMetres, plus BobMetres at mid swing, shifted ShiftMetres towards the stance foot at mid swing, and dropped so that each leg reaches its foot. It rises at RiseRate and drops at once
-(method WalkGait.UpdateBody (Float32 dt) -> :
-	(Float32 phase = 0)
-	(Float32 side = 0)
-	(if (this.swing != .None)
-		(Float32 angle = (3.14159265 * this.swingT))
-		(phase = (Sys.Maths.F32.Sin angle))
-		(if (this.swing == .Left) (side = -1) else (side = 1))
-	)
-	
-	(Float32 groundL = (this.footL.z - this.ankleL.z))
-	(Float32 groundR = (this.footR.z - this.ankleR.z))
-	(Float32 ground = (Sys.Maths.F32.MaxOf groundL groundR))
-	(if (this.swing == .Left) (ground = groundR))
-	(if (this.swing == .Right) (ground = groundL))
-	(Float32 bob = (this.bobAmp * phase))
-	(Float32 natural = ((ground - this.crouch) + bob))
-	
-	(Float32 shift = (this.shiftAmp * (phase * side)))
-	(Vec3 shiftLocal = 0 shift 0)
-	(Vec3 shownFlat = this.root.x this.root.y 0)
-	(Vec3 origin)
-	(WalkBodyPoint shownFlat this.yaw shiftLocal origin)
-	
-	(Vec3 hipL)
-	(WalkBodyPoint origin this.yaw this.hipL hipL)
-	(Vec3 hipR)
-	(WalkBodyPoint origin this.yaw this.hipR hipR)
-	(Float32 zl = (WalkReachRootZ hipL this.footL this.reachL))
-	(Float32 zr = (WalkReachRootZ hipR this.footR this.reachR))
-	(Float32 reachable = (Sys.Maths.F32.MinOf zl zr))
-	(Float32 z = (Sys.Maths.F32.MinOf natural reachable))
-	(Float32 lowest = ((ground - this.crouch) - this.maxDrop))
-	(if (z < lowest) (z = lowest))
-	
-	(if ((not this.snapRoot) and (z > this.root.z))
-		(Float32 k = (this.riseRate * dt))
-		(if (k > 1) (k = 1))
-		(z = (this.root.z + ((z - this.root.z) * k)))
-	)
-	(this.snapRoot = false)
-	(this.root.z = z)
-	(origin.z = z)
-	(this.shown = origin)
-)
-
-// Walking while she wants to move; then Settling while she stops and steps her feet into place; then Standing
-(method WalkGait.UpdateState -> :
-	(if (this.state == .Off)
-		(return)
-	)
-	(if (this.wantSpeed > 0.01)
-		(this.state = .Walking)
-		(return)
-	)
-	(Float32 stagger = (this.alongL - this.alongR))
-	(if (stagger < 0) (stagger = (0 - stagger)))
-	(Bool isSettled = (((this.offL <= this.settle) and (this.offR <= this.settle)) and (stagger <= this.settle)))
-	(if (((this.swing == .None) and (this.speed < 0.01)) and isSettled)
-		(this.state = .Standing)
-	else
-		(this.state = .Settling)
-	)
-)
-
-// ---- What the gait says ----
-
-(method WalkGait.CurrentState -> (WalkState state) : (state = this.state))
-(method WalkGait.SwingFoot -> (WalkFoot foot) : (foot = this.swing))
-(method WalkGait.LastSwingFoot -> (WalkFoot foot) : (foot = this.lastSwing))
-(method WalkGait.StepCount -> (Int32 steps) : (steps = this.steps))
-(method WalkGait.ForcedSteps -> (Int32 steps) : (steps = this.forcedSteps))
-(method WalkGait.SwingProgress -> (Float32 t) : (t = this.swingT))
-(method WalkGait.Speed -> (Float32 speed) : (speed = this.speed))
-(method WalkGait.YawDegrees -> (Float32 degrees) : (degrees = (this.yaw * 57.2957795)))
-(method WalkGait.LiftMetres -> (Float32 lift) : (lift = this.lift))
-(method WalkGait.SettleMetres -> (Float32 settle) : (settle = this.settle))
-(method WalkGait.IsActive -> (Bool isActive) : (isActive = (this.state != .Off)))
-
-// The ankle of a foot, world: pinned while it is planted, on its arc while it swings
-(method WalkGait.GetFoot (WalkFoot foot)(out Vec3 ankle) -> :
-	(if (foot == .Left) (ankle = this.footL) else (ankle = this.footR))
-)
-
-// The ankle of a foot at the bind pose, body frame. Its z is its height above the floor
-(method WalkGait.GetBindAnkle (WalkFoot foot)(out Vec3 ankle) -> :
-	(if (foot == .Left) (ankle = this.ankleL) else (ankle = this.ankleR))
-)
-
-// The hip of a leg this frame, world
-(method WalkGait.GetHip (WalkFoot foot)(out Vec3 hip) -> :
-	(Vec3 local = this.hipL)
-	(if (foot == .Right) (local = this.hipR))
-	(WalkBodyPoint this.shown this.yaw local hip)
-)
-
-// The model origin of the doll this frame, world
-(method WalkGait.GetRoot (out Vec3 root) -> : (root = this.shown))
-
-// The unit heading, world
-(method WalkGait.GetForward (out Vec3 forward) -> :
-	(forward.x = (Sys.Maths.F32.Cos this.yaw))
-	(forward.y = (Sys.Maths.F32.Sin this.yaw))
-	(forward.z = 0)
-)
-
-// A point or direction of the body frame put into the world as the body is now
-(method WalkGait.ToWorldPoint (Vec3 local)(out Vec3 world) -> : (WalkBodyPoint this.shown this.yaw local world))
-(method WalkGait.ToWorldDirection (Vec3 local)(out Vec3 world) -> : (WalkBodyDirection this.yaw local world))
-
-// Where the swing that is on, or was last, started and lands, world
-(method WalkGait.GetSwingFrom (out Vec3 from) -> : (from = this.swingFrom))
-(method WalkGait.GetSwingTo (out Vec3 to) -> : (to = this.swingTo))
-
-// The finger and palm directions of the end of a leg, world, as they were at the bind pose turned with the body
-(method WalkGait.GetFootFrame (WalkFoot foot)(out Vec3 fingers)(out Vec3 palm) -> :
-	(if (foot == .Left)
-		(WalkBodyDirection this.yaw this.fingersL fingers)
-		(WalkBodyDirection this.yaw this.palmL palm)
-	else
-		(WalkBodyDirection this.yaw this.fingersR fingers)
-		(WalkBodyDirection this.yaw this.palmR palm)
-	)
-)
-
-// How far apart the feet are along the heading, relative to their places, metres. 0 when they stand side by side
-(method WalkGait.Stagger -> (Float32 stagger) :
-	(stagger = (this.alongL - this.alongR))
-	(if (stagger < 0) (stagger = (0 - stagger)))
-)
-
-// How far each foot is from its place under the hip, the larger of the two, metres
-(method WalkGait.WorstOffset -> (Float32 offset) : (offset = (Sys.Maths.F32.MaxOf this.offL this.offR)))
-
-// The arm on the side of the foot swings against that foot: -1 (back) when the foot is half the longest step ahead of its place, 1 (forward) when it is that far behind
-(method WalkGait.ArmSwing (WalkFoot side) -> (Float32 amount) :
-	(Float32 along = this.alongL)
-	(if (side == .Right) (along = this.alongR))
-	(Float32 half = (0.5 * this.maxStep))
-	(Float32 a = (along / half))
-	(Float32 b = (0 - a))
-	(amount = (Sys.Maths.F32.Clamp b -1 1))
-)
-
-(factory T3D.Walk.NewWalkGait T3D.Walk.IWalkGait (T3D.Walk.IWalkFloor floor) : (construct WalkGait floor))
-
-// ---- Driving a doll ----
-
-// Measures a doll at its bind pose for the gait: the hips and ankles of the legs of T3D.Config.Dolls and the frames of the foot ends, in the body frame of the model matrix and its forward (T3D.Config.Dolls.ModelForward)
-(function WalkMeasureDoll (Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(Matrix4x4 model)(T3D.Walk.IWalkGait gait) -> :
-	(Vec3 modelForward)
-	(T3D.Config.Dolls.ModelForward modelForward)
-	(Vec4 mf = modelForward.x modelForward.y modelForward.z 0)
-	(Vec4 wf)
-	(Sys.Geometry.M4x4.MultiplyMatrix4x4fVec4f model mf wf)
-	(Vec3 forward = wf.x wf.y 0)
-	(Sys.Geometry.F32.Normalize forward)
-	(Float32 lx = (0 - forward.y))
-	(Vec3 left = lx forward.x 0)
-	(Vec3 root = model.r0.w model.r1.w model.r2.w)
-	
-	(IString leftHip = T3D.Config.Dolls.LeftHipBone)
-	(IString rightHip = T3D.Config.Dolls.RightHipBone)
-	(IString leftAnkle = T3D.Config.Dolls.LeftFootBone)
-	(IString rightAnkle = T3D.Config.Dolls.RightFootBone)
+// Gives the walk of the doll's body its legs, its arms (none if T3D.Config.Walk.ArmSwing is false) and the settings of T3D.Config.Walk. Call it before IDollHouse.StartWalk
+(function WalkSetUpDoll (Rococo.Dolls.IDollHouse dolls)(ROID bodyId) -> :
 	(IString leftLeg = T3D.Config.Dolls.LeftLegBones)
 	(IString rightLeg = T3D.Config.Dolls.RightLegBones)
-	
-	(Vec3 hl) (WalkBoneInBody dolls bodyId leftHip root forward left hl)
-	(Vec3 hr) (WalkBoneInBody dolls bodyId rightHip root forward left hr)
-	(Vec3 al) (WalkBoneInBody dolls bodyId leftAnkle root forward left al)
-	(Vec3 ar) (WalkBoneInBody dolls bodyId rightAnkle root forward left ar)
-	(gait.SetLeg .Left hl al)
-	(gait.SetLeg .Right hr ar)
-	
-	(Vec3 fl) (Vec3 pl)
-	(WalkFootFrameInBody dolls bodyId leftLeg leftAnkle forward left fl pl)
-	(gait.SetFootFrame .Left fl pl)
-	(Vec3 fr) (Vec3 pr)
-	(WalkFootFrameInBody dolls bodyId rightLeg rightAnkle forward left fr pr)
-	(gait.SetFootFrame .Right fr pr)
-)
-
-// A bone of the doll in the body frame: forward, left and up from the root
-(function WalkBoneInBody (Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(IString bone)(Vec3 root)(Vec3 forward)(Vec3 left)(out Vec3 local) -> :
-	(Vec3 p)
-	(T3D.Objects.GetDollBonePosition dolls bodyId bone p)
-	(Vec3 d)
-	(Sys.Geometry.F32.SubtractVec3fVec3f p root d)
-	(local.x = (Sys.Geometry.F32.Dot d forward))
-	(local.y = (Sys.Geometry.F32.Dot d left))
-	(local.z = d.z)
-)
-
-// The fingers and palm of the end frame of a leg (IDollHouse.GetLimbEndFrame, bone space) put into the body frame through the posed end bone
-(function WalkFootFrameInBody (Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(IString legBones)(IString endBone)(Vec3 forward)(Vec3 left)(out Vec3 fingers)(out Vec3 palm) -> :
-	(Matrix4x4 frame)
-	(dolls.GetLimbEndFrame bodyId legBones frame)
-	(Matrix4x4 bone)
-	(Bool found = (dolls.GetBoneWorld bodyId endBone bone))
-	(if (not found) (Sys.Throw 0 "WalkFootFrameInBody: the doll has no such foot bone"))
-	(Vec4 fl = frame.r0.x frame.r1.x frame.r2.x 0)
-	(Vec4 pl = frame.r0.y frame.r1.y frame.r2.y 0)
-	(Vec4 fw)
-	(Sys.Geometry.M4x4.MultiplyMatrix4x4fVec4f bone fl fw)
-	(Vec4 pw)
-	(Sys.Geometry.M4x4.MultiplyMatrix4x4fVec4f bone pl pw)
-	(Vec3 f3 = fw.x fw.y fw.z)
-	(Vec3 p3 = pw.x pw.y pw.z)
-	(fingers.x = (Sys.Geometry.F32.Dot f3 forward))
-	(fingers.y = (Sys.Geometry.F32.Dot f3 left))
-	(fingers.z = f3.z)
-	(palm.x = (Sys.Geometry.F32.Dot p3 forward))
-	(palm.y = (Sys.Geometry.F32.Dot p3 left))
-	(palm.z = p3.z)
-)
-
-// The model matrix of the doll for the gait: the rotation of the model matrix it started with (startModel, whose translation is ignored), turned about z by the heading less startYawDegrees, at the root of the gait
-(function WalkModelMatrix (T3D.Walk.IWalkGait gait)(Matrix4x4 startModel)(Float32 startYawDegrees)(out Matrix4x4 model) -> :
-	(Matrix4x4 rotation = startModel)
-	(rotation.r0.w = 0)
-	(rotation.r1.w = 0)
-	(rotation.r2.w = 0)
-	(Float32 yawDegrees = gait.YawDegrees)
-	(Degrees turn = 0)
-	(turn.Value = (yawDegrees - startYawDegrees))
-	(Matrix4x4 rz)
-	(Sys.Geometry.M4x4.RotateAboutZ turn rz)
-	(Sys.Geometry.M4x4.MultiplyMatrix4x4fMatrix4x4f rz rotation model)
-	(Vec3 root)
-	(gait.GetRoot root)
-	(model.r0.w = root.x)
-	(model.r1.w = root.y)
-	(model.r2.w = root.z)
-)
-
-// Puts the ankles of the legs of T3D.Config.Dolls on the feet of the gait by two bone limb IK, the knees bending forwards, and with isFlat the feet kept as at the bind pose. The limbs ease in at the rig's limb rate (IDollHouse.SetHandRates)
-(function WalkDriveLegs (Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(T3D.Walk.IWalkGait gait)(Bool isFlat) -> :
-	(IString leftLeg = T3D.Config.Dolls.LeftLegBones)
-	(IString rightLeg = T3D.Config.Dolls.RightLegBones)
-	(WalkDriveLeg dolls bodyId gait .Left leftLeg isFlat)
-	(WalkDriveLeg dolls bodyId gait .Right rightLeg isFlat)
-)
-
-(function WalkDriveLeg (Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(T3D.Walk.IWalkGait gait)(WalkFoot foot)(IString legBones)(Bool isFlat) -> :
-	(Vec3 ankle)
-	(gait.GetFoot foot ankle)
-	(Vec3 hip)
-	(gait.GetHip foot hip)
-	(Vec3 forward)
-	(gait.GetForward forward)
-	(Vec3 middle)
-	(Sys.Geometry.F32.LerpVec3 hip ankle 0.5 middle)
-	(Float32 kneeAhead = T3D.Config.Walk.KneePoleMetres)
-	(Vec3 ahead)
-	(Sys.Geometry.F32.MultiplyVec3fFloat32 forward kneeAhead ahead)
-	(Vec3 pole)
-	(Sys.Geometry.F32.AddVec3fVec3f middle ahead pole)
-	(dolls.SetLimbTarget bodyId legBones ankle pole 1)
-	(if isFlat
-		(Vec3 fingers)
-		(Vec3 palm)
-		(gait.GetFootFrame foot fingers palm)
-		(dolls.SetLimbEndOrientation bodyId legBones fingers palm 1)
+	(dolls.SetWalkLegs bodyId leftLeg rightLeg)
+	(if T3D.Config.Walk.ArmSwing
+		(IString leftArm = T3D.Config.Dolls.LeftArmBones)
+		(IString rightArm = T3D.Config.Dolls.RightArmBones)
+		(dolls.SetWalkArms bodyId leftArm rightArm)
+	else
+		(dolls.SetWalkArms bodyId "" "")
 	)
+	(WalkApplyConfig dolls bodyId)
 )
 
-// The length of an arm at the bind pose, shoulder to elbow to wrist, metres
-(function WalkArmLength (Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(IString shoulderBone)(IString elbowBone)(IString handBone) -> (Float32 length):
-	(Vec3 s)
-	(T3D.Objects.GetDollBonePosition dolls bodyId shoulderBone s)
-	(Vec3 e)
-	(T3D.Objects.GetDollBonePosition dolls bodyId elbowBone e)
-	(Vec3 h)
-	(T3D.Objects.GetDollBonePosition dolls bodyId handBone h)
-	(Float32 upper = (Sys.Geometry.F32.Distance s e))
-	(Float32 lower = (Sys.Geometry.F32.Distance e h))
-	(length = (upper + lower))
-)
+// The settings of the walk from T3D.Config.Walk. A member is assigned from a local, not straight from a function call
+(function WalkApplyConfig (Rococo.Dolls.IDollHouse dolls)(ROID bodyId) -> :
+	(Rococo.Dolls.WalkConfig c)
+	(dolls.GetWalkSettings bodyId c)
 
-// Hangs a free arm from its shoulder, ArmHangFraction of its length down and ArmOutwards out to its side, and swings it ArmSwingMetres forwards and back against the foot on its side (IWalkGait.ArmSwing), the elbow bending back
-(function WalkDriveArm (Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(T3D.Walk.IWalkGait gait)(WalkFoot side)(IString armBones)(IString shoulderBone)(Float32 armLength) -> :
-	(Vec3 shoulder)
-	(T3D.Objects.GetDollBonePosition dolls bodyId shoulderBone shoulder)
-	(Float32 swing = (gait.ArmSwing side))
-	(Float32 amplitude = T3D.Config.Walk.ArmSwingMetres)
-	(Float32 hang = T3D.Config.Walk.ArmHangFraction)
-	(Float32 outwards = T3D.Config.Walk.ArmOutwards)
-	(Float32 sideSign = 1)
-	(if (side == .Right) (sideSign = -1))
-	(Float32 ahead = (amplitude * swing))
-	(Float32 across = (outwards * sideSign))
-	(Float32 down = (0 - (hang * armLength)))
-	(Vec3 handLocal = ahead across down)
-	(Vec3 offset)
-	(gait.ToWorldDirection handLocal offset)
-	(Vec3 hand)
-	(Sys.Geometry.F32.AddVec3fVec3f shoulder offset hand)
-	
-	(Float32 elbowAcross = (0.2 * sideSign))
-	(Vec3 elbowLocal = -0.5 elbowAcross 0)
-	(Vec3 elbowOffset)
-	(gait.ToWorldDirection elbowLocal elbowOffset)
-	(Vec3 middle)
-	(Sys.Geometry.F32.LerpVec3 shoulder hand 0.5 middle)
-	(Vec3 pole)
-	(Sys.Geometry.F32.AddVec3fVec3f middle elbowOffset pole)
-	(dolls.SetLimbTarget bodyId armBones hand pole 1)
+	(Float32 speed = T3D.Config.Walk.Speed)
+	(Float32 stepSeconds = T3D.Config.Walk.StepSeconds)
+	(Float32 doubleSupport = T3D.Config.Walk.DoubleSupportSeconds)
+	(Float32 maxStep = T3D.Config.Walk.MaxStepMetres)
+	(Float32 acceleration = T3D.Config.Walk.Acceleration)
+	(Degrees turnRate = T3D.Config.Walk.TurnRate)
+	(Degrees turnSlowdown = T3D.Config.Walk.TurnSlowdown)
+	(c.speed = speed)
+	(c.stepSeconds = stepSeconds)
+	(c.doubleSupportSeconds = doubleSupport)
+	(c.maxStepMetres = maxStep)
+	(c.acceleration = acceleration)
+	(c.turnRate = turnRate)
+	(c.turnSlowdown = turnSlowdown)
+
+	(Float32 trigger = T3D.Config.Walk.TriggerMetres)
+	(Float32 turnTrigger = T3D.Config.Walk.TurnTriggerMetres)
+	(Degrees maxTwist = T3D.Config.Walk.MaxFootTwist)
+	(Float32 settle = T3D.Config.Walk.SettleMetres)
+	(Float32 forcedReach = T3D.Config.Walk.ForcedStepReach)
+	(Float32 leashStart = T3D.Config.Walk.LeashStartReach)
+	(Float32 leashEnd = T3D.Config.Walk.LeashEndReach)
+	(Float32 leashStartDrop = T3D.Config.Walk.LeashStartDropMetres)
+	(Float32 leashEndDrop = T3D.Config.Walk.LeashEndDropMetres)
+	(c.triggerMetres = trigger)
+	(c.turnTriggerMetres = turnTrigger)
+	(c.maxFootTwist = maxTwist)
+	(c.settleMetres = settle)
+	(c.forcedStepReach = forcedReach)
+	(c.leashStartReach = leashStart)
+	(c.leashEndReach = leashEnd)
+	(c.leashStartDropMetres = leashStartDrop)
+	(c.leashEndDropMetres = leashEndDrop)
+
+	(Float32 lift = T3D.Config.Walk.LiftMetres)
+	(Float32 crouch = T3D.Config.Walk.CrouchMetres)
+	(Float32 bob = T3D.Config.Walk.BobMetres)
+	(Float32 shift = T3D.Config.Walk.ShiftMetres)
+	(Float32 stretch = T3D.Config.Walk.LegStretch)
+	(Float32 rise = T3D.Config.Walk.RiseRate)
+	(Float32 maxDrop = T3D.Config.Walk.MaxPelvisDropMetres)
+	(Float32 kneePole = T3D.Config.Walk.KneePoleMetres)
+	(Float32 stepUp = T3D.Config.Walk.MaxStepUpMetres)
+	(Float32 stepDown = T3D.Config.Walk.MaxStepDownMetres)
+	(c.liftMetres = lift)
+	(c.crouchMetres = crouch)
+	(c.bobMetres = bob)
+	(c.shiftMetres = shift)
+	(c.legStretch = stretch)
+	(c.riseRate = rise)
+	(c.maxPelvisDropMetres = maxDrop)
+	(c.kneePoleMetres = kneePole)
+	(c.maxStepUpMetres = stepUp)
+	(c.maxStepDownMetres = stepDown)
+
+	(Bool orientFeet = T3D.Config.Walk.OrientFeet)
+	(Bool alignFeet = T3D.Config.Walk.AlignFeetToFloor)
+	(Degrees anklePitch = T3D.Config.Walk.MaxAnklePitch)
+	(Degrees ankleRoll = T3D.Config.Walk.MaxAnkleRoll)
+	(Degrees toeOff = T3D.Config.Walk.ToeOffPitch)
+	(Degrees heelStrike = T3D.Config.Walk.HeelStrikePitch)
+	(Float32 footSettle = T3D.Config.Walk.FootSettleRate)
+	(c.orientFeet = orientFeet)
+	(c.alignToFloor = alignFeet)
+	(c.maxAnklePitch = anklePitch)
+	(c.maxAnkleRoll = ankleRoll)
+	(c.toeOffPitch = toeOff)
+	(c.heelStrikePitch = heelStrike)
+	(c.footSettleRate = footSettle)
+
+	(Float32 armSwing = T3D.Config.Walk.ArmSwingMetres)
+	(Float32 armHang = T3D.Config.Walk.ArmHangFraction)
+	(Float32 armOut = T3D.Config.Walk.ArmOutwards)
+	(c.armSwingMetres = armSwing)
+	(c.armHangFraction = armHang)
+	(c.armOutwardsMetres = armOut)
+
+	(dolls.SetWalkSettings bodyId c)
 )

@@ -1,6 +1,7 @@
 #include <rococo.dolls.h>
 #include <rococo.dolls.skinning.h>
 #include <rococo.dolls.ik.h>
+#include <rococo.dolls.walk.h>
 #include <rococo.io.h>
 #include <rococo.os.h>
 #include <rococo.time.h>
@@ -6714,6 +6715,450 @@ void TestIK()
 	TestAnchoredLimbs();
 }
 
+// ---- Procedural walking (IDollWalker, rococo.dolls.walk.h) ----
+
+// The larger of two floats
+float WalkMax(float a, float b) { return a > b ? a : b; }
+
+// IKBiped with arms: shoulders under the top of the spine, arms hanging straight down. Faces +Y
+struct WalkBiped
+{
+	Geometry::Bone bones[20];
+
+	WalkBiped()
+	{
+		IKBiped legs;
+		for (int i = 0; i < 14; i++) bones[i] = legs.bones[i];
+		bones[14] = MakeBone(14, 10, "upperarm_l", Vec3{ 0.2f, 0, 0.15f });
+		bones[15] = MakeBone(15, 14, "lowerarm_l", Vec3{ 0, 0, -0.28f });
+		bones[16] = MakeBone(16, 15, "hand_l", Vec3{ 0, 0, -0.25f });
+		bones[17] = MakeBone(17, 10, "upperarm_r", Vec3{ -0.2f, 0, 0.15f });
+		bones[18] = MakeBone(18, 17, "lowerarm_r", Vec3{ 0, 0, -0.28f });
+		bones[19] = MakeBone(19, 18, "hand_r", Vec3{ 0, 0, -0.25f });
+	}
+
+	ArrayInternal<Geometry::Bone> Array() { return ArrayInternal<Geometry::Bone>{ bones, 20 }; }
+};
+
+// A walk of the biped with instant limbs, measured from the pose each frame. Bones 4 and 8 are the ankles, 2 and 6 the hips
+struct WalkRun
+{
+	WalkBiped biped;
+	AutoFree<Skinning::ISkeletonPose> pose;
+	AutoFree<IK::IDollRig> rig;
+	AutoFree<IK::IDollWalker> walker;
+	AutoFree<IK::IStepFloorSupervisor> floor;
+	float dt = 1.0f / 60.0f;
+	float clock = 0;
+
+	// Checks gathered each frame
+	int32 frames = 0;
+	int32 rigOutOfReach = 0;
+	int32 alternationBreaks = 0;
+	int32 swingsStarted = 0;
+	EWalkFoot lastStarted = EWalkFoot::None;
+	EWalkFoot swingBefore = EWalkFoot::None;
+	float worstSlip = 0;          // how far the sole point a planted foot turns about (its heel, or its ball when the heel is raised) moved over a stance
+	float worstTargetError = 0;   // posed ankle to the walker's target
+	float worstFlatDrop = 0;      // pelvisDrop while both floors are at 0
+	float worstStepDrop = 0;
+	float worstToeBelow = 0;      // how far the ball went below its floor
+	float worstSoleError = 0;     // posed foot up to the walker's soleUp, degrees
+	float maxToeOff = 0, maxHeelStrike = 0; // the roll of swinging feet, degrees
+	float worstRollAfterLanding = 0;    // the toes up roll of a planted foot 0.4 s after landing, degrees
+	float plantClock[2] = { 0, 0 };
+	float slip[2] = { 0, 0 };
+	Vec3 heelBefore[2], ballBefore[2];
+	bool wasPlanted[2] = { true, true };
+	int32 landingsAbove[2] = { 0, 0 }; // landings with the floor above 0.01
+
+	WalkRun()
+	{
+		pose = Skinning::CreateSkeletonPose(biped.Array());
+		rig = IK::CreateDollRig(biped.Array());
+		InstantHands(*rig);
+		IK::LookAtSettings ls = rig->GetLookAtSettings();
+		ls.blendRate = 0; // end orientations ease at the look-at blend rate
+		rig->SetLookAtSettings(ls);
+		rig->SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
+		walker = IK::CreateDollWalker(*rig, biped.Array());
+		walker->SetLegs("thigh_l calf_l foot_l", "thigh_r calf_r foot_r");
+		walker->SetArms("upperarm_l lowerarm_l hand_l", "upperarm_r lowerarm_r hand_r");
+		floor = IK::CreateStepFloor();
+		floor->SetPlane(0, Vec3{ 0, 0, 1 });
+	}
+
+	// The biped facing +X at the origin
+	void Start(Vec3 at = Vec3{ 0, 0, 0 }, Degrees heading = Degrees{ 0 })
+	{
+		Matrix4x4 model = Matrix4x4::Translate(at) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ heading.degrees - 90.0f });
+		pose->ClearIKCorrections();
+		walker->Start(*pose, model, floor);
+		for (int i = 0; i < 2; i++)
+		{
+			wasPlanted[i] = true;
+			heelBefore[i] = walker->Report().feet[i].heel;
+			ballBefore[i] = walker->Report().feet[i].ball;
+			slip[i] = 0;
+			plantClock[i] = 1.0f;
+		}
+		// The legs ease onto the feet in the first solve (instant limbs), and the walker sees it in the next
+		for (int i = 0; i < 10 && walker->Report().state == EWalkState::EasingIn; i++) Frame();
+	}
+
+	void Frame()
+	{
+		walker->Advance(dt, *pose, floor);
+		Matrix4x4 model = walker->Model();
+		pose->ClearIKCorrections();
+		rig->Solve(*pose, model, dt, IK::DollSurroundings{ floor });
+		clock += dt;
+		frames++;
+
+		const IK::WalkReport& r = walker->Report();
+		rigOutOfReach += rig->LastReport().limbsOutOfReach;
+
+		if (r.swingFoot != EWalkFoot::None && swingBefore == EWalkFoot::None)
+		{
+			if (lastStarted != EWalkFoot::None && r.swingFoot == lastStarted) alternationBreaks++;
+			lastStarted = r.swingFoot;
+			swingsStarted++;
+		}
+		swingBefore = r.swingFoot;
+
+		bool bothFlat = fabsf(r.feet[0].floorHeight) < 0.001f && fabsf(r.feet[1].floorHeight) < 0.001f;
+		if (bothFlat) worstFlatDrop = WalkMax(worstFlatDrop, r.pelvisDrop);
+		else worstStepDrop = WalkMax(worstStepDrop, r.pelvisDrop);
+
+		for (int i = 0; i < 2; i++)
+		{
+			const IK::WalkFootReport& f = r.feet[i];
+			int ankleBone = i == 0 ? 4 : 8;
+			int ballBone = i == 0 ? 5 : 9;
+			Vec3 ankle = BonePosition(*pose, model, ankleBone);
+			worstTargetError = WalkMax(worstTargetError, Length(ankle - f.ankle));
+			Vec3 ball = BonePosition(*pose, model, ballBone);
+			worstToeBelow = WalkMax(worstToeBelow, (f.floorHeight + 0.01f) - ball.z); // the ball is 1 cm above the sole at the bind pose
+			Vec3 up = Rotate3(model * pose->GetBoneWorld(ankleBone), Vec3{ 0, 0, 1 });
+			worstSoleError = WalkMax(worstSoleError, AngleBetweenDegrees(up, f.soleUp));
+
+			if (f.isPlanted)
+			{
+				if (!wasPlanted[i])
+				{
+					slip[i] = 0;
+					plantClock[i] = 0;
+					if (f.floorHeight > 0.01f) landingsAbove[i]++;
+				}
+				else
+				{
+					// The pivot of the frame: the ball while the heel is raised, else the heel
+					slip[i] += f.roll.degrees > 0 ? Length(f.ball - ballBefore[i]) : Length(f.heel - heelBefore[i]);
+					worstSlip = WalkMax(worstSlip, slip[i]);
+				}
+				plantClock[i] += dt;
+				if (plantClock[i] > 0.4f && f.roll.degrees < 0) worstRollAfterLanding = WalkMax(worstRollAfterLanding, -f.roll.degrees); // the heel strike has laid down
+			}
+			else
+			{
+				maxToeOff = WalkMax(maxToeOff, f.roll.degrees);
+				maxHeelStrike = WalkMax(maxHeelStrike, -f.roll.degrees);
+			}
+			wasPlanted[i] = f.isPlanted;
+			heelBefore[i] = f.heel;
+			ballBefore[i] = f.ball;
+		}
+	}
+
+	// Walks towards the point until the root is within arrive metres of it, or the time runs out. Returns false on time out
+	bool WalkTo(Vec3 goal, float arrive, float maxSeconds, float speed = 0.9f)
+	{
+		for (float t = 0; t < maxSeconds; t += dt)
+		{
+			Vec3 r = walker->Report().root;
+			Vec3 d{ goal.x - r.x, goal.y - r.y, 0 };
+			if (Length(d) < arrive) return true;
+			walker->SetIntent(IK::WalkIntent{ d, speed });
+			Frame();
+		}
+		return false;
+	}
+
+	// Stops and waits until standing, or the time runs out
+	bool StopAndSettle(float maxSeconds)
+	{
+		walker->SetIntent(IK::WalkIntent{ Vec3{ 0, 0, 0 }, 0 });
+		for (float t = 0; t < maxSeconds; t += dt)
+		{
+			Frame();
+			if (walker->Report().state == EWalkState::Standing) return true;
+		}
+		return false;
+	}
+
+	void Print(cstr what) const
+	{
+		const IK::WalkReport& r = walker->Report();
+		printf("Walk %s: %d frames, %d steps (%d forced), %d alternation breaks, %d out of reach (walker %d), heel slip %.4f mm, target error %.4f mm, flat pelvis drop %.4f m, step drop %.4f m, toe below floor %.4f mm, sole error %.3f deg, toe off %.1f deg, heel strike %.1f deg, roll after landing %.3f deg\n",
+			what, frames, r.steps, r.forcedSteps, alternationBreaks, rigOutOfReach, r.outOfReachFrames, 1000.0f * worstSlip, 1000.0f * worstTargetError, worstFlatDrop, worstStepDrop, 1000.0f * worstToeBelow, worstSoleError, maxToeOff, maxHeelStrike, worstRollAfterLanding);
+	}
+};
+
+void TestWalkErrors()
+{
+	using namespace IK;
+	WalkBiped biped;
+	AutoFree<IDollRig> rig = CreateDollRig(biped.Array());
+	AutoFree<IDollWalker> walker = CreateDollWalker(*rig, biped.Array());
+	AutoFree<Skinning::ISkeletonPose> pose = Skinning::CreateSkeletonPose(biped.Array());
+
+	// The walker knows no bone names
+	VALIDATE(Throws([&]() { walker->Start(*pose, Matrix4x4::Identity(), nullptr); }));
+	VALIDATE(Throws([&]() { walker->SetLegs("thigh_l calf_l foot_x", "thigh_r calf_r foot_r"); }));  // no such bone
+	VALIDATE(Throws([&]() { walker->SetLegs("thigh_l calf_l", "thigh_r calf_r foot_r"); }));         // two bones
+	VALIDATE(Throws([&]() { walker->SetLegs("foot_l calf_l thigh_l", "thigh_r calf_r foot_r"); }));  // child to parent
+	VALIDATE(Throws([&]() { walker->SetLegs("thigh_l calf_l foot_l", "thigh_l calf_l foot_l"); }));  // shared
+	VALIDATE(Throws([&]() { walker->SetLegs("spine_01 neck_01 head", "thigh_r calf_r foot_r"); }));  // the 'foot' is above the 'hip'
+	VALIDATE(Throws([&]() { walker->SetArms("upperarm_l lowerarm_l hand_q", ""); }));
+	VALIDATE(walker->ArmOfChain("upperarm_l lowerarm_l hand_l") == EWalkFoot::None);
+
+	walker->SetLegs("thigh_l calf_l foot_l", "thigh_r calf_r foot_r");
+	walker->SetArms("upperarm_l lowerarm_l hand_l", "");
+	VALIDATE(walker->ArmOfChain("upperarm_l,lowerarm_l,hand_l") == EWalkFoot::Left);
+	VALIDATE(walker->ArmOfChain("upperarm_r lowerarm_r hand_r") == EWalkFoot::None);
+	VALIDATE(walker->ArmOfChain("nonsense") == EWalkFoot::None);
+
+	// A bad second arm changes neither
+	VALIDATE(Throws([&]() { walker->SetArms("", "upperarm_r lowerarm_r hand_q"); }));
+	VALIDATE(walker->ArmOfChain("upperarm_l lowerarm_l hand_l") == EWalkFoot::Left);
+
+	auto expectBad = [&](auto change)
+		{
+			WalkSettings s;
+			change(s);
+			return Throws([&]() { walker->SetSettings(s); });
+		};
+	VALIDATE(expectBad([](WalkSettings& s) { s.speed = -1; }));
+	VALIDATE(expectBad([](WalkSettings& s) { s.stepSeconds = 0; }));
+	VALIDATE(expectBad([](WalkSettings& s) { s.leashStartReach = 0.6f; s.leashEndReach = 0.5f; }));
+	VALIDATE(expectBad([](WalkSettings& s) { s.maxAnklePitch = Degrees{ 95 }; }));
+	VALIDATE(expectBad([](WalkSettings& s) { s.toeOffPitch = Degrees{ -5 }; }));
+	VALIDATE(expectBad([](WalkSettings& s) { s.legStretch = std::numeric_limits<float>::quiet_NaN(); }));
+	VALIDATE(expectBad([](WalkSettings& s) { s.turnRate = Degrees{ 0 }; }));
+	WalkSettings good;
+	walker->SetSettings(good);
+
+	VALIDATE(Throws([&]() { walker->SetIntent(WalkIntent{ Vec3{ std::numeric_limits<float>::infinity(), 0, 0 }, 1 }); }));
+
+	// A walker is made for the skeleton of its rig
+	IKBiped small;
+	VALIDATE(Throws([&]() { AutoFree<IDollWalker> w = CreateDollWalker(*rig, small.Array()); }));
+
+	AutoFree<IStepFloorSupervisor> floor = CreateStepFloor();
+	VALIDATE(Throws([&]() { floor->AddRamp(Vec2{ 0, 0 }, Vec2{ 0, 0.001f }, 1, 0, 0); }));
+	VALIDATE(Throws([&]() { floor->AddRamp(Vec2{ 0, 0 }, Vec2{ 1, 0 }, 0, 0, 0.5f); }));
+	VALIDATE(Throws([&]() { floor->AddRamp(Vec2{ 0, 0 }, Vec2{ 1, 0 }, 1, 0, 10); }));
+	printf("Walk errors: passed\n");
+}
+
+void TestRampFloor()
+{
+	using namespace IK;
+	AutoFree<IStepFloorSupervisor> floor = CreateStepFloor();
+	floor->SetPlane(0, Vec3{ 0, 0, 1 });
+	float rise = tanf(20.0f * DEGREES_TO_RADIANS_QUOTIENT());
+	floor->AddRamp(Vec2{ 1, 2 }, Vec2{ 3, 2 }, 1.0f, 0, 2.0f * rise);
+	FloorHit hit;
+	VALIDATE(floor->TryGetFloor(Vec3{ 2, 2.3f, 1 }, Metres{ 1 }, Metres{ 2 }, OUT hit) && NearlyEqual(hit.height, rise, 1.0e-5f));
+	VALIDATE(AngleBetweenDegrees(hit.normal, Vec3{ -sinf(20.0f * DEGREES_TO_RADIANS_QUOTIENT()), 0, cosf(20.0f * DEGREES_TO_RADIANS_QUOTIENT()) }) < 0.01f);
+	VALIDATE(floor->TryGetFloor(Vec3{ 2, 2.6f, 1 }, Metres{ 1 }, Metres{ 2 }, OUT hit) && NearlyEqual(hit.height, 0, 1.0e-6f)); // beside the ramp
+	VALIDATE(floor->TryGetFloor(Vec3{ 0.9f, 2, 1 }, Metres{ 1 }, Metres{ 2 }, OUT hit) && NearlyEqual(hit.height, 0, 1.0e-6f));  // before it
+	printf("IK ramp floor: passed\n");
+}
+
+// Forwards 3.2 m over a 15 cm step 0.6 m deep, a 90 degree turn to the left, 1.5 m on, and a stop: the course of the headless doll.walk.sxy
+void TestWalkCourse()
+{
+	WalkRun run;
+	run.floor->AddStep(1.2f, -1.0f, 1.8f, 1.0f, 0.15f);
+	run.Start();
+	VALIDATE(run.walker->Report().state == EWalkState::Standing && run.frames == 2); // the instant legs warmed in the first solve
+	VALIDATE(run.WalkTo(Vec3{ 3.2f, 0, 0 }, 0.3f, 10.0f));
+	VALIDATE(run.WalkTo(Vec3{ 3.2f, 1.5f, 0 }, 0.3f, 10.0f));
+	VALIDATE(run.StopAndSettle(5.0f));
+	run.Print("course");
+
+	const IK::WalkReport& r = run.walker->Report();
+	VALIDATE(r.steps >= 8);
+	VALIDATE(run.alternationBreaks == 0);
+	VALIDATE(r.forcedSteps == 0);
+	VALIDATE(run.rigOutOfReach == 0 && r.outOfReachFrames == 0);
+	VALIDATE(run.worstSlip < 0.001f);
+	VALIDATE(run.worstTargetError < 0.002f);
+	VALIDATE(run.landingsAbove[0] + run.landingsAbove[1] >= 1);
+	VALIDATE(run.worstFlatDrop < 0.065f); // the straight legged test biped bobs 5.4 cm walking straight at 0.9 m/s, heel raised; the U-turn dip was 0.11 m
+	VALIDATE(run.worstToeBelow < 0.002f);
+	VALIDATE(NearlyEqual(r.heading.degrees, 90.0f, 5.0f));
+	VALIDATE(r.stagger <= run.walker->GetSettings().settleMetres && r.worstOffset <= run.walker->GetSettings().settleMetres);
+	VALIDATE(r.feet[0].isPlanted && r.feet[1].isPlanted);
+
+	// The arms swung: the hands were given targets, and ArmOfChain finds them
+	VALIDATE(run.rig->LimbWeight("upperarm_l lowerarm_l hand_l") > 0.99f);
+	VALIDATE(run.walker->ArmOfChain("upperarm_r lowerarm_r hand_r") == EWalkFoot::Right);
+
+	run.walker->Stop();
+	VALIDATE(run.walker->Report().state == EWalkState::Off);
+	run.Frame();
+	VALIDATE(run.rig->LimbWeight("thigh_l calf_l foot_l") == 0); // instant limbs: cleared in one solve
+	printf("Walk course: passed\n");
+}
+
+// To and fro over the step with sharp U-turns: the pelvis does not dip coming out of the turns, and no leg is out of reach after a step up
+void TestWalkPatrol()
+{
+	WalkRun run;
+	run.floor->AddStep(1.0f, -1.0f, 1.6f, 1.0f, 0.2f);
+	run.Start();
+	Vec3 a{ 0, 0, 0 }, b{ 2.5f, 0.3f, 0 };
+	for (int leg = 0; leg < 6; leg++)
+	{
+		VALIDATE(run.WalkTo((leg & 1) ? a : b, 0.3f, 15.0f));
+	}
+	VALIDATE(run.StopAndSettle(6.0f));
+	run.Print("patrol");
+	const IK::WalkReport& r = run.walker->Report();
+	VALIDATE(run.rigOutOfReach == 0 && r.outOfReachFrames == 0);
+	VALIDATE(run.worstSlip < 0.001f);
+	VALIDATE(run.worstFlatDrop < 0.065f); // the straight legged test biped bobs 5.4 cm walking straight at 0.9 m/s, heel raised; the U-turn dip was 0.11 m
+	VALIDATE(r.forcedSteps == 0);
+	printf("Walk patrol: passed\n");
+}
+
+// Up a 18 degree ramp: planted feet lie on it, within the ankle limits, and swinging feet roll
+void TestWalkSlope()
+{
+	float slopeDegrees = 18.0f;
+	float slope = slopeDegrees * DEGREES_TO_RADIANS_QUOTIENT();
+	Vec3 rampNormal{ -sinf(slope), 0, cosf(slope) };
+
+	for (int pass = 0; pass < 2; pass++)
+	{
+		WalkRun run;
+		IK::WalkSettings s = run.walker->GetSettings();
+		if (pass == 1) s.maxAnklePitch = Degrees{ 10 };
+		run.walker->SetSettings(s);
+		run.floor->AddRamp(Vec2{ 0.5f, 0 }, Vec2{ 3.5f, 0 }, 2.0f, 0, 3.0f * tanf(slope));
+		run.Start();
+		VALIDATE(run.WalkTo(Vec3{ 2.0f, 0, 0 }, 0.05f, 10.0f, 0.6f));
+		VALIDATE(run.StopAndSettle(5.0f));
+		for (int i = 0; i < 30; i++) run.Frame();
+		run.Print(pass == 0 ? "up a ramp" : "up a ramp, ankles limited to 10 degrees");
+
+		const IK::WalkReport& r = run.walker->Report();
+		VALIDATE(run.rigOutOfReach == 0 && r.outOfReachFrames == 0);
+		VALIDATE(run.worstSlip < 0.001f);
+		VALIDATE(run.worstSoleError < 1.0f);
+		for (int i = 0; i < 2; i++)
+		{
+			const IK::WalkFootReport& f = r.feet[i];
+			VALIDATE(f.isPlanted && f.floorHeight > 0.2f);
+			VALIDATE(AngleBetweenDegrees(f.floorNormal, rampNormal) < 0.01f);
+			float error = AngleBetweenDegrees(f.soleUp, rampNormal);
+			if (pass == 0)
+			{
+				VALIDATE(error < 0.5f);
+				VALIDATE(NearlyEqual(f.slopePitch.degrees, -slopeDegrees, 0.5f)); // toes up the ramp
+			}
+			else
+			{
+				VALIDATE(NearlyEqual(f.slopePitch.degrees, -10.0f, 0.01f));
+				VALIDATE(NearlyEqual(error, slopeDegrees - 10.0f, 0.5f));
+			}
+			VALIDATE(fabsf(f.slopeRoll.degrees) < 3.0f); // the feet end a few degrees off the line up the ramp as she homes on the goal, which rolls them a little across it
+		}
+	}
+	printf("Walk slope: passed\n");
+}
+
+// Heel strike and toe off: a swinging foot points its toes down as it pushes off and up as it lands, and lies flat soon after landing, the heel staying put
+void TestWalkRoll()
+{
+	WalkRun run;
+	run.Start();
+	IK::WalkSettings s = run.walker->GetSettings();
+	float toeOff = s.toeOffPitch.degrees, heelStrike = s.heelStrikePitch.degrees;
+
+	// Samples of the roll of swinging feet early and late in the swing
+	float earliest = 0, latest = 0;
+	int early = 0, late = 0;
+	for (float t = 0; t < 4.0f; t += run.dt)
+	{
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 0.9f });
+		run.Frame();
+		const IK::WalkReport& r = run.walker->Report();
+		if (r.swingFoot == EWalkFoot::None) continue;
+		const IK::WalkFootReport& f = r.feet[r.swingFoot == EWalkFoot::Left ? 0 : 1];
+		if (r.swingProgress > 0.1f && r.swingProgress < 0.2f) { earliest += f.roll.degrees; early++; }
+		if (r.swingProgress > 0.92f && r.swingProgress < 1.0f) { latest += f.roll.degrees; late++; }
+	}
+	VALIDATE(run.StopAndSettle(5.0f));
+	for (int i = 0; i < 30; i++) run.Frame();
+	run.Print("roll");
+	VALIDATE(early > 0 && late > 0);
+	earliest /= early;
+	latest /= late;
+	printf("Walk roll: toe off %.1f deg at 10-20%% of the swing, %.1f deg at 92-100%%\n", earliest, latest);
+	VALIDATE(earliest > 0.8f * toeOff);
+	VALIDATE(latest < -0.8f * heelStrike);
+	VALIDATE(NearlyEqual(run.maxToeOff, toeOff, 0.5f));
+	VALIDATE(run.maxHeelStrike > 0.95f * heelStrike && run.maxHeelStrike <= heelStrike + 0.01f);
+	VALIDATE(run.worstRollAfterLanding < 0.5f);
+	VALIDATE(run.worstSlip < 0.001f);
+	VALIDATE(run.worstSoleError < 1.0f);
+	VALIDATE(run.worstToeBelow < 0.002f);
+	const IK::WalkReport& r = run.walker->Report();
+	VALIDATE(fabsf(r.feet[0].roll.degrees) < 0.01f && fabsf(r.feet[1].roll.degrees) < 0.01f);
+	printf("Walk roll: passed\n");
+}
+
+// An arm the host uses is left alone, and swings again once it is free
+void TestWalkBusyArm()
+{
+	WalkRun run;
+	run.Start();
+	run.walker->SetArmBusy(EWalkFoot::Left, true);
+
+	// The host holds the left hand out in front of its shoulder, a frame behind the body as it walks: a frame's travel is 15 mm
+	Vec3 reachOut{ 0.3f, 0, -0.15f };
+	Vec3 held{ 0,0,0 };
+	for (int i = 0; i < 60; i++)
+	{
+		held = BonePosition(*run.pose, run.walker->Model(), 14) + run.walker->ToWorldDirection(reachOut);
+		run.rig->SetLimbTarget("upperarm_l lowerarm_l hand_l", held, Vec3{ 0, 0, 1 }, 1);
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 0.9f });
+		run.Frame();
+	}
+	Vec3 hand = BonePosition(*run.pose, run.walker->Model(), 16);
+	VALIDATE(Length(hand - held) < 0.02f);
+	run.walker->SetArmBusy(EWalkFoot::Left, false);
+	run.Frame();
+	hand = BonePosition(*run.pose, run.walker->Model(), 16);
+	Vec3 wanted = BonePosition(*run.pose, run.walker->Model(), 14) + run.walker->ToWorldDirection(reachOut);
+	VALIDATE(Length(hand - wanted) > 0.05f);
+	printf("Walk busy arm: passed\n");
+}
+
+void TestWalk()
+{
+	TestWalkErrors();
+	TestRampFloor();
+	TestWalkCourse();
+	TestWalkPatrol();
+	TestWalkSlope();
+	TestWalkRoll();
+	TestWalkBusyArm();
+}
+
 // ---- Body slots (EAnimationSlot): animations on the LowerBody, UpperBody and Head of a body at once ----
 
 // A rig with no MarySue bone names, to show that slots know nothing of any doll:
@@ -7100,6 +7545,7 @@ int main(int argc, char* argv[])
 		TestCrossfade();
 		TestSlots();
 		TestIK();
+		TestWalk();
 
 		AutoFree<IDollLoaderSupervisor> loader = CreateDollLoader();
 		AutoFree<IO::IOSSupervisor> ios = IO::GetIOS();

@@ -89,7 +89,7 @@ namespace Rococo::Dolls::IK
 		const IDollFloorQuery* floor = nullptr;
 	};
 
-	// A test floor: a plane through (0, 0, baseHeight) with a normal, under axis aligned boxes with flat tops, such as stair steps. The highest surface in the search range wins
+	// A test floor: a plane through (0, 0, baseHeight) with a normal, under axis aligned boxes with flat tops, such as stair steps, and ramps. The highest surface in the search range wins
 	ROCOCO_INTERFACE IStepFloorSupervisor : IDollFloorQuery
 	{
 		virtual void Free() = 0;
@@ -102,6 +102,10 @@ namespace Rococo::Dolls::IK
 
 		// Adds a box from (x0, y0) to (x1, y1), in any order, whose top is at the height. Throws if the box has no area or the values are not finite
 		virtual void AddStep(float x0, float y0, float x1, float y1, float height) = 0;
+
+		// Adds a ramp: a plane rising in a straight line from the edge through start, at startHeight, to the edge through end, at endHeight, width metres across. The highest surface in range wins, as with steps,
+		// and its normal is the ramp's. Throws if a value is not finite, start and end are less than a centimetre apart, the width is not positive, or the ramp is steeper than 80 degrees
+		virtual void AddRamp(cr_vec2 start, cr_vec2 end, float width, float startHeight, float endHeight) = 0;
 
 		[[nodiscard]] virtual bool IsEmpty() const = 0;
 	};

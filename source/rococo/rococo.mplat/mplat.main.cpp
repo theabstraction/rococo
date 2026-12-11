@@ -676,7 +676,7 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 		{ *keyboard, *audio, *xbox360stick },
 
 		// Platform world
-		{ *mobiles, *particles, *world, *ecs, *dollLoader, dollHouse->Interop()},
+		{ *mobiles, *particles, *world, *ecs, *dollLoader, dollHouse->Interop(), *dollHouse },
 
 		// Platform data
 		{

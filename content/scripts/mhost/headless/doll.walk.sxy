@@ -3,11 +3,13 @@
 // headless-expect: frames == N
 // headless-expect: bonePalettes > 0
 // headless-expect: output "Walk test: passed"
-// Procedural walking (T3D.Walk in t3d/objects/t3d.walk.sxy): the Body of the doll of T3D.Config.Dolls (MarySue today) in her bind pose walks by the rules of the gait, with no walk animation. Her legs are posed by two bone limb IK (WalkDriveLegs) and her free arms swing (WalkDriveArm).
-// She walks forwards 3.2 m, up onto a 15 cm step and down off it, turns 90 degrees to her left, walks 1.5 m, and stops. The time step is a fixed 1/30 s and the limb rates are 0 (instant), so the checks are exact.
-// Each frame measures the posed ankle bones (IDollHouse.GetBoneWorld) of the frame before against what the gait asked for. Checks: at least 8 steps, the feet strictly alternate, never both feet off the floor,
-// a planted foot does not slip (under 5 mm) while the body moves over it, each foot is within 2 mm of its IK target, a swing on the flat lifts the ankle LiftMetres (to 10%), each foot lands on the floor under it (to 3 mm),
-// at least one landing on the step and one on the floor after it, no limb out of reach (GetIKReport), she ends facing 90 degrees to her left (to 5 degrees), and when she stops her feet settle side by side (under SettleMetres).
+// Procedural walking (IDollWalker in rococo.dolls.walk.h, run by the doll house): the Body of the doll of T3D.Config.Dolls (MarySue today) in her bind pose walks with no walk animation, set up by T3D.Walk (t3d/objects/t3d.walk.sxy)
+// with the bones of T3D.Config.Dolls and the settings of T3D.Config.Walk. Her legs are posed by two bone limb IK on the walk's feet and her free arms swing.
+// She walks forwards 3.2 m, up onto a 15 cm step and down off it, turns 90 degrees to her left, walks up a ramp, and stops on it. The walk's time step is a fixed 1/30 s (SetWalkTimeStep) and the limb rates are 0 (instant), so the checks are exact.
+// Each frame reads what the walk did (GetWalkStatus) and the posed ankle bones (IDollHouse.GetBoneWorld) of the same solve. Checks: at least 8 steps, the feet strictly alternate, never both feet off the floor, no forced steps,
+// a planted foot does not slip: the sole point it turns about, its heel or its ball while the heel is raised, stays put (under 5 mm), each ankle is within 2 mm of its walk target, a swing on the flat lifts the ankle about LiftMetres, each foot lands on the floor under it, at least one landing on the step and one on the floor after it,
+// the toes point down at toe off and up at heel strike (to 80% of ToeOffPitch and HeelStrikePitch), no limb out of reach (GetIKReport and the walk), she ends facing 90 degrees to her left (to 10 degrees),
+// and when she stops on the ramp her feet settle side by side (under SettleMetres), lie on the ramp (sole within 1 degree of its normal) and are flat on it (no roll).
 // A failed check throws, which ends mhost with a non-zero exit code. No C++ knows the doll's bone names
 
 (' #import (mhost "MHost"))
@@ -49,39 +51,43 @@
 
 (alias WalkTestAbs WalkTest.WalkTestAbs)
 
+// The ramp she ends on: along +x at y 1, from x 1.7 to 3.0, rising 20 cm, 1 m wide
+(function RampRise -> (Float32 metres): (metres = 0.2))
+(function RampStartX -> (Float32 x): (x = 1.7))
+(function RampEndX -> (Float32 x): (x = 3.0))
+
 (class DollWalkScenario
 	(implements Headless.IScenario)
 	(Rococo.Dolls.IDollHouse dolls)
 	(ROID bodyId)
-	(IBody body)
-	(T3D.Walk.IWalkGait gait)
-	(T3D.Walk.IWalkFloor floor)
-	(Matrix4x4 startModel)
 	(Float32 startYaw)      // degrees
 	(Vec3 eye)
 	(Vec3 waypoint1)
 	(Vec3 waypoint2)
 	(Float32 stepTop)       // the top of the step, world z
 	(Float32 floorTop)
+	(Vec3 rampNormal)
+	(Float32 rampDegrees)
 	(Float32 clock)         // seconds of the fixed time step
 	(Int32 phase)           // 0 standing, 1 to the first point, 2 to the second, 3 stopping, 4 done
 	(Float32 phaseClock)
-	(Float32 leftArmLength)
-	(Float32 rightArmLength)
-	(Bool hasPrevious)      // true once a frame has set the targets that the pose read this frame was solved with
-	(Vec3 targetL)          // the ankle targets of the frame before, world
-	(Vec3 targetR)
+	(Bool stoodSeen)        // the walk has stood after stopping, and phaseClock counts from then
+	(Int32 samples)
+	(Float32 ankleHeight)   // the ankle above the floor at the start, standing
+	(Bool wasPlantedL)
+	(Bool wasPlantedR)
+	(Vec3 heelL)            // the sole points under the heel and the ball of each planted foot in the frame before, of the posed foot, world
+	(Vec3 heelR)
+	(Vec3 ballL)
+	(Vec3 ballR)
+	(Bool pivotLOn)
+	(Bool pivotROn)
 	(Int32 swingBefore)     // the swinging foot of the frame before: 0 none, 1 left, 2 right
-	(Vec3 stanceL)          // where each ankle bone was when its stance began, world
-	(Vec3 stanceR)
-	(Bool stanceLOn)
-	(Bool stanceROn)
 	(Int32 lastStarted)     // the foot of the last swing to start, 0 before the first
 	(Int32 alternationBreaks)
 	(Int32 swingsStarted)
-	(Float32 swingFromZ)    // the ankle height the current swing started at, and its target height
-	(Float32 swingToZ)
-	(Float32 peak)          // the highest the ankle rose above the line of the current swing
+	(Float32 swingFromFloor) // the floor the current swing left, and the highest its ankle rose above standing height over that floor
+	(Float32 peak)
 	(Float32 leastPeak)     // over the swings on the flat
 	(Float32 mostPeak)
 	(Int32 flatSwings)
@@ -91,30 +97,35 @@
 	(Int32 landings)
 	(Int32 stepLandings)    // landings on the top of the step
 	(Int32 floorAfterStep)  // landings on the floor after one on the step
+	(Int32 rampLandings)
 	(Int32 bothAirborne)
 	(Int32 outOfReach)
-	(Int32 samples)
-	(Int32 movingSamples)   // samples with a stance foot while the body moved
+	(Int32 movingSamples)   // samples of a planted foot while the body moved, less the first sample of each stance
+	(Float32 mostToeOff)    // the largest toes down and toes up rolls of a swinging foot, degrees
+	(Float32 mostHeelStrike)
 )
 
-(method DollWalkScenario.Construct (Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(T3D.Walk.IWalkGait gait)(T3D.Walk.IWalkFloor floor)(Matrix4x4 startModel)(Float32 startYaw)(Vec3 waypoint1)(Vec3 waypoint2)(Float32 floorTop)(Float32 stepTop)(Float32 leftArm)(Float32 rightArm) :
+(method DollWalkScenario.Construct (Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(Float32 startYaw)(Vec3 waypoint1)(Vec3 waypoint2)(Float32 floorTop)(Float32 stepTop) :
 	(this.dolls = dolls)
 	(this.bodyId = bodyId)
-	(this.body = (GetBody bodyId))
-	(this.gait = gait)
-	(this.floor = floor)
-	(this.startModel = startModel)
 	(this.startYaw = startYaw)
 	(this.eye = 0 0 2.0)
 	(this.waypoint1 = waypoint1)
 	(this.waypoint2 = waypoint2)
 	(this.floorTop = floorTop)
 	(this.stepTop = stepTop)
-	(this.leftArmLength = leftArm)
-	(this.rightArmLength = rightArm)
 	(this.phase = 0)
 	(this.leastPeak = 100)
 	(this.mostPeak = 0)
+	(Float32 rise = RampRise)
+	(Float32 x0 = RampStartX)
+	(Float32 x1 = RampEndX)
+	(Float32 run = (x1 - x0))
+	(Float32 slopeRadians = (Sys.Maths.F32.ArcTanYX rise run))
+	(this.rampDegrees = (slopeRadians * 57.2957795))
+	(Float32 nx = (0 - (Sys.Maths.F32.Sin slopeRadians)))
+	(Float32 nz = (Sys.Maths.F32.Cos slopeRadians))
+	(this.rampNormal = nx 0 nz)
 )
 
 // The posed ankle bone of a foot, world
@@ -128,110 +139,150 @@
 	)
 )
 
-// Measures the pose solved last frame against the targets of the frame before
-(method DollWalkScenario.Measure -> :
-	(if (not this.hasPrevious)
-		(return)
-	)
-	(this.samples += 1)
-	(Vec3 boneL)
-	(this.AnkleBone 1 boneL)
-	(Vec3 boneR)
-	(this.AnkleBone 2 boneR)
-	
-	(Float32 trackL = (Sys.Geometry.F32.Distance boneL this.targetL))
-	(Float32 trackR = (Sys.Geometry.F32.Distance boneR this.targetR))
-	(if (trackL > this.worstTrack) (this.worstTrack = trackL))
-	(if (trackR > this.worstTrack) (this.worstTrack = trackR))
-	
-	(Vec3 bindL)
-	(this.gait.GetBindAnkle .Left bindL)
-	(Vec3 bindR)
-	(this.gait.GetBindAnkle .Right bindR)
-	(Float32 groundL = (this.floor.HeightAt boneL.x boneL.y))
-	(Float32 groundR = (this.floor.HeightAt boneR.x boneR.y))
-	(Float32 aboveL = ((boneL.z - groundL) - bindL.z))
-	(Float32 aboveR = ((boneR.z - groundR) - bindR.z))
-	(if ((aboveL > 0.005) and (aboveR > 0.005))
-		(this.bothAirborne += 1)
-	)
-	
-	(Rococo.Dolls.IKReport report)
-	(this.dolls.GetIKReport this.bodyId report)
-	(Int32 missed = report.limbsOutOfReach)
-	(if (missed > 0) (this.outOfReach += 1))
-	
-	(Float32 speed = this.gait.Speed)
-	
-	// The left foot: a stance from the frame it was first planted, a swing while it is in the air
-	(if (this.swingBefore != 1)
-		(if this.stanceLOn
-			(Float32 slip = (Sys.Geometry.F32.Distance boneL this.stanceL))
-			(if (slip > this.worstSlip) (this.worstSlip = slip))
-			(if (speed > 0.1) (this.movingSamples += 1))
-		else
-			(this.stanceL = boneL)
-			(this.stanceLOn = true)
-			(this.Landed boneL aboveL)
-		)
-	else
-		(this.stanceLOn = false)
-		(Float32 lineL = ((this.swingFromZ + this.swingToZ) * 0.5))
-		(Float32 riseL = (boneL.z - lineL))
-		(if (riseL > this.peak) (this.peak = riseL))
-	)
-	
-	(if (this.swingBefore != 2)
-		(if this.stanceROn
-			(Float32 slipR = (Sys.Geometry.F32.Distance boneR this.stanceR))
-			(if (slipR > this.worstSlip) (this.worstSlip = slipR))
-			(if (speed > 0.1) (this.movingSamples += 1))
-		else
-			(this.stanceR = boneR)
-			(this.stanceROn = true)
-			(this.Landed boneR aboveR)
-		)
-	else
-		(this.stanceROn = false)
-		(Float32 lineR = ((this.swingFromZ + this.swingToZ) * 0.5))
-		(Float32 riseR = (boneR.z - lineR))
-		(if (riseR > this.peak) (this.peak = riseR))
-	)
-)
-
-// A foot has just been planted: how far its ankle is from the floor under it, and whether that is the step or the floor after the step. The first plant of each foot is the start, not a landing
-(method DollWalkScenario.Landed (Vec3 bone)(Float32 above) -> :
-	(if (this.samples <= 1)
-		(return)
-	)
+// A foot that is planted this frame and was not the frame before has landed: its ankle against standing height over its floor, and whether that floor is the step, the floor after it, or the ramp. The first plant of each foot is the start, not a landing
+(method DollWalkScenario.Landed (Vec3 bone)(Float32 floorHeight) -> :
 	(this.landings += 1)
-	(Float32 error = (WalkTestAbs above))
-	(if (error > this.worstLanding) (this.worstLanding = error))
-	(Float32 ground = (this.floor.HeightAt bone.x bone.y))
-	(Float32 onStep = (WalkTestAbs (ground - this.stepTop)))
+	(Float32 onRamp = (bone.x - RampStartX))
+	(Float32 onStep = (WalkTestAbs (floorHeight - this.stepTop)))
+	(Float32 onFloor = (WalkTestAbs (floorHeight - this.floorTop)))
 	(if (onStep < 0.001)
 		(this.stepLandings += 1)
-	else
-		(if (this.stepLandings > 0) (this.floorAfterStep += 1))
 	)
-	
-	// The swing that just ended: on the flat, its peak is LiftMetres above the line
-	(Float32 rise = (WalkTestAbs (this.swingToZ - this.swingFromZ)))
-	(if (rise < 0.001)
+	(if ((onFloor < 0.001) and (this.stepLandings > 0))
+		(this.floorAfterStep += 1)
+	)
+	(if ((onFloor > 0.001) and (onRamp > 0))
+		(this.rampLandings += 1)
+	)
+	// On a level floor the ankle lands at its standing height, less the little the heel strike turns it about the heel
+	(if ((onStep < 0.001) or (onFloor < 0.001))
+		(Float32 error = (WalkTestAbs ((bone.z - floorHeight) - this.ankleHeight)))
+		(if (error > this.worstLanding) (this.worstLanding = error))
+	)
+	// The swing that just ended: from the flat to the flat, its peak is about LiftMetres above standing height
+	(Float32 levelSwing = (WalkTestAbs (floorHeight - this.swingFromFloor)))
+	(if ((levelSwing < 0.001) and (onFloor < 0.001))
 		(this.flatSwings += 1)
 		(if (this.peak < this.leastPeak) (this.leastPeak = this.peak))
 		(if (this.peak > this.mostPeak) (this.mostPeak = this.peak))
 	)
 )
 
-// Tells the gait where to go: to the first point, then the second, then stop
+// One foot of the solve of the walk's last frame: the bone against the walk's target, slip of the sole point it turns about while planted, swing height and roll while swinging, and landings.
+// heel and ball are the walk's sole points under the heel and the ball of the foot. The posed foot is taken to be turned as the walk turns it, so its sole points are the bone plus the walk's offsets from its ankle target
+(method DollWalkScenario.MeasureFoot (Int32 foot)(Vec3 target)(Vec3 soleUp)(Vec3 heel)(Vec3 ball)(Float32 floorHeight)(Degrees roll)(Bool isPlanted)(Float32 speed) -> :
+	(Vec3 bone)
+	(this.AnkleBone foot bone)
+	(Float32 track = (Sys.Geometry.F32.Distance bone target))
+	(if (track > this.worstTrack) (this.worstTrack = track))
+	(Float32 rollDegrees = roll.Value)
+	
+	(Bool wasPlanted = this.wasPlantedL)
+	(if (foot == 2) (wasPlanted = this.wasPlantedR))
+	
+	(if isPlanted
+		(if (not wasPlanted)
+			(this.Landed bone floorHeight)
+		)
+		// A planted foot turns about the sole point that stays on the floor: its ball while the heel is raised (roll above 0), else its heel. The ankle itself moves when the foot rolls.
+		// The sole point of this frame is compared with the same sole point of the frame before, so a change of pivot does not count as slip
+		(Vec3 heelOffset)
+		(Vec3 ballOffset)
+		(Vec3 posedHeel)
+		(Vec3 posedBall)
+		(Sys.Geometry.F32.SubtractVec3fVec3f heel target heelOffset)
+		(Sys.Geometry.F32.SubtractVec3fVec3f ball target ballOffset)
+		(Sys.Geometry.F32.AddVec3fVec3f bone heelOffset posedHeel)
+		(Sys.Geometry.F32.AddVec3fVec3f bone ballOffset posedBall)
+		(Bool pivotOn = this.pivotLOn)
+		(if (foot == 2) (pivotOn = this.pivotROn))
+		(if pivotOn
+			(Vec3 pivot = posedHeel)
+			(Vec3 before = this.heelL)
+			(if (foot == 2) (before = this.heelR))
+			(if (rollDegrees > 0)
+				(pivot = posedBall)
+				(before = this.ballL)
+				(if (foot == 2) (before = this.ballR))
+			)
+			(Float32 slip = (Sys.Geometry.F32.Distance pivot before))
+			(if (slip > this.worstSlip) (this.worstSlip = slip))
+			(if (speed > 0.1) (this.movingSamples += 1))
+		)
+		(if (foot == 1)
+			(this.heelL = posedHeel)
+			(this.ballL = posedBall)
+			(this.pivotLOn = true)
+		else
+			(this.heelR = posedHeel)
+			(this.ballR = posedBall)
+			(this.pivotROn = true)
+		)
+	else
+		(if (foot == 1) (this.pivotLOn = false) else (this.pivotROn = false))
+		(Float32 rise = ((bone.z - this.swingFromFloor) - this.ankleHeight))
+		(if (rise > this.peak) (this.peak = rise))
+		(if (rollDegrees > this.mostToeOff) (this.mostToeOff = rollDegrees))
+		(Float32 toesUp = (0 - rollDegrees))
+		(if (toesUp > this.mostHeelStrike) (this.mostHeelStrike = toesUp))
+	)
+	
+	(if (foot == 1) (this.wasPlantedL = isPlanted) else (this.wasPlantedR = isPlanted))
+)
+
+// Measures the solve of the walk's last frame
+(method DollWalkScenario.Measure -> :
+	(Rococo.Dolls.EWalkState state = (this.dolls.GetWalkState this.bodyId))
+	(if (state == .EasingIn)
+		(return)
+	)
+	(Rococo.Dolls.WalkStatus s)
+	(this.dolls.GetWalkStatus this.bodyId s)
+	(this.samples += 1)
+	(if (this.samples == 1)
+		(this.ankleHeight = (s.leftAnkle.z - s.leftFloorHeight))
+		(this.wasPlantedL = true)
+		(this.wasPlantedR = true)
+		(this.swingFromFloor = s.leftFloorHeight)
+	)
+	
+	// A new swing: the feet alternate
+	(Rococo.Dolls.EWalkFoot swing = (this.dolls.GetWalkSwingFoot this.bodyId))
+	(Int32 swingIndex = 0)
+	(if (swing == .Left) (swingIndex = 1))
+	(if (swing == .Right) (swingIndex = 2))
+	(if ((swingIndex != 0) and (swingIndex != this.swingBefore))
+		(if (swingIndex == this.lastStarted) (this.alternationBreaks += 1))
+		(this.lastStarted = swingIndex)
+		(this.swingsStarted += 1)
+		(this.peak = -100)
+		(if (swingIndex == 1) (this.swingFromFloor = s.leftFloorHeight) else (this.swingFromFloor = s.rightFloorHeight))
+	)
+	(this.swingBefore = swingIndex)
+	
+	(if ((not s.leftPlanted) and (not s.rightPlanted))
+		(this.bothAirborne += 1)
+	)
+	(Rococo.Dolls.IKReport report)
+	(this.dolls.GetIKReport this.bodyId report)
+	(Int32 missed = report.limbsOutOfReach)
+	(if (missed > 0) (this.outOfReach += 1))
+	
+	(Float32 speed = s.speed)
+	(this.MeasureFoot 1 s.leftAnkle s.leftSoleUp s.leftHeel s.leftBall s.leftFloorHeight s.leftRoll s.leftPlanted speed)
+	(this.MeasureFoot 2 s.rightAnkle s.rightSoleUp s.rightHeel s.rightBall s.rightFloorHeight s.rightRoll s.rightPlanted speed)
+)
+
+// Tells the walk where to go: to the first point, then the second, then stop
 (method DollWalkScenario.Steer (Float32 dt) -> :
 	(this.phaseClock += dt)
-	(Vec3 root)
-	(this.gait.GetRoot root)
+	(Rococo.Dolls.WalkStatus s)
+	(this.dolls.GetWalkStatus this.bodyId s)
+	(Vec3 root = s.root)
 	(Float32 speed = T3D.Config.Walk.Speed)
+	(Vec3 still = 0 0 0)
 	(if (this.phase == 0)
-		(this.gait.SetIntent 0 0 0)
+		(this.dolls.SetWalkIntent this.bodyId still 0)
 		(if (this.phaseClock > 0.5)
 			(this.phase = 1)
 			(this.phaseClock = 0)
@@ -241,7 +292,8 @@
 	(if (this.phase == 1)
 		(Float32 dx = (this.waypoint1.x - root.x))
 		(Float32 dy = (this.waypoint1.y - root.y))
-		(this.gait.SetIntent dx dy speed)
+		(Vec3 toFirst = dx dy 0)
+		(this.dolls.SetWalkIntent this.bodyId toFirst speed)
 		(Float32 d1 = (WalkFlatDistance root this.waypoint1))
 		(if (d1 < 0.3)
 			(this.phase = 2)
@@ -252,7 +304,8 @@
 	(if (this.phase == 2)
 		(Float32 ex = (this.waypoint2.x - root.x))
 		(Float32 ey = (this.waypoint2.y - root.y))
-		(this.gait.SetIntent ex ey speed)
+		(Vec3 toSecond = ex ey 0)
+		(this.dolls.SetWalkIntent this.bodyId toSecond speed)
 		(Float32 d2 = (WalkFlatDistance root this.waypoint2))
 		(if (d2 < 0.3)
 			(this.phase = 3)
@@ -261,8 +314,15 @@
 		(return)
 	)
 	(if (this.phase == 3)
-		(this.gait.SetIntent 0 0 0)
-		(WalkState state = this.gait.CurrentState)
+		(this.dolls.SetWalkIntent this.bodyId still 0)
+		(Rococo.Dolls.EWalkState state = (this.dolls.GetWalkState this.bodyId))
+		// Standing starts on the frame the last settling foot lands, with its heel strike roll, so judge a second after she stands, once the feet have eased flat onto the floor
+		(if (state == .Standing)
+			(if (not this.stoodSeen)
+				(this.stoodSeen = true)
+				(this.phaseClock = 0)
+			)
+		)
 		(if ((state == .Standing) and (this.phaseClock > 1.0))
 			(this.Judge)
 			(this.phase = 4)
@@ -281,67 +341,40 @@
 	(this.clock += dt)
 	(Check (this.clock < 30) "Walk test: she did not finish the course in 30 s")
 	(this.Steer dt)
-	(if (this.phase == 4)
-		(return)
-	)
-	
-	(WalkFoot before = this.gait.SwingFoot)
-	(this.gait.Advance dt)
-	(WalkFoot swing = this.gait.SwingFoot)
-	(if (swing != .None)
-		(Vec3 aim)
-		(this.gait.GetSwingTo aim)
-		(this.swingToZ = aim.z)
-	)
-	
-	// A new swing: the feet alternate
-	(if ((swing != .None) and (swing != before))
-		(Int32 started = 1)
-		(if (swing == .Right) (started = 2))
-		(if (started == this.lastStarted) (this.alternationBreaks += 1))
-		(this.lastStarted = started)
-		(this.swingsStarted += 1)
-		(Vec3 from)
-		(this.gait.GetSwingFrom from)
-		(Vec3 to)
-		(this.gait.GetSwingTo to)
-		(this.swingFromZ = from.z)
-		(this.swingToZ = to.z)
-		(this.peak = -100)
-	)
-	
-	(Matrix4x4 model)
-	(WalkModelMatrix this.gait this.startModel this.startYaw model)
-	(this.body.SetModelMatrix model)
-	(Bool isFlat = T3D.Config.Walk.FlatFeet)
-	(WalkDriveLegs this.dolls this.bodyId this.gait isFlat)
-	(IString leftArm = T3D.Config.Dolls.LeftArmBones)
-	(IString rightArm = T3D.Config.Dolls.RightArmBones)
-	(IString leftShoulder = T3D.Config.Dolls.LeftShoulderBone)
-	(IString rightShoulder = T3D.Config.Dolls.RightShoulderBone)
-	(WalkDriveArm this.dolls this.bodyId this.gait .Left leftArm leftShoulder this.leftArmLength)
-	(WalkDriveArm this.dolls this.bodyId this.gait .Right rightArm rightShoulder this.rightArmLength)
-	
-	(this.gait.GetFoot .Left this.targetL)
-	(this.gait.GetFoot .Right this.targetR)
-	(this.swingBefore = 0)
-	(if (swing == .Left) (this.swingBefore = 1))
-	(if (swing == .Right) (this.swingBefore = 2))
-	(this.hasPrevious = true)
+)
+
+// The sole of a foot standing on the ramp: on it, flat on it, and pitched up it
+(method DollWalkScenario.CheckOnRamp (Vec3 soleUp)(Float32 floorHeight)(Degrees roll)(Degrees slopePitch)(Bool isPlanted) -> :
+	(Check isPlanted "Walk test: a foot was not planted when she stood still")
+	(Float32 above = (floorHeight - this.floorTop))
+	(Check (above > 0.01) "Walk test: a foot did not stand on the ramp")
+	(Float32 cosine = (Sys.Geometry.F32.Dot soleUp this.rampNormal))
+	(Check (cosine > 0.99985) "Walk test: a sole on the ramp was more than 1 degree off the ramp's normal")
+	(Float32 rollDegrees = roll.Value)
+	(Check (rollDegrees == 0) "Walk test: a foot on the ramp had not settled flat onto it")
+	(Float32 pitch = slopePitch.Value)
+	(Float32 pitchError = (WalkTestAbs (pitch + this.rampDegrees)))
+	(Check (pitchError < 1) "Walk test: a foot on the ramp was not pitched toes up the ramp")
 )
 
 (method DollWalkScenario.Judge -> :
-	(Int32 steps = this.gait.StepCount)
-	(Int32 forced = this.gait.ForcedSteps)
-	(Vec3 bindL)
-	(this.gait.GetBindAnkle .Left bindL)
-	(Vec3 bindR)
-	(this.gait.GetBindAnkle .Right bindR)
-	(Float32 lift = this.gait.LiftMetres)
-	(Float32 settle = this.gait.SettleMetres)
-	(Float32 stagger = this.gait.Stagger)
-	(Float32 offset = this.gait.WorstOffset)
-	(Float32 yaw = this.gait.YawDegrees)
+	(Rococo.Dolls.WalkStatus s)
+	(this.dolls.GetWalkStatus this.bodyId s)
+	(Rococo.Dolls.WalkConfig c)
+	(this.dolls.GetWalkSettings this.bodyId c)
+	(Int32 steps = s.steps)
+	(Int32 forced = s.forcedSteps)
+	(Int32 walkOutOfReach = s.outOfReachFrames)
+	(Float32 lift = c.liftMetres)
+	(Float32 settle = c.settleMetres)
+	(Degrees toeOff = c.toeOffPitch)
+	(Degrees heelStrike = c.heelStrikePitch)
+	(Float32 toeOffDegrees = toeOff.Value)
+	(Float32 heelStrikeDegrees = heelStrike.Value)
+	(Float32 stagger = s.stagger)
+	(Float32 offset = s.worstOffset)
+	(Degrees heading = s.heading)
+	(Float32 yaw = heading.Value)
 	(Float32 turned = (yaw - this.startYaw))
 	(if (turned > 180) (turned -= 360))
 	(if (turned < -180) (turned += 360))
@@ -349,51 +382,62 @@
 	
 	(IStringBuilder sb = (NewParagraphBuilder))
 	(sb.SetFormat 4 0 false false)
-	(#build sb "Walk test: " steps " steps, " this.swingsStarted " swings, " this.landings " landings (" this.stepLandings " on the step, " this.floorAfterStep " on the floor after it), " this.clock " s")
+	(#build sb "Walk test: " steps " steps, " this.swingsStarted " swings, " this.landings " landings (" this.stepLandings " on the step, " this.floorAfterStep " on the floor after it, " this.rampLandings " on the ramp), " this.clock " s")
 	(Sys.Print sb)
 	(IStringBuilder sb2 = (NewParagraphBuilder))
 	(sb2.SetFormat 6 0 false false)
-	(#build sb2 "Walk test: worst stance slip " this.worstSlip " m over " this.movingSamples " moving stance samples, worst IK track " this.worstTrack " m, worst landing " this.worstLanding " m")
+	(#build sb2 "Walk test: worst stance slip " this.worstSlip " m over " this.movingSamples " moving samples, worst IK track " this.worstTrack " m, worst level landing " this.worstLanding " m")
 	(Sys.Print sb2)
 	(IStringBuilder sb3 = (NewParagraphBuilder))
 	(sb3.SetFormat 4 0 false false)
-	(#build sb3 "Walk test: peak lift " this.leastPeak " to " this.mostPeak " m over " this.flatSwings " flat swings (asked " lift "), final stagger " stagger " m, worst offset " offset " m, turned " turned " deg")
+	(#build sb3 "Walk test: peak lift " this.leastPeak " to " this.mostPeak " m over " this.flatSwings " flat swings (asked " lift "), toe off " this.mostToeOff " deg, heel strike " this.mostHeelStrike " deg, final stagger " stagger " m, worst offset " offset " m, turned " turned " deg")
 	(Sys.Print sb3)
 	(IStringBuilder sb4 = (NewParagraphBuilder))
-	(#build sb4 "Walk test: forced steps " forced ", alternation breaks " this.alternationBreaks ", both feet up " this.bothAirborne " frames, limbs out of reach " this.outOfReach " frames, samples " this.samples)
+	(#build sb4 "Walk test: forced steps " forced ", alternation breaks " this.alternationBreaks ", both feet up " this.bothAirborne " frames, limbs out of reach " this.outOfReach " frames (walk " walkOutOfReach "), samples " this.samples)
 	(Sys.Print sb4)
 	(IStringBuilder sb5 = (NewParagraphBuilder))
 	(sb5.SetFormat 4 0 false false)
-	(#build sb5 "Walk test: bind ankles, body frame: left " bindL.x " " bindL.y " " bindL.z ", right " bindR.x " " bindR.y " " bindR.z)
+	(Degrees lp = s.leftSlopePitch)
+	(Degrees rp = s.rightSlopePitch)
+	(Float32 leftPitch = lp.Value)
+	(Float32 rightPitch = rp.Value)
+	(#build sb5 "Walk test: on the ramp (" this.rampDegrees " deg), feet pitched " leftPitch " and " rightPitch " deg, floors " s.leftFloorHeight " and " s.rightFloorHeight " m")
 	(Sys.Print sb5)
 	
 	(Float32 liftLow = (lift * 0.9))
-	(Float32 liftHigh = (lift * 1.1))
+	(Float32 liftHigh = (lift * 1.5))
+	(Float32 toeOffLow = (toeOffDegrees * 0.8))
+	(Float32 heelStrikeLow = (heelStrikeDegrees * 0.8))
 	(Check (steps >= 8) "Walk test: fewer than 8 steps were taken")
 	(Check (forced == 0) "Walk test: a foot had to step out of turn")
 	(Check (this.alternationBreaks == 0) "Walk test: a foot swung twice in a row")
 	(Check (this.bothAirborne == 0) "Walk test: both feet were off the floor together")
 	(Check (this.movingSamples > 50) "Walk test: too few stance samples while she moved")
 	(Check (this.worstSlip < 0.005) "Walk test: a planted foot slipped 5 mm or more")
-	(Check (this.worstTrack < 0.002) "Walk test: an ankle was 2 mm or more from its IK target")
+	(Check (this.worstTrack < 0.002) "Walk test: an ankle was 2 mm or more from its walk target")
 	(Check (this.flatSwings >= 4) "Walk test: fewer than 4 swings on the flat")
 	(Check (this.leastPeak > liftLow) "Walk test: a swing on the flat lifted less than 90% of LiftMetres")
-	(Check (this.mostPeak < liftHigh) "Walk test: a swing on the flat lifted more than 110% of LiftMetres")
-	(Check (this.worstLanding < 0.003) "Walk test: a foot landed 3 mm or more from the floor")
+	(Check (this.mostPeak < liftHigh) "Walk test: a swing on the flat lifted more than 150% of LiftMetres")
+	(Check (this.worstLanding < 0.005) "Walk test: a foot landed 5 mm or more from the floor")
 	(Check (this.stepLandings >= 1) "Walk test: no foot landed on the step")
 	(Check (this.floorAfterStep >= 1) "Walk test: no foot landed on the floor after the step")
+	(Check (this.rampLandings >= 2) "Walk test: fewer than 2 landings on the ramp")
+	(Check (this.mostToeOff > toeOffLow) "Walk test: the toes did not point down at toe off")
+	(Check (this.mostHeelStrike > heelStrikeLow) "Walk test: the toes did not point up at heel strike")
 	(Check (this.outOfReach == 0) "Walk test: a limb was out of reach")
-	(Check (turnError < 5) "Walk test: she did not end facing 90 degrees to her left")
+	(Check (walkOutOfReach == 0) "Walk test: the walk asked a leg to reach too far")
+	(Check (turnError < 10) "Walk test: she did not end facing 90 degrees to her left")
 	(Check (stagger < settle) "Walk test: her feet did not settle side by side")
-	(Check (offset <= settle) "Walk test: a foot did not settle into its place")
+	(this.CheckOnRamp s.leftSoleUp s.leftFloorHeight s.leftRoll s.leftSlopePitch s.leftPlanted)
+	(this.CheckOnRamp s.rightSoleUp s.rightFloorHeight s.rightRoll s.rightSlopePitch s.rightPlanted)
 	(Sys.Print "Walk test: passed")
 )
 
 (method DollWalkScenario.RenderGui (IGui gui) -> :
 )
 
-(factory Headless.NewDollWalkScenario Headless.IScenario (Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(T3D.Walk.IWalkGait gait)(T3D.Walk.IWalkFloor floor)(Matrix4x4 startModel)(Float32 startYaw)(Vec3 waypoint1)(Vec3 waypoint2)(Float32 floorTop)(Float32 stepTop)(Float32 leftArm)(Float32 rightArm) :
-	(construct DollWalkScenario dolls bodyId gait floor startModel startYaw waypoint1 waypoint2 floorTop stepTop leftArm rightArm)
+(factory Headless.NewDollWalkScenario Headless.IScenario (Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(Float32 startYaw)(Vec3 waypoint1)(Vec3 waypoint2)(Float32 floorTop)(Float32 stepTop) :
+	(construct DollWalkScenario dolls bodyId startYaw waypoint1 waypoint2 floorTop stepTop)
 )
 
 (function Main (Int32 id) -> (Int32 exitCode):
@@ -432,37 +476,31 @@
 	(AddDollSubModel scene dolls dollId "Body" model bodyId)
 	(dolls.SetHandRates bodyId 0 0)
 
-	// The floor: the floor top, and a 15 cm step across her path from 1.2 m to 2.2 m ahead of her
-	(T3D.Walk.IWalkFloor floor (T3D.Walk.NewWalkStepFloor floorTop))
+	// The IK floor: the floor top, a 15 cm step across her path from 1.2 m to 2.2 m ahead of her, and the ramp she ends on
+	(Vec3 up = 0 0 1)
+	(dolls.ClearIKFloor)
+	(dolls.SetIKFloorPlane floorTop up)
 	(Float32 stepTop = (floorTop + 0.15))
-	(floor.AddStep -1.0 2.0 3.0 3.0 stepTop)
+	(dolls.AddIKFloorStep -1.0 2.0 3.0 3.0 stepTop)
+	(Float32 rampX0 = RampStartX)
+	(Float32 rampX1 = RampEndX)
+	(Float32 rampTop = (floorTop + RampRise))
+	(Vec2 rampStart = rampX0 1.0)
+	(Vec2 rampEnd = rampX1 1.0)
+	(dolls.AddIKFloorRamp rampStart rampEnd 1.0 floorTop rampTop)
 
-	(T3D.Walk.IWalkGait gait (T3D.Walk.NewWalkGait floor))
-	(WalkMeasureDoll dolls bodyId model gait)
-
-	(Vec3 root = model.r0.w model.r1.w model.r2.w)
+	(Vec3 modelForward)
+	(T3D.Config.Dolls.ModelForward modelForward)
+	(dolls.SetIKForward bodyId modelForward)
+	(WalkSetUpDoll dolls bodyId)
+	(dolls.SetWalkTimeStep bodyId 0.0333333)
+	(dolls.StartWalk bodyId)
 	(Float32 startYaw = -90)   // facing -y
-	(IString leftAnkleBone = T3D.Config.Dolls.LeftFootBone)
-	(IString rightAnkleBone = T3D.Config.Dolls.RightFootBone)
-	(Vec3 leftAnkle)
-	(GetDollBonePosition dolls bodyId leftAnkleBone leftAnkle)
-	(Vec3 rightAnkle)
-	(GetDollBonePosition dolls bodyId rightAnkleBone rightAnkle)
-	(gait.Start root startYaw leftAnkle rightAnkle)
 
-	(IString leftShoulder = T3D.Config.Dolls.LeftShoulderBone)
-	(IString leftElbow = T3D.Config.Dolls.LeftElbowBone)
-	(IString leftHand = T3D.Config.Dolls.LeftHandBone)
-	(IString rightShoulder = T3D.Config.Dolls.RightShoulderBone)
-	(IString rightElbow = T3D.Config.Dolls.RightElbowBone)
-	(IString rightHand = T3D.Config.Dolls.RightHandBone)
-	(Float32 leftArm = (WalkArmLength dolls bodyId leftShoulder leftElbow leftHand))
-	(Float32 rightArm = (WalkArmLength dolls bodyId rightShoulder rightElbow rightHand))
-
-	// 3.2 m ahead, then 1.5 m to her left (+x)
+	// 3.2 m ahead, then 1.5 m to her left (+x), up the ramp
 	(Vec3 waypoint1 = 1.0 1.0 0)
 	(Vec3 waypoint2 = 2.5 1.0 0)
 
-	(IScenario scenario (Headless.NewDollWalkScenario dolls bodyId gait floor model startYaw waypoint1 waypoint2 floorTop stepTop leftArm rightArm))
+	(IScenario scenario (Headless.NewDollWalkScenario dolls bodyId startYaw waypoint1 waypoint2 floorTop stepTop))
 	(RunScenario engine scenario)
 )

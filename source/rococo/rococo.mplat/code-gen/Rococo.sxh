@@ -305,6 +305,33 @@
 	)
 )
 
+// A foot, or the leg or arm on its side, of a walking doll, see IDollHouse.GetWalkSwingFoot and EWalkFoot in rococo.dolls.walk.h
+(enum2 Int32
+	(as.sxy Rococo.Dolls.EWalkFoot "mplat")
+
+	// As with EAnimationSlotInterop, the interop enum stays out of rococo.dolls, which has its own Rococo::Dolls::EWalkFoot. The doll house maps one to the other
+	(as.cpp Rococo.MPlat.EWalkFootInterop)
+	(
+		(None 0)
+		(Left 1)
+		(Right 2)
+	)
+)
+
+// What the walk of a doll is doing, see IDollHouse.GetWalkState and EWalkState in rococo.dolls.walk.h. Off: not walking. Standing: both feet planted and in place. Walking: the body wants to move.
+// Settling: the body has stopped and a foot steps into place. EasingIn: just started, the legs ease onto the walk's feet before the body moves
+(enum2 Int32
+	(as.sxy Rococo.Dolls.EWalkState "mplat")
+	(as.cpp Rococo.MPlat.EWalkStateInterop)
+	(
+		(Off 0)
+		(Standing 1)
+		(Walking 2)
+		(Settling 3)
+		(EasingIn 4)
+	)
+)
+
 (interface
 	(as.sxy Rococo.Dolls.IDollHouse "mplat")
 	(as.cpp Rococo.Dolls.IDollHouse)
@@ -486,6 +513,37 @@
 		(ClearIKFloor)
 		(SetIKFloorPlane (Float32 baseHeight)(const Vec3 normal))
 		(AddIKFloorStep (Float32 x0)(Float32 y0)(Float32 x1)(Float32 y1)(Float32 height))
+		// A ramp of the test floor: a plane rising in a straight line from the edge through start, at startHeight, to the edge through end, at endHeight, width metres across. Where it overlaps the plane or a step the highest floor counts.
+		// Throws if a value is not finite, start and end are less than a centimetre apart, the width is not positive, or the ramp is steeper than 80 degrees
+		(AddIKFloorRamp (const Vec2 start)(const Vec2 end)(Float32 width)(Float32 startHeight)(Float32 endHeight))
+
+		// ---- Procedural walking, see rococo.dolls.walk.h. A walk moves the body over the IK floor (that of foot IK), plants and swings the feet, and drives the legs and the free arms with limb targets. It knows no bone names ----
+		// Each frame the walk advances after the animation is sampled and before the IK is solved, and puts the entity's body, and the bodies that follow its IK (FollowIK), at the walk's model matrix. Stand the doll in its bind pose, or an animation that leaves the legs alone.
+		// An arm given a target or an end orientation by SetLimbTarget, SetLimbTargetOnProp, SetLimbEndOrientation or SetLimbEndOrientationOnProp is left to the script and does not swing, until ClearLimbTarget frees it. Each call throws if the entity was not bound with BindSkinnedBody, and StartWalk if it has no legs (SetWalkLegs)
+
+		// The legs of the walk, two bone chains root first, such as "thigh_l calf_l foot_l" and "thigh_r calf_r foot_r" for MarySue, measured at the bind pose. Throws if a bone is not found, a chain is not parent to child, or a foot is not below its hip
+		(SetWalkLegs (ROID entityId)(IString leftLeg)(IString rightLeg))
+		// The arms that swing against the legs while they hold nothing, such as "upperarm_l lowerarm_l hand_l". Either may be blank for an arm that never swings
+		(SetWalkArms (ROID entityId)(IString leftArm)(IString rightArm))
+		// The settings of the walk, see WalkConfig. Get them, change what you need and set them. Setting throws if a value is out of range
+		(GetWalkSettings (ROID entityId)(out WalkConfig settings))
+		(SetWalkSettings (ROID entityId)(const WalkConfig settings))
+		// Starts walking from where the doll stands now: its model matrix gives the heading and the root, and the feet are planted on the floor under the ankles. Foot IK is turned off, as the walk plants the feet. Starting again restarts
+		(StartWalk (ROID entityId))
+		// A fixed time step for the walk of the doll, in seconds, used each frame instead of the frame time, so a headless test or a replay walks the same every run. 0, the default, uses the frame time. Throws if negative or over 0.25 s
+		(SetWalkTimeStep (ROID entityId)(Float32 seconds))
+		// Where to walk: a world direction (x and y count; zero keeps the last) and a speed in metres a second up to WalkConfig.speed. Speed 0 stops the body and it settles its feet. The walk turns and speeds up as WalkConfig says
+		(SetWalkIntent (ROID entityId)(const Vec3 direction)(Float32 speed))
+		// Ends the walk at once, wherever the feet are: the legs and the arms it swung ease back to the animation. Foot IK stays off until EnableFootIK. Does nothing if it is not walking
+		(StopWalk (ROID entityId))
+		// What the walk is doing, and which foot is in the air, Off and None if it is not walking
+		(GetWalkState (ROID entityId) -> (EWalkState state))
+		(GetWalkSwingFoot (ROID entityId) -> (EWalkFoot foot))
+		// What the walk did in the last frame, see WalkStatus
+		(GetWalkStatus (ROID entityId)(out WalkStatus status))
+		// A point or direction of the walking body's frame (x forward, y left, z up, from the root on the floor) in the world as the body is now, such as where a held prop or the head is
+		(GetWalkWorldPoint (ROID entityId)(const Vec3 bodyPoint)(out Vec3 worldPoint))
+		(GetWalkWorldDirection (ROID entityId)(const Vec3 bodyDirection)(out Vec3 worldDirection))
 	)
 	(factory Rococo.Dolls.DollHouse)
 )

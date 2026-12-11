@@ -8,6 +8,7 @@
 #include <RAL/RAL.h>
 #include <rococo.dolls.skinning.h>
 #include <rococo.dolls.ik.h>
+#include <rococo.dolls.walk.h>
 #include <rococo.maths.h>
 #include "rococo.mplat.dolls.h"
 #include <components/rococo.components.body.h>
@@ -127,6 +128,8 @@ namespace Rococo::Dolls
 			ROID id;
 			const Geometry::ISubModel* subModel = nullptr;
 			AutoFree<IK::IDollRig> rig;
+			AutoFree<IK::IDollWalker> walker; // Procedural walking with the rig (IDollHouse.SetWalkLegs, StartWalk), declared after the rig, which it refers to, so it is freed first
+			float walkTimeStep = 0; // IDollHouse.SetWalkTimeStep: a fixed time step for the walker, or 0 for the frame time
 			ROID leader;
 			const Geometry::ISubModel* leaderSubModel = nullptr; // The sub model the map was made for
 			std::vector<int32> leaderMap; // leaderMap[i] is the leader bone of bone i, or -1
@@ -472,6 +475,7 @@ namespace Rococo::Dolls
 				TransformPosition(s.socket, propPoint, OUT anchorPoint);
 				HString anchor = s.boneName;
 				WithRig("SetLimbTargetOnProp", dollId, [&](IK::IDollRig& rig) { rig.SetLimbTargetOnBone(chainBones, anchor, anchorPoint, pole, weight); });
+				NoteHostArm(dollId, chainBones, weight > 0);
 			}
 
 			void SetLimbEndOrientationOnProp(ROID dollId, const fstring& chainBones, ROID propId, const Vec3& fingers, const Vec3& palm, float weight) override
@@ -482,6 +486,7 @@ namespace Rococo::Dolls
 				TransformDirection(s.socket, palm, OUT anchorPalm);
 				HString anchor = s.boneName;
 				WithRig("SetLimbEndOrientationOnProp", dollId, [&](IK::IDollRig& rig) { rig.SetLimbEndOrientationOnBone(chainBones, anchor, anchorFingers, anchorPalm, weight); });
+				NoteHostArm(dollId, chainBones, weight > 0);
 			}
 
 			[[nodiscard]] const IK::IDollFloorQuery* CurrentFloor() const
@@ -566,11 +571,31 @@ namespace Rococo::Dolls
 							}
 						}
 
+						// A walk with a fixed time step (SetWalkTimeStep) solves its rig with the same step
+						float bodyDt = (b.walker && b.walkTimeStep > 0) ? b.walkTimeStep : dtSeconds;
+
+						if (b.walker && b.walker->Report().state != EWalkState::Off)
+						{
+							// The walk moves the body, and the bodies that follow its IK, such as the Face and Hair, before the rig is solved. Followers are solved in the second pass, so they are solved at the new model matrix too
+							b.walker->Advance(bodyDt, *pose, surroundings.floor);
+							Matrix4x4 walkModel = b.walker->Model();
+							auto walkBody = Components::API::ForIBodyComponent::Get(b.id);
+							if (walkBody) walkBody->SetModelMatrix(walkModel);
+							for (auto& f : ikBodies)
+							{
+								if (f.leader == b.id)
+								{
+									auto followerBody = Components::API::ForIBodyComponent::Get(f.id);
+									if (followerBody) followerBody->SetModelMatrix(walkModel);
+								}
+							}
+						}
+
 						if (b.rig && b.rig->IsActive())
 						{
 							auto body = Components::API::ForIBodyComponent::Get(b.id);
 							Matrix4x4 model = body ? body->Model() : Matrix4x4::Identity();
-							b.rig->Solve(*pose, model, dtSeconds, surroundings);
+							b.rig->Solve(*pose, model, bodyDt, surroundings);
 						}
 
 						if (hadCorrections || pose->HasIKCorrections())
@@ -599,6 +624,7 @@ namespace Rococo::Dolls
 				if (b && b->subModel != &body.subModel)
 				{
 					// Bound again to another sub model since the IK was made
+					b->walker = nullptr;
 					b->rig = nullptr;
 					b->subModel = &body.subModel;
 					b->leaderSubModel = nullptr;
@@ -771,11 +797,13 @@ namespace Rococo::Dolls
 			void SetLimbTarget(ROID entityId, const fstring& chainBones, const Vec3& target, const Vec3& pole, float weight) override
 			{
 				WithRig("SetLimbTarget", entityId, [&](IK::IDollRig& rig) { rig.SetLimbTarget(chainBones, target, pole, weight); });
+				NoteHostArm(entityId, chainBones, weight > 0);
 			}
 
 			void ClearLimbTarget(ROID entityId, const fstring& chainBones) override
 			{
 				WithRig("ClearLimbTarget", entityId, [&](IK::IDollRig& rig) { rig.ClearLimbTarget(chainBones); });
+				NoteHostArm(entityId, chainBones, false);
 			}
 
 			float GetLimbWeight(ROID entityId, const fstring& chainBones) override
@@ -800,6 +828,7 @@ namespace Rococo::Dolls
 			void SetLimbEndOrientation(ROID entityId, const fstring& chainBones, const Vec3& fingers, const Vec3& palm, float weight) override
 			{
 				WithRig("SetLimbEndOrientation", entityId, [&](IK::IDollRig& rig) { rig.SetLimbEndOrientation(chainBones, fingers, palm, weight); });
+				NoteHostArm(entityId, chainBones, weight > 0);
 			}
 
 			void SetLimbEndOffset(ROID entityId, const fstring& chainBones, const Vec3& localOffset) override
@@ -901,6 +930,238 @@ namespace Rococo::Dolls
 				out.clavicleTurn = r.clavicleTurn;
 			}
 
+			// ---- Procedural walking, see rococo.dolls.walk.h ----
+
+			// A script that targets an arm the walk swings takes it from the walk until it clears the target
+			void NoteHostArm(ROID entityId, cstr chainBones, bool isBusy)
+			{
+				IKBody* b = FindIKBody(entityId);
+				if (!b || !b->walker)
+				{
+					return;
+				}
+
+				EWalkFoot side = b->walker->ArmOfChain(chainBones);
+				if (side != EWalkFoot::None)
+				{
+					b->walker->SetArmBusy(side, isBusy);
+				}
+			}
+
+			// The walker of an entity, made with its rig on first use
+			IK::IDollWalker& GetWalker(cstr functionName, ROID entityId)
+			{
+				IK::IDollRig& rig = GetRig(functionName, entityId);
+				IKBody& b = GetIKBody(functionName, entityId);
+				if (!b.walker)
+				{
+					b.walker = IK::CreateDollWalker(rig, b.subModel->GetBoneArray());
+				}
+				return *b.walker;
+			}
+
+			template<class FN> void WithWalker(cstr functionName, ROID entityId, FN fn)
+			{
+				IK::IDollWalker& walker = GetWalker(functionName, entityId);
+				try
+				{
+					fn(walker);
+				}
+				catch (IException& ex)
+				{
+					Throw(ex.ErrorCode(), "IDollHouse.%s: %s", functionName, ex.Message());
+				}
+			}
+
+			void SetWalkLegs(ROID entityId, const fstring& leftLeg, const fstring& rightLeg) override
+			{
+				WithWalker("SetWalkLegs", entityId, [&](IK::IDollWalker& walker) { walker.SetLegs(leftLeg, rightLeg); });
+			}
+
+			void SetWalkArms(ROID entityId, const fstring& leftArm, const fstring& rightArm) override
+			{
+				WithWalker("SetWalkArms", entityId, [&](IK::IDollWalker& walker) { walker.SetArms(leftArm, rightArm); });
+			}
+
+			void GetWalkSettings(ROID entityId, Rococo::Dolls::WalkConfig& out) override
+			{
+				const IK::WalkSettings& s = GetWalker("GetWalkSettings", entityId).GetSettings();
+				out.speed = s.speed;
+				out.stepSeconds = s.stepSeconds;
+				out.doubleSupportSeconds = s.doubleSupportSeconds;
+				out.maxStepMetres = s.maxStepMetres;
+				out.acceleration = s.acceleration;
+				out.turnRate = s.turnRate;
+				out.turnSlowdown = s.turnSlowdown;
+				out.triggerMetres = s.triggerMetres;
+				out.turnTriggerMetres = s.turnTriggerMetres;
+				out.maxFootTwist = s.maxFootTwist;
+				out.settleMetres = s.settleMetres;
+				out.forcedStepReach = s.forcedStepReach;
+				out.leashStartReach = s.leashStartReach;
+				out.leashEndReach = s.leashEndReach;
+				out.leashStartDropMetres = s.leashStartDropMetres;
+				out.leashEndDropMetres = s.leashEndDropMetres;
+				out.liftMetres = s.liftMetres;
+				out.crouchMetres = s.crouchMetres;
+				out.bobMetres = s.bobMetres;
+				out.shiftMetres = s.shiftMetres;
+				out.legStretch = s.legStretch;
+				out.riseRate = s.riseRate;
+				out.maxPelvisDropMetres = s.maxPelvisDropMetres;
+				out.kneePoleMetres = s.kneePoleMetres;
+				out.maxStepUpMetres = s.maxStepUpMetres;
+				out.maxStepDownMetres = s.maxStepDownMetres;
+				out.orientFeet = s.orientFeet ? 1 : 0;
+				out.alignToFloor = s.alignToFloor ? 1 : 0;
+				out.maxAnklePitch = s.maxAnklePitch;
+				out.maxAnkleRoll = s.maxAnkleRoll;
+				out.toeOffPitch = s.toeOffPitch;
+				out.heelStrikePitch = s.heelStrikePitch;
+				out.footSettleRate = s.footSettleRate;
+				out.armSwingMetres = s.armSwingMetres;
+				out.armHangFraction = s.armHangFraction;
+				out.armOutwardsMetres = s.armOutwardsMetres;
+			}
+
+			void SetWalkSettings(ROID entityId, const Rococo::Dolls::WalkConfig& in) override
+			{
+				IK::WalkSettings s;
+				s.speed = in.speed;
+				s.stepSeconds = in.stepSeconds;
+				s.doubleSupportSeconds = in.doubleSupportSeconds;
+				s.maxStepMetres = in.maxStepMetres;
+				s.acceleration = in.acceleration;
+				s.turnRate = in.turnRate;
+				s.turnSlowdown = in.turnSlowdown;
+				s.triggerMetres = in.triggerMetres;
+				s.turnTriggerMetres = in.turnTriggerMetres;
+				s.maxFootTwist = in.maxFootTwist;
+				s.settleMetres = in.settleMetres;
+				s.forcedStepReach = in.forcedStepReach;
+				s.leashStartReach = in.leashStartReach;
+				s.leashEndReach = in.leashEndReach;
+				s.leashStartDropMetres = in.leashStartDropMetres;
+				s.leashEndDropMetres = in.leashEndDropMetres;
+				s.liftMetres = in.liftMetres;
+				s.crouchMetres = in.crouchMetres;
+				s.bobMetres = in.bobMetres;
+				s.shiftMetres = in.shiftMetres;
+				s.legStretch = in.legStretch;
+				s.riseRate = in.riseRate;
+				s.maxPelvisDropMetres = in.maxPelvisDropMetres;
+				s.kneePoleMetres = in.kneePoleMetres;
+				s.maxStepUpMetres = in.maxStepUpMetres;
+				s.maxStepDownMetres = in.maxStepDownMetres;
+				s.orientFeet = in.orientFeet != 0;
+				s.alignToFloor = in.alignToFloor != 0;
+				s.maxAnklePitch = in.maxAnklePitch;
+				s.maxAnkleRoll = in.maxAnkleRoll;
+				s.toeOffPitch = in.toeOffPitch;
+				s.heelStrikePitch = in.heelStrikePitch;
+				s.footSettleRate = in.footSettleRate;
+				s.armSwingMetres = in.armSwingMetres;
+				s.armHangFraction = in.armHangFraction;
+				s.armOutwardsMetres = in.armOutwardsMetres;
+				WithWalker("SetWalkSettings", entityId, [&](IK::IDollWalker& walker) { walker.SetSettings(s); });
+			}
+
+			void StartWalk(ROID entityId) override
+			{
+				DollBody body = GetDollBody("StartWalk", entityId);
+				auto bodyComponent = Components::API::ForIBodyComponent::Get(entityId);
+				Matrix4x4 model = bodyComponent ? bodyComponent->Model() : Matrix4x4::Identity();
+				WithWalker("StartWalk", entityId, [&](IK::IDollWalker& walker) { walker.Start(body.pose, model, CurrentFloor()); });
+			}
+
+			void SetWalkTimeStep(ROID entityId, float seconds) override
+			{
+				if (!(seconds >= 0 && seconds <= 0.25f))
+				{
+					Throw(0, "IDollHouse.SetWalkTimeStep: %g s has to be from 0 to 0.25 s", seconds);
+				}
+				GetWalker("SetWalkTimeStep", entityId);
+				GetIKBody("SetWalkTimeStep", entityId).walkTimeStep = seconds;
+			}
+
+			void SetWalkIntent(ROID entityId, const Vec3& direction, float speed) override
+			{
+				WithWalker("SetWalkIntent", entityId, [&](IK::IDollWalker& walker) { walker.SetIntent(IK::WalkIntent{ direction, speed }); });
+			}
+
+			void StopWalk(ROID entityId) override
+			{
+				WithWalker("StopWalk", entityId, [](IK::IDollWalker& walker) { walker.Stop(); });
+			}
+
+			Rococo::MPlat::EWalkStateInterop GetWalkState(ROID entityId) override
+			{
+				switch (GetWalker("GetWalkState", entityId).Report().state)
+				{
+				case EWalkState::Standing: return Rococo::MPlat::EWalkStateInterop::Standing;
+				case EWalkState::Walking:  return Rococo::MPlat::EWalkStateInterop::Walking;
+				case EWalkState::Settling: return Rococo::MPlat::EWalkStateInterop::Settling;
+				case EWalkState::EasingIn: return Rococo::MPlat::EWalkStateInterop::EasingIn;
+				default:                   return Rococo::MPlat::EWalkStateInterop::Off;
+				}
+			}
+
+			Rococo::MPlat::EWalkFootInterop GetWalkSwingFoot(ROID entityId) override
+			{
+				switch (GetWalker("GetWalkSwingFoot", entityId).Report().swingFoot)
+				{
+				case EWalkFoot::Left:  return Rococo::MPlat::EWalkFootInterop::Left;
+				case EWalkFoot::Right: return Rococo::MPlat::EWalkFootInterop::Right;
+				default:               return Rococo::MPlat::EWalkFootInterop::None;
+				}
+			}
+
+			void GetWalkStatus(ROID entityId, Rococo::Dolls::WalkStatus& out) override
+			{
+				const IK::WalkReport& r = GetWalker("GetWalkStatus", entityId).Report();
+				out.swingProgress = r.swingProgress;
+				out.steps = r.steps;
+				out.forcedSteps = r.forcedSteps;
+				out.outOfReachFrames = r.outOfReachFrames;
+				out.speed = r.speed;
+				out.heading = r.heading;
+				out.root = r.root;
+				out.forward = r.forward;
+				out.pelvisDrop = r.pelvisDrop;
+				out.stagger = r.stagger;
+				out.worstOffset = r.worstOffset;
+				out.leftAnkle = r.feet[0].ankle;
+				out.rightAnkle = r.feet[1].ankle;
+				out.leftSoleUp = r.feet[0].soleUp;
+				out.rightSoleUp = r.feet[1].soleUp;
+				out.leftHeel = r.feet[0].heel;
+				out.rightHeel = r.feet[1].heel;
+				out.leftBall = r.feet[0].ball;
+				out.rightBall = r.feet[1].ball;
+				out.leftFloorHeight = r.feet[0].floorHeight;
+				out.rightFloorHeight = r.feet[1].floorHeight;
+				out.leftRoll = r.feet[0].roll;
+				out.rightRoll = r.feet[1].roll;
+				out.leftSlopePitch = r.feet[0].slopePitch;
+				out.rightSlopePitch = r.feet[1].slopePitch;
+				out.leftSlopeRoll = r.feet[0].slopeRoll;
+				out.rightSlopeRoll = r.feet[1].slopeRoll;
+				out.leftReach = r.feet[0].reach;
+				out.rightReach = r.feet[1].reach;
+				out.leftPlanted = r.feet[0].isPlanted ? 1 : 0;
+				out.rightPlanted = r.feet[1].isPlanted ? 1 : 0;
+			}
+
+			void GetWalkWorldPoint(ROID entityId, const Vec3& bodyPoint, Vec3& worldPoint) override
+			{
+				worldPoint = GetWalker("GetWalkWorldPoint", entityId).ToWorldPoint(bodyPoint);
+			}
+
+			void GetWalkWorldDirection(ROID entityId, const Vec3& bodyDirection, Vec3& worldDirection) override
+			{
+				worldDirection = GetWalker("GetWalkWorldDirection", entityId).ToWorldDirection(bodyDirection);
+			}
+
 			void SetIKForward(ROID entityId, const Vec3& modelForward) override
 			{
 				WithRig("SetIKForward", entityId, [&](IK::IDollRig& rig) { rig.SetModelForward(modelForward); });
@@ -973,6 +1234,18 @@ namespace Rococo::Dolls
 			void AddIKFloorStep(float x0, float y0, float x1, float y1, float height) override
 			{
 				testFloor->AddStep(x0, y0, x1, y1, height);
+			}
+
+			void AddIKFloorRamp(const Vec2& start, const Vec2& end, float width, float startHeight, float endHeight) override
+			{
+				try
+				{
+					testFloor->AddRamp(start, end, width, startHeight, endHeight);
+				}
+				catch (IException& ex)
+				{
+					Throw(ex.ErrorCode(), "IDollHouse.AddIKFloorRamp: %s", ex.Message());
+				}
 			}
 
 			// Builds a bind pose mesh from the LOD

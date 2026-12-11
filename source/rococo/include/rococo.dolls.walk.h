@@ -1,0 +1,185 @@
+#pragma once
+#include <rococo.dolls.ik.h>
+
+// Procedural walking for dolls: a gait that is a small state machine and solver, not a walk animation. Implemented in rococo.dolls.walk.cpp, part of rococo.dolls. It was prototyped in Sexy as T3D.Walk (t3d.walk.sxy)
+//
+// The walker knows no bone names. It is given two legs, two bone chains such as "thigh_l calf_l foot_l", and optionally arms that swing, and it measures them at the bind pose of the skeleton. Any two legged doll walks.
+// Each frame (IDollWalker::Advance) it moves the body over the floor (IDollFloorQuery), plants and swings the feet, and drives the legs and free arms through limb targets of the doll's rig (IDollRig::SetLimbTarget, SetLimbEndOrientation).
+// The host puts the body at IDollWalker::Model() before the rig is solved. IDollHouse does all of this for an entity (StartWalk), and HV can use a walker with its own rig and floor directly.
+//
+// The rules:
+//  - A planted foot is pinned in world space, position and heading, while the body moves over it, so it never slides.
+//  - Only one foot swings at a time. When the body moves, the foot behind the other along the heading swings once it is triggerMetres behind its place under the hip, or turnTriggerMetres from that place,
+//    or turned more than maxFootTwist from the body's heading. A foot its leg can hardly reach (forcedStepReach) steps first whatever the rules say. Both feet are planted for doubleSupportSeconds between steps.
+//  - The swinging foot aims half a stride ahead of where the body will be when it lands, on the floor, re-aiming until 75% of the swing. It lifts liftMetres along a sine arc, rising early when it steps up and dropping late when it steps down.
+//  - When the body stops, feet that are more than settleMetres from their places step into them, so the doll ends standing with its feet together.
+//  - The pelvis follows the floor of the stance feet less crouchMetres, bobs at mid swing, shifts towards the stance foot, and drops so each leg reaches its foot. It rises smoothly and drops at once. A planted leg near the end of its reach, or one that would pull the pelvis down too far, slows the body (the leash).
+//    A planted foot behind the body that its leg cannot reach raises its heel, turning about the ball up to toeOffPitch, before the pelvis drops for it.
+//  - Feet planted on a slope align to the floor normal within the ankle limits. A swinging foot rolls: toes down as it pushes off (toeOffPitch), toes up before it lands (heelStrikePitch), and after touchdown it eases flat onto the floor (footSettleRate).
+//  - Free arms swing against the leg on their side. An arm the host is using (SetArmBusy, which IDollHouse sets itself when a script gives the arm a target) is left to the host.
+//
+// Conventions as in rococo.dolls.ik.h: world space metres, Z up. Angles are Degrees, rates are per second (a rate r closes the fraction 1 - exp(-r dt) of a gap each frame, 0 is instant).
+// The body frame of the walker is x forward (the rig's model forward), y left, z up, from the model origin, which is on the floor under the doll.
+
+namespace Rococo::Dolls
+{
+	// A foot, or a leg or arm by its side. None while no foot swings
+	enum class EWalkFoot : int32
+	{
+		None = 0,
+		Left = 1,
+		Right = 2
+	};
+
+	// What the walker is doing. Off: not walking. Standing: both feet planted and in place. Walking: the body wants to move. Settling: the body has stopped and a foot is stepping into place.
+	// EasingIn: just started, the legs are easing onto the walker's feet (HandSettings.limbBlendRate), and the body waits for them before it moves, so no foot slides
+	enum class EWalkState : int32
+	{
+		Off = 0,
+		Standing = 1,
+		Walking = 2,
+		Settling = 3,
+		EasingIn = 4
+	};
+}
+
+namespace Rococo::Dolls::IK
+{
+	struct WalkSettings
+	{
+		// ---- Pace ----
+		float speed = 0.9f;                   // The fastest walk, metres a second. SetIntent asks for a speed up to this
+		float stepSeconds = 0.5f;             // How long a foot swings
+		float doubleSupportSeconds = 0.06f;   // How long both feet stay planted between steps
+		float maxStepMetres = 0.6f;           // The longest stride. The speed is capped at maxStepMetres / (stepSeconds + doubleSupportSeconds)
+		float acceleration = 1.5f;            // Metres a second a second, speeding up and slowing down
+		Degrees turnRate{ 120.0f };           // How fast the heading turns towards the direction asked for, degrees a second
+		Degrees turnSlowdown{ 60.0f };        // The body slows smoothly as the direction asked for turns away from the heading, and stands to turn when it is this far off or more. 90 or more: the speed only falls as the cosine of the angle
+
+		// ---- When a foot steps ----
+		float triggerMetres = 0.04f;          // Moving, the trailing foot swings once it is this far behind its place under the hip
+		float turnTriggerMetres = 0.15f;      // Or once it is this far from its place, seen from above, as the body turns
+		Degrees maxFootTwist{ 35.0f };        // Or once the body's heading has turned this far from the heading of the planted foot
+		float settleMetres = 0.04f;           // Stopped, a foot further than this from its place steps into it
+		float forcedStepReach = 0.8f;         // A planted foot further from under its hip than this fraction of the leg's reach steps first, whatever the rules say
+		float leashStartReach = 0.4f;         // A planted foot this fraction of its leg's reach from under its hip starts to slow the body...
+		float leashEndReach = 0.55f;          // ...which stops at this fraction until the other foot steps
+		float leashStartDropMetres = 0.025f;  // And a planted foot to the side of its hip whose leg would pull the pelvis this far below its natural height, with its heel raised, starts to slow the body...
+		float leashEndDropMetres = 0.055f;    // ...which stops at this drop. The drop counts by how much the foot is to the side rather than behind (the sine of its angle from the heading), or turned from the heading (up to maxFootTwist), so it holds the body back in a sharp turn and leaves the stride alone
+
+		// ---- Body ----
+		float liftMetres = 0.08f;             // How high a swinging ankle lifts at mid swing on the flat
+		float crouchMetres = 0.03f;           // How far the pelvis is below standing height while walking
+		float bobMetres = 0.015f;             // How far the pelvis rises at mid swing
+		float shiftMetres = 0.03f;            // How far the pelvis shifts towards the stance foot at mid swing
+		float legStretch = 0.97f;             // The reach of a leg as a fraction of its length at the bind pose, hip to ankle
+		float riseRate = 10.0f;               // How fast the pelvis rises. It drops at once, so a leg can always reach
+		float maxPelvisDropMetres = 0.2f;     // The pelvis drops at most this far below the lower stance floor less crouchMetres
+		float kneePoleMetres = 0.6f;          // The knees bend towards a point this far ahead of the middle of each leg
+		float maxStepUpMetres = 0.5f;         // Floors more than this above the stance floor are not stepped onto, nor more than maxStepDownMetres below it
+		float maxStepDownMetres = 0.8f;
+
+		// ---- Feet ----
+		bool orientFeet = true;               // True: the walker turns the feet (SetLimbEndOrientation), with the heading of the foot, the floor and the roll. False: the feet are left as the leg IK leaves them
+		bool alignToFloor = true;             // True: planted feet align to the floor normal, within maxAnklePitch and maxAnkleRoll. False: feet stay flat, level with the world
+		Degrees maxAnklePitch{ 25.0f };       // The most a foot pitches (toes up or down) to lie on a slope. 0 keeps feet flat
+		Degrees maxAnkleRoll{ 15.0f };        // The most a foot rolls to its side to lie on a slope. 0 keeps feet flat across a slope
+		Degrees toeOffPitch{ 20.0f };         // How far the toes point down as the foot pushes off, early in the swing, the foot turning about the ball
+		Degrees heelStrikePitch{ 15.0f };     // How far the toes point up as the heel strikes, at the end of the swing, the foot turning about the heel
+		float footSettleRate = 12.0f;         // How fast a landed foot eases from heel strike flat onto the floor, and how fast a planted foot follows changes of its floor's alignment
+
+		// ---- Arms ----
+		float armSwingMetres = 0.15f;         // How far a free hand swings forwards and back against the foot on its side
+		float armHangFraction = 0.8f;         // How far below the shoulder a free hand hangs, as a fraction of the arm's length
+		float armOutwardsMetres = 0.12f;      // How far out to its side a free hand hangs
+	};
+
+	// What the host wants the body to do. The walker steers towards it
+	struct WalkIntent
+	{
+		Vec3 direction{ 1, 0, 0 };  // World direction to walk in. Only x and y count. Zero keeps the direction asked for before
+		float speed = 0;            // Metres a second, capped at WalkSettings.speed. 0 stops the body, and then it settles its feet
+	};
+
+	// One foot as the walker left it after the last Advance, world space
+	struct WalkFootReport
+	{
+		Vec3 ankle;          // The target of the ankle: pinned while planted, on its arc while swinging, turned about the ball or heel by the roll
+		Vec3 floorNormal;    // The unit normal of the floor under the foot (the landing spot while it swings)
+		Vec3 soleUp;         // The up direction of the foot as the walker turns it: the floor alignment and the roll
+		Vec3 heel;           // The sole under the ankle, and the sole under the ball of the foot, as the foot is turned. A planted foot turns about one of them, which stays put: the heel while toes are up, the ball while the heel is raised
+		Vec3 ball;
+		float floorHeight;   // World z of the floor under the foot
+		Degrees roll;        // The roll of the foot about its side: toes down positive (toe off), toes up negative (heel strike), 0 when flat on its floor
+		Degrees slopePitch;  // The pitch of the floor alignment, toes down positive, after the ankle limits
+		Degrees slopeRoll;   // The roll of the floor alignment about the foot's forward, after the ankle limits
+		float reach;         // Hip to ankle target as a fraction of the leg's length, thigh plus calf at the bind pose. 1 or more is out of reach
+		bool isPlanted;
+	};
+
+	struct WalkReport
+	{
+		EWalkState state;
+		EWalkFoot swingFoot;         // The foot in the air, or None
+		EWalkFoot lastSwingFoot;     // The foot that swung last, or None before the first step
+		float swingProgress;         // 0 to 1 through the swing
+		int32 steps;                 // Steps taken since Start
+		int32 forcedSteps;           // Steps taken out of turn because a planted foot was nearly out of reach
+		int32 outOfReachFrames;      // Frames since Start in which a leg's target was out of its reach
+		float speed;                 // Metres a second along the heading
+		Degrees heading;             // Degrees anticlockwise from world +x
+		Vec3 root;                   // The model origin of the doll, world, with the pelvis drop and the weight shift
+		Vec3 forward;                // The unit heading, world
+		float pelvisDrop;            // How far the root is below its natural height (stance floor less crouch plus bob), metres. The legs needed this to reach
+		float stagger;               // How far apart the feet are along the heading, relative to their places, metres
+		float worstOffset;           // The larger distance of a foot from its place under its hip, seen from above, metres
+		WalkFootReport feet[2];      // Left, right
+	};
+
+	// Walks one doll with its rig. Made by CreateDollWalker for the skeleton the rig was made for
+	ROCOCO_INTERFACE IDollWalker
+	{
+		virtual void Free() = 0;
+
+		// The legs, two bone chains root first, such as "thigh_l calf_l foot_l", measured at the bind pose. Throws if a bone is not found, a chain is not parent to child, the legs share bones, or a foot is not below its hip
+		virtual void SetLegs(cstr leftLeg, cstr rightLeg) = 0;
+
+		// The arms that swing when free, two bone chains such as "upperarm_l lowerarm_l hand_l". Either may be blank for an arm that never swings. Throws as SetLegs does
+		virtual void SetArms(cstr leftArm, cstr rightArm) = 0;
+
+		// Throws if a value is not finite or out of its range: times, speeds and lengths positive (stepSeconds over 0.05 s), fractions 0 to 1 with leashStartReach < leashEndReach, angles 0 to 89 degrees
+		virtual void SetSettings(const WalkSettings& settings) = 0;
+		[[nodiscard]] virtual const WalkSettings& GetSettings() const = 0;
+
+		// Starts walking from the pose and model matrix the doll has now: the heading of the model, the root at its origin, the feet planted on the floor under the ankles of the pose.
+		// The walker turns off foot IK (IDollRig::EnableFootIK), as it plants the feet itself. Throws if there are no legs. Starting again restarts from the pose
+		virtual void Start(const Skinning::ISkeletonPose& pose, cr_m4x4 model, const IDollFloorQuery* floor) = 0;
+
+		virtual void SetIntent(const WalkIntent& intent) = 0;
+
+		// An arm the host uses, such as a hand holding a prop, is not swung. Setting it free again lets the walk swing it back in. Does nothing for an arm SetArms left blank
+		virtual void SetArmBusy(EWalkFoot side, bool isBusy) = 0;
+
+		// The side of the arm of SetArms that is the chain, or None if no arm is, or the chain does not parse
+		[[nodiscard]] virtual EWalkFoot ArmOfChain(cstr chainBones) const = 0;
+
+		// Moves the walk on by dt seconds and gives the rig the limb targets of the legs and free arms. pose is the doll's pose as it is now (its shoulders hang the free arms) and floor may be null for a flat floor at the feet.
+		// Afterwards the host puts the doll's body, and the bodies that follow it, at Model(), then solves the rig. Does nothing when Off
+		virtual void Advance(float dt, const Skinning::ISkeletonPose& pose, const IDollFloorQuery* floor) = 0;
+
+		// Ends the walk at once, wherever the feet are: the limb targets the walker gave the legs and arms ease out (ClearLimbTarget). Foot IK stays off until the host turns it on
+		virtual void Stop() = 0;
+
+		// The model matrix of the doll: the rotation it started with turned about z by the change of heading, at the root
+		[[nodiscard]] virtual Matrix4x4 Model() const = 0;
+
+		// A point or direction of the body frame (x forward, y left, z up, from the root) in the world as the body is now
+		[[nodiscard]] virtual Vec3 ToWorldPoint(cr_vec3 bodyPoint) const = 0;
+		[[nodiscard]] virtual Vec3 ToWorldDirection(cr_vec3 bodyDirection) const = 0;
+
+		[[nodiscard]] virtual const WalkReport& Report() const = 0;
+	};
+
+	// Makes a walker for the rig, whose skeleton is bones. The rig has to outlive the walker. The caller owns the result and has to call Free() on it
+	[[nodiscard]] ROCOCO_DOLLS_API IDollWalker* CreateDollWalker(IDollRig& rig, ArrayInternal<Geometry::Bone> bones);
+}
