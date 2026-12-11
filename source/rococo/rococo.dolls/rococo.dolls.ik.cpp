@@ -467,7 +467,19 @@ namespace Rococo::Dolls::IK
 			}
 		};
 
-		enum { MAX_LIMBS = 4, MAX_GRIPS = 4, MAX_FINGERS = 5, MAX_FINGER_JOINTS = 4 };
+		enum { MAX_LIMBS = 4, MAX_GRIPS = 4, MAX_FINGERS = 5, MAX_FINGER_JOINTS = 4, MAX_SPINE_BONES = 8 };
+
+		// A limb that follows through with its clavicle and the spine when it reaches far (SetLimbReachBones)
+		struct ReachLimb
+		{
+			BoneChain2 chain;
+			BoneIndex clavicle;          // Invalid for spine follow-through alone
+			Vec3 target{ 0, 0, 0 };      // The model space point the limb last reached for, kept while the follow-through eases out after the limb is cleared
+			float amount = 0;            // The eased follow-through, 0 to 1
+			bool hasTarget = false;
+			bool isClearing = false;     // ClearLimbReachBones was called, so it eases out and is freed
+			bool isInUse = false;
+		};
 
 		struct Finger
 		{
@@ -539,6 +551,9 @@ namespace Rococo::Dolls::IK
 			Limb limbs[MAX_LIMBS];
 			Grip grips[MAX_GRIPS];
 			HandSettings handSettings;
+			ReachLimb reaches[MAX_LIMBS];
+			std::vector<BoneIndex> reachSpine;
+			ReachSettings reachSettings;
 			std::vector<int32> subtreeSize; // The number of descendants of each bone
 
 			RigReport report{};
@@ -823,6 +838,14 @@ namespace Rococo::Dolls::IK
 				if (!IsDescendant(left.root, hips) || !IsDescendant(right.root, hips))
 				{
 					Throw(0, "IDollRig.SetFootBones: the legs have to be descendants of the pelvis '%s'", pelvisBone);
+				}
+
+				for (BoneIndex s : reachSpine)
+				{
+					if (s == left.root || s == right.root || IsDescendant(left.root, s) || IsDescendant(right.root, s))
+					{
+						Throw(0, "IDollRig.SetFootBones: the reach spine bone '%s' carries the legs, so its follow-through would undo foot planting. Give SetReachSpine bones above the legs", names[s.value].c_str());
+					}
 				}
 
 				legs[0] = left;
@@ -1232,6 +1255,142 @@ namespace Rococo::Dolls::IK
 				}
 			}
 
+			// Throws if the spine cannot carry the reaching limb: see SetLimbReachBones and SetReachSpine in rococo.dolls.ik.h
+			void ValidateReach(cstr functionName, const std::vector<BoneIndex>& spine, const BoneChain2& chain, BoneIndex clavicle) const
+			{
+				if (spine.empty())
+				{
+					return;
+				}
+
+				BoneIndex top = spine.back();
+				BoneIndex carried = clavicle ? clavicle : chain.root;
+				for (BoneIndex s : spine)
+				{
+					if (clavicle && s == clavicle)
+					{
+						Throw(0, "%s: the clavicle '%s' is in the reach spine. A clavicle turns on its own, after the spine", functionName, names[clavicle.value].c_str());
+					}
+				}
+
+				if (!IsDescendant(carried, top))
+				{
+					Throw(0, "%s: the last spine bone '%s' is not an ancestor of '%s', so the spine cannot carry the limb", functionName, names[top.value].c_str(), names[carried.value].c_str());
+				}
+			}
+
+			void SetLimbReachBones(cstr chainBones, cstr clavicleBone) override
+			{
+				cstr fn = "IDollRig.SetLimbReachBones";
+				BoneChain2 chain = ParseChain2(fn, chainBones);
+
+				std::vector<BoneIndex> clavicles;
+				ParseBones(fn, clavicleBone, clavicles);
+				if (clavicles.size() > 1)
+				{
+					Throw(0, "%s: '%s' has to name one clavicle bone, or be blank", fn, clavicleBone);
+				}
+
+				BoneIndex clavicle = clavicles.empty() ? BoneIndex::Invalid() : clavicles[0];
+				if (clavicle && !IsDescendant(chain.root, clavicle))
+				{
+					Throw(0, "%s: the clavicle '%s' is not an ancestor of '%s', the root of '%s'", fn, names[clavicle.value].c_str(), names[chain.root.value].c_str(), chainBones);
+				}
+
+				ValidateReach(fn, reachSpine, chain, clavicle);
+
+				for (auto& r : reaches)
+				{
+					if (r.isInUse && r.chain == chain)
+					{
+						r.clavicle = clavicle;
+						r.isClearing = false;
+						return;
+					}
+				}
+
+				for (auto& r : reaches)
+				{
+					if (!r.isInUse)
+					{
+						r = ReachLimb{};
+						r.isInUse = true;
+						r.chain = chain;
+						r.clavicle = clavicle;
+						return;
+					}
+				}
+
+				Throw(0, "%s: there is no room for '%s'. A rig has at most %d reaching limbs. Clear one with ClearLimbReachBones", fn, chainBones, (int)MAX_LIMBS);
+			}
+
+			void ClearLimbReachBones(cstr chainBones) override
+			{
+				BoneChain2 chain = ParseChain2("IDollRig.ClearLimbReachBones", chainBones);
+				for (auto& r : reaches)
+				{
+					if (r.isInUse && r.chain == chain)
+					{
+						// Eases out from where it is, and SolveReach frees it at 0
+						r.isClearing = true;
+						if (r.amount == 0) r = ReachLimb{};
+					}
+				}
+			}
+
+			void SetReachSpine(cstr spineBones) override
+			{
+				cstr fn = "IDollRig.SetReachSpine";
+				std::vector<BoneIndex> spine;
+				ParseBones(fn, spineBones, spine);
+				if (spine.size() > MAX_SPINE_BONES)
+				{
+					Throw(0, "%s: '%s' names %llu bones. The most is %d", fn, spineBones, (unsigned long long) spine.size(), (int)MAX_SPINE_BONES);
+				}
+
+				for (size_t i = 1; i < spine.size(); i++)
+				{
+					if (!IsDescendant(spine[i], spine[i - 1]))
+					{
+						Throw(0, "%s: in '%s' bone '%s' is not a descendant of '%s'", fn, spineBones, names[spine[i].value].c_str(), names[spine[i - 1].value].c_str());
+					}
+				}
+
+				if (pelvis)
+				{
+					for (BoneIndex b : spine)
+					{
+						for (const BoneChain2& leg : legs)
+						{
+							if (b == leg.root || IsDescendant(leg.root, b))
+							{
+								Throw(0, "%s: '%s' carries the leg from '%s', so its follow-through would undo foot planting. Give the spine bones above the legs", fn, names[b.value].c_str(), names[leg.root.value].c_str());
+							}
+						}
+					}
+				}
+
+				for (auto& r : reaches)
+				{
+					if (r.isInUse)
+					{
+						ValidateReach(fn, spine, r.chain, r.clavicle);
+					}
+				}
+
+				reachSpine = spine;
+			}
+
+			void SetReachSettings(const ReachSettings& settings) override
+			{
+				reachSettings = settings;
+			}
+
+			const ReachSettings& GetReachSettings() const override
+			{
+				return reachSettings;
+			}
+
 			void SetHandSettings(const HandSettings& settings) override
 			{
 				handSettings = settings;
@@ -1297,6 +1456,10 @@ namespace Rococo::Dolls::IK
 				for (auto& g : grips)
 				{
 					if (g.isInUse && (g.goalWeight > 0 || g.weight > 0)) return true;
+				}
+				for (auto& r : reaches)
+				{
+					if (r.isInUse && r.amount > 0) return true;
 				}
 				return false;
 			}
@@ -1516,6 +1679,124 @@ namespace Rococo::Dolls::IK
 
 				report.pelvisOffset = pelvisOffset;
 			}
+
+			// The slot of the limb with the chain, if it has a target with a weight, else null
+			[[nodiscard]] const Limb* FindTargetedLimb(const BoneChain2& chain) const
+			{
+				for (auto& limb : limbs)
+				{
+					if (limb.isInUse && limb.chain == chain && limb.weight > 0)
+					{
+						return &limb;
+					}
+				}
+				return nullptr;
+			}
+
+			// The turn about the pivot that takes the point towards the target, by up to maxRadians, times the fraction. False if there is no turn to make
+			[[nodiscard]] static bool TryTurnTowards(cr_vec3 pivot, cr_vec3 from, cr_vec3 target, float maxRadians, float fraction, OUT Vec3& axis, OUT float& radians)
+			{
+				Vec3 a = from - pivot, b = target - pivot;
+				Vec3 unitA, unitB;
+				if (!TryUnit(a, OUT unitA) || !TryUnit(b, OUT unitB))
+				{
+					return false;
+				}
+
+				float angle = RotationAngle(RotationBetween(unitA, unitB), OUT axis);
+				radians = (angle < maxRadians ? angle : maxRadians) * fraction;
+				return radians > TINY;
+			}
+
+			// Turns the spine and the clavicles of the reaching limbs towards their targets by the eased demand of each: 0 until the target is ReachSettings.startFraction of the limb's length from its root, rising smoothly (smoothstep) to 1 at full length, times the limb's eased weight.
+			// The demand is measured on the pose as the feet left it, so the follow-through does not feed back on itself. The spine turns by the sum of the limbs' turn vectors, clamped, spread evenly over its bones; then each clavicle turns for its own limb
+			void SolveReach(cr_m4x4 inverseModel, float dt)
+			{
+				const ReachSettings& rs = reachSettings;
+				float start = rs.startFraction > 0 ? rs.startFraction : 0.0f;
+				float maxSpine = Radians(Degrees{ fabsf(rs.maxSpineTurn.degrees) });
+				float maxClavicle = Radians(Degrees{ fabsf(rs.maxClavicleTurn.degrees) });
+
+				for (auto& r : reaches)
+				{
+					if (!r.isInUse)
+					{
+						continue;
+					}
+
+					float demand = 0;
+					const Limb* limb = r.isClearing ? nullptr : FindTargetedLimb(r.chain);
+					if (limb && start < 1.0f)
+					{
+						Vec3 root = Position(r.chain.root);
+						Vec3 mid = Position(r.chain.mid);
+						float length = Length(mid - root) + Length(Position(r.chain.end) - mid) + Length(limb->endOffset);
+						Vec3 target = TransformedPosition(inverseModel, limb->worldTarget);
+						if (length > 1.0e-4f)
+						{
+							// The target's own distance, not that of the effector gliding to it, so a limb animated straight, such as an arm hanging, does not count as reaching, and the demand falls with the weight as the limb eases out
+							float f = Clamp01((Length(target - root) / length - start) / (1.0f - start));
+							demand = f * f * (3.0f - 2.0f * f) * limb->weight;
+						}
+						r.target = target;
+						r.hasTarget = true;
+					}
+
+					r.amount = EaseTowards(r.amount, demand, rs.blendRate, dt);
+					if (r.amount == 0 && r.isClearing)
+					{
+						r = ReachLimb{};
+					}
+				}
+
+				if (!reachSpine.empty() && maxSpine > 0)
+				{
+					Vec3 pivot = Position(reachSpine[0]);
+					Vec3 sum{ 0, 0, 0 };
+					for (auto& r : reaches)
+					{
+						Vec3 axis;
+						float radians;
+						if (r.isInUse && r.hasTarget && r.amount > 0 && TryTurnTowards(pivot, Position(r.chain.root), r.target, maxSpine, r.amount, OUT axis, OUT radians))
+						{
+							sum += axis * radians;
+						}
+					}
+
+					float total = Length(sum);
+					if (total > TINY)
+					{
+						Vec3 axis = sum * (1.0f / total);
+						total = total < maxSpine ? total : maxSpine;
+						Matrix4x4 step = RotationAboutAxis(axis, total / (float)reachSpine.size());
+						for (BoneIndex b : reachSpine)
+						{
+							RotateBone(b, step);
+						}
+						report.spineTurn = Degrees(Radians{ total });
+					}
+				}
+
+				for (auto& r : reaches)
+				{
+					if (!r.isInUse || !r.hasTarget || !(r.amount > 0))
+					{
+						continue;
+					}
+
+					Vec3 axis;
+					float radians;
+					if (r.clavicle && maxClavicle > 0 && TryTurnTowards(Position(r.clavicle), Position(r.chain.root), r.target, maxClavicle, r.amount, OUT axis, OUT radians))
+					{
+						RotateBone(r.clavicle, RotationAboutAxis(axis, radians));
+						Degrees turn = Radians{ radians };
+						if (turn.degrees > report.clavicleTurn.degrees) report.clavicleTurn = turn;
+					}
+
+					report.limbsAssisted++;
+				}
+			}
+
 
 			void SolveLimbs(cr_m4x4 inverseModel)
 			{
@@ -1831,8 +2112,10 @@ namespace Rococo::Dolls::IK
 
 				Matrix4x4 inverseModel = InvertMatrix(model);
 
-				// Feet first, as the pelvis carries the rest of the body. Then the limbs, each placed and then its end turned, then the fingers, which curl in the space of the hand that carries them, then the head, which looks from where the body ended up
+				// Feet first, as the pelvis carries the rest of the body. Then the spine and clavicles follow through for far reaching limbs, bringing the shoulders nearer their targets,
+				// then the limbs, each placed and then its end turned, then the fingers, which curl in the space of the hand that carries them, then the head, which looks from where the body ended up
 				SolveFeet(model, inverseModel, dt, surroundings.floor);
+				SolveReach(inverseModel, dt);
 				SolveLimbs(inverseModel);
 				SolveGrips();
 				SolveLookAt(inverseModel, dt);

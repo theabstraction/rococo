@@ -26,6 +26,27 @@
 )
 (alias SpotlightSpec Rococo.SpotlightSpec)
 
+(struct IKReport
+	(Float32 lookWeight)
+	(Sys.Maths.Degrees lookYaw)
+	(Sys.Maths.Degrees lookPitch)
+	(Float32 footWeight)
+	(Float32 pelvisOffset)
+	(Float32 leftFootLift)
+	(Float32 rightFootLift)
+	(Bool leftFootPlanted)
+	(Bool rightFootPlanted)
+	(Int32 limbsSolved)
+	(Int32 limbsOutOfReach)
+	(Int32 endsOriented)
+	(Int32 endsClamped)
+	(Int32 fingersCurled)
+	(Int32 limbsAssisted)
+	(Sys.Maths.Degrees spineTurn)
+	(Sys.Maths.Degrees clavicleTurn)
+)
+(alias IKReport Rococo.Dolls.IKReport)
+
 /*  EvMouseFlags correspond to the Win32 RAWINPUT flags for mouse events */
 (namespace Rococo)
 (strong EvMouseFlags (Int32))

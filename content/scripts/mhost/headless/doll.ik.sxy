@@ -7,7 +7,8 @@
 // beyond the head's limits at both ends. The Face and Hair follow the Body's IK, and the Face turns its eyes. Every frame checks the solve of the frame before, and a failure throws, which ends mhost with a non-zero exit code.
 // The rates are 0 (instant), so the checks are exact; with the default rates the head and feet ease in. See the IK methods of IDollHouse in Rococo.sxh
 // Her right arm and fingers keep the default hand rates (SetHandRates 4 6): from frame 2 the arm eases onto a target in front of her and the fingers curl, and from frame 15 both ease out.
-// Every frame checks the weights only grow while easing in and only shrink while easing out, that the fingers, at the faster rate, lead the arm, and that the hand is the eased weight of the way to the target
+// Every frame checks the weights only grow while easing in and only shrink while easing out, that the fingers, at the faster rate, lead the arm, and that the hand is the eased weight of the way to the target.
+// Every frame also reads what the IK says it did (IDollHouse.GetIKReport): both feet planted, the pelvis dropped by the step, the weights, the limbs solved and none out of reach, no hand turned or clamped, the four fingers curled while the grip has weight, and no follow-through
 
 (' #import (mhost "MHost"))
 
@@ -131,6 +132,7 @@
 	(Float32 lastGripWeight)
 	(Float32 peakLimbWeight)
 	(Int32 blendChecks)
+	(Int32 reportChecks)
 )
 
 (method DollIKScenario.Construct (IEngine engine)(Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(ROID faceId)(ROID hairId)(Bool hasHair)(Vec3 forward)(Vec3 headBind)(Vec3 leftBind)(Vec3 rightBind)(Vec3 pelvisBind) :
@@ -152,6 +154,53 @@
 	(this.lastGripWeight = 0)
 	(this.peakLimbWeight = 0)
 	(this.blendChecks = 0)
+	(this.reportChecks = 0)
+)
+
+// The IK report of the Body of the frame before
+(method DollIKScenario.CheckReport -> :
+	(Rococo.Dolls.IKReport report)
+	(this.dolls.GetIKReport this.bodyId report)
+	(Bool leftPlanted = report.leftFootPlanted)
+	(Bool rightPlanted = report.rightFootPlanted)
+	(Check leftPlanted "IK test: GetIKReport: the left foot was not planted")
+	(Check rightPlanted "IK test: GetIKReport: the right foot was not planted")
+	(Float32 drop = (0 - (StepHeight)))
+	(Float32 tolerance = (FootTolerance))
+	(Float32 pelvisOffset = report.pelvisOffset)
+	(Check (IKNear pelvisOffset drop tolerance) "IK test: GetIKReport: the pelvis offset was not minus the step height")
+	(Float32 rightLift = report.rightFootLift)
+	(Check (IKNear rightLift drop tolerance) "IK test: GetIKReport: the right foot lift was not minus the step height")
+	(Float32 footWeight = report.footWeight)
+	(Float32 lookWeight = report.lookWeight)
+	(Check (footWeight > 0.999) "IK test: GetIKReport: the foot weight was not 1")
+	(Check (lookWeight > 0.999) "IK test: GetIKReport: the look weight was not 1")
+	(Sys.Maths.Degrees lookYaw = report.lookYaw)
+	(Float32 yawDegrees = lookYaw.Value)
+	(Float32 absYaw = (IKAbs yawDegrees))
+	(Check (absYaw < 70.01) "IK test: GetIKReport: the look yaw was beyond its limit")
+
+	(IString arm = T3D.Config.IK.GripBones)
+	(IString fingers = T3D.Config.IK.GripFingerBones)
+	(Float32 limbWeight = (this.dolls.GetLimbWeight this.bodyId arm))
+	(Float32 gripWeight = (this.dolls.GetGripWeight this.bodyId fingers))
+	(Int32 limbs = 2)
+	(if (limbWeight > 0) (limbs = 3))
+	(Int32 curled = 0)
+	(if (gripWeight > 0) (curled = 4))
+	(Int32 solved = report.limbsSolved)
+	(Int32 outOfReach = report.limbsOutOfReach)
+	(Int32 oriented = report.endsOriented)
+	(Int32 clamped = report.endsClamped)
+	(Int32 fingersCurled = report.fingersCurled)
+	(Int32 assisted = report.limbsAssisted)
+	(Check (solved == limbs) "IK test: GetIKReport: the limbs solved were not the legs and the arm with weight")
+	(Check (outOfReach == 0) "IK test: GetIKReport: a limb was out of reach")
+	(Check (oriented == 0) "IK test: GetIKReport: a hand was turned, but none was given an end orientation")
+	(Check (clamped == 0) "IK test: GetIKReport: a hand was clamped")
+	(Check (fingersCurled == curled) "IK test: GetIKReport: the fingers curled were not the four of the grip while it has weight")
+	(Check (assisted == 0) "IK test: GetIKReport: a limb followed through, but none was given reach bones")
+	(this.reportChecks += 1)
 )
 
 // Her right arm and fingers as solved in the frame before: easing in up to frame 15, and out after it
@@ -288,6 +337,10 @@
 		(this.CheckHandBlend frameIndex)
 	)
 
+	(if (frameIndex > 1)
+		(this.CheckReport)
+	)
+
 	// Frame 2: her right arm reaches 15 cm forward and 10 cm up from where it is, the elbow bending back, and her fingers curl. Frame 15: both are cleared and ease out
 	(IString arm = T3D.Config.IK.GripBones)
 	(IString fingers = T3D.Config.IK.GripFingerBones)
@@ -342,6 +395,7 @@
 		(Check (this.checks == 58) "IK test: the checks did not all run")
 		(Check (this.clampedFrames > 4) "IK test: the target never went beyond the yaw limit")
 		(Check (this.blendChecks == 28) "IK test: the hand blend checks did not all run")
+		(Check (this.reportChecks == 29) "IK test: the IK report checks did not all run")
 		(Check (this.lastLimbWeight < this.peakLimbWeight) "IK test: the limb did not ease out")
 	)
 )

@@ -136,6 +136,12 @@
 	(Float32 ikIndexBendMin)
 	(Float32 ikIndexBendMax)
 	(Int32 ikArmStraight)      // samples with her right arm straight to within 2 mm, so the hand may be held short of the grip
+	(Int32 ikReportOutOfReach) // samples with the grip on whose IK report (IDollHouse.GetIKReport) had a limb out of reach
+	(Int32 ikReportClamped)    // those whose report had a hand clamped by the wrist or forearm limits
+	(Int32 ikReportUncurled)   // those whose report had no fingers curled
+	(Int32 ikReportAssisted)   // those whose report had the arm followed through by the spine and clavicle (T3D.Config.IK.GripReach)
+	(Float32 ikReportSpineMax) // the largest spine and clavicle turns of the reports, degrees
+	(Float32 ikReportClavicleMax)
 	(Float32 ikShoulderGripMin) // the smallest and largest distance of her right shoulder from the grip point over the samples
 	(Float32 ikShoulderGripMax)
 	(Float32 ikArmLength)      // her right upper arm and forearm, metres
@@ -1024,6 +1030,14 @@
 	(Float32 armRate = T3D.Config.IK.GripArmBlendRate)
 	(Float32 fingersRate = T3D.Config.IK.GripFingersBlendRate)
 	(dolls.SetHandRates bodyId armRate fingersRate)
+	(Bool isReaching = T3D.Config.IK.GripReach)
+	(if isReaching
+		(IString reachSpine = T3D.Config.Dolls.ReachSpineBones)
+		(IString reachArm = T3D.Config.IK.GripBones)
+		(IString reachClavicle = T3D.Config.Dolls.RightClavicleBone)
+		(dolls.SetReachSpine bodyId reachSpine)
+		(dolls.SetReachBones bodyId reachArm reachClavicle)
+	)
 	(dolls.FollowIK faceId bodyId)
 	(dolls.SetLookAtBones faceId "" eyes)
 	(Vec3 modelForward)
@@ -1383,6 +1397,13 @@
 		(if (this.ikPalmAimMisses > 0)
 			(Sys.Throw 0 "SHOWIK-CHECK: her right palm did not face the pole axis within T3D.Config.IK.GripPalmAngleLimit on some frames of the dance")
 		)
+		(if (this.ikReportUncurled > 0)
+			(Sys.Throw 0 "SHOWIK-CHECK: IDollHouse.GetIKReport had no fingers curled on some frames of the dance with the grip on")
+		)
+		(if (this.ikReportOutOfReach > 0)
+			(Sys.Throw 0 "SHOWIK-CHECK: IDollHouse.GetIKReport had her arm out of reach of the grip on some frames of the dance")
+		)
+		// The hand clamped count is logged, not judged: the wrist and forearm limits clamp on about a quarter of the frames of the dance, by up to the palm turn worst logged above
 		(Float32 averageBend = (this.ikIndexBendSum / (Sys.Maths.I32.ToFloat32 this.ikCheckFrames)))
 		(if (averageBend < T3D.Config.IK.GripMinIndexBend)
 			(Sys.Throw 0 "SHOWIK-CHECK: the second joint of her right index finger bent less than T3D.Config.IK.GripMinIndexBend on average, so her fingers are not curled")
@@ -1565,6 +1586,24 @@
 		(if (shoulderWrist > (armLength - 0.002))
 			(this.ikArmStraight += 1)
 		)
+
+		// What the IK says it did in the frame
+		(Rococo.Dolls.IKReport report)
+		(this.ikDolls.GetIKReport this.ikBodyId report)
+		(Int32 outOfReach = report.limbsOutOfReach)
+		(Int32 clamped = report.endsClamped)
+		(Int32 curled = report.fingersCurled)
+		(Int32 assisted = report.limbsAssisted)
+		(Sys.Maths.Degrees spineTurn = report.spineTurn)
+		(Sys.Maths.Degrees clavicleTurn = report.clavicleTurn)
+		(Float32 spineDegrees = spineTurn.Value)
+		(Float32 clavicleDegrees = clavicleTurn.Value)
+		(if (outOfReach > 0) (this.ikReportOutOfReach += 1))
+		(if (clamped > 0) (this.ikReportClamped += 1))
+		(if (curled == 0) (this.ikReportUncurled += 1))
+		(if (assisted > 0) (this.ikReportAssisted += 1))
+		(if (spineDegrees > this.ikReportSpineMax) (this.ikReportSpineMax = spineDegrees))
+		(if (clavicleDegrees > this.ikReportClavicleMax) (this.ikReportClavicleMax = clavicleDegrees))
 	)
 )
 
@@ -1589,6 +1628,10 @@
 	(IStringBuilder sbReach = (Sys.Type.NewParagraphBuilder))
 	(#build sbReach "SHOWIK-CHECK right arm " phase ": shoulder to grip " this.ikShoulderGripMin " to " this.ikShoulderGripMax " m, samples with the grip on " this.ikGripSamples ", palm point more than tolerance from the grip " this.ikGripMisses ", arm straight " this.ikArmStraight ", worst palm point distance " this.ikGripWorst " m")
 	(Sys.Print sbReach)
+
+	(IStringBuilder sbReport = (Sys.Type.NewParagraphBuilder))
+	(#build sbReport "SHOWIK-CHECK IK report " phase ": samples out of reach " this.ikReportOutOfReach ", hand clamped " this.ikReportClamped ", no fingers curled " this.ikReportUncurled ", followed through " this.ikReportAssisted ", spine turn up to " this.ikReportSpineMax ", clavicle up to " this.ikReportClavicleMax " degrees")
+	(Sys.Print sbReport)
 	
 	(IStringBuilder sbPalm = (Sys.Type.NewParagraphBuilder))
 	(#build sbPalm "SHOWIK-CHECK right hand " phase ": palm centre from axis error beyond tolerance " this.ikPalmDistMisses ", worst " this.ikPalmDistWorst " m. Palm aim off the axis beyond the limit " this.ikPalmAimMisses ", worst " this.ikPalmAimWorst " degrees. Palm turned from the told direction beyond the limit (clamped) " this.ikPalmTurned ", worst " this.ikPalmTurnWorst " degrees")

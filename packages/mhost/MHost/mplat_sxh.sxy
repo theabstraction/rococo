@@ -591,6 +591,24 @@
 	/*  The bend at full curl of the first to fourth joint of each finger, root first, in degrees. Defaults 80 100 70 60 */
 	(SetGripLimits (Rococo.ROID entityId)(Sys.Maths.Degrees joint1)(Sys.Maths.Degrees joint2)(Sys.Maths.Degrees joint3)(Sys.Maths.Degrees joint4) -> )
 
+	/*  Lets a two bone limb, such as "upperarm_r lowerarm_r hand_r", follow through with its clavicle, such as "clavicle_r", and the spine of SetReachSpine, when its target is far (SetReachLimits): they turn towards the target, which brings the shoulder nearer, so the arm reaches further and keeps a bend in the elbow. */
+	/*  The clavicle may be blank, for the spine alone. Up to 4 limbs, kept until ClearReachBones. There are no defaults. Throws if the clavicle is not an ancestor of the limb, is in the spine, or the spine does not carry the clavicle */
+	(SetReachBones (Rococo.ROID entityId)(Sys.Type.IString chainBones)(Sys.Type.IString clavicleBone) -> )
+
+	/*  Eases out the follow-through of the limb and forgets its clavicle */
+	(ClearReachBones (Rococo.ROID entityId)(Sys.Type.IString chainBones) -> )
+
+	/*  The spine that turns for reaching limbs, root first, such as "spine_01 spine_02 spine_03", up to 8 bones, or blank for none. Throws if a bone is not a descendant of the one before it, does not carry the reaching limbs, or carries the legs */
+	(SetReachSpine (Rococo.ROID entityId)(Sys.Type.IString spineBones) -> )
+
+	/*  Follow-through starts when the target is startFraction (0 to 1, default 0.85) of the limb's length from its root and is full at full length. The clavicle and the spine turn at most maxClavicleTurn and maxSpineTurn (defaults 15 and 20 degrees), */
+	/*  and the follow-through eases at blendRate per second (default 8, 0 is instant). A startFraction of 1 turns follow-through off */
+	(SetReachLimits (Rococo.ROID entityId)(Float32 startFraction)(Sys.Maths.Degrees maxClavicleTurn)(Sys.Maths.Degrees maxSpineTurn)(Float32 blendRate) -> )
+
+	/*  What the IK did in the last frame: the eased look-at and foot weights, the clamped look direction relative to the body's forward, the pelvis move and foot lifts in metres, whether each foot is planted, */
+	/*  the limbs solved (feet included), out of reach, with ends oriented and clamped, the fingers curled, the limbs that followed through and the turns of the spine and the largest clavicle turn */
+	(GetIKReport (Rococo.ROID entityId)(out Rococo.Dolls.IKReport report) -> )
+
 	/*  The direction the doll faces in model space at its bind pose. Until it is set it is guessed from the legs (from each ankle to its children, the balls of the feet, +X for MarySue), or else from the head to the eyes, or else +Y */
 	(SetIKForward (Rococo.ROID entityId)(const Sys.Maths.Vec3 modelForward) -> )
 
@@ -664,6 +682,11 @@
 	(method ProxyIDollHouse.ClearGrip (Rococo.ROID entityId)(Sys.Type.IString fingers) ->  : (Rococo.Dolls.Native.IDollHouseClearGrip this.hObject entityId fingers))
 	(method ProxyIDollHouse.GetGripWeight (Rococo.ROID entityId)(Sys.Type.IString fingers) -> (Float32 weight) : (Rococo.Dolls.Native.IDollHouseGetGripWeight this.hObject entityId fingers -> weight))
 	(method ProxyIDollHouse.SetGripLimits (Rococo.ROID entityId)(Sys.Maths.Degrees joint1)(Sys.Maths.Degrees joint2)(Sys.Maths.Degrees joint3)(Sys.Maths.Degrees joint4) ->  : (Rococo.Dolls.Native.IDollHouseSetGripLimits this.hObject entityId joint1 joint2 joint3 joint4))
+	(method ProxyIDollHouse.SetReachBones (Rococo.ROID entityId)(Sys.Type.IString chainBones)(Sys.Type.IString clavicleBone) ->  : (Rococo.Dolls.Native.IDollHouseSetReachBones this.hObject entityId chainBones clavicleBone))
+	(method ProxyIDollHouse.ClearReachBones (Rococo.ROID entityId)(Sys.Type.IString chainBones) ->  : (Rococo.Dolls.Native.IDollHouseClearReachBones this.hObject entityId chainBones))
+	(method ProxyIDollHouse.SetReachSpine (Rococo.ROID entityId)(Sys.Type.IString spineBones) ->  : (Rococo.Dolls.Native.IDollHouseSetReachSpine this.hObject entityId spineBones))
+	(method ProxyIDollHouse.SetReachLimits (Rococo.ROID entityId)(Float32 startFraction)(Sys.Maths.Degrees maxClavicleTurn)(Sys.Maths.Degrees maxSpineTurn)(Float32 blendRate) ->  : (Rococo.Dolls.Native.IDollHouseSetReachLimits this.hObject entityId startFraction maxClavicleTurn maxSpineTurn blendRate))
+	(method ProxyIDollHouse.GetIKReport (Rococo.ROID entityId)(out Rococo.Dolls.IKReport report) ->  : (Rococo.Dolls.Native.IDollHouseGetIKReport this.hObject entityId report))
 	(method ProxyIDollHouse.SetIKForward (Rococo.ROID entityId)(const Sys.Maths.Vec3 modelForward) ->  : (Rococo.Dolls.Native.IDollHouseSetIKForward this.hObject entityId modelForward))
 	(method ProxyIDollHouse.FollowIK (Rococo.ROID followerId)(Rococo.ROID leaderId) ->  : (Rococo.Dolls.Native.IDollHouseFollowIK this.hObject followerId leaderId))
 	(method ProxyIDollHouse.ClearIK (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseClearIK this.hObject entityId))

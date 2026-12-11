@@ -1,8 +1,9 @@
 #pragma once
 #include <rococo.dolls.skinning.h>
 #include <rococo.SI.h>
+#include <rococo.maths.h>
 
-// Inverse kinematics for dolls: look-at, two bone limbs with hand orientation, finger grips and foot planting. Implemented in rococo.dolls.ik.cpp, which is part of rococo.dolls
+// Inverse kinematics for dolls: look-at, two bone limbs with hand orientation and clavicle and spine follow-through, finger grips and foot planting. Implemented in rococo.dolls.ik.cpp, which is part of rococo.dolls
 //
 // Where it runs: after animation sampling (IAnimationMixer::Sample sets the local transforms of the pose) and before skinning (ISkeletonPose::ComputePalette).
 // A rig reads the posed skeleton, solves, and writes its result as IK corrections of the pose (ISkeletonPose::SetIKCorrection), a layer above the animation and SetRotation, so the animation is never overwritten
@@ -143,6 +144,16 @@ namespace Rococo::Dolls::IK
 		float gripBlendRate = 6.0f;     // How fast the weights and curls of grips ease in on SetGrip and out on ClearGrip, per second. 0 is instant
 	};
 
+	// The follow-through of the clavicles and spine when a limb reaches far (IDollRig::SetLimbReachBones, SetReachSpine). A limb that reaches beyond startFraction of its full length turns its clavicle and the spine towards its target,
+	// which brings the shoulder nearer, so the two bone solve reaches further and keeps a bend in the elbow. The follow-through grows smoothly from 0 at startFraction to its full turn at full length, times the limb's eased weight
+	struct ReachSettings
+	{
+		float startFraction = 0.85f;         // The fraction of the limb's full length, from its root to its target, at which follow-through starts. 1 or more turns it off
+		Degrees maxClavicleTurn{ 15.0f };    // The most a limb's clavicle turns towards its target, about the clavicle's origin
+		Degrees maxSpineTurn{ 20.0f };       // The most the spine turns towards the targets, spread evenly over the spine bones, root first. With two limbs reaching, the spine turns to the sum of their demands, so turns to opposite sides cancel
+		float blendRate = 8.0f;              // How fast the follow-through eases towards its demand, per second, so a target crossing startFraction or jumping does not snap the torso. 0 is instant
+	};
+
 	// What the rig did in its last solve, for self checks and debugging. Positions and directions are in doll model space
 	struct RigReport
 	{
@@ -158,6 +169,9 @@ namespace Rococo::Dolls::IK
 		int32 endsOriented;      // The limb ends turned by SetLimbEndOrientation
 		int32 endsClamped;       // Those whose target was beyond HandSettings.maxWristSwing of the forearm, or whose roll was beyond maxForearmTwist
 		int32 fingersCurled;     // The fingers curled by grips
+		int32 limbsAssisted;     // The limbs whose clavicle or spine followed through (ReachSettings) in this solve
+		Degrees spineTurn;       // The turn of the spine for reach follow-through, summed over the spine bones
+		Degrees clavicleTurn;    // The largest turn of a clavicle for reach follow-through
 	};
 
 	// The IK of one skinned body. It refers to the bones by index, so it is only used with poses of the skeleton it was made for.
@@ -224,6 +238,21 @@ namespace Rococo::Dolls::IK
 
 		// The eased weight of the grip with exactly those chains, 0 to 1, as of the last solve, or 0 if there is no such grip. Throws if the chains are not a valid grip
 		[[nodiscard]] virtual float GripWeight(cstr fingerChains) const = 0;
+
+		// Lets the limb, a two bone chain such as "upperarm_r lowerarm_r hand_r", follow through with its clavicle, such as "clavicle_r", and with the spine of SetReachSpine, when its target is far (ReachSettings).
+		// The clavicle may be blank, for spine follow-through alone. Up to 4 limbs, kept until ClearLimbReachBones, whether or not the limb has a target. Setting the same chain again replaces its clavicle.
+		// Throws if a bone is not found, the chain is not parent to child, the clavicle is not an ancestor of the chain's root, the clavicle is in the spine, the last spine bone is not an ancestor of the clavicle (or of the chain's root without one), or there is no room
+		virtual void SetLimbReachBones(cstr chainBones, cstr clavicleBone) = 0;
+
+		// Stops the follow-through of the limb, which eases out. Does nothing if the chain has none. Throws if a bone is not found or the chain is not parent to child
+		virtual void ClearLimbReachBones(cstr chainBones) = 0;
+
+		// The spine that turns for the limbs of SetLimbReachBones, root first, such as "spine_01 spine_02 spine_03", up to 8 bones. Blank for none. Throws if a bone is not found, a bone is not a descendant of the one before it,
+		// the last is not an ancestor of every reaching limb's clavicle (or root), a spine bone is a reaching limb's clavicle, or a spine bone carries the legs (SetFootBones), as turning it would undo foot planting
+		virtual void SetReachSpine(cstr spineBones) = 0;
+
+		virtual void SetReachSettings(const ReachSettings& settings) = 0;
+		[[nodiscard]] virtual const ReachSettings& GetReachSettings() const = 0;
 
 		virtual void SetHandSettings(const HandSettings& settings) = 0;
 		[[nodiscard]] virtual const HandSettings& GetHandSettings() const = 0;

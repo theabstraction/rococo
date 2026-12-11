@@ -620,6 +620,57 @@ namespace Rococo::Dolls
 				);
 			}
 
+			void SetReachBones(ROID entityId, const fstring& chainBones, const fstring& clavicleBone) override
+			{
+				WithRig("SetReachBones", entityId, [&](IK::IDollRig& rig) { rig.SetLimbReachBones(chainBones, clavicleBone); });
+			}
+
+			void ClearReachBones(ROID entityId, const fstring& chainBones) override
+			{
+				WithRig("ClearReachBones", entityId, [&](IK::IDollRig& rig) { rig.ClearLimbReachBones(chainBones); });
+			}
+
+			void SetReachSpine(ROID entityId, const fstring& spineBones) override
+			{
+				WithRig("SetReachSpine", entityId, [&](IK::IDollRig& rig) { rig.SetReachSpine(spineBones); });
+			}
+
+			void SetReachLimits(ROID entityId, float startFraction, Degrees maxClavicleTurn, Degrees maxSpineTurn, float blendRate) override
+			{
+				WithRig("SetReachLimits", entityId, [=](IK::IDollRig& rig)
+					{
+						IK::ReachSettings settings = rig.GetReachSettings();
+						settings.startFraction = ValidRange("SetReachLimits", "startFraction", startFraction, 1.0f);
+						settings.maxClavicleTurn = Degrees{ ValidAngle("SetReachLimits", maxClavicleTurn, 90.0f) };
+						settings.maxSpineTurn = Degrees{ ValidAngle("SetReachLimits", maxSpineTurn, 90.0f) };
+						settings.blendRate = ValidRange("SetReachLimits", "blendRate", blendRate, 1000.0f);
+						rig.SetReachSettings(settings);
+					}
+				);
+			}
+
+			void GetIKReport(ROID entityId, Rococo::Dolls::IKReport& out) override
+			{
+				const IK::RigReport& r = GetRig("GetIKReport", entityId).LastReport();
+				out.lookWeight = r.lookWeight;
+				out.lookYaw = Degrees{ r.lookGoal.yaw };
+				out.lookPitch = Degrees{ r.lookGoal.pitch };
+				out.footWeight = r.footWeight;
+				out.pelvisOffset = r.pelvisOffset;
+				out.leftFootLift = r.footLift[0];
+				out.rightFootLift = r.footLift[1];
+				out.leftFootPlanted = r.footPlanted[0] ? 1 : 0;
+				out.rightFootPlanted = r.footPlanted[1] ? 1 : 0;
+				out.limbsSolved = r.limbsSolved;
+				out.limbsOutOfReach = r.limbsOutOfReach;
+				out.endsOriented = r.endsOriented;
+				out.endsClamped = r.endsClamped;
+				out.fingersCurled = r.fingersCurled;
+				out.limbsAssisted = r.limbsAssisted;
+				out.spineTurn = r.spineTurn;
+				out.clavicleTurn = r.clavicleTurn;
+			}
+
 			void SetIKForward(ROID entityId, const Vec3& modelForward) override
 			{
 				WithRig("SetIKForward", entityId, [&](IK::IDollRig& rig) { rig.SetModelForward(modelForward); });

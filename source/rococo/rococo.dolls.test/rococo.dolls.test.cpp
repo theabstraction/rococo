@@ -6374,6 +6374,208 @@ void TestPelvisDrop()
 	printf("IK pelvis drop: passed (both feet lower, straddling a step, beyond the drop with %.3f m legs, stretch 1, easing down and up, foot IK off)\n", 0.98f * fullLeg);
 }
 
+// A torso with no MarySue bone names, facing +Y, with identity bind rotations: hips 1 m up with one leg, a waist, chest and upper chest, a clavicle (collar) and a 0.55 m arm on each side, and a head
+struct IKTorso
+{
+	enum { BONE_COUNT = 17, HIPS = 1, WAIST = 5, CHEST = 6, UPPER_CHEST = 7, COLLAR_R = 8, SHOULDER_R = 9, WRIST_R = 11, COLLAR_L = 12, SHOULDER_L = 13, WRIST_L = 15, HEAD = 16 };
+	Geometry::Bone bones[BONE_COUNT];
+
+	IKTorso()
+	{
+		bones[0] = MakeBone(0, -1, "root", Vec3{ 0, 0, 0 });
+		bones[1] = MakeBone(1, 0, "hips", Vec3{ 0, 0, 1 });
+		bones[2] = MakeBone(2, 1, "leg_a", Vec3{ 0.1f, 0, 0 });
+		bones[3] = MakeBone(3, 2, "knee_a", Vec3{ 0, 0.02f, -0.5f });
+		bones[4] = MakeBone(4, 3, "ankle_a", Vec3{ 0, -0.02f, -0.45f });
+		bones[5] = MakeBone(5, 1, "waist", Vec3{ 0, 0, 0.15f });
+		bones[6] = MakeBone(6, 5, "chest", Vec3{ 0, 0, 0.2f });
+		bones[7] = MakeBone(7, 6, "upper_chest", Vec3{ 0, 0, 0.15f });
+		bones[8] = MakeBone(8, 7, "collar_r", Vec3{ -0.05f, 0, 0.05f });
+		bones[9] = MakeBone(9, 8, "shoulder_r", Vec3{ -0.15f, 0, 0 });
+		bones[10] = MakeBone(10, 9, "elbow_r", Vec3{ 0, -0.03f, -0.3f });
+		bones[11] = MakeBone(11, 10, "wrist_r", Vec3{ 0, 0.03f, -0.25f });
+		bones[12] = MakeBone(12, 7, "collar_l", Vec3{ 0.05f, 0, 0.05f });
+		bones[13] = MakeBone(13, 12, "shoulder_l", Vec3{ 0.15f, 0, 0 });
+		bones[14] = MakeBone(14, 13, "elbow_l", Vec3{ 0, -0.03f, -0.3f });
+		bones[15] = MakeBone(15, 14, "wrist_l", Vec3{ 0, 0.03f, -0.25f });
+		bones[16] = MakeBone(16, 7, "head", Vec3{ 0, 0, 0.25f });
+	}
+
+	ArrayInternal<Geometry::Bone> Array() { return ArrayInternal<Geometry::Bone>{ bones, BONE_COUNT }; }
+};
+
+// Clavicle and spine follow-through (ReachSettings): a limb reaching beyond startFraction of its length turns its clavicle and the spine towards its target, by a demand that rises smoothly to full at full length and eases,
+// so a target out of reach of the arm alone is reached with a bent elbow, the turns clamp at their limits, two limbs share the spine, and clearing eases the torso back to the animation
+void TestReachFollowThrough()
+{
+	using namespace IK;
+	using namespace Skinning;
+
+	IKTorso torso;
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(torso.Array());
+	AutoFree<IDollRig> rig = CreateDollRig(torso.Array());
+	InstantHands(*rig);
+
+	ReachSettings defaults = rig->GetReachSettings();
+	VALIDATE(defaults.startFraction == 0.85f && defaults.maxClavicleTurn.degrees == 15.0f && defaults.maxSpineTurn.degrees == 20.0f && defaults.blendRate == 8.0f);
+
+	const float dt = 1.0f / 60.0f;
+	Matrix4x4 model = Matrix4x4::Translate(Vec3{ -2, 3, 0.1f }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ 35 });
+	auto solve = [&](float seconds) -> const RigReport&
+	{
+		pose->ClearIKCorrections();
+		rig->Solve(*pose, model, seconds, DollSurroundings{});
+		return rig->LastReport();
+	};
+
+	auto turnOf = [&](int32 bone) { return RotationErrorDegrees(pose->GetBoneWorld(bone), Matrix4x4::Identity()); };
+
+	cstr right = "shoulder_r elbow_r wrist_r";
+	cstr left = "shoulder_l elbow_l wrist_l";
+	cstr spine = "waist chest upper_chest";
+	Vec3 shoulder = pose->BindOrigin(IKTorso::SHOULDER_R);
+	float armLength = Length(pose->BindOrigin(10) - shoulder) + Length(pose->BindOrigin(IKTorso::WRIST_R) - pose->BindOrigin(10));
+
+	// A target 1.1 arm lengths from the shoulder, ahead and a little up and in, is out of reach of the arm alone
+	Vec3 farModel = shoulder + Normalize(Vec3{ 0.1f, 1.0f, 0.15f }) * (1.1f * armLength);
+	Vec3 far = Apply(model, farModel);
+	Vec3 pole = Apply(model, shoulder + Vec3{ -0.3f, 0, -0.4f });
+	rig->SetLimbTarget(right, far, pole, 1.0f);
+	RigReport alone = solve(dt);
+	VALIDATE(alone.limbsSolved == 1 && alone.limbsOutOfReach == 1 && alone.limbsAssisted == 0 && alone.spineTurn.degrees == 0 && alone.clavicleTurn.degrees == 0);
+	float aloneGap = Length(BonePosition(*pose, model, IKTorso::WRIST_R) - far);
+	VALIDATE(aloneGap > 0.04f);
+
+	// Errors are loud: unknown bones, a clavicle that is not above the limb, two clavicles, a spine out of order, a spine above the clavicle, a clavicle in the spine, a spine carrying the legs
+	VALIDATE(Throws([&]() { rig->SetLimbReachBones(right, "collarbone_r"); }));
+	VALIDATE(Throws([&]() { rig->SetLimbReachBones(right, "collar_l"); }));
+	VALIDATE(Throws([&]() { rig->SetLimbReachBones(right, "wrist_r"); }));
+	VALIDATE(Throws([&]() { rig->SetLimbReachBones(right, "collar_r upper_chest"); }));
+	VALIDATE(Throws([&]() { rig->SetLimbReachBones("shoulder_r wrist_r elbow_r", "collar_r"); }));
+	VALIDATE(Throws([&]() { rig->SetReachSpine("waist chests"); }));
+	VALIDATE(Throws([&]() { rig->SetReachSpine("chest waist"); }));
+	VALIDATE(Throws([&]() { rig->SetReachSpine("waist chest upper_chest head waist chest upper_chest head waist"); }));
+	VALIDATE(Throws([&]() { rig->ClearLimbReachBones("shoulder_r wrists_r"); }));
+	rig->ClearLimbReachBones(left); // none: does nothing
+
+	rig->SetLimbReachBones(right, "collar_r");
+	VALIDATE(Throws([&]() { rig->SetReachSpine("waist head"); }));          // head does not carry the clavicle
+	VALIDATE(Throws([&]() { rig->SetReachSpine("waist collar_r"); }));      // the clavicle in the spine
+	rig->SetReachSpine("");
+	rig->SetReachSpine(spine);
+	VALIDATE(Throws([&]() { rig->SetLimbReachBones(right, "upper_chest"); })); // the spine has it
+
+	{
+		AutoFree<IDollRig> legged = CreateDollRig(torso.Array());
+		legged->SetFootBones("leg_a knee_a ankle_a", "leg_a knee_a ankle_a", "hips");
+		VALIDATE(Throws([&]() { legged->SetReachSpine("hips waist chest"); }));
+		AutoFree<IDollRig> spined = CreateDollRig(torso.Array());
+		spined->SetReachSpine("hips waist");
+		VALIDATE(Throws([&]() { spined->SetFootBones("leg_a knee_a ankle_a", "leg_a knee_a ankle_a", "hips"); }));
+	}
+
+	ReachSettings rs = defaults;
+	rs.blendRate = 0;
+	rig->SetReachSettings(rs);
+
+	// Within startFraction the torso is as animated
+	rig->SetLimbTarget(right, Apply(model, shoulder + Normalize(Vec3{ 0, 1, -0.5f }) * (0.6f * armLength)), pole, 1.0f);
+	RigReport near = solve(dt);
+	VALIDATE(near.limbsAssisted == 0 && near.spineTurn.degrees == 0 && near.clavicleTurn.degrees == 0 && near.limbsOutOfReach == 0);
+	VALIDATE(turnOf(IKTorso::UPPER_CHEST) < 1.0e-3f && turnOf(IKTorso::COLLAR_R) < 1.0e-3f);
+
+	// The far target: the spine and clavicle clamp at their limits, the shoulder comes nearer, and the hand reaches it with a bent elbow
+	rig->SetLimbTarget(right, far, pole, 1.0f);
+	RigReport reached = solve(dt);
+	float shoulderBefore = Length(farModel - shoulder);
+	float shoulderAfter = Length(far - BonePosition(*pose, model, IKTorso::SHOULDER_R));
+	float gap = Length(BonePosition(*pose, model, IKTorso::WRIST_R) - far);
+	printf("IK reach: arm alone %.4f m short, followed through: spine %.3f, clavicle %.3f degrees, shoulder %.4f -> %.4f m from the target, %.5f m short\n", aloneGap, reached.spineTurn.degrees, reached.clavicleTurn.degrees, shoulderBefore, shoulderAfter, gap);
+	VALIDATE(reached.limbsAssisted == 1 && reached.limbsOutOfReach == 0 && reached.limbsSolved == 1);
+	VALIDATE(NearlyEqual(reached.spineTurn.degrees, 20.0f, 1.0e-3f) && NearlyEqual(reached.clavicleTurn.degrees, 15.0f, 1.0e-3f));
+	VALIDATE(NearlyEqual(turnOf(IKTorso::WAIST), 20.0f / 3.0f, 0.02f) && NearlyEqual(turnOf(IKTorso::UPPER_CHEST), 20.0f, 0.02f));
+	VALIDATE(shoulderAfter < shoulderBefore - 0.1f && shoulderAfter < 0.98f * armLength);
+	VALIDATE(gap < 1.0e-3f);
+	VALIDATE(turnOf(IKTorso::HIPS) < 1.0e-3f); // the hips are below the spine
+	Vec3 a = BonePosition(*pose, model, IKTorso::SHOULDER_R), b = BonePosition(*pose, model, 10), c = BonePosition(*pose, model, IKTorso::WRIST_R);
+	VALIDATE(AngleBetweenDegrees(b - a, c - b) > 5.0f); // the elbow bends
+
+	// The limits scale the turn: a 10 degree spine and 0 degree clavicle
+	rs.maxSpineTurn = Degrees{ 10 };
+	rs.maxClavicleTurn = Degrees{ 0 };
+	rig->SetReachSettings(rs);
+	RigReport limited = solve(dt);
+	VALIDATE(NearlyEqual(limited.spineTurn.degrees, 10.0f, 1.0e-3f) && limited.clavicleTurn.degrees == 0 && turnOf(IKTorso::COLLAR_R) - turnOf(IKTorso::UPPER_CHEST) < 1.0e-2f);
+	rs = defaults;
+	rs.blendRate = 0;
+	rig->SetReachSettings(rs);
+
+	// Half way between startFraction and full length the demand is the smoothstep of 0.5, 0.5, so the turns are half of the clamped turns
+	Vec3 midDirection = Normalize(farModel - shoulder);
+	rig->SetLimbTarget(right, Apply(model, shoulder + midDirection * (0.925f * armLength)), pole, 1.0f);
+	RigReport half = solve(dt);
+	VALIDATE(half.limbsAssisted == 1 && NearlyEqual(half.spineTurn.degrees, 10.0f, 0.05f) && NearlyEqual(half.clavicleTurn.degrees, 7.5f, 0.05f));
+
+	// startFraction 1 turns it off, as if there were no follow-through
+	rs.startFraction = 1.0f;
+	rig->SetReachSettings(rs);
+	rig->SetLimbTarget(right, far, pole, 1.0f);
+	RigReport off = solve(dt);
+	VALIDATE(off.limbsAssisted == 0 && off.spineTurn.degrees == 0 && off.limbsOutOfReach == 1);
+
+	// Easing: the follow-through eases in at its blend rate, and out smoothly with the limb's weight once the limb is cleared, then the torso is as animated and the rig idle
+	rs = defaults;
+	rig->SetReachSettings(rs);
+	RigReport first = solve(dt);
+	float amount = 1.0f - expf(-8.0f * dt);
+	VALIDATE(NearlyEqual(first.spineTurn.degrees, 20.0f * amount, 1.0e-3f) && NearlyEqual(first.clavicleTurn.degrees, 15.0f * amount, 1.0e-3f));
+	solve(10.0f);
+
+	HandSettings hs = rig->GetHandSettings();
+	hs.limbBlendRate = 4.0f;
+	rig->SetHandSettings(hs);
+	rig->ClearLimbTarget(right);
+	float lastTurn = 20.0f;
+	int32 frames = 0;
+	for (; frames < 600; frames++)
+	{
+		float turn = solve(dt).spineTurn.degrees;
+		VALIDATE(turn <= lastTurn + 1.0e-4f && lastTurn - turn <= 20.0f * amount + 1.0e-3f); // down, and never faster than the blend rate allows
+		lastTurn = turn;
+		if (!rig->IsActive()) break;
+	}
+	VALIDATE(lastTurn == 0 && !rig->IsActive());
+	solve(dt);
+	VALIDATE(!pose->HasIKCorrections() && turnOf(IKTorso::UPPER_CHEST) < 1.0e-3f);
+
+	// Two limbs share the spine: reaching ahead with both, the yaws cancel and the spine only pitches forward; each clavicle follows its own target
+	InstantHands(*rig);
+	rs.blendRate = 0;
+	rig->SetReachSettings(rs);
+	rig->SetLimbReachBones(left, "collar_l");
+	Vec3 farLeftModel = Vec3{ -farModel.x, farModel.y, farModel.z };
+	rig->SetLimbTarget(right, far, pole, 1.0f);
+	rig->SetLimbTarget(left, Apply(model, farLeftModel), Apply(model, pose->BindOrigin(IKTorso::SHOULDER_L) + Vec3{ 0.3f, 0, -0.4f }), 1.0f);
+	RigReport both = solve(dt);
+	Vec3 chestForward = Rotate3(pose->GetBoneWorld(IKTorso::UPPER_CHEST), Vec3{ 0, 1, 0 });
+	printf("IK reach: two limbs, spine %.3f degrees, chest forward (%.3f, %.3f, %.3f), clavicle %.3f degrees, %d out of reach\n", both.spineTurn.degrees, chestForward.x, chestForward.y, chestForward.z, both.clavicleTurn.degrees, both.limbsOutOfReach);
+	VALIDATE(both.limbsAssisted == 2 && both.limbsSolved == 2 && both.spineTurn.degrees > 0 && both.spineTurn.degrees <= 20.0f + 1.0e-3f);
+	VALIDATE(fabsf(chestForward.x) < 1.0e-3f && chestForward.z < -0.05f);
+	VALIDATE(NearlyEqual(turnOf(IKTorso::COLLAR_R), turnOf(IKTorso::COLLAR_L), 1.0e-2f) && both.clavicleTurn.degrees > 1.0f);
+
+	// Clearing the reach bones eases the follow-through out (here instantly), and the slot is freed
+	rig->ClearLimbReachBones(right);
+	rig->ClearLimbReachBones(left);
+	RigReport cleared = solve(dt);
+	VALIDATE(cleared.limbsAssisted == 0 && cleared.spineTurn.degrees == 0);
+	rig->ClearLimbTarget(right);
+	rig->ClearLimbTarget(left);
+	solve(dt);
+	VALIDATE(!rig->IsActive());
+
+	printf("IK reach follow-through: passed (out of reach alone, reached with follow-through, clamps, limits, smoothstep ramp, off, easing in and out, two limbs, errors)\n");
+}
+
 void TestIK()
 {
 	TestIKRotations();
@@ -6387,6 +6589,7 @@ void TestIK()
 	TestLimbBlending();
 	TestGripBlending();
 	TestPelvisDrop();
+	TestReachFollowThrough();
 }
 
 // ---- Body slots (EAnimationSlot): animations on the LowerBody, UpperBody and Head of a body at once ----

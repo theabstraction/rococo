@@ -95,6 +95,14 @@
 (alias UpperBodySlotRoots T3D.Config.Dolls.UpperBodySlotRoots)
 (alias HeadSlotRoots T3D.Config.Dolls.HeadSlotRoots)
 
+// The follow-through of a far reaching arm, see IDollHouse.SetReachBones and SetReachSpine: the spine that turns towards the target, root first, and the clavicle that carries each arm
+(function ReachSpineBones -> (Sys.Type.IString bones): (bones = "spine_03 spine_04 spine_05"))
+(function LeftClavicleBone -> (Sys.Type.IString bone): (bone = "clavicle_l"))
+(function RightClavicleBone -> (Sys.Type.IString bone): (bone = "clavicle_r"))
+(alias ReachSpineBones T3D.Config.Dolls.ReachSpineBones)
+(alias LeftClavicleBone T3D.Config.Dolls.LeftClavicleBone)
+(alias RightClavicleBone T3D.Config.Dolls.RightClavicleBone)
+
 // The sections of the Face, in MetaHuman order, as TextureDoll in objects/t3d.objects.assorted.sxy textures them
 (function FaceHeadSection -> (Int32 index): (index = 0))
 (function FaceTeethSection -> (Int32 index): (index = 1))
@@ -338,6 +346,10 @@
 (function GripArmBlendRate -> (Float32 rate): (rate = 4.0))
 (function GripFingersBlendRate -> (Float32 rate): (rate = 6.0))
 (alias GripArmBlendRate T3D.Config.IK.GripArmBlendRate)
+
+// True if her spine and right clavicle follow through when the pole is far for her arm (T3D.Config.Dolls.ReachSpineBones and RightClavicleBone), so her shoulder comes towards the pole and her elbow keeps a bend. False holds the pole with the arm alone
+(function GripReach -> (Bool isReaching): (isReaching = true))
+(alias GripReach T3D.Config.IK.GripReach)
 (alias GripFingersBlendRate T3D.Config.IK.GripFingersBlendRate)
 
 // The self-check, over the dance with the hand on the pole: how far the palm centre may be from radius + GripPalmDepth from the axis, metres, how far the palm may face from the direction it was told to
