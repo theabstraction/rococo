@@ -8719,6 +8719,42 @@ void TestDollReach()
 	for (int i = 0; i < 240 && s.state != EReachState::Idle; i++) frame();
 	VALIDATE(s.state == EReachState::Idle && !rig->HasHandContact(right) && Length(rig->GetLimbEndOffset(right)) == 0);
 
+	// A stretch: with stretchMetres a target beyond the arm is reached for as far as the arm goes, and the reach comes into Contact with the arm at full stretch, isStretched set and the hand short of the target,
+	// where without it the reach gives up. A target beyond the stretch is still out of reach at Start, and the range is checked
+	VALIDATE(!s.isStretched);
+	VALIDATE(Throws([&]() { DollReachSettings bad = reach->Settings(); bad.stretchMetres = -0.1f; reach->SetSettings(bad); }));
+	VALIDATE(Throws([&]() { DollReachSettings bad = reach->Settings(); bad.stretchMetres = 6.0f; reach->SetSettings(bad); }));
+	DollReachSettings stretchy = reach->Settings();
+	stretchy.stretchMetres = 0.55f;
+	reach->SetSettings(stretchy);
+	VALIDATE(reach->ChooseHand(*pose, model, wide.worldPoint, EReachHand::Left) == EReachHand::Left);
+	VALIDATE(reach->ChooseHand(*pose, model, beyond, EReachHand::Auto) == EReachHand::None); // 1.3 m ahead is beyond the stretch too
+	VALIDATE(reach->Start(*pose, model, wide, EReachHand::Left) == EReachHand::Left && !s.isStretched);
+	int32 stretchFrame = -1;
+	for (int i = 0; i < 240 && stretchFrame < 0; i++)
+	{
+		frame();
+		if (s.state == EReachState::Contact) stretchFrame = i;
+		VALIDATE(s.state != EReachState::Releasing);
+	}
+	Vec3 stretchedTip = Apply(model * pose->GetBoneWorld(HAND_L), tipLocal);
+	float shortOfTarget = Length(stretchedTip - wide.worldPoint);
+	printf("Reach stretch: Contact after %d frames, the fingertip %.3f m short of a point %.3f m out\n", stretchFrame, shortOfTarget, Length(wide.worldPoint - toWorld(Vec3{ 0.25f, 0.35f, 1.45f })));
+	VALIDATE(stretchFrame > 0 && s.state == EReachState::Contact && s.isStretched && !s.isOutOfReach && s.contacts == 4);
+	VALIDATE(shortOfTarget > 0.05f && shortOfTarget < 0.6f); // out along the line to the point, not at it
+	VALIDATE(reach->Act() && s.state == EReachState::Acting);
+	reach->Release();
+	for (int i = 0; i < 240 && s.state != EReachState::Idle; i++) frame();
+	VALIDATE(s.state == EReachState::Idle && Length(rig->GetLimbEndOffset(left) - heldOffset) < 1.0e-6f);
+	reach->SetSettings(DollReachSettings{});
+
+	// The flag follows the reach: the next reach, that gets to its target, is not a stretched one
+	VALIDATE(reach->Start(*pose, model, button, EReachHand::Left) == EReachHand::Left);
+	for (int i = 0; i < 120 && s.state == EReachState::Reaching; i++) frame();
+	VALIDATE(s.state == EReachState::Contact && !s.isStretched);
+	reach->Release();
+	for (int i = 0; i < 240 && s.state != EReachState::Idle; i++) frame();
+
 	printf("IK reach: passed\n");
 }
 

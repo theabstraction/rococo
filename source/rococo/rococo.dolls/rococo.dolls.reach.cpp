@@ -190,6 +190,7 @@ namespace Rococo::Dolls::IK
 				CheckRange(fn, "outOfReachSeconds", s.outOfReachSeconds, 0, 10.0f);
 				CheckRange(fn, "maxReachSeconds", s.maxReachSeconds, 0.1f, 30.0f);
 				CheckRange(fn, "extraReachMetres", s.extraReachMetres, 0, 1.0f);
+				CheckRange(fn, "stretchMetres", s.stretchMetres, 0, 5.0f);
 				settings = s;
 			}
 
@@ -212,7 +213,7 @@ namespace Rococo::Dolls::IK
 				}
 
 				LimbMeasure m = rig.MeasureLimb(pose, model, arms[i].chain);
-				return Length(worldPoint - m.rootWorld) - (m.length * settings.maxReachFraction + settings.extraReachMetres);
+				return Length(worldPoint - m.rootWorld) - (m.length * settings.maxReachFraction + settings.extraReachMetres + settings.stretchMetres);
 			}
 
 			EReachHand ChooseHand(const ISkeletonPose& pose, cr_m4x4 model, cr_vec3 worldPoint, EReachHand which) const override
@@ -335,6 +336,7 @@ namespace Rococo::Dolls::IK
 				status.hand = chosen;
 				status.kind = t.kind;
 				status.isOutOfReach = false;
+				status.isStretched = false;
 				status.gap = 0;
 				SetState(EReachState::Reaching);
 				isAwaitingSolve = true;
@@ -461,7 +463,15 @@ namespace Rococo::Dolls::IK
 							bestGap = cs.gap;
 						}
 
-						if ((cs.isClamped && cs.weight >= CONTACT_WEIGHT && stalledSeconds >= settings.outOfReachSeconds) || reachSeconds >= settings.maxReachSeconds)
+						bool isStopped = cs.isClamped && cs.weight >= CONTACT_WEIGHT && stalledSeconds >= settings.outOfReachSeconds;
+						if (isStopped && settings.stretchMetres > 0 && Shortfall(pose, model, target.worldPoint, hand == EReachHand::Left ? 0 : 1) <= 0)
+						{
+							// The arm is at full stretch towards a target that is within the stretch: the hand is as near as it will get
+							status.isStretched = true;
+							SetState(EReachState::Contact);
+							status.contacts++;
+						}
+						else if (isStopped || reachSeconds >= settings.maxReachSeconds)
 						{
 							status.isOutOfReach = true;
 							Release();

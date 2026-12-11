@@ -92,6 +92,7 @@
 	(Float32 outOfReachSeconds)
 	(Float32 maxReachSeconds)
 	(Float32 extraReachMetres)
+	(Float32 stretchMetres)
 )
 (alias ReachConfig Rococo.Dolls.ReachConfig)
 
@@ -100,6 +101,7 @@
 	(Float32 gap)
 	(Float32 stateSeconds)
 	(Bool isOutOfReach)
+	(Bool isStretched)
 	(Int32 contacts)
 )
 (alias ReachReport Rococo.Dolls.ReachReport)

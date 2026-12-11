@@ -1300,6 +1300,7 @@ namespace Rococo::Dolls
 				out.outOfReachSeconds = s.outOfReachSeconds;
 				out.maxReachSeconds = s.maxReachSeconds;
 				out.extraReachMetres = s.extraReachMetres;
+				out.stretchMetres = s.stretchMetres;
 			}
 
 			void SetReachSettings(ROID entityId, const Rococo::Dolls::ReachConfig& in) override
@@ -1313,6 +1314,7 @@ namespace Rococo::Dolls
 				s.outOfReachSeconds = in.outOfReachSeconds;
 				s.maxReachSeconds = in.maxReachSeconds;
 				s.extraReachMetres = in.extraReachMetres;
+				s.stretchMetres = in.stretchMetres;
 				WithReach("SetReachSettings", entityId, [&s](IK::IDollReach& reach) { reach.SetSettings(s); });
 			}
 
@@ -1408,6 +1410,7 @@ namespace Rococo::Dolls
 				out.gap = s.gap;
 				out.stateSeconds = s.stateSeconds;
 				out.isOutOfReach = s.isOutOfReach ? 1 : 0;
+				out.isStretched = s.isStretched ? 1 : 0;
 				out.contacts = s.contacts;
 			}
 

@@ -9,6 +9,7 @@
 //  - Acting holds the contact while the host moves the target each frame (MoveTarget), as for the handle of a lever being pulled along its arc.
 //  - Release eases the hand off, back to what it did before, and once the contact has eased out the reach is Idle again, with the end offset the limb had before the reach.
 //  - A reach whose hand has stopped short of its target, its weight nearly full and the gap no longer closing, for outOfReachSeconds, or that has not made contact in maxReachSeconds, gives up: it is out of reach and releases. It never makes contact, so nothing fires.
+//    Unless DollReachSettings.stretchMetres is set: then a target within that much beyond the arm is reached for as far as the arm goes, the hand stopping short along the line to it, and the stopped hand is in Contact (ReachStatus.isStretched).
 // The reach knows no bone names: the host gives it the two arms (SetArms) and the points of the hands (SetFingertip, SetPalm). Any two armed doll reaches.
 // Positions and directions are world space, metres, as for hand contacts. Advance is called before each solve of the rig, with the pose it will be solved on.
 
@@ -59,6 +60,8 @@ namespace Rococo::Dolls::IK
 		float outOfReachSeconds = 0.25f; // A hand stopped short of its target, with a weight of at least 0.97 and its gap closing by less than a millimetre, for this long is out of reach. 0 to 10
 		float maxReachSeconds = 2.0f;    // A reach that has made no contact this long after Start is out of reach. 0.1 to 30
 		float extraReachMetres = 0.1f;   // ChooseHand and Start take a shoulder this much further than maxReachFraction of the arm from the target as in reach, for the follow-through of the clavicle and spine (IDollRig::SetLimbReachBones). 0 to 1
+		float stretchMetres = 0.0f;      // Zero: a target out of the arm's reach is out of reach. Otherwise a target up to this much further than the arm and extraReachMetres is reached for as far as the arm goes, and the reach comes into Contact, with
+		                                 // ReachStatus.isStretched set, once the arm is at full stretch and the hand has stopped short of the target. For a host that must use the control, such as a button across the room, and has the hand go out towards it. 0 to 5
 	};
 
 	struct ReachStatus
@@ -70,6 +73,7 @@ namespace Rococo::Dolls::IK
 		float gap = 0;             // How far the hand's point is from its goal on the target, metres, as of the last solve
 		float stateSeconds = 0;    // How long the reach has been in its state
 		bool isOutOfReach = false; // The last reach gave up, or Start found no hand that could reach. Cleared by the next Start that reaches
+		bool isStretched = false;  // The reach came into Contact with the arm at full stretch, the hand short of its target (DollReachSettings.stretchMetres). Cleared by the next Start that reaches
 		int32 contacts = 0;        // The times a reach has come into Contact since the reach was made
 	};
 
@@ -96,7 +100,7 @@ namespace Rococo::Dolls::IK
 		[[nodiscard]] virtual const DollReachSettings& Settings() const = 0;
 
 		// The hand that would reach for the world point from the pose: Left or Right if asked for and it can reach, with Auto the nearest shoulder of a free arm that can, else of a busy arm that can (the host frees it, such as by letting go of a weapon), else None.
-		// A shoulder can reach a point no further than maxReachFraction of its arm plus extraReachMetres from it. Throws if the pose does not suit the rig
+		// A shoulder can reach a point no further than maxReachFraction of its arm plus extraReachMetres plus stretchMetres from it. Throws if the pose does not suit the rig
 		[[nodiscard]] virtual EReachHand ChooseHand(const Skinning::ISkeletonPose& pose, cr_m4x4 model, cr_vec3 worldPoint, EReachHand hand) const = 0;
 
 		// Starts a reach for the target with the hand ChooseHand gives, replacing any reach under way (whose hand eases off unless it is the same hand), and returns it. If it gives None nothing starts:

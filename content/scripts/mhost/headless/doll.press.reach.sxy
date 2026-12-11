@@ -7,6 +7,7 @@
 // 1. A press 0.4 m ahead of her left shoulder: Auto chooses a hand, the reach comes into Contact with the hand on the button within contactMetres, and ReleaseReach eases it back to Idle with no hand contact left.
 // 2. A grip on a handle: Contact, ActOnReach, then the handle is moved down 10 cm by MoveReachTarget and the hand stays on it.
 // 3. A point 1.2 m ahead: ChooseReachHand finds no hand, StartReach starts nothing; with a generous extraReachMetres StartReach takes it, and the reach gives up, out of reach, without Contact.
+// 4. A button 0.9 m ahead and 0.6 m below her shoulder, as a wall button is from where a player stands (her arm reaches about half a metre): with ReachConfig.stretchMetres, StartReach takes it, the arm goes out as far as it can and the reach comes into Contact stretched, the hand short of the button
 // A failed check throws, which ends mhost with a non-zero exit code
 
 (' #import (mhost "MHost"))
@@ -81,6 +82,12 @@
 	(Int32 farStarted)     // StartReach for the far point without extra reach, as an Int32
 	(Bool gaveUp)
 	(Int32 contactsAtEnd)
+	(Int32 plainStarted)   // StartReach for the button below and ahead, with no stretch, as an Int32
+	(Int32 stretchStarted) // and with a stretch
+	(Int32 stretchFrames)  // frames to Contact
+	(Bool stretched)       // ReachReport.isStretched at Contact
+	(Float32 stretchGap)   // the hand bone from the button at Contact
+	(Int32 stretchContacts)
 )
 
 (method DollReachScenario.Construct (Rococo.Dolls.IDollHouse dolls)(ROID aId) :
@@ -250,6 +257,54 @@
 	(if (this.phaseFrames > 150) (Sys.Throw 0 "Reach test: the far reach never gave up"))
 )
 
+(method DollReachScenario.StretchPhase -> :
+	(this.phaseFrames += 1)
+	(Int32 state = this.State)
+	(if (this.phase == 6)
+		// Wait for the far reach to ease off, then a button below and ahead of her shoulder, with no stretch and with one
+		(if (state != 0)
+			(if (this.phaseFrames > 180) (Sys.Throw 0 "Reach test: the far reach never came back to Idle"))
+			(return)
+		)
+		(Rococo.Dolls.ReachConfig rc)
+		(this.dolls.GetReachSettings this.aId rc)
+		(rc.extraReachMetres = 0.1)
+		(rc.stretchMetres = 0)
+		(this.dolls.SetReachSettings this.aId rc)
+		(RtOffset this.shoulder 0 -0.9 -0.6 this.target)
+		(Vec3 n = 0 1 0)
+		(Vec3 a = 0 0 1)
+		(Rococo.Dolls.EReachKind press = .Press)
+		(Rococo.Dolls.EReachHand auto = .Auto)
+		(Rococo.Dolls.EReachHand plain = (this.dolls.StartReach this.aId press this.target n a auto))
+		(this.plainStarted = plain.Value)
+		(rc.stretchMetres = 2.0)
+		(this.dolls.SetReachSettings this.aId rc)
+		(Rococo.Dolls.EReachHand s = (this.dolls.StartReach this.aId press this.target n a auto))
+		(this.stretchStarted = s.Value)
+		(this.NextPhase)
+		(return)
+	)
+	// phase 7: the stretched reach comes into Contact
+	(if (state == 2)
+		(this.stretchFrames = this.phaseFrames)
+		(Rococo.Dolls.ReachReport r)
+		(this.dolls.GetReachReport this.aId r)
+		(this.stretched = r.isStretched)
+		(this.stretchContacts = r.contacts)
+		(Vec3 hand)
+		(this.HandPosition hand)
+		(this.stretchGap = (RtDistance hand this.target))
+		(this.dolls.ReleaseReach this.aId)
+		(this.NextPhase)
+		(return)
+	)
+	(if (state == 4)
+		(Sys.Throw 0 "Reach test: the stretched reach gave up instead of coming into Contact")
+	)
+	(if (this.phaseFrames > 150) (Sys.Throw 0 "Reach test: the stretched reach never came into Contact"))
+)
+
 (method DollReachScenario.Advance (Int32 frameIndex) -> :
 	(PlaceCamera this.eye 0 0)
 	(if (frameIndex < 5) (return))
@@ -271,7 +326,8 @@
 	(if (this.phase == 2) (this.ReleasePhase) (return))
 	(if (this.phase == 3) (this.GripPhase) (return))
 	(if (this.phase < 6) (this.FarPhase) (return))
-	(if (this.phase == 6)
+	(if (this.phase < 8) (this.StretchPhase) (return))
+	(if (this.phase == 8)
 		(this.Judge)
 		(this.NextPhase)
 	)
@@ -286,6 +342,10 @@
 	(sb2.SetFormat 4 0 false false)
 	(#build sb2 "Reach test: grip contact after " this.gripFrames " frames, followed the handle to " this.worstFollow " m; far: chosen " this.farChosen ", started " this.farStarted ", gave up " this.gaveUp ", contacts " this.contactsAtEnd)
 	(Sys.Print sb2)
+	(IStringBuilder sb3 = (NewParagraphBuilder))
+	(sb3.SetFormat 4 0 false false)
+	(#build sb3 "Reach test: a button 0.9 m ahead, 0.6 m below the shoulder: no stretch started " this.plainStarted ", stretch started " this.stretchStarted ", Contact after " this.stretchFrames " frames, stretched " this.stretched ", the hand " this.stretchGap " m from it, contacts " this.stretchContacts)
+	(Sys.Print sb3)
 
 	(Rococo.Dolls.ReachConfig rc)
 	(this.dolls.GetReachSettings this.aId rc)
@@ -301,7 +361,13 @@
 	(Check (this.farStarted == 0) "Reach test: StartReach started a reach out of reach")
 	(Check this.gaveUp "Reach test: the far reach was not reported out of reach")
 	(Check (this.contactsAtEnd == 2) "Reach test: the far reach came into Contact")
-	(Check (this.phase == 6) "Reach test: the scenario did not finish")
+	(Check (this.plainStarted == 0) "Reach test: StartReach took a button the arm cannot reach with no stretch")
+	(Check (this.stretchStarted != 0) "Reach test: StartReach refused a button within the stretch")
+	(Check (this.stretchFrames > 0) "Reach test: the stretched reach never came into Contact")
+	(Check this.stretched "Reach test: the reach at full stretch was not reported stretched")
+	(Check (this.stretchGap > 0.05) "Reach test: the stretched hand is on a button that is out of the arm's reach")
+	(Check (this.stretchContacts == 3) "Reach test: the stretched reach did not count as a Contact")
+	(Check (this.phase == 8) "Reach test: the scenario did not finish")
 	(Sys.Print "Reach test: passed")
 )
 

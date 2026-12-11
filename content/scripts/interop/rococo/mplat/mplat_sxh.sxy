@@ -678,7 +678,7 @@
 	/*  The hand that would reach for the world point now: the hand asked for if it can, with Auto a free hand, else a busy hand, else None */
 	(ChooseReachHand (Rococo.ROID entityId)(const Sys.Maths.Vec3 worldPoint)(Rococo.Dolls.EReachHand hand) -> (Rococo.Dolls.EReachHand chosen))
 
-	/*  Starts a reach for the point on a surface whose normal points out towards the doll, with the axis up the surface (or along a handle). Returns the hand, or None, starting nothing, if none can reach. The arm is taken from the walk until the reach is Idle again */
+	/*  Starts a reach for the point on a surface whose normal points out towards the doll, with the axis up the surface (or along a handle). Returns the hand, or None, starting nothing, if none can reach (ReachConfig.stretchMetres lets it reach for a point beyond the arm, stopping short at full stretch). The arm is taken from the walk until the reach is Idle again */
 	(StartReach (Rococo.ROID entityId)(Rococo.Dolls.EReachKind kind)(const Sys.Maths.Vec3 worldPoint)(const Sys.Maths.Vec3 worldNormal)(const Sys.Maths.Vec3 worldAxis)(Rococo.Dolls.EReachHand hand) -> (Rococo.Dolls.EReachHand chosen))
 
 	/*  Moves the target of the reach, as a lever's handle swings while Acting. Does nothing while Idle or Releasing */
