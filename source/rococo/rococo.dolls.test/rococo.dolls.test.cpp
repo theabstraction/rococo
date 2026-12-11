@@ -6576,6 +6576,127 @@ void TestReachFollowThrough()
 	printf("IK reach follow-through: passed (out of reach alone, reached with follow-through, clamps, limits, smoothstep ramp, off, easing in and out, two limbs, errors)\n");
 }
 
+// Limbs anchored to a bone (SetLimbTargetOnBone, SetLimbEndOrientationOnBone), as for the second hand on a two handed prop: the anchored limb solves after the others, so it lands on its anchor where the anchor
+// ends up in the same frame; LimbEndFrame gives the frame of the end bone with the end offset, and an end offset belongs to the chain, so it outlives an idle slot. The rig has no MarySue bone names
+void TestAnchoredLimbs()
+{
+	using namespace IK;
+	using namespace Skinning;
+
+	IKTorso torso;
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(torso.Array());
+	AutoFree<IDollRig> rig = CreateDollRig(torso.Array());
+	InstantHands(*rig);
+
+	const float dt = 1.0f / 60.0f;
+	Matrix4x4 model = Matrix4x4::Translate(Vec3{ 1, -2, 0.05f }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ -25 });
+	auto solve = [&]() -> const RigReport&
+	{
+		pose->ClearIKCorrections();
+		rig->Solve(*pose, model, dt, DollSurroundings{});
+		return rig->LastReport();
+	};
+
+	cstr right = "shoulder_r elbow_r wrist_r";
+	cstr left = "shoulder_l elbow_l wrist_l";
+	auto anchorWorld = [&](const Vec3& local) { return Apply(model * pose->GetBoneWorld(IKTorso::WRIST_L), local); };
+
+	// Errors are loud: an unknown anchor, an anchor in the chain, an anchor the chain carries, a bad weight or vector
+	VALIDATE(Throws([&]() { rig->SetLimbTargetOnBone(right, "wrists_l", Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 }, 1.0f); }));
+	VALIDATE(Throws([&]() { rig->SetLimbTargetOnBone(right, "elbow_r", Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 }, 1.0f); }));
+	VALIDATE(Throws([&]() { rig->SetLimbTargetOnBone(right, "wrist_r", Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 }, 1.0f); }));
+	VALIDATE(Throws([&]() { rig->SetLimbTargetOnBone(right, "", Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 }, 1.0f); }));
+	VALIDATE(Throws([&]() { rig->SetLimbEndOrientationOnBone(right, "wrist_l", Vec3{ 1, 0, 0 }, Vec3{ 2, 0, 0 }, 1.0f); }));
+	VALIDATE(Throws([&]() { rig->SetLimbEndOrientationOnBone(right, "shoulder_r", Vec3{ 1, 0, 0 }, Vec3{ 0, 1, 0 }, 1.0f); }));
+	VALIDATE(Throws([&]() { (void) rig->LimbEndFrame("shoulder_r wrists_r elbow_r"); }));
+
+	// The left hand is held ahead; the right hand is put on a point 12 cm below the left wrist, in its space
+	Vec3 shoulderL = pose->BindOrigin(IKTorso::SHOULDER_L);
+	Vec3 leftPole = Apply(model, shoulderL + Vec3{ 0.3f, 0, -0.4f });
+	Vec3 leftTarget = Apply(model, shoulderL + Vec3{ -0.15f, 0.35f, -0.15f });
+	rig->SetLimbTarget(left, leftTarget, leftPole, 1.0f);
+	Vec3 anchorPoint{ 0, 0, -0.12f };
+	Vec3 rightPole = Apply(model, pose->BindOrigin(IKTorso::SHOULDER_R) + Vec3{ -0.3f, 0, -0.4f });
+	rig->SetLimbTargetOnBone(right, "wrist_l", anchorPoint, rightPole, 1.0f);
+	RigReport both = solve();
+	float gap = Length(BonePosition(*pose, model, IKTorso::WRIST_R) - anchorWorld(anchorPoint));
+	float leftGap = Length(BonePosition(*pose, model, IKTorso::WRIST_L) - leftTarget);
+	VALIDATE(both.limbsSolved == 2 && both.limbsOutOfReach == 0);
+	VALIDATE(leftGap < 1.0e-3f && gap < 1.0e-3f);
+
+	// The left hand moves: the right hand follows in the same solve, not a frame behind
+	Vec3 movedTarget = Apply(model, shoulderL + Vec3{ -0.05f, 0.3f, 0.05f });
+	rig->SetLimbTarget(left, movedTarget, leftPole, 1.0f);
+	solve();
+	float movedGap = Length(BonePosition(*pose, model, IKTorso::WRIST_R) - anchorWorld(anchorPoint));
+	VALIDATE(Length(BonePosition(*pose, model, IKTorso::WRIST_L) - movedTarget) < 1.0e-3f && movedGap < 1.0e-3f);
+
+	// With an end offset the point of the end bone at the offset lands on the anchor point, and LimbEndFrame carries the offset as its translation
+	Vec3 offset{ 0, 0.01f, -0.04f };
+	rig->SetLimbEndOffset(right, offset);
+	solve();
+	float offsetGap = Length(Apply(model * pose->GetBoneWorld(IKTorso::WRIST_R), offset) - anchorWorld(anchorPoint));
+	VALIDATE(offsetGap < 1.0e-3f);
+	Matrix4x4 frame = rig->LimbEndFrame(right);
+	VALIDATE(frame.row0.w == offset.x && frame.row1.w == offset.y && frame.row2.w == offset.z);
+	Matrix4x4 leftFrame = rig->LimbEndFrame(left);
+	VALIDATE(leftFrame.row0.w == 0 && leftFrame.row1.w == 0 && leftFrame.row2.w == 0);
+
+	// The end orientation on the anchor: the fingers and palm of the right hand turn to the left wrist's directions, so it turns with the left hand
+	// The wrist limits are opened up, so the check is of the anchoring, not of the clamps
+	HandSettings open = rig->GetHandSettings();
+	open.maxWristSwing = 175.0f;
+	open.maxForearmTwist = 175.0f;
+	rig->SetHandSettings(open);
+	Vec3 anchorFingers{ 0, 1, 0 }, anchorPalm{ -1, 0, 0 };
+	rig->SetLimbEndOrientationOnBone(right, "wrist_l", anchorFingers, anchorPalm, 1.0f);
+	solve();
+	Matrix4x4 rightWorld = model * pose->GetBoneWorld(IKTorso::WRIST_R);
+	Matrix4x4 leftWorld = model * pose->GetBoneWorld(IKTorso::WRIST_L);
+	Vec3 fingersNow = Rotate3(rightWorld, Vec3{ frame.row0.x, frame.row1.x, frame.row2.x });
+	Vec3 palmNow = Rotate3(rightWorld, Vec3{ frame.row0.y, frame.row1.y, frame.row2.y });
+	float fingersError = AngleBetweenDegrees(fingersNow, Rotate3(leftWorld, anchorFingers));
+	float palmError = AngleBetweenDegrees(palmNow, Rotate3(leftWorld, anchorPalm));
+	float orientedGap = Length(Apply(rightWorld, offset) - anchorWorld(anchorPoint));
+	printf("IK anchored limbs: gap %.5f m, after the anchor moved %.5f m, with an end offset %.5f m, oriented on the anchor: fingers %.3f, palm %.3f degrees, gap %.5f m\n", gap, movedGap, offsetGap, fingersError, palmError, orientedGap);
+	VALIDATE(fingersError < 0.5f && palmError < 0.5f && orientedGap < 1.0e-3f);
+
+	// A world target replaces the anchor
+	Vec3 worldTarget = Apply(model, pose->BindOrigin(IKTorso::SHOULDER_R) + Vec3{ 0.05f, 0.3f, -0.25f });
+	rig->SetLimbEndOrientation(right, Vec3{ 1, 0, 0 }, Vec3{ 0, 1, 0 }, 0);
+	rig->SetLimbTarget(right, worldTarget, rightPole, 1.0f);
+	solve();
+	VALIDATE(Length(Apply(model * pose->GetBoneWorld(IKTorso::WRIST_R), offset) - worldTarget) < 1.0e-3f);
+
+	// Cleared, the limbs go idle, yet the end offset stays with the chain: LimbEndFrame still has it, and the next target uses it
+	rig->ClearLimbTarget(right);
+	rig->ClearLimbTarget(left);
+	solve();
+	solve();
+	VALIDATE(!rig->IsActive());
+	Matrix4x4 idleFrame = rig->LimbEndFrame(right);
+	VALIDATE(idleFrame.row0.w == offset.x && idleFrame.row1.w == offset.y && idleFrame.row2.w == offset.z);
+	rig->SetLimbTarget(right, worldTarget, rightPole, 1.0f);
+	solve();
+	VALIDATE(Length(Apply(model * pose->GetBoneWorld(IKTorso::WRIST_R), offset) - worldTarget) < 1.0e-3f);
+
+	// An end offset set before any target is kept too, and zero forgets it
+	{
+		AutoFree<IDollRig> fresh = CreateDollRig(torso.Array());
+		InstantHands(*fresh);
+		fresh->SetLimbEndOffset(left, offset);
+		pose->ClearIKCorrections();
+		fresh->Solve(*pose, model, dt, DollSurroundings{});
+		VALIDATE(fresh->LimbEndFrame(left).row2.w == offset.z);
+		fresh->SetLimbEndOffset(left, Vec3{ 0, 0, 0 });
+		VALIDATE(fresh->LimbEndFrame(left).row2.w == 0);
+	}
+
+	rig->ClearLimbTarget(right);
+	solve();
+	printf("IK anchored limbs: passed (lock on the anchor, same frame follow, end offset, end orientation on the anchor, world target replaces it, offsets outlive idle slots, errors)\n");
+}
+
 void TestIK()
 {
 	TestIKRotations();
@@ -6590,6 +6711,7 @@ void TestIK()
 	TestGripBlending();
 	TestPelvisDrop();
 	TestReachFollowThrough();
+	TestAnchoredLimbs();
 }
 
 // ---- Body slots (EAnimationSlot): animations on the LowerBody, UpperBody and Head of a body at once ----

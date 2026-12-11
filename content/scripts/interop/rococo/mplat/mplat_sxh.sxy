@@ -609,6 +609,31 @@
 	/*  the limbs solved (feet included), out of reach, with ends oriented and clamped, the fingers curled, the limbs that followed through and the turns of the spine and the largest clavicle turn */
 	(GetIKReport (Rococo.ROID entityId)(out Rococo.Dolls.IKReport report) -> )
 
+	/*  ---- Props held by dolls (bone sockets). Each frame, after the animation and IK of the doll, the model matrix of a held prop's body is set to the doll's model matrix times the posed bone times the socket, so the prop stays in the hand. There are no bone names in C++ ---- */
+	/*  Holds the prop, an entity with a body component, at a socket fixed to a bone of the doll, such as "hand_l": the prop's origin is at the position, its +Z along axisZ and its +Y along axisY (made perpendicular to axisZ), all in the bone's own space, metres. */
+	/*  Attaching a held prop again moves it to the new socket. Throws if the doll was not bound with BindSkinnedBody, the bone is not found, the prop has no body or is the doll, or the axes are zero or parallel */
+	(AttachToDollBone (Rococo.ROID propId)(Rococo.ROID dollId)(Sys.Type.IString boneName)(const Sys.Maths.Vec3 position)(const Sys.Maths.Vec3 axisZ)(const Sys.Maths.Vec3 axisY) -> )
+
+	/*  As AttachToDollBone, on the end bone of a two bone limb such as "upperarm_l lowerarm_l hand_l", with the socket in the frame of the hand (GetLimbEndFrame): x along the fingers, y the way the palm faces, z their cross product, origin at the limb's end offset (SetLimbEndOffset) as it is now. */
+	/*  So a script places a prop in any doll's hand without knowing the hand bone's axes, for example a staff across the palm with position (0, palm depth + radius, 0), axisZ (0 0 1) and axisY (0 1 0). Throws as AttachToDollBone does, or if the chain is not parent to child */
+	(AttachToDollHand (Rococo.ROID propId)(Rococo.ROID dollId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 position)(const Sys.Maths.Vec3 axisZ)(const Sys.Maths.Vec3 axisY) -> )
+
+	/*  Lets go of the prop, which stays where it was. Limbs anchored to it with SetLimbTargetOnProp stay anchored to the bone that held it until they are cleared. Does nothing if the prop is not held */
+	(DetachFromDoll (Rococo.ROID propId) -> )
+
+	/*  The frame of the hand of a two bone limb in the end bone's own space: the columns are the fingers, the palm direction and their cross product, from the bind pose, and the translation is the limb's end offset, or zero */
+	(GetLimbEndFrame (Rococo.ROID dollId)(Sys.Type.IString chainBones)(out Sys.Maths.Matrix4x4 frame) -> )
+
+	/*  A point in the space of a prop (any entity with a body component) put into the world by its model matrix, such as a grip point on a held staff. Throws if the entity has no body */
+	(GetPropPointWorld (Rococo.ROID propId)(const Sys.Maths.Vec3 propPoint)(out Sys.Maths.Vec3 worldPoint) -> )
+
+	/*  Reaches the end of a two bone limb, such as "upperarm_r lowerarm_r hand_r", for a point in the space of a prop the doll holds, so the other hand of a two handed grip stays locked to the prop as the holding hand moves it. The pole is in world space. Weight 0 to 1, eased at the limb rate. */
+	/*  The limb is solved after the limb of the holding hand, so it reaches for where the prop ended up in the same frame. Setting it again moves the point and keeps the weight. ClearLimbTarget lets go. Throws if the prop is not held by the doll, the limb carries the holding bone, or a bone is not found */
+	(SetLimbTargetOnProp (Rococo.ROID dollId)(Sys.Type.IString chainBones)(Rococo.ROID propId)(const Sys.Maths.Vec3 propPoint)(const Sys.Maths.Vec3 pole)(Float32 weight) -> )
+
+	/*  Turns the end of a two bone limb so its fingers and palm face directions given in the space of a prop the doll holds, such as the palm towards the shaft of a staff, so the hand turns with the prop. Weight 0 to 1, eased. Throws as SetLimbTargetOnProp does, or if the directions are zero or parallel */
+	(SetLimbEndOrientationOnProp (Rococo.ROID dollId)(Sys.Type.IString chainBones)(Rococo.ROID propId)(const Sys.Maths.Vec3 fingers)(const Sys.Maths.Vec3 palm)(Float32 weight) -> )
+
 	/*  The direction the doll faces in model space at its bind pose. Until it is set it is guessed from the legs (from each ankle to its children, the balls of the feet, +X for MarySue), or else from the head to the eyes, or else +Y */
 	(SetIKForward (Rococo.ROID entityId)(const Sys.Maths.Vec3 modelForward) -> )
 
@@ -687,6 +712,13 @@
 	(method ProxyIDollHouse.SetReachSpine (Rococo.ROID entityId)(Sys.Type.IString spineBones) ->  : (Rococo.Dolls.Native.IDollHouseSetReachSpine this.hObject entityId spineBones))
 	(method ProxyIDollHouse.SetReachLimits (Rococo.ROID entityId)(Float32 startFraction)(Sys.Maths.Degrees maxClavicleTurn)(Sys.Maths.Degrees maxSpineTurn)(Float32 blendRate) ->  : (Rococo.Dolls.Native.IDollHouseSetReachLimits this.hObject entityId startFraction maxClavicleTurn maxSpineTurn blendRate))
 	(method ProxyIDollHouse.GetIKReport (Rococo.ROID entityId)(out Rococo.Dolls.IKReport report) ->  : (Rococo.Dolls.Native.IDollHouseGetIKReport this.hObject entityId report))
+	(method ProxyIDollHouse.AttachToDollBone (Rococo.ROID propId)(Rococo.ROID dollId)(Sys.Type.IString boneName)(const Sys.Maths.Vec3 position)(const Sys.Maths.Vec3 axisZ)(const Sys.Maths.Vec3 axisY) ->  : (Rococo.Dolls.Native.IDollHouseAttachToDollBone this.hObject propId dollId boneName position axisZ axisY))
+	(method ProxyIDollHouse.AttachToDollHand (Rococo.ROID propId)(Rococo.ROID dollId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 position)(const Sys.Maths.Vec3 axisZ)(const Sys.Maths.Vec3 axisY) ->  : (Rococo.Dolls.Native.IDollHouseAttachToDollHand this.hObject propId dollId chainBones position axisZ axisY))
+	(method ProxyIDollHouse.DetachFromDoll (Rococo.ROID propId) ->  : (Rococo.Dolls.Native.IDollHouseDetachFromDoll this.hObject propId))
+	(method ProxyIDollHouse.GetLimbEndFrame (Rococo.ROID dollId)(Sys.Type.IString chainBones)(out Sys.Maths.Matrix4x4 frame) ->  : (Rococo.Dolls.Native.IDollHouseGetLimbEndFrame this.hObject dollId chainBones frame))
+	(method ProxyIDollHouse.GetPropPointWorld (Rococo.ROID propId)(const Sys.Maths.Vec3 propPoint)(out Sys.Maths.Vec3 worldPoint) ->  : (Rococo.Dolls.Native.IDollHouseGetPropPointWorld this.hObject propId propPoint worldPoint))
+	(method ProxyIDollHouse.SetLimbTargetOnProp (Rococo.ROID dollId)(Sys.Type.IString chainBones)(Rococo.ROID propId)(const Sys.Maths.Vec3 propPoint)(const Sys.Maths.Vec3 pole)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLimbTargetOnProp this.hObject dollId chainBones propId propPoint pole weight))
+	(method ProxyIDollHouse.SetLimbEndOrientationOnProp (Rococo.ROID dollId)(Sys.Type.IString chainBones)(Rococo.ROID propId)(const Sys.Maths.Vec3 fingers)(const Sys.Maths.Vec3 palm)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLimbEndOrientationOnProp this.hObject dollId chainBones propId fingers palm weight))
 	(method ProxyIDollHouse.SetIKForward (Rococo.ROID entityId)(const Sys.Maths.Vec3 modelForward) ->  : (Rococo.Dolls.Native.IDollHouseSetIKForward this.hObject entityId modelForward))
 	(method ProxyIDollHouse.FollowIK (Rococo.ROID followerId)(Rococo.ROID leaderId) ->  : (Rococo.Dolls.Native.IDollHouseFollowIK this.hObject followerId leaderId))
 	(method ProxyIDollHouse.ClearIK (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseClearIK this.hObject entityId))

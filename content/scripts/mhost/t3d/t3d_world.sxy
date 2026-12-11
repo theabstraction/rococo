@@ -128,6 +128,16 @@
 	(Float32 ikPalmDistWorst)  // the worst such distance error, metres
 	(Int32 ikPalmAimMisses)    // samples whose palm faces more than T3D.Config.IK.GripPalmAngleLimit degrees from the direction to the axis of the pole
 	(Float32 ikPalmAimWorst)   // the worst such angle, degrees
+	(Bool ikStaffOn)           // true while her left hand holds the staff made by MakeStaff and swings it. B toggles it, see World.ToggleIKStaff
+	(Bool ikStaffTwoHanded)    // true while her right hand holds the staff too. N toggles it, see World.ToggleIKStaffTwoHanded
+	(Float32 ikStaffBlend)     // 0 for the one handed swing, easing to 1 for the two handed swing
+	(Float32 ikStaffTime)      // seconds into the swing
+	(ROID ikStaffId)
+	(IBody ikStaffBody)
+	(Matrix4x4 ikStaffRest)    // the model matrix of the staff standing on the floor while she does not hold it
+	(Vec3 ikStaffOffset)       // the point of the staff hand put on the shaft, in the space of its hand bone (SetLimbEndOffset)
+	(Vec3 ikStaffRightOffset)  // the same for the second hand, T3D.Config.IK.GripHandBone
+	(Vec3 ikStaffShoulder)     // the shoulder of the staff arm from the swing centre bone at the bind pose, so the swing follows her torso
 	(Int32 ikPalmTurned)       // samples whose palm faces more than the limit from the direction it was told to face, which means the wrist or forearm limit clamped it
 	(Float32 ikPalmTurnWorst)  // the worst such angle, degrees
 	(Float32 ikFingersAngleSum) // sum over the samples of the angle between the direction of the finger roots and the direction the fingers were told to point, degrees
@@ -1038,6 +1048,7 @@
 		(dolls.SetReachSpine bodyId reachSpine)
 		(dolls.SetReachBones bodyId reachArm reachClavicle)
 	)
+	(this.BuildShowIKStaff scene)
 	(dolls.FollowIK faceId bodyId)
 	(dolls.SetLookAtBones faceId "" eyes)
 	(Vec3 modelForward)
@@ -1069,6 +1080,244 @@
 	
 	(this.ikGripOn = T3D.Config.IK.GripAtStart)
 	(this.ApplyIKGrip)
+	
+	(this.ikStaffOn = T3D.Config.IK.StaffAtStart)
+	(this.ikStaffTwoHanded = false)
+	(this.ApplyIKStaff)
+)
+
+// The staff of MakeStaff (the rod tesselator), standing on the floor at StaffRestX, StaffRestY until B gives it to her. The bones, palm points and swing are those of T3D.Config.IK, as the rig and doll house know no bone names
+(method World.BuildShowIKStaff (ISceneBuilder scene)-> :
+	(Rococo.Dolls.IDollHouse dolls = this.ikDolls)
+	(ROID bodyId = this.ikBodyId)
+	(Float32 radius = T3D.Config.IK.StaffRadius)
+	(Float32 buttZ = T3D.Config.IK.StaffButtZ)
+	(Float32 tipZ = T3D.Config.IK.StaffTipZ)
+	(Float32 secondZ = T3D.Config.IK.StaffRightGripZ)
+	(Float32 length = (MakeStaff "ik.staff.1" radius buttZ tipZ secondZ))
+	
+	(Float32 floorTop = T3D.Config.IK.FloorTopHeight)
+	(Matrix4x4 rest =
+		(1 0 0 0)
+		(0 1 0 0)
+		(0 0 1 0)
+		(0 0 0 1)
+	)
+	(rest.r0.w = T3D.Config.IK.StaffRestX)
+	(rest.r1.w = T3D.Config.IK.StaffRestY)
+	(rest.r2.w = (floorTop - buttZ))
+	(this.ikStaffRest = rest)
+	
+	(IECS ecs (Rococo.ECS.GetECS))
+	(ROID staffId = ecs.NewROID)
+	(this.ikStaffBody = (AddBody staffId))
+	(IBody staffBody = this.ikStaffBody)
+	(Vec3 noScale = 1 1 1)
+	(staffBody.SetScale noScale)
+	(staffBody.SetModelMatrix rest)
+	(staffBody.SetMeshByName "ik.staff.1")
+	(scene.AddDynamicObject staffId)
+	(this.ikStaffId = staffId)
+	
+	// The points of the hands put on the shaft: each palm centre moved out along its palm normal by the depth of the skin and the radius of the shaft
+	(Float32 palmDepth = T3D.Config.IK.GripPalmDepth)
+	(Float32 reach = (palmDepth + radius))
+	(Vec3 palmCentre)
+	(T3D.Config.IK.StaffPalmCentre palmCentre)
+	(Vec3 palmNormal)
+	(T3D.Config.IK.StaffPalmNormal palmNormal)
+	(Vec3 staffOffset)
+	(ShaftGripOffset palmCentre palmNormal reach staffOffset)
+	(this.ikStaffOffset = staffOffset)
+	(Vec3 rightCentre)
+	(T3D.Config.IK.GripPalmCentre rightCentre)
+	(Vec3 rightNormal)
+	(T3D.Config.IK.GripPalmNormal rightNormal)
+	(Vec3 rightOffset)
+	(ShaftGripOffset rightCentre rightNormal reach rightOffset)
+	(this.ikStaffRightOffset = rightOffset)
+	
+	// The shoulder the swing moves about, relative to the swing centre bone at the bind pose
+	(IString shoulderBone = T3D.Config.IK.StaffShoulderBone)
+	(IString centreBone = T3D.Config.IK.StaffSwingCentreBone)
+	(Vec3 shoulder)
+	(GetDollBonePosition dolls bodyId shoulderBone shoulder)
+	(Vec3 centre)
+	(GetDollBonePosition dolls bodyId centreBone centre)
+	(Float32 ox = (shoulder.x - centre.x))
+	(Float32 oy = (shoulder.y - centre.y))
+	(Float32 oz = (shoulder.z - centre.z))
+	(Vec3 shoulderOffset = ox oy oz)
+	(this.ikStaffShoulder = shoulderOffset)
+	
+	(Bool isReaching = T3D.Config.IK.StaffReach)
+	(if isReaching
+		(IString reachSpine = T3D.Config.Dolls.ReachSpineBones)
+		(IString staffArm = T3D.Config.IK.StaffArmBones)
+		(IString staffClavicle = T3D.Config.IK.StaffClavicleBone)
+		(dolls.SetReachSpine bodyId reachSpine)
+		(dolls.SetReachBones bodyId staffArm staffClavicle)
+	)
+	
+	(this.ikStaffBlend = 0)
+	(this.ikStaffTime = 0)
+)
+
+// Puts the staff in her left hand (IDollHouse.AttachToDollHand, a socket on the frame of the hand, so the staff needs no knowledge of the axes of the hand bone) with her fingers curled round it, or stands it back on the floor
+(method World.ApplyIKStaff -> :
+	(IString arm = T3D.Config.IK.StaffArmBones)
+	(IString fingers = T3D.Config.IK.StaffFingerBones)
+	(IString thumb = T3D.Config.IK.StaffThumbBones)
+	(if this.ikStaffOn
+		(this.ikDolls.SetLimbEndOffset this.ikBodyId arm this.ikStaffOffset)
+		(Vec3 axisZ)
+		(T3D.Config.IK.StaffHandAxisZ axisZ)
+		(Vec3 axisY)
+		(T3D.Config.IK.StaffHandAxisY axisY)
+		(Vec3 socket = 0 0 0)
+		(this.ikDolls.AttachToDollHand this.ikStaffId this.ikBodyId arm socket axisZ axisY)
+		(Float32 fingerCurl = T3D.Config.IK.StaffFingerCurl)
+		(Float32 thumbCurl = T3D.Config.IK.StaffThumbCurl)
+		(this.ikDolls.SetGrip this.ikBodyId fingers fingerCurl 1)
+		(this.ikDolls.SetGrip this.ikBodyId thumb thumbCurl 1)
+	else
+		(this.ikDolls.DetachFromDoll this.ikStaffId)
+		(this.ikStaffBody.SetModelMatrix this.ikStaffRest)
+		(this.ikDolls.ClearLimbTarget this.ikBodyId arm)
+		(this.ikDolls.ClearGrip this.ikBodyId fingers)
+		(this.ikDolls.ClearGrip this.ikBodyId thumb)
+	)
+	(this.ApplyIKStaffSecondHand)
+)
+
+// Her right hand eases onto the lower grip of the staff (SetLimbTargetOnProp, SetLimbEndOrientationOnProp: the rig solves it after her left arm, so it stays locked to the staff in the same frame) or eases off it
+(method World.ApplyIKStaffSecondHand -> :
+	(IString bones = T3D.Config.IK.GripBones)
+	(IString fingers = T3D.Config.IK.GripFingerBones)
+	(IString thumb = T3D.Config.IK.GripThumbBones)
+	(if this.ikStaffTwoHanded
+		(Degrees swing = T3D.Config.IK.GripWristSwing)
+		(Degrees twist = T3D.Config.IK.GripWristTwist)
+		(this.ikDolls.SetWristLimits this.ikBodyId swing twist)
+		(this.ikDolls.SetLimbEndOffset this.ikBodyId bones this.ikStaffRightOffset)
+		(this.HoldIKStaffWithBothHands)
+		(Float32 fingerCurl = T3D.Config.IK.GripFingerCurl)
+		(Float32 thumbCurl = T3D.Config.IK.GripThumbCurl)
+		(this.ikDolls.SetGrip this.ikBodyId fingers fingerCurl 1)
+		(this.ikDolls.SetGrip this.ikBodyId thumb thumbCurl 1)
+	else
+		(if (not this.ikGripOn)
+			(this.ikDolls.ClearLimbTarget this.ikBodyId bones)
+			(this.ikDolls.ClearGrip this.ikBodyId fingers)
+			(this.ikDolls.ClearGrip this.ikBodyId thumb)
+		)
+	)
+)
+
+// B gives her the staff or stands it back on the floor
+(method World.ToggleIKStaff -> :
+	(if this.isShowIK
+		(this.ikStaffOn = (not this.ikStaffOn))
+		(if (not this.ikStaffOn)
+			(this.ikStaffTwoHanded = false)
+		)
+		(this.ApplyIKStaff)
+		(if this.ikStaffOn
+			(this.Log "Staff: in her left hand")
+		else
+			(this.Log "Staff: on the floor")
+		)
+	)
+)
+
+// N shifts the staff between her left hand and both hands. Her right hand lets go of the pole to take the staff
+(method World.ToggleIKStaffTwoHanded -> :
+	(if (not this.isShowIK)
+		(return)
+	)
+	(if (not this.ikStaffOn)
+		(IString staffKey = T3D.Config.IK.StaffKeyName)
+		(IStringBuilder sb = (NewPathBuilder))
+		(#build sb "Staff: " staffKey " gives her the staff first")
+		(this.Log sb)
+		(return)
+	)
+	(this.ikStaffTwoHanded = (not this.ikStaffTwoHanded))
+	(if (this.ikStaffTwoHanded and this.ikGripOn)
+		(this.ikGripOn = false)
+		(IString pfingers = T3D.Config.IK.GripFingerBones)
+		(IString pthumb = T3D.Config.IK.GripThumbBones)
+		(this.ikDolls.ClearGrip this.ikBodyId pfingers)
+		(this.ikDolls.ClearGrip this.ikBodyId pthumb)
+	)
+	(this.ApplyIKStaffSecondHand)
+	(if this.ikStaffTwoHanded
+		(this.Log "Staff: in both hands")
+	else
+		(this.Log "Staff: in her left hand")
+	)
+)
+
+// Once a frame while she holds the staff: her left arm moves along the swing, which turns from the one handed swing to the two handed swing as ikStaffBlend eases, and her right hand follows the staff
+(method World.SwingIKStaff (Float32 dt)-> :
+	(Float32 goal = 0)
+	(if this.ikStaffTwoHanded (goal = 1))
+	(Float32 rate = T3D.Config.IK.GripArmBlendRate)
+	(Float32 step = (rate * dt))
+	(if (step > 1) (step = 1))
+	(this.ikStaffBlend = (this.ikStaffBlend + ((goal - this.ikStaffBlend) * step)))
+	(this.ikStaffTime += dt)
+	
+	(IString centreBone = T3D.Config.IK.StaffSwingCentreBone)
+	(Vec3 centre)
+	(GetDollBonePosition this.ikDolls this.ikBodyId centreBone centre)
+	(Float32 sx = (centre.x + this.ikStaffShoulder.x))
+	(Float32 sy = (centre.y + this.ikStaffShoulder.y))
+	(Float32 sz = (centre.z + this.ikStaffShoulder.z))
+	(Vec3 shoulder = sx sy sz)
+	(Vec3 hand)
+	(Vec3 tip)
+	(Vec3 fingers)
+	(Vec3 palm)
+	(StaffSwingPose this.ikStaffTime this.ikStaffBlend shoulder this.ikForward hand tip fingers palm)
+	
+	// The elbow aims out to her left (against palm, which faces her right) and down
+	(Float32 outwards = T3D.Config.IK.StaffElbowOutwards)
+	(Float32 down = T3D.Config.IK.StaffElbowDown)
+	(Float32 px = (hand.x - (outwards * palm.x)))
+	(Float32 py = (hand.y - (outwards * palm.y)))
+	(Float32 pz = (hand.z - down))
+	(Vec3 pole = px py pz)
+	(IString arm = T3D.Config.IK.StaffArmBones)
+	(this.ikDolls.SetLimbTarget this.ikBodyId arm hand pole 1)
+	(this.ikDolls.SetLimbEndOrientation this.ikBodyId arm fingers palm 1)
+	
+	(if this.ikStaffTwoHanded
+		(this.HoldIKStaffWithBothHands)
+	)
+)
+
+// The second hand: on the lower grip of the staff, its elbow out to her right and below the grip
+(method World.HoldIKStaffWithBothHands -> :
+	(Float32 gripZ = T3D.Config.IK.StaffRightGripZ)
+	(Vec3 grip = 0 0 gripZ)
+	(Vec3 gripWorld)
+	(this.ikDolls.GetPropPointWorld this.ikStaffId grip gripWorld)
+	(Float32 outwards = T3D.Config.IK.StaffElbowOutwards)
+	(Float32 down = T3D.Config.IK.StaffElbowDown)
+	(Float32 rx = this.ikForward.y)
+	(Float32 ry = (0 - this.ikForward.x))
+	(Float32 px = (gripWorld.x + (outwards * rx)))
+	(Float32 py = (gripWorld.y + (outwards * ry)))
+	(Float32 pz = (gripWorld.z - down))
+	(Vec3 pole = px py pz)
+	(IString bones = T3D.Config.IK.GripBones)
+	(this.ikDolls.SetLimbTargetOnProp this.ikBodyId bones this.ikStaffId grip pole 1)
+	(Vec3 fingers)
+	(T3D.Config.IK.StaffRightFingers fingers)
+	(Vec3 palm)
+	(T3D.Config.IK.StaffRightPalm palm)
+	(this.ikDolls.SetLimbEndOrientationOnProp this.ikBodyId bones this.ikStaffId fingers palm 1)
 )
 
 // Sets the step height of ikStepIndex: the step block is scaled in z, the doll's root is put on top of the step, and the IK floor is the floor top and a step under her left foot
@@ -1135,7 +1384,7 @@
 // Holds her right hand on the pole, or lets it go. The rig keeps all of these in world space until they are cleared (the limb target, its end offset and end orientation, and the grips), so one call each is enough, and not one a frame.
 // The limb is solved after the dance is sampled and her feet and pelvis are corrected, and before her head looks at the orb. The arm and the grips ease in and out at the rates of T3D.Config.IK.GripArmBlendRate and GripFingersBlendRate,
 // and on release the rig keeps the grip point while the arm eases back to the dance, so the hand glides off the pole rather than snapping.
-// The end offset puts the palm skin, not the wrist, on the grip point. The end orientation turns her palm to face the pole and her fingers round it, and the grips curl her fingers and thumb. ClearLimbTarget clears the end offset and orientation too
+// The end offset puts the palm skin, not the wrist, on the grip point. The end orientation turns her palm to face the pole and her fingers round it, and the grips curl her fingers and thumb. ClearLimbTarget eases out the orientation too; the end offset stays with the chain
 (method World.ApplyIKGrip -> :
 	(IString bones = T3D.Config.IK.GripBones)
 	(IString fingers = T3D.Config.IK.GripFingerBones)
@@ -1163,6 +1412,11 @@
 // G holds her right hand on the pole or lets it go
 (method World.ToggleIKGrip -> :
 	(if this.isShowIK
+		// Her right hand leaves the staff to take the pole
+		(if ((not this.ikGripOn) and this.ikStaffTwoHanded)
+			(this.ikStaffTwoHanded = false)
+			(this.Log "Staff: in her left hand")
+		)
 		(this.ikGripOn = (not this.ikGripOn))
 		(this.ApplyIKGrip)
 		(if this.ikGripOn
@@ -1256,6 +1510,9 @@
 	(if this.ikLookAtEnabled
 		(this.ikDolls.SetLookAt this.ikBodyId this.ikTarget 1)
 		(this.ikDolls.SetLookAt this.ikFaceId this.ikTarget 1)
+	)
+	(if this.ikStaffOn
+		(this.SwingIKStaff dt)
 	)
 	(this.CheckShowIKStep)
 )
@@ -1958,6 +2215,23 @@
 			(#build this.tempBuilder "Right hand: on the pole. " gripKey " lets go")
 		else
 			(#build this.tempBuilder "Right hand: free. " gripKey " grips the pole")
+		)
+		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
+		
+		(ikRect.top = 154)
+		(ikRect.bottom = 174)
+		(gui.FillRect ikRect 0xFF404020)
+		(this.tempBuilder.Clear)
+		(IString staffKey = T3D.Config.IK.StaffKeyName)
+		(IString twoHandedKey = T3D.Config.IK.StaffTwoHandedKeyName)
+		(if this.ikStaffOn
+			(if this.ikStaffTwoHanded
+				(#build this.tempBuilder "Staff: both hands. " twoHandedKey " one hand, " staffKey " puts it down")
+			else
+				(#build this.tempBuilder "Staff: left hand. " twoHandedKey " both hands, " staffKey " puts it down")
+			)
+		else
+			(#build this.tempBuilder "Staff: on the floor. " staffKey " gives it to her")
 		)
 		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
 	)

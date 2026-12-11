@@ -54,6 +54,9 @@
 	(alias MakeIKStepBlock T3D.Objects.MakeIKStepBlock)
 	(alias MakeIKTarget T3D.Objects.MakeIKTarget)
 	(alias MakeIKPole T3D.Objects.MakeIKPole)
+	(alias MakeStaff T3D.Objects.MakeStaff)
+	(alias StaffSwingPose T3D.Objects.StaffSwingPose)
+	(alias ShaftGripOffset T3D.Objects.ShaftGripOffset)
 
 (function MakeHuman (IString meshName) -> :
 	(IRodTesselator human (RodTesselator))
@@ -1250,6 +1253,175 @@
 	(rod.AddTube height radius radius 16)
 	
 	(rod.CopyToMeshBuilder meshId false false true)
+)
+
+// The staff of ShowMarySueIK and the headless doll.staff.sxy, made by the rod tesselator along +Z of its own space. z = 0 is the grip of the hand that holds it, the butt is at buttZ (negative) and the tip at tipZ.
+// From the butt: an iron ferrule and ring, the wooden shaft, a leather band round secondGripZ for the other hand, the shaft, a leather band round z = 0 for the holding hand, the shaft tapering to a brass collar, a flared neck and a brass knob ending at tipZ.
+// The bands are a little proud of the shaft and capped, so the steps are closed. Returns the length the tesselator advanced, which is tipZ - buttZ when the parts fit
+(function MakeStaff (IString meshId)(Float32 radius)(Float32 buttZ)(Float32 tipZ)(Float32 secondGripZ) -> (Float32 length):
+	(IRodTesselator rod (RodTesselator))
+	(rod.Clear)
+	
+	(IMaterialBuilder mb (MaterialBuilder))
+	
+	(MaterialVertexData wood)
+	(mb.PopulateMaterialTextures .Marble 0 wood)
+	(wood.colour = (Sys.Type.ToRGBAb 0.45 0.29 0.15 0.1))
+	(wood.gloss = 0.25)
+	
+	(MaterialVertexData leather)
+	(mb.PopulateMaterialTextures .Marble 0 leather)
+	(leather.colour = (Sys.Type.ToRGBAb 0.22 0.12 0.07 0))
+	(leather.gloss = 0.1)
+	
+	(MaterialVertexData iron)
+	(mb.PopulateMaterialTextures .Marble 0 iron)
+	(iron.colour = (Sys.Type.ToRGBAb 0.3 0.31 0.33 0))
+	(iron.gloss = 0.5)
+	
+	(MaterialVertexData brass)
+	(mb.PopulateMaterialTextures .Marble 0 brass)
+	(brass.colour = (Sys.Type.ToRGBAb 0.78 0.6 0.25 0))
+	(brass.gloss = 0.7)
+	
+	(rod.UseSmoothNormals)
+	(Int32 divs = 16)
+	(Float32 band = 0.09)            // half the length of a leather band
+	(Float32 bandRadius = (radius * 1.12))
+	(Float32 ferruleBottom = (radius * 0.85))
+	(Float32 ferruleTop = (radius * 1.05))
+	(Float32 tipRadius = (radius * 0.85))
+	(Float32 neckRadius = (radius * 1.3))
+	(Float32 knobRadius = (radius * 1.5))
+	(Float32 ringInner = (radius * 0.95))
+	(Float32 ringOuter = (radius * 1.35))
+	
+	(Vec3 start = 0 0 buttZ)
+	(rod.SetOrigin start)
+	
+	// The iron ferrule, capped at the butt, and an iron ring above it
+	(rod.SetMaterialTop iron)
+	(rod.SetMaterialMiddle iron)
+	(rod.SetMaterialBottom iron)
+	(rod.SetTubeCaps true false)
+	(rod.AddTube 0.05 ferruleBottom ferruleTop divs)
+	(rod.AddTorus ringInner ringOuter 8 divs)
+	
+	// The shaft up to the lower band
+	(Vec3 o)
+	(rod.GetOrigin o)
+	(rod.SetMaterialMiddle wood)
+	(rod.SetTubeCaps true false)
+	(Float32 lowerBandStart = (secondGripZ - band))
+	(Float32 shaft1 = (lowerBandStart - o.z))
+	(rod.AddTube shaft1 radius radius divs)
+	
+	// The lower leather band, where the other hand goes
+	(rod.SetMaterialMiddle leather)
+	(rod.SetTubeCaps true true)
+	(Float32 bandLength = (2 * band))
+	(rod.AddTube bandLength bandRadius bandRadius divs)
+	
+	// The shaft up to the band of the holding hand
+	(rod.GetOrigin o)
+	(rod.SetMaterialMiddle wood)
+	(rod.SetTubeCaps false false)
+	(Float32 upperBandStart = (0 - band))
+	(Float32 shaft2 = (upperBandStart - o.z))
+	(rod.AddTube shaft2 radius radius divs)
+	
+	// The band of the holding hand, round z = 0
+	(rod.SetMaterialMiddle leather)
+	(rod.SetTubeCaps true true)
+	(rod.AddTube bandLength bandRadius bandRadius divs)
+	
+	// The shaft tapering up to the brass collar
+	(Float32 collarZ = (tipZ - (0.06 + (2 * knobRadius))))
+	(Float32 ringHeight = (ringOuter - ringInner))
+	(collarZ = (collarZ - ringHeight))
+	(rod.GetOrigin o)
+	(rod.SetMaterialMiddle wood)
+	(rod.SetTubeCaps false false)
+	(Float32 shaft3 = (collarZ - o.z))
+	(rod.AddTube shaft3 radius tipRadius divs)
+	
+	// The brass collar, the flared neck and the knob
+	(rod.SetMaterialTop brass)
+	(rod.SetMaterialMiddle brass)
+	(rod.SetMaterialBottom brass)
+	(Float32 collarInner = (tipRadius * 0.95))
+	(Float32 collarOuter = (collarInner + ringHeight))
+	(rod.AddTorus collarInner collarOuter 8 divs)
+	(rod.AddTube 0.06 tipRadius neckRadius divs)
+	(rod.AddSphere knobRadius 8 divs)
+	
+	(rod.GetOrigin o)
+	(length = (o.z - buttZ))
+	
+	(rod.CopyToMeshBuilder meshId false false true)
+)
+
+// Where the hand that holds the staff goes at the given time of the swing, and how it turns, for a doll that faces the horizontal forward, world. The settings are in T3D.Config.IK (StaffSwingSeconds and those after it).
+// shoulder is the world point the hand moves about. twoHanded, 0 to 1, moves the path towards her middle so the other hand can reach the lower grip. The results are written into hand (the point of the staff's grip, z 0 of the staff, world),
+// tip (the unit direction of the staff from the grip to the tip), fingers and palm (the directions for IDollHouse.SetLimbEndOrientation): the palm faces her right, perpendicular to the staff, and the fingers are tip cross palm, so the frame of the hand (fingers, palm, fingers cross palm) puts its z against the tip, as StaffHandAxisZ (0 0 -1) does
+(function StaffSwingPose (Float32 seconds)(Float32 twoHanded)(Vec3 shoulder)(Vec3 forward)(Vec3 hand)(Vec3 tip)(Vec3 fingers)(Vec3 palm) -> :
+	(Float32 period = T3D.Config.IK.StaffSwingSeconds)
+	(Float32 angle = ((6.2831853 * seconds) / period))
+	(Float32 phase = (Sys.Maths.F32.Sin angle))
+	(Float32 angle2 = (2 * angle))
+	(Float32 eight = (Sys.Maths.F32.Sin angle2))
+	
+	// Her forward, flattened, and her right, the forward turned clockwise seen from above
+	(Float32 fx = forward.x)
+	(Float32 fy = forward.y)
+	(Float32 flat = (Sys.Maths.F32.SquareRoot ((fx * fx) + (fy * fy))))
+	(fx = (fx / flat))
+	(fy = (fy / flat))
+	(Float32 rx = fy)
+	(Float32 ry = (0 - fx))
+	
+	// Config values go into locals first: a config function as the left operand of an expression was "not a literal type or a known identifier"
+	(Float32 tilt0 = T3D.Config.IK.StaffTiltDegrees)
+	(Float32 tiltSwing = T3D.Config.IK.StaffTiltSwing)
+	(Float32 ahead0 = T3D.Config.IK.StaffHandForward)
+	(Float32 aheadSwing = T3D.Config.IK.StaffHandForwardSwing)
+	(Float32 up0 = T3D.Config.IK.StaffHandUp)
+	(Float32 upSwing = T3D.Config.IK.StaffHandUpSwing)
+	(Float32 figureEight = T3D.Config.IK.StaffFigureEight)
+	(Float32 tiltDegrees = (tilt0 + (tiltSwing * phase)))
+	(Float32 tilt = (tiltDegrees * 0.0174532925))
+	(Float32 c = (Sys.Maths.F32.Cos tilt))
+	(Float32 s = (Sys.Maths.F32.Sin tilt))
+	(tip.x = (s * fx))
+	(tip.y = (s * fy))
+	(tip.z = c)
+	
+	(palm.x = rx)
+	(palm.y = ry)
+	(palm.z = 0)
+	
+	// tip cross palm, with palm = (rx, ry, 0)
+	(fingers.x = (0 - (tip.z * ry)))
+	(fingers.y = (tip.z * rx))
+	(fingers.z = ((tip.x * ry) - (tip.y * rx)))
+	
+	(Float32 ahead = (ahead0 + (aheadSwing * phase)))
+	(Float32 up = (up0 + (upSwing * phase)))
+	(Float32 inward1 = T3D.Config.IK.StaffHandInward)
+	(Float32 inward2 = T3D.Config.IK.StaffHandInwardTwoHanded)
+	(Float32 inward = (inward1 + ((inward2 - inward1) * twoHanded)))
+	(inward = (inward + (figureEight * eight)))
+	
+	(hand.x = (shoulder.x + ((ahead * fx) + (inward * rx))))
+	(hand.y = (shoulder.y + ((ahead * fy) + (inward * ry))))
+	(hand.z = (shoulder.z + up))
+)
+
+// The point of a hand that IDollHouse.SetLimbEndOffset puts on a grip on the axis of a shaft: the palm centre moved along the palm normal by the depth of the palm skin and the radius of the shaft, in the hand bone's space
+(function ShaftGripOffset (Vec3 palmCentre)(Vec3 palmNormal)(Float32 reach)(Vec3 offset) -> :
+	(offset.x = (palmCentre.x + (palmNormal.x * reach)))
+	(offset.y = (palmCentre.y + (palmNormal.y * reach)))
+	(offset.z = (palmCentre.z + (palmNormal.z * reach)))
 )
 
 // ShowMarySueIK: the look-at target, a small sphere of the given radius that glows a little so that it is easy to follow. Its centre is one radius above the origin of the mesh, as for the bloom orb

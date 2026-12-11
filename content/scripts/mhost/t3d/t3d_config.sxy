@@ -210,7 +210,7 @@
 (namespace T3D.Config.IK)
 
 // ShowMarySueIK, the interactive doll IK script !scripts/mhost/t3d/show.marysue.ik.sxy. MarySue stands in her bind pose with one foot on a step and looks at a small orb that sweeps past her yaw and pitch limits.
-// The keys below are names that IKeyboard.GetVKeyFromName knows, and none of them is used by the other t3d keys (A D W S SPACEBAR L T F1 to F9 F11)
+// The keys below are names that IKeyboard.GetVKeyFromName knows, and none of them is used by the other t3d keys (A D W S SPACEBAR L T F1 to F9 F11). The staff keys B and N are with the staff settings below
 
 // Turns foot IK on and off, see World.ToggleIKFeet
 (function FootIKKeyName -> (Sys.Type.IString keyName): (keyName = "F10"))
@@ -360,6 +360,135 @@
 (alias GripPalmTolerance T3D.Config.IK.GripPalmTolerance)
 (alias GripPalmAngleLimit T3D.Config.IK.GripPalmAngleLimit)
 (alias GripMinIndexBend T3D.Config.IK.GripMinIndexBend)
+
+// ---- The staff: a quarterstaff made by the rod tesselator (MakeStaff in objects/t3d.objects.assorted.sxy) that she takes in her left hand and swings, see World.ToggleIKStaff and World.ToggleIKStaffTwoHanded.
+// The staff is held through IDollHouse.AttachToDollHand, a socket in the frame of the hand that the IK finds from the bind pose (x along the fingers, y the way the palm faces, z their cross product), so no axes of MarySue's hand bones are written here
+
+// Takes the staff from where it stands and swings it with her left hand, or puts it back. B is not used by the other t3d keys
+(function StaffKeyName -> (Sys.Type.IString keyName): (keyName = "B"))
+(alias StaffKeyName T3D.Config.IK.StaffKeyName)
+
+// While she holds the staff, shifts her between swinging it with her left hand and holding it with both hands, her right hand easing onto the lower grip of the staff and off it again. N is not used by the other t3d keys
+(function StaffTwoHandedKeyName -> (Sys.Type.IString keyName): (keyName = "N"))
+(alias StaffTwoHandedKeyName T3D.Config.IK.StaffTwoHandedKeyName)
+
+// True if she holds the staff from the start. False keeps ShowMarySueIK and its self-check as they were, with her right hand on the pole
+(function StaffAtStart -> (Bool isHeld): (isHeld = false))
+(alias StaffAtStart T3D.Config.IK.StaffAtStart)
+
+// The arm that holds and swings the staff, root first, its clavicle, the bone of the shoulder the swing is measured from, the bone at the middle of the swing, which reach follow-through does not move, and the hand
+(function StaffArmBones -> (Sys.Type.IString bones): (bones = "upperarm_l lowerarm_l hand_l"))
+(function StaffClavicleBone -> (Sys.Type.IString bone): (bone = "clavicle_l"))
+(function StaffShoulderBone -> (Sys.Type.IString bone): (bone = "upperarm_l"))
+(function StaffSwingCentreBone -> (Sys.Type.IString bone): (bone = "spine_03"))
+(function StaffHandBone -> (Sys.Type.IString bone): (bone = "hand_l"))
+(alias StaffArmBones T3D.Config.IK.StaffArmBones)
+(alias StaffClavicleBone T3D.Config.IK.StaffClavicleBone)
+(alias StaffShoulderBone T3D.Config.IK.StaffShoulderBone)
+(alias StaffSwingCentreBone T3D.Config.IK.StaffSwingCentreBone)
+(alias StaffHandBone T3D.Config.IK.StaffHandBone)
+
+// The fingers and the thumb of the left hand round the shaft, as IDollHouse.SetGrip takes them, and their curls. The right hand of the two handed grip uses GripFingerBones and GripThumbBones
+(function StaffFingerBones -> (Sys.Type.IString bones): (bones = "index_01_l index_02_l index_03_l; middle_01_l middle_02_l middle_03_l; ring_01_l ring_02_l ring_03_l; pinky_01_l pinky_02_l pinky_03_l"))
+(function StaffThumbBones -> (Sys.Type.IString bones): (bones = "thumb_01_l thumb_02_l thumb_03_l"))
+(function StaffFingerCurl -> (Float32 curl): (curl = 0.8))
+(function StaffThumbCurl -> (Float32 curl): (curl = 0.5))
+(alias StaffFingerBones T3D.Config.IK.StaffFingerBones)
+(alias StaffThumbBones T3D.Config.IK.StaffThumbBones)
+(alias StaffFingerCurl T3D.Config.IK.StaffFingerCurl)
+(alias StaffThumbCurl T3D.Config.IK.StaffThumbCurl)
+
+// The palm of her left hand, in the space of hand_l of MarySue's Body, metres, as the hand IK finds it from the bind pose: the mirror of GripPalmCentre and GripPalmNormal, as hand_l mirrors hand_r. The shaft lies along the palm, GripPalmDepth plus StaffRadius from the palm centre
+(function StaffPalmCentre (out Sys.Maths.Vec3 centre)-> :
+	(centre.x = 0.0016)
+	(centre.y = 0.0383)
+	(centre.z = -0.0013)
+)
+(function StaffPalmNormal (out Sys.Maths.Vec3 normal)-> :
+	(normal.x = -0.977)
+	(normal.y = -0.21)
+	(normal.z = -0.022)
+)
+(alias StaffPalmCentre T3D.Config.IK.StaffPalmCentre)
+(alias StaffPalmNormal T3D.Config.IK.StaffPalmNormal)
+
+// The socket of the staff in the frame of her left hand (IDollHouse.AttachToDollHand): the staff's +Z, from the grip to the tip, and its +Y, the way the palm faces. The frame's z is fingers cross palm, which is towards the little finger of a left hand, so the tip comes out on the thumb side for (0 0 -1)
+(function StaffHandAxisZ (out Sys.Maths.Vec3 axis)-> :
+	(axis.x = 0)
+	(axis.y = 0)
+	(axis.z = -1)
+)
+(function StaffHandAxisY (out Sys.Maths.Vec3 axis)-> :
+	(axis.x = 0)
+	(axis.y = 1)
+	(axis.z = 0)
+)
+(alias StaffHandAxisZ T3D.Config.IK.StaffHandAxisZ)
+(alias StaffHandAxisY T3D.Config.IK.StaffHandAxisY)
+
+// The staff in its own space, metres: the radius of the shaft, the butt below the left hand grip (z 0), the tip above it, and the lower grip that her right hand takes. The shaft has a leather band at each grip
+(function StaffRadius -> (Float32 metres): (metres = 0.018))
+(function StaffButtZ -> (Float32 metres): (metres = -0.6))
+(function StaffTipZ -> (Float32 metres): (metres = 1.0))
+(function StaffRightGripZ -> (Float32 metres): (metres = -0.36))
+(alias StaffRadius T3D.Config.IK.StaffRadius)
+(alias StaffButtZ T3D.Config.IK.StaffButtZ)
+(alias StaffTipZ T3D.Config.IK.StaffTipZ)
+(alias StaffRightGripZ T3D.Config.IK.StaffRightGripZ)
+
+// Her right hand on the lower grip, in the space of the staff: the way its fingers point and the way its palm faces. Both hands close round the shaft from the same side with their thumbs towards the tip, as stacked fists, so the right palm faces the left one across the shaft
+(function StaffRightFingers (out Sys.Maths.Vec3 fingers)-> :
+	(fingers.x = -1)
+	(fingers.y = 0)
+	(fingers.z = 0)
+)
+(function StaffRightPalm (out Sys.Maths.Vec3 palm)-> :
+	(palm.x = 0)
+	(palm.y = -1)
+	(palm.z = 0)
+)
+(alias StaffRightFingers T3D.Config.IK.StaffRightFingers)
+(alias StaffRightPalm T3D.Config.IK.StaffRightPalm)
+
+// Where she stands the staff when she does not hold it, world x and y on the floor top, to her left
+(function StaffRestX -> (Float32 metres): (metres = 1.45))
+(function StaffRestY -> (Float32 metres): (metres = 3.95))
+(alias StaffRestX T3D.Config.IK.StaffRestX)
+(alias StaffRestY T3D.Config.IK.StaffRestY)
+
+// The swing (StaffSwingPose in objects/t3d.objects.assorted.sxy). The phase is sin(2 pi t / StaffSwingSeconds). The staff tips from up towards her forward by StaffTiltDegrees plus StaffTiltSwing times the phase, degrees, its palm facing her right,
+// and her left hand moves from the shoulder (as it is at the bind pose relative to StaffSwingCentreBone) forwards by StaffHandForward plus StaffHandForwardSwing times the phase, up by StaffHandUp plus StaffHandUpSwing times the phase,
+// and to her right by StaffHandInward, or StaffHandInwardTwoHanded with both hands on the staff (blended by the eased weight of her right arm), plus StaffFigureEight times the sine of twice the phase angle, which makes the path a figure of eight. Metres
+(function StaffSwingSeconds -> (Float32 seconds): (seconds = 2.6))
+(function StaffTiltDegrees -> (Float32 degrees): (degrees = 35))
+(function StaffTiltSwing -> (Float32 degrees): (degrees = 30))
+(function StaffHandForward -> (Float32 metres): (metres = 0.30))
+(function StaffHandForwardSwing -> (Float32 metres): (metres = 0.08))
+(function StaffHandUp -> (Float32 metres): (metres = -0.08))
+(function StaffHandUpSwing -> (Float32 metres): (metres = -0.15))
+(function StaffHandInward -> (Float32 metres): (metres = 0.08))
+(function StaffHandInwardTwoHanded -> (Float32 metres): (metres = 0.2))
+(function StaffFigureEight -> (Float32 metres): (metres = 0.05))
+(alias StaffSwingSeconds T3D.Config.IK.StaffSwingSeconds)
+(alias StaffTiltDegrees T3D.Config.IK.StaffTiltDegrees)
+(alias StaffTiltSwing T3D.Config.IK.StaffTiltSwing)
+(alias StaffHandForward T3D.Config.IK.StaffHandForward)
+(alias StaffHandForwardSwing T3D.Config.IK.StaffHandForwardSwing)
+(alias StaffHandUp T3D.Config.IK.StaffHandUp)
+(alias StaffHandUpSwing T3D.Config.IK.StaffHandUpSwing)
+(alias StaffHandInward T3D.Config.IK.StaffHandInward)
+(alias StaffHandInwardTwoHanded T3D.Config.IK.StaffHandInwardTwoHanded)
+(alias StaffFigureEight T3D.Config.IK.StaffFigureEight)
+
+// Where each elbow aims: this far out to her side and this far below the hand, metres
+(function StaffElbowOutwards -> (Float32 metres): (metres = 0.35))
+(function StaffElbowDown -> (Float32 metres): (metres = 0.45))
+(alias StaffElbowOutwards T3D.Config.IK.StaffElbowOutwards)
+(alias StaffElbowDown T3D.Config.IK.StaffElbowDown)
+
+// True if her spine and left clavicle follow through when the swing takes her hand far (T3D.Config.Dolls.ReachSpineBones and StaffClavicleBone)
+(function StaffReach -> (Bool isReaching): (isReaching = true))
+(alias StaffReach T3D.Config.IK.StaffReach)
 
 // The step at the start, 0 to 4: 20 cm
 (function StartStepIndex -> (Int32 index): (index = 2))

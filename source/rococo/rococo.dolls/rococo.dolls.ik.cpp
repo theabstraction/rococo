@@ -461,6 +461,18 @@ namespace Rococo::Dolls::IK
 			Matrix4x4 bindRelation;      // The rotation of the end relative to the middle bone at the bind pose, the neutral wrist
 			Vec3 endOffset{ 0, 0, 0 };   // The point of the end bone put on the target, in its own space
 
+			// SetLimbTargetOnBone and SetLimbEndOrientationOnBone: the target point and the finger and palm directions in the space of an anchor bone, put into worldTarget, worldFingers and worldPalm each solve
+			BoneIndex targetAnchor;
+			Vec3 anchorTarget{ 0, 0, 0 };
+			BoneIndex endAnchor;
+			Vec3 anchorFingers{ 0, 0, 1 };
+			Vec3 anchorPalm{ 0, 1, 0 };
+
+			[[nodiscard]] bool IsAnchored() const
+			{
+				return targetAnchor || endAnchor;
+			}
+
 			[[nodiscard]] bool IsIdle() const
 			{
 				return weight == 0 && goalWeight == 0 && endWeight == 0 && endGoalWeight == 0;
@@ -549,6 +561,16 @@ namespace Rococo::Dolls::IK
 			bool hasFootHistory = false;
 
 			Limb limbs[MAX_LIMBS];
+
+			// The end offsets of SetLimbEndOffset belong to the chain, not to the slot of its target, so they outlive a slot that eases out and goes idle
+			struct EndOffset
+			{
+				BoneChain2 chain;
+				Vec3 offset{ 0, 0, 0 };
+				bool isInUse = false;
+			};
+			EndOffset endOffsets[2 * MAX_LIMBS];
+
 			Grip grips[MAX_GRIPS];
 			HandSettings handSettings;
 			ReachLimb reaches[MAX_LIMBS];
@@ -884,6 +906,7 @@ namespace Rococo::Dolls::IK
 				}
 
 				Limb& slot = LimbSlot("IDollRig.SetLimbTarget", chainBones, chain);
+				slot.targetAnchor = BoneIndex::Invalid();
 				slot.worldTarget = worldTarget;
 				slot.worldPole = worldPole;
 				slot.goalWeight = Clamp01(weight);
@@ -907,6 +930,7 @@ namespace Rococo::Dolls::IK
 						limb = Limb{};
 						limb.isInUse = true;
 						limb.chain = chain;
+						limb.endOffset = RememberedEndOffset(chain);
 						limb.endFrameLocal = ComputeEndFrame(chain);
 						limb.bindRelation = TransposeMatrix(RotationPart(bindWorld[chain.mid.value])) * RotationPart(bindWorld[chain.end.value]);
 						return limb;
@@ -1055,6 +1079,7 @@ namespace Rococo::Dolls::IK
 				}
 
 				Limb& slot = LimbSlot("IDollRig.SetLimbEndOrientation", chainBones, chain);
+				slot.endAnchor = BoneIndex::Invalid();
 				slot.worldFingers = worldFingers;
 				slot.worldPalm = worldPalm;
 				slot.endGoalWeight = Clamp01(weight);
@@ -1068,8 +1093,152 @@ namespace Rococo::Dolls::IK
 					Throw(0, "IDollRig.SetLimbEndOffset: the offset (%g, %g, %g) has to be finite and at most a metre long", localOffset.x, localOffset.y, localOffset.z);
 				}
 
-				Limb& slot = LimbSlot("IDollRig.SetLimbEndOffset", chainBones, chain);
-				slot.endOffset = localOffset;
+				RememberEndOffset(chainBones, chain, localOffset);
+
+				for (auto& limb : limbs)
+				{
+					if (limb.isInUse && limb.chain == chain)
+					{
+						limb.endOffset = localOffset;
+					}
+				}
+			}
+
+			[[nodiscard]] Vec3 RememberedEndOffset(const BoneChain2& chain) const
+			{
+				for (auto& e : endOffsets)
+				{
+					if (e.isInUse && e.chain == chain)
+					{
+						return e.offset;
+					}
+				}
+				return Vec3{ 0, 0, 0 };
+			}
+
+			// A zero offset forgets the chain's entry, as zero is the default
+			void RememberEndOffset(cstr chainBones, const BoneChain2& chain, cr_vec3 offset)
+			{
+				bool isZero = offset.x == 0 && offset.y == 0 && offset.z == 0;
+				for (auto& e : endOffsets)
+				{
+					if (e.isInUse && e.chain == chain)
+					{
+						e.offset = offset;
+						e.isInUse = !isZero;
+						return;
+					}
+				}
+
+				if (isZero)
+				{
+					return;
+				}
+
+				for (auto& e : endOffsets)
+				{
+					if (!e.isInUse)
+					{
+						e.chain = chain;
+						e.offset = offset;
+						e.isInUse = true;
+						return;
+					}
+				}
+
+				Throw(0, "IDollRig.SetLimbEndOffset: there is no room for '%s'. A rig keeps the end offsets of at most %d chains. Set the offset of one to zero to free it", chainBones, (int)(2 * MAX_LIMBS));
+			}
+
+			// The anchor of SetLimbTargetOnBone and SetLimbEndOrientationOnBone. Throws if it is not found, or is in the chain or carried by its root, as it would then move with the limb it places
+			[[nodiscard]] BoneIndex ParseAnchor(cstr functionName, cstr chainBones, const BoneChain2& chain, cstr anchorBone) const
+			{
+				BoneIndex anchor = FindBone(anchorBone ? anchorBone : "");
+				if (!anchor)
+				{
+					Throw(0, "%s: the skeleton has no anchor bone '%s'", functionName, anchorBone ? anchorBone : "");
+				}
+
+				if (anchor == chain.root || anchor == chain.mid || anchor == chain.end || IsDescendant(anchor, chain.root))
+				{
+					Throw(0, "%s: the anchor bone '%s' moves with the limb '%s', so the limb cannot reach for it", functionName, anchorBone, chainBones);
+				}
+
+				return anchor;
+			}
+
+			void SetLimbTargetOnBone(cstr chainBones, cstr anchorBone, cr_vec3 anchorPoint, cr_vec3 worldPole, float weight) override
+			{
+				BoneChain2 chain = ParseChain2("IDollRig.SetLimbTargetOnBone", chainBones);
+				BoneIndex anchor = ParseAnchor("IDollRig.SetLimbTargetOnBone", chainBones, chain, anchorBone);
+
+				if (!isfinite(anchorPoint.x) || !isfinite(anchorPoint.y) || !isfinite(anchorPoint.z) || !isfinite(worldPole.x) || !isfinite(worldPole.y) || !isfinite(worldPole.z) || !isfinite(weight))
+				{
+					Throw(0, "IDollRig.SetLimbTargetOnBone: the point, pole and weight have to be finite");
+				}
+
+				Limb& slot = LimbSlot("IDollRig.SetLimbTargetOnBone", chainBones, chain);
+				slot.targetAnchor = anchor;
+				slot.anchorTarget = anchorPoint;
+				slot.worldPole = worldPole;
+				slot.goalWeight = Clamp01(weight);
+			}
+
+			void SetLimbEndOrientationOnBone(cstr chainBones, cstr anchorBone, cr_vec3 anchorFingers, cr_vec3 anchorPalm, float weight) override
+			{
+				BoneChain2 chain = ParseChain2("IDollRig.SetLimbEndOrientationOnBone", chainBones);
+				BoneIndex anchor = ParseAnchor("IDollRig.SetLimbEndOrientationOnBone", chainBones, chain, anchorBone);
+
+				Matrix4x4 frame;
+				if (!TryMakeFrame(anchorFingers, anchorPalm, OUT frame))
+				{
+					Throw(0, "IDollRig.SetLimbEndOrientationOnBone: the fingers (%g, %g, %g) and palm (%g, %g, %g) have to be finite, non zero and not parallel", anchorFingers.x, anchorFingers.y, anchorFingers.z, anchorPalm.x, anchorPalm.y, anchorPalm.z);
+				}
+
+				if (!isfinite(weight))
+				{
+					Throw(0, "IDollRig.SetLimbEndOrientationOnBone: the weight was not finite");
+				}
+
+				Limb& slot = LimbSlot("IDollRig.SetLimbEndOrientationOnBone", chainBones, chain);
+				slot.endAnchor = anchor;
+				slot.anchorFingers = anchorFingers;
+				slot.anchorPalm = anchorPalm;
+				slot.endGoalWeight = Clamp01(weight);
+			}
+
+			Matrix4x4 LimbEndFrame(cstr chainBones) const override
+			{
+				BoneChain2 chain = ParseChain2("IDollRig.LimbEndFrame", chainBones);
+				Matrix4x4 frame = ComputeEndFrame(chain);
+				Vec3 offset = RememberedEndOffset(chain);
+				frame.row0.w = offset.x;
+				frame.row1.w = offset.y;
+				frame.row2.w = offset.z;
+				return frame;
+			}
+
+			// Puts the anchored goals of the limbs into the world from where their anchors are now in the solve
+			void UpdateAnchoredGoals(cr_m4x4 model)
+			{
+				for (auto& limb : limbs)
+				{
+					if (!limb.isInUse)
+					{
+						continue;
+					}
+
+					if (limb.targetAnchor)
+					{
+						limb.worldTarget = TransformedPosition(model, TransformedPosition(world[limb.targetAnchor.value], limb.anchorTarget));
+					}
+
+					if (limb.endAnchor)
+					{
+						const Matrix4x4& a = world[limb.endAnchor.value];
+						limb.worldFingers = TransformedDirection(model, TransformedDirection(a, limb.anchorFingers));
+						limb.worldPalm = TransformedDirection(model, TransformedDirection(a, limb.anchorPalm));
+					}
+				}
 			}
 
 			// Parses "a b c; d e f" into fingers, with their bend axes. Throws on bad input
@@ -1798,22 +1967,42 @@ namespace Rococo::Dolls::IK
 			}
 
 
-			void SolveLimbs(cr_m4x4 inverseModel)
+			// The limbs with world goals first, then those anchored to bones (SetLimbTargetOnBone, SetLimbEndOrientationOnBone), whose goals are put into the world from where their anchors ended up, such as the other hand after its own IK
+			void SolveLimbs(cr_m4x4 model, cr_m4x4 inverseModel)
 			{
-				for (auto& limb : limbs)
+				bool hasAnchored = false;
+				for (int32 pass = 0; pass < 2; pass++)
 				{
-					if (!limb.isInUse)
+					if (pass == 1)
 					{
-						continue;
+						if (!hasAnchored)
+						{
+							break;
+						}
+						UpdateAnchoredGoals(model);
 					}
 
-					if (limb.weight > 0)
+					for (auto& limb : limbs)
 					{
-						SolveLimbPosition(limb, inverseModel);
-					}
-					else if (limb.endWeight > 0)
-					{
-						SolveEndOrientation(limb, inverseModel);
+						if (!limb.isInUse)
+						{
+							continue;
+						}
+
+						if (limb.IsAnchored() != (pass == 1))
+						{
+							hasAnchored = hasAnchored || limb.IsAnchored();
+							continue;
+						}
+
+						if (limb.weight > 0)
+						{
+							SolveLimbPosition(limb, inverseModel);
+						}
+						else if (limb.endWeight > 0)
+						{
+							SolveEndOrientation(limb, inverseModel);
+						}
 					}
 				}
 			}
@@ -2115,8 +2304,9 @@ namespace Rococo::Dolls::IK
 				// Feet first, as the pelvis carries the rest of the body. Then the spine and clavicles follow through for far reaching limbs, bringing the shoulders nearer their targets,
 				// then the limbs, each placed and then its end turned, then the fingers, which curl in the space of the hand that carries them, then the head, which looks from where the body ended up
 				SolveFeet(model, inverseModel, dt, surroundings.floor);
+				UpdateAnchoredGoals(model); // so the follow-through of an anchored limb reaches for where its anchor is before the limbs are solved
 				SolveReach(inverseModel, dt);
-				SolveLimbs(inverseModel);
+				SolveLimbs(model, inverseModel);
 				SolveGrips();
 				SolveLookAt(inverseModel, dt);
 

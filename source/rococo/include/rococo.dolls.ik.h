@@ -209,7 +209,7 @@ namespace Rococo::Dolls::IK
 		virtual void SetLimbTarget(cstr chainBones, cr_vec3 worldTarget, cr_vec3 worldPole, float weight) = 0;
 
 		// Eases the weight of the limb to 0, and of its end orientation, at HandSettings.limbBlendRate. The target, pole, offset and orientation are kept while it eases out, so the limb glides back to the animation,
-		// and the slot is freed once both weights reach 0. Setting the limb again before then eases back in from the weight it has. Does nothing if there is no such limb
+		// and the slot is freed once both weights reach 0. The end offset stays with the chain (SetLimbEndOffset). Setting the limb again before then eases back in from the weight it has. Does nothing if there is no such limb
 		virtual void ClearLimbTarget(cstr chainBones) = 0;
 
 		// The eased weight of the limb's target, 0 to 1, as of the last solve, or 0 if the chain has no slot (it was never set, or it has eased out). Throws if a bone is not found or the chain is not parent to child
@@ -223,7 +223,8 @@ namespace Rococo::Dolls::IK
 		virtual void SetLimbEndOrientation(cstr chainBones, cr_vec3 worldFingers, cr_vec3 worldPalm, float weight) = 0;
 
 		// The point of the end bone that SetLimbTarget puts on the target, in the end bone's own space, metres, such as the centre of the palm rather than the wrist. Zero, the default, is the bone's origin.
-		// With an end orientation the point is placed for the orientation the hand ends up with, so the palm centre lands on the target and the hand turns about it. It shares the slot of the limb. Throws if the offset is not finite or longer than a metre, a bone is not found or there is no room
+		// With an end orientation the point is placed for the orientation the hand ends up with, so the palm centre lands on the target and the hand turns about it. The offset belongs to the chain, whether or not it has a target, until it is set again; zero forgets it.
+		// Up to 8 chains have offsets. Throws if the offset is not finite or longer than a metre, a bone is not found or there is no room
 		virtual void SetLimbEndOffset(cstr chainBones, cr_vec3 localOffset) = 0;
 
 		// Curls fingers on top of the animation. fingerChains lists fingers separated by semicolons, each 1 to 4 bones root first, separated by spaces or commas, such as "index_01_r index_02_r index_03_r; middle_01_r middle_02_r middle_03_r".
@@ -238,6 +239,20 @@ namespace Rococo::Dolls::IK
 
 		// The eased weight of the grip with exactly those chains, 0 to 1, as of the last solve, or 0 if there is no such grip. Throws if the chains are not a valid grip
 		[[nodiscard]] virtual float GripWeight(cstr fingerChains) const = 0;
+
+		// Reaches the end of a two bone chain for a point fixed to another bone, the anchor, such as a grip point on a staff held in the other hand. anchorPoint is in the anchor bone's own space, metres, and goes into the world each solve
+		// from where the anchor ended up, so the end stays locked to it as the anchor moves. Limbs with an anchored target or orientation are solved after the others, so an anchor that is the end of another limb, such as hand_l, is used after its own IK.
+		// The pole is in world space, as for SetLimbTarget, and the weight eases in the same way. Setting the chain again moves the point and keeps the weight it has. SetLimbTarget on the chain replaces the anchored target with a world one.
+		// Throws if a bone is not found, the chain is not parent to child, the anchor is in the chain or carried by its root (it would move with the limb), a value is not finite, or there is no room
+		virtual void SetLimbTargetOnBone(cstr chainBones, cstr anchorBone, cr_vec3 anchorPoint, cr_vec3 worldPole, float weight) = 0;
+
+		// Turns the end of a two bone chain, as SetLimbEndOrientation does, to finger and palm directions fixed in the anchor bone's own space, which go into the world each solve from where the anchor ended up.
+		// SetLimbEndOrientation on the chain replaces the anchored orientation with a world one. Throws as SetLimbTargetOnBone does, or if the directions are zero or parallel
+		virtual void SetLimbEndOrientationOnBone(cstr chainBones, cstr anchorBone, cr_vec3 anchorFingers, cr_vec3 anchorPalm, float weight) = 0;
+
+		// The frame of the end bone of the chain that SetLimbEndOrientation turns, in the end bone's own space: the columns are the fingers, the palm (the direction it faces) and their cross product, and the translation is the end offset of the limb (SetLimbEndOffset), or zero.
+		// It comes from the bind pose, as described at SetLimbEndOrientation, so a host can place a prop in a hand without knowing how the hand bone's axes are laid out. Throws if a bone is not found or the chain is not parent to child
+		[[nodiscard]] virtual Matrix4x4 LimbEndFrame(cstr chainBones) const = 0;
 
 		// Lets the limb, a two bone chain such as "upperarm_r lowerarm_r hand_r", follow through with its clavicle, such as "clavicle_r", and with the spine of SetReachSpine, when its target is far (ReachSettings).
 		// The clavicle may be blank, for spine follow-through alone. Up to 4 limbs, kept until ClearLimbReachBones, whether or not the limb has a target. Setting the same chain again replaces its clavicle.

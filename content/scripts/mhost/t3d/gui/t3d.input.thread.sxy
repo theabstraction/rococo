@@ -99,6 +99,11 @@
 	// G holds her right hand on the pole or lets it go
 	(Sys.Type.IString ikGripKeyName = T3D.Config.IK.GripKeyName)
 	(Int32 ikGripKey = (keyboard.GetVKeyFromName ikGripKeyName))
+	// B gives her the staff or puts it down, N shifts it between her left hand and both hands
+	(Sys.Type.IString ikStaffKeyName = T3D.Config.IK.StaffKeyName)
+	(Int32 ikStaffKey = (keyboard.GetVKeyFromName ikStaffKeyName))
+	(Sys.Type.IString ikStaffTwoHandedKeyName = T3D.Config.IK.StaffTwoHandedKeyName)
+	(Int32 ikStaffTwoHandedKey = (keyboard.GetVKeyFromName ikStaffTwoHandedKeyName))
 	
 	(this.engine.SetGUIToggleKey guiToggleKey)
 	
@@ -204,6 +209,14 @@
 			
 			(if ((keyEvent.virtualKeyCode == ikGripKey) and keyEvent.isUp)
 				(this.world.ToggleIKGrip)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == ikStaffKey) and keyEvent.isUp)
+				(this.world.ToggleIKStaff)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == ikStaffTwoHandedKey) and keyEvent.isUp)
+				(this.world.ToggleIKStaffTwoHanded)
 			)
 			
 			(if ((keyEvent.virtualKeyCode == toggleAmbientOcclusionDebugKey) and keyEvent.isUp)

@@ -132,6 +132,17 @@ namespace Rococo::Dolls
 			std::vector<int32> leaderMap; // leaderMap[i] is the leader bone of bone i, or -1
 		};
 
+		// A prop held by a doll (IDollHouse.AttachToDollBone, AttachToDollHand): each frame, after the doll's animation and IK, the model matrix of the prop's body is set to the doll's model matrix times the bone's world transform in doll model space times the socket
+		struct PropSocket
+		{
+			ROID prop;
+			ROID doll;
+			const Geometry::ISubModel* subModel = nullptr; // The sub model the bone index refers to. The socket is dropped if the doll is bound to another
+			int32 bone = -1;
+			HString boneName;
+			Matrix4x4 socket;  // The prop's space to the bone's space
+		};
+
 		// How a script has dressed one section of a sub model: its textures, the pixel shader variant that samples just those textures, and whether it is drawn
 		// See IDollHouse.SetSectionTextures, IDollHouse.SetSectionHairShading, IDollHouse.SetSectionVisible and IDollHouse.SetSectionTwoSided
 		struct SectionLook
@@ -172,6 +183,9 @@ namespace Rococo::Dolls
 			std::vector<IKBody> ikBodies;
 			AutoFree<IK::IStepFloorSupervisor> testFloor = IK::CreateStepFloor(); // The floor of IDollHouse.SetIKFloorPlane and AddIKFloorStep
 			const IK::IDollFloorQuery* hostFloor = nullptr; // The floor of SetFloorQuery, which replaces the test floor
+
+			// Props held by dolls, see PropSocket. A list, as there are few
+			std::vector<PropSocket> sockets;
 
 			DollHouseImpl(IRenderer& _renderer, IMeshBuilderSupervisor& _meshes, IDollLoader& _dollLoader) : renderer(_renderer), meshes(_meshes), dollLoader(_dollLoader)
 			{
@@ -252,6 +266,222 @@ namespace Rococo::Dolls
 				);
 
 				UpdateIK(dtSeconds);
+				UpdateSockets();
+			}
+
+			// The world transform of the socket of a prop: the doll's model matrix times the posed bone (IK included) times the socket. False if the doll is no longer bound to the sub model the socket was made for
+			[[nodiscard]] static bool TryGetSocketWorld(const PropSocket& s, OUT Matrix4x4& world)
+			{
+				Ref<ISkeletonComponent> skeleton;
+				auto* pose = BoundPose(s.doll, s.subModel, OUT skeleton);
+				if (!pose)
+				{
+					return false;
+				}
+
+				auto dollBody = Components::API::ForIBodyComponent::Get(s.doll);
+				Matrix4x4 model = dollBody ? dollBody->Model() : Matrix4x4::Identity();
+				world = model * pose->GetBoneWorld(s.bone) * s.socket;
+				return true;
+			}
+
+			// Puts each held prop in its socket, after the animation and IK of the frame. Sockets whose prop or doll has gone are dropped
+			void UpdateSockets()
+			{
+				bool hasDead = false;
+				for (auto& s : sockets)
+				{
+					auto propBody = Components::API::ForIBodyComponent::Get(s.prop);
+					Matrix4x4 world;
+					if (!propBody || !TryGetSocketWorld(s, OUT world))
+					{
+						s.subModel = nullptr;
+						hasDead = true;
+						continue;
+					}
+
+					propBody->SetModelMatrix(world);
+				}
+
+				if (hasDead)
+				{
+					std::vector<PropSocket> alive;
+					for (auto& s : sockets)
+					{
+						if (s.subModel) alive.push_back(s);
+					}
+					sockets.swap(alive);
+				}
+			}
+
+			// A rotation whose z column is along axisZ and whose y column is axisY made perpendicular to it, with x = y cross z, and the translation of the position. Throws if the axes are zero, not finite or parallel
+			[[nodiscard]] static Matrix4x4 MakeSocket(cstr functionName, cr_vec3 position, cr_vec3 axisZ, cr_vec3 axisY)
+			{
+				Matrix4x4 frame;
+				if (!isfinite(position.x) || !isfinite(position.y) || !isfinite(position.z) || !IK::TryMakeFrame(axisZ, axisY, OUT frame))
+				{
+					Throw(0, "IDollHouse.%s: the position (%g, %g, %g) has to be finite, and the axes (%g, %g, %g) and (%g, %g, %g) finite, non zero and not parallel", functionName, position.x, position.y, position.z, axisZ.x, axisZ.y, axisZ.z, axisY.x, axisY.y, axisY.z);
+				}
+
+				// TryMakeFrame gives the columns (z, y, z cross y), so x is the negated third column
+				Matrix4x4 m = Matrix4x4::Identity();
+				m.row0 = Vec4{ -frame.row0.z, frame.row0.y, frame.row0.x, position.x };
+				m.row1 = Vec4{ -frame.row1.z, frame.row1.y, frame.row1.x, position.y };
+				m.row2 = Vec4{ -frame.row2.z, frame.row2.y, frame.row2.x, position.z };
+				return m;
+			}
+
+			void Attach(cstr functionName, ROID propId, ROID dollId, const DollBody& body, int32 boneIndex, cstr boneName, const Matrix4x4& socket)
+			{
+				if (!propId || propId == dollId)
+				{
+					Throw(0, "IDollHouse.%s: the prop #%llX has to be a valid entity other than the doll", functionName, (unsigned long long) propId.Value());
+				}
+
+				if (!Components::API::ForIBodyComponent::Get(propId))
+				{
+					Throw(0, "IDollHouse.%s: the prop #%llX has no body component", functionName, (unsigned long long) propId.Value());
+				}
+
+				PropSocket* s = FindSocket(propId);
+				if (!s)
+				{
+					sockets.push_back(PropSocket());
+					s = &sockets.back();
+				}
+
+				s->prop = propId;
+				s->doll = dollId;
+				s->subModel = &body.subModel;
+				s->bone = boneIndex;
+				s->boneName = boneName;
+				s->socket = socket;
+
+				// In the hand at once, rather than at the next frame
+				Matrix4x4 world;
+				if (TryGetSocketWorld(*s, OUT world))
+				{
+					Components::API::ForIBodyComponent::Get(propId)->SetModelMatrix(world);
+				}
+			}
+
+			[[nodiscard]] PropSocket* FindSocket(ROID propId)
+			{
+				for (auto& s : sockets)
+				{
+					if (s.prop == propId) return &s;
+				}
+				return nullptr;
+			}
+
+			// The socket of a prop held by the doll, or throws
+			[[nodiscard]] const PropSocket& GetHeldProp(cstr functionName, ROID dollId, ROID propId)
+			{
+				PropSocket* s = FindSocket(propId);
+				if (!s || s->doll != dollId)
+				{
+					Throw(0, "IDollHouse.%s: the prop #%llX is not held by entity #%llX. Attach it with AttachToDollBone or AttachToDollHand", functionName, (unsigned long long) propId.Value(), (unsigned long long) dollId.Value());
+				}
+
+				DollBody body = GetDollBody(functionName, dollId);
+				if (&body.subModel != s->subModel)
+				{
+					Throw(0, "IDollHouse.%s: entity #%llX has been bound to another sub model since the prop #%llX was attached", functionName, (unsigned long long) dollId.Value(), (unsigned long long) propId.Value());
+				}
+				return *s;
+			}
+
+			void AttachToDollBone(ROID propId, ROID dollId, const fstring& boneName, const Vec3& position, const Vec3& axisZ, const Vec3& axisY) override
+			{
+				DollBody body = GetDollBody("AttachToDollBone", dollId);
+				int32 boneIndex = body.subModel.GetBoneIndex(boneName);
+				if (boneIndex < 0)
+				{
+					Throw(0, "IDollHouse.AttachToDollBone: sub model '%s' has no bone '%s'", body.subModel.Name(), (cstr) boneName);
+				}
+
+				Matrix4x4 socket = MakeSocket("AttachToDollBone", position, axisZ, axisY);
+				Attach("AttachToDollBone", propId, dollId, body, boneIndex, boneName, socket);
+			}
+
+			void AttachToDollHand(ROID propId, ROID dollId, const fstring& chainBones, const Vec3& position, const Vec3& axisZ, const Vec3& axisY) override
+			{
+				Matrix4x4 handFrame;
+				WithRig("AttachToDollHand", dollId, [&](IK::IDollRig& rig) { handFrame = rig.LimbEndFrame(chainBones); });
+
+				DollBody body = GetDollBody("AttachToDollHand", dollId);
+				auto endBone = LastBoneName(chainBones);
+				int32 boneIndex = body.subModel.GetBoneIndex(endBone.c_str());
+				if (boneIndex < 0)
+				{
+					Throw(0, "IDollHouse.AttachToDollHand: sub model '%s' has no bone '%s'", body.subModel.Name(), endBone.c_str());
+				}
+
+				Matrix4x4 socket = handFrame * MakeSocket("AttachToDollHand", position, axisZ, axisY);
+				Attach("AttachToDollHand", propId, dollId, body, boneIndex, endBone.c_str(), socket);
+			}
+
+			// The last name of a list of bone names separated by spaces or commas
+			[[nodiscard]] static HString LastBoneName(const fstring& list)
+			{
+				cstr end = list.buffer + list.length;
+				while (end > list.buffer && (end[-1] == ' ' || end[-1] == ',' || end[-1] == '\t')) end--;
+				cstr start = end;
+				while (start > list.buffer && start[-1] != ' ' && start[-1] != ',' && start[-1] != '\t') start--;
+
+				char name[128];
+				size_t len = (size_t)(end - start);
+				if (len >= sizeof name) len = sizeof name - 1;
+				memcpy(name, start, len);
+				name[len] = 0;
+				return HString(name);
+			}
+
+			void DetachFromDoll(ROID propId) override
+			{
+				for (auto i = sockets.begin(); i != sockets.end(); ++i)
+				{
+					if (i->prop == propId)
+					{
+						sockets.erase(i);
+						return;
+					}
+				}
+			}
+
+			void GetLimbEndFrame(ROID dollId, const fstring& chainBones, Matrix4x4& frame) override
+			{
+				WithRig("GetLimbEndFrame", dollId, [&](IK::IDollRig& rig) { frame = rig.LimbEndFrame(chainBones); });
+			}
+
+			void GetPropPointWorld(ROID propId, const Vec3& propPoint, Vec3& worldPoint) override
+			{
+				auto propBody = Components::API::ForIBodyComponent::Get(propId);
+				if (!propBody)
+				{
+					Throw(0, "IDollHouse.GetPropPointWorld: entity #%llX has no body component", (unsigned long long) propId.Value());
+				}
+
+				TransformPosition(propBody->Model(), propPoint, OUT worldPoint);
+			}
+
+			void SetLimbTargetOnProp(ROID dollId, const fstring& chainBones, ROID propId, const Vec3& propPoint, const Vec3& pole, float weight) override
+			{
+				const PropSocket& s = GetHeldProp("SetLimbTargetOnProp", dollId, propId);
+				Vec3 anchorPoint;
+				TransformPosition(s.socket, propPoint, OUT anchorPoint);
+				HString anchor = s.boneName;
+				WithRig("SetLimbTargetOnProp", dollId, [&](IK::IDollRig& rig) { rig.SetLimbTargetOnBone(chainBones, anchor, anchorPoint, pole, weight); });
+			}
+
+			void SetLimbEndOrientationOnProp(ROID dollId, const fstring& chainBones, ROID propId, const Vec3& fingers, const Vec3& palm, float weight) override
+			{
+				const PropSocket& s = GetHeldProp("SetLimbEndOrientationOnProp", dollId, propId);
+				Vec3 anchorFingers, anchorPalm;
+				TransformDirection(s.socket, fingers, OUT anchorFingers);
+				TransformDirection(s.socket, palm, OUT anchorPalm);
+				HString anchor = s.boneName;
+				WithRig("SetLimbEndOrientationOnProp", dollId, [&](IK::IDollRig& rig) { rig.SetLimbEndOrientationOnBone(chainBones, anchor, anchorFingers, anchorPalm, weight); });
 			}
 
 			[[nodiscard]] const IK::IDollFloorQuery* CurrentFloor() const
