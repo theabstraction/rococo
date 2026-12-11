@@ -5,4 +5,4 @@
 (require-hash-of !scripts/native/Sys.Type.Strings.sxy = 0e86ad57287ff99b6b65f0496ed3882ee4122049df78a52bb0a7776f3d9c7a63)
 (require-hash-of !scripts/native/Sys.IO.sxy 		  = 9e852e64c3a844f223d1e2e4a43644c8f23c2045ab5ad83d2a640b1c5b40ad5b)
 (require-hash-of !scripts/native/Sys.Reflection.sxy   = 20d7bf2f5ef64d74d704665fa69838151f385eb81da0eac51e210923e9377f18)
-(require-hash-of mhost                                = b719106bae7d38f2b3b634d8f1de7c0a0660b18c7d601c4cc8f527a376d91127)
+(require-hash-of mhost                                = 845bc70712e6f73708b94a8d6eba7dd4a0755050097ef995632c565cce47dc4a)

@@ -1021,6 +1021,9 @@
 	(dolls.SetLookAtBones bodyId lookChain "")
 	(dolls.SetFootLimits bodyId 0.35 0.1 0.6 0.6 30)
 	(dolls.SetLookAtLimits bodyId 70 35 45 30 20)
+	(Float32 armRate = T3D.Config.IK.GripArmBlendRate)
+	(Float32 fingersRate = T3D.Config.IK.GripFingersBlendRate)
+	(dolls.SetHandRates bodyId armRate fingersRate)
 	(dolls.FollowIK faceId bodyId)
 	(dolls.SetLookAtBones faceId "" eyes)
 	(Vec3 modelForward)
@@ -1116,7 +1119,8 @@
 )
 
 // Holds her right hand on the pole, or lets it go. The rig keeps all of these in world space until they are cleared (the limb target, its end offset and end orientation, and the grips), so one call each is enough, and not one a frame.
-// The limb is solved after the dance is sampled and her feet and pelvis are corrected, and before her head looks at the orb, and everything eases in and out.
+// The limb is solved after the dance is sampled and her feet and pelvis are corrected, and before her head looks at the orb. The arm and the grips ease in and out at the rates of T3D.Config.IK.GripArmBlendRate and GripFingersBlendRate,
+// and on release the rig keeps the grip point while the arm eases back to the dance, so the hand glides off the pole rather than snapping.
 // The end offset puts the palm skin, not the wrist, on the grip point. The end orientation turns her palm to face the pole and her fingers round it, and the grips curl her fingers and thumb. ClearLimbTarget clears the end offset and orientation too
 (method World.ApplyIKGrip -> :
 	(IString bones = T3D.Config.IK.GripBones)

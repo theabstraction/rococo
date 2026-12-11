@@ -480,7 +480,8 @@ namespace Rococo::Dolls::IK
 		{
 			Finger fingers[MAX_FINGERS];
 			int32 fingerCount = 0;
-			float curl = 0;
+			float curl = 0;       // The eased curl
+			float goalCurl = 0;   // The curl of the last SetGrip
 			float goalWeight = 0;
 			float weight = 0;
 			bool isInUse = false;
@@ -1188,6 +1189,8 @@ namespace Rococo::Dolls::IK
 							slot = &g;
 							*slot = parsed;
 							slot->isInUse = true;
+							// A new grip starts at its curl, and its weight eases in from 0
+							slot->curl = Clamp01(curl);
 							break;
 						}
 					}
@@ -1198,8 +1201,22 @@ namespace Rococo::Dolls::IK
 					Throw(0, "IDollRig.SetGrip: there is no room for '%s'. A rig has at most %d grips. Clear one with ClearGrip", fingerChains, (int)MAX_GRIPS);
 				}
 
-				slot->curl = Clamp01(curl);
+				slot->goalCurl = Clamp01(curl);
 				slot->goalWeight = Clamp01(weight);
+			}
+
+			float GripWeight(cstr fingerChains) const override
+			{
+				Grip parsed;
+				ParseGrip("IDollRig.GripWeight", fingerChains, OUT parsed);
+				for (auto& g : grips)
+				{
+					if (g.isInUse && g.HasSameBones(parsed))
+					{
+						return g.weight;
+					}
+				}
+				return 0;
 			}
 
 			void ClearGrip(cstr fingerChains) override
@@ -1232,10 +1249,24 @@ namespace Rococo::Dolls::IK
 				{
 					if (limb.isInUse && limb.chain == chain)
 					{
+						// The target, pole, offset and orientation stay, so the limb eases back to the animation from where it is
 						limb.goalWeight = 0;
 						limb.endGoalWeight = 0;
 					}
 				}
+			}
+
+			float LimbWeight(cstr chainBones) const override
+			{
+				BoneChain2 chain = ParseChain2("IDollRig.LimbWeight", chainBones);
+				for (auto& limb : limbs)
+				{
+					if (limb.isInUse && limb.chain == chain)
+					{
+						return limb.weight;
+					}
+				}
+				return 0;
 			}
 
 			void SetModelForward(cr_vec3 forward) override
@@ -1392,6 +1423,7 @@ namespace Rococo::Dolls::IK
 				Vec3 ankles[2];
 				float lift[2];
 				Vec3 normals[2];
+				bool hasFloor[2] = { false, false };
 
 				for (int k = 0; k < 2; k++)
 				{
@@ -1407,6 +1439,7 @@ namespace Rococo::Dolls::IK
 					if (floor->TryGetFloor(worldSole, Metres{ fabsf(fs.maxStepUp) }, Metres{ fabsf(fs.maxStepDown) }, OUT sample) && isfinite(sample.height))
 					{
 						lift[k] = ClampRange(sample.height - worldSole.z, -fabsf(fs.maxStepDown), fabsf(fs.maxStepUp));
+						hasFloor[k] = true;
 						Vec3 n;
 						normals[k] = TryUnit(TransformedDirection(inverseModel, sample.normal), OUT n) ? n : modelUp;
 					}
@@ -1427,8 +1460,10 @@ namespace Rococo::Dolls::IK
 				}
 				hasFootHistory = true;
 
+				// The pelvis drops by the lift of the lower foot, so that leg keeps the length the animation gave it, and the higher knee bends. It rises only when both feet are on higher floor
 				float lower = smoothedLift[0] < smoothedLift[1] ? smoothedLift[0] : smoothedLift[1];
 				float pelvisOffset = ClampRange(lower, -fabsf(fs.maxPelvisDrop), fabsf(fs.maxPelvisRaise)) * footWeight;
+				float maxStretch = ClampRange(isfinite(fs.maxLegStretch) ? fs.maxLegStretch : 1.0f, 0.5f, 1.0f);
 
 				Matrix4x4 footRotation[2];
 				for (int k = 0; k < 2; k++)
@@ -1442,9 +1477,26 @@ namespace Rococo::Dolls::IK
 				{
 					const BoneChain2& leg = legs[k];
 					Vec3 target = ankles[k] + modelUp * (smoothedLift[k] * footWeight);
+
+					// A floor further down than the pelvis can drop would pull the leg straight. The leg reaches no further than maxLegStretch of its length, or than the animation had it, if that is further, so the knee keeps a bend
+					Vec3 hip = Position(leg.root);
+					float legLength = Length(Position(leg.mid) - hip) + Length(Position(leg.end) - Position(leg.mid));
+					float animatedReach = Length(Position(leg.end) - hip); // the pelvis move carried the ankle with it
+					float maxReach = animatedReach > legLength * maxStretch ? animatedReach : legLength * maxStretch;
+					Vec3 fromHip = target - hip;
+					float reach = Length(fromHip);
+					bool isStretched = reach > maxReach + 1.0e-4f;
+					if (isStretched)
+					{
+						target = hip + fromHip * (maxReach / reach);
+					}
+
 					bool inReach = SolveChain(leg, target, DefaultPole(leg));
 					report.limbsSolved++;
-					if (!inReach) report.limbsOutOfReach++;
+					if (!inReach || isStretched) report.limbsOutOfReach++;
+
+					// Planted once the foot is on the floor under it: the floor was found, the leg reached it, and neither the weight nor the lift is still easing
+					report.footPlanted[k] = hasFloor[k] && inReach && !isStretched && footWeight >= 1.0f && fabsf(smoothedLift[k] - lift[k]) < 1.0e-3f;
 
 					// The foot keeps its animated orientation, then tilts to lie on the floor
 					Matrix4x4 now = RotationPart(world[leg.end.value]);
@@ -1734,8 +1786,8 @@ namespace Rococo::Dolls::IK
 				{
 					if (limb.isInUse)
 					{
-						limb.weight = EaseTowards(limb.weight, limb.goalWeight, lookSettings.blendRate, dt);
-						limb.endWeight = EaseTowards(limb.endWeight, limb.endGoalWeight, lookSettings.blendRate, dt);
+						limb.weight = EaseTowards(limb.weight, limb.goalWeight, handSettings.limbBlendRate, dt);
+						limb.endWeight = EaseTowards(limb.endWeight, limb.endGoalWeight, handSettings.limbBlendRate, dt);
 						if (limb.IsIdle())
 						{
 							limb.isInUse = false;
@@ -1746,7 +1798,8 @@ namespace Rococo::Dolls::IK
 				{
 					if (g.isInUse)
 					{
-						g.weight = EaseTowards(g.weight, g.goalWeight, lookSettings.blendRate, dt);
+						g.weight = EaseTowards(g.weight, g.goalWeight, handSettings.gripBlendRate, dt);
+						g.curl = EaseTowards(g.curl, g.goalCurl, handSettings.gripBlendRate, dt);
 						if (g.weight == 0 && g.goalWeight == 0)
 						{
 							g.isInUse = false;

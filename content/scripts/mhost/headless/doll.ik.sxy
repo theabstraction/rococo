@@ -6,6 +6,8 @@
 // Foot IK drops her pelvis 20 cm so the right foot reaches the floor, and bends the left knee so the left foot stays on the step. She looks at a target that sweeps from her right to her left, and up and down,
 // beyond the head's limits at both ends. The Face and Hair follow the Body's IK, and the Face turns its eyes. Every frame checks the solve of the frame before, and a failure throws, which ends mhost with a non-zero exit code.
 // The rates are 0 (instant), so the checks are exact; with the default rates the head and feet ease in. See the IK methods of IDollHouse in Rococo.sxh
+// Her right arm and fingers keep the default hand rates (SetHandRates 4 6): from frame 2 the arm eases onto a target in front of her and the fingers curl, and from frame 15 both ease out.
+// Every frame checks the weights only grow while easing in and only shrink while easing out, that the fingers, at the faster rate, lead the arm, and that the hand is the eased weight of the way to the target
 
 (' #import (mhost "MHost"))
 
@@ -123,6 +125,12 @@
 	(Vec3 lastTarget)    // the target set in the frame before
 	(Int32 checks)
 	(Int32 clampedFrames)
+	(Vec3 handStart)     // her right hand when the arm target was set, as animated with the pelvis dropped
+	(Vec3 handTarget)    // the target of her right hand
+	(Float32 lastLimbWeight)
+	(Float32 lastGripWeight)
+	(Float32 peakLimbWeight)
+	(Int32 blendChecks)
 )
 
 (method DollIKScenario.Construct (IEngine engine)(Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(ROID faceId)(ROID hairId)(Bool hasHair)(Vec3 forward)(Vec3 headBind)(Vec3 leftBind)(Vec3 rightBind)(Vec3 pelvisBind) :
@@ -140,6 +148,46 @@
 	(this.pelvisBind = pelvisBind)
 	(this.checks = 0)
 	(this.clampedFrames = 0)
+	(this.lastLimbWeight = 0)
+	(this.lastGripWeight = 0)
+	(this.peakLimbWeight = 0)
+	(this.blendChecks = 0)
+)
+
+// Her right arm and fingers as solved in the frame before: easing in up to frame 15, and out after it
+(method DollIKScenario.CheckHandBlend (Int32 frameIndex) -> :
+	(IString arm = T3D.Config.IK.GripBones)
+	(IString fingers = T3D.Config.IK.GripFingerBones)
+	(IString handBone = T3D.Config.IK.GripHandBone)
+	(Float32 limbWeight = (this.dolls.GetLimbWeight this.bodyId arm))
+	(Float32 gripWeight = (this.dolls.GetGripWeight this.bodyId fingers))
+	(Check (limbWeight <= 1) "IK test: the limb weight was above 1")
+	(if (frameIndex <= 15)
+		(Check (limbWeight >= this.lastLimbWeight) "IK test: the limb weight fell while easing in")
+		(Check (gripWeight >= this.lastGripWeight) "IK test: the grip weight fell while easing in")
+		(Check (gripWeight >= limbWeight) "IK test: the grip, at rate 6, did not lead the arm, at rate 4")
+		(this.peakLimbWeight = limbWeight)
+	else
+		(Check (limbWeight <= this.lastLimbWeight) "IK test: the limb weight grew while easing out")
+		(Check (gripWeight <= this.lastGripWeight) "IK test: the grip weight grew while easing out")
+	)
+
+	// The hand is the weight of the way from where the animation put it to the target, as it eases in and as it eases out, because the target is kept until the limb is freed
+	(Vec3 hand)
+	(BonePosition this.dolls this.bodyId handBone hand)
+	(Float32 dx = (this.handTarget.x - this.handStart.x))
+	(Float32 dy = (this.handTarget.y - this.handStart.y))
+	(Float32 dz = (this.handTarget.z - this.handStart.z))
+	(Float32 ex = ((this.handStart.x + (dx * limbWeight)) - hand.x))
+	(Float32 ey = ((this.handStart.y + (dy * limbWeight)) - hand.y))
+	(Float32 ez = ((this.handStart.z + (dz * limbWeight)) - hand.z))
+	(Float32 e2 = (((ex * ex) + (ey * ey)) + (ez * ez)))
+	(Float32 handError = (Sys.Maths.F32.SquareRoot e2))
+	(Check (handError < 0.002) "IK test: the right hand was not the eased weight of the way to its target")
+
+	(this.lastLimbWeight = limbWeight)
+	(this.lastGripWeight = gripWeight)
+	(this.blendChecks += 1)
 )
 
 // The feet, the pelvis and the followers, as solved in the frame before
@@ -236,6 +284,39 @@
 		(this.CheckLook)
 	)
 
+	(if (frameIndex > 2)
+		(this.CheckHandBlend frameIndex)
+	)
+
+	// Frame 2: her right arm reaches 15 cm forward and 10 cm up from where it is, the elbow bending back, and her fingers curl. Frame 15: both are cleared and ease out
+	(IString arm = T3D.Config.IK.GripBones)
+	(IString fingers = T3D.Config.IK.GripFingerBones)
+	(if (frameIndex == 2)
+		(IString handBone = T3D.Config.IK.GripHandBone)
+		(IString elbowBone = T3D.Config.IK.GripElbowBone)
+		(Vec3 hand)
+		(BonePosition this.dolls this.bodyId handBone hand)
+		(Vec3 elbow)
+		(BonePosition this.dolls this.bodyId elbowBone elbow)
+		(this.handStart = hand)
+		(Float32 hx = (hand.x + (0.15 * this.forward.x)))
+		(Float32 hy = (hand.y + (0.15 * this.forward.y)))
+		(Float32 hz = (hand.z + 0.1))
+		(Vec3 handTarget = hx hy hz)
+		(this.handTarget = handTarget)
+		(Float32 px = (elbow.x - (0.5 * this.forward.x)))
+		(Float32 py = (elbow.y - (0.5 * this.forward.y)))
+		(Float32 pz = elbow.z)
+		(Vec3 pole = px py pz)
+		(this.dolls.SetLimbTarget this.bodyId arm handTarget pole 1)
+		(this.dolls.SetGrip this.bodyId fingers 1 1)
+	)
+	(if (frameIndex == 15)
+		(Check (this.peakLimbWeight > 0) "IK test: the limb never eased in")
+		(this.dolls.ClearLimbTarget this.bodyId arm)
+		(this.dolls.ClearGrip this.bodyId fingers)
+	)
+
 	// The target sweeps from 110 degrees to her right to 110 to her left, 2 m from her head, and bobs up and down
 	(Float32 fi = (Sys.Maths.I32.ToFloat32 frameIndex))
 	(Float32 yawDegrees = ((fi * 5.6) - 110))
@@ -260,6 +341,8 @@
 	(if (frameIndex == 30)
 		(Check (this.checks == 58) "IK test: the checks did not all run")
 		(Check (this.clampedFrames > 4) "IK test: the target never went beyond the yaw limit")
+		(Check (this.blendChecks == 28) "IK test: the hand blend checks did not all run")
+		(Check (this.lastLimbWeight < this.peakLimbWeight) "IK test: the limb did not ease out")
 	)
 )
 
@@ -360,7 +443,9 @@
 	(dolls.SetLookAtBones bodyId lookChain "")
 	(dolls.SetFootRates bodyId 0 0)
 	(dolls.SetFootLimits bodyId 0.35 0.1 0.6 0.6 30)
+	(dolls.SetLegStretch bodyId 0.98)
 	(dolls.EnableFootIK bodyId true)
+	(dolls.SetHandRates bodyId 4 6)
 	(dolls.SetLookAtLimits bodyId 70 35 45 30 20)
 	(dolls.SetLookAtRates bodyId 0 0)
 

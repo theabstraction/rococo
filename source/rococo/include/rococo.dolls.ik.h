@@ -130,14 +130,17 @@ namespace Rococo::Dolls::IK
 		float maxFootTilt = 30.0f;     // How far a foot tilts to lie on a sloped floor, degrees
 		float rate = 12.0f;            // How fast the pelvis and feet follow changes of the floor, per second
 		float blendRate = 4.0f;        // How fast the foot IK weight eases in and out, per second
+		float maxLegStretch = 0.98f;   // The most a leg straightens to reach a floor the pelvis cannot drop to (beyond maxPelvisDrop), as a fraction of its full length, thigh plus calf, so the knee never locks straight. A leg animated straighter than this is only kept as it is. 0.5 to 1
 	};
 
-	// The hands: end orientations of limbs (IDollRig::SetLimbEndOrientation) and grips (IDollRig::SetGrip)
+	// The limbs (IDollRig::SetLimbTarget), their end orientations (IDollRig::SetLimbEndOrientation) and the grips of the hands (IDollRig::SetGrip)
 	struct HandSettings
 	{
 		float maxWristSwing = 70.0f;    // How far an end orientation may turn the hand from its bind pose relation to the forearm, in any direction, degrees. A target further than this is clamped to it
 		float maxForearmTwist = 90.0f;  // How far the forearm twists about its length to carry the roll of an end orientation, degrees. The wrist does not roll, so the roll goes to the forearm, as it does in pronation
 		float maxCurl[4] = { 80.0f, 100.0f, 70.0f, 60.0f }; // The bend at full curl of the first to fourth joint of each finger of a grip, root first, degrees
+		float limbBlendRate = 4.0f;     // How fast the weights of limb targets and end orientations ease in on SetLimbTarget and SetLimbEndOrientation, and out on ClearLimbTarget, per second. 0 is instant
+		float gripBlendRate = 6.0f;     // How fast the weights and curls of grips ease in on SetGrip and out on ClearGrip, per second. 0 is instant
 	};
 
 	// What the rig did in its last solve, for self checks and debugging. Positions and directions are in doll model space
@@ -149,6 +152,7 @@ namespace Rococo::Dolls::IK
 		float footWeight;        // The eased foot IK weight
 		float pelvisOffset;      // The vertical move of the pelvis, metres. Negative is down
 		float footLift[2];       // The vertical move of the left and right foot targets, before the pelvis move
+		bool footPlanted[2];     // True if the left or right foot reached the floor found under it. False with no floor in range, when foot IK is off, or when the floor was further down than maxPelvisDrop plus FootSettings.maxLegStretch let the leg reach
 		int32 limbsSolved;       // The two bone limbs solved, feet included
 		int32 limbsOutOfReach;   // Those whose target was out of reach
 		int32 endsOriented;      // The limb ends turned by SetLimbEndOrientation
@@ -186,11 +190,16 @@ namespace Rococo::Dolls::IK
 		[[nodiscard]] virtual const FootSettings& GetFootSettings() const = 0;
 
 		// Reaches the end of a two bone chain, such as "upperarm_l lowerarm_l hand_l", for the world target, bending the middle joint towards the world pole. Weight 0 to 1, eased.
-		// Setting the same chain again moves its target. Up to 4 limbs, feet aside. Limb weights ease at the look-at blend rate. Throws if a bone is not found, the chain is not parent to child, or there is no room
+		// The weight eases at HandSettings.limbBlendRate, and the end effector moves from where the animation puts it to the target by the eased weight, so the limb glides onto the target.
+		// Setting the same chain again moves its target, and keeps the weight it has. Up to 4 limbs, feet aside. Throws if a bone is not found, the chain is not parent to child, or there is no room
 		virtual void SetLimbTarget(cstr chainBones, cr_vec3 worldTarget, cr_vec3 worldPole, float weight) = 0;
 
-		// Eases the weight of the limb to 0, and of its end orientation. Does nothing if there is no such limb
+		// Eases the weight of the limb to 0, and of its end orientation, at HandSettings.limbBlendRate. The target, pole, offset and orientation are kept while it eases out, so the limb glides back to the animation,
+		// and the slot is freed once both weights reach 0. Setting the limb again before then eases back in from the weight it has. Does nothing if there is no such limb
 		virtual void ClearLimbTarget(cstr chainBones) = 0;
+
+		// The eased weight of the limb's target, 0 to 1, as of the last solve, or 0 if the chain has no slot (it was never set, or it has eased out). Throws if a bone is not found or the chain is not parent to child
+		[[nodiscard]] virtual float LimbWeight(cstr chainBones) const = 0;
 
 		// Turns the end bone of a two bone chain, such as hand_r of "upperarm_r lowerarm_r hand_r", so that its fingers point along the world direction fingers and its palm faces the world direction palm. palm need only be roughly perpendicular to fingers.
 		// It is solved after the position of the limb, with its own weight, 0 to 1, eased at the look-at blend rate, and keeps the position of the end. It shares the slot of the limb, so it works with or without SetLimbTarget, and ClearLimbTarget clears both.
@@ -204,13 +213,17 @@ namespace Rococo::Dolls::IK
 		virtual void SetLimbEndOffset(cstr chainBones, cr_vec3 localOffset) = 0;
 
 		// Curls fingers on top of the animation. fingerChains lists fingers separated by semicolons, each 1 to 4 bones root first, separated by spaces or commas, such as "index_01_r index_02_r index_03_r; middle_01_r middle_02_r middle_03_r".
-		// curl 0 leaves the fingers as animated, 1 bends joint k of each finger by HandSettings.maxCurl[k]. Both curl and weight are clamped to 0 to 1, and the weight eases at the look-at blend rate. Setting the same chains again changes the curl.
+		// curl 0 leaves the fingers as animated, 1 bends joint k of each finger by HandSettings.maxCurl[k]. Both curl and weight are clamped to 0 to 1. The weight eases at HandSettings.gripBlendRate, and so does the curl
+		// when the same chains are set again, so the fingers close and open smoothly; a new grip starts at its curl with a weight of 0.
 		// Each finger bends about the axis of its bend at the bind pose, from the bone before its root to its last bone, so a rig needs fingers that are slightly bent at the bind pose, as most are. A straight finger takes the mean axis of the others in the grip.
 		// Up to 4 grips of up to 5 fingers each. Throws if a bone is not found, a finger is not parent to child or has more than 4 bones, the curl is not finite, every finger is straight at the bind pose, or there is no room
 		virtual void SetGrip(cstr fingerChains, float curl, float weight) = 0;
 
-		// Eases the weight of the grip with exactly those chains to 0. Does nothing if there is no such grip
+		// Eases the weight of the grip with exactly those chains to 0 at HandSettings.gripBlendRate, keeping its curl, and frees it once the weight reaches 0. Does nothing if there is no such grip
 		virtual void ClearGrip(cstr fingerChains) = 0;
+
+		// The eased weight of the grip with exactly those chains, 0 to 1, as of the last solve, or 0 if there is no such grip. Throws if the chains are not a valid grip
+		[[nodiscard]] virtual float GripWeight(cstr fingerChains) const = 0;
 
 		virtual void SetHandSettings(const HandSettings& settings) = 0;
 		[[nodiscard]] virtual const HandSettings& GetHandSettings() const = 0;

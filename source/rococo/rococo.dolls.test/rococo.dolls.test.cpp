@@ -5255,6 +5255,15 @@ Vec3 BipedHeadForward(const Skinning::ISkeletonPose& pose, const Matrix4x4& mode
 	return Rotate3(model * pose.GetBoneWorld(13), Vec3{ 0, 1, 0 });
 }
 
+// Limb targets and grips ease at the rates of the hand settings, which 0 makes instant, so one solve settles
+void InstantHands(IK::IDollRig& rig)
+{
+	IK::HandSettings hs = rig.GetHandSettings();
+	hs.limbBlendRate = 0;
+	hs.gripBlendRate = 0;
+	rig.SetHandSettings(hs);
+}
+
 void TestFootPlanting()
 {
 	using namespace IK;
@@ -5366,6 +5375,7 @@ void TestLookAt()
 	ls.turnRate = 0;
 	ls.blendRate = 0;
 	rig->SetLookAtSettings(ls);
+	InstantHands(*rig);
 
 	Matrix4x4 model = Matrix4x4::Translate(Vec3{ -2, 1, 0.5f }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ -30 });
 	Vec3 head = BonePosition(*pose, model, 13);
@@ -5598,6 +5608,7 @@ void TestHandOrientation()
 	LookAtSettings ls;
 	ls.blendRate = 0; // limb and hand weights ease at the look-at blend rate, so they are instant
 	rig->SetLookAtSettings(ls);
+	InstantHands(*rig);
 
 	Matrix4x4 model = Matrix4x4::Translate(Vec3{ 2, -1, 0.5f }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ 30 });
 	cstr chain = "upperarm_r lowerarm_r hand_r";
@@ -5751,6 +5762,7 @@ void TestGrip()
 	LookAtSettings ls;
 	ls.blendRate = 0;
 	rig->SetLookAtSettings(ls);
+	InstantHands(*rig);
 
 	Matrix4x4 model = Matrix4x4::Translate(Vec3{ -3, 1, 0 }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ -75 });
 	auto solve = [&]()
@@ -5840,6 +5852,7 @@ void TestHandsOnDoll(const Geometry::ISubModel& body)
 	LookAtSettings ls;
 	ls.blendRate = 0;
 	rig->SetLookAtSettings(ls);
+	InstantHands(*rig);
 
 	int32 hand = body.GetBoneIndex("hand_r");
 	int32 lowerarm = body.GetBoneIndex("lowerarm_r");
@@ -5972,6 +5985,7 @@ void TestIKOnDoll(const IDollModel& doll)
 	ls.turnRate = 0;
 	ls.blendRate = 0;
 	rig->SetLookAtSettings(ls);
+	InstantHands(*rig);
 
 	Vec3 headBefore = BonePosition(*pose, model, head);
 	Vec3 worldForward = Rotate3(model, forward);
@@ -6029,6 +6043,337 @@ void TestIKOnDoll(const IDollModel& doll)
 	TestHandsOnDoll(body);
 }
 
+// Limb targets and end orientations ease in and out at HandSettings.limbBlendRate, apart from the look-at blend rate: the hand glides from the animation to the target and back, and the slot is freed once it has eased out
+void TestLimbBlending()
+{
+	using namespace IK;
+	using namespace Skinning;
+
+	IKArm arm;
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(arm.Array());
+	AutoFree<IDollRig> rig = CreateDollRig(arm.Array());
+
+	HandSettings hs = rig->GetHandSettings();
+	VALIDATE(hs.limbBlendRate == 4.0f && hs.gripBlendRate == 6.0f);
+
+	// An instant look-at no longer makes the limbs instant
+	LookAtSettings ls;
+	ls.blendRate = 0;
+	rig->SetLookAtSettings(ls);
+
+	const float dt = 1.0f / 60.0f;
+	const int32 HAND = 3;
+	Matrix4x4 model = Matrix4x4::Translate(Vec3{ 1, 2, 0 }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ 20 });
+	auto solve = [&](float seconds)
+	{
+		pose->ClearIKCorrections();
+		rig->Solve(*pose, model, seconds, DollSurroundings{});
+	};
+
+	cstr chain = "upperarm_r lowerarm_r hand_r";
+	Vec3 animated = BonePosition(*pose, model, HAND);
+	Vec3 target = Apply(model, Vec3{ 0, 0.25f, 1.05f });
+	Vec3 pole = Apply(model, Vec3{ 0, -1, 1.2f });
+	auto between = [&](float w) { return animated + (target - animated) * w; };
+
+	VALIDATE(rig->LimbWeight(chain) == 0);
+	VALIDATE(Throws([&]() { (void) rig->LimbWeight("upperarm_r hand_r lowerarm_r"); })); // not parent to child
+
+	// Easing in: after one frame the hand is the eased weight of the way from the animation to the target, and it gets nearer every frame
+	rig->SetLimbTarget(chain, target, pole, 1.0f);
+	solve(dt);
+	float w = rig->LimbWeight(chain);
+	VALIDATE(NearlyEqual(w, 1.0f - expf(-4.0f * dt), 1.0e-5f));
+	VALIDATE(NearlyEqual3(BonePosition(*pose, model, HAND), between(w), 1.0e-4f));
+
+	float lastDistance = Length(BonePosition(*pose, model, HAND) - target);
+	for (int32 i = 2; i <= 30; i++)
+	{
+		solve(dt);
+		float distance = Length(BonePosition(*pose, model, HAND) - target);
+		VALIDATE(distance < lastDistance);
+		VALIDATE(NearlyEqual(rig->LimbWeight(chain), 1.0f - expf(-4.0f * dt * i), 1.0e-4f));
+		VALIDATE(NearlyEqual3(BonePosition(*pose, model, HAND), between(rig->LimbWeight(chain)), 1.0e-4f));
+		lastDistance = distance;
+	}
+
+	solve(10.0f);
+	VALIDATE(rig->LimbWeight(chain) == 1.0f);
+	VALIDATE(NearlyEqual3(BonePosition(*pose, model, HAND), target, 1.0e-4f));
+
+	// Easing out: the target is kept, so the hand glides back from it, and does not snap to the animation
+	rig->ClearLimbTarget(chain);
+	solve(dt);
+	w = rig->LimbWeight(chain);
+	VALIDATE(NearlyEqual(w, expf(-4.0f * dt), 1.0e-5f));
+	VALIDATE(NearlyEqual3(BonePosition(*pose, model, HAND), between(w), 1.0e-4f));
+	VALIDATE(rig->IsActive());
+
+	lastDistance = Length(BonePosition(*pose, model, HAND) - animated);
+	for (int32 i = 0; i < 20; i++)
+	{
+		solve(dt);
+		float distance = Length(BonePosition(*pose, model, HAND) - animated);
+		VALIDATE(distance < lastDistance);
+		lastDistance = distance;
+	}
+
+	// Set again while it eases out, the limb eases back in from the weight it has, not from 0
+	float fading = rig->LimbWeight(chain);
+	VALIDATE(fading > 0.1f && fading < 0.5f);
+	rig->SetLimbTarget(chain, target, pole, 1.0f);
+	solve(dt);
+	VALIDATE(rig->LimbWeight(chain) > fading);
+
+	// Cleared and eased out, the slot is freed and the arm is the animation
+	rig->ClearLimbTarget(chain);
+	solve(10.0f);
+	VALIDATE(rig->LimbWeight(chain) == 0);
+	VALIDATE(!rig->IsActive());
+	solve(dt);
+	VALIDATE(!pose->HasIKCorrections());
+
+	// The end orientation eases at the limb rate too: the hand turns the eased weight of the way, here about +X from the bind frame
+	Vec3 handOrigin = pose->BindOrigin(HAND);
+	Vec3 sum{ 0, 0, 0 };
+	for (int32 i = 4; i < IKArm::BONE_COUNT; i++) sum += pose->BindOrigin(i);
+	Vec3 fingersBind = Normalize(sum * (1.0f / (IKArm::BONE_COUNT - 4)) - handOrigin);
+	Vec3 palmBind = Normalize(Cross(Vec3{ 1, 0, 0 }, fingersBind));
+	Matrix4x4 q = AboutAxisDegrees(Vec3{ 1, 0, 0 }, 40);
+	rig->SetLimbEndOrientation(chain, Rotate3(model, Rotate3(q, fingersBind)), Rotate3(model, Rotate3(q, palmBind)), 1.0f);
+	solve(dt);
+	float turn = 40.0f * (1.0f - expf(-4.0f * dt));
+	VALIDATE(RotationErrorDegrees(pose->GetBoneWorld(HAND), AboutAxisDegrees(Vec3{ 1, 0, 0 }, turn)) < 0.05f);
+	rig->ClearLimbTarget(chain);
+	solve(10.0f);
+	VALIDATE(!rig->IsActive());
+
+	// A limb rate of 0 is instant: one solve puts the hand on the target, and one clear takes it off
+	hs.limbBlendRate = 0;
+	rig->SetHandSettings(hs);
+	rig->SetLimbTarget(chain, target, pole, 1.0f);
+	solve(dt);
+	VALIDATE(rig->LimbWeight(chain) == 1.0f);
+	VALIDATE(NearlyEqual3(BonePosition(*pose, model, HAND), target, 1.0e-4f));
+	rig->ClearLimbTarget(chain);
+	solve(dt);
+	VALIDATE(rig->LimbWeight(chain) == 0 && !rig->IsActive() && !pose->HasIKCorrections());
+
+	printf("IK limb blending: passed (ease in %.4f a frame, glide to the target, ease out from the kept target, set again while easing out, end orientation, freed, instant)\n", 1.0f - expf(-4.0f * dt));
+}
+
+// Grips ease in and out at HandSettings.gripBlendRate, and a new curl of the same fingers eases too, so the fingers close and open smoothly
+void TestGripBlending()
+{
+	using namespace IK;
+	using namespace Skinning;
+
+	IKArm arm;
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(arm.Array());
+	AutoFree<IDollRig> rig = CreateDollRig(arm.Array());
+
+	const float dt = 1.0f / 60.0f;
+	Matrix4x4 model = Matrix4x4::Translate(Vec3{ -3, 1, 0 });
+	auto solve = [&](float seconds)
+	{
+		pose->ClearIKCorrections();
+		rig->Solve(*pose, model, seconds, DollSurroundings{});
+	};
+
+	// The first joint of the index finger bends 80 degrees about +X at full curl
+	cstr fingers = "index_01_r index_02_r index_03_r; pinky_01_r, pinky_02_r, pinky_03_r";
+	Vec3 x{ 1, 0, 0 };
+	auto bendError = [&](float degrees) { return RotationErrorDegrees(RelativeRotation(*pose, 4, 5), AboutAxisDegrees(x, degrees)); };
+	float f = 1.0f - expf(-6.0f * dt);
+
+	VALIDATE(rig->GripWeight(fingers) == 0);
+
+	// A new grip starts at its curl, and its weight eases in
+	rig->SetGrip(fingers, 1.0f, 1.0f);
+	solve(dt);
+	VALIDATE(NearlyEqual(rig->GripWeight(fingers), f, 1.0e-5f));
+	VALIDATE(bendError(80.0f * f) < 0.05f);
+	solve(10.0f);
+	VALIDATE(rig->GripWeight(fingers) == 1.0f);
+	VALIDATE(bendError(80.0f) < 0.05f);
+
+	// A new curl of the same fingers eases from the old one
+	rig->SetGrip(fingers, 0.5f, 1.0f);
+	solve(dt);
+	VALIDATE(bendError(80.0f * (1.0f + (0.5f - 1.0f) * f)) < 0.05f);
+	solve(10.0f);
+	VALIDATE(bendError(40.0f) < 0.05f);
+
+	// ClearGrip eases the weight out and keeps the curl, then frees the grip
+	rig->ClearGrip(fingers);
+	solve(dt);
+	float w = rig->GripWeight(fingers);
+	VALIDATE(NearlyEqual(w, 1.0f - f, 1.0e-5f));
+	VALIDATE(bendError(40.0f * w) < 0.05f);
+	VALIDATE(rig->IsActive());
+	solve(10.0f);
+	VALIDATE(rig->GripWeight(fingers) == 0);
+	VALIDATE(!rig->IsActive());
+	solve(dt);
+	VALIDATE(!pose->HasIKCorrections());
+
+	// A grip rate of 0 is instant
+	HandSettings hs = rig->GetHandSettings();
+	hs.gripBlendRate = 0;
+	rig->SetHandSettings(hs);
+	rig->SetGrip(fingers, 1.0f, 1.0f);
+	solve(dt);
+	VALIDATE(rig->GripWeight(fingers) == 1.0f && bendError(80.0f) < 0.05f);
+	rig->ClearGrip(fingers);
+	solve(dt);
+	VALIDATE(rig->GripWeight(fingers) == 0 && !rig->IsActive());
+
+	printf("IK grip blending: passed (ease in %.4f a frame, curl change eases, ease out keeps the curl, freed, instant)\n", f);
+}
+
+// The pelvis drop of foot IK, with the knees of the biped bent by the animation, as they are in a walk: both feet on lower ground, a step down under one foot, a floor further down than the pelvis may drop, and the easing
+void TestPelvisDrop()
+{
+	using namespace IK;
+	using namespace Skinning;
+
+	IKBiped biped;
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(biped.Array());
+	AutoFree<IDollRig> rig = CreateDollRig(biped.Array());
+
+	// Knees bent 40 degrees: each thigh swings 20 degrees one way and its calf 40 the other, so the ankle is under the hip
+	const int32 PELVIS = 1, HIP_L = 2, KNEE_L = 3, ANKLE_L = 4, HIP_R = 6, KNEE_R = 7, ANKLE_R = 8;
+	pose->SetRotation(HIP_L, Euler(20, 0, 0));
+	pose->SetRotation(KNEE_L, Euler(-40, 0, 0));
+	pose->SetRotation(HIP_R, Euler(20, 0, 0));
+	pose->SetRotation(KNEE_R, Euler(-40, 0, 0));
+
+	rig->SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
+	FootSettings fs = rig->GetFootSettings();
+	VALIDATE(fs.maxLegStretch == 0.98f && fs.maxPelvisDrop == 0.35f);
+	fs.rate = 0;
+	fs.blendRate = 0;
+	rig->SetFootSettings(fs);
+	rig->EnableFootIK(true);
+
+	AutoFree<IStepFloorSupervisor> floor = CreateStepFloor();
+	const float dt = 1.0f / 60.0f;
+	Matrix4x4 model;
+	auto solve = [&](float seconds)
+	{
+		pose->ClearIKCorrections();
+		rig->Solve(*pose, model, seconds, DollSurroundings{ floor });
+	};
+	auto legReach = [&](int32 hip, int32 ankle) { return Length(BonePosition(*pose, model, ankle) - BonePosition(*pose, model, hip)); };
+	auto kneeBendDegrees = [&](int32 hip, int32 knee, int32 ankle)
+	{
+		return AngleBetweenDegrees(BonePosition(*pose, model, knee) - BonePosition(*pose, model, hip), BonePosition(*pose, model, ankle) - BonePosition(*pose, model, knee));
+	};
+
+	// As animated, on the floor at the height of the root
+	model = Matrix4x4::Translate(Vec3{ 2, -1, 0 });
+	floor->SetPlane(0, Vec3{ 0, 0, 1 });
+	solve(dt);
+	const RigReport& r = rig->LastReport();
+	VALIDATE(NearlyEqual(r.pelvisOffset, 0, 1.0e-5f) && r.footPlanted[0] && r.footPlanted[1]);
+	float animatedReach = legReach(HIP_L, ANKLE_L);
+	float animatedBend = kneeBendDegrees(HIP_L, KNEE_L, ANKLE_L);
+	Vec3 pelvisAnimated = BonePosition(*pose, model, PELVIS);
+	Vec3 ankleAnimated[2] = { BonePosition(*pose, model, ANKLE_L), BonePosition(*pose, model, ANKLE_R) };
+	VALIDATE(NearlyEqual(animatedBend, 40.0f, 0.05f));
+	VALIDATE(animatedReach < 0.95f * 0.95f);
+
+	// Both feet on ground 30 cm lower, as on stepping off a ledge: the pelvis drops 30 cm, both feet plant on the lower ground, and the legs keep the reach and bend of the animation
+	model = Matrix4x4::Translate(Vec3{ 2, -1, 0.3f });
+	solve(dt);
+	VALIDATE(NearlyEqual(r.pelvisOffset, -0.3f, 1.0e-4f));
+	VALIDATE(NearlyEqual(BonePosition(*pose, model, PELVIS).z, pelvisAnimated.z, 1.0e-3f)); // 0.3 up, dropped 0.3
+	VALIDATE(NearlyEqual(BonePosition(*pose, model, ANKLE_L).z, ankleAnimated[0].z, 1.0e-3f));
+	VALIDATE(NearlyEqual(BonePosition(*pose, model, ANKLE_R).z, ankleAnimated[1].z, 1.0e-3f));
+	VALIDATE(NearlyEqual(legReach(HIP_L, ANKLE_L), animatedReach, 1.0e-3f) && NearlyEqual(legReach(HIP_R, ANKLE_R), animatedReach, 1.0e-3f));
+	VALIDATE(r.footPlanted[0] && r.footPlanted[1] && r.limbsOutOfReach == 0);
+
+	// Straddling a step: the root on a 25 cm step that is under the left foot only. The pelvis drops 25 cm, the right leg reaches the ground with the reach it had, and the left knee bends more to stay on the step
+	model = Matrix4x4::Translate(Vec3{ 2, -1, 0.25f });
+	floor->Clear();
+	floor->SetPlane(0, Vec3{ 0, 0, 1 });
+	floor->AddStep(2.0f, -2.0f, 3.0f, 0.0f, 0.25f); // world x from 2 to 3: the left foot is at x = 2.1, the right at 1.9
+	solve(dt);
+	VALIDATE(NearlyEqual(r.pelvisOffset, -0.25f, 1.0e-4f));
+	VALIDATE(NearlyEqual(BonePosition(*pose, model, ANKLE_L).z, ankleAnimated[0].z + 0.25f, 1.0e-3f)); // on the step
+	VALIDATE(NearlyEqual(BonePosition(*pose, model, ANKLE_R).z, ankleAnimated[1].z, 1.0e-3f));         // on the ground
+	VALIDATE(NearlyEqual(legReach(HIP_R, ANKLE_R), animatedReach, 1.0e-3f));
+	float highBend = kneeBendDegrees(HIP_L, KNEE_L, ANKLE_L);
+	VALIDATE(highBend > animatedBend + 20.0f);
+	VALIDATE(r.footPlanted[0] && r.footPlanted[1] && r.limbsOutOfReach == 0);
+	printf("IK pelvis drop: straddling a 25 cm step, the high knee bends %.1f degrees, as animated %.1f\n", highBend, animatedBend);
+
+	// Ground 50 cm lower, beyond the 35 cm the pelvis may drop: the legs reach for it no further than 98% of their length, so the knees keep a bend, and the feet are not planted
+	model = Matrix4x4::Translate(Vec3{ 2, -1, 0.5f });
+	floor->Clear();
+	floor->SetPlane(0, Vec3{ 0, 0, 1 });
+	solve(dt);
+	float fullLeg = 0.95f;
+	VALIDATE(NearlyEqual(r.pelvisOffset, -0.35f, 1.0e-4f));
+	VALIDATE(NearlyEqual(legReach(HIP_L, ANKLE_L), 0.98f * fullLeg, 1.0e-3f) && NearlyEqual(legReach(HIP_R, ANKLE_R), 0.98f * fullLeg, 1.0e-3f));
+	float stretchedBend = kneeBendDegrees(HIP_L, KNEE_L, ANKLE_L);
+	VALIDATE(stretchedBend > 10.0f);
+	VALIDATE(!r.footPlanted[0] && !r.footPlanted[1] && r.limbsOutOfReach == 2);
+
+	// A stretch of 1 lets the legs go straight, short of full extension by the millimetre of the two bone solver
+	fs.maxLegStretch = 1.0f;
+	rig->SetFootSettings(fs);
+	solve(dt);
+	VALIDATE(legReach(HIP_L, ANKLE_L) > fullLeg - 2.0e-3f && kneeBendDegrees(HIP_L, KNEE_L, ANKLE_L) < stretchedBend);
+	fs.maxLegStretch = 0.98f;
+	rig->SetFootSettings(fs);
+
+	// Easing: with the floor rate, stepping off a 30 cm ledge drops the pelvis a fraction of the way each frame, never past the drop, and back on flat ground it eases back up to 0
+	fs.rate = 12;
+	rig->SetFootSettings(fs);
+	model = Matrix4x4::Translate(Vec3{ 2, -1, 0 });
+	solve(10.0f); // settles on flat ground
+	VALIDATE(NearlyEqual(r.pelvisOffset, 0, 1.0e-5f));
+	model = Matrix4x4::Translate(Vec3{ 2, -1, 0.3f });
+	float f = 1.0f - expf(-12.0f * dt);
+	solve(dt);
+	VALIDATE(NearlyEqual(r.pelvisOffset, -0.3f * f, 1.0e-4f));
+	VALIDATE(!r.footPlanted[0] && !r.footPlanted[1]); // still easing down
+	float last = r.pelvisOffset;
+	for (int32 i = 0; i < 30; i++)
+	{
+		solve(dt);
+		VALIDATE(r.pelvisOffset < last && r.pelvisOffset >= -0.3f - 1.0e-5f);
+		last = r.pelvisOffset;
+	}
+	solve(10.0f);
+	VALIDATE(NearlyEqual(r.pelvisOffset, -0.3f, 1.0e-4f) && r.footPlanted[0] && r.footPlanted[1]);
+
+	model = Matrix4x4::Translate(Vec3{ 2, -1, 0 });
+	solve(dt);
+	VALIDATE(NearlyEqual(r.pelvisOffset, -0.3f * (1.0f - f), 1.0e-4f));
+	solve(10.0f);
+	VALIDATE(NearlyEqual(r.pelvisOffset, 0, 1.0e-4f));
+
+	// Turning foot IK off eases the drop out at the blend rate, and then the pelvis is as animated
+	model = Matrix4x4::Translate(Vec3{ 2, -1, 0.3f });
+	solve(10.0f);
+	VALIDATE(NearlyEqual(r.pelvisOffset, -0.3f, 1.0e-4f));
+	fs.blendRate = 4;
+	rig->SetFootSettings(fs);
+	rig->EnableFootIK(false);
+	solve(dt);
+	float w = r.footWeight;
+	VALIDATE(NearlyEqual(w, expf(-4.0f * dt), 1.0e-5f));
+	VALIDATE(NearlyEqual(r.pelvisOffset, -0.3f * w, 1.0e-4f));
+	solve(10.0f);
+	VALIDATE(r.footWeight == 0 && r.pelvisOffset == 0 && !r.footPlanted[0] && !r.footPlanted[1]);
+	VALIDATE(!rig->IsActive() && !pose->HasIKCorrections());
+	VALIDATE(NearlyEqual(BonePosition(*pose, model, PELVIS).z, pelvisAnimated.z + 0.3f, 1.0e-4f));
+
+	printf("IK pelvis drop: passed (both feet lower, straddling a step, beyond the drop with %.3f m legs, stretch 1, easing down and up, foot IK off)\n", 0.98f * fullLeg);
+}
+
 void TestIK()
 {
 	TestIKRotations();
@@ -6039,6 +6384,9 @@ void TestIK()
 	TestHandRotations();
 	TestHandOrientation();
 	TestGrip();
+	TestLimbBlending();
+	TestGripBlending();
+	TestPelvisDrop();
 }
 
 // ---- Body slots (EAnimationSlot): animations on the LowerBody, UpperBody and Head of a body at once ----
@@ -6239,6 +6587,7 @@ void TestSlotLayering()
 		ls.turnRate = 0;
 		ls.blendRate = 0;
 		ik->SetLookAtSettings(ls);
+		InstantHands(*ik);
 
 		Matrix4x4 model = Matrix4x4::Identity();
 		Vec3 shoulder = pose->GetBoneWorld(5).GetPosition();

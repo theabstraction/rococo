@@ -334,6 +334,12 @@
 (alias GripWristSwing T3D.Config.IK.GripWristSwing)
 (alias GripWristTwist T3D.Config.IK.GripWristTwist)
 
+// How fast her arm eases onto the pole and back to the dance when G is pressed, and how fast her fingers close and open, per second, see IDollHouse.SetHandRates. 0 is instant. The defaults of the hand IK are 4 and 6
+(function GripArmBlendRate -> (Float32 rate): (rate = 4.0))
+(function GripFingersBlendRate -> (Float32 rate): (rate = 6.0))
+(alias GripArmBlendRate T3D.Config.IK.GripArmBlendRate)
+(alias GripFingersBlendRate T3D.Config.IK.GripFingersBlendRate)
+
 // The self-check, over the dance with the hand on the pole: how far the palm centre may be from radius + GripPalmDepth from the axis, metres, how far the palm may face from the direction it was told to
 // and from the direction of the axis, degrees, and the least bend of the second joint of her index finger, degrees, that shows the fingers curled
 (function GripPalmTolerance -> (Float32 metres): (metres = 0.01))

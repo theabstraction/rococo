@@ -518,6 +518,21 @@ namespace Rococo::Dolls
 				);
 			}
 
+			void SetLegStretch(ROID entityId, float maxStretch) override
+			{
+				WithRig("SetLegStretch", entityId, [=](IK::IDollRig& rig)
+					{
+						if (!isfinite(maxStretch) || maxStretch < 0.5f || maxStretch > 1.0f)
+						{
+							Throw(0, "SetLegStretch: maxStretch was %g. It has to be in the range 0.5 to 1", maxStretch);
+						}
+						IK::FootSettings settings = rig.GetFootSettings();
+						settings.maxLegStretch = maxStretch;
+						rig.SetFootSettings(settings);
+					}
+				);
+			}
+
 			float GetPelvisOffset(ROID entityId) override
 			{
 				return GetRig("GetPelvisOffset", entityId).LastReport().pelvisOffset;
@@ -531,6 +546,25 @@ namespace Rococo::Dolls
 			void ClearLimbTarget(ROID entityId, const fstring& chainBones) override
 			{
 				WithRig("ClearLimbTarget", entityId, [&](IK::IDollRig& rig) { rig.ClearLimbTarget(chainBones); });
+			}
+
+			float GetLimbWeight(ROID entityId, const fstring& chainBones) override
+			{
+				float weight = 0;
+				WithRig("GetLimbWeight", entityId, [&](IK::IDollRig& rig) { weight = rig.LimbWeight(chainBones); });
+				return weight;
+			}
+
+			void SetHandRates(ROID entityId, float limbBlendRate, float gripBlendRate) override
+			{
+				WithRig("SetHandRates", entityId, [=](IK::IDollRig& rig)
+					{
+						IK::HandSettings settings = rig.GetHandSettings();
+						settings.limbBlendRate = ValidRange("SetHandRates", "limbBlendRate", limbBlendRate, 1000.0f);
+						settings.gripBlendRate = ValidRange("SetHandRates", "gripBlendRate", gripBlendRate, 1000.0f);
+						rig.SetHandSettings(settings);
+					}
+				);
 			}
 
 			void SetLimbEndOrientation(ROID entityId, const fstring& chainBones, const Vec3& fingers, const Vec3& palm, float weight) override
@@ -563,6 +597,13 @@ namespace Rococo::Dolls
 			void ClearGrip(ROID entityId, const fstring& fingers) override
 			{
 				WithRig("ClearGrip", entityId, [&](IK::IDollRig& rig) { rig.ClearGrip(fingers); });
+			}
+
+			float GetGripWeight(ROID entityId, const fstring& fingers) override
+			{
+				float weight = 0;
+				WithRig("GetGripWeight", entityId, [&](IK::IDollRig& rig) { weight = rig.GripWeight(fingers); });
+				return weight;
 			}
 
 			void SetGripLimits(ROID entityId, Degrees joint1, Degrees joint2, Degrees joint3, Degrees joint4) override
