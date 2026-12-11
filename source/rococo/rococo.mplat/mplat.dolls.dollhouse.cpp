@@ -1669,6 +1669,9 @@ namespace Rococo::Dolls
 				out.stairLeanUp = s.stairLeanUp;
 				out.stairLeanDown = s.stairLeanDown;
 				out.stairBlendRate = s.stairBlendRate;
+				out.facingDeadZone = s.facingDeadZone;
+				out.maxTorsoTwist = s.maxTorsoTwist;
+				out.torsoTwistRate = s.torsoTwistRate;
 			}
 
 			void SetWalkSettings(ROID entityId, const Rococo::Dolls::WalkConfig& in) override
@@ -1746,6 +1749,9 @@ namespace Rococo::Dolls
 				s.stairLeanUp = in.stairLeanUp;
 				s.stairLeanDown = in.stairLeanDown;
 				s.stairBlendRate = in.stairBlendRate;
+				s.facingDeadZone = in.facingDeadZone;
+				s.maxTorsoTwist = in.maxTorsoTwist;
+				s.torsoTwistRate = in.torsoTwistRate;
 				WithWalker("SetWalkSettings", entityId, [&](IK::IDollWalker& walker) { walker.SetSettings(s); });
 			}
 

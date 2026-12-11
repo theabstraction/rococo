@@ -7386,6 +7386,123 @@ void TestWalkPivot()
 	printf("Walk pivot: passed\n");
 }
 
+// Looking round on the spot with a facing, as a first person body does: a facing within the dead zone is a turn of the head and the feet stay; beyond it the body turns, the torso twisting to the view so the arms are
+// never far from it while the pelvis and feet catch up, even if the view flicks round faster than the feet can step
+void TestWalkFreeLook()
+{
+	struct Look { cstr name; float degrees; float seconds; float hold; };
+	const Look looks[] =
+	{
+		{ "30 degrees, a head turn", 30.0f, 0.5f, 1.0f },
+		{ "90 degrees", 90.0f, 1.5f, 3.0f },
+		{ "-135 degrees", -135.0f, 1.0f, 3.0f },
+		{ "180 degrees", 180.0f, 3.0f, 3.0f },
+		{ "180 degree flick", 180.0f, 0.15f, 3.0f },
+	};
+
+	const float zone = 40.0f, maxTwist = 80.0f;
+
+	for (const Look& look : looks)
+	{
+		WalkRun run;
+		run.rig->SetLeanSpine("spine_01");
+		IK::WalkSettings ws = run.walker->GetSettings();
+		ws.pivotTurnRate = Degrees{ 360.0f };
+		ws.facingDeadZone = Degrees{ zone };
+		ws.maxTorsoTwist = Degrees{ maxTwist };
+		run.walker->SetSettings(ws);
+		run.Start();
+
+		auto torsoYaw = [&]() -> float
+		{
+			Matrix4x4 model = run.walker->Model();
+			Vec3 left = BonePosition(*run.pose, model, 17) - BonePosition(*run.pose, model, 14); // the biped's upperarm_r is on the doll's left
+			return atan2f(-left.x, left.y) / DEGREES_TO_RADIANS_QUOTIENT(); // forward is the left turned a quarter clockwise
+		};
+
+		auto wrap = [](float a) { while (a > 180.0f) a -= 360.0f; while (a < -180.0f) a += 360.0f; return a; };
+
+		for (int i = 0; i < 30; i++)
+		{
+			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 0, 0, 0 }, 0, Vec3{ 1, 0, 0 } });
+			run.Frame();
+		}
+
+		int32 stepsBefore = run.walker->Report().steps;
+		float view = 0;
+		float worstTorso = 0, worstBody = 0;
+		bool wasHolding = true, isHoldingAtEnd = false;
+		for (float t = 0; t < look.seconds + look.hold; t += run.dt)
+		{
+			view = look.degrees * (t < look.seconds ? (t + run.dt) / look.seconds : 1.0f);
+			float radians = view * DEGREES_TO_RADIANS_QUOTIENT();
+			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 0, 0, 0 }, 0, Vec3{ cosf(radians), sinf(radians), 0 } });
+			run.Frame();
+
+			const IK::WalkReport& r = run.walker->Report();
+			worstTorso = WalkMax(worstTorso, fabsf(wrap(view - torsoYaw())));
+			worstBody = WalkMax(worstBody, fabsf(wrap(view - r.heading.degrees)));
+			wasHolding = wasHolding && r.isHoldingFacing;
+			isHoldingAtEnd = r.isHoldingFacing;
+		}
+
+		const IK::WalkReport& r = run.walker->Report();
+		float endTorso = fabsf(wrap(view - torsoYaw()));
+		float endBody = fabsf(wrap(view - r.heading.degrees));
+		printf("Walk free look %s: torso within %.1f deg of the view (pelvis %.1f), at the end torso %.2f pelvis %.2f twist %.2f, %d steps, %s\n", look.name, worstTorso, worstBody, endTorso, endBody, r.torsoTwist.degrees, r.steps - stepsBefore, r.state == EWalkState::Standing ? "standing" : "not settled");
+
+		if (fabsf(look.degrees) < zone)
+		{
+			VALIDATE(wasHolding && isHoldingAtEnd);                        // a head turn: the body kept its heading
+			VALIDATE(r.steps == stepsBefore);                              // the feet did not move
+			VALIDATE(worstBody > fabsf(look.degrees) - 1.0f && endBody > fabsf(look.degrees) - 1.0f);
+			VALIDATE(fabsf(r.torsoTwist.degrees) < 0.01f);
+		}
+		else
+		{
+			VALIDATE(endBody < 1.0f && endTorso < 1.0f);                   // the body ends facing the view
+			VALIDATE(r.state == EWalkState::Standing);
+			VALIDATE(fabsf(r.torsoTwist.degrees) < 0.05f);
+			VALIDATE(r.steps - stepsBefore >= 2);
+		}
+
+		// The torso is never further from the view than the dead zone, or than the view is beyond what the twist covers, with a little for the twist easing
+		float bound = WalkMax(zone, worstBody - maxTwist) + 12.0f;
+		VALIDATE(worstTorso < bound);
+		VALIDATE(worstTorso < 66.0f);
+		VALIDATE(run.rigOutOfReach == 0 && r.outOfReachFrames == 0 && run.worstSlip < 0.001f);
+	}
+
+	// With no dead zone or twist, as before, the body turns to every change of facing and the torso stays with the pelvis
+	{
+		WalkRun run;
+		run.rig->SetLeanSpine("spine_01");
+		run.Start();
+		for (int i = 0; i < 40; i++)
+		{
+			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 0, 0, 0 }, 0, Vec3{ cosf(0.5f), sinf(0.5f), 0 } });
+			run.Frame();
+		}
+		VALIDATE(run.walker->Report().torsoTwist.degrees == 0 && !run.walker->Report().isHoldingFacing);
+		VALIDATE(fabsf(run.walker->Report().heading.degrees - 28.65f) < 1.0f);
+	}
+
+	// Errors
+	{
+		WalkRun run;
+		IK::WalkSettings ws = run.walker->GetSettings();
+		ws.facingDeadZone = Degrees{ 95.0f };
+		VALIDATE(Throws([&]() { run.walker->SetSettings(ws); }));
+		ws.facingDeadZone = Degrees{ 40.0f };
+		ws.maxTorsoTwist = Degrees{ 130.0f };
+		VALIDATE(Throws([&]() { run.walker->SetSettings(ws); }));
+		VALIDATE(Throws([&]() { run.rig->SetBodyTwist(Degrees{ 130.0f }); }));
+		VALIDATE(Throws([&]() { run.rig->SetBodyTwist(Degrees{ NAN }); }));
+	}
+
+	printf("Walk free look: passed\n");
+}
+
 // Runs: above runThresholdSpeed the gait blends to a run with a flight phase, a higher lift and longer strides, then slows back to a walk and stops
 void TestWalkRun()
 {
@@ -8443,6 +8560,7 @@ void TestWalk()
 	TestWalkBusyArm();
 	TestWalkAnyDirection();
 	TestWalkPivot();
+	TestWalkFreeLook();
 	TestWalkRun();
 	TestWalkLanding();
 	TestWalkLean();

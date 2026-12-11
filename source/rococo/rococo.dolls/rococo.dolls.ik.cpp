@@ -632,6 +632,7 @@ namespace Rococo::Dolls::IK
 			std::vector<BoneIndex> leanSpine;
 			float leanGoalPitch = 0, leanGoalRoll = 0;
 			float leanPitch = 0, leanRoll = 0;
+			float bodyTwist = 0; // SetBodyTwist, radians, applied as given
 
 			// Secondary motion: the spine and head springs, radians, pitch, roll and yaw (the head has no roll), and the limb springs, world metres
 			struct AngularSpring
@@ -1020,6 +1021,15 @@ namespace Rococo::Dolls::IK
 				}
 				leanGoalPitch = Radians(pitchForward);
 				leanGoalRoll = Radians(rollLeft);
+			}
+
+			void SetBodyTwist(Degrees yawLeft) override
+			{
+				if (!isfinite(yawLeft.degrees) || fabsf(yawLeft.degrees) > 120.0f)
+				{
+					Throw(0, "IDollRig.SetBodyTwist: the yaw (%g) has to be finite and within 120 degrees", yawLeft.degrees);
+				}
+				bodyTwist = Radians(yawLeft);
 			}
 
 			static void CheckRate(cstr functionName, cstr name, float value, float limit)
@@ -3055,7 +3065,7 @@ namespace Rococo::Dolls::IK
 				const PostureSettings& ps = postureSettings;
 				float posturePitch = Radians(Degrees{ crouchBlend * ps.crouchSpinePitch.degrees + seatBlend * ps.seatSpinePitch.degrees });
 
-				if (leanSpine.empty() || (leanPitch == 0 && leanRoll == 0 && posturePitch == 0))
+				if (leanSpine.empty() || (leanPitch == 0 && leanRoll == 0 && posturePitch == 0 && bodyTwist == 0))
 				{
 					return;
 				}
@@ -3064,13 +3074,14 @@ namespace Rococo::Dolls::IK
 
 				Vec3 left = Cross(MODEL_UP, modelForward);
 				float n = (float)leanSpine.size();
-				Matrix4x4 step = RotationAboutAxis(left, (leanPitch + posturePitch) / n) * RotationAboutAxis(modelForward, -leanRoll / n);
+				Matrix4x4 step = RotationAboutAxis(left, (leanPitch + posturePitch) / n) * RotationAboutAxis(modelForward, -leanRoll / n) * RotationAboutAxis(MODEL_UP, bodyTwist / n);
 				for (BoneIndex b : leanSpine)
 				{
 					RotateBone(b, step);
 				}
 				report.leanPitch = Degrees(Radians{ leanPitch });
 				report.leanRoll = Degrees(Radians{ leanRoll });
+				report.bodyTwist = Degrees(Radians{ bodyTwist });
 			}
 
 			// Moves the springs on by dt in steps of at most 1/240 s. A spring is held within its limit, losing the speed that would take it further, and stops once it is back at rest

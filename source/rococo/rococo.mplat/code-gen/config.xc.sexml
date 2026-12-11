@@ -293,6 +293,9 @@
 	(Degrees stairLeanUp)
 	(Degrees stairLeanDown)
 	(Float32 stairBlendRate)
+	(Degrees facingDeadZone)
+	(Degrees maxTorsoTwist)
+	(Float32 torsoTwistRate)
 )))
 
 // What the walk of a doll did in its last frame, see IDollHouse.GetWalkStatus and WalkReport in rococo.dolls.walk.h. The state and the swinging foot are GetWalkState and GetWalkSwingFoot

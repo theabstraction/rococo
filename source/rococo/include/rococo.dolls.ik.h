@@ -263,6 +263,7 @@ namespace Rococo::Dolls::IK
 		Vec3 eyeDirection;       // The forward of the first eye after the solve, unit length, or the doll's forward without eyes or look-at
 		Degrees leanPitch;       // The torso lean applied (SetBodyLean), forward positive...
 		Degrees leanRoll;        // ...and to the left positive
+		Degrees bodyTwist;       // The torso twist applied (SetBodyTwist), to the left positive
 		float pelvisLift;        // How far the push down of the feet lifted the pelvis, metres (FootSettings.allowPelvisLift). Part of pelvisOffset
 		float footPush[2];       // How far the animation pushed the left and right foot below its sole plane, metres, 0 if not
 		Degrees springSpinePitch; // The spine spring: pitch forward, roll to the left and yaw to the left (ApplySpineImpulse)
@@ -318,6 +319,10 @@ namespace Rococo::Dolls::IK
 		// Leans the torso of the lean spine in the body's frame: pitch forward (positive) or back, and roll to the doll's left (positive) or right. The lean eases to it at ReachSettings.blendRate. IDollWalker sets it each frame as the body accelerates and turns.
 		// Zero eases the torso upright. Throws if not finite or beyond 45 degrees
 		virtual void SetBodyLean(Degrees pitchForward, Degrees rollLeft) = 0;
+
+		// Twists the torso of the lean spine about the doll's up axis, to the doll's left (positive) or right, spread evenly over the bones, so the shoulders, arms and head turn from the pelvis and the feet. Applied as given: the caller eases it.
+		// IDollWalker sets it each frame to turn the torso to the facing (WalkSettings.maxTorsoTwist) while the feet and pelvis catch up. Zero is straight. Throws if not finite or beyond 120 degrees
+		virtual void SetBodyTwist(Degrees yawLeft) = 0;
 
 		// ---- Secondary motion: springs and breathing ----
 

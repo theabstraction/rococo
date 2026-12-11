@@ -195,6 +195,9 @@
 	(Sys.Maths.Degrees stairLeanUp)
 	(Sys.Maths.Degrees stairLeanDown)
 	(Float32 stairBlendRate)
+	(Sys.Maths.Degrees facingDeadZone)
+	(Sys.Maths.Degrees maxTorsoTwist)
+	(Float32 torsoTwistRate)
 )
 (alias WalkConfig Rococo.Dolls.WalkConfig)
 

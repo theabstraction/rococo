@@ -296,6 +296,11 @@ namespace Rococo::Dolls::IK
 			float travelYaw = 0;
 			Vec3 facingWant{ 1, 0, 0 };
 			bool hasFacing = false;
+			bool isChasingFacing = true; // With WalkSettings.facingDeadZone and the body nearly still: false while the body holds its heading and the facing turns within the dead zone
+			float lastViewYaw = 0;       // The facing at the last Steer, and how fast it is turning, radians a second, smoothed, for the end of a turn to it
+			float viewYawRate = 0;
+			bool hasLastViewYaw = false;
+			float torsoTwist = 0;        // The torso twist given to the rig, radians, to the left positive (WalkSettings.maxTorsoTwist)
 
 			float runBlend = 0;       // 0 walking, 1 running
 
@@ -705,6 +710,9 @@ namespace Rococo::Dolls::IK
 				CheckRange("stairLeanUp", s.stairLeanUp, 0, 30.0f);
 				CheckRange("stairLeanDown", s.stairLeanDown, 0, 30.0f);
 				CheckRange("stairBlendRate", s.stairBlendRate, 0, 1000.0f);
+				CheckRange("facingDeadZone", s.facingDeadZone, 0, 89.0f);
+				CheckRange("maxTorsoTwist", s.maxTorsoTwist, 0, 120.0f);
+				CheckRange("torsoTwistRate", s.torsoTwistRate, 0, 1000.0f);
 				ws = s;
 				dipPerVelocity = MeasureDipPerVelocity(ws.landingStiffness, ws.landingDamping);
 			}
@@ -900,6 +908,9 @@ namespace Rococo::Dolls::IK
 				landings = 0;
 				leanPitch = 0;
 				leanRoll = 0;
+				isChasingFacing = true;
+				hasLastViewYaw = false;
+				torsoTwist = 0;
 				hasVelocity = false;
 				smoothedAcceleration = Vec3{ 0, 0, 0 };
 				stairGoal = 0;
@@ -908,6 +919,7 @@ namespace Rococo::Dolls::IK
 				lastLandingWasStairDown = false;
 				worstPenetration = 0;
 				rig.SetBodyLean(Degrees{ 0 }, Degrees{ 0 });
+				rig.SetBodyTwist(Degrees{ 0 });
 				rig.SetExertion(0);
 
 				for (auto& arm : arms)
@@ -1062,9 +1074,13 @@ namespace Rococo::Dolls::IK
 				}
 
 				rig.SetBodyLean(Degrees{ 0 }, Degrees{ 0 });
+				rig.SetBodyTwist(Degrees{ 0 });
 				rig.SetExertion(0);
 				leanPitch = 0;
 				leanRoll = 0;
+				torsoTwist = 0;
+				isChasingFacing = true;
+				hasLastViewYaw = false;
 				stairGoal = 0;
 				stairBlend = 0;
 				dip = 0;
@@ -1130,6 +1146,7 @@ namespace Rococo::Dolls::IK
 
 				Steer(dt);
 				UpdateLean(dt);
+				UpdateTorsoTwist(dt);
 				AdvanceSwing(dt, floor);
 				MeasureFeet();
 				TryStep(dt, floor);
@@ -1171,13 +1188,68 @@ namespace Rococo::Dolls::IK
 				return (swings[0].active ? 1 : 0) + (swings[1].active ? 1 : 0);
 			}
 
+			// The yaw the body turns to for a facing (or travel) at viewYaw. With WalkSettings.facingDeadZone, the body nearly still holds its heading while the facing is within the dead zone, turns once it is beyond, and keeps turning until it faces it (within a degree) and the facing has stopped turning
+			float FacingGoalYaw(float viewYaw, float dt)
+			{
+				// How fast the facing turns, so a body that has caught up with a facing that is still turning goes on following it, and ends aligned when the facing stops
+				if (hasLastViewYaw && dt > 0)
+				{
+					float rate = fabsf(WrapRadians(viewYaw - lastViewYaw)) / dt;
+					viewYawRate += (rate - viewYawRate) * RateFraction(20.0f, dt);
+				}
+				else
+				{
+					viewYawRate = 0;
+				}
+
+				lastViewYaw = viewYaw;
+				hasLastViewYaw = true;
+
+				float zone = Radiansf(ws.facingDeadZone);
+				if (!hasFacing || !(zone > 0) || !IsHoldingStill())
+				{
+					isChasingFacing = true;
+					return viewYaw;
+				}
+
+				float error = fabsf(WrapRadians(viewYaw - yaw));
+				if (!isChasingFacing && error > zone)
+				{
+					isChasingFacing = true;
+				}
+				else if (isChasingFacing && error < Radiansf(Degrees{ 1.0f }) && viewYawRate < Radiansf(Degrees{ 5.0f }))
+				{
+					isChasingFacing = false;
+				}
+
+				return isChasingFacing ? viewYaw : yaw;
+			}
+
+			// Twists the torso to the facing by the part of the angle that is beyond the dead zone, up to maxTorsoTwist, so the shoulders and arms follow a view that the pelvis and feet are slower to turn to
+			void UpdateTorsoTwist(float dt)
+			{
+				float goal = 0;
+				float maxTwist = Radiansf(ws.maxTorsoTwist);
+				if (maxTwist > 0 && hasFacing)
+				{
+					float error = WrapRadians(atan2f(facingWant.y, facingWant.x) - yaw);
+					float zone = IsHoldingStill() ? Radiansf(ws.facingDeadZone) : 0.0f;
+					float excess = fabsf(error) > zone ? error - (error > 0 ? zone : -zone) : 0.0f;
+					goal = Clampf(excess, -maxTwist, maxTwist);
+				}
+
+				torsoTwist += (goal - torsoTwist) * RateFraction(ws.torsoTwistRate, dt);
+				if (goal == 0 && fabsf(torsoTwist) < 1.0e-5f) torsoTwist = 0;
+				rig.SetBodyTwist(Degrees{ torsoTwist / DEGREES_TO_RADIANS_QUOTIENT() });
+			}
+
 			// Turns the facing towards the facing asked for (or the direction asked for, by default) at turnRate, the travel towards the direction asked for, eases the speed towards the speed asked for
 			// (less while the travel is far off, sideways or backwards, more running, and nothing while easing in), and moves the root along the travel
 			void Steer(float dt)
 			{
 				float goal = IsEasingIn() ? 0.0f : wantSpeed;
 				float wantYaw = atan2f(want.y, want.x);
-				float faceYaw = hasFacing ? atan2f(facingWant.y, facingWant.x) : wantYaw;
+				float faceYaw = FacingGoalYaw(hasFacing ? atan2f(facingWant.y, facingWant.x) : wantYaw, dt);
 				float delta = WrapRadians(faceYaw - yaw);
 
 				// Nearly still, the facing turns at pivotTurnRate. With a facing (WalkIntent.facing) the turn also waits for a planted foot twisted far from it to step, so a turn on the spot goes in pivot steps.
@@ -1474,6 +1546,12 @@ namespace Rococo::Dolls::IK
 			[[nodiscard]] static EWalkFoot FootOf(int i)
 			{
 				return i == 0 ? EWalkFoot::Left : EWalkFoot::Right;
+			}
+
+			// Nearly still enough to look round with a head turn: slower than the pivot turn speed of 0.2 m/s, as a body that shuffles its root to keep up with a player who is standing still is not travelling
+			[[nodiscard]] bool IsHoldingStill() const
+			{
+				return !IsEasingIn() && wantSpeed < 0.2f && speed < 0.2f;
 			}
 
 			[[nodiscard]] bool IsMoving() const
@@ -1989,7 +2067,7 @@ namespace Rococo::Dolls::IK
 
 				float stagger = fabsf(feet[0].along - feet[1].along);
 				float settleTwist = 0.3f * Radiansf(ws.maxFootTwist);
-				bool isFacing = !hasFacing || fabsf(WrapRadians(atan2f(facingWant.y, facingWant.x) - yaw)) < 0.01f;
+				bool isFacing = !hasFacing || !isChasingFacing || fabsf(WrapRadians(atan2f(facingWant.y, facingWant.x) - yaw)) < 0.01f;
 				bool isSettled = isFacing && feet[0].off <= ws.settleMetres && feet[1].off <= ws.settleMetres && stagger <= ws.settleMetres && Twist(0) <= settleTwist && Twist(1) <= settleTwist;
 				state = (ActiveSwings() == 0 && speed < 0.01f && isSettled) ? EWalkState::Standing : EWalkState::Settling;
 			}
@@ -2146,6 +2224,8 @@ namespace Rococo::Dolls::IK
 				report.crossoverFrames = crossoverFrames;
 				report.leanPitch = Degrees{ leanPitch / DEGREES_TO_RADIANS_QUOTIENT() };
 				report.leanRoll = Degrees{ leanRoll / DEGREES_TO_RADIANS_QUOTIENT() };
+				report.torsoTwist = Degrees{ torsoTwist / DEGREES_TO_RADIANS_QUOTIENT() };
+				report.isHoldingFacing = hasFacing && !isChasingFacing;
 				report.stairBlend = stairBlend;
 				report.isOnStairs = fabsf(stairBlend) > 0.5f;
 				report.stairSteps = stairSteps;

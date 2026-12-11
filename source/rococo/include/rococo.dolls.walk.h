@@ -147,6 +147,13 @@ namespace Rococo::Dolls::IK
 		Degrees stairLeanUp{ 6.0f };          // The torso pitches forward this much climbing...
 		Degrees stairLeanDown{ 3.0f };        // ...and back this much descending, on top of the lean of acceleration
 		float stairBlendRate = 4.0f;          // How fast the stair gait blends in and out, per second
+
+		// ---- Looking round with a facing (WalkIntent.facing): a first person body whose view turns with the mouse ----
+		Degrees facingDeadZone{ 0.0f };       // While the body is nearly still, a facing within this of the heading is a turn of the head: the body keeps its heading and its feet stay put. Once the facing is further than this the body turns to it,
+		                                      // and keeps turning until it faces it (within a degree) and the facing has stopped turning. Moving, the body always turns to the facing. 0 turns the body to every change of facing, 0 to 89 degrees
+		Degrees maxTorsoTwist{ 0.0f };        // The torso twists to the facing (IDollRig::SetBodyTwist on the lean spine) by the facing's angle beyond the dead zone, up to this much, eased at torsoTwistRate, so the shoulders and arms are never more than the dead zone from a view
+		                                      // that turns faster than the feet and pelvis can, or while they catch up. 0 keeps the torso with the pelvis, 0 to 120 degrees
+		float torsoTwistRate = 60.0f;         // How fast the torso twist eases to its goal, per second
 	};
 
 	// What the host wants the body to do. The walker steers towards it
@@ -203,6 +210,8 @@ namespace Rococo::Dolls::IK
 		int32 crossoverFrames;       // Frames since Start in which footGap was under half of footClearanceMetres. Strafing and backpedalling should never allow it; a sharp turn of the default walk may bring the feet that close
 		Degrees leanPitch;           // The torso lean given to the rig: forward positive...
 		Degrees leanRoll;            // ...and to the left positive
+		Degrees torsoTwist;          // The torso twist given to the rig (WalkSettings.maxTorsoTwist), to the left positive
+		bool isHoldingFacing;        // With a facing, the body is nearly still and the facing is within the dead zone (WalkSettings.facingDeadZone): the body keeps its heading
 		float stairBlend;            // 1 climbing stairs, -1 descending, 0 on the flat, eased between
 		bool isOnStairs;             // The stair gait is mostly in: |stairBlend| > 0.5
 		int32 stairSteps;            // Stair steps since Start
