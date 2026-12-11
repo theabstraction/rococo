@@ -290,8 +290,8 @@
 
 // Turns one bone of a doll sub model relative to its bind pose. Angles are in degrees about the bone's own x, y and z axes, applied about the bone's origin.
 // Nothing happens if the sub model does not have a bone of that name. For example (RotateDollBone dolls bodyId "upperarm_l" 0 0 45)
-(function RotateDollBone (Rococo.Dolls.IDollHouse dolls)(ROID subModelId)(IString boneName)(Float32 xDegrees)(Float32 yDegrees)(Float32 zDegrees)-> :
-	(Bool wasFound = (dolls.SetBoneRotation subModelId boneName xDegrees yDegrees zDegrees))
+(function RotateDollBone (Rococo.Dolls.IDollHouse dolls)(ROID subModelId)(IString boneName)(Degrees aboutX)(Degrees aboutY)(Degrees aboutZ)-> :
+	(Bool wasFound = (dolls.SetBoneRotation subModelId boneName aboutX aboutY aboutZ))
 )
 
 // Stage 3: plays an animation on a doll sub model that was bound with AddDollSubModel, loading the animation file if it has not been loaded.

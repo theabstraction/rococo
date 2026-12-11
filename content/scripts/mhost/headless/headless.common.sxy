@@ -117,7 +117,7 @@
 )
 
 // The same rotation as GetWorldToCameraQuat in t3d.sxy. A bearing of 0 looks along +Y, an elevation of 0 along the horizon
-(function PlaceCamera (Vec3 position)(Float32 bearing)(Float32 elevation) -> :
+(function PlaceCamera (Vec3 position)(Degrees bearing)(Degrees elevation) -> :
 	(Degrees invElevation = -90 - elevation)
 	
 	(Quat invElevationQ)

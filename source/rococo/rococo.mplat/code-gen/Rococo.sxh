@@ -277,7 +277,7 @@
 		(TaperVertices (Float32 z0)(Float32 z1)(Float32 scaleAtZ0)(Float32 scaleAtZ1))
 
 		// Turns x and y about the z axis by an angle running linearly from degreesAtZ0 at z0 to degreesAtZ1 at z1, held outside that range
-		(TwistVertices (Float32 z0)(Float32 z1)(Float32 degreesAtZ0)(Float32 degreesAtZ1))
+		(TwistVertices (Float32 z0)(Float32 z1)(Degrees angleAtZ0)(Degrees angleAtZ1))
 
 		// Applies an affine transform. Normals go by the inverse transpose, and a mirroring transform has the winding of each triangle put right
 		(TransformVertices (const Matrix4x4 transform))
@@ -299,7 +299,7 @@
 		(AppendDollMeshName (IStringBuilder sb)(IdDollModel id)(IString subModelName)(Int32 lod))
 		(AppendDollSkinnedMeshName (IStringBuilder sb)(IdDollModel id)(IString subModelName)(Int32 lod))
 		(BindSkinnedBody (ROID entityId)(IdDollModel id)(IString subModelName))
-		(SetBoneRotation (ROID entityId)(IString boneName)(Float32 xDegrees)(Float32 yDegrees)(Float32 zDegrees) -> (Bool wasFound))
+		(SetBoneRotation (ROID entityId)(IString boneName)(Degrees aboutX)(Degrees aboutY)(Degrees aboutZ) -> (Bool wasFound))
 		(ResetPose (ROID entityId))
 
 		// Loads an animation, such as !models/animation/DiscoDance.anim.s, if it has not already been loaded. Returns its duration in seconds
@@ -366,7 +366,7 @@
 		// The look-at chain, root first, and the eye bones, separated by spaces or commas. Either may be blank, as for a Face that follows the Body and only turns its eyes
 		(SetLookAtBones (ROID entityId)(IString chainBones)(IString eyeBones))
 		// Limits of the head relative to the body's forward, and of the eyes relative to the head, in degrees. Defaults 70 35 45 30 20
-		(SetLookAtLimits (ROID entityId)(Float32 yawDegrees)(Float32 pitchUpDegrees)(Float32 pitchDownDegrees)(Float32 eyeYawDegrees)(Float32 eyePitchDegrees))
+		(SetLookAtLimits (ROID entityId)(Degrees yaw)(Degrees pitchUp)(Degrees pitchDown)(Degrees eyeYaw)(Degrees eyePitch))
 		// How fast the look direction follows the target and how fast the weight eases, per second. 0 is instant. Defaults 8 and 4. Limb targets ease at the blend rate too
 		(SetLookAtRates (ROID entityId)(Float32 turnRate)(Float32 blendRate))
 		// Gets the world direction of the last bone of the look-at chain (or the first eye) as it was solved in the last frame, and returns the look-at weight. The direction is the doll's forward if no look-at was solved
@@ -376,7 +376,7 @@
 		// The legs, root first, such as "thigh_l calf_l foot_l" and "thigh_r calf_r foot_r", and the pelvis. These are the defaults
 		(SetFootBones (ROID entityId)(IString leftLeg)(IString rightLeg)(IString pelvis))
 		// In metres: how far the pelvis drops and rises, how far a floor can be above and below the animated sole, and the largest tilt of a foot in degrees. Defaults 0.35 0.1 0.6 0.6 30
-		(SetFootLimits (ROID entityId)(Float32 maxPelvisDrop)(Float32 maxPelvisRaise)(Float32 maxStepUp)(Float32 maxStepDown)(Float32 maxFootTiltDegrees))
+		(SetFootLimits (ROID entityId)(Float32 maxPelvisDrop)(Float32 maxPelvisRaise)(Float32 maxStepUp)(Float32 maxStepDown)(Degrees maxFootTilt))
 		// How fast the pelvis and feet follow the floor, and how fast foot IK eases in and out, per second. 0 is instant. Defaults 12 and 4
 		(SetFootRates (ROID entityId)(Float32 rate)(Float32 blendRate))
 		// The vertical move of the pelvis in the last frame, metres, negative is down
@@ -391,13 +391,13 @@
 		// The point of the end bone that SetLimbTarget puts on the target, in the end bone's own space, in metres, such as the centre of the palm instead of the wrist. Zero, the default, is the bone's origin. With an end orientation the point lands on the target for the orientation the hand ends up with
 		(SetLimbEndOffset (ROID entityId)(IString chainBones)(const Vec3 localOffset))
 		// How far an end orientation may turn the hand from its bind pose relation to the forearm in any direction, and how far it may twist the forearm, in degrees. Defaults 70 and 90
-		(SetWristLimits (ROID entityId)(Float32 maxSwingDegrees)(Float32 maxTwistDegrees))
+		(SetWristLimits (ROID entityId)(Degrees maxSwing)(Degrees maxTwist))
 		// Curls fingers on top of the animation: fingers separated by semicolons, each 1 to 4 bones root first, such as "index_01_r index_02_r index_03_r; middle_01_r middle_02_r middle_03_r". curl 0 is as animated, 1 bends each joint by its limit (SetGripLimits). Weight 0 to 1, eased. Each finger bends the way it bends at the bind pose. Up to 4 grips of up to 5 fingers. Setting the same fingers again changes the curl
 		(SetGrip (ROID entityId)(IString fingers)(Float32 curl)(Float32 weight))
 		// Eases out the grip with exactly those fingers
 		(ClearGrip (ROID entityId)(IString fingers))
 		// The bend at full curl of the first to fourth joint of each finger, root first, in degrees. Defaults 80 100 70 60
-		(SetGripLimits (ROID entityId)(Float32 joint1Degrees)(Float32 joint2Degrees)(Float32 joint3Degrees)(Float32 joint4Degrees))
+		(SetGripLimits (ROID entityId)(Degrees joint1)(Degrees joint2)(Degrees joint3)(Degrees joint4))
 		// The direction the doll faces in model space at its bind pose. By default it is from the ankles to the balls of the feet, +X for MarySue
 		(SetIKForward (ROID entityId)(const Vec3 modelForward))
 		// Gives the follower the IK of the leader each frame, for the bones they share by name, so the Face and Hair of a doll move with the Body. The follower's own look-at, such as its eyes, is solved on top. A leader cannot follow

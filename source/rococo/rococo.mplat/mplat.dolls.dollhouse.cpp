@@ -423,23 +423,24 @@ namespace Rococo::Dolls
 				WithRig("SetLookAtBones", entityId, [&chainBones, &eyeBones](IK::IDollRig& rig) { rig.SetLookAtBones(chainBones, eyeBones); });
 			}
 
-			void SetLookAtLimits(ROID entityId, float yawDegrees, float pitchUpDegrees, float pitchDownDegrees, float eyeYawDegrees, float eyePitchDegrees) override
+			void SetLookAtLimits(ROID entityId, Degrees yaw, Degrees pitchUp, Degrees pitchDown, Degrees eyeYaw, Degrees eyePitch) override
 			{
 				WithRig("SetLookAtLimits", entityId, [=](IK::IDollRig& rig)
 					{
 						IK::LookAtSettings settings = rig.GetLookAtSettings();
-						settings.yawLimit = ValidAngle("SetLookAtLimits", yawDegrees, 180.0f);
-						settings.pitchUpLimit = ValidAngle("SetLookAtLimits", pitchUpDegrees, 89.0f);
-						settings.pitchDownLimit = ValidAngle("SetLookAtLimits", pitchDownDegrees, 89.0f);
-						settings.eyeYawLimit = ValidAngle("SetLookAtLimits", eyeYawDegrees, 90.0f);
-						settings.eyePitchLimit = ValidAngle("SetLookAtLimits", eyePitchDegrees, 89.0f);
+						settings.yawLimit = ValidAngle("SetLookAtLimits", yaw, 180.0f);
+						settings.pitchUpLimit = ValidAngle("SetLookAtLimits", pitchUp, 89.0f);
+						settings.pitchDownLimit = ValidAngle("SetLookAtLimits", pitchDown, 89.0f);
+						settings.eyeYawLimit = ValidAngle("SetLookAtLimits", eyeYaw, 90.0f);
+						settings.eyePitchLimit = ValidAngle("SetLookAtLimits", eyePitch, 89.0f);
 						rig.SetLookAtSettings(settings);
 					}
 				);
 			}
 
-			[[nodiscard]] static float ValidAngle(cstr functionName, float degrees, float maxDegrees)
+			[[nodiscard]] static float ValidAngle(cstr functionName, Degrees angle, float maxDegrees)
 			{
+				float degrees = angle.degrees;
 				if (!isfinite(degrees) || degrees < 0 || degrees > maxDegrees)
 				{
 					Throw(0, "%s: %g degrees was not in the range 0 to %g", functionName, degrees, maxDegrees);
@@ -490,7 +491,7 @@ namespace Rococo::Dolls
 				WithRig("SetFootBones", entityId, [&](IK::IDollRig& rig) { rig.SetFootBones(leftLeg, rightLeg, pelvis); });
 			}
 
-			void SetFootLimits(ROID entityId, float maxPelvisDrop, float maxPelvisRaise, float maxStepUp, float maxStepDown, float maxFootTiltDegrees) override
+			void SetFootLimits(ROID entityId, float maxPelvisDrop, float maxPelvisRaise, float maxStepUp, float maxStepDown, Degrees maxFootTilt) override
 			{
 				WithRig("SetFootLimits", entityId, [=](IK::IDollRig& rig)
 					{
@@ -499,7 +500,7 @@ namespace Rococo::Dolls
 						settings.maxPelvisRaise = ValidRange("SetFootLimits", "maxPelvisRaise", maxPelvisRaise, 2.0f);
 						settings.maxStepUp = ValidRange("SetFootLimits", "maxStepUp", maxStepUp, 2.0f);
 						settings.maxStepDown = ValidRange("SetFootLimits", "maxStepDown", maxStepDown, 2.0f);
-						settings.maxFootTilt = ValidAngle("SetFootLimits", maxFootTiltDegrees, 80.0f);
+						settings.maxFootTilt = ValidAngle("SetFootLimits", maxFootTilt, 80.0f);
 						rig.SetFootSettings(settings);
 					}
 				);
@@ -542,13 +543,13 @@ namespace Rococo::Dolls
 				WithRig("SetLimbEndOffset", entityId, [&](IK::IDollRig& rig) { rig.SetLimbEndOffset(chainBones, localOffset); });
 			}
 
-			void SetWristLimits(ROID entityId, float maxSwingDegrees, float maxTwistDegrees) override
+			void SetWristLimits(ROID entityId, Degrees maxSwing, Degrees maxTwist) override
 			{
 				WithRig("SetWristLimits", entityId, [=](IK::IDollRig& rig)
 					{
 						IK::HandSettings settings = rig.GetHandSettings();
-						settings.maxWristSwing = ValidAngle("SetWristLimits", maxSwingDegrees, 180.0f);
-						settings.maxForearmTwist = ValidAngle("SetWristLimits", maxTwistDegrees, 180.0f);
+						settings.maxWristSwing = ValidAngle("SetWristLimits", maxSwing, 180.0f);
+						settings.maxForearmTwist = ValidAngle("SetWristLimits", maxTwist, 180.0f);
 						rig.SetHandSettings(settings);
 					}
 				);
@@ -564,15 +565,15 @@ namespace Rococo::Dolls
 				WithRig("ClearGrip", entityId, [&](IK::IDollRig& rig) { rig.ClearGrip(fingers); });
 			}
 
-			void SetGripLimits(ROID entityId, float joint1Degrees, float joint2Degrees, float joint3Degrees, float joint4Degrees) override
+			void SetGripLimits(ROID entityId, Degrees joint1, Degrees joint2, Degrees joint3, Degrees joint4) override
 			{
 				WithRig("SetGripLimits", entityId, [=](IK::IDollRig& rig)
 					{
 						IK::HandSettings settings = rig.GetHandSettings();
-						settings.maxCurl[0] = ValidAngle("SetGripLimits", joint1Degrees, 180.0f);
-						settings.maxCurl[1] = ValidAngle("SetGripLimits", joint2Degrees, 180.0f);
-						settings.maxCurl[2] = ValidAngle("SetGripLimits", joint3Degrees, 180.0f);
-						settings.maxCurl[3] = ValidAngle("SetGripLimits", joint4Degrees, 180.0f);
+						settings.maxCurl[0] = ValidAngle("SetGripLimits", joint1, 180.0f);
+						settings.maxCurl[1] = ValidAngle("SetGripLimits", joint2, 180.0f);
+						settings.maxCurl[2] = ValidAngle("SetGripLimits", joint3, 180.0f);
+						settings.maxCurl[3] = ValidAngle("SetGripLimits", joint4, 180.0f);
 						rig.SetHandSettings(settings);
 					}
 				);
@@ -919,7 +920,7 @@ namespace Rococo::Dolls
 				}
 			}
 
-			boolean32 SetBoneRotation(ROID entityId, const fstring& boneName, float xDegrees, float yDegrees, float zDegrees) override
+			boolean32 SetBoneRotation(ROID entityId, const fstring& boneName, Degrees aboutX, Degrees aboutY, Degrees aboutZ) override
 			{
 				DollBody body = GetDollBody("SetBoneRotation", entityId);
 
@@ -929,7 +930,7 @@ namespace Rococo::Dolls
 					return false;
 				}
 
-				body.pose.SetRotation(boneIndex, Matrix4x4::RotateRHAnticlockwiseXThenYThenZ(Degrees{ xDegrees }, Degrees{ yDegrees }, Degrees{ zDegrees }));
+				body.pose.SetRotation(boneIndex, Matrix4x4::RotateRHAnticlockwiseXThenYThenZ(aboutX, aboutY, aboutZ));
 				body.skeleton->MarkPaletteStale();
 				return true;
 			}

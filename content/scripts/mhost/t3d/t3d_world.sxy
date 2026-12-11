@@ -113,14 +113,29 @@
 	(ROID ikPoleId)
 	(Int32 ikGripSamples)      // samples of the dance self-check taken with the grip on
 	(Int32 ikGripMisses)       // of those, the samples with her right hand more than T3D.Config.IK.GripTolerance from the grip point
-	(Int32 ikGripUnreachable)  // samples where the grip point is further from her right shoulder than her arm is long
-	(Float32 ikGripWorst)      // the largest distance of her right hand from the grip point over the samples, metres
+	(Float32 ikGripWorst)      // the largest distance of the grip point of her hand from the grip point of the pole over the samples, metres
 	(Float32 ikShoulderSumX)   // sums over the samples of her right shoulder, for its average
 	(Float32 ikShoulderSumY)
 	(Float32 ikShoulderSumZ)
 	(Float32 ikElbowSumX)      // sums over the samples of her right elbow, for its average
 	(Float32 ikElbowSumY)
 	(Float32 ikElbowSumZ)
+	(Vec3 ikGripOffset)        // the point of hand_r that is placed on the grip point, hand_r space: the palm skin the palm is on the pole at
+	(Vec3 ikPalmDirection)     // the world direction her palm is told to face
+	(Vec3 ikFingersDirection)  // the world direction her fingers are told to point
+	(Vec3 ikPalmPoint)         // where the grip point of her hand is this frame, world
+	(Int32 ikPalmDistMisses)   // samples whose palm centre is not within T3D.Config.IK.GripPalmTolerance of radius + palm depth from the pole axis
+	(Float32 ikPalmDistWorst)  // the worst such distance error, metres
+	(Int32 ikPalmAimMisses)    // samples whose palm faces more than T3D.Config.IK.GripPalmAngleLimit degrees from the direction to the axis of the pole
+	(Float32 ikPalmAimWorst)   // the worst such angle, degrees
+	(Int32 ikPalmTurned)       // samples whose palm faces more than the limit from the direction it was told to face, which means the wrist or forearm limit clamped it
+	(Float32 ikPalmTurnWorst)  // the worst such angle, degrees
+	(Float32 ikFingersAngleSum) // sum over the samples of the angle between the direction of the finger roots and the direction the fingers were told to point, degrees
+	(Float32 ikFingersAngleWorst)
+	(Float32 ikIndexBendSum)   // sums over the samples of the bend at the second joint of her index finger, degrees
+	(Float32 ikIndexBendMin)
+	(Float32 ikIndexBendMax)
+	(Int32 ikArmStraight)      // samples with her right arm straight to within 2 mm, so the hand may be held short of the grip
 	(Float32 ikShoulderGripMin) // the smallest and largest distance of her right shoulder from the grip point over the samples
 	(Float32 ikShoulderGripMax)
 	(Float32 ikArmLength)      // her right upper arm and forearm, metres
@@ -156,7 +171,7 @@
 	// of three rotations is three inverse rotations in reverse order. e.g (Rx.Ry.Rz)' = Rz'.Ry'.Rx'
 	
 	(if ((forwardSpeed != 0) or (straffeSpeed != 0))
-		(Float32 anticlockWiseDegrees = 0 - this.cameraOrientation.bearing)
+		(Degrees anticlockWiseDegrees = 0 - this.cameraOrientation.bearing)
 		
 		(Matrix4x4 rZ)
 		(Sys.Geometry.M4x4.RotateAboutZ anticlockWiseDegrees rZ)
@@ -183,7 +198,9 @@
 	
 	(Float32 elevation = this.archive.LoadF32 "world.camera.elevation" 0)
 	(Float32 bearing = this.archive.LoadF32 "world.camera.bearing" 0)
-	(this.cameraOrientation = bearing elevation 0)
+	(this.cameraOrientation.bearing.Value = bearing)
+	(this.cameraOrientation.elevation.Value = elevation)
+	(this.cameraOrientation.roll = 0)
 	
 	(IECS ecs (GetECS))
 	(ecs.DeprecateAll)
@@ -960,6 +977,35 @@
 	(Vec3 elbow = elbowX elbowY elbowZ)
 	(this.ikGripElbow = elbow)
 	(this.ikShoulderGripMin = 100)
+	(this.ikIndexBendMin = 360)
+	
+	// The point of hand_r that lands on the grip point is the palm centre moved out along the palm normal by the depth of the skin and the radius of the pole, so the palm lies on the pole with the grip point on its axis
+	(Vec3 palmCentre)
+	(T3D.Config.IK.GripPalmCentre palmCentre)
+	(Vec3 palmNormal)
+	(T3D.Config.IK.GripPalmNormal palmNormal)
+	(Float32 palmReach = (T3D.Config.IK.GripPalmDepth + poleRadius))
+	(Float32 offsetX = (palmCentre.x + (palmNormal.x * palmReach)))
+	(Float32 offsetY = (palmCentre.y + (palmNormal.y * palmReach)))
+	(Float32 offsetZ = (palmCentre.z + (palmNormal.z * palmReach)))
+	(Vec3 gripOffset = offsetX offsetY offsetZ)
+	(this.ikGripOffset = gripOffset)
+	
+	// Her palm faces along the heading GripPalmYaw. Her fingers wrap round the pole, 90 degrees round from it (anticlockwise seen from above for a sign of 1), tilted down by GripFingersDown
+	(Float32 palmRadians = (T3D.Config.IK.GripPalmYaw * 0.0174532925))
+	(Float32 palmX = (Sys.Maths.F32.Cos palmRadians))
+	(Float32 palmY = (Sys.Maths.F32.Sin palmRadians))
+	(Float32 fingersSign = T3D.Config.IK.GripFingersSign)
+	(Float32 downRadians = (T3D.Config.IK.GripFingersDown * 0.0174532925))
+	(Float32 downCos = (Sys.Maths.F32.Cos downRadians))
+	(Float32 downSin = (Sys.Maths.F32.Sin downRadians))
+	(Float32 fingersX = (downCos * (0 - (fingersSign * palmY))))
+	(Float32 fingersY = (downCos * (fingersSign * palmX)))
+	(Float32 fingersZ = (0 - downSin))
+	(Vec3 palmDirection = palmX palmY 0)
+	(Vec3 fingersDirection = fingersX fingersY fingersZ)
+	(this.ikPalmDirection = palmDirection)
+	(this.ikFingersDirection = fingersDirection)
 	
 	// IK, as in doll.ik.sxy, but with the default rates so the head and feet ease
 	(dolls.SetFootLimits bodyId 0.35 0.1 0.6 0.6 30)
@@ -1055,14 +1101,30 @@
 	)
 )
 
-// Holds her right hand on the grip point of the pole, or lets it go. The limb target is kept by the rig in world space until it is cleared, so one call is enough, and not one a frame.
-// It is solved after the dance is sampled and her feet and pelvis are corrected, and before her head looks at the orb, and it eases in and out
+// Holds her right hand on the pole, or lets it go. The rig keeps all of these in world space until they are cleared (the limb target, its end offset and end orientation, and the grips), so one call each is enough, and not one a frame.
+// The limb is solved after the dance is sampled and her feet and pelvis are corrected, and before her head looks at the orb, and everything eases in and out.
+// The end offset puts the palm skin, not the wrist, on the grip point. The end orientation turns her palm to face the pole and her fingers round it, and the grips curl her fingers and thumb. ClearLimbTarget clears the end offset and orientation too
 (method World.ApplyIKGrip -> :
 	(IString bones = T3D.Config.IK.GripBones)
+	(IString fingers = T3D.Config.IK.GripFingerBones)
+	(IString thumb = T3D.Config.IK.GripThumbBones)
 	(if this.ikGripOn
+		(Degrees swing = T3D.Config.IK.GripWristSwing)
+		(Degrees twist = T3D.Config.IK.GripWristTwist)
+		(this.ikDolls.SetWristLimits this.ikBodyId swing twist)
 		(this.ikDolls.SetLimbTarget this.ikBodyId bones this.ikGrip this.ikGripElbow 1)
+		(this.ikDolls.SetLimbEndOffset this.ikBodyId bones this.ikGripOffset)
+		(if T3D.Config.IK.GripOrientHand
+			(this.ikDolls.SetLimbEndOrientation this.ikBodyId bones this.ikFingersDirection this.ikPalmDirection 1)
+		)
+		(Float32 fingerCurl = T3D.Config.IK.GripFingerCurl)
+		(Float32 thumbCurl = T3D.Config.IK.GripThumbCurl)
+		(this.ikDolls.SetGrip this.ikBodyId fingers fingerCurl 1)
+		(this.ikDolls.SetGrip this.ikBodyId thumb thumbCurl 1)
 	else
 		(this.ikDolls.ClearLimbTarget this.ikBodyId bones)
+		(this.ikDolls.ClearGrip this.ikBodyId fingers)
+		(this.ikDolls.ClearGrip this.ikBodyId thumb)
 	)
 )
 
@@ -1288,7 +1350,17 @@
 	// If she held the pole for the whole dance, her right hand has to have stayed on the grip point, within the tolerance, on every frame
 	(if (this.ikGripSamples == this.ikCheckFrames)
 		(if (this.ikGripMisses > 0)
-			(Sys.Throw 0 "SHOWIK-CHECK: her right hand was further from the grip point than T3D.Config.IK.GripTolerance on some frames of the dance")
+			(Sys.Throw 0 "SHOWIK-CHECK: the palm point of her right hand was further from the grip point than T3D.Config.IK.GripTolerance on some frames of the dance")
+		)
+		(if (this.ikPalmDistMisses > 0)
+			(Sys.Throw 0 "SHOWIK-CHECK: the centre of her right palm was not within T3D.Config.IK.GripPalmTolerance of the palm depth plus pole radius from the pole axis on some frames of the dance")
+		)
+		(if (this.ikPalmAimMisses > 0)
+			(Sys.Throw 0 "SHOWIK-CHECK: her right palm did not face the pole axis within T3D.Config.IK.GripPalmAngleLimit on some frames of the dance")
+		)
+		(Float32 averageBend = (this.ikIndexBendSum / (Sys.Maths.I32.ToFloat32 this.ikCheckFrames)))
+		(if (averageBend < T3D.Config.IK.GripMinIndexBend)
+			(Sys.Throw 0 "SHOWIK-CHECK: the second joint of her right index finger bent less than T3D.Config.IK.GripMinIndexBend on average, so her fingers are not curled")
 		)
 	)
 	
@@ -1303,8 +1375,118 @@
 	(Sys.Print "SHOWIK-CHECK passed")
 )
 
+// The palm and fingers of her right hand in one frame of the self-check. The palm centre and palm normal are given in hand_r space by T3D.Config.IK, and put in the world by the pose of hand_r after IK.
+// It measures: the palm point (centre moved along the normal by the palm depth and the pole radius), which is where the hand puts the grip point, the horizontal distance of the palm centre from the pole axis,
+// the angle between the palm normal and the direction from the palm centre to the axis, the angle between the palm normal and the direction her palm was told to face (a turn of more than the limit means the hand was clamped),
+// the angle between the direction of her finger roots and the direction her fingers were told to point, and the bend at the second joint of her index finger
+(method World.SampleIKHand -> :
+	(Matrix4x4 handM)
+	(Bool found = (this.ikDolls.GetBoneWorld this.ikBodyId "hand_r" handM))
+	(if (not found)
+		(Sys.Throw 0 "SampleIKHand: the doll has no bone hand_r")
+	)
+	
+	(Vec3 offset = this.ikGripOffset)
+	(Vec4 offsetIn = offset.x offset.y offset.z 1)
+	(Vec4 offsetWorld = handM * offsetIn)
+	(Vec3 palmPoint = offsetWorld.x offsetWorld.y offsetWorld.z)
+	(this.ikPalmPoint = palmPoint)
+	
+	(Vec3 centre)
+	(T3D.Config.IK.GripPalmCentre centre)
+	(Vec4 centreIn = centre.x centre.y centre.z 1)
+	(Vec4 centreWorld = handM * centreIn)
+	(Vec3 normal)
+	(T3D.Config.IK.GripPalmNormal normal)
+	(Vec4 normalIn = normal.x normal.y normal.z 0)
+	(Vec4 normalWorld = handM * normalIn)
+	(Vec3 palmNormal = normalWorld.x normalWorld.y normalWorld.z)
+	(Float32 normalLength = (Sys.Geometry.F32.Length palmNormal))
+	(palmNormal.x = (palmNormal.x / normalLength))
+	(palmNormal.y = (palmNormal.y / normalLength))
+	(palmNormal.z = (palmNormal.z / normalLength))
+	
+	(Float32 toAxisX = (this.ikGrip.x - centreWorld.x))
+	(Float32 toAxisY = (this.ikGrip.y - centreWorld.y))
+	(Float32 axisDistance = (Sys.Maths.F32.SquareRoot ((toAxisX * toAxisX) + (toAxisY * toAxisY))))
+	(Float32 expected = (T3D.Config.IK.GripPalmDepth + T3D.Config.IK.PoleRadius))
+	(Float32 distanceError = (axisDistance - expected))
+	(if (distanceError < 0) (distanceError = (0 - distanceError)))
+	(Float32 distanceTolerance = T3D.Config.IK.GripPalmTolerance)
+	(if (distanceError > distanceTolerance)
+		(this.ikPalmDistMisses += 1)
+	)
+	(if (distanceError > this.ikPalmDistWorst)
+		(this.ikPalmDistWorst = distanceError)
+	)
+	
+	(Float32 degreesPerRadian = 57.29578)
+	(Float32 limit = T3D.Config.IK.GripPalmAngleLimit)
+	(if (axisDistance > 0.0001)
+		(Float32 axisDot = (((palmNormal.x * toAxisX) + (palmNormal.y * toAxisY)) / axisDistance))
+		(Float32 axisCos = (Sys.Maths.F32.Clamp axisDot -1 1))
+		(Float32 aimAngle = ((Sys.Maths.F32.ArcCos axisCos) * degreesPerRadian))
+		(if (aimAngle > limit)
+			(this.ikPalmAimMisses += 1)
+		)
+		(if (aimAngle > this.ikPalmAimWorst)
+			(this.ikPalmAimWorst = aimAngle)
+		)
+	)
+	
+	(Float32 toldDot = (Sys.Geometry.F32.Dot palmNormal this.ikPalmDirection))
+	(Float32 toldCos = (Sys.Maths.F32.Clamp toldDot -1 1))
+	(Float32 turnAngle = ((Sys.Maths.F32.ArcCos toldCos) * degreesPerRadian))
+	(if (turnAngle > limit)
+		(this.ikPalmTurned += 1)
+	)
+	(if (turnAngle > this.ikPalmTurnWorst)
+		(this.ikPalmTurnWorst = turnAngle)
+	)
+	
+	// The finger roots point from the wrist to the root of the middle finger, which curling does not move
+	(Vec3 wrist)
+	(GetDollBonePosition this.ikDolls this.ikBodyId "hand_r" wrist)
+	(Vec3 middle)
+	(GetDollBonePosition this.ikDolls this.ikBodyId "middle_01_r" middle)
+	(Vec3 along)
+	(Sys.Geometry.F32.SubtractVec3fVec3f middle wrist along)
+	(Float32 alongLength = (Sys.Geometry.F32.Length along))
+	(Float32 fingersDot = (Sys.Geometry.F32.Dot along this.ikFingersDirection))
+	(Float32 fingersCos = (Sys.Maths.F32.Clamp (fingersDot / alongLength) -1 1))
+	(Float32 fingersAngle = ((Sys.Maths.F32.ArcCos fingersCos) * degreesPerRadian))
+	(this.ikFingersAngleSum += fingersAngle)
+	(if (fingersAngle > this.ikFingersAngleWorst)
+		(this.ikFingersAngleWorst = fingersAngle)
+	)
+	
+	// The bend at the second joint of the index finger: the angle between the directions of its first and second bones
+	(Vec3 index1)
+	(GetDollBonePosition this.ikDolls this.ikBodyId "index_01_r" index1)
+	(Vec3 index2)
+	(GetDollBonePosition this.ikDolls this.ikBodyId "index_02_r" index2)
+	(Vec3 index3)
+	(GetDollBonePosition this.ikDolls this.ikBodyId "index_03_r" index3)
+	(Vec3 firstBone)
+	(Sys.Geometry.F32.SubtractVec3fVec3f index2 index1 firstBone)
+	(Vec3 secondBone)
+	(Sys.Geometry.F32.SubtractVec3fVec3f index3 index2 secondBone)
+	(Float32 firstLength = (Sys.Geometry.F32.Length firstBone))
+	(Float32 secondLength = (Sys.Geometry.F32.Length secondBone))
+	(Float32 bendDot = ((Sys.Geometry.F32.Dot firstBone secondBone) / (firstLength * secondLength)))
+	(Float32 bendCos = (Sys.Maths.F32.Clamp bendDot -1 1))
+	(Float32 bend = ((Sys.Maths.F32.ArcCos bendCos) * degreesPerRadian))
+	(this.ikIndexBendSum += bend)
+	(if (bend < this.ikIndexBendMin)
+		(this.ikIndexBendMin = bend)
+	)
+	(if (bend > this.ikIndexBendMax)
+		(this.ikIndexBendMax = bend)
+	)
+)
+
 // One frame of the right arm of the self-check. The shoulder statistics are taken whether she holds the pole or not, so the grip point can be placed from them: where her shoulder is on average, and how far
-// the grip point is from it. With the grip on, her right hand (the wrist bone hand_r, which the two bone solve puts on the grip point) is also measured from the grip point
+// the grip point is from it. With the grip on, the palm point of her hand (see SampleIKHand), which the hand IK puts on the grip point, is also measured from the grip point
 (method World.SampleIKGrip -> :
 	(Vec3 shoulder)
 	(GetDollBonePosition this.ikDolls this.ikBodyId "upperarm_r" shoulder)
@@ -1332,9 +1514,11 @@
 		(this.ikShoulderGripMax = shoulderGrip)
 	)
 	
+	(this.SampleIKHand)
+	
 	(if this.ikGripOn
 		(this.ikGripSamples += 1)
-		(Float32 handGap = (Sys.Geometry.F32.Distance hand this.ikGrip))
+		(Float32 handGap = (Sys.Geometry.F32.Distance this.ikPalmPoint this.ikGrip))
 		(Float32 tolerance = T3D.Config.IK.GripTolerance)
 		(if (handGap > tolerance)
 			(this.ikGripMisses += 1)
@@ -1342,8 +1526,9 @@
 		(if (handGap > this.ikGripWorst)
 			(this.ikGripWorst = handGap)
 		)
-		(if (shoulderGrip > armLength)
-			(this.ikGripUnreachable += 1)
+		(Float32 shoulderWrist = (Sys.Geometry.F32.Distance shoulder hand))
+		(if (shoulderWrist > (armLength - 0.002))
+			(this.ikArmStraight += 1)
 		)
 	)
 )
@@ -1367,8 +1552,18 @@
 	(Sys.Print sbShoulder)
 	
 	(IStringBuilder sbReach = (Sys.Type.NewParagraphBuilder))
-	(#build sbReach "SHOWIK-CHECK right arm " phase ": shoulder to grip " this.ikShoulderGripMin " to " this.ikShoulderGripMax " m, samples with the grip on " this.ikGripSamples ", hand more than tolerance from the grip " this.ikGripMisses ", grip out of reach " this.ikGripUnreachable ", worst hand distance " this.ikGripWorst " m")
+	(#build sbReach "SHOWIK-CHECK right arm " phase ": shoulder to grip " this.ikShoulderGripMin " to " this.ikShoulderGripMax " m, samples with the grip on " this.ikGripSamples ", palm point more than tolerance from the grip " this.ikGripMisses ", arm straight " this.ikArmStraight ", worst palm point distance " this.ikGripWorst " m")
 	(Sys.Print sbReach)
+	
+	(IStringBuilder sbPalm = (Sys.Type.NewParagraphBuilder))
+	(#build sbPalm "SHOWIK-CHECK right hand " phase ": palm centre from axis error beyond tolerance " this.ikPalmDistMisses ", worst " this.ikPalmDistWorst " m. Palm aim off the axis beyond the limit " this.ikPalmAimMisses ", worst " this.ikPalmAimWorst " degrees. Palm turned from the told direction beyond the limit (clamped) " this.ikPalmTurned ", worst " this.ikPalmTurnWorst " degrees")
+	(Sys.Print sbPalm)
+	
+	(Float32 fingersAverage = (this.ikFingersAngleSum / count))
+	(Float32 bendAverage = (this.ikIndexBendSum / count))
+	(IStringBuilder sbFingers = (Sys.Type.NewParagraphBuilder))
+	(#build sbFingers "SHOWIK-CHECK right hand " phase ": finger roots off the told direction on average " fingersAverage ", worst " this.ikFingersAngleWorst " degrees. Index second joint bend " this.ikIndexBendMin " to " this.ikIndexBendMax ", average " bendAverage " degrees")
+	(Sys.Print sbFingers)
 )
 
 // One foot of one sampled frame of the dance self-check. ball is the world position of its ball bone. The foot is planted in the dance if the ball is no more than 1.5 cm above the lowest ball of the dance,
@@ -1487,7 +1682,9 @@
 	
 	(this.tempBuilder.Clear)
 	(this.tempBuilder.SetFormat 0 0 false false)
-	(#build this.tempBuilder "Elevation: " camera.elevation ", Bearing: " camera.bearing)
+	(Float32 elevation = camera.elevation.Value)
+	(Float32 bearing = camera.bearing.Value)
+	(#build this.tempBuilder "Elevation: " elevation ", Bearing: " bearing)
 	
 	(gui.DrawText menuRect 0 this.tempBuilder 1 0xFFFFFFFF)
 	

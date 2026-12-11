@@ -343,11 +343,10 @@ namespace
 		  Deformers::Taper(vertices.data(), vertices.size(), z0, z1, scaleAtZ0, scaleAtZ1);
 	  }
 
-	  void TwistVertices(float z0, float z1, float degreesAtZ0, float degreesAtZ1) override
+	  void TwistVertices(float z0, float z1, Degrees angleAtZ0, Degrees angleAtZ1) override
 	  {
 		  ThrowIfNotBuilding("TwistVertices");
-		  constexpr float radiansPerDegree = 3.14159265358979f / 180.0f;
-		  Deformers::Twist(vertices.data(), vertices.size(), z0, z1, degreesAtZ0 * radiansPerDegree, degreesAtZ1 * radiansPerDegree);
+		  Deformers::Twist(vertices.data(), vertices.size(), z0, z1, angleAtZ0.ToRadians(), angleAtZ1.ToRadians());
 	  }
 
 	  void TransformVertices(const Matrix4x4& transform) override

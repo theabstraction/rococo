@@ -381,7 +381,7 @@
 	(TaperVertices (Float32 z0)(Float32 z1)(Float32 scaleAtZ0)(Float32 scaleAtZ1) -> )
 
 	/*  Turns x and y about the z axis by an angle running linearly from degreesAtZ0 at z0 to degreesAtZ1 at z1, held outside that range */
-	(TwistVertices (Float32 z0)(Float32 z1)(Float32 degreesAtZ0)(Float32 degreesAtZ1) -> )
+	(TwistVertices (Float32 z0)(Float32 z1)(Sys.Maths.Degrees angleAtZ0)(Sys.Maths.Degrees angleAtZ1) -> )
 
 	/*  Applies an affine transform. Normals go by the inverse transpose, and a mirroring transform has the winding of each triangle put right */
 	(TransformVertices (const Sys.Maths.Matrix4x4 transform) -> )
@@ -410,7 +410,7 @@
 	(method ProxyIMeshBuilder.Span (out Sys.Maths.Vec3 span)(Sys.Type.IString fqName) ->  : (Rococo.Graphics.Native.IMeshBuilderSpan this.hObject span fqName))
 	(method ProxyIMeshBuilder.BendVertices (Float32 z0)(Float32 bendStart)(Float32 bendEnd)(Float32 curvature) ->  : (Rococo.Graphics.Native.IMeshBuilderBendVertices this.hObject z0 bendStart bendEnd curvature))
 	(method ProxyIMeshBuilder.TaperVertices (Float32 z0)(Float32 z1)(Float32 scaleAtZ0)(Float32 scaleAtZ1) ->  : (Rococo.Graphics.Native.IMeshBuilderTaperVertices this.hObject z0 z1 scaleAtZ0 scaleAtZ1))
-	(method ProxyIMeshBuilder.TwistVertices (Float32 z0)(Float32 z1)(Float32 degreesAtZ0)(Float32 degreesAtZ1) ->  : (Rococo.Graphics.Native.IMeshBuilderTwistVertices this.hObject z0 z1 degreesAtZ0 degreesAtZ1))
+	(method ProxyIMeshBuilder.TwistVertices (Float32 z0)(Float32 z1)(Sys.Maths.Degrees angleAtZ0)(Sys.Maths.Degrees angleAtZ1) ->  : (Rococo.Graphics.Native.IMeshBuilderTwistVertices this.hObject z0 z1 angleAtZ0 angleAtZ1))
 	(method ProxyIMeshBuilder.TransformVertices (const Sys.Maths.Matrix4x4 transform) ->  : (Rococo.Graphics.Native.IMeshBuilderTransformVertices this.hObject transform))
 	(method ProxyIMeshBuilder.GetTriangleCount (Sys.Type.IString fqName) -> (Int32 nTriangles) : (Rococo.Graphics.Native.IMeshBuilderGetTriangleCount this.hObject fqName -> nTriangles))
 	(method ProxyIMeshBuilder.GetTriangle (Sys.Type.IString fqName)(Int32 index)(out Rococo.VertexTriangle t) ->  : (Rococo.Graphics.Native.IMeshBuilderGetTriangle this.hObject fqName index t))
@@ -433,7 +433,7 @@
 
 	(BindSkinnedBody (Rococo.ROID entityId)(Rococo.IdDollModel id)(Sys.Type.IString subModelName) -> )
 
-	(SetBoneRotation (Rococo.ROID entityId)(Sys.Type.IString boneName)(Float32 xDegrees)(Float32 yDegrees)(Float32 zDegrees) -> (Bool wasFound))
+	(SetBoneRotation (Rococo.ROID entityId)(Sys.Type.IString boneName)(Sys.Maths.Degrees aboutX)(Sys.Maths.Degrees aboutY)(Sys.Maths.Degrees aboutZ) -> (Bool wasFound))
 
 	(ResetPose (Rococo.ROID entityId) -> )
 
@@ -503,7 +503,7 @@
 	(SetLookAtBones (Rococo.ROID entityId)(Sys.Type.IString chainBones)(Sys.Type.IString eyeBones) -> )
 
 	/*  Limits of the head relative to the body's forward, and of the eyes relative to the head, in degrees. Defaults 70 35 45 30 20 */
-	(SetLookAtLimits (Rococo.ROID entityId)(Float32 yawDegrees)(Float32 pitchUpDegrees)(Float32 pitchDownDegrees)(Float32 eyeYawDegrees)(Float32 eyePitchDegrees) -> )
+	(SetLookAtLimits (Rococo.ROID entityId)(Sys.Maths.Degrees yaw)(Sys.Maths.Degrees pitchUp)(Sys.Maths.Degrees pitchDown)(Sys.Maths.Degrees eyeYaw)(Sys.Maths.Degrees eyePitch) -> )
 
 	/*  How fast the look direction follows the target and how fast the weight eases, per second. 0 is instant. Defaults 8 and 4. Limb targets ease at the blend rate too */
 	(SetLookAtRates (Rococo.ROID entityId)(Float32 turnRate)(Float32 blendRate) -> )
@@ -518,7 +518,7 @@
 	(SetFootBones (Rococo.ROID entityId)(Sys.Type.IString leftLeg)(Sys.Type.IString rightLeg)(Sys.Type.IString pelvis) -> )
 
 	/*  In metres: how far the pelvis drops and rises, how far a floor can be above and below the animated sole, and the largest tilt of a foot in degrees. Defaults 0.35 0.1 0.6 0.6 30 */
-	(SetFootLimits (Rococo.ROID entityId)(Float32 maxPelvisDrop)(Float32 maxPelvisRaise)(Float32 maxStepUp)(Float32 maxStepDown)(Float32 maxFootTiltDegrees) -> )
+	(SetFootLimits (Rococo.ROID entityId)(Float32 maxPelvisDrop)(Float32 maxPelvisRaise)(Float32 maxStepUp)(Float32 maxStepDown)(Sys.Maths.Degrees maxFootTilt) -> )
 
 	/*  How fast the pelvis and feet follow the floor, and how fast foot IK eases in and out, per second. 0 is instant. Defaults 12 and 4 */
 	(SetFootRates (Rococo.ROID entityId)(Float32 rate)(Float32 blendRate) -> )
@@ -540,7 +540,7 @@
 	(SetLimbEndOffset (Rococo.ROID entityId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 localOffset) -> )
 
 	/*  How far an end orientation may turn the hand from its bind pose relation to the forearm in any direction, and how far it may twist the forearm, in degrees. Defaults 70 and 90 */
-	(SetWristLimits (Rococo.ROID entityId)(Float32 maxSwingDegrees)(Float32 maxTwistDegrees) -> )
+	(SetWristLimits (Rococo.ROID entityId)(Sys.Maths.Degrees maxSwing)(Sys.Maths.Degrees maxTwist) -> )
 
 	/*  Curls fingers on top of the animation: fingers separated by semicolons, each 1 to 4 bones root first, such as "index_01_r index_02_r index_03_r; middle_01_r middle_02_r middle_03_r". curl 0 is as animated, 1 bends each joint by its limit (SetGripLimits). Weight 0 to 1, eased. Each finger bends the way it bends at the bind pose. Up to 4 grips of up to 5 fingers. Setting the same fingers again changes the curl */
 	(SetGrip (Rococo.ROID entityId)(Sys.Type.IString fingers)(Float32 curl)(Float32 weight) -> )
@@ -549,7 +549,7 @@
 	(ClearGrip (Rococo.ROID entityId)(Sys.Type.IString fingers) -> )
 
 	/*  The bend at full curl of the first to fourth joint of each finger, root first, in degrees. Defaults 80 100 70 60 */
-	(SetGripLimits (Rococo.ROID entityId)(Float32 joint1Degrees)(Float32 joint2Degrees)(Float32 joint3Degrees)(Float32 joint4Degrees) -> )
+	(SetGripLimits (Rococo.ROID entityId)(Sys.Maths.Degrees joint1)(Sys.Maths.Degrees joint2)(Sys.Maths.Degrees joint3)(Sys.Maths.Degrees joint4) -> )
 
 	/*  The direction the doll faces in model space at its bind pose. By default it is from the ankles to the balls of the feet, +X for MarySue */
 	(SetIKForward (Rococo.ROID entityId)(const Sys.Maths.Vec3 modelForward) -> )
@@ -575,7 +575,7 @@
 	(method ProxyIDollHouse.AppendDollMeshName (Sys.Type.IStringBuilder sb)(Rococo.IdDollModel id)(Sys.Type.IString subModelName)(Int32 lod) ->  : (Rococo.Dolls.Native.IDollHouseAppendDollMeshName this.hObject sb id subModelName lod))
 	(method ProxyIDollHouse.AppendDollSkinnedMeshName (Sys.Type.IStringBuilder sb)(Rococo.IdDollModel id)(Sys.Type.IString subModelName)(Int32 lod) ->  : (Rococo.Dolls.Native.IDollHouseAppendDollSkinnedMeshName this.hObject sb id subModelName lod))
 	(method ProxyIDollHouse.BindSkinnedBody (Rococo.ROID entityId)(Rococo.IdDollModel id)(Sys.Type.IString subModelName) ->  : (Rococo.Dolls.Native.IDollHouseBindSkinnedBody this.hObject entityId id subModelName))
-	(method ProxyIDollHouse.SetBoneRotation (Rococo.ROID entityId)(Sys.Type.IString boneName)(Float32 xDegrees)(Float32 yDegrees)(Float32 zDegrees) -> (Bool wasFound) : (Rococo.Dolls.Native.IDollHouseSetBoneRotation this.hObject entityId boneName xDegrees yDegrees zDegrees -> wasFound))
+	(method ProxyIDollHouse.SetBoneRotation (Rococo.ROID entityId)(Sys.Type.IString boneName)(Sys.Maths.Degrees aboutX)(Sys.Maths.Degrees aboutY)(Sys.Maths.Degrees aboutZ) -> (Bool wasFound) : (Rococo.Dolls.Native.IDollHouseSetBoneRotation this.hObject entityId boneName aboutX aboutY aboutZ -> wasFound))
 	(method ProxyIDollHouse.ResetPose (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseResetPose this.hObject entityId))
 	(method ProxyIDollHouse.LoadAnimation (const Sys.Type.IString pingPathAnimation) -> (Float32 durationSeconds) : (Rococo.Dolls.Native.IDollHouseLoadAnimation this.hObject pingPathAnimation -> durationSeconds))
 	(method ProxyIDollHouse.PlayAnimation (Rococo.ROID entityId)(Sys.Type.IString pingPathAnimation)(Bool loop)(Float32 speed)(Float32 blendSeconds) -> (Int32 matchedBones) : (Rococo.Dolls.Native.IDollHousePlayAnimation this.hObject entityId pingPathAnimation loop speed blendSeconds -> matchedBones))
@@ -596,22 +596,22 @@
 	(method ProxyIDollHouse.SetLookAt (Rococo.ROID entityId)(const Sys.Maths.Vec3 target)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLookAt this.hObject entityId target weight))
 	(method ProxyIDollHouse.ClearLookAt (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseClearLookAt this.hObject entityId))
 	(method ProxyIDollHouse.SetLookAtBones (Rococo.ROID entityId)(Sys.Type.IString chainBones)(Sys.Type.IString eyeBones) ->  : (Rococo.Dolls.Native.IDollHouseSetLookAtBones this.hObject entityId chainBones eyeBones))
-	(method ProxyIDollHouse.SetLookAtLimits (Rococo.ROID entityId)(Float32 yawDegrees)(Float32 pitchUpDegrees)(Float32 pitchDownDegrees)(Float32 eyeYawDegrees)(Float32 eyePitchDegrees) ->  : (Rococo.Dolls.Native.IDollHouseSetLookAtLimits this.hObject entityId yawDegrees pitchUpDegrees pitchDownDegrees eyeYawDegrees eyePitchDegrees))
+	(method ProxyIDollHouse.SetLookAtLimits (Rococo.ROID entityId)(Sys.Maths.Degrees yaw)(Sys.Maths.Degrees pitchUp)(Sys.Maths.Degrees pitchDown)(Sys.Maths.Degrees eyeYaw)(Sys.Maths.Degrees eyePitch) ->  : (Rococo.Dolls.Native.IDollHouseSetLookAtLimits this.hObject entityId yaw pitchUp pitchDown eyeYaw eyePitch))
 	(method ProxyIDollHouse.SetLookAtRates (Rococo.ROID entityId)(Float32 turnRate)(Float32 blendRate) ->  : (Rococo.Dolls.Native.IDollHouseSetLookAtRates this.hObject entityId turnRate blendRate))
 	(method ProxyIDollHouse.GetLookDirection (Rococo.ROID entityId)(out Sys.Maths.Vec3 worldDirection) -> (Float32 weight) : (Rococo.Dolls.Native.IDollHouseGetLookDirection this.hObject entityId worldDirection -> weight))
 	(method ProxyIDollHouse.EnableFootIK (Rococo.ROID entityId)(Bool isEnabled) ->  : (Rococo.Dolls.Native.IDollHouseEnableFootIK this.hObject entityId isEnabled))
 	(method ProxyIDollHouse.SetFootBones (Rococo.ROID entityId)(Sys.Type.IString leftLeg)(Sys.Type.IString rightLeg)(Sys.Type.IString pelvis) ->  : (Rococo.Dolls.Native.IDollHouseSetFootBones this.hObject entityId leftLeg rightLeg pelvis))
-	(method ProxyIDollHouse.SetFootLimits (Rococo.ROID entityId)(Float32 maxPelvisDrop)(Float32 maxPelvisRaise)(Float32 maxStepUp)(Float32 maxStepDown)(Float32 maxFootTiltDegrees) ->  : (Rococo.Dolls.Native.IDollHouseSetFootLimits this.hObject entityId maxPelvisDrop maxPelvisRaise maxStepUp maxStepDown maxFootTiltDegrees))
+	(method ProxyIDollHouse.SetFootLimits (Rococo.ROID entityId)(Float32 maxPelvisDrop)(Float32 maxPelvisRaise)(Float32 maxStepUp)(Float32 maxStepDown)(Sys.Maths.Degrees maxFootTilt) ->  : (Rococo.Dolls.Native.IDollHouseSetFootLimits this.hObject entityId maxPelvisDrop maxPelvisRaise maxStepUp maxStepDown maxFootTilt))
 	(method ProxyIDollHouse.SetFootRates (Rococo.ROID entityId)(Float32 rate)(Float32 blendRate) ->  : (Rococo.Dolls.Native.IDollHouseSetFootRates this.hObject entityId rate blendRate))
 	(method ProxyIDollHouse.GetPelvisOffset (Rococo.ROID entityId) -> (Float32 offset) : (Rococo.Dolls.Native.IDollHouseGetPelvisOffset this.hObject entityId -> offset))
 	(method ProxyIDollHouse.SetLimbTarget (Rococo.ROID entityId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 target)(const Sys.Maths.Vec3 pole)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLimbTarget this.hObject entityId chainBones target pole weight))
 	(method ProxyIDollHouse.ClearLimbTarget (Rococo.ROID entityId)(Sys.Type.IString chainBones) ->  : (Rococo.Dolls.Native.IDollHouseClearLimbTarget this.hObject entityId chainBones))
 	(method ProxyIDollHouse.SetLimbEndOrientation (Rococo.ROID entityId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 fingers)(const Sys.Maths.Vec3 palm)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLimbEndOrientation this.hObject entityId chainBones fingers palm weight))
 	(method ProxyIDollHouse.SetLimbEndOffset (Rococo.ROID entityId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 localOffset) ->  : (Rococo.Dolls.Native.IDollHouseSetLimbEndOffset this.hObject entityId chainBones localOffset))
-	(method ProxyIDollHouse.SetWristLimits (Rococo.ROID entityId)(Float32 maxSwingDegrees)(Float32 maxTwistDegrees) ->  : (Rococo.Dolls.Native.IDollHouseSetWristLimits this.hObject entityId maxSwingDegrees maxTwistDegrees))
+	(method ProxyIDollHouse.SetWristLimits (Rococo.ROID entityId)(Sys.Maths.Degrees maxSwing)(Sys.Maths.Degrees maxTwist) ->  : (Rococo.Dolls.Native.IDollHouseSetWristLimits this.hObject entityId maxSwing maxTwist))
 	(method ProxyIDollHouse.SetGrip (Rococo.ROID entityId)(Sys.Type.IString fingers)(Float32 curl)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetGrip this.hObject entityId fingers curl weight))
 	(method ProxyIDollHouse.ClearGrip (Rococo.ROID entityId)(Sys.Type.IString fingers) ->  : (Rococo.Dolls.Native.IDollHouseClearGrip this.hObject entityId fingers))
-	(method ProxyIDollHouse.SetGripLimits (Rococo.ROID entityId)(Float32 joint1Degrees)(Float32 joint2Degrees)(Float32 joint3Degrees)(Float32 joint4Degrees) ->  : (Rococo.Dolls.Native.IDollHouseSetGripLimits this.hObject entityId joint1Degrees joint2Degrees joint3Degrees joint4Degrees))
+	(method ProxyIDollHouse.SetGripLimits (Rococo.ROID entityId)(Sys.Maths.Degrees joint1)(Sys.Maths.Degrees joint2)(Sys.Maths.Degrees joint3)(Sys.Maths.Degrees joint4) ->  : (Rococo.Dolls.Native.IDollHouseSetGripLimits this.hObject entityId joint1 joint2 joint3 joint4))
 	(method ProxyIDollHouse.SetIKForward (Rococo.ROID entityId)(const Sys.Maths.Vec3 modelForward) ->  : (Rococo.Dolls.Native.IDollHouseSetIKForward this.hObject entityId modelForward))
 	(method ProxyIDollHouse.FollowIK (Rococo.ROID followerId)(Rococo.ROID leaderId) ->  : (Rococo.Dolls.Native.IDollHouseFollowIK this.hObject followerId leaderId))
 	(method ProxyIDollHouse.ClearIK (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseClearIK this.hObject entityId))

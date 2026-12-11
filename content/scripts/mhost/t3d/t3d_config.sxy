@@ -181,6 +181,67 @@
 (function GripTolerance -> (Float32 metres): (metres = 0.03))
 (alias GripTolerance T3D.Config.IK.GripTolerance)
 
+// The palm of her right hand on the pole. The palm centre and the palm normal (the direction the palm faces) are in the space of hand_r of MarySue's Body, metres, as found from the bind pose by the hand IK
+(function GripPalmCentre (out Sys.Maths.Vec3 centre)-> :
+	(centre.x = -0.0016)
+	(centre.y = -0.0383)
+	(centre.z = 0.0013)
+)
+(alias GripPalmCentre T3D.Config.IK.GripPalmCentre)
+(function GripPalmNormal (out Sys.Maths.Vec3 normal)-> :
+	(normal.x = 0.977)
+	(normal.y = 0.21)
+	(normal.z = 0.022)
+)
+(alias GripPalmNormal T3D.Config.IK.GripPalmNormal)
+
+// How far the skin of the palm is from the palm centre, metres. The palm sits on the surface of the pole, so the palm centre is this far plus PoleRadius from the axis of the pole
+(function GripPalmDepth -> (Float32 metres): (metres = 0.015))
+(alias GripPalmDepth T3D.Config.IK.GripPalmDepth)
+
+// True if the hand is turned as well as placed: SetLimbEndOrientation points her palm along GripPalmYaw and her fingers round the pole. False places the wrist as before, the palm centre at the target, and the hand keeps the dance's rotation
+(function GripOrientHand -> (Bool isOriented): (isOriented = true))
+(alias GripOrientHand T3D.Config.IK.GripOrientHand)
+
+// The world direction her palm faces, a heading in degrees anticlockwise from +x seen from above. Her palm faces the pole, which is on her right and a little in front of her average shoulder, so it faces about -x and a little -y
+(function GripPalmYaw -> (Float32 degrees): (degrees = 194.7))
+(alias GripPalmYaw T3D.Config.IK.GripPalmYaw)
+
+// 1 points her fingers 90 degrees anticlockwise of her palm direction seen from above, which wraps them round the pole with her thumb up, and -1 points them the other way. Only the sign is used
+(function GripFingersSign -> (Float32 sign): (sign = 1.0))
+(alias GripFingersSign T3D.Config.IK.GripFingersSign)
+
+// How far her fingers point below the horizontal, degrees, negative for above it. Her palm direction stays horizontal and perpendicular to her fingers
+(function GripFingersDown -> (Float32 degrees): (degrees = -55.0))
+(alias GripFingersDown T3D.Config.IK.GripFingersDown)
+
+// The curl of her four fingers and of her thumb on the pole, 0 as animated to 1 fully bent, see IDollHouse.SetGrip
+(function GripFingerCurl -> (Float32 curl): (curl = 0.8))
+(function GripThumbCurl -> (Float32 curl): (curl = 0.5))
+(alias GripFingerCurl T3D.Config.IK.GripFingerCurl)
+(alias GripThumbCurl T3D.Config.IK.GripThumbCurl)
+
+// The fingers of the grip, as IDollHouse.SetGrip takes them: fingers separated by semicolons, each bone root first
+(function GripFingerBones -> (Sys.Type.IString bones): (bones = "index_01_r index_02_r index_03_r; middle_01_r middle_02_r middle_03_r; ring_01_r ring_02_r ring_03_r; pinky_01_r pinky_02_r pinky_03_r"))
+(function GripThumbBones -> (Sys.Type.IString bones): (bones = "thumb_01_r thumb_02_r thumb_03_r"))
+(alias GripFingerBones T3D.Config.IK.GripFingerBones)
+(alias GripThumbBones T3D.Config.IK.GripThumbBones)
+
+// The wrist swing cone and the forearm twist the end orientation may use, degrees, see IDollHouse.SetWristLimits. The defaults of the hand IK are 70 and 90
+(function GripWristSwing -> (Sys.Maths.Degrees swing): (swing = 70.0))
+(function GripWristTwist -> (Sys.Maths.Degrees twist): (twist = 90.0))
+(alias GripWristSwing T3D.Config.IK.GripWristSwing)
+(alias GripWristTwist T3D.Config.IK.GripWristTwist)
+
+// The self-check, over the dance with the hand on the pole: how far the palm centre may be from radius + GripPalmDepth from the axis, metres, how far the palm may face from the direction it was told to
+// and from the direction of the axis, degrees, and the least bend of the second joint of her index finger, degrees, that shows the fingers curled
+(function GripPalmTolerance -> (Float32 metres): (metres = 0.01))
+(function GripPalmAngleLimit -> (Float32 degrees): (degrees = 10.0))
+(function GripMinIndexBend -> (Float32 degrees): (degrees = 45.0))
+(alias GripPalmTolerance T3D.Config.IK.GripPalmTolerance)
+(alias GripPalmAngleLimit T3D.Config.IK.GripPalmAngleLimit)
+(alias GripMinIndexBend T3D.Config.IK.GripMinIndexBend)
+
 // The step at the start, 0 to 4: 20 cm
 (function StartStepIndex -> (Int32 index): (index = 2))
 (alias StartStepIndex T3D.Config.IK.StartStepIndex)

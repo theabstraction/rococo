@@ -6168,6 +6168,123 @@ R"((namespace EntryPoint)
 		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 11111);
 	}
 
+	// Sys.Maths.Degrees and Sys.Maths.Radians are strong Float32s (Sys.Maths.sxy). Literals, arithmetic and comparisons work as for Float32
+	void TestStrongAngles(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(struct Cone (Degrees halfAngle) (Float32 range))
+
+			(function Half (Degrees angle) -> (Degrees result):
+				(result = (angle / 2))
+			)
+
+			(function Main -> (Int32 result):
+				(Degrees d = 90)
+				(Degrees e = (d + d))
+				(e -= 45)
+				(Float32 k = 2)
+				(Degrees f = (d * k))
+				(Degrees h = (Half 90))
+				(Degrees g = (Half d))
+				(Radians r = (ToRadians d))
+				(Degrees back = (ToDegrees r))
+				(Float32 rv = r.Value)
+				(Float32 bv = back.Value)
+				(Float32 ev = e.Value)
+				(Float32 fv = f.Value)
+				(Degrees m)
+				(m.Value = k)
+				(Float32 mv = m.Value)
+				(Cone cone = 30 5)
+				(cone.halfAngle = 35)
+				(Float32 cv = cone.halfAngle.Value)
+				(if (ev == 135) (result += 1))
+				(if (fv == 180) (result += 10))
+				(if (h == g) (result += 100))
+				(if ((rv > 1.5707) and (rv < 1.5709)) (result += 1000))
+				(if ((bv > 89.999) and (bv < 90.001)) (result += 10000))
+				(if (mv == 2) (result += 100000))
+				(if (cv == 35) (result += 1000000))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 1111111);
+	}
+
+	void TestStrongAnglesRadiansToDegreesParamFails(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Turn (Degrees angle) -> (Int32 result):
+				(result = 1)
+			)
+
+			(function Main -> (Int32 result):
+				(Radians r = 1)
+				(result = (Turn r))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "was strongly-typed but the supplied type was Radians");
+	}
+
+	void TestStrongAnglesFloatToDegreesParamFails(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Turn (Degrees angle) -> (Int32 result):
+				(result = 1)
+			)
+
+			(function Main -> (Int32 result):
+				(Float32 f = 45)
+				(result = (Turn f))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "was strongly-typed but the supplied type was Float32");
+	}
+
+	void TestStrongAnglesRadiansToDegreesAssignFails(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Radians r = 1)
+				(Degrees d = r)
+				(result = 1)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Type mismatch trying to assign [Radians r] to [Degrees d]");
+	}
+
+	void TestStrongAnglesDegreesToFloatAssignFails(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Degrees d = 1)
+				(Float32 f = 0)
+				(f = d)
+				(result = 1)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Type mismatch trying to assign [Degrees d] to [Float32 f]");
+	}
+
 	void TestStrongFlagsInt(IPublicScriptSystem& ss)
 	{
 		// |= and &~= apply to an integer-based strong type that is not an enum, as they do to its underlying type
@@ -26505,6 +26622,13 @@ R"(
 		// Own their script systems and the allocator that counts live blocks, so keep them first in the order
 		TEST(TestMacroTransformsSurviveASecondCompile);
 		TEST(TestMacroTransformsAreFreedWithScriptSystem);
+
+		// Sys.Maths.Degrees and Radians as strong Float32s
+		TEST(TestStrongAngles);
+		TEST(TestStrongAnglesRadiansToDegreesParamFails);
+		TEST(TestStrongAnglesFloatToDegreesParamFails);
+		TEST(TestStrongAnglesRadiansToDegreesAssignFails);
+		TEST(TestStrongAnglesDegreesToFloatAssignFails);
 
 		TEST(TestNativeHandle);
 

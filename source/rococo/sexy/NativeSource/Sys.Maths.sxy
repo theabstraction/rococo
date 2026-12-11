@@ -106,8 +106,27 @@
 (alias Vec4lf Sys.Maths.Vec4lf)
 (alias Quatlf Sys.Maths.Quatlf)
 
-(alias Sys.Type.Float32 Sys.Maths.Degrees)
-(alias Sys.Type.Float32 Sys.Maths.Radians)
+// Angles are strong Float32s. A literal or an arithmetic expression converts to either, but a variable of Float32, Degrees or Radians
+// does not assign or pass to one of the others: read or set the number with .Value, or convert with Sys.Maths.ToRadians and Sys.Maths.ToDegrees
+(strong Degrees (Float32))
+(strong Radians (Float32))
+(alias Degrees Sys.Maths.Degrees)
+(alias Radians Sys.Maths.Radians)
+
+(function ToRadians (Degrees angle) -> (Radians result):
+	(Float32 degrees = angle.Value)
+	(Float32 radians = (degrees * 0.0174532925199432958))
+	(result.Value = radians)
+)
+
+(function ToDegrees (Radians angle) -> (Degrees result):
+	(Float32 radians = angle.Value)
+	(Float32 degrees = (radians * 57.2957795130823209))
+	(result.Value = degrees)
+)
+
+(alias ToRadians Sys.Maths.ToRadians)
+(alias ToDegrees Sys.Maths.ToDegrees)
 
 (namespace Sys.SI)
 (alias Sys.Type.Float32 Sys.SI.Metres)

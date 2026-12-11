@@ -46,8 +46,8 @@
 )
 
 (method MeshesScenario.Advance (Int32 frameIndex) -> :
-	(Float32 bearing = Sys.Maths.I32.ToFloat32 frameIndex)
-	(bearing = bearing * 2.0)
+	(Float32 frames = Sys.Maths.I32.ToFloat32 frameIndex)
+	(Degrees bearing = (frames * 2.0))
 	(PlaceCamera this.eye bearing 0)
 )
 
