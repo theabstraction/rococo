@@ -943,6 +943,94 @@ namespace Rococo::Dolls
 				out.eyeDirection = r.eyeDirection;
 				out.leanPitch = r.leanPitch;
 				out.leanRoll = r.leanRoll;
+				out.pelvisLift = r.pelvisLift;
+				out.leftFootPush = r.footPush[0];
+				out.rightFootPush = r.footPush[1];
+				out.springSpinePitch = r.springSpinePitch;
+				out.springSpineRoll = r.springSpineRoll;
+				out.springSpineYaw = r.springSpineYaw;
+				out.springHeadPitch = r.springHeadPitch;
+				out.springHeadYaw = r.springHeadYaw;
+				out.springLimbOffset = r.springLimbOffset;
+				out.breathPitch = r.breathPitch;
+				out.breathLift = r.breathLift;
+				out.breathPhase = r.breathPhase;
+			}
+
+			void SetFootPushLift(ROID entityId, boolean32 isEnabled, float maxPelvisLift) override
+			{
+				WithRig("SetFootPushLift", entityId, [=](IK::IDollRig& rig)
+					{
+						IK::FootSettings settings = rig.GetFootSettings();
+						settings.allowPelvisLift = isEnabled ? true : false;
+						settings.maxPelvisLift = ValidRange("SetFootPushLift", "maxPelvisLift", maxPelvisLift, 2.0f);
+						rig.SetFootSettings(settings);
+					}
+				);
+			}
+
+			void ApplySpineImpulse(ROID entityId, Degrees pitchRate, Degrees rollRate, Degrees yawRate) override
+			{
+				WithRig("ApplySpineImpulse", entityId, [=](IK::IDollRig& rig) { rig.ApplySpineImpulse(pitchRate, rollRate, yawRate); });
+			}
+
+			void ApplyHeadImpulse(ROID entityId, Degrees pitchRate, Degrees yawRate) override
+			{
+				WithRig("ApplyHeadImpulse", entityId, [=](IK::IDollRig& rig) { rig.ApplyHeadImpulse(pitchRate, yawRate); });
+			}
+
+			void ApplyLimbImpulse(ROID entityId, const fstring& chainBones, const Vec3& worldVelocity) override
+			{
+				WithRig("ApplyLimbImpulse", entityId, [&](IK::IDollRig& rig) { rig.ApplyLimbImpulse(chainBones, worldVelocity); });
+			}
+
+			void GetSpringSettings(ROID entityId, Rococo::Dolls::SpringConfig& out) override
+			{
+				const IK::SpringSettings& s = GetRig("GetSpringSettings", entityId).GetSpringSettings();
+				out.stiffness = s.stiffness;
+				out.damping = s.damping;
+				out.maxAngle = s.maxAngle;
+				out.maxOffset = s.maxOffset;
+			}
+
+			void SetSpringSettings(ROID entityId, const Rococo::Dolls::SpringConfig& in) override
+			{
+				IK::SpringSettings s;
+				s.stiffness = in.stiffness;
+				s.damping = in.damping;
+				s.maxAngle = in.maxAngle;
+				s.maxOffset = in.maxOffset;
+				WithRig("SetSpringSettings", entityId, [&s](IK::IDollRig& rig) { rig.SetSpringSettings(s); });
+			}
+
+			void SetBreathingBones(ROID entityId, const fstring& chestBones, const fstring& shoulderBones) override
+			{
+				WithRig("SetBreathingBones", entityId, [&](IK::IDollRig& rig) { rig.SetBreathingBones(chestBones, shoulderBones); });
+			}
+
+			void GetBreathingSettings(ROID entityId, Rococo::Dolls::BreathConfig& out) override
+			{
+				const IK::BreathingSettings& s = GetRig("GetBreathingSettings", entityId).GetBreathingSettings();
+				out.enabled = s.enabled ? 1 : 0;
+				out.rateHz = s.rateHz;
+				out.chestPitch = s.chestPitch;
+				out.shoulderLift = s.shoulderLift;
+				out.exertedRateScale = s.exertedRateScale;
+				out.exertedDepthScale = s.exertedDepthScale;
+				out.exertion = s.exertion;
+			}
+
+			void SetBreathingSettings(ROID entityId, const Rococo::Dolls::BreathConfig& in) override
+			{
+				IK::BreathingSettings s;
+				s.enabled = in.enabled ? true : false;
+				s.rateHz = in.rateHz;
+				s.chestPitch = in.chestPitch;
+				s.shoulderLift = in.shoulderLift;
+				s.exertedRateScale = in.exertedRateScale;
+				s.exertedDepthScale = in.exertedDepthScale;
+				s.exertion = in.exertion;
+				WithRig("SetBreathingSettings", entityId, [&s](IK::IDollRig& rig) { rig.SetBreathingSettings(s); });
 			}
 
 			void SetEyeBones(ROID entityId, const fstring& eyeBones) override
@@ -1100,6 +1188,12 @@ namespace Rococo::Dolls
 				out.maxLeanPitch = s.maxLeanPitch;
 				out.maxLeanRoll = s.maxLeanRoll;
 				out.leanRate = s.leanRate;
+				out.stairMinRiseMetres = s.stairMinRiseMetres;
+				out.stairStrideFraction = s.stairStrideFraction;
+				out.stairLiftExtraMetres = s.stairLiftExtraMetres;
+				out.stairLeanUp = s.stairLeanUp;
+				out.stairLeanDown = s.stairLeanDown;
+				out.stairBlendRate = s.stairBlendRate;
 			}
 
 			void SetWalkSettings(ROID entityId, const Rococo::Dolls::WalkConfig& in) override
@@ -1171,6 +1265,12 @@ namespace Rococo::Dolls
 				s.maxLeanPitch = in.maxLeanPitch;
 				s.maxLeanRoll = in.maxLeanRoll;
 				s.leanRate = in.leanRate;
+				s.stairMinRiseMetres = in.stairMinRiseMetres;
+				s.stairStrideFraction = in.stairStrideFraction;
+				s.stairLiftExtraMetres = in.stairLiftExtraMetres;
+				s.stairLeanUp = in.stairLeanUp;
+				s.stairLeanDown = in.stairLeanDown;
+				s.stairBlendRate = in.stairBlendRate;
 				WithWalker("SetWalkSettings", entityId, [&](IK::IDollWalker& walker) { walker.SetSettings(s); });
 			}
 
@@ -1292,6 +1392,10 @@ namespace Rococo::Dolls
 				out.crossoverFrames = r.crossoverFrames;
 				out.leanPitch = r.leanPitch;
 				out.leanRoll = r.leanRoll;
+				out.stairBlend = r.stairBlend;
+				out.isOnStairs = r.isOnStairs ? 1 : 0;
+				out.stairSteps = r.stairSteps;
+				out.worstSolePenetration = r.worstSolePenetration;
 			}
 
 			void GetWalkWorldPoint(ROID entityId, const Vec3& bodyPoint, Vec3& worldPoint) override

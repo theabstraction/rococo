@@ -451,6 +451,9 @@
 		(SetFootRates (ROID entityId)(Float32 rate)(Float32 blendRate))
 		// The most a leg straightens to reach a floor further down than the pelvis can drop (SetFootLimits), as a fraction of its length, thigh plus calf, 0.5 to 1, so the knee keeps a bend. A leg animated straighter is kept as it is. Default 0.98
 		(SetLegStretch (ROID entityId)(Float32 maxStretch))
+		// Push down: a foot the animation pushes below its sole plane, as in a push off, a jump or a squat to stand, lifts the pelvis by the push, up to maxPelvisLift metres, so the foot stays on the floor and the body rises.
+		// The other foot keeps to its floor if its leg reaches. On by default, with 0.3 m. False leaves the feet in the floor. See IKReport.pelvisLift. Throws if maxPelvisLift is not 0 to 2
+		(SetFootPushLift (ROID entityId)(Bool isEnabled)(Float32 maxPelvisLift))
 		// The vertical move of the pelvis in the last frame, metres, negative is down
 		(GetPelvisOffset (ROID entityId) -> (Float32 offset))
 		// Two bone IK of a limb, root first, such as "upperarm_l lowerarm_l hand_l": the end reaches the world target and the middle joint bends towards the world pole. Up to 4 limbs. Weight 0 to 1, eased
@@ -489,6 +492,23 @@
 		// What the IK did in the last frame: the eased look-at and foot weights, the clamped look direction relative to the body's forward, the pelvis move and foot lifts in metres, whether each foot is planted,
 		// the limbs solved (feet included), out of reach, with ends oriented and clamped, the fingers curled, the limbs that followed through and the turns of the spine and the largest clavicle turn
 		(GetIKReport (ROID entityId)(out IKReport report))
+
+		// ---- Secondary motion: damped springs (SpringConfig) added on top of the animation and IK, as for a hit, a recoil or the follow-through of a heavy swing. Each swings out, overshoots a little and settles ----
+		// Sets the spine spring moving, degrees a second: pitch forward, roll to the doll's left, yaw to its left. It turns the walk spine (SetWalkSpine). Throws if a rate is not finite or beyond 10000, or there is no walk spine
+		(ApplySpineImpulse (ROID entityId)(Degrees pitchRate)(Degrees rollRate)(Degrees yawRate))
+		// Sets the head spring moving, degrees a second: a nod forward and a yaw to the left. It turns the look-at chain (SetLookAtBones). Throws if a rate is not finite or beyond 10000, or there is no look-at chain
+		(ApplyHeadImpulse (ROID entityId)(Degrees pitchRate)(Degrees yawRate))
+		// Throws the end of a two bone limb, such as "upperarm_r lowerarm_r hand_r", with a world velocity, metres a second, on its spring. Up to 4 limbs at once. Throws if the velocity is not finite or above 100, the chain is not parent to child, or there is no room
+		(ApplyLimbImpulse (ROID entityId)(IString chainBones)(const Vec3 worldVelocity))
+		// The springs, see SpringConfig. Setting throws if a value is out of range
+		(GetSpringSettings (ROID entityId)(out SpringConfig settings))
+		(SetSpringSettings (ROID entityId)(const SpringConfig settings))
+		// Idle breathing: the chest bones, root first such as "spine_02 spine_03", pitch back and the shoulder bones such as "clavicle_l clavicle_r" rise with each breath, faster and deeper as the doll is exerted (the walk exerts it running and climbing stairs).
+		// A blank chest uses the walk spine. Off until BreathConfig.enabled is set. Throws if a bone is not found, a chest bone is not a descendant of the one before it, or there are too many
+		(SetBreathingBones (ROID entityId)(IString chestBones)(IString shoulderBones))
+		// The breathing, see BreathConfig. Setting throws if a value is out of range
+		(GetBreathingSettings (ROID entityId)(out BreathConfig settings))
+		(SetBreathingSettings (ROID entityId)(const BreathConfig settings))
 
 		// ---- Props held by dolls (bone sockets). Each frame, after the animation and IK of the doll, the model matrix of a held prop's body is set to the doll's model matrix times the posed bone times the socket, so the prop stays in the hand. There are no bone names in C++ ----
 		// Holds the prop, an entity with a body component, at a socket fixed to a bone of the doll, such as "hand_l": the prop's origin is at the position, its +Z along axisZ and its +Y along axisY (made perpendicular to axisZ), all in the bone's own space, metres.

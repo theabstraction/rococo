@@ -145,6 +145,37 @@
 	(Vec3 eyeDirection)
 	(Degrees leanPitch)
 	(Degrees leanRoll)
+	(Float32 pelvisLift)
+	(Float32 leftFootPush)
+	(Float32 rightFootPush)
+	(Degrees springSpinePitch)
+	(Degrees springSpineRoll)
+	(Degrees springSpineYaw)
+	(Degrees springHeadPitch)
+	(Degrees springHeadYaw)
+	(Float32 springLimbOffset)
+	(Degrees breathPitch)
+	(Float32 breathLift)
+	(Float32 breathPhase)
+)))
+
+// The damped springs of secondary motion, see IDollHouse.GetSpringSettings and SetSpringSettings, and SpringSettings in rococo.dolls.ik.h, whose fields and defaults these are
+(DefStruct (Name SpringConfig)       (SexyType Rococo.Dolls.SpringConfig)             (CppType Rococo.Dolls.SpringConfig) (' Fields (
+	(Float32 stiffness)
+	(Float32 damping)
+	(Degrees maxAngle)
+	(Float32 maxOffset)
+)))
+
+// Idle breathing, see IDollHouse.GetBreathingSettings and SetBreathingSettings, and BreathingSettings in rococo.dolls.ik.h, whose fields and defaults these are
+(DefStruct (Name BreathConfig)       (SexyType Rococo.Dolls.BreathConfig)             (CppType Rococo.Dolls.BreathConfig) (' Fields (
+	(Bool enabled)
+	(Float32 rateHz)
+	(Degrees chestPitch)
+	(Float32 shoulderLift)
+	(Float32 exertedRateScale)
+	(Float32 exertedDepthScale)
+	(Float32 exertion)
 )))
 
 // How the eyes of a doll track a look-at target, see IDollHouse.GetEyeSettings and SetEyeSettings, and EyeSettings in rococo.dolls.ik.h, whose fields and defaults these are
@@ -225,6 +256,12 @@
 	(Degrees maxLeanPitch)
 	(Degrees maxLeanRoll)
 	(Float32 leanRate)
+	(Float32 stairMinRiseMetres)
+	(Float32 stairStrideFraction)
+	(Float32 stairLiftExtraMetres)
+	(Degrees stairLeanUp)
+	(Degrees stairLeanDown)
+	(Float32 stairBlendRate)
 )))
 
 // What the walk of a doll did in its last frame, see IDollHouse.GetWalkStatus and WalkReport in rococo.dolls.walk.h. The state and the swinging foot are GetWalkState and GetWalkSwingFoot
@@ -272,4 +309,8 @@
 	(Int32 crossoverFrames)
 	(Degrees leanPitch)
 	(Degrees leanRoll)
+	(Float32 stairBlend)
+	(Bool isOnStairs)
+	(Int32 stairSteps)
+	(Float32 worstSolePenetration)
 )))

@@ -562,6 +562,10 @@
 	/*  The most a leg straightens to reach a floor further down than the pelvis can drop (SetFootLimits), as a fraction of its length, thigh plus calf, 0.5 to 1, so the knee keeps a bend. A leg animated straighter is kept as it is. Default 0.98 */
 	(SetLegStretch (Rococo.ROID entityId)(Float32 maxStretch) -> )
 
+	/*  Push down: a foot the animation pushes below its sole plane, as in a push off, a jump or a squat to stand, lifts the pelvis by the push, up to maxPelvisLift metres, so the foot stays on the floor and the body rises. */
+	/*  The other foot keeps to its floor if its leg reaches. On by default, with 0.3 m. False leaves the feet in the floor. See IKReport.pelvisLift. Throws if maxPelvisLift is not 0 to 2 */
+	(SetFootPushLift (Rococo.ROID entityId)(Bool isEnabled)(Float32 maxPelvisLift) -> )
+
 	/*  The vertical move of the pelvis in the last frame, metres, negative is down */
 	(GetPelvisOffset (Rococo.ROID entityId) -> (Float32 offset))
 
@@ -616,6 +620,30 @@
 	/*  What the IK did in the last frame: the eased look-at and foot weights, the clamped look direction relative to the body's forward, the pelvis move and foot lifts in metres, whether each foot is planted, */
 	/*  the limbs solved (feet included), out of reach, with ends oriented and clamped, the fingers curled, the limbs that followed through and the turns of the spine and the largest clavicle turn */
 	(GetIKReport (Rococo.ROID entityId)(out Rococo.Dolls.IKReport report) -> )
+
+	/*  ---- Secondary motion: damped springs (SpringConfig) added on top of the animation and IK, as for a hit, a recoil or the follow-through of a heavy swing. Each swings out, overshoots a little and settles ---- */
+	/*  Sets the spine spring moving, degrees a second: pitch forward, roll to the doll's left, yaw to its left. It turns the walk spine (SetWalkSpine). Throws if a rate is not finite or beyond 10000, or there is no walk spine */
+	(ApplySpineImpulse (Rococo.ROID entityId)(Sys.Maths.Degrees pitchRate)(Sys.Maths.Degrees rollRate)(Sys.Maths.Degrees yawRate) -> )
+
+	/*  Sets the head spring moving, degrees a second: a nod forward and a yaw to the left. It turns the look-at chain (SetLookAtBones). Throws if a rate is not finite or beyond 10000, or there is no look-at chain */
+	(ApplyHeadImpulse (Rococo.ROID entityId)(Sys.Maths.Degrees pitchRate)(Sys.Maths.Degrees yawRate) -> )
+
+	/*  Throws the end of a two bone limb, such as "upperarm_r lowerarm_r hand_r", with a world velocity, metres a second, on its spring. Up to 4 limbs at once. Throws if the velocity is not finite or above 100, the chain is not parent to child, or there is no room */
+	(ApplyLimbImpulse (Rococo.ROID entityId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 worldVelocity) -> )
+
+	/*  The springs, see SpringConfig. Setting throws if a value is out of range */
+	(GetSpringSettings (Rococo.ROID entityId)(out Rococo.Dolls.SpringConfig settings) -> )
+
+	(SetSpringSettings (Rococo.ROID entityId)(const Rococo.Dolls.SpringConfig settings) -> )
+
+	/*  Idle breathing: the chest bones, root first such as "spine_02 spine_03", pitch back and the shoulder bones such as "clavicle_l clavicle_r" rise with each breath, faster and deeper as the doll is exerted (the walk exerts it running and climbing stairs). */
+	/*  A blank chest uses the walk spine. Off until BreathConfig.enabled is set. Throws if a bone is not found, a chest bone is not a descendant of the one before it, or there are too many */
+	(SetBreathingBones (Rococo.ROID entityId)(Sys.Type.IString chestBones)(Sys.Type.IString shoulderBones) -> )
+
+	/*  The breathing, see BreathConfig. Setting throws if a value is out of range */
+	(GetBreathingSettings (Rococo.ROID entityId)(out Rococo.Dolls.BreathConfig settings) -> )
+
+	(SetBreathingSettings (Rococo.ROID entityId)(const Rococo.Dolls.BreathConfig settings) -> )
 
 	/*  ---- Props held by dolls (bone sockets). Each frame, after the animation and IK of the doll, the model matrix of a held prop's body is set to the doll's model matrix times the posed bone times the socket, so the prop stays in the hand. There are no bone names in C++ ---- */
 	/*  Holds the prop, an entity with a body component, at a socket fixed to a bone of the doll, such as "hand_l": the prop's origin is at the position, its +Z along axisZ and its +Y along axisY (made perpendicular to axisZ), all in the bone's own space, metres. */
@@ -759,6 +787,7 @@
 	(method ProxyIDollHouse.SetFootLimits (Rococo.ROID entityId)(Float32 maxPelvisDrop)(Float32 maxPelvisRaise)(Float32 maxStepUp)(Float32 maxStepDown)(Sys.Maths.Degrees maxFootTilt) ->  : (Rococo.Dolls.Native.IDollHouseSetFootLimits this.hObject entityId maxPelvisDrop maxPelvisRaise maxStepUp maxStepDown maxFootTilt))
 	(method ProxyIDollHouse.SetFootRates (Rococo.ROID entityId)(Float32 rate)(Float32 blendRate) ->  : (Rococo.Dolls.Native.IDollHouseSetFootRates this.hObject entityId rate blendRate))
 	(method ProxyIDollHouse.SetLegStretch (Rococo.ROID entityId)(Float32 maxStretch) ->  : (Rococo.Dolls.Native.IDollHouseSetLegStretch this.hObject entityId maxStretch))
+	(method ProxyIDollHouse.SetFootPushLift (Rococo.ROID entityId)(Bool isEnabled)(Float32 maxPelvisLift) ->  : (Rococo.Dolls.Native.IDollHouseSetFootPushLift this.hObject entityId isEnabled maxPelvisLift))
 	(method ProxyIDollHouse.GetPelvisOffset (Rococo.ROID entityId) -> (Float32 offset) : (Rococo.Dolls.Native.IDollHouseGetPelvisOffset this.hObject entityId -> offset))
 	(method ProxyIDollHouse.SetLimbTarget (Rococo.ROID entityId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 target)(const Sys.Maths.Vec3 pole)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLimbTarget this.hObject entityId chainBones target pole weight))
 	(method ProxyIDollHouse.ClearLimbTarget (Rococo.ROID entityId)(Sys.Type.IString chainBones) ->  : (Rococo.Dolls.Native.IDollHouseClearLimbTarget this.hObject entityId chainBones))
@@ -776,6 +805,14 @@
 	(method ProxyIDollHouse.SetReachSpine (Rococo.ROID entityId)(Sys.Type.IString spineBones) ->  : (Rococo.Dolls.Native.IDollHouseSetReachSpine this.hObject entityId spineBones))
 	(method ProxyIDollHouse.SetReachLimits (Rococo.ROID entityId)(Float32 startFraction)(Sys.Maths.Degrees maxClavicleTurn)(Sys.Maths.Degrees maxSpineTurn)(Float32 blendRate) ->  : (Rococo.Dolls.Native.IDollHouseSetReachLimits this.hObject entityId startFraction maxClavicleTurn maxSpineTurn blendRate))
 	(method ProxyIDollHouse.GetIKReport (Rococo.ROID entityId)(out Rococo.Dolls.IKReport report) ->  : (Rococo.Dolls.Native.IDollHouseGetIKReport this.hObject entityId report))
+	(method ProxyIDollHouse.ApplySpineImpulse (Rococo.ROID entityId)(Sys.Maths.Degrees pitchRate)(Sys.Maths.Degrees rollRate)(Sys.Maths.Degrees yawRate) ->  : (Rococo.Dolls.Native.IDollHouseApplySpineImpulse this.hObject entityId pitchRate rollRate yawRate))
+	(method ProxyIDollHouse.ApplyHeadImpulse (Rococo.ROID entityId)(Sys.Maths.Degrees pitchRate)(Sys.Maths.Degrees yawRate) ->  : (Rococo.Dolls.Native.IDollHouseApplyHeadImpulse this.hObject entityId pitchRate yawRate))
+	(method ProxyIDollHouse.ApplyLimbImpulse (Rococo.ROID entityId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 worldVelocity) ->  : (Rococo.Dolls.Native.IDollHouseApplyLimbImpulse this.hObject entityId chainBones worldVelocity))
+	(method ProxyIDollHouse.GetSpringSettings (Rococo.ROID entityId)(out Rococo.Dolls.SpringConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseGetSpringSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.SetSpringSettings (Rococo.ROID entityId)(const Rococo.Dolls.SpringConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseSetSpringSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.SetBreathingBones (Rococo.ROID entityId)(Sys.Type.IString chestBones)(Sys.Type.IString shoulderBones) ->  : (Rococo.Dolls.Native.IDollHouseSetBreathingBones this.hObject entityId chestBones shoulderBones))
+	(method ProxyIDollHouse.GetBreathingSettings (Rococo.ROID entityId)(out Rococo.Dolls.BreathConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseGetBreathingSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.SetBreathingSettings (Rococo.ROID entityId)(const Rococo.Dolls.BreathConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseSetBreathingSettings this.hObject entityId settings))
 	(method ProxyIDollHouse.AttachToDollBone (Rococo.ROID propId)(Rococo.ROID dollId)(Sys.Type.IString boneName)(const Sys.Maths.Vec3 position)(const Sys.Maths.Vec3 axisZ)(const Sys.Maths.Vec3 axisY) ->  : (Rococo.Dolls.Native.IDollHouseAttachToDollBone this.hObject propId dollId boneName position axisZ axisY))
 	(method ProxyIDollHouse.AttachToDollHand (Rococo.ROID propId)(Rococo.ROID dollId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 position)(const Sys.Maths.Vec3 axisZ)(const Sys.Maths.Vec3 axisY) ->  : (Rococo.Dolls.Native.IDollHouseAttachToDollHand this.hObject propId dollId chainBones position axisZ axisY))
 	(method ProxyIDollHouse.DetachFromDoll (Rococo.ROID propId) ->  : (Rococo.Dolls.Native.IDollHouseDetachFromDoll this.hObject propId))

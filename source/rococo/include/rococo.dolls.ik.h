@@ -149,6 +149,32 @@ namespace Rococo::Dolls::IK
 		float rate = 12.0f;            // How fast the pelvis and feet follow changes of the floor, per second
 		float blendRate = 4.0f;        // How fast the foot IK weight eases in and out, per second
 		float maxLegStretch = 0.98f;   // The most a leg straightens to reach a floor the pelvis cannot drop to (beyond maxPelvisDrop), as a fraction of its full length, thigh plus calf, so the knee never locks straight. A leg animated straighter than this is only kept as it is. 0.5 to 1
+		bool allowPelvisLift = true;   // Push down: a foot the animation pushes below its sole plane (the model's z = 0), as in a push off, a jump or a squat to stand, would sink into the floor. Instead the pelvis rises by the deepest push, so the foot
+		                               // stays on the floor and the body is lifted, as the push would lift it. The other foot keeps its height above its floor if its leg reaches, and otherwise lifts with the body. False leaves the feet in the floor, as before
+		float maxPelvisLift = 0.3f;    // The most the push down lifts the pelvis, metres
+	};
+
+	// The physical secondary motion of the torso, head and limbs (IDollRig::ApplySpineImpulse, ApplyHeadImpulse, ApplyLimbImpulse): an impulse sets a damped spring moving, x'' = -stiffness x - damping x', which swings out and settles back to rest,
+	// added on top of the animation, the lean, the look-at and the limb targets, as for a hit, the recoil of a weapon or the follow-through of a heavy swing. Damping below 2 sqrt(stiffness) overshoots, at it the spring is critically damped
+	struct SpringSettings
+	{
+		float stiffness = 120.0f;       // Per second per second
+		float damping = 12.0f;          // Per second. 120 and 12 overshoot a little and settle in about 0.6 s
+		Degrees maxAngle{ 25.0f };      // The most the spine or head springs turn about each axis
+		float maxOffset = 0.15f;        // The most a limb spring moves the end of its limb, metres
+	};
+
+	// Breathing (IDollRig::SetBreathingBones): the chest bones pitch back and the shoulder bones rise as the doll breathes in, on a smooth cycle, more deeply and faster when exerted (IDollRig::SetExertion, or exertion here).
+	// Off by default, so poses and tests are unchanged until it is turned on
+	struct BreathingSettings
+	{
+		bool enabled = false;
+		float rateHz = 0.25f;           // Breaths a second at rest
+		Degrees chestPitch{ 1.5f };     // How far the chest pitches back at the top of a breath at rest, spread over the chest bones
+		float shoulderLift = 0.006f;    // How far the shoulder bones rise at the top of a breath at rest, metres
+		float exertedRateScale = 2.2f;  // Fully exerted, the rate is this many times faster...
+		float exertedDepthScale = 2.0f; // ...and the breath this many times deeper
+		float exertion = 0;             // The least exertion, 0 to 1. The larger of this and SetExertion counts
 	};
 
 	// The limbs (IDollRig::SetLimbTarget), their end orientations (IDollRig::SetLimbEndOrientation) and the grips of the hands (IDollRig::SetGrip)
@@ -194,6 +220,17 @@ namespace Rococo::Dolls::IK
 		Vec3 eyeDirection;       // The forward of the first eye after the solve, unit length, or the doll's forward without eyes or look-at
 		Degrees leanPitch;       // The torso lean applied (SetBodyLean), forward positive...
 		Degrees leanRoll;        // ...and to the left positive
+		float pelvisLift;        // How far the push down of the feet lifted the pelvis, metres (FootSettings.allowPelvisLift). Part of pelvisOffset
+		float footPush[2];       // How far the animation pushed the left and right foot below its sole plane, metres, 0 if not
+		Degrees springSpinePitch; // The spine spring: pitch forward, roll to the left and yaw to the left (ApplySpineImpulse)
+		Degrees springSpineRoll;
+		Degrees springSpineYaw;
+		Degrees springHeadPitch; // The head spring: pitch forward (a nod) and yaw to the left (ApplyHeadImpulse)
+		Degrees springHeadYaw;
+		float springLimbOffset;  // The largest move of the end of a limb by its spring, metres (ApplyLimbImpulse)
+		Degrees breathPitch;     // The chest pitch of breathing, back positive, and the shoulder lift, metres
+		float breathLift;
+		float breathPhase;       // The phase of the breath, 0 to 1, 0 at the bottom of the breath
 	};
 
 	// The IK of one skinned body. It refers to the bones by index, so it is only used with poses of the skeleton it was made for.
@@ -230,6 +267,34 @@ namespace Rococo::Dolls::IK
 		// Leans the torso of the lean spine in the body's frame: pitch forward (positive) or back, and roll to the doll's left (positive) or right. The lean eases to it at ReachSettings.blendRate. IDollWalker sets it each frame as the body accelerates and turns.
 		// Zero eases the torso upright. Throws if not finite or beyond 45 degrees
 		virtual void SetBodyLean(Degrees pitchForward, Degrees rollLeft) = 0;
+
+		// ---- Secondary motion: springs and breathing ----
+
+		// Sets the spine spring moving: angular velocities in degrees a second, pitch forward, roll to the doll's left and yaw to its left, added to the velocity it has. The spring turns the lean spine (SetLeanSpine), spread evenly over its bones,
+		// after the lean and before the limbs, so the arms ride the torso. Throws if a value is not finite or beyond 10000 degrees a second, or the rig has no lean spine
+		virtual void ApplySpineImpulse(Degrees pitchRate, Degrees rollRate, Degrees yawRate) = 0;
+
+		// Sets the head spring moving: pitch forward (a nod) and yaw to the left, degrees a second. It turns the look-at chain (SetLookAtBones), spread evenly, after the look-at. Throws if not finite or beyond 10000 degrees a second, or there is no look-at chain
+		virtual void ApplyHeadImpulse(Degrees pitchRate, Degrees yawRate) = 0;
+
+		// Sets the spring of a two bone chain, such as "upperarm_r lowerarm_r hand_r", moving with a world velocity, metres a second: the end of the limb is moved by the spring after the limbs are solved, with or without a limb target, and its end keeps its turn.
+		// Up to 4 limbs have springs; one that has settled frees its slot. Throws if the velocity is not finite or faster than 100 m/s, a bone is not found, the chain is not parent to child, or there is no room
+		virtual void ApplyLimbImpulse(cstr chainBones, cr_vec3 worldVelocity) = 0;
+
+		// Throws if a value is not finite or out of range: stiffness 1 to 10000, damping 0 to 1000, maxAngle 0 to 89 degrees, maxOffset 0 to 1 metres
+		virtual void SetSpringSettings(const SpringSettings& settings) = 0;
+		[[nodiscard]] virtual const SpringSettings& GetSpringSettings() const = 0;
+
+		// The chest bones that pitch as the doll breathes, root first, such as "spine_02 spine_03", up to 8, and the shoulder bones that rise, such as "clavicle_l clavicle_r", up to 4. Either may be blank; a blank chest uses the lean spine.
+		// Throws if a bone is not found, a chest bone is not a descendant of the one before it or carries the legs (SetFootBones), or there are too many
+		virtual void SetBreathingBones(cstr chestBones, cstr shoulderBones) = 0;
+
+		// Throws if a value is not finite or out of range: rateHz 0.01 to 5, chestPitch 0 to 10 degrees, shoulderLift 0 to 0.05 metres, the scales 1 to 5, exertion 0 to 1
+		virtual void SetBreathingSettings(const BreathingSettings& settings) = 0;
+		[[nodiscard]] virtual const BreathingSettings& GetBreathingSettings() const = 0;
+
+		// How exerted the doll is, 0 at rest to 1, clamped. IDollWalker sets it each frame from its run blend and stair climbing; a host can set it otherwise. Breathing quickens and deepens with it
+		virtual void SetExertion(float exertion) = 0;
 
 		// The bones of each leg, root first, such as "thigh_l calf_l foot_l" and "thigh_r calf_r foot_r", and the pelvis that drops to let the lower foot reach its floor. Throws if a bone is not in the skeleton, or the chain is not parent to child
 		virtual void SetFootBones(cstr leftLeg, cstr rightLeg, cstr pelvis) = 0;

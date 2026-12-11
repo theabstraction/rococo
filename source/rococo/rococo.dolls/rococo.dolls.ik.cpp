@@ -620,7 +620,40 @@ namespace Rococo::Dolls::IK
 			float leanGoalPitch = 0, leanGoalRoll = 0;
 			float leanPitch = 0, leanRoll = 0;
 
+			// Secondary motion: the spine and head springs, radians, pitch, roll and yaw (the head has no roll), and the limb springs, world metres
+			struct AngularSpring
+			{
+				float x[3] = { 0, 0, 0 };
+				float v[3] = { 0, 0, 0 };
+
+				[[nodiscard]] bool IsMoving() const
+				{
+					return x[0] != 0 || x[1] != 0 || x[2] != 0 || v[0] != 0 || v[1] != 0 || v[2] != 0;
+				}
+			};
+			struct LimbSpring
+			{
+				BoneChain2 chain;
+				Vec3 x{ 0, 0, 0 };
+				Vec3 v{ 0, 0, 0 };
+				bool isInUse = false;
+			};
+			SpringSettings springSettings;
+			AngularSpring spineSpring;
+			AngularSpring headSpring;
+			LimbSpring limbSprings[MAX_LIMBS];
+
+			// Breathing: the chest bones (blank for the lean spine), the shoulder bones, the phase of the breath, 0 to 1, and the exertion the walker gives
+			BreathingSettings breathingSettings;
+			std::vector<BoneIndex> breathChest;
+			std::vector<BoneIndex> breathShoulders;
+			float breathPhase = 0;
+			float exertion = 0;
+
 			BoneChain2 legs[2];
+			Vec3 soleHeel[2];   // The sole under the ankle and under the ball (the ankle's child furthest from it across the floor) at the bind pose, in the ankle bone's space, for the push down of FootSettings.allowPelvisLift
+			Vec3 soleBall[2];
+			bool hasSoleBall[2] = { false, false };
 			BoneIndex pelvis;
 			FootSettings footSettings;
 			bool isFootEnabled = false;
@@ -970,6 +1003,189 @@ namespace Rococo::Dolls::IK
 				leanGoalRoll = Radians(rollLeft);
 			}
 
+			static void CheckRate(cstr functionName, cstr name, float value, float limit)
+			{
+				if (!isfinite(value) || fabsf(value) > limit)
+				{
+					Throw(0, "%s: %s was %g. It has to be finite and within %g", functionName, name, value, limit);
+				}
+			}
+
+			void ApplySpineImpulse(Degrees pitchRate, Degrees rollRate, Degrees yawRate) override
+			{
+				cstr fn = "IDollRig.ApplySpineImpulse";
+				CheckRate(fn, "pitchRate", pitchRate.degrees, 10000.0f);
+				CheckRate(fn, "rollRate", rollRate.degrees, 10000.0f);
+				CheckRate(fn, "yawRate", yawRate.degrees, 10000.0f);
+				if (leanSpine.empty())
+				{
+					Throw(0, "%s: the rig has no lean spine for the spring to turn. Give it one with SetLeanSpine (IDollHouse.SetWalkSpine)", fn);
+				}
+				spineSpring.v[0] += Radians(pitchRate);
+				spineSpring.v[1] += Radians(rollRate);
+				spineSpring.v[2] += Radians(yawRate);
+			}
+
+			void ApplyHeadImpulse(Degrees pitchRate, Degrees yawRate) override
+			{
+				cstr fn = "IDollRig.ApplyHeadImpulse";
+				CheckRate(fn, "pitchRate", pitchRate.degrees, 10000.0f);
+				CheckRate(fn, "yawRate", yawRate.degrees, 10000.0f);
+				if (lookChain.empty())
+				{
+					Throw(0, "%s: the rig has no look-at chain for the spring to turn. Give it one with SetLookAtBones", fn);
+				}
+				headSpring.v[0] += Radians(pitchRate);
+				headSpring.v[2] += Radians(yawRate);
+			}
+
+			void ApplyLimbImpulse(cstr chainBones, cr_vec3 worldVelocity) override
+			{
+				cstr fn = "IDollRig.ApplyLimbImpulse";
+				CheckRate(fn, "velocity.x", worldVelocity.x, 100.0f);
+				CheckRate(fn, "velocity.y", worldVelocity.y, 100.0f);
+				CheckRate(fn, "velocity.z", worldVelocity.z, 100.0f);
+				if (Length(worldVelocity) > 100.0f)
+				{
+					Throw(0, "%s: the velocity was faster than 100 m/s", fn);
+				}
+
+				BoneChain2 chain = ParseChain2(fn, chainBones);
+				LimbSpring* slot = nullptr;
+				for (auto& ls : limbSprings)
+				{
+					if (ls.isInUse && ls.chain == chain)
+					{
+						slot = &ls;
+						break;
+					}
+				}
+
+				if (!slot)
+				{
+					for (auto& ls : limbSprings)
+					{
+						if (!ls.isInUse)
+						{
+							slot = &ls;
+							slot->chain = chain;
+							slot->x = Vec3{ 0, 0, 0 };
+							slot->v = Vec3{ 0, 0, 0 };
+							slot->isInUse = true;
+							break;
+						}
+					}
+				}
+
+				if (!slot)
+				{
+					Throw(0, "%s: there is no room for a spring on '%s'. %d limbs have springs that have not settled", fn, chainBones, (int)MAX_LIMBS);
+				}
+
+				slot->v += worldVelocity;
+			}
+
+			void SetSpringSettings(const SpringSettings& settings) override
+			{
+				cstr fn = "IDollRig.SetSpringSettings";
+				auto check = [fn](cstr name, float value, float lo, float hi)
+					{
+						if (!isfinite(value) || value < lo || value > hi)
+						{
+							Throw(0, "%s: %s was %g. It has to be from %g to %g", fn, name, value, lo, hi);
+						}
+					};
+				check("stiffness", settings.stiffness, 1.0f, 10000.0f);
+				check("damping", settings.damping, 0, 1000.0f);
+				check("maxAngle", settings.maxAngle.degrees, 0, 89.0f);
+				check("maxOffset", settings.maxOffset, 0, 1.0f);
+				springSettings = settings;
+			}
+
+			const SpringSettings& GetSpringSettings() const override
+			{
+				return springSettings;
+			}
+
+			void SetBreathingBones(cstr chestBones, cstr shoulderBones) override
+			{
+				cstr fn = "IDollRig.SetBreathingBones";
+				std::vector<BoneIndex> chest, shoulders;
+				ParseBones(fn, chestBones, chest);
+				ParseBones(fn, shoulderBones, shoulders);
+				if (chest.size() > MAX_SPINE_BONES)
+				{
+					Throw(0, "%s: '%s' names %llu chest bones. The most is %d", fn, chestBones, (unsigned long long) chest.size(), (int)MAX_SPINE_BONES);
+				}
+
+				if (shoulders.size() > 4)
+				{
+					Throw(0, "%s: '%s' names %llu shoulder bones. The most is 4", fn, shoulderBones, (unsigned long long) shoulders.size());
+				}
+
+				for (size_t i = 1; i < chest.size(); i++)
+				{
+					if (!IsDescendant(chest[i], chest[i - 1]))
+					{
+						Throw(0, "%s: in '%s' bone '%s' is not a descendant of '%s'", fn, chestBones, names[chest[i].value].c_str(), names[chest[i - 1].value].c_str());
+					}
+				}
+
+				if (pelvis)
+				{
+					for (BoneIndex b : chest)
+					{
+						for (const BoneChain2& leg : legs)
+						{
+							if (b == leg.root || IsDescendant(leg.root, b))
+							{
+								Throw(0, "%s: '%s' carries the leg from '%s', so breathing with it would undo foot planting. Give chest bones above the legs", fn, names[b.value].c_str(), names[leg.root.value].c_str());
+							}
+						}
+					}
+				}
+
+				breathChest = chest;
+				breathShoulders = shoulders;
+			}
+
+			void SetBreathingSettings(const BreathingSettings& settings) override
+			{
+				cstr fn = "IDollRig.SetBreathingSettings";
+				auto check = [fn](cstr name, float value, float lo, float hi)
+					{
+						if (!isfinite(value) || value < lo || value > hi)
+						{
+							Throw(0, "%s: %s was %g. It has to be from %g to %g", fn, name, value, lo, hi);
+						}
+					};
+				check("rateHz", settings.rateHz, 0.01f, 5.0f);
+				check("chestPitch", settings.chestPitch.degrees, 0, 10.0f);
+				check("shoulderLift", settings.shoulderLift, 0, 0.05f);
+				check("exertedRateScale", settings.exertedRateScale, 1.0f, 5.0f);
+				check("exertedDepthScale", settings.exertedDepthScale, 1.0f, 5.0f);
+				check("exertion", settings.exertion, 0, 1.0f);
+				if (!settings.enabled)
+				{
+					breathPhase = 0;
+				}
+				breathingSettings = settings;
+			}
+
+			const BreathingSettings& GetBreathingSettings() const override
+			{
+				return breathingSettings;
+			}
+
+			void SetExertion(float value) override
+			{
+				if (!isfinite(value))
+				{
+					Throw(0, "IDollRig.SetExertion: the exertion was not finite");
+				}
+				exertion = Clamp01(value);
+			}
+
 			void SetLookAt(cr_vec3 worldTarget, float weight) override
 			{
 				if (!isfinite(worldTarget.x) || !isfinite(worldTarget.y) || !isfinite(worldTarget.z))
@@ -1037,7 +1253,43 @@ namespace Rococo::Dolls::IK
 				legs[1] = right;
 				pelvis = hips;
 				hasFootHistory = false;
+				MeasureSoles();
 				UpdateGuessedForward();
+			}
+
+			// The sole points of each foot at the bind pose, on the model's z = 0 under the ankle and under the ball, put into the ankle bone's space so they ride the animated foot
+			void MeasureSoles()
+			{
+				for (int k = 0; k < 2; k++)
+				{
+					BoneIndex ankle = legs[k].end;
+					Matrix4x4 toAnkle = InvertMatrix(bindWorld[ankle.value]);
+					Vec3 a = BindOrigin(ankle);
+					soleHeel[k] = TransformedPosition(toAnkle, Vec3{ a.x, a.y, 0 });
+
+					// The ball is the child of the ankle furthest from it across the floor, so helper bones about the ankle, such as twist or volume bones, are passed over
+					float furthest = 0;
+					Vec3 ball{ 0, 0, 0 };
+					for (size_t i = (size_t)ankle.value + 1; i < parents.size(); i++)
+					{
+						if (parents[i] == ankle.value)
+						{
+							Vec3 c = BindOrigin(BoneIndex((int32)i));
+							float across = (c.x - a.x) * (c.x - a.x) + (c.y - a.y) * (c.y - a.y);
+							if (across > furthest)
+							{
+								furthest = across;
+								ball = c;
+							}
+						}
+					}
+
+					hasSoleBall[k] = furthest > 0;
+					if (hasSoleBall[k])
+					{
+						soleBall[k] = TransformedPosition(toAnkle, Vec3{ ball.x, ball.y, 0 });
+					}
+				}
 			}
 
 			void EnableFootIK(bool isEnabled) override
@@ -1051,6 +1303,10 @@ namespace Rococo::Dolls::IK
 
 			void SetFootSettings(const FootSettings& settings) override
 			{
+				if (!isfinite(settings.maxPelvisLift) || settings.maxPelvisLift < 0 || settings.maxPelvisLift > 2.0f)
+				{
+					Throw(0, "IDollRig.SetFootSettings: maxPelvisLift was %g. It has to be from 0 to 2 metres", settings.maxPelvisLift);
+				}
 				footSettings = settings;
 			}
 
@@ -1794,7 +2050,18 @@ namespace Rococo::Dolls::IK
 					if (r.isInUse && r.amount > 0) return true;
 				}
 				if (!leanSpine.empty() && (leanGoalPitch != 0 || leanGoalRoll != 0 || leanPitch != 0 || leanRoll != 0)) return true;
+				if (spineSpring.IsMoving() || headSpring.IsMoving()) return true;
+				for (auto& ls : limbSprings)
+				{
+					if (ls.isInUse) return true;
+				}
+				if (IsBreathing()) return true;
 				return false;
+			}
+
+			[[nodiscard]] bool IsBreathing() const
+			{
+				return breathingSettings.enabled && (!breathChest.empty() || !breathShoulders.empty() || !leanSpine.empty());
 			}
 
 			const RigReport& LastReport() const override
@@ -1961,6 +2228,33 @@ namespace Rococo::Dolls::IK
 				float pelvisOffset = ClampRange(lower, -fabsf(fs.maxPelvisDrop), fabsf(fs.maxPelvisRaise)) * footWeight;
 				float maxStretch = ClampRange(isfinite(fs.maxLegStretch) ? fs.maxLegStretch : 1.0f, 0.5f, 1.0f);
 
+				// Push down: a foot the animation puts below its sole plane would go into the floor. Its target rises by the push, so it stays on the floor, and the pelvis rises by the deepest push, as the push lifts the body.
+				// The other leg then reaches down for its own foot, and a foot it cannot reach lifts with the body (the stretch limit below)
+				float push[2] = { 0, 0 };
+				float pushLift = 0;
+				if (fs.allowPelvisLift)
+				{
+					for (int k = 0; k < 2; k++)
+					{
+						if (!hasFloor[k])
+						{
+							continue;
+						}
+
+						const Matrix4x4& ankleWorld = world[legs[k].end.value];
+						float lowest = TransformedPosition(ankleWorld, soleHeel[k]).z;
+						if (hasSoleBall[k])
+						{
+							float ballZ = TransformedPosition(ankleWorld, soleBall[k]).z;
+							lowest = ballZ < lowest ? ballZ : lowest;
+						}
+						push[k] = lowest < 0 ? -lowest : 0.0f;
+						pushLift = push[k] > pushLift ? push[k] : pushLift;
+					}
+					pushLift = ClampRange(pushLift, 0.0f, fabsf(fs.maxPelvisLift)) * footWeight;
+					pelvisOffset += pushLift;
+				}
+
 				Matrix4x4 footRotation[2];
 				for (int k = 0; k < 2; k++)
 				{
@@ -1972,7 +2266,7 @@ namespace Rococo::Dolls::IK
 				for (int k = 0; k < 2; k++)
 				{
 					const BoneChain2& leg = legs[k];
-					Vec3 target = ankles[k] + modelUp * (smoothedLift[k] * footWeight);
+					Vec3 target = ankles[k] + modelUp * ((smoothedLift[k] + push[k]) * footWeight);
 
 					// A floor further down than the pelvis can drop would pull the leg straight. The leg reaches no further than maxLegStretch of its length, or than the animation had it, if that is further, so the knee keeps a bend
 					Vec3 hip = Position(leg.root);
@@ -2008,9 +2302,11 @@ namespace Rococo::Dolls::IK
 					}
 
 					report.footLift[k] = smoothedLift[k] * footWeight;
+					report.footPush[k] = push[k];
 				}
 
 				report.pelvisOffset = pelvisOffset;
+				report.pelvisLift = pushLift;
 			}
 
 			// The slot of the limb with the chain, if it has a target with a weight, else null
@@ -2383,6 +2679,176 @@ namespace Rococo::Dolls::IK
 				report.leanRoll = Degrees(Radians{ leanRoll });
 			}
 
+			// Moves the springs on by dt in steps of at most 1/240 s. A spring is held within its limit, losing the speed that would take it further, and stops once it is back at rest
+			void AdvanceSprings(float dt)
+			{
+				const SpringSettings& ss = springSettings;
+				if (!(dt > 0))
+				{
+					return;
+				}
+
+				int32 n = (int32)ceilf(dt * 240.0f);
+				n = n < 1 ? 1 : (n > 240 ? 240 : n);
+				float h = dt / (float)n;
+				float maxAngle = Radians(Degrees{ fabsf(ss.maxAngle.degrees) });
+
+				auto advanceAngular = [&](AngularSpring& a)
+					{
+						if (!a.IsMoving()) return;
+						for (int32 i = 0; i < n; i++)
+						{
+							for (int j = 0; j < 3; j++)
+							{
+								a.v[j] += (-ss.stiffness * a.x[j] - ss.damping * a.v[j]) * h;
+								a.x[j] += a.v[j] * h;
+								if (a.x[j] > maxAngle) { a.x[j] = maxAngle; if (a.v[j] > 0) a.v[j] = 0; }
+								if (a.x[j] < -maxAngle) { a.x[j] = -maxAngle; if (a.v[j] < 0) a.v[j] = 0; }
+							}
+						}
+
+						bool isAtRest = true;
+						for (int j = 0; j < 3; j++)
+						{
+							if (fabsf(a.x[j]) > 1.0e-5f || fabsf(a.v[j]) > 1.0e-4f) isAtRest = false;
+						}
+						if (isAtRest)
+						{
+							a = AngularSpring{};
+						}
+					};
+
+				advanceAngular(spineSpring);
+				advanceAngular(headSpring);
+
+				float maxOffset = fabsf(ss.maxOffset);
+				for (auto& ls : limbSprings)
+				{
+					if (!ls.isInUse) continue;
+					for (int32 i = 0; i < n; i++)
+					{
+						ls.v += (ls.x * -ss.stiffness - ls.v * ss.damping) * h;
+						ls.x += ls.v * h;
+						float length = Length(ls.x);
+						if (length > maxOffset)
+						{
+							Vec3 out = length > 0 ? ls.x * (1.0f / length) : Vec3{ 0, 0, 0 };
+							ls.x = out * maxOffset;
+							float outwards = Dot(ls.v, out);
+							if (outwards > 0) ls.v = ls.v - out * outwards;
+						}
+					}
+
+					if (Length(ls.x) < 1.0e-5f && Length(ls.v) < 1.0e-4f)
+					{
+						ls = LimbSpring{};
+					}
+				}
+			}
+
+			// Turns each bone of the chain by an even share of a pitch forward about the body's left, a roll to the left about its forward and a yaw to the left about up, radians
+			void TurnChain(const std::vector<BoneIndex>& chain, float pitch, float roll, float yaw)
+			{
+				if (chain.empty() || (pitch == 0 && roll == 0 && yaw == 0))
+				{
+					return;
+				}
+
+				Vec3 left = Cross(MODEL_UP, modelForward);
+				float n = (float)chain.size();
+				Matrix4x4 step = RotationAboutAxis(left, pitch / n) * RotationAboutAxis(modelForward, -roll / n) * RotationAboutAxis(MODEL_UP, yaw / n);
+				for (BoneIndex b : chain)
+				{
+					RotateBone(b, step);
+				}
+			}
+
+			// The spine spring on the lean spine, after the lean, so the arms and head ride it
+			void SolveSpineSpring()
+			{
+				if (!spineSpring.IsMoving())
+				{
+					return;
+				}
+				TurnChain(leanSpine, spineSpring.x[0], spineSpring.x[1], spineSpring.x[2]);
+				report.springSpinePitch = Degrees(Radians{ spineSpring.x[0] });
+				report.springSpineRoll = Degrees(Radians{ spineSpring.x[1] });
+				report.springSpineYaw = Degrees(Radians{ spineSpring.x[2] });
+			}
+
+			// The head spring on the look-at chain, after the look-at
+			void SolveHeadSpring()
+			{
+				if (!headSpring.IsMoving())
+				{
+					return;
+				}
+				TurnChain(lookChain, headSpring.x[0], 0, headSpring.x[2]);
+				report.springHeadPitch = Degrees(Radians{ headSpring.x[0] });
+				report.springHeadYaw = Degrees(Radians{ headSpring.x[2] });
+			}
+
+			// The limb springs move the ends of their limbs after the limbs are solved, each end keeping its turn
+			void SolveLimbSprings(cr_m4x4 inverseModel)
+			{
+				for (auto& ls : limbSprings)
+				{
+					if (!ls.isInUse)
+					{
+						continue;
+					}
+
+					Vec3 offset = TransformedDirection(inverseModel, ls.x);
+					float length = Length(offset);
+					if (length < 1.0e-6f)
+					{
+						continue;
+					}
+
+					BoneIndex end = ls.chain.end;
+					Matrix4x4 endRotation = RotationPart(world[end.value]);
+					bool inReach = SolveChain(ls.chain, Position(end) + offset, DefaultPole(ls.chain));
+					UNUSED(inReach); // a spring pushing a straight limb further is only as far as it reaches
+					RotateBone(end, endRotation * TransposeMatrix(RotationPart(world[end.value])));
+					report.springLimbOffset = length > report.springLimbOffset ? length : report.springLimbOffset;
+				}
+			}
+
+			// Breathing: the phase moves on at the rate of the exertion, and at the top of the breath the chest pitches back by chestPitch and the shoulders rise by shoulderLift, deeper when exerted
+			void SolveBreathing(float dt)
+			{
+				const BreathingSettings& bs = breathingSettings;
+				if (!IsBreathing())
+				{
+					return;
+				}
+
+				float e = exertion > bs.exertion ? exertion : bs.exertion;
+				float rate = bs.rateHz * Lerp(1.0f, bs.exertedRateScale, e);
+				if (dt > 0 && isfinite(dt))
+				{
+					breathPhase = fmodf(breathPhase + rate * dt, 1.0f);
+				}
+
+				float depth = Lerp(1.0f, bs.exertedDepthScale, e);
+				float breath = 0.5f - 0.5f * cosf(2.0f * 3.14159265f * breathPhase); // 0 breathed out, 1 at the top of the breath, smooth at both
+				float pitch = Radians(Degrees{ bs.chestPitch.degrees }) * depth * breath;
+				float lift = bs.shoulderLift * depth * breath;
+
+				TurnChain(breathChest.empty() ? leanSpine : breathChest, -pitch, 0, 0);
+				if (lift > 0)
+				{
+					for (BoneIndex b : breathShoulders)
+					{
+						TranslateBone(b, MODEL_UP * lift);
+					}
+				}
+
+				report.breathPitch = Degrees(Radians{ pitch });
+				report.breathLift = lift;
+				report.breathPhase = breathPhase;
+			}
+
 			void SolveLookAt(cr_m4x4 inverseModel, float dt)
 			{
 				report.lookWeight = lookWeight;
@@ -2544,6 +3010,8 @@ namespace Rococo::Dolls::IK
 					}
 				}
 
+				AdvanceSprings(dt);
+
 				report = RigReport{};
 				report.lookDirection = modelForward;
 				report.eyeDirection = modelForward;
@@ -2573,11 +3041,15 @@ namespace Rococo::Dolls::IK
 				// then the limbs, each placed and then its end turned, then the fingers, which curl in the space of the hand that carries them, then the head, which looks from where the body ended up
 				SolveFeet(model, inverseModel, dt, surroundings.floor);
 				SolveLean(dt);
+				SolveSpineSpring();
+				SolveBreathing(dt);
 				UpdateAnchoredGoals(model); // so the follow-through of an anchored limb reaches for where its anchor is before the limbs are solved
 				SolveReach(inverseModel, dt);
 				SolveLimbs(model, inverseModel);
+				SolveLimbSprings(inverseModel);
 				SolveGrips();
 				SolveLookAt(inverseModel, dt);
+				SolveHeadSpring();
 
 				for (int32 i = 0; i < n; i++)
 				{

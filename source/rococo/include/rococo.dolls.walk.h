@@ -20,7 +20,11 @@
 //    backwards steps land ball first, and the knees point along the facing. With no speed and a facing to turn to the doll turns on the spot in pivot steps.
 //  - Asked for more than runThresholdSpeed, the walk blends into a run: shorter, longer, higher swings, and the next foot lifts before the swinging one lands, so both feet are in the air (the flight), the pelvis lowest at mid stance.
 //  - Landing from flight, a step down or a host's NotifyLanding dips the pelvis on a damped spring. The torso leans into acceleration and banks into turns (IDollRig::SetBodyLean on the spine of SetLeanSpine).
-//  - Free arms swing against the leg on their side. An arm the host is using (SetArmBusy, which IDollHouse sets itself when a script gives the arm a target) is left to the host.
+//  - Free arms swing against the leg on their side, hung from the shoulder as the torso leans and banks: their targets are fixed to the bone that carries the arm (IDollRig::SetLimbTargetOnBone), so they ride the lean.
+//    An arm the host is using (SetArmBusy, which IDollHouse sets itself when a script gives the arm a target) is left to the host.
+//  - Stairs: a step onto a floor stairMinRiseMetres or more above or below the foot's own is a stair step. The stride shortens (stairStrideFraction) and the body slows with it, the swinging foot lifts higher (stairLiftExtraMetres) and earlier going up,
+//    its landing moves so the whole sole is on one tread, and a swinging heel or ball that would clip a riser or a step's nose is lifted clear of it. The torso pitches forward climbing (stairLeanUp) and leans back a little descending (stairLeanDown).
+//    No heel or ball goes below its floor: WalkReport.worstSolePenetration measures it.
 //
 // Conventions as in rococo.dolls.ik.h: world space metres, Z up. Angles are Degrees, rates are per second (a rate r closes the fraction 1 - exp(-r dt) of a gap each frame, 0 is instant).
 // The body frame of the walker is x forward (the rig's model forward), y left, z up, from the model origin, which is on the floor under the doll.
@@ -134,6 +138,14 @@ namespace Rococo::Dolls::IK
 		Degrees maxLeanPitch{ 15.0f };        // The most the torso pitches or rolls
 		Degrees maxLeanRoll{ 10.0f };
 		float leanRate = 5.0f;                // How fast the lean follows its goal, per second
+
+		// ---- Stairs: a step to a floor at least stairMinRiseMetres above or below the foot's own (up to maxStepUpMetres and maxStepDownMetres) ----
+		float stairMinRiseMetres = 0.06f;     // The least rise or drop of a step that counts as a stair
+		float stairStrideFraction = 0.6f;     // On stairs the stride, and the speed with it, is this fraction of that on the flat
+		float stairLiftExtraMetres = 0.05f;   // A swinging foot lifts this much higher stepping up, half of it stepping down, and rises earlier stepping up
+		Degrees stairLeanUp{ 6.0f };          // The torso pitches forward this much climbing...
+		Degrees stairLeanDown{ 3.0f };        // ...and back this much descending, on top of the lean of acceleration
+		float stairBlendRate = 4.0f;          // How fast the stair gait blends in and out, per second
 	};
 
 	// What the host wants the body to do. The walker steers towards it
@@ -190,6 +202,10 @@ namespace Rococo::Dolls::IK
 		int32 crossoverFrames;       // Frames since Start in which footGap was under half of footClearanceMetres. Strafing and backpedalling should never allow it; a sharp turn of the default walk may bring the feet that close
 		Degrees leanPitch;           // The torso lean given to the rig: forward positive...
 		Degrees leanRoll;            // ...and to the left positive
+		float stairBlend;            // 1 climbing stairs, -1 descending, 0 on the flat, eased between
+		bool isOnStairs;             // The stair gait is mostly in: |stairBlend| > 0.5
+		int32 stairSteps;            // Stair steps since Start
+		float worstSolePenetration;  // The deepest a heel or ball of either foot went below the floor under it since Start, metres. 0 if never
 	};
 
 	// Walks one doll with its rig. Made by CreateDollWalker for the skeleton the rig was made for

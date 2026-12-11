@@ -115,14 +115,16 @@ namespace Rococo::Dolls::IK
 			roll = Clampf(atan2f(-b, c > 0.01f ? c : 0.01f), -maxRoll, maxRoll);
 		}
 
-		// Where the swinging foot is at t, 0 to 1, of its swing: smoothly along the ground, rising early when it steps up and dropping late when it steps down, so it clears the edge, plus lift times sin(pi t)
-		[[nodiscard]] Vec3 SwingArc(cr_vec3 from, cr_vec3 to, float t, float lift)
+		// Where the swinging foot is at t, 0 to 1, of its swing: smoothly along the ground, rising early when it steps up and dropping late when it steps down, so it clears the edge, plus lift times sin(pi t).
+		// With earlyLift, as for a stair step up, the lift peaks at about a third of the swing rather than half way, and the foot moves forward a little later, so the toes are high before they reach the riser
+		[[nodiscard]] Vec3 SwingArc(cr_vec3 from, cr_vec3 to, float t, float lift, bool earlyLift)
 		{
-			float s = SmoothStep01(t);
+			float s = earlyLift ? SmoothStep01((t - 0.1f) / 0.9f) : SmoothStep01(t);
 			Vec3 p = Lerp(from, to, s);
 			float rise = to.z - from.z;
-			float base = from.z + rise * (rise > 0 ? SmoothStep01(3.0f * t) : SmoothStep01(3.0f * t - 2.0f));
-			p.z = base + lift * sinf(PI_F * t);
+			float base = from.z + rise * (rise > 0 ? SmoothStep01((earlyLift ? 4.0f : 3.0f) * t) : SmoothStep01(3.0f * t - 2.0f));
+			float tl = earlyLift ? powf(Clampf(t, 0, 1), 0.6f) : t;
+			p.z = base + lift * sinf(PI_F * tl);
 			return p;
 		}
 
@@ -203,6 +205,7 @@ namespace Rococo::Dolls::IK
 			HString chain;
 			BoneTriple bones;
 			float length = 0;
+			int32 anchor = -1;        // the parent of the arm's root, such as a clavicle, that its targets are fixed to, so the hand rides the lean of the torso
 			bool isBusy = false;      // the host uses it
 			bool isDriven = false;    // the walker gave it a target, which Stop clears
 		};
@@ -233,6 +236,8 @@ namespace Rococo::Dolls::IK
 			float toeOff = 0;         // radians, toes down as it pushes off
 			float strike = 0;         // radians, toes up as the heel strikes, negative for toes down as the ball lands first
 			float swingOut = 0;       // metres out from the other foot at mid swing
+			float baseLift = 0.08f;   // the lift of the gait, before any stair lift
+			bool isStair = false;     // it steps up or down by stairMinRiseMetres or more
 			int32 order = 0;          // the order in which the swings began
 			Vec3 fromPos{ 0, 0, 0 };
 			FootTurn fromTurn;
@@ -306,6 +311,13 @@ namespace Rococo::Dolls::IK
 			Vec3 lastVelocity{ 0, 0, 0 };
 			Vec3 smoothedAcceleration{ 0, 0, 0 };
 			bool hasVelocity = false;
+
+			// Stairs: the goal of the blend (1 up, -1 down, 0 flat), the blend, the stair steps taken, whether the last landing was a step down a stair, and the deepest a sole went below its floor
+			float stairGoal = 0;
+			float stairBlend = 0;
+			int32 stairSteps = 0;
+			bool lastLandingWasStairDown = false;
+			float worstPenetration = 0;
 
 			int32 steps = 0;
 			int32 forcedSteps = 0;
@@ -579,6 +591,7 @@ namespace Rococo::Dolls::IK
 					arm.chain = "";
 					arm.bones = BoneTriple{};
 					arm.length = 0;
+					arm.anchor = -1;
 					return;
 				}
 
@@ -586,6 +599,7 @@ namespace Rococo::Dolls::IK
 				arm.chain = chainBones;
 				arm.bones = t;
 				arm.length = Length(BindOrigin(t.mid) - BindOrigin(t.root)) + Length(BindOrigin(t.end) - BindOrigin(t.mid));
+				arm.anchor = parents[t.root];
 			}
 
 			void SetArms(cstr leftArm, cstr rightArm) override
@@ -685,6 +699,12 @@ namespace Rococo::Dolls::IK
 				CheckRange("maxLeanPitch", s.maxLeanPitch, 0, 45.0f);
 				CheckRange("maxLeanRoll", s.maxLeanRoll, 0, 45.0f);
 				CheckRange("leanRate", s.leanRate, 0, 1000.0f);
+				CheckRange("stairMinRiseMetres", s.stairMinRiseMetres, 0.01f, 2.0f);
+				CheckRange("stairStrideFraction", s.stairStrideFraction, 0.2f, 1.0f);
+				CheckRange("stairLiftExtraMetres", s.stairLiftExtraMetres, 0, 1.0f);
+				CheckRange("stairLeanUp", s.stairLeanUp, 0, 30.0f);
+				CheckRange("stairLeanDown", s.stairLeanDown, 0, 30.0f);
+				CheckRange("stairBlendRate", s.stairBlendRate, 0, 1000.0f);
 				ws = s;
 				dipPerVelocity = MeasureDipPerVelocity(ws.landingStiffness, ws.landingDamping);
 			}
@@ -882,7 +902,13 @@ namespace Rococo::Dolls::IK
 				leanRoll = 0;
 				hasVelocity = false;
 				smoothedAcceleration = Vec3{ 0, 0, 0 };
+				stairGoal = 0;
+				stairBlend = 0;
+				stairSteps = 0;
+				lastLandingWasStairDown = false;
+				worstPenetration = 0;
 				rig.SetBodyLean(Degrees{ 0 }, Degrees{ 0 });
+				rig.SetExertion(0);
 
 				for (auto& arm : arms)
 				{
@@ -1036,8 +1062,11 @@ namespace Rococo::Dolls::IK
 				}
 
 				rig.SetBodyLean(Degrees{ 0 }, Degrees{ 0 });
+				rig.SetExertion(0);
 				leanPitch = 0;
 				leanRoll = 0;
+				stairGoal = 0;
+				stairBlend = 0;
 				dip = 0;
 				dipVelocity = 0;
 				swings[0].active = false;
@@ -1110,6 +1139,9 @@ namespace Rococo::Dolls::IK
 				DriveLegs();
 				DriveArms(pose);
 				CountFrame();
+				MeasurePenetration(floor);
+				float climb = stairBlend > 0 ? 0.5f * stairBlend : 0.0f;
+				rig.SetExertion(runBlend > climb ? runBlend : climb);
 				FillReport();
 			}
 
@@ -1200,6 +1232,7 @@ namespace Rococo::Dolls::IK
 				float limit = Lerp(ws.speed * direction, ws.runSpeed, runBlend);
 				goal = goal < limit ? goal : limit;
 				goal *= alignment;
+				goal *= StairStrideScale(); // on stairs the stride is shorter, and so the pace
 
 				// The stride is the speed times the step period, at most the longest step
 				float cap = MaxStepNow() / PeriodNow();
@@ -1273,7 +1306,14 @@ namespace Rococo::Dolls::IK
 				float across = Dot(smoothedAcceleration, Leftward(yaw));
 				float maxPitch = Radiansf(ws.maxLeanPitch);
 				float maxRoll = Radiansf(ws.maxLeanRoll);
-				float pitchGoal = Clampf(Radiansf(ws.leanPerAcceleration) * along + Radiansf(ws.runLean) * runBlend, -maxPitch, maxPitch);
+				if (!IsMoving())
+				{
+					stairGoal = 0; // standing on stairs she stands upright
+				}
+				stairBlend += (stairGoal - stairBlend) * RateFraction(ws.stairBlendRate, dt);
+				if (fabsf(stairBlend - stairGoal) < 1.0e-4f) stairBlend = stairGoal;
+				float stairLean = stairBlend > 0 ? Radiansf(ws.stairLeanUp) * stairBlend : Radiansf(ws.stairLeanDown) * stairBlend;
+				float pitchGoal = Clampf(Radiansf(ws.leanPerAcceleration) * along + Radiansf(ws.runLean) * runBlend + stairLean, -maxPitch, maxPitch);
 				float rollGoal = Clampf(Radiansf(ws.bankPerAcceleration) * across, -maxRoll, maxRoll);
 				if (IsEasingIn())
 				{
@@ -1324,9 +1364,21 @@ namespace Rococo::Dolls::IK
 						steps++;
 						supportClock = 0;
 
-						// A step down beyond autoLandingDropMetres lands as a fall from the height above it, and a landing from flight as runLandingImpact
+						// A step down beyond autoLandingDropMetres lands as a fall from the height above it, and a landing from flight as runLandingImpact.
+						// Going on down a flight of stairs, each foot landing below the other after a stair step down, is a controlled descent, not a fall, so only the first step down a flight dips the pelvis
 						float drop = sw.fromGround - sw.toGround;
-						float impact = drop > ws.autoLandingDropMetres ? sqrtf(2.0f * 9.81f * (drop - ws.autoLandingDropMetres)) : 0.0f;
+						bool isStairDown = sw.isStair && drop > 0 && feet[1 - i].ground - sw.toGround >= ws.stairMinRiseMetres;
+						bool isDescending = isStairDown && lastLandingWasStairDown;
+						float impact = (drop > ws.autoLandingDropMetres && !isDescending) ? sqrtf(2.0f * 9.81f * (drop - ws.autoLandingDropMetres)) : 0.0f;
+						lastLandingWasStairDown = isStairDown;
+						if (sw.isStair)
+						{
+							stairSteps++;
+						}
+						else if (sw.moving)
+						{
+							stairGoal = 0;
+						}
 						if (fromFlight)
 						{
 							float flightImpact = ws.runLandingImpact * runBlend;
@@ -1337,7 +1389,8 @@ namespace Rococo::Dolls::IK
 					else
 					{
 						float s = SmoothStep01(sw.t);
-						f.pinned = SwingArc(sw.fromPos, sw.toPos, sw.t, sw.lift);
+						bool earlyLift = sw.isStair && sw.toGround > sw.fromGround;
+						f.pinned = SwingArc(sw.fromPos, sw.toPos, sw.t, sw.lift, earlyLift);
 						if (sw.swingOut > 0)
 						{
 							f.pinned = f.pinned + Leftward(yaw) * (Sigma(i) * sw.swingOut * sinf(PI_F * sw.t));
@@ -1348,6 +1401,7 @@ namespace Rococo::Dolls::IK
 						f.turn.roll = SwingRoll(sw.t, sw.fromTurn.roll, sw.toeOff, sw.strike);
 						f.ground = sw.fromGround < sw.toGround ? sw.fromGround : sw.toGround;
 						f.normal = sw.toNormal;
+						ClearSwingingSole(i, floor);
 					}
 				}
 
@@ -1548,6 +1602,7 @@ namespace Rococo::Dolls::IK
 				sw.t = 0;
 				sw.seconds = StepSecondsNow();
 				sw.lift = Lerp(ws.liftMetres, ws.runLiftMetres, runBlend);
+				sw.baseLift = sw.lift;
 				sw.order = ++swingOrder;
 				sw.fromPos = f.pinned;
 				sw.fromTurn = f.turn; // the swing rolls on from the heel rise, or a heel strike not yet laid down
@@ -1585,7 +1640,7 @@ namespace Rococo::Dolls::IK
 					float travel = Travel(speed, goalSpeed, accel, remaining);
 					float change = accel * remaining;
 					float landingSpeed = speed + Clampf(goalSpeed - speed, -change, change);
-					float stride = StrideFor(landingSpeed);
+					float stride = StrideFor(landingSpeed); // the stair stride is in the speed, which StairStrideScale slows
 					lead = travel + 0.5f * stride + Sigma(i) * TravelSideways() * 0.5f * stride;
 				}
 				else
@@ -1596,6 +1651,7 @@ namespace Rococo::Dolls::IK
 
 				local.z = 0;
 				Vec3 spot = BodyPoint(root, yaw, local) + Forward(travelYaw) * lead;
+				Vec3 home = BodyPoint(root, yaw, local);
 
 				// With a facing apart from the travel the feet never cross: the landing keeps footClearanceMetres to its own side of the other foot, across the facing. The default walk, which travels the way it faces, is left as it was
 				int o = 1 - i;
@@ -1611,12 +1667,145 @@ namespace Rococo::Dolls::IK
 				// The floor is searched from the floor the foot stands on now, so a step within maxStepUpMetres or maxStepDownMetres of it is found
 				float reference = feet[o].ground > sw.fromGround ? feet[o].ground : sw.fromGround;
 				FloorSample s = SampleFloor(floor, spot.x, spot.y, reference);
+
+				// Stairs: a step up or down by stairMinRiseMetres or more, from a level floor to a level floor (a ramp is not a stair), shortens to the stair stride, and its landing moves so the whole sole is on one tread
+				sw.isStair = false;
+				if (sw.moving && floor)
+				{
+					const float levelZ = 0.985f; // within about 10 degrees of level
+					bool fromLevel = feet[i].normal.z > levelZ;
+					auto isStairTo = [&](const FloorSample& to) { return fromLevel && to.normal.z > levelZ && fabsf(to.height - sw.fromGround) >= ws.stairMinRiseMetres; };
+					bool isStair = isStairTo(s);
+					if (isStair && stairBlend * (s.height - sw.fromGround) <= 0 && ws.stairStrideFraction < 1.0f)
+					{
+						// The first step onto stairs: the stride shortens now, rather than as the blend comes in
+						spot = home + (spot - home) * ws.stairStrideFraction;
+						s = SampleFloor(floor, spot.x, spot.y, reference);
+						isStair = isStairTo(s);
+					}
+
+					if (fromLevel && s.normal.z > levelZ && FitSoleToTread(i, floor, reference, OUT spot))
+					{
+						s = SampleFloor(floor, spot.x, spot.y, reference);
+						isStair = isStairTo(s);
+					}
+
+					if (isStair)
+					{
+						sw.isStair = true;
+						stairGoal = s.height > sw.fromGround ? 1.0f : -1.0f;
+					}
+				}
+				sw.lift = sw.baseLift + (sw.isStair ? (s.height > sw.fromGround ? ws.stairLiftExtraMetres : 0.5f * ws.stairLiftExtraMetres) : 0.0f);
+
 				sw.toTurn = FootTurn{};
 				sw.toTurn.yaw = yaw;
 				Align(s.normal, yaw, OUT sw.toTurn.slopePitch, OUT sw.toTurn.slopeRoll);
 				sw.toGround = s.height;
 				sw.toNormal = s.normal;
 				sw.toPos = StandingAnkle(i, Vec3{ spot.x, spot.y, s.height }, sw.toTurn);
+			}
+
+			// The fraction of the flat stride and pace on stairs, by the stair blend
+			[[nodiscard]] float StairStrideScale() const
+			{
+				return Lerp(1.0f, ws.stairStrideFraction, fabsf(stairBlend));
+			}
+
+			// The sole of foot i along its heading, from the ankle: from the heel, behind the ankle by a quarter of the ankle to ball length, to the toe tips, ahead of the ball by half that length.
+			// The walker knows only the ankle and the ball, so the heel and toes are taken in proportion to them
+			[[nodiscard]] float HeelBack(int i) const { return 0.25f * legs[i].toeForward; }
+			[[nodiscard]] float ToeFront(int i) const { return 1.5f * legs[i].toeForward; }
+
+			// Moves a stair landing along the travel, by up to 25 cm, to the nearest spot where the heel, the ankle, the ball and the toes are on one floor, so no part of the foot hangs over a step's nose or lands against a riser.
+			// The floor under the spot sets the height. False if the spot already fits, or no spot within reach does
+			[[nodiscard]] bool FitSoleToTread(int i, const IDollFloorQuery* floor, float reference, IN OUT Vec3& spot) const
+			{
+				Vec3 f = Forward(yaw);
+				Vec3 travel = Forward(travelYaw);
+				auto fits = [&](cr_vec3 p)
+					{
+						float h0 = SampleFloor(floor, p.x, p.y, reference).height;
+						const float along[3] = { -HeelBack(i), legs[i].toeForward, ToeFront(i) };
+						for (float a : along)
+						{
+							Vec3 q = p + f * a;
+							if (fabsf(SampleFloor(floor, q.x, q.y, reference).height - h0) > 0.5f * ws.stairMinRiseMetres) return false;
+						}
+						return true;
+					};
+
+				if (legs[i].toeForward <= 0 || fits(spot))
+				{
+					return false;
+				}
+
+				for (int32 k = 1; k <= 25; k++)
+				{
+					float d = 0.01f * (float)k;
+					Vec3 ahead = spot + travel * d;
+					if (fits(ahead)) { spot = ahead; return true; }
+					Vec3 behind = spot - travel * d;
+					if (fits(behind)) { spot = behind; return true; }
+				}
+				return false;
+			}
+
+			// How far the floor under the point is above it, from a search maxStepUpMetres up and 5 cm down. 0 or less if the point is on or over the floor, or there is no floor there
+			[[nodiscard]] float PenetrationAt(const IDollFloorQuery* floor, cr_vec3 p) const
+			{
+				FloorHit hit;
+				if (floor && floor->TryGetFloor(p, Metres{ ws.maxStepUpMetres }, Metres{ 0.05f }, OUT hit) && isfinite(hit.height))
+				{
+					return hit.height - p.z;
+				}
+				return 0;
+			}
+
+			// A swinging foot whose heel, ball or toes would go into the floor, as into a riser or over a step's nose, is lifted clear of it.
+			// The heel is the point under the ankle, as WalkReport has it, since a heel strike turns the foot about it. The toes are checked only while the foot is not up on its ball, as the toes bend at a toe off
+			void ClearSwingingSole(int i, const IDollFloorQuery* floor)
+			{
+				if (!floor)
+				{
+					return;
+				}
+
+				Foot& f = feet[i];
+				Vec3 shownNow = RolledAnkle(i, f.pinned, f.turn);
+				float sole = -legs[i].ankle.z;
+				const Vec3 points[3] = { Vec3{ 0, 0, sole }, Vec3{ legs[i].toeForward, 0, sole }, Vec3{ ToeFront(i), 0, sole } };
+				int32 nPoints = f.turn.roll > 0 ? 2 : 3;
+				float worst = 0;
+				for (int32 k = 0; k < nPoints; k++)
+				{
+					float pen = PenetrationAt(floor, shownNow + TurnFootVector(f.turn, points[k], true));
+					worst = pen > worst ? pen : worst;
+				}
+
+				if (worst > 0)
+				{
+					f.pinned.z += worst;
+				}
+			}
+
+			// The deepest that the heel or ball of either foot (as WalkReport reports them) is below the floor under it, kept since Start
+			void MeasurePenetration(const IDollFloorQuery* floor)
+			{
+				if (!floor)
+				{
+					return;
+				}
+
+				for (int i = 0; i < 2; i++)
+				{
+					const Foot& f = feet[i];
+					Vec3 heel = f.shown + TurnFootVector(f.turn, Vec3{ 0, 0, -legs[i].ankle.z }, true);
+					Vec3 ball = f.shown + TurnFootVector(f.turn, Vec3{ legs[i].toeForward, 0, -legs[i].ankle.z }, true);
+					float a = PenetrationAt(floor, heel), b = PenetrationAt(floor, ball);
+					float worst = a > b ? a : b;
+					worstPenetration = worst > worstPenetration ? worst : worstPenetration;
+				}
 			}
 
 			// The root: the floor of the stance feet less the crouch, plus the bob at mid swing (walking) or the bounce (running: highest in flight, lowest at mid stance), shifted towards the stance foot at mid swing when walking,
@@ -1873,16 +2062,40 @@ namespace Rococo::Dolls::IK
 						continue;
 					}
 
+					// The shoulder as animated, without the IK of the last solve. The target is fixed to the bone that carries the arm (its anchor), so when the rig leans and banks the torso the target moves with the shoulder,
+					// and the arm hangs from the leaned shoulder rather than reaching back to where the shoulder would be upright. The hang below the shoulder is turned back by the lean first, so after the rig leans it the hand still hangs down
 					Vec3 shoulder;
-					TransformPosition(model, pose.GetBoneWorld(arm.bones.root).GetPosition(), OUT shoulder);
+					TransformPosition(model, AnimatedWorld(pose, arm.bones.root).GetPosition(), OUT shoulder);
 					float sideSign = i == 0 ? 1.0f : -1.0f;
 					Vec3 handLocal{ swingMetres * ArmSwing(i), ws.armOutwardsMetres * sideSign, -hang * arm.length };
 					Vec3 hand = shoulder + ToWorldDirection(handLocal);
 					Vec3 elbowOffset = ToWorldDirection(Vec3{ -0.5f, 0.2f * sideSign, 0 });
 					Vec3 pole = Lerp(shoulder, hand, 0.5f) + elbowOffset;
-					rig.SetLimbTarget(arm.chain, hand, pole, 1.0f);
+					if (arm.anchor >= 0)
+					{
+						Vec3 hangUnleaned = RotateAbout(RotateAbout(hand - shoulder, Leftward(yaw), -leanPitch), Forward(yaw), leanRoll); // the lean is a pitch about the body's left, then a roll to the left
+						Matrix4x4 toAnchor = InvertMatrix(model * AnimatedWorld(pose, arm.anchor));
+						Vec3 anchorPoint;
+						TransformPosition(toAnchor, shoulder + hangUnleaned, OUT anchorPoint);
+						rig.SetLimbTargetOnBone(arm.chain, names[arm.anchor], anchorPoint, pole, 1.0f);
+					}
+					else
+					{
+						rig.SetLimbTarget(arm.chain, hand, pole, 1.0f);
+					}
 					arm.isDriven = true;
 				}
+			}
+
+			// The model space transform of the bone as animated: its local transforms from the root, without IK corrections
+			[[nodiscard]] Matrix4x4 AnimatedWorld(const ISkeletonPose& pose, int32 bone) const
+			{
+				Matrix4x4 m = pose.GetBoneLocal(bone);
+				for (int32 p = parents[bone]; p >= 0; p = parents[p])
+				{
+					m = pose.GetBoneLocal(p) * m;
+				}
+				return m;
 			}
 
 			void FillReport()
@@ -1931,6 +2144,10 @@ namespace Rococo::Dolls::IK
 				report.crossoverFrames = crossoverFrames;
 				report.leanPitch = Degrees{ leanPitch / DEGREES_TO_RADIANS_QUOTIENT() };
 				report.leanRoll = Degrees{ leanRoll / DEGREES_TO_RADIANS_QUOTIENT() };
+				report.stairBlend = stairBlend;
+				report.isOnStairs = fabsf(stairBlend) > 0.5f;
+				report.stairSteps = stairSteps;
+				report.worstSolePenetration = worstPenetration;
 			}
 		};
 	}

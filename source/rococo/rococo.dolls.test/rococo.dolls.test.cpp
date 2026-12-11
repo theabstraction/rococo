@@ -6698,6 +6698,126 @@ void TestAnchoredLimbs()
 	printf("IK anchored limbs: passed (lock on the anchor, same frame follow, end offset, end orientation on the anchor, world target replaces it, offsets outlive idle slots, errors)\n");
 }
 
+// Push down (FootSettings.allowPelvisLift): an animation that pushes a foot below its sole plane lifts the pelvis, rather than putting the foot through the floor
+void TestFootPushLift()
+{
+	using namespace IK;
+	using namespace Skinning;
+
+	IKBiped biped;
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(biped.Array());
+	AutoFree<IDollRig> rig = CreateDollRig(biped.Array());
+
+	const int32 PELVIS = 1, HIP_L = 2, KNEE_L = 3, ANKLE_L = 4, HIP_R = 6, KNEE_R = 7, ANKLE_R = 8;
+	pose->SetRotation(HIP_L, Euler(20, 0, 0));
+	pose->SetRotation(KNEE_L, Euler(-40, 0, 0));
+	pose->SetRotation(HIP_R, Euler(20, 0, 0));
+	pose->SetRotation(KNEE_R, Euler(-40, 0, 0));
+	pose->SetRotation(ANKLE_L, Euler(20, 0, 0)); // the feet level
+	pose->SetRotation(ANKLE_R, Euler(20, 0, 0));
+
+	rig->SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
+	FootSettings fs = rig->GetFootSettings();
+	VALIDATE(fs.allowPelvisLift && fs.maxPelvisLift == 0.3f);
+	fs.rate = 0;
+	fs.blendRate = 0;
+	rig->SetFootSettings(fs);
+	rig->EnableFootIK(true);
+
+	VALIDATE(Throws([&]() { FootSettings bad = fs; bad.maxPelvisLift = -0.1f; rig->SetFootSettings(bad); }));
+	VALIDATE(Throws([&]() { FootSettings bad = fs; bad.maxPelvisLift = std::numeric_limits<float>::quiet_NaN(); rig->SetFootSettings(bad); }));
+	VALIDATE(rig->GetFootSettings().maxPelvisLift == 0.3f);
+
+	AutoFree<IStepFloorSupervisor> floor = CreateStepFloor();
+	floor->SetPlane(0, Vec3{ 0, 0, 1 });
+	const float dt = 1.0f / 60.0f;
+	Matrix4x4 model = Matrix4x4::Translate(Vec3{ 1, 2, 0 });
+	auto solve = [&]()
+		{
+			pose->ClearIKCorrections();
+			rig->Solve(*pose, model, dt, DollSurroundings{ floor });
+		};
+
+	auto setPelvisHeight = [&](float z)
+		{
+			Geometry::Transform t;
+			t.rotation = Quat();
+			t.scale = Vec3{ 1, 1, 1 };
+			t.translation = Vec3{ 0, 0, z };
+			pose->SetLocalTransform(PELVIS, t);
+		};
+
+	// The lowest of the heel and ball sole points of the foot as animated, model space. The ankle is 5 cm above its sole, the ball 12 cm ahead of it
+	auto animatedSole = [&](int32 ankle)
+		{
+			pose->ClearIKCorrections();
+			Matrix4x4 w = pose->GetBoneWorld(ankle);
+			float heel = Apply(w, Vec3{ 0, 0, -0.05f }).z;
+			float ball = Apply(w, Vec3{ 0, 0.12f, -0.05f }).z;
+			return heel < ball ? heel : ball;
+		};
+
+	// The same of the foot as posed, with its IK, in the world
+	auto posedSole = [&](int32 ankle)
+		{
+			Matrix4x4 w = model * pose->GetBoneWorld(ankle);
+			float heel = Apply(w, Vec3{ 0, 0, -0.05f }).z;
+			float ball = Apply(w, Vec3{ 0, 0.12f, -0.05f }).z;
+			return heel < ball ? heel : ball;
+		};
+
+	const RigReport& r = rig->LastReport();
+
+	// Knees bent, the soles 5.7 cm up: nothing pushes
+	setPelvisHeight(1.0f);
+	float rest = animatedSole(ANKLE_L);
+	VALIDATE(rest > 0.05f);
+	solve();
+	VALIDATE(r.pelvisLift == 0 && r.footPush[0] == 0 && r.footPush[1] == 0);
+
+	// Both feet pushed 4 cm into the floor by the animation, as at the start of a jump: the pelvis lifts 4 cm, and both feet stay on the floor
+	setPelvisHeight(1.0f - rest - 0.04f);
+	float push = -animatedSole(ANKLE_L);
+	VALIDATE(NearlyEqual(push, 0.04f, 1.0e-4f));
+	float pelvisAnimated = BonePosition(*pose, model, PELVIS).z;
+	solve();
+	printf("Foot push: both feet pushed %.4f m, pelvis lifted %.4f m (offset %.4f), soles at %.5f %.5f m\n", push, r.pelvisLift, r.pelvisOffset, posedSole(ANKLE_L), posedSole(ANKLE_R));
+	VALIDATE(NearlyEqual(r.pelvisLift, push, 1.0e-4f) && NearlyEqual(r.pelvisOffset, push, 1.0e-4f));
+	VALIDATE(NearlyEqual(r.footPush[0], push, 1.0e-4f) && NearlyEqual(r.footPush[1], push, 1.0e-4f));
+	VALIDATE(NearlyEqual(BonePosition(*pose, model, PELVIS).z, pelvisAnimated + push, 1.0e-3f));
+	VALIDATE(fabsf(posedSole(ANKLE_L)) < 1.0e-3f && fabsf(posedSole(ANKLE_R)) < 1.0e-3f);
+	VALIDATE(r.footPlanted[0] && r.footPlanted[1] && r.limbsOutOfReach == 0);
+
+	// One foot: the soles on the floor, then the left leg straightens and pushes its foot down. The pelvis lifts by its push, the left foot stays on the floor, and the right leg reaches down to keep its foot on the floor
+	setPelvisHeight(1.0f - rest);
+	pose->SetRotation(HIP_L, Euler(15, 0, 0));
+	pose->SetRotation(KNEE_L, Euler(-30, 0, 0));
+	pose->SetRotation(ANKLE_L, Euler(15, 0, 0));
+	float pushLeft = -animatedSole(ANKLE_L);
+	VALIDATE(pushLeft > 0.022f && fabsf(animatedSole(ANKLE_R)) < 1.0e-4f);
+	solve();
+	printf("Foot push: left foot pushed %.4f m, pelvis lifted %.4f m, soles at %.5f %.5f m\n", pushLeft, r.pelvisLift, posedSole(ANKLE_L), posedSole(ANKLE_R));
+	VALIDATE(NearlyEqual(r.pelvisLift, pushLeft, 1.0e-4f) && NearlyEqual(r.footPush[0], pushLeft, 1.0e-4f) && r.footPush[1] < 1.0e-4f);
+	VALIDATE(fabsf(posedSole(ANKLE_L)) < 1.0e-3f && fabsf(posedSole(ANKLE_R)) < 1.0e-3f);
+	VALIDATE(r.limbsOutOfReach == 0);
+
+	// The lift is limited by maxPelvisLift
+	fs.maxPelvisLift = 0.02f;
+	rig->SetFootSettings(fs);
+	solve();
+	VALIDATE(NearlyEqual(r.pelvisLift, 0.02f, 1.0e-5f));
+
+	// Turned off, the foot goes into the floor as it did before
+	fs.maxPelvisLift = 0.3f;
+	fs.allowPelvisLift = false;
+	rig->SetFootSettings(fs);
+	solve();
+	VALIDATE(r.pelvisLift == 0 && r.footPush[0] == 0);
+	VALIDATE(posedSole(ANKLE_L) < -0.015f);
+
+	printf("IK foot push lift: passed\n");
+}
+
 void TestIK()
 {
 	TestIKRotations();
@@ -6713,6 +6833,7 @@ void TestIK()
 	TestPelvisDrop();
 	TestReachFollowThrough();
 	TestAnchoredLimbs();
+	TestFootPushLift();
 }
 
 // ---- Procedural walking (IDollWalker, rococo.dolls.walk.h) ----
@@ -7616,6 +7737,292 @@ void TestEyes()
 	printf("IK eyes: passed\n");
 }
 
+// A flight of five steps up, each rise high and tread deep, a landing 1.2 m long, and five down, from x = start. The boxes nest, so the highest under a point is its floor
+void AddStairFlight(IK::IStepFloorSupervisor& floor, float start, float rise, float tread)
+{
+	const float landing = 1.2f;
+	float end = start + 8.0f * tread + landing;
+	for (int k = 0; k < 5; k++)
+	{
+		floor.AddStep(start + k * tread, -1.0f, end - k * tread, 1.0f, (k + 1) * rise);
+	}
+}
+
+// Up and down a flight of stairs: the stair gait blends in, the stride and pace shorten, the torso leans into the climb and back on the descent, and no heel or ball goes into a tread or riser
+void TestWalkStairs()
+{
+	WalkRun run;
+	run.rig->SetLeanSpine("spine_01");
+	const float start = 1.0f, rise = 0.17f, tread = 0.28f;
+	AddStairFlight(*run.floor, start, rise, tread);
+	const float top = start + 4.0f * tread, down = start + 4.0f * tread + 1.2f; // the top tread, the landing, starts at top and the descent at down
+	run.Start();
+
+	IK::WalkSettings ws = run.walker->GetSettings();
+	VALIDATE(ws.stairMinRiseMetres == 0.06f && ws.stairStrideFraction == 0.6f && ws.stairLeanUp.degrees == 6.0f && ws.stairLeanDown.degrees == 3.0f);
+	VALIDATE(Throws([&]() { IK::WalkSettings bad = ws; bad.stairStrideFraction = 0.1f; run.walker->SetSettings(bad); }));
+	VALIDATE(Throws([&]() { IK::WalkSettings bad = ws; bad.stairLeanUp = Degrees{ std::numeric_limits<float>::quiet_NaN() }; run.walker->SetSettings(bad); }));
+	VALIDATE(Throws([&]() { IK::WalkSettings bad = ws; bad.stairMinRiseMetres = 0; run.walker->SetSettings(bad); }));
+
+	float climbSpeed = 0, descentSpeed = 0, climbLean = 0, descentLean = 0, maxBlend = 0, minBlend = 0;
+	int32 climbOnStairs = 0, descentOnStairs = 0;
+	const float goalX = start + 8.0f * tread + 1.2f + 2.0f;
+	bool arrived = false;
+	for (float t = 0; t < 30.0f; t += run.dt)
+	{
+		const IK::WalkReport& r = run.walker->Report();
+		if (r.root.x > goalX) { arrived = true; break; }
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 0.9f });
+		run.Frame();
+
+		float x = r.root.x;
+		maxBlend = WalkMax(maxBlend, r.stairBlend);
+		minBlend = WalkMin(minBlend, r.stairBlend);
+		if (x > start + tread && x < top - tread)
+		{
+			climbLean = WalkMax(climbLean, r.leanPitch.degrees);
+			if (r.isOnStairs) climbOnStairs++;
+			if (r.stairBlend > 0.9f) climbSpeed = WalkMax(climbSpeed, r.speed);
+		}
+		if (x > down + tread && x < down + 3.0f * tread)
+		{
+			descentLean = WalkMin(descentLean, r.leanPitch.degrees);
+			if (r.isOnStairs) descentOnStairs++;
+			if (r.stairBlend < -0.9f) descentSpeed = WalkMax(descentSpeed, r.speed);
+		}
+	}
+	VALIDATE(arrived);
+	for (int i = 0; i < 90; i++)
+	{
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 0.9f });
+		run.Frame();
+	}
+	const IK::WalkReport& r = run.walker->Report();
+	float blendOnFlat = r.stairBlend;
+	VALIDATE(run.StopAndSettle(4.0f));
+	run.Print("stairs");
+	printf("Walk stairs: %d stair steps, fastest climbing %.3f, descending %.3f m/s, lean climbing %.2f, descending %.2f deg, blend %.2f to %.2f (%.3f back on the flat), deepest sole %.4f mm, landings %d\n",
+		r.stairSteps, climbSpeed, descentSpeed, climbLean, descentLean, minBlend, maxBlend, blendOnFlat, 1000.0f * r.worstSolePenetration, r.landings);
+	VALIDATE(r.stairSteps >= 8);
+	VALIDATE(maxBlend > 0.9f && minBlend < -0.9f && fabsf(blendOnFlat) < 0.05f);
+	VALIDATE(climbOnStairs > 30 && descentOnStairs > 20);
+	VALIDATE(climbSpeed > 0.3f && climbSpeed < 0.75f * ws.speed && descentSpeed > 0.3f && descentSpeed < 0.75f * ws.speed);
+	VALIDATE(climbLean > 4.0f && descentLean < -1.5f);
+	VALIDATE(r.worstSolePenetration < 0.002f);
+	VALIDATE(run.worstToeBelow < 0.002f);
+	VALIDATE(run.rigOutOfReach == 0 && r.outOfReachFrames == 0 && run.alternationBreaks == 0);
+	VALIDATE(r.landings <= 2); // the first step down the flight, and perhaps the foot that follows it onto the same tread, land as a drop; the rest are a controlled descent
+
+	printf("Walk stairs: passed\n");
+}
+
+// With the torso leaned, as running leans it, the free arms hang straight down from the leaned shoulders, rather than reaching back to below where the shoulders would be upright
+void TestWalkLeanedArms()
+{
+	WalkRun run;
+	run.rig->SetLeanSpine("spine_01");
+	IK::WalkSettings ws = run.walker->GetSettings();
+	ws.armSwingMetres = 0;
+	ws.runArmSwingMetres = 0;
+	run.walker->SetSettings(ws);
+	run.Start();
+
+	float worstPitchError = 0, worstLength = 0, lean = 0;
+	for (int i = 0; i < 360; i++)
+	{
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 3.0f });
+		run.Frame();
+		if (i < 240) continue;
+
+		const IK::WalkReport& r = run.walker->Report();
+		Matrix4x4 model = run.walker->Model();
+		Vec3 spineUp = Normalize(BonePosition(*run.pose, model, 11) - BonePosition(*run.pose, model, 10));
+		float spinePitch = atan2f(Dot(spineUp, r.forward), spineUp.z) / DEGREES_TO_RADIANS_QUOTIENT();
+		lean = WalkMax(lean, spinePitch);
+		for (int arm = 0; arm < 2; arm++)
+		{
+			int32 shoulderBone = arm == 0 ? 14 : 17, handBone = arm == 0 ? 16 : 19;
+			Vec3 d = BonePosition(*run.pose, model, handBone) - BonePosition(*run.pose, model, shoulderBone);
+			float armPitch = atan2f(Dot(d, r.forward), -d.z) / DEGREES_TO_RADIANS_QUOTIENT(); // forward of straight down
+			worstPitchError = WalkMax(worstPitchError, fabsf(armPitch)); // hanging straight down from the leaned shoulder
+			worstLength = WalkMax(worstLength, fabsf(Length(d) - Length(Vec3{ 0, ws.armOutwardsMetres, ws.runArmHangFraction * 0.53f }))); // the arm is 0.53 m long
+		}
+	}
+	printf("Walk leaned arms: spine leans %.2f deg, hands off the leaned hang by %.3f deg, hang length off by %.4f m\n", lean, worstPitchError, worstLength);
+	VALIDATE(lean > 5.0f);
+	VALIDATE(worstPitchError < 1.0f);
+	VALIDATE(worstLength < 0.01f);
+	VALIDATE(run.rigOutOfReach == 0);
+	printf("Walk leaned arms: passed\n");
+}
+
+// The damped springs of secondary motion: an impulse swings the spine, head or a limb out, it overshoots and settles, it is clamped, and bad input throws
+void TestSecondaryMotion()
+{
+	using namespace IK;
+	WalkBiped biped;
+	AutoFree<Skinning::ISkeletonPose> pose = Skinning::CreateSkeletonPose(biped.Array());
+	AutoFree<IDollRig> rig = CreateDollRig(biped.Array());
+	InstantHands(*rig);
+	Matrix4x4 model = Matrix4x4::Translate(Vec3{ 0, 0, 0 });
+	const float dt = 1.0f / 60.0f;
+	auto solve = [&]()
+		{
+			pose->ClearIKCorrections();
+			rig->Solve(*pose, model, dt, DollSurroundings{ nullptr });
+		};
+	const RigReport& r = rig->LastReport();
+
+	// Without the bones there is nothing to spring
+	VALIDATE(Throws([&]() { rig->ApplySpineImpulse(Degrees{ 100 }, Degrees{ 0 }, Degrees{ 0 }); }));
+	VALIDATE(Throws([&]() { rig->ApplyHeadImpulse(Degrees{ 100 }, Degrees{ 0 }); }));
+	rig->SetLeanSpine("spine_01");
+	rig->SetLookAtBones("neck_01 neck_02 head", "");
+
+	SpringSettings ss = rig->GetSpringSettings();
+	VALIDATE(ss.stiffness == 120.0f && ss.damping == 12.0f && ss.maxAngle.degrees == 25.0f && ss.maxOffset == 0.15f);
+	VALIDATE(Throws([&]() { SpringSettings bad = ss; bad.stiffness = 0; rig->SetSpringSettings(bad); }));
+	VALIDATE(Throws([&]() { SpringSettings bad = ss; bad.maxAngle = Degrees{ 95 }; rig->SetSpringSettings(bad); }));
+	VALIDATE(Throws([&]() { SpringSettings bad = ss; bad.damping = std::numeric_limits<float>::quiet_NaN(); rig->SetSpringSettings(bad); }));
+	VALIDATE(Throws([&]() { rig->ApplySpineImpulse(Degrees{ std::numeric_limits<float>::quiet_NaN() }, Degrees{ 0 }, Degrees{ 0 }); }));
+	VALIDATE(Throws([&]() { rig->ApplySpineImpulse(Degrees{ 20000 }, Degrees{ 0 }, Degrees{ 0 }); }));
+	VALIDATE(Throws([&]() { rig->ApplyHeadImpulse(Degrees{ 0 }, Degrees{ std::numeric_limits<float>::infinity() }); }));
+	VALIDATE(Throws([&]() { rig->ApplyLimbImpulse("upperarm_l lowerarm_l hand_l", Vec3{ 0, std::numeric_limits<float>::quiet_NaN(), 0 }); }));
+	VALIDATE(Throws([&]() { rig->ApplyLimbImpulse("upperarm_l hand_l lowerarm_l", Vec3{ 0, 1, 0 }); }));
+	VALIDATE(Throws([&]() { rig->ApplyLimbImpulse("upperarm_l lowerarm_l hand_x", Vec3{ 0, 1, 0 }); }));
+
+	// At rest the springs do nothing
+	solve();
+	Vec3 neckAtRest = BonePosition(*pose, model, 11);
+	VALIDATE(r.springSpinePitch.degrees == 0 && r.springHeadYaw.degrees == 0 && r.springLimbOffset == 0);
+
+	// The spine: 100 degrees a second forward swings it out, it overshoots back, and it settles within 2 seconds
+	rig->ApplySpineImpulse(Degrees{ 100 }, Degrees{ 0 }, Degrees{ 0 });
+	float peak = 0, overshoot = 0, neckMoved = 0;
+	for (int i = 0; i < 120; i++)
+	{
+		solve();
+		peak = WalkMax(peak, r.springSpinePitch.degrees);
+		overshoot = WalkMin(overshoot, r.springSpinePitch.degrees);
+		neckMoved = WalkMax(neckMoved, Length(BonePosition(*pose, model, 11) - neckAtRest));
+	}
+	float settled = fabsf(r.springSpinePitch.degrees);
+	printf("Springs: spine peak %.3f deg, overshoot %.3f deg, settled to %.5f deg, the neck moved %.4f m\n", peak, overshoot, settled, neckMoved);
+	VALIDATE(peak > 3.0f && peak < 25.0f);
+	VALIDATE(overshoot < -0.05f);
+	VALIDATE(settled < 0.01f);
+	VALIDATE(neckMoved > 0.2f * sinf(3.0f * DEGREES_TO_RADIANS_QUOTIENT()));
+	VALIDATE(Length(BonePosition(*pose, model, 11) - neckAtRest) < 1.0e-3f);
+
+	// A huge impulse is clamped to maxAngle
+	rig->ApplySpineImpulse(Degrees{ 0 }, Degrees{ 9000 }, Degrees{ 0 });
+	float worstRoll = 0;
+	for (int i = 0; i < 60; i++) { solve(); worstRoll = WalkMax(worstRoll, fabsf(r.springSpineRoll.degrees)); }
+	VALIDATE(worstRoll <= 25.0f + 1.0e-3f && worstRoll > 20.0f);
+
+	// The head nods and settles
+	rig->ApplyHeadImpulse(Degrees{ 0 }, Degrees{ 150 });
+	float headPeak = 0;
+	for (int i = 0; i < 150; i++) { solve(); headPeak = WalkMax(headPeak, r.springHeadYaw.degrees); }
+	VALIDATE(headPeak > 4.0f && fabsf(r.springHeadYaw.degrees) < 0.01f);
+
+	// A limb: the hand is thrown sideways and swings back
+	Vec3 handAtRest = BonePosition(*pose, model, 16);
+	rig->ApplyLimbImpulse("upperarm_l lowerarm_l hand_l", Vec3{ 0, 1.0f, 0 });
+	float handPeak = 0, offsetPeak = 0;
+	for (int i = 0; i < 150; i++)
+	{
+		solve();
+		handPeak = WalkMax(handPeak, Length(BonePosition(*pose, model, 16) - handAtRest));
+		offsetPeak = WalkMax(offsetPeak, r.springLimbOffset);
+	}
+	printf("Springs: head peak %.3f deg, hand moved up to %.4f m (spring %.4f m), back to %.5f m\n", headPeak, handPeak, offsetPeak, Length(BonePosition(*pose, model, 16) - handAtRest));
+	VALIDATE(offsetPeak > 0.03f && offsetPeak <= 0.15f + 1.0e-4f);
+	VALIDATE(handPeak > 0.02f);
+	VALIDATE(Length(BonePosition(*pose, model, 16) - handAtRest) < 1.0e-3f);
+
+	// Four limbs have springs at once, and a fifth has no room
+	rig->ApplyLimbImpulse("upperarm_l lowerarm_l hand_l", Vec3{ 0, 1, 0 });
+	rig->ApplyLimbImpulse("upperarm_r lowerarm_r hand_r", Vec3{ 0, 1, 0 });
+	rig->ApplyLimbImpulse("thigh_l calf_l foot_l", Vec3{ 0, 1, 0 });
+	rig->ApplyLimbImpulse("thigh_r calf_r foot_r", Vec3{ 0, 1, 0 });
+	rig->ApplyLimbImpulse("upperarm_l lowerarm_l hand_l", Vec3{ 0, 0.5f, 0 }); // again, into its own slot
+	VALIDATE(Throws([&]() { rig->ApplyLimbImpulse("spine_01 neck_01 neck_02", Vec3{ 0, 1, 0 }); }));
+	for (int i = 0; i < 180; i++) solve();
+	rig->ApplyLimbImpulse("spine_01 neck_01 neck_02", Vec3{ 0, 1, 0 }); // the slots freed once settled
+
+	printf("Secondary motion springs: passed\n");
+}
+
+// Breathing: off by default, a smooth cycle of the chest and shoulders at the set rate when on, faster and deeper when exerted
+void TestBreathing()
+{
+	using namespace IK;
+	WalkBiped biped;
+	AutoFree<Skinning::ISkeletonPose> pose = Skinning::CreateSkeletonPose(biped.Array());
+	AutoFree<IDollRig> rig = CreateDollRig(biped.Array());
+	Matrix4x4 model = Matrix4x4::Translate(Vec3{ 0, 0, 0 });
+	const float dt = 1.0f / 60.0f;
+	auto solve = [&]()
+		{
+			pose->ClearIKCorrections();
+			rig->Solve(*pose, model, dt, DollSurroundings{ nullptr });
+		};
+	const RigReport& r = rig->LastReport();
+
+	BreathingSettings bs = rig->GetBreathingSettings();
+	VALIDATE(!bs.enabled && bs.rateHz == 0.25f && bs.chestPitch.degrees == 1.5f);
+	VALIDATE(Throws([&]() { rig->SetBreathingBones("spine_x", ""); }));
+	VALIDATE(Throws([&]() { rig->SetBreathingBones("neck_01 spine_01", ""); })); // not root first
+	VALIDATE(Throws([&]() { BreathingSettings bad = bs; bad.rateHz = 0; rig->SetBreathingSettings(bad); }));
+	VALIDATE(Throws([&]() { BreathingSettings bad = bs; bad.chestPitch = Degrees{ 20 }; rig->SetBreathingSettings(bad); }));
+	VALIDATE(Throws([&]() { BreathingSettings bad = bs; bad.exertion = std::numeric_limits<float>::quiet_NaN(); rig->SetBreathingSettings(bad); }));
+	rig->SetBreathingBones("spine_01", "upperarm_l upperarm_r");
+
+	// Off: nothing moves
+	for (int i = 0; i < 60; i++) solve();
+	VALIDATE(r.breathPitch.degrees == 0 && r.breathLift == 0 && !pose->HasIKCorrections());
+	Vec3 shoulderAtRest = BonePosition(*pose, model, 14);
+
+	// On, at rest: the top of the breath comes at 2 s, at a quarter of a breath a second, and the pitch changes smoothly
+	bs.enabled = true;
+	rig->SetBreathingSettings(bs);
+	float maxPitch = 0, maxStep = 0, last = 0, maxLift = 0;
+	for (int i = 0; i < 120; i++)
+	{
+		solve();
+		maxPitch = WalkMax(maxPitch, r.breathPitch.degrees);
+		maxLift = WalkMax(maxLift, BonePosition(*pose, model, 14).z - shoulderAtRest.z);
+		maxStep = WalkMax(maxStep, fabsf(r.breathPitch.degrees - last));
+		last = r.breathPitch.degrees;
+	}
+	printf("Breathing: at rest pitch %.4f deg at phase %.4f, shoulders up %.5f m, largest change a frame %.5f deg\n", r.breathPitch.degrees, r.breathPhase, maxLift, maxStep);
+	VALIDATE(NearlyEqual(r.breathPhase, 0.5f, 1.0e-3f));
+	VALIDATE(NearlyEqual(maxPitch, 1.5f, 1.0e-3f) && NearlyEqual(r.breathPitch.degrees, 1.5f, 1.0e-3f));
+	VALIDATE(NearlyEqual(maxLift, 0.006f, 1.0e-4f));
+	VALIDATE(maxStep < 0.05f);
+
+	// Exerted: deeper and faster
+	rig->SetExertion(1.0f);
+	float exertedPitch = 0;
+	float phaseBefore = r.breathPhase;
+	for (int i = 0; i < 60; i++) { solve(); exertedPitch = WalkMax(exertedPitch, r.breathPitch.degrees); }
+	float advanced = r.breathPhase - phaseBefore;
+	if (advanced < 0) advanced += 1.0f;
+	printf("Breathing: exerted pitch up to %.4f deg, phase advanced %.4f in 1 s\n", exertedPitch, advanced);
+	VALIDATE(exertedPitch > 2.0f * 1.5f - 0.05f);
+	VALIDATE(NearlyEqual(advanced, 0.25f * 2.2f, 1.0e-3f));
+
+	// Off again: the phase resets and nothing moves
+	rig->SetExertion(0);
+	bs.enabled = false;
+	rig->SetBreathingSettings(bs);
+	solve();
+	VALIDATE(r.breathPitch.degrees == 0 && !pose->HasIKCorrections());
+
+	printf("Breathing: passed\n");
+}
+
 void TestWalk()
 {
 	TestWalkErrors();
@@ -7630,6 +8037,10 @@ void TestWalk()
 	TestWalkRun();
 	TestWalkLanding();
 	TestWalkLean();
+	TestWalkLeanedArms();
+	TestWalkStairs();
+	TestSecondaryMotion();
+	TestBreathing();
 	TestEyes();
 }
 

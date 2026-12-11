@@ -122,6 +122,12 @@
 // The spine the walk leans into acceleration and banks into turns (IDollHouse.SetWalkSpine, T3D.Config.Walk.LeanPerAcceleration and on), root first. Blank for no lean
 (function WalkSpineBones -> (Sys.Type.IString bones): (bones = "spine_01 spine_02 spine_03 spine_04"))
 (alias WalkSpineBones T3D.Config.Dolls.WalkSpineBones)
+
+// Idle breathing (IDollHouse.SetBreathingBones): the chest bones that pitch back with each breath, root first, and the shoulder bones that rise with it
+(function BreathChestBones -> (Sys.Type.IString bones): (bones = "spine_04 spine_05"))
+(function BreathShoulderBones -> (Sys.Type.IString bones): (bones = "clavicle_l clavicle_r"))
+(alias BreathChestBones T3D.Config.Dolls.BreathChestBones)
+(alias BreathShoulderBones T3D.Config.Dolls.BreathShoulderBones)
 (alias LeftClavicleBone T3D.Config.Dolls.LeftClavicleBone)
 (alias RightClavicleBone T3D.Config.Dolls.RightClavicleBone)
 
