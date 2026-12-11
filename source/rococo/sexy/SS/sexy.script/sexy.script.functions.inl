@@ -2077,6 +2077,8 @@ namespace Rococo
 			return false;
 		}
 
+		bool TryCompilePrivateMethodCall(CCompileEnvironment& ce, cr_sex s, cstr instanceName, cstr methodName);
+
 		bool TryCompileMethodCallAndReturnValue(CCompileEnvironment& ce, cr_sex s, SexyVarType returnType, const IStructure* returnTypeStruct, const IArchetype* returnArchetype)
 		{
 			cr_sex firstArg = IsCompound(s) ? s.GetElement(0) : s;
@@ -2199,6 +2201,11 @@ namespace Rococo
 				return true;
 			}
 
+			if (TryCompilePrivateMethodCall(ce, s, instance, methodName))
+			{
+				return true;
+			}
+
 			auto sDef = (const ISExpression*) instanceStruct->Definition();
 			if (sDef)
 			{
@@ -2237,6 +2244,13 @@ namespace Rococo
 
 			if (TryCompileAsInlineMapAndReturnValue(ce, s, instance, methodName, returnType, *instanceStruct, OUT outputType))
 			{
+				return true;
+			}
+
+			if (instanceStruct->IsStrongType() && Eq(methodName, "Value"))
+			{
+				// We have a pseudo function .Value -> (InnerType value) for strong types
+				ce.Builder.AssignVariableToRegister(instance, VM::REGISTER_D7);
 				return true;
 			}
 

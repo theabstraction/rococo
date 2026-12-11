@@ -293,6 +293,29 @@ namespace Rococo
 				}
 				else
 				{
+					if (isupper(token[0]))
+					{
+						Throw(parent, "%s was not a literal type or a known identifier. If it was meant to be a function call, try wrapping it in parenthesis", token);
+					}
+					else if (islower(token[0]))
+					{
+						NamespaceSplitter splitter(token);
+
+						cstr variable, method;
+						if (splitter.SplitTail(variable, method))
+						{
+							if (isupper(method[0]))
+							{
+								MemberDef def;
+								if (builder.TryGetVariableByName(OUT def, variable))
+								{
+									Throw(parent, "%s was not a literal type or a known identifier. The instances %s is recognized, but if %s was meant to be a method call, try wrapping it in parenthesis", variable, method);
+								}
+
+								Throw(parent, "%s was not a literal type or a known identifier. If it was meant to be a method call, try wrapping it in parenthesis", token);
+							}
+						}
+					}
 					Throw(parent, "%s was not a literal type or a known identifier", token);
 				}
 			}
@@ -1420,7 +1443,12 @@ namespace Rococo
 				{
 					if (expected)
 					{
-						Throw(s, "Cannot parse as a numeric valued expression");
+						if (IsAtomic(opExpr))
+						{
+							Throw(s, "Cannot parse as a numeric valued expression. The middle token %s was not a known binary operator.", opExpr.c_str());
+						}
+
+						Throw(opExpr, "Expecting an atomic binary operator for the middle token. Cannot parse as a numeric valued expression");
 					}
 					// No arithmetic operator
 					return false;

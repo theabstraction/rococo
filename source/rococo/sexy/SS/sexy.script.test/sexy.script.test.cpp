@@ -26630,6 +26630,8 @@ R"(
 		TEST(TestStrongAnglesRadiansToDegreesAssignFails);
 		TEST(TestStrongAnglesDegreesToFloatAssignFails);
 
+
+		TEST3(TestConsoleOutput);
 		TEST(TestNativeHandle);
 
 		TEST(TestTypenames);
@@ -27300,7 +27302,6 @@ R"(
 		int64 start, end, hz;
 		start = Time::TickCount();
 
-		TEST3(TestConsoleOutput);
 		RunPositiveSuccesses();	
 		RunGotoTests();
 		RunPositiveFailures();
