@@ -993,6 +993,12 @@ namespace Rococo::Dolls
 			// If blendSeconds is more than zero then the pose on show fades to the new animation over that time, and a zero blendSeconds snaps to it
 			int32 StartAnimation(cstr functionName, DollBody& body, const IDollAnimation& animation, cstr animationName, boolean32 loop, float speed, float blendSeconds)
 			{
+				return StartSlotAnimation(functionName, body, EAnimationSlot::FullBody, animation, animationName, loop, speed, blendSeconds);
+			}
+
+			// As StartAnimation, on a body slot. The FullBody is StartAnimation as it was before slots
+			int32 StartSlotAnimation(cstr functionName, DollBody& body, EAnimationSlot slot, const IDollAnimation& animation, cstr animationName, boolean32 loop, float speed, float blendSeconds)
+			{
 				if (!isfinite(speed))
 				{
 					Throw(0, "IDollHouse.%s: speed was not a finite number", functionName);
@@ -1010,10 +1016,176 @@ namespace Rococo::Dolls
 					Throw(0, "IDollHouse.%s: none of the %d channels of animation '%s' matched a bone of sub model '%s'", functionName, animation.ChannelCount(), animationName, body.subModel.Name());
 				}
 
+				// The mixer throws if the slot has no bones (SetAnimationSlotBones) or the animation animates none of them
+				int32 mixedBones = 0;
+				try
+				{
+					mixedBones = body.mixer.PlaySlot(slot, animation, loop ? true : false, speed, blendSeconds);
+				}
+				catch (IException& ex)
+				{
+					Throw(ex.ErrorCode(), "IDollHouse.%s: animation '%s' on the %s slot of sub model '%s': %s", functionName, animationName, GetSlotName(slot), body.subModel.Name(), ex.Message());
+				}
+
 				body.pose.ResetPose();
-				int32 mixedBones = body.mixer.Play(animation, loop ? true : false, speed, blendSeconds);
 				body.SampleAnimation();
 				return mixedBones;
+			}
+
+			[[nodiscard]] static EAnimationSlot ToDollSlot(cstr functionName, Rococo::MPlat::EAnimationSlotInterop slot)
+			{
+				switch (slot)
+				{
+				case Rococo::MPlat::EAnimationSlotInterop::FullBody:  return EAnimationSlot::FullBody;
+				case Rococo::MPlat::EAnimationSlotInterop::LowerBody: return EAnimationSlot::LowerBody;
+				case Rococo::MPlat::EAnimationSlotInterop::UpperBody: return EAnimationSlot::UpperBody;
+				case Rococo::MPlat::EAnimationSlotInterop::Head:      return EAnimationSlot::Head;
+				}
+
+				Throw(0, "IDollHouse.%s: %d is not a Rococo.Dolls.EAnimationSlot", functionName, (int32)slot);
+			}
+
+			[[nodiscard]] static Rococo::MPlat::EAnimationSlotInterop ToInteropSlot(EAnimationSlot slot)
+			{
+				switch (slot)
+				{
+				case EAnimationSlot::FullBody:  return Rococo::MPlat::EAnimationSlotInterop::FullBody;
+				case EAnimationSlot::LowerBody: return Rococo::MPlat::EAnimationSlotInterop::LowerBody;
+				case EAnimationSlot::UpperBody: return Rococo::MPlat::EAnimationSlotInterop::UpperBody;
+				case EAnimationSlot::Head:      return Rococo::MPlat::EAnimationSlotInterop::Head;
+				}
+
+				Throw(0, "IDollHouse: %d is not an EAnimationSlot", (int32)slot);
+			}
+
+			[[nodiscard]] static bool IsAnySlotActive(const Skinning::IAnimationMixer& mixer)
+			{
+				for (int32 s = 0; s < ANIMATION_SLOT_COUNT; s++)
+				{
+					if (mixer.IsSlotPlaying((EAnimationSlot)s) || mixer.IsSlotBlending((EAnimationSlot)s))
+					{
+						return true;
+					}
+				}
+				return false;
+			}
+
+			int32 SetAnimationSlotBones(ROID entityId, Rococo::MPlat::EAnimationSlotInterop slot, const fstring& rootBones) override
+			{
+				DollBody body = GetDollBody("SetAnimationSlotBones", entityId);
+				EAnimationSlot dollSlot = ToDollSlot("SetAnimationSlotBones", slot);
+
+				int32 slotBones = 0;
+				try
+				{
+					slotBones = body.mixer.SetSlotBones(dollSlot, rootBones);
+				}
+				catch (IException& ex)
+				{
+					Throw(ex.ErrorCode(), "IDollHouse.SetAnimationSlotBones: sub model '%s': %s", body.subModel.Name(), ex.Message());
+				}
+
+				// The bones that change slots change what they show
+				if (IsAnySlotActive(body.mixer))
+				{
+					body.SampleAnimation();
+				}
+
+				return slotBones;
+			}
+
+			Rococo::MPlat::EAnimationSlotInterop GetAnimationSlotOfBone(ROID entityId, const fstring& boneName) override
+			{
+				DollBody body = GetDollBody("GetAnimationSlotOfBone", entityId);
+				if (body.subModel.GetBoneIndex(boneName) < 0)
+				{
+					Throw(0, "IDollHouse.GetAnimationSlotOfBone: sub model '%s' has no bone '%s'", body.subModel.Name(), (cstr) boneName);
+				}
+				return ToInteropSlot(body.mixer.BoneSlot(boneName));
+			}
+
+			int32 PlaySlotAnimation(ROID entityId, Rococo::MPlat::EAnimationSlotInterop slot, const fstring& pingPathAnimation, boolean32 loop, float speed, float blendSeconds) override
+			{
+				DollBody body = GetDollBody("PlaySlotAnimation", entityId);
+				EAnimationSlot dollSlot = ToDollSlot("PlaySlotAnimation", slot);
+				const IDollAnimation& animation = GetLoadedAnimation("PlaySlotAnimation", pingPathAnimation);
+				return StartSlotAnimation("PlaySlotAnimation", body, dollSlot, animation, (cstr) pingPathAnimation, loop, speed, blendSeconds);
+			}
+
+			int32 PlaySlotPortfolioAnimation(ROID entityId, Rococo::MPlat::EAnimationSlotInterop slot, const fstring& shortName, boolean32 loop, float speed, float blendSeconds) override
+			{
+				DollBody body = GetDollBody("PlaySlotPortfolioAnimation", entityId);
+				EAnimationSlot dollSlot = ToDollSlot("PlaySlotPortfolioAnimation", slot);
+				IAnimationPortfolio* portfolio = body.animation->Portfolio();
+				if (!portfolio)
+				{
+					Throw(0, "IDollHouse.PlaySlotPortfolioAnimation: entity #%llX has no animation portfolio. Give it one with BindAnimationPortfolio", (unsigned long long) entityId.Value());
+				}
+
+				const IDollAnimation& animation = portfolio->Get((cstr) shortName);
+				return StartSlotAnimation("PlaySlotPortfolioAnimation", body, dollSlot, animation, (cstr) shortName, loop, speed, blendSeconds);
+			}
+
+			void StopSlotAnimation(ROID entityId, Rococo::MPlat::EAnimationSlotInterop slot, float blendSeconds) override
+			{
+				StopSlot("StopSlotAnimation", entityId, ToDollSlot("StopSlotAnimation", slot), blendSeconds);
+			}
+
+			void SetSlotAnimationTime(ROID entityId, Rococo::MPlat::EAnimationSlotInterop slot, float seconds) override
+			{
+				DollBody body = GetDollBody("SetSlotAnimationTime", entityId);
+				EAnimationSlot dollSlot = ToDollSlot("SetSlotAnimationTime", slot);
+				if (!body.mixer.IsSlotPlaying(dollSlot))
+				{
+					Throw(0, "IDollHouse.SetSlotAnimationTime: the %s slot of entity #%llX is not playing an animation", GetSlotName(dollSlot), (unsigned long long) entityId.Value());
+				}
+
+				body.mixer.SetSlotTime(dollSlot, seconds);
+				body.SampleAnimation();
+			}
+
+			float GetSlotAnimationTime(ROID entityId, Rococo::MPlat::EAnimationSlotInterop slot) override
+			{
+				DollBody body = GetDollBody("GetSlotAnimationTime", entityId);
+				return body.mixer.SlotTime(ToDollSlot("GetSlotAnimationTime", slot));
+			}
+
+			boolean32 IsSlotPlaying(ROID entityId, Rococo::MPlat::EAnimationSlotInterop slot) override
+			{
+				DollBody body = GetDollBody("IsSlotPlaying", entityId);
+				return body.mixer.IsSlotPlaying(ToDollSlot("IsSlotPlaying", slot));
+			}
+
+			// Stops a slot, fading to its fallback over blendSeconds or at once. Stopping the FullBody at once with no other slot playing returns the body to the bind pose, as StopAnimation did before slots
+			void StopSlot(cstr functionName, ROID entityId, EAnimationSlot slot, float blendSeconds)
+			{
+				DollBody body = GetDollBody(functionName, entityId);
+
+				if (!isfinite(blendSeconds) || blendSeconds < 0.0f)
+				{
+					Throw(0, "IDollHouse.%s: blendSeconds was %f. It has to be zero or more", functionName, blendSeconds);
+				}
+
+				if (!body.mixer.IsSlotPlaying(slot) && !body.mixer.IsSlotBlending(slot))
+				{
+					return;
+				}
+
+				body.mixer.StopSlot(slot, blendSeconds);
+
+				if (blendSeconds > 0.0f)
+				{
+					// The pose fades to the fallback as time passes, and Update does the sampling
+					body.SampleAnimation();
+				}
+				else
+				{
+					body.ResetPose();
+					if (IsAnySlotActive(body.mixer))
+					{
+						body.SampleAnimation();
+					}
+				}
 			}
 
 			int32 PlayAnimation(ROID entityId, const fstring& pingPathAnimation, boolean32 loop, float speed, float blendSeconds) override
@@ -1443,29 +1615,7 @@ namespace Rococo::Dolls
 
 			void StopAnimation(ROID entityId, float blendSeconds) override
 			{
-				DollBody body = GetDollBody("StopAnimation", entityId);
-
-				if (!isfinite(blendSeconds) || blendSeconds < 0.0f)
-				{
-					Throw(0, "IDollHouse.StopAnimation: blendSeconds was %f. It has to be zero or more", blendSeconds);
-				}
-
-				if (!body.mixer.IsPlaying() && !body.mixer.IsBlending())
-				{
-					return;
-				}
-
-				body.mixer.Stop(blendSeconds);
-
-				if (blendSeconds > 0.0f)
-				{
-					// The pose fades to the bind pose as time passes, and Update does the sampling
-					body.SampleAnimation();
-				}
-				else
-				{
-					body.ResetPose();
-				}
+				StopSlot("StopAnimation", entityId, EAnimationSlot::FullBody, blendSeconds);
 			}
 
 			void SetAnimationTime(ROID entityId, float seconds) override

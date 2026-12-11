@@ -77,6 +77,27 @@ namespace Rococo::Dolls
 
 	ROCOCO_ID(IdDollModel, int32, 0);
 
+	// The parts of a body that animations are played on separately, so a doll can walk with its legs while its arms and head do something else. See IAnimationMixer in rococo.dolls.skinning.h
+	// Slots are an enum rather than names, so a misspelt slot is a compile error and not a silent no-op. Sexy has the same values as Rococo.Dolls.EAnimationSlot (Rococo.sxh).
+	// No slot knows any bone name: FullBody always has every bone, and each of the other slots has the subtrees of the root bones a script gives it for the skeleton (IAnimationMixer::SetSlotBones), such as "pelvis" for the LowerBody of MarySue.
+	// A bone in the subtrees of several slots belongs to the most specific one, the one with the highest value, so with LowerBody "pelvis", UpperBody "spine_01" and Head "neck_01" the spine is in the UpperBody, and the neck and head are in the Head.
+	// A slot that plays nothing shows its fallback slot (GetFallbackSlot): Head shows the UpperBody, and UpperBody and LowerBody show the FullBody, which shows the bind pose.
+	enum class EAnimationSlot : int32
+	{
+		FullBody = 0,
+		LowerBody = 1,
+		UpperBody = 2,
+		Head = 3
+	};
+
+	enum { ANIMATION_SLOT_COUNT = 4 };
+
+	// The name of the slot, such as "UpperBody". Throws if the value is not an EAnimationSlot
+	[[nodiscard]] ROCOCO_DOLLS_API cstr GetSlotName(EAnimationSlot slot);
+
+	// The slot shown for the bones of the slot when it is playing nothing: UpperBody for the Head, FullBody for the UpperBody and the LowerBody. The FullBody has none and returns FullBody. Throws if the value is not an EAnimationSlot
+	[[nodiscard]] ROCOCO_DOLLS_API EAnimationSlot GetFallbackSlot(EAnimationSlot slot);
+
 	// A doll loaded from a .doll.s file has the sub models Body and Face, in that order, and optionally a third, Hair, which is the hair cards of a groom.
 	// The Hair has its own skeleton, the chain of bones from the root to the head of the Face, with every vertex bound rigidly to the head, so it is animated as the Face is.
 	// The (Hair ...) block of the file has the same layout as (Body ...) and (Face ...). A derived doll has whichever of them CreateFilteredDoll kept

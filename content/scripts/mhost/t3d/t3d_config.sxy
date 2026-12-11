@@ -30,6 +30,91 @@
 (alias SecondAnimationSpeed T3D.Config.Dolls.SecondAnimationSpeed)
 (alias SecondAnimationStartSeconds T3D.Config.Dolls.SecondAnimationStartSeconds)
 
+// ---- The doll of the t3d demos and of the headless doll tests, and the names of its parts ----
+// No C++ knows any of these names: the doll house, the animation mixer and the IK rig are told every bone by script. MarySue is just the doll these name today.
+// To use another doll, point DollPath at it, give its animations, and name its bones here. Bone names are those of the doll's skeletons, sub models are the Body, Face and Hair of the doll format.
+
+// The doll, and the name of the animation portfolio made for the skeleton of its Body
+(function DollPath -> (Sys.Type.IString pingPath): (pingPath = "!models/MarySue.doll.s"))
+(function DollPortfolioName -> (Sys.Type.IString name): (name = "MarySue"))
+(alias DollPath T3D.Config.Dolls.DollPath)
+(alias DollPortfolioName T3D.Config.Dolls.DollPortfolioName)
+
+// The first animation of the dancer, and the dance of the IK demo and the headless doll tests. It has to be for the skeleton of the Body of the doll
+(function DanceAnimationPath -> (Sys.Type.IString pingPath): (pingPath = "!models/animation/DiscoDance.anim.s"))
+(alias DanceAnimationPath T3D.Config.Dolls.DanceAnimationPath)
+
+// The direction the doll faces in the model space of its bind pose. The IK guesses it for a Body from its legs, but a Face has no legs, so it is told
+(function ModelForward (out Sys.Maths.Vec3 forward)-> :
+	(forward.x = 1)
+	(forward.y = 0)
+	(forward.z = 0)
+)
+(alias ModelForward T3D.Config.Dolls.ModelForward)
+
+// The legs, root first, and the pelvis, as IDollHouse.SetFootBones takes them. There are no defaults in C++
+(function LeftLegBones -> (Sys.Type.IString bones): (bones = "thigh_l calf_l foot_l"))
+(function RightLegBones -> (Sys.Type.IString bones): (bones = "thigh_r calf_r foot_r"))
+(function PelvisBone -> (Sys.Type.IString bone): (bone = "pelvis"))
+(alias LeftLegBones T3D.Config.Dolls.LeftLegBones)
+(alias RightLegBones T3D.Config.Dolls.RightLegBones)
+(alias PelvisBone T3D.Config.Dolls.PelvisBone)
+
+// The ankles, the balls of the feet and the head, which the scripts measure the doll by
+(function LeftFootBone -> (Sys.Type.IString bone): (bone = "foot_l"))
+(function RightFootBone -> (Sys.Type.IString bone): (bone = "foot_r"))
+(function LeftBallBone -> (Sys.Type.IString bone): (bone = "ball_l"))
+(function RightBallBone -> (Sys.Type.IString bone): (bone = "ball_r"))
+(function HeadBone -> (Sys.Type.IString bone): (bone = "head"))
+(alias LeftFootBone T3D.Config.Dolls.LeftFootBone)
+(alias RightFootBone T3D.Config.Dolls.RightFootBone)
+(alias LeftBallBone T3D.Config.Dolls.LeftBallBone)
+(alias RightBallBone T3D.Config.Dolls.RightBallBone)
+(alias HeadBone T3D.Config.Dolls.HeadBone)
+
+// The wrists, which the headless body slot test measures the UpperBody by
+(function LeftHandBone -> (Sys.Type.IString bone): (bone = "hand_l"))
+(function RightHandBone -> (Sys.Type.IString bone): (bone = "hand_r"))
+(alias LeftHandBone T3D.Config.Dolls.LeftHandBone)
+(alias RightHandBone T3D.Config.Dolls.RightHandBone)
+
+// The look-at chain of the Body, root first, and the eyes of the Face, as IDollHouse.SetLookAtBones takes them. LeftEyeBone is the eye the headless test measures
+(function LookAtChainBones -> (Sys.Type.IString bones): (bones = "neck_01 neck_02 head"))
+(function EyeBones -> (Sys.Type.IString bones): (bones = "facial_l_eye facial_r_eye"))
+(function LeftEyeBone -> (Sys.Type.IString bone): (bone = "facial_l_eye"))
+(alias LookAtChainBones T3D.Config.Dolls.LookAtChainBones)
+(alias EyeBones T3D.Config.Dolls.EyeBones)
+(alias LeftEyeBone T3D.Config.Dolls.LeftEyeBone)
+
+// The root bones of the body slots of the Body, see Rococo.Dolls.EAnimationSlot and IDollHouse.SetAnimationSlotBones. Each slot has the subtrees of its roots, less those of more specific slots,
+// so the LowerBody is the pelvis and legs, the UpperBody the spine and arms, and the Head the neck and head. Separate several roots with spaces
+(function LowerBodySlotRoots -> (Sys.Type.IString bones): (bones = "pelvis"))
+(function UpperBodySlotRoots -> (Sys.Type.IString bones): (bones = "spine_01"))
+(function HeadSlotRoots -> (Sys.Type.IString bones): (bones = "neck_01"))
+(alias LowerBodySlotRoots T3D.Config.Dolls.LowerBodySlotRoots)
+(alias UpperBodySlotRoots T3D.Config.Dolls.UpperBodySlotRoots)
+(alias HeadSlotRoots T3D.Config.Dolls.HeadSlotRoots)
+
+// The sections of the Face, in MetaHuman order, as TextureDoll in objects/t3d.objects.assorted.sxy textures them
+(function FaceHeadSection -> (Int32 index): (index = 0))
+(function FaceTeethSection -> (Int32 index): (index = 1))
+(function FaceSalivaSection -> (Int32 index): (index = 2))
+(function FaceLeftEyeSection -> (Int32 index): (index = 3))
+(function FaceRightEyeSection -> (Int32 index): (index = 4))
+(function FaceEyeShellSection -> (Int32 index): (index = 5))
+(function FaceEyelashesSection -> (Int32 index): (index = 6))
+(function FaceEyeEdgeSection -> (Int32 index): (index = 7))
+(function FaceCartilageSection -> (Int32 index): (index = 8))
+(alias FaceHeadSection T3D.Config.Dolls.FaceHeadSection)
+(alias FaceTeethSection T3D.Config.Dolls.FaceTeethSection)
+(alias FaceSalivaSection T3D.Config.Dolls.FaceSalivaSection)
+(alias FaceLeftEyeSection T3D.Config.Dolls.FaceLeftEyeSection)
+(alias FaceRightEyeSection T3D.Config.Dolls.FaceRightEyeSection)
+(alias FaceEyeShellSection T3D.Config.Dolls.FaceEyeShellSection)
+(alias FaceEyelashesSection T3D.Config.Dolls.FaceEyelashesSection)
+(alias FaceEyeEdgeSection T3D.Config.Dolls.FaceEyeEdgeSection)
+(alias FaceCartilageSection T3D.Config.Dolls.FaceCartilageSection)
+
 // The textures of MarySue, given to her sections by TextureDoll in objects/t3d.objects.assorted.sxy
 // In debug builds MHost reads ping paths that start with !textures/dolls/ from the directory of the -assets:<dir> command line argument, which the generated projects set to $(SolutionDir)..\..\assets-cooked\
 // So with the solution in D:\work\rococo\build\projects\ the path !textures/dolls/MarySue/V1/Body.dds is the file D:\work\assets-cooked\textures\dolls\MarySue\V1\Body.dds
@@ -154,6 +239,22 @@
 // The arm that holds the pole, root first, as IDollHouse.SetLimbTarget takes it. Her right arm
 (function GripBones -> (Sys.Type.IString bones): (bones = "upperarm_r lowerarm_r hand_r"))
 (alias GripBones T3D.Config.IK.GripBones)
+
+// The bones of the gripping arm, one by one: the shoulder, elbow and wrist of GripBones, and the roots of the middle and index fingers, which the palm and the self-check are measured by
+(function GripShoulderBone -> (Sys.Type.IString bone): (bone = "upperarm_r"))
+(function GripElbowBone -> (Sys.Type.IString bone): (bone = "lowerarm_r"))
+(function GripHandBone -> (Sys.Type.IString bone): (bone = "hand_r"))
+(function GripMiddleRootBone -> (Sys.Type.IString bone): (bone = "middle_01_r"))
+(function GripIndexBone1 -> (Sys.Type.IString bone): (bone = "index_01_r"))
+(function GripIndexBone2 -> (Sys.Type.IString bone): (bone = "index_02_r"))
+(function GripIndexBone3 -> (Sys.Type.IString bone): (bone = "index_03_r"))
+(alias GripShoulderBone T3D.Config.IK.GripShoulderBone)
+(alias GripElbowBone T3D.Config.IK.GripElbowBone)
+(alias GripHandBone T3D.Config.IK.GripHandBone)
+(alias GripMiddleRootBone T3D.Config.IK.GripMiddleRootBone)
+(alias GripIndexBone1 T3D.Config.IK.GripIndexBone1)
+(alias GripIndexBone2 T3D.Config.IK.GripIndexBone2)
+(alias GripIndexBone3 T3D.Config.IK.GripIndexBone3)
 
 // The pole stands on the floor top at this world x and y, metres, beside her right side. She stands at x 1.0, y 4.2 facing -y, so her right is -x
 (function PoleX -> (Float32 metres): (metres = 0.78))

@@ -3,6 +3,8 @@
 #include <rococo.strings.h>
 #include <vector>
 #include <math.h>
+#include <string.h>
+#include <algorithm>
 
 // Samples animations into skeleton poses. See the notes on timing in rococo.dolls.skinning.h
 
@@ -242,7 +244,7 @@ namespace Rococo::Dolls::Skinning
 		}
 	}
 
-	// ---- Crossfading ----
+	// ---- Crossfading and body slots ----
 
 	// The local transform of a bone as it is on show. If overrides is false the bone is at its bind pose, and the transform is not meaningful
 	struct BoneSample
@@ -277,15 +279,22 @@ namespace Rococo::Dolls::Skinning
 			return true;
 		}
 
-		void Evaluate(std::vector<BoneSample>& samples) const
+		[[nodiscard]] AnimationFrames Frames() const
 		{
 			const IDollAnimation& animation = binding->Animation();
-			AnimationFrames frames = ComputeAnimationFrames(animation.FrameCount(), animation.FramesPerSecond(), time, loop);
+			return ComputeAnimationFrames(animation.FrameCount(), animation.FramesPerSecond(), time, loop);
+		}
 
-			for (int32 bone = 0; bone < binding->BoneCount(); bone++)
+		// The bone as the animation has it at the frames, or the fallback if the animation does not animate it
+		void SampleBone(const AnimationFrames& frames, int32 bone, const BoneSample& fallback, OUT BoneSample& sample) const
+		{
+			if (TryGetBoneTransform(*binding, frames, bone, sample.transform))
 			{
-				BoneSample& sample = samples[bone];
-				sample.overrides = TryGetBoneTransform(*binding, frames, bone, sample.transform);
+				sample.overrides = true;
+			}
+			else
+			{
+				sample = fallback;
 			}
 		}
 	};
@@ -293,9 +302,69 @@ namespace Rococo::Dolls::Skinning
 	// What the animation being faded out of is
 	enum class FadeSource
 	{
-		BindPose,
+		Fallback, // what the slot shows when it plays nothing: the bind pose for the FullBody, the fallback slot for the others
 		Playing,  // outgoing is still running
 		Captured  // a pose that was on show when a new blend started
+	};
+
+	// The playback of one body slot
+	struct SlotPlayback
+	{
+		PlayingLayer incoming;
+		PlayingLayer outgoing;
+		FadeSource fadeSource = FadeSource::Fallback;
+		std::vector<BoneSample> captured;
+
+		bool blending = false;
+		float blendElapsed = 0;
+		float blendDuration = 0;
+
+		[[nodiscard]] bool IsActive() const
+		{
+			return incoming.binding || blending;
+		}
+
+		[[nodiscard]] float BlendWeight() const
+		{
+			if (!blending)
+			{
+				return 1.0f;
+			}
+
+			float x = blendElapsed / blendDuration;
+			x = x < 0 ? 0 : (x > 1.0f ? 1.0f : x);
+			return x * x * (3.0f - 2.0f * x);
+		}
+
+		void EndBlend()
+		{
+			blending = false;
+			blendElapsed = 0;
+			blendDuration = 0;
+			fadeSource = FadeSource::Fallback;
+			outgoing.binding = (IAnimationBinding*) nullptr;
+		}
+
+		bool Advance(float dtSeconds)
+		{
+			bool changed = incoming.Advance(dtSeconds);
+
+			if (blending)
+			{
+				// The outgoing animation keeps running while it is faded out
+				(void) outgoing.Advance(dtSeconds);
+
+				blendElapsed += dtSeconds;
+				if (blendElapsed >= blendDuration)
+				{
+					EndBlend();
+				}
+
+				changed = true;
+			}
+
+			return changed;
+		}
 	};
 
 	struct AnimationMixer : IAnimationMixer
@@ -303,14 +372,19 @@ namespace Rococo::Dolls::Skinning
 		std::vector<Strings::HString> boneNames; // so that animations can be bound later, without relying on the lifetime of the caller's bones
 		std::vector<Bone> bones;
 
-		PlayingLayer incoming;
-		PlayingLayer outgoing;
-		FadeSource fadeSource = FadeSource::BindPose;
-		std::vector<BoneSample> captured;
+		SlotPlayback slots[ANIMATION_SLOT_COUNT];
 
-		bool blending = false;
-		float blendElapsed = 0;
-		float blendDuration = 0;
+		// The root bones given to each slot by SetSlotBones. Those of the FullBody are not used
+		std::vector<int32> slotRoots[ANIMATION_SLOT_COUNT];
+
+		// owners[bone] is the slot that owns the bone
+		std::vector<EAnimationSlot> owners;
+
+		// The bones each slot plays on: those it owns, and those of the slots that fall back to it. The FullBody plays on every bone
+		std::vector<int32> domains[ANIMATION_SLOT_COUNT];
+
+		// Every bone at the bind pose, the fallback of the FullBody
+		std::vector<BoneSample> bindSamples;
 
 		AnimationMixer(ArrayInternal<Bone> _bones)
 		{
@@ -330,6 +404,9 @@ namespace Rococo::Dolls::Skinning
 			{
 				bones[i].boneName = (cstr)boneNames[i];
 			}
+
+			bindSamples.resize(bones.size());
+			ComputeOwners();
 		}
 
 		void Free() override
@@ -337,36 +414,187 @@ namespace Rococo::Dolls::Skinning
 			delete this;
 		}
 
+		[[nodiscard]] static int32 SlotIndex(cstr functionName, EAnimationSlot slot)
+		{
+			int32 index = (int32)slot;
+			if (index < 0 || index >= ANIMATION_SLOT_COUNT)
+			{
+				Throw(0, "%s: %d is not an EAnimationSlot", functionName, index);
+			}
+			return index;
+		}
+
+		[[nodiscard]] int32 FindBone(cstr name) const
+		{
+			for (size_t i = 0; i < boneNames.size(); i++)
+			{
+				if (strcmp((cstr)boneNames[i], name) == 0)
+				{
+					return (int32)i;
+				}
+			}
+			return -1;
+		}
+
+		// Works out which slot owns each bone, the most specific slot whose subtrees have it, and the bones each slot plays on. Parents precede their children, so a single pass marks a subtree
+		void ComputeOwners()
+		{
+			size_t nBones = bones.size();
+			owners.assign(nBones, EAnimationSlot::FullBody);
+
+			std::vector<uint8> inSubtree(nBones);
+			for (int32 s = 1; s < ANIMATION_SLOT_COUNT; s++)
+			{
+				std::fill(inSubtree.begin(), inSubtree.end(), (uint8)0);
+				for (int32 root : slotRoots[s])
+				{
+					inSubtree[root] = 1;
+				}
+
+				for (size_t b = 0; b < nBones; b++)
+				{
+					int32 parent = bones[b].parentBoneId;
+					if (parent >= 0 && parent < (int32)b && inSubtree[parent])
+					{
+						inSubtree[b] = 1;
+					}
+
+					if (inSubtree[b])
+					{
+						owners[b] = (EAnimationSlot)s;
+					}
+				}
+			}
+
+			for (auto& domain : domains)
+			{
+				domain.clear();
+			}
+
+			for (size_t b = 0; b < nBones; b++)
+			{
+				for (EAnimationSlot s = owners[b]; ; s = GetFallbackSlot(s))
+				{
+					domains[(int32)s].push_back((int32)b);
+					if (s == EAnimationSlot::FullBody)
+					{
+						break;
+					}
+				}
+			}
+		}
+
+		int32 SetSlotBones(EAnimationSlot slot, cstr rootBones) override
+		{
+			int32 index = SlotIndex(__FUNCTION__, slot);
+			if (slot == EAnimationSlot::FullBody)
+			{
+				Throw(0, "%s: the FullBody slot always has every bone, so it cannot be given bones", __FUNCTION__);
+			}
+
+			std::vector<int32> roots;
+			cstr p = rootBones ? rootBones : "";
+			char name[128];
+			while (*p)
+			{
+				while (*p == ' ' || *p == ',' || *p == '\t') p++;
+				if (!*p) break;
+
+				size_t len = 0;
+				while (p[len] && p[len] != ' ' && p[len] != ',' && p[len] != '\t') len++;
+				if (len >= sizeof(name))
+				{
+					Throw(0, "%s: a bone name given to the %s slot in '%s' was too long", __FUNCTION__, GetSlotName(slot), rootBones);
+				}
+
+				memcpy(name, p, len);
+				name[len] = 0;
+				p += len;
+
+				int32 bone = FindBone(name);
+				if (bone < 0)
+				{
+					Throw(0, "%s: the %s slot was given the bone '%s', but the skeleton has no bone of that name", __FUNCTION__, GetSlotName(slot), name);
+				}
+				roots.push_back(bone);
+			}
+
+			if (roots.empty())
+			{
+				Throw(0, "%s: the %s slot was given no bones. Name at least one root bone, such as the root of the legs for the LowerBody", __FUNCTION__, GetSlotName(slot));
+			}
+
+			slotRoots[index] = roots;
+			ComputeOwners();
+			return SlotBoneCount(slot);
+		}
+
+		int32 SlotBoneCount(EAnimationSlot slot) const override
+		{
+			(void) SlotIndex(__FUNCTION__, slot);
+			int32 count = 0;
+			for (EAnimationSlot owner : owners)
+			{
+				if (owner == slot) count++;
+			}
+			return count;
+		}
+
+		EAnimationSlot BoneSlot(cstr boneName) const override
+		{
+			int32 bone = FindBone(boneName ? boneName : "");
+			if (bone < 0)
+			{
+				Throw(0, "%s: the skeleton has no bone '%s'", __FUNCTION__, boneName ? boneName : "<null>");
+			}
+			return owners[bone];
+		}
+
 		bool IsPlaying() const override
 		{
-			return incoming.binding;
+			return IsSlotPlaying(EAnimationSlot::FullBody);
 		}
 
 		bool IsBlending() const override
 		{
-			return blending;
+			return IsSlotBlending(EAnimationSlot::FullBody);
 		}
 
 		float BlendWeight() const override
 		{
-			if (!blending)
-			{
-				return 1.0f;
-			}
-
-			float x = blendElapsed / blendDuration;
-			x = x < 0 ? 0 : (x > 1.0f ? 1.0f : x);
-			return x * x * (3.0f - 2.0f * x);
+			return slots[0].BlendWeight();
 		}
 
 		const IDollAnimation* CurrentAnimation() const override
 		{
-			return incoming.binding ? &incoming.binding->Animation() : nullptr;
+			return SlotAnimation(EAnimationSlot::FullBody);
 		}
 
 		float Time() const override
 		{
-			return incoming.binding ? incoming.time : 0.0f;
+			return SlotTime(EAnimationSlot::FullBody);
+		}
+
+		bool IsSlotPlaying(EAnimationSlot slot) const override
+		{
+			return slots[SlotIndex(__FUNCTION__, slot)].incoming.binding;
+		}
+
+		bool IsSlotBlending(EAnimationSlot slot) const override
+		{
+			return slots[SlotIndex(__FUNCTION__, slot)].blending;
+		}
+
+		const IDollAnimation* SlotAnimation(EAnimationSlot slot) const override
+		{
+			const SlotPlayback& p = slots[SlotIndex(__FUNCTION__, slot)];
+			return p.incoming.binding ? &p.incoming.binding->Animation() : nullptr;
+		}
+
+		float SlotTime(EAnimationSlot slot) const override
+		{
+			const SlotPlayback& p = slots[SlotIndex(__FUNCTION__, slot)];
+			return p.incoming.binding ? p.incoming.time : 0.0f;
 		}
 
 		ArrayInternal<Bone> BoneArray() const
@@ -374,41 +602,36 @@ namespace Rococo::Dolls::Skinning
 			return { bones.data(), bones.size() };
 		}
 
-		void EndBlend()
+		// Makes what the slot shows the thing to fade from, and starts a blend. The incoming animation is then replaced by the caller
+		void BeginFade(int32 index, float blendSeconds)
 		{
-			blending = false;
-			blendElapsed = 0;
-			blendDuration = 0;
-			fadeSource = FadeSource::BindPose;
-			outgoing.binding = (IAnimationBinding*) nullptr;
-		}
-
-		// Makes what is on show the thing to fade from, and starts a blend. The incoming animation is then replaced by the caller
-		void BeginFade(float blendSeconds)
-		{
-			if (blending)
+			SlotPlayback& p = slots[index];
+			if (p.blending)
 			{
-				captured.resize(bones.size());
-				Evaluate(captured);
-				outgoing.binding = (IAnimationBinding*) nullptr;
-				fadeSource = FadeSource::Captured;
+				std::vector<BoneSample> results[ANIMATION_SLOT_COUNT];
+				const std::vector<BoneSample>* shown[ANIMATION_SLOT_COUNT];
+				EvaluateSlots(results, shown);
+				std::vector<BoneSample> onShow = *shown[index];
+				p.captured.swap(onShow);
+				p.outgoing.binding = (IAnimationBinding*) nullptr;
+				p.fadeSource = FadeSource::Captured;
 			}
-			else if (incoming.binding)
+			else if (p.incoming.binding)
 			{
-				outgoing.binding = incoming.binding.Detach();
-				outgoing.time = incoming.time;
-				outgoing.speed = incoming.speed;
-				outgoing.loop = incoming.loop;
-				fadeSource = FadeSource::Playing;
+				p.outgoing.binding = p.incoming.binding.Detach();
+				p.outgoing.time = p.incoming.time;
+				p.outgoing.speed = p.incoming.speed;
+				p.outgoing.loop = p.incoming.loop;
+				p.fadeSource = FadeSource::Playing;
 			}
 			else
 			{
-				fadeSource = FadeSource::BindPose;
+				p.fadeSource = FadeSource::Fallback;
 			}
 
-			blending = true;
-			blendElapsed = 0;
-			blendDuration = blendSeconds;
+			p.blending = true;
+			p.blendElapsed = 0;
+			p.blendDuration = blendSeconds;
 		}
 
 		static void ValidateBlend(cstr functionName, float blendSeconds)
@@ -421,6 +644,17 @@ namespace Rococo::Dolls::Skinning
 
 		int32 Play(const IDollAnimation& animation, bool loop, float speed, float blendSeconds) override
 		{
+			return PlaySlot(EAnimationSlot::FullBody, animation, loop, speed, blendSeconds);
+		}
+
+		int32 PlaySlot(EAnimationSlot slot, const IDollAnimation& animation, bool loop, float speed, float blendSeconds) override
+		{
+			int32 index = SlotIndex(__FUNCTION__, slot);
+			if (slot != EAnimationSlot::FullBody && slotRoots[index].empty())
+			{
+				Throw(0, "%s: the %s slot has no bones. Give it the root bones of its part of the body with SetSlotBones (IDollHouse.SetAnimationSlotBones in script) before playing animations on it", __FUNCTION__, GetSlotName(slot));
+			}
+
 			if (!isfinite(speed))
 			{
 				Throw(0, "%s: speed was not a finite number", __FUNCTION__);
@@ -429,58 +663,91 @@ namespace Rococo::Dolls::Skinning
 			ValidateBlend(__FUNCTION__, blendSeconds);
 
 			AutoFree<IAnimationBinding> binding = CreateAnimationBinding(animation, BoneArray());
-			int32 matchedBones = binding->MatchedBoneCount();
-			if (matchedBones == 0)
+			int32 matchedBones = 0;
+			for (int32 bone : domains[index])
 			{
-				Throw(0, "%s: none of the %d channels of the animation matched a bone of the skeleton", __FUNCTION__, animation.ChannelCount());
+				if (binding->Channel(bone))
+				{
+					matchedBones++;
+				}
 			}
 
+			if (matchedBones == 0)
+			{
+				if (slot == EAnimationSlot::FullBody)
+				{
+					Throw(0, "%s: none of the %d channels of the animation matched a bone of the skeleton", __FUNCTION__, animation.ChannelCount());
+				}
+				else
+				{
+					Throw(0, "%s: none of the %d channels of the animation matched a bone of the %s slot", __FUNCTION__, animation.ChannelCount(), GetSlotName(slot));
+				}
+			}
+
+			SlotPlayback& p = slots[index];
 			if (blendSeconds > 0.0f)
 			{
-				BeginFade(blendSeconds);
+				BeginFade(index, blendSeconds);
 			}
 			else
 			{
-				EndBlend();
+				p.EndBlend();
 			}
 
-			incoming.binding = binding.Detach();
-			incoming.time = 0;
-			incoming.speed = speed;
-			incoming.loop = loop;
+			p.incoming.binding = binding.Detach();
+			p.incoming.time = 0;
+			p.incoming.speed = speed;
+			p.incoming.loop = loop;
 			return matchedBones;
 		}
 
 		void Stop(float blendSeconds) override
 		{
+			StopSlot(EAnimationSlot::FullBody, blendSeconds);
+		}
+
+		void StopSlot(EAnimationSlot slot, float blendSeconds) override
+		{
+			int32 index = SlotIndex(__FUNCTION__, slot);
 			ValidateBlend(__FUNCTION__, blendSeconds);
 
-			if (!incoming.binding && !blending)
+			SlotPlayback& p = slots[index];
+			if (!p.IsActive())
 			{
 				return;
 			}
 
 			if (blendSeconds > 0.0f)
 			{
-				BeginFade(blendSeconds);
+				BeginFade(index, blendSeconds);
 			}
 			else
 			{
-				EndBlend();
+				p.EndBlend();
 			}
 
-			incoming.binding = (IAnimationBinding*) nullptr;
-			incoming.time = 0;
+			p.incoming.binding = (IAnimationBinding*) nullptr;
+			p.incoming.time = 0;
 		}
 
 		void SetTime(float seconds) override
 		{
-			if (!incoming.binding)
+			SetSlotTime(EAnimationSlot::FullBody, seconds);
+		}
+
+		void SetSlotTime(EAnimationSlot slot, float seconds) override
+		{
+			SlotPlayback& p = slots[SlotIndex(__FUNCTION__, slot)];
+			if (!p.incoming.binding)
 			{
-				Throw(0, "%s: no animation is playing", __FUNCTION__);
+				if (slot == EAnimationSlot::FullBody)
+				{
+					Throw(0, "%s: no animation is playing", __FUNCTION__);
+				}
+				Throw(0, "%s: no animation is playing on the %s slot", __FUNCTION__, GetSlotName(slot));
 			}
 
-			incoming.time = NormalizeAnimationTime(incoming.binding->Animation(), seconds, incoming.loop);
+			p.incoming.time = NormalizeAnimationTime(p.incoming.binding->Animation(), seconds, p.incoming.loop);
 		}
 
 		bool Advance(float dtSeconds) override
@@ -490,20 +757,13 @@ namespace Rococo::Dolls::Skinning
 				return false;
 			}
 
-			bool changed = incoming.Advance(dtSeconds);
-
-			if (blending)
+			bool changed = false;
+			for (auto& p : slots)
 			{
-				// The outgoing animation keeps running while it is faded out
-				(void) outgoing.Advance(dtSeconds);
-
-				blendElapsed += dtSeconds;
-				if (blendElapsed >= blendDuration)
+				if (p.Advance(dtSeconds))
 				{
-					EndBlend();
+					changed = true;
 				}
-
-				changed = true;
 			}
 
 			return changed;
@@ -526,52 +786,94 @@ namespace Rococo::Dolls::Skinning
 			result.transform.rotation = InterpolateRotations(a.rotation, b.rotation, weight);
 		}
 
-		// Fills the samples with the local transform of every bone as they are on show
+		// What the slot shows on the bones it plays on, given what its fallback shows. The other bones are copied from the fallback
+		void EvaluateSlot(int32 index, const std::vector<BoneSample>& fallback, OUT std::vector<BoneSample>& result) const
+		{
+			const SlotPlayback& p = slots[index];
+			result = fallback;
+
+			AnimationFrames incomingFrames{ 0, 0, 0.0f };
+			if (p.incoming.binding)
+			{
+				incomingFrames = p.incoming.Frames();
+			}
+
+			bool fromPlaying = p.blending && p.fadeSource == FadeSource::Playing && p.outgoing.binding;
+			AnimationFrames outgoingFrames{ 0, 0, 0.0f };
+			if (fromPlaying)
+			{
+				outgoingFrames = p.outgoing.Frames();
+			}
+
+			float weight = p.BlendWeight();
+
+			for (int32 bone : domains[index])
+			{
+				const BoneSample& below = fallback[bone];
+
+				BoneSample to = below;
+				if (p.incoming.binding)
+				{
+					p.incoming.SampleBone(incomingFrames, bone, below, OUT to);
+				}
+
+				if (!p.blending)
+				{
+					result[bone] = to;
+					continue;
+				}
+
+				BoneSample from = below;
+				switch (p.fadeSource)
+				{
+				case FadeSource::Playing:
+					if (fromPlaying)
+					{
+						p.outgoing.SampleBone(outgoingFrames, bone, below, OUT from);
+					}
+					break;
+				case FadeSource::Captured:
+					if (bone < (int32)p.captured.size())
+					{
+						from = p.captured[bone];
+					}
+					break;
+				case FadeSource::Fallback:
+					break;
+				}
+
+				Mix(from, to, weight, bones[bone].transform, result[bone]);
+			}
+		}
+
+		// Evaluates the slots in order: a fallback always has a lower index than the slots that fall back to it. shown[s] is what slot s shows: results[s] if it is playing or blending, else what its fallback shows
+		void EvaluateSlots(std::vector<BoneSample> (&results)[ANIMATION_SLOT_COUNT], const std::vector<BoneSample>* (&shown)[ANIMATION_SLOT_COUNT]) const
+		{
+			for (int32 s = 0; s < ANIMATION_SLOT_COUNT; s++)
+			{
+				const std::vector<BoneSample>& fallback = s == 0 ? bindSamples : *shown[(int32)GetFallbackSlot((EAnimationSlot)s)];
+				if (!slots[s].IsActive())
+				{
+					shown[s] = &fallback;
+					continue;
+				}
+
+				EvaluateSlot(s, fallback, OUT results[s]);
+				shown[s] = &results[s];
+			}
+		}
+
+		// Fills the samples with the local transform of every bone as they are on show: each bone as the slot that owns it shows it
 		void Evaluate(std::vector<BoneSample>& samples) const
 		{
+			std::vector<BoneSample> results[ANIMATION_SLOT_COUNT];
+			const std::vector<BoneSample>* shown[ANIMATION_SLOT_COUNT];
+			EvaluateSlots(results, shown);
+
 			samples.resize(bones.size());
-
-			if (!blending)
+			for (size_t b = 0; b < bones.size(); b++)
 			{
-				if (incoming.binding)
-				{
-					incoming.Evaluate(samples);
-				}
-				else
-				{
-					for (auto& sample : samples)
-					{
-						sample.overrides = false;
-					}
-				}
-				return;
-			}
-
-			std::vector<BoneSample> from(bones.size());
-			std::vector<BoneSample> to(bones.size());
-
-			switch (fadeSource)
-			{
-			case FadeSource::Playing:
-				outgoing.Evaluate(from);
-				break;
-			case FadeSource::Captured:
-				from = captured;
-				break;
-			case FadeSource::BindPose:
-				break;
-			}
-
-			if (incoming.binding)
-			{
-				incoming.Evaluate(to);
-			}
-
-			float weight = BlendWeight();
-
-			for (size_t i = 0; i < bones.size(); i++)
-			{
-				Mix(from[i], to[i], weight, bones[i].transform, samples[i]);
+				samples[b] = (*shown[(int32)owners[b]])[b];
 			}
 		}
 
@@ -602,5 +904,34 @@ namespace Rococo::Dolls::Skinning
 	IAnimationMixer* CreateAnimationMixer(ArrayInternal<Bone> bones)
 	{
 		return new AnimationMixer(bones);
+	}
+}
+
+namespace Rococo::Dolls
+{
+	cstr GetSlotName(EAnimationSlot slot)
+	{
+		switch (slot)
+		{
+		case EAnimationSlot::FullBody:  return "FullBody";
+		case EAnimationSlot::LowerBody: return "LowerBody";
+		case EAnimationSlot::UpperBody: return "UpperBody";
+		case EAnimationSlot::Head:      return "Head";
+		}
+
+		Throw(0, "%s: %d is not an EAnimationSlot", __FUNCTION__, (int32)slot);
+	}
+
+	EAnimationSlot GetFallbackSlot(EAnimationSlot slot)
+	{
+		switch (slot)
+		{
+		case EAnimationSlot::FullBody:  return EAnimationSlot::FullBody;
+		case EAnimationSlot::LowerBody: return EAnimationSlot::FullBody;
+		case EAnimationSlot::UpperBody: return EAnimationSlot::FullBody;
+		case EAnimationSlot::Head:      return EAnimationSlot::UpperBody;
+		}
+
+		Throw(0, "%s: %d is not an EAnimationSlot", __FUNCTION__, (int32)slot);
 	}
 }

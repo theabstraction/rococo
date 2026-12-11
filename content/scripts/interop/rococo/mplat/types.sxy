@@ -61,6 +61,19 @@
 	(Wood 4)
 )
 
+/*  The parts of a doll's body that animations play on separately, see IDollHouse.SetAnimationSlotBones and PlaySlotAnimation, and EAnimationSlot in rococo.dolls.h. */
+/*  A slot knows no bone names. FullBody always has every bone, and the others have the subtrees of the root bones a script gives them for each skinned body, so any doll can be layered, MarySue included. */
+/*  A bone in the subtrees of several slots belongs to the most specific, the highest value. A slot that plays nothing shows its fallback: Head shows the UpperBody, UpperBody and LowerBody show the FullBody */
+(namespace Rococo.Dolls)
+(strong EAnimationSlot (Int32))
+(alias EAnimationSlot Rococo.Dolls.EAnimationSlot)
+(enum Rococo.Dolls.EAnimationSlot
+	(FullBody 0)
+	(LowerBody 1)
+	(UpperBody 2)
+	(Head 3)
+)
+
 (strong HQFont (Int32))
 (alias HQFont Rococo.Graphics.HQFont)
 (enum Rococo.Graphics.HQFont

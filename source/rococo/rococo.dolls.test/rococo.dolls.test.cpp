@@ -1929,6 +1929,7 @@ void TestPortfolios(const IDollModel& doll, const IDollAnimation& dance)
 }
 
 void TestCrossfadeOnDoll(const IDollModel& doll, const IDollAnimation& anim);
+void TestSlotsOnDoll(const IDollModel& doll, const IDollAnimation& dance);
 
 void TestPlayback(const IDollModel& doll)
 {
@@ -1948,6 +1949,7 @@ void TestPlayback(const IDollModel& doll)
 	TestHairFollowsBody(doll, *dance);
 	TestPortfolios(doll, *dance);
 	TestCrossfadeOnDoll(doll, *dance);
+	TestSlotsOnDoll(doll, *dance);
 }
 
 // ---- Crossfading between animations ----
@@ -5261,6 +5263,13 @@ void TestFootPlanting()
 	IKBiped biped;
 	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(biped.Array());
 	AutoFree<IDollRig> rig = CreateDollRig(biped.Array());
+
+	// The rig knows no bone names: without legs foot IK is refused, and the forward is +Y
+	VALIDATE(Throws([&]() { rig->EnableFootIK(true); }));
+	VALIDATE(NearlyEqual3(rig->ModelForward(), Vec3{ 0, 1, 0 }, 1.0e-5f));
+
+	// Given the legs, the forward is guessed from each ankle to its children, the balls of the feet
+	rig->SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
 	VALIDATE(NearlyEqual3(rig->ModelForward(), Vec3{ 0, 1, 0 }, 1.0e-5f)); // from foot to ball
 
 	FootSettings fs;
@@ -5348,6 +5357,10 @@ void TestLookAt()
 	IKBiped biped;
 	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(biped.Array());
 	AutoFree<IDollRig> rig = CreateDollRig(biped.Array());
+
+	// The rig knows no bone names, so looking at anything before the look-at bones are given is an error, not a silent no-op
+	VALIDATE(Throws([&]() { rig->SetLookAt(Vec3{ 0, 5, 1 }, 1.0f); }));
+	rig->SetLookAtBones("neck_01 neck_02 head", "");
 
 	LookAtSettings ls;
 	ls.turnRate = 0;
@@ -5913,7 +5926,12 @@ void TestIKOnDoll(const IDollModel& doll)
 	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(bones);
 	AutoFree<IDollRig> rig = CreateDollRig(bones);
 
+	// MarySue is rigged as any doll is, by naming her bones. The forward is then guessed from her ankles to the balls of her feet
+	rig->SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
+	rig->SetLookAtBones("neck_01 neck_02 head", body.GetBoneIndex("facial_l_eye") >= 0 ? "facial_l_eye facial_r_eye" : "");
+
 	Vec3 forward = rig->ModelForward();
+	VALIDATE(NearlyEqual3(forward, Vec3{ 1, 0, 0 }, 0.02f));
 	printf("IK on %s: model forward (%.3f, %.3f, %.3f)\n", body.Name(), forward.x, forward.y, forward.z);
 
 	int32 head = body.GetBoneIndex("head");
@@ -6023,6 +6041,378 @@ void TestIK()
 	TestGrip();
 }
 
+// ---- Body slots (EAnimationSlot): animations on the LowerBody, UpperBody and Head of a body at once ----
+
+// A rig with no MarySue bone names, to show that slots know nothing of any doll:
+//   base (root), hips, leg_a, shin_a under the hips, torso under the hips, arm_a, hand_a, fist_a under the torso, neck under the torso and skull under the neck
+struct SlotRig
+{
+	enum { BONE_COUNT = 10 };
+	Geometry::Bone bones[BONE_COUNT];
+
+	SlotRig()
+	{
+		bones[0] = MakeBone(0, -1, "base", Vec3{ 0, 0, 0 });
+		bones[1] = MakeBone(1, 0, "hips", Vec3{ 0, 0, 1 });
+		bones[2] = MakeBone(2, 1, "leg_a", Vec3{ 0.1f, 0, 0 });
+		bones[3] = MakeBone(3, 2, "shin_a", Vec3{ 0, 0, -0.5f });
+		bones[4] = MakeBone(4, 1, "torso", Vec3{ 0, 0, 0.3f });
+		bones[5] = MakeBone(5, 4, "arm_a", Vec3{ 0.2f, 0, 0.2f });
+		bones[6] = MakeBone(6, 5, "hand_a", Vec3{ 0.3f, 0, 0 });
+		bones[7] = MakeBone(7, 6, "fist_a", Vec3{ 0.25f, 0, 0 });
+		bones[8] = MakeBone(8, 4, "neck", Vec3{ 0, 0, 0.3f });
+		bones[9] = MakeBone(9, 8, "skull", Vec3{ 0, 0, 0.1f });
+	}
+
+	ArrayInternal<Geometry::Bone> Array() { return ArrayInternal<Geometry::Bone>{ bones, BONE_COUNT }; }
+};
+
+// A clip of 3 frames over a second (2 fps) for the named bones. At time t (clamped) each bone's local translation is (tag + 0.02 t, 0.01 k, 0), where k is the bone's place in the list,
+// so the x of a bone's local transform tells which clip drives it, and at what time
+HString SlotClipText(cstr name, float tag, std::initializer_list<cstr> boneNames)
+{
+	AutoFree<IDynamicStringBuilder> dsb = CreateDynamicStringBuilder(64_kilobytes);
+	auto& sb = dsb->Builder();
+	sb.AppendFormat("(Bones %d ", (int32)boneNames.size());
+	int32 k = 0;
+	for (cstr bone : boneNames)
+	{
+		float y = 0.01f * (float)k;
+		sb << Bone3(bone, AnimFrame(0, tag, y, 0), AnimFrame(1, tag + 0.01f, y, 0), AnimFrame(2, tag + 0.02f, y, 0));
+		k++;
+	}
+	sb << ")";
+	return AnimFile("1.0.0.0", "metres", name, "1.0", "", HString((*sb).buffer));
+}
+
+HString SlotClipAllBones(cstr name, float tag)
+{
+	return SlotClipText(name, tag, { "base", "hips", "leg_a", "shin_a", "torso", "arm_a", "hand_a", "fist_a", "neck", "skull" });
+}
+
+float LocalX(const Skinning::ISkeletonPose& pose, int32 bone)
+{
+	return pose.GetBoneLocal(bone).GetPosition().x;
+}
+
+void ValidateLocalX(const Skinning::ISkeletonPose& pose, std::initializer_list<int32> bones, float expected, cstr what)
+{
+	for (int32 bone : bones)
+	{
+		float x = LocalX(pose, bone);
+		if (!NearlyEqual(x, expected, 1.0e-4f))
+		{
+			printf("Slots, %s: bone %d has local x %.5f, expected %.5f\n", what, bone, x, expected);
+		}
+		VALIDATE(NearlyEqual(x, expected, 1.0e-4f));
+	}
+}
+
+void TestSlotErrorsAndOwnership()
+{
+	using namespace Skinning;
+
+	SlotRig rig;
+	AutoFree<IDollAnimationLoaderSupervisor> loader = CreateDollAnimationLoader();
+	HString text = SlotClipAllBones("Upper", 0.3f);
+	auto& clip = loader->LoadFromSExprString(text.to_fstring(), "Upper", [](const IDollAnimation&) {});
+
+	AutoFree<IAnimationMixer> mixer = CreateAnimationMixer(rig.Array());
+
+	// Every bone starts in the FullBody, and the other slots have no bones, so playing on them is an error rather than nothing happening
+	VALIDATE(mixer->SlotBoneCount(EAnimationSlot::FullBody) == SlotRig::BONE_COUNT);
+	VALIDATE(mixer->SlotBoneCount(EAnimationSlot::UpperBody) == 0);
+	VALIDATE(mixer->BoneSlot("skull") == EAnimationSlot::FullBody);
+	VALIDATE(Throws([&]() { (void) mixer->PlaySlot(EAnimationSlot::UpperBody, clip, false, 1.0f, 0.0f); }));
+	VALIDATE(Throws([&]() { (void) mixer->PlaySlot(EAnimationSlot::Head, clip, false, 1.0f, 0.0f); }));
+	VALIDATE(!mixer->IsSlotPlaying(EAnimationSlot::UpperBody));
+
+	// Bad slot bones are refused, leaving the slots as they were
+	VALIDATE(Throws([&]() { (void) mixer->SetSlotBones(EAnimationSlot::FullBody, "hips"); }));
+	VALIDATE(Throws([&]() { (void) mixer->SetSlotBones(EAnimationSlot::LowerBody, "hips pelvis"); })); // pelvis is a MarySue bone, not one of this rig
+	VALIDATE(Throws([&]() { (void) mixer->SetSlotBones(EAnimationSlot::LowerBody, " , "); }));
+	VALIDATE(Throws([&]() { (void) mixer->SetSlotBones(EAnimationSlot::LowerBody, nullptr); }));
+	VALIDATE(Throws([&]() { (void) mixer->SetSlotBones((EAnimationSlot)4, "hips"); }));
+	VALIDATE(Throws([&]() { (void) mixer->BoneSlot("pelvis"); }));
+	VALIDATE(Throws([&]() { (void) GetSlotName((EAnimationSlot)-1); }));
+	VALIDATE(mixer->SlotBoneCount(EAnimationSlot::LowerBody) == 0);
+
+	// The more specific slot takes the bones of the less specific: the LowerBody's hips subtree is everything above the base, until the UpperBody and the Head take theirs
+	VALIDATE(mixer->SetSlotBones(EAnimationSlot::LowerBody, "hips") == 9);
+	VALIDATE(mixer->SetSlotBones(EAnimationSlot::UpperBody, "torso") == 6);
+	VALIDATE(mixer->SlotBoneCount(EAnimationSlot::LowerBody) == 3);
+	VALIDATE(mixer->SetSlotBones(EAnimationSlot::Head, "neck") == 2);
+	VALIDATE(mixer->SlotBoneCount(EAnimationSlot::UpperBody) == 4);
+	VALIDATE(mixer->SlotBoneCount(EAnimationSlot::FullBody) == 1);
+	VALIDATE(mixer->BoneSlot("base") == EAnimationSlot::FullBody);
+	VALIDATE(mixer->BoneSlot("shin_a") == EAnimationSlot::LowerBody);
+	VALIDATE(mixer->BoneSlot("fist_a") == EAnimationSlot::UpperBody);
+	VALIDATE(mixer->BoneSlot("skull") == EAnimationSlot::Head);
+
+	// Several roots, separated by commas or spaces, replace the roots the slot had
+	VALIDATE(mixer->SetSlotBones(EAnimationSlot::UpperBody, "arm_a, neck") == 3); // neck and skull stay in the Head
+	VALIDATE(mixer->BoneSlot("torso") == EAnimationSlot::LowerBody);
+	VALIDATE(mixer->SetSlotBones(EAnimationSlot::UpperBody, "torso") == 4);
+
+	// An animation that animates none of the slot's bones is refused
+	HString legsText = SlotClipText("Legs", 0.5f, { "leg_a", "shin_a" });
+	auto& legs = loader->LoadFromSExprString(legsText.to_fstring(), "Legs", [](const IDollAnimation&) {});
+	VALIDATE(Throws([&]() { (void) mixer->PlaySlot(EAnimationSlot::Head, legs, false, 1.0f, 0.0f); }));
+	VALIDATE(mixer->PlaySlot(EAnimationSlot::LowerBody, legs, false, 1.0f, 0.0f) == 2);
+
+	// The matched count of a slot is of its own bones and those of the slots that fall back to it: the UpperBody animates the head too while the Head plays nothing
+	VALIDATE(mixer->PlaySlot(EAnimationSlot::UpperBody, clip, false, 1.0f, 0.0f) == 6);
+	VALIDATE(mixer->PlaySlot(EAnimationSlot::Head, clip, false, 1.0f, 0.0f) == 2);
+	VALIDATE(mixer->PlaySlot(EAnimationSlot::FullBody, clip, false, 1.0f, 0.0f) == SlotRig::BONE_COUNT);
+	mixer->StopSlot(EAnimationSlot::UpperBody, 0);
+	VALIDATE(Throws([&]() { mixer->SetSlotTime(EAnimationSlot::UpperBody, 0.5f); }));
+	VALIDATE(Throws([&]() { mixer->StopSlot(EAnimationSlot::Head, -1.0f); }));
+	VALIDATE(GetFallbackSlot(EAnimationSlot::Head) == EAnimationSlot::UpperBody);
+	VALIDATE(GetFallbackSlot(EAnimationSlot::LowerBody) == EAnimationSlot::FullBody);
+	VALIDATE(strcmp(GetSlotName(EAnimationSlot::LowerBody), "LowerBody") == 0);
+}
+
+void TestSlotLayering()
+{
+	using namespace Skinning;
+	using namespace IK;
+
+	SlotRig rig;
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(rig.Array());
+	AutoFree<IDollAnimationLoaderSupervisor> loader = CreateDollAnimationLoader();
+	HString fullText = SlotClipAllBones("Full", 0.1f);
+	HString lowerText = SlotClipAllBones("Lower", 0.2f);
+	HString upperText = SlotClipAllBones("Upper", 0.3f);
+	HString headText = SlotClipAllBones("Head", 0.4f);
+	HString armText = SlotClipText("Arm", 0.6f, { "arm_a" });
+	auto& full = loader->LoadFromSExprString(fullText.to_fstring(), "Full", [](const IDollAnimation&) {});
+	auto& lower = loader->LoadFromSExprString(lowerText.to_fstring(), "Lower", [](const IDollAnimation&) {});
+	auto& upper = loader->LoadFromSExprString(upperText.to_fstring(), "Upper", [](const IDollAnimation&) {});
+	auto& head = loader->LoadFromSExprString(headText.to_fstring(), "Head", [](const IDollAnimation&) {});
+	auto& arm = loader->LoadFromSExprString(armText.to_fstring(), "Arm", [](const IDollAnimation&) {});
+
+	AutoFree<IAnimationMixer> mixer = CreateAnimationMixer(rig.Array());
+
+	// Slots that are given bones but play nothing change nothing: the mixer poses exactly as SampleAnimation does, as it did before slots
+	(void) mixer->SetSlotBones(EAnimationSlot::LowerBody, "hips");
+	(void) mixer->SetSlotBones(EAnimationSlot::UpperBody, "torso");
+	(void) mixer->SetSlotBones(EAnimationSlot::Head, "neck");
+	VALIDATE(mixer->Play(full, false, 1.0f, 0.0f) == SlotRig::BONE_COUNT);
+	AutoFree<IAnimationBinding> fullBinding = CreateAnimationBinding(full, rig.Array());
+	AutoFree<ISkeletonPose> direct = CreateSkeletonPose(rig.Array());
+	for (float t : { 0.0f, 0.3f, 1.0f })
+	{
+		mixer->SetTime(t);
+		mixer->Sample(*pose);
+		SampleAnimation(*fullBinding, t, false, *direct);
+		for (int32 b = 0; b < SlotRig::BONE_COUNT; b++)
+		{
+			VALIDATE(NearlyEqual3(pose->GetBoneWorld(b).GetPosition(), direct->GetBoneWorld(b).GetPosition(), 1.0e-6f));
+		}
+	}
+
+	// Four animations at four times at once: each bone follows the slot that owns it, with no bleed between them
+	mixer->SetTime(0);
+	VALIDATE(mixer->PlaySlot(EAnimationSlot::LowerBody, lower, false, 1.0f, 0.0f) == 3);
+	VALIDATE(mixer->PlaySlot(EAnimationSlot::UpperBody, upper, false, 1.0f, 0.0f) == 6);
+	VALIDATE(mixer->PlaySlot(EAnimationSlot::Head, head, false, 1.0f, 0.0f) == 2);
+	mixer->SetSlotTime(EAnimationSlot::LowerBody, 0.25f);
+	mixer->SetSlotTime(EAnimationSlot::UpperBody, 0.5f);
+	mixer->SetSlotTime(EAnimationSlot::Head, 0.75f);
+	VALIDATE(NearlyEqual(mixer->SlotTime(EAnimationSlot::Head), 0.75f, 1.0e-6f));
+	VALIDATE(mixer->SlotAnimation(EAnimationSlot::UpperBody) == &upper);
+	VALIDATE(mixer->CurrentAnimation() == &full);
+	mixer->Sample(*pose);
+	ValidateLocalX(*pose, { 0 }, 0.1f, "base in the FullBody");
+	ValidateLocalX(*pose, { 1, 2, 3 }, 0.205f, "legs in the LowerBody");
+	ValidateLocalX(*pose, { 4, 5, 6, 7 }, 0.31f, "torso and arm in the UpperBody");
+	ValidateLocalX(*pose, { 8, 9 }, 0.415f, "neck and skull in the Head");
+	VALIDATE(NearlyEqual(pose->GetBoneLocal(9).GetPosition().y, 0.09f, 1.0e-5f)); // the skull's own channel of the Head clip
+
+	// IK solves on top of the layered pose: an arm limb and a look-at, with bones named by the caller, as for any doll
+	{
+		AutoFree<IDollRig> ik = CreateDollRig(rig.Array());
+		VALIDATE(Throws([&]() { ik->SetLookAt(Vec3{ 0, 5, 2 }, 1.0f); })); // no look-at bones yet
+		ik->SetLookAtBones("neck skull", "");
+		ik->SetModelForward(Vec3{ 0, 1, 0 });
+		LookAtSettings ls;
+		ls.turnRate = 0;
+		ls.blendRate = 0;
+		ik->SetLookAtSettings(ls);
+
+		Matrix4x4 model = Matrix4x4::Identity();
+		Vec3 shoulder = pose->GetBoneWorld(5).GetPosition();
+		Vec3 fist = pose->GetBoneWorld(7).GetPosition();
+		Vec3 target = shoulder + (fist - shoulder) * 0.8f + Vec3{ 0, 0, 0.05f };
+		Vec3 legBefore = pose->GetBoneWorld(3).GetPosition();
+		Vec3 skull = pose->GetBoneWorld(9).GetPosition();
+		Vec3 lookTarget = skull + Vec3{ 0.3f, 2.0f, 0.2f };
+
+		ik->SetLimbTarget("arm_a hand_a fist_a", target, shoulder + Vec3{ 0, 0, 1 }, 1.0f);
+		ik->SetLookAt(lookTarget, 1.0f);
+		pose->ClearIKCorrections();
+		ik->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
+		const RigReport& r = ik->LastReport();
+		float reach = Length(pose->GetBoneWorld(7).GetPosition() - target);
+		float lookError = AngleBetweenDegrees(r.lookDirection, lookTarget - pose->GetBoneWorld(9).GetPosition());
+		printf("Slots: IK on the layered pose, fist %.6f m from its target, look error %.3f degrees, %d limbs\n", reach, lookError, r.limbsSolved);
+		VALIDATE(reach < 1.0e-3f);
+		VALIDATE(r.limbsSolved == 1 && r.limbsOutOfReach == 0);
+		VALIDATE(lookError < 1.0f);
+
+		// IK corrects the pose without touching what the slots animate: the local transforms are as sampled, and the legs did not move
+		ValidateLocalX(*pose, { 1, 2, 3 }, 0.205f, "legs after IK");
+		ValidateLocalX(*pose, { 8, 9 }, 0.415f, "head after IK");
+		VALIDATE(NearlyEqual3(pose->GetBoneWorld(3).GetPosition(), legBefore, 1.0e-6f));
+		pose->ClearIKCorrections();
+	}
+
+	// Stopping the Head shows the UpperBody on the head, and stopping the UpperBody shows the FullBody on the torso, arm and head. The LowerBody plays on
+	mixer->StopSlot(EAnimationSlot::Head, 0);
+	mixer->Sample(*pose);
+	ValidateLocalX(*pose, { 8, 9 }, 0.31f, "head after the Head stopped");
+	mixer->StopSlot(EAnimationSlot::UpperBody, 0);
+	mixer->Sample(*pose);
+	ValidateLocalX(*pose, { 4, 5, 6, 7, 8, 9 }, 0.1f, "upper body after the UpperBody stopped");
+	ValidateLocalX(*pose, { 1, 2, 3 }, 0.205f, "legs after the UpperBody stopped");
+
+	// A bone of a playing slot that its animation does not animate shows the fallback slot, not the bind pose
+	VALIDATE(mixer->PlaySlot(EAnimationSlot::UpperBody, arm, false, 1.0f, 0.0f) == 1);
+	mixer->Sample(*pose);
+	ValidateLocalX(*pose, { 5 }, 0.6f, "the arm of the Arm clip");
+	ValidateLocalX(*pose, { 4, 6, 7, 8, 9 }, 0.1f, "the rest of the upper body, from the FullBody");
+
+	// Stopping the FullBody leaves the slots playing: bones of the FullBody go to the bind pose, the LowerBody plays on
+	mixer->Stop(0);
+	mixer->StopSlot(EAnimationSlot::UpperBody, 0);
+	mixer->Sample(*pose);
+	ValidateLocalX(*pose, { 1, 2, 3 }, 0.205f, "legs with the FullBody stopped");
+	VALIDATE(NearlyEqual3(pose->GetBoneLocal(4).GetPosition(), Vec3{ 0, 0, 0.3f }, 1.0e-6f)); // torso at its bind pose
+}
+
+void TestSlotCrossfade()
+{
+	using namespace Skinning;
+
+	SlotRig rig;
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(rig.Array());
+	AutoFree<IDollAnimationLoaderSupervisor> loader = CreateDollAnimationLoader();
+	HString fullText = SlotClipAllBones("Full", 0.1f);
+	HString upperText = SlotClipAllBones("Upper", 0.3f);
+	auto& full = loader->LoadFromSExprString(fullText.to_fstring(), "Full", [](const IDollAnimation&) {});
+	auto& upper = loader->LoadFromSExprString(upperText.to_fstring(), "Upper", [](const IDollAnimation&) {});
+
+	AutoFree<IAnimationMixer> mixer = CreateAnimationMixer(rig.Array());
+	(void) mixer->SetSlotBones(EAnimationSlot::UpperBody, "torso");
+	(void) mixer->SetSlotBones(EAnimationSlot::Head, "neck");
+	VALIDATE(mixer->Play(full, false, 1.0f, 0.0f) == SlotRig::BONE_COUNT);
+
+	// The UpperBody fades in from the FullBody over a second, eased: half way at half a second
+	VALIDATE(mixer->PlaySlot(EAnimationSlot::UpperBody, upper, false, 1.0f, 1.0f) == 6);
+	VALIDATE(mixer->IsSlotBlending(EAnimationSlot::UpperBody));
+	VALIDATE(!mixer->IsBlending()); // the FullBody is not blending
+	VALIDATE(mixer->Advance(0.5f));
+	mixer->Sample(*pose);
+	ValidateLocalX(*pose, { 4, 5, 9 }, 0.5f * (0.11f + 0.31f), "the UpperBody half faded in");
+	ValidateLocalX(*pose, { 1, 2 }, 0.11f, "the legs, in the FullBody");
+
+	VALIDATE(mixer->Advance(0.5f));
+	VALIDATE(!mixer->IsSlotBlending(EAnimationSlot::UpperBody));
+	mixer->Sample(*pose);
+	ValidateLocalX(*pose, { 4, 5, 9 }, 0.32f, "the UpperBody faded in");
+
+	// It fades out to the FullBody, still running its own clock as it does
+	mixer->StopSlot(EAnimationSlot::UpperBody, 1.0f);
+	VALIDATE(!mixer->IsSlotPlaying(EAnimationSlot::UpperBody));
+	VALIDATE(mixer->IsSlotBlending(EAnimationSlot::UpperBody));
+	VALIDATE(mixer->Advance(0.5f));
+	mixer->Sample(*pose);
+	ValidateLocalX(*pose, { 4, 5, 9 }, 0.5f * (0.32f + 0.12f), "the UpperBody half faded out");
+	VALIDATE(mixer->Advance(0.5f));
+	VALIDATE(!mixer->IsSlotBlending(EAnimationSlot::UpperBody));
+	mixer->Sample(*pose);
+	ValidateLocalX(*pose, { 4, 5, 9 }, 0.12f, "the UpperBody faded out");
+
+	// A new animation during a fade fades from what is on show
+	VALIDATE(mixer->PlaySlot(EAnimationSlot::UpperBody, upper, false, 1.0f, 1.0f) == 6);
+	VALIDATE(mixer->Advance(0.5f));
+	mixer->Sample(*pose);
+	float halfIn = LocalX(*pose, 4);
+	VALIDATE(mixer->PlaySlot(EAnimationSlot::UpperBody, full, false, 1.0f, 1.0f) == 6);
+	mixer->Sample(*pose);
+	ValidateLocalX(*pose, { 4 }, halfIn, "a new blend starting from what was on show");
+}
+
+void TestSlotsOnDoll(const IDollModel& doll, const IDollAnimation& dance)
+{
+	using namespace Skinning;
+
+	// MarySue is layered as any doll is, by naming her bones: the slots have no defaults for her
+	const Geometry::ISubModel& body = doll.GetSubModel(0);
+	auto bones = body.GetBoneArray();
+	AutoFree<IAnimationMixer> mixer = CreateAnimationMixer(bones);
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(bones);
+	VALIDATE(Throws([&]() { (void) mixer->PlaySlot(EAnimationSlot::UpperBody, dance, true, 1.0f, 0.0f); }));
+
+	int32 lowerBones = mixer->SetSlotBones(EAnimationSlot::LowerBody, "pelvis");
+	int32 upperBones = mixer->SetSlotBones(EAnimationSlot::UpperBody, "spine_01");
+	int32 headBones = mixer->SetSlotBones(EAnimationSlot::Head, "neck_01");
+	lowerBones = mixer->SlotBoneCount(EAnimationSlot::LowerBody);
+	upperBones = mixer->SlotBoneCount(EAnimationSlot::UpperBody);
+	printf("Slots on %s: FullBody %d, LowerBody %d, UpperBody %d, Head %d bones\n", body.Name(), mixer->SlotBoneCount(EAnimationSlot::FullBody), lowerBones, upperBones, headBones);
+	VALIDATE(lowerBones > 0 && upperBones > 0 && headBones > 0);
+	VALIDATE(mixer->BoneSlot("thigh_l") == EAnimationSlot::LowerBody);
+	VALIDATE(mixer->BoneSlot("hand_r") == EAnimationSlot::UpperBody);
+	VALIDATE(mixer->BoneSlot("head") == EAnimationSlot::Head);
+
+	// The dance on the three slots at three times: each bone is as the dance has it at the time of its slot
+	float tLower = 1.0f, tUpper = 2.5f, tHead = 4.0f;
+	VALIDATE(mixer->PlaySlot(EAnimationSlot::LowerBody, dance, true, 1.0f, 0.0f) > 0);
+	VALIDATE(mixer->PlaySlot(EAnimationSlot::UpperBody, dance, true, 1.0f, 0.0f) > 0);
+	VALIDATE(mixer->PlaySlot(EAnimationSlot::Head, dance, true, 1.0f, 0.0f) > 0);
+	mixer->SetSlotTime(EAnimationSlot::LowerBody, tLower);
+	mixer->SetSlotTime(EAnimationSlot::UpperBody, tUpper);
+	mixer->SetSlotTime(EAnimationSlot::Head, tHead);
+	mixer->Sample(*pose);
+
+	AutoFree<IAnimationBinding> binding = CreateAnimationBinding(dance, bones);
+	AutoFree<ISkeletonPose> atLower = CreateSkeletonPose(bones);
+	AutoFree<ISkeletonPose> atUpper = CreateSkeletonPose(bones);
+	AutoFree<ISkeletonPose> atHead = CreateSkeletonPose(bones);
+	SampleAnimation(*binding, tLower, true, *atLower);
+	SampleAnimation(*binding, tUpper, true, *atUpper);
+	SampleAnimation(*binding, tHead, true, *atHead);
+
+	int32 checked = 0, mismatched = 0;
+	for (int32 b = 0; b < (int32)bones.nElements; b++)
+	{
+		EAnimationSlot slot = mixer->BoneSlot(bones.data[b].boneName);
+		const ISkeletonPose* expected = nullptr;
+		switch (slot)
+		{
+		case EAnimationSlot::LowerBody: expected = atLower; break;
+		case EAnimationSlot::UpperBody: expected = atUpper; break;
+		case EAnimationSlot::Head: expected = atHead; break;
+		default: continue; // the FullBody plays nothing, so its bones are at the bind pose
+		}
+
+		Vec3 p = Apply(pose->GetBoneLocal(b), Vec3{ 0.1f, 0.2f, 0.3f });
+		Vec3 q = Apply(expected->GetBoneLocal(b), Vec3{ 0.1f, 0.2f, 0.3f });
+		if (!NearlyEqual3(p, q, 1.0e-5f)) mismatched++;
+		checked++;
+	}
+
+	printf("Slots on %s: %d bones checked against the dance at the time of their slot, %d mismatched\n", body.Name(), checked, mismatched);
+	VALIDATE(checked > 0 && mismatched == 0);
+}
+
+void TestSlots()
+{
+	TestSlotErrorsAndOwnership();
+	TestSlotLayering();
+	TestSlotCrossfade();
+}
+
 int main(int argc, char* argv[])
 {
 	UNUSED(argc);
@@ -6034,6 +6424,7 @@ int main(int argc, char* argv[])
 	{
 		// The tests of crossfading are first. They need no doll
 		TestCrossfade();
+		TestSlots();
 		TestIK();
 
 		AutoFree<IDollLoaderSupervisor> loader = CreateDollLoader();

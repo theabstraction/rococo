@@ -802,7 +802,8 @@
 	
 	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
 	(this.ikDolls = dolls)
-	(Rococo.IdDollModel dollId = (dolls.LoadDoll "!models/MarySue.doll.s"))
+	(IString dollPath = T3D.Config.Dolls.DollPath)
+	(Rococo.IdDollModel dollId = (dolls.LoadDoll dollPath))
 	(TextureDoll dolls dollId)
 	
 	(Float32 floorTop = T3D.Config.IK.FloorTopHeight)
@@ -846,12 +847,15 @@
 	(this.ikForward = forward)
 	
 	// The bind pose, before any IK
+	(IString leftFoot = T3D.Config.Dolls.LeftFootBone)
+	(IString rightFoot = T3D.Config.Dolls.RightFootBone)
+	(IString headBone = T3D.Config.Dolls.HeadBone)
 	(Vec3 leftBind)
-	(GetDollBonePosition dolls bodyId "foot_l" leftBind)
+	(GetDollBonePosition dolls bodyId leftFoot leftBind)
 	(Vec3 rightBind)
-	(GetDollBonePosition dolls bodyId "foot_r" rightBind)
+	(GetDollBonePosition dolls bodyId rightFoot rightBind)
 	(Vec3 headBind)
-	(GetDollBonePosition dolls bodyId "head" headBind)
+	(GetDollBonePosition dolls bodyId headBone headBind)
 	// Stored with the doll's root at z = 0, so PlaceIKTarget can put it back at the root of the current step
 	(headBind.z = (headBind.z - rootZ))
 	(this.ikHead = headBind)
@@ -1007,12 +1011,21 @@
 	(this.ikPalmDirection = palmDirection)
 	(this.ikFingersDirection = fingersDirection)
 	
-	// IK, as in doll.ik.sxy, but with the default rates so the head and feet ease
+	// IK, as in doll.ik.sxy, but with the default rates so the head and feet ease. The rig knows no bone names, so the legs, the look-at chain and the eyes are named by T3D.Config.Dolls
+	(IString leftLeg = T3D.Config.Dolls.LeftLegBones)
+	(IString rightLeg = T3D.Config.Dolls.RightLegBones)
+	(IString pelvis = T3D.Config.Dolls.PelvisBone)
+	(IString lookChain = T3D.Config.Dolls.LookAtChainBones)
+	(IString eyes = T3D.Config.Dolls.EyeBones)
+	(dolls.SetFootBones bodyId leftLeg rightLeg pelvis)
+	(dolls.SetLookAtBones bodyId lookChain "")
 	(dolls.SetFootLimits bodyId 0.35 0.1 0.6 0.6 30)
 	(dolls.SetLookAtLimits bodyId 70 35 45 30 20)
 	(dolls.FollowIK faceId bodyId)
-	(dolls.SetLookAtBones faceId "" "facial_l_eye facial_r_eye")
-	(Vec3 modelForward = 1 0 0)
+	(dolls.SetLookAtBones faceId "" eyes)
+	(Vec3 modelForward)
+	(T3D.Config.Dolls.ModelForward modelForward)
+	(dolls.SetIKForward bodyId modelForward)
 	(dolls.SetIKForward faceId modelForward)
 	(if hasHair
 		(dolls.FollowIK hairId bodyId)
@@ -1025,7 +1038,8 @@
 	
 	// The disco dance, as the t3d dancer plays it. The portfolio is defined once for the doll, and defining it again is accepted
 	(DefineDollPortfolio dolls dollId)
-	(this.ikDanceSeconds = (dolls.LoadAnimation "!models/animation/DiscoDance.anim.s"))
+	(IString dancePath = T3D.Config.Dolls.DanceAnimationPath)
+	(this.ikDanceSeconds = (dolls.LoadAnimation dancePath))
 	(this.ikDancing = T3D.Config.IK.DanceAtStart)
 	(this.ikCheckClock = 0)
 	(if this.ikDancing
@@ -1255,17 +1269,22 @@
 		(Float32 blockBase = stepModel.r2.w)
 		(Float32 blockTop = (blockBase + blockScale.z))
 		
+		(IString leftFoot = T3D.Config.Dolls.LeftFootBone)
+		(IString rightFoot = T3D.Config.Dolls.RightFootBone)
+		(IString leftBallBone = T3D.Config.Dolls.LeftBallBone)
+		(IString rightBallBone = T3D.Config.Dolls.RightBallBone)
+		(IString headBone = T3D.Config.Dolls.HeadBone)
 		(Vec3 left)
-		(GetDollBonePosition this.ikDolls this.ikBodyId "foot_l" left)
+		(GetDollBonePosition this.ikDolls this.ikBodyId leftFoot left)
 		(Vec3 right)
-		(GetDollBonePosition this.ikDolls this.ikBodyId "foot_r" right)
+		(GetDollBonePosition this.ikDolls this.ikBodyId rightFoot right)
 		(Vec3 leftBall)
-		(GetDollBonePosition this.ikDolls this.ikBodyId "ball_l" leftBall)
+		(GetDollBonePosition this.ikDolls this.ikBodyId leftBallBone leftBall)
 		(Vec3 rightBall)
-		(GetDollBonePosition this.ikDolls this.ikBodyId "ball_r" rightBall)
+		(GetDollBonePosition this.ikDolls this.ikBodyId rightBallBone rightBall)
 		
 		(Vec3 head)
-		(GetDollBonePosition this.ikDolls this.ikBodyId "head" head)
+		(GetDollBonePosition this.ikDolls this.ikBodyId headBone head)
 		(Vec3 look)
 		(Float32 lookWeight = (this.ikDolls.GetLookDirection this.ikBodyId look))
 		(Float32 lookHorizontal = (Sys.Maths.F32.SquareRoot ((look.x * look.x) + (look.y * look.y))))
@@ -1328,10 +1347,12 @@
 	(this.ikCheckFrames += 1)
 	
 	// Sample both feet. The ball of a foot is about 1 cm above its sole, and the dance lifts a foot by up to 8 cm
+	(IString leftBallBone = T3D.Config.Dolls.LeftBallBone)
+	(IString rightBallBone = T3D.Config.Dolls.RightBallBone)
 	(Vec3 ballL)
-	(GetDollBonePosition this.ikDolls this.ikBodyId "ball_l" ballL)
+	(GetDollBonePosition this.ikDolls this.ikBodyId leftBallBone ballL)
 	(Vec3 ballR)
-	(GetDollBonePosition this.ikDolls this.ikBodyId "ball_r" ballR)
+	(GetDollBonePosition this.ikDolls this.ikBodyId rightBallBone ballR)
 	(this.CheckShowIKDanceFoot ballL true floorTop stepTop step)
 	(this.CheckShowIKDanceFoot ballR false floorTop stepTop step)
 	(this.SampleIKGrip)
@@ -1380,10 +1401,13 @@
 // the angle between the palm normal and the direction from the palm centre to the axis, the angle between the palm normal and the direction her palm was told to face (a turn of more than the limit means the hand was clamped),
 // the angle between the direction of her finger roots and the direction her fingers were told to point, and the bend at the second joint of her index finger
 (method World.SampleIKHand -> :
+	(IString handBone = T3D.Config.IK.GripHandBone)
 	(Matrix4x4 handM)
-	(Bool found = (this.ikDolls.GetBoneWorld this.ikBodyId "hand_r" handM))
+	(Bool found = (this.ikDolls.GetBoneWorld this.ikBodyId handBone handM))
 	(if (not found)
-		(Sys.Throw 0 "SampleIKHand: the doll has no bone hand_r")
+		(IStringBuilder sb = (Sys.Type.NewParagraphBuilder))
+		(#build sb "SampleIKHand: the doll has no bone " handBone ", see T3D.Config.IK.GripHandBone")
+		(Sys.Throw 0 sb)
 	)
 	
 	(Vec3 offset = this.ikGripOffset)
@@ -1445,10 +1469,11 @@
 	)
 	
 	// The finger roots point from the wrist to the root of the middle finger, which curling does not move
+	(IString middleRoot = T3D.Config.IK.GripMiddleRootBone)
 	(Vec3 wrist)
-	(GetDollBonePosition this.ikDolls this.ikBodyId "hand_r" wrist)
+	(GetDollBonePosition this.ikDolls this.ikBodyId handBone wrist)
 	(Vec3 middle)
-	(GetDollBonePosition this.ikDolls this.ikBodyId "middle_01_r" middle)
+	(GetDollBonePosition this.ikDolls this.ikBodyId middleRoot middle)
 	(Vec3 along)
 	(Sys.Geometry.F32.SubtractVec3fVec3f middle wrist along)
 	(Float32 alongLength = (Sys.Geometry.F32.Length along))
@@ -1461,12 +1486,15 @@
 	)
 	
 	// The bend at the second joint of the index finger: the angle between the directions of its first and second bones
+	(IString indexBone1 = T3D.Config.IK.GripIndexBone1)
+	(IString indexBone2 = T3D.Config.IK.GripIndexBone2)
+	(IString indexBone3 = T3D.Config.IK.GripIndexBone3)
 	(Vec3 index1)
-	(GetDollBonePosition this.ikDolls this.ikBodyId "index_01_r" index1)
+	(GetDollBonePosition this.ikDolls this.ikBodyId indexBone1 index1)
 	(Vec3 index2)
-	(GetDollBonePosition this.ikDolls this.ikBodyId "index_02_r" index2)
+	(GetDollBonePosition this.ikDolls this.ikBodyId indexBone2 index2)
 	(Vec3 index3)
-	(GetDollBonePosition this.ikDolls this.ikBodyId "index_03_r" index3)
+	(GetDollBonePosition this.ikDolls this.ikBodyId indexBone3 index3)
 	(Vec3 firstBone)
 	(Sys.Geometry.F32.SubtractVec3fVec3f index2 index1 firstBone)
 	(Vec3 secondBone)
@@ -1488,12 +1516,15 @@
 // One frame of the right arm of the self-check. The shoulder statistics are taken whether she holds the pole or not, so the grip point can be placed from them: where her shoulder is on average, and how far
 // the grip point is from it. With the grip on, the palm point of her hand (see SampleIKHand), which the hand IK puts on the grip point, is also measured from the grip point
 (method World.SampleIKGrip -> :
+	(IString shoulderBone = T3D.Config.IK.GripShoulderBone)
+	(IString elbowBone = T3D.Config.IK.GripElbowBone)
+	(IString handBone = T3D.Config.IK.GripHandBone)
 	(Vec3 shoulder)
-	(GetDollBonePosition this.ikDolls this.ikBodyId "upperarm_r" shoulder)
+	(GetDollBonePosition this.ikDolls this.ikBodyId shoulderBone shoulder)
 	(Vec3 elbow)
-	(GetDollBonePosition this.ikDolls this.ikBodyId "lowerarm_r" elbow)
+	(GetDollBonePosition this.ikDolls this.ikBodyId elbowBone elbow)
 	(Vec3 hand)
-	(GetDollBonePosition this.ikDolls this.ikBodyId "hand_r" hand)
+	(GetDollBonePosition this.ikDolls this.ikBodyId handBone hand)
 	
 	(Float32 upper = (Sys.Geometry.F32.Distance shoulder elbow))
 	(Float32 lower = (Sys.Geometry.F32.Distance elbow hand))

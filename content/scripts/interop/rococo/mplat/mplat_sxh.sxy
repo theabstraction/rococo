@@ -449,6 +449,33 @@
 	/*  Moves the playing animation of a skinned body to the time in seconds, and updates the pose at once. Throws if the body is not playing an animation */
 	(SetAnimationTime (Rococo.ROID entityId)(Float32 seconds) -> )
 
+	/*  ---- Body slots, see EAnimationSlot. PlayAnimation, PlayPortfolioAnimation, StopAnimation and SetAnimationTime act on the FullBody, and with no other slot playing a body animates exactly as it did before slots ---- */
+	/*  Gives a slot of a skinned body the subtrees of root bones of its skeleton, separated by spaces or commas, such as "pelvis" for the LowerBody, "spine_01" for the UpperBody and "neck_01" for the Head of MarySue, replacing the roots it had. Returns the number of bones the slot owns once the more specific slots have taken theirs. */
+	/*  Each sub model has its own skeleton, so a Face or Hair that should layer too is given its own slot bones. Throws if the slot is FullBody (it always has every bone), the list is blank, or a bone is not found */
+	(SetAnimationSlotBones (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Sys.Type.IString rootBones) -> (Int32 slotBones))
+
+	/*  The slot that owns a bone of a skinned body. Throws if the skeleton has no bone of that name */
+	(GetAnimationSlotOfBone (Rococo.ROID entityId)(Sys.Type.IString boneName) -> (Rococo.Dolls.EAnimationSlot slot))
+
+	/*  Plays a loaded animation (LoadAnimation) on a slot of a skinned body from time 0, as PlayAnimation does on the FullBody. The slot plays on its own bones and on those of the slots that fall back to it while they play nothing. blendSeconds crossfades from what the slot shows now, 0 snaps. */
+	/*  Returns the number of those bones the animation animates. Throws if the slot is not FullBody and has no bones (SetAnimationSlotBones), the animation animates none of its bones, the speed is not finite, or blendSeconds is negative or not finite */
+	(PlaySlotAnimation (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Sys.Type.IString pingPathAnimation)(Bool loop)(Float32 speed)(Float32 blendSeconds) -> (Int32 matchedBones))
+
+	/*  Plays the animation with the short name from the portfolio of the body (BindAnimationPortfolio) on a slot, as PlaySlotAnimation does. Throws as PlaySlotAnimation and PlayPortfolioAnimation do */
+	(PlaySlotPortfolioAnimation (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Sys.Type.IString shortName)(Bool loop)(Float32 speed)(Float32 blendSeconds) -> (Int32 matchedBones))
+
+	/*  Stops a slot of a skinned body, fading over blendSeconds to its fallback (the bind pose for the FullBody), or at once for 0. Does nothing if the slot plays nothing. Throws if blendSeconds is negative or not finite */
+	(StopSlotAnimation (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Float32 blendSeconds) -> )
+
+	/*  Moves the animation of a slot of a skinned body to the time in seconds, and updates the pose at once. Throws if the slot plays nothing */
+	(SetSlotAnimationTime (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Float32 seconds) -> )
+
+	/*  The clock of the animation of a slot in seconds, normalized to its range, 0 if the slot plays nothing */
+	(GetSlotAnimationTime (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot) -> (Float32 seconds))
+
+	/*  True if a slot of a skinned body is playing an animation, not counting a fade out after StopSlotAnimation */
+	(IsSlotPlaying (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot) -> (Bool isPlaying))
+
 	/*  Creates an empty animation portfolio for the skeleton of a sub model of a doll, such as the Body of MarySue. Portfolio names are unique. A portfolio is looked up by name and holds animations that are looked up by short names such as disco. Defining a portfolio again for the same skeleton does nothing, so scripts can run again. A different skeleton under the name is an error */
 	(DefineAnimationPortfolio (Sys.Type.IString portfolioName)(Rococo.IdDollModel dollId)(Sys.Type.IString subModelName) -> )
 
@@ -492,14 +519,15 @@
 	/*  The position of the bone is the translation of the matrix, so a first person camera can be put at the head bone. Returns false, and the identity, if the skeleton has no bone of that name. Throws if the entity was not bound with BindSkinnedBody */
 	(GetBoneWorld (Rococo.ROID entityId)(Sys.Type.IString boneName)(out Sys.Maths.Matrix4x4 world) -> (Bool wasFound))
 
-	/*  ---- IK, see rococo.dolls.ik.h. It runs each frame after the animation is sampled and before skinning, and fades in and out. Each call throws if the entity was not bound with BindSkinnedBody, or a bone is not found ---- */
-	/*  Turns the look-at chain (by default neck_01 neck_02 head) and the eyes (facial_l_eye facial_r_eye, of a sub model that has them) to look at a world point. The weight, 0 to 1, eases in at the blend rate */
+	/*  ---- IK, see rococo.dolls.ik.h. It runs each frame after the animation is sampled (after the body slots are composed) and before skinning, and fades in and out. Each call throws if the entity was not bound with BindSkinnedBody, or a bone is not found ---- */
+	/*  The rig knows no bone names: give it the look-at bones (SetLookAtBones) before SetLookAt, and the legs (SetFootBones) before EnableFootIK, or they throw */
+	/*  Turns the look-at chain and the eyes given by SetLookAtBones to look at a world point. The weight, 0 to 1, eases in at the blend rate. Throws if the body has no look-at bones */
 	(SetLookAt (Rococo.ROID entityId)(const Sys.Maths.Vec3 target)(Float32 weight) -> )
 
 	/*  Eases the look-at out, back to the animation */
 	(ClearLookAt (Rococo.ROID entityId) -> )
 
-	/*  The look-at chain, root first, and the eye bones, separated by spaces or commas. Either may be blank, as for a Face that follows the Body and only turns its eyes */
+	/*  The look-at chain, root first, such as "neck_01 neck_02 head" for MarySue, and the eye bones, such as "facial_l_eye facial_r_eye", separated by spaces or commas. Either may be blank, as for a Face that follows the Body and only turns its eyes */
 	(SetLookAtBones (Rococo.ROID entityId)(Sys.Type.IString chainBones)(Sys.Type.IString eyeBones) -> )
 
 	/*  Limits of the head relative to the body's forward, and of the eyes relative to the head, in degrees. Defaults 70 35 45 30 20 */
@@ -511,10 +539,10 @@
 	/*  Gets the world direction of the last bone of the look-at chain (or the first eye) as it was solved in the last frame, and returns the look-at weight. The direction is the doll's forward if no look-at was solved */
 	(GetLookDirection (Rococo.ROID entityId)(out Sys.Maths.Vec3 worldDirection) -> (Float32 weight))
 
-	/*  Plants the feet on the IK floor (the host's, or the test floor of SetIKFloorPlane and AddIKFloorStep): each foot reaches the floor under it, the pelvis drops to let the lower foot down, and the feet tilt to the floor. Eases in and out */
+	/*  Plants the feet on the IK floor (the host's, or the test floor of SetIKFloorPlane and AddIKFloorStep): each foot reaches the floor under it, the pelvis drops to let the lower foot down, and the feet tilt to the floor. Eases in and out. Enabling throws if the body has no legs (SetFootBones) */
 	(EnableFootIK (Rococo.ROID entityId)(Bool isEnabled) -> )
 
-	/*  The legs, root first, such as "thigh_l calf_l foot_l" and "thigh_r calf_r foot_r", and the pelvis. These are the defaults */
+	/*  The legs, root first, such as "thigh_l calf_l foot_l" and "thigh_r calf_r foot_r" for MarySue, and the pelvis. There are no defaults */
 	(SetFootBones (Rococo.ROID entityId)(Sys.Type.IString leftLeg)(Sys.Type.IString rightLeg)(Sys.Type.IString pelvis) -> )
 
 	/*  In metres: how far the pelvis drops and rises, how far a floor can be above and below the animated sole, and the largest tilt of a foot in degrees. Defaults 0.35 0.1 0.6 0.6 30 */
@@ -551,7 +579,7 @@
 	/*  The bend at full curl of the first to fourth joint of each finger, root first, in degrees. Defaults 80 100 70 60 */
 	(SetGripLimits (Rococo.ROID entityId)(Sys.Maths.Degrees joint1)(Sys.Maths.Degrees joint2)(Sys.Maths.Degrees joint3)(Sys.Maths.Degrees joint4) -> )
 
-	/*  The direction the doll faces in model space at its bind pose. By default it is from the ankles to the balls of the feet, +X for MarySue */
+	/*  The direction the doll faces in model space at its bind pose. Until it is set it is guessed from the legs (from each ankle to its children, the balls of the feet, +X for MarySue), or else from the head to the eyes, or else +Y */
 	(SetIKForward (Rococo.ROID entityId)(const Sys.Maths.Vec3 modelForward) -> )
 
 	/*  Gives the follower the IK of the leader each frame, for the bones they share by name, so the Face and Hair of a doll move with the Body. The follower's own look-at, such as its eyes, is solved on top. A leader cannot follow */
@@ -581,6 +609,14 @@
 	(method ProxyIDollHouse.PlayAnimation (Rococo.ROID entityId)(Sys.Type.IString pingPathAnimation)(Bool loop)(Float32 speed)(Float32 blendSeconds) -> (Int32 matchedBones) : (Rococo.Dolls.Native.IDollHousePlayAnimation this.hObject entityId pingPathAnimation loop speed blendSeconds -> matchedBones))
 	(method ProxyIDollHouse.StopAnimation (Rococo.ROID entityId)(Float32 blendSeconds) ->  : (Rococo.Dolls.Native.IDollHouseStopAnimation this.hObject entityId blendSeconds))
 	(method ProxyIDollHouse.SetAnimationTime (Rococo.ROID entityId)(Float32 seconds) ->  : (Rococo.Dolls.Native.IDollHouseSetAnimationTime this.hObject entityId seconds))
+	(method ProxyIDollHouse.SetAnimationSlotBones (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Sys.Type.IString rootBones) -> (Int32 slotBones) : (Rococo.Dolls.Native.IDollHouseSetAnimationSlotBones this.hObject entityId slot rootBones -> slotBones))
+	(method ProxyIDollHouse.GetAnimationSlotOfBone (Rococo.ROID entityId)(Sys.Type.IString boneName) -> (Rococo.Dolls.EAnimationSlot slot) : (Rococo.Dolls.Native.IDollHouseGetAnimationSlotOfBone this.hObject entityId boneName -> slot))
+	(method ProxyIDollHouse.PlaySlotAnimation (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Sys.Type.IString pingPathAnimation)(Bool loop)(Float32 speed)(Float32 blendSeconds) -> (Int32 matchedBones) : (Rococo.Dolls.Native.IDollHousePlaySlotAnimation this.hObject entityId slot pingPathAnimation loop speed blendSeconds -> matchedBones))
+	(method ProxyIDollHouse.PlaySlotPortfolioAnimation (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Sys.Type.IString shortName)(Bool loop)(Float32 speed)(Float32 blendSeconds) -> (Int32 matchedBones) : (Rococo.Dolls.Native.IDollHousePlaySlotPortfolioAnimation this.hObject entityId slot shortName loop speed blendSeconds -> matchedBones))
+	(method ProxyIDollHouse.StopSlotAnimation (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Float32 blendSeconds) ->  : (Rococo.Dolls.Native.IDollHouseStopSlotAnimation this.hObject entityId slot blendSeconds))
+	(method ProxyIDollHouse.SetSlotAnimationTime (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Float32 seconds) ->  : (Rococo.Dolls.Native.IDollHouseSetSlotAnimationTime this.hObject entityId slot seconds))
+	(method ProxyIDollHouse.GetSlotAnimationTime (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot) -> (Float32 seconds) : (Rococo.Dolls.Native.IDollHouseGetSlotAnimationTime this.hObject entityId slot -> seconds))
+	(method ProxyIDollHouse.IsSlotPlaying (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot) -> (Bool isPlaying) : (Rococo.Dolls.Native.IDollHouseIsSlotPlaying this.hObject entityId slot -> isPlaying))
 	(method ProxyIDollHouse.DefineAnimationPortfolio (Sys.Type.IString portfolioName)(Rococo.IdDollModel dollId)(Sys.Type.IString subModelName) ->  : (Rococo.Dolls.Native.IDollHouseDefineAnimationPortfolio this.hObject portfolioName dollId subModelName))
 	(method ProxyIDollHouse.AddAnimationToPortfolio (Sys.Type.IString portfolioName)(Sys.Type.IString shortName)(Sys.Type.IString pingPathAnimation) -> (Float32 durationSeconds) : (Rococo.Dolls.Native.IDollHouseAddAnimationToPortfolio this.hObject portfolioName shortName pingPathAnimation -> durationSeconds))
 	(method ProxyIDollHouse.BindAnimationPortfolio (Rococo.ROID entityId)(Sys.Type.IString portfolioName)(Bool allowPartialRig) -> (Int32 sharedBones) : (Rococo.Dolls.Native.IDollHouseBindAnimationPortfolio this.hObject entityId portfolioName allowPartialRig -> sharedBones))

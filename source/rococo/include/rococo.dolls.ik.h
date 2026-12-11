@@ -167,7 +167,7 @@ namespace Rococo::Dolls::IK
 		// The turn is spread over the chain, more of it to the bones nearer the head. Throws if a bone is not in the skeleton, or a chain bone is not a descendant of the one before it
 		virtual void SetLookAtBones(cstr chainBones, cstr eyeBones) = 0;
 
-		// Looks at the world target with the weight, 0 to 1, clamped. The weight eases towards it at the blend rate
+		// Looks at the world target with the weight, 0 to 1, clamped. The weight eases towards it at the blend rate. Throws if the rig has no look-at chain and no eyes (SetLookAtBones)
 		virtual void SetLookAt(cr_vec3 worldTarget, float weight) = 0;
 
 		// Eases the look-at weight to 0, after which the look-at chain is as animated
@@ -215,7 +215,8 @@ namespace Rococo::Dolls::IK
 		virtual void SetHandSettings(const HandSettings& settings) = 0;
 		[[nodiscard]] virtual const HandSettings& GetHandSettings() const = 0;
 
-		// The direction the doll faces in model space at the bind pose. Initially it is taken from the feet (foot to ball), or the eyes (head to eyes), and is +Y without either. Horizontal, normalized. Throws if it is vertical or zero
+		// The direction the doll faces in model space at the bind pose. Until it is set it is guessed from the bones given to the rig: from the end bone of each leg (SetFootBones) to the mean of its children, such as ankle to ball,
+		// or else from the last bone of the look-at chain to the eyes (SetLookAtBones), and it is +Y without either. Horizontal, normalized. Once set it is kept when bones change. Throws if it is vertical or zero
 		virtual void SetModelForward(cr_vec3 forward) = 0;
 		[[nodiscard]] virtual Vec3 ModelForward() const = 0;
 
@@ -229,7 +230,7 @@ namespace Rococo::Dolls::IK
 		[[nodiscard]] virtual const RigReport& LastReport() const = 0;
 	};
 
-	// Makes a rig for the skeleton, with the default look-at bones (neck_01 neck_02 head, and facial_l_eye facial_r_eye) and foot bones (thigh_x calf_x foot_x, pelvis) of those that the skeleton has.
+	// Makes a rig for the skeleton. The rig knows no bone names, so it has no look-at bones, no legs and no limbs until the caller gives them (SetLookAtBones, SetFootBones, SetLimbTarget, SetGrip): any skeleton can be rigged, MarySue's included.
 	// The caller owns the result and has to call Free() on it
 	[[nodiscard]] ROCOCO_DOLLS_API IDollRig* CreateDollRig(ArrayInternal<Geometry::Bone> bones);
 

@@ -144,12 +144,16 @@
 
 // The feet, the pelvis and the followers, as solved in the frame before
 (method DollIKScenario.CheckFeet -> :
+	(IString leftFoot = T3D.Config.Dolls.LeftFootBone)
+	(IString rightFoot = T3D.Config.Dolls.RightFootBone)
+	(IString pelvisBone = T3D.Config.Dolls.PelvisBone)
+	(IString headBone = T3D.Config.Dolls.HeadBone)
 	(Vec3 left)
-	(BonePosition this.dolls this.bodyId "foot_l" left)
+	(BonePosition this.dolls this.bodyId leftFoot left)
 	(Vec3 right)
-	(BonePosition this.dolls this.bodyId "foot_r" right)
+	(BonePosition this.dolls this.bodyId rightFoot right)
 	(Vec3 pelvis)
-	(BonePosition this.dolls this.bodyId "pelvis" pelvis)
+	(BonePosition this.dolls this.bodyId pelvisBone pelvis)
 	(Float32 step = (StepHeight))
 	(Float32 tolerance = (FootTolerance))
 
@@ -167,14 +171,14 @@
 
 	// The Face and Hair follow: their head bones are where the Body's is
 	(Vec3 head)
-	(BonePosition this.dolls this.bodyId "head" head)
+	(BonePosition this.dolls this.bodyId headBone head)
 	(Vec3 faceHead)
-	(BonePosition this.dolls this.faceId "head" faceHead)
+	(BonePosition this.dolls this.faceId headBone faceHead)
 	(Float32 faceGap = (((IKAbs (faceHead.x - head.x)) + (IKAbs (faceHead.y - head.y))) + (IKAbs (faceHead.z - head.z))))
 	(Check (faceGap < 0.002) "IK test: the Face head did not follow the Body")
 	(if this.hasHair
 		(Vec3 hairHead)
-		(BonePosition this.dolls this.hairId "head" hairHead)
+		(BonePosition this.dolls this.hairId headBone hairHead)
 		(Float32 hairGap = (((IKAbs (hairHead.x - head.x)) + (IKAbs (hairHead.y - head.y))) + (IKAbs (hairHead.z - head.z))))
 		(Check (hairGap < 0.002) "IK test: the Hair head did not follow the Body")
 	)
@@ -183,8 +187,9 @@
 
 // The head looks at the target of the frame before, clamped to 70 degrees of yaw and 35 up / 45 down of pitch
 (method DollIKScenario.CheckLook -> :
+	(IString headBone = T3D.Config.Dolls.HeadBone)
 	(Vec3 head)
-	(BonePosition this.dolls this.bodyId "head" head)
+	(BonePosition this.dolls this.bodyId headBone head)
 	(Float32 wx = (this.lastTarget.x - head.x))
 	(Float32 wy = (this.lastTarget.y - head.y))
 	(Float32 wz = (this.lastTarget.z - head.z))
@@ -208,8 +213,9 @@
 
 	// Within 60 degrees the eyes of the Face look straight at it
 	(if (absYaw < 60)
+		(IString eyeBone = T3D.Config.Dolls.LeftEyeBone)
 		(Vec3 eyePos)
-		(BonePosition this.dolls this.faceId "facial_l_eye" eyePos)
+		(BonePosition this.dolls this.faceId eyeBone eyePos)
 		(Float32 ex = (this.lastTarget.x - eyePos.x))
 		(Float32 ey = (this.lastTarget.y - eyePos.y))
 		(Float32 ez = (this.lastTarget.z - eyePos.z))
@@ -283,7 +289,8 @@
 	(AddLight scene world)
 
 	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
-	(Rococo.IdDollModel dollId = (dolls.LoadDoll "!models/MarySue.doll.s"))
+	(IString dollPath = T3D.Config.Dolls.DollPath)
+	(Rococo.IdDollModel dollId = (dolls.LoadDoll dollPath))
 
 	// Her root is on the step, 20 cm up, turned as in doll.sxy
 	(Float32 step = (StepHeight))
@@ -310,14 +317,18 @@
 	(Vec3 forward = model.r0.x model.r1.x model.r2.x)
 
 	// The bind pose, before any IK
+	(IString headBone = T3D.Config.Dolls.HeadBone)
+	(IString leftFoot = T3D.Config.Dolls.LeftFootBone)
+	(IString rightFoot = T3D.Config.Dolls.RightFootBone)
+	(IString pelvisBone = T3D.Config.Dolls.PelvisBone)
 	(Vec3 headBind)
-	(BonePosition dolls bodyId "head" headBind)
+	(BonePosition dolls bodyId headBone headBind)
 	(Vec3 leftBind)
-	(BonePosition dolls bodyId "foot_l" leftBind)
+	(BonePosition dolls bodyId leftFoot leftBind)
 	(Vec3 rightBind)
-	(BonePosition dolls bodyId "foot_r" rightBind)
+	(BonePosition dolls bodyId rightFoot rightBind)
 	(Vec3 pelvisBind)
-	(BonePosition dolls bodyId "pelvis" pelvisBind)
+	(BonePosition dolls bodyId pelvisBone pelvisBind)
 
 	// The floor: the ground at z = 0, and a step under her left foot that ends half way to her right foot, on the axis her feet are apart along
 	(Float32 apartX = (IKAbs (rightBind.x - leftBind.x)))
@@ -340,7 +351,13 @@
 	(dolls.SetIKFloorPlane 0 up)
 	(dolls.AddIKFloorStep x0 y0 x1 y1 step)
 
-	// Body: foot IK and look-at, instant so the checks are exact. The default bones are thigh_x calf_x foot_x, pelvis and neck_01 neck_02 head
+	// Body: foot IK and look-at, instant so the checks are exact. The rig has no default bones, so the legs and the look-at chain are named by T3D.Config.Dolls
+	(IString leftLeg = T3D.Config.Dolls.LeftLegBones)
+	(IString rightLeg = T3D.Config.Dolls.RightLegBones)
+	(IString lookChain = T3D.Config.Dolls.LookAtChainBones)
+	(IString eyes = T3D.Config.Dolls.EyeBones)
+	(dolls.SetFootBones bodyId leftLeg rightLeg pelvisBone)
+	(dolls.SetLookAtBones bodyId lookChain "")
 	(dolls.SetFootRates bodyId 0 0)
 	(dolls.SetFootLimits bodyId 0.35 0.1 0.6 0.6 30)
 	(dolls.EnableFootIK bodyId true)
@@ -349,8 +366,9 @@
 
 	// Face: follows the Body, and turns only its eyes. Hair: follows the Body
 	(dolls.FollowIK faceId bodyId)
-	(dolls.SetLookAtBones faceId "" "facial_l_eye facial_r_eye")
-	(Vec3 modelForward = 1 0 0)
+	(dolls.SetLookAtBones faceId "" eyes)
+	(Vec3 modelForward)
+	(T3D.Config.Dolls.ModelForward modelForward)
 	(dolls.SetIKForward faceId modelForward)
 	(dolls.SetLookAtRates faceId 0 0)
 	(if hasHair

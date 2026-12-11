@@ -153,6 +153,14 @@ namespace Rococo::Dolls::Skinning
 	// A bone that an animation does not animate (no channel, or a channel with no frames) is at its bind pose in that animation, so it blends toward or away from the bind pose.
 	// The outgoing animation keeps playing, at its own speed, until the blend is done, and is then released. Stopping with a blend fades out to the bind pose.
 	// If a new animation starts during a blend, the pose that is on show is captured and faded from, so nothing jumps.
+	//
+	// ---- Body slots (EAnimationSlot in rococo.dolls.h) ----
+	//
+	// The methods without a slot, Play, Stop, SetTime, IsPlaying, IsBlending, BlendWeight, CurrentAnimation and Time, are those of the FullBody slot, and with no other slot playing the mixer behaves exactly as it did before slots.
+	// LowerBody, UpperBody and Head have no bones until SetSlotBones gives them the subtrees of root bones of the skeleton, so the mixer knows nothing of any particular doll.
+	// Each slot has its own playback, clock, speed, loop flag and crossfade, as the FullBody has. A slot plays on the bones it owns, and also on the bones of the slots that fall back to it while they play nothing,
+	// so the UpperBody animation drives the head too until the Head slot plays something. A bone of a playing slot that the slot's animation does not animate shows the fallback slot, except in the FullBody, where it is at the bind pose as before.
+	// A slot that starts playing with a blend fades in from its fallback, and a slot stopped with a blend fades back out to it, so starting a wave on the UpperBody over a walk on the FullBody does not jump.
 	ROCOCO_INTERFACE IAnimationMixer
 	{
 		virtual void Free() = 0;
@@ -191,6 +199,40 @@ namespace Rococo::Dolls::Skinning
 		// Poses the skeleton as it is on show now. If nothing is playing or blending, every bone is returned to the bind pose
 		// Rotations set with SetRotation are kept. Throws if the pose does not have as many bones as the mixer
 		virtual void Sample(ISkeletonPose& pose) const = 0;
+
+		// ---- Body slots ----
+
+		// Gives the slot the subtrees of the root bones, names separated by spaces or commas, such as "spine_01" for the UpperBody of MarySue, replacing the roots it had. Returns the number of bones the slot owns after the more specific slots have taken theirs.
+		// A slot that is playing keeps playing on its new bones. Throws, leaving the slots as they were, if the slot is FullBody (which always has every bone), the list is blank, or a name is not a bone of the skeleton
+		[[nodiscard]] virtual int32 SetSlotBones(EAnimationSlot slot, cstr rootBones) = 0;
+
+		// The number of bones the slot owns: all of them less those of the more specific slots for the FullBody, 0 for a slot that SetSlotBones has not given bones
+		[[nodiscard]] virtual int32 SlotBoneCount(EAnimationSlot slot) const = 0;
+
+		// The slot that owns the bone. Throws if the skeleton has no bone of that name
+		[[nodiscard]] virtual EAnimationSlot BoneSlot(cstr boneName) const = 0;
+
+		// Plays the animation on the slot from time 0, as Play does on the FullBody, crossfading over blendSeconds from what the slot shows now (its own animation, or its fallback). Returns the number of bones of the slot, and of the slots that fall back to it, that the animation animates.
+		// Throws, leaving the playback as it was, if the slot is not FullBody and has no bones (SetSlotBones), the speed or blendSeconds is not finite, blendSeconds is negative, or the animation animates none of those bones
+		[[nodiscard]] virtual int32 PlaySlot(EAnimationSlot slot, const IDollAnimation& animation, bool loop, float speed, float blendSeconds) = 0;
+
+		// Stops the slot, fading over blendSeconds to its fallback (the bind pose for the FullBody), or at once for 0. Does nothing if the slot is playing nothing. Throws if blendSeconds is not finite or is negative
+		virtual void StopSlot(EAnimationSlot slot, float blendSeconds) = 0;
+
+		// Moves the clock of the slot's animation, normalized to its range. Throws if the slot is playing nothing
+		virtual void SetSlotTime(EAnimationSlot slot, float seconds) = 0;
+
+		// True if the slot is playing an animation, not counting a fade out after StopSlot
+		[[nodiscard]] virtual bool IsSlotPlaying(EAnimationSlot slot) const = 0;
+
+		// True while the slot is crossfading, fading in from its fallback, or fading out to it
+		[[nodiscard]] virtual bool IsSlotBlending(EAnimationSlot slot) const = 0;
+
+		// The animation the slot is playing, or null
+		[[nodiscard]] virtual const IDollAnimation* SlotAnimation(EAnimationSlot slot) const = 0;
+
+		// The clock of the slot's animation, 0 if it is playing nothing
+		[[nodiscard]] virtual float SlotTime(EAnimationSlot slot) const = 0;
 	};
 
 	// The bones are the skeleton the animations are played on, and their local transforms are the bind pose that unanimated bones blend with.

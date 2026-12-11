@@ -92,7 +92,8 @@
 	
 	// AddDoll of t3d.objects.assorted.sxy without TextureDoll
 	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
-	(Rococo.IdDollModel dollId = (dolls.LoadDoll "!models/MarySue.doll.s"))
+	(IString dollPath = T3D.Config.Dolls.DollPath)
+	(Rococo.IdDollModel dollId = (dolls.LoadDoll dollPath))
 	(DefineDollPortfolio dolls dollId)
 	
 	(Matrix4x4 model = 

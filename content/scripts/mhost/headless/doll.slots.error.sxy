@@ -1,0 +1,64 @@
+// headless-frames: 4
+// headless-expect: exit nonzero
+// headless-expect: output "the UpperBody slot has no bones"
+// Body slots, an error: a slot that was given no bones cannot play an animation, and says so, rather than doing nothing. The doll is that of T3D.Config.Dolls (MarySue today).
+// The script plays the dance on the UpperBody of a doll before SetAnimationSlotBones, so mhost reports the error and exits with a non-zero code. See doll.slots.sxy for the slots at work
+
+(' #import (mhost "MHost"))
+
+(' #include
+	"!scripts/mhost/headless/headless.common.sxy"
+	"!scripts/mhost/t3d/t3d_config.sxy"
+	"!scripts/mhost/t3d/objects/t3d.objects.assorted.sxy"
+)
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using Sys.Maths)
+(using Sys.Type)
+
+(using MPlat)
+(using MHost)
+(using MHost.OS)
+
+(using Rococo)
+(using Rococo.Components.Body)
+(using Rococo.Graphics)
+(using Rococo.Entities)
+(using Rococo.ECS)
+
+(using T3D)
+(using T3D.Objects)
+(using Headless)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(IECS ecs (GetECS))
+	(ecs.DeprecateAll)
+
+	(ISceneBuilder scene (SceneBuilder))
+	(scene.Clear)
+
+	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
+	(IString dollPath = T3D.Config.Dolls.DollPath)
+	(Rococo.IdDollModel dollId = (dolls.LoadDoll dollPath))
+	(IString dancePath = T3D.Config.Dolls.DanceAnimationPath)
+	(Float32 danceSeconds = (dolls.LoadAnimation dancePath))
+
+	(Matrix4x4 model =
+		( 1  0 0 0)
+		( 0  1 0 0)
+		( 0  0 1 0)
+		( 0  0 0 1)
+	)
+
+	(ROID bodyId = ecs.NewROID)
+	(AddDollSubModel scene dolls dollId "Body" model bodyId)
+
+	// Native errors are not caught by a script try/catch: the exception ends the script
+	(Rococo.Dolls.EAnimationSlot upper)
+	(upper = .UpperBody)
+	(Int32 matched = (dolls.PlaySlotAnimation bodyId upper dancePath true 1.0 0))
+	(Sys.Throw 0 "Slot error test: playing on an UpperBody with no bones did not throw")
+)

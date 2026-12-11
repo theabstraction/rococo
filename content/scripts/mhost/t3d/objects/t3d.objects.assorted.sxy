@@ -308,12 +308,14 @@
 // This one is for the skeleton of the Body of MarySue, and holds her disco dance, which is loaded as it is added. The portfolio is checked as animations are added, so an animation for another skeleton is refused at once.
 // The doll house outlives the script, so defining the same portfolio and adding the same animation again, as happens when the script is restarted, is accepted.
 (function DefineDollPortfolio (Rococo.Dolls.IDollHouse dolls)(Rococo.IdDollModel dollId)-> :
-	(dolls.DefineAnimationPortfolio "MarySue" dollId "Body")
-	(Float32 discoSeconds = (dolls.AddAnimationToPortfolio "MarySue" "disco" "!models/animation/DiscoDance.anim.s"))
+	(IString portfolio = T3D.Config.Dolls.DollPortfolioName)
+	(IString dancePath = T3D.Config.Dolls.DanceAnimationPath)
+	(dolls.DefineAnimationPortfolio portfolio dollId "Body")
+	(Float32 discoSeconds = (dolls.AddAnimationToPortfolio portfolio "disco" dancePath))
 	
 	// The second animation of the dance toggle. Its path is T3D.Config.Dolls.SecondAnimationPath in t3d_config.sxy
 	(IString secondPath = T3D.Config.Dolls.SecondAnimationPath)
-	(Float32 secondSeconds = (dolls.AddAnimationToPortfolio "MarySue" "second" secondPath))
+	(Float32 secondSeconds = (dolls.AddAnimationToPortfolio portfolio "second" secondPath))
 )
 
 // Gives a doll sub model the portfolio, then plays the animation in it that has the short name. The sub model has to have the same bones as the skeleton of the portfolio, unless allowPartialRig is true.
@@ -328,13 +330,14 @@
 // hasHair is false when the doll has no Hair, and then hairId is not used, see T3D.Config.Dolls.ShowMarySueHair in t3d_config.sxy
 // The second animation starts at T3D.Config.Dolls.SecondAnimationStartSeconds and runs at T3D.Config.Dolls.SecondAnimationSpeed, which are stand-ins until the real second animation is checked in.
 (function PlayDancerAnimation (Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(ROID faceId)(ROID hairId)(Bool hasHair)(Bool isSecond)(Float32 blendSeconds)-> :
+	(IString portfolio = T3D.Config.Dolls.DollPortfolioName)
 	(if isSecond
 		(Float32 speed = T3D.Config.Dolls.SecondAnimationSpeed)
 		(Float32 startSeconds = T3D.Config.Dolls.SecondAnimationStartSeconds)
-		(PlayDollPortfolioAnimation dolls bodyId "MarySue" false "second" true speed blendSeconds)
-		(PlayDollPortfolioAnimation dolls faceId "MarySue" true "second" true speed blendSeconds)
+		(PlayDollPortfolioAnimation dolls bodyId portfolio false "second" true speed blendSeconds)
+		(PlayDollPortfolioAnimation dolls faceId portfolio true "second" true speed blendSeconds)
 		(if hasHair
-			(PlayDollPortfolioAnimation dolls hairId "MarySue" true "second" true speed blendSeconds)
+			(PlayDollPortfolioAnimation dolls hairId portfolio true "second" true speed blendSeconds)
 		)
 		(dolls.SetAnimationTime bodyId startSeconds)
 		(dolls.SetAnimationTime faceId startSeconds)
@@ -342,11 +345,11 @@
 			(dolls.SetAnimationTime hairId startSeconds)
 		)
 	else
-		(PlayDollPortfolioAnimation dolls bodyId "MarySue" false "disco" true 1.0 blendSeconds)
-		(PlayDollPortfolioAnimation dolls faceId "MarySue" true "disco" true 1.0 blendSeconds)
+		(PlayDollPortfolioAnimation dolls bodyId portfolio false "disco" true 1.0 blendSeconds)
+		(PlayDollPortfolioAnimation dolls faceId portfolio true "disco" true 1.0 blendSeconds)
 		(if hasHair
 			// The Hair has only the chain of bones from the root to the head, so it is a partial rig, as the Face is
-			(PlayDollPortfolioAnimation dolls hairId "MarySue" true "disco" true 1.0 blendSeconds)
+			(PlayDollPortfolioAnimation dolls hairId portfolio true "disco" true 1.0 blendSeconds)
 		)
 	)
 )
@@ -378,30 +381,39 @@
 	(Bool showHair = T3D.Config.Dolls.ShowMarySueHair)
 	(Bool scalpTint = T3D.Config.Dolls.MarySueScalpTint)
 	
-	// Colour, normal and SRMF
+	// Colour, normal and SRMF. The section indices of the Face are in T3D.Config.Dolls
+	(Int32 faceHead = T3D.Config.Dolls.FaceHeadSection)
 	(dolls.SetSectionTextures dollId "Body" 0 bodyColour bodyNormal bodySRMF false)
 	
 	// With the hair on, the head's colour map has a hair coloured cap where the hair grows, so the gaps between the hair cards do not show pale scalp, see MarySueScalpTint in t3d_config.sxy
 	(if (showHair and scalpTint)
-		(dolls.SetSectionTextures dollId "Face" 0 headHairCapColour headNormal headSRMF false)
+		(dolls.SetSectionTextures dollId "Face" faceHead headHairCapColour headNormal headSRMF false)
 	else
-		(dolls.SetSectionTextures dollId "Face" 0 headColour headNormal headSRMF false)
+		(dolls.SetSectionTextures dollId "Face" faceHead headColour headNormal headSRMF false)
 	)
 	
 	// Colour and normal. There is no SRMF map for the teeth or the eyes. Both eyes share the textures, which are loaded once
-	(dolls.SetSectionTextures dollId "Face" 1 teethColour teethNormal "" false)
-	(dolls.SetSectionTextures dollId "Face" 3 eyesColour eyesNormal "" false)
-	(dolls.SetSectionTextures dollId "Face" 4 eyesColour eyesNormal "" false)
+	(Int32 faceTeeth = T3D.Config.Dolls.FaceTeethSection)
+	(Int32 faceLeftEye = T3D.Config.Dolls.FaceLeftEyeSection)
+	(Int32 faceRightEye = T3D.Config.Dolls.FaceRightEyeSection)
+	(dolls.SetSectionTextures dollId "Face" faceTeeth teethColour teethNormal "" false)
+	(dolls.SetSectionTextures dollId "Face" faceLeftEye eyesColour eyesNormal "" false)
+	(dolls.SetSectionTextures dollId "Face" faceRightEye eyesColour eyesNormal "" false)
 	
 	// Colour only, with pixels whose alpha is under 0.5 discarded
-	(dolls.SetSectionTextures dollId "Face" 6 eyelashesColour "" "" true)
+	(Int32 faceEyelashes = T3D.Config.Dolls.FaceEyelashesSection)
+	(dolls.SetSectionTextures dollId "Face" faceEyelashes eyelashesColour "" "" true)
 	
 	// The translucent sections: saliva, eye shell, eye edge and cartilage
 	(Bool showTranslucent = T3D.Config.Dolls.ShowMarySueTranslucentSections)
-	(dolls.SetSectionVisible dollId "Face" 2 showTranslucent)
-	(dolls.SetSectionVisible dollId "Face" 5 showTranslucent)
-	(dolls.SetSectionVisible dollId "Face" 7 showTranslucent)
-	(dolls.SetSectionVisible dollId "Face" 8 showTranslucent)
+	(Int32 faceSaliva = T3D.Config.Dolls.FaceSalivaSection)
+	(Int32 faceEyeShell = T3D.Config.Dolls.FaceEyeShellSection)
+	(Int32 faceEyeEdge = T3D.Config.Dolls.FaceEyeEdgeSection)
+	(Int32 faceCartilage = T3D.Config.Dolls.FaceCartilageSection)
+	(dolls.SetSectionVisible dollId "Face" faceSaliva showTranslucent)
+	(dolls.SetSectionVisible dollId "Face" faceEyeShell showTranslucent)
+	(dolls.SetSectionVisible dollId "Face" faceEyeEdge showTranslucent)
+	(dolls.SetSectionVisible dollId "Face" faceCartilage showTranslucent)
 	
 	(if showHair
 		// The Hair has one section, section 0, whose material index is 1. Its colour map is a tint with the card coverage in alpha, see MarySueHairColour in t3d_config.sxy. If the colour path is blank this call is skipped and the cards are drawn flat coloured in their vertex colour.
@@ -429,7 +441,8 @@
 
 (function AddDoll (ISceneBuilder scene)(IWorld world)-> :
 	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
-	(Rococo.IdDollModel dollId = (dolls.LoadDoll "!models/MarySue.doll.s"))
+	(IString dollPath = T3D.Config.Dolls.DollPath)
+	(Rococo.IdDollModel dollId = (dolls.LoadDoll dollPath))
 	(DefineDollPortfolio dolls dollId)
 	(TextureDoll dolls dollId)
 	

@@ -515,6 +515,7 @@ namespace Rococo::Dolls::IK
 			std::vector<uint8> touched;
 
 			Vec3 modelForward{ 0, 1, 0 };
+			bool isForwardExplicit = false; // True once SetModelForward has been called, after which the bones no longer guess the forward
 
 			std::vector<BoneIndex> lookChain;
 			std::vector<BoneIndex> eyes;
@@ -591,33 +592,8 @@ namespace Rococo::Dolls::IK
 					}
 				}
 
-				// Defaults, of the bones the skeleton has
-				BoneIndex neck1 = FindBone("neck_01"), neck2 = FindBone("neck_02"), head = FindBone("head");
-				for (BoneIndex b : { neck1, neck2, head })
-				{
-					if (b && (lookChain.empty() || IsDescendant(b, lookChain.back())))
-					{
-						lookChain.push_back(b);
-					}
-				}
-
-				for (cstr eye : { "facial_l_eye", "facial_r_eye" })
-				{
-					BoneIndex b = FindBone(eye);
-					if (b) eyes.push_back(b);
-				}
-
-				BoneChain2 left{ FindBone("thigh_l"), FindBone("calf_l"), FindBone("foot_l") };
-				BoneChain2 right{ FindBone("thigh_r"), FindBone("calf_r"), FindBone("foot_r") };
-				BoneIndex hips = FindBone("pelvis");
-				if (left.IsValid() && right.IsValid() && hips && IsChain(left) && IsChain(right) && IsDescendant(left.root, hips) && IsDescendant(right.root, hips))
-				{
-					legs[0] = left;
-					legs[1] = right;
-					pelvis = hips;
-				}
-
-				modelForward = GuessForward();
+				// The rig knows no bone names: the look-at bones, the legs and the limbs are given by the caller (SetLookAtBones, SetFootBones, SetLimbTarget), so any skeleton can be rigged.
+				// Until then the forward is +Y, and once bones are given it is guessed from them, unless SetModelForward has set it
 				ComputeLocalForwards();
 			}
 
@@ -666,15 +642,29 @@ namespace Rococo::Dolls::IK
 				return bindWorld[b.value].GetPosition();
 			}
 
+			// The forward guessed from the bones the caller gave: from the end bone of each leg (the ankle) to the mean of its children (such as the ball of the foot), or else from the last bone of the look-at chain (the head) to the eyes, or else +Y
 			[[nodiscard]] Vec3 GuessForward() const
 			{
 				Vec3 sum{ 0, 0, 0 };
-				for (auto side : { std::make_pair("foot_l", "ball_l"), std::make_pair("foot_r", "ball_r") })
+				if (pelvis)
 				{
-					BoneIndex foot = FindBone(side.first), ball = FindBone(side.second);
-					if (foot && ball)
+					for (const BoneChain2& leg : legs)
 					{
-						sum += Horizontal(BindOrigin(ball) - BindOrigin(foot));
+						Vec3 childSum{ 0, 0, 0 };
+						int32 nChildren = 0;
+						for (size_t i = (size_t)leg.end.value + 1; i < parents.size(); i++)
+						{
+							if (parents[i] == leg.end.value)
+							{
+								childSum += BindOrigin(BoneIndex((int32)i));
+								nChildren++;
+							}
+						}
+
+						if (nChildren > 0)
+						{
+							sum += Horizontal(childSum * (1.0f / (float)nChildren) - BindOrigin(leg.end));
+						}
 					}
 				}
 
@@ -684,9 +674,9 @@ namespace Rococo::Dolls::IK
 					return forward;
 				}
 
-				BoneIndex head = FindBone("head");
-				if (head && !eyes.empty())
+				if (!lookChain.empty() && !eyes.empty())
 				{
+					BoneIndex head = lookChain.back();
 					Vec3 eyeSum{ 0,0,0 };
 					for (auto e : eyes) eyeSum += BindOrigin(e) - BindOrigin(head);
 					if (TryUnit(Horizontal(eyeSum), OUT forward))
@@ -696,6 +686,16 @@ namespace Rococo::Dolls::IK
 				}
 
 				return Vec3{ 0, 1, 0 };
+			}
+
+			// Called when the bones change: the forward follows the bones unless the caller set it
+			void UpdateGuessedForward()
+			{
+				if (!isForwardExplicit)
+				{
+					modelForward = GuessForward();
+					ComputeLocalForwards();
+				}
 			}
 
 			void ComputeLocalForwards()
@@ -776,6 +776,7 @@ namespace Rococo::Dolls::IK
 
 				lookChain = chain;
 				eyes = newEyes;
+				UpdateGuessedForward();
 			}
 
 			void SetLookAt(cr_vec3 worldTarget, float weight) override
@@ -783,6 +784,11 @@ namespace Rococo::Dolls::IK
 				if (!isfinite(worldTarget.x) || !isfinite(worldTarget.y) || !isfinite(worldTarget.z))
 				{
 					Throw(0, "IDollRig.SetLookAt: the target was not finite");
+				}
+
+				if (lookChain.empty() && eyes.empty())
+				{
+					Throw(0, "IDollRig.SetLookAt: the rig has no look-at bones. Give it the look-at chain and the eyes with SetLookAtBones");
 				}
 				lookTarget = worldTarget;
 				lookGoalWeight = Clamp01(weight);
@@ -822,6 +828,7 @@ namespace Rococo::Dolls::IK
 				legs[1] = right;
 				pelvis = hips;
 				hasFootHistory = false;
+				UpdateGuessedForward();
 			}
 
 			void EnableFootIK(bool isEnabled) override
@@ -1239,6 +1246,7 @@ namespace Rococo::Dolls::IK
 					Throw(0, "IDollRig.SetModelForward: (%g, %g, %g) has no horizontal direction", forward.x, forward.y, forward.z);
 				}
 				modelForward = f;
+				isForwardExplicit = true;
 				ComputeLocalForwards();
 			}
 
