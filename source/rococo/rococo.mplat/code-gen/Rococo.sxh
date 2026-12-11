@@ -616,6 +616,9 @@
 		(SetWalkSettings (ROID entityId)(const WalkConfig settings))
 		// Starts walking from where the doll stands now: its model matrix gives the heading and the root, and the feet are planted on the floor under the ankles. Foot IK is turned off, as the walk plants the feet. Starting again restarts
 		(StartWalk (ROID entityId))
+		// Starts walking as StartWalk does for a body that is already moving at the velocity (x and y count, metres a second), as under a player who is running: the walk begins at that speed in the stride of a run or walk, its legs on their targets at once,
+		// so it does not trail a body that a walk easing in from rest cannot keep up with. The speed is held to the walk's fastest. A velocity under 5 cm a second is StartWalk. Throws if not finite
+		(StartWalkMoving (ROID entityId)(const Vec3 velocity))
 		// A fixed time step for the walk of the doll, in seconds, used each frame instead of the frame time by the walk, its rig and the rigs of the bodies that follow its IK (FollowIK), so a headless test or a replay walks the same every run. 0, the default, uses the frame time. Throws if negative or over 0.25 s
 		(SetWalkTimeStep (ROID entityId)(Float32 seconds))
 		// Where to walk: a world direction (x and y count; zero keeps the last) and a speed in metres a second up to WalkConfig.speed, or runSpeed above runThresholdSpeed. Speed 0 stops the body and it settles its feet. The walk turns and speeds up as WalkConfig says

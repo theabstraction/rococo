@@ -6995,6 +6995,24 @@ struct WalkRun
 		}
 	}
 
+	// As Start, for a body moving at the velocity: the walk goes at once, with no easing in
+	void StartMoving(Vec3 velocity, Vec3 at = Vec3{ 0, 0, 0 }, Degrees heading = Degrees{ 0 })
+	{
+		Matrix4x4 model = Matrix4x4::Translate(at) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ heading.degrees - 90.0f });
+		pose->ClearIKCorrections();
+		walker->StartMoving(*pose, model, floor, velocity);
+		stepsSeen = 0;
+		lastStarted = EWalkFoot::None;
+		for (int i = 0; i < 2; i++)
+		{
+			wasPlanted[i] = walker->Report().feet[i].isPlanted;
+			heelBefore[i] = walker->Report().feet[i].heel;
+			ballBefore[i] = walker->Report().feet[i].ball;
+			slip[i] = 0;
+			plantClock[i] = 1.0f;
+		}
+	}
+
 	// Walks towards the point until the root is within arrive metres of it, or the time runs out. Returns false on time out
 	bool WalkTo(Vec3 goal, float arrive, float maxSeconds, float speed = 0.9f)
 	{
@@ -7550,6 +7568,196 @@ void TestWalkRun()
 	VALIDATE(run.rigOutOfReach == 0 && run.walker->Report().outOfReachFrames == 0);
 	VALIDATE(run.worstSlip < 0.001f && run.worstToeBelow < 0.001f);
 	printf("Walk run: passed\n");
+}
+
+// The pace a first person body gives the walker (HV's PaceWalkForFirstPerson with a walk of 1.4 m/s and the run speed given: the biped's short legs run to about 3.5 m/s, a person's to more): crisp strides, acceleration and turns, and a run threshold just over the walk
+void PaceLikeFirstPerson(IK::WalkSettings& s, float runSpeed)
+{
+	s.speed = 1.4f;
+	s.stepSeconds = 0.42f;
+	float stride = s.speed * (s.stepSeconds + s.doubleSupportSeconds) * 1.02f;
+	if (s.maxStepMetres < stride) s.maxStepMetres = stride;
+	if (s.acceleration < 6.0f) s.acceleration = 6.0f;
+	s.turnRate = Degrees{ 360.0f };
+	s.pivotTurnRate = Degrees{ 360.0f };
+	s.runSpeed = runSpeed;
+	s.runThresholdSpeed = s.speed + 0.1f;
+	float runStride = s.runSpeed * (s.runStepSeconds - s.runFlightSeconds) * 1.02f;
+	if (s.runMaxStepMetres < runStride) s.runMaxStepMetres = runStride;
+	if (s.runAcceleration < 8.0f) s.runAcceleration = 8.0f;
+}
+
+// A walk started under a body that is already moving (StartMoving) keeps the speed and the stride from its first frame: the legs take their targets at once, the run is blended in, and the body holds the pace asked for,
+// where a walk that starts from rest (Start) eases the legs in for a second, waits for them, and then has to get up to speed with a foot held back by the leash, so a player who runs from the start is far ahead of it
+void TestWalkLaunch()
+{
+	struct Case { float speed; };
+	const Case cases[] = { { 1.2f }, { 1.6f }, { 2.0f }, { 2.5f }, { 3.0f }, { 6.0f } };
+	for (const Case& c : cases)
+	{
+		WalkRun run;
+		IK::WalkSettings ws = run.walker->GetSettings();
+		PaceLikeFirstPerson(ws, 3.0f);
+		run.walker->SetSettings(ws);
+
+		// Limbs ease in at the rig's default rate, as they do in a game, so that the snap of the legs is seen
+		IK::HandSettings hs = run.rig->GetHandSettings();
+		hs.limbBlendRate = 4.0f;
+		run.rig->SetHandSettings(hs);
+
+		float goal = c.speed < ws.runSpeed ? c.speed : ws.runSpeed;
+		run.StartMoving(Vec3{ c.speed, 0, 0 });
+		const IK::WalkReport& start = run.walker->Report();
+		VALIDATE(start.state == EWalkState::Walking);
+		VALIDATE(fabsf(start.speed - goal) < 0.01f);
+		VALIDATE((c.speed > ws.runThresholdSpeed) == (start.runBlend > 0.99f));
+		VALIDATE(start.swingFoot != EWalkFoot::None);
+
+		float lowest = 1.0e9f, highest = 0, legWeightAfterFirstSolve = 0;
+		Vec3 rootBefore = start.root;
+		LocoWatch watch;
+		for (float t = 0; t < 4.0f; t += run.dt)
+		{
+			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, c.speed });
+			run.Frame();
+			if (t < run.dt) legWeightAfterFirstSolve = run.rig->LimbWeight("thigh_l calf_l foot_l");
+			watch.Watch(run, 0, false);
+			float v = run.walker->Report().speed;
+			if (t > 0.3f)
+			{
+				lowest = WalkMin(lowest, v);
+				highest = WalkMax(highest, v);
+			}
+		}
+
+		const IK::WalkReport& r = run.walker->Report();
+		float travelled = r.root.x - rootBefore.x;
+		printf("Walk launch at %.1f m/s: speed %.3f to %.3f m/s after 0.3 s, travelled %.2f m in 4 s (%.2f at the pace), %d steps, %d flight frames, %d forced steps, %d alternation breaks, %d out of reach (walker %d), slip %.4f mm, toe below floor %.4f mm\n",
+			c.speed, lowest, highest, travelled, goal * 4.0f, r.steps, r.flightFrames, r.forcedSteps, run.alternationBreaks, run.rigOutOfReach, r.outOfReachFrames, 1000.0f * run.worstSlip, 1000.0f * run.worstToeBelow);
+		VALIDATE(legWeightAfterFirstSolve > 0.99f);
+		VALIDATE(lowest > 0.93f * goal && highest < 1.02f * goal + 0.05f);
+		VALIDATE(travelled > goal * 4.0f - 0.35f && travelled < goal * 4.0f + 0.35f);
+		VALIDATE(run.alternationBreaks == 0 && r.forcedSteps == 0);
+		VALIDATE(run.rigOutOfReach == 0 && r.outOfReachFrames == 0);
+		VALIDATE(run.worstSlip < 0.001f && run.worstToeBelow < 0.001f);
+		if (c.speed > ws.runThresholdSpeed)
+		{
+			VALIDATE(r.flightFrames > 20 && watch.airborneFrames > 10);
+		}
+	}
+
+	// A launch under a strafing body keeps the feet apart, and one at under 5 cm a second is a plain start that eases in
+	{
+		WalkRun run;
+		IK::WalkSettings ws = run.walker->GetSettings();
+		PaceLikeFirstPerson(ws, 3.0f);
+		run.walker->SetSettings(ws);
+		run.StartMoving(Vec3{ 0, 0.8f, 0 });
+		LocoWatch watch;
+		for (float t = 0; t < 3.0f; t += run.dt)
+		{
+			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 0, 1, 0 }, 0.8f, Vec3{ 1, 0, 0 } });
+			run.Frame();
+			watch.Watch(run, 0, true);
+		}
+		const IK::WalkReport& r = run.walker->Report();
+		printf("Walk launch strafing: speed %.3f m/s, foot gap at least %.3f m, %d crossovers, heading off by %.1f degrees\n", watch.maxSpeed, watch.minGap, r.crossoverFrames, watch.maxHeadingOff);
+		VALIDATE(r.crossoverFrames == 0 && watch.maxHeadingOff < 6.0f);
+		VALIDATE(run.rigOutOfReach == 0 && r.outOfReachFrames == 0 && run.worstSlip < 0.001f);
+
+		WalkRun still;
+		still.StartMoving(Vec3{ 0.01f, 0, 0 });
+		VALIDATE(still.walker->Report().state == EWalkState::EasingIn);
+		bool threw = false;
+		try { still.walker->StartMoving(*still.pose, Matrix4x4::Identity(), still.floor, Vec3{ NAN, 0, 0 }); } catch (IException&) { threw = true; }
+		VALIDATE(threw);
+	}
+
+	printf("Walk launch: passed\n");
+}
+
+// A run holds its pace: the planted leg of a run trails the hip for most of a stance, and the walk's leash on it held the body back until the other foot landed, so a run over about 3.2 m/s stalled, the speed falling to 0
+// and the walk's host restarting it. At 3.5, 4 and 4.5 m/s (a stride of about 1 m at 4.5, which the run's leash has to let the planted foot trail by half of), from a start under the body that is already at the pace and from a plain start, the body keeps the pace once it has it, with every step reached
+void TestWalkRunHoldsPace()
+{
+	const float speeds[] = { 3.5f, 4.0f, 4.5f };
+	for (float v : speeds)
+	{
+		for (int launched = 0; launched < 2; launched++)
+		{
+			WalkRun run;
+			IK::WalkSettings ws = run.walker->GetSettings();
+			PaceLikeFirstPerson(ws, v);
+			run.walker->SetSettings(ws);
+			if (launched) run.StartMoving(Vec3{ v, 0, 0 });
+			else run.Start();
+
+			float slowest = 1.0e9f, highest = 0;
+			int32 stalls = 0;
+			int32 rigOutOfReachSettled = -1, walkerOutOfReachSettled = -1;
+			float x0 = run.walker->Report().root.x;
+			const float seconds = 7.0f, settleSeconds = launched ? 1.0f : 3.5f;
+			LocoWatch watch;
+			for (float t = 0; t < seconds; t += run.dt)
+			{
+				run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, v });
+				run.Frame();
+				watch.Watch(run, 0, false);
+				if (t > settleSeconds)
+				{
+					if (rigOutOfReachSettled < 0)
+					{
+						rigOutOfReachSettled = run.rigOutOfReach;
+						walkerOutOfReachSettled = run.walker->Report().outOfReachFrames;
+					}
+					float s = run.walker->Report().speed;
+					slowest = WalkMin(slowest, s);
+					highest = WalkMax(highest, s);
+					if (s < 0.8f * v) stalls++;
+				}
+			}
+
+			const IK::WalkReport& r = run.walker->Report();
+			printf("Walk run holds %.1f m/s %s: speed %.3f to %.3f m/s after %.1f s, %d frames under 80%%, %d steps, %d flight frames, %d out of reach (walker %d), %d forced steps, slip %.4f mm\n",
+				v, launched ? "from a launch" : "from a plain start", slowest, highest, settleSeconds, stalls, r.steps, r.flightFrames, run.rigOutOfReach, r.outOfReachFrames, r.forcedSteps, 1000.0f * run.worstSlip);
+			VALIDATE(stalls == 0 && slowest > 0.97f * v && highest < 1.03f * v);
+			VALIDATE(r.root.x - x0 > v * (seconds - (launched ? 0.3f : 2.0f)));
+			VALIDATE(run.alternationBreaks == 0 && r.forcedSteps == 0);
+			// Launched, no leg is ever out of reach. From rest the run speeds up at runAcceleration faster than the gait blends to a run (runBlendRate), and at 4.5 m/s a leg of the biped may miss its target for a frame then,
+			// as the pelvis meets maxPelvisDropMetres; once running, never
+			VALIDATE(run.rigOutOfReach == rigOutOfReachSettled && r.outOfReachFrames == walkerOutOfReachSettled);
+			VALIDATE(launched ? (run.rigOutOfReach == 0 && r.outOfReachFrames == 0) : (rigOutOfReachSettled <= 1 && walkerOutOfReachSettled <= 1));
+			VALIDATE(run.worstSlip < 0.001f && run.worstToeBelow < 0.001f);
+			VALIDATE(r.flightFrames > 60 && watch.airborneFrames > 30);
+		}
+	}
+
+	printf("Walk run holds pace: passed\n");
+}
+
+// A walk restarted after a solve starts as a first start does. The pose still carries the IK corrections of the last solve (the pelvis dropped to the crouch of the walk, the ankles with it), which a restart has not cleared,
+// and the body has been put at the feet, higher than the walk's model was. A walk with no floor to ask takes the floor from its ankles, and a start from the corrected ankles put it 3 cm above where it stood, and the pelvis there
+void TestWalkRestartAfterSolve()
+{
+	WalkRun run;
+	run.Start();
+	for (int i = 0; i < 120; i++) run.Frame();
+	float firstRoot = run.walker->Report().root.z;
+	VALIDATE(fabsf(firstRoot + run.walker->GetSettings().crouchMetres) < 0.002f);
+
+	// What the doll house does: the pose as the last solve left it, the model at the feet on the floor of 0, and no floor query
+	Matrix4x4 model = Matrix4x4::Translate(Vec3{ 0, 0, 0 }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ -90.0f });
+	run.walker->Start(*run.pose, model, nullptr);
+	for (int i = 0; i < 2; i++)
+	{
+		VALIDATE(fabsf(run.walker->Report().feet[i].floorHeight) < 1.0e-4f);
+	}
+
+	for (int i = 0; i < 180; i++) run.Frame();
+	float restartedRoot = run.walker->Report().root.z;
+	printf("Walk restart after a solve: the root stood at %.4f m, and %.4f m after the restart, the feet's floors at %.4f and %.4f m\n", firstRoot, restartedRoot, run.walker->Report().feet[0].floorHeight, run.walker->Report().feet[1].floorHeight);
+	VALIDATE(fabsf(restartedRoot - firstRoot) < 1.0e-4f);
+	printf("Walk restart after a solve: passed\n");
 }
 
 // A landing dips the pelvis on the spring and it comes back: NotifyLanding, and a drop off a ledge seen by the walker
@@ -8562,6 +8770,9 @@ void TestWalk()
 	TestWalkPivot();
 	TestWalkFreeLook();
 	TestWalkRun();
+	TestWalkLaunch();
+	TestWalkRunHoldsPace();
+	TestWalkRestartAfterSolve();
 	TestWalkLanding();
 	TestWalkLean();
 	TestWalkLeanedArms();

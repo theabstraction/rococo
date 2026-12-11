@@ -1763,6 +1763,14 @@ namespace Rococo::Dolls
 				WithWalker("StartWalk", entityId, [&](IK::IDollWalker& walker) { walker.Start(body.pose, model, CurrentFloor()); });
 			}
 
+			void StartWalkMoving(ROID entityId, const Vec3& velocity) override
+			{
+				DollBody body = GetDollBody("StartWalkMoving", entityId);
+				auto bodyComponent = Components::API::ForIBodyComponent::Get(entityId);
+				Matrix4x4 model = bodyComponent ? bodyComponent->Model() : Matrix4x4::Identity();
+				WithWalker("StartWalkMoving", entityId, [&](IK::IDollWalker& walker) { walker.StartMoving(body.pose, model, CurrentFloor(), velocity); });
+			}
+
 			void SetWalkTimeStep(ROID entityId, float seconds) override
 			{
 				if (!(seconds >= 0 && seconds <= 0.25f))

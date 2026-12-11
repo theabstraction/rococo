@@ -370,6 +370,10 @@ namespace Rococo::Dolls::IK
 		// and the slot is freed once both weights reach 0. The end offset stays with the chain (SetLimbEndOffset). Setting the limb again before then eases back in from the weight it has. Does nothing if there is no such limb
 		virtual void ClearLimbTarget(cstr chainBones) = 0;
 
+		// Takes the limb to its target at once: the weights of the limb and of its end orientation jump to the ones SetLimbTarget and SetLimbEndOrientation asked for, as with a HandSettings.limbBlendRate of 0, for this limb only.
+		// For a limb whose target is the pose it already has, so there is nothing to glide over, as a walk that starts under a running body. Does nothing if the chain has no slot. Throws if a bone is not found or the chain is not parent to child
+		virtual void SnapLimbToTarget(cstr chainBones) = 0;
+
 		// The eased weight of the limb's target, 0 to 1, as of the last solve, or 0 if the chain has no slot (it was never set, or it has eased out). Throws if a bone is not found or the chain is not parent to child
 		[[nodiscard]] virtual float LimbWeight(cstr chainBones) const = 0;
 

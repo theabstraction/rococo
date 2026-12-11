@@ -2394,6 +2394,20 @@ namespace Rococo::Dolls::IK
 				}
 			}
 
+			void SnapLimbToTarget(cstr chainBones) override
+			{
+				BoneChain2 chain = ParseChain2("IDollRig.SnapLimbToTarget", chainBones);
+				for (auto& limb : limbs)
+				{
+					if (limb.isInUse && limb.chain == chain)
+					{
+						limb.weight = limb.goalWeight;
+						limb.endWeight = limb.endGoalWeight;
+						return;
+					}
+				}
+			}
+
 			float LimbWeight(cstr chainBones) const override
 			{
 				BoneChain2 chain = ParseChain2("IDollRig.LimbWeight", chainBones);

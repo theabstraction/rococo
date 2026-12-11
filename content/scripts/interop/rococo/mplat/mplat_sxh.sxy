@@ -753,6 +753,10 @@
 	/*  Starts walking from where the doll stands now: its model matrix gives the heading and the root, and the feet are planted on the floor under the ankles. Foot IK is turned off, as the walk plants the feet. Starting again restarts */
 	(StartWalk (Rococo.ROID entityId) -> )
 
+	/*  Starts walking as StartWalk does for a body that is already moving at the velocity (x and y count, metres a second), as under a player who is running: the walk begins at that speed in the stride of a run or walk, its legs on their targets at once, */
+	/*  so it does not trail a body that a walk easing in from rest cannot keep up with. The speed is held to the walk's fastest. A velocity under 5 cm a second is StartWalk. Throws if not finite */
+	(StartWalkMoving (Rococo.ROID entityId)(const Sys.Maths.Vec3 velocity) -> )
+
 	/*  A fixed time step for the walk of the doll, in seconds, used each frame instead of the frame time by the walk, its rig and the rigs of the bodies that follow its IK (FollowIK), so a headless test or a replay walks the same every run. 0, the default, uses the frame time. Throws if negative or over 0.25 s */
 	(SetWalkTimeStep (Rococo.ROID entityId)(Float32 seconds) -> )
 
@@ -891,6 +895,7 @@
 	(method ProxyIDollHouse.GetWalkSettings (Rococo.ROID entityId)(out Rococo.Dolls.WalkConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseGetWalkSettings this.hObject entityId settings))
 	(method ProxyIDollHouse.SetWalkSettings (Rococo.ROID entityId)(const Rococo.Dolls.WalkConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseSetWalkSettings this.hObject entityId settings))
 	(method ProxyIDollHouse.StartWalk (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseStartWalk this.hObject entityId))
+	(method ProxyIDollHouse.StartWalkMoving (Rococo.ROID entityId)(const Sys.Maths.Vec3 velocity) ->  : (Rococo.Dolls.Native.IDollHouseStartWalkMoving this.hObject entityId velocity))
 	(method ProxyIDollHouse.SetWalkTimeStep (Rococo.ROID entityId)(Float32 seconds) ->  : (Rococo.Dolls.Native.IDollHouseSetWalkTimeStep this.hObject entityId seconds))
 	(method ProxyIDollHouse.SetWalkIntent (Rococo.ROID entityId)(const Sys.Maths.Vec3 direction)(Float32 speed) ->  : (Rococo.Dolls.Native.IDollHouseSetWalkIntent this.hObject entityId direction speed))
 	(method ProxyIDollHouse.SetWalkFacing (Rococo.ROID entityId)(const Sys.Maths.Vec3 facing) ->  : (Rococo.Dolls.Native.IDollHouseSetWalkFacing this.hObject entityId facing))

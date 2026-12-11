@@ -254,6 +254,20 @@ namespace Rococo::Dolls::IK
 			Vec3 normal;
 		};
 
+		// Running, the planted leg lets the body go further past it before it holds the body back (WalkSettings.leashStartReach and leashEndReach are the walk's). A run has a flight and long strides, the planted foot trails the hip
+		// for most of a stance, and the walk's leash held the body back for the frames until the other foot landed, which stalled a run over about 3.2 m/s: the speed fell to 0 and the body restarted, over and over
+		constexpr float RUN_LEASH_START_REACH = 0.6f;
+		constexpr float RUN_LEASH_END_REACH = 0.8f;
+
+		// A running planted foot lifts up to this many half strides behind its hip (StrideFor: it lands half a stride ahead), with the hip's offset and the frame the lift waits for. The run's leash starts past that trail,
+		// within the end of the leash, so a long stride (MarySue's 1 m at 4.5 m/s on legs that reach 0.79 m) is not held back each stance
+		constexpr float RUN_LIFT_TRAIL = 1.15f;
+
+		// A run's stride, the distance the body goes while a foot is on the ground, is at most this many times the reach of the shorter leg (WalkSettings.legStretch of its length), the cadence quickening above it,
+		// down to RUN_MIN_CADENCE_SCALE of the run's times. MarySue's legs reach 0.79 m, and at 4.5 m/s the run's 0.22 s on the ground would be a 1 m stride
+		constexpr float RUN_STRIDE_REACH = 1.0f;
+		constexpr float RUN_MIN_CADENCE_SCALE = 0.6f;
+
 		struct DollWalker final : IDollWalker
 		{
 			IDollRig& rig;
@@ -733,10 +747,22 @@ namespace Rococo::Dolls::IK
 
 			// ---- The gait between walking and running, by runBlend ----
 
-			[[nodiscard]] float StepSecondsNow() const { return Lerp(ws.stepSeconds, ws.runStepSeconds, runBlend); }
+			// A run's times scale by this, 1 or less: a fast run on short legs would take strides longer than the legs reach (RUN_STRIDE_REACH), the planted foot trailing so far behind the hip as it lifts that the leg
+			// could not reach it from the bounce of the pelvis, so the cadence quickens: the swing, the flight and the time on the ground shorten together, and the stride with them, at the same speed
+			[[nodiscard]] float RunCadenceScale() const
+			{
+				float ground = ws.runStepSeconds - 2.0f * ws.runFlightSeconds;
+				float stride = speed * ground;
+				float reach = Reach(0) < Reach(1) ? Reach(0) : Reach(1);
+				float most = RUN_STRIDE_REACH * reach;
+				float k = stride > most && stride > 0 ? most / stride : 1.0f;
+				return k > RUN_MIN_CADENCE_SCALE ? k : RUN_MIN_CADENCE_SCALE;
+			}
+
+			[[nodiscard]] float StepSecondsNow() const { return Lerp(ws.stepSeconds, ws.runStepSeconds * RunCadenceScale(), runBlend); }
 
 			// Both feet planted between steps when positive, both in the air when negative (the flight)
-			[[nodiscard]] float DoubleSupportNow() const { return Lerp(ws.doubleSupportSeconds, -ws.runFlightSeconds, runBlend); }
+			[[nodiscard]] float DoubleSupportNow() const { return Lerp(ws.doubleSupportSeconds, -ws.runFlightSeconds * RunCadenceScale(), runBlend); }
 
 			// From the lift of one foot to the lift of the other
 			[[nodiscard]] float PeriodNow() const { return StepSecondsNow() + DoubleSupportNow(); }
@@ -746,7 +772,7 @@ namespace Rococo::Dolls::IK
 			[[nodiscard]] float CrouchNow() const { return Lerp(ws.crouchMetres, ws.runCrouchMetres, runBlend); }
 
 			// The time over which a landed foot is aimed half a stride ahead: the step period walking, the time on the ground running, so a running foot lands as far ahead as it leaves behind
-			[[nodiscard]] float StrideSecondsNow() const { return Lerp(ws.stepSeconds + ws.doubleSupportSeconds, ws.runStepSeconds - 2.0f * ws.runFlightSeconds, runBlend); }
+			[[nodiscard]] float StrideSecondsNow() const { return Lerp(ws.stepSeconds + ws.doubleSupportSeconds, (ws.runStepSeconds - 2.0f * ws.runFlightSeconds) * RunCadenceScale(), runBlend); }
 
 			[[nodiscard]] float StrideFor(float v) const
 			{
@@ -781,6 +807,25 @@ namespace Rococo::Dolls::IK
 			[[nodiscard]] float Reach(int i) const
 			{
 				return legs[i].span * ws.legStretch;
+			}
+
+			// How far a planted foot is from under its hip, seen from above, when its leg holds the body back fully (leashEndReach, more when running)...
+			[[nodiscard]] float LeashEnd(int i) const
+			{
+				return Lerp(ws.leashEndReach, fmaxf(ws.leashEndReach, RUN_LEASH_END_REACH), runBlend) * Reach(i);
+			}
+
+			// ...and from where it starts to (leashStartReach). A running foot lands half a stride ahead and lifts about as far behind, the time on the ground being short (StrideSecondsNow), so a run's leash starts past that trail
+			[[nodiscard]] float LeashStart(int i) const
+			{
+				float startR = Lerp(ws.leashStartReach, fmaxf(ws.leashStartReach, RUN_LEASH_START_REACH), runBlend) * Reach(i);
+				if (runBlend > 0)
+				{
+					float trail = RUN_LIFT_TRAIL * 0.5f * StrideFor(speed);
+					float runStart = fminf(trail, LeashEnd(i) - 0.01f);
+					startR = fmaxf(startR, runBlend * runStart);
+				}
+				return startR;
 			}
 
 			[[nodiscard]] float Radiansf(Degrees d) const
@@ -836,6 +881,24 @@ namespace Rococo::Dolls::IK
 
 			void Start(const ISkeletonPose& pose, cr_m4x4 model, const IDollFloorQuery* floor) override
 			{
+				StartFrom(pose, model, floor);
+			}
+
+			void StartMoving(const ISkeletonPose& pose, cr_m4x4 model, const IDollFloorQuery* floor, cr_vec3 velocity) override
+			{
+				if (!isfinite(velocity.x) || !isfinite(velocity.y) || !isfinite(velocity.z))
+				{
+					Throw(0, "IDollWalker.StartMoving: the velocity has to be finite");
+				}
+
+				StartFrom(pose, model, floor);
+				Launch(Vec3{ velocity.x, velocity.y, 0 }, floor);
+			}
+
+			// The walk's first state, standing, easing in: the feet planted under the ankles of the pose as animated. The pose's world transforms carry the IK corrections of the rig's last solve, which a restart has not cleared and which put
+			// the ankles, and with them the floor the walk thinks it stands on, wherever the last walk's pelvis drop and the model's new height leave them: a body started again after a solve stood 3 cm above its floor (the crouch of the walk)
+			void StartFrom(const ISkeletonPose& pose, cr_m4x4 model, const IDollFloorQuery* floor)
+			{
 				if (!hasLegs)
 				{
 					Throw(0, "IDollWalker.Start: the walker has no legs. Give it them with SetLegs");
@@ -874,7 +937,7 @@ namespace Rococo::Dolls::IK
 				for (int i = 0; i < 2; i++)
 				{
 					Vec3 ankle;
-					TransformPosition(model, pose.GetBoneWorld(legs[i].bones.end).GetPosition(), OUT ankle);
+					TransformPosition(model, AnimatedWorld(pose, legs[i].bones.end).GetPosition(), OUT ankle);
 					FloorSample s = SampleFloor(floor, ankle.x, ankle.y, ankle.z - legs[i].ankle.z);
 					Foot& f = feet[i];
 					f.turn = FootTurn{};
@@ -930,6 +993,80 @@ namespace Rococo::Dolls::IK
 				rig.EnableFootIK(false);
 				MeasureFeet();
 				UpdateBody(0);
+				FillReport();
+			}
+
+			// Plants foot i on the floor under a point, aligned to it, heading with the body
+			void PlantFootAt(int i, cr_vec3 at, const IDollFloorQuery* floor)
+			{
+				Foot& f = feet[i];
+				FloorSample s = SampleFloor(floor, at.x, at.y, f.ground);
+				f.turn = FootTurn{};
+				f.turn.yaw = yaw;
+				Align(s.normal, yaw, OUT f.turn.slopePitch, OUT f.turn.slopeRoll);
+				f.ground = s.height;
+				f.normal = s.normal;
+				f.pinned = StandingAnkle(i, Vec3{ at.x, at.y, s.height }, f.turn);
+				f.shown = f.pinned;
+			}
+
+			// Takes a walk just started to a body that is moving at velocity (flat): the speed and travel, the run if it is one, and a stride in progress, so a body already running is not left behind by a walk that eases in from rest
+			// and is held back by its planted foot while it gets up to speed (the leash). One foot is in the air 70% through its swing, aimed to land half a stride ahead of the body as AimSwing does, and the other is planted a little behind its place,
+			// where the body has just passed over it. The legs take their targets at once
+			void Launch(cr_vec3 velocity, const IDollFloorQuery* floor)
+			{
+				float flat = sqrtf(velocity.x * velocity.x + velocity.y * velocity.y);
+				if (!(flat >= 0.05f))
+				{
+					return;
+				}
+
+				float fastest = ws.runSpeed > ws.speed ? ws.runSpeed : ws.speed;
+				float launched = flat < fastest ? flat : fastest;
+
+				want = Vec3{ velocity.x / flat, velocity.y / flat, 0 };
+				travelYaw = atan2f(want.y, want.x);
+				speed = launched;
+				wantSpeed = launched;
+				goalSpeed = launched;
+
+				bool wantsRun = launched > ws.runThresholdSpeed && TravelForwards() > 0.906f && rig.PostureSpeedFraction() > 0.99f;
+				runBlend = wantsRun ? 1.0f : 0.0f;
+
+				const int stance = 1, air = 0;
+				const float progress = 0.7f;
+				float stride = StrideFor(launched);
+				Vec3 travel = Forward(travelYaw);
+				float seconds = StepSecondsNow();
+
+				PlantFootAt(stance, FootPlace(stance) - travel * (0.15f * stride), floor);
+				Vec3 lift = FootPlace(air) - travel * (0.5f * stride + launched * progress * seconds);
+				PlantFootAt(air, lift, floor);
+
+				// The swinging foot never stood where its swing began, which may be beyond a step behind the body: it starts from the stance foot's floor, so the swing is not taken for a step up or down onto stairs
+				Foot& lifted = feet[air];
+				const Foot& planted = feet[stance];
+				if (lifted.ground != planted.ground)
+				{
+					lifted.turn = planted.turn;
+					lifted.ground = planted.ground;
+					lifted.normal = planted.normal;
+					lifted.pinned = StandingAnkle(air, Vec3{ lift.x, lift.y, planted.ground }, lifted.turn);
+					lifted.shown = lifted.pinned;
+				}
+
+				BeginStep(air, true, floor);
+				swings[air].t = progress;
+				lastSwing = FootOf(stance);
+				AdvanceSwing(0, floor);
+
+				snapRoot = true;
+				state = EWalkState::Walking;
+				MeasureFeet();
+				UpdateBody(0);
+				DriveLegs();
+				rig.SnapLimbToTarget(legs[0].chain);
+				rig.SnapLimbToTarget(legs[1].chain);
 				FillReport();
 			}
 
@@ -1322,8 +1459,8 @@ namespace Rococo::Dolls::IK
 					}
 
 					float span = FlatDistance(HipWorld(i), feet[i].pinned);
-					float endR = ws.leashEndReach * Reach(i);
-					float startR = ws.leashStartReach * Reach(i);
+					float endR = LeashEnd(i);
+					float startR = LeashStart(i);
 					float lengthR = endR - startR > 0.001f ? endR - startR : 0.001f;
 					float l = Clampf((endR - span) / lengthR, 0, 1);
 					leash = l < leash ? l : leash;
@@ -1586,7 +1723,9 @@ namespace Rococo::Dolls::IK
 					int j = 1 - i;
 					const Swing& sw = swings[i];
 					float remaining = (1.0f - sw.t) * sw.seconds;
-					if (support < 0 && isMoving && sw.moving && remaining <= -support && feet[j].along < 0)
+					// Or sooner, if it trails its hip as far as the leash starts (LeashStart): speeding up, a foot that landed at the slower pace would hold the body back and stretch its leg as it lifts, so it lifts and the flight is longer
+					bool isTrailingFar = FlatDistance(HipWorld(j), feet[j].pinned) > LeashStart(j);
+					if (support < 0 && isMoving && sw.moving && (remaining <= -support || isTrailingFar) && feet[j].along < 0)
 					{
 						BeginStep(j, true, floor);
 					}

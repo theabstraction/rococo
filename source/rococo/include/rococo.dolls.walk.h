@@ -233,9 +233,15 @@ namespace Rococo::Dolls::IK
 		virtual void SetSettings(const WalkSettings& settings) = 0;
 		[[nodiscard]] virtual const WalkSettings& GetSettings() const = 0;
 
-		// Starts walking from the pose and model matrix the doll has now: the heading of the model, the root at its origin, the feet planted on the floor under the ankles of the pose.
+		// Starts walking from the pose and model matrix the doll has now: the heading of the model, the root at its origin, the feet planted on the floor under the ankles of the pose as animated, without the IK corrections of the last solve (so a restart is the same walk a first start is, whatever the rig did to the legs).
 		// The walker turns off foot IK (IDollRig::EnableFootIK), as it plants the feet itself. Throws if there are no legs. Starting again restarts from the pose
 		virtual void Start(const Skinning::ISkeletonPose& pose, cr_m4x4 model, const IDollFloorQuery* floor) = 0;
+
+		// Starts as Start does for a body that is already moving at velocity (world, x and y count), metres a second: a host that restarts the walk under a player who is running, or that finds the walk lagging a player who
+		// started to run at once, as a first person body does. The walk begins at that speed along it, which a walk that eases in from rest cannot keep up with, with the run blended in if the speed is a run's, and a stride in progress:
+		// one foot in the air about to land half a stride ahead, the other planted just behind its place. The legs take their targets at once (IDollRig::SnapLimbToTarget) instead of easing in, so the body does not wait. The speed is held to the walk's
+		// fastest (runSpeed, or speed if that is not over it). A velocity under 5 cm a second is a plain Start. Throws as Start does, or if velocity is not finite
+		virtual void StartMoving(const Skinning::ISkeletonPose& pose, cr_m4x4 model, const IDollFloorQuery* floor, cr_vec3 velocity) = 0;
 
 		// Throws if a value is not finite
 		virtual void SetIntent(const WalkIntent& intent) = 0;
