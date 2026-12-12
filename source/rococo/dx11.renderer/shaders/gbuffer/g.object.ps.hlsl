@@ -4,6 +4,9 @@
 
 GBufferOutput main(ObjectPixelVertex p)
 {
+    // A translucent instance, such as a doll body with IBody.SetTransparency, drops a dithered fraction of its pixels
+    ClipScreenDoor(p.position);
+
     // Gloss, metalness and the occlusion of the material's ORM map, if it has one. Without one they are the vertex gloss, 0 and 0, as before ORM maps. See SampleMaterialOrm
     MaterialOrm orm = SampleMaterialOrm(p);
 

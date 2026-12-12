@@ -40,6 +40,7 @@ namespace
 		KEY_E = 0x45,
 		KEY_Q = 0x51,
 		KEY_R = 0x52,
+		KEY_B = 0x42,
 		KEY_OEM_PLUS = 0xBB,
 		KEY_OEM_MINUS = 0xBD,
 		KEY_OEM_PERIOD = 0xBE,
@@ -47,8 +48,8 @@ namespace
 		KEY_OEM_6 = 0xDD      // ]
 	};
 
-	// A point of the screen that is not on the panel
-	constexpr Vec2i OFF_PANEL{ 760, 520 };
+	// A point of the screen that is not on the panel, which is docked to the right
+	constexpr Vec2i OFF_PANEL{ 120, 400 };
 
 	class SelfTest
 	{
@@ -90,6 +91,8 @@ namespace
 				TestConfigFiles();
 				TestPresets();
 				TestPanelAndKeys();
+				TestPropertyPanel();
+				TestBones();
 				TestSaving();
 				TestCameras();
 				TestTurning();
@@ -191,6 +194,42 @@ namespace
 			host.SendMouse(me);
 			me.uButtons.data.buttonFlags = MouseEvent::LUp;
 			host.SendMouse(me);
+			return true;
+		}
+
+		// A click with the left button at the fraction 0 to 1 along the slot of the slider of the setting, then a frame, in which the panel reads the slider
+		bool ClickSlider(EAnimatrixSetting setting, float fraction)
+		{
+			Vec2i point;
+			if (!host.TryGetSliderPoint(setting, fraction, point))
+			{
+				return false;
+			}
+
+			MouseEvent me = {};
+			me.cursorPos = point;
+			host.SendMouse(me);
+			me.uButtons.data.buttonFlags = MouseEvent::LDown;
+			host.SendMouse(me);
+			me.uButtons.data.buttonFlags = MouseEvent::LUp;
+			host.SendMouse(me);
+			host.AdvanceFrames(1);
+			return true;
+		}
+
+		// The mean of the corners of the triangles of the bone mesh, or false if it has none
+		bool TryGetBoneMeshCentre(Vec3& v) const
+		{
+			int32 n = host.BoneMeshTriangleCount();
+			Vec3 sum{ 0, 0, 0 };
+			for (int32 i = 0; i < n; i++)
+			{
+				Vec3 a, b, c;
+				if (!host.TryGetBoneMeshTriangle(i, a, b, c)) return false;
+				sum = sum + a + b + c;
+			}
+			if (n == 0) return false;
+			v = sum * (1.0f / (3.0f * n));
 			return true;
 		}
 
@@ -409,6 +448,162 @@ namespace
 			bool isHiddenByKey = host.IsPanelCollapsed();
 			Press(KEY_TAB);
 			Check(isHiddenByKey && !host.IsPanelCollapsed(), "Tab hides and shows the panel");
+		}
+
+		// ---- The property panel on the right ----
+
+		void TestPropertyPanel()
+		{
+			SelfTestPrintf("Animatrix property panel:\n");
+			Fresh();
+			host.AdvanceFrames(2);
+
+			Vec2i span;
+			GuiRect rect;
+			host.GetPanelLayout(span, rect);
+			Check(span.x > 0 && span.y > 0 && rect.right == span.x && rect.top == 0 && rect.bottom == span.y && rect.left > span.x / 3,
+				"the panel is docked to the right of the screen and is as tall as it: %d, %d to %d, %d of %d x %d", rect.left, rect.top, rect.right, rect.bottom, span.x, span.y);
+			Check(!host.IsOverPanel(OFF_PANEL) && host.IsOverPanel(Vec2i{ span.x - 10, span.y / 2 }), "the left of the screen is the view and the right is the panel");
+
+			// The sliders, clicked where the panel shows them
+			bool isTransparencyClicked = ClickSlider(EAnimatrixSetting::BodyTransparency, 0.5f);
+			float half = Telemetry().bodyTransparency;
+			bool isClear = ClickSlider(EAnimatrixSetting::BodyTransparency, 1.0f);
+			float clear = Telemetry().bodyTransparency;
+			bool isOpaque = ClickSlider(EAnimatrixSetting::BodyTransparency, 0.0f);
+			float opaque = Telemetry().bodyTransparency;
+			Check(isTransparencyClicked && isClear && isOpaque && Near(half, 0.5f, 0.03f) && Near(clear, 1.0f, 0.001f) && opaque == 0.0f,
+				"clicks on the Body Transparency slider set it to %.0f%%, %.0f%% and %.0f%%", 100.0f * half, 100.0f * clear, 100.0f * opaque);
+
+			bool isSlowest = ClickSlider(EAnimatrixSetting::TimeScale, 0.0f);
+			float slowest = Telemetry().timeScale;
+			bool isFastest = ClickSlider(EAnimatrixSetting::TimeScale, 1.0f);
+			float fastest = Telemetry().timeScale;
+			Check(isSlowest && isFastest && Near(slowest, 0.05f, 0.001f) && Near(fastest, 2.0f, 0.001f), "the ends of the Time scale slider give x%.2f and x%.2f", slowest, fastest);
+
+			bool isSpeed = ClickSlider(EAnimatrixSetting::Speed, 0.5f);
+			float speed = Telemetry().targetSpeed;
+			Check(isSpeed && Near(speed, 3.0f, 0.15f), "the middle of the Speed slider asks for %.2f m/s", speed);
+
+			// A slider follows what the buttons and keys set, rather than putting its own value back
+			host.Execute(EAnimatrixAction::TimeScale_0_25);
+			host.Execute(EAnimatrixAction::SpeedWalk);
+			host.AdvanceFrames(2);
+			Check(Near(Telemetry().timeScale, 0.25f, 0.001f) && Near(Telemetry().targetSpeed, 1.4f, 0.001f), "the sliders follow 0.25x and Walk set by the buttons (x%.2f, %.2f m/s)", Telemetry().timeScale, Telemetry().targetSpeed);
+
+			// The settings clamp
+			host.SetSetting(EAnimatrixSetting::BodyTransparency, 1.7f);
+			float high = Telemetry().bodyTransparency;
+			host.SetSetting(EAnimatrixSetting::BodyTransparency, -0.3f);
+			Check(high == 1.0f && Telemetry().bodyTransparency == 0.0f, "body transparency is clamped to 0 to 1 (%.2f, %.2f)", high, Telemetry().bodyTransparency);
+
+			// Show Bones, by its button and by B
+			bool shown = Telemetry().showBones;
+			bool isBonesClicked = ClickButton(EAnimatrixAction::ToggleBones);
+			bool clicked = Telemetry().showBones;
+			Press(KEY_B);
+			Check(isBonesClicked && clicked != shown && Telemetry().showBones == shown, "Show Bones, clicked and then B, turns the bones off and on again");
+
+			// Saved and loaded with the preset
+			AnimatrixConfig shownConfig = baseline;
+			shownConfig.display.bodyTransparency = 0.4f;
+			shownConfig.display.showBones = false;
+			host.ShowConfig(shownConfig);
+			StageTelemetry t = Telemetry();
+			Check(Near(t.bodyTransparency, 0.4f, 0.0001f) && !t.showBones && !t.areBonesDrawn, "a preset with (Display (BodyTransparency 0.4) (ShowBones false)) shows %.2f with the bones %s", t.bodyTransparency, t.showBones ? "on" : "off");
+
+			HString text;
+			FormatToString(shownConfig, text);
+			try
+			{
+				AnimatrixConfig parsed;
+				ParseConfig("display", text, parsed);
+				Check(Near(parsed.display.bodyTransparency, 0.4f, 0.0001f) && !parsed.display.showBones, "the Display directive is written and read back");
+			}
+			catch (IException& ex)
+			{
+				Check(false, "the Display directive is written and read back: %s", ex.Message());
+			}
+
+			Fresh();
+		}
+
+		// ---- The bones in her body ----
+
+		void TestBones()
+		{
+			SelfTestPrintf("Animatrix bones:\n");
+			Fresh();
+			host.Execute(EAnimatrixAction::SpeedWalk);
+			host.AdvanceFrames(2);
+
+			StageTelemetry t = Telemetry();
+			Check(t.bodyTransparency == 0.0f && !t.areBonesDrawn && host.BoneMeshTriangleCount() == 0, "an opaque body draws no bones, as before the bones were added");
+			if (!t.hasDoll)
+			{
+				Check(t.boneSegments == 0, "with no doll there are no bones");
+				return;
+			}
+
+			host.SetSetting(EAnimatrixSetting::BodyTransparency, 0.5f);
+			host.AdvanceFrames(1);
+			t = Telemetry();
+			int32 triangles = host.BoneMeshTriangleCount();
+			SelfTestPrintf("  %d of the %d bones of her skeleton drawn, in %d triangles\n", t.boneSegments, t.skeletonBones, triangles);
+			Check(t.areBonesDrawn && t.boneSegments > 8 && t.boneSegments < t.skeletonBones && triangles >= 16 * t.boneSegments,
+				"half transparent, she shows %d bones, fewer than the %d of her skeleton, as the helpers are left out, in %d triangles", t.boneSegments, t.skeletonBones, triangles);
+
+			// The bones stand on the floor and are as tall as she is
+			Vec3 lo{ 1.0e9f, 1.0e9f, 1.0e9f }, hi{ -1.0e9f, -1.0e9f, -1.0e9f };
+			for (int32 i = 0; i < triangles; i++)
+			{
+				Vec3 c[3];
+				if (!host.TryGetBoneMeshTriangle(i, c[0], c[1], c[2])) continue;
+				for (auto& v : c)
+				{
+					lo = Vec3{ min(lo.x, v.x), min(lo.y, v.y), min(lo.z, v.z) };
+					hi = Vec3{ max(hi.x, v.x), max(hi.y, v.y), max(hi.z, v.z) };
+				}
+			}
+			float floor = host.Config().stage.floorHeight;
+			Check(lo.z > floor - 0.1f && lo.z < floor + 0.3f && hi.z - lo.z > 0.8f && hi.z - lo.z < 2.5f && hi.x - lo.x < 2.0f && hi.y - lo.y < 2.5f,
+				"the bones span %.2f to %.2f m up from a floor at %.2f, %.2f x %.2f m across", lo.z, hi.z, floor, hi.x - lo.x, hi.y - lo.y);
+
+			// They follow her as she walks, stay still while she is paused and follow a single step
+			Vec3 start, walked, paused, stepped;
+			bool hasStart = TryGetBoneMeshCentre(start);
+			host.AdvanceFrames(5);
+			bool hasWalked = TryGetBoneMeshCentre(walked);
+			Check(hasStart && hasWalked && LengthSq(walked - start) > 1.0e-8f, "the bones move with her as she walks (%.4f m)", Length(walked - start));
+
+			SetPaused(true);
+			host.AdvanceFrames(1);
+			int64 builds = Telemetry().boneMeshBuilds;
+			bool hasPaused = TryGetBoneMeshCentre(paused);
+			host.AdvanceFrames(3);
+			Vec3 still;
+			bool hasStill = TryGetBoneMeshCentre(still);
+			Check(hasPaused && hasStill && LengthSq(still - paused) == 0 && Telemetry().boneMeshBuilds == builds, "paused, the bones are not rebuilt and do not move");
+
+			Press(KEY_OEM_PERIOD);
+			bool hasStepped = TryGetBoneMeshCentre(stepped);
+			Check(hasStepped && LengthSq(stepped - paused) > 1.0e-10f && Telemetry().boneMeshBuilds > builds, "a single step moves the bones with her (%.5f m)", Length(stepped - paused));
+			SetPaused(false);
+
+			// Invisible, only the bones show
+			host.SetSetting(EAnimatrixSetting::BodyTransparency, 1.0f);
+			host.AdvanceFrames(1);
+			Check(Telemetry().areBonesDrawn && host.BoneMeshTriangleCount() == triangles, "at 100%% the body is gone and the bones are still drawn");
+
+			host.Execute(EAnimatrixAction::ToggleBones);
+			bool isHidden = !Telemetry().areBonesDrawn && host.BoneMeshTriangleCount() == 0;
+			host.Execute(EAnimatrixAction::ToggleBones);
+			host.AdvanceFrames(1);
+			Check(isHidden && Telemetry().areBonesDrawn && host.BoneMeshTriangleCount() == triangles, "Show Bones takes the bones out and puts them back");
+
+			host.SetSetting(EAnimatrixSetting::BodyTransparency, 0.0f);
+			Check(!Telemetry().areBonesDrawn && host.BoneMeshTriangleCount() == 0, "back to opaque, the bones go");
+			Fresh();
 		}
 
 		// ---- Saving what is on show ----

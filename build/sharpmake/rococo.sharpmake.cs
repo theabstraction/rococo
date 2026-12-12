@@ -1482,6 +1482,8 @@ namespace Rococo
             conf.AddPublicDependency<RococoMathsProject>(target);
             conf.AddPublicDependency<RococoGuiRetainedProject>(target);
             conf.AddPrivateDependency<RococoSEXMLProject>(target);
+            conf.AddPrivateDependency<RococoComponentsSkeletonProject>(target);
+            conf.AddPrivateDependency<RococoDollsProject>(target);
             conf.Defines.Add("SCRIPTEXPORT_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");

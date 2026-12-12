@@ -305,3 +305,19 @@ float3 GetBumpedWorldNormal(ObjectPixelVertex p)
     // rather than a branch around the sample, which takes screen space derivatives
     return p.textureIndices.y > -0.5f ? bumped : N;
 }
+
+// The thresholds of a 4x4 ordered (Bayer) dither, in sixteenths
+static const float SCREEN_DOOR_BAYER4[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+
+// Screen door transparency of a translucent instance, such as a doll body seen through to its bones (IBody.SetTransparency). The G-buffer holds one surface a pixel, so a see through surface is drawn by
+// discarding instance.transparency of its pixels in a 4x4 ordered dither, which shows what is behind it in those pixels. svPosition is the SV_POSITION of the pixel. An opaque instance, transparency 0, takes the branch
+// round the dither, so it is drawn as it was. Call it before anything takes screen space derivatives, so the discarded pixels only become helper lanes
+void ClipScreenDoor(float4 svPosition)
+{
+    [branch] if (instance.transparency > 0.0f)
+    {
+        uint2 cell = uint2(svPosition.xy) & 3;
+        float threshold = (SCREEN_DOOR_BAYER4[cell.y * 4 + cell.x] + 0.5f) / 16.0f;
+        clip(threshold - instance.transparency);
+    }
+}

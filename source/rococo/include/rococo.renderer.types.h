@@ -244,6 +244,8 @@ namespace Rococo::Graphics
 		Vec3 scale;
 		float emissive;		// The G-buffer renderer adds albedo * emissive to the lit colour, so a value well above 1 glows and blooms. 0 for objects that do not emit light. See IBody.SetEmissive
 		RGBA highlightColour;
+		float transparency;	// 0 opaque to 1 not drawn. The G-buffer object and doll pixel shaders discard this fraction of the pixels of the instance in a 4x4 ordered dither (screen door transparency), so what is behind shows through. See IBody.SetTransparency and ClipScreenDoor in mplat.api.hlsl
+		float reserved[3];	// Pads the instance to a multiple of 16 bytes, as a constant buffer needs. 0
 	};
 
 	struct GuiScale

@@ -1,6 +1,7 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 // The locomotion stage of the animatrix: a track with stride markers and optional steps, a light that follows the doll, the doll itself walking under the doll house's procedural walk, and the camera.
-// Time: the walk always advances in fixed steps (IDollHouse.SetWalkTimeStep and ISceneSupervisor::AdvanceAnimations), as many each frame as the scaled real time allows, so slow motion is the same motion, slowed
+// Time: each frame advances the walk by the scaled frame time (ISceneSupervisor::AdvanceAnimations), divided into equal steps no longer than the fixed step, so slow motion is a short step every frame rather than full steps on some frames.
+// Display: the body can be made see through (IBody::SetTransparency, screen door in the G-buffer shaders), and its skeleton is then drawn inside it as tapered bones and joint balls built with the platform's rod tesselator from the posed skeleton
 #include "animatrix.h"
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
@@ -10,6 +11,9 @@
 #include <rococo.os.h>
 #include <components/rococo.ecs.h>
 #include <components/rococo.components.body.h>
+#include <components/rococo.components.skeleton.h>
+#include <rococo.dolls.skinning.h>
+#include <vector>
 #include <math.h> // atan2f, fmodf, expf and powf, which rococo.maths does not wrap
 
 using namespace Rococo;
@@ -48,6 +52,20 @@ namespace
 	constexpr float KEY_DISTANCE = 4.5f;
 	constexpr float FILL_DISTANCE = 5.0f;
 	constexpr float RIM_DISTANCE = 4.5f;
+
+	// The 3D bones: a bone shorter than this at the bind pose is not drawn, as it is a nub or an offset with nothing to see. Its children are still drawn from its parent's joint
+	constexpr float MIN_BONE_METRES = 0.01f;
+
+	// The bones are octahedral, as Blender draws them: four sided, widest a fraction of the way from the parent's joint, tapering to a point at the bone's own joint, which has a ball.
+	// The width is a fraction of the length, within limits, so the fingers are fine and the thighs are not fat
+	constexpr float BONE_WIDEST_FRACTION = 0.12f;
+	constexpr float BONE_RADIUS_FRACTION = 0.09f;
+	constexpr float BONE_MIN_RADIUS = 0.0035f;
+	constexpr float BONE_MAX_RADIUS = 0.022f;
+	constexpr float JOINT_RADIUS_FRACTION = 0.7f; // Of the radius of the bone that ends at the joint
+	const RGBAb BONE_COLOUR(232, 222, 196, 255);
+	const RGBAb JOINT_COLOUR(120, 170, 255, 255);
+	constexpr float BONE_GLOSS = 0.35f;
 
 	// Degrees 0 up to but not including 360
 	Degrees WrapDegrees(Degrees angle)
@@ -117,6 +135,7 @@ namespace
 		ROID trackId;
 		ROID markersId;
 		ROID stepsId;
+		ROID bonesId;
 
 		IdDollModel dollModelId;
 		ROID bodyId;
@@ -158,6 +177,17 @@ namespace
 		bool isSpinning = false;
 
 		HString skyError;
+
+		// The see through body and the bones inside it
+		float bodyTransparency = 0;
+		bool showBones = true;
+		bool areBonesDrawn = false;
+		bool isBoneMeshStale = true;
+		int32 boneSegments = 0;
+		int64 boneMeshBuilds = 0;
+		std::vector<int32> boneParents; // For each bone of her body's pose, the bone whose joint its bone is drawn from, or -1 if it is not drawn
+		struct BoneTriangle { Vec3 a, b, c; };
+		std::vector<BoneTriangle> boneTriangles; // The world positions of the triangles of the bone mesh as last built, for the self-tests
 
 	public:
 		Stage(Platform& _platform) : platform(_platform)
@@ -258,6 +288,237 @@ namespace
 				AddQuad(mb, { 0, 0, z - 0.01f }, { 0.01f, 0, z - 0.01f }, { 0.01f, 0.01f, z - 0.01f }, { 0, 0.01f, z - 0.01f }, { 0, 0, 1 }, stepSide);
 			}
 			mb.End(true, false);
+
+			// The bones are built from her pose each frame they show. Until then the mesh is a token sliver under the track, as a mesh needs triangles
+			BuildBonePlaceholder();
+		}
+
+		void BuildBonePlaceholder()
+		{
+			auto& mb = platform.graphics.meshes;
+			float z = config.stage.floorHeight - 0.02f;
+			mb.Begin(to_fstring(BONES_MESH));
+			AddQuad(mb, { 0, 0, z }, { 0.01f, 0, z }, { 0.01f, 0.01f, z }, { 0, 0.01f, z }, { 0, 0, 1 }, BONE_COLOUR);
+			mb.End(true, false);
+			DisableShadowCasting(BONES_MESH);
+		}
+
+		// The pose of her body, or nullptr if she has none
+		Skinning::ISkeletonPose* BodyPose() const
+		{
+			if (!hasDoll) return nullptr;
+			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+			return skeleton ? skeleton->DollPose() : nullptr;
+		}
+
+		// Chooses the bones to draw, from the skeleton of her body: those with a parent that is not a root (a root, such as the root of a MetaHuman, is at the floor, and its bone to the pelvis is not a bone of her body),
+		// that are not the helper bones her doll file folds into their ancestors for the body (SkinFold ...), as they sit rigidly on their parents, and that are long enough to see.
+		// Each is drawn from the joint of its nearest drawn ancestor, or of its parent if none is. Nothing here knows a bone name
+		void ChooseBones()
+		{
+			boneParents.clear();
+			if (!hasDoll)
+			{
+				return;
+			}
+
+			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+			auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
+			if (!pose || !subModel)
+			{
+				return;
+			}
+
+			int32 nBones = pose->BoneCount();
+			boneParents.resize((size_t)nBones, -1);
+
+			HString patterns;
+			for (int32 i = 0; i < config.doll.skinFoldCount; i++)
+			{
+				auto& f = config.doll.skinFolds[i];
+				if (EqI(f.subModel.c_str(), config.doll.body.c_str()))
+				{
+					char joined[4096];
+					SafeFormat(joined, "%s %s", patterns.c_str(), f.helperBones.c_str());
+					patterns = joined;
+				}
+			}
+
+			std::vector<int32> foldTargets((size_t)nBones);
+			for (int32 i = 0; i < nBones; i++) foldTargets[i] = i;
+			if (patterns.length() > 0)
+			{
+				try
+				{
+					[[maybe_unused]] int32 folded = Skinning::MapSkinFolds(subModel->GetBoneArray(), patterns.c_str(), foldTargets.data(), nBones);
+				}
+				catch (IException&)
+				{
+					// A pattern that matches nothing fails the skin build too, which reports it. The bones are drawn unfolded
+					for (int32 i = 0; i < nBones; i++) foldTargets[i] = i;
+				}
+			}
+
+			for (int32 i = 0; i < nBones; i++)
+			{
+				int32 parent = pose->Parent(i);
+				if (parent < 0 || pose->Parent(parent) < 0 || foldTargets[i] != i)
+				{
+					continue;
+				}
+
+				if (Length(pose->BindOrigin(i) - pose->BindOrigin(parent)) < MIN_BONE_METRES)
+				{
+					continue;
+				}
+
+				boneParents[i] = parent;
+			}
+		}
+
+		// Adds an octahedral bone from a to b, and a ball at b, and at a if isBallAtStart, to the mesh being built, with the platform's rod tesselator
+		void AddBone(IRodTesselator& rod, IMeshBuilder& mb, cr_vec3 a, cr_vec3 b, bool isBallAtStart)
+		{
+			Vec3 axis = b - a;
+			float length = Length(axis);
+			if (length < 0.001f)
+			{
+				return;
+			}
+
+			Vec3 zAxis = axis * (1.0f / length);
+			Vec3 xAxis, yAxis;
+			Maths::Particles::GetOrthonormalBasis(zAxis, xAxis, yAxis);
+
+			// The rod tesselator builds along +z from its origin, so the bone is built along z and put in a frame whose z is along the bone, at a
+			Matrix4x4 frame =
+			{
+				{ xAxis.x, yAxis.x, zAxis.x, a.x },
+				{ xAxis.y, yAxis.y, zAxis.y, a.y },
+				{ xAxis.z, yAxis.z, zAxis.z, a.z },
+				{ 0,       0,       0,       1.0f }
+			};
+
+			float radius = clamp(BONE_RADIUS_FRACTION * length, BONE_MIN_RADIUS, BONE_MAX_RADIUS);
+			float ball = JOINT_RADIUS_FRACTION * radius;
+
+			rod.Clear();
+			rod.UseFaceNormals();
+			rod.SetTubeCaps(false, false);
+
+			auto bone = MaterialVertexData::Untextured(BONE_COLOUR, BONE_GLOSS);
+			rod.SetMaterialBottom(bone);
+			rod.SetMaterialMiddle(bone);
+			rod.SetMaterialTop(bone);
+			rod.AddTube(Metres{ BONE_WIDEST_FRACTION * length }, Metres{ 0 }, Metres{ radius }, 4);
+			rod.AddTube(Metres{ (1.0f - BONE_WIDEST_FRACTION) * length }, Metres{ radius }, Metres{ 0 }, 4);
+
+			auto joint = MaterialVertexData::Untextured(JOINT_COLOUR, BONE_GLOSS);
+			rod.SetMaterialBottom(joint);
+			rod.SetMaterialMiddle(joint);
+			rod.SetMaterialTop(joint);
+			rod.UseSmoothNormals();
+
+			// A sphere is centred one radius on from the origin
+			rod.SetOrigin(Vec3{ 0, 0, length - ball });
+			rod.AddSphere(Metres{ ball }, 4, 6);
+			if (isBallAtStart)
+			{
+				rod.SetOrigin(Vec3{ 0, 0, -ball });
+				rod.AddSphere(Metres{ ball }, 4, 6);
+			}
+
+			rod.TransformVertices(frame);
+
+			VertexTriangle t;
+			while (rod.PopNextTriangle(t))
+			{
+				mb.AddTriangleEx(t);
+				boneTriangles.push_back(BoneTriangle{ t.a.position, t.b.position, t.c.position });
+			}
+		}
+
+		// Builds the bone mesh from her pose as it is now, in world space, when it is drawn and her pose has changed since it was last built
+		void BuildBonesIfStale()
+		{
+			if (!areBonesDrawn || !isBoneMeshStale)
+			{
+				return;
+			}
+
+			auto* pose = BodyPose();
+			auto body = API::ForIBodyComponent::Get(bodyId);
+			if (!pose || !body || (int32)boneParents.size() != pose->BoneCount())
+			{
+				return;
+			}
+
+			cr_m4x4 model = body->Model();
+			auto& rod = platform.tesselators.rod;
+			auto& mb = platform.graphics.meshes;
+
+			std::vector<uint8> isDrawnJoint(boneParents.size(), 0);
+			for (size_t i = 0; i < boneParents.size(); i++)
+			{
+				if (boneParents[i] >= 0) isDrawnJoint[i] = 1;
+			}
+
+			mb.Begin(to_fstring(BONES_MESH));
+			boneTriangles.clear();
+			int32 segments = 0;
+			for (int32 i = 0; i < (int32)boneParents.size(); i++)
+			{
+				int32 parent = boneParents[i];
+				if (parent < 0) continue;
+
+				Vec3 a = (model * pose->GetBoneWorld(parent)).GetPosition();
+				Vec3 b = (model * pose->GetBoneWorld(i)).GetPosition();
+
+				// The joint a bone starts at has a ball of its own if no drawn bone ends there, as at the pelvis, from which the spine and the legs start. Only the first bone from it draws it
+				bool isBallAtStart = !isDrawnJoint[parent];
+				if (isBallAtStart) isDrawnJoint[parent] = 1;
+
+				AddBone(rod, mb, a, b, isBallAtStart);
+				segments++;
+			}
+			rod.Clear();
+
+			if (segments == 0)
+			{
+				float z = config.stage.floorHeight - 0.02f;
+				AddQuad(mb, { 0, 0, z }, { 0.01f, 0, z }, { 0.01f, 0.01f, z }, { 0, 0.01f, z }, { 0, 0, 1 }, BONE_COLOUR);
+			}
+
+			mb.End(true, false);
+			boneSegments = segments;
+			boneMeshBuilds++;
+			isBoneMeshStale = false;
+		}
+
+		// Gives her body and the sub models that follow it the transparency, and puts the bones in the scene or takes them out
+		void ApplyDisplay()
+		{
+			if (hasDoll)
+			{
+				auto body = API::ForIBodyComponent::Get(bodyId);
+				if (body) body->SetTransparency(bodyTransparency);
+				for (int32 i = 0; i < followerEntityCount; i++)
+				{
+					auto follower = API::ForIBodyComponent::Get(followerIds[i]);
+					if (follower) follower->SetTransparency(bodyTransparency);
+				}
+			}
+
+			bool isDrawn = hasDoll && showBones && bodyTransparency > 0 && !boneParents.empty() && bonesId;
+			if (isDrawn != areBonesDrawn)
+			{
+				areBonesDrawn = isDrawn;
+				isBoneMeshStale = true;
+				RebuildSceneList();
+			}
+
+			BuildBonesIfStale();
 		}
 
 		// The floor of the walk: a plane at the track's height, and the steps if they are enabled. Steps lower than the track are pits
@@ -442,6 +703,10 @@ namespace
 			bodyId = ROID();
 			followerEntityCount = 0;
 			hasDoll = false;
+			boneParents.clear();
+			boneTriangles.clear();
+			boneSegments = 0;
+			areBonesDrawn = false;
 		}
 
 		// Folds the skin weights of the helper bones of the sub models, before the bodies are bound to the skins
@@ -673,6 +938,8 @@ namespace
 
 			if (!hasDoll) return;
 
+			isBoneMeshStale = true;
+
 			ReadStatus();
 			simSeconds += dt;
 
@@ -801,6 +1068,11 @@ namespace
 					sb.AddDynamicObject(followerIds[i]);
 				}
 			}
+
+			if (areBonesDrawn)
+			{
+				sb.AddDynamicObject(bonesId);
+			}
 		}
 
 		void Build(const AnimatrixConfig& newConfig) override
@@ -810,6 +1082,8 @@ namespace
 			targetSpeed = clamp(config.playback.speed, 0.0f, MAX_SPEED);
 			stepsEnabled = config.stage.stepsEnabled;
 			cameraMode = config.stage.camera;
+			bodyTransparency = clamp(config.display.bodyTransparency, 0.0f, 1.0f);
+			showBones = config.display.showBones;
 			direction = 1.0f;
 			wraps = 0;
 			ResetView();
@@ -822,10 +1096,14 @@ namespace
 			if (!trackId || !platform.world.ECS.IsActive(trackId)) trackId = CreateBody(Matrix4x4::Identity(), TRACK_MESH);
 			if (!markersId || !platform.world.ECS.IsActive(markersId)) markersId = CreateBody(Matrix4x4::Identity(), MARKER_MESH);
 			if (!stepsId || !platform.world.ECS.IsActive(stepsId)) stepsId = CreateBody(Matrix4x4::Identity(), STEPS_MESH);
+			if (!bonesId || !platform.world.ECS.IsActive(bonesId)) bonesId = CreateBody(Matrix4x4::Identity(), BONES_MESH);
 
 			ApplyIKFloor();
 			CreateDoll();
+			ChooseBones();
+			areBonesDrawn = false;
 			RebuildSceneList();
+			ApplyDisplay();
 			SetLights();
 			UpdateCamera(0);
 		}
@@ -900,6 +1178,8 @@ namespace
 			if (old.stage.stepsEnabled != newConfig.stage.stepsEnabled) SetStepsEnabled(newConfig.stage.stepsEnabled);
 			if (old.playback.speed != newConfig.playback.speed) SetTargetSpeed(newConfig.playback.speed);
 			if (old.playback.timeScale != newConfig.playback.timeScale) SetTimeScale(newConfig.playback.timeScale);
+			if (old.display.bodyTransparency != newConfig.display.bodyTransparency) SetBodyTransparency(newConfig.display.bodyTransparency);
+			if (old.display.showBones != newConfig.display.showBones) SetShowBones(newConfig.display.showBones);
 			if (!SameLighting(old.lighting, newConfig.lighting))
 			{
 				ApplyLighting();
@@ -938,6 +1218,7 @@ namespace
 
 			UpdateCamera(realDt);
 			UpdateLights();
+			BuildBonesIfStale();
 		}
 
 		// The single step is not slow motion: it is always one fixed step, whatever the time scale
@@ -945,6 +1226,43 @@ namespace
 		{
 			AdvanceBy(config.playback.fixedStepSeconds);
 			UpdateLights();
+			BuildBonesIfStale();
+		}
+
+		void SetBodyTransparency(float transparency) override
+		{
+			bodyTransparency = (transparency > 0.0f) ? min(transparency, 1.0f) : 0.0f;
+			ApplyDisplay();
+		}
+
+		float BodyTransparency() const override
+		{
+			return bodyTransparency;
+		}
+
+		void SetShowBones(bool isShown) override
+		{
+			showBones = isShown;
+			ApplyDisplay();
+		}
+
+		int32 BoneMeshTriangleCount() const override
+		{
+			return areBonesDrawn ? (int32)boneTriangles.size() : 0;
+		}
+
+		bool TryGetBoneMeshTriangle(int32 index, Vec3& a, Vec3& b, Vec3& c) const override
+		{
+			if (!areBonesDrawn || index < 0 || index >= (int32)boneTriangles.size())
+			{
+				return false;
+			}
+
+			auto& t = boneTriangles[(size_t)index];
+			a = t.a;
+			b = t.b;
+			c = t.c;
+			return true;
 		}
 
 		void SetPaused(bool paused) override
@@ -1003,6 +1321,8 @@ namespace
 			// The pose goes back to the bind pose, so the feet plant where they stand
 			dolls.ResetPose(bodyId);
 			StartWalkFromRest();
+			isBoneMeshStale = true;
+			BuildBonesIfStale();
 		}
 
 		void TurnAround() override
@@ -1088,6 +1408,15 @@ namespace
 			t.viewZoom = viewZoom;
 			t.heading = hasDoll ? status.heading : Degrees{ direction > 0 ? 0.0f : 180.0f };
 			t.isSpinning = isSpinning;
+			t.bodyTransparency = bodyTransparency;
+			t.showBones = showBones;
+			t.areBonesDrawn = areBonesDrawn;
+			t.boneSegments = areBonesDrawn ? boneSegments : 0;
+			t.boneMeshBuilds = boneMeshBuilds;
+			if (auto* pose = BodyPose())
+			{
+				t.skeletonBones = pose->BoneCount();
+			}
 
 			if (hasDoll)
 			{

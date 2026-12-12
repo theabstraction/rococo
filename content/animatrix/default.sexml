@@ -19,6 +19,9 @@
 // Speed is the speed asked of the walk at start, 0 to 6 m/s. TimeScale 0.05 to 2 is slow motion below 1. Each frame advances the walk by its time scaled, so slow motion is a short step at every frame; FixedStepSeconds is the longest step, into which a scaled frame longer than it is divided, and the step of the single step key, which the time scale does not change
 (Playback (Speed 3.2) (TimeScale 1) (FixedStepSeconds 0.0166667))
 
+// How she is shown. BodyTransparency is 0 (opaque) to 1 (only her bones show): between, her body is see through and ShowBones draws her bones in 3D inside her, from her live pose. Both are on the panel's Display rows too
+(Display (BodyTransparency 0) (ShowBones true))
+
 // The look of the stage. The three lights follow her and keep their places relative to the camera, so the side of her that you see is always lit: a warm key light that casts the only shadow, a cool fill, and a rim light from behind her.
 // SkyBox is a folder with posx, negx, posy, negy, posz and negz images, shown as the sky and reflected by her shiny parts; blank for a plain dark sky. SkyBrightness, Ambient and Reflection scale the sky as seen, the ambient light it gives and its reflection, 0 to 16. Exposure is 1/64 to 64
 // KeyIntensity, FillIntensity and RimIntensity are 0 to 16, 0 turning that light off. KeyAzimuth is degrees round her from the camera towards the side she faces, so the key lights her front (negative lights her from behind), and KeyElevation degrees above the horizon, 5 to 85

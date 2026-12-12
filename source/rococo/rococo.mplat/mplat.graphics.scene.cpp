@@ -351,9 +351,10 @@ namespace
 				  Throw(0, "Scene: Unexpected missing entity with id #%llX", i.Value());
 			  }
 
-			  if (body->Mesh())
+			  // A body that is wholly transparent is not drawn in any phase, so it casts no shadow either
+			  if (body->Mesh() && body->GetTransparency() < 1.0f)
 			  {
-				  ObjectInstance instance{ body->Model(), body->Scale(), body->GetEmissive(), RGBA(0, 0, 0, 0) };
+				  ObjectInstance instance{ body->Model(), body->Scale(), body->GetEmissive(), RGBA(0, 0, 0, 0), body->GetTransparency(), { 0, 0, 0 } };
 				  drawQueue.push_back(instance);
 				  RenderAndFlushDrawQueue(body->Mesh(), r);
 			  }
@@ -375,6 +376,12 @@ namespace
 			  if (!body)
 			  {
 				  Throw(0, "Scene: Unexpected missing entity with id #%lld", i.Value());
+			  }
+
+			  // A body that is wholly transparent is not drawn in any phase, so it casts no shadow either, and the draw queue is left as it was
+			  if (body->GetTransparency() >= 1.0f)
+			  {
+				  continue;
 			  }
 
 			  if (body->Mesh() != meshId)
@@ -404,7 +411,8 @@ namespace
 			  // A skinned entity is drawn with the skinned vertex shaders, which ignore instance.scale. An unskinned dynamic entity, such as the ShowMarySueIK step block,
 			  // is drawn with the object vertex shaders, which scale by instance.scale, see IBody.SetScale
 			  Vec3 scale = hasPalette ? Vec3 {1.0f, 1.0f, 1.0f} : body->Scale();
-			  ObjectInstance instance{ body->Model(), scale, body->GetEmissive(), RGBA(0, 0, 0, 0) };
+			  // A partly transparent body is drawn with its pixels dithered away in the G-buffer phase (see ClipScreenDoor in mplat.api.hlsl), and casts its whole shadow
+			  ObjectInstance instance{ body->Model(), scale, body->GetEmissive(), RGBA(0, 0, 0, 0), body->GetTransparency(), { 0, 0, 0 } };
 			  drawQueue.push_back(instance);
 
 			  if (hasPalette)

@@ -41,6 +41,9 @@ namespace Rococo::Animatrix
 	constexpr cstr MARKER_MESH = "animatrix.markers";
 	constexpr cstr STEPS_MESH = "animatrix.steps";
 
+	// The 3D bones of the doll's body, built each frame from its live pose with the platform's rod tesselator while the body is see through. Untextured, and casts no shadow
+	constexpr cstr BONES_MESH = "animatrix.bones";
+
 	// How the camera follows the doll
 	enum class ECameraMode : int32
 	{
@@ -132,6 +135,13 @@ namespace Rococo::Animatrix
 		float fixedStepSeconds = 1.0f / 60.0f; // The longest step the simulation takes. A frame advances by its time scaled, so slow motion is short steps at every frame, and a longer scaled frame is divided into steps of at most this. The single step key advances exactly this, unscaled
 	};
 
+	// How the doll is shown
+	struct DisplaySettings
+	{
+		float bodyTransparency = 0.0f; // 0 opaque, as she always was, to 1, when only her bones show. Between, her body is drawn with that fraction of its pixels dithered away, so the bones inside show through. IBody.SetTransparency
+		bool showBones = true;         // Her bones are drawn in 3D inside her, from the live pose, when her body is at all see through
+	};
+
 	// The look of the stage: the sky, the three lights and the shadow of the key light. Lights follow the doll and sit relative to the camera, so the side of her that you see is always lit.
 	// The key light, a spotlight, is warm and casts the only shadow. The fill, a cool spotlight, and the rim, from behind her, cast none
 	struct StageLighting
@@ -163,6 +173,7 @@ namespace Rococo::Animatrix
 		DollSettings doll;           // The doll: from the doll file if there is one, else inline
 		StageSettings stage;
 		PlaybackSettings playback;
+		DisplaySettings display;
 		StageLighting lighting;
 		Dolls::IK::WalkSettings walk; // Every parameter of the walk and the run. Those a file leaves out keep the defaults of WalkSettings
 	};
@@ -244,6 +255,12 @@ namespace Rococo::Animatrix
 		float viewZoom;         // The camera's distance as a multiple of the config's
 		bool isSpinning;        // The turntable is turning her
 		Degrees heading;        // The way she faces, degrees anticlockwise from +x seen from above
+		float bodyTransparency; // 0 opaque to 1 invisible, as her body and the sub models that follow it are drawn
+		bool showBones;         // The Show Bones setting
+		bool areBonesDrawn;     // The bones are in the scene: Show Bones is on, her body is see through and she has a skeleton
+		int32 skeletonBones;    // Bones of the pose of her body
+		int32 boneSegments;     // Bones drawn, each from its parent's joint to its own: the bones with a parent that is not a root, that are not helper bones folded by (SkinFold ...), and that are not too short to see
+		int64 boneMeshBuilds;   // Times the bone mesh was built from the pose, once a frame while the bones are drawn
 	};
 
 	ROCOCO_INTERFACE IStage
@@ -273,6 +290,15 @@ namespace Rococo::Animatrix
 		virtual void TurnAround() = 0;                // Reverses the direction of travel
 		virtual void SetStepsEnabled(bool enabled) = 0;
 		virtual void SetCameraMode(ECameraMode mode) = 0;
+
+		// The see through body: 0 opaque to 1 invisible, clamped. The bones show inside her when Show Bones is on and the body is at all see through
+		virtual void SetBodyTransparency(float transparency) = 0;
+		[[nodiscard]] virtual float BodyTransparency() const = 0;
+		virtual void SetShowBones(bool isShown) = 0;
+
+		// The bone mesh as last built, in world space, for the self-tests: zero triangles when the bones are not drawn
+		[[nodiscard]] virtual int32 BoneMeshTriangleCount() const = 0;
+		[[nodiscard]] virtual bool TryGetBoneMeshTriangle(int32 index, Vec3& a, Vec3& b, Vec3& c) const = 0;
 
 		// Turning the view about the up axis through her, so that she turns as seen, whatever camera. Only the camera and the lights move: the walk, its feet and the track are untouched, so she can be turned
 		// while she runs or while paused. The yaw is anticlockwise seen from above, kept in 0 to 360 so that she can be turned all the way round
@@ -343,12 +369,22 @@ namespace Rococo::Animatrix
 		ViewTurnLeft,    // 15 degrees anticlockwise seen from above
 		ViewTurnRight,   // 15 degrees clockwise
 		ViewReset,       // The config's yaw, no tilt, config distance
-		ViewSpin         // Turntable on or off
+		ViewSpin,        // Turntable on or off
+		ToggleBones      // Show Bones on or off
+	};
+
+	// The values the panel's sliders set
+	enum class EAnimatrixSetting : int32
+	{
+		TimeScale = 0,       // 0.05 to 2
+		Speed = 1,           // The target speed, 0 to 6 metres a second
+		BodyTransparency = 2 // 0 to 1
 	};
 
 	ROCOCO_INTERFACE IAnimatrixActions
 	{
 		virtual void Execute(EAnimatrixAction action) = 0;
+		virtual void SetSetting(EAnimatrixSetting setting, float value) = 0;
 	};
 
 	ROCOCO_INTERFACE IAnimatrixGui
@@ -356,7 +392,10 @@ namespace Rococo::Animatrix
 		// Builds the GR frame and its panel, once
 		virtual void Build() = 0;
 
-		// Refreshes the telemetry and status lines
+		// Docks the panel to the right hand side of the screen, as tall as the screen. Call before GR renders, with the span of the screen
+		virtual void Layout(Vec2i screenSpan) = 0;
+
+		// Refreshes the property rows, the sliders and toggles from the telemetry, and the status line. A slider the user moved since the last update sets its value through the actions
 		virtual void Update(const StageTelemetry& telemetry, cstr presetName, cstr status) = 0;
 
 		virtual void SetPanelCollapsed(bool isCollapsed) = 0;
@@ -365,8 +404,14 @@ namespace Rococo::Animatrix
 		// The centre on the screen of the button that does the action, as GR last laid it out, for a click. False if there is no such button or it has no area
 		[[nodiscard]] virtual bool TryGetButtonCentre(EAnimatrixAction action, Vec2i& centre) const = 0;
 
+		// The point on the screen that is the fraction 0 to 1 along the slot of the slider of the setting, for a click. False if there is no such slider or it has no area
+		[[nodiscard]] virtual bool TryGetSliderPoint(EAnimatrixSetting setting, float fraction, Vec2i& point) const = 0;
+
 		// True if the screen point is on the panel, when it shows, so a drag there is the panel's, not the camera's
 		[[nodiscard]] virtual bool IsOverPanel(Vec2i screenPoint) const = 0;
+
+		// The screen span given to Layout, and the panel's rectangle as GR last laid it out
+		virtual void GetLayout(Vec2i& screenSpan, GuiRect& panelRect) const = 0;
 
 		virtual void Free() = 0;
 	};
@@ -432,6 +477,12 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual bool TryGetButtonCentre(EAnimatrixAction action, Vec2i& centre) const = 0;
 		[[nodiscard]] virtual bool IsOverPanel(Vec2i screenPoint) const = 0;
 		[[nodiscard]] virtual bool IsPanelCollapsed() const = 0;
+		[[nodiscard]] virtual bool TryGetSliderPoint(EAnimatrixSetting setting, float fraction, Vec2i& point) const = 0;
+		virtual void GetPanelLayout(Vec2i& screenSpan, GuiRect& panelRect) const = 0;
+
+		// Reads back the bone mesh as the renderer was given it: the number of triangles, and the corners of one. False if the index is out of range or the mesh has none
+		[[nodiscard]] virtual int32 BoneMeshTriangleCount() const = 0;
+		[[nodiscard]] virtual bool TryGetBoneMeshTriangle(int32 index, Vec3& a, Vec3& b, Vec3& c) const = 0;
 	};
 
 	// Runs the self-tests on the app, reporting to the self-test log. The options are those the app was started with. Returns the number of checks that failed

@@ -74,6 +74,8 @@ struct ObjectInstance
 	float3 scale;	// scales the model position along each model axis before the model matrix, see IBody.SetScale. Positive. Skinned objects ignore it
 	float emissive; // The G-buffer object shaders write it to the w of the position target, and g.final_pass.ps adds albedo * emissive to the lit colour
 	float4 highlightColour;
+	float transparency; // 0 opaque to 1 not drawn: the fraction of the pixels of the instance that ClipScreenDoor discards, see mplat.api.hlsl
+	float3 reserved;
 };
 
 struct ObjectVertex

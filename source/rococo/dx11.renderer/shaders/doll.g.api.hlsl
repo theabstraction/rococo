@@ -79,6 +79,9 @@ float3 GetDollStrandTangent(ObjectPixelVertex p, float3 N, float2 uv)
 
 GBufferOutput main(ObjectPixelVertex p, bool isFrontFace : SV_IsFrontFace)
 {
+    // A translucent doll (IBody.SetTransparency) drops a dithered fraction of its pixels, so what is inside or behind it, such as its bones, shows through
+    ClipScreenDoor(p.position);
+
     float2 uv = p.uv_and_gloss.xy;
     float4 texel = tx_dollColour.Sample(matSampler, uv);
 

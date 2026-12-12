@@ -9,6 +9,8 @@
 
 	(GetEmissive  -> (Float32 emissive))
 
+	(GetTransparency  -> (Float32 transparency))
+
 	(SetModelMatrix (const Sys.Maths.Matrix4x4 model) -> )
 
 	(SetParent (Sys.Type.ROID parent) -> )
@@ -16,6 +18,8 @@
 	(SetScale (const Sys.Maths.Vec3 scale) -> )
 
 	(SetEmissive (Float32 emissive) -> )
+
+	(SetTransparency (Float32 transparency) -> )
 
 	(SetMeshByName (const Sys.Type.IString mesh) -> )
 )
@@ -63,9 +67,11 @@
 (method ProxyIBody.GetScale (out Sys.Maths.Vec3 scale) ->  : (Rococo.Components.Body.Native.IBodyGetScale this.ref.hComponent scale))
 (method ProxyIBody.Parent  -> (Sys.Type.ROID parent) : (Rococo.Components.Body.Native.IBodyParent this.ref.hComponent  -> parent))
 (method ProxyIBody.GetEmissive  -> (Float32 emissive) : (Rococo.Components.Body.Native.IBodyGetEmissive this.ref.hComponent  -> emissive))
+(method ProxyIBody.GetTransparency  -> (Float32 transparency) : (Rococo.Components.Body.Native.IBodyGetTransparency this.ref.hComponent  -> transparency))
 (method ProxyIBody.SetModelMatrix (const Sys.Maths.Matrix4x4 model) ->  : (Rococo.Components.Body.Native.IBodySetModelMatrix this.ref.hComponent model))
 (method ProxyIBody.SetParent (Sys.Type.ROID parent) ->  : (Rococo.Components.Body.Native.IBodySetParent this.ref.hComponent parent))
 (method ProxyIBody.SetScale (const Sys.Maths.Vec3 scale) ->  : (Rococo.Components.Body.Native.IBodySetScale this.ref.hComponent scale))
 (method ProxyIBody.SetEmissive (Float32 emissive) ->  : (Rococo.Components.Body.Native.IBodySetEmissive this.ref.hComponent emissive))
+(method ProxyIBody.SetTransparency (Float32 transparency) ->  : (Rococo.Components.Body.Native.IBodySetTransparency this.ref.hComponent transparency))
 (method ProxyIBody.SetMeshByName (const Sys.Type.IString mesh) ->  : (Rococo.Components.Body.Native.IBodySetMeshByName this.ref.hComponent mesh))
 

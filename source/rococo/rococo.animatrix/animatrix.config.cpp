@@ -432,6 +432,20 @@ namespace
 		if (playback.fixedStepSeconds < 0.001f || playback.fixedStepSeconds > 0.1f) ThrowSex(d.S(), "FixedStepSeconds must be 0.001 to 0.1");
 	}
 
+	void ParseDisplay(const ISEXMLDirective& d, Animatrix::DisplaySettings& display)
+	{
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "BodyTransparency")) display.bodyTransparency = GetFloat(a);
+			else if (Eq(name, "ShowBones")) display.showBones = GetBool(a);
+			else ThrowUnknown(d, a);
+		}
+
+		if (!(display.bodyTransparency >= 0.0f && display.bodyTransparency <= 1.0f)) ThrowSex(d.S(), "BodyTransparency must be 0 (opaque) to 1 (only the bones show)");
+	}
+
 	void ParseLighting(const ISEXMLDirective& d, Animatrix::StageLighting& lighting)
 	{
 		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
@@ -616,9 +630,10 @@ namespace Rococo::Animatrix
 					else if (Eq(fqName, "Stage")) ParseStage(d, config.stage);
 					else if (Eq(fqName, "Step")) ParseStep(d, config.stage);
 					else if (Eq(fqName, "Playback")) ParsePlayback(d, config.playback);
+					else if (Eq(fqName, "Display")) ParseDisplay(d, config.display);
 					else if (Eq(fqName, "Lighting")) ParseLighting(d, config.lighting);
 					else if (Eq(fqName, "Walk")) ParseWalk(d, config.walk);
-					else ThrowSex(d.S(), "Unknown directive (%s ...). Known: Animatrix, Doll, Section, SkinFold, Stage, Step, Playback, Lighting, Walk", fqName);
+					else ThrowSex(d.S(), "Unknown directive (%s ...). Known: Animatrix, Doll, Section, SkinFold, Stage, Step, Playback, Display, Lighting, Walk", fqName);
 				}
 
 				bool isDollFile = config.dollFile.length() > 0;
@@ -801,6 +816,11 @@ namespace Rococo::Animatrix
 		AppendNumber(b, "Speed", config.playback.speed);
 		AppendNumber(b, "TimeScale", config.playback.timeScale);
 		AppendNumber(b, "FixedStepSeconds", config.playback.fixedStepSeconds);
+		b.CloseDirective();
+
+		b.AddDirective("Display");
+		AppendNumber(b, "BodyTransparency", config.display.bodyTransparency);
+		b.AddAtomicAttribute("ShowBones", config.display.showBones);
 		b.CloseDirective();
 
 		auto& lighting = config.lighting;

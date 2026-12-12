@@ -55,6 +55,7 @@ namespace
 		KEY_3 = 0x33,
 		KEY_4 = 0x34,
 		KEY_R = 0x52,
+		KEY_B = 0x42,
 		KEY_ADD = 0x6B,       // Numpad +
 		KEY_SUBTRACT = 0x6D,  // Numpad -
 		KEY_OEM_PLUS = 0xBB,  // = and +
@@ -181,6 +182,11 @@ namespace
 		{
 			if (platform.graphics.GR.IsVisible())
 			{
+				// The panel docks to the right of the screen, as tall as it, so it follows the window as it resizes
+				GuiMetrics metrics;
+				g.Renderer().GetGuiMetrics(metrics);
+				gui->Layout(metrics.screenSpan);
+
 				platform.graphics.GR_Custodian.Render(g, platform.graphics.GR);
 			}
 
@@ -445,6 +451,8 @@ namespace
 
 			StageTelemetry t;
 			stage->GetTelemetry(t);
+			live.display.bodyTransparency = t.bodyTransparency;
+			live.display.showBones = t.showBones;
 			live.stage.camera = t.camera;
 			live.stage.viewYaw = t.viewYaw;
 			live.stage.stepsEnabled = t.stepsEnabled;
@@ -653,6 +661,24 @@ namespace
 			case EAnimatrixAction::ViewTurnRight: stage->RotateViewBy(Degrees{ -VIEW_TURN_BUTTON_DEGREES }); break;
 			case EAnimatrixAction::ViewReset: stage->ResetView(); stage->SetViewSpin(false); break;
 			case EAnimatrixAction::ViewSpin: stage->SetViewSpin(!stage->IsViewSpinning()); break;
+			case EAnimatrixAction::ToggleBones:
+				{
+					StageTelemetry t;
+					stage->GetTelemetry(t);
+					stage->SetShowBones(!t.showBones);
+				}
+				break;
+			default: break;
+			}
+		}
+
+		void SetSetting(EAnimatrixSetting setting, float value) override
+		{
+			switch (setting)
+			{
+			case EAnimatrixSetting::TimeScale: stage->SetTimeScale(value); break;
+			case EAnimatrixSetting::Speed: stage->SetTargetSpeed(value); break;
+			case EAnimatrixSetting::BodyTransparency: stage->SetBodyTransparency(value); break;
 			default: break;
 			}
 		}
@@ -686,13 +712,14 @@ namespace
 			case KEY_R: action = EAnimatrixAction::ViewReset; break;
 			case KEY_F5: action = EAnimatrixAction::ReloadConfig; break;
 			case KEY_TAB: action = EAnimatrixAction::TogglePanel; break;
+			case KEY_B: action = EAnimatrixAction::ToggleBones; break;
 			default: break;
 			}
 
 			if (action != EAnimatrixAction::None)
 			{
 				// The shortcuts act as the key goes down, and repeat while it is held, except those that toggle
-				bool isToggle = action == EAnimatrixAction::PauseResume || action == EAnimatrixAction::TogglePanel || action == EAnimatrixAction::ReloadConfig;
+				bool isToggle = action == EAnimatrixAction::PauseResume || action == EAnimatrixAction::TogglePanel || action == EAnimatrixAction::ReloadConfig || action == EAnimatrixAction::ToggleBones;
 				if (!key.IsUp() && !(isToggle && (key.Flags & 0x4000) != 0))
 				{
 					Execute(action);
@@ -879,6 +906,26 @@ namespace
 		bool IsPanelCollapsed() const override
 		{
 			return gui->IsPanelCollapsed();
+		}
+
+		bool TryGetSliderPoint(EAnimatrixSetting setting, float fraction, Vec2i& point) const override
+		{
+			return gui->TryGetSliderPoint(setting, fraction, point);
+		}
+
+		void GetPanelLayout(Vec2i& screenSpan, GuiRect& panelRect) const override
+		{
+			gui->GetLayout(screenSpan, panelRect);
+		}
+
+		int32 BoneMeshTriangleCount() const override
+		{
+			return stage->BoneMeshTriangleCount();
+		}
+
+		bool TryGetBoneMeshTriangle(int32 index, Vec3& a, Vec3& b, Vec3& c) const override
+		{
+			return stage->TryGetBoneMeshTriangle(index, a, b, c);
 		}
 
 		void RunSelfTests()
