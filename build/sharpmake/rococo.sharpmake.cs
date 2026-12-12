@@ -1466,6 +1466,35 @@ namespace Rococo
         }
     }
 
+    // A locomotion workbench, an MPLAT app as Hyperverse is: a doll running on a track in slow motion or at any speed, with a GR overlay. Set up in C++ with no scripts, configured by content\animatrix\*.sexml
+    [Sharpmake.Generate]
+    public class RococoAnimatrixProject : RococoProject
+    {
+        public RococoAnimatrixProject() : base("rococo.animatrix")
+        {
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Exe);
+            conf.AddPublicDependency<RococoWindowsProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
+            conf.AddPublicDependency<RococoGuiRetainedProject>(target);
+            conf.AddPrivateDependency<RococoSEXMLProject>(target);
+            conf.Defines.Add("SCRIPTEXPORT_API=__declspec(dllimport)");
+            conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
+            conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");
+            conf.Options.Add(Options.Vc.Linker.SubSystem.Windows);
+
+            conf.VcxprojUserFile = new Configuration.VcxprojUserFileSettings
+            {
+                LocalDebuggerCommandArguments = @"-assets:$(SolutionDir)..\..\assets-cooked\",
+                LocalDebuggerWorkingDirectory = @"[conf.TargetPath]"
+            };
+        }
+    }
+
     [Sharpmake.Generate]
     public class RococoSEXMLProject : RococoProject
     {
@@ -2315,6 +2344,7 @@ namespace Rococo
             conf.AddProject<RococoMPlatDynamicProject>(target);
             conf.AddProject<RococoNullRendererProject>(target);
             conf.AddProject<RococoMHostProject>(target);
+            conf.AddProject<RococoAnimatrixProject>(target);
             conf.AddProject<RococoMathsTestProject>(target);
         }
 
@@ -2541,6 +2571,7 @@ namespace Rococo
             arguments.Generate<RococoMPlatProject>();
             arguments.Generate<RococoMPlatDynamicProject>();
             arguments.Generate<RococoMHostProject>();
+            arguments.Generate<RococoAnimatrixProject>();
             arguments.Generate<RococoSexyStudioLibProject>();
             arguments.Generate<RococoSexyStudioProject>();
             arguments.Generate<RococoSexyStudioAppProject>();

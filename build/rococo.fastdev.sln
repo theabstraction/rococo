@@ -30,6 +30,8 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "lib-zip", "projects\lib-zip
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "pipeline", "projects\pipeline_vs2026_win64.vcxproj", "{1B79CC29-0BF3-5DBE-6041-447F40E42181}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.animatrix", "projects\rococo.animatrix_vs2026_win64.vcxproj", "{A7E1C3D2-5B4F-4E6A-9C8D-2F1B0E3A7D61}"
+EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.audio", "projects\rococo.audio_vs2026_win64.vcxproj", "{9717D4DF-D46C-E873-1E55-35048B093EE8}"
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.audio.test", "projects\rococo.audio.test_vs2026_win64.vcxproj", "{BA05D101-3688-0302-E582-C5C114BA9C71}"
@@ -425,6 +427,10 @@ Global
 		{776A5971-CBC7-E29C-2780-30A3C8691860}.Debug|x64.Build.0 = Debug|x64
 		{776A5971-CBC7-E29C-2780-30A3C8691860}.Release|x64.ActiveCfg = Release|x64
 		{776A5971-CBC7-E29C-2780-30A3C8691860}.Release|x64.Build.0 = Release|x64
+		{A7E1C3D2-5B4F-4E6A-9C8D-2F1B0E3A7D61}.Debug|x64.ActiveCfg = Debug|x64
+		{A7E1C3D2-5B4F-4E6A-9C8D-2F1B0E3A7D61}.Debug|x64.Build.0 = Debug|x64
+		{A7E1C3D2-5B4F-4E6A-9C8D-2F1B0E3A7D61}.Release|x64.ActiveCfg = Release|x64
+		{A7E1C3D2-5B4F-4E6A-9C8D-2F1B0E3A7D61}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

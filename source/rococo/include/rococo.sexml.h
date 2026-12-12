@@ -68,7 +68,7 @@ namespace Rococo::Sex::SEXML
 	{
 		[[nodiscard]] virtual size_t NumberOfElements() const = 0;
 
-		// Gives the element using the 1 based index. [0] gives the attribute name string. Maximum string length is 32767 bytes for atomics
+		// Gives the element using the 0 based index: [0] is the first item after the attribute name. Maximum string length is 32767 bytes for atomics
 		[[nodiscard]] virtual fstring operator[](size_t index) const = 0;
 	};
 

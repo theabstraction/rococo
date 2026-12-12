@@ -358,7 +358,7 @@ namespace Rococo::Sex::SEXML
 			int iIndex = (int)index;
 			if (iIndex + 2 >= s.NumberOfElements())
 			{
-				Throw(s, "The expression had %d items. The index passed was %llu", s.NumberOfElements() - 2, iIndex);
+				Throw(s, "The list had %d items. The index passed was %llu", s.NumberOfElements() - 2, (unsigned long long) index);
 			}
 
 			auto item = s[iIndex + 2].String();
@@ -440,9 +440,9 @@ namespace Rococo::Sex::SEXML
 					// (#Vec2 <name> <x> <y>)
 					type = SEXMLValueType::SmallVector;
 					a = SmallVector::Create(*this, root.Allocator(), sAttribute);
-					if (a->S().NumberOfElements() != 6)
+					if (a->S().NumberOfElements() != 4)
 					{
-						Throw(a->S(), "Expecting two arguments (#Vec3 <name> <Vx> <Vy>)");
+						Throw(a->S(), "Expecting two arguments (#Vec2 <name> <Vx> <Vy>)");
 					}
 				}
 				else if (Eq(fName, "#Vec3"))
@@ -450,7 +450,7 @@ namespace Rococo::Sex::SEXML
 					// (#Vec3 <name> <x> <y> <z>)
 					type = SEXMLValueType::SmallVector;
 					a = SmallVector::Create(*this, root.Allocator(), sAttribute);
-					if (a->S().NumberOfElements() != 6)
+					if (a->S().NumberOfElements() != 5)
 					{
 						Throw(a->S(), "Expecting three arguments (#Vec3 <name> <Vx> <Vy> <Vz>)");
 					}

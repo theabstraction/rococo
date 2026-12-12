@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="18.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.app.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.config.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.gui.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.main.win32.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.selftest.log.win32.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.stage.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\..\source\rococo\rococo.animatrix\animatrix.h" />
+  </ItemGroup>
+</Project>

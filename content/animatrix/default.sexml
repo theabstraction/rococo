@@ -1,0 +1,135 @@
+// Run: a steady 3.2 m/s run seen side on
+// The reference run. Compare the others with it.
+// The animatrix reads this file at start (-config:default) or from the Preset buttons, and reloads it whenever it is saved. Save in the app writes default.saved.sexml beside it, never this file.
+// Unknown directives and attributes are errors, reported with their line in the status line of the panel. Walk parameters left out keep the defaults of Rococo::Dolls::IK::WalkSettings (rococo.dolls.walk.h)
+
+(Animatrix (Version 1) (Name "Run"))
+
+// The doll: no bone name or path is known to the C++, they are all here. Legs and arms are bone chains, hip or shoulder to ankle or wrist. The Body walks and the followers copy its pose (IDollHouse.FollowIK)
+// ModelForward is the direction the doll faces in the model space of its bind pose. Pelvis is only read for the telemetry
+(Doll
+	(Path "!models/MarySue.doll.s")
+	(Body "Body")
+	(#List Followers Face Hair)
+	(LeftLeg "thigh_l calf_l foot_l")
+	(RightLeg "thigh_r calf_r foot_r")
+	(LeftArm "upperarm_l lowerarm_l hand_l")
+	(RightArm "upperarm_r lowerarm_r hand_r")
+	(Spine "spine_01 spine_02 spine_03 spine_04")
+	(Pelvis "pelvis")
+	(ArmSwing true)
+	(#Vec3 ModelForward 1 0 0)
+)
+
+// The textures of the sections, read from the cooked assets when the app has -assets:<dir> (e.g. -assets:D:\work\assets-cooked\), else from content\textures\dolls\. A missing texture is skipped and the section stays flat coloured
+(Section (SubModel "Body") (Index 0) (Colour "!textures/dolls/MarySue/V1/Body.dds") (Normal "!textures/dolls/MarySue/V1/Body_n.dds") (SRMF "!textures/dolls/MarySue/V1/Body_SRMF.dds"))
+(Section (SubModel "Face") (Index 0) (Colour "!textures/dolls/MarySue/V1/Head.dds") (Normal "!textures/dolls/MarySue/V1/Head_n.dds") (SRMF "!textures/dolls/MarySue/V1/Head_SRMF.dds"))
+(Section (SubModel "Face") (Index 1) (Colour "!textures/dolls/MarySue/V1/Teeth_Color.dds") (Normal "!textures/dolls/MarySue/V1/Teeth_n.dds"))
+(Section (SubModel "Face") (Index 2) (Hidden true)) // Saliva, translucent
+(Section (SubModel "Face") (Index 3) (Colour "!textures/dolls/MarySue/V1/Eyes.dds") (Normal "!textures/dolls/MarySue/V1/Eyes_n.dds"))
+(Section (SubModel "Face") (Index 4) (Colour "!textures/dolls/MarySue/V1/Eyes.dds") (Normal "!textures/dolls/MarySue/V1/Eyes_n.dds"))
+(Section (SubModel "Face") (Index 5) (Hidden true)) // Eye shell, translucent
+(Section (SubModel "Face") (Index 6) (Colour "!textures/dolls/MarySue/V1/Eyelashes.dds") (AlphaClip true))
+(Section (SubModel "Face") (Index 7) (Hidden true)) // Eye edge, translucent
+(Section (SubModel "Face") (Index 8) (Hidden true)) // Cartilage, translucent
+(Section (SubModel "Hair") (Index 0) (Colour "!textures/dolls/MarySue/V1/Hair.dds") (HairTangent "!textures/dolls/MarySue/V1/HairTangent.dds") (AlphaClip true) (TwoSided true))
+
+// The track runs along +x from 0 to TrackLength, centred on y = 0, with a marker every MarkerSpacing metres (brighter every 5 m, yellow every 10 m). At the far end she is taken back to the start, still running
+// Camera: Side, ThreeQuarterRear, Front or Orbit. CameraHeight is the height above the floor of the point the camera looks at. StepsEnabled puts the (Step ...) boxes on the track and in the walk's floor
+(Stage (TrackLength 40) (TrackWidth 3) (FloorHeight 0) (MarkerSpacing 1) (StepsEnabled false) (Camera Side) (CameraDistance 4.5) (CameraHeight 1) (CameraFov 45))
+(Step (StartX 12) (Length 3) (Height 0.15)) // A low box, 15 cm
+(Step (StartX 22) (Length 2) (Height 0.3)) // A high box, 30 cm
+(Step (StartX 30) (Length 2) (Height -0.1)) // A shallow pit
+
+// Speed is the speed asked of the walk at start, 0 to 6 m/s. TimeScale 0.05 to 2 is slow motion below 1. The walk always advances in steps of FixedStepSeconds of simulated time, as many each frame as the time scale allows
+(Playback (Speed 3.2) (TimeScale 1) (FixedStepSeconds 0.0166667))
+
+// Every field of Rococo::Dolls::IK::WalkSettings, named with a capital first letter. Angles are degrees. Changed from the defaults are marked <<
+(Walk
+	// ---- Pace ----
+	(Speed 1.5)                        // << The fastest walk, metres a second. SetIntent asks for a speed up to this
+	(StepSeconds 0.5)                  // How long a foot swings
+	(DoubleSupportSeconds 0.06)        // How long both feet stay planted between steps
+	(MaxStepMetres 0.85)               // << The longest stride. The speed is capped at maxStepMetres / (stepSeconds + doubleSupportSeconds)
+	(Acceleration 1.5)                 // Metres a second a second, speeding up and slowing down
+	(TurnRate 120)                     // How fast the heading turns towards the direction asked for, degrees a second
+	(TurnSlowdown 60)                  // The body slows smoothly as the direction asked for turns away from the heading, and stands to turn when it is this far off or more. 90 or more: the speed only falls as the cosine of the angle
+	// ---- When a foot steps ----
+	(TriggerMetres 0.04)               // Moving, the trailing foot swings once it is this far behind its place under the hip
+	(TurnTriggerMetres 0.15)           // Or once it is this far from its place, seen from above, as the body turns
+	(MaxFootTwist 35)                  // Or once the body's heading has turned this far from the heading of the planted foot
+	(SettleMetres 0.04)                // Stopped, a foot further than this from its place steps into it
+	(ForcedStepReach 0.8)              // A planted foot further from under its hip than this fraction of the leg's reach steps first, whatever the rules say
+	(LeashStartReach 0.4)              // A planted foot this fraction of its leg's reach from under its hip starts to slow the body...
+	(LeashEndReach 0.55)               // ...which stops at this fraction until the other foot steps
+	(LeashStartDropMetres 0.025)       // And a planted foot to the side of its hip whose leg would pull the pelvis this far below its natural height, with its heel raised, starts to slow the body...
+	(LeashEndDropMetres 0.055)         // ...which stops at this drop. The drop counts by how much the foot is to the side rather than behind (the sine of its angle from the heading), or turned from the heading (up to maxFootTwist), so it holds the body back in a sharp turn and leaves the stride alone
+	// ---- Body ----
+	(LiftMetres 0.08)                  // How high a swinging ankle lifts at mid swing on the flat
+	(CrouchMetres 0.03)                // How far the pelvis is below standing height while walking
+	(BobMetres 0.015)                  // How far the pelvis rises at mid swing
+	(ShiftMetres 0.03)                 // How far the pelvis shifts towards the stance foot at mid swing
+	(LegStretch 0.97)                  // The reach of a leg as a fraction of its length at the bind pose, hip to ankle
+	(RiseRate 10)                      // How fast the pelvis rises. It drops at once, so a leg can always reach
+	(MaxPelvisDropMetres 0.2)          // The pelvis drops at most this far below the lower stance floor less crouchMetres
+	(KneePoleMetres 0.6)               // The knees bend towards a point this far ahead of the middle of each leg
+	(MaxStepUpMetres 0.5)              // Floors more than this above the stance floor are not stepped onto, nor more than maxStepDownMetres below it
+	(MaxStepDownMetres 0.8)            
+	// ---- Feet ----
+	(OrientFeet true)                  // True: the walker turns the feet (SetLimbEndOrientation), with the heading of the foot, the floor and the roll. False: the feet are left as the leg IK leaves them
+	(AlignToFloor true)                // True: planted feet align to the floor normal, within maxAnklePitch and maxAnkleRoll. False: feet stay flat, level with the world
+	(MaxAnklePitch 25)                 // The most a foot pitches (toes up or down) to lie on a slope. 0 keeps feet flat
+	(MaxAnkleRoll 15)                  // The most a foot rolls to its side to lie on a slope. 0 keeps feet flat across a slope
+	(ToeOffPitch 20)                   // How far the toes point down as the foot pushes off, early in the swing, the foot turning about the ball
+	(HeelStrikePitch 15)               // How far the toes point up as the heel strikes, at the end of the swing, the foot turning about the heel
+	(FootSettleRate 12)                // How fast a landed foot eases from heel strike flat onto the floor, and how fast a planted foot follows changes of its floor's alignment
+	// ---- Arms ----
+	(ArmSwingMetres 0.15)              // How far a free hand swings forwards and back against the foot on its side
+	(ArmHangFraction 0.8)              // How far below the shoulder a free hand hangs, as a fraction of the arm's length
+	(ArmOutwardsMetres 0.12)           // How far out to its side a free hand hangs
+	// ---- Any direction: strafing and backpedalling (WalkIntent.facing) and turning on the spot ----
+	(StrafeSpeedFraction 0.6)          // The fastest walk sideways, as a fraction of speed. Between, the fastest speed blends by the direction of travel relative to the facing
+	(BackpedalSpeedFraction 0.55)      // The fastest walk backwards, as a fraction of speed
+	(FootClearanceMetres 0.06)         // With a facing (WalkIntent.facing), the least gap across the facing between the ankles: a foot never lands nearer the other foot's side than this, so strafing and backpedalling feet never cross
+	(StrafeSwingOutMetres 0.03)        // Stepping sideways the swinging foot arcs this far out from the other foot at mid swing
+	(BallStrikePitch 10)               // Stepping backwards a foot lands ball first, toes down by this, then the heel lowers. Toe off and heel strike fade as the travel turns sideways, and fade out backwards
+	(PivotTurnRate 120)                // How fast the facing turns while the body is nearly still (under 0.2 m/s), as when turning on the spot. With a facing the turn also waits for a planted foot twisted more than twice maxFootTwist from it to step
+	// ---- Running: asked for more than runThresholdSpeed, the gait blends to a run with a flight phase (both feet in the air) ----
+	(RunThresholdSpeed 1.8)            // A speed asked for above this runs, if the travel is within 25 degrees of the facing. Below it the walk is capped at speed
+	(RunSpeed 3.6)                     // << The fastest run, metres a second
+	(RunStepSeconds 0.42)              // How long a foot swings when running
+	(RunFlightSeconds 0.1)             // How long both feet are in the air between steps when running fully: the next foot lifts this long before the swinging one lands
+	(RunMaxStepMetres 1.2)             // << The longest stride running. The run's speed is capped at runMaxStepMetres / (runStepSeconds - runFlightSeconds)
+	(RunLiftMetres 0.16)               // How high a swinging ankle lifts when running
+	(RunCrouchMetres 0.06)             // How far the pelvis is below standing height when running
+	(RunBounceMetres 0.05)             // The pelvis rises and falls this much, top to bottom, highest in flight and lowest at mid stance
+	(RunAcceleration 3)                // Metres a second a second when running
+	(RunBlendRate 3)                   // How fast the gait blends between walking and running, per second
+	(RunArmSwingMetres 0.28)           // Running, the hands pump further and hang higher, the elbows bent
+	(RunArmHangFraction 0.55)          
+	(RunLandingImpact 0.6)             // Landing from flight compresses the pelvis as an impact of this many metres a second does (NotifyLanding), times the run blend
+	// ---- Landing: an impact (NotifyLanding, a step down more than autoLandingDropMetres, or a landing from flight) dips the pelvis on a damped spring ----
+	(LandingDipMetres 0.05)            // The deepest dip for each metre a second of impact speed...
+	(MaxLandingDipMetres 0.2)          // ...up to this
+	(LandingStiffness 150)             // The spring: its stiffness, per second per second, and its damping, per second. 150 and 16 recover in about half a second with little overshoot
+	(LandingDamping 16)                
+	(AutoLandingDropMetres 0.12)       // A foot landing more than this below the floor it left is an impact of the speed of a fall from the height above it
+	// ---- Torso lean, applied by the rig to the spine of IDollRig::SetLeanSpine ----
+	(LeanPerAcceleration 3)            // Pitch forward for each metre a second a second of acceleration along the facing; braking pitches back
+	(RunLean 8)                        // Pitch forward when running fully
+	(BankPerAcceleration 4)            // Roll into the turn for each metre a second a second of acceleration across the facing, such as the centripetal speed times turn rate
+	(MaxLeanPitch 15)                  // The most the torso pitches or rolls
+	(MaxLeanRoll 10)                   
+	(LeanRate 5)                       // How fast the lean follows its goal, per second
+	// ---- Stairs: a step to a floor at least stairMinRiseMetres above or below the foot's own (up to maxStepUpMetres and maxStepDownMetres) ----
+	(StairMinRiseMetres 0.06)          // The least rise or drop of a step that counts as a stair
+	(StairStrideFraction 0.6)          // On stairs the stride, and the speed with it, is this fraction of that on the flat
+	(StairLiftExtraMetres 0.05)        // A swinging foot lifts this much higher stepping up, half of it stepping down, and rises earlier stepping up
+	(StairLeanUp 6)                    // The torso pitches forward this much climbing...
+	(StairLeanDown 3)                  // ...and back this much descending, on top of the lean of acceleration
+	(StairBlendRate 4)                 // How fast the stair gait blends in and out, per second
+	// ---- Looking round with a facing (WalkIntent.facing): a first person body whose view turns with the mouse ----
+	(FacingDeadZone 0)                 // While the body is nearly still, a facing within this of the heading is a turn of the head: the body keeps its heading and its feet stay put. Once the facing is further than this the body turns to it,
+	(MaxTorsoTwist 0)                  // The torso twists to the facing (IDollRig::SetBodyTwist on the lean spine) by the facing's angle beyond the dead zone, up to this much, eased at torsoTwistRate, so the shoulders and arms are never more than the dead zone from a view
+	(TorsoTwistRate 60)                // How fast the torso twist eases to its goal, per second
+)
