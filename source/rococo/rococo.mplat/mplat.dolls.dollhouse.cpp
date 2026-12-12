@@ -1284,6 +1284,16 @@ namespace Rococo::Dolls
 				);
 			}
 
+			void SetReachSight(ROID entityId, const Vec3& worldEye) override
+			{
+				WithReach("SetReachSight", entityId, [&](IK::IDollReach& reach) { reach.SetSight(worldEye); });
+			}
+
+			void ClearReachSight(ROID entityId) override
+			{
+				WithReach("ClearReachSight", entityId, [](IK::IDollReach& reach) { reach.ClearSight(); });
+			}
+
 			void SetReachHandBusy(ROID entityId, Rococo::MPlat::EReachHandInterop side, boolean32 isBusy) override
 			{
 				WithReach("SetReachHandBusy", entityId, [&](IK::IDollReach& reach) { reach.SetHandBusy(ToReachHand(side), isBusy != 0); });

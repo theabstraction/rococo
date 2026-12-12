@@ -589,6 +589,10 @@
 		(SetReachHandPoints (ROID entityId)(EReachHand side)(const Vec3 fingertip)(const Vec3 palm))
 		// A busy hand, such as one holding a weapon, is chosen by Auto only when no free hand can reach
 		(SetReachHandBusy (ROID entityId)(EReachHand side)(Bool isBusy))
+		// The eye a reach is seen from, such as the first person camera. With ReachConfig.stretchMetres a target beyond the arm is reached for along the line of sight to it, so the fingertip lies over the target from the eye. Throws if not finite
+		(SetReachSight (ROID entityId)(const Vec3 worldEye))
+		// Stretches along the line from the shoulder again
+		(ClearReachSight (ROID entityId))
 		// See ReachConfig. Setting throws if a value is out of range
 		(GetReachSettings (ROID entityId)(out ReachConfig settings))
 		(SetReachSettings (ROID entityId)(const ReachConfig settings))

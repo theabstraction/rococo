@@ -670,6 +670,12 @@
 	/*  A busy hand, such as one holding a weapon, is chosen by Auto only when no free hand can reach */
 	(SetReachHandBusy (Rococo.ROID entityId)(Rococo.Dolls.EReachHand side)(Bool isBusy) -> )
 
+	/*  The eye a reach is seen from, such as the first person camera. With ReachConfig.stretchMetres a target beyond the arm is reached for along the line of sight to it, so the fingertip lies over the target from the eye. Throws if not finite */
+	(SetReachSight (Rococo.ROID entityId)(const Sys.Maths.Vec3 worldEye) -> )
+
+	/*  Stretches along the line from the shoulder again */
+	(ClearReachSight (Rococo.ROID entityId) -> )
+
 	/*  See ReachConfig. Setting throws if a value is out of range */
 	(GetReachSettings (Rococo.ROID entityId)(out Rococo.Dolls.ReachConfig settings) -> )
 
@@ -906,6 +912,8 @@
 	(method ProxyIDollHouse.SetReachArms (Rococo.ROID entityId)(Sys.Type.IString leftArm)(Sys.Type.IString rightArm) ->  : (Rococo.Dolls.Native.IDollHouseSetReachArms this.hObject entityId leftArm rightArm))
 	(method ProxyIDollHouse.SetReachHandPoints (Rococo.ROID entityId)(Rococo.Dolls.EReachHand side)(const Sys.Maths.Vec3 fingertip)(const Sys.Maths.Vec3 palm) ->  : (Rococo.Dolls.Native.IDollHouseSetReachHandPoints this.hObject entityId side fingertip palm))
 	(method ProxyIDollHouse.SetReachHandBusy (Rococo.ROID entityId)(Rococo.Dolls.EReachHand side)(Bool isBusy) ->  : (Rococo.Dolls.Native.IDollHouseSetReachHandBusy this.hObject entityId side isBusy))
+	(method ProxyIDollHouse.SetReachSight (Rococo.ROID entityId)(const Sys.Maths.Vec3 worldEye) ->  : (Rococo.Dolls.Native.IDollHouseSetReachSight this.hObject entityId worldEye))
+	(method ProxyIDollHouse.ClearReachSight (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseClearReachSight this.hObject entityId))
 	(method ProxyIDollHouse.GetReachSettings (Rococo.ROID entityId)(out Rococo.Dolls.ReachConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseGetReachSettings this.hObject entityId settings))
 	(method ProxyIDollHouse.SetReachSettings (Rococo.ROID entityId)(const Rococo.Dolls.ReachConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseSetReachSettings this.hObject entityId settings))
 	(method ProxyIDollHouse.ChooseReachHand (Rococo.ROID entityId)(const Sys.Maths.Vec3 worldPoint)(Rococo.Dolls.EReachHand hand) -> (Rococo.Dolls.EReachHand chosen) : (Rococo.Dolls.Native.IDollHouseChooseReachHand this.hObject entityId worldPoint hand -> chosen))

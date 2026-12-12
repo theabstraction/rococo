@@ -101,6 +101,9 @@ namespace Rococo::Dolls::IK
 			float reachSeconds = 0;            // Since Start
 			float stalledSeconds = 0;          // Stopped short, at full weight, the gap not closing
 			float bestGap = 0;
+			Vec3 sight{ 0, 0, 0 };             // SetSight
+			bool hasSight = false;
+			bool isGoalOnSight = false;        // The last contact given was short of the target, on the line of sight (GoalPoint)
 
 			DollReach(IDollRig& _rig) : rig(_rig)
 			{
@@ -194,6 +197,21 @@ namespace Rococo::Dolls::IK
 				settings = s;
 			}
 
+			void SetSight(cr_vec3 worldEye) override
+			{
+				if (!IsFinite3(worldEye))
+				{
+					Throw(0, "IDollReach.SetSight: the eye (%g, %g, %g) has to be finite", worldEye.x, worldEye.y, worldEye.z);
+				}
+				sight = worldEye;
+				hasSight = true;
+			}
+
+			void ClearSight() override
+			{
+				hasSight = false;
+			}
+
 			const DollReachSettings& Settings() const override
 			{
 				return settings;
@@ -257,11 +275,46 @@ namespace Rococo::Dolls::IK
 				return EReachHand::None;
 			}
 
-			// The contact the rig is given for the target, with the fingers of a press along the line of the arm across the surface, so the wrist barely bends
-			[[nodiscard]] HandContactTarget MakeContact(cr_vec3 shoulderWorld) const
+			// Where the hand goes for the target: the target itself, or for a stretch with a line of sight to a target beyond the arm, the furthest point on the line from the eye to the target that is within
+			// SIGHT_REACH of the arm's reach from the shoulder, so the hand gets there without being clamped and, from the eye, lies over the target. With no such point the rig clamps the target along the line from the shoulder
+			[[nodiscard]] Vec3 GoalPoint(const LimbMeasure& m, OUT bool& isOnSight) const
+			{
+				isOnSight = false;
+				Vec3 b = target.worldPoint;
+				float reach = m.length * settings.maxReachFraction;
+				if (settings.stretchMetres <= 0 || !hasSight || Length(b - m.rootWorld) <= reach)
+				{
+					return b;
+				}
+
+				constexpr float SIGHT_REACH = 0.92f; // inside the clamp of the rig, which would otherwise pull the hand off the line, with room for the wrist to lay the fingertip on the goal
+				float r = reach * SIGHT_REACH;
+				Vec3 d = b - sight;
+				Vec3 f = sight - m.rootWorld;
+				float a = Dot(d, d);
+				float bq = 2.0f * Dot(d, f);
+				float c = Dot(f, f) - r * r;
+				float disc = bq * bq - 4.0f * a * c;
+				if (a < 1.0e-8f || disc < 0)
+				{
+					return b;
+				}
+
+				float t = (-bq + sqrtf(disc)) / (2.0f * a); // the far crossing of the sphere of reach, towards the target
+				if (!(t > 0))
+				{
+					return b;
+				}
+
+				isOnSight = t < 1.0f;
+				return t < 1.0f ? sight + d * t : b;
+			}
+
+			// The contact the rig is given for the goal, with the fingers of a press along the line of the arm across the surface, so the wrist barely bends
+			[[nodiscard]] HandContactTarget MakeContact(cr_vec3 shoulderWorld, cr_vec3 goal) const
 			{
 				HandContactTarget c;
-				c.worldPoint = target.worldPoint;
+				c.worldPoint = goal;
 				c.worldNormal = target.worldNormal;
 				c.blendRate = settings.blendRate;
 				c.maxReachFraction = settings.maxReachFraction;
@@ -271,7 +324,7 @@ namespace Rococo::Dolls::IK
 					c.kind = EHandContactKind::PropReach;
 					c.palmOffset = settings.pressOffset;
 					Vec3 along;
-					c.worldUp = TryUnitVec(Across(target.worldPoint - shoulderWorld, target.worldNormal), OUT along) ? along : target.worldAxis;
+					c.worldUp = TryUnitVec(Across(goal - shoulderWorld, target.worldNormal), OUT along) ? along : target.worldAxis;
 				}
 				else
 				{
@@ -286,7 +339,8 @@ namespace Rococo::Dolls::IK
 			{
 				ReachArm& arm = Arm(hand);
 				LimbMeasure m = rig.MeasureLimb(pose, model, arm.chain);
-				rig.SetHandContact(arm.chain, MakeContact(m.rootWorld));
+				Vec3 goal = GoalPoint(m, OUT isGoalOnSight);
+				rig.SetHandContact(arm.chain, MakeContact(m.rootWorld, goal));
 			}
 
 			void SetState(EReachState state)
@@ -444,12 +498,15 @@ namespace Rococo::Dolls::IK
 				{
 					if (!cs.isClamped && cs.gap <= settings.contactMetres)
 					{
+						status.isStretched = isGoalOnSight;
 						SetState(EReachState::Contact);
 						status.contacts++;
 					}
 					else
 					{
-						if (cs.isClamped && cs.weight >= CONTACT_WEIGHT && cs.gap > bestGap - CLOSING_METRES)
+						// Held short: clamped by the rig, or on the line of sight with the arm near its full stretch, where the wrist may not lay the hand on the goal to within contactMetres
+						bool isHeldShort = cs.isClamped || isGoalOnSight;
+						if (isHeldShort && cs.weight >= CONTACT_WEIGHT && cs.gap > bestGap - CLOSING_METRES)
 						{
 							stalledSeconds += dt;
 						}
@@ -463,7 +520,7 @@ namespace Rococo::Dolls::IK
 							bestGap = cs.gap;
 						}
 
-						bool isStopped = cs.isClamped && cs.weight >= CONTACT_WEIGHT && stalledSeconds >= settings.outOfReachSeconds;
+						bool isStopped = isHeldShort && cs.weight >= CONTACT_WEIGHT && stalledSeconds >= settings.outOfReachSeconds;
 						if (isStopped && settings.stretchMetres > 0 && Shortfall(pose, model, target.worldPoint, hand == EReachHand::Left ? 0 : 1) <= 0)
 						{
 							// The arm is at full stretch towards a target that is within the stretch: the hand is as near as it will get

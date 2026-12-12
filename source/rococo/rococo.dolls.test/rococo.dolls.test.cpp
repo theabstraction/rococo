@@ -8746,6 +8746,43 @@ void TestDollReach()
 	reach->Release();
 	for (int i = 0; i < 240 && s.state != EReachState::Idle; i++) frame();
 	VALIDATE(s.state == EReachState::Idle && Length(rig->GetLimbEndOffset(left) - heldOffset) < 1.0e-6f);
+	// A stretch seen from an eye (SetSight): the hand goes to the furthest point on the line from the eye to the target that the arm reaches, unclamped, so from the eye the fingertip lies over the target,
+	// not low and to the side of it as along the shoulder's line. The fingertip moves smoothly: no frame goes back on the one before (no two position jitter), through the approach, Contact, a hold and the release
+	VALIDATE(Throws([&]() { reach->SetSight(Vec3{ nan, 0, 0 }); }));
+	const Vec3 eye = toWorld(Vec3{ 0, 0.05f, 1.65f });
+	reach->SetSight(eye);
+	VALIDATE(reach->Start(*pose, model, wide, EReachHand::Left) == EReachHand::Left);
+	int32 sightFrame = -1, reversals = 0;
+	Vec3 lastTip = Apply(model * pose->GetBoneWorld(HAND_L), tipLocal), lastStep{ 0, 0, 0 };
+	auto trackTip = [&]()
+		{
+			Vec3 tip = Apply(model * pose->GetBoneWorld(HAND_L), tipLocal);
+			Vec3 step = tip - lastTip;
+			// Steps of 2 mm or more: the two places of a ghosting hand are centimetres apart, while the last millimetre as a contact eases out settles either way
+			if (Length(step) > 0.002f && Length(lastStep) > 0.002f && Dot(step, lastStep) < 0) reversals++;
+			if (Length(step) > 0.002f) lastStep = step;
+			lastTip = tip;
+			return tip;
+		};
+	for (int i = 0; i < 240 && sightFrame < 0; i++)
+	{
+		frame();
+		trackTip();
+		if (s.state == EReachState::Contact) sightFrame = i;
+	}
+	for (int i = 0; i < 30; i++) { frame(); trackTip(); } // held in Contact
+	Vec3 sightTip = lastTip;
+	Vec3 toTip = sightTip - eye, toTarget = wide.worldPoint - eye;
+	float offSight = Length(Cross(toTip, toTarget)) / (Length(toTip) * Length(toTarget));
+	float offDegrees = asinf(offSight > 1.0f ? 1.0f : offSight) * 57.2957795f;
+	printf("Reach stretch on sight: Contact after %d frames, the fingertip %.3f degrees off the line from the eye to the target and %.3f m short of it, %d reversals\n", sightFrame, offDegrees, Length(sightTip - wide.worldPoint), reversals);
+	VALIDATE(sightFrame > 0 && sightFrame < stretchFrame && s.state == EReachState::Contact && s.isStretched && !s.isOutOfReach);
+	VALIDATE(offDegrees < 0.5f && Length(sightTip - wide.worldPoint) > 0.05f);
+	reach->Release();
+	lastStep = Vec3{ 0, 0, 0 };
+	for (int i = 0; i < 240 && s.state != EReachState::Idle; i++) { frame(); trackTip(); }
+	VALIDATE(s.state == EReachState::Idle && reversals == 0);
+	reach->ClearSight();
 	reach->SetSettings(DollReachSettings{});
 
 	// The flag follows the reach: the next reach, that gets to its target, is not a stretched one

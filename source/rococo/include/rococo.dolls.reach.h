@@ -73,7 +73,7 @@ namespace Rococo::Dolls::IK
 		float gap = 0;             // How far the hand's point is from its goal on the target, metres, as of the last solve
 		float stateSeconds = 0;    // How long the reach has been in its state
 		bool isOutOfReach = false; // The last reach gave up, or Start found no hand that could reach. Cleared by the next Start that reaches
-		bool isStretched = false;  // The reach came into Contact with the arm at full stretch, the hand short of its target (DollReachSettings.stretchMetres). Cleared by the next Start that reaches
+		bool isStretched = false;  // The reach came into Contact with the arm at full stretch, the hand short of its target (DollReachSettings.stretchMetres), on the line of sight if there is one (SetSight). Cleared by the next Start that reaches
 		int32 contacts = 0;        // The times a reach has come into Contact since the reach was made
 	};
 
@@ -94,6 +94,11 @@ namespace Rococo::Dolls::IK
 		// A busy hand, such as one holding a weapon, is chosen by Auto only when no free hand can reach, and a reach can ask for it by name. Throws if the side is not Left or Right
 		virtual void SetHandBusy(EReachHand side, bool isBusy) = 0;
 		[[nodiscard]] virtual bool IsHandBusy(EReachHand side) const = 0;
+
+		// The eye the reach is seen from, such as a first person camera, world space. With stretchMetres, a target beyond the arm is reached for at the furthest point on the line of sight from the eye to the target that the arm reaches,
+		// so from the eye the fingertip lies over the target. A line of sight that never comes within the arm's reach, and a reach with no sight, stretch along the line from the shoulder instead. Throws if not finite
+		virtual void SetSight(cr_vec3 worldEye) = 0;
+		virtual void ClearSight() = 0;
 
 		// Throws if a value is not finite or out of range, see DollReachSettings
 		virtual void SetSettings(const DollReachSettings& settings) = 0;
