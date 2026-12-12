@@ -15,7 +15,7 @@
 (Step (StartX 22) (Length 2) (Height 0.3)) // A high box, 30 cm
 (Step (StartX 30) (Length 2) (Height -0.1)) // A shallow pit
 
-// Speed is the speed asked of the walk at start, 0 to 6 m/s. TimeScale 0.05 to 2 is slow motion below 1. The walk always advances in steps of FixedStepSeconds of simulated time, as many each frame as the time scale allows
+// Speed is the speed asked of the walk at start, 0 to 6 m/s. TimeScale 0.05 to 2 is slow motion below 1. Each frame advances the walk by its time scaled, so slow motion is a short step at every frame; FixedStepSeconds is the longest step, into which a scaled frame longer than it is divided, and the step of the single step key, which the time scale does not change
 (Playback (Speed 1.4) (TimeScale 1) (FixedStepSeconds 0.0166667))
 
 // The look of the stage. The three lights follow her and keep their places relative to the camera, so the side of her that you see is always lit: a warm key light that casts the only shadow, a cool fill, and a rim light from behind her.

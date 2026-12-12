@@ -9961,6 +9961,148 @@ void TestSlots()
 	TestSlotCrossfade();
 }
 
+// ---- The seam of the Body and the Face under a stride ----
+
+// The helper bones of MarySue's Face, as content/animatrix/dolls/marysue.doll.sexml gives them in (SkinFold (SubModel "Face") (Bones ...)). Her Face shares a few of the Body's helpers, which are skinned to its seam vertices,
+// so folding the Body alone leaves the seam's two sides skinned with different weights. A pattern that matches no bone is an error, so the list is the Body's patterns that reach the Face's bones
+static const char* const MARYSUE_FACE_HELPERS = "*_correctiveroot_* *_fwd_* *_bck_* *_in_* *_out_* *_scap_* *_pec_* *_latissimus_*";
+
+// Pairs of vertices of the two LODs at the same place in the bind pose: where the meshes meet
+struct SeamPair
+{
+	size_t bodyVertex;
+	size_t faceVertex;
+};
+
+std::vector<SeamPair> FindSeamPairs(const Geometry::ILod& body, const Geometry::ILod& face)
+{
+	typedef std::tuple<int64_t, int64_t, int64_t> Cell;
+
+	// Cells of 0.05 mm
+	auto quantize = [](const Vec3& p)
+	{
+		return Cell((int64_t) floorf(p.x * 20000.0f + 0.5f), (int64_t) floorf(p.y * 20000.0f + 0.5f), (int64_t) floorf(p.z * 20000.0f + 0.5f));
+	};
+
+	std::map<Cell, size_t> bodyByPosition;
+	auto bodyVertices = body.GetVertexArray();
+	for (size_t i = 0; i < bodyVertices.nElements; i++)
+	{
+		bodyByPosition.emplace(quantize(bodyVertices.data[i].position), i);
+	}
+
+	std::vector<SeamPair> pairs;
+	auto faceVertices = face.GetVertexArray();
+	for (size_t i = 0; i < faceVertices.nElements; i++)
+	{
+		auto it = bodyByPosition.find(quantize(faceVertices.data[i].position));
+		if (it != bodyByPosition.end())
+		{
+			pairs.push_back({ it->second, i });
+		}
+	}
+	return pairs;
+}
+
+struct SeamGap
+{
+	float worstMetres = 0;
+	int32 over01mm = 0;
+};
+
+// How far apart the renderer puts the two vertices of each pair: the Body's skinned with its skin and pose, and the Face's with its skin and its pose, which follows the Body's
+SeamGap MeasureSeamGap(const Geometry::ILod& bodyLod, const Skinning::ISubModelSkin& bodySkin, const std::vector<Matrix4x4>& bodySkinMatrices,
+	const Geometry::ILod& faceLod, const Skinning::ISubModelSkin& faceSkin, const std::vector<Matrix4x4>& faceSkinMatrices, const std::vector<SeamPair>& pairs)
+{
+	SeamGap result;
+	for (const SeamPair& p : pairs)
+	{
+		Vec3 onBody = PoseWithSkin(bodyLod.GetVertexArray().data[p.bodyVertex], bodySkin.VertexWeights().data[p.bodyVertex], bodySkin.PaletteBones(), bodySkinMatrices);
+		Vec3 onFace = PoseWithSkin(faceLod.GetVertexArray().data[p.faceVertex], faceSkin.VertexWeights().data[p.faceVertex], faceSkin.PaletteBones(), faceSkinMatrices);
+		float gap = Length(onBody - onFace);
+		if (gap > result.worstMetres) result.worstMetres = gap;
+		if (gap > 1.0e-4f) result.over01mm++;
+	}
+	return result;
+}
+
+// A running stride: the pelvis tilts, the spine bends and twists, the arms swing 45 degrees (the left back, the right forward) and the collars roll. The Face follows the Body's pose.
+// Where the two meshes meet, along the collars and the fronts and tops of the shoulders, their vertices have the same bind position and the same weights, so they have to be posed in the same place, whatever the skin folding
+void TestSeamUnderStride(const IDollModel& doll)
+{
+	using namespace Skinning;
+	using namespace IK;
+
+	const Geometry::ISubModel& body = doll.GetSubModel(0);
+	const Geometry::ISubModel& face = doll.GetSubModel(1);
+	auto bodyBones = body.GetBoneArray();
+	auto faceBones = face.GetBoneArray();
+	const Geometry::ILod& bodyLod = body.Lod(0);
+	const Geometry::ILod& faceLod = face.Lod(0);
+
+	std::vector<SeamPair> pairs = FindSeamPairs(bodyLod, faceLod);
+	VALIDATE(pairs.size() > 50);
+
+	std::vector<int32> bodyTargets(bodyBones.nElements);
+	VALIDATE(MapSkinFolds(bodyBones, MARYSUE_BODY_HELPERS, bodyTargets.data(), (int32) bodyTargets.size()) > 0);
+	std::vector<int32> faceTargets(faceBones.nElements);
+	VALIDATE(MapSkinFolds(faceBones, MARYSUE_FACE_HELPERS, faceTargets.data(), (int32) faceTargets.size()) > 0);
+
+	AutoFree<ISubModelSkin> bodyFolded = BuildSubModelSkin(bodyLod, (int32) bodyBones.nElements, 1024, { bodyTargets.data(), bodyTargets.size() });
+	AutoFree<ISubModelSkin> faceFolded = BuildSubModelSkin(faceLod, (int32) faceBones.nElements, 1024, { faceTargets.data(), faceTargets.size() });
+	AutoFree<ISubModelSkin> bodyPlain = BuildSubModelSkin(bodyLod, (int32) bodyBones.nElements, 1024);
+	AutoFree<ISubModelSkin> facePlain = BuildSubModelSkin(faceLod, (int32) faceBones.nElements, 1024);
+
+	// Wherever both skeletons have a folded bone, they fold it to a bone of the same name
+	for (size_t i = 0; i < faceBones.nElements; i++)
+	{
+		int32 b = body.GetBoneIndex(faceBones.data[i].boneName);
+		if (b >= 0 && faceTargets[i] != (int32) i)
+		{
+			VALIDATE(bodyTargets[b] != b);
+			VALIDATE(Eq(bodyBones.data[bodyTargets[b]].boneName, faceBones.data[faceTargets[i]].boneName));
+		}
+	}
+
+	std::vector<int32> map(faceBones.nElements);
+	VALIDATE(MapBonesByName(bodyBones, faceBones, map.data(), (int32) map.size()) > 0);
+
+	AutoFree<ISkeletonPose> bodyPose = CreateSkeletonPose(bodyBones);
+	AutoFree<ISkeletonPose> facePose = CreateSkeletonPose(faceBones);
+
+	auto turn = [&](cstr name, const Matrix4x4& rotation)
+	{
+		int32 bone = body.GetBoneIndex(name);
+		VALIDATE(bone >= 0);
+		TurnBoneInModelSpace(*bodyPose, bone, rotation);
+	};
+
+	turn("pelvis", Euler(0, 12, 8));
+	turn("spine_01", Euler(10, 0, 0));
+	turn("spine_03", Euler(0, 0, 6));
+	turn("upperarm_l", Matrix4x4::RotateRHAnticlockwiseY(Degrees{ 45 }));
+	turn("upperarm_r", Matrix4x4::RotateRHAnticlockwiseY(Degrees{ -45 }));
+	turn("clavicle_l", Euler(0, 6, 4));
+	turn("clavicle_r", Euler(0, -6, 4));
+
+	FollowLeaderPose(*bodyPose, *facePose, { map.data(), map.size() });
+	std::vector<Matrix4x4> bodyMatrices = SkinOfEveryBone(*bodyPose);
+	std::vector<Matrix4x4> faceMatrices = SkinOfEveryBone(*facePose);
+
+	SeamGap folded = MeasureSeamGap(bodyLod, *bodyFolded, bodyMatrices, faceLod, *faceFolded, faceMatrices, pairs);
+	SeamGap bothPlain = MeasureSeamGap(bodyLod, *bodyPlain, bodyMatrices, faceLod, *facePlain, faceMatrices, pairs);
+	SeamGap bodyOnly = MeasureSeamGap(bodyLod, *bodyFolded, bodyMatrices, faceLod, *facePlain, faceMatrices, pairs);
+
+	printf("Seam of the Body and the Face under a stride: %llu vertex pairs. Worst gap with both folded %.4f mm (%d over 0.1 mm), neither folded %.4f mm (%d), only the Body folded %.4f mm (%d)\n",
+		(unsigned long long) pairs.size(), folded.worstMetres * 1000.0f, folded.over01mm, bothPlain.worstMetres * 1000.0f, bothPlain.over01mm, bodyOnly.worstMetres * 1000.0f, bodyOnly.over01mm);
+
+	VALIDATE(folded.worstMetres < 1.0e-4f && folded.over01mm == 0);
+	VALIDATE(bothPlain.worstMetres < 1.0e-4f);
+
+	// Folding the Body and not the Face opens the seam by millimetres at the fronts of the shoulders, so the test would have caught it
+	VALIDATE(bodyOnly.worstMetres > 1.0e-3f);
+}
+
 int main(int argc, char* argv[])
 {
 	UNUSED(argc);
@@ -9986,6 +10128,7 @@ int main(int argc, char* argv[])
 		TestFilteredDolls(doll, *loader);
 		TestIKOnDoll(doll);
 		TestFollowLeaderPoseOnDoll(doll);
+		TestSeamUnderStride(doll);
 		TestUnrealToRococoConversion(doll);
 		TestSkinning(doll);
 		TestAnimation(doll);

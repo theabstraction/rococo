@@ -129,7 +129,7 @@ namespace Rococo::Animatrix
 	{
 		float speed = 1.4f;                  // The speed asked of the walk at the start, metres a second
 		float timeScale = 1.0f;              // 1 real time, 0.25 a quarter speed, and so on
-		float fixedStepSeconds = 1.0f / 60.0f; // The simulation always advances in steps of this, the number per frame set by the time scale, so slow motion is the same motion slowed
+		float fixedStepSeconds = 1.0f / 60.0f; // The longest step the simulation takes. A frame advances by its time scaled, so slow motion is short steps at every frame, and a longer scaled frame is divided into steps of at most this. The single step key advances exactly this, unscaled
 	};
 
 	// The look of the stage: the sky, the three lights and the shadow of the key light. Lights follow the doll and sit relative to the camera, so the side of her that you see is always lit.

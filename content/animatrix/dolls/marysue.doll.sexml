@@ -23,6 +23,10 @@
 // so their weights are given to their nearest ancestors that are not helpers (IDollHouse.FoldSkinWeights), rather than dropped onto whichever bones are left, which tore the crease of a raised thigh. * matches any run of characters
 (SkinFold (SubModel "Body") (Bones "*_twist_0* *_twistcor_0* *_correctiveroot_* *_fwd_* *_bck_* *_in_* *_out_* *_knee* *_bicep_* *_tricep_* *_scap_* *_pec_* *_latissimus_* wrist_inner_* wrist_outer_* *_bulge_* *_half_* *_side_* *_dip_* *_pip_* *_mcp_* *_palm_* *_palmmid_* *_slide_*"))
 
+// Her Face shares some of these helpers with the Body (the shoulder helpers, whose vertices lie along the seam of the two meshes), and they are folded the same way in both, as the Face's vertices there have the Body's weights. Folded in the Body alone, a seam vertex is skinned with different weights on its two sides and the seam opens in front of the shoulders when an arm swings
+// Only patterns that match a bone are allowed, so these are the Body's that reach the Face
+(SkinFold (SubModel "Face") (Bones "*_correctiveroot_* *_fwd_* *_bck_* *_in_* *_out_* *_scap_* *_pec_* *_latissimus_*"))
+
 (Section (SubModel "Body") (Index 0) (Colour "!textures/dolls/MarySue/V1/Body.dds") (Normal "!textures/dolls/MarySue/V1/Body_n.dds") (SRMF "!textures/dolls/MarySue/V1/Body_SRMF.dds"))
 (Section (SubModel "Face") (Index 0) (Colour "!textures/dolls/MarySue/V1/Head.dds") (Normal "!textures/dolls/MarySue/V1/Head_n.dds") (SRMF "!textures/dolls/MarySue/V1/Head_SRMF.dds"))
 (Section (SubModel "Face") (Index 1) (Colour "!textures/dolls/MarySue/V1/Teeth_Color.dds") (Normal "!textures/dolls/MarySue/V1/Teeth_n.dds"))

@@ -94,6 +94,7 @@ namespace
 				TestCameras();
 				TestTurning();
 				TestPlayback();
+				TestSlowMotion();
 				TestHotReload();
 				TestDollFile();
 				TestLighting();
@@ -694,6 +695,140 @@ namespace
 				t = Telemetry();
 				Check(t.wraps >= 1, "on an 8 m track she is taken back to the start (%d times in 4 s, %.2f m)", t.wraps, t.distance);
 			}
+
+			Fresh();
+		}
+
+		// ---- Slow motion ----
+
+		struct FrameRun
+		{
+			int32 frames = 0;
+			int32 wrongStep = 0;     // Frames whose simulated time was not the frame time scaled: frozen frames, and frames of more than one step
+			int32 notMoved = 0;      // Frames in which she did not move along the track
+			float seconds = 0;       // Simulated
+			float metres = 0;
+			int32 steps = 0;
+			float smallestMove = 1.0e9f;
+			float largestMove = 0;
+		};
+
+		// Runs the frames one at a time, checking that each advanced by the frame time scaled, the frames being 1/60 s
+		FrameRun RunFramesOneByOne(int32 frames, float timeScale)
+		{
+			FrameRun run;
+			StageTelemetry first = Telemetry();
+			StageTelemetry last = first;
+			for (int32 i = 0; i < frames; i++)
+			{
+				host.AdvanceFrames(1);
+				StageTelemetry t = Telemetry();
+				float seconds = t.simSeconds - last.simSeconds;
+				float metres = t.distance - last.distance;
+				if (!Near(seconds, timeScale / 60.0f, 2.0e-5f)) run.wrongStep++;
+				if (first.hasDoll)
+				{
+					if (!(metres > 0)) run.notMoved++;
+					run.smallestMove = metres < run.smallestMove ? metres : run.smallestMove;
+					run.largestMove = metres > run.largestMove ? metres : run.largestMove;
+				}
+				last = t;
+			}
+
+			run.frames = frames;
+			run.seconds = last.simSeconds - first.simSeconds;
+			run.metres = last.distance - first.distance;
+			run.steps = last.steps - first.steps;
+			return run;
+		}
+
+		// Slow motion shortens the step of every frame. It does not hold frames back until a whole step of scaled time has built up, which gave the same motion at a lower frame rate
+		void TestSlowMotion()
+		{
+			SelfTestPrintf("Animatrix slow motion, a short step at every frame:\n");
+			Fresh();
+
+			bool hasDoll = Telemetry().hasDoll;
+			host.Execute(EAnimatrixAction::TimeScale_1);
+			host.Execute(EAnimatrixAction::RestartWalk);
+			host.AdvanceFrames(150);
+
+			FrameRun full = RunFramesOneByOne(120, 1.0f);
+			Check(full.wrongStep == 0, "at 1x every frame advances 1/60 s: %d of %d frames did not", full.wrongStep, full.frames);
+			if (hasDoll)
+			{
+				Check(full.notMoved == 0 && full.metres > 1.0f, "at 1x she moves in every frame: %.3f m in %.2f s, %d frames without movement", full.metres, full.seconds, full.notMoved);
+			}
+
+			struct Scale { float scale; EAnimatrixAction action; };
+			const Scale scales[] = { { 0.5f, EAnimatrixAction::TimeScale_0_5 }, { 0.25f, EAnimatrixAction::TimeScale_0_25 }, { 0.1f, EAnimatrixAction::TimeScale_0_1 }, { 0.05f, EAnimatrixAction::TimeScaleDown } };
+
+			for (const Scale& s : scales)
+			{
+				// Each from the one before, as a person turns the time scale down, so that she is already walking: the slowest, 0.05x, is the step down from 0.1x
+				host.Execute(s.action);
+
+				Check(Near(Telemetry().timeScale, s.scale, 1.0e-5f), "the time scale is %.2f", s.scale);
+
+				// A second of simulated time at this scale, which is 1/scale seconds of frames
+				int32 frames = (int32)(60.0f / s.scale);
+				FrameRun slow = RunFramesOneByOne(frames, s.scale);
+				Check(slow.wrongStep == 0, "at %.2fx every one of %d frames advances %.5f s, the frame time scaled, with none held back: %d did not", s.scale, frames, s.scale / 60.0f, slow.wrongStep);
+				Check(Near(slow.seconds, 1.0f, 0.002f), "at %.2fx the %d frames simulate %.4f s in all", s.scale, frames, slow.seconds);
+
+				if (hasDoll)
+				{
+					Check(slow.notMoved == 0, "at %.2fx she moves in every frame, none frozen: %d frames without movement, %.2f to %.2f mm a frame", s.scale, slow.notMoved, slow.smallestMove * 1000.0f, slow.largestMove * 1000.0f);
+					float mean = slow.metres / (float)frames;
+					Check(slow.smallestMove > 0.5f * mean && slow.largestMove < 1.5f * mean, "at %.2fx her movement is even from frame to frame: %.2f to %.2f mm against a mean of %.2f mm", s.scale, slow.smallestMove * 1000.0f, slow.largestMove * 1000.0f, mean * 1000.0f);
+
+					// The same motion slowed: the second of simulated time covers the distance of a second at 1x, and has the same number of steps, give or take the one in progress
+					float fullPerSecond = full.metres / full.seconds;
+					Check(Near(slow.metres, fullPerSecond * slow.seconds, 0.1f * fullPerSecond), "at %.2fx the simulated second covers %.3f m, the %.3f m of a second at 1x", s.scale, slow.metres, fullPerSecond);
+					float fullStepsPerSecond = (float)full.steps / full.seconds;
+					Check(Near((float)slow.steps, fullStepsPerSecond * slow.seconds, 1.01f), "at %.2fx the simulated second has %d footsteps, against %.1f a second at 1x", s.scale, slow.steps, fullStepsPerSecond);
+				}
+			}
+
+			// Faster than 1x a frame is divided into steps, and still advances by the frame time scaled
+			host.Execute(EAnimatrixAction::TimeScale_1);
+			for (int32 i = 0; i < 8 && Telemetry().timeScale < 1.99f; i++)
+			{
+				host.Execute(EAnimatrixAction::TimeScaleUp);
+			}
+
+			Check(Near(Telemetry().timeScale, 2.0f, 1.0e-5f), "the time scale goes up to 2");
+			{
+				FrameRun fast = RunFramesOneByOne(60, 2.0f);
+				Check(fast.wrongStep == 0 && Near(fast.seconds, 2.0f, 0.002f), "at 2x each frame advances 1/30 s: %d of 60 frames did not, %.4f s in all", fast.wrongStep, fast.seconds);
+				if (hasDoll)
+				{
+					float fullPerSecond = full.metres / full.seconds;
+					Check(fast.notMoved == 0 && Near(fast.metres, fullPerSecond * fast.seconds, 0.1f * fullPerSecond * fast.seconds), "at 2x she moves in every frame, %.3f m in %.2f s, as at 1x", fast.metres, fast.seconds);
+				}
+			}
+
+			// The single step is the old fixed step: one 1/60 s, at any time scale, and the walk moves as far as in a frame at 1x
+			host.Execute(EAnimatrixAction::TimeScale_1);
+			host.Execute(EAnimatrixAction::RestartWalk);
+			host.AdvanceFrames(150);
+			SetPaused(true);
+			float fixedStep = host.Config().playback.fixedStepSeconds;
+			float fullFrameMetres = hasDoll ? full.metres / (float)full.frames : 0;
+			const EAnimatrixAction stepScales[] = { EAnimatrixAction::TimeScale_1, EAnimatrixAction::TimeScale_0_25, EAnimatrixAction::TimeScale_0_1 };
+			for (EAnimatrixAction action : stepScales)
+			{
+				host.Execute(action);
+				StageTelemetry before = Telemetry();
+				host.Execute(EAnimatrixAction::SingleStep);
+				StageTelemetry after = Telemetry();
+				if (hasDoll)
+				{
+					Check(Near(after.simSeconds - before.simSeconds, fixedStep, 1.0e-5f), "at %.2fx the single step still advances the fixed %.5f s, not the scaled time: %.5f s", before.timeScale, fixedStep, after.simSeconds - before.simSeconds);
+					Check(Near(after.distance - before.distance, fullFrameMetres, 0.35f * fullFrameMetres), "at %.2fx the single step moves her as far as a frame at 1x: %.2f mm, against %.2f mm", before.timeScale, (after.distance - before.distance) * 1000.0f, fullFrameMetres * 1000.0f);
+				}
+			}
+			SetPaused(false);
 
 			Fresh();
 		}

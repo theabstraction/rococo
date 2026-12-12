@@ -28,7 +28,7 @@ namespace
 	// The doll starts this far from the end of the track it runs from, and is taken back when it is this far from the other end
 	constexpr float TRACK_MARGIN = 2.0f;
 
-	// At most this many fixed steps a frame, so a hitch does not snowball
+	// At most this many steps a frame, so a hitch does not snowball
 	constexpr int32 MAX_STEPS_PER_FRAME = 8;
 
 	// The turntable turns her this many degrees a real second, and a mouse drag this many degrees a pixel
@@ -132,7 +132,6 @@ namespace
 		bool stepsEnabled = false;
 		ECameraMode cameraMode = ECameraMode::Side;
 
-		float accumulator = 0;      // Scaled seconds not yet simulated
 		float simSeconds = 0;
 		float distance = 0;
 		Vec3 lastRoot{ 0, 0, 0 };
@@ -524,7 +523,8 @@ namespace
 			}
 			dolls.SetWalkSpine(bodyId, to_fstring(doll.spine));
 			ApplyWalkSettings();
-			dolls.SetWalkTimeStep(bodyId, config.playback.fixedStepSeconds);
+
+			// No fixed walk time step (IDollHouse.SetWalkTimeStep): the walk, its IK and the bodies that follow it take the dt given to AdvanceAnimations, so a frame of slow motion is a short step
 		}
 
 		void ApplyWalkSettings()
@@ -604,7 +604,6 @@ namespace
 			distance = 0;
 			stepHistoryCount = 0;
 			lastStepCount = 0;
-			accumulator = 0;
 			isCameraSnapped = false;
 		}
 
@@ -667,9 +666,9 @@ namespace
 			isCameraSnapped = false;
 		}
 
-		void AdvanceOneStep()
+		// Advances the animations, and the walk, by dt seconds of simulated time
+		void AdvanceBy(float dt)
 		{
-			float dt = config.playback.fixedStepSeconds;
 			platform.graphics.scene.AdvanceAnimations(Seconds{ dt });
 
 			if (!hasDoll) return;
@@ -907,7 +906,6 @@ namespace
 			}
 
 			ApplyWalkSettings();
-			platform.world.dollHouse.SetWalkTimeStep(bodyId, config.playback.fixedStepSeconds);
 			return false;
 		}
 
@@ -923,20 +921,18 @@ namespace
 
 			if (!isPaused)
 			{
-				accumulator += realDt * timeScale;
-				float step = config.playback.fixedStepSeconds;
-				int32 n = 0;
-				// A little slack, so that frames of exactly one step are not lost to rounding
-				while (accumulator >= step * 0.999f && n < MAX_STEPS_PER_FRAME)
+				// Every frame advances, by the frame time scaled. Slow motion is a short step each frame, at the frame rate of the display, and not full steps on some frames and none on others.
+				// A scaled frame longer than FixedStepSeconds, as at 2x or after a hitch, is divided into equal steps no longer than it, up to MAX_STEPS_PER_FRAME of them, the rest of a hitch being dropped
+				float dtScaled = min(realDt * timeScale, MAX_STEPS_PER_FRAME * config.playback.fixedStepSeconds);
+				if (dtScaled > 0)
 				{
-					AdvanceOneStep();
-					accumulator -= step;
-					n++;
-				}
-
-				if (n == MAX_STEPS_PER_FRAME)
-				{
-					accumulator = 0;
+					// A little slack, so that a frame of exactly one step is not divided by rounding
+					int32 n = max(1, (int32)ceilf(dtScaled / (config.playback.fixedStepSeconds * 1.001f)));
+					float dtEach = dtScaled / (float)n;
+					for (int32 i = 0; i < n; i++)
+					{
+						AdvanceBy(dtEach);
+					}
 				}
 			}
 
@@ -944,16 +940,16 @@ namespace
 			UpdateLights();
 		}
 
+		// The single step is not slow motion: it is always one fixed step, whatever the time scale
 		void SingleStep() override
 		{
-			AdvanceOneStep();
+			AdvanceBy(config.playback.fixedStepSeconds);
 			UpdateLights();
 		}
 
 		void SetPaused(bool paused) override
 		{
 			isPaused = paused;
-			accumulator = 0;
 		}
 
 		bool IsPaused() const override
