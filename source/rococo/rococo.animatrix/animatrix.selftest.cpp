@@ -24,6 +24,8 @@ using namespace Rococo::Sex::SEXML;
 namespace
 {
 	constexpr cstr HOT_RELOAD_PRESET = "!animatrix/selftest.hotreload.sexml";
+	// Beside the presets and not in the dolls folder: the file monitor of Wine reports nothing from a subfolder, though the monitor asks for the whole tree. Presets with .hotreload. in the name are not offered
+	constexpr cstr HOT_RELOAD_DOLL = "!animatrix/selftest.hotreload.doll.sexml";
 
 	// The Windows virtual key codes of the keys the app answers to, as a person presses them
 	enum : uint16
@@ -71,6 +73,10 @@ namespace
 				StageTelemetry t;
 				host.GetTelemetry(t);
 				SelfTestPrintf("  %d doll sections textured, %d without their texture%s\n", t.texturedSections, t.untexturedSections, options.assets.length() > 0 ? "" : " (no -assets:)");
+				if (options.assets.length() > 0 && *host.DollError() == 0)
+				{
+					Check(t.texturedSections > 0, "with -assets:%s the folder named by the doll file supplies %d textured sections", options.assets.c_str(), t.texturedSections);
+				}
 			}
 
 			try
@@ -84,6 +90,8 @@ namespace
 				TestTurning();
 				TestPlayback();
 				TestHotReload();
+				TestDollFile();
+				TestLighting();
 				TestStatusLine();
 			}
 			catch (IException& ex)
@@ -257,6 +265,7 @@ namespace
 
 			ExpectError("an unknown walk parameter", "(Animatrix (Version 1))\n(Doll (Path \"!x.doll.s\") (Body Body) (LeftLeg \"a b c\") (RightLeg \"d e f\"))\n(Walk (Speedd 3))", "Speedd", 3);
 			ExpectError("a yaw out of range", "(Animatrix (Version 1))\n(Doll (Path \"!x.doll.s\") (Body Body) (LeftLeg \"a b c\") (RightLeg \"d e f\"))\n(Stage (Yaw 400))", "Yaw", 3);
+			ExpectError("an unknown directive on the first line, which is line 1 and not 0", "(Lightning (KeyIntensity 3))", "Lightning", 1);
 			ExpectError("an unknown directive", "(Animatrix (Version 1))\n(Doll (Path \"!x.doll.s\") (Body Body) (LeftLeg \"a b c\") (RightLeg \"d e f\"))\n(Lightning (KeyIntensity 3))", "Lightning", 3);
 		}
 
@@ -269,13 +278,13 @@ namespace
 				ParseConfig("bad", text, bad);
 				Check(false, "%s is an error", what);
 			}
-			catch (Sex::ParseException& ex)
-			{
-				Check(ex.Start().y == line && strstr(ex.Message(), mustMention) != nullptr, "%s is an error at line %d: %s", what, ex.Start().y, ex.Message());
-			}
 			catch (IException& ex)
 			{
-				Check(strstr(ex.Message(), mustMention) != nullptr, "%s is an error: %s", what, ex.Message());
+				// The message gives the position as "(line L pos P)", both counted from 1, as an editor counts them. A line of 0 or less is not checked
+				char want[32];
+				SafeFormat(want, "line %d ", line);
+				bool isAtLine = line <= 0 || strstr(ex.Message(), want) != nullptr;
+				Check(isAtLine && strstr(ex.Message(), mustMention) != nullptr, "%s is an error%s: %s", what, line > 0 ? " at its line" : "", ex.Message());
 			}
 		}
 
@@ -766,6 +775,171 @@ namespace
 					b.AddAtomicAttribute("NoSuchSetting", 1);
 					b.CloseDirective();
 				});
+		}
+
+		// ---- The doll file ----
+
+		static bool SameBones(const DollSettings& a, const DollSettings& b)
+		{
+			return Eq(a.path, b.path) && Eq(a.assetFolder, b.assetFolder) && Eq(a.body, b.body) && Eq(a.leftLeg, b.leftLeg) && Eq(a.rightLeg, b.rightLeg) && Eq(a.spine, b.spine) && a.sectionCount == b.sectionCount;
+		}
+
+		void TestDollFile()
+		{
+			SelfTestPrintf("Animatrix doll file:\n");
+
+			// The presets that ship take their doll from one doll file, so a doll is picked, and its textures changed, in one place
+			AnimatrixConfig first;
+			cstr presets[] = { "!animatrix/default.sexml", "!animatrix/sprint.sexml", "!animatrix/heavy_walk.sexml" };
+			bool isShared = true;
+			for (int32 i = 0; i < 3; i++)
+			{
+				cstr ping = presets[i];
+				AnimatrixConfig c;
+				try
+				{
+					LoadConfig(platform.os.installation, ping, c);
+					if (i == 0) first = c;
+					isShared = isShared && c.dollFile.length() > 0 && Eq(c.dollFile, first.dollFile) && SameBones(c.doll, first.doll) && c.doll.sectionCount > 0;
+				}
+				catch (IException& ex)
+				{
+					isShared = false;
+					SelfTestPrintf("    %s: %s\n", ping, ex.Message());
+				}
+			}
+			Check(isShared, "the shipped presets take the same doll, %d sections of it, from the doll file %s", first.doll.sectionCount, first.dollFile.c_str());
+
+			// A doll given inline still works, and a preset that gives it twice, or not at all, is an error
+			AnimatrixConfig inlined = first;
+			inlined.dollFile = "";
+			HString text;
+			FormatToString(inlined, text);
+			AnimatrixConfig parsed;
+			try
+			{
+				ParseConfig("inline", text, parsed);
+				Check(parsed.dollFile.length() == 0 && SameBones(parsed.doll, first.doll), "an inline (Doll ...) with its (Section ...) directives still parses to the same doll");
+			}
+			catch (IException& ex)
+			{
+				Check(false, "an inline doll parses: %s", ex.Message());
+			}
+
+			ExpectError("a preset with no doll", "(Animatrix (Version 1))", "DollFile", 0);
+			ExpectError("a preset with the doll both inline and in a file", "(Animatrix (Version 1) (DollFile \"!x.doll.sexml\"))\n(Doll (Path \"!x.doll.s\") (Body Body) (LeftLeg \"a b c\") (RightLeg \"d e f\"))", "both", 0);
+
+			try
+			{
+				DollSettings d;
+				ParseDollFile("bad.doll", "(Doll (Path \"!x.doll.s\") (Body Body) (LeftLeg \"a b c\") (RightLeg \"d e f\"))\n(Stage (Yaw 3))", d);
+				Check(false, "a doll file with a (Stage ...) is an error");
+			}
+			catch (IException& ex)
+			{
+				Check(strstr(ex.Message(), "Stage") != nullptr && strstr(ex.Message(), "line 2 ") != nullptr, "a doll file with a (Stage ...) on its line 2 is refused: %s", ex.Message());
+			}
+
+			// -doll: picks the doll file without touching the preset, by ping path or by name. A doll file of the self-test stands in for another doll
+			WideFilePath sysPath;
+			platform.os.installation.ConvertPingPathToSysPath(HOT_RELOAD_DOLL, sysPath);
+			HString previousPreset = host.PresetPingPath();
+
+			DollSettings other = first.doll;
+			other.armSwing = !first.doll.armSwing;
+			try
+			{
+				SaveDollFile(sysPath, other);
+			}
+			catch (IException& ex)
+			{
+				Check(false, "could write %s: %s", HOT_RELOAD_DOLL, ex.Message());
+				return;
+			}
+
+			// The new file's events are let go by first, as TestHotReload does
+			int32 before = host.HotReloadCount();
+			WaitForHotReload(before, 1500);
+
+			// A name is a file of the doll folder
+			host.SetDollOverride("marysue");
+			bool isShown = host.LoadPreset("!animatrix/sprint.sexml");
+			Check(isShown && Eq(host.Config().dollFile, "!animatrix/dolls/marysue.doll.sexml") && SameBones(host.Config().doll, first.doll), "-doll: with a name finds the file in the doll folder: %s", host.Config().dollFile.c_str());
+
+			host.SetDollOverride(HOT_RELOAD_DOLL);
+			isShown = host.LoadPreset("!animatrix/default.sexml");
+			Check(isShown && Eq(host.Config().dollFile, HOT_RELOAD_DOLL) && host.Config().doll.armSwing == other.armSwing, "-doll: with a ping path shows that doll file in the default preset (ArmSwing %d)", host.Config().doll.armSwing ? 1 : 0);
+
+			// Saving a doll file that is on show reloads it, with the new model and textures
+			DollSettings changed = other;
+			changed.armSwing = first.doll.armSwing;
+			changed.sections[0].hidden = !other.sections[0].hidden;
+			before = host.HotReloadCount();
+			SaveDollFile(sysPath, changed);
+			WaitForHotReload(before, 5000);
+			Check(host.HotReloadCount() > before && host.Config().doll.armSwing == changed.armSwing && host.Config().doll.sections[0].hidden == changed.sections[0].hidden, "saving the doll file on show reloads it (%d reloads, ArmSwing %d, section 0 hidden %d)", host.HotReloadCount() - before, host.Config().doll.armSwing ? 1 : 0, host.Config().doll.sections[0].hidden ? 1 : 0);
+
+			// A doll file with an error is reported with its line, and the last good doll stays
+			OS::SleepUntilAsync(1200);
+			OS::SaveSXMLBySysPath(sysPath, false, [](ISEXMLBuilder& b)
+				{
+					b.AddDirective("Doll");
+					b.AddAtomicAttribute("NoSuchSetting", 1);
+					b.CloseDirective();
+				});
+			before = host.HotReloadCount();
+			WaitForHotReload(before, 5000);
+			Check(host.HotReloadCount() > before && host.Config().doll.sections[0].hidden == changed.sections[0].hidden && strstr(host.Status(), "NoSuchSetting") != nullptr, "a saved doll file with an error is reported and the last good doll stays: %s", host.Status());
+
+			// Without the override the preset's own doll file is back
+			host.SetDollOverride("");
+			isShown = host.LoadPreset(previousPreset);
+			Check(isShown && Eq(host.Config().dollFile, first.dollFile) && SameBones(host.Config().doll, first.doll), "without -doll: the preset's own doll file %s is back", host.Config().dollFile.c_str());
+
+			IO::TryDeleteFile(sysPath);
+		}
+
+		// ---- Lighting ----
+
+		// The key light is the one that makes the shadow. It must be on the side of her that the camera sees, and, with the camera beside her, on the side she faces, so that it lights her front and not her back
+		void TestLighting()
+		{
+			SelfTestPrintf("Animatrix lighting:\n");
+
+			ECameraMode modes[] = { ECameraMode::Side, ECameraMode::ThreeQuarterRear, ECameraMode::Front, ECameraMode::Orbit };
+			for (ECameraMode mode : modes)
+			{
+				AnimatrixConfig c = baseline;
+				c.stage.camera = mode;
+				host.ShowConfig(c);
+				host.Execute(EAnimatrixAction::ViewReset);
+				SetPaused(false);
+				host.AdvanceFrames(30);
+
+				Vec3 eye, target, key;
+				host.GetCameraPose(eye, target);
+				bool hasKey = host.TryGetKeyLight(key);
+				Check(hasKey, "the %s camera sees a scene with a key light", CameraModeName(mode));
+				if (!hasKey) continue;
+
+				Vec2 toEye{ eye.x - target.x, eye.y - target.y };
+				Vec2 toKey{ key.x - target.x, key.y - target.y };
+				toEye = toEye * (1.0f / Length(toEye));
+				toKey = toKey * (1.0f / Length(toKey));
+				float onCameraSide = toEye.x * toKey.x + toEye.y * toKey.y;
+				Check(onCameraSide > 0.5f && key.z > target.z, "the key light is on the camera's side of her, and above her, in the %s camera (cos %.2f, height %.2f)", CameraModeName(mode), onCameraSide, key.z - target.z);
+
+				if (mode == ECameraMode::Side || mode == ECameraMode::ThreeQuarterRear)
+				{
+					Radians heading = Telemetry().heading;
+					Vec2 front{ cosf(heading.radians), sinf(heading.radians) };
+					float cameraFront = toEye.x * front.x + toEye.y * front.y;
+					float keyFront = toKey.x * front.x + toKey.y * front.y;
+					Check(keyFront > cameraFront + 0.2f, "the key light is nearer the way she faces than the camera is in the %s camera, so it lights her front (%.2f against %.2f)", CameraModeName(mode), keyFront, cameraFront);
+				}
+			}
+
+			Fresh();
 		}
 
 		// ---- What the platform logs ----

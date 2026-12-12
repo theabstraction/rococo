@@ -3,36 +3,10 @@
 // The animatrix reads this file at start (-config:heavy_walk) or from the Preset buttons, and reloads it whenever it is saved. Save in the app writes heavy_walk.saved.sexml beside it, never this file.
 // Unknown directives and attributes are errors, reported with their line in the status line of the panel. Walk parameters left out keep the defaults of Rococo::Dolls::IK::WalkSettings (rococo.dolls.walk.h)
 
-(Animatrix (Version 1) (Name "Heavy walk"))
+(Animatrix (Version 1) (Name "Heavy walk") (DollFile "!animatrix/dolls/marysue.doll.sexml"))
 
-// The doll: no bone name or path is known to the C++, they are all here. Legs and arms are bone chains, hip or shoulder to ankle or wrist. The Body walks and the followers copy its pose (IDollHouse.FollowIK)
-// ModelForward is the direction the doll faces in the model space of its bind pose. Pelvis is only read for the telemetry
-(Doll
-	(Path "!models/MarySue.doll.s")
-	(Body "Body")
-	(#List Followers Face Hair)
-	(LeftLeg "thigh_l calf_l foot_l")
-	(RightLeg "thigh_r calf_r foot_r")
-	(LeftArm "upperarm_l lowerarm_l hand_l")
-	(RightArm "upperarm_r lowerarm_r hand_r")
-	(Spine "spine_01 spine_02 spine_03 spine_04")
-	(Pelvis "pelvis")
-	(ArmSwing true)
-	(#Vec3 ModelForward 1 0 0)
-)
-
-// The textures of the sections, read from the cooked assets when the app has -assets:<dir> (e.g. -assets:D:\work\assets-cooked\), else from content\textures\dolls\. A missing texture is skipped and the section stays flat coloured
-(Section (SubModel "Body") (Index 0) (Colour "!textures/dolls/MarySue/V1/Body.dds") (Normal "!textures/dolls/MarySue/V1/Body_n.dds") (SRMF "!textures/dolls/MarySue/V1/Body_SRMF.dds"))
-(Section (SubModel "Face") (Index 0) (Colour "!textures/dolls/MarySue/V1/Head.dds") (Normal "!textures/dolls/MarySue/V1/Head_n.dds") (SRMF "!textures/dolls/MarySue/V1/Head_SRMF.dds"))
-(Section (SubModel "Face") (Index 1) (Colour "!textures/dolls/MarySue/V1/Teeth_Color.dds") (Normal "!textures/dolls/MarySue/V1/Teeth_n.dds"))
-(Section (SubModel "Face") (Index 2) (Hidden true)) // Saliva, translucent
-(Section (SubModel "Face") (Index 3) (Colour "!textures/dolls/MarySue/V1/Eyes.dds") (Normal "!textures/dolls/MarySue/V1/Eyes_n.dds"))
-(Section (SubModel "Face") (Index 4) (Colour "!textures/dolls/MarySue/V1/Eyes.dds") (Normal "!textures/dolls/MarySue/V1/Eyes_n.dds"))
-(Section (SubModel "Face") (Index 5) (Hidden true)) // Eye shell, translucent
-(Section (SubModel "Face") (Index 6) (Colour "!textures/dolls/MarySue/V1/Eyelashes.dds") (AlphaClip true))
-(Section (SubModel "Face") (Index 7) (Hidden true)) // Eye edge, translucent
-(Section (SubModel "Face") (Index 8) (Hidden true)) // Cartilage, translucent
-(Section (SubModel "Hair") (Index 0) (Colour "!textures/dolls/MarySue/V1/Hair.dds") (HairTangent "!textures/dolls/MarySue/V1/HairTangent.dds") (AlphaClip true) (TwoSided true))
+// The doll, its bones and the textures of its sections are in the doll file, and no bone name or path is known to the C++. -doll:<name or ping path> picks another doll file without editing this one.
+// The doll file is hot reloaded too: save it and the doll is rebuilt on show
 
 // The track runs along +x from 0 to TrackLength, centred on y = 0, with a marker every MarkerSpacing metres (brighter every 5 m, yellow every 10 m). At the far end she is taken back to the start, still running
 // Camera: Side, ThreeQuarterRear, Front or Orbit. CameraHeight is the height above the floor of the point the camera looks at. StepsEnabled puts the (Step ...) boxes on the track and in the walk's floor
@@ -46,9 +20,9 @@
 
 // The look of the stage. The three lights follow her and keep their places relative to the camera, so the side of her that you see is always lit: a warm key light that casts the only shadow, a cool fill, and a rim light from behind her.
 // SkyBox is a folder with posx, negx, posy, negy, posz and negz images, shown as the sky and reflected by her shiny parts; blank for a plain dark sky. SkyBrightness, Ambient and Reflection scale the sky as seen, the ambient light it gives and its reflection, 0 to 16. Exposure is 1/64 to 64
-// KeyIntensity, FillIntensity and RimIntensity are 0 to 16, 0 turning that light off. KeyAzimuth is degrees round her from the camera, anticlockwise seen from above, and KeyElevation degrees above the horizon, 5 to 85
+// KeyIntensity, FillIntensity and RimIntensity are 0 to 16, 0 turning that light off. KeyAzimuth is degrees round her from the camera towards the side she faces, so the key lights her front (negative lights her from behind), and KeyElevation degrees above the horizon, 5 to 85
 // The shadow: if she shows stripes on herself, raise ShadowNormalOffset (texels, 0 to 8) first, then ShadowSlopeBias (0 to 16) and ShadowDepthBias (0 to 100000). A larger ShadowMapSize (256 to 8192) sharpens the edge. ShadowFilterRadius 0 to 3 softens it
-(Lighting (SkyBox "!textures/t3d/skybox/YokohamaSmall/") (SkyBoxExtension "jpg") (SkyBrightness 1) (Ambient 1) (Reflection 1) (Exposure 1) (KeyIntensity 4) (KeyAzimuth 40) (KeyElevation 40) (FillIntensity 2) (RimIntensity 3.5)
+(Lighting (SkyBox "!textures/t3d/skybox/YokohamaSmall/") (SkyBoxExtension "jpg") (SkyBrightness 1) (Ambient 1) (Reflection 1) (Exposure 1) (KeyIntensity 4) (KeyAzimuth 40) (KeyElevation 40) (FillIntensity 0.5) (RimIntensity 1.2)
 	(ShadowMapSize 4096) (ShadowFilterRadius 2) (ShadowNormalOffset 3) (ShadowDepthBias 128) (ShadowSlopeBias 3) (ShadowBiasClamp 0.005))
 
 // Every field of Rococo::Dolls::IK::WalkSettings, named with a capital first letter. Angles are degrees. Changed from the defaults are marked <<

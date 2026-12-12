@@ -70,6 +70,7 @@ namespace Rococo::Animatrix
 	struct DollSettings
 	{
 		HString path;                        // Ping path of the doll, such as !models/<name>.doll.s
+		HString assetFolder;                 // The ping folder, such as !textures/dolls/, whose files -assets:<dir> takes from the cooked assets instead of content/. Blank if the doll has none
 		HString body;                        // The sub model that walks, such as Body
 		HString followers[MAX_DOLL_FOLLOWERS]; // Sub models that follow the body's IK (IDollHouse.FollowIK)
 		int32 followerCount = 0;
@@ -127,10 +128,10 @@ namespace Rococo::Animatrix
 		float reflection = 1.0f;              // ...and its reflection in shiny surfaces
 		float exposure = 1.0f;                // IRendererConfig.SetExposure, the multiplier on the lit scene before the tonemap
 		float keyIntensity = 4.0f;            // The diffuse of the key light, 0 to 16. 0 turns it off, and the shadow with it
-		Degrees keyAzimuth{ 40.0f };          // Round the doll from the camera, anticlockwise seen from above
+		Degrees keyAzimuth{ 40.0f };          // Round the doll from the camera, towards the side she faces, so that the key lights her front. Negative goes the other way, lighting her from behind
 		Degrees keyElevation{ 40.0f };        // Above the horizon, 5 to 85
-		float fillIntensity = 2.0f;           // The fill light, 0 to 16, 0 off. It is cool, low, and on the other side of the camera from the key
-		float rimIntensity = 3.5f;            // The rim light, 0 to 16, 0 off. It is behind her, to bring out her outline
+		float fillIntensity = 0.5f;           // The fill light, 0 to 16, 0 off. It is cool, low, and on the other side of the camera from the key
+		float rimIntensity = 1.2f;            // The rim light, 0 to 16, 0 off. It is behind her, to bring out her outline
 		int32 shadowMapSize = 4096;           // Texels on a side of the shadow map, 256 to 8192. IRendererConfig.SetShadowQuality
 		int32 shadowFilterRadius = 2;         // 0 to 3: the shadow edge is averaged over 2r + 1 texels
 		float shadowNormalOffset = 3.0f;      // Texels, 0 to 8: how far a surface is pushed along its normal before it looks up the shadow, which stops it shadowing itself at grazing light
@@ -143,7 +144,8 @@ namespace Rococo::Animatrix
 	struct AnimatrixConfig
 	{
 		HString name;                // A title for the GUI
-		DollSettings doll;
+		HString dollFile;            // Ping path of a doll SEXML file, such as !animatrix/dolls/marysue.doll.sexml, that gives the doll, its bones and its section textures. Blank if the doll is given inline with (Doll ...) and (Section ...)
+		DollSettings doll;           // The doll: from the doll file if there is one, else inline
 		StageSettings stage;
 		PlaybackSettings playback;
 		StageLighting lighting;
@@ -152,18 +154,28 @@ namespace Rococo::Animatrix
 
 	// ---- animatrix.config.cpp ----
 
-	// Parses the text of a SEXML file into the config, which is first reset to its defaults. Throws with the file name and the position of the error: an unknown directive or attribute, a value of the wrong kind,
-	// or a doll without the bones the walk needs
+	// Parses the text of a SEXML file into the config, which is first reset to its defaults. Throws with the file name and the position of the error (1 based): an unknown directive or attribute, a value of the wrong kind,
+	// or a doll without the bones the walk needs. The doll is either inline, with (Doll ...) and (Section ...), or in a file named by (Animatrix (DollFile "<ping path>")), in which case ParseConfig sets only config.dollFile and
+	// leaves config.doll for ResolveDollFile
 	void ParseConfig(cstr name, cstr sexmlText, AnimatrixConfig& config);
 
-	// Loads and parses the file at the ping path, as ParseConfig does
-	void LoadConfig(IO::IInstallation& installation, cstr pingPath, AnimatrixConfig& config);
+	// Parses the text of a doll file, which holds one (Doll ...) and its (Section ...) directives and nothing else, into the doll settings
+	void ParseDollFile(cstr name, cstr sexmlText, DollSettings& doll);
+
+	// Loads the doll file of config.dollFile into config.doll. A blank pingOverride leaves config.dollFile as it is, and does nothing if that is blank too, the doll then being inline. Otherwise the override replaces the doll of the config, inline or not
+	void ResolveDollFile(IO::IInstallation& installation, AnimatrixConfig& config, cstr pingOverride);
+
+	// Loads and parses the file at the ping path, as ParseConfig does, and then loads the doll file, as ResolveDollFile does. On an error the config is left half filled, with its dollFile set if it got that far
+	void LoadConfig(IO::IInstallation& installation, cstr pingPath, AnimatrixConfig& config, cstr dollPingOverride = nullptr);
 
 	// Writes the config as SEXML, every field, so that ParseConfig gives back exactly the same config
 	void FormatConfig(const AnimatrixConfig& config, Strings::StringBuilder& sb);
 
 	// Saves the config as SEXML at the system path
 	void SaveConfig(crwstr sysPath, const AnimatrixConfig& config);
+
+	// Saves the doll as a doll file at the system path, which ParseDollFile gives back
+	void SaveDollFile(crwstr sysPath, const DollSettings& doll);
 
 	// The parameters of the walk that the SEXML files hold, one for each field of IK::WalkSettings
 	[[nodiscard]] int32 WalkParameterCount();
@@ -215,6 +227,7 @@ namespace Rococo::Animatrix
 		Degrees viewPitch;      // How far the view is tilted up from the camera's own elevation
 		float viewZoom;         // The camera's distance as a multiple of the config's
 		bool isSpinning;        // The turntable is turning her
+		Degrees heading;        // The way she faces, degrees anticlockwise from +x seen from above
 	};
 
 	ROCOCO_INTERFACE IStage
@@ -347,8 +360,9 @@ namespace Rococo::Animatrix
 	// What the command line gave, see animatrix.main.win32.cpp
 	struct AnimatrixOptions
 	{
-		HString assets;          // -assets:<dir> the cooked assets, for the doll's textures (!textures/dolls/), else blank
+		HString assets;          // -assets:<dir> the cooked assets, which stand in for the doll's AssetFolder, else blank
 		HString config;          // -config:<file> a ping path, such as !animatrix/sprint.sexml, or the name of a file in content/animatrix/, else blank for default.sexml
+		HString doll;            // -doll:<file> the doll SEXML to use instead of the preset's: a ping path, such as !animatrix/dolls/marysue.doll.sexml, or a name, such as marysue, for content/animatrix/dolls/<name>.doll.sexml. Blank for the preset's own
 		float speed = -1.0f;     // -speed:<m/s> overrides the preset's Playback Speed when 0 or more
 		float timeScale = -1.0f; // -timescale:<x> overrides the preset's Playback TimeScale when more than 0
 		bool isSelfTest = false; // -selftest runs the self-tests on the third frame and reports them to the self-test log
@@ -369,6 +383,9 @@ namespace Rococo::Animatrix
 		// Asks the OS for the files that changed, as every frame does, which hot reloads the active preset if it is one
 		virtual void PumpFileChanges() = 0;
 
+		// Sets the doll file as -doll: does: a ping path, or the name of a file in content/animatrix/dolls/ such as marysue, or blank for the doll file each preset names. It applies to presets loaded after, and to hot reloads
+		virtual void SetDollOverride(cstr pingPathOrName) = 0;
+
 		// Loads the preset at the ping path and shows it. False, with the reason in Status, if it cannot be loaded
 		virtual bool LoadPreset(cstr pingPath) = 0;
 
@@ -388,6 +405,9 @@ namespace Rococo::Animatrix
 		virtual void GetTelemetry(StageTelemetry& telemetry) const = 0;
 		[[nodiscard]] virtual bool TryGetLiveWalkSettings(Dolls::IK::WalkSettings& walk) const = 0;
 		virtual void GetCameraPose(Vec3& eye, Vec3& target) const = 0;
+
+		// The position of the light that casts the shadow, as the renderer is given it. False if the scene has no lights
+		[[nodiscard]] virtual bool TryGetKeyLight(Vec3& position) const = 0;
 
 		// The camera as the renderer is given it: worldToCamera takes a world point to camera space, x right, y up, looking down -z
 		virtual void GetWorldToCamera(Matrix4x4& worldToCamera) const = 0;

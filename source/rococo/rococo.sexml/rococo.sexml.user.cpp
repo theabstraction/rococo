@@ -96,7 +96,7 @@ namespace Rococo::OS
 		Assign(u8Path, wFullName);
 				
 		Auto<ISParser> parser = CreateSexParser_2_0(*allocator);
-		Auto<ISourceCode> src = parser->ProxySourceBuffer(onLoadFile.result.c_str(), (int) onLoadFile.result.length(), Vec2i{ 0,0 }, u8Path);
+		Auto<ISourceCode> src = parser->ProxySourceBuffer(onLoadFile.result.c_str(), (int) onLoadFile.result.length(), Vec2i{ 1,1 }, u8Path);
 		Auto<ISParserTree> tree;
 
 		try
@@ -203,7 +203,7 @@ namespace Rococo::OS
 		Assign(u8Path, filename);
 
 		Auto<ISParser> parser = CreateSexParser_2_0(*allocator);
-		Auto<ISourceCode> src = parser->ProxySourceBuffer(onLoadFile.result.c_str(), (int)onLoadFile.result.length(), Vec2i{ 0,0 }, u8Path);
+		Auto<ISourceCode> src = parser->ProxySourceBuffer(onLoadFile.result.c_str(), (int)onLoadFile.result.length(), Vec2i{ 1,1 }, u8Path);
 		Auto<ISParserTree> tree;
 
 		try
@@ -229,7 +229,7 @@ namespace Rococo::OS
 		AutoFree<IAllocatorSupervisor> allocator = Rococo::Memory::CreateBlockAllocator(65_kilobytes, 0, "LoadUserDataAllocator");
 
 		Auto<ISParser> parser = CreateSexParser_2_0(*allocator);
-		Auto<ISourceCode> src = parser->ProxySourceBuffer(s, StringLength(s), Vec2i{0,0}, name);
+		Auto<ISourceCode> src = parser->ProxySourceBuffer(s, StringLength(s), Vec2i{ 1,1 }, name);
 		Auto<ISParserTree> tree;
 
 		try

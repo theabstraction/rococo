@@ -1,0 +1,32 @@
+// MarySue: the doll, the bones of her walk and the textures of her sections, for the animatrix presets that name this file with (Animatrix (DollFile "!animatrix/dolls/marysue.doll.sexml")), or -doll:marysue
+// The animatrix hot reloads this file when it is saved. Only (Doll ...) and (Section ...) belong here; unknown directives and attributes are errors, reported with their line in the status line of the panel
+
+// No bone name or path is known to the C++, they are all here. Legs and arms are bone chains, hip or shoulder to ankle or wrist. The Body walks and the followers copy its pose (IDollHouse.FollowIK)
+// ModelForward is the direction the doll faces in the model space of its bind pose. Pelvis is only read for the telemetry
+(Doll
+	(Path "!models/MarySue.doll.s")
+	(AssetFolder "!textures/dolls/") // -assets:<dir> stands in for this folder, so her textures come from the cooked assets
+	(Body "Body")
+	(#List Followers Face Hair)
+	(LeftLeg "thigh_l calf_l foot_l")
+	(RightLeg "thigh_r calf_r foot_r")
+	(LeftArm "upperarm_l lowerarm_l hand_l")
+	(RightArm "upperarm_r lowerarm_r hand_r")
+	(Spine "spine_01 spine_02 spine_03 spine_04")
+	(Pelvis "pelvis")
+	(ArmSwing true)
+	(#Vec3 ModelForward 1 0 0)
+)
+
+// The textures of the sections, read from the cooked assets when the app has -assets:<dir> (e.g. -assets:D:\work\assets-cooked\), else from content\textures\dolls\. A missing texture is skipped and the section stays flat coloured
+(Section (SubModel "Body") (Index 0) (Colour "!textures/dolls/MarySue/V1/Body.dds") (Normal "!textures/dolls/MarySue/V1/Body_n.dds") (SRMF "!textures/dolls/MarySue/V1/Body_SRMF.dds"))
+(Section (SubModel "Face") (Index 0) (Colour "!textures/dolls/MarySue/V1/Head.dds") (Normal "!textures/dolls/MarySue/V1/Head_n.dds") (SRMF "!textures/dolls/MarySue/V1/Head_SRMF.dds"))
+(Section (SubModel "Face") (Index 1) (Colour "!textures/dolls/MarySue/V1/Teeth_Color.dds") (Normal "!textures/dolls/MarySue/V1/Teeth_n.dds"))
+(Section (SubModel "Face") (Index 2) (Hidden true)) // Saliva, translucent
+(Section (SubModel "Face") (Index 3) (Colour "!textures/dolls/MarySue/V1/Eyes.dds") (Normal "!textures/dolls/MarySue/V1/Eyes_n.dds"))
+(Section (SubModel "Face") (Index 4) (Colour "!textures/dolls/MarySue/V1/Eyes.dds") (Normal "!textures/dolls/MarySue/V1/Eyes_n.dds"))
+(Section (SubModel "Face") (Index 5) (Hidden true)) // Eye shell, translucent
+(Section (SubModel "Face") (Index 6) (Colour "!textures/dolls/MarySue/V1/Eyelashes.dds") (AlphaClip true))
+(Section (SubModel "Face") (Index 7) (Hidden true)) // Eye edge, translucent
+(Section (SubModel "Face") (Index 8) (Hidden true)) // Cartilage, translucent
+(Section (SubModel "Hair") (Index 0) (Colour "!textures/dolls/MarySue/V1/Hair.dds") (HairTangent "!textures/dolls/MarySue/V1/HairTangent.dds") (AlphaClip true) (TwoSided true))

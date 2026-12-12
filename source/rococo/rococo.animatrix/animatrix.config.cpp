@@ -257,6 +257,7 @@ namespace
 				}
 			}
 			else if (Eq(a.Name(), "Name")) config.name = GetString(a);
+			else if (Eq(a.Name(), "DollFile")) config.dollFile = GetString(a);
 			else ThrowUnknown(d, a);
 		}
 	}
@@ -268,6 +269,7 @@ namespace
 			auto& a = d.GetAttributeByIndex(i);
 			cstr name = a.Name();
 			if (Eq(name, "Path")) doll.path = GetString(a);
+			else if (Eq(name, "AssetFolder")) doll.assetFolder = GetString(a);
 			else if (Eq(name, "Body")) doll.body = GetString(a);
 			else if (Eq(name, "Followers"))
 			{
@@ -593,47 +595,98 @@ namespace Rococo::Animatrix
 					else ThrowSex(d.S(), "Unknown directive (%s ...). Known: Animatrix, Doll, Section, Stage, Step, Playback, Lighting, Walk", fqName);
 				}
 
-				if (!hasDoll)
+				bool isDollFile = config.dollFile.length() > 0;
+				if (!hasDoll && !isDollFile)
 				{
-					ThrowSex(items.S(), "The file has no (Doll ...) directive");
+					ThrowSex(items.S(), "The file has no (Doll ...) directive and no (Animatrix (DollFile \"<ping path>\"))");
 				}
 
-				RequireDoll(items, config.doll);
+				if (isDollFile && (hasDoll || config.doll.sectionCount > 0))
+				{
+					ThrowSex(items.S(), "The doll is given by both (DollFile \"%s\") and inline (Doll ...) or (Section ...) directives. Use one or the other", config.dollFile.c_str());
+				}
+
+				if (!isDollFile)
+				{
+					RequireDoll(items, config.doll);
+				}
 			});
 	}
 
-	void LoadConfig(IO::IInstallation& installation, cstr pingPath, AnimatrixConfig& config)
+	void ParseDollFile(cstr name, cstr sexmlText, DollSettings& doll)
 	{
-		WideFilePath sysPath;
-		installation.ConvertPingPathToSysPath(pingPath, sysPath);
+		doll = DollSettings();
 
-		AutoFree<IExpandingBuffer> buffer = CreateExpandingBuffer(64_kilobytes);
-		installation.LoadResource(pingPath, *buffer, 4_megabytes);
+		OS::ParseSXMLFromString(name, sexmlText, [&doll](const ISEXMLDirectiveList& items)
+			{
+				bool hasDoll = false;
+				for (size_t i = 0; i < items.NumberOfDirectives(); i++)
+				{
+					auto& d = items[i];
+					cstr fqName = d.FQName();
+					if (Eq(fqName, "Doll")) { ParseDoll(d, doll); hasDoll = true; }
+					else if (Eq(fqName, "Section")) ParseSection(d, doll);
+					else ThrowSex(d.S(), "Unknown directive (%s ...) in a doll file. Known: Doll, Section", fqName);
+				}
 
-		// The buffer is not null terminated
-		HString text;
+				if (!hasDoll)
+				{
+					ThrowSex(items.S(), "The doll file has no (Doll ...) directive");
+				}
+
+				RequireDoll(items, doll);
+			});
+	}
+
+	namespace
+	{
+		// The text of the file at the ping path, null terminated
+		HString LoadText(IO::IInstallation& installation, cstr pingPath)
 		{
+			AutoFree<IExpandingBuffer> buffer = CreateExpandingBuffer(64_kilobytes);
+			installation.LoadResource(pingPath, *buffer, 4_megabytes);
+
+			// The buffer is not null terminated
 			size_t len = buffer->Length();
 			char* copy = new char[len + 1];
 			memcpy(copy, buffer->GetData(), len);
 			copy[len] = 0;
-			text = copy;
+			HString text = copy;
 			delete[] copy;
+			return text;
 		}
-
-		ParseConfig(pingPath, text.c_str(), config);
 	}
 
-	void BuildConfig(const AnimatrixConfig& config, ISEXMLBuilder& b)
+	void ResolveDollFile(IO::IInstallation& installation, AnimatrixConfig& config, cstr pingOverride)
 	{
-		b.AddDirective("Animatrix");
-		b.AddAtomicAttribute("Version", (int32)1);
-		b.AddStringLiteral("Name", config.name.c_str());
-		b.CloseDirective();
+		if (pingOverride != nullptr && *pingOverride != 0)
+		{
+			config.dollFile = pingOverride;
+			config.doll = DollSettings();
+		}
 
-		auto& doll = config.doll;
+		if (config.dollFile.length() == 0)
+		{
+			return;
+		}
+
+		HString text = LoadText(installation, config.dollFile.c_str());
+		ParseDollFile(config.dollFile.c_str(), text.c_str(), config.doll);
+	}
+
+	void LoadConfig(IO::IInstallation& installation, cstr pingPath, AnimatrixConfig& config, cstr dollPingOverride)
+	{
+		HString text = LoadText(installation, pingPath);
+		ParseConfig(pingPath, text.c_str(), config);
+		ResolveDollFile(installation, config, dollPingOverride);
+	}
+
+	// The (Doll ...) and (Section ...) directives, as they stand in a doll file or inline in a preset
+	void BuildDoll(const DollSettings& doll, ISEXMLBuilder& b)
+	{
 		b.AddDirective("Doll");
 		b.AddStringLiteral("Path", doll.path.c_str());
+		b.AddStringLiteral("AssetFolder", doll.assetFolder.c_str());
 		b.AddStringLiteral("Body", doll.body.c_str());
 		b.OpenListAttribute("Followers");
 		for (int32 i = 0; i < doll.followerCount; i++)
@@ -665,6 +718,24 @@ namespace Rococo::Animatrix
 			b.AddAtomicAttribute("Hidden", s.hidden);
 			b.AddAtomicAttribute("TwoSided", s.twoSided);
 			b.CloseDirective();
+		}
+	}
+
+	void BuildConfig(const AnimatrixConfig& config, ISEXMLBuilder& b)
+	{
+		b.AddDirective("Animatrix");
+		b.AddAtomicAttribute("Version", (int32)1);
+		b.AddStringLiteral("Name", config.name.c_str());
+		if (config.dollFile.length() > 0)
+		{
+			b.AddStringLiteral("DollFile", config.dollFile.c_str());
+		}
+		b.CloseDirective();
+
+		// A doll from a doll file is not written out: the file keeps it
+		if (config.dollFile.length() == 0)
+		{
+			BuildDoll(config.doll, b);
 		}
 
 		auto& stage = config.stage;
@@ -737,6 +808,15 @@ namespace Rococo::Animatrix
 	{
 		AutoFree<ISEXMLBuilder> b = CreateSEXMLBuilder(sb, false);
 		BuildConfig(config, *b);
+	}
+
+	void SaveDollFile(crwstr sysPath, const DollSettings& doll)
+	{
+		OS::SaveSXMLBySysPath(sysPath, false, [&doll](ISEXMLBuilder& b)
+			{
+				BuildDoll(doll, b);
+				b.ValidateClosed();
+			});
 	}
 
 	void SaveConfig(crwstr sysPath, const AnimatrixConfig& config)

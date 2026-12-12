@@ -29,6 +29,7 @@ using namespace Rococo::Dolls::IK;
 namespace
 {
 	constexpr cstr PRESET_FOLDER = "!animatrix/";
+	constexpr cstr DOLL_FOLDER = "!animatrix/dolls/";
 	constexpr cstr DEFAULT_PRESET = "!animatrix/default.sexml";
 	constexpr cstr SELFTEST_PRESET = "!animatrix/selftest.hotreload.sexml";
 	constexpr int32 MAX_PRESETS = 64;
@@ -96,6 +97,9 @@ namespace
 
 		AnimatrixConfig config;
 		HString presetPing;
+		HString dollOverride;   // The ping path of -doll:, or blank
+		HString assetFolderInUse; // The AssetFolder that -assets: stands in for
+		HString watchedDoll;    // The doll file whose changes reload the preset: the one the preset names, or the override, even if it failed to load
 		HString presets[MAX_PRESETS];
 		int32 presetCount = 0;
 		HString status;
@@ -231,7 +235,7 @@ namespace
 
 					U8FilePath u8;
 					Assign(u8, item.itemRelContainer);
-					if (!EndsWith(u8, ".sexml") || EndsWith(u8, ".hotreload.sexml")) return;
+					if (!EndsWith(u8, ".sexml") || strstr(u8, ".hotreload.") != nullptr) return;
 
 					if (app->presetCount < MAX_PRESETS)
 					{
@@ -273,6 +277,37 @@ namespace
 			return -1;
 		}
 
+		// The doll's textures come from the cooked assets, as HV and mhost take them: -assets:<dir> stands in for the folder the doll file names, before the stage loads the textures
+		void UseAssets(const AnimatrixConfig& c)
+		{
+			if (options.assets.length() == 0 || c.doll.assetFolder.length() == 0 || Eq(c.doll.assetFolder, assetFolderInUse))
+			{
+				return;
+			}
+
+			WideFilePath wPath;
+			Format(wPath, L"%hs", options.assets.c_str());
+			platform.os.installation.AddAssetDirectoryOverride(wPath, c.doll.assetFolder.c_str());
+			assetFolderInUse = c.doll.assetFolder;
+		}
+
+		// A ping path as it is, else the name of a doll file in the doll folder: marysue is !animatrix/dolls/marysue.doll.sexml
+		static void ToDollPing(cstr name, char* ping, size_t capacity)
+		{
+			if (name == nullptr || *name == 0)
+			{
+				*ping = 0;
+			}
+			else if (*name == '!' || *name == '#')
+			{
+				SafeFormat(ping, capacity, "%s", name);
+			}
+			else
+			{
+				SafeFormat(ping, capacity, "%s%s%s", DOLL_FOLDER, name, EndsWith(name, ".sexml") ? "" : ".doll.sexml");
+			}
+		}
+
 		static void ToPresetPing(cstr name, char* ping, size_t capacity)
 		{
 			if (name == nullptr || *name == 0)
@@ -302,9 +337,15 @@ namespace
 		// Loads the preset. On an error the config is left as it was and the status says what went wrong and where
 		bool TryLoad(cstr pingPath, AnimatrixConfig& target)
 		{
+			if (dollOverride.length() > 0)
+			{
+				watchedDoll = dollOverride;
+			}
+
 			try
 			{
-				LoadConfig(platform.os.installation, pingPath, target);
+				LoadConfig(platform.os.installation, pingPath, target, dollOverride.length() > 0 ? dollOverride.c_str() : nullptr);
+				watchedDoll = target.dollFile;
 				return true;
 			}
 			catch (Sex::ParseException& ex)
@@ -313,6 +354,11 @@ namespace
 			}
 			catch (IException& ex)
 			{
+				// A doll file that fails to load is still the one to watch, so that fixing and saving it reloads the preset
+				if (target.dollFile.length() > 0)
+				{
+					watchedDoll = target.dollFile;
+				}
 				SetStatus("%s: %s", pingPath, ex.Message());
 			}
 			return false;
@@ -328,6 +374,7 @@ namespace
 
 			presetPing = pingPath;
 			config = loaded;
+			UseAssets(config);
 			stage->Build(config);
 			ReportDollError("Loaded");
 			return true;
@@ -354,6 +401,7 @@ namespace
 			}
 
 			config = loaded;
+			UseAssets(config);
 			bool isRebuilt = stage->Apply(config);
 			char verb[128];
 			SafeFormat(verb, "%s: %s", why, isRebuilt ? "stage rebuilt from" : "walk applied live from");
@@ -436,13 +484,9 @@ namespace
 
 		void OnCreate() override
 		{
-			if (options.assets.length() > 0)
-			{
-				// The doll's textures come from the cooked assets, as HV and mhost take them
-				WideFilePath wPath;
-				Format(wPath, L"%hs", options.assets.c_str());
-				platform.os.installation.AddAssetDirectoryOverride(wPath, "!textures/dolls/");
-			}
+			char dollPing[U8FilePath::CAPACITY];
+			ToDollPing(options.doll, dollPing, sizeof dollPing);
+			dollOverride = dollPing;
 
 			gui->Build();
 			ScanPresets();
@@ -466,6 +510,7 @@ namespace
 			if (options.speed >= 0) config.playback.speed = options.speed;
 			if (options.timeScale > 0) config.playback.timeScale = options.timeScale;
 
+			UseAssets(config);
 			stage->Build(config);
 
 			if (keptError.length() > 0)
@@ -541,6 +586,11 @@ namespace
 			{
 				hotReloads++;
 				ReloadPreset("Hot reload");
+			}
+			else if (watchedDoll.length() > 0 && platform.os.installation.DoPingsMatch(pingName, watchedDoll))
+			{
+				hotReloads++;
+				ReloadPreset("Hot reload of the doll file");
 			}
 			else if (EndsWith(pingName, ".sexml"))
 			{
@@ -714,6 +764,13 @@ namespace
 			platform.os.installation.OS().EnumerateModifiedFiles(*this);
 		}
 
+		void SetDollOverride(cstr pingPathOrName) override
+		{
+			char ping[U8FilePath::CAPACITY];
+			ToDollPing(pingPathOrName, ping, sizeof ping);
+			dollOverride = ping;
+		}
+
 		bool LoadPreset(cstr pingPath) override
 		{
 			return SwitchPreset(pingPath);
@@ -722,6 +779,7 @@ namespace
 		void ShowConfig(const AnimatrixConfig& shown) override
 		{
 			config = shown;
+			UseAssets(config);
 			stage->Build(config);
 		}
 
@@ -773,6 +831,18 @@ namespace
 		void GetCameraPose(Vec3& eye, Vec3& target) const override
 		{
 			stage->GetCameraPose(eye, target);
+		}
+
+		bool TryGetKeyLight(Vec3& position) const override
+		{
+			Lights lights = platform.graphics.scene.GetLights();
+			if (lights.lightArray == nullptr || lights.count == 0)
+			{
+				return false;
+			}
+
+			position = lights.lightArray[0].position;
+			return true;
 		}
 
 		void GetWorldToCamera(Matrix4x4& worldToCamera) const override

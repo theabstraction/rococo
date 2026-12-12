@@ -67,7 +67,8 @@ namespace
 		ov.position = p;
 		ov.normal = n;
 		ov.uv = Vec2{ u, v };
-		ov.material.colour = colour;
+		// The alpha of a vertex colour is how much of the material texture is blended in over the colour (SampleMaterialByVectors in mplat.api.hlsl). These meshes have no texture, so the blend is 0: with the 255 of an opaque colour the shader sampled slice 0 of the material array, which is black
+		ov.material.colour = RGBAb(colour.red, colour.green, colour.blue, 0);
 		ov.material.gloss = 0.1f;
 		return ov;
 	}
@@ -335,7 +336,28 @@ namespace
 			return centre + Vec3{ radius * Cos(elevation) * Cos(azimuth), radius * Cos(elevation) * Sin(azimuth), radius * Sin(elevation) };
 		}
 
+		// +1 if the doll's front is on the anticlockwise side of the camera's direction seen from above, -1 if it is on the clockwise side. The key light goes to that side, so that it lights the front of her that the camera sees
+		// instead of her back. With the camera dead ahead or dead behind either side will do, so the last is kept
+		float FrontSide()
+		{
+			Degrees heading = hasDoll ? status.heading : Degrees{ direction > 0 ? 0.0f : 180.0f };
+			Radians h = heading;
+			Vec3 toEye = cameraEye - cameraTarget;
+			float horizontal = sqrtf(toEye.x * toEye.x + toEye.y * toEye.y);
+			if (horizontal > 0.001f)
+			{
+				float cross = (toEye.x * sinf(h.radians) - toEye.y * cosf(h.radians)) / horizontal;
+				if (fabsf(cross) > 0.05f)
+				{
+					frontSide = cross > 0 ? 1.0f : -1.0f;
+				}
+			}
+			return frontSide;
+		}
+
 		// Three point lighting that follows the doll and keeps its place relative to the camera: a warm key that casts the shadow, a cool fill from the other side, and a rim from behind her
+		float frontSide = 1.0f;
+
 		void UpdateLights()
 		{
 			auto& li = config.lighting;
@@ -344,15 +366,16 @@ namespace
 			Vec3 focus = hasDoll ? status.root : Vec3{ 2.0f, 0, config.stage.floorHeight };
 			Vec3 chest{ focus.x, focus.y, config.stage.floorHeight + CHEST_HEIGHT };
 
+			float side = FrontSide();
 			LightSpec key;
-			key.position = PlaceLight(chest, li.keyAzimuth, li.keyElevation, KEY_DISTANCE);
+			key.position = PlaceLight(chest, Degrees{ side * li.keyAzimuth.degrees }, li.keyElevation, KEY_DISTANCE);
 			key.direction = chest - key.position;
 			key.fov = Degrees{ 60.0f };
 			key.diffuse = RGBA(li.keyIntensity, li.keyIntensity * 0.93f, li.keyIntensity * 0.82f, 1.0f);
 			key.ambience = RGBA(0.45f, 0.5f, 0.6f, 0.5f);
 			key.cutoffAngle = Degrees{ 30.0f };
 			key.cutoffPower = 10.0f;
-			key.attenuation = -0.3f;
+			key.attenuation = -0.5f; // pow(R^2, -0.5): the 1/R fall off that t3d lights MarySue with, so a diffuse of 4 gives her 0.9 at 4.5 m, not the 1.6 that -0.3 gave and that burned out the lit side
 			key.nearPlane = Metres{ 1.0f };
 			key.farPlane = Metres{ 20.0f };
 			key.fogConstant = -0.02f;
@@ -382,8 +405,8 @@ namespace
 				sb.SetLightEnabled(slot, intensity > 0);
 			};
 
-			spot(1, Degrees{ -li.keyAzimuth.degrees - 15.0f }, Degrees{ 12.0f }, FILL_DISTANCE, RGBA(0.62f, 0.74f, 1.0f, 1.0f), li.fillIntensity, 50);
-			spot(2, Degrees{ -150.0f }, Degrees{ 35.0f }, RIM_DISTANCE, RGBA(1.0f, 0.95f, 0.9f, 1.0f), li.rimIntensity, 40);
+			spot(1, Degrees{ -side * (li.keyAzimuth.degrees + 15.0f) }, Degrees{ 12.0f }, FILL_DISTANCE, RGBA(0.62f, 0.74f, 1.0f, 1.0f), li.fillIntensity, 50);
+			spot(2, Degrees{ -side * 150.0f }, Degrees{ 35.0f }, RIM_DISTANCE, RGBA(1.0f, 0.95f, 0.9f, 1.0f), li.rimIntensity, 40);
 		}
 
 		void DestroyDoll()
@@ -1042,6 +1065,7 @@ namespace
 			t.viewYaw = viewYaw;
 			t.viewPitch = viewPitch;
 			t.viewZoom = viewZoom;
+			t.heading = hasDoll ? status.heading : Degrees{ direction > 0 ? 0.0f : 180.0f };
 			t.isSpinning = isSpinning;
 
 			if (hasDoll)

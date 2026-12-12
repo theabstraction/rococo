@@ -1,7 +1,8 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 // The entry point of rococo.animatrix, as Hyperverse's: the command line, then mplat runs the app.
 // -null-renderer and -frames:N are mplat's, see rococo.mplat.startup.h. The animatrix's own:
-//   -assets:<dir>       the cooked assets, such as D:\work\assets-cooked\, from which the doll's textures (!textures/dolls/) are read
+//   -assets:<dir>       the cooked assets, such as D:\work\assets-cooked\, which stand in for the AssetFolder of the doll file (!textures/dolls/ for MarySue), from which her textures are read
+//   -doll:<file>        the doll SEXML to use in place of the preset's: a ping path such as !animatrix/dolls/marysue.doll.sexml, or a name in content\animatrix\dolls\ such as marysue
 //   -config:<file>      the preset to start with: a ping path such as !animatrix/sprint.sexml, or a name in content\animatrix\ such as sprint. Defaults to default.sexml
 //   -speed:<m/s>        overrides the preset's Playback Speed, 0 to 6
 //   -timescale:<x>      overrides the preset's Playback TimeScale, 0.05 to 2
@@ -64,6 +65,9 @@ int CALLBACK WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 
 		CLI::GetCommandLineArgument("-config:"_fstring, lpCmdLine, text, sizeof text, "");
 		options.config = text;
+
+		CLI::GetCommandLineArgument("-doll:"_fstring, lpCmdLine, text, sizeof text, "");
+		options.doll = text;
 
 		options.speed = GetFloatArgument("-speed:", lpCmdLine, -1.0f);
 		options.timeScale = GetFloatArgument("-timescale:", lpCmdLine, -1.0f);
