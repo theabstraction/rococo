@@ -882,7 +882,7 @@ namespace
 
 				// The target, in camera space, is ahead (-z) and centred
 				Vec4 t = world * Vec4{ target.x, target.y, target.z, 1.0f };
-				float dist = sqrtf(t.x * t.x + t.y * t.y + t.z * t.z);
+				float dist = Length(Vec3{ t.x, t.y, t.z });
 				bool isCentred = dist > 0.1f && t.z < 0 && fabsf(t.x) < 0.01f * dist && fabsf(t.y) < 0.01f * dist;
 				Check(isCentred, "the %s camera looks at the doll (target in camera space %.3f %.3f %.3f)", CameraModeName(mode), t.x, t.y, t.z);
 			}

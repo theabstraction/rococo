@@ -9,7 +9,7 @@
 #include <rococo.os.h>
 #include <components/rococo.ecs.h>
 #include <components/rococo.components.body.h>
-#include <math.h>
+#include <math.h> // atan2f, fmodf, expf and powf, which rococo.maths does not wrap
 
 using namespace Rococo;
 using namespace Rococo::Strings;
@@ -33,11 +33,6 @@ namespace
 
 	// At most this many fixed steps a frame, so a hitch does not snowball
 	constexpr int32 MAX_STEPS_PER_FRAME = 8;
-
-	float Clamp(float x, float lo, float hi)
-	{
-		return x < lo ? lo : (x > hi ? hi : x);
-	}
 
 	ObjectVertex MakeVertex(cr_vec3 p, cr_vec3 n, RGBAb colour, float u, float v)
 	{
@@ -76,26 +71,18 @@ namespace
 	// The rotation about z that turns the model's forward to the heading, in degrees anticlockwise from +x
 	Matrix4x4 HeadingMatrix(cr_vec3 modelForward, float headingDegrees, cr_vec3 position)
 	{
-		float modelYaw = atan2f(modelForward.y, modelForward.x);
-		float theta = headingDegrees * 0.01745329252f - modelYaw;
-		float c = cosf(theta);
-		float s = sinf(theta);
-		Matrix4x4 m = Matrix4x4::Identity();
-		m.row0 = Vec4{ c, -s, 0, position.x };
-		m.row1 = Vec4{ s,  c, 0, position.y };
-		m.row2 = Vec4{ 0,  0, 1, position.z };
+		Radians modelYaw{ atan2f(modelForward.y, modelForward.x) };
+		Radians theta{ Degrees{ headingDegrees } - modelYaw };
+		Matrix4x4 m = Matrix4x4::RotateRHAnticlockwiseZ(theta);
+		m.SetPosition(position);
 		return m;
 	}
 
-	Vec3 Normalized(cr_vec3 v)
+	// The unit vector along v, or +x if v is too short to have a direction
+	Vec3 NormalizedOrX(cr_vec3 v)
 	{
-		float len = sqrtf(v.x * v.x + v.y * v.y + v.z * v.z);
-		return len > 1.0e-6f ? Vec3{ v.x / len, v.y / len, v.z / len } : Vec3{ 1, 0, 0 };
-	}
-
-	Vec3 CrossV(cr_vec3 a, cr_vec3 b)
-	{
-		return Vec3{ a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x };
+		Vec3 n;
+		return TryNormalize(v, n) ? n : Vec3{ 1, 0, 0 };
 	}
 
 	class Stage final : public IStage
@@ -227,7 +214,7 @@ namespace
 			{
 				auto& step = st.steps[i];
 				float top = z + step.height;
-				AddBox(mb, step.startX, -halfWidth, top > z ? z : top, step.startX + step.length, halfWidth, top > z ? top : z, stepTop, stepSide);
+				AddBox(mb, step.startX, -halfWidth, min(top, z), step.startX + step.length, halfWidth, max(top, z), stepTop, stepSide);
 			}
 
 			if (st.stepCount == 0)
@@ -280,7 +267,7 @@ namespace
 			Vec3 focus = hasDoll ? status.root : Vec3{ 2.0f, 0, config.stage.floorHeight };
 			LightSpec light;
 			light.position = Vec3{ focus.x - 2.0f * direction, focus.y + 2.5f, config.stage.floorHeight + 5.0f };
-			light.direction = Normalized(Vec3{ focus.x - light.position.x, focus.y - light.position.y, focus.z + 0.8f - light.position.z });
+			light.direction = NormalizedOrX(Vec3{ focus.x - light.position.x, focus.y - light.position.y, focus.z + 0.8f - light.position.z });
 			light.fov = Degrees{ 90.0f };
 			light.diffuse = RGBA(3.0f, 3.0f, 2.9f, 1.0f);
 			light.ambience = RGBA(0.55f, 0.57f, 0.62f, 0.5f);
@@ -548,7 +535,7 @@ namespace
 
 			float dx = status.root.x - lastRoot.x;
 			float dy = status.root.y - lastRoot.y;
-			distance += sqrtf(dx * dx + dy * dy);
+			distance += Length(Vec2{ dx, dy });
 			lastRoot = status.root;
 
 			if (status.steps != lastStepCount)
@@ -585,9 +572,7 @@ namespace
 			Vec3 target{ focus.x, focus.y, st.floorHeight + st.cameraHeight };
 
 			float k = isCameraSnapped ? 1.0f - expf(-8.0f * realDt) : 1.0f;
-			cameraTarget.x += (target.x - cameraTarget.x) * k;
-			cameraTarget.y += (target.y - cameraTarget.y) * k;
-			cameraTarget.z += (target.z - cameraTarget.z) * k;
+			cameraTarget = Lerp(cameraTarget, target, k);
 			isCameraSnapped = true;
 
 			float d = st.cameraDistance;
@@ -602,9 +587,9 @@ namespace
 				break;
 			case ECameraMode::Orbit:
 				{
-					float yaw = orbitYaw * 0.01745329252f;
-					float pitch = orbitPitch * 0.01745329252f;
-					offset = Vec3{ orbitDistance * cosf(pitch) * cosf(yaw), orbitDistance * cosf(pitch) * sinf(yaw), orbitDistance * sinf(pitch) };
+					Radians yaw = Degrees{ orbitYaw };
+					Radians pitch = Degrees{ orbitPitch };
+					offset = Vec3{ orbitDistance * Cos(pitch) * Cos(yaw), orbitDistance * Cos(pitch) * Sin(yaw), orbitDistance * Sin(pitch) };
 				}
 				break;
 			default:
@@ -613,13 +598,13 @@ namespace
 				break;
 			}
 
-			cameraEye = Vec3{ cameraTarget.x + offset.x, cameraTarget.y + offset.y, cameraTarget.z + offset.z };
+			cameraEye = cameraTarget + offset;
 
 			// Camera space: x right, y up, looking down -z. The camera's orientation is the rotation whose columns are those axes in world space
-			Vec3 forward = Normalized(Vec3{ cameraTarget.x - cameraEye.x, cameraTarget.y - cameraEye.y, cameraTarget.z - cameraEye.z });
-			Vec3 right = Normalized(CrossV(forward, Vec3{ 0, 0, 1 }));
-			Vec3 up = CrossV(right, forward);
-			Vec3 back{ -forward.x, -forward.y, -forward.z };
+			Vec3 forward = NormalizedOrX(cameraTarget - cameraEye);
+			Vec3 right = NormalizedOrX(Cross(forward, Vec3{ 0, 0, 1 }));
+			Vec3 up = Cross(right, forward);
+			Vec3 back = -forward;
 
 			Matrix4x4 rotation = Matrix4x4::Identity();
 			rotation.row0 = Vec4{ right.x, up.x, back.x, 0 };
@@ -657,8 +642,8 @@ namespace
 		void Build(const AnimatrixConfig& newConfig) override
 		{
 			config = newConfig;
-			timeScale = Clamp(config.playback.timeScale, MIN_TIME_SCALE, MAX_TIME_SCALE);
-			targetSpeed = Clamp(config.playback.speed, 0, MAX_SPEED);
+			timeScale = clamp(config.playback.timeScale, MIN_TIME_SCALE, MAX_TIME_SCALE);
+			targetSpeed = clamp(config.playback.speed, 0.0f, MAX_SPEED);
 			stepsEnabled = config.stage.stepsEnabled;
 			cameraMode = config.stage.camera;
 			orbitDistance = config.stage.cameraDistance;
@@ -735,7 +720,7 @@ namespace
 
 		void Update(Seconds dt) override
 		{
-			float realDt = Clamp((float)dt, 0, 0.25f);
+			float realDt = clamp((float)dt, 0.0f, 0.25f);
 
 			if (!isPaused)
 			{
@@ -779,7 +764,7 @@ namespace
 
 		void SetTimeScale(float scale) override
 		{
-			timeScale = Clamp(scale, MIN_TIME_SCALE, MAX_TIME_SCALE);
+			timeScale = clamp(scale, MIN_TIME_SCALE, MAX_TIME_SCALE);
 		}
 
 		float TimeScale() const override
@@ -789,7 +774,7 @@ namespace
 
 		void SetTargetSpeed(float metresPerSecond) override
 		{
-			targetSpeed = Clamp(metresPerSecond, 0, MAX_SPEED);
+			targetSpeed = clamp(metresPerSecond, 0.0f, MAX_SPEED);
 			if (hasDoll)
 			{
 				platform.world.dollHouse.SetWalkIntent(bodyId, Vec3{ direction, 0, 0 }, targetSpeed);
@@ -848,12 +833,12 @@ namespace
 		void OrbitBy(int32 dx, int32 dy) override
 		{
 			orbitYaw -= 0.3f * dx;
-			orbitPitch = Clamp(orbitPitch + 0.3f * dy, -10.0f, 80.0f);
+			orbitPitch = clamp(orbitPitch + 0.3f * dy, -10.0f, 80.0f);
 		}
 
 		void ZoomBy(int32 clicks) override
 		{
-			orbitDistance = Clamp(orbitDistance * powf(0.9f, (float)clicks), 1.0f, 40.0f);
+			orbitDistance = clamp(orbitDistance * powf(0.9f, (float)clicks), 1.0f, 40.0f);
 		}
 
 		void GetTelemetry(StageTelemetry& t) const override
@@ -880,8 +865,8 @@ namespace
 				t.isAirborne = status.isAirborne != 0;
 				t.leftPlanted = status.leftPlanted != 0;
 				t.rightPlanted = status.rightPlanted != 0;
-				t.leftFootHeight = (status.leftHeel.z < status.leftBall.z ? status.leftHeel.z : status.leftBall.z) - status.leftFloorHeight;
-				t.rightFootHeight = (status.rightHeel.z < status.rightBall.z ? status.rightHeel.z : status.rightBall.z) - status.rightFloorHeight;
+				t.leftFootHeight = min(status.leftHeel.z, status.leftBall.z) - status.leftFloorHeight;
+				t.rightFootHeight = min(status.rightHeel.z, status.rightBall.z) - status.rightFloorHeight;
 				t.hipHeight = pelvisHeight;
 				t.pelvisDrop = status.pelvisDrop;
 				t.walkState = (int32)platform.world.dollHouse.GetWalkState(bodyId);
