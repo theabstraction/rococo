@@ -12,6 +12,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.edge-dragger.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.editbox.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.float-range.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.floating-hint.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.foreign-host.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.game-options.bool.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.gui.retained\rococo.gr.game-options.choice.cpp" />

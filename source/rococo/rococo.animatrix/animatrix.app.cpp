@@ -995,6 +995,11 @@ namespace
 			gui->GetLayout(screenSpan, panelRect);
 		}
 
+		bool TryGetHintBox(HintBoxInfo& info) const override
+		{
+			return gui->TryGetHintBox(info);
+		}
+
 		EPanelTab SelectedTab() const override
 		{
 			return gui->SelectedTab();

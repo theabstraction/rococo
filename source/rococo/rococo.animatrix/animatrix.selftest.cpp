@@ -96,6 +96,7 @@ namespace
 				TestTabs();
 				TestWalkTuning();
 				TestTuningHighlight();
+				TestSliderHints();
 				TestBalanceTuning();
 				TestSaving();
 				TestCameras();
@@ -1061,6 +1062,209 @@ namespace
 			Check(isBob && isCleared, "hiding the panel clears the highlight");
 
 			SetPaused(false);
+			Fresh();
+		}
+
+		// ---- The floating hint box that describes the slider the cursor is over ----
+
+		static bool IsInsideScreen(const GuiRect& r, Vec2i span)
+		{
+			return r.left > 0 && r.top > 0 && r.right < span.x && r.bottom < span.y && r.right > r.left && r.bottom > r.top;
+		}
+
+		static bool AreOverlapped(const GuiRect& a, const GuiRect& b)
+		{
+			return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+		}
+
+		static bool IsSame(const GuiRect& a, const GuiRect& b)
+		{
+			return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom;
+		}
+
+		// What the hint box shows for one hovered slider, judged against what it should: its name and its words, wholly on the screen, off the panel and so off the slider, laid out where it was placed, and the tuning
+		// that lights her bones is the slider's own
+		struct HintJudgement
+		{
+			int32 hovered = 0;
+			int32 shown = 0;
+			int32 wrongText = 0;
+			int32 offScreen = 0;
+			int32 overlapping = 0;
+			int32 misplaced = 0;
+			int32 truncated = 0;
+			int32 outOfStep = 0;
+		};
+
+		void JudgeHint(HintJudgement& j, cstr title, cstr text, EWalkTuning tuning)
+		{
+			Vec2i span;
+			GuiRect panelRect;
+			host.GetPanelLayout(span, panelRect);
+
+			j.hovered++;
+			host.AdvanceFrames(1);
+
+			HintBoxInfo hint;
+			if (!host.TryGetHintBox(hint))
+			{
+				return;
+			}
+
+			j.shown++;
+			if (!Eq(hint.title, title) || !Eq(hint.text, text) || *hint.title == 0 || *hint.text == 0 || hint.lineCount <= 0) j.wrongText++;
+			if (!IsInsideScreen(hint.rect, span)) j.offScreen++;
+			if (AreOverlapped(hint.rect, hint.sliderRect) || AreOverlapped(hint.rect, panelRect)) j.overlapping++;
+			if (!IsSame(hint.rect, hint.laidOutRect)) j.misplaced++;
+			if (hint.isTruncated) j.truncated++;
+			if (Telemetry().tuning != tuning) j.outOfStep++;
+		}
+
+		void TestSliderHints()
+		{
+			SelfTestPrintf("Animatrix slider hints:\n");
+			Fresh();
+			MoveMouse(OFF_PANEL);
+			host.AdvanceFrames(2);
+
+			Vec2i span;
+			GuiRect panelRect;
+			host.GetPanelLayout(span, panelRect);
+			HintBoxInfo hint;
+			Check(!host.TryGetHintBox(hint), "with the cursor off the sliders there is no hint box");
+
+			// Every slider has a name and words of its own
+			int32 blank = 0;
+			int32 tooLong = 0;
+			for (int32 i = 0; i < (int32)EWalkTuning::Count; i++)
+			{
+				auto& spec = GetWalkTuning((EWalkTuning)i);
+				if (!spec.label || !*spec.label || !spec.hint || !*spec.hint) blank++;
+				if (spec.hint && StringLength(spec.hint) > 240) tooLong++;
+			}
+			for (int32 i = 0; i < (int32)EAnimatrixSetting::Count; i++)
+			{
+				cstr label = GetSettingLabel((EAnimatrixSetting)i);
+				cstr text = GetSettingHint((EAnimatrixSetting)i);
+				if (!label || !*label || !text || !*text) blank++;
+				if (text && StringLength(text) > 240) tooLong++;
+			}
+			Check(blank == 0 && tooLong == 0, "all %d sliders of the tabs and %d of the top bar have a name and a description of a sentence or two (%d blank, %d too long)", (int32)EWalkTuning::Count, (int32)EAnimatrixSetting::Count, blank, tooLong);
+
+			// The sliders of the top bar, always on show
+			{
+				HintJudgement j;
+				for (int32 i = 0; i < (int32)EAnimatrixSetting::Count; i++)
+				{
+					Vec2i point;
+					if (host.TryGetSliderPoint((EAnimatrixSetting)i, 0.5f, point))
+					{
+						MoveMouse(point);
+						JudgeHint(j, GetSettingLabel((EAnimatrixSetting)i), GetSettingHint((EAnimatrixSetting)i), EWalkTuning::None);
+					}
+				}
+				Check(j.hovered == (int32)EAnimatrixSetting::Count && j.shown == j.hovered && j.wrongText == 0 && j.offScreen == 0 && j.overlapping == 0 && j.misplaced == 0 && j.truncated == 0 && j.outOfStep == 0,
+					"hovering Speed, Time scale and Transparency shows each one's own hint, beside the panel: %d shown of %d, %d wrong, %d off the %d x %d screen, %d over the panel, %d misplaced, %d cut short, %d lighting bones",
+					j.shown, j.hovered, j.wrongText, j.offScreen, span.x, span.y, j.overlapping, j.misplaced, j.truncated, j.outOfStep);
+			}
+
+			// The sliders of the Walk, Run/Sprint and Torso/Arms tabs, each hovered at its middle: the hint is the slider's, and what lights her bones is the same slider
+			{
+				const EPanelTab tabs[3] = { EPanelTab::Walk, EPanelTab::Run, EPanelTab::Body };
+				int32 perTab[3] = { 0, 0, 0 };
+				HintJudgement j;
+				for (int32 t = 0; t < 3; t++)
+				{
+					ClickTab(tabs[t]);
+					for (int32 i = 0; i < (int32)EWalkTuning::Count; i++)
+					{
+						auto& spec = GetWalkTuning((EWalkTuning)i);
+						if (spec.tab != tabs[t])
+						{
+							continue;
+						}
+
+						if (HoverTuning((EWalkTuning)i))
+						{
+							int32 before = j.shown;
+							JudgeHint(j, spec.label, spec.hint, (EWalkTuning)i);
+							perTab[t] += j.shown - before;
+						}
+					}
+				}
+				Check(j.hovered == (int32)EWalkTuning::Count && j.shown == j.hovered && perTab[0] >= 10 && perTab[1] >= 10 && perTab[2] >= 10 && j.wrongText == 0 && j.offScreen == 0 && j.overlapping == 0 && j.misplaced == 0 && j.truncated == 0 && j.outOfStep == 0,
+					"hovering each of the %d sliders of the Walk (%d), Run/Sprint (%d) and Torso/Arms (%d) tabs shows its own hint: %d wrong, %d off the screen, %d over the panel or the slider, %d misplaced, %d cut short, %d out of step with the lit bones",
+					j.hovered, perTab[0], perTab[1], perTab[2], j.wrongText, j.offScreen, j.overlapping, j.misplaced, j.truncated, j.outOfStep);
+			}
+
+			// Anywhere on the row shows it, the name as well as the track, and it stands level with the row
+			ClickTab(EPanelTab::Walk);
+			if (HoverTuning(EWalkTuning::PelvisForward))
+			{
+				host.AdvanceFrames(1);
+				HintBoxInfo onTrack;
+				bool isOnTrack = host.TryGetHintBox(onTrack);
+				MoveMouse(Vec2i{ onTrack.sliderRect.left + 8, (onTrack.sliderRect.top + onTrack.sliderRect.bottom) / 2 });
+				host.AdvanceFrames(1);
+				HintBoxInfo onName;
+				bool isOnName = host.TryGetHintBox(onName);
+				Check(isOnTrack && isOnName && Eq(onName.title, "Pelvis forward") && IsSame(onTrack.rect, onName.rect) && Telemetry().tuning == EWalkTuning::PelvisForward && onName.rect.top <= onName.sliderRect.top && onName.rect.bottom > onName.sliderRect.top,
+					"the hint of Pelvis forward shows over its name as well as its track, %d lines, at y %d to %d beside the row at %d", onName.lineCount, onName.rect.top, onName.rect.bottom, onName.sliderRect.top);
+			}
+			else
+			{
+				Check(false, "Pelvis forward has a slider to hover");
+			}
+
+			// It is not in the way of a click or a drag: the slider under the cursor works as it always did, with the hint on show
+			{
+				WalkSettings live;
+				bool isClicked = ClickTuningSlider(EWalkTuning::LiftMetres, 0.5f);
+				bool isStillShown = host.TryGetHintBox(hint) && Eq(hint.title, "Step lift");
+				float lift = host.TryGetLiveWalkSettings(live) ? live.liftMetres : host.Config().walk.liftMetres;
+				Check(isClicked && isStillShown && Near(lift, 0.15f, 0.006f), "a click on Step lift with its hint on show sets it to %.3f m, and the hint stays", lift);
+
+				Vec2i from{ 0,0 }, to{ 0,0 };
+				bool hasPoints = host.TryGetTuningSliderPoint(EWalkTuning::LiftMetres, 0.1f, from) && host.TryGetTuningSliderPoint(EWalkTuning::LiftMetres, 0.9f, to);
+				MouseEvent me = {};
+				me.cursorPos = from;
+				host.SendMouse(me);
+				me.uButtons.data.buttonFlags = MouseEvent::LDown;
+				host.SendMouse(me);
+				me.uButtons.data.buttonFlags = 0;
+				me.cursorPos = to;
+				host.SendMouse(me);
+				host.AdvanceFrames(2);
+				bool isDragShown = host.TryGetHintBox(hint) && Eq(hint.title, "Step lift");
+				float dragged = host.TryGetLiveWalkSettings(live) ? live.liftMetres : host.Config().walk.liftMetres;
+
+				// Dragged off the panel the hint stays with the slider, and goes when the button comes up
+				me.cursorPos = OFF_PANEL;
+				host.SendMouse(me);
+				host.AdvanceFrames(1);
+				bool isHeld = host.TryGetHintBox(hint) && Eq(hint.title, "Step lift");
+				me.uButtons.data.buttonFlags = MouseEvent::LUp;
+				host.SendMouse(me);
+				bool isGone = !host.TryGetHintBox(hint);
+				Check(hasPoints && isDragShown && dragged > lift + 0.03f && isHeld && isGone, "dragging Step lift from 10%% to 90%% moves it from %.3f to %.3f m with its hint on show, which stays when the cursor is dragged off the panel and goes on letting go", lift, dragged);
+			}
+
+			// It goes as the cursor leaves the slider, and as the panel is hidden
+			HoverTuning(EWalkTuning::CrouchMetres);
+			host.AdvanceFrames(1);
+			bool isShown = host.TryGetHintBox(hint);
+			MoveMouse(OFF_PANEL);
+			bool isLeft = !host.TryGetHintBox(hint);
+			HoverTuning(EWalkTuning::CrouchMetres);
+			host.Execute(EAnimatrixAction::TogglePanel);
+			bool isHidden = !host.TryGetHintBox(hint) && host.IsPanelCollapsed();
+			host.AdvanceFrames(1);
+			bool isStillHidden = !host.TryGetHintBox(hint);
+			host.Execute(EAnimatrixAction::TogglePanel);
+			MoveMouse(OFF_PANEL);
+			host.AdvanceFrames(2); // GR lays the panel out again, which it did not while it was hidden
+			Check(isShown && isLeft && isHidden && isStillHidden && !host.TryGetHintBox(hint), "the hint goes when the cursor leaves the slider, and when the panel is hidden");
+
 			Fresh();
 		}
 

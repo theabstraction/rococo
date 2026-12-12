@@ -210,46 +210,46 @@ namespace
 	const Animatrix::WalkTuningSpec walkTunings[] =
 	{
 		// label             parameter               tab              min     max     quantum  format          bones                     guide                        gait
-		{ "Walk speed",      "Speed",                EPanelTab::Walk, 0.3f,   2.5f,   0.05f,   "%.2f m/s",     LEGS,                     EWalkGuide::StrideArc,       EWalkGait::Walk },
-		{ "Step time",       "StepSeconds",          EPanelTab::Walk, 0.25f,  1.0f,   0.01f,   "%.2f s",       LEGS,                     EWalkGuide::StrideArc,       EWalkGait::Walk },
-		{ "Double support",  "DoubleSupportSeconds", EPanelTab::Walk, 0.0f,   0.3f,   0.01f,   "%.2f s",       FEET,                     EWalkGuide::StrideArc,       EWalkGait::Walk },
-		{ "Longest stride",  "MaxStepMetres",        EPanelTab::Walk, 0.3f,   1.2f,   0.01f,   "%.2f m",       LEGS,                     EWalkGuide::StrideArc,       EWalkGait::Walk },
-		{ "Step lift",       "LiftMetres",           EPanelTab::Walk, 0.0f,   0.3f,   0.005f,  "%.3f m",       SHINS | FEET,             EWalkGuide::StrideArc,       EWalkGait::Walk },
-		{ "Crouch",          "CrouchMetres",         EPanelTab::Walk, 0.0f,   0.15f,  0.005f,  "%.3f m",       PELVIS | THIGHS | SHINS,  EWalkGuide::PelvisRiseBar,   EWalkGait::Walk },
-		{ "Hip bob",         "BobMetres",            EPanelTab::Walk, 0.0f,   0.08f,  0.001f,  "%.3f m",       PELVIS,                   EWalkGuide::PelvisRiseBar,   EWalkGait::Walk },
-		{ "Hip sway",        "ShiftMetres",          EPanelTab::Walk, 0.0f,   0.12f,  0.002f,  "%.3f m",       PELVIS,                   EWalkGuide::PelvisSwayBar,   EWalkGait::Walk },
-		{ "Pelvis forward",  "PelvisForwardMetres",  EPanelTab::Walk, -0.15f, 0.2f,   0.005f,  "%+.3f m",      PELVIS | THIGHS | SPINE,  EWalkGuide::PelvisForwardBar, EWalkGait::Walk },
-		{ "Walk lean",       "WalkLean",             EPanelTab::Walk, -10.0f, 25.0f,  0.5f,    "%.1f deg",     SPINE,                    EWalkGuide::TorsoPitchArc,   EWalkGait::Walk },
-		{ "Leg stretch",     "LegStretch",           EPanelTab::Walk, 0.8f,   1.0f,   0.005f,  "%.3f",         THIGHS | SHINS,           EWalkGuide::None,            EWalkGait::Walk },
-		{ "Knee pole",       "KneePoleMetres",       EPanelTab::Walk, 0.1f,   2.0f,   0.05f,   "%.2f m",       THIGHS | SHINS,           EWalkGuide::KneePole,        EWalkGait::Walk },
-		{ "Toe off",         "ToeOffPitch",          EPanelTab::Walk, 0.0f,   60.0f,  1.0f,    "%.0f deg",     FEET,                     EWalkGuide::FootPitchArc,    EWalkGait::Walk },
-		{ "Heel strike",     "HeelStrikePitch",      EPanelTab::Walk, 0.0f,   45.0f,  1.0f,    "%.0f deg",     FEET,                     EWalkGuide::FootPitchArc,    EWalkGait::Walk },
+		{ "Walk speed",      "Speed",                EPanelTab::Walk, 0.3f,   2.5f,   0.05f,   "%.2f m/s",     LEGS,                     EWalkGuide::StrideArc,       EWalkGait::Walk, "The fastest she will walk. Raise it for a brisker walk; the longest stride and the step time can still hold it lower." },
+		{ "Step time",       "StepSeconds",          EPanelTab::Walk, 0.25f,  1.0f,   0.01f,   "%.2f s",       LEGS,                     EWalkGuide::StrideArc,       EWalkGait::Walk, "How long each foot spends swinging through the air. Lower it for quick, short steps; raise it for slow, long ones." },
+		{ "Double support",  "DoubleSupportSeconds", EPanelTab::Walk, 0.0f,   0.3f,   0.01f,   "%.2f s",       FEET,                     EWalkGuide::StrideArc,       EWalkGait::Walk, "How long both feet stay on the floor between steps. Raise it for a careful, plodding walk; at 0 one foot lifts as the other lands." },
+		{ "Longest stride",  "MaxStepMetres",        EPanelTab::Walk, 0.3f,   1.2f,   0.01f,   "%.2f m",       LEGS,                     EWalkGuide::StrideArc,       EWalkGait::Walk, "The longest step her feet will take. Raise it to let her stride out further at speed; lower it for shorter steps, which cap how fast she can walk." },
+		{ "Step lift",       "LiftMetres",           EPanelTab::Walk, 0.0f,   0.3f,   0.005f,  "%.3f m",       SHINS | FEET,             EWalkGuide::StrideArc,       EWalkGait::Walk, "How high a swinging foot rises at mid step on flat ground. Raise it for a high march; lower it for a shuffle." },
+		{ "Crouch",          "CrouchMetres",         EPanelTab::Walk, 0.0f,   0.15f,  0.005f,  "%.3f m",       PELVIS | THIGHS | SHINS,  EWalkGuide::PelvisRiseBar,   EWalkGait::Walk, "How far her hips sit below full standing height while she walks. Raise it for bent knees and a lower body; at 0 she walks tall." },
+		{ "Hip bob",         "BobMetres",            EPanelTab::Walk, 0.0f,   0.08f,  0.001f,  "%.3f m",       PELVIS,                   EWalkGuide::PelvisRiseBar,   EWalkGait::Walk, "How far her hips rise at the middle of each step. Raise it for a bouncier walk; at 0 her hips stay level." },
+		{ "Hip sway",        "ShiftMetres",          EPanelTab::Walk, 0.0f,   0.12f,  0.002f,  "%.3f m",       PELVIS,                   EWalkGuide::PelvisSwayBar,   EWalkGait::Walk, "How far her hips shift sideways over the foot she is standing on. Raise it for a swaggering walk; at 0 they stay centred." },
+		{ "Pelvis forward",  "PelvisForwardMetres",  EPanelTab::Walk, -0.15f, 0.2f,   0.005f,  "%+.3f m",      PELVIS | THIGHS | SPINE,  EWalkGuide::PelvisForwardBar, EWalkGait::Walk, "How far her hips and body sit ahead of her feet while she moves, so her weight leads her legs. Raise it to tip her weight forwards, go negative to sit it back. It fades away when she stands still." },
+		{ "Walk lean",       "WalkLean",             EPanelTab::Walk, -10.0f, 25.0f,  0.5f,    "%.1f deg",     SPINE,                    EWalkGuide::TorsoPitchArc,   EWalkGait::Walk, "How far her torso tips forward while she walks. Raise it to lean her into each step; go negative to lean her back. It fades away when she stands still." },
+		{ "Leg stretch",     "LegStretch",           EPanelTab::Walk, 0.8f,   1.0f,   0.005f,  "%.3f",         THIGHS | SHINS,           EWalkGuide::None,            EWalkGait::Walk, "How far her legs may reach, as a fraction of their full length. Raise it for straighter, longer-reaching legs; lower it to keep the knees bent." },
+		{ "Knee pole",       "KneePoleMetres",       EPanelTab::Walk, 0.1f,   2.0f,   0.05f,   "%.2f m",       THIGHS | SHINS,           EWalkGuide::KneePole,        EWalkGait::Walk, "How far ahead of each leg the point her knee bends towards sits. Raise it to keep her knees pointing steadily forwards; lower it and the knees are turned aside more easily." },
+		{ "Toe off",         "ToeOffPitch",          EPanelTab::Walk, 0.0f,   60.0f,  1.0f,    "%.0f deg",     FEET,                     EWalkGuide::FootPitchArc,    EWalkGait::Walk, "How far her toes point down as a foot pushes off the floor. Raise it for a stronger roll through the toes; at 0 the foot lifts flat." },
+		{ "Heel strike",     "HeelStrikePitch",      EPanelTab::Walk, 0.0f,   45.0f,  1.0f,    "%.0f deg",     FEET,                     EWalkGuide::FootPitchArc,    EWalkGait::Walk, "How far her toes point up as a heel lands at the end of a step. Raise it for a more pronounced heel first landing; at 0 the foot lands flat." },
 
-		{ "Run above",       "RunThresholdSpeed",    EPanelTab::Run,  0.8f,   4.0f,   0.05f,   "%.2f m/s",     LEGS,                     EWalkGuide::None,            EWalkGait::Run },
-		{ "Top run speed",   "RunSpeed",             EPanelTab::Run,  2.0f,   9.0f,   0.1f,    "%.1f m/s",     LEGS,                     EWalkGuide::StrideArc,       EWalkGait::Run },
-		{ "Run step time",   "RunStepSeconds",       EPanelTab::Run,  0.2f,   0.8f,   0.01f,   "%.2f s",       LEGS,                     EWalkGuide::StrideArc,       EWalkGait::Run },
-		{ "Flight time",     "RunFlightSeconds",     EPanelTab::Run,  0.0f,   0.3f,   0.005f,  "%.3f s",       FEET,                     EWalkGuide::StrideArc,       EWalkGait::Run },
-		{ "Run stride",      "RunMaxStepMetres",     EPanelTab::Run,  0.6f,   2.4f,   0.02f,   "%.2f m",       LEGS,                     EWalkGuide::StrideArc,       EWalkGait::Run },
-		{ "Run lift",        "RunLiftMetres",        EPanelTab::Run,  0.05f,  0.5f,   0.005f,  "%.3f m",       SHINS | FEET,             EWalkGuide::StrideArc,       EWalkGait::Run },
-		{ "Run crouch",      "RunCrouchMetres",      EPanelTab::Run,  0.0f,   0.2f,   0.005f,  "%.3f m",       PELVIS | THIGHS | SHINS,  EWalkGuide::PelvisRiseBar,   EWalkGait::Run },
-		{ "Run bounce",      "RunBounceMetres",      EPanelTab::Run,  0.0f,   0.15f,  0.002f,  "%.3f m",       PELVIS,                   EWalkGuide::PelvisRiseBar,   EWalkGait::Run },
-		{ "Run accel",       "RunAcceleration",      EPanelTab::Run,  0.5f,   12.0f,  0.1f,    "%.1f m/s2",    LEGS | SPINE,             EWalkGuide::TorsoPitchArc,   EWalkGait::Run },
-		{ "Gait blend",      "RunBlendRate",         EPanelTab::Run,  0.5f,   12.0f,  0.1f,    "%.1f /s",      LEGS,                     EWalkGuide::None,            EWalkGait::Run },
-		{ "Run lean",        "RunLean",              EPanelTab::Run,  0.0f,   30.0f,  0.5f,    "%.1f deg",     PELVIS | SPINE,           EWalkGuide::TorsoPitchArc,   EWalkGait::Run },
-		{ "Landing impact",  "RunLandingImpact",     EPanelTab::Run,  0.0f,   3.0f,   0.05f,   "%.2f m/s",     PELVIS | THIGHS | SHINS,  EWalkGuide::PelvisDipBar,    EWalkGait::Run },
+		{ "Run above",       "RunThresholdSpeed",    EPanelTab::Run,  0.8f,   4.0f,   0.05f,   "%.2f m/s",     LEGS,                     EWalkGuide::None,            EWalkGait::Run, "The speed above which she breaks into a run. Raise it to keep her walking up to a higher speed; lower it to make her run sooner." },
+		{ "Top run speed",   "RunSpeed",             EPanelTab::Run,  2.0f,   9.0f,   0.1f,    "%.1f m/s",     LEGS,                     EWalkGuide::StrideArc,       EWalkGait::Run, "The fastest she will run, in metres a second. Raise it for a faster sprint; the run stride and run step time can still hold it lower." },
+		{ "Run step time",   "RunStepSeconds",       EPanelTab::Run,  0.2f,   0.8f,   0.01f,   "%.2f s",       LEGS,                     EWalkGuide::StrideArc,       EWalkGait::Run, "How long each foot spends swinging while she runs. Lower it for a quicker beat with more steps a second; raise it for slower steps." },
+		{ "Flight time",     "RunFlightSeconds",     EPanelTab::Run,  0.0f,   0.3f,   0.005f,  "%.3f s",       FEET,                     EWalkGuide::StrideArc,       EWalkGait::Run, "How long both feet are off the ground between running steps. Raise it for a more airborne, bounding run; at 0 she always has a foot down." },
+		{ "Run stride",      "RunMaxStepMetres",     EPanelTab::Run,  0.6f,   2.4f,   0.02f,   "%.2f m",       LEGS,                     EWalkGuide::StrideArc,       EWalkGait::Run, "The longest step her feet take while running. Raise it for longer bounds at speed; lower it for shorter steps, which cap her top running speed." },
+		{ "Run lift",        "RunLiftMetres",        EPanelTab::Run,  0.05f,  0.5f,   0.005f,  "%.3f m",       SHINS | FEET,             EWalkGuide::StrideArc,       EWalkGait::Run, "How high a swinging foot kicks up while she runs. Raise it for high knees and heels; lower it for a low, shuffling run." },
+		{ "Run crouch",      "RunCrouchMetres",      EPanelTab::Run,  0.0f,   0.2f,   0.005f,  "%.3f m",       PELVIS | THIGHS | SHINS,  EWalkGuide::PelvisRiseBar,   EWalkGait::Run, "How far her hips sit below standing height while she runs. Raise it for a lower, bent-kneed run; at 0 she runs tall." },
+		{ "Run bounce",      "RunBounceMetres",      EPanelTab::Run,  0.0f,   0.15f,  0.002f,  "%.3f m",       PELVIS,                   EWalkGuide::PelvisRiseBar,   EWalkGait::Run, "How much her hips rise and fall with each running stride. Raise it for a springier run; at 0 her hips stay level." },
+		{ "Run accel",       "RunAcceleration",      EPanelTab::Run,  0.5f,   12.0f,  0.1f,    "%.1f m/s2",    LEGS | SPINE,             EWalkGuide::TorsoPitchArc,   EWalkGait::Run, "How quickly she speeds up and slows down while running. Raise it for snappy changes of pace; lower it for a gradual build up." },
+		{ "Gait blend",      "RunBlendRate",         EPanelTab::Run,  0.5f,   12.0f,  0.1f,    "%.1f /s",      LEGS,                     EWalkGuide::None,            EWalkGait::Run, "How fast she changes between walking and running. Raise it for a quick switch; lower it for a slow, gradual change of gait." },
+		{ "Run lean",        "RunLean",              EPanelTab::Run,  0.0f,   30.0f,  0.5f,    "%.1f deg",     PELVIS | SPINE,           EWalkGuide::TorsoPitchArc,   EWalkGait::Run, "How far her torso tips forward when she is running flat out. Raise it for a stronger forward lean; at 0 she runs upright." },
+		{ "Landing impact",  "RunLandingImpact",     EPanelTab::Run,  0.0f,   3.0f,   0.05f,   "%.2f m/s",     PELVIS | THIGHS | SHINS,  EWalkGuide::PelvisDipBar,    EWalkGait::Run, "How hard each running step lands, as an impact speed. Raise it to make her hips sink deeper on every landing; at 0 she lands softly." },
 
-		{ "Arm swing",       "ArmSwingMetres",       EPanelTab::Body, 0.0f,   0.4f,   0.005f,  "%.3f m",       ARMS,                     EWalkGuide::ArmSwingArc,     EWalkGait::Walk },
-		{ "Arm hang",        "ArmHangFraction",      EPanelTab::Body, 0.4f,   1.0f,   0.01f,   "%.2f",         UPPER_ARMS | FOREARMS,    EWalkGuide::ArmSwingArc,     EWalkGait::Walk },
-		{ "Arms out",        "ArmOutwardsMetres",    EPanelTab::Body, -0.05f, 0.3f,   0.005f,  "%.3f m",       UPPER_ARMS | HANDS,       EWalkGuide::ArmSwingArc,     EWalkGait::Walk },
-		{ "Run arm swing",   "RunArmSwingMetres",    EPanelTab::Body, 0.0f,   0.6f,   0.005f,  "%.3f m",       ARMS,                     EWalkGuide::ArmSwingArc,     EWalkGait::Run },
-		{ "Run arm hang",    "RunArmHangFraction",   EPanelTab::Body, 0.3f,   1.0f,   0.01f,   "%.2f",         UPPER_ARMS | FOREARMS,    EWalkGuide::ArmSwingArc,     EWalkGait::Run },
-		{ "Lean per accel",  "LeanPerAcceleration",  EPanelTab::Body, 0.0f,   10.0f,  0.1f,    "%.1f deg",     PELVIS | SPINE,           EWalkGuide::TorsoPitchArc,   EWalkGait::Walk },
-		{ "Most lean",       "MaxLeanPitch",         EPanelTab::Body, 0.0f,   30.0f,  0.5f,    "%.1f deg",     PELVIS | SPINE,           EWalkGuide::TorsoPitchArc,   EWalkGait::Run },
-		{ "Bank per accel",  "BankPerAcceleration",  EPanelTab::Body, 0.0f,   10.0f,  0.1f,    "%.1f deg",     PELVIS | SPINE,           EWalkGuide::TorsoRollArc,    EWalkGait::Walk },
-		{ "Most bank",       "MaxLeanRoll",          EPanelTab::Body, 0.0f,   30.0f,  0.5f,    "%.1f deg",     PELVIS | SPINE,           EWalkGuide::TorsoRollArc,    EWalkGait::Walk },
-		{ "Lean rate",       "LeanRate",             EPanelTab::Body, 0.5f,   20.0f,  0.5f,    "%.1f /s",      SPINE,                    EWalkGuide::None,            EWalkGait::Walk },
-		{ "Landing dip",     "LandingDipMetres",     EPanelTab::Body, 0.0f,   0.15f,  0.002f,  "%.3f m",       PELVIS | THIGHS | SHINS,  EWalkGuide::PelvisDipBar,    EWalkGait::Run },
-		{ "Deepest dip",     "MaxLandingDipMetres",  EPanelTab::Body, 0.0f,   0.4f,   0.005f,  "%.3f m",       PELVIS | THIGHS | SHINS,  EWalkGuide::PelvisDipBar,    EWalkGait::Run },
+		{ "Arm swing",       "ArmSwingMetres",       EPanelTab::Body, 0.0f,   0.4f,   0.005f,  "%.3f m",       ARMS,                     EWalkGuide::ArmSwingArc,     EWalkGait::Walk, "How far her hands swing forwards and back against her legs while she walks. Raise it for a bigger swing; at 0 her arms hang still." },
+		{ "Arm hang",        "ArmHangFraction",      EPanelTab::Body, 0.4f,   1.0f,   0.01f,   "%.2f",         UPPER_ARMS | FOREARMS,    EWalkGuide::ArmSwingArc,     EWalkGait::Walk, "How low her hands hang below the shoulder while she walks, as a fraction of the arm's length. Raise it for straighter, lower arms; lower it for higher hands and bent elbows." },
+		{ "Arms out",        "ArmOutwardsMetres",    EPanelTab::Body, -0.05f, 0.3f,   0.005f,  "%.3f m",       UPPER_ARMS | HANDS,       EWalkGuide::ArmSwingArc,     EWalkGait::Walk, "How far her hands hang out to her sides. Raise it to hold her arms away from her body; at 0 they hang against her sides." },
+		{ "Run arm swing",   "RunArmSwingMetres",    EPanelTab::Body, 0.0f,   0.6f,   0.005f,  "%.3f m",       ARMS,                     EWalkGuide::ArmSwingArc,     EWalkGait::Run, "As Arm swing, but while she runs. Raise it for harder pumping arms; lower it for a calmer run." },
+		{ "Run arm hang",    "RunArmHangFraction",   EPanelTab::Body, 0.3f,   1.0f,   0.01f,   "%.2f",         UPPER_ARMS | FOREARMS,    EWalkGuide::ArmSwingArc,     EWalkGait::Run, "As Arm hang, but while she runs. Lower it to lift her hands higher with bent elbows; raise it for straighter, lower arms." },
+		{ "Lean per accel",  "LeanPerAcceleration",  EPanelTab::Body, 0.0f,   10.0f,  0.1f,    "%.1f deg",     PELVIS | SPINE,           EWalkGuide::TorsoPitchArc,   EWalkGait::Walk, "How far her torso tips forward as she speeds up, and back as she brakes. Raise it for a stronger lean into every change of pace; at 0 she does not lean when she accelerates." },
+		{ "Most lean",       "MaxLeanPitch",         EPanelTab::Body, 0.0f,   30.0f,  0.5f,    "%.1f deg",     PELVIS | SPINE,           EWalkGuide::TorsoPitchArc,   EWalkGait::Run, "The most her torso may tip forwards or back, whatever else asks for. Raise it to allow deeper leans; lower it to keep her more upright." },
+		{ "Bank per accel",  "BankPerAcceleration",  EPanelTab::Body, 0.0f,   10.0f,  0.1f,    "%.1f deg",     PELVIS | SPINE,           EWalkGuide::TorsoRollArc,    EWalkGait::Walk, "How far her torso rolls into a turn. Raise it for a stronger bank, like a cyclist; at 0 she stays upright through turns." },
+		{ "Most bank",       "MaxLeanRoll",          EPanelTab::Body, 0.0f,   30.0f,  0.5f,    "%.1f deg",     PELVIS | SPINE,           EWalkGuide::TorsoRollArc,    EWalkGait::Walk, "The most her torso may roll sideways. Raise it to allow deeper banking into turns; lower it to keep her more upright." },
+		{ "Lean rate",       "LeanRate",             EPanelTab::Body, 0.5f,   20.0f,  0.5f,    "%.1f /s",      SPINE,                    EWalkGuide::None,            EWalkGait::Walk, "How quickly her torso follows the lean it is asked for. Raise it for a snappy response; lower it for a slow, lazy lean." },
+		{ "Landing dip",     "LandingDipMetres",     EPanelTab::Body, 0.0f,   0.15f,  0.002f,  "%.3f m",       PELVIS | THIGHS | SHINS,  EWalkGuide::PelvisDipBar,    EWalkGait::Run, "How far her hips dip for each metre a second of landing impact. Raise it for deeper, springier landings; at 0 she does not dip." },
+		{ "Deepest dip",     "MaxLandingDipMetres",  EPanelTab::Body, 0.0f,   0.4f,   0.005f,  "%.3f m",       PELVIS | THIGHS | SHINS,  EWalkGuide::PelvisDipBar,    EWalkGait::Run, "The deepest her hips may sink on any landing. Raise it to allow big drops; lower it to keep landings shallow." },
 	};
 
 	static_assert(sizeof(walkTunings) / sizeof(walkTunings[0]) == (size_t)Animatrix::EWalkTuning::Count, "Every EWalkTuning needs a slider in walkTunings, in the order of the enum");
@@ -640,6 +640,36 @@ namespace Rococo::Animatrix
 		int32 i = (int32)tuning;
 		if (i < 0 || i >= (int32)EWalkTuning::Count) Throw(0, "%s: tuning %d out of range", __FUNCTION__, i);
 		return walkTunings[i];
+	}
+
+	struct SettingText
+	{
+		cstr label;
+		cstr hint;
+	};
+
+	// The sliders above the tabs, in the order of EAnimatrixSetting
+	const SettingText settingTexts[] =
+	{
+		{ "Time scale", "How fast the simulation plays. Lower it for slow motion, to study a single step; raise it above 1 to play faster than real time." },
+		{ "Speed", "How fast she is asked to travel along the track, in metres a second. Raise it to take her from a stroll to a run; at 0 she stops and settles her feet." },
+		{ "Transparency", "How see through her body is. Raise it to fade her skin away and show the bones inside; at 0 she is solid." }
+	};
+
+	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
+
+	cstr GetSettingLabel(EAnimatrixSetting setting)
+	{
+		int32 i = (int32)setting;
+		if (i < 0 || i >= (int32)EAnimatrixSetting::Count) Throw(0, "%s: setting %d out of range", __FUNCTION__, i);
+		return settingTexts[i].label;
+	}
+
+	cstr GetSettingHint(EAnimatrixSetting setting)
+	{
+		int32 i = (int32)setting;
+		if (i < 0 || i >= (int32)EAnimatrixSetting::Count) Throw(0, "%s: setting %d out of range", __FUNCTION__, i);
+		return settingTexts[i].hint;
 	}
 
 	int32 WalkTuningParameterIndex(EWalkTuning tuning)

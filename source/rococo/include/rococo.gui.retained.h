@@ -1022,6 +1022,55 @@ namespace Rococo::Gui
 		virtual bool IsObscure() const = 0;
 	};
 
+	// Which side of its target rectangle a floating hint prefers to sit on
+	enum class EGRHintSide
+	{
+		Left,
+		Right,
+		Above,
+		Below
+	};
+
+	// Where a floating hint was placed, in screen pixels
+	struct GRHintPlacement
+	{
+		GuiRect rect;       // The whole box, which never overlaps the target and lies inside the bounds
+		EGRHintSide side;   // The side of the target it landed on, which is the opposite of the preferred side if that had no room
+		int32 lineCount;    // Lines of the text after wrapping
+		bool isTruncated;   // True if the bounds were too short for all the lines of the text
+	};
+
+	// A box with a title and a paragraph of text that floats beside a target rectangle, such as the row of a control the cursor is over, to describe it. It is a child of a panel that covers the area it may float in,
+	// usually the client area of a frame, whose layout direction is None so that the hint's parent offset is its own to set; that panel's rectangle is the bounds the box is kept inside.
+	// The box is drawn last, over every other widget (IGRPanel::SetRenderLast), and takes no mouse events, so the cursor passes through to what is beneath. It is styled by the scheme of its panel:
+	// CONTAINER_BACKGROUND, CONTAINER_TOP_LEFT and CONTAINER_BOTTOM_RIGHT for its body and edge, and by default NAME_TEXT for the title and TEXT for the paragraph. It starts hidden
+	ROCOCO_INTERFACE IGRWidgetFloatingHint : IGRBase
+	{
+		ROCOCO_GUI_RETAINED_API static cstr InterfaceId();
+
+		// The fonts of the title and of the paragraph
+		virtual void SetFonts(GRFontId titleFont, GRFontId bodyFont) = 0;
+
+		// The widest the box may be in pixels, the padding between its edge and its text, and the gap kept between it and its target and between it and the edges of the bounds
+		virtual void SetMetrics(int32 maxWidth, int32 padding, int32 gap) = 0;
+
+		// The scheme colours of the title and of the paragraph
+		virtual void SetTextColourSurfaces(EGRSchemeColourSurface titleSurface, EGRSchemeColourSurface bodySurface) = 0;
+
+		// Shows the hint, its text wrapped at spaces to the width of the box, level with the target on the preferred side, or on the opposite side if the preferred has no room, kept inside the bounds.
+		// The text and the title are copied. Returns false, and hides the hint, if it fits on neither side without covering the target, or the bounds are empty
+		virtual bool Show(cstr title, cstr text, const GuiRect& target, EGRHintSide preferredSide) = 0;
+
+		virtual void Hide() = 0;
+		[[nodiscard]] virtual bool IsShown() const = 0;
+
+		// Where the hint was last placed. False if it is hidden
+		[[nodiscard]] virtual bool TryGetPlacement(GRHintPlacement& placement) const = 0;
+
+		[[nodiscard]] virtual IGRWidget& Widget() = 0;
+		[[nodiscard]] virtual IGRPanel& Panel() = 0;
+	};
+
 	enum class EGRButtonEventType
 	{
 		None,
@@ -1943,6 +1992,9 @@ namespace Rococo::Gui
 	ROCOCO_GUI_RETAINED_API IGRWidgetControlPrompt& CreateControlPrompt(IGRWidget& parent);
 	ROCOCO_GUI_RETAINED_API IGRWidgetDivision& CreateDivision(IGRWidget& parent);
 	ROCOCO_GUI_RETAINED_API IGRWidgetDivisionWithText& CreateHintBox(IGRWidget& parent);
+
+	// Creates a hidden floating hint, drawn last, over its siblings
+	ROCOCO_GUI_RETAINED_API IGRWidgetFloatingHint& CreateFloatingHint(IGRWidget& parent);
 	ROCOCO_GUI_RETAINED_API IGRWidgetForeignHost& CreateForeignHost(IGRWidget& parent);
 	ROCOCO_GUI_RETAINED_API void SetFocusWithNoCallback(IGRPanel& panel);
 

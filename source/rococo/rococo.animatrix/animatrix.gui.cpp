@@ -69,6 +69,13 @@ namespace
 	constexpr int32 ALWAYS_ON_PAGE = -1;    // A row above the tabs, on show whatever the tab
 	const RGBAb ACTIVE_SLIDER_EDGE(255, 168, 24, 255); // The amber of the bones the active slider lights
 
+	// The floating hint box: the panel's dark body, a little more opaque so the stage does not show through the words, its title in the amber of the active slider
+	const RGBAb HINT_BACK_COLOUR(0, 0, 24, 240);
+	const RGBAb HINT_EDGE_COLOUR(160, 160, 176, 255);
+	constexpr int32 HINT_MAX_WIDTH = 320;       // Pixels. The text wraps at spaces to fit
+	constexpr int32 HINT_PADDING = 8;
+	constexpr int32 HINT_GAP = 8;               // Between the box and the row it describes, and between the box and the edges of the screen
+
 	void SetColour(IGRPanel& panel, EGRSchemeColourSurface surface, RGBAb normal, RGBAb hovered)
 	{
 		panel.Set(surface, normal, EGRColourSpec::ForAllRenderStates);
@@ -247,6 +254,8 @@ namespace
 		EAnimatrixSetting setting = EAnimatrixSetting::TimeScale;
 		double toSetting = 1.0;     // The setting is the slider's position times this
 		cstr format = "%.2f";       // The value shown in the slider, of its position
+		cstr name = "";             // Its name, the title of the hint box
+		cstr hint = "";             // What it does, the text of the hint box
 		GRFontId fontId = GRFontId::NONE;
 		double lastPosition = -1.0e30; // The position the panel last gave it, or the user last left it at. Unset at first, so the first update shows the stage's value
 	};
@@ -318,7 +327,12 @@ namespace
 		// The mouse: where it is, and the tuning whose slider the left button went down on, which stays active until it comes up
 		Vec2i cursor{ -1, -1 };
 		bool hasCursor = false;
-		EWalkTuning draggedTuning = EWalkTuning::None;
+		int32 draggedSlider = -1;
+
+		// The floating hint box, the GR widget IGRWidgetFloatingHint, a child of the screen sized client area. It is drawn last, so over the panel and whatever else GR draws, and is only shown beside the panel,
+		// off the slider it describes, so the mouse is never over it
+		IGRWidgetFloatingHint* hint = nullptr;
+		HintBoxInfo hintInfo = {};
 
 		Vec2i screenSpan{ 0, 0 };
 
@@ -485,6 +499,8 @@ namespace
 			if (row)
 			{
 				row->setting = setting;
+				row->name = name;
+				row->hint = GetSettingHint(setting);
 			}
 		}
 
@@ -495,6 +511,8 @@ namespace
 			if (row)
 			{
 				row->tuning = tuning;
+				row->name = spec.label;
+				row->hint = spec.hint;
 			}
 		}
 
@@ -629,6 +647,8 @@ namespace
 				statusTexts[i] = &AddText(row.Widget(), "", fontId, TEXT_INDENT);
 			}
 
+			BuildHintBox();
+
 			platform.graphics.GR.SetVisible(true);
 		}
 
@@ -645,6 +665,7 @@ namespace
 			{
 				if (pages[i]) pages[i]->Panel().SetCollapsed(i != index);
 			}
+			UpdateHint();
 
 			for (int32 i = 0; i < buttonCount; i++)
 			{
@@ -673,6 +694,7 @@ namespace
 			panel->Panel().SetParentOffset({ max(0, span.x - PANEL_WIDTH), 0 });
 			panel->Panel().SetConstantWidth(min(PANEL_WIDTH, span.x));
 			panel->Panel().SetConstantHeight(span.y);
+			UpdateHint();
 		}
 
 		void OnEvent(ButtonEvent& ev) override
@@ -687,29 +709,45 @@ namespace
 			actions.Execute((EAnimatrixAction)meta.intData);
 		}
 
-		// The tuning whose row is under the point, on the tab on show, or None
-		EWalkTuning TuningAt(Vec2i p) const
+		// The slider, of a tuning or of the top bar, whose row is under the point, on the tab on show, or -1
+		int32 SliderAt(Vec2i p) const
 		{
 			if (!panel || panel->Panel().IsCollapsed())
 			{
-				return EWalkTuning::None;
+				return -1;
 			}
 
 			for (int32 i = 0; i < sliderCount; i++)
 			{
 				auto& row = sliders[i];
-				if (row.tuning == EWalkTuning::None || !row.row || !IsOnShow(row.row->Panel()))
+				if (!row.row || !IsOnShow(row.row->Panel()))
 				{
 					continue;
 				}
 
 				if (IsInside(row.row->Panel().AbsRect(), p))
 				{
-					return row.tuning;
+					return i;
 				}
 			}
 
-			return EWalkTuning::None;
+			return -1;
+		}
+
+		// The slider being dragged, else the one the cursor is over, or -1. The tuning that lights her bones and the hint box are both of this slider, so they always agree
+		int32 ActiveSlider() const
+		{
+			if (!panel || panel->Panel().IsCollapsed())
+			{
+				return -1;
+			}
+
+			if (draggedSlider >= 0)
+			{
+				return draggedSlider;
+			}
+
+			return hasCursor ? SliderAt(cursor) : -1;
 		}
 
 		void OnMouse(const MouseEvent& me) override
@@ -719,29 +757,81 @@ namespace
 
 			if (me.HasFlag(MouseEvent::LDown))
 			{
-				draggedTuning = TuningAt(cursor);
+				draggedSlider = SliderAt(cursor);
 			}
 
 			if (me.HasFlag(MouseEvent::LUp))
 			{
-				draggedTuning = EWalkTuning::None;
+				draggedSlider = -1;
 			}
+
+			UpdateHint();
 		}
 
 		EWalkTuning ActiveTuning() const override
 		{
-			if (!panel || panel->Panel().IsCollapsed())
-			{
-				return EWalkTuning::None;
-			}
-
-			if (draggedTuning != EWalkTuning::None)
-			{
-				return draggedTuning;
-			}
-
-			return hasCursor ? TuningAt(cursor) : EWalkTuning::None;
+			int32 index = ActiveSlider();
+			return index >= 0 ? sliders[index].tuning : EWalkTuning::None;
 		}
+
+		// ---- The floating hint box ----
+
+		void BuildHintBox()
+		{
+			hint = &CreateFloatingHint(frame->ClientArea().Widget());
+			auto& p = hint->Panel();
+			p.SetDesc("Animatrix-Hint");
+			SetColour(p, EGRSchemeColourSurface::CONTAINER_BACKGROUND, HINT_BACK_COLOUR);
+			SetColour(p, EGRSchemeColourSurface::CONTAINER_TOP_LEFT, HINT_EDGE_COLOUR);
+			SetColour(p, EGRSchemeColourSurface::CONTAINER_BOTTOM_RIGHT, HINT_EDGE_COLOUR);
+			SetColour(p, EGRSchemeColourSurface::NAME_TEXT, ACTIVE_SLIDER_EDGE);
+			SetColour(p, EGRSchemeColourSurface::TEXT, TEXT_COLOUR);
+			hint->SetFonts(boldFontId, fontId);
+			hint->SetMetrics(HINT_MAX_WIDTH, HINT_PADDING, HINT_GAP);
+			hint->SetTextColourSurfaces(EGRSchemeColourSurface::NAME_TEXT, EGRSchemeColourSurface::TEXT);
+		}
+
+		// Shows the box beside the panel, level with the row of the active slider, or hides it. What is active is what lights her bones, so the two never disagree. Cheap, so it is done wherever the cursor, the tab, the panel or the screen may have changed it
+		void UpdateHint()
+		{
+			int32 index = ActiveSlider();
+			if (!hint || index < 0 || screenSpan.x <= 0 || screenSpan.y <= 0)
+			{
+				if (hint) hint->Hide();
+				return;
+			}
+
+			auto& row = sliders[index];
+			GuiRect rowRect = row.row->Panel().AbsRect();
+			if (!hint->Show(row.name, row.hint, rowRect, EGRHintSide::Left))
+			{
+				return;
+			}
+
+			GRHintPlacement placement;
+			if (hint->TryGetPlacement(placement))
+			{
+				hintInfo.title = row.name;
+				hintInfo.text = row.hint;
+				hintInfo.lineCount = placement.lineCount;
+				hintInfo.isTruncated = placement.isTruncated;
+				hintInfo.rect = placement.rect;
+				hintInfo.sliderRect = rowRect;
+			}
+		}
+
+		bool TryGetHintBox(HintBoxInfo& info) const override
+		{
+			if (!hint || !hint->IsShown())
+			{
+				return false;
+			}
+
+			info = hintInfo;
+			info.laidOutRect = hint->Panel().AbsRect();
+			return true;
+		}
+
 
 		static void SetIfChanged(IGRWidgetText* text, HString& last, cstr value)
 		{
@@ -879,11 +969,13 @@ namespace
 			}
 
 			UpdateSliders(t, walk);
+			UpdateHint();
 		}
 
 		void SetPanelCollapsed(bool isCollapsed) override
 		{
 			if (panel) panel->Panel().SetCollapsed(isCollapsed);
+			UpdateHint();
 		}
 
 		bool IsPanelCollapsed() const override

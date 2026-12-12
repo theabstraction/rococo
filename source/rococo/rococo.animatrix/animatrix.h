@@ -277,6 +277,7 @@ namespace Rococo::Animatrix
 		uint32 boneGroups;     // EBoneGroup flags
 		EWalkGuide guide;
 		EWalkGait gait;        // The gait whose values size the guide
+		cstr hint;             // What the slider does, in a sentence or two of plain English, which the floating hint box shows while the slider is hovered or dragged
 	};
 
 	// Everything an animatrix SEXML file holds
@@ -530,7 +531,24 @@ namespace Rococo::Animatrix
 	{
 		TimeScale = 0,       // 0.05 to 2
 		Speed = 1,           // The target speed, 0 to 6 metres a second
-		BodyTransparency = 2 // 0 to 1
+		BodyTransparency = 2, // 0 to 1
+		Count = 3
+	};
+
+	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range
+	[[nodiscard]] cstr GetSettingLabel(EAnimatrixSetting setting);
+	[[nodiscard]] cstr GetSettingHint(EAnimatrixSetting setting);
+
+	// The floating hint box beside the panel, which describes the slider the cursor is over, or that the left button is dragging: the very slider whose tuning lights her bones
+	struct HintBoxInfo
+	{
+		cstr title;             // The slider's name. Valid until the panel is next updated
+		cstr text;              // What the slider does, unwrapped, as GetWalkTuning(...).hint or GetSettingHint give it
+		int32 lineCount;        // Lines the text wraps into
+		bool isTruncated;       // True if the screen was too short for all the lines
+		GuiRect rect;           // Where the box is placed on the screen, pixels
+		GuiRect laidOutRect;    // Where GR last laid it out, which is rect a frame after it moved
+		GuiRect sliderRect;     // The row of the slider it describes, name and value, which the box never overlaps
 	};
 
 	ROCOCO_INTERFACE IAnimatrixActions
@@ -560,8 +578,11 @@ namespace Rococo::Animatrix
 		// Every mouse event, before GR has it, so the panel knows which tuning slider the cursor is over, and which one the left button is dragging, which stays active while it is held, wherever the cursor goes
 		virtual void OnMouse(const MouseEvent& me) = 0;
 
-		// The tuning whose slider is being dragged, else the one whose row the cursor is over, on the tab on show, or None. None while the panel is hidden
+		// The tuning whose slider is being dragged, else the one whose row the cursor is over, on the tab on show, or None. None while the panel is hidden. Of the sliders of the top bar, which have no tuning, None
 		[[nodiscard]] virtual EWalkTuning ActiveTuning() const = 0;
+
+		// The floating hint box, which shows for the slider that is active, top bar sliders included, to the left of the panel. False, and the info untouched, while it is hidden: the cursor is over no slider, or the panel is hidden. It is not a target of the mouse
+		[[nodiscard]] virtual bool TryGetHintBox(HintBoxInfo& info) const = 0;
 
 		virtual void SetPanelCollapsed(bool isCollapsed) = 0;
 		[[nodiscard]] virtual bool IsPanelCollapsed() const = 0;
@@ -649,6 +670,9 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual bool TryGetTuningSliderPoint(EWalkTuning tuning, float fraction, Vec2i& point) const = 0;
 		virtual void GetPanelLayout(Vec2i& screenSpan, GuiRect& panelRect) const = 0;
 		[[nodiscard]] virtual EPanelTab SelectedTab() const = 0;
+
+		// The floating hint box, see IAnimatrixGui. False while it is hidden
+		[[nodiscard]] virtual bool TryGetHintBox(HintBoxInfo& info) const = 0;
 
 		// Reads back the bone mesh as the renderer was given it: the number of triangles, the corners of one and what it is part of. False if the index is out of range or the mesh has none
 		[[nodiscard]] virtual int32 BoneMeshTriangleCount() const = 0;
