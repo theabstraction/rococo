@@ -102,6 +102,7 @@ namespace
 				TestTurning();
 				TestPlayback();
 				TestSlowMotion();
+				TestRunToWalk();
 				TestHotReload();
 				TestDollFile();
 				TestLighting();
@@ -785,7 +786,7 @@ namespace
 				{
 					EWalkTuning tuning = (EWalkTuning)i;
 					bool isOnTab = GetWalkTuning(tuning).tab == tab;
-					Vec2i lo, hi;
+					Vec2i lo {0,0}, hi{0,0};
 					bool isShown = host.TryGetTuningSliderPoint(tuning, 0.0f, lo) && host.TryGetTuningSliderPoint(tuning, 1.0f, hi);
 					if (isOnTab) onTab++;
 					if (isShown) shown++;
@@ -1595,6 +1596,59 @@ namespace
 			}
 			SetPaused(false);
 
+			Fresh();
+		}
+
+		// ---- Run to walk ----
+
+		// MarySue slowed from the run to the walk of the file settles to the pace asked and holds it: the gait blends to a walk, and her speed neither cycles about the pace nor stalls, as it did while a planted foot trailing half a stride held the body back at every step
+		void TestRunToWalk()
+		{
+			SelfTestPrintf("Animatrix run to walk:\n");
+			Fresh();
+			if (!Telemetry().hasDoll)
+			{
+				SelfTestPrintf("  skipped: she needs the doll\n");
+				return;
+			}
+
+			AnimatrixConfig track = baseline;
+			track.stage.trackLength = 4000.0f;
+			track.stage.stepCount = 0;
+			host.ShowConfig(track);
+			host.Execute(EAnimatrixAction::TimeScale_1);
+			host.Execute(EAnimatrixAction::RestartWalk);
+			host.Execute(EAnimatrixAction::SpeedRun);
+			host.AdvanceFrames(600);
+			StageTelemetry running = Telemetry();
+			Check(running.runBlend == 1.0f && running.actualSpeed > 0.95f * running.targetSpeed, "she runs: blend %.3f, %.2f m/s asked %.2f", running.runBlend, running.actualSpeed, running.targetSpeed);
+
+			host.Execute(EAnimatrixAction::SpeedWalk);
+			StageTelemetry start = Telemetry();
+			float pace = start.targetSpeed < track.walk.speed ? start.targetSpeed : track.walk.speed;
+			const float limitSeconds = 8.0f, holdSeconds = 20.0f;
+			float settledAt = -1, slowest = 1.0e9f, highest = 0;
+			int32 blendRises = 0;
+			float lastBlend = start.runBlend;
+			for (int32 i = 0; i < (int32)((limitSeconds + holdSeconds) * 60.0f); i++)
+			{
+				host.AdvanceFrames(1);
+				StageTelemetry t = Telemetry();
+				float elapsed = t.simSeconds - start.simSeconds;
+				if (t.runBlend > lastBlend) blendRises++;
+				lastBlend = t.runBlend;
+				if (settledAt < 0 && t.runBlend == 0 && fabsf(t.actualSpeed - pace) < 0.02f * pace) settledAt = elapsed;
+				if (elapsed > limitSeconds)
+				{
+					slowest = t.actualSpeed < slowest ? t.actualSpeed : slowest;
+					highest = t.actualSpeed > highest ? t.actualSpeed : highest;
+				}
+			}
+
+			StageTelemetry end = Telemetry();
+			Check(settledAt >= 0 && settledAt < limitSeconds, "she settles to the walk of %.2f m/s %.2f s after the change (within %.0f s)", pace, settledAt, limitSeconds);
+			Check(slowest > 0.985f * pace && highest < 1.015f * pace, "and holds it for %.0f s: %.4f to %.4f m/s", holdSeconds, slowest, highest);
+			Check(blendRises == 0 && end.runBlend == 0.0f, "the gait stays a walk: %d rises of the run blend, blend %.3f", blendRises, end.runBlend);
 			Fresh();
 		}
 

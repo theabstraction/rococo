@@ -8492,6 +8492,121 @@ void TestWalkBalance()
 	printf("Walk balance: passed\n");
 }
 
+
+// A walk at the pace of a doll whose stride is as long for its legs as MarySue's: her legs reach 0.79 m and she walks at 1.4 m/s in strides of up to 0.85 m, and the test biped's reach 0.93 m, so its equal is a walk at 1.65 m/s
+void PaceLikeMarySue(IK::WalkSettings& ws, float speed)
+{
+	ws.speed = speed;
+	float stride = speed * (ws.stepSeconds + ws.doubleSupportSeconds) * 1.02f;
+	ws.maxStepMetres = WalkMax(ws.maxStepMetres, stride);
+}
+
+// A walk at a steady pace holds it. A planted foot trails its hip by about half a stride at the end of its stance, and a leash that started nearer than that slowed the body at every stride, which sped up again as the foot stepped
+// and slowed again at the next, a cycle of the speed that never settled. Seen from outside: the speed, the distance and the steps taken
+void TestWalkSteadyPace()
+{
+	struct Case { cstr name; float speed; bool isMarySue; };
+	const Case cases[] = { { "default walk", 0.9f, false }, { "MarySue's stride 1.2 m/s", 1.2f, true }, { "MarySue's stride 1.5 m/s", 1.5f, true }, { "MarySue's stride 1.65 m/s", 1.65f, true } };
+	for (const Case& c : cases)
+	{
+		WalkRun run;
+		IK::WalkSettings ws = run.walker->GetSettings();
+		if (c.isMarySue) PaceLikeMarySue(ws, c.speed);
+		else ws.speed = c.speed;
+		run.walker->SetSettings(ws);
+		run.Start();
+
+		const float settleSeconds = 4.0f, seconds = 30.0f;
+		float slowest = 1.0e9f, highest = 0;
+		float x0 = run.walker->Report().root.x;
+		int32 steps0 = 0;
+		for (float t = 0; t < settleSeconds + seconds; t += run.dt)
+		{
+			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, c.speed });
+			run.Frame();
+			if (t >= settleSeconds)
+			{
+				if (steps0 == 0) { steps0 = run.walker->Report().steps; x0 = run.walker->Report().root.x; }
+				float s = run.walker->Report().speed;
+				slowest = WalkMin(slowest, s);
+				highest = WalkMax(highest, s);
+			}
+		}
+
+		const IK::WalkReport& r = run.walker->Report();
+		float metres = r.root.x - x0;
+		float stride = c.speed * (ws.stepSeconds + ws.doubleSupportSeconds);
+		printf("Walk steady pace, %s: speed %.4f to %.4f m/s over %.0f s after %.0f s, %.2f m, %d steps, %d forced, %d out of reach (walker %d)\n",
+			c.name, slowest, highest, seconds, settleSeconds, metres, r.steps - steps0, r.forcedSteps, run.rigOutOfReach, r.outOfReachFrames);
+		VALIDATE(slowest > 0.985f * c.speed && highest < 1.015f * c.speed);
+		VALIDATE(fabsf(metres - c.speed * seconds) < 0.01f * c.speed * seconds);
+		VALIDATE(fabsf((float)(r.steps - steps0) - metres / stride) < 3.0f); // a foot lands every stepSeconds + doubleSupportSeconds, a stride of the pace
+		VALIDATE(run.alternationBreaks == 0 && r.forcedSteps == 0);
+		VALIDATE(run.rigOutOfReach == 0 && r.outOfReachFrames == 0);
+		VALIDATE(run.worstSlip < 0.001f);
+	}
+
+	printf("Walk steady pace: passed\n");
+}
+
+// A run slowed to a walk settles to the walk's pace and stays there: the gait blends to a walk, and the speed neither falls short of the pace nor cycles about it afterwards
+void TestWalkRunToWalkSettles()
+{
+	const float walkSpeed = 1.65f, runSpeed = 3.8f;
+	WalkRun run;
+	IK::WalkSettings ws = run.walker->GetSettings();
+	PaceLikeMarySue(ws, walkSpeed);
+	ws.runSpeed = runSpeed;
+	ws.runThresholdSpeed = walkSpeed + 0.1f;
+	float runStride = ws.runSpeed * (ws.runStepSeconds - ws.runFlightSeconds) * 1.02f;
+	if (ws.runMaxStepMetres < runStride) ws.runMaxStepMetres = runStride;
+	run.walker->SetSettings(ws);
+	run.Start();
+
+	for (float t = 0; t < 8.0f; t += run.dt)
+	{
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, runSpeed });
+		run.Frame();
+	}
+	VALIDATE(run.walker->Report().runBlend == 1.0f);
+	VALIDATE(run.walker->Report().speed > 0.97f * runSpeed);
+
+	const float limitSeconds = 8.0f, holdSeconds = 15.0f;
+	float settledAt = -1;
+	float slowest = 1.0e9f, highest = 0;
+	float undershoot = 1.0e9f;
+	int32 runBlendRises = 0;
+	float lastBlend = run.walker->Report().runBlend;
+	for (float t = 0; t < limitSeconds + holdSeconds; t += run.dt)
+	{
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, walkSpeed });
+		run.Frame();
+		const IK::WalkReport& r = run.walker->Report();
+		if (r.runBlend > lastBlend) runBlendRises++;
+		lastBlend = r.runBlend;
+		undershoot = WalkMin(undershoot, r.speed);
+		if (settledAt < 0 && r.runBlend == 0 && fabsf(r.speed - walkSpeed) < 0.02f * walkSpeed)
+		{
+			settledAt = t;
+		}
+		if (settledAt >= 0 && t >= limitSeconds)
+		{
+			slowest = WalkMin(slowest, r.speed);
+			highest = WalkMax(highest, r.speed);
+		}
+	}
+
+	const IK::WalkReport& r = run.walker->Report();
+	printf("Walk run to walk: settled to the walk at %.2f s, then speed %.4f to %.4f m/s over %.0f s after %.0f s (lowest %.3f m/s on the way), %d runBlend rises, %d steps, %d forced, %d out of reach (walker %d)\n",
+		settledAt, slowest, highest, holdSeconds, limitSeconds, undershoot, runBlendRises, r.steps, r.forcedSteps, run.rigOutOfReach, r.outOfReachFrames);
+	VALIDATE(settledAt >= 0 && settledAt < limitSeconds);
+	VALIDATE(slowest > 0.985f * walkSpeed && highest < 1.015f * walkSpeed);
+	VALIDATE(runBlendRises == 0 && r.runBlend == 0);
+	VALIDATE(run.alternationBreaks == 0 && r.forcedSteps == 0);
+	VALIDATE(run.worstSlip < 0.001f);
+	printf("Walk run to walk: passed\n");
+}
+
 // WalkBiped with two eyes in the head, 8 cm forward and 3 cm to either side
 struct EyeBiped
 {
@@ -9696,6 +9811,8 @@ void TestWalk()
 	TestWalkLanding();
 	TestWalkLean();
 	TestWalkBalance();
+	TestWalkSteadyPace();
+	TestWalkRunToWalkSettles();
 	TestWalkLeanedArms();
 	TestWalkStairs();
 	TestSecondaryMotion();

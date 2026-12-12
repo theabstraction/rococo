@@ -263,6 +263,12 @@ namespace Rococo::Dolls::IK
 		// within the end of the leash, so a long stride (MarySue's 1 m at 4.5 m/s on legs that reach 0.79 m) is not held back each stance
 		constexpr float RUN_LIFT_TRAIL = 1.15f;
 
+		// A walking planted foot trails its hip by about half a stride (StrideFor) when its stance ends, and a little more with the hip's offset and the frame the lift waits for. The walk's leash starts past that trail, so a long stride
+		// (MarySue's 1.4 m/s walk on legs that reach 0.79 m trails 0.39 m, over her leashStartReach of 0.4 at 0.316 m) is not held back at every stance, which cycled the speed between 0.76 and 1.40 m/s without ever settling.
+		// The leash keeps its length (leashEndReach less leashStartReach) and stays within WALK_LEASH_MAX_FORCED of the reach a planted foot is forced to step at (forcedStepReach)
+		constexpr float WALK_LEASH_TRAIL = 1.15f;
+		constexpr float WALK_LEASH_MAX_FORCED = 0.95f;
+
 		// A run's stride, the distance the body goes while a foot is on the ground, is at most this many times the reach of the shorter leg (WalkSettings.legStretch of its length), the cadence quickening above it,
 		// down to RUN_MIN_CADENCE_SCALE of the run's times. MarySue's legs reach 0.79 m, and at 4.5 m/s the run's 0.22 s on the ground would be a 1 m stride
 		constexpr float RUN_STRIDE_REACH = 1.0f;
@@ -814,16 +820,43 @@ namespace Rococo::Dolls::IK
 				return legs[i].span * ws.legStretch;
 			}
 
+			// The walking leash of foot i in metres: from where a planted foot starts to hold the body back (leashStartReach of the leg's reach) to where it stops it (leashEndReach). A foot trails its hip by about half the stride the body
+			// is heading for (the faster of its pace and the pace asked, as the foot's landing aims by it) as its stance ends, so the leash starts past that trail, and keeps its length unless that would pass the reach of a forced step
+			void WalkLeash(int i, float& startR, float& endR) const
+			{
+				float reach = Reach(i);
+				startR = ws.leashStartReach * reach;
+				endR = ws.leashEndReach * reach;
+
+				float trail = WALK_LEASH_TRAIL * 0.5f * StrideFor(fmaxf(speed, goalSpeed));
+				if (trail > startR)
+				{
+					float length = endR - startR;
+					float newEnd = trail + length;
+					float cap = WALK_LEASH_MAX_FORCED * ws.forcedStepReach * reach;
+					if (newEnd > cap)
+					{
+						newEnd = fmaxf(endR, cap);
+					}
+					endR = newEnd;
+					startR = newEnd - length;
+				}
+			}
+
 			// How far a planted foot is from under its hip, seen from above, when its leg holds the body back fully (leashEndReach, more when running)...
 			[[nodiscard]] float LeashEnd(int i) const
 			{
-				return Lerp(ws.leashEndReach, fmaxf(ws.leashEndReach, RUN_LEASH_END_REACH), runBlend) * Reach(i);
+				float walkStart, walkEnd;
+				WalkLeash(i, OUT walkStart, OUT walkEnd);
+				return Lerp(walkEnd, fmaxf(ws.leashEndReach, RUN_LEASH_END_REACH) * Reach(i), runBlend);
 			}
 
 			// ...and from where it starts to (leashStartReach). A running foot lands half a stride ahead and lifts about as far behind, the time on the ground being short (StrideSecondsNow), so a run's leash starts past that trail
 			[[nodiscard]] float LeashStart(int i) const
 			{
-				float startR = Lerp(ws.leashStartReach, fmaxf(ws.leashStartReach, RUN_LEASH_START_REACH), runBlend) * Reach(i);
+				float walkStart, walkEnd;
+				WalkLeash(i, OUT walkStart, OUT walkEnd);
+				float startR = Lerp(walkStart, fmaxf(ws.leashStartReach, RUN_LEASH_START_REACH) * Reach(i), runBlend);
 				if (runBlend > 0)
 				{
 					float trail = RUN_LIFT_TRAIL * 0.5f * StrideFor(speed);
