@@ -96,6 +96,7 @@ namespace
 				TestTabs();
 				TestWalkTuning();
 				TestTuningHighlight();
+				TestSpeedUnits();
 				TestSliderHints();
 				TestBalanceTuning();
 				TestSaving();
@@ -1118,6 +1119,44 @@ namespace
 			if (!IsSame(hint.rect, hint.laidOutRect)) j.misplaced++;
 			if (hint.isTruncated) j.truncated++;
 			if (Telemetry().tuning != tuning) j.outOfStep++;
+		}
+
+		// ---- The Speed slider of the top bar, which shows the speed in metres a second and miles an hour ----
+
+		void TestSpeedUnits()
+		{
+			SelfTestPrintf("Animatrix speed in metres a second and miles an hour:\n");
+			Fresh();
+			MoveMouse(OFF_PANEL);
+			host.AdvanceFrames(2);
+
+			struct SpeedCase { EAnimatrixAction action; cstr name; cstr expected; };
+			const SpeedCase cases[] =
+			{
+				{ EAnimatrixAction::SpeedWalk,   "Walk",   "1.4 m/s (3.1 mph)" },
+				{ EAnimatrixAction::SpeedIdle,   "Idle",   "0.0 m/s (0.0 mph)" },
+				{ EAnimatrixAction::SpeedJog,    "Jog",    "2.6 m/s (5.8 mph)" },
+				{ EAnimatrixAction::SpeedRun,    "Run",    "3.5 m/s (7.8 mph)" },
+				{ EAnimatrixAction::SpeedSprint, "Sprint", "4.5 m/s (10.1 mph)" },
+			};
+
+			for (auto& c : cases)
+			{
+				host.Execute(c.action);
+				host.AdvanceFrames(2);
+				char text[64] = {};
+				bool hasText = host.TryGetSpeedSliderText(text, sizeof text);
+				Check(hasText && Eq(text, c.expected), "%s asks for %.1f m/s, and the Speed slider shows \"%s\" (expected \"%s\")", c.name, Telemetry().targetSpeed, text, c.expected);
+			}
+
+			// The slider itself, dragged to its far end
+			bool isEnd = ClickSlider(EAnimatrixSetting::Speed, 1.0f);
+			host.AdvanceFrames(2);
+			char text[64] = {};
+			bool hasText = host.TryGetSpeedSliderText(text, sizeof text);
+			Check(isEnd && hasText && Eq(text, "6.0 m/s (13.4 mph)"), "the far end of the Speed slider asks for %.1f m/s, and it shows \"%s\"", Telemetry().targetSpeed, text);
+
+			Fresh();
 		}
 
 		void TestSliderHints()

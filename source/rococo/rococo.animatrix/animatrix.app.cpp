@@ -995,6 +995,11 @@ namespace
 			gui->GetLayout(screenSpan, panelRect);
 		}
 
+		bool TryGetSpeedSliderText(char* text, size_t capacity) const override
+		{
+			return gui->TryGetSpeedSliderText(text, capacity);
+		}
+
 		bool TryGetHintBox(HintBoxInfo& info) const override
 		{
 			return gui->TryGetHintBox(info);

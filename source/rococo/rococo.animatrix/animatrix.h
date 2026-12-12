@@ -581,6 +581,9 @@ namespace Rococo::Animatrix
 		// The tuning whose slider is being dragged, else the one whose row the cursor is over, on the tab on show, or None. None while the panel is hidden. Of the sliders of the top bar, which have no tuning, None
 		[[nodiscard]] virtual EWalkTuning ActiveTuning() const = 0;
 
+		// The text the Speed slider of the top bar shows, in metres a second and miles an hour, such as "1.4 m/s (3.1 mph)". False if there is no such slider
+		[[nodiscard]] virtual bool TryGetSpeedSliderText(char* text, size_t capacity) const = 0;
+
 		// The floating hint box, which shows for the slider that is active, top bar sliders included, to the left of the panel. False, and the info untouched, while it is hidden: the cursor is over no slider, or the panel is hidden. It is not a target of the mouse
 		[[nodiscard]] virtual bool TryGetHintBox(HintBoxInfo& info) const = 0;
 
@@ -670,6 +673,9 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual bool TryGetTuningSliderPoint(EWalkTuning tuning, float fraction, Vec2i& point) const = 0;
 		virtual void GetPanelLayout(Vec2i& screenSpan, GuiRect& panelRect) const = 0;
 		[[nodiscard]] virtual EPanelTab SelectedTab() const = 0;
+
+		// The text the Speed slider of the top bar shows, in metres a second and miles an hour, such as "1.4 m/s (3.1 mph)". False if there is no such slider
+		[[nodiscard]] virtual bool TryGetSpeedSliderText(char* text, size_t capacity) const = 0;
 
 		// The floating hint box, see IAnimatrixGui. False while it is hidden
 		[[nodiscard]] virtual bool TryGetHintBox(HintBoxInfo& info) const = 0;

@@ -76,6 +76,14 @@ namespace
 	constexpr int32 HINT_PADDING = 8;
 	constexpr int32 HINT_GAP = 8;               // Between the box and the row it describes, and between the box and the edges of the screen
 
+	constexpr double MPH_PER_METRE_PER_SECOND = 3600.0 / 1609.344; // A mile is 1609.344 m, an hour 3600 s
+
+	// A speed in both units, as the Speed slider shows it: "1.4 m/s (3.1 mph)"
+	template<size_t CAPACITY> void FormatSpeedBothUnits(char(&buffer)[CAPACITY], double metresPerSecond)
+	{
+		SafeFormat(buffer, "%.1f m/s (%.1f mph)", metresPerSecond, metresPerSecond * MPH_PER_METRE_PER_SECOND);
+	}
+
 	void SetColour(IGRPanel& panel, EGRSchemeColourSurface surface, RGBAb normal, RGBAb hovered)
 	{
 		panel.Set(surface, normal, EGRColourSpec::ForAllRenderStates);
@@ -251,6 +259,7 @@ namespace
 		IGRWidgetDivision* row = nullptr;  // The whole row, name and value, over which the cursor makes a tuning active
 		EWalkTuning tuning = EWalkTuning::None; // A tuning of the walk, else the setting
 		bool isActive = false;     // The tuning is active, so its value cell is edged in amber
+		bool showsBothUnits = false; // The value is a speed, shown in metres a second and miles an hour, rather than by the format
 		EAnimatrixSetting setting = EAnimatrixSetting::TimeScale;
 		double toSetting = 1.0;     // The setting is the slider's position times this
 		cstr format = "%.2f";       // The value shown in the slider, of its position
@@ -286,8 +295,15 @@ namespace
 
 		if (row && row->fontId != GRFontId::NONE)
 		{
-			char text[32];
-			SafeFormat(text, row->format, s.position);
+			char text[48];
+			if (row->showsBothUnits)
+			{
+				FormatSpeedBothUnits(text, s.position);
+			}
+			else
+			{
+				SafeFormat(text, row->format, s.position);
+			}
 			g.DrawText(row->fontId, rect, Centred(), { 0, 0 }, to_fstring(text), isHovered ? TEXT_COLOUR_HOVERED : TEXT_COLOUR);
 		}
 	}
@@ -593,6 +609,7 @@ namespace
 			AddButtonRow("Play", ERowKind::Toggle, { ButtonSpec{ "Pause", EAnimatrixAction::PauseResume }, ButtonSpec{ "Step .", EAnimatrixAction::SingleStep }, ButtonSpec{ "Bones B", EAnimatrixAction::ToggleBones } });
 			AddButtonRow("Gait", ERowKind::Choice, { ButtonSpec{ "Idle", EAnimatrixAction::SpeedIdle }, ButtonSpec{ "Walk", EAnimatrixAction::SpeedWalk }, ButtonSpec{ "Jog", EAnimatrixAction::SpeedJog }, ButtonSpec{ "Run", EAnimatrixAction::SpeedRun }, ButtonSpec{ "Sprint", EAnimatrixAction::SpeedSprint } });
 			AddSlider("Speed", EAnimatrixSetting::Speed, 0.0, 6.0, 0.1, 1.0, "%.1f m/s");
+			if (sliderCount > 0) sliders[sliderCount - 1].showsBothUnits = true; // Metres a second and miles an hour
 			AddSlider("Time scale", EAnimatrixSetting::TimeScale, 0.05, 2.0, 0.05, 1.0, "x%.2f");
 			AddSlider("Transparency", EAnimatrixSetting::BodyTransparency, 0.0, 100.0, 1.0, 0.01, "%.0f%%");
 
@@ -818,6 +835,30 @@ namespace
 				hintInfo.rect = placement.rect;
 				hintInfo.sliderRect = rowRect;
 			}
+		}
+
+		// The text the Speed slider of the top bar draws for its position, as RenderPropertySlider makes it
+		bool TryGetSpeedSliderText(char* text, size_t capacity) const override
+		{
+			for (int32 i = 0; i < sliderCount; i++)
+			{
+				auto& row = sliders[i];
+				if (row.tuning == EWalkTuning::None && row.setting == EAnimatrixSetting::Speed && row.slider && text && capacity > 0)
+				{
+					char shown[48];
+					if (row.showsBothUnits)
+					{
+						FormatSpeedBothUnits(shown, row.slider->Position());
+					}
+					else
+					{
+						SafeFormat(shown, row.format, row.slider->Position());
+					}
+					SafeFormat(text, capacity, "%s", shown);
+					return true;
+				}
+			}
+			return false;
 		}
 
 		bool TryGetHintBox(HintBoxInfo& info) const override
