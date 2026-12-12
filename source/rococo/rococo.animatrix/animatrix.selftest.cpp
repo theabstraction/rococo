@@ -96,6 +96,7 @@ namespace
 				TestTabs();
 				TestWalkTuning();
 				TestTuningHighlight();
+				TestBalanceTuning();
 				TestSaving();
 				TestCameras();
 				TestTurning();
@@ -316,6 +317,44 @@ namespace
 			}
 			if (parts.lit > 0) parts.litCentre = litSum * (1.0f / (3.0f * parts.lit));
 			return parts;
+		}
+
+		// How far the guide reaches along the direction, from its nearest point to its furthest. 0 with no guide
+		float GuideReach(cr_vec3 direction) const
+		{
+			float lo = 1.0e9f, hi = -1.0e9f;
+			int32 n = host.BoneMeshTriangleCount();
+			for (int32 i = 0; i < n; i++)
+			{
+				Vec3 v[3];
+				if (host.BoneMeshTrianglePart(i) != EBoneMeshPart::Guide || !host.TryGetBoneMeshTriangle(i, v[0], v[1], v[2])) continue;
+				for (auto& p : v)
+				{
+					float d = Dot(p, direction);
+					lo = min(lo, d);
+					hi = max(hi, d);
+				}
+			}
+			return hi > lo ? hi - lo : 0.0f;
+		}
+
+		// Her heading as a unit vector on the floor
+		Vec3 HeadingDirection()
+		{
+			Radians h = Telemetry().heading;
+			return Vec3{ Cos(h), Sin(h), 0 };
+		}
+
+		// The average of how far her pelvis is ahead of her ankles over the frames
+		float AveragePelvisAhead(int32 frames)
+		{
+			float sum = 0;
+			for (int32 i = 0; i < frames; i++)
+			{
+				host.AdvanceFrames(1);
+				sum += Telemetry().pelvisAhead;
+			}
+			return sum / (float)frames;
 		}
 
 		// The highest the soles of her feet go above the floor over the frames
@@ -1019,6 +1058,120 @@ namespace
 			MoveMouse(OFF_PANEL);
 			Check(isBob && isCleared, "hiding the panel clears the highlight");
 
+			SetPaused(false);
+			Fresh();
+		}
+
+		// ---- The balance of her walk: Pelvis forward and Walk lean, on the Walk tab ----
+
+		void TestBalanceTuning()
+		{
+			SelfTestPrintf("Animatrix balance sliders:\n");
+			Fresh();
+			MoveMouse(OFF_PANEL);
+
+			// Both on the Walk tab, set live by clicks, and clamped to their sliders
+			WalkSettings live;
+			bool isPelvis = ClickTab(EPanelTab::Walk) && ClickTuningSlider(EWalkTuning::PelvisForward, 1.0f);
+			float forward = host.TryGetLiveWalkSettings(live) ? live.pelvisForwardMetres : host.Config().walk.pelvisForwardMetres;
+			bool isLean = ClickTuningSlider(EWalkTuning::WalkLean, 0.0f);
+			float lean = host.TryGetLiveWalkSettings(live) ? live.walkLean.degrees : host.Config().walk.walkLean.degrees;
+			Check(isPelvis && isLean && Near(forward, 0.2f, 0.001f) && Near(lean, -10.0f, 0.01f) && strstr(host.Status(), "refused") == nullptr,
+				"clicks at the ends of Pelvis forward and Walk lean on the Walk tab set the walk live: %+.3f m, %.1f deg", forward, lean);
+
+			host.SetWalkTuning(EWalkTuning::PelvisForward, 5.0f);
+			host.SetWalkTuning(EWalkTuning::WalkLean, -90.0f);
+			Check(Near(host.Config().walk.pelvisForwardMetres, 0.2f, 0.0001f) && Near(host.Config().walk.walkLean.degrees, -10.0f, 0.0001f),
+				"Pelvis forward of 5 m and Walk lean of -90 deg are clamped to %+.3f m and %.1f deg", host.Config().walk.pelvisForwardMetres, host.Config().walk.walkLean.degrees);
+
+			// Save writes them as PelvisForwardMetres and WalkLean, and they load back
+			{
+				host.SetWalkTuning(EWalkTuning::PelvisForward, 0.065f);
+				host.SetWalkTuning(EWalkTuning::WalkLean, 7.5f);
+				HString savedPing;
+				bool isSaved = host.TrySaveShown(savedPing);
+				AnimatrixConfig saved;
+				bool isLoaded = false;
+				if (isSaved)
+				{
+					try
+					{
+						LoadConfig(platform.os.installation, savedPing, saved);
+						isLoaded = true;
+					}
+					catch (IException& ex)
+					{
+						SelfTestPrintf("  %s did not load: %s\n", savedPing.c_str(), ex.Message());
+					}
+
+					WideFilePath sysPath;
+					platform.os.installation.ConvertPingPathToSysPath(savedPing, sysPath);
+					IO::TryDeleteFile(sysPath);
+				}
+				Check(isLoaded && Near(saved.walk.pelvisForwardMetres, 0.065f, 0.0001f) && Near(saved.walk.walkLean.degrees, 7.5f, 0.0001f),
+					"Save writes Pelvis forward and Walk lean, and they load back (%+.3f m, %.1f deg)", saved.walk.pelvisForwardMetres, saved.walk.walkLean.degrees);
+
+				host.Execute(EAnimatrixAction::ResetWalk);
+				Check(host.Config().walk.pelvisForwardMetres == baseline.walk.pelvisForwardMetres && host.Config().walk.walkLean.degrees == baseline.walk.walkLean.degrees, "Reset to preset puts back the preset's Pelvis forward and Walk lean");
+			}
+
+			if (!Telemetry().hasDoll)
+			{
+				ClickTab(EPanelTab::Walk);
+				bool isHovered = HoverTuning(EWalkTuning::PelvisForward);
+				Check(isHovered && Telemetry().guideTriangles == 0 && Telemetry().pelvisAhead == 0, "with no doll Pelvis forward lights nothing");
+				MoveMouse(OFF_PANEL);
+				Fresh();
+				return;
+			}
+
+			// Walking slowly, Pelvis forward moves her pelvis ahead of her feet by as much
+			host.Execute(EAnimatrixAction::SpeedWalk);
+			host.SetSetting(EAnimatrixSetting::Speed, 0.3f);
+			host.SetWalkTuning(EWalkTuning::PelvisForward, 0.0f);
+			host.AdvanceFrames(120);
+			float aheadAt0 = AveragePelvisAhead(120);
+			host.SetWalkTuning(EWalkTuning::PelvisForward, 0.08f);
+			host.AdvanceFrames(30);
+			float aheadAt8 = AveragePelvisAhead(120);
+			Check(Near(aheadAt8 - aheadAt0, 0.08f, 0.02f) && strstr(host.Status(), "refused") == nullptr && Telemetry().actualSpeed > 0.2f,
+				"at 0.3 m/s Pelvis forward +0.08 m puts her pelvis %+.3f m ahead of her ankles on average, from %+.3f m at 0, still walking at %.2f m/s", aheadAt8, aheadAt0, Telemetry().actualSpeed);
+
+			// Paused and see through, hovered, it lights the pelvis, thighs and spine, and its guide and her pelvis follow the slider at once
+			host.SetSetting(EAnimatrixSetting::BodyTransparency, 0.5f);
+			SetPaused(true);
+			host.AdvanceFrames(1);
+			ClickTab(EPanelTab::Walk);
+			bool isHovered = HoverTuning(EWalkTuning::PelvisForward);
+			StageTelemetry t = Telemetry();
+			MeshParts parts = ReadMeshParts();
+			Check(isHovered && t.tuning == EWalkTuning::PelvisForward && parts.lit > 0 && parts.guide > 0 && t.highlightedSegments < t.boneSegments,
+				"hovering Pelvis forward lights %d of %d bones and draws a guide of %d triangles", t.highlightedSegments, t.boneSegments, t.guideTriangles);
+
+			Vec3 heading = HeadingDirection();
+			float simSeconds = t.simSeconds;
+			host.SetWalkTuning(EWalkTuning::PelvisForward, 0.0f);
+			float reach0 = GuideReach(heading);
+			float ahead0 = Telemetry().pelvisAhead;
+			host.SetWalkTuning(EWalkTuning::PelvisForward, 0.2f);
+			float reach20 = GuideReach(heading);
+			float ahead20 = Telemetry().pelvisAhead;
+			t = Telemetry();
+			Check(t.isPaused && t.simSeconds - simSeconds < 0.001f && reach20 > reach0 + 0.15f && Near(ahead20 - ahead0, 0.2f, 0.02f),
+				"paused, Pelvis forward from 0 to +0.2 m moves her pelvis %+.3f m over her feet and stretches its guide from %.3f to %.3f m along her heading", ahead20 - ahead0, reach0, reach20);
+
+			// Walk lean lights the spine, above the legs, and its fan opens with the slider. The fan's tick at the most lean (15 degrees) is always there, so a lean back shows best: it stretches the guide behind the upright
+			HoverTuning(EWalkTuning::WalkLean);
+			t = Telemetry();
+			parts = ReadMeshParts();
+			host.SetWalkTuning(EWalkTuning::WalkLean, 0.0f);
+			float lean0 = GuideReach(heading);
+			host.SetWalkTuning(EWalkTuning::WalkLean, -10.0f);
+			float leanBack = GuideReach(heading);
+			Check(t.tuning == EWalkTuning::WalkLean && parts.lit > 0 && parts.guide > 0 && parts.litCentre.z > host.Config().stage.floorHeight + 0.7f && leanBack > lean0 + 0.05f,
+				"hovering Walk lean lights the spine, centred %.2f m up, and leaning back 10 deg stretches its fan along her heading from %.3f to %.3f m", parts.litCentre.z, lean0, leanBack);
+
+			MoveMouse(OFF_PANEL);
 			SetPaused(false);
 			Fresh();
 		}

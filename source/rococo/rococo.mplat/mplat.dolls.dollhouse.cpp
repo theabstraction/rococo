@@ -1882,6 +1882,7 @@ namespace Rococo::Dolls
 				out.crouchMetres = s.crouchMetres;
 				out.bobMetres = s.bobMetres;
 				out.shiftMetres = s.shiftMetres;
+				out.pelvisForwardMetres = s.pelvisForwardMetres;
 				out.legStretch = s.legStretch;
 				out.riseRate = s.riseRate;
 				out.maxPelvisDropMetres = s.maxPelvisDropMetres;
@@ -1924,6 +1925,7 @@ namespace Rococo::Dolls
 				out.autoLandingDropMetres = s.autoLandingDropMetres;
 				out.leanPerAcceleration = s.leanPerAcceleration;
 				out.runLean = s.runLean;
+				out.walkLean = s.walkLean;
 				out.bankPerAcceleration = s.bankPerAcceleration;
 				out.maxLeanPitch = s.maxLeanPitch;
 				out.maxLeanRoll = s.maxLeanRoll;
@@ -1962,6 +1964,7 @@ namespace Rococo::Dolls
 				s.crouchMetres = in.crouchMetres;
 				s.bobMetres = in.bobMetres;
 				s.shiftMetres = in.shiftMetres;
+				s.pelvisForwardMetres = in.pelvisForwardMetres;
 				s.legStretch = in.legStretch;
 				s.riseRate = in.riseRate;
 				s.maxPelvisDropMetres = in.maxPelvisDropMetres;
@@ -2004,6 +2007,7 @@ namespace Rococo::Dolls
 				s.autoLandingDropMetres = in.autoLandingDropMetres;
 				s.leanPerAcceleration = in.leanPerAcceleration;
 				s.runLean = in.runLean;
+				s.walkLean = in.walkLean;
 				s.bankPerAcceleration = in.bankPerAcceleration;
 				s.maxLeanPitch = in.maxLeanPitch;
 				s.maxLeanRoll = in.maxLeanRoll;

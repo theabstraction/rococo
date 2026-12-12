@@ -268,6 +268,9 @@ namespace Rococo::Dolls::IK
 		constexpr float RUN_STRIDE_REACH = 1.0f;
 		constexpr float RUN_MIN_CADENCE_SCALE = 0.6f;
 
+		// WalkSettings.walkLean fades in with the speed from standing, all of it by this many metres a second, so a slow walk leans fully and a standing body is upright
+		constexpr float WALK_LEAN_FULL_SPEED = 0.2f;
+
 		struct DollWalker final : IDollWalker
 		{
 			IDollRig& rig;
@@ -670,6 +673,7 @@ namespace Rococo::Dolls::IK
 				CheckRange("crouchMetres", s.crouchMetres, 0, 2.0f);
 				CheckRange("bobMetres", s.bobMetres, 0, 1.0f);
 				CheckRange("shiftMetres", s.shiftMetres, 0, 1.0f);
+				CheckRange("pelvisForwardMetres", s.pelvisForwardMetres, -0.3f, 0.3f);
 				CheckRange("legStretch", s.legStretch, 0.5f, 1.0f);
 				CheckRange("riseRate", s.riseRate, 0, 1000.0f);
 				CheckRange("maxPelvisDropMetres", s.maxPelvisDropMetres, 0, 2.0f);
@@ -714,6 +718,7 @@ namespace Rococo::Dolls::IK
 				CheckRange("autoLandingDropMetres", s.autoLandingDropMetres, 0.01f, 10.0f);
 				CheckRange("leanPerAcceleration", s.leanPerAcceleration, 0, 20.0f);
 				CheckRange("runLean", s.runLean, 0, 45.0f);
+				CheckRange("walkLean", s.walkLean, -20.0f, 30.0f);
 				CheckRange("bankPerAcceleration", s.bankPerAcceleration, 0, 20.0f);
 				CheckRange("maxLeanPitch", s.maxLeanPitch, 0, 45.0f);
 				CheckRange("maxLeanRoll", s.maxLeanRoll, 0, 45.0f);
@@ -1545,7 +1550,11 @@ namespace Rococo::Dolls::IK
 				stairBlend += (stairGoal - stairBlend) * RateFraction(ws.stairBlendRate, dt);
 				if (fabsf(stairBlend - stairGoal) < 1.0e-4f) stairBlend = stairGoal;
 				float stairLean = stairBlend > 0 ? Radiansf(ws.stairLeanUp) * stairBlend : Radiansf(ws.stairLeanDown) * stairBlend;
-				float pitchGoal = Clampf(Radiansf(ws.leanPerAcceleration) * along + Radiansf(ws.runLean) * runBlend + stairLean, -maxPitch, maxPitch);
+				// The lean of the gait: walkLean walking, by the speed up to WALK_LEAN_FULL_SPEED and along the travel relative to the facing (back when backpedalling, none strafing), blending into runLean as the gait runs
+				float travelAlong = Dot(Forward(travelYaw), Forward(yaw));
+				float walkLean = Radiansf(ws.walkLean) * Clampf(speed / WALK_LEAN_FULL_SPEED, 0, 1) * travelAlong;
+				float gaitLean = Lerp(walkLean, Radiansf(ws.runLean), runBlend);
+				float pitchGoal = Clampf(Radiansf(ws.leanPerAcceleration) * along + gaitLean + stairLean, -maxPitch, maxPitch);
 				float rollGoal = Clampf(Radiansf(ws.bankPerAcceleration) * across, -maxRoll, maxRoll);
 				if (IsEasingIn())
 				{
@@ -2096,7 +2105,8 @@ namespace Rococo::Dolls::IK
 				float crouch = CrouchNow();
 				float natural = ground - crouch + bob;
 
-				Vec3 origin = BodyPoint(Vec3{ root.x, root.y, 0 }, yaw, Vec3{ 0, ws.shiftMetres * phase * side * (1.0f - runBlend), 0 });
+				// The pelvis sits pelvisForwardMetres ahead of the root, over the feet that land about the root, so the hips, and the reach of the legs below, are measured from where it is
+				Vec3 origin = BodyPoint(Vec3{ root.x, root.y, 0 }, yaw, Vec3{ ws.pelvisForwardMetres, ws.shiftMetres * phase * side * (1.0f - runBlend), 0 });
 
 				for (int i = 0; i < 2; i++)
 				{

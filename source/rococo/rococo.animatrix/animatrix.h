@@ -189,6 +189,8 @@ namespace Rococo::Animatrix
 		CrouchMetres,
 		BobMetres,
 		ShiftMetres,
+		PelvisForward,
+		WalkLean,
 		LegStretch,
 		KneePoleMetres,
 		ToeOffPitch,
@@ -252,7 +254,8 @@ namespace Rococo::Animatrix
 		PelvisDipBar,   // Before the pelvis, a bar down from its standing height by the dip of a landing from the flight of a run
 		TorsoPitchArc,  // From the pelvis, the upright, and the torso leaned forwards by the lean
 		TorsoRollArc,   // From the pelvis, the upright, and the torso rolled to either side by the bank
-		ArmSwingArc     // From each shoulder, the arc the hand swings on, hanging and out to its side as the settings have it
+		ArmSwingArc,    // From each shoulder, the arc the hand swings on, hanging and out to its side as the settings have it
+		PelvisForwardBar // From the pelvis, a plumb line to the floor, and on the floor a bar from the place over the feet that the walk centres on to under the pelvis: how far the pelvis sits ahead of, or behind, the feet
 	};
 
 	enum class EWalkGait : int32
@@ -368,6 +371,7 @@ namespace Rococo::Animatrix
 		float rightFootHeight;
 		float hipHeight;        // The Pelvis bone of the doll section above the floor, metres, or 0 if the config names none
 		float pelvisDrop;
+		float pelvisAhead;      // The Pelvis bone ahead of the midpoint of her ankles along her heading, metres, negative behind: where her weight is over her feet. 0 with no doll
 		int32 walkState;        // EWalkState
 		int32 wraps;            // Times the doll was taken back to the start of the track
 		ECameraMode camera;

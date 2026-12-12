@@ -81,6 +81,7 @@ namespace Rococo::Dolls::IK
 		float crouchMetres = 0.03f;           // How far the pelvis is below standing height while walking
 		float bobMetres = 0.015f;             // How far the pelvis rises at mid swing
 		float shiftMetres = 0.03f;            // How far the pelvis shifts towards the stance foot at mid swing
+		float pelvisForwardMetres = 0.0f;     // How far the pelvis, and the body above it, sits ahead of its place over the feet along the heading, -0.3 to 0.3 m. The feet still land about the root, so the centre of gravity moves over or ahead of them
 		float legStretch = 0.97f;             // The reach of a leg as a fraction of its length at the bind pose, hip to ankle
 		float riseRate = 10.0f;               // How fast the pelvis rises. It drops at once, so a leg can always reach
 		float maxPelvisDropMetres = 0.2f;     // The pelvis drops at most this far below the lower stance floor less crouchMetres
@@ -135,6 +136,7 @@ namespace Rococo::Dolls::IK
 		// ---- Torso lean, applied by the rig to the spine of IDollRig::SetLeanSpine ----
 		Degrees leanPerAcceleration{ 3.0f };  // Pitch forward for each metre a second a second of acceleration along the facing; braking pitches back
 		Degrees runLean{ 8.0f };              // Pitch forward when running fully
+		Degrees walkLean{ 0.0f };             // Pitch forward when walking, -20 to 30 degrees: none standing, all of it by WALK_LEAN_FULL_SPEED (0.2 m/s), backwards when backpedalling, none strafing, blending into runLean as the gait runs
 		Degrees bankPerAcceleration{ 4.0f };  // Roll into the turn for each metre a second a second of acceleration across the facing, such as the centripetal speed times turn rate
 		Degrees maxLeanPitch{ 15.0f };        // The most the torso pitches or rolls
 		Degrees maxLeanRoll{ 10.0f };

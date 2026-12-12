@@ -8373,6 +8373,125 @@ void TestWalkLean()
 	printf("Walk lean: passed\n");
 }
 
+// How far the pelvis (bone 1) of the walk is ahead of the midpoint of the ankles (bones 4 and 8), along the walker's heading
+float PelvisAheadOfAnkles(const WalkRun& run)
+{
+	Matrix4x4 model = run.walker->Model();
+	Vec3 ankles = (BonePosition(*run.pose, model, 4) + BonePosition(*run.pose, model, 8)) * 0.5f;
+	Vec3 forward = run.walker->Report().forward;
+	return Dot(BonePosition(*run.pose, model, 1) - ankles, Vec3{ forward.x, forward.y, 0 });
+}
+
+// WalkSettings.pelvisForwardMetres sits the pelvis, and the body above it, that far ahead of the feet, standing and in a slow walk, the feet planted as before.
+// WalkSettings.walkLean pitches a slow walk forward by as much, and none standing
+void TestWalkBalance()
+{
+	{
+		WalkRun run;
+		IK::WalkSettings ws = run.walker->GetSettings();
+		VALIDATE(ws.pelvisForwardMetres == 0 && ws.walkLean.degrees == 0); // so the walk is as it was until tuned
+		auto refuses = [&run](auto change)
+			{
+				IK::WalkSettings s = run.walker->GetSettings();
+				change(s);
+				return Throws([&]() { run.walker->SetSettings(s); });
+			};
+		VALIDATE(refuses([](IK::WalkSettings& s) { s.pelvisForwardMetres = 0.31f; }));
+		VALIDATE(refuses([](IK::WalkSettings& s) { s.pelvisForwardMetres = -0.31f; }));
+		VALIDATE(refuses([](IK::WalkSettings& s) { s.walkLean = Degrees{ 30.5f }; }));
+		VALIDATE(refuses([](IK::WalkSettings& s) { s.walkLean = Degrees{ -20.5f }; }));
+		VALIDATE(!refuses([](IK::WalkSettings& s) { s.pelvisForwardMetres = -0.3f; s.walkLean = Degrees{ 30 }; }));
+	}
+
+	struct Balance
+	{
+		float standing = 0;   // pelvis ahead of the ankles, standing
+		float walking = 0;    // the same, averaged over 4 s of a 0.3 m/s walk
+		float speed = 0;      // the average speed over those 4 s
+		float slip = 0, targetError = 0;
+		int32 outOfReach = 0, forcedSteps = 0, steps = 0;
+	};
+
+	auto measure = [](float pelvisForward)
+		{
+			Balance b;
+			WalkRun run;
+			IK::WalkSettings ws = run.walker->GetSettings();
+			ws.pelvisForwardMetres = pelvisForward;
+			run.walker->SetSettings(ws);
+			run.Start();
+			for (int i = 0; i < 30; i++) run.Frame();
+			b.standing = PelvisAheadOfAnkles(run);
+			for (int i = 0; i < 360; i++)
+			{
+				run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 0.3f });
+				run.Frame();
+				if (i >= 120)
+				{
+					b.walking += PelvisAheadOfAnkles(run) / 240.0f;
+					b.speed += Length(run.walker->Report().velocity) / 240.0f;
+				}
+			}
+			VALIDATE(run.StopAndSettle(4.0f));
+			b.slip = run.worstSlip;
+			b.targetError = run.worstTargetError;
+			b.outOfReach = run.rigOutOfReach + run.walker->Report().outOfReachFrames;
+			b.forcedSteps = run.walker->Report().forcedSteps;
+			b.steps = run.walker->Report().steps;
+			VALIDATE(run.alternationBreaks == 0);
+			return b;
+		};
+
+	Balance b0 = measure(0);
+	Balance b8 = measure(0.08f);
+	printf("Walk balance: pelvis ahead of the ankles standing %+.4f m -> %+.4f m, walking at 0.3 m/s %+.4f m -> %+.4f m (%.3f -> %.3f m/s, %d -> %d steps, %d -> %d forced); heel slip %.4f -> %.4f mm, target error %.4f -> %.4f mm, %d -> %d out of reach\n",
+		b0.standing, b8.standing, b0.walking, b8.walking, b0.speed, b8.speed, b0.steps, b8.steps, b0.forcedSteps, b8.forcedSteps, 1000.0f * b0.slip, 1000.0f * b8.slip, 1000.0f * b0.targetError, 1000.0f * b8.targetError, b0.outOfReach, b8.outOfReach);
+	VALIDATE(fabsf(b8.standing - b0.standing - 0.08f) < 0.005f);
+	VALIDATE(fabsf(b8.walking - b0.walking - 0.08f) < 0.01f);
+	VALIDATE(fabsf(b8.speed - b0.speed) < 0.02f);
+	VALIDATE(b8.outOfReach == 0 && b0.outOfReach == 0);
+	VALIDATE(b8.slip < 0.001f && b8.targetError < WalkMax(0.001f, 2.0f * b0.targetError));
+	VALIDATE(b8.forcedSteps == b0.forcedSteps);
+
+	// Walk lean: upright standing, 8 degrees forward walking slowly, upright again stopped
+	auto lean = [](Degrees walkLean, float& standingPitch, float& walkingPitch, float& stoppedPitch)
+		{
+			WalkRun run;
+			run.rig->SetLeanSpine("spine_01");
+			IK::WalkSettings ws = run.walker->GetSettings();
+			ws.walkLean = walkLean;
+			run.walker->SetSettings(ws);
+			run.Start();
+			standingPitch = 0;
+			for (int i = 0; i < 60; i++)
+			{
+				run.Frame();
+				standingPitch = WalkMax(standingPitch, fabsf(run.walker->Report().leanPitch.degrees));
+			}
+			walkingPitch = 0;
+			for (int i = 0; i < 300; i++)
+			{
+				run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 0.3f });
+				run.Frame();
+				if (i >= 180) walkingPitch += run.walker->Report().leanPitch.degrees / 120.0f;
+			}
+			VALIDATE(run.StopAndSettle(4.0f));
+			for (int i = 0; i < 120; i++) run.Frame();
+			stoppedPitch = run.walker->Report().leanPitch.degrees;
+			VALIDATE(fabsf(run.rig->LastReport().leanPitch.degrees - stoppedPitch) < 0.1f);
+			VALIDATE(run.rigOutOfReach == 0 && run.walker->Report().outOfReachFrames == 0);
+		};
+
+	float stand0, walk0, stop0, stand8, walk8, stop8;
+	lean(Degrees{ 0 }, stand0, walk0, stop0);
+	lean(Degrees{ 8 }, stand8, walk8, stop8);
+	printf("Walk balance: walk lean 0 deg pitches %.3f standing, %.3f walking at 0.3 m/s, %.3f stopped; 8 deg pitches %.3f, %.3f, %.3f\n", stand0, walk0, stop0, stand8, walk8, stop8);
+	VALIDATE(stand8 < 0.01f && fabsf(stop8) < 0.1f);
+	VALIDATE(fabsf(walk0) < 0.2f);
+	VALIDATE(fabsf(walk8 - walk0 - 8.0f) < 0.3f);
+	printf("Walk balance: passed\n");
+}
+
 // WalkBiped with two eyes in the head, 8 cm forward and 3 cm to either side
 struct EyeBiped
 {
@@ -9576,6 +9695,7 @@ void TestWalk()
 	TestWalkRestartAfterSolve();
 	TestWalkLanding();
 	TestWalkLean();
+	TestWalkBalance();
 	TestWalkLeanedArms();
 	TestWalkStairs();
 	TestSecondaryMotion();

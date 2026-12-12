@@ -75,6 +75,7 @@ namespace
 	constexpr float GUIDE_RADIUS = 0.005f;
 	constexpr float GUIDE_BALL_RADIUS = 0.014f;
 	constexpr int32 GUIDE_ARC_SEGMENTS = 16;
+	constexpr float REPOSE_SECONDS = 1.0e-4f;  // The step that poses her again, paused, when Pelvis forward moves
 	constexpr float GUIDE_AHEAD = 0.3f;        // The bars of the pelvis stand this far ahead of it, so that they show beside her body in the side view
 	constexpr float GUIDE_TICK = 0.14f;        // The width of the ticks across the bars
 	constexpr float GUIDE_FOOT_RADIUS = 0.16f; // The fan of the foot's pitch, about the ankle
@@ -733,6 +734,19 @@ namespace
 			Vec3 base = Vec3{ pelvis.x, pelvis.y, standing } + forward * GUIDE_AHEAD;
 			Vec3 up{ 0, 0, 1.0f };
 
+			if (guide == EWalkGuide::PelvisForwardBar)
+			{
+				// The pelvis is pelvisForwardMetres ahead of the place over the feet, which the walk centres the stride on
+				Vec3 under{ pelvis.x, pelvis.y, config.stage.floorHeight + 0.006f };
+				Vec3 centre = under - forward * w.pelvisForwardMetres;
+				AddGuideRod(rod, mb, pelvis, under);
+				AddGuideRod(rod, mb, centre, under);
+				AddGuideBall(rod, mb, under);
+				AddGuideBall(rod, mb, pelvis);
+				AddGuideTick(rod, mb, centre, left);
+				return;
+			}
+
 			if (guide == EWalkGuide::PelvisSwayBar)
 			{
 				Vec3 centre = Vec3{ pelvis.x, pelvis.y, pelvis.z } + forward * GUIDE_AHEAD;
@@ -804,11 +818,12 @@ namespace
 			switch (tuning)
 			{
 			case EWalkTuning::RunLean: pitch = w.runLean.degrees; break;
+			case EWalkTuning::WalkLean: pitch = w.walkLean.degrees; break;
 			case EWalkTuning::LeanPerAcceleration: pitch = w.leanPerAcceleration.degrees * w.acceleration; break;
 			case EWalkTuning::RunAcceleration: pitch = w.runLean.degrees + w.leanPerAcceleration.degrees * w.runAcceleration; break;
 			default: pitch = w.maxLeanPitch.degrees; break;
 			}
-			pitch = min(pitch, w.maxLeanPitch.degrees);
+			pitch = clamp(pitch, -w.maxLeanPitch.degrees, w.maxLeanPitch.degrees);
 
 			Radians p = Degrees{ pitch };
 			Radians most = w.maxLeanPitch;
@@ -871,6 +886,7 @@ namespace
 			case EWalkGuide::FootPitchArc: AddFootPitchFans(rod, mb, pose, model, forward); break;
 			case EWalkGuide::KneePole: AddKneePoles(rod, mb, pose, model, forward); break;
 			case EWalkGuide::PelvisRiseBar:
+			case EWalkGuide::PelvisForwardBar:
 			case EWalkGuide::PelvisSwayBar:
 			case EWalkGuide::PelvisDipBar: AddPelvisBar(rod, mb, pose, model, forward, left, spec.guide, spec.gait); break;
 			case EWalkGuide::TorsoPitchArc:
@@ -1761,6 +1777,7 @@ namespace
 
 		bool TrySetWalkSettings(const Dolls::IK::WalkSettings& walk, HString& error) override
 		{
+			bool isPelvisMoved = walk.pelvisForwardMetres != config.walk.pelvisForwardMetres;
 			if (hasDoll)
 			{
 				try
@@ -1777,6 +1794,12 @@ namespace
 			}
 
 			config.walk = walk;
+
+			// Paused, the pelvis goes to its new place over her feet at once: the doll house does nothing for a step of 0, so the walk takes a step of a tenth of a millisecond, too short to move her feet
+			if (hasDoll && isPaused && isPelvisMoved)
+			{
+				AdvanceBy(REPOSE_SECONDS);
+			}
 
 			// The guide is sized by the settings, so it follows the slider at once, paused or not
 			if (isGuideDrawn)
@@ -1970,8 +1993,25 @@ namespace
 				t.rightFootHeight = min(status.rightHeel.z, status.rightBall.z) - status.rightFloorHeight;
 				t.hipHeight = pelvisHeight;
 				t.pelvisDrop = status.pelvisDrop;
+				t.pelvisAhead = PelvisAhead();
 				t.walkState = (int32)platform.world.dollHouse.GetWalkState(bodyId);
 			}
+		}
+
+		// The Pelvis bone ahead of the midpoint of the ankles, the last bones of the leg chains, along her heading. 0 without the bones
+		float PelvisAhead() const
+		{
+			auto* pose = BodyPose();
+			auto body = API::ForIBodyComponent::Get(bodyId);
+			if (!pose || !body || pelvisBone < 0 || leftLegChain.empty() || rightLegChain.empty() || max(pelvisBone, max(leftLegChain.back(), rightLegChain.back())) >= pose->BoneCount())
+			{
+				return 0;
+			}
+
+			cr_m4x4 model = body->Model();
+			Vec3 forward = NormalizedOrX(Vec3{ status.forward.x, status.forward.y, 0 });
+			Vec3 feet = (BoneWorld(*pose, model, leftLegChain.back()) + BoneWorld(*pose, model, rightLegChain.back())) * 0.5f;
+			return Dot(BoneWorld(*pose, model, pelvisBone) - feet, forward);
 		}
 
 		cstr DollError() const override
