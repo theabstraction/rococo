@@ -165,6 +165,117 @@ namespace Rococo::Animatrix
 		float shadowBiasClamp = 0.005f;       // ...and its largest value, 0 to 0.1 of the depth range
 	};
 
+	// The tabs of the property panel. Stage has the presets, the camera and the telemetry, and the others the sliders of the walk, the run and sprint, and the torso and arms
+	enum class EPanelTab : int32
+	{
+		Stage = 0,
+		Walk = 1,
+		Run = 2,   // Run and sprint: a sprint is the run gait at the top of its speed, as the walker has no sprint parameters of its own
+		Body = 3   // The torso and the arms
+	};
+
+	// The parameters of the walk, the run and the sprint that are best judged by eye, each a field of IK::WalkSettings that the panel gives a slider on the tab of GetWalkTuning(...).tab.
+	// While a slider is hovered or dragged, the bones that its parameter moves are highlighted in her skeleton, and a guide shows the size of what it sets, such as the arc of the swinging foot for the stride and lift
+	enum class EWalkTuning : int32
+	{
+		None = -1,
+
+		// Walk
+		WalkSpeed = 0,
+		StepSeconds,
+		DoubleSupportSeconds,
+		MaxStepMetres,
+		LiftMetres,
+		CrouchMetres,
+		BobMetres,
+		ShiftMetres,
+		LegStretch,
+		KneePoleMetres,
+		ToeOffPitch,
+		HeelStrikePitch,
+
+		// Run and sprint
+		RunThresholdSpeed,
+		RunSpeed,
+		RunStepSeconds,
+		RunFlightSeconds,
+		RunMaxStepMetres,
+		RunLiftMetres,
+		RunCrouchMetres,
+		RunBounceMetres,
+		RunAcceleration,
+		RunBlendRate,
+		RunLean,
+		RunLandingImpact,
+
+		// Torso and arms
+		ArmSwingMetres,
+		ArmHangFraction,
+		ArmOutwardsMetres,
+		RunArmSwingMetres,
+		RunArmHangFraction,
+		LeanPerAcceleration,
+		MaxLeanPitch,
+		BankPerAcceleration,
+		MaxLeanRoll,
+		LeanRate,
+		LandingDipMetres,
+		MaxLandingDipMetres,
+
+		Count
+	};
+
+	// The parts of her skeleton a tuning moves, flags. Each is found from the chains of the doll file (DollSettings), never from a bone name in C++: of a leg chain, the first bone is the thigh, the last the foot,
+	// which takes its descendants (the toes), and those between are the shins. The arms are the same, upper arm, forearm and hand with the fingers. The spine is the spine chain, and the pelvis the Pelvis bone, else the parent of the left leg
+	enum class EBoneGroup : uint32
+	{
+		None = 0,
+		Pelvis = 1,
+		Thighs = 2,
+		Shins = 4,
+		Feet = 8,
+		Spine = 16,
+		UpperArms = 32,
+		Forearms = 64,
+		Hands = 128
+	};
+
+	// The guide drawn in 3D while a tuning slider is active, sized from the walk settings as they are, so it grows and shrinks as the slider moves
+	enum class EWalkGuide : int32
+	{
+		None = 0,
+		StrideArc,      // Under each hip, the arc of the swinging ankle: as long as the stride the speed and the step times give, up to the longest stride, which a line on the floor shows, and as high as the lift
+		FootPitchArc,   // At each ankle, a fan from the heel strike, toes up, to the toe off, toes down
+		KneePole,       // From the middle of each leg, forwards to the point the knee bends towards
+		PelvisRiseBar,  // Before the pelvis, a bar from its standing height down by the crouch, and the span of the bob of the walk or the bounce of the run
+		PelvisSwayBar,  // Before the pelvis, a bar across her, the shift of the pelvis to either side
+		PelvisDipBar,   // Before the pelvis, a bar down from its standing height by the dip of a landing from the flight of a run
+		TorsoPitchArc,  // From the pelvis, the upright, and the torso leaned forwards by the lean
+		TorsoRollArc,   // From the pelvis, the upright, and the torso rolled to either side by the bank
+		ArmSwingArc     // From each shoulder, the arc the hand swings on, hanging and out to its side as the settings have it
+	};
+
+	enum class EWalkGait : int32
+	{
+		Walk = 0,
+		Run = 1
+	};
+
+	// A slider of a tuning: its range in the units GetWalkParameter gives (metres, seconds, metres a second, degrees, fractions), and what it highlights
+	struct WalkTuningSpec
+	{
+		cstr label;            // The name on the panel
+		cstr parameter;        // The SEXML name of the field of IK::WalkSettings, as WalkParameterName gives it
+		EPanelTab tab;
+		float minValue;        // Within the limits of IDollWalker.SetSettings
+		float maxValue;
+		float quantum;
+		cstr format;           // How the panel shows the value
+		uint32 boneGroups;     // EBoneGroup flags
+		EWalkGuide guide;
+		EWalkGait gait;        // The gait whose values size the guide
+	};
+
 	// Everything an animatrix SEXML file holds
 	struct AnimatrixConfig
 	{
@@ -221,6 +332,20 @@ namespace Rococo::Animatrix
 
 	[[nodiscard]] cstr CameraModeName(ECameraMode mode);
 
+	// The slider of the tuning. Throws if it is None or out of range
+	[[nodiscard]] const WalkTuningSpec& GetWalkTuning(EWalkTuning tuning);
+
+	// The index of the walk parameter of the tuning, for GetWalkParameter and SetWalkParameter. Throws if the tuning is out of range or names no walk parameter
+	[[nodiscard]] int32 WalkTuningParameterIndex(EWalkTuning tuning);
+
+	[[nodiscard]] float GetWalkTuningValue(const Dolls::IK::WalkSettings& walk, EWalkTuning tuning);
+
+	// Sets the field of the tuning, clamped to the range of its slider, then brings into line the fields that IDollWalker.SetSettings requires to agree with it: the flight of the run is kept under half of its step less 0.025 s
+	void SetWalkTuningValue(Dolls::IK::WalkSettings& walk, EWalkTuning tuning, float value);
+
+	// True if the flags hold the group
+	[[nodiscard]] bool HasBoneGroup(uint32 boneGroups, EBoneGroup group);
+
 	// ---- animatrix.stage.cpp ----
 
 	// What the stage did in the last frame, for the GUI and the self-tests
@@ -261,6 +386,17 @@ namespace Rococo::Animatrix
 		int32 skeletonBones;    // Bones of the pose of her body
 		int32 boneSegments;     // Bones drawn, each from its parent's joint to its own: the bones with a parent that is not a root, that are not helper bones folded by (SkinFold ...), and that are not too short to see
 		int64 boneMeshBuilds;   // Times the bone mesh was built from the pose, once a frame while the bones are drawn
+		EWalkTuning tuning;     // The tuning whose slider is active, whose bones are highlighted and whose guide is drawn, or None
+		int32 highlightedSegments; // Bones drawn highlighted, of the boneSegments
+		int32 guideTriangles;   // Triangles of the guide of the tuning. The guide is drawn while its slider is active, whether or not the bones are
+	};
+
+	// What a triangle of the bone mesh belongs to
+	enum class EBoneMeshPart : int32
+	{
+		Bone = 0,             // A bone or joint ball, in its usual ivory and blue
+		HighlightedBone = 1,  // A bone or joint ball that the active tuning moves, in amber
+		Guide = 2             // The guide of the active tuning, in cyan
 	};
 
 	ROCOCO_INTERFACE IStage
@@ -296,9 +432,16 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual float BodyTransparency() const = 0;
 		virtual void SetShowBones(bool isShown) = 0;
 
-		// The bone mesh as last built, in world space, for the self-tests: zero triangles when the bones are not drawn
+		// The bone mesh as last built, in world space, for the self-tests: zero triangles when neither the bones nor a guide are drawn
 		[[nodiscard]] virtual int32 BoneMeshTriangleCount() const = 0;
 		[[nodiscard]] virtual bool TryGetBoneMeshTriangle(int32 index, Vec3& a, Vec3& b, Vec3& c) const = 0;
+		[[nodiscard]] virtual EBoneMeshPart BoneMeshTrianglePart(int32 index) const = 0; // Bone if the index is out of range
+
+		// Highlights the bones the tuning moves and draws its guide, or with None, neither. The bone mesh is rebuilt at once, paused or not
+		virtual void SetTuningHighlight(EWalkTuning tuning) = 0;
+
+		// Gives the walk settings to the doll live, mid stride, keeping them for the config the stage shows. False, with the reason, if the walker refuses them, and then nothing changes
+		[[nodiscard]] virtual bool TrySetWalkSettings(const Dolls::IK::WalkSettings& walk, HString& error) = 0;
 
 		// Turning the view about the up axis through her, so that she turns as seen, whatever camera. Only the camera and the lights move: the walk, its feet and the track are untouched, so she can be turned
 		// while she runs or while paused. The yaw is anticlockwise seen from above, kept in 0 to 360 so that she can be turned all the way round
@@ -370,7 +513,12 @@ namespace Rococo::Animatrix
 		ViewTurnRight,   // 15 degrees clockwise
 		ViewReset,       // The config's yaw, no tilt, config distance
 		ViewSpin,        // Turntable on or off
-		ToggleBones      // Show Bones on or off
+		ToggleBones,     // Show Bones on or off
+		TabStage,        // The tabs of the panel
+		TabWalk,
+		TabRun,
+		TabBody,
+		ResetWalk        // The walk settings back to those of the preset as it was loaded, live
 	};
 
 	// The values the panel's sliders set
@@ -385,6 +533,9 @@ namespace Rococo::Animatrix
 	{
 		virtual void Execute(EAnimatrixAction action) = 0;
 		virtual void SetSetting(EAnimatrixSetting setting, float value) = 0;
+
+		// Sets the walk parameter of the tuning live, as its slider does, clamped to the slider's range
+		virtual void SetWalkTuning(EWalkTuning tuning, float value) = 0;
 	};
 
 	ROCOCO_INTERFACE IAnimatrixGui
@@ -395,8 +546,18 @@ namespace Rococo::Animatrix
 		// Docks the panel to the right hand side of the screen, as tall as the screen. Call before GR renders, with the span of the screen
 		virtual void Layout(Vec2i screenSpan) = 0;
 
-		// Refreshes the property rows, the sliders and toggles from the telemetry, and the status line. A slider the user moved since the last update sets its value through the actions
-		virtual void Update(const StageTelemetry& telemetry, cstr presetName, cstr status) = 0;
+		// Refreshes the property rows, the sliders and toggles from the telemetry and the walk settings the doll has, and the status line. A slider the user moved since the last update sets its value through the actions
+		virtual void Update(const StageTelemetry& telemetry, const Dolls::IK::WalkSettings& walk, cstr presetName, cstr status) = 0;
+
+		// Shows the page of the tab
+		virtual void SelectTab(EPanelTab tab) = 0;
+		[[nodiscard]] virtual EPanelTab SelectedTab() const = 0;
+
+		// Every mouse event, before GR has it, so the panel knows which tuning slider the cursor is over, and which one the left button is dragging, which stays active while it is held, wherever the cursor goes
+		virtual void OnMouse(const MouseEvent& me) = 0;
+
+		// The tuning whose slider is being dragged, else the one whose row the cursor is over, on the tab on show, or None. None while the panel is hidden
+		[[nodiscard]] virtual EWalkTuning ActiveTuning() const = 0;
 
 		virtual void SetPanelCollapsed(bool isCollapsed) = 0;
 		[[nodiscard]] virtual bool IsPanelCollapsed() const = 0;
@@ -406,6 +567,9 @@ namespace Rococo::Animatrix
 
 		// The point on the screen that is the fraction 0 to 1 along the slot of the slider of the setting, for a click. False if there is no such slider or it has no area
 		[[nodiscard]] virtual bool TryGetSliderPoint(EAnimatrixSetting setting, float fraction, Vec2i& point) const = 0;
+
+		// As above, for the slider of a tuning. False if its tab is not on show
+		[[nodiscard]] virtual bool TryGetTuningSliderPoint(EWalkTuning tuning, float fraction, Vec2i& point) const = 0;
 
 		// True if the screen point is on the panel, when it shows, so a drag there is the panel's, not the camera's
 		[[nodiscard]] virtual bool IsOverPanel(Vec2i screenPoint) const = 0;
@@ -478,11 +642,14 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual bool IsOverPanel(Vec2i screenPoint) const = 0;
 		[[nodiscard]] virtual bool IsPanelCollapsed() const = 0;
 		[[nodiscard]] virtual bool TryGetSliderPoint(EAnimatrixSetting setting, float fraction, Vec2i& point) const = 0;
+		[[nodiscard]] virtual bool TryGetTuningSliderPoint(EWalkTuning tuning, float fraction, Vec2i& point) const = 0;
 		virtual void GetPanelLayout(Vec2i& screenSpan, GuiRect& panelRect) const = 0;
+		[[nodiscard]] virtual EPanelTab SelectedTab() const = 0;
 
-		// Reads back the bone mesh as the renderer was given it: the number of triangles, and the corners of one. False if the index is out of range or the mesh has none
+		// Reads back the bone mesh as the renderer was given it: the number of triangles, the corners of one and what it is part of. False if the index is out of range or the mesh has none
 		[[nodiscard]] virtual int32 BoneMeshTriangleCount() const = 0;
 		[[nodiscard]] virtual bool TryGetBoneMeshTriangle(int32 index, Vec3& a, Vec3& b, Vec3& c) const = 0;
+		[[nodiscard]] virtual EBoneMeshPart BoneMeshTrianglePart(int32 index) const = 0;
 	};
 
 	// Runs the self-tests on the app, reporting to the self-test log. The options are those the app was started with. Returns the number of checks that failed

@@ -97,6 +97,7 @@ namespace
 		AutoFree<IAnimatrixGui> gui;
 
 		AnimatrixConfig config;
+		Dolls::IK::WalkSettings presetWalk; // The walk of the preset as it was loaded, to which Reset to preset takes the sliders back
 		HString presetPing;
 		HString dollOverride;   // The ping path of -doll:, or blank
 		HString assetFolderInUse; // The AssetFolder that -assets: stands in for
@@ -380,6 +381,7 @@ namespace
 
 			presetPing = pingPath;
 			config = loaded;
+			presetWalk = config.walk;
 			UseAssets(config);
 			stage->Build(config);
 			ReportDollError("Loaded");
@@ -421,6 +423,7 @@ namespace
 			}
 
 			config = loaded;
+			presetWalk = config.walk;
 			UseAssets(config);
 			bool isRebuilt = stage->Apply(config);
 			char verb[128];
@@ -528,6 +531,7 @@ namespace
 
 			presetPing = ping;
 			config = loaded;
+			presetWalk = config.walk;
 
 			if (options.speed >= 0) config.playback.speed = options.speed;
 			if (options.timeScale > 0) config.playback.timeScale = options.timeScale;
@@ -593,10 +597,64 @@ namespace
 			StageTelemetry t;
 			stage->GetTelemetry(t);
 
+			// The sliders show the walk the doll has, which is the config's unless the walker refused it
+			WalkSettings walk;
+			if (!stage->TryGetLiveWalkSettings(walk))
+			{
+				walk = config.walk;
+			}
+
 			int32 index = PresetIndex();
 			char name[U8FilePath::CAPACITY + 32];
 			SafeFormat(name, "%s%s (%d/%d)", config.name.length() > 0 ? config.name.c_str() : presetPing.c_str(), "", index + 1, presetCount);
-			gui->Update(t, name, status);
+			gui->Update(t, walk, name, status);
+			UpdateHighlight();
+		}
+
+		// The bones of the tuning whose slider is active are lit, and its guide drawn, or none
+		void UpdateHighlight()
+		{
+			stage->SetTuningHighlight(gui->ActiveTuning());
+		}
+
+		void SetWalkTuning(EWalkTuning tuning, float value) override
+		{
+			if (tuning == EWalkTuning::None || (int32)tuning >= (int32)EWalkTuning::Count)
+			{
+				return;
+			}
+
+			WalkSettings walk = config.walk;
+			SetWalkTuningValue(walk, tuning, value);
+
+			HString error;
+			if (!stage->TrySetWalkSettings(walk, error))
+			{
+				SetStatus("%s: the walk refused %g: %s", GetWalkTuning(tuning).label, value, error.c_str());
+				return;
+			}
+
+			config.walk = walk;
+
+			auto& spec = GetWalkTuning(tuning);
+			char now[32], was[32];
+			SafeFormat(now, spec.format, GetWalkTuningValue(walk, tuning));
+			SafeFormat(was, spec.format, GetWalkTuningValue(presetWalk, tuning));
+			SetStatus("%s %s (preset %s). Save keeps it, Reset to preset undoes the walk", spec.label, now, was);
+		}
+
+		// The walk back to the preset's as it was loaded, live, keeping the rest of what is on show
+		void ResetWalk()
+		{
+			HString error;
+			if (!stage->TrySetWalkSettings(presetWalk, error))
+			{
+				SetStatus("Reset to preset: the walk refused the preset's settings: %s", error.c_str());
+				return;
+			}
+
+			config.walk = presetWalk;
+			SetStatus("The walk is the preset's again: %s", presetPing.c_str());
 		}
 
 		void OnEvent(FileModifiedArgs& args) override
@@ -656,7 +714,6 @@ namespace
 			case EAnimatrixAction::CameraThreeQuarter: stage->SetCameraMode(ECameraMode::ThreeQuarterRear); break;
 			case EAnimatrixAction::CameraFront: stage->SetCameraMode(ECameraMode::Front); break;
 			case EAnimatrixAction::CameraOrbit: stage->SetCameraMode(ECameraMode::Orbit); break;
-			case EAnimatrixAction::TogglePanel: gui->SetPanelCollapsed(!gui->IsPanelCollapsed()); break;
 			case EAnimatrixAction::ViewTurnLeft: stage->RotateViewBy(Degrees{ VIEW_TURN_BUTTON_DEGREES }); break;
 			case EAnimatrixAction::ViewTurnRight: stage->RotateViewBy(Degrees{ -VIEW_TURN_BUTTON_DEGREES }); break;
 			case EAnimatrixAction::ViewReset: stage->ResetView(); stage->SetViewSpin(false); break;
@@ -668,6 +725,12 @@ namespace
 					stage->SetShowBones(!t.showBones);
 				}
 				break;
+			case EAnimatrixAction::TabStage: gui->SelectTab(EPanelTab::Stage); UpdateHighlight(); break;
+			case EAnimatrixAction::TabWalk: gui->SelectTab(EPanelTab::Walk); UpdateHighlight(); break;
+			case EAnimatrixAction::TabRun: gui->SelectTab(EPanelTab::Run); UpdateHighlight(); break;
+			case EAnimatrixAction::TabBody: gui->SelectTab(EPanelTab::Body); UpdateHighlight(); break;
+			case EAnimatrixAction::ResetWalk: ResetWalk(); break;
+			case EAnimatrixAction::TogglePanel: gui->SetPanelCollapsed(!gui->IsPanelCollapsed()); UpdateHighlight(); break;
 			default: break;
 			}
 		}
@@ -747,10 +810,15 @@ namespace
 		{
 			bool isOverPanel = gui->IsOverPanel(me.cursorPos);
 
+			// The panel learns which tuning slider is hovered or dragged before GR moves the slider, so the bones it moves light as the drag starts
+			gui->OnMouse(me);
+
 			if (platform.graphics.GR.IsVisible())
 			{
 				RouteMouseEventToGR(me);
 			}
+
+			UpdateHighlight();
 
 			// Drag with either button off the panel to turn her about the up axis and tilt the view, in any camera. The wheel zooms
 			if ((me.HasFlag(MouseEvent::LDown) || me.HasFlag(MouseEvent::RDown)) && !isOverPanel)
@@ -797,6 +865,9 @@ namespace
 				ApplyHeldKeys(1.0f / 60.0f);
 				stage->Update(Seconds{ 1.0f / 60.0f });
 				RefreshGui();
+
+				// Drawn as a frame is, so that GR lays out the panel, such as the page of a tab just selected, before the tests look for its sliders
+				platform.graphics.renderer.RenderToBackBufferAndPresent(*this);
 			}
 		}
 
@@ -820,6 +891,7 @@ namespace
 		void ShowConfig(const AnimatrixConfig& shown) override
 		{
 			config = shown;
+			presetWalk = config.walk;
 			UseAssets(config);
 			stage->Build(config);
 		}
@@ -913,9 +985,24 @@ namespace
 			return gui->TryGetSliderPoint(setting, fraction, point);
 		}
 
+		bool TryGetTuningSliderPoint(EWalkTuning tuning, float fraction, Vec2i& point) const override
+		{
+			return gui->TryGetTuningSliderPoint(tuning, fraction, point);
+		}
+
 		void GetPanelLayout(Vec2i& screenSpan, GuiRect& panelRect) const override
 		{
 			gui->GetLayout(screenSpan, panelRect);
+		}
+
+		EPanelTab SelectedTab() const override
+		{
+			return gui->SelectedTab();
+		}
+
+		EBoneMeshPart BoneMeshTrianglePart(int32 index) const override
+		{
+			return stage->BoneMeshTrianglePart(index);
 		}
 
 		int32 BoneMeshTriangleCount() const override

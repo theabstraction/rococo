@@ -188,6 +188,80 @@ namespace
 		return nullptr;
 	}
 
+	// The groups of bones, as flags
+	constexpr uint32 PELVIS = (uint32)Animatrix::EBoneGroup::Pelvis;
+	constexpr uint32 THIGHS = (uint32)Animatrix::EBoneGroup::Thighs;
+	constexpr uint32 SHINS = (uint32)Animatrix::EBoneGroup::Shins;
+	constexpr uint32 FEET = (uint32)Animatrix::EBoneGroup::Feet;
+	constexpr uint32 SPINE = (uint32)Animatrix::EBoneGroup::Spine;
+	constexpr uint32 UPPER_ARMS = (uint32)Animatrix::EBoneGroup::UpperArms;
+	constexpr uint32 FOREARMS = (uint32)Animatrix::EBoneGroup::Forearms;
+	constexpr uint32 HANDS = (uint32)Animatrix::EBoneGroup::Hands;
+	constexpr uint32 LEGS = THIGHS | SHINS | FEET;
+	constexpr uint32 ARMS = UPPER_ARMS | FOREARMS | HANDS;
+
+	using Animatrix::EPanelTab;
+	using Animatrix::EWalkGuide;
+	using Animatrix::EWalkGait;
+
+	// The sliders of the tunings, in the order of EWalkTuning. The ranges are what a human gait can plausibly use, inside the limits of IDollWalker.SetSettings, and wide enough for the presets' values
+	const Animatrix::WalkTuningSpec walkTunings[] =
+	{
+		// label             parameter               tab              min     max     quantum  format          bones                     guide                        gait
+		{ "Walk speed",      "Speed",                EPanelTab::Walk, 0.3f,   2.5f,   0.05f,   "%.2f m/s",     LEGS,                     EWalkGuide::StrideArc,       EWalkGait::Walk },
+		{ "Step time",       "StepSeconds",          EPanelTab::Walk, 0.25f,  1.0f,   0.01f,   "%.2f s",       LEGS,                     EWalkGuide::StrideArc,       EWalkGait::Walk },
+		{ "Double support",  "DoubleSupportSeconds", EPanelTab::Walk, 0.0f,   0.3f,   0.01f,   "%.2f s",       FEET,                     EWalkGuide::StrideArc,       EWalkGait::Walk },
+		{ "Longest stride",  "MaxStepMetres",        EPanelTab::Walk, 0.3f,   1.2f,   0.01f,   "%.2f m",       LEGS,                     EWalkGuide::StrideArc,       EWalkGait::Walk },
+		{ "Step lift",       "LiftMetres",           EPanelTab::Walk, 0.0f,   0.3f,   0.005f,  "%.3f m",       SHINS | FEET,             EWalkGuide::StrideArc,       EWalkGait::Walk },
+		{ "Crouch",          "CrouchMetres",         EPanelTab::Walk, 0.0f,   0.15f,  0.005f,  "%.3f m",       PELVIS | THIGHS | SHINS,  EWalkGuide::PelvisRiseBar,   EWalkGait::Walk },
+		{ "Hip bob",         "BobMetres",            EPanelTab::Walk, 0.0f,   0.08f,  0.001f,  "%.3f m",       PELVIS,                   EWalkGuide::PelvisRiseBar,   EWalkGait::Walk },
+		{ "Hip sway",        "ShiftMetres",          EPanelTab::Walk, 0.0f,   0.12f,  0.002f,  "%.3f m",       PELVIS,                   EWalkGuide::PelvisSwayBar,   EWalkGait::Walk },
+		{ "Leg stretch",     "LegStretch",           EPanelTab::Walk, 0.8f,   1.0f,   0.005f,  "%.3f",         THIGHS | SHINS,           EWalkGuide::None,            EWalkGait::Walk },
+		{ "Knee pole",       "KneePoleMetres",       EPanelTab::Walk, 0.1f,   2.0f,   0.05f,   "%.2f m",       THIGHS | SHINS,           EWalkGuide::KneePole,        EWalkGait::Walk },
+		{ "Toe off",         "ToeOffPitch",          EPanelTab::Walk, 0.0f,   60.0f,  1.0f,    "%.0f deg",     FEET,                     EWalkGuide::FootPitchArc,    EWalkGait::Walk },
+		{ "Heel strike",     "HeelStrikePitch",      EPanelTab::Walk, 0.0f,   45.0f,  1.0f,    "%.0f deg",     FEET,                     EWalkGuide::FootPitchArc,    EWalkGait::Walk },
+
+		{ "Run above",       "RunThresholdSpeed",    EPanelTab::Run,  0.8f,   4.0f,   0.05f,   "%.2f m/s",     LEGS,                     EWalkGuide::None,            EWalkGait::Run },
+		{ "Top run speed",   "RunSpeed",             EPanelTab::Run,  2.0f,   9.0f,   0.1f,    "%.1f m/s",     LEGS,                     EWalkGuide::StrideArc,       EWalkGait::Run },
+		{ "Run step time",   "RunStepSeconds",       EPanelTab::Run,  0.2f,   0.8f,   0.01f,   "%.2f s",       LEGS,                     EWalkGuide::StrideArc,       EWalkGait::Run },
+		{ "Flight time",     "RunFlightSeconds",     EPanelTab::Run,  0.0f,   0.3f,   0.005f,  "%.3f s",       FEET,                     EWalkGuide::StrideArc,       EWalkGait::Run },
+		{ "Run stride",      "RunMaxStepMetres",     EPanelTab::Run,  0.6f,   2.4f,   0.02f,   "%.2f m",       LEGS,                     EWalkGuide::StrideArc,       EWalkGait::Run },
+		{ "Run lift",        "RunLiftMetres",        EPanelTab::Run,  0.05f,  0.5f,   0.005f,  "%.3f m",       SHINS | FEET,             EWalkGuide::StrideArc,       EWalkGait::Run },
+		{ "Run crouch",      "RunCrouchMetres",      EPanelTab::Run,  0.0f,   0.2f,   0.005f,  "%.3f m",       PELVIS | THIGHS | SHINS,  EWalkGuide::PelvisRiseBar,   EWalkGait::Run },
+		{ "Run bounce",      "RunBounceMetres",      EPanelTab::Run,  0.0f,   0.15f,  0.002f,  "%.3f m",       PELVIS,                   EWalkGuide::PelvisRiseBar,   EWalkGait::Run },
+		{ "Run accel",       "RunAcceleration",      EPanelTab::Run,  0.5f,   12.0f,  0.1f,    "%.1f m/s2",    LEGS | SPINE,             EWalkGuide::TorsoPitchArc,   EWalkGait::Run },
+		{ "Gait blend",      "RunBlendRate",         EPanelTab::Run,  0.5f,   12.0f,  0.1f,    "%.1f /s",      LEGS,                     EWalkGuide::None,            EWalkGait::Run },
+		{ "Run lean",        "RunLean",              EPanelTab::Run,  0.0f,   30.0f,  0.5f,    "%.1f deg",     PELVIS | SPINE,           EWalkGuide::TorsoPitchArc,   EWalkGait::Run },
+		{ "Landing impact",  "RunLandingImpact",     EPanelTab::Run,  0.0f,   3.0f,   0.05f,   "%.2f m/s",     PELVIS | THIGHS | SHINS,  EWalkGuide::PelvisDipBar,    EWalkGait::Run },
+
+		{ "Arm swing",       "ArmSwingMetres",       EPanelTab::Body, 0.0f,   0.4f,   0.005f,  "%.3f m",       ARMS,                     EWalkGuide::ArmSwingArc,     EWalkGait::Walk },
+		{ "Arm hang",        "ArmHangFraction",      EPanelTab::Body, 0.4f,   1.0f,   0.01f,   "%.2f",         UPPER_ARMS | FOREARMS,    EWalkGuide::ArmSwingArc,     EWalkGait::Walk },
+		{ "Arms out",        "ArmOutwardsMetres",    EPanelTab::Body, -0.05f, 0.3f,   0.005f,  "%.3f m",       UPPER_ARMS | HANDS,       EWalkGuide::ArmSwingArc,     EWalkGait::Walk },
+		{ "Run arm swing",   "RunArmSwingMetres",    EPanelTab::Body, 0.0f,   0.6f,   0.005f,  "%.3f m",       ARMS,                     EWalkGuide::ArmSwingArc,     EWalkGait::Run },
+		{ "Run arm hang",    "RunArmHangFraction",   EPanelTab::Body, 0.3f,   1.0f,   0.01f,   "%.2f",         UPPER_ARMS | FOREARMS,    EWalkGuide::ArmSwingArc,     EWalkGait::Run },
+		{ "Lean per accel",  "LeanPerAcceleration",  EPanelTab::Body, 0.0f,   10.0f,  0.1f,    "%.1f deg",     PELVIS | SPINE,           EWalkGuide::TorsoPitchArc,   EWalkGait::Walk },
+		{ "Most lean",       "MaxLeanPitch",         EPanelTab::Body, 0.0f,   30.0f,  0.5f,    "%.1f deg",     PELVIS | SPINE,           EWalkGuide::TorsoPitchArc,   EWalkGait::Run },
+		{ "Bank per accel",  "BankPerAcceleration",  EPanelTab::Body, 0.0f,   10.0f,  0.1f,    "%.1f deg",     PELVIS | SPINE,           EWalkGuide::TorsoRollArc,    EWalkGait::Walk },
+		{ "Most bank",       "MaxLeanRoll",          EPanelTab::Body, 0.0f,   30.0f,  0.5f,    "%.1f deg",     PELVIS | SPINE,           EWalkGuide::TorsoRollArc,    EWalkGait::Walk },
+		{ "Lean rate",       "LeanRate",             EPanelTab::Body, 0.5f,   20.0f,  0.5f,    "%.1f /s",      SPINE,                    EWalkGuide::None,            EWalkGait::Walk },
+		{ "Landing dip",     "LandingDipMetres",     EPanelTab::Body, 0.0f,   0.15f,  0.002f,  "%.3f m",       PELVIS | THIGHS | SHINS,  EWalkGuide::PelvisDipBar,    EWalkGait::Run },
+		{ "Deepest dip",     "MaxLandingDipMetres",  EPanelTab::Body, 0.0f,   0.4f,   0.005f,  "%.3f m",       PELVIS | THIGHS | SHINS,  EWalkGuide::PelvisDipBar,    EWalkGait::Run },
+	};
+
+	static_assert(sizeof(walkTunings) / sizeof(walkTunings[0]) == (size_t)Animatrix::EWalkTuning::Count, "Every EWalkTuning needs a slider in walkTunings, in the order of the enum");
+
+	int32 FindWalkParameterIndex(cstr name)
+	{
+		for (int32 i = 0; i < WALK_PARAMETER_COUNT; i++)
+		{
+			if (Eq(walkParameters[i].name, name))
+			{
+				return i;
+			}
+		}
+		return -1;
+	}
+
 	cstr cameraModeNames[] = { "Side", "ThreeQuarterRear", "Front", "Orbit" };
 
 	Animatrix::ECameraMode ParseCameraMode(const ISEXMLAttribute& a)
@@ -555,6 +629,45 @@ namespace Rococo::Animatrix
 	{
 		if (index < 0 || index >= WALK_PARAMETER_COUNT) Throw(0, "%s: index %d out of range", __FUNCTION__, index);
 		WriteSettings(walk, walkParameters[index], value);
+	}
+
+	const WalkTuningSpec& GetWalkTuning(EWalkTuning tuning)
+	{
+		int32 i = (int32)tuning;
+		if (i < 0 || i >= (int32)EWalkTuning::Count) Throw(0, "%s: tuning %d out of range", __FUNCTION__, i);
+		return walkTunings[i];
+	}
+
+	int32 WalkTuningParameterIndex(EWalkTuning tuning)
+	{
+		auto& spec = GetWalkTuning(tuning);
+		int32 index = FindWalkParameterIndex(spec.parameter);
+		if (index < 0) Throw(0, "%s: the slider %s names %s, which is not a walk parameter", __FUNCTION__, spec.label, spec.parameter);
+		return index;
+	}
+
+	float GetWalkTuningValue(const WalkSettings& walk, EWalkTuning tuning)
+	{
+		return GetWalkParameter(walk, WalkTuningParameterIndex(tuning));
+	}
+
+	void SetWalkTuningValue(WalkSettings& walk, EWalkTuning tuning, float value)
+	{
+		auto& spec = GetWalkTuning(tuning);
+		float clamped = (value == value) ? clamp(value, spec.minValue, spec.maxValue) : spec.minValue;
+		SetWalkParameter(walk, WalkTuningParameterIndex(tuning), clamped);
+
+		// IDollWalker.SetSettings: 2 runFlightSeconds < runStepSeconds - 0.05, so a foot is on the ground between flights. The flight gives way, whichever of the two moved
+		float mostFlight = 0.5f * (walk.runStepSeconds - 0.05f) - 0.001f;
+		if (walk.runFlightSeconds > mostFlight)
+		{
+			walk.runFlightSeconds = max(0.0f, mostFlight);
+		}
+	}
+
+	bool HasBoneGroup(uint32 boneGroups, EBoneGroup group)
+	{
+		return (boneGroups & (uint32)group) != 0;
 	}
 
 	cstr FindWalkDifference(const WalkSettings& a, const WalkSettings& b)

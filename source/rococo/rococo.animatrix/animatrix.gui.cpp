@@ -2,12 +2,15 @@
 // The GR overlay of the animatrix: a property panel docked to the right hand side of the screen, in the style of the property panel of the HV editor (hv.editor.gr.panel.cpp and hv.editor.gr.properties.cpp):
 // a dark translucent body with grey edges, section headers in the editor's dark blue tab strip colour, and rows of a name cell, tinted by the kind of the row, and a value cell. Buttons are the editor's dark blue,
 // and a toggle, or the selected choice of a row of choices, is pressed, pale blue with dark text, as the editor's tabs and bool rows are. Sliders fill their slot in the button blue and show their value.
-// The rest of the screen is left clear, for the stage
+// The rest of the screen is left clear, for the stage.
+// Above a tab strip, always on show, are the play and step buttons, the gait, the speed, the time scale and the transparency of her body. The Stage tab has the presets, the camera and the telemetry, and the Walk, Run/Sprint and
+// Torso/Arms tabs the sliders of the walk parameters best judged by eye (EWalkTuning). The slider the cursor is over, or that the left button is dragging, is the active tuning, edged in amber, whose bones the stage lights
 #include "animatrix.h"
 #include <rococo.mplat.h>
 #include <rococo.gui.retained.h>
 #include <rococo.gui.retained.ex.h>
 #include <rococo.strings.h>
+#include <rococo.ui.h>
 #include <math.h> // fabs
 
 using namespace Rococo;
@@ -58,8 +61,13 @@ namespace
 	constexpr int32 STATUS_LINES = 3;
 	constexpr int32 STATUS_LINE_CHARS = 52;
 	constexpr int32 TELEMETRY_LINES = 8;
-	constexpr int32 MAX_BUTTONS = 48;
-	constexpr int32 MAX_SLIDERS = 4;
+	constexpr int32 MAX_BUTTONS = 64;
+	constexpr int32 MAX_SLIDERS = 48;
+	constexpr int32 TAB_COUNT = 4;          // EPanelTab
+	constexpr int32 TAB_WIDTH = 82;
+	constexpr int32 TAB_STRIP_HEIGHT = 22;
+	constexpr int32 ALWAYS_ON_PAGE = -1;    // A row above the tabs, on show whatever the tab
+	const RGBAb ACTIVE_SLIDER_EDGE(255, 168, 24, 255); // The amber of the bones the active slider lights
 
 	void SetColour(IGRPanel& panel, EGRSchemeColourSurface surface, RGBAb normal, RGBAb hovered)
 	{
@@ -196,16 +204,46 @@ namespace
 		case EAnimatrixAction::CameraOrbit:
 		case EAnimatrixAction::ViewSpin:
 		case EAnimatrixAction::ToggleBones:
+		case EAnimatrixAction::TabStage:
+		case EAnimatrixAction::TabWalk:
+		case EAnimatrixAction::TabRun:
+		case EAnimatrixAction::TabBody:
 			return true;
 		default:
 			return false;
 		}
 	}
 
-	// A slider row: the slider, the setting it drives, and how its value is shown
+	// The tab of a tab button, or -1 if the action is not one
+	int32 TabOf(EAnimatrixAction action)
+	{
+		switch (action)
+		{
+		case EAnimatrixAction::TabStage: return (int32)EPanelTab::Stage;
+		case EAnimatrixAction::TabWalk: return (int32)EPanelTab::Walk;
+		case EAnimatrixAction::TabRun: return (int32)EPanelTab::Run;
+		case EAnimatrixAction::TabBody: return (int32)EPanelTab::Body;
+		default: return -1;
+		}
+	}
+
+	bool IsOnShow(IGRPanel& panel)
+	{
+		return !panel.IsCollapsedOrAncestorCollasped();
+	}
+
+	bool IsInside(const GuiRect& rect, Vec2i p)
+	{
+		return p.x >= rect.left && p.x < rect.right && p.y >= rect.top && p.y < rect.bottom;
+	}
+
+	// A slider row: the slider, the setting or the tuning it drives, and how its value is shown
 	struct SliderRow
 	{
 		IGRWidgetSlider* slider = nullptr;
+		IGRWidgetDivision* row = nullptr;  // The whole row, name and value, over which the cursor makes a tuning active
+		EWalkTuning tuning = EWalkTuning::None; // A tuning of the walk, else the setting
+		bool isActive = false;     // The tuning is active, so its value cell is edged in amber
 		EAnimatrixSetting setting = EAnimatrixSetting::TimeScale;
 		double toSetting = 1.0;     // The setting is the slider's position times this
 		cstr format = "%.2f";       // The value shown in the slider, of its position
@@ -232,6 +270,11 @@ namespace
 		g.DrawRectEdge(slot, isHovered ? CELL_EDGE_TOP_LEFT_HOVERED : BUTTON_EDGE_TOP_LEFT, isHovered ? CELL_EDGE_BOTTOM_RIGHT_HOVERED : BUTTON_EDGE_BOTTOM_RIGHT);
 		g.DrawRect(GuiRect{ x - 2, rect.top + 1, x + 2, rect.bottom - 1 }, s.isRaised ? BUTTON_COLOUR_PRESSED : BUTTON_COLOUR_PRESSED_HOVERED);
 
+		if (row && row->isActive)
+		{
+			g.DrawRectEdge(rect, ACTIVE_SLIDER_EDGE, ACTIVE_SLIDER_EDGE);
+		}
+
 		if (row && row->fontId != GRFontId::NONE)
 		{
 			char text[32];
@@ -253,8 +296,10 @@ namespace
 		IGRWidgetText* telemetryTexts[TELEMETRY_LINES] = { nullptr };
 		HString telemetryLines[TELEMETRY_LINES];
 		HString lastTitle;
-		IGRWidgetButton* bonesButton = nullptr;
-		HString bonesTitle;
+
+		// The read only row at the foot of each tab of tunings: the speeds the settings allow, or the limits of the lean
+		IGRWidgetText* summaryTexts[TAB_COUNT] = { nullptr };
+		HString summaryLines[TAB_COUNT];
 
 		IGRWidgetButton* buttons[MAX_BUTTONS] = { nullptr };
 		EAnimatrixAction buttonActions[MAX_BUTTONS] = { EAnimatrixAction::None };
@@ -262,6 +307,18 @@ namespace
 
 		SliderRow sliders[MAX_SLIDERS];
 		int32 sliderCount = 0;
+
+		// The pages of the tabs, one on show at a time, between the rows that are always on show and the status
+		IGRWidgetDivision* pages[TAB_COUNT] = { nullptr };
+		int32 pageHeights[TAB_COUNT] = { 0 };
+		int32 buildingPage = ALWAYS_ON_PAGE;
+		IGRWidget* rowParent = nullptr;
+		EPanelTab selectedTab = EPanelTab::Stage;
+
+		// The mouse: where it is, and the tuning whose slider the left button went down on, which stays active until it comes up
+		Vec2i cursor{ -1, -1 };
+		bool hasCursor = false;
+		EWalkTuning draggedTuning = EWalkTuning::None;
 
 		Vec2i screenSpan{ 0, 0 };
 
@@ -317,11 +374,16 @@ namespace
 			return t;
 		}
 
+		// A row of the panel, or of the page of the tab being built, whose height it adds to
 		IGRWidgetDivision& AddRowDivision(int32 height)
 		{
-			auto& row = CreateDivision(panel->Widget());
+			auto& row = CreateDivision(rowParent ? *rowParent : panel->Widget());
 			row.Panel().SetExpandToParentHorizontally().SetConstantHeight(height).SetLayoutDirection(ELayoutDirection::LeftToRight);
 			MakeBackgroundTransparent(row.Panel());
+			if (buildingPage != ALWAYS_ON_PAGE)
+			{
+				pageHeights[buildingPage] += height;
+			}
 			return row;
 		}
 
@@ -334,10 +396,11 @@ namespace
 			SetColour(t.Panel(), EGRSchemeColourSurface::NAME_TEXT, HEADER_TEXT_COLOUR);
 		}
 
-		// A row of a name cell, tinted by its kind, and the value cell, which it returns
-		IGRWidgetDivision& AddRow(cstr name, ERowKind kind)
+		// A row of a name cell, tinted by its kind, and the value cell, which it returns. The row itself is given too, if asked for
+		IGRWidgetDivision& AddRow(cstr name, ERowKind kind, IGRWidgetDivision** rowOut = nullptr)
 		{
 			auto& row = AddRowDivision(ROW_HEIGHT);
+			if (rowOut) *rowOut = &row;
 
 			auto& nameCell = CreateDivision(row.Widget());
 			nameCell.Panel().SetConstantWidth(LABEL_WIDTH).SetExpandToParentVertically();
@@ -390,16 +453,17 @@ namespace
 			}
 		}
 
-		void AddSlider(cstr name, EAnimatrixSetting setting, double minValue, double maxValue, double quantum, double toSetting, cstr format)
+		SliderRow* AddSliderRow(cstr name, double minValue, double maxValue, double quantum, double toSetting, cstr format)
 		{
-			auto& valueCell = AddRow(name, ERowKind::Scalar);
+			IGRWidgetDivision* rowDivision = nullptr;
+			auto& valueCell = AddRow(name, ERowKind::Scalar, &rowDivision);
 			if (sliderCount >= MAX_SLIDERS)
 			{
-				return;
+				return nullptr;
 			}
 
 			auto& row = sliders[sliderCount++];
-			row.setting = setting;
+			row.row = rowDivision;
 			row.toSetting = toSetting;
 			row.format = format;
 			row.fontId = fontId;
@@ -412,12 +476,67 @@ namespace
 			slider.SetGuage(GRFontId::NONE, 0, EGRSchemeColourSurface::TEXT);
 			slider.SetRenderFunction(RenderPropertySlider, &row);
 			row.slider = &slider;
+			return &row;
+		}
+
+		void AddSlider(cstr name, EAnimatrixSetting setting, double minValue, double maxValue, double quantum, double toSetting, cstr format)
+		{
+			auto* row = AddSliderRow(name, minValue, maxValue, quantum, toSetting, format);
+			if (row)
+			{
+				row->setting = setting;
+			}
+		}
+
+		void AddTuningSlider(EWalkTuning tuning)
+		{
+			auto& spec = GetWalkTuning(tuning);
+			auto* row = AddSliderRow(spec.label, spec.minValue, spec.maxValue, spec.quantum, 1.0, spec.format);
+			if (row)
+			{
+				row->tuning = tuning;
+			}
 		}
 
 		IGRWidgetText& AddReadOnly(cstr name)
 		{
 			auto& valueCell = AddRow(name, ERowKind::ReadOnly);
 			return AddText(valueCell.Widget(), "", fontId, TEXT_INDENT);
+		}
+
+		// Starts the page of the tab: its rows go into it, and add to its height
+		void BeginPage(EPanelTab tab)
+		{
+			auto& page = CreateDivision(panel->Widget());
+			page.Panel().SetExpandToParentHorizontally().SetLayoutDirection(ELayoutDirection::TopToBottom);
+			MakeBackgroundTransparent(page.Panel());
+			pages[(int32)tab] = &page;
+			pageHeights[(int32)tab] = 0;
+			buildingPage = (int32)tab;
+			rowParent = &page.Widget();
+		}
+
+		void EndPage()
+		{
+			buildingPage = ALWAYS_ON_PAGE;
+			rowParent = nullptr;
+		}
+
+		// The sliders of the tunings of the tab, in the order of EWalkTuning, a summary row, and the buttons to reset the walk to the preset's and to save it
+		void AddTuningPage(EPanelTab tab, cstr caption, cstr summaryName)
+		{
+			BeginPage(tab);
+			AddHeader(caption);
+			for (int32 i = 0; i < (int32)EWalkTuning::Count; i++)
+			{
+				if (GetWalkTuning((EWalkTuning)i).tab == tab)
+				{
+					AddTuningSlider((EWalkTuning)i);
+				}
+			}
+			summaryTexts[(int32)tab] = &AddReadOnly(summaryName);
+			AddButtonRow("Walk settings", ERowKind::Choice, { ButtonSpec{ "Reset to preset", EAnimatrixAction::ResetWalk }, ButtonSpec{ "Save", EAnimatrixAction::SaveConfig } });
+			EndPage();
 		}
 
 		void Build() override
@@ -452,24 +571,31 @@ namespace
 				SetColour(titleText->Panel(), EGRSchemeColourSurface::NAME_TEXT, HEADER_TEXT_COLOUR);
 			}
 
+			// Always on show, whatever the tab, so the gait, the slow motion and the see through body are at hand while the sliders of the walk are tried
+			AddButtonRow("Play", ERowKind::Toggle, { ButtonSpec{ "Pause", EAnimatrixAction::PauseResume }, ButtonSpec{ "Step .", EAnimatrixAction::SingleStep }, ButtonSpec{ "Bones B", EAnimatrixAction::ToggleBones } });
+			AddButtonRow("Gait", ERowKind::Choice, { ButtonSpec{ "Idle", EAnimatrixAction::SpeedIdle }, ButtonSpec{ "Walk", EAnimatrixAction::SpeedWalk }, ButtonSpec{ "Jog", EAnimatrixAction::SpeedJog }, ButtonSpec{ "Run", EAnimatrixAction::SpeedRun }, ButtonSpec{ "Sprint", EAnimatrixAction::SpeedSprint } });
+			AddSlider("Speed", EAnimatrixSetting::Speed, 0.0, 6.0, 0.1, 1.0, "%.1f m/s");
+			AddSlider("Time scale", EAnimatrixSetting::TimeScale, 0.05, 2.0, 0.05, 1.0, "x%.2f");
+			AddSlider("Transparency", EAnimatrixSetting::BodyTransparency, 0.0, 100.0, 1.0, 0.01, "%.0f%%");
+
+			// The tab strip, as the HV editor's: the tab on show is pressed
+			{
+				auto& strip = AddRowDivision(TAB_STRIP_HEIGHT);
+				SetColour(strip.Panel(), EGRSchemeColourSurface::CONTAINER_BACKGROUND, STRIP_COLOUR);
+				AddButton(strip.Widget(), ButtonSpec{ "Stage", EAnimatrixAction::TabStage }, TAB_WIDTH);
+				AddButton(strip.Widget(), ButtonSpec{ "Walk", EAnimatrixAction::TabWalk }, TAB_WIDTH);
+				AddButton(strip.Widget(), ButtonSpec{ "Run/Sprint", EAnimatrixAction::TabRun }, TAB_WIDTH);
+				AddButton(strip.Widget(), ButtonSpec{ "Torso/Arms", EAnimatrixAction::TabBody }, TAB_WIDTH);
+				AddButton(strip.Widget(), ButtonSpec{ "Hide", EAnimatrixAction::TogglePanel }, PANEL_WIDTH - 2 * PANEL_PADDING - 4 * TAB_WIDTH - 2);
+			}
+
+			BeginPage(EPanelTab::Stage);
 			AddHeader("Preset");
-			AddButtonRow("Preset", ERowKind::Choice, { ButtonSpec{ "< Previous", EAnimatrixAction::PresetPrevious }, ButtonSpec{ "Next >", EAnimatrixAction::PresetNext } });
-			AddButtonRow("File", ERowKind::Choice, { ButtonSpec{ "Reload F5", EAnimatrixAction::ReloadConfig }, ButtonSpec{ "Save", EAnimatrixAction::SaveConfig }, ButtonSpec{ "Hide Tab", EAnimatrixAction::TogglePanel } });
+			AddButtonRow("Preset", ERowKind::Choice, { ButtonSpec{ "< Prev", EAnimatrixAction::PresetPrevious }, ButtonSpec{ "Next >", EAnimatrixAction::PresetNext }, ButtonSpec{ "Reload", EAnimatrixAction::ReloadConfig }, ButtonSpec{ "Save", EAnimatrixAction::SaveConfig } });
 
 			AddHeader("Playback");
-			AddButtonRow("Play", ERowKind::Toggle, { ButtonSpec{ "Pause Space", EAnimatrixAction::PauseResume }, ButtonSpec{ "Step .", EAnimatrixAction::SingleStep } });
-			AddSlider("Time scale", EAnimatrixSetting::TimeScale, 0.05, 2.0, 0.05, 1.0, "x%.2f");
 			AddButtonRow("Time presets", ERowKind::Choice, { ButtonSpec{ "0.1x", EAnimatrixAction::TimeScale_0_1 }, ButtonSpec{ "0.25x", EAnimatrixAction::TimeScale_0_25 }, ButtonSpec{ "0.5x", EAnimatrixAction::TimeScale_0_5 }, ButtonSpec{ "1x", EAnimatrixAction::TimeScale_1 } });
-			AddSlider("Speed", EAnimatrixSetting::Speed, 0.0, 6.0, 0.1, 1.0, "%.1f m/s");
-			AddButtonRow("Gait", ERowKind::Choice, { ButtonSpec{ "Idle", EAnimatrixAction::SpeedIdle }, ButtonSpec{ "Walk", EAnimatrixAction::SpeedWalk }, ButtonSpec{ "Jog", EAnimatrixAction::SpeedJog }, ButtonSpec{ "Run", EAnimatrixAction::SpeedRun }, ButtonSpec{ "Sprint", EAnimatrixAction::SpeedSprint } });
 			AddButtonRow("Walk", ERowKind::Choice, { ButtonSpec{ "Restart", EAnimatrixAction::RestartWalk }, ButtonSpec{ "Turn", EAnimatrixAction::TurnAround }, ButtonSpec{ "Steps", EAnimatrixAction::ToggleSteps } });
-
-			AddHeader("Display");
-			AddSlider("Body transparency", EAnimatrixSetting::BodyTransparency, 0.0, 100.0, 1.0, 0.01, "%.0f%%");
-			{
-				auto& valueCell = AddRow("Show bones", ERowKind::Toggle);
-				bonesButton = &AddButton(valueCell.Widget(), ButtonSpec{ "on", EAnimatrixAction::ToggleBones }, VALUE_WIDTH / 4);
-			}
 
 			AddHeader("Camera");
 			AddButtonRow("Camera", ERowKind::Choice, { ButtonSpec{ "Side 1", EAnimatrixAction::CameraSide }, ButtonSpec{ "3/4 2", EAnimatrixAction::CameraThreeQuarter }, ButtonSpec{ "Front 3", EAnimatrixAction::CameraFront }, ButtonSpec{ "Orbit 4", EAnimatrixAction::CameraOrbit } });
@@ -481,6 +607,20 @@ namespace
 			{
 				telemetryTexts[i] = &AddReadOnly(telemetryNames[i]);
 			}
+			EndPage();
+
+			AddTuningPage(EPanelTab::Walk, "Walk: hover a slider, see its bones", "Fastest walk");
+			AddTuningPage(EPanelTab::Run, "Run and sprint: over the Run above speed", "Fastest run");
+			AddTuningPage(EPanelTab::Body, "Torso and arms", "Most lean");
+
+			// Every page is as tall as the tallest, so the status below them stays put as the tabs change
+			int32 pageHeight = 0;
+			for (int32 i = 0; i < TAB_COUNT; i++) pageHeight = max(pageHeight, pageHeights[i]);
+			for (int32 i = 0; i < TAB_COUNT; i++)
+			{
+				if (pages[i]) pages[i]->Panel().SetConstantHeight(pageHeight);
+			}
+			SelectTab(EPanelTab::Stage);
 
 			AddHeader("Status");
 			for (int32 i = 0; i < STATUS_LINES; i++)
@@ -490,6 +630,35 @@ namespace
 			}
 
 			platform.graphics.GR.SetVisible(true);
+		}
+
+		void SelectTab(EPanelTab tab) override
+		{
+			int32 index = (int32)tab;
+			if (index < 0 || index >= TAB_COUNT)
+			{
+				return;
+			}
+
+			selectedTab = tab;
+			for (int32 i = 0; i < TAB_COUNT; i++)
+			{
+				if (pages[i]) pages[i]->Panel().SetCollapsed(i != index);
+			}
+
+			for (int32 i = 0; i < buttonCount; i++)
+			{
+				int32 buttonTab = TabOf(buttonActions[i]);
+				if (buttonTab >= 0)
+				{
+					buttons[i]->SetPressedNoCallback(buttonTab == index);
+				}
+			}
+		}
+
+		EPanelTab SelectedTab() const override
+		{
+			return selectedTab;
 		}
 
 		void Layout(Vec2i span) override
@@ -518,6 +687,62 @@ namespace
 			actions.Execute((EAnimatrixAction)meta.intData);
 		}
 
+		// The tuning whose row is under the point, on the tab on show, or None
+		EWalkTuning TuningAt(Vec2i p) const
+		{
+			if (!panel || panel->Panel().IsCollapsed())
+			{
+				return EWalkTuning::None;
+			}
+
+			for (int32 i = 0; i < sliderCount; i++)
+			{
+				auto& row = sliders[i];
+				if (row.tuning == EWalkTuning::None || !row.row || !IsOnShow(row.row->Panel()))
+				{
+					continue;
+				}
+
+				if (IsInside(row.row->Panel().AbsRect(), p))
+				{
+					return row.tuning;
+				}
+			}
+
+			return EWalkTuning::None;
+		}
+
+		void OnMouse(const MouseEvent& me) override
+		{
+			cursor = me.cursorPos;
+			hasCursor = true;
+
+			if (me.HasFlag(MouseEvent::LDown))
+			{
+				draggedTuning = TuningAt(cursor);
+			}
+
+			if (me.HasFlag(MouseEvent::LUp))
+			{
+				draggedTuning = EWalkTuning::None;
+			}
+		}
+
+		EWalkTuning ActiveTuning() const override
+		{
+			if (!panel || panel->Panel().IsCollapsed())
+			{
+				return EWalkTuning::None;
+			}
+
+			if (draggedTuning != EWalkTuning::None)
+			{
+				return draggedTuning;
+			}
+
+			return hasCursor ? TuningAt(cursor) : EWalkTuning::None;
+		}
+
 		static void SetIfChanged(IGRWidgetText* text, HString& last, cstr value)
 		{
 			if (text && !Eq(last, value))
@@ -538,22 +763,34 @@ namespace
 			}
 		}
 
-		// A slider the user moved since the last update sets its setting. Otherwise it shows the stage's value, which keys and buttons change too
-		void UpdateSliders(const StageTelemetry& t)
+		// A slider the user moved since the last update sets its setting, or its tuning of the walk. Otherwise it shows the stage's value, which keys, buttons, presets and the reset change too
+		void UpdateSliders(const StageTelemetry& t, const Dolls::IK::WalkSettings& walk)
 		{
+			EWalkTuning active = ActiveTuning();
 			for (int32 i = 0; i < sliderCount; i++)
 			{
 				auto& row = sliders[i];
+				bool isTuning = row.tuning != EWalkTuning::None;
+				row.isActive = isTuning && row.tuning == active;
+
 				double position = row.slider->Position();
 				bool isFirst = row.lastPosition < -1.0e29;
 				if (!isFirst && position != row.lastPosition)
 				{
 					row.lastPosition = position;
-					actions.SetSetting(row.setting, (float)(position * row.toSetting));
+					if (isTuning)
+					{
+						actions.SetWalkTuning(row.tuning, (float)position);
+					}
+					else
+					{
+						actions.SetSetting(row.setting, (float)(position * row.toSetting));
+					}
 				}
 				else
 				{
-					double wanted = SettingOf(row.setting, t) / row.toSetting;
+					double value = isTuning ? (double)GetWalkTuningValue(walk, row.tuning) : SettingOf(row.setting, t);
+					double wanted = value / row.toSetting;
 					if (isFirst || fabs(wanted - position) > 1.0e-4)
 					{
 						row.slider->SetPosition(wanted);
@@ -561,6 +798,22 @@ namespace
 					row.lastPosition = row.slider->Position();
 				}
 			}
+		}
+
+		// What the settings of each tab of tunings come to: the speeds the walk and the run can reach, which their strides and step times cap, and the limits of the lean
+		void UpdateSummaries(const Dolls::IK::WalkSettings& w)
+		{
+			char text[160];
+			float walkCap = w.maxStepMetres / max(0.01f, w.stepSeconds + w.doubleSupportSeconds);
+			SafeFormat(text, "%.2f m/s, stride caps at %.2f", min(w.speed, walkCap), walkCap);
+			SetIfChanged(summaryTexts[(int32)EPanelTab::Walk], summaryLines[(int32)EPanelTab::Walk], text);
+
+			float runCap = w.runMaxStepMetres / max(0.01f, w.runStepSeconds - w.runFlightSeconds);
+			SafeFormat(text, "%.2f m/s, stride caps at %.2f", min(w.runSpeed, runCap), runCap);
+			SetIfChanged(summaryTexts[(int32)EPanelTab::Run], summaryLines[(int32)EPanelTab::Run], text);
+
+			SafeFormat(text, "pitch %.1f deg, roll %.1f deg", w.maxLeanPitch.degrees, w.maxLeanRoll.degrees);
+			SetIfChanged(summaryTexts[(int32)EPanelTab::Body], summaryLines[(int32)EPanelTab::Body], text);
 		}
 
 		// Breaks the status into lines at spaces, as many as fit
@@ -588,7 +841,7 @@ namespace
 			}
 		}
 
-		void Update(const StageTelemetry& t, cstr presetName, cstr status) override
+		void Update(const StageTelemetry& t, const Dolls::IK::WalkSettings& walk, cstr presetName, cstr status) override
 		{
 			char line[TELEMETRY_LINES][160];
 			SafeFormat(line[0], "%.2f of %.2f m/s%s", t.actualSpeed, t.targetSpeed, t.isPaused ? "  PAUSED" : "");
@@ -598,7 +851,7 @@ namespace
 			SafeFormat(line[4], "%s  sole %+.3f m", t.rightPlanted ? "planted " : "swinging", t.rightFootHeight);
 			SafeFormat(line[5], "%.3f m  drop %.3f  %s", t.hipHeight, t.pelvisDrop, WalkStateName(t.walkState));
 			SafeFormat(line[6], "%.0f deg  tilt %+.0f  zoom x%.2f", t.viewYaw.degrees, t.viewPitch.degrees, t.viewZoom);
-			SafeFormat(line[7], "%d bones, %d drawn%s", t.skeletonBones, t.boneSegments, t.areBonesDrawn || !t.showBones || t.bodyTransparency > 0 ? "" : " (opaque)");
+			SafeFormat(line[7], "%d bones, %d drawn, %d lit%s", t.skeletonBones, t.boneSegments, t.highlightedSegments, t.areBonesDrawn || !t.showBones || t.bodyTransparency > 0 ? "" : " (opaque)");
 
 			for (int32 i = 0; i < TELEMETRY_LINES; i++)
 			{
@@ -609,27 +862,23 @@ namespace
 			SafeFormat(title, "Animatrix - %s", presetName && *presetName ? presetName : "(no preset)");
 			SetIfChanged(titleText, lastTitle, title);
 			UpdateStatus(status);
+			UpdateSummaries(walk);
 
-			// Toggles flip themselves when clicked, so each is put as the stage has it, which the click changed through the actions
+			// Toggles flip themselves when clicked, so each is put as the stage has it, which the click changed through the actions. The tabs are put as the panel has them
 			for (int32 i = 0; i < buttonCount; i++)
 			{
-				if (IsToggleOrChoice(buttonActions[i]))
+				int32 buttonTab = TabOf(buttonActions[i]);
+				if (buttonTab >= 0)
+				{
+					buttons[i]->SetPressedNoCallback(buttonTab == (int32)selectedTab);
+				}
+				else if (IsToggleOrChoice(buttonActions[i]))
 				{
 					buttons[i]->SetPressedNoCallback(IsPressed(buttonActions[i], t));
 				}
 			}
 
-			if (bonesButton)
-			{
-				cstr wanted = t.showBones ? "on" : "off";
-				if (!Eq(bonesTitle, wanted))
-				{
-					bonesTitle = wanted;
-					bonesButton->SetTitle(wanted);
-				}
-			}
-
-			UpdateSliders(t);
+			UpdateSliders(t, walk);
 		}
 
 		void SetPanelCollapsed(bool isCollapsed) override
@@ -644,9 +893,10 @@ namespace
 
 		bool TryGetButtonCentre(EAnimatrixAction action, Vec2i& centre) const override
 		{
+			// Save is on more than one tab, so the button is the one on show
 			for (int32 i = 0; i < buttonCount; i++)
 			{
-				if (buttonActions[i] == action)
+				if (buttonActions[i] == action && IsOnShow(buttons[i]->Panel()))
 				{
 					GuiRect rect = buttons[i]->Panel().AbsRect();
 					if (rect.right <= rect.left || rect.bottom <= rect.top)
@@ -662,21 +912,44 @@ namespace
 			return false;
 		}
 
+		static bool TryGetPointOnSlider(const SliderRow& row, float fraction, Vec2i& point)
+		{
+			if (!IsOnShow(row.slider->Panel()))
+			{
+				return false;
+			}
+
+			GuiRect rect = row.slider->Panel().AbsRect();
+			int32 slot = Width(rect) - 2 * SLIDER_SLOT_PADDING;
+			if (slot <= 0 || rect.bottom <= rect.top)
+			{
+				return false;
+			}
+
+			point = Vec2i{ rect.left + SLIDER_SLOT_PADDING + (int32)(clamp(fraction, 0.0f, 1.0f) * slot + 0.5f), (rect.top + rect.bottom) / 2 };
+			return true;
+		}
+
 		bool TryGetSliderPoint(EAnimatrixSetting setting, float fraction, Vec2i& point) const override
 		{
 			for (int32 i = 0; i < sliderCount; i++)
 			{
-				if (sliders[i].setting == setting)
+				if (sliders[i].tuning == EWalkTuning::None && sliders[i].setting == setting)
 				{
-					GuiRect rect = sliders[i].slider->Panel().AbsRect();
-					int32 slot = Width(rect) - 2 * SLIDER_SLOT_PADDING;
-					if (slot <= 0 || rect.bottom <= rect.top)
-					{
-						return false;
-					}
+					return TryGetPointOnSlider(sliders[i], fraction, point);
+				}
+			}
 
-					point = Vec2i{ rect.left + SLIDER_SLOT_PADDING + (int32)(clamp(fraction, 0.0f, 1.0f) * slot + 0.5f), (rect.top + rect.bottom) / 2 };
-					return true;
+			return false;
+		}
+
+		bool TryGetTuningSliderPoint(EWalkTuning tuning, float fraction, Vec2i& point) const override
+		{
+			for (int32 i = 0; i < sliderCount; i++)
+			{
+				if (tuning != EWalkTuning::None && sliders[i].tuning == tuning)
+				{
+					return TryGetPointOnSlider(sliders[i], fraction, point);
 				}
 			}
 
@@ -690,8 +963,7 @@ namespace
 				return false;
 			}
 
-			GuiRect rect = panel->Panel().AbsRect();
-			return p.x >= rect.left && p.x < rect.right && p.y >= rect.top && p.y < rect.bottom;
+			return IsInside(panel->Panel().AbsRect(), p);
 		}
 
 		void GetLayout(Vec2i& span, GuiRect& panelRect) const override

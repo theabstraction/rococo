@@ -14,7 +14,8 @@
 #include <components/rococo.components.skeleton.h>
 #include <rococo.dolls.skinning.h>
 #include <vector>
-#include <math.h> // atan2f, fmodf, expf and powf, which rococo.maths does not wrap
+#include <math.h> // atan2f, fmodf, expf, powf and sqrtf, which rococo.maths does not wrap
+#include <string.h> // memcpy
 
 using namespace Rococo;
 using namespace Rococo::Strings;
@@ -66,6 +67,42 @@ namespace
 	const RGBAb BONE_COLOUR(232, 222, 196, 255);
 	const RGBAb JOINT_COLOUR(120, 170, 255, 255);
 	constexpr float BONE_GLOSS = 0.35f;
+
+	// While a tuning slider is active the bones it moves are amber, and its guide is cyan: thin rods and balls, built with the rod tesselator into the bone mesh
+	const RGBAb HIGHLIGHT_BONE_COLOUR(255, 168, 24, 255);
+	const RGBAb HIGHLIGHT_JOINT_COLOUR(255, 214, 72, 255);
+	const RGBAb GUIDE_COLOUR(48, 232, 255, 255);
+	constexpr float GUIDE_RADIUS = 0.005f;
+	constexpr float GUIDE_BALL_RADIUS = 0.014f;
+	constexpr int32 GUIDE_ARC_SEGMENTS = 16;
+	constexpr float GUIDE_AHEAD = 0.3f;        // The bars of the pelvis stand this far ahead of it, so that they show beside her body in the side view
+	constexpr float GUIDE_TICK = 0.14f;        // The width of the ticks across the bars
+	constexpr float GUIDE_FOOT_RADIUS = 0.16f; // The fan of the foot's pitch, about the ankle
+	constexpr float PI_F = 3.14159265f;
+
+	// The frame whose z axis runs from a towards b, with its origin at a, so that what the rod tesselator builds along +z from its origin runs from a to b. False if a and b are too close to have a direction
+	bool TryGetFrameAlong(cr_vec3 a, cr_vec3 b, Matrix4x4& frame, float& length)
+	{
+		Vec3 axis = b - a;
+		length = Length(axis);
+		if (length < 0.001f)
+		{
+			return false;
+		}
+
+		Vec3 zAxis = axis * (1.0f / length);
+		Vec3 xAxis, yAxis;
+		Maths::Particles::GetOrthonormalBasis(zAxis, xAxis, yAxis);
+
+		frame =
+		{
+			{ xAxis.x, yAxis.x, zAxis.x, a.x },
+			{ xAxis.y, yAxis.y, zAxis.y, a.y },
+			{ xAxis.z, yAxis.z, zAxis.z, a.z },
+			{ 0,       0,       0,       1.0f }
+		};
+		return true;
+	}
 
 	// Degrees 0 up to but not including 360
 	Degrees WrapDegrees(Degrees angle)
@@ -186,8 +223,18 @@ namespace
 		int32 boneSegments = 0;
 		int64 boneMeshBuilds = 0;
 		std::vector<int32> boneParents; // For each bone of her body's pose, the bone whose joint its bone is drawn from, or -1 if it is not drawn
-		struct BoneTriangle { Vec3 a, b, c; };
+		struct BoneTriangle { Vec3 a, b, c; EBoneMeshPart part; };
 		std::vector<BoneTriangle> boneTriangles; // The world positions of the triangles of the bone mesh as last built, for the self-tests
+
+		// The highlight of the active tuning slider, and its guide
+		EWalkTuning tuning = EWalkTuning::None;
+		bool isGuideDrawn = false;    // The guide of the tuning is in the bone mesh
+		bool isBoneMeshInScene = false; // The bone mesh is drawn: the bones, the guide, or both
+		int32 highlightedSegments = 0;
+		int32 guideTriangles = 0;
+		std::vector<uint32> boneGroups; // For each bone of her body's pose, the EBoneGroup flags of the parts of the doll's chains it is in
+		std::vector<int32> leftLegChain, rightLegChain, leftArmChain, rightArmChain, spineChain; // The bones of the chains of the doll file, root first, as found in her skeleton
+		int32 pelvisBone = -1;
 
 	public:
 		Stage(Platform& _platform) : platform(_platform)
@@ -317,6 +364,13 @@ namespace
 		void ChooseBones()
 		{
 			boneParents.clear();
+			boneGroups.clear();
+			leftLegChain.clear();
+			rightLegChain.clear();
+			leftArmChain.clear();
+			rightArmChain.clear();
+			spineChain.clear();
+			pelvisBone = -1;
 			if (!hasDoll)
 			{
 				return;
@@ -332,6 +386,7 @@ namespace
 
 			int32 nBones = pose->BoneCount();
 			boneParents.resize((size_t)nBones, -1);
+			ChooseBoneGroups(*pose, subModel->GetBoneArray());
 
 			HString patterns;
 			for (int32 i = 0; i < config.doll.skinFoldCount; i++)
@@ -377,28 +432,132 @@ namespace
 			}
 		}
 
-		// Adds an octahedral bone from a to b, and a ball at b, and at a if isBallAtStart, to the mesh being built, with the platform's rod tesselator
-		void AddBone(IRodTesselator& rod, IMeshBuilder& mb, cr_vec3 a, cr_vec3 b, bool isBallAtStart)
+		// The bone of the name in her skeleton, ignoring case, or -1
+		static int32 FindBone(ArrayInternal<Geometry::Bone> bones, cstr name)
 		{
-			Vec3 axis = b - a;
-			float length = Length(axis);
-			if (length < 0.001f)
+			for (size_t i = 0; i < bones.nElements; i++)
+			{
+				cstr boneName = bones.data[i].boneName;
+				if (boneName && EqI(boneName, name))
+				{
+					return (int32)i;
+				}
+			}
+			return -1;
+		}
+
+		// The bones of a chain of the doll file, names separated by spaces or commas, root first. Names her skeleton has not got are left out
+		static void FindChain(ArrayInternal<Geometry::Bone> bones, cstr chain, std::vector<int32>& indices)
+		{
+			indices.clear();
+			cstr p = chain ? chain : "";
+			while (*p)
+			{
+				while (*p == ' ' || *p == ',' || *p == '\t') p++;
+				cstr start = p;
+				while (*p && *p != ' ' && *p != ',' && *p != '\t') p++;
+				size_t n = (size_t)(p - start);
+				if (n > 0 && n < 128)
+				{
+					char name[128];
+					memcpy(name, start, n);
+					name[n] = 0;
+					int32 index = FindBone(bones, name);
+					if (index >= 0) indices.push_back(index);
+				}
+			}
+		}
+
+		// The first bone of a limb's chain is its upper part, the last its end, and those between its middle
+		void MarkLimb(const std::vector<int32>& chain, EBoneGroup upper, EBoneGroup middle, EBoneGroup end)
+		{
+			for (size_t i = 0; i < chain.size(); i++)
+			{
+				EBoneGroup group = (i == 0) ? upper : ((i + 1 == chain.size()) ? end : middle);
+				boneGroups[(size_t)chain[i]] |= (uint32)group;
+			}
+		}
+
+		// Sorts her bones into the groups that the tunings highlight, from the chains the doll file gives the walk. Nothing here knows a bone name
+		void ChooseBoneGroups(const Skinning::ISkeletonPose& pose, ArrayInternal<Geometry::Bone> bones)
+		{
+			int32 nBones = pose.BoneCount();
+			boneGroups.assign((size_t)nBones, 0);
+
+			auto& doll = config.doll;
+			FindChain(bones, doll.leftLeg, leftLegChain);
+			FindChain(bones, doll.rightLeg, rightLegChain);
+			FindChain(bones, doll.leftArm, leftArmChain);
+			FindChain(bones, doll.rightArm, rightArmChain);
+			FindChain(bones, doll.spine, spineChain);
+
+			pelvisBone = doll.pelvis.length() > 0 ? FindBone(bones, doll.pelvis) : -1;
+			if (pelvisBone < 0 && !leftLegChain.empty())
+			{
+				pelvisBone = pose.Parent(leftLegChain[0]);
+			}
+
+			MarkLimb(leftLegChain, EBoneGroup::Thighs, EBoneGroup::Shins, EBoneGroup::Feet);
+			MarkLimb(rightLegChain, EBoneGroup::Thighs, EBoneGroup::Shins, EBoneGroup::Feet);
+			MarkLimb(leftArmChain, EBoneGroup::UpperArms, EBoneGroup::Forearms, EBoneGroup::Hands);
+			MarkLimb(rightArmChain, EBoneGroup::UpperArms, EBoneGroup::Forearms, EBoneGroup::Hands);
+			for (int32 i : spineChain) boneGroups[(size_t)i] |= (uint32)EBoneGroup::Spine;
+			if (pelvisBone >= 0 && pelvisBone < nBones) boneGroups[(size_t)pelvisBone] |= (uint32)EBoneGroup::Pelvis;
+
+			// The toes are part of the foot and the fingers of the hand. A parent is always before its children
+			constexpr uint32 inherited = (uint32)EBoneGroup::Feet | (uint32)EBoneGroup::Hands;
+			for (int32 i = 0; i < nBones; i++)
+			{
+				int32 parent = pose.Parent(i);
+				if (parent >= 0 && parent < i)
+				{
+					boneGroups[(size_t)i] |= boneGroups[(size_t)parent] & inherited;
+				}
+			}
+		}
+
+		// Moves what the rod tesselator built along +z from its origin into the frame, and adds it to the mesh being built as the part
+		void EmitRod(IRodTesselator& rod, IMeshBuilder& mb, cr_m4x4 frame, EBoneMeshPart part)
+		{
+			rod.TransformVertices(frame);
+
+			VertexTriangle t;
+			while (rod.PopNextTriangle(t))
+			{
+				mb.AddTriangleEx(t);
+				boneTriangles.push_back(BoneTriangle{ t.a.position, t.b.position, t.c.position, part });
+			}
+		}
+
+		void SetRodMaterial(IRodTesselator& rod, RGBAb colour)
+		{
+			auto material = MaterialVertexData::Untextured(colour, BONE_GLOSS);
+			rod.SetMaterialBottom(material);
+			rod.SetMaterialMiddle(material);
+			rod.SetMaterialTop(material);
+		}
+
+		// A ball whose centre is at z in the frame. A sphere is centred one radius on from the origin
+		void AddBall(IRodTesselator& rod, IMeshBuilder& mb, cr_m4x4 frame, float z, float radius, bool isLit)
+		{
+			rod.Clear();
+			rod.UseSmoothNormals();
+			SetRodMaterial(rod, isLit ? HIGHLIGHT_JOINT_COLOUR : JOINT_COLOUR);
+			rod.SetOrigin(Vec3{ 0, 0, z - radius });
+			rod.AddSphere(Metres{ radius }, 4, 6);
+			EmitRod(rod, mb, frame, isLit ? EBoneMeshPart::HighlightedBone : EBoneMeshPart::Bone);
+		}
+
+		// Adds an octahedral bone from a to b, and a ball at b, and at a if isBallAtStart, to the mesh being built, with the platform's rod tesselator. The lit parts are in the colours of the highlight
+		void AddBone(IRodTesselator& rod, IMeshBuilder& mb, cr_vec3 a, cr_vec3 b, bool isBallAtStart, bool isBoneLit, bool isEndLit, bool isStartLit)
+		{
+			// The rod tesselator builds along +z from its origin, so the bone is built along z and put in a frame whose z is along the bone, at a
+			Matrix4x4 frame;
+			float length;
+			if (!TryGetFrameAlong(a, b, frame, length))
 			{
 				return;
 			}
-
-			Vec3 zAxis = axis * (1.0f / length);
-			Vec3 xAxis, yAxis;
-			Maths::Particles::GetOrthonormalBasis(zAxis, xAxis, yAxis);
-
-			// The rod tesselator builds along +z from its origin, so the bone is built along z and put in a frame whose z is along the bone, at a
-			Matrix4x4 frame =
-			{
-				{ xAxis.x, yAxis.x, zAxis.x, a.x },
-				{ xAxis.y, yAxis.y, zAxis.y, a.y },
-				{ xAxis.z, yAxis.z, zAxis.z, a.z },
-				{ 0,       0,       0,       1.0f }
-			};
 
 			float radius = clamp(BONE_RADIUS_FRACTION * length, BONE_MIN_RADIUS, BONE_MAX_RADIUS);
 			float ball = JOINT_RADIUS_FRACTION * radius;
@@ -406,43 +565,326 @@ namespace
 			rod.Clear();
 			rod.UseFaceNormals();
 			rod.SetTubeCaps(false, false);
-
-			auto bone = MaterialVertexData::Untextured(BONE_COLOUR, BONE_GLOSS);
-			rod.SetMaterialBottom(bone);
-			rod.SetMaterialMiddle(bone);
-			rod.SetMaterialTop(bone);
+			rod.SetOrigin(Vec3{ 0, 0, 0 });
+			SetRodMaterial(rod, isBoneLit ? HIGHLIGHT_BONE_COLOUR : BONE_COLOUR);
 			rod.AddTube(Metres{ BONE_WIDEST_FRACTION * length }, Metres{ 0 }, Metres{ radius }, 4);
 			rod.AddTube(Metres{ (1.0f - BONE_WIDEST_FRACTION) * length }, Metres{ radius }, Metres{ 0 }, 4);
+			EmitRod(rod, mb, frame, isBoneLit ? EBoneMeshPart::HighlightedBone : EBoneMeshPart::Bone);
 
-			auto joint = MaterialVertexData::Untextured(JOINT_COLOUR, BONE_GLOSS);
-			rod.SetMaterialBottom(joint);
-			rod.SetMaterialMiddle(joint);
-			rod.SetMaterialTop(joint);
-			rod.UseSmoothNormals();
-
-			// A sphere is centred one radius on from the origin
-			rod.SetOrigin(Vec3{ 0, 0, length - ball });
-			rod.AddSphere(Metres{ ball }, 4, 6);
+			AddBall(rod, mb, frame, length, ball, isEndLit);
 			if (isBallAtStart)
 			{
-				rod.SetOrigin(Vec3{ 0, 0, -ball });
-				rod.AddSphere(Metres{ ball }, 4, 6);
-			}
-
-			rod.TransformVertices(frame);
-
-			VertexTriangle t;
-			while (rod.PopNextTriangle(t))
-			{
-				mb.AddTriangleEx(t);
-				boneTriangles.push_back(BoneTriangle{ t.a.position, t.b.position, t.c.position });
+				AddBall(rod, mb, frame, 0, ball, isStartLit);
 			}
 		}
 
-		// Builds the bone mesh from her pose as it is now, in world space, when it is drawn and her pose has changed since it was last built
+		// ---- The guides of the tunings, in world space ----
+
+		// A thin rod of the guide from a to b, capped at both ends
+		void AddGuideRod(IRodTesselator& rod, IMeshBuilder& mb, cr_vec3 a, cr_vec3 b)
+		{
+			Matrix4x4 frame;
+			float length;
+			if (!TryGetFrameAlong(a, b, frame, length))
+			{
+				return;
+			}
+
+			rod.Clear();
+			rod.UseFaceNormals();
+			rod.SetOrigin(Vec3{ 0, 0, 0 });
+			SetRodMaterial(rod, GUIDE_COLOUR);
+			rod.AddTube(Metres{ length }, Metres{ GUIDE_RADIUS }, Metres{ GUIDE_RADIUS }, 6);
+			EmitRod(rod, mb, frame, EBoneMeshPart::Guide);
+		}
+
+		void AddGuideBall(IRodTesselator& rod, IMeshBuilder& mb, cr_vec3 centre)
+		{
+			Matrix4x4 frame;
+			float length;
+			if (!TryGetFrameAlong(centre, centre + Vec3{ 0, 0, 1.0f }, frame, length))
+			{
+				return;
+			}
+
+			rod.Clear();
+			rod.UseSmoothNormals();
+			SetRodMaterial(rod, GUIDE_COLOUR);
+			rod.SetOrigin(Vec3{ 0, 0, -GUIDE_BALL_RADIUS });
+			rod.AddSphere(Metres{ GUIDE_BALL_RADIUS }, 4, 8);
+			EmitRod(rod, mb, frame, EBoneMeshPart::Guide);
+		}
+
+		// A tick across a bar, along the axis, centred on the point
+		void AddGuideTick(IRodTesselator& rod, IMeshBuilder& mb, cr_vec3 centre, cr_vec3 axis)
+		{
+			AddGuideRod(rod, mb, centre - axis * (0.5f * GUIDE_TICK), centre + axis * (0.5f * GUIDE_TICK));
+		}
+
+		// An arc of the circle about the centre in the plane of the unit axes u and v, from angle a0 to a1, anticlockwise from u towards v, with a ball at each end
+		void AddGuideArc(IRodTesselator& rod, IMeshBuilder& mb, cr_vec3 centre, cr_vec3 u, cr_vec3 v, float radius, Radians a0, Radians a1)
+		{
+			Vec3 last{ 0, 0, 0 };
+			for (int32 k = 0; k <= GUIDE_ARC_SEGMENTS; k++)
+			{
+				Radians theta{ a0.radians + (a1.radians - a0.radians) * (float)k / (float)GUIDE_ARC_SEGMENTS };
+				Vec3 p = centre + u * (radius * Cos(theta)) + v * (radius * Sin(theta));
+				if (k > 0) AddGuideRod(rod, mb, last, p);
+				last = p;
+			}
+
+			AddGuideBall(rod, mb, centre + u * (radius * Cos(a0)) + v * (radius * Sin(a0)));
+			AddGuideBall(rod, mb, last);
+		}
+
+		Vec3 BoneWorld(const Skinning::ISkeletonPose& pose, cr_m4x4 model, int32 bone) const
+		{
+			return (model * pose.GetBoneWorld(bone)).GetPosition();
+		}
+
+		// The height of the bone above the floor as she stands in her bind pose
+		float StandingHeight(const Skinning::ISkeletonPose& pose, int32 bone) const
+		{
+			return config.stage.floorHeight + pose.BindOrigin(bone).z;
+		}
+
+		// Under each hip, the arc the ankle swings through, a stride long and as high as the lift. The line on the floor is the longest stride, either side of the hip
+		void AddStrideArcs(IRodTesselator& rod, IMeshBuilder& mb, const Skinning::ISkeletonPose& pose, cr_m4x4 model, cr_vec3 forward, EWalkGait gait)
+		{
+			auto& w = config.walk;
+			bool isRun = gait == EWalkGait::Run;
+			float top = isRun ? w.runSpeed : w.speed;
+			float cycle = isRun ? max(0.05f, w.runStepSeconds - w.runFlightSeconds) : w.stepSeconds + w.doubleSupportSeconds;
+			float longest = isRun ? w.runMaxStepMetres : w.maxStepMetres;
+			float lift = isRun ? w.runLiftMetres : w.liftMetres;
+			float speed = isRun ? clamp(targetSpeed, min(w.runThresholdSpeed, top), top) : (targetSpeed > 0.05f ? min(targetSpeed, top) : top);
+
+			// The body moves a step at each swing, and the swinging foot from a step behind to a step ahead
+			float step = min(longest, speed * cycle);
+			Vec3 up{ 0, 0, 1.0f };
+
+			const std::vector<int32>* legs[2] = { &leftLegChain, &rightLegChain };
+			for (auto* leg : legs)
+			{
+				if (leg->empty()) continue;
+
+				Vec3 hip = BoneWorld(pose, model, leg->front());
+				float ankleHeight = StandingHeight(pose, leg->back());
+				Vec3 centre{ hip.x, hip.y, ankleHeight };
+
+				Vec3 last{ 0, 0, 0 };
+				for (int32 k = 0; k <= GUIDE_ARC_SEGMENTS; k++)
+				{
+					float t = (float)k / (float)GUIDE_ARC_SEGMENTS;
+					Vec3 p = centre + forward * (step * (2.0f * t - 1.0f)) + up * (lift * Sin(Radians{ PI_F * t }));
+					if (k > 0) AddGuideRod(rod, mb, last, p);
+					last = p;
+				}
+				AddGuideBall(rod, mb, centre - forward * step);
+				AddGuideBall(rod, mb, centre + up * lift);
+				AddGuideBall(rod, mb, last);
+
+				Vec3 onFloor{ hip.x, hip.y, config.stage.floorHeight + 0.006f };
+				AddGuideRod(rod, mb, onFloor - forward * longest, onFloor + forward * longest);
+			}
+		}
+
+		// At each ankle, a fan from the heel strike, toes up, to the toe off, toes down
+		void AddFootPitchFans(IRodTesselator& rod, IMeshBuilder& mb, const Skinning::ISkeletonPose& pose, cr_m4x4 model, cr_vec3 forward)
+		{
+			auto& w = config.walk;
+			Vec3 down{ 0, 0, -1.0f };
+			Radians toesUp = -w.heelStrikePitch;
+			Radians toesDown = w.toeOffPitch;
+
+			const std::vector<int32>* legs[2] = { &leftLegChain, &rightLegChain };
+			for (auto* leg : legs)
+			{
+				if (leg->empty()) continue;
+				Vec3 ankle = BoneWorld(pose, model, leg->back());
+				AddGuideArc(rod, mb, ankle, forward, down, GUIDE_FOOT_RADIUS, toesUp, toesDown);
+				AddGuideRod(rod, mb, ankle, ankle + forward * (GUIDE_FOOT_RADIUS * Cos(toesUp)) + down * (GUIDE_FOOT_RADIUS * Sin(toesUp)));
+				AddGuideRod(rod, mb, ankle, ankle + forward * (GUIDE_FOOT_RADIUS * Cos(toesDown)) + down * (GUIDE_FOOT_RADIUS * Sin(toesDown)));
+			}
+		}
+
+		// From the middle of each leg, forwards to the point the knee bends towards
+		void AddKneePoles(IRodTesselator& rod, IMeshBuilder& mb, const Skinning::ISkeletonPose& pose, cr_m4x4 model, cr_vec3 forward)
+		{
+			const std::vector<int32>* legs[2] = { &leftLegChain, &rightLegChain };
+			for (auto* leg : legs)
+			{
+				if (leg->size() < 2) continue;
+				Vec3 middle = (BoneWorld(pose, model, leg->front()) + BoneWorld(pose, model, leg->back())) * 0.5f;
+				Vec3 pole = middle + forward * config.walk.kneePoleMetres;
+				AddGuideRod(rod, mb, middle, pole);
+				AddGuideBall(rod, mb, pole);
+			}
+		}
+
+		// The bars ahead of the pelvis: the rise and fall of the walk or the run, the sway to either side, and the dip of a landing
+		void AddPelvisBar(IRodTesselator& rod, IMeshBuilder& mb, const Skinning::ISkeletonPose& pose, cr_m4x4 model, cr_vec3 forward, cr_vec3 left, EWalkGuide guide, EWalkGait gait)
+		{
+			if (pelvisBone < 0) return;
+
+			auto& w = config.walk;
+			Vec3 pelvis = BoneWorld(pose, model, pelvisBone);
+			float standing = StandingHeight(pose, pelvisBone);
+			Vec3 base = Vec3{ pelvis.x, pelvis.y, standing } + forward * GUIDE_AHEAD;
+			Vec3 up{ 0, 0, 1.0f };
+
+			if (guide == EWalkGuide::PelvisSwayBar)
+			{
+				Vec3 centre = Vec3{ pelvis.x, pelvis.y, pelvis.z } + forward * GUIDE_AHEAD;
+				AddGuideRod(rod, mb, centre - left * w.shiftMetres, centre + left * w.shiftMetres);
+				AddGuideBall(rod, mb, centre - left * w.shiftMetres);
+				AddGuideBall(rod, mb, centre + left * w.shiftMetres);
+				AddGuideTick(rod, mb, centre, up);
+				return;
+			}
+
+			float low, high;
+			if (guide == EWalkGuide::PelvisDipBar)
+			{
+				float dip = min(w.maxLandingDipMetres, w.landingDipMetres * w.runLandingImpact);
+				low = -dip;
+				high = 0;
+			}
+			else if (gait == EWalkGait::Run)
+			{
+				float middle = -w.runCrouchMetres;
+				low = middle - 0.5f * w.runBounceMetres;
+				high = middle + 0.5f * w.runBounceMetres;
+			}
+			else
+			{
+				low = -w.crouchMetres;
+				high = low + w.bobMetres;
+			}
+
+			// From standing height down to the lowest the setting takes her, with ticks at standing, and at either end of the span
+			AddGuideRod(rod, mb, base + up * max(0.0f, high), base + up * low);
+			AddGuideTick(rod, mb, base, left);
+			AddGuideTick(rod, mb, base + up * low, left);
+			AddGuideTick(rod, mb, base + up * high, left);
+			AddGuideBall(rod, mb, base + up * low);
+			AddGuideBall(rod, mb, base + up * high);
+		}
+
+		// The lean of the torso about the pelvis, against the upright: forwards for the pitch, to either side for the bank
+		void AddTorsoFan(IRodTesselator& rod, IMeshBuilder& mb, const Skinning::ISkeletonPose& pose, cr_m4x4 model, cr_vec3 forward, cr_vec3 left, EWalkGuide guide)
+		{
+			if (pelvisBone < 0) return;
+
+			auto& w = config.walk;
+			Vec3 pelvis = BoneWorld(pose, model, pelvisBone);
+			float length = 0.5f;
+			if (!spineChain.empty())
+			{
+				length = max(0.3f, Length(BoneWorld(pose, model, spineChain.back()) - pelvis) + 0.15f);
+			}
+
+			Vec3 up{ 0, 0, 1.0f };
+			AddGuideRod(rod, mb, pelvis, pelvis + up * length);
+
+			if (guide == EWalkGuide::TorsoRollArc)
+			{
+				// The bank of a turn at the walk's speed and turn rate, or the most the torso rolls
+				float centripetal = w.speed * Radians(w.turnRate).radians;
+				float roll = (tuning == EWalkTuning::MaxLeanRoll) ? w.maxLeanRoll.degrees : min(w.bankPerAcceleration.degrees * centripetal, w.maxLeanRoll.degrees);
+				Radians r = Degrees{ roll };
+				AddGuideArc(rod, mb, pelvis, up, left, 0.8f * length, Radians{ -r.radians }, r);
+				AddGuideRod(rod, mb, pelvis, pelvis + (up * Cos(r) + left * Sin(r)) * length);
+				AddGuideRod(rod, mb, pelvis, pelvis + (up * Cos(r) - left * Sin(r)) * length);
+				return;
+			}
+
+			// The lean of running fully, of acceleration at the walk's or the run's rate, or the most the torso pitches
+			float pitch;
+			switch (tuning)
+			{
+			case EWalkTuning::RunLean: pitch = w.runLean.degrees; break;
+			case EWalkTuning::LeanPerAcceleration: pitch = w.leanPerAcceleration.degrees * w.acceleration; break;
+			case EWalkTuning::RunAcceleration: pitch = w.runLean.degrees + w.leanPerAcceleration.degrees * w.runAcceleration; break;
+			default: pitch = w.maxLeanPitch.degrees; break;
+			}
+			pitch = min(pitch, w.maxLeanPitch.degrees);
+
+			Radians p = Degrees{ pitch };
+			Radians most = w.maxLeanPitch;
+			AddGuideArc(rod, mb, pelvis, up, forward, 0.8f * length, Radians{ 0 }, p);
+			AddGuideRod(rod, mb, pelvis, pelvis + (up * Cos(p) + forward * Sin(p)) * length);
+			AddGuideTick(rod, mb, pelvis + (up * Cos(most) + forward * Sin(most)) * length, left);
+		}
+
+		// From each shoulder, the arc the hand swings through, hanging below it and out to its side
+		void AddArmSwingArcs(IRodTesselator& rod, IMeshBuilder& mb, const Skinning::ISkeletonPose& pose, cr_m4x4 model, cr_vec3 forward, cr_vec3 left, EWalkGait gait)
+		{
+			auto& w = config.walk;
+			bool isRun = gait == EWalkGait::Run;
+			float swing = isRun ? w.runArmSwingMetres : w.armSwingMetres;
+			float hangFraction = isRun ? w.runArmHangFraction : w.armHangFraction;
+			Vec3 up{ 0, 0, 1.0f };
+
+			struct Arm { const std::vector<int32>* chain; float side; };
+			Arm arms[2] = { { &leftArmChain, 1.0f }, { &rightArmChain, -1.0f } };
+			for (auto& arm : arms)
+			{
+				auto& chain = *arm.chain;
+				if (chain.size() < 2) continue;
+
+				float armLength = 0;
+				for (size_t i = 1; i < chain.size(); i++)
+				{
+					armLength += Length(pose.BindOrigin(chain[i]) - pose.BindOrigin(chain[i - 1]));
+				}
+
+				float hang = hangFraction * armLength;
+				float reach = min(swing, 0.95f * hang);
+				Vec3 shoulder = BoneWorld(pose, model, chain.front());
+				Vec3 pivot = shoulder + left * (arm.side * w.armOutwardsMetres);
+
+				Vec3 last{ 0, 0, 0 };
+				for (int32 k = 0; k <= GUIDE_ARC_SEGMENTS; k++)
+				{
+					float s = reach * (2.0f * (float)k / (float)GUIDE_ARC_SEGMENTS - 1.0f);
+					Vec3 p = pivot + forward * s - up * sqrtf(max(hang * hang - s * s, 0.0f));
+					if (k > 0) AddGuideRod(rod, mb, last, p);
+					else AddGuideRod(rod, mb, shoulder, p);
+					last = p;
+				}
+				AddGuideRod(rod, mb, shoulder, last);
+				AddGuideBall(rod, mb, pivot - up * hang);
+			}
+		}
+
+		// The guide of the active tuning, sized by the walk settings as they are now
+		void AddGuide(IRodTesselator& rod, IMeshBuilder& mb, const Skinning::ISkeletonPose& pose, cr_m4x4 model)
+		{
+			auto& spec = GetWalkTuning(tuning);
+			Vec3 forward = NormalizedOrX(Vec3{ status.forward.x, status.forward.y, 0 });
+			Vec3 left = Cross(Vec3{ 0, 0, 1.0f }, forward);
+
+			switch (spec.guide)
+			{
+			case EWalkGuide::StrideArc: AddStrideArcs(rod, mb, pose, model, forward, spec.gait); break;
+			case EWalkGuide::FootPitchArc: AddFootPitchFans(rod, mb, pose, model, forward); break;
+			case EWalkGuide::KneePole: AddKneePoles(rod, mb, pose, model, forward); break;
+			case EWalkGuide::PelvisRiseBar:
+			case EWalkGuide::PelvisSwayBar:
+			case EWalkGuide::PelvisDipBar: AddPelvisBar(rod, mb, pose, model, forward, left, spec.guide, spec.gait); break;
+			case EWalkGuide::TorsoPitchArc:
+			case EWalkGuide::TorsoRollArc: AddTorsoFan(rod, mb, pose, model, forward, left, spec.guide); break;
+			case EWalkGuide::ArmSwingArc: AddArmSwingArcs(rod, mb, pose, model, forward, left, spec.gait); break;
+			default: break;
+			}
+		}
+
+		// Builds the bone mesh from her pose as it is now, in world space, when it is drawn and her pose, the highlight or the walk settings have changed since it was last built: the bones if they show, with those the active tuning moves lit,
+		// and the guide of the tuning if it has one
 		void BuildBonesIfStale()
 		{
-			if (!areBonesDrawn || !isBoneMeshStale)
+			if (!isBoneMeshInScene || !isBoneMeshStale)
 			{
 				return;
 			}
@@ -464,10 +906,15 @@ namespace
 				if (boneParents[i] >= 0) isDrawnJoint[i] = 1;
 			}
 
+			// A segment from a parent's joint to its child's is the parent bone as it is seen, so it is lit if the parent is in a group of the tuning. A joint ball is lit with the bone that ends there, or if its own bone is in a group
+			uint32 lit = tuning != EWalkTuning::None ? GetWalkTuning(tuning).boneGroups : 0;
+			bool hasGroups = boneGroups.size() == boneParents.size();
+
 			mb.Begin(to_fstring(BONES_MESH));
 			boneTriangles.clear();
 			int32 segments = 0;
-			for (int32 i = 0; i < (int32)boneParents.size(); i++)
+			int32 litSegments = 0;
+			for (int32 i = 0; areBonesDrawn && i < (int32)boneParents.size(); i++)
 			{
 				int32 parent = boneParents[i];
 				if (parent < 0) continue;
@@ -479,12 +926,21 @@ namespace
 				bool isBallAtStart = !isDrawnJoint[parent];
 				if (isBallAtStart) isDrawnJoint[parent] = 1;
 
-				AddBone(rod, mb, a, b, isBallAtStart);
+				bool isBoneLit = hasGroups && (boneGroups[(size_t)parent] & lit) != 0;
+				bool isEndLit = isBoneLit || (hasGroups && (boneGroups[(size_t)i] & lit) != 0);
+				AddBone(rod, mb, a, b, isBallAtStart, isBoneLit, isEndLit, isBoneLit);
 				segments++;
+				if (isBoneLit) litSegments++;
+			}
+
+			size_t beforeGuide = boneTriangles.size();
+			if (isGuideDrawn)
+			{
+				AddGuide(rod, mb, *pose, model);
 			}
 			rod.Clear();
 
-			if (segments == 0)
+			if (boneTriangles.empty())
 			{
 				float z = config.stage.floorHeight - 0.02f;
 				AddQuad(mb, { 0, 0, z }, { 0.01f, 0, z }, { 0.01f, 0.01f, z }, { 0, 0.01f, z }, { 0, 0, 1 }, BONE_COLOUR);
@@ -492,6 +948,8 @@ namespace
 
 			mb.End(true, false);
 			boneSegments = segments;
+			highlightedSegments = litSegments;
+			guideTriangles = (int32)(boneTriangles.size() - beforeGuide);
 			boneMeshBuilds++;
 			isBoneMeshStale = false;
 		}
@@ -511,10 +969,25 @@ namespace
 			}
 
 			bool isDrawn = hasDoll && showBones && bodyTransparency > 0 && !boneParents.empty() && bonesId;
-			if (isDrawn != areBonesDrawn)
+			bool isGuide = hasDoll && bonesId && BodyPose() != nullptr && tuning != EWalkTuning::None && GetWalkTuning(tuning).guide != EWalkGuide::None;
+			if (isDrawn != areBonesDrawn || isGuide != isGuideDrawn)
 			{
 				areBonesDrawn = isDrawn;
+				isGuideDrawn = isGuide;
 				isBoneMeshStale = true;
+			}
+
+			// The guide of an active slider is drawn even when her body is opaque, as it stands out of her
+			bool isInScene = areBonesDrawn || isGuideDrawn;
+			if (isInScene != isBoneMeshInScene)
+			{
+				isBoneMeshInScene = isInScene;
+				if (!isInScene)
+				{
+					boneTriangles.clear();
+					highlightedSegments = 0;
+					guideTriangles = 0;
+				}
 				RebuildSceneList();
 			}
 
@@ -1069,7 +1542,7 @@ namespace
 				}
 			}
 
-			if (areBonesDrawn)
+			if (isBoneMeshInScene)
 			{
 				sb.AddDynamicObject(bonesId);
 			}
@@ -1102,6 +1575,11 @@ namespace
 			CreateDoll();
 			ChooseBones();
 			areBonesDrawn = false;
+			isGuideDrawn = false;
+			isBoneMeshInScene = false;
+			boneTriangles.clear();
+			highlightedSegments = 0;
+			guideTriangles = 0;
 			RebuildSceneList();
 			ApplyDisplay();
 			SetLights();
@@ -1186,6 +1664,10 @@ namespace
 			}
 
 			ApplyWalkSettings();
+
+			// The guide of an active slider is sized by the walk settings
+			isBoneMeshStale = true;
+			BuildBonesIfStale();
 			return false;
 		}
 
@@ -1248,12 +1730,66 @@ namespace
 
 		int32 BoneMeshTriangleCount() const override
 		{
-			return areBonesDrawn ? (int32)boneTriangles.size() : 0;
+			return isBoneMeshInScene ? (int32)boneTriangles.size() : 0;
+		}
+
+		EBoneMeshPart BoneMeshTrianglePart(int32 index) const override
+		{
+			if (!isBoneMeshInScene || index < 0 || index >= (int32)boneTriangles.size())
+			{
+				return EBoneMeshPart::Bone;
+			}
+			return boneTriangles[(size_t)index].part;
+		}
+
+		void SetTuningHighlight(EWalkTuning newTuning) override
+		{
+			if (newTuning != EWalkTuning::None && ((int32)newTuning < 0 || (int32)newTuning >= (int32)EWalkTuning::Count))
+			{
+				newTuning = EWalkTuning::None;
+			}
+
+			if (newTuning == tuning)
+			{
+				return;
+			}
+
+			tuning = newTuning;
+			isBoneMeshStale = true;
+			ApplyDisplay();
+		}
+
+		bool TrySetWalkSettings(const Dolls::IK::WalkSettings& walk, HString& error) override
+		{
+			if (hasDoll)
+			{
+				try
+				{
+					WalkConfig wc;
+					ToWalkConfig(walk, wc);
+					platform.world.dollHouse.SetWalkSettings(bodyId, wc);
+				}
+				catch (IException& ex)
+				{
+					error = ex.Message();
+					return false;
+				}
+			}
+
+			config.walk = walk;
+
+			// The guide is sized by the settings, so it follows the slider at once, paused or not
+			if (isGuideDrawn)
+			{
+				isBoneMeshStale = true;
+				BuildBonesIfStale();
+			}
+			return true;
 		}
 
 		bool TryGetBoneMeshTriangle(int32 index, Vec3& a, Vec3& b, Vec3& c) const override
 		{
-			if (!areBonesDrawn || index < 0 || index >= (int32)boneTriangles.size())
+			if (!isBoneMeshInScene || index < 0 || index >= (int32)boneTriangles.size())
 			{
 				return false;
 			}
@@ -1413,6 +1949,9 @@ namespace
 			t.areBonesDrawn = areBonesDrawn;
 			t.boneSegments = areBonesDrawn ? boneSegments : 0;
 			t.boneMeshBuilds = boneMeshBuilds;
+			t.tuning = tuning;
+			t.highlightedSegments = areBonesDrawn ? highlightedSegments : 0;
+			t.guideTriangles = isGuideDrawn ? guideTriangles : 0;
 			if (auto* pose = BodyPose())
 			{
 				t.skeletonBones = pose->BoneCount();

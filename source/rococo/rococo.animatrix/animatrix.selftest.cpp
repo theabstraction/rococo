@@ -93,6 +93,9 @@ namespace
 				TestPanelAndKeys();
 				TestPropertyPanel();
 				TestBones();
+				TestTabs();
+				TestWalkTuning();
+				TestTuningHighlight();
 				TestSaving();
 				TestCameras();
 				TestTurning();
@@ -159,6 +162,7 @@ namespace
 		// The baseline preset on show, running, with the view as the file has it
 		void Fresh()
 		{
+			host.Execute(EAnimatrixAction::TabStage);
 			host.ShowConfig(baseline);
 			host.Execute(EAnimatrixAction::ViewReset);
 			if (Telemetry().isSpinning) host.Execute(EAnimatrixAction::ViewSpin);
@@ -215,6 +219,116 @@ namespace
 			host.SendMouse(me);
 			host.AdvanceFrames(1);
 			return true;
+		}
+
+		// A move of the mouse, no button, to the point
+		void MoveMouse(Vec2i p)
+		{
+			MouseEvent me = {};
+			me.cursorPos = p;
+			host.SendMouse(me);
+		}
+
+		// The cursor over the middle of the slider of the tuning. False if its tab is not on show
+		bool HoverTuning(EWalkTuning tuning)
+		{
+			Vec2i point;
+			if (!host.TryGetTuningSliderPoint(tuning, 0.5f, point))
+			{
+				return false;
+			}
+			MoveMouse(point);
+			return true;
+		}
+
+		// A click with the left button at the fraction 0 to 1 along the slider of the tuning, then a frame, in which the panel reads the slider
+		bool ClickTuningSlider(EWalkTuning tuning, float fraction)
+		{
+			Vec2i point;
+			if (!host.TryGetTuningSliderPoint(tuning, fraction, point))
+			{
+				return false;
+			}
+
+			MouseEvent me = {};
+			me.cursorPos = point;
+			host.SendMouse(me);
+			me.uButtons.data.buttonFlags = MouseEvent::LDown;
+			host.SendMouse(me);
+			me.uButtons.data.buttonFlags = MouseEvent::LUp;
+			host.SendMouse(me);
+			host.AdvanceFrames(1);
+			return true;
+		}
+
+		static EAnimatrixAction TabAction(EPanelTab tab)
+		{
+			switch (tab)
+			{
+			case EPanelTab::Walk: return EAnimatrixAction::TabWalk;
+			case EPanelTab::Run: return EAnimatrixAction::TabRun;
+			case EPanelTab::Body: return EAnimatrixAction::TabBody;
+			default: return EAnimatrixAction::TabStage;
+			}
+		}
+
+		// A click on the tab, and a frame, in which GR lays out its page
+		bool ClickTab(EPanelTab tab)
+		{
+			bool isClicked = ClickButton(TabAction(tab));
+			host.AdvanceFrames(1);
+			return isClicked && host.SelectedTab() == tab;
+		}
+
+		// The triangles of the bone mesh by part: how many, the centre of those of the lit bones, and the highest point of the guide
+		struct MeshParts
+		{
+			int32 bones = 0;
+			int32 lit = 0;
+			int32 guide = 0;
+			Vec3 litCentre{ 0, 0, 0 };
+			float guideTop = -1.0e9f;
+		};
+
+		MeshParts ReadMeshParts() const
+		{
+			MeshParts parts;
+			Vec3 litSum{ 0, 0, 0 };
+			int32 n = host.BoneMeshTriangleCount();
+			for (int32 i = 0; i < n; i++)
+			{
+				Vec3 a, b, c;
+				if (!host.TryGetBoneMeshTriangle(i, a, b, c)) continue;
+				switch (host.BoneMeshTrianglePart(i))
+				{
+				case EBoneMeshPart::HighlightedBone:
+					parts.lit++;
+					litSum = litSum + a + b + c;
+					break;
+				case EBoneMeshPart::Guide:
+					parts.guide++;
+					parts.guideTop = max(parts.guideTop, max(a.z, max(b.z, c.z)));
+					break;
+				default:
+					parts.bones++;
+					break;
+				}
+			}
+			if (parts.lit > 0) parts.litCentre = litSum * (1.0f / (3.0f * parts.lit));
+			return parts;
+		}
+
+		// The highest the soles of her feet go above the floor over the frames
+		float HighestSole(int32 frames)
+		{
+			float highest = -1.0e9f;
+			for (int32 i = 0; i < frames; i++)
+			{
+				host.AdvanceFrames(1);
+				StageTelemetry t = Telemetry();
+				highest = max(highest, max(t.leftFootHeight, t.rightFootHeight));
+			}
+			return highest;
 		}
 
 		// The mean of the corners of the triangles of the bone mesh, or false if it has none
@@ -603,6 +717,309 @@ namespace
 
 			host.SetSetting(EAnimatrixSetting::BodyTransparency, 0.0f);
 			Check(!Telemetry().areBonesDrawn && host.BoneMeshTriangleCount() == 0, "back to opaque, the bones go");
+			Fresh();
+		}
+
+		// ---- The tabs of the panel ----
+
+		void TestTabs()
+		{
+			SelfTestPrintf("Animatrix tabs:\n");
+			Fresh();
+			host.AdvanceFrames(1);
+
+			Vec2i point;
+			Vec2i centre;
+			Check(host.SelectedTab() == EPanelTab::Stage && host.TryGetButtonCentre(EAnimatrixAction::CameraFront, centre) && !host.TryGetTuningSliderPoint(EWalkTuning::StepSeconds, 0.5f, point),
+				"the panel opens on the Stage tab, with the camera and without the sliders of the walk");
+
+			Vec2i span;
+			GuiRect panelRect;
+			host.GetPanelLayout(span, panelRect);
+
+			const EPanelTab tabs[] = { EPanelTab::Walk, EPanelTab::Run, EPanelTab::Body };
+			for (EPanelTab tab : tabs)
+			{
+				bool isSelected = ClickTab(tab);
+				int32 onTab = 0, shown = 0, misplaced = 0, wrong = 0;
+				for (int32 i = 0; i < (int32)EWalkTuning::Count; i++)
+				{
+					EWalkTuning tuning = (EWalkTuning)i;
+					bool isOnTab = GetWalkTuning(tuning).tab == tab;
+					Vec2i lo, hi;
+					bool isShown = host.TryGetTuningSliderPoint(tuning, 0.0f, lo) && host.TryGetTuningSliderPoint(tuning, 1.0f, hi);
+					if (isOnTab) onTab++;
+					if (isShown) shown++;
+					if (isShown != isOnTab) wrong++;
+
+					// Not clipped: the whole slot is on the panel and on the screen
+					if (isShown && !(lo.x >= panelRect.left && hi.x < panelRect.right && lo.y > panelRect.top && lo.y < panelRect.bottom && hi.x < span.x && lo.y < span.y))
+					{
+						misplaced++;
+					}
+				}
+
+				bool isBarOnShow = host.TryGetSliderPoint(EAnimatrixSetting::BodyTransparency, 0.5f, point) && host.TryGetSliderPoint(EAnimatrixSetting::Speed, 0.5f, point) && host.TryGetSliderPoint(EAnimatrixSetting::TimeScale, 0.5f, point) &&
+					host.TryGetButtonCentre(EAnimatrixAction::PauseResume, centre) && host.TryGetButtonCentre(EAnimatrixAction::SpeedSprint, centre) && host.TryGetButtonCentre(EAnimatrixAction::ToggleBones, centre);
+				bool isStageHidden = !host.TryGetButtonCentre(EAnimatrixAction::CameraFront, centre);
+				bool hasReset = host.TryGetButtonCentre(EAnimatrixAction::ResetWalk, centre) && host.TryGetButtonCentre(EAnimatrixAction::SaveConfig, centre);
+
+				Check(isSelected && onTab >= 8 && shown == onTab && wrong == 0 && misplaced == 0 && isBarOnShow && isStageHidden && hasReset,
+					"tab %d shows its %d sliders and no others, each whole within the panel on a %d x %d screen, with the play, gait, speed, time scale and transparency still on show, and Reset and Save", (int32)tab, shown, span.x, span.y);
+			}
+
+			bool isBack = ClickTab(EPanelTab::Stage);
+			Check(isBack && host.TryGetButtonCentre(EAnimatrixAction::CameraFront, centre) && !host.TryGetTuningSliderPoint(EWalkTuning::RunSpeed, 0.5f, point), "the Stage tab comes back, with the camera");
+			Fresh();
+		}
+
+		// ---- The sliders of the walk, the run and the sprint ----
+
+		void TestWalkTuning()
+		{
+			SelfTestPrintf("Animatrix walk sliders:\n");
+			Fresh();
+			host.AdvanceFrames(1);
+
+			// Every slider is a walk parameter, and the preset's values are within the ranges of the sliders
+			{
+				int32 resolved = 0, outside = 0;
+				for (int32 i = 0; i < (int32)EWalkTuning::Count; i++)
+				{
+					try
+					{
+						EWalkTuning tuning = (EWalkTuning)i;
+						auto& spec = GetWalkTuning(tuning);
+						[[maybe_unused]] int32 index = WalkTuningParameterIndex(tuning);
+						resolved++;
+						float value = GetWalkTuningValue(baseline.walk, tuning);
+						if (value < spec.minValue || value > spec.maxValue)
+						{
+							outside++;
+							SelfTestPrintf("  %s of the preset, %g, is outside the slider's %g to %g\n", spec.label, value, spec.minValue, spec.maxValue);
+						}
+					}
+					catch (IException& ex)
+					{
+						SelfTestPrintf("  tuning %d: %s\n", i, ex.Message());
+					}
+				}
+				Check(resolved == (int32)EWalkTuning::Count && outside == 0, "all %d sliders are walk parameters, and the preset's values are within their ranges (%d outside)", resolved, outside);
+			}
+
+			// Clicks on the sliders of each tab set the walk of the doll live
+			WalkSettings live;
+			bool isLift = ClickTab(EPanelTab::Walk) && ClickTuningSlider(EWalkTuning::LiftMetres, 0.5f);
+			float lift = host.TryGetLiveWalkSettings(live) ? live.liftMetres : host.Config().walk.liftMetres;
+			bool isRunSpeed = ClickTab(EPanelTab::Run) && ClickTuningSlider(EWalkTuning::RunSpeed, 1.0f);
+			float runSpeed = host.TryGetLiveWalkSettings(live) ? live.runSpeed : host.Config().walk.runSpeed;
+			bool isArms = ClickTab(EPanelTab::Body) && ClickTuningSlider(EWalkTuning::ArmSwingMetres, 0.0f);
+			float armSwing = host.TryGetLiveWalkSettings(live) ? live.armSwingMetres : host.Config().walk.armSwingMetres;
+			Check(isLift && isRunSpeed && isArms && Near(lift, 0.15f, 0.006f) && Near(runSpeed, 9.0f, 0.001f) && armSwing == 0,
+				"clicks on Step lift, Top run speed and Arm swing set the walk live: lift %.3f m, run %.1f m/s, arm swing %.3f m", lift, runSpeed, armSwing);
+
+			if (host.TryGetLiveWalkSettings(live))
+			{
+				cstr diff = FindWalkDifference(live, host.Config().walk);
+				Check(diff == nullptr, "the doll walks with the walk the panel shows%s%s", diff ? ", but differs in " : "", diff ? diff : "");
+			}
+
+			// The flight of the run gives way to a short run step, as the walker needs a foot down between flights
+			host.SetWalkTuning(EWalkTuning::RunStepSeconds, 0.2f);
+			host.SetWalkTuning(EWalkTuning::RunFlightSeconds, 0.3f);
+			WalkSettings shown = host.Config().walk;
+			Check(Near(shown.runStepSeconds, 0.2f, 0.0001f) && 2.0f * shown.runFlightSeconds < shown.runStepSeconds - 0.05f && strstr(host.Status(), "refused") == nullptr,
+				"a run step of %.2f s holds the flight to %.3f s, which the walker takes (%s)", shown.runStepSeconds, shown.runFlightSeconds, host.Status());
+
+			// A value out of range is clamped to the slider
+			host.SetWalkTuning(EWalkTuning::ToeOffPitch, 500.0f);
+			Check(Near(host.Config().walk.toeOffPitch.degrees, GetWalkTuning(EWalkTuning::ToeOffPitch).maxValue, 0.001f), "Toe off of 500 degrees is clamped to %.0f", host.Config().walk.toeOffPitch.degrees);
+
+			// Save keeps the slider edits
+			{
+				HString savedPing;
+				bool isSaved = host.TrySaveShown(savedPing);
+				AnimatrixConfig saved;
+				bool isLoaded = false;
+				if (isSaved)
+				{
+					try
+					{
+						LoadConfig(platform.os.installation, savedPing, saved);
+						isLoaded = true;
+					}
+					catch (IException& ex)
+					{
+						SelfTestPrintf("  %s did not load: %s\n", savedPing.c_str(), ex.Message());
+					}
+
+					WideFilePath sysPath;
+					platform.os.installation.ConvertPingPathToSysPath(savedPing, sysPath);
+					IO::TryDeleteFile(sysPath);
+				}
+
+				cstr diff = isLoaded ? FindWalkDifference(saved.walk, host.Config().walk) : "not loaded";
+				Check(isLoaded && diff == nullptr && Near(saved.walk.liftMetres, lift, 0.0001f) && Near(saved.walk.runSpeed, 9.0f, 0.0001f),
+					"Save writes the slider edits to %s, and they load back (lift %.3f m, run %.1f m/s)%s%s", savedPing.c_str(), saved.walk.liftMetres, saved.walk.runSpeed, diff ? ": differs in " : "", diff ? diff : "");
+			}
+
+			// Reset to preset, clicked on the tab, takes the walk back to the preset's, live
+			{
+				Vec2i centre;
+				bool isClicked = host.TryGetButtonCentre(EAnimatrixAction::ResetWalk, centre) && ClickButton(EAnimatrixAction::ResetWalk);
+				cstr diff = FindWalkDifference(host.Config().walk, baseline.walk);
+				cstr liveDiff = host.TryGetLiveWalkSettings(live) ? FindWalkDifference(live, baseline.walk) : nullptr;
+				Check(isClicked && diff == nullptr && liveDiff == nullptr, "Reset to preset puts back the preset's walk%s%s", diff ? ", but not " : "", diff ? diff : "");
+			}
+
+			if (!Telemetry().hasDoll)
+			{
+				Fresh();
+				return;
+			}
+
+			// The walk changes as the sliders do, mid stride, without a restart: a higher step lift raises her feet higher
+			host.Execute(EAnimatrixAction::SpeedWalk);
+			host.AdvanceFrames(30);
+			host.SetWalkTuning(EWalkTuning::LiftMetres, 0.02f);
+			host.AdvanceFrames(20);
+			float lowLift = HighestSole(60);
+			StageTelemetry before = Telemetry();
+			host.SetWalkTuning(EWalkTuning::LiftMetres, 0.25f);
+			StageTelemetry after = Telemetry();
+			host.AdvanceFrames(20);
+			float highLift = HighestSole(60);
+			Check(after.simSeconds == before.simSeconds && after.steps == before.steps && after.walkState == before.walkState, "a slider changes the walk without restarting it (%.2f s, %d steps)", after.simSeconds, after.steps);
+			Check(highLift > lowLift + 0.08f, "Step lift 0.25 m raises her soles to %.3f m, from %.3f m at 0.02 m", highLift, lowLift);
+
+			// Sprinting: the top run speed, with a stride long enough, sets how fast she goes
+			host.Execute(EAnimatrixAction::ResetWalk);
+			host.Execute(EAnimatrixAction::SpeedSprint);
+			host.SetWalkTuning(EWalkTuning::RunMaxStepMetres, 2.2f);
+			host.SetWalkTuning(EWalkTuning::RunSpeed, 2.5f);
+			host.AdvanceFrames(90);
+			float slow = Telemetry().actualSpeed;
+			host.SetWalkTuning(EWalkTuning::RunSpeed, 4.5f);
+			host.AdvanceFrames(90);
+			float fast = Telemetry().actualSpeed;
+			Check(slow < 2.8f && fast > slow + 1.0f && Telemetry().runBlend > 0.9f, "asked to sprint, a top run speed of 2.5 m/s holds her to %.2f m/s, and 4.5 m/s lets her reach %.2f m/s, running (%.2f)", slow, fast, Telemetry().runBlend);
+
+			Fresh();
+		}
+
+		// ---- The bones a slider moves, and its guide ----
+
+		void TestTuningHighlight()
+		{
+			SelfTestPrintf("Animatrix slider highlights:\n");
+			Fresh();
+			MoveMouse(OFF_PANEL);
+			if (!Telemetry().hasDoll)
+			{
+				ClickTab(EPanelTab::Walk);
+				bool isHovered = HoverTuning(EWalkTuning::LiftMetres);
+				Check(isHovered && Telemetry().guideTriangles == 0 && host.BoneMeshTriangleCount() == 0, "with no doll a slider lights nothing");
+				Fresh();
+				return;
+			}
+
+			host.Execute(EAnimatrixAction::SpeedWalk);
+			host.SetSetting(EAnimatrixSetting::BodyTransparency, 0.5f);
+			host.AdvanceFrames(10);
+			SetPaused(true);
+			host.AdvanceFrames(1);
+
+			StageTelemetry t = Telemetry();
+			MeshParts parts = ReadMeshParts();
+			Check(t.tuning == EWalkTuning::None && parts.lit == 0 && parts.guide == 0 && parts.bones > 0, "with no slider active the bones are plain, with no guide");
+
+			// Hovered, Step lift lights the shins and feet, fewer than all of her bones, and draws the arcs of the swinging feet, paused as she is
+			ClickTab(EPanelTab::Walk);
+			bool isHovered = HoverTuning(EWalkTuning::LiftMetres);
+			t = Telemetry();
+			MeshParts legs = ReadMeshParts();
+			Check(isHovered && t.tuning == EWalkTuning::LiftMetres && t.highlightedSegments > 0 && t.highlightedSegments < t.boneSegments && legs.lit > 0 && legs.guide > 0 && legs.guide == t.guideTriangles,
+				"hovering Step lift lights %d of the %d bones drawn and draws a guide of %d triangles", t.highlightedSegments, t.boneSegments, t.guideTriangles);
+
+			// The guide follows the slider at once, paused
+			float simSeconds = t.simSeconds;
+			int64 builds = t.boneMeshBuilds;
+			host.SetWalkTuning(EWalkTuning::LiftMetres, 0.05f);
+			float lowTop = ReadMeshParts().guideTop;
+			host.SetWalkTuning(EWalkTuning::LiftMetres, 0.25f);
+			float highTop = ReadMeshParts().guideTop;
+			t = Telemetry();
+			Check(t.isPaused && t.simSeconds == simSeconds && t.boneMeshBuilds > builds && highTop > lowTop + 0.15f, "paused, raising Step lift from 0.05 to 0.25 m raises the top of its arcs from %.3f to %.3f m", lowTop, highTop);
+
+			// The arms light higher up her, and other bones
+			ClickTab(EPanelTab::Body);
+			HoverTuning(EWalkTuning::ArmSwingMetres);
+			t = Telemetry();
+			MeshParts arms = ReadMeshParts();
+			Check(t.tuning == EWalkTuning::ArmSwingMetres && arms.lit > 0 && arms.guide > 0 && arms.litCentre.z > legs.litCentre.z + 0.4f && t.highlightedSegments < t.boneSegments,
+				"hovering Arm swing lights %d bones centred %.2f m up, above the legs' %.2f m, with its arcs", t.highlightedSegments, arms.litCentre.z, legs.litCentre.z);
+
+			// The run's lean lights the spine and pelvis, and a slider with no guide lights bones alone
+			ClickTab(EPanelTab::Run);
+			HoverTuning(EWalkTuning::RunLean);
+			t = Telemetry();
+			MeshParts spine = ReadMeshParts();
+			Check(t.tuning == EWalkTuning::RunLean && spine.lit > 0 && spine.guide > 0 && spine.litCentre.z > legs.litCentre.z + 0.2f && Length(spine.litCentre - arms.litCentre) > 0.05f,
+				"hovering Run lean lights the torso, centred %.2f m up, and draws the lean", spine.litCentre.z);
+
+			HoverTuning(EWalkTuning::RunThresholdSpeed);
+			t = Telemetry();
+			Check(t.tuning == EWalkTuning::RunThresholdSpeed && t.highlightedSegments > 0 && t.guideTriangles == 0 && ReadMeshParts().guide == 0, "hovering Run above lights the legs, and has no guide");
+
+			// A drag keeps the slider active while the cursor is off the panel, until the button comes up
+			ClickTab(EPanelTab::Walk);
+			{
+				Vec2i point;
+				bool hasPoint = host.TryGetTuningSliderPoint(EWalkTuning::LiftMetres, 0.5f, point);
+				MouseEvent me = {};
+				me.cursorPos = point;
+				host.SendMouse(me);
+				me.uButtons.data.buttonFlags = MouseEvent::LDown;
+				host.SendMouse(me);
+				me.uButtons.data.buttonFlags = 0;
+				me.cursorPos = OFF_PANEL;
+				host.SendMouse(me);
+				host.AdvanceFrames(1);
+				t = Telemetry();
+				bool isHeld = t.tuning == EWalkTuning::LiftMetres && t.guideTriangles > 0 && t.highlightedSegments > 0;
+				me.uButtons.data.buttonFlags = MouseEvent::LUp;
+				host.SendMouse(me);
+				t = Telemetry();
+				parts = ReadMeshParts();
+				Check(hasPoint && isHeld && t.tuning == EWalkTuning::None && t.guideTriangles == 0 && t.highlightedSegments == 0 && parts.lit == 0 && parts.guide == 0,
+					"dragged off the panel Step lift stays lit, and letting go off the panel clears the highlight and the guide");
+			}
+
+			// The cursor moving off the slider clears it
+			HoverTuning(EWalkTuning::KneePoleMetres);
+			bool isPole = Telemetry().tuning == EWalkTuning::KneePoleMetres && Telemetry().guideTriangles > 0;
+			MoveMouse(OFF_PANEL);
+			Check(isPole && Telemetry().tuning == EWalkTuning::None && ReadMeshParts().guide == 0, "the highlight goes when the cursor leaves the slider");
+
+			// Opaque, only the guide shows, out of her body
+			host.SetSetting(EAnimatrixSetting::BodyTransparency, 0.0f);
+			HoverTuning(EWalkTuning::ShiftMetres);
+			t = Telemetry();
+			parts = ReadMeshParts();
+			Check(!t.areBonesDrawn && t.guideTriangles > 0 && parts.guide == host.BoneMeshTriangleCount() && parts.bones == 0 && parts.lit == 0, "with her body opaque, hovering Hip sway draws only its guide, %d triangles", t.guideTriangles);
+			MoveMouse(OFF_PANEL);
+			Check(host.BoneMeshTriangleCount() == 0, "and nothing once the cursor leaves it");
+
+			// Hiding the panel clears the highlight
+			HoverTuning(EWalkTuning::BobMetres);
+			bool isBob = Telemetry().tuning == EWalkTuning::BobMetres;
+			host.Execute(EAnimatrixAction::TogglePanel);
+			bool isCleared = Telemetry().tuning == EWalkTuning::None;
+			host.Execute(EAnimatrixAction::TogglePanel);
+			MoveMouse(OFF_PANEL);
+			Check(isBob && isCleared, "hiding the panel clears the highlight");
+
+			SetPaused(false);
 			Fresh();
 		}
 

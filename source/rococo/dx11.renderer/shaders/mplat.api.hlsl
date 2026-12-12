@@ -316,8 +316,8 @@ void ClipScreenDoor(float4 svPosition)
 {
     [branch] if (instance.transparency > 0.0f)
     {
-        uint2 cell = uint2(svPosition.xy) & 3;
-        float threshold = (SCREEN_DOOR_BAYER4[cell.y * 4 + cell.x] + 0.5f) / 16.0f;
+        uint2 cell = uint2(svPosition.xy) & uint2(3u, 3u);
+        float threshold = (SCREEN_DOOR_BAYER4[cell.y * 4u + cell.x] + 0.5f) / 16.0f;
         clip(threshold - instance.transparency);
     }
 }
