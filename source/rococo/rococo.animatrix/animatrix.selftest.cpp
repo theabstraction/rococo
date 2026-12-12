@@ -103,6 +103,7 @@ namespace
 				TestPlayback();
 				TestSlowMotion();
 				TestRunToWalk();
+				TestPresetBalance();
 				TestHotReload();
 				TestDollFile();
 				TestLighting();
@@ -1161,7 +1162,7 @@ namespace
 			Check(t.isPaused && t.simSeconds - simSeconds < 0.001f && reach20 > reach0 + 0.15f && Near(ahead20 - ahead0, 0.2f, 0.02f),
 				"paused, Pelvis forward from 0 to +0.2 m moves her pelvis %+.3f m over her feet and stretches its guide from %.3f to %.3f m along her heading", ahead20 - ahead0, reach0, reach20);
 
-			// Walk lean lights the spine, above the legs, and its fan opens with the slider. The fan's tick at the most lean (15 degrees) is always there, so a lean back shows best: it stretches the guide behind the upright
+			// Walk lean lights the spine, above the legs, and its fan opens with the slider. The fan's tick at the most lean (MaxLeanPitch) is always there, so a lean back shows best: it stretches the guide behind the upright
 			HoverTuning(EWalkTuning::WalkLean);
 			t = Telemetry();
 			parts = ReadMeshParts();
@@ -1649,6 +1650,81 @@ namespace
 			Check(settledAt >= 0 && settledAt < limitSeconds, "she settles to the walk of %.2f m/s %.2f s after the change (within %.0f s)", pace, settledAt, limitSeconds);
 			Check(slowest > 0.985f * pace && highest < 1.015f * pace, "and holds it for %.0f s: %.4f to %.4f m/s", holdSeconds, slowest, highest);
 			Check(blendRises == 0 && end.runBlend == 0.0f, "the gait stays a walk: %d rises of the run blend, blend %.3f", blendRises, end.runBlend);
+			Fresh();
+		}
+
+		// ---- The balance of the shipped presets: her weight over her feet standing, ahead of them walking and further ahead running, at steady speeds ----
+
+		void TestPresetBalance()
+		{
+			SelfTestPrintf("Animatrix preset balance:\n");
+			Fresh();
+			if (!Telemetry().hasDoll)
+			{
+				SelfTestPrintf("  skipped: she needs the doll\n");
+				return;
+			}
+
+			HString previous = host.PresetPingPath();
+			cstr presets[] = { "!animatrix/default.sexml", "!animatrix/heavy_walk.sexml", "!animatrix/sprint.sexml" };
+			for (cstr ping : presets)
+			{
+				if (!host.LoadPreset(ping))
+				{
+					Check(false, "%s loads: %s", ping, host.Status());
+					continue;
+				}
+
+				AnimatrixConfig track = host.Config();
+				track.stage.trackLength = 4000.0f;
+				track.stage.stepCount = 0;
+				host.ShowConfig(track);
+				float forward = track.walk.pelvisForwardMetres;
+				host.Execute(EAnimatrixAction::TimeScale_1);
+				host.Execute(EAnimatrixAction::RestartWalk);
+				host.Execute(EAnimatrixAction::SpeedIdle);
+				host.AdvanceFrames(120);
+
+				// Standing, Pelvis forward does not move her: she stands balanced over her feet
+				float standing = AveragePelvisAhead(30);
+				host.SetWalkTuning(EWalkTuning::PelvisForward, 0.0f);
+				host.AdvanceFrames(30);
+				float standingAt0 = AveragePelvisAhead(30);
+				host.SetWalkTuning(EWalkTuning::PelvisForward, forward);
+
+				auto steady = [this](float& ahead, float& slowest, float& highest)
+					{
+						ahead = 0;
+						slowest = 1.0e9f;
+						highest = 0;
+						for (int32 i = 0; i < 180; i++)
+						{
+							host.AdvanceFrames(1);
+							StageTelemetry t = Telemetry();
+							ahead += t.pelvisAhead / 180.0f;
+							slowest = t.actualSpeed < slowest ? t.actualSpeed : slowest;
+							highest = t.actualSpeed > highest ? t.actualSpeed : highest;
+						}
+					};
+
+				float walkAhead, walkSlow, walkHigh;
+				host.Execute(EAnimatrixAction::SpeedWalk);
+				host.AdvanceFrames(300);
+				steady(walkAhead, walkSlow, walkHigh);
+
+				float runAhead, runSlow, runHigh;
+				host.Execute(EAnimatrixAction::SpeedRun);
+				host.AdvanceFrames(480);
+				steady(runAhead, runSlow, runHigh);
+				float runBlend = Telemetry().runBlend;
+
+				Check(forward > 0 && fabsf(standing - standingAt0) < 0.003f, "%s: Pelvis forward %+.3f m leaves her standing balanced, pelvis %+.3f m over her ankles (%+.3f m at 0)", ping, forward, standing, standingAt0);
+				Check(walkAhead > standing + 0.5f * forward && walkHigh - walkSlow < 0.03f * walkHigh, "%s: walking at %.2f to %.2f m/s her pelvis leads her ankles by %+.3f m on average", ping, walkSlow, walkHigh, walkAhead);
+				Check(runBlend > 0.99f && runAhead > walkAhead && runHigh - runSlow < 0.03f * runHigh, "%s: running (%.2f) at %.2f to %.2f m/s it leads by %+.3f m", ping, runBlend, runSlow, runHigh, runAhead);
+			}
+
+			bool isBack = host.LoadPreset(previous.c_str());
+			Check(isBack, "%s is back on show", previous.c_str());
 			Fresh();
 		}
 

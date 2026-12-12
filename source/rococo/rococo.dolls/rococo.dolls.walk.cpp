@@ -277,6 +277,14 @@ namespace Rococo::Dolls::IK
 		// WalkSettings.walkLean fades in with the speed from standing, all of it by this many metres a second, so a slow walk leans fully and a standing body is upright
 		constexpr float WALK_LEAN_FULL_SPEED = 0.2f;
 
+		// WalkSettings.pelvisForwardMetres fades in with the speed as walkLean does, along the travel relative to the facing: none standing, so she stands balanced over her feet, all of it walking forwards, back when backpedalling, none strafing.
+		// Running it leads RUN_PELVIS_FORWARD_GAIN times as far, as a runner's weight falls further ahead of the feet. Its share eases to its goal at PELVIS_LEAD_RATE a second, so a sudden turn of the travel does not jerk the pelvis
+		constexpr float RUN_PELVIS_FORWARD_GAIN = 1.5f;
+		constexpr float PELVIS_LEAD_RATE = 8.0f;
+
+		// A heel rising on a planted foot that trails the body turns at most toeOffPitch in this many seconds, so a heel that opens at once, as when the roll of its heel strike has just settled, lifts over a few frames rather than in one
+		constexpr float HEEL_RISE_SECONDS = 0.1f;
+
 		struct DollWalker final : IDollWalker
 		{
 			IDollRig& rig;
@@ -326,6 +334,7 @@ namespace Rococo::Dolls::IK
 			float torsoTwist = 0;        // The torso twist given to the rig, radians, to the left positive (WalkSettings.maxTorsoTwist)
 
 			float runBlend = 0;       // 0 walking, 1 running
+			float pelvisLead = 0;     // The share of WalkSettings.pelvisForwardMetres the pelvis is ahead of the root: 0 standing, 1 walking forwards, -1 backpedalling, up to RUN_PELVIS_FORWARD_GAIN running
 
 			// The landing spring: how far the pelvis is dipped, metres, and how fast it moves down
 			float dip = 0;
@@ -828,7 +837,7 @@ namespace Rococo::Dolls::IK
 				startR = ws.leashStartReach * reach;
 				endR = ws.leashEndReach * reach;
 
-				float trail = WALK_LEASH_TRAIL * 0.5f * StrideFor(fmaxf(speed, goalSpeed));
+				float trail = WALK_LEASH_TRAIL * 0.5f * StrideFor(fmaxf(speed, goalSpeed)) + LeadAlongTravel();
 				if (trail > startR)
 				{
 					float length = endR - startR;
@@ -859,11 +868,18 @@ namespace Rococo::Dolls::IK
 				float startR = Lerp(walkStart, fmaxf(ws.leashStartReach, RUN_LEASH_START_REACH) * Reach(i), runBlend);
 				if (runBlend > 0)
 				{
-					float trail = RUN_LIFT_TRAIL * 0.5f * StrideFor(speed);
+					float trail = RUN_LIFT_TRAIL * 0.5f * StrideFor(speed) + LeadAlongTravel();
 					float runStart = fminf(trail, LeashEnd(i) - 0.01f);
 					startR = fmaxf(startR, runBlend * runStart);
 				}
 				return startR;
+			}
+
+			// How far the hips are ahead of the root along the travel by pelvisForwardMetres (pelvisLead), 0 if behind. The feet land about the root, so a planted foot trails the hips by that much more, and the leash starts as much further back
+			[[nodiscard]] float LeadAlongTravel() const
+			{
+				float along = ws.pelvisForwardMetres * pelvisLead * Dot(Forward(yaw), Forward(travelYaw));
+				return along > 0 ? along : 0.0f;
 			}
 
 			// How far planted foot i trails its hip, seen from above: the part of the gap behind the hip along the travel and the part to the side of it. A foot ahead of its hip, as one that has just landed half a stride ahead is,
@@ -1020,6 +1036,7 @@ namespace Rococo::Dolls::IK
 				hasFacing = false;
 				facingWant = Forward(yaw);
 				runBlend = 0;
+				pelvisLead = 0;
 				dip = 0;
 				dipVelocity = 0;
 				landings = 0;
@@ -1086,6 +1103,7 @@ namespace Rococo::Dolls::IK
 
 				bool wantsRun = launched > ws.runThresholdSpeed && TravelForwards() > 0.906f && rig.PostureSpeedFraction() > 0.99f;
 				runBlend = wantsRun ? 1.0f : 0.0f;
+				pelvisLead = PelvisLeadGoal();
 
 				const int stance = 1, air = 0;
 				const float progress = 0.7f;
@@ -1586,6 +1604,9 @@ namespace Rococo::Dolls::IK
 				// The lean of the gait: walkLean walking, by the speed up to WALK_LEAN_FULL_SPEED and along the travel relative to the facing (back when backpedalling, none strafing), blending into runLean as the gait runs
 				float travelAlong = Dot(Forward(travelYaw), Forward(yaw));
 				float walkLean = Radiansf(ws.walkLean) * Clampf(speed / WALK_LEAN_FULL_SPEED, 0, 1) * travelAlong;
+				float leadGoal = IsEasingIn() ? 0.0f : PelvisLeadGoal();
+				pelvisLead += (leadGoal - pelvisLead) * RateFraction(PELVIS_LEAD_RATE, dt);
+				if (fabsf(pelvisLead - leadGoal) < 1.0e-4f) pelvisLead = leadGoal;
 				float gaitLean = Lerp(walkLean, Radiansf(ws.runLean), runBlend);
 				float pitchGoal = Clampf(Radiansf(ws.leanPerAcceleration) * along + gaitLean + stairLean, -maxPitch, maxPitch);
 				float rollGoal = Clampf(Radiansf(ws.bankPerAcceleration) * across, -maxRoll, maxRoll);
@@ -1601,6 +1622,13 @@ namespace Rococo::Dolls::IK
 				if (fabsf(leanPitch) < 1.0e-5f) leanPitch = 0;
 				if (fabsf(leanRoll) < 1.0e-5f) leanRoll = 0;
 				rig.SetBodyLean(Degrees{ leanPitch / DEGREES_TO_RADIANS_QUOTIENT() }, Degrees{ leanRoll / DEGREES_TO_RADIANS_QUOTIENT() });
+			}
+
+			// The share of pelvisForwardMetres the pelvis should lead by now (see RUN_PELVIS_FORWARD_GAIN): faded in by the speed up to WALK_LEAN_FULL_SPEED, along the travel relative to the facing, more running
+			[[nodiscard]] float PelvisLeadGoal() const
+			{
+				float travelAlong = Dot(Forward(travelYaw), Forward(yaw));
+				return Clampf(speed / WALK_LEAN_FULL_SPEED, 0, 1) * travelAlong * Lerp(1.0f, RUN_PELVIS_FORWARD_GAIN, runBlend);
 			}
 
 			// Moves the swinging feet along their arcs, rolling them, and plants each when it lands
@@ -2138,8 +2166,9 @@ namespace Rococo::Dolls::IK
 				float crouch = CrouchNow();
 				float natural = ground - crouch + bob;
 
-				// The pelvis sits pelvisForwardMetres ahead of the root, over the feet that land about the root, so the hips, and the reach of the legs below, are measured from where it is
-				Vec3 origin = BodyPoint(Vec3{ root.x, root.y, 0 }, yaw, Vec3{ ws.pelvisForwardMetres, ws.shiftMetres * phase * side * (1.0f - runBlend), 0 });
+				// The pelvis sits its share (pelvisLead) of pelvisForwardMetres ahead of the root, over the feet that land about the root, so the hips, and the reach of the legs below, are measured from where it is.
+				// The setting multiplies the share here rather than easing with it, so a change to it shows at once, even paused
+				Vec3 origin = BodyPoint(Vec3{ root.x, root.y, 0 }, yaw, Vec3{ ws.pelvisForwardMetres * pelvisLead, ws.shiftMetres * phase * side * (1.0f - runBlend), 0 });
 
 				for (int i = 0; i < 2; i++)
 				{
@@ -2221,7 +2250,7 @@ namespace Rococo::Dolls::IK
 			void RaiseHeel(int i, cr_vec3 hip, float goalZ, float dt)
 			{
 				Foot& f = feet[i];
-				if (!ws.orientFeet || f.turn.roll < 0 || legs[i].toeForward <= 0)
+				if (!ws.orientFeet || legs[i].toeForward <= 0)
 				{
 					return;
 				}
@@ -2232,7 +2261,11 @@ namespace Rococo::Dolls::IK
 					if (f.ballRoll < 1.0e-3f) f.ballRoll = 0;
 				}
 
-				if (!IsMoving() && ActiveSwings() == 0)
+				// A heel that struck (negative roll) is laid down by SettleFeet, but it may rise from there if its leg cannot reach. Waiting for it to lie flat first held the pelvis down, then snapped the heel up in a frame
+				bool isStruck = f.turn.roll < 0;
+				float before = f.turn.roll;
+
+				if (!isStruck && !IsMoving() && ActiveSwings() == 0)
 				{
 					// Standing she stands flat footed, and the pelvis comes down instead. A raised heel eases down about its toe
 					float k = ws.footSettleRate * dt;
@@ -2243,30 +2276,46 @@ namespace Rococo::Dolls::IK
 				}
 
 				// A heel no longer needing to be raised eases down at footSettleRate rather than slapping down in a frame
-				float settle = ws.footSettleRate * dt;
-				float eased = (ws.footSettleRate > 0 && settle < 1) ? f.turn.roll * (1 - settle) : 0;
-				f.turn.roll = eased > f.ballRoll ? eased : f.ballRoll;
+				if (!isStruck)
+				{
+					float settle = ws.footSettleRate * dt;
+					float eased = (ws.footSettleRate > 0 && settle < 1) ? f.turn.roll * (1 - settle) : 0;
+					f.turn.roll = eased > f.ballRoll ? eased : f.ballRoll;
+				}
+
 				float maxRoll = Radiansf(ws.toeOffPitch);
 				if (maxRoll <= 0 || !IsBehind(f) || ReachRootZ(hip, f.pinned, Reach(i)) >= goalZ)
 				{
 					return;
 				}
 
+				// The least roll that lets the leg reach, up to toeOffPitch
+				float goal = maxRoll;
 				FootTurn t = f.turn;
 				t.roll = maxRoll;
-				if (ReachRootZ(hip, RolledAnkle(i, f.pinned, t), Reach(i)) < goalZ)
+				if (ReachRootZ(hip, RolledAnkle(i, f.pinned, t), Reach(i)) >= goalZ)
 				{
-					f.turn.roll = maxRoll > f.ballRoll ? maxRoll : f.ballRoll;
-					return;
+					float lo = 0, hi = maxRoll;
+					for (int k = 0; k < 12; k++)
+					{
+						t.roll = 0.5f * (lo + hi);
+						if (ReachRootZ(hip, RolledAnkle(i, f.pinned, t), Reach(i)) < goalZ) lo = t.roll; else hi = t.roll;
+					}
+					goal = hi;
 				}
 
-				float lo = 0, hi = maxRoll;
-				for (int k = 0; k < 12; k++)
+				goal = goal > f.ballRoll ? goal : f.ballRoll;
+				if (goal <= f.turn.roll)
 				{
-					t.roll = 0.5f * (lo + hi);
-					if (ReachRootZ(hip, RolledAnkle(i, f.pinned, t), Reach(i)) < goalZ) lo = t.roll; else hi = t.roll;
+					return; // the heel is high enough already, and eases down as above
 				}
-				f.turn.roll = hi > f.ballRoll ? hi : f.ballRoll;
+
+				// The heel rises at most toeOffPitch in HEEL_RISE_SECONDS, from where it was this frame; meanwhile the pelvis dips the little the leg still needs
+				// A frame of no time (a start or restart) places it at once
+				// A struck heel comes down flat in its frame before it rises, so the foot turns about its heel and then about its ball, and neither slides
+				float most = dt > 0 ? before + maxRoll * dt / HEEL_RISE_SECONDS : goal;
+				if (isStruck && most > 0) most = 0;
+				f.turn.roll = goal < most ? goal : most;
 			}
 
 			// Walking while the body wants to move; then Settling while it stops and steps its feet into place; then Standing

@@ -8382,7 +8382,8 @@ float PelvisAheadOfAnkles(const WalkRun& run)
 	return Dot(BonePosition(*run.pose, model, 1) - ankles, Vec3{ forward.x, forward.y, 0 });
 }
 
-// WalkSettings.pelvisForwardMetres sits the pelvis, and the body above it, that far ahead of the feet, standing and in a slow walk, the feet planted as before.
+// WalkSettings.pelvisForwardMetres sits the pelvis, and the body above it, that far ahead of the feet in a slow walk, the feet planted as before. It fades in with the speed, as walkLean does:
+// standing and stopped the pelvis is over the feet, backpedalling it is as far behind, strafing it is over them, and running it is half as far again ahead.
 // WalkSettings.walkLean pitches a slow walk forward by as much, and none standing
 void TestWalkBalance()
 {
@@ -8407,6 +8408,7 @@ void TestWalkBalance()
 	{
 		float standing = 0;   // pelvis ahead of the ankles, standing
 		float walking = 0;    // the same, averaged over 4 s of a 0.3 m/s walk
+		float stopped = 0;    // the same, stopped and settled after the walk
 		float speed = 0;      // the average speed over those 4 s
 		float slip = 0, targetError = 0;
 		int32 outOfReach = 0, forcedSteps = 0, steps = 0;
@@ -8433,6 +8435,8 @@ void TestWalkBalance()
 				}
 			}
 			VALIDATE(run.StopAndSettle(4.0f));
+			for (int i = 0; i < 60; i++) run.Frame();
+			b.stopped = PelvisAheadOfAnkles(run);
 			b.slip = run.worstSlip;
 			b.targetError = run.worstTargetError;
 			b.outOfReach = run.rigOutOfReach + run.walker->Report().outOfReachFrames;
@@ -8446,12 +8450,41 @@ void TestWalkBalance()
 	Balance b8 = measure(0.08f);
 	printf("Walk balance: pelvis ahead of the ankles standing %+.4f m -> %+.4f m, walking at 0.3 m/s %+.4f m -> %+.4f m (%.3f -> %.3f m/s, %d -> %d steps, %d -> %d forced); heel slip %.4f -> %.4f mm, target error %.4f -> %.4f mm, %d -> %d out of reach\n",
 		b0.standing, b8.standing, b0.walking, b8.walking, b0.speed, b8.speed, b0.steps, b8.steps, b0.forcedSteps, b8.forcedSteps, 1000.0f * b0.slip, 1000.0f * b8.slip, 1000.0f * b0.targetError, 1000.0f * b8.targetError, b0.outOfReach, b8.outOfReach);
-	VALIDATE(fabsf(b8.standing - b0.standing - 0.08f) < 0.005f);
+	VALIDATE(fabsf(b8.standing - b0.standing) < 0.002f); // standing she is balanced over her feet
+	VALIDATE(fabsf(b8.stopped - b0.stopped) < 0.002f);   // and again once stopped
 	VALIDATE(fabsf(b8.walking - b0.walking - 0.08f) < 0.01f);
 	VALIDATE(fabsf(b8.speed - b0.speed) < 0.02f);
 	VALIDATE(b8.outOfReach == 0 && b0.outOfReach == 0);
 	VALIDATE(b8.slip < 0.001f && b8.targetError < WalkMax(0.001f, 2.0f * b0.targetError));
 	VALIDATE(b8.forcedSteps == b0.forcedSteps);
+
+	// Other gaits: the pelvis ahead of the ankles on average, facing +X, over the last 3 s of 6 s
+	struct Gait { cstr name; Vec3 direction; float speed; float lead; };
+	const Gait gaits[] = { { "backpedalling", Vec3{ -1, 0, 0 }, 0.3f, -1.0f }, { "strafing", Vec3{ 0, 1, 0 }, 0.3f, 0.0f }, { "running", Vec3{ 1, 0, 0 }, 3.0f, 1.5f } };
+	for (const Gait& g : gaits)
+	{
+		float ahead[2] = { 0, 0 };
+		int32 trouble = 0;
+		for (int k = 0; k < 2; k++)
+		{
+			WalkRun run;
+			IK::WalkSettings ws = run.walker->GetSettings();
+			ws.pelvisForwardMetres = k == 0 ? 0 : 0.08f;
+			run.walker->SetSettings(ws);
+			run.Start();
+			for (int i = 0; i < 360; i++)
+			{
+				run.walker->SetIntent(IK::WalkIntent{ g.direction, g.speed, Vec3{ 1, 0, 0 } });
+				run.Frame();
+				if (i >= 180) ahead[k] += PelvisAheadOfAnkles(run) / 180.0f;
+			}
+			trouble += run.rigOutOfReach + run.walker->Report().outOfReachFrames + run.alternationBreaks;
+			VALIDATE(run.StopAndSettle(4.0f));
+		}
+		printf("Walk balance: %s, pelvis forward +0.08 m moves the pelvis %+.4f m along the heading (%+.4f -> %+.4f m), %d out of reach or alternation breaks\n", g.name, ahead[1] - ahead[0], ahead[0], ahead[1], trouble);
+		VALIDATE(fabsf(ahead[1] - ahead[0] - 0.08f * g.lead) < 0.015f);
+		VALIDATE(trouble == 0);
+	}
 
 	// Walk lean: upright standing, 8 degrees forward walking slowly, upright again stopped
 	auto lean = [](Degrees walkLean, float& standingPitch, float& walkingPitch, float& stoppedPitch)
@@ -8605,6 +8638,75 @@ void TestWalkRunToWalkSettles()
 	VALIDATE(run.alternationBreaks == 0 && r.forcedSteps == 0);
 	VALIDATE(run.worstSlip < 0.001f);
 	printf("Walk run to walk: passed\n");
+}
+
+// The heel of a planted foot that trails the body rises smoothly, at most toeOffPitch in a tenth of a second, at any frame rate. It used to wait for the roll of its heel strike to lie flat, then jump to its full rise in one frame
+// just before the other foot landed, snapping the stance knee. Seen from outside: the roll of each planted foot, the bend of its knee (bones 2, 3, 4 left, 6, 7, 8 right) and the drop of the pelvis, in MarySue's long stride
+void TestWalkHeelRiseSmooth()
+{
+	const float speed = 1.65f;
+	const float rates[] = { 60.0f, 240.0f, 600.0f }; // 1x, 0.25x and 0.1x slow motion of a 60 Hz display
+	for (float rate : rates)
+	{
+		WalkRun run;
+		run.dt = 1.0f / rate;
+		IK::WalkSettings ws = run.walker->GetSettings();
+		PaceLikeMarySue(ws, speed);
+		run.walker->SetSettings(ws);
+		run.Start();
+
+		auto kneeBend = [&run](int i)
+			{
+				Matrix4x4 model = run.walker->Model();
+				Vec3 hip = BonePosition(*run.pose, model, i == 0 ? 2 : 6);
+				Vec3 knee = BonePosition(*run.pose, model, i == 0 ? 3 : 7);
+				Vec3 ankle = BonePosition(*run.pose, model, i == 0 ? 4 : 8);
+				return AngleBetweenDegrees(hip - knee, ankle - knee);
+			};
+
+		const float settleSeconds = 3.0f, seconds = 6.0f;
+		float worstRise = 0;       // the largest rise of the roll of a planted foot in a frame, degrees
+		float worstKneeStep = 0;   // the largest change of the bend of a stance knee in a frame, while the other foot swings
+		float worstDrop = 0;
+		float lastRoll[2] = { 0, 0 }, lastKnee[2] = { 0, 0 };
+		bool wasPlanted[2] = { false, false };
+		int32 heelRises = 0;
+		for (float t = 0; t < settleSeconds + seconds; t += run.dt)
+		{
+			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, speed });
+			run.Frame();
+			const IK::WalkReport& r = run.walker->Report();
+			for (int i = 0; i < 2; i++)
+			{
+				const IK::WalkFootReport& f = r.feet[i];
+				float knee = kneeBend(i);
+				if (t >= settleSeconds && f.isPlanted && wasPlanted[i])
+				{
+					float rise = f.roll.degrees - lastRoll[i];
+					worstRise = WalkMax(worstRise, rise);
+					if (f.roll.degrees > 1.0f && lastRoll[i] <= 1.0f) heelRises++;
+					bool isOtherSwinging = !r.feet[1 - i].isPlanted;
+					if (isOtherSwinging) worstKneeStep = WalkMax(worstKneeStep, fabsf(knee - lastKnee[i]));
+				}
+				lastRoll[i] = f.roll.degrees;
+				lastKnee[i] = knee;
+				wasPlanted[i] = f.isPlanted;
+			}
+			if (t >= settleSeconds) worstDrop = WalkMax(worstDrop, r.pelvisDrop);
+		}
+
+		const IK::WalkReport& r = run.walker->Report();
+		float mostRise = ws.toeOffPitch.degrees * run.dt / 0.1f;
+		printf("Walk heel rise at %.0f Hz: the heel of a planted foot rises %d times, at most %.3f deg a frame (limit %.3f), the stance knee changes at most %.3f deg a frame, the pelvis drops at most %.4f m, %d forced, %d out of reach (walker %d), slip %.4f mm\n",
+			rate, heelRises, worstRise, mostRise, worstKneeStep, worstDrop, r.forcedSteps, run.rigOutOfReach, r.outOfReachFrames, 1000.0f * run.worstSlip);
+		VALIDATE(heelRises > 0);                           // the trailing heel does rise in this long stride...
+		VALIDATE(worstRise < 1.1f * mostRise + 0.01f);   // ...but never in a jump (it rose 20 deg in a frame). The heel strike laying down (footSettleRate) also rolls the foot up, a little slower
+		VALIDATE(worstKneeStep < 3.0f + 360.0f * run.dt); // the knee bends smoothly: 7.3, 2.2 and 0.9 deg a frame at 60, 240 and 600 Hz, where the snap was 20.6, 16.4 and 15.6 deg // the knee bends smoothly: no snap of several degrees in one frame at any rate
+		VALIDATE(r.forcedSteps == 0 && run.rigOutOfReach == 0 && r.outOfReachFrames == 0);
+		VALIDATE(run.worstSlip < 0.001f);
+	}
+
+	printf("Walk heel rise: passed\n");
 }
 
 // WalkBiped with two eyes in the head, 8 cm forward and 3 cm to either side
@@ -9813,6 +9915,7 @@ void TestWalk()
 	TestWalkBalance();
 	TestWalkSteadyPace();
 	TestWalkRunToWalkSettles();
+	TestWalkHeelRiseSmooth();
 	TestWalkLeanedArms();
 	TestWalkStairs();
 	TestSecondaryMotion();
