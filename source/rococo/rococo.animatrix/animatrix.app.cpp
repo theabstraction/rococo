@@ -15,6 +15,7 @@
 #include <Sexy.S-Parser.h>
 #include <components/rococo.ecs.h>
 #include <math.h>
+#include <mutex>
 #include <stdarg.h>
 #include <string.h>
 
@@ -32,11 +33,22 @@ namespace
 	constexpr cstr SELFTEST_PRESET = "!animatrix/selftest.hotreload.sexml";
 	constexpr int32 MAX_PRESETS = 64;
 
+	// A held turn key turns her this many degrees a real second
+	constexpr float KEY_TURN_DEGREES_PER_SECOND = 90.0f;
+
+	// A click on a turn button turns her this many degrees
+	constexpr float VIEW_TURN_BUTTON_DEGREES = 15.0f;
+
 	// Raw Windows virtual key codes, as the VKCode_ names of rococo.vkeys.h do not cover the OEM keys
 	enum : uint16
 	{
 		KEY_TAB = 0x09,
 		KEY_SPACE = 0x20,
+		KEY_LEFT = 0x25,
+		KEY_RIGHT = 0x27,
+		KEY_E = 0x45,
+		KEY_Q = 0x51,
+		KEY_F5 = 0x74,
 		KEY_1 = 0x31,
 		KEY_2 = 0x32,
 		KEY_3 = 0x33,
@@ -75,7 +87,7 @@ namespace
 		}
 	}
 
-	class AnimatrixApp final : public IApp, public IScene, public IEventCallback<FileModifiedArgs>, public IAnimatrixActions
+	class AnimatrixApp final : public IApp, public IScene, public IEventCallback<FileModifiedArgs>, public IAnimatrixTestHost, public IGuiLogListener
 	{
 		Platform& platform;
 		AnimatrixOptions options;
@@ -91,22 +103,62 @@ namespace
 		int64 frameCount = 0;
 		bool isDragging = false;
 
-		// While recording, Execute logs the action rather than doing it, for the self-test of the buttons
-		bool isRecordingActions = false;
-		EAnimatrixAction recordedActions[64];
-		int32 recordedCount = 0;
-
 		int32 hotReloads = 0;
+
+		// The turn keys held now, one bit for each of Q and Left, which turn her anticlockwise seen from above, and E and Right, which turn her clockwise
+		int32 turnLeftKeys = 0;
+		int32 turnRightKeys = 0;
+
+		// What the platform logs, kept for the status line. The platform's own log draws a translucent grey box up the bottom of the screen, 400 pixels tall, over the view, so the app takes the messages instead
+		std::mutex logSync;
+		HString pendingLog;
+		bool hasPendingLog = false;
 	public:
 		AnimatrixApp(Platform& _platform, const AnimatrixOptions& _options) : platform(_platform), options(_options)
 		{
 			stage = CreateStage(platform);
 			gui = CreateAnimatrixGui(platform, *this);
+			platform.graphics.gui.SetLogListener(this);
 		}
 
 		void Free() override
 		{
+			platform.graphics.gui.SetLogListener(nullptr);
 			delete this;
+		}
+
+		// ---- IGuiLogListener: on the thread that logged ----
+
+		void Keep(cstr text)
+		{
+			std::lock_guard<std::mutex> lock(logSync);
+			pendingLog = text;
+			hasPendingLog = true;
+		}
+
+		void OnLogMessage(cstr text) override
+		{
+			Keep(text);
+			if (options.isSelfTest)
+			{
+				SelfTestPrintf("  log: %s\n", text);
+			}
+		}
+
+		void OnFileError(cstr file, cstr message) override
+		{
+			char line[1024];
+			SafeFormat(line, "%s: %s", file, message);
+			Keep(line);
+			if (options.isSelfTest)
+			{
+				SelfTestPrintf("  file error: %s\n", line);
+			}
+		}
+
+		void OnFileErrorsCleared(cstr file) override
+		{
+			UNUSED(file);
 		}
 
 		// ---- IScene, to the platform's scene, with the GR overlay and the log drawn over it ----
@@ -128,7 +180,7 @@ namespace
 				platform.graphics.GR_Custodian.Render(g, platform.graphics.GR);
 			}
 
-			platform.graphics.gui.RenderLog(g);
+			// No platform.graphics.gui.RenderLog: the app is the log listener, and the messages show in the status line of the panel
 		}
 
 		void GetCamera(Matrix4x4& worldToScreen, Matrix4x4& world, Matrix4x4& proj, Vec4& eye, Vec4& viewDir) override
@@ -245,7 +297,6 @@ namespace
 			SafeVFormat(text, sizeof text, format, args);
 			va_end(args);
 			status = text;
-			platform.graphics.gui.LogMessage("Animatrix: %s", text);
 		}
 
 		// Loads the preset. On an error the config is left as it was and the status says what went wrong and where
@@ -267,18 +318,19 @@ namespace
 			return false;
 		}
 
-		void SwitchPreset(cstr pingPath)
+		bool SwitchPreset(cstr pingPath)
 		{
 			AnimatrixConfig loaded;
 			if (!TryLoad(pingPath, loaded))
 			{
-				return;
+				return false;
 			}
 
 			presetPing = pingPath;
 			config = loaded;
 			stage->Build(config);
 			ReportDollError("Loaded");
+			return true;
 		}
 
 		void ReportDollError(cstr verb)
@@ -332,6 +384,7 @@ namespace
 			StageTelemetry t;
 			stage->GetTelemetry(t);
 			live.stage.camera = t.camera;
+			live.stage.viewYaw = t.viewYaw;
 			live.stage.stepsEnabled = t.stepsEnabled;
 
 			WalkSettings walk;
@@ -430,6 +483,7 @@ namespace
 			platform.os.installation.OS().EnumerateModifiedFiles(*this);
 			platform.plumbing.publisher.Deliver();
 
+			ApplyHeldKeys(clock.DT());
 			stage->Update(Seconds{ clock.DT() });
 
 			RefreshGui();
@@ -448,8 +502,27 @@ namespace
 			return 5;
 		}
 
+		// The turn keys act for as long as they are held, in real time, so that she turns smoothly whatever the key repeat of the system
+		void ApplyHeldKeys(float realSeconds)
+		{
+			float direction = (turnLeftKeys != 0 ? 1.0f : 0.0f) - (turnRightKeys != 0 ? 1.0f : 0.0f);
+			if (direction != 0)
+			{
+				stage->RotateViewBy(Degrees{ direction * KEY_TURN_DEGREES_PER_SECOND * realSeconds });
+			}
+		}
+
 		void RefreshGui()
 		{
+			{
+				std::lock_guard<std::mutex> lock(logSync);
+				if (hasPendingLog)
+				{
+					status = pendingLog;
+					hasPendingLog = false;
+				}
+			}
+
 			StageTelemetry t;
 			stage->GetTelemetry(t);
 
@@ -477,12 +550,6 @@ namespace
 
 		void Execute(EAnimatrixAction action) override
 		{
-			if (isRecordingActions)
-			{
-				if (recordedCount < 64) recordedActions[recordedCount++] = action;
-				return;
-			}
-
 			switch (action)
 			{
 			case EAnimatrixAction::PresetNext: CyclePreset(1); break;
@@ -518,12 +585,25 @@ namespace
 			case EAnimatrixAction::CameraFront: stage->SetCameraMode(ECameraMode::Front); break;
 			case EAnimatrixAction::CameraOrbit: stage->SetCameraMode(ECameraMode::Orbit); break;
 			case EAnimatrixAction::TogglePanel: gui->SetPanelCollapsed(!gui->IsPanelCollapsed()); break;
+			case EAnimatrixAction::ViewTurnLeft: stage->RotateViewBy(Degrees{ VIEW_TURN_BUTTON_DEGREES }); break;
+			case EAnimatrixAction::ViewTurnRight: stage->RotateViewBy(Degrees{ -VIEW_TURN_BUTTON_DEGREES }); break;
+			case EAnimatrixAction::ViewReset: stage->ResetView(); stage->SetViewSpin(false); break;
+			case EAnimatrixAction::ViewSpin: stage->SetViewSpin(!stage->IsViewSpinning()); break;
 			default: break;
 			}
 		}
 
 		void OnKeyboardEvent(const KeyboardEventEx& key) override
 		{
+			// Q and Left turn her one way and E and Right the other, for as long as they are held
+			if (key.VKey == KEY_Q || key.VKey == KEY_LEFT || key.VKey == KEY_E || key.VKey == KEY_RIGHT)
+			{
+				int32& held = (key.VKey == KEY_Q || key.VKey == KEY_LEFT) ? turnLeftKeys : turnRightKeys;
+				int32 bit = (key.VKey == KEY_Q || key.VKey == KEY_E) ? 1 : 2;
+				held = key.IsUp() ? (held & ~bit) : (held | bit);
+				return;
+			}
+
 			EAnimatrixAction action = EAnimatrixAction::None;
 			switch (key.VKey)
 			{
@@ -539,7 +619,8 @@ namespace
 			case KEY_2: action = EAnimatrixAction::CameraThreeQuarter; break;
 			case KEY_3: action = EAnimatrixAction::CameraFront; break;
 			case KEY_4: action = EAnimatrixAction::CameraOrbit; break;
-			case KEY_R: action = EAnimatrixAction::ReloadConfig; break;
+			case KEY_R: action = EAnimatrixAction::ViewReset; break;
+			case KEY_F5: action = EAnimatrixAction::ReloadConfig; break;
 			case KEY_TAB: action = EAnimatrixAction::TogglePanel; break;
 			default: break;
 			}
@@ -580,15 +661,7 @@ namespace
 				RouteMouseEventToGR(me);
 			}
 
-			StageTelemetry t;
-			stage->GetTelemetry(t);
-			if (t.camera != ECameraMode::Orbit)
-			{
-				isDragging = false;
-				return;
-			}
-
-			// Orbit: drag with either button off the panel, the wheel zooms
+			// Drag with either button off the panel to turn her about the up axis and tilt the view, in any camera. The wheel zooms
 			if ((me.HasFlag(MouseEvent::LDown) || me.HasFlag(MouseEvent::RDown)) && !isOverPanel)
 			{
 				isDragging = true;
@@ -601,7 +674,7 @@ namespace
 
 			if (isDragging && (me.dx != 0 || me.dy != 0))
 			{
-				stage->OrbitBy(me.dx, me.dy);
+				stage->DragView(me.dx, me.dy);
 			}
 
 			if (me.HasFlag(MouseEvent::MouseWheel) && !isOverPanel)
@@ -611,477 +684,125 @@ namespace
 			}
 		}
 
-		// ---- Self-tests ----
+		// ---- IAnimatrixTestHost: what the self-tests may do and see ----
 
-		int32 checks = 0;
-		int32 failures = 0;
-
-		void Check(bool isOk, cstr format, ...)
+		void PressKey(uint16 vkey, bool isUp) override
 		{
-			char text[1024];
-			va_list args;
-			va_start(args, format);
-			SafeVFormat(text, sizeof text, format, args);
-			va_end(args);
-
-			checks++;
-			if (!isOk) failures++;
-			SelfTestPrintf("  %s: %s\n", isOk ? "ok" : "FAILED", text);
+			KeyboardEventEx key = {};
+			key.VKey = vkey;
+			key.Flags = isUp ? 0x0001 : 0;
+			OnKeyboardEvent(key);
 		}
 
-		static bool Near(float a, float b, float tolerance)
+		void SendMouse(const MouseEvent& me) override
 		{
-			return fabsf(a - b) <= tolerance;
+			OnMouseEvent(me);
 		}
 
-		void FormatToString(const AnimatrixConfig& c, HString& text)
-		{
-			AutoFree<IDynamicStringBuilder> sb = CreateDynamicStringBuilder(64_kilobytes);
-			FormatConfig(c, sb->Builder());
-			text = *sb->Builder();
-		}
-
-		void TestRoundTrip()
-		{
-			SelfTestPrintf("Animatrix SEXML round trip:\n");
-
-			// Every walk parameter is changed from its default, so a field that is not written or not read shows
-			AnimatrixConfig original = config;
-			for (int32 i = 0; i < WalkParameterCount(); i++)
-			{
-				float v = GetWalkParameter(original.walk, i);
-				SetWalkParameter(original.walk, i, IsWalkParameterFlag(i) ? 1.0f - v : v * 1.37f + 0.0123f * (i + 1));
-			}
-			original.name = "Round \"trip\" test";
-
-			HString text;
-			FormatToString(original, text);
-
-			AnimatrixConfig parsed;
-			try
-			{
-				ParseConfig("round-trip", text, parsed);
-				cstr diff = FindWalkDifference(original.walk, parsed.walk);
-				Check(diff == nullptr, "%d walk parameters survive save and parse%s%s", WalkParameterCount(), diff ? ", first difference: " : "", diff ? diff : "");
-
-				HString again;
-				FormatToString(parsed, again);
-				Check(Eq(again, text), "the doll, stage and playback sections survive save and parse (%d bytes)", (int32)text.length());
-			}
-			catch (IException& ex)
-			{
-				Check(false, "the saved config parses: %s", ex.Message());
-			}
-
-			// And an error in a file is reported, with its position
-			try
-			{
-				AnimatrixConfig bad;
-				ParseConfig("bad", "(Animatrix (Version 1))\n(Doll (Path \"!x.doll.s\") (Body Body) (LeftLeg \"a b c\") (RightLeg \"d e f\"))\n(Walk (Speedd 3))", bad);
-				Check(false, "an unknown walk parameter is an error");
-			}
-			catch (Sex::ParseException& ex)
-			{
-				Check(ex.Start().y == 3 && strstr(ex.Message(), "Speedd") != nullptr, "an unknown walk parameter is an error at line %d: %s", ex.Start().y, ex.Message());
-			}
-			catch (IException& ex)
-			{
-				Check(strstr(ex.Message(), "Speedd") != nullptr, "an unknown walk parameter is an error: %s", ex.Message());
-			}
-		}
-
-		void TestPresets()
-		{
-			SelfTestPrintf("Animatrix presets:\n");
-
-			struct { cstr ping; float speed; } expected[] = { { "!animatrix/default.sexml", 3.2f }, { "!animatrix/sprint.sexml", 4.5f }, { "!animatrix/heavy_walk.sexml", 1.4f } };
-			for (auto& e : expected)
-			{
-				AnimatrixConfig c;
-				try
-				{
-					LoadConfig(platform.os.installation, e.ping, c);
-					// Asked for more than RunThresholdSpeed she runs, up to RunSpeed, else she walks, up to Speed
-					bool isRun = c.playback.speed > c.walk.runThresholdSpeed;
-					float reach = isRun ? c.walk.runSpeed : c.walk.speed;
-					Check(Near(c.playback.speed, e.speed, 0.001f) && reach >= e.speed - 0.001f, "%s parses, speed %.2f m/s (expected %.2f), a %s that can reach %.2f m/s", e.ping, c.playback.speed, e.speed, isRun ? "run" : "walk", reach);
-				}
-				catch (IException& ex)
-				{
-					Check(false, "%s parses: %s", e.ping, ex.Message());
-				}
-			}
-
-			ScanPresets();
-			Check(presetCount >= 3, "%d presets found in %s", presetCount, PRESET_FOLDER);
-		}
-
-		void TestButtons()
-		{
-			SelfTestPrintf("Animatrix GR panel:\n");
-
-			// Each button gives its own action
-			int32 n = gui->ButtonCount();
-			isRecordingActions = true;
-			recordedCount = 0;
-			int32 mismatches = 0;
-			for (int32 i = 0; i < n; i++)
-			{
-				int64 meta = gui->ButtonMeta(i);
-				int32 before = recordedCount;
-				bool isRouted = gui->OnButtonClick(meta);
-				if (!isRouted || recordedCount != before + 1 || (int64)recordedActions[before] != meta) mismatches++;
-			}
-			isRecordingActions = false;
-			Check(n == 27 && mismatches == 0, "%d buttons, each routed to its own action (%d mismatches)", n, mismatches);
-
-			// Real clicks, through GR's routing of the mouse, on buttons as GR laid them out
-			struct { EAnimatrixAction action; cstr name; } clicks[] = { { EAnimatrixAction::SpeedJog, "Jog" }, { EAnimatrixAction::TimeScale_0_25, "0.25x" }, { EAnimatrixAction::CameraFront, "Front" } };
-			for (auto& c : clicks)
-			{
-				Vec2i centre;
-				if (!gui->TryGetButtonCentre((int64)c.action, centre))
-				{
-					Check(false, "the %s button has an area on the screen", c.name);
-					continue;
-				}
-
-				MouseEvent me = {};
-				me.cursorPos = centre;
-				RouteMouseEventToGR(me);
-				me.uButtons.data.buttonFlags = MouseEvent::LDown;
-				RouteMouseEventToGR(me);
-				me.uButtons.data.buttonFlags = MouseEvent::LUp;
-				RouteMouseEventToGR(me);
-			}
-
-			StageTelemetry t;
-			stage->GetTelemetry(t);
-			Check(Near(stage->TargetSpeed(), 2.6f, 0.001f), "a click on Jog sets the speed to 2.6 m/s (%.2f)", stage->TargetSpeed());
-			Check(Near(stage->TimeScale(), 0.25f, 0.001f), "a click on 0.25x sets the time scale to 0.25 (%.2f)", stage->TimeScale());
-			Check(t.camera == ECameraMode::Front, "a click on Front selects the front camera (%s)", CameraModeName(t.camera));
-
-			// The rest act as the buttons do
-			Execute(EAnimatrixAction::SpeedSprint);
-			Check(Near(stage->TargetSpeed(), 4.5f, 0.001f), "Sprint sets 4.5 m/s");
-			Execute(EAnimatrixAction::SpeedDown);
-			Check(Near(stage->TargetSpeed(), 4.4f, 0.001f), "Speed - takes 0.1 m/s off");
-			Execute(EAnimatrixAction::TimeScale_1);
-			Execute(EAnimatrixAction::TimeScaleDown);
-			Check(Near(stage->TimeScale(), 0.75f, 0.001f), "Time - steps 1x down to 0.75x (%.2f)", stage->TimeScale());
-			Execute(EAnimatrixAction::PauseResume);
-			bool wasPaused = stage->IsPaused();
-			Execute(EAnimatrixAction::PauseResume);
-			Check(wasPaused && !stage->IsPaused(), "Pause pauses and resumes");
-
-			stage->GetTelemetry(t);
-			bool stepsBefore = t.stepsEnabled;
-			Execute(EAnimatrixAction::ToggleSteps);
-			stage->GetTelemetry(t);
-			Check(t.stepsEnabled != stepsBefore, "Steps toggles the steps");
-			Execute(EAnimatrixAction::ToggleSteps);
-
-			Execute(EAnimatrixAction::TogglePanel);
-			bool wasCollapsed = gui->IsPanelCollapsed();
-			Execute(EAnimatrixAction::TogglePanel);
-			Check(wasCollapsed && !gui->IsPanelCollapsed(), "Panel hides and shows the panel");
-
-			HString first = presetPing;
-			Execute(EAnimatrixAction::PresetNext);
-			HString second = presetPing;
-			Execute(EAnimatrixAction::PresetPrevious);
-			Check(!Eq(first, second) && Eq(first, presetPing), "Preset > goes to %s and < comes back to %s", second.c_str(), presetPing.c_str());
-
-			HString savedPing;
-			bool isSaved = SavePreset(savedPing);
-			AnimatrixConfig saved;
-			bool isLoaded = isSaved && TryLoad(savedPing, saved);
-			Check(isLoaded && Near(saved.playback.speed, stage->TargetSpeed(), 0.0001f), "Save writes %s with the live speed, and it loads", savedPing.c_str());
-			if (isSaved)
-			{
-				WideFilePath sysPath;
-				platform.os.installation.ConvertPingPathToSysPath(savedPing, sysPath);
-				IO::TryDeleteFile(sysPath);
-				ScanPresets();
-			}
-
-			Check(strstr(gui->TelemetryText(), "Speed") != nullptr, "the telemetry shows");
-
-			// The keys, as they go down
-			auto press = [this](uint16 vkey)
-			{
-				KeyboardEventEx key = {};
-				key.VKey = vkey;
-				OnKeyboardEvent(key);
-				key.Flags = 0x0001; // Up
-				OnKeyboardEvent(key);
-			};
-
-			stage->SetPaused(false);
-			press(KEY_SPACE);
-			bool isPausedByKey = stage->IsPaused();
-			press(KEY_SPACE);
-			Check(isPausedByKey && !stage->IsPaused(), "Space pauses and resumes");
-
-			stage->SetTimeScale(0.5f);
-			press(KEY_OEM_6);
-			float upScale = stage->TimeScale();
-			press(KEY_OEM_4);
-			Check(Near(upScale, 0.75f, 0.001f) && Near(stage->TimeScale(), 0.5f, 0.001f), "] and [ step the time scale up to %.2f and back to %.2f", upScale, stage->TimeScale());
-
-			stage->SetTargetSpeed(2.0f);
-			press(KEY_OEM_PLUS);
-			float upSpeed = stage->TargetSpeed();
-			press(KEY_OEM_MINUS);
-			Check(Near(upSpeed, 2.1f, 0.001f) && Near(stage->TargetSpeed(), 2.0f, 0.001f), "+ and - change the speed by 0.1 m/s");
-
-			press(KEY_4);
-			stage->GetTelemetry(t);
-			bool isOrbit = t.camera == ECameraMode::Orbit;
-			press(KEY_1);
-			stage->GetTelemetry(t);
-			Check(isOrbit && t.camera == ECameraMode::Side, "4 selects the orbit camera and 1 the side camera");
-
-			StageTelemetry beforeStep;
-			stage->GetTelemetry(beforeStep);
-			press(KEY_OEM_PERIOD);
-			stage->GetTelemetry(t);
-			Check(t.isPaused && (!t.hasDoll || Near(t.simSeconds - beforeStep.simSeconds, config.playback.fixedStepSeconds, 1.0e-5f)), ". pauses and steps once");
-			stage->SetPaused(false);
-
-			press(KEY_TAB);
-			bool isHiddenByKey = gui->IsPanelCollapsed();
-			press(KEY_TAB);
-			Check(isHiddenByKey && !gui->IsPanelCollapsed(), "Tab hides and shows the panel");
-		}
-
-		// Runs the stage as frames of 1/60 s
-		void RunFrames(int32 frames)
+		void AdvanceFrames(int32 frames) override
 		{
 			for (int32 i = 0; i < frames; i++)
 			{
+				ApplyHeldKeys(1.0f / 60.0f);
 				stage->Update(Seconds{ 1.0f / 60.0f });
+				RefreshGui();
 			}
 		}
 
-		void TestCamera()
+		void PumpFileChanges() override
 		{
-			SelfTestPrintf("Animatrix cameras:\n");
-			ECameraMode modes[] = { ECameraMode::Side, ECameraMode::ThreeQuarterRear, ECameraMode::Front, ECameraMode::Orbit };
-			for (auto mode : modes)
-			{
-				stage->SetCameraMode(mode);
-				RunFrames(1);
-
-				Vec3 eye, target;
-				stage->GetCameraPose(eye, target);
-
-				Matrix4x4 worldToScreen, world, proj;
-				Vec4 eye4, viewDir;
-				GetCamera(worldToScreen, world, proj, eye4, viewDir);
-
-				// The target, in camera space, is ahead (-z) and centred
-				Vec4 t = world * Vec4{ target.x, target.y, target.z, 1.0f };
-				float dist = Length(Vec3{ t.x, t.y, t.z });
-				bool isCentred = dist > 0.1f && t.z < 0 && fabsf(t.x) < 0.01f * dist && fabsf(t.y) < 0.01f * dist;
-				Check(isCentred, "the %s camera looks at the doll (target in camera space %.3f %.3f %.3f)", CameraModeName(mode), t.x, t.y, t.z);
-			}
-			stage->SetCameraMode(config.stage.camera);
+			platform.os.installation.OS().EnumerateModifiedFiles(*this);
 		}
 
-		void TestPlayback()
+		bool LoadPreset(cstr pingPath) override
 		{
-			SelfTestPrintf("Animatrix playback, headless, frames of 1/60 s:\n");
-
-			StageTelemetry t;
-			stage->GetTelemetry(t);
-			if (!t.hasDoll)
-			{
-				SelfTestPrintf("  The doll is not loaded (%s): the timing is checked without it\n", stage->DollError());
-			}
-
-			stage->SetPaused(false);
-			stage->SetTargetSpeed(config.playback.speed);
-
-			// Up to speed first, then a second of frames at 1x and a second of frames at 0.25x
-			stage->SetTimeScale(1.0f);
-			stage->RestartWalk();
-			RunFrames(150);
-			StageTelemetry start;
-			stage->GetTelemetry(start);
-
-			RunFrames(60);
-			StageTelemetry normal;
-			stage->GetTelemetry(normal);
-
-			stage->SetTimeScale(0.25f);
-			RunFrames(60);
-			StageTelemetry slow;
-			stage->GetTelemetry(slow);
-
-			float normalSeconds = normal.simSeconds - start.simSeconds;
-			float slowSeconds = slow.simSeconds - normal.simSeconds;
-			float normalMetres = normal.distance - start.distance;
-			float slowMetres = slow.distance - normal.distance;
-			Check(Near(normalSeconds, 1.0f, 0.001f) && Near(slowSeconds, 0.25f, 0.001f), "60 frames simulate %.4f s at 1x and %.4f s at 0.25x", normalSeconds, slowSeconds);
-
-			if (t.hasDoll)
-			{
-				Check(normalMetres > 0.5f && slowMetres < 0.5f * normalMetres, "slow motion travels less: %.3f m at 0.25x, %.3f m at 1x, at %.2f m/s", slowMetres, normalMetres, normal.actualSpeed);
-			}
-			else
-			{
-				SelfTestPrintf("  skipped: the distances need the doll\n");
-			}
-
-			// Pause and single step
-			stage->SetPaused(true);
-			stage->GetTelemetry(t);
-			float before = t.simSeconds;
-			RunFrames(10);
-			stage->GetTelemetry(t);
-			float paused = t.simSeconds;
-			stage->SingleStep();
-			stage->GetTelemetry(t);
-			if (t.hasDoll)
-			{
-				Check(paused == before && Near(t.simSeconds - paused, config.playback.fixedStepSeconds, 1.0e-5f), "paused, 10 frames simulate nothing, and a single step simulates %.4f s", t.simSeconds - paused);
-			}
-			stage->SetPaused(false);
-
-			if (t.hasDoll)
-			{
-				// A change of speed takes effect
-				stage->SetTimeScale(1.0f);
-				stage->SetTargetSpeed(1.4f);
-				stage->RestartWalk();
-				RunFrames(150);
-				StageTelemetry walking;
-				stage->GetTelemetry(walking);
-
-				stage->SetTargetSpeed(4.5f);
-				RunFrames(150);
-				StageTelemetry running;
-				stage->GetTelemetry(running);
-				Check(running.actualSpeed > walking.actualSpeed + 1.0f, "a speed change takes effect: %.2f m/s asked 1.4, then %.2f m/s asked 4.5", walking.actualSpeed, running.actualSpeed);
-				Check(running.steps > walking.steps, "she keeps stepping: %d steps, then %d", walking.steps, running.steps);
-
-				// The track wraps: a short track, run off its end
-				AnimatrixConfig shortTrack = config;
-				shortTrack.stage.trackLength = 8.0f;
-				shortTrack.stage.stepCount = 0;
-				stage->Build(shortTrack);
-				stage->SetTargetSpeed(3.2f);
-				RunFrames(240);
-				stage->GetTelemetry(t);
-				Check(t.wraps >= 1, "on an 8 m track she is taken back to the start (%d times in 4 s, %.2f m)", t.wraps, t.distance);
-				stage->Build(config);
-			}
+			return SwitchPreset(pingPath);
 		}
 
-		void WaitForHotReload(int32 reloadsBefore, int32 timeoutMS)
+		void ShowConfig(const AnimatrixConfig& shown) override
 		{
-			// The OS monitor's thread reports the change. This asks for it as each frame does, EnumerateModifiedFiles, until the reload or the time out
-			for (int32 elapsed = 0; elapsed < timeoutMS && hotReloads == reloadsBefore; elapsed += 50)
-			{
-				OS::SleepUntilAsync(50);
-				platform.os.installation.OS().EnumerateModifiedFiles(*this);
-			}
+			config = shown;
+			stage->Build(config);
 		}
 
-		void TestHotReload()
+		bool TrySaveShown(HString& savedPingPath) override
 		{
-			SelfTestPrintf("Animatrix hot reload:\n");
-
-			HString previousPreset = presetPing;
-
-			WideFilePath sysPath;
-			platform.os.installation.ConvertPingPathToSysPath(SELFTEST_PRESET, sysPath);
-
-			AnimatrixConfig c = config;
-			c.name = "Hot reload self-test";
-			try
-			{
-				SaveConfig(sysPath, c);
-			}
-			catch (IException& ex)
-			{
-				Check(false, "could write %s: %s", SELFTEST_PRESET, ex.Message());
-				return;
-			}
-
-			// The OS monitor drops a second change to a file within a second of the first that it reported (rococo.os.win32.inl, EnumerateModifiedFiles), so the new file's events are let go by first
-			int32 before = hotReloads;
-			WaitForHotReload(before, 1500);
-			SwitchPreset(SELFTEST_PRESET);
-
-			float newStepSeconds = config.walk.stepSeconds + 0.0625f;
-			float newSpeed = config.walk.speed + 0.25f;
-			c.walk.stepSeconds = newStepSeconds;
-			c.walk.speed = newSpeed;
-
-			before = hotReloads;
-			SaveConfig(sysPath, c);
-			WaitForHotReload(before, 5000);
-
-			Check(hotReloads > before, "saving %s hot reloads it (%d reloads)", SELFTEST_PRESET, hotReloads - before);
-			Check(config.walk.stepSeconds == newStepSeconds && config.walk.speed == newSpeed, "the reloaded config has StepSeconds %.4f and Speed %.4f", config.walk.stepSeconds, config.walk.speed);
-
-			WalkSettings live;
-			if (stage->TryGetLiveWalkSettings(live))
-			{
-				Check(Near(live.stepSeconds, newStepSeconds, 1.0e-6f) && Near(live.speed, newSpeed, 1.0e-6f), "the doll walks with them: StepSeconds %.4f, Speed %.4f", live.stepSeconds, live.speed);
-			}
-			else
-			{
-				SelfTestPrintf("  The doll is not loaded, so the live walk is not checked\n");
-			}
-
-			IO::TryDeleteFile(sysPath);
-			SwitchPreset(previousPreset);
+			return SavePreset(savedPingPath);
 		}
 
-		void TestLiveWalk()
+		const AnimatrixConfig& Config() const override
 		{
-			WalkSettings live;
-			if (stage->TryGetLiveWalkSettings(live))
-			{
-				cstr diff = FindWalkDifference(live, config.walk);
-				Check(diff == nullptr, "the doll house holds the preset's walk settings%s%s", diff ? ", first difference: " : "", diff ? diff : "");
-			}
+			return config;
+		}
+
+		cstr PresetPingPath() const override
+		{
+			return presetPing.c_str();
+		}
+
+		int32 PresetCount() const override
+		{
+			return presetCount;
+		}
+
+		int32 HotReloadCount() const override
+		{
+			return hotReloads;
+		}
+
+		cstr Status() const override
+		{
+			return status.c_str();
+		}
+
+		cstr DollError() const override
+		{
+			return stage->DollError();
+		}
+
+		void GetTelemetry(StageTelemetry& telemetry) const override
+		{
+			stage->GetTelemetry(telemetry);
+		}
+
+		bool TryGetLiveWalkSettings(WalkSettings& walk) const override
+		{
+			return stage->TryGetLiveWalkSettings(walk);
+		}
+
+		void GetCameraPose(Vec3& eye, Vec3& target) const override
+		{
+			stage->GetCameraPose(eye, target);
+		}
+
+		void GetWorldToCamera(Matrix4x4& worldToCamera) const override
+		{
+			Matrix4x4 worldToScreen, proj;
+			Vec4 eye, viewDir;
+			platform.graphics.scene.GetCamera(worldToScreen, worldToCamera, proj, eye, viewDir);
+		}
+
+		bool TryGetButtonCentre(EAnimatrixAction action, Vec2i& centre) const override
+		{
+			return gui->TryGetButtonCentre(action, centre);
+		}
+
+		bool IsOverPanel(Vec2i screenPoint) const override
+		{
+			return gui->IsOverPanel(screenPoint);
+		}
+
+		bool IsPanelCollapsed() const override
+		{
+			return gui->IsPanelCollapsed();
 		}
 
 		void RunSelfTests()
 		{
-			checks = 0;
-			failures = 0;
-
-			SelfTestPrintf("Animatrix self-test, preset %s, doll %s%s\n", presetPing.c_str(), *stage->DollError() ? "not loaded: " : "loaded", stage->DollError());
-			{
-				StageTelemetry t;
-				stage->GetTelemetry(t);
-				SelfTestPrintf("  %d doll sections textured, %d without their texture%s\n", t.texturedSections, t.untexturedSections, options.assets.length() > 0 ? "" : " (no -assets:)");
-			}
-
-			try
-			{
-				TestLiveWalk();
-				TestRoundTrip();
-				TestPresets();
-				TestButtons();
-				TestCamera();
-				TestPlayback();
-				TestHotReload();
-			}
-			catch (IException& ex)
-			{
-				Check(false, "the self-test threw: %s", ex.Message());
-			}
-
-			SelfTestPrintf("Animatrix self-test: %d checks, %d failed: %s\n", checks, failures, failures == 0 ? "ok" : "FAILED");
+			int32 failures = RunAnimatrixSelfTests(platform, *this, options);
 			if (*SelfTestLogPath())
 			{
-				platform.graphics.gui.LogMessage("Animatrix self-test: %d checks, %d failed. See %s", checks, failures, SelfTestLogPath());
+				platform.graphics.gui.LogMessage("Animatrix self-test: %d checks failed. See %s", failures, SelfTestLogPath());
 			}
 
 			// Back as the preset left it

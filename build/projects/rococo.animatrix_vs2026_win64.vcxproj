@@ -241,6 +241,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.config.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.gui.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.main.win32.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.selftest.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.selftest.log.win32.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.stage.cpp" />
   </ItemGroup>

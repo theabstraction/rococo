@@ -4,6 +4,7 @@
 #include "animatrix.h"
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
+#include <3D/rococo.material-builder.h>
 #include <rococo.strings.h>
 #include <rococo.io.h>
 #include <rococo.os.h>
@@ -33,6 +34,32 @@ namespace
 
 	// At most this many fixed steps a frame, so a hitch does not snowball
 	constexpr int32 MAX_STEPS_PER_FRAME = 8;
+
+	// The turntable turns her this many degrees a real second, and a mouse drag this many degrees a pixel
+	constexpr float SPIN_DEGREES_PER_SECOND = 30.0f;
+	constexpr float DRAG_DEGREES_PER_PIXEL = 0.3f;
+
+	// The Orbit camera looks from this far round anticlockwise from +x, and this far above the horizon
+	constexpr float ORBIT_YAW_DEGREES = 90.0f;
+	constexpr float ORBIT_PITCH_DEGREES = 10.0f;
+
+	// However the view is tilted, the camera stays between these elevations, in degrees above the horizon
+	constexpr float MIN_ELEVATION_DEGREES = -10.0f;
+	constexpr float MAX_ELEVATION_DEGREES = 85.0f;
+
+	// The lights aim at her chest, and sit this far from it
+	constexpr float CHEST_HEIGHT = 0.9f;
+	constexpr float KEY_DISTANCE = 4.5f;
+	constexpr float FILL_DISTANCE = 5.0f;
+	constexpr float RIM_DISTANCE = 4.5f;
+
+	// Degrees 0 up to but not including 360
+	Degrees WrapDegrees(Degrees angle)
+	{
+		float wrapped = fmodf(angle.degrees, 360.0f);
+		if (wrapped < 0) wrapped += 360.0f;
+		return Degrees{ wrapped >= 360.0f ? 0.0f : wrapped };
+	}
 
 	ObjectVertex MakeVertex(cr_vec3 p, cr_vec3 n, RGBAb colour, float u, float v)
 	{
@@ -127,9 +154,13 @@ namespace
 		Vec3 cameraTarget{ 0, 0, 1 };
 		Vec3 cameraEye{ 0, 4, 1 };
 		bool isCameraSnapped = false;
-		float orbitYaw = 90.0f;     // Degrees anticlockwise from +x, of the camera seen from the target
-		float orbitPitch = 10.0f;
-		float orbitDistance = 4.5f;
+		// The view: turned about her up axis, tilted, zoomed, and optionally turning on its own
+		Degrees viewYaw{ 0.0f };
+		Degrees viewPitch{ 0.0f };
+		float viewZoom = 1.0f;
+		bool isSpinning = false;
+
+		HString skyError;
 
 	public:
 		Stage(Platform& _platform) : platform(_platform)
@@ -178,8 +209,8 @@ namespace
 			float z = st.floorHeight;
 			float halfWidth = 0.5f * st.trackWidth;
 
-			RGBAb trackColour(72, 78, 84, 255);
-			RGBAb apron(40, 44, 48, 255);
+			RGBAb trackColour(112, 118, 126, 255);
+			RGBAb apron(66, 70, 76, 255);
 			mb.Begin(to_fstring(TRACK_MESH));
 			AddQuad(mb, { -4.0f, -halfWidth - 3.0f, z - 0.002f }, { st.trackLength + 4.0f, -halfWidth - 3.0f, z - 0.002f }, { st.trackLength + 4.0f, halfWidth + 3.0f, z - 0.002f }, { -4.0f, halfWidth + 3.0f, z - 0.002f }, { 0, 0, 1 }, apron);
 			AddQuad(mb, { 0, -halfWidth, z }, { st.trackLength, -halfWidth, z }, { st.trackLength, halfWidth, z }, { 0, halfWidth, z }, { 0, 0, 1 }, trackColour);
@@ -257,31 +288,102 @@ namespace
 		{
 			auto& sb = platform.graphics.scene.Builder();
 			sb.ClearLights();
-			sb.SetClearColour(0.18f, 0.2f, 0.24f, 1.0f);
-			UpdateLight();
+			sb.SetClearColour(0.04f, 0.05f, 0.07f, 1.0f);
+			ApplyLighting();
+			UpdateLights();
 		}
 
-		// A spotlight above, behind and to the left of the doll, that follows it, casting its shadow on the track
-		void UpdateLight()
+		// The renderer's exposure, sky, ambient and shadow settings, and the sky box and environment map. The sky box is also what the shiny surfaces of the doll reflect
+		void ApplyLighting()
 		{
-			Vec3 focus = hasDoll ? status.root : Vec3{ 2.0f, 0, config.stage.floorHeight };
-			LightSpec light;
-			light.position = Vec3{ focus.x - 2.0f * direction, focus.y + 2.5f, config.stage.floorHeight + 5.0f };
-			light.direction = NormalizedOrX(Vec3{ focus.x - light.position.x, focus.y - light.position.y, focus.z + 0.8f - light.position.z });
-			light.fov = Degrees{ 90.0f };
-			light.diffuse = RGBA(3.0f, 3.0f, 2.9f, 1.0f);
-			light.ambience = RGBA(0.55f, 0.57f, 0.62f, 0.5f);
-			light.cutoffAngle = Degrees{ 40.0f };
-			light.cutoffPower = 20.0f;
-			light.attenuation = -0.3f;
-			light.nearPlane = Metres{ 0.1f };
-			light.farPlane = Metres{ 100.0f };
-			light.fogConstant = -0.01f;
-			light.shadowFudge = 3.0f;
+			auto& li = config.lighting;
+			auto& rc = platform.graphics.rendererConfig;
+			rc.SetExposure(li.exposure);
+			rc.SetBloom(0.6f, 1.5f, 0.5f);
+			rc.SetSkyLighting(li.skyBrightness, li.ambient, li.reflection);
+			rc.SetShadowQuality(li.shadowMapSize, li.shadowFilterRadius, li.shadowNormalOffset);
+			rc.SetShadowBias(li.shadowDepthBias, li.shadowSlopeBias, li.shadowBiasClamp);
 
 			auto& sb = platform.graphics.scene.Builder();
-			sb.SetLight(light, 0);
-			sb.SetLightShadows(0, true);
+			skyError = "";
+			ID_CUBE_TEXTURE cubeId;
+			if (li.skyBox.length() > 0)
+			{
+				try
+				{
+					cubeId = platform.graphics.materials.CreateCubeTexture(to_fstring(li.skyBox), to_fstring(li.skyBoxExtension));
+				}
+				catch (IException& ex)
+				{
+					char msg[1024];
+					SafeFormat(msg, "The sky box %s: %s", li.skyBox.c_str(), ex.Message());
+					skyError = msg;
+				}
+			}
+
+			sb.SetSkyBox(cubeId);
+			sb.SetEnvironmentMap(cubeId);
+		}
+
+		// A point on a sphere about the centre, its azimuth measured anticlockwise seen from above from the direction of the camera, and its elevation above the horizon, both in degrees
+		Vec3 PlaceLight(cr_vec3 centre, Degrees azimuthFromCamera, Degrees elevationAboveHorizon, float radius) const
+		{
+			Vec3 toEye = cameraEye - cameraTarget;
+			Radians relative = azimuthFromCamera;
+			Radians azimuth{ atan2f(toEye.y, toEye.x) + relative.radians };
+			Radians elevation = elevationAboveHorizon;
+			return centre + Vec3{ radius * Cos(elevation) * Cos(azimuth), radius * Cos(elevation) * Sin(azimuth), radius * Sin(elevation) };
+		}
+
+		// Three point lighting that follows the doll and keeps its place relative to the camera: a warm key that casts the shadow, a cool fill from the other side, and a rim from behind her
+		void UpdateLights()
+		{
+			auto& li = config.lighting;
+			auto& sb = platform.graphics.scene.Builder();
+
+			Vec3 focus = hasDoll ? status.root : Vec3{ 2.0f, 0, config.stage.floorHeight };
+			Vec3 chest{ focus.x, focus.y, config.stage.floorHeight + CHEST_HEIGHT };
+
+			LightSpec key;
+			key.position = PlaceLight(chest, li.keyAzimuth, li.keyElevation, KEY_DISTANCE);
+			key.direction = chest - key.position;
+			key.fov = Degrees{ 60.0f };
+			key.diffuse = RGBA(li.keyIntensity, li.keyIntensity * 0.93f, li.keyIntensity * 0.82f, 1.0f);
+			key.ambience = RGBA(0.45f, 0.5f, 0.6f, 0.5f);
+			key.cutoffAngle = Degrees{ 30.0f };
+			key.cutoffPower = 10.0f;
+			key.attenuation = -0.3f;
+			key.nearPlane = Metres{ 1.0f };
+			key.farPlane = Metres{ 20.0f };
+			key.fogConstant = -0.02f;
+			key.shadowFudge = 1.0f;
+
+			// The shadow frustum spans only the doll and the track about her, at a distance of a few metres, so that the shadow map is dense and its depth precise: the cure for the striping of a surface that shadows itself
+			bool isKeyOn = li.keyIntensity > 0;
+			sb.SetLight(key, 0);
+			sb.SetLightPriority(0, 100);
+			sb.SetLightShadows(0, isKeyOn);
+			sb.SetLightEnabled(0, isKeyOn);
+
+			auto spot = [&](int32 slot, Degrees azimuth, Degrees elevation, float radius, RGBA tint, float intensity, int32 priority)
+			{
+				SpotlightSpec spec;
+				spec.position = PlaceLight(chest, azimuth, elevation, radius);
+				spec.direction = chest - spec.position;
+				spec.colour = tint;
+				spec.intensity = intensity;
+				spec.range = 14.0f;
+				spec.attenuation = 0.02f;
+				spec.innerAngle = Degrees{ 25.0f };
+				spec.outerAngle = Degrees{ 50.0f };
+				spec.priority = priority;
+				spec.castsShadows = false;
+				sb.SetSpotlight(spec, slot);
+				sb.SetLightEnabled(slot, intensity > 0);
+			};
+
+			spot(1, Degrees{ -li.keyAzimuth.degrees - 15.0f }, Degrees{ 12.0f }, FILL_DISTANCE, RGBA(0.62f, 0.74f, 1.0f, 1.0f), li.fillIntensity, 50);
+			spot(2, Degrees{ -150.0f }, Degrees{ 35.0f }, RIM_DISTANCE, RGBA(1.0f, 0.95f, 0.9f, 1.0f), li.rimIntensity, 40);
 		}
 
 		void DestroyDoll()
@@ -565,6 +667,27 @@ namespace
 			return 60.0f * (stepHistoryCount - 1) / (last - first);
 		}
 
+		// The offset of the camera from what it looks at, turned about the up axis the other way to the view yaw, so that she appears to turn anticlockwise seen from above as the yaw grows, then tilted by the view pitch.
+		// Nothing but the camera and the lights move: her walk, her feet and the track do not know
+		Vec3 TurnAndTilt(cr_vec3 offset) const
+		{
+			Radians turn = -viewYaw;
+			Vec3 turned;
+			TransformDirection(Matrix4x4::RotateRHAnticlockwiseZ(turn), offset, turned);
+
+			float horizontal = Length(Vec2{ turned.x, turned.y });
+			float length = Length(turned);
+			if (horizontal < 1.0e-4f || length < 1.0e-4f)
+			{
+				return turned;
+			}
+
+			Degrees elevation = Radians{ atan2f(turned.z, horizontal) };
+			Radians tilted = Degrees{ clamp(elevation.degrees + viewPitch.degrees, MIN_ELEVATION_DEGREES, MAX_ELEVATION_DEGREES) };
+			float scale = length * Cos(tilted) / horizontal;
+			return Vec3{ turned.x * scale, turned.y * scale, length * Sin(tilted) };
+		}
+
 		void UpdateCamera(float realDt)
 		{
 			auto& st = config.stage;
@@ -575,7 +698,7 @@ namespace
 			cameraTarget = Lerp(cameraTarget, target, k);
 			isCameraSnapped = true;
 
-			float d = st.cameraDistance;
+			float d = st.cameraDistance * viewZoom;
 			Vec3 offset;
 			switch (cameraMode)
 			{
@@ -587,9 +710,9 @@ namespace
 				break;
 			case ECameraMode::Orbit:
 				{
-					Radians yaw = Degrees{ orbitYaw };
-					Radians pitch = Degrees{ orbitPitch };
-					offset = Vec3{ orbitDistance * Cos(pitch) * Cos(yaw), orbitDistance * Cos(pitch) * Sin(yaw), orbitDistance * Sin(pitch) };
+					Radians yaw = Degrees{ ORBIT_YAW_DEGREES };
+					Radians pitch = Degrees{ ORBIT_PITCH_DEGREES };
+					offset = Vec3{ d * Cos(pitch) * Cos(yaw), d * Cos(pitch) * Sin(yaw), d * Sin(pitch) };
 				}
 				break;
 			default:
@@ -598,7 +721,7 @@ namespace
 				break;
 			}
 
-			cameraEye = cameraTarget + offset;
+			cameraEye = cameraTarget + TurnAndTilt(offset);
 
 			// Camera space: x right, y up, looking down -z. The camera's orientation is the rotation whose columns are those axes in world space
 			Vec3 forward = NormalizedOrX(cameraTarget - cameraEye);
@@ -646,9 +769,9 @@ namespace
 			targetSpeed = clamp(config.playback.speed, 0.0f, MAX_SPEED);
 			stepsEnabled = config.stage.stepsEnabled;
 			cameraMode = config.stage.camera;
-			orbitDistance = config.stage.cameraDistance;
 			direction = 1.0f;
 			wraps = 0;
+			ResetView();
 
 			DestroyDoll();
 			platform.graphics.scene.Builder().Clear();
@@ -691,6 +814,14 @@ namespace
 			return true;
 		}
 
+		static bool SameLighting(const StageLighting& a, const StageLighting& b)
+		{
+			return Eq(a.skyBox, b.skyBox) && Eq(a.skyBoxExtension, b.skyBoxExtension) && a.skyBrightness == b.skyBrightness && a.ambient == b.ambient && a.reflection == b.reflection && a.exposure == b.exposure &&
+				a.keyIntensity == b.keyIntensity && a.keyAzimuth.degrees == b.keyAzimuth.degrees && a.keyElevation.degrees == b.keyElevation.degrees && a.fillIntensity == b.fillIntensity && a.rimIntensity == b.rimIntensity &&
+				a.shadowMapSize == b.shadowMapSize && a.shadowFilterRadius == b.shadowFilterRadius && a.shadowNormalOffset == b.shadowNormalOffset &&
+				a.shadowDepthBias == b.shadowDepthBias && a.shadowSlopeBias == b.shadowSlopeBias && a.shadowBiasClamp == b.shadowBiasClamp;
+		}
+
 		bool Apply(const AnimatrixConfig& newConfig) override
 		{
 			bool isDollSame = SameDoll(config.doll, newConfig.doll);
@@ -698,7 +829,18 @@ namespace
 
 			if (!isDollSame || !isStageSame || !hasDoll)
 			{
+				// Rebuilt, but the view stays as it is turned, unless the file changed its Yaw
+				Degrees keptYaw = viewYaw;
+				Degrees keptPitch = viewPitch;
+				float keptZoom = viewZoom;
+				bool isYawChanged = config.stage.viewYaw.degrees != newConfig.stage.viewYaw.degrees;
 				Build(newConfig);
+				if (!isYawChanged)
+				{
+					viewYaw = keptYaw;
+					viewPitch = keptPitch;
+					viewZoom = keptZoom;
+				}
 				return true;
 			}
 
@@ -708,10 +850,14 @@ namespace
 			config.doll.pelvis = newConfig.doll.pelvis;
 
 			if (old.stage.camera != newConfig.stage.camera) cameraMode = newConfig.stage.camera;
+			if (old.stage.viewYaw.degrees != newConfig.stage.viewYaw.degrees) viewYaw = WrapDegrees(newConfig.stage.viewYaw);
 			if (old.stage.stepsEnabled != newConfig.stage.stepsEnabled) SetStepsEnabled(newConfig.stage.stepsEnabled);
 			if (old.playback.speed != newConfig.playback.speed) SetTargetSpeed(newConfig.playback.speed);
 			if (old.playback.timeScale != newConfig.playback.timeScale) SetTimeScale(newConfig.playback.timeScale);
-			if (old.stage.cameraDistance != newConfig.stage.cameraDistance) orbitDistance = newConfig.stage.cameraDistance;
+			if (!SameLighting(old.lighting, newConfig.lighting))
+			{
+				ApplyLighting();
+			}
 
 			ApplyWalkSettings();
 			platform.world.dollHouse.SetWalkTimeStep(bodyId, config.playback.fixedStepSeconds);
@@ -721,6 +867,12 @@ namespace
 		void Update(Seconds dt) override
 		{
 			float realDt = clamp((float)dt, 0.0f, 0.25f);
+
+			// The turntable runs in real time, paused or not
+			if (isSpinning)
+			{
+				viewYaw = WrapDegrees(Degrees{ viewYaw.degrees + SPIN_DEGREES_PER_SECOND * realDt });
+			}
 
 			if (!isPaused)
 			{
@@ -741,14 +893,14 @@ namespace
 				}
 			}
 
-			if (hasDoll) UpdateLight();
 			UpdateCamera(realDt);
+			UpdateLights();
 		}
 
 		void SingleStep() override
 		{
 			AdvanceOneStep();
-			if (hasDoll) UpdateLight();
+			UpdateLights();
 		}
 
 		void SetPaused(bool paused) override
@@ -830,15 +982,47 @@ namespace
 			cameraMode = mode;
 		}
 
-		void OrbitBy(int32 dx, int32 dy) override
+		void SetViewYaw(Degrees yaw) override
 		{
-			orbitYaw -= 0.3f * dx;
-			orbitPitch = clamp(orbitPitch + 0.3f * dy, -10.0f, 80.0f);
+			viewYaw = WrapDegrees(yaw);
+		}
+
+		void RotateViewBy(Degrees turn) override
+		{
+			viewYaw = WrapDegrees(Degrees{ viewYaw.degrees + turn.degrees });
+		}
+
+		Degrees ViewYaw() const override
+		{
+			return viewYaw;
+		}
+
+		void SetViewSpin(bool isOn) override
+		{
+			isSpinning = isOn;
+		}
+
+		bool IsViewSpinning() const override
+		{
+			return isSpinning;
+		}
+
+		void ResetView() override
+		{
+			viewYaw = WrapDegrees(config.stage.viewYaw);
+			viewPitch = Degrees{ 0.0f };
+			viewZoom = 1.0f;
+		}
+
+		void DragView(int32 dx, int32 dy) override
+		{
+			RotateViewBy(Degrees{ DRAG_DEGREES_PER_PIXEL * dx });
+			viewPitch = Degrees{ clamp(viewPitch.degrees + DRAG_DEGREES_PER_PIXEL * dy, -60.0f, 60.0f) };
 		}
 
 		void ZoomBy(int32 clicks) override
 		{
-			orbitDistance = clamp(orbitDistance * powf(0.9f, (float)clicks), 1.0f, 40.0f);
+			viewZoom = clamp(viewZoom * powf(0.9f, (float)clicks), 0.25f, 8.0f);
 		}
 
 		void GetTelemetry(StageTelemetry& t) const override
@@ -855,6 +1039,10 @@ namespace
 			t.stepsEnabled = stepsEnabled;
 			t.texturedSections = texturedSections;
 			t.untexturedSections = untexturedSections;
+			t.viewYaw = viewYaw;
+			t.viewPitch = viewPitch;
+			t.viewZoom = viewZoom;
+			t.isSpinning = isSpinning;
 
 			if (hasDoll)
 			{
@@ -875,7 +1063,7 @@ namespace
 
 		cstr DollError() const override
 		{
-			return dollError.c_str();
+			return dollError.length() > 0 ? dollError.c_str() : skyError.c_str();
 		}
 
 		bool TryGetLiveWalkSettings(Dolls::IK::WalkSettings& walk) const override

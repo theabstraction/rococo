@@ -14,6 +14,7 @@ namespace Rococo
 {
 	struct Platform;
 	struct IApp;
+	struct MouseEvent;
 
 	namespace IO
 	{
@@ -105,6 +106,7 @@ namespace Rococo::Animatrix
 		float cameraDistance = 4.5f; // Metres from the doll
 		float cameraHeight = 1.0f;   // Metres above the floor that the camera looks at
 		Degrees cameraFov{ 45.0f };
+		Degrees viewYaw{ 0.0f };     // The view starts turned this far about the doll's up axis, anticlockwise seen from above. 0 is the camera's own view, as the camera mode places it
 	};
 
 	struct PlaybackSettings
@@ -114,6 +116,29 @@ namespace Rococo::Animatrix
 		float fixedStepSeconds = 1.0f / 60.0f; // The simulation always advances in steps of this, the number per frame set by the time scale, so slow motion is the same motion slowed
 	};
 
+	// The look of the stage: the sky, the three lights and the shadow of the key light. Lights follow the doll and sit relative to the camera, so the side of her that you see is always lit.
+	// The key light, a spotlight, is warm and casts the only shadow. The fill, a cool spotlight, and the rim, from behind her, cast none
+	struct StageLighting
+	{
+		HString skyBox;                       // Ping folder of a cube map, such as !textures/t3d/skybox/YokohamaSmall/, which has posx, negx, posy, negy, posz and negz images. Blank for a plain dark sky
+		HString skyBoxExtension{ "jpg" };     // The extension of those images
+		float skyBrightness = 1.0f;           // IRendererConfig.SetSkyLighting: the sky as seen
+		float ambient = 1.0f;                 // ...the ambient light it gives
+		float reflection = 1.0f;              // ...and its reflection in shiny surfaces
+		float exposure = 1.0f;                // IRendererConfig.SetExposure, the multiplier on the lit scene before the tonemap
+		float keyIntensity = 4.0f;            // The diffuse of the key light, 0 to 16. 0 turns it off, and the shadow with it
+		Degrees keyAzimuth{ 40.0f };          // Round the doll from the camera, anticlockwise seen from above
+		Degrees keyElevation{ 40.0f };        // Above the horizon, 5 to 85
+		float fillIntensity = 2.0f;           // The fill light, 0 to 16, 0 off. It is cool, low, and on the other side of the camera from the key
+		float rimIntensity = 3.5f;            // The rim light, 0 to 16, 0 off. It is behind her, to bring out her outline
+		int32 shadowMapSize = 4096;           // Texels on a side of the shadow map, 256 to 8192. IRendererConfig.SetShadowQuality
+		int32 shadowFilterRadius = 2;         // 0 to 3: the shadow edge is averaged over 2r + 1 texels
+		float shadowNormalOffset = 3.0f;      // Texels, 0 to 8: how far a surface is pushed along its normal before it looks up the shadow, which stops it shadowing itself at grazing light
+		int32 shadowDepthBias = 128;          // IRendererConfig.SetShadowBias: the constant raster bias of the shadow pass, 0 to 100000
+		float shadowSlopeBias = 3.0f;         // ...the bias that grows with the slope of the triangles, 0 to 16
+		float shadowBiasClamp = 0.005f;       // ...and its largest value, 0 to 0.1 of the depth range
+	};
+
 	// Everything an animatrix SEXML file holds
 	struct AnimatrixConfig
 	{
@@ -121,6 +146,7 @@ namespace Rococo::Animatrix
 		DollSettings doll;
 		StageSettings stage;
 		PlaybackSettings playback;
+		StageLighting lighting;
 		Dolls::IK::WalkSettings walk; // Every parameter of the walk and the run. Those a file leaves out keep the defaults of WalkSettings
 	};
 
@@ -185,6 +211,10 @@ namespace Rococo::Animatrix
 		bool stepsEnabled;
 		int32 texturedSections; // Doll sections given their colour texture
 		int32 untexturedSections; // Doll sections whose colour texture was not found, such as without -assets
+		Degrees viewYaw;        // 0 to 360: how far the view is turned about her up axis, anticlockwise seen from above
+		Degrees viewPitch;      // How far the view is tilted up from the camera's own elevation
+		float viewZoom;         // The camera's distance as a multiple of the config's
+		bool isSpinning;        // The turntable is turning her
 	};
 
 	ROCOCO_INTERFACE IStage
@@ -215,13 +245,26 @@ namespace Rococo::Animatrix
 		virtual void SetStepsEnabled(bool enabled) = 0;
 		virtual void SetCameraMode(ECameraMode mode) = 0;
 
-		// Free orbit: drag by pixels and zoom by wheel clicks
-		virtual void OrbitBy(int32 dx, int32 dy) = 0;
+		// Turning the view about the up axis through her, so that she turns as seen, whatever camera. Only the camera and the lights move: the walk, its feet and the track are untouched, so she can be turned
+		// while she runs or while paused. The yaw is anticlockwise seen from above, kept in 0 to 360 so that she can be turned all the way round
+		virtual void SetViewYaw(Degrees yaw) = 0;
+		virtual void RotateViewBy(Degrees turn) = 0;
+		[[nodiscard]] virtual Degrees ViewYaw() const = 0;
+
+		// The turntable: turns her at a steady rate in real time, even while paused
+		virtual void SetViewSpin(bool isSpinning) = 0;
+		[[nodiscard]] virtual bool IsViewSpinning() const = 0;
+
+		// Back to the config's yaw (Stage Yaw, 0 unless the file says), no tilt and the config's distance
+		virtual void ResetView() = 0;
+
+		// A mouse drag by pixels: across turns her about the up axis, up and down tilts the view. The wheel zooms
+		virtual void DragView(int32 dx, int32 dy) = 0;
 		virtual void ZoomBy(int32 clicks) = 0;
 
 		virtual void GetTelemetry(StageTelemetry& telemetry) const = 0;
 
-		// The last error loading or setting up the doll, or blank
+		// The last error loading or setting up the doll, or else the sky box, or blank
 		[[nodiscard]] virtual cstr DollError() const = 0;
 
 		// The walk settings the doll house holds for the doll now (IDollHouse.GetWalkSettings). Returns false if there is no doll
@@ -267,7 +310,11 @@ namespace Rococo::Animatrix
 		CameraThreeQuarter,
 		CameraFront,
 		CameraOrbit,
-		TogglePanel
+		TogglePanel,
+		ViewTurnLeft,    // 15 degrees anticlockwise seen from above
+		ViewTurnRight,   // 15 degrees clockwise
+		ViewReset,       // The config's yaw, no tilt, config distance
+		ViewSpin         // Turntable on or off
 	};
 
 	ROCOCO_INTERFACE IAnimatrixActions
@@ -286,28 +333,16 @@ namespace Rococo::Animatrix
 		virtual void SetPanelCollapsed(bool isCollapsed) = 0;
 		[[nodiscard]] virtual bool IsPanelCollapsed() const = 0;
 
-		// Routes a GR button click to the actions. Returns false if the button is not one of the panel's
-		virtual bool OnButtonClick(int64 metaData) = 0;
-
-		// The number of buttons of the panel and the meta data of each, for the self-test
-		[[nodiscard]] virtual int32 ButtonCount() const = 0;
-		[[nodiscard]] virtual int64 ButtonMeta(int32 index) const = 0;
-
-		// The centre of a button on the screen, as GR last laid it out, for the self-test to click. False if there is no such button or it has no area
-		[[nodiscard]] virtual bool TryGetButtonCentre(int64 metaData, Vec2i& centre) const = 0;
+		// The centre on the screen of the button that does the action, as GR last laid it out, for a click. False if there is no such button or it has no area
+		[[nodiscard]] virtual bool TryGetButtonCentre(EAnimatrixAction action, Vec2i& centre) const = 0;
 
 		// True if the screen point is on the panel, when it shows, so a drag there is the panel's, not the camera's
 		[[nodiscard]] virtual bool IsOverPanel(Vec2i screenPoint) const = 0;
-
-		// The text of the telemetry block as it was last set
-		[[nodiscard]] virtual cstr TelemetryText() const = 0;
 
 		virtual void Free() = 0;
 	};
 
 	[[nodiscard]] IAnimatrixGui* CreateAnimatrixGui(Platform& platform, IAnimatrixActions& actions);
-
-	// ---- animatrix.app.cpp ----
 
 	// What the command line gave, see animatrix.main.win32.cpp
 	struct AnimatrixOptions
@@ -318,6 +353,55 @@ namespace Rococo::Animatrix
 		float timeScale = -1.0f; // -timescale:<x> overrides the preset's Playback TimeScale when more than 0
 		bool isSelfTest = false; // -selftest runs the self-tests on the third frame and reports them to the self-test log
 	};
+
+	// ---- animatrix.selftest.cpp ----
+
+	// What a person at the keyboard does to the app and sees of it, and nothing of how it is made. The self-tests drive the app through this and judge it by what it shows, so the app can be refactored without them being rewritten
+	ROCOCO_INTERFACE IAnimatrixTestHost : IAnimatrixActions
+	{
+		// The keyboard and the mouse. The key is a Windows virtual key code, and is released if isUp
+		virtual void PressKey(uint16 vkey, bool isUp) = 0;
+		virtual void SendMouse(const MouseEvent& me) = 0;
+
+		// Runs the app for that many frames, each of 1/60 s of real time: held keys act, the stage advances, and the panel is refreshed
+		virtual void AdvanceFrames(int32 frames) = 0;
+
+		// Asks the OS for the files that changed, as every frame does, which hot reloads the active preset if it is one
+		virtual void PumpFileChanges() = 0;
+
+		// Loads the preset at the ping path and shows it. False, with the reason in Status, if it cannot be loaded
+		virtual bool LoadPreset(cstr pingPath) = 0;
+
+		// Shows a config as if it had been loaded from a file
+		virtual void ShowConfig(const AnimatrixConfig& config) = 0;
+
+		// Saves what is on show, the live speed, time scale, camera and walk included, beside the active preset. False if it could not be written
+		[[nodiscard]] virtual bool TrySaveShown(HString& savedPingPath) = 0;
+
+		// What is on show
+		[[nodiscard]] virtual const AnimatrixConfig& Config() const = 0;
+		[[nodiscard]] virtual cstr PresetPingPath() const = 0;
+		[[nodiscard]] virtual int32 PresetCount() const = 0;
+		[[nodiscard]] virtual int32 HotReloadCount() const = 0;
+		[[nodiscard]] virtual cstr Status() const = 0;         // The status line of the panel
+		[[nodiscard]] virtual cstr DollError() const = 0;      // Why the doll or the sky is missing, or blank
+		virtual void GetTelemetry(StageTelemetry& telemetry) const = 0;
+		[[nodiscard]] virtual bool TryGetLiveWalkSettings(Dolls::IK::WalkSettings& walk) const = 0;
+		virtual void GetCameraPose(Vec3& eye, Vec3& target) const = 0;
+
+		// The camera as the renderer is given it: worldToCamera takes a world point to camera space, x right, y up, looking down -z
+		virtual void GetWorldToCamera(Matrix4x4& worldToCamera) const = 0;
+
+		// The panel
+		[[nodiscard]] virtual bool TryGetButtonCentre(EAnimatrixAction action, Vec2i& centre) const = 0;
+		[[nodiscard]] virtual bool IsOverPanel(Vec2i screenPoint) const = 0;
+		[[nodiscard]] virtual bool IsPanelCollapsed() const = 0;
+	};
+
+	// Runs the self-tests on the app, reporting to the self-test log. The options are those the app was started with. Returns the number of checks that failed
+	[[nodiscard]] int32 RunAnimatrixSelfTests(Platform& platform, IAnimatrixTestHost& host, const AnimatrixOptions& options);
+
+	// ---- animatrix.app.cpp ----
 
 	[[nodiscard]] IApp* CreateAnimatrixApp(Platform& platform, const AnimatrixOptions& options);
 

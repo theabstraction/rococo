@@ -44,6 +44,13 @@
 // Speed is the speed asked of the walk at start, 0 to 6 m/s. TimeScale 0.05 to 2 is slow motion below 1. The walk always advances in steps of FixedStepSeconds of simulated time, as many each frame as the time scale allows
 (Playback (Speed 4.5) (TimeScale 1) (FixedStepSeconds 0.0166667))
 
+// The look of the stage. The three lights follow her and keep their places relative to the camera, so the side of her that you see is always lit: a warm key light that casts the only shadow, a cool fill, and a rim light from behind her.
+// SkyBox is a folder with posx, negx, posy, negy, posz and negz images, shown as the sky and reflected by her shiny parts; blank for a plain dark sky. SkyBrightness, Ambient and Reflection scale the sky as seen, the ambient light it gives and its reflection, 0 to 16. Exposure is 1/64 to 64
+// KeyIntensity, FillIntensity and RimIntensity are 0 to 16, 0 turning that light off. KeyAzimuth is degrees round her from the camera, anticlockwise seen from above, and KeyElevation degrees above the horizon, 5 to 85
+// The shadow: if she shows stripes on herself, raise ShadowNormalOffset (texels, 0 to 8) first, then ShadowSlopeBias (0 to 16) and ShadowDepthBias (0 to 100000). A larger ShadowMapSize (256 to 8192) sharpens the edge. ShadowFilterRadius 0 to 3 softens it
+(Lighting (SkyBox "!textures/t3d/skybox/YokohamaSmall/") (SkyBoxExtension "jpg") (SkyBrightness 1) (Ambient 1) (Reflection 1) (Exposure 1) (KeyIntensity 4) (KeyAzimuth 40) (KeyElevation 40) (FillIntensity 2) (RimIntensity 3.5)
+	(ShadowMapSize 4096) (ShadowFilterRadius 2) (ShadowNormalOffset 3) (ShadowDepthBias 128) (ShadowSlopeBias 3) (ShadowBiasClamp 0.005))
+
 // Every field of Rococo::Dolls::IK::WalkSettings, named with a capital first letter. Angles are degrees. Changed from the defaults are marked <<
 (Walk
 	// ---- Pace ----

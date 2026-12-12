@@ -352,6 +352,7 @@ namespace
 			else if (Eq(name, "CameraDistance")) stage.cameraDistance = GetFloat(a);
 			else if (Eq(name, "CameraHeight")) stage.cameraHeight = GetFloat(a);
 			else if (Eq(name, "CameraFov")) stage.cameraFov = Degrees{ GetFloat(a) };
+			else if (Eq(name, "Yaw")) stage.viewYaw = Degrees{ GetFloat(a) };
 			else ThrowUnknown(d, a);
 		}
 
@@ -360,6 +361,7 @@ namespace
 		if (stage.markerSpacing < 0.1f) ThrowSex(d.S(), "MarkerSpacing must be at least 0.1 metres");
 		if (stage.cameraDistance < 0.5f) ThrowSex(d.S(), "CameraDistance must be at least 0.5 metres");
 		if (stage.cameraFov.degrees < 10.0f || stage.cameraFov.degrees > 120.0f) ThrowSex(d.S(), "CameraFov must be 10 to 120 degrees");
+		if (stage.viewYaw.degrees < -360.0f || stage.viewYaw.degrees > 360.0f) ThrowSex(d.S(), "Yaw must be -360 to 360 degrees");
 	}
 
 	void ParseStep(const ISEXMLDirective& d, Animatrix::StageSettings& stage)
@@ -401,6 +403,48 @@ namespace
 		if (playback.speed < 0 || playback.speed > 6.0f) ThrowSex(d.S(), "Playback Speed must be 0 to 6 metres a second");
 		if (playback.timeScale < 0.05f || playback.timeScale > 2.0f) ThrowSex(d.S(), "TimeScale must be 0.05 to 2");
 		if (playback.fixedStepSeconds < 0.001f || playback.fixedStepSeconds > 0.1f) ThrowSex(d.S(), "FixedStepSeconds must be 0.001 to 0.1");
+	}
+
+	void ParseLighting(const ISEXMLDirective& d, Animatrix::StageLighting& lighting)
+	{
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "SkyBox")) lighting.skyBox = GetString(a);
+			else if (Eq(name, "SkyBoxExtension")) lighting.skyBoxExtension = GetString(a);
+			else if (Eq(name, "SkyBrightness")) lighting.skyBrightness = GetFloat(a);
+			else if (Eq(name, "Ambient")) lighting.ambient = GetFloat(a);
+			else if (Eq(name, "Reflection")) lighting.reflection = GetFloat(a);
+			else if (Eq(name, "Exposure")) lighting.exposure = GetFloat(a);
+			else if (Eq(name, "KeyIntensity")) lighting.keyIntensity = GetFloat(a);
+			else if (Eq(name, "KeyAzimuth")) lighting.keyAzimuth = Degrees{ GetFloat(a) };
+			else if (Eq(name, "KeyElevation")) lighting.keyElevation = Degrees{ GetFloat(a) };
+			else if (Eq(name, "FillIntensity")) lighting.fillIntensity = GetFloat(a);
+			else if (Eq(name, "RimIntensity")) lighting.rimIntensity = GetFloat(a);
+			else if (Eq(name, "ShadowMapSize")) lighting.shadowMapSize = GetInt(a);
+			else if (Eq(name, "ShadowFilterRadius")) lighting.shadowFilterRadius = GetInt(a);
+			else if (Eq(name, "ShadowNormalOffset")) lighting.shadowNormalOffset = GetFloat(a);
+			else if (Eq(name, "ShadowDepthBias")) lighting.shadowDepthBias = GetInt(a);
+			else if (Eq(name, "ShadowSlopeBias")) lighting.shadowSlopeBias = GetFloat(a);
+			else if (Eq(name, "ShadowBiasClamp")) lighting.shadowBiasClamp = GetFloat(a);
+			else ThrowUnknown(d, a);
+		}
+
+		if (lighting.skyBrightness < 0 || lighting.skyBrightness > 16.0f) ThrowSex(d.S(), "SkyBrightness must be 0 to 16");
+		if (lighting.ambient < 0 || lighting.ambient > 16.0f) ThrowSex(d.S(), "Ambient must be 0 to 16");
+		if (lighting.reflection < 0 || lighting.reflection > 16.0f) ThrowSex(d.S(), "Reflection must be 0 to 16");
+		if (lighting.exposure < 1.0f / 64.0f || lighting.exposure > 64.0f) ThrowSex(d.S(), "Exposure must be 1/64 to 64");
+		if (lighting.keyIntensity < 0 || lighting.keyIntensity > 16.0f) ThrowSex(d.S(), "KeyIntensity must be 0 to 16");
+		if (lighting.fillIntensity < 0 || lighting.fillIntensity > 16.0f) ThrowSex(d.S(), "FillIntensity must be 0 to 16");
+		if (lighting.rimIntensity < 0 || lighting.rimIntensity > 16.0f) ThrowSex(d.S(), "RimIntensity must be 0 to 16");
+		if (lighting.keyElevation.degrees < 5.0f || lighting.keyElevation.degrees > 85.0f) ThrowSex(d.S(), "KeyElevation must be 5 to 85 degrees");
+		if (lighting.shadowMapSize < 256 || lighting.shadowMapSize > 8192) ThrowSex(d.S(), "ShadowMapSize must be 256 to 8192");
+		if (lighting.shadowFilterRadius < 0 || lighting.shadowFilterRadius > 3) ThrowSex(d.S(), "ShadowFilterRadius must be 0 to 3");
+		if (lighting.shadowNormalOffset < 0 || lighting.shadowNormalOffset > 8.0f) ThrowSex(d.S(), "ShadowNormalOffset must be 0 to 8 texels");
+		if (lighting.shadowDepthBias < 0 || lighting.shadowDepthBias > 100000) ThrowSex(d.S(), "ShadowDepthBias must be 0 to 100000");
+		if (lighting.shadowSlopeBias < 0 || lighting.shadowSlopeBias > 16.0f) ThrowSex(d.S(), "ShadowSlopeBias must be 0 to 16");
+		if (lighting.shadowBiasClamp < 0 || lighting.shadowBiasClamp > 0.1f) ThrowSex(d.S(), "ShadowBiasClamp must be 0 to 0.1");
 	}
 
 	void ParseWalk(const ISEXMLDirective& d, WalkSettings& walk)
@@ -544,8 +588,9 @@ namespace Rococo::Animatrix
 					else if (Eq(fqName, "Stage")) ParseStage(d, config.stage);
 					else if (Eq(fqName, "Step")) ParseStep(d, config.stage);
 					else if (Eq(fqName, "Playback")) ParsePlayback(d, config.playback);
+					else if (Eq(fqName, "Lighting")) ParseLighting(d, config.lighting);
 					else if (Eq(fqName, "Walk")) ParseWalk(d, config.walk);
-					else ThrowSex(d.S(), "Unknown directive (%s ...). Known: Animatrix, Doll, Section, Stage, Step, Playback, Walk", fqName);
+					else ThrowSex(d.S(), "Unknown directive (%s ...). Known: Animatrix, Doll, Section, Stage, Step, Playback, Lighting, Walk", fqName);
 				}
 
 				if (!hasDoll)
@@ -633,6 +678,7 @@ namespace Rococo::Animatrix
 		AppendNumber(b, "CameraDistance", stage.cameraDistance);
 		AppendNumber(b, "CameraHeight", stage.cameraHeight);
 		AppendNumber(b, "CameraFov", stage.cameraFov.degrees);
+		AppendNumber(b, "Yaw", stage.viewYaw.degrees);
 		b.CloseDirective();
 
 		for (int32 i = 0; i < stage.stepCount; i++)
@@ -648,6 +694,27 @@ namespace Rococo::Animatrix
 		AppendNumber(b, "Speed", config.playback.speed);
 		AppendNumber(b, "TimeScale", config.playback.timeScale);
 		AppendNumber(b, "FixedStepSeconds", config.playback.fixedStepSeconds);
+		b.CloseDirective();
+
+		auto& lighting = config.lighting;
+		b.AddDirective("Lighting");
+		b.AddStringLiteral("SkyBox", lighting.skyBox.c_str());
+		b.AddStringLiteral("SkyBoxExtension", lighting.skyBoxExtension.c_str());
+		AppendNumber(b, "SkyBrightness", lighting.skyBrightness);
+		AppendNumber(b, "Ambient", lighting.ambient);
+		AppendNumber(b, "Reflection", lighting.reflection);
+		AppendNumber(b, "Exposure", lighting.exposure);
+		AppendNumber(b, "KeyIntensity", lighting.keyIntensity);
+		AppendNumber(b, "KeyAzimuth", lighting.keyAzimuth.degrees);
+		AppendNumber(b, "KeyElevation", lighting.keyElevation.degrees);
+		AppendNumber(b, "FillIntensity", lighting.fillIntensity);
+		AppendNumber(b, "RimIntensity", lighting.rimIntensity);
+		b.AddAtomicAttribute("ShadowMapSize", lighting.shadowMapSize);
+		b.AddAtomicAttribute("ShadowFilterRadius", lighting.shadowFilterRadius);
+		AppendNumber(b, "ShadowNormalOffset", lighting.shadowNormalOffset);
+		b.AddAtomicAttribute("ShadowDepthBias", lighting.shadowDepthBias);
+		AppendNumber(b, "ShadowSlopeBias", lighting.shadowSlopeBias);
+		AppendNumber(b, "ShadowBiasClamp", lighting.shadowBiasClamp);
 		b.CloseDirective();
 
 		b.AddDirective("Walk");

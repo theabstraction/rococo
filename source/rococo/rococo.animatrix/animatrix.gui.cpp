@@ -16,8 +16,8 @@ namespace
 	constexpr int32 ROW_HEIGHT = 26;
 	constexpr int32 TEXT_HEIGHT = 20;
 	constexpr int32 LABEL_WIDTH = 64;
-	constexpr int32 TELEMETRY_LINES = 9;
-	constexpr int32 MAX_BUTTONS = 32;
+	constexpr int32 TELEMETRY_LINES = 11;
+	constexpr int32 MAX_BUTTONS = 40;
 
 	struct ButtonSpec
 	{
@@ -39,7 +39,8 @@ namespace
 		{ "Time", { { "Pause", EAnimatrixAction::PauseResume, 64 }, { "Step", EAnimatrixAction::SingleStep, 52 }, { "0.1x", EAnimatrixAction::TimeScale_0_1, 50 }, { "0.25x", EAnimatrixAction::TimeScale_0_25, 54 }, { "0.5x", EAnimatrixAction::TimeScale_0_5, 50 }, { "1x", EAnimatrixAction::TimeScale_1, 40 }, { "-", EAnimatrixAction::TimeScaleDown, 30 }, { "+", EAnimatrixAction::TimeScaleUp, 30 } }, 8 },
 		{ "Speed", { { "Idle", EAnimatrixAction::SpeedIdle, 50 }, { "Walk", EAnimatrixAction::SpeedWalk, 54 }, { "Jog", EAnimatrixAction::SpeedJog, 50 }, { "Run", EAnimatrixAction::SpeedRun, 50 }, { "Sprint", EAnimatrixAction::SpeedSprint, 64 }, { "-", EAnimatrixAction::SpeedDown, 30 }, { "+", EAnimatrixAction::SpeedUp, 30 } }, 7 },
 		{ "Walk", { { "Restart", EAnimatrixAction::RestartWalk, 76 }, { "Turn", EAnimatrixAction::TurnAround, 60 }, { "Steps", EAnimatrixAction::ToggleSteps, 96 } }, 3 },
-		{ "Camera", { { "Side", EAnimatrixAction::CameraSide, 60 }, { "3/4 Rear", EAnimatrixAction::CameraThreeQuarter, 84 }, { "Front", EAnimatrixAction::CameraFront, 64 }, { "Orbit", EAnimatrixAction::CameraOrbit, 64 } }, 4 }
+		{ "Camera", { { "Side", EAnimatrixAction::CameraSide, 60 }, { "3/4 Rear", EAnimatrixAction::CameraThreeQuarter, 84 }, { "Front", EAnimatrixAction::CameraFront, 64 }, { "Orbit", EAnimatrixAction::CameraOrbit, 64 } }, 4 },
+		{ "Turn", { { "-15 deg", EAnimatrixAction::ViewTurnRight, 76 }, { "+15 deg", EAnimatrixAction::ViewTurnLeft, 76 }, { "0 deg", EAnimatrixAction::ViewReset, 64 }, { "Spin: off", EAnimatrixAction::ViewSpin, 96 } }, 4 }
 	};
 
 	cstr WalkStateName(int32 state)
@@ -66,7 +67,6 @@ namespace
 		IGRWidgetText* statusText = nullptr;
 		IGRWidgetText* telemetryTexts[TELEMETRY_LINES] = { nullptr };
 		HString telemetryLines[TELEMETRY_LINES];
-		HString telemetryAll;
 		HString lastTitle;
 		HString lastStatus;
 
@@ -75,7 +75,9 @@ namespace
 		int32 buttonCount = 0;
 		IGRWidgetButton* pauseButton = nullptr;
 		IGRWidgetButton* stepsButton = nullptr;
+		IGRWidgetButton* spinButton = nullptr;
 		bool wasPaused = false;
+		bool wasSpinning = false;
 		bool wereStepsEnabled = false;
 		bool isFirstUpdate = true;
 
@@ -193,6 +195,7 @@ namespace
 
 					if (spec.action == EAnimatrixAction::PauseResume) pauseButton = &button;
 					if (spec.action == EAnimatrixAction::ToggleSteps) stepsButton = &button;
+					if (spec.action == EAnimatrixAction::ViewSpin) spinButton = &button;
 				}
 			}
 
@@ -215,21 +218,7 @@ namespace
 
 			ev.routing = EGREventRouting::Terminate;
 			auto meta = ev.button.MetaData();
-			OnButtonClick(meta.intData);
-		}
-
-		bool OnButtonClick(int64 metaData) override
-		{
-			for (int32 i = 0; i < buttonCount; i++)
-			{
-				if (buttonMeta[i] == metaData)
-				{
-					actions.Execute((EAnimatrixAction)metaData);
-					return true;
-				}
-			}
-
-			return false;
+			actions.Execute((EAnimatrixAction)meta.intData);
 		}
 
 		static void SetIfChanged(IGRWidgetText* text, HString& last, cstr value)
@@ -251,17 +240,15 @@ namespace
 			SafeFormat(line[4], "Right %s  sole %+.3f m", t.rightPlanted ? "planted " : "swinging", t.rightFootHeight);
 			SafeFormat(line[5], "Pelvis %.3f m  Drop %.3f m", t.hipHeight, t.pelvisDrop);
 			SafeFormat(line[6], "Walk %s  Camera %s  Steps %s", WalkStateName(t.walkState), CameraModeName(t.camera), t.stepsEnabled ? "on" : "off");
-			SafeFormat(line[7], "Space pause  . step  [ ] time  - + speed  1-4 camera");
-			SafeFormat(line[8], "R reload  Tab panel  Orbit: drag and wheel");
+			SafeFormat(line[7], "Turned %.1f deg about her up axis  Tilt %+.0f  Zoom x%.2f%s", t.viewYaw.degrees, t.viewPitch.degrees, t.viewZoom, t.isSpinning ? "  SPINNING" : "");
+			SafeFormat(line[8], "Space pause  . step  [ ] time  - + speed  1-4 camera");
+			SafeFormat(line[9], "Q E or Left Right turn her  R turn back  F5 reload  Tab panel");
+			SafeFormat(line[10], "Drag in the view: turn and tilt  Wheel: zoom");
 
-			char all[TELEMETRY_LINES * 162];
-			StackStringBuilder sb(all, sizeof all);
 			for (int32 i = 0; i < TELEMETRY_LINES; i++)
 			{
 				SetIfChanged(telemetryTexts[i], telemetryLines[i], line[i]);
-				sb << line[i] << "\n";
 			}
-			telemetryAll = all;
 
 			char title[256];
 			SafeFormat(title, "Animatrix - %s", presetName && *presetName ? presetName : "(no preset)");
@@ -278,6 +265,12 @@ namespace
 				stepsButton->SetTitle(t.stepsEnabled ? "Steps: on" : "Steps: off");
 			}
 
+			if (spinButton && (isFirstUpdate || wasSpinning != t.isSpinning))
+			{
+				spinButton->SetTitle(t.isSpinning ? "Spin: on" : "Spin: off");
+			}
+
+			wasSpinning = t.isSpinning;
 			wasPaused = t.isPaused;
 			wereStepsEnabled = t.stepsEnabled;
 			isFirstUpdate = false;
@@ -293,21 +286,11 @@ namespace
 			return panel ? panel->Panel().IsCollapsed() : true;
 		}
 
-		int32 ButtonCount() const override
-		{
-			return buttonCount;
-		}
-
-		int64 ButtonMeta(int32 index) const override
-		{
-			return (index >= 0 && index < buttonCount) ? buttonMeta[index] : 0;
-		}
-
-		bool TryGetButtonCentre(int64 metaData, Vec2i& centre) const override
+		bool TryGetButtonCentre(EAnimatrixAction action, Vec2i& centre) const override
 		{
 			for (int32 i = 0; i < buttonCount; i++)
 			{
-				if (buttonMeta[i] == metaData)
+				if (buttonMeta[i] == (int64)action)
 				{
 					GuiRect rect = buttons[i]->Panel().AbsRect();
 					if (rect.right <= rect.left || rect.bottom <= rect.top)
@@ -332,11 +315,6 @@ namespace
 
 			GuiRect rect = panel->Panel().AbsRect();
 			return p.x >= rect.left && p.x < rect.right && p.y >= rect.top && p.y < rect.bottom;
-		}
-
-		cstr TelemetryText() const override
-		{
-			return telemetryAll.c_str();
 		}
 	};
 }
