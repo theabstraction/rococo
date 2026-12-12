@@ -36,6 +36,11 @@ namespace Rococo::Animatrix
 {
 	using Rococo::Strings::HString;
 
+	// The meshes of the stage: the track and its apron, the lines across and along it, and the steps. None has a texture, see MaterialVertexData::Untextured
+	constexpr cstr TRACK_MESH = "animatrix.track";
+	constexpr cstr MARKER_MESH = "animatrix.markers";
+	constexpr cstr STEPS_MESH = "animatrix.steps";
+
 	// How the camera follows the doll
 	enum class ECameraMode : int32
 	{

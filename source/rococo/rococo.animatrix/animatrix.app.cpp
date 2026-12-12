@@ -388,7 +388,21 @@ namespace
 			}
 			else
 			{
-				SetStatus("%s %s", verb, presetPing.c_str());
+				StageTelemetry t;
+				stage->GetTelemetry(t);
+
+				if (t.untexturedSections == 0)
+				{
+					SetStatus("%s %s", verb, presetPing.c_str());
+				}
+				else if (options.assets.length() == 0)
+				{
+					SetStatus("%s %s. The doll is untextured (%d sections show flat colour) because its textures are cooked assets and no -assets: folder was given. Start with -assets:<the assets-cooked folder> to see her textured", verb, presetPing.c_str(), t.untexturedSections);
+				}
+				else
+				{
+					SetStatus("%s %s. The doll is untextured (%d sections show flat colour) because -assets:%s does not hold the texture files her doll file names. Check that it is the assets-cooked folder", verb, presetPing.c_str(), t.untexturedSections, options.assets.c_str());
+				}
 			}
 		}
 

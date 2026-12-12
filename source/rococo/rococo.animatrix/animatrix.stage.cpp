@@ -21,10 +21,6 @@ using namespace Rococo::Animatrix;
 
 namespace
 {
-	constexpr cstr TRACK_MESH = "animatrix.track";
-	constexpr cstr MARKER_MESH = "animatrix.markers";
-	constexpr cstr STEPS_MESH = "animatrix.steps";
-
 	constexpr float MIN_TIME_SCALE = 0.05f;
 	constexpr float MAX_TIME_SCALE = 2.0f;
 	constexpr float MAX_SPEED = 6.0f;
@@ -67,9 +63,9 @@ namespace
 		ov.position = p;
 		ov.normal = n;
 		ov.uv = Vec2{ u, v };
-		// The alpha of a vertex colour is how much of the material texture is blended in over the colour (SampleMaterialByVectors in mplat.api.hlsl). These meshes have no texture, so the blend is 0: with the 255 of an opaque colour the shader sampled slice 0 of the material array, which is black
-		ov.material.colour = RGBAb(colour.red, colour.green, colour.blue, 0);
-		ov.material.gloss = 0.1f;
+		// These meshes have no texture. Untextured gives a colour blend of 0 (the alpha of a vertex colour is how much of the material texture is blended in over the colour, and an opaque 255 sampled slice 0 of the
+		// material array, which is black) and no normal map or ORM map (a default slice is slice 0, so the flat floor was bumped by the normal map of material 0, stretched over the whole quad, and took its metalness)
+		ov.material = MaterialVertexData::Untextured(colour, 0.1f);
 		return ov;
 	}
 
@@ -204,6 +200,12 @@ namespace
 			return id;
 		}
 
+		// The track and its lines are flat and lie on the floor, which nothing is under, so they have no shadow to cast. Left out of the shadow pass they cannot shadow themselves or her feet
+		void DisableShadowCasting(cstr meshName)
+		{
+			platform.graphics.meshes.SetShadowCasting(to_fstring(meshName), false);
+		}
+
 		void BuildTrackMeshes()
 		{
 			auto& mb = platform.graphics.meshes;
@@ -216,7 +218,8 @@ namespace
 			mb.Begin(to_fstring(TRACK_MESH));
 			AddQuad(mb, { -4.0f, -halfWidth - 3.0f, z - 0.002f }, { st.trackLength + 4.0f, -halfWidth - 3.0f, z - 0.002f }, { st.trackLength + 4.0f, halfWidth + 3.0f, z - 0.002f }, { -4.0f, halfWidth + 3.0f, z - 0.002f }, { 0, 0, 1 }, apron);
 			AddQuad(mb, { 0, -halfWidth, z }, { st.trackLength, -halfWidth, z }, { st.trackLength, halfWidth, z }, { 0, halfWidth, z }, { 0, 0, 1 }, trackColour);
-			mb.End(false, false);
+			mb.End(true, false);
+			DisableShadowCasting(TRACK_MESH);
 
 			// A thin line across the track every marker, brighter every 5 m and 10 m, and lines along the centre and edges, a few millimetres proud of the track so they never flicker into it
 			mb.Begin(to_fstring(MARKER_MESH));
@@ -237,7 +240,8 @@ namespace
 			AddQuad(mb, { 0, -halfWidth, lift }, { st.trackLength, -halfWidth, lift }, { st.trackLength, -halfWidth + 0.03f, lift }, { 0, -halfWidth + 0.03f, lift }, { 0, 0, 1 }, edge);
 			AddQuad(mb, { 0, halfWidth - 0.03f, lift }, { st.trackLength, halfWidth - 0.03f, lift }, { st.trackLength, halfWidth, lift }, { 0, halfWidth, lift }, { 0, 0, 1 }, edge);
 			AddQuad(mb, { 0, -0.01f, lift }, { st.trackLength, -0.01f, lift }, { st.trackLength, 0.01f, lift }, { 0, 0.01f, lift }, { 0, 0, 1 }, RGBAb(110, 110, 110, 255));
-			mb.End(false, false);
+			mb.End(true, false);
+			DisableShadowCasting(MARKER_MESH);
 
 			// The steps, or a token sliver under the track if there are none, as a mesh needs triangles
 			mb.Begin(to_fstring(STEPS_MESH));
@@ -254,7 +258,7 @@ namespace
 			{
 				AddQuad(mb, { 0, 0, z - 0.01f }, { 0.01f, 0, z - 0.01f }, { 0.01f, 0.01f, z - 0.01f }, { 0, 0.01f, z - 0.01f }, { 0, 0, 1 }, stepSide);
 			}
-			mb.End(false, false);
+			mb.End(true, false);
 		}
 
 		// The floor of the walk: a plane at the track's height, and the steps if they are enabled. Steps lower than the track are pits

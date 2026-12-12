@@ -256,9 +256,11 @@ MaterialOrm SampleMaterialOrm(ObjectPixelVertex v)
 {
     float vertexGloss = v.uv_and_gloss.z;
 
+    // A negative colour slice is a vertex with no material, see MaterialVertexData::Untextured, which has no ORM map. Without this test the slice clamped to 0, and a flat coloured vertex took the metalness of material 0
+    bool hasColourSlice = v.textureIndices.x > -0.5f;
     uint colourSlice = (uint) max(v.textureIndices.x + 0.5f, 0.0f);
     float ormSlot = tx_materialOrmSlots.Load((int)colourSlice);
-    bool hasOrm = ormSlot >= 0.5f;
+    bool hasOrm = hasColourSlice && ormSlot >= 0.5f;
 
     float3 orm = tx_materialOrm.Sample(matSampler, float3(v.uv_and_gloss.xy, max(ormSlot - 1.0f, 0.0f))).xyz;
 
@@ -297,5 +299,9 @@ float3 GetBumpedWorldNormal(ObjectPixelVertex p)
 	// tn.y = -tn.y; // uncomment if the bumps look lit from the wrong side (OpenGL-convention map)
 
     float3x3 TBN = CotangentFrame(N, p.worldPosition, uv);
-    return normalize(mul(tn, TBN)); // tn.x * T + tn.y * B + tn.z * N
+    float3 bumped = normalize(mul(tn, TBN)); // tn.x * T + tn.y * B + tn.z * N
+
+    // A negative normal slice is a vertex with no normal map, see MaterialVertexData::Untextured. The slice clamps to 0 in the sample above, which is some other material's map, so the result is chosen with a select
+    // rather than a branch around the sample, which takes screen space derivatives
+    return p.textureIndices.y > -0.5f ? bumped : N;
 }

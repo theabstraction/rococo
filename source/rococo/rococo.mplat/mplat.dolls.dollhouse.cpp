@@ -77,10 +77,8 @@ namespace Rococo::Dolls
 		{
 			constexpr size_t nColours = sizeof(sectionColours) / sizeof(RGBAb);
 
-			MaterialVertexData material;
-			material.colour = sectionColours[((size_t)dollMaterialIndex) % nColours];
-			material.gloss = 0.1f;
-			return material;
+			// No slices: a default slice is slice 0, so the placeholder would be bumped by the normal map of material 0 and take its metalness, which is the cold grey metal look of a doll without its textures
+			return MaterialVertexData::Untextured(sectionColours[((size_t)dollMaterialIndex) % nColours], 0.1f);
 		}
 
 		// The doll's UVs are used as they are. Direct3D and Unreal both put the texture origin at the top left, so no flip is expected.

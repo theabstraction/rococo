@@ -17,6 +17,7 @@
 
 using namespace Rococo;
 using namespace Rococo::Strings;
+using namespace Rococo::Graphics;
 using namespace Rococo::Animatrix;
 using namespace Rococo::Dolls::IK;
 using namespace Rococo::Sex::SEXML;
@@ -96,6 +97,7 @@ namespace
 				TestHotReload();
 				TestDollFile();
 				TestLighting();
+				TestStageMaterials();
 				TestStatusLine();
 			}
 			catch (IException& ex)
@@ -951,11 +953,66 @@ namespace
 			Fresh();
 		}
 
+		// ---- The floor ----
+
+		// The track, its lines and the steps are flat colour. A vertex that names no material slice is given slice 0, the first material of the array, whose normal map then bumps the floor (stretched over the whole quad, which shows as stripes
+		// in the lit and shadowed floor) and whose ORM map makes it metal, so every vertex must name none, and the flat floor must not cast the shadow it is lit by
+		void TestStageMaterials()
+		{
+			SelfTestPrintf("Animatrix stage materials:\n");
+
+			Fresh();
+			host.AdvanceFrames(2);
+
+			const cstr names[] = { TRACK_MESH, MARKER_MESH, STEPS_MESH };
+			for (cstr name : names)
+			{
+				ID_SYS_MESH id;
+				AABB bounds;
+				bool found = platform.graphics.meshes.TryGetByName(name, id, bounds);
+				Check(found, "the stage has its %s mesh", name);
+				if (!found) continue;
+
+				size_t nTriangles = 0;
+				const VertexTriangle* triangles = platform.graphics.meshes.GetTriangles(id, nTriangles);
+				Check(triangles != nullptr && nTriangles > 0, "the %s mesh can be read back, %llu triangles", name, (unsigned long long)nTriangles);
+
+				size_t nBumped = 0, nBlended = 0, nVertices = 0;
+				for (size_t i = 0; triangles && i < nTriangles; i++)
+				{
+					const ObjectVertex* corners[3] = { &triangles[i].a, &triangles[i].b, &triangles[i].c };
+					for (const ObjectVertex* v : corners)
+					{
+						nVertices++;
+						if (v->material.txNormalId.ToFloat() >= 0.0f || v->material.txColourId.ToFloat() >= 0.0f) nBumped++;
+						if (v->material.colour.alpha != 0) nBlended++;
+					}
+				}
+
+				Check(nBumped == 0, "no vertex of the %s mesh names a colour or normal slice, so none takes the maps of material 0: %llu of %llu do", name, (unsigned long long)nBumped, (unsigned long long)nVertices);
+				Check(nBlended == 0, "no vertex of the %s mesh blends a material texture over its colour: %llu of %llu do", name, (unsigned long long)nBlended, (unsigned long long)nVertices);
+			}
+		}
+
 		// ---- What the platform logs ----
 
 		void TestStatusLine()
 		{
 			SelfTestPrintf("Animatrix status line:\n");
+
+			// A doll that has its file but not its textures says why in the status line, and says what to do if there was no -assets:
+			if (*host.DollError() == 0)
+			{
+				Check(host.LoadPreset(host.PresetPingPath()), "the preset loads again to read the status line it leaves");
+				StageTelemetry t;
+				host.GetTelemetry(t);
+				bool saysUntextured = strstr(host.Status(), "untextured") != nullptr;
+				Check(saysUntextured == (t.untexturedSections > 0), "the status line says the doll is untextured exactly when sections lack their texture (%d do): %s", t.untexturedSections, host.Status());
+				if (t.untexturedSections > 0 && options.assets.length() == 0)
+				{
+					Check(strstr(host.Status(), "-assets:") != nullptr, "without -assets: the status line tells her how to get the textures");
+				}
+			}
 
 			platform.graphics.gui.LogMessage("%s", "Animatrix self-test message");
 			host.AdvanceFrames(1);

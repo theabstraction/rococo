@@ -134,6 +134,19 @@ namespace Rococo::Graphics
 		TextureSliceId txColourId;
 		TextureSliceId txNormalId;
 		float gloss = 0;
+
+		// A flat coloured material with no textures. A default TextureSliceId is slice 0, which is the first material of the material array, so a vertex that sets only a colour is still
+		// given that material's normal map (bumping the surface by whatever the map holds, stretched over the uv of the mesh) and its ORM map (its metalness and occlusion). A negative
+		// slice means 'none' to GetBumpedWorldNormal and SampleMaterialOrm in mplat.api.hlsl. The colour alpha is the blend of the material texture over the colour, so it is 0
+		static MaterialVertexData Untextured(RGBAb flatColour, float gloss)
+		{
+			MaterialVertexData material;
+			material.colour = RGBAb(flatColour.red, flatColour.green, flatColour.blue, 0);
+			material.txColourId = TextureSliceId(-1);
+			material.txNormalId = TextureSliceId(-1);
+			material.gloss = gloss;
+			return material;
+		}
 	};
 	static_assert(sizeof(MaterialVertexData) == 16);
 
