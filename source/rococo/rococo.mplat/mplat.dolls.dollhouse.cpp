@@ -758,7 +758,8 @@ namespace Rococo::Dolls
 							b.leaderSubModel = leader->subModel;
 						}
 
-						IK::CopyIKCorrections(*leaderPose, *pose, { b.leaderMap.data(), b.leaderMap.size() });
+						// The shared bones take the leader's skinning matrices, so the seams where the follower's mesh meets the leader's stay closed even where their skeletons were bound with different bone lengths
+						IK::FollowLeaderPose(*leaderPose, *pose, { b.leaderMap.data(), b.leaderMap.size() });
 					}
 				}
 
@@ -3189,6 +3190,72 @@ namespace Rococo::Dolls
 
 					renderer.Meshes().SetShadowCasting(meshId, castsShadows);
 				}
+			}
+
+			int32 FoldSkinWeights(IdDollModel dollId, const fstring& subModelName, const fstring& helperBones) override
+			{
+				int32 subModelIndex;
+				cstr dollName;
+				const Geometry::ISubModel& subModel = FindSubModel("FoldSkinWeights", dollId, subModelName, OUT subModelIndex, OUT dollName);
+
+				// Bound bodies keep a copy of the palette bones, which the new skin changes, so the weights are folded before any body is bound
+				if (hasBoundBodies)
+				{
+					const Geometry::ISubModel* target = &subModel;
+					bool isBound = false;
+					Components::API::ForISkeletonComponent::ForEach([target, &isBound](ROID, ISkeletonComponent& skeleton)
+						{
+							if (skeleton.DollSubModel() == target)
+							{
+								isBound = true;
+								return EFlowLogic::BREAK;
+							}
+							return EFlowLogic::CONTINUE;
+						}
+					);
+
+					if (isBound)
+					{
+						Throw(0, "IDollHouse.FoldSkinWeights: sub model %s of %s is bound to a body. Fold its weights before BindSkinnedBody", subModel.Name(), dollName);
+					}
+				}
+
+				auto bones = subModel.GetBoneArray();
+				std::vector<int32> foldTargets(bones.nElements);
+				int32 foldedBones = 0;
+				AutoFree<Skinning::ISubModelSkin> skin;
+
+				try
+				{
+					foldedBones = Skinning::MapSkinFolds(bones, helperBones, foldTargets.data(), (int32)foldTargets.size());
+					skin = Skinning::BuildSubModelSkin(subModel.Lod(0), (int32)bones.nElements, BoneMatrices::BONE_MATRIX_CAPACITY, { foldTargets.data(), foldTargets.size() });
+				}
+				catch (IException& ex)
+				{
+					Throw(ex.ErrorCode(), "IDollHouse.FoldSkinWeights: %s", ex.Message());
+				}
+
+				char skinnedMeshName[MAX_FQ_NAME_LEN + 1];
+				FormatSkinnedDollMeshName(skinnedMeshName, dollName, subModel.Name(), 0);
+
+				try
+				{
+					// The mesh keeps its id, so the bodies that draw it, and its shadow casting, are as they were. The renderer drops its sections, which are given back below
+					BakeBindPoseMesh(skinnedMeshName, subModel.Lod(0), skin);
+				}
+				catch (...)
+				{
+					// If the failure was part way through the mesh, then the mesh builder is left expecting an End()
+					meshes.Clear();
+					throw;
+				}
+
+				SkinKey key(dollId.value, subModelIndex);
+				auto paletteBones = skin->PaletteBones();
+				skinnedSubModels[key].paletteBones.assign(paletteBones.data, paletteBones.data + paletteBones.nElements);
+
+				ApplySectionLooks(dollId, subModel, subModelIndex, dollName);
+				return foldedBones;
 			}
 
 			boolean32 GetBoneWorld(ROID entityId, const fstring& boneName, Matrix4x4& world) override

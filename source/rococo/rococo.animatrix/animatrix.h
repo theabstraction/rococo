@@ -49,6 +49,7 @@ namespace Rococo::Animatrix
 	{
 		MAX_DOLL_FOLLOWERS = 4,   // Sub models that follow the IK of the body, such as a Face and Hair
 		MAX_DOLL_SECTIONS = 32,   // Section textures and visibility
+		MAX_DOLL_SKIN_FOLDS = 4,  // Sub models whose helper bones are folded into their ancestors
 		MAX_STAGE_STEPS = 8       // Steps across the track
 	};
 
@@ -64,6 +65,13 @@ namespace Rococo::Animatrix
 		bool alphaClip = false;
 		bool hidden = false;
 		bool twoSided = false;   // Backs of the faces drawn too, as hair cards want
+	};
+
+	// The helper bones of a sub model, such as twist and corrective bones that nothing animates, whose skin weights are given to their nearest ancestors that are not helpers (IDollHouse.FoldSkinWeights)
+	struct SkinFoldSettings
+	{
+		HString subModel;
+		HString helperBones; // Bone names separated by spaces or commas, in which * matches any run of characters
 	};
 
 	// The doll and the names of its parts. Nothing here has a default: the SEXML file names every bone
@@ -84,6 +92,8 @@ namespace Rococo::Animatrix
 		bool armSwing = true;                // False: the arms are not given to the walk
 		SectionSettings sections[MAX_DOLL_SECTIONS];
 		int32 sectionCount = 0;
+		SkinFoldSettings skinFolds[MAX_DOLL_SKIN_FOLDS];
+		int32 skinFoldCount = 0;
 	};
 
 	// A step across the whole width of the track, which the walk climbs and descends (IDollHouse.AddIKFloorStep)
@@ -159,7 +169,7 @@ namespace Rococo::Animatrix
 	// leaves config.doll for ResolveDollFile
 	void ParseConfig(cstr name, cstr sexmlText, AnimatrixConfig& config);
 
-	// Parses the text of a doll file, which holds one (Doll ...) and its (Section ...) directives and nothing else, into the doll settings
+	// Parses the text of a doll file, which holds one (Doll ...) and its (Section ...) and (SkinFold ...) directives and nothing else, into the doll settings
 	void ParseDollFile(cstr name, cstr sexmlText, DollSettings& doll);
 
 	// Loads the doll file of config.dollFile into config.doll. A blank pingOverride leaves config.dollFile as it is, and does nothing if that is blank too, the doll then being inline. Otherwise the override replaces the doll of the config, inline or not
@@ -223,6 +233,7 @@ namespace Rococo::Animatrix
 		bool stepsEnabled;
 		int32 texturedSections; // Doll sections given their colour texture
 		int32 untexturedSections; // Doll sections whose colour texture was not found, such as without -assets
+		int32 foldedSkinBones;  // Helper bones whose skin weights were folded into their ancestors, over all the (SkinFold ...) directives of the doll
 		Degrees viewYaw;        // 0 to 360: how far the view is turned about her up axis, anticlockwise seen from above
 		Degrees viewPitch;      // How far the view is tilted up from the camera's own elevation
 		float viewZoom;         // The camera's distance as a multiple of the config's

@@ -1,5 +1,5 @@
 // MarySue: the doll, the bones of her walk and the textures of her sections, for the animatrix presets that name this file with (Animatrix (DollFile "!animatrix/dolls/marysue.doll.sexml")), or -doll:marysue
-// The animatrix hot reloads this file when it is saved. Only (Doll ...) and (Section ...) belong here; unknown directives and attributes are errors, reported with their line in the status line of the panel
+// The animatrix hot reloads this file when it is saved. Only (Doll ...), (Section ...) and (SkinFold ...) belong here; unknown directives and attributes are errors, reported with their line in the status line of the panel
 
 // No bone name or path is known to the C++, they are all here. Legs and arms are bone chains, hip or shoulder to ankle or wrist. The Body walks and the followers copy its pose (IDollHouse.FollowIK)
 // ModelForward is the direction the doll faces in the model space of its bind pose. Pelvis is only read for the telemetry
@@ -19,6 +19,10 @@
 )
 
 // The textures of the sections, read from the cooked assets when the app has -assets:<dir> (e.g. -assets:D:\work\assets-cooked\), else from content\textures\dolls\. A missing texture is skipped and the section stays flat coloured
+// The helper bones of her Body: MetaHuman twist, corrective, muscle and finger helpers that nothing animates or solves, so they move rigidly with their parents. The renderer skins with four bones a vertex, and her vertices have up to twelve,
+// so their weights are given to their nearest ancestors that are not helpers (IDollHouse.FoldSkinWeights), rather than dropped onto whichever bones are left, which tore the crease of a raised thigh. * matches any run of characters
+(SkinFold (SubModel "Body") (Bones "*_twist_0* *_twistcor_0* *_correctiveroot_* *_fwd_* *_bck_* *_in_* *_out_* *_knee* *_bicep_* *_tricep_* *_scap_* *_pec_* *_latissimus_* wrist_inner_* wrist_outer_* *_bulge_* *_half_* *_side_* *_dip_* *_pip_* *_mcp_* *_palm_* *_palmmid_* *_slide_*"))
+
 (Section (SubModel "Body") (Index 0) (Colour "!textures/dolls/MarySue/V1/Body.dds") (Normal "!textures/dolls/MarySue/V1/Body_n.dds") (SRMF "!textures/dolls/MarySue/V1/Body_SRMF.dds"))
 (Section (SubModel "Face") (Index 0) (Colour "!textures/dolls/MarySue/V1/Head.dds") (Normal "!textures/dolls/MarySue/V1/Head_n.dds") (SRMF "!textures/dolls/MarySue/V1/Head_SRMF.dds"))
 (Section (SubModel "Face") (Index 1) (Colour "!textures/dolls/MarySue/V1/Teeth_Color.dds") (Normal "!textures/dolls/MarySue/V1/Teeth_n.dds"))

@@ -150,6 +150,7 @@ namespace
 		WalkStatus status = {};
 		int32 texturedSections = 0;
 		int32 untexturedSections = 0;
+		int32 foldedSkinBones = 0;
 		float pelvisHeight = 0;
 
 		Vec3 cameraTarget{ 0, 0, 1 };
@@ -440,6 +441,19 @@ namespace
 			hasDoll = false;
 		}
 
+		// Folds the skin weights of the helper bones of the sub models, before the bodies are bound to the skins
+		void ApplySkinFolds()
+		{
+			auto& dolls = platform.world.dollHouse;
+			auto& doll = config.doll;
+			foldedSkinBones = 0;
+			for (int32 i = 0; i < doll.skinFoldCount; i++)
+			{
+				auto& f = doll.skinFolds[i];
+				foldedSkinBones += dolls.FoldSkinWeights(dollModelId, to_fstring(f.subModel), to_fstring(f.helperBones));
+			}
+		}
+
 		void ApplySections()
 		{
 			auto& dolls = platform.world.dollHouse;
@@ -535,6 +549,7 @@ namespace
 			try
 			{
 				dollModelId = dolls.LoadDoll(to_fstring(doll.path));
+				ApplySkinFolds();
 				ApplySections();
 
 				Matrix4x4 model = HeadingMatrix(doll.modelForward, direction > 0 ? 0.0f : 180.0f, StartPosition());
@@ -824,6 +839,11 @@ namespace
 				auto& t = b.sections[i];
 				if (!Eq(s.subModel, t.subModel) || s.index != t.index || !Eq(s.colour, t.colour) || !Eq(s.normal, t.normal) || !Eq(s.srmf, t.srmf) || !Eq(s.hairTangent, t.hairTangent) || s.alphaClip != t.alphaClip || s.hidden != t.hidden || s.twoSided != t.twoSided) return false;
 			}
+			if (a.skinFoldCount != b.skinFoldCount) return false;
+			for (int32 i = 0; i < a.skinFoldCount; i++)
+			{
+				if (!Eq(a.skinFolds[i].subModel, b.skinFolds[i].subModel) || !Eq(a.skinFolds[i].helperBones, b.skinFolds[i].helperBones)) return false;
+			}
 			return true;
 		}
 
@@ -1062,6 +1082,7 @@ namespace
 			t.stepsEnabled = stepsEnabled;
 			t.texturedSections = texturedSections;
 			t.untexturedSections = untexturedSections;
+			t.foldedSkinBones = foldedSkinBones;
 			t.viewYaw = viewYaw;
 			t.viewPitch = viewPitch;
 			t.viewZoom = viewZoom;

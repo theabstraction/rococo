@@ -73,6 +73,10 @@ namespace
 				StageTelemetry t;
 				host.GetTelemetry(t);
 				SelfTestPrintf("  %d doll sections textured, %d without their texture%s\n", t.texturedSections, t.untexturedSections, options.assets.length() > 0 ? "" : " (no -assets:)");
+				if (*host.DollError() == 0 && baseline.doll.skinFoldCount > 0)
+				{
+					Check(t.foldedSkinBones > 0, "the (SkinFold ...) directives of the doll file fold %d helper bones into their ancestors", t.foldedSkinBones);
+				}
 				if (options.assets.length() > 0 && *host.DollError() == 0)
 				{
 					Check(t.texturedSections > 0, "with -assets:%s the folder named by the doll file supplies %d textured sections", options.assets.c_str(), t.texturedSections);
@@ -781,6 +785,11 @@ namespace
 
 		static bool SameBones(const DollSettings& a, const DollSettings& b)
 		{
+			if (a.skinFoldCount != b.skinFoldCount) return false;
+			for (int32 i = 0; i < a.skinFoldCount; i++)
+			{
+				if (!Eq(a.skinFolds[i].subModel, b.skinFolds[i].subModel) || !Eq(a.skinFolds[i].helperBones, b.skinFolds[i].helperBones)) return false;
+			}
 			return Eq(a.path, b.path) && Eq(a.assetFolder, b.assetFolder) && Eq(a.body, b.body) && Eq(a.leftLeg, b.leftLeg) && Eq(a.rightLeg, b.rightLeg) && Eq(a.spine, b.spine) && a.sectionCount == b.sectionCount;
 		}
 

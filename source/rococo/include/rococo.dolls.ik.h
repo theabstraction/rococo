@@ -523,6 +523,14 @@ namespace Rococo::Dolls::IK
 	// map[i] is the leader bone of follower bone i, or -1, as MapBonesByName builds it
 	ROCOCO_DOLLS_API void CopyIKCorrections(const Skinning::ISkeletonPose& leader, Skinning::ISkeletonPose& follower, ArrayInternal<int32> map);
 
+	// Poses the bones of the follower that have a leader bone (map[i] >= 0) so that each has the leader bone's skinning matrix (ISkeletonPose::GetSkinMatrix), IK corrections included, and so moves as the leader bone does.
+	// Bones of the follower without a leader bone are carried by their parents. This is what a face or hair skinned to its own skeleton needs to stay on the body: where their meshes meet the body's, the vertices have
+	// the same bind position and the same bones, so they move together even where the follower's skeleton was bound with other bone lengths, as the lower spine of the Face of a MetaHuman is.
+	// Copying local transforms or IK corrections (CopyIKCorrections) moves the follower's bones by the same rotations about its own bind pose, and so opens a seam wherever the bind poses differ.
+	// The pose is set in the follower's IK layer, replacing the corrections of the mapped bones, so call it after ClearIKCorrections and before the follower's own rig solves, such as for its eyes. It replaces CopyIKCorrections, which it does not need.
+	// map[i] is the leader bone of follower bone i, or -1, as MapBonesByName builds it. Throws if the map does not have an entry for each follower bone
+	ROCOCO_DOLLS_API void FollowLeaderPose(const Skinning::ISkeletonPose& leader, Skinning::ISkeletonPose& follower, ArrayInternal<int32> map);
+
 	// Fills the map for CopyIKCorrections: one entry per follower bone. Returns the number of bones matched
 	ROCOCO_DOLLS_API int32 MapBonesByName(ArrayInternal<Geometry::Bone> leaderBones, ArrayInternal<Geometry::Bone> followerBones, int32* map, int32 mapCapacity);
 }

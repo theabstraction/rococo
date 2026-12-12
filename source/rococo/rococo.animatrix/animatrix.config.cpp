@@ -339,6 +339,31 @@ namespace
 		}
 	}
 
+	void ParseSkinFold(const ISEXMLDirective& d, Animatrix::DollSettings& doll)
+	{
+		if (doll.skinFoldCount >= Animatrix::MAX_DOLL_SKIN_FOLDS)
+		{
+			ThrowSex(d.S(), "At most %d (SkinFold ...) directives", (int32) Animatrix::MAX_DOLL_SKIN_FOLDS);
+		}
+
+		auto& f = doll.skinFolds[doll.skinFoldCount++];
+		f = Animatrix::SkinFoldSettings();
+
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "SubModel")) f.subModel = GetString(a);
+			else if (Eq(name, "Bones")) f.helperBones = GetString(a);
+			else ThrowUnknown(d, a);
+		}
+
+		if (f.subModel.length() == 0 || f.helperBones.length() == 0)
+		{
+			ThrowSex(d.S(), "(SkinFold ...) needs a (SubModel <name>) and (Bones <helper bone patterns>)");
+		}
+	}
+
 	void ParseStage(const ISEXMLDirective& d, Animatrix::StageSettings& stage)
 	{
 		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
@@ -587,12 +612,13 @@ namespace Rococo::Animatrix
 					if (Eq(fqName, "Animatrix")) ParseAnimatrix(d, config);
 					else if (Eq(fqName, "Doll")) { ParseDoll(d, config.doll); hasDoll = true; }
 					else if (Eq(fqName, "Section")) ParseSection(d, config.doll);
+					else if (Eq(fqName, "SkinFold")) ParseSkinFold(d, config.doll);
 					else if (Eq(fqName, "Stage")) ParseStage(d, config.stage);
 					else if (Eq(fqName, "Step")) ParseStep(d, config.stage);
 					else if (Eq(fqName, "Playback")) ParsePlayback(d, config.playback);
 					else if (Eq(fqName, "Lighting")) ParseLighting(d, config.lighting);
 					else if (Eq(fqName, "Walk")) ParseWalk(d, config.walk);
-					else ThrowSex(d.S(), "Unknown directive (%s ...). Known: Animatrix, Doll, Section, Stage, Step, Playback, Lighting, Walk", fqName);
+					else ThrowSex(d.S(), "Unknown directive (%s ...). Known: Animatrix, Doll, Section, SkinFold, Stage, Step, Playback, Lighting, Walk", fqName);
 				}
 
 				bool isDollFile = config.dollFile.length() > 0;
@@ -601,9 +627,9 @@ namespace Rococo::Animatrix
 					ThrowSex(items.S(), "The file has no (Doll ...) directive and no (Animatrix (DollFile \"<ping path>\"))");
 				}
 
-				if (isDollFile && (hasDoll || config.doll.sectionCount > 0))
+				if (isDollFile && (hasDoll || config.doll.sectionCount > 0 || config.doll.skinFoldCount > 0))
 				{
-					ThrowSex(items.S(), "The doll is given by both (DollFile \"%s\") and inline (Doll ...) or (Section ...) directives. Use one or the other", config.dollFile.c_str());
+					ThrowSex(items.S(), "The doll is given by both (DollFile \"%s\") and inline (Doll ...), (Section ...) or (SkinFold ...) directives. Use one or the other", config.dollFile.c_str());
 				}
 
 				if (!isDollFile)
@@ -626,7 +652,8 @@ namespace Rococo::Animatrix
 					cstr fqName = d.FQName();
 					if (Eq(fqName, "Doll")) { ParseDoll(d, doll); hasDoll = true; }
 					else if (Eq(fqName, "Section")) ParseSection(d, doll);
-					else ThrowSex(d.S(), "Unknown directive (%s ...) in a doll file. Known: Doll, Section", fqName);
+					else if (Eq(fqName, "SkinFold")) ParseSkinFold(d, doll);
+					else ThrowSex(d.S(), "Unknown directive (%s ...) in a doll file. Known: Doll, Section, SkinFold", fqName);
 				}
 
 				if (!hasDoll)
@@ -717,6 +744,15 @@ namespace Rococo::Animatrix
 			b.AddAtomicAttribute("AlphaClip", s.alphaClip);
 			b.AddAtomicAttribute("Hidden", s.hidden);
 			b.AddAtomicAttribute("TwoSided", s.twoSided);
+			b.CloseDirective();
+		}
+
+		for (int32 i = 0; i < doll.skinFoldCount; i++)
+		{
+			auto& f = doll.skinFolds[i];
+			b.AddDirective("SkinFold");
+			b.AddStringLiteral("SubModel", f.subModel.c_str());
+			b.AddStringLiteral("Bones", f.helperBones.c_str());
 			b.CloseDirective();
 		}
 	}

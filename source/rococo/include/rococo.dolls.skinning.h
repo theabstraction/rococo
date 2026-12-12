@@ -26,6 +26,21 @@ namespace Rococo::Dolls::Skinning
 	// Unused slots have weight 0 and the bone index of the heaviest influence, so the index is always valid.
 	[[nodiscard]] ROCOCO_DOLLS_API SkinWeights4 SelectTopInfluences(const Geometry::Influence* influences, int32 count);
 
+	// ---- Skin folding ----
+	// A skeleton can have helper bones that nothing animates, such as the twist and corrective bones of a MetaHuman, which sit at their bind pose and move rigidly with their parent.
+	// A vertex can have more influences than the four the renderer skins with, and dropping a helper bone's weight shifts it onto whichever bones are kept, such as the pelvis, tearing the mesh where neighbouring vertices lose different amounts.
+	// Folding gives the weight of each helper bone to the nearest ancestor that is not a helper before the four heaviest influences are chosen. As a helper moves rigidly with that ancestor, a vertex skinned with its folded weights is where it would be with all its influences.
+	// Fold only bones that are never animated or solved by IK, as the folded weight no longer follows the helper itself. Which bones those are is known to the doll's configuration, not the C++.
+
+	// Fills foldTargets[i], for every bone i, with the bone that takes its weight: i itself, or, for a bone whose name matches one of the helper patterns, the nearest ancestor whose name does not match.
+	// helperPatterns is a list of bone names separated by spaces or commas, in which * matches any run of characters, such as "*_twist_0* *_correctiveroot_*". Matching ignores case. A blank list folds nothing.
+	// Returns the number of bones that fold into another. Throws if the capacity is less than the bone count, a pattern matches no bone, or a root bone matches, as it has no ancestor to take its weight
+	[[nodiscard]] ROCOCO_DOLLS_API int32 MapSkinFolds(ArrayInternal<Geometry::Bone> bones, cstr helperPatterns, int32* foldTargets, int32 capacity);
+
+	// As SelectTopInfluences above, but each influence is first moved to foldTargets[boneId], as MapSkinFolds fills it, so the weights of the helper bones of a vertex add to their ancestors before the four heaviest are kept.
+	// An empty foldTargets folds nothing. A bone index beyond the end of foldTargets is kept as it is
+	[[nodiscard]] ROCOCO_DOLLS_API SkinWeights4 SelectTopInfluences(const Geometry::Influence* influences, int32 count, ArrayInternal<int32> foldTargets);
+
 	// The skin of one LOD of a sub model
 	ROCOCO_INTERFACE ISubModelSkin
 	{
@@ -42,6 +57,10 @@ namespace Rococo::Dolls::Skinning
 	// A character with several hundred bones typically has vertices influenced by fewer than all of them, and the palette is sized to what the mesh uses.
 	// Throws if the palette would be larger than paletteCapacity. The caller owns the result and has to call Free() on it
 	[[nodiscard]] ROCOCO_DOLLS_API ISubModelSkin* BuildSubModelSkin(const Geometry::ILod& lod, int32 boneCount, uint32 paletteCapacity);
+
+	// As BuildSubModelSkin above, folding the weights of helper bones into their ancestors (MapSkinFolds) before the top four influences of each vertex are chosen. Folded helpers that are left with no weight drop out of the palette.
+	// An empty foldTargets folds nothing. Throws as BuildSubModelSkin does, and if foldTargets is not empty and does not have boneCount entries, or a target is not a bone index
+	[[nodiscard]] ROCOCO_DOLLS_API ISubModelSkin* BuildSubModelSkin(const Geometry::ILod& lod, int32 boneCount, uint32 paletteCapacity, ArrayInternal<int32> foldTargets);
 
 	// The pose of a skeleton. Initially it is the bind pose, and each bone can be given a rotation relative to its bind pose, which is applied in the bone's own space about the bone's origin.
 	ROCOCO_INTERFACE ISkeletonPose
@@ -74,6 +93,12 @@ namespace Rococo::Dolls::Skinning
 		// The translation is the position of the bone's origin, and at the bind pose it is BindOrigin(bone). To place something at a bone of a doll body, such as a first person camera at the head, multiply by the model matrix of the body.
 		// Throws if the bone index is out of range
 		[[nodiscard]] virtual Matrix4x4 GetBoneWorld(int32 bone) const = 0;
+
+		// Returns bindWorld(bone), the transform of the bone in the doll's model space at the bind pose. Its translation is BindOrigin(bone). Throws if the bone index is out of range
+		[[nodiscard]] virtual Matrix4x4 GetBindWorld(int32 bone) const = 0;
+
+		// Returns the skinning matrix of the bone as it is posed now, IK corrections included: GetBoneWorld(bone) * inverse(bindWorld(bone)), the matrix ComputePalette gives for the bone. It is the identity at the bind pose. Throws if the bone index is out of range
+		[[nodiscard]] virtual Matrix4x4 GetSkinMatrix(int32 bone) const = 0;
 
 		// ---- The IK layer, see rococo.dolls.ik.h ----
 		// The local transform of a bone is (bind pose local or SetLocalTransform override) * SetRotation rotation * IK correction. The correction is in the bone's own space, so it can rotate the bone about its origin or move it.

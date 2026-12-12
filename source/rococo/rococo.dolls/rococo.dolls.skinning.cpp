@@ -1,12 +1,18 @@
 #include <rococo.dolls.skinning.h>
 #include <rococo.maths.h>
 #include <vector>
+#include <ctype.h>
 
 using namespace Rococo::Dolls::Geometry;
 
 namespace Rococo::Dolls::Skinning
 {
 	SkinWeights4 SelectTopInfluences(const Influence* influences, int32 count)
+	{
+		return SelectTopInfluences(influences, count, ArrayInternal<int32>{ nullptr, 0 });
+	}
+
+	SkinWeights4 SelectTopInfluences(const Influence* influences, int32 count, ArrayInternal<int32> foldTargets)
 	{
 		struct Entry { int32 bone; int64 weight; };
 		Entry entries[Vertex::MAX_INFLUENCES];
@@ -19,10 +25,16 @@ namespace Rococo::Dolls::Skinning
 				continue;
 			}
 
+			int32 bone = influences[i].boneId;
+			if (bone >= 0 && (size_t)bone < foldTargets.nElements)
+			{
+				bone = foldTargets.data[bone];
+			}
+
 			bool merged = false;
 			for (int32 j = 0; j < nEntries; j++)
 			{
-				if (entries[j].bone == influences[i].boneId)
+				if (entries[j].bone == bone)
 				{
 					entries[j].weight += influences[i].weight;
 					merged = true;
@@ -32,7 +44,7 @@ namespace Rococo::Dolls::Skinning
 
 			if (!merged)
 			{
-				entries[nEntries++] = { influences[i].boneId, influences[i].weight };
+				entries[nEntries++] = { bone, influences[i].weight };
 			}
 		}
 
@@ -84,6 +96,125 @@ namespace Rococo::Dolls::Skinning
 		return result;
 	}
 
+	// True if the name matches the pattern, in which * matches any run of characters, ignoring case
+	[[nodiscard]] static bool MatchesPattern(cstr name, const char* pattern, size_t patternLength)
+	{
+		size_t n = 0, p = 0;
+		size_t starP = (size_t)-1, starN = 0;
+
+		while (name[n] != 0)
+		{
+			if (p < patternLength && pattern[p] == '*')
+			{
+				starP = p++;
+				starN = n;
+			}
+			else if (p < patternLength && tolower((unsigned char)pattern[p]) == tolower((unsigned char)name[n]))
+			{
+				p++;
+				n++;
+			}
+			else if (starP != (size_t)-1)
+			{
+				// Let the last star take one more character and try again from there
+				p = starP + 1;
+				n = ++starN;
+			}
+			else
+			{
+				return false;
+			}
+		}
+
+		while (p < patternLength && pattern[p] == '*')
+		{
+			p++;
+		}
+
+		return p == patternLength;
+	}
+
+	[[nodiscard]] static bool IsPatternSeparator(char c)
+	{
+		return c == ' ' || c == ',' || c == '\t' || c == '\r' || c == '\n';
+	}
+
+	int32 MapSkinFolds(ArrayInternal<Bone> bones, cstr helperPatterns, int32* foldTargets, int32 capacity)
+	{
+		if (capacity < (int32)bones.nElements || (bones.nElements > 0 && !foldTargets))
+		{
+			Throw(0, "MapSkinFolds: the map has room for %d bones, but the skeleton has %llu", capacity, (unsigned long long) bones.nElements);
+		}
+
+		struct Pattern { const char* text; size_t length; };
+		std::vector<Pattern> patterns;
+
+		for (const char* s = helperPatterns ? helperPatterns : ""; *s != 0; )
+		{
+			if (IsPatternSeparator(*s))
+			{
+				s++;
+				continue;
+			}
+
+			const char* start = s;
+			while (*s != 0 && !IsPatternSeparator(*s))
+			{
+				s++;
+			}
+			patterns.push_back({ start, (size_t)(s - start) });
+		}
+
+		std::vector<uint8> isHelper(bones.nElements, 0);
+
+		for (const Pattern& pattern : patterns)
+		{
+			int32 matches = 0;
+			for (size_t i = 0; i < bones.nElements; i++)
+			{
+				cstr name = bones.data[i].boneName;
+				if (name && MatchesPattern(name, pattern.text, pattern.length))
+				{
+					isHelper[i] = 1;
+					matches++;
+				}
+			}
+
+			if (matches == 0)
+			{
+				Throw(0, "MapSkinFolds: the helper pattern '%.*s' matched no bone", (int)pattern.length, pattern.text);
+			}
+		}
+
+		int32 folded = 0;
+		for (size_t i = 0; i < bones.nElements; i++)
+		{
+			int32 target = (int32)i;
+			while (target >= 0 && isHelper[target])
+			{
+				int32 parent = bones.data[target].parentBoneId;
+				if (parent >= target)
+				{
+					Throw(0, "MapSkinFolds: bone %d (%s) has parent %d. A parent has to precede its children", target, bones.data[target].boneName, parent);
+				}
+				target = parent;
+			}
+
+			if (target < 0)
+			{
+				Throw(0, "MapSkinFolds: bone %llu (%s) matches a helper pattern, but neither it nor any of its ancestors is a bone that can take its weight", (unsigned long long) i, bones.data[i].boneName);
+			}
+
+			foldTargets[i] = target;
+			if (target != (int32)i)
+			{
+				folded++;
+			}
+		}
+
+		return folded;
+	}
+
 	struct SubModelSkin : ISubModelSkin
 	{
 		std::vector<int32> paletteBones;
@@ -107,9 +238,30 @@ namespace Rococo::Dolls::Skinning
 
 	ISubModelSkin* BuildSubModelSkin(const ILod& lod, int32 boneCount, uint32 paletteCapacity)
 	{
+		return BuildSubModelSkin(lod, boneCount, paletteCapacity, ArrayInternal<int32>{ nullptr, 0 });
+	}
+
+	ISubModelSkin* BuildSubModelSkin(const ILod& lod, int32 boneCount, uint32 paletteCapacity, ArrayInternal<int32> foldTargets)
+	{
 		if (boneCount <= 0)
 		{
 			Throw(0, "BuildSubModelSkin: boneCount = %d", boneCount);
+		}
+
+		if (foldTargets.nElements > 0)
+		{
+			if (foldTargets.nElements != (size_t)boneCount)
+			{
+				Throw(0, "BuildSubModelSkin: there are %llu fold targets, but the bone count is %d", (unsigned long long) foldTargets.nElements, boneCount);
+			}
+
+			for (int32 bone = 0; bone < boneCount; bone++)
+			{
+				if (foldTargets.data[bone] < 0 || foldTargets.data[bone] >= boneCount)
+				{
+					Throw(0, "BuildSubModelSkin: bone %d folds into %d, which is not a bone index", bone, foldTargets.data[bone]);
+				}
+			}
 		}
 
 		auto vertices = lod.GetVertexArray();
@@ -121,7 +273,7 @@ namespace Rococo::Dolls::Skinning
 
 		for (size_t i = 0; i < vertices.nElements; i++)
 		{
-			skin->vertexWeights[i] = SelectTopInfluences(vertices.data[i].influences, Vertex::MAX_INFLUENCES);
+			skin->vertexWeights[i] = SelectTopInfluences(vertices.data[i].influences, Vertex::MAX_INFLUENCES, foldTargets);
 
 			for (int k = 0; k < 4; k++)
 			{
@@ -178,6 +330,7 @@ namespace Rococo::Dolls::Skinning
 	{
 		std::vector<int32> parents;
 		std::vector<Matrix4x4> bindLocal;
+		std::vector<Matrix4x4> bindWorld;
 		std::vector<Matrix4x4> inverseBindWorld;
 		std::vector<Matrix4x4> rotationDelta;
 		std::vector<Matrix4x4> localOverride;
@@ -201,8 +354,7 @@ namespace Rococo::Dolls::Skinning
 			bindOrigins.resize(n);
 			ikCorrection.assign(n, Matrix4x4::Identity());
 			hasIKCorrection.assign(n, 0);
-
-			std::vector<Matrix4x4> bindWorld(n);
+			bindWorld.resize(n);
 
 			for (size_t i = 0; i < n; i++)
 			{
@@ -323,6 +475,18 @@ namespace Rococo::Dolls::Skinning
 			}
 
 			return result;
+		}
+
+		Matrix4x4 GetBindWorld(int32 bone) const override
+		{
+			ValidateBone("GetBindWorld", bone);
+			return bindWorld[bone];
+		}
+
+		Matrix4x4 GetSkinMatrix(int32 bone) const override
+		{
+			ValidateBone("GetSkinMatrix", bone);
+			return GetBoneWorld(bone) * inverseBindWorld[bone];
 		}
 
 		Matrix4x4 GetBoneLocal(int32 bone) const override

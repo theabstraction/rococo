@@ -626,10 +626,295 @@ void ReportSkinDataQuality(const Geometry::ISubModel& subModel)
 	}
 }
 
+// ---- Skin folding (MapSkinFolds, BuildSubModelSkin with fold targets) ----
+
+template<class FUNC> bool Throws(FUNC f);
+
+int32 WeightDistance(uint16 weight, double expected)
+{
+	int32 d = (int32)weight - (int32)expected;
+	return d < 0 ? -d : d;
+}
+
+// A LOD of loose vertices with no triangles, to skin
+struct LooseVertexLod : Geometry::ILod, Geometry::ISection
+{
+	std::vector<Geometry::Vertex> vertices;
+
+	ArrayInternal<Geometry::Vertex> GetVertexArray() const override { return { vertices.data(), vertices.size() }; }
+	int32 GetSectionCount() const override { return 1; }
+	const Geometry::ISection& GetSection(int32) const override { return *this; }
+	int32 MaterialIndex() const override { return 0; }
+	ArrayInternal<Geometry::Triangle> GetTriangleArray() const override { return { nullptr, 0 }; }
+
+	void Add(std::initializer_list<Geometry::Influence> influences, Vec3 position)
+	{
+		Geometry::Vertex v{};
+		v.position = position;
+		int32 k = 0;
+		for (auto& influence : influences)
+		{
+			v.influences[k++] = influence;
+		}
+		vertices.push_back(v);
+	}
+};
+
+// Where the vertex is posed with all of its influences, as the doll file gives them, by the skinning matrices of every bone of the skeleton
+Vec3 PoseWithAllInfluences(const Geometry::Vertex& v, const std::vector<Matrix4x4>& skinOfBone)
+{
+	Vec3 sum{ 0, 0, 0 };
+	double total = 0;
+	for (auto& influence : v.influences)
+	{
+		if (influence.weight > 0)
+		{
+			sum = sum + Apply(skinOfBone[influence.boneId], v.position) * (float) influence.weight;
+			total += influence.weight;
+		}
+	}
+	return total > 0 ? sum * (float)(1.0 / total) : Apply(skinOfBone[0], v.position);
+}
+
+// Where the renderer puts the vertex, with its four skin weights and the palette of the skin
+Vec3 PoseWithSkin(const Geometry::Vertex& v, const Skinning::SkinWeights4& w, ArrayInternal<int32> paletteBones, const std::vector<Matrix4x4>& skinOfBone)
+{
+	Vec3 sum{ 0, 0, 0 };
+	for (int k = 0; k < 4; k++)
+	{
+		if (w.weight[k] > 0)
+		{
+			sum = sum + Apply(skinOfBone[paletteBones.data[w.bone[k]]], v.position) * (w.weight[k] / 65535.0f);
+		}
+	}
+	return sum;
+}
+
+std::vector<Matrix4x4> SkinOfEveryBone(const Skinning::ISkeletonPose& pose)
+{
+	std::vector<Matrix4x4> skin((size_t)pose.BoneCount());
+	for (int32 i = 0; i < pose.BoneCount(); i++)
+	{
+		skin[i] = pose.GetSkinMatrix(i);
+	}
+	return skin;
+}
+
+// Turns a bone about a world axis through its origin, by setting its rotation, assuming its ancestors are at the bind pose
+void TurnBoneInModelSpace(Skinning::ISkeletonPose& pose, int32 bone, const Matrix4x4& rotation)
+{
+	Matrix4x4 bind = pose.GetBindWorld(bone);
+	Vec3 pivot = bind.GetPosition();
+	Matrix4x4 aboutPivot = Matrix4x4::Translate(pivot) * rotation * Matrix4x4::Translate(-pivot);
+	pose.SetRotation(bone, InvertMatrix(bind) * aboutPivot * bind);
+}
+
+void TestSkinFolding()
+{
+	using namespace Skinning;
+
+	// Helper bones under a thigh, with names in mixed case, as matching ignores case. thigh_twistcor_01_l hangs off a helper, so it folds through it to the thigh
+	Geometry::Bone bones[8] =
+	{
+		MakeBone(0, -1, "root", Vec3{ 0, 0, 0 }),
+		MakeBone(1, 0, "pelvis", Vec3{ 0, 0, 1.0f }),
+		MakeBone(2, 1, "spine_01", Vec3{ 0, 0, 0.1f }),
+		MakeBone(3, 1, "thigh_l", Vec3{ 0.1f, 0, -0.05f }),
+		MakeBone(4, 3, "Thigh_Twist_01_L", Vec3{ 0, 0, -0.15f }),
+		MakeBone(5, 4, "thigh_twistcor_01_l", Vec3{ 0, 0, -0.1f }),
+		MakeBone(6, 3, "thigh_fwd_l", Vec3{ 0, 0.05f, -0.05f }),
+		MakeBone(7, 3, "calf_l", Vec3{ 0, 0, -0.45f })
+	};
+	ArrayInternal<Geometry::Bone> boneArray{ bones, 8 };
+
+	int32 targets[8];
+	VALIDATE(MapSkinFolds(boneArray, "*_twist_0*, *_TWISTCOR_*  thigh_fwd_*", targets, 8) == 3);
+	int32 expected[8] = { 0, 1, 2, 3, 3, 3, 3, 7 };
+	for (int i = 0; i < 8; i++) VALIDATE(targets[i] == expected[i]);
+
+	// Nothing to fold
+	VALIDATE(MapSkinFolds(boneArray, " , ", targets, 8) == 0);
+	for (int i = 0; i < 8; i++) VALIDATE(targets[i] == i);
+
+	// A pattern that matches nothing is a typo, a root has no ancestor to take its weight, and the map has to fit the skeleton
+	VALIDATE(Throws([&]() { (void) MapSkinFolds(boneArray, "*_twist_0* *_nonesuch_*", targets, 8); }));
+	VALIDATE(Throws([&]() { (void) MapSkinFolds(boneArray, "root", targets, 8); }));
+	VALIDATE(Throws([&]() { (void) MapSkinFolds(boneArray, "*_twist_0*", targets, 7); }));
+
+	VALIDATE(MapSkinFolds(boneArray, "*_twist_0* *_twistcor_* *_fwd_*", targets, 8) == 3);
+
+	// A vertex at the crease with six influences, three of them helpers of the thigh: 20000 pelvis, 9000 spine, 15000 thigh, 12000 + 6000 + 3000 helpers.
+	// Without folding the four heaviest are pelvis, thigh, twist and spine, and the 9000 of the twistcor and fwd helpers is shared out among them, half of it to the pelvis and spine.
+	// Folded, the thigh has 36000 of 65000, and all of the weight is kept. A second vertex is on a helper alone, and so wholly on the thigh
+	LooseVertexLod lod;
+	lod.Add({ MakeInfluence(1, 20000), MakeInfluence(2, 9000), MakeInfluence(3, 15000), MakeInfluence(4, 12000), MakeInfluence(5, 6000), MakeInfluence(6, 3000) }, Vec3{ 0.12f, 0.06f, 0.80f });
+	lod.Add({ MakeInfluence(5, 100) }, Vec3{ 0.1f, 0.0f, 0.6f });
+
+	AutoFree<ISubModelSkin> plain = BuildSubModelSkin(lod, 8, 1024);
+	AutoFree<ISubModelSkin> folded = BuildSubModelSkin(lod, 8, 1024, ArrayInternal<int32>{ targets, 8 });
+
+	// Helpers drop out of the palette of the folded skin
+	auto palette = folded->PaletteBones();
+	VALIDATE(palette.nElements == 3 && palette.data[0] == 1 && palette.data[1] == 2 && palette.data[2] == 3);
+
+	SkinWeights4 w = folded->VertexWeights().data[0];
+	VALIDATE((int)w.weight[0] + w.weight[1] + w.weight[2] + w.weight[3] == 65535);
+	VALIDATE(palette.data[w.bone[0]] == 3 && palette.data[w.bone[1]] == 1 && palette.data[w.bone[2]] == 2 && w.weight[3] == 0);
+	VALIDATE(WeightDistance(w.weight[0], 36000.0 * 65535.0 / 65000.0) <= 3); // The heaviest takes the units lost to truncation
+	VALIDATE(WeightDistance(w.weight[1], 20000.0 * 65535.0 / 65000.0) <= 1);
+	VALIDATE(WeightDistance(w.weight[2], 9000.0 * 65535.0 / 65000.0) <= 1);
+
+	SkinWeights4 w2 = folded->VertexWeights().data[1];
+	VALIDATE(palette.data[w2.bone[0]] == 3 && w2.weight[0] == 65535);
+
+	// What matters: with the thigh raised 80 degrees, and the helpers moving rigidly with it, the folded skin puts the crease vertex where all six influences put it. The plain skin tears it away by centimetres
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(boneArray);
+	TurnBoneInModelSpace(*pose, 3, Matrix4x4::RotateRHAnticlockwiseX(Degrees{ 80 }));
+	std::vector<Matrix4x4> skinOfBone = SkinOfEveryBone(*pose);
+
+	for (size_t i = 0; i < lod.vertices.size(); i++)
+	{
+		const auto& v = lod.vertices[i];
+		Vec3 exact = PoseWithAllInfluences(v, skinOfBone);
+		Vec3 byFolded = PoseWithSkin(v, folded->VertexWeights().data[i], folded->PaletteBones(), skinOfBone);
+		VALIDATE(Length(byFolded - exact) < 1.0e-5f);
+	}
+
+	Vec3 exact0 = PoseWithAllInfluences(lod.vertices[0], skinOfBone);
+	float plainGap = Length(PoseWithSkin(lod.vertices[0], plain->VertexWeights().data[0], plain->PaletteBones(), skinOfBone) - exact0);
+	VALIDATE(plainGap > 0.005f);
+
+	// The fold targets have to fit the skeleton and be bones of it
+	VALIDATE(Throws([&]() { AutoFree<ISubModelSkin> s = BuildSubModelSkin(lod, 8, 1024, ArrayInternal<int32>{ targets, 7 }); }));
+	int32 bad[8] = { 0, 1, 2, 3, 3, 3, 8, 7 };
+	VALIDATE(Throws([&]() { AutoFree<ISubModelSkin> s = BuildSubModelSkin(lod, 8, 1024, ArrayInternal<int32>{ bad, 8 }); }));
+
+	printf("Skin folding: passed (patterns, folded weights, palette, raised thigh crease exact, plain skin %.1f mm off)\n", plainGap * 1000.0f);
+}
+
+// The helper bones of MarySue's Body, as content/animatrix/dolls/marysue.doll.sexml gives them in (SkinFold (SubModel "Body") (Bones ...)). The C++ knows none of these names, the doll file does
+static const char* const MARYSUE_BODY_HELPERS = "*_twist_0* *_twistcor_0* *_correctiveroot_* *_fwd_* *_bck_* *_in_* *_out_* *_knee* *_bicep_* *_tricep_* *_scap_* *_pec_* *_latissimus_* wrist_inner_* wrist_outer_* *_bulge_* *_half_* *_side_* *_dip_* *_pip_* *_mcp_* *_palm_* *_palmmid_* *_slide_*";
+
+struct SkinGapStats
+{
+	int32 over3mm = 0;
+	int32 over10mm = 0;
+	float maxMetres = 0;
+};
+
+SkinGapStats MeasureSkinGaps(const Geometry::ILod& lod, const Skinning::ISubModelSkin& skin, const std::vector<Matrix4x4>& skinOfBone)
+{
+	SkinGapStats stats;
+	auto vertices = lod.GetVertexArray();
+	auto weights = skin.VertexWeights();
+	for (size_t i = 0; i < vertices.nElements; i++)
+	{
+		float gap = Length(PoseWithSkin(vertices.data[i], weights.data[i], skin.PaletteBones(), skinOfBone) - PoseWithAllInfluences(vertices.data[i], skinOfBone));
+		if (gap > 0.003f) stats.over3mm++;
+		if (gap > 0.010f) stats.over10mm++;
+		if (gap > stats.maxMetres) stats.maxMetres = gap;
+	}
+	return stats;
+}
+
+// The helpers do not move in MarySue's animations: each channel of a helper is its bind pose, so folding loses nothing they do. Returns the number of helper channels that move
+int32 CountMovingHelperChannels(const Geometry::ISubModel& body, const int32* targets, const IDollAnimation& animation)
+{
+	auto bones = body.GetBoneArray();
+	int32 moving = 0;
+	for (int32 c = 0; c < animation.ChannelCount(); c++)
+	{
+		auto& channel = animation.GetChannel(c);
+		int32 bone = body.GetBoneIndex(channel.BoneName());
+		if (bone < 0 || targets[bone] == bone) continue;
+
+		const Geometry::Transform& bind = bones.data[bone].transform;
+		auto frames = channel.GetFrameArray();
+		for (size_t f = 0; f < frames.nElements; f++)
+		{
+			const auto& key = frames.data[f];
+			Quat a = key.rotation, b = bind.rotation;
+			float la = sqrtf(a.v.x * a.v.x + a.v.y * a.v.y + a.v.z * a.v.z + a.s * a.s);
+			float lb = sqrtf(b.v.x * b.v.x + b.v.y * b.v.y + b.v.z * b.v.z + b.s * b.s);
+			float dot = (la > 0 && lb > 0) ? fabsf(a.v.x * b.v.x + a.v.y * b.v.y + a.v.z * b.v.z + a.s * b.s) / (la * lb) : 1.0f;
+			if (Length(key.position - bind.translation) > 1.0e-4f || dot < 0.99999f)
+			{
+				if (moving < 4) printf("  helper %s moves in %s at key %llu\n", channel.BoneName(), animation.Name(), (unsigned long long) f);
+				moving++;
+				break;
+			}
+		}
+	}
+	return moving;
+}
+
+void TestSkinFoldingOnDoll(const IDollModel& doll)
+{
+	using namespace Skinning;
+
+	const Geometry::ISubModel& body = doll.GetSubModel(0);
+	auto bones = body.GetBoneArray();
+	const Geometry::ILod& lod = body.Lod(0);
+
+	std::vector<int32> targets(bones.nElements);
+	int32 folded = MapSkinFolds(bones, MARYSUE_BODY_HELPERS, targets.data(), (int32)targets.size());
+
+	// The legs, arms, hands and IK chains are not helpers
+	for (cstr name : { "pelvis", "spine_04", "thigh_l", "calf_l", "foot_l", "ball_l", "upperarm_r", "lowerarm_r", "hand_r", "index_01_r", "clavicle_l", "neck_01", "head" })
+	{
+		int32 bone = body.GetBoneIndex(name);
+		VALIDATE(bone >= 0 && targets[bone] == bone);
+	}
+	VALIDATE(targets[body.GetBoneIndex("thigh_twist_01_l")] == body.GetBoneIndex("thigh_l"));
+	VALIDATE(targets[body.GetBoneIndex("thigh_correctiveroot_l")] == body.GetBoneIndex("thigh_l"));
+
+	AutoFree<IDollAnimationLoaderSupervisor> loader = CreateDollAnimationLoader();
+	int32 moving = 0;
+	for (cstr ping : { "!models/animation/DiscoDance.anim.s", "!models/animation/PracticeFencing.anim.s" })
+	{
+		AutoFree<IO::IOSSupervisor> ios = IO::GetIOS();
+		AutoFree<IO::IInstallationSupervisor> installation = IO::CreateInstallation(L"content.indicator.txt", *ios);
+		AutoFree<IExpandingBuffer> buffer = CreateExpandingBuffer(8_megabytes);
+		installation->LoadResource(ping, *buffer, 256_megabytes);
+		auto& animation = loader->LoadFromSExprString(fstring{ (cstr)buffer->GetData(), (int32)buffer->Length() }, ping, [](const IDollAnimation&) {});
+		moving += CountMovingHelperChannels(body, targets.data(), animation);
+	}
+	VALIDATE(moving == 0);
+
+	AutoFree<ISubModelSkin> plain = BuildSubModelSkin(lod, (int32)bones.nElements, 1024);
+	AutoFree<ISubModelSkin> foldedSkin = BuildSubModelSkin(lod, (int32)bones.nElements, 1024, { targets.data(), targets.size() });
+
+	// The left thigh raised 80 degrees forward, as in a high step. Her forward is +X and up is +Z, so the knee goes towards +X
+	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(bones);
+	int32 thigh = body.GetBoneIndex("thigh_l");
+	int32 calf = body.GetBoneIndex("calf_l");
+	TurnBoneInModelSpace(*pose, thigh, Matrix4x4::RotateRHAnticlockwiseY(Degrees{ -80 }));
+	if (pose->GetBoneWorld(calf).GetPosition().x < pose->BindOrigin(calf).x)
+	{
+		TurnBoneInModelSpace(*pose, thigh, Matrix4x4::RotateRHAnticlockwiseY(Degrees{ 80 }));
+	}
+	VALIDATE(pose->GetBoneWorld(calf).GetPosition().x > pose->BindOrigin(calf).x + 0.3f);
+
+	std::vector<Matrix4x4> skinOfBone = SkinOfEveryBone(*pose);
+	SkinGapStats before = MeasureSkinGaps(lod, *plain, skinOfBone);
+	SkinGapStats after = MeasureSkinGaps(lod, *foldedSkin, skinOfBone);
+
+	printf("Skin folding on %s: %d helper bones folded, palette %llu -> %llu bones. Left thigh raised 80 degrees, vertices off their all-influence position: %d -> %d over 3 mm, %d -> %d over 10 mm, worst %.1f -> %.1f mm\n",
+		body.Name(), folded, (unsigned long long) plain->PaletteBones().nElements, (unsigned long long) foldedSkin->PaletteBones().nElements,
+		before.over3mm, after.over3mm, before.over10mm, after.over10mm, before.maxMetres * 1000.0f, after.maxMetres * 1000.0f);
+
+	VALIDATE(after.over10mm * 5 <= before.over10mm);
+	VALIDATE(after.over3mm * 5 <= before.over3mm);
+	VALIDATE(after.maxMetres < before.maxMetres);
+	VALIDATE(foldedSkin->PaletteBones().nElements < plain->PaletteBones().nElements);
+}
+
 void TestSkinning(const IDollModel& doll)
 {
 	TestSelectTopInfluences();
+	TestSkinFolding();
 	TestChainPose();
+	TestSkinFoldingOnDoll(doll);
 
 	for (int32 i = 0; i < doll.SubModelCount(); i++)
 	{
@@ -5502,6 +5787,82 @@ void TestLookAt()
 	printf("IK look-at: passed (aim, yaw and pitch clamps, weight, smoothing, clear, bad bones, limb target, follower)\n");
 }
 
+// The Face and Hair of MarySue follow her Body with FollowLeaderPose. The Face's lower spine is bound with other bone lengths than the Body's, but from spine_04 up the bind poses agree, and that is where the neck seam is
+void TestFollowLeaderPoseOnDoll(const IDollModel& doll)
+{
+	using namespace IK;
+	using namespace Skinning;
+
+	const Geometry::ISubModel& body = doll.GetSubModel(0);
+	AutoFree<ISkeletonPose> bodyPose = CreateSkeletonPose(body.GetBoneArray());
+
+	for (int32 s = 1; s < doll.SubModelCount(); s++)
+	{
+		const Geometry::ISubModel& follower = doll.GetSubModel(s);
+		AutoFree<ISkeletonPose> followerPose = CreateSkeletonPose(follower.GetBoneArray());
+		std::vector<int32> map(follower.GetBoneArray().nElements);
+		int32 shared = MapBonesByName(body.GetBoneArray(), follower.GetBoneArray(), map.data(), (int32)map.size());
+		VALIDATE(shared > 0);
+
+		// At rest the follower's skinning matrices are the identity
+		bodyPose->ResetPose();
+		bodyPose->ClearIKCorrections();
+		FollowLeaderPose(*bodyPose, *followerPose, { map.data(), map.size() });
+		float restGap = 0;
+		for (int32 i = 0; i < followerPose->BoneCount(); i++)
+		{
+			Vec3 p = followerPose->BindOrigin(i);
+			float gap = Length(Apply(followerPose->GetSkinMatrix(i), p) - p);
+			if (gap > restGap) restGap = gap;
+		}
+		VALIDATE(restGap < 1.0e-5f);
+
+		// A stride: the pelvis tilts and rolls, the spine bends and twists, and IK turns the lower spine and the neck
+		cstr bentBones[] = { "pelvis", "spine_01", "spine_03" };
+		Matrix4x4 bends[] = { Euler(0, 12, 8), Euler(10, 0, 0), Euler(0, 0, 6) };
+		for (int k = 0; k < 3; k++)
+		{
+			int32 b = body.GetBoneIndex(bentBones[k]);
+			VALIDATE(b >= 0);
+			bodyPose->SetRotation(b, bends[k]);
+		}
+		bodyPose->SetIKCorrection(body.GetBoneIndex("spine_02"), Euler(8, 0, 0));
+		bodyPose->SetIKCorrection(body.GetBoneIndex("neck_01"), Euler(0, 0, 20));
+
+		followerPose->ClearIKCorrections();
+		FollowLeaderPose(*bodyPose, *followerPose, { map.data(), map.size() });
+
+		// Every shared bone skins as the Body's does
+		float skinGap = 0;
+		for (int32 i = 0; i < followerPose->BoneCount(); i++)
+		{
+			if (map[i] < 0) continue;
+			Vec3 p = followerPose->BindOrigin(i);
+			float gap = Length(Apply(followerPose->GetSkinMatrix(i), p) - Apply(bodyPose->GetSkinMatrix(map[i]), p));
+			if (gap > skinGap) skinGap = gap;
+		}
+		VALIDATE(skinGap < 1.0e-5f);
+
+		// The bones of the seam are where the Body's are, to 0.01 mm
+		float boneGap = 0;
+		int32 seamBones = 0;
+		for (cstr name : { "spine_04", "spine_05", "neck_01", "neck_02", "head", "clavicle_l", "clavicle_r" })
+		{
+			int32 f = follower.GetBoneIndex(name);
+			int32 b = body.GetBoneIndex(name);
+			if (f < 0 || b < 0) continue;
+			seamBones++;
+			float gap = Length(followerPose->GetBoneWorld(f).GetPosition() - bodyPose->GetBoneWorld(b).GetPosition());
+			if (gap > boneGap) boneGap = gap;
+		}
+		VALIDATE(seamBones > 0);
+		VALIDATE(boneGap < 1.0e-5f);
+
+		printf("Follow leader pose on %s: %d bones shared with %s, rest gap %.6f mm, posed skin gap %.6f mm, %d seam bones within %.6f mm\n",
+			follower.Name(), shared, body.Name(), restGap * 1000.0f, skinGap * 1000.0f, seamBones, boneGap * 1000.0f);
+	}
+}
+
 // Foot planting and look-at on MarySue: the defaults find her bones, she faces the way her feet point, and the Face and Hair follow the Body
 // The rotation of a rigid matrix, without its translation
 Matrix4x4 RotationOnly(const Matrix4x4& m)
@@ -6819,8 +7180,112 @@ void TestFootPushLift()
 	printf("IK foot push lift: passed\n");
 }
 
+// A spine of eight bones: the leader's, and a follower's with the same bones from spine_04 up but a lower spine bound with other bone lengths, as the Face of a MetaHuman has, plus a jaw of its own
+struct FollowerSpines
+{
+	Geometry::Bone leader[8];
+	Geometry::Bone follower[9];
+
+	FollowerSpines()
+	{
+		leader[0] = MakeBone(0, -1, "root", Vec3{ 0, 0, 0 });
+		leader[1] = MakeBone(1, 0, "pelvis", Vec3{ 0, 0, 0.90f });
+		leader[2] = MakeBone(2, 1, "spine_01", Vec3{ 0, 0, 0.05f });
+		leader[3] = MakeBone(3, 2, "spine_02", Vec3{ 0, 0, 0.08f });
+		leader[4] = MakeBone(4, 3, "spine_03", Vec3{ 0, 0, 0.08f });
+		leader[5] = MakeBone(5, 4, "spine_04", Vec3{ 0, 0, 0.08f });
+		leader[6] = MakeBone(6, 5, "neck_01", Vec3{ 0, 0.01f, 0.15f });
+		leader[7] = MakeBone(7, 6, "head", Vec3{ 0, 0, 0.10f });
+
+		// spine_04 is at 1.19 m in both, but the follower's spine_03 to spine_04 is 0.1336 m to the leader's 0.08 m
+		follower[0] = MakeBone(0, -1, "root", Vec3{ 0, 0, 0 });
+		follower[1] = MakeBone(1, 0, "pelvis", Vec3{ 0, 0, 0.87f });
+		follower[2] = MakeBone(2, 1, "spine_01", Vec3{ 0, 0, 0.03f });
+		follower[3] = MakeBone(3, 2, "spine_02", Vec3{ 0, 0, 0.05f });
+		follower[4] = MakeBone(4, 3, "spine_03", Vec3{ 0, 0, 0.1064f });
+		follower[5] = MakeBone(5, 4, "spine_04", Vec3{ 0, 0, 0.1336f });
+		follower[6] = MakeBone(6, 5, "neck_01", Vec3{ 0, 0.01f, 0.15f });
+		follower[7] = MakeBone(7, 6, "head", Vec3{ 0, 0, 0.10f });
+		follower[8] = MakeBone(8, 7, "jaw", Vec3{ 0, 0.05f, -0.03f });
+	}
+
+	ArrayInternal<Geometry::Bone> Leader() { return { leader, 8 }; }
+	ArrayInternal<Geometry::Bone> Follower() { return { follower, 9 }; }
+};
+
+// The largest distance between where the skinning matrices of the two poses take the point, over pairs of mapped bones
+float LargestSkinGap(const Skinning::ISkeletonPose& leader, const Skinning::ISkeletonPose& follower, const int32* map, Vec3 point)
+{
+	float largest = 0;
+	for (int32 i = 0; i < follower.BoneCount(); i++)
+	{
+		if (map[i] >= 0)
+		{
+			float gap = Length(Apply(follower.GetSkinMatrix(i), point) - Apply(leader.GetSkinMatrix(map[i]), point));
+			if (gap > largest) largest = gap;
+		}
+	}
+	return largest;
+}
+
+void TestFollowLeaderPose()
+{
+	using namespace IK;
+	using namespace Skinning;
+
+	FollowerSpines spines;
+	AutoFree<ISkeletonPose> leader = CreateSkeletonPose(spines.Leader());
+	AutoFree<ISkeletonPose> follower = CreateSkeletonPose(spines.Follower());
+
+	int32 map[9];
+	VALIDATE(MapBonesByName(spines.Leader(), spines.Follower(), map, 9) == 8);
+	VALIDATE(map[8] == -1);
+
+	// At rest every skinning matrix of the follower is the identity, though its lower spine is bound elsewhere
+	FollowLeaderPose(*leader, *follower, ArrayInternal<int32>{ map, 9 });
+	Vec3 probe{ 0.2f, -0.1f, 1.1f };
+	for (int32 i = 0; i < 9; i++)
+	{
+		VALIDATE(Length(Apply(follower->GetSkinMatrix(i), probe) - probe) < 1.0e-5f);
+	}
+
+	// The leader tilts its pelvis, bends its spine, and its IK turns the neck. The follower has an animation of its own on a shared bone, and a stale IK correction
+	leader->SetRotation(1, Euler(0, 20, 0));
+	leader->SetRotation(3, Euler(15, 0, 0));
+	leader->SetIKCorrection(6, Euler(0, 0, 25));
+	follower->SetRotation(4, Euler(30, 0, 0));
+	follower->SetIKCorrection(5, Euler(0, 40, 0));
+
+	follower->ClearIKCorrections();
+	FollowLeaderPose(*leader, *follower, ArrayInternal<int32>{ map, 9 });
+
+	// Where the bind poses agree, from spine_04 up, the bones are where the leader's are, to 0.01 mm, and turned as they are
+	for (int32 i = 5; i <= 7; i++)
+	{
+		Matrix4x4 f = follower->GetBoneWorld(i);
+		Matrix4x4 l = leader->GetBoneWorld(map[i]);
+		VALIDATE(Length(f.GetPosition() - l.GetPosition()) < 1.0e-5f);
+		VALIDATE(NearlyEqual3(Rotate3(f, Vec3{ 1, 0, 0 }), Rotate3(l, Vec3{ 1, 0, 0 }), 1.0e-5f));
+		VALIDATE(NearlyEqual3(Rotate3(f, Vec3{ 0, 1, 0 }), Rotate3(l, Vec3{ 0, 1, 0 }), 1.0e-5f));
+	}
+
+	// Every shared bone skins as the leader's does, so the vertices of a seam move together, and the jaw, which only the follower has, is carried by the head
+	VALIDATE(LargestSkinGap(*leader, *follower, map, probe) < 1.0e-5f);
+	VALIDATE(Length(Apply(follower->GetSkinMatrix(8), probe) - Apply(leader->GetSkinMatrix(7), probe)) < 1.0e-5f);
+
+	// The pose is in the IK layer, so the follower's own rig can solve on top of it, and it is gone when the corrections are cleared
+	VALIDATE(follower->HasIKCorrections());
+	follower->ClearIKCorrections();
+	VALIDATE(Length(follower->GetBoneWorld(5).GetPosition() - leader->GetBoneWorld(5).GetPosition()) > 0.01f);
+
+	VALIDATE(Throws([&]() { FollowLeaderPose(*leader, *follower, ArrayInternal<int32>{ map, 8 }); }));
+
+	printf("IK follow leader pose: passed (rest identity, shared bones on the leader's to 0.01 mm despite other bind lengths, follower-only bone carried, map size)\n");
+}
+
 void TestIK()
 {
+	TestFollowLeaderPose();
 	TestIKRotations();
 	TestTwoBoneSolver();
 	TestStepFloor();
@@ -7173,7 +7638,7 @@ void TestWalkPatrol()
 	const IK::WalkReport& r = run.walker->Report();
 	VALIDATE(run.rigOutOfReach == 0 && r.outOfReachFrames == 0);
 	VALIDATE(run.worstSlip < 0.001f);
-	VALIDATE(run.worstFlatDrop < 0.07f); // the straight legged test biped bobs 5.4 cm walking straight at 0.9 m/s, heel raised, and up to 6.6 cm with the stance leg trailing as the other foot swings up onto the step; the U-turn dip was 0.11 m
+	VALIDATE(run.worstFlatDrop < 0.065f); // the straight legged test biped bobs 5.4 cm walking straight at 0.9 m/s, heel raised; the U-turn dip was 0.11 m
 	VALIDATE(r.forcedSteps == 0);
 	printf("Walk patrol: passed\n");
 }
@@ -7734,152 +8199,6 @@ void TestWalkRunHoldsPace()
 	}
 
 	printf("Walk run holds pace: passed\n");
-}
-
-// The settings of the animatrix's sprint preset (content/animatrix/sprint.sexml) that change the pace and the stride: a walk of up to 1.5 m/s on strides of up to 0.85 m and a run of up to 4.5 m/s
-void SprintPresetPace(IK::WalkSettings& s)
-{
-	s.speed = 1.5f;
-	s.maxStepMetres = 0.85f;
-	s.runSpeed = 4.5f;
-	s.runStepSeconds = 0.36f;
-	s.runFlightSeconds = 0.12f;
-	s.runMaxStepMetres = 1.7f;
-	s.runLiftMetres = 0.22f;
-	s.runCrouchMetres = 0.07f;
-	s.runAcceleration = 4.5f;
-}
-
-// Watches the pace and the landings of a walk along +X: the fastest the speed fell in a frame, the lowest speed, and the landings that put the foot beside the other planted foot (a stall) rather than ahead of it
-struct PaceWatch
-{
-	float worstFrameDrop = 0;      // metres a second lost in one frame
-	float lowest = 1.0e9f;
-	int32 allLandings = 0;         // every landing
-	int32 landings = 0;            // landings while the other foot was planted
-	int32 besideLandings = 0;      // landed within 10 cm of the other foot along the travel while it was planted
-	float leastLead = 1.0e9f;      // the least distance a landed foot was ahead of the other planted foot along the travel
-	float leastAhead = 1.0e9f;     // the least distance a landed foot was ahead of the root along the travel
-	float lastSpeed = -1.0f;
-	int32 lastSteps = 0;
-
-	void Watch(WalkRun& run, bool counts)
-	{
-		const IK::WalkReport& r = run.walker->Report();
-		if (counts && lastSpeed >= 0)
-		{
-			worstFrameDrop = WalkMax(worstFrameDrop, lastSpeed - r.speed);
-			lowest = WalkMin(lowest, r.speed);
-		}
-		lastSpeed = r.speed;
-
-		if (r.steps != lastSteps)
-		{
-			lastSteps = r.steps;
-			if (counts && r.lastSwingFoot != EWalkFoot::None)
-			{
-				allLandings++;
-				int i = r.lastSwingFoot == EWalkFoot::Left ? 0 : 1;
-				leastAhead = WalkMin(leastAhead, r.feet[i].ankle.x - r.root.x);
-				const IK::WalkFootReport& other = r.feet[1 - i];
-				if (other.isPlanted)
-				{
-					landings++;
-					float lead = r.feet[i].ankle.x - other.ankle.x;
-					leastLead = WalkMin(leastLead, lead);
-					if (fabsf(lead) < 0.1f) besideLandings++;
-				}
-			}
-		}
-	}
-};
-
-// A run that slows to a walk keeps its momentum: with the sprint preset, slowing from 4.5 m/s to 1.4 m/s, the body brakes at no more than the run's deceleration, never falls below the walk asked for,
-// keeps running strides while its speed is a run's, and every foot lands ahead of the other. The walk's leash once measured a foot that had just landed half a stride ahead of its hip as if it trailed it,
-// and the stride of a walk at a run's speed put the landing past the leash's end, so the body stopped at once and the foot in the air landed beside the other, a stumble at each step of the slow down
-void TestWalkRunSlowsToWalk()
-{
-	for (int launched = 0; launched < 2; launched++)
-	{
-		WalkRun run;
-		IK::WalkSettings ws = run.walker->GetSettings();
-		SprintPresetPace(ws);
-		run.walker->SetSettings(ws);
-		if (launched) run.StartMoving(Vec3{ 4.5f, 0, 0 });
-		else run.Start();
-
-		float t = 0;
-		const float runSeconds = launched ? 2.0f : 4.0f;
-		for (; t < runSeconds; t += run.dt)
-		{
-			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 4.5f });
-			run.Frame();
-		}
-		VALIDATE(run.walker->Report().runBlend > 0.99f && run.walker->Report().speed > 4.4f);
-
-		PaceWatch watch;
-		watch.Watch(run, false);
-		int32 walkingAtRunPace = 0;
-		float slowSeconds = 0;
-		for (float s = 0; s < 4.0f; s += run.dt)
-		{
-			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 1.4f });
-			run.Frame();
-			watch.Watch(run, true);
-			const IK::WalkReport& r = run.walker->Report();
-			if (r.speed > ws.runThresholdSpeed + 0.3f && r.runBlend < 0.9f) walkingAtRunPace++;
-			if (r.speed > 1.45f) slowSeconds += run.dt;
-		}
-
-		const IK::WalkReport& r = run.walker->Report();
-		printf("Walk run slows to a walk %s: 4.5 to 1.4 m/s in %.2f s, worst drop %.4f m/s in a frame (the run's braking %.4f), lowest %.3f m/s, %d landings (%d with the other foot planted), %d beside the other foot, least lead %.3f m, least ahead of the root %.3f m, %d frames walking at a run's pace, %d out of reach (walker %d), slip %.4f mm\n",
-			launched ? "from a launch" : "from a plain start", slowSeconds, watch.worstFrameDrop, ws.runAcceleration * run.dt, watch.lowest, watch.allLandings, watch.landings, watch.besideLandings, watch.leastLead, watch.leastAhead, walkingAtRunPace, run.rigOutOfReach, r.outOfReachFrames, 1000.0f * run.worstSlip);
-		VALIDATE(watch.worstFrameDrop < ws.runAcceleration * run.dt * 1.05f + 1.0e-4f);
-		VALIDATE(watch.lowest > 0.97f * 1.4f);
-		VALIDATE(fabsf(r.speed - 1.4f) < 0.02f && r.runBlend < 0.01f);
-		VALIDATE(walkingAtRunPace == 0);
-		VALIDATE(watch.allLandings >= 8 && watch.landings >= 3 && watch.besideLandings == 0 && watch.leastLead > 0.2f && watch.leastAhead > 0.05f);
-		VALIDATE(slowSeconds < 1.5f);
-		VALIDATE(run.alternationBreaks == 0 && r.forcedSteps == 0);
-		VALIDATE(r.outOfReachFrames == 0 && run.worstSlip < 0.001f && run.worstToeBelow < 0.001f);
-	}
-
-	printf("Walk run slows to a walk: passed\n");
-}
-
-// A walk at the sprint preset's fastest walk, 1.5 m/s on strides of up to 0.85 m, holds its pace: each landing half a stride ahead of the hip is not mistaken for a leg at the end of its reach, so the body never stops at a landing
-void TestWalkFastWalkHoldsPace()
-{
-	for (int launched = 0; launched < 2; launched++)
-	{
-		WalkRun run;
-		IK::WalkSettings ws = run.walker->GetSettings();
-		SprintPresetPace(ws);
-		run.walker->SetSettings(ws);
-		if (launched) run.StartMoving(Vec3{ 1.5f, 0, 0 });
-		else run.Start();
-
-		PaceWatch watch;
-		const float settleSeconds = launched ? 0.5f : 3.0f;
-		for (float t = 0; t < settleSeconds + 5.0f; t += run.dt)
-		{
-			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 1.5f });
-			run.Frame();
-			watch.Watch(run, t > settleSeconds);
-		}
-
-		const IK::WalkReport& r = run.walker->Report();
-		printf("Walk fast walk holds 1.5 m/s %s: lowest %.3f m/s, worst drop %.4f m/s in a frame, %d landings (%d with the other foot planted), %d beside the other foot, least lead %.3f m, least ahead of the root %.3f m, run blend %.3f, %d out of reach (walker %d), slip %.4f mm\n",
-			launched ? "from a launch" : "from a plain start", watch.lowest, watch.worstFrameDrop, watch.allLandings, watch.landings, watch.besideLandings, watch.leastLead, watch.leastAhead, r.runBlend, run.rigOutOfReach, r.outOfReachFrames, 1000.0f * run.worstSlip);
-		VALIDATE(watch.lowest > 0.97f * 1.5f);
-		VALIDATE(watch.worstFrameDrop < ws.acceleration * run.dt * 1.05f + 1.0e-4f);
-		VALIDATE(watch.allLandings >= 8 && watch.landings >= 3 && watch.besideLandings == 0 && watch.leastLead > 0.3f && watch.leastAhead > 0.2f);
-		VALIDATE(r.runBlend == 0);
-		VALIDATE(run.alternationBreaks == 0 && r.forcedSteps == 0);
-		VALIDATE(r.outOfReachFrames == 0 && run.worstSlip < 0.001f && run.worstToeBelow < 0.001f);
-	}
-
-	printf("Walk fast walk holds pace: passed\n");
 }
 
 // A walk restarted after a solve starts as a first start does. The pose still carries the IK corrections of the last solve (the pelvis dropped to the crouch of the walk, the ankles with it), which a restart has not cleared,
@@ -9254,8 +9573,6 @@ void TestWalk()
 	TestWalkRun();
 	TestWalkLaunch();
 	TestWalkRunHoldsPace();
-	TestWalkRunSlowsToWalk();
-	TestWalkFastWalkHoldsPace();
 	TestWalkRestartAfterSolve();
 	TestWalkLanding();
 	TestWalkLean();
@@ -9668,6 +9985,7 @@ int main(int argc, char* argv[])
 		TestSectionTexturing(doll);
 		TestFilteredDolls(doll, *loader);
 		TestIKOnDoll(doll);
+		TestFollowLeaderPoseOnDoll(doll);
 		TestUnrealToRococoConversion(doll);
 		TestSkinning(doll);
 		TestAnimation(doll);

@@ -515,6 +515,12 @@
 	/*  Turns shadow casting on or off for the meshes of LOD0 of a sub model, static and skinned, for every instance of the doll model. A derived doll has meshes of its own, so its shadows can be turned off, as for a first person body that should not shadow the view, while the source doll still casts shadows */
 	(SetShadowCasting (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Bool castsShadows) -> )
 
+	/*  Skins LOD0 of a sub model again, giving the weight of each helper bone to its nearest ancestor that is not a helper before the four heaviest influences of each vertex are kept, see MapSkinFolds in rococo.dolls.skinning.h. */
+	/*  Helper bones are those that nothing animates or solves, which move rigidly with their parents, such as the twist and corrective bones of a MetaHuman. Without folding, a vertex with more than four influences loses the weight of its lightest bones, and the mesh tears where neighbours lose different amounts, as at the crease of a raised thigh. */
+	/*  helperBones lists bone names separated by spaces or commas, in which * matches any run of characters, such as "*_twist_0* *_correctiveroot_*". Matching ignores case. Blank skins the sub model without folding, as LoadDoll does. Each call replaces the folding of the last. */
+	/*  A derived doll (DeriveFilteredDoll) has meshes of its own, and is folded on its own. Returns the number of bones folded. Throws, leaving the skin as it was, if a pattern matches no bone, a root bone matches, or a body is bound to the sub model (BindSkinnedBody), as bodies are bound to the skin */
+	(FoldSkinWeights (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Sys.Type.IString helperBones) -> (Int32 foldedBones))
+
 	/*  Gets the world transform of a bone of a skinned body as it is posed now: the model matrix of the entity's body component times the bone's transform in doll model space (ISkeletonPose::GetBoneWorld). An entity without a body component is taken to be at the origin. */
 	/*  The position of the bone is the translation of the matrix, so a first person camera can be put at the head bone. Returns false, and the identity, if the skeleton has no bone of that name. Throws if the entity was not bound with BindSkinnedBody */
 	(GetBoneWorld (Rococo.ROID entityId)(Sys.Type.IString boneName)(out Sys.Maths.Matrix4x4 world) -> (Bool wasFound))
@@ -761,7 +767,7 @@
 	/*  The direction the doll faces in model space at its bind pose. Until it is set it is guessed from the legs (from each ankle to its children, the balls of the feet, +X for MarySue), or else from the head to the eyes, or else +Y */
 	(SetIKForward (Rococo.ROID entityId)(const Sys.Maths.Vec3 modelForward) -> )
 
-	/*  Gives the follower the IK of the leader each frame, for the bones they share by name, so the Face and Hair of a doll move with the Body. The follower's own look-at, such as its eyes, is solved on top. A leader cannot follow */
+	/*  Gives the follower the pose of the leader each frame, animation and IK included, for the bones they share by name: each shared bone takes the skinning matrix of the leader's (IK::FollowLeaderPose), so the Face and Hair of a doll move with the Body and the seams where their meshes meet stay closed, even where their skeletons were bound with other bone lengths. The follower's own look-at, such as its eyes, is solved on top. A leader cannot follow */
 	(FollowIK (Rococo.ROID followerId)(Rococo.ROID leaderId) -> )
 
 	/*  Removes the IK of the entity, its rig and what it follows, and returns it to the animation */
@@ -864,6 +870,7 @@
 	(method ProxyIDollHouse.SetSectionTwoSided (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Bool isTwoSided) ->  : (Rococo.Dolls.Native.IDollHouseSetSectionTwoSided this.hObject dollId subModelName sectionIndex isTwoSided))
 	(method ProxyIDollHouse.DeriveFilteredDoll (Rococo.IdDollModel sourceId)(Sys.Type.IString derivedName)(Sys.Type.IString keepRootBones)(Sys.Type.IString dropSubModels)(Float32 weightThreshold) -> (Rococo.IdDollModel derivedId) : (Rococo.Dolls.Native.IDollHouseDeriveFilteredDoll this.hObject sourceId derivedName keepRootBones dropSubModels weightThreshold -> derivedId))
 	(method ProxyIDollHouse.SetShadowCasting (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Bool castsShadows) ->  : (Rococo.Dolls.Native.IDollHouseSetShadowCasting this.hObject dollId subModelName castsShadows))
+	(method ProxyIDollHouse.FoldSkinWeights (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Sys.Type.IString helperBones) -> (Int32 foldedBones) : (Rococo.Dolls.Native.IDollHouseFoldSkinWeights this.hObject dollId subModelName helperBones -> foldedBones))
 	(method ProxyIDollHouse.GetBoneWorld (Rococo.ROID entityId)(Sys.Type.IString boneName)(out Sys.Maths.Matrix4x4 world) -> (Bool wasFound) : (Rococo.Dolls.Native.IDollHouseGetBoneWorld this.hObject entityId boneName world -> wasFound))
 	(method ProxyIDollHouse.SetLookAt (Rococo.ROID entityId)(const Sys.Maths.Vec3 target)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLookAt this.hObject entityId target weight))
 	(method ProxyIDollHouse.ClearLookAt (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseClearLookAt this.hObject entityId))
