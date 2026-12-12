@@ -7173,7 +7173,7 @@ void TestWalkPatrol()
 	const IK::WalkReport& r = run.walker->Report();
 	VALIDATE(run.rigOutOfReach == 0 && r.outOfReachFrames == 0);
 	VALIDATE(run.worstSlip < 0.001f);
-	VALIDATE(run.worstFlatDrop < 0.065f); // the straight legged test biped bobs 5.4 cm walking straight at 0.9 m/s, heel raised; the U-turn dip was 0.11 m
+	VALIDATE(run.worstFlatDrop < 0.07f); // the straight legged test biped bobs 5.4 cm walking straight at 0.9 m/s, heel raised, and up to 6.6 cm with the stance leg trailing as the other foot swings up onto the step; the U-turn dip was 0.11 m
 	VALIDATE(r.forcedSteps == 0);
 	printf("Walk patrol: passed\n");
 }
@@ -7734,6 +7734,152 @@ void TestWalkRunHoldsPace()
 	}
 
 	printf("Walk run holds pace: passed\n");
+}
+
+// The settings of the animatrix's sprint preset (content/animatrix/sprint.sexml) that change the pace and the stride: a walk of up to 1.5 m/s on strides of up to 0.85 m and a run of up to 4.5 m/s
+void SprintPresetPace(IK::WalkSettings& s)
+{
+	s.speed = 1.5f;
+	s.maxStepMetres = 0.85f;
+	s.runSpeed = 4.5f;
+	s.runStepSeconds = 0.36f;
+	s.runFlightSeconds = 0.12f;
+	s.runMaxStepMetres = 1.7f;
+	s.runLiftMetres = 0.22f;
+	s.runCrouchMetres = 0.07f;
+	s.runAcceleration = 4.5f;
+}
+
+// Watches the pace and the landings of a walk along +X: the fastest the speed fell in a frame, the lowest speed, and the landings that put the foot beside the other planted foot (a stall) rather than ahead of it
+struct PaceWatch
+{
+	float worstFrameDrop = 0;      // metres a second lost in one frame
+	float lowest = 1.0e9f;
+	int32 allLandings = 0;         // every landing
+	int32 landings = 0;            // landings while the other foot was planted
+	int32 besideLandings = 0;      // landed within 10 cm of the other foot along the travel while it was planted
+	float leastLead = 1.0e9f;      // the least distance a landed foot was ahead of the other planted foot along the travel
+	float leastAhead = 1.0e9f;     // the least distance a landed foot was ahead of the root along the travel
+	float lastSpeed = -1.0f;
+	int32 lastSteps = 0;
+
+	void Watch(WalkRun& run, bool counts)
+	{
+		const IK::WalkReport& r = run.walker->Report();
+		if (counts && lastSpeed >= 0)
+		{
+			worstFrameDrop = WalkMax(worstFrameDrop, lastSpeed - r.speed);
+			lowest = WalkMin(lowest, r.speed);
+		}
+		lastSpeed = r.speed;
+
+		if (r.steps != lastSteps)
+		{
+			lastSteps = r.steps;
+			if (counts && r.lastSwingFoot != EWalkFoot::None)
+			{
+				allLandings++;
+				int i = r.lastSwingFoot == EWalkFoot::Left ? 0 : 1;
+				leastAhead = WalkMin(leastAhead, r.feet[i].ankle.x - r.root.x);
+				const IK::WalkFootReport& other = r.feet[1 - i];
+				if (other.isPlanted)
+				{
+					landings++;
+					float lead = r.feet[i].ankle.x - other.ankle.x;
+					leastLead = WalkMin(leastLead, lead);
+					if (fabsf(lead) < 0.1f) besideLandings++;
+				}
+			}
+		}
+	}
+};
+
+// A run that slows to a walk keeps its momentum: with the sprint preset, slowing from 4.5 m/s to 1.4 m/s, the body brakes at no more than the run's deceleration, never falls below the walk asked for,
+// keeps running strides while its speed is a run's, and every foot lands ahead of the other. The walk's leash once measured a foot that had just landed half a stride ahead of its hip as if it trailed it,
+// and the stride of a walk at a run's speed put the landing past the leash's end, so the body stopped at once and the foot in the air landed beside the other, a stumble at each step of the slow down
+void TestWalkRunSlowsToWalk()
+{
+	for (int launched = 0; launched < 2; launched++)
+	{
+		WalkRun run;
+		IK::WalkSettings ws = run.walker->GetSettings();
+		SprintPresetPace(ws);
+		run.walker->SetSettings(ws);
+		if (launched) run.StartMoving(Vec3{ 4.5f, 0, 0 });
+		else run.Start();
+
+		float t = 0;
+		const float runSeconds = launched ? 2.0f : 4.0f;
+		for (; t < runSeconds; t += run.dt)
+		{
+			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 4.5f });
+			run.Frame();
+		}
+		VALIDATE(run.walker->Report().runBlend > 0.99f && run.walker->Report().speed > 4.4f);
+
+		PaceWatch watch;
+		watch.Watch(run, false);
+		int32 walkingAtRunPace = 0;
+		float slowSeconds = 0;
+		for (float s = 0; s < 4.0f; s += run.dt)
+		{
+			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 1.4f });
+			run.Frame();
+			watch.Watch(run, true);
+			const IK::WalkReport& r = run.walker->Report();
+			if (r.speed > ws.runThresholdSpeed + 0.3f && r.runBlend < 0.9f) walkingAtRunPace++;
+			if (r.speed > 1.45f) slowSeconds += run.dt;
+		}
+
+		const IK::WalkReport& r = run.walker->Report();
+		printf("Walk run slows to a walk %s: 4.5 to 1.4 m/s in %.2f s, worst drop %.4f m/s in a frame (the run's braking %.4f), lowest %.3f m/s, %d landings (%d with the other foot planted), %d beside the other foot, least lead %.3f m, least ahead of the root %.3f m, %d frames walking at a run's pace, %d out of reach (walker %d), slip %.4f mm\n",
+			launched ? "from a launch" : "from a plain start", slowSeconds, watch.worstFrameDrop, ws.runAcceleration * run.dt, watch.lowest, watch.allLandings, watch.landings, watch.besideLandings, watch.leastLead, watch.leastAhead, walkingAtRunPace, run.rigOutOfReach, r.outOfReachFrames, 1000.0f * run.worstSlip);
+		VALIDATE(watch.worstFrameDrop < ws.runAcceleration * run.dt * 1.05f + 1.0e-4f);
+		VALIDATE(watch.lowest > 0.97f * 1.4f);
+		VALIDATE(fabsf(r.speed - 1.4f) < 0.02f && r.runBlend < 0.01f);
+		VALIDATE(walkingAtRunPace == 0);
+		VALIDATE(watch.allLandings >= 8 && watch.landings >= 3 && watch.besideLandings == 0 && watch.leastLead > 0.2f && watch.leastAhead > 0.05f);
+		VALIDATE(slowSeconds < 1.5f);
+		VALIDATE(run.alternationBreaks == 0 && r.forcedSteps == 0);
+		VALIDATE(r.outOfReachFrames == 0 && run.worstSlip < 0.001f && run.worstToeBelow < 0.001f);
+	}
+
+	printf("Walk run slows to a walk: passed\n");
+}
+
+// A walk at the sprint preset's fastest walk, 1.5 m/s on strides of up to 0.85 m, holds its pace: each landing half a stride ahead of the hip is not mistaken for a leg at the end of its reach, so the body never stops at a landing
+void TestWalkFastWalkHoldsPace()
+{
+	for (int launched = 0; launched < 2; launched++)
+	{
+		WalkRun run;
+		IK::WalkSettings ws = run.walker->GetSettings();
+		SprintPresetPace(ws);
+		run.walker->SetSettings(ws);
+		if (launched) run.StartMoving(Vec3{ 1.5f, 0, 0 });
+		else run.Start();
+
+		PaceWatch watch;
+		const float settleSeconds = launched ? 0.5f : 3.0f;
+		for (float t = 0; t < settleSeconds + 5.0f; t += run.dt)
+		{
+			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 1.5f });
+			run.Frame();
+			watch.Watch(run, t > settleSeconds);
+		}
+
+		const IK::WalkReport& r = run.walker->Report();
+		printf("Walk fast walk holds 1.5 m/s %s: lowest %.3f m/s, worst drop %.4f m/s in a frame, %d landings (%d with the other foot planted), %d beside the other foot, least lead %.3f m, least ahead of the root %.3f m, run blend %.3f, %d out of reach (walker %d), slip %.4f mm\n",
+			launched ? "from a launch" : "from a plain start", watch.lowest, watch.worstFrameDrop, watch.allLandings, watch.landings, watch.besideLandings, watch.leastLead, watch.leastAhead, r.runBlend, run.rigOutOfReach, r.outOfReachFrames, 1000.0f * run.worstSlip);
+		VALIDATE(watch.lowest > 0.97f * 1.5f);
+		VALIDATE(watch.worstFrameDrop < ws.acceleration * run.dt * 1.05f + 1.0e-4f);
+		VALIDATE(watch.allLandings >= 8 && watch.landings >= 3 && watch.besideLandings == 0 && watch.leastLead > 0.3f && watch.leastAhead > 0.2f);
+		VALIDATE(r.runBlend == 0);
+		VALIDATE(run.alternationBreaks == 0 && r.forcedSteps == 0);
+		VALIDATE(r.outOfReachFrames == 0 && run.worstSlip < 0.001f && run.worstToeBelow < 0.001f);
+	}
+
+	printf("Walk fast walk holds pace: passed\n");
 }
 
 // A walk restarted after a solve starts as a first start does. The pose still carries the IK corrections of the last solve (the pelvis dropped to the crouch of the walk, the ankles with it), which a restart has not cleared,
@@ -9108,6 +9254,8 @@ void TestWalk()
 	TestWalkRun();
 	TestWalkLaunch();
 	TestWalkRunHoldsPace();
+	TestWalkRunSlowsToWalk();
+	TestWalkFastWalkHoldsPace();
 	TestWalkRestartAfterSolve();
 	TestWalkLanding();
 	TestWalkLean();

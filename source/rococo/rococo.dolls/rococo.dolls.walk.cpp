@@ -828,6 +828,22 @@ namespace Rococo::Dolls::IK
 				return startR;
 			}
 
+			// How far planted foot i trails its hip, seen from above: the part of the gap behind the hip along the travel and the part to the side of it. A foot ahead of its hip, as one that has just landed half a stride ahead is,
+			// does not trail it, as the body moves towards it, so it never holds the body back (the leash in Steer) nor counts as trailing far (TryStep)
+			[[nodiscard]] float TrailSpan(int i) const
+			{
+				float behind = TrailBehind(i);
+				float aside = Dot(feet[i].pinned - HipWorld(i), Leftward(travelYaw));
+				return sqrtf(behind * behind + aside * aside);
+			}
+
+			// How far planted foot i is behind its hip along the travel, seen from above, 0 if it is level with it or ahead
+			[[nodiscard]] float TrailBehind(int i) const
+			{
+				float behind = -Dot(feet[i].pinned - HipWorld(i), Forward(travelYaw));
+				return behind > 0 ? behind : 0.0f;
+			}
+
 			[[nodiscard]] float Radiansf(Degrees d) const
 			{
 				return d.degrees * DEGREES_TO_RADIANS_QUOTIENT();
@@ -1434,7 +1450,9 @@ namespace Rococo::Dolls::IK
 				float c = TravelForwards(), sn = TravelSideways();
 				float direction = c >= 0 ? c * c + sn * sn * ws.strafeSpeedFraction : c * c * ws.backpedalSpeedFraction + sn * sn * ws.strafeSpeedFraction;
 				float postureSpeed = rig.PostureSpeedFraction(); // crouched slower, seated not at all (IDollRig::SetPosture)
-				bool wantsRun = !IsEasingIn() && wantSpeed > ws.runThresholdSpeed && c > 0.906f && postureSpeed > 0.99f; // within 25 degrees, and standing
+				// The body runs while it is asked to or is still going at a run's pace: slowing from a run it keeps running strides, braking, until its speed falls below runThresholdSpeed, as a runner does, rather than taking walking strides at a run's speed
+				float paceForGait = wantSpeed > speed ? wantSpeed : speed;
+				bool wantsRun = !IsEasingIn() && paceForGait > ws.runThresholdSpeed && c > 0.906f && postureSpeed > 0.99f; // within 25 degrees, and standing
 				runBlend += ((wantsRun ? 1.0f : 0.0f) - runBlend) * RateFraction(ws.runBlendRate, dt);
 				if (runBlend < 1.0e-4f) runBlend = 0;
 				if (runBlend > 1.0f - 1.0e-4f) runBlend = 1.0f;
@@ -1449,7 +1467,11 @@ namespace Rococo::Dolls::IK
 				float cap = MaxStepNow() / PeriodNow();
 				goal = goal < cap ? goal : cap;
 
-				// The planted leg holds the body back: from leashStartReach of the leg's reach from under its hip the body slows, and it stops at leashEndReach, until the other foot steps
+				// The pace the body heads for before the leash: the swinging foot aims its landing by it (AimSwing), so a brief hold of the leash does not shorten a stride in the air to a step beside the other foot
+				goalSpeed = goal;
+
+				// The planted leg holds the body back: from leashStartReach of the leg's reach behind or beside its hip (TrailSpan) the body slows, and it stops at leashEndReach, until the other foot steps.
+				// A foot ahead of its hip, as one that has just landed half a stride ahead is, does not hold the body back: the body moves towards it
 				float leash = 1;
 				for (int i = 0; i < 2; i++)
 				{
@@ -1458,7 +1480,7 @@ namespace Rococo::Dolls::IK
 						continue;
 					}
 
-					float span = FlatDistance(HipWorld(i), feet[i].pinned);
+					float span = TrailSpan(i);
 					float endR = LeashEnd(i);
 					float startR = LeashStart(i);
 					float lengthR = endR - startR > 0.001f ? endR - startR : 0.001f;
@@ -1479,7 +1501,6 @@ namespace Rococo::Dolls::IK
 				}
 
 				goal *= leash;
-				goalSpeed = goal;
 				float maxDv = AccelerationNow() * dt;
 				speed += Clampf(goal - speed, -maxDv, maxDv);
 				if (leash < 1 && speed > goal)
@@ -1724,7 +1745,7 @@ namespace Rococo::Dolls::IK
 					const Swing& sw = swings[i];
 					float remaining = (1.0f - sw.t) * sw.seconds;
 					// Or sooner, if it trails its hip as far as the leash starts (LeashStart): speeding up, a foot that landed at the slower pace would hold the body back and stretch its leg as it lifts, so it lifts and the flight is longer
-					bool isTrailingFar = FlatDistance(HipWorld(j), feet[j].pinned) > LeashStart(j);
+					bool isTrailingFar = TrailSpan(j) > LeashStart(j);
 					if (support < 0 && isMoving && sw.moving && (remaining <= -support || isTrailingFar) && feet[j].along < 0)
 					{
 						BeginStep(j, true, floor);
@@ -1733,7 +1754,22 @@ namespace Rococo::Dolls::IK
 				}
 
 				supportClock += dt;
-				if (supportClock < (support > 0 ? support : 0.0f))
+
+				// Walking fast, a trailing foot pushes off as soon as it would be behind its hip by the start of the leash (LeashStart) in the next frame, cutting the double support short, as a walker's does as the pace rises,
+				// rather than holding the body back while both feet are planted. Only the part of the trail along the travel counts, travelling (over 0.2 m/s) with the foot turned less than maxFootTwist from the heading: a foot left to the side or twisted in a turn is the leash's to hold and the turn rules' to step
+				bool isPushingOff = false;
+				if (isMoving && support > 0 && speed > 0.2f)
+				{
+					for (int k = 0; k < 2; k++)
+					{
+						if (feet[k].along < 0 && Twist(k) < Radiansf(ws.maxFootTwist) && TrailBehind(k) + speed * dt > LeashStart(k))
+						{
+							isPushingOff = true;
+						}
+					}
+				}
+
+				if (supportClock < (support > 0 ? support : 0.0f) && !isPushingOff)
 				{
 					return;
 				}
