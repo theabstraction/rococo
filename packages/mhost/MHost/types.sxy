@@ -345,7 +345,8 @@
 )
 
 /*  What a hand does at a contact, see IDollHouse.SetHandContact and EHandContactKind in rococo.dolls.ik.h. WallBrace: palm flat on the surface, fingers up it. LedgeGrab: palm down on the top, fingers over the edge. */
-/*  DoorHandle: palm towards the handle, knuckles along its axis (the contact's up). PropReach: palm towards the point, fingers up. None clears the contact */
+/*  DoorHandle: palm towards the handle, knuckles along its axis (the contact's up). PropReach: palm towards the point, fingers up. */
+/*  Poke: the fingers carry on from the elbow to the point and the palm keeps the roll the hand has, turned only as far as the fingers need, as when pressing a button with a fingertip. None clears the contact */
 (strong EHandContactKind (Int32))
 (alias EHandContactKind Rococo.Dolls.EHandContactKind)
 (enum Rococo.Dolls.EHandContactKind
@@ -354,6 +355,7 @@
 	(LedgeGrab 2)
 	(DoorHandle 3)
 	(PropReach 4)
+	(Poke 5)
 )
 
 /*  The posture of a doll, see IDollHouse.SetPosture and EPosture in rococo.dolls.ik.h */

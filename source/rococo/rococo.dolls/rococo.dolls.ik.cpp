@@ -1715,6 +1715,7 @@ namespace Rococo::Dolls::IK
 				case EHandContactKind::LedgeGrab:
 				case EHandContactKind::DoorHandle:
 				case EHandContactKind::PropReach:
+				case EHandContactKind::Poke:
 					break;
 				default:
 					Throw(0, "%s: unknown contact kind %d for '%s'", fn, (int)target.kind, chainBones);
@@ -3009,10 +3010,44 @@ namespace Rococo::Dolls::IK
 			}
 
 			// Turns the end of the limb to its target orientation, after its position is solved. The roll about the middle bone goes to the middle bone, and the rest is clamped to the wrist cone
+			// The fingers and palm, in model space, of a hand that pokes at its contact: the fingers carry on from the elbow to the point, and the palm is the one the hand has now, as the forearm and the pose carried it, turned about the fingers to be square to them.
+			// So the hand turns the least it can to point at the contact, however the arm comes to it, with no twist of the forearm that the pose did not already have
+			void PokeDirections(const Limb& limb, OUT Vec3& fingers, OUT Vec3& palm) const
+			{
+				Matrix4x4 carried = RotationPart(world[limb.chain.end.value]);
+				Vec3 nowFingers = TransformedDirection(carried, Vec3{ limb.endFrameLocal.row0.x, limb.endFrameLocal.row1.x, limb.endFrameLocal.row2.x });
+				Vec3 nowPalm = TransformedDirection(carried, Vec3{ limb.endFrameLocal.row0.y, limb.endFrameLocal.row1.y, limb.endFrameLocal.row2.y });
+				fingers = nowFingers;
+				palm = nowPalm;
+
+				Vec3 along;
+				if (!TryUnit(limb.contactGoal - Position(limb.chain.mid), OUT along))
+				{
+					return;
+				}
+
+				Vec3 square = nowPalm - along * Dot(nowPalm, along);
+				Vec3 unitSquare;
+				if (!TryUnit(square, OUT unitSquare))
+				{
+					unitSquare = AnyPerpendicular(along); // the palm faces along the way the fingers have to point: there is no roll to keep
+				}
+
+				fingers = along;
+				palm = unitSquare;
+			}
+
 			void SolveEndOrientation(const Limb& limb, cr_m4x4 inverseModel)
 			{
+				Vec3 goalFingers = TransformedDirection(inverseModel, limb.worldFingers);
+				Vec3 goalPalm = TransformedDirection(inverseModel, limb.worldPalm);
+				if (limb.HasContact() && limb.contact.kind == EHandContactKind::Poke)
+				{
+					PokeDirections(limb, OUT goalFingers, OUT goalPalm);
+				}
+
 				Matrix4x4 targetFrame;
-				if (!TryMakeFrame(TransformedDirection(inverseModel, limb.worldFingers), TransformedDirection(inverseModel, limb.worldPalm), OUT targetFrame))
+				if (!TryMakeFrame(goalFingers, goalPalm, OUT targetFrame))
 				{
 					return;
 				}

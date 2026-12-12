@@ -205,7 +205,9 @@ namespace Rococo::Dolls::IK
 		WallBrace = 1,  // The palm flat on the surface, facing into it (-worldNormal), the fingers along worldUp, as when leaning on a wall
 		LedgeGrab = 2,  // The palm down on the top of a ledge (facing -worldUp), the fingers over its edge, away from the doll (-worldNormal), where worldNormal is the outward normal of the ledge's face
 		DoorHandle = 3, // The palm towards the handle (facing -worldNormal) with the knuckles along the handle's axis, worldUp, and the fingers pointing down across it (or across it either way for an upright handle), so a grip wraps them round it
-		PropReach = 4   // The palm towards the point (facing -worldNormal), the fingers along worldUp, as when touching or picking up a prop
+		PropReach = 4,  // The palm towards the point (facing -worldNormal), the fingers along worldUp, as when touching or picking up a prop
+		Poke = 5        // The fingers point from the elbow to the point, as the hand carries on the forearm, and the palm keeps the roll the hand has as posed, turned only as far as the fingers need, so the wrist barely bends and the forearm does not twist, as when
+		                // pressing a button with a fingertip (SetLimbEndOffset). The normal says which side of the surface the point is, for palmOffset; worldUp is not used, but may not be parallel to the normal
 	};
 
 	// A contact of a hand with the world (IDollRig::SetHandContact). Positions and directions are in world space

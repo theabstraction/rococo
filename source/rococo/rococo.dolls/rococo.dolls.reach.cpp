@@ -310,8 +310,8 @@ namespace Rococo::Dolls::IK
 				return t < 1.0f ? sight + d * t : b;
 			}
 
-			// The contact the rig is given for the goal, with the fingers of a press along the line of the arm across the surface, so the wrist barely bends
-			[[nodiscard]] HandContactTarget MakeContact(cr_vec3 shoulderWorld, cr_vec3 goal) const
+			// The contact the rig is given for the goal. A press is a Poke: the fingers carry on from the forearm to the button and the palm keeps the roll it has, so the wrist barely bends and the forearm does not twist, whichever way the arm comes to the button
+			[[nodiscard]] HandContactTarget MakeContact(cr_vec3 goal) const
 			{
 				HandContactTarget c;
 				c.worldPoint = goal;
@@ -321,10 +321,9 @@ namespace Rococo::Dolls::IK
 				c.weight = 1.0f;
 				if (target.kind == EReachKind::Press)
 				{
-					c.kind = EHandContactKind::PropReach;
+					c.kind = EHandContactKind::Poke;
 					c.palmOffset = settings.pressOffset;
-					Vec3 along;
-					c.worldUp = TryUnitVec(Across(goal - shoulderWorld, target.worldNormal), OUT along) ? along : target.worldAxis;
+					c.worldUp = target.worldAxis;
 				}
 				else
 				{
@@ -340,7 +339,7 @@ namespace Rococo::Dolls::IK
 				ReachArm& arm = Arm(hand);
 				LimbMeasure m = rig.MeasureLimb(pose, model, arm.chain);
 				Vec3 goal = GoalPoint(m, OUT isGoalOnSight);
-				rig.SetHandContact(arm.chain, MakeContact(m.rootWorld, goal));
+				rig.SetHandContact(arm.chain, MakeContact(goal));
 			}
 
 			void SetState(EReachState state)

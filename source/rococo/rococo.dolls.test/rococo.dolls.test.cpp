@@ -8783,6 +8783,72 @@ void TestDollReach()
 	for (int i = 0; i < 240 && s.state != EReachState::Idle; i++) { frame(); trackTip(); }
 	VALIDATE(s.state == EReachState::Idle && reversals == 0);
 	reach->ClearSight();
+
+	// A press turns the hand along the forearm to the button, so the wrist barely bends and the roll of the palm stays as the pose has it. The fingers once went along the arm's line across the button's surface, which is no direction at all when the arm points
+	// straight at the button: a button a little above or below, left or right of the shoulder had the fingers point down, up or sideways, so the hand turned half a circle between neighbouring buttons. Both hands, a grid of buttons about each shoulder
+	{
+		struct PokeSide { EReachHand hand; cstr chain; int32 handBone; int32 elbowBone; float side; };
+		const PokeSide pkSides[2] = { { EReachHand::Left, left, HAND_L, 15, 1.0f }, { EReachHand::Right, right, HAND_R, 18, -1.0f } };
+		const float pkXs[7] = { 0.05f, 0.10f, 0.15f, 0.20f, 0.25f, 0.30f, 0.35f };
+		const float pkZs[3] = { 1.35f, 1.45f, 1.55f };
+		float pkWorstAlong = 0, pkWorstStep = 0;
+		int32 pkClamped = 0, pkMissed = 0, pkSamples = 0;
+		for (const PokeSide& pk : pkSides)
+		{
+			Vec3 pkFingers[3][7], pkPalm[3][7];
+			for (int32 zi = 0; zi < 3; zi++)
+			{
+				for (int32 xi = 0; xi < 7; xi++)
+				{
+					ReachTarget t = button;
+					t.worldPoint = toWorld(Vec3{ pk.side * pkXs[xi], 0.35f, pkZs[zi] });
+					VALIDATE(reach->Start(*pose, model, t, pk.hand) == pk.hand);
+					int32 got = -1;
+					for (int i = 0; i < 150 && got < 0; i++)
+					{
+						frame();
+						if (s.state == EReachState::Contact) got = i;
+					}
+					for (int i = 0; i < 10; i++) frame();
+					if (got < 0 || s.state != EReachState::Contact) pkMissed++;
+					if (rig->LastReport().endsClamped > 0) pkClamped++;
+
+					Matrix4x4 endFrame = rig->LimbEndFrame(pk.chain);
+					Matrix4x4 handWorld = model * pose->GetBoneWorld(pk.handBone);
+					pkFingers[zi][xi] = Rotate3(handWorld, Vec3{ endFrame.row0.x, endFrame.row1.x, endFrame.row2.x });
+					pkPalm[zi][xi] = Rotate3(handWorld, Vec3{ endFrame.row0.y, endFrame.row1.y, endFrame.row2.y });
+					Vec3 pkElbow = BonePosition(*pose, model, pk.elbowBone);
+					pkWorstAlong = WalkMax(pkWorstAlong, AngleBetweenDegrees(pkFingers[zi][xi], BonePosition(*pose, model, pk.handBone) - pkElbow)); // the bend of the wrist
+					pkSamples++;
+
+					reach->Release();
+					for (int i = 0; i < 240 && s.state != EReachState::Idle; i++) frame();
+					VALIDATE(s.state == EReachState::Idle);
+				}
+			}
+
+			for (int32 zi = 0; zi < 3; zi++)
+			{
+				for (int32 xi = 0; xi < 7; xi++)
+				{
+					if (xi + 1 < 7)
+					{
+						pkWorstStep = WalkMax(pkWorstStep, WalkMax(AngleBetweenDegrees(pkFingers[zi][xi], pkFingers[zi][xi + 1]), AngleBetweenDegrees(pkPalm[zi][xi], pkPalm[zi][xi + 1])));
+					}
+					if (zi + 1 < 3)
+					{
+						pkWorstStep = WalkMax(pkWorstStep, WalkMax(AngleBetweenDegrees(pkFingers[zi][xi], pkFingers[zi + 1][xi]), AngleBetweenDegrees(pkPalm[zi][xi], pkPalm[zi + 1][xi])));
+					}
+				}
+			}
+		}
+
+		printf("Reach press hand turn: %d buttons about both shoulders, %d without Contact, %d with a clamped wrist, the wrist bent worst %.1f degrees, worst %.1f degrees turn of the hand between neighbouring buttons 5 cm apart\n",
+			pkSamples, pkMissed, pkClamped, pkWorstAlong, pkWorstStep);
+		VALIDATE(pkMissed == 0 && pkClamped == 0);
+		VALIDATE(pkWorstAlong < 25.0f); // the wrist barely bends
+		VALIDATE(pkWorstStep < 35.0f); // the hand moves 5 cm along a 0.35 m reach, about 8 degrees of arm and wrist; it does not flip
+	}
 	reach->SetSettings(DollReachSettings{});
 
 	// The flag follows the reach: the next reach, that gets to its target, is not a stretched one

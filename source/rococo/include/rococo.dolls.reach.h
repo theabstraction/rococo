@@ -27,7 +27,7 @@ namespace Rococo::Dolls::IK
 	// What the hand does at the target
 	enum class EReachKind : int32
 	{
-		Press = 0, // A button: the fingertip point (SetFingertip) goes onto the target, the palm towards the surface (EHandContactKind::PropReach), the fingers along the arm's line across the surface, so the wrist barely bends
+		Press = 0, // A button: the fingertip point (SetFingertip) goes onto the target, the fingers point along the forearm to the button and the palm keeps the roll the pose gives it (EHandContactKind::Poke), so the wrist barely bends and the forearm does not twist
 		Grip = 1   // A handle: the palm point (SetPalm) goes to the grip, the knuckles along the handle's axis (EHandContactKind::DoorHandle)
 	};
 

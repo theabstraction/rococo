@@ -1134,6 +1134,7 @@ namespace Rococo::Dolls
 				case Rococo::MPlat::EHandContactKindInterop::LedgeGrab:  return IK::EHandContactKind::LedgeGrab;
 				case Rococo::MPlat::EHandContactKindInterop::DoorHandle: return IK::EHandContactKind::DoorHandle;
 				case Rococo::MPlat::EHandContactKindInterop::PropReach:  return IK::EHandContactKind::PropReach;
+				case Rococo::MPlat::EHandContactKindInterop::Poke:       return IK::EHandContactKind::Poke;
 				default:
 					Throw(0, "IDollHouse.SetHandContact: unknown contact kind %d", (int)kind);
 				}
