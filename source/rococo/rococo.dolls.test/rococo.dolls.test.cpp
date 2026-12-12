@@ -8201,6 +8201,180 @@ void TestWalkRunHoldsPace()
 	printf("Walk run holds pace: passed\n");
 }
 
+// The pelvis of a steady run, watched from outside: the height the gait asks of the pelvis each frame (the root less the drop the legs needed, plus the landing dip: stance floor less crouch plus the bounce, as WalkReport.pelvisDrop has it), whether both feet are in the air, and the frames a foot lands on
+struct RunBounceTrace
+{
+	enum { CAPACITY = 600 };
+	int32 count = 0;
+	float z[CAPACITY];
+	bool airborne[CAPACITY];
+	bool landed[CAPACITY];
+	int32 leftLandings = 0;
+
+	void Add(float height, bool isAirborne, bool isLanding)
+	{
+		if (count < CAPACITY)
+		{
+			z[count] = height;
+			airborne[count] = isAirborne;
+			landed[count] = isLanding;
+			count++;
+		}
+	}
+};
+
+struct RunBounceStats
+{
+	int32 steps = 0;                 // landings in the trace
+	int32 maxima = 0, minima = 0;    // swings of the pelvis of at least a millimetre, top and bottom
+	int32 intervals = 0;             // the whole steps between landings that were measured
+	int32 peaksOutOfFlight = 0;      // steps whose highest frame was not in the flight (a frame either side allowed)
+	int32 troughsOutOfStance = 0;    // steps whose lowest frame was not on the ground (a frame either side allowed)
+	float landingJump = 0;           // the largest change of pelvis height between frames, on the frames a foot lands (the one before, that frame, the one after)
+	float otherJump = 0;             // the largest change between any other frames
+	float worstPeakOffset = 0;       // how far, as a fraction of the step, the highest frame was from the middle of the flight
+	float worstTroughOffset = 0;     // and the lowest from the middle of the stance
+	float bounce = 0;                // the largest height less the smallest
+};
+
+RunBounceStats AnalyseRunBounce(const RunBounceTrace& trace)
+{
+	RunBounceStats s;
+	const int32 n = trace.count;
+	float lo = 1.0e9f, hi = -1.0e9f;
+	for (int32 i = 0; i < n; i++)
+	{
+		lo = WalkMin(lo, trace.z[i]);
+		hi = WalkMax(hi, trace.z[i]);
+		if (trace.landed[i]) s.steps++;
+	}
+	s.bounce = hi - lo;
+
+	for (int32 i = 1; i < n; i++)
+	{
+		float jump = fabsf(trace.z[i] - trace.z[i - 1]);
+		bool isLanding = trace.landed[i] || trace.landed[i - 1] || (i + 1 < n && trace.landed[i + 1]);
+		if (isLanding) s.landingJump = WalkMax(s.landingJump, jump);
+		else s.otherJump = WalkMax(s.otherJump, jump);
+	}
+
+	// Swings of at least a millimetre: a turn is counted once the height has come back from its extreme by that much
+	const float swing = 0.001f;
+	float top = trace.z[0], bottom = trace.z[0];
+	int32 direction = 0;
+	for (int32 i = 1; i < n; i++)
+	{
+		top = WalkMax(top, trace.z[i]);
+		bottom = WalkMin(bottom, trace.z[i]);
+		if (direction >= 0 && trace.z[i] < top - swing)
+		{
+			if (direction > 0) s.maxima++;
+			direction = -1;
+			bottom = trace.z[i];
+		}
+		else if (direction <= 0 && trace.z[i] > bottom + swing)
+		{
+			if (direction < 0) s.minima++;
+			direction = 1;
+			top = trace.z[i];
+		}
+	}
+
+	int32 lands[64];
+	int32 landCount = 0;
+	for (int32 i = 0; i < n && landCount < 64; i++)
+	{
+		if (trace.landed[i]) lands[landCount++] = i;
+	}
+
+	for (int32 k = 0; k + 1 < landCount; k++)
+	{
+		int32 from = lands[k], to = lands[k + 1];
+		int32 length = to - from;
+		int32 firstAir = -1, lastAir = -1;
+		int32 high = from, low = from;
+		for (int32 i = from; i < to; i++)
+		{
+			if (trace.airborne[i])
+			{
+				if (firstAir < 0) firstAir = i;
+				lastAir = i;
+			}
+			if (trace.z[i] > trace.z[high]) high = i;
+			if (trace.z[i] < trace.z[low]) low = i;
+		}
+
+		if (firstAir < 0 || length < 4)
+		{
+			continue; // no flight between these landings: nothing to compare with
+		}
+
+		s.intervals++;
+		float midFlight = 0.5f * (float)(firstAir + lastAir);
+		float midStance = 0.5f * (float)(from + firstAir);
+		bool onGround = low >= from && low <= firstAir;
+		if (!(high >= firstAir - 1 && high <= lastAir + 1)) s.peaksOutOfFlight++;
+		if (!onGround) s.troughsOutOfStance++;
+		s.worstPeakOffset = WalkMax(s.worstPeakOffset, fabsf((float)high - midFlight) / (float)length);
+		s.worstTroughOffset = WalkMax(s.worstTroughOffset, fabsf((float)low - midStance) / (float)length);
+	}
+
+	return s;
+}
+
+// A run at a steady speed bounces the pelvis once a step: highest in the flight, lowest in mid stance, and smoothly, with no jump as a foot lands.
+// Watched from outside, in the walk report, at the speeds of the Animatrix presets for a jog, a run and a sprint. The height asked of the pelvis is tested, not the posed bone, which the reach of the legs holds down as they stretch
+void TestWalkRunBounce()
+{
+	const float speeds[] = { 2.6f, 3.5f, 4.5f };
+	for (float v : speeds)
+	{
+		WalkRun run;
+		IK::WalkSettings ws = run.walker->GetSettings();
+		PaceLikeFirstPerson(ws, v);
+		run.walker->SetSettings(ws);
+		run.StartMoving(Vec3{ v, 0, 0 });
+
+		RunBounceTrace trace;
+		const float settleSeconds = 2.0f, seconds = 6.0f;
+		int32 stepsBefore = 0;
+		for (float t = 0; t < settleSeconds + seconds; t += run.dt)
+		{
+			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, v });
+			run.Frame();
+			const IK::WalkReport& r = run.walker->Report();
+			if (t >= settleSeconds)
+			{
+				if (trace.count == 0) stepsBefore = r.steps;
+				bool isLanding = r.steps != stepsBefore;
+				stepsBefore = r.steps;
+				if (isLanding && r.lastSwingFoot == EWalkFoot::Left) trace.leftLandings++;
+				trace.Add(r.root.z + r.landingDip + r.pelvisDrop, r.isAirborne, isLanding);
+			}
+		}
+
+		RunBounceStats s = AnalyseRunBounce(trace);
+		printf("Walk run bounce at %.1f m/s: bounce %.1f mm, %d landings (%d left), %d tops and %d bottoms of at least 1 mm, change per frame %.2f mm on landing and %.2f mm otherwise, %d of %d peaks out of the flight (worst %.3f of a step from mid flight), %d troughs off the ground (worst %.3f of a step from mid stance)\n",
+			v, 1000.0f * s.bounce, s.steps, trace.leftLandings, s.maxima, s.minima, 1000.0f * s.landingJump, 1000.0f * s.otherJump, s.peaksOutOfFlight, s.intervals, s.worstPeakOffset, s.troughsOutOfStance, s.worstTroughOffset);
+
+		VALIDATE(s.steps > 10 && s.intervals > 8 && s.bounce > 0.5f * ws.runBounceMetres);
+
+		// One bounce a step, so two to a stride of a left and a right: one top and one bottom between each pair of landings, and nothing at another pace
+		VALIDATE(s.maxima >= s.steps - 1 && s.maxima <= s.steps + 1);
+		VALIDATE(s.minima >= s.steps - 1 && s.minima <= s.steps + 1);
+		VALIDATE(s.maxima >= 2 * trace.leftLandings - 1 && s.maxima <= 2 * trace.leftLandings + 2);
+
+		// Highest in the flight and lowest on the ground
+		VALIDATE(s.peaksOutOfFlight == 0 && s.troughsOutOfStance == 0);
+		VALIDATE(s.worstPeakOffset < 0.08f && s.worstTroughOffset < 0.08f);
+
+		// No snap as a foot lands: the pelvis moves on the frames about a landing no faster than it does on the rest
+		VALIDATE(s.landingJump < 1.25f * s.otherJump + 0.0005f);
+	}
+
+	printf("Walk run bounce: passed\n");
+}
+
 // A walk restarted after a solve starts as a first start does. The pose still carries the IK corrections of the last solve (the pelvis dropped to the crouch of the walk, the ankles with it), which a restart has not cleared,
 // and the body has been put at the feet, higher than the walk's model was. A walk with no floor to ask takes the floor from its ankles, and a start from the corrected ankles put it 3 cm above where it stood, and the pelvis there
 void TestWalkRestartAfterSolve()
@@ -9909,6 +10083,7 @@ void TestWalk()
 	TestWalkRun();
 	TestWalkLaunch();
 	TestWalkRunHoldsPace();
+	TestWalkRunBounce();
 	TestWalkRestartAfterSolve();
 	TestWalkLanding();
 	TestWalkLean();

@@ -2133,6 +2133,23 @@ namespace Rococo::Dolls::IK
 				}
 			}
 
+			// The bounce of a run as a fraction of its half height, -1 at the lowest (mid stance) to +1 at the highest (mid flight). The swing p is the one the pelvis follows and t its progress, 0 to 1.
+			// Of the swing's time the last runFlightSeconds is flight, as the next foot lifts that long before it lands, so the swing a landing hands the pelvis to has already run that fraction, f, of its time:
+			// t runs from f at a landing to 1 - f at the lift of the next step (mid stance at t = 0.5), then to 1 at the next landing (mid flight at 1 - f / 2), and a whole bounce takes 1 - f of the swing.
+			// Over that bounce -cos is lowest at t = 0.5 and highest in mid flight, and at t = 1 and the t = f of the swing that takes over it has the same height and slope, so the pelvis does not jump as a foot lands
+			[[nodiscard]] float RunBounceUnit(int p, float t) const
+			{
+				if (p < 0)
+				{
+					return -1.0f;
+				}
+
+				float seconds = swings[p].seconds;
+				float flight = seconds > 0 ? ws.runFlightSeconds * RunCadenceScale() / seconds : 0.0f;
+				float f = Clampf(flight, 0.0f, 0.45f);
+				return -cosf(2.0f * PI_F * (t - 0.5f) / (1.0f - f));
+			}
+
 			// The root: the floor of the stance feet less the crouch, plus the bob at mid swing (walking) or the bounce (running: highest in flight, lowest at mid stance), shifted towards the stance foot at mid swing when walking,
 			// and dropped so that each leg reaches its foot. It rises at riseRate (faster running) and drops at once. Then the landing spring dips it. The rolled ankle targets are found first, as the legs reach for them
 			void UpdateBody(float dt)
@@ -2161,7 +2178,7 @@ namespace Rococo::Dolls::IK
 				}
 
 				float walkBob = ws.bobMetres * phase;
-				float runBob = 0.5f * ws.runBounceMetres * (p >= 0 ? cosf(2.0f * PI_F * t) : -1.0f);
+				float runBob = 0.5f * ws.runBounceMetres * RunBounceUnit(p, t);
 				float bob = Lerp(walkBob, runBob, runBlend);
 				float crouch = CrouchNow();
 				float natural = ground - crouch + bob;
