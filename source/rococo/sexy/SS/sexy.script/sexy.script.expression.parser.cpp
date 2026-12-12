@@ -1081,6 +1081,34 @@ namespace Rococo
 			}
 		}
 
+		// Compiles a compound expression that evaluates to a primitive type into D7, as (x = (...)) does for a primitive variable.
+		// The arithmetic and boolean compilers release their own temporaries, so nothing is left on the stack between members.
+		bool TryCompilePrimitiveCompoundToD7(CCompileEnvironment& ce, cr_sex src, SexyVarType type)
+		{
+			switch (type)
+			{
+			case SexyVarType_Bool:
+				{
+					bool negate = false;
+					if (TryCompileBooleanExpression(ce, src, true, negate))
+					{
+						if (negate) ce.Builder.Assembler().Append_BooleanNot(VM::REGISTER_D7);
+						return true;
+					}
+					return false;
+				}
+			case SexyVarType_Float32:
+			case SexyVarType_Int32:
+			case SexyVarType_Int64:
+			case SexyVarType_Float64:
+				return TryCompileArithmeticExpression(ce, src, true, type);
+			case SexyVarType_Pointer:
+				return TryCompileFunctionCallAndReturnValue(ce, src, type, NULL, NULL);
+			default:
+				return false;
+			}
+		}
+
 		void CompileAssignMember(CCompileEnvironment& ce, cstr variableName, const IStructure& st, const IMember& member, cr_sex src, bool isConstructing)
 		{
 			const IStructure& memberType = *member.UnderlyingType();
@@ -1108,9 +1136,17 @@ namespace Rococo
 					// Enum expression, e.g. (Perm p = (Access@Read | Access@Write) 9)
 					ce.Builder.AssignRegisterToVariable(VM::REGISTER_D7, variableName);
 				}
+				else if (TryCompilePrimitiveCompoundToD7(ce, src, memberType.VarType()))
+				{
+					// Arithmetic, boolean or function call expression, e.g. (Vec3 v = (a - b) (c - d) (Foo e))
+					TokenBuffer symbol;
+					StringPrint(symbol, ("%s=(...)"), variableName);
+					ce.Builder.AddSymbol(symbol);
+					ce.Builder.AssignRegisterToVariable(VM::REGISTER_D7, variableName);
+				}
 				else
 				{
-					Throw(src, ("Do not know how to assign the value of the compound expression to the member variable"));
+					Throw(src, "Cannot initialize %s (%s) from the compound expression. Expecting an expression that evaluates to %s", variableName, GetFriendlyName(memberType), GetTypeName(memberType.VarType()));
 				}
 				return;
 			case SexyVarType_Derivative:

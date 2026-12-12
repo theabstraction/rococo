@@ -25172,6 +25172,334 @@ R"(
 		}
 	}
 
+	// Memberwise construction with compound expressions for primitive members, e.g. (Vec3 v = (a - b) (c - d) (e - f))
+	void TestMemberwiseCompoundArithmetic(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Float32 a = 7)
+				(Float32 b = 2)
+				(Float32 c = 10)
+				(Float32 d = 4)
+				(Float32 e = 1)
+				(Float32 f = 9)
+				(Vec3 v = (a - b) (c - d) (e - f))
+				(if (v.x == 5) (result += 1))
+				(if (v.y == 6) (result += 10))
+				(if (v.z == -8) (result += 100))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111);
+	}
+
+	void TestMemberwiseCompoundMixed(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Float32 a = 7)
+				(Float32 b = 2)
+				(Float32 c = 10)
+				(Vec3 v = 1.5 (a + b) (c * 2))
+				(Vec3 w = a (a * b) 3)
+				(if (v.x == 1.5) (result += 1))
+				(if (v.y == 9) (result += 10))
+				(if (v.z == 20) (result += 100))
+				(if (w.x == 7) (result += 1000))
+				(if (w.y == 14) (result += 10000))
+				(if (w.z == 3) (result += 100000))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111111);
+	}
+
+	void TestMemberwiseCompoundNested(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Float32 a = 7)
+				(Float32 b = 2)
+				(Float32 c = 10)
+				(Float32 d = 4)
+				(Float32 e = 1)
+				(Vec3 v = ((a + b) * 2) (c - (d + 1)) (e / 2))
+				(if (v.x == 18) (result += 1))
+				(if (v.y == 5) (result += 10))
+				(if (v.z == 0.5) (result += 100))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111);
+	}
+
+	void TestMemberwiseCompoundFunctionCalls(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Foo (Float32 x) -> (Float32 y): (y = (x * 2)))
+			(function Bar (Float32 x) -> (Float32 y): (y = (x + 1)))
+			(function Baz (Float32 x) -> (Float32 y): (y = (0 - x)))
+
+			(function Main -> (Int32 result):
+				(Float32 a = 3)
+				(Float32 b = 4)
+				(Float32 c = 5)
+				(Vec3 v = (Foo a) (Bar b) (Baz c))
+				(if (v.x == 6) (result += 1))
+				(if (v.y == 5) (result += 10))
+				(if (v.z == -5) (result += 100))
+				(if (a == 3) (result += 1000))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 1111);
+	}
+
+	void TestMemberwiseCompoundInt32(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Int32 i = 4)
+				(Int32 j = 10)
+				(Vec3i v = (i * 3) (j - i) ((i + j) / 2))
+				(if (v.x == 12) (result += 1))
+				(if (v.y == 6) (result += 10))
+				(if (v.z == 7) (result += 100))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111);
+	}
+
+	void TestMemberwiseCompound64Bit(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(struct Tally (Int64 count) (Float64 weight) (Int32 tag))
+
+			(function Main -> (Int32 result):
+				(Int64 n = 5)
+				(Int64 big = 1000000000)
+				(Float64 w = 3)
+				(Tally t = (n * big) (w / 4) 9)
+				(if (t.count == 5000000000) (result += 1))
+				(if (t.weight == 0.75) (result += 10))
+				(if (t.tag == 9) (result += 100))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111);
+	}
+
+	void TestMemberwiseCompoundBool(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(struct Comparison (Bool less) (Bool same) (Int32 id))
+
+			(function Main -> (Int32 result):
+				(Float32 a = 1)
+				(Float32 b = 2)
+				(Comparison c = (a < b) (a == b) 3)
+				(if c.less (result += 1))
+				(if (not c.same) (result += 10))
+				(if (c.id == 3) (result += 100))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111);
+	}
+
+	void TestMemberwiseCompoundInNestedStruct(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(struct Ray (Vec3 origin) (Vec3 direction))
+
+			(function Main -> (Int32 result):
+				(Float32 a = 7)
+				(Float32 b = 2)
+				(Float32 c = 10)
+				(Ray r = ((a - b) 0 (c * 2)) (0 (a + c) 1))
+				(if (r.origin.x == 5) (result += 1))
+				(if (r.origin.z == 20) (result += 10))
+				(if (r.direction.y == 17) (result += 100))
+				(if (r.direction.z == 1) (result += 1000))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 1111);
+	}
+
+	void TestMemberwiseCompoundStrongAngle(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(struct Cone (Degrees halfAngle) (Float32 range))
+
+			(function Main -> (Int32 result):
+				(Degrees d = 30)
+				(Float32 k = 2.5)
+				(Cone cone = (d + d) (k * 2))
+				(Float32 hv = cone.halfAngle.Value)
+				(if (hv == 60) (result += 1))
+				(if (cone.range == 5) (result += 10))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 11);
+	}
+
+	// Constructs in a loop to catch temporaries or stack slots that leak per construction
+	void TestMemberwiseCompoundInLoop(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Float32 t = 0)
+				(Float32 sum = 0)
+				(Float32 check = 0)
+				(while (t < 1000)
+					(t = (t + 1))
+					(Vec3 v = (t + 0) (t * 2) (t - 1))
+					(sum = (sum + v.x))
+					(check = (check + (v.y - v.z)))
+				)
+				(if (sum == 500500) (result += 1))
+				(if (check == 501500) (result += 10))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 11);
+	}
+
+	// Memberwise assignment to an existing struct takes the same path as construction, e.g. (v = (a - b) (a + b) 4)
+	void TestMemberwiseCompoundReassign(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Float32 a = 1)
+				(Float32 b = 2)
+				(Vec3 v = 0 0 0)
+				(v = (a - b) (a + b) 4)
+				(if (v.x == -1) (result += 1))
+				(if (v.y == 3) (result += 10))
+				(if (v.z == 4) (result += 100))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111);
+	}
+
+	void TestMemberwiseCompoundTypeMismatchFails(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Half (Float32 x) -> (Float32 y): (y = (x / 2)))
+
+			(function Main -> (Int32 result):
+				(Float32 a = 1)
+				(Vec3i v = (Half a) 0 0)
+				(result = 1)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Function returns Float32 but expression expects Int32");
+	}
+
+	void TestMemberwiseCompoundBoolFromArithmeticFails(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(struct Comparison (Bool less) (Int32 id))
+
+			(function Main -> (Int32 result):
+				(Float32 a = 1)
+				(Float32 b = 2)
+				(Comparison c = (a + b) 1)
+				(result = 1)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Expected boolean expression");
+	}
+
+	void TestMemberwiseCompoundPointerFails(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(struct Handle (Pointer p) (Int32 id))
+
+			(function Main -> (Int32 result):
+				(Int32 a = 1)
+				(Handle h = (a + a) 1)
+				(result = 1)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Cannot initialize h.p (Pointer) from the compound expression. Expecting an expression that evaluates to Pointer");
+	}
+
+	void TestMemberwiseCompoundArityFails(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Float32 a = 1)
+				(Float32 b = 2)
+				(Vec3 v = (a - b) (b - a))
+				(result = 1)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Expecting one element in the constructor for every member of the structure");
+	}
+
+	void TestMemberwiseCompoundUnknownFails(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Float32 a = 1)
+				(Float32 b = 2)
+				(Vec3 v = (a b a) 0 0)
+				(result = 1)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "The middle token b was not a known binary operator");
+	}
+
 	void TestMacroTransformsSurviveASecondCompile(IPublicScriptSystem& ss)
 	{
 		UNUSED(ss);
@@ -26622,6 +26950,24 @@ R"(
 		// Own their script systems and the allocator that counts live blocks, so keep them first in the order
 		TEST(TestMacroTransformsSurviveASecondCompile);
 		TEST(TestMacroTransformsAreFreedWithScriptSystem);
+
+		// Memberwise construction with compound expressions, e.g. (Vec3 v = (a - b) (c - d) (e - f))
+		TEST(TestMemberwiseCompoundArithmetic);
+		TEST(TestMemberwiseCompoundMixed);
+		TEST(TestMemberwiseCompoundNested);
+		TEST(TestMemberwiseCompoundFunctionCalls);
+		TEST(TestMemberwiseCompoundInt32);
+		TEST(TestMemberwiseCompound64Bit);
+		TEST(TestMemberwiseCompoundBool);
+		TEST(TestMemberwiseCompoundInNestedStruct);
+		TEST(TestMemberwiseCompoundStrongAngle);
+		TEST(TestMemberwiseCompoundInLoop);
+		TEST(TestMemberwiseCompoundReassign);
+		TEST(TestMemberwiseCompoundTypeMismatchFails);
+		TEST(TestMemberwiseCompoundBoolFromArithmeticFails);
+		TEST(TestMemberwiseCompoundPointerFails);
+		TEST(TestMemberwiseCompoundArityFails);
+		TEST(TestMemberwiseCompoundUnknownFails);
 
 		// Sys.Maths.Degrees and Radians as strong Float32s
 		TEST(TestStrongAngles);
