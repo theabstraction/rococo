@@ -217,8 +217,6 @@ namespace
 		bool wasPausedBeforeFaceView = false;
 		Vec3 faceFocus{ 0, 0, 0 };   // Model space
 		float faceDistance = 0.6f;
-		float faceFocusX = 0.0f;
-		float faceAspect = 1.0f;
 		Vec3 facePivot{ 0, 0, 0 };
 		Matrix4x4 faceViewModel = Matrix4x4::Identity();
 
@@ -2085,10 +2083,8 @@ namespace
 			Vec3 forward = NormalizedOrX(-eyeOffset);
 			Vec3 right = NormalizedOrX(Cross(forward, Vec3{ 0, 0, 1 }));
 
-			// The camera slides sideways, so the pivot lands at faceFocusX across the screen, clear of the panel, and the turn and tilt still orbit the pivot
-			Radians halfFov = Degrees{ 0.5f * FACE_VIEW_FOV_DEGREES };
-			Vec3 slide = right * (-faceFocusX * d * Tan(halfFov) * faceAspect);
-			cameraTarget = facePivot + slide;
+			// Her face is in the centre of the screen, even where the panel covers the right of it, and the turn and tilt orbit the pivot
+			cameraTarget = facePivot;
 			cameraEye = cameraTarget + eyeOffset;
 			Vec3 up = Cross(right, forward);
 			Vec3 back = -forward;
@@ -2159,12 +2155,6 @@ namespace
 				direction = 1.0f;
 				RestartWalk();
 			}
-		}
-
-		void SetFaceViewFraming(float focusX, float aspectRatio) override
-		{
-			faceFocusX = clamp(focusX, -0.9f, 0.9f);
-			faceAspect = clamp(aspectRatio, 0.1f, 10.0f);
 		}
 
 		bool IsFaceView() const override

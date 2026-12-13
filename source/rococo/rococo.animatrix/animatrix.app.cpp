@@ -134,6 +134,7 @@ namespace
 		float dragStartOffset = 0;
 		Vec2 dragMotion{ 0, 0 };
 		Vec2i lastCursor{ -1, -1 };
+		Vec2i dragCursor{ 0, 0 };     // The cursor at the last node drag event
 		bool isExitRequested = false;
 	public:
 		AnimatrixApp(Platform& _platform, const AnimatrixOptions& _options) : platform(_platform), options(_options)
@@ -569,31 +570,12 @@ namespace
 			}
 		}
 
-		// Her face goes in the middle of the screen left of the panel, or in the middle if the panel is collapsed
-		void FrameFaceView()
-		{
-			Vec2i span;
-			GuiRect panelRect;
-			gui->GetLayout(span, panelRect);
-			if (span.x <= 0 || span.y <= 0) return;
-
-			int32 clearWidth = span.x;
-			if (!gui->IsPanelCollapsed() && panelRect.right > panelRect.left && panelRect.left > span.x / 4)
-			{
-				clearWidth = min(span.x, panelRect.left);
-			}
-
-			float focusX = (float)clearWidth / (float)span.x - 1.0f;
-			stage->SetFaceViewFraming(focusX, (float)span.x / (float)span.y);
-		}
-
 		uint32 OnFrameUpdated(const IUltraClock& clock) override
 		{
 			platform.os.installation.OS().EnumerateModifiedFiles(*this);
 			platform.plumbing.publisher.Deliver();
 
 			ApplyHeldKeys(clock.DT());
-			FrameFaceView();
 			stage->Update(Seconds{ clock.DT() });
 			faceStudio->Flush();
 
@@ -999,29 +981,38 @@ namespace
 			}
 		}
 
-		// The camera of the face view as the renderer has it: eye, unit forward, right and up in world space, the tangent of half the vertical field of view and the screen span
-		bool TryGetFaceCamera(Vec3& eye, Vec3& forward, Vec3& right, Vec3& up, float& tanHalf, Vec2i& span, Matrix4x4& model) const
+		// The camera of the face view exactly as the renderer draws it: its world to screen matrix, the inverse, the eye, and the screen span the renderer projects onto.
+		// Rococo's projection takes the field of view as the horizontal one (A = 1 / tan, B = aspect / tan), so a hand-built projection that takes it as vertical misplaces points off the centre
+		bool TryGetFaceCamera(Matrix4x4& worldToScreen, Matrix4x4& screenToWorld, Vec3& eye, Vec2i& span, Matrix4x4& model) const
 		{
 			if (!stage->TryGetFaceViewModelMatrix(model))
 			{
 				return false;
 			}
 
-			GuiRect panelRect;
-			gui->GetLayout(span, panelRect);
+			GuiMetrics metrics;
+			platform.graphics.renderer.GetGuiMetrics(metrics);
+			span = metrics.screenSpan;
 			if (span.x <= 0 || span.y <= 0)
 			{
 				return false;
 			}
 
-			Vec3 target;
-			stage->GetCameraPose(eye, target);
-			if (!TryNormalize(target - eye, forward)) return false;
-			if (!TryNormalize(Cross(forward, Vec3{ 0, 0, 1 }), right)) return false;
-			up = Cross(right, forward);
-			Radians halfFov = Degrees{ 0.5f * stage->CameraFov().degrees };
-			tanHalf = Tan(halfFov);
+			Matrix4x4 world, proj;
+			Vec4 eye4, viewDir;
+			platform.graphics.scene.GetCamera(worldToScreen, world, proj, eye4, viewDir);
+			eye = Vec3{ eye4.x, eye4.y, eye4.z };
+			screenToWorld = InvertMatrix(worldToScreen);
 			return true;
+		}
+
+		// The world point of a point of clip space, before the divide
+		static bool TryUnproject(const Matrix4x4& screenToWorld, float ndcX, float ndcY, float ndcZ, Vec3& world)
+		{
+			Vec4 h = screenToWorld * Vec4{ ndcX, ndcY, ndcZ, 1.0f };
+			if (!isfinite(h.w) || fabsf(h.w) < 1.0e-12f) return false;
+			world = Vec3{ h.x / h.w, h.y / h.w, h.z / h.w };
+			return isfinite(world.x) && isfinite(world.y) && isfinite(world.z);
 		}
 
 		// Model space of her face from world space, by the inverse of her model matrix, a rotation and a translation
@@ -1039,52 +1030,70 @@ namespace
 		bool TryPickFace(Vec2i screen, Face::FacePick& pick, float& depth) const
 		{
 			auto* sculpt = faceStudio->Sculpt();
-			Vec3 eye, forward, right, up;
-			float tanHalf;
+			Matrix4x4 worldToScreen, screenToWorld;
+			Vec3 eye;
 			Vec2i span;
 			Matrix4x4 model;
-			if (!sculpt || !TryGetFaceCamera(eye, forward, right, up, tanHalf, span, model))
+			if (!sculpt || !TryGetFaceCamera(worldToScreen, screenToWorld, eye, span, model))
 			{
 				return false;
 			}
 
-			float aspect = span.x / (float)span.y;
+			// The ray through the pixel, from the near plane to the far plane of the renderer's projection, in the model space of her face
 			float nx = 2.0f * (screen.x + 0.5f) / span.x - 1.0f;
 			float ny = 1.0f - 2.0f * (screen.y + 0.5f) / span.y;
-			Vec3 direction = forward + right * (nx * tanHalf * aspect) + up * (ny * tanHalf);
-
-			Vec3 translation{ model.row0.w, model.row1.w, model.row2.w };
-			Vec3 origin = WorldToModelDirection(model, eye - translation);
-			if (!sculpt->TryPick(origin, WorldToModelDirection(model, direction), pick))
+			Vec3 nearPoint, farPoint;
+			if (!TryUnproject(screenToWorld, nx, ny, 0.0f, nearPoint) || !TryUnproject(screenToWorld, nx, ny, 1.0f, farPoint))
 			{
 				return false;
 			}
 
-			depth = Dot(ModelToWorldPoint(model, pick.point) - eye, forward);
+			Vec3 translation{ model.row0.w, model.row1.w, model.row2.w };
+			Vec3 origin = WorldToModelDirection(model, nearPoint - translation);
+			Vec3 direction = WorldToModelDirection(model, farPoint - nearPoint);
+			if (!sculpt->TryPick(origin, direction, pick))
+			{
+				return false;
+			}
+
+			depth = Length(ModelToWorldPoint(model, pick.point) - eye);
 			return true;
 		}
 
 		// Where a point of the model space of her face is on the screen, in pixels, unrounded, its depth along the view, and how many pixels a metre spans at that depth. False if the face view is off or the point is behind the camera
 		bool TryProjectModelPointF(cr_vec3 modelPoint, Vec2& screen, float& depth, float& pixelsPerMetre) const
 		{
-			Vec3 eye, forward, right, up;
-			float tanHalf;
+			Matrix4x4 worldToScreen, screenToWorld;
+			Vec3 eye;
 			Vec2i span;
 			Matrix4x4 model;
-			if (!TryGetFaceCamera(eye, forward, right, up, tanHalf, span, model))
+			if (!TryGetFaceCamera(worldToScreen, screenToWorld, eye, span, model))
 			{
 				return false;
 			}
 
-			Vec3 v = ModelToWorldPoint(model, modelPoint) - eye;
-			float z = Dot(v, forward);
-			if (z <= 0.001f) return false;
-			float aspect = span.x / (float)span.y;
-			float nx = Dot(v, right) / (z * tanHalf * aspect);
-			float ny = Dot(v, up) / (z * tanHalf);
+			Vec3 world = ModelToWorldPoint(model, modelPoint);
+			Vec4 clip = worldToScreen * Vec4{ world.x, world.y, world.z, 1.0f };
+			if (!isfinite(clip.w) || clip.w <= 0.001f) return false; // Behind the camera
+			float nx = clip.x / clip.w;
+			float ny = clip.y / clip.w;
 			screen = Vec2{ (nx + 1.0f) * 0.5f * span.x, (1.0f - ny) * 0.5f * span.y };
-			depth = z;
-			pixelsPerMetre = span.y / (2.0f * z * tanHalf);
+			depth = Length(world - eye);
+
+			// Pixels a metre spans across the screen at that depth: a small step along the camera's right, from the world to camera matrix
+			Matrix4x4 worldToCamera, proj;
+			Vec4 eye4, viewDir;
+			Matrix4x4 unused;
+			platform.graphics.scene.GetCamera(unused, worldToCamera, proj, eye4, viewDir);
+			Vec3 right{ worldToCamera.row0.x, worldToCamera.row0.y, worldToCamera.row0.z };
+			Vec2 shifted;
+			Vec4 clip2 = worldToScreen * Vec4{ world.x + right.x * 0.001f, world.y + right.y * 0.001f, world.z + right.z * 0.001f, 1.0f };
+			pixelsPerMetre = 0;
+			if (clip2.w > 0.001f)
+			{
+				shifted = Vec2{ (clip2.x / clip2.w + 1.0f) * 0.5f * span.x, (1.0f - clip2.y / clip2.w) * 0.5f * span.y };
+				pixelsPerMetre = Length(Vec2{ shifted.x - screen.x, shifted.y - screen.y }) * 1000.0f;
+			}
 			return true;
 		}
 
@@ -1151,15 +1160,16 @@ namespace
 			return best;
 		}
 
-		// The left button drags the node along its axis as it appears on the screen: the mouse's motion along the axis's image moves the node as far as the axis moves on the screen, clamped to its range
-		void DragNode(int32 dx, int32 dy)
+		static constexpr float NODE_DRAG_PIXELS_PER_RANGE = 180.0f; // Screen pixels of drag along the node's axis that take it from Min to Max, whatever the zoom and the window size
+
+		// The left button drags the node along its axis as it appears on the screen, with a fixed gain: NODE_DRAG_PIXELS_PER_RANGE pixels take it across its whole range,
+		// so it can be set finely. Following the axis one to one on the screen made the whole +-5 mm range of the nose tip only some 17 pixels at the face zoom, so a drag jumped to one end or the other.
+		// The motion is the change of the cursor position, in pixels, not the raw mouse deltas, which are in the mouse's own units
+		void DragNode()
 		{
 			auto* sculpt = faceStudio->Sculpt();
 			Face::FaceNode node;
 			if (!sculpt || !sculpt->TryGetNode(dragNode, node)) return;
-
-			dragMotion.x += (float)dx;
-			dragMotion.y += (float)dy;
 
 			constexpr float PROBE = 0.01f; // Metres along the axis whose image gives the axis on the screen
 			Vec2 a, b;
@@ -1170,15 +1180,17 @@ namespace
 			}
 
 			Vec2 s{ b.x - a.x, b.y - a.y };
-			float sSq = Dot(s, s);
-			if (sSq < 4.0f)
+			float sLen = Length(s);
+			if (sLen < 2.0f)
 			{
 				return; // The axis points at the camera, and its image is under 2 pixels long: turn her to drag it
 			}
 
-			float offset = dragStartOffset + PROBE * Dot(dragMotion, s) / sSq;
+			float range = node.maxOffset - node.minOffset;
+			float pixelsAlong = Dot(dragMotion, s) / sLen;
+			float offset = dragStartOffset + pixelsAlong * range / NODE_DRAG_PIXELS_PER_RANGE;
 			float taken = sculpt->SetNodeOffset(dragNode, offset);
-			SetStatus("%s: %+.1f mm (%+.1f to %+.1f mm)", node.name, 1000.0f * taken, 1000.0f * node.minOffset, 1000.0f * node.maxOffset);
+			SetStatus("%s: %+.2f mm (%+.1f to %+.1f mm)", node.name, 1000.0f * taken, 1000.0f * node.minOffset, 1000.0f * node.maxOffset);
 		}
 
 		// The circles of the nodes over her face: white, yellow under the cursor, orange while dragged
@@ -1212,16 +1224,22 @@ namespace
 		void DragStroke(int32 dx, int32 dy)
 		{
 			auto* sculpt = faceStudio->Sculpt();
-			Vec3 eye, forward, right, up;
-			float tanHalf;
+			Matrix4x4 worldToScreen, screenToWorld, worldToCamera, proj;
+			Vec3 eye;
 			Vec2i span;
 			Matrix4x4 model;
-			if (!sculpt || !TryGetFaceCamera(eye, forward, right, up, tanHalf, span, model))
+			Vec4 eye4, viewDir;
+			if (!sculpt || !TryGetFaceCamera(worldToScreen, screenToWorld, eye, span, model))
 			{
 				return;
 			}
 
-			float metresPerPixel = 2.0f * grabDepth * tanHalf / span.y;
+			// Metres a pixel spans across the screen at the grab depth. The field of view is the horizontal one, so the span across the screen is 2 depth tan(half fov) wide
+			platform.graphics.scene.GetCamera(worldToScreen, worldToCamera, proj, eye4, viewDir);
+			float halfSpanAcross = proj.row0.x != 0 ? 1.0f / fabsf(proj.row0.x) : 1.0f;
+			float metresPerPixel = 2.0f * grabDepth * halfSpanAcross / span.x;
+			Vec3 right{ worldToCamera.row0.x, worldToCamera.row0.y, worldToCamera.row0.z };
+			Vec3 up{ worldToCamera.row1.x, worldToCamera.row1.y, worldToCamera.row1.z };
 			Vec3 world = (right * (float)dx - up * (float)dy) * metresPerPixel;
 			Vec3 delta = WorldToModelDirection(model, world);
 			if (sculpt->Displace(grabPoint, delta, faceStudio->Brush()) > 0)
@@ -1234,6 +1252,7 @@ namespace
 		bool OnFaceMouse(const MouseEvent& me, bool isOverPanel)
 		{
 			auto* sculpt = faceStudio->Sculpt();
+			Vec2i previousCursor = lastCursor;
 			lastCursor = me.cursorPos;
 
 			if (dragNode)
@@ -1243,9 +1262,12 @@ namespace
 					if (sculpt) sculpt->EndStroke();
 					dragNode = Face::FaceNodeIndex::Invalid();
 				}
-				else if (me.dx != 0 || me.dy != 0)
+				else if (!me.HasFlag(MouseEvent::LDown) && previousCursor.x >= 0 && (me.cursorPos.x != previousCursor.x || me.cursorPos.y != previousCursor.y))
 				{
-					DragNode(me.dx, me.dy);
+					dragMotion.x += (float)(me.cursorPos.x - dragCursor.x);
+					dragMotion.y += (float)(me.cursorPos.y - dragCursor.y);
+					dragCursor = me.cursorPos;
+					DragNode();
 				}
 				return true;
 			}
@@ -1262,6 +1284,7 @@ namespace
 					dragNode = hoverNode;
 					dragStartOffset = node.offset;
 					dragMotion = Vec2{ 0, 0 };
+					dragCursor = me.cursorPos;
 					return true;
 				}
 			}
@@ -1418,7 +1441,6 @@ namespace
 			for (int32 i = 0; i < frames; i++)
 			{
 				ApplyHeldKeys(1.0f / 60.0f);
-				FrameFaceView();
 				stage->Update(Seconds{ 1.0f / 60.0f });
 				faceStudio->Flush();
 				RefreshGui();
@@ -1520,6 +1542,18 @@ namespace
 			Matrix4x4 worldToScreen, proj;
 			Vec4 eye, viewDir;
 			platform.graphics.scene.GetCamera(worldToScreen, worldToCamera, proj, eye, viewDir);
+		}
+
+		void GetWorldToScreen(Matrix4x4& worldToScreen) const override
+		{
+			Matrix4x4 worldToCamera, proj;
+			Vec4 eye, viewDir;
+			platform.graphics.scene.GetCamera(worldToScreen, worldToCamera, proj, eye, viewDir);
+		}
+
+		bool TryGetFaceViewModelMatrix(Matrix4x4& model) const override
+		{
+			return stage->TryGetFaceViewModelMatrix(model);
 		}
 
 		bool TryGetButtonCentre(EAnimatrixAction action, Vec2i& centre) const override

@@ -2398,6 +2398,59 @@ namespace
 			return isClicked;
 		}
 
+		// Where the renderer draws a point of the model space of her face, from the world to screen matrix it is given and her model matrix in the face view
+		bool ProjectAsRendered(cr_vec3 modelPoint, Vec2& screen) const
+		{
+			Matrix4x4 worldToScreen, model;
+			if (!host.TryGetFaceViewModelMatrix(model)) return false;
+			host.GetWorldToScreen(worldToScreen);
+			Vec4 w = model * Vec4{ modelPoint.x, modelPoint.y, modelPoint.z, 1.0f };
+			Vec4 clip = worldToScreen * w;
+			if (clip.w <= 0.001f) return false;
+			Vec2i span;
+			GuiRect panelRect;
+			host.GetPanelLayout(span, panelRect);
+			screen = Vec2{ (clip.x / clip.w + 1.0f) * 0.5f * span.x, (1.0f - clip.y / clip.w) * 0.5f * span.y };
+			return true;
+		}
+
+		// The handle of the first node is drawn where the renderer draws its bone, and in the face view her face is in the middle of the screen across
+		void TestNodeHandlePlacement(Face::IFaceSculpt& face)
+		{
+			Face::FaceNode node;
+			Vec2i at{ 0, 0 };
+			Vec2 rendered{ 0, 0 };
+			if (face.NodeCount() == 0 || !face.TryGetNode(Face::FaceNodeIndex(0), node) || !host.TryProjectModelPoint(node.position, at) || !ProjectAsRendered(node.position, rendered))
+			{
+				Check(false, "the first node of her face is on the screen in the face view");
+				return;
+			}
+
+			float dx = at.x + 0.5f - rendered.x;
+			float dy = at.y + 0.5f - rendered.y;
+			Check(fabsf(dx) <= 2.0f && fabsf(dy) <= 2.0f, "the handle of %s is where the renderer draws its bone: handle (%d, %d), rendered (%.1f, %.1f), off by (%.1f, %.1f) px", node.name, at.x, at.y, rendered.x, rendered.y, dx, dy);
+
+			// The vertex of her face nearest the bone, the tip of the nose for the nose tip node, is drawn within a centimetre of the bone
+			const Vec3* p = face.Positions(Face::FaceLod(0));
+			int32 nearest = -1;
+			float bestSq = 0;
+			for (int32 i = 0; i < face.VertexCount(Face::FaceLod(0)); i++)
+			{
+				float dSq = LengthSq(p[i] - node.bindOrigin);
+				if (nearest < 0 || dSq < bestSq) { nearest = i; bestSq = dSq; }
+			}
+			Vec2 tip{ 0, 0 };
+			bool hasTip = nearest >= 0 && ProjectAsRendered(p[nearest], tip);
+			float pixelsPerMetre = hasTip ? Length(Vec2{ tip.x - rendered.x, tip.y - rendered.y }) / max(1.0e-6f, sqrtf(bestSq)) : 0;
+			float tipDistance = hasTip ? Length(Vec2{ at.x + 0.5f - tip.x, at.y + 0.5f - tip.y }) : 1.0e9f;
+			Check(hasTip && sqrtf(bestSq) < 0.015f && tipDistance <= max(3.0f, pixelsPerMetre * 0.015f), "the handle of %s is on the nearest vertex of her face, %.1f mm from its bone: %.1f px apart", node.name, 1000.0f * sqrtf(bestSq), tipDistance);
+
+			Vec2i span;
+			GuiRect panelRect;
+			host.GetPanelLayout(span, panelRect);
+			Check(fabsf(rendered.x - 0.5f * span.x) <= 0.03f * span.x, "in the face view her face is in the middle of the screen across: %s is drawn at x %.1f of %d", node.name, rendered.x, span.x);
+		}
+
 		// The first node of her face that the doll file declares, such as the tip of MarySue's nose: picked by its circle, dragged up the screen along its axis, clamped to its range, one undo a drag, and kept by a makeover
 		void TestFaceNodeDrag(Face::IFaceSculpt& face)
 		{
@@ -2409,6 +2462,8 @@ namespace
 			}
 
 			Check(face.NodeCount() == baseline.doll.faceNodeCount, "her face has the %d nodes of the doll file", baseline.doll.faceNodeCount);
+
+			TestNodeHandlePlacement(face);
 
 			Face::FaceNodeIndex index(0);
 			Face::FaceNode node;
@@ -2427,6 +2482,52 @@ namespace
 			bool isUp = node.axis.z > 0.5f;
 			Check(!isUp || (raised.offset > 0.0003f && raised.offset < raised.maxOffset), "a left drag of 6 pixels up from the circle of %s raises it %.2f mm", node.name, 1000.0f * raised.offset);
 			Check(face.UndoDepth() == undoBefore + 1 && face.EditedVertexCount() > editedBefore, "the node drag is one undo step and moves %d vertices, not the brush", face.EditedVertexCount());
+
+			// Small drags of 1 or 2 pixels move the node in small steps, through many values between the ends of its range
+			{
+				Face::FaceNode before;
+				(void) face.TryGetNode(index, before);
+				Vec2i p;
+				(void) host.TryProjectModelPoint(before.position, p);
+				MouseEvent me = {};
+				me.cursorPos = p;
+				host.SendMouse(me);
+				me.uButtons.data.buttonFlags = MouseEvent::LDown;
+				host.SendMouse(me);
+				me.uButtons.data.buttonFlags = 0;
+				float last = before.offset;
+				int32 stepsUp = 0, smallSteps = 0, distinct = 0;
+				float biggest = 0;
+				float range = before.maxOffset - before.minOffset;
+				for (int32 i = 0; i < 36; i++)
+				{
+					int32 dy = (i % 2 == 0) ? -1 : -2;
+					me.dy = dy;
+					me.cursorPos.y += dy;
+					host.SendMouse(me);
+					Face::FaceNode now;
+					(void) face.TryGetNode(index, now);
+					float step = now.offset - last;
+					if (isUp && step > 0) stepsUp++;
+					if (step > 0 && step < 0.1f * range) smallSteps++;
+					biggest = max(biggest, step);
+					if (step > 0) distinct++;
+					last = now.offset;
+				}
+				me.dy = 0;
+				me.uButtons.data.buttonFlags = MouseEvent::LUp;
+				host.SendMouse(me);
+				host.AdvanceFrames(1);
+				Face::FaceNode ended;
+				(void) face.TryGetNode(index, ended);
+				Check(!isUp || (stepsUp >= 34 && smallSteps >= 34 && distinct >= 34 && ended.offset < ended.maxOffset),
+					"small drags of 1 or 2 pixels move %s in small steps: %d of 36 steps up, %d small, largest %.3f mm, ending at %.2f mm of %.1f mm", node.name, stepsUp, smallSteps, 1000.0f * biggest, 1000.0f * ended.offset, 1000.0f * ended.maxOffset);
+
+				ClickButton(EAnimatrixAction::FaceUndo);
+				host.AdvanceFrames(1);
+				(void) face.TryGetNode(index, ended);
+				Check(ended.offset == before.offset, "Undo takes the small drags back as one step");
+			}
 
 			// A long drag clamps to the range
 			Vec2i at2;
@@ -2474,6 +2575,18 @@ namespace
 			Check(reset.offset == 0 && face.EditedVertexCount() == editedBefore, "her face is as it was before the node test");
 		}
 
+		// Back in Locomotion after Character Customization, with the walk playing before, time advances and she moves along the track again
+		void TestLocomotionResumes()
+		{
+			StageTelemetry t0, t1;
+			host.GetTelemetry(t0);
+			host.AdvanceFrames(120);
+			host.GetTelemetry(t1);
+			Check(!t1.isPaused && t1.simSeconds > t0.simSeconds + 1.0f && t1.distance > t0.distance + 0.5f,
+				"back in Locomotion after Character Customization she walks again: %s, time %.2f -> %.2f s, distance %.2f -> %.2f m, speed %.2f m/s",
+				t1.isPaused ? "paused" : "playing", t0.simSeconds, t1.simSeconds, t0.distance, t1.distance, t1.actualSpeed);
+		}
+
 		void TestFaceCustomization()
 		{
 			SelfTestPrintf("Animatrix Character Customization:\n");
@@ -2519,7 +2632,7 @@ namespace
 
 			// The toolbar and its File menu
 			{
-				Vec2i file {0,0}, locomotion { 0,0 }, face { 0,0 }, centre{ 0,0 };
+				Vec2i file {0,0}, locomotion{ 0,0 }, face{ 0,0 }, centre{ 0,0 };
 				bool hasTools = host.TryGetButtonCentre(EAnimatrixAction::FileMenu, file) && host.TryGetButtonCentre(EAnimatrixAction::ModeLocomotion, locomotion) && host.TryGetButtonCentre(EAnimatrixAction::ModeFace, face);
 				Check(hasTools && file.x < locomotion.x && locomotion.x < face.x && file.y < 40 && host.IsOverPanel(face) && !host.TryGetButtonCentre(EAnimatrixAction::FileExit, centre) && !host.IsFileMenuOpen(),
 					"the toolbar at the top left has File, then the Locomotion and Character Customization tools, and the File menu is closed");
@@ -2569,7 +2682,7 @@ namespace
 			}
 
 			// A drag of her right cheek upwards, with the mouse
-			Vec3 cheek{ hi.x, centre.y + 0.03f, centre.z + 0.03f };
+			Vec3 cheek{ hi.x, centre.y - 0.03f, centre.z + 0.03f }; // Her right cheek, on the left of the screen, clear of the panel now that her face is in the middle of the screen
 			int32 v = NearestFrontVertex(*face, cheek);
 			Vec3 mirrorPoint{ 0, 0, 0 };
 			int32 mirror = -1;
@@ -2658,6 +2771,7 @@ namespace
 			// Locomotion, wearing any makeover, or (Default)
 			ClickButton(EAnimatrixAction::ModeLocomotion);
 			host.AdvanceFrames(2);
+			TestLocomotionResumes();
 			{
 				Vec3 eye, target;
 				host.GetCameraPose(eye, target);

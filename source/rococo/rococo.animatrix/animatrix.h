@@ -522,8 +522,6 @@ namespace Rococo::Animatrix
 		// from the distance in front of her. The drag turns and tilts the view about that point and the wheel zooms. Off: the walk starts again from the start, as RestartWalk, and the camera follows her as before
 		virtual void SetFaceView(bool isOn, cr_vec3 modelFocus, float distance) = 0;
 		[[nodiscard]] virtual bool IsFaceView() const = 0;
-		// Where the face view puts her face across the screen, so that the panel does not cover it: focusX in -1 (the left edge) to 1 (the right edge), with the width over the height of the screen
-		virtual void SetFaceViewFraming(float focusX, float aspectRatio) = 0;
 		// Her model matrix while the face view is on, model to world. False if the face view is off or there is no doll
 		[[nodiscard]] virtual bool TryGetFaceViewModelMatrix(Matrix4x4& model) const = 0;
 		// The name of the skinned renderer mesh of a sub model of the doll, the body or a follower, as the doll house names it. False if the doll has no such sub model
@@ -787,6 +785,10 @@ namespace Rococo::Animatrix
 
 		// The camera as the renderer is given it: worldToCamera takes a world point to camera space, x right, y up, looking down -z
 		virtual void GetWorldToCamera(Matrix4x4& worldToCamera) const = 0;
+
+		// The world to screen matrix as the renderer is given it, and her model matrix while the face view is on (false if it is off)
+		virtual void GetWorldToScreen(Matrix4x4& worldToScreen) const = 0;
+		[[nodiscard]] virtual bool TryGetFaceViewModelMatrix(Matrix4x4& model) const = 0;
 
 		// The panel
 		[[nodiscard]] virtual bool TryGetButtonCentre(EAnimatrixAction action, Vec2i& centre) const = 0;
