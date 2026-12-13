@@ -744,6 +744,16 @@ namespace
 			context.counters.meshesUpdated++;
 		}
 
+		void UpdateDynamicPositionsAndNormals(ID_SYS_MESH id, const Vec3* positions, const Vec3* normals, uint32 nVertices) override
+		{
+			auto& m = GetMesh(id, __ROCOCO_FUNCTION__);
+			if (positions == nullptr || normals == nullptr || nVertices == 0 || nVertices != m.buffer.numberOfVertices)
+			{
+				Throw(0, "%s: %u vertices given for a mesh of %u", __ROCOCO_FUNCTION__, nVertices, m.buffer.numberOfVertices);
+			}
+			context.counters.meshesUpdated++;
+		}
+
 		RAL::RALMeshBuffer& GetBuffer(ID_SYS_MESH id) override
 		{
 			return GetMesh(id, __ROCOCO_FUNCTION__).buffer;

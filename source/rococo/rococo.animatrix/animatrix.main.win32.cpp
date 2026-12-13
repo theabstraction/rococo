@@ -72,6 +72,7 @@ int CALLBACK WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 		options.speed = GetFloatArgument("-speed:", lpCmdLine, -1.0f);
 		options.timeScale = GetFloatArgument("-timescale:", lpCmdLine, -1.0f);
 		options.isSelfTest = CLI::FindCommandLinePrefix(lpCmdLine, "-selftest"_fstring) != nullptr;
+		options.isNullRenderer = strstr(lpCmdLine, "-null-renderer") != nullptr;
 	}
 	catch (IException& ex)
 	{

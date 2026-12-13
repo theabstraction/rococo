@@ -44,6 +44,9 @@ namespace
 	constexpr float ORBIT_YAW_DEGREES = 90.0f;
 	constexpr float ORBIT_PITCH_DEGREES = 10.0f;
 
+	// The vertical field of view of the face view of Character Customization, narrow, as a portrait lens
+	constexpr float FACE_VIEW_FOV_DEGREES = 30.0f;
+
 	// However the view is tilted, the camera stays between these elevations, in degrees above the horizon
 	constexpr float MIN_ELEVATION_DEGREES = -10.0f;
 	constexpr float MAX_ELEVATION_DEGREES = 85.0f;
@@ -208,6 +211,22 @@ namespace
 		Vec3 cameraTarget{ 0, 0, 1 };
 		Vec3 cameraEye{ 0, 4, 1 };
 		bool isCameraSnapped = false;
+
+		// The face view of Character Customization: she stands at the start in her bind pose and the camera looks at her face
+		bool isFaceView = false;
+		bool wasPausedBeforeFaceView = false;
+		Vec3 faceFocus{ 0, 0, 0 };   // Model space
+		float faceDistance = 0.6f;
+		float faceFocusX = 0.0f;
+		float faceAspect = 1.0f;
+		Vec3 facePivot{ 0, 0, 0 };
+		Matrix4x4 faceViewModel = Matrix4x4::Identity();
+
+		// The skinned meshes of the sub models of the doll, as the doll house names them: the body, then the followers
+		HString bodySubModel;
+		HString bodyMeshName;
+		HString followerSubModels[MAX_DOLL_FOLLOWERS];
+		HString followerMeshNames[MAX_DOLL_FOLLOWERS];
 		// The view: turned about her up axis, tilted, zoomed, and optionally turning on its own
 		Degrees viewYaw{ 0.0f };
 		Degrees viewPitch{ 0.0f };
@@ -1192,6 +1211,8 @@ namespace
 			bodyId = ROID();
 			followerEntityCount = 0;
 			hasDoll = false;
+			bodySubModel = "";
+			bodyMeshName = "";
 			boneParents.clear();
 			boneTriangles.clear();
 			boneSegments = 0;
@@ -1319,6 +1340,8 @@ namespace
 				}
 				bodyId = CreateBody(model, meshName);
 				dolls.BindSkinnedBody(bodyId, dollModelId, to_fstring(doll.body));
+				bodySubModel = doll.body;
+				bodyMeshName = meshName;
 
 				for (int32 i = 0; i < doll.followerCount; i++)
 				{
@@ -1329,6 +1352,8 @@ namespace
 						dolls.AppendDollSkinnedMeshName(populator, dollModelId, subModel, 0);
 					}
 					ROID id = CreateBody(model, meshName);
+					followerSubModels[followerEntityCount] = doll.followers[i];
+					followerMeshNames[followerEntityCount] = meshName;
 					followerIds[followerEntityCount++] = id;
 					dolls.BindSkinnedBody(id, dollModelId, subModel);
 				}
@@ -1488,6 +1513,13 @@ namespace
 		void UpdateCamera(float realDt)
 		{
 			auto& st = config.stage;
+
+			if (isFaceView)
+			{
+				UpdateFaceCamera(realDt);
+				return;
+			}
+
 			Vec3 focus = hasDoll ? status.root : Vec3{ StartPosition().x, 0, st.floorHeight };
 			Vec3 target{ focus.x, focus.y, st.floorHeight + st.cameraHeight };
 
@@ -1697,7 +1729,7 @@ namespace
 				viewYaw = WrapDegrees(Degrees{ viewYaw.degrees + SPIN_DEGREES_PER_SECOND * realDt });
 			}
 
-			if (!isPaused)
+			if (!isPaused && !isFaceView)
 			{
 				// Every frame advances, by the frame time scaled. Slow motion is a short step each frame, at the frame rate of the display, and not full steps on some frames and none on others.
 				// A scaled frame longer than FixedStepSeconds, as at 2x or after a hitch, is divided into equal steps no longer than it, up to MAX_STEPS_PER_FRAME of them, the rest of a hitch being dropped
@@ -2032,6 +2064,138 @@ namespace
 		{
 			eye = cameraEye;
 			target = cameraTarget;
+		}
+
+		Degrees CameraFov() const override
+		{
+			return isFaceView ? Degrees{ FACE_VIEW_FOV_DEGREES } : config.stage.cameraFov;
+		}
+
+		// The camera of the face view: in front of her face, turned and tilted by the drag about the point it looks at, and zoomed by the wheel
+		void UpdateFaceCamera(float realDt)
+		{
+			Vec3 target = TransformPoint(faceViewModel, faceFocus);
+			float k = isCameraSnapped ? 1.0f - expf(-12.0f * realDt) : 1.0f;
+			facePivot = Lerp(facePivot, target, k);
+			isCameraSnapped = true;
+
+			// Heading 0 turns her model forward to +x of the world
+			float d = faceDistance * viewZoom;
+			Vec3 eyeOffset = TurnAndTilt(Vec3{ d, 0, 0 });
+			Vec3 forward = NormalizedOrX(-eyeOffset);
+			Vec3 right = NormalizedOrX(Cross(forward, Vec3{ 0, 0, 1 }));
+
+			// The camera slides sideways, so the pivot lands at faceFocusX across the screen, clear of the panel, and the turn and tilt still orbit the pivot
+			Radians halfFov = Degrees{ 0.5f * FACE_VIEW_FOV_DEGREES };
+			Vec3 slide = right * (-faceFocusX * d * Tan(halfFov) * faceAspect);
+			cameraTarget = facePivot + slide;
+			cameraEye = cameraTarget + eyeOffset;
+			Vec3 up = Cross(right, forward);
+			Vec3 back = -forward;
+
+			Matrix4x4 rotation = Matrix4x4::Identity();
+			rotation.row0 = Vec4{ right.x, up.x, back.x, 0 };
+			rotation.row1 = Vec4{ right.y, up.y, back.y, 0 };
+			rotation.row2 = Vec4{ right.z, up.z, back.z, 0 };
+
+			Quat q;
+			Matrix4x4::GetRotationQuat(rotation, q);
+
+			auto& camera = platform.graphics.camera;
+			camera.SetRHProjection(Degrees{ FACE_VIEW_FOV_DEGREES }, 0.02f, 100.0f);
+			camera.SetPosition(cameraEye);
+			camera.SetOrientation(q);
+		}
+
+		static Vec3 TransformPoint(const Matrix4x4& m, cr_vec3 p)
+		{
+			Vec4 r = m * Vec4{ p.x, p.y, p.z, 1.0f };
+			return Vec3{ r.x, r.y, r.z };
+		}
+
+		void SetFaceView(bool isOn, cr_vec3 modelFocus, float viewDistance) override
+		{
+			if (isOn)
+			{
+				if (!isFaceView)
+				{
+					wasPausedBeforeFaceView = isPaused;
+					viewYaw = Degrees{ 0 };
+					viewPitch = Degrees{ 0 };
+					viewZoom = 1.0f;
+					isSpinning = false;
+				}
+
+				isFaceView = true;
+				faceFocus = modelFocus;
+				faceDistance = clamp(viewDistance, 0.1f, 10.0f);
+
+				// She stands at the start, facing along +x, in her bind pose, which is the pose of the vertices that the brush moves
+				faceViewModel = HeadingMatrix(config.doll.modelForward, 0.0f, StartPosition());
+				if (hasDoll)
+				{
+					auto& dolls = platform.world.dollHouse;
+					dolls.StopWalk(bodyId);
+					auto body = API::ForIBodyComponent::Get(bodyId);
+					if (body) body->SetModelMatrix(faceViewModel);
+					for (int32 i = 0; i < followerEntityCount; i++)
+					{
+						auto follower = API::ForIBodyComponent::Get(followerIds[i]);
+						if (follower) follower->SetModelMatrix(faceViewModel);
+					}
+					dolls.ResetPose(bodyId);
+					isBoneMeshStale = true;
+				}
+				isCameraSnapped = false;
+			}
+			else if (isFaceView)
+			{
+				isFaceView = false;
+				isPaused = wasPausedBeforeFaceView;
+				viewYaw = config.stage.viewYaw;
+				viewPitch = Degrees{ 0 };
+				viewZoom = 1.0f;
+				isCameraSnapped = false;
+				direction = 1.0f;
+				RestartWalk();
+			}
+		}
+
+		void SetFaceViewFraming(float focusX, float aspectRatio) override
+		{
+			faceFocusX = clamp(focusX, -0.9f, 0.9f);
+			faceAspect = clamp(aspectRatio, 0.1f, 10.0f);
+		}
+
+		bool IsFaceView() const override
+		{
+			return isFaceView;
+		}
+
+		bool TryGetFaceViewModelMatrix(Matrix4x4& model) const override
+		{
+			if (!isFaceView || !hasDoll) return false;
+			model = faceViewModel;
+			return true;
+		}
+
+		bool TryGetSubModelMeshName(cstr subModel, HString& meshName) const override
+		{
+			if (!hasDoll || subModel == nullptr) return false;
+			if (Eq(bodySubModel, subModel))
+			{
+				meshName = bodyMeshName;
+				return true;
+			}
+			for (int32 i = 0; i < followerEntityCount; i++)
+			{
+				if (Eq(followerSubModels[i], subModel))
+				{
+					meshName = followerMeshNames[i];
+					return true;
+				}
+			}
+			return false;
 		}
 	};
 }

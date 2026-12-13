@@ -372,6 +372,7 @@ namespace
 			else if (Eq(name, "RightArm")) doll.rightArm = GetString(a);
 			else if (Eq(name, "Spine")) doll.spine = GetString(a);
 			else if (Eq(name, "Pelvis")) doll.pelvis = GetString(a);
+			else if (Eq(name, "Face")) doll.face = GetString(a);
 			else if (Eq(name, "ArmSwing")) doll.armSwing = GetBool(a);
 			else if (Eq(name, "ModelForward"))
 			{
@@ -442,6 +443,49 @@ namespace
 		{
 			ThrowSex(d.S(), "(SkinFold ...) needs a (SubModel <name>) and (Bones <helper bone patterns>)");
 		}
+	}
+
+	// (FaceNode (Name "NoseTip") (Bone "facial_c_nosetip") (#Vec3 Axis 0 0 1) (Min -0.005) (Max 0.005) (PickRadius 0.004)): a landmark of the Face that Character Customization drags along the axis, model space, by Min to Max metres
+	void ParseFaceNode(const ISEXMLDirective& d, Animatrix::DollSettings& doll)
+	{
+		if (doll.faceNodeCount >= Animatrix::MAX_FACE_NODES)
+		{
+			ThrowSex(d.S(), "At most %d (FaceNode ...) directives", (int32)Animatrix::MAX_FACE_NODES);
+		}
+
+		Animatrix::FaceNodeSettings n;
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "Name")) n.name = GetString(a);
+			else if (Eq(name, "Bone")) n.bone = GetString(a);
+			else if (Eq(name, "Axis"))
+			{
+				auto& v = AsSmallVector(a.Value());
+				if (v.NumberOfDimensions() != 3)
+				{
+					ThrowSex(a.S(), "Expecting (#Vec3 Axis x y z)");
+				}
+				n.axis = Vec3{ (float)v.X()[0], (float)v.X()[1], (float)v.X()[2] };
+			}
+			else if (Eq(name, "Min")) n.minOffset = GetFloat(a);
+			else if (Eq(name, "Max")) n.maxOffset = GetFloat(a);
+			else if (Eq(name, "PickRadius")) n.pickRadius = GetFloat(a);
+			else ThrowUnknown(d, a);
+		}
+
+		if (n.name.length() == 0 || n.bone.length() == 0)
+		{
+			ThrowSex(d.S(), "(FaceNode ...) needs a (Name <node>) and a (Bone <bone of the Face>)");
+		}
+
+		if (LengthSq(n.axis) <= 0 || n.minOffset > 0 || n.maxOffset < 0 || n.pickRadius <= 0)
+		{
+			ThrowSex(d.S(), "(FaceNode ...) needs a non zero Axis, Min <= 0 <= Max, and a PickRadius above 0");
+		}
+
+		doll.faceNodes[doll.faceNodeCount++] = n;
 	}
 
 	void ParseStage(const ISEXMLDirective& d, Animatrix::StageSettings& stage)
@@ -655,7 +699,9 @@ namespace Rococo::Animatrix
 	{
 		{ "Time scale", "How fast the simulation plays. Lower it for slow motion, to study a single step; raise it above 1 to play faster than real time." },
 		{ "Speed", "How fast she is asked to travel along the track, in metres a second. Raise it to take her from a stroll to a run; at 0 she stops and settles her feet." },
-		{ "Transparency", "How see through her body is. Raise it to fade her skin away and show the bones inside; at 0 she is solid." }
+		{ "Transparency", "How see through her body is. Raise it to fade her skin away and show the bones inside; at 0 she is solid." },
+		{ "Brush radius", "How far from the cursor the face brush reaches, in millimetres. Vertices at the centre move with the drag, fading to none at the radius." },
+		{ "Brush strength", "How much of the drag the face brush gives the vertices under it. At 100% the centre follows the cursor exactly." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -776,13 +822,14 @@ namespace Rococo::Animatrix
 					else if (Eq(fqName, "Doll")) { ParseDoll(d, config.doll); hasDoll = true; }
 					else if (Eq(fqName, "Section")) ParseSection(d, config.doll);
 					else if (Eq(fqName, "SkinFold")) ParseSkinFold(d, config.doll);
+					else if (Eq(fqName, "FaceNode")) ParseFaceNode(d, config.doll);
 					else if (Eq(fqName, "Stage")) ParseStage(d, config.stage);
 					else if (Eq(fqName, "Step")) ParseStep(d, config.stage);
 					else if (Eq(fqName, "Playback")) ParsePlayback(d, config.playback);
 					else if (Eq(fqName, "Display")) ParseDisplay(d, config.display);
 					else if (Eq(fqName, "Lighting")) ParseLighting(d, config.lighting);
 					else if (Eq(fqName, "Walk")) ParseWalk(d, config.walk);
-					else ThrowSex(d.S(), "Unknown directive (%s ...). Known: Animatrix, Doll, Section, SkinFold, Stage, Step, Playback, Display, Lighting, Walk", fqName);
+					else ThrowSex(d.S(), "Unknown directive (%s ...). Known: Animatrix, Doll, Section, SkinFold, FaceNode, Stage, Step, Playback, Display, Lighting, Walk", fqName);
 				}
 
 				bool isDollFile = config.dollFile.length() > 0;
@@ -817,7 +864,8 @@ namespace Rococo::Animatrix
 					if (Eq(fqName, "Doll")) { ParseDoll(d, doll); hasDoll = true; }
 					else if (Eq(fqName, "Section")) ParseSection(d, doll);
 					else if (Eq(fqName, "SkinFold")) ParseSkinFold(d, doll);
-					else ThrowSex(d.S(), "Unknown directive (%s ...) in a doll file. Known: Doll, Section, SkinFold", fqName);
+					else if (Eq(fqName, "FaceNode")) ParseFaceNode(d, doll);
+					else ThrowSex(d.S(), "Unknown directive (%s ...) in a doll file. Known: Doll, Section, SkinFold, FaceNode", fqName);
 				}
 
 				if (!hasDoll)
@@ -891,6 +939,7 @@ namespace Rococo::Animatrix
 		b.AddStringLiteral("RightArm", doll.rightArm.c_str());
 		b.AddStringLiteral("Spine", doll.spine.c_str());
 		b.AddStringLiteral("Pelvis", doll.pelvis.c_str());
+		if (doll.face.length() > 0) b.AddStringLiteral("Face", doll.face.c_str());
 		b.AddAtomicAttribute("ArmSwing", doll.armSwing);
 		b.AddVec3("ModelForward", doll.modelForward.x, doll.modelForward.y, doll.modelForward.z);
 		b.CloseDirective();
@@ -917,6 +966,19 @@ namespace Rococo::Animatrix
 			b.AddDirective("SkinFold");
 			b.AddStringLiteral("SubModel", f.subModel.c_str());
 			b.AddStringLiteral("Bones", f.helperBones.c_str());
+			b.CloseDirective();
+		}
+
+		for (int32 i = 0; i < doll.faceNodeCount; i++)
+		{
+			auto& n = doll.faceNodes[i];
+			b.AddDirective("FaceNode");
+			b.AddStringLiteral("Name", n.name.c_str());
+			b.AddStringLiteral("Bone", n.bone.c_str());
+			b.AddVec3("Axis", n.axis.x, n.axis.y, n.axis.z);
+			AppendNumber(b, "Min", n.minOffset);
+			AppendNumber(b, "Max", n.maxOffset);
+			AppendNumber(b, "PickRadius", n.pickRadius);
 			b.CloseDirective();
 		}
 	}

@@ -9,6 +9,7 @@
 #include <rococo.maths.h>
 #include <rococo.dolls.walk.h>
 #include <rococo.strings.h>
+#include <rococo.face.h>
 
 namespace Rococo
 {
@@ -58,6 +59,7 @@ namespace Rococo::Animatrix
 		MAX_DOLL_FOLLOWERS = 4,   // Sub models that follow the IK of the body, such as a Face and Hair
 		MAX_DOLL_SECTIONS = 32,   // Section textures and visibility
 		MAX_DOLL_SKIN_FOLDS = 4,  // Sub models whose helper bones are folded into their ancestors
+		MAX_FACE_NODES = 128,     // (FaceNode ...) directives: the landmarks of the face that Character Customization drags
 		MAX_STAGE_STEPS = 8       // Steps across the track
 	};
 
@@ -82,6 +84,17 @@ namespace Rococo::Animatrix
 		HString helperBones; // Bone names separated by spaces or commas, in which * matches any run of characters
 	};
 
+	// A landmark of the face that Character Customization drags (Rococo::Face::FaceNodeSpec): a bone of the Face sub model, the one direction it moves in her model space and how far, and the radius it is picked within, in metres
+	struct FaceNodeSettings
+	{
+		HString name;
+		HString bone;
+		Vec3 axis{ 0, 0, 1 };
+		float minOffset = -0.005f;
+		float maxOffset = 0.005f;
+		float pickRadius = 0.004f;
+	};
+
 	// The doll and the names of its parts. Nothing here has a default: the SEXML file names every bone
 	struct DollSettings
 	{
@@ -97,11 +110,14 @@ namespace Rococo::Animatrix
 		HString spine;                       // The spine the walk leans, root first, or blank
 		HString pelvis;                      // A bone whose height the telemetry shows, such as the pelvis, or blank
 		Vec3 modelForward{ 1, 0, 0 };        // The direction the doll faces in the model space of its bind pose
+		HString face;                        // The follower whose vertices the Character Customization page sculpts and the makeovers change, such as Face. Blank for a doll without one
 		bool armSwing = true;                // False: the arms are not given to the walk
 		SectionSettings sections[MAX_DOLL_SECTIONS];
 		int32 sectionCount = 0;
 		SkinFoldSettings skinFolds[MAX_DOLL_SKIN_FOLDS];
 		int32 skinFoldCount = 0;
+		FaceNodeSettings faceNodes[MAX_FACE_NODES];
+		int32 faceNodeCount = 0;
 	};
 
 	// A step across the whole width of the track, which the walk climbs and descends (IDollHouse.AddIKFloorStep)
@@ -171,7 +187,15 @@ namespace Rococo::Animatrix
 		Stage = 0,
 		Walk = 1,
 		Run = 2,   // Run and sprint: a sprint is the run gait at the top of its speed, as the walker has no sprint parameters of its own
-		Body = 3   // The torso and the arms
+		Body = 3,  // The torso and the arms
+		Face = 4   // Character Customization: the brush and the makeovers. Shown by the Face tool of the toolbar, not by a tab
+	};
+
+	// The page the toolbar puts on show
+	enum class EAnimatrixMode : int32
+	{
+		Locomotion = 0,   // The walk on the track, with the Stage, Walk, Run/Sprint and Torso/Arms tabs
+		Face = 1          // Character Customization: the walk stops, she stands at the start in her bind pose, and the camera looks at her face, which the left button sculpts
 	};
 
 	// The parameters of the walk, the run and the sprint that are best judged by eye, each a field of IK::WalkSettings that the panel gives a slider on the tab of GetWalkTuning(...).tab.
@@ -395,6 +419,22 @@ namespace Rococo::Animatrix
 		EWalkTuning tuning;     // The tuning whose slider is active, whose bones are highlighted and whose guide is drawn, or None
 		int32 highlightedSegments; // Bones drawn highlighted, of the boneSegments
 		int32 guideTriangles;   // Triangles of the guide of the tuning. The guide is drawn while its slider is active, whether or not the bones are
+		// The face brush, which the app fills in from the face studio, not the stage
+		float brushRadius;      // Metres
+		float brushStrength;    // 0 to 1
+		bool isBrushMirrored;
+	};
+
+	// What the Character Customization page shows
+	struct FacePageInfo
+	{
+		cstr makeover;          // The selected makeover, or (Default)
+		int32 makeoverIndex;    // 0 for (Default), else 1 + its index among the makeovers
+		int32 makeoverCount;    // Of the folder, excluding (Default)
+		int32 editedVertices;   // Vertices of her face that differ from the doll file
+		int32 seamVertices;     // Vertices of the seam of her face and body, which the brush never moves
+		int32 undoDepth;
+		bool isBound;           // She has a face to sculpt
 	};
 
 	// What a triangle of the bone mesh belongs to
@@ -476,11 +516,68 @@ namespace Rococo::Animatrix
 
 		// The camera's position and the point it looks at, world space
 		virtual void GetCameraPose(Vec3& eye, Vec3& target) const = 0;
-
+		// The vertical field of view of the camera
+		[[nodiscard]] virtual Degrees CameraFov() const = 0;
+		// The face view of Character Customization. On: the walk stops and she stands at the start of the track, facing along the track, in her bind pose, and the camera looks at the point modelFocus of her model space
+		// from the distance in front of her. The drag turns and tilts the view about that point and the wheel zooms. Off: the walk starts again from the start, as RestartWalk, and the camera follows her as before
+		virtual void SetFaceView(bool isOn, cr_vec3 modelFocus, float distance) = 0;
+		[[nodiscard]] virtual bool IsFaceView() const = 0;
+		// Where the face view puts her face across the screen, so that the panel does not cover it: focusX in -1 (the left edge) to 1 (the right edge), with the width over the height of the screen
+		virtual void SetFaceViewFraming(float focusX, float aspectRatio) = 0;
+		// Her model matrix while the face view is on, model to world. False if the face view is off or there is no doll
+		[[nodiscard]] virtual bool TryGetFaceViewModelMatrix(Matrix4x4& model) const = 0;
+		// The name of the skinned renderer mesh of a sub model of the doll, the body or a follower, as the doll house names it. False if the doll has no such sub model
+		[[nodiscard]] virtual bool TryGetSubModelMeshName(cstr subModel, HString& meshName) const = 0;
 		virtual void Free() = 0;
 	};
 
 	[[nodiscard]] IStage* CreateStage(Platform& platform);
+
+	// ---- animatrix.face.cpp ----
+
+	// The face of the doll in the app: a sculpt of rococo.face.dll on the doll's face sub model, the renderer that keeps her face mesh on the GPU in step with it, and the makeovers in content/save/makeovers/.
+	// The app talks to rococo.face.dll only through this, and this only through the DLL's interfaces
+	ROCOCO_INTERFACE IFaceStudio
+	{
+		// Loads the face sub model of the doll file on the CPU, pins its seam with the body, and attaches the renderer to the skinned mesh of the face. Throws if the doll or the sub models cannot be loaded.
+		// The makeover selected before is put on again, so a doll that is rebuilt keeps her face. The nodes are the landmarks the user drags, added in order before the makeover goes on; a bad node throws
+		virtual void Bind(cstr dollPingPath, cstr faceSubModel, cstr bodySubModel, cstr faceMeshName, const Face::FaceNodeSpec* nodes, int32 nodeCount) = 0;
+		virtual void Unbind() = 0;
+		[[nodiscard]] virtual bool IsBound() const = 0;
+		// The sculpt, null if unbound
+		[[nodiscard]] virtual Face::IFaceSculpt* Sculpt() = 0;
+		[[nodiscard]] virtual const Face::IFaceSculpt* Sculpt() const = 0;
+		// Writes the changes of the face to the GPU. Once a frame
+		virtual void Flush() = 0;
+		// The makeovers in content/save/makeovers/, rescanned, sorted by name. The count excludes (Default)
+		virtual int32 ScanMakeovers() = 0;
+		[[nodiscard]] virtual int32 MakeoverCount() const = 0;
+		[[nodiscard]] virtual cstr MakeoverName(int32 index) const = 0; // Such as Elf.doll.s, or blank if out of range
+		// The selected makeover, a file name of the folder, or blank for (Default), the face of the doll file
+		[[nodiscard]] virtual cstr SelectedMakeover() const = 0;
+		// Selects the makeover, or (Default) for blank, and puts it on the face, which can be undone. Throws if it cannot be loaded, leaving the face as it was and the selection unchanged
+		virtual void SelectMakeover(cstr fileName) = 0;
+		// Selects the next or the previous of (Default) and the makeovers, cycling, and puts it on the face. Throws as SelectMakeover
+		virtual void CycleMakeover(int32 delta) = 0;
+		// Saves the face as the makeover with the file name, such as Elf.doll.s, and selects it. Throws if the name is not a plain file name ending in .doll.s, or the file cannot be written
+		virtual void SaveMakeover(cstr fileName) = 0;
+		// Saves the face as face-NNN.doll.s, the first number free, selects it and returns its name
+		virtual cstr SaveNewMakeover() = 0;
+		// Deletes a makeover file, as the self-tests do to clean up. Selects (Default) if it was selected, without changing the face. False if there was no such file
+		virtual bool DeleteMakeover(cstr fileName) = 0;
+		// The system path of the folder of makeovers
+		[[nodiscard]] virtual crwstr MakeoverFolder() const = 0;
+		// The brush of the sculpting page
+		[[nodiscard]] virtual Face::FaceBrush& Brush() = 0;
+		// What the S-expression null renderer has logged since it was created, or since ClearRendererLog, under -null-renderer. Blank under a real renderer
+		[[nodiscard]] virtual cstr RendererLog() const = 0;
+		virtual void ClearRendererLog() = 0;
+		virtual void Free() = 0;
+	};
+
+	// Under a real renderer the face goes to the GPU through IMeshes::UpdateDynamicPositionsAndNormals, a dynamic vertex buffer. With isNullRenderer, through a renderer that logs what it is asked in S-expressions,
+	// (face.null-renderer (create-buffer ...)) and so on, to the self-test log and to RendererLog
+	[[nodiscard]] IFaceStudio* CreateFaceStudio(Platform& platform, bool isNullRenderer);
 
 	// ---- animatrix.gui.cpp ----
 
@@ -524,7 +621,19 @@ namespace Rococo::Animatrix
 		TabWalk,
 		TabRun,
 		TabBody,
-		ResetWalk        // The walk settings back to those of the preset as it was loaded, live
+		ResetWalk,       // The walk settings back to those of the preset as it was loaded, live
+		FileMenu,        // Opens or closes the File menu of the toolbar
+		FileLoad,        // Locomotion: reloads the preset. Face: puts the selected makeover on her face
+		FileSave,        // Locomotion: saves the preset. Face: saves her face as the selected makeover, or as a new one if (Default) is selected
+		FileExit,        // Closes the app
+		ModeLocomotion,  // The Locomotion tool of the toolbar
+		ModeFace,        // The Character Customization tool of the toolbar
+		FaceMirror,      // The brush is mirrored left to right, or not
+		FaceUndo,        // Takes back the last stroke, reset or load of her face
+		FaceReset,       // Her face back to the doll file's
+		MakeoverNext,    // Selects the next makeover in content/save/makeovers/, after (Default), and puts it on her face
+		MakeoverPrevious,
+		MakeoverSaveNew  // Saves her face as a new makeover, face-NNN.doll.s, and selects it
 	};
 
 	// The values the panel's sliders set
@@ -533,7 +642,9 @@ namespace Rococo::Animatrix
 		TimeScale = 0,       // 0.05 to 2
 		Speed = 1,           // The target speed, 0 to 6 metres a second
 		BodyTransparency = 2, // 0 to 1
-		Count = 3
+		BrushRadius = 3,      // The radius of the face brush, metres, 0.002 to 0.06
+		BrushStrength = 4,    // How much of the drag the face brush applies, 0.05 to 1
+		Count = 5
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range
@@ -606,6 +717,16 @@ namespace Rococo::Animatrix
 		// The screen span given to Layout, and the panel's rectangle as GR last laid it out
 		virtual void GetLayout(Vec2i& screenSpan, GuiRect& panelRect) const = 0;
 
+		// The toolbar at the top left of the screen: the File menu and the tools of the modes, Locomotion and Character Customization. Face shows the Face page and hides the tabs, Locomotion the reverse
+		virtual void SetMode(EAnimatrixMode mode) = 0;
+		[[nodiscard]] virtual EAnimatrixMode Mode() const = 0;
+		virtual void SetFileMenuOpen(bool isOpen) = 0;
+		[[nodiscard]] virtual bool IsFileMenuOpen() const = 0;
+		// The ping path of the icon of a tool of the toolbar, or nullptr if the action has no icon
+		[[nodiscard]] virtual cstr ToolIconPath(EAnimatrixAction action) const = 0;
+		// Refreshes the Face page, and the face row of the Stage tab
+		virtual void UpdateFacePage(const FacePageInfo& info) = 0;
+
 		virtual void Free() = 0;
 	};
 
@@ -620,6 +741,7 @@ namespace Rococo::Animatrix
 		float speed = -1.0f;     // -speed:<m/s> overrides the preset's Playback Speed when 0 or more
 		float timeScale = -1.0f; // -timescale:<x> overrides the preset's Playback TimeScale when more than 0
 		bool isSelfTest = false; // -selftest runs the self-tests on the third frame and reports them to the self-test log
+		bool isNullRenderer = false; // -null-renderer, mplat's headless renderer: the face goes to the S-expression null face renderer
 	};
 
 	// ---- animatrix.selftest.cpp ----
@@ -685,6 +807,16 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual int32 BoneMeshTriangleCount() const = 0;
 		[[nodiscard]] virtual bool TryGetBoneMeshTriangle(int32 index, Vec3& a, Vec3& b, Vec3& c) const = 0;
 		[[nodiscard]] virtual EBoneMeshPart BoneMeshTrianglePart(int32 index) const = 0;
+		// The toolbar, its File menu and the modes
+		[[nodiscard]] virtual EAnimatrixMode Mode() const = 0;
+		[[nodiscard]] virtual bool IsFileMenuOpen() const = 0;
+		[[nodiscard]] virtual cstr ToolIconPath(EAnimatrixAction action) const = 0;
+		// File > Exit under -selftest is recorded rather than closing the app
+		[[nodiscard]] virtual bool WasExitRequested() const = 0;
+		// Her face: the sculpt, the makeovers and the renderer that draws it
+		[[nodiscard]] virtual IFaceStudio& FaceStudio() = 0;
+		// Where a point of the model space of her face is on the screen while the face view is on, as the mouse would click it. False if the face view is off or the point is behind the camera
+		[[nodiscard]] virtual bool TryProjectModelPoint(cr_vec3 modelPoint, Vec2i& screen) const = 0;
 	};
 
 	// Runs the self-tests on the app, reporting to the self-test log. The options are those the app was started with. Returns the number of checks that failed

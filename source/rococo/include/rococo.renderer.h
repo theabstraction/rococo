@@ -137,6 +137,11 @@ namespace Rococo::Graphics
 		// Divides a triangle mesh into sections that are drawn with their own pixel shaders and textures. The sections are copied. Only the sections are drawn, so vertices outside them are not.
 		// Throws if a section is not a whole number of triangles within the mesh. Zero sections draws the whole mesh again. UpdateMesh and DeleteMesh remove the sections, as the vertices they refer to are gone
 		virtual void SetMeshSections(ID_SYS_MESH id, const RAL::RALMeshSection* sections, uint32 nSections) = 0;
+
+		// Rewrites the positions and normals of the vertices of the mesh, keeping their uvs, materials, bone weights and the sections. For a mesh edited every frame, such as a face being sculpted:
+		// the first call moves the mesh to a dynamic vertex buffer, with a CPU copy of its vertices, and every call after is a map and a copy rather than a new buffer.
+		// nVertices must be the vertex count of the mesh. Throws if it is not, or the mesh has no vertices. UpdateMesh, DeleteMesh and ClearMeshes drop the dynamic buffer and its copy
+		virtual void UpdateDynamicPositionsAndNormals(ID_SYS_MESH id, const Vec3* positions, const Vec3* normals, uint32 nVertices) = 0;
 	};
 
 	ROCOCO_INTERFACE ICubeTextures

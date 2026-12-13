@@ -63,7 +63,14 @@ namespace
 	constexpr int32 TELEMETRY_LINES = 8;
 	constexpr int32 MAX_BUTTONS = 64;
 	constexpr int32 MAX_SLIDERS = 48;
-	constexpr int32 TAB_COUNT = 4;          // EPanelTab
+	constexpr int32 TAB_COUNT = 5;          // EPanelTab, Face included
+	constexpr int32 TOOLBAR_HEIGHT = 40;    // The toolbar at the top left: File, then the tools of the modes, with 32 x 32 icons
+	constexpr int32 TOOL_WIDTH = 40;
+	constexpr int32 FILE_BUTTON_WIDTH = 56;
+	constexpr int32 FILE_MENU_WIDTH = 120;
+	constexpr int32 FILE_MENU_ROW_HEIGHT = 24;
+	constexpr cstr LOCOMOTION_ICON = "!textures/toolbars/train.tif";
+	constexpr cstr FACE_ICON = "!textures/toolbars/face.tif";
 	constexpr int32 TAB_WIDTH = 82;
 	constexpr int32 TAB_STRIP_HEIGHT = 22;
 	constexpr int32 ALWAYS_ON_PAGE = -1;    // A row above the tabs, on show whatever the tab
@@ -194,6 +201,7 @@ namespace
 		case EAnimatrixAction::CameraOrbit: return t.camera == ECameraMode::Orbit;
 		case EAnimatrixAction::ViewSpin: return t.isSpinning;
 		case EAnimatrixAction::ToggleBones: return t.showBones;
+		case EAnimatrixAction::FaceMirror: return t.isBrushMirrored;
 		default: return false;
 		}
 	}
@@ -223,6 +231,10 @@ namespace
 		case EAnimatrixAction::TabWalk:
 		case EAnimatrixAction::TabRun:
 		case EAnimatrixAction::TabBody:
+		case EAnimatrixAction::FaceMirror:
+		case EAnimatrixAction::FileMenu:
+		case EAnimatrixAction::ModeLocomotion:
+		case EAnimatrixAction::ModeFace:
 			return true;
 		default:
 			return false;
@@ -311,6 +323,7 @@ namespace
 	class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEvent>
 	{
 		Platform& platform;
+		bool areToolIconsLoaded = false;
 		IAnimatrixActions& actions;
 
 		IGRWidgetMainFrame* frame = nullptr;
@@ -339,6 +352,17 @@ namespace
 		int32 buildingPage = ALWAYS_ON_PAGE;
 		IGRWidget* rowParent = nullptr;
 		EPanelTab selectedTab = EPanelTab::Stage;
+
+		// The toolbar, its File menu, and the mode it shows
+		IGRWidgetDivision* toolbar = nullptr;
+		IGRWidgetDivision* fileMenu = nullptr;
+		EAnimatrixMode mode = EAnimatrixMode::Locomotion;
+		IGRWidgetText* makeoverText = nullptr;      // The Face page
+		IGRWidgetText* faceTexts[3] = { nullptr };
+		HString faceLines[3];
+		HString lastMakeover;
+		IGRWidgetText* stageFaceText = nullptr;     // The face row of the Stage tab
+		HString lastStageFace;
 
 		// The mouse: where it is, and the tuning whose slider the left button went down on, which stays active until it comes up
 		Vec2i cursor{ -1, -1 };
@@ -573,8 +597,20 @@ namespace
 			EndPage();
 		}
 
+		// The custodian of the GR only draws sprites that were loaded beforehand, which the mhost scripts do, but Animatrix has none, so it loads its tool icons itself
+		void LoadToolIcons()
+		{
+			if (areToolIconsLoaded) return;
+			auto& sprites = platform.graphics.spriteBuilder;
+			sprites.AddSprite(to_fstring(LOCOMOTION_ICON));
+			sprites.AddSprite(to_fstring(FACE_ICON));
+			sprites.LoadAllSprites();
+			areToolIconsLoaded = true;
+		}
+
 		void Build() override
 		{
+			LoadToolIcons();
 			fontId = BindConsolas(14, false);
 			boldFontId = BindConsolas(14, true);
 
@@ -636,6 +672,11 @@ namespace
 			AddButtonRow("Camera", ERowKind::Choice, { ButtonSpec{ "Side 1", EAnimatrixAction::CameraSide }, ButtonSpec{ "3/4 2", EAnimatrixAction::CameraThreeQuarter }, ButtonSpec{ "Front 3", EAnimatrixAction::CameraFront }, ButtonSpec{ "Orbit 4", EAnimatrixAction::CameraOrbit } });
 			AddButtonRow("Turn her", ERowKind::Choice, { ButtonSpec{ "-15 deg", EAnimatrixAction::ViewTurnRight }, ButtonSpec{ "+15 deg", EAnimatrixAction::ViewTurnLeft }, ButtonSpec{ "0 deg", EAnimatrixAction::ViewReset }, ButtonSpec{ "Spin", EAnimatrixAction::ViewSpin } });
 
+			// Her face, any makeover of content/save/makeovers/ or (Default), the face of the doll file
+			AddHeader("Face");
+			AddButtonRow("Makeover", ERowKind::Choice, { ButtonSpec{ "< Face", EAnimatrixAction::MakeoverPrevious }, ButtonSpec{ "Face >", EAnimatrixAction::MakeoverNext } });
+			stageFaceText = &AddReadOnly("Wearing");
+
 			AddHeader("Telemetry");
 			cstr telemetryNames[TELEMETRY_LINES] = { "Speed", "Time", "Steps", "Left foot", "Right foot", "Pelvis", "View", "Skeleton" };
 			for (int32 i = 0; i < TELEMETRY_LINES; i++)
@@ -647,6 +688,7 @@ namespace
 			AddTuningPage(EPanelTab::Walk, "Walk: hover a slider, see its bones", "Fastest walk");
 			AddTuningPage(EPanelTab::Run, "Run and sprint: over the Run above speed", "Fastest run");
 			AddTuningPage(EPanelTab::Body, "Torso and arms", "Most lean");
+			BuildFacePage();
 
 			// Every page is as tall as the tallest, so the status below them stays put as the tabs change
 			int32 pageHeight = 0;
@@ -665,8 +707,116 @@ namespace
 			}
 
 			BuildHintBox();
+			BuildToolbar();
 
 			platform.graphics.GR.SetVisible(true);
+		}
+
+		// Character Customization: the makeovers, the brush and what the face has
+		void BuildFacePage()
+		{
+			BeginPage(EPanelTab::Face);
+			AddHeader("Character Customization: drag her face");
+			AddButtonRow("Makeover", ERowKind::Choice, { ButtonSpec{ "< Prev", EAnimatrixAction::MakeoverPrevious }, ButtonSpec{ "Next >", EAnimatrixAction::MakeoverNext }, ButtonSpec{ "Save", EAnimatrixAction::FileSave }, ButtonSpec{ "Save new", EAnimatrixAction::MakeoverSaveNew } });
+			makeoverText = &AddReadOnly("Selected");
+
+			AddHeader("Brush");
+			AddSlider(GetSettingLabel(EAnimatrixSetting::BrushRadius), EAnimatrixSetting::BrushRadius, 2.0, 60.0, 1.0, 0.001, "%.0f mm");
+			AddSlider(GetSettingLabel(EAnimatrixSetting::BrushStrength), EAnimatrixSetting::BrushStrength, 5.0, 100.0, 1.0, 0.01, "%.0f%%");
+			AddButtonRow("Brush", ERowKind::Toggle, { ButtonSpec{ "Mirror", EAnimatrixAction::FaceMirror }, ButtonSpec{ "Undo", EAnimatrixAction::FaceUndo }, ButtonSpec{ "Reset", EAnimatrixAction::FaceReset } });
+
+			AddHeader("Face");
+			cstr names[3] = { "Edited", "Neck seam", "Undo" };
+			for (int32 i = 0; i < 3; i++)
+			{
+				faceTexts[i] = &AddReadOnly(names[i]);
+			}
+			auto& help = AddReadOnly("Mouse");
+			help.SetText("drag a circle to move its node, left drag elsewhere sculpts, right drag turns");
+			EndPage();
+		}
+
+		// The toolbar at the top left of the screen: File, whose menu drops below it, then the tools of the modes, each a 32 x 32 icon
+		void BuildToolbar()
+		{
+			toolbar = &CreateDivision(frame->ClientArea().Widget());
+			toolbar->Panel().SetDesc("Animatrix-Toolbar");
+			toolbar->Panel().SetConstantWidth(FILE_BUTTON_WIDTH + 2 * TOOL_WIDTH + 4).SetConstantHeight(TOOLBAR_HEIGHT).SetLayoutDirection(ELayoutDirection::LeftToRight);
+			toolbar->Panel().SetParentOffset({ 0, 0 });
+			ApplySkin(toolbar->Panel());
+
+			AddButton(toolbar->Widget(), ButtonSpec{ "File", EAnimatrixAction::FileMenu }, FILE_BUTTON_WIDTH);
+			auto& locomotion = AddButton(toolbar->Widget(), ButtonSpec{ "Locomotion", EAnimatrixAction::ModeLocomotion }, TOOL_WIDTH);
+			locomotion.SetImagePath(LOCOMOTION_ICON);
+			auto& face = AddButton(toolbar->Widget(), ButtonSpec{ "Face", EAnimatrixAction::ModeFace }, TOOL_WIDTH);
+			face.SetImagePath(FACE_ICON);
+
+			fileMenu = &CreateDivision(frame->ClientArea().Widget());
+			fileMenu->Panel().SetDesc("Animatrix-FileMenu");
+			fileMenu->Panel().SetConstantWidth(FILE_MENU_WIDTH).SetConstantHeight(3 * FILE_MENU_ROW_HEIGHT + 4).SetLayoutDirection(ELayoutDirection::TopToBottom);
+			fileMenu->Panel().SetParentOffset({ 0, TOOLBAR_HEIGHT });
+			fileMenu->Panel().Set(GRAnchorPadding{ 2, 2, 2, 2 });
+			ApplySkin(fileMenu->Panel());
+
+			const ButtonSpec items[3] = { ButtonSpec{ "Load", EAnimatrixAction::FileLoad }, ButtonSpec{ "Save", EAnimatrixAction::FileSave }, ButtonSpec{ "Exit", EAnimatrixAction::FileExit } };
+			for (auto& item : items)
+			{
+				auto& row = CreateDivision(fileMenu->Widget());
+				row.Panel().SetExpandToParentHorizontally().SetConstantHeight(FILE_MENU_ROW_HEIGHT).SetLayoutDirection(ELayoutDirection::LeftToRight);
+				MakeBackgroundTransparent(row.Panel());
+				AddButton(row.Widget(), item, FILE_MENU_WIDTH - 4);
+			}
+			fileMenu->Panel().SetCollapsed(true);
+		}
+
+		void SetMode(EAnimatrixMode newMode) override
+		{
+			mode = newMode;
+			SelectTab(mode == EAnimatrixMode::Face ? EPanelTab::Face : EPanelTab::Stage);
+			if (panel && mode == EAnimatrixMode::Face) panel->Panel().SetCollapsed(false);
+		}
+
+		EAnimatrixMode Mode() const override
+		{
+			return mode;
+		}
+
+		void SetFileMenuOpen(bool isOpen) override
+		{
+			if (fileMenu) fileMenu->Panel().SetCollapsed(!isOpen);
+		}
+
+		bool IsFileMenuOpen() const override
+		{
+			return fileMenu && !fileMenu->Panel().IsCollapsed();
+		}
+
+		cstr ToolIconPath(EAnimatrixAction action) const override
+		{
+			switch (action)
+			{
+			case EAnimatrixAction::ModeLocomotion: return LOCOMOTION_ICON;
+			case EAnimatrixAction::ModeFace: return FACE_ICON;
+			default: return nullptr;
+			}
+		}
+
+		void UpdateFacePage(const FacePageInfo& info) override
+		{
+			char text[160];
+			cstr name = info.makeover && *info.makeover ? info.makeover : "(Default)";
+			SafeFormat(text, "%s  %d of %d", name, info.makeoverIndex, info.makeoverCount);
+			SetIfChanged(makeoverText, lastMakeover, info.isBound ? text : "no face to sculpt");
+			SetIfChanged(stageFaceText, lastStageFace, info.isBound ? text : "no face");
+
+			char lines[3][80];
+			SafeFormat(lines[0], "%d vertices", info.editedVertices);
+			SafeFormat(lines[1], "%d vertices pinned", info.seamVertices);
+			SafeFormat(lines[2], "%d steps", info.undoDepth);
+			for (int32 i = 0; i < 3; i++)
+			{
+				SetIfChanged(faceTexts[i], faceLines[i], lines[i]);
+			}
 		}
 
 		void SelectTab(EPanelTab tab) override
@@ -890,6 +1040,8 @@ namespace
 			case EAnimatrixSetting::TimeScale: return t.timeScale;
 			case EAnimatrixSetting::Speed: return t.targetSpeed;
 			case EAnimatrixSetting::BodyTransparency: return t.bodyTransparency;
+			case EAnimatrixSetting::BrushRadius: return t.brushRadius;
+			case EAnimatrixSetting::BrushStrength: return t.brushStrength;
 			default: return 0;
 			}
 		}
@@ -1003,6 +1155,14 @@ namespace
 				{
 					buttons[i]->SetPressedNoCallback(buttonTab == (int32)selectedTab);
 				}
+				else if (buttonActions[i] == EAnimatrixAction::ModeLocomotion || buttonActions[i] == EAnimatrixAction::ModeFace)
+				{
+					buttons[i]->SetPressedNoCallback((buttonActions[i] == EAnimatrixAction::ModeFace) == (mode == EAnimatrixMode::Face));
+				}
+				else if (buttonActions[i] == EAnimatrixAction::FileMenu)
+				{
+					buttons[i]->SetPressedNoCallback(IsFileMenuOpen());
+				}
 				else if (IsToggleOrChoice(buttonActions[i]))
 				{
 					buttons[i]->SetPressedNoCallback(IsPressed(buttonActions[i], t));
@@ -1091,6 +1251,10 @@ namespace
 
 		bool IsOverPanel(Vec2i p) const override
 		{
+			// The toolbar and the open File menu are the panel's too, so a click there neither turns the view nor sculpts
+			if (toolbar && IsInside(toolbar->Panel().AbsRect(), p)) return true;
+			if (IsFileMenuOpen() && IsInside(fileMenu->Panel().AbsRect(), p)) return true;
+
 			if (!panel || panel->Panel().IsCollapsed())
 			{
 				return false;

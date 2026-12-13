@@ -307,6 +307,7 @@ namespace Rococo
 
 	[[nodiscard]] inline float Sin(Radians theta) { return sinf(theta.radians); }
 	[[nodiscard]] inline float Cos(Radians theta) { return cosf(theta.radians); }
+	[[nodiscard]] inline float Tan(Radians theta) { return tanf(theta.radians); }
 
 	struct Gravity
 	{

@@ -10,6 +10,7 @@
 #include <rococo.ui.h>
 #include <rococo.clock.h>
 #include <rococo.gui.retained.h>
+#include <rococo.api.h>
 #include <rococo.sexml.h>
 #include <sexy.types.h>
 #include <Sexy.S-Parser.h>
@@ -119,11 +120,27 @@ namespace
 		std::mutex logSync;
 		HString pendingLog;
 		bool hasPendingLog = false;
+
+		// Character Customization: her face, the mode the toolbar shows, and the stroke the left button is dragging
+		AutoFree<IFaceStudio> faceStudio;
+		EAnimatrixMode mode = EAnimatrixMode::Locomotion;
+		bool isSculpting = false;
+		Vec3 grabPoint{ 0, 0, 0 };   // Model space: the point of her face under the cursor as the stroke drags it
+		float grabDepth = 1.0f;      // Metres from the eye to the grab point, along the view
+
+		// The nodes of her face, the circles drawn on her landmarks: the one under the cursor, and the one the left button drags, its offset as the drag began and how far the mouse has gone since
+		Face::FaceNodeIndex hoverNode;
+		Face::FaceNodeIndex dragNode;
+		float dragStartOffset = 0;
+		Vec2 dragMotion{ 0, 0 };
+		Vec2i lastCursor{ -1, -1 };
+		bool isExitRequested = false;
 	public:
 		AnimatrixApp(Platform& _platform, const AnimatrixOptions& _options) : platform(_platform), options(_options)
 		{
 			stage = CreateStage(platform);
 			gui = CreateAnimatrixGui(platform, *this);
+			faceStudio = CreateFaceStudio(platform, options.isNullRenderer);
 			platform.graphics.gui.SetLogListener(this);
 		}
 
@@ -181,6 +198,8 @@ namespace
 
 		void RenderGui(IGuiRenderContext& g) override
 		{
+			RenderFaceNodes(g); // Before the panel, which covers a node behind it
+
 			if (platform.graphics.GR.IsVisible())
 			{
 				// The panel docks to the right of the screen, as tall as it, so it follows the window as it resizes
@@ -383,7 +402,7 @@ namespace
 			config = loaded;
 			presetWalk = config.walk;
 			UseAssets(config);
-			stage->Build(config);
+			BuildStage();
 			ReportDollError("Loaded");
 			return true;
 		}
@@ -426,6 +445,7 @@ namespace
 			presetWalk = config.walk;
 			UseAssets(config);
 			bool isRebuilt = stage->Apply(config);
+			if (isRebuilt) OnDollBuilt();
 			char verb[128];
 			SafeFormat(verb, "%s: %s", why, isRebuilt ? "stage rebuilt from" : "walk applied live from");
 			ReportDollError(verb);
@@ -537,7 +557,7 @@ namespace
 			if (options.timeScale > 0) config.playback.timeScale = options.timeScale;
 
 			UseAssets(config);
-			stage->Build(config);
+			BuildStage();
 
 			if (keptError.length() > 0)
 			{
@@ -549,13 +569,33 @@ namespace
 			}
 		}
 
+		// Her face goes in the middle of the screen left of the panel, or in the middle if the panel is collapsed
+		void FrameFaceView()
+		{
+			Vec2i span;
+			GuiRect panelRect;
+			gui->GetLayout(span, panelRect);
+			if (span.x <= 0 || span.y <= 0) return;
+
+			int32 clearWidth = span.x;
+			if (!gui->IsPanelCollapsed() && panelRect.right > panelRect.left && panelRect.left > span.x / 4)
+			{
+				clearWidth = min(span.x, panelRect.left);
+			}
+
+			float focusX = (float)clearWidth / (float)span.x - 1.0f;
+			stage->SetFaceViewFraming(focusX, (float)span.x / (float)span.y);
+		}
+
 		uint32 OnFrameUpdated(const IUltraClock& clock) override
 		{
 			platform.os.installation.OS().EnumerateModifiedFiles(*this);
 			platform.plumbing.publisher.Deliver();
 
 			ApplyHeldKeys(clock.DT());
+			FrameFaceView();
 			stage->Update(Seconds{ clock.DT() });
+			faceStudio->Flush();
 
 			RefreshGui();
 
@@ -596,6 +636,10 @@ namespace
 
 			StageTelemetry t;
 			stage->GetTelemetry(t);
+			t.brushRadius = faceStudio->Brush().radius;
+			t.brushStrength = faceStudio->Brush().strength;
+			t.isBrushMirrored = faceStudio->Brush().isMirrored;
+			UpdateFacePage();
 
 			// The sliders show the walk the doll has, which is the config's unless the walker refused it
 			WalkSettings walk;
@@ -725,10 +769,22 @@ namespace
 					stage->SetShowBones(!t.showBones);
 				}
 				break;
-			case EAnimatrixAction::TabStage: gui->SelectTab(EPanelTab::Stage); UpdateHighlight(); break;
-			case EAnimatrixAction::TabWalk: gui->SelectTab(EPanelTab::Walk); UpdateHighlight(); break;
-			case EAnimatrixAction::TabRun: gui->SelectTab(EPanelTab::Run); UpdateHighlight(); break;
-			case EAnimatrixAction::TabBody: gui->SelectTab(EPanelTab::Body); UpdateHighlight(); break;
+			case EAnimatrixAction::TabStage: SetMode(EAnimatrixMode::Locomotion); gui->SelectTab(EPanelTab::Stage); UpdateHighlight(); break;
+			case EAnimatrixAction::TabWalk: SetMode(EAnimatrixMode::Locomotion); gui->SelectTab(EPanelTab::Walk); UpdateHighlight(); break;
+			case EAnimatrixAction::TabRun: SetMode(EAnimatrixMode::Locomotion); gui->SelectTab(EPanelTab::Run); UpdateHighlight(); break;
+			case EAnimatrixAction::TabBody: SetMode(EAnimatrixMode::Locomotion); gui->SelectTab(EPanelTab::Body); UpdateHighlight(); break;
+			case EAnimatrixAction::FileMenu: gui->SetFileMenuOpen(!gui->IsFileMenuOpen()); break;
+			case EAnimatrixAction::FileLoad: gui->SetFileMenuOpen(false); FileLoad(); break;
+			case EAnimatrixAction::FileSave: gui->SetFileMenuOpen(false); FileSave(); break;
+			case EAnimatrixAction::FileExit: gui->SetFileMenuOpen(false); Exit(); break;
+			case EAnimatrixAction::ModeLocomotion: SetMode(EAnimatrixMode::Locomotion); break;
+			case EAnimatrixAction::ModeFace: SetMode(EAnimatrixMode::Face); break;
+			case EAnimatrixAction::FaceMirror: faceStudio->Brush().isMirrored = !faceStudio->Brush().isMirrored; break;
+			case EAnimatrixAction::FaceUndo: if (faceStudio->Sculpt()) faceStudio->Sculpt()->Undo(); break;
+			case EAnimatrixAction::FaceReset: if (faceStudio->Sculpt()) faceStudio->Sculpt()->Reset(); break;
+			case EAnimatrixAction::MakeoverNext: CycleMakeover(1); break;
+			case EAnimatrixAction::MakeoverPrevious: CycleMakeover(-1); break;
+			case EAnimatrixAction::MakeoverSaveNew: SaveFace(true); break;
 			case EAnimatrixAction::ResetWalk: ResetWalk(); break;
 			case EAnimatrixAction::TogglePanel: gui->SetPanelCollapsed(!gui->IsPanelCollapsed()); UpdateHighlight(); break;
 			default: break;
@@ -742,8 +798,502 @@ namespace
 			case EAnimatrixSetting::TimeScale: stage->SetTimeScale(value); break;
 			case EAnimatrixSetting::Speed: stage->SetTargetSpeed(value); break;
 			case EAnimatrixSetting::BodyTransparency: stage->SetBodyTransparency(value); break;
+			case EAnimatrixSetting::BrushRadius: faceStudio->Brush().radius = clamp(value, 0.002f, 0.06f); break;
+			case EAnimatrixSetting::BrushStrength: faceStudio->Brush().strength = clamp(value, 0.05f, 1.0f); break;
 			default: break;
 			}
+		}
+
+		// ---- Character Customization ----
+
+		void BuildStage()
+		{
+			stage->Build(config);
+			OnDollBuilt();
+		}
+
+		// The doll was built afresh: her face is bound to its new mesh, keeping the makeover she wore, and the face view is put back if it was on
+		void OnDollBuilt()
+		{
+			isSculpting = false;
+			dragNode = Face::FaceNodeIndex::Invalid();
+			hoverNode = Face::FaceNodeIndex::Invalid();
+			faceStudio->Unbind();
+
+			HString meshName;
+			auto& doll = config.doll;
+			if (doll.face.length() > 0 && stage->TryGetSubModelMeshName(doll.face, meshName))
+			{
+				try
+				{
+					Face::FaceNodeSpec nodes[MAX_FACE_NODES];
+					for (int32 i = 0; i < doll.faceNodeCount; i++)
+					{
+						auto& n = doll.faceNodes[i];
+						nodes[i].name = n.name.c_str();
+						nodes[i].boneName = n.bone.c_str();
+						nodes[i].axis = n.axis;
+						nodes[i].minOffset = n.minOffset;
+						nodes[i].maxOffset = n.maxOffset;
+						nodes[i].pickRadius = n.pickRadius;
+					}
+					faceStudio->Bind(doll.path, doll.face, doll.body, meshName, nodes, doll.faceNodeCount);
+					faceStudio->ScanMakeovers();
+				}
+				catch (IException& ex)
+				{
+					SetStatus("Face: %s", ex.Message());
+				}
+			}
+
+			if (mode == EAnimatrixMode::Face)
+			{
+				EnterFaceView();
+			}
+		}
+
+		void EnterFaceView()
+		{
+			auto* sculpt = faceStudio->Sculpt();
+			if (!sculpt)
+			{
+				SetStatus("Character Customization: the doll has no face to sculpt. Name it with (Face <sub model>) in the (Doll ...) of the doll file");
+				return;
+			}
+
+			Vec3 lo, hi;
+			sculpt->GetBindBounds(lo, hi);
+			Vec3 centre = (lo + hi) * 0.5f;
+			float height = max(hi.z - lo.z, max(hi.y - lo.y, hi.x - lo.x));
+			stage->SetFaceView(true, centre, max(0.3f, 2.2f * height));
+		}
+
+		void SetMode(EAnimatrixMode newMode)
+		{
+			if ((isSculpting || dragNode) && faceStudio->Sculpt())
+			{
+				faceStudio->Sculpt()->EndStroke();
+			}
+			isSculpting = false;
+			dragNode = Face::FaceNodeIndex::Invalid();
+			hoverNode = Face::FaceNodeIndex::Invalid();
+
+			mode = newMode;
+			gui->SetMode(mode);
+			if (mode == EAnimatrixMode::Face)
+			{
+				EnterFaceView();
+			}
+			else
+			{
+				stage->SetFaceView(false, Vec3{ 0,0,0 }, 0);
+			}
+			UpdateHighlight();
+		}
+
+		void UpdateFacePage()
+		{
+			FacePageInfo info{};
+			auto* sculpt = faceStudio->Sculpt();
+			info.isBound = sculpt != nullptr;
+			info.makeover = faceStudio->SelectedMakeover();
+			info.makeoverCount = faceStudio->MakeoverCount();
+			info.makeoverIndex = 0;
+			for (int32 i = 0; i < info.makeoverCount; i++)
+			{
+				if (EqI(faceStudio->MakeoverName(i), info.makeover)) info.makeoverIndex = i + 1;
+			}
+			if (sculpt)
+			{
+				info.editedVertices = sculpt->EditedVertexCount();
+				info.seamVertices = sculpt->SeamVertexCount();
+				info.undoDepth = sculpt->UndoDepth();
+			}
+			gui->UpdateFacePage(info);
+		}
+
+		void CycleMakeover(int32 delta)
+		{
+			try
+			{
+				faceStudio->CycleMakeover(delta);
+				cstr name = faceStudio->SelectedMakeover();
+				SetStatus("Face: %s", *name ? name : "(Default)");
+			}
+			catch (IException& ex)
+			{
+				SetStatus("Face: %s", ex.Message());
+			}
+		}
+
+		void SaveFace(bool asNew)
+		{
+			if (!faceStudio->Sculpt())
+			{
+				SetStatus("Face: there is no face to save");
+				return;
+			}
+
+			try
+			{
+				cstr selected = faceStudio->SelectedMakeover();
+				if (asNew || *selected == 0)
+				{
+					faceStudio->SaveNewMakeover();
+				}
+				else
+				{
+					HString name = selected;
+					faceStudio->SaveMakeover(name.c_str());
+				}
+				SetStatus("Face saved as %s in content/save/makeovers/", faceStudio->SelectedMakeover());
+			}
+			catch (IException& ex)
+			{
+				SetStatus("Face: %s", ex.Message());
+			}
+		}
+
+		// File > Load: in Locomotion the preset is reloaded; in Character Customization the selected makeover is put back on her face, undoing what was done since
+		void FileLoad()
+		{
+			if (mode == EAnimatrixMode::Face)
+			{
+				try
+				{
+					HString name = faceStudio->SelectedMakeover();
+					faceStudio->SelectMakeover(name.c_str());
+					SetStatus("Face loaded: %s", name.length() > 0 ? name.c_str() : "(Default)");
+				}
+				catch (IException& ex)
+				{
+					SetStatus("Face: %s", ex.Message());
+				}
+			}
+			else
+			{
+				ReloadPreset("Load");
+			}
+		}
+
+		// File > Save: the preset in Locomotion, her face as its makeover in Character Customization
+		void FileSave()
+		{
+			if (mode == EAnimatrixMode::Face)
+			{
+				SaveFace(false);
+			}
+			else
+			{
+				HString saved;
+				if (SavePreset(saved)) SetStatus("Saved %s", saved.c_str());
+			}
+		}
+
+		void Exit()
+		{
+			isExitRequested = true;
+			if (!options.isSelfTest)
+			{
+				Windows::SendCloseEvent(platform.os.mainWindow);
+			}
+		}
+
+		// The camera of the face view as the renderer has it: eye, unit forward, right and up in world space, the tangent of half the vertical field of view and the screen span
+		bool TryGetFaceCamera(Vec3& eye, Vec3& forward, Vec3& right, Vec3& up, float& tanHalf, Vec2i& span, Matrix4x4& model) const
+		{
+			if (!stage->TryGetFaceViewModelMatrix(model))
+			{
+				return false;
+			}
+
+			GuiRect panelRect;
+			gui->GetLayout(span, panelRect);
+			if (span.x <= 0 || span.y <= 0)
+			{
+				return false;
+			}
+
+			Vec3 target;
+			stage->GetCameraPose(eye, target);
+			if (!TryNormalize(target - eye, forward)) return false;
+			if (!TryNormalize(Cross(forward, Vec3{ 0, 0, 1 }), right)) return false;
+			up = Cross(right, forward);
+			Radians halfFov = Degrees{ 0.5f * stage->CameraFov().degrees };
+			tanHalf = Tan(halfFov);
+			return true;
+		}
+
+		// Model space of her face from world space, by the inverse of her model matrix, a rotation and a translation
+		static Vec3 WorldToModelDirection(const Matrix4x4& model, cr_vec3 w)
+		{
+			return Vec3{ model.row0.x * w.x + model.row1.x * w.y + model.row2.x * w.z, model.row0.y * w.x + model.row1.y * w.y + model.row2.y * w.z, model.row0.z * w.x + model.row1.z * w.y + model.row2.z * w.z };
+		}
+
+		static Vec3 ModelToWorldPoint(const Matrix4x4& model, cr_vec3 p)
+		{
+			Vec4 w = model * Vec4{ p.x, p.y, p.z, 1.0f };
+			return Vec3{ w.x, w.y, w.z };
+		}
+
+		bool TryPickFace(Vec2i screen, Face::FacePick& pick, float& depth) const
+		{
+			auto* sculpt = faceStudio->Sculpt();
+			Vec3 eye, forward, right, up;
+			float tanHalf;
+			Vec2i span;
+			Matrix4x4 model;
+			if (!sculpt || !TryGetFaceCamera(eye, forward, right, up, tanHalf, span, model))
+			{
+				return false;
+			}
+
+			float aspect = span.x / (float)span.y;
+			float nx = 2.0f * (screen.x + 0.5f) / span.x - 1.0f;
+			float ny = 1.0f - 2.0f * (screen.y + 0.5f) / span.y;
+			Vec3 direction = forward + right * (nx * tanHalf * aspect) + up * (ny * tanHalf);
+
+			Vec3 translation{ model.row0.w, model.row1.w, model.row2.w };
+			Vec3 origin = WorldToModelDirection(model, eye - translation);
+			if (!sculpt->TryPick(origin, WorldToModelDirection(model, direction), pick))
+			{
+				return false;
+			}
+
+			depth = Dot(ModelToWorldPoint(model, pick.point) - eye, forward);
+			return true;
+		}
+
+		// Where a point of the model space of her face is on the screen, in pixels, unrounded, its depth along the view, and how many pixels a metre spans at that depth. False if the face view is off or the point is behind the camera
+		bool TryProjectModelPointF(cr_vec3 modelPoint, Vec2& screen, float& depth, float& pixelsPerMetre) const
+		{
+			Vec3 eye, forward, right, up;
+			float tanHalf;
+			Vec2i span;
+			Matrix4x4 model;
+			if (!TryGetFaceCamera(eye, forward, right, up, tanHalf, span, model))
+			{
+				return false;
+			}
+
+			Vec3 v = ModelToWorldPoint(model, modelPoint) - eye;
+			float z = Dot(v, forward);
+			if (z <= 0.001f) return false;
+			float aspect = span.x / (float)span.y;
+			float nx = Dot(v, right) / (z * tanHalf * aspect);
+			float ny = Dot(v, up) / (z * tanHalf);
+			screen = Vec2{ (nx + 1.0f) * 0.5f * span.x, (1.0f - ny) * 0.5f * span.y };
+			depth = z;
+			pixelsPerMetre = span.y / (2.0f * z * tanHalf);
+			return true;
+		}
+
+		bool TryProjectModelPoint(cr_vec3 modelPoint, Vec2i& screen) const override
+		{
+			Vec2 s;
+			float depth, pixelsPerMetre;
+			if (!TryProjectModelPointF(modelPoint, s, depth, pixelsPerMetre))
+			{
+				return false;
+			}
+
+			screen = Vec2i{ (int32)floorf(s.x), (int32)floorf(s.y) };
+			return true;
+		}
+
+		// ---- The nodes of her face ----
+
+		static constexpr float MIN_NODE_PIXELS = 6.0f;  // A node is drawn and picked no smaller than this radius on the screen, and no larger than the next, whatever its pick radius and the zoom
+		static constexpr float MAX_NODE_PIXELS = 24.0f;
+		static constexpr float NODE_OCCLUSION = 0.02f;  // A node more than this many metres behind her skin under it, as from behind her head, is hidden. Bones lie under the skin, the nose tip some 8 mm
+
+		// Where the node's circle is on the screen, and its radius in pixels. False if it is off the view or hidden behind her face
+		bool TryGetNodeCircle(Face::FaceNodeIndex index, Vec2& centre, float& radius) const
+		{
+			auto* sculpt = faceStudio->Sculpt();
+			Face::FaceNode node;
+			float depth, pixelsPerMetre;
+			if (!sculpt || !sculpt->TryGetNode(index, node) || !TryProjectModelPointF(node.position, centre, depth, pixelsPerMetre))
+			{
+				return false;
+			}
+
+			Face::FacePick pick;
+			float skinDepth;
+			if (TryPickFace(Vec2i{ (int32)floorf(centre.x), (int32)floorf(centre.y) }, pick, skinDepth) && skinDepth < depth - NODE_OCCLUSION)
+			{
+				return false;
+			}
+
+			radius = clamp(node.pickRadius * pixelsPerMetre, MIN_NODE_PIXELS, MAX_NODE_PIXELS);
+			return true;
+		}
+
+		// The node whose circle the cursor is in, the nearest centre if several, or none
+		Face::FaceNodeIndex PickNodeAt(Vec2i cursor) const
+		{
+			auto* sculpt = faceStudio->Sculpt();
+			Face::FaceNodeIndex best;
+			float bestSq = 0;
+			for (int32 k = 0; sculpt && k < sculpt->NodeCount(); k++)
+			{
+				Vec2 centre;
+				float radius;
+				if (!TryGetNodeCircle(Face::FaceNodeIndex(k), centre, radius)) continue;
+				Vec2 d{ cursor.x + 0.5f - centre.x, cursor.y + 0.5f - centre.y };
+				float dSq = Dot(d, d);
+				if (dSq <= radius * radius && (!best || dSq < bestSq))
+				{
+					best = Face::FaceNodeIndex(k);
+					bestSq = dSq;
+				}
+			}
+			return best;
+		}
+
+		// The left button drags the node along its axis as it appears on the screen: the mouse's motion along the axis's image moves the node as far as the axis moves on the screen, clamped to its range
+		void DragNode(int32 dx, int32 dy)
+		{
+			auto* sculpt = faceStudio->Sculpt();
+			Face::FaceNode node;
+			if (!sculpt || !sculpt->TryGetNode(dragNode, node)) return;
+
+			dragMotion.x += (float)dx;
+			dragMotion.y += (float)dy;
+
+			constexpr float PROBE = 0.01f; // Metres along the axis whose image gives the axis on the screen
+			Vec2 a, b;
+			float depthA, depthB, ppmA, ppmB;
+			if (!TryProjectModelPointF(node.bindOrigin, a, depthA, ppmA) || !TryProjectModelPointF(node.bindOrigin + node.axis * PROBE, b, depthB, ppmB))
+			{
+				return;
+			}
+
+			Vec2 s{ b.x - a.x, b.y - a.y };
+			float sSq = Dot(s, s);
+			if (sSq < 4.0f)
+			{
+				return; // The axis points at the camera, and its image is under 2 pixels long: turn her to drag it
+			}
+
+			float offset = dragStartOffset + PROBE * Dot(dragMotion, s) / sSq;
+			float taken = sculpt->SetNodeOffset(dragNode, offset);
+			SetStatus("%s: %+.1f mm (%+.1f to %+.1f mm)", node.name, 1000.0f * taken, 1000.0f * node.minOffset, 1000.0f * node.maxOffset);
+		}
+
+		// The circles of the nodes over her face: white, yellow under the cursor, orange while dragged
+		void RenderFaceNodes(IGuiRenderContext& g)
+		{
+			auto* sculpt = faceStudio->Sculpt();
+			if (mode != EAnimatrixMode::Face || !sculpt) return;
+
+			for (int32 k = 0; k < sculpt->NodeCount(); k++)
+			{
+				Face::FaceNodeIndex index(k);
+				Vec2 centre;
+				float radius;
+				if (!TryGetNodeCircle(index, centre, radius)) continue;
+
+				RGBAb colour = index == dragNode ? RGBAb(255, 160, 32, 255) : (index == hoverNode ? RGBAb(255, 240, 64, 255) : RGBAb(255, 255, 255, 230));
+				int32 thickness = (index == dragNode || index == hoverNode) ? 2 : 1;
+				constexpr int32 SEGMENTS = 24;
+				Vec2i last{ (int32)(centre.x + radius), (int32)centre.y };
+				for (int32 i = 1; i <= SEGMENTS; i++)
+				{
+					Radians theta{ 2.0f * PI() * i / SEGMENTS };
+					Vec2i next{ (int32)(centre.x + radius * Cos(theta)), (int32)(centre.y + radius * Sin(theta)) };
+					Graphics::DrawLine(g, thickness, last, next, colour);
+					last = next;
+				}
+			}
+		}
+
+		// The left button drags the point of her face it went down on, in the plane of the screen, and the brush carries the vertices round it with it
+		void DragStroke(int32 dx, int32 dy)
+		{
+			auto* sculpt = faceStudio->Sculpt();
+			Vec3 eye, forward, right, up;
+			float tanHalf;
+			Vec2i span;
+			Matrix4x4 model;
+			if (!sculpt || !TryGetFaceCamera(eye, forward, right, up, tanHalf, span, model))
+			{
+				return;
+			}
+
+			float metresPerPixel = 2.0f * grabDepth * tanHalf / span.y;
+			Vec3 world = (right * (float)dx - up * (float)dy) * metresPerPixel;
+			Vec3 delta = WorldToModelDirection(model, world);
+			if (sculpt->Displace(grabPoint, delta, faceStudio->Brush()) > 0)
+			{
+				grabPoint = grabPoint + delta;
+			}
+		}
+
+		// The mouse in Character Customization: the left button sculpts her face, the right turns and tilts the view about it, and the wheel zooms. True if it took the event
+		bool OnFaceMouse(const MouseEvent& me, bool isOverPanel)
+		{
+			auto* sculpt = faceStudio->Sculpt();
+			lastCursor = me.cursorPos;
+
+			if (dragNode)
+			{
+				if (me.HasFlag(MouseEvent::LUp))
+				{
+					if (sculpt) sculpt->EndStroke();
+					dragNode = Face::FaceNodeIndex::Invalid();
+				}
+				else if (me.dx != 0 || me.dy != 0)
+				{
+					DragNode(me.dx, me.dy);
+				}
+				return true;
+			}
+
+			hoverNode = (!isSculpting && !isOverPanel) ? PickNodeAt(me.cursorPos) : Face::FaceNodeIndex::Invalid();
+
+			// The nodes come first: a press in a node's circle drags the node, one undo step for the drag
+			if (me.HasFlag(MouseEvent::LDown) && !isOverPanel && sculpt && hoverNode)
+			{
+				Face::FaceNode node;
+				if (sculpt->TryGetNode(hoverNode, node))
+				{
+					sculpt->BeginStroke();
+					dragNode = hoverNode;
+					dragStartOffset = node.offset;
+					dragMotion = Vec2{ 0, 0 };
+					return true;
+				}
+			}
+
+			if (me.HasFlag(MouseEvent::LUp) && isSculpting)
+			{
+				if (sculpt) sculpt->EndStroke();
+				isSculpting = false;
+				return true;
+			}
+
+			if (isSculpting)
+			{
+				if (me.dx != 0 || me.dy != 0) DragStroke(me.dx, me.dy);
+				return true;
+			}
+
+			if (me.HasFlag(MouseEvent::LDown) && !isOverPanel && sculpt)
+			{
+				Face::FacePick pick;
+				float depth;
+				if (TryPickFace(me.cursorPos, pick, depth))
+				{
+					sculpt->BeginStroke();
+					isSculpting = true;
+					grabPoint = pick.point;
+					grabDepth = max(0.05f, depth);
+				}
+				return true; // A click off her face does not turn the view: that is the right button's
+			}
+
+			return false;
 		}
 
 		void OnKeyboardEvent(const KeyboardEventEx& key) override
@@ -820,6 +1370,11 @@ namespace
 
 			UpdateHighlight();
 
+			if (mode == EAnimatrixMode::Face && OnFaceMouse(me, isOverPanel))
+			{
+				return;
+			}
+
 			// Drag with either button off the panel to turn her about the up axis and tilt the view, in any camera. The wheel zooms
 			if ((me.HasFlag(MouseEvent::LDown) || me.HasFlag(MouseEvent::RDown)) && !isOverPanel)
 			{
@@ -863,7 +1418,9 @@ namespace
 			for (int32 i = 0; i < frames; i++)
 			{
 				ApplyHeldKeys(1.0f / 60.0f);
+				FrameFaceView();
 				stage->Update(Seconds{ 1.0f / 60.0f });
+				faceStudio->Flush();
 				RefreshGui();
 
 				// Drawn as a frame is, so that GR lays out the panel, such as the page of a tab just selected, before the tests look for its sliders
@@ -893,7 +1450,7 @@ namespace
 			config = shown;
 			presetWalk = config.walk;
 			UseAssets(config);
-			stage->Build(config);
+			BuildStage();
 		}
 
 		bool TrySaveShown(HString& savedPingPath) override
@@ -1025,6 +1582,31 @@ namespace
 			return stage->TryGetBoneMeshTriangle(index, a, b, c);
 		}
 
+		EAnimatrixMode Mode() const override
+		{
+			return mode;
+		}
+
+		bool IsFileMenuOpen() const override
+		{
+			return gui->IsFileMenuOpen();
+		}
+
+		cstr ToolIconPath(EAnimatrixAction action) const override
+		{
+			return gui->ToolIconPath(action);
+		}
+
+		bool WasExitRequested() const override
+		{
+			return isExitRequested;
+		}
+
+		IFaceStudio& FaceStudio() override
+		{
+			return *faceStudio;
+		}
+
 		void RunSelfTests()
 		{
 			int32 failures = RunAnimatrixSelfTests(platform, *this, options);
@@ -1034,7 +1616,8 @@ namespace
 			}
 
 			// Back as the preset left it
-			stage->Build(config);
+			SetMode(EAnimatrixMode::Locomotion);
+			BuildStage();
 		}
 	};
 }

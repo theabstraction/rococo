@@ -9,6 +9,8 @@
 #include <rococo.os.h>
 #include <rococo.ui.h>
 #include <rococo.sexml.h>
+#include <rococo.imaging.h>
+#include <rococo.renderer.textures.h>
 #include <sexy.types.h>
 #include <Sexy.S-Parser.h>
 #include <math.h>
@@ -112,6 +114,7 @@ namespace
 				TestLighting();
 				TestStageMaterials();
 				TestStatusLine();
+				TestFaceCustomization();
 			}
 			catch (IException& ex)
 			{
@@ -1266,7 +1269,7 @@ namespace
 						JudgeHint(j, GetSettingLabel((EAnimatrixSetting)i), GetSettingHint((EAnimatrixSetting)i), EWalkTuning::None);
 					}
 				}
-				Check(j.hovered == (int32)EAnimatrixSetting::Count && j.shown == j.hovered && j.wrongText == 0 && j.offScreen == 0 && j.overlapping == 0 && j.misplaced == 0 && j.truncated == 0 && j.outOfStep == 0,
+				Check(j.hovered == (int32)EAnimatrixSetting::BrushRadius && j.shown == j.hovered && j.wrongText == 0 && j.offScreen == 0 && j.overlapping == 0 && j.misplaced == 0 && j.truncated == 0 && j.outOfStep == 0,
 					"hovering Speed, Time scale and Transparency shows each one's own hint, beside the panel: %d shown of %d, %d wrong, %d off the %d x %d screen, %d over the panel, %d misplaced, %d cut short, %d lighting bones",
 					j.shown, j.hovered, j.wrongText, j.offScreen, span.x, span.y, j.overlapping, j.misplaced, j.truncated, j.outOfStep);
 			}
@@ -2332,6 +2335,357 @@ namespace
 		}
 
 		// ---- What the platform logs ----
+
+		// ---- Character Customization: the toolbar, the File menu, her face sculpted with the mouse, and the makeovers ----
+
+		// A press of the left button at the point, a drag by dx, dy in steps, and the release
+		void LeftDrag(Vec2i p, int32 dx, int32 dy, int32 steps)
+		{
+			MouseEvent me = {};
+			me.cursorPos = p;
+			host.SendMouse(me);
+			me.uButtons.data.buttonFlags = MouseEvent::LDown;
+			host.SendMouse(me);
+			me.uButtons.data.buttonFlags = 0;
+			for (int32 i = 0; i < steps; i++)
+			{
+				me.dx = dx / steps;
+				me.dy = dy / steps;
+				me.cursorPos.x += me.dx;
+				me.cursorPos.y += me.dy;
+				host.SendMouse(me);
+			}
+			me.dx = 0;
+			me.dy = 0;
+			me.uButtons.data.buttonFlags = MouseEvent::LUp;
+			host.SendMouse(me);
+		}
+
+		// The vertex of LOD0 nearest the point, of those facing the camera (+x), or -1
+		static int32 NearestFrontVertex(const Face::IFaceSculpt& face, cr_vec3 p)
+		{
+			const Vec3* v = face.Positions(Face::FaceLod(0));
+			const Vec3* n = face.Normals(Face::FaceLod(0));
+			int32 best = -1;
+			float bestD = 1.0e9f;
+			for (int32 i = 0; i < face.VertexCount(Face::FaceLod(0)); i++)
+			{
+				if (n[i].x < 0.5f) continue;
+				float d = LengthSq(v[i] - p);
+				if (d < bestD) { bestD = d; best = i; }
+			}
+			return best;
+		}
+
+		static int32 MovedSeamVertices(const Face::IFaceSculpt& face)
+		{
+			const Vec3* v = face.Positions(Face::FaceLod(0));
+			const Vec3* b = face.BindPositions(Face::FaceLod(0));
+			int32 moved = 0;
+			for (int32 i = 0; i < face.VertexCount(Face::FaceLod(0)); i++)
+			{
+				if (face.IsSeamVertex(Face::FaceVertexIndex(i)) && (v[i].x != b[i].x || v[i].y != b[i].y || v[i].z != b[i].z)) moved++;
+			}
+			return moved;
+		}
+
+		bool ClickFileItem(EAnimatrixAction item)
+		{
+			if (!host.IsFileMenuOpen()) ClickButton(EAnimatrixAction::FileMenu);
+			host.AdvanceFrames(1);
+			bool isClicked = ClickButton(item);
+			host.AdvanceFrames(1);
+			return isClicked;
+		}
+
+		// The first node of her face that the doll file declares, such as the tip of MarySue's nose: picked by its circle, dragged up the screen along its axis, clamped to its range, one undo a drag, and kept by a makeover
+		void TestFaceNodeDrag(Face::IFaceSculpt& face)
+		{
+			auto& studio = host.FaceStudio();
+			if (face.NodeCount() == 0)
+			{
+				Check(baseline.doll.faceNodeCount == 0, "the doll file declares %d face nodes, and her face has them all", baseline.doll.faceNodeCount);
+				return;
+			}
+
+			Check(face.NodeCount() == baseline.doll.faceNodeCount, "her face has the %d nodes of the doll file", baseline.doll.faceNodeCount);
+
+			Face::FaceNodeIndex index(0);
+			Face::FaceNode node;
+			Vec2i at{ 0, 0 };
+			bool isOnScreen = face.TryGetNode(index, node) && host.TryProjectModelPoint(node.position, at) && !host.IsOverPanel(at);
+			Check(isOnScreen && node.offset == 0, "the node %s is on the screen at (%d, %d), off the panel, at 0", node.name, at.x, at.y);
+			if (!isOnScreen) return;
+
+			// Dragging an upward axis up the screen raises it. The drag is in screen pixels, so the offset it gives depends on the zoom, but a few pixels is a fraction of the range
+			int32 undoBefore = face.UndoDepth();
+			int32 editedBefore = face.EditedVertexCount();
+			LeftDrag(at, 0, -6, 3);
+			host.AdvanceFrames(1);
+			Face::FaceNode raised;
+			(void) face.TryGetNode(index, raised);
+			bool isUp = node.axis.z > 0.5f;
+			Check(!isUp || (raised.offset > 0.0003f && raised.offset < raised.maxOffset), "a left drag of 6 pixels up from the circle of %s raises it %.2f mm", node.name, 1000.0f * raised.offset);
+			Check(face.UndoDepth() == undoBefore + 1 && face.EditedVertexCount() > editedBefore, "the node drag is one undo step and moves %d vertices, not the brush", face.EditedVertexCount());
+
+			// A long drag clamps to the range
+			Vec2i at2;
+			(void) host.TryProjectModelPoint(raised.position, at2);
+			LeftDrag(at2, 0, -600, 6);
+			host.AdvanceFrames(1);
+			Face::FaceNode clamped;
+			(void) face.TryGetNode(index, clamped);
+			Check(!isUp || clamped.offset == clamped.maxOffset, "a long drag up takes %s to the top of its range, %.1f mm, and no further: %.2f mm", node.name, 1000.0f * clamped.maxOffset, 1000.0f * clamped.offset);
+
+			// Undo takes the drags back one by one
+			ClickButton(EAnimatrixAction::FaceUndo);
+			host.AdvanceFrames(1);
+			Face::FaceNode undone;
+			(void) face.TryGetNode(index, undone);
+			bool isFirstUndone = undone.offset == raised.offset;
+			ClickButton(EAnimatrixAction::FaceUndo);
+			host.AdvanceFrames(1);
+			(void) face.TryGetNode(index, undone);
+			Check(isFirstUndone && undone.offset == 0 && face.EditedVertexCount() == editedBefore && face.UndoDepth() == undoBefore, "Undo takes the long drag back, then the first");
+
+			// A makeover keeps the offset of the node, and Reset puts it back to 0
+			LeftDrag(at, 0, -6, 3);
+			host.AdvanceFrames(1);
+			Face::FaceNode kept;
+			(void) face.TryGetNode(index, kept);
+			int32 makeoversBefore = studio.ScanMakeovers();
+			ClickButton(EAnimatrixAction::MakeoverSaveNew);
+			host.AdvanceFrames(1);
+			HString saved = studio.SelectedMakeover();
+			ClickButton(EAnimatrixAction::FaceReset);
+			host.AdvanceFrames(1);
+			Face::FaceNode reset;
+			(void) face.TryGetNode(index, reset);
+			ClickFileItem(EAnimatrixAction::FileLoad);
+			Face::FaceNode loaded;
+			(void) face.TryGetNode(index, loaded);
+			Check(saved.length() > 0 && kept.offset != 0 && reset.offset == 0 && loaded.offset == kept.offset, "the makeover %s keeps %s at %.2f mm through Reset and File > Load", saved.c_str(), node.name, 1000.0f * loaded.offset);
+
+			Check(studio.DeleteMakeover(saved.c_str()) && studio.ScanMakeovers() == makeoversBefore, "the node test makeover is deleted");
+			ClickButton(EAnimatrixAction::FaceReset);
+			host.AdvanceFrames(1);
+			while (face.UndoDepth() > undoBefore && face.Undo()) {}
+			(void) face.TryGetNode(index, reset);
+			Check(reset.offset == 0 && face.EditedVertexCount() == editedBefore, "her face is as it was before the node test");
+		}
+
+		void TestFaceCustomization()
+		{
+			SelfTestPrintf("Animatrix Character Customization:\n");
+			Fresh();
+			host.AdvanceFrames(2);
+			auto& studio = host.FaceStudio();
+
+			// The icons of the tools are 32 x 32 TIFFs that Rococo's TIFF loader reads
+			{
+				const EAnimatrixAction tools[2] = { EAnimatrixAction::ModeLocomotion, EAnimatrixAction::ModeFace };
+				for (auto tool : tools)
+				{
+					cstr path = host.ToolIconPath(tool);
+					struct : Imaging::IImageLoadEvents
+					{
+						Vec2i span{ 0, 0 };
+						int32 opaque = 0, clear = 0;
+						HString error;
+						void OnError(const char* message) override { error = message; }
+						void OnRGBAImage(const Vec2i& s, const RGBAb* data) override
+						{
+							span = s;
+							for (int32 i = 0; i < s.x * s.y; i++) { if (data[i].alpha == 255) opaque++; else if (data[i].alpha == 0) clear++; }
+						}
+						void OnAlphaImage(const Vec2i& s, const uint8*) override { span = s; }
+					} image;
+
+					bool isLoaded = false;
+					try
+					{
+						AutoFree<IExpandingBuffer> buffer = CreateExpandingBuffer(4096);
+						platform.os.installation.LoadResource(path, *buffer, 1024 * 1024);
+						isLoaded = platform.graphics.renderer.Textures().DecompressTiff(image, buffer->GetData(), buffer->Length());
+					}
+					catch (IException& ex)
+					{
+						image.error = ex.Message();
+					}
+					Check(path && isLoaded && image.span.x == 32 && image.span.y == 32 && image.opaque > 100 && image.clear > 50, "the icon %s of the toolbar loads as a 32 x 32 RGBA TIFF with a transparent background: %d x %d, %d opaque and %d clear pixels %s",
+						path ? path : "(none)", image.span.x, image.span.y, image.opaque, image.clear, image.error.c_str());
+				}
+			}
+
+			// The toolbar and its File menu
+			{
+				Vec2i file {0,0}, locomotion { 0,0 }, face { 0,0 }, centre{ 0,0 };
+				bool hasTools = host.TryGetButtonCentre(EAnimatrixAction::FileMenu, file) && host.TryGetButtonCentre(EAnimatrixAction::ModeLocomotion, locomotion) && host.TryGetButtonCentre(EAnimatrixAction::ModeFace, face);
+				Check(hasTools && file.x < locomotion.x && locomotion.x < face.x && file.y < 40 && host.IsOverPanel(face) && !host.TryGetButtonCentre(EAnimatrixAction::FileExit, centre) && !host.IsFileMenuOpen(),
+					"the toolbar at the top left has File, then the Locomotion and Character Customization tools, and the File menu is closed");
+
+				ClickButton(EAnimatrixAction::FileMenu);
+				host.AdvanceFrames(1);
+				Vec2i load{ 0,0 }, save{ 0,0 }, exit{ 0,0 };
+				bool hasItems = host.TryGetButtonCentre(EAnimatrixAction::FileLoad, load) && host.TryGetButtonCentre(EAnimatrixAction::FileSave, save) && host.TryGetButtonCentre(EAnimatrixAction::FileExit, exit);
+				Check(host.IsFileMenuOpen() && hasItems && load.y < save.y && save.y < exit.y && load.y > file.y && host.IsOverPanel(exit), "File opens a menu below it of Load, Save and Exit");
+
+				ClickButton(EAnimatrixAction::FileMenu);
+				host.AdvanceFrames(1);
+				Check(!host.IsFileMenuOpen(), "File again closes the menu");
+
+				ClickFileItem(EAnimatrixAction::FileExit);
+				Check(host.WasExitRequested() && !host.IsFileMenuOpen(), "File > Exit asks the app to close (recorded under -selftest) and closes the menu");
+			}
+
+			// Character Customization
+			Check(ClickButton(EAnimatrixAction::ModeFace), "the Character Customization tool is clicked");
+			host.AdvanceFrames(2);
+			Check(host.Mode() == EAnimatrixMode::Face && host.SelectedTab() == EPanelTab::Face, "the Character Customization tool shows the Face page");
+
+			auto* face = studio.Sculpt();
+			if (!face)
+			{
+				Check(*host.DollError() != 0 || baseline.doll.face.length() == 0, "with no doll or no (Face ...) in the doll file there is no face to sculpt: %s", host.DollError());
+				Fresh();
+				return;
+			}
+
+			Vec3 lo, hi;
+			face->GetBindBounds(lo, hi);
+			Vec3 centre = (lo + hi) * 0.5f;
+			{
+				Vec3 eye, target;
+				host.GetCameraPose(eye, target);
+				Check(Length(eye - target) < 1.5f && Length(eye - target) > 0.2f, "the camera comes in to her face: %.2f m from the point it looks at", Length(eye - target));
+				Check(face->SeamVertexCount() > 20 && MovedSeamVertices(*face) == 0, "the seam of her face and her body is pinned: %d vertices", face->SeamVertexCount());
+			}
+
+			if (options.isNullRenderer)
+			{
+				cstr log = studio.RendererLog();
+				Check(strstr(log, "(face.null-renderer (create-buffer (id ") != nullptr, "the null face renderer logged the buffer of her face in S-expressions: %.120s", log);
+				studio.ClearRendererLog();
+			}
+
+			// A drag of her right cheek upwards, with the mouse
+			Vec3 cheek{ hi.x, centre.y + 0.03f, centre.z + 0.03f };
+			int32 v = NearestFrontVertex(*face, cheek);
+			Vec3 mirrorPoint{ 0, 0, 0 };
+			int32 mirror = -1;
+			Vec2i screen{ 0, 0 };
+			bool isOnScreen = v >= 0 && host.TryProjectModelPoint(face->Positions(Face::FaceLod(0))[v], screen);
+			if (v >= 0)
+			{
+				Vec3 p = face->Positions(Face::FaceLod(0))[v];
+				Face::FaceMirrorPlane plane = face->MirrorPlane();
+				mirrorPoint = p - plane.normal * (2.0f * (Dot(plane.normal, p) - plane.offset));
+				mirror = NearestFrontVertex(*face, mirrorPoint);
+			}
+			Vec2i span;
+			GuiRect panelRect;
+			host.GetPanelLayout(span, panelRect);
+			Check(isOnScreen && screen.x > 0 && screen.y > 0 && screen.x < span.x && screen.y < span.y && !host.IsOverPanel(screen), "her cheek is on the screen at (%d, %d), off the panel", screen.x, screen.y);
+
+			int32 undoBefore = face->UndoDepth();
+			Vec3 before = face->Positions(Face::FaceLod(0))[v];
+			Vec3 mirrorBefore = mirror >= 0 ? face->Positions(Face::FaceLod(0))[mirror] : Vec3{ 0,0,0 };
+			LeftDrag(screen, 0, -24, 4);
+			host.AdvanceFrames(1);
+			Vec3 after = face->Positions(Face::FaceLod(0))[v];
+			Vec3 mirrorAfter = mirror >= 0 ? face->Positions(Face::FaceLod(0))[mirror] : Vec3{ 0,0,0 };
+			float rise = after.z - before.z;
+			float mirrorRise = mirrorAfter.z - mirrorBefore.z;
+			Check(rise > 0.002f && fabsf(after.y - before.y) < 0.5f * rise, "a left drag up her cheek lifts it: %.4f m up, %.4f m across", rise, after.y - before.y);
+			Check(face->UndoDepth() == undoBefore + 1 && face->EditedVertexCount() > 10, "the drag is one stroke, one undo, and moves %d vertices", face->EditedVertexCount());
+			Check(mirror >= 0 && mirror != v && fabsf(mirrorRise - rise) < 0.25f * rise, "the brush is mirrored: her left cheek rises %.4f m as her right rises %.4f m", mirrorRise, rise);
+			Check(MovedSeamVertices(*face) == 0, "no vertex of the neck seam moved");
+			{
+				const Vec3* n = face->Normals(Face::FaceLod(0));
+				const Vec3* bn = face->BindNormals(Face::FaceLod(0));
+				int32 changedNormals = 0;
+				float maxTurn = 0;
+				for (int32 i = 0; i < face->VertexCount(Face::FaceLod(0)); i++) { float turn = Length(n[i] - bn[i]); maxTurn = max(maxTurn, turn); if (turn > 1.0e-3f) changedNormals++; }
+				Check(changedNormals > 5, "%d normals of her face turned with the sculpt, by up to %.3f", changedNormals, maxTurn);
+			}
+
+			if (options.isNullRenderer)
+			{
+				cstr log = studio.RendererLog();
+				Check(strstr(log, "(face.null-renderer (update-buffer (id ") != nullptr && strstr(log, "(dirty-count ") != nullptr, "the null face renderer logged the upload of the sculpted vertices: %.160s", log);
+			}
+
+			// The brush controls of the page
+			ClickSlider(EAnimatrixSetting::BrushRadius, 0.5f);
+			Check(fabsf(studio.Brush().radius - 0.031f) < 0.003f, "the Brush radius slider at its middle gives a radius of %.1f mm", 1000.0f * studio.Brush().radius);
+			ClickButton(EAnimatrixAction::FaceMirror);
+			host.AdvanceFrames(1);
+			bool isMirroredOff = !studio.Brush().isMirrored;
+			ClickButton(EAnimatrixAction::FaceMirror);
+			host.AdvanceFrames(1);
+			Check(isMirroredOff && studio.Brush().isMirrored, "Mirror turns the symmetry of the brush off and on");
+
+			ClickButton(EAnimatrixAction::FaceUndo);
+			host.AdvanceFrames(1);
+			Check(face->EditedVertexCount() == 0 && face->Positions(Face::FaceLod(0))[v].z == before.z, "Undo takes the stroke back");
+
+			TestFaceNodeDrag(*face);
+
+			// Saved as a makeover in content/save/makeovers/, and loaded back
+			int32 makeoversBefore = studio.ScanMakeovers();
+			LeftDrag(screen, 0, -24, 4);
+			host.AdvanceFrames(1);
+			int32 edited = face->EditedVertexCount();
+			Vec3 sculpted = face->Positions(Face::FaceLod(0))[v];
+			ClickButton(EAnimatrixAction::MakeoverSaveNew);
+			host.AdvanceFrames(1);
+			HString saved = studio.SelectedMakeover();
+			WideFilePath savedPath;
+			Format(savedPath, L"%ls%hs", studio.MakeoverFolder(), saved.c_str());
+			Check(edited > 0 && saved.length() > 0 && strstr(saved.c_str(), ".doll.s") != nullptr && IO::IsFileExistant(savedPath) && studio.MakeoverCount() == makeoversBefore + 1,
+				"Save new saves her face as %s in content/save/makeovers/ (%d makeovers now)", saved.c_str(), studio.MakeoverCount());
+
+			ClickButton(EAnimatrixAction::FaceReset);
+			host.AdvanceFrames(1);
+			bool wasReset = face->EditedVertexCount() == 0;
+			ClickFileItem(EAnimatrixAction::FileLoad);
+			Vec3 loaded = face->Positions(Face::FaceLod(0))[v];
+			Check(wasReset && face->EditedVertexCount() == edited && loaded.x == sculpted.x && loaded.y == sculpted.y && loaded.z == sculpted.z, "Reset gives her the face of the doll file, and File > Load puts the makeover back exactly: %d vertices", face->EditedVertexCount());
+
+			ClickFileItem(EAnimatrixAction::FileSave);
+			Check(Eq(studio.SelectedMakeover(), saved.c_str()) && IO::IsFileExistant(savedPath) && studio.MakeoverCount() == makeoversBefore + 1, "File > Save saves over the selected makeover");
+
+			// Locomotion, wearing any makeover, or (Default)
+			ClickButton(EAnimatrixAction::ModeLocomotion);
+			host.AdvanceFrames(2);
+			{
+				Vec3 eye, target;
+				host.GetCameraPose(eye, target);
+				Check(host.Mode() == EAnimatrixMode::Locomotion && host.SelectedTab() == EPanelTab::Stage && Length(eye - target) > 1.5f && face->EditedVertexCount() == edited,
+					"the Locomotion tool goes back to the walk, the camera back out, and she keeps the face she was given");
+			}
+
+			bool reachedDefault = false, reachedSaved = false;
+			for (int32 i = 0; i < studio.MakeoverCount() + 1 && !reachedDefault; i++)
+			{
+				ClickButton(EAnimatrixAction::MakeoverNext);
+				host.AdvanceFrames(1);
+				reachedDefault = *studio.SelectedMakeover() == 0;
+			}
+			bool isDefaultFace = face->EditedVertexCount() == 0;
+			for (int32 i = 0; i < studio.MakeoverCount() + 1 && !reachedSaved; i++)
+			{
+				ClickButton(EAnimatrixAction::MakeoverPrevious);
+				host.AdvanceFrames(1);
+				reachedSaved = Eq(studio.SelectedMakeover(), saved.c_str());
+			}
+			Check(reachedDefault && isDefaultFace && reachedSaved && face->EditedVertexCount() == edited, "the Face buttons of the Stage tab switch her face to (Default), the doll file's, and back to %s while she walks", saved.c_str());
+
+			// Clean up
+			Check(studio.DeleteMakeover(saved.c_str()) && !IO::IsFileExistant(savedPath) && studio.ScanMakeovers() == makeoversBefore && *studio.SelectedMakeover() == 0, "the test makeover is deleted");
+			host.Execute(EAnimatrixAction::FaceReset);
+			Fresh();
+		}
 
 		void TestStatusLine()
 		{

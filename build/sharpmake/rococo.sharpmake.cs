@@ -875,6 +875,50 @@ namespace Rococo
         }
     }
 
+    // Facial modelling: sculpting the face of a doll and its makeovers, with no user interface and no graphics API, so a host app, a game or a third party product can use it. See rococo.face.h
+    [Sharpmake.Generate]
+    public class RococoFaceProject : RococoProject
+    {
+        public RococoFaceProject() : base("rococo.face")
+        {
+            SetSourcePath(Name);
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Dll);
+            conf.AddPublicDependency<RococoUtilsProject>(target);
+            conf.AddPublicDependency<SexyUtilProject>(target);
+            conf.AddPublicDependency<SexySParserProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
+            conf.AddPublicDependency<RococoDollsProject>(target);
+            conf.Defines.Add("ROCOCO_DOLLS_API=__declspec(dllimport)");
+            conf.Defines.Add("ROCOCO_FACE_API=__declspec(dllexport)");
+        }
+    }
+
+    [Sharpmake.Generate]
+    public class RococoFaceTestProject : RococoProject
+    {
+        public RococoFaceTestProject() : base("rococo.face.test")
+        {
+            SetSourcePath(Name);
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Exe);
+            conf.AddPublicDependency<RococoUtilsProject>(target);
+            conf.AddPublicDependency<RococoDollsProject>(target);
+            conf.AddPublicDependency<RococoFaceProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
+            conf.Defines.Add("ROCOCO_DOLLS_API=__declspec(dllimport)");
+            conf.Defines.Add("ROCOCO_FACE_API=__declspec(dllimport)");
+        }
+    }
+
     [Sharpmake.Generate]
     public class RococoSexInferenceProject : RococoProject
     {
@@ -1484,6 +1528,8 @@ namespace Rococo
             conf.AddPrivateDependency<RococoSEXMLProject>(target);
             conf.AddPrivateDependency<RococoComponentsSkeletonProject>(target);
             conf.AddPrivateDependency<RococoDollsProject>(target);
+            conf.AddPrivateDependency<RococoFaceProject>(target);
+            conf.Defines.Add("ROCOCO_FACE_API=__declspec(dllimport)");
             conf.Defines.Add("SCRIPTEXPORT_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");
@@ -2318,6 +2364,8 @@ namespace Rococo
             conf.AddProject<RococoMathsProject>(target);
             conf.AddProject<RococoDollsProject>(target);
             conf.AddProject<RococoDollsTestProject>(target);
+            conf.AddProject<RococoFaceProject>(target);
+            conf.AddProject<RococoFaceTestProject>(target);
             conf.AddProject<RococoPackagerProject>(target);
             conf.AddProject<RococoHashUpdaterProject>(target);
             conf.AddProject<RococoWindowsProject>(target);
@@ -2556,6 +2604,8 @@ namespace Rococo
             arguments.Generate<RococoMathsTestProject>();
             arguments.Generate<RococoDollsProject>();
             arguments.Generate<RococoDollsTestProject>();
+            arguments.Generate<RococoFaceProject>();
+            arguments.Generate<RococoFaceTestProject>();
             arguments.Generate<RococoPackagerProject>();
             arguments.Generate<RococoHashUpdaterProject>();
             arguments.Generate<RococoWindowsProject>();

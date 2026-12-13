@@ -108,6 +108,10 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.ecs", "projects\roco
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.ecs.test", "projects\rococo.ecs.test_vs2026_win64.vcxproj", "{515C28BD-E461-0218-B36B-85BB21FC2923}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.face", "projects\rococo.face_vs2026_win64.vcxproj", "{3E5B7A21-9C4D-4F8E-B1A6-7D2C0F9E4A53}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.face.test", "projects\rococo.face.test_vs2026_win64.vcxproj", "{8A1D4C62-2F7B-4E95-A3C8-5B6E1D0F7C24}"
+EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.file.browser", "projects\rococo.file.browser_vs2026_win64.vcxproj", "{1A2F1331-D5C1-D9EF-C0D3-167B88F669C2}"
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.fonts", "projects\rococo.fonts_vs2026_win64.vcxproj", "{BAA490B7-4021-5D58-3902-C607A9FAF4F5}"
@@ -516,6 +520,14 @@ Global
 		{A7E1C3D2-5B4F-4E6A-9C8D-2F1B0E3A7D61}.Debug|x64.Build.0 = Debug|x64
 		{A7E1C3D2-5B4F-4E6A-9C8D-2F1B0E3A7D61}.Release|x64.ActiveCfg = Release|x64
 		{A7E1C3D2-5B4F-4E6A-9C8D-2F1B0E3A7D61}.Release|x64.Build.0 = Release|x64
+		{3E5B7A21-9C4D-4F8E-B1A6-7D2C0F9E4A53}.Debug|x64.ActiveCfg = Debug|x64
+		{3E5B7A21-9C4D-4F8E-B1A6-7D2C0F9E4A53}.Debug|x64.Build.0 = Debug|x64
+		{3E5B7A21-9C4D-4F8E-B1A6-7D2C0F9E4A53}.Release|x64.ActiveCfg = Release|x64
+		{3E5B7A21-9C4D-4F8E-B1A6-7D2C0F9E4A53}.Release|x64.Build.0 = Release|x64
+		{8A1D4C62-2F7B-4E95-A3C8-5B6E1D0F7C24}.Debug|x64.ActiveCfg = Debug|x64
+		{8A1D4C62-2F7B-4E95-A3C8-5B6E1D0F7C24}.Debug|x64.Build.0 = Debug|x64
+		{8A1D4C62-2F7B-4E95-A3C8-5B6E1D0F7C24}.Release|x64.ActiveCfg = Release|x64
+		{8A1D4C62-2F7B-4E95-A3C8-5B6E1D0F7C24}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
