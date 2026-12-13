@@ -196,6 +196,8 @@ namespace Rococo::Dolls::IK
 			float length = 0;         // thigh plus calf
 			float span = 0;           // hip to ankle in a straight line
 			float toeForward = 0;     // how far the ball (the mean of the ankle's children) is ahead of the ankle, at least 0
+			float ballForward = 0;    // how far the ball joint (the child of the ankle furthest from it across the floor, which the rig turns for bendToes) is ahead of the ankle, at least 0. Helper bones about the ankle, which pull toeForward back, are passed over
+			float toeTipForward = 0;  // how far the tip of the toes is ahead of the ankle: the furthest forward origin of the bones beyond the ball, a bone at the end of a limb counting for half the forward length of its own segment more
 			Vec3 fingers{ 1, 0, 0 };  // the end frame of the chain (IDollRig::LimbEndFrame) at the bind pose
 			Vec3 palm{ 0, 0, 1 };
 		};
@@ -290,6 +292,8 @@ namespace Rococo::Dolls::IK
 
 		// A heel rising on a planted foot that trails the body turns at most toeOffPitch in this many seconds, so a heel that opens at once, as when the roll of its heel strike has just settled, lifts over a few frames rather than in one
 		constexpr float HEEL_RISE_SECONDS = 0.1f;
+		constexpr float HEEL_RISE_BEHIND_METRES = 0.01f; // a planted heel does not rise until its foot is this far behind its place under the hip...
+		constexpr float HEEL_RISE_RAMP_METRES = 0.15f;  // ...and may rise by all of toeOffPitch this much further back
 
 		struct DollWalker final : IDollWalker
 		{
@@ -545,6 +549,65 @@ namespace Rococo::Dolls::IK
 				modelLeft = Vec3{ -unit.y, unit.x, 0 };
 			}
 
+			// The ball joint and the tip of the toes of a foot at the bind pose, as the rig takes the ball: the child of the ankle furthest from it across the floor. The bones beyond it are the toes
+			void MeasureToes(WalkLeg& leg) const
+			{
+				leg.ballForward = 0;
+				leg.toeTipForward = 0;
+
+				const int32 count = (int32)parents.size();
+				int32 ball = -1;
+				float furthest = 0;
+				for (int32 i = leg.bones.end + 1; i < count; i++)
+				{
+					if (parents[i] == leg.bones.end)
+					{
+						Vec3 c = ToBody(BindOrigin(i));
+						float across = (c.x - leg.ankle.x) * (c.x - leg.ankle.x) + (c.y - leg.ankle.y) * (c.y - leg.ankle.y);
+						if (across > furthest)
+						{
+							furthest = across;
+							ball = i;
+						}
+					}
+				}
+
+				if (ball < 0)
+				{
+					return;
+				}
+
+				leg.ballForward = fmaxf(ToBody(BindOrigin(ball)).x - leg.ankle.x, 0.0f);
+				leg.toeTipForward = leg.ballForward;
+
+				// Bones are listed after their parents, so one pass finds the descendants of the ball, and a bone is at the end of a limb if nothing in the pass names it as a parent
+				std::vector<char> isToe((size_t)count, 0), hasChild((size_t)count, 0);
+				isToe[ball] = 1;
+				for (int32 i = ball + 1; i < count; i++)
+				{
+					if (parents[i] >= 0 && isToe[parents[i]])
+					{
+						isToe[i] = 1;
+						hasChild[parents[i]] = 1;
+					}
+				}
+
+				for (int32 i = ball; i < count; i++)
+				{
+					if (isToe[i])
+					{
+						float forward = ToBody(BindOrigin(i)).x - leg.ankle.x;
+						float extra = 0;
+						if (!hasChild[i])
+						{
+							float before = ToBody(BindOrigin(parents[i])).x - leg.ankle.x;
+							extra = 0.5f * fmaxf(forward - before, 0.0f);
+						}
+						leg.toeTipForward = fmaxf(leg.toeTipForward, forward + extra);
+					}
+				}
+			}
+
 			void MeasureLeg(WalkLeg& leg) const
 			{
 				Vec3 hipModel = BindOrigin(leg.bones.root);
@@ -573,6 +636,8 @@ namespace Rococo::Dolls::IK
 					leg.toeForward = ball.x - leg.ankle.x;
 					if (leg.toeForward < 0) leg.toeForward = 0;
 				}
+
+				MeasureToes(leg);
 
 				// The end frame of the chain, the end bone's space at the bind pose, in the body frame
 				Matrix4x4 frame = rig.LimbEndFrame(leg.chain);
@@ -964,7 +1029,24 @@ namespace Rococo::Dolls::IK
 				return floorPoint + TurnFootVector(turn, Vec3{ 0, 0, legs[i].ankle.z }, false);
 			}
 
-			// The ankle target of a foot: pinned turned about the ball (toes down) or the heel (toes up) by its roll, so the ball or heel stays put
+			// How far ahead of the ankle a foot hinges as its heel rises: at the tip of its toes with pivotToeTip, else at its ball joint with bendToes, which turns the ball bone back to keep the toes flat,
+			// else at the mean of the ankle's children, as before the switches, which with helper bones about the ankle is behind the ball, so the toes tip into the floor. A foot with no ball hinges where it always did
+			[[nodiscard]] float PivotForward(int i) const
+			{
+				if (!ws.orientFeet || legs[i].ballForward <= 0)
+				{
+					return legs[i].toeForward;
+				}
+
+				if (ws.pivotToeTip)
+				{
+					return legs[i].toeTipForward;
+				}
+
+				return ws.bendToes ? legs[i].ballForward : legs[i].toeForward;
+			}
+
+			// The ankle target of a foot: pinned turned about the ball (toes down) or the heel (toes up) by its roll, so the ball or heel stays put. PivotForward says where the ball is
 			[[nodiscard]] Vec3 RolledAnkle(int i, cr_vec3 pinned, const FootTurn& turn) const
 			{
 				if (!ws.orientFeet || turn.roll == 0)
@@ -972,7 +1054,7 @@ namespace Rococo::Dolls::IK
 					return pinned;
 				}
 
-				Vec3 pivot{ turn.roll > 0 ? legs[i].toeForward : 0.0f, 0, -legs[i].ankle.z };
+				Vec3 pivot{ turn.roll > 0 ? PivotForward(i) : 0.0f, 0, -legs[i].ankle.z };
 				return pinned + TurnFootVector(turn, pivot, false) - TurnFootVector(turn, pivot, true);
 			}
 
@@ -1298,6 +1380,8 @@ namespace Rococo::Dolls::IK
 				{
 					rig.ClearLimbTarget(legs[0].chain);
 					rig.ClearLimbTarget(legs[1].chain);
+					rig.SetFootBallTurn(legs[0].chain, Vec3{ 0, 1, 0 }, Degrees{ 0 });
+					rig.SetFootBallTurn(legs[1].chain, Vec3{ 0, 1, 0 }, Degrees{ 0 });
 				}
 
 				for (auto& arm : arms)
@@ -2126,7 +2210,8 @@ namespace Rococo::Dolls::IK
 				Foot& f = feet[i];
 				Vec3 shownNow = RolledAnkle(i, f.pinned, f.turn);
 				float sole = -legs[i].ankle.z;
-				const Vec3 points[3] = { Vec3{ 0, 0, sole }, Vec3{ legs[i].toeForward, 0, sole }, Vec3{ ToeFront(i), 0, sole } };
+				const float ball = f.turn.roll > 0 ? PivotForward(i) : legs[i].toeForward;
+				const Vec3 points[3] = { Vec3{ 0, 0, sole }, Vec3{ ball, 0, sole }, Vec3{ ToeFront(i), 0, sole } };
 				int32 nPoints = f.turn.roll > 0 ? 2 : 3;
 				float worst = 0;
 				for (int32 k = 0; k < nPoints; k++)
@@ -2271,17 +2356,19 @@ namespace Rococo::Dolls::IK
 				const Foot& f = feet[i];
 				Vec3 hip = BodyPoint(Vec3{ shown.x, shown.y, 0 }, yaw, legs[i].hip);
 				FootTurn t = f.turn;
-				if (ws.orientFeet && IsBehind(f) && legs[i].toeForward > 0 && t.roll >= 0)
+				float mostRoll = Radiansf(ws.toeOffPitch) * HeelRiseShare(f);
+				if (ws.orientFeet && mostRoll > t.roll && legs[i].toeForward > 0 && t.roll >= 0)
 				{
-					t.roll = Radiansf(ws.toeOffPitch);
+					t.roll = mostRoll;
 				}
 				return (f.ground - CrouchNow()) - ReachRootZ(hip, RolledAnkle(i, f.pinned, t), Reach(i));
 			}
 
-			// A foot behind its place under the hip along the facing, by more than a centimetre, so a foot beside the hip, as in a strafe, does not raise its heel for rounding
-			[[nodiscard]] static bool IsBehind(const Foot& f)
+			// How much of toeOffPitch a planted heel may be raised, by how far its foot is behind its place under the hip along the facing: none up to a centimetre behind, so a foot beside the hip, as in a strafe, does not raise its heel for rounding,
+			// rising smoothly to all of it at HEEL_RISE_RAMP_METRES further back. A hard line at a centimetre sent a heel from flat to its full rise in a tenth of a second the frame its foot crossed it
+			[[nodiscard]] static float HeelRiseShare(const Foot& f)
 			{
-				return f.facingAlong < -0.01f;
+				return SmoothStep01((-f.facingAlong - HEEL_RISE_BEHIND_METRES) / HEEL_RISE_RAMP_METRES);
 			}
 
 			[[nodiscard]] bool IsPlanted(int i) const
@@ -2327,8 +2414,9 @@ namespace Rococo::Dolls::IK
 					f.turn.roll = eased > f.ballRoll ? eased : f.ballRoll;
 				}
 
-				float maxRoll = Radiansf(ws.toeOffPitch);
-				if (maxRoll <= 0 || !IsBehind(f) || ReachRootZ(hip, f.pinned, Reach(i)) >= goalZ)
+				float fullRoll = Radiansf(ws.toeOffPitch);
+				float maxRoll = fullRoll * HeelRiseShare(f);
+				if (maxRoll <= 0 || ReachRootZ(hip, f.pinned, Reach(i)) >= goalZ)
 				{
 					return;
 				}
@@ -2357,7 +2445,7 @@ namespace Rococo::Dolls::IK
 				// The heel rises at most toeOffPitch in HEEL_RISE_SECONDS, from where it was this frame; meanwhile the pelvis dips the little the leg still needs
 				// A frame of no time (a start or restart) places it at once
 				// A struck heel comes down flat in its frame before it rises, so the foot turns about its heel and then about its ball, and neither slides
-				float most = dt > 0 ? before + maxRoll * dt / HEEL_RISE_SECONDS : goal;
+				float most = dt > 0 ? before + fullRoll * dt / HEEL_RISE_SECONDS : goal;
 				if (isStruck && most > 0) most = 0;
 				f.turn.roll = goal < most ? goal : most;
 			}
@@ -2383,6 +2471,16 @@ namespace Rococo::Dolls::IK
 				state = (ActiveSwings() == 0 && speed < 0.01f && isSettled) ? EWalkState::Standing : EWalkState::Settling;
 			}
 
+			// With bendToes, a foot whose heel is raised (toes down by its roll) has its ball bone turned back by the roll about the foot's left axis, so the toes lie as flat as the foot did before the heel rose.
+			// Otherwise, or with the heel down, the turn is zero, which forgets it, so switching bendToes off in mid stride leaves no turn on the ball
+			void DriveBall(int i)
+			{
+				const Foot& f = feet[i];
+				float roll = (ws.orientFeet && ws.bendToes && legs[i].ballForward > 0 && f.turn.roll > 0) ? f.turn.roll : 0.0f;
+				Vec3 left = TurnFootVector(f.turn, Vec3{ 0, 1, 0 }, true);
+				rig.SetFootBallTurn(legs[i].chain, left, Degrees(Radians{ -roll }));
+			}
+
 			// The ankles of the legs on the feet by two bone limb IK, the knees bending along the facing, and the feet turned as the walker turns them
 			void DriveLegs()
 			{
@@ -2402,6 +2500,8 @@ namespace Rococo::Dolls::IK
 						Vec3 palm = TurnFootVector(f.turn, legs[i].palm, true);
 						rig.SetLimbEndOrientation(legs[i].chain, fingers, palm, 1.0f);
 					}
+
+					DriveBall(i);
 
 					// The rig's two bone solve misses a target more than a millimetre beyond the leg's length
 					if (f.reach * legs[i].length > legs[i].length + 0.001f)
@@ -2515,6 +2615,13 @@ namespace Rococo::Dolls::IK
 					r.soleUp = TurnFootVector(f.turn, UP, true);
 					r.heel = f.shown + TurnFootVector(f.turn, Vec3{ 0, 0, -legs[i].ankle.z }, true);
 					r.ball = f.shown + TurnFootVector(f.turn, Vec3{ legs[i].toeForward, 0, -legs[i].ankle.z }, true);
+					r.toeTip = f.shown + TurnFootVector(f.turn, Vec3{ legs[i].toeTipForward, 0, -legs[i].ankle.z }, true);
+					if (ws.orientFeet && ws.bendToes && legs[i].ballForward > 0 && f.turn.roll > 0)
+					{
+						// The toes beyond the ball lie as flat as the foot is aligned to the floor, not turned with the roll
+						Vec3 ball = f.shown + TurnFootVector(f.turn, Vec3{ legs[i].ballForward, 0, -legs[i].ankle.z }, true);
+						r.toeTip = ball + TurnFootVector(f.turn, Vec3{ legs[i].toeTipForward - legs[i].ballForward, 0, 0 }, false);
+					}
 					r.floorHeight = f.ground;
 					r.roll = Degrees{ f.turn.roll / DEGREES_TO_RADIANS_QUOTIENT() };
 					r.slopePitch = Degrees{ f.turn.slopePitch / DEGREES_TO_RADIANS_QUOTIENT() };

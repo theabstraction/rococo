@@ -95,6 +95,7 @@ namespace
 				TestBones();
 				TestTabs();
 				TestWalkTuning();
+				TestToeSwitches();
 				TestTuningHighlight();
 				TestSpeedUnits();
 				TestSliderHints();
@@ -817,6 +818,56 @@ namespace
 		}
 
 		// ---- The sliders of the walk, the run and the sprint ----
+
+		// ---- Bend toes and Pivot toe tip on the Walk tab: two independent switches, live, kept in the config, and written to a preset ----
+		void TestToeSwitches()
+		{
+			SelfTestPrintf("Animatrix toe switches:\n");
+			Fresh();
+			host.AdvanceFrames(1);
+
+			Vec2i centre;
+			bool isOnWalkTab = ClickTab(EPanelTab::Walk) && host.TryGetButtonCentre(EAnimatrixAction::ToggleBendToes, centre) && host.TryGetButtonCentre(EAnimatrixAction::TogglePivotToeTip, centre);
+			bool isOnOtherTab = ClickTab(EPanelTab::Run) && !host.TryGetButtonCentre(EAnimatrixAction::ToggleBendToes, centre) && !host.TryGetButtonCentre(EAnimatrixAction::TogglePivotToeTip, centre);
+			Check(isOnWalkTab && isOnOtherTab, "the Walk tab, and only it, has the Bend toes and Pivot toe tip buttons");
+
+			WalkSettings live;
+			bool hasLive = host.TryGetLiveWalkSettings(live);
+			Check(hasLive && !live.bendToes && !live.pivotToeTip && !host.Config().walk.bendToes && !host.Config().walk.pivotToeTip, "both switches are off in the preset, as the walk was before them");
+
+			// Each click flips its own switch in the walk the doll has and the config, and the other stays
+			ClickTab(EPanelTab::Walk);
+			bool isBend = ClickButton(EAnimatrixAction::ToggleBendToes);
+			hasLive = host.TryGetLiveWalkSettings(live);
+			Check(isBend && hasLive && live.bendToes && !live.pivotToeTip && host.Config().walk.bendToes && !host.Config().walk.pivotToeTip, "Bend toes turns bendToes on, live, and leaves pivotToeTip alone");
+			bool isTip = ClickButton(EAnimatrixAction::TogglePivotToeTip);
+			hasLive = host.TryGetLiveWalkSettings(live);
+			Check(isTip && hasLive && live.bendToes && live.pivotToeTip && host.Config().walk.bendToes && host.Config().walk.pivotToeTip, "Pivot toe tip turns pivotToeTip on, live, with bendToes still on");
+			bool isBendOff = ClickButton(EAnimatrixAction::ToggleBendToes);
+			hasLive = host.TryGetLiveWalkSettings(live);
+			Check(isBendOff && hasLive && !live.bendToes && live.pivotToeTip, "Bend toes again turns bendToes off, live, with pivotToeTip still on");
+
+			// They walk her: a second of the walk with each of the four combinations, all of which keep her on her feet
+			host.Execute(EAnimatrixAction::SpeedWalk);
+			int32 notWalking = 0;
+			for (int32 k = 0; k < 4; k++)
+			{
+				if (live.bendToes != ((k & 1) != 0)) host.Execute(EAnimatrixAction::ToggleBendToes);
+				if (live.pivotToeTip != ((k & 2) != 0)) host.Execute(EAnimatrixAction::TogglePivotToeTip);
+				hasLive = host.TryGetLiveWalkSettings(live);
+				Check(hasLive && live.bendToes == ((k & 1) != 0) && live.pivotToeTip == ((k & 2) != 0) && FindWalkDifference(live, host.Config().walk) == nullptr, "switch combination %d is on live: bend toes %s, pivot toe tip %s", k, live.bendToes ? "on" : "off", live.pivotToeTip ? "on" : "off");
+				int32 stepsBefore = Telemetry().steps;
+				host.AdvanceFrames(120);
+				if (Telemetry().steps <= stepsBefore || !(Telemetry().pelvisDrop < 0.12f)) notWalking++;
+			}
+			Check(notWalking == 0, "she keeps stepping with every combination of the toe switches, her pelvis dropped no more than 12 cm (%d combinations did not)", notWalking);
+
+			// Reset to preset puts them back as the preset has them
+			host.Execute(EAnimatrixAction::ResetWalk);
+			hasLive = host.TryGetLiveWalkSettings(live);
+			Check(hasLive && !live.bendToes && !live.pivotToeTip, "Reset to preset turns both toe switches off again");
+			host.Execute(EAnimatrixAction::TabStage);
+		}
 
 		void TestWalkTuning()
 		{

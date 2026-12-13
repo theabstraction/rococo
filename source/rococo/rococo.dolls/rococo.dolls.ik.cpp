@@ -697,6 +697,16 @@ namespace Rococo::Dolls::IK
 			};
 			EndOffset endOffsets[2 * MAX_LIMBS];
 
+			// The turns of SetFootBallTurn also belong to the chain, and are applied to the ball of its end bone each solve until they are set to zero
+			struct BallTurn
+			{
+				BoneChain2 chain;
+				Vec3 worldAxis{ 1, 0, 0 };
+				float radians = 0;
+				bool isInUse = false;
+			};
+			BallTurn ballTurns[2 * MAX_LIMBS];
+
 			Grip grips[MAX_GRIPS];
 			HandSettings handSettings;
 			ReachLimb reaches[MAX_LIMBS];
@@ -1555,6 +1565,92 @@ namespace Rococo::Dolls::IK
 					if (limb.isInUse && limb.chain == chain)
 					{
 						limb.endOffset = localOffset;
+					}
+				}
+			}
+
+			void SetFootBallTurn(cstr chainBones, cr_vec3 worldAxis, Degrees angle) override
+			{
+				BoneChain2 chain = ParseChain2("IDollRig.SetFootBallTurn", chainBones);
+				Vec3 unit;
+				if (!isfinite(worldAxis.x) || !isfinite(worldAxis.y) || !isfinite(worldAxis.z) || !TryUnit(worldAxis, OUT unit))
+				{
+					Throw(0, "IDollRig.SetFootBallTurn: the axis (%g, %g, %g) has to be finite and not zero", worldAxis.x, worldAxis.y, worldAxis.z);
+				}
+
+				if (!isfinite(angle.degrees) || fabsf(angle.degrees) > 90.0f)
+				{
+					Throw(0, "IDollRig.SetFootBallTurn: the angle %g degrees has to be finite and within 90 degrees", angle.degrees);
+				}
+
+				for (auto& t : ballTurns)
+				{
+					if (t.isInUse && t.chain == chain)
+					{
+						t.worldAxis = unit;
+						t.radians = Radians(angle);
+						t.isInUse = angle.degrees != 0; // zero is the default, which is forgotten
+						return;
+					}
+				}
+
+				if (angle.degrees == 0)
+				{
+					return;
+				}
+
+				for (auto& t : ballTurns)
+				{
+					if (!t.isInUse)
+					{
+						t.chain = chain;
+						t.worldAxis = unit;
+						t.radians = Radians(angle);
+						t.isInUse = true;
+						return;
+					}
+				}
+
+				Throw(0, "IDollRig.SetFootBallTurn: there is no room for '%s'. A rig keeps the ball turns of at most %d chains. Set the turn of one to zero to free it", chainBones, (int)(2 * MAX_LIMBS));
+			}
+
+			// The child of the end bone furthest from it across the floor at the bind pose, as MeasureSoles takes the ball, or an invalid index if the bone has no child
+			[[nodiscard]] BoneIndex BallOf(BoneIndex end) const
+			{
+				Vec3 a = BindOrigin(end);
+				float furthest = 0;
+				BoneIndex ball;
+				for (size_t i = (size_t)end.value + 1; i < parents.size(); i++)
+				{
+					if (parents[i] == end.value)
+					{
+						Vec3 c = BindOrigin(BoneIndex((int32)i));
+						float across = (c.x - a.x) * (c.x - a.x) + (c.y - a.y) * (c.y - a.y);
+						if (across > furthest)
+						{
+							furthest = across;
+							ball = BoneIndex((int32)i);
+						}
+					}
+				}
+				return ball;
+			}
+
+			// The ball bones of the chains turn about their axes, after the limbs and the end orientations are solved, so they turn the foot as it was placed
+			void SolveBallTurns(cr_m4x4 inverseModel)
+			{
+				for (const auto& t : ballTurns)
+				{
+					if (!t.isInUse)
+					{
+						continue;
+					}
+
+					BoneIndex ball = BallOf(t.chain.end);
+					Vec3 axis;
+					if (ball && TryUnit(TransformedDirection(inverseModel, t.worldAxis), OUT axis))
+					{
+						RotateBone(ball, RotationAboutAxis(axis, t.radians));
 					}
 				}
 			}
@@ -2542,6 +2638,10 @@ namespace Rococo::Dolls::IK
 				for (auto& ls : limbSprings)
 				{
 					if (ls.isInUse) return true;
+				}
+				for (auto& t : ballTurns)
+				{
+					if (t.isInUse) return true;
 				}
 				if (IsBreathing()) return true;
 				if (HasPosture()) return true;
@@ -3594,6 +3694,7 @@ namespace Rococo::Dolls::IK
 				ReportContacts();
 				SolveLimbSprings(inverseModel);
 				SolveGrips();
+				SolveBallTurns(inverseModel);
 				SolveLookAt(inverseModel, dt);
 				SolveHeadSpring();
 

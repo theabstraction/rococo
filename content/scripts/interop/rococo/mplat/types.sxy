@@ -175,6 +175,8 @@
 	(Float32 maxStepDownMetres)
 	(Bool orientFeet)
 	(Bool alignToFloor)
+	(Bool bendToes)
+	(Bool pivotToeTip)
 	(Sys.Maths.Degrees maxAnklePitch)
 	(Sys.Maths.Degrees maxAnkleRoll)
 	(Sys.Maths.Degrees toeOffPitch)

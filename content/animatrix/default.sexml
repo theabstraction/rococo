@@ -64,6 +64,8 @@
 	// ---- Feet ----
 	(OrientFeet true)                  // True: the walker turns the feet (SetLimbEndOrientation), with the heading of the foot, the floor and the roll. False: the feet are left as the leg IK leaves them
 	(AlignToFloor true)                // True: planted feet align to the floor normal, within maxAnklePitch and maxAnkleRoll. False: feet stay flat, level with the world
+	(BendToes false)                   // True: as a heel rises the foot hinges at its ball (the child of the ankle furthest from it across the floor) rather than at the mean of the ankle's children, and the ball bone turns back by the roll so the toes lie flat on the floor instead of tipping into it
+	(PivotToeTip false)                // True: as a heel rises the foot hinges at the tip of its toes, so the toes stay on the floor and the rest of the foot lifts, as on tiptoe. Wins over the ball hinge of BendToes
 	(MaxAnklePitch 25)                 // The most a foot pitches (toes up or down) to lie on a slope. 0 keeps feet flat
 	(MaxAnkleRoll 15)                  // The most a foot rolls to its side to lie on a slope. 0 keeps feet flat across a slope
 	(ToeOffPitch 20)                   // How far the toes point down as the foot pushes off, early in the swing, the foot turning about the ball

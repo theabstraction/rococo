@@ -410,6 +410,12 @@ namespace Rococo::Dolls::IK
 		// Up to 8 chains have offsets. Throws if the offset is not finite or longer than a metre, a bone is not found or there is no room
 		virtual void SetLimbEndOffset(cstr chainBones, cr_vec3 localOffset) = 0;
 
+		// Turns the ball of the foot at the end of a chain, such as foot_l of "thigh_l calf_l foot_l", about a world axis through its own origin by angle, after the limbs are solved, so the toes carried by the ball bend against the foot as it was placed.
+		// The ball is the child of the end bone furthest from it across the floor at the bind pose, as foot planting takes it, so helper bones about the ankle are passed over; the bones beyond it follow. A walker turns the foot's left axis by minus the roll of a raised heel to keep the toes flat on the floor
+		// The turn belongs to the chain, whether or not it has a target, until it is set again; an angle of zero forgets it. An end bone with no child has no ball and the call does nothing. Up to 8 chains have turns
+		// Throws if the axis is not finite or is zero, the angle is not finite or is more than 90 degrees either way, a bone is not found, the chain is not parent to child or there is no room
+		virtual void SetFootBallTurn(cstr chainBones, cr_vec3 worldAxis, Degrees angle) = 0;
+
 		// Curls fingers on top of the animation. fingerChains lists fingers separated by semicolons, each 1 to 4 bones root first, separated by spaces or commas, such as "index_01_r index_02_r index_03_r; middle_01_r middle_02_r middle_03_r".
 		// curl 0 leaves the fingers as animated, 1 bends joint k of each finger by HandSettings.maxCurl[k]. Both curl and weight are clamped to 0 to 1. The weight eases at HandSettings.gripBlendRate, and so does the curl
 		// when the same chains are set again, so the fingers close and open smoothly; a new grip starts at its curl with a weight of 0.

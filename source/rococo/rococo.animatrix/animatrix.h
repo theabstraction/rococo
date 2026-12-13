@@ -523,7 +523,9 @@ namespace Rococo::Animatrix
 		TabWalk,
 		TabRun,
 		TabBody,
-		ResetWalk        // The walk settings back to those of the preset as it was loaded, live
+		ResetWalk,       // The walk settings back to those of the preset as it was loaded, live
+		ToggleBendToes,  // WalkSettings::bendToes on or off, live: the foot hinges at its ball and the ball bone turns back by the roll, so the toes lie flat as the heel rises
+		TogglePivotToeTip // WalkSettings::pivotToeTip on or off, live: the foot hinges at the tip of its toes as the heel rises
 	};
 
 	// The values the panel's sliders set
