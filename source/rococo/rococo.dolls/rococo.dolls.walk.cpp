@@ -261,7 +261,8 @@ namespace Rococo::Dolls::IK
 
 		// A running planted foot lifts up to this many half strides behind its hip (StrideFor: it lands half a stride ahead), with the hip's offset and the frame the lift waits for. The run's leash starts past that trail,
 		// within the end of the leash, so a long stride (MarySue's 1 m at 4.5 m/s on legs that reach 0.79 m) is not held back each stance
-		constexpr float RUN_LIFT_TRAIL = 1.15f;
+		// Measured on MarySue (legs that reach 0.79 m) running 2.6 to 4.5 m/s, a foot is still up to 1.35 half strides behind the middle of its stance in the frames the lift waits for, and trails further as the swing starts
+		constexpr float RUN_LIFT_TRAIL = 1.35f;
 
 		// A walking planted foot trails its hip by about half a stride (StrideFor) when its stance ends, and a little more with the hip's offset and the frame the lift waits for. The walk's leash starts past that trail, so a long stride
 		// (MarySue's 1.4 m/s walk on legs that reach 0.79 m trails 0.39 m, over her leashStartReach of 0.4 at 0.316 m) is not held back at every stance, which cycled the speed between 0.76 and 1.40 m/s without ever settling.
@@ -271,7 +272,12 @@ namespace Rococo::Dolls::IK
 
 		// A run's stride, the distance the body goes while a foot is on the ground, is at most this many times the reach of the shorter leg (WalkSettings.legStretch of its length), the cadence quickening above it,
 		// down to RUN_MIN_CADENCE_SCALE of the run's times. MarySue's legs reach 0.79 m, and at 4.5 m/s the run's 0.22 s on the ground would be a 1 m stride
+		// (RunStrideMost keeps a stride within what the legs reach at the lift, which is shorter than this for legs that reach 0.79 m, this being the ceiling for long legs)
 		constexpr float RUN_STRIDE_REACH = 1.0f;
+
+		// RunStrideMost lets the leg of a planted foot that lifts reach it with the pelvis this far below its lowest bounce, at mid stance: the lift is a few frames before the flight, when the pelvis has begun to rise, and a stride
+		// that kept the pelvis up at the lift, the bounce at its lowest, quickened the cadence of a jog from 3 to 4.7 steps a second. From 4 cm it fell twice a step again
+		constexpr float RUN_LIFT_EXTRA_DROP = 0.02f;
 		constexpr float RUN_MIN_CADENCE_SCALE = 0.6f;
 
 		// WalkSettings.walkLean fades in with the speed from standing, all of it by this many metres a second, so a slow walk leans fully and a standing body is upright
@@ -767,6 +773,27 @@ namespace Rococo::Dolls::IK
 
 			// ---- The gait between walking and running, by runBlend ----
 
+			// The longest stride a run can have, the distance the body goes while a foot is on the ground: the planted foot lifts RUN_LIFT_TRAIL half strides behind the middle of its stance, which is under the root, and so behind the hips
+			// by pelvisForwardMetres more (RUN_PELVIS_FORWARD_GAIN times as much running), and its leg has to reach it there with the pelvis no lower than RUN_LIFT_EXTRA_DROP under its lowest bounce (runCrouchMetres and half runBounceMetres below standing)
+			// and the heel raised as far as toeOffPitch lets it. A longer stride made ReachRootZ drop the pelvis for the trailing foot as it lifted, and in the flight after, far below its low at mid stance, so the pelvis fell twice a step,
+			// the lower fall in the flight, rather than once, on the ground. The legs of the shorter reach set it
+			[[nodiscard]] float RunStrideMost() const
+			{
+				float most = 1.0e9f;
+				float lead = ws.pelvisForwardMetres * RUN_PELVIS_FORWARD_GAIN;
+				for (int i = 0; i < 2; i++)
+				{
+					FootTurn toeOff{};
+					toeOff.roll = Radiansf(ws.toeOffPitch);
+					float ankleZ = RolledAnkle(i, Vec3{ 0, 0, legs[i].ankle.z }, toeOff).z;
+					float up = legs[i].hip.z - ws.runCrouchMetres - 0.5f * ws.runBounceMetres - RUN_LIFT_EXTRA_DROP - ankleZ;
+					float reach = Reach(i);
+					float trail = up < reach ? sqrtf(reach * reach - up * up) : 0.0f;
+					most = fminf(most, 2.0f * (trail - (lead > 0 ? lead : 0.0f)) / RUN_LIFT_TRAIL);
+				}
+				return most;
+			}
+
 			// A run's times scale by this, 1 or less: a fast run on short legs would take strides longer than the legs reach (RUN_STRIDE_REACH), the planted foot trailing so far behind the hip as it lifts that the leg
 			// could not reach it from the bounce of the pelvis, so the cadence quickens: the swing, the flight and the time on the ground shorten together, and the stride with them, at the same speed
 			[[nodiscard]] float RunCadenceScale() const
@@ -774,7 +801,7 @@ namespace Rococo::Dolls::IK
 				float ground = ws.runStepSeconds - 2.0f * ws.runFlightSeconds;
 				float stride = speed * ground;
 				float reach = Reach(0) < Reach(1) ? Reach(0) : Reach(1);
-				float most = RUN_STRIDE_REACH * reach;
+				float most = fminf(RUN_STRIDE_REACH * reach, RunStrideMost());
 				float k = stride > most && stride > 0 ? most / stride : 1.0f;
 				return k > RUN_MIN_CADENCE_SCALE ? k : RUN_MIN_CADENCE_SCALE;
 			}

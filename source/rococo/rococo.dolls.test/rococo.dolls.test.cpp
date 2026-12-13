@@ -7308,15 +7308,35 @@ void TestIK()
 float WalkMax(float a, float b) { return a > b ? a : b; }
 float WalkMin(float a, float b) { return a < b ? a : b; }
 
+// The legs of a WalkBiped, metres: the IKBiped's by default, long enough for a run to 3.5 m/s, or a doll's shorter ones
+struct WalkLegProportions
+{
+	float hipHeight = 1.0f;     // The pelvis above the floor
+	float thigh = 0.5f;
+	float calf = 0.45f;         // The ankle is this much above the floor when the legs hang straight, less the hip height
+	float hipSide = 0.1f;       // Each hip to the side of the pelvis
+	float ballForward = 0.12f;  // The ball ahead of the ankle
+	float ballDown = 0.04f;     // and below it
+};
+
 // IKBiped with arms: shoulders under the top of the spine, arms hanging straight down. Faces +Y
 struct WalkBiped
 {
 	Geometry::Bone bones[20];
 
-	WalkBiped()
+	WalkBiped(const WalkLegProportions& p = WalkLegProportions{})
 	{
 		IKBiped legs;
 		for (int i = 0; i < 14; i++) bones[i] = legs.bones[i];
+		bones[1] = MakeBone(1, 0, "pelvis", Vec3{ 0, 0, p.hipHeight });
+		bones[2] = MakeBone(2, 1, "thigh_l", Vec3{ p.hipSide, 0, 0 });
+		bones[3] = MakeBone(3, 2, "calf_l", Vec3{ 0, 0, -p.thigh });
+		bones[4] = MakeBone(4, 3, "foot_l", Vec3{ 0, 0, -p.calf });
+		bones[5] = MakeBone(5, 4, "ball_l", Vec3{ 0, p.ballForward, -p.ballDown });
+		bones[6] = MakeBone(6, 1, "thigh_r", Vec3{ -p.hipSide, 0, 0 });
+		bones[7] = MakeBone(7, 6, "calf_r", Vec3{ 0, 0, -p.thigh });
+		bones[8] = MakeBone(8, 7, "foot_r", Vec3{ 0, 0, -p.calf });
+		bones[9] = MakeBone(9, 8, "ball_r", Vec3{ 0, p.ballForward, -p.ballDown });
 		bones[14] = MakeBone(14, 10, "upperarm_l", Vec3{ 0.2f, 0, 0.15f });
 		bones[15] = MakeBone(15, 14, "lowerarm_l", Vec3{ 0, 0, -0.28f });
 		bones[16] = MakeBone(16, 15, "hand_l", Vec3{ 0, 0, -0.25f });
@@ -7360,7 +7380,7 @@ struct WalkRun
 	bool wasPlanted[2] = { true, true };
 	int32 landingsAbove[2] = { 0, 0 }; // landings with the floor above 0.01
 
-	WalkRun()
+	explicit WalkRun(const WalkLegProportions& legs = WalkLegProportions{}) : biped(legs)
 	{
 		pose = Skinning::CreateSkeletonPose(biped.Array());
 		rig = IK::CreateDollRig(biped.Array());
@@ -8237,7 +8257,7 @@ struct RunBounceStats
 	float bounce = 0;                // the largest height less the smallest
 };
 
-RunBounceStats AnalyseRunBounce(const RunBounceTrace& trace)
+RunBounceStats AnalyseRunBounce(const RunBounceTrace& trace, float swing = 0.001f)
 {
 	RunBounceStats s;
 	const int32 n = trace.count;
@@ -8258,8 +8278,7 @@ RunBounceStats AnalyseRunBounce(const RunBounceTrace& trace)
 		else s.otherJump = WalkMax(s.otherJump, jump);
 	}
 
-	// Swings of at least a millimetre: a turn is counted once the height has come back from its extreme by that much
-	const float swing = 0.001f;
+	// Swings of at least swing, a millimetre unless asked for more: a turn is counted once the height has come back from its extreme by that much
 	float top = trace.z[0], bottom = trace.z[0];
 	int32 direction = 0;
 	for (int32 i = 1; i < n; i++)
@@ -8373,6 +8392,92 @@ void TestWalkRunBounce()
 	}
 
 	printf("Walk run bounce: passed\n");
+}
+
+// The legs of MarySue: her pelvis 0.889 m up and 0.813 m from hip to ankle (the walker reaches 97% of that), her ball 4.4 cm ahead of her ankle and 6.7 cm below it, 8.9 cm either side of her pelvis
+WalkLegProportions MarySueLegs()
+{
+	WalkLegProportions p;
+	p.hipHeight = 0.8894f;
+	p.thigh = 0.4066f;
+	p.calf = 0.4066f;
+	p.hipSide = 0.0894f;
+	p.ballForward = 0.0436f;
+	p.ballDown = 0.0673f;
+	return p;
+}
+
+// A run on legs as short as MarySue's, the pelvis seen as it is posed (the root of the walk report, which the reach of the legs holds down), as it is in Animatrix, with its pelvis leading the root by 5 cm and the default bounce.
+// A stride longer than the legs reach at the lift, the planted foot trailing its hip, made the walker drop the pelvis by 12 to 22 cm there and in the flight after it, so the pelvis fell twice a step, the lower fall in the flight:
+// it rose in mid stance and sank as the foot lifted, in the flight, where a runner is highest. Run at the pace of the presets for a jog, a run and a sprint, the pelvis falls once a step, on the ground, and rises to its top in the flight
+void TestWalkRunPelvisKeepsReach()
+{
+	// The presets of Animatrix: its default's jog and run (the sprint of the default is held to its top run speed of 3.6 m/s), and the sprint preset, 4.5 m/s on a quicker, higher, longer stride
+	struct Case { float speed; float stepSeconds, flightSeconds, maxStep, lift, crouch, forward; };
+	const Case cases[] = { { 2.6f, 0.42f, 0.10f, 1.2f, 0.16f, 0.06f, 0.05f }, { 3.5f, 0.42f, 0.10f, 1.2f, 0.16f, 0.06f, 0.05f }, { 3.6f, 0.42f, 0.10f, 1.2f, 0.16f, 0.06f, 0.05f }, { 4.5f, 0.36f, 0.12f, 1.7f, 0.22f, 0.07f, 0.06f } };
+	for (const Case& c : cases)
+	{
+		WalkRun run(MarySueLegs());
+		IK::WalkSettings ws = run.walker->GetSettings();
+		PaceLikeFirstPerson(ws, c.speed);
+		ws.runStepSeconds = c.stepSeconds;
+		ws.runFlightSeconds = c.flightSeconds;
+		ws.runMaxStepMetres = c.maxStep;
+		ws.runLiftMetres = c.lift;
+		ws.runCrouchMetres = c.crouch;
+		ws.runBounceMetres = 0.05f;
+		ws.pelvisForwardMetres = c.forward;
+		run.walker->SetSettings(ws);
+		run.StartMoving(Vec3{ c.speed, 0, 0 });
+
+		RunBounceTrace trace;
+		const float settleSeconds = 2.0f, seconds = 6.0f;
+		int32 stepsBefore = 0;
+		float slowest = 1.0e9f, fastest = 0, worstDrop = 0;
+		for (float t = 0; t < settleSeconds + seconds; t += run.dt)
+		{
+			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, c.speed });
+			run.Frame();
+			const IK::WalkReport& r = run.walker->Report();
+			if (t >= settleSeconds)
+			{
+				if (trace.count == 0) stepsBefore = r.steps;
+				bool isLanding = r.steps != stepsBefore;
+				stepsBefore = r.steps;
+				trace.Add(r.root.z, r.isAirborne, isLanding);
+				slowest = WalkMin(slowest, r.speed);
+				fastest = WalkMax(fastest, r.speed);
+				worstDrop = WalkMax(worstDrop, r.pelvisDrop);
+			}
+		}
+
+		// The tops and bottoms of the pelvis that are 1 cm or more apart, the ripple of a few millimetres in a step not being a bounce
+		RunBounceStats s = AnalyseRunBounce(trace, 0.03f);
+		float perSecond = (float)s.steps / seconds;
+		printf("Walk run pelvis keeps reach at %.1f m/s: speed %.3f to %.3f, %.1f steps a second, the pelvis moves %.1f mm, dropped %.1f mm for the legs, %d tops and %d bottoms over %d landings, change per frame %.1f mm, %d of %d peaks out of the flight, %d troughs off the ground\n",
+			c.speed, slowest, fastest, perSecond, 1000.0f * s.bounce, 1000.0f * worstDrop, s.maxima, s.minima, s.steps, 1000.0f * WalkMax(s.landingJump, s.otherJump), s.peaksOutOfFlight, s.intervals, s.troughsOutOfStance);
+
+		VALIDATE(s.steps > 10 && s.intervals > 8);
+		VALIDATE(run.rigOutOfReach == 0 && run.walker->Report().outOfReachFrames == 0 && run.walker->Report().forcedSteps == 0);
+
+		// It holds the speed asked of it, with no leash holding the body back and letting it go again
+		VALIDATE(slowest > 0.99f * c.speed && fastest < 1.01f * c.speed);
+
+		// The pelvis rises once a step, in the flight, and falls once, so the tops are one to a landing and a second fall is no part of a step
+		VALIDATE(s.maxima >= s.steps - 1 && s.maxima <= s.steps + 1);
+		VALIDATE(s.minima >= s.steps - 1 && s.minima <= s.steps + 1);
+		VALIDATE(s.peaksOutOfFlight == 0);
+
+		// The legs reach their feet without the pelvis dropping more than its own bounce again, and it moves smoothly
+		VALIDATE(worstDrop < 0.1f);
+		VALIDATE(s.bounce < 0.11f);
+		VALIDATE(WalkMax(s.landingJump, s.otherJump) < 0.04f);
+
+		// The stride the legs can reach does not quicken a jog to the cadence of a sprint
+		VALIDATE(perSecond < 6.0f);
+	}
+
+	printf("Walk run pelvis keeps reach: passed\n");
 }
 
 // A walk restarted after a solve starts as a first start does. The pose still carries the IK corrections of the last solve (the pelvis dropped to the crouch of the walk, the ankles with it), which a restart has not cleared,
@@ -10084,6 +10189,7 @@ void TestWalk()
 	TestWalkLaunch();
 	TestWalkRunHoldsPace();
 	TestWalkRunBounce();
+	TestWalkRunPelvisKeepsReach();
 	TestWalkRestartAfterSolve();
 	TestWalkLanding();
 	TestWalkLean();
