@@ -92,8 +92,6 @@ namespace Rococo::Dolls::IK
 		// ---- Feet ----
 		bool orientFeet = true;               // True: the walker turns the feet (SetLimbEndOrientation), with the heading of the foot, the floor and the roll. False: the feet are left as the leg IK leaves them
 		bool alignToFloor = true;             // True: planted feet align to the floor normal, within maxAnklePitch and maxAnkleRoll. False: feet stay flat, level with the world
-		bool bendToes = false;                // True: as a heel rises the foot hinges at its ball (the child of the ankle furthest from it across the floor) rather than at the mean of the ankle's children, and the ball bone turns back by the roll (IDollRig::SetFootBallTurn) so the toes lie flat on the floor instead of tipping into it. Needs orientFeet
-		bool pivotToeTip = false;             // True: as a heel rises the foot hinges at the tip of its toes (the furthest forward point of the bones beyond the ball), so the toes stay on the floor and the rest of the foot lifts, as on tiptoe. Needs orientFeet; wins over the ball hinge of bendToes
 		Degrees maxAnklePitch{ 25.0f };       // The most a foot pitches (toes up or down) to lie on a slope. 0 keeps feet flat
 		Degrees maxAnkleRoll{ 15.0f };        // The most a foot rolls to its side to lie on a slope. 0 keeps feet flat across a slope
 		Degrees toeOffPitch{ 20.0f };         // How far the toes point down as the foot pushes off, early in the swing, the foot turning about the ball
@@ -176,7 +174,6 @@ namespace Rococo::Dolls::IK
 		Vec3 soleUp;         // The up direction of the foot as the walker turns it: the floor alignment and the roll
 		Vec3 heel;           // The sole under the ankle, and the sole under the ball of the foot, as the foot is turned. A planted foot turns about one of them, which stays put: the heel while toes are up, the ball while the heel is raised
 		Vec3 ball;
-		Vec3 toeTip;         // The sole under the tip of the toes (the furthest forward point of the bones beyond the ball, which the walker measures at the bind pose), as the foot is turned. The heel again if the foot has no ball
 		float floorHeight;   // World z of the floor under the foot
 		Degrees roll;        // The roll of the foot about its side: toes down positive (toe off), toes up negative (heel strike), 0 when flat on its floor
 		Degrees slopePitch;  // The pitch of the floor alignment, toes down positive, after the ankle limits

@@ -78,8 +78,6 @@ namespace
 		// Feet
 		WALK_B(orientFeet, "OrientFeet"),
 		WALK_B(alignToFloor, "AlignToFloor"),
-		WALK_B(bendToes, "BendToes"),
-		WALK_B(pivotToeTip, "PivotToeTip"),
 		WALK_A(maxAnklePitch, "MaxAnklePitch"),
 		WALK_A(maxAnkleRoll, "MaxAnkleRoll"),
 		WALK_A(toeOffPitch, "ToeOffPitch"),

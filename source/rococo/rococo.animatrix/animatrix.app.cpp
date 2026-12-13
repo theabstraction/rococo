@@ -644,25 +644,6 @@ namespace
 		}
 
 		// The walk back to the preset's as it was loaded, live, keeping the rest of what is on show
-		// A flag of the walk flipped live, as the toggle button of the Walk tab does, kept in the config so a save writes it
-		void ToggleWalkFlag(EAnimatrixAction action)
-		{
-			WalkSettings walk = config.walk;
-			bool isBend = action == EAnimatrixAction::ToggleBendToes;
-			bool& flag = isBend ? walk.bendToes : walk.pivotToeTip;
-			flag = !flag;
-
-			HString error;
-			if (!stage->TrySetWalkSettings(walk, error))
-			{
-				SetStatus("%s: the walk refused it: %s", isBend ? "Bend toes" : "Pivot toe tip", error.c_str());
-				return;
-			}
-
-			config.walk = walk;
-			SetStatus("%s is %s. Save keeps it, Reset to preset undoes the walk", isBend ? "Bend toes" : "Pivot toe tip", flag ? "on" : "off");
-		}
-
 		void ResetWalk()
 		{
 			HString error;
@@ -749,8 +730,6 @@ namespace
 			case EAnimatrixAction::TabRun: gui->SelectTab(EPanelTab::Run); UpdateHighlight(); break;
 			case EAnimatrixAction::TabBody: gui->SelectTab(EPanelTab::Body); UpdateHighlight(); break;
 			case EAnimatrixAction::ResetWalk: ResetWalk(); break;
-			case EAnimatrixAction::ToggleBendToes:
-			case EAnimatrixAction::TogglePivotToeTip: ToggleWalkFlag(action); break;
 			case EAnimatrixAction::TogglePanel: gui->SetPanelCollapsed(!gui->IsPanelCollapsed()); UpdateHighlight(); break;
 			default: break;
 			}

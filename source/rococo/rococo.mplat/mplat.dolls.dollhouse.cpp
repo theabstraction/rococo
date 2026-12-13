@@ -1891,8 +1891,6 @@ namespace Rococo::Dolls
 				out.maxStepDownMetres = s.maxStepDownMetres;
 				out.orientFeet = s.orientFeet ? 1 : 0;
 				out.alignToFloor = s.alignToFloor ? 1 : 0;
-				out.bendToes = s.bendToes ? 1 : 0;
-				out.pivotToeTip = s.pivotToeTip ? 1 : 0;
 				out.maxAnklePitch = s.maxAnklePitch;
 				out.maxAnkleRoll = s.maxAnkleRoll;
 				out.toeOffPitch = s.toeOffPitch;
@@ -1975,8 +1973,6 @@ namespace Rococo::Dolls
 				s.maxStepDownMetres = in.maxStepDownMetres;
 				s.orientFeet = in.orientFeet != 0;
 				s.alignToFloor = in.alignToFloor != 0;
-				s.bendToes = in.bendToes != 0;
-				s.pivotToeTip = in.pivotToeTip != 0;
 				s.maxAnklePitch = in.maxAnklePitch;
 				s.maxAnkleRoll = in.maxAnkleRoll;
 				s.toeOffPitch = in.toeOffPitch;

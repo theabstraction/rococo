@@ -8599,7 +8599,7 @@ void TestWalkHeelRiseRamp()
 	printf("Walk heel rise ramp: passed\n");
 }
 
-// ---- Toes on the floor as a heel rises: WalkSettings::bendToes and pivotToeTip ----
+// ---- Toes on the floor as a heel rises: the foot hinges at its ball joint, and the ball bone turns back by the roll ----
 
 // Mark's walk: 1.4 m/s asked of a 0.30 m stride in 0.96 s steps, the heel rising 20 degrees off a 3 degree heel strike. It tipped MarySue's toes into the floor as her heel rose
 void ApplyMarksWalk(IK::WalkSettings& ws)
@@ -8624,6 +8624,7 @@ void ApplyMarksWalk(IK::WalkSettings& ws)
 struct ToeFoot
 {
 	int32 ankle = -1;
+	int32 ball = -1;         // the ball joint: the child of the ankle furthest from it across the floor
 	std::vector<int32> toes; // the ball, then every bone beyond it
 	int32 tiltBone = -1;     // the toes' tilt from their bind pose is the angle of the vector from this bone to tiltTip, or if tiltTip is -1, of this bone's up (for a bind pose that is the identity)
 	int32 tiltTip = -1;
@@ -8632,25 +8633,53 @@ struct ToeFoot
 // What a walk showed of the toes of its feet while their heels were raised more than 5 degrees
 struct ToeStats
 {
-	int32 raisedFrames = 0;     // a foot, swinging or planted, with its heel up
-	int32 plantedFrames = 0;    // a planted foot with its heel up
-	float peakRoll = 0;         // degrees
-	float lowestTip = 1.0f;     // the lowest sole under the tip of the toes (WalkFootReport::toeTip) of a planted foot above its floor, metres
-	float deepestSink = -1.0f;  // the most any bone of the ball or the toes of a planted foot sat below its bind pose height, metres, which is the floor it stood on. Negative: every bone above
-	float worstTiltError = 0;   // the most the toes' tilt from their bind pose differed from what the switch gives, degrees: none with bendToes, as much as the heel's roll without
-	float hingeSum = 0;         // for planted feet, the sum over frames of how far ahead of the ankle the foot turned, found from how far the ankle lifted for the roll, metres
+	int32 raisedFrames = 0;    // a foot, swinging or planted, with its heel up
+	int32 plantedFrames = 0;   // a planted foot with its heel up
+	float peakRoll = 0;        // degrees
+	float deepestSink = -1.0f; // the most any bone of the ball or the toes of a planted foot sat below its bind pose height, metres, which is the floor it stood on. Negative: every bone above
+	float worstTiltError = 0;  // the most the toes' tilt from their bind pose differed from their floor alignment, degrees: the ball bone turns back by the roll, so none
+	float hingeSum = 0;        // for planted feet, the sum over frames of how far ahead of the ankle the foot turned, found from how far the ankle lifted for the roll, metres
+	float worstJointSlip = 0;  // the most the posed ball joint of a planted foot moved over its stance, metres
+	Vec3 jointBefore[2];
+	bool wasPlanted[2] = { false, false };
+	bool hasJoint[2] = { false, false };
+	float slip[2] = { 0, 0 };
 };
+
+// The point of the sole under the ball joint, which a planted foot turns about while its heel is raised: the point of the floor (model z = 0) under the ball at the bind pose, carried by the ankle
+// bone, as the sole of the foot is. The ball bone turns back against the foot as the heel rises, so it does not carry the sole
+Vec3 SoleUnderBall(const Skinning::ISkeletonPose& pose, const Matrix4x4& model, int32 ankle, int32 ball)
+{
+	Vec3 bind = pose.BindOrigin(ball);
+	Vec3 local = Apply(InvertMatrix(pose.GetBindWorld(ankle)), Vec3{ bind.x, bind.y, 0 });
+	return Apply(model, Apply(pose.GetBoneWorld(ankle), local));
+}
 
 void SampleToes(ToeStats& s, const IK::IDollWalker& walker, const Skinning::ISkeletonPose& pose, const ToeFoot (&feet)[2])
 {
 	const IK::WalkReport& r = walker.Report();
 	Matrix4x4 model = walker.Model();
-	bool isBending = walker.GetSettings().bendToes;
 	for (int i = 0; i < 2; i++)
 	{
 		const IK::WalkFootReport& f = r.feet[i];
 		const ToeFoot& foot = feet[i];
 		float roll = f.roll.degrees;
+		Vec3 joint = SoleUnderBall(pose, model, foot.ankle, foot.ball);
+
+		// The slip of the ball joint, which a planted foot turns about while its heel is raised, over a stance
+		if (f.isPlanted && s.wasPlanted[i] && s.hasJoint[i] && roll > 0)
+		{
+			s.slip[i] += Length(joint - s.jointBefore[i]);
+			s.worstJointSlip = WalkMax(s.worstJointSlip, s.slip[i]);
+		}
+		else
+		{
+			s.slip[i] = 0;
+		}
+		s.jointBefore[i] = joint;
+		s.hasJoint[i] = true;
+		s.wasPlanted[i] = f.isPlanted;
+
 		if (roll <= 5.0f)
 		{
 			continue;
@@ -8674,8 +8703,7 @@ void SampleToes(ToeStats& s, const IK::IDollWalker& walker, const Skinning::ISke
 			now = Rotate3(pose.GetBoneWorld(foot.tiltBone), Vec3{ 0, 0, 1 });
 			bind = Vec3{ 0, 0, 1 };
 		}
-		float expected = isBending ? 0.0f : roll;
-		s.worstTiltError = WalkMax(s.worstTiltError, fabsf(AngleBetweenDegrees(now, bind) - expected));
+		s.worstTiltError = WalkMax(s.worstTiltError, AngleBetweenDegrees(now, bind));
 
 		if (!f.isPlanted)
 		{
@@ -8683,7 +8711,6 @@ void SampleToes(ToeStats& s, const IK::IDollWalker& walker, const Skinning::ISke
 		}
 
 		s.plantedFrames++;
-		s.lowestTip = WalkMin(s.lowestTip, f.toeTip.z - f.floorHeight);
 		for (int32 b : foot.toes)
 		{
 			s.deepestSink = WalkMax(s.deepestSink, pose.BindOrigin(b).z - BonePosition(pose, model, b).z);
@@ -8697,117 +8724,110 @@ void SampleToes(ToeStats& s, const IK::IDollWalker& walker, const Skinning::ISke
 	}
 }
 
-struct ToeCombo
+void PrintToeStats(cstr what, const ToeStats& s)
 {
-	bool bendToes;
-	bool pivotToeTip;
-	cstr name;
-};
-
-const ToeCombo TOE_COMBOS[4] = { { false, false, "neither" }, { true, false, "bend toes" }, { false, true, "pivot toe tip" }, { true, true, "both" } };
-
-void PrintToeStats(cstr what, cstr combo, const ToeStats& s)
-{
-	printf("%s, %s: %d frames of a raised heel (%d planted), peak roll %.1f deg, hinge %.1f mm ahead of the ankle, toe tip lowest %.1f mm above the floor, deepest toe bone sink %.1f mm, toe tilt error %.2f deg\n",
-		what, combo, s.raisedFrames, s.plantedFrames, s.peakRoll, s.plantedFrames > 0 ? 1000.0f * s.hingeSum / s.plantedFrames : 0.0f, 1000.0f * s.lowestTip, 1000.0f * s.deepestSink, s.worstTiltError);
+	printf("%s: %d frames of a raised heel (%d planted), peak roll %.1f deg, hinge %.1f mm ahead of the ankle, deepest toe bone sink %.1f mm, toe tilt error %.2f deg, ball joint slip %.3f mm\n",
+		what, s.raisedFrames, s.plantedFrames, s.peakRoll, s.plantedFrames > 0 ? 1000.0f * s.hingeSum / s.plantedFrames : 0.0f, 1000.0f * s.deepestSink, s.worstTiltError, 1000.0f * s.worstJointSlip);
 }
 
-// On the test biped with MarySue's legs, whose ball is its only child of the ankle: pivotToeTip turns the foot about the tip of the toes, so the tip stays on the floor and the ankle lifts further;
-// bendToes turns the ball bone back by the roll, so it keeps its bind tilt; and turning bendToes off live puts the tilt back with the foot, leaving nothing of the turn on the ball
-void TestWalkToeSwitches()
+// The toes of both feet are as the bind pose left them: nothing of the ball turn is left
+bool ToesAreNeutral(const Skinning::ISkeletonPose& pose, const ToeFoot (&feet)[2])
+{
+	for (int i = 0; i < 2; i++)
+	{
+		const ToeFoot& foot = feet[i];
+		Vec3 now, bind;
+		if (foot.tiltTip >= 0)
+		{
+			now = pose.GetBoneWorld(foot.tiltTip).GetPosition() - pose.GetBoneWorld(foot.tiltBone).GetPosition();
+			bind = pose.BindOrigin(foot.tiltTip) - pose.BindOrigin(foot.tiltBone);
+		}
+		else
+		{
+			now = Rotate3(pose.GetBoneWorld(foot.tiltBone), Vec3{ 0, 0, 1 });
+			bind = Vec3{ 0, 0, 1 };
+		}
+		if (AngleBetweenDegrees(now, bind) > 0.5f)
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+// On the test biped with MarySue's legs, whose ball is its only child of the ankle: a raised heel hinges at the ball, the ball bone turns back by the roll so it keeps its bind tilt and the tip of
+// the toes stays on the floor, and the toes are as the bind pose left them once she stops, or while the feet are not turned
+void TestWalkToesOnBall()
 {
 	ToeFoot feet[2];
-	feet[0].ankle = 4; feet[0].toes = { 5 }; feet[0].tiltBone = 5;
-	feet[1].ankle = 8; feet[1].toes = { 9 }; feet[1].tiltBone = 9;
+	feet[0].ankle = 4; feet[0].ball = 5; feet[0].toes = { 5 }; feet[0].tiltBone = 5;
+	feet[1].ankle = 8; feet[1].ball = 9; feet[1].toes = { 9 }; feet[1].tiltBone = 9;
 
-	ToeStats stats[4];
-	for (int k = 0; k < 4; k++)
+	WalkRun run(MarySueLegs());
+	IK::WalkSettings ws = run.walker->GetSettings();
+	ApplyMarksWalk(ws);
+	run.walker->SetSettings(ws);
+	run.Start();
+
+	ToeStats s;
+	for (float t = 0; t < 12.0f; t += run.dt)
 	{
-		WalkRun run(MarySueLegs());
-		IK::WalkSettings ws = run.walker->GetSettings();
-		ApplyMarksWalk(ws);
-		ws.bendToes = TOE_COMBOS[k].bendToes;
-		ws.pivotToeTip = TOE_COMBOS[k].pivotToeTip;
-		run.walker->SetSettings(ws);
-		run.Start();
-
-		for (float t = 0; t < 12.0f; t += run.dt)
-		{
-			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 1.4f });
-			run.Frame();
-			SampleToes(stats[k], *run.walker, *run.pose, feet);
-		}
-
-		PrintToeStats("Walk toe switches", TOE_COMBOS[k].name, stats[k]);
-		VALIDATE(stats[k].plantedFrames > 100 && stats[k].peakRoll > 15.0f);
-		VALIDATE(stats[k].worstTiltError < 0.5f);
-		VALIDATE(run.rigOutOfReach == 0 && run.walker->Report().outOfReachFrames == 0);
-		VALIDATE(run.worstSlip < 0.001f || TOE_COMBOS[k].pivotToeTip); // a tiptoe turns about the tip, which the slip check does not follow
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 1.4f });
+		run.Frame();
+		SampleToes(s, *run.walker, *run.pose, feet);
 	}
 
-	// The foot hinges at the mean of the ankle's children (here the ball, 4.4 cm) unless pivotToeTip moves the hinge to the tip of the toes, half as far again
-	auto hinge = [&](int k) { return stats[k].hingeSum / stats[k].plantedFrames; };
-	VALIDATE(fabsf(hinge(0) - 0.0436f) < 0.004f && fabsf(hinge(1) - 0.0436f) < 0.004f);
-	VALIDATE(fabsf(hinge(2) - 0.0654f) < 0.004f && fabsf(hinge(3) - 0.0654f) < 0.004f);
+	PrintToeStats("Walk toes on the ball", s);
+	VALIDATE(s.plantedFrames > 100 && s.peakRoll > 15.0f);
+	VALIDATE(fabsf(s.hingeSum / s.plantedFrames - 0.0436f) < 0.004f);
+	VALIDATE(s.worstTiltError < 0.5f);
+	VALIDATE(s.deepestSink < 0.001f);
+	VALIDATE(run.rigOutOfReach == 0 && run.walker->Report().outOfReachFrames == 0);
+	VALIDATE(run.worstSlip < 0.001f && s.worstJointSlip < 0.001f);
 
-	// Hinged at the mean of the ankle's children with the toes turning with the foot, the tip of the toes tips into the floor; with the ball bone turned back, or hinged at the tip, nothing does
-	VALIDATE(stats[0].lowestTip < -0.004f);
-	VALIDATE(stats[1].lowestTip > -0.0005f && stats[2].lowestTip > -0.0005f && stats[3].lowestTip > -0.0005f);
-
-	// Live: bendToes on for six seconds and then off, and the tilt of the ball follows it either side of the switch
+	// Stopped, the heels come down and the toes are as the bind pose left them
+	for (float t = 0; t < 4.0f; t += run.dt)
 	{
-		WalkRun run(MarySueLegs());
-		IK::WalkSettings ws = run.walker->GetSettings();
-		ApplyMarksWalk(ws);
-		ws.bendToes = true;
-		run.walker->SetSettings(ws);
-		run.Start();
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 0, 0, 0 }, 0 });
+		run.Frame();
+	}
+	bool isNeutralStopped = ToesAreNeutral(*run.pose, feet);
+	VALIDATE(isNeutralStopped);
 
-		ToeStats before, after;
-		for (float t = 0; t < 12.0f; t += run.dt)
+	// Feet not turned: the walker leaves the ball alone, so a raised heel turns the ball with the foot, and it is neutral again once the feet are turned back
+	ws.orientFeet = false;
+	run.walker->SetSettings(ws);
+	ToeStats loose;
+	for (float t = 0; t < 12.0f; t += run.dt)
+	{
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 1.4f });
+		run.Frame();
+		SampleToes(loose, *run.walker, *run.pose, feet);
+		for (int i = 0; i < 2; i++)
 		{
-			if (t >= 6.0f && run.walker->GetSettings().bendToes)
-			{
-				ws.bendToes = false;
-				run.walker->SetSettings(ws);
-			}
-
-			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 1.4f });
-			run.Frame();
-			SampleToes(t < 6.0f ? before : after, *run.walker, *run.pose, feet);
-		}
-
-		PrintToeStats("Walk toe switches live", "bend toes on", before);
-		PrintToeStats("Walk toe switches live", "then off", after);
-		VALIDATE(before.raisedFrames > 50 && after.raisedFrames > 50);
-		VALIDATE(before.worstTiltError < 0.5f && after.worstTiltError < 0.5f);
-		VALIDATE(after.peakRoll > 15.0f);
-
-		// Stopped, the heels come down and the toes are as the bind pose left them, with the switch off, and with it on again
-		for (int pass = 0; pass < 2; pass++)
-		{
-			for (float t = 0; t < 4.0f; t += run.dt)
-			{
-				run.walker->SetIntent(IK::WalkIntent{ Vec3{ 0, 0, 0 }, 0 });
-				run.Frame();
-			}
-
-			for (int i = 0; i < 2; i++)
-			{
-				Vec3 up = Rotate3(run.pose->GetBoneWorld(feet[i].tiltBone), Vec3{ 0, 0, 1 });
-				VALIDATE(AngleBetweenDegrees(up, Vec3{ 0, 0, 1 }) < 0.5f);
-			}
-
-			ws.bendToes = true;
-			run.walker->SetSettings(ws);
 		}
 	}
 
-	printf("Walk toe switches: passed\n");
+	ws.orientFeet = true;
+	run.walker->SetSettings(ws);
+	for (float t = 0; t < 4.0f; t += run.dt)
+	{
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 0, 0, 0 }, 0 });
+		run.Frame();
+	}
+	VALIDATE(ToesAreNeutral(*run.pose, feet));
+
+	// Stopped, with the walker's Stop clearing the ball turns
+	run.walker->Stop();
+	run.pose->ClearIKCorrections();
+	run.rig->Solve(*run.pose, run.walker->Model(), run.dt, IK::DollSurroundings{ run.floor });
+	VALIDATE(ToesAreNeutral(*run.pose, feet));
+
+	printf("Walk toes on the ball: passed\n");
 }
 
 // The real MarySue at Mark's walk, her toe bones as the rig has them: her ankle has three children, the ball and two helper bones about the ankle, so the mean of the ankle's children is 4.4 cm ahead of it
-// while her ball is 12.4 cm ahead and her toes reach 17.6 cm. A heel raised about the mean tipped her ball and toes into the floor
+// while her ball is 12.4 cm ahead. A heel raised about the mean tipped her ball and toes into the floor, by up to 4 cm
 struct DollWalkRun
 {
 	AutoFree<Skinning::ISkeletonPose> pose;
@@ -8857,17 +8877,17 @@ ToeFoot DollToeFoot(const Geometry::ISubModel& body, cstr side)
 	SafeFormat(name, "foot_%s", side);
 	foot.ankle = body.GetBoneIndex(name);
 	SafeFormat(name, "ball_%s", side);
-	int32 ball = body.GetBoneIndex(name);
+	foot.ball = body.GetBoneIndex(name);
 	SafeFormat(name, "bigtoe_02_%s", side);
 	foot.tiltTip = body.GetBoneIndex(name);
-	foot.tiltBone = ball;
-	VALIDATE(foot.ankle > 0 && ball > 0 && foot.tiltTip > 0);
+	foot.tiltBone = foot.ball;
+	VALIDATE(foot.ankle > 0 && foot.ball > 0 && foot.tiltTip > 0);
 
 	// The bones of the ball and beyond it, which are listed after their parents
 	auto bones = body.GetBoneArray();
 	std::vector<char> isToe(bones.nElements, 0);
-	isToe[ball] = 1;
-	for (int32 i = ball + 1; i < (int32)bones.nElements; i++)
+	isToe[foot.ball] = 1;
+	for (int32 i = foot.ball + 1; i < (int32)bones.nElements; i++)
 	{
 		int32 parent = bones.data[i].parentBoneId;
 		if (parent >= 0 && isToe[parent])
@@ -8876,7 +8896,7 @@ ToeFoot DollToeFoot(const Geometry::ISubModel& body, cstr side)
 		}
 	}
 
-	for (int32 i = ball; i < (int32)bones.nElements; i++)
+	for (int32 i = foot.ball; i < (int32)bones.nElements; i++)
 	{
 		if (isToe[i])
 		{
@@ -8886,54 +8906,68 @@ ToeFoot DollToeFoot(const Geometry::ISubModel& body, cstr side)
 	return foot;
 }
 
-void TestWalkToeSwitchesOnDoll(const IDollModel& doll)
+void TestWalkToesOnBallOnDoll(const IDollModel& doll)
 {
 	const Geometry::ISubModel& body = doll.GetSubModel(0);
 	ToeFoot feet[2] = { DollToeFoot(body, "l"), DollToeFoot(body, "r") };
-	printf("Walk toe switches on MarySue: %d bones in the left ball and its toes, ankle bone %d\n", (int)feet[0].toes.size(), feet[0].ankle);
+	printf("Walk toes on the ball, MarySue: %d bones in the left ball and its toes, ankle bone %d\n", (int)feet[0].toes.size(), feet[0].ankle);
 
-	ToeStats stats[4];
-	for (int k = 0; k < 4; k++)
+	DollWalkRun run(body);
+	IK::WalkSettings ws = run.walker->GetSettings();
+	ApplyMarksWalk(ws);
+	run.walker->SetSettings(ws);
+	run.Start();
+
+	ToeStats s;
+	for (float t = 0; t < 12.0f; t += run.dt)
 	{
-		DollWalkRun run(body);
-		IK::WalkSettings ws = run.walker->GetSettings();
-		ApplyMarksWalk(ws);
-		ws.bendToes = TOE_COMBOS[k].bendToes;
-		ws.pivotToeTip = TOE_COMBOS[k].pivotToeTip;
-		run.walker->SetSettings(ws);
-		run.Start();
-
-		for (float t = 0; t < 12.0f; t += run.dt)
-		{
-			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 1.4f });
-			run.Frame();
-			SampleToes(stats[k], *run.walker, *run.pose, feet);
-		}
-
-		PrintToeStats("Walk toe switches on MarySue", TOE_COMBOS[k].name, stats[k]);
-		VALIDATE(stats[k].plantedFrames > 100 && stats[k].peakRoll > 15.0f);
-		VALIDATE(run.rigOutOfReach == 0 && run.walker->Report().outOfReachFrames == 0);
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 1.4f });
+		run.Frame();
+		SampleToes(s, *run.walker, *run.pose, feet);
 	}
 
-	// As it was, her ball and toes sink more than a centimetre below where they stand flat
-	VALIDATE(stats[0].deepestSink > 0.010f);
+	PrintToeStats("Walk toes on the ball, MarySue", s);
+	VALIDATE(s.plantedFrames > 100 && s.peakRoll > 15.0f);
+	VALIDATE(fabsf(s.hingeSum / s.plantedFrames - 0.1243f) < 0.004f); // her ball joint, not the 4.4 cm mean of her ankle's children
+	VALIDATE(s.worstTiltError < 0.5f);
+	VALIDATE(s.deepestSink < 0.001f);
+	VALIDATE(s.worstJointSlip < 0.001f);
+	VALIDATE(run.rigOutOfReach == 0 && run.walker->Report().outOfReachFrames == 0);
 
-	// Hinged at her ball with the ball bone turned back, or at the tip of her toes, they do not sink. The ball bone turned back keeps her toes' tilt
-	VALIDATE(stats[1].deepestSink < 0.004f && stats[2].deepestSink < 0.004f && stats[3].deepestSink < 0.004f);
-	VALIDATE(stats[0].worstTiltError < 0.5f && stats[1].worstTiltError < 0.5f && stats[2].worstTiltError < 0.5f && stats[3].worstTiltError < 0.5f);
-	VALIDATE(stats[0].lowestTip < -0.02f);
-	VALIDATE(stats[1].lowestTip > -0.0005f && stats[2].lowestTip > -0.0005f && stats[3].lowestTip > -0.0005f);
+	// Stopped, the heels come down and her toes are as the bind pose left them
+	for (float t = 0; t < 4.0f; t += run.dt)
+	{
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 0, 0, 0 }, 0 });
+		run.Frame();
+	}
+	VALIDATE(ToesAreNeutral(*run.pose, feet));
 
-	// The tip of her toes is further from her ankle than her ball, so the tiptoe lifts her ankle further than the ball hinge, which lifts it further than the mean of her ankle's children
-	auto hinge = [&](int k) { return stats[k].hingeSum / stats[k].plantedFrames; };
-	VALIDATE(hinge(1) > hinge(0) + 0.05f);
-	VALIDATE(hinge(2) > hinge(1) + 0.03f);
+	// Her feet not turned: the walker leaves the ball alone
+	ws.orientFeet = false;
+	run.walker->SetSettings(ws);
+	for (float t = 0; t < 12.0f; t += run.dt)
+	{
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 1.4f });
+		run.Frame();
+	}
 
-	printf("Walk toe switches on MarySue: passed\n");
+	ws.orientFeet = true;
+	run.walker->SetSettings(ws);
+	for (float t = 0; t < 4.0f; t += run.dt)
+	{
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 0, 0, 0 }, 0 });
+		run.Frame();
+	}
+	VALIDATE(ToesAreNeutral(*run.pose, feet));
+
+	run.walker->Stop();
+	run.pose->ClearIKCorrections();
+	run.rig->Solve(*run.pose, run.walker->Model(), run.dt, IK::DollSurroundings{ run.floor });
+	VALIDATE(ToesAreNeutral(*run.pose, feet));
+
+	printf("Walk toes on the ball, MarySue: passed\n");
 }
 
-// IDollRig::SetFootBallTurn on its own: the ball bone of a foot turns about the axis given in the world by the angle, after the leg is placed, the ankle stays where it was,
-// a zero angle puts the ball back, and bad arguments are refused
 void TestFootBallTurn()
 {
 	WalkBiped biped;
@@ -10708,7 +10742,7 @@ void TestWalk()
 	TestWalkRunPelvisKeepsReach();
 	TestWalkHeelRiseRamp();
 	TestFootBallTurn();
-	TestWalkToeSwitches();
+	TestWalkToesOnBall();
 	TestWalkRestartAfterSolve();
 	TestWalkLanding();
 	TestWalkLean();
@@ -11267,7 +11301,7 @@ int main(int argc, char* argv[])
 		TestSectionTexturing(doll);
 		TestFilteredDolls(doll, *loader);
 		TestIKOnDoll(doll);
-		TestWalkToeSwitchesOnDoll(doll);
+		TestWalkToesOnBallOnDoll(doll);
 		TestFollowLeaderPoseOnDoll(doll);
 		TestSeamUnderStride(doll);
 		TestUnrealToRococoConversion(doll);

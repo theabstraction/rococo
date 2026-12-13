@@ -173,12 +173,10 @@ namespace
 	}
 
 	// Whether a toggle or choice is pressed, given what the stage shows. False for plain buttons, such as Step
-	bool IsPressed(EAnimatrixAction action, const StageTelemetry& t, const Dolls::IK::WalkSettings& walk)
+	bool IsPressed(EAnimatrixAction action, const StageTelemetry& t)
 	{
 		switch (action)
 		{
-		case EAnimatrixAction::ToggleBendToes: return walk.bendToes;
-		case EAnimatrixAction::TogglePivotToeTip: return walk.pivotToeTip;
 		case EAnimatrixAction::PauseResume: return t.isPaused;
 		case EAnimatrixAction::TimeScale_0_1: return Near(t.timeScale, 0.1f);
 		case EAnimatrixAction::TimeScale_0_25: return Near(t.timeScale, 0.25f);
@@ -221,8 +219,6 @@ namespace
 		case EAnimatrixAction::CameraOrbit:
 		case EAnimatrixAction::ViewSpin:
 		case EAnimatrixAction::ToggleBones:
-		case EAnimatrixAction::ToggleBendToes:
-		case EAnimatrixAction::TogglePivotToeTip:
 		case EAnimatrixAction::TabStage:
 		case EAnimatrixAction::TabWalk:
 		case EAnimatrixAction::TabRun:
@@ -571,10 +567,6 @@ namespace
 				{
 					AddTuningSlider((EWalkTuning)i);
 				}
-			}
-			if (tab == EPanelTab::Walk)
-			{
-				AddButtonRow("Toes on the floor", ERowKind::Toggle, { ButtonSpec{ "Bend toes", EAnimatrixAction::ToggleBendToes }, ButtonSpec{ "Pivot toe tip", EAnimatrixAction::TogglePivotToeTip } });
 			}
 			summaryTexts[(int32)tab] = &AddReadOnly(summaryName);
 			AddButtonRow("Walk settings", ERowKind::Choice, { ButtonSpec{ "Reset to preset", EAnimatrixAction::ResetWalk }, ButtonSpec{ "Save", EAnimatrixAction::SaveConfig } });
@@ -1013,7 +1005,7 @@ namespace
 				}
 				else if (IsToggleOrChoice(buttonActions[i]))
 				{
-					buttons[i]->SetPressedNoCallback(IsPressed(buttonActions[i], t, walk));
+					buttons[i]->SetPressedNoCallback(IsPressed(buttonActions[i], t));
 				}
 			}
 
