@@ -281,6 +281,7 @@
 	(Degrees toeOffPitch)
 	(Degrees heelStrikePitch)
 	(Float32 footSettleRate)
+	(Float32 tightrope)
 	(Float32 armSwingMetres)
 	(Float32 armHangFraction)
 	(Float32 armOutwardsMetres)

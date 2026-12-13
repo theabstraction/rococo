@@ -236,7 +236,8 @@ namespace Rococo::Dolls::IK
 			float lift = 0.08f;
 			float toeOff = 0;         // radians, toes down as it pushes off
 			float strike = 0;         // radians, toes up as the heel strikes, negative for toes down as the ball lands first
-			float swingOut = 0;       // metres out from the other foot at mid swing
+			float swingOut = 0;       // metres out from the other foot at mid swing: the strafe's (baseSwingOut) and the bow that clears a planted foot on the same line (TIGHTROPE_PASS_METRES)
+			float baseSwingOut = 0;
 			float baseLift = 0.08f;   // the lift of the gait, before any stair lift
 			bool isStair = false;     // it steps up or down by stairMinRiseMetres or more
 			int32 order = 0;          // the order in which the swings began
@@ -294,6 +295,13 @@ namespace Rococo::Dolls::IK
 		constexpr float HEEL_RISE_BEHIND_METRES = 0.01f; // a planted heel does not rise until its foot is this far behind its place under the hip...
 		constexpr float HEEL_RISE_RAMP_METRES = 0.15f;  // ...and may rise by all of toeOffPitch this much further back
 
+// WalkSettings.tightrope brings the line each foot lands on in towards the body's centre line (LineShare), more as the body goes faster, all of it by this many metres a second, so a standing body stands with its feet apart at their hip width
+// and a stop opens the feet out again, rather than one foot coming to rest on the other
+constexpr float TIGHTROPE_FULL_SPEED = 0.3f;
+
+// Feet on one line pass each other with their ankles at least this far apart across it, a shin and an ankle's width. A swinging foot bows out to its own side by what the lines leave short of that, so it clears the planted shin
+constexpr float TIGHTROPE_PASS_METRES = 0.07f;
+
 		struct DollWalker final : IDollWalker
 		{
 			IDollRig& rig;
@@ -343,6 +351,7 @@ namespace Rococo::Dolls::IK
 			float torsoTwist = 0;        // The torso twist given to the rig, radians, to the left positive (WalkSettings.maxTorsoTwist)
 
 			float runBlend = 0;       // 0 walking, 1 running
+			float hipSwayNow = 0;     // How far the hips are swayed to the left of the body frame by SetHipSway, metres, the share of the pelvis shift that is not the whole body's
 			float pelvisLead = 0;     // The share of WalkSettings.pelvisForwardMetres the pelvis is ahead of the root: 0 standing, 1 walking forwards, -1 backpedalling, up to RUN_PELVIS_FORWARD_GAIN running
 
 			// The landing spring: how far the pelvis is dipped, metres, and how fast it moves down
@@ -733,6 +742,7 @@ namespace Rococo::Dolls::IK
 				CheckRange("toeOffPitch", s.toeOffPitch, 0, 89.0f);
 				CheckRange("heelStrikePitch", s.heelStrikePitch, 0, 89.0f);
 				CheckRange("footSettleRate", s.footSettleRate, 0, 1000.0f);
+				CheckRange("tightrope", s.tightrope, 0, 1.0f);
 				CheckRange("armSwingMetres", s.armSwingMetres, 0, 2.0f);
 				CheckRange("armHangFraction", s.armHangFraction, 0, 1.0f);
 				CheckRange("armOutwardsMetres", s.armOutwardsMetres, -2.0f, 2.0f);
@@ -871,6 +881,22 @@ namespace Rococo::Dolls::IK
 			[[nodiscard]] float TravelForwards() const
 			{
 				return cosf(WrapRadians(travelYaw - yaw));
+			}
+
+			// How far, 0 to 1, the feet are brought in from their own sides to the centre line (WalkSettings.tightrope) at speed v: by the share of the travel along the facing, forwards or backwards, squared, so a strafe keeps them apart,
+			// and by the speed, so a standing body has its feet at their places under its hips
+			[[nodiscard]] float LineShare(float v) const
+			{
+				float along = TravelForwards();
+				return ws.tightrope * along * along * SmoothStep01(Clampf(v / TIGHTROPE_FULL_SPEED, 0, 1));
+			}
+
+			// Where foot i stands in the body frame at speed v: its place at the bind pose with its line moved in towards the centre line by LineShare
+			[[nodiscard]] Vec3 FootLocal(int i, float v) const
+			{
+				Vec3 local = legs[i].ankle;
+				local.y *= 1.0f - LineShare(v);
+				return local;
 			}
 
 			const WalkSettings& GetSettings() const override
@@ -1339,6 +1365,7 @@ namespace Rococo::Dolls::IK
 					rig.ClearLimbTarget(legs[1].chain);
 					rig.SetFootBallTurn(legs[0].chain, Vec3{ 0, 1, 0 }, Degrees{ 0 });
 					rig.SetFootBallTurn(legs[1].chain, Vec3{ 0, 1, 0 }, Degrees{ 0 });
+					rig.SetHipSway(0);
 				}
 
 				for (auto& arm : arms)
@@ -1371,7 +1398,13 @@ namespace Rococo::Dolls::IK
 
 			[[nodiscard]] Vec3 HipWorld(int i) const
 			{
-				return BodyPoint(shown, yaw, legs[i].hip);
+				return BodyPoint(shown, yaw, HipLocal(i));
+			}
+
+			// The hip of leg i in the body frame as the pelvis has it: where the bind pose put it, moved sideways by the hips' own sway (hipSwayNow)
+			[[nodiscard]] Vec3 HipLocal(int i) const
+			{
+				return Vec3{ legs[i].hip.x, legs[i].hip.y + hipSwayNow, legs[i].hip.z };
 			}
 
 			Matrix4x4 Model() const override
@@ -1816,7 +1849,7 @@ namespace Rococo::Dolls::IK
 			[[nodiscard]] Vec3 FootPlace(int i) const
 			{
 				float bias = Sigma(i) * TravelSideways() * 0.5f * StrideFor(speed);
-				return BodyPoint(root, yaw, legs[i].ankle) + Forward(travelYaw) * bias;
+				return BodyPoint(root, yaw, FootLocal(i, speed)) + Forward(travelYaw) * bias;
 			}
 
 			// How far each foot is ahead of, and away from, its place (FootPlace), along the travel, and ahead of its place under the hip along the facing
@@ -2012,7 +2045,8 @@ namespace Rococo::Dolls::IK
 
 				sw.toeOff = ws.orientFeet ? Radiansf(ws.toeOffPitch) * forwards : 0.0f;
 				sw.strike = ws.orientFeet ? Radiansf(ws.heelStrikePitch) * forwards - Radiansf(ws.ballStrikePitch) * backwards : 0.0f;
-				sw.swingOut = ws.strafeSwingOutMetres * sideways;
+				sw.baseSwingOut = ws.strafeSwingOutMetres * sideways;
+				sw.swingOut = sw.baseSwingOut;
 
 				swing = FootOf(i);
 				AimSwing(i, floor);
@@ -2024,15 +2058,16 @@ namespace Rococo::Dolls::IK
 			void AimSwing(int i, const IDollFloorQuery* floor)
 			{
 				Swing& sw = swings[i];
-				Vec3 local = legs[i].ankle;
 				float remaining = (1.0f - sw.t) * sw.seconds;
 				float accel = AccelerationNow();
 				float lead;
+				float arrivalSpeed = 0; // the speed it lands at, by which the feet are brought in to the centre line (LineShare)
 				if (sw.moving)
 				{
 					float travel = Travel(speed, goalSpeed, accel, remaining);
 					float change = accel * remaining;
 					float landingSpeed = speed + Clampf(goalSpeed - speed, -change, change);
+					arrivalSpeed = landingSpeed;
 					float stride = StrideFor(landingSpeed); // the stair stride is in the speed, which StairStrideScale slows
 					lead = travel + 0.5f * stride + Sigma(i) * TravelSideways() * 0.5f * stride;
 				}
@@ -2041,6 +2076,12 @@ namespace Rococo::Dolls::IK
 					float rest = speed / accel;
 					lead = Travel(speed, 0, accel, rest);
 				}
+
+				// The tightrope: on its own line the foot lands where it would, on the centre line it lands in front of the other, and the swinging foot bows out to its own side to pass the planted one
+				float line = LineShare(arrivalSpeed);
+				Vec3 local = FootLocal(i, arrivalSpeed);
+				float lineGap = fabsf(legs[0].ankle.y - legs[1].ankle.y) * (1.0f - line);
+				sw.swingOut = sw.baseSwingOut + (sw.moving ? line * fmaxf(TIGHTROPE_PASS_METRES - lineGap, 0.0f) : 0.0f);
 
 				local.z = 0;
 				Vec3 spot = BodyPoint(root, yaw, local) + Forward(travelYaw) * lead;
@@ -2052,9 +2093,10 @@ namespace Rococo::Dolls::IK
 				Vec3 other = swings[o].active ? swings[o].toPos : feet[o].pinned;
 				float mine = Dot(spot - root, left);
 				float theirs = Dot(other - root, left);
-				if (hasFacing && Sigma(i) * (mine - theirs) < ws.footClearanceMetres)
+				float clearance = ws.footClearanceMetres * (1.0f - line); // feet on one line are ahead and behind each other, not beside
+				if (hasFacing && Sigma(i) * (mine - theirs) < clearance)
 				{
-					spot = spot + left * (theirs + Sigma(i) * ws.footClearanceMetres - mine);
+					spot = spot + left * (theirs + Sigma(i) * clearance - mine);
 				}
 
 				// The floor is searched from the floor the foot stands on now, so a step within maxStepUpMetres or maxStepDownMetres of it is found
@@ -2226,8 +2268,7 @@ namespace Rococo::Dolls::IK
 				int p = PrimarySwing();
 				float t = p >= 0 ? swings[p].t : 0.0f;
 				float phase = p >= 0 ? sinf(PI_F * t) : 0.0f;
-				float side = p < 0 ? 0.0f : (p == 0 ? -1.0f : 1.0f);
-
+				
 				float ground;
 				if (swings[0].active && swings[1].active)
 				{
@@ -2254,13 +2295,19 @@ namespace Rococo::Dolls::IK
 
 				// The pelvis sits its share (pelvisLead) of pelvisForwardMetres ahead of the root, over the feet that land about the root, so the hips, and the reach of the legs below, are measured from where it is.
 				// The setting multiplies the share here rather than easing with it, so a change to it shows at once, even paused
-				Vec3 origin = BodyPoint(Vec3{ root.x, root.y, 0 }, yaw, Vec3{ ws.pelvisForwardMetres * pelvisLead, ws.shiftMetres * phase * side * (1.0f - runBlend), 0 });
+				// The pelvis shifts shiftMetres towards the side of the stance foot at mid swing. On the tightrope (LineShare) the stance foot is on the centre line, over which the weight of the body already is, so the body keeps to the line
+				// and only the hips take the shift (IDollRig::SetHipSway), the torso, arms and head staying level over the line: the more the feet are on the line, the more of the shift is the hips'
+				float shift = p >= 0 ? ws.shiftMetres * phase * Sigma(1 - p) * (1.0f - runBlend) : 0.0f;
+				float hipShare = LineShare(speed);
+				hipSwayNow = shift * hipShare;
+				rig.SetHipSway(hipSwayNow);
+				Vec3 origin = BodyPoint(Vec3{ root.x, root.y, 0 }, yaw, Vec3{ ws.pelvisForwardMetres * pelvisLead, shift - hipSwayNow, 0 });
 
 				for (int i = 0; i < 2; i++)
 				{
 					if (IsPlanted(i))
 					{
-						RaiseHeel(i, BodyPoint(origin, yaw, legs[i].hip), natural, dt);
+						RaiseHeel(i, BodyPoint(origin, yaw, HipLocal(i)), natural, dt);
 					}
 					feet[i].shown = RolledAnkle(i, feet[i].pinned, feet[i].turn);
 				}
@@ -2268,7 +2315,7 @@ namespace Rococo::Dolls::IK
 				float reachable = 1.0e9f;
 				for (int i = 0; i < 2; i++)
 				{
-					Vec3 hip = BodyPoint(origin, yaw, legs[i].hip);
+					Vec3 hip = BodyPoint(origin, yaw, HipLocal(i));
 					float z = ReachRootZ(hip, feet[i].shown, Reach(i));
 					reachable = z < reachable ? z : reachable;
 				}
@@ -2311,7 +2358,7 @@ namespace Rococo::Dolls::IK
 			[[nodiscard]] float DropFor(int i) const
 			{
 				const Foot& f = feet[i];
-				Vec3 hip = BodyPoint(Vec3{ shown.x, shown.y, 0 }, yaw, legs[i].hip);
+				Vec3 hip = BodyPoint(Vec3{ shown.x, shown.y, 0 }, yaw, HipLocal(i));
 				FootTurn t = f.turn;
 				float mostRoll = Radiansf(ws.toeOffPitch) * HeelRiseShare(f);
 				if (ws.orientFeet && mostRoll > t.roll && legs[i].toeForward > 0 && t.roll >= 0)
@@ -2482,7 +2529,9 @@ namespace Rococo::Dolls::IK
 				}
 
 				footGap = Sigma(0) * Dot(feet[0].shown - feet[1].shown, Leftward(yaw));
-				if (footGap < 0.5f * ws.footClearanceMetres)
+				// Feet brought to one line (tightrope) have no gap to keep, and are crossed only when the one is over the other's side by a centimetre
+				float line = LineShare(speed);
+				if (footGap < 0.5f * ws.footClearanceMetres * (1.0f - line) - 0.01f * line)
 				{
 					crossoverFrames++;
 				}

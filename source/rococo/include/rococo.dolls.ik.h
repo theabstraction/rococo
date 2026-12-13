@@ -345,6 +345,11 @@ namespace Rococo::Dolls::IK
 		// IDollWalker sets it each frame to turn the torso to the facing (WalkSettings.maxTorsoTwist) while the feet and pelvis catch up. Zero is straight. Throws if not finite or beyond 120 degrees
 		virtual void SetBodyTwist(Degrees yawLeft) = 0;
 
+		// Shifts the hips sideways, to the doll's left (positive) or right, by metres: the pelvis, with the legs that hang from it, goes over while the torso, from the first bone of the lean spine (SetLeanSpine) up, the arms, shoulders and head stay
+		// where they were, so the hips do the work of a catwalk walk and the upper body stays over its line. Applied as given, before the lean, and the legs are for the host to put back on their feet (a walker's limb targets are solved after it).
+		// Without a lean spine the whole body goes with the pelvis. Needs foot bones (SetFootBones), else does nothing. Zero is straight. Throws if not finite or beyond half a metre
+		virtual void SetHipSway(float metresToLeft) = 0;
+
 		// ---- Secondary motion: springs and breathing ----
 
 		// Sets the spine spring moving: angular velocities in degrees a second, pitch forward, roll to the doll's left and yaw to its left, added to the velocity it has. The spring turns the lean spine (SetLeanSpine), spread evenly over its bones,

@@ -637,6 +637,7 @@ namespace Rococo::Dolls::IK
 			float leanGoalPitch = 0, leanGoalRoll = 0;
 			float leanPitch = 0, leanRoll = 0;
 			float bodyTwist = 0; // SetBodyTwist, radians, applied as given
+			float hipSway = 0;   // SetHipSway, metres to the doll's left, applied as given
 
 			// Secondary motion: the spine and head springs, radians, pitch, roll and yaw (the head has no roll), and the limb springs, world metres
 			struct AngularSpring
@@ -1044,6 +1045,15 @@ namespace Rococo::Dolls::IK
 					Throw(0, "IDollRig.SetBodyTwist: the yaw (%g) has to be finite and within 120 degrees", yawLeft.degrees);
 				}
 				bodyTwist = Radians(yawLeft);
+			}
+
+			void SetHipSway(float metresToLeft) override
+			{
+				if (!isfinite(metresToLeft) || fabsf(metresToLeft) > 0.5f)
+				{
+					Throw(0, "IDollRig.SetHipSway: the sway (%g) has to be finite and within half a metre", metresToLeft);
+				}
+				hipSway = metresToLeft;
 			}
 
 			static void CheckRate(cstr functionName, cstr name, float value, float limit)
@@ -3284,6 +3294,22 @@ namespace Rococo::Dolls::IK
 				saccadeWait = es.saccadeSeconds * (0.6f + 0.8f * Hash01(es.saccadeSeed, 3 * saccadeIndex + 2));
 			}
 
+			// Moves the pelvis and the legs hanging from it sideways by the hip sway, and the first bone of the lean spine, which carries the torso, back by as much, so the upper body stays where it was
+			void SolveHipSway()
+			{
+				if (hipSway == 0 || !pelvis)
+				{
+					return;
+				}
+
+				Vec3 shift = Cross(MODEL_UP, modelForward) * hipSway;
+				TranslateBone(pelvis, shift);
+				if (!leanSpine.empty())
+				{
+					TranslateBone(leanSpine[0], shift * -1.0f);
+				}
+			}
+
 			// Leans the torso: the lean eases to its goal, and each bone of the lean spine turns by an even share, pitch about the body's left, then roll about its forward
 			void SolveLean(float dt)
 			{
@@ -3682,6 +3708,7 @@ namespace Rococo::Dolls::IK
 				// The posture lowers the pelvis after the feet are planted, keeping them where they are, and pitches the torso with the lean. Hand contacts take their goals from the body as it then is
 				SolveFeet(model, inverseModel, dt, surroundings.floor);
 				SolvePosture();
+				SolveHipSway();
 				SolveLean(dt);
 				SolveSpineSpring();
 				SolveBreathing(dt);

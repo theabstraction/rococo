@@ -95,6 +95,7 @@ namespace
 				TestBones();
 				TestTabs();
 				TestWalkTuning();
+				TestTightropeSlider();
 				TestTuningHighlight();
 				TestSpeedUnits();
 				TestSliderHints();
@@ -817,6 +818,69 @@ namespace
 		}
 
 		// ---- The sliders of the walk, the run and the sprint ----
+
+		// ---- Tightrope on the Walk tab: a slider from each leg on its own line, 0, to one foot directly in front of the other, 1 ----
+		void TestTightropeSlider()
+		{
+			SelfTestPrintf("Animatrix tightrope slider:\n");
+			Fresh();
+			host.AdvanceFrames(1);
+
+			const WalkTuningSpec& spec = GetWalkTuning(EWalkTuning::Tightrope);
+			Check(spec.tab == EPanelTab::Walk && Eq(spec.label, "Tightrope") && spec.minValue == 0 && spec.maxValue == 1.0f && baseline.walk.tightrope == 0,
+				"the Walk tab has a %s slider from %g to %g, and the preset has it at %g, each leg on its own line", spec.label, spec.minValue, spec.maxValue, baseline.walk.tightrope);
+
+			// A click at the top of the slider puts her feet on one line, live, and keeps it in the config
+			WalkSettings live;
+			bool isClicked = ClickTab(EPanelTab::Walk) && ClickTuningSlider(EWalkTuning::Tightrope, 1.0f);
+			bool hasLive = host.TryGetLiveWalkSettings(live);
+			Check(isClicked && host.Config().walk.tightrope == 1.0f && (!hasLive || live.tightrope == 1.0f), "a click at the top of Tightrope sets it to %.2f, live and in the config", host.Config().walk.tightrope);
+
+			// The walk goes on with it, and a stop leaves her standing
+			if (Telemetry().hasDoll)
+			{
+				host.Execute(EAnimatrixAction::SpeedWalk);
+				host.AdvanceFrames(30);
+				int32 stepsBefore = Telemetry().steps;
+				host.AdvanceFrames(240);
+				StageTelemetry walking = Telemetry();
+				Check(walking.steps > stepsBefore + 2 && walking.pelvisDrop < 0.12f, "she walks on the tightrope, %d steps in 4 s, her pelvis dropped %.0f mm", walking.steps - stepsBefore, 1000.0f * walking.pelvisDrop);
+
+				host.Execute(EAnimatrixAction::SpeedIdle);
+				host.AdvanceFrames(480);
+				Check(Telemetry().walkState == (int32)Rococo::Dolls::EWalkState::Standing, "and she stands again when she stops (state %d)", Telemetry().walkState);
+			}
+
+			// Save writes it, and Reset to preset takes it back
+			{
+				HString savedPing;
+				bool isSaved = host.TrySaveShown(savedPing);
+				AnimatrixConfig saved;
+				bool isLoaded = false;
+				if (isSaved)
+				{
+					try
+					{
+						LoadConfig(platform.os.installation, savedPing, saved);
+						isLoaded = true;
+					}
+					catch (IException& ex)
+					{
+						SelfTestPrintf("  %s did not load: %s\n", savedPing.c_str(), ex.Message());
+					}
+
+					WideFilePath sysPath;
+					platform.os.installation.ConvertPingPathToSysPath(savedPing, sysPath);
+					IO::TryDeleteFile(sysPath);
+				}
+				Check(isLoaded && saved.walk.tightrope == 1.0f, "Save writes Tightrope to %s, and it loads back as %g", savedPing.c_str(), saved.walk.tightrope);
+			}
+
+			bool isReset = ClickButton(EAnimatrixAction::ResetWalk);
+			hasLive = host.TryGetLiveWalkSettings(live);
+			Check(isReset && host.Config().walk.tightrope == 0 && (!hasLive || live.tightrope == 0), "Reset to preset puts Tightrope back to 0");
+			Fresh();
+		}
 
 		void TestWalkTuning()
 		{

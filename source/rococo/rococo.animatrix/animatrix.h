@@ -195,6 +195,7 @@ namespace Rococo::Animatrix
 		KneePoleMetres,
 		ToeOffPitch,
 		HeelStrikePitch,
+		Tightrope,
 
 		// Run and sprint
 		RunThresholdSpeed,

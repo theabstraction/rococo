@@ -8861,6 +8861,13 @@ struct DollWalkRun
 		for (int i = 0; i < 10 && walker->Report().state == EWalkState::EasingIn; i++) Frame();
 	}
 
+	// As Start, for a body moving at the velocity: the walk goes at once, with no easing in
+	void StartMoving(Vec3 velocity)
+	{
+		pose->ClearIKCorrections();
+		walker->StartMoving(*pose, Matrix4x4::Translate(Vec3{ 0, 0, 0 }), floor, velocity);
+	}
+
 	void Frame()
 	{
 		walker->Advance(dt, *pose, floor);
@@ -8967,6 +8974,484 @@ void TestWalkToesOnBallOnDoll(const IDollModel& doll)
 
 	printf("Walk toes on the ball, MarySue: passed\n");
 }
+
+// ---- Tightrope: WalkSettings.tightrope brings the feet of a forward or backward walk from their own lines in towards the centre line ----
+
+// The shortest distance between the segments a0 a1 and b0 b1
+float SegmentGap(cr_vec3 a0, cr_vec3 a1, cr_vec3 b0, cr_vec3 b1)
+{
+	auto unit = [](float x) { return WalkMax(0.0f, WalkMin(1.0f, x)); };
+	Vec3 d1 = a1 - a0, d2 = b1 - b0, r = a0 - b0;
+	float a = Dot(d1, d1), e = Dot(d2, d2), f = Dot(d2, r);
+	float s = 0, t = 0;
+	if (a > 1.0e-9f && e > 1.0e-9f)
+	{
+		float c = Dot(d1, r), b = Dot(d1, d2), denom = a * e - b * b;
+		s = denom > 1.0e-9f ? unit((b * f - c * e) / denom) : 0.0f;
+		t = (b * s + f) / e;
+		if (t < 0) { t = 0; s = unit(-c / a); }
+		else if (t > 1) { t = 1; s = unit((b - c) / a); }
+	}
+	return Length((a0 + d1 * s) - (b0 + d2 * t));
+}
+
+// The bones of the legs the walk is measured at: the calves and ankles, and the balls whose joint a raised heel turns about
+struct TightropeBones
+{
+	int32 calf[2];
+	int32 ankle[2];
+	int32 ball[2];
+	int32 pelvis;
+	int32 chest;
+	int32 head;
+	int32 upperArm[2];
+};
+
+// What a walk along +x from the origin showed of its feet: how far from the line it walks along the planted ankles stood (to the left positive), whether the planted feet slid, and how near the shins came
+struct LineProbe
+{
+	float sumAcross[2] = { 0, 0 };
+	int32 plantedFrames[2] = { 0, 0 };
+	float worstSlip = 0;
+	float leastShinGap = 1.0e9f;  // between the lines of the two shins, calf to ankle
+	float leastKneeGap = 1.0e9f;  // between the knees
+	float pelvisAcross = 0;       // the most the pelvis, chest and head went to either side of the line, metres
+	float chestAcross = 0;
+	float headAcross = 0;
+	float shoulderTilt = 0;       // the most one upper arm bone was above the other, metres, beyond what the bind pose has
+	float towardStanceSum = 0;    // the sum, over frames at mid swing, of how far the pelvis was towards the side of the stance foot
+	int32 towardStanceFrames = 0;
+	float leastFootGap = 1.0e9f;  // the gap across the facing between the ankles, left of the right: negative is crossed feet
+	float slowest = 1.0e9f, fastest = 0;
+	float worstDrop = 0;
+	Vec3 left{ 0, 1, 0 };         // to the left of the walk, which goes along +x unless it is told otherwise
+	bool wasPlanted[2] = { false, false };
+	Vec3 heelBefore[2], ballBefore[2];
+	float slip[2] = { 0, 0 };
+
+	void Sample(const IK::IDollWalker& walker, const Skinning::ISkeletonPose& pose, const TightropeBones& bones, bool isMeasured)
+	{
+		const IK::WalkReport& r = walker.Report();
+		for (int i = 0; i < 2; i++)
+		{
+			const IK::WalkFootReport& f = r.feet[i];
+			if (f.isPlanted)
+			{
+				// The point the foot turns about while planted: the ball joint while the heel is raised, else the heel
+				Vec3 joint = SoleUnderBall(pose, walker.Model(), bones.ankle[i], bones.ball[i]);
+				if (wasPlanted[i])
+				{
+					slip[i] += f.roll.degrees > 0 ? Length(joint - ballBefore[i]) : Length(f.heel - heelBefore[i]);
+					worstSlip = WalkMax(worstSlip, slip[i]);
+				}
+				else
+				{
+					slip[i] = 0;
+				}
+				heelBefore[i] = f.heel;
+				ballBefore[i] = joint;
+				if (isMeasured)
+				{
+					sumAcross[i] += Dot(f.ankle, left);
+					plantedFrames[i]++;
+				}
+			}
+			wasPlanted[i] = f.isPlanted;
+		}
+
+		if (isMeasured)
+		{
+			Matrix4x4 model = walker.Model();
+			leastShinGap = WalkMin(leastShinGap, SegmentGap(BonePosition(pose, model, bones.calf[0]), BonePosition(pose, model, bones.ankle[0]), BonePosition(pose, model, bones.calf[1]), BonePosition(pose, model, bones.ankle[1])));
+			float pelvisNow = Dot(BonePosition(pose, model, bones.pelvis), left);
+			pelvisAcross = WalkMax(pelvisAcross, fabsf(pelvisNow));
+			chestAcross = WalkMax(chestAcross, fabsf(Dot(BonePosition(pose, model, bones.chest), left)));
+			headAcross = WalkMax(headAcross, fabsf(Dot(BonePosition(pose, model, bones.head), left)));
+			float bindTilt = pose.BindOrigin(bones.upperArm[0]).z - pose.BindOrigin(bones.upperArm[1]).z;
+			shoulderTilt = WalkMax(shoulderTilt, fabsf(BonePosition(pose, model, bones.upperArm[0]).z - BonePosition(pose, model, bones.upperArm[1]).z - bindTilt));
+			if (r.runBlend < 0.1f && r.swingFoot != EWalkFoot::None && r.swingProgress > 0.3f && r.swingProgress < 0.7f)
+			{
+				// The first foot of the walker's legs is on the positive side of the line, so the stance foot is on that side when the other foot swings
+				float stanceSide = r.swingFoot == EWalkFoot::Left ? -1.0f : 1.0f;
+				towardStanceSum += pelvisNow * stanceSide;
+				towardStanceFrames++;
+			}
+			leastKneeGap = WalkMin(leastKneeGap, Length(BonePosition(pose, model, bones.calf[0]) - BonePosition(pose, model, bones.calf[1])));
+			leastFootGap = WalkMin(leastFootGap, r.footGap);
+			slowest = WalkMin(slowest, r.speed);
+			fastest = WalkMax(fastest, r.speed);
+			worstDrop = WalkMax(worstDrop, r.pelvisDrop);
+		}
+	}
+
+	float MeanAcross(int i) const { return plantedFrames[i] > 0 ? sumAcross[i] / plantedFrames[i] : 0.0f; }
+
+	// Half the distance between the lines of the left and right feet, metres
+	float HalfGap() const { return 0.5f * (MeanAcross(0) - MeanAcross(1)); }
+};
+
+struct TightropeResult
+{
+	float standingHalfGap = 0;   // half the gap between the ankles as she stands at the start
+	float walkHalfGap = 0;       // half the gap between the lines the planted feet stood on, walking
+	float leftAcross = 0, rightAcross = 0;
+	float stopHalfGap = 0;       // half the gap of the feet standing, after the stop
+	float leastShinGap = 0;
+	float leastKneeGap = 0;
+	float pelvisAcross = 0, chestAcross = 0, headAcross = 0, shoulderTilt = 0;
+	float towardStance = 0;      // the mean of how far the pelvis was to the side of the stance foot at mid swing, metres: negative is away from it
+	int32 towardFrames = 0;
+	float leastStopFootGap = 0;  // the least gap across the facing between the ankles while she stopped and settled
+	float worstSlip = 0;
+	float slowest = 0, fastest = 0, worstDrop = 0;
+	int32 outOfReach = 0, forcedSteps = 0, crossovers = 0;
+	bool isStanding = false;
+};
+
+// The heading of a run just started from rest, and the side the first foot of its legs is on, with half the gap between the ankles standing
+struct StandingLine
+{
+	Vec3 forward{ 1, 0, 0 };
+	Vec3 left{ 0, 1, 0 };
+	float halfGap = 0;
+};
+
+template<class TRun>
+StandingLine MeasureStanding(TRun& run)
+{
+	const IK::WalkReport& r = run.walker->Report();
+	StandingLine s;
+	s.forward = r.forward;
+	s.left = Vec3{ -s.forward.y, s.forward.x, 0 };
+	if (Dot(r.feet[0].ankle - r.feet[1].ankle, s.left) < 0) s.left = Vec3{ s.forward.y, -s.forward.x, 0 };
+	s.halfGap = 0.5f * Dot(r.feet[0].ankle - r.feet[1].ankle, s.left);
+	return s;
+}
+
+// Walks the run, started, along the heading for walkSeconds at speed, measuring the second half, and then stops it and lets it settle
+template<class TRun>
+TightropeResult MeasureTightrope(TRun& run, const StandingLine& standing, const TightropeBones& bones, float speed, float walkSeconds)
+{
+	TightropeResult res;
+	const IK::WalkReport& r = run.walker->Report();
+	Vec3 forward = standing.forward, left = standing.left;
+	res.standingHalfGap = standing.halfGap;
+
+	LineProbe walk;
+	walk.left = left;
+	for (float t = 0; t < walkSeconds; t += run.dt)
+	{
+		run.walker->SetIntent(IK::WalkIntent{ forward, speed });
+		run.Frame();
+		walk.Sample(*run.walker, *run.pose, bones, t > 0.5f * walkSeconds);
+	}
+
+	res.walkHalfGap = walk.HalfGap();
+	res.leftAcross = walk.MeanAcross(0);
+	res.rightAcross = walk.MeanAcross(1);
+	res.leastShinGap = walk.leastShinGap;
+	res.leastKneeGap = walk.leastKneeGap;
+	res.pelvisAcross = walk.pelvisAcross;
+	res.chestAcross = walk.chestAcross;
+	res.headAcross = walk.headAcross;
+	res.shoulderTilt = walk.shoulderTilt;
+	res.towardFrames = walk.towardStanceFrames;
+	res.towardStance = walk.towardStanceFrames > 0 ? walk.towardStanceSum / walk.towardStanceFrames : 0.0f;
+	res.worstSlip = walk.worstSlip;
+	res.slowest = walk.slowest;
+	res.fastest = walk.fastest;
+	res.worstDrop = walk.worstDrop;
+	res.outOfReach = run.rigOutOfReach + r.outOfReachFrames;
+	res.forcedSteps = r.forcedSteps;
+	res.crossovers = r.crossoverFrames;
+
+	// Stopped, the feet settle apart again, one in front of the other no longer, without one coming down on the other
+	LineProbe stop;
+	stop.left = left;
+	for (float t = 0; t < 6.0f; t += run.dt)
+	{
+		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 0, 0, 0 }, 0 });
+		run.Frame();
+		stop.Sample(*run.walker, *run.pose, bones, true);
+	}
+	res.leastStopFootGap = stop.leastFootGap;
+	res.worstSlip = WalkMax(res.worstSlip, stop.worstSlip);
+	res.isStanding = r.state == EWalkState::Standing;
+	res.stopHalfGap = 0.5f * Dot(r.feet[0].ankle - r.feet[1].ankle, left);
+	res.outOfReach = run.rigOutOfReach + r.outOfReachFrames;
+	return res;
+}
+
+struct TightropeGait
+{
+	cstr name;
+	float speed;
+	bool isMarks;     // Mark's walk, from rest: 1.4 m/s asked of a 0.30 m stride in 0.96 s steps
+	float stepSeconds, flightSeconds, maxStep, lift, crouch, forward; // the presets' run
+};
+
+// Mark's walk, and the jog, run and sprint of the presets of Animatrix
+const TightropeGait tightropeGaits[] =
+{
+	{ "walk", 1.4f, true, 0, 0, 0, 0, 0, 0 },
+	{ "jog", 2.6f, false, 0.42f, 0.10f, 1.2f, 0.16f, 0.06f, 0.05f },
+	{ "run", 3.5f, false, 0.42f, 0.10f, 1.2f, 0.16f, 0.06f, 0.05f },
+	{ "sprint", 4.5f, false, 0.36f, 0.12f, 1.7f, 0.22f, 0.07f, 0.06f }
+};
+
+void ApplyTightropeGait(IK::WalkSettings& ws, const TightropeGait& g, float tightrope)
+{
+	if (g.isMarks)
+	{
+		ApplyMarksWalk(ws);
+	}
+	else
+	{
+		PaceLikeFirstPerson(ws, g.speed);
+		ws.runStepSeconds = g.stepSeconds;
+		ws.runFlightSeconds = g.flightSeconds;
+		ws.runMaxStepMetres = g.maxStep;
+		ws.runLiftMetres = g.lift;
+		ws.runCrouchMetres = g.crouch;
+		ws.runBounceMetres = 0.05f;
+		ws.pelvisForwardMetres = g.forward;
+	}
+	ws.tightrope = tightrope;
+}
+
+// The checks of one gait at one tightrope: where the feet stood, that they reached and did not slide, how the shins passed and where the feet came to rest
+#define TR_BODY(x) VALIDATE(x)
+
+void CheckTightrope(cstr what, const TightropeGait& g, float tightrope, const TightropeResult& a, const TightropeResult& flat)
+{
+	float standing = a.standingHalfGap;
+	printf("%s %s tightrope %.1f: feet %.1f mm (left) and %.1f mm (right) from the line walking of %.1f mm standing, half gap %.0f%%, shins %.1f mm apart at the nearest, then %.0f%% of their gap standing, nearest %.1f mm across, "
+		"knees %.1f mm apart at the nearest, %d out of reach, %d forced steps, slip %.3f mm, speed %.2f to %.2f, pelvis dropped %.1f mm\n",
+		what, g.name, tightrope, 1000.0f * a.leftAcross, 1000.0f * a.rightAcross, 1000.0f * standing, 100.0f * a.walkHalfGap / standing, 1000.0f * a.leastShinGap, 100.0f * a.stopHalfGap / standing,
+		1000.0f * a.leastStopFootGap, 1000.0f * a.leastKneeGap, a.outOfReach, a.forcedSteps, 1000.0f * a.worstSlip, a.slowest, a.fastest, 1000.0f * a.worstDrop);
+
+	// The hips do the work and the upper body keeps to the line: the pelvis goes to the side of the stance foot by the hip sway, and the chest, head and shoulders keep what the share of the sway the tightrope leaves them (none on the line)
+	printf("%s %s tightrope %.1f: pelvis %.1f mm, chest %.1f mm and head %.1f mm to the side of the line, %.1f mm toward the stance foot at mid swing (%d frames), shoulders %.1f mm out of level\n",
+		what, g.name, tightrope, 1000.0f * a.pelvisAcross, 1000.0f * a.chestAcross, 1000.0f * a.headAcross, 1000.0f * a.towardStance, a.towardFrames, 1000.0f * a.shoulderTilt);
+	const float bodyShare = 1.0f - tightrope; // the share of the sway the whole body takes, that is, the upper body
+	TR_BODY(a.chestAcross < 0.008f + bodyShare * 0.04f && a.headAcross < 0.008f + bodyShare * 0.04f);
+	TR_BODY(a.shoulderTilt < 0.006f + flat.shoulderTilt);
+	if (g.isMarks)
+	{
+		TR_BODY(a.towardFrames > 30 && a.towardStance > 0.012f);
+		TR_BODY(a.pelvisAcross > 0.02f && a.pelvisAcross < 0.045f);
+	}
+
+	// Each foot lands on a line the share of the way in from its own side to the centre line that tightrope asks, the left one still to the left of the right
+	VALIDATE(standing > 0.05f);
+	VALIDATE(fabsf(a.walkHalfGap / standing - (1.0f - tightrope)) < 0.1f);
+	if (tightrope >= 1.0f)
+	{
+		VALIDATE(fabsf(a.leftAcross) < 0.015f && fabsf(a.rightAcross) < 0.015f);
+	}
+	else if (tightrope <= 0)
+	{
+		VALIDATE(a.leftAcross > 0.8f * standing && a.rightAcross < -0.8f * standing);
+	}
+
+	// Her legs reach, her feet do not slide, and the pace and the pelvis are as they are without it
+	VALIDATE(a.outOfReach == 0 && a.forcedSteps == 0);
+	VALIDATE(a.worstSlip < 0.001f);
+	VALIDATE(a.slowest > 0.97f * flat.slowest && a.fastest < 1.03f * flat.fastest);
+	VALIDATE(a.worstDrop < flat.worstDrop + 0.015f);
+
+	// The shins pass without one going through the other
+	VALIDATE(a.leastShinGap > 0.05f);
+
+	// Stopped, she settles with her feet apart at their hip width again, and they never cross
+	VALIDATE(a.isStanding);
+	VALIDATE(fabsf(a.stopHalfGap / standing - 1.0f) < 0.1f);
+	VALIDATE(a.leastStopFootGap > -0.01f);
+}
+
+// The hips sway on their own: the pelvis and the legs' hips go to the doll's left by the sway while the torso, shoulders and head from the first bone of the lean spine up stay where they were, with the feet on their targets
+void TestHipSway()
+{
+	auto bones = [](WalkRun& run, Vec3 (&at)[5])
+	{
+		Matrix4x4 model = run.walker->Model();
+		const int32 ids[5] = { 1, 2, 10, 13, 14 }; // pelvis, left thigh, spine_01, head, left upper arm
+		for (int i = 0; i < 5; i++) at[i] = BonePosition(*run.pose, model, ids[i]);
+	};
+
+	auto solve = [](WalkRun& run, float sway)
+	{
+		run.rig->SetHipSway(sway);
+		run.pose->ClearIKCorrections();
+		run.rig->Solve(*run.pose, run.walker->Model(), run.dt, IK::DollSurroundings{ run.floor });
+	};
+
+	WalkRun run(MarySueLegs());
+	run.rig->SetLeanSpine("spine_01");
+	run.Start();
+	Vec3 straight[5], swayed[5], back[5];
+	solve(run, 0);
+	bones(run, straight);
+	solve(run, 0.05f);
+	bones(run, swayed);
+	solve(run, 0);
+	bones(run, back);
+
+	Vec3 pelvisMoved = swayed[0] - straight[0];
+	Vec3 hipMoved = swayed[1] - straight[1];
+	printf("Hip sway 50 mm: pelvis moved %.1f mm, hip %.1f mm, spine %.2f mm, head %.2f mm, shoulder %.2f mm\n", 1000.0f * Length(pelvisMoved), 1000.0f * Length(hipMoved), 1000.0f * Length(swayed[2] - straight[2]), 1000.0f * Length(swayed[3] - straight[3]), 1000.0f * Length(swayed[4] - straight[4]));
+	VALIDATE(fabsf(Length(pelvisMoved) - 0.05f) < 0.002f);
+	VALIDATE(Length(hipMoved - pelvisMoved) < 0.002f);
+	VALIDATE(fabsf(pelvisMoved.z) < 0.002f);
+	VALIDATE(Length(swayed[2] - straight[2]) < 0.002f && Length(swayed[3] - straight[3]) < 0.002f && Length(swayed[4] - straight[4]) < 0.002f);
+	for (int i = 0; i < 5; i++) VALIDATE(Length(back[i] - straight[i]) < 0.0005f);
+
+	// To the left is the other way from the right
+	solve(run, -0.05f);
+	Vec3 right[5];
+	bones(run, right);
+	VALIDATE(Length((right[0] - straight[0]) + pelvisMoved) < 0.002f);
+	VALIDATE(Dot(pelvisMoved, run.walker->Report().feet[0].ankle - run.walker->Report().feet[1].ankle) * Dot(right[0] - straight[0], run.walker->Report().feet[0].ankle - run.walker->Report().feet[1].ankle) < 0);
+
+	// With no lean spine there is no upper body to hold back, and the whole body goes with the pelvis
+	{
+		WalkRun whole(MarySueLegs());
+		whole.Start();
+		Vec3 a[5], b[5];
+		solve(whole, 0);
+		bones(whole, a);
+		solve(whole, 0.05f);
+		bones(whole, b);
+		VALIDATE(Length((b[3] - a[3]) - (b[0] - a[0])) < 0.002f && Length(b[3] - a[3]) > 0.04f);
+	}
+
+	VALIDATE(Throws([&]() { run.rig->SetHipSway(NAN); }));
+	VALIDATE(Throws([&]() { run.rig->SetHipSway(0.6f); }));
+	printf("Hip sway: passed\n");
+}
+
+void TestWalkTightrope()
+{
+	// Mark's walk and the jog, run and sprint of the presets, on MarySue's legs, with the feet on their own lines, half way in and on one line
+	const float tightropes[3] = { 0.0f, 0.5f, 1.0f };
+	for (const TightropeGait& g : tightropeGaits)
+	{
+		TightropeResult flat;
+		for (float tightrope : tightropes)
+		{
+			WalkRun run(MarySueLegs());
+			run.rig->SetLeanSpine("spine_01");
+			IK::WalkSettings ws = run.walker->GetSettings();
+			ApplyTightropeGait(ws, g, tightrope);
+			run.walker->SetSettings(ws);
+			run.Start();
+			StandingLine standing = MeasureStanding(run);
+			if (!g.isMarks) run.StartMoving(standing.forward * g.speed);
+
+			const TightropeBones bones{ { 3, 7 }, { 4, 8 }, { 5, 9 }, 1, 10, 13, { 14, 17 } };
+			TightropeResult res = MeasureTightrope(run, standing, bones, g.speed, 12.0f);
+			if (tightrope == 0) flat = res;
+			CheckTightrope("Walk tightrope", g, tightrope, res, flat);
+		}
+	}
+
+	// Bad values are refused, and the walk keeps the settings it has
+	{
+		WalkRun run(MarySueLegs());
+		IK::WalkSettings ws = run.walker->GetSettings();
+		auto expectBad = [&](float value)
+			{
+				IK::WalkSettings bad = ws;
+				bad.tightrope = value;
+				return Throws([&]() { run.walker->SetSettings(bad); });
+			};
+		VALIDATE(expectBad(-0.01f) && expectBad(1.01f) && expectBad(std::numeric_limits<float>::quiet_NaN()) && expectBad(std::numeric_limits<float>::infinity()));
+		VALIDATE(run.walker->GetSettings().tightrope == 0);
+		for (float good : { 0.0f, 0.25f, 1.0f })
+		{
+			ws.tightrope = good;
+			run.walker->SetSettings(ws);
+			VALIDATE(run.walker->GetSettings().tightrope == good);
+		}
+	}
+
+	// Strafing and backpedalling: facing +x, a strafe keeps the feet apart whatever the tightrope, a backpedal puts them on the line
+	{
+		float strafeGap[2] = { 0, 0 };
+		for (int k = 0; k < 2; k++)
+		{
+			WalkRun run(MarySueLegs());
+			IK::WalkSettings ws = run.walker->GetSettings();
+			ApplyMarksWalk(ws);
+			ws.tightrope = (float)k;
+			run.walker->SetSettings(ws);
+			run.Start();
+			float leastGap = 1.0e9f;
+			for (float t = 0; t < 10.0f; t += run.dt)
+			{
+				run.walker->SetIntent(IK::WalkIntent{ Vec3{ 0, 1, 0 }, 1.0f, Vec3{ 1, 0, 0 } });
+				run.Frame();
+				if (t > 4.0f) leastGap = WalkMin(leastGap, run.walker->Report().footGap);
+			}
+			strafeGap[k] = leastGap;
+			VALIDATE(run.walker->Report().crossoverFrames == 0 && run.rigOutOfReach == 0 && run.worstSlip < 0.001f);
+		}
+		printf("Walk tightrope strafing: the least gap across the facing is %.1f mm at 0 and %.1f mm at 1\n", 1000.0f * strafeGap[0], 1000.0f * strafeGap[1]);
+		VALIDATE(fabsf(strafeGap[1] - strafeGap[0]) < 0.01f && strafeGap[1] > 0.03f);
+
+		WalkRun back(MarySueLegs());
+		IK::WalkSettings ws = back.walker->GetSettings();
+		ApplyMarksWalk(ws);
+		ws.tightrope = 1.0f;
+		back.walker->SetSettings(ws);
+		back.Start(Vec3{ 0, 0, 0 });
+		LineProbe probe;
+		const TightropeBones bones{ { 3, 7 }, { 4, 8 }, { 5, 9 }, 1, 10, 13, { 14, 17 } };
+		for (float t = 0; t < 10.0f; t += back.dt)
+		{
+			back.walker->SetIntent(IK::WalkIntent{ Vec3{ -1, 0, 0 }, 1.0f, Vec3{ 1, 0, 0 } });
+			back.Frame();
+			probe.Sample(*back.walker, *back.pose, bones, t > 5.0f);
+		}
+		printf("Walk tightrope backpedalling: feet %.1f mm and %.1f mm from the line, slip %.3f mm\n", 1000.0f * probe.MeanAcross(0), 1000.0f * probe.MeanAcross(1), 1000.0f * probe.worstSlip);
+		VALIDATE(fabsf(probe.MeanAcross(0)) < 0.02f && fabsf(probe.MeanAcross(1)) < 0.02f);
+		VALIDATE(back.rigOutOfReach == 0 && back.walker->Report().outOfReachFrames == 0 && probe.worstSlip < 0.001f);
+	}
+
+	printf("Walk tightrope: passed\n");
+}
+
+// The real MarySue: the same gaits and tightropes on her cooked skeleton, her shins and ankles as the doll file has them
+void TestWalkTightropeOnDoll(const IDollModel& doll)
+{
+	const Geometry::ISubModel& body = doll.GetSubModel(0);
+	const TightropeBones bones{ { body.GetBoneIndex("calf_l"), body.GetBoneIndex("calf_r") }, { body.GetBoneIndex("foot_l"), body.GetBoneIndex("foot_r") }, { body.GetBoneIndex("ball_l"), body.GetBoneIndex("ball_r") }, body.GetBoneIndex("pelvis"), body.GetBoneIndex("spine_03"), body.GetBoneIndex("head"), { body.GetBoneIndex("upperarm_l"), body.GetBoneIndex("upperarm_r") } };
+	VALIDATE(bones.calf[0] > 0 && bones.calf[1] > 0 && bones.ankle[0] > 0 && bones.ankle[1] > 0 && bones.ball[0] > 0 && bones.ball[1] > 0 && bones.pelvis > 0 && bones.chest > 0 && bones.head > 0 && bones.upperArm[0] > 0 && bones.upperArm[1] > 0);
+
+	const float tightropes[3] = { 0.0f, 0.5f, 1.0f };
+	for (const TightropeGait& g : tightropeGaits)
+	{
+		TightropeResult flat;
+		for (float tightrope : tightropes)
+		{
+			DollWalkRun run(body);
+			run.rig->SetLeanSpine("spine_01 spine_02 spine_03 spine_04");
+			IK::WalkSettings ws = run.walker->GetSettings();
+			ApplyTightropeGait(ws, g, tightrope);
+			run.walker->SetSettings(ws);
+			run.Start();
+			StandingLine standing = MeasureStanding(run);
+			if (!g.isMarks) run.StartMoving(standing.forward * g.speed);
+
+			TightropeResult res = MeasureTightrope(run, standing, bones, g.speed, 12.0f);
+			if (tightrope == 0) flat = res;
+			CheckTightrope("Walk tightrope, MarySue,", g, tightrope, res, flat);
+		}
+	}
+
+	printf("Walk tightrope, MarySue: passed\n");
+}
+
 
 void TestFootBallTurn()
 {
@@ -10743,6 +11228,8 @@ void TestWalk()
 	TestWalkHeelRiseRamp();
 	TestFootBallTurn();
 	TestWalkToesOnBall();
+	TestHipSway();
+	TestWalkTightrope();
 	TestWalkRestartAfterSolve();
 	TestWalkLanding();
 	TestWalkLean();
@@ -11302,6 +11789,7 @@ int main(int argc, char* argv[])
 		TestFilteredDolls(doll, *loader);
 		TestIKOnDoll(doll);
 		TestWalkToesOnBallOnDoll(doll);
+		TestWalkTightropeOnDoll(doll);
 		TestFollowLeaderPoseOnDoll(doll);
 		TestSeamUnderStride(doll);
 		TestUnrealToRococoConversion(doll);

@@ -1896,6 +1896,7 @@ namespace Rococo::Dolls
 				out.toeOffPitch = s.toeOffPitch;
 				out.heelStrikePitch = s.heelStrikePitch;
 				out.footSettleRate = s.footSettleRate;
+				out.tightrope = s.tightrope;
 				out.armSwingMetres = s.armSwingMetres;
 				out.armHangFraction = s.armHangFraction;
 				out.armOutwardsMetres = s.armOutwardsMetres;
@@ -1978,6 +1979,7 @@ namespace Rococo::Dolls
 				s.toeOffPitch = in.toeOffPitch;
 				s.heelStrikePitch = in.heelStrikePitch;
 				s.footSettleRate = in.footSettleRate;
+				s.tightrope = in.tightrope;
 				s.armSwingMetres = in.armSwingMetres;
 				s.armHangFraction = in.armHangFraction;
 				s.armOutwardsMetres = in.armOutwardsMetres;

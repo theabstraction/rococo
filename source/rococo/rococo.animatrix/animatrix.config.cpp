@@ -83,6 +83,7 @@ namespace
 		WALK_A(toeOffPitch, "ToeOffPitch"),
 		WALK_A(heelStrikePitch, "HeelStrikePitch"),
 		WALK_F(footSettleRate, "FootSettleRate"),
+		WALK_F(tightrope, "Tightrope"),
 
 		// Arms
 		WALK_F(armSwingMetres, "ArmSwingMetres"),
@@ -224,6 +225,7 @@ namespace
 		{ "Knee pole",       "KneePoleMetres",       EPanelTab::Walk, 0.1f,   2.0f,   0.05f,   "%.2f m",       THIGHS | SHINS,           EWalkGuide::KneePole,        EWalkGait::Walk, "How far ahead of each leg the point her knee bends towards sits. Raise it to keep her knees pointing steadily forwards; lower it and the knees are turned aside more easily." },
 		{ "Toe off",         "ToeOffPitch",          EPanelTab::Walk, 0.0f,   60.0f,  1.0f,    "%.0f deg",     FEET,                     EWalkGuide::FootPitchArc,    EWalkGait::Walk, "How far her toes point down as a foot pushes off the floor. Raise it for a stronger roll through the toes; at 0 the foot lifts flat." },
 		{ "Heel strike",     "HeelStrikePitch",      EPanelTab::Walk, 0.0f,   45.0f,  1.0f,    "%.0f deg",     FEET,                     EWalkGuide::FootPitchArc,    EWalkGait::Walk, "How far her toes point up as a heel lands at the end of a step. Raise it for a more pronounced heel first landing; at 0 the foot lands flat." },
+		{ "Tightrope",        "Tightrope",            EPanelTab::Walk, 0.0f,   1.0f,   0.01f,   "%.2f",         LEGS,                     EWalkGuide::None,            EWalkGait::Walk, "How far her feet come in to the centre line as she walks forwards or back. At 1 one foot lands directly in front of the other, as on a tightrope; at 0 each leg keeps its own line. Standing and strafing keep her feet apart." },
 
 		{ "Run above",       "RunThresholdSpeed",    EPanelTab::Run,  0.8f,   4.0f,   0.05f,   "%.2f m/s",     LEGS,                     EWalkGuide::None,            EWalkGait::Run, "The speed above which she breaks into a run. Raise it to keep her walking up to a higher speed; lower it to make her run sooner." },
 		{ "Top run speed",   "RunSpeed",             EPanelTab::Run,  2.0f,   9.0f,   0.1f,    "%.1f m/s",     LEGS,                     EWalkGuide::StrideArc,       EWalkGait::Run, "The fastest she will run, in metres a second. Raise it for a faster sprint; the run stride and run step time can still hold it lower." },

@@ -15,6 +15,7 @@
 //  - When the body stops, feet that are more than settleMetres from their places step into them, so the doll ends standing with its feet together.
 //  - The pelvis follows the floor of the stance feet less crouchMetres, bobs at mid swing, shifts towards the stance foot, and drops so each leg reaches its foot. It rises smoothly and drops at once. A planted leg near the end of its reach, or one that would pull the pelvis down too far, slows the body (the leash).
 //    A planted foot behind the body that its leg cannot reach raises its heel, turning about the ball up to toeOffPitch, before the pelvis drops for it.
+//  - Each foot lands on its own line, under its hip, or with WalkSettings.tightrope on the centre line of the body, one foot directly in front of the other. Standing, and strafing, the feet keep their own lines.
 //  - Feet planted on a slope align to the floor normal within the ankle limits. A swinging foot rolls: toes down as it pushes off (toeOffPitch), toes up before it lands (heelStrikePitch), and after touchdown it eases flat onto the floor (footSettleRate).
 //  - The facing (WalkIntent.facing) may differ from the travel: the stride then runs along the travel, the leading foot of a sideways step reaching out and the trailing one closing up beside it, never crossing (footClearanceMetres),
 //    backwards steps land ball first, and the knees point along the facing. With no speed and a facing to turn to the doll turns on the spot in pivot steps.
@@ -80,7 +81,7 @@ namespace Rococo::Dolls::IK
 		float liftMetres = 0.08f;             // How high a swinging ankle lifts at mid swing on the flat
 		float crouchMetres = 0.03f;           // How far the pelvis is below standing height while walking
 		float bobMetres = 0.015f;             // How far the pelvis rises at mid swing
-		float shiftMetres = 0.03f;            // How far the pelvis shifts towards the stance foot at mid swing
+		float shiftMetres = 0.03f;            // How far the pelvis shifts towards the stance foot at mid swing. The share of it that the feet's tightrope puts on the line goes to the hips alone, the upper body staying over the line
 		float pelvisForwardMetres = 0.0f;     // How far the pelvis, and the body above it, sits ahead of its place over the feet along the heading when walking, -0.3 to 0.3 m. The feet still land about the root, so the centre of gravity moves ahead of them. It fades in with the speed as walkLean does: none standing, so she stands balanced, all of it by 0.2 m/s, back when backpedalling, none strafing, and half as much again running
 		float legStretch = 0.97f;             // The reach of a leg as a fraction of its length at the bind pose, hip to ankle
 		float riseRate = 10.0f;               // How fast the pelvis rises. It drops at once, so a leg can always reach
@@ -97,6 +98,7 @@ namespace Rococo::Dolls::IK
 		Degrees toeOffPitch{ 20.0f };         // How far the toes point down as the foot pushes off, early in the swing, the foot turning about the ball
 		Degrees heelStrikePitch{ 15.0f };     // How far the toes point up as the heel strikes, at the end of the swing, the foot turning about the heel
 		float footSettleRate = 12.0f;         // How fast a landed foot eases from heel strike flat onto the floor, and how fast a planted foot follows changes of its floor's alignment
+		float tightrope = 0.0f;               // 0 to 1: how far the feet are brought in from their own sides towards the centre line walking forwards or backwards. 0 each foot lands on its own line, under its hip. 1 they land one directly in front of the other, as on a tightrope or a catwalk, the swinging foot bowing out to pass the planted one, and the hips taking the pelvis shift towards the stance foot alone (IDollRig::SetHipSway), so the torso, arms and head stay level over the line. Less as the travel turns sideways, and none standing still, so a stop opens the feet out to their hip width again
 
 		// ---- Arms ----
 		float armSwingMetres = 0.15f;         // How far a free hand swings forwards and back against the foot on its side
