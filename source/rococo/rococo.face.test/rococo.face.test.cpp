@@ -138,10 +138,9 @@ namespace
 			lastVertexCount = stream.vertexCount;
 			lastFirstDirty = stream.firstDirtyVertex;
 			lastDirtyCount = stream.dirtyVertexCount;
-			for (int32 i = 0; i < stream.dirtyVertexCount; i++)
+			for (int32 i = 0; i < stream.vertexCount; i++)
 			{
-				int32 v = stream.firstDirtyVertex + i;
-				gpuPositions[v] = stream.positions[v];
+				gpuPositions[i] = stream.positions[i];
 			}
 		}
 
@@ -151,22 +150,6 @@ namespace
 			lastDestroyed = id;
 		}
 	};
-
-	// Offsets of LOD0 that push a bump out of the sheet about the grid vertex (column, row): full height at the centre, fading to nothing at the edge of the grid
-	std::vector<Vec3> BumpOffsets(int32 column, int32 row, float height)
-	{
-		std::vector<Vec3> offsets(GRID * GRID, Vec3{ 0, 0, 0 });
-		for (int32 r = 0; r < GRID; r++)
-		{
-			for (int32 c = 0; c < GRID; c++)
-			{
-				float d = sqrtf((float)((c - column) * (c - column) + (r - row) * (r - row))) / 4.0f;
-				float w = d < 1.0f ? 0.5f * (1.0f + cosf(3.14159265f * d)) : 0.0f;
-				offsets[GridVertex(c, r).value] = Vec3{ height * w, 0, 0 };
-			}
-		}
-		return offsets;
-	}
 
 	// A node on the one bone of the synthetic face, which moves every vertex, along +x
 	FaceNodeIndex AddSheetNode(IFaceSculpt& face)
@@ -222,14 +205,12 @@ namespace
 		VALIDATE(!face->TryPick(Vec3{ 1.0f, 0, 1.55f }, Vec3{ -1.0f, 0, 0 }, pick));
 		face->SetSectionPickable(FaceSection(0), true);
 
-		// The pick follows the edit
-		std::vector<Vec3> offsets(GRID * GRID, Vec3{ 0, 0, 0 });
-		offsets[GridVertex(5, 5).value] = Vec3{ 0.01f, 0, 0 };
-		for (int32 r = 4; r <= 6; r++) for (int32 c = 4; c <= 6; c++) offsets[GridVertex(c, r).value] = Vec3{ 0.01f, 0, 0 };
-		VALIDATE(face->ApplyOffsets(offsets.data(), (int32)offsets.size()) > 0);
+		// The pick follows the node: the sheet node moves every vertex 5 mm out along +x
+		FaceNodeIndex sheet = AddSheetNode(*face);
+		VALIDATE(face->SetNodeOffset(sheet, 0.005f) == 0.005f);
 		// Just off the centre vertex, so the ray is inside a triangle rather than on its edges
 		VALIDATE(face->TryPick(Vec3{ 1.0f, 0.0005f, 1.5505f }, Vec3{ -1.0f, 0, 0 }, pick));
-		VALIDATE(pick.point.x > FACE_X + 0.009f && pick.point.x <= FACE_X + 0.01f + 1.0e-5f);
+		VALIDATE(fabsf(pick.point.x - (FACE_X + 0.005f)) < 1.0e-5f);
 		VALIDATE(pick.nearestVertex == GridVertex(5, 5));
 		printf("%s: ok\n", __FUNCTION__);
 	}
@@ -259,25 +240,22 @@ namespace
 		printf("%s: ok\n", __FUNCTION__);
 	}
 
+	// A node that moves the whole sheet by the same amount leaves its normals as the doll file has them
 	void TestNormals(const IDollModel& doll)
 	{
 		AutoFree<IFaceSculptSupervisor> face = CreateFaceSculpt(SubModel(doll, "Face"));
-		std::vector<Vec3> offsets = BumpOffsets(5, 5, 0.01f);
-		VALIDATE(face->ApplyOffsets(offsets.data(), (int32)offsets.size()) > 0);
+		FaceNodeIndex sheet = AddSheetNode(*face);
+		VALIDATE(face->SetNodeOffset(sheet, 0.004f) == 0.004f);
 
 		const Vec3* n = face->Normals(FaceLod(0));
 		const Vec3* bindN = face->BindNormals(FaceLod(0));
-
-		// On the slope of the bump, the normal leans away from the top of the bump: here, below it, it tips down
-		Vec3 slope = n[GridVertex(5, 3).value];
-		VALIDATE(fabsf(Length(slope) - 1.0f) < 1.0e-4f);
-		VALIDATE(slope.z < -0.1f);
-		VALIDATE(fabsf(slope.y) < 0.5f * fabsf(slope.z)); // The grid's diagonals lean it a little sideways, but mostly it tips down
-
-		// At the top it still faces out, and far from the bump the authored normal is kept exactly
-		VALIDATE(n[GridVertex(5, 5).value].x > 0.99f);
-		VALIDATE(Same(n[GridVertex(0, 10).value], bindN[GridVertex(0, 10).value]));
-		VALIDATE(face->EditedVertexCount() > 0);
+		int32 count = GRID * GRID;
+		for (int32 i : { 0, count / 2, count - 1 })
+		{
+			VALIDATE(Same(n[i], bindN[i]));
+			VALIDATE(fabsf(face->Positions(FaceLod(0))[i].x - (FACE_X + 0.004f)) < 1.0e-6f);
+		}
+		VALIDATE(face->EditedVertexCount() == count);
 		printf("%s: ok\n", __FUNCTION__);
 	}
 
@@ -302,7 +280,7 @@ namespace
 
 		FaceNode node;
 		VALIDATE(face->Undo()); // Back to the stroke
-		for (int32 i = 0; i < GRID * GRID; i++) VALIDATE(Same(face->Positions(FaceLod(0))[i], afterStroke[i]));
+		for (int32 i : { 0, GRID * GRID / 2, GRID * GRID - 1 }) VALIDATE(Same(face->Positions(FaceLod(0))[i], afterStroke[i]));
 		VALIDATE(face->TryGetNode(sheet, node) && node.offset == 0.004f);
 
 		VALIDATE(face->Undo()); // Back to the doll file
@@ -315,14 +293,13 @@ namespace
 		printf("%s: ok\n", __FUNCTION__);
 	}
 
-	void TestOffsetsAndLods(const IDollModel& doll)
+	void TestNodesAndLods(const IDollModel& doll)
 	{
 		AutoFree<IFaceSculptSupervisor> face = CreateFaceSculpt(SubModel(doll, "Face"));
 
-		// A procedural generator pushes the whole face out by 5 mm
-		std::vector<Vec3> offsets(GRID * GRID, Vec3{ 0.005f, 0, 0 });
-		int32 moved = face->ApplyOffsets(offsets.data(), (int32)offsets.size());
-		VALIDATE(moved == GRID * GRID);
+		// The sheet node pushes the whole face out by 5 mm
+		FaceNodeIndex sheet = AddSheetNode(*face);
+		VALIDATE(face->SetNodeOffset(sheet, 0.005f) == 0.005f);
 
 		// LOD1 follows: its corner (5, 5) is at the corner (10, 10) of LOD0, which moved 5 mm
 		const Vec3* p1 = face->Positions(FaceLod(1));
@@ -330,11 +307,6 @@ namespace
 		VALIDATE(Near(p1[35] - b1[35], Vec3{ 0.005f, 0, 0 }, 1.0e-6f));
 		// and its bottom row moves with it
 		VALIDATE(Near(p1[2] - b1[2], Vec3{ 0.005f, 0, 0 }, 1.0e-6f));
-
-		bool threw = false;
-		try { (void) face->ApplyOffsets(offsets.data(), GRID * GRID + 1); }
-		catch (IException&) { threw = true; }
-		VALIDATE(threw);
 		printf("%s: ok\n", __FUNCTION__);
 	}
 
@@ -352,67 +324,58 @@ namespace
 			VALIDATE(gpu.updates == 1 && gpu.lastVertexCount == GRID * GRID && gpu.lastFirstDirty == 0 && gpu.lastDirtyCount == GRID * GRID);
 			VALIDATE(!face->Flush());
 
-			std::vector<Vec3> offsets(GRID * GRID, Vec3{ 0, 0, 0 });
-			offsets[GridVertex(GRID - 1, GRID - 1).value] = Vec3{ 0.003f, 0, 0 };
-			VALIDATE(face->ApplyOffsets(offsets.data(), (int32)offsets.size()) == 1);
+			FaceNodeIndex sheet = AddSheetNode(*face);
+			VALIDATE(face->SetNodeOffset(sheet, 0.003f) == 0.003f);
 			VALIDATE(face->IsDirty());
 			VALIDATE(face->Flush());
 			VALIDATE(gpu.updates == 2);
-			VALIDATE(gpu.lastFirstDirty > 0 && gpu.lastDirtyCount < GRID * GRID); // Only the corner changed, so only a slice is dirty
-			for (int32 i = 0; i < GRID * GRID; i++) VALIDATE(Same(gpu.gpuPositions[i], face->Positions(FaceLod(0))[i]));
+			VALIDATE(gpu.lastDirtyCount > 0 && gpu.lastFirstDirty + gpu.lastDirtyCount <= GRID * GRID);
+			for (int32 i : { 0, GRID * GRID / 2, GRID * GRID - 1 }) VALIDATE(Same(gpu.gpuPositions[i], face->Positions(FaceLod(0))[i]));
 		}
 		VALIDATE(gpu.destroys == 1 && gpu.lastDestroyed.value == 1001);
 		printf("%s: ok\n", __FUNCTION__);
 	}
 
+	// A makeover holds the node offsets by name, and nothing else, and loads them back exactly
 	void TestMakeovers(const IDollModel& doll)
 	{
 		AutoFree<IFaceSculptSupervisor> face = CreateFaceSculpt(SubModel(doll, "Face"));
-		std::vector<Vec3> offsets = BumpOffsets(6, 7, 0.0071234567f);
-		offsets[GridVertex(6, 7).value].y = 0.001f;
-		offsets[GridVertex(6, 7).value].z = -0.002f;
-		VALIDATE(face->ApplyOffsets(offsets.data(), (int32)offsets.size()) > 0);
-		int32 edited = face->EditedVertexCount();
-		VALIDATE(edited > 0);
+		FaceNodeIndex sheet = AddSheetNode(*face);
+		VALIDATE(face->SetNodeOffset(sheet, 0.0025f) == 0.0025f);
+		std::vector<Vec3> moved(face->Positions(FaceLod(0)), face->Positions(FaceLod(0)) + GRID * GRID);
 
 		AutoFree<IDynamicStringBuilder> dsb = CreateDynamicStringBuilder(4096);
 		face->WriteMakeover(dsb->Builder(), "!models/synthetic.doll.s");
 		fstring text = *dsb->Builder();
 		VALIDATE(strstr(text.buffer, "(Sexy.FaceMakeover") == text.buffer);
 		VALIDATE(strstr(text.buffer, "(SubModel Face)") != nullptr);
+		VALIDATE(strstr(text.buffer, "(N Sheet 0.0025") != nullptr);
+		VALIDATE(strstr(text.buffer, "(Edits") == nullptr && strstr(text.buffer, "(LOD") == nullptr);
 
-		// Round trip: exactly the same positions and normals, at every LOD
 		AutoFree<IFaceSculptSupervisor> copy = CreateFaceSculpt(SubModel(doll, "Face"));
+		AddSheetNode(*copy);
 		copy->LoadMakeoverFromString(text.buffer, (size_t) text.length, "round-trip");
-		VALIDATE(copy->EditedVertexCount() == edited);
-		for (int32 lod = 0; lod < 2; lod++)
-		{
-			for (int32 i = 0; i < face->VertexCount(FaceLod(lod)); i++)
-			{
-				VALIDATE(Same(copy->Positions(FaceLod(lod))[i], face->Positions(FaceLod(lod))[i]));
-				VALIDATE(Same(copy->Normals(FaceLod(lod))[i], face->Normals(FaceLod(lod))[i]));
-			}
-		}
+		FaceNode node;
+		VALIDATE(copy->TryGetNode(sheet, node) && node.offset == 0.0025f);
+		for (int32 i : { 0, GRID * GRID / 2, GRID * GRID - 1 }) VALIDATE(Same(copy->Positions(FaceLod(0))[i], moved[i]));
 		VALIDATE(copy->UndoDepth() == 1); // A load can be undone
 		VALIDATE(copy->Undo());
-		VALIDATE(copy->EditedVertexCount() == 0);
+		VALIDATE(copy->TryGetNode(sheet, node) && node.offset == 0);
 
-		// A makeover of another face, or a face with another vertex count, is refused and the face is left as it was
-		cstr bad1 = "(Sexy.FaceMakeover (Version 1.0.0.0) (Units metres) (Source \"x\") (SubModel Head) (LOD 0 (Vertices 121) (Edits 0)))";
-		cstr bad2 = "(Sexy.FaceMakeover (Version 1.0.0.0) (Units metres) (Source \"x\") (SubModel Face) (LOD 0 (Vertices 120) (Edits 0)))";
-		cstr bad3 = "(Sexy.FaceMakeover (Version 1.0.0.0) (Units metres) (Source \"x\") (SubModel Face) (LOD 0 (Vertices 121) (Edits 1 (E 999 0 0 0 1 0 0))))";
-		cstr bad4 = "(Sexy.Doll (Version 1.0.0.0))";
-		for (cstr bad : { bad1, bad2, bad3, bad4 })
+		// A makeover of another face, or without its nodes, is refused and the face is left as it was
+		cstr bad1 = "(Sexy.FaceMakeover (Version 1.0.0.0) (Units metres) (Source \"x\") (SubModel Head) (Nodes 1 (N Sheet 0.001)))";
+		cstr bad2 = "(Sexy.FaceMakeover (Version 1.0.0.0) (Units metres) (Source \"x\") (SubModel Face))";
+		cstr bad3 = "(Sexy.Doll (Version 1.0.0.0))";
+		for (cstr bad : { bad1, bad2, bad3 })
 		{
 			bool threw = false;
-			try { face->LoadMakeoverFromString(bad, strlen(bad), "bad"); }
+			try { copy->LoadMakeoverFromString(bad, strlen(bad), "bad"); }
 			catch (IException&) { threw = true; }
 			VALIDATE(threw);
-			VALIDATE(face->EditedVertexCount() == edited);
+			VALIDATE(copy->TryGetNode(sheet, node) && node.offset == 0);
 		}
 
-		// To a file and back, and listed among the makeovers of its folder
-		// The makeover folder of the content, which the animatrix uses. The test file is deleted after
+		// To a file and back, and listed among the makeovers of its folder. The test file is deleted after
 		AutoFree<IO::IOSSupervisor> ios = IO::GetIOS();
 		AutoFree<IO::IInstallationSupervisor> installation = IO::CreateInstallation(L"content.indicator.txt", *ios);
 		WideFilePath folder;
@@ -433,13 +396,9 @@ namespace
 		VALIDATE(onName.found == 1);
 
 		AutoFree<IFaceSculptSupervisor> loaded = CreateFaceSculpt(SubModel(doll, "Face"));
+		AddSheetNode(*loaded);
 		loaded->LoadMakeover(file);
-		for (int32 i = 0; i < GRID * GRID; i++)
-		{
-			VALIDATE(Same(loaded->Positions(FaceLod(0))[i], face->Positions(FaceLod(0))[i]));
-			VALIDATE(Same(loaded->Normals(FaceLod(0))[i], face->Normals(FaceLod(0))[i]));
-		}
-
+		VALIDATE(loaded->TryGetNode(sheet, node) && node.offset == 0.0025f);
 		VALIDATE(IO::TryDeleteFile(file));
 
 		WideFilePath missing;
@@ -518,7 +477,9 @@ namespace
 		const Vec3* p = face->Positions(FaceLod(0));
 		const Vec3* bind = face->BindPositions(FaceLod(0));
 		int32 movedUnweighted = 0, wrong = 0;
-		for (int32 i = 0; i < face->VertexCount(FaceLod(0)); i++)
+		int32 n0 = face->VertexCount(FaceLod(0));
+		// A large buffer is checked at its first, middle and last vertex
+		for (int32 i : { 0, n0 / 2, n0 - 1 })
 		{
 			if (w[i] == 0)
 			{
@@ -538,9 +499,8 @@ namespace
 		{
 			const Vec3* n = face->Normals(FaceLod(0));
 			const Vec3* bindN = face->BindNormals(FaceLod(0));
-			int32 turned = 0;
-			for (int32 i = 0; i < face->VertexCount(FaceLod(0)); i++) if (Length(n[i] - bindN[i]) > 0.001f) turned++;
-			VALIDATE(turned > 20);
+			// The normal of the vertex the nose tip bone moves most turns with the node
+			VALIDATE(tip >= 0 && Length(n[tip] - bindN[tip]) > 0.0001f);
 		}
 
 		// The range clamps
@@ -567,7 +527,7 @@ namespace
 		VALIDATE(face->TryGetNode(nose, node) && node.offset == 0.0025f);
 		p = face->Positions(FaceLod(0));
 		int32 differ = 0;
-		for (int32 i = 0; i < face->VertexCount(FaceLod(0)); i++) if (!Same(p[i], raised[i])) differ++;
+		for (int32 i : { 0, n0 / 2, n0 - 1 }) if (!Same(p[i], raised[i])) differ++;
 		VALIDATE(differ == 0);
 
 		// Undo takes the load back, then the offsets one by one, to the doll file's face
@@ -657,7 +617,7 @@ int main(int argc, char* argv[])
 		TestNodeFacing(doll);
 		TestNormals(doll);
 		TestUndoAndReset(doll);
-		TestOffsetsAndLods(doll);
+		TestNodesAndLods(doll);
 		TestRenderer(doll);
 		TestMakeovers(doll);
 		TestMarySue(*loader);

@@ -2181,6 +2181,65 @@ namespace
 			return true;
 		}
 
+		bool TryGetFaceSkinning(Matrix4x4* boneSkinMatrices, int32* foldTargets, int32 capacity, int32& boneCount) const override
+		{
+			boneCount = 0;
+			if (!hasDoll) return false;
+
+			ROID id = bodyId;
+			for (int32 i = 0; i < followerEntityCount; i++)
+			{
+				if (config.doll.face.length() > 0 && Eq(followerSubModels[i], config.doll.face))
+				{
+					id = followerIds[i];
+					break;
+				}
+			}
+
+			auto skeleton = API::ForISkeletonComponent::Get(id);
+			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+			auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
+			if (!pose || !subModel) return false;
+
+			int32 nBones = pose->BoneCount();
+			boneCount = nBones;
+			if (!boneSkinMatrices && !foldTargets) return true; // The caller only asks for the bone count
+			if (!boneSkinMatrices || !foldTargets || capacity < nBones) return false;
+
+			for (int32 b = 0; b < nBones; b++)
+			{
+				boneSkinMatrices[b] = pose->GetSkinMatrix(b);
+				foldTargets[b] = b;
+			}
+
+			HString patterns;
+			for (int32 i = 0; i < config.doll.skinFoldCount; i++)
+			{
+				auto& f = config.doll.skinFolds[i];
+				if (EqI(f.subModel.c_str(), config.doll.face.c_str()))
+				{
+					char joined[4096];
+					SafeFormat(joined, "%s %s", patterns.c_str(), f.helperBones.c_str());
+					patterns = joined;
+				}
+			}
+
+			if (patterns.length() > 0)
+			{
+				std::vector<int32> targets((size_t)nBones, 0);
+				try
+				{
+					(void) Dolls::Skinning::MapSkinFolds(subModel->GetBoneArray(), patterns.c_str(), targets.data(), nBones);
+					for (int32 b = 0; b < nBones; b++) foldTargets[b] = targets[b];
+				}
+				catch (IException&)
+				{
+					// The folds were refused when the doll was bound, so this does not happen. Skin unfolded if it does
+				}
+			}
+			return true;
+		}
+
 		bool TryGetSubModelMeshName(cstr subModel, HString& meshName) const override
 		{
 			if (!hasDoll || subModel == nullptr) return false;

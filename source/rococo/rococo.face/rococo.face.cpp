@@ -146,7 +146,6 @@ namespace
 	{
 		std::vector<Vec3> positions;
 		std::vector<Vec3> normals;
-		std::vector<Vec3> basePositions;
 		std::vector<float> nodeOffsets;
 	};
 
@@ -168,6 +167,7 @@ namespace
 		float offset = 0;
 		Vec3 facing{ 1, 0, 0 }; // Unit length, model space
 		std::vector<NodeVertex> vertices;
+		int32 anchorVertex = -1; // The LOD0 vertex with the greatest weight on the bone itself, chosen once in AddNode
 	};
 
 	bool IsNodeName(cstr name)
@@ -211,9 +211,8 @@ namespace
 		std::vector<Dolls::Geometry::Influence> lod0Influences;
 		std::vector<int32> lod0InfluenceStart; // Vertex i has the influences lod0InfluenceStart[i] to lod0InfluenceStart[i + 1] - 1
 
-		// LOD0 is the sum of two layers: basePositions, the doll file's with the offsets and makeover edits, and nodeField, what the nodes give it.
-		// lods[0].positions[i] is always basePositions[i] + nodeField[i], so with every node at 0 the positions are the base positions exactly
-		std::vector<Vec3> basePositions;
+		// LOD0 is the doll file's positions plus nodeField, what the nodes give it.
+		// lods[0].positions[i] is always bindPositions[i] + nodeField[i], so with every node at 0 the positions are the doll file's exactly
 		std::vector<Vec3> nodeField;
 		std::vector<Node> nodes;
 
@@ -303,7 +302,6 @@ namespace
 			}
 			lod0InfluenceStart.push_back((int32)lod0Influences.size());
 
-			basePositions = lods[0].positions;
 			nodeField.assign(lods[0].positions.size(), Vec3{ 0, 0, 0 });
 
 			const auto& p0 = lods[0].bindPositions;
@@ -425,7 +423,7 @@ namespace
 				{
 					continue;
 				}
-				// A group whose triangles did not move keeps the doll file's normals bit for bit, so EditedVertexCount and the makeovers count only the vertices the edit reached
+				// A group whose triangles did not move keeps the doll file's normals bit for bit, so EditedVertexCount counts only the vertices the edit reached
 				Vec3 unit;
 				Vec3 newNormal = !Differs(now, then) ? l0.bindNormals[i] : (TryNormalize(l0.bindNormals[i] + (now - then), unit) ? unit : l0.bindNormals[i]);
 				if (newNormal.x != l0.normals[i].x || newNormal.y != l0.normals[i].y || newNormal.z != l0.normals[i].z)
@@ -578,7 +576,7 @@ namespace
 			std::vector<float> offsets;
 			offsets.reserve(nodes.size());
 			for (const auto& node : nodes) offsets.push_back(node.offset);
-			undo.push_back(Snapshot{ lods[0].positions, lods[0].normals, basePositions, std::move(offsets) });
+			undo.push_back(Snapshot{ lods[0].positions, lods[0].normals, std::move(offsets) });
 		}
 
 		void BeginStroke() override
@@ -590,37 +588,6 @@ namespace
 		void EndStroke() override
 		{
 			isInStroke = false;
-		}
-
-		int32 ApplyOffsets(const Vec3* offsets, int32 count) override
-		{
-			auto& p = lods[0].positions;
-			if (count < 0 || count > (int32)p.size() || (count > 0 && offsets == nullptr))
-			{
-				Throw(0, "%s: %d offsets given for %d vertices", __ROCOCO_FUNCTION__, count, (int32)p.size());
-			}
-
-			for (int32 i = 0; i < count; i++)
-			{
-				if (!IsFinite(offsets[i])) Throw(0, "%s: offset %d is not finite", __ROCOCO_FUNCTION__, i);
-			}
-
-			if (!isInStroke) PushUndo();
-
-			int32 moved = 0, first = count, last = -1;
-			for (int32 i = 0; i < count; i++)
-			{
-				if (LengthSq(offsets[i]) == 0) continue;
-				basePositions[i] = basePositions[i] + offsets[i];
-				p[i] = basePositions[i] + nodeField[i];
-				moved++;
-				first = min(first, i);
-				last = max(last, i);
-			}
-
-			if (moved > 0) RecomputeNormals(first, last);
-			else if (!isInStroke) undo.pop_back();
-			return moved;
 		}
 
 		// ---- Nodes ----
@@ -723,6 +690,24 @@ namespace
 				}
 			}
 
+			// The anchor of the handle: the LOD0 vertex the bone itself moves most
+			{
+				int32 bestWeight = 0;
+				for (int32 i = 0; i < n0; i++)
+				{
+					int32 w = 0;
+					for (int32 k = lod0InfluenceStart[i]; k < lod0InfluenceStart[i + 1]; k++)
+					{
+						if (lod0Influences[k].boneId == bone) w += lod0Influences[k].weight;
+					}
+					if (w > bestWeight)
+					{
+						bestWeight = w;
+						node.anchorVertex = i;
+					}
+				}
+			}
+
 			if (node.vertices.empty())
 			{
 				Throw(0, "%s: node %s: no vertex of LOD0 of %s has weight on bone %s or its descendants, so the node would move nothing", __ROCOCO_FUNCTION__, name, subModelName.c_str(), boneNames[bone].c_str());
@@ -771,6 +756,53 @@ namespace
 			result.position = NodePosition(node);
 			result.facing = node.facing;
 			result.vertexCount = (int32)node.vertices.size();
+			result.anchorVertex = FaceVertexIndex(node.anchorVertex);
+			return true;
+		}
+
+		bool TryGetNodeAnchor(FaceNodeIndex index, ArrayInternal<Matrix4x4> boneSkinMatrices, ArrayInternal<int32> foldTargets, Vec3& position, Vec3& normal) const override
+		{
+			position = Vec3{ 0, 0, 0 };
+			normal = Vec3{ 0, 0, 0 };
+			if (!IsNode(index)) return false;
+			const Node& node = nodes[index.value];
+			int32 v = node.anchorVertex;
+			if (v < 0 || v >= (int32)lods[0].positions.size() || v + 1 >= (int32)lod0InfluenceStart.size()) return false;
+
+			// The influences of the vertex as the doll file has them, folded as the skin is
+			std::vector<Dolls::Geometry::Influence> influences;
+			for (int32 k = lod0InfluenceStart[v]; k < lod0InfluenceStart[v + 1]; k++)
+			{
+				influences.push_back(lod0Influences[k]);
+			}
+
+			auto weights = Dolls::Skinning::SelectTopInfluences(influences.data(), (int32)influences.size(), { foldTargets.data, foldTargets.nElements });
+
+			// The current edited vertex, which is what the host uploads to the skinned mesh
+			Vec3 p = lods[0].positions[v];
+			Vec3 n = lods[0].normals[v];
+
+			Vec3 skinnedP{ 0, 0, 0 }, skinnedN{ 0, 0, 0 };
+			int32 total = 0;
+			for (int k = 0; k < 4; k++) total += weights.weight[k];
+			if (total <= 0) return false;
+
+			for (int k = 0; k < 4; k++)
+			{
+				if (weights.weight[k] == 0) continue;
+				int32 bone = weights.bone[k];
+				if (bone < 0 || (size_t)bone >= boneSkinMatrices.nElements) return false;
+				float w = weights.weight[k] / 65535.0f;
+				const Matrix4x4& m = boneSkinMatrices.data[bone];
+				Vec4 tp = m * Vec4{ p.x, p.y, p.z, 1.0f };
+				Vec4 tn = m * Vec4{ n.x, n.y, n.z, 0.0f };
+				skinnedP = skinnedP + Vec3{ tp.x, tp.y, tp.z } * w;
+				skinnedN = skinnedN + Vec3{ tn.x, tn.y, tn.z } * w;
+			}
+
+			position = skinnedP;
+			Vec3 unit{ 0, 0, 0 };
+			normal = TryNormalize(skinnedN, unit) ? unit : n;
 			return true;
 		}
 
@@ -804,7 +836,7 @@ namespace
 				if (Differs(field[i], nodeField[i]))
 				{
 					nodeField[i] = field[i];
-					p[i] = basePositions[i] + field[i];
+					p[i] = lods[0].bindPositions[i] + field[i];
 					first = min(first, i);
 					last = max(last, i);
 				}
@@ -871,21 +903,11 @@ namespace
 			return true;
 		}
 
-		bool HasNodeOffsets() const
-		{
-			for (const auto& node : nodes)
-			{
-				if (node.offset != 0) return true;
-			}
-			return false;
-		}
-
 		bool Undo() override
 		{
 			if (undo.empty()) return false;
 			lods[0].positions = undo.back().positions;
 			lods[0].normals = undo.back().normals;
-			basePositions = undo.back().basePositions;
 			for (size_t k = 0; k < nodes.size() && k < undo.back().nodeOffsets.size(); k++)
 			{
 				nodes[k].offset = undo.back().nodeOffsets[k];
@@ -907,7 +929,6 @@ namespace
 			PushUndo();
 			lods[0].positions = lods[0].bindPositions;
 			lods[0].normals = lods[0].bindNormals;
-			basePositions = lods[0].bindPositions;
 			nodeField.assign(nodeField.size(), Vec3{ 0, 0, 0 });
 			for (auto& node : nodes) node.offset = 0;
 			groupNormal = groupBindNormal;
@@ -1001,36 +1022,11 @@ namespace
 
 		void WriteMakeover(StringBuilder& sb, cstr sourceDoll) const override
 		{
-			const auto& l0 = lods[0];
-
-			// The vertex edits are of the base layer, without the nodes, which the offsets put back. With a node off 0 the normals are recomputed as the makeover loads, so only moved vertices are written
-			bool hasNodeOffsets = HasNodeOffsets();
-			auto isWritten = [&](int32 i)
-			{
-				return Differs(basePositions[i], l0.bindPositions[i]) || (!hasNodeOffsets && Differs(l0.normals[i], l0.bindNormals[i]));
-			};
-
-			int32 edits = 0;
-			for (int32 i = 0; i < (int32)l0.positions.size(); i++)
-			{
-				if (isWritten(i)) edits++;
-			}
-
 			sb << "(" << MAKEOVER_ROOT << " (Version 1.0.0.0) (Units metres)\n";
 			sb << " (Source \"";
 			AppendEscapedSexyString(sb, sourceDoll ? sourceDoll : "");
 			sb << "\")\n";
 			sb.AppendFormat(" (SubModel %s)\n", subModelName.c_str());
-			sb.AppendFormat(" (LOD 0 (Vertices %d)\n", (int32)l0.positions.size());
-			sb.AppendFormat("  (Edits %d\n", edits);
-			for (int32 i = 0; i < (int32)l0.positions.size(); i++)
-			{
-				if (!isWritten(i)) continue;
-				const Vec3& p = basePositions[i];
-				const Vec3& n = l0.normals[i];
-				sb.AppendFormat("   (E %d %.9g %.9g %.9g %.9g %.9g %.9g)\n", i, p.x, p.y, p.z, n.x, n.y, n.z);
-			}
-			sb << "  )\n )\n";
 
 			sb.AppendFormat(" (Nodes %d", (int32)nodes.size());
 			for (const auto& node : nodes)
@@ -1097,19 +1093,6 @@ namespace
 			Throw(root, "Expecting (%s ...)", keyword);
 		}
 
-		static const ISExpression* FindChild(cr_sex root, cstr keyword)
-		{
-			for (int32 i = 1; i < root.NumberOfElements(); i++)
-			{
-				cr_sex s = root[i];
-				if (IsCompound(s) && s.NumberOfElements() > 0 && IsAtomic(s[0]) && Eq(s[0].c_str(), keyword))
-				{
-					return &s;
-				}
-			}
-			return nullptr;
-		}
-
 		void ApplyMakeover(cr_sex root)
 		{
 			if (!IsCompound(root) || root.NumberOfElements() < 1)
@@ -1126,65 +1109,29 @@ namespace
 				Throw(sSub, "The makeover is of sub model %s, not %s", sSub[1].c_str(), subModelName.c_str());
 			}
 
-			cr_sex sLod = Child(root, "LOD");
-			if (sLod.NumberOfElements() != 4) Throw(sLod, "Expecting (LOD 0 (Vertices <n>) (Edits <n> ...))");
-			if (GetInt(sLod[1], "LOD index") != 0) Throw(sLod[1], "Only LOD 0 is edited");
-
-			cr_sex sVertices = sLod[2];
-			Expect(sVertices, 0, "Vertices");
-			if (sVertices.NumberOfElements() != 2) Throw(sVertices, "Expecting (Vertices <n>)");
-			int32 nVertices = GetInt(sVertices[1], "Vertices");
+			// The nodes, read all first, so a bad file leaves the face as it was
 			auto& l0 = lods[0];
-			if (nVertices != (int32)l0.positions.size())
-			{
-				Throw(sVertices, "The makeover has %d vertices, the face %d", nVertices, (int32)l0.positions.size());
-			}
-
-			cr_sex sEdits = sLod[3];
-			Expect(sEdits, 0, "Edits");
-			if (sEdits.NumberOfElements() < 2) Throw(sEdits, "Expecting (Edits <n> (E ...)...)");
-			int32 nEdits = GetInt(sEdits[1], "Edits");
-			if (nEdits != sEdits.NumberOfElements() - 2) Throw(sEdits, "Expecting %d edits, found %d", nEdits, sEdits.NumberOfElements() - 2);
-
-			// Read all first, so a bad file leaves the face as it was
-			std::vector<Vec3> newPositions = l0.bindPositions;
-			std::vector<Vec3> newNormals = l0.bindNormals;
-			for (int32 i = 0; i < nEdits; i++)
-			{
-				cr_sex e = sEdits[i + 2];
-				if (!IsCompound(e) || e.NumberOfElements() != 8) Throw(e, "Expecting (E <vertex> px py pz nx ny nz)");
-				Expect(e, 0, "E");
-				int32 v = GetInt(e[1], "vertex");
-				if (v < 0 || v >= nVertices) Throw(e[1], "Vertex %d is out of range", v);
-				newPositions[v] = Vec3{ GetFloat(e[2], "px"), GetFloat(e[3], "py"), GetFloat(e[4], "pz") };
-				newNormals[v] = Vec3{ GetFloat(e[5], "nx"), GetFloat(e[6], "ny"), GetFloat(e[7], "nz") };
-			}
-
-			// The nodes, optional, as a makeover of a face with no nodes has none
 			std::vector<float> newOffsets(nodes.size(), 0.0f);
-			if (const ISExpression* sNodes = FindChild(root, "Nodes"))
+			cr_sex sNodes = Child(root, "Nodes");
+			if (sNodes.NumberOfElements() < 2) Throw(sNodes, "Expecting (Nodes <n> (N <name> <offset>)...)");
+			int32 nNodes = GetInt(sNodes[1], "Nodes");
+			if (nNodes != sNodes.NumberOfElements() - 2) Throw(sNodes, "Expecting %d nodes, found %d", nNodes, sNodes.NumberOfElements() - 2);
+			for (int32 i = 0; i < nNodes; i++)
 			{
-				if (sNodes->NumberOfElements() < 2) Throw(*sNodes, "Expecting (Nodes <n> (N <name> <offset>)...)");
-				int32 nNodes = GetInt((*sNodes)[1], "Nodes");
-				if (nNodes != sNodes->NumberOfElements() - 2) Throw(*sNodes, "Expecting %d nodes, found %d", nNodes, sNodes->NumberOfElements() - 2);
-				for (int32 i = 0; i < nNodes; i++)
+				cr_sex sNode = sNodes[i + 2];
+				if (!IsCompound(sNode) || sNode.NumberOfElements() != 3 || !IsAtomic(sNode[1])) Throw(sNode, "Expecting (N <name> <offset>)");
+				Expect(sNode, 0, "N");
+				float offset = GetFloat(sNode[2], "offset");
+				FaceNodeIndex k = FindNode(sNode[1].c_str());
+				if (k)
 				{
-					cr_sex sNode = (*sNodes)[i + 2];
-					if (!IsCompound(sNode) || sNode.NumberOfElements() != 3 || !IsAtomic(sNode[1])) Throw(sNode, "Expecting (N <name> <offset>)");
-					Expect(sNode, 0, "N");
-					float offset = GetFloat(sNode[2], "offset");
-					FaceNodeIndex k = FindNode(sNode[1].c_str());
-					if (k)
-					{
-						newOffsets[k.value] = clamp(offset, nodes[k.value].minOffset, nodes[k.value].maxOffset);
-					}
+					newOffsets[k.value] = clamp(offset, nodes[k.value].minOffset, nodes[k.value].maxOffset);
 				}
 			}
 
 			PushUndo();
-			basePositions = newPositions;
-			l0.positions.swap(newPositions);
-			l0.normals.swap(newNormals);
+			l0.positions = l0.bindPositions;
+			l0.normals = l0.bindNormals;
 			nodeField.assign(nodeField.size(), Vec3{ 0, 0, 0 });
 			for (size_t k = 0; k < nodes.size(); k++) nodes[k].offset = newOffsets[k];
 

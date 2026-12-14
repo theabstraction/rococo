@@ -521,6 +521,9 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual bool IsFaceView() const = 0;
 		// Her model matrix while the face view is on, model to world. False if the face view is off or there is no doll
 		[[nodiscard]] virtual bool TryGetFaceViewModelMatrix(Matrix4x4& model) const = 0;
+		// The skinning of her face as the GPU draws it now: boneSkinMatrices[b] is the skinning matrix of bone b of her face (ISkeletonPose::GetSkinMatrix), and foldTargets[b] the bone that bone b's weights are folded into.
+		// boneCount bones are written if both arrays hold at least that many. False if there is no doll or an array is too small
+		[[nodiscard]] virtual bool TryGetFaceSkinning(Matrix4x4* boneSkinMatrices, int32* foldTargets, int32 capacity, int32& boneCount) const = 0;
 		// The name of the skinned renderer mesh of a sub model of the doll, the body or a follower, as the doll house names it. False if the doll has no such sub model
 		[[nodiscard]] virtual bool TryGetSubModelMeshName(cstr subModel, HString& meshName) const = 0;
 		virtual void Free() = 0;

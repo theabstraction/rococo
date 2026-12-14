@@ -102,6 +102,7 @@ namespace Rococo::Face
 		Vec3 position;      // bindOrigin + axis * offset, where a host draws the handle
 		Vec3 facing;        // Unit length, model space: the way the landmark faces, so a host hides the handle when it faces away from the camera
 		int32 vertexCount;  // The vertices of LOD0 that the node moves, those with weight on the bone or its descendants
+		FaceVertexIndex anchorVertex; // The vertex of LOD0 that the node's bone moves most: the one with the greatest weight on the bone itself, chosen once when the node is added (the lowest index on a tie). Invalid if no vertex has weight on the bone
 	};
 
 	// The editable face. Created from a face sub model with CreateFaceSculpt, which copies what it needs, so the sub model need not outlive it.
@@ -137,10 +138,6 @@ namespace Rococo::Face
 		virtual void BeginStroke() = 0;
 		virtual void EndStroke() = 0;
 
-		// For procedural generators: adds offsets[i] to vertex i of LOD0, for i in 0 to count - 1. Recomputes the normals. Returns the number of vertices moved.
-		// Throws if count is more than the vertices of LOD0, or an offset is not finite
-		virtual int32 ApplyOffsets(const Vec3* offsets, int32 count) = 0;
-
 		// ---- Nodes ----
 
 		// Adds a node at offset 0 and returns its index, 0, 1, 2 ... in the order added. Throws if the spec is invalid, the name is taken, the bone is not a bone of the face,
@@ -149,6 +146,12 @@ namespace Rococo::Face
 		[[nodiscard]] virtual int32 NodeCount() const = 0;
 		// False if the index is out of range. The strings are valid for the life of the sculpt
 		[[nodiscard]] virtual bool TryGetNode(FaceNodeIndex index, FaceNode& node) const = 0;
+
+		// The anchor vertex of the node (FaceNode::anchorVertex) as the GPU draws it: its current edited position and normal of LOD0, node offsets included,
+		// skinned by linear blend skinning with the four heaviest influences, as the skinned vertex shaders do. boneSkinMatrices[b] is the skinning matrix of bone b of the face,
+		// ISkeletonPose::GetSkinMatrix(b). foldTargets, if given, moves each influence to its fold target first, as BuildSubModelSkin does for the helper bones (MapSkinFolds);
+		// pass none if the skin is not folded. The normal is skinned as a direction and normalized. False if the node is out of range, has no anchor vertex, or the matrices do not cover its bones
+		[[nodiscard]] virtual bool TryGetNodeAnchor(FaceNodeIndex node, ArrayInternal<Matrix4x4> boneSkinMatrices, ArrayInternal<int32> foldTargets, Vec3& position, Vec3& normal) const = 0;
 		// The node with the name, ignoring case, else FaceNodeIndex::Invalid()
 		[[nodiscard]] virtual FaceNodeIndex FindNode(cstr name) const = 0;
 
@@ -184,13 +187,13 @@ namespace Rococo::Face
 
 		// ---- Makeovers ----
 
-		// The makeover as an s-expression, (Sexy.FaceMakeover ...): the vertex edits of LOD0, positions and normals, nine significant digits, and the offset of each node by name, (Nodes <n> (N <name> <offset>) ...),
-		// so it loads back exactly. The positions exclude what the nodes give, as the nodes are put back by offset. sourceDoll is recorded, such as !models/MarySue.doll.s
+		// The makeover as an s-expression, (Sexy.FaceMakeover ...), holding the offset of each node by name, (Nodes <n> (N <name> <offset>) ...), which is the whole face state,
+		// so it loads back exactly. sourceDoll is recorded, such as !models/MarySue.doll.s
 		virtual void WriteMakeover(Strings::StringBuilder& sb, cstr sourceDoll) const = 0;
 		// Writes the makeover to the file, making its folder if need be. Throws on failure
 		virtual void SaveMakeover(crwstr sysPath, cstr sourceDoll) const = 0;
 
-		// Puts the makeover on the face, replacing any edits and node offsets; it can be undone. The sub model name and the vertex count of LOD0 must match. A node the face lacks is ignored, and an offset is clamped to the node's range, so a makeover outlives changes to the node configuration. Throws, leaving the face as it was, if the text is not a makeover of the face
+		// Puts the makeover on the face, replacing the node offsets; it can be undone. The sub model name must match. A node the face lacks is ignored, and an offset is clamped to the node's range, so a makeover outlives changes to the node configuration. Throws, leaving the face as it was, if the text is not a makeover of the face
 		virtual void LoadMakeoverFromString(cstr text, size_t length, cstr sourceName) = 0;
 		virtual void LoadMakeover(crwstr sysPath) = 0;
 	};

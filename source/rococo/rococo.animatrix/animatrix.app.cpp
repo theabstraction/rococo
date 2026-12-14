@@ -17,6 +17,7 @@
 #include <components/rococo.ecs.h>
 #include <math.h>
 #include <mutex>
+#include <vector>
 #include <stdarg.h>
 #include <string.h>
 
@@ -1134,8 +1135,30 @@ namespace
 		static constexpr float MAX_NODE_PIXELS = 24.0f;
 		static constexpr float NODE_OCCLUSION = 0.02f;  // A node more than this many metres behind her skin under it, as from behind her head, is hidden. Bones lie under the skin, the nose tip some 8 mm
 
-		// True if the node's facing, turned into the world by her current model matrix, points towards the camera. A node facing away is hidden and cannot be picked
-		bool IsNodeFrontFacing(const Face::FaceNode& node) const
+		// Where the node's handle is on her face, and the way it faces, in model space: the anchor vertex of the node, the LOD0 vertex its bone moves most,
+		// skinned by the current bone matrices of her face as the GPU skins it, node offsets and edits included. If there is no such vertex, the bone's bind origin plus offset, and the node's facing
+		bool GetNodeHandlePose(const Face::IFaceSculpt& sculpt, Face::FaceNodeIndex index, const Face::FaceNode& node, Vec3& position, Vec3& facing) const
+		{
+			position = node.position;
+			facing = node.facing;
+
+			std::vector<Matrix4x4> skin;
+			std::vector<int32> folds;
+			int32 boneCount = 0;
+			if (!stage->TryGetFaceSkinning(nullptr, nullptr, 0, boneCount) || boneCount <= 0) return false;
+			skin.assign((size_t)boneCount, Matrix4x4::Identity());
+			folds.assign((size_t)boneCount, 0);
+			if (!stage->TryGetFaceSkinning(skin.data(), folds.data(), boneCount, boneCount)) return false;
+
+			Vec3 p{ 0, 0, 0 }, n{ 0, 0, 0 };
+			if (!sculpt.TryGetNodeAnchor(index, { skin.data(), skin.size() }, { folds.data(), folds.size() }, p, n)) return false;
+			position = p;
+			facing = n;
+			return true;
+		}
+
+		// True if the normal of the node's anchor vertex, skinned and turned into the world by her current model matrix, points towards the camera. A node facing away is hidden and cannot be picked
+		bool IsNodeFrontFacing(Face::FaceNodeIndex index, const Face::FaceNode& node) const
 		{
 			Matrix4x4 worldToScreen, screenToWorld;
 			Vec3 eye{ 0, 0, 0 };
@@ -1146,8 +1169,13 @@ namespace
 				return false;
 			}
 
-			Vec4 f = model * Vec4{ node.facing.x, node.facing.y, node.facing.z, 0.0f };
-			Vec3 world = ModelToWorldPoint(model, node.position);
+			auto* sculpt = faceStudio->Sculpt();
+			Vec3 position{ 0, 0, 0 }, facing{ 0, 0, 0 };
+			if (sculpt) GetNodeHandlePose(*sculpt, index, node, position, facing);
+			else { position = node.position; facing = node.facing; }
+
+			Vec4 f = model * Vec4{ facing.x, facing.y, facing.z, 0.0f };
+			Vec3 world = ModelToWorldPoint(model, position);
 			return Dot(Vec3{ f.x, f.y, f.z }, eye - world) > 0.0f;
 		}
 
@@ -1158,12 +1186,19 @@ namespace
 			auto* sculpt = faceStudio->Sculpt();
 			Face::FaceNode node;
 			float depth, pixelsPerMetre;
-			if (!sculpt || !sculpt->TryGetNode(index, node) || !TryProjectModelPointF(node.position, centre, depth, pixelsPerMetre))
+			if (!sculpt || !sculpt->TryGetNode(index, node))
 			{
 				return false;
 			}
 
-			if (!IsNodeFrontFacing(node))
+			Vec3 handlePosition{ 0, 0, 0 }, handleFacing{ 0, 0, 0 };
+			GetNodeHandlePose(*sculpt, index, node, handlePosition, handleFacing);
+			if (!TryProjectModelPointF(handlePosition, centre, depth, pixelsPerMetre))
+			{
+				return false;
+			}
+
+			if (!IsNodeFrontFacing(index, node))
 			{
 				return false;
 			}
