@@ -201,7 +201,6 @@ namespace
 		case EAnimatrixAction::CameraOrbit: return t.camera == ECameraMode::Orbit;
 		case EAnimatrixAction::ViewSpin: return t.isSpinning;
 		case EAnimatrixAction::ToggleBones: return t.showBones;
-		case EAnimatrixAction::FaceMirror: return t.isBrushMirrored;
 		default: return false;
 		}
 	}
@@ -231,7 +230,6 @@ namespace
 		case EAnimatrixAction::TabWalk:
 		case EAnimatrixAction::TabRun:
 		case EAnimatrixAction::TabBody:
-		case EAnimatrixAction::FaceMirror:
 		case EAnimatrixAction::FileMenu:
 		case EAnimatrixAction::ModeLocomotion:
 		case EAnimatrixAction::ModeFace:
@@ -351,6 +349,9 @@ namespace
 		int32 pageHeights[TAB_COUNT] = { 0 };
 		int32 buildingPage = ALWAYS_ON_PAGE;
 		IGRWidget* rowParent = nullptr;
+		IGRWidgetDivision* lastRow = nullptr;        // The row AddRowDivision made last
+		IGRWidgetDivision* locomotionRows[8] = { nullptr }; // The rows of the Locomotion mode above the pages: play, gait, the sliders and the tab strip. Hidden in the Face mode
+		int32 locomotionRowCount = 0;
 		EPanelTab selectedTab = EPanelTab::Stage;
 
 		// The toolbar, its File menu, and the mode it shows
@@ -361,8 +362,6 @@ namespace
 		IGRWidgetText* faceTexts[3] = { nullptr };
 		HString faceLines[3];
 		HString lastMakeover;
-		IGRWidgetText* stageFaceText = nullptr;     // The face row of the Stage tab
-		HString lastStageFace;
 
 		// The mouse: where it is, and the tuning whose slider the left button went down on, which stays active until it comes up
 		Vec2i cursor{ -1, -1 };
@@ -432,6 +431,7 @@ namespace
 		IGRWidgetDivision& AddRowDivision(int32 height)
 		{
 			auto& row = CreateDivision(rowParent ? *rowParent : panel->Widget());
+			lastRow = &row;
 			row.Panel().SetExpandToParentHorizontally().SetConstantHeight(height).SetLayoutDirection(ELayoutDirection::LeftToRight);
 			MakeBackgroundTransparent(row.Panel());
 			if (buildingPage != ALWAYS_ON_PAGE)
@@ -641,13 +641,18 @@ namespace
 				SetColour(titleText->Panel(), EGRSchemeColourSurface::NAME_TEXT, HEADER_TEXT_COLOUR);
 			}
 
-			// Always on show, whatever the tab, so the gait, the slow motion and the see through body are at hand while the sliders of the walk are tried
+			// The Locomotion mode, whatever its tab, so the gait, the slow motion and the see through body are at hand while the sliders of the walk are tried. Hidden in the Face mode
 			AddButtonRow("Play", ERowKind::Toggle, { ButtonSpec{ "Pause", EAnimatrixAction::PauseResume }, ButtonSpec{ "Step .", EAnimatrixAction::SingleStep }, ButtonSpec{ "Bones B", EAnimatrixAction::ToggleBones } });
+			locomotionRows[locomotionRowCount++] = lastRow;
 			AddButtonRow("Gait", ERowKind::Choice, { ButtonSpec{ "Idle", EAnimatrixAction::SpeedIdle }, ButtonSpec{ "Walk", EAnimatrixAction::SpeedWalk }, ButtonSpec{ "Jog", EAnimatrixAction::SpeedJog }, ButtonSpec{ "Run", EAnimatrixAction::SpeedRun }, ButtonSpec{ "Sprint", EAnimatrixAction::SpeedSprint } });
+			locomotionRows[locomotionRowCount++] = lastRow;
 			AddSlider("Speed", EAnimatrixSetting::Speed, 0.0, 6.0, 0.1, 1.0, "%.1f m/s");
+			locomotionRows[locomotionRowCount++] = lastRow;
 			if (sliderCount > 0) sliders[sliderCount - 1].showsBothUnits = true; // Metres a second and miles an hour
 			AddSlider("Time scale", EAnimatrixSetting::TimeScale, 0.05, 2.0, 0.05, 1.0, "x%.2f");
+			locomotionRows[locomotionRowCount++] = lastRow;
 			AddSlider("Transparency", EAnimatrixSetting::BodyTransparency, 0.0, 100.0, 1.0, 0.01, "%.0f%%");
+			locomotionRows[locomotionRowCount++] = lastRow;
 
 			// The tab strip, as the HV editor's: the tab on show is pressed
 			{
@@ -658,6 +663,7 @@ namespace
 				AddButton(strip.Widget(), ButtonSpec{ "Run/Sprint", EAnimatrixAction::TabRun }, TAB_WIDTH);
 				AddButton(strip.Widget(), ButtonSpec{ "Torso/Arms", EAnimatrixAction::TabBody }, TAB_WIDTH);
 				AddButton(strip.Widget(), ButtonSpec{ "Hide", EAnimatrixAction::TogglePanel }, PANEL_WIDTH - 2 * PANEL_PADDING - 4 * TAB_WIDTH - 2);
+				locomotionRows[locomotionRowCount++] = lastRow;
 			}
 
 			BeginPage(EPanelTab::Stage);
@@ -672,10 +678,6 @@ namespace
 			AddButtonRow("Camera", ERowKind::Choice, { ButtonSpec{ "Side 1", EAnimatrixAction::CameraSide }, ButtonSpec{ "3/4 2", EAnimatrixAction::CameraThreeQuarter }, ButtonSpec{ "Front 3", EAnimatrixAction::CameraFront }, ButtonSpec{ "Orbit 4", EAnimatrixAction::CameraOrbit } });
 			AddButtonRow("Turn her", ERowKind::Choice, { ButtonSpec{ "-15 deg", EAnimatrixAction::ViewTurnRight }, ButtonSpec{ "+15 deg", EAnimatrixAction::ViewTurnLeft }, ButtonSpec{ "0 deg", EAnimatrixAction::ViewReset }, ButtonSpec{ "Spin", EAnimatrixAction::ViewSpin } });
 
-			// Her face, any makeover of content/save/makeovers/ or (Default), the face of the doll file
-			AddHeader("Face");
-			AddButtonRow("Makeover", ERowKind::Choice, { ButtonSpec{ "< Face", EAnimatrixAction::MakeoverPrevious }, ButtonSpec{ "Face >", EAnimatrixAction::MakeoverNext } });
-			stageFaceText = &AddReadOnly("Wearing");
 
 			AddHeader("Telemetry");
 			cstr telemetryNames[TELEMETRY_LINES] = { "Speed", "Time", "Steps", "Left foot", "Right foot", "Pelvis", "View", "Skeleton" };
@@ -712,7 +714,7 @@ namespace
 			platform.graphics.GR.SetVisible(true);
 		}
 
-		// Character Customization: the makeovers, the brush and what the face has
+		// Character Customization: the makeovers, undo and reset, and what the face has
 		void BuildFacePage()
 		{
 			BeginPage(EPanelTab::Face);
@@ -720,19 +722,17 @@ namespace
 			AddButtonRow("Makeover", ERowKind::Choice, { ButtonSpec{ "< Prev", EAnimatrixAction::MakeoverPrevious }, ButtonSpec{ "Next >", EAnimatrixAction::MakeoverNext }, ButtonSpec{ "Save", EAnimatrixAction::FileSave }, ButtonSpec{ "Save new", EAnimatrixAction::MakeoverSaveNew } });
 			makeoverText = &AddReadOnly("Selected");
 
-			AddHeader("Brush");
-			AddSlider(GetSettingLabel(EAnimatrixSetting::BrushRadius), EAnimatrixSetting::BrushRadius, 2.0, 60.0, 1.0, 0.001, "%.0f mm");
-			AddSlider(GetSettingLabel(EAnimatrixSetting::BrushStrength), EAnimatrixSetting::BrushStrength, 5.0, 100.0, 1.0, 0.01, "%.0f%%");
-			AddButtonRow("Brush", ERowKind::Toggle, { ButtonSpec{ "Mirror", EAnimatrixAction::FaceMirror }, ButtonSpec{ "Undo", EAnimatrixAction::FaceUndo }, ButtonSpec{ "Reset", EAnimatrixAction::FaceReset } });
+			AddHeader("Nodes");
+			AddButtonRow("Nodes", ERowKind::Toggle, { ButtonSpec{ "Undo", EAnimatrixAction::FaceUndo }, ButtonSpec{ "Reset", EAnimatrixAction::FaceReset } });
 
 			AddHeader("Face");
-			cstr names[3] = { "Edited", "Neck seam", "Undo" };
-			for (int32 i = 0; i < 3; i++)
+			cstr names[2] = { "Edited", "Undo" };
+			for (int32 i = 0; i < 2; i++)
 			{
 				faceTexts[i] = &AddReadOnly(names[i]);
 			}
 			auto& help = AddReadOnly("Mouse");
-			help.SetText("drag a circle to move its node, left drag elsewhere sculpts, right drag turns");
+			help.SetText("drag a circle to move its node, right drag turns");
 			EndPage();
 		}
 
@@ -772,6 +772,11 @@ namespace
 		void SetMode(EAnimatrixMode newMode) override
 		{
 			mode = newMode;
+			// The panel shows the controls of the active mode only
+			for (int32 i = 0; i < locomotionRowCount; i++)
+			{
+				if (locomotionRows[i]) locomotionRows[i]->Panel().SetCollapsed(mode == EAnimatrixMode::Face);
+			}
 			SelectTab(mode == EAnimatrixMode::Face ? EPanelTab::Face : EPanelTab::Stage);
 			if (panel && mode == EAnimatrixMode::Face) panel->Panel().SetCollapsed(false);
 		}
@@ -807,13 +812,11 @@ namespace
 			cstr name = info.makeover && *info.makeover ? info.makeover : "(Default)";
 			SafeFormat(text, "%s  %d of %d", name, info.makeoverIndex, info.makeoverCount);
 			SetIfChanged(makeoverText, lastMakeover, info.isBound ? text : "no face to sculpt");
-			SetIfChanged(stageFaceText, lastStageFace, info.isBound ? text : "no face");
 
-			char lines[3][80];
+			char lines[2][80];
 			SafeFormat(lines[0], "%d vertices", info.editedVertices);
-			SafeFormat(lines[1], "%d vertices pinned", info.seamVertices);
-			SafeFormat(lines[2], "%d steps", info.undoDepth);
-			for (int32 i = 0; i < 3; i++)
+			SafeFormat(lines[1], "%d steps", info.undoDepth);
+			for (int32 i = 0; i < 2; i++)
 			{
 				SetIfChanged(faceTexts[i], faceLines[i], lines[i]);
 			}
@@ -1040,9 +1043,7 @@ namespace
 			case EAnimatrixSetting::TimeScale: return t.timeScale;
 			case EAnimatrixSetting::Speed: return t.targetSpeed;
 			case EAnimatrixSetting::BodyTransparency: return t.bodyTransparency;
-			case EAnimatrixSetting::BrushRadius: return t.brushRadius;
-			case EAnimatrixSetting::BrushStrength: return t.brushStrength;
-			default: return 0;
+				default: return 0;
 			}
 		}
 

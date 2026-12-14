@@ -61,23 +61,6 @@ namespace Rococo::Face
 		virtual void DestroyFaceBuffer(FaceBufferId id) = 0;
 	};
 
-	// A soft brush. Each vertex within the radius of the brush moves by the displacement times the weight:
-	// strength * falloff(distance / radius) * pin weight, where the falloff is a smooth cosine bell, 1 at the centre and 0 at the radius, made flatter towards 1 by hardness
-	struct FaceBrush
-	{
-		float radius = 0.015f;   // Metres. Clamped to 0.0005 to 0.25
-		float strength = 1.0f;   // 0 to 1
-		float hardness = 0.0f;   // 0 to 1
-		bool isMirrored = true;  // The stroke is applied again reflected in the mirror plane, so the face stays symmetric
-	};
-
-	// The plane of left/right symmetry: points p with Dot(normal, p) = offset. The normal is the doll's side axis in model space
-	struct FaceMirrorPlane
-	{
-		Vec3 normal;
-		float offset;
-	};
-
 	// Where a ray hits the face
 	struct FacePick
 	{
@@ -86,13 +69,6 @@ namespace Rococo::Face
 		FaceVertexIndex nearestVertex; // The corner of the hit triangle nearest the hit
 		FaceTriangleIndex triangle;
 		float distance;               // Along the ray, in units of the ray direction
-	};
-
-	// How the seam where the face meets its neighbour, the body, is found and pinned (IFaceSculpt::PinSeamWith)
-	struct FaceSeamSpec
-	{
-		float weldTolerance = 0.0005f; // A face vertex within this distance of a vertex of the neighbour is on the seam. Metres
-		float falloff = 0.02f;         // The pin fades from full on the seam to none at this distance from it. Metres
 	};
 
 	// A node of the face (IFaceSculpt::AddNode): a handle on a landmark, such as the tip of the nose, that the user drags as in MetaHuman Creator's sculpt mode. Not a vertex brush and not a slider:
@@ -109,6 +85,7 @@ namespace Rococo::Face
 		float minOffset = -0.005f; // The range of the offset along the axis, in metres. minOffset <= 0 <= maxOffset
 		float maxOffset = 0.005f;
 		float pickRadius = 0.004f; // Metres about the node within which a ray picks it (TryPickNode). More than 0
+		Vec3 facing{ 0, 0, 0 };    // Optional: the way the landmark faces, model space. Zero, the default, derives it from the bind normals of the vertices the bone drives
 	};
 
 	// A node as it is now
@@ -123,6 +100,7 @@ namespace Rococo::Face
 		float offset;       // Metres along the axis, minOffset to maxOffset. 0 is the doll file's face
 		Vec3 bindOrigin;    // The bone's origin at the bind pose, model space
 		Vec3 position;      // bindOrigin + axis * offset, where a host draws the handle
+		Vec3 facing;        // Unit length, model space: the way the landmark faces, so a host hides the handle when it faces away from the camera
 		int32 vertexCount;  // The vertices of LOD0 that the node moves, those with weight on the bone or its descendants
 	};
 
@@ -145,16 +123,6 @@ namespace Rococo::Face
 		// The bounding box of LOD0 at the bind pose, to frame a camera on the face
 		virtual void GetBindBounds(Vec3& minPoint, Vec3& maxPoint) const = 0;
 
-		// ---- The seam ----
-
-		// Finds the vertices of LOD0 that the neighbour's LOD0, such as the body, also has (to within spec.weldTolerance) and pins them, fading the pin out to spec.falloff, so no brush can open a crack at the seam.
-		// Replaces any earlier pinning. Returns the number of seam vertices, 0 if the two meshes do not meet, in which case nothing is pinned
-		virtual int32 PinSeamWith(const Dolls::Geometry::ISubModel& neighbour, const FaceSeamSpec& spec) = 0;
-		[[nodiscard]] virtual int32 SeamVertexCount() const = 0;
-		// 0 for a seam vertex, which never moves, up to 1 for a vertex free of the pin. 0 if out of range
-		[[nodiscard]] virtual float PinWeight(FaceVertexIndex v) const = 0;
-		[[nodiscard]] virtual bool IsSeamVertex(FaceVertexIndex v) const = 0;
-
 		// ---- Picking ----
 
 		// Sections that are not pickable, such as hidden eyelash cards, are ignored by TryPick. All are pickable at first. Out of range sections are ignored
@@ -165,21 +133,13 @@ namespace Rococo::Face
 
 		// ---- Sculpting ----
 
-		virtual void SetMirrorPlane(const FaceMirrorPlane& plane) = 0; // Throws if the normal is zero or not finite
-		[[nodiscard]] virtual FaceMirrorPlane MirrorPlane() const = 0;
-
 		// A stroke is what one undo takes back. BeginStroke snapshots the face; strokes do not nest, so a second BeginStroke ends the first
 		virtual void BeginStroke() = 0;
 		virtual void EndStroke() = 0;
 
-		// Brush strokes, offsets, makeovers and nodes add up: the face is the doll file's, plus the vertex edits, plus what the nodes give it.
-		// Moves the vertices of LOD0 about the centre by the brush, and its mirror image if the brush is mirrored. Recomputes the normals. Returns the number of vertices moved.
-		// Outside a stroke it makes its own one step stroke. Throws if the centre or displacement is not finite
-		virtual int32 Displace(cr_vec3 centre, cr_vec3 displacement, const FaceBrush& brush) = 0;
-
-		// For procedural generators: adds offsets[i] to vertex i of LOD0, for i in 0 to count - 1, times its pin weight if respectPins. Recomputes the normals. Returns the number of vertices moved.
+		// For procedural generators: adds offsets[i] to vertex i of LOD0, for i in 0 to count - 1. Recomputes the normals. Returns the number of vertices moved.
 		// Throws if count is more than the vertices of LOD0, or an offset is not finite
-		virtual int32 ApplyOffsets(const Vec3* offsets, int32 count, bool respectPins) = 0;
+		virtual int32 ApplyOffsets(const Vec3* offsets, int32 count) = 0;
 
 		// ---- Nodes ----
 
@@ -192,7 +152,7 @@ namespace Rococo::Face
 		// The node with the name, ignoring case, else FaceNodeIndex::Invalid()
 		[[nodiscard]] virtual FaceNodeIndex FindNode(cstr name) const = 0;
 
-		// Moves the node to the offset, clamped to its range, and returns the offset it took. Its bone moves by axis * offset from the bind pose, so each vertex of LOD0 moves by axis * offset * w * pin weight,
+		// Moves the node to the offset, clamped to its range, and returns the offset it took. Its bone moves by axis * offset from the bind pose, so each vertex of LOD0 moves by axis * offset * w,
 		// where w is the vertex's skin weight on the bone and its descendants, and the normals are recomputed. Outside a stroke a change is its own one step stroke. Throws if the index is out of range or the offset not finite
 		virtual float SetNodeOffset(FaceNodeIndex index, float offset) = 0;
 

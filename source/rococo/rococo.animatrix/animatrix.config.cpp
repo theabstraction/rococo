@@ -472,6 +472,16 @@ namespace
 			else if (Eq(name, "Min")) n.minOffset = GetFloat(a);
 			else if (Eq(name, "Max")) n.maxOffset = GetFloat(a);
 			else if (Eq(name, "PickRadius")) n.pickRadius = GetFloat(a);
+			else if (Eq(name, "Facing"))
+			{
+				auto& v = AsSmallVector(a.Value());
+				if (v.NumberOfDimensions() != 3)
+				{
+					ThrowSex(a.S(), "Expecting (#Vec3 Facing x y z)");
+				}
+				n.facing = Vec3{ (float)v.X()[0], (float)v.X()[1], (float)v.X()[2] };
+				n.hasFacing = true;
+			}
 			else ThrowUnknown(d, a);
 		}
 
@@ -483,6 +493,11 @@ namespace
 		if (LengthSq(n.axis) <= 0 || n.minOffset > 0 || n.maxOffset < 0 || n.pickRadius <= 0)
 		{
 			ThrowSex(d.S(), "(FaceNode ...) needs a non zero Axis, Min <= 0 <= Max, and a PickRadius above 0");
+		}
+
+		if (n.hasFacing && !(LengthSq(n.facing) > 0))
+		{
+			ThrowSex(d.S(), "(FaceNode ...) Facing must be non zero");
 		}
 
 		doll.faceNodes[doll.faceNodeCount++] = n;
@@ -699,9 +714,7 @@ namespace Rococo::Animatrix
 	{
 		{ "Time scale", "How fast the simulation plays. Lower it for slow motion, to study a single step; raise it above 1 to play faster than real time." },
 		{ "Speed", "How fast she is asked to travel along the track, in metres a second. Raise it to take her from a stroll to a run; at 0 she stops and settles her feet." },
-		{ "Transparency", "How see through her body is. Raise it to fade her skin away and show the bones inside; at 0 she is solid." },
-		{ "Brush radius", "How far from the cursor the face brush reaches, in millimetres. Vertices at the centre move with the drag, fading to none at the radius." },
-		{ "Brush strength", "How much of the drag the face brush gives the vertices under it. At 100% the centre follows the cursor exactly." }
+		{ "Transparency", "How see through her body is. Raise it to fade her skin away and show the bones inside; at 0 she is solid." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");

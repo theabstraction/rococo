@@ -2126,7 +2126,7 @@ namespace
 				faceFocus = modelFocus;
 				faceDistance = clamp(viewDistance, 0.1f, 10.0f);
 
-				// She stands at the start, facing along +x, in her bind pose, which is the pose of the vertices that the brush moves
+				// She stands at the start, facing along +x, in her bind pose, which is the pose the nodes are placed from
 				faceViewModel = HeadingMatrix(config.doll.modelForward, 0.0f, StartPosition());
 				if (hasDoll)
 				{
@@ -2162,10 +2162,22 @@ namespace
 			return isFaceView;
 		}
 
+		// Her model matrix as the renderer draws her face now: the model matrix of the face follower's body component, or of her body if the face is not a follower
 		bool TryGetFaceViewModelMatrix(Matrix4x4& model) const override
 		{
 			if (!isFaceView || !hasDoll) return false;
-			model = faceViewModel;
+			ROID id = bodyId;
+			for (int32 i = 0; i < followerEntityCount; i++)
+			{
+				if (config.doll.face.length() > 0 && Eq(followerSubModels[i], config.doll.face))
+				{
+					id = followerIds[i];
+					break;
+				}
+			}
+
+			auto body = API::ForIBodyComponent::Get(id);
+			model = body ? body->Model() : faceViewModel;
 			return true;
 		}
 

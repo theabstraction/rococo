@@ -1269,7 +1269,7 @@ namespace
 						JudgeHint(j, GetSettingLabel((EAnimatrixSetting)i), GetSettingHint((EAnimatrixSetting)i), EWalkTuning::None);
 					}
 				}
-				Check(j.hovered == (int32)EAnimatrixSetting::BrushRadius && j.shown == j.hovered && j.wrongText == 0 && j.offScreen == 0 && j.overlapping == 0 && j.misplaced == 0 && j.truncated == 0 && j.outOfStep == 0,
+				Check(j.hovered == (int32)EAnimatrixSetting::Count && j.shown == j.hovered && j.wrongText == 0 && j.offScreen == 0 && j.overlapping == 0 && j.misplaced == 0 && j.truncated == 0 && j.outOfStep == 0,
 					"hovering Speed, Time scale and Transparency shows each one's own hint, beside the panel: %d shown of %d, %d wrong, %d off the %d x %d screen, %d over the panel, %d misplaced, %d cut short, %d lighting bones",
 					j.shown, j.hovered, j.wrongText, j.offScreen, span.x, span.y, j.overlapping, j.misplaced, j.truncated, j.outOfStep);
 			}
@@ -2377,18 +2377,6 @@ namespace
 			return best;
 		}
 
-		static int32 MovedSeamVertices(const Face::IFaceSculpt& face)
-		{
-			const Vec3* v = face.Positions(Face::FaceLod(0));
-			const Vec3* b = face.BindPositions(Face::FaceLod(0));
-			int32 moved = 0;
-			for (int32 i = 0; i < face.VertexCount(Face::FaceLod(0)); i++)
-			{
-				if (face.IsSeamVertex(Face::FaceVertexIndex(i)) && (v[i].x != b[i].x || v[i].y != b[i].y || v[i].z != b[i].z)) moved++;
-			}
-			return moved;
-		}
-
 		bool ClickFileItem(EAnimatrixAction item)
 		{
 			if (!host.IsFileMenuOpen()) ClickButton(EAnimatrixAction::FileMenu);
@@ -2412,6 +2400,29 @@ namespace
 			host.GetPanelLayout(span, panelRect);
 			screen = Vec2{ (clip.x / clip.w + 1.0f) * 0.5f * span.x, (1.0f - clip.y / clip.w) * 0.5f * span.y };
 			return true;
+		}
+
+		// A press of the right button at the point, a drag by dx, dy in steps, and the release. In the face view this turns and tilts the view
+		void RightDrag(Vec2i p, int32 dx, int32 dy, int32 steps)
+		{
+			MouseEvent me = {};
+			me.cursorPos = p;
+			host.SendMouse(me);
+			me.uButtons.data.buttonFlags = MouseEvent::RDown;
+			host.SendMouse(me);
+			me.uButtons.data.buttonFlags = 0;
+			for (int32 i = 0; i < steps; i++)
+			{
+				me.dx = dx / steps;
+				me.dy = dy / steps;
+				me.cursorPos.x += me.dx;
+				me.cursorPos.y += me.dy;
+				host.SendMouse(me);
+			}
+			me.dx = 0;
+			me.dy = 0;
+			me.uButtons.data.buttonFlags = MouseEvent::RUp;
+			host.SendMouse(me);
 		}
 
 		// The handle of the first node is drawn where the renderer draws its bone, and in the face view her face is in the middle of the screen across
@@ -2487,7 +2498,7 @@ namespace
 			{
 				Face::FaceNode before;
 				(void) face.TryGetNode(index, before);
-				Vec2i p;
+				Vec2i p{ 0, 0 };
 				(void) host.TryProjectModelPoint(before.position, p);
 				MouseEvent me = {};
 				me.cursorPos = p;
@@ -2530,7 +2541,7 @@ namespace
 			}
 
 			// A long drag clamps to the range
-			Vec2i at2;
+			Vec2i at2{ 0, 0 };
 			(void) host.TryProjectModelPoint(raised.position, at2);
 			LeftDrag(at2, 0, -600, 6);
 			host.AdvanceFrames(1);
@@ -2549,7 +2560,93 @@ namespace
 			(void) face.TryGetNode(index, undone);
 			Check(isFirstUndone && undone.offset == 0 && face.EditedVertexCount() == editedBefore && face.UndoDepth() == undoBefore, "Undo takes the long drag back, then the first");
 
+			// The handle follows her as the view turns: it stays where the renderer draws its bone, a screen aligned circle, and is hidden and unpickable from behind
+			if (face.NodeCount() > 0)
+			{
+				Face::FaceNode n0;
+				(void) face.TryGetNode(index, n0);
+				Vec2i span{ 0, 0 };
+				GuiRect panelRect{ 0, 0, 0, 0 };
+				host.GetPanelLayout(span, panelRect);
+				Vec2i middle{ span.x / 4, span.y / 2 };
+
+				Vec2 front{ 0, 0 };
+				float frontRadius = 0;
+				bool isFront = host.TryGetFaceNodeHandle(0, front, frontRadius);
+				Check(isFront, "from the front the handle of %s is drawn", n0.name);
+
+				// About 60 degrees, a three quarter view
+				RightDrag(middle, -200, 0, 10);
+				host.AdvanceFrames(2);
+				float yaw = Telemetry().viewYaw.degrees;
+				Vec2 turned{ 0, 0 };
+				float turnedRadius = 0;
+				Vec2 rendered{ 0, 0 };
+				Face::FaceNode now;
+				(void) face.TryGetNode(index, now);
+				bool isTurned = host.TryGetFaceNodeHandle(0, turned, turnedRadius);
+				bool isRendered = ProjectAsRendered(now.position, rendered);
+				float off = isTurned && isRendered ? Length(Vec2{ turned.x - rendered.x, turned.y - rendered.y }) : 1.0e9f;
+				float moved = isTurned && isFront ? Length(Vec2{ turned.x - front.x, turned.y - front.y }) : 0;
+				Check(fabsf(yaw) > 30.0f && isTurned && off <= 2.0f && moved > 10.0f, "turned to a yaw of %.1f degrees, the handle of %s is where the renderer draws its bone: off by %.1f px, moved %.1f px from the front", yaw, n0.name, off, moved);
+
+				// Dragging it here still moves it along its axis, the way the axis appears on the screen
+				if (isTurned)
+				{
+					Vec2 a{ 0, 0 }, b{ 0, 0 };
+					bool hasAxis = ProjectAsRendered(now.bindOrigin, a) && ProjectAsRendered(now.bindOrigin + now.axis * 0.01f, b);
+					Vec2 dir{ b.x - a.x, b.y - a.y };
+					float len = Length(dir);
+					if (hasAxis && len > 2.0f)
+					{
+						dir = dir / len;
+						int32 undoBeforeTurn = face.UndoDepth();
+						LeftDrag(Vec2i{ (int32)turned.x, (int32)turned.y }, (int32)(dir.x * 30.0f), (int32)(dir.y * 30.0f), 6);
+						host.AdvanceFrames(1);
+						Face::FaceNode dragged;
+						(void) face.TryGetNode(index, dragged);
+						Check(dragged.offset > now.offset + 0.0005f, "turned to %.1f degrees, a drag of 30 px along the axis of %s on the screen raises it from %.2f to %.2f mm; handle (%.1f, %.1f) r %.1f, dir (%.2f, %.2f), panel left %d", yaw, n0.name, 1000.0f * now.offset, 1000.0f * dragged.offset, turned.x, turned.y, turnedRadius, dir.x, dir.y, panelRect.left);
+						while (face.UndoDepth() > undoBeforeTurn && face.Undo()) {}
+						host.AdvanceFrames(1);
+					}
+					else
+					{
+						Check(false, "turned to %.1f degrees, the axis of %s is seen on the screen", yaw, n0.name);
+					}
+				}
+
+				// From behind, about 180 degrees
+				RightDrag(middle, -400, 0, 10);
+				host.AdvanceFrames(2);
+				float backYaw = Telemetry().viewYaw.degrees;
+				Vec2 back{ 0, 0 };
+				float backRadius = 0;
+				bool isBackDrawn = host.TryGetFaceNodeHandle(0, back, backRadius);
+				(void) face.TryGetNode(index, now);
+				Vec2 behind{ 0, 0 };
+				bool hasBehind = ProjectAsRendered(now.position, behind);
+				int32 undoBeforeBack = face.UndoDepth();
+				if (hasBehind) LeftDrag(Vec2i{ (int32)behind.x, (int32)behind.y }, 0, -20, 4);
+				host.AdvanceFrames(1);
+				Face::FaceNode afterBack;
+				(void) face.TryGetNode(index, afterBack);
+				Check(fabsf(backYaw) > 150.0f && fabsf(backYaw) < 210.0f && !isBackDrawn && afterBack.offset == now.offset && face.UndoDepth() == undoBeforeBack,
+					"from behind, yaw %.1f degrees, the handle of %s is hidden and a left drag where it would be does not move it: drawn %s, %.2f mm", backYaw, n0.name, isBackDrawn ? "yes" : "no", 1000.0f * afterBack.offset);
+
+				host.Execute(EAnimatrixAction::ViewReset); // Back to the front, yaw and pitch as the face view starts
+				host.AdvanceFrames(2);
+				Vec2 again{ 0, 0 };
+				float againRadius = 0;
+				bool isAgain = host.TryGetFaceNodeHandle(0, again, againRadius);
+				Vec2 renderedAgain{ 0, 0 };
+				(void) face.TryGetNode(index, now);
+				bool isRenderedAgain = ProjectAsRendered(now.position, renderedAgain);
+				Check(isAgain && isFront && isRenderedAgain && Length(Vec2{ again.x - renderedAgain.x, again.y - renderedAgain.y }) <= 2.0f && fabsf(Telemetry().viewYaw.degrees) < 0.5f, "turned back to the front, yaw %.1f degrees, the handle of %s is drawn where it was: (%.1f, %.1f) was (%.1f, %.1f), drawn %s, pitch %.1f, offset %.2f mm", Telemetry().viewYaw.degrees, n0.name, again.x, again.y, front.x, front.y, isAgain ? "yes" : "no", Telemetry().viewPitch.degrees, face.TryGetNode(index, n0) ? 1000.0f * n0.offset : -1.0f);
+			}
+
 			// A makeover keeps the offset of the node, and Reset puts it back to 0
+			(void) face.TryGetNode(index, node);
+			(void) host.TryProjectModelPoint(node.position, at);
 			LeftDrag(at, 0, -6, 3);
 			host.AdvanceFrames(1);
 			Face::FaceNode kept;
@@ -2632,7 +2729,7 @@ namespace
 
 			// The toolbar and its File menu
 			{
-				Vec2i file {0,0}, locomotion{ 0,0 }, face{ 0,0 }, centre{ 0,0 };
+				Vec2i file{ 0,0 }, locomotion{ 0,0 }, face{ 0,0 }, centre{ 0,0 };
 				bool hasTools = host.TryGetButtonCentre(EAnimatrixAction::FileMenu, file) && host.TryGetButtonCentre(EAnimatrixAction::ModeLocomotion, locomotion) && host.TryGetButtonCentre(EAnimatrixAction::ModeFace, face);
 				Check(hasTools && file.x < locomotion.x && locomotion.x < face.x && file.y < 40 && host.IsOverPanel(face) && !host.TryGetButtonCentre(EAnimatrixAction::FileExit, centre) && !host.IsFileMenuOpen(),
 					"the toolbar at the top left has File, then the Locomotion and Character Customization tools, and the File menu is closed");
@@ -2671,7 +2768,6 @@ namespace
 				Vec3 eye, target;
 				host.GetCameraPose(eye, target);
 				Check(Length(eye - target) < 1.5f && Length(eye - target) > 0.2f, "the camera comes in to her face: %.2f m from the point it looks at", Length(eye - target));
-				Check(face->SeamVertexCount() > 20 && MovedSeamVertices(*face) == 0, "the seam of her face and her body is pinned: %d vertices", face->SeamVertexCount());
 			}
 
 			if (options.isNullRenderer)
@@ -2681,75 +2777,51 @@ namespace
 				studio.ClearRendererLog();
 			}
 
-			// A drag of her right cheek upwards, with the mouse
-			Vec3 cheek{ hi.x, centre.y - 0.03f, centre.z + 0.03f }; // Her right cheek, on the left of the screen, clear of the panel now that her face is in the middle of the screen
+			// The panel shows the controls of the Face mode only
+			{
+				Vec2i point{ 0, 0 };
+				bool hasFaceControls = host.TryGetButtonCentre(EAnimatrixAction::FaceUndo, point) && host.TryGetButtonCentre(EAnimatrixAction::FaceReset, point) && host.TryGetButtonCentre(EAnimatrixAction::MakeoverSaveNew, point);
+				bool hasLocomotion = host.TryGetButtonCentre(EAnimatrixAction::PauseResume, point) || host.TryGetButtonCentre(EAnimatrixAction::SpeedWalk, point) || host.TryGetButtonCentre(EAnimatrixAction::TabStage, point)
+					|| host.TryGetButtonCentre(EAnimatrixAction::RestartWalk, point) || host.TryGetSliderPoint(EAnimatrixSetting::Speed, 0.5f, point) || host.TryGetSliderPoint(EAnimatrixSetting::TimeScale, 0.5f, point);
+				Check(hasFaceControls && !hasLocomotion, "in the Face mode the panel shows the face controls and none of the Locomotion controls: face %s, locomotion %s", hasFaceControls ? "shown" : "missing", hasLocomotion ? "shown" : "hidden");
+			}
+
+			// A left drag on her cheek, away from any node, moves nothing now that the nodes are the only sculpt tool
+			Vec3 cheek{ hi.x, centre.y - 0.03f, centre.z + 0.03f };
 			int32 v = NearestFrontVertex(*face, cheek);
-			Vec3 mirrorPoint{ 0, 0, 0 };
-			int32 mirror = -1;
 			Vec2i screen{ 0, 0 };
 			bool isOnScreen = v >= 0 && host.TryProjectModelPoint(face->Positions(Face::FaceLod(0))[v], screen);
-			if (v >= 0)
-			{
-				Vec3 p = face->Positions(Face::FaceLod(0))[v];
-				Face::FaceMirrorPlane plane = face->MirrorPlane();
-				mirrorPoint = p - plane.normal * (2.0f * (Dot(plane.normal, p) - plane.offset));
-				mirror = NearestFrontVertex(*face, mirrorPoint);
-			}
-			Vec2i span;
-			GuiRect panelRect;
-			host.GetPanelLayout(span, panelRect);
-			Check(isOnScreen && screen.x > 0 && screen.y > 0 && screen.x < span.x && screen.y < span.y && !host.IsOverPanel(screen), "her cheek is on the screen at (%d, %d), off the panel", screen.x, screen.y);
-
-			int32 undoBefore = face->UndoDepth();
-			Vec3 before = face->Positions(Face::FaceLod(0))[v];
-			Vec3 mirrorBefore = mirror >= 0 ? face->Positions(Face::FaceLod(0))[mirror] : Vec3{ 0,0,0 };
-			LeftDrag(screen, 0, -24, 4);
+			Vec3 before = v >= 0 ? face->Positions(Face::FaceLod(0))[v] : Vec3{ 0, 0, 0 };
+			int32 editedBeforeCheek = face->EditedVertexCount();
+			if (isOnScreen && !host.IsOverPanel(screen)) LeftDrag(screen, 0, -24, 4);
 			host.AdvanceFrames(1);
-			Vec3 after = face->Positions(Face::FaceLod(0))[v];
-			Vec3 mirrorAfter = mirror >= 0 ? face->Positions(Face::FaceLod(0))[mirror] : Vec3{ 0,0,0 };
-			float rise = after.z - before.z;
-			float mirrorRise = mirrorAfter.z - mirrorBefore.z;
-			Check(rise > 0.002f && fabsf(after.y - before.y) < 0.5f * rise, "a left drag up her cheek lifts it: %.4f m up, %.4f m across", rise, after.y - before.y);
-			Check(face->UndoDepth() == undoBefore + 1 && face->EditedVertexCount() > 10, "the drag is one stroke, one undo, and moves %d vertices", face->EditedVertexCount());
-			Check(mirror >= 0 && mirror != v && fabsf(mirrorRise - rise) < 0.25f * rise, "the brush is mirrored: her left cheek rises %.4f m as her right rises %.4f m", mirrorRise, rise);
-			Check(MovedSeamVertices(*face) == 0, "no vertex of the neck seam moved");
-			{
-				const Vec3* n = face->Normals(Face::FaceLod(0));
-				const Vec3* bn = face->BindNormals(Face::FaceLod(0));
-				int32 changedNormals = 0;
-				float maxTurn = 0;
-				for (int32 i = 0; i < face->VertexCount(Face::FaceLod(0)); i++) { float turn = Length(n[i] - bn[i]); maxTurn = max(maxTurn, turn); if (turn > 1.0e-3f) changedNormals++; }
-				Check(changedNormals > 5, "%d normals of her face turned with the sculpt, by up to %.3f", changedNormals, maxTurn);
-			}
-
-			if (options.isNullRenderer)
-			{
-				cstr log = studio.RendererLog();
-				Check(strstr(log, "(face.null-renderer (update-buffer (id ") != nullptr && strstr(log, "(dirty-count ") != nullptr, "the null face renderer logged the upload of the sculpted vertices: %.160s", log);
-			}
-
-			// The brush controls of the page
-			ClickSlider(EAnimatrixSetting::BrushRadius, 0.5f);
-			Check(fabsf(studio.Brush().radius - 0.031f) < 0.003f, "the Brush radius slider at its middle gives a radius of %.1f mm", 1000.0f * studio.Brush().radius);
-			ClickButton(EAnimatrixAction::FaceMirror);
-			host.AdvanceFrames(1);
-			bool isMirroredOff = !studio.Brush().isMirrored;
-			ClickButton(EAnimatrixAction::FaceMirror);
-			host.AdvanceFrames(1);
-			Check(isMirroredOff && studio.Brush().isMirrored, "Mirror turns the symmetry of the brush off and on");
-
-			ClickButton(EAnimatrixAction::FaceUndo);
-			host.AdvanceFrames(1);
-			Check(face->EditedVertexCount() == 0 && face->Positions(Face::FaceLod(0))[v].z == before.z, "Undo takes the stroke back");
+			Vec3 after = v >= 0 ? face->Positions(Face::FaceLod(0))[v] : Vec3{ 0, 0, 0 };
+			Check(isOnScreen && Length(after - before) == 0 && face->EditedVertexCount() == editedBeforeCheek, "a left drag up her cheek, away from a node, moves nothing");
 
 			TestFaceNodeDrag(*face);
 
-			// Saved as a makeover in content/save/makeovers/, and loaded back
+			// Saved as a makeover in content/save/makeovers/, and loaded back, after moving the first node
 			int32 makeoversBefore = studio.ScanMakeovers();
-			LeftDrag(screen, 0, -24, 4);
+			Face::FaceNodeIndex firstNode(0);
+			Face::FaceNode firstBefore;
+			Vec2i nodeAt{ 0, 0 };
+			Vec3 nodeModel{ 0, 0, 0 };
+			if (face->NodeCount() > 0 && face->TryGetNode(firstNode, firstBefore))
+			{
+				nodeModel = firstBefore.position;
+				(void) host.TryProjectModelPoint(nodeModel, nodeAt);
+				LeftDrag(nodeAt, 0, -24, 4);
+			}
+			else
+			{
+				nodeModel = cheek;
+				(void) host.TryProjectModelPoint(cheek, nodeAt);
+			}
 			host.AdvanceFrames(1);
 			int32 edited = face->EditedVertexCount();
-			Vec3 sculpted = face->Positions(Face::FaceLod(0))[v];
+			Face::FaceNode firstKept;
+			float keptOffset = face->NodeCount() > 0 && face->TryGetNode(firstNode, firstKept) ? firstKept.offset : 0.0f;
+			Check(face->NodeCount() == 0 || keptOffset != 0, "the node drag before Save new moves the node %.2f mm", 1000.0f * keptOffset);
 			ClickButton(EAnimatrixAction::MakeoverSaveNew);
 			host.AdvanceFrames(1);
 			HString saved = studio.SelectedMakeover();
@@ -2762,8 +2834,9 @@ namespace
 			host.AdvanceFrames(1);
 			bool wasReset = face->EditedVertexCount() == 0;
 			ClickFileItem(EAnimatrixAction::FileLoad);
-			Vec3 loaded = face->Positions(Face::FaceLod(0))[v];
-			Check(wasReset && face->EditedVertexCount() == edited && loaded.x == sculpted.x && loaded.y == sculpted.y && loaded.z == sculpted.z, "Reset gives her the face of the doll file, and File > Load puts the makeover back exactly: %d vertices", face->EditedVertexCount());
+			Face::FaceNode loadedNode;
+			bool isLoaded = face->NodeCount() == 0 || (face->TryGetNode(firstNode, loadedNode) && loadedNode.offset == keptOffset);
+			Check(wasReset && face->EditedVertexCount() == edited && isLoaded, "Reset gives her the face of the doll file, and File > Load puts the makeover back exactly: %d vertices", face->EditedVertexCount());
 
 			ClickFileItem(EAnimatrixAction::FileSave);
 			Check(Eq(studio.SelectedMakeover(), saved.c_str()) && IO::IsFileExistant(savedPath) && studio.MakeoverCount() == makeoversBefore + 1, "File > Save saves over the selected makeover");
@@ -2779,21 +2852,15 @@ namespace
 					"the Locomotion tool goes back to the walk, the camera back out, and she keeps the face she was given");
 			}
 
-			bool reachedDefault = false, reachedSaved = false;
-			for (int32 i = 0; i < studio.MakeoverCount() + 1 && !reachedDefault; i++)
+			// The panel shows the controls of the Locomotion mode only
 			{
-				ClickButton(EAnimatrixAction::MakeoverNext);
-				host.AdvanceFrames(1);
-				reachedDefault = *studio.SelectedMakeover() == 0;
+				Vec2i point{ 0, 0 };
+				bool hasLocomotion = host.TryGetButtonCentre(EAnimatrixAction::PauseResume, point) && host.TryGetButtonCentre(EAnimatrixAction::SpeedWalk, point) && host.TryGetButtonCentre(EAnimatrixAction::TabStage, point)
+					&& host.TryGetSliderPoint(EAnimatrixSetting::Speed, 0.5f, point);
+				bool hasFaceControls = host.TryGetButtonCentre(EAnimatrixAction::FaceUndo, point) || host.TryGetButtonCentre(EAnimatrixAction::FaceReset, point) || host.TryGetButtonCentre(EAnimatrixAction::MakeoverSaveNew, point)
+					|| host.TryGetButtonCentre(EAnimatrixAction::MakeoverNext, point) || host.TryGetButtonCentre(EAnimatrixAction::MakeoverPrevious, point);
+				Check(hasLocomotion && !hasFaceControls && face->EditedVertexCount() == edited, "back in Locomotion the panel shows the locomotion controls and none of the face controls: locomotion %s, face %s", hasLocomotion ? "shown" : "missing", hasFaceControls ? "shown" : "hidden");
 			}
-			bool isDefaultFace = face->EditedVertexCount() == 0;
-			for (int32 i = 0; i < studio.MakeoverCount() + 1 && !reachedSaved; i++)
-			{
-				ClickButton(EAnimatrixAction::MakeoverPrevious);
-				host.AdvanceFrames(1);
-				reachedSaved = Eq(studio.SelectedMakeover(), saved.c_str());
-			}
-			Check(reachedDefault && isDefaultFace && reachedSaved && face->EditedVertexCount() == edited, "the Face buttons of the Stage tab switch her face to (Default), the doll file's, and back to %s while she walks", saved.c_str());
 
 			// Clean up
 			Check(studio.DeleteMakeover(saved.c_str()) && !IO::IsFileExistant(savedPath) && studio.ScanMakeovers() == makeoversBefore && *studio.SelectedMakeover() == 0, "the test makeover is deleted");

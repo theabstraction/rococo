@@ -1,5 +1,5 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
-// The tests of rococo.face.dll, through its public interface only: a small synthetic doll whose face meets its body at a seam, then MarySue's own face if the content has her.
+// The tests of rococo.face.dll, through its public interface only: a small synthetic doll whose face is a square sheet, then MarySue's own face if the content has her.
 #include <rococo.face.h>
 #include <rococo.dolls.h>
 #include <rococo.io.h>
@@ -152,6 +152,34 @@ namespace
 		}
 	};
 
+	// Offsets of LOD0 that push a bump out of the sheet about the grid vertex (column, row): full height at the centre, fading to nothing at the edge of the grid
+	std::vector<Vec3> BumpOffsets(int32 column, int32 row, float height)
+	{
+		std::vector<Vec3> offsets(GRID * GRID, Vec3{ 0, 0, 0 });
+		for (int32 r = 0; r < GRID; r++)
+		{
+			for (int32 c = 0; c < GRID; c++)
+			{
+				float d = sqrtf((float)((c - column) * (c - column) + (r - row) * (r - row))) / 4.0f;
+				float w = d < 1.0f ? 0.5f * (1.0f + cosf(3.14159265f * d)) : 0.0f;
+				offsets[GridVertex(c, r).value] = Vec3{ height * w, 0, 0 };
+			}
+		}
+		return offsets;
+	}
+
+	// A node on the one bone of the synthetic face, which moves every vertex, along +x
+	FaceNodeIndex AddSheetNode(IFaceSculpt& face)
+	{
+		FaceNodeSpec spec;
+		spec.name = "Sheet";
+		spec.boneName = "root";
+		spec.axis = Vec3{ 1, 0, 0 };
+		spec.minOffset = -0.01f;
+		spec.maxOffset = 0.01f;
+		return face.AddNode(spec);
+	}
+
 	void TestCreate(const IDollModel& doll)
 	{
 		AutoFree<IFaceSculptSupervisor> face = CreateFaceSculpt(SubModel(doll, "Face"));
@@ -173,49 +201,7 @@ namespace
 		printf("%s: ok\n", __FUNCTION__);
 	}
 
-	void TestSeam(const IDollModel& doll)
-	{
-		AutoFree<IFaceSculptSupervisor> face = CreateFaceSculpt(SubModel(doll, "Face"));
-		VALIDATE(face->SeamVertexCount() == 0);
-		VALIDATE(face->PinWeight(GridVertex(5, 0)) == 1.0f);
 
-		FaceSeamSpec spec;
-		spec.falloff = 0.03f;
-		int32 seam = face->PinSeamWith(SubModel(doll, "Body"), spec);
-		VALIDATE(seam == GRID);
-		VALIDATE(face->SeamVertexCount() == GRID);
-		for (int32 c = 0; c < GRID; c++)
-		{
-			VALIDATE(face->IsSeamVertex(GridVertex(c, 0)));
-			VALIDATE(face->PinWeight(GridVertex(c, 0)) == 0.0f);
-			VALIDATE(!face->IsSeamVertex(GridVertex(c, 1)));
-		}
-
-		// One row up is 1 cm from the seam, a third of the falloff, so partly pinned. Three rows up is past the falloff, so free
-		float w1 = face->PinWeight(GridVertex(5, 1));
-		VALIDATE(w1 > 0.0f && w1 < 0.5f);
-		VALIDATE(face->PinWeight(GridVertex(5, 3)) > 0.99f);
-		VALIDATE(face->PinWeight(GridVertex(5, 10)) == 1.0f);
-
-		// A brush that covers the whole face moves nothing on the seam: no crack can open between face and body
-		FaceBrush brush;
-		brush.radius = 0.25f;
-		brush.hardness = 1.0f;
-		int32 moved = face->Displace(Vec3{ FACE_X, 0, FACE_BOTTOM }, Vec3{ 0.01f, 0, 0 }, brush);
-		VALIDATE(moved > 0 && moved < GRID * GRID);
-		const Vec3* p = face->Positions(FaceLod(0));
-		const Vec3* bind = face->BindPositions(FaceLod(0));
-		for (int32 c = 0; c < GRID; c++)
-		{
-			VALIDATE(Same(p[GridVertex(c, 0).value], bind[GridVertex(c, 0).value]));
-		}
-		VALIDATE(p[GridVertex(5, 10).value].x > FACE_X + 0.009f);
-
-		// Pinned against itself, a face is all seam
-		AutoFree<IFaceSculptSupervisor> lonely = CreateFaceSculpt(SubModel(doll, "Face"));
-		VALIDATE(lonely->PinSeamWith(SubModel(doll, "Face"), FaceSeamSpec()) == GRID * GRID); // A face meets itself everywhere
-		printf("%s: ok\n", __FUNCTION__);
-	}
 
 	void TestPick(const IDollModel& doll)
 	{
@@ -237,9 +223,10 @@ namespace
 		face->SetSectionPickable(FaceSection(0), true);
 
 		// The pick follows the edit
-		FaceBrush brush;
-		brush.radius = 0.03f;
-		VALIDATE(face->Displace(Vec3{ FACE_X, 0, 1.55f }, Vec3{ 0.01f, 0, 0 }, brush) > 0);
+		std::vector<Vec3> offsets(GRID * GRID, Vec3{ 0, 0, 0 });
+		offsets[GridVertex(5, 5).value] = Vec3{ 0.01f, 0, 0 };
+		for (int32 r = 4; r <= 6; r++) for (int32 c = 4; c <= 6; c++) offsets[GridVertex(c, r).value] = Vec3{ 0.01f, 0, 0 };
+		VALIDATE(face->ApplyOffsets(offsets.data(), (int32)offsets.size()) > 0);
 		// Just off the centre vertex, so the ray is inside a triangle rather than on its edges
 		VALIDATE(face->TryPick(Vec3{ 1.0f, 0.0005f, 1.5505f }, Vec3{ -1.0f, 0, 0 }, pick));
 		VALIDATE(pick.point.x > FACE_X + 0.009f && pick.point.x <= FACE_X + 0.01f + 1.0e-5f);
@@ -247,80 +234,36 @@ namespace
 		printf("%s: ok\n", __FUNCTION__);
 	}
 
-	void TestBrushAndMirror(const IDollModel& doll)
+	// The facing of a node: derived from the bind normals of the vertices its bone drives, or given by the spec
+	void TestNodeFacing(const IDollModel& doll)
 	{
 		AutoFree<IFaceSculptSupervisor> face = CreateFaceSculpt(SubModel(doll, "Face"));
-		face->SetMirrorPlane(FaceMirrorPlane{ { 0, 2.0f, 0 }, 0 });
-		VALIDATE(Near(face->MirrorPlane().normal, Vec3{ 0, 1, 0 }, 1.0e-6f));
+		FaceNodeIndex sheet = AddSheetNode(*face);
+		FaceNode node;
+		VALIDATE(face->TryGetNode(sheet, node));
+		VALIDATE(Near(node.facing, Vec3{ 1, 0, 0 }, 1.0e-5f)); // The sheet faces +x
 
-		FaceBrush brush;
-		brush.radius = 0.02f;
-		brush.strength = 1.0f;
-		brush.isMirrored = true;
-		int64 revision = face->Revision();
-		int32 moved = face->Displace(Vec3{ FACE_X, 0.03f, 1.56f }, Vec3{ 0.005f, 0.002f, 0 }, brush);
-		VALIDATE(moved > 0);
-		VALIDATE(face->Revision() > revision);
-		VALIDATE(face->UndoDepth() == 1);
+		FaceNodeSpec spec;
+		spec.name = "Given";
+		spec.boneName = "root";
+		spec.facing = Vec3{ 0, 0, 3 };
+		FaceNodeIndex given = face->AddNode(spec);
+		VALIDATE(face->TryGetNode(given, node) && Near(node.facing, Vec3{ 0, 0, 1 }, 1.0e-5f));
 
-		// The centre moves the full displacement, and its mirror image the reflected one
-		const Vec3* p = face->Positions(FaceLod(0));
-		const Vec3* bind = face->BindPositions(FaceLod(0));
-		Vec3 dRight = p[GridVertex(8, 6).value] - bind[GridVertex(8, 6).value];
-		Vec3 dLeft = p[GridVertex(2, 6).value] - bind[GridVertex(2, 6).value];
-		VALIDATE(Near(dRight, Vec3{ 0.005f, 0.002f, 0 }, 1.0e-5f));
-		VALIDATE(Near(dLeft, Vec3{ 0.005f, -0.002f, 0 }, 1.0e-5f));
-
-		// Symmetric everywhere: each vertex moves as the mirror image of its partner
-		for (int32 r = 0; r < GRID; r++)
-		{
-			for (int32 c = 0; c < GRID; c++)
-			{
-				Vec3 a = p[GridVertex(c, r).value] - bind[GridVertex(c, r).value];
-				Vec3 b = p[GridVertex(GRID - 1 - c, r).value] - bind[GridVertex(GRID - 1 - c, r).value];
-				VALIDATE(Near(a, Vec3{ b.x, -b.y, b.z }, 1.0e-6f));
-			}
-		}
-
-		// Beyond the radius nothing moves
-		VALIDATE(Same(p[GridVertex(5, 0).value], bind[GridVertex(5, 0).value]));
-		VALIDATE(Same(p[GridVertex(8, 10).value], bind[GridVertex(8, 10).value]));
-
-		// Unmirrored, only one side moves
-		AutoFree<IFaceSculptSupervisor> one = CreateFaceSculpt(SubModel(doll, "Face"));
-		one->SetMirrorPlane(FaceMirrorPlane{ { 0, 1, 0 }, 0 });
-		brush.isMirrored = false;
-		VALIDATE(one->Displace(Vec3{ FACE_X, 0.03f, 1.56f }, Vec3{ 0.005f, 0, 0 }, brush) > 0);
-		VALIDATE(Same(one->Positions(FaceLod(0))[GridVertex(2, 6).value], bind[GridVertex(2, 6).value]));
-
-		// On the plane the stroke and its image blend, so a vertex there stays in the plane
-		AutoFree<IFaceSculptSupervisor> mid = CreateFaceSculpt(SubModel(doll, "Face"));
-		mid->SetMirrorPlane(FaceMirrorPlane{ { 0, 1, 0 }, 0 });
-		brush.isMirrored = true;
-		VALIDATE(mid->Displace(Vec3{ FACE_X, 0, 1.55f }, Vec3{ 0.004f, 0.003f, 0 }, brush) > 0);
-		Vec3 onPlane = mid->Positions(FaceLod(0))[GridVertex(5, 5).value];
-		VALIDATE(onPlane.y == 0.0f);
-		VALIDATE(fabsf(onPlane.x - (FACE_X + 0.004f)) < 1.0e-5f);
-
-		// Bad input is refused
+		spec.name = "Bad";
+		spec.facing = Vec3{ NAN, 0, 0 };
 		bool threw = false;
-		try { face->SetMirrorPlane(FaceMirrorPlane{ { 0, 0, 0 }, 0 }); }
+		try { (void) face->AddNode(spec); }
 		catch (IException&) { threw = true; }
-		VALIDATE(threw);
-		threw = false;
-		try { (void) face->Displace(Vec3{ NAN, 0, 0 }, Vec3{ 0, 0, 0 }, brush); }
-		catch (IException&) { threw = true; }
-		VALIDATE(threw);
+		VALIDATE(threw && face->NodeCount() == 2);
 		printf("%s: ok\n", __FUNCTION__);
 	}
 
 	void TestNormals(const IDollModel& doll)
 	{
 		AutoFree<IFaceSculptSupervisor> face = CreateFaceSculpt(SubModel(doll, "Face"));
-		FaceBrush brush;
-		brush.radius = 0.03f;
-		brush.isMirrored = false;
-		VALIDATE(face->Displace(Vec3{ FACE_X, 0, 1.55f }, Vec3{ 0.01f, 0, 0 }, brush) > 0);
+		std::vector<Vec3> offsets = BumpOffsets(5, 5, 0.01f);
+		VALIDATE(face->ApplyOffsets(offsets.data(), (int32)offsets.size()) > 0);
 
 		const Vec3* n = face->Normals(FaceLod(0));
 		const Vec3* bindN = face->BindNormals(FaceLod(0));
@@ -341,13 +284,12 @@ namespace
 	void TestUndoAndReset(const IDollModel& doll)
 	{
 		AutoFree<IFaceSculptSupervisor> face = CreateFaceSculpt(SubModel(doll, "Face"));
-		FaceBrush brush;
-		brush.radius = 0.03f;
+		FaceNodeIndex sheet = AddSheetNode(*face);
 		VALIDATE(!face->Undo());
 
 		face->BeginStroke();
-		VALIDATE(face->Displace(Vec3{ FACE_X, 0, 1.55f }, Vec3{ 0.002f, 0, 0 }, brush) > 0);
-		VALIDATE(face->Displace(Vec3{ FACE_X + 0.002f, 0, 1.55f }, Vec3{ 0.002f, 0, 0 }, brush) > 0); // The brush follows the surface it moved
+		VALIDATE(face->SetNodeOffset(sheet, 0.002f) == 0.002f);
+		VALIDATE(face->SetNodeOffset(sheet, 0.004f) == 0.004f);
 		face->EndStroke();
 		VALIDATE(face->UndoDepth() == 1); // One stroke, one undo
 
@@ -358,15 +300,17 @@ namespace
 		VALIDATE(face->EditedVertexCount() == 0);
 		VALIDATE(face->UndoDepth() == 2);
 
+		FaceNode node;
 		VALIDATE(face->Undo()); // Back to the stroke
 		for (int32 i = 0; i < GRID * GRID; i++) VALIDATE(Same(face->Positions(FaceLod(0))[i], afterStroke[i]));
+		VALIDATE(face->TryGetNode(sheet, node) && node.offset == 0.004f);
 
 		VALIDATE(face->Undo()); // Back to the doll file
-		VALIDATE(face->EditedVertexCount() == 0);
+		VALIDATE(face->EditedVertexCount() == 0 && face->TryGetNode(sheet, node) && node.offset == 0);
 		VALIDATE(!face->Undo());
 
 		// The undo stack is bounded
-		for (int32 i = 0; i < 40; i++) (void) face->Displace(Vec3{ FACE_X, 0, 1.55f }, Vec3{ 0.0001f, 0, 0 }, brush);
+		for (int32 i = 1; i <= 40; i++) (void) face->SetNodeOffset(sheet, 0.0001f * i);
 		VALIDATE(face->UndoDepth() == 32);
 		printf("%s: ok\n", __FUNCTION__);
 	}
@@ -374,23 +318,21 @@ namespace
 	void TestOffsetsAndLods(const IDollModel& doll)
 	{
 		AutoFree<IFaceSculptSupervisor> face = CreateFaceSculpt(SubModel(doll, "Face"));
-		VALIDATE(face->PinSeamWith(SubModel(doll, "Body"), FaceSeamSpec()) == GRID);
 
-		// A procedural generator pushes the whole face out by 5 mm, respecting the seam
+		// A procedural generator pushes the whole face out by 5 mm
 		std::vector<Vec3> offsets(GRID * GRID, Vec3{ 0.005f, 0, 0 });
-		int32 moved = face->ApplyOffsets(offsets.data(), (int32)offsets.size(), true);
-		VALIDATE(moved == GRID * GRID - GRID);
-		VALIDATE(Same(face->Positions(FaceLod(0))[GridVertex(3, 0).value], face->BindPositions(FaceLod(0))[GridVertex(3, 0).value]));
+		int32 moved = face->ApplyOffsets(offsets.data(), (int32)offsets.size());
+		VALIDATE(moved == GRID * GRID);
 
 		// LOD1 follows: its corner (5, 5) is at the corner (10, 10) of LOD0, which moved 5 mm
 		const Vec3* p1 = face->Positions(FaceLod(1));
 		const Vec3* b1 = face->BindPositions(FaceLod(1));
 		VALIDATE(Near(p1[35] - b1[35], Vec3{ 0.005f, 0, 0 }, 1.0e-6f));
-		// and its bottom row follows the pinned seam, so it does not move
-		VALIDATE(Same(p1[2], b1[2]));
+		// and its bottom row moves with it
+		VALIDATE(Near(p1[2] - b1[2], Vec3{ 0.005f, 0, 0 }, 1.0e-6f));
 
 		bool threw = false;
-		try { (void) face->ApplyOffsets(offsets.data(), GRID * GRID + 1, true); }
+		try { (void) face->ApplyOffsets(offsets.data(), GRID * GRID + 1); }
 		catch (IException&) { threw = true; }
 		VALIDATE(threw);
 		printf("%s: ok\n", __FUNCTION__);
@@ -410,10 +352,9 @@ namespace
 			VALIDATE(gpu.updates == 1 && gpu.lastVertexCount == GRID * GRID && gpu.lastFirstDirty == 0 && gpu.lastDirtyCount == GRID * GRID);
 			VALIDATE(!face->Flush());
 
-			FaceBrush brush;
-			brush.radius = 0.012f;
-			brush.isMirrored = false;
-			VALIDATE(face->Displace(Vec3{ FACE_X, 0.05f, 1.6f }, Vec3{ 0.003f, 0, 0 }, brush) > 0);
+			std::vector<Vec3> offsets(GRID * GRID, Vec3{ 0, 0, 0 });
+			offsets[GridVertex(GRID - 1, GRID - 1).value] = Vec3{ 0.003f, 0, 0 };
+			VALIDATE(face->ApplyOffsets(offsets.data(), (int32)offsets.size()) == 1);
 			VALIDATE(face->IsDirty());
 			VALIDATE(face->Flush());
 			VALIDATE(gpu.updates == 2);
@@ -427,9 +368,10 @@ namespace
 	void TestMakeovers(const IDollModel& doll)
 	{
 		AutoFree<IFaceSculptSupervisor> face = CreateFaceSculpt(SubModel(doll, "Face"));
-		FaceBrush brush;
-		brush.radius = 0.03f;
-		VALIDATE(face->Displace(Vec3{ FACE_X, 0.01f, 1.57f }, Vec3{ 0.0071234567f, 0.001f, -0.002f }, brush) > 0);
+		std::vector<Vec3> offsets = BumpOffsets(6, 7, 0.0071234567f);
+		offsets[GridVertex(6, 7).value].y = 0.001f;
+		offsets[GridVertex(6, 7).value].z = -0.002f;
+		VALIDATE(face->ApplyOffsets(offsets.data(), (int32)offsets.size()) > 0);
 		int32 edited = face->EditedVertexCount();
 		VALIDATE(edited > 0);
 
@@ -540,7 +482,6 @@ namespace
 	{
 		const Geometry::ISubModel& sub = SubModel(doll, "Face");
 		AutoFree<IFaceSculptSupervisor> face = CreateFaceSculpt(sub);
-		VALIDATE(face->PinSeamWith(SubModel(doll, "Body"), FaceSeamSpec()) > 50);
 
 		FaceNodeSpec spec;
 		spec.name = "NoseTip";
@@ -564,6 +505,7 @@ namespace
 
 		FaceNode node;
 		VALIDATE(face->TryGetNode(nose, node));
+		VALIDATE(node.facing.x > 0.8f && fabsf(Length(node.facing) - 1.0f) < 1.0e-4f); // The tip of her nose faces ahead, +x
 		VALIDATE(node.offset == 0 && node.vertexCount == weighted && weighted > 500 && Near(node.axis, Vec3{ 0, 0, 1 }, 1.0e-6f));
 		// The bone's origin is in the tip of her nose, which is ahead of her face (+x) at the height of the vertices weighted to it
 		Vec3 lo, hi;
@@ -583,7 +525,7 @@ namespace
 				if (!Same(p[i], bind[i])) movedUnweighted++;
 				continue;
 			}
-			float expected = 0.003f * w[i] * face->PinWeight(FaceVertexIndex(i));
+			float expected = 0.003f * w[i];
 			if (fabsf((p[i].z - bind[i].z) - expected) > 1.0e-6f || p[i].x != bind[i].x || p[i].y != bind[i].y) wrong++;
 		}
 		VALIDATE(movedUnweighted == 0 && wrong == 0);
@@ -661,6 +603,7 @@ namespace
 	}
 
 	// MarySue's own face, if the content has her: her face meets her body at the neck, can be picked from the front and sculpted, and the neck does not move
+	// MarySue's own face, if the content has her: it can be picked from the front, and its nose tip node moves her nose and keeps its offset in a makeover
 	void TestMarySue(IDollLoader& loader)
 	{
 		AutoFree<IO::IOSSupervisor> ios = IO::GetIOS();
@@ -680,9 +623,6 @@ namespace
 
 		AutoFree<IFaceSculptSupervisor> face = CreateFaceSculpt(SubModel(doll, "Face"));
 		Time::ticks created = Time::TickCount();
-		int32 seam = face->PinSeamWith(SubModel(doll, "Body"), FaceSeamSpec());
-		Time::ticks pinned = Time::TickCount();
-		VALIDATE(seam > 50);
 
 		Vec3 lo, hi;
 		face->GetBindBounds(lo, hi);
@@ -694,36 +634,10 @@ namespace
 		VALIDATE(pick.normal.x > 0.3f);
 		Time::ticks picked = Time::TickCount();
 
-		FaceBrush brush;
-		brush.radius = 0.02f;
-		int32 moved = face->Displace(pick.point, pick.normal * 0.004f, brush);
-		Time::ticks displaced = Time::TickCount();
-		VALIDATE(moved > 10);
-
-		const Vec3* p = face->Positions(FaceLod(0));
-		const Vec3* bind = face->BindPositions(FaceLod(0));
-		int32 seamMoved = 0;
-		for (int32 i = 0; i < face->VertexCount(FaceLod(0)); i++)
-		{
-			if (face->IsSeamVertex(FaceVertexIndex(i)) && !Same(p[i], bind[i])) seamMoved++;
-		}
-		VALIDATE(seamMoved == 0);
-
-		// The cheek bulges, so the normals about it turn
-		const Vec3* n = face->Normals(FaceLod(0));
-		const Vec3* bindN = face->BindNormals(FaceLod(0));
-		int32 turned = 0;
-		for (int32 i = 0; i < face->VertexCount(FaceLod(0)); i++)
-		{
-			float turn = Length(n[i] - bindN[i]);
-			if (turn > 0.001f) turned++;
-		}
-		VALIDATE(turned > 5);
-
 		double hz = (double)Time::TickHz();
-		printf("%s: ok. LOD0 %d vertices %d triangles, %d LODs, %d seam vertices, %d moved. Load %.0f ms, create %.0f ms, pin %.0f ms, pick %.1f ms, brush %.1f ms\n", __FUNCTION__,
-			face->VertexCount(FaceLod(0)), face->TriangleCount(), face->LodCount(), seam, moved,
-			1000.0 * (loaded - start) / hz, 1000.0 * (created - loaded) / hz, 1000.0 * (pinned - created) / hz, 1000.0 * (picked - pinned) / hz, 1000.0 * (displaced - picked) / hz);
+		printf("%s: ok. LOD0 %d vertices %d triangles, %d LODs. Load %.0f ms, create %.0f ms, pick %.1f ms\n", __FUNCTION__,
+			face->VertexCount(FaceLod(0)), face->TriangleCount(), face->LodCount(),
+			1000.0 * (loaded - start) / hz, 1000.0 * (created - loaded) / hz, 1000.0 * (picked - created) / hz);
 
 		TestMarySueNoseNode(doll);
 	}
@@ -739,9 +653,8 @@ int main(int argc, char* argv[])
 		AutoFree<IDollLoaderSupervisor> loader = CreateDollLoader();
 		const IDollModel& doll = LoadSyntheticDoll(*loader);
 		TestCreate(doll);
-		TestSeam(doll);
 		TestPick(doll);
-		TestBrushAndMirror(doll);
+		TestNodeFacing(doll);
 		TestNormals(doll);
 		TestUndoAndReset(doll);
 		TestOffsetsAndLods(doll);

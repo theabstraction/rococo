@@ -28,8 +28,6 @@ using namespace Rococo::Dolls::Geometry;
 namespace
 {
 	constexpr int32 MAX_UNDO = 32;
-	constexpr float MIN_BRUSH_RADIUS = 0.0005f;
-	constexpr float MAX_BRUSH_RADIUS = 0.25f;
 	constexpr float SQUARE_MM_PER_SQUARE_M = 1.0e6f;
 	constexpr float WELD_QUANTUM = 0.00005f; // Vertices within a twentieth of a millimetre share a normal
 	constexpr float PI = 3.14159265358979f;
@@ -88,7 +86,7 @@ namespace
 		return CellIndex{ (int32)floorf(p.x / cell), (int32)floorf(p.y / cell), (int32)floorf(p.z / cell) };
 	}
 
-	// A uniform grid of points, for the nearest point queries of seam finding and LOD transfer
+	// A uniform grid of points, for the nearest point queries of LOD transfer
 	class PointGrid
 	{
 		float cell;
@@ -168,6 +166,7 @@ namespace
 		float maxOffset;
 		float pickRadius;
 		float offset = 0;
+		Vec3 facing{ 1, 0, 0 }; // Unit length, model space
 		std::vector<NodeVertex> vertices;
 	};
 
@@ -202,11 +201,6 @@ namespace
 		std::vector<Vec3> groupBindNormal;
 		std::vector<Vec3> groupNormal;
 
-		std::vector<float> pinWeights; // 1 free, 0 pinned
-		std::vector<uint8> isSeam;
-		int32 seamVertexCount = 0;
-
-		FaceMirrorPlane mirror{ { 0, 1, 0 }, 0 };
 		Vec3 boundsMin{ 0, 0, 0 };
 		Vec3 boundsMax{ 0, 0, 0 };
 
@@ -217,7 +211,7 @@ namespace
 		std::vector<Dolls::Geometry::Influence> lod0Influences;
 		std::vector<int32> lod0InfluenceStart; // Vertex i has the influences lod0InfluenceStart[i] to lod0InfluenceStart[i + 1] - 1
 
-		// LOD0 is the sum of two layers: basePositions, the doll file's with the brush strokes, offsets and makeover edits, and nodeField, what the nodes give it.
+		// LOD0 is the sum of two layers: basePositions, the doll file's with the offsets and makeover edits, and nodeField, what the nodes give it.
 		// lods[0].positions[i] is always basePositions[i] + nodeField[i], so with every node at 0 the positions are the base positions exactly
 		std::vector<Vec3> basePositions;
 		std::vector<Vec3> nodeField;
@@ -314,8 +308,6 @@ namespace
 
 			const auto& p0 = lods[0].bindPositions;
 			int32 n0 = (int32)p0.size();
-			pinWeights.assign(n0, 1.0f);
-			isSeam.assign(n0, 0);
 
 			boundsMin = boundsMax = p0[0];
 			for (const Vec3& p : p0)
@@ -323,9 +315,6 @@ namespace
 				boundsMin = Vec3{ min(boundsMin.x, p.x), min(boundsMin.y, p.y), min(boundsMin.z, p.z) };
 				boundsMax = Vec3{ max(boundsMax.x, p.x), max(boundsMax.y, p.y), max(boundsMax.z, p.z) };
 			}
-
-			// Until the host says otherwise, mirror in the plane across y through the middle of the face
-			mirror = FaceMirrorPlane{ { 0, 1, 0 }, 0.5f * (boundsMin.y + boundsMax.y) };
 
 			BuildWelds();
 			ComputeGroupNormals(lods[0].bindPositions, groupBindNormal);
@@ -505,89 +494,6 @@ namespace
 			maxPoint = boundsMax;
 		}
 
-		// ---- The seam ----
-
-		int32 PinSeamWith(const ISubModel& neighbour, const FaceSeamSpec& spec) override
-		{
-			if (!(spec.weldTolerance > 0) || !(spec.falloff >= 0) || !isfinite(spec.weldTolerance) || !isfinite(spec.falloff))
-			{
-				Throw(0, "%s: bad seam spec, tolerance %g falloff %g", __ROCOCO_FUNCTION__, spec.weldTolerance, spec.falloff);
-			}
-
-			if (neighbour.GetLODCount() <= 0) return 0;
-
-			auto vertices = neighbour.Lod(0).GetVertexArray();
-			std::vector<Vec3> other(vertices.nElements);
-			for (size_t i = 0; i < vertices.nElements; i++) other[i] = vertices.data[i].position;
-
-			const auto& p0 = lods[0].bindPositions;
-			int32 n0 = (int32)p0.size();
-			std::vector<uint8> seam(n0, 0);
-			std::vector<Vec3> seamPoints;
-
-			if (!other.empty())
-			{
-				PointGrid grid(other.data(), (int32)other.size(), spec.weldTolerance);
-				float tolSq = Square(spec.weldTolerance);
-				for (int32 i = 0; i < n0; i++)
-				{
-					float dSq;
-					if (grid.Nearest(p0[i], 1, dSq) >= 0 && dSq <= tolSq)
-					{
-						seam[i] = 1;
-						seamPoints.push_back(p0[i]);
-					}
-				}
-			}
-
-			if (seamPoints.empty())
-			{
-				return 0;
-			}
-
-			isSeam = seam;
-			seamVertexCount = (int32)seamPoints.size();
-
-			float cellSize = max(spec.falloff, 0.001f);
-			PointGrid seamGrid(seamPoints.data(), (int32)seamPoints.size(), cellSize);
-			for (int32 i = 0; i < n0; i++)
-			{
-				if (isSeam[i])
-				{
-					pinWeights[i] = 0;
-					continue;
-				}
-
-				float dSq;
-				int32 k = seamGrid.Nearest(p0[i], 1, dSq);
-				if (k < 0 || spec.falloff <= 0)
-				{
-					pinWeights[i] = 1.0f;
-					continue;
-				}
-
-				float x = clamp(sqrtf(dSq) / spec.falloff, 0.0f, 1.0f);
-				pinWeights[i] = x * x * (3.0f - 2.0f * x); // Smoothstep from the seam to the falloff distance
-			}
-
-			// The nodes respect the pins, so nodes that are already off 0 are given the new pins
-			int32 first = n0, last = -1;
-			ApplyNodes(first, last);
-			if (last >= first) RecomputeNormals(first, last);
-
-			return seamVertexCount;
-		}
-
-		int32 SeamVertexCount() const override { return seamVertexCount; }
-
-		bool IsVertex(FaceVertexIndex v) const
-		{
-			return v.value >= 0 && v.value < (int32)pinWeights.size();
-		}
-
-		float PinWeight(FaceVertexIndex v) const override { return IsVertex(v) ? pinWeights[v.value] : 0.0f; }
-		bool IsSeamVertex(FaceVertexIndex v) const override { return IsVertex(v) && isSeam[v.value] != 0; }
-
 		// ---- Picking ----
 
 		void SetSectionPickable(FaceSection section, bool isPickable) override
@@ -663,32 +569,6 @@ namespace
 
 		// ---- Sculpting ----
 
-		void SetMirrorPlane(const FaceMirrorPlane& plane) override
-		{
-			Vec3 unit;
-			if (!IsFinite(plane.normal) || !isfinite(plane.offset) || !TryNormalize(plane.normal, unit))
-			{
-				Throw(0, "%s: the mirror normal must be finite and non zero", __ROCOCO_FUNCTION__);
-			}
-
-			// Scale the offset with the normal, so the plane is the same
-			float scale = Length(plane.normal);
-			mirror = FaceMirrorPlane{ unit, plane.offset / scale };
-		}
-
-		FaceMirrorPlane MirrorPlane() const override { return mirror; }
-
-		Vec3 ReflectPoint(cr_vec3 p) const
-		{
-			float d = Dot(mirror.normal, p) - mirror.offset;
-			return p - mirror.normal * (2.0f * d);
-		}
-
-		Vec3 ReflectDirection(cr_vec3 v) const
-		{
-			return v - mirror.normal * (2.0f * Dot(mirror.normal, v));
-		}
-
 		void PushUndo()
 		{
 			if ((int32)undo.size() >= MAX_UNDO)
@@ -712,65 +592,7 @@ namespace
 			isInStroke = false;
 		}
 
-		static float Falloff(float x, float hardness)
-		{
-			if (x >= 1.0f) return 0;
-			float bell = 0.5f * (1.0f + cosf(PI * x));
-			return bell + (1.0f - bell) * hardness;
-		}
-
-		int32 Displace(cr_vec3 centre, cr_vec3 displacement, const FaceBrush& brush) override
-		{
-			if (!IsFinite(centre) || !IsFinite(displacement))
-			{
-				Throw(0, "%s: centre and displacement must be finite", __ROCOCO_FUNCTION__);
-			}
-
-			float radius = clamp(isfinite(brush.radius) ? brush.radius : MIN_BRUSH_RADIUS, MIN_BRUSH_RADIUS, MAX_BRUSH_RADIUS);
-			float strength = clamp(isfinite(brush.strength) ? brush.strength : 0.0f, 0.0f, 1.0f);
-			float hardness = clamp(isfinite(brush.hardness) ? brush.hardness : 0.0f, 0.0f, 1.0f);
-			if (strength == 0 || LengthSq(displacement) == 0) return 0;
-
-			bool isOwnStroke = !isInStroke;
-			if (isOwnStroke) PushUndo();
-
-			Vec3 mirrorCentre = ReflectPoint(centre);
-			Vec3 mirrorDisplacement = ReflectDirection(displacement);
-			bool isMirrored = brush.isMirrored && LengthSq(mirrorCentre - centre) >= 0; // Always, but kept explicit
-
-			auto& p = lods[0].positions;
-			int32 moved = 0, first = (int32)p.size(), last = -1;
-			for (int32 i = 0; i < (int32)p.size(); i++)
-			{
-				float w = pinWeights[i] * strength;
-				if (w <= 0) continue;
-
-				float w1 = Falloff(Length(p[i] - centre) / radius, hardness);
-				float w2 = isMirrored ? Falloff(Length(p[i] - mirrorCentre) / radius, hardness) : 0.0f;
-				if (w1 <= 0 && w2 <= 0) continue;
-
-				// Where the stroke and its mirror image overlap, as at the middle of the face, they are blended, so a vertex on the plane moves in the plane
-				Vec3 delta = (displacement * w1 + mirrorDisplacement * w2) * (max(w1, w2) / (w1 + w2));
-				basePositions[i] = basePositions[i] + delta * w;
-				p[i] = basePositions[i] + nodeField[i];
-				moved++;
-				first = min(first, i);
-				last = max(last, i);
-			}
-
-			if (moved > 0)
-			{
-				RecomputeNormals(first, last);
-			}
-			else if (isOwnStroke)
-			{
-				undo.pop_back();
-			}
-
-			return moved;
-		}
-
-		int32 ApplyOffsets(const Vec3* offsets, int32 count, bool respectPins) override
+		int32 ApplyOffsets(const Vec3* offsets, int32 count) override
 		{
 			auto& p = lods[0].positions;
 			if (count < 0 || count > (int32)p.size() || (count > 0 && offsets == nullptr))
@@ -788,9 +610,8 @@ namespace
 			int32 moved = 0, first = count, last = -1;
 			for (int32 i = 0; i < count; i++)
 			{
-				float w = respectPins ? pinWeights[i] : 1.0f;
-				if (w <= 0 || LengthSq(offsets[i]) == 0) continue;
-				basePositions[i] = basePositions[i] + offsets[i] * w;
+				if (LengthSq(offsets[i]) == 0) continue;
+				basePositions[i] = basePositions[i] + offsets[i];
 				p[i] = basePositions[i] + nodeField[i];
 				moved++;
 				first = min(first, i);
@@ -877,6 +698,11 @@ namespace
 			node.maxOffset = spec.maxOffset;
 			node.pickRadius = spec.pickRadius;
 
+			if (!IsFinite(spec.facing))
+			{
+				Throw(0, "%s: node %s: the facing must be finite", __ROCOCO_FUNCTION__, name);
+			}
+
 			// Linear blend skinning of a bone that translates by d, its descendants with it, moves a vertex by d times the sum of its weights on them
 			int32 n0 = (int32)lod0InfluenceStart.size() - 1;
 			for (int32 i = 0; i < n0; i++)
@@ -901,6 +727,19 @@ namespace
 			{
 				Throw(0, "%s: node %s: no vertex of LOD0 of %s has weight on bone %s or its descendants, so the node would move nothing", __ROCOCO_FUNCTION__, name, subModelName.c_str(), boneNames[bone].c_str());
 			}
+
+			// The way the landmark faces: given, or the bind normals of the vertices the bone drives, averaged by their weights on it
+			Vec3 facing = spec.facing;
+			if (LengthSq(facing) == 0)
+			{
+				const Vec3* bindN = lods[0].bindNormals.data();
+				for (const auto& nv : node.vertices)
+				{
+					facing = facing + bindN[nv.vertex] * nv.weight;
+				}
+			}
+			Vec3 unitFacing;
+			node.facing = TryNormalize(facing, unitFacing) ? unitFacing : Vec3{ 1, 0, 0 };
 
 			nodes.push_back(std::move(node));
 			return FaceNodeIndex((int32)nodes.size() - 1);
@@ -930,6 +769,7 @@ namespace
 			result.offset = node.offset;
 			result.bindOrigin = node.bone < (int32)boneBindOrigins.size() ? boneBindOrigins[node.bone] : Vec3{ 0, 0, 0 };
 			result.position = NodePosition(node);
+			result.facing = node.facing;
 			result.vertexCount = (int32)node.vertices.size();
 			return true;
 		}
@@ -954,7 +794,7 @@ namespace
 				if (node.offset == 0) continue;
 				for (const auto& nv : node.vertices)
 				{
-					field[nv.vertex] = field[nv.vertex] + node.axis * (node.offset * nv.weight * pinWeights[nv.vertex]);
+					field[nv.vertex] = field[nv.vertex] + node.axis * (node.offset * nv.weight);
 				}
 			}
 
@@ -999,7 +839,7 @@ namespace
 			}
 			else
 			{
-				revision++; // Nothing moved, as every vertex of the node is pinned, but the makeover has changed
+				revision++; // The offset changed, even if no vertex moved
 			}
 
 			return value;

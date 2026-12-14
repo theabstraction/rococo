@@ -158,16 +158,12 @@ namespace
 		HString selected;
 		std::vector<std::string> makeovers;
 		WideFilePath folder;
-		FaceBrush brush;
 
 	public:
 		FaceStudio(Platform& _platform, bool _isNullRenderer) : platform(_platform), isNullRenderer(_isNullRenderer)
 		{
 			loader = CreateDollLoader();
 			platform.os.installation.ConvertPingPathToSysPath(MAKEOVER_FOLDER, folder);
-			brush.radius = 0.015f;
-			brush.strength = 1.0f;
-			brush.isMirrored = true;
 		}
 
 		~FaceStudio()
@@ -200,7 +196,6 @@ namespace
 			if (!body) Throw(0, "%s: the doll %s has no sub model %s", __ROCOCO_FUNCTION__, dollPingPath, bodySubModel);
 
 			AutoFree<IFaceSculptSupervisor> newSculpt = CreateFaceSculpt(*face);
-			newSculpt->PinSeamWith(*body, FaceSeamSpec());
 
 			for (int32 i = 0; i < nodeCount; i++)
 			{
@@ -386,10 +381,6 @@ namespace
 			return folder;
 		}
 
-		FaceBrush& Brush() override
-		{
-			return brush;
-		}
 
 		cstr RendererLog() const override
 		{
