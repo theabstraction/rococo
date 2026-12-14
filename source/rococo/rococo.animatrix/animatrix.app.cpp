@@ -125,6 +125,14 @@ namespace
 		AutoFree<IFaceStudio> faceStudio;
 		EAnimatrixMode mode = EAnimatrixMode::Locomotion;
 
+		// The camera and her face's model matrix as the renderer drew the skinned objects of the last frame, captured in RenderObjects.
+		// The node handles are drawn from these, so they use the transforms of the frame being rendered, taken at draw time
+		bool hasDrawnFaceFrame = false;
+		Matrix4x4 drawnWorldToScreen{ Matrix4x4::Identity() };
+		Matrix4x4 drawnFaceModel{ Matrix4x4::Identity() };
+		bool hasDrawnFaceModel = false;
+		Vec3 drawnEye{ 0, 0, 0 };
+
 		// The nodes of her face, the circles drawn on her landmarks: the one under the cursor, and the one the left button drags, its offset as the drag began and how far the mouse has gone since
 		Face::FaceNodeIndex hoverNode;
 		Face::FaceNodeIndex dragNode;
@@ -228,6 +236,15 @@ namespace
 
 		void RenderObjects(IRenderContext& rc, EShadowCasterFilter filter) override
 		{
+			if (filter == EShadowCasterFilter::SkinnedCastersOnly && mode == EAnimatrixMode::Face)
+			{
+				Matrix4x4 worldToCamera{ Matrix4x4::Identity() }, proj{ Matrix4x4::Identity() };
+				Vec4 eye{ 0, 0, 0, 0 }, viewDir{ 0, 0, 0, 0 };
+				platform.graphics.scene.GetCamera(drawnWorldToScreen, worldToCamera, proj, eye, viewDir);
+				drawnEye = Vec3{ eye.x, eye.y, eye.z };
+				hasDrawnFaceModel = stage->TryGetFaceViewModelMatrix(drawnFaceModel);
+				hasDrawnFaceFrame = true;
+			}
 			platform.graphics.scene.RenderObjects(rc, filter);
 		}
 
@@ -991,6 +1008,18 @@ namespace
 			Vec4 eye4, viewDir;
 			platform.graphics.scene.GetCamera(worldToScreen, world, proj, eye4, viewDir);
 			eye = Vec3{ eye4.x, eye4.y, eye4.z };
+
+			// Prefer the transforms the skinned pass of this frame was drawn with, captured at draw time
+			if (hasDrawnFaceFrame)
+			{
+				worldToScreen = drawnWorldToScreen;
+				eye = drawnEye;
+				if (hasDrawnFaceModel)
+				{
+					model = drawnFaceModel;
+				}
+			}
+
 			screenToWorld = InvertMatrix(worldToScreen);
 			return true;
 		}
@@ -1511,6 +1540,14 @@ namespace
 		bool TryGetFaceViewModelMatrix(Matrix4x4& model) const override
 		{
 			return stage->TryGetFaceViewModelMatrix(model);
+		}
+
+		bool TryGetDrawnFaceFrame(Matrix4x4& worldToScreen, Matrix4x4& model) const override
+		{
+			if (!hasDrawnFaceFrame || !hasDrawnFaceModel) return false;
+			worldToScreen = drawnWorldToScreen;
+			model = drawnFaceModel;
+			return true;
 		}
 
 		bool TryGetFaceNodeHandle(int32 node, Vec2& centre, float& radius) const override

@@ -782,6 +782,9 @@ namespace Rococo::Animatrix
 		virtual void GetWorldToScreen(Matrix4x4& worldToScreen) const = 0;
 		[[nodiscard]] virtual bool TryGetFaceViewModelMatrix(Matrix4x4& model) const = 0;
 
+		// The world to screen matrix and her face model matrix captured when the skinned objects of the last frame were drawn. False if none was drawn yet
+		[[nodiscard]] virtual bool TryGetDrawnFaceFrame(Matrix4x4& worldToScreen, Matrix4x4& model) const = 0;
+
 		// The panel
 		[[nodiscard]] virtual bool TryGetButtonCentre(EAnimatrixAction action, Vec2i& centre) const = 0;
 		[[nodiscard]] virtual bool IsOverPanel(Vec2i screenPoint) const = 0;

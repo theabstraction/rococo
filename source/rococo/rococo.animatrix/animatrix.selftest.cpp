@@ -109,8 +109,8 @@ namespace
 				TestSlowMotion();
 				TestRunToWalk();
 				TestPresetBalance();
-				// TestHotReload(); // disabled in automated test sessions, it is too slow
-				// TestDollFile(); // disabled in automated test sessions, it is too slow
+				//TestHotReload(); // disabled in automated test sessions, it is too slow
+				//TestDollFile(); // disabled in automated test sessions, it is too slow
 				TestLighting();
 				TestStageMaterials();
 				TestStatusLine();
@@ -2390,8 +2390,8 @@ namespace
 		bool ProjectAsRendered(cr_vec3 modelPoint, Vec2& screen) const
 		{
 			Matrix4x4 worldToScreen, model;
-			if (!host.TryGetFaceViewModelMatrix(model)) return false;
-			host.GetWorldToScreen(worldToScreen);
+			// The transforms captured when the renderer drew the skinned objects of this frame, not the ones the face code reads now
+			if (!host.TryGetDrawnFaceFrame(worldToScreen, model)) return false;
 			Vec4 w = model * Vec4{ modelPoint.x, modelPoint.y, modelPoint.z, 1.0f };
 			Vec4 clip = worldToScreen * w;
 			if (clip.w <= 0.001f) return false;
@@ -2642,6 +2642,47 @@ namespace
 				(void) face.TryGetNode(index, now);
 				bool isRenderedAgain = ProjectAsRendered(now.position, renderedAgain);
 				Check(isAgain && isFront && isRenderedAgain && Length(Vec2{ again.x - renderedAgain.x, again.y - renderedAgain.y }) <= 2.0f && fabsf(Telemetry().viewYaw.degrees) < 0.5f, "turned back to the front, yaw %.1f degrees, the handle of %s is drawn where it was: (%.1f, %.1f) was (%.1f, %.1f), drawn %s, pitch %.1f, offset %.2f mm", Telemetry().viewYaw.degrees, n0.name, again.x, again.y, front.x, front.y, isAgain ? "yes" : "no", Telemetry().viewPitch.degrees, face.TryGetNode(index, n0) ? 1000.0f * n0.offset : -1.0f);
+				// Every other turn input of the face view goes through the same entry points the GUI uses, and the handle is checked against the camera and model captured when the skinned objects were drawn
+				auto CheckFollows = [&](cstr input)
+				{
+					host.AdvanceFrames(2);
+					Vec2 handle{ 0, 0 };
+					float handleRadius = 0;
+					Vec2 drawn{ 0, 0 };
+					Face::FaceNode current;
+					(void) face.TryGetNode(index, current);
+					bool hasHandle = host.TryGetFaceNodeHandle(0, handle, handleRadius);
+					bool hasDrawn = ProjectAsRendered(current.position, drawn);
+					float off = hasHandle && hasDrawn ? Length(Vec2{ handle.x - drawn.x, handle.y - drawn.y }) : 1.0e9f;
+					float moved = hasHandle && isFront ? Length(Vec2{ handle.x - front.x, handle.y - front.y }) : 0;
+					Check(hasHandle && hasDrawn && off <= 2.0f && moved > 10.0f, "%s: yaw %.1f degrees, the handle of %s is where the skinned pass drew its bone: off by %.1f px, moved %.1f px from the front", input, Telemetry().viewYaw.degrees, n0.name, off, moved);
+				};
+
+				Vec2i empty{ span.x / 4, span.y - 40 };
+				LeftDrag(empty, -200, 0, 10);
+				CheckFollows("left drag on her face, off the handle");
+				host.Execute(EAnimatrixAction::ViewReset);
+				host.AdvanceFrames(2);
+
+				Hold(0x51, 20); // Q, held, turns the view
+				CheckFollows("Q held");
+				host.Execute(EAnimatrixAction::ViewReset);
+				host.AdvanceFrames(2);
+
+				Hold(0x45, 20); // E
+				CheckFollows("E held");
+				host.Execute(EAnimatrixAction::ViewReset);
+				host.AdvanceFrames(2);
+
+				for (int32 i = 0; i < 4; i++) host.Execute(EAnimatrixAction::ViewTurnLeft);
+				CheckFollows("the turn left button");
+				host.Execute(EAnimatrixAction::ViewReset);
+				host.AdvanceFrames(2);
+
+				for (int32 i = 0; i < 4; i++) host.Execute(EAnimatrixAction::ViewTurnRight);
+				CheckFollows("the turn right button");
+				host.Execute(EAnimatrixAction::ViewReset);
+				host.AdvanceFrames(2);
 			}
 
 			// A makeover keeps the offset of the node, and Reset puts it back to 0

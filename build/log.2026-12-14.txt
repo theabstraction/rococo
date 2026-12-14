@@ -4585,3 +4585,1369 @@ Animatrix self-test: 243 checks, 0 failed: ok
   (face.null-renderer (destroy-buffer (id 61)))
   (face.null-renderer (create-buffer (id 62) (vertex-count 19283)))
   (face.null-renderer (destroy-buffer (id 62)))
+==== 2026-12-14 21:04:28, process 12916: "D:\work\rococo\gen\bin\win64\Release\rococo.animatrix.exe" -assets:D:\work\rococo\build\..\..\assets-cooked\ -selftest -null-renderer -frames:60 ====
+  (face.null-renderer (create-buffer (id 1) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 1) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+Animatrix self-test, preset !animatrix/default.sexml, doll loaded
+  7 doll sections textured, 0 without their texture
+  ok: the (SkinFold ...) directives of the doll file fold 276 helper bones into their ancestors
+  ok: with -assets:D:\work\rococo\build\..\..\assets-cooked\ the folder named by the doll file supplies 7 textured sections
+  ok: the doll walks with the preset's walk settings
+Animatrix SEXML config:
+  ok: all 78 walk parameters survive save and parse
+  ok: the stage's Yaw survives save and parse (33.500 degrees)
+  ok: the lighting survives save and parse
+  ok: what is parsed saves as the same text (3371 bytes)
+  ok: an unknown walk parameter is an error at its line: Rococo::OS::ParseSXMLFromString: Error parsing bad: Unknown walk parameter Speedd. The parameters are the fields of Rococo::Dolls::IK::WalkSettings with a capital first letter. (line 3 pos 8)
+  ok: a yaw out of range is an error at its line: Rococo::OS::ParseSXMLFromString: Error parsing bad: Yaw must be -360 to 360 degrees. (line 3 pos 2)
+  ok: an unknown directive on the first line, which is line 1 and not 0 is an error at its line: Rococo::OS::ParseSXMLFromString: Error parsing bad: Unknown directive (Lightning ...). Known: Animatrix, Doll, Section, SkinFold, FaceNode, Stage, Step, Playback, Display, Lighting, Walk. (line 1 pos 2)
+  ok: an unknown directive is an error at its line: Rococo::OS::ParseSXMLFromString: Error parsing bad: Unknown directive (Lightning ...). Known: Animatrix, Doll, Section, SkinFold, FaceNode, Stage, Step, Playback, Display, Lighting, Walk. (line 3 pos 2)
+Animatrix presets:
+  ok: !animatrix/default.sexml parses, speed 3.20 m/s (expected 3.20), a run that can reach 3.60 m/s
+  ok: !animatrix/sprint.sexml parses, speed 4.50 m/s (expected 4.50), a run that can reach 4.50 m/s
+  ok: !animatrix/heavy_walk.sexml parses, speed 1.40 m/s (expected 1.40), a walk that can reach 1.40 m/s
+  ok: 3 presets are offered
+  (face.null-renderer (destroy-buffer (id 1)))
+  (face.null-renderer (create-buffer (id 2) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 2)))
+  (face.null-renderer (create-buffer (id 3) (vertex-count 19283)))
+  ok: Preset > goes to !animatrix/heavy_walk.sexml and < comes back to !animatrix/default.sexml
+  ok: a missing preset is refused, and the status says so: !animatrix/there.is.no.such.preset.sexml: Win32OS::LoadResource failed: Error opening file D:\work\rococo\content\animatrix\there.is.no.such.preset.sexml
+Animatrix panel and keys:
+  (face.null-renderer (destroy-buffer (id 3)))
+  (face.null-renderer (create-buffer (id 4) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 4) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: a click on Jog asks for 2.6 m/s (2.60)
+  ok: a click on 0.25x sets the time scale to 0.25 (0.25)
+  ok: a click on Front selects the front camera (Front)
+  ok: Sprint asks for 4.5 m/s
+  ok: Speed - takes 0.1 m/s off
+  ok: Time - steps 1x down to 0.75x (0.75)
+  ok: Pause pauses and resumes
+  ok: Steps puts the steps on the track and takes them off
+  ok: Panel hides and shows the panel
+  ok: Space pauses and resumes
+  ok: ] and [ step the time scale up to 0.75 and back to 0.50
+  ok: + and - change the speed by 0.1 m/s (3.50, 3.60, 3.50)
+  ok: 4 selects the orbit camera and 1 the side camera
+  ok: . pauses and steps once
+  ok: Tab hides and shows the panel
+Animatrix property panel:
+  (face.null-renderer (destroy-buffer (id 4)))
+  (face.null-renderer (create-buffer (id 5) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 5) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the panel is docked to the right of the screen and is as tall as it: 1960, 0 to 2352, 1293 of 2352 x 1293
+  ok: the left of the screen is the view and the right is the panel
+  ok: clicks on the Body Transparency slider set it to 50%, 100% and 0%
+  ok: the ends of the Time scale slider give x0.05 and x2.00
+  ok: the middle of the Speed slider asks for 3.00 m/s
+  ok: the sliders follow 0.25x and Walk set by the buttons (x0.25, 1.40 m/s)
+  ok: body transparency is clamped to 0 to 1 (1.00, 0.00)
+  ok: Show Bones, clicked and then B, turns the bones off and on again
+  (face.null-renderer (destroy-buffer (id 5)))
+  (face.null-renderer (create-buffer (id 6) (vertex-count 19283)))
+  ok: a preset with (Display (BodyTransparency 0.4) (ShowBones false)) shows 0.40 with the bones off
+  ok: the Display directive is written and read back
+  (face.null-renderer (destroy-buffer (id 6)))
+  (face.null-renderer (create-buffer (id 7) (vertex-count 19283)))
+Animatrix bones:
+  (face.null-renderer (destroy-buffer (id 7)))
+  (face.null-renderer (create-buffer (id 8) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 8) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: an opaque body draws no bones, as before the bones were added
+  82 of the 342 bones of her skeleton drawn, in 4300 triangles
+  ok: half transparent, she shows 82 bones, fewer than the 342 of her skeleton, as the helpers are left out, in 4300 triangles
+  ok: the bones span -0.03 to 1.47 m up from a floor at 0.00, 0.28 x 0.88 m across
+  ok: the bones move with her as she walks (0.0187 m)
+  ok: paused, the bones are not rebuilt and do not move
+  ok: a single step moves the bones with her (0.00304 m)
+  ok: at 100% the body is gone and the bones are still drawn
+  ok: Show Bones takes the bones out and puts them back
+  ok: back to opaque, the bones go
+  (face.null-renderer (destroy-buffer (id 8)))
+  (face.null-renderer (create-buffer (id 9) (vertex-count 19283)))
+Animatrix tabs:
+  (face.null-renderer (destroy-buffer (id 9)))
+  (face.null-renderer (create-buffer (id 10) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 10) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the panel opens on the Stage tab, with the camera and without the sliders of the walk
+  ok: tab 1 shows its 15 sliders and no others, each whole within the panel on a 2352 x 1293 screen, with the play, gait, speed, time scale and transparency still on show, and Reset and Save
+  ok: tab 2 shows its 12 sliders and no others, each whole within the panel on a 2352 x 1293 screen, with the play, gait, speed, time scale and transparency still on show, and Reset and Save
+  ok: tab 3 shows its 12 sliders and no others, each whole within the panel on a 2352 x 1293 screen, with the play, gait, speed, time scale and transparency still on show, and Reset and Save
+  ok: the Stage tab comes back, with the camera
+  (face.null-renderer (destroy-buffer (id 10)))
+  (face.null-renderer (create-buffer (id 11) (vertex-count 19283)))
+Animatrix walk sliders:
+  (face.null-renderer (destroy-buffer (id 11)))
+  (face.null-renderer (create-buffer (id 12) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 12) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: all 39 sliders are walk parameters, and the preset's values are within their ranges (0 outside)
+  ok: clicks on Step lift, Top run speed and Arm swing set the walk live: lift 0.150 m, run 9.0 m/s, arm swing 0.000 m
+  ok: the doll walks with the walk the panel shows
+  ok: a run step of 0.20 s holds the flight to 0.074 s, which the walker takes (Flight time 0.074 s (preset 0.100 s). Save keeps it, Reset to preset undoes the walk)
+  ok: Toe off of 500 degrees is clamped to 60
+  ok: Save writes the slider edits to !animatrix/default.saved.sexml, and they load back (lift 0.150 m, run 9.0 m/s)
+  ok: Reset to preset puts back the preset's walk
+  ok: a slider changes the walk without restarting it (1.95 s, 1 steps)
+  ok: Step lift 0.25 m raises her soles to 0.250 m, from 0.037 m at 0.02 m
+  ok: asked to sprint, a top run speed of 2.5 m/s holds her to 2.49 m/s, and 4.5 m/s lets her reach 3.60 m/s, running (1.00)
+  (face.null-renderer (destroy-buffer (id 12)))
+  (face.null-renderer (create-buffer (id 13) (vertex-count 19283)))
+Animatrix tightrope slider:
+  (face.null-renderer (destroy-buffer (id 13)))
+  (face.null-renderer (create-buffer (id 14) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 14) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the Walk tab has a Tightrope slider from 0 to 1, and the preset has it at 0, each leg on its own line
+  ok: a click at the top of Tightrope sets it to 1.00, live and in the config
+  ok: she walks on the tightrope, 5 steps in 4 s, her pelvis dropped 69 mm
+  ok: and she stands again when she stops (state 1)
+  ok: Save writes Tightrope to !animatrix/default.saved.sexml, and it loads back as 1
+  ok: Reset to preset puts Tightrope back to 0
+  (face.null-renderer (destroy-buffer (id 14)))
+  (face.null-renderer (create-buffer (id 15) (vertex-count 19283)))
+Animatrix slider highlights:
+  (face.null-renderer (destroy-buffer (id 15)))
+  (face.null-renderer (create-buffer (id 16) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 16) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: with no slider active the bones are plain, with no guide
+  ok: hovering Step lift lights 24 of the 82 bones drawn and draws a guide of 1104 triangles
+  ok: paused, raising Step lift from 0.05 to 0.25 m raises the top of its arcs from 0.141 to 0.341 m
+  ok: hovering Arm swing lights 42 bones centred 0.89 m up, above the legs' 0.03 m, with its arcs
+  ok: hovering Run lean lights the torso, centred 0.97 m up, and draws the lean
+  ok: hovering Run above lights the legs, and has no guide
+  ok: dragged off the panel Step lift stays lit, and letting go off the panel clears the highlight and the guide
+  ok: the highlight goes when the cursor leaves the slider
+  ok: with her body opaque, hovering Hip sway draws only its guide, 144 triangles
+  ok: and nothing once the cursor leaves it
+  ok: hiding the panel clears the highlight
+  (face.null-renderer (destroy-buffer (id 16)))
+  (face.null-renderer (create-buffer (id 17) (vertex-count 19283)))
+Animatrix speed in metres a second and miles an hour:
+  (face.null-renderer (destroy-buffer (id 17)))
+  (face.null-renderer (create-buffer (id 18) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 18) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: Walk asks for 1.4 m/s, and the Speed slider shows "1.4 m/s (3.1 mph)" (expected "1.4 m/s (3.1 mph)")
+  ok: Idle asks for 0.0 m/s, and the Speed slider shows "0.0 m/s (0.0 mph)" (expected "0.0 m/s (0.0 mph)")
+  ok: Jog asks for 2.6 m/s, and the Speed slider shows "2.6 m/s (5.8 mph)" (expected "2.6 m/s (5.8 mph)")
+  ok: Run asks for 3.5 m/s, and the Speed slider shows "3.5 m/s (7.8 mph)" (expected "3.5 m/s (7.8 mph)")
+  ok: Sprint asks for 4.5 m/s, and the Speed slider shows "4.5 m/s (10.1 mph)" (expected "4.5 m/s (10.1 mph)")
+  ok: the far end of the Speed slider asks for 6.0 m/s, and it shows "6.0 m/s (13.4 mph)"
+  (face.null-renderer (destroy-buffer (id 18)))
+  (face.null-renderer (create-buffer (id 19) (vertex-count 19283)))
+Animatrix slider hints:
+  (face.null-renderer (destroy-buffer (id 19)))
+  (face.null-renderer (create-buffer (id 20) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 20) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: with the cursor off the sliders there is no hint box
+  ok: all 39 sliders of the tabs and 3 of the top bar have a name and a description of a sentence or two (0 blank, 0 too long)
+  ok: hovering Speed, Time scale and Transparency shows each one's own hint, beside the panel: 3 shown of 3, 0 wrong, 0 off the 2352 x 1293 screen, 0 over the panel, 0 misplaced, 0 cut short, 0 lighting bones
+  ok: hovering each of the 39 sliders of the Walk (15), Run/Sprint (12) and Torso/Arms (12) tabs shows its own hint: 0 wrong, 0 off the screen, 0 over the panel or the slider, 0 misplaced, 0 cut short, 0 out of step with the lit bones
+  ok: the hint of Pelvis forward shows over its name as well as its track, 5 lines, at y 356 to 477 beside the row at 356
+  ok: a click on Step lift with its hint on show sets it to 0.150 m, and the hint stays
+  ok: dragging Step lift from 10% to 90% moves it from 0.150 to 0.265 m with its hint on show, which stays when the cursor is dragged off the panel and goes on letting go
+  ok: the hint goes when the cursor leaves the slider, and when the panel is hidden
+  (face.null-renderer (destroy-buffer (id 20)))
+  (face.null-renderer (create-buffer (id 21) (vertex-count 19283)))
+Animatrix balance sliders:
+  (face.null-renderer (destroy-buffer (id 21)))
+  (face.null-renderer (create-buffer (id 22) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 22) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: clicks at the ends of Pelvis forward and Walk lean on the Walk tab set the walk live: +0.200 m, -10.0 deg
+  ok: Pelvis forward of 5 m and Walk lean of -90 deg are clamped to +0.200 m and -10.0 deg
+  ok: Save writes Pelvis forward and Walk lean, and they load back (+0.065 m, 7.5 deg)
+  ok: Reset to preset puts back the preset's Pelvis forward and Walk lean
+  ok: at 0.3 m/s Pelvis forward +0.08 m puts her pelvis +0.107 m ahead of her ankles on average, from +0.031 m at 0, still walking at 0.30 m/s
+  ok: hovering Pelvis forward lights 9 of 82 bones and draws a guide of 168 triangles
+  ok: paused, Pelvis forward from 0 to +0.2 m moves her pelvis +0.200 m over her feet and stretches its guide from 0.028 to 0.219 m along her heading
+  ok: hovering Walk lean lights the spine, centred 1.01 m up, and leaning back 10 deg stretches its fan along her heading from 0.211 to 0.268 m
+  (face.null-renderer (destroy-buffer (id 22)))
+  (face.null-renderer (create-buffer (id 23) (vertex-count 19283)))
+Animatrix saving:
+  (face.null-renderer (destroy-buffer (id 23)))
+  (face.null-renderer (create-buffer (id 24) (vertex-count 19283)))
+  ok: Save writes !animatrix/default.saved.sexml with the speed, time scale and turn on show, and it loads (2.60 m/s, 0.50x, 30.0 degrees)
+  (face.null-renderer (destroy-buffer (id 24)))
+  (face.null-renderer (create-buffer (id 25) (vertex-count 19283)))
+Animatrix cameras:
+  (face.null-renderer (destroy-buffer (id 25)))
+  (face.null-renderer (create-buffer (id 26) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 26) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the Side camera looks at the doll (target in camera space 0.000 -0.000 -4.506)
+  ok: the ThreeQuarterRear camera looks at the doll (target in camera space 0.000 -0.000 -4.600)
+  ok: the Front camera looks at the doll (target in camera space -0.000 0.000 -4.545)
+  ok: the Orbit camera looks at the doll (target in camera space 0.000 -0.000 -4.500)
+  (face.null-renderer (destroy-buffer (id 26)))
+  (face.null-renderer (create-buffer (id 27) (vertex-count 19283)))
+Animatrix turning her about the up axis:
+  (face.null-renderer (destroy-buffer (id 27)))
+  (face.null-renderer (create-buffer (id 28) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 28) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  (face.null-renderer (destroy-buffer (id 28)))
+  (face.null-renderer (create-buffer (id 29) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 29) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: a file with (Stage (Yaw 90)) shows her turned a quarter, the camera a quarter turn clockwise about her at the same distance (azimuth changed -90.0, distance 4.500 against 4.500)
+  (face.null-renderer (destroy-buffer (id 29)))
+  (face.null-renderer (create-buffer (id 30) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 30) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: turned 137 degrees and tilted, every camera still looks at her (0 do not)
+  (face.null-renderer (destroy-buffer (id 30)))
+  (face.null-renderer (create-buffer (id 31) (vertex-count 19283)))
+  ok: 24 clicks of +15 bring her all the way round to 0, and a click of -15 goes to 345 (0.000, 345.000)
+  (face.null-renderer (update-buffer (id 31) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the turntable turns her 30 degrees in a second though paused, and stops when switched off (30.00)
+  ok: Q turns her 45 degrees in half a second and stops when released, and Right turns her back (45.00 then 0.00)
+  ok: Left and E turn her either way, and R turns her back (22.50, then 0.00)
+  ok: the point 120, 400 is off the panel
+  ok: dragging 100 pixels across and 50 down turns her 30 degrees and tilts the view 15 (30.00, 15.00)
+  (face.null-renderer (destroy-buffer (id 31)))
+  (face.null-renderer (create-buffer (id 32) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 32) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  (face.null-renderer (destroy-buffer (id 32)))
+  (face.null-renderer (create-buffer (id 33) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 33) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  (face.null-renderer (destroy-buffer (id 33)))
+  (face.null-renderer (create-buffer (id 34) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 34) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: turning her does not touch her walk: 2.2423 m and 2 steps still, 2.2423 m and 2 steps while she turned 75 degrees
+  (face.null-renderer (destroy-buffer (id 34)))
+  (face.null-renderer (create-buffer (id 35) (vertex-count 19283)))
+Animatrix playback, headless, frames of 1/60 s:
+  (face.null-renderer (destroy-buffer (id 35)))
+  (face.null-renderer (create-buffer (id 36) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 36) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: 60 frames simulate 1.0000 s at 1x and 0.2500 s at 0.25x
+  ok: slow motion travels less: 0.800 m at 0.25x, 3.187 m at 1x, at 3.20 m/s
+  ok: paused, 10 frames simulate nothing, and a single step simulates 0.0167 s
+  ok: a speed change takes effect: 1.40 m/s asked 1.4, then 3.60 m/s asked 4.5
+  ok: she keeps stepping: 4 steps, then 13
+  (face.null-renderer (destroy-buffer (id 36)))
+  (face.null-renderer (create-buffer (id 37) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 37) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: on an 8 m track she is taken back to the start (1 times in 4 s, 7.03 m)
+  (face.null-renderer (destroy-buffer (id 37)))
+  (face.null-renderer (create-buffer (id 38) (vertex-count 19283)))
+Animatrix slow motion, a short step at every frame:
+  (face.null-renderer (destroy-buffer (id 38)))
+  (face.null-renderer (create-buffer (id 39) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 39) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: at 1x every frame advances 1/60 s: 0 of 120 frames did not
+  ok: at 1x she moves in every frame: 6.387 m in 2.00 s, 0 frames without movement
+  ok: the time scale is 0.50
+  ok: at 0.50x every one of 120 frames advances 0.00833 s, the frame time scaled, with none held back: 0 did not
+  ok: at 0.50x the 120 frames simulate 1.0000 s in all
+  ok: at 0.50x she moves in every frame, none frozen: 0 frames without movement, 26.67 to 26.67 mm a frame
+  ok: at 0.50x her movement is even from frame to frame: 26.67 to 26.67 mm against a mean of 26.67 mm
+  ok: at 0.50x the simulated second covers 3.200 m, the 3.194 m of a second at 1x
+  ok: at 0.50x the simulated second has 4 footsteps, against 4.5 a second at 1x
+  ok: the time scale is 0.25
+  ok: at 0.25x every one of 240 frames advances 0.00417 s, the frame time scaled, with none held back: 0 did not
+  ok: at 0.25x the 240 frames simulate 1.0000 s in all
+  ok: at 0.25x she moves in every frame, none frozen: 0 frames without movement, 13.33 to 13.33 mm a frame
+  ok: at 0.25x her movement is even from frame to frame: 13.33 to 13.33 mm against a mean of 13.33 mm
+  ok: at 0.25x the simulated second covers 3.200 m, the 3.194 m of a second at 1x
+  ok: at 0.25x the simulated second has 4 footsteps, against 4.5 a second at 1x
+  ok: the time scale is 0.10
+  ok: at 0.10x every one of 600 frames advances 0.00167 s, the frame time scaled, with none held back: 0 did not
+  ok: at 0.10x the 600 frames simulate 0.9999 s in all
+  ok: at 0.10x she moves in every frame, none frozen: 0 frames without movement, 5.33 to 5.33 mm a frame
+  ok: at 0.10x her movement is even from frame to frame: 5.33 to 5.33 mm against a mean of 5.33 mm
+  ok: at 0.10x the simulated second covers 3.200 m, the 3.194 m of a second at 1x
+  ok: at 0.10x the simulated second has 5 footsteps, against 4.5 a second at 1x
+  ok: the time scale is 0.05
+  ok: at 0.05x every one of 1200 frames advances 0.00083 s, the frame time scaled, with none held back: 0 did not
+  ok: at 0.05x the 1200 frames simulate 1.0002 s in all
+  ok: at 0.05x she moves in every frame, none frozen: 0 frames without movement, 2.67 to 2.67 mm a frame
+  ok: at 0.05x her movement is even from frame to frame: 2.67 to 2.67 mm against a mean of 2.67 mm
+  ok: at 0.05x the simulated second covers 3.200 m, the 3.194 m of a second at 1x
+  ok: at 0.05x the simulated second has 4 footsteps, against 4.5 a second at 1x
+  ok: the time scale goes up to 2
+  ok: at 2x each frame advances 1/30 s: 0 of 60 frames did not, 2.0000 s in all
+  ok: at 2x she moves in every frame, 6.400 m in 2.00 s, as at 1x
+  ok: at 1.00x the single step still advances the fixed 0.01667 s, not the scaled time: 0.01667 s
+  ok: at 1.00x the single step moves her as far as a frame at 1x: 53.33 mm, against 53.23 mm
+  ok: at 0.25x the single step still advances the fixed 0.01667 s, not the scaled time: 0.01667 s
+  ok: at 0.25x the single step moves her as far as a frame at 1x: 53.33 mm, against 53.23 mm
+  ok: at 0.10x the single step still advances the fixed 0.01667 s, not the scaled time: 0.01667 s
+  ok: at 0.10x the single step moves her as far as a frame at 1x: 53.34 mm, against 53.23 mm
+  (face.null-renderer (destroy-buffer (id 39)))
+  (face.null-renderer (create-buffer (id 40) (vertex-count 19283)))
+Animatrix run to walk:
+  (face.null-renderer (destroy-buffer (id 40)))
+  (face.null-renderer (create-buffer (id 41) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 41)))
+  (face.null-renderer (create-buffer (id 42) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 42) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: she runs: blend 1.000, 3.50 m/s asked 3.50
+  ok: she settles to the walk of 1.40 m/s 3.67 s after the change (within 8 s)
+  ok: and holds it for 20 s: 1.4000 to 1.4000 m/s
+  ok: the gait stays a walk: 0 rises of the run blend, blend 0.000
+  (face.null-renderer (destroy-buffer (id 42)))
+  (face.null-renderer (create-buffer (id 43) (vertex-count 19283)))
+Animatrix preset balance:
+  (face.null-renderer (destroy-buffer (id 43)))
+  (face.null-renderer (create-buffer (id 44) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 44)))
+  (face.null-renderer (create-buffer (id 45) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 45)))
+  (face.null-renderer (create-buffer (id 46) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 46) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: !animatrix/default.sexml: Pelvis forward +0.050 m leaves her standing balanced, pelvis +0.022 m over her ankles (+0.022 m at 0)
+  ok: !animatrix/default.sexml: walking at 1.40 to 1.40 m/s her pelvis leads her ankles by +0.086 m on average
+  ok: !animatrix/default.sexml: running (1.00) at 3.50 to 3.50 m/s it leads by +0.118 m
+  (face.null-renderer (destroy-buffer (id 46)))
+  (face.null-renderer (create-buffer (id 47) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 47)))
+  (face.null-renderer (create-buffer (id 48) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 48) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: !animatrix/heavy_walk.sexml: Pelvis forward +0.040 m leaves her standing balanced, pelvis +0.022 m over her ankles (+0.022 m at 0)
+  ok: !animatrix/heavy_walk.sexml: walking at 1.40 to 1.40 m/s her pelvis leads her ankles by +0.053 m on average
+  ok: !animatrix/heavy_walk.sexml: running (1.00) at 3.00 to 3.00 m/s it leads by +0.112 m
+  (face.null-renderer (destroy-buffer (id 48)))
+  (face.null-renderer (create-buffer (id 49) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 49)))
+  (face.null-renderer (create-buffer (id 50) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 50) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: !animatrix/sprint.sexml: Pelvis forward +0.060 m leaves her standing balanced, pelvis +0.022 m over her ankles (+0.022 m at 0)
+  ok: !animatrix/sprint.sexml: walking at 1.40 to 1.40 m/s her pelvis leads her ankles by +0.083 m on average
+  ok: !animatrix/sprint.sexml: running (1.00) at 3.50 to 3.50 m/s it leads by +0.148 m
+  (face.null-renderer (destroy-buffer (id 50)))
+  (face.null-renderer (create-buffer (id 51) (vertex-count 19283)))
+  ok: !animatrix/default.sexml is back on show
+  (face.null-renderer (destroy-buffer (id 51)))
+  (face.null-renderer (create-buffer (id 52) (vertex-count 19283)))
+Animatrix lighting:
+  (face.null-renderer (destroy-buffer (id 52)))
+  (face.null-renderer (create-buffer (id 53) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 53) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the Side camera sees a scene with a key light
+  ok: the key light is on the camera's side of her, and above her, in the Side camera (cos 0.77, height 2.79)
+  ok: the key light is nearer the way she faces than the camera is in the Side camera, so it lights her front (0.64 against 0.00)
+  (face.null-renderer (destroy-buffer (id 53)))
+  (face.null-renderer (create-buffer (id 54) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 54) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the ThreeQuarterRear camera sees a scene with a key light
+  ok: the key light is on the camera's side of her, and above her, in the ThreeQuarterRear camera (cos 0.77, height 2.79)
+  ok: the key light is nearer the way she faces than the camera is in the ThreeQuarterRear camera, so it lights her front (-0.20 against -0.78)
+  (face.null-renderer (destroy-buffer (id 54)))
+  (face.null-renderer (create-buffer (id 55) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 55) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the Front camera sees a scene with a key light
+  ok: the key light is on the camera's side of her, and above her, in the Front camera (cos 0.77, height 2.79)
+  (face.null-renderer (destroy-buffer (id 55)))
+  (face.null-renderer (create-buffer (id 56) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 56) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the Orbit camera sees a scene with a key light
+  ok: the key light is on the camera's side of her, and above her, in the Orbit camera (cos 0.77, height 2.79)
+  (face.null-renderer (destroy-buffer (id 56)))
+  (face.null-renderer (create-buffer (id 57) (vertex-count 19283)))
+Animatrix stage materials:
+  (face.null-renderer (destroy-buffer (id 57)))
+  (face.null-renderer (create-buffer (id 58) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 58) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the stage has its animatrix.track mesh
+  ok: the animatrix.track mesh can be read back, 4 triangles
+  ok: no vertex of the animatrix.track mesh names a colour or normal slice, so none takes the maps of material 0: 0 of 12 do
+  ok: no vertex of the animatrix.track mesh blends a material texture over its colour: 0 of 12 do
+  ok: the stage has its animatrix.markers mesh
+  ok: the animatrix.markers mesh can be read back, 88 triangles
+  ok: no vertex of the animatrix.markers mesh names a colour or normal slice, so none takes the maps of material 0: 0 of 264 do
+  ok: no vertex of the animatrix.markers mesh blends a material texture over its colour: 0 of 264 do
+  ok: the stage has its animatrix.steps mesh
+  ok: the animatrix.steps mesh can be read back, 30 triangles
+  ok: no vertex of the animatrix.steps mesh names a colour or normal slice, so none takes the maps of material 0: 0 of 90 do
+  ok: no vertex of the animatrix.steps mesh blends a material texture over its colour: 0 of 90 do
+Animatrix status line:
+  (face.null-renderer (destroy-buffer (id 58)))
+  (face.null-renderer (create-buffer (id 59) (vertex-count 19283)))
+  ok: the preset loads again to read the status line it leaves
+  ok: the status line says the doll is untextured exactly when sections lack their texture (0 do): Loaded !animatrix/default.sexml
+  log: Animatrix self-test message
+  (face.null-renderer (update-buffer (id 59) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: a message logged by the platform shows in the status line: Animatrix self-test message
+  ok: the sky box !textures/t3d/skybox/YokohamaSmall/ is both the sky and the environment map
+Animatrix Character Customization:
+  (face.null-renderer (destroy-buffer (id 59)))
+  (face.null-renderer (create-buffer (id 60) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the icon !textures/toolbars/train.tif of the toolbar loads as a 32 x 32 RGBA TIFF with a transparent background: 32 x 32, 292 opaque and 252 clear pixels 
+  ok: the icon !textures/toolbars/face.tif of the toolbar loads as a 32 x 32 RGBA TIFF with a transparent background: 32 x 32, 332 opaque and 431 clear pixels 
+  ok: the toolbar at the top left has File, then the Locomotion and Character Customization tools, and the File menu is closed
+  ok: File opens a menu below it of Load, Save and Exit
+  ok: File again closes the menu
+  ok: File > Exit asks the app to close (recorded under -selftest) and closes the menu
+  ok: the Character Customization tool is clicked
+  ok: the Character Customization tool shows the Face page
+  ok: the camera comes in to her face: 0.79 m from the point it looks at
+  ok: the null face renderer logged the buffer of her face in S-expressions: (face.null-renderer (create-buffer (id 1) (vertex-count 19283)))
+(face.null-renderer (update-buffer (id 1) (vertex-count
+  ok: in the Face mode the panel shows the face controls and none of the Locomotion controls: face shown, locomotion hidden
+  ok: a left drag up her cheek, away from a node, moves nothing
+  ok: her face has the 1 nodes of the doll file
+  ok: the handle of NoseTip is where the renderer draws its bone: handle (1173, 312), rendered (1173.1, 313.0), off by (0.4, -0.5) px
+  ok: the handle of NoseTip is on the nearest vertex of her face, 4.3 mm from its bone: 27.7 px apart
+  ok: in the face view her face is in the middle of the screen across: NoseTip is drawn at x 1173.1 of 2352
+  ok: the node NoseTip is on the screen at (1173, 312), off the panel, at 0
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 4635) (dirty-count 6773)))
+  ok: a left drag of 6 pixels up from the circle of NoseTip raises it 0.33 mm
+  ok: the node drag is one undo step and moves 666 vertices, not the brush
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 4635) (dirty-count 6773)))
+  ok: small drags of 1 or 2 pixels move NoseTip in small steps: 36 of 36 steps up, 36 small, largest 0.111 mm, ending at 3.33 mm of 5.0 mm
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: Undo takes the small drags back as one step
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 4635) (dirty-count 6773)))
+  ok: a long drag up takes NoseTip to the top of its range, 5.0 mm, and no further: 5.00 mm
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: Undo takes the long drag back, then the first
+  ok: from the front the handle of NoseTip is drawn
+  ok: turned to a yaw of 300.0 degrees, the handle of NoseTip is where the renderer draws its bone: off by 0.0 px, moved 528.5 px from the front
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 4635) (dirty-count 6773)))
+  ok: turned to 300.0 degrees, a drag of 30 px along the axis of NoseTip on the screen raises it from 0.00 to 1.33 mm; handle (648.3, 374.4) r 23.5, dir (0.02, -1.00), panel left 1960
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: from behind, yaw 180.0 degrees, the handle of NoseTip is hidden and a left drag where it would be does not move it: drawn no, 0.00 mm
+  ok: turned back to the front, yaw 0.0 degrees, the handle of NoseTip is drawn where it was: (1173.1, 390.7) was (1173.1, 313.0), drawn yes, pitch 0.0, offset 0.00 mm
+  ok: left drag on her face, off the handle: yaw 300.0 degrees, the handle of NoseTip is where the skinned pass drew its bone: off by 0.0 px, moved 537.3 px from the front
+  ok: Q held: yaw 30.0 degrees, the handle of NoseTip is where the skinned pass drew its bone: off by 0.0 px, moved 333.7 px from the front
+  ok: E held: yaw 330.0 degrees, the handle of NoseTip is where the skinned pass drew its bone: off by 0.0 px, moved 332.8 px from the front
+  ok: the turn left button: yaw 60.0 degrees, the handle of NoseTip is where the skinned pass drew its bone: off by 0.0 px, moved 540.8 px from the front
+  ok: the turn right button: yaw 300.0 degrees, the handle of NoseTip is where the skinned pass drew its bone: off by 0.0 px, moved 537.3 px from the front
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 4635) (dirty-count 6773)))
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the makeover face-001.doll.s keeps NoseTip at 0.33 mm through Reset and File > Load
+  ok: the node test makeover is deleted
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: her face is as it was before the node test
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the node drag before Save new moves the node 1.33 mm
+  ok: Save new saves her face as face-001.doll.s in content/save/makeovers/ (1 makeovers now)
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: Reset gives her the face of the doll file, and File > Load puts the makeover back exactly: 666 vertices
+  ok: File > Save saves over the selected makeover
+  ok: back in Locomotion after Character Customization she walks again: playing, time 0.03 -> 2.03 s, distance 0.00 -> 1.18 m, speed 2.44 m/s
+  ok: the Locomotion tool goes back to the walk, the camera back out, and she keeps the face she was given
+  ok: back in Locomotion the panel shows the locomotion controls and none of the face controls: locomotion shown, face hidden
+  ok: the test makeover is deleted
+  (face.null-renderer (destroy-buffer (id 60)))
+  (face.null-renderer (create-buffer (id 61) (vertex-count 19283)))
+Animatrix self-test: 248 checks, 0 failed: ok
+  log: Animatrix self-test: 0 checks failed. See D:\work\rococo\build\log.2026-12-14.txt
+  (face.null-renderer (destroy-buffer (id 61)))
+  (face.null-renderer (create-buffer (id 62) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 62)))
+==== 2026-12-14 21:04:35, process 11556: "D:\work\rococo\gen\bin\win64\Release\rococo.animatrix.exe" -assets:D:\work\rococo\build\..\..\assets-cooked\ -selftest -null-renderer -frames:60 ====
+  (face.null-renderer (create-buffer (id 1) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 1) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+Animatrix self-test, preset !animatrix/default.sexml, doll loaded
+  7 doll sections textured, 0 without their texture
+  ok: the (SkinFold ...) directives of the doll file fold 276 helper bones into their ancestors
+  ok: with -assets:D:\work\rococo\build\..\..\assets-cooked\ the folder named by the doll file supplies 7 textured sections
+  ok: the doll walks with the preset's walk settings
+Animatrix SEXML config:
+  ok: all 78 walk parameters survive save and parse
+  ok: the stage's Yaw survives save and parse (33.500 degrees)
+  ok: the lighting survives save and parse
+  ok: what is parsed saves as the same text (3371 bytes)
+==== 2026-12-14 21:05:16, process 3524: "D:\work\rococo\gen\bin\win64\Release\rococo.animatrix.exe" -assets:D:\work\rococo\build\..\..\assets-cooked\ -selftest -null-renderer -frames:60 ====
+  (face.null-renderer (create-buffer (id 1) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 1) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+Animatrix self-test, preset !animatrix/default.sexml, doll loaded
+  7 doll sections textured, 0 without their texture
+  ok: the (SkinFold ...) directives of the doll file fold 276 helper bones into their ancestors
+  ok: with -assets:D:\work\rococo\build\..\..\assets-cooked\ the folder named by the doll file supplies 7 textured sections
+  ok: the doll walks with the preset's walk settings
+Animatrix SEXML config:
+  ok: all 78 walk parameters survive save and parse
+  ok: the stage's Yaw survives save and parse (33.500 degrees)
+  ok: the lighting survives save and parse
+  ok: what is parsed saves as the same text (3371 bytes)
+  ok: an unknown walk parameter is an error at its line: Rococo::OS::ParseSXMLFromString: Error parsing bad: Unknown walk parameter Speedd. The parameters are the fields of Rococo::Dolls::IK::WalkSettings with a capital first letter. (line 3 pos 8)
+  ok: a yaw out of range is an error at its line: Rococo::OS::ParseSXMLFromString: Error parsing bad: Yaw must be -360 to 360 degrees. (line 3 pos 2)
+  ok: an unknown directive on the first line, which is line 1 and not 0 is an error at its line: Rococo::OS::ParseSXMLFromString: Error parsing bad: Unknown directive (Lightning ...). Known: Animatrix, Doll, Section, SkinFold, FaceNode, Stage, Step, Playback, Display, Lighting, Walk. (line 1 pos 2)
+  ok: an unknown directive is an error at its line: Rococo::OS::ParseSXMLFromString: Error parsing bad: Unknown directive (Lightning ...). Known: Animatrix, Doll, Section, SkinFold, FaceNode, Stage, Step, Playback, Display, Lighting, Walk. (line 3 pos 2)
+Animatrix presets:
+  ok: !animatrix/default.sexml parses, speed 3.20 m/s (expected 3.20), a run that can reach 3.60 m/s
+  ok: !animatrix/sprint.sexml parses, speed 4.50 m/s (expected 4.50), a run that can reach 4.50 m/s
+  ok: !animatrix/heavy_walk.sexml parses, speed 1.40 m/s (expected 1.40), a walk that can reach 1.40 m/s
+  ok: 3 presets are offered
+  (face.null-renderer (destroy-buffer (id 1)))
+  (face.null-renderer (create-buffer (id 2) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 2)))
+  (face.null-renderer (create-buffer (id 3) (vertex-count 19283)))
+  ok: Preset > goes to !animatrix/heavy_walk.sexml and < comes back to !animatrix/default.sexml
+  ok: a missing preset is refused, and the status says so: !animatrix/there.is.no.such.preset.sexml: Win32OS::LoadResource failed: Error opening file D:\work\rococo\content\animatrix\there.is.no.such.preset.sexml
+Animatrix panel and keys:
+  (face.null-renderer (destroy-buffer (id 3)))
+  (face.null-renderer (create-buffer (id 4) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 4) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: a click on Jog asks for 2.6 m/s (2.60)
+  ok: a click on 0.25x sets the time scale to 0.25 (0.25)
+  ok: a click on Front selects the front camera (Front)
+  ok: Sprint asks for 4.5 m/s
+  ok: Speed - takes 0.1 m/s off
+  ok: Time - steps 1x down to 0.75x (0.75)
+  ok: Pause pauses and resumes
+  ok: Steps puts the steps on the track and takes them off
+  ok: Panel hides and shows the panel
+  ok: Space pauses and resumes
+  ok: ] and [ step the time scale up to 0.75 and back to 0.50
+  ok: + and - change the speed by 0.1 m/s (3.50, 3.60, 3.50)
+  ok: 4 selects the orbit camera and 1 the side camera
+  ok: . pauses and steps once
+  ok: Tab hides and shows the panel
+Animatrix property panel:
+  (face.null-renderer (destroy-buffer (id 4)))
+  (face.null-renderer (create-buffer (id 5) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 5) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the panel is docked to the right of the screen and is as tall as it: 1960, 0 to 2352, 1293 of 2352 x 1293
+  ok: the left of the screen is the view and the right is the panel
+  ok: clicks on the Body Transparency slider set it to 50%, 100% and 0%
+  ok: the ends of the Time scale slider give x0.05 and x2.00
+  ok: the middle of the Speed slider asks for 3.00 m/s
+  ok: the sliders follow 0.25x and Walk set by the buttons (x0.25, 1.40 m/s)
+  ok: body transparency is clamped to 0 to 1 (1.00, 0.00)
+  ok: Show Bones, clicked and then B, turns the bones off and on again
+  (face.null-renderer (destroy-buffer (id 5)))
+  (face.null-renderer (create-buffer (id 6) (vertex-count 19283)))
+  ok: a preset with (Display (BodyTransparency 0.4) (ShowBones false)) shows 0.40 with the bones off
+  ok: the Display directive is written and read back
+  (face.null-renderer (destroy-buffer (id 6)))
+  (face.null-renderer (create-buffer (id 7) (vertex-count 19283)))
+Animatrix bones:
+  (face.null-renderer (destroy-buffer (id 7)))
+  (face.null-renderer (create-buffer (id 8) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 8) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: an opaque body draws no bones, as before the bones were added
+  82 of the 342 bones of her skeleton drawn, in 4300 triangles
+  ok: half transparent, she shows 82 bones, fewer than the 342 of her skeleton, as the helpers are left out, in 4300 triangles
+  ok: the bones span -0.03 to 1.47 m up from a floor at 0.00, 0.28 x 0.88 m across
+  ok: the bones move with her as she walks (0.0187 m)
+  ok: paused, the bones are not rebuilt and do not move
+  ok: a single step moves the bones with her (0.00304 m)
+  ok: at 100% the body is gone and the bones are still drawn
+  ok: Show Bones takes the bones out and puts them back
+  ok: back to opaque, the bones go
+  (face.null-renderer (destroy-buffer (id 8)))
+  (face.null-renderer (create-buffer (id 9) (vertex-count 19283)))
+Animatrix tabs:
+  (face.null-renderer (destroy-buffer (id 9)))
+  (face.null-renderer (create-buffer (id 10) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 10) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the panel opens on the Stage tab, with the camera and without the sliders of the walk
+  ok: tab 1 shows its 15 sliders and no others, each whole within the panel on a 2352 x 1293 screen, with the play, gait, speed, time scale and transparency still on show, and Reset and Save
+  ok: tab 2 shows its 12 sliders and no others, each whole within the panel on a 2352 x 1293 screen, with the play, gait, speed, time scale and transparency still on show, and Reset and Save
+  ok: tab 3 shows its 12 sliders and no others, each whole within the panel on a 2352 x 1293 screen, with the play, gait, speed, time scale and transparency still on show, and Reset and Save
+  ok: the Stage tab comes back, with the camera
+  (face.null-renderer (destroy-buffer (id 10)))
+  (face.null-renderer (create-buffer (id 11) (vertex-count 19283)))
+Animatrix walk sliders:
+  (face.null-renderer (destroy-buffer (id 11)))
+  (face.null-renderer (create-buffer (id 12) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 12) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: all 39 sliders are walk parameters, and the preset's values are within their ranges (0 outside)
+  ok: clicks on Step lift, Top run speed and Arm swing set the walk live: lift 0.150 m, run 9.0 m/s, arm swing 0.000 m
+  ok: the doll walks with the walk the panel shows
+  ok: a run step of 0.20 s holds the flight to 0.074 s, which the walker takes (Flight time 0.074 s (preset 0.100 s). Save keeps it, Reset to preset undoes the walk)
+  ok: Toe off of 500 degrees is clamped to 60
+  ok: Save writes the slider edits to !animatrix/default.saved.sexml, and they load back (lift 0.150 m, run 9.0 m/s)
+  ok: Reset to preset puts back the preset's walk
+  ok: a slider changes the walk without restarting it (1.95 s, 1 steps)
+  ok: Step lift 0.25 m raises her soles to 0.250 m, from 0.037 m at 0.02 m
+  ok: asked to sprint, a top run speed of 2.5 m/s holds her to 2.49 m/s, and 4.5 m/s lets her reach 3.60 m/s, running (1.00)
+  (face.null-renderer (destroy-buffer (id 12)))
+  (face.null-renderer (create-buffer (id 13) (vertex-count 19283)))
+Animatrix tightrope slider:
+  (face.null-renderer (destroy-buffer (id 13)))
+  (face.null-renderer (create-buffer (id 14) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 14) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the Walk tab has a Tightrope slider from 0 to 1, and the preset has it at 0, each leg on its own line
+  ok: a click at the top of Tightrope sets it to 1.00, live and in the config
+  ok: she walks on the tightrope, 5 steps in 4 s, her pelvis dropped 69 mm
+  ok: and she stands again when she stops (state 1)
+  ok: Save writes Tightrope to !animatrix/default.saved.sexml, and it loads back as 1
+  ok: Reset to preset puts Tightrope back to 0
+  (face.null-renderer (destroy-buffer (id 14)))
+  (face.null-renderer (create-buffer (id 15) (vertex-count 19283)))
+Animatrix slider highlights:
+  (face.null-renderer (destroy-buffer (id 15)))
+  (face.null-renderer (create-buffer (id 16) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 16) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: with no slider active the bones are plain, with no guide
+  ok: hovering Step lift lights 24 of the 82 bones drawn and draws a guide of 1104 triangles
+  ok: paused, raising Step lift from 0.05 to 0.25 m raises the top of its arcs from 0.141 to 0.341 m
+  ok: hovering Arm swing lights 42 bones centred 0.89 m up, above the legs' 0.03 m, with its arcs
+  ok: hovering Run lean lights the torso, centred 0.97 m up, and draws the lean
+  ok: hovering Run above lights the legs, and has no guide
+  ok: dragged off the panel Step lift stays lit, and letting go off the panel clears the highlight and the guide
+  ok: the highlight goes when the cursor leaves the slider
+  ok: with her body opaque, hovering Hip sway draws only its guide, 144 triangles
+  ok: and nothing once the cursor leaves it
+  ok: hiding the panel clears the highlight
+  (face.null-renderer (destroy-buffer (id 16)))
+  (face.null-renderer (create-buffer (id 17) (vertex-count 19283)))
+Animatrix speed in metres a second and miles an hour:
+  (face.null-renderer (destroy-buffer (id 17)))
+  (face.null-renderer (create-buffer (id 18) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 18) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: Walk asks for 1.4 m/s, and the Speed slider shows "1.4 m/s (3.1 mph)" (expected "1.4 m/s (3.1 mph)")
+  ok: Idle asks for 0.0 m/s, and the Speed slider shows "0.0 m/s (0.0 mph)" (expected "0.0 m/s (0.0 mph)")
+  ok: Jog asks for 2.6 m/s, and the Speed slider shows "2.6 m/s (5.8 mph)" (expected "2.6 m/s (5.8 mph)")
+  ok: Run asks for 3.5 m/s, and the Speed slider shows "3.5 m/s (7.8 mph)" (expected "3.5 m/s (7.8 mph)")
+  ok: Sprint asks for 4.5 m/s, and the Speed slider shows "4.5 m/s (10.1 mph)" (expected "4.5 m/s (10.1 mph)")
+  ok: the far end of the Speed slider asks for 6.0 m/s, and it shows "6.0 m/s (13.4 mph)"
+  (face.null-renderer (destroy-buffer (id 18)))
+  (face.null-renderer (create-buffer (id 19) (vertex-count 19283)))
+Animatrix slider hints:
+  (face.null-renderer (destroy-buffer (id 19)))
+  (face.null-renderer (create-buffer (id 20) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 20) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: with the cursor off the sliders there is no hint box
+  ok: all 39 sliders of the tabs and 3 of the top bar have a name and a description of a sentence or two (0 blank, 0 too long)
+  ok: hovering Speed, Time scale and Transparency shows each one's own hint, beside the panel: 3 shown of 3, 0 wrong, 0 off the 2352 x 1293 screen, 0 over the panel, 0 misplaced, 0 cut short, 0 lighting bones
+  ok: hovering each of the 39 sliders of the Walk (15), Run/Sprint (12) and Torso/Arms (12) tabs shows its own hint: 0 wrong, 0 off the screen, 0 over the panel or the slider, 0 misplaced, 0 cut short, 0 out of step with the lit bones
+  ok: the hint of Pelvis forward shows over its name as well as its track, 5 lines, at y 356 to 477 beside the row at 356
+  ok: a click on Step lift with its hint on show sets it to 0.150 m, and the hint stays
+  ok: dragging Step lift from 10% to 90% moves it from 0.150 to 0.265 m with its hint on show, which stays when the cursor is dragged off the panel and goes on letting go
+  ok: the hint goes when the cursor leaves the slider, and when the panel is hidden
+  (face.null-renderer (destroy-buffer (id 20)))
+  (face.null-renderer (create-buffer (id 21) (vertex-count 19283)))
+Animatrix balance sliders:
+  (face.null-renderer (destroy-buffer (id 21)))
+  (face.null-renderer (create-buffer (id 22) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 22) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: clicks at the ends of Pelvis forward and Walk lean on the Walk tab set the walk live: +0.200 m, -10.0 deg
+  ok: Pelvis forward of 5 m and Walk lean of -90 deg are clamped to +0.200 m and -10.0 deg
+  ok: Save writes Pelvis forward and Walk lean, and they load back (+0.065 m, 7.5 deg)
+  ok: Reset to preset puts back the preset's Pelvis forward and Walk lean
+  ok: at 0.3 m/s Pelvis forward +0.08 m puts her pelvis +0.107 m ahead of her ankles on average, from +0.031 m at 0, still walking at 0.30 m/s
+  ok: hovering Pelvis forward lights 9 of 82 bones and draws a guide of 168 triangles
+  ok: paused, Pelvis forward from 0 to +0.2 m moves her pelvis +0.200 m over her feet and stretches its guide from 0.028 to 0.219 m along her heading
+  ok: hovering Walk lean lights the spine, centred 1.01 m up, and leaning back 10 deg stretches its fan along her heading from 0.211 to 0.268 m
+  (face.null-renderer (destroy-buffer (id 22)))
+  (face.null-renderer (create-buffer (id 23) (vertex-count 19283)))
+Animatrix saving:
+  (face.null-renderer (destroy-buffer (id 23)))
+  (face.null-renderer (create-buffer (id 24) (vertex-count 19283)))
+  ok: Save writes !animatrix/default.saved.sexml with the speed, time scale and turn on show, and it loads (2.60 m/s, 0.50x, 30.0 degrees)
+  (face.null-renderer (destroy-buffer (id 24)))
+  (face.null-renderer (create-buffer (id 25) (vertex-count 19283)))
+Animatrix cameras:
+  (face.null-renderer (destroy-buffer (id 25)))
+  (face.null-renderer (create-buffer (id 26) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 26) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the Side camera looks at the doll (target in camera space 0.000 -0.000 -4.506)
+  ok: the ThreeQuarterRear camera looks at the doll (target in camera space 0.000 -0.000 -4.600)
+  ok: the Front camera looks at the doll (target in camera space -0.000 0.000 -4.545)
+  ok: the Orbit camera looks at the doll (target in camera space 0.000 -0.000 -4.500)
+  (face.null-renderer (destroy-buffer (id 26)))
+  (face.null-renderer (create-buffer (id 27) (vertex-count 19283)))
+Animatrix turning her about the up axis:
+  (face.null-renderer (destroy-buffer (id 27)))
+  (face.null-renderer (create-buffer (id 28) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 28) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  (face.null-renderer (destroy-buffer (id 28)))
+  (face.null-renderer (create-buffer (id 29) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 29) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: a file with (Stage (Yaw 90)) shows her turned a quarter, the camera a quarter turn clockwise about her at the same distance (azimuth changed -90.0, distance 4.500 against 4.500)
+  (face.null-renderer (destroy-buffer (id 29)))
+  (face.null-renderer (create-buffer (id 30) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 30) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: turned 137 degrees and tilted, every camera still looks at her (0 do not)
+  (face.null-renderer (destroy-buffer (id 30)))
+  (face.null-renderer (create-buffer (id 31) (vertex-count 19283)))
+  ok: 24 clicks of +15 bring her all the way round to 0, and a click of -15 goes to 345 (0.000, 345.000)
+  (face.null-renderer (update-buffer (id 31) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the turntable turns her 30 degrees in a second though paused, and stops when switched off (30.00)
+  ok: Q turns her 45 degrees in half a second and stops when released, and Right turns her back (45.00 then 0.00)
+  ok: Left and E turn her either way, and R turns her back (22.50, then 0.00)
+  ok: the point 120, 400 is off the panel
+  ok: dragging 100 pixels across and 50 down turns her 30 degrees and tilts the view 15 (30.00, 15.00)
+  (face.null-renderer (destroy-buffer (id 31)))
+  (face.null-renderer (create-buffer (id 32) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 32) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  (face.null-renderer (destroy-buffer (id 32)))
+  (face.null-renderer (create-buffer (id 33) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 33) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  (face.null-renderer (destroy-buffer (id 33)))
+  (face.null-renderer (create-buffer (id 34) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 34) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: turning her does not touch her walk: 2.2423 m and 2 steps still, 2.2423 m and 2 steps while she turned 75 degrees
+  (face.null-renderer (destroy-buffer (id 34)))
+  (face.null-renderer (create-buffer (id 35) (vertex-count 19283)))
+Animatrix playback, headless, frames of 1/60 s:
+  (face.null-renderer (destroy-buffer (id 35)))
+  (face.null-renderer (create-buffer (id 36) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 36) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: 60 frames simulate 1.0000 s at 1x and 0.2500 s at 0.25x
+  ok: slow motion travels less: 0.800 m at 0.25x, 3.187 m at 1x, at 3.20 m/s
+  ok: paused, 10 frames simulate nothing, and a single step simulates 0.0167 s
+  ok: a speed change takes effect: 1.40 m/s asked 1.4, then 3.60 m/s asked 4.5
+  ok: she keeps stepping: 4 steps, then 13
+  (face.null-renderer (destroy-buffer (id 36)))
+  (face.null-renderer (create-buffer (id 37) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 37) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: on an 8 m track she is taken back to the start (1 times in 4 s, 7.03 m)
+  (face.null-renderer (destroy-buffer (id 37)))
+  (face.null-renderer (create-buffer (id 38) (vertex-count 19283)))
+Animatrix slow motion, a short step at every frame:
+  (face.null-renderer (destroy-buffer (id 38)))
+  (face.null-renderer (create-buffer (id 39) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 39) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: at 1x every frame advances 1/60 s: 0 of 120 frames did not
+  ok: at 1x she moves in every frame: 6.387 m in 2.00 s, 0 frames without movement
+  ok: the time scale is 0.50
+  ok: at 0.50x every one of 120 frames advances 0.00833 s, the frame time scaled, with none held back: 0 did not
+  ok: at 0.50x the 120 frames simulate 1.0000 s in all
+  ok: at 0.50x she moves in every frame, none frozen: 0 frames without movement, 26.67 to 26.67 mm a frame
+  ok: at 0.50x her movement is even from frame to frame: 26.67 to 26.67 mm against a mean of 26.67 mm
+  ok: at 0.50x the simulated second covers 3.200 m, the 3.194 m of a second at 1x
+  ok: at 0.50x the simulated second has 4 footsteps, against 4.5 a second at 1x
+  ok: the time scale is 0.25
+  ok: at 0.25x every one of 240 frames advances 0.00417 s, the frame time scaled, with none held back: 0 did not
+  ok: at 0.25x the 240 frames simulate 1.0000 s in all
+  ok: at 0.25x she moves in every frame, none frozen: 0 frames without movement, 13.33 to 13.33 mm a frame
+  ok: at 0.25x her movement is even from frame to frame: 13.33 to 13.33 mm against a mean of 13.33 mm
+  ok: at 0.25x the simulated second covers 3.200 m, the 3.194 m of a second at 1x
+  ok: at 0.25x the simulated second has 4 footsteps, against 4.5 a second at 1x
+  ok: the time scale is 0.10
+  ok: at 0.10x every one of 600 frames advances 0.00167 s, the frame time scaled, with none held back: 0 did not
+  ok: at 0.10x the 600 frames simulate 0.9999 s in all
+  ok: at 0.10x she moves in every frame, none frozen: 0 frames without movement, 5.33 to 5.33 mm a frame
+  ok: at 0.10x her movement is even from frame to frame: 5.33 to 5.33 mm against a mean of 5.33 mm
+  ok: at 0.10x the simulated second covers 3.200 m, the 3.194 m of a second at 1x
+  ok: at 0.10x the simulated second has 5 footsteps, against 4.5 a second at 1x
+  ok: the time scale is 0.05
+  ok: at 0.05x every one of 1200 frames advances 0.00083 s, the frame time scaled, with none held back: 0 did not
+  ok: at 0.05x the 1200 frames simulate 1.0002 s in all
+  ok: at 0.05x she moves in every frame, none frozen: 0 frames without movement, 2.67 to 2.67 mm a frame
+  ok: at 0.05x her movement is even from frame to frame: 2.67 to 2.67 mm against a mean of 2.67 mm
+  ok: at 0.05x the simulated second covers 3.200 m, the 3.194 m of a second at 1x
+  ok: at 0.05x the simulated second has 4 footsteps, against 4.5 a second at 1x
+  ok: the time scale goes up to 2
+  ok: at 2x each frame advances 1/30 s: 0 of 60 frames did not, 2.0000 s in all
+  ok: at 2x she moves in every frame, 6.400 m in 2.00 s, as at 1x
+  ok: at 1.00x the single step still advances the fixed 0.01667 s, not the scaled time: 0.01667 s
+  ok: at 1.00x the single step moves her as far as a frame at 1x: 53.33 mm, against 53.23 mm
+  ok: at 0.25x the single step still advances the fixed 0.01667 s, not the scaled time: 0.01667 s
+  ok: at 0.25x the single step moves her as far as a frame at 1x: 53.33 mm, against 53.23 mm
+  ok: at 0.10x the single step still advances the fixed 0.01667 s, not the scaled time: 0.01667 s
+  ok: at 0.10x the single step moves her as far as a frame at 1x: 53.34 mm, against 53.23 mm
+  (face.null-renderer (destroy-buffer (id 39)))
+  (face.null-renderer (create-buffer (id 40) (vertex-count 19283)))
+Animatrix run to walk:
+  (face.null-renderer (destroy-buffer (id 40)))
+  (face.null-renderer (create-buffer (id 41) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 41)))
+  (face.null-renderer (create-buffer (id 42) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 42) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: she runs: blend 1.000, 3.50 m/s asked 3.50
+  ok: she settles to the walk of 1.40 m/s 3.67 s after the change (within 8 s)
+  ok: and holds it for 20 s: 1.4000 to 1.4000 m/s
+  ok: the gait stays a walk: 0 rises of the run blend, blend 0.000
+  (face.null-renderer (destroy-buffer (id 42)))
+  (face.null-renderer (create-buffer (id 43) (vertex-count 19283)))
+Animatrix preset balance:
+  (face.null-renderer (destroy-buffer (id 43)))
+  (face.null-renderer (create-buffer (id 44) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 44)))
+  (face.null-renderer (create-buffer (id 45) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 45)))
+  (face.null-renderer (create-buffer (id 46) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 46) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: !animatrix/default.sexml: Pelvis forward +0.050 m leaves her standing balanced, pelvis +0.022 m over her ankles (+0.022 m at 0)
+  ok: !animatrix/default.sexml: walking at 1.40 to 1.40 m/s her pelvis leads her ankles by +0.086 m on average
+  ok: !animatrix/default.sexml: running (1.00) at 3.50 to 3.50 m/s it leads by +0.118 m
+  (face.null-renderer (destroy-buffer (id 46)))
+  (face.null-renderer (create-buffer (id 47) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 47)))
+  (face.null-renderer (create-buffer (id 48) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 48) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: !animatrix/heavy_walk.sexml: Pelvis forward +0.040 m leaves her standing balanced, pelvis +0.022 m over her ankles (+0.022 m at 0)
+  ok: !animatrix/heavy_walk.sexml: walking at 1.40 to 1.40 m/s her pelvis leads her ankles by +0.053 m on average
+  ok: !animatrix/heavy_walk.sexml: running (1.00) at 3.00 to 3.00 m/s it leads by +0.112 m
+  (face.null-renderer (destroy-buffer (id 48)))
+  (face.null-renderer (create-buffer (id 49) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 49)))
+  (face.null-renderer (create-buffer (id 50) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 50) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: !animatrix/sprint.sexml: Pelvis forward +0.060 m leaves her standing balanced, pelvis +0.022 m over her ankles (+0.022 m at 0)
+  ok: !animatrix/sprint.sexml: walking at 1.40 to 1.40 m/s her pelvis leads her ankles by +0.083 m on average
+  ok: !animatrix/sprint.sexml: running (1.00) at 3.50 to 3.50 m/s it leads by +0.148 m
+  (face.null-renderer (destroy-buffer (id 50)))
+  (face.null-renderer (create-buffer (id 51) (vertex-count 19283)))
+  ok: !animatrix/default.sexml is back on show
+  (face.null-renderer (destroy-buffer (id 51)))
+  (face.null-renderer (create-buffer (id 52) (vertex-count 19283)))
+Animatrix lighting:
+  (face.null-renderer (destroy-buffer (id 52)))
+  (face.null-renderer (create-buffer (id 53) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 53) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the Side camera sees a scene with a key light
+  ok: the key light is on the camera's side of her, and above her, in the Side camera (cos 0.77, height 2.79)
+  ok: the key light is nearer the way she faces than the camera is in the Side camera, so it lights her front (0.64 against 0.00)
+  (face.null-renderer (destroy-buffer (id 53)))
+  (face.null-renderer (create-buffer (id 54) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 54) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the ThreeQuarterRear camera sees a scene with a key light
+  ok: the key light is on the camera's side of her, and above her, in the ThreeQuarterRear camera (cos 0.77, height 2.79)
+  ok: the key light is nearer the way she faces than the camera is in the ThreeQuarterRear camera, so it lights her front (-0.20 against -0.78)
+  (face.null-renderer (destroy-buffer (id 54)))
+  (face.null-renderer (create-buffer (id 55) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 55) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the Front camera sees a scene with a key light
+  ok: the key light is on the camera's side of her, and above her, in the Front camera (cos 0.77, height 2.79)
+  (face.null-renderer (destroy-buffer (id 55)))
+  (face.null-renderer (create-buffer (id 56) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 56) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the Orbit camera sees a scene with a key light
+  ok: the key light is on the camera's side of her, and above her, in the Orbit camera (cos 0.77, height 2.79)
+  (face.null-renderer (destroy-buffer (id 56)))
+  (face.null-renderer (create-buffer (id 57) (vertex-count 19283)))
+Animatrix stage materials:
+  (face.null-renderer (destroy-buffer (id 57)))
+  (face.null-renderer (create-buffer (id 58) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 58) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the stage has its animatrix.track mesh
+  ok: the animatrix.track mesh can be read back, 4 triangles
+  ok: no vertex of the animatrix.track mesh names a colour or normal slice, so none takes the maps of material 0: 0 of 12 do
+  ok: no vertex of the animatrix.track mesh blends a material texture over its colour: 0 of 12 do
+  ok: the stage has its animatrix.markers mesh
+  ok: the animatrix.markers mesh can be read back, 88 triangles
+  ok: no vertex of the animatrix.markers mesh names a colour or normal slice, so none takes the maps of material 0: 0 of 264 do
+  ok: no vertex of the animatrix.markers mesh blends a material texture over its colour: 0 of 264 do
+  ok: the stage has its animatrix.steps mesh
+  ok: the animatrix.steps mesh can be read back, 30 triangles
+  ok: no vertex of the animatrix.steps mesh names a colour or normal slice, so none takes the maps of material 0: 0 of 90 do
+  ok: no vertex of the animatrix.steps mesh blends a material texture over its colour: 0 of 90 do
+Animatrix status line:
+  (face.null-renderer (destroy-buffer (id 58)))
+  (face.null-renderer (create-buffer (id 59) (vertex-count 19283)))
+  ok: the preset loads again to read the status line it leaves
+  ok: the status line says the doll is untextured exactly when sections lack their texture (0 do): Loaded !animatrix/default.sexml
+  log: Animatrix self-test message
+  (face.null-renderer (update-buffer (id 59) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: a message logged by the platform shows in the status line: Animatrix self-test message
+  ok: the sky box !textures/t3d/skybox/YokohamaSmall/ is both the sky and the environment map
+Animatrix Character Customization:
+  (face.null-renderer (destroy-buffer (id 59)))
+  (face.null-renderer (create-buffer (id 60) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the icon !textures/toolbars/train.tif of the toolbar loads as a 32 x 32 RGBA TIFF with a transparent background: 32 x 32, 292 opaque and 252 clear pixels 
+  ok: the icon !textures/toolbars/face.tif of the toolbar loads as a 32 x 32 RGBA TIFF with a transparent background: 32 x 32, 332 opaque and 431 clear pixels 
+  ok: the toolbar at the top left has File, then the Locomotion and Character Customization tools, and the File menu is closed
+  ok: File opens a menu below it of Load, Save and Exit
+  ok: File again closes the menu
+  ok: File > Exit asks the app to close (recorded under -selftest) and closes the menu
+  ok: the Character Customization tool is clicked
+  ok: the Character Customization tool shows the Face page
+  ok: the camera comes in to her face: 0.79 m from the point it looks at
+  ok: the null face renderer logged the buffer of her face in S-expressions: (face.null-renderer (create-buffer (id 1) (vertex-count 19283)))
+(face.null-renderer (update-buffer (id 1) (vertex-count
+  ok: in the Face mode the panel shows the face controls and none of the Locomotion controls: face shown, locomotion hidden
+  ok: a left drag up her cheek, away from a node, moves nothing
+  ok: her face has the 1 nodes of the doll file
+  ok: the handle of NoseTip is where the renderer draws its bone: handle (1173, 312), rendered (1173.1, 313.0), off by (0.4, -0.5) px
+  ok: the handle of NoseTip is on the nearest vertex of her face, 4.3 mm from its bone: 27.7 px apart
+  ok: in the face view her face is in the middle of the screen across: NoseTip is drawn at x 1173.1 of 2352
+  ok: the node NoseTip is on the screen at (1173, 312), off the panel, at 0
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 4635) (dirty-count 6773)))
+  ok: a left drag of 6 pixels up from the circle of NoseTip raises it 0.33 mm
+  ok: the node drag is one undo step and moves 666 vertices, not the brush
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 4635) (dirty-count 6773)))
+  ok: small drags of 1 or 2 pixels move NoseTip in small steps: 36 of 36 steps up, 36 small, largest 0.111 mm, ending at 3.33 mm of 5.0 mm
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: Undo takes the small drags back as one step
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 4635) (dirty-count 6773)))
+  ok: a long drag up takes NoseTip to the top of its range, 5.0 mm, and no further: 5.00 mm
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: Undo takes the long drag back, then the first
+  ok: from the front the handle of NoseTip is drawn
+  ok: turned to a yaw of 300.0 degrees, the handle of NoseTip is where the renderer draws its bone: off by 0.0 px, moved 528.5 px from the front
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 4635) (dirty-count 6773)))
+  ok: turned to 300.0 degrees, a drag of 30 px along the axis of NoseTip on the screen raises it from 0.00 to 1.33 mm; handle (648.3, 374.4) r 23.5, dir (0.02, -1.00), panel left 1960
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: from behind, yaw 180.0 degrees, the handle of NoseTip is hidden and a left drag where it would be does not move it: drawn no, 0.00 mm
+  ok: turned back to the front, yaw 0.0 degrees, the handle of NoseTip is drawn where it was: (1173.1, 390.7) was (1173.1, 313.0), drawn yes, pitch 0.0, offset 0.00 mm
+  ok: left drag on her face, off the handle: yaw 300.0 degrees, the handle of NoseTip is where the skinned pass drew its bone: off by 0.0 px, moved 537.3 px from the front
+  ok: Q held: yaw 30.0 degrees, the handle of NoseTip is where the skinned pass drew its bone: off by 0.0 px, moved 333.7 px from the front
+  ok: E held: yaw 330.0 degrees, the handle of NoseTip is where the skinned pass drew its bone: off by 0.0 px, moved 332.8 px from the front
+  ok: the turn left button: yaw 60.0 degrees, the handle of NoseTip is where the skinned pass drew its bone: off by 0.0 px, moved 540.8 px from the front
+  ok: the turn right button: yaw 300.0 degrees, the handle of NoseTip is where the skinned pass drew its bone: off by 0.0 px, moved 537.3 px from the front
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 4635) (dirty-count 6773)))
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the makeover face-001.doll.s keeps NoseTip at 0.33 mm through Reset and File > Load
+  ok: the node test makeover is deleted
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: her face is as it was before the node test
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the node drag before Save new moves the node 1.33 mm
+  ok: Save new saves her face as face-001.doll.s in content/save/makeovers/ (1 makeovers now)
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: Reset gives her the face of the doll file, and File > Load puts the makeover back exactly: 666 vertices
+  ok: File > Save saves over the selected makeover
+  ok: back in Locomotion after Character Customization she walks again: playing, time 0.03 -> 2.03 s, distance 0.00 -> 1.18 m, speed 2.44 m/s
+  ok: the Locomotion tool goes back to the walk, the camera back out, and she keeps the face she was given
+  ok: back in Locomotion the panel shows the locomotion controls and none of the face controls: locomotion shown, face hidden
+  ok: the test makeover is deleted
+  (face.null-renderer (destroy-buffer (id 60)))
+  (face.null-renderer (create-buffer (id 61) (vertex-count 19283)))
+Animatrix self-test: 248 checks, 0 failed: ok
+  log: Animatrix self-test: 0 checks failed. See D:\work\rococo\build\log.2026-12-14.txt
+  (face.null-renderer (destroy-buffer (id 61)))
+  (face.null-renderer (create-buffer (id 62) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 62)))
+==== 2026-12-14 21:05:25, process 21536: "D:\work\rococo\gen\bin\win64\Release\rococo.animatrix.exe" -assets:D:\work\rococo\build\..\..\assets-cooked\ -selftest -null-renderer -frames:60 ====
+  (face.null-renderer (create-buffer (id 1) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 1) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+Animatrix self-test, preset !animatrix/default.sexml, doll loaded
+  7 doll sections textured, 0 without their texture
+  ok: the (SkinFold ...) directives of the doll file fold 276 helper bones into their ancestors
+  ok: with -assets:D:\work\rococo\build\..\..\assets-cooked\ the folder named by the doll file supplies 7 textured sections
+  ok: the doll walks with the preset's walk settings
+Animatrix SEXML config:
+  ok: all 78 walk parameters survive save and parse
+  ok: the stage's Yaw survives save and parse (33.500 degrees)
+  ok: the lighting survives save and parse
+  ok: what is parsed saves as the same text (3371 bytes)
+  ok: an unknown walk parameter is an error at its line: Rococo::OS::ParseSXMLFromString: Error parsing bad: Unknown walk parameter Speedd. The parameters are the fields of Rococo::Dolls::IK::WalkSettings with a capital first letter. (line 3 pos 8)
+  ok: a yaw out of range is an error at its line: Rococo::OS::ParseSXMLFromString: Error parsing bad: Yaw must be -360 to 360 degrees. (line 3 pos 2)
+  ok: an unknown directive on the first line, which is line 1 and not 0 is an error at its line: Rococo::OS::ParseSXMLFromString: Error parsing bad: Unknown directive (Lightning ...). Known: Animatrix, Doll, Section, SkinFold, FaceNode, Stage, Step, Playback, Display, Lighting, Walk. (line 1 pos 2)
+  ok: an unknown directive is an error at its line: Rococo::OS::ParseSXMLFromString: Error parsing bad: Unknown directive (Lightning ...). Known: Animatrix, Doll, Section, SkinFold, FaceNode, Stage, Step, Playback, Display, Lighting, Walk. (line 3 pos 2)
+Animatrix presets:
+  ok: !animatrix/default.sexml parses, speed 3.20 m/s (expected 3.20), a run that can reach 3.60 m/s
+  ok: !animatrix/sprint.sexml parses, speed 4.50 m/s (expected 4.50), a run that can reach 4.50 m/s
+  ok: !animatrix/heavy_walk.sexml parses, speed 1.40 m/s (expected 1.40), a walk that can reach 1.40 m/s
+  ok: 3 presets are offered
+  (face.null-renderer (destroy-buffer (id 1)))
+  (face.null-renderer (create-buffer (id 2) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 2)))
+  (face.null-renderer (create-buffer (id 3) (vertex-count 19283)))
+  ok: Preset > goes to !animatrix/heavy_walk.sexml and < comes back to !animatrix/default.sexml
+  ok: a missing preset is refused, and the status says so: !animatrix/there.is.no.such.preset.sexml: Win32OS::LoadResource failed: Error opening file D:\work\rococo\content\animatrix\there.is.no.such.preset.sexml
+Animatrix panel and keys:
+  (face.null-renderer (destroy-buffer (id 3)))
+  (face.null-renderer (create-buffer (id 4) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 4) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: a click on Jog asks for 2.6 m/s (2.60)
+  ok: a click on 0.25x sets the time scale to 0.25 (0.25)
+  ok: a click on Front selects the front camera (Front)
+  ok: Sprint asks for 4.5 m/s
+  ok: Speed - takes 0.1 m/s off
+  ok: Time - steps 1x down to 0.75x (0.75)
+  ok: Pause pauses and resumes
+  ok: Steps puts the steps on the track and takes them off
+  ok: Panel hides and shows the panel
+  ok: Space pauses and resumes
+  ok: ] and [ step the time scale up to 0.75 and back to 0.50
+  ok: + and - change the speed by 0.1 m/s (3.50, 3.60, 3.50)
+  ok: 4 selects the orbit camera and 1 the side camera
+  ok: . pauses and steps once
+  ok: Tab hides and shows the panel
+Animatrix property panel:
+  (face.null-renderer (destroy-buffer (id 4)))
+  (face.null-renderer (create-buffer (id 5) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 5) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the panel is docked to the right of the screen and is as tall as it: 1960, 0 to 2352, 1293 of 2352 x 1293
+  ok: the left of the screen is the view and the right is the panel
+  ok: clicks on the Body Transparency slider set it to 50%, 100% and 0%
+  ok: the ends of the Time scale slider give x0.05 and x2.00
+  ok: the middle of the Speed slider asks for 3.00 m/s
+  ok: the sliders follow 0.25x and Walk set by the buttons (x0.25, 1.40 m/s)
+  ok: body transparency is clamped to 0 to 1 (1.00, 0.00)
+  ok: Show Bones, clicked and then B, turns the bones off and on again
+  (face.null-renderer (destroy-buffer (id 5)))
+  (face.null-renderer (create-buffer (id 6) (vertex-count 19283)))
+  ok: a preset with (Display (BodyTransparency 0.4) (ShowBones false)) shows 0.40 with the bones off
+  ok: the Display directive is written and read back
+  (face.null-renderer (destroy-buffer (id 6)))
+  (face.null-renderer (create-buffer (id 7) (vertex-count 19283)))
+Animatrix bones:
+  (face.null-renderer (destroy-buffer (id 7)))
+  (face.null-renderer (create-buffer (id 8) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 8) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: an opaque body draws no bones, as before the bones were added
+  82 of the 342 bones of her skeleton drawn, in 4300 triangles
+  ok: half transparent, she shows 82 bones, fewer than the 342 of her skeleton, as the helpers are left out, in 4300 triangles
+  ok: the bones span -0.03 to 1.47 m up from a floor at 0.00, 0.28 x 0.88 m across
+  ok: the bones move with her as she walks (0.0187 m)
+  ok: paused, the bones are not rebuilt and do not move
+  ok: a single step moves the bones with her (0.00304 m)
+  ok: at 100% the body is gone and the bones are still drawn
+  ok: Show Bones takes the bones out and puts them back
+  ok: back to opaque, the bones go
+  (face.null-renderer (destroy-buffer (id 8)))
+  (face.null-renderer (create-buffer (id 9) (vertex-count 19283)))
+Animatrix tabs:
+  (face.null-renderer (destroy-buffer (id 9)))
+  (face.null-renderer (create-buffer (id 10) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 10) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the panel opens on the Stage tab, with the camera and without the sliders of the walk
+  ok: tab 1 shows its 15 sliders and no others, each whole within the panel on a 2352 x 1293 screen, with the play, gait, speed, time scale and transparency still on show, and Reset and Save
+  ok: tab 2 shows its 12 sliders and no others, each whole within the panel on a 2352 x 1293 screen, with the play, gait, speed, time scale and transparency still on show, and Reset and Save
+  ok: tab 3 shows its 12 sliders and no others, each whole within the panel on a 2352 x 1293 screen, with the play, gait, speed, time scale and transparency still on show, and Reset and Save
+  ok: the Stage tab comes back, with the camera
+  (face.null-renderer (destroy-buffer (id 10)))
+  (face.null-renderer (create-buffer (id 11) (vertex-count 19283)))
+Animatrix walk sliders:
+  (face.null-renderer (destroy-buffer (id 11)))
+  (face.null-renderer (create-buffer (id 12) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 12) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: all 39 sliders are walk parameters, and the preset's values are within their ranges (0 outside)
+  ok: clicks on Step lift, Top run speed and Arm swing set the walk live: lift 0.150 m, run 9.0 m/s, arm swing 0.000 m
+  ok: the doll walks with the walk the panel shows
+  ok: a run step of 0.20 s holds the flight to 0.074 s, which the walker takes (Flight time 0.074 s (preset 0.100 s). Save keeps it, Reset to preset undoes the walk)
+  ok: Toe off of 500 degrees is clamped to 60
+  ok: Save writes the slider edits to !animatrix/default.saved.sexml, and they load back (lift 0.150 m, run 9.0 m/s)
+  ok: Reset to preset puts back the preset's walk
+  ok: a slider changes the walk without restarting it (1.95 s, 1 steps)
+  ok: Step lift 0.25 m raises her soles to 0.250 m, from 0.037 m at 0.02 m
+  ok: asked to sprint, a top run speed of 2.5 m/s holds her to 2.49 m/s, and 4.5 m/s lets her reach 3.60 m/s, running (1.00)
+  (face.null-renderer (destroy-buffer (id 12)))
+  (face.null-renderer (create-buffer (id 13) (vertex-count 19283)))
+Animatrix tightrope slider:
+  (face.null-renderer (destroy-buffer (id 13)))
+  (face.null-renderer (create-buffer (id 14) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 14) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the Walk tab has a Tightrope slider from 0 to 1, and the preset has it at 0, each leg on its own line
+  ok: a click at the top of Tightrope sets it to 1.00, live and in the config
+  ok: she walks on the tightrope, 5 steps in 4 s, her pelvis dropped 69 mm
+  ok: and she stands again when she stops (state 1)
+  ok: Save writes Tightrope to !animatrix/default.saved.sexml, and it loads back as 1
+  ok: Reset to preset puts Tightrope back to 0
+  (face.null-renderer (destroy-buffer (id 14)))
+  (face.null-renderer (create-buffer (id 15) (vertex-count 19283)))
+Animatrix slider highlights:
+  (face.null-renderer (destroy-buffer (id 15)))
+  (face.null-renderer (create-buffer (id 16) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 16) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: with no slider active the bones are plain, with no guide
+  ok: hovering Step lift lights 24 of the 82 bones drawn and draws a guide of 1104 triangles
+  ok: paused, raising Step lift from 0.05 to 0.25 m raises the top of its arcs from 0.141 to 0.341 m
+  ok: hovering Arm swing lights 42 bones centred 0.89 m up, above the legs' 0.03 m, with its arcs
+  ok: hovering Run lean lights the torso, centred 0.97 m up, and draws the lean
+  ok: hovering Run above lights the legs, and has no guide
+  ok: dragged off the panel Step lift stays lit, and letting go off the panel clears the highlight and the guide
+  ok: the highlight goes when the cursor leaves the slider
+  ok: with her body opaque, hovering Hip sway draws only its guide, 144 triangles
+  ok: and nothing once the cursor leaves it
+  ok: hiding the panel clears the highlight
+  (face.null-renderer (destroy-buffer (id 16)))
+  (face.null-renderer (create-buffer (id 17) (vertex-count 19283)))
+Animatrix speed in metres a second and miles an hour:
+  (face.null-renderer (destroy-buffer (id 17)))
+  (face.null-renderer (create-buffer (id 18) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 18) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: Walk asks for 1.4 m/s, and the Speed slider shows "1.4 m/s (3.1 mph)" (expected "1.4 m/s (3.1 mph)")
+  ok: Idle asks for 0.0 m/s, and the Speed slider shows "0.0 m/s (0.0 mph)" (expected "0.0 m/s (0.0 mph)")
+  ok: Jog asks for 2.6 m/s, and the Speed slider shows "2.6 m/s (5.8 mph)" (expected "2.6 m/s (5.8 mph)")
+  ok: Run asks for 3.5 m/s, and the Speed slider shows "3.5 m/s (7.8 mph)" (expected "3.5 m/s (7.8 mph)")
+  ok: Sprint asks for 4.5 m/s, and the Speed slider shows "4.5 m/s (10.1 mph)" (expected "4.5 m/s (10.1 mph)")
+  ok: the far end of the Speed slider asks for 6.0 m/s, and it shows "6.0 m/s (13.4 mph)"
+  (face.null-renderer (destroy-buffer (id 18)))
+  (face.null-renderer (create-buffer (id 19) (vertex-count 19283)))
+Animatrix slider hints:
+  (face.null-renderer (destroy-buffer (id 19)))
+  (face.null-renderer (create-buffer (id 20) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 20) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: with the cursor off the sliders there is no hint box
+  ok: all 39 sliders of the tabs and 3 of the top bar have a name and a description of a sentence or two (0 blank, 0 too long)
+  ok: hovering Speed, Time scale and Transparency shows each one's own hint, beside the panel: 3 shown of 3, 0 wrong, 0 off the 2352 x 1293 screen, 0 over the panel, 0 misplaced, 0 cut short, 0 lighting bones
+  ok: hovering each of the 39 sliders of the Walk (15), Run/Sprint (12) and Torso/Arms (12) tabs shows its own hint: 0 wrong, 0 off the screen, 0 over the panel or the slider, 0 misplaced, 0 cut short, 0 out of step with the lit bones
+  ok: the hint of Pelvis forward shows over its name as well as its track, 5 lines, at y 356 to 477 beside the row at 356
+  ok: a click on Step lift with its hint on show sets it to 0.150 m, and the hint stays
+  ok: dragging Step lift from 10% to 90% moves it from 0.150 to 0.265 m with its hint on show, which stays when the cursor is dragged off the panel and goes on letting go
+  ok: the hint goes when the cursor leaves the slider, and when the panel is hidden
+  (face.null-renderer (destroy-buffer (id 20)))
+  (face.null-renderer (create-buffer (id 21) (vertex-count 19283)))
+Animatrix balance sliders:
+  (face.null-renderer (destroy-buffer (id 21)))
+  (face.null-renderer (create-buffer (id 22) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 22) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: clicks at the ends of Pelvis forward and Walk lean on the Walk tab set the walk live: +0.200 m, -10.0 deg
+  ok: Pelvis forward of 5 m and Walk lean of -90 deg are clamped to +0.200 m and -10.0 deg
+  ok: Save writes Pelvis forward and Walk lean, and they load back (+0.065 m, 7.5 deg)
+  ok: Reset to preset puts back the preset's Pelvis forward and Walk lean
+  ok: at 0.3 m/s Pelvis forward +0.08 m puts her pelvis +0.107 m ahead of her ankles on average, from +0.031 m at 0, still walking at 0.30 m/s
+  ok: hovering Pelvis forward lights 9 of 82 bones and draws a guide of 168 triangles
+  ok: paused, Pelvis forward from 0 to +0.2 m moves her pelvis +0.200 m over her feet and stretches its guide from 0.028 to 0.219 m along her heading
+  ok: hovering Walk lean lights the spine, centred 1.01 m up, and leaning back 10 deg stretches its fan along her heading from 0.211 to 0.268 m
+  (face.null-renderer (destroy-buffer (id 22)))
+  (face.null-renderer (create-buffer (id 23) (vertex-count 19283)))
+Animatrix saving:
+  (face.null-renderer (destroy-buffer (id 23)))
+  (face.null-renderer (create-buffer (id 24) (vertex-count 19283)))
+  ok: Save writes !animatrix/default.saved.sexml with the speed, time scale and turn on show, and it loads (2.60 m/s, 0.50x, 30.0 degrees)
+  (face.null-renderer (destroy-buffer (id 24)))
+  (face.null-renderer (create-buffer (id 25) (vertex-count 19283)))
+Animatrix cameras:
+  (face.null-renderer (destroy-buffer (id 25)))
+  (face.null-renderer (create-buffer (id 26) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 26) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the Side camera looks at the doll (target in camera space 0.000 -0.000 -4.506)
+  ok: the ThreeQuarterRear camera looks at the doll (target in camera space 0.000 -0.000 -4.600)
+  ok: the Front camera looks at the doll (target in camera space -0.000 0.000 -4.545)
+  ok: the Orbit camera looks at the doll (target in camera space 0.000 -0.000 -4.500)
+  (face.null-renderer (destroy-buffer (id 26)))
+  (face.null-renderer (create-buffer (id 27) (vertex-count 19283)))
+Animatrix turning her about the up axis:
+  (face.null-renderer (destroy-buffer (id 27)))
+  (face.null-renderer (create-buffer (id 28) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 28) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  (face.null-renderer (destroy-buffer (id 28)))
+  (face.null-renderer (create-buffer (id 29) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 29) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: a file with (Stage (Yaw 90)) shows her turned a quarter, the camera a quarter turn clockwise about her at the same distance (azimuth changed -90.0, distance 4.500 against 4.500)
+  (face.null-renderer (destroy-buffer (id 29)))
+  (face.null-renderer (create-buffer (id 30) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 30) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: turned 137 degrees and tilted, every camera still looks at her (0 do not)
+  (face.null-renderer (destroy-buffer (id 30)))
+  (face.null-renderer (create-buffer (id 31) (vertex-count 19283)))
+  ok: 24 clicks of +15 bring her all the way round to 0, and a click of -15 goes to 345 (0.000, 345.000)
+  (face.null-renderer (update-buffer (id 31) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the turntable turns her 30 degrees in a second though paused, and stops when switched off (30.00)
+  ok: Q turns her 45 degrees in half a second and stops when released, and Right turns her back (45.00 then 0.00)
+  ok: Left and E turn her either way, and R turns her back (22.50, then 0.00)
+  ok: the point 120, 400 is off the panel
+  ok: dragging 100 pixels across and 50 down turns her 30 degrees and tilts the view 15 (30.00, 15.00)
+  (face.null-renderer (destroy-buffer (id 31)))
+  (face.null-renderer (create-buffer (id 32) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 32) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  (face.null-renderer (destroy-buffer (id 32)))
+  (face.null-renderer (create-buffer (id 33) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 33) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  (face.null-renderer (destroy-buffer (id 33)))
+  (face.null-renderer (create-buffer (id 34) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 34) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: turning her does not touch her walk: 2.2423 m and 2 steps still, 2.2423 m and 2 steps while she turned 75 degrees
+  (face.null-renderer (destroy-buffer (id 34)))
+  (face.null-renderer (create-buffer (id 35) (vertex-count 19283)))
+Animatrix playback, headless, frames of 1/60 s:
+  (face.null-renderer (destroy-buffer (id 35)))
+  (face.null-renderer (create-buffer (id 36) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 36) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: 60 frames simulate 1.0000 s at 1x and 0.2500 s at 0.25x
+  ok: slow motion travels less: 0.800 m at 0.25x, 3.187 m at 1x, at 3.20 m/s
+  ok: paused, 10 frames simulate nothing, and a single step simulates 0.0167 s
+  ok: a speed change takes effect: 1.40 m/s asked 1.4, then 3.60 m/s asked 4.5
+  ok: she keeps stepping: 4 steps, then 13
+  (face.null-renderer (destroy-buffer (id 36)))
+  (face.null-renderer (create-buffer (id 37) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 37) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: on an 8 m track she is taken back to the start (1 times in 4 s, 7.03 m)
+  (face.null-renderer (destroy-buffer (id 37)))
+  (face.null-renderer (create-buffer (id 38) (vertex-count 19283)))
+Animatrix slow motion, a short step at every frame:
+  (face.null-renderer (destroy-buffer (id 38)))
+  (face.null-renderer (create-buffer (id 39) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 39) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: at 1x every frame advances 1/60 s: 0 of 120 frames did not
+  ok: at 1x she moves in every frame: 6.387 m in 2.00 s, 0 frames without movement
+  ok: the time scale is 0.50
+  ok: at 0.50x every one of 120 frames advances 0.00833 s, the frame time scaled, with none held back: 0 did not
+  ok: at 0.50x the 120 frames simulate 1.0000 s in all
+  ok: at 0.50x she moves in every frame, none frozen: 0 frames without movement, 26.67 to 26.67 mm a frame
+  ok: at 0.50x her movement is even from frame to frame: 26.67 to 26.67 mm against a mean of 26.67 mm
+  ok: at 0.50x the simulated second covers 3.200 m, the 3.194 m of a second at 1x
+  ok: at 0.50x the simulated second has 4 footsteps, against 4.5 a second at 1x
+  ok: the time scale is 0.25
+  ok: at 0.25x every one of 240 frames advances 0.00417 s, the frame time scaled, with none held back: 0 did not
+  ok: at 0.25x the 240 frames simulate 1.0000 s in all
+  ok: at 0.25x she moves in every frame, none frozen: 0 frames without movement, 13.33 to 13.33 mm a frame
+  ok: at 0.25x her movement is even from frame to frame: 13.33 to 13.33 mm against a mean of 13.33 mm
+  ok: at 0.25x the simulated second covers 3.200 m, the 3.194 m of a second at 1x
+  ok: at 0.25x the simulated second has 4 footsteps, against 4.5 a second at 1x
+  ok: the time scale is 0.10
+  ok: at 0.10x every one of 600 frames advances 0.00167 s, the frame time scaled, with none held back: 0 did not
+  ok: at 0.10x the 600 frames simulate 0.9999 s in all
+  ok: at 0.10x she moves in every frame, none frozen: 0 frames without movement, 5.33 to 5.33 mm a frame
+  ok: at 0.10x her movement is even from frame to frame: 5.33 to 5.33 mm against a mean of 5.33 mm
+  ok: at 0.10x the simulated second covers 3.200 m, the 3.194 m of a second at 1x
+  ok: at 0.10x the simulated second has 5 footsteps, against 4.5 a second at 1x
+  ok: the time scale is 0.05
+  ok: at 0.05x every one of 1200 frames advances 0.00083 s, the frame time scaled, with none held back: 0 did not
+  ok: at 0.05x the 1200 frames simulate 1.0002 s in all
+  ok: at 0.05x she moves in every frame, none frozen: 0 frames without movement, 2.67 to 2.67 mm a frame
+  ok: at 0.05x her movement is even from frame to frame: 2.67 to 2.67 mm against a mean of 2.67 mm
+  ok: at 0.05x the simulated second covers 3.200 m, the 3.194 m of a second at 1x
+  ok: at 0.05x the simulated second has 4 footsteps, against 4.5 a second at 1x
+  ok: the time scale goes up to 2
+  ok: at 2x each frame advances 1/30 s: 0 of 60 frames did not, 2.0000 s in all
+  ok: at 2x she moves in every frame, 6.400 m in 2.00 s, as at 1x
+  ok: at 1.00x the single step still advances the fixed 0.01667 s, not the scaled time: 0.01667 s
+  ok: at 1.00x the single step moves her as far as a frame at 1x: 53.33 mm, against 53.23 mm
+  ok: at 0.25x the single step still advances the fixed 0.01667 s, not the scaled time: 0.01667 s
+  ok: at 0.25x the single step moves her as far as a frame at 1x: 53.33 mm, against 53.23 mm
+  ok: at 0.10x the single step still advances the fixed 0.01667 s, not the scaled time: 0.01667 s
+  ok: at 0.10x the single step moves her as far as a frame at 1x: 53.34 mm, against 53.23 mm
+  (face.null-renderer (destroy-buffer (id 39)))
+  (face.null-renderer (create-buffer (id 40) (vertex-count 19283)))
+Animatrix run to walk:
+  (face.null-renderer (destroy-buffer (id 40)))
+  (face.null-renderer (create-buffer (id 41) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 41)))
+  (face.null-renderer (create-buffer (id 42) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 42) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: she runs: blend 1.000, 3.50 m/s asked 3.50
+  ok: she settles to the walk of 1.40 m/s 3.67 s after the change (within 8 s)
+  ok: and holds it for 20 s: 1.4000 to 1.4000 m/s
+  ok: the gait stays a walk: 0 rises of the run blend, blend 0.000
+  (face.null-renderer (destroy-buffer (id 42)))
+  (face.null-renderer (create-buffer (id 43) (vertex-count 19283)))
+Animatrix preset balance:
+  (face.null-renderer (destroy-buffer (id 43)))
+  (face.null-renderer (create-buffer (id 44) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 44)))
+  (face.null-renderer (create-buffer (id 45) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 45)))
+  (face.null-renderer (create-buffer (id 46) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 46) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: !animatrix/default.sexml: Pelvis forward +0.050 m leaves her standing balanced, pelvis +0.022 m over her ankles (+0.022 m at 0)
+  ok: !animatrix/default.sexml: walking at 1.40 to 1.40 m/s her pelvis leads her ankles by +0.086 m on average
+  ok: !animatrix/default.sexml: running (1.00) at 3.50 to 3.50 m/s it leads by +0.118 m
+  (face.null-renderer (destroy-buffer (id 46)))
+  (face.null-renderer (create-buffer (id 47) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 47)))
+  (face.null-renderer (create-buffer (id 48) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 48) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: !animatrix/heavy_walk.sexml: Pelvis forward +0.040 m leaves her standing balanced, pelvis +0.022 m over her ankles (+0.022 m at 0)
+  ok: !animatrix/heavy_walk.sexml: walking at 1.40 to 1.40 m/s her pelvis leads her ankles by +0.053 m on average
+  ok: !animatrix/heavy_walk.sexml: running (1.00) at 3.00 to 3.00 m/s it leads by +0.112 m
+  (face.null-renderer (destroy-buffer (id 48)))
+  (face.null-renderer (create-buffer (id 49) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 49)))
+  (face.null-renderer (create-buffer (id 50) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 50) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: !animatrix/sprint.sexml: Pelvis forward +0.060 m leaves her standing balanced, pelvis +0.022 m over her ankles (+0.022 m at 0)
+  ok: !animatrix/sprint.sexml: walking at 1.40 to 1.40 m/s her pelvis leads her ankles by +0.083 m on average
+  ok: !animatrix/sprint.sexml: running (1.00) at 3.50 to 3.50 m/s it leads by +0.148 m
+  (face.null-renderer (destroy-buffer (id 50)))
+  (face.null-renderer (create-buffer (id 51) (vertex-count 19283)))
+  ok: !animatrix/default.sexml is back on show
+  (face.null-renderer (destroy-buffer (id 51)))
+  (face.null-renderer (create-buffer (id 52) (vertex-count 19283)))
+Animatrix lighting:
+  (face.null-renderer (destroy-buffer (id 52)))
+  (face.null-renderer (create-buffer (id 53) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 53) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the Side camera sees a scene with a key light
+  ok: the key light is on the camera's side of her, and above her, in the Side camera (cos 0.77, height 2.79)
+  ok: the key light is nearer the way she faces than the camera is in the Side camera, so it lights her front (0.64 against 0.00)
+  (face.null-renderer (destroy-buffer (id 53)))
+  (face.null-renderer (create-buffer (id 54) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 54) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the ThreeQuarterRear camera sees a scene with a key light
+  ok: the key light is on the camera's side of her, and above her, in the ThreeQuarterRear camera (cos 0.77, height 2.79)
+  ok: the key light is nearer the way she faces than the camera is in the ThreeQuarterRear camera, so it lights her front (-0.20 against -0.78)
+  (face.null-renderer (destroy-buffer (id 54)))
+  (face.null-renderer (create-buffer (id 55) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 55) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the Front camera sees a scene with a key light
+  ok: the key light is on the camera's side of her, and above her, in the Front camera (cos 0.77, height 2.79)
+  (face.null-renderer (destroy-buffer (id 55)))
+  (face.null-renderer (create-buffer (id 56) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 56) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the Orbit camera sees a scene with a key light
+  ok: the key light is on the camera's side of her, and above her, in the Orbit camera (cos 0.77, height 2.79)
+  (face.null-renderer (destroy-buffer (id 56)))
+  (face.null-renderer (create-buffer (id 57) (vertex-count 19283)))
+Animatrix stage materials:
+  (face.null-renderer (destroy-buffer (id 57)))
+  (face.null-renderer (create-buffer (id 58) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 58) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the stage has its animatrix.track mesh
+  ok: the animatrix.track mesh can be read back, 4 triangles
+  ok: no vertex of the animatrix.track mesh names a colour or normal slice, so none takes the maps of material 0: 0 of 12 do
+  ok: no vertex of the animatrix.track mesh blends a material texture over its colour: 0 of 12 do
+  ok: the stage has its animatrix.markers mesh
+  ok: the animatrix.markers mesh can be read back, 88 triangles
+  ok: no vertex of the animatrix.markers mesh names a colour or normal slice, so none takes the maps of material 0: 0 of 264 do
+  ok: no vertex of the animatrix.markers mesh blends a material texture over its colour: 0 of 264 do
+  ok: the stage has its animatrix.steps mesh
+  ok: the animatrix.steps mesh can be read back, 30 triangles
+  ok: no vertex of the animatrix.steps mesh names a colour or normal slice, so none takes the maps of material 0: 0 of 90 do
+  ok: no vertex of the animatrix.steps mesh blends a material texture over its colour: 0 of 90 do
+Animatrix status line:
+  (face.null-renderer (destroy-buffer (id 58)))
+  (face.null-renderer (create-buffer (id 59) (vertex-count 19283)))
+  ok: the preset loads again to read the status line it leaves
+  ok: the status line says the doll is untextured exactly when sections lack their texture (0 do): Loaded !animatrix/default.sexml
+  log: Animatrix self-test message
+  (face.null-renderer (update-buffer (id 59) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: a message logged by the platform shows in the status line: Animatrix self-test message
+  ok: the sky box !textures/t3d/skybox/YokohamaSmall/ is both the sky and the environment map
+Animatrix Character Customization:
+  (face.null-renderer (destroy-buffer (id 59)))
+  (face.null-renderer (create-buffer (id 60) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the icon !textures/toolbars/train.tif of the toolbar loads as a 32 x 32 RGBA TIFF with a transparent background: 32 x 32, 292 opaque and 252 clear pixels 
+  ok: the icon !textures/toolbars/face.tif of the toolbar loads as a 32 x 32 RGBA TIFF with a transparent background: 32 x 32, 332 opaque and 431 clear pixels 
+  ok: the toolbar at the top left has File, then the Locomotion and Character Customization tools, and the File menu is closed
+  ok: File opens a menu below it of Load, Save and Exit
+  ok: File again closes the menu
+  ok: File > Exit asks the app to close (recorded under -selftest) and closes the menu
+  ok: the Character Customization tool is clicked
+  ok: the Character Customization tool shows the Face page
+  ok: the camera comes in to her face: 0.79 m from the point it looks at
+  ok: the null face renderer logged the buffer of her face in S-expressions: (face.null-renderer (create-buffer (id 1) (vertex-count 19283)))
+(face.null-renderer (update-buffer (id 1) (vertex-count
+  ok: in the Face mode the panel shows the face controls and none of the Locomotion controls: face shown, locomotion hidden
+  ok: a left drag up her cheek, away from a node, moves nothing
+  ok: her face has the 1 nodes of the doll file
+  ok: the handle of NoseTip is where the renderer draws its bone: handle (1173, 312), rendered (1173.1, 313.0), off by (0.4, -0.5) px
+  ok: the handle of NoseTip is on the nearest vertex of her face, 4.3 mm from its bone: 27.7 px apart
+  ok: in the face view her face is in the middle of the screen across: NoseTip is drawn at x 1173.1 of 2352
+  ok: the node NoseTip is on the screen at (1173, 312), off the panel, at 0
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 4635) (dirty-count 6773)))
+  ok: a left drag of 6 pixels up from the circle of NoseTip raises it 0.33 mm
+  ok: the node drag is one undo step and moves 666 vertices, not the brush
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 4635) (dirty-count 6773)))
+  ok: small drags of 1 or 2 pixels move NoseTip in small steps: 36 of 36 steps up, 36 small, largest 0.111 mm, ending at 3.33 mm of 5.0 mm
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: Undo takes the small drags back as one step
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 4635) (dirty-count 6773)))
+  ok: a long drag up takes NoseTip to the top of its range, 5.0 mm, and no further: 5.00 mm
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: Undo takes the long drag back, then the first
+  ok: from the front the handle of NoseTip is drawn
+  ok: turned to a yaw of 300.0 degrees, the handle of NoseTip is where the renderer draws its bone: off by 0.0 px, moved 528.5 px from the front
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 4635) (dirty-count 6773)))
+  ok: turned to 300.0 degrees, a drag of 30 px along the axis of NoseTip on the screen raises it from 0.00 to 1.33 mm; handle (648.3, 374.4) r 23.5, dir (0.02, -1.00), panel left 1960
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: from behind, yaw 180.0 degrees, the handle of NoseTip is hidden and a left drag where it would be does not move it: drawn no, 0.00 mm
+  ok: turned back to the front, yaw 0.0 degrees, the handle of NoseTip is drawn where it was: (1173.1, 390.7) was (1173.1, 313.0), drawn yes, pitch 0.0, offset 0.00 mm
+  ok: left drag on her face, off the handle: yaw 300.0 degrees, the handle of NoseTip is where the skinned pass drew its bone: off by 0.0 px, moved 537.3 px from the front
+  ok: Q held: yaw 30.0 degrees, the handle of NoseTip is where the skinned pass drew its bone: off by 0.0 px, moved 333.7 px from the front
+  ok: E held: yaw 330.0 degrees, the handle of NoseTip is where the skinned pass drew its bone: off by 0.0 px, moved 332.8 px from the front
+  ok: the turn left button: yaw 60.0 degrees, the handle of NoseTip is where the skinned pass drew its bone: off by 0.0 px, moved 540.8 px from the front
+  ok: the turn right button: yaw 300.0 degrees, the handle of NoseTip is where the skinned pass drew its bone: off by 0.0 px, moved 537.3 px from the front
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 4635) (dirty-count 6773)))
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the makeover face-001.doll.s keeps NoseTip at 0.33 mm through Reset and File > Load
+  ok: the node test makeover is deleted
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: her face is as it was before the node test
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: the node drag before Save new moves the node 1.33 mm
+  ok: Save new saves her face as face-001.doll.s in content/save/makeovers/ (1 makeovers now)
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  (face.null-renderer (update-buffer (id 60) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  ok: Reset gives her the face of the doll file, and File > Load puts the makeover back exactly: 666 vertices
+  ok: File > Save saves over the selected makeover
+  ok: back in Locomotion after Character Customization she walks again: playing, time 0.03 -> 2.03 s, distance 0.00 -> 1.18 m, speed 2.44 m/s
+  ok: the Locomotion tool goes back to the walk, the camera back out, and she keeps the face she was given
+  ok: back in Locomotion the panel shows the locomotion controls and none of the face controls: locomotion shown, face hidden
+  ok: the test makeover is deleted
+  (face.null-renderer (destroy-buffer (id 60)))
+  (face.null-renderer (create-buffer (id 61) (vertex-count 19283)))
+Animatrix self-test: 248 checks, 0 failed: ok
+  log: Animatrix self-test: 0 checks failed. See D:\work\rococo\build\log.2026-12-14.txt
+  (face.null-renderer (destroy-buffer (id 61)))
+  (face.null-renderer (create-buffer (id 62) (vertex-count 19283)))
+  (face.null-renderer (destroy-buffer (id 62)))
