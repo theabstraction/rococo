@@ -167,7 +167,7 @@ namespace
 		float offset = 0;
 		Vec3 facing{ 1, 0, 0 }; // Unit length, model space
 		std::vector<NodeVertex> vertices;
-		int32 anchorVertex = -1; // The LOD0 vertex with the greatest weight on the bone itself, chosen once in AddNode
+		int32 anchorVertex = -1; // The LOD0 vertex that the node moves most, chosen once in AddNode
 	};
 
 	bool IsNodeName(cstr name)
@@ -671,6 +671,11 @@ namespace
 			}
 
 			// Linear blend skinning of a bone that translates by d, its descendants with it, moves a vertex by d times the sum of its weights on them
+			// The anchor of the handle is the vertex moved most: the greatest sum of weights on the bone and its descendants. A bone such as a lip root has its weight on its helper
+			// descendants, so its own weight would give no anchor. Vertices tied at the greatest sum, as across a whole lip, take the one nearest the bone at the bind pose, else the lowest index
+			Vec3 boneOrigin = bone < (int32)boneBindOrigins.size() ? boneBindOrigins[bone] : Vec3{ 0, 0, 0 };
+			int32 bestSum = 0;
+			float bestDistanceSq = 0;
 			int32 n0 = (int32)lod0InfluenceStart.size() - 1;
 			for (int32 i = 0; i < n0; i++)
 			{
@@ -687,22 +692,13 @@ namespace
 				if (sum > 0)
 				{
 					node.vertices.push_back(NodeVertex{ i, min(1.0f, sum / 65535.0f) });
-				}
-			}
 
-			// The anchor of the handle: the LOD0 vertex the bone itself moves most
-			{
-				int32 bestWeight = 0;
-				for (int32 i = 0; i < n0; i++)
-				{
-					int32 w = 0;
-					for (int32 k = lod0InfluenceStart[i]; k < lod0InfluenceStart[i + 1]; k++)
+					Vec3 d = lods[0].bindPositions[i] - boneOrigin;
+					float distanceSq = LengthSq(d);
+					if (sum > bestSum || (sum == bestSum && distanceSq < bestDistanceSq))
 					{
-						if (lod0Influences[k].boneId == bone) w += lod0Influences[k].weight;
-					}
-					if (w > bestWeight)
-					{
-						bestWeight = w;
+						bestSum = sum;
+						bestDistanceSq = distanceSq;
 						node.anchorVertex = i;
 					}
 				}
@@ -769,14 +765,10 @@ namespace
 			int32 v = node.anchorVertex;
 			if (v < 0 || v >= (int32)lods[0].positions.size() || v + 1 >= (int32)lod0InfluenceStart.size()) return false;
 
-			// The influences of the vertex as the doll file has them, folded as the skin is
-			std::vector<Dolls::Geometry::Influence> influences;
-			for (int32 k = lod0InfluenceStart[v]; k < lod0InfluenceStart[v + 1]; k++)
-			{
-				influences.push_back(lod0Influences[k]);
-			}
-
-			auto weights = Dolls::Skinning::SelectTopInfluences(influences.data(), (int32)influences.size(), { foldTargets.data, foldTargets.nElements });
+			// The influences of the vertex as the doll file has them, folded as the skin is. The anchor vertex was chosen once, in AddNode, so this skins just that one vertex, and reads its influences in place
+			const int32 firstInfluence = lod0InfluenceStart[v];
+			const int32 influenceCount = lod0InfluenceStart[v + 1] - firstInfluence;
+			auto weights = Dolls::Skinning::SelectTopInfluences(lod0Influences.data() + firstInfluence, influenceCount, { foldTargets.data, foldTargets.nElements });
 
 			// The current edited vertex, which is what the host uploads to the skinned mesh
 			Vec3 p = lods[0].positions[v];

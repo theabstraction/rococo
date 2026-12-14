@@ -559,6 +559,23 @@ namespace
 		VALIDATE(throws(bad));
 		VALIDATE(face->NodeCount() == 1);
 
+		// The handle of a node is on the vertex the node moves most. For the nose tip that is the tip vertex. The upper lip bone has no weight of its own,
+		// its helper bones carry the lip, and the handle is still on the lip vertex with the greatest weight on the bone and its descendants
+		VALIDATE(node.anchorVertex.value == tip);
+		int32 lipBone = sub.GetBoneIndex("facial_c_lipupper");
+		VALIDATE(lipBone >= 0);
+		std::vector<float> lipWeights = SubtreeWeights(sub, lipBone);
+		float lipPeak = 0;
+		for (float lw : lipWeights) lipPeak = max(lipPeak, lw);
+
+		FaceNodeSpec lipSpec = spec;
+		lipSpec.name = "UpperLip";
+		lipSpec.boneName = "facial_c_lipupper";
+		FaceNodeIndex lipNode = face->AddNode(lipSpec);
+		FaceNode lip;
+		VALIDATE(face->TryGetNode(lipNode, lip));
+		VALIDATE(lip.anchorVertex.value >= 0 && lip.anchorVertex.value < (int32)lipWeights.size() && lipWeights[lip.anchorVertex.value] == lipPeak && lipPeak > 0.99f);
+
 		printf("%s: ok. %d vertices follow the nose tip, the tip vertex rises %.3f mm of 3 mm (weight %.3f)\n", __FUNCTION__, weighted, 1000.0f * tipRise, w[tip]);
 	}
 

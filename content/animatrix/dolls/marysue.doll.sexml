@@ -31,6 +31,11 @@
 // The nodes of her Face that Character Customization drags, as MetaHuman Creator's sculpt mode does: each moves one bone of the Face, and the vertices weighted to it and its descendants, along one Axis of her model space (+z up, +x ahead, +y her left),
 // from Min to Max metres, added to the bind pose. PickRadius, metres, is how near the cursor's ray must pass. A mirrored pair is two nodes, one bone each; a cheek node takes a diagonal Axis, an ear node the x axis
 (FaceNode (Name "NoseTip") (Bone "facial_c_nosetip") (#Vec3 Axis 0 0 1) (Min -0.005) (Max 0.005) (PickRadius 0.004)) // FACIAL_C_NoseTip raises or lowers the tip of her nose
+(FaceNode (Name "Forehead") (Bone "facial_c_forehead") (#Vec3 Axis 1 0 0) (Min -0.005) (Max 0.005) (PickRadius 0.005)) // FACIAL_C_Forehead (with its three forehead bones) pushes her forehead forward or back
+(FaceNode (Name "NoseBridge") (Bone "facial_c_noseupper") (#Vec3 Axis 1 0 0) (Min -0.006) (Max 0.006) (PickRadius 0.004)) // FACIAL_C_NoseUpper, the ridge of her nose between the nasion and the tip, raises or flattens the bridge. facial_c_nosebridge at the nasion moves only 13.6 vertex weight in all against 49.5 for noseupper
+(FaceNode (Name "UpperLip") (Bone "facial_c_lipupper") (#Vec3 Axis 1 0 0) (Min -0.004) (Max 0.004) (PickRadius 0.004)) // FACIAL_C_LipUpper and its helpers push her upper lip forward or back. The bone has no weight of its own, its helpers do, which the node moves with it
+(FaceNode (Name "LowerLip") (Bone "facial_c_liplower") (#Vec3 Axis 1 0 0) (Min -0.004) (Max 0.004) (PickRadius 0.004)) // FACIAL_C_LipLower and its helpers push her lower lip forward or back
+(FaceNode (Name "Chin") (Bone "facial_c_chin3") (#Vec3 Axis 1 0 0) (Min -0.006) (Max 0.006) (PickRadius 0.004)) // FACIAL_C_Chin3, the point of her chin, pushes it forward or back. facial_c_chin has no weight and chin1 and chin2 less than chin3
 
 (Section (SubModel "Body") (Index 0) (Colour "!textures/dolls/MarySue/V1/Body.dds") (Normal "!textures/dolls/MarySue/V1/Body_n.dds") (SRMF "!textures/dolls/MarySue/V1/Body_SRMF.dds"))
 (Section (SubModel "Face") (Index 0) (Colour "!textures/dolls/MarySue/V1/Head.dds") (Normal "!textures/dolls/MarySue/V1/Head_n.dds") (SRMF "!textures/dolls/MarySue/V1/Head_SRMF.dds"))

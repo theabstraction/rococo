@@ -102,7 +102,7 @@ namespace Rococo::Face
 		Vec3 position;      // bindOrigin + axis * offset, where a host draws the handle
 		Vec3 facing;        // Unit length, model space: the way the landmark faces, so a host hides the handle when it faces away from the camera
 		int32 vertexCount;  // The vertices of LOD0 that the node moves, those with weight on the bone or its descendants
-		FaceVertexIndex anchorVertex; // The vertex of LOD0 that the node's bone moves most: the one with the greatest weight on the bone itself, chosen once when the node is added (the lowest index on a tie). Invalid if no vertex has weight on the bone
+		FaceVertexIndex anchorVertex; // The vertex of LOD0 that the node moves most: the one with the greatest sum of weights on the node's bone and its descendants, chosen once when the node is added. Of vertices tied at the greatest sum, the one nearest the bone at the bind pose, then the lowest index. Invalid if no vertex has weight on them
 	};
 
 	// The editable face. Created from a face sub model with CreateFaceSculpt, which copies what it needs, so the sub model need not outlive it.

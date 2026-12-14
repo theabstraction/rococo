@@ -111,6 +111,12 @@ namespace
 		int64 frameCount = 0;
 		bool isDragging = false;
 
+		// The skinning of her face, fetched from the stage once and kept for all the nodes, and for every draw, hover and pick, until the pose can have changed: the stage is updated, the doll or its config reloads or the mode changes.
+		// Fetching it for each node copied every bone matrix of her face again and again
+		mutable std::vector<Matrix4x4> faceSkin;
+		mutable std::vector<int32> faceFolds;
+		mutable bool hasFaceSkin = false;
+
 		int32 hotReloads = 0;
 
 		// The turn keys held now, one bit for each of Q and Left, which turn her anticlockwise seen from above, and E and Right, which turn her clockwise
@@ -592,6 +598,7 @@ namespace
 
 			ApplyHeldKeys(clock.DT());
 			stage->Update(Seconds{ clock.DT() });
+			hasFaceSkin = false;
 			faceStudio->Flush();
 
 			RefreshGui();
@@ -697,6 +704,7 @@ namespace
 
 		void OnEvent(FileModifiedArgs& args) override
 		{
+			hasFaceSkin = false;
 			U8FilePath pingName;
 			platform.os.installation.ConvertSysPathToPingPath(args.sysPath, pingName);
 
@@ -869,6 +877,7 @@ namespace
 			hoverNode = Face::FaceNodeIndex::Invalid();
 
 			mode = newMode;
+			hasFaceSkin = false;
 			gui->SetMode(mode);
 			if (mode == EAnimatrixMode::Face)
 			{
@@ -1135,30 +1144,50 @@ namespace
 		static constexpr float MAX_NODE_PIXELS = 24.0f;
 		static constexpr float NODE_OCCLUSION = 0.02f;  // A node more than this many metres behind her skin under it, as from behind her head, is hidden. Bones lie under the skin, the nose tip some 8 mm
 
-		// Where the node's handle is on her face, and the way it faces, in model space: the anchor vertex of the node, the LOD0 vertex its bone moves most,
+		// Fills faceSkin and faceFolds from the stage unless they are already those of this frame. False if she has no face skinning
+		bool RefreshFaceSkin() const
+		{
+			if (hasFaceSkin) return !faceSkin.empty();
+
+			int32 boneCount = 0;
+			if (!stage->TryGetFaceSkinning(nullptr, nullptr, 0, boneCount) || boneCount <= 0)
+			{
+				faceSkin.clear();
+				faceFolds.clear();
+				return false;
+			}
+
+			faceSkin.assign((size_t)boneCount, Matrix4x4::Identity());
+			faceFolds.assign((size_t)boneCount, 0);
+			if (!stage->TryGetFaceSkinning(faceSkin.data(), faceFolds.data(), boneCount, boneCount))
+			{
+				faceSkin.clear();
+				faceFolds.clear();
+				return false;
+			}
+
+			hasFaceSkin = true;
+			return true;
+		}
+
+		// Where the node's handle is on her face, and the way it faces, in model space: the anchor vertex of the node, the LOD0 vertex the node moves most,
 		// skinned by the current bone matrices of her face as the GPU skins it, node offsets and edits included. If there is no such vertex, the bone's bind origin plus offset, and the node's facing
 		bool GetNodeHandlePose(const Face::IFaceSculpt& sculpt, Face::FaceNodeIndex index, const Face::FaceNode& node, Vec3& position, Vec3& facing) const
 		{
 			position = node.position;
 			facing = node.facing;
 
-			std::vector<Matrix4x4> skin;
-			std::vector<int32> folds;
-			int32 boneCount = 0;
-			if (!stage->TryGetFaceSkinning(nullptr, nullptr, 0, boneCount) || boneCount <= 0) return false;
-			skin.assign((size_t)boneCount, Matrix4x4::Identity());
-			folds.assign((size_t)boneCount, 0);
-			if (!stage->TryGetFaceSkinning(skin.data(), folds.data(), boneCount, boneCount)) return false;
+			if (!RefreshFaceSkin()) return false;
 
 			Vec3 p{ 0, 0, 0 }, n{ 0, 0, 0 };
-			if (!sculpt.TryGetNodeAnchor(index, { skin.data(), skin.size() }, { folds.data(), folds.size() }, p, n)) return false;
+			if (!sculpt.TryGetNodeAnchor(index, { faceSkin.data(), faceSkin.size() }, { faceFolds.data(), faceFolds.size() }, p, n)) return false;
 			position = p;
 			facing = n;
 			return true;
 		}
 
 		// True if the normal of the node's anchor vertex, skinned and turned into the world by her current model matrix, points towards the camera. A node facing away is hidden and cannot be picked
-		bool IsNodeFrontFacing(Face::FaceNodeIndex index, const Face::FaceNode& node) const
+		bool IsFacingCamera(cr_vec3 position, cr_vec3 facing) const
 		{
 			Matrix4x4 worldToScreen, screenToWorld;
 			Vec3 eye{ 0, 0, 0 };
@@ -1168,11 +1197,6 @@ namespace
 			{
 				return false;
 			}
-
-			auto* sculpt = faceStudio->Sculpt();
-			Vec3 position{ 0, 0, 0 }, facing{ 0, 0, 0 };
-			if (sculpt) GetNodeHandlePose(*sculpt, index, node, position, facing);
-			else { position = node.position; facing = node.facing; }
 
 			Vec4 f = model * Vec4{ facing.x, facing.y, facing.z, 0.0f };
 			Vec3 world = ModelToWorldPoint(model, position);
@@ -1198,7 +1222,7 @@ namespace
 				return false;
 			}
 
-			if (!IsNodeFrontFacing(index, node))
+			if (!IsFacingCamera(handlePosition, handleFacing))
 			{
 				return false;
 			}
@@ -1463,6 +1487,7 @@ namespace
 			{
 				ApplyHeldKeys(1.0f / 60.0f);
 				stage->Update(Seconds{ 1.0f / 60.0f });
+				hasFaceSkin = false;
 				faceStudio->Flush();
 				RefreshGui();
 
@@ -1485,12 +1510,14 @@ namespace
 
 		bool LoadPreset(cstr pingPath) override
 		{
+			hasFaceSkin = false;
 			return SwitchPreset(pingPath);
 		}
 
 		void ShowConfig(const AnimatrixConfig& shown) override
 		{
 			config = shown;
+			hasFaceSkin = false;
 			presetWalk = config.walk;
 			UseAssets(config);
 			BuildStage();

@@ -185,6 +185,14 @@ namespace
 		bool hasDoll = false;
 		HString dollError;
 
+		// The bone each bone of her face folds its skin weights into, from the SkinFold helper patterns of the config, found by pattern matching every helper pattern against every bone of the face.
+		// That is costly, so it is done once, and kept until the doll, its face sub model or the config changes: dollGeneration counts those changes
+		uint32 dollGeneration = 1;
+		mutable std::vector<int32> faceFoldTargets;
+		mutable const void* faceFoldSubModel = nullptr;
+		mutable int32 faceFoldBoneCount = -1;
+		mutable uint32 faceFoldGeneration = 0;
+
 		bool isPaused = false;
 		float timeScale = 1.0f;
 		float targetSpeed = 1.4f;
@@ -1209,6 +1217,7 @@ namespace
 			bodyId = ROID();
 			followerEntityCount = 0;
 			hasDoll = false;
+			dollGeneration++;
 			bodySubModel = "";
 			bodyMeshName = "";
 			boneParents.clear();
@@ -1364,6 +1373,7 @@ namespace
 
 				ConfigureWalk();
 				hasDoll = true;
+				dollGeneration++;
 				StartWalkFromRest();
 			}
 			catch (IException& ex)
@@ -1597,6 +1607,7 @@ namespace
 		void Build(const AnimatrixConfig& newConfig) override
 		{
 			config = newConfig;
+			dollGeneration++;
 			timeScale = clamp(config.playback.timeScale, MIN_TIME_SCALE, MAX_TIME_SCALE);
 			targetSpeed = clamp(config.playback.speed, 0.0f, MAX_SPEED);
 			stepsEnabled = config.stage.stepsEnabled;
@@ -1695,6 +1706,7 @@ namespace
 			// The walk changes live, mid stride, as does the playback and the camera
 			AnimatrixConfig old = config;
 			config = newConfig;
+			dollGeneration++;
 			config.doll.pelvis = newConfig.doll.pelvis;
 
 			if (old.stage.camera != newConfig.stage.camera) cameraMode = newConfig.stage.camera;
@@ -2209,8 +2221,24 @@ namespace
 			for (int32 b = 0; b < nBones; b++)
 			{
 				boneSkinMatrices[b] = pose->GetSkinMatrix(b);
-				foldTargets[b] = b;
 			}
+
+			const std::vector<int32>& targets = GetFaceFoldTargets(subModel, nBones);
+			memcpy(foldTargets, targets.data(), (size_t)nBones * sizeof(int32));
+			return true;
+		}
+
+		// The fold targets of her face, from the cache. They are found again only if the face sub model, its bone count or the doll generation is not that of the cache
+		template<class TSubModel>
+		const std::vector<int32>& GetFaceFoldTargets(const TSubModel* subModel, int32 nBones) const
+		{
+			if (faceFoldSubModel == (const void*) subModel && faceFoldBoneCount == nBones && faceFoldGeneration == dollGeneration)
+			{
+				return faceFoldTargets;
+			}
+
+			faceFoldTargets.resize((size_t)nBones);
+			for (int32 b = 0; b < nBones; b++) faceFoldTargets[b] = b;
 
 			HString patterns;
 			for (int32 i = 0; i < config.doll.skinFoldCount; i++)
@@ -2230,14 +2258,18 @@ namespace
 				try
 				{
 					(void) Dolls::Skinning::MapSkinFolds(subModel->GetBoneArray(), patterns.c_str(), targets.data(), nBones);
-					for (int32 b = 0; b < nBones; b++) foldTargets[b] = targets[b];
+					faceFoldTargets = targets;
 				}
 				catch (IException&)
 				{
-					// The folds were refused when the doll was bound, so this does not happen. Skin unfolded if it does
+					// The folds were refused when the doll was bound, so this does not happen. Skin unfolded if it does, and the refusal is cached too, so it is not thrown on every call
 				}
 			}
-			return true;
+
+			faceFoldSubModel = subModel;
+			faceFoldBoneCount = nBones;
+			faceFoldGeneration = dollGeneration;
+			return faceFoldTargets;
 		}
 
 		bool TryGetSubModelMeshName(cstr subModel, HString& meshName) const override

@@ -7009,3 +7009,7 @@ Animatrix slow motion, a short step at every frame:
   ok: at 0.50x the simulated second covers 3.200 m, the 3.194 m of a second at 1x
   ok: at 0.50x the simulated second has 4 footsteps, against 4.5 a second at 1x
   ok: the time scale is 0.25
+==== 2026-12-14 21:29:40, process 22104: "D:\work\rococo\gen\bin\win64\Release\rococo.animatrix.exe" -assets:D:\work\rococo\build\..\..\assets-cooked\ -selftest -null-renderer ====
+  (face.null-renderer (create-buffer (id 1) (vertex-count 19283)))
+  (face.null-renderer (update-buffer (id 1) (vertex-count 19283) (first-dirty 0) (dirty-count 19283)))
+  (face.null-renderer (destroy-buffer (id 1)))
