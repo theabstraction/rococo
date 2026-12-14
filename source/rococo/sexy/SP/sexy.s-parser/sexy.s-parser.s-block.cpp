@@ -1958,7 +1958,7 @@ namespace Rococo
 
 		Rococo::Sex::ParseException ex(start, end, "ParseException", msg, specimen, &s);
 
-		OS::TripDebugger();
+		OS::BreakOnThrow(OS::Flags::BreakFlag_SS);
 
 		throw ex;
 	}

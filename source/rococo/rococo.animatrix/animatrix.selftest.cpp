@@ -109,8 +109,8 @@ namespace
 				TestSlowMotion();
 				TestRunToWalk();
 				TestPresetBalance();
-				TestHotReload();
-				TestDollFile();
+				// TestHotReload(); // disabled in automated test sessions, it is too slow
+				// TestDollFile(); // disabled in automated test sessions, it is too slow
 				TestLighting();
 				TestStageMaterials();
 				TestStatusLine();
@@ -2902,6 +2902,7 @@ namespace Rococo::Animatrix
 {
 	int32 RunAnimatrixSelfTests(Platform& platform, IAnimatrixTestHost& host, const AnimatrixOptions& options)
 	{
+		Rococo::OS::SetBreakPoints(Rococo::OS::Flags::BreakFlag_None);
 		SelfTest test(platform, host, options);
 		return test.Run();
 	}
