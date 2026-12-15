@@ -5,3 +5,1111 @@
 (function MouseDegreesPerDelta -> (Float32 degreesPerDelta): (degreesPerDelta = 0.2))
 
 (alias MouseDegreesPerDelta T3D.Config.UI.MouseDegreesPerDelta)
+
+(namespace T3D.Config.Dolls)
+
+// The dancing doll. The key below toggles her between the disco dance and a second animation, crossfading over ToggleBlendSeconds, see World.ToggleDancerAnimation in t3d_world.sxy
+// The same toggle is also a button in the GUI overlay, Dolls.Toggle.Dance, see OverlayButtonHandler.OnDollsToggleDanceClicked in gui/t3d.menus.sxy
+
+// The name of the key, as in packages/mhost/MHost/_Init/keys.sxy. T is not used by the other t3d keys (A D W S SPACEBAR L F1)
+(function ToggleDanceKeyName -> (Sys.Type.IString keyName): (keyName = "T"))
+(alias ToggleDanceKeyName T3D.Config.Dolls.ToggleDanceKeyName)
+
+(function ToggleBlendSeconds -> (Float32 seconds): (seconds = 0.25))
+(alias ToggleBlendSeconds T3D.Config.Dolls.ToggleBlendSeconds)
+
+// *** The ping path of the second animation. This is the one constant to change when the second animation is checked in. ***
+// STAND-IN: until the second animation is exported this is the disco dance again, so SecondAnimationSpeed and SecondAnimationStartSeconds below make it differ from the first.
+// When the real animation is in place, change the path, and set SecondAnimationSpeed to 1.0 and SecondAnimationStartSeconds to 0.0. It has to be for the skeleton of the Body of MarySue, as the disco dance is.
+// The portfolio remembers the short name "second" for as long as MHost runs, so after changing the path, restart MHost rather than just the script.
+(function SecondAnimationPath -> (Sys.Type.IString pingPath): (pingPath = "!models/animation/PracticeFencing.anim.s"))
+(function SecondAnimationSpeed -> (Float32 speed): (speed = 1.0))
+(function SecondAnimationStartSeconds -> (Float32 seconds): (seconds = 0.0))
+
+(alias SecondAnimationPath T3D.Config.Dolls.SecondAnimationPath)
+(alias SecondAnimationSpeed T3D.Config.Dolls.SecondAnimationSpeed)
+(alias SecondAnimationStartSeconds T3D.Config.Dolls.SecondAnimationStartSeconds)
+
+// ---- The doll of the t3d demos and of the headless doll tests, and the names of its parts ----
+// No C++ knows any of these names: the doll house, the animation mixer and the IK rig are told every bone by script. MarySue is just the doll these name today.
+// To use another doll, point DollPath at it, give its animations, and name its bones here. Bone names are those of the doll's skeletons, sub models are the Body, Face and Hair of the doll format.
+
+// The doll, and the name of the animation portfolio made for the skeleton of its Body
+(function DollPath -> (Sys.Type.IString pingPath): (pingPath = "!models/MarySue.doll.s"))
+(function DollPortfolioName -> (Sys.Type.IString name): (name = "MarySue"))
+(alias DollPath T3D.Config.Dolls.DollPath)
+(alias DollPortfolioName T3D.Config.Dolls.DollPortfolioName)
+
+// The first animation of the dancer, and the dance of the IK demo and the headless doll tests. It has to be for the skeleton of the Body of the doll
+(function DanceAnimationPath -> (Sys.Type.IString pingPath): (pingPath = "!models/animation/DiscoDance.anim.s"))
+(alias DanceAnimationPath T3D.Config.Dolls.DanceAnimationPath)
+
+// The direction the doll faces in the model space of its bind pose. The IK guesses it for a Body from its legs, but a Face has no legs, so it is told
+(function ModelForward (out Sys.Maths.Vec3 forward)-> :
+	(forward.x = 1)
+	(forward.y = 0)
+	(forward.z = 0)
+)
+(alias ModelForward T3D.Config.Dolls.ModelForward)
+
+// The legs, root first, and the pelvis, as IDollHouse.SetFootBones takes them. There are no defaults in C++
+(function LeftLegBones -> (Sys.Type.IString bones): (bones = "thigh_l calf_l foot_l"))
+(function RightLegBones -> (Sys.Type.IString bones): (bones = "thigh_r calf_r foot_r"))
+(function PelvisBone -> (Sys.Type.IString bone): (bone = "pelvis"))
+(alias LeftLegBones T3D.Config.Dolls.LeftLegBones)
+(alias RightLegBones T3D.Config.Dolls.RightLegBones)
+(alias PelvisBone T3D.Config.Dolls.PelvisBone)
+
+// The ankles, the balls of the feet and the head, which the scripts measure the doll by
+(function LeftFootBone -> (Sys.Type.IString bone): (bone = "foot_l"))
+(function RightFootBone -> (Sys.Type.IString bone): (bone = "foot_r"))
+(function LeftBallBone -> (Sys.Type.IString bone): (bone = "ball_l"))
+(function RightBallBone -> (Sys.Type.IString bone): (bone = "ball_r"))
+(function HeadBone -> (Sys.Type.IString bone): (bone = "head"))
+(alias LeftFootBone T3D.Config.Dolls.LeftFootBone)
+(alias RightFootBone T3D.Config.Dolls.RightFootBone)
+(alias LeftBallBone T3D.Config.Dolls.LeftBallBone)
+(alias RightBallBone T3D.Config.Dolls.RightBallBone)
+(alias HeadBone T3D.Config.Dolls.HeadBone)
+
+// The wrists, which the headless body slot test measures the UpperBody by
+(function LeftHandBone -> (Sys.Type.IString bone): (bone = "hand_l"))
+(function RightHandBone -> (Sys.Type.IString bone): (bone = "hand_r"))
+(alias LeftHandBone T3D.Config.Dolls.LeftHandBone)
+(alias RightHandBone T3D.Config.Dolls.RightHandBone)
+
+// The hips (the roots of the legs) and the arms, root first, with their shoulders and elbows, which the procedural walk (T3D.Walk in objects/t3d.walk.sxy) measures and poses the doll by
+(function LeftHipBone -> (Sys.Type.IString bone): (bone = "thigh_l"))
+(function RightHipBone -> (Sys.Type.IString bone): (bone = "thigh_r"))
+(function LeftArmBones -> (Sys.Type.IString bones): (bones = "upperarm_l lowerarm_l hand_l"))
+(function RightArmBones -> (Sys.Type.IString bones): (bones = "upperarm_r lowerarm_r hand_r"))
+(function LeftShoulderBone -> (Sys.Type.IString bone): (bone = "upperarm_l"))
+(function RightShoulderBone -> (Sys.Type.IString bone): (bone = "upperarm_r"))
+(function LeftElbowBone -> (Sys.Type.IString bone): (bone = "lowerarm_l"))
+(function RightElbowBone -> (Sys.Type.IString bone): (bone = "lowerarm_r"))
+(alias LeftHipBone T3D.Config.Dolls.LeftHipBone)
+(alias RightHipBone T3D.Config.Dolls.RightHipBone)
+(alias LeftArmBones T3D.Config.Dolls.LeftArmBones)
+(alias RightArmBones T3D.Config.Dolls.RightArmBones)
+(alias LeftShoulderBone T3D.Config.Dolls.LeftShoulderBone)
+(alias RightShoulderBone T3D.Config.Dolls.RightShoulderBone)
+(alias LeftElbowBone T3D.Config.Dolls.LeftElbowBone)
+(alias RightElbowBone T3D.Config.Dolls.RightElbowBone)
+
+// The look-at chain of the Body, root first, and the eyes of the Face, as IDollHouse.SetLookAtBones takes them. LeftEyeBone is the eye the headless test measures
+(function LookAtChainBones -> (Sys.Type.IString bones): (bones = "neck_01 neck_02 head"))
+(function EyeBones -> (Sys.Type.IString bones): (bones = "facial_l_eye facial_r_eye"))
+(function LeftEyeBone -> (Sys.Type.IString bone): (bone = "facial_l_eye"))
+(alias LookAtChainBones T3D.Config.Dolls.LookAtChainBones)
+(alias EyeBones T3D.Config.Dolls.EyeBones)
+(alias LeftEyeBone T3D.Config.Dolls.LeftEyeBone)
+
+// The root bones of the body slots of the Body, see Rococo.Dolls.EAnimationSlot and IDollHouse.SetAnimationSlotBones. Each slot has the subtrees of its roots, less those of more specific slots,
+// so the LowerBody is the pelvis and legs, the UpperBody the spine and arms, and the Head the neck and head. Separate several roots with spaces
+(function LowerBodySlotRoots -> (Sys.Type.IString bones): (bones = "pelvis"))
+(function UpperBodySlotRoots -> (Sys.Type.IString bones): (bones = "spine_01"))
+(function HeadSlotRoots -> (Sys.Type.IString bones): (bones = "neck_01"))
+(alias LowerBodySlotRoots T3D.Config.Dolls.LowerBodySlotRoots)
+(alias UpperBodySlotRoots T3D.Config.Dolls.UpperBodySlotRoots)
+(alias HeadSlotRoots T3D.Config.Dolls.HeadSlotRoots)
+
+// The follow-through of a far reaching arm, see IDollHouse.SetReachBones and SetReachSpine: the spine that turns towards the target, root first, and the clavicle that carries each arm
+(function ReachSpineBones -> (Sys.Type.IString bones): (bones = "spine_03 spine_04 spine_05"))
+(function LeftClavicleBone -> (Sys.Type.IString bone): (bone = "clavicle_l"))
+(function RightClavicleBone -> (Sys.Type.IString bone): (bone = "clavicle_r"))
+(alias ReachSpineBones T3D.Config.Dolls.ReachSpineBones)
+
+// The spine the walk leans into acceleration and banks into turns (IDollHouse.SetWalkSpine, T3D.Config.Walk.LeanPerAcceleration and on), root first. Blank for no lean
+(function WalkSpineBones -> (Sys.Type.IString bones): (bones = "spine_01 spine_02 spine_03 spine_04"))
+(alias WalkSpineBones T3D.Config.Dolls.WalkSpineBones)
+
+// Idle breathing (IDollHouse.SetBreathingBones): the chest bones that pitch back with each breath, root first, and the shoulder bones that rise with it
+(function BreathChestBones -> (Sys.Type.IString bones): (bones = "spine_04 spine_05"))
+(function BreathShoulderBones -> (Sys.Type.IString bones): (bones = "clavicle_l clavicle_r"))
+(alias BreathChestBones T3D.Config.Dolls.BreathChestBones)
+(alias BreathShoulderBones T3D.Config.Dolls.BreathShoulderBones)
+(alias LeftClavicleBone T3D.Config.Dolls.LeftClavicleBone)
+(alias RightClavicleBone T3D.Config.Dolls.RightClavicleBone)
+
+// The sections of the Face, in MetaHuman order, as TextureDoll in objects/t3d.objects.assorted.sxy textures them
+(function FaceHeadSection -> (Int32 index): (index = 0))
+(function FaceTeethSection -> (Int32 index): (index = 1))
+(function FaceSalivaSection -> (Int32 index): (index = 2))
+(function FaceLeftEyeSection -> (Int32 index): (index = 3))
+(function FaceRightEyeSection -> (Int32 index): (index = 4))
+(function FaceEyeShellSection -> (Int32 index): (index = 5))
+(function FaceEyelashesSection -> (Int32 index): (index = 6))
+(function FaceEyeEdgeSection -> (Int32 index): (index = 7))
+(function FaceCartilageSection -> (Int32 index): (index = 8))
+(alias FaceHeadSection T3D.Config.Dolls.FaceHeadSection)
+(alias FaceTeethSection T3D.Config.Dolls.FaceTeethSection)
+(alias FaceSalivaSection T3D.Config.Dolls.FaceSalivaSection)
+(alias FaceLeftEyeSection T3D.Config.Dolls.FaceLeftEyeSection)
+(alias FaceRightEyeSection T3D.Config.Dolls.FaceRightEyeSection)
+(alias FaceEyeShellSection T3D.Config.Dolls.FaceEyeShellSection)
+(alias FaceEyelashesSection T3D.Config.Dolls.FaceEyelashesSection)
+(alias FaceEyeEdgeSection T3D.Config.Dolls.FaceEyeEdgeSection)
+(alias FaceCartilageSection T3D.Config.Dolls.FaceCartilageSection)
+
+// The textures of MarySue, given to her sections by TextureDoll in objects/t3d.objects.assorted.sxy
+// In debug builds MHost reads ping paths that start with !textures/dolls/ from the directory of the -assets:<dir> command line argument, which the generated projects set to $(SolutionDir)..\..\assets-cooked\
+// So with the solution in D:\work\rococo\build\projects\ the path !textures/dolls/MarySue/V1/Body.dds is the file D:\work\assets-cooked\textures\dolls\MarySue\V1\Body.dds
+// Without -assets, and in release builds, which refuse -assets, the files are read from content\textures\dolls\ instead
+// A blank normal or SRMF path is allowed: the section is then drawn by a pixel shader variant that does not sample that map
+(function MarySueBodyColour -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Body.dds"))
+(function MarySueBodyNormal -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Body_n.dds"))
+(function MarySueBodySRMF -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Body_SRMF.dds"))
+(function MarySueHeadColour -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Head.dds"))
+(function MarySueHeadNormal -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Head_n.dds"))
+(function MarySueHeadSRMF -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Head_SRMF.dds"))
+(function MarySueTeethColour -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Teeth_Color.dds"))
+(function MarySueTeethNormal -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Teeth_n.dds"))
+(function MarySueEyesColour -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Eyes.dds"))
+(function MarySueEyesNormal -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Eyes_n.dds"))
+(function MarySueEyelashesColour -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Eyelashes.dds"))
+
+// The saliva, eye shell, eye edge and cartilage sections of the Face are meant to be translucent, and have no textures. With false they are hidden. With true they are drawn opaque in their vertex colour
+(function ShowMarySueTranslucentSections -> (Bool show): (show = false))
+
+// The hair of MarySue, the optional (Hair ...) sub model of the doll file, which AddDoll in objects/t3d.objects.assorted.sxy adds as a third sub model.
+// The doll house cannot be asked whether a doll has a sub model, and adding a missing one throws, so this switch decides whether the Hair is added, textured and animated.
+// Set it to false for a doll file without Hair, such as one exported before the hair was supported
+(function ShowMarySueHair -> (Bool show): (show = true))
+
+// The colour map of the hair: a brown tint, darker at the roots and lighter at the tips with a little variation from strand to strand, with the coverage of the UE hair cards in its alpha channel, which the doll alpha clip shader reads (it discards alpha under 0.5).
+// It is made by AssetCooker (build\build.assets.bat) from hair.messy.card.atlas.tangent in textures/dolls/MarySue/V1/Hair, whose alpha is the coverage, see CoverageMaps.cs. The tint and the clip level are the --hair-tint and --hair-clip-at options, and the root to tip shading the --hair-root-darken, --hair-tip-lighten and --hair-variation options. The MetaHuman hair colour comes from the MI_Hair_Cards material parameters, so the tint is a guess to retune by eye.
+// The hair has no normal map or SRMF map yet. Blank paths are allowed, and the Hair section is then drawn by a pixel shader variant that does not sample those maps.
+// While the colour path is blank, TextureDoll does not call SetSectionTextures for the Hair, so the cards are drawn flat coloured in their vertex colour, without alpha clipping.
+// A path that is set but names a missing file throws, as for the other doll textures
+(function MarySueHairColour -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/Hair.dds"))
+(function MarySueHairNormal -> (Sys.Type.IString pingPath): (pingPath = ""))
+(function MarySueHairSRMF -> (Sys.Type.IString pingPath): (pingPath = ""))
+
+// With true the Hair section is two sided: the backs of the hair cards are drawn too, lit as if they faced the viewer, so the crown is not bald where the cards are seen from behind or above. With false their back faces are culled, as for the other sections
+(function MarySueHairTwoSided -> (Bool isTwoSided): (isTwoSided = true))
+
+// With true the hair casts shadows. The shadow pass alpha clips the cards with the alpha of MarySueHairColour, as the G-buffer does, and casts from both sides of two sided cards, so the shadow is of the strands.
+// While MarySueHairColour is blank there is no clip, so the hair casts no shadow whatever this says. With false the hair casts no shadow
+(function MarySueHairShadows -> (Bool castsShadows): (castsShadows = true))
+
+// The strand direction map of the hair, for its sheen. With a path, the final pass lights the hair with two highlights stretched across the strands, a white one and a hair coloured one, instead of the round highlight of other surfaces.
+// It is made by AssetCooker with Hair.dds, from the RGB of hair.messy.card.atlas.tangent, kept linear, see CoverageMaps.cs. Blank turns the sheen off. Like the clip, it needs MarySueHairColour, so it is skipped while that is blank
+(function MarySueHairTangent -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/HairTangent.dds"))
+
+// The sheen of the hair, given to the renderer by ApplyHairSheenConfig in t3d_world.sxy through IRendererConfig.SetHairSheen. Out of range values are clamped by the renderer.
+// Strength 0 to 16 scales both highlights, and 0 turns them off. Shift -1 to 1 slides the white highlight towards the roots and the hair coloured one towards the tips.
+// Exponent 1 to 1000: the higher, the narrower the white highlight. The hair coloured one is four times as broad. To retune by eye
+(function HairSheenStrength -> (Float32 strength): (strength = 0.2))
+(function HairSheenShift -> (Float32 shift): (shift = 0.08))
+(function HairSheenExponent -> (Float32 exponent): (exponent = 80.0))
+
+// The scalp cap. Where the hair grows, MetaHumans paint a hair coloured cap into the head's colour map, so that the scalp seen through the gaps between the hair cards reads as hair rather than as pale skin.
+// HeadHairCap.dds is Head.dds with that cap: AssetCooker (build\build.assets.bat) finds the scalp under the roots of the hair cards of content\models\MarySue.doll.s and blends in the hair tint, darkened, see ScalpCaps.cs.
+// The cap is tuned with the --scalp-strength, --scalp-darken, --scalp-radius, --scalp-distance, --scalp-root and --scalp-blur options, and takes its colour from --hair-tint. After changing them rerun with --force.
+// With true, and with ShowMarySueHair true, TextureDoll gives the head section of the Face MarySueHeadHairCapColour instead of MarySueHeadColour. With false, or without the hair, the head has the plain skin of MarySueHeadColour
+(function MarySueScalpTint -> (Bool isTinted): (isTinted = true))
+(function MarySueHeadHairCapColour -> (Sys.Type.IString pingPath): (pingPath = "!textures/dolls/MarySue/V1/HeadHairCap.dds"))
+
+(alias MarySueBodyColour T3D.Config.Dolls.MarySueBodyColour)
+(alias MarySueBodyNormal T3D.Config.Dolls.MarySueBodyNormal)
+(alias MarySueBodySRMF T3D.Config.Dolls.MarySueBodySRMF)
+(alias MarySueHeadColour T3D.Config.Dolls.MarySueHeadColour)
+(alias MarySueHeadNormal T3D.Config.Dolls.MarySueHeadNormal)
+(alias MarySueHeadSRMF T3D.Config.Dolls.MarySueHeadSRMF)
+(alias MarySueTeethColour T3D.Config.Dolls.MarySueTeethColour)
+(alias MarySueTeethNormal T3D.Config.Dolls.MarySueTeethNormal)
+(alias MarySueEyesColour T3D.Config.Dolls.MarySueEyesColour)
+(alias MarySueEyesNormal T3D.Config.Dolls.MarySueEyesNormal)
+(alias MarySueEyelashesColour T3D.Config.Dolls.MarySueEyelashesColour)
+(alias ShowMarySueTranslucentSections T3D.Config.Dolls.ShowMarySueTranslucentSections)
+(alias ShowMarySueHair T3D.Config.Dolls.ShowMarySueHair)
+(alias MarySueHairColour T3D.Config.Dolls.MarySueHairColour)
+(alias MarySueHairNormal T3D.Config.Dolls.MarySueHairNormal)
+(alias MarySueHairSRMF T3D.Config.Dolls.MarySueHairSRMF)
+(alias MarySueHairTwoSided T3D.Config.Dolls.MarySueHairTwoSided)
+(alias MarySueHairShadows T3D.Config.Dolls.MarySueHairShadows)
+(alias MarySueHairTangent T3D.Config.Dolls.MarySueHairTangent)
+(alias HairSheenStrength T3D.Config.Dolls.HairSheenStrength)
+(alias HairSheenShift T3D.Config.Dolls.HairSheenShift)
+(alias HairSheenExponent T3D.Config.Dolls.HairSheenExponent)
+(alias MarySueScalpTint T3D.Config.Dolls.MarySueScalpTint)
+(alias MarySueHeadHairCapColour T3D.Config.Dolls.MarySueHeadHairCapColour)
+
+(namespace T3D.Config.IK)
+
+// ShowMarySueIK, the interactive doll IK script !scripts/mhost/t3d/show.marysue.ik.sxy. MarySue stands in her bind pose with one foot on a step and looks at a small orb that sweeps past her yaw and pitch limits.
+// The keys below are names that IKeyboard.GetVKeyFromName knows, and none of them is used by the other t3d keys (A D W S SPACEBAR L T F1 to F9 F11). The staff keys B and N are with the staff settings below
+
+// Turns foot IK on and off, see World.ToggleIKFeet
+(function FootIKKeyName -> (Sys.Type.IString keyName): (keyName = "F10"))
+(alias FootIKKeyName T3D.Config.IK.FootIKKeyName)
+
+// Turns look-at on and off, see World.ToggleIKLookAt
+(function LookAtKeyName -> (Sys.Type.IString keyName): (keyName = "F12"))
+(alias LookAtKeyName T3D.Config.IK.LookAtKeyName)
+
+// Cycles the height of the step above the floor: 0, 10, 20, 30 and 40 cm, see World.CycleIKStep
+(function StepKeyName -> (Sys.Type.IString keyName): (keyName = "J"))
+(alias StepKeyName T3D.Config.IK.StepKeyName)
+
+// Freezes and unfreezes the target orb where it is, see World.ToggleIKTargetFrozen
+(function FreezeTargetKeyName -> (Sys.Type.IString keyName): (keyName = "K"))
+(alias FreezeTargetKeyName T3D.Config.IK.FreezeTargetKeyName)
+
+// Switches MarySue between the disco dance and her bind pose, see World.ToggleIKDance. H is not used by the other t3d keys
+(function DanceKeyName -> (Sys.Type.IString keyName): (keyName = "H"))
+(alias DanceKeyName T3D.Config.IK.DanceKeyName)
+
+// True if she dances the disco dance from the start, false if she starts in her bind pose
+(function DanceAtStart -> (Bool isDancing): (isDancing = true))
+(alias DanceAtStart T3D.Config.IK.DanceAtStart)
+
+// Holds her right hand on a vertical pole while the rest of her body plays the dance, see World.ToggleIKGrip and World.ApplyIKGrip. G is not used by the other t3d keys
+(function GripKeyName -> (Sys.Type.IString keyName): (keyName = "G"))
+(alias GripKeyName T3D.Config.IK.GripKeyName)
+
+// True if her right hand holds the pole from the start
+(function GripAtStart -> (Bool isGripping): (isGripping = true))
+(alias GripAtStart T3D.Config.IK.GripAtStart)
+
+// The arm that holds the pole, root first, as IDollHouse.SetLimbTarget takes it. Her right arm
+(function GripBones -> (Sys.Type.IString bones): (bones = "upperarm_r lowerarm_r hand_r"))
+(alias GripBones T3D.Config.IK.GripBones)
+
+// The bones of the gripping arm, one by one: the shoulder, elbow and wrist of GripBones, and the roots of the middle and index fingers, which the palm and the self-check are measured by
+(function GripShoulderBone -> (Sys.Type.IString bone): (bone = "upperarm_r"))
+(function GripElbowBone -> (Sys.Type.IString bone): (bone = "lowerarm_r"))
+(function GripHandBone -> (Sys.Type.IString bone): (bone = "hand_r"))
+(function GripMiddleRootBone -> (Sys.Type.IString bone): (bone = "middle_01_r"))
+(function GripIndexBone1 -> (Sys.Type.IString bone): (bone = "index_01_r"))
+(function GripIndexBone2 -> (Sys.Type.IString bone): (bone = "index_02_r"))
+(function GripIndexBone3 -> (Sys.Type.IString bone): (bone = "index_03_r"))
+(alias GripShoulderBone T3D.Config.IK.GripShoulderBone)
+(alias GripElbowBone T3D.Config.IK.GripElbowBone)
+(alias GripHandBone T3D.Config.IK.GripHandBone)
+(alias GripMiddleRootBone T3D.Config.IK.GripMiddleRootBone)
+(alias GripIndexBone1 T3D.Config.IK.GripIndexBone1)
+(alias GripIndexBone2 T3D.Config.IK.GripIndexBone2)
+(alias GripIndexBone3 T3D.Config.IK.GripIndexBone3)
+
+// The pole stands on the floor top at this world x and y, metres, beside her right side. She stands at x 1.0, y 4.2 facing -y, so her right is -x
+(function PoleX -> (Float32 metres): (metres = 0.78))
+(function PoleY -> (Float32 metres): (metres = 4.02))
+(alias PoleX T3D.Config.IK.PoleX)
+(alias PoleY T3D.Config.IK.PoleY)
+
+// The radius of the pole and its height above the floor top, metres
+(function PoleRadius -> (Float32 metres): (metres = 0.025))
+(function PoleHeight -> (Float32 metres): (metres = 2.05))
+(alias PoleRadius T3D.Config.IK.PoleRadius)
+(alias PoleHeight T3D.Config.IK.PoleHeight)
+
+// The height of the grip point on the pole above the floor top, metres. Her shoulder is about 1.4 m above the floor top, so this is a raised hand
+(function GripHeight -> (Float32 metres): (metres = 1.50))
+(alias GripHeight T3D.Config.IK.GripHeight)
+
+// Where her right elbow aims, relative to the grip point: this far to her right and this far below it, metres, so the elbow points outwards and down
+(function GripElbowOutwards -> (Float32 metres): (metres = 0.3))
+(function GripElbowDown -> (Float32 metres): (metres = 0.5))
+(alias GripElbowOutwards T3D.Config.IK.GripElbowOutwards)
+(alias GripElbowDown T3D.Config.IK.GripElbowDown)
+
+// The self-check counts the dance frames in which her right hand is more than this far from the grip point, metres
+(function GripTolerance -> (Float32 metres): (metres = 0.03))
+(alias GripTolerance T3D.Config.IK.GripTolerance)
+
+// The palm of her right hand on the pole. The palm centre and the palm normal (the direction the palm faces) are in the space of hand_r of MarySue's Body, metres, as found from the bind pose by the hand IK
+(function GripPalmCentre (out Sys.Maths.Vec3 centre)-> :
+	(centre.x = -0.0016)
+	(centre.y = -0.0383)
+	(centre.z = 0.0013)
+)
+(alias GripPalmCentre T3D.Config.IK.GripPalmCentre)
+(function GripPalmNormal (out Sys.Maths.Vec3 normal)-> :
+	(normal.x = 0.977)
+	(normal.y = 0.21)
+	(normal.z = 0.022)
+)
+(alias GripPalmNormal T3D.Config.IK.GripPalmNormal)
+
+// How far the skin of the palm is from the palm centre, metres. The palm sits on the surface of the pole, so the palm centre is this far plus PoleRadius from the axis of the pole
+(function GripPalmDepth -> (Float32 metres): (metres = 0.015))
+(alias GripPalmDepth T3D.Config.IK.GripPalmDepth)
+
+// True if the hand is turned as well as placed: SetLimbEndOrientation points her palm along GripPalmYaw and her fingers round the pole. False places the wrist as before, the palm centre at the target, and the hand keeps the dance's rotation
+(function GripOrientHand -> (Bool isOriented): (isOriented = true))
+(alias GripOrientHand T3D.Config.IK.GripOrientHand)
+
+// The world direction her palm faces, a heading in degrees anticlockwise from +x seen from above. Her palm faces the pole, which is on her right and a little in front of her average shoulder, so it faces about -x and a little -y
+(function GripPalmYaw -> (Float32 degrees): (degrees = 194.7))
+(alias GripPalmYaw T3D.Config.IK.GripPalmYaw)
+
+// 1 points her fingers 90 degrees anticlockwise of her palm direction seen from above, which wraps them round the pole with her thumb up, and -1 points them the other way. Only the sign is used
+(function GripFingersSign -> (Float32 sign): (sign = 1.0))
+(alias GripFingersSign T3D.Config.IK.GripFingersSign)
+
+// How far her fingers point below the horizontal, degrees, negative for above it. Her palm direction stays horizontal and perpendicular to her fingers
+(function GripFingersDown -> (Float32 degrees): (degrees = -55.0))
+(alias GripFingersDown T3D.Config.IK.GripFingersDown)
+
+// The curl of her four fingers and of her thumb on the pole, 0 as animated to 1 fully bent, see IDollHouse.SetGrip
+(function GripFingerCurl -> (Float32 curl): (curl = 0.8))
+(function GripThumbCurl -> (Float32 curl): (curl = 0.5))
+(alias GripFingerCurl T3D.Config.IK.GripFingerCurl)
+(alias GripThumbCurl T3D.Config.IK.GripThumbCurl)
+
+// The fingers of the grip, as IDollHouse.SetGrip takes them: fingers separated by semicolons, each bone root first
+(function GripFingerBones -> (Sys.Type.IString bones): (bones = "index_01_r index_02_r index_03_r; middle_01_r middle_02_r middle_03_r; ring_01_r ring_02_r ring_03_r; pinky_01_r pinky_02_r pinky_03_r"))
+(function GripThumbBones -> (Sys.Type.IString bones): (bones = "thumb_01_r thumb_02_r thumb_03_r"))
+(alias GripFingerBones T3D.Config.IK.GripFingerBones)
+(alias GripThumbBones T3D.Config.IK.GripThumbBones)
+
+// The wrist swing cone and the forearm twist the end orientation may use, degrees, see IDollHouse.SetWristLimits. The defaults of the hand IK are 70 and 90
+(function GripWristSwing -> (Sys.Maths.Degrees swing): (swing = 70.0))
+(function GripWristTwist -> (Sys.Maths.Degrees twist): (twist = 90.0))
+(alias GripWristSwing T3D.Config.IK.GripWristSwing)
+(alias GripWristTwist T3D.Config.IK.GripWristTwist)
+
+// How fast her arm eases onto the pole and back to the dance when G is pressed, and how fast her fingers close and open, per second, see IDollHouse.SetHandRates. 0 is instant. The defaults of the hand IK are 4 and 6
+(function GripArmBlendRate -> (Float32 rate): (rate = 4.0))
+(function GripFingersBlendRate -> (Float32 rate): (rate = 6.0))
+(alias GripArmBlendRate T3D.Config.IK.GripArmBlendRate)
+
+// True if her spine and right clavicle follow through when the pole is far for her arm (T3D.Config.Dolls.ReachSpineBones and RightClavicleBone), so her shoulder comes towards the pole and her elbow keeps a bend. False holds the pole with the arm alone
+(function GripReach -> (Bool isReaching): (isReaching = true))
+(alias GripReach T3D.Config.IK.GripReach)
+(alias GripFingersBlendRate T3D.Config.IK.GripFingersBlendRate)
+
+// The self-check, over the dance with the hand on the pole: how far the palm centre may be from radius + GripPalmDepth from the axis, metres, how far the palm may face from the direction it was told to
+// and from the direction of the axis, degrees, and the least bend of the second joint of her index finger, degrees, that shows the fingers curled
+(function GripPalmTolerance -> (Float32 metres): (metres = 0.01))
+(function GripPalmAngleLimit -> (Float32 degrees): (degrees = 10.0))
+(function GripMinIndexBend -> (Float32 degrees): (degrees = 45.0))
+(alias GripPalmTolerance T3D.Config.IK.GripPalmTolerance)
+(alias GripPalmAngleLimit T3D.Config.IK.GripPalmAngleLimit)
+(alias GripMinIndexBend T3D.Config.IK.GripMinIndexBend)
+
+// ---- The staff: a quarterstaff made by the rod tesselator (MakeStaff in objects/t3d.objects.assorted.sxy) that she takes in her left hand and swings, see World.ToggleIKStaff and World.ToggleIKStaffTwoHanded.
+// The staff is held through IDollHouse.AttachToDollHand, a socket in the frame of the hand that the IK finds from the bind pose (x along the fingers, y the way the palm faces, z their cross product), so no axes of MarySue's hand bones are written here
+
+// Takes the staff from where it stands and swings it with her left hand, or puts it back. B is not used by the other t3d keys
+(function StaffKeyName -> (Sys.Type.IString keyName): (keyName = "B"))
+(alias StaffKeyName T3D.Config.IK.StaffKeyName)
+
+// While she holds the staff, shifts her between swinging it with her left hand and holding it with both hands, her right hand easing onto the lower grip of the staff and off it again. N is not used by the other t3d keys
+(function StaffTwoHandedKeyName -> (Sys.Type.IString keyName): (keyName = "N"))
+(alias StaffTwoHandedKeyName T3D.Config.IK.StaffTwoHandedKeyName)
+
+// True if she holds the staff from the start. False keeps ShowMarySueIK and its self-check as they were, with her right hand on the pole
+(function StaffAtStart -> (Bool isHeld): (isHeld = false))
+(alias StaffAtStart T3D.Config.IK.StaffAtStart)
+
+// The arm that holds and swings the staff, root first, its clavicle, the bone of the shoulder the swing is measured from, the bone at the middle of the swing, which reach follow-through does not move, and the hand
+(function StaffArmBones -> (Sys.Type.IString bones): (bones = "upperarm_l lowerarm_l hand_l"))
+(function StaffClavicleBone -> (Sys.Type.IString bone): (bone = "clavicle_l"))
+(function StaffShoulderBone -> (Sys.Type.IString bone): (bone = "upperarm_l"))
+(function StaffSwingCentreBone -> (Sys.Type.IString bone): (bone = "spine_03"))
+(function StaffHandBone -> (Sys.Type.IString bone): (bone = "hand_l"))
+(alias StaffArmBones T3D.Config.IK.StaffArmBones)
+(alias StaffClavicleBone T3D.Config.IK.StaffClavicleBone)
+(alias StaffShoulderBone T3D.Config.IK.StaffShoulderBone)
+(alias StaffSwingCentreBone T3D.Config.IK.StaffSwingCentreBone)
+(alias StaffHandBone T3D.Config.IK.StaffHandBone)
+
+// The fingers and the thumb of the left hand round the shaft, as IDollHouse.SetGrip takes them, and their curls. The right hand of the two handed grip uses GripFingerBones and GripThumbBones
+(function StaffFingerBones -> (Sys.Type.IString bones): (bones = "index_01_l index_02_l index_03_l; middle_01_l middle_02_l middle_03_l; ring_01_l ring_02_l ring_03_l; pinky_01_l pinky_02_l pinky_03_l"))
+(function StaffThumbBones -> (Sys.Type.IString bones): (bones = "thumb_01_l thumb_02_l thumb_03_l"))
+(function StaffFingerCurl -> (Float32 curl): (curl = 0.8))
+(function StaffThumbCurl -> (Float32 curl): (curl = 0.5))
+(alias StaffFingerBones T3D.Config.IK.StaffFingerBones)
+(alias StaffThumbBones T3D.Config.IK.StaffThumbBones)
+(alias StaffFingerCurl T3D.Config.IK.StaffFingerCurl)
+(alias StaffThumbCurl T3D.Config.IK.StaffThumbCurl)
+
+// The palm of her left hand, in the space of hand_l of MarySue's Body, metres, as the hand IK finds it from the bind pose: the mirror of GripPalmCentre and GripPalmNormal, as hand_l mirrors hand_r. The shaft lies along the palm, GripPalmDepth plus StaffRadius from the palm centre
+(function StaffPalmCentre (out Sys.Maths.Vec3 centre)-> :
+	(centre.x = 0.0016)
+	(centre.y = 0.0383)
+	(centre.z = -0.0013)
+)
+(function StaffPalmNormal (out Sys.Maths.Vec3 normal)-> :
+	(normal.x = -0.977)
+	(normal.y = -0.21)
+	(normal.z = -0.022)
+)
+(alias StaffPalmCentre T3D.Config.IK.StaffPalmCentre)
+(alias StaffPalmNormal T3D.Config.IK.StaffPalmNormal)
+
+// The socket of the staff in the frame of her left hand (IDollHouse.AttachToDollHand): the staff's +Z, from the grip to the tip, and its +Y, the way the palm faces. The frame's z is fingers cross palm, which is towards the little finger of a left hand, so the tip comes out on the thumb side for (0 0 -1)
+(function StaffHandAxisZ (out Sys.Maths.Vec3 axis)-> :
+	(axis.x = 0)
+	(axis.y = 0)
+	(axis.z = -1)
+)
+(function StaffHandAxisY (out Sys.Maths.Vec3 axis)-> :
+	(axis.x = 0)
+	(axis.y = 1)
+	(axis.z = 0)
+)
+(alias StaffHandAxisZ T3D.Config.IK.StaffHandAxisZ)
+(alias StaffHandAxisY T3D.Config.IK.StaffHandAxisY)
+
+// The staff in its own space, metres: the radius of the shaft, the butt below the left hand grip (z 0), the tip above it, and the lower grip that her right hand takes. The shaft has a leather band at each grip
+(function StaffRadius -> (Float32 metres): (metres = 0.018))
+(function StaffButtZ -> (Float32 metres): (metres = -0.6))
+(function StaffTipZ -> (Float32 metres): (metres = 1.0))
+(function StaffRightGripZ -> (Float32 metres): (metres = -0.36))
+(alias StaffRadius T3D.Config.IK.StaffRadius)
+(alias StaffButtZ T3D.Config.IK.StaffButtZ)
+(alias StaffTipZ T3D.Config.IK.StaffTipZ)
+(alias StaffRightGripZ T3D.Config.IK.StaffRightGripZ)
+
+// Her right hand on the lower grip, in the space of the staff: the way its fingers point and the way its palm faces. Both hands close round the shaft from the same side with their thumbs towards the tip, as stacked fists, so the right palm faces the left one across the shaft
+(function StaffRightFingers (out Sys.Maths.Vec3 fingers)-> :
+	(fingers.x = -1)
+	(fingers.y = 0)
+	(fingers.z = 0)
+)
+(function StaffRightPalm (out Sys.Maths.Vec3 palm)-> :
+	(palm.x = 0)
+	(palm.y = -1)
+	(palm.z = 0)
+)
+(alias StaffRightFingers T3D.Config.IK.StaffRightFingers)
+(alias StaffRightPalm T3D.Config.IK.StaffRightPalm)
+
+// Where she stands the staff when she does not hold it, world x and y on the floor top, to her left
+(function StaffRestX -> (Float32 metres): (metres = 1.45))
+(function StaffRestY -> (Float32 metres): (metres = 3.95))
+(alias StaffRestX T3D.Config.IK.StaffRestX)
+(alias StaffRestY T3D.Config.IK.StaffRestY)
+
+// The swing (StaffSwingPose in objects/t3d.objects.assorted.sxy). The phase is sin(2 pi t / StaffSwingSeconds). The staff tips from up towards her forward by StaffTiltDegrees plus StaffTiltSwing times the phase, degrees, its palm facing her right,
+// and her left hand moves from the shoulder (as it is at the bind pose relative to StaffSwingCentreBone) forwards by StaffHandForward plus StaffHandForwardSwing times the phase, up by StaffHandUp plus StaffHandUpSwing times the phase,
+// and to her right by StaffHandInward, or StaffHandInwardTwoHanded with both hands on the staff (blended by the eased weight of her right arm), plus StaffFigureEight times the sine of twice the phase angle, which makes the path a figure of eight. Metres
+(function StaffSwingSeconds -> (Float32 seconds): (seconds = 2.6))
+(function StaffTiltDegrees -> (Float32 degrees): (degrees = 35))
+(function StaffTiltSwing -> (Float32 degrees): (degrees = 30))
+(function StaffHandForward -> (Float32 metres): (metres = 0.30))
+(function StaffHandForwardSwing -> (Float32 metres): (metres = 0.08))
+(function StaffHandUp -> (Float32 metres): (metres = -0.08))
+(function StaffHandUpSwing -> (Float32 metres): (metres = -0.15))
+(function StaffHandInward -> (Float32 metres): (metres = 0.08))
+(function StaffHandInwardTwoHanded -> (Float32 metres): (metres = 0.2))
+(function StaffFigureEight -> (Float32 metres): (metres = 0.05))
+(alias StaffSwingSeconds T3D.Config.IK.StaffSwingSeconds)
+(alias StaffTiltDegrees T3D.Config.IK.StaffTiltDegrees)
+(alias StaffTiltSwing T3D.Config.IK.StaffTiltSwing)
+(alias StaffHandForward T3D.Config.IK.StaffHandForward)
+(alias StaffHandForwardSwing T3D.Config.IK.StaffHandForwardSwing)
+(alias StaffHandUp T3D.Config.IK.StaffHandUp)
+(alias StaffHandUpSwing T3D.Config.IK.StaffHandUpSwing)
+(alias StaffHandInward T3D.Config.IK.StaffHandInward)
+(alias StaffHandInwardTwoHanded T3D.Config.IK.StaffHandInwardTwoHanded)
+(alias StaffFigureEight T3D.Config.IK.StaffFigureEight)
+
+// Where each elbow aims: this far out to her side and this far below the hand, metres
+(function StaffElbowOutwards -> (Float32 metres): (metres = 0.35))
+(function StaffElbowDown -> (Float32 metres): (metres = 0.45))
+(alias StaffElbowOutwards T3D.Config.IK.StaffElbowOutwards)
+(alias StaffElbowDown T3D.Config.IK.StaffElbowDown)
+
+// True if her spine and left clavicle follow through when the swing takes her hand far (T3D.Config.Dolls.ReachSpineBones and StaffClavicleBone)
+(function StaffReach -> (Bool isReaching): (isReaching = true))
+(alias StaffReach T3D.Config.IK.StaffReach)
+
+// The step at the start, 0 to 4: 20 cm
+(function StartStepIndex -> (Int32 index): (index = 2))
+(alias StartStepIndex T3D.Config.IK.StartStepIndex)
+
+// The top of the floor mesh of MakeFloor in objects/t3d.objects.assorted.sxy, which is a box 0.25 m tall from z = 0. The doll, the step block and the IK floor plane are measured from it
+(function FloorTopHeight -> (Float32 height): (height = 0.25))
+(alias FloorTopHeight T3D.Config.IK.FloorTopHeight)
+
+// How far the target orb sweeps to each side of her forward, degrees. More than the 70 degree yaw limit of the head, so the head stops at its limit while the orb goes on
+(function TargetSweepDegrees -> (Float32 degrees): (degrees = 110))
+(alias TargetSweepDegrees T3D.Config.IK.TargetSweepDegrees)
+
+// How far the target orb rises and falls about her head, metres, and how far it is from her head, metres. 2.5 m up or down at 2 m away is about 51 degrees of pitch, past the 35 up and 45 down limits
+(function TargetBobMetres -> (Float32 metres): (metres = 2.5))
+(function TargetDistance -> (Float32 metres): (metres = 2.0))
+(alias TargetBobMetres T3D.Config.IK.TargetBobMetres)
+(alias TargetDistance T3D.Config.IK.TargetDistance)
+
+// The radius of the target orb, metres
+(function TargetRadius -> (Float32 metres): (metres = 0.08))
+(alias TargetRadius T3D.Config.IK.TargetRadius)
+
+// Seconds for one full sweep from side to side and back, and for one full bob up and down
+(function TargetSweepSeconds -> (Float32 seconds): (seconds = 12.0))
+(function TargetBobSeconds -> (Float32 seconds): (seconds = 7.0))
+(alias TargetSweepSeconds T3D.Config.IK.TargetSweepSeconds)
+(alias TargetBobSeconds T3D.Config.IK.TargetBobSeconds)
+
+
+// The eyes of the Face (T3D.Config.Dolls.EyeBones) lead her head to the target at EyeTrackRate a second, see IDollHouse.SetEyeSettings. Saccades, small jumps of the gaze about the target, are off at the start,
+// so ShowMarySueIK and its self-check are as they were; the walk mode key (T3D.Config.Walk.WalkModeKeyName) turns them on, jumping up to EyeSaccadeAmplitude about every EyeSaccadeSeconds
+(function EyeTrackRate -> (Float32 rate): (rate = 25))
+(function EyeSaccadeSeconds -> (Float32 seconds): (seconds = 1.2))
+(function EyeSaccadeAmplitude -> (Sys.Maths.Degrees degrees): (degrees = 1.5))
+(alias EyeTrackRate T3D.Config.IK.EyeTrackRate)
+(alias EyeSaccadeSeconds T3D.Config.IK.EyeSaccadeSeconds)
+(alias EyeSaccadeAmplitude T3D.Config.IK.EyeSaccadeAmplitude)
+
+(namespace T3D.Config.Walk)
+
+// ---- Procedural walking: IDollWalker in rococo.dolls.walk.h, run by the doll house, set up by T3D.Walk in objects/t3d.walk.sxy: a gait driven by rules, not a walk animation. In ShowMarySueIK, P sets her walking to and fro across the floor and over the step, and P again stops her, see World.ToggleIKWalk.
+// The bones are those of T3D.Config.Dolls. Distances are metres, times seconds. The headless test doll.walk.sxy checks the gait with these values
+
+// Starts and stops the walk, see World.ToggleIKWalk. P is not used by the other t3d keys
+(function WalkKeyName -> (Sys.Type.IString keyName): (keyName = "P"))
+(alias WalkKeyName T3D.Config.Walk.WalkKeyName)
+
+// True if she walks from the start. False keeps ShowMarySueIK and its self-check as they were
+(function WalkAtStart -> (Bool isWalking): (isWalking = false))
+(alias WalkAtStart T3D.Config.Walk.WalkAtStart)
+
+// The walking speed, and the seconds a foot takes to swing from one spot to the next. A step is speed times (StepSeconds + DoubleSupportSeconds) long, at most MaxStepMetres, which caps the speed
+(function Speed -> (Float32 metresPerSecond): (metresPerSecond = 0.9))
+(function StepSeconds -> (Float32 seconds): (seconds = 0.5))
+(function MaxStepMetres -> (Float32 metres): (metres = 0.6))
+(alias Speed T3D.Config.Walk.Speed)
+(alias StepSeconds T3D.Config.Walk.StepSeconds)
+(alias MaxStepMetres T3D.Config.Walk.MaxStepMetres)
+
+// The least time both feet are planted between two swings
+(function DoubleSupportSeconds -> (Float32 seconds): (seconds = 0.06))
+(alias DoubleSupportSeconds T3D.Config.Walk.DoubleSupportSeconds)
+
+// Moving, the foot that is not ahead of the other swings once it is this far behind its place under the hip, or TurnTriggerMetres from that place as she turns. Stopped, a foot further than SettleMetres from its place steps into it
+(function TriggerMetres -> (Float32 metres): (metres = 0.04))
+(function TurnTriggerMetres -> (Float32 metres): (metres = 0.15))
+(function SettleMetres -> (Float32 metres): (metres = 0.04))
+(alias TriggerMetres T3D.Config.Walk.TriggerMetres)
+(alias TurnTriggerMetres T3D.Config.Walk.TurnTriggerMetres)
+(alias SettleMetres T3D.Config.Walk.SettleMetres)
+
+// How high the ankle of the swinging foot lifts at mid swing, above the line from where it took off to where it lands
+(function LiftMetres -> (Float32 metres): (metres = 0.08))
+(alias LiftMetres T3D.Config.Walk.LiftMetres)
+
+// How fast she turns, and how fast she speeds up and slows down, metres a second a second
+(function TurnRate -> (Sys.Maths.Degrees degreesPerSecond): (degreesPerSecond = 120))
+(function Acceleration -> (Float32 metresPerSecondSquared): (metresPerSecondSquared = 1.5))
+(alias TurnRate T3D.Config.Walk.TurnRate)
+(alias Acceleration T3D.Config.Walk.Acceleration)
+
+// She slows as the way she is asked to go turns away from her heading, and stands to turn when it is TurnSlowdown or more off, so she does not leave a planted foot behind on the outside of a sharp turn (as at the ends of her walk to and fro).
+// A planted foot steps once her heading has turned MaxFootTwist from the foot's own heading
+(function TurnSlowdown -> (Sys.Maths.Degrees degrees): (degrees = 60))
+(function MaxFootTwist -> (Sys.Maths.Degrees degrees): (degrees = 35))
+(alias TurnSlowdown T3D.Config.Walk.TurnSlowdown)
+(alias MaxFootTwist T3D.Config.Walk.MaxFootTwist)
+
+// The pelvis: lowered by CrouchMetres from her bind height so the knees keep a bend, raised by BobMetres at mid swing, and shifted ShiftMetres towards the stance foot at mid swing.
+// It also drops so each leg reaches its foot with at most LegStretch of its length, which lowers it at double support, and rises again at RiseRate a second
+(function CrouchMetres -> (Float32 metres): (metres = 0.03))
+(function BobMetres -> (Float32 metres): (metres = 0.015))
+(function ShiftMetres -> (Float32 metres): (metres = 0.03))
+(function LegStretch -> (Float32 fraction): (fraction = 0.97))
+(function RiseRate -> (Float32 rate): (rate = 10))
+(alias CrouchMetres T3D.Config.Walk.CrouchMetres)
+(alias BobMetres T3D.Config.Walk.BobMetres)
+(alias ShiftMetres T3D.Config.Walk.ShiftMetres)
+(alias LegStretch T3D.Config.Walk.LegStretch)
+(alias RiseRate T3D.Config.Walk.RiseRate)
+
+// The most the pelvis drops below CrouchMetres under the lower stance floor to let a leg reach a foot left far behind, as behind a step up. Such a foot steps next, out of turn if it must (WalkStatus.forcedSteps)
+(function MaxPelvisDropMetres -> (Float32 metres): (metres = 0.2))
+(alias MaxPelvisDropMetres T3D.Config.Walk.MaxPelvisDropMetres)
+
+// A planted foot further than this fraction of its leg's reach (LegStretch) from under its hip steps next, out of turn if it must
+(function ForcedStepReach -> (Float32 fraction): (fraction = 0.8))
+(alias ForcedStepReach T3D.Config.Walk.ForcedStepReach)
+
+// The planted leg holds the body back: once a planted foot is this fraction of its leg's reach from under its hip the body slows, and at LeashEndReach it waits for the other foot to step. Keeps her from outrunning a foot left behind in a sharp turn
+(function LeashStartReach -> (Float32 fraction): (fraction = 0.4))
+(alias LeashStartReach T3D.Config.Walk.LeashStartReach)
+
+(function LeashEndReach -> (Float32 fraction): (fraction = 0.55))
+(alias LeashEndReach T3D.Config.Walk.LeashEndReach)
+
+// The planted leg also holds the body back once it would pull the pelvis LeashStartDropMetres below its height over that foot's floor, with the heel raised, and stops it at LeashEndDropMetres. This catches a foot left to the side in a turn, which the reach leash misses
+(function LeashStartDropMetres -> (Float32 metres): (metres = 0.025))
+(function LeashEndDropMetres -> (Float32 metres): (metres = 0.055))
+(alias LeashStartDropMetres T3D.Config.Walk.LeashStartDropMetres)
+(alias LeashEndDropMetres T3D.Config.Walk.LeashEndDropMetres)
+
+// A floor more than MaxStepUpMetres above the stance floor, or MaxStepDownMetres below it, is not stepped onto
+(function MaxStepUpMetres -> (Float32 metres): (metres = 0.5))
+(function MaxStepDownMetres -> (Float32 metres): (metres = 0.8))
+(alias MaxStepUpMetres T3D.Config.Walk.MaxStepUpMetres)
+(alias MaxStepDownMetres T3D.Config.Walk.MaxStepDownMetres)
+
+// The knees bend towards a point this far ahead of the middle of each leg
+(function KneePoleMetres -> (Float32 metres): (metres = 0.6))
+(alias KneePoleMetres T3D.Config.Walk.KneePoleMetres)
+
+// The feet. OrientFeet true: the walk turns each foot (IDollHouse.SetLimbEndOrientation) to its own heading, its floor and its roll; false leaves them as the leg IK leaves them.
+// AlignFeetToFloor true: a planted foot lies on a sloping floor, pitching at most MaxAnklePitch and rolling at most MaxAnkleRoll to its side; false keeps the feet level.
+// A swinging foot points its toes ToeOffPitch down as it pushes off, turning about the ball, and HeelStrikePitch up as it lands, turning about the heel, then eases flat onto the floor at FootSettleRate a second.
+// A planted foot behind her that its leg cannot reach raises its heel, up to ToeOffPitch, before her pelvis drops for it
+(function OrientFeet -> (Bool isOriented): (isOriented = true))
+(function AlignFeetToFloor -> (Bool isAligned): (isAligned = true))
+(function MaxAnklePitch -> (Sys.Maths.Degrees degrees): (degrees = 25))
+(function MaxAnkleRoll -> (Sys.Maths.Degrees degrees): (degrees = 15))
+(function ToeOffPitch -> (Sys.Maths.Degrees degrees): (degrees = 20))
+(function HeelStrikePitch -> (Sys.Maths.Degrees degrees): (degrees = 15))
+(function FootSettleRate -> (Float32 rate): (rate = 12))
+(alias OrientFeet T3D.Config.Walk.OrientFeet)
+(alias AlignFeetToFloor T3D.Config.Walk.AlignFeetToFloor)
+(alias MaxAnklePitch T3D.Config.Walk.MaxAnklePitch)
+(alias MaxAnkleRoll T3D.Config.Walk.MaxAnkleRoll)
+(alias ToeOffPitch T3D.Config.Walk.ToeOffPitch)
+(alias HeelStrikePitch T3D.Config.Walk.HeelStrikePitch)
+(alias FootSettleRate T3D.Config.Walk.FootSettleRate)
+
+// The arms that hold nothing hang ArmHangFraction of their length below the shoulder and ArmOutwards out to the side, and swing ArmSwingMetres forwards and back against the foot on their side. False leaves the arms as posed
+(function ArmSwing -> (Bool isSwinging): (isSwinging = true))
+(function ArmHangFraction -> (Float32 fraction): (fraction = 0.8))
+(function ArmOutwards -> (Float32 metres): (metres = 0.12))
+(function ArmSwingMetres -> (Float32 metres): (metres = 0.15))
+(alias ArmSwing T3D.Config.Walk.ArmSwing)
+(alias ArmHangFraction T3D.Config.Walk.ArmHangFraction)
+(alias ArmOutwards T3D.Config.Walk.ArmOutwards)
+(alias ArmSwingMetres T3D.Config.Walk.ArmSwingMetres)
+
+// ---- Any direction, running, landings and lean. In ShowMarySueIK, M cycles her walk to and fro through walking, running, strafing (facing across the walk) and walking out and backpedalling back, see World.CycleIKWalkMode.
+// M is not used by the other t3d keys, and the walk is as it was until M is pressed
+(function WalkModeKeyName -> (Sys.Type.IString keyName): (keyName = "M"))
+(alias WalkModeKeyName T3D.Config.Walk.WalkModeKeyName)
+
+// Strafing and backpedalling are slower than walking forwards, by these fractions of Speed. The feet keep FootClearanceMetres apart across her facing, so they never cross
+(function StrafeSpeedFraction -> (Float32 fraction): (fraction = 0.6))
+(function BackpedalSpeedFraction -> (Float32 fraction): (fraction = 0.55))
+(function FootClearanceMetres -> (Float32 metres): (metres = 0.06))
+(alias StrafeSpeedFraction T3D.Config.Walk.StrafeSpeedFraction)
+(alias BackpedalSpeedFraction T3D.Config.Walk.BackpedalSpeedFraction)
+(alias FootClearanceMetres T3D.Config.Walk.FootClearanceMetres)
+
+// Asked for more than RunThresholdSpeed, travelling the way she faces, she runs, up to RunSpeed: RunStepSeconds a swing, RunFlightSeconds of it with both feet off the floor, the ankles lifting RunLiftMetres and the hands pumping RunArmSwingMetres
+(function RunThresholdSpeed -> (Float32 metresPerSecond): (metresPerSecond = 1.8))
+(function RunSpeed -> (Float32 metresPerSecond): (metresPerSecond = 3.0))
+(function RunStepSeconds -> (Float32 seconds): (seconds = 0.42))
+(function RunFlightSeconds -> (Float32 seconds): (seconds = 0.1))
+(function RunLiftMetres -> (Float32 metres): (metres = 0.16))
+(function RunArmSwingMetres -> (Float32 metres): (metres = 0.28))
+(alias RunThresholdSpeed T3D.Config.Walk.RunThresholdSpeed)
+(alias RunSpeed T3D.Config.Walk.RunSpeed)
+(alias RunStepSeconds T3D.Config.Walk.RunStepSeconds)
+(alias RunFlightSeconds T3D.Config.Walk.RunFlightSeconds)
+(alias RunLiftMetres T3D.Config.Walk.RunLiftMetres)
+(alias RunArmSwingMetres T3D.Config.Walk.RunArmSwingMetres)
+
+// A landing dips her pelvis LandingDipMetres for each metre a second of impact, on a damped spring, and it comes back. A step down more than AutoLandingDropMetres lands as a fall from the height beyond it, as does each landing of a run
+(function LandingDipMetres -> (Float32 metres): (metres = 0.05))
+(function AutoLandingDropMetres -> (Float32 metres): (metres = 0.12))
+(alias LandingDipMetres T3D.Config.Walk.LandingDipMetres)
+(alias AutoLandingDropMetres T3D.Config.Walk.AutoLandingDropMetres)
+
+// Her torso (T3D.Config.Dolls.WalkSpineBones) leans LeanPerAcceleration forwards for each metre a second a second she speeds up, RunLean more when running, and banks BankPerAcceleration into turns, at most MaxLeanPitch and MaxLeanRoll
+(function LeanPerAcceleration -> (Sys.Maths.Degrees degrees): (degrees = 3))
+(function RunLean -> (Sys.Maths.Degrees degrees): (degrees = 8))
+(function BankPerAcceleration -> (Sys.Maths.Degrees degrees): (degrees = 4))
+(function MaxLeanPitch -> (Sys.Maths.Degrees degrees): (degrees = 15))
+(function MaxLeanRoll -> (Sys.Maths.Degrees degrees): (degrees = 10))
+(alias LeanPerAcceleration T3D.Config.Walk.LeanPerAcceleration)
+(alias RunLean T3D.Config.Walk.RunLean)
+(alias BankPerAcceleration T3D.Config.Walk.BankPerAcceleration)
+(alias MaxLeanPitch T3D.Config.Walk.MaxLeanPitch)
+(alias MaxLeanRoll T3D.Config.Walk.MaxLeanRoll)
+
+// ShowMarySueIK walks her to and fro between where she stands and a point PatrolMetres away, along her forward turned PatrolTurn to her left, so she passes the pole and steps down off the step and back up onto it.
+// She turns for the next point when she is within PatrolArriveMetres of it
+(function PatrolMetres -> (Float32 metres): (metres = 2.5))
+(function PatrolTurn -> (Sys.Maths.Degrees degrees): (degrees = 20))
+(function PatrolArriveMetres -> (Float32 metres): (metres = 0.3))
+(alias PatrolMetres T3D.Config.Walk.PatrolMetres)
+(alias PatrolTurn T3D.Config.Walk.PatrolTurn)
+(alias PatrolArriveMetres T3D.Config.Walk.PatrolArriveMetres)
+
+(namespace T3D.Config.PostProcess)
+
+// HDR and bloom. The renderer lights the scene into a 16 bit float target, multiplies it by the exposure, blooms the part that is brighter than the threshold, and tonemaps the sum to the screen.
+// ApplyPostProcessConfig in t3d_world.sxy gives these to the renderer through IRendererConfig when the world is built. Out of range values are clamped by the renderer.
+// The bloom key, F3, turns bloom on and off, see World.ToggleBloom. The tonemap stays on either way, so the difference on screen is the bloom alone
+
+// Multiplies the HDR colour before the bloom threshold and the tonemap. 1 leaves it as lit. 1/64 to 64
+(function Exposure -> (Float32 exposure): (exposure = 1.0))
+
+// The bloom, as a multiple of the blurred bright light added back to the scene. 0 for none, up to 8
+(function BloomStrength -> (Float32 strength): (strength = 0.6))
+
+// The exposed brightness, by the brightest of red, green and blue, above which a colour blooms. The light in the scene is 3, so its brightest diffuse highlights reach about 3.
+// At 1.5 only those highlights and the emissive orb bloom. At 1 much of the lit scene blooms too
+(function BloomThreshold -> (Float32 threshold): (threshold = 1.5))
+
+// 0 to 1. 0 cuts the bloom off hard at the threshold. Larger values ramp it in from threshold * (1 - softKnee), for a softer edge
+(function BloomSoftKnee -> (Float32 softKnee): (softKnee = 0.5))
+
+// The reach of each upsample, in texels of the level it reads. 1 is the usual 3x3 tent. 0.25 to 4. Larger values give a wider, softer glow
+(function BloomRadius -> (Float32 radius): (radius = 1.0))
+
+// The number of levels of the bloom chain. The first is half the span of the screen, and each further level halves it again, so each level widens the glow. 1 to 8
+(function BloomLevels -> (Int32 levels): (levels = 6))
+
+// The tonemap: .ACES, a fit of the ACES filmic curve that rolls the highlights off smoothly, or .Clamp, which clips everything over 1 as the renderer did before HDR
+(function Tonemap -> (Rococo.Graphics.ETonemapOperator tonemap): (tonemap = .ACES))
+
+// Whether the bloom is on when the world is built. F3 toggles it
+(function IsBloomEnabledAtStart -> (Bool isEnabled): (isEnabled = true))
+
+// The bloom example: a small orb that emits light, hovering at chest height between the bottle and MarySue, see AddBloomOrb in objects/t3d.objects.assorted.sxy
+// The emission is a multiple of the orb's colour added to its lit colour, so with the orange colour below an emissive of 10 takes it to about 10 6 1.5, far over the threshold.
+// Set the emissive to 1 or 2 to see a faint glow, or 0 to switch the orb off
+(function BloomOrbEmissive -> (Float32 emissive): (emissive = 10.0))
+(function BloomOrbRadius -> (Float32 radius): (radius = 0.08))
+
+(alias Exposure T3D.Config.PostProcess.Exposure)
+(alias BloomStrength T3D.Config.PostProcess.BloomStrength)
+(alias BloomThreshold T3D.Config.PostProcess.BloomThreshold)
+(alias BloomSoftKnee T3D.Config.PostProcess.BloomSoftKnee)
+(alias BloomRadius T3D.Config.PostProcess.BloomRadius)
+(alias BloomLevels T3D.Config.PostProcess.BloomLevels)
+(alias Tonemap T3D.Config.PostProcess.Tonemap)
+(alias IsBloomEnabledAtStart T3D.Config.PostProcess.IsBloomEnabledAtStart)
+(alias BloomOrbEmissive T3D.Config.PostProcess.BloomOrbEmissive)
+(alias BloomOrbRadius T3D.Config.PostProcess.BloomOrbRadius)
+
+(namespace T3D.Config.Lights)
+
+// Night mode, the multiple lights example. The night key, F5, switches the scene between day and a night lit only by spotlights, see World.SetNight in t3d_world.sxy.
+// At night the sky is black, the sky and environment add nothing (no ambient light, no reflections), and the coloured spotlights below come on around MarySue.
+// The main light of AddLight in objects/t3d.objects.assorted.sxy stays as it is, in light slot 0, and keeps casting the shadow, as it has the highest priority of the lights that cast shadows.
+// The renderer shades up to 32 lights in its final pass, but only one light casts a shadow: the visible light of the highest priority that casts shadows, ties going to the one nearest the eye.
+// A spotlight with castsShadows true can take the shadow over only if its priority is above MainLightPriority. The others light the scene without shadows
+
+// The name of the key, as in packages/mhost/MHost/_Init/keys.sxy. F1 to F4 are taken
+(function NightKeyName -> (Sys.Type.IString keyName): (keyName = "F5"))
+
+// Whether the world is built at night
+(function IsNightAtStart -> (Bool isNight): (isNight = false))
+
+// The priority of the main light, given to light slot 0 with ISceneBuilder.SetLightPriority. Higher than the night lights, so it keeps the shadow
+(function MainLightPriority -> (Int32 priority): (priority = 100))
+
+// What the sky and environment give at night, through IRendererConfig.SetSkyLighting: the brightness of the sky, the ambient light and the reflections of the environment map.
+// 0 0 0 is a black sky, with the scene lit only by the lights. By day they are 1 1 1
+(function NightSkyScale -> (Float32 scale): (scale = 0))
+(function NightAmbientScale -> (Float32 scale): (scale = 0))
+(function NightReflectionScale -> (Float32 scale): (scale = 0))
+
+// The night lights take the light slots from NightLightFirstSlot on, one for each of NightLight 0 to NightLightCount - 1. Slot 0 is the main light. ISceneBuilder.LightCapacity slots exist
+(function NightLightFirstSlot -> (Int32 slot): (slot = 1))
+(function NightLightCount -> (Int32 count): (count = 5))
+
+// Whether the night lights may cast the shadow. Their priorities are below MainLightPriority, so even with true the main light keeps the shadow while it is in view
+(function NightLightsCastShadows -> (Bool castsShadows): (castsShadows = false))
+
+// The night lights. MarySue stands at 1 4.2 0, see AddDoll, so four spotlights at about 3 m up point at her chest from her sides, behind and in front, and an orange point light,
+// a spotlight with an outer angle of 180 degrees, sits in the bloom orb so that it lights the floor and her as the orb glows.
+// colour is multiplied by intensity. The light falls smoothly to 0 at range, and by 1 / (1 + attenuation * d * d) with distance d before that.
+// innerAngle and outerAngle are half angles from the axis: full light within the inner angle, fading to none at the outer
+(function NightLight (Int32 index)(Rococo.SpotlightSpec light)-> :
+	(Float32 targetX = 1.0)
+	(Float32 targetY = 4.2)
+	(Float32 targetZ = 1.0)
+	
+	(light.intensity = 4.0)
+	(light.range = 9.0)
+	(light.attenuation = 0.1)
+	(light.innerAngle = 14)
+	(light.outerAngle = 24)
+	(light.priority = 10 - index)
+	(light.castsShadows = NightLightsCastShadows)
+	
+	(if (index == 0) // Red, from the right of the screen
+		(light.position = 3.6 4.2 3.2)
+		(light.colour = 1.0 0.1 0.06 1.0)
+	)
+	
+	(if (index == 1) // Blue, from the left of the screen
+		(light.position = -1.6 4.2 3.2)
+		(light.colour = 0.12 0.3 1.0 1.0)
+	)
+	
+	(if (index == 2) // Green, from behind her, as a rim light
+		(light.position = 1.0 6.8 3.4)
+		(light.colour = 0.2 1.0 0.3 1.0)
+	)
+	
+	(if (index == 3) // Warm white, from in front, a little wider and dimmer
+		(light.position = 1.0 1.4 3.0)
+		(light.colour = 1.0 0.8 0.55 1.0)
+		(light.intensity = 3.0)
+		(light.innerAngle = 18)
+		(light.outerAngle = 30)
+	)
+	
+	(if (index == 4) // Orange point light in the bloom orb, see AddBloomOrb
+		(light.position = 0.3 3.8 1.2)
+		(light.colour = 1.0 0.55 0.15 1.0)
+		(light.intensity = 1.5)
+		(light.range = 2.5)
+		(light.attenuation = 1.0)
+		(light.innerAngle = 180)
+		(light.outerAngle = 180)
+		(targetX = 0.3)
+		(targetY = 3.8)
+		(targetZ = 0.0)
+	)
+	
+	(light.direction.x = targetX - light.position.x)
+	(light.direction.y = targetY - light.position.y)
+	(light.direction.z = targetZ - light.position.z)
+)
+
+(alias NightKeyName T3D.Config.Lights.NightKeyName)
+(alias IsNightAtStart T3D.Config.Lights.IsNightAtStart)
+(alias MainLightPriority T3D.Config.Lights.MainLightPriority)
+(alias NightSkyScale T3D.Config.Lights.NightSkyScale)
+(alias NightAmbientScale T3D.Config.Lights.NightAmbientScale)
+(alias NightReflectionScale T3D.Config.Lights.NightReflectionScale)
+(alias NightLightFirstSlot T3D.Config.Lights.NightLightFirstSlot)
+(alias NightLightCount T3D.Config.Lights.NightLightCount)
+(alias NightLightsCastShadows T3D.Config.Lights.NightLightsCastShadows)
+(alias NightLight T3D.Config.Lights.NightLight)
+
+(namespace T3D.Config.Fog)
+
+// Volumetric fog and light shafts. The renderer ray marches height fog between the eye and the scene and gathers the light the fog scatters towards the eye: the main light, which casts
+// the shadow, shines through the gaps of the grille below it in shafts, and at night the spotlights show their coloured cones. The fog key, F6, turns it on and off, see World.ToggleFog.
+// ApplyFogConfig in t3d_world.sxy gives these to the renderer through IRendererConfig when the world is built. Out of range values are clamped by the renderer, see FogSettings
+// in rococo.renderer.types.h. F5, night, shows the cones best, as the black sky leaves only the light the fog scatters
+
+// The name of the key, as in packages/mhost/MHost/_Init/keys.sxy. F1 to F5 are taken
+(function FogKeyName -> (Sys.Type.IString keyName): (keyName = "F6"))
+
+// Whether the fog is on when the world is built. F6 toggles it
+(function IsFogEnabledAtStart -> (Bool isEnabled): (isEnabled = false))
+
+// The extinction per metre at BaseHeight: 0.01 dims what is 10 m away to 90%, so the scene keeps its contrast and the lit parts of the fog read as beams. 0 to 10. 0.04 is a thick haze
+// The fog thins by exp(-HeightFalloff * (z - BaseHeight)) with height z, so it lies thickest on the floor, whose top is at 0.25. A HeightFalloff of 0 is fog of the same density everywhere
+(function Density -> (Float32 density): (density = 0.01))
+(function HeightFalloff -> (Float32 falloff): (falloff = 0.3))
+(function BaseHeight -> (Float32 height): (height = 0.25))
+
+// The colour the fog scatters, 0 to 16 each. 1 1 1 is grey fog; less blue gives a warm haze
+(function ScatteringRed -> (Float32 red): (red = 1.0))
+(function ScatteringGreen -> (Float32 green): (green = 1.0))
+(function ScatteringBlue -> (Float32 blue): (blue = 1.0))
+
+// The g of the Henyey-Greenstein phase function, -0.95 to 0.95. 0 scatters the same every way. Above 0 the shafts glow brighter the more you look towards the light,
+// and dimmer looking along it, away from it, as the camera does at the start. 0.3 keeps them visible both ways
+(function Anisotropy -> (Float32 g): (g = 0.3))
+
+// Samples along each ray, 4 to 64. Fewer is cheaper: the samples are dithered, so few give noise rather than bands
+(function Steps -> (Int32 steps): (steps = 32))
+
+// How far the rays go, 1 to 1000 metres. The sky counts as this far, so this sets how much the fog hazes the sky
+(function MaxDistance -> (Float32 distance): (distance = 20.0))
+
+// The fog is ray marched at 1/Downscale of the screen on each axis, 1 to 4, and upsampled. 2 costs a quarter of full resolution
+(function Downscale -> (Int32 downscale): (downscale = 2))
+
+// The fog is blurred before it is upsampled, to hide the dither of the march: along x then along y, over BlurRadius texels each side (1 to 3), each tap weighted by how near its depth is
+// to the centre's, so fog does not bleed across silhouettes. IsNoiseAnimated changes the dither every frame, which shimmers, as the fog has no temporal filter
+(function IsBlurEnabled -> (Bool isEnabled): (isEnabled = true))
+(function BlurRadius -> (Int32 radius): (radius = 2))
+(function IsNoiseAnimated -> (Bool isAnimated): (isAnimated = false))
+
+// How brightly the fog shows the light of the main light (the shafts), of the other lights (the night cones) and the ambient light, 0 to 64 each.
+// The ambient light is 0 at night, see T3D.Config.Lights.NightAmbientScale
+(function MainLightIntensity -> (Float32 intensity): (intensity = 4.0))
+(function OtherLightIntensity -> (Float32 intensity): (intensity = 1.5))
+(function AmbientIntensity -> (Float32 intensity): (intensity = 0.1))
+
+// How brightly the fog shows each night light, T3D.Config.Lights.NightLight index, on top of OtherLightIntensity, through ISceneBuilder.SetLightFogIntensity. 0 hides its cone.
+// The orange point light in the bloom orb gets half, so it gives a soft glow rather than a ball of fog
+(function NightLightFogIntensity (Int32 index)-> (Float32 intensity):
+	(intensity = 1.0)
+	(if (index == 4)
+		(intensity = 0.5)
+	)
+)
+
+// The grille, which cuts the light of the main light into shafts: thin dark slats, level, below the light, see AddFogGrille in objects/t3d.objects.assorted.sxy.
+// It lies GrilleDistance metres along the axis of the light, its slats GrilleSlatLength long, GrilleSlatWidth wide and GrilleSlatPitch apart, centre to centre.
+// The slats cast shadows, by day too, so set IsGrilleEnabled to false to have the scene as it was
+(function IsGrilleEnabled -> (Bool isEnabled): (isEnabled = true))
+(function GrilleDistance -> (Float32 distance): (distance = 1.2))
+(function GrilleSlatCount -> (Int32 count): (count = 10))
+(function GrilleSlatPitch -> (Float32 pitch): (pitch = 0.2))
+(function GrilleSlatWidth -> (Float32 width): (width = 0.08))
+(function GrilleSlatLength -> (Float32 slatLength): (slatLength = 2.0))
+
+(alias FogKeyName T3D.Config.Fog.FogKeyName)
+(alias IsFogEnabledAtStart T3D.Config.Fog.IsFogEnabledAtStart)
+(alias Density T3D.Config.Fog.Density)
+(alias HeightFalloff T3D.Config.Fog.HeightFalloff)
+(alias BaseHeight T3D.Config.Fog.BaseHeight)
+(alias ScatteringRed T3D.Config.Fog.ScatteringRed)
+(alias ScatteringGreen T3D.Config.Fog.ScatteringGreen)
+(alias ScatteringBlue T3D.Config.Fog.ScatteringBlue)
+(alias Anisotropy T3D.Config.Fog.Anisotropy)
+(alias Steps T3D.Config.Fog.Steps)
+(alias MaxDistance T3D.Config.Fog.MaxDistance)
+(alias Downscale T3D.Config.Fog.Downscale)
+(alias IsBlurEnabled T3D.Config.Fog.IsBlurEnabled)
+(alias BlurRadius T3D.Config.Fog.BlurRadius)
+(alias IsNoiseAnimated T3D.Config.Fog.IsNoiseAnimated)
+(alias MainLightIntensity T3D.Config.Fog.MainLightIntensity)
+(alias OtherLightIntensity T3D.Config.Fog.OtherLightIntensity)
+(alias AmbientIntensity T3D.Config.Fog.AmbientIntensity)
+(alias NightLightFogIntensity T3D.Config.Fog.NightLightFogIntensity)
+(alias IsGrilleEnabled T3D.Config.Fog.IsGrilleEnabled)
+(alias GrilleDistance T3D.Config.Fog.GrilleDistance)
+(alias GrilleSlatCount T3D.Config.Fog.GrilleSlatCount)
+(alias GrilleSlatPitch T3D.Config.Fog.GrilleSlatPitch)
+(alias GrilleSlatWidth T3D.Config.Fog.GrilleSlatWidth)
+(alias GrilleSlatLength T3D.Config.Fog.GrilleSlatLength)
+
+(namespace T3D.Config.AntiAliasing)
+
+// Post process anti-aliasing. The renderer tonemaps the scene into an 8 bit target and smooths the stair steps of its edges into the screen, before the GUI is drawn, so the text stays sharp.
+// .FXAA is one pass that finds the edge through each pixel by luma and reads across it, cheap but a little soft. .SMAA is three passes: it finds the edges, follows each to its ends
+// to work out the line the steps came from, and blends each pixel by how much of the line covers it, sharper on long straight edges such as those of the boxes. The anti-aliasing key, F7,
+// cycles None, FXAA and SMAA, see World.CycleAntiAliasing. ApplyAntiAliasingConfig in t3d_world.sxy gives these to the renderer when the world is built. Out of range values are clamped by the
+// renderer, see AntiAliasingSettings in rococo.renderer.types.h
+
+// The key that cycles the anti-aliasing mode, a name that IKeyboard.GetVKeyFromName knows
+(function AntiAliasingKeyName -> (Sys.Type.IString keyName): (keyName = "F7"))
+
+// The mode when the world is built: .None, .FXAA or .SMAA
+(function ModeAtStart -> (Rococo.Graphics.EAntiAliasingMode mode): (mode = .SMAA))
+
+// SMAA: the luma step that makes an edge, 0.02 to 0.5. 0.1 is SMAA's high preset, 0.05 its ultra preset, which finds fainter edges
+(function SMAAEdgeThreshold -> (Float32 threshold): (threshold = 0.1))
+
+// SMAA: an edge is dropped if a step beside it is more than this many times bigger, 0 to 8, so faint edges along strong ones are not blurred. 0 keeps every edge
+(function SMAALocalContrastFactor -> (Float32 factor): (factor = 2))
+
+// SMAA: how many pixels each way an edge is followed to find its ends, 1 to 64. Longer edges are blended as if this long
+(function SMAAMaxSearchSteps -> (Int32 steps): (steps = 16))
+
+// FXAA: how much single pixel detail is smoothed, 0 to 1. 0 is sharpest, 0.75 the FXAA default, 1 softest
+(function FXAASubpixel -> (Float32 subpixel): (subpixel = 0.75))
+
+// FXAA: the luma range, as a fraction of the brightest luma around the pixel, that counts as an edge, 0.063 to 0.333, and the range under which dark areas are left alone, 0 to 0.1
+(function FXAAEdgeThreshold -> (Float32 threshold): (threshold = 0.166))
+(function FXAAEdgeThresholdMin -> (Float32 threshold): (threshold = 0.0833))
+
+(alias AntiAliasingKeyName T3D.Config.AntiAliasing.AntiAliasingKeyName)
+(alias ModeAtStart T3D.Config.AntiAliasing.ModeAtStart)
+(alias SMAAEdgeThreshold T3D.Config.AntiAliasing.SMAAEdgeThreshold)
+(alias SMAALocalContrastFactor T3D.Config.AntiAliasing.SMAALocalContrastFactor)
+(alias SMAAMaxSearchSteps T3D.Config.AntiAliasing.SMAAMaxSearchSteps)
+(alias FXAASubpixel T3D.Config.AntiAliasing.FXAASubpixel)
+(alias FXAAEdgeThreshold T3D.Config.AntiAliasing.FXAAEdgeThreshold)
+(alias FXAAEdgeThresholdMin T3D.Config.AntiAliasing.FXAAEdgeThresholdMin)
+
+(namespace T3D.Config.RenderScale)
+
+// The size of the 3D render targets relative to the screen. .Full renders the G-buffers, the lighting, the ambient occlusion, the fog, the bloom and the anti-aliasing at the size of the screen.
+// .Half renders them at half the width and half the height, a quarter of the pixels, and stretches the finished 3D image bilinearly over the screen before the GUI, which is always drawn at the full size of the screen,
+// so the text and the overlays stay sharp. ApplyRenderScaleConfig in t3d_world.sxy gives this to the renderer when the world is built, and the key, F11, toggles it, see World.ToggleRenderScale.
+// An unknown value is taken as .Full by the renderer. See ERenderScale in rococo.renderer.types.h. The ambient occlusion debug view is always drawn at the full size, whatever the scale
+
+// The key that toggles the render scale between .Full and .Half, a name that IKeyboard.GetVKeyFromName knows
+(function RenderScaleKeyName -> (Sys.Type.IString keyName): (keyName = "F11"))
+
+// The scale when the world is built: .Full or .Half
+(function ScaleAtStart -> (Rococo.Graphics.ERenderScale scale): (scale = .Full))
+
+(alias RenderScaleKeyName T3D.Config.RenderScale.RenderScaleKeyName)
+(alias ScaleAtStart T3D.Config.RenderScale.ScaleAtStart)
+
+(namespace T3D.Config.Shadows)
+
+// The shadow of the shadow caster, by day the main light, light slot 0, as it has MainLightPriority and the night lights are off. ApplyShadowConfig in t3d_world.sxy gives these to the
+// renderer through IRendererConfig when the world is built. Out of range values are clamped by the renderer, see ShadowSettings in rococo.renderer.types.h.
+// The shadow key, F8, cycles the filter radius 0 to 3, see World.CycleShadowFilter. The slats of the fog grille also cast shadows, by day too, as parallel stripes, see
+// T3D.Config.Fog.IsGrilleEnabled
+
+// The key that cycles the shadow filter, a name that IKeyboard.GetVKeyFromName knows
+(function ShadowKeyName -> (Sys.Type.IString keyName): (keyName = "F8"))
+
+// Texels on a side of the shadow map, 256 to 8192. The main light's 90 degree frustum gives 4.3 mm texels on the floor at 2048, 2.1 mm at 4096. 4096 costs 64 MB
+(function MapSize -> (Int32 size): (size = 2048))
+
+// The radius of the box filter, 0 to 3: 0 is one hardware 2x2 comparison, hard and stepped, r averages 2r+1 by 2r+1 texels, a soft, even edge. 2 is 5x5
+(function FilterRadius -> (Int32 radius): (radius = 2))
+
+// How far receivers are pushed along their normal at grazing light, in shadow texels, 0 to 8, so a surface does not shadow itself
+(function NormalOffset -> (Float32 offset): (offset = 1.5))
+
+// The raster depth bias of the shadow pass: constant, slope scaled, and the largest bias as a fraction of the depth range
+(function DepthBias -> (Int32 bias): (bias = 64))
+(function SlopeScaledBias -> (Float32 bias): (bias = 1.5))
+(function DepthBiasClamp -> (Float32 biasClamp): (biasClamp = 0.001))
+
+(alias ShadowKeyName T3D.Config.Shadows.ShadowKeyName)
+(alias MapSize T3D.Config.Shadows.MapSize)
+(alias FilterRadius T3D.Config.Shadows.FilterRadius)
+(alias NormalOffset T3D.Config.Shadows.NormalOffset)
+(alias DepthBias T3D.Config.Shadows.DepthBias)
+(alias SlopeScaledBias T3D.Config.Shadows.SlopeScaledBias)
+(alias DepthBiasClamp T3D.Config.Shadows.DepthBiasClamp)
+
+(namespace T3D.Config.Particles)
+
+// The GPU particle examples, built by World.ApplyParticleConfig in t3d_world.sxy through IParticleSystem: an explosion of sparks and smoke that the explosion key, F9, sets off again,
+// a fire with rising smoke, a spell vortex swirling about the bloom orb, and a candle flame. Positions are in metres, x right, y away from the camera at the start, z up, the floor at 0.
+// MarySue stands at 1 4.2 0 and the bloom orb is at 0.3 3.8 1.2, see AddDoll and AddBloomOrb in objects/t3d.objects.assorted.sxy.
+// The particle counts and rates below are tuned by eye. The GPU costs in comments are ESTIMATES for a mid range GPU at 1080p, not measurements
+
+// False turns the GPU particle system off: nothing is simulated or drawn
+(function IsEnabled -> (Bool isEnabled): (isEnabled = true))
+
+// The most particles alive at once, 1024 to 1048576. Each costs 140 bytes of GPU memory, so 131072 is about 18 MB. The examples together keep an estimated 1600 alive, with up to
+// 1900 more for a few seconds after each explosion. The simulation dispatches over the whole capacity, an estimated 0.1 ms at 131072
+(function Capacity -> (Int32 capacity): (capacity = 131072))
+
+// The key that sets the explosion off again, a name that IKeyboard.GetVKeyFromName knows
+(function ExplosionKeyName -> (Sys.Type.IString keyName): (keyName = "F9"))
+
+// The explosion: sparks that fall under gravity and bounce on the floor, and a ball of fire turning to smoke that rises and spreads. It goes off when the world is built and on F9
+(function ExplosionPosition (Sys.Maths.Vec3 pos)-> : (pos.x = -2.0)(pos.y = 6.0)(pos.z = 0))
+(function ExplosionSparks -> (Int32 count): (count = 1500))
+(function ExplosionSmoke -> (Int32 count): (count = 400))
+
+// The fire: flames lifted by their heat, and smoke above them drifting downwind
+(function FirePosition (Sys.Maths.Vec3 pos)-> : (pos.x = 2.5)(pos.y = 6.0)(pos.z = 0))
+(function FireFlamesPerSecond -> (Float32 rate): (rate = 300))
+(function FireSmokePerSecond -> (Float32 rate): (rate = 40))
+(function FireWind (Sys.Maths.Vec3 wind)-> : (wind.x = 0.3)(wind.y = 0.1)(wind.z = 0))
+
+// The spell: sparkles drawn into a vortex, force field 0, centred on the bloom orb. Swirl and pull are m/s^2 at the centre, fading to nothing at the radius
+(function SpellSparklesPerSecond -> (Float32 rate): (rate = 300))
+(function SpellVortexRadius -> (Float32 radius): (radius = 0.9))
+(function SpellVortexSwirl -> (Float32 swirl): (swirl = 8.0))
+(function SpellVortexPull -> (Float32 pull): (pull = 3.0))
+
+// The candle, with the flame of the candles of the Hyperverse sectors, see files/candles.sxy of the GPU particle delivery
+(function CandlePosition (Sys.Maths.Vec3 pos)-> : (pos.x = -0.6)(pos.y = 2.6)(pos.z = 0))
+
+(alias IsEnabled T3D.Config.Particles.IsEnabled)
+(alias Capacity T3D.Config.Particles.Capacity)
+(alias ExplosionKeyName T3D.Config.Particles.ExplosionKeyName)
+(alias ExplosionPosition T3D.Config.Particles.ExplosionPosition)
+(alias ExplosionSparks T3D.Config.Particles.ExplosionSparks)
+(alias ExplosionSmoke T3D.Config.Particles.ExplosionSmoke)
+(alias FirePosition T3D.Config.Particles.FirePosition)
+(alias FireFlamesPerSecond T3D.Config.Particles.FireFlamesPerSecond)
+(alias FireSmokePerSecond T3D.Config.Particles.FireSmokePerSecond)
+(alias FireWind T3D.Config.Particles.FireWind)
+(alias SpellSparklesPerSecond T3D.Config.Particles.SpellSparklesPerSecond)
+(alias SpellVortexRadius T3D.Config.Particles.SpellVortexRadius)
+(alias SpellVortexSwirl T3D.Config.Particles.SpellVortexSwirl)
+(alias SpellVortexPull T3D.Config.Particles.SpellVortexPull)
+(alias CandlePosition T3D.Config.Particles.CandlePosition)

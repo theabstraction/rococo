@@ -164,6 +164,13 @@ namespace Rococo
 
 			char message[4096];
 			int len = SafeVFormat(message, sizeof(message), format, args);
+			va_end(args);
+
+			if (len < 0)
+			{
+				// Truncated, the message fills the buffer
+				len = (int) strlen(message);
+			}
 
 			StackStringBuilder sb(message + len, sizeof(message) - len);
 

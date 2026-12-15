@@ -5,7 +5,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.mathsex\rococo.sexy.mathsex.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="..\..\source\rococo\rococo.mathsex\code-gen\config.xc">
+    <ClInclude Include="..\..\source\rococo\rococo.mathsex\code-gen\config.xc.sexml">
       <Filter>code-gen</Filter>
     </ClInclude>
     <ClInclude Include="..\..\source\rococo\rococo.mathsex\code-gen\mathsex.sxh">
@@ -22,6 +22,7 @@
     </ClInclude>
     <ClInclude Include="..\..\source\rococo\rococo.mathsex\mathsex.base.h" />
     <ClInclude Include="..\..\source\rococo\rococo.mathsex\mathsex.base.inl" />
+    <ClInclude Include="..\..\source\rococo\rococo.mathsex\mathsex.geometry.inl" />
     <ClInclude Include="..\..\source\rococo\rococo.mathsex\mathsex.random.h" />
     <ClInclude Include="..\..\source\rococo\rococo.mathsex\mathsex.random.inl" />
     <ClInclude Include="..\..\source\rococo\rococo.mathsex\mathsex.time.inl" />

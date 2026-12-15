@@ -2,12 +2,16 @@
 #include <rococo.hashtable.h>
 #include <components/rococo.components.body.h>
 #include <rococo.io.h>
+#include <rococo.dolls.h>
+#include <3D/rococo.mesh.deformers.h>
+#include <RAL/RAL.h>
 #include <vector>
 #include <algorithm>
 
 using namespace Rococo;
 using namespace Rococo::Graphics;
 using namespace Rococo::Strings;
+using namespace Rococo::Dolls;
 
 namespace
 {
@@ -209,15 +213,24 @@ namespace
 
 		  std::sort(names.begin(), names.end());
 
+		  // The mesh builder makes triangle lists, so a mesh has a third as many triangles as vertices
+		  uint64 totalTriangles = 0;
+
 		  for(auto& m: names)
 		  {
 			  char desc[256];
 			  renderer.Meshes().GetMeshDesc(desc, m.item.second->id);
 
+			  uint32 triangles = renderer.Meshes().GetBuffer(m.item.second->id).numberOfVertices / 3;
+			  totalTriangles += triangles;
+
 		//	  auto& b = m.item.second->bounds;
-			  visitor.ShowSelectableString("overlay.select.mesh", (cstr) m.item.first, "%5llu %s", m.item.second->id.value, desc);
+			  visitor.ShowSelectableString("overlay.select.mesh", (cstr) m.item.first, "%5llu %7u triangles %s", m.item.second->id.value, triangles, desc);
 		//	  visitor.ShowString(" -> bounds", "(%f, %f, %f) to (%f, %f, %f)", b.minXYZ.x, b.minXYZ.y, b.minXYZ.z, b.maxXYZ.x, b.maxXYZ.y, b.maxXYZ.z);
 		  }
+
+		  visitor.ShowDecimal("Mesh builder meshes", (int64) names.size());
+		  visitor.ShowDecimal("Mesh builder triangles", totalTriangles);
 
 		  names.clear();
 	  }
@@ -258,6 +271,11 @@ namespace
 			  Throw(0, "Cannot AddMesh(..., %s) as the the vertices are weighted", mesh.buffer);
 		  }
 
+		  if (i->second->pVertexArray == nullptr && i->second->nVertices > 0)
+		  {
+			  Throw(0, "MeshBuilder::AddMesh(..., %s) fail. The mesh was not preserved: build it with End(preserveCopy = true) so that its vertices can be copied and modified", (cstr)mesh);
+		  }
+
 		  auto* v = i->second->pVertexArray;
 
 		  for (size_t j = 0; j < i->second->nVertices; j++)
@@ -267,6 +285,82 @@ namespace
 			  TransformPosition(transform, v0.position, v1.position);
 			  TransformDirection(transform, v0.normal, v1.normal);
 			  vertices.push_back(v1);
+		  }
+	  }
+
+	  const MeshBinding& GetPreservedMesh(cstr function, cstr fqName) const
+	  {
+		  auto i = meshes.find(fqName);
+		  if (i == meshes.end())
+		  {
+			  Throw(0, "MeshBuilder::%s(%s): mesh not found", function, fqName);
+		  }
+
+		  if (i->second->pVertexArray == nullptr && i->second->nVertices > 0)
+		  {
+			  Throw(0, "MeshBuilder::%s(%s): the mesh was not preserved. Build it with End(preserveCopy = true) to read it back", function, fqName);
+		  }
+
+		  return *i->second;
+	  }
+
+	  int32 GetTriangleCount(const fstring& fqName) override
+	  {
+		  auto& mesh = GetPreservedMesh("GetTriangleCount", (cstr)fqName);
+		  return (int32)(mesh.nVertices / 3);
+	  }
+
+	  void GetTriangle(const fstring& fqName, int32 index, VertexTriangle& t) override
+	  {
+		  auto& mesh = GetPreservedMesh("GetTriangle", (cstr)fqName);
+		  int32 nTriangles = (int32)(mesh.nVertices / 3);
+		  if (index < 0 || index >= nTriangles)
+		  {
+			  Throw(0, "MeshBuilder::GetTriangle(%s, %d): the index is out of range. The mesh has %d triangles", (cstr)fqName, index, nTriangles);
+		  }
+
+		  const ObjectVertex* v = mesh.pVertexArray + 3 * (size_t)index;
+		  t.a = v[0];
+		  t.b = v[1];
+		  t.c = v[2];
+	  }
+
+	  void ThrowIfNotBuilding(cstr function) const
+	  {
+		  if (*name == 0) Throw(0, "MeshBuilder::%s - Call MeshBuilder.Begin() first, then add the vertices to modify", function);
+	  }
+
+	  void BendVertices(float z0, float bendStart, float bendEnd, float curvature) override
+	  {
+		  ThrowIfNotBuilding("BendVertices");
+		  Deformers::BendSpec spec{ z0, bendStart, bendEnd, curvature };
+		  Deformers::Bend(vertices.data(), vertices.size(), spec);
+	  }
+
+	  void TaperVertices(float z0, float z1, float scaleAtZ0, float scaleAtZ1) override
+	  {
+		  ThrowIfNotBuilding("TaperVertices");
+		  Deformers::Taper(vertices.data(), vertices.size(), z0, z1, scaleAtZ0, scaleAtZ1);
+	  }
+
+	  void TwistVertices(float z0, float z1, Degrees angleAtZ0, Degrees angleAtZ1) override
+	  {
+		  ThrowIfNotBuilding("TwistVertices");
+		  Deformers::Twist(vertices.data(), vertices.size(), z0, z1, angleAtZ0.ToRadians(), angleAtZ1.ToRadians());
+	  }
+
+	  void TransformVertices(const Matrix4x4& transform) override
+	  {
+		  ThrowIfNotBuilding("TransformVertices");
+		  Deformers::TransformTriangles(vertices.data(), vertices.size(), transform);
+
+		  // A mirroring transform swaps the second and third vertex of each triangle, so the bone weights go with them
+		  if (!weights.empty() && weights.size() == vertices.size() && Determinant(transform) < 0)
+		  {
+			  for (size_t j = 0; j + 2 < weights.size(); j += 3)
+			  {
+				  std::swap(weights[j + 1], weights[j + 2]);
+			  }
 		  }
 	  }
 
@@ -407,7 +501,7 @@ namespace
 			  StackStringBuilder sb((char*)buffer.GetData(), buffer.Length());
 
 			  sb << "Material Id # " << i->second->id.value << "," << name << "\n\n";
-			  sb << "TriangleId,VertexId,X,Y,Z,U,V,Nx,Ny,Nz,Colour,Mat,Gloss\n\n";
+			  sb << "TriangleId,VertexId,X,Y,Z,U,V,Nx,Ny,Nz,Colour,Normal,Mat,Gloss\n\n";
 
 			  for (size_t k = 0; k < count; ++k)
 			  {
@@ -416,17 +510,17 @@ namespace
 				  sb << v.uv.x << "," << v.uv.y << "," << v.normal.x << "," << v.normal.y << "," << v.normal.z << ",";
 				  sb.AppendFormat("0x%8.8X", *(int*)(&v.material.colour));
 				  sb << ",";
-				  sb << v.material.materialId << "," << v.material.gloss << "\n";
+				  sb << v.material.txColourId << "," << v.material.txNormalId << "," << v.material.gloss << "\n";
 			  }
 
 			  if (i->second->pWeightArray)
 			  {
 				  sb << "BoneWeights\n\n";
-				  sb << "TriangleId,--Blank--,Index,weight,--Blank--,Index,weight)\n\n";
+				  sb << "TriangleId,Index0,Weight0,Index1,Weight1,Index2,Weight2,Index3,Weight3 (weights are unorm16 values, out of 65535)\n\n";
 				  for (size_t k = 0; k < count; ++k)
 				  {
 					  const auto& w = i->second->pWeightArray[k];
-					  sb.AppendFormat("%0.4d,\t\t,%0.0f,%4.4f,\t\t,%0.0f,%4.4f\n", k/3, w.bone0.index, w.bone0.weight, w.bone1.index, w.bone1.weight);
+					  sb.AppendFormat("%0.4d,%u,%u,%u,%u,%u,%u,%u,%u\n", k/3, w.index[0], w.weight[0], w.index[1], w.weight[1], w.index[2], w.weight[2], w.index[3], w.weight[3]);
 				  }
 			  }
 		  }

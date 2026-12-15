@@ -30,7 +30,7 @@ struct HQFonts : IHQFontsSupervisor, Fonts::IArrayFontSet
 	ID_FONT BindFont(const HQFontDef& fontDef, const fstring& fontFamily) override
 	{
 		Fonts::FontSpec spec;
-		spec.fontName = fontFamily;
+		spec.fontName = fontFamily.length > 0 ? (cstr) fontFamily : DEFAULT_FONT_NAME;
 		spec.height = fontDef.fontSize;
 		spec.italic = fontDef.isItalic;
 		spec.weight = fontDef.isBold ? 700 : 400;
@@ -79,7 +79,6 @@ struct HQFonts : IHQFontsSupervisor, Fonts::IArrayFontSet
 	void SetFaceName(const fstring& name) override
 	{
 		faceName = name.length > 0 ? (cstr)name : DEFAULT_FONT_NAME;
-		faceName = name;
 	}
 
 	void SetHeight(int32 dyPixels) override
@@ -99,9 +98,10 @@ struct HQFonts : IHQFontsSupervisor, Fonts::IArrayFontSet
 
 	void AddUnicode32Char(int32 unicodeValue) override
 	{
-		if (unicodeValue < 0 || unicodeValue > 0x00007FFF)
+		// Any code point is supported, those beyond the Basic Multilingual Plane being drawn from their surrogate pairs. Surrogates themselves are not characters
+		if (unicodeValue < 0 || unicodeValue > 0x10FFFF || (unicodeValue >= 0xD800 && unicodeValue <= 0xDFFF))
 		{
-			Throw(0, "%s: Unicode character values must be between 0 and 0x7FFF", __ROCOCO_FUNCTION__);
+			Throw(0, "%s: Unicode character values must be between 0 and 0x10FFFF, and not surrogates (0xD800 to 0xDFFF). The value was 0x%X", __ROCOCO_FUNCTION__, unicodeValue);
 		}
 
 		glyphs.insert((uint32)unicodeValue);
@@ -109,11 +109,14 @@ struct HQFonts : IHQFontsSupervisor, Fonts::IArrayFontSet
 
 	void AddCharacters(const fstring& s) override
 	{
-		if (s.length == 0) return;
+		if (s.length <= 0 || s.buffer == nullptr) return;
 
-		for (auto* p = s.buffer; *p != 0; p++)
+		// The string is UTF-8, so add each code point rather than each byte
+		const char* end = s.buffer + s.length;
+		for (const char* p = s.buffer; p < end; )
 		{
-			AddUnicode32Char((char32_t)(unsigned char) *p);
+			char32_t codePoint = ReadUTF8CodePoint(p, end);
+			AddUnicode32Char((int32)codePoint);
 		}
 	}
 
@@ -126,6 +129,12 @@ struct HQFonts : IHQFontsSupervisor, Fonts::IArrayFontSet
 
 		for (int32 i = unicodeStartChar; i <= unicodeEndChar; ++i)
 		{
+			// A range may span the surrogates, which are not characters, so they are skipped rather than rejected
+			if (i >= 0xD800 && i <= 0xDFFF)
+			{
+				continue;
+			}
+
 			AddUnicode32Char(i);
 		}
 	}
@@ -155,7 +164,7 @@ struct HQFonts : IHQFontsSupervisor, Fonts::IArrayFontSet
 	{
 		for (auto c : glyphs)
 		{
-			builder.AddGlyph((wchar_t)c);
+			builder.AddCodePoint(c);
 		}
 	}
 };

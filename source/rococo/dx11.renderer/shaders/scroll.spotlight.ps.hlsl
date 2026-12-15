@@ -1,10 +1,11 @@
 #include "mplat.api.hlsl"
-#include "shadows.api.hlsl"
+#include "shadow.api.hlsl"
 #include "lights.api.hlsl"
 
 float4 main(ObjectPixelVertex p) : SV_TARGET
 {
-	float4 texel = GetFontPixel(p.uv_material_and_gloss.xyw, p.colour);
+    float3 uvw = float3(p.uv_and_gloss.xy, p.textureIndices.x);
+    float4 texel = GetFontPixel(uvw, p.colour);
     float shadowDensity = GetShadowDensity(p);
     float I = GetDiffuseSpecularAndFoggedLighting(p);
     return BlendColourWithLightAndShadow(texel, shadowDensity, I);

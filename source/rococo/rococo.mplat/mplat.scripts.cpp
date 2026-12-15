@@ -9,6 +9,7 @@
 #include <rococo.io.h>
 #include <ctype.h>
 #include <string.h>
+#include <stdio.h>
 #include <3D\rococo.material-builder.h>
 
 using namespace Rococo::Strings;
@@ -16,11 +17,6 @@ using namespace Rococo::Strings;
 namespace Rococo // declarations herein are to help intellisense do its job.
 {
 	struct IKeyboard;	
-
-	namespace GUI
-	{
-		struct IPaneBuilder;
-	}
 
 	namespace Configuration
 	{
@@ -31,7 +27,6 @@ namespace Rococo // declarations herein are to help intellisense do its job.
 	{
 		struct IMobiles;
 		struct IParticleSystem;
-		struct IRigs;
 	}
 
 	namespace Graphics
@@ -50,16 +45,6 @@ namespace Rococo // declarations herein are to help intellisense do its job.
 
 		IFieldTesselator* CreateFieldTesselator();
 	}
-}
-
-Rococo::Graphics::ISprites* FactoryConstructRococoGraphicsSprites(Rococo::Graphics::ISprites* s)
-{
-	return s;
-}
-
-Rococo::Entities::IRigBuilder* FactoryConstructRococoEntitiesRigBuilder(Rococo::Entities::IRigs* rigs)
-{
-	return &rigs->Builder();
 }
 
 Rococo::IWorldBuilder* FactoryConstructRococoWorldBuilder(Rococo::Platform* platform)
@@ -162,11 +147,6 @@ Rococo::Entities::IMobiles* FactoryConstructRococoEntitiesMobiles(Rococo::Entiti
    return m;
 }
 
-Rococo::GUI::IPaneBuilder* FactoryConstructRococoGUIPaneBuilder(Rococo::GUI::IPaneBuilder* pb)
-{
-   return pb;
-}
-
 Rococo::Entities::IParticleSystem* FactoryConstructRococoEntitiesParticleSystem(Rococo::Platform* platform)
 {
 	return &platform->world.particles;
@@ -175,6 +155,11 @@ Rococo::Entities::IParticleSystem* FactoryConstructRococoEntitiesParticleSystem(
 Rococo::Graphics::IMeshBuilder* FactoryConstructRococoGraphicsMeshBuilder(Rococo::Graphics::IMeshBuilder* mb)
 {
    return mb;
+}
+
+Rococo::Dolls::IDollHouse* FactoryConstructRococoDollsDollHouse(Rococo::Dolls::IDollHouse* dh)
+{
+	return dh;
 }
 
 Rococo::IInstallationManager* FactoryConstructRococoInstallation(Rococo::Platform* p)
@@ -290,6 +275,19 @@ namespace Rococo
 	{
 		bool QueryYesNo(IWindow& ownerWindow, cstr message);
 
+		static bool s_areScriptErrorsHeadless = false;
+
+		void SetHeadlessScriptErrors(bool isHeadless)
+		{
+			OS::SetHeadless(isHeadless);
+			s_areScriptErrorsHeadless = isHeadless;
+		}
+
+		bool AreScriptErrorsHeadless()
+		{
+			return s_areScriptErrorsHeadless;
+		}
+
 		void InitScriptSystem(IO::IInstallation& installation)
 		{
 			WideFilePath srcpath;
@@ -330,6 +328,13 @@ namespace Rococo
 					SafeFormat(fmsg, "%s: %s", source, msg);
 					if (onScriptCrash) onScriptCrash->Populate(fmsg);
 					platform.os.ios.FireUnstable();
+
+					if (AreScriptErrorsHeadless())
+					{
+						// No one is there to drive the debugger loop that Retry enters. The script debugger of a null renderer run writes the message, the source position and the script call stack to stdout, see InitPlatformAndExecuteMainLoop, so terminate the script
+						return IDE::EScriptExceptionFlow::Terminate;
+					}
+
 					return IDE::EScriptExceptionFlow::Retry;
 				}
 
@@ -353,13 +358,12 @@ namespace Rococo
 						Rococo::Components::Generated::Interop::AddComponentNatives(args.ss, &platform.world.ECS);
 						Audio::DLL_AddNativeCalls_RococoAudioIAudio(args.ss, &platform.hardware.audio);
 						Graphics::Interop::AddNativeCalls_RococoGraphicsIMaterialBuilder(args.ss, &platform.graphics.materials);
-						Entities::Interop::AddNativeCalls_RococoEntitiesIRigBuilder(args.ss, &platform.world.rigs);
 						Graphics::Interop::AddNativeCalls_RococoGraphicsIMeshBuilder(args.ss, &platform.graphics.meshes);
+						Rococo::Dolls::Interop::AddNativeCalls_RococoDollsIDollHouse(args.ss, &platform.world.dollHouse);
 						Entities::Interop::AddNativeCalls_RococoEntitiesIMobiles(args.ss, &platform.world.mobiles);
 						Graphics::Interop::AddNativeCalls_RococoGraphicsICamera(args.ss, &platform.graphics.camera);
 						Graphics::Interop::AddNativeCalls_RococoGraphicsISceneBuilder(args.ss, &platform.graphics.scene.Builder());
 						Graphics::Interop::AddNativeCalls_RococoGraphicsISpriteBuilder(args.ss, &platform.graphics.spriteBuilder);
-						Graphics::Interop::AddNativeCalls_RococoGraphicsISprites(args.ss, &platform.graphics.sprites);
 						Graphics::Interop::AddNativeCalls_RococoGraphicsIRimTesselator(args.ss, &platform.tesselators.rim);
 						Graphics::Interop::AddNativeCalls_RococoGraphicsIFieldTesselator(args.ss, nullptr);
 						Graphics::Interop::AddNativeCalls_RococoGraphicsIQuadStackTesselator(args.ss, nullptr);

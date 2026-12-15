@@ -1,0 +1,17 @@
+// headless-expect: exit nonzero
+// headless-expect: output "Deliberate script error"
+// A script that throws on its first frame. Under -null-renderer the host has to print the error and end with a non-zero exit code, and never wait for input
+
+(' #import (mhost "MHost"))
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using MHost)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(IEngine engine (Engine))
+	(engine.YieldForSystemMessages 1)
+	(Sys.Throw 0 "Deliberate script error: the headless test expects the host to report this and exit non-zero")
+)

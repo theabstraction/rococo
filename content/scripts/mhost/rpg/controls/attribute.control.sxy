@@ -135,7 +135,7 @@
 		(nameRect.right = x1)
 		(nameRect.top = vCentre - halfFontHeight)
 		(nameRect.bottom = vCentre + halfFontHeight)
-		(g.DrawClippedText nameRect (#AlignmentFlagsLeft) cell.name this.fontIndex 0xFFFFFFFF this.outerRect)
+		(g.DrawClippedText nameRect .Left cell.name this.fontIndex 0xFFFFFFFF this.outerRect)
 		
 		(this.tempSB.Clear)
 		(#build this.tempSB cell.value)
@@ -145,7 +145,7 @@
 		(valueRect.top = vCentre - halfFontHeight)
 		(valueRect.bottom = vCentre + halfFontHeight)
 		
-		(g.DrawClippedText valueRect (#AlignmentFlagsRight) this.tempSB this.fontIndex 0xFFFFFFFF this.outerRect)
+		(g.DrawClippedText valueRect .Right this.tempSB this.fontIndex 0xFFFFFFFF this.outerRect)
 		
 		(y += dy)
 	)

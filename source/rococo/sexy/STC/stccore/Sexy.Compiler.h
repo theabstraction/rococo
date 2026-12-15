@@ -81,6 +81,7 @@ namespace Rococo::Compiler
 
 	ROCOCO_INTERFACE IArgumentBuilder : public IArgument
 	{
+		virtual void MarkInputAsOutParameter() = 0;
 		virtual bool TryResolveArgument() = 0;
 		virtual IFunctionBuilder& Parent() = 0;
 	};
@@ -199,7 +200,7 @@ namespace Rococo::Compiler
 	{
 		virtual IAttributes & Attributes() = 0;
 		virtual IStructureBuilder& NullObjectType() = 0;
-		virtual void SetMethod(size_t index, cstr name, size_t argCount, cstr argNames[], const IStructure* types[], const IArchetype* archetypes[], const IStructure* genericArg1s[], const bool isOut[], const Sex::ISExpression*) = 0;
+		virtual void SetMethod(size_t index, cstr name, size_t argCount, cstr argNames[], ArgFlags argFlags[], const IStructure* types[], const IArchetype* archetypes[], const IStructure* genericArg1s[], const bool isOut[], const Sex::ISExpression*) = 0;
 		virtual void PostCompile() = 0;
 		virtual void ExpandNullObjectAllocSize(int minimumByteCount) = 0;
 	};
@@ -223,7 +224,7 @@ namespace Rococo::Compiler
 		virtual INamespaceBuilder* FindSubspace(cstr childName) = 0;
 		virtual INamespaceBuilder& AddNamespace(cstr childName, ADDNAMESPACEFLAGS flags) = 0;
 		virtual IMacroBuilder* AddMacro(cstr name, void* expression, IFunctionBuilder& f) = 0;
-		virtual const IArchetype& AddArchetype(cstr name, cstr argNames[], const IStructure* stArray[], const IArchetype* archArray[], const IStructure* genericArg1s[], int numberOfOutputs, int numberOfInputs, const void* definition) = 0;
+		virtual const IArchetype& AddArchetype(cstr name, cstr argNames[], ArgFlags argFlags[], const IStructure* stArray[], const IArchetype* archArray[], const IStructure* genericArg1s[], int numberOfOutputs, int numberOfInputs, const void* definition) = 0;
 		virtual void Alias(IFunctionBuilder& f) = 0;
 		virtual void Alias(cstr publicName, IStructureBuilder& s) = 0;
 		virtual void Alias(cstr publicName, IFunctionBuilder& f) = 0;
@@ -390,15 +391,15 @@ namespace Rococo::Compiler
 		virtual void AssignVariableToGlobal(const GlobalValue& g, const MemberDef& def) = 0;
 		virtual void AssignVariableFromGlobal(const GlobalValue& g, const MemberDef& def) = 0;
 		virtual void AssignLiteralToGlobal(const GlobalValue& g, const VariantValue& value) = 0;
-		virtual void BinaryOperatorAdd(int srcInvariantIndex, int trgInvariantIndex, SexyVarType type) = 0;
-		virtual void BinaryOperatorSubtract(int srcInvariantIndex, int trgInvariantIndex, SexyVarType type) = 0;
-		virtual void BinaryOperatorMultiply(int srcInvariantIndex, int trgInvariantIndex, SexyVarType type) = 0;
-		virtual void BinaryOperatorDivide(int srcInvariantIndex, int trgInvariantIndex, SexyVarType type) = 0;
+		virtual void BinaryOperatorAdd(int registerA, int registerB, SexyVarType type) = 0;
+		virtual void BinaryOperatorSubtract(int registerA, int registerB, SexyVarType type) = 0;
+		virtual void BinaryOperatorMultiply(int registerA, int registerB, SexyVarType type) = 0;
+		virtual void BinaryOperatorDivide(int registerA, int registerB, SexyVarType type) = 0;
 		virtual void AppendConditional(CONDITION condition, ICompileSection& thenSection, ICompileSection& elseSection) = 0;
 		virtual void AppendWhileDo(ICompileSection& loopCriterion, CONDITION condition, ICompileSection& loopBody, ICompileSection& finalSection) = 0;
 		virtual void AppendDoWhile(ICompileSection& loopBody, ICompileSection& loopCriterion, CONDITION condition) = 0;
 
-		virtual void ArchiveRegister(int saveTempDepth, int restoreTempDepth, BITCOUNT bits, void* userData) = 0;
+		virtual void ArchiveRegister(int saveRegister, int restoreRegister, BITCOUNT bits, void* userData) = 0;
 		virtual void AddArgVariable(cstr desc, const TypeString& type, void* userData) = 0;
 		virtual void AddArgVariable(cstr desc, const IStructure& type, void* userData) = 0;
 
@@ -447,6 +448,14 @@ namespace Rococo::Compiler
 
 		virtual int GetThisOffset() const = 0;
 		virtual void SetThisOffset(int offset) = 0;
+
+		// The this-pointer correction to apply to def: the parent function's GetThisOffset() when def is a captured parent variable, else GetThisOffset()
+		virtual int GetThisOffsetFor(const MemberDef& def) const = 0;
+
+		// Called by UseStackFrameFor and RestoreStackFrameFor around code that runs with SF set to a closure's parent frame (and D6 holding the closure's own SF).
+		// A nested swap, or a reload of D6 inside a swap, would read the closure's hidden parentSF slot relative to the wrong frame, so both throw an internal compiler error
+		virtual void EnterParentStackFrame() = 0;
+		virtual void LeaveParentStackFrame() = 0;
 
 		// Hack: allow variables to be defined with zero size. To be used in conjunction with references that refer to variables created at compile time
 		// rather than at run-time. When the system sees a class instance named XXX and zero allocsize, it looks for _ref_XXX. The pseudo variable provides typeinfo.

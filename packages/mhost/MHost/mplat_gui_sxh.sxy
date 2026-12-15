@@ -1,0 +1,4 @@
+(namespace Rococo)
+(macro Rococo.LayoutIdNone in out (out.AddAtomic "0x0"))
+(macro Rococo.LayoutIdMaximizeOnlyChild in out (out.AddAtomic "0x1"))
+

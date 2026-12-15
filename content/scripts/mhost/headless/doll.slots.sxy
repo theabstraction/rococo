@@ -1,0 +1,307 @@
+// headless-frames: 32
+// headless-expect: exit 0
+// headless-expect: frames == N
+// headless-expect: bonePalettes > 0
+// Body slots: three copies of the doll of T3D.Config.Dolls (MarySue today) stand on top of each other. The first, the layered doll, plays the dance on its FullBody and the second animation on its UpperBody,
+// the second plays only the second animation and the third only the dance. Each frame checks that the legs of the layered doll are those of the dancer, and that its arms move as those of the second doll do,
+// while the head, which falls back to the UpperBody, is turned by look-at IK on top. Then the UpperBody stops, and the arms return to the dance. Every slot and bone is named by script: no C++ knows the doll.
+// A failed check throws, which ends mhost with a non-zero exit code. See Rococo.Dolls.EAnimationSlot and the body slot methods of IDollHouse in Rococo.sxh
+
+(' #import (mhost "MHost"))
+
+(' #include
+	"!scripts/mhost/headless/headless.common.sxy"
+	"!scripts/mhost/t3d/t3d_config.sxy"
+	"!scripts/mhost/t3d/objects/t3d.objects.assorted.sxy"
+)
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using Sys.Maths)
+(using Sys.Type)
+
+(using MPlat)
+(using MHost)
+(using MHost.OS)
+
+(using Rococo)
+(using Rococo.Components.Body)
+(using Rococo.Graphics)
+(using Rococo.Entities)
+(using Rococo.ECS)
+
+(using T3D)
+(using T3D.Objects)
+(using Headless)
+
+(namespace SlotTest)
+
+// The frame at which the UpperBody of the layered doll stops, and how far apart, in metres, positions that should match may be
+(function StopFrame -> (Int32 frame): (frame = 18))
+(function SlotTolerance -> (Float32 metres): (metres = 0.001))
+
+(function SlotPosition (Rococo.Dolls.IDollHouse dolls)(ROID id)(IString boneName)(out Vec3 p) -> :
+	(Matrix4x4 m)
+	(Bool found = (dolls.GetBoneWorld id boneName m))
+	(Check found "Slot test: a bone was not found")
+	(p.x = m.r0.w)
+	(p.y = m.r1.w)
+	(p.z = m.r2.w)
+)
+
+// The distance between two bones of a doll
+(function BoneGap (Rococo.Dolls.IDollHouse dolls)(ROID id)(IString a)(IString b) -> (Float32 metres):
+	(Vec3 pa)
+	(SlotPosition dolls id a pa)
+	(Vec3 pb)
+	(SlotPosition dolls id b pb)
+	(metres = (Sys.Geometry.F32.Distance pa pb))
+)
+
+// The distance between a bone of one doll and the same bone of another
+(function BoneOffset (Rococo.Dolls.IDollHouse dolls)(ROID a)(ROID b)(IString boneName) -> (Float32 metres):
+	(Vec3 pa)
+	(SlotPosition dolls a boneName pa)
+	(Vec3 pb)
+	(SlotPosition dolls b boneName pb)
+	(metres = (Sys.Geometry.F32.Distance pa pb))
+)
+
+(function SlotAbs (Float32 x) -> (Float32 y):
+	(if (x < 0) (y = (0 - x)) else (y = x))
+)
+
+(alias StopFrame SlotTest.StopFrame)
+(alias SlotTolerance SlotTest.SlotTolerance)
+(alias SlotPosition SlotTest.SlotPosition)
+(alias BoneGap SlotTest.BoneGap)
+(alias BoneOffset SlotTest.BoneOffset)
+(alias SlotAbs SlotTest.SlotAbs)
+
+(class DollSlotScenario
+	(implements Headless.IScenario)
+	(IEngine engine)
+	(Rococo.Dolls.IDollHouse dolls)
+	(ROID layeredId)     // the dance on the FullBody, the second animation on the UpperBody, look-at on top
+	(ROID secondId)      // the second animation only
+	(ROID dancerId)      // the dance only
+	(Vec3 eye)
+	(Vec3 forward)       // the world direction they face
+	(Vec3 headBind)
+	(Int32 checks)
+	(Int32 framesUnlikeDancer) // frames in which the arms of the layered doll differed from those of the dancer, while its UpperBody played
+)
+
+(method DollSlotScenario.Construct (IEngine engine)(Rococo.Dolls.IDollHouse dolls)(ROID layeredId)(ROID secondId)(ROID dancerId)(Vec3 forward)(Vec3 headBind) :
+	(this.engine = engine)
+	(this.dolls = dolls)
+	(this.layeredId = layeredId)
+	(this.secondId = secondId)
+	(this.dancerId = dancerId)
+	(this.eye = 0 0 2.0)
+	(this.forward = forward)
+	(this.headBind = headBind)
+	(this.checks = 0)
+	(this.framesUnlikeDancer = 0)
+)
+
+// While the UpperBody plays: the legs are the dancer's, and the arms keep the shape of the second doll's arms
+(method DollSlotScenario.CheckLayered -> :
+	(IString leftFoot = T3D.Config.Dolls.LeftFootBone)
+	(IString rightFoot = T3D.Config.Dolls.RightFootBone)
+	(IString leftHand = T3D.Config.Dolls.LeftHandBone)
+	(IString rightHand = T3D.Config.Dolls.RightHandBone)
+	(IString chest = T3D.Config.Dolls.UpperBodySlotRoots) // one bone, the root of the UpperBody
+	(Float32 tolerance = (SlotTolerance))
+
+	(Float32 leftOffset = (BoneOffset this.dolls this.layeredId this.dancerId leftFoot))
+	(Float32 rightOffset = (BoneOffset this.dolls this.layeredId this.dancerId rightFoot))
+	(Check (leftOffset < tolerance) "Slot test: the left foot of the layered doll was not the dancer's")
+	(Check (rightOffset < tolerance) "Slot test: the right foot of the layered doll was not the dancer's")
+
+	// The bones of the UpperBody are posed by the second animation in both, so their distances from each other match, wherever the LowerBody puts the chest
+	(Float32 handsLayered = (BoneGap this.dolls this.layeredId leftHand rightHand))
+	(Float32 handsSecond = (BoneGap this.dolls this.secondId leftHand rightHand))
+	(Float32 reachLayered = (BoneGap this.dolls this.layeredId chest rightHand))
+	(Float32 reachSecond = (BoneGap this.dolls this.secondId chest rightHand))
+	(Float32 handsGap = (SlotAbs (handsLayered - handsSecond)))
+	(Float32 reachGap = (SlotAbs (reachLayered - reachSecond)))
+	(Check (handsGap < tolerance) "Slot test: the hands of the layered doll were not as far apart as those of the second doll")
+	(Check (reachGap < tolerance) "Slot test: the right hand of the layered doll was not as far from its chest as that of the second doll")
+
+	(Float32 handsDancer = (BoneGap this.dolls this.dancerId leftHand rightHand))
+	(Float32 unlike = (SlotAbs (handsLayered - handsDancer)))
+	(if (unlike > 0.01) (this.framesUnlikeDancer += 1))
+	(this.checks += 1)
+)
+
+// After the UpperBody stops: the whole body below the neck is the dancer's again
+(method DollSlotScenario.CheckStopped -> :
+	(IString rightHand = T3D.Config.Dolls.RightHandBone)
+	(IString leftFoot = T3D.Config.Dolls.LeftFootBone)
+	(Float32 tolerance = (SlotTolerance))
+	(Float32 handOffset = (BoneOffset this.dolls this.layeredId this.dancerId rightHand))
+	(Float32 footOffset = (BoneOffset this.dolls this.layeredId this.dancerId leftFoot))
+	(Check (handOffset < tolerance) "Slot test: after the UpperBody stopped the right hand was not the dancer's")
+	(Check (footOffset < tolerance) "Slot test: after the UpperBody stopped the left foot was not the dancer's")
+	(this.checks += 1)
+)
+
+// The look-at IK solves on top of the layered pose
+(method DollSlotScenario.CheckLook -> :
+	(Vec3 got)
+	(Float32 weight = (this.dolls.GetLookDirection this.layeredId got))
+	(Check (weight > 0.999) "Slot test: the look-at weight of the layered doll was not 1")
+	(Float32 along = (Sys.Geometry.F32.Dot got this.forward))
+	(Check (along > 0.5) "Slot test: the layered doll did not look ahead at the target")
+)
+
+(method DollSlotScenario.Advance (Int32 frameIndex) -> :
+	(PlaceCamera this.eye 0 0)
+
+	// A target 2 m ahead of her head at her bind pose
+	(Float32 tx = (this.headBind.x + (2 * this.forward.x)))
+	(Float32 ty = (this.headBind.y + (2 * this.forward.y)))
+	(Float32 tz = this.headBind.z)
+	(Vec3 target = tx ty tz)
+	(this.dolls.SetLookAt this.layeredId target 1)
+
+	(Int32 stopFrame = (StopFrame))
+	(Rococo.Dolls.EAnimationSlot upper)
+	(upper = .UpperBody)
+
+	(if ((frameIndex > 1) and (frameIndex < stopFrame))
+		(Bool isPlaying = (this.dolls.IsSlotPlaying this.layeredId upper))
+		(Check isPlaying "Slot test: the UpperBody of the layered doll was not playing")
+		(this.CheckLayered)
+		(this.CheckLook)
+	)
+
+	(if (frameIndex == stopFrame)
+		(Check (this.framesUnlikeDancer > 0) "Slot test: the arms of the layered doll never differed from the dancer's, so the UpperBody did nothing")
+		(this.dolls.StopSlotAnimation this.layeredId upper 0)
+		(Bool stillPlaying = (this.dolls.IsSlotPlaying this.layeredId upper))
+		(Check (not stillPlaying) "Slot test: the UpperBody played on after StopSlotAnimation")
+	)
+
+	(if (frameIndex > stopFrame)
+		(this.CheckStopped)
+		(this.CheckLook)
+	)
+
+	(if (frameIndex == 28)
+		(Int32 expected = (28 - 2))
+		(Check (this.checks == expected) "Slot test: the checks did not all run")
+	)
+)
+
+(method DollSlotScenario.RenderGui (IGui gui) -> :
+)
+
+(factory Headless.NewDollSlotScenario Headless.IScenario (IEngine engine)(Rococo.Dolls.IDollHouse dolls)(ROID layeredId)(ROID secondId)(ROID dancerId)(Vec3 forward)(Vec3 headBind) :
+	(construct DollSlotScenario engine dolls layeredId secondId dancerId forward headBind)
+)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(SetupFonts)
+	(IdCubeTexture cubeId = SetupMaterials)
+
+	(IEngine engine (Engine))
+	(ISceneBuilder scene (SceneBuilder))
+	(scene.Clear)
+	(scene.SetSkyBox cubeId)
+	(scene.SetEnvironmentMap cubeId)
+	(SetupCamera)
+
+	(IECS ecs (GetECS))
+	(ecs.DeprecateAll)
+
+	(IWorld world (T3D.NewHeadlessWorld))
+	(AddFloor scene)
+	(AddLight scene world)
+
+	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
+	(IString dollPath = T3D.Config.Dolls.DollPath)
+	(Rococo.IdDollModel dollId = (dolls.LoadDoll dollPath))
+	(IString dancePath = T3D.Config.Dolls.DanceAnimationPath)
+	(IString secondPath = T3D.Config.Dolls.SecondAnimationPath)
+	(Float32 danceSeconds = (dolls.LoadAnimation dancePath))
+	(Float32 secondSeconds = (dolls.LoadAnimation secondPath))
+
+	(Matrix4x4 model =
+		( 0  1 0 1.0)
+		(-1  0 0 4.2)
+		( 0  0 1 0)
+		( 0  0 0 1)
+	)
+
+	(ROID layeredId = ecs.NewROID)
+	(ROID secondId = ecs.NewROID)
+	(ROID dancerId = ecs.NewROID)
+	(AddDollSubModel scene dolls dollId "Body" model layeredId)
+	(AddDollSubModel scene dolls dollId "Body" model secondId)
+	(AddDollSubModel scene dolls dollId "Body" model dancerId)
+
+	// The slots of the layered doll, from the root bones of T3D.Config.Dolls
+	(Rococo.Dolls.EAnimationSlot lower)
+	(lower = .LowerBody)
+	(Rococo.Dolls.EAnimationSlot upper)
+	(upper = .UpperBody)
+	(Rococo.Dolls.EAnimationSlot head)
+	(head = .Head)
+	(IString lowerRoots = T3D.Config.Dolls.LowerBodySlotRoots)
+	(IString upperRoots = T3D.Config.Dolls.UpperBodySlotRoots)
+	(IString headRoots = T3D.Config.Dolls.HeadSlotRoots)
+	(Int32 lowerBones = (dolls.SetAnimationSlotBones layeredId lower lowerRoots))
+	(Int32 upperBones = (dolls.SetAnimationSlotBones layeredId upper upperRoots))
+	(Int32 headBones = (dolls.SetAnimationSlotBones layeredId head headRoots))
+	(Check (headBones > 0) "Slot test: the Head has no bones")
+
+	// Which slot owns a bone: the feet are in the LowerBody, the hands in the UpperBody, the head in the Head
+	(IString leftFoot = T3D.Config.Dolls.LeftFootBone)
+	(IString rightHand = T3D.Config.Dolls.RightHandBone)
+	(IString headBone = T3D.Config.Dolls.HeadBone)
+	(Rococo.Dolls.EAnimationSlot footSlot = (dolls.GetAnimationSlotOfBone layeredId leftFoot))
+	(Rococo.Dolls.EAnimationSlot handSlot = (dolls.GetAnimationSlotOfBone layeredId rightHand))
+	(Rococo.Dolls.EAnimationSlot headSlot = (dolls.GetAnimationSlotOfBone layeredId headBone))
+	(Int32 footValue = footSlot.Value)
+	(Int32 handValue = handSlot.Value)
+	(Int32 headValue = headSlot.Value)
+	(Int32 lowerValue = lower.Value)
+	(Int32 upperValue = upper.Value)
+	(Int32 headSlotValue = head.Value)
+	(Check (footValue == lowerValue) "Slot test: the left foot was not in the LowerBody")
+	(Check (handValue == upperValue) "Slot test: the right hand was not in the UpperBody")
+	(Check (headValue == headSlotValue) "Slot test: the head was not in the Head")
+
+	// The layered doll dances on its FullBody, so its LowerBody, which plays nothing, shows the dance. The UpperBody plays the second animation, and the Head, which plays nothing, shows the UpperBody
+	(Int32 danceBones = (dolls.PlayAnimation layeredId dancePath true 1.0 0))
+	(Int32 upperMatched = (dolls.PlaySlotAnimation layeredId upper secondPath true 1.0 0))
+	(Check (upperMatched > 0) "Slot test: the second animation matched no bone of the UpperBody")
+	(Bool lowerPlaying = (dolls.IsSlotPlaying layeredId lower))
+	(Check (not lowerPlaying) "Slot test: the LowerBody was playing")
+	(Float32 upperTime = (dolls.GetSlotAnimationTime layeredId upper))
+	(Check (upperTime == 0) "Slot test: the UpperBody did not start at time 0")
+
+	(Int32 secondBones = (dolls.PlayAnimation secondId secondPath true 1.0 0))
+	(Int32 dancerBones = (dolls.PlayAnimation dancerId dancePath true 1.0 0))
+
+	// Look-at IK on the layered doll, instant, with its bones named by T3D.Config.Dolls
+	(IString lookChain = T3D.Config.Dolls.LookAtChainBones)
+	(dolls.SetLookAtBones layeredId lookChain "")
+	(Vec3 modelForward)
+	(T3D.Config.Dolls.ModelForward modelForward)
+	(dolls.SetIKForward layeredId modelForward)
+	(dolls.SetLookAtLimits layeredId 70 35 45 30 20)
+	(dolls.SetLookAtRates layeredId 0 0)
+
+	// The doll faces its model forward, which this model matrix turns to world -Y: the first column of the matrix
+	(Vec3 forward = model.r0.x model.r1.x model.r2.x)
+	(Vec3 headBind)
+	(SlotPosition dolls dancerId headBone headBind)
+
+	(IScenario scenario (Headless.NewDollSlotScenario engine dolls layeredId secondId dancerId forward headBind))
+	(RunScenario engine scenario)
+)

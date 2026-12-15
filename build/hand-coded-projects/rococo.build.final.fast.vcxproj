@@ -62,7 +62,7 @@
     <IgnoreImportLibrary>false</IgnoreImportLibrary>
     <NMakeBuildCommandLine>nmake -f ..\..\source\rococo\rococo.build.final.fast\makefile.mak rebuild CONFIG=$(Configuration)  BIN=$(OutDir)</NMakeBuildCommandLine>
     <NMakeReBuildCommandLine>nmake -nologo -f ..\..\source\rococo\rococo.build.final.fast\makefile.mak rebuild CONFIG=$(Configuration) BIN=$(OutDir)</NMakeReBuildCommandLine>
-    <NMakeCleanCommandLine>nmake -nologo -f ..\..\source\rococo\rococo.build.final.fast\makefile.mak CONFIG=$(Configuration) BIN=$(OutDir)</NMakeCleanCommandLine>
+    <NMakeCleanCommandLine>nmake -nologo -f ..\..\source\rococo\rococo.build.final.fast\makefile.mak clean CONFIG=$(Configuration) BIN=$(OutDir)</NMakeCleanCommandLine>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>

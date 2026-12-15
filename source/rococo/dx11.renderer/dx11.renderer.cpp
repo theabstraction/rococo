@@ -31,6 +31,7 @@
 static_assert(sizeof(Rococo::Graphics::ObjectInstance) % 16 == 0);
 static_assert(sizeof(Rococo::Graphics::GuiScale) % 16 == 0);
 static_assert(sizeof(Rococo::Graphics::GlobalState) % 16 == 0);
+static_assert(sizeof(Rococo::Graphics::AOConstants) % 16 == 0);
 
 namespace Rococo::DX11
 {
@@ -46,6 +47,7 @@ using namespace Rococo::DX11;
 using namespace Rococo::Reflection;
 using namespace Rococo::Graphics;
 using namespace Rococo::Graphics::Textures;
+using namespace Rococo::Strings;
 
 class DX11AppRenderer :
 	public IDX11Renderer,
@@ -64,6 +66,10 @@ private:
 	IDXGIFactory1& factory;
 	AutoFree<IExpandingBuffer> scratchBuffer;
 	const UINT adapterIndex;
+	IShaderOptions& shaderOptions;
+
+	// The last value of the shader option "ambientOcclusion" that was applied, so that the option only overrides SetAmbientOcclusion when it changes
+	HString lastAmbientOcclusionOption;
 
 	AutoFree<IDX11TextureManager> textureManager;
 	AutoFree<IDX11Meshes> meshes;
@@ -83,6 +89,12 @@ private:
 	std::vector<UINT> boundVertexBufferOffsets;
 
 	AutoFree<IDX11Pipeline> pipeline;
+
+	// The GPU particle system, see dx11.gpu.particles.cpp
+	AutoFree<IDX11GPUParticles> gpuParticles;
+
+	// Copies render targets into images for debuggers, see dx11.snapshots.cpp
+	AutoFree<IDX11SnapshotsSupervisor> snapshots;
 
 	size_t EnumerateScreenModes(Rococo::Function<void(const ScreenMode&)> onMode) override
 	{
@@ -146,14 +158,22 @@ private:
 		return uniqueModes.size();
 	}
 
+	// The RAL interface does not name its buffers, so the debug layer names are made of a creation number and the size of the elements.
+	// Match the element size to the sizeof in the RAL code to find the owner of a leaked buffer. The number is only used by debug builds
+	uint32 nRALBuffersCreated = 0;
+
 	IRALVertexDataBuffer* CreateDynamicVertexBuffer(size_t sizeofStruct, size_t nElements) override
 	{
-		return new DX11_RAL_DynamicVertexBuffer(device, dc, sizeofStruct, nElements);
+		char debugName[96];
+		SafeFormat(debugName, "RAL dynamic vertex buffer %u (%llu bytes x %llu)", nRALBuffersCreated++, (unsigned long long) sizeofStruct, (unsigned long long) nElements);
+		return new DX11_RAL_DynamicVertexBuffer(device, dc, sizeofStruct, nElements, debugName);
 	}
 
 	IRALConstantDataBuffer* CreateConstantBuffer(size_t sizeofStruct, size_t nElements) override
 	{
-		return new DX11_RALConstantBuffer(device, dc, sizeofStruct, nElements);
+		char debugName[96];
+		SafeFormat(debugName, "RAL constant buffer %u (%llu bytes x %llu)", nRALBuffersCreated++, (unsigned long long) sizeofStruct, (unsigned long long) nElements);
+		return new DX11_RALConstantBuffer(device, dc, sizeofStruct, nElements, debugName);
 	}
 
 	ITextureManager& RALTextures() override
@@ -228,7 +248,7 @@ private:
 				{1,1}, {1,-1}, {-1,-1}
 			};
 
-			unitSquare = CreateImmutableVertexBuffer(device, vertices, 6);
+			unitSquare = CreateImmutableVertexBuffer(device, vertices, 6, "Filler unit square");
 		}
 
 		if (!fillerRasterizering)
@@ -247,6 +267,7 @@ private:
 			ZeroMemory(&desc, sizeof(desc));
 			desc.DepthFunc = D3D11_COMPARISON_ALWAYS;
 			VALIDATEDX11(device.CreateDepthStencilState(&desc, &fillerDepthStencilState));
+			NameDX11Object(fillerDepthStencilState, "Filler depth stencil state");
 		}
 
 		if (!shaders->UseShaders(vsFillerId, pixelShaderId))
@@ -375,9 +396,9 @@ private:
 		m.alphaBlending = alphaBlending;
 	}
 
-	void SetBoneMatrix(uint32 index, cr_m4x4 m) override
+	void SetBonePalette(const Matrix4x4* matrices, uint32 count) override
 	{
-		pipeline->SetBoneMatrix(index, m);
+		pipeline->SetBonePalette(matrices, count);
 	}
 
 public:
@@ -387,6 +408,7 @@ public:
 		installation(_factory.installation), 
 		device(_factory.device), dc(_factory.dc), factory(_factory.factory),
 		adapterIndex(_factory.adapterIndex),
+		shaderOptions(options),
 		scratchBuffer(CreateExpandingBuffer(64_kilobytes)),
 		textureManager(CreateTextureManager(installation, device, dc, *this)),
 		meshes(CreateMeshManager(device, dc)),
@@ -395,6 +417,8 @@ public:
 		RenderBundle bundle{ installation, *this, *this, *shaders, *textureManager, *meshes, *this, *this, device, dc, *this, *this };
 
 		pipeline = CreateDX11Pipeline(bundle);
+		gpuParticles = CreateGPUParticles(device, dc, installation);
+		snapshots = CreateSnapshots(device, dc, *textureManager);
 		lastTick = Time::TickCount();
 	}
 
@@ -458,10 +482,41 @@ public:
 		}
 	} textureVenue;
 
-	virtual IMathsVenue* TextureVenue()
+	IMathsVenue* TextureVenue() override
 	{
 		textureVenue.This = this;
 		return &textureVenue;
+	}
+
+	void ShowBorderlessFullscreenWindow() override
+	{
+		if (IsFullscreen())
+		{
+			SwitchToWindowMode();
+		}
+
+		HWND hWnd = currentWindowBacking->Window();
+
+		auto style = GetWindowLongPtrA(hWnd, GWL_STYLE);
+		style &= ~WS_CAPTION;
+		SetWindowLongPtrA(hWnd, GWL_STYLE, style);
+		ShowWindow(hWnd, SW_MAXIMIZE);
+	}
+
+	void ShowBorderedFullscreenWindow() override
+	{
+		if (IsFullscreen())
+		{
+			SwitchToWindowMode();
+		}
+
+		HWND hWnd = currentWindowBacking->Window();
+
+		auto style = GetWindowLongPtrA(hWnd, GWL_STYLE);
+		style |= WS_CAPTION;
+		SetWindowLongPtrA(hWnd, GWL_STYLE, style);
+
+		ShowWindow(hWnd, SW_SHOWDEFAULT);
 	}
 
 	void ShowTextureVenue(IMathsVisitor& visitor)
@@ -516,14 +571,14 @@ public:
 		pipeline->ShowVenue(visitor);
 	}
 
-	IMathsVenue* Venue()
+	IMathsVenue* Venue() override
 	{
 		return this;
 	}
 
 	bool isFullScreen = false;
 
-	void ShowWindowVenue(IMathsVisitor& visitor)
+	void ShowWindowVenue(IMathsVisitor& visitor) override
 	{
 		if (currentWindowBacking)
 		{
@@ -532,7 +587,7 @@ public:
 		}
 	}
 
-	void Free()
+	void Free() override
 	{
 		delete this;
 	}
@@ -664,6 +719,16 @@ public:
 		return pipeline->RALPipeline().Particles();
 	}
 
+	IGPUParticles& GPUParticles() override
+	{
+		return *gpuParticles;
+	}
+
+	void RenderGPUParticles(IGBuffers* G, const Matrix4x4& worldToScreen) override
+	{
+		gpuParticles->Render(G, worldToScreen);
+	}
+
 	void RenderToBackBufferAndPresent(IScene& scene) override
 	{
 		if (!BackBuffer())
@@ -681,6 +746,8 @@ public:
 		{
 			return;
 		}
+
+		SyncAmbientOcclusionWithShaderOptions();
 
 		pipeline->RALPipeline().RenderLayers(metrics, scene);
 
@@ -715,6 +782,147 @@ public:
 		}
 	}
 
+	void SetAmbientOcclusion(const AmbientOcclusionSettings& settings) override
+	{
+		pipeline->RALPipeline().SetAmbientOcclusion(settings);
+	}
+
+	AmbientOcclusionSettings GetAmbientOcclusion() override
+	{
+		return pipeline->RALPipeline().GetAmbientOcclusion();
+	}
+
+	void SetPostProcessing(const PostProcessSettings& settings) override
+	{
+		pipeline->RALPipeline().SetPostProcessing(settings);
+	}
+
+	PostProcessSettings GetPostProcessing() override
+	{
+		return pipeline->RALPipeline().GetPostProcessing();
+	}
+
+	void SetLighting(const LightingSettings& settings) override
+	{
+		pipeline->RALPipeline().SetLighting(settings);
+	}
+
+	LightingSettings GetLighting() override
+	{
+		return pipeline->RALPipeline().GetLighting();
+	}
+
+	void SetFog(const FogSettings& settings) override
+	{
+		pipeline->RALPipeline().SetFog(settings);
+	}
+
+	FogSettings GetFog() override
+	{
+		return pipeline->RALPipeline().GetFog();
+	}
+
+	void SetAntiAliasing(const AntiAliasingSettings& settings) override
+	{
+		pipeline->RALPipeline().SetAntiAliasing(settings);
+	}
+
+	AntiAliasingSettings GetAntiAliasing() override
+	{
+		return pipeline->RALPipeline().GetAntiAliasing();
+	}
+
+	void SetRenderScale(const RenderScaleSettings& settings) override
+	{
+		pipeline->RALPipeline().SetRenderScale(settings);
+	}
+
+	RenderScaleSettings GetRenderScale() override
+	{
+		return pipeline->RALPipeline().GetRenderScale();
+	}
+
+	void SetShadows(const ShadowSettings& settings) override
+	{
+		pipeline->RALPipeline().SetShadows(settings);
+	}
+
+	ShadowSettings GetShadows() override
+	{
+		return pipeline->RALPipeline().GetShadows();
+	}
+
+	void SetReflectionCube(const ReflectionCubeSettings& settings) override
+	{
+		pipeline->RALPipeline().SetReflectionCube(settings);
+	}
+
+	ReflectionCubeSettings GetReflectionCube() override
+	{
+		return pipeline->RALPipeline().GetReflectionCube();
+	}
+
+	void SetFluid(const FluidSettings& settings) override
+	{
+		pipeline->RALPipeline().SetFluid(settings);
+	}
+
+	FluidSettings GetFluid() override
+	{
+		return pipeline->RALPipeline().GetFluid();
+	}
+
+	void SetReflectionSource(IReflectionSource* source) override
+	{
+		pipeline->RALPipeline().SetReflectionSource(source);
+	}
+
+	// Applies the shader option "ambientOcclusion" when its value changes, so that config_mplat.sxy or any script can switch AO with (shaders.Set "ambientOcclusion" "Debug"), "On" or "Off"
+	void SyncAmbientOcclusionWithShaderOptions()
+	{
+		for (size_t i = 0; i < shaderOptions.NumberOfOptions(); ++i)
+		{
+			cstr interfaceName = nullptr;
+			cstr className = nullptr;
+			shaderOptions.GetOption(i, OUT interfaceName, OUT className);
+
+			if (interfaceName == nullptr || className == nullptr || !Strings::Eq(interfaceName, "ambientOcclusion"))
+			{
+				continue;
+			}
+
+			if (lastAmbientOcclusionOption.length() > 0 && Strings::Eq(className, lastAmbientOcclusionOption.c_str()))
+			{
+				return;
+			}
+
+			// Recorded before validation, so a bad value throws once rather than every frame
+			lastAmbientOcclusionOption = className;
+
+			AmbientOcclusionSettings settings = GetAmbientOcclusion();
+
+			if (Strings::Eq(className, "Off"))
+			{
+				settings.mode = EAmbientOcclusionMode::Off;
+			}
+			else if (Strings::Eq(className, "On"))
+			{
+				settings.mode = EAmbientOcclusionMode::On;
+			}
+			else if (Strings::Eq(className, "Debug"))
+			{
+				settings.mode = EAmbientOcclusionMode::Debug;
+			}
+			else
+			{
+				Throw(0, "%s: shader option ambientOcclusion was '%s'. Use Off, On or Debug", __ROCOCO_FUNCTION__, className);
+			}
+
+			SetAmbientOcclusion(settings);
+			return;
+		}
+	}
+
 	void SetCursorVisibility(bool isVisible) override
 	{
 		if (currentWindowBacking)
@@ -734,12 +942,17 @@ public:
 		pipeline->RegisterSubsystem(monitor, rendererId);
 	}
 
+	IRenderTargetSnapshots& Snapshots() override
+	{
+		return *snapshots;
+	}
+
 	[[nodiscard]] cstr SubsystemName() const override
 	{
 		return "DX11AppRenderer";
 	}
 
-	IReflectionTarget* ReflectionTarget()
+	IReflectionTarget* ReflectionTarget() override
 	{
 		return this;
 	}

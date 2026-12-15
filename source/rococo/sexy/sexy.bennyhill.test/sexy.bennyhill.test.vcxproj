@@ -104,6 +104,7 @@
     <None Include="tests\nullinterface.and.factory.sxh" />
     <None Include="tests\nullinterface.sxh" />
     <None Include="tests\parseenum.sxh" />
+    <None Include="tests\parseenum2.sxh" />
     <None Include="tests\returninterface.sxh" />
     <None Include="tests\settermethod.sxh" />
     <None Include="tests\simplestmethod.sxh" />

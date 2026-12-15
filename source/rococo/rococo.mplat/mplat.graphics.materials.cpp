@@ -1,11 +1,13 @@
 #include <3D\rococo.material-builder.h>
 #include <mplat/mplat.events.h>
 #include <rococo.renderer.h>
+#include <rococo.renderer.textures.h>
 #include <rococo.io.h>
 #include <rococo.os.h>
 #include <rococo.strings.h>
 #include <vector>
 #include <rococo.hashtable.h>
+#include <rococo.functional.h>
 #include "..\rococo.mplat\code-gen\Rococo.Graphics.IShaderOptionsConfig.sxh.h"
 
 using namespace Rococo;
@@ -86,108 +88,86 @@ namespace Rococo::Graphics
 			return renderer.Textures().CubeTextures().CreateCubeTexture(folder, extension);
 		}
 
-		void LoadMaterialArray(const fstring& folder, int32 txWidth) override
+		void BuildPaths(const wchar_t* ext, std::vector<HString>& paths, const fstring& folder)
 		{
-			struct : public IEventCallback<IO::FileItemData>, IMaterialTextureArrayBuilder
+			auto& installation = renderer.Installation();
+			
+			struct PathBuilder : public IEventCallback<IO::FileItemData>
 			{
-				int32 txWidth;
-				std::vector<HString> filenames;
-				IO::IInstallation* installation;
-				AutoFree<IExpandingBuffer> buffer = CreateExpandingBuffer(4_megabytes);
-				Events::IPublisher* publisher;
-				MaterialBuilder* This;
-
-				char pingPath[IO::MAX_PATHLEN];
-				wchar_t sysSearchPath[IO::MAX_PATHLEN];
+				std::vector<HString>& filenames;
+				IO::IInstallation& installation;
+				const wchar_t* legalExt;
 
 				void OnEvent(IO::FileItemData& item) override
 				{
 					if (item.isDirectory) return;
 
-					auto ext = GetFileExtension(item.itemRelContainer);
-					if (Eq(ext, L".jpeg") || Eq(ext, L".jpg") || Eq(ext, L"tif") || Eq(ext, L"tiff"))
+					const wchar_t* ext = GetFileExtension(item.itemRelContainer);
+					if (Eq(ext, legalExt))
 					{
 						U8FilePath pingName;
-						installation->ConvertSysPathToPingPath(item.fullPath, pingName);
+						installation.ConvertSysPathToPingPath(item.fullPath, pingName);
 						filenames.push_back((cstr)pingName);
 					}
 				}
 
-				size_t Count() const override
+				PathBuilder(std::vector<HString>& _paths, IO::IInstallation& _installation): filenames(_paths), installation(_installation)
 				{
-					return filenames.size();
+
 				}
+			} addPathToBuilder (paths, installation);
 
-				int32 TexelWidth() const override
-				{
-					return txWidth;
-				}
-
-				void LoadTextureForIndex(size_t index, IEventCallback<MaterialTextureArrayBuilderArgs>& onLoad) override
-				{
-					auto path = filenames[index].c_str();
-
-					Events::BusyEvent be;
-					be.isNowBusy = true;
-					be.message = "Loading textures";
-					Format(be.pingPath, "%s", path);
-					publisher->Publish(be, Rococo::Events::evBusy);
-
-					installation->LoadResource(path, *buffer, 64_megabytes);
-					MaterialTextureArrayBuilderArgs args{ *buffer, path };
-					onLoad.OnEvent(args);
-				}
-			} materialIndex;
-
-			// First thing we do is build up a list of filenames for each material
-			materialIndex.txWidth = txWidth;
-			materialIndex.installation = &renderer.Installation();
-			materialIndex.publisher = &publisher;
-			materialIndex.This = this;
-
-			SafeFormat(materialIndex.pingPath, IO::MAX_PATHLEN, "%s", folder.buffer);
+			addPathToBuilder.legalExt = ext;
 
 			WideFilePath sysPath;
-			materialIndex.installation->ConvertPingPathToSysPath(materialIndex.pingPath, sysPath);
+			installation.ConvertPingPathToSysPath(folder, sysPath);
+			IO::ForEachFileInDirectory(sysPath, addPathToBuilder, true);
+		}
 
-			swprintf_s(materialIndex.sysSearchPath, IO::MAX_PATHLEN, L"%s", sysPath.buf);
+		void LoadMaterialArray(const fstring& folder) override
+		{
+			Events::BusyEvent beStart;
+			beStart.isNowBusy = true;
+			beStart.message = "Loading textures";
+			Format(beStart.pingPath, "%s", folder.buffer);
+			publisher.Publish(beStart, Rococo::Events::evBusy);
 
-			IO::ForEachFileInDirectory(sysPath, materialIndex, true);
+			std::vector<HString> materialPingPaths;
+			BuildPaths(L".sexml", materialPingPaths, folder);
 
-			if (materialIndex.filenames.empty()) return;
+			renderer.Materials().ClearMaterials();
+				
+			for (auto& pingPath : materialPingPaths)
+			{
+				renderer.Materials().LoadMaterialTextureFile(pingPath);
+			}
 
-			Events::BusyEvent be;
-			be.isNowBusy = true;
-			be.message = "Loading textures";
-			be.pingPath.buf[0] = 0;
-			publisher.Publish(be, Rococo::Events::evBusy);
+			renderer.Materials().CommitMaterials();
 
-			// Then we tell the renderer to open the files by index
-			renderer.Materials().LoadMaterialTextureArray(materialIndex);
-
-			be.isNowBusy = false;
-			be.message = "";
-			be.pingPath.buf[0] = 0;
-			publisher.Publish(be, Rococo::Events::evBusy);
+			Events::BusyEvent beEnd;
+			beEnd.isNowBusy = false;
+			beEnd.message = "";
+			beEnd.pingPath.buf[0] = 0;
+			publisher.Publish(beEnd, Rococo::Events::evBusy);
 
 			RefreshCategories();
 		}
 
 		std::unordered_map<MaterialCategory, std::vector<MaterialId>> categories;
 
-		stringmap<MaterialCategory> subdirToCatEnum =
+		stringmap<MaterialCategory> catEnum =
 		{
-			{ "/wood/", MaterialCategory::Wood },
-			{ "/stone/", MaterialCategory::Stone },
-			{ "/rock/", MaterialCategory::Rock },
-			{ "/metal/", MaterialCategory::Metal },
-			{ "/marble/", MaterialCategory::Marble }
+			{ "wood", MaterialCategory::Wood },
+			{ "stone", MaterialCategory::Stone },
+			{ "rock", MaterialCategory::Rock },
+			{ "metal", MaterialCategory::Metal },
+			{ "marble", MaterialCategory::Marble }
 		};
 
-		MaterialCategory GetMaterialCateogry(MaterialId id)
+		MaterialCategory GetMaterialCateogry(MaterialId id) override
 		{
 			cstr name = renderer.Materials().GetMaterialTextureName(id);
-			for (auto& j : subdirToCatEnum)
+			for (auto& j : catEnum)
 			{
 				if (strstr(name, j.first))
 				{
@@ -196,6 +176,47 @@ namespace Rococo::Graphics
 			}
 
 			return MaterialCategory::Marble; // all that is not anythng is marble
+		}
+
+		float GetColourTextureSliceIndex(Rococo::Graphics::MaterialId id) override
+		{
+			TextureSliceId index = renderer.Materials().GetMaterialColourTextureIndex(id);
+			return index.ToFloat();
+		}
+
+		float GetNormalTextureSliceIndex(Rococo::Graphics::MaterialId id) override
+		{
+			TextureSliceId index = renderer.Materials().GetMaterialNormalTextureIndex(id);
+			return index.ToFloat();
+		}
+
+		void AddMaterialToCategory(MaterialId id) 
+		{
+			cstr name = renderer.Materials().GetMaterialTextureName(id);
+			if (!name)
+			{
+				return;
+			}
+
+			cstr firstDot = ForwardFind('.', Substring::ToSubstring(name));
+			Substring scategory = { name, firstDot };
+
+			char category[64];
+			scategory.CopyWithTruncate(category, sizeof category);
+			
+			auto i = catEnum.find(category);
+			if (i == catEnum.end())
+			{
+				return;
+			}
+				
+			auto c = categories.find(i->second);
+			if (c == categories.end())
+			{
+				c = categories.insert(std::make_pair(i->second, std::vector<MaterialId>())).first;
+			}
+
+			c->second.push_back(id);			
 		}
 
 		void RefreshCategories()
@@ -208,33 +229,12 @@ namespace Rococo::Graphics
 			auto content = renderer.Installation().Content();
 			UNUSED(content);
 
-			for (size_t i = 0; i < metrics.NumberOfElements; ++i)
-			{
-				auto id = MaterialId((int32)i);
-				cstr name = renderer.Materials().GetMaterialTextureName(id);
-				if (name)
+			renderer.Materials().ForEachMaterial(
+				[this](MaterialId id)
 				{
-					char fullname[IO::MAX_PATHLEN];
-					SafeFormat(fullname, IO::MAX_PATHLEN, "%s", name);
-					IO::ToUnixPath(fullname);
-					cstr subpath = fullname;
-
-					for (auto& j : subdirToCatEnum)
-					{
-						if (strstr(subpath, j.first))
-						{
-							auto c = categories.find(j.second);
-							if (c == categories.end())
-							{
-								c = categories.insert(std::make_pair(j.second, std::vector<MaterialId>())).first;
-							}
-
-							c->second.push_back(id);
-							break;
-						}
-					}
+					AddMaterialToCategory(id);
 				}
-			}
+			);
 		}
 
 		int32 CountMaterialsInCategory(Rococo::Graphics::MaterialCategory category) override
@@ -282,6 +282,22 @@ namespace Rococo::Graphics
 		void Free() override
 		{
 			delete this;
+		}
+
+		MaterialId PopulateRandomMaterialTextures(MaterialCategory category, MaterialVertexData& mvd) override
+		{
+			auto id = GetRandomMaterialId(category);
+			mvd.txColourId = TextureSliceId{ GetColourTextureSliceIndex(id) };
+			mvd.txNormalId = TextureSliceId{ GetNormalTextureSliceIndex(id) };
+			return id;
+		}
+
+		MaterialId PopulateMaterialTextures(MaterialCategory category, int32 index, MaterialVertexData& mvd) override
+		{
+			auto id = GetMaterialId(category, index);
+			mvd.txColourId = TextureSliceId{ GetColourTextureSliceIndex(id) };
+			mvd.txNormalId = TextureSliceId{ GetNormalTextureSliceIndex(id) };
+			return id;
 		}
 	};
 }

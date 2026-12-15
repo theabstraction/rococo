@@ -37,6 +37,7 @@ namespace Rococo
 
          ID3D11DepthStencilState* dss = nullptr;
          VALIDATEDX11(device.CreateDepthStencilState(&desc, &dss));
+         NameDX11Object(dss, "ObjectDepthStencilState");
          return dss;
       }
 
@@ -50,6 +51,7 @@ namespace Rococo
 		  
 		  ID3D11DepthStencilState* dss = nullptr;
 		  VALIDATEDX11(device.CreateDepthStencilState(&desc, &dss));
+		  NameDX11Object(dss, "ObjectDepthStencilState NoWrite");
 		  return dss;
 	  }
 
@@ -63,6 +65,7 @@ namespace Rococo
 
 		  ID3D11DepthStencilState* dss = nullptr;
 		  VALIDATEDX11(device.CreateDepthStencilState(&desc, &dss));
+		  NameDX11Object(dss, "NoDepthCheckOrWrite");
 		  return dss;
 	  }
 
@@ -73,6 +76,7 @@ namespace Rococo
 		 desc.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
          ID3D11DepthStencilState* dss = nullptr;
          VALIDATEDX11(device.CreateDepthStencilState(&desc, &dss));
+         NameDX11Object(dss, "GuiDepthStencilState");
          return dss;
       }
    } // DX11

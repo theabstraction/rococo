@@ -13,7 +13,11 @@
 #include <rococo.strings.h>
 #include <rococo.time.h>
 
+#include <atomic>
+#include <string.h>
 #include <vector>
+
+#include "rococo.audio.internal.h"
 
 using namespace Rococo;
 using namespace Rococo::IO;
@@ -184,7 +188,12 @@ namespace AudioAnon
 		(*ppType)->AddRef();
 	}
 
-	void PopulateMediaBufferWithFileData(IAudioInstallationSupervisor& installation, cstr utf8Path, IMFMediaBuffer& buffer)
+	// The music decoder takes whole tracks; the sample loader's buffer is smaller, as samples are decoded whole into memory
+	enum { MAX_MP3_MUSIC_FILE_BYTES = 128_megabytes, MAX_MP3_SAMPLE_FILE_BYTES = 4_megabytes };
+
+	// Loads the file into [buffer], which must have been created with a capacity of [maxBytes]. [user] names the decoder in the error message.
+	// The decoder's input type is fixed at [requiredSampleRate] and [requiredChannels], so the file's first frame must match (review #24)
+	void PopulateMediaBufferWithFileData(IAudioInstallationSupervisor& installation, cstr utf8Path, IMFMediaBuffer& buffer, DWORD maxBytes, cstr user, uint32 requiredSampleRate, uint32 requiredChannels)
 	{
 		struct OnLoad : IO::ILoadEventsCallback
 		{
@@ -194,8 +203,11 @@ namespace AudioAnon
 			BYTE* data = NULL;
 			int64 fileLength = -1;
 			bool isLocked = false;
+			DWORD maxBytes;
+			cstr utf8Path;
+			cstr user;
 
-			OnLoad(IMFMediaBuffer& _buffer): buffer(_buffer)
+			OnLoad(IMFMediaBuffer& _buffer, DWORD _maxBytes, cstr _utf8Path, cstr _user): buffer(_buffer), maxBytes(_maxBytes), utf8Path(_utf8Path), user(_user)
 			{
 
 			}
@@ -207,9 +219,9 @@ namespace AudioAnon
 
 			void OnFileOpen(int64 fileLength) override
 			{
-				if (fileLength > (int64) 128_megabytes)
+				if (fileLength > (int64) maxBytes)
 				{
-					Throw(0, "The MP3 decoder has a limit of 128 megabytes");
+					Throw(0, "%s is %lld bytes. The %s takes MP3 files of up to %u bytes (%u MB)", utf8Path, fileLength, user, maxBytes, maxBytes / (1024 * 1024));
 				}
 
 				this->fileLength = fileLength;
@@ -230,13 +242,20 @@ namespace AudioAnon
 					Throw(0, "reader.ReadData(...) did not read the expected buffer size");
 				}
 			}
-		} cb(buffer);
+		} cb(buffer, maxBytes, utf8Path, user);
 
 		ErrorCode errorCode;
 		if (!installation.TryLoadResource(utf8Path, cb, OUT errorCode))
 		{
 			ThrowMissingResourceFile(errorCode, "Could not load MP3 file", utf8Path);
 		}
+
+		if (!cb.isLocked)
+		{
+			Throw(0, "%s: %s was not opened", __ROCOCO_FUNCTION__, utf8Path);
+		}
+
+		Internal::ValidateMP3Format(utf8Path, cb.data, cb.currentLength, requiredSampleRate, requiredChannels, user);
 	}
 
 	bool IsPCMWithSpecifiedChannelCount(IMFMediaType& type, uint32 matchSampleRate, int channelCount)
@@ -337,7 +356,6 @@ namespace AudioAnon
 
 	struct AudioDecoder : IAudioDecoder, OS::IThreadJob
 	{
-		enum { MAX_MP3_SIZE = 128_megabytes };
 		IAudioInstallationSupervisor& installation;
 		AutoRelease<IMFMediaBuffer> mp3Buffer;
 		AutoRelease<IMFSample> mp3Sample;
@@ -351,19 +369,23 @@ namespace AudioAnon
 		DWORD inputId = 0;
 		DWORD outputId = 0;
 
-		volatile bool isStreaming = false;
+		// Shared between the decoder thread and the XAudio2 thread (GetOutput). Sequentially consistent atomics make the
+		// isStreaming/blockLock handshake in RunThread and GetOutput sound: a plain volatile store then load may be reordered
+		std::atomic<bool> isStreaming = false;
 
 		double lastLoadCostMS = 0;
 
 		AutoFree<OS::IThreadSupervisor> thread;
 
+		// Written by the caller of StreamInputFile, read by the decoder thread, under nextMusicFileSync
 		U8FilePath nextMusicFile;
-		volatile int64 currentIndex = 0;
-		volatile int64 nextIndex = 0;
+		AutoFree<OS::ICriticalSection> nextMusicFileSync;
+		std::atomic<int64> currentIndex = 0;
+		std::atomic<int64> nextIndex = 0;
 
-		volatile int64 blockLock = 0;
+		std::atomic<int64> blockLock = 0;
 
-		AudioDecoder(IAudioInstallationSupervisor& _installation, uint32 outputSampleDelta): installation(_installation)
+		AudioDecoder(IAudioInstallationSupervisor& _installation, uint32 outputSampleDelta): installation(_installation), nextMusicFileSync(OS::CreateCriticalSection())
 		{
 			transform = CreateMP32TransformerWith1InputAnd1OutputStream();
 			
@@ -378,7 +400,7 @@ namespace AudioAnon
 				Throw(hr, "%s: transform->GetStreamIDs(1, &inputId, 1, &outputId);", __ROCOCO_FUNCTION__);
 			}
 
-			VALIDATE(hr = MFCreateMemoryBuffer(MAX_MP3_SIZE, &mp3Buffer));
+			VALIDATE(hr = MFCreateMemoryBuffer(MAX_MP3_MUSIC_FILE_BYTES, &mp3Buffer));
 			VALIDATE(hr = MFCreateSample(&mp3Sample));
 			VALIDATE(hr = mp3Sample->AddBuffer(mp3Buffer));
 			VALIDATE(hr = MFCreateMemoryBuffer(outputSampleDelta * sizeof(StereoSample_INT16), &pcmBuffer));
@@ -426,9 +448,11 @@ namespace AudioAnon
 
 		void StreamInputFile(cstr path) override
 		{
+			nextMusicFileSync->Lock();
 			CopyString(nextMusicFile.buf, U8FilePath::CAPACITY, path);
 			nextIndex++;
-			
+			nextMusicFileSync->Unlock();
+
 			OS::WakeUp(*thread);
 		}
 
@@ -444,16 +468,13 @@ namespace AudioAnon
 			}
 			catch (IException& ex)
 			{
-				if (ex.StackFrames())
-				{
-					// Assume we were given an exception with detailed stack info because a serious problem occured, in which case it may be deep API and missing the resource name
-					Throw(ex.ErrorCode(), "AudioDecoder(MP3).StreamInputFile(%s) failed:\n %s", utf8Path, ex.Message());
-				}
-				else
-				{
-					// stack frames are missing, because we just a missing resource, and we assume that is covered by the exception message
-					throw;
-				}
+				// Report through the thread error list (OS::ThrowOnThreadError, polled by the app each frame) and keep the decoder thread alive for the next SetMP3Music.
+				// Previously the exception escaped RunThread, which ended the thread, and nothing read its error
+				OS::AddThreadError(ex.ErrorCode(), "AudioDecoder(MP3).StreamInputFile(%s) failed:\n %s", utf8Path, ex.Message());
+			}
+			catch (...)
+			{
+				OS::AddThreadError(0, "AudioDecoder(MP3).StreamInputFile(%s) failed with an unknown exception", utf8Path);
 			}
 		}
 		
@@ -461,20 +482,12 @@ namespace AudioAnon
 		{
 			try
 			{
-				PopulateMediaBufferWithFileData(installation, utf8Path, *mp3Buffer);
+				PopulateMediaBufferWithFileData(installation, utf8Path, *mp3Buffer, MAX_MP3_MUSIC_FILE_BYTES, "MP3 music decoder", 44100, 2);
 			}
 			catch (IException& ex)
 			{
-				if (ex.StackFrames())
-				{
-					// Assume we were given an exception with detailed stack info because a serious problem occured, in which case it may be deep API and missing the resource name
-					Throw(ex.ErrorCode(), "%s:\n%s: %s", __ROCOCO_FUNCTION__, utf8Path, ex.Message());
-				}
-				else
-				{
-					// stack frames are missing, because we just a missing resource, and we assume that is covered by the exception message
-					return;
-				}
+				// Previously an exception without stack frames (a missing file) was swallowed here, leaving silence and no error
+				Throw(ex.ErrorCode(), "%s:\n%s: %s", __ROCOCO_FUNCTION__, utf8Path, ex.Message());
 			}
 
 			HRESULT hr;
@@ -500,16 +513,11 @@ namespace AudioAnon
 
 				if (nextIndex > currentIndex)
 				{
-					// Edge case: nextIndex might be updated during the copy of this->nextMusicFile
-					// So after the copy, check the index is what it was at the start of the copy
-
-					for (;;)
-					{
-						int64 n = nextIndex;			
-						nextPath = this->nextMusicFile;
-						currentIndex = nextIndex;
-						if (n == nextIndex) break;
-					}
+					// The lock stops StreamInputFile changing the path and index while they are copied
+					nextMusicFileSync->Lock();
+					nextPath = this->nextMusicFile;
+					currentIndex = nextIndex.load();
+					nextMusicFileSync->Unlock();
 
 					if (!Eq(currentPath, nextPath))
 					{
@@ -520,9 +528,10 @@ namespace AudioAnon
 						{
 							isStreaming = false;
 
-							while ((blockLock % 2) == 1)
+							while ((blockLock.load() % 2) == 1)
 							{
-								// GetOutput is processing
+								// GetOutput is processing. It holds no locks and finishes within one block, so yield rather than spin at time critical priority
+								Sleep(1);
 							}
 						}
 						StreamInputFile_DecoderThread(currentPath);
@@ -545,49 +554,47 @@ namespace AudioAnon
 
 			DWORD status;
 			HRESULT hr = transform->ProcessOutput(0, 1, &buffer, &status);
-			if FAILED(hr)
-			{
-				WriteSilence(output, nSamples);
-				isStreaming = false;
-				state = STREAM_STATE_ERROR;
-			}
 
 			if (buffer.pEvents)
 			{
 				buffer.pEvents->Release();
 			}
 
-			BYTE* pPCMData;
-			DWORD maxLen, currentLen;
-			pcmBuffer->Lock(&pPCMData, &maxLen, &currentLen);
+			uint32 nSamplesWritten;
 
-			DWORD nSamplesToRead = currentLen / sizeof(StereoSample_INT16);
-
-			CopyData(output, pPCMData, Rococo::min((uint32)nSamplesToRead, nSamples));
-
-			pcmBuffer->Unlock();
-
-			if (nSamplesToRead < nSamples)
+			if (FAILED(hr))
 			{
-				WriteSilence(output + nSamplesToRead, nSamples - nSamplesToRead);
-
-				if (nSamplesToRead == 0)
+				// The output buffer still holds the previous block, so it is not read. MF_E_TRANSFORM_NEED_MORE_INPUT is the normal end of the track
+				nSamplesWritten = Internal::CopyDecoderOutput(true, hr == MF_E_TRANSFORM_NEED_MORE_INPUT, nullptr, 0, output, nSamples, OUT state);
+			}
+			else
+			{
+				BYTE* pPCMData;
+				DWORD maxLen, currentLen;
+				if (FAILED(pcmBuffer->Lock(&pPCMData, &maxLen, &currentLen)))
 				{
-					isStreaming = false;
-					state = STREAM_STATE_FINISHED;
-					return 0;
+					nSamplesWritten = Internal::CopyDecoderOutput(true, false, nullptr, 0, output, nSamples, OUT state);
+				}
+				else
+				{
+					nSamplesWritten = Internal::CopyDecoderOutput(false, false, pPCMData, currentLen, output, nSamples, OUT state);
+					pcmBuffer->Unlock();
 				}
 			}
 
-			state = STREAM_STATE_CONTINUE;
-			return nSamplesToRead;
+			if (state == STREAM_STATE_ERROR || state == STREAM_STATE_FINISHED)
+			{
+				isStreaming = false;
+			}
+
+			return nSamplesWritten;
 		}
 
 		uint32 GetOutput(StereoSample_INT16* output, uint32 nSamples, STREAM_STATE& state) override
 		{
 			struct AutoInc
 			{
-				volatile int64& i;
+				std::atomic<int64>& i;
 				~AutoInc()
 				{
 					i++;
@@ -595,7 +602,7 @@ namespace AudioAnon
 			};
 
 			AutoInc inc{ blockLock };
-			blockLock++; // lock is odd
+			blockLock++; // lock is odd. Sequentially consistent, so it is ordered before the isStreaming load below
 
 			// Since this function will be called by an audio thread, blocking objects are prohibited
 			if (isStreaming)
@@ -647,8 +654,7 @@ namespace AudioAnon
 
 			HRESULT hr;
 
-			enum { MAX_MP3_SIZE = 4_megabytes };
-			VALIDATE(hr = MFCreateMemoryBuffer(MAX_MP3_SIZE, &mp3Buffer));
+			VALIDATE(hr = MFCreateMemoryBuffer(MAX_MP3_SAMPLE_FILE_BYTES, &mp3Buffer));
 
 			hr = transformer->GetStreamIDs(1, &inputId, 1, &outputId);
 			if (hr == E_NOTIMPL)
@@ -706,14 +712,33 @@ namespace AudioAnon
 
 		uint32 DecodeAudio(cstr utf8Path, IAudioSample& sample, IAudioSampleEvents& eventHandler, IPCMAudioBufferManager& audioBufferManager) override
 		{
-			UNUSED(sample);
-			UNUSED(eventHandler);
+			// As the ogg loader does: a bad file marks the sample bad. Previously the exception escaped into the sample database thread and ended it,
+			// so no later sample of any type loaded
+			try
+			{
+				uint32 length = DecodeAudioProtected(utf8Path, audioBufferManager);
+				if (length == 0)
+				{
+					eventHandler.MarkBadSample(sample, "The MP3 decoded to no samples");
+				}
+
+				return length;
+			}
+			catch (IException& ex)
+			{
+				eventHandler.MarkBadSample(sample, ex.Message());
+				return 0;
+			}
+		}
+
+		uint32 DecodeAudioProtected(cstr utf8Path, IPCMAudioBufferManager& audioBufferManager)
+		{
 			// Our algorithm expands the mp3 into a scratch buffer. This grows to accomodate the largest decoded MP3 put through the system
 			// The sample we extract copies the relevant portion of the scratch buffer - this way we ensure the minimum of memory fragmentation.
 
 			try
 			{
-				PopulateMediaBufferWithFileData(installation, utf8Path, *mp3Buffer);
+				PopulateMediaBufferWithFileData(installation, utf8Path, *mp3Buffer, MAX_MP3_SAMPLE_FILE_BYTES, "MP3 sample loader", 44100, nChannels);
 			}
 			catch (IException& ex)
 			{
@@ -721,18 +746,21 @@ namespace AudioAnon
 			}
 
 			DWORD length = 0;
-			mp3Buffer->GetCurrentLength(&length);
+			HRESULT hr;
+			VALIDATE(hr = mp3Buffer->GetCurrentLength(&length));
 
 			// Assume 11:1 compression ratio. Increase ratio to 12 to try to minimize resizing
 			DWORD approxDecompressedSize = (length * 12) & (0xFFFFFF00);
 
 			scratchBuffer.resize(approxDecompressedSize);
 
-			HRESULT hr;
 			VALIDATE(hr = transformer->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0));
 			VALIDATE(hr = transformer->ProcessInput(inputId, mp3Sample, 0));
 
-			audioBufferManager.Accept(AudioBufferDescriptor{ nChannels, 16 });
+			if (!audioBufferManager.Accept(AudioBufferDescriptor{ nChannels, 16 }))
+			{
+				Throw(0, "%s: The audio buffer manager rejected %u channel 16-bit PCM", __ROCOCO_FUNCTION__, nChannels);
+			}
 			
 			uint32 cursor = 0;
 
@@ -762,7 +790,7 @@ namespace AudioAnon
 
 				BYTE* pPCMData;
 				DWORD maxLen, currentLen;
-				pcmBuffer->Lock(&pPCMData, &maxLen, &currentLen);
+				VALIDATE(hr = pcmBuffer->Lock(&pPCMData, &maxLen, &currentLen));
 
 				uint32 targetWriteLength = cursor + currentLen;
 				if (targetWriteLength > scratchBuffer.size())
@@ -774,7 +802,7 @@ namespace AudioAnon
 				memcpy(scratchBuffer.data() + cursor, pPCMData, currentLen);
 				cursor += currentLen;
 
-				pcmBuffer->Unlock();	
+				VALIDATE(hr = pcmBuffer->Unlock());
 			}
 
 			PCMAudioLoadingMetrics metrics{ resizeCount };
@@ -805,5 +833,143 @@ namespace Rococo::Audio
 	ILoaderSupervisor* CreateSingleThreadedMP3Loader(IAudioInstallationSupervisor& installation, uint32 nChannels)
 	{
 		return new AudioAnon::MP3Loader(installation, nChannels);
+	}
+}
+
+namespace Rococo::Audio::Internal
+{
+	uint32 CopyDecoderOutput(bool outputFailed, bool endOfStream, const uint8* pcm, uint32 pcmBytes, StereoSample_INT16* output, uint32 nSamples, OUT STREAM_STATE& state)
+	{
+		if (outputFailed)
+		{
+			// Do not touch [pcm]: after a failed ProcessOutput it still holds the previous block, which used to be played a second time
+			AudioAnon::WriteSilence(output, nSamples);
+			state = endOfStream ? STREAM_STATE_FINISHED : STREAM_STATE_ERROR;
+			return 0;
+		}
+
+		uint32 nSamplesAvailable = pcmBytes / sizeof(StereoSample_INT16);
+
+		// Never report more samples than the output buffer holds
+		uint32 nSamplesToCopy = Rococo::min(nSamplesAvailable, nSamples);
+
+		AudioAnon::CopyData(output, (const LPBYTE) pcm, nSamplesToCopy);
+
+		if (nSamplesToCopy < nSamples)
+		{
+			AudioAnon::WriteSilence(output + nSamplesToCopy, nSamples - nSamplesToCopy);
+		}
+
+		if (nSamplesToCopy == 0)
+		{
+			state = STREAM_STATE_FINISHED;
+			return 0;
+		}
+
+		state = STREAM_STATE_CONTINUE;
+		return nSamplesToCopy;
+	}
+
+	struct MP3FrameHeader
+	{
+		uint32 versionBits; // 3 = MPEG-1, 2 = MPEG-2, 0 = MPEG-2.5
+		uint32 sampleRate;
+		uint32 nChannels;
+		uint32 frameLength;
+	};
+
+	// Reads an MPEG audio layer III frame header at [h], which must have 4 readable bytes
+	static bool TryParseMP3FrameHeader(const uint8* h, OUT MP3FrameHeader& header)
+	{
+		if (h[0] != 0xFF || (h[1] & 0xE0) != 0xE0) return false; // 11-bit sync
+
+		uint32 versionBits = (h[1] >> 3) & 3;
+		uint32 layerBits = (h[1] >> 1) & 3;
+		uint32 bitrateIndex = h[2] >> 4;
+		uint32 sampleRateIndex = (h[2] >> 2) & 3;
+		uint32 padding = (h[2] >> 1) & 1;
+		uint32 channelMode = h[3] >> 6;
+
+		if (versionBits == 1) return false; // reserved
+		if (layerBits != 1) return false; // 1 = layer III
+		if (bitrateIndex == 0 || bitrateIndex == 15) return false; // free format and bad
+		if (sampleRateIndex == 3) return false; // reserved
+
+		static const uint32 mpeg1Kbps[16] = { 0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0 };
+		static const uint32 mpeg2Kbps[16] = { 0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0 };
+		static const uint32 mpeg1Rates[3] = { 44100, 48000, 32000 };
+
+		bool isMPEG1 = versionBits == 3;
+		uint32 sampleRate = mpeg1Rates[sampleRateIndex] >> (isMPEG1 ? 0 : (versionBits == 2 ? 1 : 2));
+		uint32 bitrate = 1000 * (isMPEG1 ? mpeg1Kbps[bitrateIndex] : mpeg2Kbps[bitrateIndex]);
+
+		header.versionBits = versionBits;
+		header.sampleRate = sampleRate;
+		header.nChannels = channelMode == 3 ? 1 : 2;
+		header.frameLength = (isMPEG1 ? 144 : 72) * bitrate / sampleRate + padding;
+		return true;
+	}
+
+	bool TryGetMP3Format(const uint8* data, size_t length, OUT MP3StreamFormat& format)
+	{
+		format = { 0, 0 };
+
+		if (!data) return false;
+
+		// Skip ID3v2 tags: 'ID3', version (2 bytes), flags, then a 28-bit syncsafe size that excludes the 10-byte header and any 10-byte footer
+		size_t pos = 0;
+		while (pos + 10 <= length && data[pos] == 'I' && data[pos + 1] == 'D' && data[pos + 2] == '3')
+		{
+			const uint8* tag = data + pos;
+			size_t tagSize = ((size_t)(tag[6] & 0x7F) << 21) | ((size_t)(tag[7] & 0x7F) << 14) | ((size_t)(tag[8] & 0x7F) << 7) | (size_t)(tag[9] & 0x7F);
+			bool hasFooter = (tag[5] & 0x10) != 0;
+			pos += 10 + tagSize + (hasFooter ? 10 : 0);
+		}
+
+		// The first header that is followed by a matching header one frame later. A header in the last frame of the data is accepted on its own
+		for (; pos + 4 <= length; pos++)
+		{
+			MP3FrameHeader header;
+			if (!TryParseMP3FrameHeader(data + pos, OUT header))
+			{
+				continue;
+			}
+
+			size_t next = pos + header.frameLength;
+			if (next + 4 <= length)
+			{
+				MP3FrameHeader nextHeader;
+				if (!TryParseMP3FrameHeader(data + next, OUT nextHeader) || nextHeader.versionBits != header.versionBits || nextHeader.sampleRate != header.sampleRate)
+				{
+					continue;
+				}
+			}
+			else if (next > length)
+			{
+				// The frame runs past the end of the data, so this is not a real header
+				continue;
+			}
+
+			format.sampleRate = header.sampleRate;
+			format.nChannels = header.nChannels;
+			return true;
+		}
+
+		return false;
+	}
+
+	void ValidateMP3Format(cstr path, const uint8* data, size_t length, uint32 requiredSampleRate, uint32 requiredChannels, cstr user)
+	{
+		MP3StreamFormat format;
+		if (!TryGetMP3Format(data, length, OUT format))
+		{
+			Throw(0, "%s: no MPEG audio layer III frame was found. The %s needs MP3 data at %u Hz with %u channel(s)", path, user, requiredSampleRate, requiredChannels);
+		}
+
+		if (format.sampleRate != requiredSampleRate || format.nChannels != requiredChannels)
+		{
+			Throw(0, "%s is %u Hz with %u channel(s). The %s needs %u Hz with %u channel(s), as it does not resample or remix. Re-encode the file",
+				path, format.sampleRate, format.nChannels, user, requiredSampleRate, requiredChannels);
+		}
 	}
 }

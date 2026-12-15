@@ -160,12 +160,13 @@ namespace Rococo::Memory
 
 		void* ModuleAllocate(std::size_t nBytes)
 		{
-			stats.totalAllocationSize += nBytes;
-			stats.totalAllocations++;
-
 			auto* data = allocatorFunctions.Allocate(nBytes);
 
+			// Modules allocate from any thread, so the metrics are only updated under the lock
 			OS::Lock lock(criticalSection);
+
+			stats.totalAllocationSize += nBytes;
+			stats.totalAllocations++;
 
 #ifdef _DEBUG
 			memset(data, 0xCD, nBytes);
@@ -189,9 +190,9 @@ namespace Rococo::Memory
 
 		void ModuleFree(void* buffer)
 		{
-			stats.totalFrees++;
-
 			OS::Lock lock(criticalSection);
+
+			stats.totalFrees++;
 
 			if (buffer)
 			{
@@ -282,9 +283,11 @@ namespace Rococo::Memory
 	template<class T>
 	class FastAllocator
 	{
-		AllocatorFunctions allocatorFunctions;
+		// A reference, not a copy. The module's table starts as the first-time functions, which allocate the DLL allocator on first use, and is overwritten by the functions that use it.
+		// A copy taken at static initialization would stay on the first-time functions, whose deallocator discards the buffer
+		AllocatorFunctions& allocatorFunctions;
 	public:
-		FastAllocator(AllocatorFunctions _allocatorFunctions) : allocatorFunctions(_allocatorFunctions)
+		FastAllocator(AllocatorFunctions& _allocatorFunctions) : allocatorFunctions(_allocatorFunctions)
 		{
 
 		}
@@ -307,9 +310,10 @@ namespace Rococo::Memory
 	template<class T>
 	class DefaultAllocator
 	{
-		AllocatorFunctions allocatorFunctions;
+		// A reference, not a copy. See FastAllocator
+		AllocatorFunctions& allocatorFunctions;
 	public:
-		DefaultAllocator(AllocatorFunctions _allocatorFunctions) : allocatorFunctions(_allocatorFunctions)
+		DefaultAllocator(AllocatorFunctions& _allocatorFunctions) : allocatorFunctions(_allocatorFunctions)
 		{
 
 		}

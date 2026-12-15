@@ -52,7 +52,7 @@
 	// of three rotations is three inverse rotations in reverse order. e.g (Rx.Ry.Rz)' = Rz'.Ry'.Rx'
 	
 	(if ((forwardSpeed != 0) or (straffeSpeed != 0))
-		(Float32 anticlockWiseDegrees = (0 - this.cameraOrientation.bearing))
+		(Degrees anticlockWiseDegrees = (0 - this.cameraOrientation.bearing))
 		
 		(Matrix4x4 rZ)
 		(Sys.Geometry.F32.RotateAboutZ anticlockWiseDegrees rZ)
@@ -222,7 +222,9 @@
 	
 	(IStringBuilder sb = (NewPathBuilder))
 	(sb.SetFormat 0 0 false false)
-	(#build sb "Elevation: " camera.elevation ", Bearing: " camera.bearing)
+	(Float32 elevation = camera.elevation.Value)
+	(Float32 bearing = camera.bearing.Value)
+	(#build sb "Elevation: " elevation ", Bearing: " bearing)
 	
 	(g.DrawText menuRect 0 sb 1 0xFFFFFFFF)
 )

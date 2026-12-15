@@ -8,6 +8,10 @@
 #endif
 
 #include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+#include <ctype.h>
 #include <rococo.functional.h>
 #include <rococo.debugging.h>
 
@@ -143,6 +147,7 @@ namespace StringsAnon
 				va_list args;
 				va_start(args, format);
 				int nChars = SafeVFormat(internalBuffer.data() + startSize, sublen, format, args);
+				va_end(args);
 
 				if (nChars < 0 || nChars >= (sublen - 1))
 				{
@@ -282,15 +287,16 @@ namespace Rococo::Strings
 {
 	char ToHex(int32 c)
 	{
-		static const char* const digits = "01234567890ABCDEF";
+		static const char* const digits = "0123456789ABCDEF";
 		return digits[c & 0xF];
 	}
 
 	ROCOCO_API void AppendAsciiCode(StringBuilder& sb, char c)
 	{
 		char buf[3] = { 0,0,0 };
-		buf[0] = ToHex(c >> 16);
-		buf[1] = ToHex(c);
+		uint8 uc = (uint8)c;
+		buf[0] = ToHex(uc >> 4);
+		buf[1] = ToHex(uc);
 		sb << buf;
 	}
 
@@ -307,8 +313,10 @@ namespace Rococo::Strings
 			case '\r': sb << "&r"; break;
 			case '\n': sb << "&n"; break;
 			case '\t': sb << "&t"; break;
+			case '&': sb << "&&"; break;
+			case '"': sb << "&\""; break;
 			default:
-				if (c < 31 || c > 127)
+				if ((uint8)c < 32 || (uint8)c > 126)
 				{
 					sb << "&x";
 					AppendAsciiCode(sb, c);
@@ -339,23 +347,26 @@ namespace Rococo::Strings
 
 		for (;;)
 		{
-			int count = vsnprintf(buffer.data(), buffer.size(), format, args);
-			if (count >= buffer.size() - 1)
+			va_list argsCopy;
+			va_copy(argsCopy, args);
+			int count = vsnprintf(buffer.data(), buffer.size(), format, argsCopy);
+			va_end(argsCopy);
+
+			if (count < 0)
 			{
-				// Truncated, so double the buffer size and try again
-				buffer.resize(buffer.size() * 2ULL);
-				continue;
+				va_end(args);
+				Throw(0, "vsnprintf failed");
 			}
-			else if (count < 0)
+
+			if ((size_t)count < buffer.size())
 			{
-				Throw(0, "vsnprintf_s failed");
-			}
-			else
-			{
-				// No truncation
 				target = buffer.data();
+				va_end(args);
 				return;
 			}
+
+			// Truncated. count is the exact length required, excluding the terminating nul
+			buffer.resize((size_t)count + 1);
 		}
 	}
 #else
@@ -373,8 +384,13 @@ namespace Rococo::Strings
 		
 		for (;;)
 		{
+			// vsnprintf_s consumes the va_list, so give each attempt its own copy
+			va_list argsCopy;
+			va_copy(argsCopy, args);
 			_set_errno(0);
-			int count = vsnprintf_s(buffer.data(), buffer.size(), _TRUNCATE, format, args);
+			int count = vsnprintf_s(buffer.data(), buffer.size(), _TRUNCATE, format, argsCopy);
+			va_end(argsCopy);
+
 			if (count == -1)
 			{
 				int err;
@@ -383,6 +399,7 @@ namespace Rococo::Strings
 				{
 					char errBuf[256];
 					strerror_s(errBuf, err);
+					va_end(args);
 					Throw(0, "%s returned an error code %d. %s", __ROCOCO_FUNCTION__, err, errBuf);
 				}
 				else // Truncated, so double the buffer size and try again
@@ -394,6 +411,7 @@ namespace Rococo::Strings
 			{
 				// No truncation
 				target = buffer.data();
+				va_end(args);
 				return;
 			}
 		}
@@ -424,6 +442,7 @@ namespace Rococo::Strings
 		va_list args;
 		va_start(args, format);
 		int count = SafeVFormat(path.buf, path.CAPACITY, format, args);
+		va_end(args);
 		if (count == -1)
 		{
 			Throw(0, "%s failed. Buffer length exceeded. Format String: %s", __ROCOCO_FUNCTION__, format);
@@ -436,6 +455,7 @@ namespace Rococo::Strings
 		va_list args;
 		va_start(args, format);
 		int count = SafeVFormat(path.buf, path.CAPACITY, format, args);
+		va_end(args);
 		if (count == -1)
 		{
 			Throw(0, "%s failed. Buffer length exceeded. Format String: %ls", __ROCOCO_FUNCTION__, format);
@@ -486,6 +506,12 @@ namespace Rococo::Strings
 	ROCOCO_API int ForEachOccurence(cr_substring text, cr_substring searchTerm, Rococo::Function<void(cr_substring match)> lambda)
 	{
 		int count = 0;
+
+		if (!searchTerm)
+		{
+			// An empty term matches everywhere without advancing, so it has no occurences
+			return 0;
+		}
 
 		Substring specimen = text;
 		for (;;)
@@ -663,11 +689,21 @@ namespace Rococo::Strings
 		if (!item) return;
 
 		auto len = Length(item);
-		char* stackbuffer = (char*)alloca(len + 1);
-		memcpy_s(stackbuffer, len + 1, item.start, len);
-		stackbuffer[len] = 0;
 
-		populator.Populate(stackbuffer);
+		// Short items are copied to the stack, long items to the heap, so that the stack size does not depend on the input
+		char stackbuffer[256];
+		std::vector<char> heapbuffer;
+		char* buffer = stackbuffer;
+		if (len >= sizeof stackbuffer)
+		{
+			heapbuffer.resize(len + 1);
+			buffer = heapbuffer.data();
+		}
+
+		memcpy(buffer, item.start, len);
+		buffer[len] = 0;
+
+		populator.Populate(buffer);
 	}
 
 	ROCOCO_API cstr ReverseFind(char c, cr_substring token)
@@ -783,10 +819,12 @@ namespace Rococo::Strings
 		va_start(args, format);
 
 #ifdef _WIN32
-		return vprintf_s(format, args);
+		int result = vprintf_s(format, args);
 #else
-		return vprintf(format, args);
+		int result = vprintf(format, args);
 #endif
+		va_end(args);
+		return result;
 	}
 
 #ifdef _WIN32
@@ -875,14 +913,18 @@ namespace Rococo::Strings
 	{
 		va_list args;
 		va_start(args, format);
-		return SafeVFormat(buffer, capacity, format, args);
+		int count = SafeVFormat(buffer, capacity, format, args);
+		va_end(args);
+		return count;
 	}
 
 	ROCOCO_API int SafeFormat(ROCOCO_WIDECHAR* buffer, size_t capacity, crwstr format, ...)
 	{
 		va_list args;
 		va_start(args, format);
-		return SafeVFormat(buffer, capacity, format, args);
+		int count = SafeVFormat(buffer, capacity, format, args);
+		va_end(args);
+		return count;
 	}
 
 	ROCOCO_API int SecureFormat(char* buffer, size_t capacity, const char* format, ...)
@@ -890,6 +932,7 @@ namespace Rococo::Strings
 		va_list args;
 		va_start(args, format);
 		int count = SafeVFormat(buffer, capacity, format, args);
+		va_end(args);
 		if (count == -1)
 		{
 			Throw(0, "SecureFormat failed. Buffer length exceeded. Format String: %s", format);
@@ -902,6 +945,7 @@ namespace Rococo::Strings
 		va_list args;
 		va_start(args, format);
 		int count = SafeVFormat(buffer, capacity, format, args);
+		va_end(args);
 		if (count == -1)
 		{
 			Throw(0, "SecureFormat failed. Buffer length exceeded. Format String: %ls", format);
@@ -917,9 +961,10 @@ namespace Rococo::Strings
 	ROCOCO_API void SplitString(const char* text, size_t length, IStringPopulator& onSubString, cstr delimiter)
 	{
 		if (length == 0) length = rlen(text);
-		size_t bytecount = sizeof(char) * (length + 1);
-		char* buf = (char*)_alloca(bytecount);
-		memcpy_s(buf, bytecount, text, bytecount);
+		// Heap copy, so that the stack size does not depend on the input. Only length chars are read, text[length] need not exist
+		std::vector<char> copy(length + 1);
+		char* buf = copy.data();
+		memcpy(buf, text, length);
 		buf[length] = 0;
 
 		char* next_token = nullptr;
@@ -1007,14 +1052,45 @@ namespace Rococo::Strings
 		return nullptr;
 	}
 
+	// Returns a pointer to the final dot of the filename, or nullptr if the filename has no dot. Dots in directory names are ignored
 	ROCOCO_API cstr GetFileExtension(cstr s)
 	{
-		return GetRightSubstringAfter(s, '.');
+		for (cstr q = GetFinalNull(s); q > s; )
+		{
+			--q;
+
+			if (*q == '/' || *q == '\\')
+			{
+				return nullptr;
+			}
+
+			if (*q == '.')
+			{
+				return q;
+			}
+		}
+
+		return nullptr;
 	}
 
 	ROCOCO_API crwstr GetFileExtension(crwstr s)
 	{
-		return GetRightSubstringAfter(s, L'.');
+		for (crwstr q = GetFinalNull(s); q > s; )
+		{
+			--q;
+
+			if (*q == L'/' || *q == L'\\')
+			{
+				return nullptr;
+			}
+
+			if (*q == L'.')
+			{
+				return q;
+			}
+		}
+
+		return nullptr;
 	}
 
 	ROCOCO_API bool Eq(const char* a, const char* b)
@@ -1031,6 +1107,10 @@ namespace Rococo::Strings
 	{
 		size_t len = strlen(suffix);
 		size_t lenBig = strlen(bigString);
+		if (len > lenBig)
+		{
+			return false;
+		}
 		const char* t = bigString + lenBig - len;
 		return Eq(suffix, t);
 	}
@@ -1039,6 +1119,10 @@ namespace Rococo::Strings
 	{
 		size_t len = strlen(suffix);
 		size_t lenBig = bigString.length;
+		if (len > lenBig)
+		{
+			return false;
+		}
 		const char* t = bigString + lenBig - len;
 		return Eq(suffix, t);
 	}
@@ -1047,6 +1131,10 @@ namespace Rococo::Strings
 	{
 		size_t len = strlen(suffix);
 		size_t lenBig = strlen(bigString);
+		if (len > lenBig)
+		{
+			return false;
+		}
 		const char* t = bigString + lenBig - len;
 
 #ifdef _WIN32
@@ -1092,6 +1180,7 @@ namespace Rococo::Strings
 		va_list args;
 		va_start(args, format);
 		int charsCopied = SafeVFormat(buffer + ulen, capacity - ulen, format, args);
+		va_end(args);
 		if (charsCopied > 0)
 		{
 			length += charsCopied;
@@ -1426,8 +1515,11 @@ namespace Rococo::Strings
 
 		int distance = toupper(source[lenSrc - 1]) == toupper(target[lenTarget - 1]) ? 0 : 1;
 
-		char* sourcePrefix = (char*)alloca(lenSrc);
-		char* targetPrefix = (char*)alloca(lenTarget);
+		// Heap copies, the recursion depth is already lenSrc + lenTarget frames, so the frames should not grow with the input too
+		std::vector<char> sourcePrefixBuffer(lenSrc);
+		std::vector<char> targetPrefixBuffer(lenTarget);
+		char* sourcePrefix = sourcePrefixBuffer.data();
+		char* targetPrefix = targetPrefixBuffer.data();
 
 		memcpy(sourcePrefix, source, lenSrc - 1);
 		memcpy(targetPrefix, target, lenTarget - 1);
@@ -1712,9 +1804,35 @@ namespace Rococo
 
 namespace Rococo::Strings::CLI
 {
+	ROCOCO_API cstr FindCommandLinePrefix(cstr commandLine, const fstring& prefix)
+	{
+		if (commandLine == nullptr || prefix.buffer == nullptr || prefix.length <= 0)
+		{
+			return nullptr;
+		}
+
+		for (cstr p = commandLine; *p != 0; )
+		{
+			cstr hit = strstr(p, prefix);
+			if (hit == nullptr)
+			{
+				return nullptr;
+			}
+
+			if (hit == commandLine || isspace((unsigned char) hit[-1]) || hit[-1] == '"')
+			{
+				return hit;
+			}
+
+			p = hit + 1;
+		}
+
+		return nullptr;
+	}
+
 	ROCOCO_API void GetCommandLineArgument(const fstring& prefix, cstr commandLine, char* buffer, size_t capacity, cstr defaultString)
 	{
-		cstr directive = strstr(commandLine, prefix);
+		cstr directive = FindCommandLinePrefix(commandLine, prefix);
 		if (directive == nullptr)
 		{
 			CopyString(buffer, capacity, defaultString);
@@ -1743,10 +1861,10 @@ namespace Rococo::Strings::CLI
 		{
 			arg.start = directive + prefix.length;
 			cstr p;
-			for (p = arg.start; !isblank(*p) && *p != 0; p++)
+			for (p = arg.start; *p != 0 && !isblank((unsigned char) *p); p++)
 			{
 			}
-			arg.finish = p + 1;
+			arg.finish = p; // finish is exclusive: stop at the blank, do not take it into the value
 		}
 
 		if (arg)
@@ -1757,5 +1875,275 @@ namespace Rococo::Strings::CLI
 		{
 			CopyString(buffer, capacity, defaultString);
 		}
+	}
+}
+
+namespace Rococo::Strings
+{
+	ROCOCO_API char32_t ReadUTF8CodePoint(const char*& p, const char* end)
+	{
+		const char32_t REPLACEMENT_CHARACTER = 0xFFFD;
+
+		if (p >= end)
+		{
+			return REPLACEMENT_CHARACTER;
+		}
+
+		const uint8 lead = (uint8)*p;
+
+		if (lead < 0x80)
+		{
+			p++;
+			return lead;
+		}
+
+		int nContinuationBytes;
+		char32_t codePoint;
+		char32_t minCodePoint;
+
+		if ((lead & 0xE0) == 0xC0)
+		{
+			nContinuationBytes = 1;
+			codePoint = lead & 0x1F;
+			minCodePoint = 0x80;
+		}
+		else if ((lead & 0xF0) == 0xE0)
+		{
+			nContinuationBytes = 2;
+			codePoint = lead & 0x0F;
+			minCodePoint = 0x800;
+		}
+		else if ((lead & 0xF8) == 0xF0)
+		{
+			nContinuationBytes = 3;
+			codePoint = lead & 0x07;
+			minCodePoint = 0x10000;
+		}
+		else
+		{
+			// A continuation byte without a lead byte, or a byte that never appears in UTF-8
+			p++;
+			return REPLACEMENT_CHARACTER;
+		}
+
+		if (end - p <= nContinuationBytes)
+		{
+			p++;
+			return REPLACEMENT_CHARACTER;
+		}
+
+		for (int i = 1; i <= nContinuationBytes; i++)
+		{
+			const uint8 next = (uint8)p[i];
+			if ((next & 0xC0) != 0x80)
+			{
+				p++;
+				return REPLACEMENT_CHARACTER;
+			}
+
+			codePoint = (codePoint << 6) | (next & 0x3F);
+		}
+
+		if (codePoint < minCodePoint || codePoint > 0x10FFFF || (codePoint >= 0xD800 && codePoint <= 0xDFFF))
+		{
+			p++;
+			return REPLACEMENT_CHARACTER;
+		}
+
+		p += 1 + nContinuationBytes;
+		return codePoint;
+	}
+
+	// Counts the code points in text[0, byteOffset), as ReadUTF8CodePoint decodes them. If byteOffset is inside a code point, that code point is not counted and boundary receives the offset of its start
+	static int32 CountUTF8CodePoints(const char* text, int32 length, int32 byteOffset, int32& boundary)
+	{
+		const char* p = text;
+		const char* end = text + length;
+		const char* target = text + byteOffset;
+		int32 count = 0;
+
+		while (p < end)
+		{
+			const char* start = p;
+			ReadUTF8CodePoint(p, end);
+			if (p > target)
+			{
+				boundary = (int32)(start - text);
+				return count;
+			}
+			count++;
+		}
+
+		boundary = length;
+		return count;
+	}
+
+	ROCOCO_API int32 AlignUTF8Offset(const char* text, int32 length, int32 byteOffset)
+	{
+		if (text == nullptr || length <= 0 || byteOffset <= 0)
+		{
+			return 0;
+		}
+
+		if (byteOffset >= length)
+		{
+			return length;
+		}
+
+		int32 boundary = 0;
+		CountUTF8CodePoints(text, length, byteOffset, boundary);
+		return boundary;
+	}
+
+	ROCOCO_API int32 MoveUTF8Offset(const char* text, int32 length, int32 byteOffset, int32 codePointDelta)
+	{
+		if (text == nullptr || length <= 0)
+		{
+			return 0;
+		}
+
+		byteOffset = byteOffset < 0 ? 0 : (byteOffset > length ? length : byteOffset);
+
+		int32 boundary = 0;
+		int32 index = CountUTF8CodePoints(text, length, byteOffset, boundary);
+
+		// Work in 64 bits, so that a huge delta, as home and end use, cannot overflow
+		int64 targetIndex = (int64)index + (int64)codePointDelta;
+		if (targetIndex <= 0)
+		{
+			return 0;
+		}
+
+		const char* p = text;
+		const char* end = text + length;
+		for (int64 i = 0; i < targetIndex && p < end; i++)
+		{
+			ReadUTF8CodePoint(p, end);
+		}
+
+		return (int32)(p - text);
+	}
+
+	ROCOCO_API int32 EncodeUTF8(char32_t codePoint, char output[4])
+	{
+		if (codePoint > 0x10FFFF || (codePoint >= 0xD800 && codePoint <= 0xDFFF))
+		{
+			codePoint = 0xFFFD;
+		}
+
+		if (codePoint < 0x80)
+		{
+			output[0] = (char)codePoint;
+			return 1;
+		}
+
+		if (codePoint < 0x800)
+		{
+			output[0] = (char)(0xC0 | (codePoint >> 6));
+			output[1] = (char)(0x80 | (codePoint & 0x3F));
+			return 2;
+		}
+
+		if (codePoint < 0x10000)
+		{
+			output[0] = (char)(0xE0 | (codePoint >> 12));
+			output[1] = (char)(0x80 | ((codePoint >> 6) & 0x3F));
+			output[2] = (char)(0x80 | (codePoint & 0x3F));
+			return 3;
+		}
+
+		output[0] = (char)(0xF0 | (codePoint >> 18));
+		output[1] = (char)(0x80 | ((codePoint >> 12) & 0x3F));
+		output[2] = (char)(0x80 | ((codePoint >> 6) & 0x3F));
+		output[3] = (char)(0x80 | (codePoint & 0x3F));
+		return 4;
+	}
+
+	ROCOCO_API char32_t ReadUTF16CodePoint(const wchar_t*& p, const wchar_t* end)
+	{
+		const char32_t REPLACEMENT_CHARACTER = 0xFFFD;
+
+		if (p >= end)
+		{
+			return REPLACEMENT_CHARACTER;
+		}
+
+		const char32_t unit = (char32_t)(uint16)*p;
+		if (unit < 0xD800 || unit > 0xDFFF)
+		{
+			p++;
+			return unit;
+		}
+
+		if (unit <= 0xDBFF && end - p >= 2)
+		{
+			const char32_t low = (char32_t)(uint16)p[1];
+			if (low >= 0xDC00 && low <= 0xDFFF)
+			{
+				p += 2;
+				return 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
+			}
+		}
+
+		// A low surrogate without a high surrogate, or a high surrogate without a low one
+		p++;
+		return REPLACEMENT_CHARACTER;
+	}
+
+	ROCOCO_API int32 UTF8ToUTF16(const char* text, int32 length, wchar_t* output, int32 capacity)
+	{
+		if (text == nullptr || length <= 0)
+		{
+			return 0;
+		}
+
+		if (output == nullptr || capacity < 0)
+		{
+			capacity = 0;
+		}
+
+		int32 nUnits = 0;
+
+		const char* end = text + length;
+		for (const char* p = text; p < end; )
+		{
+			char32_t codePoint = ReadUTF8CodePoint(p, end);
+			if (codePoint >= 0x10000)
+			{
+				char32_t v = codePoint - 0x10000;
+				if (nUnits + 1 < capacity)
+				{
+					output[nUnits] = (wchar_t)(0xD800 + (v >> 10));
+					output[nUnits + 1] = (wchar_t)(0xDC00 + (v & 0x3FF));
+				}
+				nUnits += 2;
+			}
+			else
+			{
+				if (nUnits < capacity)
+				{
+					output[nUnits] = (wchar_t)codePoint;
+				}
+				nUnits++;
+			}
+		}
+
+		return nUnits;
+	}
+
+	ROCOCO_API char32_t SingleUTF16CodePoint(const wchar_t* units, int32 count)
+	{
+		if (units == nullptr || count <= 0 || count > 2)
+		{
+			return 0;
+		}
+
+		const wchar_t* p = units;
+		const wchar_t* end = units + count;
+		char32_t codePoint = ReadUTF16CodePoint(p, end);
+
+		// A lone surrogate decodes as U+FFFD, which is not what the key produced
+		bool isReplacement = codePoint == 0xFFFD && (uint16)units[0] != 0xFFFD;
+		return (p == end && !isReplacement) ? codePoint : 0;
 	}
 }

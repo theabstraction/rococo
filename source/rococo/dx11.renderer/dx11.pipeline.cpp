@@ -18,6 +18,34 @@ using namespace Rococo::Reflection;
 
 namespace Rococo::DX11
 {
+	// Sampler slot s1 is read with SampleCmpLevelZero by shadow.api.hlsl (shadowCmpSampler), so it must be a comparison sampler.
+	enum { SHADOW_MAP_SAMPLER_INDEX = 1 };
+
+	// Hardware 2x2 PCF. Lit when receiver depth <= stored depth, which matches the shadow pass (depth cleared to 1, default LESS depth test).
+	// Border colour 1 means taps that fall off the shadow map read as lit.
+	static ID3D11SamplerState* CreateShadowComparisonSampler(ID3D11Device& device)
+	{
+		D3D11_SAMPLER_DESC desc = {};
+		desc.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
+		desc.AddressU = D3D11_TEXTURE_ADDRESS_BORDER;
+		desc.AddressV = D3D11_TEXTURE_ADDRESS_BORDER;
+		desc.AddressW = D3D11_TEXTURE_ADDRESS_BORDER;
+		desc.BorderColor[0] = 1.0f;
+		desc.BorderColor[1] = 1.0f;
+		desc.BorderColor[2] = 1.0f;
+		desc.BorderColor[3] = 1.0f;
+		desc.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL;
+		desc.MaxAnisotropy = 1;
+		desc.MipLODBias = 0;
+		desc.MinLOD = 0;
+		desc.MaxLOD = 0;
+
+		ID3D11SamplerState* state = nullptr;
+		VALIDATEDX11(device.CreateSamplerState(&desc, &state));
+		NameDX11Object(state, "ShadowComparisonSampler");
+		return state;
+	}
+
 	struct AmbientData
 	{
 		RGBA localLight;
@@ -179,9 +207,11 @@ namespace Rococo::DX11
 
 		AutoRelease<ID3D11RasterizerState> spriteRasterizering;
 		AutoRelease<ID3D11RasterizerState> objectRasterizering;
+		AutoRelease<ID3D11RasterizerState> twoSidedObjectRasterizering;
 		AutoRelease<ID3D11RasterizerState> particleRasterizering;
 		AutoRelease<ID3D11RasterizerState> skyRasterizering;
 		AutoRelease<ID3D11RasterizerState> shadowRasterizering;
+		AutoRelease<ID3D11RasterizerState> twoSidedShadowRasterizering;
 
 		AutoRelease<ID3D11BlendState> alphaBlend;
 		AutoRelease<ID3D11BlendState> alphaAdditiveBlend;
@@ -210,9 +240,11 @@ namespace Rococo::DX11
 
 			spriteRasterizering = DX11::CreateSpriteRasterizer(device);
 			objectRasterizering = DX11::CreateObjectRasterizer(device);
+			twoSidedObjectRasterizering = DX11::CreateTwoSidedObjectRasterizer(device);
 			particleRasterizering = DX11::CreateParticleRasterizer(device);
 			skyRasterizering = DX11::CreateSkyRasterizer(device);
 			shadowRasterizering = DX11::CreateShadowRasterizer(device);
+			twoSidedShadowRasterizering = DX11::CreateShadowRasterizer(device, 0, 0.0f, 0.0f, true);
 
 			alphaAdditiveBlend = DX11::CreateAlphaAdditiveBlend(device);
 			disableBlend = DX11::CreateNoBlend(device);
@@ -224,6 +256,13 @@ namespace Rococo::DX11
 			alphaBlend = DX11::CreateAlphaBlend(device);
 
 			RAL_pipeline = RAL::CreatePipeline(*this, bundle.RAL);
+
+			// Bound even if no script calls SetSampler for the shadow slot, as SampleCmp with a non-comparison sampler is undefined
+			// RAL::CreatePipeline has usually set this already through SetSamplerDefaults(TXUNIT_SHADOW...), so only create it if it is missing, else the first sampler leaks
+			if (!defaultSamplers[SHADOW_MAP_SAMPLER_INDEX])
+			{
+				defaultSamplers[SHADOW_MAP_SAMPLER_INDEX] = CreateShadowComparisonSampler(device);
+			}
 
 		}
 
@@ -266,7 +305,7 @@ namespace Rococo::DX11
 
 		void AssignGuiShaderResources() override
 		{
-			gui->AssignShaderResourcesToDC();
+			gui->AssignShaderResourcesToDC(MaterialId(-1));
 		}
 
 		void AssignGBufferToPS(IGBuffers& g, int startSlot) override
@@ -342,10 +381,64 @@ namespace Rococo::DX11
 			dc.RSSetState(shadowRasterizering);
 		}
 
+		void ClearDepthTarget(ID_TEXTURE depthTargetId) override
+		{
+			auto& depthBind = textures.GetTexture(depthTargetId);
+
+			if (!depthBind.depthView)
+			{
+				Throw(0, "%s: texture %llu is not a depth target", __ROCOCO_FUNCTION__, (unsigned long long) depthTargetId.value);
+			}
+
+			dc.ClearDepthStencilView(depthBind.depthView, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+		}
+
+		void SetShadowRasterBias(int32 depthBias, float slopeScaledBias, float depthBiasClamp) override
+		{
+			// Create both first, so that the old states survive if creation throws. The two sided rasterizer has the same biases, for two sided alpha clipped sections such as hair cards
+			ID3D11RasterizerState* oneSided = DX11::CreateShadowRasterizer(device, depthBias, slopeScaledBias, depthBiasClamp, false);
+			ID3D11RasterizerState* twoSided = nullptr;
+			try
+			{
+				twoSided = DX11::CreateShadowRasterizer(device, depthBias, slopeScaledBias, depthBiasClamp, true);
+			}
+			catch (...)
+			{
+				oneSided->Release();
+				throw;
+			}
+
+			AdoptRasterizer(shadowRasterizering, oneSided);
+			AdoptRasterizer(twoSidedShadowRasterizering, twoSided);
+		}
+
+		// Makes the holder hold the replacement, which carries one reference. AutoRelease::operator = (const T*) releases the state it held and adopts the new pointer without an AddRef,
+		// so the old state must not be released here as well. D3D11 returns the existing state object, with its reference count raised, when a state with the same description is created again.
+		// The HV reflection renderer does this on creation, and AutoRelease::operator = does nothing when assigned the pointer it already holds, so that extra reference is released here
+		static void AdoptRasterizer(AutoRelease<ID3D11RasterizerState>& holder, ID3D11RasterizerState* replacement)
+		{
+			if (replacement == static_cast<ID3D11RasterizerState*>(holder))
+			{
+				replacement->Release();
+				return;
+			}
+			holder = replacement;
+		}
+
+		void UseTwoSidedShadowRasterizer(bool isTwoSided) override
+		{
+			dc.RSSetState(isTwoSided ? twoSidedShadowRasterizering : shadowRasterizering);
+		}
+
 		void UseObjectRasterizer() override
 		{
 			dc.RSSetState(objectRasterizering);
 			dc.OMSetDepthStencilState(objDepthState, 0);
+		}
+
+		void UseTwoSidedObjectRasterizer(bool isTwoSided) override
+		{
+			dc.RSSetState(isTwoSided ? twoSidedObjectRasterizering : objectRasterizering);
 		}
 
 		void UseParticleRasterizer() override
@@ -455,6 +548,13 @@ namespace Rococo::DX11
 				defaultSamplers[index] = nullptr;
 			}
 
+			if (index == SHADOW_MAP_SAMPLER_INDEX)
+			{
+				// The script's filter, address modes and border colour are ignored for the shadow map: shadow.api.hlsl needs a comparison sampler with a lit border
+				defaultSamplers[index] = CreateShadowComparisonSampler(device);
+				return;
+			}
+
 			auto* sampler = Rococo::DX11::GetSampler(device, filter, u, v, w, borderColour);
 			defaultSamplers[index] = sampler;
 		}
@@ -466,9 +566,9 @@ namespace Rococo::DX11
 			dc.VSSetSamplers(0, 16, defaultSamplers);
 		}
 
-		void SetBoneMatrix(uint32 index, cr_m4x4 m) override
+		void SetBonePalette(const Matrix4x4* matrices, uint32 count) override
 		{
-			RAL_pipeline->SetBoneMatrix(index, m);
+			RAL_pipeline->SetBonePalette(matrices, count);
 		}
 
 		IGuiResources& GuiResources() override
@@ -521,9 +621,11 @@ namespace Rococo::DX11
 
 				Reflect(v, "spriteRasterizering", *spriteRasterizering);
 				Reflect(v, "objectRasterizering", *objectRasterizering);
+				Reflect(v, "twoSidedObjectRasterizering", *twoSidedObjectRasterizering);
 				Reflect(v, "particleRasterizering", *particleRasterizering);
 				Reflect(v, "skyRasterizering", *skyRasterizering);
 				Reflect(v, "shadowRasterizering", *shadowRasterizering);
+				Reflect(v, "twoSidedShadowRasterizering", *twoSidedShadowRasterizering);
 			}
 
 

@@ -93,24 +93,31 @@ namespace
 			rng.seed((uint32)seedValue);
 		}
 
+		static int32 CellCount(float spanLength, float maxCellSize)
+		{
+			if (!(maxCellSize > 0))
+			{
+				return 1;
+			}
+
+			float ratio = spanLength / maxCellSize;
+			if (!(ratio < (float) MAX_DIVS))
+			{
+				return MAX_DIVS;
+			}
+
+			return ((int32)ratio) + 1;
+		}
+
 		void InitByFixedCellWidth(const Quad& positions, float maxCellWidth, float maxCellHeight) override
 		{
 			macroQuad = positions;
 			InitBasis();
 
-			if (maxCellWidth >= span.x)
-			{
-				columns = 1;
-			}
-
-			columns = ((int32) (span.x / maxCellWidth)) + 1;
-
-			if (maxCellHeight >= span.y)
-			{
-				rows = 1;
-			}
-
-			rows = ((int32)(span.y / maxCellHeight)) + 1;
+			// A cell size <= 0 means one cell on that axis. Callers rely on this, as the original division gave inf or a negative count, which NormalizeAndZeroField clamped to 1.
+			// Otherwise the count is span / size + 1, as before, which gives 2 when the size equals the span. The ratio is limited before the cast so it cannot overflow int32
+			columns = CellCount(span.x, maxCellWidth);
+			rows = CellCount(span.y, maxCellHeight);
 
 			NormalizeAndZeroField();
 		}
@@ -155,12 +162,12 @@ namespace
 			SetNoColours(q);
 			if (i < 0 || i >= columns)
 			{
-				Throw(0, "FieldTesselator::GetSubQuad - i (%d) out of bounds [0,%d) ", i, columns);
+				Throw(0, "FieldTesselator::GetFlatSubQuad - i (%d) out of bounds [0,%d) ", i, columns);
 			}
 
 			if (j < 0 || j >= rows)
 			{
-				Throw(0, "FieldTesselator::GetSubQuad - j (%d) out of bounds [0,%d) ", j, rows);
+				Throw(0, "FieldTesselator::GetFlatSubQuad - j (%d) out of bounds [0,%d) ", j, rows);
 			}
 
 			float DX0 = i * delta.x;
@@ -253,7 +260,7 @@ namespace
 			SetNoColours(q);
 			if (i < 0 || i >= columns)
 			{
-				Throw(0, "FieldTesselator::GetBrickJoinRight - i (%d) out of bounds [0,%d) ", i, columns - 1);
+				Throw(0, "FieldTesselator::GetBrickJoinRight - i (%d) out of bounds [0,%d) ", i, columns);
 			}
 
 			if (j < 0 || j >= rows)
@@ -263,7 +270,7 @@ namespace
 
 			if (i == columns - 1)
 			{
-				q.positions.a = q.positions.b = q.positions.b = q.positions.d = macroQuad.a;
+				q.positions.a = q.positions.b = q.positions.c = q.positions.d = macroQuad.a;
 				return;
 			}
 
@@ -325,7 +332,7 @@ namespace
 			SetNoColours(q);
 			if (row < 0 || row >= rows)
 			{
-				Throw(0, "FieldTesselator::GetBrickBed - row (%d) out of bounds [0,%d) ", row, rows);
+				Throw(0, "FieldTesselator::GetBrickBedTop - row (%d) out of bounds [0,%d) ", row, rows);
 			}
 
 			Vec2 cementDelta{ cementWidth / span.x, cementWidth / span.y };
@@ -585,12 +592,12 @@ namespace
 		{
 			if (i < 0 || i >= columns)
 			{
-				Throw(0, "FieldTesselator::GetSubQuad - i (%d) out of bounds [0,%d) ", i, columns);
+				Throw(0, "FieldTesselator::GetPerturbedSubQuad - i (%d) out of bounds [0,%d) ", i, columns);
 			}
 
 			if (j < 0 || j >= rows)
 			{
-				Throw(0, "FieldTesselator::GetSubQuad - j (%d) out of bounds [0,%d) ", j, rows);
+				Throw(0, "FieldTesselator::GetPerturbedSubQuad - j (%d) out of bounds [0,%d) ", j, rows);
 			}
 
 			RandomizeColours(q);

@@ -1,6 +1,5 @@
 #include "rococo.mplat.h"
 #include "mplat.components.decl.h"
-#include "rococo.animation.h"
 #include <rococo.strings.h>
 #include <new>
 

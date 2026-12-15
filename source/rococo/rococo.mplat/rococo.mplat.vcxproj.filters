@@ -138,9 +138,6 @@
     <ClCompile Include="mplat.entities.animation.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="mplat.entities.rigs.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="mplat.entities.animation.debug.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -195,9 +192,6 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="mplat.panel.base.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="..\include\rococo.animation.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\include\mplat.audio.h">

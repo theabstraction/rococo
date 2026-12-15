@@ -33,6 +33,7 @@
 
 #include "sexy.script.stdafx.h"
 #include "sexy.compiler.helpers.h"
+#include "sexy.compiler.public.h"
 #include "Sexy.S-Parser.h"
 #include "sexy.vm.h"
 #include "sexy.vm.cpu.h"
@@ -40,6 +41,7 @@
 #include <stdarg.h>
 #include <algorithm>
 #include <unordered_map>
+#include <vector>
 #include <sexy.stdstrings.h>
 
 using namespace Rococo;
@@ -297,8 +299,8 @@ namespace Rococo
 
 			for(int32 i = 0; i < argCount; ++i)
 			{
-				const IStructure& st = requiredArchetype.GetArgument(i);
-				const IStructure& stf = f.GetArgument(i);
+				const IStructure& st = requiredArchetype.GetArgumentType(i);
+				const IStructure& stf = f.GetArgumentType(i);
 				cstr argname = f.GetArgName(i);
 
 				if (requiredArchetype.IsVirtualMethod())
@@ -360,7 +362,235 @@ namespace Rococo
 			}
 		}
 
+		bool TryCompileAssignToStructFromFunctionCompound(CCompileEnvironment& ce, cr_sex directive, const IStructure& varStruct, bool isExplicit, const IFunction& f)
+		{
+			int32 nSuppliedInputArguments = directive.NumberOfElements() - (isExplicit ? 1 : 0) - 3;
+			if (nSuppliedInputArguments != f.NumberOfInputs() - 1 || f.NumberOfOutputs() != 0)
+			{
+				// No function argument match
+				return false;
+			}
+
+			// At this point we figure the program wants a function to assign via the final output parameter. Failures are now exceptions
+
+			int finalInputIndex = f.NumberOfInputs() + f.NumberOfOutputs() - 1;
+
+			if (!f.HasArgFlag(finalInputIndex, ArgFlags::OUT_PARAMETER))
+			{
+				// The final parameter was not out
+				Throw(directive, "The function %s does not have an out parameter as its final input argument. Such is required in order to assign to a struct", f.Name());
+			}
+
+			// We have 1 more input than there are arguments, we need the final input to be the one and only out parameter
+			int firstInputPos = f.NumberOfOutputs();
+			for (int i = firstInputPos; i < finalInputIndex; i++)
+			{
+				if (f.HasArgFlag(i, ArgFlags::OUT_PARAMETER))
+				{
+					// Too many out parameters, or the out parameter is not last
+					Throw(directive, "The function %s has more than one out parameter. Only one is permitted in an assignment to a struct", f.Name());
+				}
+			}
+
+			auto& outType = f.GetArgumentType(finalInputIndex);
+			if (outType != varStruct)
+			{
+				Throw(directive, "The function %s returns a %s, but the assigned variable is of type %s", f.Name(), GetFriendlyName(outType), GetFriendlyName(varStruct));
+			}
+
+			cr_sex s = isExplicit ? directive[1] : directive[0];
+			cstr inputName = s.c_str();
+
+			PushInputs(ce, directive, f, isExplicit ? 4 : 3, f.NumberOfInputs() - 1);
+
+			PushInput(ce, directive, isExplicit ? 1 : 0, varStruct, nullptr, inputName, nullptr, nullptr);
+
+			AppendFunctionCallAssembly(ce, f);
+			RepairStack(ce, directive, f);
+
+			return true;
+		}
+
+		void CompileAssignToStructFromMethodCompound(CCompileEnvironment& ce, cr_sex directive, const IStructure& varStruct, bool isExplicit, cstr instance, cstr methodName)
+		{
+			MemberDef def;
+			if (!ce.Builder.TryGetVariableByName(OUT def, instance))
+			{
+				Throw(directive, "Expecting a method call, but did not recognize the variable: %s", instance);
+			}
+
+			auto& instanceType = *def.ResolvedType;
+			if (instanceType.InterfaceCount() != 1)
+			{
+				Throw(directive, "Expecting a method call for an assignment to a compound, but the type was: %s", GetFriendlyName(instanceType));
+			}
+
+			OUT int interfaceIndex, OUT methodIndex;
+			if (!Rococo::Compiler::GetMethodIndices(OUT interfaceIndex, OUT methodIndex, instanceType, methodName))
+			{
+				Throw(directive, "Cannot find method '%s' for interface '%s'", methodName, GetFriendlyName(instanceType));
+			}
+
+			const IObjectInterface& interf = instanceType.GetInterface(interfaceIndex);
+			const IArchetype& method = interf.GetMethod(methodIndex);
+
+			int32 nSuppliedInputArguments = directive.NumberOfElements() - (isExplicit ? 1 : 0) - 3;
+
+			if (method.NumberOfOutputs() != 0)
+			{
+				Throw(directive, "For an assignment of a struct from a method call, the method should not have outputs. The method was %s", methodName);
+			}
+
+			if (nSuppliedInputArguments != method.NumberOfInputs() - 2)
+			{
+				// No function argument match
+				Throw(directive, "For an assignment of a struct from a method call, the method must be supplied with one input for each input, sans the final out parameter. The method was %s", methodName);
+			}
+
+			// At this point we figure the program wants a function to assign via the final output parameter. Failures are now exceptions
+
+			int finalInputIndex = method.NumberOfInputs() - 2;
+
+			if (!method.HasArgFlag(finalInputIndex, ArgFlags::OUT_PARAMETER))
+			{
+				// The final parameter was not out
+				Throw(directive, "The method %s does noto have an out parameter as its final input argument. Such is required in order to assign to a struct", methodName);
+			}
+
+			// We have 1 more input than there are arguments, we need the final input to be the one and only out parameter
+			for (int i = 0; i < finalInputIndex; i++)
+			{
+				if (method.HasArgFlag(i, ArgFlags::OUT_PARAMETER))
+				{
+					// Too many out parameters, or the out parameter is not last
+					Throw(directive, "The method %s has more than one out parameter. Only one is permitted in an assignment to a struct", methodName);
+				}
+			}
+
+			auto& outType = method.GetArgumentType(finalInputIndex);
+			if (outType != varStruct)
+			{
+				Throw(directive, "The method %s returns a %s, but the assigned variable is of type %s", methodName, GetFriendlyName(outType), GetFriendlyName(varStruct));
+			}
+
+			cr_sex s = isExplicit ? directive[1] : directive[0];
+			cstr inputName = s.c_str();
+
+			PushInputs(ce, directive, method, isExplicit ? 4 : 3, method.NumberOfInputs() - 2);
+
+			int stackCost = PushInput(ce, directive, isExplicit ? 1 : 0, outType, nullptr, inputName, nullptr, nullptr);
+
+			char localName[128] = "";
+			SafeFormat(localName, "%s", instance);
+
+			if (def.IsParentValue)
+			{
+				static int64 index = 0;
+
+				SafeFormat(localName, 128, "parentSF_%s_%llu", GetFriendlyName(*def.ResolvedType), index++);
+				AddVariable(ce, NameString::From(localName), ce.Object.Common().TypePointer());
+				ce.Builder.AssignVariableToRegister(instance, VM::REGISTER_D4);
+				ce.Builder.AssignRegisterToVariable(VM::REGISTER_D4, localName);
+			}
+
+			AddArgVariable("input_interface", ce, ce.Object.Common().TypePointer());
+			AppendVirtualCallAssembly(instance, interfaceIndex, methodIndex, ce.Builder, interf, directive, localName);
+			ce.Builder.MarkExpression(&directive);
+
+			RepairStack(ce, directive, method);
+		}
+
+		bool TryCompileAssignToStructFromCompound(CCompileEnvironment& ce, cr_sex directive, const IStructure& varStruct, bool isExplicit)
+		{
+			// isExplicit => (Vec2i f = GetPosition scaleFactor)
+			// !isExplicit => (f = GetPosition scaleFactor)
+
+			// Note we have to disambiguate from memberwise construction
+
+			cr_sex sSource = directive[2 + (isExplicit ? 1 : 0)];
+			if (!IsAtomic(sSource))
+			{
+				return false;
+			}
+
+			cstr source = sSource.c_str();
+
+			if (isupper(*source))
+			{
+				// Potential function call
+				auto* f = MatchFunction(sSource, ce.Builder.Module());
+				if (f)
+				{
+					return TryCompileAssignToStructFromFunctionCompound(ce, directive, varStruct, isExplicit, *f);
+				}
+			}
+			else if (islower(*source))
+			{
+				NamespaceSplitter splitter(source);
+				cstr instance, method;
+				if (!splitter.SplitTail(OUT instance, OUT method))
+				{
+					return false;
+				}
+
+				if (isupper(*method))
+				{
+					CompileAssignToStructFromMethodCompound(ce, directive, varStruct, isExplicit, instance, method);
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		void CompileStructAssignFromFunctionAtomicDirect(CCompileEnvironment& ce, IFunction& f, cr_sex sourceValue, cr_sex directive, const IStructure& varStruct)
+		{
+			if (f.NumberOfInputs() != 1)
+			{
+				Throw(directive, "For an assignment to a struct, the method requires one, and only one input, and it should be marked 'out'");
+			}
+
+			if (f.NumberOfOutputs() != 0)
+			{
+				Throw(directive, "For an assignment to a struct, the method requires that there are no outputs");
+			}
+
+			auto& arg0Type = f.GetArgumentType(0);
+			if (arg0Type != varStruct)
+			{
+				Throw(directive, "The function %s returns a %s, but the assigned variable is of type %s", f.Name(), GetFriendlyName(arg0Type), GetFriendlyName(varStruct));
+			}
+
+			if (!f.HasArgFlag(0, ArgFlags::OUT_PARAMETER))
+			{
+				Throw(directive, "Expecting function argument of %s to be (out %s result)", f.Name(), GetFriendlyName(varStruct));
+			}
+
+			cr_sex s = directive.NumberOfElements() == 4 ? directive[1] : directive[0];
+			cstr inputName = s.c_str();
+
+			int stackCost = PushInput(ce, directive, directive.NumberOfElements() == 4 ? 1 : 0, varStruct, nullptr, inputName, nullptr, nullptr);
+
+			AppendFunctionCallAssembly(ce, f);
+			RepairStack(ce, directive, f);
+		}
+
+		void CompileStructAssignFromFunctionAtomic(CCompileEnvironment& ce, cr_sex sourceValue, cr_sex directive, const IStructure& varStruct)
+		{
+			auto* f = MatchFunction(sourceValue, ce.Builder.Module());
+			if (f)
+			{
+				CompileStructAssignFromFunctionAtomicDirect(ce, *f, sourceValue, directive, varStruct);
+				return;
+			}
+
+			Throw(directive, "expecting an assignment from a function");
+		}
+
 		void AssignEnumToVariable(CCompileEnvironment& ce, cstr enumKey, const IStructure& enumStruct, cr_sex directive, cstr targetVariable);
+		void AssignEnumConstantToVariable(CCompileEnvironment& ce, cr_sex enumConstant, const IStructure& targetType, cr_sex directive, cstr targetVariable);
+		bool IsEnumConstantSyntax(cr_sex s);
+		bool TryCompileEnumLiteralToRegister(CCompileEnvironment& ce, cr_sex value, const IStructure& type, VM::DINDEX targetReg);
 
 		void CompileAssignmentDirectiveFromAtomic(CCompileEnvironment& ce, cr_sex directive, const IStructure& varStruct, bool explicitKeyword)
 		{
@@ -488,7 +718,8 @@ namespace Rococo
 				{
 					if (varStruct.VarType() == SexyVarType_Derivative && !IsNullType(varStruct))
 					{
-						Throw(directive, ("Only interface references and primitive types can be initialized in an assignment"));
+						CompileStructAssignFromFunctionAtomic(ce, sourceValue, directive, varStruct);
+						return;
 					}				
 
 					if (AreEqual(sourceText, "GetCurrentExpression"))
@@ -571,17 +802,16 @@ namespace Rococo
 						ce.Builder.AssignRegisterToVariable(VM::REGISTER_D4,targetVariable);
 
 					}
-					else if (sourceText[0] == '.')
+					else if (IsEnumConstantSyntax(sourceValue))
 					{
-						// Potential enum, such as .Monday
-						cstr enumKey = sourceText + 1;
+						// Potential enum, such as .Monday or Day@Monday
 						MemberDef targetDef;
 						if (!ce.Builder.TryGetVariableByName(OUT targetDef, targetVariable))
 						{
 							Throw(directive, "Cannot identify target definition");
 						}
 
-						AssignEnumToVariable(ce, enumKey, *targetDef.ResolvedType, directive, targetVariable);
+						AssignEnumConstantToVariable(ce, sourceValue, *targetDef.ResolvedType, directive, targetVariable);
 					}
 					else
 					{
@@ -601,6 +831,23 @@ namespace Rococo
 
 			TokenBuffer symbol;
 			StringPrint(symbol, ("%s=(...)"), targetVariable);
+
+			// A one-element compound holding an enum constant, e.g. (Day d = (.Friday)) or (Day d = (Day@Friday)), or the
+			// output of a macro that emits .Friday via AddAtomic, is unwrapped and resolved against the target type.
+			if (sourceValue.NumberOfElements() == 1 && TryCompileEnumLiteralToRegister(ce, sourceValue[0], varStruct, VM::REGISTER_D7))
+			{
+				ce.Builder.AddSymbol(symbol);
+				ce.Builder.AssignRegisterToVariable(VM::REGISTER_D7, targetVariable);
+				return;
+			}
+
+			// An enum expression, e.g. (Access a = (Access@Read | .Write))
+			if (TryCompileEnumArithmeticExpression(ce, sourceValue, varStruct))
+			{
+				ce.Builder.AddSymbol(symbol);
+				ce.Builder.AssignRegisterToVariable(VM::REGISTER_D7, targetVariable);
+				return;
+			}
 
 			bool negate = false;
 
@@ -746,6 +993,21 @@ namespace Rococo
 						Throw(src, "The type of %s  does not match the type of %s",targetVariable, sourceText);
 					}
 				}
+				else if (sourceType == SexyVarType_Bad)
+				{
+					if (IsEnumConstantSyntax(src))
+					{
+						MemberDef def;
+						GetVariableByName(ce.Builder, OUT def, targetVariable, src);
+						// Possible enumeration assignment
+						AssignEnumConstantToVariable(ce, src, *def.ResolvedType, src, targetVariable);
+						return;
+					}
+					else
+					{
+						Throw(src, "Cannot assign to type of %s. The source is not a primitive type nor an enumeration", targetVariable);
+					}
+				}
 				else
 				{
 					Throw(src, "Cannot assign to type of %s. The source is not a primitive type", targetVariable);
@@ -819,6 +1081,34 @@ namespace Rococo
 			}
 		}
 
+		// Compiles a compound expression that evaluates to a primitive type into D7, as (x = (...)) does for a primitive variable.
+		// The arithmetic and boolean compilers release their own temporaries, so nothing is left on the stack between members.
+		bool TryCompilePrimitiveCompoundToD7(CCompileEnvironment& ce, cr_sex src, SexyVarType type)
+		{
+			switch (type)
+			{
+			case SexyVarType_Bool:
+				{
+					bool negate = false;
+					if (TryCompileBooleanExpression(ce, src, true, negate))
+					{
+						if (negate) ce.Builder.Assembler().Append_BooleanNot(VM::REGISTER_D7);
+						return true;
+					}
+					return false;
+				}
+			case SexyVarType_Float32:
+			case SexyVarType_Int32:
+			case SexyVarType_Int64:
+			case SexyVarType_Float64:
+				return TryCompileArithmeticExpression(ce, src, true, type);
+			case SexyVarType_Pointer:
+				return TryCompileFunctionCallAndReturnValue(ce, src, type, NULL, NULL);
+			default:
+				return false;
+			}
+		}
+
 		void CompileAssignMember(CCompileEnvironment& ce, cstr variableName, const IStructure& st, const IMember& member, cr_sex src, bool isConstructing)
 		{
 			const IStructure& memberType = *member.UnderlyingType();
@@ -830,9 +1120,33 @@ namespace Rococo
 				{
 					CompileAssignAtomicValueToMember(ce, member, src, variableName);
 				}
+				else if (src.NumberOfElements() == 1 && IsEnumConstantSyntax(src[0]))
+				{
+					// One-element compound holding an enum constant, e.g. (Time t = (.Friday) 1) or (Time t = (Day@Friday) 1)
+					MemberDef def;
+					GetVariableByName(ce.Builder, OUT def, variableName, src);
+					if (!TryCompileEnumLiteralToRegister(ce, src[0], *def.ResolvedType, VM::REGISTER_D7))
+					{
+						Throw(src, "Cannot assign %s to %s. The member is not a strong enum type", src[0].c_str(), variableName);
+					}
+					ce.Builder.AssignRegisterToVariable(VM::REGISTER_D7, variableName);
+				}
+				else if (TryCompileEnumArithmeticExpression(ce, src, memberType))
+				{
+					// Enum expression, e.g. (Perm p = (Access@Read | Access@Write) 9)
+					ce.Builder.AssignRegisterToVariable(VM::REGISTER_D7, variableName);
+				}
+				else if (TryCompilePrimitiveCompoundToD7(ce, src, memberType.VarType()))
+				{
+					// Arithmetic, boolean or function call expression, e.g. (Vec3 v = (a - b) (c - d) (Foo e))
+					TokenBuffer symbol;
+					StringPrint(symbol, ("%s=(...)"), variableName);
+					ce.Builder.AddSymbol(symbol);
+					ce.Builder.AssignRegisterToVariable(VM::REGISTER_D7, variableName);
+				}
 				else
 				{
-					Throw(src, ("Do not know how to assign the value of the compound expression to the member variable"));
+					Throw(src, "Cannot initialize %s (%s) from the compound expression. Expecting an expression that evaluates to %s", variableName, GetFriendlyName(memberType), GetTypeName(memberType.VarType()));
 				}
 				return;
 			case SexyVarType_Derivative:
@@ -1029,14 +1343,14 @@ namespace Rococo
 				Throw(s, ("Binary operator %s must not return output"), callee.Name());
 			}
 
-			if (&callee.GetArgument(0) != &atype)
+			if (&callee.GetArgumentType(0) != &atype)
 			{
-				Throw(s, ("First input argument was not of type %s. It was of type %s"), atype.Name(), callee.GetArgument(0).Name());
+				Throw(s, ("First input argument was not of type %s. It was of type %s"), atype.Name(), callee.GetArgumentType(0).Name());
 			}
 
-			if (&callee.GetArgument(1) != &btype)
+			if (&callee.GetArgumentType(1) != &btype)
 			{
-				Throw(s, ("Second input argument was not of type %s. It was of type %s"), atype.Name(), callee.GetArgument(1).Name());
+				Throw(s, ("Second input argument was not of type %s. It was of type %s"), atype.Name(), callee.GetArgumentType(1).Name());
 			}
      
 			int indices[] { 2 + firstArgIndex, 4 + firstArgIndex, 0 + firstArgIndex };
@@ -1044,7 +1358,7 @@ namespace Rococo
 			for(int i = 0; i < 3; i++)
 			{
 				cstr inputName = callee.GetArgName(i);
-				const IStructure& argType = callee.GetArgument(i);
+				const IStructure& argType = callee.GetArgumentType(i);
          
 				int inputStackCost = PushInput(ce, s, indices[i], argType, nullptr, inputName, callee.GetGenericArg1(i), callee.GetDefaultValue(i));
 				inputStackAllocCount += inputStackCost;
@@ -1326,6 +1640,10 @@ namespace Rococo
 
 		   if (varStruct.VarType() == SexyVarType_Derivative && !varStruct.Prototype().IsClass)
 		   {
+			   if (TryCompileAssignToStructFromCompound(ce, directive, varStruct, explicitKeyword))
+			   {
+				   return;
+			   }
 			   if (directive.NumberOfElements() == 4 + offset)
 			   {
 				   cr_sex secondarg = directive[3 + offset];
@@ -1810,6 +2128,643 @@ namespace Rococo
 			ce.Builder.Assembler().Append_SetStackFrameImmediate(ptrDef.SFOffset, ptr, BITCOUNT_POINTER);		
 		}
 
+		bool IsFromStringKeyword(cr_sex s)
+		{
+			return IsAtomic(s) && AreEqual(s.String(), "fromstring");
+		}
+
+		// True if the type is Sys.Type.IString, or an interface that extends it, such as Sys.Type.IStringBuilder
+		bool IsIStringInterface(CCompileEnvironment& ce, const IStructure& type)
+		{
+			if (!type.IsNullType() || type.InterfaceCount() == 0)
+			{
+				return false;
+			}
+
+			const IObjectInterface& istring = ce.Object.Common().SysTypeIString();
+			for (const IObjectInterface* i = &type.GetInterface(0); i != nullptr; i = i->Base())
+			{
+				if (i == &istring)
+				{
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		void ThrowIfNotEnumTargetOfFromString(cr_sex s, cstr targetName, const IStructure& targetType)
+		{
+			if (!targetType.IsEnumType())
+			{
+				if (targetType.IsStrongType())
+				{
+					Throw(s, "fromstring requires an enum type, but %s has no enum values", GetFriendlyName(targetType));
+				}
+
+				Throw(s, "fromstring requires an enum target, but %s is of type %s", targetName, GetFriendlyName(targetType));
+			}
+
+			SexyVarType varType = targetType.VarType();
+			if (varType != SexyVarType_Int32 && varType != SexyVarType_Int64)
+			{
+				Throw(s, "fromstring requires an integer enum type, but %s is based on %s", GetFriendlyName(targetType), GetTypeName(varType));
+			}
+		}
+
+		// Sets the enum target to the value whose name equals the string exactly, and the Bool to true. If no name matches, the Bool is set false and the target is unchanged.
+		// For a flagger type the string may be a list of names delimited by commas and/or whitespace, and the target is set to their OR. Every token must be a name.
+		// A string literal is resolved at compile time. A string variable is resolved at run time by the EnumFromString callback, which looks the text up in the enum's own table.
+		// Both use TryParseEnumText.
+		void CompileEnumFromString(CCompileEnvironment& ce, cstr target, const IStructure& targetType, cr_sex sString, cr_sex sBool)
+		{
+			if (!IsAtomic(sBool))
+			{
+				Throw(sBool, "fromstring: expecting a Bool variable after ->");
+			}
+
+			cstr boolName = sBool.c_str();
+
+			MemberDef boolDef;
+			if (!ce.Builder.TryGetVariableByName(OUT boolDef, boolName))
+			{
+				Throw(sBool, "fromstring: unknown Bool variable %s", boolName);
+			}
+
+			if (boolDef.ResolvedType->VarType() != SexyVarType_Bool)
+			{
+				Throw(sBool, "fromstring: %s must be a Bool, but is of type %s", boolName, GetFriendlyName(*boolDef.ResolvedType));
+			}
+
+			auto& assembler = ce.Builder.Assembler();
+
+			if (IsStringLiteral(sString))
+			{
+				sexstring text = sString.String();
+
+				int64 value = 0;
+				bool isFound = TryParseEnumText(targetType, text->Buffer, text->Length, OUT value);
+				if (isFound)
+				{
+					VariantValue v;
+					v.int64Value = value;
+					assembler.Append_SetRegisterImmediate(VM::REGISTER_D7, v, BITCOUNT_64);
+					ce.Builder.AssignRegisterToVariable(VM::REGISTER_D7, target);
+				}
+
+				VariantValue b;
+				b.int64Value = 0;
+				b.int32Value = isFound ? 1 : 0;
+				assembler.Append_SetRegisterImmediate(VM::REGISTER_D8, b, BITCOUNT_32);
+				ce.Builder.AssignRegisterToVariable(VM::REGISTER_D8, boolName);
+				return;
+			}
+
+			if (!IsAtomic(sString))
+			{
+				Throw(sString, "fromstring requires an IString or a string literal, e.g. (day = fromstring s -> ok)");
+			}
+
+			cstr stringName = sString.c_str();
+
+			MemberDef stringDef;
+			if (!ce.Builder.TryGetVariableByName(OUT stringDef, stringName))
+			{
+				Throw(sString, "fromstring: unknown string variable %s", stringName);
+			}
+
+			if (!IsIStringInterface(ce, *stringDef.ResolvedType))
+			{
+				Throw(sString, "fromstring requires an IString or a string literal, but %s is of type %s", stringName, GetFriendlyName(*stringDef.ResolvedType));
+			}
+
+			ce.Builder.AssignVariableToRegister(stringName, VM::REGISTER_D4); // D4 = the string interface
+
+			VariantValue enumType;
+			enumType.vPtrValue = (void*)&targetType;
+			assembler.Append_SetRegisterImmediate(VM::REGISTER_D5, enumType, BITCOUNT_POINTER); // D5 = the enum type
+
+			assembler.Append_Invoke(ce.SS.GetScriptCallbacks().idEnumFromString); // D7 = the value, D8 = 1 if found, else 0
+
+			assembler.Append_Test(VM::REGISTER_D8, BITCOUNT_32);
+			size_t branchPos = assembler.WritePosition();
+			assembler.Append_BranchIf(CONDITION_IF_EQUAL, 0);
+
+			ce.Builder.AssignRegisterToVariable(VM::REGISTER_D7, target);
+
+			size_t skipPos = assembler.WritePosition();
+			assembler.SetWriteModeToOverwrite(branchPos);
+			assembler.Append_BranchIf(CONDITION_IF_EQUAL, (int)(skipPos - branchPos));
+			assembler.SetWriteModeToAppend();
+
+			ce.Builder.AssignRegisterToVariable(VM::REGISTER_D8, boolName);
+		}
+
+		// (<enum-type> <id> = fromstring <string> -> <Bool-variable>). On no match the target is 0
+		bool TryCompileAsFromStringDeclaration(CCompileEnvironment& ce, const IStructure& type, cstr id, cr_sex decl)
+		{
+			if (decl.NumberOfElements() < 4 || !IsFromStringKeyword(decl[3]))
+			{
+				return false;
+			}
+
+			ThrowIfNotEnumTargetOfFromString(decl, id, type);
+
+			if (decl.NumberOfElements() != 7 || !IsAtomicMatch(decl[5], "->"))
+			{
+				Throw(decl, "Expecting (<enum-type> <name> = fromstring <string> -> <Bool-variable>)");
+			}
+
+			AddSymbol(ce.Builder, "%s %s = fromstring %s -> %s", GetFriendlyName(type), id, decl[4].c_str(), decl[6].c_str());
+			AddVariable(ce, NameString::From(id), type);
+
+			VariantValue zero;
+			zero.int64Value = 0;
+			ce.Builder.Assembler().Append_SetRegisterImmediate(VM::REGISTER_D7, zero, BITCOUNT_64);
+			ce.Builder.AssignRegisterToVariable(VM::REGISTER_D7, id);
+
+			CompileEnumFromString(ce, id, type, decl[4], decl[6]);
+			return true;
+		}
+
+		// (<enum-variable> = fromstring <string> -> <Bool-variable>). On no match the target is unchanged
+		bool TryCompileAsFromStringAssignment(CCompileEnvironment& ce, cr_sex s)
+		{
+			if (s.NumberOfElements() < 3 || !IsAtomicMatch(s[1], "=") || !IsFromStringKeyword(s[2]))
+			{
+				return false;
+			}
+
+			if (!IsAtomic(s[0]))
+			{
+				Throw(s, "Expecting (<enum-variable> = fromstring <string> -> <Bool-variable>)");
+			}
+
+			cstr target = s[0].c_str();
+
+			MemberDef targetDef;
+			if (!ce.Builder.TryGetVariableByName(OUT targetDef, target))
+			{
+				Throw(s[0], "fromstring: unknown target variable %s", target);
+			}
+
+			ThrowIfNotEnumTargetOfFromString(s, target, *targetDef.ResolvedType);
+
+			if (s.NumberOfElements() != 6 || !IsAtomicMatch(s[4], "->"))
+			{
+				Throw(s, "Expecting (<enum-variable> = fromstring <string> -> <Bool-variable>)");
+			}
+
+			AddSymbol(ce.Builder, "%s = fromstring %s -> %s", target, s[3].c_str(), s[5].c_str());
+			CompileEnumFromString(ce, target, *targetDef.ResolvedType, s[3], s[5]);
+			return true;
+		}
+
+		bool IsIsFlaggedKeyword(cr_sex s)
+		{
+			return IsAtomic(s) && AreEqual(s.String(), "isflagged");
+		}
+
+		// isflagged <enum-type> is true if the type is a flagger (IStructure::IsFlagger), i.e its enum values are pairwise bitwise distinct. It is resolved at compile time
+		bool IsFlaggedType(CCompileEnvironment& ce, cr_sex sType)
+		{
+			if (!IsAtomic(sType))
+			{
+				Throw(sType, "isflagged requires a type name, e.g. (Bool f = isflagged Alignment)");
+			}
+
+			cstr typeName = sType.c_str();
+
+			if (!IsCapital(typeName[0]))
+			{
+				MemberDef def;
+				if (ce.Builder.TryGetVariableByName(OUT def, typeName))
+				{
+					Throw(sType, "isflagged requires a type name, but %s is a variable", typeName);
+				}
+
+				Throw(sType, "isflagged requires a type name, e.g. (Bool f = isflagged Alignment), but found %s", typeName);
+			}
+
+			const IStructure* type = MatchStructure(sType, ce.Builder.Module());
+			if (type == nullptr)
+			{
+				Throw(sType, "isflagged: unknown type %s", typeName);
+			}
+
+			if (!type->IsEnumType())
+			{
+				if (type->IsStrongType())
+				{
+					Throw(sType, "isflagged requires an enum type, but %s has no enum values", GetFriendlyName(*type));
+				}
+
+				Throw(sType, "isflagged requires an enum type, but %s is not a strong type", GetFriendlyName(*type));
+			}
+
+			return type->IsFlagger();
+		}
+
+		void ThrowIfNotBoolTargetOfIsFlagged(cr_sex s, cstr targetName, const IStructure& targetType)
+		{
+			if (targetType.VarType() != SexyVarType_Bool)
+			{
+				Throw(s, "isflagged produces a Bool, but %s is of type %s", targetName, GetFriendlyName(targetType));
+			}
+		}
+
+		void AssignIsFlagged(CCompileEnvironment& ce, cstr target, bool isFlagged)
+		{
+			VariantValue b;
+			b.int64Value = 0;
+			b.int32Value = isFlagged ? 1 : 0;
+			ce.Builder.Assembler().Append_SetRegisterImmediate(VM::REGISTER_D7, b, BITCOUNT_32);
+			ce.Builder.AssignRegisterToVariable(VM::REGISTER_D7, target);
+		}
+
+		// (Bool <id> = isflagged <enum-type>)
+		bool TryCompileAsIsFlaggedDeclaration(CCompileEnvironment& ce, const IStructure& type, cstr id, cr_sex decl)
+		{
+			if (decl.NumberOfElements() < 4 || !IsIsFlaggedKeyword(decl[3]))
+			{
+				return false;
+			}
+
+			ThrowIfNotBoolTargetOfIsFlagged(decl, id, type);
+
+			if (decl.NumberOfElements() != 5)
+			{
+				Throw(decl, "Expecting (Bool <name> = isflagged <enum-type>)");
+			}
+
+			bool isFlagged = IsFlaggedType(ce, decl[4]);
+
+			AddSymbol(ce.Builder, "Bool %s = isflagged %s (%s)", id, decl[4].c_str(), isFlagged ? "true" : "false");
+			AddVariable(ce, NameString::From(id), type);
+			AssignIsFlagged(ce, id, isFlagged);
+			return true;
+		}
+
+		// (<Bool-variable> = isflagged <enum-type>)
+		bool TryCompileAsIsFlaggedAssignment(CCompileEnvironment& ce, cr_sex s)
+		{
+			if (s.NumberOfElements() < 3 || !IsAtomicMatch(s[1], "=") || !IsIsFlaggedKeyword(s[2]))
+			{
+				return false;
+			}
+
+			if (s.NumberOfElements() != 4 || !IsAtomic(s[0]))
+			{
+				Throw(s, "Expecting (<Bool-variable> = isflagged <enum-type>)");
+			}
+
+			cstr target = s[0].c_str();
+
+			MemberDef targetDef;
+			if (!ce.Builder.TryGetVariableByName(OUT targetDef, target))
+			{
+				Throw(s[0], "isflagged: unknown target variable %s", target);
+			}
+
+			ThrowIfNotBoolTargetOfIsFlagged(s, target, *targetDef.ResolvedType);
+
+			bool isFlagged = IsFlaggedType(ce, s[3]);
+
+			AddSymbol(ce.Builder, "%s = isflagged %s (%s)", target, s[3].c_str(), isFlagged ? "true" : "false");
+			AssignIsFlagged(ce, target, isFlagged);
+			return true;
+		}
+
+		// True if the type is Sys.Type.IStringBuilder, the interface of the native FastStringBuilder, or an interface that extends it
+		bool IsIStringBuilderInterface(CCompileEnvironment& ce, const IStructure& type)
+		{
+			if (!type.IsNullType() || type.InterfaceCount() == 0)
+			{
+				return false;
+			}
+
+			const IStructure* fsb = ce.SS.GetStringBuilderType();
+			if (fsb == nullptr || fsb->InterfaceCount() == 0)
+			{
+				return false;
+			}
+
+			const IObjectInterface& builder = fsb->GetInterface(0);
+			for (const IObjectInterface* i = &type.GetInterface(0); i != nullptr; i = i->Base())
+			{
+				if (i == &builder)
+				{
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		bool IsForEachEnumKeyword(cr_sex s)
+		{
+			return IsAtomic(s) && AreEqual(s.String(), "foreach-enum");
+		}
+
+		void AssertForEachEnumIdentifier(CCompileEnvironment& ce, cr_sex sId, cstr role)
+		{
+			if (!IsAtomic(sId))
+			{
+				Throw(sId, "foreach-enum: expecting the %s variable to be a plain identifier, e.g. (foreach-enum name value in Day: ...)", role);
+			}
+
+			cstr id = sId.c_str();
+
+			if (!IsLowerCase(id[0]))
+			{
+				Throw(sId, "foreach-enum: expecting the %s variable to be a plain identifier beginning with a lower case letter, but found %s", role, id);
+			}
+
+			for (cstr p = id + 1; *p != 0; p++)
+			{
+				if (!IsAlphaNumeric(*p))
+				{
+					Throw(sId, "foreach-enum: expecting the %s variable to be a plain identifier of alphanumerics, but found %s", role, id);
+				}
+			}
+
+			MemberDef def;
+			if (ce.Builder.TryGetVariableByName(OUT def, id))
+			{
+				Throw(sId, "foreach-enum: the %s variable %s is already defined in this scope", role, id);
+			}
+		}
+
+		// (foreach-enum <name> <value> in <enum-type>: <body>) runs the body once per enum value of the type, in declaration order. Each iteration declares
+		// <name>, an IString referencing a string constant of the value's name, and <value>, an Int64 of the value (Int32 enums are sign-extended).
+		// The body is unrolled at compile time, one copy per value, each in its own section. break and continue are supported: a preamble holds one continue
+		// trampoline per copy and a shared break trampoline, branched over on entry and patched once the copies are compiled, as AppendWhileDo does for while loops
+		void CompileForEachEnum(CCompileEnvironment& ce, cr_sex s)
+		{
+			// (foreach-enum x y in Type: body...) or (foreach-enum x y in Type : body...)
+			int nElements = s.NumberOfElements();
+			if (nElements < 5)
+			{
+				Throw(s, "foreach-enum: expecting (foreach-enum <name> <value> in <enum-type>: <body>)");
+			}
+
+			cr_sex sName = s[1];
+			cr_sex sValue = s[2];
+			cr_sex sIn = s[3];
+			cr_sex sType = s[4];
+
+			if (!IsAtomicMatch(sIn, "in"))
+			{
+				Throw(sIn, "foreach-enum: expecting 'in' after the name and value variables, e.g. (foreach-enum name value in Day: ...)");
+			}
+
+			if (!IsAtomic(sType))
+			{
+				Throw(sType, "foreach-enum: expecting an enum type name after 'in'");
+			}
+
+			char typeName[256];
+			int bodyStart;
+
+			cstr typeToken = sType.c_str();
+			int typeLen = sType.String()->Length;
+			if (typeLen > 1 && typeToken[typeLen - 1] == ':')
+			{
+				if (typeLen >= (int) sizeof(typeName))
+				{
+					Throw(sType, "foreach-enum: type name too long");
+				}
+				SafeFormat(typeName, sizeof(typeName), "%.*s", typeLen - 1, typeToken);
+				bodyStart = 5;
+			}
+			else
+			{
+				if (nElements < 6 || !IsAtomicMatch(s[5], ":"))
+				{
+					Throw(sType, "foreach-enum: expecting ':' after the enum type, e.g. (foreach-enum name value in Day: ...)");
+				}
+				SafeFormat(typeName, sizeof(typeName), "%s", typeToken);
+				bodyStart = 6;
+			}
+
+			AssertForEachEnumIdentifier(ce, sName, "name");
+			AssertForEachEnumIdentifier(ce, sValue, "value");
+
+			cstr nameId = sName.c_str();
+			cstr valueId = sValue.c_str();
+
+			if (AreEqual(nameId, valueId))
+			{
+				Throw(sValue, "foreach-enum: the name and value variables must differ, but both are %s", nameId);
+			}
+
+			const IStructure* type = IsCapital(typeName[0]) ? MatchStructure(sType, typeName, ce.Builder.Module()) : nullptr;
+			if (type == nullptr)
+			{
+				Throw(sType, "foreach-enum: unknown type %s", typeName);
+			}
+
+			if (!type->IsEnumType())
+			{
+				if (type->IsStrongType())
+				{
+					Throw(sType, "foreach-enum requires an enum type, but %s has no enum values", GetFriendlyName(*type));
+				}
+
+				Throw(sType, "foreach-enum requires an enum type, but %s is not a strong type", GetFriendlyName(*type));
+			}
+
+			struct ANON : ICallback<const int64, cstr>
+			{
+				std::vector<std::pair<int64, cstr>> items;
+				bool is32bit = false;
+
+				CALLBACK_CONTROL operator()(const int64& enumValue, cstr name) override
+				{
+					int64 v = is32bit ? (int64)(int32)enumValue : enumValue;
+					items.push_back(std::make_pair(v, name));
+					return CALLBACK_CONTROL_CONTINUE;
+				}
+			} enums;
+
+			enums.is32bit = type->VarType() == SexyVarType_Int32;
+			type->EnumerateEnums(enums);
+
+			if (enums.items.empty())
+			{
+				Throw(sType, "foreach-enum requires an enum type, but %s has no enum values", GetFriendlyName(*type));
+			}
+
+			auto& assembler = ce.Builder.Assembler();
+
+			// Preamble: [branch over preamble] [continue trampoline per copy] [break trampoline]. Branches have a fixed length, so placeholders can be overwritten
+			size_t entryPos = assembler.WritePosition();
+			assembler.Append_Branch(0);
+
+			std::vector<size_t> continuePositions;
+			continuePositions.reserve(enums.items.size());
+			for (size_t i = 0; i < enums.items.size(); i++)
+			{
+				continuePositions.push_back(assembler.WritePosition());
+				assembler.Append_Branch(0);
+			}
+
+			size_t breakPos = assembler.WritePosition();
+			assembler.Append_Branch(0);
+
+			size_t firstCopyPos = assembler.WritePosition();
+
+			std::vector<size_t> copyEndPositions;
+			copyEndPositions.reserve(enums.items.size());
+
+			const IStructure& int64Type = ce.Object.Common().TypeInt64();
+
+			for (size_t i = 0; i < enums.items.size(); i++)
+			{
+				int64 value = enums.items[i].first;
+				cstr name = enums.items[i].second;
+
+				ControlFlowData cfd;
+				cfd.BreakPosition = breakPos;
+				cfd.ContinuePosition = continuePositions[i];
+
+				// Pushed before the section is entered, so break and continue deconstruct the name and value variables along with the body's variables
+				ce.Builder.PushControlFlowPoint(cfd);
+				ce.Builder.EnterSection();
+
+				CStringConstant* sc = CreateStringConstant(ce.Script, StringLength(name), name, &sType);
+
+				AddSymbol(ce.Builder, "foreach-enum %s = %s", nameId, name);
+				AddInterfaceVariable(ce, NameString::From(nameId), ce.Object.Common().SysTypeIString().NullObjectType());
+
+				MemberDef nameDef;
+				if (!ce.Builder.TryGetVariableByName(OUT nameDef, nameId))
+				{
+					Throw(sName, "foreach-enum: algorithmic error, could not find %s", nameId);
+				}
+
+				VariantValue ptr;
+				ptr.vPtrValue = (void*)&sc->header.pVTables[0];
+				assembler.Append_SetStackFrameImmediate(nameDef.SFOffset, ptr, BITCOUNT_POINTER);
+
+				AddSymbol(ce.Builder, "foreach-enum %s = %lld", valueId, value);
+				AddVariable(ce, NameString::From(valueId), int64Type);
+
+				MemberDef valueDef;
+				if (!ce.Builder.TryGetVariableByName(OUT valueDef, valueId))
+				{
+					Throw(sValue, "foreach-enum: algorithmic error, could not find %s", valueId);
+				}
+
+				VariantValue v;
+				v.int64Value = value;
+				assembler.Append_SetStackFrameImmediate(valueDef.SFOffset, v, BITCOUNT_64);
+
+				if (bodyStart < nElements)
+				{
+					CompileExpressionSequence(ce, bodyStart, nElements - 1, s);
+				}
+
+				AppendDeconstruct(ce, s, true);
+				ce.Builder.LeaveSection();
+				ce.Builder.PopControlFlowPoint();
+
+				copyEndPositions.push_back(assembler.WritePosition());
+			}
+
+			size_t exitPos = assembler.WritePosition();
+
+			assembler.SetWriteModeToOverwrite(entryPos);
+			assembler.Append_Branch((int32)(firstCopyPos - entryPos));
+			assembler.SetWriteModeToAppend();
+
+			for (size_t i = 0; i < continuePositions.size(); i++)
+			{
+				assembler.SetWriteModeToOverwrite(continuePositions[i]);
+				assembler.Append_Branch((int32)(copyEndPositions[i] - continuePositions[i]));
+				assembler.SetWriteModeToAppend();
+			}
+
+			assembler.SetWriteModeToOverwrite(breakPos);
+			assembler.Append_Branch((int32)(exitPos - breakPos));
+			assembler.SetWriteModeToAppend();
+		}
+
+		// (append <string-builder> <enum-variable>) appends the name of the value to the builder, or for a flagger type the space-delimited names of the flags
+		// set in the value, in declaration order. With no match nothing is appended, so callers compare the builder's length before and after.
+		// The AppendEnum callback writes straight into the builder. The builder must be an IStringBuilder, the value a variable or field of an integer enum type
+		bool TryCompileAsAppendEnum(CCompileEnvironment& ce, cr_sex s)
+		{
+			if (s.NumberOfElements() < 1 || !IsAtomicMatch(s[0], "append"))
+			{
+				return false;
+			}
+
+			MemberDef appendDef;
+			if (ce.Builder.TryGetVariableByName(OUT appendDef, "append"))
+			{
+				return false; // A variable called append takes precedence over the keyword
+			}
+
+			if (s.NumberOfElements() != 3 || !IsAtomic(s[1]) || !IsAtomic(s[2]))
+			{
+				Throw(s, "Expecting (append <string-builder> <enum-variable>)");
+			}
+
+			cstr builderName = s[1].c_str();
+
+			MemberDef builderDef;
+			if (!ce.Builder.TryGetVariableByName(OUT builderDef, builderName))
+			{
+				Throw(s[1], "append: unknown string builder %s", builderName);
+			}
+
+			if (!IsIStringBuilderInterface(ce, *builderDef.ResolvedType))
+			{
+				Throw(s[1], "append requires an IStringBuilder, but %s is of type %s", builderName, GetFriendlyName(*builderDef.ResolvedType));
+			}
+
+			cstr name = s[2].c_str();
+
+			MemberDef def;
+			if (!ce.Builder.TryGetVariableByName(OUT def, name))
+			{
+				Throw(s[2], "append: unknown variable %s. Expecting a variable or field of an enum type", name);
+			}
+
+			const IStructure& type = *def.ResolvedType;
+			if (!type.IsEnumType())
+			{
+				if (type.IsStrongType())
+				{
+					Throw(s[2], "append requires an enum type, but %s has no enum values", GetFriendlyName(type));
+				}
+
+				Throw(s[2], "append requires a variable or field of an enum type, but %s is of type %s", name, GetFriendlyName(type));
+			}
+
+			SexyVarType varType = type.VarType();
+			if (varType != SexyVarType_Int32 && varType != SexyVarType_Int64)
+			{
+				Throw(s[2], "append requires an integer enum type, but %s is based on %s", GetFriendlyName(type), GetTypeName(varType));
+			}
+
+			AddSymbol(ce.Builder, "append %s %s", builderName, name);
+
+			auto& assembler = ce.Builder.Assembler();
+
+			// D6 is the closure stack frame swap register, so the value goes in D7. A captured enum would otherwise be swapped into SF
+			ce.Builder.AssignVariableToRegister(builderName, VM::REGISTER_D4); // D4 = the builder interface
+			ce.Builder.AssignVariableToRegister(name, VM::REGISTER_D7); // D7 = the enum value
+
+			VariantValue enumType;
+			enumType.vPtrValue = (void*)&type;
+			assembler.Append_SetRegisterImmediate(VM::REGISTER_D5, enumType, BITCOUNT_POINTER); // D5 = the enum type
+
+			assembler.Append_Invoke(ce.SS.GetScriptCallbacks().idAppendEnum);
+			return true;
+		}
+
 		bool TryCompileAsStringConstantAssignment(CCompileEnvironment& ce, const IStructure& type, cstr id, cr_sex decl)
 		{
 			if (ce.Object.Common().SysTypeIString().NullObjectType() != type)  return false;
@@ -1941,7 +2896,7 @@ namespace Rococo
 
 				for (int i = 0; i < constructor.NumberOfInputs() - 1; ++i)
 				{
-					auto& arg = constructor.GetArgument(i);
+					auto& arg = constructor.GetArgumentType(i);
 					cstr argName = constructor.GetArgName(i);
 					ssb.AppendFormat("(%s %s) ", GetFriendlyName(arg), argName);
 				}
@@ -2032,6 +2987,16 @@ namespace Rococo
 		void CompileAsVariableDeclarationWithAssignment(CCompileEnvironment& ce, const IStructure& type, cstr id, cr_sex decl)
 		{
 			// (<type> <id> = <...>)
+
+			if (TryCompileAsFromStringDeclaration(ce, type, id, decl))
+			{
+				return;
+			}
+
+			if (TryCompileAsIsFlaggedDeclaration(ce, type, id, decl))
+			{
+				return;
+			}
 
 
 			if (type.Prototype().IsClass)
@@ -2159,6 +3124,12 @@ namespace Rococo
 
 			if (st == NULL)
 			{
+				if (IsAtomic(typeExpr) && FindChar(typeExpr.c_str(), '@') != nullptr)
+				{
+					// '@' only appears in qualified enum constants, e.g. Day@Friday
+					Throw(typeExpr, "%s is an enum constant, not a type. A compound expression headed by a type declares a variable", typeExpr.c_str());
+				}
+
 				OS::TripDebugger();
 				cstr enigma = typeExpr.c_str();
 				Throw(decl, "%s: Could not match [%s] as either a structure, function nor an interface in module %s\n"
@@ -2338,7 +3309,7 @@ namespace Rococo
 			 case EXPRESSION_TYPE_COMPOUND:
 				return CompileAsStructureAssignmentFromCompound(ce, varStruct, varName, rhs);
 			 default:
-				Throw(directive, "Non-compound structure assignment is not yet implemented");
+				 return false;
 			 }
 		  }
 		  else if (directive.NumberOfElements() == 5)
@@ -2964,6 +3935,13 @@ namespace Rococo
 						AddSymbol(ce.Builder, "yield %lld us", waitPeriod.int64Value);
 						ce.Builder.Assembler().Append_SetRegisterImmediate(VM::REGISTER_D4, waitPeriod, BITCOUNT_64);
 					}
+					else if (waitPeriod.int64Value == 0)
+					{
+						// (yield 0) is an immediate cooperative yield, same as bare (yield).
+						AddSymbol(ce.Builder, "yield 0");
+						ce.Builder.Assembler().Append_Yield();
+						return;
+					}
 					else
 					{
 						Throw(s, "yield: negative yield period!");
@@ -3143,8 +4121,12 @@ namespace Rococo
 					if (outputInterface == src.GetInterface(i))
 					{
 						int instanceToInterfaceOffset = sizeof(ObjectStub) + ((i - 1) * sizeof(void*));
+						UseStackFrameFor(ce.Builder, def);
 						ce.Builder.Assembler().Append_GetStackFrameMemberPtr(VM::REGISTER_D4, def.SFOffset, def.MemberOffset + instanceToInterfaceOffset);
+						RestoreStackFrameFor(ce.Builder, def);
+						UseStackFrameFor(ce.Builder, output);
 						ce.Builder.Assembler().Append_SetStackFrameValue(output.SFOffset, VM::REGISTER_D4, BITCOUNT_POINTER);
+						RestoreStackFrameFor(ce.Builder, output);
 						return;
 					}
 				}
@@ -3432,10 +4414,26 @@ namespace Rococo
 			DELTA_SUBTRACT,
 			DELTA_ADD,
 			DELTA_MULTIPLY,
-			DELTA_DIVIDE
+			DELTA_DIVIDE,
+			DELTA_BITWISE_OR,	// x |= y, x = x | y
+			DELTA_BITWISE_CLEAR	// x &~= y, x = x & ~y
 		};
 
-		static const char* deltaOps[]  = { "-=", "+=", "*=", "/=" };
+		static const char* deltaOps[]  = { "-=", "+=", "*=", "/=", "|=", "&~=" };
+
+		// Assume delta value is in D4 and aggregate is in D5. The result goes to D4
+		void Append_BitwiseDeltaOp(CCompileEnvironment& ce, DeltaFunction opIndex, BITCOUNT bc)
+		{
+			if (opIndex == DELTA_BITWISE_CLEAR)
+			{
+				ce.Builder.Assembler().Append_LogicalNOT(VM::REGISTER_D4, bc, VM::REGISTER_D4); // D4 = ~D4
+				ce.Builder.Assembler().Append_LogicalAND(VM::REGISTER_D5, bc, VM::REGISTER_D4); // D4 = D5 & D4
+			}
+			else
+			{
+				ce.Builder.Assembler().Append_LogicalOR(VM::REGISTER_D5, bc, VM::REGISTER_D4); // D4 = D5 | D4
+			}
+		}
 
 		// Assume delta value is in D4, aggregate is in D5, and target will be D4
 		void Append_FloatDeltaOp(CCompileEnvironment& ce, DeltaFunction opIndex, BITCOUNT bc)
@@ -3482,7 +4480,7 @@ namespace Rococo
 
 			int opIndex = -1;
 
-			for (int i = 0; i < 4; i++)
+			for (int i = 0; i < (int)(sizeof(deltaOps) / sizeof(deltaOps[0])); i++)
 			{
 				if (AreEqual(deltaOps[i], op))
 				{
@@ -3498,12 +4496,41 @@ namespace Rococo
 
 			auto type = def.ResolvedType->VarType();
 
+			bool isBitwise = opIndex == DELTA_BITWISE_OR || opIndex == DELTA_BITWISE_CLEAR;
+
+			if (def.ResolvedType->IsEnumType())
+			{
+				// Enum flags, e.g. (access |= .Write) or (access &~= Access@Write). The rhs is a value of the same enum type.
+				// Strong types without enum values, e.g. (strong Joules (Float64)), fall through and follow the rules of their underlying type
+				if (!isBitwise)
+				{
+					Throw(ops, "Only |= and &~= apply to enum type %s", GetFriendlyName(*def.ResolvedType));
+				}
+
+				if (type != SexyVarType_Int32 && type != SexyVarType_Int64)
+				{
+					Throw(ops, "Delta operator '%s' requires an integer enum type, but %s is based on %s", deltaOps[opIndex], GetFriendlyName(*def.ResolvedType), GetTypeName(type));
+				}
+
+				CompileEnumOperand(ce, rhs, *def.ResolvedType); // D7 = rhs
+				ce.Builder.AssignVariableToRegister(name, VM::REGISTER_D5);
+				ce.Builder.Assembler().Append_MoveRegister(VM::REGISTER_D7, VM::REGISTER_D4, GetBitCount(type));
+				Append_BitwiseDeltaOp(ce, (DeltaFunction)opIndex, GetBitCount(type));
+				ce.Builder.AssignRegisterToVariable(VM::REGISTER_D4, name);
+				return true;
+			}
+
 			switch (type)
 			{
 			case SexyVarType_Int32:
 			case SexyVarType_Int64:
+				break;
 			case SexyVarType_Float32:
 			case SexyVarType_Float64:
+				if (isBitwise)
+				{
+					Throw(ops, "Delta operator '%s' requires an Int32, Int64 or strong enum lhs, but %s is %s", deltaOps[opIndex], name, GetTypeName(type));
+				}
 				break;
 			default:
 				Throw(lhs, "Delta operator '%s' requires lhs is a numeric variable: Int32, Int64, Float32 or Float64", deltaOps[opIndex]);
@@ -3533,6 +4560,11 @@ namespace Rococo
 					case DELTA_DIVIDE:
 						ce.Builder.Assembler().Append_SetRegisterImmediate(VM::REGISTER_D4, value, bc);
 						ce.Builder.Assembler().Append_IntDivide(VM::REGISTER_D5, bc, VM::REGISTER_D4); // result ends in D4
+						break;
+					case DELTA_BITWISE_OR:
+					case DELTA_BITWISE_CLEAR:
+						ce.Builder.Assembler().Append_SetRegisterImmediate(VM::REGISTER_D4, value, bc);
+						Append_BitwiseDeltaOp(ce, (DeltaFunction)opIndex, bc); // result ends in D4
 						break;
 					}
 				}
@@ -3588,6 +4620,10 @@ namespace Rococo
 						break;
 					case DELTA_DIVIDE:
 						ce.Builder.Assembler().Append_IntDivide(VM::REGISTER_D5, bc, VM::REGISTER_D4); // result ends in D4
+						break;
+					case DELTA_BITWISE_OR:
+					case DELTA_BITWISE_CLEAR:
+						Append_BitwiseDeltaOp(ce, (DeltaFunction)opIndex, bc); // result ends in D4
 						break;
 					}
 				}
@@ -3678,6 +4714,31 @@ namespace Rococo
 			}
 			else
 			{
+				if (IsForEachEnumKeyword(s[0]))
+				{
+					CompileForEachEnum(ce, s);
+					return;
+				}
+
+				if (TryCompileAsAppendEnum(ce, s))
+					return;
+
+				if (TryCompileAsFromStringAssignment(ce, s))
+					return;
+
+				if (IsFromStringKeyword(s[0]))
+				{
+					Throw(s, "fromstring is only valid as a directive of the form (<enum-variable> = fromstring <string> -> <Bool-variable>)");
+				}
+
+				if (TryCompileAsIsFlaggedAssignment(ce, s))
+					return;
+
+				if (IsIsFlaggedKeyword(s[0]))
+				{
+					Throw(s, "isflagged is only valid as a directive of the form (<Bool-variable> = isflagged <enum-type>) or (Bool <name> = isflagged <enum-type>)");
+				}
+
 				if (TryCompileAsTrivialAssignment(ce, s))
 					return;
 

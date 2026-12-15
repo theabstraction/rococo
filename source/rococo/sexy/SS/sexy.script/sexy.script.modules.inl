@@ -441,7 +441,7 @@ namespace Rococo::Script
 		}
 	}
 
-	void AddInput(IFunctionBuilder& f, cr_sex type, cr_sex id, cr_sex src)
+	IArgumentBuilder& AddInput(IFunctionBuilder& f, cr_sex type, cr_sex id, cr_sex src)
 	{
 		AssertQualifiedIdentifier(type);
 		AssertLocalIdentifier(id);
@@ -451,6 +451,7 @@ namespace Rococo::Script
 
 		IArgumentBuilder& arg = f.AddInput(NameString::From(idString), TypeString::From(typeString), (void*) &src);			
 		Resolve(arg, typeString->Buffer, idString->Buffer, f.Name(), type);
+		return arg;
 	}
 
 	void AddArrayOutput(IFunctionBuilder& f, cr_sex genericArg, cr_sex id, cr_sex src, CScript& script)
@@ -604,7 +605,9 @@ namespace Rococo::Script
 				cr_sex sexStructType = GetAtomicArg(inputItem, 1);
 				cr_sex sexIdentifier = GetAtomicArg(inputItem, 2);
 
-				AddInput(f, sexStructType, sexIdentifier, inputItem);
+				auto& arg = AddInput(f, sexStructType, sexIdentifier, inputItem);
+				arg.MarkInputAsOutParameter();
+				
 			}
 			else if (inputItem.NumberOfElements() == 2)
 			{
@@ -1124,7 +1127,7 @@ namespace Rococo::Script
 
 		if (f.NumberOfInputs() <= 0) Throw(fdef, ("No inputs found in method!"));
 
-		const IStructure& s = f.GetArgument(ArgCount(f)-1);
+		const IStructure& s = f.GetArgumentType(ArgCount(f)-1);
 
 		if (!IsPointerValid(&s))
 			Throw(fdef, "Expecting class to be defined in the same module in which the class-method is defined");
@@ -1224,8 +1227,6 @@ namespace Rococo::Script
 			Throw(args, "Algorithmic error. ConstructMemberByRef must not modify D4");
 		}
 
-		int tempDepth = registerIndexToRef - VM::REGISTER_D4;
-
 		if (IsAtomic(args))
 		{
 			MemberDef def;
@@ -1273,7 +1274,7 @@ namespace Rococo::Script
 				}
 
 				// ToDo -> remove archiving when the assembly does not overwrite any registers, save D7
-				AddArchiveRegister(ce, tempDepth, tempDepth, BITCOUNT_POINTER);
+				AddArchiveRegister(ce, registerIndexToRef, registerIndexToRef, BITCOUNT_POINTER);
 				CompileNumericExpression(ce, arg, mtype.VarType()); // Numeric value in D7
 				ce.Builder.PopLastVariables(1,true); // registerIndexToRef contains the value pointer
 				ce.Builder.Assembler().Append_Poke(VM::REGISTER_D7, GetBitCount(mtype.VarType()), registerIndexToRef, offset); // write the argument to the member	
@@ -1880,7 +1881,7 @@ namespace Rococo::Script
 			Throw(0, "InvokeMethodByName failed. Method %s on object %s incompatible with invocation. Only methods without output are legal candidates.", methodObject->pointer, GetFriendlyName(*targetObject->Desc->TypeInfo));
 		}
 
-		auto& functionsArgType = m.f->GetArgument(0);
+		auto& functionsArgType = m.f->GetArgumentType(0);
 		if (&functionsArgType != invokeArgs->argType)
 		{
 			Throw(0, "InvokeMethodByName failed. Method %s on object %s incompatible with invocation. Type mismatch: arg0 type is %s. Type supplied to invocation is %s.",
@@ -1943,7 +1944,7 @@ namespace Rococo::Script
 				Throw(*ddArgs->sourceCode, "Method must have 1 input and no output.\nDispatch mismatch in %s.%s of %s", type.Name(), ddArgs->methodName, type.Module().Name());
 			}
 
-			auto& arg = f->GetArgument(0);
+			auto& arg = f->GetArgumentType(0);
 			if (&arg != ddArgs->pArgType)
 			{
 				Throw(*ddArgs->sourceCode, "Method must have 1 input and no output.\nDispatch mismatch in %s.%s of %s", type.Name(), ddArgs->methodName, type.Module().Name());
@@ -2035,7 +2036,7 @@ namespace Rococo::Script
 
 		for (int i = 0; i < nullMethod.NumberOfOutputs(); ++i)
 		{
-			const IStructure& argStruct = nullMethod.GetArgument(i);
+			const IStructure& argStruct = nullMethod.GetArgumentType(i);
 			cstr argType = GetFriendlyName(argStruct);
 
 			UNUSED(argType);
@@ -2051,7 +2052,7 @@ namespace Rococo::Script
 		for (int i = 0; i < nullMethod.NumberOfInputs() - 1; ++i)
 		{
 			int index = nullMethod.NumberOfOutputs() + i;
-			const IStructure& argStruct = nullMethod.GetArgument(index);
+			const IStructure& argStruct = nullMethod.GetArgumentType(index);
 			f.AddInput(NameString::From(nullMethod.GetArgName(index)), argStruct, (void*)&source);
 		}
 
@@ -2812,7 +2813,7 @@ namespace Rococo::Script
 
 		for (int i = 0; i < archetype.NumberOfOutputs(); ++i)
 		{
-			const IStructure& argStruct = archetype.GetArgument(i);
+			const IStructure& argStruct = archetype.GetArgumentType(i);
 			cstr argType = GetFriendlyName(argStruct);
 			UNUSED(argType);
 			cstr argName = archetype.GetArgName(i);
@@ -2822,7 +2823,7 @@ namespace Rococo::Script
 		for (int i = 0; i < archetype.NumberOfInputs(); ++i)
 		{
 			int index = archetype.NumberOfOutputs() + i;
-			const IStructure& argStruct = archetype.GetArgument(index);
+			const IStructure& argStruct = archetype.GetArgumentType(index);
 			f.AddInput(NameString::From(archetype.GetArgName(index)), argStruct, (void*) archetype.Definition());
 		}
 
@@ -3094,7 +3095,7 @@ namespace Rococo::Script
 				"Could not find macro amongst all the namespaces specified with 'using' directives in the module.\n"
 				"Macros must be compiled before the source files that invoke them.\n"
 				"Ensure that your build system used partial compilation as each source module was appended.\n";
-		   Throw(s[0], msg);
+		   Throw(s[0], "%s: %s", msg, macroNameExcludingHash);
 	   }
 
 	  // auto& ss = script.System();
@@ -3351,20 +3352,21 @@ namespace Rococo::Script
 		int mapIndex = GetIndexOf(2, s, ("->"));
 		if (mapIndex < 0)
 		{
-			Throw(s, ("Could not find mapping token '->' in the archetype definition"));
+			Throw(s, "Could not find mapping token '->' in the archetype definition");
 		}
 
 		int totalArgs = s.NumberOfElements() - 3;
 			
 		if (totalArgs > MAX_ARGS_PER_CLOSURE)
 		{
-			Throw(s, ("Too many arguments supplied to the archetype"));
+			Throw(s, "Too many arguments supplied to the archetype");
 		}
 
 		const IStructure** st = (const IStructure**) alloca(sizeof(IStructure*) * totalArgs);
 		const IArchetype** ar = (const IArchetype**) alloca(sizeof(IArchetype*) * totalArgs);
 		const IStructure** genericArg1s = (const IStructure**) alloca(sizeof(IStructure*) * totalArgs);
 		cstr* names = (cstr*) alloca(sizeof(cstr) * totalArgs);
+		ArgFlags* argFlags = (ArgFlags*)alloca(sizeof(ArgFlags) * totalArgs);
 
 		for(int i = mapIndex+1; i < s.NumberOfElements(); ++i)
 		{
@@ -3373,6 +3375,11 @@ namespace Rococo::Script
 			st[inputIndex] = LookupArg(child, script.ProgramModule(), names[inputIndex]);
 			ar[inputIndex] = LookupArchetype(child, script.ProgramModule());
 			genericArg1s[inputIndex] = NULL;
+
+			cr_sex child0 = child[0];
+			AssertAtomic(child0);
+			argFlags[inputIndex] = Eq(child[0].c_str(), "out") ? ArgFlags::OUT_PARAMETER : ArgFlags::NONE;
+			(int&) (argFlags[inputIndex]) |= (int) (Eq(child[0].c_str(), "const") ? ArgFlags::CONST_PARAMETER : ArgFlags::NONE);
 		}
 
 		int nOutputs = s.NumberOfElements() - mapIndex - 1;
@@ -3384,6 +3391,7 @@ namespace Rococo::Script
 			st[outputIndex] = LookupArg(child, script.ProgramModule(), names[outputIndex]);
 			ar[outputIndex] = LookupArchetype(child, script.ProgramModule());
 			genericArg1s[outputIndex] = NULL;
+			argFlags[outputIndex] = ArgFlags::NONE;
 		}
 
 		if (!ns.FindArchetype(archetypeName))
@@ -3391,7 +3399,7 @@ namespace Rococo::Script
 			Throw(s, "Could not find archetype: '%s'", archetypeName);
 		}
 
-		ns.AddArchetype(archetypeName, names, st, ar, genericArg1s, nOutputs, s.NumberOfElements() - nOutputs - 3, &s);
+		ns.AddArchetype(archetypeName, names, argFlags, st, ar, genericArg1s, nOutputs, s.NumberOfElements() - nOutputs - 3, &s);
 	}
 
 	const IArchetype& AddArchetypeNameToNamespace(INamespaceBuilder& ns, cstr archetypeName, cr_sex s)
@@ -3401,7 +3409,7 @@ namespace Rococo::Script
 			Throw(s, "Archetype declaration conflict. Multiple declarations using the same name: '%s'", archetypeName);
 		}
 
-		return ns.AddArchetype(archetypeName, NULL, NULL, NULL, NULL, 0, 0, &s);
+		return ns.AddArchetype(archetypeName, NULL, NULL, NULL, NULL, NULL, 0, 0, &s);
 	}
 
 	void CScript::AddArchetype(cr_sex s)
@@ -3604,15 +3612,10 @@ namespace Rococo::Script
 		cstr body, tail;
 		INamespaceBuilder& ns = ValidateSplitTail(REF splitter, OUT body, OUT tail, IN nameExpr, IN programObject, IN module);
 
-		if (strstr(body, "IECS") != nullptr)
-		{
-			OS::TripDebugger();
-		}
-
 		AssertValidInterfaceName(nameExpr, tail);
 
 		IInterfaceBuilder* current_interf = ns.FindInterface(tail);
-		if (current_interf != NULL)	Throw(nameExpr, "Duplicate interface definition. Original was defined in %s", current_interf->NullObjectType().Module().Name());
+		if (current_interf != NULL)	Throw(nameExpr, "Duplicate interface definition. Original was defined in %s.\nTarget is %s", current_interf->NullObjectType().Module().Name(), s.Tree().Source().Name());
 
 		TokenBuffer flatName;
 		SubstituteChars(name, flatName.Text, 256, char('.'), char('_'));
@@ -3692,37 +3695,41 @@ namespace Rococo::Script
 		const IArchetype** archetypes = (const IArchetype**) alloca(nArgs * sizeof(IArchetype*));
 		const IStructure** genericArg1s = (const IStructure**) alloca(nArgs * sizeof(IArchetype*));
 		bool* isOut = (bool*) alloca(nArgs * sizeof(bool));
+		ArgFlags* argFlags = (ArgFlags*)alloca(nArgs * sizeof(ArgFlags));
 
 		for(int i = 0; i < archetype.NumberOfOutputs(); ++i)
 		{
-			const IStructure& type = archetype.GetArgument(i);
+			const IStructure& type = archetype.GetArgumentType(i);
 			names[i] = archetype.GetArgName(i);
 			resolvedTypes[i] = &type;
 			archetypes[i] = type.Archetype();
 			genericArg1s[i] = NULL;
 			isOut[i] = true;
+			argFlags[i] = ArgFlags::NONE;
 		}
 
 		int count = archetype.NumberOfOutputs();
 
 		for(int i = 0; i < archetype.NumberOfInputs()-1; ++i)
 		{
-			const IStructure& type = archetype.GetArgument(count);
+			const IStructure& type = archetype.GetArgumentType(count);
 			names[count] = archetype.GetArgName(count);
 			resolvedTypes[count] = &type;
 			archetypes[count] = type.Archetype();
 			genericArg1s[count] = archetype.GetGenericArg1(count);
 			isOut[count] = false;
-			count++;;
+			argFlags[count] = archetype.HasArgFlag(count, ArgFlags::OUT_PARAMETER) ? ArgFlags::OUT_PARAMETER : ArgFlags::NONE;
+			count++;
 		}
 
 		names[count] = ("_vTable");
-		resolvedTypes[count] = module.Object().IntrinsicModule().FindStructure(("Pointer"));
+		resolvedTypes[count] = module.Object().IntrinsicModule().FindStructure("Pointer");
 		archetypes[count] = NULL;
 		isOut[count] = false;
 		genericArg1s[count] = NULL;
+		argFlags[count] = ArgFlags::NONE;
 
-		inter.SetMethod(vmIndex, archetype.Name(), nArgs, names, resolvedTypes, archetypes, genericArg1s, isOut, &def);
+		inter.SetMethod(vmIndex, archetype.Name(), nArgs, names, argFlags, resolvedTypes, archetypes, genericArg1s, isOut, &def);
 	}
 
 	void CScript::AddEnumeratedVirtualMethod(IN cr_sex methodExpr, IN cstr methodName, REF IInterfaceBuilder& inter, IN size_t vmIndex)
@@ -3733,20 +3740,20 @@ namespace Rococo::Script
 		int bodyIndex = GetIndexOf(2, methodExpr, (":"));
 		if (bodyIndex < 0)
 		{
-			Throw(methodExpr, ("Expecting body indicator token ':' inside method definition"));
+			Throw(methodExpr, "Expecting body indicator token ':' inside method definition");
 		}
 
 		enum { MAX_METHOD_ARGS = 40 };
 		
 		if (bodyIndex > MAX_METHOD_ARGS + 3)
 		{
-			Throw(methodExpr, ("Too many arguments in method"));
+			Throw(methodExpr, "Too many arguments in method");
 		}
 		
 		int mapIndex = GetIndexOf(2, methodExpr, ("->"));
 		if (mapIndex < 0)
 		{
-			Throw(methodExpr, ("Could not find the mapping token '->' in the method definition"));
+			Throw(methodExpr, "Could not find the mapping token '->' in the method definition");
 		}
 
 		int nArgs = bodyIndex - 2;
@@ -3755,7 +3762,7 @@ namespace Rococo::Script
 		const IArchetype** archetypes = (const IArchetype**)alloca(nArgs * sizeof(IArchetype*));
 		const IStructure** genericArg1s = (const IStructure**)alloca(nArgs * sizeof(const IStructure*));
 		bool* isOut = (bool*)alloca(nArgs * sizeof(bool));
-
+		ArgFlags* argFlags = (ArgFlags*)alloca(nArgs * sizeof(ArgFlags));
 		int count = 0;
 
 		for (int i = mapIndex + 1; i < bodyIndex; ++i)
@@ -3773,6 +3780,7 @@ namespace Rococo::Script
 			archetypes[count] = MatchArchetype(type, module);
 			genericArg1s[count] = NULL;
 			isOut[count] = true;
+			argFlags[count] = ArgFlags::NONE;
 			if (resolvedTypes[count] == NULL) Throw(typeNameExptr, "Cannot resolve type. Check the spelling and/or use a fully qualified name.");
 			count++;
 		}
@@ -3818,6 +3826,8 @@ namespace Rococo::Script
 				genericArg1s[count] = NULL;
 			}
 
+			argFlags[count] = Eq(sType.c_str(), "out") ? ArgFlags::OUT_PARAMETER : ArgFlags::NONE;
+
 			isOut[count] = false;
 			count++;;
 		}
@@ -3826,11 +3836,12 @@ namespace Rococo::Script
 		resolvedTypes[count] = module.Object().IntrinsicModule().FindStructure("Pointer");
 		archetypes[count] = NULL;
 		genericArg1s[count] = NULL;
+		argFlags[count] = ArgFlags::NONE;
 		isOut[count] = false;
 
 		count++;
 
-		inter.SetMethod(vmIndex, methodName, nArgs, names, resolvedTypes, archetypes, genericArg1s, isOut, &methodExpr);
+		inter.SetMethod(vmIndex, methodName, nArgs, names, argFlags, resolvedTypes, archetypes, genericArg1s, isOut, &methodExpr);
 	}
 
 	void CScript::AddVirtualMethod(IN cr_sex virtualMethodExpr, REF IInterfaceBuilder& inter, IN size_t vmIndex)
@@ -3856,6 +3867,7 @@ namespace Rococo::Script
 		const IArchetype** archetypes = (const IArchetype**) alloca(nArgs * sizeof(IArchetype*));
 		const IStructure** genericArg1s = (const IStructure**) alloca(nArgs * sizeof(const IStructure*));
 		bool* isOut = (bool*) alloca(nArgs * sizeof(bool));
+		ArgFlags* argFlags = (ArgFlags*)alloca(nArgs * sizeof(ArgFlags));
 
 		int count = 0;
 
@@ -3874,6 +3886,7 @@ namespace Rococo::Script
  			archetypes[count] = MatchArchetype(type, module);
 			genericArg1s[count] = NULL;
 			isOut[count] = true;
+			argFlags[count] = ArgFlags::NONE;
 			if (resolvedTypes[count] == NULL) Throw(typeNameExptr, ("Cannot resolve type. Check the spelling and/or use a fully qualified name."));		
 			count++;
 		}
@@ -3918,7 +3931,9 @@ namespace Rococo::Script
 				if (resolvedTypes[count] == NULL) Throw(typeNameExptr, "Cannot resolve type. Check the spelling and/or use a fully qualified name.");	
 				archetypes[count] = MatchArchetype(sArgType, module);
 				genericArg1s[count] = NULL;
-			}					
+			}		
+
+			argFlags[count] = AreEqual(type, "out") ? ArgFlags::OUT_PARAMETER : ArgFlags::NONE;
 			
 			isOut[count] = false;
 			count++;;
@@ -3928,11 +3943,12 @@ namespace Rococo::Script
 		resolvedTypes[count] = module.Object().IntrinsicModule().FindStructure("Pointer");
 		archetypes[count] = NULL;
 		genericArg1s[count] = NULL;
-		isOut[count] = false;
+		isOut[count] = false; 
+		argFlags[count] = ArgFlags::NONE;
 
 		count++;
 
-		inter.SetMethod(vmIndex, methodName, nArgs, names, resolvedTypes, archetypes, genericArg1s, isOut, &virtualMethodExpr);
+		inter.SetMethod(vmIndex, methodName, nArgs, names, argFlags,  resolvedTypes, archetypes, genericArg1s, isOut, &virtualMethodExpr);
 	}
 
 	void ValidateDefineAttribute(IAttributes& a, cr_sex attributeExpr)
@@ -4258,6 +4274,7 @@ namespace Rococo::Script
 		"$",
 		"strong",
 		"enum",
+		"flags",
 		NULL
 	};
 
@@ -4781,13 +4798,60 @@ namespace Rococo::Script
 		}
 	}
 
-	void CScript::ComputeEnum(cr_sex sEnum)
+	// (flags ...) requires every value to be bitwise distinct from every other value of the type, including values added by earlier enum or flags directives.
+	// A zero value is distinct from everything but another zero. Re-declaring an existing name with the same value is harmless, as it is for enum
+	static void ValidateFlagValue(cr_sex sName, const IStructure& type, cstr name, int64 value)
+	{
+		int64 existingValue;
+		if (type.TryGetEnumValue(name, OUT existingValue))
+		{
+			return; // AddEnum accepts the same value and rejects a different one
+		}
+
+		struct ANON : ICallback<const int64, cstr>
+		{
+			int64 value = 0;
+			cstr clashName = nullptr;
+			int64 clashValue = 0;
+
+			CALLBACK_CONTROL operator()(const int64& existing, cstr existingName) override
+			{
+				if (existing == value || (existing & value) != 0)
+				{
+					clashName = existingName;
+					clashValue = existing;
+					return CALLBACK_CONTROL_BREAK;
+				}
+
+				return CALLBACK_CONTROL_CONTINUE;
+			}
+		} clash;
+
+		clash.value = value;
+		type.EnumerateEnums(clash);
+
+		if (clash.clashName != nullptr)
+		{
+			if (clash.clashValue == value)
+			{
+				Throw(sName, "flags %s: %s (%lld / 0x%llX) has the same value as %s. Every flag must be bitwise distinct", type.Name(), name, value, value, clash.clashName);
+			}
+
+			Throw(sName, "flags %s: %s (%lld / 0x%llX) shares bits with %s (%lld / 0x%llX). Every flag must be bitwise distinct, so combinations cannot be declared", type.Name(), name, value, value, clash.clashName, clash.clashValue, clash.clashValue);
+		}
+	}
+
+	void CScript::ComputeEnum(cr_sex sEnum, bool isFlags)
 	{
 		// (enum <associated-type> <...items...>), e.g (enum Sys.Type.Days (Mon 1) Tue Wed Thu Fri Sat Sun)
+		// (flags <associated-type> <...items...>), e.g (flags Sys.Type.Alignment (None 0) (Top 1) (Left 2) (Bottom 4) (Right 8)). As enum, but the values must be bitwise distinct
+
+		cstr keyword = isFlags ? "flags" : "enum";
+		cstr article = isFlags ? "a" : "an";
 
 		if (sEnum.NumberOfElements() < 3)
 		{
-			Throw(sEnum, "Expecting at least three elements in an enum expression (enum <type> <...items...>)");
+			Throw(sEnum, "Expecting at least three elements in %s %s expression (%s <type> <...items...>)", article, keyword, keyword);
 		}
 
 		cr_sex sEnumType = sEnum[1];
@@ -4796,7 +4860,7 @@ namespace Rococo::Script
 
 		if (!IsCapital(fqTypeName.buffer[0]))
 		{
-			Throw(sEnum, "Expecting a fully qualified enum type name at least three elements in an enum expression (enum <type> <...items...>)");
+			Throw(sEnum, "Expecting a fully qualified enum type name at least three elements in %s %s expression (%s <type> <...items...>)", article, keyword, keyword);
 		}
 
 		IStructureBuilder* type = module.FindStructure(fqTypeName);
@@ -4807,7 +4871,7 @@ namespace Rococo::Script
 
 		if (type == nullptr)
 		{
-			Throw(sEnumType, "Could not identify underlying enumeration type. Ensure the type is defined and compiled before the (enum %s ...) statement.", fqTypeName.buffer);
+			Throw(sEnumType, "Could not identify underlying enumeration type. Ensure the type is defined and compiled before the (%s %s ...) statement.", keyword, fqTypeName.buffer);
 		}
 
 		int64 counter = 0;
@@ -4818,9 +4882,21 @@ namespace Rococo::Script
 			if (IsAtomic(sArg))
 			{
 				sexstring sArgStr = sArg.String();
-				ValidateConstantName(sArg, "enum", sArgStr);
+				ValidateConstantName(sArg, keyword, sArgStr);
 
-				type->AddEnum(sArgStr->Buffer, counter++);
+				if (isFlags)
+				{
+					ValidateFlagValue(sArg, *type, sArgStr->Buffer, counter);
+				}
+
+				try
+				{
+					type->AddEnum(sArgStr->Buffer, counter++);
+				}
+				catch (IException& ex)
+				{
+					Throw(sArg, "%s", ex.Message());
+				}
 			}
 			else if (IsCompound(sArg))
 			{
@@ -4836,7 +4912,7 @@ namespace Rococo::Script
 					Throw(sArgName, "Expecting an enum name");
 				}
 
-				ValidateConstantName(sArg, "enum", sArgName.String());
+				ValidateConstantName(sArg, keyword, sArgName.String());
 
 				cr_sex sArgValue = sArg[1];
 
@@ -4853,6 +4929,11 @@ namespace Rococo::Script
 				}
 
 				counter = v.int64Value;
+
+				if (isFlags)
+				{
+					ValidateFlagValue(sArgName, *type, sArgName.String()->Buffer, counter);
+				}
 
 				try
 				{
@@ -4882,7 +4963,11 @@ namespace Rococo::Script
 
 			if (AreEqual(elementName.String(), "enum"))
 			{
-				ComputeEnum(topLevelItem);
+				ComputeEnum(topLevelItem, false);
+			}
+			else if (AreEqual(elementName.String(), "flags"))
+			{
+				ComputeEnum(topLevelItem, true);
 			}
 		}
 	}

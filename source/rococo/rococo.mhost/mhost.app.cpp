@@ -10,6 +10,7 @@
 #include <rococo.os.h>
 #include <rococo.great.sex.h>
 #include <rococo.reflector.h>
+#include <rococo.io.h>
 
 #include "..\rococo.mplat\mplat.editor.h"
 
@@ -43,13 +44,11 @@ using namespace Rococo::Strings;
 
 namespace MHost
 {
+	cstr GetAssetOverridePath();
 	void AddMHostNativeCallSecurity(Rococo::ScriptCompileArgs& args);
 	IScriptCompilationEventHandler& GetBaseCompileOptions();
 	Rococo::Reflection::IReflectionTarget& GetTestTarget();
 	void RegisterMHostPackage(ScriptCompileArgs& args, IPackage* package);
-
-	auto evPopulateBusyCategoryId = "busy.category"_event;
-	auto evPopulateBusyResourceId = "busy.resource"_event;
 
 	void RunMHostEnvironmentScript(Platform& platform, IEngineSupervisor* engine, IGuiOverlaySupervisor* guiOverlay, cstr name, bool releaseAfterUse, bool trace, IPackage& package, Strings::IStringPopulator* onScriptCrash, StringBuilder* declarationBuilder);
 
@@ -111,7 +110,7 @@ namespace MHost
 				platform.graphics.GR_Custodian.Render(grc, platform.graphics.GR);
 			}
 
-			platform.graphics.gui.Render(grc);
+			platform.graphics.gui.RenderLog(grc);
 		}
 
 		void RenderObjects(IRenderContext& rc, EShadowCasterFilter filter)  override
@@ -130,9 +129,12 @@ namespace MHost
 		}
 	};
 
+	// Presented while the app is busy loading resources: the clear colour, with the busy category and resource drawn at the left of the screen
 	struct EmptyScene : public IScene
 	{
-		EmptyScene()
+		const Rococo::Events::BusyEvent* busy;
+
+		EmptyScene(const Rococo::Events::BusyEvent* _busy = nullptr): busy(_busy)
 		{
 		}
 
@@ -152,8 +154,20 @@ namespace MHost
 		{
 		}
 
-		void RenderGui(IGuiRenderContext&)  override
+		void RenderGui(IGuiRenderContext& grc)  override
 		{
+			if (!busy)
+			{
+				return;
+			}
+
+			GuiMetrics metrics;
+			grc.Renderer().GetGuiMetrics(metrics);
+
+			enum { BUSY_FONT_HEIGHT = 24 };
+			int32 y = metrics.screenSpan.y / 2;
+			Rococo::Graphics::RenderVerticalCentredText(grc, busy->message ? busy->message : "", RGBAb(255, 255, 255), BUSY_FONT_HEIGHT, { 16, y - BUSY_FONT_HEIGHT });
+			Rococo::Graphics::RenderVerticalCentredText(grc, busy->pingPath.buf, RGBAb(192, 192, 192), BUSY_FONT_HEIGHT, { 16, y + BUSY_FONT_HEIGHT });
 		}
 
 		ID_CUBE_TEXTURE GetEnvironmentMap() const override
@@ -172,32 +186,12 @@ namespace MHost
 
 		Lights GetLights() const override
 		{
-			return Lights{ nullptr, 0 };
+			return Lights{ nullptr, 0, nullptr };
 		}
 
 		void RenderShadowPass(const DepthRenderData&, IRenderContext&, EShadowCasterFilter)  override
 		{
 
-		}
-	};
-
-	struct PanelCompileOptions : Rococo::IScriptCompilationEventHandler
-	{
-		IPackage* package = nullptr;
-
-		void OnInitSexyScript(ScriptCompileArgs& args) override
-		{
-			RegisterMHostPackage(args, package);
-			AddMHostNativeCallSecurity(args);
-		}
-
-		void OnAddedMainModuleBeforePartialCompile(ScriptCompileArgs&) override
-		{
-		}
-
-		IScriptEnumerator* ImplicitIncludes() override
-		{
-			return Rococo::NoImplicitIncludes();
 		}
 	};
 
@@ -214,10 +208,6 @@ namespace MHost
 	{
 		Platform& platform;
 		IDirectAppControl& control;
-		PanelCompileOptions panelCompileOptions;
-
-		AutoFree<IPaneBuilderSupervisor> busyPanel;
-
 		AppSceneManager sceneManager;
 
 		HString mainScript;
@@ -260,51 +250,11 @@ namespace MHost
 			}
 		}
 
-		// Busy event handler responds to resource loading and renders progress panel
+		// Busy event handler responds to resource loading and presents a frame with the progress text
 		void OnBusy(const Rococo::Events::BusyEvent& be)
 		{
-			struct BusyEventCapture : public IObserver
-			{
-				IPublisher& publisher;
-				const Rococo::Events::BusyEvent& be;
-				BusyEventCapture(IPublisher& _publisher, const Rococo::Events::BusyEvent& _be) : 
-					publisher(_publisher), be(_be)
-				{
-					publisher.Subscribe(this, evPopulateBusyCategoryId);
-					publisher.Subscribe(this, evPopulateBusyResourceId);
-				}
-
-				~BusyEventCapture()
-				{
-					publisher.Unsubscribe(this);
-				}
-
-				void OnEvent(Event& ev) override
-				{
-					if (ev == evPopulateBusyCategoryId)
-					{
-						auto& te = As<TextOutputEvent>(ev);
-						if (te.isGetting)
-						{
-							CopyString(te.text, sizeof(te.text), be.message);
-						}
-					}
-					else if (ev == evPopulateBusyResourceId)
-					{
-						auto& te = As<TextOutputEvent>(ev);
-						if (te.isGetting)
-						{
-							CopyString(te.text, sizeof(te.text), be.pingPath.buf);
-						}
-					}
-				}
-			} ec(platform.plumbing.publisher, be);
-
-			platform.graphics.gui.PushTop(busyPanel->Supervisor(), true);
-
-			EmptyScene emptyScene;
-			platform.graphics.renderer.RenderToBackBufferAndPresent(emptyScene);
-			platform.graphics.gui.Pop();
+			EmptyScene busyScene(&be);
+			platform.graphics.renderer.RenderToBackBufferAndPresent(busyScene);
 		}
 
 		void SetRunningScriptContext(IPublicScriptSystem* ss)
@@ -319,18 +269,8 @@ namespace MHost
 				auto& be = As <Rococo::Events::BusyEvent>(ev);
 				if (be.isNowBusy)
 				{
-					if (platform.graphics.gui.Top() != busyPanel->Supervisor())
-					{
-						OnBusy(be);
-					}
+					OnBusy(be);
 				}
-			}
-			else if (ev == evPopulateBusyCategoryId)
-			{
-			}
-
-			else if (ev == evPopulateBusyResourceId)
-			{
 			}
 		}
 
@@ -339,24 +279,16 @@ namespace MHost
 			sceneManager.OnCompile(ss);
 		}
 
-		boolean32 TryGetSpriteSpec(const fstring& resourceName, OUT BitmapLocation& loc) override
+		IdSprite FindSprite(const fstring& resourceName) override
 		{
-			return platform.graphics.renderer.GuiResources().SpriteBuilder().TryGetBitmapLocation(resourceName, OUT loc);
+			auto* sprite = platform.graphics.renderer.GuiResources().SpriteBuilder().FindBitmap(resourceName);
+			return sprite ? sprite->Id() : IdSprite::Invalid();
 		}
 
-		void GetSpriteSpec(const fstring& resourceName, OUT BitmapLocation& loc) override
-		{
-			if (!TryGetSpriteSpec(resourceName, loc))
-			{
-				Throw(0, "Could not load bitmap: %s", (cstr)resourceName);
-			}
-		}
 	public:
 		App(Platform& _platform, IDirectAppControl& _control, const AppArgs& args) :
 			platform(_platform), control(_control), sceneManager(_platform)
 		{
-			busyPanel = platform.graphics.gui.BindPanelToScript("!scripts/panel.opening.sxy", nullptr, Rococo::NoImplicitIncludes());
-
 			platform.plumbing.publisher.Subscribe(this, Rococo::Events::evBusy);
 
 			this->mainScript = args.mainScript;
@@ -365,9 +297,16 @@ namespace MHost
 			platform.os.installation.ConvertPingPathToSysPath("!packages/mhost_1000.sxyz", sysPathMHost);
 			this->packageMHost = OpenZipPackage(sysPathMHost, "mhost");
 			platform.scripts.sourceCache.AddPackage(packageMHost);
-			panelCompileOptions.package = packageMHost;
 
-			platform.scripts.panelCompilationDesignator.Designate(&panelCompileOptions);;
+			if (*GetAssetOverridePath())
+			{
+				WideFilePath wPath;
+				Format(wPath, L"%hs", GetAssetOverridePath());
+				platform.os.installation.AddAssetDirectoryOverride(wPath, "!textures/hv/materials/");
+
+				// Doll textures, such as !textures/dolls/MarySue/V1/Body.dds, are read from <assets>\textures\dolls\MarySue\V1\Body.dds
+				platform.os.installation.AddAssetDirectoryOverride(wPath, "!textures/dolls/");
+			}
 		}
 
 		~App()
@@ -397,6 +336,12 @@ namespace MHost
 			{
 				void OnEvent(LoadFrameException& ex) override
 				{
+					if (Rococo::OS::IsHeadless())
+					{
+						// A modal message box would wait forever for a user that is not there, so end the script with the error
+						Throw(ex.errorCode, "%s: %s", ex.filename, ex.message);
+					}
+
 					Windows::ShowErrorBox(p->os.mainWindow, ex.errorCode, ex.message, ex.filename);
 				}
 
@@ -961,7 +906,7 @@ namespace MHost
 		{
 			if (platform.graphics.GR.IsVisible())
 			{
-				KeyboardEvent keyEv;
+				KeyboardEventEx keyEv;
 				while (platform.graphics.GR.IsVisible() && control.TryGetNextKeyboardEvent(keyEv))
 				{
 					if (guiToggleKey == keyEv.VKey && !keyEv.IsUp())
@@ -977,7 +922,7 @@ namespace MHost
 				return false;
 			}
 
-			KeyboardEvent key;
+			KeyboardEventEx key;
 			if (control.TryGetNextKeyboardEvent(key))
 			{
 				if (guiToggleKey && key.VKey == (uint16)guiToggleKey)

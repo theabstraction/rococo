@@ -4,8 +4,6 @@
 	
 	(context factory Rococo.Components.Generated.ISkeletonBase)
 	(methods
-		(SetSkeletonByName (IString name))
-		(const GetSkeletonName (IStringBuilder sb))
 	)
 
 	(component Rococo::Components::API::ForISkeletonComponent Skeleton Rococo::Components::ISkeletonComponent)

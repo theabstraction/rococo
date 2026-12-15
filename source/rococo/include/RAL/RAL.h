@@ -82,6 +82,35 @@ namespace Rococo::RAL
 		_32_CONTROL_POINT_PATCHLIST = 64
 	};
 
+	// A contiguous run of the vertices of a triangle mesh that is drawn with its own pixel shader and textures, such as the eyes in the face of a doll. See IMeshes::SetMeshSections
+	struct RALMeshSection
+	{
+		uint32 firstVertex;
+		uint32 vertexCount;
+
+		// The pixel shader of the ambient phase. If invalid, the mesh's ambient pixel shader is used
+		ID_PIXEL_SHADER psAmbientShader;
+
+		// The textures assigned to TXUNIT_DOLL_COLOUR, TXUNIT_DOLL_NORMAL and TXUNIT_DOLL_SRMF in the ambient phase. Invalid ids are not assigned, so the pixel shader should not sample them
+		ID_TEXTURE colour;
+		ID_TEXTURE normal;
+		ID_TEXTURE srmf;
+
+		// The strand direction map of a hair section, assigned to TXUNIT_DOLL_HAIR_TANGENT in the ambient phase, for the hair variants of the doll pixel shaders. Invalid for other sections
+		ID_TEXTURE hairTangent;
+
+		// A hidden section is not drawn in any phase
+		bool isHidden;
+
+		// A two sided section is drawn without back face culling in the G-buffer phase, so cards such as hair are seen from both sides. The doll pixel shaders turn the normal of a back face to the viewer.
+		// The shadow phase culls as it does for the rest of the mesh, unless the section is also alpha clipped, when it casts from both sides, as cards do
+		bool isTwoSided;
+
+		// An alpha clipped section, such as hair cards or eyelashes, discards the texels of its colour map whose alpha is under 0.5 in the G-buffer phase, see DOLL_ALPHA_CLIP in doll.g.api.hlsl.
+		// If it has a colour map it does the same in the shadow phase, with shadow.clip.ps, so it casts the shadow of what is drawn and not of solid cards
+		bool isAlphaClipped;
+	};
+
 	struct RALMeshBuffer
 	{
 		IRALVertexDataBuffer* vertexBuffer;
@@ -94,6 +123,10 @@ namespace Rococo::RAL
 		ID_VERTEX_SHADER vsAmbientShader;
 		bool alphaBlending;
 		bool disableShadowCasting;
+
+		// If numberOfSections is zero the mesh is drawn as a whole. Otherwise only the sections are drawn, each with its own pixel shader and textures. The array is owned by the mesh manager
+		const RALMeshSection* sections = nullptr;
+		uint32 numberOfSections = 0;
 	};
 
 	DECLARE_ROCOCO_INTERFACE ISysRenderTarget;
@@ -137,6 +170,10 @@ namespace Rococo::RAL
 
 		// Sets the specified texture to be the render target, then executes the pixel shader for (0,0) to (1,1), filling in the texture with the output from the shader
 		virtual void Fill(ID_TEXTURE renderTargetId, ID_PIXEL_SHADER pixelShaderId) = 0;
+
+		// Emits, simulates and draws the GPU particles into the bound render and depth targets, after the caller has set the depth test without writes and a rasterizer without culling.
+		// G is the G-buffer of the frame, read for soft particles and collisions, or null for none. worldToScreen is GlobalState::worldMatrixAndProj. See IGPUParticles in rococo.renderer.h
+		virtual void RenderGPUParticles(IGBuffers* G, const Matrix4x4& worldToScreen) = 0;
 	};
 
 	ID_TEXTURE GeneratePermuationTexture(IRAL& ral);

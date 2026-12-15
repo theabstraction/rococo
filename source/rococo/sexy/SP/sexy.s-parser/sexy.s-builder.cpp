@@ -517,6 +517,15 @@ namespace ANON
 			return builder;
 		}
 
+		~ExpressionTransform()
+		{
+			// The transform owns the initial reference of the root. Releasing it deletes the root and so the tree of leaves and child builders beneath it
+			if (root)
+			{
+				root->Release();
+			}
+		}
+
 		void Free() override
 		{
 			delete this;

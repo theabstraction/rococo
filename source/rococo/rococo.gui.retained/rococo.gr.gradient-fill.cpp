@@ -9,7 +9,7 @@ using namespace Rococo::Strings;
 
 namespace GRANON
 {
-	struct GRGradientFill : IGRWidgetGradientFill, IGRWidgetSupervisor, IGRWidgetLayout
+	struct GRGradientFill : IGRWidgetGradientFill, IGRWidgetSupervisor, IGRWidgetLayout, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 		
@@ -185,6 +185,11 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			auto result = QueryForParticularInterface<IGRWidgetLayout>(this, ppOutputArg, interfaceId);
 			if (result == EGRQueryInterfaceResult::SUCCESS)
 			{
@@ -196,6 +201,20 @@ namespace GRANON
 		IGRWidget& Widget()
 		{
 			return *this;
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			auto appendColour = [&sb](cstr key, RGBAb colour)
+			{
+				sb.AppendFormat(", %s %02X%02X%02X%02X", key, (uint32)colour.red, (uint32)colour.green, (uint32)colour.blue, (uint32)colour.alpha);
+			};
+			appendColour("ctl", mainQuad.topLeft);
+			appendColour("ctr", mainQuad.topRight);
+			appendColour("cbl", mainQuad.bottomLeft);
+			appendColour("cbr", mainQuad.bottomRight);
+			sb << ", fit " << (int32)fitRule;
+			sb << ", im " << (image != nullptr ? "1" : "0");
 		}
 
 		cstr GetImplementationTypeName() const override

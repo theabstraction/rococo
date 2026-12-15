@@ -1,6 +1,7 @@
 // Copyright (c)2025 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 #include <rococo.gui.retained.ex.h>
 #include <rococo.maths.i32.h>
+#include <rococo.strings.h>
 #include <string>
 
 using namespace Rococo;
@@ -8,7 +9,7 @@ using namespace Rococo::Gui;
 
 namespace GRANON
 {
-	struct GRToolbar : IGRWidgetToolbar, IGRWidgetSupervisor
+	struct GRToolbar : IGRWidgetToolbar, IGRWidgetSupervisor, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 		EGRAlignment childAlignment = EGRAlignment::Left;
@@ -146,12 +147,24 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (Gui::QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			return Gui::QueryForParticularInterface<IGRWidgetToolbar>(this, ppOutputArg, interfaceId);
 		}
 
 		IGRWidget& Widget() override
 		{
 			return *this;
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", ca " << (int32)childAlignment;
+			sb << ", icp " << interChildPadding;
+			sb << ", bp " << borderPadding;
 		}
 
 		cstr GetImplementationTypeName() const override

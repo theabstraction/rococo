@@ -17,6 +17,8 @@
 #include <rococo.time.h>
 
 #include <vector>
+#include <string.h>
+#include <rococo.strings.h>
 
 namespace ANON
 {
@@ -161,7 +163,9 @@ namespace ANON
 			WCHAR buffer[4] = { 0,0,0,0 };
 			UINT flags = 0;
 			int charsRead = ToUnicodeEx(virtualKeyCode, scancode, keystate, buffer, 4, flags, layout);
-			return (charsRead == 1) ? buffer[0] : 0;
+
+			// A character beyond the Basic Multilingual Plane arrives as a surrogate pair, two UTF-16 units
+			return (int32)Strings::SingleUTF16CodePoint(buffer, charsRead);
 		}
 
 		static inline bool IsDown(int vkCode)
@@ -236,7 +240,7 @@ namespace ANON
 	{
 		AutoFree<IDirectApp> app;
 		IGraphicsWindow& window;
-		OneReaderOneWriterCircleBuffer<KeyboardEvent> keyBuffer;
+		OneReaderOneWriterCircleBuffer<KeyboardEventEx> keyBuffer;
 		OneReaderOneWriterCircleBuffer<MouseEvent> mouseBuffer;
 		HANDLE hInstanceLock;
 		Vec2 mouseDelta = { 0,0 };
@@ -267,15 +271,21 @@ namespace ANON
 			WCHAR buffer[4] = { 0,0,0,0 };
 			UINT flags = 0;
 			int charsRead = ToUnicodeEx(virtualKeyCode, scancode, keystate, buffer, 4, flags, layout);
-			return (charsRead == 1) ? buffer[0] : 0;
+
+			// A character beyond the Basic Multilingual Plane arrives as a surrogate pair, two UTF-16 units
+			return (int32)Strings::SingleUTF16CodePoint(buffer, charsRead);
 		}
 
 		void OnKeyboardEvent(const RAWKEYBOARD& rawKey, HKL hKeyboardLayout) override
 		{
 			static_assert(sizeof(KeyboardEvent) == sizeof(RAWKEYBOARD) + sizeof(int32), "Bad Keyboard Event size");
 
-			KeyboardEvent ke;
-			((RAWKEYBOARD&)(ke)) = rawKey;
+			KeyboardEventEx ke;
+			KeyboardEvent& innerKey = static_cast<KeyboardEvent&>(ke);
+			((RAWKEYBOARD&)(innerKey)) = rawKey;
+			ke.isAltHeld = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+			ke.isCtrlHeld = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+			ke.isShiftHeld = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
 			ke.unicode = VcodeToUnicode(ke.VKey, ke.scanCode, hKeyboardLayout);
 
 			auto* b = keyBuffer.GetBackSlot();
@@ -308,7 +318,7 @@ namespace ANON
 			}
 		}
 
-		bool TryGetNextKeyboardEvent(KeyboardEvent& k) override
+		bool TryGetNextKeyboardEvent(KeyboardEventEx& k) override
 		{
 			return keyBuffer.TryPopFront(k);
 		}

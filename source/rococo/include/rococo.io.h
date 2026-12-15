@@ -18,8 +18,8 @@ namespace Rococo
 	};
 
 
-	// TODO, add a rerence to an allocator
-	ROCOCO_API IExpandingBuffer* CreateExpandingBuffer(size_t initialCapacity);
+	// TODO, add a reference to an allocator
+	ROCOCO_API IExpandingBuffer* CreateExpandingBuffer(size_t initialCapacityInBytes);
 
 	struct SysUnstableArgs {};
 	struct FileModifiedArgs
@@ -197,6 +197,25 @@ namespace Rococo::IO
 	};
 
 	ROCOCO_API bool TryGetFileAttributes(crwstr sysPath, FileAttributes& attr);
+
+	// The size and last write time of a file, for deciding whether a file derived from it is out of date
+	struct FileStamp
+	{
+		uint64 length;
+		uint64 writeTime; // Windows FILETIME: the number of 100 nanosecond intervals since 00:00 1 Jan 1601 UTC. Only comparisons between stamps are meaningful
+	};
+
+	// Returns false if the path is not a file that can be stamped, otherwise fills in the stamp
+	[[nodiscard]] ROCOCO_API bool TryGetFileStamp(crwstr sysPath, FileStamp& stamp);
+
+	// Sets the last write time of the file, in the units of FileStamp::writeTime. Returns false on failure.
+	[[nodiscard]] ROCOCO_API bool TrySetFileWriteTime(crwstr sysPath, uint64 writeTime);
+
+	// Renames the source file as the target file, replacing the target if it exists, in a single step, so that a reader sees the old file or the new, never a partial one. Returns false on failure.
+	[[nodiscard]] ROCOCO_API bool TryReplaceFile(crwstr sourcePath, crwstr targetPath);
+
+	// Deletes the file. Returns false on failure, including if the file does not exist
+	ROCOCO_API bool TryDeleteFile(crwstr sysPath);
 
 	ROCOCO_API void NormalizePath(U8FilePath& path);
 	ROCOCO_API void NormalizePath(WideFilePath& path);
@@ -401,6 +420,7 @@ namespace Rococo::IO
 		virtual bool DoPingsMatch(cstr a, cstr b) const = 0;
 		virtual void Macro(cstr name, cstr pingFolder) = 0;
 		virtual void CompressPingPath(cstr pingPath, U8FilePath& resultPath) const = 0;
+		virtual void AddAssetDirectoryOverride(crwstr sysAssetPath, cstr requiredPrefix) = 0;
 		virtual IOS& OS() = 0;
 	};
 

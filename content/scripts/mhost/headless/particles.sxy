@@ -1,0 +1,326 @@
+// headless-frames: 16
+// headless-expect: exit 0
+// headless-expect: frames == N
+// headless-expect: gpuEmittersSet > 0
+// headless-expect: gpuEmitterUpdates > 0
+// headless-expect: gpuForceFieldsSet > 0
+// headless-expect: gpuKillAlls > 0
+// headless-expect: drawCalls > 0
+// headless-expect: particleCapacity == 4096
+// The GPU particles of the t3d world: an explosion (an additive spark burst and an alpha blended smoke burst), a fire with smoke, a spell with a vortex force field and sparkles that pick the field with their field mask, and a candle flame, all from the
+// values of T3D.Config.Particles. Every few frames the script sets off the explosion with IParticleSystem.Burst, and in the last frames it moves the force field, clears it, snuffs an emitter and clears everything. Only the content directory is used
+
+(' #import (mhost "MHost"))
+
+(' #include
+	"!scripts/mhost/headless/headless.common.sxy"
+	"!scripts/mhost/t3d/t3d_config.sxy"
+	"!scripts/mhost/t3d/objects/t3d.objects.assorted.sxy"
+)
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using Sys.Maths)
+(using Sys.Type)
+
+(using MPlat)
+(using MHost)
+(using MHost.OS)
+
+(using Rococo)
+(using Rococo.Graphics)
+(using Rococo.Entities)
+(using Rococo.ECS)
+
+(using T3D)
+(using T3D.Objects)
+(using Headless)
+
+(class ParticlesScenario
+	(implements Headless.IScenario)
+	(IEngine engine)
+	(IParticleSystem particles)
+	(Vec3 eye)
+	(ROID sparksId)
+	(ROID smokeBurstId)
+	(ROID fireId)
+	(ROID spellId)
+)
+
+(method ParticlesScenario.Construct (IEngine engine)(IParticleSystem particles)(ROID sparksId)(ROID smokeBurstId)(ROID fireId)(ROID spellId) : 
+	(this.engine = engine)
+	(this.particles = particles)
+	(this.eye = 0 0 2.0)
+	(this.sparksId = sparksId)
+	(this.smokeBurstId = smokeBurstId)
+	(this.fireId = fireId)
+	(this.spellId = spellId)
+)
+
+(method ParticlesScenario.Advance (Int32 frameIndex) -> :
+	(PlaceCamera this.eye 0 0)
+	
+	// An explosion every five frames
+	(Int32 fifth = frameIndex - ((frameIndex / 5) * 5))
+	(if (fifth == 0)
+		(Int32 sparks = T3D.Config.Particles.ExplosionSparks)
+		(Int32 smoke = T3D.Config.Particles.ExplosionSmoke)
+		(this.particles.Burst this.sparksId sparks)
+		(this.particles.Burst this.smokeBurstId smoke)
+	)
+	
+	(if (frameIndex == 8)
+		// The vortex is replaced by a gentler attractor
+		(ParticleForceFieldDef attractor)
+		(attractor.offset = 0 0 0)
+		(attractor.radius = 2)
+		(attractor.axis = 0 0 1)
+		(attractor.swirl = 0)
+		(attractor.strength = 2)
+		(attractor.softening = 0.2)
+		(attractor.axialPull = 0)
+		(this.particles.SetForceField 1 attractor this.spellId)
+	)
+	
+	(if (frameIndex == 10)
+		(this.particles.ClearForceField 1)
+		(this.particles.ClearForceField 0)
+	)
+	
+	(if (frameIndex == 12)
+		(this.particles.Snuff this.fireId)
+	)
+	
+	(if (frameIndex == 13)
+		(this.particles.SetEnabled false)
+	)
+	
+	(if (frameIndex == 14)
+		(this.particles.SetEnabled true)
+		(this.particles.Clear)
+	)
+)
+
+(method ParticlesScenario.RenderGui (IGui gui) -> :
+)
+
+(factory Headless.NewParticlesScenario Headless.IScenario (IEngine engine)(IParticleSystem particles)(ROID sparksId)(ROID smokeBurstId)(ROID fireId)(ROID spellId) :
+	(construct ParticlesScenario engine particles sparksId smokeBurstId fireId spellId)
+)
+
+// The explosion of World.AddExplosion in t3d_world.sxy, with fewer settings: sparks that fall and bounce and smoke that rises and swirls
+(function AddExplosion (IParticleSystem particles)(out ROID sparksId)(out ROID smokeBurstId) -> :
+	(Vec3 pos)
+	(T3D.Config.Particles.ExplosionPosition pos)
+	(sparksId = (AddParticleGhost pos))
+	(smokeBurstId = (AddParticleGhost pos))
+	
+	(ParticleEmitterDef sparks)
+	(particles.GetDefaultEmitter sparks)
+	(Int32 configSparkCount = T3D.Config.Particles.ExplosionSparks)
+	(sparks.burstCount = configSparkCount)
+	(sparks.offset = 0 0 0.2)
+	(sparks.direction = 0 0 1)
+	(sparks.coneAngle = 80)
+	(sparks.minSpeed = 3)
+	(sparks.maxSpeed = 9)
+	(sparks.minLifeSpan = 0.8)
+	(sparks.maxLifeSpan = 1.6)
+	(sparks.minStartSize = 0.015)
+	(sparks.maxStartSize = 0.03)
+	(sparks.minEndSize = 0.005)
+	(sparks.maxEndSize = 0.01)
+	(sparks.gravity = 0 0 -9.81)
+	(sparks.quadraticDrag = 0.2)
+	(sparks.collidesWithGround = true)
+	(sparks.groundHeight = 0)
+	(sparks.collidesWithScene = true)
+	(sparks.restitution = 0.4)
+	(sparks.friction = 0.3)
+	(sparks.emissive = 8)
+	(sparks.softDistance = 0.02)
+	(particles.AddEmitter sparks sparksId)
+	
+	(particles.ClearSpectrum)
+	(Vec4 whiteHot = 1 1 0.9 1)
+	(particles.SetSpectrumKey whiteHot 1 1 2)
+	(Vec4 orange = 1 0.5 0.1 1)
+	(particles.SetSpectrumKey orange 0.6 1 1)
+	(Vec4 red = 0.8 0.1 0 0)
+	(particles.SetSpectrumKey red 0 0.5 0.5)
+	(particles.ApplySpectrum sparksId)
+	
+	(ParticleEmitterDef smoke)
+	(particles.GetDefaultEmitter smoke)
+	(smoke.isAlphaBlended = true)
+	(Int32 configSmokeCount = T3D.Config.Particles.ExplosionSmoke)
+	(smoke.burstCount = configSmokeCount)
+	(smoke.offset = 0 0 0.3)
+	(smoke.spawnRadius = 0.2)
+	(smoke.coneAngle = 180)
+	(smoke.minSpeed = 0.5)
+	(smoke.maxSpeed = 2.5)
+	(smoke.minLifeSpan = 2.5)
+	(smoke.maxLifeSpan = 4)
+	(smoke.minStartSize = 0.15)
+	(smoke.maxStartSize = 0.25)
+	(smoke.minEndSize = 0.6)
+	(smoke.maxEndSize = 0.9)
+	(smoke.minSpin = -30)
+	(smoke.maxSpin = 30)
+	(smoke.linearDrag = 2)
+	(smoke.initialHeat = 1)
+	(smoke.heatDecay = 0.5)
+	(smoke.buoyancy = 1.5)
+	(smoke.turbulence = 1.5)
+	(smoke.turbulenceScale = 1.2)
+	(smoke.turbulenceSpeed = 0.6)
+	(smoke.collidesWithGround = true)
+	(smoke.restitution = 0)
+	(smoke.friction = 0.5)
+	(smoke.softDistance = 0.3)
+	(particles.AddEmitter smoke smokeBurstId)
+	
+	(particles.ClearSpectrum)
+	(Vec4 fireball = 1 0.6 0.2 1)
+	(particles.SetSpectrumKey fireball 1 0.5 6)
+	(Vec4 soot = 0.3 0.25 0.2 0.8)
+	(particles.SetSpectrumKey soot 0.8 0.8 1)
+	(Vec4 clear = 0.25 0.25 0.25 0)
+	(particles.SetSpectrumKey clear 0 1.2 1)
+	(particles.ApplySpectrum smokeBurstId)
+)
+
+// Flames that rise from heat that cools, as World.AddFire in t3d_world.sxy
+(function AddFire (IParticleSystem particles)(out ROID flamesId) -> :
+	(Vec3 pos)
+	(T3D.Config.Particles.FirePosition pos)
+	(flamesId = (AddParticleGhost pos))
+	
+	(Vec3 wind)
+	(T3D.Config.Particles.FireWind wind)
+	
+	(ParticleEmitterDef flames)
+	(particles.GetDefaultEmitter flames)
+	(Float32 configRate = T3D.Config.Particles.FireFlamesPerSecond)
+	(flames.rate = configRate)
+	(flames.offset = 0 0 0.05)
+	(flames.spawnRadius = 0.12)
+	(flames.coneAngle = 15)
+	(flames.minSpeed = 0.2)
+	(flames.maxSpeed = 0.5)
+	(flames.minLifeSpan = 0.6)
+	(flames.maxLifeSpan = 1.0)
+	(flames.minStartSize = 0.06)
+	(flames.maxStartSize = 0.1)
+	(flames.minEndSize = 0.02)
+	(flames.maxEndSize = 0.04)
+	(flames.initialHeat = 1)
+	(flames.heatDecay = 1.5)
+	(flames.buoyancy = 3)
+	(flames.linearDrag = 1.5)
+	(flames.wind = wind)
+	(flames.turbulence = 2)
+	(flames.emissive = 3)
+	(particles.AddEmitter flames flamesId)
+	
+	(particles.ClearSpectrum)
+	(Vec4 core = 1 0.9 0.6 1)
+	(particles.SetSpectrumKey core 1 0.6 2)
+	(Vec4 ember = 0.3 0.02 0 0)
+	(particles.SetSpectrumKey ember 0 0.4 0.5)
+	(particles.ApplySpectrum flamesId)
+)
+
+// Force field 0 is a vortex, and the sparkles pick it with fieldMask 1, as World.AddSpellVortex in t3d_world.sxy
+(function AddSpell (IParticleSystem particles)(out ROID spellId) -> :
+	(Vec3 orbCentre = 0.3 3.8 1.2)
+	(spellId = (AddParticleGhost orbCentre))
+	
+	(ParticleForceFieldDef vortex)
+	(vortex.offset = 0 0 0)
+	(Float32 configRadius = T3D.Config.Particles.SpellVortexRadius)
+	(vortex.radius = configRadius)
+	(vortex.axis = 0 0 1)
+	(Float32 configSwirl = T3D.Config.Particles.SpellVortexSwirl)
+	(vortex.swirl = configSwirl)
+	(Float32 configStrength = T3D.Config.Particles.SpellVortexPull)
+	(vortex.strength = configStrength)
+	(vortex.softening = 0.15)
+	(vortex.axialPull = 0.2)
+	(particles.SetForceField 0 vortex spellId)
+	
+	(ParticleEmitterDef sparkles)
+	(particles.GetDefaultEmitter sparkles)
+	(Float32 configRate = T3D.Config.Particles.SpellSparklesPerSecond)
+	(sparkles.rate = configRate)
+	(sparkles.spawnRadius = 0.7)
+	(sparkles.coneAngle = 180)
+	(sparkles.minSpeed = 0)
+	(sparkles.maxSpeed = 0.2)
+	(sparkles.minLifeSpan = 2)
+	(sparkles.maxLifeSpan = 3)
+	(sparkles.minStartSize = 0.012)
+	(sparkles.maxStartSize = 0.02)
+	(sparkles.minEndSize = 0.004)
+	(sparkles.maxEndSize = 0.008)
+	(sparkles.linearDrag = 2.5)
+	(sparkles.turbulence = 0.5)
+	(sparkles.fieldMask = 1)
+	(sparkles.emissive = 6)
+	(particles.AddEmitter sparkles spellId)
+	
+	(particles.ClearSpectrum)
+	(Vec4 violet = 0.5 0.4 1 1)
+	(particles.SetSpectrumKey violet 1 1 1)
+	(Vec4 blueOut = 0.1 0.3 1 0)
+	(particles.SetSpectrumKey blueOut 0 1 1)
+	(particles.ApplySpectrum spellId)
+)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(SetupFonts)
+	(IdCubeTexture cubeId = SetupMaterials)
+	
+	(IEngine engine (Engine))
+	(ISceneBuilder scene (SceneBuilder))
+	(scene.Clear)
+	(scene.SetSkyBox cubeId)
+	(scene.SetEnvironmentMap cubeId)
+	(SetupCamera)
+	
+	(IECS ecs (GetECS))
+	(ecs.DeprecateAll)
+	
+	(IWorld world (T3D.NewHeadlessWorld))
+	
+	(AddFloor scene)
+	(AddBloomOrb scene)
+	(AddBrick scene)
+	(AddLight scene world)
+	
+	(IParticleSystem particles (ParticleSystem))
+	(particles.Clear)
+	(particles.SetCapacity 4096)
+	(particles.SetEnabled true)
+	
+	(ROID sparksId)
+	(ROID smokeBurstId)
+	(AddExplosion particles sparksId smokeBurstId)
+	
+	(ROID fireId)
+	(AddFire particles fireId)
+	
+	(ROID spellId)
+	(AddSpell particles spellId)
+	
+	(Vec3 candlePos)
+	(T3D.Config.Particles.CandlePosition candlePos)
+	(ROID wickId = (AddCandle scene candlePos))
+	(AddCandleFlame particles wickId)
+	
+	(IScenario scenario (Headless.NewParticlesScenario engine particles sparksId smokeBurstId fireId spellId))
+	(RunScenario engine scenario)
+)

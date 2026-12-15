@@ -1,0 +1,1680 @@
+(namespace Rococo)
+
+(interface Rococo.IKeyboard
+	(ClearActions  -> )
+
+	(GetVKeyFromName (Sys.Type.IString name) -> (Int32 vkCode))
+
+	(SetKeyName (Sys.Type.IString name)(Int32 vkeyCode) -> )
+
+	(BindAction (Sys.Type.IString keyName)(Sys.Type.IString actionName) -> )
+
+	(SaveCppHeader  -> )
+)
+
+(class ProxyIKeyboard (implements Rococo.IKeyboard) (Pointer hObject) (attribute not-serialized))
+	(method ProxyIKeyboard.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIKeyboard.ClearActions  ->  : (Rococo.Native.IKeyboardClearActions this.hObject ))
+	(method ProxyIKeyboard.GetVKeyFromName (Sys.Type.IString name) -> (Int32 vkCode) : (Rococo.Native.IKeyboardGetVKeyFromName this.hObject name -> vkCode))
+	(method ProxyIKeyboard.SetKeyName (Sys.Type.IString name)(Int32 vkeyCode) ->  : (Rococo.Native.IKeyboardSetKeyName this.hObject name vkeyCode))
+	(method ProxyIKeyboard.BindAction (Sys.Type.IString keyName)(Sys.Type.IString actionName) ->  : (Rococo.Native.IKeyboardBindAction this.hObject keyName actionName))
+	(method ProxyIKeyboard.SaveCppHeader  ->  : (Rococo.Native.IKeyboardSaveCppHeader this.hObject ))
+
+(factory Rococo.Keyboard Rococo.IKeyboard  :
+	(Pointer pObject = (Rococo.Native.GetHandleForIKeyboard0 ))
+	(construct ProxyIKeyboard pObject)
+)
+
+(namespace Rococo.Graphics)
+
+(interface Rococo.Graphics.ISpriteBuilder
+	(Clear  -> )
+
+	(AddSprite (Sys.Type.IString resourceName) -> )
+
+	(AddEachSpriteInDirectory (Sys.Type.IString directoryName) -> )
+
+	(LoadAllSprites  -> )
+)
+
+(class ProxyISpriteBuilder (implements Rococo.Graphics.ISpriteBuilder) (Pointer hObject) (attribute not-serialized))
+	(method ProxyISpriteBuilder.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyISpriteBuilder.Clear  ->  : (Rococo.Graphics.Native.ISpriteBuilderClear this.hObject ))
+	(method ProxyISpriteBuilder.AddSprite (Sys.Type.IString resourceName) ->  : (Rococo.Graphics.Native.ISpriteBuilderAddSprite this.hObject resourceName))
+	(method ProxyISpriteBuilder.AddEachSpriteInDirectory (Sys.Type.IString directoryName) ->  : (Rococo.Graphics.Native.ISpriteBuilderAddEachSpriteInDirectory this.hObject directoryName))
+	(method ProxyISpriteBuilder.LoadAllSprites  ->  : (Rococo.Graphics.Native.ISpriteBuilderLoadAllSprites this.hObject ))
+
+(factory Rococo.Graphics.SpriteBuilder Rococo.Graphics.ISpriteBuilder  :
+	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForISpriteBuilder0 ))
+	(construct ProxyISpriteBuilder pObject)
+)
+
+(namespace Rococo.Entities)
+
+(interface Rococo.Entities.IMobiles
+	(Link (Rococo.ROID id) -> )
+
+	(GetAngles (Rococo.ROID id)(out Sys.Maths.FPSAngles angles) -> )
+
+	(SetAngles (Rococo.ROID id)(const Sys.Maths.FPSAngles angles) -> )
+)
+
+(class ProxyIMobiles (implements Rococo.Entities.IMobiles) (Pointer hObject) (attribute not-serialized))
+	(method ProxyIMobiles.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIMobiles.Link (Rococo.ROID id) ->  : (Rococo.Entities.Native.IMobilesLink this.hObject id))
+	(method ProxyIMobiles.GetAngles (Rococo.ROID id)(out Sys.Maths.FPSAngles angles) ->  : (Rococo.Entities.Native.IMobilesGetAngles this.hObject id angles))
+	(method ProxyIMobiles.SetAngles (Rococo.ROID id)(const Sys.Maths.FPSAngles angles) ->  : (Rococo.Entities.Native.IMobilesSetAngles this.hObject id angles))
+
+(factory Rococo.Entities.Mobiles Rococo.Entities.IMobiles  :
+	(Pointer pObject = (Rococo.Entities.Native.GetHandleForIMobiles0 ))
+	(construct ProxyIMobiles pObject)
+)
+
+
+(interface Rococo.Entities.IParticleSystem
+	/*  The particles are simulated and drawn on the GPU. Each emitter follows the body of its ROID and is removed with it, its particles living out their lives. */
+	/*  The spectrum is the curve over the life of the particles of an emitter: relativeLifeTime is the life left, 1 at birth and 0 at death. ClearSpectrum, then SetSpectrum or */
+	/*  SetSpectrumKey for up to 8 keys, then ApplySpectrum gives the curve to the emitter of the ROID. Without a spectrum particles are white and opaque */
+	(ApplySpectrum (Rococo.ROID id) -> )
+
+	(ClearSpectrum  -> )
+
+	(SetSpectrum (const Sys.Maths.Vec4 colour)(Float32 relativeLifeTime) -> )
+
+	/*  A key with a size scale, multiplying the size lerped from the start size to the end size, and an emissive, multiplying the colour */
+	(SetSpectrumKey (const Sys.Maths.Vec4 colour)(Float32 relativeLifeTime)(Float32 sizeScale)(Float32 emissive) -> )
+
+	/*  Dust motes drifting about the body, about [particles] alive at once, within [range] of it in x and y, and between minHeight and maxHeight above it */
+	(AddDust (Int32 particles)(Sys.SI.Metres meanParticleSize)(Sys.SI.Metres range)(Sys.SI.Metres minHeight)(Sys.SI.Metres maxHeight)(Sys.Type.RGBAb colour)(Rococo.ROID id) -> )
+
+	/*  A candle flame: a vertical jet of about flameDef.particleCount particles, swaying towards a wandering attractor above the body */
+	(AddVerticalFlame (const Rococo.FlameDef flameDef)(Rococo.ROID id) -> )
+
+	/*  The defaults of a general emitter, see ParticleEmitterDef in mplat_types.sxy: nothing emitted, additive, 1 second lives, 5 cm, no forces. Change what is needed and AddEmitter it */
+	(GetDefaultEmitter (out Rococo.ParticleEmitterDef def) -> )
+
+	/*  Adds an emitter that follows the body of the ROID, replacing any emitter it had. Emits def.burstCount particles at once and def.rate per second after */
+	(AddEmitter (const Rococo.ParticleEmitterDef def)(Rococo.ROID id) -> )
+
+	/*  The emitter of the ROID emits [count] particles at once, as an explosion */
+	(Burst (Rococo.ROID id)(Int32 count) -> )
+
+	/*  Sets force field [index], 0 to 7, which follows the body of the ROID: an attractor, repulsor or vortex. Emitters pick the fields that act on them with ParticleEmitterDef.fieldMask */
+	(SetForceField (Int32 index)(const Rococo.ParticleForceFieldDef field)(Rococo.ROID id) -> )
+
+	(ClearForceField (Int32 index) -> )
+
+	/*  The most particles alive at once, 1024 to 1048576, by default 131072, each 140 bytes of GPU memory. Changing it kills every particle */
+	(SetCapacity (Int32 maxParticles) -> )
+
+	/*  When disabled nothing is simulated or drawn */
+	(SetEnabled (Bool isEnabled) -> )
+
+	/*  Removes every emitter and force field and kills every particle */
+	(Clear  -> )
+
+	/*  Removes the emitter of the ROID. Its particles live out their lives */
+	(Snuff (Rococo.ROID id) -> )
+)
+
+(class ProxyIParticleSystem (implements Rococo.Entities.IParticleSystem) (Pointer hObject) (attribute not-serialized))
+	(method ProxyIParticleSystem.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIParticleSystem.ApplySpectrum (Rococo.ROID id) ->  : (Rococo.Entities.Native.IParticleSystemApplySpectrum this.hObject id))
+	(method ProxyIParticleSystem.ClearSpectrum  ->  : (Rococo.Entities.Native.IParticleSystemClearSpectrum this.hObject ))
+	(method ProxyIParticleSystem.SetSpectrum (const Sys.Maths.Vec4 colour)(Float32 relativeLifeTime) ->  : (Rococo.Entities.Native.IParticleSystemSetSpectrum this.hObject colour relativeLifeTime))
+	(method ProxyIParticleSystem.SetSpectrumKey (const Sys.Maths.Vec4 colour)(Float32 relativeLifeTime)(Float32 sizeScale)(Float32 emissive) ->  : (Rococo.Entities.Native.IParticleSystemSetSpectrumKey this.hObject colour relativeLifeTime sizeScale emissive))
+	(method ProxyIParticleSystem.AddDust (Int32 particles)(Sys.SI.Metres meanParticleSize)(Sys.SI.Metres range)(Sys.SI.Metres minHeight)(Sys.SI.Metres maxHeight)(Sys.Type.RGBAb colour)(Rococo.ROID id) ->  : (Rococo.Entities.Native.IParticleSystemAddDust this.hObject particles meanParticleSize range minHeight maxHeight colour id))
+	(method ProxyIParticleSystem.AddVerticalFlame (const Rococo.FlameDef flameDef)(Rococo.ROID id) ->  : (Rococo.Entities.Native.IParticleSystemAddVerticalFlame this.hObject flameDef id))
+	(method ProxyIParticleSystem.GetDefaultEmitter (out Rococo.ParticleEmitterDef def) ->  : (Rococo.Entities.Native.IParticleSystemGetDefaultEmitter this.hObject def))
+	(method ProxyIParticleSystem.AddEmitter (const Rococo.ParticleEmitterDef def)(Rococo.ROID id) ->  : (Rococo.Entities.Native.IParticleSystemAddEmitter this.hObject def id))
+	(method ProxyIParticleSystem.Burst (Rococo.ROID id)(Int32 count) ->  : (Rococo.Entities.Native.IParticleSystemBurst this.hObject id count))
+	(method ProxyIParticleSystem.SetForceField (Int32 index)(const Rococo.ParticleForceFieldDef field)(Rococo.ROID id) ->  : (Rococo.Entities.Native.IParticleSystemSetForceField this.hObject index field id))
+	(method ProxyIParticleSystem.ClearForceField (Int32 index) ->  : (Rococo.Entities.Native.IParticleSystemClearForceField this.hObject index))
+	(method ProxyIParticleSystem.SetCapacity (Int32 maxParticles) ->  : (Rococo.Entities.Native.IParticleSystemSetCapacity this.hObject maxParticles))
+	(method ProxyIParticleSystem.SetEnabled (Bool isEnabled) ->  : (Rococo.Entities.Native.IParticleSystemSetEnabled this.hObject isEnabled))
+	(method ProxyIParticleSystem.Clear  ->  : (Rococo.Entities.Native.IParticleSystemClear this.hObject ))
+	(method ProxyIParticleSystem.Snuff (Rococo.ROID id) ->  : (Rococo.Entities.Native.IParticleSystemSnuff this.hObject id))
+
+(factory Rococo.Entities.ParticleSystem Rococo.Entities.IParticleSystem  :
+	(Pointer pObject = (Rococo.Entities.Native.GetHandleForIParticleSystem0 ))
+	(construct ProxyIParticleSystem pObject)
+)
+
+
+(interface Rococo.Graphics.ICamera
+	(Clear  -> )
+
+	(Far  -> (Float32 farDistance))
+
+	(Near  -> (Float32 nearDistance))
+
+	(SetRHProjection (Sys.Maths.Degrees fov)(Float32 near)(Float32 far) -> )
+
+	(SetPosition (const Sys.Maths.Vec3 position) -> )
+
+	(SetOrientation (const Sys.Maths.Quat orientation) -> )
+
+	(FollowEntity (Rococo.ROID id) -> )
+
+	(MoveToEntity (Rococo.ROID id) -> )
+
+	(OrientateWithEntity (Rococo.ROID id)(Rococo.Graphics.OrientationFlags flags) -> )
+
+	(OrientateToEntity (Rococo.ROID id)(Rococo.Graphics.OrientationFlags flags) -> )
+
+	(GetPosition (out Sys.Maths.Vec3 position) -> )
+
+	(GetOrientation (out Sys.Maths.Quat orientation) -> )
+
+	(GetWorld (out Sys.Maths.Matrix4x4 world) -> )
+
+	(GetWorldAndProj (out Sys.Maths.Matrix4x4 worldAndProj) -> )
+
+	(GetProjection (out Sys.Maths.Matrix4x4 proj) -> )
+
+	(AspectRatio  -> (Float32 widthOverHeight))
+
+	/*  Compute the world ray from the camera eye through a given pixel. The pixel is specified as a displacement in the x and y directions from the origin, with range [-1,+1] in each axis */
+	(GetPixelDirection (const Sys.Maths.Vec2 zeroCentredFrustumPos)(out Sys.Maths.Vec3 worldSpaceRayDirectionFromCameraEye) -> )
+)
+
+(class ProxyICamera (implements Rococo.Graphics.ICamera) (Pointer hObject) (attribute not-serialized))
+	(method ProxyICamera.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyICamera.Clear  ->  : (Rococo.Graphics.Native.ICameraClear this.hObject ))
+	(method ProxyICamera.Far  -> (Float32 farDistance) : (Rococo.Graphics.Native.ICameraFar this.hObject  -> farDistance))
+	(method ProxyICamera.Near  -> (Float32 nearDistance) : (Rococo.Graphics.Native.ICameraNear this.hObject  -> nearDistance))
+	(method ProxyICamera.SetRHProjection (Sys.Maths.Degrees fov)(Float32 near)(Float32 far) ->  : (Rococo.Graphics.Native.ICameraSetRHProjection this.hObject fov near far))
+	(method ProxyICamera.SetPosition (const Sys.Maths.Vec3 position) ->  : (Rococo.Graphics.Native.ICameraSetPosition this.hObject position))
+	(method ProxyICamera.SetOrientation (const Sys.Maths.Quat orientation) ->  : (Rococo.Graphics.Native.ICameraSetOrientation this.hObject orientation))
+	(method ProxyICamera.FollowEntity (Rococo.ROID id) ->  : (Rococo.Graphics.Native.ICameraFollowEntity this.hObject id))
+	(method ProxyICamera.MoveToEntity (Rococo.ROID id) ->  : (Rococo.Graphics.Native.ICameraMoveToEntity this.hObject id))
+	(method ProxyICamera.OrientateWithEntity (Rococo.ROID id)(Rococo.Graphics.OrientationFlags flags) ->  : (Rococo.Graphics.Native.ICameraOrientateWithEntity this.hObject id flags))
+	(method ProxyICamera.OrientateToEntity (Rococo.ROID id)(Rococo.Graphics.OrientationFlags flags) ->  : (Rococo.Graphics.Native.ICameraOrientateToEntity this.hObject id flags))
+	(method ProxyICamera.GetPosition (out Sys.Maths.Vec3 position) ->  : (Rococo.Graphics.Native.ICameraGetPosition this.hObject position))
+	(method ProxyICamera.GetOrientation (out Sys.Maths.Quat orientation) ->  : (Rococo.Graphics.Native.ICameraGetOrientation this.hObject orientation))
+	(method ProxyICamera.GetWorld (out Sys.Maths.Matrix4x4 world) ->  : (Rococo.Graphics.Native.ICameraGetWorld this.hObject world))
+	(method ProxyICamera.GetWorldAndProj (out Sys.Maths.Matrix4x4 worldAndProj) ->  : (Rococo.Graphics.Native.ICameraGetWorldAndProj this.hObject worldAndProj))
+	(method ProxyICamera.GetProjection (out Sys.Maths.Matrix4x4 proj) ->  : (Rococo.Graphics.Native.ICameraGetProjection this.hObject proj))
+	(method ProxyICamera.AspectRatio  -> (Float32 widthOverHeight) : (Rococo.Graphics.Native.ICameraAspectRatio this.hObject  -> widthOverHeight))
+	(method ProxyICamera.GetPixelDirection (const Sys.Maths.Vec2 zeroCentredFrustumPos)(out Sys.Maths.Vec3 worldSpaceRayDirectionFromCameraEye) ->  : (Rococo.Graphics.Native.ICameraGetPixelDirection this.hObject zeroCentredFrustumPos worldSpaceRayDirectionFromCameraEye))
+
+(factory Rococo.Graphics.Camera Rococo.Graphics.ICamera  :
+	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForICamera0 ))
+	(construct ProxyICamera pObject)
+)
+
+
+(interface Rococo.Graphics.IShaderOptionsConfig
+	(Set (const Sys.Type.IString interfaceName)(const Sys.Type.IString className) -> )
+)
+
+(class ProxyIShaderOptionsConfig (implements Rococo.Graphics.IShaderOptionsConfig) (Pointer hObject) (attribute not-serialized))
+	(method ProxyIShaderOptionsConfig.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIShaderOptionsConfig.Set (const Sys.Type.IString interfaceName)(const Sys.Type.IString className) ->  : (Rococo.Graphics.Native.IShaderOptionsConfigSet this.hObject interfaceName className))
+
+(factory Rococo.Graphics.ShaderOptions Rococo.Graphics.IShaderOptionsConfig  :
+	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForIShaderOptionsConfig0 ))
+	(construct ProxyIShaderOptionsConfig pObject)
+)
+
+
+(interface Rococo.Graphics.ISceneBuilder
+	(AddStatics (Rococo.ROID entityId) -> )
+
+	(AddDebugObject (Rococo.ROID entityId) -> )
+
+	(AddDynamicObject (Rococo.ROID entityId) -> )
+
+	(Clear  -> )
+
+	(ClearLights  -> )
+
+	(SetClearColour (Float32 red)(Float32 green)(Float32 blue)(Float32 alpha) -> )
+
+	(SetEnvironmentMap (Rococo.IdCubeTexture cubeId) -> )
+
+	/*  Sets light slot index to a legacy light, enabled, of priority -index, that may cast the shadow. Ignored if the index is outside [0, LightCapacity) */
+	(SetLight (const Rococo.LightSpec light)(Int32 index) -> )
+
+	/*  Sets light slot index to a cone light, a point light if the outer angle is 180 degrees, enabled. Ignored if the index is outside [0, LightCapacity) */
+	(SetSpotlight (const Rococo.SpotlightSpec light)(Int32 index) -> )
+
+	/*  Switches a light slot on or off without forgetting its light */
+	(SetLightEnabled (Int32 index)(Bool isEnabled) -> )
+
+	/*  The shadow caster is the visible light of the highest priority that casts shadows, ties going to the nearest to the eye */
+	(SetLightPriority (Int32 index)(Int32 priority) -> )
+
+	(SetLightShadows (Int32 index)(Bool castsShadows) -> )
+
+	(LightCapacity  -> (Int32 capacity))
+
+	/*  Scales the light of a light slot in the volumetric fog, its shafts or visible cone. 1 by default, 0 for none. SetLight and SetSpotlight reset it to 1, so set it after them */
+	(SetLightFogIntensity (Int32 index)(Float32 intensity) -> )
+
+	(SetSkyBox (Rococo.IdCubeTexture cubeId) -> )
+)
+
+(class ProxyISceneBuilder (implements Rococo.Graphics.ISceneBuilder) (Pointer hObject) (attribute not-serialized))
+	(method ProxyISceneBuilder.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyISceneBuilder.AddStatics (Rococo.ROID entityId) ->  : (Rococo.Graphics.Native.ISceneBuilderAddStatics this.hObject entityId))
+	(method ProxyISceneBuilder.AddDebugObject (Rococo.ROID entityId) ->  : (Rococo.Graphics.Native.ISceneBuilderAddDebugObject this.hObject entityId))
+	(method ProxyISceneBuilder.AddDynamicObject (Rococo.ROID entityId) ->  : (Rococo.Graphics.Native.ISceneBuilderAddDynamicObject this.hObject entityId))
+	(method ProxyISceneBuilder.Clear  ->  : (Rococo.Graphics.Native.ISceneBuilderClear this.hObject ))
+	(method ProxyISceneBuilder.ClearLights  ->  : (Rococo.Graphics.Native.ISceneBuilderClearLights this.hObject ))
+	(method ProxyISceneBuilder.SetClearColour (Float32 red)(Float32 green)(Float32 blue)(Float32 alpha) ->  : (Rococo.Graphics.Native.ISceneBuilderSetClearColour this.hObject red green blue alpha))
+	(method ProxyISceneBuilder.SetEnvironmentMap (Rococo.IdCubeTexture cubeId) ->  : (Rococo.Graphics.Native.ISceneBuilderSetEnvironmentMap this.hObject cubeId))
+	(method ProxyISceneBuilder.SetLight (const Rococo.LightSpec light)(Int32 index) ->  : (Rococo.Graphics.Native.ISceneBuilderSetLight this.hObject light index))
+	(method ProxyISceneBuilder.SetSpotlight (const Rococo.SpotlightSpec light)(Int32 index) ->  : (Rococo.Graphics.Native.ISceneBuilderSetSpotlight this.hObject light index))
+	(method ProxyISceneBuilder.SetLightEnabled (Int32 index)(Bool isEnabled) ->  : (Rococo.Graphics.Native.ISceneBuilderSetLightEnabled this.hObject index isEnabled))
+	(method ProxyISceneBuilder.SetLightPriority (Int32 index)(Int32 priority) ->  : (Rococo.Graphics.Native.ISceneBuilderSetLightPriority this.hObject index priority))
+	(method ProxyISceneBuilder.SetLightShadows (Int32 index)(Bool castsShadows) ->  : (Rococo.Graphics.Native.ISceneBuilderSetLightShadows this.hObject index castsShadows))
+	(method ProxyISceneBuilder.LightCapacity  -> (Int32 capacity) : (Rococo.Graphics.Native.ISceneBuilderLightCapacity this.hObject  -> capacity))
+	(method ProxyISceneBuilder.SetLightFogIntensity (Int32 index)(Float32 intensity) ->  : (Rococo.Graphics.Native.ISceneBuilderSetLightFogIntensity this.hObject index intensity))
+	(method ProxyISceneBuilder.SetSkyBox (Rococo.IdCubeTexture cubeId) ->  : (Rococo.Graphics.Native.ISceneBuilderSetSkyBox this.hObject cubeId))
+
+(factory Rococo.Graphics.SceneBuilder Rococo.Graphics.ISceneBuilder  :
+	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForISceneBuilder0 ))
+	(construct ProxyISceneBuilder pObject)
+)
+
+
+(interface Rococo.Graphics.IMessaging
+	(Log (Sys.Type.IString message) -> )
+)
+
+(class ProxyIMessaging (implements Rococo.Graphics.IMessaging) (Pointer hObject) (attribute not-serialized))
+	(method ProxyIMessaging.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIMessaging.Log (Sys.Type.IString message) ->  : (Rococo.Graphics.Native.IMessagingLog this.hObject message))
+
+(factory Rococo.Graphics.Messaging Rococo.Graphics.IMessaging  :
+	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForIMessaging0 ))
+	(construct ProxyIMessaging pObject)
+)
+
+
+(interface Rococo.Graphics.IMaterialBuilder
+	(CreateCubeTexture (Sys.Type.IString folder)(Sys.Type.IString extension) -> (Rococo.IdCubeTexture cubeId))
+
+	(LoadMaterialArray (Sys.Type.IString folder) -> )
+
+	(GetColourTextureSliceIndex (Rococo.MaterialId id) -> (Float32 colourSliceIndex))
+
+	(GetNormalTextureSliceIndex (Rococo.MaterialId id) -> (Float32 normalSliceIndex))
+
+	(GetMaterialCateogry (Rococo.MaterialId id) -> (Rococo.Graphics.MaterialCategory category))
+
+	(CountMaterialsInCategory (Rococo.Graphics.MaterialCategory category) -> (Int32 count))
+
+	(GetMaterialId (Rococo.Graphics.MaterialCategory category)(Int32 index) -> (Rococo.MaterialId id))
+
+	(GetMaterialDirect (Sys.Type.IString pingPath) -> (Rococo.MaterialId id))
+
+	(GetRandomMaterialId (Rococo.Graphics.MaterialCategory category) -> (Rococo.MaterialId id))
+
+	(SetMaterialMacro (Sys.Type.IString pingPath) -> )
+
+	/*  Populates the texture fields of the MVD, nothing else */
+	(PopulateRandomMaterialTextures (Rococo.Graphics.MaterialCategory category)(out Rococo.MaterialVertexData mvd) -> (Rococo.MaterialId id))
+
+	/*  Populates the texture fields of the MVD, nothing else */
+	(PopulateMaterialTextures (Rococo.Graphics.MaterialCategory category)(Int32 index)(out Rococo.MaterialVertexData mvd) -> (Rococo.MaterialId id))
+)
+
+(class ProxyIMaterialBuilder (implements Rococo.Graphics.IMaterialBuilder) (Pointer hObject) (attribute not-serialized))
+	(method ProxyIMaterialBuilder.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIMaterialBuilder.CreateCubeTexture (Sys.Type.IString folder)(Sys.Type.IString extension) -> (Rococo.IdCubeTexture cubeId) : (Rococo.Graphics.Native.IMaterialBuilderCreateCubeTexture this.hObject folder extension -> cubeId))
+	(method ProxyIMaterialBuilder.LoadMaterialArray (Sys.Type.IString folder) ->  : (Rococo.Graphics.Native.IMaterialBuilderLoadMaterialArray this.hObject folder))
+	(method ProxyIMaterialBuilder.GetColourTextureSliceIndex (Rococo.MaterialId id) -> (Float32 colourSliceIndex) : (Rococo.Graphics.Native.IMaterialBuilderGetColourTextureSliceIndex this.hObject id -> colourSliceIndex))
+	(method ProxyIMaterialBuilder.GetNormalTextureSliceIndex (Rococo.MaterialId id) -> (Float32 normalSliceIndex) : (Rococo.Graphics.Native.IMaterialBuilderGetNormalTextureSliceIndex this.hObject id -> normalSliceIndex))
+	(method ProxyIMaterialBuilder.GetMaterialCateogry (Rococo.MaterialId id) -> (Rococo.Graphics.MaterialCategory category) : (Rococo.Graphics.Native.IMaterialBuilderGetMaterialCateogry this.hObject id -> category))
+	(method ProxyIMaterialBuilder.CountMaterialsInCategory (Rococo.Graphics.MaterialCategory category) -> (Int32 count) : (Rococo.Graphics.Native.IMaterialBuilderCountMaterialsInCategory this.hObject category -> count))
+	(method ProxyIMaterialBuilder.GetMaterialId (Rococo.Graphics.MaterialCategory category)(Int32 index) -> (Rococo.MaterialId id) : (Rococo.Graphics.Native.IMaterialBuilderGetMaterialId this.hObject category index -> id))
+	(method ProxyIMaterialBuilder.GetMaterialDirect (Sys.Type.IString pingPath) -> (Rococo.MaterialId id) : (Rococo.Graphics.Native.IMaterialBuilderGetMaterialDirect this.hObject pingPath -> id))
+	(method ProxyIMaterialBuilder.GetRandomMaterialId (Rococo.Graphics.MaterialCategory category) -> (Rococo.MaterialId id) : (Rococo.Graphics.Native.IMaterialBuilderGetRandomMaterialId this.hObject category -> id))
+	(method ProxyIMaterialBuilder.SetMaterialMacro (Sys.Type.IString pingPath) ->  : (Rococo.Graphics.Native.IMaterialBuilderSetMaterialMacro this.hObject pingPath))
+	(method ProxyIMaterialBuilder.PopulateRandomMaterialTextures (Rococo.Graphics.MaterialCategory category)(out Rococo.MaterialVertexData mvd) -> (Rococo.MaterialId id) : (Rococo.Graphics.Native.IMaterialBuilderPopulateRandomMaterialTextures this.hObject category mvd -> id))
+	(method ProxyIMaterialBuilder.PopulateMaterialTextures (Rococo.Graphics.MaterialCategory category)(Int32 index)(out Rococo.MaterialVertexData mvd) -> (Rococo.MaterialId id) : (Rococo.Graphics.Native.IMaterialBuilderPopulateMaterialTextures this.hObject category index mvd -> id))
+
+(factory Rococo.Graphics.MaterialBuilder Rococo.Graphics.IMaterialBuilder  :
+	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForIMaterialBuilder0 ))
+	(construct ProxyIMaterialBuilder pObject)
+)
+
+
+(interface Rococo.Graphics.IMeshBuilder
+	(AddMesh (const Sys.Maths.Matrix4x4 transform)(Sys.Type.IString sourceName) -> )
+
+	(AddQuad (Rococo.QuadVertices q) -> )
+
+	(AddTriangleEx (const Rococo.VertexTriangle t) -> )
+
+	(AddTriangle (const Rococo.ObjectVertex a)(const Rococo.ObjectVertex b)(const Rococo.ObjectVertex c) -> )
+
+	(AddBoneWeights (const Rococo.BoneWeights a)(const Rococo.BoneWeights b)(const Rococo.BoneWeights c) -> )
+
+	(AddPhysicsHull (const Sys.Maths.Triangle t) -> )
+
+	(Begin (Sys.Type.IString meshName) -> )
+
+	(End (Bool preserveCopy)(Bool invisible) -> )
+
+	(Clear  -> )
+
+	(Delete (Sys.Type.IString fqName) -> )
+
+	(SetShadowCasting (Sys.Type.IString fqName)(Bool isActive) -> )
+
+	(SetSpecialAmbientShader (Sys.Type.IString fqName)(Sys.Type.IString vsAmbientPingPath)(Sys.Type.IString psAmbientPingPath)(Bool alphaBlending) -> )
+
+	(SetSpecialSpotlightShader (Sys.Type.IString fqName)(Sys.Type.IString vsSpotlightPingPath)(Sys.Type.IString psSpotlightPingPath)(Bool alphaBlending) -> )
+
+	(Span (out Sys.Maths.Vec3 span)(Sys.Type.IString fqName) -> )
+
+	/*  Mesh modifiers. Each changes the vertices added since Begin, positions and normals together, so a modified copy of a mesh is made by (Begin newName) (AddMesh identity sourceName) then modifiers then (End ...). */
+	/*  AddMesh needs the source to have been built with End preserveCopy true. Begin and End with the source's own name replace it in place (End with preserveCopy true keeps it modifiable). */
+	/*  Bend, taper and twist work along the z axis; for another axis, TransformVertices it onto z, modify, then transform back. */
+	/*  Bends the mesh, made straight along z, round a circular arc in the x-z plane: s = z - z0; nothing moves where s <= bendStart, the axis follows an arc of the given curvature (1/radius, positive bends towards +x) from bendStart to bendEnd, and runs on straight along the final tangent beyond it. Lengths along the axis are kept */
+	(BendVertices (Float32 z0)(Float32 bendStart)(Float32 bendEnd)(Float32 curvature) -> )
+
+	/*  Scales x and y by a factor running linearly from scaleAtZ0 at z0 to scaleAtZ1 at z1, held outside that range */
+	(TaperVertices (Float32 z0)(Float32 z1)(Float32 scaleAtZ0)(Float32 scaleAtZ1) -> )
+
+	/*  Turns x and y about the z axis by an angle running linearly from degreesAtZ0 at z0 to degreesAtZ1 at z1, held outside that range */
+	(TwistVertices (Float32 z0)(Float32 z1)(Sys.Maths.Degrees angleAtZ0)(Sys.Maths.Degrees angleAtZ1) -> )
+
+	/*  Applies an affine transform. Normals go by the inverse transpose, and a mirroring transform has the winding of each triangle put right */
+	(TransformVertices (const Sys.Maths.Matrix4x4 transform) -> )
+
+	/*  Read-back of a mesh built with End preserveCopy true: the number of its triangles, and a triangle by index. Both throw if the mesh is unknown or was not preserved */
+	(GetTriangleCount (Sys.Type.IString fqName) -> (Int32 nTriangles))
+
+	(GetTriangle (Sys.Type.IString fqName)(Int32 index)(out Rococo.VertexTriangle t) -> )
+)
+
+(class ProxyIMeshBuilder (implements Rococo.Graphics.IMeshBuilder) (Pointer hObject) (attribute not-serialized))
+	(method ProxyIMeshBuilder.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIMeshBuilder.AddMesh (const Sys.Maths.Matrix4x4 transform)(Sys.Type.IString sourceName) ->  : (Rococo.Graphics.Native.IMeshBuilderAddMesh this.hObject transform sourceName))
+	(method ProxyIMeshBuilder.AddQuad (Rococo.QuadVertices q) ->  : (Rococo.Graphics.Native.IMeshBuilderAddQuad this.hObject q))
+	(method ProxyIMeshBuilder.AddTriangleEx (const Rococo.VertexTriangle t) ->  : (Rococo.Graphics.Native.IMeshBuilderAddTriangleEx this.hObject t))
+	(method ProxyIMeshBuilder.AddTriangle (const Rococo.ObjectVertex a)(const Rococo.ObjectVertex b)(const Rococo.ObjectVertex c) ->  : (Rococo.Graphics.Native.IMeshBuilderAddTriangle this.hObject a b c))
+	(method ProxyIMeshBuilder.AddBoneWeights (const Rococo.BoneWeights a)(const Rococo.BoneWeights b)(const Rococo.BoneWeights c) ->  : (Rococo.Graphics.Native.IMeshBuilderAddBoneWeights this.hObject a b c))
+	(method ProxyIMeshBuilder.AddPhysicsHull (const Sys.Maths.Triangle t) ->  : (Rococo.Graphics.Native.IMeshBuilderAddPhysicsHull this.hObject t))
+	(method ProxyIMeshBuilder.Begin (Sys.Type.IString meshName) ->  : (Rococo.Graphics.Native.IMeshBuilderBegin this.hObject meshName))
+	(method ProxyIMeshBuilder.End (Bool preserveCopy)(Bool invisible) ->  : (Rococo.Graphics.Native.IMeshBuilderEnd this.hObject preserveCopy invisible))
+	(method ProxyIMeshBuilder.Clear  ->  : (Rococo.Graphics.Native.IMeshBuilderClear this.hObject ))
+	(method ProxyIMeshBuilder.Delete (Sys.Type.IString fqName) ->  : (Rococo.Graphics.Native.IMeshBuilderDelete this.hObject fqName))
+	(method ProxyIMeshBuilder.SetShadowCasting (Sys.Type.IString fqName)(Bool isActive) ->  : (Rococo.Graphics.Native.IMeshBuilderSetShadowCasting this.hObject fqName isActive))
+	(method ProxyIMeshBuilder.SetSpecialAmbientShader (Sys.Type.IString fqName)(Sys.Type.IString vsAmbientPingPath)(Sys.Type.IString psAmbientPingPath)(Bool alphaBlending) ->  : (Rococo.Graphics.Native.IMeshBuilderSetSpecialAmbientShader this.hObject fqName vsAmbientPingPath psAmbientPingPath alphaBlending))
+	(method ProxyIMeshBuilder.SetSpecialSpotlightShader (Sys.Type.IString fqName)(Sys.Type.IString vsSpotlightPingPath)(Sys.Type.IString psSpotlightPingPath)(Bool alphaBlending) ->  : (Rococo.Graphics.Native.IMeshBuilderSetSpecialSpotlightShader this.hObject fqName vsSpotlightPingPath psSpotlightPingPath alphaBlending))
+	(method ProxyIMeshBuilder.Span (out Sys.Maths.Vec3 span)(Sys.Type.IString fqName) ->  : (Rococo.Graphics.Native.IMeshBuilderSpan this.hObject span fqName))
+	(method ProxyIMeshBuilder.BendVertices (Float32 z0)(Float32 bendStart)(Float32 bendEnd)(Float32 curvature) ->  : (Rococo.Graphics.Native.IMeshBuilderBendVertices this.hObject z0 bendStart bendEnd curvature))
+	(method ProxyIMeshBuilder.TaperVertices (Float32 z0)(Float32 z1)(Float32 scaleAtZ0)(Float32 scaleAtZ1) ->  : (Rococo.Graphics.Native.IMeshBuilderTaperVertices this.hObject z0 z1 scaleAtZ0 scaleAtZ1))
+	(method ProxyIMeshBuilder.TwistVertices (Float32 z0)(Float32 z1)(Sys.Maths.Degrees angleAtZ0)(Sys.Maths.Degrees angleAtZ1) ->  : (Rococo.Graphics.Native.IMeshBuilderTwistVertices this.hObject z0 z1 angleAtZ0 angleAtZ1))
+	(method ProxyIMeshBuilder.TransformVertices (const Sys.Maths.Matrix4x4 transform) ->  : (Rococo.Graphics.Native.IMeshBuilderTransformVertices this.hObject transform))
+	(method ProxyIMeshBuilder.GetTriangleCount (Sys.Type.IString fqName) -> (Int32 nTriangles) : (Rococo.Graphics.Native.IMeshBuilderGetTriangleCount this.hObject fqName -> nTriangles))
+	(method ProxyIMeshBuilder.GetTriangle (Sys.Type.IString fqName)(Int32 index)(out Rococo.VertexTriangle t) ->  : (Rococo.Graphics.Native.IMeshBuilderGetTriangle this.hObject fqName index t))
+
+(factory Rococo.Graphics.MeshBuilder Rococo.Graphics.IMeshBuilder  :
+	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForIMeshBuilder0 ))
+	(construct ProxyIMeshBuilder pObject)
+)
+
+(namespace Rococo.Dolls)
+
+(interface Rococo.Dolls.IDollHouse
+	(LoadDoll (const Sys.Type.IString pingPathDollModel) -> (Rococo.IdDollModel id))
+
+	(AppendDollModelName (Sys.Type.IStringBuilder sb)(Rococo.IdDollModel id) -> )
+
+	(AppendDollMeshName (Sys.Type.IStringBuilder sb)(Rococo.IdDollModel id)(Sys.Type.IString subModelName)(Int32 lod) -> )
+
+	(AppendDollSkinnedMeshName (Sys.Type.IStringBuilder sb)(Rococo.IdDollModel id)(Sys.Type.IString subModelName)(Int32 lod) -> )
+
+	(BindSkinnedBody (Rococo.ROID entityId)(Rococo.IdDollModel id)(Sys.Type.IString subModelName) -> )
+
+	(SetBoneRotation (Rococo.ROID entityId)(Sys.Type.IString boneName)(Sys.Maths.Degrees aboutX)(Sys.Maths.Degrees aboutY)(Sys.Maths.Degrees aboutZ) -> (Bool wasFound))
+
+	(ResetPose (Rococo.ROID entityId) -> )
+
+	/*  Loads an animation, such as !models/animation/DiscoDance.anim.s, if it has not already been loaded. Returns its duration in seconds */
+	(LoadAnimation (const Sys.Type.IString pingPathAnimation) -> (Float32 durationSeconds))
+
+	/*  Plays a loaded animation on a skinned body from time 0. Channels are matched to bones by name. Returns the matched bone count, and throws if it is zero. Speed 1 is normal, 0 pauses, negative runs backwards. blendSeconds is the time to crossfade from the pose on show (the animation that was playing, or the bind pose) to the new animation: the old animation keeps running while the weight of the new one ramps from 0 to 1, and unanimated bones blend toward the bind pose. 0 snaps to the new animation. Throws if it is negative or not finite */
+	(PlayAnimation (Rococo.ROID entityId)(Sys.Type.IString pingPathAnimation)(Bool loop)(Float32 speed)(Float32 blendSeconds) -> (Int32 matchedBones))
+
+	/*  Stops the animation of a skinned body and returns it to the bind pose. With blendSeconds more than 0 the pose on show fades to the bind pose over that time instead of snapping. Throws if blendSeconds is negative or not finite */
+	(StopAnimation (Rococo.ROID entityId)(Float32 blendSeconds) -> )
+
+	/*  Moves the playing animation of a skinned body to the time in seconds, and updates the pose at once. Throws if the body is not playing an animation */
+	(SetAnimationTime (Rococo.ROID entityId)(Float32 seconds) -> )
+
+	/*  ---- Body slots, see EAnimationSlot. PlayAnimation, PlayPortfolioAnimation, StopAnimation and SetAnimationTime act on the FullBody, and with no other slot playing a body animates exactly as it did before slots ---- */
+	/*  Gives a slot of a skinned body the subtrees of root bones of its skeleton, separated by spaces or commas, such as "pelvis" for the LowerBody, "spine_01" for the UpperBody and "neck_01" for the Head of MarySue, replacing the roots it had. Returns the number of bones the slot owns once the more specific slots have taken theirs. */
+	/*  Each sub model has its own skeleton, so a Face or Hair that should layer too is given its own slot bones. Throws if the slot is FullBody (it always has every bone), the list is blank, or a bone is not found */
+	(SetAnimationSlotBones (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Sys.Type.IString rootBones) -> (Int32 slotBones))
+
+	/*  The slot that owns a bone of a skinned body. Throws if the skeleton has no bone of that name */
+	(GetAnimationSlotOfBone (Rococo.ROID entityId)(Sys.Type.IString boneName) -> (Rococo.Dolls.EAnimationSlot slot))
+
+	/*  Plays a loaded animation (LoadAnimation) on a slot of a skinned body from time 0, as PlayAnimation does on the FullBody. The slot plays on its own bones and on those of the slots that fall back to it while they play nothing. blendSeconds crossfades from what the slot shows now, 0 snaps. */
+	/*  Returns the number of those bones the animation animates. Throws if the slot is not FullBody and has no bones (SetAnimationSlotBones), the animation animates none of its bones, the speed is not finite, or blendSeconds is negative or not finite */
+	(PlaySlotAnimation (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Sys.Type.IString pingPathAnimation)(Bool loop)(Float32 speed)(Float32 blendSeconds) -> (Int32 matchedBones))
+
+	/*  Plays the animation with the short name from the portfolio of the body (BindAnimationPortfolio) on a slot, as PlaySlotAnimation does. Throws as PlaySlotAnimation and PlayPortfolioAnimation do */
+	(PlaySlotPortfolioAnimation (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Sys.Type.IString shortName)(Bool loop)(Float32 speed)(Float32 blendSeconds) -> (Int32 matchedBones))
+
+	/*  Stops a slot of a skinned body, fading over blendSeconds to its fallback (the bind pose for the FullBody), or at once for 0. Does nothing if the slot plays nothing. Throws if blendSeconds is negative or not finite */
+	(StopSlotAnimation (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Float32 blendSeconds) -> )
+
+	/*  Moves the animation of a slot of a skinned body to the time in seconds, and updates the pose at once. Throws if the slot plays nothing */
+	(SetSlotAnimationTime (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Float32 seconds) -> )
+
+	/*  The clock of the animation of a slot in seconds, normalized to its range, 0 if the slot plays nothing */
+	(GetSlotAnimationTime (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot) -> (Float32 seconds))
+
+	/*  True if a slot of a skinned body is playing an animation, not counting a fade out after StopSlotAnimation */
+	(IsSlotPlaying (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot) -> (Bool isPlaying))
+
+	/*  Creates an empty animation portfolio for the skeleton of a sub model of a doll, such as the Body of MarySue. Portfolio names are unique. A portfolio is looked up by name and holds animations that are looked up by short names such as disco. Defining a portfolio again for the same skeleton does nothing, so scripts can run again. A different skeleton under the name is an error */
+	(DefineAnimationPortfolio (Sys.Type.IString portfolioName)(Rococo.IdDollModel dollId)(Sys.Type.IString subModelName) -> )
+
+	/*  Loads the animation, as LoadAnimation does, and adds it to the portfolio under the short name. Returns its duration in seconds. Adding the same animation under the same short name again does nothing. Throws if the short name is used for another animation, or the animation animates a bone that is not in the skeleton of the portfolio */
+	(AddAnimationToPortfolio (Sys.Type.IString portfolioName)(Sys.Type.IString shortName)(Sys.Type.IString pingPathAnimation) -> (Float32 durationSeconds))
+
+	/*  Gives a skinned body a portfolio, so that PlayPortfolioAnimation can play its animations by short name. Throws unless the skeleton of the body has exactly the bone names of the skeleton of the portfolio. With allowPartialRig true it only has to share at least one bone name, as the Face of a doll does with the Body (32 bones in common), and then only the shared bones are animated. Returns the number of bone names in common */
+	(BindAnimationPortfolio (Rococo.ROID entityId)(Sys.Type.IString portfolioName)(Bool allowPartialRig) -> (Int32 sharedBones))
+
+	/*  Plays the animation with the short name from the portfolio of the body, from time 0, as PlayAnimation does, including the crossfade of blendSeconds, where 0 snaps. Throws if the body has no portfolio or the portfolio has no such animation. Returns the matched bone count */
+	(PlayPortfolioAnimation (Rococo.ROID entityId)(Sys.Type.IString shortName)(Bool loop)(Float32 speed)(Float32 blendSeconds) -> (Int32 matchedBones))
+
+	/*  Returns the number of sections of LOD0 of the sub model, such as 1 for the Body of MarySue and 9 for her Face. A section is a part of the mesh that shares a material, such as the teeth or the eyelashes */
+	(GetSectionCount (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName) -> (Int32 count))
+
+	/*  Textures a section of LOD0 of a sub model, for every instance of the doll model, static and skinned. The paths are ping paths of DDS files, such as !textures/dolls/MarySue/V1/Head.dds. A blank normal or SRMF path means the section has no such map, and the pixel shader variant without that map is used. With alphaClip, pixels whose colour alpha is under 0.5 are discarded, as for eyelashes. Blank paths throughout restore the default shading by vertex colour. Throws if a normal map, SRMF map or alpha clip is given without a colour map, or a texture or shader cannot be loaded, in which case the section is unchanged */
+	(SetSectionTextures (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Sys.Type.IString colourPingPath)(Sys.Type.IString normalPingPath)(Sys.Type.IString srmfPingPath)(Bool alphaClip) -> )
+
+	/*  Gives a textured section of LOD0 of a sub model hair shading, for every instance of the doll model: the final pass lights it with an anisotropic sheen along the strands instead of a round highlight, see IRendererConfig.SetHairSheen. The ping path is a linear DDS strand direction map in the UVs of the colour map, RGB = (direction + 1) / 2 in tangent space, x along U and y along V, such as !textures/dolls/MarySue/V1/HairTangent.dds. A blank path turns hair shading off. It is kept when SetSectionTextures changes the maps while a colour map remains. Throws if the section has no colour map, or the texture or shader cannot be loaded, in which case the section is unchanged */
+	(SetSectionHairShading (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Sys.Type.IString tangentPingPath) -> )
+
+	/*  Shows or hides a section of LOD0 of a sub model, for every instance of the doll model, static and skinned. Hidden sections are not drawn in any pass */
+	(SetSectionVisible (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Bool isVisible) -> )
+
+	/*  Makes a section of LOD0 of a sub model two sided or one sided, for every instance of the doll model, static and skinned. Sections are one sided by default, and their back faces are culled. A two sided section draws its back faces too, with the normal turned to face the viewer, as for hair cards, which are seen from both sides. The shadow pass is unchanged. Throws if the sub model is not found or the section index is out of range */
+	(SetSectionTwoSided (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Bool isTwoSided) -> )
+
+	/*  Derives a doll that keeps only the triangles of some bones of the source doll, such as the arms and legs for a first person view, in which the player sees their limbs and the GPU does not draw their head and chest. See CreateFilteredDoll in rococo.dolls.h */
+	/*  keepRootBones lists the bones whose subtrees are kept, separated by spaces or commas, such as "clavicle_l clavicle_r thigh_l thigh_r". dropSubModels lists the sub models that are dropped altogether in the same way, such as "Face", and may be blank. */
+	/*  A bone in keepRootBones with a minus sign in front, such as -spine_03, has its subtree culled from the kept subtrees, so "pelvis -spine_03 clavicle_l clavicle_r" keeps the arms, legs, hips and lower torso but not the chest, neck and head. */
+	/*  The holes the cut leaves are closed with caps, so the body is not seen through where it was cut. */
+	/*  A triangle is kept when the average, over its three vertices, of the fraction of the vertex weight that is on kept bones is at least weightThreshold, which is in the range [0, 1]. 0.5 cuts the shoulder and hip seams about half way. */
+	/*  The skeleton is copied unchanged, so the derived doll plays the same animations and portfolios, and its section indices are those of the source. Its renderer meshes are its own, named as for LoadDoll with derivedName as the doll name, so they can be textured, hidden and made to cast no shadow without changing the source doll. */
+	/*  Deriving again with the same derived name returns the doll made the first time. Throws if a bone or sub model is not found, or LOD0 of a kept sub model would have no triangles */
+	(DeriveFilteredDoll (Rococo.IdDollModel sourceId)(Sys.Type.IString derivedName)(Sys.Type.IString keepRootBones)(Sys.Type.IString dropSubModels)(Float32 weightThreshold) -> (Rococo.IdDollModel derivedId))
+
+	/*  Turns shadow casting on or off for the meshes of LOD0 of a sub model, static and skinned, for every instance of the doll model. A derived doll has meshes of its own, so its shadows can be turned off, as for a first person body that should not shadow the view, while the source doll still casts shadows */
+	(SetShadowCasting (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Bool castsShadows) -> )
+
+	/*  Skins LOD0 of a sub model again, giving the weight of each helper bone to its nearest ancestor that is not a helper before the four heaviest influences of each vertex are kept, see MapSkinFolds in rococo.dolls.skinning.h. */
+	/*  Helper bones are those that nothing animates or solves, which move rigidly with their parents, such as the twist and corrective bones of a MetaHuman. Without folding, a vertex with more than four influences loses the weight of its lightest bones, and the mesh tears where neighbours lose different amounts, as at the crease of a raised thigh. */
+	/*  helperBones lists bone names separated by spaces or commas, in which * matches any run of characters, such as "*_twist_0* *_correctiveroot_*". Matching ignores case. Blank skins the sub model without folding, as LoadDoll does. Each call replaces the folding of the last. */
+	/*  A derived doll (DeriveFilteredDoll) has meshes of its own, and is folded on its own. Returns the number of bones folded. Throws, leaving the skin as it was, if a pattern matches no bone, a root bone matches, or a body is bound to the sub model (BindSkinnedBody), as bodies are bound to the skin */
+	(FoldSkinWeights (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Sys.Type.IString helperBones) -> (Int32 foldedBones))
+
+	/*  Gets the world transform of a bone of a skinned body as it is posed now: the model matrix of the entity's body component times the bone's transform in doll model space (ISkeletonPose::GetBoneWorld). An entity without a body component is taken to be at the origin. */
+	/*  The position of the bone is the translation of the matrix, so a first person camera can be put at the head bone. Returns false, and the identity, if the skeleton has no bone of that name. Throws if the entity was not bound with BindSkinnedBody */
+	(GetBoneWorld (Rococo.ROID entityId)(Sys.Type.IString boneName)(out Sys.Maths.Matrix4x4 world) -> (Bool wasFound))
+
+	/*  ---- IK, see rococo.dolls.ik.h. It runs each frame after the animation is sampled (after the body slots are composed) and before skinning, and fades in and out. Each call throws if the entity was not bound with BindSkinnedBody, or a bone is not found ---- */
+	/*  The rig knows no bone names: give it the look-at bones (SetLookAtBones) before SetLookAt, and the legs (SetFootBones) before EnableFootIK, or they throw */
+	/*  Turns the look-at chain and the eyes given by SetLookAtBones to look at a world point. The weight, 0 to 1, eases in at the blend rate. Throws if the body has no look-at bones */
+	(SetLookAt (Rococo.ROID entityId)(const Sys.Maths.Vec3 target)(Float32 weight) -> )
+
+	/*  Eases the look-at out, back to the animation */
+	(ClearLookAt (Rococo.ROID entityId) -> )
+
+	/*  The look-at chain, root first, such as "neck_01 neck_02 head" for MarySue, and the eye bones, such as "facial_l_eye facial_r_eye", separated by spaces or commas. Either may be blank, as for a Face that follows the Body and only turns its eyes */
+	(SetLookAtBones (Rococo.ROID entityId)(Sys.Type.IString chainBones)(Sys.Type.IString eyeBones) -> )
+
+	/*  Limits of the head relative to the body's forward, and of the eyes relative to the head, in degrees. Defaults 70 35 45 30 20 */
+	(SetLookAtLimits (Rococo.ROID entityId)(Sys.Maths.Degrees yaw)(Sys.Maths.Degrees pitchUp)(Sys.Maths.Degrees pitchDown)(Sys.Maths.Degrees eyeYaw)(Sys.Maths.Degrees eyePitch) -> )
+
+	/*  How fast the look direction follows the target and how fast the weight eases, per second. 0 is instant. Defaults 8 and 4. Limbs and grips have their own rates, see SetHandRates */
+	(SetLookAtRates (Rococo.ROID entityId)(Float32 turnRate)(Float32 blendRate) -> )
+
+	/*  Replaces the eyes of SetLookAtBones, keeping its chain, such as "facial_l_eye facial_r_eye". Blank for none. The eyes lead the head and hold on the target as it turns, within their limits (EyeConfig). Throws if a bone is not found */
+	(SetEyeBones (Rococo.ROID entityId)(Sys.Type.IString eyeBones) -> )
+
+	/*  How the eyes track: their limits off the head (the eye limits of SetLookAtLimits), how fast they follow, and saccades, off by default. Get them, change what you need and set them. Setting throws if a value is out of range */
+	(GetEyeSettings (Rococo.ROID entityId)(out Rococo.Dolls.EyeConfig settings) -> )
+
+	(SetEyeSettings (Rococo.ROID entityId)(const Rococo.Dolls.EyeConfig settings) -> )
+
+	/*  Gets the world direction of the last bone of the look-at chain (or the first eye) as it was solved in the last frame, and returns the look-at weight. The direction is the doll's forward if no look-at was solved */
+	(GetLookDirection (Rococo.ROID entityId)(out Sys.Maths.Vec3 worldDirection) -> (Float32 weight))
+
+	/*  Plants the feet on the IK floor (the host's, or the test floor of SetIKFloorPlane and AddIKFloorStep): each foot reaches the floor under it, the pelvis drops to let the lower foot down, and the feet tilt to the floor. Eases in and out. Enabling throws if the body has no legs (SetFootBones) */
+	(EnableFootIK (Rococo.ROID entityId)(Bool isEnabled) -> )
+
+	/*  The legs, root first, such as "thigh_l calf_l foot_l" and "thigh_r calf_r foot_r" for MarySue, and the pelvis. There are no defaults */
+	(SetFootBones (Rococo.ROID entityId)(Sys.Type.IString leftLeg)(Sys.Type.IString rightLeg)(Sys.Type.IString pelvis) -> )
+
+	/*  In metres: how far the pelvis drops and rises, how far a floor can be above and below the animated sole, and the largest tilt of a foot in degrees. Defaults 0.35 0.1 0.6 0.6 30 */
+	(SetFootLimits (Rococo.ROID entityId)(Float32 maxPelvisDrop)(Float32 maxPelvisRaise)(Float32 maxStepUp)(Float32 maxStepDown)(Sys.Maths.Degrees maxFootTilt) -> )
+
+	/*  How fast the pelvis and feet follow the floor, and how fast foot IK eases in and out, per second. 0 is instant. Defaults 12 and 4 */
+	(SetFootRates (Rococo.ROID entityId)(Float32 rate)(Float32 blendRate) -> )
+
+	/*  The most a leg straightens to reach a floor further down than the pelvis can drop (SetFootLimits), as a fraction of its length, thigh plus calf, 0.5 to 1, so the knee keeps a bend. A leg animated straighter is kept as it is. Default 0.98 */
+	(SetLegStretch (Rococo.ROID entityId)(Float32 maxStretch) -> )
+
+	/*  Push down: a foot the animation pushes below its sole plane, as in a push off, a jump or a squat to stand, lifts the pelvis by the push, up to maxPelvisLift metres, so the foot stays on the floor and the body rises. */
+	/*  The other foot keeps to its floor if its leg reaches. On by default, with 0.3 m. False leaves the feet in the floor. See IKReport.pelvisLift. Throws if maxPelvisLift is not 0 to 2 */
+	(SetFootPushLift (Rococo.ROID entityId)(Bool isEnabled)(Float32 maxPelvisLift) -> )
+
+	/*  The vertical move of the pelvis in the last frame, metres, negative is down */
+	(GetPelvisOffset (Rococo.ROID entityId) -> (Float32 offset))
+
+	/*  Two bone IK of a limb, root first, such as "upperarm_l lowerarm_l hand_l": the end reaches the world target and the middle joint bends towards the world pole. Up to 4 limbs. Weight 0 to 1, eased */
+	(SetLimbTarget (Rococo.ROID entityId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 target)(const Sys.Maths.Vec3 pole)(Float32 weight) -> )
+
+	/*  Eases the limb and its end orientation out, back to the animation. The target, offset and orientation are kept while it eases out, and the limb is freed when its weight reaches 0 */
+	(ClearLimbTarget (Rococo.ROID entityId)(Sys.Type.IString chainBones) -> )
+
+	/*  The eased weight of the limb's target in the last frame, 0 to 1, or 0 if the limb is not set or has eased out */
+	(GetLimbWeight (Rococo.ROID entityId)(Sys.Type.IString chainBones) -> (Float32 weight))
+
+	/*  How fast limb targets with their end orientations, and grips with their curls, ease in and out, per second. 0 is instant. Defaults 4 and 6 */
+	(SetHandRates (Rococo.ROID entityId)(Float32 limbBlendRate)(Float32 gripBlendRate) -> )
+
+	/*  Turns the end of a two bone limb, such as hand_r of "upperarm_r lowerarm_r hand_r", so its fingers point along the world direction fingers and its palm faces the world direction palm (roughly perpendicular to fingers is enough). Solved after the limb's position, which it keeps. Weight 0 to 1, eased. Works with or without SetLimbTarget, and ClearLimbTarget clears it. */
+	/*  The roll about the forearm twists the forearm, up to the forearm twist limit, and the rest is clamped to the wrist cone, see SetWristLimits. The hand's own finger and palm directions come from the bind pose (fingers towards its descendants, palm the way its fingers bend) */
+	(SetLimbEndOrientation (Rococo.ROID entityId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 fingers)(const Sys.Maths.Vec3 palm)(Float32 weight) -> )
+
+	/*  The point of the end bone that SetLimbTarget puts on the target, in the end bone's own space, in metres, such as the centre of the palm instead of the wrist. Zero, the default, is the bone's origin. With an end orientation the point lands on the target for the orientation the hand ends up with */
+	(SetLimbEndOffset (Rococo.ROID entityId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 localOffset) -> )
+
+	/*  How far an end orientation may turn the hand from its bind pose relation to the forearm in any direction, and how far it may twist the forearm, in degrees. Defaults 70 and 90 */
+	(SetWristLimits (Rococo.ROID entityId)(Sys.Maths.Degrees maxSwing)(Sys.Maths.Degrees maxTwist) -> )
+
+	/*  Curls fingers on top of the animation: fingers separated by semicolons, each 1 to 4 bones root first, such as "index_01_r index_02_r index_03_r; middle_01_r middle_02_r middle_03_r". curl 0 is as animated, 1 bends each joint by its limit (SetGripLimits). Weight 0 to 1, eased. Each finger bends the way it bends at the bind pose. Up to 4 grips of up to 5 fingers. Setting the same fingers again eases to the new curl. The weight and curl ease at the grip rate (SetHandRates) */
+	(SetGrip (Rococo.ROID entityId)(Sys.Type.IString fingers)(Float32 curl)(Float32 weight) -> )
+
+	/*  Eases out the grip with exactly those fingers, keeping its curl, and frees it when its weight reaches 0 */
+	(ClearGrip (Rococo.ROID entityId)(Sys.Type.IString fingers) -> )
+
+	/*  The eased weight of the grip with exactly those fingers in the last frame, 0 to 1, or 0 if there is no such grip */
+	(GetGripWeight (Rococo.ROID entityId)(Sys.Type.IString fingers) -> (Float32 weight))
+
+	/*  The bend at full curl of the first to fourth joint of each finger, root first, in degrees. Defaults 80 100 70 60 */
+	(SetGripLimits (Rococo.ROID entityId)(Sys.Maths.Degrees joint1)(Sys.Maths.Degrees joint2)(Sys.Maths.Degrees joint3)(Sys.Maths.Degrees joint4) -> )
+
+	/*  Lets a two bone limb, such as "upperarm_r lowerarm_r hand_r", follow through with its clavicle, such as "clavicle_r", and the spine of SetReachSpine, when its target is far (SetReachLimits): they turn towards the target, which brings the shoulder nearer, so the arm reaches further and keeps a bend in the elbow. */
+	/*  The clavicle may be blank, for the spine alone. Up to 4 limbs, kept until ClearReachBones. There are no defaults. Throws if the clavicle is not an ancestor of the limb, is in the spine, or the spine does not carry the clavicle */
+	(SetReachBones (Rococo.ROID entityId)(Sys.Type.IString chainBones)(Sys.Type.IString clavicleBone) -> )
+
+	/*  Eases out the follow-through of the limb and forgets its clavicle */
+	(ClearReachBones (Rococo.ROID entityId)(Sys.Type.IString chainBones) -> )
+
+	/*  The spine that turns for reaching limbs, root first, such as "spine_01 spine_02 spine_03", up to 8 bones, or blank for none. Throws if a bone is not a descendant of the one before it, does not carry the reaching limbs, or carries the legs */
+	(SetReachSpine (Rococo.ROID entityId)(Sys.Type.IString spineBones) -> )
+
+	/*  Follow-through starts when the target is startFraction (0 to 1, default 0.85) of the limb's length from its root and is full at full length. The clavicle and the spine turn at most maxClavicleTurn and maxSpineTurn (defaults 15 and 20 degrees), */
+	/*  and the follow-through eases at blendRate per second (default 8, 0 is instant). A startFraction of 1 turns follow-through off */
+	(SetReachLimits (Rococo.ROID entityId)(Float32 startFraction)(Sys.Maths.Degrees maxClavicleTurn)(Sys.Maths.Degrees maxSpineTurn)(Float32 blendRate) -> )
+
+	/*  What the IK did in the last frame: the eased look-at and foot weights, the clamped look direction relative to the body's forward, the pelvis move and foot lifts in metres, whether each foot is planted, */
+	/*  the limbs solved (feet included), out of reach, with ends oriented and clamped, the fingers curled, the limbs that followed through and the turns of the spine and the largest clavicle turn */
+	(GetIKReport (Rococo.ROID entityId)(out Rococo.Dolls.IKReport report) -> )
+
+	/*  ---- Secondary motion: damped springs (SpringConfig) added on top of the animation and IK, as for a hit, a recoil or the follow-through of a heavy swing. Each swings out, overshoots a little and settles ---- */
+	/*  Sets the spine spring moving, degrees a second: pitch forward, roll to the doll's left, yaw to its left. It turns the walk spine (SetWalkSpine). Throws if a rate is not finite or beyond 10000, or there is no walk spine */
+	(ApplySpineImpulse (Rococo.ROID entityId)(Sys.Maths.Degrees pitchRate)(Sys.Maths.Degrees rollRate)(Sys.Maths.Degrees yawRate) -> )
+
+	/*  Sets the head spring moving, degrees a second: a nod forward and a yaw to the left. It turns the look-at chain (SetLookAtBones). Throws if a rate is not finite or beyond 10000, or there is no look-at chain */
+	(ApplyHeadImpulse (Rococo.ROID entityId)(Sys.Maths.Degrees pitchRate)(Sys.Maths.Degrees yawRate) -> )
+
+	/*  Throws the end of a two bone limb, such as "upperarm_r lowerarm_r hand_r", with a world velocity, metres a second, on its spring. Up to 4 limbs at once. Throws if the velocity is not finite or above 100, the chain is not parent to child, or there is no room */
+	(ApplyLimbImpulse (Rococo.ROID entityId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 worldVelocity) -> )
+
+	/*  The springs, see SpringConfig. Setting throws if a value is out of range */
+	(GetSpringSettings (Rococo.ROID entityId)(out Rococo.Dolls.SpringConfig settings) -> )
+
+	(SetSpringSettings (Rococo.ROID entityId)(const Rococo.Dolls.SpringConfig settings) -> )
+
+	/*  Idle breathing: the chest bones, root first such as "spine_02 spine_03", pitch back and the shoulder bones such as "clavicle_l clavicle_r" rise with each breath, faster and deeper as the doll is exerted (the walk exerts it running and climbing stairs). */
+	/*  A blank chest uses the walk spine. Off until BreathConfig.enabled is set. Throws if a bone is not found, a chest bone is not a descendant of the one before it, or there are too many */
+	(SetBreathingBones (Rococo.ROID entityId)(Sys.Type.IString chestBones)(Sys.Type.IString shoulderBones) -> )
+
+	/*  The breathing, see BreathConfig. Setting throws if a value is out of range */
+	(GetBreathingSettings (Rococo.ROID entityId)(out Rococo.Dolls.BreathConfig settings) -> )
+
+	(SetBreathingSettings (Rococo.ROID entityId)(const Rococo.Dolls.BreathConfig settings) -> )
+
+	/*  ---- Hand contacts: bracing on a wall, grabbing a ledge, holding a door handle, reaching for a prop. See IKReport.contactsActive, contactsReached, contactWeight and contactGap ---- */
+	/*  The defaults of a contact: a wall in front (normal 0 -1 0, up 0 0 1), weight 1, blendRate 6, maxReachFraction 0.95, palmOffset 0.02. Fill in the point, normal and up */
+	(GetDefaultHandContact (out Rococo.Dolls.HandContact contact) -> )
+
+	/*  Puts the palm of a two bone limb, such as "upperarm_r lowerarm_r hand_r", at the contact's point plus its normal (out of the surface, towards the doll) times palmOffset, turned to the surface as the kind says, easing in and out at blendRate. */
+	/*  The palm point is the limb's end offset (SetLimbEndOffset) or the hand bone. A point beyond maxReachFraction of the arm's length is reached for and not touched. A walking doll's arm is left to the contact and does not swing, until ClearHandContact. */
+	/*  SetLimbTarget and the like on the limb replace the contact. Kind None clears it. Throws if a bone is not found, a value is not finite or out of range (blendRate 0 to 1000, maxReachFraction 0.1 to 1, palmOffset 0 to 0.5), the normal is zero, or the up is zero or along the normal */
+	(SetHandContact (Rococo.ROID entityId)(Sys.Type.IString chainBones)(Rococo.Dolls.EHandContactKind kind)(const Rococo.Dolls.HandContact contact) -> )
+
+	/*  Eases the hand off its contact, back to the animation (or the walk's swing). Does nothing if the limb has no contact */
+	(ClearHandContact (Rococo.ROID entityId)(Sys.Type.IString chainBones) -> )
+
+	/*  True while the limb has a contact, easing in, held or easing out */
+	(HasHandContact (Rococo.ROID entityId)(Sys.Type.IString chainBones) -> (Bool hasContact))
+
+	/*  ---- Reaching: a hand goes out to press a button or grip a lever's handle and comes back, on top of the hand contacts. See rococo.dolls.reach.h. Each call throws if the entity was not bound with BindSkinnedBody ---- */
+	/*  The arms that reach, two bone chains root first, such as "upperarm_l lowerarm_l hand_l". Either may be blank. Throws if a chain is not found or not parent to child, or a reach is under way */
+	(SetReachArms (Rococo.ROID entityId)(Sys.Type.IString leftArm)(Sys.Type.IString rightArm) -> )
+
+	/*  The fingertip that presses and the palm point that grips, in the hand bone's own space, metres. A zero palm is the limb's own end offset. Throws if the side is not Left or Right, or an offset is over a metre */
+	(SetReachHandPoints (Rococo.ROID entityId)(Rococo.Dolls.EReachHand side)(const Sys.Maths.Vec3 fingertip)(const Sys.Maths.Vec3 palm) -> )
+
+	/*  A busy hand, such as one holding a weapon, is chosen by Auto only when no free hand can reach */
+	(SetReachHandBusy (Rococo.ROID entityId)(Rococo.Dolls.EReachHand side)(Bool isBusy) -> )
+
+	/*  The eye a reach is seen from, such as the first person camera. With ReachConfig.stretchMetres a target beyond the arm is reached for along the line of sight to it, so the fingertip lies over the target from the eye. Throws if not finite */
+	(SetReachSight (Rococo.ROID entityId)(const Sys.Maths.Vec3 worldEye) -> )
+
+	/*  Stretches along the line from the shoulder again */
+	(ClearReachSight (Rococo.ROID entityId) -> )
+
+	/*  See ReachConfig. Setting throws if a value is out of range */
+	(GetReachSettings (Rococo.ROID entityId)(out Rococo.Dolls.ReachConfig settings) -> )
+
+	(SetReachSettings (Rococo.ROID entityId)(const Rococo.Dolls.ReachConfig settings) -> )
+
+	/*  The hand that would reach for the world point now: the hand asked for if it can, with Auto a free hand, else a busy hand, else None */
+	(ChooseReachHand (Rococo.ROID entityId)(const Sys.Maths.Vec3 worldPoint)(Rococo.Dolls.EReachHand hand) -> (Rococo.Dolls.EReachHand chosen))
+
+	/*  Starts a reach for the point on a surface whose normal points out towards the doll, with the axis up the surface (or along a handle). Returns the hand, or None, starting nothing, if none can reach (ReachConfig.stretchMetres lets it reach for a point beyond the arm, stopping short at full stretch). The arm is taken from the walk until the reach is Idle again */
+	(StartReach (Rococo.ROID entityId)(Rococo.Dolls.EReachKind kind)(const Sys.Maths.Vec3 worldPoint)(const Sys.Maths.Vec3 worldNormal)(const Sys.Maths.Vec3 worldAxis)(Rococo.Dolls.EReachHand hand) -> (Rococo.Dolls.EReachHand chosen))
+
+	/*  Moves the target of the reach, as a lever's handle swings while Acting. Does nothing while Idle or Releasing */
+	(MoveReachTarget (Rococo.ROID entityId)(const Sys.Maths.Vec3 worldPoint)(const Sys.Maths.Vec3 worldNormal)(const Sys.Maths.Vec3 worldAxis) -> )
+
+	/*  From Contact to Acting. False in any other state */
+	(ActOnReach (Rococo.ROID entityId) -> (Bool isActing))
+
+	/*  Eases the hand back from any state but Idle */
+	(ReleaseReach (Rococo.ROID entityId) -> )
+
+	(GetReachState (Rococo.ROID entityId) -> (Rococo.Dolls.EReachState state))
+
+	(GetReachHand (Rococo.ROID entityId) -> (Rococo.Dolls.EReachHand hand))
+
+	(GetReachReport (Rococo.ROID entityId)(out Rococo.Dolls.ReachReport report) -> )
+
+	/*  ---- Posture: crouching and sitting, with the pelvis lowered over the feet, knees forward, and the walk spine (SetWalkSpine) pitched forward. See IKReport.postureDrop, crouchBlend, seatBlend and posturePitch ---- */
+	/*  Eases to the posture at PostureConfig.blendRate. Crouching, a walk goes at crouchSpeedFraction of its speed and does not run; seated it stops. Throws if the posture is not Standing and there are no foot bones (SetFootBones) */
+	(SetPosture (Rococo.ROID entityId)(Rococo.Dolls.EPosture posture) -> )
+
+	(GetPosture (Rococo.ROID entityId) -> (Rococo.Dolls.EPosture posture))
+
+	/*  See PostureConfig. Setting throws if a value is out of range */
+	(GetPostureSettings (Rococo.ROID entityId)(out Rococo.Dolls.PostureConfig settings) -> )
+
+	(SetPostureSettings (Rococo.ROID entityId)(const Rococo.Dolls.PostureConfig settings) -> )
+
+	/*  ---- Two dolls: look-at and limb targets that follow another doll's bones or held props each frame, with no script polling. The dolls are solved in order, so a target doll is posed, IK included, before the doll that follows it. */
+	/*  Two dolls that follow each other (a cycle) use the other's pose of the last frame for one of them. A pairing ends by itself when its doll, bone or prop goes ---- */
+	/*  Looks at a bone of another doll, such as "head", with the weight, 0 to 1, each frame. Replaces the viewer's SetLookAt until ClearPairedTargets, SetLookAt or ClearLookAt. */
+	/*  Throws if a doll is not bound (BindSkinnedBody), they are the same doll, the bone is not found, the weight is not finite, or the viewer has no look-at bones (SetLookAtBones) */
+	(SetLookAtDoll (Rococo.ROID viewerId)(Rococo.ROID targetDollId)(Sys.Type.IString targetBoneName)(Float32 weight) -> )
+
+	/*  Reaches the end of a two bone limb for a point in the space of another doll's bone, such as its wrist for a hand-off or its shoulder for a tap, each frame, bending the limb's middle joint the way it bends as posed. Weight 0 to 1, eased. */
+	/*  Replaces the limb's own target until ClearPairedTargets or a SetLimbTarget of the limb. Throws if a doll is not bound, they are the same doll, a bone is not found, the chain is not a two bone chain, or a value is not finite */
+	(SetLimbTargetOnDollBone (Rococo.ROID entityId)(Sys.Type.IString limbChain)(Rococo.ROID otherDollId)(Sys.Type.IString otherBoneName)(const Sys.Maths.Vec3 localOffset)(Float32 weight) -> )
+
+	/*  As SetLimbTargetOnDollBone, for a point in the space of a prop the other doll holds (AttachToDollBone, AttachToDollHand), such as the blade of its sword for a parry, or the handle of what it hands over, placed from the other doll's solved bone this frame. */
+	/*  Throws as SetLimbTargetOnDollBone does, or if the prop is not held by the other doll */
+	(SetLimbTargetOnDollProp (Rococo.ROID entityId)(Sys.Type.IString limbChain)(Rococo.ROID otherDollId)(Rococo.ROID otherPropId)(const Sys.Maths.Vec3 localOffset)(Float32 weight) -> )
+
+	/*  Ends the paired look-at and limb targets of the doll, which ease back to the animation. Does nothing if it has none */
+	(ClearPairedTargets (Rococo.ROID entityId) -> )
+
+	/*  The paired look-at and limb targets the doll has, 0 once they have ended */
+	(GetPairedTargetCount (Rococo.ROID entityId) -> (Int32 count))
+
+	/*  ---- Props held by dolls (bone sockets). Each frame, after the animation and IK of the doll, the model matrix of a held prop's body is set to the doll's model matrix times the posed bone times the socket, so the prop stays in the hand. There are no bone names in C++ ---- */
+	/*  Holds the prop, an entity with a body component, at a socket fixed to a bone of the doll, such as "hand_l": the prop's origin is at the position, its +Z along axisZ and its +Y along axisY (made perpendicular to axisZ), all in the bone's own space, metres. */
+	/*  Attaching a held prop again moves it to the new socket. Throws if the doll was not bound with BindSkinnedBody, the bone is not found, the prop has no body or is the doll, or the axes are zero or parallel */
+	(AttachToDollBone (Rococo.ROID propId)(Rococo.ROID dollId)(Sys.Type.IString boneName)(const Sys.Maths.Vec3 position)(const Sys.Maths.Vec3 axisZ)(const Sys.Maths.Vec3 axisY) -> )
+
+	/*  As AttachToDollBone, on the end bone of a two bone limb such as "upperarm_l lowerarm_l hand_l", with the socket in the frame of the hand (GetLimbEndFrame): x along the fingers, y the way the palm faces, z their cross product, origin at the limb's end offset (SetLimbEndOffset) as it is now. */
+	/*  So a script places a prop in any doll's hand without knowing the hand bone's axes, for example a staff across the palm with position (0, palm depth + radius, 0), axisZ (0 0 1) and axisY (0 1 0). Throws as AttachToDollBone does, or if the chain is not parent to child */
+	(AttachToDollHand (Rococo.ROID propId)(Rococo.ROID dollId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 position)(const Sys.Maths.Vec3 axisZ)(const Sys.Maths.Vec3 axisY) -> )
+
+	/*  Lets go of the prop, which stays where it was. Limbs anchored to it with SetLimbTargetOnProp stay anchored to the bone that held it until they are cleared. Does nothing if the prop is not held */
+	(DetachFromDoll (Rococo.ROID propId) -> )
+
+	/*  The frame of the hand of a two bone limb in the end bone's own space: the columns are the fingers, the palm direction and their cross product, from the bind pose, and the translation is the limb's end offset, or zero */
+	(GetLimbEndFrame (Rococo.ROID dollId)(Sys.Type.IString chainBones)(out Sys.Maths.Matrix4x4 frame) -> )
+
+	/*  A point in the space of a prop (any entity with a body component) put into the world by its model matrix, such as a grip point on a held staff. Throws if the entity has no body */
+	(GetPropPointWorld (Rococo.ROID propId)(const Sys.Maths.Vec3 propPoint)(out Sys.Maths.Vec3 worldPoint) -> )
+
+	/*  Reaches the end of a two bone limb, such as "upperarm_r lowerarm_r hand_r", for a point in the space of a prop the doll holds, so the other hand of a two handed grip stays locked to the prop as the holding hand moves it. The pole is in world space. Weight 0 to 1, eased at the limb rate. */
+	/*  The limb is solved after the limb of the holding hand, so it reaches for where the prop ended up in the same frame. Setting it again moves the point and keeps the weight. ClearLimbTarget lets go. Throws if the prop is not held by the doll, the limb carries the holding bone, or a bone is not found */
+	(SetLimbTargetOnProp (Rococo.ROID dollId)(Sys.Type.IString chainBones)(Rococo.ROID propId)(const Sys.Maths.Vec3 propPoint)(const Sys.Maths.Vec3 pole)(Float32 weight) -> )
+
+	/*  Turns the end of a two bone limb so its fingers and palm face directions given in the space of a prop the doll holds, such as the palm towards the shaft of a staff, so the hand turns with the prop. Weight 0 to 1, eased. Throws as SetLimbTargetOnProp does, or if the directions are zero or parallel */
+	(SetLimbEndOrientationOnProp (Rococo.ROID dollId)(Sys.Type.IString chainBones)(Rococo.ROID propId)(const Sys.Maths.Vec3 fingers)(const Sys.Maths.Vec3 palm)(Float32 weight) -> )
+
+	/*  The direction the doll faces in model space at its bind pose. Until it is set it is guessed from the legs (from each ankle to its children, the balls of the feet, +X for MarySue), or else from the head to the eyes, or else +Y */
+	(SetIKForward (Rococo.ROID entityId)(const Sys.Maths.Vec3 modelForward) -> )
+
+	/*  Gives the follower the pose of the leader each frame, animation and IK included, for the bones they share by name: each shared bone takes the skinning matrix of the leader's (IK::FollowLeaderPose), so the Face and Hair of a doll move with the Body and the seams where their meshes meet stay closed, even where their skeletons were bound with other bone lengths. The follower's own look-at, such as its eyes, is solved on top. A leader cannot follow */
+	(FollowIK (Rococo.ROID followerId)(Rococo.ROID leaderId) -> )
+
+	/*  Removes the IK of the entity, its rig and what it follows, and returns it to the animation */
+	(ClearIK (Rococo.ROID entityId) -> )
+
+	/*  The test floor of foot IK, used when the host gives none: a plane through (0, 0, baseHeight) with an upward normal, and flat topped boxes such as steps. ClearIKFloor removes both, and then there is no floor */
+	(ClearIKFloor  -> )
+
+	(SetIKFloorPlane (Float32 baseHeight)(const Sys.Maths.Vec3 normal) -> )
+
+	(AddIKFloorStep (Float32 x0)(Float32 y0)(Float32 x1)(Float32 y1)(Float32 height) -> )
+
+	/*  A ramp of the test floor: a plane rising in a straight line from the edge through start, at startHeight, to the edge through end, at endHeight, width metres across. Where it overlaps the plane or a step the highest floor counts. */
+	/*  Throws if a value is not finite, start and end are less than a centimetre apart, the width is not positive, or the ramp is steeper than 80 degrees */
+	(AddIKFloorRamp (const Sys.Maths.Vec2 start)(const Sys.Maths.Vec2 end)(Float32 width)(Float32 startHeight)(Float32 endHeight) -> )
+
+	/*  ---- Procedural walking, see rococo.dolls.walk.h. A walk moves the body over the IK floor (that of foot IK), plants and swings the feet, and drives the legs and the free arms with limb targets. It knows no bone names ---- */
+	/*  Each frame the walk advances after the animation is sampled and before the IK is solved, and puts the entity's body, and the bodies that follow its IK (FollowIK), at the walk's model matrix. Stand the doll in its bind pose, or an animation that leaves the legs alone. */
+	/*  An arm given a target or an end orientation by SetLimbTarget, SetLimbTargetOnProp, SetLimbEndOrientation or SetLimbEndOrientationOnProp is left to the script and does not swing, until ClearLimbTarget frees it. Each call throws if the entity was not bound with BindSkinnedBody, and StartWalk if it has no legs (SetWalkLegs) */
+	/*  The legs of the walk, two bone chains root first, such as "thigh_l calf_l foot_l" and "thigh_r calf_r foot_r" for MarySue, measured at the bind pose. Throws if a bone is not found, a chain is not parent to child, or a foot is not below its hip */
+	(SetWalkLegs (Rococo.ROID entityId)(Sys.Type.IString leftLeg)(Sys.Type.IString rightLeg) -> )
+
+	/*  The arms that swing against the legs while they hold nothing, such as "upperarm_l lowerarm_l hand_l". Either may be blank for an arm that never swings */
+	(SetWalkArms (Rococo.ROID entityId)(Sys.Type.IString leftArm)(Sys.Type.IString rightArm) -> )
+
+	/*  The settings of the walk, see WalkConfig. Get them, change what you need and set them. Setting throws if a value is out of range */
+	(GetWalkSettings (Rococo.ROID entityId)(out Rococo.Dolls.WalkConfig settings) -> )
+
+	(SetWalkSettings (Rococo.ROID entityId)(const Rococo.Dolls.WalkConfig settings) -> )
+
+	/*  Starts walking from where the doll stands now: its model matrix gives the heading and the root, and the feet are planted on the floor under the ankles. Foot IK is turned off, as the walk plants the feet. Starting again restarts */
+	(StartWalk (Rococo.ROID entityId) -> )
+
+	/*  Starts walking as StartWalk does for a body that is already moving at the velocity (x and y count, metres a second), as under a player who is running: the walk begins at that speed in the stride of a run or walk, its legs on their targets at once, */
+	/*  so it does not trail a body that a walk easing in from rest cannot keep up with. The speed is held to the walk's fastest. A velocity under 5 cm a second is StartWalk. Throws if not finite */
+	(StartWalkMoving (Rococo.ROID entityId)(const Sys.Maths.Vec3 velocity) -> )
+
+	/*  A fixed time step for the walk of the doll, in seconds, used each frame instead of the frame time by the walk, its rig and the rigs of the bodies that follow its IK (FollowIK), so a headless test or a replay walks the same every run. 0, the default, uses the frame time. Throws if negative or over 0.25 s */
+	(SetWalkTimeStep (Rococo.ROID entityId)(Float32 seconds) -> )
+
+	/*  Where to walk: a world direction (x and y count; zero keeps the last) and a speed in metres a second up to WalkConfig.speed, or runSpeed above runThresholdSpeed. Speed 0 stops the body and it settles its feet. The walk turns and speeds up as WalkConfig says */
+	(SetWalkIntent (Rococo.ROID entityId)(const Sys.Maths.Vec3 direction)(Float32 speed) -> )
+
+	/*  The world direction to face while walking, x and y, kept for each SetWalkIntent. The body walks in the direction of SetWalkIntent whichever way it faces: sideways it strafes, backwards it backpedals, and stopped it turns on the spot. */
+	/*  Zero, the default, faces the way it travels. Above WalkConfig.runThresholdSpeed, travelling the way it faces, it runs, up to runSpeed. Throws if not finite */
+	(SetWalkFacing (Rococo.ROID entityId)(const Sys.Maths.Vec3 facing) -> )
+
+	/*  An impact the script knows of, such as the landing of a jump, at impactSpeed metres a second downwards: the pelvis dips on the landing spring (WalkConfig.landingDipMetres and on) and recovers. Steps down and landings from a run are seen by the walk. Throws if negative */
+	(NotifyWalkLanding (Rococo.ROID entityId)(Float32 impactSpeed) -> )
+
+	/*  The spine bones the walk leans into acceleration and turns, root first, such as "spine_01 spine_02 spine_03", up to 8 bones (WalkConfig.leanPerAcceleration and on). Blank for none, the default. Throws if a bone is not found or carries the legs */
+	(SetWalkSpine (Rococo.ROID entityId)(Sys.Type.IString spineBones) -> )
+
+	/*  Ends the walk at once, wherever the feet are: the legs and the arms it swung ease back to the animation. Foot IK stays off until EnableFootIK. Does nothing if it is not walking */
+	(StopWalk (Rococo.ROID entityId) -> )
+
+	/*  What the walk is doing, and which foot is in the air, Off and None if it is not walking */
+	(GetWalkState (Rococo.ROID entityId) -> (Rococo.Dolls.EWalkState state))
+
+	(GetWalkSwingFoot (Rococo.ROID entityId) -> (Rococo.Dolls.EWalkFoot foot))
+
+	/*  What the walk did in the last frame, see WalkStatus */
+	(GetWalkStatus (Rococo.ROID entityId)(out Rococo.Dolls.WalkStatus status) -> )
+
+	/*  A point or direction of the walking body's frame (x forward, y left, z up, from the root on the floor) in the world as the body is now, such as where a held prop or the head is */
+	(GetWalkWorldPoint (Rococo.ROID entityId)(const Sys.Maths.Vec3 bodyPoint)(out Sys.Maths.Vec3 worldPoint) -> )
+
+	(GetWalkWorldDirection (Rococo.ROID entityId)(const Sys.Maths.Vec3 bodyDirection)(out Sys.Maths.Vec3 worldDirection) -> )
+)
+
+(class ProxyIDollHouse (implements Rococo.Dolls.IDollHouse) (Pointer hObject) (attribute not-serialized))
+	(method ProxyIDollHouse.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIDollHouse.LoadDoll (const Sys.Type.IString pingPathDollModel) -> (Rococo.IdDollModel id) : (Rococo.Dolls.Native.IDollHouseLoadDoll this.hObject pingPathDollModel -> id))
+	(method ProxyIDollHouse.AppendDollModelName (Sys.Type.IStringBuilder sb)(Rococo.IdDollModel id) ->  : (Rococo.Dolls.Native.IDollHouseAppendDollModelName this.hObject sb id))
+	(method ProxyIDollHouse.AppendDollMeshName (Sys.Type.IStringBuilder sb)(Rococo.IdDollModel id)(Sys.Type.IString subModelName)(Int32 lod) ->  : (Rococo.Dolls.Native.IDollHouseAppendDollMeshName this.hObject sb id subModelName lod))
+	(method ProxyIDollHouse.AppendDollSkinnedMeshName (Sys.Type.IStringBuilder sb)(Rococo.IdDollModel id)(Sys.Type.IString subModelName)(Int32 lod) ->  : (Rococo.Dolls.Native.IDollHouseAppendDollSkinnedMeshName this.hObject sb id subModelName lod))
+	(method ProxyIDollHouse.BindSkinnedBody (Rococo.ROID entityId)(Rococo.IdDollModel id)(Sys.Type.IString subModelName) ->  : (Rococo.Dolls.Native.IDollHouseBindSkinnedBody this.hObject entityId id subModelName))
+	(method ProxyIDollHouse.SetBoneRotation (Rococo.ROID entityId)(Sys.Type.IString boneName)(Sys.Maths.Degrees aboutX)(Sys.Maths.Degrees aboutY)(Sys.Maths.Degrees aboutZ) -> (Bool wasFound) : (Rococo.Dolls.Native.IDollHouseSetBoneRotation this.hObject entityId boneName aboutX aboutY aboutZ -> wasFound))
+	(method ProxyIDollHouse.ResetPose (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseResetPose this.hObject entityId))
+	(method ProxyIDollHouse.LoadAnimation (const Sys.Type.IString pingPathAnimation) -> (Float32 durationSeconds) : (Rococo.Dolls.Native.IDollHouseLoadAnimation this.hObject pingPathAnimation -> durationSeconds))
+	(method ProxyIDollHouse.PlayAnimation (Rococo.ROID entityId)(Sys.Type.IString pingPathAnimation)(Bool loop)(Float32 speed)(Float32 blendSeconds) -> (Int32 matchedBones) : (Rococo.Dolls.Native.IDollHousePlayAnimation this.hObject entityId pingPathAnimation loop speed blendSeconds -> matchedBones))
+	(method ProxyIDollHouse.StopAnimation (Rococo.ROID entityId)(Float32 blendSeconds) ->  : (Rococo.Dolls.Native.IDollHouseStopAnimation this.hObject entityId blendSeconds))
+	(method ProxyIDollHouse.SetAnimationTime (Rococo.ROID entityId)(Float32 seconds) ->  : (Rococo.Dolls.Native.IDollHouseSetAnimationTime this.hObject entityId seconds))
+	(method ProxyIDollHouse.SetAnimationSlotBones (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Sys.Type.IString rootBones) -> (Int32 slotBones) : (Rococo.Dolls.Native.IDollHouseSetAnimationSlotBones this.hObject entityId slot rootBones -> slotBones))
+	(method ProxyIDollHouse.GetAnimationSlotOfBone (Rococo.ROID entityId)(Sys.Type.IString boneName) -> (Rococo.Dolls.EAnimationSlot slot) : (Rococo.Dolls.Native.IDollHouseGetAnimationSlotOfBone this.hObject entityId boneName -> slot))
+	(method ProxyIDollHouse.PlaySlotAnimation (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Sys.Type.IString pingPathAnimation)(Bool loop)(Float32 speed)(Float32 blendSeconds) -> (Int32 matchedBones) : (Rococo.Dolls.Native.IDollHousePlaySlotAnimation this.hObject entityId slot pingPathAnimation loop speed blendSeconds -> matchedBones))
+	(method ProxyIDollHouse.PlaySlotPortfolioAnimation (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Sys.Type.IString shortName)(Bool loop)(Float32 speed)(Float32 blendSeconds) -> (Int32 matchedBones) : (Rococo.Dolls.Native.IDollHousePlaySlotPortfolioAnimation this.hObject entityId slot shortName loop speed blendSeconds -> matchedBones))
+	(method ProxyIDollHouse.StopSlotAnimation (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Float32 blendSeconds) ->  : (Rococo.Dolls.Native.IDollHouseStopSlotAnimation this.hObject entityId slot blendSeconds))
+	(method ProxyIDollHouse.SetSlotAnimationTime (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot)(Float32 seconds) ->  : (Rococo.Dolls.Native.IDollHouseSetSlotAnimationTime this.hObject entityId slot seconds))
+	(method ProxyIDollHouse.GetSlotAnimationTime (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot) -> (Float32 seconds) : (Rococo.Dolls.Native.IDollHouseGetSlotAnimationTime this.hObject entityId slot -> seconds))
+	(method ProxyIDollHouse.IsSlotPlaying (Rococo.ROID entityId)(Rococo.Dolls.EAnimationSlot slot) -> (Bool isPlaying) : (Rococo.Dolls.Native.IDollHouseIsSlotPlaying this.hObject entityId slot -> isPlaying))
+	(method ProxyIDollHouse.DefineAnimationPortfolio (Sys.Type.IString portfolioName)(Rococo.IdDollModel dollId)(Sys.Type.IString subModelName) ->  : (Rococo.Dolls.Native.IDollHouseDefineAnimationPortfolio this.hObject portfolioName dollId subModelName))
+	(method ProxyIDollHouse.AddAnimationToPortfolio (Sys.Type.IString portfolioName)(Sys.Type.IString shortName)(Sys.Type.IString pingPathAnimation) -> (Float32 durationSeconds) : (Rococo.Dolls.Native.IDollHouseAddAnimationToPortfolio this.hObject portfolioName shortName pingPathAnimation -> durationSeconds))
+	(method ProxyIDollHouse.BindAnimationPortfolio (Rococo.ROID entityId)(Sys.Type.IString portfolioName)(Bool allowPartialRig) -> (Int32 sharedBones) : (Rococo.Dolls.Native.IDollHouseBindAnimationPortfolio this.hObject entityId portfolioName allowPartialRig -> sharedBones))
+	(method ProxyIDollHouse.PlayPortfolioAnimation (Rococo.ROID entityId)(Sys.Type.IString shortName)(Bool loop)(Float32 speed)(Float32 blendSeconds) -> (Int32 matchedBones) : (Rococo.Dolls.Native.IDollHousePlayPortfolioAnimation this.hObject entityId shortName loop speed blendSeconds -> matchedBones))
+	(method ProxyIDollHouse.GetSectionCount (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName) -> (Int32 count) : (Rococo.Dolls.Native.IDollHouseGetSectionCount this.hObject dollId subModelName -> count))
+	(method ProxyIDollHouse.SetSectionTextures (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Sys.Type.IString colourPingPath)(Sys.Type.IString normalPingPath)(Sys.Type.IString srmfPingPath)(Bool alphaClip) ->  : (Rococo.Dolls.Native.IDollHouseSetSectionTextures this.hObject dollId subModelName sectionIndex colourPingPath normalPingPath srmfPingPath alphaClip))
+	(method ProxyIDollHouse.SetSectionHairShading (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Sys.Type.IString tangentPingPath) ->  : (Rococo.Dolls.Native.IDollHouseSetSectionHairShading this.hObject dollId subModelName sectionIndex tangentPingPath))
+	(method ProxyIDollHouse.SetSectionVisible (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Bool isVisible) ->  : (Rococo.Dolls.Native.IDollHouseSetSectionVisible this.hObject dollId subModelName sectionIndex isVisible))
+	(method ProxyIDollHouse.SetSectionTwoSided (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Int32 sectionIndex)(Bool isTwoSided) ->  : (Rococo.Dolls.Native.IDollHouseSetSectionTwoSided this.hObject dollId subModelName sectionIndex isTwoSided))
+	(method ProxyIDollHouse.DeriveFilteredDoll (Rococo.IdDollModel sourceId)(Sys.Type.IString derivedName)(Sys.Type.IString keepRootBones)(Sys.Type.IString dropSubModels)(Float32 weightThreshold) -> (Rococo.IdDollModel derivedId) : (Rococo.Dolls.Native.IDollHouseDeriveFilteredDoll this.hObject sourceId derivedName keepRootBones dropSubModels weightThreshold -> derivedId))
+	(method ProxyIDollHouse.SetShadowCasting (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Bool castsShadows) ->  : (Rococo.Dolls.Native.IDollHouseSetShadowCasting this.hObject dollId subModelName castsShadows))
+	(method ProxyIDollHouse.FoldSkinWeights (Rococo.IdDollModel dollId)(Sys.Type.IString subModelName)(Sys.Type.IString helperBones) -> (Int32 foldedBones) : (Rococo.Dolls.Native.IDollHouseFoldSkinWeights this.hObject dollId subModelName helperBones -> foldedBones))
+	(method ProxyIDollHouse.GetBoneWorld (Rococo.ROID entityId)(Sys.Type.IString boneName)(out Sys.Maths.Matrix4x4 world) -> (Bool wasFound) : (Rococo.Dolls.Native.IDollHouseGetBoneWorld this.hObject entityId boneName world -> wasFound))
+	(method ProxyIDollHouse.SetLookAt (Rococo.ROID entityId)(const Sys.Maths.Vec3 target)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLookAt this.hObject entityId target weight))
+	(method ProxyIDollHouse.ClearLookAt (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseClearLookAt this.hObject entityId))
+	(method ProxyIDollHouse.SetLookAtBones (Rococo.ROID entityId)(Sys.Type.IString chainBones)(Sys.Type.IString eyeBones) ->  : (Rococo.Dolls.Native.IDollHouseSetLookAtBones this.hObject entityId chainBones eyeBones))
+	(method ProxyIDollHouse.SetLookAtLimits (Rococo.ROID entityId)(Sys.Maths.Degrees yaw)(Sys.Maths.Degrees pitchUp)(Sys.Maths.Degrees pitchDown)(Sys.Maths.Degrees eyeYaw)(Sys.Maths.Degrees eyePitch) ->  : (Rococo.Dolls.Native.IDollHouseSetLookAtLimits this.hObject entityId yaw pitchUp pitchDown eyeYaw eyePitch))
+	(method ProxyIDollHouse.SetLookAtRates (Rococo.ROID entityId)(Float32 turnRate)(Float32 blendRate) ->  : (Rococo.Dolls.Native.IDollHouseSetLookAtRates this.hObject entityId turnRate blendRate))
+	(method ProxyIDollHouse.SetEyeBones (Rococo.ROID entityId)(Sys.Type.IString eyeBones) ->  : (Rococo.Dolls.Native.IDollHouseSetEyeBones this.hObject entityId eyeBones))
+	(method ProxyIDollHouse.GetEyeSettings (Rococo.ROID entityId)(out Rococo.Dolls.EyeConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseGetEyeSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.SetEyeSettings (Rococo.ROID entityId)(const Rococo.Dolls.EyeConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseSetEyeSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.GetLookDirection (Rococo.ROID entityId)(out Sys.Maths.Vec3 worldDirection) -> (Float32 weight) : (Rococo.Dolls.Native.IDollHouseGetLookDirection this.hObject entityId worldDirection -> weight))
+	(method ProxyIDollHouse.EnableFootIK (Rococo.ROID entityId)(Bool isEnabled) ->  : (Rococo.Dolls.Native.IDollHouseEnableFootIK this.hObject entityId isEnabled))
+	(method ProxyIDollHouse.SetFootBones (Rococo.ROID entityId)(Sys.Type.IString leftLeg)(Sys.Type.IString rightLeg)(Sys.Type.IString pelvis) ->  : (Rococo.Dolls.Native.IDollHouseSetFootBones this.hObject entityId leftLeg rightLeg pelvis))
+	(method ProxyIDollHouse.SetFootLimits (Rococo.ROID entityId)(Float32 maxPelvisDrop)(Float32 maxPelvisRaise)(Float32 maxStepUp)(Float32 maxStepDown)(Sys.Maths.Degrees maxFootTilt) ->  : (Rococo.Dolls.Native.IDollHouseSetFootLimits this.hObject entityId maxPelvisDrop maxPelvisRaise maxStepUp maxStepDown maxFootTilt))
+	(method ProxyIDollHouse.SetFootRates (Rococo.ROID entityId)(Float32 rate)(Float32 blendRate) ->  : (Rococo.Dolls.Native.IDollHouseSetFootRates this.hObject entityId rate blendRate))
+	(method ProxyIDollHouse.SetLegStretch (Rococo.ROID entityId)(Float32 maxStretch) ->  : (Rococo.Dolls.Native.IDollHouseSetLegStretch this.hObject entityId maxStretch))
+	(method ProxyIDollHouse.SetFootPushLift (Rococo.ROID entityId)(Bool isEnabled)(Float32 maxPelvisLift) ->  : (Rococo.Dolls.Native.IDollHouseSetFootPushLift this.hObject entityId isEnabled maxPelvisLift))
+	(method ProxyIDollHouse.GetPelvisOffset (Rococo.ROID entityId) -> (Float32 offset) : (Rococo.Dolls.Native.IDollHouseGetPelvisOffset this.hObject entityId -> offset))
+	(method ProxyIDollHouse.SetLimbTarget (Rococo.ROID entityId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 target)(const Sys.Maths.Vec3 pole)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLimbTarget this.hObject entityId chainBones target pole weight))
+	(method ProxyIDollHouse.ClearLimbTarget (Rococo.ROID entityId)(Sys.Type.IString chainBones) ->  : (Rococo.Dolls.Native.IDollHouseClearLimbTarget this.hObject entityId chainBones))
+	(method ProxyIDollHouse.GetLimbWeight (Rococo.ROID entityId)(Sys.Type.IString chainBones) -> (Float32 weight) : (Rococo.Dolls.Native.IDollHouseGetLimbWeight this.hObject entityId chainBones -> weight))
+	(method ProxyIDollHouse.SetHandRates (Rococo.ROID entityId)(Float32 limbBlendRate)(Float32 gripBlendRate) ->  : (Rococo.Dolls.Native.IDollHouseSetHandRates this.hObject entityId limbBlendRate gripBlendRate))
+	(method ProxyIDollHouse.SetLimbEndOrientation (Rococo.ROID entityId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 fingers)(const Sys.Maths.Vec3 palm)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLimbEndOrientation this.hObject entityId chainBones fingers palm weight))
+	(method ProxyIDollHouse.SetLimbEndOffset (Rococo.ROID entityId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 localOffset) ->  : (Rococo.Dolls.Native.IDollHouseSetLimbEndOffset this.hObject entityId chainBones localOffset))
+	(method ProxyIDollHouse.SetWristLimits (Rococo.ROID entityId)(Sys.Maths.Degrees maxSwing)(Sys.Maths.Degrees maxTwist) ->  : (Rococo.Dolls.Native.IDollHouseSetWristLimits this.hObject entityId maxSwing maxTwist))
+	(method ProxyIDollHouse.SetGrip (Rococo.ROID entityId)(Sys.Type.IString fingers)(Float32 curl)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetGrip this.hObject entityId fingers curl weight))
+	(method ProxyIDollHouse.ClearGrip (Rococo.ROID entityId)(Sys.Type.IString fingers) ->  : (Rococo.Dolls.Native.IDollHouseClearGrip this.hObject entityId fingers))
+	(method ProxyIDollHouse.GetGripWeight (Rococo.ROID entityId)(Sys.Type.IString fingers) -> (Float32 weight) : (Rococo.Dolls.Native.IDollHouseGetGripWeight this.hObject entityId fingers -> weight))
+	(method ProxyIDollHouse.SetGripLimits (Rococo.ROID entityId)(Sys.Maths.Degrees joint1)(Sys.Maths.Degrees joint2)(Sys.Maths.Degrees joint3)(Sys.Maths.Degrees joint4) ->  : (Rococo.Dolls.Native.IDollHouseSetGripLimits this.hObject entityId joint1 joint2 joint3 joint4))
+	(method ProxyIDollHouse.SetReachBones (Rococo.ROID entityId)(Sys.Type.IString chainBones)(Sys.Type.IString clavicleBone) ->  : (Rococo.Dolls.Native.IDollHouseSetReachBones this.hObject entityId chainBones clavicleBone))
+	(method ProxyIDollHouse.ClearReachBones (Rococo.ROID entityId)(Sys.Type.IString chainBones) ->  : (Rococo.Dolls.Native.IDollHouseClearReachBones this.hObject entityId chainBones))
+	(method ProxyIDollHouse.SetReachSpine (Rococo.ROID entityId)(Sys.Type.IString spineBones) ->  : (Rococo.Dolls.Native.IDollHouseSetReachSpine this.hObject entityId spineBones))
+	(method ProxyIDollHouse.SetReachLimits (Rococo.ROID entityId)(Float32 startFraction)(Sys.Maths.Degrees maxClavicleTurn)(Sys.Maths.Degrees maxSpineTurn)(Float32 blendRate) ->  : (Rococo.Dolls.Native.IDollHouseSetReachLimits this.hObject entityId startFraction maxClavicleTurn maxSpineTurn blendRate))
+	(method ProxyIDollHouse.GetIKReport (Rococo.ROID entityId)(out Rococo.Dolls.IKReport report) ->  : (Rococo.Dolls.Native.IDollHouseGetIKReport this.hObject entityId report))
+	(method ProxyIDollHouse.ApplySpineImpulse (Rococo.ROID entityId)(Sys.Maths.Degrees pitchRate)(Sys.Maths.Degrees rollRate)(Sys.Maths.Degrees yawRate) ->  : (Rococo.Dolls.Native.IDollHouseApplySpineImpulse this.hObject entityId pitchRate rollRate yawRate))
+	(method ProxyIDollHouse.ApplyHeadImpulse (Rococo.ROID entityId)(Sys.Maths.Degrees pitchRate)(Sys.Maths.Degrees yawRate) ->  : (Rococo.Dolls.Native.IDollHouseApplyHeadImpulse this.hObject entityId pitchRate yawRate))
+	(method ProxyIDollHouse.ApplyLimbImpulse (Rococo.ROID entityId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 worldVelocity) ->  : (Rococo.Dolls.Native.IDollHouseApplyLimbImpulse this.hObject entityId chainBones worldVelocity))
+	(method ProxyIDollHouse.GetSpringSettings (Rococo.ROID entityId)(out Rococo.Dolls.SpringConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseGetSpringSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.SetSpringSettings (Rococo.ROID entityId)(const Rococo.Dolls.SpringConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseSetSpringSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.SetBreathingBones (Rococo.ROID entityId)(Sys.Type.IString chestBones)(Sys.Type.IString shoulderBones) ->  : (Rococo.Dolls.Native.IDollHouseSetBreathingBones this.hObject entityId chestBones shoulderBones))
+	(method ProxyIDollHouse.GetBreathingSettings (Rococo.ROID entityId)(out Rococo.Dolls.BreathConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseGetBreathingSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.SetBreathingSettings (Rococo.ROID entityId)(const Rococo.Dolls.BreathConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseSetBreathingSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.GetDefaultHandContact (out Rococo.Dolls.HandContact contact) ->  : (Rococo.Dolls.Native.IDollHouseGetDefaultHandContact this.hObject contact))
+	(method ProxyIDollHouse.SetHandContact (Rococo.ROID entityId)(Sys.Type.IString chainBones)(Rococo.Dolls.EHandContactKind kind)(const Rococo.Dolls.HandContact contact) ->  : (Rococo.Dolls.Native.IDollHouseSetHandContact this.hObject entityId chainBones kind contact))
+	(method ProxyIDollHouse.ClearHandContact (Rococo.ROID entityId)(Sys.Type.IString chainBones) ->  : (Rococo.Dolls.Native.IDollHouseClearHandContact this.hObject entityId chainBones))
+	(method ProxyIDollHouse.HasHandContact (Rococo.ROID entityId)(Sys.Type.IString chainBones) -> (Bool hasContact) : (Rococo.Dolls.Native.IDollHouseHasHandContact this.hObject entityId chainBones -> hasContact))
+	(method ProxyIDollHouse.SetReachArms (Rococo.ROID entityId)(Sys.Type.IString leftArm)(Sys.Type.IString rightArm) ->  : (Rococo.Dolls.Native.IDollHouseSetReachArms this.hObject entityId leftArm rightArm))
+	(method ProxyIDollHouse.SetReachHandPoints (Rococo.ROID entityId)(Rococo.Dolls.EReachHand side)(const Sys.Maths.Vec3 fingertip)(const Sys.Maths.Vec3 palm) ->  : (Rococo.Dolls.Native.IDollHouseSetReachHandPoints this.hObject entityId side fingertip palm))
+	(method ProxyIDollHouse.SetReachHandBusy (Rococo.ROID entityId)(Rococo.Dolls.EReachHand side)(Bool isBusy) ->  : (Rococo.Dolls.Native.IDollHouseSetReachHandBusy this.hObject entityId side isBusy))
+	(method ProxyIDollHouse.SetReachSight (Rococo.ROID entityId)(const Sys.Maths.Vec3 worldEye) ->  : (Rococo.Dolls.Native.IDollHouseSetReachSight this.hObject entityId worldEye))
+	(method ProxyIDollHouse.ClearReachSight (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseClearReachSight this.hObject entityId))
+	(method ProxyIDollHouse.GetReachSettings (Rococo.ROID entityId)(out Rococo.Dolls.ReachConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseGetReachSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.SetReachSettings (Rococo.ROID entityId)(const Rococo.Dolls.ReachConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseSetReachSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.ChooseReachHand (Rococo.ROID entityId)(const Sys.Maths.Vec3 worldPoint)(Rococo.Dolls.EReachHand hand) -> (Rococo.Dolls.EReachHand chosen) : (Rococo.Dolls.Native.IDollHouseChooseReachHand this.hObject entityId worldPoint hand -> chosen))
+	(method ProxyIDollHouse.StartReach (Rococo.ROID entityId)(Rococo.Dolls.EReachKind kind)(const Sys.Maths.Vec3 worldPoint)(const Sys.Maths.Vec3 worldNormal)(const Sys.Maths.Vec3 worldAxis)(Rococo.Dolls.EReachHand hand) -> (Rococo.Dolls.EReachHand chosen) : (Rococo.Dolls.Native.IDollHouseStartReach this.hObject entityId kind worldPoint worldNormal worldAxis hand -> chosen))
+	(method ProxyIDollHouse.MoveReachTarget (Rococo.ROID entityId)(const Sys.Maths.Vec3 worldPoint)(const Sys.Maths.Vec3 worldNormal)(const Sys.Maths.Vec3 worldAxis) ->  : (Rococo.Dolls.Native.IDollHouseMoveReachTarget this.hObject entityId worldPoint worldNormal worldAxis))
+	(method ProxyIDollHouse.ActOnReach (Rococo.ROID entityId) -> (Bool isActing) : (Rococo.Dolls.Native.IDollHouseActOnReach this.hObject entityId -> isActing))
+	(method ProxyIDollHouse.ReleaseReach (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseReleaseReach this.hObject entityId))
+	(method ProxyIDollHouse.GetReachState (Rococo.ROID entityId) -> (Rococo.Dolls.EReachState state) : (Rococo.Dolls.Native.IDollHouseGetReachState this.hObject entityId -> state))
+	(method ProxyIDollHouse.GetReachHand (Rococo.ROID entityId) -> (Rococo.Dolls.EReachHand hand) : (Rococo.Dolls.Native.IDollHouseGetReachHand this.hObject entityId -> hand))
+	(method ProxyIDollHouse.GetReachReport (Rococo.ROID entityId)(out Rococo.Dolls.ReachReport report) ->  : (Rococo.Dolls.Native.IDollHouseGetReachReport this.hObject entityId report))
+	(method ProxyIDollHouse.SetPosture (Rococo.ROID entityId)(Rococo.Dolls.EPosture posture) ->  : (Rococo.Dolls.Native.IDollHouseSetPosture this.hObject entityId posture))
+	(method ProxyIDollHouse.GetPosture (Rococo.ROID entityId) -> (Rococo.Dolls.EPosture posture) : (Rococo.Dolls.Native.IDollHouseGetPosture this.hObject entityId -> posture))
+	(method ProxyIDollHouse.GetPostureSettings (Rococo.ROID entityId)(out Rococo.Dolls.PostureConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseGetPostureSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.SetPostureSettings (Rococo.ROID entityId)(const Rococo.Dolls.PostureConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseSetPostureSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.SetLookAtDoll (Rococo.ROID viewerId)(Rococo.ROID targetDollId)(Sys.Type.IString targetBoneName)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLookAtDoll this.hObject viewerId targetDollId targetBoneName weight))
+	(method ProxyIDollHouse.SetLimbTargetOnDollBone (Rococo.ROID entityId)(Sys.Type.IString limbChain)(Rococo.ROID otherDollId)(Sys.Type.IString otherBoneName)(const Sys.Maths.Vec3 localOffset)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLimbTargetOnDollBone this.hObject entityId limbChain otherDollId otherBoneName localOffset weight))
+	(method ProxyIDollHouse.SetLimbTargetOnDollProp (Rococo.ROID entityId)(Sys.Type.IString limbChain)(Rococo.ROID otherDollId)(Rococo.ROID otherPropId)(const Sys.Maths.Vec3 localOffset)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLimbTargetOnDollProp this.hObject entityId limbChain otherDollId otherPropId localOffset weight))
+	(method ProxyIDollHouse.ClearPairedTargets (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseClearPairedTargets this.hObject entityId))
+	(method ProxyIDollHouse.GetPairedTargetCount (Rococo.ROID entityId) -> (Int32 count) : (Rococo.Dolls.Native.IDollHouseGetPairedTargetCount this.hObject entityId -> count))
+	(method ProxyIDollHouse.AttachToDollBone (Rococo.ROID propId)(Rococo.ROID dollId)(Sys.Type.IString boneName)(const Sys.Maths.Vec3 position)(const Sys.Maths.Vec3 axisZ)(const Sys.Maths.Vec3 axisY) ->  : (Rococo.Dolls.Native.IDollHouseAttachToDollBone this.hObject propId dollId boneName position axisZ axisY))
+	(method ProxyIDollHouse.AttachToDollHand (Rococo.ROID propId)(Rococo.ROID dollId)(Sys.Type.IString chainBones)(const Sys.Maths.Vec3 position)(const Sys.Maths.Vec3 axisZ)(const Sys.Maths.Vec3 axisY) ->  : (Rococo.Dolls.Native.IDollHouseAttachToDollHand this.hObject propId dollId chainBones position axisZ axisY))
+	(method ProxyIDollHouse.DetachFromDoll (Rococo.ROID propId) ->  : (Rococo.Dolls.Native.IDollHouseDetachFromDoll this.hObject propId))
+	(method ProxyIDollHouse.GetLimbEndFrame (Rococo.ROID dollId)(Sys.Type.IString chainBones)(out Sys.Maths.Matrix4x4 frame) ->  : (Rococo.Dolls.Native.IDollHouseGetLimbEndFrame this.hObject dollId chainBones frame))
+	(method ProxyIDollHouse.GetPropPointWorld (Rococo.ROID propId)(const Sys.Maths.Vec3 propPoint)(out Sys.Maths.Vec3 worldPoint) ->  : (Rococo.Dolls.Native.IDollHouseGetPropPointWorld this.hObject propId propPoint worldPoint))
+	(method ProxyIDollHouse.SetLimbTargetOnProp (Rococo.ROID dollId)(Sys.Type.IString chainBones)(Rococo.ROID propId)(const Sys.Maths.Vec3 propPoint)(const Sys.Maths.Vec3 pole)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLimbTargetOnProp this.hObject dollId chainBones propId propPoint pole weight))
+	(method ProxyIDollHouse.SetLimbEndOrientationOnProp (Rococo.ROID dollId)(Sys.Type.IString chainBones)(Rococo.ROID propId)(const Sys.Maths.Vec3 fingers)(const Sys.Maths.Vec3 palm)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLimbEndOrientationOnProp this.hObject dollId chainBones propId fingers palm weight))
+	(method ProxyIDollHouse.SetIKForward (Rococo.ROID entityId)(const Sys.Maths.Vec3 modelForward) ->  : (Rococo.Dolls.Native.IDollHouseSetIKForward this.hObject entityId modelForward))
+	(method ProxyIDollHouse.FollowIK (Rococo.ROID followerId)(Rococo.ROID leaderId) ->  : (Rococo.Dolls.Native.IDollHouseFollowIK this.hObject followerId leaderId))
+	(method ProxyIDollHouse.ClearIK (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseClearIK this.hObject entityId))
+	(method ProxyIDollHouse.ClearIKFloor  ->  : (Rococo.Dolls.Native.IDollHouseClearIKFloor this.hObject ))
+	(method ProxyIDollHouse.SetIKFloorPlane (Float32 baseHeight)(const Sys.Maths.Vec3 normal) ->  : (Rococo.Dolls.Native.IDollHouseSetIKFloorPlane this.hObject baseHeight normal))
+	(method ProxyIDollHouse.AddIKFloorStep (Float32 x0)(Float32 y0)(Float32 x1)(Float32 y1)(Float32 height) ->  : (Rococo.Dolls.Native.IDollHouseAddIKFloorStep this.hObject x0 y0 x1 y1 height))
+	(method ProxyIDollHouse.AddIKFloorRamp (const Sys.Maths.Vec2 start)(const Sys.Maths.Vec2 end)(Float32 width)(Float32 startHeight)(Float32 endHeight) ->  : (Rococo.Dolls.Native.IDollHouseAddIKFloorRamp this.hObject start end width startHeight endHeight))
+	(method ProxyIDollHouse.SetWalkLegs (Rococo.ROID entityId)(Sys.Type.IString leftLeg)(Sys.Type.IString rightLeg) ->  : (Rococo.Dolls.Native.IDollHouseSetWalkLegs this.hObject entityId leftLeg rightLeg))
+	(method ProxyIDollHouse.SetWalkArms (Rococo.ROID entityId)(Sys.Type.IString leftArm)(Sys.Type.IString rightArm) ->  : (Rococo.Dolls.Native.IDollHouseSetWalkArms this.hObject entityId leftArm rightArm))
+	(method ProxyIDollHouse.GetWalkSettings (Rococo.ROID entityId)(out Rococo.Dolls.WalkConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseGetWalkSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.SetWalkSettings (Rococo.ROID entityId)(const Rococo.Dolls.WalkConfig settings) ->  : (Rococo.Dolls.Native.IDollHouseSetWalkSettings this.hObject entityId settings))
+	(method ProxyIDollHouse.StartWalk (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseStartWalk this.hObject entityId))
+	(method ProxyIDollHouse.StartWalkMoving (Rococo.ROID entityId)(const Sys.Maths.Vec3 velocity) ->  : (Rococo.Dolls.Native.IDollHouseStartWalkMoving this.hObject entityId velocity))
+	(method ProxyIDollHouse.SetWalkTimeStep (Rococo.ROID entityId)(Float32 seconds) ->  : (Rococo.Dolls.Native.IDollHouseSetWalkTimeStep this.hObject entityId seconds))
+	(method ProxyIDollHouse.SetWalkIntent (Rococo.ROID entityId)(const Sys.Maths.Vec3 direction)(Float32 speed) ->  : (Rococo.Dolls.Native.IDollHouseSetWalkIntent this.hObject entityId direction speed))
+	(method ProxyIDollHouse.SetWalkFacing (Rococo.ROID entityId)(const Sys.Maths.Vec3 facing) ->  : (Rococo.Dolls.Native.IDollHouseSetWalkFacing this.hObject entityId facing))
+	(method ProxyIDollHouse.NotifyWalkLanding (Rococo.ROID entityId)(Float32 impactSpeed) ->  : (Rococo.Dolls.Native.IDollHouseNotifyWalkLanding this.hObject entityId impactSpeed))
+	(method ProxyIDollHouse.SetWalkSpine (Rococo.ROID entityId)(Sys.Type.IString spineBones) ->  : (Rococo.Dolls.Native.IDollHouseSetWalkSpine this.hObject entityId spineBones))
+	(method ProxyIDollHouse.StopWalk (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseStopWalk this.hObject entityId))
+	(method ProxyIDollHouse.GetWalkState (Rococo.ROID entityId) -> (Rococo.Dolls.EWalkState state) : (Rococo.Dolls.Native.IDollHouseGetWalkState this.hObject entityId -> state))
+	(method ProxyIDollHouse.GetWalkSwingFoot (Rococo.ROID entityId) -> (Rococo.Dolls.EWalkFoot foot) : (Rococo.Dolls.Native.IDollHouseGetWalkSwingFoot this.hObject entityId -> foot))
+	(method ProxyIDollHouse.GetWalkStatus (Rococo.ROID entityId)(out Rococo.Dolls.WalkStatus status) ->  : (Rococo.Dolls.Native.IDollHouseGetWalkStatus this.hObject entityId status))
+	(method ProxyIDollHouse.GetWalkWorldPoint (Rococo.ROID entityId)(const Sys.Maths.Vec3 bodyPoint)(out Sys.Maths.Vec3 worldPoint) ->  : (Rococo.Dolls.Native.IDollHouseGetWalkWorldPoint this.hObject entityId bodyPoint worldPoint))
+	(method ProxyIDollHouse.GetWalkWorldDirection (Rococo.ROID entityId)(const Sys.Maths.Vec3 bodyDirection)(out Sys.Maths.Vec3 worldDirection) ->  : (Rococo.Dolls.Native.IDollHouseGetWalkWorldDirection this.hObject entityId bodyDirection worldDirection))
+
+(factory Rococo.Dolls.DollHouse Rococo.Dolls.IDollHouse  :
+	(Pointer pObject = (Rococo.Dolls.Native.GetHandleForIDollHouse0 ))
+	(construct ProxyIDollHouse pObject)
+)
+
+
+(interface Rococo.Graphics.IRimTesselator
+	(AddPoint (const Sys.Maths.Vec2 p) -> )
+
+	(AddPointXY (Float32 x)(Float32 y) -> )
+
+	(CloseLoop  -> )
+
+	(MakeElipse (Int32 numberOfSides)(Float32 sx)(Float32 sy) -> )
+
+	(Clear  -> )
+
+	(ClearFaces  -> )
+
+	(Scale (Float32 sx)(Float32 sy) -> )
+
+	(PerimeterVertices  -> (Int32 count))
+
+	(GetRimQuad (Float32 zHigh)(Float32 zLow)(Int32 index)(out Sys.Maths.Quadf quad) -> )
+
+	(GetRimVertex (Int32 index)(out Sys.Maths.Vec2 p) -> )
+
+	(TesselateUniform  -> (Int32 nTrianglesPerFace))
+
+	/*  Get a triangle from the bottom of the generated geometry, setting the z component with the given argument */
+	(GetBottomTriangle (Int32 index)(out Sys.Maths.Triangle pos)(out Sys.Maths.Triangle2d uv)(Float32 z) -> )
+
+	/*  Get a triangle from the top of the generated geometry, setting the z component with the given argument */
+	(GetTopTriangle (Int32 index)(out Sys.Maths.Triangle pos)(out Sys.Maths.Triangle2d uv)(Float32 z) -> )
+
+	(SetTransform (const Sys.Maths.Matrix4x4 transform) -> )
+
+	/*  SOLIDS WITH FULL VERTICES. Extrude makes a solid of the closed loop: the loop in the x-y plane of the rim's own space, extruded along its z axis, with flat caps (ear clipped, concave loops included) and a rim quad on each edge. */
+	/*  Its triangles come back as VertexTriangles with positions, normals, texture coordinates and the material, in the space of the transform (SetTransform), wound as SetWinding says. The methods above do not use these settings. */
+	/*  Restores the settings of Extrude, and the transform, to their defaults: the identity transform, a zeroed material, UV scale 1 and origin (0 0), normals out of the solid, Cross(b - a, c - a) against the normals and a crease angle of 0. */
+	/*  The tesselator is shared by scripts, so call this before the other settings */
+	(ResetExtrusion  -> )
+
+	/*  The material of every vertex that Extrude makes */
+	(SetMaterial (const Rococo.MaterialVertexData mat) -> )
+
+	/*  Texture coordinates are metres times uvScale, with uvOrigin taken from the loop's x and y first. A cap uses x and y. A rim quad uses two of x, y and z of the rim's space: z and y when the mean normal of its run of smooth quads */
+	/*  (or its own normal, when it is not smooth) is more along x than y, else x and z. So a smooth run, such as the soffit of an arch, has one mapping with no seams */
+	(SetUVMapping (Float32 uvScale)(const Sys.Maths.Vec2 uvOrigin) -> )
+
+	/*  True, the default: the normals point out of the solid. False: into it, for a hollow such as a recess or a tunnel seen from inside */
+	(SetFacing (Bool normalsOutwards) -> )
+
+	/*  False, the default and Rococo's convention (as the rod tesselator): Cross(b - a, c - a) of each triangle points against its normals. True: along them. The winding is decided after the transform, so a reflection is allowed */
+	(SetWinding (Bool crossAlongNormals) -> )
+
+	/*  A point that turns the loop by less than maxTurn is smooth, as if added by AddPointEx with isSmooth true. 0, the default, makes only the points flagged smooth */
+	(SetCreaseAngle (Sys.Maths.Degrees maxTurn) -> )
+
+	/*  Adds a point as AddPoint does, with two flags for Extrude. isSmooth: the rim normals at this point are the mean of the two edges' normals, so the quads either side are shaded as one surface. */
+	/*  At the end of a run of smooth points the normal is turned on as far again, so an arc made of chords has the radial normal at its ends too. skipEdgeToNext: no rim quad on the edge from this point to the next */
+	/*  (to the first, for the last point), such as an edge that another piece covers */
+	(AddPointEx (const Sys.Maths.Vec2 p)(Bool isSmooth)(Bool skipEdgeToNext) -> )
+
+	/*  Makes the solid of the closed loop from zLow to zHigh, replacing the last one made: the cap at zLow (facing -z), the cap at zHigh (facing +z) and the rim quads, each if asked. Returns the number of triangles. */
+	/*  The perimeter is not changed. Triangles with no area (the ear clipper leaves some where points are nearly in line) are left out and counted by DroppedTriangles. Throws if the loop is not closed or has no area */
+	(Extrude (Float32 zLow)(Float32 zHigh)(Bool lowCap)(Bool highCap)(Bool rimQuads) -> (Int32 nTriangles))
+
+	/*  Gets a triangle that the last Extrude made, 0 <= index < nTriangles. The caps come first, then the rim quads, in the order of the loop's edges, two triangles each, then those of each hole */
+	(GetExtrudedTriangle (Int32 index)(out Rococo.VertexTriangle t) -> )
+
+	/*  The number of triangles with no area that the last Extrude left out */
+	(DroppedTriangles  -> (Int32 count))
+
+	/*  The area that the closed loop encloses, by the shoelace sum, in the rim's own space */
+	(LoopArea  -> (Float32 area))
+
+	/*  The area of one cap that the last Extrude made, in the rim's own space, the sum of its triangles. It is LoopArea unless the loop crosses itself or the ear clipper could not finish it */
+	(CapArea  -> (Float32 area))
+
+	/*  HOLES. After CloseLoop, BeginHole starts a hole: the points added until CloseHole (AddPoint, AddPointXY or AddPointEx, with their flags) are its loop, in either direction, closed by CloseHole (at least 3 points). */
+	/*  A hole must be inside the loop and outside the other holes, touching neither. Extrude cuts the holes out of the caps, joining each to the loop by a bridge from its point of greatest x, and gives each hole's edges */
+	/*  rim quads, after the loop's, facing into the hole (out of the solid) unless SetFacing says otherwise, with the smooth and skip flags of its points. Points in line, on the loops or on a bridge, are kept, so the caps */
+	/*  have no T-junctions. LoopArea is the loop's area less the holes'. Clear removes the holes; the methods above Extrude do not see them */
+	(BeginHole  -> )
+
+	(CloseHole  -> )
+
+	/*  PERIMETER UVs. The rim quads of the next Extrudes get texture coordinates along the loop instead of SetUVMapping's: along, the length of the loop in the rim's own space from its first point to the vertex */
+	/*  (from the start of the vertex's own edge if restartAtEachEdge), and across, zHigh - z, both times uvScale. u is along and v across, or the other way round if alongIsV. Each hole has its own along from its first point. */
+	/*  The caps keep SetUVMapping. ResetExtrusion turns this off */
+	(SetPerimeterUVs (Float32 uvScale)(Bool restartAtEachEdge)(Bool alongIsV) -> )
+)
+
+(class ProxyIRimTesselator (implements Rococo.Graphics.IRimTesselator) (Pointer hObject) (attribute not-serialized))
+	(method ProxyIRimTesselator.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIRimTesselator.AddPoint (const Sys.Maths.Vec2 p) ->  : (Rococo.Graphics.Native.IRimTesselatorAddPoint this.hObject p))
+	(method ProxyIRimTesselator.AddPointXY (Float32 x)(Float32 y) ->  : (Rococo.Graphics.Native.IRimTesselatorAddPointXY this.hObject x y))
+	(method ProxyIRimTesselator.CloseLoop  ->  : (Rococo.Graphics.Native.IRimTesselatorCloseLoop this.hObject ))
+	(method ProxyIRimTesselator.MakeElipse (Int32 numberOfSides)(Float32 sx)(Float32 sy) ->  : (Rococo.Graphics.Native.IRimTesselatorMakeElipse this.hObject numberOfSides sx sy))
+	(method ProxyIRimTesselator.Clear  ->  : (Rococo.Graphics.Native.IRimTesselatorClear this.hObject ))
+	(method ProxyIRimTesselator.ClearFaces  ->  : (Rococo.Graphics.Native.IRimTesselatorClearFaces this.hObject ))
+	(method ProxyIRimTesselator.Scale (Float32 sx)(Float32 sy) ->  : (Rococo.Graphics.Native.IRimTesselatorScale this.hObject sx sy))
+	(method ProxyIRimTesselator.PerimeterVertices  -> (Int32 count) : (Rococo.Graphics.Native.IRimTesselatorPerimeterVertices this.hObject  -> count))
+	(method ProxyIRimTesselator.GetRimQuad (Float32 zHigh)(Float32 zLow)(Int32 index)(out Sys.Maths.Quadf quad) ->  : (Rococo.Graphics.Native.IRimTesselatorGetRimQuad this.hObject zHigh zLow index quad))
+	(method ProxyIRimTesselator.GetRimVertex (Int32 index)(out Sys.Maths.Vec2 p) ->  : (Rococo.Graphics.Native.IRimTesselatorGetRimVertex this.hObject index p))
+	(method ProxyIRimTesselator.TesselateUniform  -> (Int32 nTrianglesPerFace) : (Rococo.Graphics.Native.IRimTesselatorTesselateUniform this.hObject  -> nTrianglesPerFace))
+	(method ProxyIRimTesselator.GetBottomTriangle (Int32 index)(out Sys.Maths.Triangle pos)(out Sys.Maths.Triangle2d uv)(Float32 z) ->  : (Rococo.Graphics.Native.IRimTesselatorGetBottomTriangle this.hObject index pos uv z))
+	(method ProxyIRimTesselator.GetTopTriangle (Int32 index)(out Sys.Maths.Triangle pos)(out Sys.Maths.Triangle2d uv)(Float32 z) ->  : (Rococo.Graphics.Native.IRimTesselatorGetTopTriangle this.hObject index pos uv z))
+	(method ProxyIRimTesselator.SetTransform (const Sys.Maths.Matrix4x4 transform) ->  : (Rococo.Graphics.Native.IRimTesselatorSetTransform this.hObject transform))
+	(method ProxyIRimTesselator.ResetExtrusion  ->  : (Rococo.Graphics.Native.IRimTesselatorResetExtrusion this.hObject ))
+	(method ProxyIRimTesselator.SetMaterial (const Rococo.MaterialVertexData mat) ->  : (Rococo.Graphics.Native.IRimTesselatorSetMaterial this.hObject mat))
+	(method ProxyIRimTesselator.SetUVMapping (Float32 uvScale)(const Sys.Maths.Vec2 uvOrigin) ->  : (Rococo.Graphics.Native.IRimTesselatorSetUVMapping this.hObject uvScale uvOrigin))
+	(method ProxyIRimTesselator.SetFacing (Bool normalsOutwards) ->  : (Rococo.Graphics.Native.IRimTesselatorSetFacing this.hObject normalsOutwards))
+	(method ProxyIRimTesselator.SetWinding (Bool crossAlongNormals) ->  : (Rococo.Graphics.Native.IRimTesselatorSetWinding this.hObject crossAlongNormals))
+	(method ProxyIRimTesselator.SetCreaseAngle (Sys.Maths.Degrees maxTurn) ->  : (Rococo.Graphics.Native.IRimTesselatorSetCreaseAngle this.hObject maxTurn))
+	(method ProxyIRimTesselator.AddPointEx (const Sys.Maths.Vec2 p)(Bool isSmooth)(Bool skipEdgeToNext) ->  : (Rococo.Graphics.Native.IRimTesselatorAddPointEx this.hObject p isSmooth skipEdgeToNext))
+	(method ProxyIRimTesselator.Extrude (Float32 zLow)(Float32 zHigh)(Bool lowCap)(Bool highCap)(Bool rimQuads) -> (Int32 nTriangles) : (Rococo.Graphics.Native.IRimTesselatorExtrude this.hObject zLow zHigh lowCap highCap rimQuads -> nTriangles))
+	(method ProxyIRimTesselator.GetExtrudedTriangle (Int32 index)(out Rococo.VertexTriangle t) ->  : (Rococo.Graphics.Native.IRimTesselatorGetExtrudedTriangle this.hObject index t))
+	(method ProxyIRimTesselator.DroppedTriangles  -> (Int32 count) : (Rococo.Graphics.Native.IRimTesselatorDroppedTriangles this.hObject  -> count))
+	(method ProxyIRimTesselator.LoopArea  -> (Float32 area) : (Rococo.Graphics.Native.IRimTesselatorLoopArea this.hObject  -> area))
+	(method ProxyIRimTesselator.CapArea  -> (Float32 area) : (Rococo.Graphics.Native.IRimTesselatorCapArea this.hObject  -> area))
+	(method ProxyIRimTesselator.BeginHole  ->  : (Rococo.Graphics.Native.IRimTesselatorBeginHole this.hObject ))
+	(method ProxyIRimTesselator.CloseHole  ->  : (Rococo.Graphics.Native.IRimTesselatorCloseHole this.hObject ))
+	(method ProxyIRimTesselator.SetPerimeterUVs (Float32 uvScale)(Bool restartAtEachEdge)(Bool alongIsV) ->  : (Rococo.Graphics.Native.IRimTesselatorSetPerimeterUVs this.hObject uvScale restartAtEachEdge alongIsV))
+
+(factory Rococo.Graphics.RimTesselator Rococo.Graphics.IRimTesselator  :
+	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForIRimTesselator0 ))
+	(construct ProxyIRimTesselator pObject)
+)
+
+
+(interface Rococo.Graphics.IFieldTesselator
+	(Destruct  -> )
+
+	(Seed (Int32 seedValue) -> )
+
+	(InitByFixedCellWidth (const Sys.Maths.Quadf positions)(Float32 maxCellWidth)(Float32 maxCellHeight) -> )
+
+	(InitByDivisions (const Sys.Maths.Quadf positions)(Int32 xDivs)(Int32 yDivs) -> )
+
+	(SetUV (const Sys.Maths.Vec2 uvA)(const Sys.Maths.Vec2 uvC) -> )
+
+	(NumberOfColumns  -> (Int32 cols))
+
+	(NumberOfRows  -> (Int32 rows))
+
+	(GetFlatSubQuad (Int32 i)(Int32 j)(out Rococo.QuadVertices subQuad) -> )
+
+	/*  (0 0) -> top left. Average out perturbation and push quad along normal */
+	(GetPerturbedSubQuad (Int32 i)(Int32 j)(out Rococo.QuadVertices q) -> )
+
+	/*  (0 0) -> top left. Move each vertex out along normal. Use heigh gradient to modify normals */
+	(GetStackBondedBrick (Int32 i)(Int32 j)(out Rococo.QuadVertices q)(Sys.SI.Metres cementWidth) -> )
+
+	/*  (0 0) -> top left. Move each sub quad out along normal. */
+	(GetStretchBondedBrick (Int32 i)(Int32 j)(out Rococo.QuadVertices q)(out Rococo.QuadVertices top)(out Rococo.QuadVertices left)(out Rococo.QuadVertices right)(out Rococo.QuadVertices bottom)(Sys.SI.Metres cementWidth)(Sys.SI.Metres extrusionBase) -> )
+
+	/*  (0 0) -> top left. Move each sub quad out along normal. */
+	(GetBrickJoinRight (Int32 i)(Int32 j)(out Rococo.QuadVertices q)(Sys.SI.Metres cementWidth) -> )
+
+	(GetBrickBedTop (Int32 row)(out Rococo.QuadVertices q)(Sys.SI.Metres cementWidth) -> )
+
+	(PerturbField (Int32 i)(Int32 j)(Float32 dH) -> )
+
+	(LevelField (Int32 i0)(Int32 j0)(Int32 i1)(Int32 j1)(Float32 dH) -> )
+
+	(RandomizeField (Int32 i)(Int32 j)(Float32 minValue)(Float32 maxValue) -> )
+
+	(GetBasis (out Sys.Maths.Matrix4x4 transform) -> )
+)
+
+(class ProxyIFieldTesselator (implements Rococo.Graphics.IFieldTesselator) (Pointer hObject) (attribute not-serialized))
+	(method ProxyIFieldTesselator.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIFieldTesselator.Destruct  ->  : (Rococo.Graphics.Native.IFieldTesselatorDestruct this.hObject ))
+	(method ProxyIFieldTesselator.Seed (Int32 seedValue) ->  : (Rococo.Graphics.Native.IFieldTesselatorSeed this.hObject seedValue))
+	(method ProxyIFieldTesselator.InitByFixedCellWidth (const Sys.Maths.Quadf positions)(Float32 maxCellWidth)(Float32 maxCellHeight) ->  : (Rococo.Graphics.Native.IFieldTesselatorInitByFixedCellWidth this.hObject positions maxCellWidth maxCellHeight))
+	(method ProxyIFieldTesselator.InitByDivisions (const Sys.Maths.Quadf positions)(Int32 xDivs)(Int32 yDivs) ->  : (Rococo.Graphics.Native.IFieldTesselatorInitByDivisions this.hObject positions xDivs yDivs))
+	(method ProxyIFieldTesselator.SetUV (const Sys.Maths.Vec2 uvA)(const Sys.Maths.Vec2 uvC) ->  : (Rococo.Graphics.Native.IFieldTesselatorSetUV this.hObject uvA uvC))
+	(method ProxyIFieldTesselator.NumberOfColumns  -> (Int32 cols) : (Rococo.Graphics.Native.IFieldTesselatorNumberOfColumns this.hObject  -> cols))
+	(method ProxyIFieldTesselator.NumberOfRows  -> (Int32 rows) : (Rococo.Graphics.Native.IFieldTesselatorNumberOfRows this.hObject  -> rows))
+	(method ProxyIFieldTesselator.GetFlatSubQuad (Int32 i)(Int32 j)(out Rococo.QuadVertices subQuad) ->  : (Rococo.Graphics.Native.IFieldTesselatorGetFlatSubQuad this.hObject i j subQuad))
+	(method ProxyIFieldTesselator.GetPerturbedSubQuad (Int32 i)(Int32 j)(out Rococo.QuadVertices q) ->  : (Rococo.Graphics.Native.IFieldTesselatorGetPerturbedSubQuad this.hObject i j q))
+	(method ProxyIFieldTesselator.GetStackBondedBrick (Int32 i)(Int32 j)(out Rococo.QuadVertices q)(Sys.SI.Metres cementWidth) ->  : (Rococo.Graphics.Native.IFieldTesselatorGetStackBondedBrick this.hObject i j q cementWidth))
+	(method ProxyIFieldTesselator.GetStretchBondedBrick (Int32 i)(Int32 j)(out Rococo.QuadVertices q)(out Rococo.QuadVertices top)(out Rococo.QuadVertices left)(out Rococo.QuadVertices right)(out Rococo.QuadVertices bottom)(Sys.SI.Metres cementWidth)(Sys.SI.Metres extrusionBase) ->  : (Rococo.Graphics.Native.IFieldTesselatorGetStretchBondedBrick this.hObject i j q top left right bottom cementWidth extrusionBase))
+	(method ProxyIFieldTesselator.GetBrickJoinRight (Int32 i)(Int32 j)(out Rococo.QuadVertices q)(Sys.SI.Metres cementWidth) ->  : (Rococo.Graphics.Native.IFieldTesselatorGetBrickJoinRight this.hObject i j q cementWidth))
+	(method ProxyIFieldTesselator.GetBrickBedTop (Int32 row)(out Rococo.QuadVertices q)(Sys.SI.Metres cementWidth) ->  : (Rococo.Graphics.Native.IFieldTesselatorGetBrickBedTop this.hObject row q cementWidth))
+	(method ProxyIFieldTesselator.PerturbField (Int32 i)(Int32 j)(Float32 dH) ->  : (Rococo.Graphics.Native.IFieldTesselatorPerturbField this.hObject i j dH))
+	(method ProxyIFieldTesselator.LevelField (Int32 i0)(Int32 j0)(Int32 i1)(Int32 j1)(Float32 dH) ->  : (Rococo.Graphics.Native.IFieldTesselatorLevelField this.hObject i0 j0 i1 j1 dH))
+	(method ProxyIFieldTesselator.RandomizeField (Int32 i)(Int32 j)(Float32 minValue)(Float32 maxValue) ->  : (Rococo.Graphics.Native.IFieldTesselatorRandomizeField this.hObject i j minValue maxValue))
+	(method ProxyIFieldTesselator.GetBasis (out Sys.Maths.Matrix4x4 transform) ->  : (Rococo.Graphics.Native.IFieldTesselatorGetBasis this.hObject transform))
+
+(factory Rococo.Graphics.FieldTesselator Rococo.Graphics.IFieldTesselator  :
+	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForIFieldTesselator0 ))
+	(construct ProxyIFieldTesselator pObject)
+)
+
+
+(interface Rococo.Graphics.IQuadStackTesselator
+	(AddCuboid (Float32 v0)(Float32 v1)(Float32 t0)(Float32 t1)(Float32 thickness)(Float32 uvScale)(const Rococo.MaterialVertexData rodMat) -> )
+
+	(AddCuboidAbs (Sys.SI.Metres dx0)(Sys.SI.Metres dy0)(Sys.SI.Metres dx1)(Sys.SI.Metres dy1)(Sys.SI.Metres thickness)(Float32 uvScale)(const Rococo.MaterialVertexData rodMat) -> )
+
+	(Clear  -> )
+
+	(ClearInput  -> )
+
+	(ClearOutput  -> )
+
+	(CopyInputToOutput  -> )
+
+	(Destruct  -> )
+
+	(Intrude (const Sys.Maths.Rectf window)(Float32 depth)(Float32 depthUvScale)(const Rococo.MaterialVertexData rimMat)(const Rococo.MaterialVertexData innerMat) -> )
+
+	(MoveInputToOutput  -> )
+
+	(MoveOutputToInput  -> )
+
+	(MoveOutputToInputWithMat (const Rococo.MaterialVertexData mat) -> )
+
+	(MoveOutputToInputWithNormalDotRange (const Sys.Maths.Vec3 normal)(Float32 minDot)(Float32 maxDot) -> )
+
+	(MoveInputToOutputWithNormalDotRange (const Sys.Maths.Vec3 normal)(Float32 minDot)(Float32 maxDot) -> )
+
+	(PushQuad (const Rococo.QuadVertices quad)(const Rococo.MaterialVertexData material) -> )
+
+	(PopOutputAsTriangles (out Rococo.VertexTriangle topRight)(out Rococo.VertexTriangle bottomLeft) -> (Bool wasPopped))
+
+	(ScaleEdges (Float32 left)(Float32 right)(Float32 low)(Float32 high)(Bool preserveUVs) -> )
+
+	(SetBasis (const Sys.Maths.Vec3 tangent)(const Sys.Maths.Vec3 normal)(const Sys.Maths.Vec3 vertical) -> )
+
+	(SetMaterial (const Rococo.MaterialVertexData mat) -> )
+
+	(SetTextureRect (const Sys.Maths.Rectf rect) -> )
+
+	(Shrink (const Sys.Maths.Rectf rect) -> )
+
+	(SplitThreeColumns (const Rococo.MaterialVertexData c1)(const Rococo.MaterialVertexData c2)(const Rococo.MaterialVertexData c3)(Float32 x0)(Float32 x1) -> )
+
+	(SplitThreeRows (const Rococo.MaterialVertexData r1)(const Rococo.MaterialVertexData r2)(const Rococo.MaterialVertexData r3)(Float32 y0)(Float32 y1) -> )
+
+	(SplitAcrossTangent (Float32 v)(Sys.Type.RGBAb topColour)(Sys.Type.RGBAb middleColour)(Sys.Type.RGBAb lowColour)(const Rococo.MaterialVertexData topMat)(const Rococo.MaterialVertexData bottomMat) -> )
+
+	(TileMosaic (const Rococo.MaterialVertexData a)(const Rococo.MaterialVertexData b)(const Sys.Maths.Rectf uvRect)(Sys.SI.Metres roughSize) -> )
+
+	(Translate (const Sys.Maths.Vec3 v) -> )
+)
+
+(class ProxyIQuadStackTesselator (implements Rococo.Graphics.IQuadStackTesselator) (Pointer hObject) (attribute not-serialized))
+	(method ProxyIQuadStackTesselator.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIQuadStackTesselator.AddCuboid (Float32 v0)(Float32 v1)(Float32 t0)(Float32 t1)(Float32 thickness)(Float32 uvScale)(const Rococo.MaterialVertexData rodMat) ->  : (Rococo.Graphics.Native.IQuadStackTesselatorAddCuboid this.hObject v0 v1 t0 t1 thickness uvScale rodMat))
+	(method ProxyIQuadStackTesselator.AddCuboidAbs (Sys.SI.Metres dx0)(Sys.SI.Metres dy0)(Sys.SI.Metres dx1)(Sys.SI.Metres dy1)(Sys.SI.Metres thickness)(Float32 uvScale)(const Rococo.MaterialVertexData rodMat) ->  : (Rococo.Graphics.Native.IQuadStackTesselatorAddCuboidAbs this.hObject dx0 dy0 dx1 dy1 thickness uvScale rodMat))
+	(method ProxyIQuadStackTesselator.Clear  ->  : (Rococo.Graphics.Native.IQuadStackTesselatorClear this.hObject ))
+	(method ProxyIQuadStackTesselator.ClearInput  ->  : (Rococo.Graphics.Native.IQuadStackTesselatorClearInput this.hObject ))
+	(method ProxyIQuadStackTesselator.ClearOutput  ->  : (Rococo.Graphics.Native.IQuadStackTesselatorClearOutput this.hObject ))
+	(method ProxyIQuadStackTesselator.CopyInputToOutput  ->  : (Rococo.Graphics.Native.IQuadStackTesselatorCopyInputToOutput this.hObject ))
+	(method ProxyIQuadStackTesselator.Destruct  ->  : (Rococo.Graphics.Native.IQuadStackTesselatorDestruct this.hObject ))
+	(method ProxyIQuadStackTesselator.Intrude (const Sys.Maths.Rectf window)(Float32 depth)(Float32 depthUvScale)(const Rococo.MaterialVertexData rimMat)(const Rococo.MaterialVertexData innerMat) ->  : (Rococo.Graphics.Native.IQuadStackTesselatorIntrude this.hObject window depth depthUvScale rimMat innerMat))
+	(method ProxyIQuadStackTesselator.MoveInputToOutput  ->  : (Rococo.Graphics.Native.IQuadStackTesselatorMoveInputToOutput this.hObject ))
+	(method ProxyIQuadStackTesselator.MoveOutputToInput  ->  : (Rococo.Graphics.Native.IQuadStackTesselatorMoveOutputToInput this.hObject ))
+	(method ProxyIQuadStackTesselator.MoveOutputToInputWithMat (const Rococo.MaterialVertexData mat) ->  : (Rococo.Graphics.Native.IQuadStackTesselatorMoveOutputToInputWithMat this.hObject mat))
+	(method ProxyIQuadStackTesselator.MoveOutputToInputWithNormalDotRange (const Sys.Maths.Vec3 normal)(Float32 minDot)(Float32 maxDot) ->  : (Rococo.Graphics.Native.IQuadStackTesselatorMoveOutputToInputWithNormalDotRange this.hObject normal minDot maxDot))
+	(method ProxyIQuadStackTesselator.MoveInputToOutputWithNormalDotRange (const Sys.Maths.Vec3 normal)(Float32 minDot)(Float32 maxDot) ->  : (Rococo.Graphics.Native.IQuadStackTesselatorMoveInputToOutputWithNormalDotRange this.hObject normal minDot maxDot))
+	(method ProxyIQuadStackTesselator.PushQuad (const Rococo.QuadVertices quad)(const Rococo.MaterialVertexData material) ->  : (Rococo.Graphics.Native.IQuadStackTesselatorPushQuad this.hObject quad material))
+	(method ProxyIQuadStackTesselator.PopOutputAsTriangles (out Rococo.VertexTriangle topRight)(out Rococo.VertexTriangle bottomLeft) -> (Bool wasPopped) : (Rococo.Graphics.Native.IQuadStackTesselatorPopOutputAsTriangles this.hObject topRight bottomLeft -> wasPopped))
+	(method ProxyIQuadStackTesselator.ScaleEdges (Float32 left)(Float32 right)(Float32 low)(Float32 high)(Bool preserveUVs) ->  : (Rococo.Graphics.Native.IQuadStackTesselatorScaleEdges this.hObject left right low high preserveUVs))
+	(method ProxyIQuadStackTesselator.SetBasis (const Sys.Maths.Vec3 tangent)(const Sys.Maths.Vec3 normal)(const Sys.Maths.Vec3 vertical) ->  : (Rococo.Graphics.Native.IQuadStackTesselatorSetBasis this.hObject tangent normal vertical))
+	(method ProxyIQuadStackTesselator.SetMaterial (const Rococo.MaterialVertexData mat) ->  : (Rococo.Graphics.Native.IQuadStackTesselatorSetMaterial this.hObject mat))
+	(method ProxyIQuadStackTesselator.SetTextureRect (const Sys.Maths.Rectf rect) ->  : (Rococo.Graphics.Native.IQuadStackTesselatorSetTextureRect this.hObject rect))
+	(method ProxyIQuadStackTesselator.Shrink (const Sys.Maths.Rectf rect) ->  : (Rococo.Graphics.Native.IQuadStackTesselatorShrink this.hObject rect))
+	(method ProxyIQuadStackTesselator.SplitThreeColumns (const Rococo.MaterialVertexData c1)(const Rococo.MaterialVertexData c2)(const Rococo.MaterialVertexData c3)(Float32 x0)(Float32 x1) ->  : (Rococo.Graphics.Native.IQuadStackTesselatorSplitThreeColumns this.hObject c1 c2 c3 x0 x1))
+	(method ProxyIQuadStackTesselator.SplitThreeRows (const Rococo.MaterialVertexData r1)(const Rococo.MaterialVertexData r2)(const Rococo.MaterialVertexData r3)(Float32 y0)(Float32 y1) ->  : (Rococo.Graphics.Native.IQuadStackTesselatorSplitThreeRows this.hObject r1 r2 r3 y0 y1))
+	(method ProxyIQuadStackTesselator.SplitAcrossTangent (Float32 v)(Sys.Type.RGBAb topColour)(Sys.Type.RGBAb middleColour)(Sys.Type.RGBAb lowColour)(const Rococo.MaterialVertexData topMat)(const Rococo.MaterialVertexData bottomMat) ->  : (Rococo.Graphics.Native.IQuadStackTesselatorSplitAcrossTangent this.hObject v topColour middleColour lowColour topMat bottomMat))
+	(method ProxyIQuadStackTesselator.TileMosaic (const Rococo.MaterialVertexData a)(const Rococo.MaterialVertexData b)(const Sys.Maths.Rectf uvRect)(Sys.SI.Metres roughSize) ->  : (Rococo.Graphics.Native.IQuadStackTesselatorTileMosaic this.hObject a b uvRect roughSize))
+	(method ProxyIQuadStackTesselator.Translate (const Sys.Maths.Vec3 v) ->  : (Rococo.Graphics.Native.IQuadStackTesselatorTranslate this.hObject v))
+
+(factory Rococo.Graphics.QuadStackTesselator Rococo.Graphics.IQuadStackTesselator  :
+	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForIQuadStackTesselator0 ))
+	(construct ProxyIQuadStackTesselator pObject)
+)
+
+
+(interface Rococo.Graphics.IRodTesselator
+	(AddBox (Sys.SI.Metres length)(const Sys.Maths.Vec2 a)(const Sys.Maths.Vec2 b)(const Sys.Maths.Vec2 c)(const Sys.Maths.Vec2 d) -> )
+
+	(AddPyramid (Sys.SI.Metres length)(const Sys.Maths.Vec2 a)(const Sys.Maths.Vec2 b)(const Sys.Maths.Vec2 c)(const Sys.Maths.Vec2 d) -> )
+
+	(AddPrism (Sys.SI.Metres length)(const Sys.Maths.Vec2 a)(const Sys.Maths.Vec2 b)(const Sys.Maths.Vec2 c) -> )
+
+	(AddSphere (Sys.SI.Metres radius)(Int32 nRings)(Int32 nDivs) -> )
+
+	(AddTorus (Sys.SI.Metres innerRadius)(Sys.SI.Metres outerRadius)(Int32 nRings)(Int32 nDivs) -> )
+
+	(AddBowl (Sys.SI.Metres radius1)(Sys.SI.Metres radius2)(Int32 nRings)(Int32 startRing)(Int32 endRing)(Int32 nDivs) -> )
+
+	/*  A tube (cone frustum) of the given length from the origin along z, from bottomRadius to topRadius, with outward normals; the origin advances by the length. Each end is closed by a disc as SetTubeCaps says (both by default) */
+	(AddTube (Sys.SI.Metres length)(Sys.SI.Metres bottomRadius)(Sys.SI.Metres topRadius)(Int32 nDivs) -> )
+
+	/*  Whether AddTube closes the bottom and the top of each tube with a disc. Both are on by default, and Clear turns both back on (the tesselator is shared by scripts). Leave the bottom off to stack tubes with no hidden discs inside */
+	(SetTubeCaps (Bool addBottomDisc)(Bool addTopDisc) -> )
+
+	(AddVertex (const Sys.Maths.Vec2 v) -> )
+
+	(Advance (Sys.SI.Metres distance) -> )
+
+	(Clear  -> )
+
+	(ClearVertices  -> )
+
+	(CloseLoop  -> )
+
+	(CopyToMeshBuilder (Sys.Type.IString meshName)(Bool preserveMesh)(Bool invisible)(Bool castsShadows) -> )
+
+	(Destruct  -> )
+
+	(GetOrigin (out Sys.Maths.Vec3 origin) -> )
+
+	(PopNextTriangle (out Rococo.VertexTriangle t) -> (Bool wasPopped))
+
+	(RaiseBox (Sys.SI.Metres length) -> )
+
+	(RaisePyramid (Sys.SI.Metres length) -> )
+
+	(Scale (Float32 sx)(Float32 sy)(Float32 sz) -> )
+
+	(SetBlendWeightByHeight (Int32 boneIndex)(Float32 lowerValue)(Float32 upperValue) -> )
+
+	(SetMaterialBottom (const Rococo.MaterialVertexData bottom) -> )
+
+	(SetMaterialMiddle (const Rococo.MaterialVertexData middle) -> )
+
+	(SetMaterialTop (const Rococo.MaterialVertexData top) -> )
+
+	(SetOrigin (const Sys.Maths.Vec3 origin) -> )
+
+	(SetUVScale (Float32 sUV) -> )
+
+	(TransformVertices (const Sys.Maths.Matrix4x4 m) -> )
+
+	(UseFaceNormals  -> )
+
+	(UseSmoothNormals  -> )
+)
+
+(class ProxyIRodTesselator (implements Rococo.Graphics.IRodTesselator) (Pointer hObject) (attribute not-serialized))
+	(method ProxyIRodTesselator.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIRodTesselator.AddBox (Sys.SI.Metres length)(const Sys.Maths.Vec2 a)(const Sys.Maths.Vec2 b)(const Sys.Maths.Vec2 c)(const Sys.Maths.Vec2 d) ->  : (Rococo.Graphics.Native.IRodTesselatorAddBox this.hObject length a b c d))
+	(method ProxyIRodTesselator.AddPyramid (Sys.SI.Metres length)(const Sys.Maths.Vec2 a)(const Sys.Maths.Vec2 b)(const Sys.Maths.Vec2 c)(const Sys.Maths.Vec2 d) ->  : (Rococo.Graphics.Native.IRodTesselatorAddPyramid this.hObject length a b c d))
+	(method ProxyIRodTesselator.AddPrism (Sys.SI.Metres length)(const Sys.Maths.Vec2 a)(const Sys.Maths.Vec2 b)(const Sys.Maths.Vec2 c) ->  : (Rococo.Graphics.Native.IRodTesselatorAddPrism this.hObject length a b c))
+	(method ProxyIRodTesselator.AddSphere (Sys.SI.Metres radius)(Int32 nRings)(Int32 nDivs) ->  : (Rococo.Graphics.Native.IRodTesselatorAddSphere this.hObject radius nRings nDivs))
+	(method ProxyIRodTesselator.AddTorus (Sys.SI.Metres innerRadius)(Sys.SI.Metres outerRadius)(Int32 nRings)(Int32 nDivs) ->  : (Rococo.Graphics.Native.IRodTesselatorAddTorus this.hObject innerRadius outerRadius nRings nDivs))
+	(method ProxyIRodTesselator.AddBowl (Sys.SI.Metres radius1)(Sys.SI.Metres radius2)(Int32 nRings)(Int32 startRing)(Int32 endRing)(Int32 nDivs) ->  : (Rococo.Graphics.Native.IRodTesselatorAddBowl this.hObject radius1 radius2 nRings startRing endRing nDivs))
+	(method ProxyIRodTesselator.AddTube (Sys.SI.Metres length)(Sys.SI.Metres bottomRadius)(Sys.SI.Metres topRadius)(Int32 nDivs) ->  : (Rococo.Graphics.Native.IRodTesselatorAddTube this.hObject length bottomRadius topRadius nDivs))
+	(method ProxyIRodTesselator.SetTubeCaps (Bool addBottomDisc)(Bool addTopDisc) ->  : (Rococo.Graphics.Native.IRodTesselatorSetTubeCaps this.hObject addBottomDisc addTopDisc))
+	(method ProxyIRodTesselator.AddVertex (const Sys.Maths.Vec2 v) ->  : (Rococo.Graphics.Native.IRodTesselatorAddVertex this.hObject v))
+	(method ProxyIRodTesselator.Advance (Sys.SI.Metres distance) ->  : (Rococo.Graphics.Native.IRodTesselatorAdvance this.hObject distance))
+	(method ProxyIRodTesselator.Clear  ->  : (Rococo.Graphics.Native.IRodTesselatorClear this.hObject ))
+	(method ProxyIRodTesselator.ClearVertices  ->  : (Rococo.Graphics.Native.IRodTesselatorClearVertices this.hObject ))
+	(method ProxyIRodTesselator.CloseLoop  ->  : (Rococo.Graphics.Native.IRodTesselatorCloseLoop this.hObject ))
+	(method ProxyIRodTesselator.CopyToMeshBuilder (Sys.Type.IString meshName)(Bool preserveMesh)(Bool invisible)(Bool castsShadows) ->  : (Rococo.Graphics.Native.IRodTesselatorCopyToMeshBuilder this.hObject meshName preserveMesh invisible castsShadows))
+	(method ProxyIRodTesselator.Destruct  ->  : (Rococo.Graphics.Native.IRodTesselatorDestruct this.hObject ))
+	(method ProxyIRodTesselator.GetOrigin (out Sys.Maths.Vec3 origin) ->  : (Rococo.Graphics.Native.IRodTesselatorGetOrigin this.hObject origin))
+	(method ProxyIRodTesselator.PopNextTriangle (out Rococo.VertexTriangle t) -> (Bool wasPopped) : (Rococo.Graphics.Native.IRodTesselatorPopNextTriangle this.hObject t -> wasPopped))
+	(method ProxyIRodTesselator.RaiseBox (Sys.SI.Metres length) ->  : (Rococo.Graphics.Native.IRodTesselatorRaiseBox this.hObject length))
+	(method ProxyIRodTesselator.RaisePyramid (Sys.SI.Metres length) ->  : (Rococo.Graphics.Native.IRodTesselatorRaisePyramid this.hObject length))
+	(method ProxyIRodTesselator.Scale (Float32 sx)(Float32 sy)(Float32 sz) ->  : (Rococo.Graphics.Native.IRodTesselatorScale this.hObject sx sy sz))
+	(method ProxyIRodTesselator.SetBlendWeightByHeight (Int32 boneIndex)(Float32 lowerValue)(Float32 upperValue) ->  : (Rococo.Graphics.Native.IRodTesselatorSetBlendWeightByHeight this.hObject boneIndex lowerValue upperValue))
+	(method ProxyIRodTesselator.SetMaterialBottom (const Rococo.MaterialVertexData bottom) ->  : (Rococo.Graphics.Native.IRodTesselatorSetMaterialBottom this.hObject bottom))
+	(method ProxyIRodTesselator.SetMaterialMiddle (const Rococo.MaterialVertexData middle) ->  : (Rococo.Graphics.Native.IRodTesselatorSetMaterialMiddle this.hObject middle))
+	(method ProxyIRodTesselator.SetMaterialTop (const Rococo.MaterialVertexData top) ->  : (Rococo.Graphics.Native.IRodTesselatorSetMaterialTop this.hObject top))
+	(method ProxyIRodTesselator.SetOrigin (const Sys.Maths.Vec3 origin) ->  : (Rococo.Graphics.Native.IRodTesselatorSetOrigin this.hObject origin))
+	(method ProxyIRodTesselator.SetUVScale (Float32 sUV) ->  : (Rococo.Graphics.Native.IRodTesselatorSetUVScale this.hObject sUV))
+	(method ProxyIRodTesselator.TransformVertices (const Sys.Maths.Matrix4x4 m) ->  : (Rococo.Graphics.Native.IRodTesselatorTransformVertices this.hObject m))
+	(method ProxyIRodTesselator.UseFaceNormals  ->  : (Rococo.Graphics.Native.IRodTesselatorUseFaceNormals this.hObject ))
+	(method ProxyIRodTesselator.UseSmoothNormals  ->  : (Rococo.Graphics.Native.IRodTesselatorUseSmoothNormals this.hObject ))
+
+(factory Rococo.Graphics.RodTesselator Rococo.Graphics.IRodTesselator  :
+	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForIRodTesselator0 ))
+	(construct ProxyIRodTesselator pObject)
+)
+
+
+(interface Rococo.Graphics.ILandscapeTesselator
+	(AddQuadField (Int32 base2exponentDivisions)(Sys.SI.Metres span) -> )
+
+	(Clear  -> )
+
+	(CommitToMesh (Sys.Type.IString meshName) -> (Rococo.IdMesh id))
+
+	(GenerateByRecursiveSubdivision (Sys.SI.Metres maxAltitude) -> )
+
+	(GetBounds (out Sys.Maths.Vec3 minPoint)(out Sys.Maths.Vec3 maxPoint) -> )
+
+	(RaiseMountain (const Sys.Maths.Vec3 atPosition)(Sys.SI.Metres deltaHeight)(Sys.SI.Metres spread) -> )
+
+	(SetHeights (const Sys.Maths.Vec2i p0)(const Sys.Maths.Vec2i p1)(Sys.SI.Metres height) -> )
+
+	(SetSeed (Int64 seedNumber) -> )
+
+	(TranslateEachCell (const Sys.Maths.Vec3 delta) -> )
+)
+
+(class ProxyILandscapeTesselator (implements Rococo.Graphics.ILandscapeTesselator) (Pointer hObject) (attribute not-serialized))
+	(method ProxyILandscapeTesselator.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyILandscapeTesselator.AddQuadField (Int32 base2exponentDivisions)(Sys.SI.Metres span) ->  : (Rococo.Graphics.Native.ILandscapeTesselatorAddQuadField this.hObject base2exponentDivisions span))
+	(method ProxyILandscapeTesselator.Clear  ->  : (Rococo.Graphics.Native.ILandscapeTesselatorClear this.hObject ))
+	(method ProxyILandscapeTesselator.CommitToMesh (Sys.Type.IString meshName) -> (Rococo.IdMesh id) : (Rococo.Graphics.Native.ILandscapeTesselatorCommitToMesh this.hObject meshName -> id))
+	(method ProxyILandscapeTesselator.GenerateByRecursiveSubdivision (Sys.SI.Metres maxAltitude) ->  : (Rococo.Graphics.Native.ILandscapeTesselatorGenerateByRecursiveSubdivision this.hObject maxAltitude))
+	(method ProxyILandscapeTesselator.GetBounds (out Sys.Maths.Vec3 minPoint)(out Sys.Maths.Vec3 maxPoint) ->  : (Rococo.Graphics.Native.ILandscapeTesselatorGetBounds this.hObject minPoint maxPoint))
+	(method ProxyILandscapeTesselator.RaiseMountain (const Sys.Maths.Vec3 atPosition)(Sys.SI.Metres deltaHeight)(Sys.SI.Metres spread) ->  : (Rococo.Graphics.Native.ILandscapeTesselatorRaiseMountain this.hObject atPosition deltaHeight spread))
+	(method ProxyILandscapeTesselator.SetHeights (const Sys.Maths.Vec2i p0)(const Sys.Maths.Vec2i p1)(Sys.SI.Metres height) ->  : (Rococo.Graphics.Native.ILandscapeTesselatorSetHeights this.hObject p0 p1 height))
+	(method ProxyILandscapeTesselator.SetSeed (Int64 seedNumber) ->  : (Rococo.Graphics.Native.ILandscapeTesselatorSetSeed this.hObject seedNumber))
+	(method ProxyILandscapeTesselator.TranslateEachCell (const Sys.Maths.Vec3 delta) ->  : (Rococo.Graphics.Native.ILandscapeTesselatorTranslateEachCell this.hObject delta))
+
+(factory Rococo.Graphics.LandscapeTesselator Rococo.Graphics.ILandscapeTesselator  :
+	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForILandscapeTesselator0 ))
+	(construct ProxyILandscapeTesselator pObject)
+)
+
+
+(interface Rococo.Graphics.ITextTesselator
+	(AddBlankQuad (const Sys.Maths.Quadf positions)(Sys.Type.RGBAb paperColour) -> )
+
+	(AddLeftAlignedText (Sys.Type.RGBAb colour)(Sys.Type.IString text) -> )
+
+	(Clear  -> )
+
+	(SaveMesh (Sys.Type.IString meshName) -> )
+
+	(SetUVScale (Float32 scaleFactor) -> )
+
+	(SetFormatQuad (const Sys.Maths.Quadf positions) -> )
+
+	(TrySetFontIndex (Int32 index) -> (Bool isSet))
+
+	(TrySetFont (Sys.Type.IString name)(Float32 dotSize) -> (Bool isSet))
+)
+
+(class ProxyITextTesselator (implements Rococo.Graphics.ITextTesselator) (Pointer hObject) (attribute not-serialized))
+	(method ProxyITextTesselator.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyITextTesselator.AddBlankQuad (const Sys.Maths.Quadf positions)(Sys.Type.RGBAb paperColour) ->  : (Rococo.Graphics.Native.ITextTesselatorAddBlankQuad this.hObject positions paperColour))
+	(method ProxyITextTesselator.AddLeftAlignedText (Sys.Type.RGBAb colour)(Sys.Type.IString text) ->  : (Rococo.Graphics.Native.ITextTesselatorAddLeftAlignedText this.hObject colour text))
+	(method ProxyITextTesselator.Clear  ->  : (Rococo.Graphics.Native.ITextTesselatorClear this.hObject ))
+	(method ProxyITextTesselator.SaveMesh (Sys.Type.IString meshName) ->  : (Rococo.Graphics.Native.ITextTesselatorSaveMesh this.hObject meshName))
+	(method ProxyITextTesselator.SetUVScale (Float32 scaleFactor) ->  : (Rococo.Graphics.Native.ITextTesselatorSetUVScale this.hObject scaleFactor))
+	(method ProxyITextTesselator.SetFormatQuad (const Sys.Maths.Quadf positions) ->  : (Rococo.Graphics.Native.ITextTesselatorSetFormatQuad this.hObject positions))
+	(method ProxyITextTesselator.TrySetFontIndex (Int32 index) -> (Bool isSet) : (Rococo.Graphics.Native.ITextTesselatorTrySetFontIndex this.hObject index -> isSet))
+	(method ProxyITextTesselator.TrySetFont (Sys.Type.IString name)(Float32 dotSize) -> (Bool isSet) : (Rococo.Graphics.Native.ITextTesselatorTrySetFont this.hObject name dotSize -> isSet))
+
+(factory Rococo.Graphics.TextTesselator Rococo.Graphics.ITextTesselator  :
+	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForITextTesselator0 ))
+	(construct ProxyITextTesselator pObject)
+)
+
+
+(interface Rococo.Graphics.IHQFonts
+	(BindFont (Rococo.HQFontDef fontDef)(const Sys.Type.IString fontFamily) -> (Rococo.IdFont fontId))
+
+	(Build (Rococo.Graphics.HQFont font) -> )
+
+	(Clear  -> )
+
+	(GetHeight (Rococo.IdFont font) -> (Int32 pixelHeight))
+
+	(SetFaceName (Sys.Type.IString name) -> )
+
+	(SetHeight (Int32 dyPixels) -> )
+
+	(MakeItalics  -> )
+
+	(MakeBold  -> )
+
+	(AddUnicode32Char (Int32 unicodeValue) -> )
+
+	(AddCharacters (Sys.Type.IString s) -> )
+
+	(AddRange (Int32 unicodeStarChar)(Int32 unicodeEndChar) -> )
+
+	(Commit  -> (Rococo.IdFont sysFontId))
+
+	(SetZoomLevel (Float32 zoomLevel) -> )
+)
+
+(class ProxyIHQFonts (implements Rococo.Graphics.IHQFonts) (Pointer hObject) (attribute not-serialized))
+	(method ProxyIHQFonts.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIHQFonts.BindFont (Rococo.HQFontDef fontDef)(const Sys.Type.IString fontFamily) -> (Rococo.IdFont fontId) : (Rococo.Graphics.Native.IHQFontsBindFont this.hObject fontDef fontFamily -> fontId))
+	(method ProxyIHQFonts.Build (Rococo.Graphics.HQFont font) ->  : (Rococo.Graphics.Native.IHQFontsBuild this.hObject font))
+	(method ProxyIHQFonts.Clear  ->  : (Rococo.Graphics.Native.IHQFontsClear this.hObject ))
+	(method ProxyIHQFonts.GetHeight (Rococo.IdFont font) -> (Int32 pixelHeight) : (Rococo.Graphics.Native.IHQFontsGetHeight this.hObject font -> pixelHeight))
+	(method ProxyIHQFonts.SetFaceName (Sys.Type.IString name) ->  : (Rococo.Graphics.Native.IHQFontsSetFaceName this.hObject name))
+	(method ProxyIHQFonts.SetHeight (Int32 dyPixels) ->  : (Rococo.Graphics.Native.IHQFontsSetHeight this.hObject dyPixels))
+	(method ProxyIHQFonts.MakeItalics  ->  : (Rococo.Graphics.Native.IHQFontsMakeItalics this.hObject ))
+	(method ProxyIHQFonts.MakeBold  ->  : (Rococo.Graphics.Native.IHQFontsMakeBold this.hObject ))
+	(method ProxyIHQFonts.AddUnicode32Char (Int32 unicodeValue) ->  : (Rococo.Graphics.Native.IHQFontsAddUnicode32Char this.hObject unicodeValue))
+	(method ProxyIHQFonts.AddCharacters (Sys.Type.IString s) ->  : (Rococo.Graphics.Native.IHQFontsAddCharacters this.hObject s))
+	(method ProxyIHQFonts.AddRange (Int32 unicodeStarChar)(Int32 unicodeEndChar) ->  : (Rococo.Graphics.Native.IHQFontsAddRange this.hObject unicodeStarChar unicodeEndChar))
+	(method ProxyIHQFonts.Commit  -> (Rococo.IdFont sysFontId) : (Rococo.Graphics.Native.IHQFontsCommit this.hObject  -> sysFontId))
+	(method ProxyIHQFonts.SetZoomLevel (Float32 zoomLevel) ->  : (Rococo.Graphics.Native.IHQFontsSetZoomLevel this.hObject zoomLevel))
+
+(factory Rococo.Graphics.HQFonts Rococo.Graphics.IHQFonts  :
+	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForIHQFonts0 ))
+	(construct ProxyIHQFonts pObject)
+)
+
+
+(interface Rococo.Graphics.IRendererConfig
+	(SetAmbientOcclusionMode (Rococo.Graphics.EAmbientOcclusionMode ambientOcclusionMode) -> )
+
+	/*  The renderer lights the scene into a 16 bit float target, then blooms and tonemaps it to the screen. Out of range values are clamped. See PostProcessSettings in rococo.renderer.types.h */
+	(SetBloomEnabled (Bool isEnabled) -> )
+
+	(IsBloomEnabled  -> (Bool isEnabled))
+
+	(SetBloom (Float32 strength)(Float32 threshold)(Float32 softKnee) -> )
+
+	(SetBloomShape (Float32 radius)(Int32 levels) -> )
+
+	(SetExposure (Float32 exposure) -> )
+
+	(SetTonemap (Rococo.Graphics.ETonemapOperator tonemap) -> )
+
+	/*  Multiplies the sky, the ambient term of the lights and the reflection of the environment. 0 0 0 gives a night scene lit only by its lights. Clamped to 0 to 16. See LightingSettings in rococo.renderer.types.h */
+	(SetSkyLighting (Float32 sky)(Float32 ambient)(Float32 reflection) -> )
+
+	/*  The most lights shaded in a frame, the shadow caster included, 1 to 32 */
+	(SetLightLimit (Int32 maxLights) -> )
+
+	/*  The anisotropic sheen of hair shaded doll sections (IDollHouse.SetSectionHairShading). strength 0 to 16 scales it, 0 turns it off. shift -1 to 1 slides the white highlight towards the root and the hair coloured one towards the tip. exponent 1 to 1000 sharpens the white highlight. Out of range values are clamped. See LightingSettings in rococo.renderer.types.h */
+	(SetHairSheen (Float32 strength)(Float32 shift)(Float32 exponent) -> )
+
+	/*  Volumetric fog and light shafts: a ray march through height fog that gathers the light of the scene lights, the shadow caster through the shadow map. Out of range values are clamped. See FogSettings in rococo.renderer.types.h */
+	(SetFogEnabled (Bool isEnabled) -> )
+
+	(IsFogEnabled  -> (Bool isEnabled))
+
+	/*  Extinction per world unit at baseHeight, falling by exp(-heightFalloff * (z - baseHeight)) with height z */
+	(SetFogDensity (Float32 density)(Float32 heightFalloff)(Float32 baseHeight) -> )
+
+	/*  The colour the fog scatters, and the Henyey-Greenstein g, -0.95 to 0.95. Above 0 the fog glows most looking towards a light */
+	(SetFogScattering (Float32 red)(Float32 green)(Float32 blue)(Float32 anisotropy) -> )
+
+	/*  Samples per ray, 4 to 64, how far the rays go, and the fog target is 1/downscale of the screen on each axis, 1 to 4 */
+	(SetFogQuality (Int32 steps)(Float32 maxDistance)(Int32 downscale) -> )
+
+	/*  A depth aware blur of the fog before it is upsampled, along x then along y, over 1 to 3 texels each side. It hides the dither of the march. isNoiseAnimated changes the dither every frame, which shimmers without a temporal filter */
+	(SetFogFilter (Bool isBlurEnabled)(Int32 blurRadius)(Bool isNoiseAnimated) -> )
+
+	/*  Scales the light of the shadow caster (the shafts), of the other lights (the cones) and of the ambient light in the fog */
+	(SetFogLightIntensity (Float32 mainLight)(Float32 otherLights)(Float32 ambient) -> )
+
+	/*  Post process anti-aliasing of the tonemapped scene, before the GUI. FXAA is one pass, SMAA three, sharper on long edges. Out of range values are clamped. See AntiAliasingSettings in rococo.renderer.types.h */
+	(SetAntiAliasing (Rococo.Graphics.EAntiAliasingMode mode) -> )
+
+	/*  The luma step of an edge, 0.02 to 0.5, how much bigger a step beside it must be to drop it, 0 to 8 (0 keeps all), and how far the search follows an edge, 1 to 64 pixels */
+	(SetSMAAQuality (Float32 edgeThreshold)(Float32 localContrastFactor)(Int32 maxSearchSteps) -> )
+
+	/*  Sub-pixel smoothing, 0 to 1, the edge threshold relative to the brightest luma, 0.063 to 0.333, and the dark threshold, 0 to 0.1 */
+	(SetFXAAQuality (Float32 subpixel)(Float32 edgeThreshold)(Float32 edgeThresholdMin) -> )
+
+	/*  The shadow map of the shadow caster: texels on a side, 256 to 8192, the radius of the box filter of the final pass, 0 to 3 (0 is one 2x2 comparison, r averages 2r+1 by 2r+1 texels), */
+	/*  and the push of receivers along their normal at grazing light, 0 to 8 shadow texels. See ShadowSettings in rococo.renderer.types.h */
+	(SetShadowQuality (Int32 mapSize)(Int32 filterRadius)(Float32 normalOffset) -> )
+
+	/*  The raster depth bias of the shadow pass: constant, 0 to 100000 units of depth precision, slope scaled, 0 to 16, and the largest bias, 0 to 0.1 of the depth range */
+	(SetShadowBias (Int32 depthBias)(Float32 slopeScaledBias)(Float32 depthBiasClamp) -> )
+
+	(SetSampler (const Rococo.SampleStateDef ssd)(Rococo.Graphics.SampleIndex index) -> )
+
+	/*  The screen space ambient occlusion: the radius of its sampling hemisphere in world units, 0.01 to 100, how much of the occlusion is applied, 0 to 4, and the samples of each pixel, 1 to 16. The mode is SetAmbientOcclusionMode. See AmbientOcclusionSettings in rococo.renderer.types.h */
+	(SetAmbientOcclusionQuality (Float32 radius)(Float32 intensity)(Int32 sampleCount) -> )
+
+	/*  The size of the 3D render targets, the G-buffers and everything lit, bloomed and anti-aliased from them, relative to the screen: Full, or Half in each direction (a quarter of the pixels). */
+	/*  The 3D image is stretched bilinearly over the screen before the GUI, which is always drawn at the full size of the screen. Out of range values are taken as Full. See RenderScaleSettings in rococo.renderer.types.h */
+	(SetRenderScale (Rococo.Graphics.ERenderScale scale) -> )
+)
+
+(class ProxyIRendererConfig (implements Rococo.Graphics.IRendererConfig) (Pointer hObject) (attribute not-serialized))
+	(method ProxyIRendererConfig.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIRendererConfig.SetAmbientOcclusionMode (Rococo.Graphics.EAmbientOcclusionMode ambientOcclusionMode) ->  : (Rococo.Graphics.Native.IRendererConfigSetAmbientOcclusionMode this.hObject ambientOcclusionMode))
+	(method ProxyIRendererConfig.SetBloomEnabled (Bool isEnabled) ->  : (Rococo.Graphics.Native.IRendererConfigSetBloomEnabled this.hObject isEnabled))
+	(method ProxyIRendererConfig.IsBloomEnabled  -> (Bool isEnabled) : (Rococo.Graphics.Native.IRendererConfigIsBloomEnabled this.hObject  -> isEnabled))
+	(method ProxyIRendererConfig.SetBloom (Float32 strength)(Float32 threshold)(Float32 softKnee) ->  : (Rococo.Graphics.Native.IRendererConfigSetBloom this.hObject strength threshold softKnee))
+	(method ProxyIRendererConfig.SetBloomShape (Float32 radius)(Int32 levels) ->  : (Rococo.Graphics.Native.IRendererConfigSetBloomShape this.hObject radius levels))
+	(method ProxyIRendererConfig.SetExposure (Float32 exposure) ->  : (Rococo.Graphics.Native.IRendererConfigSetExposure this.hObject exposure))
+	(method ProxyIRendererConfig.SetTonemap (Rococo.Graphics.ETonemapOperator tonemap) ->  : (Rococo.Graphics.Native.IRendererConfigSetTonemap this.hObject tonemap))
+	(method ProxyIRendererConfig.SetSkyLighting (Float32 sky)(Float32 ambient)(Float32 reflection) ->  : (Rococo.Graphics.Native.IRendererConfigSetSkyLighting this.hObject sky ambient reflection))
+	(method ProxyIRendererConfig.SetLightLimit (Int32 maxLights) ->  : (Rococo.Graphics.Native.IRendererConfigSetLightLimit this.hObject maxLights))
+	(method ProxyIRendererConfig.SetHairSheen (Float32 strength)(Float32 shift)(Float32 exponent) ->  : (Rococo.Graphics.Native.IRendererConfigSetHairSheen this.hObject strength shift exponent))
+	(method ProxyIRendererConfig.SetFogEnabled (Bool isEnabled) ->  : (Rococo.Graphics.Native.IRendererConfigSetFogEnabled this.hObject isEnabled))
+	(method ProxyIRendererConfig.IsFogEnabled  -> (Bool isEnabled) : (Rococo.Graphics.Native.IRendererConfigIsFogEnabled this.hObject  -> isEnabled))
+	(method ProxyIRendererConfig.SetFogDensity (Float32 density)(Float32 heightFalloff)(Float32 baseHeight) ->  : (Rococo.Graphics.Native.IRendererConfigSetFogDensity this.hObject density heightFalloff baseHeight))
+	(method ProxyIRendererConfig.SetFogScattering (Float32 red)(Float32 green)(Float32 blue)(Float32 anisotropy) ->  : (Rococo.Graphics.Native.IRendererConfigSetFogScattering this.hObject red green blue anisotropy))
+	(method ProxyIRendererConfig.SetFogQuality (Int32 steps)(Float32 maxDistance)(Int32 downscale) ->  : (Rococo.Graphics.Native.IRendererConfigSetFogQuality this.hObject steps maxDistance downscale))
+	(method ProxyIRendererConfig.SetFogFilter (Bool isBlurEnabled)(Int32 blurRadius)(Bool isNoiseAnimated) ->  : (Rococo.Graphics.Native.IRendererConfigSetFogFilter this.hObject isBlurEnabled blurRadius isNoiseAnimated))
+	(method ProxyIRendererConfig.SetFogLightIntensity (Float32 mainLight)(Float32 otherLights)(Float32 ambient) ->  : (Rococo.Graphics.Native.IRendererConfigSetFogLightIntensity this.hObject mainLight otherLights ambient))
+	(method ProxyIRendererConfig.SetAntiAliasing (Rococo.Graphics.EAntiAliasingMode mode) ->  : (Rococo.Graphics.Native.IRendererConfigSetAntiAliasing this.hObject mode))
+	(method ProxyIRendererConfig.SetSMAAQuality (Float32 edgeThreshold)(Float32 localContrastFactor)(Int32 maxSearchSteps) ->  : (Rococo.Graphics.Native.IRendererConfigSetSMAAQuality this.hObject edgeThreshold localContrastFactor maxSearchSteps))
+	(method ProxyIRendererConfig.SetFXAAQuality (Float32 subpixel)(Float32 edgeThreshold)(Float32 edgeThresholdMin) ->  : (Rococo.Graphics.Native.IRendererConfigSetFXAAQuality this.hObject subpixel edgeThreshold edgeThresholdMin))
+	(method ProxyIRendererConfig.SetShadowQuality (Int32 mapSize)(Int32 filterRadius)(Float32 normalOffset) ->  : (Rococo.Graphics.Native.IRendererConfigSetShadowQuality this.hObject mapSize filterRadius normalOffset))
+	(method ProxyIRendererConfig.SetShadowBias (Int32 depthBias)(Float32 slopeScaledBias)(Float32 depthBiasClamp) ->  : (Rococo.Graphics.Native.IRendererConfigSetShadowBias this.hObject depthBias slopeScaledBias depthBiasClamp))
+	(method ProxyIRendererConfig.SetSampler (const Rococo.SampleStateDef ssd)(Rococo.Graphics.SampleIndex index) ->  : (Rococo.Graphics.Native.IRendererConfigSetSampler this.hObject ssd index))
+	(method ProxyIRendererConfig.SetAmbientOcclusionQuality (Float32 radius)(Float32 intensity)(Int32 sampleCount) ->  : (Rococo.Graphics.Native.IRendererConfigSetAmbientOcclusionQuality this.hObject radius intensity sampleCount))
+	(method ProxyIRendererConfig.SetRenderScale (Rococo.Graphics.ERenderScale scale) ->  : (Rococo.Graphics.Native.IRendererConfigSetRenderScale this.hObject scale))
+
+(factory Rococo.Graphics.RendererConfig Rococo.Graphics.IRendererConfig  :
+	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForIRendererConfig0 ))
+	(construct ProxyIRendererConfig pObject)
+)
+
+
+(interface Rococo.IArchive
+	(LoadF32 (Sys.Type.IString key)(Float32 defaultValue) -> (Float32 value))
+
+	(SaveF32 (Sys.Type.IString key)(Float32 value) -> )
+
+	(LoadVec3 (Sys.Type.IString key)(out Sys.Maths.Vec3 targetVariable)(Float32 defaultX)(Float32 defaultY)(Float32 defaultZ) -> )
+
+	(SaveVec3 (Sys.Type.IString key)(const Sys.Maths.Vec3 value) -> )
+)
+
+(class ProxyIArchive (implements Rococo.IArchive) (Pointer hObject) (attribute not-serialized))
+	(method ProxyIArchive.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIArchive.LoadF32 (Sys.Type.IString key)(Float32 defaultValue) -> (Float32 value) : (Rococo.Native.IArchiveLoadF32 this.hObject key defaultValue -> value))
+	(method ProxyIArchive.SaveF32 (Sys.Type.IString key)(Float32 value) ->  : (Rococo.Native.IArchiveSaveF32 this.hObject key value))
+	(method ProxyIArchive.LoadVec3 (Sys.Type.IString key)(out Sys.Maths.Vec3 targetVariable)(Float32 defaultX)(Float32 defaultY)(Float32 defaultZ) ->  : (Rococo.Native.IArchiveLoadVec3 this.hObject key targetVariable defaultX defaultY defaultZ))
+	(method ProxyIArchive.SaveVec3 (Sys.Type.IString key)(const Sys.Maths.Vec3 value) ->  : (Rococo.Native.IArchiveSaveVec3 this.hObject key value))
+
+(factory Rococo.GetArchive Rococo.IArchive  :
+	(Pointer pObject = (Rococo.Native.GetHandleForIArchive0 ))
+	(construct ProxyIArchive pObject)
+)
+
+
+(interface Rococo.IInstallation
+	(SetPingPathMacro (Sys.Type.IString key)(Sys.Type.IString pingPathValue) -> )
+)
+
+(class ProxyIInstallation (implements Rococo.IInstallation) (Pointer hObject) (attribute not-serialized))
+	(method ProxyIInstallation.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIInstallation.SetPingPathMacro (Sys.Type.IString key)(Sys.Type.IString pingPathValue) ->  : (Rococo.Native.IInstallationSetPingPathMacro this.hObject key pingPathValue))
+
+(factory Rococo.Installation Rococo.IInstallation  :
+	(Pointer pObject = (Rococo.Native.GetHandleForIInstallation0 ))
+	(construct ProxyIInstallation pObject)
+)
+
+
+(interface Rococo.IWorldBuilder
+	(AddMeshToQuadtree (Rococo.ROID id) -> )
+
+	(GetHeightAt (Float32 x)(Float32 y)(out Rococo.TriangleScan t) -> (Float32 height))
+
+	(GetTriangleAt (const Sys.Maths.Vec2 position)(out Rococo.TriangleScan t) -> )
+
+	(New (Sys.SI.Metres span)(Sys.SI.Metres minSpan) -> )
+)
+
+(class ProxyIWorldBuilder (implements Rococo.IWorldBuilder) (Pointer hObject) (attribute not-serialized))
+	(method ProxyIWorldBuilder.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyIWorldBuilder.AddMeshToQuadtree (Rococo.ROID id) ->  : (Rococo.Native.IWorldBuilderAddMeshToQuadtree this.hObject id))
+	(method ProxyIWorldBuilder.GetHeightAt (Float32 x)(Float32 y)(out Rococo.TriangleScan t) -> (Float32 height) : (Rococo.Native.IWorldBuilderGetHeightAt this.hObject x y t -> height))
+	(method ProxyIWorldBuilder.GetTriangleAt (const Sys.Maths.Vec2 position)(out Rococo.TriangleScan t) ->  : (Rococo.Native.IWorldBuilderGetTriangleAt this.hObject position t))
+	(method ProxyIWorldBuilder.New (Sys.SI.Metres span)(Sys.SI.Metres minSpan) ->  : (Rococo.Native.IWorldBuilderNew this.hObject span minSpan))
+
+(factory Rococo.WorldBuilder Rococo.IWorldBuilder  :
+	(Pointer pObject = (Rococo.Native.GetHandleForIWorldBuilder0 ))
+	(construct ProxyIWorldBuilder pObject)
+)
+
+
+(interface Rococo.Graphics.ISoftBoxBuilder
+	(Clear  -> )
+
+	(CreateSoftBoxTop (const Rococo.Graphics.SoftBoxTopSpec topSpec) -> )
+
+	(CreateRoundCornersShelf (const Rococo.Graphics.RoundCornersShelfSpec shelfSpec) -> )
+
+	(GetQuad (Int32 index)(out Rococo.Graphics.SoftBoxQuad outQuad) -> )
+
+	(NumberOfQuads  -> (Int32 nQuads))
+
+	(SetTextureScale (Float32 uvScale) -> )
+
+	(NumberOfTriangles  -> (Int32 nTriangles))
+
+	(GetTriangle (Int32 index)(out Rococo.Graphics.SoftBoxTriangle outTriangle) -> )
+)
+
+(class ProxyISoftBoxBuilder (implements Rococo.Graphics.ISoftBoxBuilder) (Pointer hObject) (attribute not-serialized))
+	(method ProxyISoftBoxBuilder.Construct (Pointer hObject): (this.hObject = hObject))
+	(method ProxyISoftBoxBuilder.Clear  ->  : (Rococo.Graphics.Native.ISoftBoxBuilderClear this.hObject ))
+	(method ProxyISoftBoxBuilder.CreateSoftBoxTop (const Rococo.Graphics.SoftBoxTopSpec topSpec) ->  : (Rococo.Graphics.Native.ISoftBoxBuilderCreateSoftBoxTop this.hObject topSpec))
+	(method ProxyISoftBoxBuilder.CreateRoundCornersShelf (const Rococo.Graphics.RoundCornersShelfSpec shelfSpec) ->  : (Rococo.Graphics.Native.ISoftBoxBuilderCreateRoundCornersShelf this.hObject shelfSpec))
+	(method ProxyISoftBoxBuilder.GetQuad (Int32 index)(out Rococo.Graphics.SoftBoxQuad outQuad) ->  : (Rococo.Graphics.Native.ISoftBoxBuilderGetQuad this.hObject index outQuad))
+	(method ProxyISoftBoxBuilder.NumberOfQuads  -> (Int32 nQuads) : (Rococo.Graphics.Native.ISoftBoxBuilderNumberOfQuads this.hObject  -> nQuads))
+	(method ProxyISoftBoxBuilder.SetTextureScale (Float32 uvScale) ->  : (Rococo.Graphics.Native.ISoftBoxBuilderSetTextureScale this.hObject uvScale))
+	(method ProxyISoftBoxBuilder.NumberOfTriangles  -> (Int32 nTriangles) : (Rococo.Graphics.Native.ISoftBoxBuilderNumberOfTriangles this.hObject  -> nTriangles))
+	(method ProxyISoftBoxBuilder.GetTriangle (Int32 index)(out Rococo.Graphics.SoftBoxTriangle outTriangle) ->  : (Rococo.Graphics.Native.ISoftBoxBuilderGetTriangle this.hObject index outTriangle))
+
+(factory Rococo.Graphics.GetSoftBoxBuilder Rococo.Graphics.ISoftBoxBuilder  :
+	(Pointer pObject = (Rococo.Graphics.Native.GetHandleForISoftBoxBuilder0 ))
+	(construct ProxyISoftBoxBuilder pObject)
+)
+

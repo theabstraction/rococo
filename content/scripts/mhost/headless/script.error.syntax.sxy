@@ -1,0 +1,17 @@
+// headless-expect: exit nonzero
+// headless-expect: output "Missing close parenthesis"
+// headless-expect: output "Specimen: (Line "
+// A script with an unbalanced parenthesis, a syntax error found when the file is parsed. The host has to print the error with its source position and exit non-zero, never waiting for input
+
+(' #import (mhost "MHost"))
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using MHost)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(IEngine engine (Engine)
+	(engine.YieldForSystemMessages 1)
+)

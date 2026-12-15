@@ -86,6 +86,8 @@ namespace Rococo::Script
 		callbacks.idIsSameObject = core.RegisterCallback(OnInvokeIsSameObject, &ss, "IsSameObject");
 		callbacks.idIsDifferentObject = core.RegisterCallback(OnInvokeIsDifferentObject, &ss, "IsDifferentObject");
 		callbacks.idStringIndexToChar = core.RegisterCallback(OnInvokeStringIndexToChar, &ss, "StringIndexToChar");
+		callbacks.idEnumFromString = core.RegisterCallback(OnInvokeEnumFromString, &ss, "EnumFromString");
+		callbacks.idAppendEnum = core.RegisterCallback(OnInvokeAppendEnum, &ss, "AppendEnum");
 		callbacks.idTransformAt_D4D5retIExpressionBuilderD7 = core.RegisterCallback(OnInvokeTransformAt_D4D5retD7, &ss, "TransformAt");
 		callbacks.idTransformParent_D4retIExpressionBuilderD7 = core.RegisterCallback(OnInvokeTransformParent_D4retD7, &ss, "TransformParent");
 		callbacks.idJumpFromProxyToMethod = core.RegisterCallback(OnInvokeJumpFromProxyToMethod, &ss, "JumpFromProxyToMethod");
@@ -104,6 +106,7 @@ namespace Rococo::Script
 
 		const INamespace& sysNativeStrings = ss.AddNativeNamespace("Sys.Strings.Native");
 		ss.AddNativeCall(sysNativeStrings, NewStringBuilder, stringPool, "NewStringBuilder (Int32 capacity) -> (Sys.Type.IStringBuilder sb)", __FILE__, __LINE__, false, 0);
+		ss.AddNativeCall(sysNativeStrings, NewExpandableStringBuilder, stringPool, "NewExpandableStringBuilder (Int32 capacity) -> (Sys.Type.IStringBuilder sb)", __FILE__, __LINE__, false, 0);
 		ss.AddNativeCall(sysNativeStrings, DestructStringBuilder, stringPool, "DestructStringBuilder (Sys.Type.IStringBuilder sb)->", __FILE__, __LINE__, false, 0);
 		ss.AddNativeCall(sysNativeStrings, CreateMemoString, &memoAllocator, "CreateMemoString (Sys.Type.IString s) -> (Pointer dest) (Int32 destLength)", __FILE__, __LINE__, false, 0);
 		ss.AddNativeCall(sysNativeStrings, FreeMemoString, &memoAllocator, "FreeMemoString (Pointer src) ->", __FILE__, __LINE__, false, 0);

@@ -40,6 +40,7 @@
 #include <string.h>
 
 #include <unordered_set>
+#include <vector>
 
 #include "sexy.stdstrings.h"
 
@@ -80,17 +81,34 @@ namespace Rococo
 		va_list args;
 		va_start(args, format);
 
-		char buf[256];
-		int nChars = SafeVFormat(buf, sizeof(buf), format, args);
+		// vsnprintf reports the number of characters that the full text needs, so text too long for the stack buffer can be formatted again into a buffer that fits. A copy of args is needed for the second pass.
+		va_list argsForHeap;
+		va_copy(argsForHeap, args);
 
-		char abuf[256];
-		for (int i = 0; i < nChars; ++i)
+		char stackBuffer[1024];
+		int nChars = vsnprintf(stackBuffer, sizeof(stackBuffer), format, args);
+		va_end(args);
+
+		if (nChars < 0)
 		{
-			abuf[i] = buf[i] > 255 ? '?' : buf[i];
+			va_end(argsForHeap);
+			Throw(0, "Error formatting text to append to %s", filename);
 		}
 
+		std::vector<char> heapBuffer;
+		const char* text = stackBuffer;
+
+		if ((size_t)nChars >= sizeof(stackBuffer))
+		{
+			heapBuffer.resize((size_t)nChars + 1);
+			vsnprintf(heapBuffer.data(), heapBuffer.size(), format, argsForHeap);
+			text = heapBuffer.data();
+		}
+
+		va_end(argsForHeap);
+
 		DWORD nBytesWritten = 0;
-		if (!WriteFile(hFile, abuf, nChars, &nBytesWritten, NULL))
+		if (!WriteFile(hFile, text, (DWORD)nChars, &nBytesWritten, NULL))
 		{
 			Throw(GetLastError(), "Error writing %s for append", filename);
 		}

@@ -2,6 +2,7 @@
 #include <rococo.gui.retained.ex.h>
 #include <vector>
 #include <stdio.h>
+#include <string.h>
 #include <string>
 #include <algorithm>
 #include <rococo.maths.i32.h>
@@ -250,7 +251,10 @@ namespace ANON
 			{
 				d.panel->SetConstantWidth(Width(screenDimensions));
 				d.panel->SetConstantHeight(Height(screenDimensions));
+
+				g.Debugger().TakeSnapshot("pre-layout", *d.panel);				
 				d.panel->Layout();
+				g.Debugger().TakeSnapshot("post-layout", *d.panel);
 			}
 
 			for (auto& d : frameDescriptors)
@@ -288,7 +292,10 @@ namespace ANON
 
 			deferredRenderQueue.clear();
 
-			RenderDebugInfo(g);
+			if (HasDebugFlag(EGRDebugFlags::ShowCursorCoordinates))
+			{
+				RenderDebugInfo(g);
+			}
 		}
 
 		IGRSystemSubRenderer* focusOverlayRenderer = nullptr;
@@ -629,20 +636,14 @@ namespace ANON
 			return &frameDescriptors.back().frame->Widget().Supervisor();
 		}
 
+		// Offers the key to the panel, then to each of its ancestors in turn, until one terminates the routing. Each panel sees the key once
 		EGREventRouting RouteKeyEventToPanelThenAncestors(IGRPanel& panel, GRKeyEvent& keyEvent)
 		{
-			auto result = panel.Widget().Manager().OnKeyEvent(keyEvent);
-			if (result == EGREventRouting::Terminate)
+			for (IGRPanel* target = &panel; target != nullptr; target = target->Parent())
 			{
-				return result;
-			}
-
-			for (auto* ancestor = panel.Parent(); ancestor != nullptr; ancestor = ancestor->Parent())
-			{
-				result = RouteKeyEventToPanelThenAncestors(*ancestor, keyEvent);
-				if (result == EGREventRouting::Terminate)
+				if (target->Widget().Manager().OnKeyEvent(keyEvent) == EGREventRouting::Terminate)
 				{
-					return result;
+					return EGREventRouting::Terminate;
 				}
 			}
 
@@ -695,10 +696,10 @@ namespace ANON
 
 		IGREventHandler* eventHandler = nullptr;
 
-		IGREventHandler* SetEventHandler(IGREventHandler* eventHandler) override
+		IGREventHandler* SetEventHandler(IGREventHandler* newEventHandler) override
 		{
 			IGREventHandler* oldEventHandler = eventHandler;
-			this->eventHandler = eventHandler;
+			eventHandler = newEventHandler;
 			return oldEventHandler;
 		}
 
@@ -777,24 +778,29 @@ namespace ANON
 			}
 		}
 
-		void FocusDefaultTab() override
+		EGREventRouting FocusDefaultTab() override
 		{
 			if (focusId > 0)
 			{
 				OnNavigate(EGRNavigationDirective::Tab);
+				return EGREventRouting::Terminate;
 			}
+
+			return EGREventRouting::NextHandler;
 		}
 
-		void ApplyKeyGlobally(GRKeyEvent& keyEvent) override
+		EGREventRouting ApplyKeyGlobally(GRKeyEvent& keyEvent) override
 		{
 			switch (keyEvent.osKeyEvent.VKey)
 			{
 			case IO::VirtualKeys::VKCode_TAB:
 				if (keyEvent.osKeyEvent.IsUp())
 				{
-					FocusDefaultTab();
+					return FocusDefaultTab();
 				}
 			}
+
+			return EGREventRouting::NextHandler;
 		}
 
 		void NotifySelectionChanged(IGRPanel& panel, EGRSelectionChangeOrigin origin) override
@@ -827,7 +833,7 @@ namespace Rococo::Gui
 		return supervisor.OnGREvent(ev);
 	}
 
-	ROCOCO_GUI_RETAINED_API [[nodiscard]] bool DoInterfaceNamesMatch(cstr a, cstr b)
+	[[nodiscard]] ROCOCO_GUI_RETAINED_API bool DoInterfaceNamesMatch(cstr a, cstr b)
 	{
 		return Strings::EqI(a, b);
 	}
@@ -915,12 +921,12 @@ namespace Rococo::Gui
 		}
 	}
 
-	ROCOCO_GUI_RETAINED_API [[nodiscard]] IGRWidgetManager& IGRWidget::Manager()
+	[[nodiscard]] ROCOCO_GUI_RETAINED_API IGRWidgetManager& IGRWidget::Manager()
 	{
 		return static_cast<IGRWidgetManager&>(*this);
 	}
 
-	ROCOCO_GUI_RETAINED_API [[nodiscard]] IGRWidgetSupervisor& IGRWidget::Supervisor()
+	[[nodiscard]] ROCOCO_GUI_RETAINED_API IGRWidgetSupervisor& IGRWidget::Supervisor()
 	{
 		return static_cast<IGRWidgetSupervisor&>(*this);
 	}

@@ -36,7 +36,7 @@ namespace GRANON
 		}
 	};
 
-	struct GRScrollableMenu : IGRWidgetScrollableMenu, IGRWidgetSupervisor
+	struct GRScrollableMenu : IGRWidgetScrollableMenu, IGRWidgetSupervisor, IGRWidgetDebugger
 	{
 		struct Option
 		{
@@ -397,6 +397,11 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (Gui::QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			return Gui::QueryForParticularInterface<IGRWidgetScrollableMenu, GRScrollableMenu>(this, ppOutputArg, interfaceId);
 		}
 
@@ -408,6 +413,15 @@ namespace GRANON
 		IGRWidget& Widget() override
 		{
 			return *this;
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", nopt " << (int32)options.size();
+			sb << ", oi " << optionIndex;
+			sb << ", osp " << optionSpan;
+			sb.AppendFormat(", bpad %d %d %d %d", buttonPadding.left, buttonPadding.right, buttonPadding.top, buttonPadding.bottom);
+			sb << ", fn " << (int32)buttonFontId;
 		}
 
 		cstr GetImplementationTypeName() const override

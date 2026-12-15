@@ -26,7 +26,7 @@ DEFINE_FACTORY_DLL_IALLOCATOR_AS_BLOCK(dx11Allocator, 128, DX11Module)
 DeclareAllocator(DeepTrackingAllocator, DX11Module, g_allocator)
 #else
 #include <allocators/rococo.allocators.inl>
-DeclareAllocator(TrackingAllocator, DX11Module, g_allocator)
+DeclareAllocator(DefaultAllocator, DX11Module, g_allocator)
 #endif
 
 

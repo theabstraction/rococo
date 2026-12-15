@@ -2,13 +2,9 @@
 (namespace MHost.GuiTypes)
 
 (archetype MHost.GuiPopulator (MHost.IGui gui) -> )
-(alias Sys.Type.Int64 MHost.IdTexture) // 0 = none/undefined, 1+ = index. -ve = invalid 
-
-(strong GuiEventId (Int64))
-(alias GuiEventId MHost.GuiTypes.GuiEventId)
 
 (struct GuiEvent
-	(GuiEventId eventId)
+	(MHost.GuiTypes.GuiEventId eventId)
 	(Sys.Maths.Vec2i buttonPos)
 	(Int64 metaId)
 	(Pointer metaString)

@@ -1,0 +1,56 @@
+// MarySue: the doll, the bones of her walk and the textures of her sections, for the animatrix presets that name this file with (Animatrix (DollFile "!animatrix/dolls/marysue.doll.sexml")), or -doll:marysue
+// The animatrix hot reloads this file when it is saved. Only (Doll ...), (Section ...), (SkinFold ...) and (FaceNode ...) belong here; unknown directives and attributes are errors, reported with their line in the status line of the panel
+
+// No bone name or path is known to the C++, they are all here. Legs and arms are bone chains, hip or shoulder to ankle or wrist. The Body walks and the followers copy its pose (IDollHouse.FollowIK)
+// ModelForward is the direction the doll faces in the model space of its bind pose. Pelvis is only read for the telemetry
+(Doll
+	(Path "!models/MarySue.doll.s")
+	(AssetFolder "!textures/dolls/") // -assets:<dir> stands in for this folder, so her textures come from the cooked assets
+	(Body "Body")
+	(#List Followers Face Hair)
+	(LeftLeg "thigh_l calf_l foot_l")
+	(RightLeg "thigh_r calf_r foot_r")
+	(LeftArm "upperarm_l lowerarm_l hand_l")
+	(RightArm "upperarm_r lowerarm_r hand_r")
+	(Spine "spine_01 spine_02 spine_03 spine_04")
+	(Pelvis "pelvis")
+	(Face "Face") // The follower that Character Customization sculpts and the makeovers of content/save/makeovers/ change
+	(ArmSwing true)
+	(#Vec3 ModelForward 1 0 0)
+)
+
+// The textures of the sections, read from the cooked assets when the app has -assets:<dir> (e.g. -assets:D:\work\assets-cooked\), else from content\textures\dolls\. A missing texture is skipped and the section stays flat coloured
+// The helper bones of her Body: MetaHuman twist, corrective, muscle and finger helpers that nothing animates or solves, so they move rigidly with their parents. The renderer skins with four bones a vertex, and her vertices have up to twelve,
+// so their weights are given to their nearest ancestors that are not helpers (IDollHouse.FoldSkinWeights), rather than dropped onto whichever bones are left, which tore the crease of a raised thigh. * matches any run of characters
+(SkinFold (SubModel "Body") (Bones "*_twist_0* *_twistcor_0* *_correctiveroot_* *_fwd_* *_bck_* *_in_* *_out_* *_knee* *_bicep_* *_tricep_* *_scap_* *_pec_* *_latissimus_* wrist_inner_* wrist_outer_* *_bulge_* *_half_* *_side_* *_dip_* *_pip_* *_mcp_* *_palm_* *_palmmid_* *_slide_*"))
+
+// Her Face shares some of these helpers with the Body (the shoulder helpers, whose vertices lie along the seam of the two meshes), and they are folded the same way in both, as the Face's vertices there have the Body's weights. Folded in the Body alone, a seam vertex is skinned with different weights on its two sides and the seam opens in front of the shoulders when an arm swings
+// Only patterns that match a bone are allowed, so these are the Body's that reach the Face
+(SkinFold (SubModel "Face") (Bones "*_correctiveroot_* *_fwd_* *_bck_* *_in_* *_out_* *_scap_* *_pec_* *_latissimus_*"))
+
+// The nodes of her Face that Character Customization drags, as MetaHuman Creator's sculpt mode does: each moves one bone of the Face, and the vertices weighted to it and its descendants, along one Axis of her model space (+z up, +x ahead, +y her left),
+// from Min to Max metres, added to the bind pose. PickRadius, metres, is how near the cursor's ray must pass. A mirrored pair is two nodes, one bone each; a cheek node takes a diagonal Axis, an ear node the x axis
+(FaceNode (Name "NoseTip") (Bone "facial_c_nosetip") (#Vec3 Axis 0 0 1) (Min -0.005) (Max 0.005) (PickRadius 0.004)) // FACIAL_C_NoseTip raises or lowers the tip of her nose
+(FaceNode (Name "Forehead") (Bone "facial_c_forehead") (#Vec3 Axis 1 0 0) (Min -0.005) (Max 0.005) (PickRadius 0.005)) // FACIAL_C_Forehead (with its three forehead bones) pushes her forehead forward or back
+(FaceNode (Name "NoseBridge") (Bone "facial_c_noseupper") (#Vec3 Axis 1 0 0) (Min -0.006) (Max 0.006) (PickRadius 0.004)) // FACIAL_C_NoseUpper, the ridge of her nose between the nasion and the tip, raises or flattens the bridge. facial_c_nosebridge at the nasion moves only 13.6 vertex weight in all against 49.5 for noseupper
+(FaceNode (Name "UpperLip") (Bone "facial_c_lipupper") (#Vec3 Axis 1 0 0) (Min -0.004) (Max 0.004) (PickRadius 0.004)) // FACIAL_C_LipUpper and its helpers push her upper lip forward or back. The bone has no weight of its own, its helpers do, which the node moves with it
+(FaceNode (Name "LowerLip") (Bone "facial_c_liplower") (#Vec3 Axis 1 0 0) (Min -0.004) (Max 0.004) (PickRadius 0.004)) // FACIAL_C_LipLower and its helpers push her lower lip forward or back
+(FaceNode (Name "Chin") (Bone "facial_c_chin3") (#Vec3 Axis 1 0 0) (Min -0.006) (Max 0.006) (PickRadius 0.004)) // FACIAL_C_Chin3, the point of her chin, pushes it forward or back. facial_c_chin has no weight and chin1 and chin2 less than chin3
+(FaceNode (Name "ForeheadTop") (Bone "facial_c_foreheadskin") (#Vec3 Axis 1 0 0) (Min -0.005) (Max 0.005) (PickRadius 0.005)) // FACIAL_C_ForeheadSkin, the skin at the top of her forehead by the hairline, pushes it forward or back. Forehead is the brow end of the forehead, 23 mm lower
+(FaceNode (Name "Nasion") (Bone "facial_c_nosebridge") (#Vec3 Axis 1 0 0) (Min -0.008) (Max 0.008) (PickRadius 0.004)) // FACIAL_C_NoseBridge, the nasion between her eyes where the nose meets the forehead, deepens or fills the notch. It is a weak bone (peak weight 0.39), so its range is wider than the nodes beside it
+(FaceNode (Name "Subnasale") (Bone "facial_c_noselower") (#Vec3 Axis 1 0 0) (Min -0.004) (Max 0.004) (PickRadius 0.004)) // FACIAL_C_NoseLower, the base of her nose where it meets the upper lip, pushes it forward or back, which changes the angle of her nose to her lip
+(FaceNode (Name "Mentolabial") (Bone "facial_c_chin1") (#Vec3 Axis 1 0 0) (Min -0.005) (Max 0.005) (PickRadius 0.004)) // FACIAL_C_Chin1, the dip between her lower lip and the point of her chin, deepens the mentolabial fold pulled back and softens it pushed forward
+(FaceNode (Name "UnderChin") (Bone "facial_c_12ipv_adamsa1") (#Vec3 Axis 0.78 0 -0.62) (Min -0.012) (Max 0.02) (PickRadius 0.005)) // FACIAL_C_12ipv_AdamsA1, the first of her throat helpers, where the underside of her jaw turns into her neck, moves the skin along its normal (forward and down): positive is fatter under the chin, negative tightens it. Her midline under the chin has no weighted centre bone of its own, its vertices are skinned to left and right helper pairs, so this is the nearest centre bone and a weak one (peak weight 0.41), hence the wide range
+(FaceNode (Name "Throat") (Bone "facial_c_12ipv_adamsa2") (#Vec3 Axis 0.86 0 -0.51) (Min -0.01) (Max 0.015) (PickRadius 0.005)) // FACIAL_C_12ipv_AdamsA2, her lower throat, 17 mm below UnderChin, moves the skin forward and down for a heavier or leaner neck front. Weak (peak weight 0.33)
+
+(Section (SubModel "Body") (Index 0) (Colour "!textures/dolls/MarySue/V1/Body.dds") (Normal "!textures/dolls/MarySue/V1/Body_n.dds") (SRMF "!textures/dolls/MarySue/V1/Body_SRMF.dds"))
+(Section (SubModel "Face") (Index 0) (Colour "!textures/dolls/MarySue/V1/Head.dds") (Normal "!textures/dolls/MarySue/V1/Head_n.dds") (SRMF "!textures/dolls/MarySue/V1/Head_SRMF.dds"))
+(Section (SubModel "Face") (Index 1) (Colour "!textures/dolls/MarySue/V1/Teeth_Color.dds") (Normal "!textures/dolls/MarySue/V1/Teeth_n.dds"))
+(Section (SubModel "Face") (Index 2) (Hidden true)) // Saliva, translucent
+(Section (SubModel "Face") (Index 3) (Colour "!textures/dolls/MarySue/V1/Eyes.dds") (Normal "!textures/dolls/MarySue/V1/Eyes_n.dds"))
+(Section (SubModel "Face") (Index 4) (Colour "!textures/dolls/MarySue/V1/Eyes.dds") (Normal "!textures/dolls/MarySue/V1/Eyes_n.dds"))
+(Section (SubModel "Face") (Index 5) (Hidden true)) // Eye shell, translucent
+(Section (SubModel "Face") (Index 6) (Colour "!textures/dolls/MarySue/V1/Eyelashes.dds") (AlphaClip true))
+(Section (SubModel "Face") (Index 7) (Hidden true)) // Eye edge, translucent
+(Section (SubModel "Face") (Index 8) (Hidden true)) // Cartilage, translucent
+(Section (SubModel "Hair") (Index 0) (Colour "!textures/dolls/MarySue/V1/Hair.dds") (HairTangent "!textures/dolls/MarySue/V1/HairTangent.dds") (AlphaClip true) (TwoSided true))

@@ -1,6 +1,7 @@
 // Copyright (c)2025 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 #include <rococo.gui.retained.ex.h>
 #include <rococo.maths.i32.h>
+#include <rococo.strings.h>
 #include <rococo.maths.h>
 
 using namespace Rococo;
@@ -72,7 +73,7 @@ namespace ANON
 		}
 	};
 
-	struct GRVerticalScrollerWithButtons : IGRWidgetVerticalScrollerWithButtons, IGRWidgetSupervisor, IGRWidgetLayout
+	struct GRVerticalScrollerWithButtons : IGRWidgetVerticalScrollerWithButtons, IGRWidgetSupervisor, IGRWidgetLayout, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 		IGRWidgetButton* topButton = nullptr;
@@ -226,6 +227,11 @@ namespace ANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (Gui::QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			auto result = Gui::QueryForParticularInterface<IGRWidgetLayout>(this, ppOutputArg, interfaceId);
 			if (result == EGRQueryInterfaceResult::SUCCESS)
 			{
@@ -238,6 +244,13 @@ namespace ANON
 		IGRWidget& Widget() override
 		{
 			return *this;
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", tb " << (topButton != nullptr ? "1" : "0");
+			sb << ", bb " << (bottomButton != nullptr ? "1" : "0");
+			sb << ", scr " << (scroller != nullptr ? "1" : "0");
 		}
 
 		cstr GetImplementationTypeName() const override

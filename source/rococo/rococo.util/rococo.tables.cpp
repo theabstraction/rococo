@@ -101,7 +101,7 @@ namespace Rococo::IO
 	{
 		uint8 len;
 		source.Read(1, &len);
-		scratch.reserve(len + 1);
+		scratch.resize((size_t)len + 1);
 		source.Read(len, scratch.data());
 		scratch[len] = 0;
 		return { scratch.data(), len };

@@ -94,7 +94,7 @@ struct SHA256
     enum { SHA224_256_BLOCK_SIZE = (512 / 8) };
     enum { DIGEST_SIZE = (256 / 8) };
 
-    unsigned int m_tot_len;
+    uint64 m_tot_len; // 64 bits, the message bit length must not wrap at 512MB
     unsigned int m_len;
     unsigned char m_block[2 * SHA224_256_BLOCK_SIZE];
     uint32 m_h[8];
@@ -182,14 +182,14 @@ struct SHA256
         rem_len = new_len % SHA224_256_BLOCK_SIZE;
         memcpy(m_block, &shifted_message[block_nb << 6], rem_len);
         m_len = rem_len;
-        m_tot_len += (block_nb + 1) << 6;
+        m_tot_len += (uint64)(block_nb + 1) << 6;
     }
 
     void final(unsigned char* digest)
     {
         unsigned int block_nb;
         unsigned int pm_len;
-        unsigned int len_b;
+        uint64 len_b;
         int i;
         block_nb = (1 + ((SHA224_256_BLOCK_SIZE - 9)
             < (m_len % SHA224_256_BLOCK_SIZE)));
@@ -197,21 +197,31 @@ struct SHA256
         pm_len = block_nb << 6;
         memset(m_block + m_len, 0, pm_len - m_len);
         m_block[m_len] = 0x80;
-        SHA2_UNPACK32(len_b, m_block + pm_len - 4);
+        // The message length in bits is a 64-bit big-endian value at the end of the final block
+        SHA2_UNPACK32((uint32)(len_b >> 32), m_block + pm_len - 8);
+        SHA2_UNPACK32((uint32)len_b, m_block + pm_len - 4);
         transform(m_block, block_nb);
         for (i = 0; i < 8; i++) {
             SHA2_UNPACK32(m_h[i], &digest[i << 2]);
         }
     }
 
-    void CreateHash(Strings::SecureHashInfo& info, const char* buffer, uint32 length)
+    void CreateHash(Strings::SecureHashInfo& info, const char* buffer, size_t length)
     {
         unsigned char digest[SHA256::DIGEST_SIZE];
         memset(digest, 0, SHA256::DIGEST_SIZE);
 
         SHA256 ctx = SHA256();
         ctx.init();
-        ctx.update((const char unsigned*)buffer, length);
+        // update takes 32-bit lengths, so feed large buffers in chunks
+        enum : uint32 { MAX_CHUNK = 0x40000000 };
+        while (length > MAX_CHUNK)
+        {
+            ctx.update((const char unsigned*)buffer, MAX_CHUNK);
+            buffer += MAX_CHUNK;
+            length -= MAX_CHUNK;
+        }
+        ctx.update((const char unsigned*)buffer, (uint32)length);
         ctx.final(digest);
 
         static_assert(sizeof(info.hash) >= 2 * SHA256::DIGEST_SIZE + 1);
@@ -230,6 +240,6 @@ namespace Rococo::Strings
     ROCOCO_API_EXPORT void GetSecureHashInfo(SecureHashInfo& info, const char* buffer, size_t bufferLength)
     {
         SHA256 hasher;
-        hasher.CreateHash(info, buffer, (uint32) bufferLength);
+        hasher.CreateHash(info, buffer, bufferLength);
     }
 }

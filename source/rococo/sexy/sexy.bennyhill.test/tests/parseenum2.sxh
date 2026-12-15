@@ -1,0 +1,21 @@
+// enum2 — Sexy output goes to the types file (type.files), not the interface *_sxh.sxy
+
+(enum2 Int32
+	(as.sxy Sys.Animals.AnimalType "ITiger")
+	(as.cpp Sys.Animals.AnimalType)
+	(
+		(Cat 0)
+		(Dog 1)
+		(Tiger 2)
+	)
+)
+
+// Classic enum stays in the interface sexy file. Same namespace as the enum2 above, to exercise namespace tracking.
+(enum Int32
+	(as.sxy Sys.Animals.LegacyAnimalType "ITiger")
+	(as.cpp Sys.Animals.LegacyAnimalType)
+	(
+		(Cat 0)
+		(Dog 1)
+	)
+)

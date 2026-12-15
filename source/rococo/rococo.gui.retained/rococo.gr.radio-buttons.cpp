@@ -13,7 +13,7 @@ using namespace Rococo::Strings;
 
 namespace GRANON
 {
-	struct GRRadioButtons : IGRWidgetRadioButtons, IGRWidgetSupervisor, IGRWidgetLayout, IGRWidgetInitializer
+	struct GRRadioButtons : IGRWidgetRadioButtons, IGRWidgetSupervisor, IGRWidgetLayout, IGRWidgetInitializer, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 
@@ -223,6 +223,8 @@ namespace GRANON
 						if (Eq(meta, member))
 						{
 							MakeGroupExclusive(meta);
+							GRWidgetEvent radioSelect{ EGRWidgetEventType::RADIO_SELECT, panel.Id(), 0, meta, we.clickPosition, true };
+							panel.Parent()->NotifyAncestors(radioSelect, *this);
 							return EGREventRouting::Terminate;
 						}
 					}
@@ -288,6 +290,11 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			auto result = QueryForParticularInterface<IGRWidgetInitializer>(this, ppOutputArg, interfaceId);
 			if (result == EGRQueryInterfaceResult::SUCCESS)
 			{
@@ -299,6 +306,15 @@ namespace GRANON
 				return result;
 			}
 			return QueryForParticularInterface<IGRWidgetRadioButtons>(this, ppOutputArg, interfaceId);
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb.AppendFormat(", tr %.2f", (double)transparency);
+			sb << ", ng " << (int32)group.size();
+			sb << ", nm " << (int32)mapMetaToToggler.size();
+			sb << ", nav " << (int32)navigation;
+			sb << ", dfl " << (int32)defaultButtonString.length();
 		}
 
 		cstr GetImplementationTypeName() const override

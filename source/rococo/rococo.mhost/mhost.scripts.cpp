@@ -96,7 +96,6 @@ namespace MHost
 		AddNativeCallSecurityFromMHostPackage(args, "MHost.Native");
 		AddNativeCallSecurityFromMHostPackage(args, "MPlat.Native");
 		AddNativeCallSecurityFromMHostPackage(args, "Rococo.Native");
-		AddNativeCallSecurityFromMHostPackage(args, "Rococo.GUI.Native");
 		AddNativeCallSecurityFromMHostPackage(args, "Rococo.ECS.Native");
 		AddNativeCallSecurityFromMHostPackage(args, "Rococo.Audio.Native");
 		AddNativeCallSecurityFromMHostPackage(args, "Rococo.Configuration.Native");
@@ -107,6 +106,7 @@ namespace MHost
 		AddNativeCallSecurityFromMHostPackage(args, "Rococo.Components.Body.Native");
 		AddNativeCallSecurityFromMHostPackage(args, "Rococo.Components.Config.Native");
 		AddNativeCallSecurityFromMHostPackage(args, "Rococo.Components.Skeleton.Native");
+		AddNativeCallSecurityFromMHostPackage(args, "Rococo.Dolls.Native");
 	}
 
 	void RegisterMHostPackage(ScriptCompileArgs& args, IPackage* package)
@@ -126,7 +126,7 @@ namespace MHost
 				args.ss.AddNativeLibrary("rococo.mathsex");
 			}
 
-			void OnAddedMainModuleBeforePartialCompile(ScriptCompileArgs& args) override
+			void OnAddedMainModuleBeforePartialCompile(ScriptCompileArgs&) override
 			{
 			}
 

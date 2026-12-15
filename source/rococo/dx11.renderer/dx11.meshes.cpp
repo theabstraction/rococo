@@ -4,6 +4,7 @@
 #include "dx11helpers.inl"
 #include "dx11buffers.inl"
 #include <vector>
+#include <unordered_map>
 
 using namespace Rococo::DX11;
 using namespace Rococo::Strings;
@@ -17,7 +18,13 @@ struct DX11Meshes : public IDX11Meshes
 
 	std::vector<RAL::RALMeshBuffer> meshBuffers;
 
+	// The sections of the meshes that have them, keyed by the index of the mesh. RALMeshBuffer::sections points into the vector, which only changes in SetMeshSections and RemoveSections
+	std::unordered_map<size_t, std::vector<RAL::RALMeshSection>> meshSections;
+
 	int64 meshUpdateCount = 0;
+
+	// The meshes that UpdateDynamicPositionsAndNormals moved to a dynamic vertex buffer, keyed by the index of the mesh, with the CPU copy of their vertices that each update patches
+	std::unordered_map<size_t, std::vector<ObjectVertex>> dynamicMeshes;
 
 	DX11Meshes(ID3D11Device& _device, ID3D11DeviceContext& _dc): device(_device), dc(_dc)
 	{
@@ -36,8 +43,13 @@ struct DX11Meshes : public IDX11Meshes
 
 	ID_SYS_MESH CreateTriangleMesh(const ObjectVertex* vertices, uint32 nVertices, const BoneWeights* weights) override
 	{
-		auto* meshBuffer = vertices ? DX11::CreateRALImmutableVertexBuffer(device, dc, vertices, nVertices) : nullptr;
-		auto* weightsBuffer = weights ? DX11::CreateRALImmutableVertexBuffer(device, dc, weights, nVertices) : nullptr;
+		char meshName[64];
+		SafeFormat(meshName, "Mesh %llu vertices", (unsigned long long) meshBuffers.size());
+		char weightsName[64];
+		SafeFormat(weightsName, "Mesh %llu bone weights", (unsigned long long) meshBuffers.size());
+
+		auto* meshBuffer = vertices ? DX11::CreateRALImmutableVertexBuffer(device, dc, vertices, nVertices, meshName) : nullptr;
+		auto* weightsBuffer = weights ? DX11::CreateRALImmutableVertexBuffer(device, dc, weights, nVertices, weightsName) : nullptr;
 		meshBuffers.push_back(RAL::RALMeshBuffer{ meshBuffer, weightsBuffer, nVertices, RAL::PrimitiveTopology::TRIANGLELIST, ID_PIXEL_SHADER(), ID_PIXEL_SHADER(), ID_VERTEX_SHADER(), ID_VERTEX_SHADER(), false, false });
 		int32 index = (int32)meshBuffers.size();
 		return ID_SYS_MESH(index - 1);
@@ -45,7 +57,10 @@ struct DX11Meshes : public IDX11Meshes
 
 	ID_SYS_MESH CreateSkyMesh(const SkyVertex* vertices, uint32 nVertices) override
 	{
-		auto* meshBuffer = vertices ? DX11::CreateRALImmutableVertexBuffer(device, dc, vertices, nVertices) : nullptr;
+		char meshName[64];
+		SafeFormat(meshName, "Sky mesh %llu vertices", (unsigned long long) meshBuffers.size());
+
+		auto* meshBuffer = vertices ? DX11::CreateRALImmutableVertexBuffer(device, dc, vertices, nVertices, meshName) : nullptr;
 		meshBuffers.push_back(RAL::RALMeshBuffer{ meshBuffer, nullptr, nVertices, RAL::PrimitiveTopology::TRIANGLELIST, ID_PIXEL_SHADER(), ID_PIXEL_SHADER(), ID_VERTEX_SHADER(), ID_VERTEX_SHADER(), false, false });
 		int32 index = (int32)meshBuffers.size();
 		return ID_SYS_MESH(index - 1);
@@ -110,6 +125,54 @@ struct DX11Meshes : public IDX11Meshes
 		}
 
 		meshBuffers.clear();
+		meshSections.clear();
+		dynamicMeshes.clear();
+	}
+
+	void RemoveSections(size_t index, RAL::RALMeshBuffer& m)
+	{
+		m.sections = nullptr;
+		m.numberOfSections = 0;
+		meshSections.erase(index);
+	}
+
+	void SetMeshSections(ID_SYS_MESH id, const RAL::RALMeshSection* sections, uint32 nSections) override
+	{
+		auto& m = GetBuffer(id);
+
+		if (nSections > 0 && sections == nullptr)
+		{
+			Throw(E_INVALIDARG, "%s: %u sections were specified, but the section array was null", __ROCOCO_FUNCTION__, nSections);
+		}
+
+		if (m.topology != RAL::PrimitiveTopology::TRIANGLELIST)
+		{
+			Throw(E_INVALIDARG, "%s: only triangle list meshes can have sections", __ROCOCO_FUNCTION__);
+		}
+
+		for (uint32 i = 0; i < nSections; i++)
+		{
+			const auto& s = sections[i];
+
+			// The sum is 64 bit, so it cannot wrap
+			uint64 end = (uint64)s.firstVertex + (uint64)s.vertexCount;
+			if ((s.firstVertex % 3) != 0 || (s.vertexCount % 3) != 0 || end > (uint64)m.numberOfVertices)
+			{
+				Throw(E_INVALIDARG, "%s: section %u, %u vertices from vertex %u, is not a whole number of triangles within the %u vertices of the mesh", __ROCOCO_FUNCTION__, i, s.vertexCount, s.firstVertex, m.numberOfVertices);
+			}
+		}
+
+		if (nSections == 0)
+		{
+			RemoveSections(id.value, m);
+			return;
+		}
+
+		auto& store = meshSections[id.value];
+		store.assign(sections, sections + nSections);
+
+		m.sections = store.data();
+		m.numberOfSections = nSections;
 	}
 
 	void DeleteMesh(ID_SYS_MESH id) override
@@ -117,6 +180,8 @@ struct DX11Meshes : public IDX11Meshes
 		if (id.value < 0 || id.value >= meshBuffers.size()) Throw(0, "DX11AppRenderer::DeleteMesh(...): Bad ID_SYS_MESH");
 
 		meshBuffers[id.value].numberOfVertices = 0;
+		RemoveSections(id.value, meshBuffers[id.value]);
+		dynamicMeshes.erase((size_t)id.value);
 
 		if (meshBuffers[id.value].vertexBuffer)
 		{
@@ -148,16 +213,85 @@ struct DX11Meshes : public IDX11Meshes
 
 		meshUpdateCount++;
 
+		RemoveSections(id.value, m);
+		dynamicMeshes.erase((size_t)id.value);
+
 		m.numberOfVertices = nVertices;
 
-		auto* newMesh = vertices != nullptr ? DX11::CreateRALImmutableVertexBuffer(device, dc, vertices, nVertices) : nullptr;
-		auto* newWeights = weights != nullptr ? DX11::CreateRALImmutableVertexBuffer(device, dc, weights, nVertices) : nullptr;
+		char meshName[64];
+		SafeFormat(meshName, "Mesh %llu vertices", (unsigned long long) id.value);
+		char weightsName[64];
+		SafeFormat(weightsName, "Mesh %llu bone weights", (unsigned long long) id.value);
+
+		auto* newMesh = vertices != nullptr ? DX11::CreateRALImmutableVertexBuffer(device, dc, vertices, nVertices, meshName) : nullptr;
+		auto* newWeights = weights != nullptr ? DX11::CreateRALImmutableVertexBuffer(device, dc, weights, nVertices, weightsName) : nullptr;
 
 		if (m.vertexBuffer) m.vertexBuffer->Free();
 		m.vertexBuffer = newMesh;
 
 		if (m.weightsBuffer) m.weightsBuffer->Free();
 		m.weightsBuffer = newWeights;
+	}
+
+	// Copies the bytes of a GPU buffer, immutable or not, to the CPU through a staging buffer
+	void ReadBack(ID3D11Buffer& source, void* destination, size_t nBytes)
+	{
+		D3D11_BUFFER_DESC desc;
+		source.GetDesc(&desc);
+		if (desc.ByteWidth < nBytes)
+		{
+			Throw(0, "%s: the buffer has %u bytes, not %llu", __ROCOCO_FUNCTION__, desc.ByteWidth, (unsigned long long) nBytes);
+		}
+
+		desc.Usage = D3D11_USAGE_STAGING;
+		desc.BindFlags = 0;
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		desc.MiscFlags = 0;
+		desc.StructureByteStride = 0;
+
+		AutoRelease<ID3D11Buffer> staging;
+		VALIDATEDX11(device.CreateBuffer(&desc, nullptr, &staging));
+		dc.CopyResource(staging, &source);
+
+		D3D11_MAPPED_SUBRESOURCE map;
+		VALIDATEDX11(dc.Map(staging, 0, D3D11_MAP_READ, 0, &map));
+		memcpy(destination, map.pData, nBytes);
+		dc.Unmap(staging, 0);
+	}
+
+	void UpdateDynamicPositionsAndNormals(ID_SYS_MESH id, const Vec3* positions, const Vec3* normals, uint32 nVertices) override
+	{
+		auto& m = GetBuffer(id);
+		if (positions == nullptr || normals == nullptr || m.vertexBuffer == nullptr || nVertices == 0 || nVertices != m.numberOfVertices)
+		{
+			Throw(0, "%s: %u vertices given for mesh %llu, which has %u", __ROCOCO_FUNCTION__, nVertices, (unsigned long long) id.value, m.numberOfVertices);
+		}
+
+		auto i = dynamicMeshes.find((size_t)id.value);
+		if (i == dynamicMeshes.end())
+		{
+			// The first update: the vertices are read back once, and the immutable buffer is swapped for a dynamic one
+			std::vector<ObjectVertex> copy(nVertices);
+			auto* source = static_cast<IDX11IRALVertexDataBuffer*>(m.vertexBuffer)->RawBuffer();
+			ReadBack(*source, copy.data(), sizeof(ObjectVertex) * nVertices);
+
+			char name[64];
+			SafeFormat(name, "Mesh %llu dynamic vertices", (unsigned long long) id.value);
+			auto* dynamicBuffer = new DX11_RAL_DynamicVertexBuffer(device, dc, sizeof(ObjectVertex), nVertices, name);
+			m.vertexBuffer->Free();
+			m.vertexBuffer = dynamicBuffer;
+			i = dynamicMeshes.insert(std::make_pair((size_t)id.value, std::move(copy))).first;
+		}
+
+		auto& vertices = i->second;
+		for (uint32 k = 0; k < nVertices; k++)
+		{
+			vertices[k].position = positions[k];
+			vertices[k].normal = normals[k];
+		}
+
+		m.vertexBuffer->CopyDataToBuffer(vertices.data(), sizeof(ObjectVertex) * nVertices);
+		meshUpdateCount++;
 	}
 };
 

@@ -86,7 +86,8 @@ namespace
 		const char* Name() const override { return specName; }
 		float FontHeight() const override { return fontHeight; }
 		int FontAscent() const override { return fontAscent; }
-		const Glyph& operator[](unsigned char index) const override { return index < MAX_INDEX ? glyphs[index] : glyphs[defaultChar]; }
+		// Every unsigned char indexes the 256 glyphs, and the constructor fills undefined glyphs with the default glyph. The old test, index < MAX_INDEX, wrongly sent glyph 255 to the default
+		const Glyph& operator[](unsigned char index) const override { return glyphs[index]; }
 	};
 
 	class GlyphsSpecSets : public IFontSupervisor

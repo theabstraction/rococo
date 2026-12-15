@@ -54,6 +54,8 @@ struct DX11PixelShader : public DX11Shader
 			Throw(hr, "UpdatePixelShaderLinkage failed. device.CreateClassLinkage(&classLinkage); returned an error code.");
 		}
 
+		NameDX11Object(classLinkage, name.c_str(), "classLinkage");
+
 		ClearInstances();
 
 		this->classLinkage = classLinkage;
@@ -116,6 +118,8 @@ struct DX11PixelShader : public DX11Shader
 							Throw(hr, "UpdatePixelShaderLinkage: %s classLinkage->CreateClassInstance(%s, ...) returned an error code for class name %s", name.c_str(), interfaceClass);
 						}
 
+						NameDX11Object(instance, name.c_str(), interfaceClass);
+
 						D3D11_CLASS_INSTANCE_DESC desc;
 						instance->GetDesc(&desc);
 						if (!desc.Created)
@@ -128,6 +132,16 @@ struct DX11PixelShader : public DX11Shader
 					}
 				}
 			}
+
+			// Inside the try, so that the instances made above are released if an interface has none
+			for (size_t i = 0; i < classInstances.size(); ++i)
+			{
+				if (classInstances[i] == nullptr)
+				{
+					// TODO - figure out which and splice into the message
+					Throw(0, "UpdatePixelShaderLinkage: %s. Missing class instance for interface %d from the shader options. Use ShaderOptionsConfig() to add the missing options", name.c_str(), i);
+				}
+			}
 		}
 		catch (...)
 		{
@@ -136,15 +150,6 @@ struct DX11PixelShader : public DX11Shader
 				if (l) l->Release();
 			}
 			throw;
-		}
-
-		for (size_t i = 0; i < classInstances.size(); ++i)
-		{
-			if (classInstances[i] == nullptr)
-			{
-				// TODO - figure out which and splice into the message
-				Throw(0, "UpdatePixelShaderLinkage: %s. Missing class instance for interface %d from the shader options. Use ShaderOptionsConfig() to add the missing options", name.c_str(), i);
-			}
 		}
 
 		reflection->AddRef();
@@ -234,6 +239,7 @@ struct DX11Shaders : IDX11Shaders
 					Throw(hr, "device.UpdatePixelShader for %s returned 0x%X", pingPath, hr);
 				}
 
+				NameDX11Object(replacementPS, pingPath);
 				i->ps = replacementPS;
 				
 				i->UpdatePixelShaderLinkage(shaderOptions, *shaderLoaderBuffer);
@@ -273,6 +279,7 @@ struct DX11Shaders : IDX11Shaders
 				Throw(hr, "%s", lastError);
 			}
 
+			NameDX11Object(replacementShader, pingPath);
 			shader->vs = replacementShader;
 		}
 	}
@@ -312,11 +319,18 @@ struct DX11Shaders : IDX11Shaders
 			case VertexElementFormat::RGBA8U:
 				elements[i].Format = DXGI_FORMAT_R8G8B8A8_UNORM;
 				break;
+			case VertexElementFormat::UInt16x4:
+				elements[i].Format = DXGI_FORMAT_R16G16B16A16_UINT;
+				break;
+			case VertexElementFormat::UNorm16x4:
+				elements[i].Format = DXGI_FORMAT_R16G16B16A16_UNORM;
+				break;
 			default:
 				Throw(0, "%s(%s, ...): vertexElements[%d] had unhandled format %u", __ROCOCO_FUNCTION__, pingPath, i, (uint32) v.format);
 			}
 
-			elements[i].InputSlot = 0;
+			// The slot has to be honoured: skinned vertex shaders read the bone weights from stream 1
+			elements[i].InputSlot = v.slot;
 			elements[i].InputSlotClass = D3D11_INPUT_PER_VERTEX_DATA;
 			elements[i].AlignedByteOffset = D3D11_APPEND_ALIGNED_ELEMENT;
 			elements[i].InstanceDataStepRate = 0;
@@ -344,6 +358,7 @@ struct DX11Shaders : IDX11Shaders
 		}
 		catch (_com_error& e)
 		{
+			delete shader;
 			cstr msg = e.ErrorMessage();
 			Throw(e.Error(), "device.CreateInputLayout failed for shader %s: %s. %s\n", name, msg, (cstr)e.Description());
 		}
@@ -354,12 +369,16 @@ struct DX11Shaders : IDX11Shaders
 			Throw(hr, "device.CreateInputLayout failed with shader %s", name);
 		}
 
+		NameDX11Object(shader->inputLayout, name, "inputLayout");
+
 		hr = device.CreateVertexShader(shaderCode, shaderLength, nullptr, &shader->vs);
 		if FAILED(hr)
 		{
 			delete shader;
 			Throw(hr, "device.CreateVertexShader failed with shader %s", name);
 		}
+
+		NameDX11Object(shader->vs, name);
 
 		shader->name = name;
 		vertexShaders.push_back(shader);
@@ -406,6 +425,8 @@ struct DX11Shaders : IDX11Shaders
 			Throw(hr, "CreatePixelShader failed with shader %s", name);
 		}
 
+		NameDX11Object(shader->ps, name);
+
 		AutoRelease<ID3D11ShaderReflection> reflection;
 		hr = D3DReflect(shaderLoaderBuffer->GetData(), shaderLoaderBuffer->Length(), IID_ID3D11ShaderReflection, (void**)&reflection);
 		if (FAILED(hr) || reflection == nullptr)
@@ -415,6 +436,7 @@ struct DX11Shaders : IDX11Shaders
 		}
 
 		shader->name = name;
+		NameDX11Object(shader->classLinkage, name, "classLinkage"); // The linkage was made before the shader had a name
 
 		try
 		{
@@ -461,6 +483,8 @@ struct DX11Shaders : IDX11Shaders
 			delete shader;
 			Throw(hr, "device.CreateGeometryShader failed with shader %s", pingPath);
 		}
+
+		NameDX11Object(shader->gs, pingPath);
 
 		shader->name = pingPath;
 		geometryShaders.push_back(shader);

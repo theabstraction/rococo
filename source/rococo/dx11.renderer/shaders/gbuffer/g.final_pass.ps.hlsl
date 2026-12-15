@@ -1,6 +1,9 @@
 #include "..\mplat.api.hlsl"
-#include "..\shadows.api.hlsl"
+#include "..\shadow.api.hlsl"
 #include "..\lights.api.hlsl"
+#include "..\hair.api.hlsl"
+#include "g.api.hlsl"
+#include "g.volumetric.api.hlsl"
 
 // normal element range is -1 to 1, so add + 1 and halve to normalize to [0,1]
 float3 NormalizeSignedValues(float3 s)
@@ -11,32 +14,126 @@ float3 NormalizeSignedValues(float3 s)
 float4 main(GPixelSpec spec) : SV_TARGET
 {
     float4 rawColourWithGloss = tx_GBuffer_Colour.Sample(spriteSampler, spec.uv);
-    float4 rawColour = float4(rawColourWithGloss.xyz, 1.0f);
-    
-    float depth = tx_GBuffer_Depth.Sample(spriteSampler, spec.uv).x;
-    	
-	if (depth == 1.0f)
-	{
-        // We sampled a skybox pixel, so we only use the skybox pixel in raw form
-		return rawColour;
-	}
-	else
-	{
-        float gloss = rawColourWithGloss.w;
-        float3 worldPosition = tx_GBuffer_Position.Sample(spriteSampler, spec.uv).xyz;
-        float3 normal = tx_GBuffer_Normal.Sample(spriteSampler, spec.uv).xyz;
-	
-        float4 shadowPos = Transform_World_To_ShadowBuffer(float4(worldPosition, 1.0f));
-	
-        float shadowDensity = GetShadowDensity_16Sample(shadowPos);
-   
-        float3 incident = ComputeEyeToWorldDirectionG(spec, worldPosition);
-        float I = GetDiffuseSpecularAndFoggedLighting(spec, normal, worldPosition, incident);
-	
-    // The following computation requires global value 'light' to have been assigned to the shader
-        float4 txColour = BlendColourWithLightAndShadow(rawColour, shadowDensity, I);
-        
-        float4 texel = ModulateWithEnvMap(txColour, incident.xyz, normal, gloss);
-        return float4(texel.xyz + light.ambient.xyz * rawColour.xyz, 1.0f);
+    float3 albedo = rawColourWithGloss.xyz;
+
+    float4 depthAndNg = tx_GBuffer_Depth.Sample(spriteSampler, spec.uv);
+    float depth = depthAndNg.x;
+
+    // The y is the material occlusion, or, at or above HAIR_TANGENT_FLAG, the strand direction of a hair pixel, see hair.api.hlsl. Loaded, not sampled, so a code is never blended with its neighbours
+    float depthY = tx_GBuffer_Depth.Load(int3(spec.position.xy, 0)).y;
+    bool isHair = IsHairPixel(depthY);
+
+    if (IsGBufferSky(depth))
+    {
+        // We sampled a skybox pixel, so we only use the skybox pixel in raw form, scaled by the sky lighting, which is 0 at night. The sky is unoccluded, so the AO debug view shows it white
+        if (ao.isDebugView != 0)
+        {
+            return float4(1.0f, 1.0f, 1.0f, 1.0f);
+        }
+
+        // The fog in front of the sky, out to fog.maxDistance, hazes it, and at night shows the light the fog scatters against the black
+        return float4(ApplyVolumetricFog(albedo * skyScale, int2(spec.position.xy), FOG_SKY_DEPTH), 1.0f);
     }
+
+    float gloss = rawColourWithGloss.w;
+    // The w of the position target is 1 + the emissive of the object, see g.object.ps. 1 means no emission, which is also the clear value
+    float4 positionAndEmission = tx_GBuffer_Position.Sample(spriteSampler, spec.uv);
+    float3 worldPosition = positionAndEmission.xyz;
+    float emissive = max(positionAndEmission.w - 1.0f, 0.0f);
+    float4 normalAndMetalness = tx_GBuffer_Normal.Sample(spriteSampler, spec.uv);
+    float3 normal = normalize(normalAndMetalness.xyz);   // bumped
+    float metalness = saturate(normalAndMetalness.w);
+	
+    // The face normal from the neighbouring positions is shared by the lighting, as Ng (the same as ReconstructGeometricNormal gives), and by the AO upsample
+    float3 faceNormal = ReconstructFaceNormal(int2(spec.position.xy), worldPosition, normal);
+    float3 Ng = normalize(lerp(faceNormal, normal, 0.5f));
+
+    // Normal offset along Ng (reconstructed from the position buffer), then the box filter of ShadowSettings, see GetShadowDensity_Box. Only sceneLights[0] casts a shadow,
+    // and only if hasShadowCaster is set, as otherwise the shadow map was not rendered this frame. An if, so that frames without a caster skip the taps
+    float shadowDensity = 0.0f;
+
+    if (hasShadowCaster != 0)
+    {
+        float4 shadowPos = GetShadowPosNormalOffsetScaled(worldPosition, Ng, shadow.normalOffset);
+        shadowDensity = GetShadowDensity_Box(shadowPos, shadow.filterRadius);
+    }
+
+    float3 incident = ComputeEyeToWorldDirectionG(spec, worldPosition);
+
+    // Gloss sets how sharp the highlight and the reflection are. How strong they are comes from F0 through the Fresnel term:
+    // 4% head on for dielectrics, rising at grazing angles, and the albedo for metals, which have no diffuse
+    float3 F0 = lerp(DIELECTRIC_F0.xxx, albedo, metalness);
+    float3 Fenv = GetEnvironmentFresnel(dot(normal, -incident), F0, gloss);
+
+    // Fluid surfaces, see g.fluid.ps, write -(0.5 + 0.5 F) to the w of the normal, below any metalness, with F their own Fresnel term, rippled and with the fluid's F0 and power.
+    // A step and a lerp, not a branch, so every pixel takes the same path. Twins Maths::Fluid::IsFluid and DecodeFresnel. Metalness, saturate(w), is 0 for them
+    float fluidMask = step(normalAndMetalness.w, -0.25f);
+    float fluidFresnel = saturate(-2.0f * normalAndMetalness.w - 1.0f);
+    Fenv = lerp(Fenv, fluidFresnel.xxx, fluidMask);
+
+    // What is reflected is not diffused
+    float3 diffuseColour = albedo * (1.0f - Fenv) * (1.0f - metalness);
+
+    // Every scene light the renderer chose this frame, see SelectSceneLights in RAL.g-buffer.renderer.cpp. sceneLights[0] is the light of b1, the shadow caster when there is one.
+    // The fog of the light of b1 applies to all of them, as it depends only on the distance from the eye
+    float clarity = GetClarityAcrossSpan(worldPosition - global.eye.xyz);
+    uint nLights = min(sceneLightCount, (uint)MAX_SCENE_LIGHTS);
+
+    float3 lit = float3(0.0f, 0.0f, 0.0f);
+
+    float3 strand = isHair ? DecodeHairTangent(depthY) : float3(0.0f, 0.0f, 1.0f);
+
+    [loop]
+    for (uint i = 0; i < nLights; i++)
+    {
+        float3 specular;
+        float diffuse = GetSceneLightDiffuseAndSpecularG(sceneLights[i], normal, Ng, worldPosition, incident, gloss, F0, clarity, specular);
+
+        // Hair has the sheen of its strands instead of the round highlight, with the same cone, fog and terminator fade as the specular
+        if (isHair)
+        {
+            specular = GetSceneLightHairSheenG(sceneLights[i], strand, normal, Ng, worldPosition, incident, albedo, hairSheen, clarity);
+        }
+        float3 contribution = (diffuseColour * diffuse + specular) * sceneLights[i].colour.xyz;
+        float visibility = i == 0 ? 1.0f - shadowDensity : 1.0f;
+        lit += contribution * visibility;
+    }
+
+    // The environment is added, not blended: it is the light reflected from the surroundings, which the shadow of the light does not block
+    float3 reflected = SampleEnvironment(incident, normal, gloss) * Fenv * reflectionScale;
+
+    float3 ambient = light.ambient.xyz * diffuseColour * GetAmbientScale(normal, Ng) * ambientScale;
+
+    // Ambient occlusion darkens the ambient term only. Direct light has its own shadow, and the environment reflection is left alone for now.
+    // At half resolution the AO is upsampled with weights that respect silhouettes and creases, see SampleAmbientVisibility in g.api.hlsl. It compares the compact AO texels
+    // with the face normal turned to face the eye, as the AO passes do, and reads nothing from the full resolution G-buffer beyond what this pass has already read
+    float3 aoNormal = SafeNormalize(faceNormal, -incident);
+    if (dot(aoNormal, incident) > 0.0f)
+    {
+        aoNormal = -aoNormal;
+    }
+
+    float ambientVisibility = SampleAmbientVisibility(int2(spec.position.xy), depth, aoNormal);
+    ambient *= ambientVisibility;
+
+    // The ambient occlusion of the material's ORM map, baked into the texture, darkens the ambient term only, as the screen space AO does. The G-buffer stores the occlusion,
+    // 1 - AO, in the y of the depth target, which is 0 for materials without an ORM map and for every other G-buffer shader, so the factor is then exactly 1
+    float materialVisibility = isHair ? 1.0f : 1.0f - saturate(depthY);
+    ambient *= materialVisibility;
+
+    if (ao.isDebugView != 0)
+    {
+        return float4(ambientVisibility.xxx, 1.0f);
+    }
+
+    // Emission is added after the shadow and AO: the surface gives off its own light. A value well above 1 is what the bloom bright pass picks up
+    float3 emitted = albedo * emissive;
+
+    // The output is a 16 bit float HDR target, see RenderGBuffersToScreen, so the colour is kept below the largest 16 bit float rather than saturated. g.tonemap.ps maps it to the display
+    float3 colour = lit + reflected + ambient + emitted;
+
+    // The volumetric fog between the eye and the surface dims it and adds the light the fog scatters towards the eye: the light shafts and the visible cones of the spotlights
+    colour = ApplyVolumetricFog(colour, int2(spec.position.xy), depth);
+
+    return float4(min(colour, float3(65504.0f, 65504.0f, 65504.0f)), 1.0f);
 }

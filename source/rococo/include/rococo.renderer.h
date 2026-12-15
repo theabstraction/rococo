@@ -42,11 +42,18 @@ namespace Rococo::RAL
 	DECLARE_ROCOCO_INTERFACE IRenderTargetSupervisor;
 	DECLARE_ROCOCO_INTERFACE IGBuffers;
 	struct RALMeshBuffer;
+	struct RALMeshSection;
 }
 
 namespace Rococo::Graphics
 {
+	DECLARE_ROCOCO_INTERFACE IRenderTargetSnapshots;
 	enum class TextureFormat : uint32;
+
+	namespace Textures
+	{
+		DECLARE_ROCOCO_INTERFACE ISprite;
+	}
 
 	ROCOCO_INTERFACE IWindowEventHandler
 	{
@@ -83,7 +90,13 @@ namespace Rococo::Graphics
 		Float4,
 
 		// 32-bit rgba colour value with four unsigned 8-bit components
-		RGBA8U
+		RGBA8U,
+
+		// Four unsigned 16-bit integers, read by shaders as uint4. Used for bone indices
+		UInt16x4,
+
+		// Four unsigned 16-bit normalized integers, read by shaders as float4 with each component in the range 0 to 1. Used for bone weights
+		UNorm16x4
 	};
 
 	struct VertexElement
@@ -120,6 +133,15 @@ namespace Rococo::Graphics
 		virtual void ShowVenue(IMathsVisitor& visitor) = 0;
 		virtual void UpdateMesh(ID_SYS_MESH id, const ObjectVertex* vertices, uint32 nVertices, const BoneWeights* weights) = 0;
 		virtual RAL::RALMeshBuffer& GetBuffer(ID_SYS_MESH id) = 0;
+
+		// Divides a triangle mesh into sections that are drawn with their own pixel shaders and textures. The sections are copied. Only the sections are drawn, so vertices outside them are not.
+		// Throws if a section is not a whole number of triangles within the mesh. Zero sections draws the whole mesh again. UpdateMesh and DeleteMesh remove the sections, as the vertices they refer to are gone
+		virtual void SetMeshSections(ID_SYS_MESH id, const RAL::RALMeshSection* sections, uint32 nSections) = 0;
+
+		// Rewrites the positions and normals of the vertices of the mesh, keeping their uvs, materials, bone weights and the sections. For a mesh edited every frame, such as a face being sculpted:
+		// the first call moves the mesh to a dynamic vertex buffer, with a CPU copy of its vertices, and every call after is a map and a copy rather than a new buffer.
+		// nVertices must be the vertex count of the mesh. Throws if it is not, or the mesh has no vertices. UpdateMesh, DeleteMesh and ClearMeshes drop the dynamic buffer and its copy
+		virtual void UpdateDynamicPositionsAndNormals(ID_SYS_MESH id, const Vec3* positions, const Vec3* normals, uint32 nVertices) = 0;
 	};
 
 	ROCOCO_INTERFACE ICubeTextures
@@ -128,51 +150,8 @@ namespace Rococo::Graphics
 		virtual ID_CUBE_TEXTURE CreateSkyboxCubeIdFromMaterialArrayIndices(int32 XMaxFace, int32 XMinFace, int32 YMaxFace, int32 YMinFace, int32 ZMaxFace, int32 ZMinFace) = 0;
 	};
 
-	struct TextureArrayCreationFlags
-	{
-		boolean32 allowMipMapGeneration : 1;
-		boolean32 allowCPUread : 1;
-	};
-
-	ROCOCO_INTERFACE ITextureManager
-	{
-		virtual void AssignToPS(uint32 unitId, ID_TEXTURE texture) = 0;
-		virtual void AssignMaterialsToPS() = 0;
-		virtual void SetRenderTarget(ID_TEXTURE depthTarget, ID_TEXTURE renderTarget) = 0;
-		virtual void SetRenderTarget(RAL::IGBuffers& g, ID_TEXTURE depthTarget) = 0;
-
-		virtual ID_TEXTURE CreateDepthTarget(cstr targetName, int32 width, int32 height) = 0;
-		virtual ID_TEXTURE CreateRenderTarget(cstr renderTargetName, int32 width, int32 height, TextureFormat format) = 0;
-
-		virtual RAL::IRenderTargetSupervisor* CreateDynamicRenderTarget(cstr name) = 0;
-		virtual RAL::IRenderTargetSupervisor* CreateDynamicDepthTarget(cstr name) = 0;
-		virtual RAL::IRenderTargetSupervisor* CreateDynamicNormalTarget(cstr name) = 0;
-		virtual RAL::IRenderTargetSupervisor* CreateDynamicVec4Target(cstr name) = 0;
-
-		virtual ID_VOLATILE_BITMAP CreateVolatileBitmap(cstr pingPath) = 0;
-		virtual void Free() = 0;
-		virtual ID_TEXTURE LoadAlphaTextureArray(cstr uniqueName, Vec2i span, int32 nElements, ITextureLoadEnumerator& enumerator) = 0;
-		virtual ID_TEXTURE FindTexture(cstr name) const = 0;
-		virtual ICubeTextures& CubeTextures() = 0;
-		virtual void SetGenericTextureArray(ID_TEXTURE id) = 0;
-		virtual void ShowTextureVenue(IMathsVisitor& visitor) = 0;
-		virtual int64 Size() const = 0;
-		virtual bool TryGetTextureDesc(TextureDesc& desc, ID_TEXTURE id) const = 0;
-		virtual Vec2i GetRenderTargetSpan(ID_TEXTURE id) const = 0;
-		virtual Vec2i GetTextureSpan(ID_TEXTURE id) const = 0;
-
-		virtual void CompressJPeg(const RGBAb* data, Vec2i span, cstr filename, int quality) const = 0;
-		virtual void CompressTiff(const RGBAb* data, Vec2i span, cstr filename) const = 0;
-
-		// Forward on the jpeg decompression function from the lib-jpeg lib
-		virtual bool DecompressJPeg(Imaging::IImageLoadEvents& loadEvents, const unsigned char* sourceBuffer, size_t dataLengthBytes) const = 0;
-
-		// Forward on the tiff decompression function from the lib-tiff lib
-		virtual bool DecompressTiff(Imaging::IImageLoadEvents& loadEvents, const unsigned char* sourceBuffer, size_t dataLengthBytes) const = 0;
-
-		virtual Textures::IMipMappedTextureArraySupervisor* DefineRGBATextureArray(uint32 numberOfElements, uint32 span, TextureArrayCreationFlags flags) = 0;
-	};
-
+	DECLARE_ROCOCO_INTERFACE ITextureManager;
+	
 	ROCOCO_INTERFACE IRendererMetrics
 	{
 		virtual void GetGuiMetrics(GuiMetrics & metrics) const = 0;
@@ -182,6 +161,12 @@ namespace Rococo::Graphics
 	{
 		virtual ID_FONT CreateOSFont(Fonts::IArrayFontSet & glyphs, const Fonts::FontSpec & spec) = 0;
 		virtual Vec2i EvalSpan(ID_FONT id, const fstring& text) const = 0;
+
+		// Adds the code points of the UTF-8 text that the font lacks to its glyph set, so they render as themselves rather than as the default glyph.
+		// Adding glyphs rebuilds the font, which invalidates references from GetFontMetrics, so call it before taking them. A font holds a limited number of glyphs,
+		// and code points beyond the limit keep the default glyph
+		virtual void EnsureGlyphs(ID_FONT id, const fstring& text) = 0;
+
 		virtual const Fonts::ArrayFontMetrics& GetFontMetrics(ID_FONT idFont) const = 0;
 		virtual ID_FONT FindBestSmallerFont(ID_FONT idFont) const = 0;
 		virtual ID_FONT FindSmallestFont() const = 0;
@@ -194,7 +179,7 @@ namespace Rococo::Graphics
 		virtual Textures::IBitmapArrayBuilder& SpriteBuilder() = 0;
 		virtual Fonts::IFont& FontMetrics() = 0;
 		virtual IHQFontResource& HQFontsResources() = 0;
-		virtual void SetCursorBitmap(const Textures::BitmapLocation& sprite, Vec2i hotspotOffset) = 0;
+		virtual void SetCursorBitmap(IdSprite spriteId, Vec2i hotspotOffset) = 0;
 		virtual void SetSysCursor(EWindowCursor id) = 0;
 		virtual ITextureManager& Textures() = 0;
 	};
@@ -207,17 +192,25 @@ namespace Rococo::Graphics
 
 	ROCOCO_INTERFACE IMaterialTextureArrayBuilder
 	{
+		// return the number of material def files in the builder
 		virtual size_t Count() const = 0;
-		virtual int32 TexelWidth() const = 0;
-		virtual void LoadTextureForIndex(size_t index, IEventCallback<MaterialTextureArrayBuilderArgs>& onLoad) = 0;
+
+		// Return the syspath of the material def file
+		virtual cstr GetMaterialDef(size_t index) const = 0;
 	};
 
 	ROCOCO_INTERFACE IMaterials
 	{
 		virtual void GetMaterialArrayMetrics(MaterialArrayMetrics & metrics) const = 0;
+		virtual TextureSliceId GetMaterialColourTextureIndex(MaterialId id) const = 0;
+		virtual TextureSliceId GetMaterialNormalTextureIndex(MaterialId id) const = 0;
 		virtual MaterialId GetMaterialId(cstr name) const = 0;
 		virtual cstr GetMaterialTextureName(MaterialId id) const = 0;
-		virtual void LoadMaterialTextureArray(IMaterialTextureArrayBuilder& builder) = 0;
+		virtual bool IsDefined(MaterialId id) const = 0;
+		virtual void LoadMaterialTextureFile(cstr pingPath) = 0;
+		virtual void ForEachMaterial(Rococo::Function<void(MaterialId id)> lambda) = 0;
+		virtual void ClearMaterials() = 0;
+		virtual void CommitMaterials() = 0;
 	};
 
 	ROCOCO_INTERFACE IGuiRenderContext // Provides draw calls - do not cache
@@ -226,6 +219,7 @@ namespace Rococo::Graphics
 		virtual void DrawCustomTexturedMesh(const GuiRect& absRect, ID_TEXTURE id, cstr pixelShader, const GuiVertex* vertices, size_t nCount) = 0;
 		virtual void FlushLayer() = 0;
 		virtual Vec2i EvalSpan(const Vec2i& pos, Fonts::IDrawTextJob& job, const GuiRect* clipRect = nullptr) = 0;
+		virtual Rococo::Graphics::Textures::ISprite* FindSprite(IdSprite id) const = 0;
 		virtual void RenderText(const Vec2i& pos, Fonts::IDrawTextJob& job, const GuiRect* clipRect = nullptr) = 0;		
 		virtual void SetGuiShader(cstr pixelShader) = 0;
 		virtual void SetNormalBitmapRendering() = 0;
@@ -233,6 +227,7 @@ namespace Rococo::Graphics
 		virtual void SetScissorRect(const Rococo::GuiRect& rect) = 0;
 		virtual void ClearScissorRect() = 0;
 		virtual GuiScale GetGuiScale() const = 0;
+		
 
 		// Renders high quality text. To compute span without rendering, pass evaluateSpanOnly as true
 		enum EMode { RENDER, EVALUATE_SPAN_ONLY, };
@@ -277,7 +272,12 @@ namespace Rococo::Graphics
 		virtual IGui3D & Gui3D() = 0;
 		virtual void Draw(ID_SYS_MESH id, const ObjectInstance* instance, uint32 nInstances) = 0;
 		virtual IRenderer& Renderer() = 0;
-		virtual void SetBoneMatrix(uint32 index, cr_m4x4 m) = 0;
+
+		// Uploads the skinning palette used by subsequent skinned Draw(...) calls, until the next call to SetBonePalette.
+		// matrices[i] is the skinning matrix of bone i: the transform from the bind pose model space to the posed model space.
+		// The palette is copied to the GPU immediately, so call it directly before the Draw(...) of each skinned entity.
+		// An exception is thrown if count exceeds BoneMatrices::BONE_MATRIX_CAPACITY
+		virtual void SetBonePalette(const Matrix4x4* matrices, uint32 count) = 0;
 	};
 
 	ROCOCO_INTERFACE IUIOverlay
@@ -287,7 +287,7 @@ namespace Rococo::Graphics
 
 	struct BoneMatrices
 	{
-		enum { BONE_MATRIX_CAPACITY = 16 }; // This should match that in mplat.api.hlsl
+		enum { BONE_MATRIX_CAPACITY = 1024 }; // This must match BONE_MATRIX_CAPACITY in mplat.types.hlsl. 1024 matrices fill the 64KB maximum size of a D3D11 constant buffer
 		Matrix4x4 bones[BONE_MATRIX_CAPACITY];
 	};
 
@@ -348,6 +348,10 @@ namespace Rococo::Graphics
 
 		// The number of elements in the lightArray
 		uint32 count;
+
+		// Null, or points to count elements, descs[i] describing lightArray[i]: whether it is enabled, its model, priority and whether it may cast the shadow.
+		// When null every light with a non-zero direction is an enabled legacy light that may cast the shadow, of priority -i, so lightArray[0] casts the shadow, as before there were descs
+		const LightDesc* descs;
 	};
 
 	enum class EShadowCasterFilter
@@ -364,6 +368,19 @@ namespace Rococo::Graphics
 		virtual void RenderObjects(IRenderContext& rc, EShadowCasterFilter filter) = 0; // Do not change lights from here
 		virtual Lights GetLights() const = 0;	// Called prior to the shadow pass. 
 		virtual void RenderShadowPass(const DepthRenderData& drd, IRenderContext& rc, EShadowCasterFilter filter) = 0; // Do not change lights from here
+	};
+
+	// The app's side of the dynamic reflection cube, see IRenderer::SetReflectionSource and ReflectionCubeSettings. The renderer asks it where the cube is this frame, then has it draw the objects of each face it renders
+	ROCOCO_INTERFACE IReflectionSource
+	{
+		// Gives the world position the faces are rendered from this frame. Return false to render no faces this frame, in which case shiny surfaces reflect the faces rendered before, if all six have been,
+		// or else the sky box's cube. The origin should be clear of the objects the app draws, as a face cannot show an object around its eye. So a cube that reflects the player's face is
+		// rendered from in front of the player, not from the player's eye
+		virtual bool TryGetReflectionOrigin(OUT Vec3& origin) = 0;
+
+		// Draws the objects seen in a face of the cube, as IScene::RenderObjects draws those of the view. The camera of the face is given, so the app can choose what is visible from it,
+		// and the app draws the reflection's own version of its objects, such as the player's whole body, face and all, rather than the first person body. Do not change lights from here
+		virtual void RenderReflectionObjects(const ReflectionFaceCamera& face, IRenderContext& rc, EShadowCasterFilter filter) = 0;
 	};
 
 	ROCOCO_INTERFACE IGuiRenderContextSupervisor : IGuiRenderContext
@@ -419,13 +436,6 @@ namespace Rococo::Graphics
 	ROCOCO_GRAPHICS_API Vec2i GetTopLeftPos(const GuiRect& rect, Vec2i span, int32 alignmentFlags);
 	ROCOCO_GRAPHICS_API Vec2 GetTopLeftPos(Vec2 pos, Vec2 span, int32 alignmentFlags);
 
-	struct TextureDesc
-	{
-		uint32 width;
-		uint32 height;
-		TextureFormat format;
-	};
-
 	struct TextureLoadData
 	{
 		cstr filename;
@@ -446,6 +456,41 @@ namespace Rococo::Graphics
 		int DY;
 	};
 
+	struct IGPUParticles;
+
+	// Fills the emitter slots of the GPU particle system each frame, before the particles are simulated. See IGPUParticles::SetEmitterSource. Implemented by the particle system of mplat
+	ROCOCO_INTERFACE IGPUParticleEmitterSource
+	{
+		// dt is the seconds of the step about to be simulated
+		virtual void UpdateEmitters(float dt, IGPUParticles& particles) = 0;
+	};
+
+	// The GPU particle system of the renderer: a pool of particles in structured buffers that compute shaders emit, simulate and kill, through a dead list and two alive lists,
+	// and that are drawn as soft camera facing billboards into the HDR target after the light cones and before the bloom, with DrawInstancedIndirect, so the CPU never reads the counts.
+	// Alpha blended particles (smoke, dust) are drawn first and additive particles (fire, sparks, spells) after them, unsorted. See particles.api.hlsl and Maths::Particles
+	ROCOCO_INTERFACE IGPUParticles
+	{
+		// Sets the capacity, enable flag and collision depth. Changing the capacity reallocates the buffers and kills every particle. Out of range values are clamped
+		virtual void SetSettings(const GPUParticleSettings& settings) = 0;
+		[[nodiscard]] virtual GPUParticleSettings GetSettings() const = 0;
+
+		// Sets an emitter slot, 0 to MAX_EMITTERS - 1, and the particles it emits in this frame. Call from IGPUParticleEmitterSource::UpdateEmitters each frame for every emitter.
+		// The slot keeps its physics for its particles until it is set again or cleared, so do not reuse a slot until the particles of its last emitter are dead
+		virtual void SetEmitter(uint32 slot, const GPUParticleEmitter& emitter) = 0;
+
+		// The slot emits nothing more. Its particles are simulated with its last physics until they die
+		virtual void ClearEmitter(uint32 slot) = 0;
+
+		// Sets one of the MAX_FORCE_FIELDS force fields. A radius of 0 turns it off
+		virtual void SetForceField(uint32 index, const Maths::Particles::ForceField& field) = 0;
+
+		// Kills every particle at the start of the next frame
+		virtual void KillAll() = 0;
+
+		// The source is called each frame to fill the emitter slots. Null for none
+		virtual void SetEmitterSource(IGPUParticleEmitterSource* source) = 0;
+	};
+
 	ROCOCO_INTERFACE IRenderer : IRendererMetrics
 	{
 		virtual IGuiResources & GuiResources() = 0;
@@ -454,12 +499,53 @@ namespace Rococo::Graphics
 		virtual IMeshes& Meshes() = 0;
 		virtual IShaders& Shaders() = 0;
 		virtual IParticles& Particles() = 0;
+		// The GPU particle system. Scripts reach it through IParticleSystem, see mplat.entities.particles.cpp
+		virtual IGPUParticles& GPUParticles() = 0;
 		virtual size_t EnumerateScreenModes(Rococo::Function<void(const ScreenMode&)> onMode) = 0;
 		virtual void ExpandViewportToEntireSpan(Vec2i span) = 0;
 		virtual void CaptureMouse(bool enable) = 0;
 		virtual ID_TEXTURE GetWindowDepthBufferId() const = 0;
 		virtual IO::IInstallation& Installation() = 0;
 		virtual void RenderToBackBufferAndPresent(IScene& scene) = 0;
+		// Sets the screen space ambient occlusion of the G-buffer renderer. Out of range values are clamped. See AmbientOcclusionSettings in rococo.renderer.types.h.
+		// The shader option "ambientOcclusion" also sets the mode whenever its value changes: (shaders.Set "ambientOcclusion" "Off"), "On" or "Debug", in config_mplat.sxy or any script with the shader options
+		virtual void SetAmbientOcclusion(const AmbientOcclusionSettings& settings) = 0;
+		[[nodiscard]] virtual AmbientOcclusionSettings GetAmbientOcclusion() = 0;
+		// Sets the exposure, bloom and tonemap of the G-buffer renderer, which renders the lit scene to a 16 bit float target. Out of range values are clamped. See PostProcessSettings in rococo.renderer.types.h.
+		// Scripts set them through IRendererConfig: SetBloomEnabled, SetBloom, SetExposure and SetTonemap
+		virtual void SetPostProcessing(const PostProcessSettings& settings) = 0;
+		[[nodiscard]] virtual PostProcessSettings GetPostProcessing() = 0;
+		// Sets how much the sky and environment light the scene in the G-buffer renderer, and the most lights it shades. Out of range values are clamped. See LightingSettings in rococo.renderer.types.h.
+		// Scripts set them through IRendererConfig: SetSkyLighting and SetLightLimit
+		virtual void SetLighting(const LightingSettings& settings) = 0;
+		[[nodiscard]] virtual LightingSettings GetLighting() = 0;
+		// Sets the volumetric fog and light shafts of the G-buffer renderer. Out of range values are clamped. See FogSettings in rococo.renderer.types.h.
+		// Scripts set them through IRendererConfig: SetFogEnabled, SetFogDensity, SetFogScattering, SetFogQuality and SetFogLightIntensity
+		virtual void SetFog(const FogSettings& settings) = 0;
+		[[nodiscard]] virtual FogSettings GetFog() = 0;
+		// Sets the post process anti-aliasing, FXAA or SMAA on the tonemapped colour, before the GUI. Out of range values are clamped. See AntiAliasingSettings in rococo.renderer.types.h.
+		// Scripts set it through IRendererConfig: SetAntiAliasing, SetSMAAQuality and SetFXAAQuality
+		virtual void SetAntiAliasing(const AntiAliasingSettings& settings) = 0;
+		[[nodiscard]] virtual AntiAliasingSettings GetAntiAliasing() = 0;
+		// Sets the size of the 3D render targets relative to the output (the back buffer): Full, or Half in each direction. The GUI and overlays are always drawn at the size of the output, and the 3D image
+		// is upscaled bilinearly to the output before them. GetGuiMetrics, the cursor position and the span of the window are in output pixels whatever the scale. An out of range scale is taken as Full.
+		// The renderer recreates the span dependent targets the next time it renders. Scripts set it through IRendererConfig: SetRenderScale. See RenderScaleSettings in rococo.renderer.types.h
+		virtual void SetRenderScale(const RenderScaleSettings& settings) = 0;
+		[[nodiscard]] virtual RenderScaleSettings GetRenderScale() = 0;
+		// Sets the size of the shadow map, the filter of the shadows and their biases. Out of range values are clamped. See ShadowSettings in rococo.renderer.types.h.
+		// Scripts set it through IRendererConfig: SetShadowQuality and SetShadowBias
+		virtual void SetShadows(const ShadowSettings& settings) = 0;
+		[[nodiscard]] virtual ShadowSettings GetShadows() = 0;
+		// Sets the size, update rate and planes of the dynamic reflection cube of the G-buffer renderer, and turns it on or off. Out of range values are clamped. See ReflectionCubeSettings in rococo.renderer.types.h.
+		// The cube is rendered only while there is a reflection source, see SetReflectionSource
+		virtual void SetReflectionCube(const ReflectionCubeSettings& settings) = 0;
+		[[nodiscard]] virtual ReflectionCubeSettings GetReflectionCube() = 0;
+		// Sets the look of the fluid surfaces, the mesh sections drawn with FLUID_PIXEL_SHADER: their ripples, Fresnel reflection and the absorption of the light that reaches their beds.
+		// Out of range values are clamped. See FluidSettings in rococo.renderer.types.h
+		virtual void SetFluid(const FluidSettings& settings) = 0;
+		[[nodiscard]] virtual FluidSettings GetFluid() = 0;
+		// Sets the app object that places the reflection cube and draws its faces, or null for none, in which case shiny surfaces reflect the sky box's cube. The source must outlive its use, so clear it before freeing it
+		virtual void SetReflectionSource(IReflectionSource* source) = 0;
 		virtual void SetCursorVisibility(bool isVisible) = 0;
 		virtual void SetEnvironmentMap(ID_CUBE_TEXTURE envId) = 0;
 
@@ -470,6 +556,8 @@ namespace Rococo::Graphics
 		virtual void SetSpecialAmbientShader(ID_SYS_MESH id, cstr vs, cstr ps, bool alphaBlending) = 0;
 		virtual void SetSpecialSpotlightShader(ID_SYS_MESH id, cstr vs, cstr ps, bool alphaBlending) = 0;
 		virtual void ShowWindowVenue(IMathsVisitor& visitor) = 0;
+		virtual void ShowBorderlessFullscreenWindow() = 0;
+		virtual void ShowBorderedFullscreenWindow() = 0;
 		virtual void SwitchToWindowMode() = 0;
 		virtual IMathsVenue* TextureVenue() = 0;
 		virtual Windows::IWindow& CurrentWindow() = 0;
@@ -477,6 +565,9 @@ namespace Rococo::Graphics
 		virtual bool IsFullscreen() = 0;
 		virtual void SwitchToFullscreen() = 0;
 		virtual void RegisterSubsystem(ISubsystemMonitor& monitor, ID_SUBSYSTEM platformId) = 0;
+
+		// Copies render targets, such as the G-buffer, shadow map and bloom chain, into images that a debugger can show. See rococo.renderer.snapshots.h
+		[[nodiscard]] virtual IRenderTargetSnapshots& Snapshots() = 0;
 	};
 
 	struct GlyphCallbackArgs
@@ -501,7 +592,7 @@ namespace Rococo::Graphics
 	ROCOCO_GRAPHICS_API void DrawRectangle(IGuiRenderContext& grc, const GuiRect& grect, RGBAb diag, RGBAb backdiag);
 	ROCOCO_GRAPHICS_API void DrawRoundedRectangle(IGuiRenderContext& grc, const GuiRect& rect, RGBAb colour, int cornerRadius);
 	ROCOCO_GRAPHICS_API void DrawRoundedEdge(IGuiRenderContext& grc, const GuiRect& rect, RGBAb colour, int cornerRadius);
-	ROCOCO_GRAPHICS_API void DrawBorderAround(IGuiRenderContext& grc, const GuiRect& rect, const Vec2i& width, RGBAb diag, RGBAb backdiag);
+	ROCOCO_GRAPHICS_API void DrawBorderAround(IGuiRenderContext& grc, const GuiRect& rect, const Vec2i& width, RGBAb bottomLeftColour, RGBAb topRightColour);
 	ROCOCO_GRAPHICS_API void DrawLine(IGuiRenderContext& grc, int pixelthickness, Vec2i start, Vec2i end, RGBAb colour);
 	ROCOCO_GRAPHICS_API void RenderCentred(IGuiRenderContext& grc, ID_FONT fontId, const GuiRect& rect, cstr text, RGBAb colour);
 
@@ -509,9 +600,14 @@ namespace Rococo::Graphics
 	{
 		GuiRect outputRect;
 		uint32 unicode;
+		int32 byteOffset = 0; // Offset of the first byte of the code point in the UTF-8 text, so a caret held as a byte offset can be matched to its glyph
 	};
 
+	// Renders null terminated UTF-8 text. The glyph callback receives one event per code point
 	ROCOCO_GRAPHICS_API GuiRect RenderHQText(const GuiRect& clipRect, int32 alignment, IGuiRenderContext& grc, ID_FONT fontId, cstr text, RGBAb colour, Vec2i spacing, IEventCallback<GlyphContext>* glyphCallback = nullptr, int dxShift = 0);
+
+	// Renders the [text.length] bytes of UTF-8 text, which need not be null terminated. The glyph callback receives one event per code point
+	ROCOCO_GRAPHICS_API GuiRect RenderHQText(const GuiRect& clipRect, int32 alignment, IGuiRenderContext& grc, ID_FONT fontId, const fstring& text, RGBAb colour, Vec2i spacing, IEventCallback<GlyphContext>* glyphCallback = nullptr, int dxShift = 0);
 	ROCOCO_GRAPHICS_API Vec2 RenderHQText_LeftAligned_VCentre(IGuiRenderContext& grc, ID_FONT fontId, const GuiRect& rect, cstr text, RGBAb colour);
 	ROCOCO_GRAPHICS_API Vec2 RenderHQText_CentreAligned(IGuiRenderContext& grc, ID_FONT fontId, const GuiRect& rect, cstr text, RGBAb colour);
 	ROCOCO_GRAPHICS_API Vec2 RenderHQText_LeftAligned_VCentre_WithCaret(IGuiRenderContext& grc, ID_FONT fontId, const GuiRect& rect, cstr text, RGBAb colour, int caretPos);
@@ -531,10 +627,10 @@ namespace Rococo::Graphics
 	ROCOCO_GRAPHICS_API void DrawText(IGuiRenderContext& g, const GuiRectf& rect, int32 alignmentFlags, const fstring& text, int32 fontIndex, RGBAb colour);
 	ROCOCO_GRAPHICS_API void DrawTexture(IGuiRenderContext& grc, ID_TEXTURE id, const GuiRect& absRect);
 	ROCOCO_MISC_UTILS_API void RenderBitmap_ShrinkAndPreserveAspectRatio(IGuiRenderContext& rc, MaterialId id, const GuiRect& absRect);
-	ROCOCO_MISC_UTILS_API void StretchBitmap(IGuiRenderContext& rc, const Textures::BitmapLocation& location, const GuiRect& absRect);
+	ROCOCO_MISC_UTILS_API void StretchBitmap(IGuiRenderContext& rc, const Textures::ISprite& sprite, const GuiRect& absRect);
 	ROCOCO_MISC_UTILS_API void StretchBitmap(IGuiRenderContext& rc, ID_VOLATILE_BITMAP bitmapId, const GuiRect& absRect);
-	ROCOCO_MISC_UTILS_API void DrawSprite(const Vec2i& topLeft, const Textures::BitmapLocation& location, IGuiRenderContext& gc);
-	ROCOCO_MISC_UTILS_API void DrawSpriteCentred(const GuiRect& rect, const Textures::BitmapLocation& location, IGuiRenderContext& gc);
+	ROCOCO_MISC_UTILS_API void DrawSprite(const Vec2i& topLeft, const Textures::ISprite& sprite, IGuiRenderContext& gc);
+	ROCOCO_MISC_UTILS_API void DrawSpriteCentred(const GuiRect& rect, const Textures::ISprite& sprite, IGuiRenderContext& gc);
 }// Rococo::Graphics
 
 namespace Rococo

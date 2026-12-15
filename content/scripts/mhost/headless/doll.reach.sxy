@@ -1,0 +1,255 @@
+// headless-frames: 40
+// headless-expect: exit 0
+// headless-expect: frames == N
+// headless-expect: bonePalettes > 0
+// Doll IK reach follow-through: the Body of the doll of T3D.Config.Dolls (MarySue today) reaches with the arm of T3D.Config.IK.GripBones for a point ahead of her and a little up, 1.08 arm lengths from her shoulder,
+// further than the arm alone reaches. The spine of T3D.Config.Dolls.ReachSpineBones and the clavicle of RightClavicleBone follow through (IDollHouse.SetReachBones, SetReachSpine, SetReachLimits), bringing the shoulder nearer, so the hand reaches it.
+// Each frame reads what the IK did with IDollHouse.GetIKReport. Frames 3 to 9, instant: the hand is on the point, the spine and clavicle turns are at their limits, 20 and 15 degrees, and no limb is out of reach.
+// Frames 11 to 14, follow-through off (startFraction 1): the spine is as animated and the arm is out of reach. Frames 16 to 24, eased at 8 per second: the spine turn grows each frame and stays within its limit.
+// From frame 25 ClearReachBones eases the follow-through out: the spine turn shrinks each frame. A failed check throws, which ends mhost with a non-zero exit code. No C++ knows the doll's bone names
+
+(' #import (mhost "MHost"))
+
+(' #include
+	"!scripts/mhost/headless/headless.common.sxy"
+	"!scripts/mhost/t3d/t3d_config.sxy"
+	"!scripts/mhost/t3d/objects/t3d.objects.assorted.sxy"
+)
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using Sys.Maths)
+(using Sys.Type)
+
+(using MPlat)
+(using MHost)
+(using MHost.OS)
+
+(using Rococo)
+(using Rococo.Components.Body)
+(using Rococo.Graphics)
+(using Rococo.Entities)
+(using Rococo.ECS)
+
+(using T3D)
+(using T3D.Objects)
+(using Headless)
+
+(namespace ReachTest)
+
+(function ReachAbs (Float32 x) -> (Float32 y):
+	(if (x < 0) (y = (0 - x)) else (y = x))
+)
+
+(function ReachNear (Float32 a)(Float32 b)(Float32 tolerance) -> (Bool isNear):
+	(Float32 d = (a - b))
+	(Float32 ad = (ReachAbs d))
+	(isNear = (ad < tolerance))
+)
+
+(function ReachBonePosition (Rococo.Dolls.IDollHouse dolls)(ROID id)(IString boneName)(out Vec3 p) -> :
+	(Matrix4x4 m)
+	(Bool found = (dolls.GetBoneWorld id boneName m))
+	(Check found "Reach test: a bone was not found")
+	(p.x = m.r0.w)
+	(p.y = m.r1.w)
+	(p.z = m.r2.w)
+)
+
+(alias ReachAbs ReachTest.ReachAbs)
+(alias ReachNear ReachTest.ReachNear)
+(alias ReachBonePosition ReachTest.ReachBonePosition)
+
+(class DollReachScenario
+	(implements Headless.IScenario)
+	(IEngine engine)
+	(Rococo.Dolls.IDollHouse dolls)
+	(ROID bodyId)
+	(Vec3 eye)
+	(Vec3 forward)        // the world direction she faces
+	(Vec3 target)         // where her hand reaches for, world
+	(Float32 armLength)
+	(Float32 lastSpine)   // the spine turn of the report of the frame before, degrees
+	(Int32 reachedChecks)
+	(Int32 offChecks)
+	(Int32 easeInChecks)
+	(Int32 easeOutChecks)
+)
+
+(method DollReachScenario.Construct (IEngine engine)(Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(Vec3 forward) :
+	(this.engine = engine)
+	(this.dolls = dolls)
+	(this.bodyId = bodyId)
+	(this.eye = 0 0 2.0)
+	(this.forward = forward)
+	(this.armLength = 0)
+	(this.lastSpine = 0)
+	(this.reachedChecks = 0)
+	(this.offChecks = 0)
+	(this.easeInChecks = 0)
+	(this.easeOutChecks = 0)
+)
+
+// Aims the arm at a point 1.08 arm lengths from the shoulder, ahead and a little up, with the elbow bending down
+(method DollReachScenario.SetTarget -> :
+	(IString shoulderBone = T3D.Config.IK.GripShoulderBone)
+	(IString elbowBone = T3D.Config.IK.GripElbowBone)
+	(IString handBone = T3D.Config.IK.GripHandBone)
+	(Vec3 shoulder)
+	(ReachBonePosition this.dolls this.bodyId shoulderBone shoulder)
+	(Vec3 elbow)
+	(ReachBonePosition this.dolls this.bodyId elbowBone elbow)
+	(Vec3 hand)
+	(ReachBonePosition this.dolls this.bodyId handBone hand)
+	(Float32 upper = (Sys.Geometry.F32.Distance shoulder elbow))
+	(Float32 lower = (Sys.Geometry.F32.Distance elbow hand))
+	(this.armLength = (upper + lower))
+
+	(Float32 dx = this.forward.x)
+	(Float32 dy = this.forward.y)
+	(Float32 dz = 0.3)
+	(Vec3 direction = dx dy dz)
+	(Sys.Geometry.F32.Normalize direction)
+	(Float32 reach = (1.08 * this.armLength))
+	(Float32 tx = (shoulder.x + (reach * direction.x)))
+	(Float32 ty = (shoulder.y + (reach * direction.y)))
+	(Float32 tz = (shoulder.z + (reach * direction.z)))
+	(Vec3 target = tx ty tz)
+	(this.target = target)
+	(Float32 pz = (elbow.z - 0.5))
+	(Vec3 pole = elbow.x elbow.y pz)
+	(IString arm = T3D.Config.IK.GripBones)
+	(this.dolls.SetLimbTarget this.bodyId arm target pole 1)
+)
+
+(method DollReachScenario.Advance (Int32 frameIndex) -> :
+	(PlaceCamera this.eye 0 0)
+
+	(Rococo.Dolls.IKReport report)
+	(this.dolls.GetIKReport this.bodyId report)
+	(Int32 solved = report.limbsSolved)
+	(Int32 outOfReach = report.limbsOutOfReach)
+	(Int32 assisted = report.limbsAssisted)
+	(Sys.Maths.Degrees spineTurn = report.spineTurn)
+	(Sys.Maths.Degrees clavicleTurn = report.clavicleTurn)
+	(Float32 spine = spineTurn.Value)
+	(Float32 clavicle = clavicleTurn.Value)
+
+	(IString handBone = T3D.Config.IK.GripHandBone)
+	(Vec3 hand)
+	(ReachBonePosition this.dolls this.bodyId handBone hand)
+	(Float32 gap = (Sys.Geometry.F32.Distance hand this.target))
+
+	(if ((frameIndex >= 3) and (frameIndex <= 9))
+		(Check (solved == 1) "Reach test: GetIKReport: the arm was not solved")
+		(Check (outOfReach == 0) "Reach test: GetIKReport: the arm was out of reach with follow-through")
+		(Check (assisted == 1) "Reach test: GetIKReport: the arm did not follow through")
+		(Check (ReachNear spine 20 0.01) "Reach test: GetIKReport: the spine turn was not its limit, 20 degrees")
+		(Check (ReachNear clavicle 15 0.01) "Reach test: GetIKReport: the clavicle turn was not its limit, 15 degrees")
+		(Check (gap < 0.003) "Reach test: the hand was not on the target")
+		(this.reachedChecks += 1)
+	)
+
+	(if ((frameIndex >= 11) and (frameIndex <= 14))
+		(Check (solved == 1) "Reach test: GetIKReport: the arm was not solved with follow-through off")
+		(Check (outOfReach == 1) "Reach test: GetIKReport: the arm was in reach without follow-through, so the target does not need it")
+		(Check (assisted == 0) "Reach test: GetIKReport: the arm followed through with startFraction 1")
+		(Check (spine == 0) "Reach test: GetIKReport: the spine turned with startFraction 1")
+		(this.offChecks += 1)
+	)
+
+	(if ((frameIndex >= 16) and (frameIndex <= 24))
+		(Check (spine > this.lastSpine) "Reach test: GetIKReport: the spine turn did not grow while easing in")
+		(Check (spine < 20.001) "Reach test: GetIKReport: the spine turned beyond its limit")
+		(Check (assisted == 1) "Reach test: GetIKReport: the arm did not follow through while easing in")
+		(this.easeInChecks += 1)
+	)
+
+	(if ((frameIndex >= 27) and (frameIndex <= 34))
+		(Check (spine < this.lastSpine) "Reach test: GetIKReport: the spine turn did not shrink while easing out")
+		(this.easeOutChecks += 1)
+	)
+	(this.lastSpine = spine)
+
+	(if (frameIndex == 2)
+		(Rococo.Dolls.IDollHouse dolls = this.dolls)
+		(dolls.SetReachLimits this.bodyId 0.85 15 20 0)
+		(this.SetTarget)
+	)
+	(if (frameIndex == 10)
+		(this.dolls.SetReachLimits this.bodyId 1 15 20 0)
+	)
+	(if (frameIndex == 15)
+		(this.dolls.SetReachLimits this.bodyId 0.85 15 20 8)
+	)
+	(if (frameIndex == 25)
+		(IString arm = T3D.Config.IK.GripBones)
+		(this.dolls.ClearReachBones this.bodyId arm)
+	)
+
+	(if (frameIndex == 35)
+		(Check (this.reachedChecks == 7) "Reach test: the reach checks did not all run")
+		(Check (this.offChecks == 4) "Reach test: the follow-through off checks did not all run")
+		(Check (this.easeInChecks == 9) "Reach test: the ease in checks did not all run")
+		(Check (this.easeOutChecks == 8) "Reach test: the ease out checks did not all run")
+		(IStringBuilder sb = (Sys.Type.NewParagraphBuilder))
+		(#build sb "Reach test: passed, arm " this.armLength " m, target 1.08 arm lengths from the shoulder")
+		(Sys.Print sb)
+	)
+)
+
+(method DollReachScenario.RenderGui (IGui gui) -> :
+)
+
+(factory Headless.NewDollReachScenario Headless.IScenario (IEngine engine)(Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(Vec3 forward) :
+	(construct DollReachScenario engine dolls bodyId forward)
+)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(SetupFonts)
+	(IdCubeTexture cubeId = SetupMaterials)
+
+	(IEngine engine (Engine))
+	(ISceneBuilder scene (SceneBuilder))
+	(scene.Clear)
+	(scene.SetSkyBox cubeId)
+	(scene.SetEnvironmentMap cubeId)
+	(SetupCamera)
+
+	(IECS ecs (GetECS))
+	(ecs.DeprecateAll)
+
+	(IWorld world (T3D.NewHeadlessWorld))
+	(AddFloor scene)
+	(AddLight scene world)
+
+	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
+	(IString dollPath = T3D.Config.Dolls.DollPath)
+	(Rococo.IdDollModel dollId = (dolls.LoadDoll dollPath))
+
+	(Matrix4x4 model =
+		( 0  1 0 1.0)
+		(-1  0 0 4.2)
+		( 0  0 1 0)
+		( 0  0 0 1)
+	)
+
+	(ROID bodyId = ecs.NewROID)
+	(AddDollSubModel scene dolls dollId "Body" model bodyId)
+
+	// The doll faces its model forward, which this model matrix turns to world -Y: the first column of the matrix
+	(Vec3 forward = model.r0.x model.r1.x model.r2.x)
+
+	// The arm, the clavicle and the spine are named by T3D.Config, as the rig knows no bone names. The hand rates are instant
+	(IString arm = T3D.Config.IK.GripBones)
+	(IString clavicle = T3D.Config.Dolls.RightClavicleBone)
+	(IString spine = T3D.Config.Dolls.ReachSpineBones)
+	(dolls.SetReachSpine bodyId spine)
+	(dolls.SetReachBones bodyId arm clavicle)
+	(dolls.SetHandRates bodyId 0 0)
+
+	(IScenario scenario (Headless.NewDollReachScenario engine dolls bodyId forward))
+	(RunScenario engine scenario)
+)

@@ -161,6 +161,8 @@ namespace Rococo::Audio
 
 	ROCOCO_INTERFACE IAudioSampleDatabaseSupervisor : IAudioSampleDatabase
 	{
+		// Stops the loading thread, so no further IAudioSampleEvents calls are made. Samples stay valid until Free or Clear
+		virtual void StopLoading() = 0;
 		virtual void Free() = 0;
 	};
 
@@ -414,6 +416,9 @@ namespace Rococo::Audio
 	{
 		virtual void Free() = 0;
 		virtual void OnSampleLoaded(IAudioSample& sample) = 0;
+
+		// Called when a sample could not be loaded, so instruments waiting for it can be freed
+		virtual void OnSampleFailed(IAudioSample& sample) = 0;
 		virtual void ThrowOnThreadError() = 0;
 	};
 
@@ -436,4 +441,8 @@ namespace Rococo::Audio
 	ROCOCO_AUDIO_API IAudioDecoder* CreateAudioDecoder_MP3_to_Stereo_16bit_int(IAudioInstallationSupervisor& installation, uint32 nSamplesInOutput);
 
 	ROCOCO_AUDIO_API void DLL_AddNativeCalls_RococoAudioIAudio(Rococo::Script::IPublicScriptSystem& ss, IAudio* nceContext);
+
+	// Runs the rococo.audio self tests that need no audio device, plus a few that use XAudio2 if it is available (rococo.audio.test.exe -unit-tests).
+	// Content such as !sounds/glock.ogg is loaded through [installation]. Only tests whose names contain [filter] run, unless it is null or blank. Results go to stdout. Returns the number of failed tests
+	ROCOCO_AUDIO_API int32 RunAudioUnitTests(IAudioInstallationSupervisor& installation, cstr filter = nullptr);
 } // Rococo::Audio

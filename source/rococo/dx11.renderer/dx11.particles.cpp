@@ -47,6 +47,7 @@ namespace Rococo
 
 			ID3D11BlendState* alphaBlend = nullptr;
 			VALIDATEDX11(device.CreateBlendState(&alphaBlendDesc, &alphaBlend));
+			NameDX11Object(alphaBlend, "PlasmaBlend");
 			return alphaBlend;
 		}
 
@@ -65,6 +66,7 @@ namespace Rococo
 
 			ID3D11RasterizerState* rs = nullptr;
 			VALIDATEDX11(device.CreateRasterizerState(&desc, &rs));
+			NameDX11Object(rs, "ParticleRasterizer");
 			return rs;
 		}
 	}

@@ -57,6 +57,8 @@
 
 #include <stdlib.h>
 #include <stdarg.h>
+#include <string.h>
+#include <errno.h> // STRUNCATE, returned by strncpy_s with _TRUNCATE
 #include <algorithm>
 
 using namespace Rococo;
@@ -347,18 +349,17 @@ void NativeAppendCTime(NativeCallEnvironment& _nce)
 	char timestamp[26];
 	Rococo::Time::GetTimestamp(timestamp);
 
-	int32 nMax = sb.capacity - sb.length;
+	// Format into a local buffer, then append with the builder's own rules. Formatting straight into the builder added SafeFormat's -1 to the length when the
+	// timestamp did not fit, and ignored expandability. Fixed builders now truncate, or throw with ThrowIfAppendWouldTruncate, and expandable builders grow
+	char text[25];
+	int nText = SafeFormat(text, sizeof text, "%.24s", timestamp);
+	if (nText < 0)
+	{
+		nText = 0;
+	}
 
-	int32 chars;
-	if (nMax > 0)
-	{
-		chars = SafeFormat(sb.buffer + sb.length, (size_t)nMax, "%.24s", timestamp);
-		sb.length += chars;
-	}
-	else
-	{
-		chars = 0;
-	}
+	auto& pool = *(IStringPool*)_nce.context;
+	int32 chars = pool.AppendToBuilder(_nce.ss, sb, text, nText);
 
 	WriteOutput(0, chars, _nce);
 	
@@ -654,7 +655,7 @@ namespace Rococo::Script
 		nf->NativeCallback(nf->e);
 	}
 
-	void AddNativeCallViaTree(REF TMapFQNToNativeCall& nativeCalls, REF IModuleBuilder& module, REF IScriptSystem& ss, IN const INamespace& ns, IN FN_NATIVE_CALL callback, void* context, IN Sex::ISParserTree& tree, IN int nativeCallIndex, cstr sourceFile, int lineNumber, bool checkName, int popBytes, IN const NativeSecurityHandler* security)
+	void AddNativeCallViaTree(REF TMapFQNToNativeCall& nativeCalls, REF IModuleBuilder& module, REF IScriptSystem& ss, IN const INamespace& ns, IN FN_NATIVE_CALL callback, void* context, IN Sex::ISParserTree& tree, IN int nativeCallIndex, cstr sourceFile, int lineNumber, bool checkName, int popBytes, IN const NativeSecurityHandler* security, bool ignoreDuplicateNativeCalls)
 	{
 		cr_sex archetype = tree.Root();
 		AssertCompound(archetype);
@@ -692,6 +693,12 @@ namespace Rococo::Script
 		auto fqn = nativeCalls.find(fullyQualifiedName.Text);
 		if (fqn != nativeCalls.end())
 		{
+			if (ignoreDuplicateNativeCalls)
+			{
+				// BeginPartialCompilation has already registered this call; Clear() keeps nativeCalls and rebinds them into the new namespace tree
+				return;
+			}
+
 			Throw(archetype, "%s: Duplicate native call name: %s. %s line %d", __func__, fullyQualifiedName.Text, sourceFile, lineNumber);
 		}
 
@@ -1319,6 +1326,9 @@ namespace Rococo::Script
 
 		TTransformMap mapExpressionToTransform;
 
+		// nativeCalls survives Clear(), so a later BeginPartialCompilation must not try to register the same names again
+		bool nativeCallsDeclared = false;
+
 		bool usesSysIO;
 
 		AutoFree<IIOSystem> ioSystem;
@@ -1837,8 +1847,52 @@ namespace Rococo::Script
 			}
 		}
 
+		// The last bytecode id that ValidateNativeDispatchShape accepted, so repeated callbacks to one closure skip the function search
+		ID_BYTECODE lastValidNativeDispatchId = 0;
+		bool hasValidNativeDispatchId = false;
+
+		// DispatchToSexyClosure pushes {byteCodeId, parentSF} then pArgBuffer, and the callee finds parentSF just below its last argument (see CodeBuilder::AssignClosureParentSFtoD6).
+		// That layout is right only for no outputs and either no inputs or one pointer-sized input (an interface, a struct reference or a Pointer), so refuse anything else
+		void ValidateNativeDispatchShape(const ArchetypeCallback& target)
+		{
+			if (hasValidNativeDispatchId && lastValidNativeDispatchId == target.byteCodeId)
+			{
+				return;
+			}
+
+			const IFunction* f = GetFunctionFromBytecode(ProgramObject(), target.byteCodeId);
+			if (f == nullptr)
+			{
+				Throw(0, "DispatchToSexyClosure: no function or closure has bytecode id %lld", (int64) target.byteCodeId);
+			}
+
+			if (f->NumberOfOutputs() != 0)
+			{
+				Throw(0, "DispatchToSexyClosure: %s has %d output(s). Native dispatch supports only archetypes with no outputs", f->Name(), f->NumberOfOutputs());
+			}
+
+			if (f->NumberOfInputs() > 1)
+			{
+				Throw(0, "DispatchToSexyClosure: %s has %d inputs. Native dispatch supports at most one input, passed as the argument pointer", f->Name(), f->NumberOfInputs());
+			}
+
+			if (f->NumberOfInputs() == 1)
+			{
+				SexyVarType inputType = f->GetArgumentType(0).VarType();
+				if (inputType != SexyVarType_Derivative && inputType != SexyVarType_Pointer)
+				{
+					Throw(0, "DispatchToSexyClosure: the input of %s is a %s. Native dispatch supports only an interface, struct reference or Pointer input", f->Name(), GetFriendlyName(f->GetArgumentType(0)));
+				}
+			}
+
+			lastValidNativeDispatchId = target.byteCodeId;
+			hasValidNativeDispatchId = true;
+		}
+
 		void DispatchToSexyClosure(void* pArgBuffer, const ArchetypeCallback& target) override
 		{
+			ValidateNativeDispatchShape(target);
+
 			VM::IVirtualMachine& vm(ProgramObject().VirtualMachine());
 			VM::CPU& cpu(vm.Cpu());
 			VM::IProgramMemory& program(ProgramObject().ProgramMemory());
@@ -2140,7 +2194,9 @@ namespace Rococo::Script
 				Throw(0, "CreateAndPopulateFastStringBuilder(..., %d,%d): must range from 0 to capacity - 1", text.length, capacity);
 			}
 
-			auto* sb = stringPool->CreateAndInitFields(capacity);
+			// Host builders keep their historic behaviour: the pooled sizes (64, 260 and 1024) are fixed, other capacities are expandable
+			bool isExpandable = capacity != 64 && capacity != 260 && capacity != 1024;
+			auto* sb = stringPool->CreateAndInitFields(capacity, isExpandable);
 			memcpy_s(sb->buffer, sb->capacity, text, text.length);
 			sb->buffer[text.length] = 0;
 			sb->length = text.length;
@@ -2295,7 +2351,7 @@ namespace Rococo::Script
 						for (int i = 0; i < nInputs; i++)
 						{
 							cstr argName = f.GetArgName(i + nOutputs);
-							auto& argType = f.GetArgument(i + nOutputs);
+							auto& argType = f.GetArgumentType(i + nOutputs);
 
 							sb->AppendFormat(" (<span class=\"struct\">%s</span> %s)", GetFriendlyName(argType), argName);
 						}
@@ -2308,7 +2364,7 @@ namespace Rococo::Script
 						for (int i = 0; i < nOutputs; i++)
 						{
 							cstr argName = f.GetArgName(i);
-							auto& argType = f.GetArgument(i);
+							auto& argType = f.GetArgumentType(i);
 							sb->AppendFormat(" (<span class=\"struct\">%s</span> %s)", GetFriendlyName(argType), argName);
 						}
 
@@ -2346,7 +2402,7 @@ namespace Rococo::Script
 					for (int k = 0; k < nInputs - 1; k++)
 					{
 						cstr argName = m.GetArgName(k + nOutputs);
-						auto& argType = m.GetArgument(k + nOutputs);
+						auto& argType = m.GetArgumentType(k + nOutputs);
 
 						sb.AppendFormat(" (<span class=\"struct\">%s</span> %s)", GetFriendlyName(argType), argName);
 					}
@@ -2359,7 +2415,7 @@ namespace Rococo::Script
 					for (int k = 0; k < nOutputs; k++)
 					{
 						cstr argName = m.GetArgName(k);
-						auto& argType = m.GetArgument(k);
+						auto& argType = m.GetArgumentType(k);
 						sb.AppendFormat(" (<span class=\"struct\">%s</span> %s)", GetFriendlyName(argType), argName);
 					}
 					
@@ -2380,7 +2436,7 @@ namespace Rococo::Script
 					for (int i = 0; i < f.NumberOfInputs() - 1; ++i)
 					{
 						cstr argName = f.GetArgName(i);
-						auto& argType = f.GetArgument(i);
+						auto& argType = f.GetArgumentType(i);
 						sb->AppendFormat(" (<span class=\"struct\">%s</span> %s)", GetFriendlyName(argType), argName);
 					}
 
@@ -2546,7 +2602,15 @@ namespace Rococo::Script
 
 			symbols.clear();
 
+			// The container owns the transforms. The map only caches them, so clear the container first, then the cache
+			transforms->ClearTransforms();
 			mapExpressionToTransform.clear();
+
+			for (auto i : nativeCalls)
+			{
+				i.second->compiled = false;
+				i.second->declaredSomewhere = false;
+			}
 			
 			scripts->ExceptionLogic().Clear();
 			progObjProxy->GetRootNamespace().Clear();
@@ -2566,6 +2630,15 @@ namespace Rococo::Script
 			}
 
 			reflectedReflectedClassInstances.clear();
+
+			// Represent() allocates a CReflectedClass per native object from the sexy allocator, and nothing freed them when the script system was cleared or destroyed,
+			// so every environment script that handed a native object to Sexy, such as HV's sector layout, triangle and brick lists, leaked one block
+			for (auto i : representations)
+			{
+				AlignedFree(i.second);
+			}
+
+			representations.clear();
 
 			typeToMethodMap.clear();
 
@@ -2624,7 +2697,7 @@ namespace Rococo::Script
 			RegisterRocks();
 
 			INamespaceBuilder& sysTime = progObjProxy->GetRootNamespace().AddNamespace("Sys.Time", ADDNAMESPACEFLAGS_CREATE_ROOTS);
-			AddNativeCall(sysTime, NativeAppendCTime, NULL, "AppendCTime (Sys.Type.IStringBuilder sb)->(Int32 nChars)", __FILE__, __LINE__, false, 0);
+			AddNativeCall(sysTime, NativeAppendCTime, stringPool, "AppendCTime (Sys.Type.IStringBuilder sb)->(Int32 nChars)", __FILE__, __LINE__, false, 0);
 
 			INamespaceBuilder& sysTypes = progObjProxy->GetRootNamespace().AddNamespace("Sys.Type", ADDNAMESPACEFLAGS_CREATE_ROOTS);
 			DefinePrimitives(sysTypes);
@@ -2651,6 +2724,8 @@ namespace Rococo::Script
 			}
 
 			InstallNativeCallNamespaces(IN nativeCalls, REF ProgramObject().GetRootNamespace());
+
+			nativeCallsDeclared = true;
 		}
 
 		void PartialCompile(StringBuilder* declarationBuilder) override
@@ -2833,7 +2908,7 @@ namespace Rococo::Script
 				Auto<ISParserTree> tree = SParser().CreateTree(src());
 
 				auto* module = nativeCallTargetModule == nullptr ? &ProgramObject().IntrinsicModule() : nativeCallTargetModule;
-				AddNativeCallViaTree(REF nativeCalls, REF *module, IN *this, IN ns, IN callback, IN context, IN tree(), IN nativeCallIndex, IN sourceFile, IN lineNumber, IN checkName, IN popBytes, IN security);
+				AddNativeCallViaTree(REF nativeCalls, REF *module, IN *this, IN ns, IN callback, IN context, IN tree(), IN nativeCallIndex, IN sourceFile, IN lineNumber, IN checkName, IN popBytes, IN security, nativeCallsDeclared);
 				nativeCallIndex++;
 			}
 			catch (ParseException& e)
@@ -2910,9 +2985,11 @@ namespace Rococo::Script
 				WideFilePath fullPath;
 				Format(fullPath, L"%ls%hs", srcEnvironment.buf, sexySourceFile);
 
+				size_t sourceLength = 0;
+
 				try
 				{
-					IO::LoadAsciiTextFile(sourceBuffer.data(), sourceBuffer.size(), fullPath);
+					sourceLength = IO::LoadAsciiTextFile(sourceBuffer.data(), sourceBuffer.size(), fullPath);
 				}
 				catch (Rococo::IException&)
 				{
@@ -2922,7 +2999,8 @@ namespace Rococo::Script
 				U8FilePath pingPath;
 				Format(pingPath, "!scripts/native/%s", sexySourceFile);
 
-				ValidateSecureFile(pingPath, sourceBuffer.data(), sourceBuffer.size());
+				// Hash only the bytes of the file. The buffer is reused for every native source, so hashing all of it would also hash what earlier, longer files left beyond this file's end, and the hash would depend on load order
+				ValidateSecureFile(pingPath, sourceBuffer.data(), sourceLength);
 
 				src.Src = sexParserProxy().DuplicateSourceBuffer(sourceBuffer.data(), -1, Vec2i{ 1,1 }, pingPath);
 				src.Tree = sexParserProxy().CreateTree(*src.Src);
@@ -3006,6 +3084,11 @@ namespace Rococo::Script
 
 		void ValidateSecureFile(cstr fileId, const char* source, size_t length) override
 		{
+			if (fileId && EndsWith(fileId, "partial-compile.sxy"))
+			{
+				return;
+			}
+
 			if (!hashes.empty())
 			{
 				auto i = hashes.find(fileId);
@@ -3341,13 +3424,32 @@ namespace Rococo::Script
 			Throw(0, "CClassSysTypeStringBuilder had length > capacity");
 		}
 
-		if (text.length > 0 && bufferLeft > 1)
-		{
-			CopyString(buffer + length, bufferLeft, text, text.length);
+		// Note that this does not expand expandable builders: it writes at most capacity - length - 1 chars
+		int32 room = bufferLeft - 1; // Leave space for the nul terminator
 
-			length += text.length;
-			length = min(capacity - 1, length);
-			buffer[length] = 0;
+		if (text.length > 0 && text.buffer != nullptr && room > 0)
+		{
+			char* dst = buffer + length;
+
+			// strncpy_s with a count that does not fit raises the invalid parameter handler (by default terminating the process) and empties the destination.
+			// _TRUNCATE copies as much as fits and returns STRUNCATE instead
+			errno_t err;
+			if (text.length > room)
+			{
+				err = strncpy_s(dst, (size_t)bufferLeft, text.buffer, _TRUNCATE);
+			}
+			else
+			{
+				err = strncpy_s(dst, (size_t)bufferLeft, text.buffer, (size_t)text.length);
+			}
+
+			if (err != 0 && err != STRUNCATE)
+			{
+				buffer[length] = 0;
+				Throw(0, "AppendAndTruncate: strncpy_s failed with error %d", (int) err);
+			}
+
+			length += (int32)strnlen(dst, (size_t)bufferLeft);
 		}
 	}
 

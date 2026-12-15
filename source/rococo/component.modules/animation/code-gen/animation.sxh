@@ -4,7 +4,6 @@
 	
 	(context factory void)
 	(methods
-		(AddKeyFrame (const IString frameName)(Seconds duration)(Bool loopAnimation)->)
 	)
 
 	(component Rococo::Components::API::ForIAnimationComponent Animation Rococo::Components::IAnimationComponent)

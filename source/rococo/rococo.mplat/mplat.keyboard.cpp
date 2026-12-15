@@ -174,7 +174,8 @@ namespace
       {
          auto& rke = reinterpret_cast<const RAWKEYBOARD&>(ke);
 
-         if (rke.MakeCode < codes.size())
+         // Synthetic events, such as those of the self-tests and of gamepads, can carry any virtual key code, so both codes are checked before the look-up
+         if (rke.MakeCode < codes.size() && rke.VKey < codes.size())
          {
             USHORT vKeyCode = rke.VKey;
             auto& name = codes[vKeyCode];

@@ -1,0 +1,75 @@
+// headless-frames: 4
+// headless-expect: exit nonzero
+// headless-expect: output "has no bone 'no_such_bone'"
+// Bone sockets, an error: a prop cannot be held by a bone the doll does not have, and the doll house says so, rather than leaving the prop where it is. The doll is that of T3D.Config.Dolls (MarySue today).
+// The script attaches a staff made by MakeStaff to the bone no_such_bone, so mhost reports the error and exits with a non-zero code. See doll.staff.sxy for the socket at work
+
+(' #import (mhost "MHost"))
+
+(' #include
+	"!scripts/mhost/headless/headless.common.sxy"
+	"!scripts/mhost/t3d/t3d_config.sxy"
+	"!scripts/mhost/t3d/objects/t3d.objects.assorted.sxy"
+)
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using Sys.Maths)
+(using Sys.Type)
+
+(using MPlat)
+(using MHost)
+(using MHost.OS)
+
+(using Rococo)
+(using Rococo.Components.Body)
+(using Rococo.Graphics)
+(using Rococo.Entities)
+(using Rococo.ECS)
+
+(using T3D)
+(using T3D.Objects)
+(using Headless)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(IdCubeTexture cubeId = SetupMaterials)
+	(IECS ecs (GetECS))
+	(ecs.DeprecateAll)
+
+	(ISceneBuilder scene (SceneBuilder))
+	(scene.Clear)
+
+	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
+	(IString dollPath = T3D.Config.Dolls.DollPath)
+	(Rococo.IdDollModel dollId = (dolls.LoadDoll dollPath))
+
+	(Matrix4x4 model =
+		( 1  0 0 0)
+		( 0  1 0 0)
+		( 0  0 1 0)
+		( 0  0 0 1)
+	)
+
+	(ROID bodyId = ecs.NewROID)
+	(AddDollSubModel scene dolls dollId "Body" model bodyId)
+
+	(Float32 radius = T3D.Config.IK.StaffRadius)
+	(Float32 buttZ = T3D.Config.IK.StaffButtZ)
+	(Float32 tipZ = T3D.Config.IK.StaffTipZ)
+	(Float32 secondZ = T3D.Config.IK.StaffRightGripZ)
+	(Float32 length = (MakeStaff "doll.staff.error" radius buttZ tipZ secondZ))
+	(ROID staffId = ecs.NewROID)
+	(IBody staffBody (AddBody staffId))
+	(staffBody.SetModelMatrix model)
+	(staffBody.SetMeshByName "doll.staff.error")
+	(scene.AddDynamicObject staffId)
+
+	// Native errors are not caught by a script try/catch: the exception ends the script
+	(Vec3 origin = 0 0 0)
+	(Vec3 axisZ = 0 0 1)
+	(Vec3 axisY = 0 1 0)
+	(dolls.AttachToDollBone staffId bodyId "no_such_bone" origin axisZ axisY)
+	(Sys.Print "Staff error test: AttachToDollBone did not throw")
+)

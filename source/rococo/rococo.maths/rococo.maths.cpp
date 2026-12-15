@@ -1,9 +1,11 @@
 #include <rococo.SI.h>
 #include <rococo.api.h>
 #include <rococo.maths.h>
+#include <rococo.renderer.types.h>
 #include <rococo.strings.h>
 
 #include <stdlib.h>
+#include <math.h>
 
 #ifdef _WIN32
 #include <DirectXMath.h>
@@ -129,6 +131,12 @@ namespace Rococo
       XMMATRIX xm = XMLoadFloat4x4(m);
       XMVECTOR q = XMQuaternionRotationMatrix(xm);
       XMStoreFloat4(quat, q);
+   }
+
+   Matrix4x4 Matrix4x4::RotateRHAnticlockwiseXThenYThenZ(Radians x, Radians y, Radians z)
+   {
+      // RotateRHAnticlockwiseY rotates anticlockwise looking along +Y, which is the reverse of the right hand rule about +Y, so the Y angle is negated
+      return RotateRHAnticlockwiseZ(z) * RotateRHAnticlockwiseY(-y) * RotateRHAnticlockwiseX(x);
    }
 
    void Matrix4x4::FromQuatAndThenTranspose(const Quat& quat, Matrix4x4& m)
@@ -882,6 +890,26 @@ namespace Rococo
 		return true;
 	}
 
+	bool TryNormalize(cr_quat q, Quat& nq)
+	{
+		const float epsilon = 1.0e-12f;
+		float lengthSq = q.v.x * q.v.x + q.v.y * q.v.y + q.v.z * q.v.z + q.s * q.s;
+		if (!(lengthSq > epsilon))
+		{
+			return false;
+		}
+
+		float f = 1.0f / sqrtf(lengthSq);
+		nq = Quat(Vec3{ q.v.x * f, q.v.y * f, q.v.z * f }, q.s * f);
+		return true;
+	}
+
+	uint16 FloatToUnorm16(float value)
+	{
+		float clamped = value < 0.0f ? 0.0f : (value > 1.0f ? 1.0f : value);
+		return (uint16)(clamped * 65535.0f + 0.5f);
+	}
+
 	float Length(cr_vec3 v)
 	{
 		float l2 = LengthSq(v);
@@ -1313,5 +1341,1520 @@ namespace Rococo::Rays
 		Vec2 bottomLeftCoordinates = (AsVec2(intersectPoint) + Vec2{ 1.0f, 1.0f }) * 0.5f; // This transforms the domain from [-1,+1] to [0,1] ine ach component
 		screenDeltaFromTopLeft = { (int) (screenSpan.x * bottomLeftCoordinates.x), (int) (screenSpan.y * (1.0f - bottomLeftCoordinates.y)) };
 		return true;
+	}
+}
+
+namespace Rococo::Maths::AmbientOcclusion
+{
+	// The van der Corput radical inverse in base 2: the bits of i mirrored about the binary point. It spreads 0, 1, 2... evenly over [0,1), each new value falling in the largest gap
+	static float RadicalInverseBase2(uint32 i)
+	{
+		i = (i << 16u) | (i >> 16u);
+		i = ((i & 0x55555555u) << 1u) | ((i & 0xAAAAAAAAu) >> 1u);
+		i = ((i & 0x33333333u) << 2u) | ((i & 0xCCCCCCCCu) >> 2u);
+		i = ((i & 0x0F0F0F0Fu) << 4u) | ((i & 0xF0F0F0F0u) >> 4u);
+		i = ((i & 0x00FF00FFu) << 8u) | ((i & 0xFF00FF00u) >> 8u);
+		return (float)i * 2.3283064365386963e-10f; // 1 / 2^32
+	}
+
+	void GenerateHemisphereKernel(Vec4* samples, uint32 nSamples)
+	{
+		if (samples == nullptr)
+		{
+			Throw(0, "%s: samples was null", __ROCOCO_FUNCTION__);
+		}
+
+		if (nSamples == 0 || nSamples > MAX_KERNEL_SAMPLES)
+		{
+			Throw(0, "%s: nSamples was %u. It must be from 1 to %u", __ROCOCO_FUNCTION__, nSamples, (uint32) MAX_KERNEL_SAMPLES);
+		}
+
+		// The angle between successive samples about the normal. Successive multiples of the golden angle never line up, so the directions spread evenly for any count
+		constexpr float GOLDEN_ANGLE = 2.39996323f;
+
+		// The fraction of the hemisphere's projected disc the samples use. 0.9 keeps cos(elevation from the normal) >= sqrt(0.1), about 17 degrees above the tangent plane,
+		// so samples on a flat surface do not dip under it from depth precision and occlude the surface itself
+		constexpr float DISC_FRACTION = 0.9f;
+
+		constexpr float NEAREST_FRACTION = 0.1f;
+
+		float halfStep = 0.5f / (float)nSamples;
+
+		for (uint32 i = 0; i < nSamples; i++)
+		{
+			// Cosine weighted elevation, taken from the radical inverse so that it does not correlate with the length, which rises with i
+			float u = DISC_FRACTION * (RadicalInverseBase2(i) + halfStep);
+			if (u > DISC_FRACTION) u = DISC_FRACTION;
+
+			float sinTheta = sqrtf(u);
+			float cosTheta = sqrtf(1.0f - u);
+
+			float phi = GOLDEN_ANGLE * (float)i;
+
+			float t = (float)(i + 1) / (float)nSamples;
+			float scale = NEAREST_FRACTION + (1.0f - NEAREST_FRACTION) * t * t;
+
+			samples[i] = Vec4{ sinTheta * cosf(phi) * scale, sinTheta * sinf(phi) * scale, cosTheta * scale, 0.0f };
+		}
+	}
+
+	Vec2i GetTargetSpan(Vec2i screenSpan, int32 downscale)
+	{
+		if (downscale < 1)
+		{
+			Throw(0, "%s: downscale was %d. It must be 1 or more", __ROCOCO_FUNCTION__, downscale);
+		}
+
+		if (screenSpan.x <= 0 || screenSpan.y <= 0)
+		{
+			return Vec2i{ 0, 0 };
+		}
+
+		return Vec2i{ (screenSpan.x + downscale - 1) / downscale, (screenSpan.y + downscale - 1) / downscale };
+	}
+
+	Vec2 GetTexelSize(Vec2i targetSpan)
+	{
+		if (targetSpan.x <= 0 || targetSpan.y <= 0)
+		{
+			return Vec2{ 0, 0 };
+		}
+
+		return Vec2{ 1.0f / (float)targetSpan.x, 1.0f / (float)targetSpan.y };
+	}
+
+	Vec2i GetRepresentativePixel(Vec2i aoTexel, Vec2i gSpan, int32 downscale)
+	{
+		if (downscale < 1)
+		{
+			Throw(0, "%s: downscale was %d. It must be 1 or more", __ROCOCO_FUNCTION__, downscale);
+		}
+
+		if (gSpan.x <= 0 || gSpan.y <= 0)
+		{
+			return Vec2i{ 0, 0 };
+		}
+
+		int32 x = aoTexel.x * downscale + downscale / 2;
+		int32 y = aoTexel.y * downscale + downscale / 2;
+		return Vec2i{ clamp(x, 0, gSpan.x - 1), clamp(y, 0, gSpan.y - 1) };
+	}
+
+	Vec2i GetNearestTapTexel(Vec2 gPosition, Vec2i gSpan, int32 downscale)
+	{
+		Vec2i tapSpan = GetTargetSpan(gSpan, downscale); // Throws if downscale < 1
+		if (tapSpan.x <= 0 || tapSpan.y <= 0)
+		{
+			return Vec2i{ 0, 0 };
+		}
+
+		// The representative of texel t is centred at t * downscale + downscale / 2 + 0.5, so the nearest texel to x is floor((x - downscale / 2 - 0.5) / downscale + 0.5)
+		float scale = (float)downscale;
+		float offset = ((float)(downscale / 2) + 0.5f) / scale - 0.5f;
+
+		float tx = clamp(floorf(gPosition.x / scale - offset), 0.0f, (float)(tapSpan.x - 1));
+		float ty = clamp(floorf(gPosition.y / scale - offset), 0.0f, (float)(tapSpan.y - 1));
+		return Vec2i{ (int32)tx, (int32)ty };
+	}
+
+	float GetTapBias(float bias, float slopeBiasScale, float depthChange, float tapScale, float relativeError, float sampleDepth)
+	{
+		return bias + slopeBiasScale * depthChange * tapScale + relativeError * sampleDepth;
+	}
+
+	void GenerateRotationTile(Vec2* rotations, uint32 nRotations)
+	{
+		if (rotations == nullptr)
+		{
+			Throw(0, "%s: rotations was null", __ROCOCO_FUNCTION__);
+		}
+
+		if (nRotations != ROTATION_TILE_SIZE)
+		{
+			Throw(0, "%s: nRotations was %u. It must be %u", __ROCOCO_FUNCTION__, nRotations, (uint32) ROTATION_TILE_SIZE);
+		}
+
+		// The sector of each cell, row by row. Found by a search for the permutation of 0-15 that maximises the smallest difference between wrapped neighbours,
+		// diagonals included: at least 3 sectors along edges and 2 along diagonals. A quarter turn along edges is possible only with 1 sector along diagonals
+		static const uint8 sectorOfCell[ROTATION_TILE_SIZE] =
+		{
+			 2,  5, 13, 10,
+			 8, 15,  7,  0,
+			11,  4, 12,  3,
+			14,  9,  1,  6
+		};
+
+		constexpr float TWO_PI = 6.28318530718f;
+
+		for (uint32 i = 0; i < ROTATION_TILE_SIZE; i++)
+		{
+			float angle = TWO_PI * ((float)sectorOfCell[i] + 0.5f) / (float)ROTATION_TILE_SIZE;
+			rotations[i] = Vec2{ cosf(angle), sinf(angle) };
+		}
+	}
+
+	float GetPlaneWeight(const Vec3& centrePos, const Vec3& centreFaceNormal, float centreDepth, const Vec3& samplePos, float relativeTolerance)
+	{
+		constexpr float MIN_TOLERANCE = 1.0e-6f;
+		constexpr float MIN_DEPTH = 1.0e-4f;
+
+		float tolerance = max(relativeTolerance, MIN_TOLERANCE) * max(centreDepth, MIN_DEPTH);
+		float d = Dot(samplePos - centrePos, centreFaceNormal) / tolerance;
+		float d2 = d * d;
+
+		// exp(-80) is below anything a weight sum can use, and the test also turns NaN into 0
+		if (!(d2 < 80.0f))
+		{
+			return 0.0f;
+		}
+
+		return expf(-d2);
+	}
+
+	float GetNormalWeight(const Vec3& centreNormal, const Vec3& sampleNormal, float power)
+	{
+		if (power <= 0.0f)
+		{
+			return 1.0f;
+		}
+
+		float c = Dot(centreNormal, sampleNormal);
+		if (!(c > 0.0f))
+		{
+			return 0.0f;
+		}
+
+		return powf(min(c, 1.0f), power);
+	}
+
+	static float SignNotZero(float v)
+	{
+		return v >= 0.0f ? 1.0f : -1.0f;
+	}
+
+	Vec2 EncodeOctahedral(const Vec3& unitVector)
+	{
+		float l1 = fabsf(unitVector.x) + fabsf(unitVector.y) + fabsf(unitVector.z);
+		if (!(l1 > 0.0f))
+		{
+			return Vec2{ 0.0f, 0.0f };
+		}
+
+		float x = unitVector.x / l1;
+		float y = unitVector.y / l1;
+
+		if (unitVector.z < 0.0f)
+		{
+			// Fold the lower half of the octahedron over the upper half, into the corners of the square
+			float foldedX = (1.0f - fabsf(y)) * SignNotZero(x);
+			float foldedY = (1.0f - fabsf(x)) * SignNotZero(y);
+			x = foldedX;
+			y = foldedY;
+		}
+
+		return Vec2{ x, y };
+	}
+
+	Vec3 DecodeOctahedral(Vec2 code)
+	{
+		float x = code.x;
+		float y = code.y;
+		float z = 1.0f - fabsf(x) - fabsf(y);
+
+		if (z < 0.0f)
+		{
+			float unfoldedX = (1.0f - fabsf(y)) * SignNotZero(x);
+			float unfoldedY = (1.0f - fabsf(x)) * SignNotZero(y);
+			x = unfoldedX;
+			y = unfoldedY;
+		}
+
+		// |x| + |y| + |z| == 1 here, so the length is at least 1/sqrt(3) and the division is safe
+		float invLength = 1.0f / sqrtf(x * x + y * y + z * z);
+		return Vec3{ x * invLength, y * invLength, z * invLength };
+	}
+
+	bool TryGetDepthRayBasis(const Matrix4x4& worldToScreen, DepthRayBasis& basis)
+	{
+		basis = DepthRayBasis{ {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} };
+
+		// Rows x, y and w of the matrix map a world point W to (clip.x, clip.y, clip.w) = A * W + t. A point at NDC (u, v) and linear depth d has clip (u.d, v.d, d), so
+		// W = A^-1 * (-t) + d * (u * A^-1 e0 + v * A^-1 e1 + A^-1 e2), which is the basis
+		const Vec4& r0 = worldToScreen.row0;
+		const Vec4& r1 = worldToScreen.row1;
+		const Vec4& r3 = worldToScreen.row3;
+
+		float a00 = r0.x, a01 = r0.y, a02 = r0.z;
+		float a10 = r1.x, a11 = r1.y, a12 = r1.z;
+		float a20 = r3.x, a21 = r3.y, a22 = r3.z;
+
+		// Cofactors of A
+		float c00 = a11 * a22 - a12 * a21;
+		float c01 = a12 * a20 - a10 * a22;
+		float c02 = a10 * a21 - a11 * a20;
+		float c10 = a02 * a21 - a01 * a22;
+		float c11 = a00 * a22 - a02 * a20;
+		float c12 = a01 * a20 - a00 * a21;
+		float c20 = a01 * a12 - a02 * a11;
+		float c21 = a02 * a10 - a00 * a12;
+		float c22 = a00 * a11 - a01 * a10;
+
+		float det = a00 * c00 + a01 * c01 + a02 * c02;
+
+		// Relative to the scale of the rows, so the test does not depend on the units of the world
+		float scale = (fabsf(a00) + fabsf(a01) + fabsf(a02)) * (fabsf(a10) + fabsf(a11) + fabsf(a12)) * (fabsf(a20) + fabsf(a21) + fabsf(a22));
+		if (!(fabsf(det) > 1.0e-6f * scale))
+		{
+			return false;
+		}
+
+		float invDet = 1.0f / det;
+
+		// A^-1 is the transposed cofactor matrix over the determinant. Column j of A^-1 is (c0j, c1j, c2j) / det
+		Vec3 col0{ c00 * invDet, c01 * invDet, c02 * invDet };
+		Vec3 col1{ c10 * invDet, c11 * invDet, c12 * invDet };
+		Vec3 col2{ c20 * invDet, c21 * invDet, c22 * invDet };
+
+		basis.dx = col0;
+		basis.dy = col1;
+		basis.centre = col2;
+
+		float tx = -r0.w, ty = -r1.w, tw = -r3.w;
+		basis.origin = Vec3
+		{
+			col0.x * tx + col1.x * ty + col2.x * tw,
+			col0.y * tx + col1.y * ty + col2.y * tw,
+			col0.z * tx + col1.z * ty + col2.z * tw
+		};
+
+		return true;
+	}
+}
+
+namespace Rococo::Maths::PostProcess
+{
+	float ToneMapACESFitted(float x)
+	{
+		// !(x > 0) is also true for NaN
+		if (!(x > 0.0f))
+		{
+			return 0.0f;
+		}
+
+		// Above this the fit is within a hair of its limit, 2.51 / 2.43 > 1, so it saturates. It also keeps x * x finite
+		if (x > 1.0e6f)
+		{
+			return 1.0f;
+		}
+
+		constexpr float a = 2.51f;
+		constexpr float b = 0.03f;
+		constexpr float c = 2.43f;
+		constexpr float d = 0.59f;
+		constexpr float e = 0.14f;
+
+		float y = (x * (a * x + b)) / (x * (c * x + d) + e);
+		return y < 1.0f ? y : 1.0f;
+	}
+
+	float GetBloomThresholdFactor(float brightness, float threshold, float softKnee)
+	{
+		if (!(brightness > 0.0f))
+		{
+			return 0.0f;
+		}
+
+		if (!(threshold > 0.0f))
+		{
+			threshold = 0.0f;
+		}
+
+		softKnee = softKnee < 0.0f ? 0.0f : (softKnee > 1.0f ? 1.0f : softKnee);
+
+		float knee = threshold * softKnee;
+
+		float soft = brightness - threshold + knee;
+		soft = soft < 0.0f ? 0.0f : (soft > 2.0f * knee ? 2.0f * knee : soft);
+		soft = soft * soft / (4.0f * knee + 1.0e-5f);
+
+		float hard = brightness - threshold;
+		float kept = soft > hard ? soft : hard;
+
+		float factor = kept / (brightness > 1.0e-5f ? brightness : 1.0e-5f);
+		return factor < 0.0f ? 0.0f : (factor > 1.0f ? 1.0f : factor);
+	}
+
+	float GetLuma(const Vec3& colour)
+	{
+		return 0.2126f * colour.x + 0.7152f * colour.y + 0.0722f * colour.z;
+	}
+
+	float GetKarisWeight(const Vec3& colour)
+	{
+		float luma = GetLuma(colour);
+		return 1.0f / (1.0f + (luma > 0.0f ? luma : 0.0f));
+	}
+
+	Vec3 GetKarisAverage(const Vec3* samples, uint32 nSamples)
+	{
+		if (samples == nullptr)
+		{
+			Throw(0, "%s: samples was null", __ROCOCO_FUNCTION__);
+		}
+
+		if (nSamples == 0)
+		{
+			Throw(0, "%s: nSamples was 0", __ROCOCO_FUNCTION__);
+		}
+
+		Vec3 sum{ 0, 0, 0 };
+		float weightSum = 0.0f;
+
+		for (uint32 i = 0; i < nSamples; i++)
+		{
+			float w = GetKarisWeight(samples[i]);
+			sum.x += w * samples[i].x;
+			sum.y += w * samples[i].y;
+			sum.z += w * samples[i].z;
+			weightSum += w;
+		}
+
+		// Each weight is in (0, 1], so weightSum > 0
+		return Vec3{ sum.x / weightSum, sum.y / weightSum, sum.z / weightSum };
+	}
+
+	uint32 GetBloomMipSpans(Vec2i screenSpan, uint32 requestedMips, Vec2i* spans, uint32 capacity)
+	{
+		if (spans == nullptr && capacity != 0)
+		{
+			Throw(0, "%s: spans was null", __ROCOCO_FUNCTION__);
+		}
+
+		if (screenSpan.x <= 0 || screenSpan.y <= 0)
+		{
+			return 0;
+		}
+
+		uint32 maxMips = requestedMips;
+		if (maxMips > capacity) maxMips = capacity;
+		if (maxMips > (uint32)MAX_BLOOM_MIPS) maxMips = (uint32)MAX_BLOOM_MIPS;
+
+		Vec2i previous = screenSpan;
+		uint32 n = 0;
+
+		while (n < maxMips)
+		{
+			int32 shorter = previous.x < previous.y ? previous.x : previous.y;
+			if (shorter < 2)
+			{
+				break;
+			}
+
+			Vec2i level{ (previous.x + 1) / 2, (previous.y + 1) / 2 };
+			spans[n++] = level;
+			previous = level;
+		}
+
+		return n;
+	}
+}
+
+namespace Rococo::Maths::Lighting
+{
+	static float Saturate(float x)
+	{
+		return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x);
+	}
+
+	float GetLightDistanceFalloff(float distance, float range, float attenuation)
+	{
+		if (!(range > 0.0f))
+		{
+			return 0.0f;
+		}
+
+		float d = distance > 0.0f ? distance : 0.0f;
+		float k = attenuation > 0.0f ? attenuation : 0.0f;
+
+		float q = d / range;
+		float q2 = q * q;
+		float window = Saturate(1.0f - q2 * q2);
+		return (window * window) / (1.0f + k * d * d);
+	}
+
+	float GetSpotConeFactor(float cosAngle, float cosInner, float cosOuter)
+	{
+		if (cosInner <= cosOuter)
+		{
+			return cosAngle >= cosOuter ? 1.0f : 0.0f;
+		}
+
+		float t = Saturate((cosAngle - cosOuter) / (cosInner - cosOuter));
+		return t * t * (3.0f - 2.0f * t);
+	}
+
+	SpotCosines GetSpotCosines(Degrees innerAngle, Degrees outerAngle)
+	{
+		float outer = outerAngle.degrees;
+		if (!(outer >= 0.01f)) outer = 0.01f;
+		if (outer > 180.0f) outer = 180.0f;
+
+		float inner = innerAngle.degrees;
+		if (!(inner >= 0.0f)) inner = 0.0f;
+		if (inner > outer) inner = outer;
+
+		constexpr float degreesToRadians = PI() / 180.0f;
+		return SpotCosines{ cosf(inner * degreesToRadians), cosf(outer * degreesToRadians) };
+	}
+
+	Sphere GetSpotlightBoundingSphere(cr_vec3 position, cr_vec3 direction, float range, Degrees outerAngle)
+	{
+		float r = range > 0.0f ? range : 0.0f;
+
+		float len = Length(direction);
+		float cosOuter = cosf(outerAngle.degrees * (PI() / 180.0f));
+
+		if (len <= 0.0f || !(outerAngle.degrees < 60.0f) || cosOuter <= 0.5f)
+		{
+			return Sphere{ position, r };
+		}
+
+		Vec3 axis = direction * (1.0f / len);
+		float c = r / (2.0f * cosOuter);
+		return Sphere{ position + axis * c, c };
+	}
+
+	static Vec4 AddRows(const Vec4& a, const Vec4& b, float sign)
+	{
+		return Vec4{ a.x + sign * b.x, a.y + sign * b.y, a.z + sign * b.z, a.w + sign * b.w };
+	}
+
+	static Vec4 NormalizePlane(const Vec4& p)
+	{
+		float len = sqrtf(p.x * p.x + p.y * p.y + p.z * p.z);
+		if (len <= 0.0f)
+		{
+			// A degenerate plane culls nothing
+			return Vec4{ 0.0f, 0.0f, 0.0f, 1.0f };
+		}
+
+		float s = 1.0f / len;
+		return Vec4{ p.x * s, p.y * s, p.z * s, p.w * s };
+	}
+
+	void GetFrustumPlanes(const Matrix4x4& m, Vec4 planes[6])
+	{
+		// Gribb and Hartmann: with clip = M * p, the conditions -w <= x <= w, -w <= y <= w and 0 <= z <= w are each a plane in p
+		planes[0] = NormalizePlane(AddRows(m.row3, m.row0, 1.0f));		// left:   w + x >= 0
+		planes[1] = NormalizePlane(AddRows(m.row3, m.row0, -1.0f));	// right:  w - x >= 0
+		planes[2] = NormalizePlane(AddRows(m.row3, m.row1, 1.0f));		// bottom: w + y >= 0
+		planes[3] = NormalizePlane(AddRows(m.row3, m.row1, -1.0f));	// top:    w - y >= 0
+		planes[4] = NormalizePlane(m.row2);								// near:   z >= 0
+		planes[5] = NormalizePlane(AddRows(m.row3, m.row2, -1.0f));	// far:    w - z >= 0
+	}
+
+	bool IsSphereOutsideFrustum(const Vec4 planes[6], const Sphere& sphere)
+	{
+		for (int i = 0; i < 6; i++)
+		{
+			const Vec4& p = planes[i];
+			float s = p.x * sphere.centre.x + p.y * sphere.centre.y + p.z * sphere.centre.z + p.w;
+			if (s < -sphere.radius)
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	static float DistanceSq(cr_vec3 a, cr_vec3 b)
+	{
+		Vec3 d = a - b;
+		return d.x * d.x + d.y * d.y + d.z * d.z;
+	}
+
+	// True if candidate i ranks before candidate j
+	static bool RanksBefore(const LightCandidate* c, uint32 i, uint32 j, cr_vec3 eye)
+	{
+		if (c[i].priority != c[j].priority)
+		{
+			return c[i].priority > c[j].priority;
+		}
+
+		float di = DistanceSq(c[i].position, eye);
+		float dj = DistanceSq(c[j].position, eye);
+		if (di != dj)
+		{
+			return di < dj;
+		}
+
+		return i < j;
+	}
+
+	uint32 SelectLights(const LightCandidate* candidates, uint32 nCandidates, cr_vec3 eye, uint32 maxLights, uint32* order, uint32 capacity, OUT bool& hasShadowCaster)
+	{
+		hasShadowCaster = false;
+
+		if (order == nullptr && capacity != 0)
+		{
+			Throw(0, "%s: order was null with capacity %u", __ROCOCO_FUNCTION__, capacity);
+		}
+
+		uint32 limit = maxLights < capacity ? maxLights : capacity;
+		if (limit == 0 || nCandidates == 0 || candidates == nullptr)
+		{
+			return 0;
+		}
+
+		// The shadow caster
+		uint32 caster = (uint32)-1;
+		for (uint32 i = 0; i < nCandidates; i++)
+		{
+			if (candidates[i].isVisible && candidates[i].castsShadows)
+			{
+				if (caster == (uint32)-1 || RanksBefore(candidates, i, caster, eye))
+				{
+					caster = i;
+				}
+			}
+		}
+
+		uint32 n = 0;
+		if (caster != (uint32)-1)
+		{
+			order[n++] = caster;
+			hasShadowCaster = true;
+		}
+
+		// The rest by rank, an insertion into order[first..n) that keeps at most limit entries
+		uint32 first = n;
+		for (uint32 i = 0; i < nCandidates; i++)
+		{
+			if (!candidates[i].isVisible || i == caster)
+			{
+				continue;
+			}
+
+			uint32 slot = n;
+			while (slot > first && RanksBefore(candidates, i, order[slot - 1], eye))
+			{
+				slot--;
+			}
+
+			if (slot >= limit)
+			{
+				continue;
+			}
+
+			uint32 end = n < limit ? n : limit - 1;
+			for (uint32 k = end; k > slot; k--)
+			{
+				order[k] = order[k - 1];
+			}
+
+			order[slot] = i;
+			if (n < limit)
+			{
+				n++;
+			}
+		}
+
+		return n;
+	}
+}
+
+namespace Rococo::Maths::VolumetricFog
+{
+	float GetHenyeyGreensteinPhase(float cosTheta, float g)
+	{
+		float c = cosTheta < -1.0f ? -1.0f : (cosTheta > 1.0f ? 1.0f : cosTheta);
+		float k = g < -0.99f ? -0.99f : (g > 0.99f ? 0.99f : g);
+
+		float k2 = k * k;
+		float denominator = 1.0f + k2 - 2.0f * k * c;
+		return (1.0f - k2) / (4.0f * PI() * denominator * sqrtf(denominator));
+	}
+
+	float GetHeightFogOpticalDepth(cr_vec3 start, cr_vec3 end, float density, float heightFalloff, float baseHeight)
+	{
+		if (!(density > 0.0f))
+		{
+			return 0.0f;
+		}
+
+		float len = Length(end - start);
+		if (!(len > 0.0f))
+		{
+			return 0.0f;
+		}
+
+		float k = heightFalloff > 0.0f ? heightFalloff : 0.0f;
+
+		float exponent = -k * (start.z - baseHeight);
+		if (exponent > 40.0f) exponent = 40.0f;
+
+		float a = k * (end.z - start.z);
+
+		// (1 - e^-a) / a, which tends to 1 - a/2 + a^2/6 as a tends to 0
+		float shape = fabsf(a) < 1.0e-3f ? 1.0f - 0.5f * a + a * a / 6.0f : (1.0f - expf(-a)) / a;
+
+		return density * expf(exponent) * len * shape;
+	}
+
+	float GetRayMarchSampleFraction(uint32 i, uint32 nSamples, float jitter)
+	{
+		if (nSamples == 0)
+		{
+			return 0.0f;
+		}
+
+		constexpr float justBelowOne = 0.99999994f;
+		float j = jitter > 0.0f ? (jitter < justBelowOne ? jitter : justBelowOne) : 0.0f;
+		float f = ((float)i + j) / (float)nSamples;
+		return f < justBelowOne ? f : justBelowOne;
+	}
+
+	float GetInterleavedGradientNoise(float x, float y)
+	{
+		float inner = 0.06711056f * x + 0.00583715f * y;
+		inner -= floorf(inner);
+		float outer = 52.9829189f * inner;
+		outer -= floorf(outer);
+		return outer < 1.0f ? outer : 0.0f;
+	}
+
+	void AddScatteringStep(ScatteringState& state, float opticalDepth, cr_vec3 scatteredLight)
+	{
+		if (!(opticalDepth > 0.0f))
+		{
+			return;
+		}
+
+		float stepTransmittance = expf(-opticalDepth);
+		state.inscatter = state.inscatter + scatteredLight * (state.transmittance * (1.0f - stepTransmittance));
+		state.transmittance *= stepTransmittance;
+	}
+	float GetFogTexelCentre(int32 texel, int32 downscale)
+	{
+		int32 scale = downscale > 1 ? downscale : 1;
+		return (float)(scale * texel) + 0.5f * (float)scale;
+	}
+
+	float GetFogUpsampleCoordinate(int32 pixel, int32 downscale)
+	{
+		float scale = (float)(downscale > 1 ? downscale : 1);
+		return ((float)pixel + 0.5f - 0.5f * scale) / scale;
+	}
+
+	float GetFogBlurTapWeight(int32 offset, int32 radius)
+	{
+		int32 r = radius > 0 ? radius : 0;
+		int32 o = offset < 0 ? -offset : offset;
+
+		if (o > r)
+		{
+			return 0.0f;
+		}
+
+		float sigma = 0.5f * (float)r + 0.5f;
+		float x = (float)o / sigma;
+		return expf(-0.5f * x * x);
+	}
+
+	float GetFogDepthWeight(float texelDepth, float pixelDepth, float tolerance)
+	{
+		float t = tolerance > 1.0e-3f ? tolerance : 1.0e-3f;
+		float d = pixelDepth > 1.0e-3f ? pixelDepth : 1.0e-3f;
+		return expf(-fabsf(texelDepth - pixelDepth) / (t * d));
+	}
+
+	float GetFogFrameJitter(float x, float y, uint32 frame, bool isAnimated)
+	{
+		float shift = isAnimated ? 5.588238f * (float)(frame & 63u) : 0.0f;
+		return GetInterleavedGradientNoise(x + shift, y + shift);
+	}
+
+}
+
+namespace Rococo::Maths::AntiAliasing
+{
+	bool IsLumaEdge(float delta, float threshold, float maxNearbyDelta, float localContrastFactor)
+	{
+		if (!(delta > threshold))
+		{
+			return false;
+		}
+
+		return localContrastFactor <= 0.0f || delta * localContrastFactor >= maxNearbyDelta;
+	}
+
+	float GetEdgeEndHeight(bool isCrossingOnPixelSide, bool isCrossingOnNeighbourSide)
+	{
+		if (isCrossingOnPixelSide == isCrossingOnNeighbourSide)
+		{
+			return 0.0f;
+		}
+
+		return isCrossingOnPixelSide ? 0.5f : -0.5f;
+	}
+
+	// Adds the positive and negative parts of the integral over [x0, x1] of the line from (x0, y0) to (x1, y1), clipped to the pixel [0, 1]
+	static void AddClippedSegmentArea(float x0, float y0, float x1, float y1, MorphologicalArea& area)
+	{
+		float a = x0 > 0.0f ? x0 : 0.0f;
+		float b = x1 < 1.0f ? x1 : 1.0f;
+
+		if (!(b > a) || !(x1 > x0))
+		{
+			return;
+		}
+
+		float slope = (y1 - y0) / (x1 - x0);
+		float ya = y0 + slope * (a - x0);
+		float yb = y0 + slope * (b - x0);
+		float w = b - a;
+
+		if (ya >= 0.0f && yb >= 0.0f)
+		{
+			area.pixelTakesNeighbour += 0.5f * (ya + yb) * w;
+		}
+		else if (ya <= 0.0f && yb <= 0.0f)
+		{
+			area.neighbourTakesPixel -= 0.5f * (ya + yb) * w;
+		}
+		else
+		{
+			// The line crosses 0 at fraction t of the way from a to b, giving two triangles
+			float t = ya / (ya - yb);
+			float first = 0.5f * fabsf(ya) * t * w;
+			float second = 0.5f * fabsf(yb) * (1.0f - t) * w;
+
+			if (ya > 0.0f)
+			{
+				area.pixelTakesNeighbour += first;
+				area.neighbourTakesPixel += second;
+			}
+			else
+			{
+				area.neighbourTakesPixel += first;
+				area.pixelTakesNeighbour += second;
+			}
+		}
+	}
+
+	MorphologicalArea GetMorphologicalArea(int32 distanceBack, int32 distanceForward, float heightBack, float heightForward)
+	{
+		MorphologicalArea area;
+
+		if (heightBack == 0.0f && heightForward == 0.0f)
+		{
+			return area;
+		}
+
+		float xBack = -(float)(distanceBack > 0 ? distanceBack : 0);
+		float xForward = 1.0f + (float)(distanceForward > 0 ? distanceForward : 0);
+
+		if (heightBack * heightForward > 0.0f)
+		{
+			// A U shape: down to 0 at the middle of the edge and back up
+			float middle = 0.5f * (xBack + xForward);
+			AddClippedSegmentArea(xBack, heightBack, middle, 0.0f, area);
+			AddClippedSegmentArea(middle, 0.0f, xForward, heightForward, area);
+		}
+		else
+		{
+			// An L or Z shape: straight from end to end
+			AddClippedSegmentArea(xBack, heightBack, xForward, heightForward, area);
+		}
+
+		return area;
+	}
+
+	bool IsFxaaEdge(float lumaRange, float maxLuma, float edgeThreshold, float edgeThresholdMin)
+	{
+		float relative = maxLuma * edgeThreshold;
+		float threshold = relative > edgeThresholdMin ? relative : edgeThresholdMin;
+		return lumaRange >= threshold;
+	}
+
+	float GetFxaaSubpixelBlend(float lumaAverage, float lumaCentre, float lumaRange, float subpixelQuality)
+	{
+		if (!(lumaRange > 0.0f))
+		{
+			return 0.0f;
+		}
+
+		float a = fabsf(lumaAverage - lumaCentre) / lumaRange;
+		a = a < 0.0f ? 0.0f : (a > 1.0f ? 1.0f : a);
+		float b = a * a * (3.0f - 2.0f * a);
+		return b * b * subpixelQuality;
+	}
+
+	float GetFxaaEdgeBlend(float distanceNegative, float distancePositive, bool isNearerEndAStep)
+	{
+		float length = distanceNegative + distancePositive;
+
+		if (!isNearerEndAStep || !(length > 0.0f))
+		{
+			return 0.0f;
+		}
+
+		float nearer = distanceNegative < distancePositive ? distanceNegative : distancePositive;
+		return 0.5f - nearer / length;
+	}
+}
+
+namespace Rococo::Maths::RenderScale
+{
+	using Rococo::Graphics::ERenderScale;
+
+	int32 GetDivisor(ERenderScale scale)
+	{
+		switch (scale)
+		{
+		case ERenderScale::Half:
+			return 2;
+		case ERenderScale::Full:
+		default:
+			return 1;
+		}
+	}
+
+	ERenderScale GetValidScale(ERenderScale scale)
+	{
+		return scale == ERenderScale::Half ? ERenderScale::Half : ERenderScale::Full;
+	}
+
+	Vec2i GetSceneSpan(Vec2i outputSpan, ERenderScale scale)
+	{
+		// The divisor is at least 1, so GetTargetSpan does not throw. It rounds up, so a span of 1 stays 1
+		return AmbientOcclusion::GetTargetSpan(outputSpan, GetDivisor(scale));
+	}
+
+	Vec2i GetScenePixel(Vec2i outputPixel, Vec2i outputSpan, Vec2i sceneSpan)
+	{
+		if (outputSpan.x <= 0 || outputSpan.y <= 0 || sceneSpan.x <= 0 || sceneSpan.y <= 0)
+		{
+			Throw(0, "%s: the output span %d x %d and the scene span %d x %d must be positive", __ROCOCO_FUNCTION__, outputSpan.x, outputSpan.y, sceneSpan.x, sceneSpan.y);
+		}
+
+		// 64 bit integers, so that the product of a large span and a large pixel cannot overflow
+		int64 x = ((2LL * outputPixel.x + 1) * sceneSpan.x) / (2LL * outputSpan.x);
+		int64 y = ((2LL * outputPixel.y + 1) * sceneSpan.y) / (2LL * outputSpan.y);
+
+		// Floor division for negative positions, which are off the screen and clamp to 0
+		if (outputPixel.x < 0) x = 0;
+		if (outputPixel.y < 0) y = 0;
+
+		if (x > sceneSpan.x - 1) x = sceneSpan.x - 1;
+		if (y > sceneSpan.y - 1) y = sceneSpan.y - 1;
+
+		return Vec2i{ (int32)x, (int32)y };
+	}
+
+	Vec2 GetOutputPosition(Vec2i scenePixel, Vec2i outputSpan, Vec2i sceneSpan)
+	{
+		if (outputSpan.x <= 0 || outputSpan.y <= 0 || sceneSpan.x <= 0 || sceneSpan.y <= 0)
+		{
+			Throw(0, "%s: the output span %d x %d and the scene span %d x %d must be positive", __ROCOCO_FUNCTION__, outputSpan.x, outputSpan.y, sceneSpan.x, sceneSpan.y);
+		}
+
+		return Vec2{ ((float)scenePixel.x + 0.5f) * (float)outputSpan.x / (float)sceneSpan.x, ((float)scenePixel.y + 0.5f) * (float)outputSpan.y / (float)sceneSpan.y };
+	}
+}
+
+namespace Rococo::Maths::Shadows
+{
+	float GetShadowFilterWeight(int32 offset, float fraction, int32 radius)
+	{
+		if (radius < 0)
+		{
+			radius = 0;
+		}
+
+		float f = fraction < 0.0f ? 0.0f : (fraction > 1.0f ? 1.0f : fraction);
+
+		if (offset == -radius)
+		{
+			return 1.0f - f;
+		}
+
+		if (offset == radius + 1)
+		{
+			return f;
+		}
+
+		return (offset > -radius && offset <= radius) ? 1.0f : 0.0f;
+	}
+
+	float GetShadowTexelWorldSize(float distance, float fovRadians, int32 mapSize)
+	{
+		if (mapSize <= 0)
+		{
+			return 0.0f;
+		}
+
+		return 2.0f * distance * tanf(0.5f * fovRadians) / (float)mapSize;
+	}
+
+	int32 GetShadowMapSize(int32 requestedSize)
+	{
+		int32 size = requestedSize < (int32)MIN_SHADOW_MAP_SIZE ? (int32)MIN_SHADOW_MAP_SIZE : (requestedSize > (int32)MAX_SHADOW_MAP_SIZE ? (int32)MAX_SHADOW_MAP_SIZE : requestedSize);
+		return size - size % 256;
+	}
+}
+
+namespace Rococo::Maths::ReflectionCube
+{
+	static int32 ClampInt(int32 x, int32 low, int32 high)
+	{
+		return x < low ? low : (x > high ? high : x);
+	}
+
+	static float ClampFloat(float x, float low, float high)
+	{
+		return x < low ? low : (x > high ? high : x);
+	}
+
+	void ClampSettings(IN OUT Graphics::ReflectionCubeSettings& s)
+	{
+		Graphics::ReflectionCubeSettings defaults;
+
+		int32 span = ClampInt(s.faceSpan, MIN_FACE_SPAN, MAX_FACE_SPAN);
+		int32 powerOfTwo = MIN_FACE_SPAN;
+		while (powerOfTwo * 2 <= span)
+		{
+			powerOfTwo *= 2;
+		}
+		s.faceSpan = powerOfTwo;
+
+		s.facesPerFrame = ClampInt(s.facesPerFrame, 1, FACE_COUNT);
+		s.framesPerUpdate = ClampInt(s.framesPerUpdate, 1, MAX_FRAMES_PER_UPDATE);
+
+		if (!isfinite(s.nearPlane)) s.nearPlane = defaults.nearPlane;
+		if (!isfinite(s.farPlane)) s.farPlane = defaults.farPlane;
+
+		s.nearPlane = ClampFloat(s.nearPlane, 0.01f, 10.0f);
+		s.farPlane = ClampFloat(s.farPlane, s.nearPlane + 1.0f, 10000.0f);
+	}
+
+	int32 GetFacesToDraw(int64 frameIndex, int32 facesPerFrame, int32 framesPerUpdate, OUT int32 (&faces)[FACE_COUNT])
+	{
+		int32 count = ClampInt(facesPerFrame, 1, FACE_COUNT);
+		int64 interval = ClampInt(framesPerUpdate, 1, MAX_FRAMES_PER_UPDATE);
+		int64 frame = frameIndex < 0 ? 0 : frameIndex;
+
+		if (frame % interval != 0)
+		{
+			return 0;
+		}
+
+		int64 update = frame / interval;
+		int32 first = (int32)((update * count) % FACE_COUNT);
+
+		for (int32 i = 0; i < count; i++)
+		{
+			faces[i] = (first + i) % FACE_COUNT;
+		}
+
+		return count;
+	}
+
+	// The direction of (u, v) of a face in cube space, by the D3D11 (and OpenGL) layout of the faces of a cube, which is left handed
+	static Vec3 GetCubeSpaceDirection(int32 faceIndex, float u, float v)
+	{
+		switch (faceIndex)
+		{
+		case 0: return Vec3{ 1.0f, -v, -u };
+		case 1: return Vec3{ -1.0f, -v, u };
+		case 2: return Vec3{ u, 1.0f, v };
+		case 3: return Vec3{ u, -1.0f, -v };
+		case 4: return Vec3{ u, -v, 1.0f };
+		case 5: return Vec3{ -u, -v, -1.0f };
+		default:
+			Throw(0, "%s: face index %d is not 0 to 5", __ROCOCO_FUNCTION__, faceIndex);
+		}
+	}
+
+	// SampleEnvironment looks up world direction (x, y, z) at cube direction (x, z, y), so the world direction of cube direction c is (c.x, c.z, c.y). Unnormalized
+	static Vec3 GetWorldDirectionUnnormalized(int32 faceIndex, float u, float v)
+	{
+		Vec3 c = GetCubeSpaceDirection(faceIndex, u, v);
+		return Vec3{ c.x, c.z, c.y };
+	}
+
+	Vec3 GetFaceDirection(int32 faceIndex, float u, float v)
+	{
+		Vec3 w = GetWorldDirectionUnnormalized(faceIndex, u, v);
+		return w * (1.0f / Length(w));
+	}
+
+	void GetFaceCamera(int32 faceIndex, cr_vec3 eye, float nearPlane, float farPlane, OUT Graphics::ReflectionFaceCamera& camera)
+	{
+		if (!(nearPlane > 0) || !(farPlane > nearPlane))
+		{
+			Throw(0, "%s: the near plane %g and far plane %g must satisfy 0 < near < far", __ROCOCO_FUNCTION__, nearPlane, farPlane);
+		}
+
+		// The world directions of the centre of the face and of a step of 1 in u and in v. Each is a unit axis of the world
+		Vec3 forward = GetWorldDirectionUnnormalized(faceIndex, 0, 0);
+		Vec3 right = GetWorldDirectionUnnormalized(faceIndex, 1.0f, 0) - forward;
+		Vec3 up = forward - GetWorldDirectionUnnormalized(faceIndex, 0, 1.0f);
+
+		// The camera looks down its -Z axis, with +X to the right and +Y up. The swizzle of the cube space, a reflection, undoes the left handedness of the face layout, so (right, up, -forward) is right handed
+		Matrix4x4& w = camera.worldToCamera;
+		w.row0 = Vec4{ right.x, right.y, right.z, -Dot(right, eye) };
+		w.row1 = Vec4{ up.x, up.y, up.z, -Dot(up, eye) };
+		w.row2 = Vec4{ -forward.x, -forward.y, -forward.z, Dot(forward, eye) };
+		w.row3 = Vec4{ 0, 0, 0, 1.0f };
+
+		camera.cameraToScreen = Matrix4x4::GetRHProjectionMatrix(Degrees{ 90.0f }, 1.0f, nearPlane, farPlane);
+		camera.worldToScreen = camera.cameraToScreen * camera.worldToCamera;
+		camera.eye = eye;
+		camera.forward = forward;
+		camera.faceIndex = faceIndex;
+		camera.nearPlane = nearPlane;
+		camera.farPlane = farPlane;
+	}
+}
+
+namespace Rococo::Maths::Particles
+{
+	uint32 ParticleHash(uint32 x)
+	{
+		uint32 state = x * 747796405u + 2891336453u;
+		uint32 word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+		return (word >> 22u) ^ word;
+	}
+
+	float ToUnitFloat(uint32 hash)
+	{
+		return (float)(hash >> 8) * (1.0f / 16777216.0f);
+	}
+
+	// The phases of the six trigonometric terms of an octave of the curl noise potential
+	static void GetCurlPhases(float phase, float phases[6])
+	{
+		phases[0] = phase;
+		phases[1] = 0.71f * phase + 1.7f;
+		phases[2] = 0.83f * phase + 2.9f;
+		phases[3] = 1.13f * phase + 0.4f;
+		phases[4] = 0.67f * phase + 4.1f;
+		phases[5] = 0.97f * phase + 5.3f;
+	}
+
+	// One octave: the potential (A(y,z), B(z,x), C(x,y)) with A = sin(y + a) cos(1.3z + b), B = sin(1.1z + c) cos(0.9x + d), C = sin(1.2x + e) cos(1.05y + f)
+	static Vec3 CurlOctavePotential(cr_vec3 q, float phase)
+	{
+		float ph[6];
+		GetCurlPhases(phase, ph);
+		return Vec3
+		{
+			sinf(q.y + ph[0]) * cosf(1.3f * q.z + ph[1]),
+			sinf(1.1f * q.z + ph[2]) * cosf(0.9f * q.x + ph[3]),
+			sinf(1.2f * q.x + ph[4]) * cosf(1.05f * q.y + ph[5])
+		};
+	}
+
+	// The curl of CurlOctavePotential, (dC/dy - dB/dz, dA/dz - dC/dx, dB/dx - dA/dy)
+	static Vec3 CurlOctave(cr_vec3 q, float phase)
+	{
+		float ph[6];
+		GetCurlPhases(phase, ph);
+
+		float ya = q.y + ph[0], zb = 1.3f * q.z + ph[1], zc = 1.1f * q.z + ph[2], xd = 0.9f * q.x + ph[3], xe = 1.2f * q.x + ph[4], yf = 1.05f * q.y + ph[5];
+
+		return Vec3
+		{
+			-1.05f * sinf(xe) * sinf(yf) - 1.1f * cosf(zc) * cosf(xd),
+			-1.3f * sinf(ya) * sinf(zb) - 1.2f * cosf(xe) * cosf(yf),
+			-0.9f * sinf(zc) * sinf(xd) - cosf(ya) * cosf(zb)
+		};
+	}
+
+	// The second octave is at 2.07 times the frequency, offset and with its own phase, and half the amplitude of potential. The sum is halved
+	static const float CURL_OCTAVE2_FREQUENCY = 2.07f;
+	static const Vec3 CURL_OCTAVE2_OFFSET{ 5.2f, 1.3f, 7.7f };
+
+	Vec3 GetCurlNoisePotential(cr_vec3 p, float phase)
+	{
+		Vec3 q2 = p * CURL_OCTAVE2_FREQUENCY + CURL_OCTAVE2_OFFSET;
+		return 0.5f * (CurlOctavePotential(p, phase) + 0.5f * CurlOctavePotential(q2, 1.31f * phase + 3.0f));
+	}
+
+	Vec3 GetCurlNoise(cr_vec3 p, float phase)
+	{
+		Vec3 q2 = p * CURL_OCTAVE2_FREQUENCY + CURL_OCTAVE2_OFFSET;
+		return 0.5f * (CurlOctave(p, phase) + (0.5f * CURL_OCTAVE2_FREQUENCY) * CurlOctave(q2, 1.31f * phase + 3.0f));
+	}
+
+	Vec3 GetForceFieldAcceleration(const ForceField& field, cr_vec3 p)
+	{
+		if (field.radius <= 0)
+		{
+			return Vec3{ 0,0,0 };
+		}
+
+		Vec3 toCentre = field.centre - p;
+		float r = sqrtf(LengthSq(toCentre));
+		if (r >= field.radius)
+		{
+			return Vec3{ 0,0,0 };
+		}
+
+		float fade = 1.0f - r / field.radius;
+		fade *= fade;
+
+		float softR = r > field.softening ? r : field.softening;
+		Vec3 a = softR > 0 ? toCentre * (field.strength * fade / softR) : Vec3{ 0,0,0 };
+
+		Vec3 fromCentre = -toCentre;
+		Vec3 perpendicular = fromCentre - field.axis * Dot(fromCentre, field.axis);
+		float rp = sqrtf(LengthSq(perpendicular));
+		if (rp > 1.0e-6f)
+		{
+			a += Cross(field.axis, perpendicular) * (field.swirl * fade / rp);
+		}
+
+		a += field.axis * (field.axialPull * fade);
+		return a;
+	}
+
+	Vec3 GetParticleAcceleration(const ParticleState& p, const ParticlePhysics& physics, const ForceField* fields, uint32 nFields, float time)
+	{
+		Vec3 a = physics.gravity;
+		a.z += physics.buoyancy * p.heat;
+
+		if (physics.turbulence != 0)
+		{
+			a += GetCurlNoise(p.position * physics.turbulenceScale, time * physics.turbulenceSpeed) * physics.turbulence;
+		}
+
+		if (physics.attractorForce != 0)
+		{
+			Vec3 toAttractor = physics.attractor - p.position;
+			float lenSq = LengthSq(toAttractor);
+			if (lenSq > 1.0e-12f)
+			{
+				Vec3 dir = toAttractor * (1.0f / sqrtf(lenSq));
+				if (physics.flags & PARTICLE_HORIZONTAL_ATTRACTOR)
+				{
+					dir.z = 0;
+				}
+
+				a += dir * physics.attractorForce;
+			}
+		}
+
+		if (fields)
+		{
+			for (uint32 i = 0; i < nFields && i < MAX_FORCE_FIELDS; i++)
+			{
+				if (physics.fieldMask & (1u << i))
+				{
+					a += GetForceFieldAcceleration(fields[i], p.position);
+				}
+			}
+		}
+
+		return a;
+	}
+
+	bool CollideWithPlane(Vec3& position, Vec3& velocity, cr_vec3 normal, float d, float restitution, float friction)
+	{
+		float height = Dot(normal, position) + d;
+		if (height >= 0)
+		{
+			return false;
+		}
+
+		position -= normal * height;
+
+		float vn = Dot(normal, velocity);
+		if (vn < 0)
+		{
+			Vec3 tangential = velocity - normal * vn;
+			velocity = tangential * (1.0f - friction) - normal * (vn * restitution);
+		}
+
+		return true;
+	}
+
+	void IntegrateParticle(ParticleState& p, const ParticlePhysics& physics, const ForceField* fields, uint32 nFields, float time, float dt)
+	{
+		Vec3 a = GetParticleAcceleration(p, physics, fields, nFields, time);
+
+		Vec3 relative = p.velocity - physics.wind;
+		float drag = physics.linearDrag + physics.quadraticDrag * sqrtf(LengthSq(relative));
+		p.velocity = physics.wind + (relative + a * dt) * (1.0f / (1.0f + drag * dt));
+
+		p.position += p.velocity * dt;
+		p.heat *= expf(-physics.heatDecay * dt);
+		p.age += dt;
+		p.rotation += p.spin * dt;
+
+		if (physics.flags & PARTICLE_COLLIDE_GROUND)
+		{
+			CollideWithPlane(p.position, p.velocity, Vec3{ 0, 0, 1 }, -physics.groundHeight, physics.restitution, physics.friction);
+		}
+	}
+
+	void GetOrthonormalBasis(cr_vec3 n, Vec3& tangent, Vec3& bitangent)
+	{
+		float sign = n.z >= 0 ? 1.0f : -1.0f;
+		float a = -1.0f / (sign + n.z);
+		float b = n.x * n.y * a;
+		tangent = Vec3{ 1.0f + sign * n.x * n.x * a, sign * b, -sign * n.x };
+		bitangent = Vec3{ b, sign + n.y * n.y * a, -n.y };
+	}
+
+	Vec3 GetConeDirection(cr_vec3 axis, float cosHalfAngle, float u1, float u2)
+	{
+		float z = 1.0f - u1 * (1.0f - cosHalfAngle);
+		float r = sqrtf(max(0.0f, 1.0f - z * z));
+		float phi = 6.28318530718f * u2;
+
+		Vec3 t, b;
+		GetOrthonormalBasis(axis, t, b);
+		return t * (r * cosf(phi)) + b * (r * sinf(phi)) + axis * z;
+	}
+
+	Vec3 GetPointInBall(float u1, float u2, float u3)
+	{
+		return GetConeDirection(Vec3{ 0,0,1 }, -1.0f, u1, u2) * cbrtf(u3);
+	}
+
+	float GetRelativeLifeLeft(float age, float lifeSpan)
+	{
+		if (lifeSpan <= 0)
+		{
+			return 0;
+		}
+
+		float t = 1.0f - age / lifeSpan;
+		return t < 0 ? 0 : (t > 1.0f ? 1.0f : t);
+	}
+
+	static SpectrumSample ToSample(const SpectrumKey& key)
+	{
+		return SpectrumSample{ key.colour, key.sizeScale, key.emissive };
+	}
+
+	SpectrumSample EvaluateSpectrum(const SpectrumKey* keys, uint32 nKeys, float relativeLifeLeft)
+	{
+		if (keys == nullptr || nKeys == 0)
+		{
+			return SpectrumSample{ RGBA(1.0f, 1.0f, 1.0f, 1.0f), 1.0f, 1.0f };
+		}
+
+		if (relativeLifeLeft <= keys[0].relativeLifeLeft)
+		{
+			return ToSample(keys[0]);
+		}
+
+		for (uint32 i = 0; i + 1 < nKeys; i++)
+		{
+			const SpectrumKey& left = keys[i];
+			const SpectrumKey& right = keys[i + 1];
+			if (relativeLifeLeft < right.relativeLifeLeft)
+			{
+				float span = right.relativeLifeLeft - left.relativeLifeLeft;
+				float f = span > 0 ? (relativeLifeLeft - left.relativeLifeLeft) / span : 0.0f;
+				return SpectrumSample
+				{
+					RGBA(Lerp(left.colour.red, right.colour.red, f), Lerp(left.colour.green, right.colour.green, f), Lerp(left.colour.blue, right.colour.blue, f), Lerp(left.colour.alpha, right.colour.alpha, f)),
+					Lerp(left.sizeScale, right.sizeScale, f),
+					Lerp(left.emissive, right.emissive, f)
+				};
+			}
+		}
+
+		return ToSample(keys[nKeys - 1]);
+	}
+
+	float GetSoftParticleFade(float sceneDepth, float particleDepth, float softDistance)
+	{
+		float gap = sceneDepth - particleDepth;
+		if (softDistance <= 0)
+		{
+			return gap > 0 ? 1.0f : 0.0f;
+		}
+
+		float f = gap / softDistance;
+		return f < 0 ? 0 : (f > 1.0f ? 1.0f : f);
+	}
+
+	uint32 TakeEmissionCount(float& accumulator, float ratePerSecond, float dt)
+	{
+		if (ratePerSecond <= 0 || dt <= 0)
+		{
+			return 0;
+		}
+
+		accumulator += ratePerSecond * dt;
+		float whole = floorf(accumulator);
+		accumulator -= whole;
+		return (uint32)whole;
+	}
+
+	uint32 GetEmitBudget(uint32 requested, uint32 deadCount)
+	{
+		return requested < deadCount ? requested : deadCount;
+	}
+
+	uint32 GetThreadGroupCount(uint32 count, uint32 groupSize)
+	{
+		return groupSize == 0 ? 0 : (count + groupSize - 1) / groupSize;
+	}
+
+	uint32 GetParticleCapacity(int32 requested)
+	{
+		int64 n = requested;
+		if (n < MIN_PARTICLE_CAPACITY) n = MIN_PARTICLE_CAPACITY;
+		if (n > MAX_PARTICLE_CAPACITY) n = MAX_PARTICLE_CAPACITY;
+		n = ((n + THREAD_GROUP_SIZE - 1) / THREAD_GROUP_SIZE) * THREAD_GROUP_SIZE;
+		return (uint32)n;
+	}
+
+	size_t EstimateParticleMemory(uint32 capacity)
+	{
+		// The particle (64 bytes), its dead list entry (4), its entries in the two alive lists (8) and in the two draw lists, of 32 byte GPUParticleDraw (64)
+		return (size_t)capacity * (sizeof(ParticleState) + 4 + 8 + 64);
+	}
+}
+
+namespace Rococo::Maths::Fluid
+{
+	static float ClampFinite(float x, float low, float high, float fallback)
+	{
+		if (!isfinite(x)) return fallback;
+		return x < low ? low : (x > high ? high : x);
+	}
+
+	void ClampSettings(IN OUT Graphics::FluidSettings& s)
+	{
+		Graphics::FluidSettings defaults;
+		s.rippleScale = ClampFinite(s.rippleScale, 0.05f, 50.0f, defaults.rippleScale);
+		s.rippleDetail = ClampFinite(s.rippleDetail, 1.0f, 16.0f, defaults.rippleDetail);
+		s.rippleSpeed = ClampFinite(s.rippleSpeed, 0.0f, 10.0f, defaults.rippleSpeed);
+		s.rippleDirectionDegrees = isfinite(s.rippleDirectionDegrees) ? fmodf(s.rippleDirectionDegrees, 360.0f) : defaults.rippleDirectionDegrees;
+		s.rippleStrength = ClampFinite(s.rippleStrength, 0.0f, 4.0f, defaults.rippleStrength);
+		s.fresnelPower = ClampFinite(s.fresnelPower, 1.0f, 16.0f, defaults.fresnelPower);
+		s.fresnelF0 = ClampFinite(s.fresnelF0, 0.0f, 1.0f, defaults.fresnelF0);
+		s.absorption = ClampFinite(s.absorption, 0.0f, 100.0f, defaults.absorption);
+		s.refraction = ClampFinite(s.refraction, 0.0f, 1.0f, defaults.refraction);
+		s.gloss = ClampFinite(s.gloss, 0.0f, 1.0f, defaults.gloss);
+		s.reflectionRoughness = ClampFinite(s.reflectionRoughness, 0.0f, 1.0f, defaults.reflectionRoughness);
+		s.refractionOffset = ClampFinite(s.refractionOffset, 0.0f, 0.5f, defaults.refractionOffset);
+		s.maxRefractionOffset = ClampFinite(s.maxRefractionOffset, 0.0f, 0.25f, defaults.maxRefractionOffset);
+		s.specularPower = ClampFinite(s.specularPower, 16.0f, 4096.0f, defaults.specularPower);
+		s.specularStrength = ClampFinite(s.specularStrength, 0.0f, 10.0f, defaults.specularStrength);
+	}
+
+	static Vec4 GetRippleLayer(float cellsPerMetre, float metresPerSecond, float degrees, float slope)
+	{
+		float radians = degrees * 3.14159265358979f / 180.0f;
+		float cellsPerSecond = cellsPerMetre * metresPerSecond;
+		return Vec4{ cosf(radians) * cellsPerSecond, sinf(radians) * cellsPerSecond, cellsPerMetre, slope };
+	}
+
+	void GetConstants(const Graphics::FluidSettings& settings, OUT Graphics::FluidConstants& c)
+	{
+		Graphics::FluidSettings s = settings;
+		ClampSettings(s);
+
+		c.coarseRipples = GetRippleLayer(s.rippleScale, s.rippleSpeed, s.rippleDirectionDegrees, s.rippleStrength);
+		c.fineRipples = GetRippleLayer(s.rippleScale * s.rippleDetail, 0.7f * s.rippleSpeed, s.rippleDirectionDegrees + 100.0f, 0.5f * s.rippleStrength);
+		c.surface = Vec4{ s.fresnelPower, s.fresnelF0, s.gloss, s.absorption };
+		c.path = Vec4{ s.refraction, 1.0f / REFRACTIVE_INDEX, MIN_PATH_COSINE, 0.0f };
+		c.forward = Vec4{ s.reflectionRoughness, s.refractionOffset, s.maxRefractionOffset, s.specularPower };
+		c.highlights = Vec4{ s.specularStrength, 0.0f, 0.0f, 0.0f };
+	}
+
+	float WrapShaderTime(double seconds)
+	{
+		if (!isfinite(seconds) || seconds <= 0) return 0.0f;
+		float t = (float)fmod(seconds, (double)SHADER_TIME_PERIOD);
+		return t < (float)SHADER_TIME_PERIOD ? t : 0.0f;
+	}
+
+	static float Saturate(float x)
+	{
+		return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x);
+	}
+
+	float GetFresnel(float cosView, float F0, float power)
+	{
+		return F0 + (1.0f - F0) * powf(Saturate(1.0f - Saturate(cosView)), power);
+	}
+
+	float GetTransmittance(float cosView, float airToFluid, float depth, float absorption, float turbidity)
+	{
+		float c = Saturate(cosView);
+		float sinRefracted2 = airToFluid * airToFluid * (1.0f - c * c);
+		float cosRefracted = sqrtf(Saturate(1.0f - sinRefracted2));
+		float pathLength = (depth > 0.0f ? depth : 0.0f) / (cosRefracted > MIN_PATH_COSINE ? cosRefracted : MIN_PATH_COSINE);
+		return expf(-absorption * turbidity * pathLength);
+	}
+
+	float EncodeFresnel(float F)
+	{
+		return -0.5f - 0.5f * Saturate(F);
+	}
+
+	bool IsFluid(float normalW)
+	{
+		return normalW <= -0.25f;
+	}
+
+	float DecodeFresnel(float normalW)
+	{
+		return Saturate(-2.0f * normalW - 1.0f);
+	}
+
+	float GetDepthBehindFluid(float gBufferDepth)
+	{
+		// The sky's depth is exactly 1, see IsGBufferSky in g.api.hlsl
+		if (!isfinite(gBufferDepth) || gBufferDepth <= 0.0f || gBufferDepth == 1.0f)
+		{
+			return SKY_DEPTH;
+		}
+
+		return gBufferDepth < SKY_DEPTH ? gBufferDepth : SKY_DEPTH;
+	}
+
+	Vec2 GetRefractionOffset(Vec2 viewTilt, float offsetScale, float maxOffset, float thickness)
+	{
+		float k = offsetScale * Saturate(thickness);
+		float m = maxOffset > 0.0f ? maxOffset : 0.0f;
+		float u = viewTilt.x * k;
+		float v = -viewTilt.y * k;
+		u = u < -m ? -m : (u > m ? m : u);
+		v = v < -m ? -m : (v > m ? m : v);
+		return Vec2{ u, v };
+	}
+
+	bool IsRefractionSampleBehind(float surfaceDepth, float depthAtOffset)
+	{
+		return depthAtOffset >= surfaceDepth;
+	}
+
+	float GetViewPathLength(float surfaceDepth, float depthBehind, float eyeDistance)
+	{
+		float thickness = depthBehind - surfaceDepth;
+		if (!(thickness > 0.0f))
+		{
+			return 0.0f;
+		}
+
+		float stretch = eyeDistance / (surfaceDepth > 1.0e-4f ? surfaceDepth : 1.0e-4f);
+		return thickness * (stretch > 1.0f ? stretch : 1.0f);
+	}
+
+	float GetAbsorption(float pathLength, float absorption, float turbidity)
+	{
+		float path = pathLength > 0.0f ? pathLength : 0.0f;
+		return expf(-absorption * Saturate(turbidity) * path);
 	}
 }

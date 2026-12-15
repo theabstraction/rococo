@@ -16,32 +16,40 @@ namespace Rococo
 
 namespace Rococo::Graphics
 {
-	class MaterialId
+	ROCOCO_ID(IdSprite, int32, 0);
+
+	template<class T>
+	class GPU_ENTITY_ID
 	{		
 	private:
 		// The value is a float, because it is passed to GPU shaders that generally do not have raw int values
 		float value = 0.0f; 
 
 	public:
-		MaterialId()
+		GPU_ENTITY_ID<T>()
 		{
 
 		}
 
-		MaterialId(const MaterialId& id)
+		GPU_ENTITY_ID<T>(const GPU_ENTITY_ID<T>& id)
 		{
 			this->value = id.value;
 		}
 
-		MaterialId operator = (MaterialId id)
+		GPU_ENTITY_ID<T> operator = (GPU_ENTITY_ID<T> id)
 		{
 			this->value = id.value;
 			return id;
 		}
 
-		explicit MaterialId(int materialIndex)
+		explicit GPU_ENTITY_ID<T>(int index)
 		{
-			value = float(materialIndex);
+			value = float(index);
+		}
+
+		explicit GPU_ENTITY_ID<T>(float index)
+		{
+			value = index;
 		}
 
 		float ToFloat() const
@@ -59,4 +67,12 @@ namespace Rococo::Graphics
 			return value;
 		}
 	};
+
+	struct MaterialIdProxy;
+	using MaterialId = GPU_ENTITY_ID<MaterialIdProxy>;
+
+	struct TextureSliceProxy;
+	using TextureSliceId = GPU_ENTITY_ID<TextureSliceProxy>;
+
+	struct MaterialVertexData;
 }

@@ -20,7 +20,7 @@
 
 (struct Sprite
 	(IString filename)
-	(BitmapLocation location)
+	(IdSprite spriteId)
 	(Bool facingRight)
 )
 	
@@ -100,9 +100,9 @@
 
 (struct Cloud
 	(Vec2 position)
-	(Int32 alignment)
+	(AlignmentFlags alignment)
 	(Float32 scale)
-	(Int32 colour)
+	(RGBAb colour)
 	(RGBA baseColour)
 	(Vec2 velocity)
 )
@@ -177,20 +177,22 @@
 		(this.largeStars.Push s)
 	)
 	
-	(Int32 alignMirror = (#AlignmentFlagsMirror))
-	(Int32 alignFlip = (#AlignmentFlagsFlip))
+	(AlignmentFlags alignMirror = .Mirror)
+	(AlignmentFlags alignFlip = .Flip)
+	
+	(RGBAb white = 0xFFFFFFFF)
 	
 	(for (i = 0)(i < 150)(i += 1)
-		(Cloud cloud = (-1000 -1000) 0 0 0xFFFFFFFF (1 1 1 1)(0 0))
+		(Cloud cloud = (-1000 -1000) .None 0 white (1 1 1 1)(0 0))
 		
-		(cloud.alignment = 0)
+		(cloud.alignment = .None)
 		
 		(if ((AnyFloat 0 1) > 0.5)
-			(cloud.alignment += alignMirror)
+			(cloud.alignment |= alignMirror)
 		)
 		
 		(if ((AnyFloat 0 1) > 0.5)
-			(cloud.alignment += alignFlip)
+			(cloud.alignment |= alignFlip)
 		)
 		
 		
@@ -204,16 +206,16 @@
 	)
 	
 	(for (i = 0)(i < 150)(i += 1)
-		(Cloud cloud = (-1000 -1000) 0 0 0xFFFFFFFF (1 1 1 1)(0 0))
+		(Cloud cloud = (-1000 -1000) .None 0 0xFFFFFFFF (1 1 1 1)(0 0))
 		
-		(cloud.alignment = 0)
+		(cloud.alignment = .None)
 		
 		(if ((AnyFloat 0 1) > 0.5)
-			(cloud.alignment += alignMirror)
+			(cloud.alignment |= alignMirror)
 		)
 		
 		(if ((AnyFloat 0 1) > 0.5)
-			(cloud.alignment += alignFlip)
+			(cloud.alignment |= alignFlip)
 		)
 		
 		(cloud.baseColour.a = AnyFloat 0.05 0.1)
@@ -238,19 +240,19 @@
 )
 
 (function InitSprite (IEngine engine)(Sprite bmp)-> :
-	(engine.GetSpriteSpec bmp.filename bmp.location)
+	(engine.FindSprite bmp.filename -> bmp.spriteId)
 )
 
 (archetype Harrier.OnEntity (Entity e)->)
 
 (function DrawPlayer (World w)(IGui gui) -> :
-	(Int32 alignmentFlags = 0) // centred
+	(AlignmentFlags alignmentFlags = .None) // centred
 	
 	(if (not w.playerFacesRight)
-		(alignmentFlags = (#AlignmentFlagsMirror))
+		(alignmentFlags = .Mirror)
 	)
 	
-	(gui.DrawSprite w.player.screenPosition alignmentFlags w.player.image.location)
+	(gui.DrawSprite w.player.screenPosition alignmentFlags w.player.image.spriteId)
 )
 
 (function RenderLives (Entity player)(IGui g)(Float32 count)-> :
@@ -267,7 +269,7 @@
 		(Float32 bottom = y + 30)
 
 		(Rectf rect = x y right bottom)
-		(g.StretchSprite rect player.image.location)
+		(g.StretchSprite rect player.image.spriteId)
 	)
 )
 
@@ -280,7 +282,7 @@
 	(rect.top += centre.y)
 )
 
-(function GetRowColour (Float32 z) -> (Int32 colour):
+(function GetRowColour (Float32 z) -> (RGBAb colour):
 	(Float32 f = (1 - (z / 1600)))
 	(RGBA c = 0 0.5 1.0 f)
 	(MHost.Graphics.ToRGBAb c -> colour)
@@ -290,8 +292,8 @@
 	(Vec2 s)
 	(gc.GetScreenSpan s)
 	
-	(Int32 topRowColour = (GetRowColour topLeftWorldPosition.y))
-	(Int32 bottomRowColour = (GetRowColour (topLeftWorldPosition.y - s.y)))
+	(RGBAb topRowColour = (GetRowColour topLeftWorldPosition.y))
+	(RGBAb bottomRowColour = (GetRowColour (topLeftWorldPosition.y - s.y)))
 	
 	(GuiQuad quad = 
 		((0     0)((0 0) 0)(1 0 0 0) topRowColour)
@@ -310,8 +312,8 @@
 	(Float32 y0 = (topLeftWorldPosition.y - 300))
 	(Float32 y1 = s.y)
 	
-	(Int32 horizonColour = 0xFF00FF00)
-	(Int32 nearColour = 0xFF006000)
+	(RGBAb horizonColour = 0xFF00FF00)
+	(RGBAb nearColour = 0xFF006000)
 	
 	(GuiQuad quad = 
 		((0   y0)((0 0) 0)(1 0 0 0) horizonColour)
@@ -324,11 +326,11 @@
 )
 
 (function RenderSpace (World w) (IGui gc)-> :
-	(Int32 alignmentFlags = 0) // centred
+	(AlignmentFlags alignmentFlags = .None) // centred
 	
 	(Float32 y = (w.worldPosition.y - 800))
 	(Vec2 moonPos = 750 y)
-	(gc.DrawSprite moonPos alignmentFlags w.moon.location)
+	(gc.DrawSprite moonPos alignmentFlags w.moon.spriteId)
 	
 	(Vec2 pos)
 	(RGBA colourF32 = 1 1 1 0)
@@ -337,14 +339,14 @@
 		(pos.x = star.x)
 		(pos.y = (w.worldPosition.y - star.y))	
 		(colourF32.a = star.brightness * (AnyFloat 0.5 1.0))
-		(gc.DrawColouredSprite pos 0 w.starSmall.location 1.0 (MHost.Graphics.ToRGBAb colourF32))
+		(gc.DrawColouredSprite pos 0 w.starSmall.spriteId 1.0 (MHost.Graphics.ToRGBAb colourF32))
 	)
 	
 	(foreach star # w.largeStars
 		(pos.x = star.x)
 		(pos.y = w.worldPosition.y - star.y)	
 		(colourF32.a = star.brightness * (AnyFloat 0.5 1.0))
-		(gc.DrawColouredSprite pos 0 w.starLarge.location 1.0 (MHost.Graphics.ToRGBAb colourF32))
+		(gc.DrawColouredSprite pos 0 w.starLarge.spriteId 1.0 (MHost.Graphics.ToRGBAb colourF32))
 	)
 )
 
@@ -362,7 +364,7 @@
 	(#build infoLine "World - TopLeft: (" w.worldPosition.x ", " w.worldPosition.y ") ")  
 	
 	(Rectf rect = 0 0 w.screenSpan.x 40)
-	(gc.DrawText rect (#AlignmentFlagsLeft) infoLine 7 0xFFFFFFFF)
+	(gc.DrawText rect .Left infoLine 7 0xFFFFFFFF)
 )
 
 (method World.RenderGui (IGui gc) -> :
@@ -378,7 +380,7 @@
 		(Float32 y = ((this.playerPosition.y - c.position.y) + this.player.screenPosition.y))
 		(Vec2 cloudPosition = x y)
 		
-		(Int32 colour)
+		(RGBAb colour)
 		
 		(if (c.position.y < 1056)
 			(Float32 alpha = (1056 - c.position.y) / 256)
@@ -389,7 +391,7 @@
 			(colour = c.colour)
 		)
 			
-		(gc.DrawScaledColouredSprite cloudPosition c.alignment this.cloud.location 0.5 colour c.scale)
+		(gc.DrawScaledColouredSprite cloudPosition c.alignment this.cloud.spriteId 0.5 colour c.scale)
 	)
 	
 	(gc.SetGuiShaders "!shaders/compiled/gui.shadow.ps")
@@ -407,13 +409,13 @@
 	(Vec2 deltaEx = delta * deltaQuotient)
 	(Vec2 shadowPos = this.player.screenPosition + deltaEx)
 	
-	(Int32 alignmentFlags = 0) // centred
+	(AlignmentFlags alignmentFlags = .None) // centred
 	
 	(if (not this.playerFacesRight)
-		(alignmentFlags = (#AlignmentFlagsMirror))
+		(alignmentFlags = .Mirror)
 	)
 	
-	(gc.DrawScaledColouredSprite shadowPos alignmentFlags this.player.image.location 0.5 (MHost.Graphics.ToRGBAb shadowColour) alpha)
+	(gc.DrawScaledColouredSprite shadowPos alignmentFlags this.player.image.spriteId 0.5 (MHost.Graphics.ToRGBAb shadowColour) alpha)
 	
 	(gc.SetGuiShaders "")
 
@@ -426,7 +428,7 @@
 		(Float32 y = (this.playerPosition.y - c.position.y) + this.player.screenPosition.y)
 		(Vec2 cloudPosition = x y)
 		
-		(Int32 colour)
+		(RGBAb colour)
 		
 		(if (c.position.y < 1056)
 			(Float32 alpha = ((1056 - c.position.y) / 256))
@@ -437,7 +439,7 @@
 			(colour = c.colour)
 		)
 		
-		(gc.DrawScaledColouredSprite cloudPosition c.alignment this.cloud.location 0.5 colour c.scale)
+		(gc.DrawScaledColouredSprite cloudPosition c.alignment this.cloud.spriteId 0.5 colour c.scale)
 	)
 	
 	(gc.SetGuiShaders "")
@@ -536,21 +538,19 @@
 )
 
 (method World.Run -> :
-	(BitmapLocation defaultBmpLoc = (0 0 0 0) -1 (0 0))
-	
 	(this.playerDirection = 0 0)
 	(this.playerPosition = 500 150)
 	(this.worldPosition = 0 0)
 	(this.score = 0)
 	(this.lives = 3)
 	
-	(this.explosion = "!textures/mhost/harrier/explosion.tiff" defaultBmpLoc true)
-	(this.starSmall = "!textures/mhost/harrier/star.1.tiff" defaultBmpLoc true)
-	(this.starLarge = "!textures/mhost/harrier/star.3.tiff" defaultBmpLoc true)
-	(this.moon = "!textures/mhost/harrier/moon.tiff" defaultBmpLoc true)
-	(this.cloud = "!textures/mhost/harrier/cloud.tiff" defaultBmpLoc true)
+	(this.explosion = "!textures/mhost/harrier/explosion.tiff" 0 true)
+	(this.starSmall = "!textures/mhost/harrier/star.1.tiff" 0 true)
+	(this.starLarge = "!textures/mhost/harrier/star.3.tiff" 0 true)
+	(this.moon = "!textures/mhost/harrier/moon.tiff" 0 true)
+	(this.cloud = "!textures/mhost/harrier/cloud.tiff" 0 true)
 	
-	(this.player = (322 322) ("!textures/mhost/harrier/av-8b_facing_right.tiff" defaultBmpLoc true))
+	(this.player = (322 322) ("!textures/mhost/harrier/av-8b_facing_right.tiff" 0 true))
 	
 	(IEngine engine = this.engine)
 	
@@ -571,6 +571,9 @@
 	(ISpriteBuilder spriteBuilder (SpriteBuilder))
 	(spriteBuilder.Clear)
 	(spriteBuilder.AddEachSpriteInDirectory "!textures/mhost/harrier")
+	(spriteBuilder.LoadAllSprites)
+	(spriteBuilder.AddEachSpriteInDirectory "!textures/mhost/harrier")
+	(spriteBuilder.AddSprite "!textures/mhost/galaxians/explosion.tiff")
 	(spriteBuilder.LoadAllSprites)
 	
 	(IEngine engine (Engine))

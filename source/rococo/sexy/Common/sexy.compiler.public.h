@@ -280,8 +280,12 @@ namespace Rococo {
 		enum class StringBuilderFlags
 		{
 			None = 0, // Default
-			ThrowIfWouldTruncate = 1, // If set then attempting to write past the capacity of the builder throws an exception
-			Expandable = 2 // If set then the build algorithms may attempt to increase the buffer capacity when required
+			ThrowIfWouldTruncate = 1, // If set then attempting to write past the capacity of the builder throws an exception. Ignored by expandable builders until they reach the 1GB cap
+			Expandable = 2, // If set then appends grow the buffer (up to 1GB) rather than truncating. Set for builders made by NewStringBuilder
+			Pool64 = 4, // The header came from the string pool's 64 char free list, and its inline buffer follows the header. Set at creation, never changed
+			Pool260 = 8, // As Pool64, for the 260 char free list
+			Pool1024 = 16, // As Pool64, for the 1024 char free list
+			PoolMask = Pool64 | Pool260 | Pool1024
 		};
 
 
@@ -289,6 +293,8 @@ namespace Rococo {
 
 		struct IFastStringBuilderControl
 		{
+			// Ensures the capacity is at least sb.length + deltaLength, where deltaLength includes the nul terminator. Throws if the builder is not expandable,
+			// if the result would exceed 1GB, or if allocation fails. On failure the builder is left unchanged. The buffer pointer may change, so callers must not cache it
 			virtual void ExpandStringBuilder(struct FastStringBuilder& sb, size_t deltaLength) = 0;
 		};
 
@@ -327,14 +333,24 @@ namespace Rococo {
 			return (uint8*)&stub.pVTables[0];
 		}
 
+		DECLARE_ROCOCO_INTERFACE IArgument;
+
+		enum class ArgFlags: int
+		{
+			NONE = 0,
+			OUT_PARAMETER = 1,
+			CONST_PARAMETER = 2
+		};
+
 		ROCOCO_INTERFACE IArchetype
 		{
 			virtual cstr Name() const = 0;
 			virtual const int NumberOfOutputs() const = 0;
 			virtual const int NumberOfInputs() const = 0;
-			virtual const IStructure& GetArgument(int index) const = 0;
+			virtual const IStructure& GetArgumentType(int index) const = 0;
 			virtual cstr GetArgName(int index) const = 0;
 			virtual cstr GetDefaultValue(int index) const = 0;
+			virtual bool HasArgFlag (int index, ArgFlags flag) const = 0;
 			virtual const bool IsVirtualMethod() const = 0;
 			virtual const IStructure* GetGenericArg1(int index) const = 0;
 			virtual const void* Definition() const = 0;
@@ -354,6 +370,7 @@ namespace Rococo {
 			virtual const IFunction& Parent() const = 0;
 			virtual void* Userdata() const = 0;
 			virtual cstr GetDefaultValue() const = 0;
+			virtual bool IsInputForOutParameter() const = 0;
 		};
 
 		ROCOCO_INTERFACE IFunction : public IArchetype
@@ -406,46 +423,56 @@ namespace Rococo {
 
 		ROCOCO_INTERFACE IStructure
 		{
-			virtual [[nodiscard]] IPublicProgramObject& Object() const = 0;
-			virtual [[nodiscard]] cstr Name() const = 0;
-			virtual [[nodiscard]] const StructurePrototype& Prototype() const = 0;
-			virtual [[nodiscard]] const IModule& Module() const = 0;
+			[[nodiscard]] virtual IPublicProgramObject& Object() const = 0;
+			[[nodiscard]] virtual cstr Name() const = 0;
+			[[nodiscard]] virtual const StructurePrototype& Prototype() const = 0;
+			[[nodiscard]] virtual const IModule& Module() const = 0;
 
-			virtual [[nodiscard]] bool HasInterfaceMembers() const = 0;
-			virtual [[nodiscard]] bool IsPersistent() const = 0;
-			virtual [[nodiscard]] bool IsSealed() const = 0;
-			virtual [[nodiscard]] int MemberCount() const = 0;
-			virtual [[nodiscard]] const IMember& GetMember(int index) const = 0;
-			virtual [[nodiscard]] int SizeOfStruct() const = 0;
-			virtual [[nodiscard]] const SexyVarType VarType() const = 0;
-			virtual [[nodiscard]] const IArchetype* Archetype() const = 0;
-			virtual [[nodiscard]] bool IsResolved() const = 0;
-			virtual [[nodiscard]] int InterfaceCount() const = 0;
-			virtual [[nodiscard]] const IObjectInterface& GetInterface(int index) const = 0;
+			[[nodiscard]] virtual bool HasInterfaceMembers() const = 0;
+			[[nodiscard]] virtual bool IsPersistent() const = 0;
+			[[nodiscard]] virtual bool IsSealed() const = 0;
+			[[nodiscard]] virtual int MemberCount() const = 0;
+			[[nodiscard]] virtual const IMember& GetMember(int index) const = 0;
+			[[nodiscard]] virtual int SizeOfStruct() const = 0;
+			[[nodiscard]] virtual const SexyVarType VarType() const = 0;
+			[[nodiscard]] virtual const IArchetype* Archetype() const = 0;
+			[[nodiscard]] virtual bool IsResolved() const = 0;
+			[[nodiscard]] virtual int InterfaceCount() const = 0;
+			[[nodiscard]] virtual const IObjectInterface& GetInterface(int index) const = 0;
 
-			virtual [[nodiscard]] const ID_BYTECODE* GetVirtualTable(int interfaceIndex) const = 0;
-			virtual [[nodiscard]] ID_BYTECODE GetDestructorId() const = 0;
-			virtual [[nodiscard]] ID_BYTECODE AssignmentFunction() const = 0;
-			virtual [[nodiscard]] const Sex::ISExpression* Definition() const = 0;
-			virtual [[nodiscard]] const IFunction* Constructor() const = 0;
+			[[nodiscard]] virtual const ID_BYTECODE* GetVirtualTable(int interfaceIndex) const = 0;
+			[[nodiscard]] virtual ID_BYTECODE GetDestructorId() const = 0;
+			[[nodiscard]] virtual ID_BYTECODE AssignmentFunction() const = 0;
+			[[nodiscard]] virtual const Sex::ISExpression* Definition() const = 0;
+			[[nodiscard]] virtual const IFunction* Constructor() const = 0;
 
-			virtual [[nodiscard]] int32 AttributeCount() const = 0;
+			[[nodiscard]] virtual int32 AttributeCount() const = 0;
 
-			virtual [[nodiscard]] bool IsNullType() const = 0;
-			virtual [[nodiscard]] bool IsStrongType() const = 0;
+			[[nodiscard]] virtual bool IsNullType() const = 0;
+			[[nodiscard]] virtual bool IsStrongType() const = 0;
 
 			// Enumerate methods and cache the result permanently in the IStructure and return the result
-			virtual [[nodiscard]] int CountMethodsInDefiningModule() const = 0;
+			[[nodiscard]] virtual int CountMethodsInDefiningModule() const = 0;
 
 			// Enumerate methods and cache the result permanently in the IStructure and return the cached method reference
-			virtual [[nodiscard]] const IArchetype& GetMethodFromModule(int methodIndex) const = 0;
+			[[nodiscard]] virtual const IArchetype& GetMethodFromModule(int methodIndex) const = 0;
 
 			// Retrieve the ith attribute. isCustom is an out parameter, and is set to true if element 1 of the returned attributeDef was a system attribute
 			// System attributes are specified by using atomic tokens rather than string literals and are validated against the known list of system attributes.
-			virtual [[nodiscard]] Rococo::Sex::cr_sex GetAttributeDef(int32 index, bool& isCustom) const = 0;
+			[[nodiscard]] virtual Rococo::Sex::cr_sex GetAttributeDef(int32 index, bool& isCustom) const = 0;
 
 			// Retrieve the enum value, and return true, any problems and it returns false
-			virtual [[nodiscard]] bool TryGetEnumValue(cstr name, OUT int64& value) const = 0;
+			[[nodiscard]] virtual bool TryGetEnumValue(cstr name, OUT int64& value) const = 0;
+
+			// True if this is a strong type that declares enum values, e.g. (strong Day (Int32)) with (enum Day ...). Plain strong types, e.g. (strong Joules (Float64)), return false
+			[[nodiscard]] virtual bool IsEnumType() const = 0;
+
+			// True if this is an enum type (see IsEnumType) whose enum values are pairwise bitwise distinct, i.e (a & b) == 0 for every pair of names. A zero value is allowed.
+			// Types declared with (flags ...) are always flaggers. Types declared with (enum ...) are flaggers if their values happen to be distinct, e.g (Read 1) (Write 2) (Exec 4)
+			[[nodiscard]] virtual bool IsFlagger() const = 0;
+
+			// Invokes onEnum(value, name) for each enum value of the type, in declaration order. The name pointers persist for the lifetime of the structure
+			virtual void EnumerateEnums(ICallback<const int64, cstr>& onEnum) const = 0;
 		};
 
 		inline bool operator == (const IStructure& a, const IStructure& b) { return &a == &b; }

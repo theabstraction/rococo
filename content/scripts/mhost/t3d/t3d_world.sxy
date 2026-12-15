@@ -29,6 +29,7 @@
 (namespace T3D)
 (using T3D)
 (using T3D.Objects)
+(using T3D.Walk)
 
 (class World (defines T3D.IWorld)
 	(Vec3 cameraPos)
@@ -39,8 +40,132 @@
 	(list IString logItems)
 	(Int64 lastLogCheck)
 	
+	// The dancing doll, which T3D.Config.Dolls.ToggleDanceKeyName toggles between two animations
+	(ROID dancerBodyId)
+	(ROID dancerFaceId)
+	(ROID dancerHairId) // the invalid ROID 0 when dancerHasHair is false
+	(Bool dancerHasHair)
+	(Bool hasDancer)
+	(Bool dancerIsOnSecond)
+	
+	// Exposure, bloom and tonemap of the renderer. F3 toggles the bloom, see World.ToggleBloom. F6 toggles the volumetric fog, see World.ToggleFog. F7 cycles the anti-aliasing, see World.CycleAntiAliasing. F8 cycles the shadow filter, see World.CycleShadowFilter. F9 sets off the particle explosion, see World.Explode. F11 toggles the 3D render scale, see World.ToggleRenderScale
+	(IRendererConfig rendererConfig)
+	
+	// The anti-aliasing mode: 0 None, 1 FXAA, 2 SMAA. F7 cycles it, see World.CycleAntiAliasing. The renderer config has no getter for the mode, so the world keeps it
+	(Int32 aaIndex)
+	
+	// The 3D render scale: true for .Half. F11 toggles it, see World.ToggleRenderScale. The renderer config has no getter for it, so the world keeps it
+	(Bool isHalfRenderScale)
+	
+	// The radius of the shadow filter, 0 to 3. F8 cycles it, see World.CycleShadowFilter. The world keeps it, as the renderer config has no getter for it
+	(Int32 shadowFilterRadius)
+	
+	// True at night, when the sky is black and only the lights light the scene. F5 toggles it, see World.SetNight
+	(Bool isNight)
+	
+	// The GPU particle examples of T3D.Config.Particles: the explosion, the fire and smoke, the spell vortex and the candle. F9 sets the explosion off again, see World.Explode
+	(IParticleSystem particles)
+	(ROID sparksId)
+	(ROID smokeBurstId)
+	(Bool isParticlesEnabled)
+	
 	// General purpose tempBuilder
 	(IStringBuilder tempBuilder)
+	
+	// ShowMarySueIK, see show.marysue.ik.sxy and World.BuildShowIKScene. False in the usual t3d scene
+	(Bool isShowIK)
+	(Rococo.Dolls.IDollHouse ikDolls)
+	(ROID ikBodyId)
+	(ROID ikFaceId)
+	(ROID ikHairId)
+	(Bool ikHasHair)
+	(ROID ikStepId)
+	(ROID ikTargetId)
+	(IBody ikBodyBody)
+	(IBody ikFaceBody)
+	(IBody ikHairBody)
+	(IBody ikStepBody)
+	(IBody ikTargetBody)
+	(Bool ikFeetEnabled)
+	(Bool ikLookAtEnabled)
+	(Bool ikTargetFrozen)
+	(Int32 ikStepIndex)     // 0 to 4: 0, 10, 20, 30 and 40 cm
+	(Float32 ikTime)        // seconds the target has been moving, stopped while it is frozen
+	(Vec3 ikForward)        // the world direction she faces
+	(Vec3 ikHead)           // her head with the pelvis at its bind height, for the centre of the target's sweep
+	(Vec3 ikTarget)         // the target orb's centre
+	(Float32 ikStepX0)      // the step rectangle in world x and y
+	(Float32 ikStepY0)
+	(Float32 ikStepX1)
+	(Float32 ikStepY1)
+	(Bool ikChecked)         // true once the headless self-check of CheckShowIKStep has finished
+	(Bool ikDancing)         // true while she plays the disco dance, false in her bind pose. H toggles it, see World.ToggleIKDance
+	(Float32 ikDanceSeconds) // the length of the disco dance
+	(Float32 ikCheckClock)   // seconds since the start, for the self-check, unlike ikTime it does not stop when the target is frozen
+	(Int32 ikCheckFrames)
+	(Int32 ikOnSlabPlanted)  // samples of a foot planted in the dance with its ball over the slab
+	(Int32 ikOffSlabPlanted) // samples of a foot planted in the dance with its ball off the slab
+	(Int32 ikLeftLifted)     // samples of her left foot lifted by the dance, over the slab
+	(Int32 ikRightLifted)    // samples of her right foot lifted by the dance, off the slab
+	(Bool ikGripOn)            // true while her right hand is held on the pole by a limb target. G toggles it, see World.ToggleIKGrip
+	(Vec3 ikGrip)              // the grip point on the pole, world
+	(Vec3 ikGripElbow)         // where her right elbow aims, world
+	(IBody ikPoleBody)
+	(ROID ikPoleId)
+	(Int32 ikGripSamples)      // samples of the dance self-check taken with the grip on
+	(Int32 ikGripMisses)       // of those, the samples with her right hand more than T3D.Config.IK.GripTolerance from the grip point
+	(Float32 ikGripWorst)      // the largest distance of the grip point of her hand from the grip point of the pole over the samples, metres
+	(Float32 ikShoulderSumX)   // sums over the samples of her right shoulder, for its average
+	(Float32 ikShoulderSumY)
+	(Float32 ikShoulderSumZ)
+	(Float32 ikElbowSumX)      // sums over the samples of her right elbow, for its average
+	(Float32 ikElbowSumY)
+	(Float32 ikElbowSumZ)
+	(Vec3 ikGripOffset)        // the point of hand_r that is placed on the grip point, hand_r space: the palm skin the palm is on the pole at
+	(Vec3 ikPalmDirection)     // the world direction her palm is told to face
+	(Vec3 ikFingersDirection)  // the world direction her fingers are told to point
+	(Vec3 ikPalmPoint)         // where the grip point of her hand is this frame, world
+	(Int32 ikPalmDistMisses)   // samples whose palm centre is not within T3D.Config.IK.GripPalmTolerance of radius + palm depth from the pole axis
+	(Float32 ikPalmDistWorst)  // the worst such distance error, metres
+	(Int32 ikPalmAimMisses)    // samples whose palm faces more than T3D.Config.IK.GripPalmAngleLimit degrees from the direction to the axis of the pole
+	(Float32 ikPalmAimWorst)   // the worst such angle, degrees
+	(Bool ikStaffOn)           // true while her left hand holds the staff made by MakeStaff and swings it. B toggles it, see World.ToggleIKStaff
+	(Bool ikStaffTwoHanded)    // true while her right hand holds the staff too. N toggles it, see World.ToggleIKStaffTwoHanded
+	(Float32 ikStaffBlend)     // 0 for the one handed swing, easing to 1 for the two handed swing
+	(Float32 ikStaffTime)      // seconds into the swing
+	(ROID ikStaffId)
+	(IBody ikStaffBody)
+	(Matrix4x4 ikStaffRest)    // the model matrix of the staff standing on the floor while she does not hold it
+	(Vec3 ikStaffOffset)       // the point of the staff hand put on the shaft, in the space of its hand bone (SetLimbEndOffset)
+	(Vec3 ikStaffRightOffset)  // the same for the second hand, T3D.Config.IK.GripHandBone
+	(Vec3 ikStaffShoulder)     // the shoulder of the staff arm from the swing centre bone at the bind pose, so the swing follows her torso
+	(Int32 ikPalmTurned)       // samples whose palm faces more than the limit from the direction it was told to face, which means the wrist or forearm limit clamped it
+	(Float32 ikPalmTurnWorst)  // the worst such angle, degrees
+	(Float32 ikFingersAngleSum) // sum over the samples of the angle between the direction of the finger roots and the direction the fingers were told to point, degrees
+	(Float32 ikFingersAngleWorst)
+	(Float32 ikIndexBendSum)   // sums over the samples of the bend at the second joint of her index finger, degrees
+	(Float32 ikIndexBendMin)
+	(Float32 ikIndexBendMax)
+	(Int32 ikArmStraight)      // samples with her right arm straight to within 2 mm, so the hand may be held short of the grip
+	(Int32 ikReportOutOfReach) // samples with the grip on whose IK report (IDollHouse.GetIKReport) had a limb out of reach
+	(Int32 ikReportClamped)    // those whose report had a hand clamped by the wrist or forearm limits
+	(Int32 ikReportUncurled)   // those whose report had no fingers curled
+	(Int32 ikReportAssisted)   // those whose report had the arm followed through by the spine and clavicle (T3D.Config.IK.GripReach)
+	(Float32 ikReportSpineMax) // the largest spine and clavicle turns of the reports, degrees
+	(Float32 ikReportClavicleMax)
+	(Float32 ikShoulderGripMin) // the smallest and largest distance of her right shoulder from the grip point over the samples
+	(Float32 ikShoulderGripMax)
+	(Float32 ikArmLength)      // her right upper arm and forearm, metres
+	(Bool ikWalkOn)            // true from P until she has stopped and her feet have settled. The walk is the doll house's (IDollHouse.StartWalk), set up by T3D.Walk in objects/t3d.walk.sxy, on the IK floor of ApplyIKStep. P starts and stops it, see World.ToggleIKWalk
+	(Bool ikWalkStopping)      // true once P has asked her to stop
+	(Bool ikWalkWarm)          // true once her legs have eased onto the feet of the walk (it leaves EasingIn), which waits for them before she moves
+	(Bool ikWalkToB)           // true while she walks to ikWalkB, false while she walks back to ikWalkA
+	(Vec3 ikWalkA)             // the ends of her walk to and fro, world
+	(Vec3 ikWalkB)
+	(Vec3 ikHeadLocal)         // ikHead in her body frame (forward, left, up), so the target orb's sweep follows her as she walks
+	(Vec3 ikStaffShoulderLocal) // ikStaffShoulder in her body frame, so the staff swing turns with her
+	(Int32 ikWalkMode)         // M cycles it, see World.CycleIKWalkMode: 0 walking, 1 running, 2 strafing, 3 walking out and backpedalling back
+	(Bool ikSaccadesOn)        // true once M has turned on the saccades of her eyes
 )
 
 (method World.UpdateMouseLook (Vec2 delta)-> :
@@ -52,11 +177,11 @@
 	(this.archive.SaveF32 "world.camera.bearing" this.cameraOrientation.bearing)
 )
 
-(method World.GetCameraOrientation (WorldOrientation cameraOrientation)-> :
+(method World.GetCameraOrientation (out WorldOrientation cameraOrientation)-> :
 	(cameraOrientation = this.cameraOrientation)
 )
 
-(method World.GetPlayerEyePos (Vec3 pos)-> : (pos = this.cameraPos))
+(method World.GetPlayerEyePos (out Vec3 pos)-> : (pos = this.cameraPos))
 (method World.SetPlayerEyePos (Vec3 pos)-> : (this.cameraPos = pos))
 
 (method World.SetPlayerMoveIntent (Float32 straffeSpeed)(Float32 forwardSpeed)-> :
@@ -73,7 +198,7 @@
 	// of three rotations is three inverse rotations in reverse order. e.g (Rx.Ry.Rz)' = Rz'.Ry'.Rx'
 	
 	(if ((forwardSpeed != 0) or (straffeSpeed != 0))
-		(Float32 anticlockWiseDegrees = 0 - this.cameraOrientation.bearing)
+		(Degrees anticlockWiseDegrees = 0 - this.cameraOrientation.bearing)
 		
 		(Matrix4x4 rZ)
 		(Sys.Geometry.M4x4.RotateAboutZ anticlockWiseDegrees rZ)
@@ -84,8 +209,8 @@
 		(Vec4 forward = straffeDelta forwardDelta 0 0)
 		(Vec4 worldForward = rZ * forward)
 		
-		(this.cameraPos.x = this.cameraPos.x + worldForward.x)
-		(this.cameraPos.y = this.cameraPos.y + worldForward.y)
+		(this.cameraPos.x += worldForward.x)
+		(this.cameraPos.y += worldForward.y)
 		
 		(this.archive.SaveVec3 "world.cameraPos" this.cameraPos)
 	
@@ -93,13 +218,16 @@
 	)
 )
 
-(method World.Construct : 
+(method World.Construct (Bool isShowIK): 
+	(this.isShowIK = isShowIK)
 	(this.archive = (GetArchive))
 	(this.archive.LoadVec3 "world.cameraPos" this.cameraPos 0 0 2.0)
 	
 	(Float32 elevation = this.archive.LoadF32 "world.camera.elevation" 0)
 	(Float32 bearing = this.archive.LoadF32 "world.camera.bearing" 0)
-	(this.cameraOrientation = bearing elevation 0)
+	(this.cameraOrientation.bearing.Value = bearing)
+	(this.cameraOrientation.elevation.Value = elevation)
+	(this.cameraOrientation.roll = 0)
 	
 	(IECS ecs (GetECS))
 	(ecs.DeprecateAll)
@@ -109,19 +237,569 @@
 	
 	(this.tempBuilder = (NewPathBuilder))
 	
+	(this.rendererConfig = (RendererConfig))
+	(ApplyPostProcessConfig this.rendererConfig)
+	(ApplyHairSheenConfig this.rendererConfig)
+	(ApplyFogConfig this.rendererConfig) // The volumetric fog and light shafts example. F6 toggles the fog. See T3D.Config.Fog in t3d_config.sxy
+	(this.ApplyAntiAliasingConfig) // The anti-aliasing example. F7 cycles None, FXAA and SMAA. See T3D.Config.AntiAliasing in t3d_config.sxy
+	(this.ApplyRenderScaleConfig) // The 3D render scale, Full or Half of the screen. F11 toggles it. See T3D.Config.RenderScale in t3d_config.sxy
+	(this.ApplyShadowConfig) // The shadow map size, filter and bias. F8 cycles the filter. See T3D.Config.Shadows in t3d_config.sxy
+	
 	(this.lastLogCheck = 0)
 	
 	(ISceneBuilder scene (SceneBuilder))
 	(scene.Clear)
 	
-	(AddBottle scene)
-	(AddFloor scene)
-	(AddBrick scene)
+	(if (not this.isShowIK)
+		(this.ApplyParticleConfig scene) // The GPU particle examples: explosion, fire and smoke, spell vortex and candle. F9 sets off the explosion. See T3D.Config.Particles in t3d_config.sxy
+	)
+	
+	(if this.isShowIK
+		// ShowMarySueIK: the floor and the light, and MarySue standing on the step with the target orb. No bottle, bloom orb, bricks or particles, so nothing hides her feet or the step
+		(AddFloor scene)
+		(this.BuildShowIKScene scene)
+	else
+		(AddBottle scene)
+		(AddDoll scene this) // MarySue (content/models/MarySue.doll.s) dancing to content/models/animation/DiscoDance.anim.s. Slow to load, so comment this out when not needed
+		(AddBloomOrb scene) // The bloom example: an emissive orb beside MarySue. F3 toggles the bloom. See T3D.Config.PostProcess in t3d_config.sxy
+		(AddFloor scene)
+		(AddBrick scene)
+	)
 //	(AddLandscape scene)
 	(AddLight scene this)
-//	(Rigs.AddRigs scene this)
+	(AddNightLights scene) // The multiple lights example: coloured spotlights for night mode, switched off until F5 turns night on. See T3D.Config.Lights in t3d_config.sxy
+	
+	(Bool isNightAtStart = T3D.Config.Lights.IsNightAtStart)
+	(this.SetNight isNightAtStart)
 	
 	(this.SnapToLandscape this.cameraPos 1.75)
+)
+
+(method World.SetDancer (ROID bodyId)(ROID faceId)(ROID hairId)(Bool hasHair)-> :
+	(this.dancerBodyId = bodyId)
+	(this.dancerFaceId = faceId)
+	(this.dancerHairId = hairId)
+	(this.dancerHasHair = hasHair)
+	(this.hasDancer = true)
+	(this.dancerIsOnSecond = false)
+)
+
+// Switches the dancer to the other animation, crossfading over T3D.Config.Dolls.ToggleBlendSeconds. Called by the toggle key in the input thread and by the toggle button in the GUI overlay
+(method World.ToggleDancerAnimation -> :
+	(if this.hasDancer
+		(this.dancerIsOnSecond = (not this.dancerIsOnSecond))
+		(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
+		(Float32 blendSeconds = T3D.Config.Dolls.ToggleBlendSeconds)
+		(PlayDancerAnimation dolls this.dancerBodyId this.dancerFaceId this.dancerHairId this.dancerHasHair this.dancerIsOnSecond blendSeconds)
+		(if this.dancerIsOnSecond
+			(this.Log "Dancer: crossfading to the second animation")
+		else
+			(this.Log "Dancer: crossfading to the disco dance")
+		)
+	)
+)
+
+// Gives the exposure, bloom and tonemap of T3D.Config.PostProcess in t3d_config.sxy to the renderer
+(function ApplyPostProcessConfig (IRendererConfig rc)-> :
+	(Float32 exposure = T3D.Config.PostProcess.Exposure)
+	(Float32 strength = T3D.Config.PostProcess.BloomStrength)
+	(Float32 threshold = T3D.Config.PostProcess.BloomThreshold)
+	(Float32 softKnee = T3D.Config.PostProcess.BloomSoftKnee)
+	(Float32 radius = T3D.Config.PostProcess.BloomRadius)
+	(Int32 levels = T3D.Config.PostProcess.BloomLevels)
+	(ETonemapOperator tonemap = T3D.Config.PostProcess.Tonemap)
+	(Bool isBloomEnabled = T3D.Config.PostProcess.IsBloomEnabledAtStart)
+	
+	(rc.SetExposure exposure)
+	(rc.SetBloom strength threshold softKnee)
+	(rc.SetBloomShape radius levels)
+	(rc.SetTonemap tonemap)
+	(rc.SetBloomEnabled isBloomEnabled)
+)
+
+// Gives the hair sheen of T3D.Config.Dolls in t3d_config.sxy to the renderer. It lights the doll sections given a strand direction map by IDollHouse.SetSectionHairShading, see TextureDoll
+(function ApplyHairSheenConfig (IRendererConfig rc)-> :
+	(Float32 strength = T3D.Config.Dolls.HairSheenStrength)
+	(Float32 shift = T3D.Config.Dolls.HairSheenShift)
+	(Float32 exponent = T3D.Config.Dolls.HairSheenExponent)
+	(rc.SetHairSheen strength shift exponent)
+)
+
+// Turns the bloom on or off, leaving the exposure and tonemap as they are, so the difference on screen is the bloom alone. Called by the bloom key, F3, in the input thread
+(method World.ToggleBloom -> :
+	(Bool isEnabled = (not this.rendererConfig.IsBloomEnabled))
+	(this.rendererConfig.SetBloomEnabled isEnabled)
+	(if isEnabled
+		(this.Log "Bloom: on")
+	else
+		(this.Log "Bloom: off")
+	)
+)
+
+// Switches night mode on or off. At night the night lights of T3D.Config.Lights come on and the sky and environment lighting go to the night values, by default 0 0 0 for a black sky
+// and a scene lit only by the lights. By day the night lights are off and the sky lighting is back to 1 1 1. The main light, slot 0, is left as it is either way
+(method World.SetNight (Bool isNight)-> :
+	(this.isNight = isNight)
+	
+	(ISceneBuilder scene (SceneBuilder))
+	(Int32 first = T3D.Config.Lights.NightLightFirstSlot)
+	(Int32 count = T3D.Config.Lights.NightLightCount)
+	(Int32 capacity = scene.LightCapacity)
+	
+	(for (Int32 i = 0)(i < count)(i += 1)
+		(Int32 slot = first + i)
+		(if ((slot > 0) and (slot < capacity))
+			(scene.SetLightEnabled slot isNight)
+		)
+	)
+	
+	(if isNight
+		(Float32 sky = T3D.Config.Lights.NightSkyScale)
+		(Float32 ambient = T3D.Config.Lights.NightAmbientScale)
+		(Float32 reflection = T3D.Config.Lights.NightReflectionScale)
+		(this.rendererConfig.SetSkyLighting sky ambient reflection)
+	else
+		(this.rendererConfig.SetSkyLighting 1.0 1.0 1.0)
+	)
+)
+
+// Called by the night key, F5, in the input thread
+(method World.ToggleNight -> :
+	(Bool isNight = (not this.isNight))
+	(this.SetNight isNight)
+	(if this.isNight
+		(this.Log "Night: on. The sky is black and the scene is lit by spotlights")
+	else
+		(this.Log "Night: off")
+	)
+)
+
+// Gives the volumetric fog of T3D.Config.Fog in t3d_config.sxy to the renderer. The fog key, F6, turns it on and off, see World.ToggleFog
+(function ApplyFogConfig (IRendererConfig rc)-> :
+	(Float32 density = T3D.Config.Fog.Density)
+	(Float32 heightFalloff = T3D.Config.Fog.HeightFalloff)
+	(Float32 baseHeight = T3D.Config.Fog.BaseHeight)
+	(rc.SetFogDensity density heightFalloff baseHeight)
+	
+	(Float32 red = T3D.Config.Fog.ScatteringRed)
+	(Float32 green = T3D.Config.Fog.ScatteringGreen)
+	(Float32 blue = T3D.Config.Fog.ScatteringBlue)
+	(Float32 anisotropy = T3D.Config.Fog.Anisotropy)
+	(rc.SetFogScattering red green blue anisotropy)
+	
+	(Int32 steps = T3D.Config.Fog.Steps)
+	(Float32 maxDistance = T3D.Config.Fog.MaxDistance)
+	(Int32 downscale = T3D.Config.Fog.Downscale)
+	(rc.SetFogQuality steps maxDistance downscale)
+	
+	(Bool isBlurEnabled = T3D.Config.Fog.IsBlurEnabled)
+	(Int32 blurRadius = T3D.Config.Fog.BlurRadius)
+	(Bool isNoiseAnimated = T3D.Config.Fog.IsNoiseAnimated)
+	(rc.SetFogFilter isBlurEnabled blurRadius isNoiseAnimated)
+	
+	(Float32 mainLight = T3D.Config.Fog.MainLightIntensity)
+	(Float32 otherLights = T3D.Config.Fog.OtherLightIntensity)
+	(Float32 ambient = T3D.Config.Fog.AmbientIntensity)
+	(rc.SetFogLightIntensity mainLight otherLights ambient)
+	
+	(Bool isFogEnabled = T3D.Config.Fog.IsFogEnabledAtStart)
+	(rc.SetFogEnabled isFogEnabled)
+)
+
+// The fog key, F6, turns the volumetric fog on and off. Best seen with F5, night, when the spotlights show their cones
+(method World.ToggleFog -> :
+	(Bool isEnabled = (not this.rendererConfig.IsFogEnabled))
+	(this.rendererConfig.SetFogEnabled isEnabled)
+	(if isEnabled
+		(this.Log "Fog: on. The main light shines through the grille in shafts, and at night the spotlights show their cones")
+	else
+		(this.Log "Fog: off")
+	)
+)
+
+// The anti-aliasing mode of an index of World.aaIndex: 0 None, 1 FXAA, 2 SMAA
+(function AntiAliasingModeOf (Int32 index)-> (Rococo.Graphics.EAntiAliasingMode mode):
+	(mode = .None)
+	(if (index == 1)
+		(mode = .FXAA)
+	)
+	(if (index == 2)
+		(mode = .SMAA)
+	)
+)
+
+// Gives the anti-aliasing of T3D.Config.AntiAliasing in t3d_config.sxy to the renderer, and sets the mode the world starts in
+(method World.ApplyAntiAliasingConfig -> :
+	(Float32 smaaEdgeThreshold = T3D.Config.AntiAliasing.SMAAEdgeThreshold)
+	(Float32 smaaLocalContrast = T3D.Config.AntiAliasing.SMAALocalContrastFactor)
+	(Int32 smaaSearchSteps = T3D.Config.AntiAliasing.SMAAMaxSearchSteps)
+	(this.rendererConfig.SetSMAAQuality smaaEdgeThreshold smaaLocalContrast smaaSearchSteps)
+	
+	(Float32 fxaaSubpixel = T3D.Config.AntiAliasing.FXAASubpixel)
+	(Float32 fxaaEdgeThreshold = T3D.Config.AntiAliasing.FXAAEdgeThreshold)
+	(Float32 fxaaEdgeThresholdMin = T3D.Config.AntiAliasing.FXAAEdgeThresholdMin)
+	(this.rendererConfig.SetFXAAQuality fxaaSubpixel fxaaEdgeThreshold fxaaEdgeThresholdMin)
+	
+	(Rococo.Graphics.EAntiAliasingMode startMode = T3D.Config.AntiAliasing.ModeAtStart)
+	(this.aaIndex = 0)
+	(if (startMode == .FXAA)
+		(this.aaIndex = 1)
+	)
+	(if (startMode == .SMAA)
+		(this.aaIndex = 2)
+	)
+	
+	(Rococo.Graphics.EAntiAliasingMode mode = (AntiAliasingModeOf this.aaIndex))
+	(this.rendererConfig.SetAntiAliasing mode)
+)
+
+// The anti-aliasing key, F7, cycles None, FXAA and SMAA. Look at the edges of the boxes against the floor and sky to compare them
+(method World.CycleAntiAliasing -> :
+	(this.aaIndex += 1)
+	(if (this.aaIndex > 2)
+		(this.aaIndex = 0)
+	)
+	
+	(Rococo.Graphics.EAntiAliasingMode mode = (AntiAliasingModeOf this.aaIndex))
+	(this.rendererConfig.SetAntiAliasing mode)
+	
+	(if (this.aaIndex == 0)
+		(this.Log "AA: none")
+	)
+	(if (this.aaIndex == 1)
+		(this.Log "AA: FXAA, one pass")
+	)
+	(if (this.aaIndex == 2)
+		(this.Log "AA: SMAA, edges, blend weights and neighbourhood blend")
+	)
+)
+
+// Gives the render scale of T3D.Config.RenderScale in t3d_config.sxy to the renderer, and sets the scale the world starts in
+(method World.ApplyRenderScaleConfig -> :
+	(Rococo.Graphics.ERenderScale startScale = T3D.Config.RenderScale.ScaleAtStart)
+	(this.isHalfRenderScale = false)
+	(if (startScale == .Half)
+		(this.isHalfRenderScale = true)
+	)
+	
+	(this.rendererConfig.SetRenderScale startScale)
+)
+
+// The render scale key, F11, toggles the 3D render targets between Full and Half of the screen. Only the 3D image changes: the GUI, including this text, stays at the full size of the screen
+(method World.ToggleRenderScale -> :
+	(this.isHalfRenderScale = (not this.isHalfRenderScale))
+	
+	(if this.isHalfRenderScale
+		(this.rendererConfig.SetRenderScale .Half)
+		(this.Log "Render scale: half, the 3D image is a quarter of the pixels and stretched")
+	else
+		(this.rendererConfig.SetRenderScale .Full)
+		(this.Log "Render scale: full")
+	)
+)
+
+// Gives the shadows of T3D.Config.Shadows in t3d_config.sxy to the renderer
+(method World.ApplyShadowConfig -> :
+	(Int32 mapSize = T3D.Config.Shadows.MapSize)
+	(Int32 filterRadius = T3D.Config.Shadows.FilterRadius)
+	(this.shadowFilterRadius = filterRadius)
+	(Float32 normalOffset = T3D.Config.Shadows.NormalOffset)
+	(this.rendererConfig.SetShadowQuality mapSize this.shadowFilterRadius normalOffset)
+	
+	(Int32 depthBias = T3D.Config.Shadows.DepthBias)
+	(Float32 slopeScaledBias = T3D.Config.Shadows.SlopeScaledBias)
+	(Float32 depthBiasClamp = T3D.Config.Shadows.DepthBiasClamp)
+	(this.rendererConfig.SetShadowBias depthBias slopeScaledBias depthBiasClamp)
+)
+
+// The shadow key, F8, cycles the radius of the shadow filter, 0 to 3, keeping the map size and the normal offset of the config. 0 shows the bare texels of the map
+(method World.CycleShadowFilter -> :
+	(this.shadowFilterRadius += 1)
+	(if (this.shadowFilterRadius > 3)
+		(this.shadowFilterRadius = 0)
+	)
+	
+	(Int32 mapSize = T3D.Config.Shadows.MapSize)
+	(Float32 normalOffset = T3D.Config.Shadows.NormalOffset)
+	(this.rendererConfig.SetShadowQuality mapSize this.shadowFilterRadius normalOffset)
+	
+	(Int32 side = (2 * this.shadowFilterRadius) + 1)
+	(IStringBuilder sb = (Sys.Type.NewParagraphBuilder))
+	(#build sb "Shadows: filter radius " this.shadowFilterRadius ", " side " x " side " texels")
+	(this.Log sb)
+)
+
+// Builds the GPU particle examples of T3D.Config.Particles in t3d_config.sxy. Each emitter and force field follows the body of a ghost, see AddParticleGhost in
+// objects/t3d.objects.assorted.sxy. ecs.DeprecateAll in World.Construct removes the ghosts of the last run, and with them their emitters, and IParticleSystem.Clear kills their particles
+(method World.ApplyParticleConfig (ISceneBuilder scene)-> :
+	(this.particles = (ParticleSystem))
+	(this.particles.Clear)
+	
+	(Int32 capacity = T3D.Config.Particles.Capacity)
+	(this.particles.SetCapacity capacity)
+	
+	(Bool isEnabled = T3D.Config.Particles.IsEnabled)
+	(this.isParticlesEnabled = isEnabled)
+	(this.particles.SetEnabled this.isParticlesEnabled)
+	
+	(this.AddExplosion)
+	(this.AddFire)
+	(this.AddSpellVortex)
+	
+	(Vec3 candlePos)
+	(T3D.Config.Particles.CandlePosition candlePos)
+	(ROID wickId = (AddCandle scene candlePos))
+	(AddCandleFlame this.particles wickId)
+)
+
+// The explosion. Sparks: an additive burst in an 80 degree cone, falling under gravity with a little air drag, bouncing off the floor plane and the scene through the depth buffer.
+// Smoke: an alpha blended burst in all directions, a ball of fire for its first moments that turns to smoke, held back by drag, lifted by heat that cools, and stirred by curl noise
+(method World.AddExplosion -> :
+	(IParticleSystem particles = this.particles)
+	
+	(Vec3 pos)
+	(T3D.Config.Particles.ExplosionPosition pos)
+	(this.sparksId = (AddParticleGhost pos))
+	(this.smokeBurstId = (AddParticleGhost pos))
+	
+	(ParticleEmitterDef sparks)
+	(particles.GetDefaultEmitter sparks)
+	(Int32 configSparkCount = T3D.Config.Particles.ExplosionSparks)
+	(sparks.burstCount = configSparkCount)
+	(sparks.offset = 0 0 0.2)
+	(sparks.direction = 0 0 1)
+	(sparks.coneAngle = 80)
+	(sparks.minSpeed = 3)
+	(sparks.maxSpeed = 9)
+	(sparks.minLifeSpan = 0.8)
+	(sparks.maxLifeSpan = 1.6)
+	(sparks.minStartSize = 0.015)
+	(sparks.maxStartSize = 0.03)
+	(sparks.minEndSize = 0.005)
+	(sparks.maxEndSize = 0.01)
+	(sparks.gravity = 0 0 -9.81)
+	(sparks.quadraticDrag = 0.2)
+	(sparks.collidesWithGround = true)
+	(sparks.groundHeight = 0)
+	(sparks.collidesWithScene = true)
+	(sparks.restitution = 0.4)
+	(sparks.friction = 0.3)
+	(sparks.emissive = 8)
+	(sparks.softDistance = 0.02)
+	(particles.AddEmitter sparks this.sparksId)
+	
+	(particles.ClearSpectrum)
+	(Vec4 whiteHot = 1 1 0.9 1)
+	(particles.SetSpectrumKey whiteHot 1 1 2)
+	(Vec4 orange = 1 0.5 0.1 1)
+	(particles.SetSpectrumKey orange 0.6 1 1)
+	(Vec4 red = 0.8 0.1 0 0)
+	(particles.SetSpectrumKey red 0 0.5 0.5)
+	(particles.ApplySpectrum this.sparksId)
+	
+	(ParticleEmitterDef smoke)
+	(particles.GetDefaultEmitter smoke)
+	(smoke.isAlphaBlended = true)
+	(Int32 configSmokeCount = T3D.Config.Particles.ExplosionSmoke)
+	(smoke.burstCount = configSmokeCount)
+	(smoke.offset = 0 0 0.3)
+	(smoke.spawnRadius = 0.2)
+	(smoke.coneAngle = 180)
+	(smoke.minSpeed = 0.5)
+	(smoke.maxSpeed = 2.5)
+	(smoke.minLifeSpan = 2.5)
+	(smoke.maxLifeSpan = 4)
+	(smoke.minStartSize = 0.15)
+	(smoke.maxStartSize = 0.25)
+	(smoke.minEndSize = 0.6)
+	(smoke.maxEndSize = 0.9)
+	(smoke.minSpin = -30)
+	(smoke.maxSpin = 30)
+	(smoke.linearDrag = 2)
+	(smoke.initialHeat = 1)
+	(smoke.heatDecay = 0.5)
+	(smoke.buoyancy = 1.5)
+	(smoke.turbulence = 1.5)
+	(smoke.turbulenceScale = 1.2)
+	(smoke.turbulenceSpeed = 0.6)
+	(smoke.collidesWithGround = true)
+	(smoke.restitution = 0)
+	(smoke.friction = 0.5)
+	(smoke.softDistance = 0.3)
+	(particles.AddEmitter smoke this.smokeBurstId)
+	
+	(particles.ClearSpectrum)
+	(Vec4 fireball = 1 0.6 0.2 1)
+	(particles.SetSpectrumKey fireball 1 0.5 6)
+	(Vec4 soot = 0.3 0.25 0.2 0.8)
+	(particles.SetSpectrumKey soot 0.8 0.8 1)
+	(Vec4 grey = 0.2 0.2 0.2 0.5)
+	(particles.SetSpectrumKey grey 0.4 1 1)
+	(Vec4 clear = 0.25 0.25 0.25 0)
+	(particles.SetSpectrumKey clear 0 1.2 1)
+	(particles.ApplySpectrum this.smokeBurstId)
+)
+
+// The explosion key, F9, sets the explosion off again: a burst of sparks and a burst of smoke
+(method World.Explode -> :
+	(if this.isShowIK
+		(return) // ShowMarySueIK builds no particles
+	)
+	(Int32 sparks = T3D.Config.Particles.ExplosionSparks)
+	(Int32 smoke = T3D.Config.Particles.ExplosionSmoke)
+	(this.particles.Burst this.sparksId sparks)
+	(this.particles.Burst this.smokeBurstId smoke)
+	(this.Log "Particles: boom")
+)
+
+// The fire. Flames: additive, lifted by buoyancy from heat that cools quickly, so they rise, slow and die, flickering in fine curl noise. Smoke: alpha blended, from above the flames,
+// lifted by a gentler heat that lasts, spreading as it grows and drifting downwind, as drag pulls it to the speed of the wind
+(method World.AddFire -> :
+	(IParticleSystem particles = this.particles)
+	
+	(Vec3 pos)
+	(T3D.Config.Particles.FirePosition pos)
+	(ROID flamesId = (AddParticleGhost pos))
+	(ROID smokeId = (AddParticleGhost pos))
+	
+	(Vec3 wind)
+	(T3D.Config.Particles.FireWind wind)
+	
+	(ParticleEmitterDef flames)
+	(particles.GetDefaultEmitter flames)
+	(Float32 configRate = T3D.Config.Particles.FireFlamesPerSecond)
+	(flames.rate = configRate)
+	(flames.offset = 0 0 0.05)
+	(flames.spawnRadius = 0.12)
+	(flames.spawnExtent = 0 0 0.02)
+	(flames.coneAngle = 15)
+	(flames.minSpeed = 0.2)
+	(flames.maxSpeed = 0.5)
+	(flames.minLifeSpan = 0.6)
+	(flames.maxLifeSpan = 1.0)
+	(flames.minStartSize = 0.06)
+	(flames.maxStartSize = 0.1)
+	(flames.minEndSize = 0.02)
+	(flames.maxEndSize = 0.04)
+	(flames.initialHeat = 1)
+	(flames.heatDecay = 1.5)
+	(flames.buoyancy = 3)
+	(flames.linearDrag = 1.5)
+	(flames.wind = wind)
+	(flames.turbulence = 2)
+	(flames.turbulenceScale = 3)
+	(flames.turbulenceSpeed = 1.5)
+	(flames.emissive = 3)
+	(flames.softDistance = 0.1)
+	(particles.AddEmitter flames flamesId)
+	
+	(particles.ClearSpectrum)
+	(Vec4 core = 1 0.9 0.6 1)
+	(particles.SetSpectrumKey core 1 0.6 2)
+	(Vec4 orange = 1 0.55 0.1 1)
+	(particles.SetSpectrumKey orange 0.7 1 1.5)
+	(Vec4 red = 0.8 0.15 0.02 0.8)
+	(particles.SetSpectrumKey red 0.3 0.8 1)
+	(Vec4 ember = 0.3 0.02 0 0)
+	(particles.SetSpectrumKey ember 0 0.4 0.5)
+	(particles.ApplySpectrum flamesId)
+	
+	(ParticleEmitterDef smoke)
+	(particles.GetDefaultEmitter smoke)
+	(smoke.isAlphaBlended = true)
+	(Float32 configSmokeRate = T3D.Config.Particles.FireSmokePerSecond)
+	(smoke.rate = configSmokeRate)
+	(smoke.offset = 0 0 0.6)
+	(smoke.spawnRadius = 0.1)
+	(smoke.coneAngle = 20)
+	(smoke.minSpeed = 0.3)
+	(smoke.maxSpeed = 0.5)
+	(smoke.minLifeSpan = 4)
+	(smoke.maxLifeSpan = 6)
+	(smoke.minStartSize = 0.12)
+	(smoke.maxStartSize = 0.18)
+	(smoke.minEndSize = 0.8)
+	(smoke.maxEndSize = 1.1)
+	(smoke.minSpin = -20)
+	(smoke.maxSpin = 20)
+	(smoke.initialHeat = 1)
+	(smoke.heatDecay = 0.3)
+	(smoke.buoyancy = 0.6)
+	(smoke.linearDrag = 0.8)
+	(smoke.wind = wind)
+	(smoke.turbulence = 0.6)
+	(smoke.turbulenceScale = 0.8)
+	(smoke.turbulenceSpeed = 0.4)
+	(smoke.softDistance = 0.4)
+	(particles.AddEmitter smoke smokeId)
+	
+	(particles.ClearSpectrum)
+	(Vec4 birth = 0.15 0.14 0.13 0)
+	(particles.SetSpectrumKey birth 1 1 1)
+	(Vec4 thick = 0.18 0.17 0.16 0.45)
+	(particles.SetSpectrumKey thick 0.85 1 1)
+	(Vec4 thin = 0.3 0.3 0.3 0.25)
+	(particles.SetSpectrumKey thin 0.4 1 1)
+	(Vec4 gone = 0.4 0.4 0.4 0)
+	(particles.SetSpectrumKey gone 0 1 1)
+	(particles.ApplySpectrum smokeId)
+)
+
+// The spell. Force field 0 is a vortex about the vertical axis through the centre of the bloom orb, pulling inwards and a little upwards, and swirling. The sparkles are born in a
+// ball about the orb and pick up field 0 with their field mask, so they are drawn into orbits about it, damped by drag and jittered by curl noise
+(method World.AddSpellVortex -> :
+	(IParticleSystem particles = this.particles)
+	
+	// The centre of the orb, see AddBloomOrb in objects/t3d.objects.assorted.sxy
+	(Vec3 orbCentre = 0.3 3.8 1.2)
+	(ROID spellId = (AddParticleGhost orbCentre))
+	
+	(ParticleForceFieldDef vortex)
+	(vortex.offset = 0 0 0)
+	(Float32 configRadius = T3D.Config.Particles.SpellVortexRadius)
+	(vortex.radius = configRadius)
+	(vortex.axis = 0 0 1)
+	(Float32 configSwirl = T3D.Config.Particles.SpellVortexSwirl)
+	(vortex.swirl = configSwirl)
+	(Float32 configStrength = T3D.Config.Particles.SpellVortexPull)
+	(vortex.strength = configStrength)
+	(vortex.softening = 0.15)
+	(vortex.axialPull = 0.2)
+	(particles.SetForceField 0 vortex spellId)
+	
+	(ParticleEmitterDef sparkles)
+	(particles.GetDefaultEmitter sparkles)
+	(Float32 configRate = T3D.Config.Particles.SpellSparklesPerSecond)
+	(sparkles.rate = configRate)
+	(sparkles.spawnRadius = 0.7)
+	(sparkles.coneAngle = 180)
+	(sparkles.minSpeed = 0)
+	(sparkles.maxSpeed = 0.2)
+	(sparkles.minLifeSpan = 2)
+	(sparkles.maxLifeSpan = 3)
+	(sparkles.minStartSize = 0.012)
+	(sparkles.maxStartSize = 0.02)
+	(sparkles.minEndSize = 0.004)
+	(sparkles.maxEndSize = 0.008)
+	(sparkles.linearDrag = 2.5)
+	(sparkles.turbulence = 0.5)
+	(sparkles.turbulenceScale = 4)
+	(sparkles.turbulenceSpeed = 1)
+	(sparkles.fieldMask = 1)
+	(sparkles.emissive = 6)
+	(sparkles.softDistance = 0.05)
+	(particles.AddEmitter sparkles spellId)
+	
+	(particles.ClearSpectrum)
+	(Vec4 violetIn = 0.6 0.3 1 0)
+	(particles.SetSpectrumKey violetIn 1 1 1)
+	(Vec4 violet = 0.5 0.4 1 1)
+	(particles.SetSpectrumKey violet 0.85 1 1)
+	(Vec4 cyan = 0.2 0.8 1 1)
+	(particles.SetSpectrumKey cyan 0.3 1 1)
+	(Vec4 blueOut = 0.1 0.3 1 0)
+	(particles.SetSpectrumKey blueOut 0 1 1)
+	(particles.ApplySpectrum spellId)
 )
 
 (method World.SnapToLandscape (Vec3 pos)(Float32 altitude)-> :
@@ -133,7 +811,1469 @@
 	)
 )
 
-(factory T3D.NewWorld T3D.IWorld : (construct World))
+// ---- ShowMarySueIK, the interactive doll IK script !scripts/mhost/t3d/show.marysue.ik.sxy. See T3D.Config.IK in t3d_config.sxy ----
+
+// The height of the step above the floor for a step index 0 to 4, metres
+(function IKStepHeight (Int32 index) -> (Float32 height):
+	(height = 0.1 * (Sys.Maths.I32.ToFloat32 index))
+)
+
+(alias IKStepHeight T3D.IKStepHeight)
+
+// Builds MarySue (Body, Face and Hair, textured as AddDoll textures her) in her bind pose, turned as AddDoll turns her, with the step block under her left foot and the target orb.
+// Her root is on top of the step, so her left foot is on the step and her right foot is over the floor beside it, as in the headless doll.ik.sxy. Foot IK drops her pelvis so the right foot reaches the floor.
+// The camera starts at the default of t3d, 0 0 2 looking along +Y, whatever the saved camera of t3d is, and is not saved while it moves
+(method World.BuildShowIKScene (ISceneBuilder scene)-> :
+	(this.cameraPos = 0 0 2.0)
+	(this.cameraOrientation = 0 0 0)
+	
+	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
+	(this.ikDolls = dolls)
+	(IString dollPath = T3D.Config.Dolls.DollPath)
+	(Rococo.IdDollModel dollId = (dolls.LoadDoll dollPath))
+	(TextureDoll dolls dollId)
+	
+	(Float32 floorTop = T3D.Config.IK.FloorTopHeight)
+	(this.ikStepIndex = T3D.Config.IK.StartStepIndex)
+	// Her root is on the floor top, not on the step: foot IK lifts the foot that is over the slab up to the slab, and leaves the other on the floor, so the dance keeps its own lifts and steps
+	(Float32 rootZ = floorTop)
+	
+	(Matrix4x4 model = 
+		( 0  1 0 1.0)
+		(-1  0 0 4.2)
+		( 0  0 1 0)
+		( 0  0 0 1)
+	)
+	(model.r2.w = rootZ)
+	
+	(IECS ecs (Rococo.ECS.GetECS))
+	(ROID bodyId = ecs.NewROID)
+	(ROID faceId = ecs.NewROID)
+	(AddDollSubModel scene dolls dollId "Body" model bodyId)
+	(AddDollSubModel scene dolls dollId "Face" model faceId)
+	
+	(Bool hasHair = T3D.Config.Dolls.ShowMarySueHair)
+	(ROID hairId)
+	(if hasHair
+		(hairId = ecs.NewROID)
+		(AddDollSubModel scene dolls dollId "Hair" model hairId)
+	)
+	
+	(this.ikBodyBody = (GetBody bodyId))
+	(this.ikFaceBody = (GetBody faceId))
+	(if hasHair
+		(this.ikHairBody = (GetBody hairId))
+	)
+	(this.ikBodyId = bodyId)
+	(this.ikFaceId = faceId)
+	(this.ikHairId = hairId)
+	(this.ikHasHair = hasHair)
+	
+	// MarySue faces her model +X, which this model matrix turns to world -Y: the first column of the matrix
+	(Vec3 forward = model.r0.x model.r1.x model.r2.x)
+	(this.ikForward = forward)
+	
+	// The bind pose, before any IK
+	(IString leftFoot = T3D.Config.Dolls.LeftFootBone)
+	(IString rightFoot = T3D.Config.Dolls.RightFootBone)
+	(IString headBone = T3D.Config.Dolls.HeadBone)
+	(Vec3 leftBind)
+	(GetDollBonePosition dolls bodyId leftFoot leftBind)
+	(Vec3 rightBind)
+	(GetDollBonePosition dolls bodyId rightFoot rightBind)
+	(Vec3 headBind)
+	(GetDollBonePosition dolls bodyId headBone headBind)
+	// Stored with the doll's root at z = 0, so PlaceIKTarget can put it back at the root of the current step
+	(headBind.z = (headBind.z - rootZ))
+	(this.ikHead = headBind)
+	
+	// The procedural walk measures her legs and arms here, at her bind pose, before the grip and the staff take her arms
+	(this.BuildIKWalk model)
+	
+	// The step: under her left foot, ending half way to her right foot, on the axis her feet are apart along, as in doll.ik.sxy
+	(Float32 apartX = (rightBind.x - leftBind.x))
+	(Float32 apartY = (rightBind.y - leftBind.y))
+	(if (apartX < 0) (apartX = (0 - apartX)))
+	(if (apartY < 0) (apartY = (0 - apartY)))
+	(Float32 x0 = (leftBind.x - 0.5))
+	(Float32 x1 = (leftBind.x + 0.5))
+	(Float32 y0 = (leftBind.y - 0.5))
+	(Float32 y1 = (leftBind.y + 0.5))
+	(if (apartX > apartY)
+		(x0 = (0.5 * (leftBind.x + rightBind.x)))
+		(x1 = (leftBind.x + (3 * (leftBind.x - x0))))
+	else
+		(y0 = (0.5 * (leftBind.y + rightBind.y)))
+		(y1 = (leftBind.y + (3 * (leftBind.y - y0))))
+	)
+	(if (x0 > x1)
+		(Float32 swapX = x0)
+		(x0 = x1)
+		(x1 = swapX)
+	)
+	(if (y0 > y1)
+		(Float32 swapY = y0)
+		(y0 = y1)
+		(y1 = swapY)
+	)
+	
+	// The disco dance keeps her left foot on her left side, world x 1.15 to 1.40 at the ball and 1.07 to 1.45 at the ankle, and her right foot on her right side, x 0.78 to 1.02 at the ankle.
+	// The middle of her feet is x 1.0, where the ankle of her right foot reaches, so the inner edge moves 5 cm towards her left foot: the slab is under her left foot through the dance and never under her right
+	(Float32 innerShift = 0.05)
+	(if (apartX > apartY)
+		(if (leftBind.x > rightBind.x)
+			(x0 += innerShift)
+		else
+			(x1 -= innerShift)
+		)
+	)
+	
+	(this.ikStepX0 = x0)
+	(this.ikStepY0 = y0)
+	(this.ikStepX1 = x1)
+	(this.ikStepY1 = y1)
+	
+	// The visible step block, on top of the floor mesh, its height set by ApplyIKStep
+	(MakeIKStepBlock "ik.step.1" x0 y0 x1 y1)
+	(Matrix4x4 stepModel = 
+		(1 0 0 0)
+		(0 1 0 0)
+		(0 0 1 0)
+		(0 0 0 1)
+	)
+	(stepModel.r2.w = floorTop)
+	(Vec3 stepScale = 1 1 1)
+	(ROID stepId = ecs.NewROID)
+	(this.ikStepBody = (AddBody stepId))
+	(IBody stepBody = this.ikStepBody)
+	(stepBody.SetScale stepScale)
+	(stepBody.SetModelMatrix stepModel)
+	(stepBody.SetMeshByName "ik.step.1")
+	(scene.AddDynamicObject stepId)
+	(this.ikStepId = stepId)
+	
+	// The target orb, moved every frame by AdvanceShowIK
+	(Float32 radius = T3D.Config.IK.TargetRadius)
+	(MakeIKTarget "ik.target.1" radius)
+	(Matrix4x4 targetModel = 
+		(1 0 0 0)
+		(0 1 0 0)
+		(0 0 1 0)
+		(0 0 0 1)
+	)
+	(Vec3 noScale = 1 1 1)
+	(ROID targetId = ecs.NewROID)
+	(this.ikTargetBody = (AddBody targetId))
+	(IBody targetBody = this.ikTargetBody)
+	(targetBody.SetScale noScale)
+	(targetBody.SetModelMatrix targetModel)
+	(targetBody.SetMeshByName "ik.target.1")
+	(targetBody.SetEmissive 1.5)
+	(scene.AddDynamicObject targetId)
+	(this.ikTargetId = targetId)
+	
+	// The pole her right hand holds, a vertical tube from the floor top. Added as the slab is, as a dynamic object with a body scale of 1
+	(Float32 poleX = T3D.Config.IK.PoleX)
+	(Float32 poleY = T3D.Config.IK.PoleY)
+	(Float32 poleRadius = T3D.Config.IK.PoleRadius)
+	(Float32 poleHeight = T3D.Config.IK.PoleHeight)
+	(MakeIKPole "ik.pole.1" poleRadius poleHeight)
+	(Matrix4x4 poleModel = 
+		(1 0 0 0)
+		(0 1 0 0)
+		(0 0 1 0)
+		(0 0 0 1)
+	)
+	(poleModel.r0.w = poleX)
+	(poleModel.r1.w = poleY)
+	(poleModel.r2.w = floorTop)
+	(Vec3 poleScale = 1 1 1)
+	(ROID poleId = ecs.NewROID)
+	(this.ikPoleBody = (AddBody poleId))
+	(IBody poleBody = this.ikPoleBody)
+	(poleBody.SetScale poleScale)
+	(poleBody.SetModelMatrix poleModel)
+	(poleBody.SetMeshByName "ik.pole.1")
+	(scene.AddDynamicObject poleId)
+	(this.ikPoleId = poleId)
+	
+	// The grip point is on the axis of the pole, and her right elbow aims outwards (to her right) and down from it. Her right is the forward vector turned clockwise, (f.y, -f.x)
+	(Float32 gripZ = (floorTop + T3D.Config.IK.GripHeight))
+	(Vec3 grip = poleX poleY gripZ)
+	(this.ikGrip = grip)
+	(Float32 outwards = T3D.Config.IK.GripElbowOutwards)
+	(Float32 down = T3D.Config.IK.GripElbowDown)
+	(Float32 rightX = this.ikForward.y)
+	(Float32 rightY = (0 - this.ikForward.x))
+	(Float32 elbowX = (poleX + (outwards * rightX)))
+	(Float32 elbowY = (poleY + (outwards * rightY)))
+	(Float32 elbowZ = (gripZ - down))
+	(Vec3 elbow = elbowX elbowY elbowZ)
+	(this.ikGripElbow = elbow)
+	(this.ikShoulderGripMin = 100)
+	(this.ikIndexBendMin = 360)
+	
+	// The point of hand_r that lands on the grip point is the palm centre moved out along the palm normal by the depth of the skin and the radius of the pole, so the palm lies on the pole with the grip point on its axis
+	(Vec3 palmCentre)
+	(T3D.Config.IK.GripPalmCentre palmCentre)
+	(Vec3 palmNormal)
+	(T3D.Config.IK.GripPalmNormal palmNormal)
+	(Float32 palmReach = (T3D.Config.IK.GripPalmDepth + poleRadius))
+	(Float32 offsetX = (palmCentre.x + (palmNormal.x * palmReach)))
+	(Float32 offsetY = (palmCentre.y + (palmNormal.y * palmReach)))
+	(Float32 offsetZ = (palmCentre.z + (palmNormal.z * palmReach)))
+	(Vec3 gripOffset = offsetX offsetY offsetZ)
+	(this.ikGripOffset = gripOffset)
+	
+	// Her palm faces along the heading GripPalmYaw. Her fingers wrap round the pole, 90 degrees round from it (anticlockwise seen from above for a sign of 1), tilted down by GripFingersDown
+	(Float32 palmRadians = (T3D.Config.IK.GripPalmYaw * 0.0174532925))
+	(Float32 palmX = (Sys.Maths.F32.Cos palmRadians))
+	(Float32 palmY = (Sys.Maths.F32.Sin palmRadians))
+	(Float32 fingersSign = T3D.Config.IK.GripFingersSign)
+	(Float32 downRadians = (T3D.Config.IK.GripFingersDown * 0.0174532925))
+	(Float32 downCos = (Sys.Maths.F32.Cos downRadians))
+	(Float32 downSin = (Sys.Maths.F32.Sin downRadians))
+	(Float32 fingersX = (downCos * (0 - (fingersSign * palmY))))
+	(Float32 fingersY = (downCos * (fingersSign * palmX)))
+	(Float32 fingersZ = (0 - downSin))
+	(Vec3 palmDirection = palmX palmY 0)
+	(Vec3 fingersDirection = fingersX fingersY fingersZ)
+	(this.ikPalmDirection = palmDirection)
+	(this.ikFingersDirection = fingersDirection)
+	
+	// IK, as in doll.ik.sxy, but with the default rates so the head and feet ease. The rig knows no bone names, so the legs, the look-at chain and the eyes are named by T3D.Config.Dolls
+	(IString leftLeg = T3D.Config.Dolls.LeftLegBones)
+	(IString rightLeg = T3D.Config.Dolls.RightLegBones)
+	(IString pelvis = T3D.Config.Dolls.PelvisBone)
+	(IString lookChain = T3D.Config.Dolls.LookAtChainBones)
+	(IString eyes = T3D.Config.Dolls.EyeBones)
+	(dolls.SetFootBones bodyId leftLeg rightLeg pelvis)
+	(dolls.SetLookAtBones bodyId lookChain "")
+	(dolls.SetFootLimits bodyId 0.35 0.1 0.6 0.6 30)
+	(dolls.SetLookAtLimits bodyId 70 35 45 30 20)
+	(Float32 armRate = T3D.Config.IK.GripArmBlendRate)
+	(Float32 fingersRate = T3D.Config.IK.GripFingersBlendRate)
+	(dolls.SetHandRates bodyId armRate fingersRate)
+	(Bool isReaching = T3D.Config.IK.GripReach)
+	(if isReaching
+		(IString reachSpine = T3D.Config.Dolls.ReachSpineBones)
+		(IString reachArm = T3D.Config.IK.GripBones)
+		(IString reachClavicle = T3D.Config.Dolls.RightClavicleBone)
+		(dolls.SetReachSpine bodyId reachSpine)
+		(dolls.SetReachBones bodyId reachArm reachClavicle)
+	)
+	(this.BuildShowIKStaff scene)
+	(dolls.FollowIK faceId bodyId)
+	(dolls.SetLookAtBones faceId "" eyes)
+	(Vec3 modelForward)
+	(T3D.Config.Dolls.ModelForward modelForward)
+	(dolls.SetIKForward bodyId modelForward)
+	(dolls.SetIKForward faceId modelForward)
+	(if hasHair
+		(dolls.FollowIK hairId bodyId)
+	)
+	
+	(this.ikFeetEnabled = true)
+	(this.ikLookAtEnabled = true)
+	(this.ikTargetFrozen = false)
+	(this.ikTime = 0)
+	
+	// The disco dance, as the t3d dancer plays it. The portfolio is defined once for the doll, and defining it again is accepted
+	(DefineDollPortfolio dolls dollId)
+	(IString dancePath = T3D.Config.Dolls.DanceAnimationPath)
+	(this.ikDanceSeconds = (dolls.LoadAnimation dancePath))
+	(this.ikDancing = T3D.Config.IK.DanceAtStart)
+	(this.ikCheckClock = 0)
+	(if this.ikDancing
+		(this.PlayIKDance 0)
+	)
+	
+	(this.ApplyIKStep)
+	(this.PlaceIKTarget)
+	(this.ApplyIKLookAt)
+	
+	(this.ikGripOn = T3D.Config.IK.GripAtStart)
+	(this.ApplyIKGrip)
+	
+	(this.ikStaffOn = T3D.Config.IK.StaffAtStart)
+	(this.ikStaffTwoHanded = false)
+	(this.ApplyIKStaff)
+	
+	(if T3D.Config.Walk.WalkAtStart
+		(this.StartIKWalk)
+	)
+)
+
+// The staff of MakeStaff (the rod tesselator), standing on the floor at StaffRestX, StaffRestY until B gives it to her. The bones, palm points and swing are those of T3D.Config.IK, as the rig and doll house know no bone names
+(method World.BuildShowIKStaff (ISceneBuilder scene)-> :
+	(Rococo.Dolls.IDollHouse dolls = this.ikDolls)
+	(ROID bodyId = this.ikBodyId)
+	(Float32 radius = T3D.Config.IK.StaffRadius)
+	(Float32 buttZ = T3D.Config.IK.StaffButtZ)
+	(Float32 tipZ = T3D.Config.IK.StaffTipZ)
+	(Float32 secondZ = T3D.Config.IK.StaffRightGripZ)
+	(Float32 length = (MakeStaff "ik.staff.1" radius buttZ tipZ secondZ))
+	
+	(Float32 floorTop = T3D.Config.IK.FloorTopHeight)
+	(Matrix4x4 rest =
+		(1 0 0 0)
+		(0 1 0 0)
+		(0 0 1 0)
+		(0 0 0 1)
+	)
+	(rest.r0.w = T3D.Config.IK.StaffRestX)
+	(rest.r1.w = T3D.Config.IK.StaffRestY)
+	(rest.r2.w = (floorTop - buttZ))
+	(this.ikStaffRest = rest)
+	
+	(IECS ecs (Rococo.ECS.GetECS))
+	(ROID staffId = ecs.NewROID)
+	(this.ikStaffBody = (AddBody staffId))
+	(IBody staffBody = this.ikStaffBody)
+	(Vec3 noScale = 1 1 1)
+	(staffBody.SetScale noScale)
+	(staffBody.SetModelMatrix rest)
+	(staffBody.SetMeshByName "ik.staff.1")
+	(scene.AddDynamicObject staffId)
+	(this.ikStaffId = staffId)
+	
+	// The points of the hands put on the shaft: each palm centre moved out along its palm normal by the depth of the skin and the radius of the shaft
+	(Float32 palmDepth = T3D.Config.IK.GripPalmDepth)
+	(Float32 reach = (palmDepth + radius))
+	(Vec3 palmCentre)
+	(T3D.Config.IK.StaffPalmCentre palmCentre)
+	(Vec3 palmNormal)
+	(T3D.Config.IK.StaffPalmNormal palmNormal)
+	(Vec3 staffOffset)
+	(ShaftGripOffset palmCentre palmNormal reach staffOffset)
+	(this.ikStaffOffset = staffOffset)
+	(Vec3 rightCentre)
+	(T3D.Config.IK.GripPalmCentre rightCentre)
+	(Vec3 rightNormal)
+	(T3D.Config.IK.GripPalmNormal rightNormal)
+	(Vec3 rightOffset)
+	(ShaftGripOffset rightCentre rightNormal reach rightOffset)
+	(this.ikStaffRightOffset = rightOffset)
+	
+	// The shoulder the swing moves about, relative to the swing centre bone at the bind pose
+	(IString shoulderBone = T3D.Config.IK.StaffShoulderBone)
+	(IString centreBone = T3D.Config.IK.StaffSwingCentreBone)
+	(Vec3 shoulder)
+	(GetDollBonePosition dolls bodyId shoulderBone shoulder)
+	(Vec3 centre)
+	(GetDollBonePosition dolls bodyId centreBone centre)
+	(Float32 ox = (shoulder.x - centre.x))
+	(Float32 oy = (shoulder.y - centre.y))
+	(Float32 oz = (shoulder.z - centre.z))
+	(Vec3 shoulderOffset = ox oy oz)
+	(this.ikStaffShoulder = shoulderOffset)
+	
+	(Bool isReaching = T3D.Config.IK.StaffReach)
+	(if isReaching
+		(IString reachSpine = T3D.Config.Dolls.ReachSpineBones)
+		(IString staffArm = T3D.Config.IK.StaffArmBones)
+		(IString staffClavicle = T3D.Config.IK.StaffClavicleBone)
+		(dolls.SetReachSpine bodyId reachSpine)
+		(dolls.SetReachBones bodyId staffArm staffClavicle)
+	)
+	
+	(this.ikStaffBlend = 0)
+	(this.ikStaffTime = 0)
+)
+
+// Puts the staff in her left hand (IDollHouse.AttachToDollHand, a socket on the frame of the hand, so the staff needs no knowledge of the axes of the hand bone) with her fingers curled round it, or stands it back on the floor
+(method World.ApplyIKStaff -> :
+	(IString arm = T3D.Config.IK.StaffArmBones)
+	(IString fingers = T3D.Config.IK.StaffFingerBones)
+	(IString thumb = T3D.Config.IK.StaffThumbBones)
+	(if this.ikStaffOn
+		(this.ikDolls.SetLimbEndOffset this.ikBodyId arm this.ikStaffOffset)
+		(Vec3 axisZ)
+		(T3D.Config.IK.StaffHandAxisZ axisZ)
+		(Vec3 axisY)
+		(T3D.Config.IK.StaffHandAxisY axisY)
+		(Vec3 socket = 0 0 0)
+		(this.ikDolls.AttachToDollHand this.ikStaffId this.ikBodyId arm socket axisZ axisY)
+		(Float32 fingerCurl = T3D.Config.IK.StaffFingerCurl)
+		(Float32 thumbCurl = T3D.Config.IK.StaffThumbCurl)
+		(this.ikDolls.SetGrip this.ikBodyId fingers fingerCurl 1)
+		(this.ikDolls.SetGrip this.ikBodyId thumb thumbCurl 1)
+	else
+		(this.ikDolls.DetachFromDoll this.ikStaffId)
+		(this.ikStaffBody.SetModelMatrix this.ikStaffRest)
+		(this.ikDolls.ClearLimbTarget this.ikBodyId arm)
+		(this.ikDolls.ClearGrip this.ikBodyId fingers)
+		(this.ikDolls.ClearGrip this.ikBodyId thumb)
+	)
+	(this.ApplyIKStaffSecondHand)
+)
+
+// Her right hand eases onto the lower grip of the staff (SetLimbTargetOnProp, SetLimbEndOrientationOnProp: the rig solves it after her left arm, so it stays locked to the staff in the same frame) or eases off it
+(method World.ApplyIKStaffSecondHand -> :
+	(IString bones = T3D.Config.IK.GripBones)
+	(IString fingers = T3D.Config.IK.GripFingerBones)
+	(IString thumb = T3D.Config.IK.GripThumbBones)
+	(if this.ikStaffTwoHanded
+		(Degrees swing = T3D.Config.IK.GripWristSwing)
+		(Degrees twist = T3D.Config.IK.GripWristTwist)
+		(this.ikDolls.SetWristLimits this.ikBodyId swing twist)
+		(this.ikDolls.SetLimbEndOffset this.ikBodyId bones this.ikStaffRightOffset)
+		(this.HoldIKStaffWithBothHands)
+		(Float32 fingerCurl = T3D.Config.IK.GripFingerCurl)
+		(Float32 thumbCurl = T3D.Config.IK.GripThumbCurl)
+		(this.ikDolls.SetGrip this.ikBodyId fingers fingerCurl 1)
+		(this.ikDolls.SetGrip this.ikBodyId thumb thumbCurl 1)
+	else
+		(if (not this.ikGripOn)
+			(this.ikDolls.ClearLimbTarget this.ikBodyId bones)
+			(this.ikDolls.ClearGrip this.ikBodyId fingers)
+			(this.ikDolls.ClearGrip this.ikBodyId thumb)
+		)
+	)
+)
+
+// B gives her the staff or stands it back on the floor
+(method World.ToggleIKStaff -> :
+	(this.CancelShowIKCheck)
+	(if this.isShowIK
+		(this.ikStaffOn = (not this.ikStaffOn))
+		(if (not this.ikStaffOn)
+			(this.ikStaffTwoHanded = false)
+		)
+		(this.ApplyIKStaff)
+		(if this.ikStaffOn
+			(this.Log "Staff: in her left hand")
+		else
+			(this.Log "Staff: on the floor")
+		)
+	)
+)
+
+// N shifts the staff between her left hand and both hands. Her right hand lets go of the pole to take the staff
+(method World.ToggleIKStaffTwoHanded -> :
+	(this.CancelShowIKCheck)
+	(if (not this.isShowIK)
+		(return)
+	)
+	(if (not this.ikStaffOn)
+		(IString staffKey = T3D.Config.IK.StaffKeyName)
+		(IStringBuilder sb = (NewPathBuilder))
+		(#build sb "Staff: " staffKey " gives her the staff first")
+		(this.Log sb)
+		(return)
+	)
+	(this.ikStaffTwoHanded = (not this.ikStaffTwoHanded))
+	(if (this.ikStaffTwoHanded and this.ikGripOn)
+		(this.ikGripOn = false)
+		(IString pfingers = T3D.Config.IK.GripFingerBones)
+		(IString pthumb = T3D.Config.IK.GripThumbBones)
+		(this.ikDolls.ClearGrip this.ikBodyId pfingers)
+		(this.ikDolls.ClearGrip this.ikBodyId pthumb)
+	)
+	(this.ApplyIKStaffSecondHand)
+	(if this.ikStaffTwoHanded
+		(this.Log "Staff: in both hands")
+	else
+		(this.Log "Staff: in her left hand")
+	)
+)
+
+// Once a frame while she holds the staff: her left arm moves along the swing, which turns from the one handed swing to the two handed swing as ikStaffBlend eases, and her right hand follows the staff
+(method World.SwingIKStaff (Float32 dt)-> :
+	(Float32 goal = 0)
+	(if this.ikStaffTwoHanded (goal = 1))
+	(Float32 rate = T3D.Config.IK.GripArmBlendRate)
+	(Float32 step = (rate * dt))
+	(if (step > 1) (step = 1))
+	(this.ikStaffBlend = (this.ikStaffBlend + ((goal - this.ikStaffBlend) * step)))
+	(this.ikStaffTime += dt)
+	
+	(IString centreBone = T3D.Config.IK.StaffSwingCentreBone)
+	(Vec3 centre)
+	(GetDollBonePosition this.ikDolls this.ikBodyId centreBone centre)
+	(Float32 sx = (centre.x + this.ikStaffShoulder.x))
+	(Float32 sy = (centre.y + this.ikStaffShoulder.y))
+	(Float32 sz = (centre.z + this.ikStaffShoulder.z))
+	(Vec3 shoulder = sx sy sz)
+	(Vec3 hand)
+	(Vec3 tip)
+	(Vec3 fingers)
+	(Vec3 palm)
+	(StaffSwingPose this.ikStaffTime this.ikStaffBlend shoulder this.ikForward hand tip fingers palm)
+	
+	// The elbow aims out to her left (against palm, which faces her right) and down
+	(Float32 outwards = T3D.Config.IK.StaffElbowOutwards)
+	(Float32 down = T3D.Config.IK.StaffElbowDown)
+	(Float32 px = (hand.x - (outwards * palm.x)))
+	(Float32 py = (hand.y - (outwards * palm.y)))
+	(Float32 pz = (hand.z - down))
+	(Vec3 pole = px py pz)
+	(IString arm = T3D.Config.IK.StaffArmBones)
+	(this.ikDolls.SetLimbTarget this.ikBodyId arm hand pole 1)
+	(this.ikDolls.SetLimbEndOrientation this.ikBodyId arm fingers palm 1)
+	
+	(if this.ikStaffTwoHanded
+		(this.HoldIKStaffWithBothHands)
+	)
+)
+
+// The second hand: on the lower grip of the staff, its elbow out to her right and below the grip
+(method World.HoldIKStaffWithBothHands -> :
+	(Float32 gripZ = T3D.Config.IK.StaffRightGripZ)
+	(Vec3 grip = 0 0 gripZ)
+	(Vec3 gripWorld)
+	(this.ikDolls.GetPropPointWorld this.ikStaffId grip gripWorld)
+	(Float32 outwards = T3D.Config.IK.StaffElbowOutwards)
+	(Float32 down = T3D.Config.IK.StaffElbowDown)
+	(Float32 rx = this.ikForward.y)
+	(Float32 ry = (0 - this.ikForward.x))
+	(Float32 px = (gripWorld.x + (outwards * rx)))
+	(Float32 py = (gripWorld.y + (outwards * ry)))
+	(Float32 pz = (gripWorld.z - down))
+	(Vec3 pole = px py pz)
+	(IString bones = T3D.Config.IK.GripBones)
+	(this.ikDolls.SetLimbTargetOnProp this.ikBodyId bones this.ikStaffId grip pole 1)
+	(Vec3 fingers)
+	(T3D.Config.IK.StaffRightFingers fingers)
+	(Vec3 palm)
+	(T3D.Config.IK.StaffRightPalm palm)
+	(this.ikDolls.SetLimbEndOrientationOnProp this.ikBodyId bones this.ikStaffId fingers palm 1)
+)
+
+// Sets the step height of ikStepIndex: the step block is scaled in z, the doll's root is put on top of the step, and the IK floor is the floor top and a step under her left foot
+(method World.ApplyIKStep -> :
+	(Float32 floorTop = T3D.Config.IK.FloorTopHeight)
+	(Float32 step = (IKStepHeight this.ikStepIndex))
+	
+	// The step block mesh is 1 m tall from z = 0, and the body scale (1 1 step) squeezes it to the step height, with its model matrix a plain translation to the floor top.
+	// A step of no height is moved under the floor, out of sight
+	(IBody stepBody = this.ikStepBody)
+	(Vec3 stepScale = 1 1 step)
+	(Matrix4x4 stepModel)
+	(stepBody.GetModel stepModel)
+	(if (step > 0)
+		(stepModel.r2.w = floorTop)
+	else
+		(stepScale.z = 1)
+		(stepModel.r2.w = (floorTop - 1.0))
+	)
+	(stepBody.SetScale stepScale)
+	(stepBody.SetModelMatrix stepModel)
+	
+	// The IK floor is the floor her feet land on, when she stands and when she walks
+	(Vec3 up = 0 0 1)
+	(this.ikDolls.ClearIKFloor)
+	(this.ikDolls.SetIKFloorPlane floorTop up)
+	(if (step > 0)
+		(Float32 stepTop = (floorTop + step))
+		(this.ikDolls.AddIKFloorStep this.ikStepX0 this.ikStepY0 this.ikStepX1 this.ikStepY1 stepTop)
+	)
+	
+	// While she walks the walk places her root and her feet
+	(if this.ikWalkOn
+		(return)
+	)
+	
+	(Float32 rootZ = floorTop)
+	(IBody body = this.ikBodyBody)
+	(Matrix4x4 m)
+	(body.GetModel m)
+	(m.r2.w = rootZ)
+	(body.SetModelMatrix m)
+	
+	(IBody face = this.ikFaceBody)
+	(face.GetModel m)
+	(m.r2.w = rootZ)
+	(face.SetModelMatrix m)
+	
+	(if this.ikHasHair
+		(IBody hair = this.ikHairBody)
+		(hair.GetModel m)
+		(m.r2.w = rootZ)
+		(hair.SetModelMatrix m)
+	)
+	
+	(this.ikDolls.EnableFootIK this.ikBodyId this.ikFeetEnabled)
+)
+
+// Turns look-at on or off on the Body and the Face, whose eyes look at the target too
+(method World.ApplyIKLookAt -> :
+	(if this.ikLookAtEnabled
+		(this.ikDolls.SetLookAt this.ikBodyId this.ikTarget 1)
+		(this.ikDolls.SetLookAt this.ikFaceId this.ikTarget 1)
+	else
+		(this.ikDolls.ClearLookAt this.ikBodyId)
+		(this.ikDolls.ClearLookAt this.ikFaceId)
+	)
+)
+
+// Holds her right hand on the pole, or lets it go. The rig keeps all of these in world space until they are cleared (the limb target, its end offset and end orientation, and the grips), so one call each is enough, and not one a frame.
+// The limb is solved after the dance is sampled and her feet and pelvis are corrected, and before her head looks at the orb. The arm and the grips ease in and out at the rates of T3D.Config.IK.GripArmBlendRate and GripFingersBlendRate,
+// and on release the rig keeps the grip point while the arm eases back to the dance, so the hand glides off the pole rather than snapping.
+// The end offset puts the palm skin, not the wrist, on the grip point. The end orientation turns her palm to face the pole and her fingers round it, and the grips curl her fingers and thumb. ClearLimbTarget eases out the orientation too; the end offset stays with the chain
+(method World.ApplyIKGrip -> :
+	(IString bones = T3D.Config.IK.GripBones)
+	(IString fingers = T3D.Config.IK.GripFingerBones)
+	(IString thumb = T3D.Config.IK.GripThumbBones)
+	(if this.ikGripOn
+		(Degrees swing = T3D.Config.IK.GripWristSwing)
+		(Degrees twist = T3D.Config.IK.GripWristTwist)
+		(this.ikDolls.SetWristLimits this.ikBodyId swing twist)
+		(this.ikDolls.SetLimbTarget this.ikBodyId bones this.ikGrip this.ikGripElbow 1)
+		(this.ikDolls.SetLimbEndOffset this.ikBodyId bones this.ikGripOffset)
+		(if T3D.Config.IK.GripOrientHand
+			(this.ikDolls.SetLimbEndOrientation this.ikBodyId bones this.ikFingersDirection this.ikPalmDirection 1)
+		)
+		(Float32 fingerCurl = T3D.Config.IK.GripFingerCurl)
+		(Float32 thumbCurl = T3D.Config.IK.GripThumbCurl)
+		(this.ikDolls.SetGrip this.ikBodyId fingers fingerCurl 1)
+		(this.ikDolls.SetGrip this.ikBodyId thumb thumbCurl 1)
+	else
+		(this.ikDolls.ClearLimbTarget this.ikBodyId bones)
+		(this.ikDolls.ClearGrip this.ikBodyId fingers)
+		(this.ikDolls.ClearGrip this.ikBodyId thumb)
+	)
+)
+
+// G holds her right hand on the pole or lets it go
+(method World.ToggleIKGrip -> :
+	(this.CancelShowIKCheck)
+	(if (this.isShowIK and this.ikWalkOn)
+		(this.Log "Right hand: the pole stays put while she walks")
+		(return)
+	)
+	(if this.isShowIK
+		// Her right hand leaves the staff to take the pole
+		(if ((not this.ikGripOn) and this.ikStaffTwoHanded)
+			(this.ikStaffTwoHanded = false)
+			(this.Log "Staff: in her left hand")
+		)
+		(this.ikGripOn = (not this.ikGripOn))
+		(this.ApplyIKGrip)
+		(if this.ikGripOn
+			(this.Log "Right hand: on the pole")
+		else
+			(this.Log "Right hand: free")
+		)
+	)
+)
+
+// The target orb sweeps from side to side of her forward and bobs up and down about her head, past the yaw and pitch limits of the head at both ends
+(method World.PlaceIKTarget -> :
+	(Float32 sweepDegrees = T3D.Config.IK.TargetSweepDegrees)
+	(Float32 sweepSeconds = T3D.Config.IK.TargetSweepSeconds)
+	(Float32 bobSeconds = T3D.Config.IK.TargetBobSeconds)
+	(Float32 bobMetres = T3D.Config.IK.TargetBobMetres)
+	(Float32 distance = T3D.Config.IK.TargetDistance)
+	
+	(Float32 sweepPhase = ((6.2831853 * this.ikTime) / sweepSeconds))
+	(Float32 yawDegrees = (sweepDegrees * (Sys.Maths.F32.Sin sweepPhase)))
+	(Float32 yaw = (yawDegrees * 0.0174532925))
+	(Float32 bobPhase = ((6.2831853 * this.ikTime) / bobSeconds))
+	(Float32 rise = (bobMetres * (Sys.Maths.F32.Sin bobPhase)))
+	
+	(Float32 c = (Sys.Maths.F32.Cos yaw))
+	(Float32 s = (Sys.Maths.F32.Sin yaw))
+	// left of forward f is (-f.y, f.x)
+	(Float32 dx = (distance * ((c * this.ikForward.x) - (s * this.ikForward.y))))
+	(Float32 dy = (distance * ((c * this.ikForward.y) + (s * this.ikForward.x))))
+	
+	// The centre of the sweep is her head with the pelvis at its bind height, so the orb does not follow the pelvis down
+	(Float32 step = (IKStepHeight this.ikStepIndex))
+	(Float32 floorTop = T3D.Config.IK.FloorTopHeight)
+	(Float32 hz = (this.ikHead.z + floorTop))
+	
+	(Float32 tx = (this.ikHead.x + dx))
+	(Float32 ty = (this.ikHead.y + dy))
+	(Float32 tz = (hz + rise))
+	(Vec3 target = tx ty tz)
+	(this.ikTarget = target)
+	
+	// The sphere's centre is one radius above the origin of its mesh
+	(Float32 radius = T3D.Config.IK.TargetRadius)
+	(IBody targetBody = this.ikTargetBody)
+	(Matrix4x4 m = 
+		(1 0 0 0)
+		(0 1 0 0)
+		(0 0 1 0)
+		(0 0 0 1)
+	)
+	(m.r0.w = tx)
+	(m.r1.w = ty)
+	(m.r2.w = (tz - radius))
+	(targetBody.SetModelMatrix m)
+)
+
+// Plays the disco dance on the Body, the Face and the Hair of MarySue, as PlayDancerAnimation does for the t3d dancer, crossfading from the pose on show over blendSeconds
+(method World.PlayIKDance (Float32 blendSeconds)-> :
+	(PlayDancerAnimation this.ikDolls this.ikBodyId this.ikFaceId this.ikHairId this.ikHasHair false blendSeconds)
+)
+
+// H switches her between the disco dance and her bind pose, crossfading over T3D.Config.Dolls.ToggleBlendSeconds. The dance starts again from its beginning
+(method World.ToggleIKDance -> :
+	(this.CancelShowIKCheck)
+	(if this.isShowIK
+		(Float32 blendSeconds = T3D.Config.Dolls.ToggleBlendSeconds)
+		(this.ikDancing = (not this.ikDancing))
+		(if this.ikDancing
+			(this.PlayIKDance blendSeconds)
+			(this.Log "MarySue: disco dance")
+		else
+			(this.ikDolls.StopAnimation this.ikBodyId blendSeconds)
+			(this.ikDolls.StopAnimation this.ikFaceId blendSeconds)
+			(if this.ikHasHair
+				(this.ikDolls.StopAnimation this.ikHairId blendSeconds)
+			)
+			(this.Log "MarySue: bind pose")
+		)
+	)
+)
+
+// Called once a frame by show.marysue.ik.sxy with the time since the frame before, in seconds
+(method World.AdvanceShowIK (Float32 dt)-> :
+	(if (not this.isShowIK)
+		(return)
+	)
+	(if (not this.ikTargetFrozen)
+		(this.ikTime += dt)
+	)
+	(this.ikCheckClock += dt)
+	(this.AdvanceIKWalk dt)
+	(this.PlaceIKTarget)
+	(if this.ikLookAtEnabled
+		(this.ikDolls.SetLookAt this.ikBodyId this.ikTarget 1)
+		(this.ikDolls.SetLookAt this.ikFaceId this.ikTarget 1)
+	)
+	(if this.ikStaffOn
+		(this.SwingIKStaff dt)
+	)
+	(this.CheckShowIKStep)
+)
+	
+// Headless self-check of ShowMarySueIK. Checks the step block at 3 s, then, while she dances, samples both feet every frame from 3 s to 3 s plus one length of the dance, and prints and judges the counts at the end.
+// It throws if the top of the visible step block is not at the IK step top, if the model matrix of the block scales z as well as the body scale, if a foot that is planted in the dance and over the slab
+// has its ball more than 1.5 cm from the top of the slab, if a foot that is planted in the dance and off the slab has its ball more than 1.5 cm from the floor, or if there is no planted sample on the slab or none off it.
+// In her bind pose it checks instead, as before, that the ball of her left foot is within 1 cm of the top of the step
+// With her right hand on the pole it also counts the dance frames in which that hand is more than T3D.Config.IK.GripTolerance from the grip point, logs the count and the worst distance with the shoulder statistics, and throws if there are any
+(method World.CheckShowIKStep -> :
+	(if this.ikChecked
+		(return)
+	)
+	(if (this.ikCheckClock < 3.0)
+		(return)
+	)
+	
+	(Float32 floorTop = T3D.Config.IK.FloorTopHeight)
+	(Float32 step = (IKStepHeight this.ikStepIndex))
+	(Float32 stepTop = (floorTop + step))
+	
+	(if (this.ikCheckFrames == 0)
+		// The step block mesh is 1 m tall from z = 0, its body scale holds the height of the block and its model matrix the base in r2.w
+		(IBody stepBody = this.ikStepBody)
+		(Matrix4x4 stepModel)
+		(stepBody.GetModel stepModel)
+		(Vec3 blockScale)
+		(stepBody.GetScale blockScale)
+		(Float32 blockBase = stepModel.r2.w)
+		(Float32 blockTop = (blockBase + blockScale.z))
+		
+		(IString leftFoot = T3D.Config.Dolls.LeftFootBone)
+		(IString rightFoot = T3D.Config.Dolls.RightFootBone)
+		(IString leftBallBone = T3D.Config.Dolls.LeftBallBone)
+		(IString rightBallBone = T3D.Config.Dolls.RightBallBone)
+		(IString headBone = T3D.Config.Dolls.HeadBone)
+		(Vec3 left)
+		(GetDollBonePosition this.ikDolls this.ikBodyId leftFoot left)
+		(Vec3 right)
+		(GetDollBonePosition this.ikDolls this.ikBodyId rightFoot right)
+		(Vec3 leftBall)
+		(GetDollBonePosition this.ikDolls this.ikBodyId leftBallBone leftBall)
+		(Vec3 rightBall)
+		(GetDollBonePosition this.ikDolls this.ikBodyId rightBallBone rightBall)
+		
+		(Vec3 head)
+		(GetDollBonePosition this.ikDolls this.ikBodyId headBone head)
+		(Vec3 look)
+		(Float32 lookWeight = (this.ikDolls.GetLookDirection this.ikBodyId look))
+		(Float32 lookHorizontal = (Sys.Maths.F32.SquareRoot ((look.x * look.x) + (look.y * look.y))))
+		(Float32 lookPitch = ((Sys.Maths.F32.ArcTanYX look.z lookHorizontal) * 57.29578))
+		(Float32 tx = (this.ikTarget.x - head.x))
+		(Float32 ty = (this.ikTarget.y - head.y))
+		(Float32 tz = (this.ikTarget.z - head.z))
+		(Float32 targetHorizontal = (Sys.Maths.F32.SquareRoot ((tx * tx) + (ty * ty))))
+		(Float32 targetPitch = ((Sys.Maths.F32.ArcTanYX tz targetHorizontal) * 57.29578))
+		
+		(IStringBuilder sb = (Sys.Type.NewParagraphBuilder))
+		(#build sb "SHOWIK-CHECK step " step " m, floor top " floorTop ", IK step top " stepTop ", block base " blockBase ", block top " blockTop ", block z scale " blockScale.z)
+		(Sys.Print sb)
+		(IStringBuilder sbFeet = (Sys.Type.NewParagraphBuilder))
+		(#build sbFeet "SHOWIK-CHECK left foot " left.x " " left.y " " left.z ", right foot " right.x " " right.y " " right.z ", step x " this.ikStepX0 " to " this.ikStepX1 ", y " this.ikStepY0 " to " this.ikStepY1)
+		(Sys.Print sbFeet)
+		(IStringBuilder sbBalls = (Sys.Type.NewParagraphBuilder))
+		(#build sbBalls "SHOWIK-CHECK left ball " leftBall.x " " leftBall.y " " leftBall.z ", right ball " rightBall.x " " rightBall.y " " rightBall.z)
+		(Sys.Print sbBalls)
+		(IStringBuilder sbLook = (Sys.Type.NewParagraphBuilder))
+		(#build sbLook "SHOWIK-CHECK look direction pitch " lookPitch " degrees, target from head pitch " targetPitch " degrees, look weight " lookWeight)
+		(Sys.Print sbLook)
+		
+		(if (step > 0)
+			(Float32 topGap = (blockTop - stepTop))
+			(if (topGap < 0) (topGap = (0 - topGap)))
+			(if (topGap > 0.001)
+				(Sys.Throw 0 "SHOWIK-CHECK: the top of the step block is not at the IK step top")
+			)
+			// the model matrix must not scale z as well, or the body scale would be applied twice
+			(Float32 matrixZGap = (stepModel.r2.z - 1.0))
+			(if (matrixZGap < 0) (matrixZGap = (0 - matrixZGap)))
+			(if (matrixZGap > 0.0001)
+				(Sys.Throw 0 "SHOWIK-CHECK: the model matrix of the step block scales z, but the body scale already does")
+			)
+			(if (not this.ikDancing)
+				(Bool leftBallOverStep = (((leftBall.x >= this.ikStepX0) and (leftBall.x <= this.ikStepX1)) and ((leftBall.y >= this.ikStepY0) and (leftBall.y <= this.ikStepY1))))
+				(if (not leftBallOverStep)
+					(Sys.Throw 0 "SHOWIK-CHECK: her left foot is not over the step")
+				)
+				// ball_l is the ball of the left foot, about 1 cm above the sole. The ankle bone foot_l is about 8 cm above it
+				(Float32 footGap = (leftBall.z - stepTop))
+				(if (footGap < 0) (footGap = (0 - footGap)))
+				(if (footGap > 0.01)
+					(Sys.Throw 0 "SHOWIK-CHECK: the ball of her left foot is more than 1 cm from the top of the step")
+				)
+			)
+		)
+		
+		(if (not this.ikDancing)
+			// In her bind pose the right hand is only logged: the grip point is placed for the dance, and the bind pose may not reach it
+			(this.SampleIKGrip)
+			(this.LogIKGrip "bind pose")
+			(this.ikChecked = true)
+			(Sys.Print "SHOWIK-CHECK passed")
+			(return)
+		)
+	)
+	
+	(this.ikCheckFrames += 1)
+	
+	// Sample both feet. The ball of a foot is about 1 cm above its sole, and the dance lifts a foot by up to 8 cm
+	(IString leftBallBone = T3D.Config.Dolls.LeftBallBone)
+	(IString rightBallBone = T3D.Config.Dolls.RightBallBone)
+	(Vec3 ballL)
+	(GetDollBonePosition this.ikDolls this.ikBodyId leftBallBone ballL)
+	(Vec3 ballR)
+	(GetDollBonePosition this.ikDolls this.ikBodyId rightBallBone ballR)
+	(this.CheckShowIKDanceFoot ballL true floorTop stepTop step)
+	(this.CheckShowIKDanceFoot ballR false floorTop stepTop step)
+	(this.SampleIKGrip)
+	
+	(Float32 sampleEnd = (3.0 + this.ikDanceSeconds))
+	(if (this.ikCheckClock < sampleEnd)
+		(return)
+	)
+	(this.ikChecked = true)
+	
+	(IStringBuilder sbCounts = (Sys.Type.NewParagraphBuilder))
+	(#build sbCounts "SHOWIK-CHECK dance " this.ikDanceSeconds " s, frames sampled " this.ikCheckFrames ", planted samples on the slab " this.ikOnSlabPlanted ", planted samples off the slab " this.ikOffSlabPlanted ", left foot lifted over the slab " this.ikLeftLifted ", right foot lifted off the slab " this.ikRightLifted)
+	(Sys.Print sbCounts)
+	(this.LogIKGrip "dance")
+	
+	// If she held the pole for the whole dance, her right hand has to have stayed on the grip point, within the tolerance, on every frame
+	(if (this.ikGripSamples == this.ikCheckFrames)
+		(if (this.ikGripMisses > 0)
+			(Sys.Throw 0 "SHOWIK-CHECK: the palm point of her right hand was further from the grip point than T3D.Config.IK.GripTolerance on some frames of the dance")
+		)
+		(if (this.ikPalmDistMisses > 0)
+			(Sys.Throw 0 "SHOWIK-CHECK: the centre of her right palm was not within T3D.Config.IK.GripPalmTolerance of the palm depth plus pole radius from the pole axis on some frames of the dance")
+		)
+		(if (this.ikPalmAimMisses > 0)
+			(Sys.Throw 0 "SHOWIK-CHECK: her right palm did not face the pole axis within T3D.Config.IK.GripPalmAngleLimit on some frames of the dance")
+		)
+		(if (this.ikReportUncurled > 0)
+			(Sys.Throw 0 "SHOWIK-CHECK: IDollHouse.GetIKReport had no fingers curled on some frames of the dance with the grip on")
+		)
+		(if (this.ikReportOutOfReach > 0)
+			(Sys.Throw 0 "SHOWIK-CHECK: IDollHouse.GetIKReport had her arm out of reach of the grip on some frames of the dance")
+		)
+		// The hand clamped count is logged, not judged: the wrist and forearm limits clamp on about a quarter of the frames of the dance, by up to the palm turn worst logged above
+		(Float32 averageBend = (this.ikIndexBendSum / (Sys.Maths.I32.ToFloat32 this.ikCheckFrames)))
+		(if (averageBend < T3D.Config.IK.GripMinIndexBend)
+			(Sys.Throw 0 "SHOWIK-CHECK: the second joint of her right index finger bent less than T3D.Config.IK.GripMinIndexBend on average, so her fingers are not curled")
+		)
+	)
+	
+	(if (step > 0)
+		(if (this.ikOnSlabPlanted == 0)
+			(Sys.Throw 0 "SHOWIK-CHECK: no planted sample of a foot was on the slab, so the slab does not interact with the dance")
+		)
+		(if (this.ikOffSlabPlanted == 0)
+			(Sys.Throw 0 "SHOWIK-CHECK: no planted sample of a foot was off the slab, so the dance does not use the floor beside the slab")
+		)
+	)
+	(Sys.Print "SHOWIK-CHECK passed")
+)
+
+// The palm and fingers of her right hand in one frame of the self-check. The palm centre and palm normal are given in hand_r space by T3D.Config.IK, and put in the world by the pose of hand_r after IK.
+// It measures: the palm point (centre moved along the normal by the palm depth and the pole radius), which is where the hand puts the grip point, the horizontal distance of the palm centre from the pole axis,
+// the angle between the palm normal and the direction from the palm centre to the axis, the angle between the palm normal and the direction her palm was told to face (a turn of more than the limit means the hand was clamped),
+// the angle between the direction of her finger roots and the direction her fingers were told to point, and the bend at the second joint of her index finger
+(method World.SampleIKHand -> :
+	(IString handBone = T3D.Config.IK.GripHandBone)
+	(Matrix4x4 handM)
+	(Bool found = (this.ikDolls.GetBoneWorld this.ikBodyId handBone handM))
+	(if (not found)
+		(IStringBuilder sb = (Sys.Type.NewParagraphBuilder))
+		(#build sb "SampleIKHand: the doll has no bone " handBone ", see T3D.Config.IK.GripHandBone")
+		(Sys.Throw 0 sb)
+	)
+	
+	(Vec3 offset = this.ikGripOffset)
+	(Vec4 offsetIn = offset.x offset.y offset.z 1)
+	(Vec4 offsetWorld = handM * offsetIn)
+	(Vec3 palmPoint = offsetWorld.x offsetWorld.y offsetWorld.z)
+	(this.ikPalmPoint = palmPoint)
+	
+	(Vec3 centre)
+	(T3D.Config.IK.GripPalmCentre centre)
+	(Vec4 centreIn = centre.x centre.y centre.z 1)
+	(Vec4 centreWorld = handM * centreIn)
+	(Vec3 normal)
+	(T3D.Config.IK.GripPalmNormal normal)
+	(Vec4 normalIn = normal.x normal.y normal.z 0)
+	(Vec4 normalWorld = handM * normalIn)
+	(Vec3 palmNormal = normalWorld.x normalWorld.y normalWorld.z)
+	(Float32 normalLength = (Sys.Geometry.F32.Length palmNormal))
+	(palmNormal.x = (palmNormal.x / normalLength))
+	(palmNormal.y = (palmNormal.y / normalLength))
+	(palmNormal.z = (palmNormal.z / normalLength))
+	
+	(Float32 toAxisX = (this.ikGrip.x - centreWorld.x))
+	(Float32 toAxisY = (this.ikGrip.y - centreWorld.y))
+	(Float32 axisDistance = (Sys.Maths.F32.SquareRoot ((toAxisX * toAxisX) + (toAxisY * toAxisY))))
+	(Float32 expected = (T3D.Config.IK.GripPalmDepth + T3D.Config.IK.PoleRadius))
+	(Float32 distanceError = (axisDistance - expected))
+	(if (distanceError < 0) (distanceError = (0 - distanceError)))
+	(Float32 distanceTolerance = T3D.Config.IK.GripPalmTolerance)
+	(if (distanceError > distanceTolerance)
+		(this.ikPalmDistMisses += 1)
+	)
+	(if (distanceError > this.ikPalmDistWorst)
+		(this.ikPalmDistWorst = distanceError)
+	)
+	
+	(Float32 degreesPerRadian = 57.29578)
+	(Float32 limit = T3D.Config.IK.GripPalmAngleLimit)
+	(if (axisDistance > 0.0001)
+		(Float32 axisDot = (((palmNormal.x * toAxisX) + (palmNormal.y * toAxisY)) / axisDistance))
+		(Float32 axisCos = (Sys.Maths.F32.Clamp axisDot -1 1))
+		(Float32 aimAngle = ((Sys.Maths.F32.ArcCos axisCos) * degreesPerRadian))
+		(if (aimAngle > limit)
+			(this.ikPalmAimMisses += 1)
+		)
+		(if (aimAngle > this.ikPalmAimWorst)
+			(this.ikPalmAimWorst = aimAngle)
+		)
+	)
+	
+	(Float32 toldDot = (Sys.Geometry.F32.Dot palmNormal this.ikPalmDirection))
+	(Float32 toldCos = (Sys.Maths.F32.Clamp toldDot -1 1))
+	(Float32 turnAngle = ((Sys.Maths.F32.ArcCos toldCos) * degreesPerRadian))
+	(if (turnAngle > limit)
+		(this.ikPalmTurned += 1)
+	)
+	(if (turnAngle > this.ikPalmTurnWorst)
+		(this.ikPalmTurnWorst = turnAngle)
+	)
+	
+	// The finger roots point from the wrist to the root of the middle finger, which curling does not move
+	(IString middleRoot = T3D.Config.IK.GripMiddleRootBone)
+	(Vec3 wrist)
+	(GetDollBonePosition this.ikDolls this.ikBodyId handBone wrist)
+	(Vec3 middle)
+	(GetDollBonePosition this.ikDolls this.ikBodyId middleRoot middle)
+	(Vec3 along)
+	(Sys.Geometry.F32.SubtractVec3fVec3f middle wrist along)
+	(Float32 alongLength = (Sys.Geometry.F32.Length along))
+	(Float32 fingersDot = (Sys.Geometry.F32.Dot along this.ikFingersDirection))
+	(Float32 fingersCos = (Sys.Maths.F32.Clamp (fingersDot / alongLength) -1 1))
+	(Float32 fingersAngle = ((Sys.Maths.F32.ArcCos fingersCos) * degreesPerRadian))
+	(this.ikFingersAngleSum += fingersAngle)
+	(if (fingersAngle > this.ikFingersAngleWorst)
+		(this.ikFingersAngleWorst = fingersAngle)
+	)
+	
+	// The bend at the second joint of the index finger: the angle between the directions of its first and second bones
+	(IString indexBone1 = T3D.Config.IK.GripIndexBone1)
+	(IString indexBone2 = T3D.Config.IK.GripIndexBone2)
+	(IString indexBone3 = T3D.Config.IK.GripIndexBone3)
+	(Vec3 index1)
+	(GetDollBonePosition this.ikDolls this.ikBodyId indexBone1 index1)
+	(Vec3 index2)
+	(GetDollBonePosition this.ikDolls this.ikBodyId indexBone2 index2)
+	(Vec3 index3)
+	(GetDollBonePosition this.ikDolls this.ikBodyId indexBone3 index3)
+	(Vec3 firstBone)
+	(Sys.Geometry.F32.SubtractVec3fVec3f index2 index1 firstBone)
+	(Vec3 secondBone)
+	(Sys.Geometry.F32.SubtractVec3fVec3f index3 index2 secondBone)
+	(Float32 firstLength = (Sys.Geometry.F32.Length firstBone))
+	(Float32 secondLength = (Sys.Geometry.F32.Length secondBone))
+	(Float32 bendDot = ((Sys.Geometry.F32.Dot firstBone secondBone) / (firstLength * secondLength)))
+	(Float32 bendCos = (Sys.Maths.F32.Clamp bendDot -1 1))
+	(Float32 bend = ((Sys.Maths.F32.ArcCos bendCos) * degreesPerRadian))
+	(this.ikIndexBendSum += bend)
+	(if (bend < this.ikIndexBendMin)
+		(this.ikIndexBendMin = bend)
+	)
+	(if (bend > this.ikIndexBendMax)
+		(this.ikIndexBendMax = bend)
+	)
+)
+
+// One frame of the right arm of the self-check. The shoulder statistics are taken whether she holds the pole or not, so the grip point can be placed from them: where her shoulder is on average, and how far
+// the grip point is from it. With the grip on, the palm point of her hand (see SampleIKHand), which the hand IK puts on the grip point, is also measured from the grip point
+(method World.SampleIKGrip -> :
+	(IString shoulderBone = T3D.Config.IK.GripShoulderBone)
+	(IString elbowBone = T3D.Config.IK.GripElbowBone)
+	(IString handBone = T3D.Config.IK.GripHandBone)
+	(Vec3 shoulder)
+	(GetDollBonePosition this.ikDolls this.ikBodyId shoulderBone shoulder)
+	(Vec3 elbow)
+	(GetDollBonePosition this.ikDolls this.ikBodyId elbowBone elbow)
+	(Vec3 hand)
+	(GetDollBonePosition this.ikDolls this.ikBodyId handBone hand)
+	
+	(Float32 upper = (Sys.Geometry.F32.Distance shoulder elbow))
+	(Float32 lower = (Sys.Geometry.F32.Distance elbow hand))
+	(Float32 armLength = (upper + lower))
+	(this.ikArmLength = armLength)
+	
+	(Float32 shoulderGrip = (Sys.Geometry.F32.Distance shoulder this.ikGrip))
+	(this.ikShoulderSumX += shoulder.x)
+	(this.ikShoulderSumY += shoulder.y)
+	(this.ikShoulderSumZ += shoulder.z)
+	(this.ikElbowSumX += elbow.x)
+	(this.ikElbowSumY += elbow.y)
+	(this.ikElbowSumZ += elbow.z)
+	(if (shoulderGrip < this.ikShoulderGripMin)
+		(this.ikShoulderGripMin = shoulderGrip)
+	)
+	(if (shoulderGrip > this.ikShoulderGripMax)
+		(this.ikShoulderGripMax = shoulderGrip)
+	)
+	
+	(this.SampleIKHand)
+	
+	(if this.ikGripOn
+		(this.ikGripSamples += 1)
+		(Float32 handGap = (Sys.Geometry.F32.Distance this.ikPalmPoint this.ikGrip))
+		(Float32 tolerance = T3D.Config.IK.GripTolerance)
+		(if (handGap > tolerance)
+			(this.ikGripMisses += 1)
+		)
+		(if (handGap > this.ikGripWorst)
+			(this.ikGripWorst = handGap)
+		)
+		(Float32 shoulderWrist = (Sys.Geometry.F32.Distance shoulder hand))
+		(if (shoulderWrist > (armLength - 0.002))
+			(this.ikArmStraight += 1)
+		)
+
+		// What the IK says it did in the frame
+		(Rococo.Dolls.IKReport report)
+		(this.ikDolls.GetIKReport this.ikBodyId report)
+		(Int32 outOfReach = report.limbsOutOfReach)
+		(Int32 clamped = report.endsClamped)
+		(Int32 curled = report.fingersCurled)
+		(Int32 assisted = report.limbsAssisted)
+		(Sys.Maths.Degrees spineTurn = report.spineTurn)
+		(Sys.Maths.Degrees clavicleTurn = report.clavicleTurn)
+		(Float32 spineDegrees = spineTurn.Value)
+		(Float32 clavicleDegrees = clavicleTurn.Value)
+		(if (outOfReach > 0) (this.ikReportOutOfReach += 1))
+		(if (clamped > 0) (this.ikReportClamped += 1))
+		(if (curled == 0) (this.ikReportUncurled += 1))
+		(if (assisted > 0) (this.ikReportAssisted += 1))
+		(if (spineDegrees > this.ikReportSpineMax) (this.ikReportSpineMax = spineDegrees))
+		(if (clavicleDegrees > this.ikReportClavicleMax) (this.ikReportClavicleMax = clavicleDegrees))
+	)
+)
+
+// Logs the right arm statistics of SampleIKGrip, one builder to a line
+(method World.LogIKGrip (IString phase)-> :
+	(Int32 samples = this.ikCheckFrames)
+	(if (samples < 1)
+		(samples = 1)
+	)
+	(Float32 count = (Sys.Maths.I32.ToFloat32 samples))
+	(Float32 averageX = (this.ikShoulderSumX / count))
+	(Float32 averageY = (this.ikShoulderSumY / count))
+	(Float32 averageZ = (this.ikShoulderSumZ / count))
+	(Float32 elbowX = (this.ikElbowSumX / count))
+	(Float32 elbowY = (this.ikElbowSumY / count))
+	(Float32 elbowZ = (this.ikElbowSumZ / count))
+	
+	(IStringBuilder sbShoulder = (Sys.Type.NewParagraphBuilder))
+	(#build sbShoulder "SHOWIK-CHECK right arm " phase ": shoulder average " averageX " " averageY " " averageZ ", elbow average " elbowX " " elbowY " " elbowZ ", arm length " this.ikArmLength ", grip " this.ikGrip.x " " this.ikGrip.y " " this.ikGrip.z)
+	(Sys.Print sbShoulder)
+	
+	(IStringBuilder sbReach = (Sys.Type.NewParagraphBuilder))
+	(#build sbReach "SHOWIK-CHECK right arm " phase ": shoulder to grip " this.ikShoulderGripMin " to " this.ikShoulderGripMax " m, samples with the grip on " this.ikGripSamples ", palm point more than tolerance from the grip " this.ikGripMisses ", arm straight " this.ikArmStraight ", worst palm point distance " this.ikGripWorst " m")
+	(Sys.Print sbReach)
+
+	(IStringBuilder sbReport = (Sys.Type.NewParagraphBuilder))
+	(#build sbReport "SHOWIK-CHECK IK report " phase ": samples out of reach " this.ikReportOutOfReach ", hand clamped " this.ikReportClamped ", no fingers curled " this.ikReportUncurled ", followed through " this.ikReportAssisted ", spine turn up to " this.ikReportSpineMax ", clavicle up to " this.ikReportClavicleMax " degrees")
+	(Sys.Print sbReport)
+	
+	(IStringBuilder sbPalm = (Sys.Type.NewParagraphBuilder))
+	(#build sbPalm "SHOWIK-CHECK right hand " phase ": palm centre from axis error beyond tolerance " this.ikPalmDistMisses ", worst " this.ikPalmDistWorst " m. Palm aim off the axis beyond the limit " this.ikPalmAimMisses ", worst " this.ikPalmAimWorst " degrees. Palm turned from the told direction beyond the limit (clamped) " this.ikPalmTurned ", worst " this.ikPalmTurnWorst " degrees")
+	(Sys.Print sbPalm)
+	
+	(Float32 fingersAverage = (this.ikFingersAngleSum / count))
+	(Float32 bendAverage = (this.ikIndexBendSum / count))
+	(IStringBuilder sbFingers = (Sys.Type.NewParagraphBuilder))
+	(#build sbFingers "SHOWIK-CHECK right hand " phase ": finger roots off the told direction on average " fingersAverage ", worst " this.ikFingersAngleWorst " degrees. Index second joint bend " this.ikIndexBendMin " to " this.ikIndexBendMax ", average " bendAverage " degrees")
+	(Sys.Print sbFingers)
+)
+
+// One foot of one sampled frame of the dance self-check. ball is the world position of its ball bone. The foot is planted in the dance if the ball is no more than 1.5 cm above the lowest ball of the dance,
+// which is about 1.4 cm above the model z = 0 sole plane. The bones read here are after foot IK, which moves a foot by the height of the floor or slab under it, so the height of the ball in the animation is
+// the height of the ball above the surface under it: rootZ is the floor top, and the IK adds (surface - rootZ)
+(method World.CheckShowIKDanceFoot (Vec3 ball)(Bool isLeft)(Float32 floorTop)(Float32 stepTop)(Float32 step)-> :
+	(Bool overSlab = (((ball.x >= this.ikStepX0) and (ball.x <= this.ikStepX1)) and ((ball.y >= this.ikStepY0) and (ball.y <= this.ikStepY1))))
+	(if (step <= 0)
+		(overSlab = false)
+	)
+	(Float32 surface = floorTop)
+	(if overSlab
+		(surface = stepTop)
+	)
+	
+	(Float32 lowestBall = 0.014)
+	(Float32 plantedMargin = 0.015)
+	(Float32 liftedMargin = 0.025)
+	(Float32 tolerance = 0.015)
+	
+	(Float32 animationBall = (ball.z - surface))
+	(Float32 aboveLowest = (animationBall - lowestBall))
+	
+	(if (aboveLowest <= plantedMargin)
+		(Float32 gap = (ball.z - surface))
+		(if (gap < 0) (gap = (0 - gap)))
+		(if overSlab
+			(this.ikOnSlabPlanted += 1)
+			(if (gap > (tolerance + lowestBall))
+				(Sys.Throw 0 "SHOWIK-CHECK: a foot planted in the dance is over the slab, but the ball of the foot is more than 1.5 cm from the top of the slab")
+			)
+		else
+			(this.ikOffSlabPlanted += 1)
+			(if (gap > (tolerance + lowestBall))
+				(Sys.Throw 0 "SHOWIK-CHECK: a foot planted in the dance is off the slab, but the ball of the foot is more than 1.5 cm from the floor")
+			)
+		)
+	else
+		(if (aboveLowest > liftedMargin)
+			(if (overSlab and isLeft)
+				(this.ikLeftLifted += 1)
+			)
+			(if ((not overSlab) and (not isLeft))
+				(this.ikRightLifted += 1)
+			)
+		)
+	)
+)
+
+// ---- Procedural walking in ShowMarySueIK: the doll house's walk (IDollHouse.StartWalk, IDollWalker in rococo.dolls.walk.h) with the bones of T3D.Config.Dolls and the settings of T3D.Config.Walk. P sets her walking to and fro, P again stops her ----
+
+// Gives the walk her legs, arms and settings (WalkSetUpDoll), at her bind pose, as she was built with the model matrix model. The floor her feet land on is the IK floor of ApplyIKStep.
+// The walk goes to and fro from where she stands to PatrolMetres along her forward turned PatrolTurn to her left
+(method World.BuildIKWalk (Matrix4x4 model)-> :
+	(Rococo.Dolls.IDollHouse dolls = this.ikDolls)
+	(ROID bodyId = this.ikBodyId)
+	(WalkSetUpDoll dolls bodyId)
+	
+	(Float32 startYaw = (Sys.Maths.F32.ArcTanYX this.ikForward.y this.ikForward.x))
+	(Vec3 a = model.r0.w model.r1.w 0)
+	(this.ikWalkA = a)
+	(Degrees turn = T3D.Config.Walk.PatrolTurn)
+	(Radians turnRadians = (Sys.Maths.ToRadians turn))
+	(Float32 turnValue = turnRadians.Value)
+	(Float32 patrolYaw = (startYaw + turnValue))
+	(Float32 patrol = T3D.Config.Walk.PatrolMetres)
+	(Float32 bx = (a.x + (patrol * (Sys.Maths.F32.Cos patrolYaw))))
+	(Float32 by = (a.y + (patrol * (Sys.Maths.F32.Sin patrolYaw))))
+	(Vec3 b = bx by 0)
+	(this.ikWalkB = b)
+	(this.ikWalkToB = true)
+	(this.ikWalkOn = false)
+	(this.ikWalkMode = 0)
+	(this.ikSaccadesOn = false)
+)
+
+// A key pressed in ShowMarySueIK changes the startup setup that the headless self-check of CheckShowIKStep assumes (the disco dance on the slab, her right hand on the pole), so the check is dropped rather than judging what the key changed. Left alone, the check runs and judges as before
+(method World.CancelShowIKCheck -> :
+	(if ((not this.isShowIK) or this.ikChecked)
+		(return)
+	)
+	(this.ikChecked = true)
+	(this.Log "SHOWIK-CHECK: cancelled by a key press")
+)
+
+// P: starts her walking from where she stands, or asks her to stop, or, while she settles, to walk on
+(method World.ToggleIKWalk -> :
+	(this.CancelShowIKCheck)
+	(if (not this.isShowIK)
+		(return)
+	)
+	(IString walkKey = T3D.Config.Walk.WalkKeyName)
+	(if (not this.ikWalkOn)
+		(this.StartIKWalk)
+		(IStringBuilder sb = (NewPathBuilder))
+		(#build sb "Walk: walking. " walkKey " stops her")
+		(this.Log sb)
+		(return)
+	)
+	(this.ikWalkStopping = (not this.ikWalkStopping))
+	(if this.ikWalkStopping
+		(this.Log "Walk: stopping")
+	else
+		(this.Log "Walk: walking on")
+	)
+)
+
+// M: the next walk mode: walking, running, strafing, then walking out and backpedalling back, and walking again. Starts her walking if she is not, and turns on the saccades of her eyes (T3D.Config.IK.EyeSaccadeAmplitude)
+(method World.CycleIKWalkMode -> :
+	(this.CancelShowIKCheck)
+	(if (not this.isShowIK)
+		(return)
+	)
+	(this.ikWalkMode += 1)
+	(if (this.ikWalkMode > 3)
+		(this.ikWalkMode = 0)
+	)
+	(if (not this.ikSaccadesOn)
+		(this.ikSaccadesOn = true)
+		(this.ApplyIKEyes)
+		(this.Log "Eyes: saccades on")
+	)
+	(IString mode = (this.IKWalkModeName))
+	(IStringBuilder sb = (NewPathBuilder))
+	(#build sb "Walk mode: " mode)
+	(this.Log sb)
+	(if (not this.ikWalkOn)
+		(this.StartIKWalk)
+	else
+		(this.ikWalkStopping = false)
+	)
+)
+
+(method World.IKWalkModeName -> (IString name):
+	(name = "walking")
+	(if (this.ikWalkMode == 1) (name = "running"))
+	(if (this.ikWalkMode == 2) (name = "strafing"))
+	(if (this.ikWalkMode == 3) (name = "backpedalling back"))
+)
+
+// The eyes of the Face: the track rate of T3D.Config.IK, and the saccades once M has turned them on
+(method World.ApplyIKEyes -> :
+	(Rococo.Dolls.IDollHouse dolls = this.ikDolls)
+	(Rococo.Dolls.EyeConfig eyes)
+	(dolls.GetEyeSettings this.ikFaceId eyes)
+	(Float32 trackRate = T3D.Config.IK.EyeTrackRate)
+	(eyes.trackRate = trackRate)
+	(if this.ikSaccadesOn
+		(Degrees amplitude = T3D.Config.IK.EyeSaccadeAmplitude)
+		(Float32 seconds = T3D.Config.IK.EyeSaccadeSeconds)
+		(eyes.saccadeAmplitude = amplitude)
+		(eyes.saccadeSeconds = seconds)
+	)
+	(dolls.SetEyeSettings this.ikFaceId eyes)
+)
+
+// She leaves the dance for her bind pose (the walk is not an animation), lets go of the pole, and the walk starts from her root, heading and ankles as they are now. The walk turns foot IK off while she walks, as it plants her feet
+(method World.StartIKWalk -> :
+	(this.CancelShowIKCheck)
+	(Rococo.Dolls.IDollHouse dolls = this.ikDolls)
+	(ROID bodyId = this.ikBodyId)
+	(if this.ikDancing
+		(Float32 blendSeconds = T3D.Config.Dolls.ToggleBlendSeconds)
+		(this.ikDancing = false)
+		(dolls.StopAnimation this.ikBodyId blendSeconds)
+		(dolls.StopAnimation this.ikFaceId blendSeconds)
+		(if this.ikHasHair
+			(dolls.StopAnimation this.ikHairId blendSeconds)
+		)
+		(this.Log "MarySue: bind pose")
+	)
+	(if this.ikGripOn
+		(this.ikGripOn = false)
+		(this.ApplyIKGrip)
+		(this.Log "Right hand: free")
+	)
+	(dolls.StartWalk bodyId)
+	
+	// Her head (the centre of the orb's sweep) and the shoulder of the staff swing in her body frame, so they follow her as she walks and turns
+	(Matrix4x4 m)
+	(this.ikBodyBody.GetModel m)
+	(Vec3 root = m.r0.w m.r1.w m.r2.w)
+	(Vec3 forward = this.ikForward.x this.ikForward.y 0)
+	(Float32 lx = (0 - this.ikForward.y))
+	(Vec3 left = lx this.ikForward.x 0)
+	(Float32 headDx = (this.ikHead.x - root.x))
+	(Float32 headDy = (this.ikHead.y - root.y))
+	(Vec3 headD = headDx headDy 0)
+	(this.ikHeadLocal.x = (Sys.Geometry.F32.Dot headD forward))
+	(this.ikHeadLocal.y = (Sys.Geometry.F32.Dot headD left))
+	(this.ikHeadLocal.z = 0)
+	(this.ikStaffShoulderLocal.x = (Sys.Geometry.F32.Dot this.ikStaffShoulder forward))
+	(this.ikStaffShoulderLocal.y = (Sys.Geometry.F32.Dot this.ikStaffShoulder left))
+	(this.ikStaffShoulderLocal.z = this.ikStaffShoulder.z)
+	(this.ikWalkOn = true)
+	(this.ikWalkStopping = false)
+	(this.ikWalkWarm = false)
+)
+
+// Each frame while she walks: steers her to the end of the walk she is heading for. The doll house then advances the walk, after this, and puts her Body, Face and Hair (which follow the Body's IK) at its root and heading, her legs on its feet, and swings the arms that hold nothing:
+// an arm the script gives a target, such as the staff's, is left to the script. The target orb, the staff swing and her forward follow her, as the walk left her last frame. When she has stopped and settled, her legs and swinging arms ease back and foot IK is as F10 left it
+(method World.AdvanceIKWalk (Float32 dt)-> :
+	(if (not this.ikWalkOn)
+		(return)
+	)
+	(Rococo.Dolls.IDollHouse dolls = this.ikDolls)
+	(ROID bodyId = this.ikBodyId)
+	
+	(Rococo.Dolls.WalkStatus status)
+	(dolls.GetWalkStatus bodyId status)
+	(Rococo.Dolls.EWalkState state = (dolls.GetWalkState bodyId))
+	(if (state != .EasingIn)
+		(this.ikWalkWarm = true)
+	)
+	
+	(Vec3 root = status.root)
+	(Vec3 noDirection = 0 0 0)
+	(if (this.ikWalkStopping or (not this.ikWalkWarm))
+		(dolls.SetWalkIntent bodyId noDirection 0)
+	else
+		(Vec3 goal = this.ikWalkA)
+		(if this.ikWalkToB (goal = this.ikWalkB))
+		(Float32 arrive = T3D.Config.Walk.PatrolArriveMetres)
+		(Float32 distance = (WalkFlatDistance root goal))
+		(if (distance < arrive)
+			(this.ikWalkToB = (not this.ikWalkToB))
+			(if this.ikWalkToB (goal = this.ikWalkB) else (goal = this.ikWalkA))
+		)
+		(Float32 dx = (goal.x - root.x))
+		(Float32 dy = (goal.y - root.y))
+		(Vec3 direction = dx dy 0)
+		(Float32 speed = T3D.Config.Walk.Speed)
+		
+		// The walk mode (M): running asks for RunSpeed; strafing faces across the walk, to the left of A to B, so she strafes right to B and left back to A; backpedalling faces B both ways
+		(Vec3 facing = 0 0 0)
+		(Float32 abx = (this.ikWalkB.x - this.ikWalkA.x))
+		(Float32 aby = (this.ikWalkB.y - this.ikWalkA.y))
+		(if (this.ikWalkMode == 1)
+			(Float32 runSpeed = T3D.Config.Walk.RunSpeed)
+			(speed = runSpeed)
+		)
+		(if (this.ikWalkMode == 2)
+			(facing.x = (0 - aby))
+			(facing.y = abx)
+		)
+		(if (this.ikWalkMode == 3)
+			(facing.x = abx)
+			(facing.y = aby)
+		)
+		(dolls.SetWalkFacing bodyId facing)
+		(dolls.SetWalkIntent bodyId direction speed)
+	)
+	
+	// Her forward, the centre of the orb's sweep and the shoulder of the staff swing turn and move with her
+	(this.ikForward = status.forward)
+	(Vec3 head)
+	(dolls.GetWalkWorldPoint bodyId this.ikHeadLocal head)
+	(this.ikHead.x = head.x)
+	(this.ikHead.y = head.y)
+	(Vec3 shoulder)
+	(dolls.GetWalkWorldDirection bodyId this.ikStaffShoulderLocal shoulder)
+	(this.ikStaffShoulder = shoulder)
+	
+	(if (this.ikWalkStopping and (state == .Standing))
+		(this.EndIKWalk)
+	)
+)
+
+// She has stopped: her legs and the arms the walk swung ease back to her pose (IDollHouse.StopWalk), and foot IK is as F10 left it
+(method World.EndIKWalk -> :
+	(Rococo.Dolls.IDollHouse dolls = this.ikDolls)
+	(ROID bodyId = this.ikBodyId)
+	(dolls.StopWalk bodyId)
+	(dolls.EnableFootIK bodyId this.ikFeetEnabled)
+	(this.ikWalkOn = false)
+	(this.ikWalkStopping = false)
+	(IString walkKey = T3D.Config.Walk.WalkKeyName)
+	(IStringBuilder sb = (NewPathBuilder))
+	(#build sb "Walk: standing. " walkKey " walks her again")
+	(this.Log sb)
+)
+
+// F10 turns foot IK on and off
+(method World.ToggleIKFeet -> :
+	(this.CancelShowIKCheck)
+	(if this.isShowIK
+		(this.ikFeetEnabled = (not this.ikFeetEnabled))
+		// While she walks the gait places her feet, and foot IK comes back on as this says when she stops
+		(if (not this.ikWalkOn)
+			(this.ikDolls.EnableFootIK this.ikBodyId this.ikFeetEnabled)
+		)
+		(if this.ikFeetEnabled
+			(this.Log "Foot IK: on")
+		else
+			(this.Log "Foot IK: off")
+		)
+	)
+)
+
+// F12 turns look-at on and off
+(method World.ToggleIKLookAt -> :
+	(this.CancelShowIKCheck)
+	(if this.isShowIK
+		(this.ikLookAtEnabled = (not this.ikLookAtEnabled))
+		(this.ApplyIKLookAt)
+		(if this.ikLookAtEnabled
+			(this.Log "Look-at: on")
+		else
+			(this.Log "Look-at: off")
+		)
+	)
+)
+
+// J cycles the step: 0, 10, 20, 30, 40 cm, then 0 again
+(method World.CycleIKStep -> :
+	(this.CancelShowIKCheck)
+	(if this.isShowIK
+		(this.ikStepIndex += 1)
+		(if (this.ikStepIndex > 4)
+			(this.ikStepIndex = 0)
+		)
+		(this.ApplyIKStep)
+	)
+)
+
+// K freezes and unfreezes the target orb
+(method World.ToggleIKTargetFrozen -> :
+	(this.CancelShowIKCheck)
+	(if this.isShowIK
+		(this.ikTargetFrozen = (not this.ikTargetFrozen))
+		(if this.ikTargetFrozen
+			(this.Log "Target: frozen")
+		else
+			(this.Log "Target: moving")
+		)
+	)
+)
+
+(factory T3D.NewWorld T3D.IWorld : (construct World false))
+
+// The world of ShowMarySueIK, see show.marysue.ik.sxy
+(factory T3D.NewShowIKWorld T3D.IWorld : (construct World true))
 
 (function ShrinkRect (Rectf target)(Float32 dx)(Float32 dy)-> :
 	(target.left += dx)
@@ -146,14 +2286,107 @@
 	(Rectf menuRect = 10 10 310 30)
 	(gui.FillRect menuRect 0xFF404020)
 	
-	(WorldOrientation camera)
-	(this.GetCameraOrientation camera)
+	(WorldOrientation camera = this.GetCameraOrientation)
 	
 	(this.tempBuilder.Clear)
 	(this.tempBuilder.SetFormat 0 0 false false)
-	(#build this.tempBuilder "Elevation: " camera.elevation ", Bearing: " camera.bearing)
+	(Float32 elevation = camera.elevation.Value)
+	(Float32 bearing = camera.bearing.Value)
+	(#build this.tempBuilder "Elevation: " elevation ", Bearing: " bearing)
 	
 	(gui.DrawText menuRect 0 this.tempBuilder 1 0xFFFFFFFF)
+	
+	// The state of the bloom, under the camera line, so that it is plain which way round a comparison is
+	(Rectf bloomRect = 10 34 310 54)
+	(gui.FillRect bloomRect 0xFF404020)
+	
+	(this.tempBuilder.Clear)
+	(if this.rendererConfig.IsBloomEnabled
+		(this.tempBuilder "Bloom: on. F3 toggles")
+	else
+		(this.tempBuilder "Bloom: off. F3 toggles")
+	)
+	
+	(gui.DrawText bloomRect 0 this.tempBuilder 1 0xFFFFFFFF)
+	
+	// Night mode, under the bloom line
+	(Rectf nightRect = 10 58 310 78)
+	(gui.FillRect nightRect 0xFF404020)
+	
+	(this.tempBuilder.Clear)
+	(if this.isNight
+		(this.tempBuilder "Night: on, lit by spotlights. F5 toggles")
+	else
+		(this.tempBuilder "Night: off. F5 toggles")
+	)
+	
+	(gui.DrawText nightRect 0 this.tempBuilder 1 0xFFFFFFFF)
+	
+	// The volumetric fog, under the night line
+	(Rectf fogRect = 10 82 310 102)
+	(gui.FillRect fogRect 0xFF404020)
+	
+	(this.tempBuilder.Clear)
+	(if this.rendererConfig.IsFogEnabled
+		(this.tempBuilder "Fog: on, light shafts and cones. F6 toggles")
+	else
+		(this.tempBuilder "Fog: off. F6 toggles")
+	)
+	
+	(gui.DrawText fogRect 0 this.tempBuilder 1 0xFFFFFFFF)
+	
+	// The anti-aliasing, under the fog line
+	(Rectf aaRect = 10 106 310 126)
+	(gui.FillRect aaRect 0xFF404020)
+	
+	(this.tempBuilder.Clear)
+	(if (this.aaIndex == 0)
+		(this.tempBuilder "AA: none. F7 cycles")
+	)
+	(if (this.aaIndex == 1)
+		(this.tempBuilder "AA: FXAA. F7 cycles")
+	)
+	(if (this.aaIndex == 2)
+		(this.tempBuilder "AA: SMAA. F7 cycles")
+	)
+	
+	(gui.DrawText aaRect 0 this.tempBuilder 1 0xFFFFFFFF)
+	
+	// The shadow filter, under the anti-aliasing line
+	(Rectf shadowRect = 10 130 310 150)
+	(gui.FillRect shadowRect 0xFF404020)
+	
+	(Int32 shadowSide = (2 * this.shadowFilterRadius) + 1)
+	(this.tempBuilder.Clear)
+	(#build this.tempBuilder "Shadows: " shadowSide "x" shadowSide " filter. F8 cycles")
+	
+	(gui.DrawText shadowRect 0 this.tempBuilder 1 0xFFFFFFFF)
+	
+	// The GPU particles, under the shadow line
+	(Rectf particleRect = 10 154 310 174)
+	(gui.FillRect particleRect 0xFF404020)
+	
+	(this.tempBuilder.Clear)
+	(if this.isParticlesEnabled
+		(this.tempBuilder "Particles: GPU. F9 explodes")
+	else
+		(this.tempBuilder "Particles: off, see T3D.Config.Particles")
+	)
+	
+	(gui.DrawText particleRect 0 this.tempBuilder 1 0xFFFFFFFF)
+	
+	// The render scale, under the particle line. This text is drawn at the full size of the screen whatever the scale
+	(Rectf scaleRect = 10 178 310 198)
+	(gui.FillRect scaleRect 0xFF404020)
+	
+	(this.tempBuilder.Clear)
+	(if this.isHalfRenderScale
+		(this.tempBuilder "3D scale: half. F11 toggles")
+	else
+		(this.tempBuilder "3D scale: full. F11 toggles")
+	)
+	
+	(gui.DrawText scaleRect 0 this.tempBuilder 1 0xFFFFFFFF)
 	
 	(Int64 logLifeTime = 4 * Sys.Time.TickHz)
 	
@@ -164,15 +2397,14 @@
 		(this.lastLogCheck = Sys.Time.TickCount)
 	)
 	
-	(Vec2 screenSpan)
-	(gui.GetScreenSpan screenSpan)
+	(Vec2 screenSpan = gui.GetScreenSpan)
 	(Float32 y0 = screenSpan.y - 60)
 	(Float32 y1 = y0 + 20)
 	
 	(Rectf itemRect = 10 y0 1200 y1)
 	
-	(Int32 alignment = (Sys.Maths.I32.BitwiseOr (#AlignmentFlagsLeft) (#AlignmentFlagsBottom)))
-	(alignment = (Sys.Maths.I32.BitwiseOr alignment (#AlignmentFlagsTop)))
+	(AlignmentFlags alignment = (.Left | .Bottom))
+	(alignment |= .Top)
 	
 	(foreach item # this.logItems
 		(gui.FillRect itemRect 0x40404020)
@@ -182,8 +2414,134 @@
 		(itemRect.top -= 44)
 		(itemRect.bottom -= 44)
 	)
+	
+	// ShowMarySueIK, on the right, with its keys. See T3D.Config.IK in t3d_config.sxy
+	(if this.isShowIK
+		(Vec2 ikSpan = gui.GetScreenSpan)
+		(Float32 ikLeft = (ikSpan.x - 470))
+		(Float32 ikRight = (ikSpan.x - 10))
+		
+		(Rectf ikRect = ikLeft 10 ikRight 30)
+		(gui.FillRect ikRect 0xFF404020)
+		(this.tempBuilder.Clear)
+		(IString footKey = T3D.Config.IK.FootIKKeyName)
+		(if this.ikFeetEnabled
+			(#build this.tempBuilder "Foot IK: on. " footKey " toggles")
+		else
+			(#build this.tempBuilder "Foot IK: off. " footKey " toggles")
+		)
+		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
+		
+		(ikRect.top = 34)
+		(ikRect.bottom = 54)
+		(gui.FillRect ikRect 0xFF404020)
+		(this.tempBuilder.Clear)
+		(IString lookKey = T3D.Config.IK.LookAtKeyName)
+		(if this.ikLookAtEnabled
+			(#build this.tempBuilder "Look-at: on. " lookKey " toggles")
+		else
+			(#build this.tempBuilder "Look-at: off. " lookKey " toggles")
+		)
+		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
+		
+		(ikRect.top = 58)
+		(ikRect.bottom = 78)
+		(gui.FillRect ikRect 0xFF404020)
+		(this.tempBuilder.Clear)
+		(IString stepKey = T3D.Config.IK.StepKeyName)
+		(Float32 stepCm = (100 * (IKStepHeight this.ikStepIndex)))
+		(Float32 pelvis = (this.ikDolls.GetPelvisOffset this.ikBodyId))
+		(this.tempBuilder.SetFormat 0 0 false false)
+		(#build this.tempBuilder "Step: " stepCm " cm. " stepKey " cycles. Pelvis offset " pelvis " m")
+		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
+		
+		(ikRect.top = 82)
+		(ikRect.bottom = 102)
+		(gui.FillRect ikRect 0xFF404020)
+		(this.tempBuilder.Clear)
+		(IString freezeKey = T3D.Config.IK.FreezeTargetKeyName)
+		(if this.ikTargetFrozen
+			(#build this.tempBuilder "Target: frozen. " freezeKey " unfreezes")
+		else
+			(#build this.tempBuilder "Target: moving. " freezeKey " freezes")
+		)
+		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
+		
+		(ikRect.top = 106)
+		(ikRect.bottom = 126)
+		(gui.FillRect ikRect 0xFF404020)
+		(this.tempBuilder.Clear)
+		(IString danceKey = T3D.Config.IK.DanceKeyName)
+		(if this.ikDancing
+			(#build this.tempBuilder "MarySue: disco dance. " danceKey " switches to the bind pose")
+		else
+			(#build this.tempBuilder "MarySue: bind pose. " danceKey " switches to the disco dance")
+		)
+		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
+		
+		(ikRect.top = 130)
+		(ikRect.bottom = 150)
+		(gui.FillRect ikRect 0xFF404020)
+		(this.tempBuilder.Clear)
+		(IString gripKey = T3D.Config.IK.GripKeyName)
+		(if this.ikGripOn
+			(#build this.tempBuilder "Right hand: on the pole. " gripKey " lets go")
+		else
+			(#build this.tempBuilder "Right hand: free. " gripKey " grips the pole")
+		)
+		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
+		
+		(ikRect.top = 154)
+		(ikRect.bottom = 174)
+		(gui.FillRect ikRect 0xFF404020)
+		(this.tempBuilder.Clear)
+		(IString staffKey = T3D.Config.IK.StaffKeyName)
+		(IString twoHandedKey = T3D.Config.IK.StaffTwoHandedKeyName)
+		(if this.ikStaffOn
+			(if this.ikStaffTwoHanded
+				(#build this.tempBuilder "Staff: both hands. " twoHandedKey " one hand, " staffKey " puts it down")
+			else
+				(#build this.tempBuilder "Staff: left hand. " twoHandedKey " both hands, " staffKey " puts it down")
+			)
+		else
+			(#build this.tempBuilder "Staff: on the floor. " staffKey " gives it to her")
+		)
+		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
+		
+		(ikRect.top = 178)
+		(ikRect.bottom = 198)
+		(gui.FillRect ikRect 0xFF404020)
+		(this.tempBuilder.Clear)
+		(this.tempBuilder.SetFormat 2 0 false false)
+		(IString walkKey = T3D.Config.Walk.WalkKeyName)
+		(if this.ikWalkOn
+			(Rococo.Dolls.WalkStatus walkStatus)
+			(this.ikDolls.GetWalkStatus this.ikBodyId walkStatus)
+			(Int32 steps = walkStatus.steps)
+			(Float32 walkSpeed = walkStatus.speed)
+			(Rococo.Dolls.EWalkFoot swinging = (this.ikDolls.GetWalkSwingFoot this.ikBodyId))
+			(IString foot = "both feet planted")
+			(if (swinging == .Left) (foot = "left foot swinging"))
+			(if (swinging == .Right) (foot = "right foot swinging"))
+			(Rococo.Dolls.EWalkState walkState = (this.ikDolls.GetWalkState this.ikBodyId))
+			(IString doing = "walking")
+			(if (walkState == .EasingIn) (doing = "easing in"))
+			(if (walkState == .Settling) (doing = "settling"))
+			(if (walkState == .Standing) (doing = "standing"))
+			(IString mode = (this.IKWalkModeName))
+			(IString modeKey = T3D.Config.Walk.WalkModeKeyName)
+			(Float32 runBlend = walkStatus.runBlend)
+			(if this.ikWalkStopping
+				(#build this.tempBuilder "Walk: stopping, " doing ", " foot ", step " steps)
+			else
+				(#build this.tempBuilder "Walk (" mode ", " modeKey " next): " doing ", " foot ", step " steps ", " walkSpeed " m/s, run " runBlend ". " walkKey " stops")
+			)
+		else
+			(#build this.tempBuilder "Walk: off. " walkKey " walks her to and fro")
+		)
+		(gui.DrawText ikRect 0 this.tempBuilder 1 0xFFFFFFFF)
+	)
 )
-
 (method World.Log (IString text) -> :
 	(IStringBuilder memo = (NewPathBuilder))
 	(memo text)

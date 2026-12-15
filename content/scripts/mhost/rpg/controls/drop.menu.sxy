@@ -180,7 +180,7 @@
 	
 	(Int32 textColour = (GetTextColourAtRectUnderCursor this.outerRect g this.isEnabled))
 	
-	(g.DrawClippedText this.textRect (#AlignmentFlagsLeft) text this.fontIndex textColour this.outerRect)
+	(g.DrawClippedText this.textRect .Left text this.fontIndex textColour this.outerRect)
 )
 
 (method DropValueMenu.RenderOverlay (OverlayProxyArgs args)-> :
@@ -209,7 +209,7 @@
 			(y = y1)
 			
 			(Int32 textColour = (GetTextColourAtRectUnderCursor itemRect args.g this.isEnabled))
-			(args.g.DrawText itemRect (#AlignmentFlagsLeft) item.text 0 textColour)
+			(args.g.DrawText itemRect .Left item.text 0 textColour)
 		)
 	)
 )

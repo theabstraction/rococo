@@ -145,6 +145,13 @@ struct HLSL_Monitor: IO::IShaderMonitor, ID3DInclude, IEventCallback<FileModifie
 			return;
 		}
 
+		if (EndsWith(filename, ".cs.hlsl"))
+		{
+			// A compute shader, such as those of the GPU particle system
+			Compile(filename, "cs_5_0");
+			return;
+		}
+
 		char message[256];
 		SafeFormat(message, "Skipping file - it appears to be an intermediary");
 		Log(IO::EShaderLogPriority::Info, filename, message);
@@ -351,7 +358,7 @@ struct HLSL_Monitor: IO::IShaderMonitor, ID3DInclude, IEventCallback<FileModifie
 		Time::ticks end = Time::TickCount();
 
 
-		SafeFormat(message, "Compiled in %0.0f ms", (end - now) / ((double)Time::TickHz() * 0.0001f));
+		SafeFormat(message, "Compiled in %0.0f ms", (end - now) / ((double)Time::TickHz() * 0.001f));
 		Log(IO::EShaderLogPriority::Compiled, filename, message);
 
 		U8FilePath targetFullname;

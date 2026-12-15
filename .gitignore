@@ -53,4 +53,7 @@ out/
 *.rococo-events.cpp
 sharpmake/generated/
 *.sxh.inl
-*_sxh.sxy
+*_sxh.sxy*.zip
+*.doll.bin
+*.anim.bin
+dolls.cache.test.content/

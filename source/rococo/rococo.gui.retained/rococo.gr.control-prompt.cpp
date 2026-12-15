@@ -11,7 +11,7 @@ using namespace Rococo::Strings;
 
 namespace GRANON
 {
-	struct GRControlPrompt : IGRWidgetControlPrompt, IGRWidgetSupervisor
+	struct GRControlPrompt : IGRWidgetControlPrompt, IGRWidgetSupervisor, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 
@@ -189,7 +189,22 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			return QueryForParticularInterface<IGRWidgetControlPrompt>(this, ppOutputArg, interfaceId);
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb.AppendFormat(", tr %.2f", (double)transparency);
+			sb << ", cp " << cellPadding;
+			sb << ", np " << (int32)prompts.size();
+			sb << ", ni " << (int32)pathToImage.size();
+			sb << ", alig " << alignment.alignmentFlags;
+			sb << ", fn " << (int32)fontId;
 		}
 
 		cstr GetImplementationTypeName() const override

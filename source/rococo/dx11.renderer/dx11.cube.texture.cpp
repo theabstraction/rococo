@@ -66,8 +66,8 @@ namespace Rococo::DX11
 		{
 			for (auto& t : cubeTextureArray)
 			{
-				t.shaderView->Release();
-				t.texture->Release();
+				if (t.shaderView) t.shaderView->Release();
+				if (t.texture) t.texture->Release();
 			}
 		}
 
@@ -102,6 +102,8 @@ namespace Rococo::DX11
 				cubeloader.face++;
 			}
 
+			// The cube texture has a full mip chain, so that surfaces with low gloss reflect a blurred environment rather than a sharp mirror image of it. See ModulateWithEnvMap in mplat.api.hlsl
+			// The chain is generated on the GPU, which needs the texture to be a render target. Mip 0 of each face is copied from the images, then GenerateMips fills in the rest
 			D3D11_TEXTURE2D_DESC desc;
 			ZeroMemory(&desc, sizeof(desc));
 			desc.Width = cubeloader.width;
@@ -109,20 +111,30 @@ namespace Rococo::DX11
 			desc.ArraySize = 6;
 			desc.SampleDesc.Count = 1;
 			desc.SampleDesc.Quality = 0;
-			desc.MipLevels = 1;
+			desc.MipLevels = 0; // The full chain
 			desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
 			desc.Usage = D3D11_USAGE_DEFAULT;
-			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
 			desc.CPUAccessFlags = 0;
-			desc.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE;
+			desc.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE | D3D11_RESOURCE_MISC_GENERATE_MIPS;
 
 			ID3D11Texture2D* pTexCube = nullptr;
 
-			VALIDATEDX11(device.CreateTexture2D(&desc, &initData[0], &pTexCube));
+			// Textures with D3D11_RESOURCE_MISC_GENERATE_MIPS cannot be given initial data
+			VALIDATEDX11(device.CreateTexture2D(&desc, nullptr, &pTexCube));
+			NameDX11Object(pTexCube, path);
+
+			D3D11_TEXTURE2D_DESC createdDesc;
+			pTexCube->GetDesc(&createdDesc);
+
+			for (UINT face = 0; face < 6; face++)
+			{
+				dc.UpdateSubresource(pTexCube, D3D11CalcSubresource(0, face, createdDesc.MipLevels), nullptr, initData[face].pSysMem, initData[face].SysMemPitch, 0);
+			}
 
 			D3D11_SHADER_RESOURCE_VIEW_DESC srDesc;
 			srDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-			srDesc.TextureCube.MipLevels = 1;
+			srDesc.TextureCube.MipLevels = (UINT) -1; // All the mips from MostDetailedMip down
 			srDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE;
 			srDesc.TextureCube.MostDetailedMip = 0;
 
@@ -133,6 +145,10 @@ namespace Rococo::DX11
 				pTexCube->Release();
 				Throw(hr, "DX11Renderer::CreateCubeTexture: Error creating shader resource view for cube texture");
 			}
+
+			NameDX11Object(view, path, "srv");
+
+			dc.GenerateMips(view);
 
 			DX11::TextureBind tb;
 			tb.shaderView = view;
@@ -186,6 +202,10 @@ namespace Rococo::DX11
 			AutoRelease<ID3D11Texture2D> pTexCube = nullptr;
 			VALIDATEDX11(device.CreateTexture2D(&desc, nullptr, &pTexCube));
 
+			char skyboxName[128];
+			Strings::SafeFormat(skyboxName, "Skybox cube from material array [%d %d %d %d %d %d]", XMaxFace, XMinFace, YMaxFace, YMinFace, ZMaxFace, ZMinFace);
+			NameDX11Object(pTexCube, skyboxName);
+
 			ID3D11ShaderResourceView* view = nullptr;
 			D3D11_SHADER_RESOURCE_VIEW_DESC srDesc;
 			srDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -196,9 +216,11 @@ namespace Rococo::DX11
 			HRESULT hr = device.CreateShaderResourceView(pTexCube, &srDesc, &view);
 			if FAILED(hr)
 			{
-				pTexCube->Release();
+				// pTexCube is an AutoRelease, so it releases the texture as the exception unwinds
 				Throw(hr, "DX11Renderer::SyncCubeTexture: Error creating shader resource view for cube texture");
 			}
+
+			NameDX11Object(view, skyboxName, "srv");
 
 			for (UINT i = 0; i < 6; ++i)
 			{
@@ -214,15 +236,51 @@ namespace Rococo::DX11
 					srcbox.bottom = materialArray.Width();
 					srcbox.back = 1;
 
-					dc.CopySubresourceRegion(pTexCube, i, 0, 0, 0, materialArray.Binding().texture, cubeMaterialId[i], &srcbox);
+					UINT subresourceIndex = D3D11CalcSubresource(0, cubeMaterialId[i], materialArray.Binding().desc.MipLevels);
+					dc.CopySubresourceRegion(pTexCube, i, 0, 0, 0, materialArray.Binding().texture, subresourceIndex, &srcbox);
 				}
 			}
 
-			cubeTextureArray.push_back(TextureBind{ pTexCube.Detach(), view });
+			pTexCube->GetDesc(&desc);
+			pTexCube->AddRef();
+			cubeTextureArray.push_back(TextureBind{ desc, pTexCube.Detach(), view });
 			size_t index = CUBE_ID_BASE + cubeTextureArray.size();
 			return ID_CUBE_TEXTURE(index);
 		}
+
+		ID_CUBE_TEXTURE AddCubeTexture(ID3D11Texture2D* texture, ID3D11ShaderResourceView* shaderView) override;
+		void ReleaseCubeTexture(ID_CUBE_TEXTURE id) override;
 	};
+
+	ID_CUBE_TEXTURE CubeTextures::AddCubeTexture(ID3D11Texture2D* texture, ID3D11ShaderResourceView* shaderView)
+	{
+		if (!texture || !shaderView)
+		{
+			Throw(0, "%s: null texture or shader view", __ROCOCO_FUNCTION__);
+		}
+
+		TextureBind tb;
+		texture->GetDesc(&tb.desc);
+		tb.texture = texture;
+		tb.shaderView = shaderView;
+		cubeTextureArray.push_back(tb);
+		return ID_CUBE_TEXTURE(CUBE_ID_BASE + cubeTextureArray.size());
+	}
+
+	void CubeTextures::ReleaseCubeTexture(ID_CUBE_TEXTURE id)
+	{
+		size_t index = id.value - CUBE_ID_BASE - 1;
+		if (index >= cubeTextureArray.size())
+		{
+			return;
+		}
+
+		auto& t = cubeTextureArray[index];
+		if (t.shaderView) t.shaderView->Release();
+		if (t.texture) t.texture->Release();
+		t.shaderView = nullptr;
+		t.texture = nullptr;
+	}
 
 	IDX11CubeTextures* CreateCubeTextureManager(ID3D11Device& device, ID3D11DeviceContext& dc)
 	{

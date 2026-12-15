@@ -51,7 +51,7 @@ namespace Rococo
 					int argIndex = i + callee.NumberOfOutputs();
 
 					cstr inputName = callee.GetArgName(argIndex);
-					const IStructure& argType = callee.GetArgument(argIndex);
+					const IStructure& argType = callee.GetArgumentType(argIndex);
 					const IArchetype* archetype;
 
 					if (argType.VarType() != SexyVarType_Closure)
@@ -73,7 +73,7 @@ namespace Rococo
 					int argIndex = i + callee.NumberOfOutputs();
 
 					cstr inputName = callee.GetArgName(argIndex);
-					const IStructure& argType = callee.GetArgument(argIndex);
+					const IStructure& argType = callee.GetArgumentType(argIndex);
 					const IArchetype* archetype;
 
 					if (argType.VarType() != SexyVarType_Closure)
@@ -90,23 +90,19 @@ namespace Rococo
 			}
 		}
 
-		int PushInputs(CCompileEnvironment& ce, cr_sex s, const IArchetype& callee, bool isImplicitInput, int firstArgIndex)
+		int PushInputs(CCompileEnvironment& ce, cr_sex s, const IArchetype& callee, int firstArgIndex, int numberOfInputs)
 		{
 			int inputStackAllocCount = 0;
 
-			int virtualIndex = isImplicitInput ? 1 : 0;
-
-			int inputCount = callee.NumberOfInputs() - virtualIndex;
-
-			if (inputCount > 0)
+			if (numberOfInputs > 0)
 			{
-				if (inputCount + firstArgIndex - 1 >= s.NumberOfElements())
+				if (numberOfInputs + firstArgIndex - 1 >= s.NumberOfElements())
 				{
 					Throw(s, "Insufficient inputs");
 				}
 			}
 
-			for (int i = 0; i < inputCount; ++i)
+			for (int i = 0; i < numberOfInputs; ++i)
 			{
 				cr_sex inputExpression = s.GetElement(i + firstArgIndex);
 
@@ -115,7 +111,7 @@ namespace Rococo
 				int argIndex = i + callee.NumberOfOutputs();
 
 				cstr inputName = callee.GetArgName(argIndex);
-				const IStructure& argType = callee.GetArgument(argIndex);
+				const IStructure& argType = callee.GetArgumentType(argIndex);
 				const IArchetype* archetype;
 
 				if (argType.VarType() != SexyVarType_Closure)
@@ -134,6 +130,17 @@ namespace Rococo
 				inputStackAllocCount += inputStackCost;
 			}
 			return inputStackAllocCount;
+		}
+
+		int PushInputs(CCompileEnvironment& ce, cr_sex s, const IArchetype& callee, bool isImplicitInput, int firstArgIndex)
+		{
+			int inputStackAllocCount = 0;
+
+			int virtualIndex = isImplicitInput ? 1 : 0;
+
+			int inputCount = callee.NumberOfInputs() - virtualIndex;
+
+			return PushInputs(ce, s, callee, firstArgIndex, inputCount);
 		}
 
 		int GetMapIndex(cr_sex s, int firstIndex, int outputCount, int inputExpressionCount)
@@ -205,7 +212,7 @@ namespace Rococo
 				for (int i = 0; i < archetype.NumberOfOutputs(); i++)
 				{
 					cr_sex outputExpr = lambdaDef.GetElement(i + mapIndex + 1);
-					const IStructure& neededType = archetype.GetArgument(i);
+					const IStructure& neededType = archetype.GetArgumentType(i);
 					cstr argName = archetype.GetArgName(i);
 
 					if (!IsAtomic(outputExpr))
@@ -228,7 +235,7 @@ namespace Rococo
 				cr_sex inputExpr = lambdaDef.GetElement(i);
 
 				int inputIndex = i + archetype.NumberOfOutputs();
-				const IStructure& neededType = archetype.GetArgument(inputIndex);
+				const IStructure& neededType = archetype.GetArgumentType(inputIndex);
 				cstr argName = archetype.GetArgName(inputIndex);
 
 				AssertLocalIdentifier(inputExpr);
@@ -625,6 +632,153 @@ namespace Rococo
 			}
 		}
 
+		// Enum constants come in two forms:
+		//   .Value                       unqualified. The enum type is inferred from the target, e.g. (Day d = .Friday)
+		//   EnumType@Value               qualified, e.g. (Day d = Day@Friday), or with a namespace, Sys.Type.Day@Friday
+		// '@' is used nowhere else in Sexy, so an atom containing it is always parsed as a qualified enum constant.
+		bool IsEnumConstantSyntax(cr_sex s)
+		{
+			if (!IsAtomic(s))
+			{
+				return false;
+			}
+
+			cstr text = s.c_str();
+			return *text == '.' || FindChar(text, '@') != nullptr;
+		}
+
+		// Parses enum constant text of either form, returning false if the text is neither. s is the expression used for error reports.
+		// On success valueName points to the value name inside the atom. For the qualified form enumType is the named type,
+		// and the value has been validated against it. For the unqualified form enumType is nullptr and the caller resolves
+		// the value against its target type. Throws if a qualified constant is malformed, names an unknown type, names
+		// a type that cannot carry enum values, or names a value the type does not define.
+		bool TryParseEnumConstantText(CCompileEnvironment& ce, cr_sex s, cstr text, OUT const IStructure*& enumType, OUT cstr& valueName)
+		{
+			enumType = nullptr;
+			valueName = nullptr;
+
+			if (*text == '.')
+			{
+				valueName = text + 1;
+				return true;
+			}
+
+			cstr at = FindChar(text, '@');
+			if (at == nullptr)
+			{
+				return false;
+			}
+
+			if (at == text || at[1] == 0 || FindChar(at + 1, '@') != nullptr)
+			{
+				Throw(s, "Bad enum constant %s. Expected <EnumType>@<Value>, e.g. Day@Friday or Sys.Type.Day@Friday", text);
+			}
+
+			char typeName[256];
+			size_t len = at - text;
+			if (len >= sizeof(typeName))
+			{
+				Throw(s, "Bad enum constant %s. The type name is too long", text);
+			}
+
+			memcpy(typeName, text, len);
+			typeName[len] = 0;
+
+			if (!IsCapital(typeName[0]))
+			{
+				Throw(s, "Bad enum constant %s. Expected <EnumType>@<Value>, but the type name %s does not begin with a capital letter", text, typeName);
+			}
+
+			const IStructure* type = MatchStructure(s, typeName, ce.Builder.Module());
+			if (type == nullptr)
+			{
+				Throw(s, "Unknown enum type %s in %s", typeName, text);
+			}
+
+			if (!type->IsStrongType())
+			{
+				Throw(s, "%s in %s is not an enum type. Only strong types, e.g. (strong Day (Int32)), carry enum values", GetFriendlyName(*type), text);
+			}
+
+			valueName = at + 1;
+
+			int64 value;
+			if (!type->TryGetEnumValue(valueName, OUT value))
+			{
+				Throw(s, "Unrecognized enum %s for %s", valueName, GetFriendlyName(*type));
+			}
+
+			enumType = type;
+			return true;
+		}
+
+		// As TryParseEnumConstantText, for the text of an atomic expression. Returns false if s is not atomic
+		bool TryParseEnumConstant(CCompileEnvironment& ce, cr_sex s, OUT const IStructure*& enumType, OUT cstr& valueName)
+		{
+			enumType = nullptr;
+			valueName = nullptr;
+
+			if (!IsAtomic(s))
+			{
+				return false;
+			}
+
+			return TryParseEnumConstantText(ce, s, s.c_str(), OUT enumType, OUT valueName);
+		}
+
+		// A qualified enum constant must name exactly the target type, since strong types convert neither to one another nor to their underlying primitive type.
+		// enumType is nullptr for the unqualified form, which always takes the target type.
+		void ValidateEnumConstantType(cr_sex s, const IStructure* enumType, const IStructure& targetType)
+		{
+			if (enumType != nullptr && *enumType != targetType)
+			{
+				Throw(s, "Type mismatch: %s is of type %s, but the target type is %s", s.c_str(), GetFriendlyName(*enumType), GetFriendlyName(targetType));
+			}
+		}
+
+		// A qualified enum constant, E@X, assigned to a plain integer, loads its value into targetReg and returns true. An Int32 enum widens to Int64 with its sign kept.
+		// An Int64 enum does not narrow to Int32, and enums do not convert to floats. Returns false if s is not a qualified enum constant
+		bool TryCompileEnumConstantAsInteger(CCompileEnvironment& ce, cr_sex s, SexyVarType targetType, VM::DINDEX targetReg)
+		{
+			if (!IsAtomic(s) || FindChar(s.c_str(), '@') == nullptr)
+			{
+				return false;
+			}
+
+			const IStructure* enumType;
+			cstr enumKey;
+			if (!TryParseEnumConstant(ce, s, OUT enumType, OUT enumKey) || enumType == nullptr)
+			{
+				return false;
+			}
+
+			SexyVarType enumVarType = enumType->VarType();
+			bool isIntegerEnum = enumVarType == SexyVarType_Int32 || enumVarType == SexyVarType_Int64;
+			bool isIntegerTarget = targetType == SexyVarType_Int32 || targetType == SexyVarType_Int64;
+			if (!isIntegerEnum || !isIntegerTarget || (enumVarType == SexyVarType_Int64 && targetType == SexyVarType_Int32))
+			{
+				Throw(s, "%s is an enum constant of type %s, based on %s, which does not convert to %s", s.c_str(), GetFriendlyName(*enumType), GetTypeName(enumVarType), GetTypeName(targetType));
+			}
+
+			VariantValue v;
+			if (!enumType->TryGetEnumValue(enumKey, OUT v.int64Value))
+			{
+				Throw(s, "Unexpected enum value not found: %s", enumKey);
+			}
+			ce.Builder.Assembler().Append_SetRegisterImmediate(targetReg, v, BITCOUNT_64);
+			AddSymbol(ce.Builder, "%s = %lld / 0x%llX", s.c_str(), v.int64Value, v.int64Value);
+			return true;
+		}
+
+		// .X has no enum type of its own, so a target that is not a strong type cannot resolve it
+		void ThrowIfUnqualifiedEnumForPlainType(cr_sex s, const IStructure* enumType, cstr enumKey, const IStructure& targetType)
+		{
+			if (enumType == nullptr && !targetType.IsStrongType())
+			{
+				Throw(s, "Cannot infer the enum type of %s. Qualify it, e.g. <EnumType>@%s", s.c_str(), enumKey);
+			}
+		}
+
 		int64 AssignEnumToD4(CCompileEnvironment& ce, cstr enumKey, const IStructure& enumStruct, cr_sex directive)
 		{
 			int64 enumValue;
@@ -652,7 +806,7 @@ namespace Rococo
 					}
 					break;
 				case SexyVarType_Int64:
-					v.int64Value = (int32)enumValue;
+					v.int64Value = (int64)enumValue;
 					ce.Builder.Assembler().Append_SetRegisterImmediate(VM::REGISTER_D4, v, BITCOUNT_64);
 					break;
 				case SexyVarType_Float32:
@@ -685,7 +839,7 @@ namespace Rococo
 					}
 					break;
 				case SexyVarType_Int64:
-					v.int64Value = (int32)enumValue;
+					v.int64Value = (int64)enumValue;
 					ce.Builder.Assembler().Append_SetRegisterImmediate(VM::REGISTER_D4, v, BITCOUNT_64);
 					break;
 				case SexyVarType_Float32:
@@ -711,24 +865,91 @@ namespace Rococo
 			ce.Builder.AssignRegisterToVariable(VM::REGISTER_D4,targetVariable);
 		}
 
+		// Assigns an enum constant, either .Friday or Day@Friday, to a variable of type targetType. Throws if the constant is not of targetType
+		void AssignEnumConstantToVariable(CCompileEnvironment& ce, cr_sex enumConstant, const IStructure& targetType, cr_sex directive, cstr targetVariable)
+		{
+			const IStructure* enumType;
+			cstr enumKey;
+			if (!TryParseEnumConstant(ce, enumConstant, OUT enumType, OUT enumKey))
+			{
+				Throw(enumConstant, "Expected an enum constant, e.g. .Friday or Day@Friday");
+			}
+
+			ThrowIfUnqualifiedEnumForPlainType(enumConstant, enumType, enumKey, targetType);
+
+			if (!targetType.IsStrongType() && TryCompileEnumConstantAsInteger(ce, enumConstant, targetType.VarType(), VM::REGISTER_D4))
+			{
+				// E@X into a plain integer, e.g. (Int32 x = Day@Friday)
+				ce.Builder.AssignRegisterToVariable(VM::REGISTER_D4, targetVariable);
+				return;
+			}
+
+			ValidateEnumConstantType(enumConstant, enumType, targetType);
+			AssignEnumToVariable(ce, enumKey, targetType, directive, targetVariable);
+		}
+
 		bool TryCompilePushEnumLiteral(CCompileEnvironment& ce, cr_sex sInputExpression, const IStructure& inputStruct)
 		{
-			if (!IsAtomic(sInputExpression))
+			const IStructure* enumType;
+			cstr enumKey;
+			if (!TryParseEnumConstant(ce, sInputExpression, OUT enumType, OUT enumKey))
 			{
 				return false;
 			}
 
-			cstr inputExpr = sInputExpression.c_str();
+			ThrowIfUnqualifiedEnumForPlainType(sInputExpression, enumType, enumKey, inputStruct);
 
-			if (*inputExpr != '.')
+			if (!inputStruct.IsStrongType() && TryCompileEnumConstantAsInteger(ce, sInputExpression, inputStruct.VarType(), VM::REGISTER_D4))
 			{
-				return false;
+				// E@X passed to a plain integer argument
+				AddArgVariable("inputExpr", ce, inputStruct);
+				ce.Builder.Assembler().Append_PushRegister(VM::REGISTER_D4, GetBitCount(inputStruct.VarType()));
+				return true;
 			}
 
-			int64 enumValue = AssignEnumToD4(ce, inputExpr + 1, inputStruct, sInputExpression);
-			AddSymbol(ce.Builder, "D4 = %s (%lld / 0x%llX)", inputExpr + 1, enumValue, enumValue);
+			ValidateEnumConstantType(sInputExpression, enumType, inputStruct);
+
+			int64 enumValue = AssignEnumToD4(ce, enumKey, inputStruct, sInputExpression);
+			AddSymbol(ce.Builder, "D4 = %s (%lld / 0x%llX)", enumKey, enumValue, enumValue);
 			AddArgVariable("inputExpr", ce, inputStruct);
 			ce.Builder.Assembler().Append_PushRegister(VM::REGISTER_D4, GetBitCount(inputStruct.VarType()));
+			return true;
+		}
+
+		// Enum constant, either .Friday or Day@Friday, resolved against 'type' and loaded into targetReg.
+		// Returns false when the token is not an enum constant, or is a leading-dot constant and 'type' is not a strong type, so callers
+		// can fall through to the existing literal/variable path. Throws if the name is not an enum of 'type', or a qualified constant names another type.
+		// The value is written as 64 bits so Int64 constants above 2^32 are preserved.
+		bool TryCompileEnumLiteralToRegister(CCompileEnvironment& ce, cr_sex value, const IStructure& type, VM::DINDEX targetReg)
+		{
+			const IStructure* enumType;
+			cstr enumKey;
+			if (!TryParseEnumConstant(ce, value, OUT enumType, OUT enumKey))
+			{
+				return false;
+			}
+
+			if (enumType == nullptr && !type.IsStrongType())
+			{
+				return false;
+			}
+
+			if (!type.IsStrongType())
+			{
+				// E@X into a plain integer, e.g. (Int32 x = (Day@Friday))
+				return TryCompileEnumConstantAsInteger(ce, value, type.VarType(), targetReg);
+			}
+
+			ValidateEnumConstantType(value, enumType, type);
+
+			VariantValue v;
+			if (!type.TryGetEnumValue(enumKey, OUT v.int64Value))
+			{
+				Throw(value, "Unrecognized enum %s for %s", enumKey, GetFriendlyName(type));
+			}
+
+			ce.Builder.Assembler().Append_SetRegisterImmediate(targetReg, v, BITCOUNT_64);
+			AddSymbol(ce.Builder, "enum %s = %lld / 0x%llX", enumKey, v.int64Value, v.int64Value);
 			return true;
 		}
 
@@ -940,7 +1161,12 @@ namespace Rococo
 				{
 					return inputStruct.SizeOfStruct();
 				}
-				if (!TryCompileArithmeticExpression(ce, inputExpression, true, inputType))
+
+				// One-element compound holding an enum constant, e.g. (ToInt (.Friday)), loads D7, which is pushed below
+				bool isEnumCompound = IsCompound(inputExpression) && inputExpression.NumberOfElements() == 1 && TryCompileEnumLiteralToRegister(ce, inputExpression[0], inputStruct, VM::REGISTER_D7);
+				// Enum expression, e.g. (ToInt (Access@Read | .Write)), loads D7, which is pushed below
+				bool isEnumExpression = !isEnumCompound && TryCompileEnumArithmeticExpression(ce, inputExpression, inputStruct);
+				if (!isEnumCompound && !isEnumExpression && !TryCompileArithmeticExpression(ce, inputExpression, true, inputType))
 				{
 					Throw(inputExpression, "Expected %s valued expression", GetTypeName(inputType));
 				}
@@ -967,9 +1193,24 @@ namespace Rococo
 			return stackAllocByteCount;
 		}
 
-		void AppendCopyPointer(ICodeBuilder& builder, int srcSFoffset, const MemberDef& targetDef)
+		// Stores a derivative (interface or struct reference) output, found at srcSFoffset in our frame, into the target variable, which may be captured from the closure's parent.
+		// For an interface the replaced object is released, as (s = (GetName)) does, and the new one keeps the reference the callee added
+		void StoreDerivativeOutput(ICodeBuilder& builder, int srcSFoffset, const MemberDef& targetDef, bool isInterface)
 		{
-			builder.Assembler().Append_SetSFValueFromSFValue(targetDef.SFOffset, srcSFoffset, BITCOUNT_POINTER);
+			builder.Assembler().Append_GetStackFrameValue(srcSFoffset, VM::REGISTER_D5, BITCOUNT_POINTER); // D5 = the output, read before any switch to the parent frame
+
+			UseStackFrameFor(builder, targetDef);
+			if (isInterface)
+			{
+				builder.Assembler().Append_GetStackFrameValue(targetDef.SFOffset, VM::REGISTER_D4, BITCOUNT_POINTER); // D4 = the object being replaced
+			}
+			builder.Assembler().Append_SetStackFrameValue(targetDef.SFOffset, VM::REGISTER_D5, BITCOUNT_POINTER);
+			RestoreStackFrameFor(builder, targetDef);
+
+			if (isInterface)
+			{
+				builder.Append_DecRef(); // Releases D4. Invoked with SF back on our own frame
+			}
 		}
 
 		void CompilePopOutputToVariable(const IStructure& requiredOutputStruct, ICodeBuilder& builder, int outputPos, int outputIndex, int sfOffset, cr_sex s)
@@ -1021,7 +1262,8 @@ namespace Rococo
 					Throw(outputExpr, ("The output variable was a reference to a derivative type, but not the first or only member"));
 				}
 
-				AppendCopyPointer(builder, sfOffset, outputDef);
+				// One path for local and captured targets: UseStackFrameFor is a no-op for a local
+				StoreDerivativeOutput(builder, sfOffset, outputDef, requiredOutputStruct.InterfaceCount() > 0);
 			}
 			else
 			{
@@ -1045,7 +1287,7 @@ namespace Rococo
 			int total = 0;
 			for (int i = 0; i < a.NumberOfOutputs(); i++)
 			{
-				const IStructure& s = a.GetArgument(i);
+				const IStructure& s = a.GetArgumentType(i);
 				switch (s.VarType())
 				{
 				case SexyVarType_Derivative:
@@ -1131,7 +1373,7 @@ namespace Rococo
 			{
 			case SexyVarType_Array:
 				argStruct = callee.GetGenericArg1(0);
-				if (argStruct == nullptr || callee.GetArgument(0).VarType() != SexyVarType_Array)
+				if (argStruct == nullptr || callee.GetArgumentType(0).VarType() != SexyVarType_Array)
 				{
 					Throw(s, "Expecting output to be an array");
 				}
@@ -1141,7 +1383,7 @@ namespace Rococo
 				}
 				break;
 			default:
-				argStruct = &callee.GetArgument(0);
+				argStruct = &callee.GetArgumentType(0);
 				if (returnTypeStruct != NULL && returnTypeStruct != argStruct)
 				{
 					Throw(s, "Function returns %s but expression expects %s", GetFriendlyName(*argStruct), GetFriendlyName(*returnTypeStruct));
@@ -1175,7 +1417,7 @@ namespace Rococo
 			{
 				for (int i = 0; i < callee.NumberOfOutputs(); i++)
 				{
-					const IStructure& s = callee.GetArgument(i);
+					const IStructure& s = callee.GetArgumentType(i);
 					AddArgVariable("output", ce, s);
 				}
 
@@ -1417,7 +1659,7 @@ namespace Rococo
 
 			ValidateSingleOutput(s, archetype.NumberOfOutputs());
 
-			const IStructure& outputStruct = archetype.GetArgument(0);
+			const IStructure& outputStruct = archetype.GetArgumentType(0);
 			ValidateCorrectOutput(s, outputStruct, returnType);
 
 			const IArchetype* argArchetype = outputStruct.Archetype();
@@ -1493,9 +1735,8 @@ namespace Rococo
 
 				AddVariable(ce, NameString::From(tempString), ce.Object.Common().TypePointer());
 
-				UseStackFrameFor(ce.Builder, instanceDef);
+				// AssignVariableToRegister switches to the parent frame itself for a captured instance. Switching here too would nest the swap
 				ce.Builder.AssignVariableToRegister(instance, VM::REGISTER_D4); // This gives IString.VTable1 in D4
-				RestoreStackFrameFor(ce.Builder, instanceDef);
 
 				MemberDef tempDef;
 				ce.Builder.TryGetVariableByName(OUT tempDef, tempString);
@@ -1836,6 +2077,8 @@ namespace Rococo
 			return false;
 		}
 
+		bool TryCompilePrivateMethodCall(CCompileEnvironment& ce, cr_sex s, cstr instanceName, cstr methodName);
+
 		bool TryCompileMethodCallAndReturnValue(CCompileEnvironment& ce, cr_sex s, SexyVarType returnType, const IStructure* returnTypeStruct, const IArchetype* returnArchetype)
 		{
 			cr_sex firstArg = IsCompound(s) ? s.GetElement(0) : s;
@@ -1958,6 +2201,11 @@ namespace Rococo
 				return true;
 			}
 
+			if (TryCompilePrivateMethodCall(ce, s, instance, methodName))
+			{
+				return true;
+			}
+
 			auto sDef = (const ISExpression*) instanceStruct->Definition();
 			if (sDef)
 			{
@@ -1996,6 +2244,21 @@ namespace Rococo
 
 			if (TryCompileAsInlineMapAndReturnValue(ce, s, instance, methodName, returnType, *instanceStruct, OUT outputType))
 			{
+				return true;
+			}
+
+			if (instanceStruct->IsStrongType() && Eq(methodName, "Value"))
+			{
+				if (instanceStruct->GetMember(0).UnderlyingType() != returnTypeStruct)
+				{
+					auto varType = instanceStruct->GetMember(0).UnderlyingType()->VarType();
+					if (varType != returnType)
+					{
+						Throw(s, "Type mismatch and implicit conversion not possible: %s to %s", GetFriendlyName(*instanceStruct), returnTypeStruct ? GetFriendlyName(*returnTypeStruct) : "primitive target");
+					}
+				}
+				// We have a pseudo function .Value -> (InnerType value) for strong types
+				ce.Builder.AssignVariableToRegister(instance, VM::REGISTER_D7);
 				return true;
 			}
 
@@ -2073,7 +2336,7 @@ namespace Rococo
 					return SexyVarType_Bad;
 				}
 
-				SexyVarType type = method.GetArgument(0).VarType();
+				SexyVarType type = method.GetArgumentType(0).VarType();
 
 				if (!IsNumericTypeOrBoolean(type)) return SexyVarType_Bad;
 
@@ -2105,7 +2368,7 @@ namespace Rococo
 			for (int i = 0; i < outputCount; i++)
 			{
 				int outputIndex = outputCount - 1 - i;
-				const IStructure& arg = callee.GetArgument(outputIndex);
+				const IStructure& arg = callee.GetArgumentType(outputIndex);
 				outputOffset -= GetOutputArgSize(arg);
 
 				if (arg.VarType() == SexyVarType_Array)
@@ -2165,10 +2428,16 @@ namespace Rococo
 						if (refDef.IsParentValue)
 						{
 							MemberDef localDef; // Local defs are copies of parent interface put onto the local stack by value
-							builder.TryGetVariableByName(OUT localDef, localName);
-							int instanceToInterfaceOffset = Compiler::GetInstanceToInterfaceOffset(i);
-							UNUSED(instanceToInterfaceOffset);
-							builder.Assembler().Append_CallVirtualFunctionViaRefOnStack(localDef.SFOffset, vTableByteOffset);
+							if (!builder.TryGetVariableByName(OUT localDef, localName))
+							{
+								Throw(s, "Internal compiler error: could not find the local copy %s of %s", localName, instanceName);
+							}
+
+							// The copy holds the pointer the parent received. For a captured 'this' that is the method's own interface, at the parent's this-offset from the instance,
+							// so step back to the instance and forward to interface i, as the parent does through this' MemberOffset (-thisOffset)
+							int receivedPointerToInstance = AreEqual(instanceName, "this") ? -builder.GetThisOffsetFor(refDef) : 0;
+							int instanceToInterfaceOffset = Compiler::GetInstanceToInterfaceOffset(i) + receivedPointerToInstance;
+							builder.Assembler().Append_CallVirtualFunctionViaRefOnStack(localDef.SFOffset, vTableByteOffset, instanceToInterfaceOffset);
 						}
 						else
 						{
@@ -2211,7 +2480,7 @@ namespace Rococo
 
 			for (int i = 0; i < callee.NumberOfInputs() - 1; ++i)
 			{
-				auto& argType = callee.GetArgument(i);
+				auto& argType = callee.GetArgumentType(i);
 				sb << "(" << GetFriendlyName(argType) << " ";
 				sb << callee.GetArgName(i) << ")";
 			}
@@ -2221,7 +2490,7 @@ namespace Rococo
 			for (int i = 0; i < callee.NumberOfOutputs(); ++i)
 			{
 				int index = i + callee.NumberOfInputs();
-				auto& argType = callee.GetArgument(index);
+				auto& argType = callee.GetArgumentType(index);
 				sb << "(" << GetFriendlyName(argType) << " ";
 				sb << callee.GetArgName(index) << ")";
 			}
@@ -2442,14 +2711,15 @@ namespace Rococo
 					return nullptr;
 				}
 
+				// The decimal parser takes the optional sign itself, so pass the whole token. Skipping two characters is only right for the 0x hex prefix
 				int32 value32;
-				if (TryParseDecimal(OUT value32, value + 2) == PARSERESULT_GOOD)
+				if (TryParseDecimal(OUT value32, value) == PARSERESULT_GOOD)
 				{
 					return &ce.Object.Common().TypeInt32();
 				}
 
 				int64 value64;
-				if (TryParseDecimal(OUT value64, value + 2) == PARSERESULT_GOOD)
+				if (TryParseDecimal(OUT value64, value) == PARSERESULT_GOOD)
 				{
 					return &ce.Object.Common().TypeInt64();
 				}
@@ -2481,7 +2751,7 @@ namespace Rococo
 				if (f->NumberOfOutputs() > 1) Throw(arg, ("The function has more than one output"));
 				if (f->NumberOfInputs() > 0) Throw(arg, ("The function requires an input"));
 
-				return &f->GetArgument(0);
+				return &f->GetArgumentType(0);
 			}
 			else
 			{
@@ -2511,7 +2781,7 @@ namespace Rococo
 				if (methodArch.NumberOfOutputs() > 1) Throw(arg, ("The method has more than one output"));
 				if (methodArch.NumberOfInputs() > 2) Throw(arg, ("The method requires an explicit input"));
 
-				return &methodArch.GetArgument(0);
+				return &methodArch.GetArgumentType(0);
 			}
 		}
 
@@ -2561,7 +2831,7 @@ namespace Rococo
 				if (f->NumberOfOutputs() == 0) Throw(tokenExpr, ("The function has no output"));
 				if (f->NumberOfOutputs() > 1) Throw(tokenExpr, ("The function has more than one output"));
 
-				return &f->GetArgument(0);
+				return &f->GetArgumentType(0);
 			}
 			else
 			{
@@ -2600,7 +2870,7 @@ namespace Rococo
 				if (methodArch.NumberOfOutputs() == 0) Throw(tokenExpr, ("The method has no output"));
 				if (methodArch.NumberOfOutputs() > 1) Throw(tokenExpr, ("The method has more than one output"));
 
-				return &methodArch.GetArgument(0);
+				return &methodArch.GetArgumentType(0);
 			}
 		}
 
@@ -2985,6 +3255,13 @@ namespace Rococo
 
 				if (type == &ce.StructArray())
 				{
+					if (s.NumberOfElements() == 3)
+					{
+						// Shorthand for (a.Set <index> <value>), e.g. (days 0 .Friday)
+						CompileArraySet(ce, s, fname);
+						return true;
+					}
+
 					Throw(s, "A directive that consists of an array name followed by optional arguments is illegal");
 				}
 
@@ -2999,12 +3276,12 @@ namespace Rococo
 			return false;
 		}
 
-		void AddArchiveRegister(CCompileEnvironment& ce, int saveTempDepth, int restoreTempDepth, BITCOUNT bits)
+		void AddArchiveRegister(CCompileEnvironment& ce, int saveRegister, int restoreRegister, BITCOUNT bits)
 		{
 			char declText[256];
-			SafeFormat(declText, 256, ("save D%d. restore to D%d"), saveTempDepth + 4, restoreTempDepth + 4);
+			SafeFormat(declText, 256, ("save D%d. restore to D%d"), saveRegister, restoreRegister);
 			ce.Builder.AddSymbol(declText);
-			ce.Builder.ArchiveRegister(saveTempDepth, restoreTempDepth, bits, (void*)GetTryCatchExpression(ce.Script));
+			ce.Builder.ArchiveRegister(saveRegister, restoreRegister, bits, (void*)GetTryCatchExpression(ce.Script));
 		}
 
 		void AddVariable(CCompileEnvironment& ce, const NameString& ns, const TypeString& ts)

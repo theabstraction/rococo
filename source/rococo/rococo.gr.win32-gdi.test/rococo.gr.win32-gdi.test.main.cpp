@@ -55,6 +55,7 @@ void RunMessageLoop(IGRClientWindow& client)
 
 void TestGreatSex(IGRClientWindow& client, cstr sexmlFilePath);
 void TestPropertyEditor(IGRClientWindow& client);
+void TestPropertyWidgets(IGRClientWindow& client);
 
 using namespace Rococo::Sex::SEXML;
 
@@ -74,6 +75,10 @@ int MainProtected(cstr commandLine)
 			{
 				TestPropertyEditor(client);
 			}
+			else if (startIndex = 0; FindDirective(items, "PropertyWidgets", REF startIndex))
+			{
+				TestPropertyWidgets(client);
+			}
 			else
 			{
 				startIndex = 0;
@@ -86,7 +91,7 @@ int MainProtected(cstr commandLine)
 				}
 				else
 				{
-					Throw(0, "Expecting either PropertyEditor or GreatSex directive");
+					Throw(0, "Expecting a PropertyEditor, PropertyWidgets or GreatSex directive");
 				}
 			}
 		};

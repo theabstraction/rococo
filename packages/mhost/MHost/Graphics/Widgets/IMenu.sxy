@@ -8,6 +8,6 @@
 (interface $.IMenu (extends $.IControl)
 	(AddTextItem (IString text)(IWidgetContext wc)->(Int32 id))
 	(SetColourScheme (QuadColour itemLow)(QuadColour itemHigh)(QuadColour bkLow)(QuadColour bkHigh)->)
-	(SetStyle (Int32 textAlignment)(Float32 borderThickness)(IString fontFamily)->)
+	(SetStyle (Rococo.AlignmentFlags textAlignment)(Float32 borderThickness)(IString fontFamily)->)
 	(LayoutFixedRect (Rectf rect)(IGui gui)->)
 )

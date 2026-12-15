@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <vector>
 #include <unordered_map>
+#include <atomic>
 
 #include <rococo.debugging.h>
 
@@ -114,6 +115,7 @@ namespace MSWindowsHeap
     extern "C" __declspec(dllimport) SIZE_T HeapSize(HANDLE hHeap, DWORD dwFlags, LPCVOID lpMem);
 
     extern "C" __declspec(dllimport) BOOL HeapWalk(HANDLE hHeap, LPPROCESS_HEAP_ENTRY lpEntry);
+    extern "C" __declspec(dllimport) BOOL HeapValidate(HANDLE hHeap, DWORD dwFlags, LPCVOID lpMem);
 }
 
 using namespace MSWindowsHeap;
@@ -165,13 +167,18 @@ namespace Rococo::Memory::ANON
                 return Allocate(capacity);
             }
             reallocCount++;
-            return realloc(ptr, capacity);
+            void* buf = realloc(ptr, capacity);
+            if (buf == nullptr && capacity != 0)
+            {
+                throw std::bad_alloc();
+            }
+            return buf;
         }
 
         void AtRelease(FN_AllocatorReleaseFunction fn) override
         {
             auto i = std::find(atReleaseQueue.begin(), atReleaseQueue.end(), fn);
-            if (i != atReleaseQueue.end())
+            if (i == atReleaseQueue.end())
             {
                 atReleaseQueue.push_back(fn);
             }
@@ -188,9 +195,10 @@ namespace Rococo::Memory::ANON
     class BlockAllocator : public IAllocatorSupervisor
     {
         HANDLE hHeap;
-        uint32 allocCount{ 0 };
-        uint32 freeCount{ 0 };
-        uint32 reallocCount{ 0 };
+        // Blocks are allocated and freed on any thread, and the audio and streaming threads do so concurrently, so the counters have to be atomic or the exit report drops counts
+        std::atomic<uint32> allocCount{ 0 };
+        std::atomic<uint32> freeCount{ 0 };
+        std::atomic<uint32> reallocCount{ 0 };
         size_t maxBytes;
         const char* const name;
 
@@ -211,11 +219,18 @@ namespace Rococo::Memory::ANON
 
             size_t totalAllocation = EvaluateHeapSize();
 
-            PrintD("\nBlockAllocator(%s) Allocs: %u, Frees: %u, Reallocs: %u. Heap size: %llu MB\n", name, allocCount, freeCount, reallocCount, totalAllocation / 1_megabytes);
+            uint32 allocs = allocCount;
+            uint32 frees = freeCount;
 
-            if (allocCount > freeCount)
+            PrintD("\nBlockAllocator(%s) Allocs: %u, Frees: %u, Reallocs: %u. Heap size: %llu MB\n", name, allocs, frees, (uint32) reallocCount, totalAllocation / 1_megabytes);
+
+            if (allocs > frees)
             {
-                PrintD("Memory leaked. %llu allocations were not freed\n\n", allocCount - freeCount);
+                PrintD("Memory leaked. %llu allocations were not freed\n\n", (uint64) (allocs - frees));
+            }
+            else if (frees > allocs)
+            {
+                PrintD("%llu more blocks were freed than allocated. Blocks from another allocator were freed here\n\n", (uint64) (frees - allocs));
             }
 
             HeapDestroy(hHeap);
@@ -249,8 +264,17 @@ namespace Rococo::Memory::ANON
         {
             if (data)
             {
+#ifdef _DEBUG
+                // HeapFree on a block of another heap corrupts both heaps. Break here, with the offending call stack, rather than at some later random allocation
+                if (!HeapValidate(hHeap, 0, data))
+                {
+                    PrintD("BlockAllocator(%s): block %p was not allocated by this heap and was not freed\n", name, data);
+                    Rococo::OS::TripDebugger();
+                    return;
+                }
+#endif
                 freeCount++;
-                if (data) HeapFree(hHeap, 0, data);
+                HeapFree(hHeap, 0, data);
             }
         }
 
@@ -438,8 +462,28 @@ namespace Rococo::Memory::ANON
 
         void* Reallocate(void* old, size_t capacity) override
         {
-            UNUSED(old);
-            return Allocate(capacity);
+            if (old == nullptr)
+            {
+                return Allocate(capacity);
+            }
+
+            // realloc keeps the contents and releases the old block, then the tracking record moves with the data
+            void* buffer = realloc(old, capacity);
+            if (buffer == nullptr)
+            {
+                throw std::bad_alloc();
+            }
+
+            auto i = mapAllocToData.find(old);
+            if (i != mapAllocToData.end())
+            {
+                TrackingData data = i->second;
+                data.capacity = capacity;
+                mapAllocToData.erase(i);
+                mapAllocToData.insert(std::make_pair(buffer, data));
+            }
+
+            return buffer;
         }
 
         void Free() override
@@ -618,6 +662,9 @@ namespace Rococo::Memory
 
     ROCOCO_API void rococo_aligned_free(void* pData)
     {
-        free(((void**)pData)[-1]);
+        if (pData)
+        {
+            free(((void**)pData)[-1]);
+        }
     }
 } // Rococo::Memory

@@ -17,9 +17,13 @@
 #include <rococo.textures.h>
 #include <d3d11.h>
 #include "rococo.dx11.api.h"
+#include "dx11.debug.names.h"
 #include "rococo.renderer.h"
 #include "rococo.fonts.h"
 #include "rococo.functional.h"
+#include "rococo.dds.h"
+#include <rococo.renderer.textures.h>
+#include <rococo.renderer.snapshots.h>
 #include <RAL/RAL.h>
 
 namespace Rococo::RAL
@@ -35,6 +39,9 @@ namespace Rococo::DX11
 		virtual TextureBind LoadAlphaBitmap(cstr resourceName) = 0;
 		virtual TextureBind LoadColourBitmap(cstr resourceName) = 0;
 		virtual void LoadColourBitmapIntoAddress(cstr resourceName, IColourBitmapLoadEvent& onLoad) = 0;
+
+		// Loads a .dds file into an immutable texture with the format and mips of the file. The bind holds one reference to the texture and one to the shader view
+		virtual TextureBind LoadImmutableDDS(cstr resourceName) = 0;
 	};
 
 	struct IDX11Shaders;
@@ -62,6 +69,7 @@ namespace Rococo::DX11
 	ROCOCO_INTERFACE IDX11BitmapArray : public Rococo::Graphics::Textures::IBitmapArray
 	{
 		virtual void Free() = 0;
+		virtual void GenMipMaps() = 0;
 		virtual void Resize(size_t nElements) = 0;
 		virtual int32 Height() const = 0;
 		virtual int32 Width() const = 0;
@@ -70,8 +78,8 @@ namespace Rococo::DX11
 		virtual void SetActiveDC(ID3D11DeviceContext* dc) = 0;
 	};
 
-	IDX11BitmapArray* CreateDX11BitmapArray(ID3D11Device& device, ID3D11DeviceContext& activeDC);
-	IDX11BitmapArray* LoadAlphaBitmapArray(ID3D11Device& device, Vec2i span, int32 nElements, Rococo::Graphics::ITextureLoadEnumerator& enumerator, ID3D11DeviceContext& activeDC);
+	IDX11BitmapArray* CreateDX11BitmapArray(ID3D11Device& device, ID3D11DeviceContext& activeDC, bool genMipMaps, cstr debugName);
+	IDX11BitmapArray* LoadAlphaBitmapArray(ID3D11Device& device, Vec2i span, int32 nElements, Rococo::Graphics::ITextureLoadEnumerator& enumerator, ID3D11DeviceContext& activeDC, bool genMipMaps, cstr debugName);
 
 	ROCOCO_INTERFACE IDX11FontRenderer
 	{
@@ -95,6 +103,12 @@ namespace Rococo::DX11
 		virtual void Free() = 0;
 		virtual ID3D11ShaderResourceView* GetShaderView(ID_CUBE_TEXTURE id) = 0;
 		virtual ID_CUBE_TEXTURE CreateCubeTextureFromMaterialArray(int32 XMaxFace, int32 XMinFace, int32 YMaxFace, int32 YMinFace, int32 ZMaxFace, int32 ZMinFace, IDX11BitmapArray& materialArray) = 0;
+
+		// Gives a cube texture and its shader view an id. The cube textures own both from then on, and release them when freed, or by ReleaseCubeTexture
+		virtual ID_CUBE_TEXTURE AddCubeTexture(ID3D11Texture2D* texture, ID3D11ShaderResourceView* shaderView) = 0;
+
+		// Releases the texture and shader view of a cube texture. The id then has no shader view. Ids that are not of a cube texture are ignored
+		virtual void ReleaseCubeTexture(ID_CUBE_TEXTURE id) = 0;
 	};
 
 	IDX11CubeTextures* CreateCubeTextureManager(ID3D11Device& device, ID3D11DeviceContext& dc);
@@ -104,13 +118,13 @@ namespace Rococo::DX11
 		virtual bool ApplyGuiShader() = 0;
 		virtual bool ApplyHQFontsShader() = 0;
 		virtual bool ApplyGuiShader(ID_PIXEL_SHADER idGuiOverrideShader) = 0;
-		virtual void AssignShaderResourcesToDC() = 0;
+		virtual void AssignShaderResourcesToDC(Graphics::MaterialId id) = 0;
 		virtual void DrawCursor(const Rococo::Graphics::GuiMetrics& metrics) = 0;
 		virtual void DrawCustomTexturedMesh(const GuiRect& absRect, ID_TEXTURE id, cstr pixelShaderPingPath, const Rococo::Graphics::GuiVertex* vertices, size_t nCount) = 0;
 		virtual void DrawGlyph(cr_vec2 uvTopLeft, cr_vec2 uvBottomRight, cr_vec2 posTopLeft, cr_vec2 posBottomRight, Rococo::Graphics::Fonts::FontColour fcolour) = 0;
 		virtual void Free() = 0;	
 		virtual void RenderText(const Vec2i& pos, Rococo::Graphics::Fonts::IDrawTextJob& job, const GuiRect* clipRect) = 0;
-		virtual void SetCursorBitmap(const Rococo::Graphics::Textures::BitmapLocation& sprite, Vec2i hotspotOffset) = 0;
+		virtual void SetCursorBitmap(Rococo::Graphics::IdSprite spriteId, Vec2i hotspotOffset) = 0;
 		virtual void SetSysCursor(Rococo::Graphics::EWindowCursor id) = 0;
 		virtual void ShowVenue(IMathsVisitor& visitor) = 0;
 		virtual void RegisterSubsystem(ISubsystemMonitor& monitor, ID_SUBSYSTEM parentId) = 0;
@@ -129,19 +143,31 @@ namespace Rococo::DX11
 
 	void GetTextureDesc(Rococo::Graphics::TextureDesc& desc, ID3D11Texture2D& texture);
 	void ShowVenueForDevice(IMathsVisitor& visitor, ID3D11Device& device);
-	TextureBind CreateDepthTarget(ID3D11Device& device, int32 width, int32 height);
-	TextureBind CreateRenderTarget(ID3D11Device& device, int32 width, int32 height, Rococo::Graphics::TextureFormat format);
+	TextureBind CreateDepthTarget(ID3D11Device& device, int32 width, int32 height, cstr debugName);
+	TextureBind CreateRenderTarget(ID3D11Device& device, int32 width, int32 height, Rococo::Graphics::TextureFormat format, cstr debugName);
 
 	bool PrepareDepthRenderFromLight(const Rococo::Graphics::LightConstantBuffer& light, Rococo::Graphics::DepthRenderData& drd);
 
 	ROCOCO_INTERFACE IDX11Materials: Rococo::Graphics::IMaterials
 	{
-		virtual void Free() = 0;
 		virtual void ShowVenue(IMathsVisitor& visitor) = 0;
-		virtual IDX11BitmapArray& Textures() = 0;
+		virtual IDX11BitmapArray& GetTextureColourArrayForMaterial(Graphics::MaterialId id) = 0;
+		virtual IDX11BitmapArray& GetTextureNormalArrayForMaterial(Graphics::MaterialId id) = 0;
+
+		// The texture array of the materials' ORM maps (R = ambient occlusion, G = roughness, B = metallic, linear), bound to TXUNIT_MATERIALS_ORM. Null if no material has an ORM map
+		[[nodiscard]] virtual ID3D11ShaderResourceView* OrmArrayView() = 0;
+
+		// The lookup from colour slice to ORM slice + 1, 0 for a material without an ORM map, bound to TXUNIT_MATERIALS_ORM_SLOTS. Null if no material has an ORM map,
+		// in which case the shaders read 0 from the unbound slot and use no ORM map
+		[[nodiscard]] virtual ID3D11ShaderResourceView* OrmLookupView() = 0;
 	};
 
-	IDX11Materials* CreateMaterials(IO::IInstallation& installation, ID3D11Device& device, ID3D11DeviceContext& dc);
+	ROCOCO_INTERFACE IDX11MaterialsSupervisor : IDX11Materials
+	{
+		virtual void Free() = 0;
+	};
+
+	IDX11MaterialsSupervisor* CreateMaterials(IO::IInstallation& installation, ID3D11Device& device, ID3D11DeviceContext& dc);
 
 	struct TextureDescState
 	{
@@ -161,11 +187,14 @@ namespace Rococo::DX11
 		ID3D11Device& device;
 		ID3D11DeviceContext& dc;
 		IExpandingBuffer& scratchBuffer;
+		AutoFree<IDDSLoaderSupervisor> ddsLoader;
 
 	public:
 		TextureLoader(IO::IInstallation& installation, ID3D11Device& device, ID3D11DeviceContext& _dc, IExpandingBuffer& _scratchBuffer);
 		TextureBind LoadAlphaBitmap(cstr resourceName);
 		TextureBind LoadColourBitmap(cstr resourceName);
+		TextureBind LoadDDSColourBitmap(cstr resourceName);
+		TextureBind LoadImmutableDDS(cstr resourceName);
 		ID3D11Texture2D* LoadColourBitmapDirect(cstr resourceName);
 		void LoadColourBitmapIntoAddress(cstr resourceName, IColourBitmapLoadEvent& onLoad);
 	};
@@ -195,9 +224,23 @@ namespace Rococo::DX11
 		[[nodiscard]] virtual IDX11Materials& Materials() = 0;
 		[[nodiscard]] virtual IDX11CubeTextures& DX11CubeTextures() = 0;
 		[[nodiscard]] virtual ID3D11Texture2D* GetVolatileBitmap(ID_VOLATILE_BITMAP id) = 0;
+
+		// Calls back with the name and texture of each render and depth target that has a texture: the dynamic targets, such as those of the G-buffer, and the named targets, such as the shadow map. The textures are valid during the callback only
+		virtual void ForEachSnapshotSource(Rococo::Function<void(cstr name, ID3D11Texture2D& texture)> onSource) = 0;
+
+		// Makes a texture of the 8 bit colour pixels the image of the volatile bitmap with the given name, replacing any image it had, and returns the bitmap. Begin the name with #, so that it is not taken for a file
+		virtual ID_VOLATILE_BITMAP SetVolatileBitmapPixels(cstr name, const RGBAb* pixels, Vec2i span) = 0;
 	};
 
 	IDX11TextureManager* CreateTextureManager(IO::IInstallation& installation, ID3D11Device& device, ID3D11DeviceContext& dc, IDX11SpecialResources& specialResources);
+
+	ROCOCO_INTERFACE IDX11SnapshotsSupervisor : Rococo::Graphics::IRenderTargetSnapshots
+	{
+		virtual void Free() = 0;
+	};
+
+	// The render target snapshots of the DX11 renderer, see dx11.snapshots.cpp
+	IDX11SnapshotsSupervisor* CreateSnapshots(ID3D11Device& device, ID3D11DeviceContext& dc, IDX11TextureManager& textures);
 
 	ROCOCO_INTERFACE IDX11Meshes: public Rococo::Graphics::IMeshes
 	{
@@ -219,7 +262,7 @@ namespace Rococo::DX11
 		virtual void Free() = 0;
 		virtual void RegisterSubsystem(ISubsystemMonitor& monitor, ID_SUBSYSTEM parentId) = 0;
 		virtual void SetSamplerDefaults(uint32 index, Rococo::Graphics::Samplers::Filter filter, Rococo::Graphics::Samplers::AddressMode u, Rococo::Graphics::Samplers::AddressMode v, Rococo::Graphics::Samplers::AddressMode w, const RGBA& borderColour) = 0;
-		virtual void SetBoneMatrix(uint32 index, cr_m4x4 m) = 0;
+		virtual void SetBonePalette(const Matrix4x4* matrices, uint32 count) = 0;
 		virtual void ShowVenue(IMathsVisitor& visitor) = 0;
 		virtual Rococo::Graphics::IGuiResources& GuiResources() = 0;
 		virtual Rococo::Graphics::IGui3D& Gui3D() = 0;
@@ -241,6 +284,17 @@ namespace Rococo::DX11
 		IDX11ResourceLoader& loader;
 		Rococo::RAL::IRAL& RAL;
 	};
+
+	// The GPU particle system, see dx11.gpu.particles.cpp
+	ROCOCO_INTERFACE IDX11GPUParticles : Rococo::Graphics::IGPUParticles
+	{
+		// Emits, simulates and draws the particles into the bound render target, with the bound depth buffer. G gives the G-buffer for soft particles and collisions, or null if there is none.
+		// worldToScreen is the matrix of the global state
+		virtual void Render(RAL::IGBuffers* G, const Matrix4x4& worldToScreen) = 0;
+		virtual void Free() = 0;
+	};
+
+	IDX11GPUParticles* CreateGPUParticles(ID3D11Device& device, ID3D11DeviceContext& dc, IO::IInstallation& installation);
 
 	IDX11Gui* CreateDX11Gui(RenderBundle& bundle);
 	IDX11Pipeline* CreateDX11Pipeline(RenderBundle& bundle);

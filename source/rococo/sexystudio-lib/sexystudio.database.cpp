@@ -15,7 +15,6 @@
 #include <rococo.io.h>
 #include <rococo.os.h>
 
-#include "rococo.sexystudio.api.h"
 #include "rococo.api.qualifiers.h"
 
 #include "rococo.sxytype-inference.h"
@@ -2110,6 +2109,12 @@ namespace ANON
 
 		std::vector<AutoFree<SXYEnum>> enums;
 
+		// Errors recorded by the last PopulateViaSearchPaths, cleared by Clear()
+		std::vector<HString> populateErrors;
+
+		// Source files loaded since construction, never reset. See LoadedFileCount()
+		size_t loadedFileCount = 0;
+
 		SexyDatabase(IFactoryConfig& _config): 
 			config(_config),
 			sparser(Rococo::Sex::CreateSexParser_2_0(Rococo::Memory::CheckedAllocator())),
@@ -2149,8 +2154,27 @@ namespace ANON
 			return solutionFile;
 		}
 
+		size_t PopulateErrorCount() const override
+		{
+			return populateErrors.size();
+		}
+
+		cstr GetPopulateError(size_t index) const override
+		{
+			return index < populateErrors.size() ? populateErrors[index].c_str() : nullptr;
+		}
+
+		size_t LoadedFileCount() const override
+		{
+			return loadedFileCount;
+		}
+
 		void PopulateViaSearchPaths() override
 		{
+			// Populating implies a clear database, so that populating again reloads from disk rather than adding to what is there,
+			// and so that packages marked as loaded by MarkResource are loaded again
+			Clear();
+
 			DatabaseViewBuilder databaseViewBuilder(*this);
 
 			for (size_t i = 0;; i++)
@@ -2176,6 +2200,31 @@ namespace ANON
 					Rococo::IO::ForEachFileInDirectory(wPath, databaseViewBuilder.AppendFile(), true, nullptr);
 				}
 			}
+
+			// Load the packages the config selects, as the IDE used to do from its package ticks. A package that fails to load is skipped,
+			// as a missing search path directory is above, but recorded, so that whoever populated the database can report it (see GetPopulateError)
+			struct ErrorRecorder : IPackageErrorHandler
+			{
+				std::vector<HString>& errors;
+
+				ErrorRecorder(std::vector<HString>& _errors) : errors(_errors)
+				{
+				}
+
+				void OnPackageError(cstr pingPath, IException& ex) override
+				{
+					char message[1024];
+					SafeFormat(message, sizeof message, "Package %s could not be loaded: %s", pingPath, ex.Message());
+					errors.push_back(message);
+				}
+			} recorder(populateErrors);
+
+			PopulateWithConfiguredPackages(*this, &recorder);
+
+			// Resolve public types and functions to their local definitions now, rather than waiting for the IDE to call Sort.
+			// When SexyStudio.Defaults selected the project during IDE construction, the property sheets never ran SyncContent,
+			// so without this LocalType() and LocalFunction() stayed null: no struct fields, no function call tips, no goto definition.
+			Sort();
 		}
 
 		void SetContentPath(cstr contentFolder) override
@@ -2278,6 +2327,8 @@ namespace ANON
 			AutoRelease<ISourceCode> src = sparser->LoadSource(wPath, { 1,1 });
 			AutoRelease<ISParserTree> tree = sparser->CreateTree(*src);
 			BuildDatabaseFromProject(*this, tree->Root(), projectFilePath, true);
+
+			Sort();
 		}
 
 		void ResolveRecursive(SxyNamespace& ns)
@@ -2286,20 +2337,14 @@ namespace ANON
 			{
 				File_SXY& source = static_cast<File_SXY&>(s.file);
 				auto i = source.structures.find(s.localName.c_str());
-				if (i != source.structures.end())
-				{
-					s.localType = &i->second;
-				}
+				s.localType = (i != source.structures.end()) ? &i->second : nullptr;
 			}
 
 			for (auto& f : ns.functions)
 			{
 				File_SXY& source = static_cast<File_SXY&>(*f.file);
 				auto i = source.functions.find(f.localName.c_str());
-				if (i != source.functions.end())
-				{
-					f.localFunction = &i->second;
-				}
+				f.localFunction = (i != source.functions.end()) ? &i->second : nullptr;
 			}
 
 			for (auto& subspace: ns.subspaces)
@@ -2310,6 +2355,7 @@ namespace ANON
 
 		void Sort() override
 		{
+			mapTypeToEnum.clear(); // Rebuilt lazily by FindEnumDirect, the enums may have changed since it was cached
 			rootNS.SortRecursive();
 			ResolveRecursive(rootNS);
 		}
@@ -2347,6 +2393,8 @@ namespace ANON
 			{
 				i = filenameToFile.insert(std::make_pair(filename, new File_SXY(filename))).first;
 				auto& file = *i->second;
+
+				loadedFileCount++;
 
 				U8FilePath name;
 				SafeFormat(name.buf, "[package]:%hs", path);
@@ -2390,6 +2438,8 @@ namespace ANON
 			{
 				i = filenameToFile.insert(std::make_pair(filename, new File_SXY(filename))).first;
 				auto& file = *i->second;
+
+				loadedFileCount++;
 
 				uint64 len = IO::GetFileLength(fullpathToSxy);
 
@@ -2443,6 +2493,7 @@ namespace ANON
 		void Clear() override
 		{
 			enums.clear();
+			mapTypeToEnum.clear(); // It caches pointers into enums
 			mapCppCodeToUsage.clear();
 			resourceCount.clear();
 			filenameToFile.clear();
@@ -2450,6 +2501,7 @@ namespace ANON
 			rootNS.functions.clear();
 			rootNS.structures.clear();
 			rootNS.interfaces.clear();
+			populateErrors.clear();
 		}
 
 		void Free() override
@@ -2488,7 +2540,7 @@ namespace ANON
 			}
 		}
 
-		NOT_INLINE static bool IsPrefixFor(cr_substring prefix, const ISxyNamespace& ns, cstr token, bool requiresNamespaceInPrefix)
+		static bool IsPrefixFor(cr_substring prefix, const ISxyNamespace& ns, cstr token, bool requiresNamespaceInPrefix)
 		{
 			char fqToken[256];
 			StackStringBuilder fqTokenBuilder(fqToken, sizeof fqToken);
@@ -4087,7 +4139,7 @@ namespace ANON
 			}
 		}
 
-		NOT_INLINE bool CanInsertCppRef(cr_sex sCppDeclaration)
+		bool CanInsertCppRef(cr_sex sCppDeclaration)
 		{
 			if (sCppDeclaration.NumberOfElements() < 3)
 			{

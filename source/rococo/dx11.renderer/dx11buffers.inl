@@ -21,7 +21,7 @@ namespace Rococo::DX11
 		ID3D11DeviceContext& dc;
 		AutoRelease<ID3D11Buffer> dx11Buffer;
 	public:
-		DX11_RAL_DynamicVertexBuffer(ID3D11Device& _device, ID3D11DeviceContext& _dc, size_t sizeofStruct, size_t nElements) : device(_device), dc(_dc)
+		DX11_RAL_DynamicVertexBuffer(ID3D11Device& _device, ID3D11DeviceContext& _dc, size_t sizeofStruct, size_t nElements, cstr debugName) : device(_device), dc(_dc)
 		{
 			size_t nBytes = sizeofStruct * nElements;
 			if (nBytes > std::numeric_limits<UINT>::max())
@@ -37,6 +37,7 @@ namespace Rococo::DX11
 			bufferDesc.MiscFlags = 0;
 			bufferDesc.StructureByteStride = 0;
 			VALIDATEDX11(device.CreateBuffer(&bufferDesc, nullptr, &dx11Buffer));
+			NameDX11Object(dx11Buffer, debugName);
 		}
 
 		void CopyDataToBuffer(const void* data, size_t sizeofData) override
@@ -61,7 +62,7 @@ namespace Rococo::DX11
 		ID3D11DeviceContext& dc;
 		AutoRelease<ID3D11Buffer> dx11Buffer;
 	public:
-		DX11_RAL_ImmutableVertexBuffer(ID3D11Device& _device, ID3D11DeviceContext& _dc, const void* vertices, size_t sizeofData) : device(_device), dc(_dc)
+		DX11_RAL_ImmutableVertexBuffer(ID3D11Device& _device, ID3D11DeviceContext& _dc, const void* vertices, size_t sizeofData, cstr debugName) : device(_device), dc(_dc)
 		{
 			if (sizeofData > std::numeric_limits<UINT>::max())
 			{
@@ -80,6 +81,7 @@ namespace Rococo::DX11
 			initial.pSysMem = vertices;
 
 			VALIDATEDX11(device.CreateBuffer(&bufferDesc, &initial, &dx11Buffer));
+			NameDX11Object(dx11Buffer, debugName);
 		}
 
 		void CopyDataToBuffer(const void* data, size_t sizeofData) override
@@ -104,7 +106,7 @@ namespace Rococo::DX11
 		ID3D11DeviceContext& dc;
 		AutoRelease<ID3D11Buffer> dx11Buffer;
 	public:
-		DX11_RALConstantBuffer(ID3D11Device& _device, ID3D11DeviceContext& _dc, size_t sizeofStruct, size_t nElements) : device(_device), dc(_dc)
+		DX11_RALConstantBuffer(ID3D11Device& _device, ID3D11DeviceContext& _dc, size_t sizeofStruct, size_t nElements, cstr debugName) : device(_device), dc(_dc)
 		{
 			size_t nBytes = sizeofStruct * nElements;
 			if (nBytes > std::numeric_limits<UINT>::max())
@@ -120,6 +122,7 @@ namespace Rococo::DX11
 			desc.MiscFlags = 0;
 			desc.StructureByteStride = 0;
 			VALIDATEDX11(device.CreateBuffer(&desc, nullptr, &dx11Buffer));
+			NameDX11Object(dx11Buffer, debugName);
 		}
 
 		void AssignToPS(int constantIndex) override
@@ -153,7 +156,7 @@ namespace Rococo::DX11
 		}
 	};
 
-    template<class T> ID3D11Buffer* CreateConstantBuffer(ID3D11Device& device)
+    template<class T> ID3D11Buffer* CreateConstantBuffer(ID3D11Device& device, cstr debugName)
     {
         D3D11_BUFFER_DESC desc;
         desc.ByteWidth = sizeof(T);
@@ -166,10 +169,11 @@ namespace Rococo::DX11
         // Create the buffer.
         ID3D11Buffer* buffer = nullptr;
         VALIDATEDX11(device.CreateBuffer(&desc, nullptr, &buffer));
+        NameDX11Object(buffer, debugName);
         return buffer;
     }
 
-    template<class T> ID3D11Buffer* CreateDynamicVertexBuffer(ID3D11Device& device, size_t capacity)
+    template<class T> ID3D11Buffer* CreateDynamicVertexBuffer(ID3D11Device& device, size_t capacity, cstr debugName)
     {
         size_t nBytes = sizeof(T) * capacity;
         if (capacity > std::numeric_limits<UINT>::max())
@@ -187,11 +191,12 @@ namespace Rococo::DX11
 
         ID3D11Buffer* buffer;
         VALIDATEDX11(device.CreateBuffer(&bufferDesc, nullptr, &buffer));
+        NameDX11Object(buffer, debugName);
 
         return buffer;
     }
 
-    template<class T> ID3D11Buffer* CreateImmutableVertexBuffer(ID3D11Device& device, const T* vertices, size_t capacity)
+    template<class T> ID3D11Buffer* CreateImmutableVertexBuffer(ID3D11Device& device, const T* vertices, size_t capacity, cstr debugName)
     {
         size_t nBytes = sizeof(T) * capacity;
         if (capacity > std::numeric_limits<UINT>::max())
@@ -212,14 +217,15 @@ namespace Rococo::DX11
 
         ID3D11Buffer* buffer = nullptr;
         VALIDATEDX11(device.CreateBuffer(&bufferDesc, &initial, &buffer));
+        NameDX11Object(buffer, debugName);
 
         return buffer;
     }
 
-    template<class T> RAL::IRALVertexDataBuffer* CreateRALImmutableVertexBuffer(ID3D11Device& device, ID3D11DeviceContext& dc, const T* vertices, size_t capacity)
+    template<class T> RAL::IRALVertexDataBuffer* CreateRALImmutableVertexBuffer(ID3D11Device& device, ID3D11DeviceContext& dc, const T* vertices, size_t capacity, cstr debugName)
     {
 		size_t sizeofData = sizeof(T) * capacity;
-		return new DX11_RAL_ImmutableVertexBuffer(device, dc, vertices, sizeofData);
+		return new DX11_RAL_ImmutableVertexBuffer(device, dc, vertices, sizeofData, debugName);
     }
 
 	inline ID3D11Buffer& ToDX11(RAL::IRALVertexDataBuffer& vBuffer)

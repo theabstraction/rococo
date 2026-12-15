@@ -372,7 +372,8 @@ namespace Rococo
 		}
 
 		Collision collision;
-		collision.t = Dot(T.A - start, direction);
+		// t = (A - P).N / (D.N), with the line P + D.t. Using (A - P).D leaves t wrong at an angle, so the tested point is off the plane.
+		collision.t = Dot(T.A - start, N) / denominator;
 		collision.touchPoint = start + direction * collision.t;
 		collision.contactType = ContactType_Face;
 		collision.isDegenerate = false;

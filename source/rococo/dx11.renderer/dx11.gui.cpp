@@ -495,9 +495,9 @@ struct DX11Gui : IDX11Gui, IDX11FontRenderer, Fonts::IGlyphRenderer, IGuiResourc
 
     struct Cursor
     {
-        Textures::BitmapLocation sprite;
-        Vec2i hotspotOffset;
-    } cursor { Textures::BitmapLocation { {0,0,0,0}, -1 }, Vec2i { 0,0 } };
+        Textures::ISprite* sprite = nullptr;
+        Vec2i hotspotOffset = { 0,0 };
+    } cursor;
 
     enum { GUI_BUFFER_VERTEX_CAPACITY = 3 * 512 };
 
@@ -506,7 +506,7 @@ struct DX11Gui : IDX11Gui, IDX11FontRenderer, Fonts::IGlyphRenderer, IGuiResourc
     {
         static_assert(GUI_BUFFER_VERTEX_CAPACITY % 3 == 0, "Capacity must be divisible by 3");
 
-        textureDescBuffer = DX11::CreateConstantBuffer<TextureDescState>(device);
+        textureDescBuffer = DX11::CreateConstantBuffer<TextureDescState>(device, "GUI texture description constants");
 
         idGuiVS = loader.DX11Shaders().CreateVertexShader("!shaders/compiled/gui.vs", DX11::GetGuiVertexDesc(), DX11::NumberOfGuiVertexElements());
         idGuiRawVS = loader.DX11Shaders().CreateVertexShader("!shaders/compiled/gui.raw.vs", DX11::GetGuiVertexDesc(), DX11::NumberOfGuiVertexElements());
@@ -515,12 +515,12 @@ struct DX11Gui : IDX11Gui, IDX11FontRenderer, Fonts::IGlyphRenderer, IGuiResourc
         idHQPS = loader.DX11Shaders().CreatePixelShader("!shaders/compiled/HQ-font.ps");
         idSelectedTexturePS = loader.DX11Shaders().CreatePixelShader("!shaders/compiled/gui.texture.select.ps");
 
-        guiBuffer = DX11::CreateDynamicVertexBuffer<GuiVertex>(device, GUI_BUFFER_VERTEX_CAPACITY);
+        guiBuffer = DX11::CreateDynamicVertexBuffer<GuiVertex>(device, GUI_BUFFER_VERTEX_CAPACITY, "GUI vertex buffer");
         alphaBlend = DX11::CreateAlphaBlend(device);
         spriteRasterizering = DX11::CreateSpriteRasterizer(device);
         guiDepthState = DX11::CreateGuiDepthStencilState(device);
 
-        spriteArray = CreateDX11BitmapArray(device, dc);
+        spriteArray = CreateDX11BitmapArray(device, dc, false, "GUI sprite array");
         spriteArrayBuilder = CreateBitmapArrayBuilder(loader, *spriteArray);
 
         cstr csvName = "!font1.csv";
@@ -536,6 +536,11 @@ struct DX11Gui : IDX11Gui, IDX11FontRenderer, Fonts::IGlyphRenderer, IGuiResourc
         DX11::TextureBind fb = textures.Loader().LoadAlphaBitmap("!font1.tif");
         fontTexture = fb.texture;
         fontBinding = fb.shaderView;
+    }
+
+    Rococo::Graphics::Textures::ISprite* FindSprite(IdSprite spriteId) const override
+    {
+        return spriteArrayBuilder->FindBitmapById(spriteId);
     }
 
     IGuiResources& Resources() override
@@ -587,12 +592,18 @@ struct DX11Gui : IDX11Gui, IDX11FontRenderer, Fonts::IGlyphRenderer, IGuiResourc
         return shaders.UseShaders(idVertexShader, idGuiOverrideShader);
     }
 
-    void AssignShaderResourcesToDC()
+    void AssignShaderResourcesToDC(MaterialId matId) override
     {
         dc.PSSetShaderResources(TXUNIT_FONT, 1, &fontBinding);
 
-        ID3D11ShaderResourceView* materialViews[1] = { textures.Materials().Textures().View() };
-        dc.PSSetShaderResources(TXUNIT_MATERIALS, 1, materialViews);
+        if (matId.ToInt() >= 0)
+        {
+            ID3D11ShaderResourceView* colourViews[1] = { textures.Materials().GetTextureColourArrayForMaterial(matId).View() };
+            dc.PSSetShaderResources(TXUNIT_MATERIALS_COLOUR, 1, colourViews);
+
+            ID3D11ShaderResourceView* normalViews[1] = { textures.Materials().GetTextureNormalArrayForMaterial(matId).View() };
+            dc.PSSetShaderResources(TXUNIT_MATERIALS_NORMAL, 1, normalViews);
+        }
 
         ID3D11ShaderResourceView* spriteviews[1] = { SpriteView() };
         dc.PSSetShaderResources(TXUNIT_SPRITES, 1, spriteviews);
@@ -763,6 +774,7 @@ struct DX11Gui : IDX11Gui, IDX11FontRenderer, Fonts::IGlyphRenderer, IGuiResourc
             desc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 
             AutoRelease<ID3D11ShaderResourceView> view;
+            // This view is created each time the bitmap is selected and released at the end of the scope, so it is not named. Naming it would add work to every draw
             VALIDATEDX11(device.CreateShaderResourceView(tx2D, &desc, &view));
             dc.PSSetShaderResources(TXUNIT_SELECT, 1, &view);
         }
@@ -831,16 +843,20 @@ struct DX11Gui : IDX11Gui, IDX11FontRenderer, Fonts::IGlyphRenderer, IGuiResourc
         RouteDrawTextBasic(pos, job, *fonts, *pipeline, qrect);
     }
 
-    void SetCursorBitmap(const Textures::BitmapLocation& sprite, Vec2i hotspotOffset) override
+    void SetCursorBitmap(IdSprite sprite, Vec2i hotspotOffset) override
     {
-        cursor.sprite = sprite;
+        cursor.sprite = spriteArrayBuilder->FindBitmapById(sprite);
         cursor.hotspotOffset = hotspotOffset;
     }
 
     void ShowVenue(IMathsVisitor& visitor) override
     {
-        visitor.ShowString("Cursor bitmap", "Id: %d. {%d,%d}-{%d,%d}", cursor.sprite.textureIndex, cursor.sprite.txUV.left, cursor.sprite.txUV.top, cursor.sprite.txUV.right, cursor.sprite.txUV.bottom);
-        visitor.ShowString("Cursor hotspot delta", "(%+d %+d)", cursor.hotspotOffset.x, cursor.hotspotOffset.y);
+        if (cursor.sprite)
+        {
+            auto txUV = cursor.sprite->TxUV();
+            visitor.ShowString("Cursor bitmap", "Id: %d. {%d,%d}-{%d,%d}", cursor.sprite->TextureIndex(), txUV.left, txUV.top, txUV.right, txUV.bottom);
+            visitor.ShowString("Cursor hotspot delta", "(%+d %+d)", cursor.hotspotOffset.x, cursor.hotspotOffset.y);
+        }
     }
 
     EWindowCursor cursorId = EWindowCursor_Default;
@@ -852,26 +868,30 @@ struct DX11Gui : IDX11Gui, IDX11FontRenderer, Fonts::IGlyphRenderer, IGuiResourc
 
     void DrawCursor(const GuiMetrics& metrics) override
     {
-        if (cursor.sprite.textureIndex >= 0)
-        {
-            Vec2i span = Span(cursor.sprite.txUV);
+        // Every frame we must tell Windows which cursor to show. The DX11 window class has hCursor = NULL and
+        // DX11GraphicsWindow swallows WM_SETCURSOR in the client area, so if we skip SetCursor here the OS keeps
+        // whatever cursor it had last - typically the app-starting/hourglass cursor from launch.
+        // A null sprite (no SetCursorBitmap call, or an invalid IdSprite) means 'use the system cursor', as
+        // textureIndex == -1 did before the ISprite refactor.
 
-            float u0 = (float)cursor.sprite.txUV.left;
-            float u1 = (float)cursor.sprite.txUV.right;
-            float v0 = (float)cursor.sprite.txUV.top;
-            float v1 = (float)cursor.sprite.txUV.bottom;
+        if (cursor.sprite && cursor.sprite->TextureIndex() >= 0)
+        {
+            GuiRectf txUV = Dequantize(cursor.sprite->TxUV());
+            auto span = Span(txUV);
+
+            float u0 = txUV.left;
+            float u1 = txUV.right;
+            float v0 = txUV.top;
+            float v1 = txUV.bottom;
 
             Vec2 p{ (float)metrics.cursorPosition.x, (float)metrics.cursorPosition.y };
 
             float x0 = p.x + cursor.hotspotOffset.x;
-            float x1 = x0 + (float)span.x;
+            float x1 = x0 + span.x;
             float y0 = p.y + cursor.hotspotOffset.y;
-            float y1 = y0 + (float)span.y;
+            float y1 = y0 + span.y;
 
-            BaseVertexData noFont{ { 0,0 }, 0 };
-            SpriteVertexData solidColour{ 1.0f, 0.0f, 0.0f, 0.0f };
-
-            SpriteVertexData drawSprite{ 0, (float)cursor.sprite.textureIndex, 0, 0 };
+            SpriteVertexData drawSprite{ 0, (float)cursor.sprite->TextureIndex(), 0, 0};
 
             GuiVertex quad[6]
             {
@@ -886,34 +906,34 @@ struct DX11Gui : IDX11Gui, IDX11FontRenderer, Fonts::IGlyphRenderer, IGuiResourc
             AddTriangle(quad);
             AddTriangle(quad + 3);
 
-            SetCursor(0);
+            // The sprite is the cursor, so hide the OS cursor over the client area
+            SetCursor(nullptr);
+            return;
         }
-        else
+
+        cstr sysId;
+
+        switch (cursorId)
         {
-            cstr sysId;
-
-            switch (cursorId)
-            {
-            case EWindowCursor_HDrag:
-                sysId = IDC_SIZEWE;
-                break;
-            case EWindowCursor_VDrag:
-                sysId = IDC_SIZENS;
-                break;
-            case EWindowCursor_BottomRightDrag:
-                sysId = IDC_SIZENWSE;
-                break;
-            case EWindowCursor_HandDrag:
-                sysId = IDC_HAND;
-                break;
-            case EWindowCursor_Default:
-            default:
-                sysId = IDC_ARROW;
-            }
-
-            HCURSOR hCursor = LoadCursorA(nullptr, sysId);
-            SetCursor(hCursor);
+        case EWindowCursor_HDrag:
+            sysId = IDC_SIZEWE;
+            break;
+        case EWindowCursor_VDrag:
+            sysId = IDC_SIZENS;
+            break;
+        case EWindowCursor_BottomRightDrag:
+            sysId = IDC_SIZENWSE;
+            break;
+        case EWindowCursor_HandDrag:
+            sysId = IDC_HAND;
+            break;
+        case EWindowCursor_Default:
+        default:
+            sysId = IDC_ARROW;
         }
+
+        HCURSOR hCursor = LoadCursorA(nullptr, sysId);
+        SetCursor(hCursor);
     }
 
     void SetScissorRect(const Rococo::GuiRect& rect) override
@@ -1076,6 +1096,7 @@ namespace Rococo::DX11
 
         ID3D11RasterizerState* sr = nullptr;
         VALIDATEDX11(device.CreateRasterizerState(&spriteRenderingDesc, &sr));
+        NameDX11Object(sr, "SpriteRasterizer");
         return sr;
     }
 
@@ -1097,6 +1118,7 @@ namespace Rococo::DX11
 
         ID3D11BlendState* alphaBlend = nullptr;
         VALIDATEDX11(device.CreateBlendState(&alphaBlendDesc, &alphaBlend));
+        NameDX11Object(alphaBlend, "AlphaBlend");
         return alphaBlend;
     }
 

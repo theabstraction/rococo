@@ -13,7 +13,7 @@ using namespace Rococo::Strings;
 
 namespace GRANON
 {
-	struct GRCarousel : IGRWidgetCarousel, IGRWidgetSupervisor, IGRWidgetLayout
+	struct GRCarousel : IGRWidgetCarousel, IGRWidgetSupervisor, IGRWidgetLayout, IGRWidgetDebugger
 	{
 		struct Option
 		{
@@ -107,9 +107,17 @@ namespace GRANON
 			dropDown->AddOption(name, caption, hint);
 		}
 
-		void Advance(int delta)
+		// The keys left and right advance the choice as the arrows do: the choice is made, so the owner of the carousel hears of it
+		void Advance(int delta) override
 		{
+			if (options.empty())
+			{
+				return;
+			}
+
 			optionIndex += delta;
+			NotifyAncestorChange();
+			NotifySelectionChanged(panel, EGRSelectionChangeOrigin::CarouselLRArrows);
 		}
 
 		void FlipDropDown() override
@@ -206,13 +214,21 @@ namespace GRANON
 
 		void LayoutBeforeFit() override
 		{
+
+		}
+
+		// Our span is final when this is called (the carousel expands to its parent), but our absolute rect is from the previous frame.
+		// So the button and drop down offsets are computed from our span. Only the choice of opening the drop down above or below the edge uses the screen position.
+		void LayoutAfterExpand() override
+		{
 			Vec2i buttonSpan = leftButton->ImageSpan();
 
-			const auto& rect = panel.AbsRect();
+			Vec2i origin = TopLeft(panel.AbsRect());
+			GuiRect rect{ origin.x, origin.y, origin.x + panel.Span().x, origin.y + panel.Span().y };
 
 			int yPadding = (Height(rect) - buttonSpan.y) / 2;
 
-			GuiRect edge = ComputeEdgeRect();
+			GuiRect edge = ComputeEdgeRect(rect);
 			Vec2i centre = Span(rect);
 			centre.x /= 2;
 			centre.y /= 2;
@@ -299,11 +315,6 @@ namespace GRANON
 		}
 
 		void LayoutBeforeExpand() override
-		{
-
-		}
-
-		void LayoutAfterExpand() override
 		{
 
 		}
@@ -418,7 +429,12 @@ namespace GRANON
 		// The edge rect gives the rectangle that contains the carousel button text up to the 3D border, but not including the buttons either side
 		GuiRect ComputeEdgeRect() const
 		{
-			GuiRect optionRect = panel.AbsRect();
+			return ComputeEdgeRect(panel.AbsRect());
+		}
+
+		GuiRect ComputeEdgeRect(const GuiRect& panelRect) const
+		{
+			GuiRect optionRect = panelRect;
 			optionRect.left += optionPadding.left;
 			optionRect.right -= optionPadding.right;
 			optionRect.top += optionPadding.top;
@@ -469,6 +485,11 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (Gui::QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			auto result = Gui::QueryForParticularInterface<IGRWidgetLayout>(this, ppOutputArg, interfaceId);
 			if (result == EGRQueryInterfaceResult::SUCCESS)
 			{
@@ -481,6 +502,16 @@ namespace GRANON
 		IGRWidget& Widget()
 		{
 			return *this;
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", nopt " << (int32)options.size();
+			sb << ", oi " << optionIndex;
+			sb.AppendFormat(", op %d %d %d %d", optionPadding.left, optionPadding.right, optionPadding.top, optionPadding.bottom);
+			sb << ", dd " << ((dropDown != nullptr && !dropDown->Panel().IsCollapsed()) ? "1" : "0");
+			sb << ", dis " << (isCarouselDisabledWhenDropDownVisible ? "1" : "0");
+			sb << ", fn " << (int32)fontId;
 		}
 
 		cstr GetImplementationTypeName() const override

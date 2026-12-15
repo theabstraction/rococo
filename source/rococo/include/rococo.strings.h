@@ -13,7 +13,7 @@
 
 namespace Rococo
 {
-	ROCOCO_API [[nodiscard]] fstring to_fstring(cstr const msg);
+	[[nodiscard]] ROCOCO_API fstring to_fstring(cstr const msg);
 	typedef _ROCOCO_WIDECHAR_ ROCOCO_WIDECHAR;
 	typedef const ROCOCO_WIDECHAR* crwstr;
 }
@@ -39,7 +39,7 @@ namespace Rococo::Strings
 	inline int PrintD(const char*, ...) { return 0; }
 #endif
 
-	ROCOCO_API [[nodiscard]] uint32 FastHash(cstr text);
+	[[nodiscard]] ROCOCO_API uint32 FastHash(cstr text);
 
 	ROCOCO_API int SafeVFormat(char* buffer, size_t capacity, const char* format, va_list args);
 	ROCOCO_API int SafeVFormat(ROCOCO_WIDECHAR* buffer, size_t capacity, crwstr format, va_list args);
@@ -133,7 +133,34 @@ namespace Rococo::Strings
 	// Case insensitive check
 	ROCOCO_API bool EndsWithI(cstr bigString, cstr suffix);
 
+	// Decodes the UTF-8 code point at [p], advances [p] past it and returns it. [p] must be before [end]. A malformed, overlong or truncated sequence, or an encoded surrogate, returns U+FFFD and advances [p] by one byte, so a caller always makes progress
+	ROCOCO_API char32_t ReadUTF8CodePoint(const char*& p, const char* end);
+
+	// UTF-8 caret helpers. A byte offset is a code point boundary as ReadUTF8CodePoint decodes the text, so each byte of a malformed sequence is a code point of its own
+	// Returns the byte offset that is [codePointDelta] code points from the boundary at or before [byteOffset], clamped to [0, length]
+	[[nodiscard]] ROCOCO_API int32 MoveUTF8Offset(const char* text, int32 length, int32 byteOffset, int32 codePointDelta);
+
+	// Returns the last code point boundary at or before [byteOffset], clamped to [0, length]. Use it to truncate UTF-8 without splitting a code point
+	[[nodiscard]] ROCOCO_API int32 AlignUTF8Offset(const char* text, int32 length, int32 byteOffset);
+
+	// Encodes [codePoint] as UTF-8 and returns the number of bytes written, 1 to 4. A surrogate or a value above 0x10FFFF encodes U+FFFD
+	[[nodiscard]] ROCOCO_API int32 EncodeUTF8(char32_t codePoint, char output[4]);
+
+	// Decodes the UTF-16 code point at [p], advances [p] past it and returns it. [p] must be before [end]. A lone surrogate returns U+FFFD and advances [p] by one unit
+	ROCOCO_API char32_t ReadUTF16CodePoint(const wchar_t*& p, const wchar_t* end);
+
+	// Returns the code point when [units] holds exactly one, as one UTF-16 unit or a surrogate pair, else 0. Use it for the characters ToUnicodeEx and WM_CHAR produce for a key
+	[[nodiscard]] ROCOCO_API char32_t SingleUTF16CodePoint(const wchar_t* units, int32 count);
+
+	// Converts [length] bytes of UTF-8 to UTF-16, with code points above the Basic Multilingual Plane as surrogate pairs and malformed bytes as U+FFFD, as ReadUTF8CodePoint decodes them.
+	// Writes at most [capacity] units to [output], which may be null when [capacity] is 0, and returns the number of units the whole conversion needs. Nothing is null terminated.
+	// So the UTF-16 index of a UTF-8 caret at a code point boundary is UTF8ToUTF16(text, caret, nullptr, 0)
+	[[nodiscard]] ROCOCO_API int32 UTF8ToUTF16(const char* text, int32 length, wchar_t* output, int32 capacity);
+
 	ROCOCO_API bool StartsWith(crwstr bigString, crwstr prefix);
+
+	ROCOCO_API bool StartsWithI(cstr bigString, cstr prefix);
+	ROCOCO_API bool StartsWithI(crwstr bigString, crwstr prefix);
 	ROCOCO_API bool EndsWith(crwstr bigString, crwstr suffix);
 
 	ROCOCO_API void SetStringAllocator(IAllocator* a);
@@ -369,7 +396,7 @@ namespace Rococo::Strings
 	ROCOCO_API void ValidateFQNamespace(cstr fqName);
 	ROCOCO_API void ValidateFQNameIdentifier(cstr fqName);
 
-	ROCOCO_API [[nodiscard]] uint32 FastHash(cstr text);
+	[[nodiscard]] ROCOCO_API uint32 FastHash(cstr text);
 
 	ROCOCO_API void SplitString(cstr text, size_t length, IStringPopulator& onSubString, cstr delimiter);
 
@@ -425,7 +452,11 @@ namespace Rococo::Strings
 
 		ROCOCO_API bool HasSwitch(const CommandLineOption& option);
 
-		// Example, if prefix = '-title:' and a command line contains a substring -title:MHOST or -title:"MHOST" then string 'MHOST' will be copied to the buffer, otherwise the [defaultString] is used. Do not supply null for any argument
+		// Returns the first occurrence of [prefix] that begins at the start of [commandLine], or immediately after whitespace or a quote. Returns nullptr if there is none.
+		ROCOCO_API cstr FindCommandLinePrefix(cstr commandLine, const fstring& prefix);
+
+		// Example, if prefix = '-title:' and a command line contains a substring -title:MHOST or -title:"MHOST" then string 'MHOST' will be copied to the buffer, otherwise the [defaultString] is used. Do not supply null for any argument.
+		// The prefix is matched only at the start of the command line, or immediately after whitespace or a quote, so that -view: is not found inside -preview:.
 		ROCOCO_API void GetCommandLineArgument(const fstring& prefix, cstr commandLine, char* buffer, size_t capacity, cstr defaultString);
 	}
 

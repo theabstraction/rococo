@@ -293,6 +293,29 @@ namespace Rococo
 				}
 				else
 				{
+					if (isupper(token[0]))
+					{
+						Throw(parent, "%s was not a literal type or a known identifier. If it was meant to be a function call, try wrapping it in parenthesis", token);
+					}
+					else if (islower(token[0]))
+					{
+						NamespaceSplitter splitter(token);
+
+						cstr variable, method;
+						if (splitter.SplitTail(variable, method))
+						{
+							if (isupper(method[0]))
+							{
+								MemberDef def;
+								if (builder.TryGetVariableByName(OUT def, variable))
+								{
+									Throw(parent, "%s was not a literal type or a known identifier. The instance %s is recognized, but if %s was meant to be a method call, try wrapping it in parenthesis", token, variable, method);
+								}
+
+								Throw(parent, "%s was not a literal type or a known identifier. If it was meant to be a method call, try wrapping it in parenthesis", token);
+							}
+						}
+					}
 					Throw(parent, "%s was not a literal type or a known identifier", token);
 				}
 			}
@@ -307,9 +330,9 @@ namespace Rococo
 			}
 		}
 
-		void AppendArithmeticOp(VM::IAssembler& assembler, cr_sex src, ARITHMETIC_OP op, SexyVarType type, int tempDepth)
+		void AppendArithmeticOp(VM::IAssembler& assembler, cr_sex src, ARITHMETIC_OP op, SexyVarType type, int baseRegister)
 		{
-			VM::DINDEX reg = VM::REGISTER_D4 + tempDepth;
+			VM::DINDEX reg = (VM::DINDEX) baseRegister;
 			VM::FLOATSPEC spec = VM::FLOATSPEC_DOUBLE;
 
 			switch (type)
@@ -364,12 +387,198 @@ namespace Rococo
 			Throw(src, "Unhandled operator in arithmetic expression");
 		}
 
+		// Bitwise OR on strong enums. In (a | b) both operands are of the same enum type E, and so is the result, which need not be a named member of E,
+		// as enums do not restrict assignment. Operands are E variables and members, E@X constants, .X constants (which take the type E), and nested (a | b).
+		void CompileEnumBinaryExpression(CCompileEnvironment& ce, cr_sex s, const IStructure& enumType);
+
+		bool IsTernaryExpression(cr_sex s)
+		{
+			return IsCompound(s) && s.NumberOfElements() == 4 && IsAtomic(s[0]) && Eq(s[0].c_str(), "??");
+		}
+
+		void CompileTernaryExpression(CCompileEnvironment& ce, cr_sex s, SexyVarType type, const IStructure* enumType = nullptr);
+
+		void CompileEnumOperand(CCompileEnvironment& ce, cr_sex s, const IStructure& enumType)
+		{
+			if (IsAtomic(s))
+			{
+				if (TryCompileEnumLiteralToRegister(ce, s, enumType, VM::REGISTER_D7))
+				{
+					return;
+				}
+
+				cstr token = s.c_str();
+
+				MemberDef def;
+				if (ce.Builder.TryGetVariableByName(OUT def, token))
+				{
+					if (def.ResolvedType != &enumType)
+					{
+						Throw(s, "%s is of type %s, but the enum expression is of type %s", token, GetFriendlyName(*def.ResolvedType), GetFriendlyName(enumType));
+					}
+
+					ce.Builder.AssignVariableToRegister(token, VM::REGISTER_D7);
+					return;
+				}
+
+				if (IsPrimitiveType(Parse::GetLiteralType(token)))
+				{
+					Throw(s, "%s is a literal, which does not convert to enum type %s. Use a constant such as %s@<Value>", token, GetFriendlyName(enumType), GetFriendlyName(enumType));
+				}
+
+				ThrowTokenNotFound(s, token, ce.Builder.Owner().Name(), "variable");
+			}
+			else if (IsCompound(s))
+			{
+				if (s.NumberOfElements() == 1)
+				{
+					CompileEnumOperand(ce, s[0], enumType);
+					return;
+				}
+
+				if (s.NumberOfElements() == 3 && IsArithmeticOperator(s[1]))
+				{
+					CompileEnumBinaryExpression(ce, s, enumType);
+					return;
+				}
+
+				if (IsTernaryExpression(s))
+				{
+					CompileTernaryExpression(ce, s, enumType.VarType(), &enumType);
+					return;
+				}
+			}
+
+			Throw(s, "Expecting a constant or variable of enum type %s, or a nested (a | b) expression", GetFriendlyName(enumType));
+		}
+
+		// Compiles (a | b) of enum type E to D7
+		void CompileEnumBinaryExpression(CCompileEnvironment& ce, cr_sex s, const IStructure& enumType)
+		{
+			ARITHMETIC_OP op = GetArithmeticOp(s[1]);
+			if (op != ARITHMETIC_OP_BITWISE_OR)
+			{
+				Throw(s[1], "Only | is defined for enum type %s", GetFriendlyName(enumType));
+			}
+
+			SexyVarType type = enumType.VarType();
+			if (type != SexyVarType_Int32 && type != SexyVarType_Int64)
+			{
+				Throw(s, "| requires an integer enum type, but %s is based on %s", GetFriendlyName(enumType), GetTypeName(type));
+			}
+
+			BITCOUNT bits = GetBitCount(type);
+
+			CompileEnumOperand(ce, s[0], enumType);
+			AddArchiveRegister(ce, VM::REGISTER_D7, VM::REGISTER_D8, bits);
+			CompileEnumOperand(ce, s[2], enumType);
+			ce.Builder.Assembler().Append_MoveRegister(VM::REGISTER_D7, VM::REGISTER_D7 + 2, bits);
+			ce.Builder.PopLastVariables(1, true);
+			AppendArithmeticOp(ce.Builder.Assembler(), s, op, type, VM::REGISTER_D7);
+		}
+
+		// If s is (a OP b) or (?? cond a b) and the target is an enum type, compiles s as an enum expression to D7 and returns true. Only | is accepted for OP.
+		// Strong types without enum values, e.g. (strong Joules (Float64)), return false, and follow the arithmetic of their underlying type
+		bool TryCompileEnumArithmeticExpression(CCompileEnvironment& ce, cr_sex s, const IStructure& targetType)
+		{
+			if (targetType.IsEnumType() && IsTernaryExpression(s))
+			{
+				CompileTernaryExpression(ce, s, targetType.VarType(), &targetType);
+				return true;
+			}
+
+			if (!targetType.IsEnumType() || !IsCompound(s) || s.NumberOfElements() != 3 || !IsArithmeticOperator(s[1]))
+			{
+				return false;
+			}
+
+			CompileEnumBinaryExpression(ce, s, targetType);
+			return true;
+		}
+
+		// Returns the enum type named by the first E@X constant or enum typed variable found in s, which may be nested (a | b) expressions, or nullptr if there is none
+		const IStructure* GetEnumTypeOfExpression(CCompileEnvironment& ce, cr_sex s)
+		{
+			if (IsAtomic(s))
+			{
+				cstr token = s.c_str();
+				if (FindChar(token, '@') != nullptr)
+				{
+					const IStructure* enumType;
+					cstr enumKey;
+					TryParseEnumConstantText(ce, s, token, OUT enumType, OUT enumKey);
+					return enumType;
+				}
+
+				MemberDef def;
+				if (ce.Builder.TryGetVariableByName(OUT def, token) && def.ResolvedType->IsEnumType())
+				{
+					return def.ResolvedType;
+				}
+			}
+			else if (IsCompound(s))
+			{
+				if (s.NumberOfElements() == 1)
+				{
+					return GetEnumTypeOfExpression(ce, s[0]);
+				}
+
+				if (s.NumberOfElements() == 3 && IsArithmeticOperator(s[1]))
+				{
+					const IStructure* enumType = GetEnumTypeOfExpression(ce, s[0]);
+					return enumType != nullptr ? enumType : GetEnumTypeOfExpression(ce, s[2]);
+				}
+			}
+
+			return nullptr;
+		}
+
+		// An enum (a | b) assigned to a plain integer yields its underlying value. An Int32 enum widens to Int64, but an Int64 enum does not narrow to Int32
+		void CompileEnumBitwiseOrToPrimitive(CCompileEnvironment& ce, cr_sex s, const IStructure& enumType, SexyVarType type)
+		{
+			CompileEnumBinaryExpression(ce, s, enumType);
+
+			SexyVarType enumVarType = enumType.VarType();
+			if (enumVarType == type)
+			{
+				return;
+			}
+
+			if (enumVarType == SexyVarType_Int32 && type == SexyVarType_Int64)
+			{
+				// Sign extend D7 from 32 to 64 bits via D5 and D6
+				AddSymbol(ce.Builder, "sign extend D7 to 64 bits");
+				ce.Builder.Assembler().Append_MoveRegister(VM::REGISTER_D7, VM::REGISTER_D5, BITCOUNT_32);
+				ce.Builder.Assembler().Append_ShiftLeft(VM::REGISTER_D5, BITCOUNT_64, 32);
+				ce.Builder.Assembler().Append_ShiftRight(VM::REGISTER_D6, BITCOUNT_64, 32);
+				return;
+			}
+
+			Throw(s, "The | expression is of enum type %s, based on %s, which does not convert to %s", GetFriendlyName(enumType), GetTypeName(enumVarType), GetTypeName(type));
+		}
+
 		void GetAtomicValue(CCompileEnvironment& ce, cr_sex parent, cstr id, SexyVarType type)
 		{
+			if (*id == '.')
+			{
+				Throw(parent, "Cannot infer the enum type of %s here. Qualify it, e.g. <EnumType>@%s", id, id + 1);
+			}
+
+			if (FindChar(id, '@') != nullptr)
+			{
+				// A qualified enum constant, e.g. Day@Friday. Parsing it reports a malformed constant, an unknown type or an unknown value
+				const IStructure* enumType;
+				cstr enumKey;
+				if (TryParseEnumConstantText(ce, parent, id, OUT enumType, OUT enumKey) && enumType != nullptr)
+				{
+					Throw(parent, "%s is an enum constant of strong type %s, which does not convert to %s. Assign it to a %s variable and use its .Value", id, GetFriendlyName(*enumType), Parse::VarTypeName(type), GetFriendlyName(*enumType));
+				}
+			}
+
 			if (IsCapital(id[0]))
 			{
 				IFunctionBuilder& f = MustMatchFunction(ce.Builder.Module(), parent, id);
-				if (!IsGetAccessor(f) && f.GetArgument(0).VarType() != type)
+				if (!IsGetAccessor(f) && f.GetArgumentType(0).VarType() != type)
 				{
 					Throw(parent, "Expecting variable or single valued function with no inputs of return type %s", Parse::VarTypeName(type));
 				}
@@ -461,7 +670,7 @@ namespace Rococo
 
 			GetAtomicValue(ce, atomicExpr, varname, type);
 			ce.Builder.Assembler().Append_MoveRegister(VM::REGISTER_D7, VM::REGISTER_D7 + B, GetBitCount(type));
-			AppendArithmeticOp(ce.Builder.Assembler(), parent, op, type, Rococo::ROOT_TEMPDEPTH);
+			AppendArithmeticOp(ce.Builder.Assembler(), parent, op, type, VM::REGISTER_D7);
 		}
 
 		void CompileArithmeticAtomicVsAtomic(CCompileEnvironment& ce, cr_sex parent, cstr left, ARITHMETIC_OP op, cstr right, SexyVarType type, cr_sex leftExpr, cr_sex rightExpr)
@@ -494,16 +703,16 @@ namespace Rococo
 				BITCOUNT bits = GetBitCount(type);
 				GetAtomicValue(ce, leftExpr, left, type);
 
-				AddArchiveRegister(ce, Rococo::ROOT_TEMPDEPTH, Rococo::ROOT_TEMPDEPTH + 1, bits);
+				AddArchiveRegister(ce, VM::REGISTER_D7, VM::REGISTER_D8, bits);
 				GetAtomicValue(ce, rightExpr, right, type);
 				ce.Builder.Assembler().Append_MoveRegister(VM::REGISTER_D7, VM::REGISTER_D7 + 2, GetBitCount(type));
 				ce.Builder.PopLastVariables(1, true);
 
-				AppendArithmeticOp(ce.Builder.Assembler(), parent, op, type, Rococo::ROOT_TEMPDEPTH);
+				AppendArithmeticOp(ce.Builder.Assembler(), parent, op, type, VM::REGISTER_D7);
 			}
 		}
 
-		void CompileAtomicSide(CCompileEnvironment& ce, cr_sex parent, cstr token, int tempDepth, ARITHMETIC_ORDER order, SexyVarType type)
+		void CompileAtomicSide(CCompileEnvironment& ce, cr_sex parent, cstr token, int targetRegister, ARITHMETIC_ORDER order, SexyVarType type)
 		{
 			TokenBuffer symbol;
 			StringPrint(symbol, (" = %s"), token);
@@ -511,7 +720,7 @@ namespace Rococo
 			VariantValue value;
 			if (Parse::TryParse(OUT value, type, token) == Parse::PARSERESULT_GOOD)
 			{
-				ce.Builder.Assembler().Append_SetRegisterImmediate(VM::REGISTER_D4 + tempDepth, value, GetBitCount(type));
+				ce.Builder.Assembler().Append_SetRegisterImmediate(targetRegister, value, GetBitCount(type));
 			}
 			else
 			{
@@ -519,9 +728,9 @@ namespace Rococo
 				{
 					// Negation
 					ValidateArithmeticVariable(parent, token + 1, ce.Builder, type, order == ARITHMETIC_ORDER_LEFT_TO_RIGHT ? "LHS" : "RHS");
-					ce.Builder.AssignVariableToRegister(token + 1, tempDepth + VM::REGISTER_D4);
+					ce.Builder.AssignVariableToRegister(token + 1, targetRegister);
 
-					int dx = VM::REGISTER_D4 + tempDepth;
+					int dx = targetRegister;
 
 					switch (type)
 					{
@@ -544,7 +753,7 @@ namespace Rococo
 				else
 				{
 					ValidateArithmeticVariable(parent, token, ce.Builder, type, order == ARITHMETIC_ORDER_LEFT_TO_RIGHT ? "LHS" : "RHS");
-					ce.Builder.AssignVariableToRegister(token, tempDepth + VM::REGISTER_D4);
+					ce.Builder.AssignVariableToRegister(token, targetRegister);
 				}
 			}
 		}
@@ -558,9 +767,9 @@ namespace Rococo
 
 			if (B > A)
 			{
-				CompileAtomicSide(ce, parent, token, Rococo::ROOT_TEMPDEPTH + A, order, type);
+				CompileAtomicSide(ce, parent, token, VM::REGISTER_D7 + A, order, type);
 
-				AddArchiveRegister(ce, Rococo::ROOT_TEMPDEPTH + A, Rococo::ROOT_TEMPDEPTH + A, bits);
+				AddArchiveRegister(ce, VM::REGISTER_D7 + A, VM::REGISTER_D7 + A, bits);
 				TryCompileArithmeticExpression(ce, s, true, type);
 				ce.Builder.PopLastVariables(1, true);
 
@@ -570,10 +779,10 @@ namespace Rococo
 			{
 				TryCompileArithmeticExpression(ce, s, true, type);
 				ce.Builder.Assembler().Append_MoveRegister(VM::REGISTER_D7, VM::REGISTER_D7 + B, bits);
-				CompileAtomicSide(ce, parent, token, Rococo::ROOT_TEMPDEPTH + A, order, type);
+				CompileAtomicSide(ce, parent, token, VM::REGISTER_D7 + A, order, type);
 			}
 
-			AppendArithmeticOp(ce.Builder.Assembler(), s, op, type, Rococo::ROOT_TEMPDEPTH);
+			AppendArithmeticOp(ce.Builder.Assembler(), s, op, type, VM::REGISTER_D7);
 		}
 
 		void CompileArithmeticCompoundVsCompound(CCompileEnvironment& ce, cr_sex parent, cr_sex left, ARITHMETIC_OP op, cr_sex right, SexyVarType type)
@@ -581,11 +790,11 @@ namespace Rococo
 			BITCOUNT bits = GetBitCount(type);
 
 			TryCompileArithmeticExpression(ce, left, true, type);
-			AddArchiveRegister(ce, Rococo::ROOT_TEMPDEPTH, Rococo::ROOT_TEMPDEPTH + 1, bits);
+			AddArchiveRegister(ce, VM::REGISTER_D7, VM::REGISTER_D8, bits);
 			TryCompileArithmeticExpression(ce, right, true, type);
 			ce.Builder.Assembler().Append_MoveRegister(VM::REGISTER_D7, VM::REGISTER_D7 + 2, bits);
 			ce.Builder.PopLastVariables(1, true);
-			AppendArithmeticOp(ce.Builder.Assembler(), parent, op, type, Rococo::ROOT_TEMPDEPTH);
+			AppendArithmeticOp(ce.Builder.Assembler(), parent, op, type, VM::REGISTER_D7);
 		}
 
 		void CompileBinaryArithmeticExpression(CCompileEnvironment& ce, cr_sex parent, cr_sex left, ARITHMETIC_OP op, cr_sex right, SexyVarType type)
@@ -820,6 +1029,274 @@ namespace Rococo
 			registers[7].int32Value = text[index];
 		}
 
+		// Delimiters of the tokens in the string given to fromstring for a flagger enum type: commas and whitespace
+		static bool IsFlagDelimiter(char c)
+		{
+			return c == ',' || c == ' ' || c == '\t' || c == '\r' || c == '\n';
+		}
+
+		// Looks up the enum value of text[0..length). Enum names are identifiers, so a token of 256 chars or more cannot match
+		static bool TryGetEnumValueOfToken(const IStructure& enumType, cstr text, int32 length, OUT int64& value)
+		{
+			value = 0;
+
+			char name[256];
+			if (length <= 0 || length >= (int32)sizeof(name))
+			{
+				return false;
+			}
+
+			// Copy to a terminated buffer, so the compare covers exactly length chars
+			memcpy(name, text, length);
+			name[length] = 0;
+
+			return enumType.TryGetEnumValue(name, OUT value);
+		}
+
+		// Parses text[0..length) as the value of the enum type. For a type that is not a flagger the whole text must be one name.
+		// For a flagger type the text is a list of names delimited by commas and/or whitespace, e.g "Top Left" or "Top, Left", and the result is the OR of their values.
+		// Every token must be a name, and there must be at least one token. Repeated names are harmless. Returns false if the text does not parse
+		bool TryParseEnumText(const IStructure& enumType, cstr text, int32 length, OUT int64& value)
+		{
+			value = 0;
+
+			if (text == nullptr || length <= 0)
+			{
+				return false;
+			}
+
+			if (!enumType.IsFlagger())
+			{
+				return TryGetEnumValueOfToken(enumType, text, length, OUT value);
+			}
+
+			int64 result = 0;
+			int32 tokenCount = 0;
+
+			int32 i = 0;
+			while (i < length)
+			{
+				if (IsFlagDelimiter(text[i]))
+				{
+					i++;
+					continue;
+				}
+
+				int32 start = i;
+				while (i < length && !IsFlagDelimiter(text[i]))
+				{
+					i++;
+				}
+
+				int64 tokenValue;
+				if (!TryGetEnumValueOfToken(enumType, text + start, i - start, OUT tokenValue))
+				{
+					return false;
+				}
+
+				result |= tokenValue;
+				tokenCount++;
+			}
+
+			if (tokenCount == 0)
+			{
+				return false;
+			}
+
+			value = result;
+			return true;
+		}
+
+		// D4 = an IString interface, D5 = the enum type (const IStructure*). Returns the value that the string parses to in D7 and 1 in D8, or 0 in both if it does not parse.
+		// See TryParseEnumText: a flagger type accepts a delimited list of names, other types accept exactly one name.
+		// Like the other string callbacks, this reads the length and buffer in the common layout of the native string classes (InlineString)
+		VM_CALLBACK(EnumFromString)
+		{
+			UNUSED(context);
+
+			auto interf = (InterfacePointer)registers[4].vPtrValue;
+			auto* enumType = (const IStructure*)registers[5].vPtrValue;
+			auto* text = (const InlineString*)InterfaceToInstance(interf);
+
+			registers[7].int64Value = 0;
+			registers[8].int64Value = 0;
+
+			int64 value;
+			if (TryParseEnumText(*enumType, text->buffer, text->length, OUT value))
+			{
+				registers[7].int64Value = value;
+				registers[8].int32Value = 1;
+			}
+		}
+
+		// Writes chars into a FastStringBuilder up to its capacity, truncating as the builder's own appends do. No intermediate string is made
+		struct EnumNameWriter
+		{
+			FastStringBuilder& sb;
+			int32 maxLength;
+
+			void Put(char c)
+			{
+				if (sb.length < maxLength)
+				{
+					sb.buffer[sb.length++] = c;
+				}
+			}
+
+			void Put(cstr text)
+			{
+				for (cstr p = text; *p != 0; p++)
+				{
+					Put(*p);
+				}
+			}
+		};
+
+		// Appends the name of the enum value to the builder: the first declared name whose value equals the value, or for a flagger type (IStructure::IsFlagger)
+		// the space-delimited names of the flags set in the value, in declaration order. Appends nothing if there is no name, if the value is 0 with no zero name,
+		// or if any bit of the value is not covered by a flag. Int32 enums compare in 32 bits.
+		static void AppendEnumName(IScriptSystem& ss, FastStringBuilder& sb, const IStructure& enumType, int64 value)
+		{
+			bool is32bit = enumType.VarType() == SexyVarType_Int32;
+
+			struct ANON : ICallback<const int64, cstr>
+			{
+				bool is32bit = true;
+				int64 value = 0;
+				cstr exactName = nullptr;
+				int64 remaining = 0;
+				int32 flagCount = 0;
+				int32 flagChars = 0;
+
+				CALLBACK_CONTROL operator()(const int64& enumValue, cstr name) override
+				{
+					int64 v = is32bit ? (int64)(uint32)(int32)enumValue : enumValue;
+
+					if (v == value && exactName == nullptr)
+					{
+						exactName = name;
+					}
+
+					if (v != 0 && (value & v) == v)
+					{
+						remaining &= ~v;
+						flagChars += (int32)StringLength(name);
+						flagCount++;
+					}
+
+					return CALLBACK_CONTROL_CONTINUE;
+				}
+			} scan;
+
+			scan.is32bit = is32bit;
+			scan.value = is32bit ? (int64)(uint32)(int32)value : value;
+			scan.remaining = scan.value;
+			enumType.EnumerateEnums(scan);
+
+			int32 total;
+			if (scan.exactName != nullptr)
+			{
+				total = (int32)StringLength(scan.exactName);
+			}
+			else if (enumType.IsFlagger() && scan.value != 0 && scan.remaining == 0 && scan.flagCount > 0)
+			{
+				total = scan.flagChars + scan.flagCount - 1; // names and the spaces between them
+			}
+			else
+			{
+				return; // No match: append nothing
+			}
+
+			if (sb.buffer == nullptr || sb.length < 0 || sb.length >= sb.capacity)
+			{
+				ss.ThrowFromNativeCodeF(0, "IStringBuilder.Append: the builder was corrupt (length %d, capacity %d)", sb.length, sb.capacity);
+				return;
+			}
+
+			bool isExpandable = 0 != (sb.flags & (int32)StringBuilderFlags::Expandable);
+			if (isExpandable && (int64)sb.length + (int64)total >= (int64)sb.capacity)
+			{
+				// Builders made by NewStringBuilder grow rather than truncate, as their other appends do
+				try
+				{
+					sb.control->ExpandStringBuilder(sb, (size_t)total + 1);
+				}
+				catch (IException& ex)
+				{
+					ss.ThrowFromNativeCodeF(ex.ErrorCode(), "IStringBuilder.Append: %s", ex.Message());
+					return;
+				}
+			}
+
+			int32 maxLength = sb.capacity - 1; // Read after any expansion
+			if ((int64)sb.length + (int64)total > (int64)maxLength && 0 != (sb.flags & (int32)StringBuilderFlags::ThrowIfWouldTruncate))
+			{
+				ss.ThrowFromNativeCodeF(0, "IStringBuilder.Append: Insufficient buffer capacity for append operation and truncation forbidden");
+				return;
+			}
+
+			EnumNameWriter writer{ sb, maxLength };
+
+			if (scan.exactName != nullptr)
+			{
+				writer.Put(scan.exactName);
+			}
+			else
+			{
+				struct ANON2 : ICallback<const int64, cstr>
+				{
+					EnumNameWriter* writer = nullptr;
+					bool is32bit = true;
+					int64 value = 0;
+					bool isFirst = true;
+
+					CALLBACK_CONTROL operator()(const int64& enumValue, cstr name) override
+					{
+						int64 v = is32bit ? (int64)(uint32)(int32)enumValue : enumValue;
+						if (v != 0 && (value & v) == v)
+						{
+							if (!isFirst)
+							{
+								writer->Put(' ');
+							}
+
+							writer->Put(name);
+							isFirst = false;
+						}
+
+						return CALLBACK_CONTROL_CONTINUE;
+					}
+				} lister;
+
+				lister.writer = &writer;
+				lister.is32bit = is32bit;
+				lister.value = scan.value;
+				enumType.EnumerateEnums(lister);
+			}
+
+			sb.buffer[sb.length] = 0;
+		}
+
+		// D4 = an IStringBuilder interface, D5 = the enum type (const IStructure*), D7 = the enum value. Appends the value's name or flag list, see AppendEnumName.
+		// As other C++ code does, this writes straight into the builder's FastStringBuilder fields, so the builder must be a FastStringBuilder (not the null builder)
+		VM_CALLBACK(AppendEnum)
+		{
+			auto& ss = *(IScriptSystem*)context;
+
+			auto interf = (InterfacePointer)registers[4].vPtrValue;
+			auto* enumType = (const IStructure*)registers[5].vPtrValue;
+			auto* stub = InterfaceToInstance(interf);
+
+			const IStructure* sbType = ss.GetStringBuilderType();
+			if (sbType == nullptr || stub->Desc->TypeInfo != sbType)
+			{
+				ss.ThrowFromNativeCodeF(0, "append: the string builder must be a FastStringBuilder, such as one made by NewStringBuilder. It was a %s", GetFriendlyName(*stub->Desc->TypeInfo));
+				return;
+			}
+
+			AppendEnumName(ss, *(FastStringBuilder*)stub, *enumType, registers[7].int64Value);
+		}
+
 		void CompileStringIndexToChar(CCompileEnvironment& ce, cr_sex s)
 		{
 			// (<string_variable> <index>) returns an Int32 to D7
@@ -861,7 +1338,20 @@ namespace Rococo
 			ce.Builder.Assembler().Append_Invoke(ce.SS.GetScriptCallbacks().idStringIndexToChar);
 		}
 
-		void CompileTernaryExpression(CCompileEnvironment& ce, cr_sex s, SexyVarType type)
+		// Compiles the value of sValue for a ternary branch to D7. With an enumType the branch is an enum expression, else a plain number, which may be a qualified enum constant
+		void CompileTernaryBranch(CCompileEnvironment& ce, cr_sex sValue, bool expected, SexyVarType type, const IStructure* enumType)
+		{
+			if (enumType != nullptr)
+			{
+				CompileEnumOperand(ce, sValue, *enumType);
+			}
+			else if (!TryCompileEnumConstantAsInteger(ce, sValue, type, VM::REGISTER_D7))
+			{
+				TryCompileArithmeticExpression(ce, sValue, expected, type);
+			}
+		}
+
+		void CompileTernaryExpression(CCompileEnvironment& ce, cr_sex s, SexyVarType type, const IStructure* enumType)
 		{
 			// s0  s1        s2                s3
 			// (?? <boolean> <truth-expression><false-expression>)
@@ -878,7 +1368,7 @@ namespace Rococo
 			size_t postConditionPos = ce.Builder.Assembler().WritePosition();
 			ce.Builder.Assembler().Append_BranchIf(CONDITION_IF_NOT_EQUAL, 0);
 
-			TryCompileArithmeticExpression(ce, sForTrue, true, type);
+			CompileTernaryBranch(ce, sForTrue, true, type, enumType);
 			// boolean condition is now assembled to be a 32-bit value in D7
 
 			// If we have come here, it means we need to skip evaluating sForFalse
@@ -887,7 +1377,7 @@ namespace Rococo
 
 			size_t falsePos = ce.Builder.Assembler().WritePosition();
 
-			TryCompileArithmeticExpression(ce, sForFalse, false, type);
+			CompileTernaryBranch(ce, sForFalse, false, type, enumType);
 			// boolean condition is now assembled to be a 32-bit value in D7
 
 			// Now we know the size of branches we can correct the branch statements
@@ -901,6 +1391,11 @@ namespace Rococo
 
 		bool TryCompileCompoundArithmeticExpression(CCompileEnvironment& ce, cr_sex s, bool expected, SexyVarType type)
 		{
+			if (s.NumberOfElements() > 0 && IsAtomicMatch(s[0], "fromstring"))
+			{
+				Throw(s, "fromstring is only valid as a directive of the form (<enum-variable> = fromstring <string> -> <Bool-variable>), not as a subexpression");
+			}
+
 			if (s.NumberOfElements() == 3 && IsArithmeticOperator(s[1]))
 			{
 				// (x OP y) will never be a function call as OP is never a legal argument to a method
@@ -928,6 +1423,18 @@ namespace Rococo
 				if (IsArithmeticOperator(opExpr))
 				{
 					ARITHMETIC_OP op = GetArithmeticOp(opExpr);
+
+					if (op == ARITHMETIC_OP_BITWISE_OR)
+					{
+						// (a | b) of an enum type, assigned to a plain integer
+						const IStructure* enumType = GetEnumTypeOfExpression(ce, s);
+						if (enumType != nullptr)
+						{
+							CompileEnumBitwiseOrToPrimitive(ce, s, *enumType, type);
+							return true;
+						}
+					}
+
 					// Add code to evaluate an expression and copy the result to the tempIndex
 					CompileBinaryArithmeticExpression(ce, s, left, op, right, type);
 					return true;
@@ -936,7 +1443,12 @@ namespace Rococo
 				{
 					if (expected)
 					{
-						Throw(s, "Cannot parse as a numeric valued expression");
+						if (IsAtomic(opExpr))
+						{
+							Throw(s, "Cannot parse as a numeric valued expression. The middle token %s was not a known binary operator.", opExpr.c_str());
+						}
+
+						Throw(opExpr, "Expecting an atomic binary operator for the middle token. Cannot parse as a numeric valued expression");
 					}
 					// No arithmetic operator
 					return false;
@@ -1032,6 +1544,11 @@ namespace Rococo
 		bool TryCompileAtomicArithmeticExpression(CCompileEnvironment& ce, cr_sex s, bool expected, SexyVarType type)
 		{
 			cstr token = s.c_str();
+
+			if (*token == '.' && IsCapital(token[1]))
+			{
+				Throw(s, "Cannot infer the enum type of %s here. Qualify it, e.g. <EnumType>@%s", token, token + 1);
+			}
 
 			VariantValue value;
 			if (Parse::TryParse(OUT value, IN type, IN token) == Parse::PARSERESULT_GOOD)

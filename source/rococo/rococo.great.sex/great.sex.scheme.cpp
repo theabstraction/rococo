@@ -105,6 +105,7 @@ namespace Rococo::GreatSex
 		{"Colour.Carousel.DropDown", EGRSchemeColourSurface::CAROUSEL_DROP_DOWN_BACKGROUND},
 		{"Colour.Carousel.DropDown.Text", EGRSchemeColourSurface::CAROUSEL_DROP_DOWN_TEXT},
 		{"Colour.Portrait.Band", EGRSchemeColourSurface::PORTRAIT_BAND_COLOUR },
+		{"Colour.InvalidText", EGRSchemeColourSurface::INVALID_TEXT },
 
 		{"Colour.Slider.Guage", EGRSchemeColourSurface::SLIDER_GUAGE },
 		{"Colour.Slider",		EGRSchemeColourSurface::SLIDER_BACKGROUND },

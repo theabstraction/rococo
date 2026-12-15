@@ -2,6 +2,7 @@
 #include <rococo.gui.retained.ex.h>
 #include <rococo.maths.i32.h>
 #include <vector>
+#include <string.h>
 #include <rococo.strings.h>
 
 #include <rococo.os.h> // For clipboard functions
@@ -14,7 +15,7 @@ using namespace Rococo::Strings;
 
 namespace GRANON
 {
-	struct GREditBox : IGRWidgetEditBox, IGREditorMicromanager, IGRWidgetSupervisor
+	struct GREditBox : IGRWidgetEditBox, IGREditorMicromanager, IGRWidgetSupervisor, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 		std::vector<char> text;
@@ -25,6 +26,11 @@ namespace GRANON
 		int32 updateLock = 0;
 		IGREditFilter* filter;
 		bool skipTab = false;
+		IGREditValidator* validator = nullptr;
+		bool isValid = true;
+		bool isValidating = false;
+		bool isOverwriting = false;
+		int32 hexDigits = 0;
 
 		struct UpdateLock
 		{
@@ -44,6 +50,7 @@ namespace GRANON
 		GREditBox(IGRPanel& owningPanel, IGREditFilter* _filter, int32 capacity, GRFontId _fontId) : panel(owningPanel), fontId(_fontId), filter(_filter)
 		{
 			text.reserve(capacity);
+			text.push_back(0);
 			owningPanel.Add(EGRPanelFlags::AcceptsFocus);
 		}
 
@@ -66,15 +73,31 @@ namespace GRANON
 			return caretPos;
 		}
 
+		// Runs the validator, if any, over the current text. A validator that edits the text does not recurse into itself
+		void Validate()
+		{
+			if (isValidating)
+			{
+				return;
+			}
+
+			isValidating = true;
+			isValid = validator ? validator->IsTextValid(*this, text.data()) : true;
+			isValidating = false;
+		}
+
 		void OnUpdate(EGREditorEventType editorEventType)
 		{
 			if (updateLock > 0)
 			{
-				// Prevent recursion
+				// Prevent recursion, but the text may have been changed by a handler (e.g. a write-back reformatting the value), so it is validated again
+				Validate();
 				return;
 			}
 
 			if (filter) filter->OnUpdate(*this, *this);
+
+			Validate();
 
 			UpdateLock lock(this);
 
@@ -103,12 +126,10 @@ namespace GRANON
 			}
 			else if (ce.click.LeftButtonUp && preppingSelect)
 			{
-				if (panel.Root().GR().GetFocusId() == panel.Id())
-				{
-					panel.Root().GR().SetFocus(-1);
-					OnUpdate(EGREditorEventType::LostFocus);
-				}
-				else
+				preppingSelect = false;
+
+				// Clicking an edit box that already has the focus keeps the focus, so the user can carry on typing
+				if (panel.Root().GR().GetFocusId() != panel.Id())
 				{
 					panel.FocusAndNotifyAncestors();
 
@@ -144,50 +165,67 @@ namespace GRANON
 			return panel;
 		}
 
-		void AddToCaretPos(int32 delta) override
+		// The text is UTF-8 and its length excludes the terminating nul
+		int32 TextLength() const
 		{
-			caretPos = clamp(caretPos + delta, 0, (int32) (text.size() - 1));
+			return (int32)text.size() - 1;
 		}
 
+		// The caret is a byte offset into the UTF-8 text, always at a code point boundary, and the delta is a number of code points
+		void AddToCaretPos(int32 delta) override
+		{
+			caretPos = MoveUTF8Offset(text.data(), TextLength(), caretPos, delta);
+		}
+
+		// A char is taken as the code point of the same value, so a byte of UTF-8 cannot be inserted on its own
 		void AppendCharAtCaret(char c) override
 		{
-			if (text.size() < text.capacity())
+			AppendCodePointAtCaret((char32_t)(unsigned char)c);
+		}
+
+		void AppendCodePointAtCaret(char32_t codePoint) override
+		{
+			char utf8[4];
+			int32 nBytes = EncodeUTF8(codePoint, utf8);
+
+			caretPos = AlignUTF8Offset(text.data(), TextLength(), caretPos);
+
+			// In overwrite mode the code point at the caret is replaced, whatever its encoded length. At the end of the text there is nothing to replace, so the code point is appended
+			int32 replacedBytes = 0;
+			if (isOverwriting && caretPos < TextLength())
 			{
-				if (caretPos >= text.size() - 1)
-				{
-					text.back() = c;
-					text.push_back(0);
-				}
-				else
-				{
-					auto i = text.begin();
-					std::advance(i, caretPos);
-					text.insert(i, c);
-				}
-
-				caretPos++;
-
-				OnUpdate(EGREditorEventType::CharAppended);
+				replacedBytes = MoveUTF8Offset(text.data(), TextLength(), caretPos, 1) - caretPos;
 			}
+
+			// The whole code point goes in, or nothing does
+			if (text.size() - (size_t)replacedBytes + (size_t)nBytes > text.capacity())
+			{
+				return;
+			}
+
+			auto i = text.begin();
+			std::advance(i, caretPos);
+			if (replacedBytes > 0)
+			{
+				i = text.erase(i, i + replacedBytes);
+			}
+			text.insert(i, utf8, utf8 + nBytes);
+
+			caretPos += nBytes;
+
+			OnUpdate(EGREditorEventType::CharAppended);
 		}
 
 		void BackspaceAtCaret() override
 		{
-			if (caretPos > 0 && text.size() > 1)
+			int32 end = AlignUTF8Offset(text.data(), TextLength(), caretPos);
+			int32 start = MoveUTF8Offset(text.data(), TextLength(), end, -1);
+			if (start < end)
 			{
-				if (caretPos >= text.size() - 1)
-				{
-					text.pop_back();
-					text.back() = 0;
-				}
-				else
-				{
-					auto i = text.begin();
-					std::advance(i, caretPos-1);
-					text.erase(i);
-				}
+				auto i = text.begin();
+				text.erase(i + start, i + end);
 
-				caretPos--;		
+				caretPos = start;
 
 				OnUpdate(EGREditorEventType::CharBackspaced);
 			}
@@ -195,20 +233,16 @@ namespace GRANON
 
 		void DeleteAtCaret() override
 		{
-			if (text.size() > 1)
+			int32 start = AlignUTF8Offset(text.data(), TextLength(), caretPos);
+			int32 end = MoveUTF8Offset(text.data(), TextLength(), start, 1);
+			if (start < end)
 			{
-				if (caretPos >= text.size() - 1)
-				{
-					return;
-				}
-				else
-				{
-					auto i = text.begin();
-					std::advance(i, caretPos);
-					text.erase(i);
+				auto i = text.begin();
+				text.erase(i + start, i + end);
 
-					OnUpdate(EGREditorEventType::CharDeleted);
-				}
+				caretPos = start;
+
+				OnUpdate(EGREditorEventType::CharDeleted);
 			}
 		}
 
@@ -217,6 +251,112 @@ namespace GRANON
 		void Return() override
 		{
 			prepReturn = true;
+		}
+
+		// A key the focused edit box has seen go down and is waiting to confirm on the key up, so that a host that acts on key ups does not see it
+		struct PendingEditorKey
+		{
+			uint16 vkey;
+			bool hasActed;
+		};
+
+		std::vector<PendingEditorKey> pendingEditorKeys;
+
+		void ClearPendingEditorKeys()
+		{
+			pendingEditorKeys.clear();
+		}
+
+		PendingEditorKey* FindPendingEditorKey(uint16 vkey)
+		{
+			for (auto& pending : pendingEditorKeys)
+			{
+				if (pending.vkey == vkey)
+				{
+					return &pending;
+				}
+			}
+
+			return nullptr;
+		}
+
+		bool TakePendingEditorKey(uint16 vkey, bool& hasActed)
+		{
+			for (auto i = pendingEditorKeys.begin(); i != pendingEditorKeys.end(); ++i)
+			{
+				if (i->vkey == vkey)
+				{
+					hasActed = i->hasActed;
+					pendingEditorKeys.erase(i);
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		// Backspace, delete, enter, the caret keys, insert, and copy or paste: the first key down is recorded and the edit waits for the key up that confirms it
+		static bool IsDeferredEditorKey(const GRKeyEvent& keyEvent)
+		{
+			switch (keyEvent.osKeyEvent.VKey)
+			{
+			case IO::VirtualKeys::VKCode_BACKSPACE:
+			case IO::VirtualKeys::VKCode_DELETE:
+			case IO::VirtualKeys::VKCode_ENTER:
+			case IO::VirtualKeys::VKCode_LEFT:
+			case IO::VirtualKeys::VKCode_RIGHT:
+			case IO::VirtualKeys::VKCode_HOME:
+			case IO::VirtualKeys::VKCode_END:
+				return true;
+			case IO::VirtualKeys::VKCode_INSERT:
+				return !keyEvent.context.isCtrlHeld && !keyEvent.context.isShiftHeld && !keyEvent.context.isAltHeld;
+			case IO::VirtualKeys::VKCode_C:
+			case IO::VirtualKeys::VKCode_V:
+				return keyEvent.context.isCtrlHeld;
+			default:
+				return false;
+			}
+		}
+
+		// Printable unicode is inserted when it goes down, as WM_CHAR-style text input does, so that typing is not delayed until the key comes up
+		static bool IsPrintableCharacter(const GRKeyEvent& keyEvent)
+		{
+			int32 codePoint = keyEvent.osKeyEvent.unicode;
+			bool isControl = codePoint < 32 || (codePoint >= 0x7F && codePoint <= 0x9F);
+			bool isSurrogate = codePoint >= 0xD800 && codePoint <= 0xDFFF;
+			return !isControl && !isSurrogate && codePoint <= 0x10FFFF;
+		}
+
+		EGREventRouting TranslateAndAct(GRKeyEvent& keyEvent)
+		{
+			return panel.Root().Custodian().TranslateToEditor(keyEvent, *this);
+		}
+
+		// Apply the edit of a deferred key, as if the key had gone down now. The event is a key up, so a down event is made from it
+		void ConfirmDeferredEditorKey(GRKeyEvent& keyEvent)
+		{
+			KeyboardEvent downKey = keyEvent.osKeyEvent;
+			downKey.Flags = (uint16)(downKey.Flags & ~0x0001);
+			downKey.Message = 0x0100; // WM_KEYDOWN
+			GRKeyEvent downEvent{ keyEvent.history, keyEvent.eventId, downKey, keyEvent.context };
+			TranslateAndAct(downEvent);
+		}
+
+		void ConfirmReturnIfPrepared()
+		{
+			if (!prepReturn)
+			{
+				return;
+			}
+
+			prepReturn = false;
+			MoveFocusToNextTargetOrNextSiblingOrAncestorThatAcceptsFocus(*this);
+
+			if (!panel.HasFocus())
+			{
+				ClearPendingEditorKeys();
+				OnUpdate(EGREditorEventType::LostFocus);
+			}
 		}
 
 		void Render(IGRRenderContext& g) override
@@ -232,18 +372,31 @@ namespace GRANON
 
 			if (!rs.value.bitValues.focused || isReadOnly)
 			{
+				EGRSchemeColourSurface surface = isReadOnly ? EGRSchemeColourSurface::READ_ONLY_TEXT : EGRSchemeColourSurface::TEXT;
+				RGBAb textColour = isValid ? panel.GetColour(surface, rs) : InvalidTextColour(rs);
+
 				if (text.size() > 0)
 				{
-					EGRSchemeColourSurface surface = isReadOnly ? EGRSchemeColourSurface::READ_ONLY_TEXT : EGRSchemeColourSurface::TEXT;
-					g.DrawText(fontId, rect, alignment, spacing, { text.data(), (int32)text.size() - 1 }, panel.GetColour(surface, rs));
+					g.DrawText(fontId, rect, alignment, spacing, { text.data(), (int32)text.size() - 1 }, textColour);
+				}
+
+				char hexView[24];
+				if (TryFormatHexView(hexView, sizeof hexView))
+				{
+					// The hex view is drawn faintly at the right of the box, so it does not obscure left aligned text
+					GRAlignmentFlags hexAlignment;
+					hexAlignment.Add(EGRAlignment::Right).Add(EGRAlignment::VCentre);
+					RGBAb hexColour = textColour;
+					hexColour.alpha = (uint8)(hexColour.alpha / 2);
+					g.DrawText(fontId, rect, hexAlignment, spacing, to_fstring(hexView), hexColour);
 				}
 			}
 			else
 			{
-				RGBAb textColour = panel.GetColour(EGRSchemeColourSurface::EDIT_TEXT, rs);
+				RGBAb textColour = isValid ? panel.GetColour(EGRSchemeColourSurface::EDIT_TEXT, rs) : InvalidTextColour(rs);
 
 				CaretSpec caret;
-				caret.IsInserting = true;
+				caret.IsInserting = !isOverwriting;
 				caret.CaretPos = caretPos;
 				caret.BlinksPerSecond = 2;
 				caret.CaretColour1 = textColour;
@@ -255,7 +408,14 @@ namespace GRANON
 					caret.LineThickness = 3;
 				}
 
-				g.DrawEditableText(fontId, rect, alignment, spacing, { text.data(), (int32)text.size() - 1 }, textColour, caret);
+				if (text.size() > 0)
+				{
+					g.DrawEditableText(fontId, rect, alignment, spacing, { text.data(), (int32)text.size() - 1 }, textColour, caret);
+				}
+				else
+				{
+					g.DrawEditableText(fontId, rect, alignment, spacing, ""_fstring, textColour, caret);
+				}
 			}
 		}
 
@@ -326,6 +486,77 @@ namespace GRANON
 
 		EGREventRouting OnKeyEvent(GRKeyEvent& keyEvent) override		
 		{
+			if (!panel.HasFocus())
+			{
+				ClearPendingEditorKeys();
+			}
+
+			uint16 vkey = (uint16) keyEvent.osKeyEvent.VKey;
+
+			if (panel.HasFocus() && !isReadOnly)
+			{
+				if (keyEvent.osKeyEvent.IsUp())
+				{
+					bool hasActed = false;
+					if (TakePendingEditorKey(vkey, hasActed))
+					{
+						if (!hasActed)
+						{
+							ConfirmDeferredEditorKey(keyEvent);
+						}
+
+						if (vkey == IO::VirtualKeys::VKCode_ENTER)
+						{
+							ConfirmReturnIfPrepared();
+						}
+
+						return EGREventRouting::Terminate;
+					}
+				}
+				else
+				{
+					if (vkey == IO::VirtualKeys::VKCode_TAB && skipTab)
+					{
+						return EGREventRouting::NextHandler;
+					}
+
+					if (PendingEditorKey* pending = FindPendingEditorKey(vkey))
+					{
+						// The key is held and is repeating: each further key down performs the edit, as typematic key downs did before
+						if (vkey == IO::VirtualKeys::VKCode_ENTER)
+						{
+							// Enter waits for the key up that confirms it. It is not repeated
+							return EGREventRouting::Terminate;
+						}
+
+						EGREventRouting routing = TranslateAndAct(keyEvent);
+						if (routing == EGREventRouting::Terminate)
+						{
+							pending->hasActed = true;
+						}
+
+						return routing;
+					}
+
+					if (IsPrintableCharacter(keyEvent))
+					{
+						EGREventRouting routing = TranslateAndAct(keyEvent);
+						if (routing == EGREventRouting::Terminate)
+						{
+							pendingEditorKeys.push_back(PendingEditorKey{ vkey, true });
+						}
+
+						return routing;
+					}
+
+					if (IsDeferredEditorKey(keyEvent))
+					{
+						pendingEditorKeys.push_back(PendingEditorKey{ vkey, false });
+						return EGREventRouting::Terminate;
+					}
+				}
+			}
+
 			if (panel.HasFocus())
 			{
 				if (keyEvent.osKeyEvent.IsUp())
@@ -335,15 +566,7 @@ namespace GRANON
 					case IO::VirtualKeys::VKCode_ENTER:
 						if (prepReturn)
 						{
-							prepReturn = false;
-
-							MoveFocusToNextTargetOrNextSiblingOrAncestorThatAcceptsFocus(*this);
-
-							if (!panel.HasFocus())
-							{
-								OnUpdate(EGREditorEventType::LostFocus);
-							}
-
+							ConfirmReturnIfPrepared();
 							return EGREventRouting::Terminate;
 						}
 					}
@@ -363,7 +586,7 @@ namespace GRANON
 
 			if (!isReadOnly)
 			{
-				return panel.Root().Custodian().TranslateToEditor(keyEvent, *this);
+				return TranslateAndAct(keyEvent);
 			}
 			else
 			{
@@ -414,12 +637,19 @@ namespace GRANON
 
 			size_t len = strlen(argText);
 
-			size_t newSize = min(len + 1, text.capacity());
-			text.resize(newSize);
+			// Truncate to the capacity, less the nul, at a code point boundary, so a multibyte character is never split
+			size_t maxLength = text.capacity() - 1;
+			int32 newLength = (int32) min(len, maxLength);
+			if ((size_t)newLength < len)
+			{
+				newLength = AlignUTF8Offset(argText, (int32) min(len, (size_t)0x7FFFFFFF), newLength);
+			}
 
-			SafeFormat(text.data(), text.capacity(), "%s", argText);
+			text.resize((size_t)newLength + 1);
+			memcpy(text.data(), argText, (size_t)newLength);
+			text[(size_t)newLength] = 0;
 
-			caretPos = (int32) len;
+			caretPos = newLength;
 
 			OnUpdate(EGREditorEventType::SetText);
 		}
@@ -452,14 +682,163 @@ namespace GRANON
 			return *this;
 		}
 
+		RGBAb InvalidTextColour(const GRWidgetRenderState& rs) const
+		{
+			return panel.GetColour(EGRSchemeColourSurface::INVALID_TEXT, rs, RGBAb(255, 64, 64, 255));
+		}
+
+		IGRWidgetEditBox& SetValidator(IGREditValidator* validator) override
+		{
+			this->validator = validator;
+			Validate();
+			return *this;
+		}
+
+		void Revalidate() override
+		{
+			Validate();
+		}
+
+		bool IsValid() const override
+		{
+			return isValid;
+		}
+
+		IGRWidgetEditBox& SetOverwriting(bool isOverwriting) override
+		{
+			this->isOverwriting = isOverwriting;
+			return *this;
+		}
+
+		bool IsOverwriting() const override
+		{
+			return isOverwriting;
+		}
+
+		void ToggleOverwrite() override
+		{
+			isOverwriting = !isOverwriting;
+		}
+
+		IGRWidgetEditBox& SetHexView(int32 hexDigits) override
+		{
+			this->hexDigits = clamp(hexDigits, 0, 16);
+			return *this;
+		}
+
+		// Parses the text as a decimal integer, with an optional sign and thousand marks, and formats it in two's complement hex.
+		// The hex is padded to hexDigits; values that need more digits show all 16. Returns false if the hex view is off, the box is being edited, or the text is not an integer that fits 64 bits
+		bool TryFormatHexView(char* buffer, size_t capacity) const
+		{
+			if (hexDigits <= 0 || IsEditing())
+			{
+				return false;
+			}
+
+			const char* p = text.data();
+			bool isNegative = false;
+			if (*p == '-' || *p == '+')
+			{
+				isNegative = *p == '-';
+				p++;
+			}
+
+			uint64 magnitude = 0;
+			int nDigits = 0;
+			for (; *p != 0; p++)
+			{
+				if (*p == ',')
+				{
+					continue;
+				}
+
+				if (*p < '0' || *p > '9')
+				{
+					return false;
+				}
+
+				uint64 digit = (uint64)(*p - '0');
+				if (magnitude > (0xFFFF'FFFF'FFFF'FFFFULL - digit) / 10)
+				{
+					return false;
+				}
+
+				magnitude = magnitude * 10 + digit;
+				nDigits++;
+			}
+
+			if (nDigits == 0)
+			{
+				return false;
+			}
+
+			// Signed 64-bit range: -2^63 .. 2^63 - 1
+			if (isNegative ? magnitude > 0x8000'0000'0000'0000ULL : magnitude > 0x7FFF'FFFF'FFFF'FFFFULL)
+			{
+				return false;
+			}
+
+			uint64 bits = isNegative ? (~magnitude + 1) : magnitude;
+
+			int digits = hexDigits;
+			if (digits < 16)
+			{
+				uint64 mask = (1ULL << (4 * digits)) - 1;
+				int64 asSigned = (int64)bits;
+				int64 lowest = -(int64)(1ULL << (4 * digits - 1));
+				bool fits = isNegative ? asSigned >= lowest : (bits & ~mask) == 0;
+				if (fits)
+				{
+					bits &= mask;
+				}
+				else
+				{
+					digits = 16;
+				}
+			}
+
+			SafeFormat(buffer, capacity, "0x%0*llX", digits, (unsigned long long) bits);
+			return true;
+		}
+
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (Gui::QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			return Gui::QueryForParticularInterface<IGRWidgetEditBox>(this, ppOutputArg, interfaceId);
 		}
 
 		IGRWidget& Widget() override
 		{
 			return *this;
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			int32 textLength = (int32)text.size();
+			if (textLength > 0 && text.back() == 0)
+			{
+				textLength--;
+			}
+			sb << ", len " << textLength;
+			sb << ", cap " << (int32)text.capacity();
+			sb << ", car " << caretPos;
+			sb << ", ro " << (isReadOnly ? "1" : "0");
+			sb << ", tab " << (skipTab ? "1" : "0");
+			sb << ", alig " << alignment.alignmentFlags;
+			sb << ", sp " << spacing.x << " " << spacing.y;
+			sb << ", fn " << (int32)fontId;
+			sb << ", ovr " << (isOverwriting ? "1" : "0");
+			sb << ", valid " << (isValid ? "1" : "0");
+			sb << ", hex " << hexDigits;
+			if (hexDigits > 0)
+			{
+				char hexView[24];
+				sb << ", hexv " << (TryFormatHexView(hexView, sizeof hexView) ? hexView : "-");
+			}
 		}
 
 		cstr GetImplementationTypeName() const override
@@ -497,10 +876,7 @@ namespace Rococo::Gui
 	{
 		if (capacity <= 2)
 		{
-			RaiseError(parent.Panel(), EGRErrorCode::InvalidArg, __ROCOCO_FUNCTION__, "Capacity should be >= 2");
-		}
-		else
-		{
+			RaiseError(parent.Panel(), EGRErrorCode::InvalidArg, __ROCOCO_FUNCTION__, "Capacity should be > 2");
 			capacity = (int32) EGRPaths::MAX_FULL_PATH_LENGTH;
 		}
 
@@ -979,6 +1355,14 @@ namespace Rococo::Gui
 			case IO::VirtualKeys::VKCode_END:
 				manager.AddToCaretPos(100'000'000);
 				return EGREventRouting::Terminate;
+			case IO::VirtualKeys::VKCode_INSERT:
+				// Ctrl+Insert (copy) and Shift+Insert (paste) are left to other handlers
+				if (!keyEvent.context.isCtrlHeld && !keyEvent.context.isShiftHeld && !keyEvent.context.isAltHeld)
+				{
+					manager.ToggleOverwrite();
+					return EGREventRouting::Terminate;
+				}
+				break;
 			case IO::VirtualKeys::VKCode_C:
 				if (keyEvent.context.isCtrlHeld)
 				{
@@ -1003,9 +1387,11 @@ namespace Rococo::Gui
 						IGREditorMicromanager* manager = nullptr;
 						void Populate(cstr text) override
 						{
-							for (cstr p = text; *p != 0; p++)
+							// Clipboard text is UTF-8, so insert whole code points rather than bytes
+							const char* end = text + strlen(text);
+							for (const char* p = text; p < end; )
 							{
-								manager->AppendCharAtCaret(*p);
+								manager->AppendCodePointAtCaret(ReadUTF8CodePoint(p, end));
 							}
 						}
 					} cb;
@@ -1019,9 +1405,14 @@ namespace Rococo::Gui
 				}
 			}
 
-			if (keyEvent.osKeyEvent.unicode >= 32 && keyEvent.osKeyEvent.unicode <= 127)
+			int32 codePoint = keyEvent.osKeyEvent.unicode;
+
+			// Printable code points only: not the C0 and C1 controls or DEL, not lone surrogates, and nothing beyond Unicode
+			bool isControl = codePoint < 32 || (codePoint >= 0x7F && codePoint <= 0x9F);
+			bool isSurrogate = codePoint >= 0xD800 && codePoint <= 0xDFFF;
+			if (!isControl && !isSurrogate && codePoint <= 0x10FFFF)
 			{
-				manager.AppendCharAtCaret((char)keyEvent.osKeyEvent.unicode);
+				manager.AppendCodePointAtCaret((char32_t)codePoint);
 				return EGREventRouting::Terminate;
 			}
 		}

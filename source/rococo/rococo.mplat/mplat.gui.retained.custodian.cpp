@@ -1,5 +1,6 @@
 #include <rococo.gui.retained.ex.h>
 #include <rococo.strings.ex.h>
+#include <rococo.strings.h>
 #include <rococo.vector.ex.h>
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
@@ -13,6 +14,7 @@
 #include <rococo.os.h>
 #include <rococo.hashtable.h>
 #include <rococo.time.h>
+#include <stdarg.h>
 #include <../rococo.gui.retained/rococo.gr.image-loading.inl>
 
 #include <sexy.types.h>
@@ -32,6 +34,9 @@ namespace Rococo::Gui
 	{
 		return ID_FONT{ static_cast<int>(id) };
 	}
+
+	// mplat.gr.uielement.host.cpp
+	IMPlatUIElementHost* CreateMPlatUIElementHost(IGRWidget& parent, IMPlatGuiCustodianSupervisor& custodian);
 }
 
 namespace ANON
@@ -79,9 +84,37 @@ namespace ANON
 
 	ROCOCO_INTERFACE IMPlatImageSupervisor : IGRImageSupervisor
 	{
-		virtual const BitmapLocation & Sprite() const = 0;
+		virtual const ISprite & Sprite() const = 0;
 	};
 
+	struct AutoScissors
+	{
+		bool isClipped = true;
+		IGuiRenderContext& rc;
+
+		static bool IsTargetClipped(const GuiRect& clipRect, const GuiRect& targetRect)
+		{
+			return !(targetRect.left >= clipRect.left && targetRect.right <= clipRect.right && targetRect.top >= clipRect.top && targetRect.bottom <= clipRect.bottom);
+		}
+
+		AutoScissors(const GuiRect& clipRect, const GuiRect& targetRect, IGuiRenderContext& _rc): rc(_rc), isClipped(AutoScissors::IsTargetClipped(clipRect, targetRect))
+		{
+			if (isClipped)
+			{
+				rc.FlushLayer();
+				rc.SetScissorRect(clipRect);
+			}
+		}
+
+		~AutoScissors()
+		{
+			if (isClipped)
+			{
+				rc.FlushLayer();
+				rc.ClearScissorRect();
+			}
+		}
+	};
 
 	struct MPlatGR_Renderer : IGRRenderContext
 	{
@@ -101,6 +134,11 @@ namespace ANON
 
 		IGRFonts& Fonts() override;
 		IGRImages& Images() override;
+
+		IGRRenderContextDebugger& Debugger() override
+		{
+			return GetNullDebugger();
+		}
 
 		void DrawLastItems()
 		{
@@ -124,8 +162,9 @@ namespace ANON
 			if (needsClipping)
 			{
 				rc->FlushLayer();
-				rc->SetScissorRect(lastScissorRect);
 			}
+
+			AutoScissors scissors(lastScissorRect, absRect, *rc);
 
 			if (heading.degrees == 0)
 			{
@@ -139,13 +178,12 @@ namespace ANON
 			if (needsClipping)
 			{
 				rc->FlushLayer();
-				rc->ClearScissorRect();
-			}
+			}			
 		}
 
 		void DrawImageStretched(IGRImage& image, const GuiRect& absRect) override
 		{
-			auto sprite = static_cast<IMPlatImageSupervisor&>(image).Sprite();
+			auto& sprite = static_cast<IMPlatImageSupervisor&>(image).Sprite();
 			Graphics::StretchBitmap(*rc, sprite, absRect);
 		}
 
@@ -194,15 +232,14 @@ namespace ANON
 			}
 
 			GuiRect visibleRect = IntersectNormalizedRects(absRect, lastScissorRect);
-			rc->SetScissorRect(visibleRect);
 			switch (rectStyle)
 			{
 			case EGRRectStyle::SHARP:
-				Rococo::Graphics::DrawRectangle(*rc, absRect, colour, colour);
+				Rococo::Graphics::DrawRectangle(*rc, visibleRect, colour, colour);
 				break;
 			case EGRRectStyle::ROUNDED_WITH_BLUR:
 			case EGRRectStyle::ROUNDED:
-				Rococo::Graphics::DrawRoundedRectangle(*rc, absRect, colour, cornerRadius);
+				Rococo::Graphics::DrawRoundedRectangle(*rc, visibleRect, colour, cornerRadius);
 			}
 		}
 
@@ -211,33 +248,29 @@ namespace ANON
 			Rococo::Graphics::DrawLine(*rc, 1, start, end, colour);
 		}
 
-		void DrawRectEdge(const GuiRect& absRect, RGBAb colour1, RGBAb colour2, EGRRectStyle rectStyle, int cornerRadius) override
+		void DrawRectEdge(const GuiRect& absRect, RGBAb bottomLeftColour, RGBAb topRightColour, EGRRectStyle rectStyle, int cornerRadius) override
 		{
-			UNUSED(rectStyle);
-			UNUSED(cornerRadius);
-
 			if (!lastScissorRect.IsNormalized())
 			{
 				return;
 			}
 
 			GuiRect visibleRect = IntersectNormalizedRects(absRect, lastScissorRect);
-			rc->SetScissorRect(visibleRect);
+
+			AutoScissors scissors(lastScissorRect, absRect, *rc);
 
 			switch (rectStyle)
 			{
 			case EGRRectStyle::SHARP:
 			{
-				Rococo::Graphics::DrawBorderAround(*rc, absRect, Vec2i{ 1,1 }, colour1, colour2);
+				Rococo::Graphics::DrawBorderAround(*rc, absRect, Vec2i{ 1,1 }, bottomLeftColour, topRightColour);
 				break;
 			}
 			case EGRRectStyle::ROUNDED:
 			case EGRRectStyle::ROUNDED_WITH_BLUR:
-				Rococo::Graphics::DrawRoundedEdge(*rc, absRect, colour1, cornerRadius);
+				Rococo::Graphics::DrawRoundedEdge(*rc, absRect, bottomLeftColour, cornerRadius);
 				break;
 			}
-
-			rc->ClearScissorRect();
 		}
 
 		void DrawRectEdgeLast(const GuiRect& absRect, RGBAb colour1, RGBAb colour2) override
@@ -252,6 +285,29 @@ namespace ANON
 			lastTasks.push_back(task);
 		}
 
+		// BlinksPerSecond <= 0 shows CaretColour1, > 10 shows CaretColour2, and 1 to 10 alternates between them, each colour showing for half a blink
+		static RGBAb GetCaretColour(const CaretSpec& caret)
+		{
+			if (caret.BlinksPerSecond <= 0)
+			{
+				return caret.CaretColour1;
+			}
+
+			if (caret.BlinksPerSecond > 10)
+			{
+				return caret.CaretColour2;
+			}
+
+			auto halfBlinkTicks = Rococo::Time::TickHz() / (2 * (Rococo::Time::ticks) caret.BlinksPerSecond);
+			if (halfBlinkTicks == 0)
+			{
+				return caret.CaretColour1;
+			}
+
+			auto halfBlinks = Rococo::Time::TickCount() / halfBlinkTicks;
+			return (halfBlinks & 1) == 0 ? caret.CaretColour1 : caret.CaretColour2;
+		}
+
 		void DrawEditableText(GRFontId fontId, const GuiRect& clipRect, GRAlignmentFlags alignment, Vec2i spacing, const fstring& text, RGBAb colour, const CaretSpec& caret) override
 		{
 			if (!lastScissorRect.IsNormalized())
@@ -260,19 +316,22 @@ namespace ANON
 			}
 
 			rc->FlushLayer();
-			rc->SetScissorRect(lastScissorRect);
+			AutoScissors scissors(lastScissorRect, clipRect, *rc);
 
 			// If there is nothing to display, then render a space character, which will give the caret a rectangle to work with
 			fstring editText = text.length > 0 ? text : " "_fstring;
 
 			alignment.Remove(EGRAlignment::Right).Add(EGRAlignment::Left);
 			int32 iAlignment = GRAlignment_To_RococoAlignment(alignment);
+
+			// Add any glyphs the text needs before taking a reference to the metrics, because adding glyphs replaces the font
+			rc->Resources().HQFontsResources().EnsureGlyphs(To_ID_FONT(fontId), editText);
 				
 			auto& metrics = rc->Resources().HQFontsResources().GetFontMetrics(To_ID_FONT(fontId));
 			
+			// The caret is a byte offset into the UTF-8 text at a code point boundary, as the edit box holds it, so it is matched to the glyph whose code point starts at that byte
 			struct : IEventCallback<GlyphContext>
 			{
-				int32 charPos = 0;
 				int32 caretPos = 0;
 				int32 caretWidth = 0;
 				Vec2i caretStart = {0,0};
@@ -281,19 +340,31 @@ namespace ANON
 
 				void OnEvent(GlyphContext& glyph) override
 				{
-					if (charPos == caretPos)
+					if (glyph.byteOffset == caretPos)
 					{
 						caretStart = BottomLeft(glyph.outputRect);
 						caretEnd = BottomRight(glyph.outputRect);
 					}
 
 					lastBottomRight = BottomRight(glyph.outputRect);
-
-					charPos++;
 				}
 			} glyphCallback;
 
-			glyphCallback.caretPos = caret.CaretPos;
+			if (text.length <= 0)
+			{
+				// The caret goes under the space that stands in for the empty text
+				glyphCallback.caretPos = 0;
+			}
+			else if (caret.CaretPos < 0 || caret.CaretPos >= text.length)
+			{
+				// At or beyond the end, or negative: no glyph matches, so the caret is drawn after the last glyph
+				glyphCallback.caretPos = -1;
+			}
+			else
+			{
+				// A caret inside a code point, which the edit box never produces, is moved to the start of the code point
+				glyphCallback.caretPos = Strings::AlignUTF8Offset(text.buffer, text.length, caret.CaretPos);
+			}
 			glyphCallback.caretWidth = metrics.imgWidth;
 
 			RGBAb transparent(0, 0, 0, 0);
@@ -313,7 +384,6 @@ namespace ANON
 				dxShift = (clipRect.right - glyphCallback.caretEnd.x);
 			}
 
-			glyphCallback.charPos = 0;
 			glyphCallback.caretStart = glyphCallback.caretEnd = { 0,0 };
 
 			Rococo::Graphics::RenderHQText(clipRect, iAlignment, *rc, To_ID_FONT(fontId), editText, colour, spacing, &glyphCallback, dxShift);
@@ -324,16 +394,28 @@ namespace ANON
 				glyphCallback.caretEnd = glyphCallback.caretStart + Vec2i{ metrics.imgWidth, 0 };
 			}
 
-			auto ticks = Rococo::Time::TickCount();
-			auto dticks = ticks % Rococo::Time::TickHz();
+			RGBAb caretColour = GetCaretColour(caret);
+			int lineThickness = max(1, caret.LineThickness);
 
-			float dt = dticks / (float)Rococo::Time::TickHz();
-
-			RGBAb blinkColour = dt > 0.5f ? caret.CaretColour1 : caret.CaretColour2;
-			Rococo::Graphics::DrawLine(*rc, 1, glyphCallback.caretStart, glyphCallback.caretEnd, blinkColour);
+			if (caret.IsInserting)
+			{
+				// Inserting: a line under the glyph at the caret, as the GDI host draws it
+				Rococo::Graphics::DrawLine(*rc, lineThickness, glyphCallback.caretStart, glyphCallback.caretEnd, caretColour);
+			}
+			else
+			{
+				// Overwriting: a box around the glyph at the caret, as the GDI host draws it
+				Vec2i bottomLeft = glyphCallback.caretStart;
+				Vec2i bottomRight = glyphCallback.caretEnd;
+				Vec2i topLeft = bottomLeft - Vec2i{ 0, metrics.height };
+				Vec2i topRight = bottomRight - Vec2i{ 0, metrics.height };
+				Rococo::Graphics::DrawLine(*rc, lineThickness, topLeft, topRight, caretColour);
+				Rococo::Graphics::DrawLine(*rc, lineThickness, topRight, bottomRight, caretColour);
+				Rococo::Graphics::DrawLine(*rc, lineThickness, bottomRight, bottomLeft, caretColour);
+				Rococo::Graphics::DrawLine(*rc, lineThickness, bottomLeft, topLeft, caretColour);
+			}
 
 			rc->FlushLayer();
-			rc->ClearScissorRect();
 		}
 
 		void DrawTriangles(const GRTriangle* triangles, size_t nTriangles) override
@@ -384,7 +466,8 @@ namespace ANON
 			}
 
 			rc->FlushLayer();
-			rc->SetScissorRect(lastScissorRect);
+
+			AutoScissors scissors(lastScissorRect, targetRect, *rc);
 
 			int32 iAlignment = GRAlignment_To_RococoAlignment(alignment);
 
@@ -394,7 +477,9 @@ namespace ANON
 
 				for (;;)
 				{
-					Vec2i pixelSpan =  rc->Resources().HQFontsResources().EvalSpan(To_ID_FONT(fontId), text);;
+					// Evaluate and render with the font the search has reached, not the original font, so each smaller font is tried in turn
+					rc->Resources().HQFontsResources().EnsureGlyphs(autoFontId, text);
+					Vec2i pixelSpan = rc->Resources().HQFontsResources().EvalSpan(autoFontId, text);
 					
 					if (pixelSpan.x == 0 || pixelSpan.y == 0)
 					{
@@ -403,7 +488,7 @@ namespace ANON
 
 					if (Width(targetRect) > pixelSpan.x)
 					{
-						Rococo::Graphics::RenderHQText(targetRect, iAlignment, *rc, To_ID_FONT(fontId), text, colour, spacing);
+						Rococo::Graphics::RenderHQText(targetRect, iAlignment, *rc, autoFontId, text, colour, spacing);
 						break;
 					}
 					else
@@ -412,6 +497,7 @@ namespace ANON
 						if (!smallerFont)
 						{
 							ID_FONT smallestFont = rc->Resources().HQFontsResources().FindSmallestFont();
+							rc->Resources().HQFontsResources().EnsureGlyphs(smallestFont, text);
 							Rococo::Graphics::RenderHQText(targetRect, iAlignment, *rc, smallestFont, text, colour, spacing);
 							break;
 						}
@@ -422,11 +508,11 @@ namespace ANON
 			}
 			else
 			{
+				rc->Resources().HQFontsResources().EnsureGlyphs(To_ID_FONT(fontId), text);
 				Rococo::Graphics::RenderHQText(targetRect, iAlignment, *rc, To_ID_FONT(fontId), text, colour, spacing);
 			}
 
-			rc->FlushLayer();
-			rc->ClearScissorRect();				
+			rc->FlushLayer();			
 		}
 
 		bool TryFindFontJustSmallerThanHeight(Rococo::Gui::FontSpec&, int) const
@@ -484,11 +570,13 @@ namespace ANON
 			return lastScissorRect.IsNormalized();
 		}
 
-		bool Render(IGRPanel& panel, GRAlignmentFlags alignment, Vec2i spacing, bool isStretched, const BitmapLocation& sprite)
+		bool Render(IGRPanel& panel, GRAlignmentFlags alignment, Vec2i spacing, bool isStretched, const ISprite& sprite)
 		{
 			UNUSED(isStretched);
 
-			if (!rc || sprite.pixelSpan.x <= 0 || sprite.pixelSpan.y <= 0 || sprite.textureIndex < 0) 
+			auto span = sprite.Span();
+
+			if (!rc || span.x <= 0 || span.y <= 0 || sprite.TextureIndex() < 0)
 			{
 				return false;
 			}
@@ -500,7 +588,7 @@ namespace ANON
 
 			GuiRect rect = panel.AbsRect();
 
-			Vec2i ds = Quantize(sprite.pixelSpan);
+			Vec2i ds = span;
 
 			if (isLeftAligned)
 			{
@@ -541,13 +629,14 @@ namespace ANON
 	struct MPlatImage : IMPlatImageSupervisor
 	{
 		Vec2i span{ 8, 8 };
-		BitmapLocation sprite = BitmapLocation::None();
+		ISprite* sprite = nullptr;
 
 		IBitmapArrayBuilder& sprites;
 
 		MPlatImage(cstr hint, cstr imagePath, IBitmapArrayBuilder& _sprites): sprites(_sprites)
 		{
-			if (!sprites.TryGetBitmapLocation(imagePath, sprite))
+			sprite = sprites.FindBitmap(imagePath);
+			if (!sprite)
 			{
 				Throw(0, "%s (%s): Could not find bitmap: %s\nNote that the MPLAT gui custodian requires sprites to be pre-loaded, typically using the game script", __ROCOCO_FUNCTION__, hint, imagePath);
 			}
@@ -555,7 +644,7 @@ namespace ANON
 
 		bool Render(IGRPanel& panel, GRAlignmentFlags alignment, Vec2i spacing, bool isStretched, IGRRenderContext& g) override
 		{
-			return static_cast<MPlatGR_Renderer&>(g).Render(panel, alignment, spacing, isStretched, sprite);
+			return static_cast<MPlatGR_Renderer&>(g).Render(panel, alignment, spacing, isStretched, *sprite);
 		}
 
 		void Free() override
@@ -565,12 +654,12 @@ namespace ANON
 
 		Vec2i Span() const override
 		{
-			return Quantize(sprite.pixelSpan);
+			return sprite->Span();
 		}
 
-		const BitmapLocation& Sprite() const override
+		const ISprite& Sprite() const override
 		{
-			return sprite;
+			return *sprite;
 		}
 	};
 
@@ -655,7 +744,9 @@ namespace ANON
 			def.fontSize = spec.CharHeight;
 			def.isBold = spec.Bold;
 			def.isItalic = spec.Italic;
-			return (GRFontId) renderer.utils.GetHQFonts().BindFont(def, to_fstring(spec.FontName)).value;
+			// A null font name selects the default face
+			fstring fontFamily = spec.FontName ? to_fstring(spec.FontName) : ""_fstring;
+			return (GRFontId) renderer.utils.GetHQFonts().BindFont(def, fontFamily).value;
 		}
 
 		int GetFontHeight(GRFontId id) const override
@@ -672,7 +763,10 @@ namespace ANON
 
 		Vec2i EvaluateMinimalSpan(GRFontId fontId, const fstring& text, Vec2i extraSpan) const override
 		{
-			return sysRenderer.GuiResources().HQFontsResources().EvalSpan(To_ID_FONT(fontId), text) + extraSpan;
+			// The span is that of the glyphs the text will be drawn with, so they are added to the font first
+			auto& hqFonts = sysRenderer.GuiResources().HQFontsResources();
+			hqFonts.EnsureGlyphs(To_ID_FONT(fontId), text);
+			return hqFonts.EvalSpan(To_ID_FONT(fontId), text) + extraSpan;
 		}
 
 		void RecordWidget(IGRWidget& widget) override
@@ -680,14 +774,24 @@ namespace ANON
 			history.push_back(&widget);
 		}
 
-		void RouteKeyboardEvent(const KeyboardEvent& key, IGRSystem& gr) override
+		EGREventRouting RouteKeyboardEvent(const KeyboardEventEx& key, IGRSystem& gr) override
 		{
-			GRKeyEvent keyEvent{ *this, eventCount, key };
+			GRKeyContextFlags context{};
+			context.isCtrlHeld = key.isCtrlHeld;
+			context.isShiftHeld = key.isShiftHeld;
+			context.isAltHeld = key.isAltHeld;
+
+			GRKeyEvent keyEvent{ *this, eventCount, key, context };
 			lastRoutingStatus = gr.RouteKeyEvent(keyEvent);
 			if (lastRoutingStatus == EGREventRouting::NextHandler)
 			{
-				gr.ApplyKeyGlobally(keyEvent);
+				if (EGREventRouting::NextHandler == gr.ApplyKeyGlobally(keyEvent))
+				{
+					return EGREventRouting::NextHandler;
+				}
 			}
+
+			return EGREventRouting::Terminate;
 		}
 
 		EGRCursorIcon currentIcon = EGRCursorIcon::Arrow;
@@ -697,6 +801,15 @@ namespace ANON
 			static_assert(sizeof GRCursorClick == sizeof uint16);
 
 			history.clear();
+
+			// Exposed to foreign content through CurrentMouseEvent for the duration of the routing
+			struct CurrentMouseEventScope
+			{
+				const MouseEvent*& current;
+				CurrentMouseEventScope(const MouseEvent*& _current, const MouseEvent& me) : current(_current) { current = &me; }
+				~CurrentMouseEventScope() { current = nullptr; }
+			} scope(currentMouseEvent, me);
+
 			if (me.uButtons.data.buttonFlags != 0)
 			{
 				GRCursorEvent cursorEvent{ *this, me.cursorPos, eventCount, *(GRCursorClick*)&me.uButtons.data.buttonFlags, EGRCursorIcon::Unspecified, (int)(int16) me.uButtons.data.buttonData, context };
@@ -728,6 +841,23 @@ namespace ANON
 		IGRCustodian& Custodian() override
 		{
 			return *this;
+		}
+
+		IGuiRenderContext* CurrentRenderContext() override
+		{
+			return renderer.rc;
+		}
+
+		const MouseEvent* currentMouseEvent = nullptr;
+
+		const MouseEvent* CurrentMouseEvent() override
+		{
+			return currentMouseEvent;
+		}
+
+		IMPlatUIElementHost* CreateUIElementHost(IGRWidget& parent) override
+		{
+			return CreateMPlatUIElementHost(parent, *this);
 		}
 
 		void Free() override

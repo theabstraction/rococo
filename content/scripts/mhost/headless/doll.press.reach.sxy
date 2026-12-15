@@ -1,0 +1,551 @@
+// headless-frames: 900
+// headless-expect: exit 0
+// headless-expect: frames == N
+// headless-expect: output "Reach test: passed"
+// Reaching through the doll house (IDollHouse.StartReach and the rest of the reach calls, rococo.dolls.reach.h): a Body of the doll of T3D.Config.Dolls (MarySue today), bones named only by T3D.Config.Dolls.
+// She has a walk set up (T3D.Walk.WalkSetUpDoll), not started, for its fixed 1/30 s time step, so her rig and reach ease at that step whatever the frame time, and the reaching arm is taken from the walk.
+// 1. A press 0.4 m ahead of her left shoulder: Auto chooses a hand, the reach comes into Contact with the hand on the button within contactMetres, and ReleaseReach eases it back to Idle with no hand contact left.
+// 2. A grip on a handle: Contact, ActOnReach, then the handle is moved down 10 cm by MoveReachTarget and the hand stays on it.
+// 3. A point 1.2 m ahead: ChooseReachHand finds no hand, StartReach starts nothing; with a generous extraReachMetres StartReach takes it, and the reach gives up, out of reach, without Contact.
+// 4. A button 0.9 m ahead and 0.6 m below her shoulder, as a wall button is from where a player stands (her arm reaches about half a metre): with ReachConfig.stretchMetres, StartReach takes it, the arm goes out as far as it can and the reach comes into Contact stretched, the hand short of the button
+// 5. The same button seen from an eye above her shoulder (SetReachSight): the hand goes out along the line of sight, so from the eye it lies over the button, and it never goes back on itself (no two position jitter)
+//    through the approach, Contact, a 20 frame hold and the release
+// A failed check throws, which ends mhost with a non-zero exit code
+
+(' #import (mhost "MHost"))
+
+(' #include
+	"!scripts/mhost/headless/headless.common.sxy"
+	"!scripts/mhost/t3d/t3d_config.sxy"
+	"!scripts/mhost/t3d/objects/t3d.objects.assorted.sxy"
+	"!scripts/mhost/t3d/objects/t3d.walk.sxy"
+)
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using Sys.Maths)
+(using Sys.Type)
+
+(using MPlat)
+(using MHost)
+(using MHost.OS)
+
+(using Rococo)
+(using Rococo.Components.Body)
+(using Rococo.Graphics)
+(using Rococo.Entities)
+(using Rococo.ECS)
+
+(using T3D)
+(using T3D.Objects)
+(using T3D.Walk)
+(using Headless)
+
+(namespace ReachTest)
+
+(function RtDistance (Vec3 a)(Vec3 b) -> (Float32 d):
+	(Float32 dx = (a.x - b.x))
+	(Float32 dy = (a.y - b.y))
+	(Float32 dz = (a.z - b.z))
+	(Float32 sq = ((dx * dx) + ((dy * dy) + (dz * dz))))
+	(d = (Sys.Maths.F32.SquareRoot sq))
+)
+
+// A point offset from a base point by (dx, dy, dz)
+(function RtOffset (Vec3 base)(Float32 dx)(Float32 dy)(Float32 dz)(out Vec3 p) -> :
+	(p.x = (base.x + dx))
+	(p.y = (base.y + dy))
+	(p.z = (base.z + dz))
+)
+
+(alias RtDistance ReachTest.RtDistance)
+(alias RtOffset ReachTest.RtOffset)
+
+(class DollReachScenario
+	(implements Headless.IScenario)
+	(Rococo.Dolls.IDollHouse dolls)
+	(ROID aId)
+	(Vec3 eye)
+	(Vec3 shoulder)        // her left shoulder at the start
+	(Vec3 target)          // the point of the reach being tested
+	(Int32 phase)
+	(Int32 phaseFrames)
+	(Int32 pressHand)      // the hand Auto chose, as an Int32
+	(Int32 pressFrames)    // frames to Contact
+	(Float32 pressGap)     // the hand bone from the button at Contact
+	(Int32 releaseFrames)  // frames from ReleaseReach to Idle
+	(Int32 leftContact)    // a hand contact left after the release
+	(Int32 gripFrames)
+	(Bool acted)
+	(Float32 worstFollow)  // the hand from the handle while it moved
+	(Int32 farChosen)      // ChooseReachHand for the far point, as an Int32
+	(Int32 farStarted)     // StartReach for the far point without extra reach, as an Int32
+	(Bool gaveUp)
+	(Int32 contactsAtEnd)
+	(Int32 plainStarted)   // StartReach for the button below and ahead, with no stretch, as an Int32
+	(Int32 stretchStarted) // and with a stretch
+	(Int32 stretchFrames)  // frames to Contact
+	(Bool stretched)       // ReachReport.isStretched at Contact
+	(Float32 stretchGap)   // the hand bone from the button at Contact
+	(Int32 stretchContacts)
+	(Vec3 sightEye)         // the eye of the reach on sight
+	(Vec3 lastHand)         // the hand the frame before
+	(Vec3 lastStep)         // the last step of the hand that was not still
+	(Int32 reversals)       // steps that went back on the one before
+	(Int32 sightFrames)     // frames to Contact on sight
+	(Int32 holdFrames)
+	(Float32 sightOff)      // the sine of the angle between the eye to the hand and the eye to the button, at the end of the hold
+	(Bool sightStretched)
+)
+
+(method DollReachScenario.Construct (Rococo.Dolls.IDollHouse dolls)(ROID aId) :
+	(this.dolls = dolls)
+	(this.aId = aId)
+	(this.eye = 0 0 2.0)
+	(this.pressFrames = -1)
+	(this.releaseFrames = -1)
+	(this.gripFrames = -1)
+)
+
+(method DollReachScenario.NextPhase -> :
+	(this.phase += 1)
+	(this.phaseFrames = 0)
+)
+
+(method DollReachScenario.State -> (Int32 state):
+	(Rococo.Dolls.EReachState s = (this.dolls.GetReachState this.aId))
+	(state = s.Value)
+)
+
+// The hand bone of the hand that reached
+(method DollReachScenario.HandPosition (out Vec3 p) -> :
+	(Rococo.Dolls.EReachHand h = (this.dolls.GetReachHand this.aId))
+	(Int32 hv = h.Value)
+	(if (hv == 1)
+		(IString leftHand = T3D.Config.Dolls.LeftHandBone)
+		(GetDollBonePosition this.dolls this.aId leftHand p)
+	else
+		(IString rightHand = T3D.Config.Dolls.RightHandBone)
+		(GetDollBonePosition this.dolls this.aId rightHand p)
+	)
+)
+
+(method DollReachScenario.StartPress -> :
+	(RtOffset this.shoulder 0 -0.4 -0.05 this.target)
+	(Vec3 n = 0 1 0)
+	(Vec3 a = 0 0 1)
+	(Rococo.Dolls.EReachKind press = .Press)
+	(Rococo.Dolls.EReachHand auto = .Auto)
+	(Rococo.Dolls.EReachHand chosen = (this.dolls.StartReach this.aId press this.target n a auto))
+	(this.pressHand = chosen.Value)
+)
+
+(method DollReachScenario.PressPhase -> :
+	(this.phaseFrames += 1)
+	(Int32 state = this.State)
+	(if (state == 2)
+		(this.pressFrames = this.phaseFrames)
+		(Vec3 hand)
+		(this.HandPosition hand)
+		(Vec3 goal)
+		(RtOffset this.target 0 0.005 0 goal)
+		(this.pressGap = (RtDistance hand goal))
+		(this.dolls.ReleaseReach this.aId)
+		(this.NextPhase)
+		(return)
+	)
+	(if (this.phaseFrames > 120) (Sys.Throw 0 "Reach test: the press never came into Contact"))
+)
+
+(method DollReachScenario.ReleasePhase -> :
+	(this.phaseFrames += 1)
+	(Int32 state = this.State)
+	(if (state == 0)
+		(this.releaseFrames = this.phaseFrames)
+		(IString leftArm = T3D.Config.Dolls.LeftArmBones)
+		(IString rightArm = T3D.Config.Dolls.RightArmBones)
+		(Bool l = (this.dolls.HasHandContact this.aId leftArm))
+		(Bool r = (this.dolls.HasHandContact this.aId rightArm))
+		(if l (this.leftContact += 1))
+		(if r (this.leftContact += 1))
+		// The grip: a handle 0.35 m ahead and 0.1 m below the shoulder, its axis across her
+		(RtOffset this.shoulder 0 -0.35 -0.1 this.target)
+		(Vec3 n = 0 1 0)
+		(Vec3 a = 1 0 0)
+		(Rococo.Dolls.EReachKind grip = .Grip)
+		(Rococo.Dolls.EReachHand auto = .Auto)
+		(Rococo.Dolls.EReachHand chosen = (this.dolls.StartReach this.aId grip this.target n a auto))
+		(Int32 cv = chosen.Value)
+		(if (cv == 0) (Sys.Throw 0 "Reach test: no hand could grip the handle"))
+		(this.NextPhase)
+		(return)
+	)
+	(if (this.phaseFrames > 180) (Sys.Throw 0 "Reach test: the released press never came back to Idle"))
+)
+
+(method DollReachScenario.GripPhase -> :
+	(this.phaseFrames += 1)
+	(Int32 state = this.State)
+	(if (not this.acted)
+		(if (state == 2)
+			(this.gripFrames = this.phaseFrames)
+			(this.acted = (this.dolls.ActOnReach this.aId))
+			(this.phaseFrames = 0)
+			(return)
+		)
+		(if (this.phaseFrames > 120) (Sys.Throw 0 "Reach test: the grip never came into Contact"))
+		(return)
+	)
+
+	// Acting: down 5 mm a frame for 20 frames, measuring the hand against the handle as the last frame left it
+	(if (this.phaseFrames > 3)
+		(Vec3 hand)
+		(this.HandPosition hand)
+		(Rococo.Dolls.ReachConfig rc)
+		(this.dolls.GetReachSettings this.aId rc)
+		(Float32 off = rc.gripOffset)
+		(Vec3 goal)
+		(RtOffset this.target 0 off 0 goal)
+		(Float32 d = (RtDistance hand goal))
+		(if (d > this.worstFollow) (this.worstFollow = d))
+	)
+	(if (this.phaseFrames <= 20)
+		(Float32 z = (this.target.z - 0.005))
+		(this.target.z = z)
+		(Vec3 n = 0 1 0)
+		(Vec3 a = 1 0 0)
+		(this.dolls.MoveReachTarget this.aId this.target n a)
+		(return)
+	)
+	(if (this.phaseFrames == 30)
+		(this.dolls.ReleaseReach this.aId)
+		(this.NextPhase)
+	)
+)
+
+(method DollReachScenario.FarPhase -> :
+	(this.phaseFrames += 1)
+	(Int32 state = this.State)
+	(if (this.phaseFrames == 1)
+		(return)
+	)
+	(if (this.phase == 4)
+		(if (state != 0)
+			(if (this.phaseFrames > 180) (Sys.Throw 0 "Reach test: the grip never came back to Idle"))
+			(return)
+		)
+		(RtOffset this.shoulder 0 -1.2 0 this.target)
+		(Rococo.Dolls.EReachHand auto = .Auto)
+		(Rococo.Dolls.EReachHand c = (this.dolls.ChooseReachHand this.aId this.target auto))
+		(this.farChosen = c.Value)
+		(Vec3 n = 0 1 0)
+		(Vec3 a = 0 0 1)
+		(Rococo.Dolls.EReachKind press = .Press)
+		(Rococo.Dolls.EReachHand s = (this.dolls.StartReach this.aId press this.target n a auto))
+		(this.farStarted = s.Value)
+		(Rococo.Dolls.ReachConfig rc)
+		(this.dolls.GetReachSettings this.aId rc)
+		(rc.extraReachMetres = 0.9)
+		(this.dolls.SetReachSettings this.aId rc)
+		(Rococo.Dolls.EReachHand s2 = (this.dolls.StartReach this.aId press this.target n a auto))
+		(Int32 v2 = s2.Value)
+		(if (v2 == 0) (Sys.Throw 0 "Reach test: StartReach refused the far point with extra reach"))
+		(this.NextPhase)
+		(return)
+	)
+	// phase 5: the far reach gives up
+	(if (state == 4)
+		(Rococo.Dolls.ReachReport r)
+		(this.dolls.GetReachReport this.aId r)
+		(this.gaveUp = r.isOutOfReach)
+		(this.contactsAtEnd = r.contacts)
+		(this.NextPhase)
+		(return)
+	)
+	(if (this.phaseFrames > 150) (Sys.Throw 0 "Reach test: the far reach never gave up"))
+)
+
+(method DollReachScenario.StretchPhase -> :
+	(this.phaseFrames += 1)
+	(Int32 state = this.State)
+	(if (this.phase == 6)
+		// Wait for the far reach to ease off, then a button below and ahead of her shoulder, with no stretch and with one
+		(if (state != 0)
+			(if (this.phaseFrames > 180) (Sys.Throw 0 "Reach test: the far reach never came back to Idle"))
+			(return)
+		)
+		(Rococo.Dolls.ReachConfig rc)
+		(this.dolls.GetReachSettings this.aId rc)
+		(rc.extraReachMetres = 0.1)
+		(rc.stretchMetres = 0)
+		(this.dolls.SetReachSettings this.aId rc)
+		(RtOffset this.shoulder 0 -0.9 -0.6 this.target)
+		(Vec3 n = 0 1 0)
+		(Vec3 a = 0 0 1)
+		(Rococo.Dolls.EReachKind press = .Press)
+		(Rococo.Dolls.EReachHand auto = .Auto)
+		(Rococo.Dolls.EReachHand plain = (this.dolls.StartReach this.aId press this.target n a auto))
+		(this.plainStarted = plain.Value)
+		(rc.stretchMetres = 2.0)
+		(this.dolls.SetReachSettings this.aId rc)
+		(Rococo.Dolls.EReachHand s = (this.dolls.StartReach this.aId press this.target n a auto))
+		(this.stretchStarted = s.Value)
+		(this.NextPhase)
+		(return)
+	)
+	// phase 7: the stretched reach comes into Contact
+	(if (state == 2)
+		(this.stretchFrames = this.phaseFrames)
+		(Rococo.Dolls.ReachReport r)
+		(this.dolls.GetReachReport this.aId r)
+		(this.stretched = r.isStretched)
+		(this.stretchContacts = r.contacts)
+		(Vec3 hand)
+		(this.HandPosition hand)
+		(this.stretchGap = (RtDistance hand this.target))
+		(this.dolls.ReleaseReach this.aId)
+		(this.NextPhase)
+		(return)
+	)
+	(if (state == 4)
+		(Sys.Throw 0 "Reach test: the stretched reach gave up instead of coming into Contact")
+	)
+	(if (this.phaseFrames > 150) (Sys.Throw 0 "Reach test: the stretched reach never came into Contact"))
+)
+
+// Counts a step of the hand that goes back on the step before, ignoring the still frames
+(method DollReachScenario.TrackHand -> :
+	(Vec3 h)
+	(this.HandPosition h)
+	(Float32 sx = (h.x - this.lastHand.x))
+	(Float32 sy = (h.y - this.lastHand.y))
+	(Float32 sz = (h.z - this.lastHand.z))
+	(Float32 len = (Sys.Maths.F32.SquareRoot ((sx * sx) + ((sy * sy) + (sz * sz)))))
+	(Float32 lx = this.lastStep.x)
+	(Float32 ly = this.lastStep.y)
+	(Float32 lz = this.lastStep.z)
+	(Float32 lastLen = (Sys.Maths.F32.SquareRoot ((lx * lx) + ((ly * ly) + (lz * lz)))))
+	(Float32 dot = ((sx * lx) + ((sy * ly) + (sz * lz))))
+	// Steps of 2 mm or more: a ghosting hand jumps centimetres, while the last millimetre as a contact eases out settles either way
+	(if ((len > 0.002) and (lastLen > 0.002))
+		(if (dot < 0) (this.reversals += 1))
+	)
+	(if (len > 0.002)
+		(this.lastStep.x = sx)
+		(this.lastStep.y = sy)
+		(this.lastStep.z = sz)
+	)
+	(this.KeepHand h)
+)
+
+(method DollReachScenario.KeepHand (Vec3 h) -> :
+	(Float32 hx = h.x)
+	(Float32 hy = h.y)
+	(Float32 hz = h.z)
+	(this.lastHand.x = hx)
+	(this.lastHand.y = hy)
+	(this.lastHand.z = hz)
+)
+
+(method DollReachScenario.SightPhase -> :
+	(this.phaseFrames += 1)
+	(Int32 state = this.State)
+	(if (this.phase == 8)
+		(if (state != 0)
+			(if (this.phaseFrames > 180) (Sys.Throw 0 "Reach test: the stretched reach never came back to Idle"))
+			(return)
+		)
+		(RtOffset this.shoulder -0.15 -0.05 0.22 this.sightEye)
+		(this.dolls.SetReachSight this.aId this.sightEye)
+		(RtOffset this.shoulder 0 -0.9 -0.6 this.target)
+		(Vec3 n = 0 1 0)
+		(Vec3 a = 0 0 1)
+		(Rococo.Dolls.EReachKind press = .Press)
+		(Rococo.Dolls.EReachHand auto = .Auto)
+		(Rococo.Dolls.EReachHand s = (this.dolls.StartReach this.aId press this.target n a auto))
+		(Int32 sv = s.Value)
+		(if (sv == 0) (Sys.Throw 0 "Reach test: StartReach refused the button on sight"))
+		(Vec3 h0)
+		(this.HandPosition h0)
+		(this.KeepHand h0)
+		(this.NextPhase)
+		(return)
+	)
+	(this.TrackHand)
+	(if (this.phase == 9)
+		(if (this.sightFrames == 0)
+			(if (state == 2) (this.sightFrames = this.phaseFrames))
+			(if (this.phaseFrames > 150) (Sys.Throw 0 "Reach test: the reach on sight never came into Contact"))
+			(return)
+		)
+		(this.holdFrames += 1)
+		(if (this.holdFrames < 20) (return))
+		(Rococo.Dolls.ReachReport r)
+		(this.dolls.GetReachReport this.aId r)
+		(this.sightStretched = r.isStretched)
+		(Vec3 h)
+		(this.HandPosition h)
+		(Float32 ax = (h.x - this.sightEye.x))
+		(Float32 ay = (h.y - this.sightEye.y))
+		(Float32 az = (h.z - this.sightEye.z))
+		(Float32 bx = (this.target.x - this.sightEye.x))
+		(Float32 by = (this.target.y - this.sightEye.y))
+		(Float32 bz = (this.target.z - this.sightEye.z))
+		(Float32 cx = ((ay * bz) - (az * by)))
+		(Float32 cy = ((az * bx) - (ax * bz)))
+		(Float32 cz = ((ax * by) - (ay * bx)))
+		(Float32 cl = (Sys.Maths.F32.SquareRoot ((cx * cx) + ((cy * cy) + (cz * cz)))))
+		(Float32 al = (Sys.Maths.F32.SquareRoot ((ax * ax) + ((ay * ay) + (az * az)))))
+		(Float32 bl = (Sys.Maths.F32.SquareRoot ((bx * bx) + ((by * by) + (bz * bz)))))
+		(this.sightOff = (cl / (al * bl)))
+		(this.dolls.ReleaseReach this.aId)
+		(Float32 zero = 0)
+		(this.lastStep.x = zero)
+		(this.lastStep.y = zero)
+		(this.lastStep.z = zero)
+		(this.NextPhase)
+		(return)
+	)
+	// phase 10: the release, back to Idle
+	(if (state == 0)
+		(this.dolls.ClearReachSight this.aId)
+		(this.NextPhase)
+		(return)
+	)
+	(if (this.phaseFrames > 180) (Sys.Throw 0 "Reach test: the reach on sight never let go"))
+)
+
+(method DollReachScenario.Advance (Int32 frameIndex) -> :
+	(PlaceCamera this.eye 0 0)
+	(if (frameIndex < 5) (return))
+	(if (this.phase == 0)
+		(IString shoulderBone = T3D.Config.Dolls.LeftShoulderBone)
+		(Vec3 s)
+		(GetDollBonePosition this.dolls this.aId shoulderBone s)
+		(Float32 sx = s.x)
+		(Float32 sy = s.y)
+		(Float32 sz = s.z)
+		(this.shoulder.x = sx)
+		(this.shoulder.y = sy)
+		(this.shoulder.z = sz)
+		(this.StartPress)
+		(this.NextPhase)
+		(return)
+	)
+	(if (this.phase == 1) (this.PressPhase) (return))
+	(if (this.phase == 2) (this.ReleasePhase) (return))
+	(if (this.phase == 3) (this.GripPhase) (return))
+	(if (this.phase < 6) (this.FarPhase) (return))
+	(if (this.phase < 8) (this.StretchPhase) (return))
+	(if (this.phase < 11) (this.SightPhase) (return))
+	(if (this.phase == 11)
+		(this.Judge)
+		(this.NextPhase)
+	)
+)
+
+(method DollReachScenario.Judge -> :
+	(IStringBuilder sb = (NewParagraphBuilder))
+	(sb.SetFormat 4 0 false false)
+	(#build sb "Reach test: press hand " this.pressHand " in contact after " this.pressFrames " frames, " this.pressGap " m off; idle " this.releaseFrames " frames after release, contacts left " this.leftContact)
+	(Sys.Print sb)
+	(IStringBuilder sb2 = (NewParagraphBuilder))
+	(sb2.SetFormat 4 0 false false)
+	(#build sb2 "Reach test: grip contact after " this.gripFrames " frames, followed the handle to " this.worstFollow " m; far: chosen " this.farChosen ", started " this.farStarted ", gave up " this.gaveUp ", contacts " this.contactsAtEnd)
+	(Sys.Print sb2)
+	(IStringBuilder sb3 = (NewParagraphBuilder))
+	(sb3.SetFormat 4 0 false false)
+	(#build sb3 "Reach test: a button 0.9 m ahead, 0.6 m below the shoulder: no stretch started " this.plainStarted ", stretch started " this.stretchStarted ", Contact after " this.stretchFrames " frames, stretched " this.stretched ", the hand " this.stretchGap " m from it, contacts " this.stretchContacts)
+	(Sys.Print sb3)
+	(IStringBuilder sb4 = (NewParagraphBuilder))
+	(sb4.SetFormat 4 0 false false)
+	(#build sb4 "Reach test: on sight, Contact after " this.sightFrames " frames, stretched " this.sightStretched ", the hand off the line of sight by a sine of " this.sightOff ", reversals " this.reversals)
+	(Sys.Print sb4)
+
+	(Rococo.Dolls.ReachConfig rc)
+	(this.dolls.GetReachSettings this.aId rc)
+	(Float32 pressLimit = (rc.contactMetres + 0.002))
+	(Check (this.pressHand != 0) "Reach test: Auto chose no hand for the press")
+	(Check (this.pressFrames > 0) "Reach test: the press never came into Contact")
+	(Check (this.pressGap < pressLimit) "Reach test: the hand was not on the button at Contact")
+	(Check (this.releaseFrames > 0) "Reach test: the release never came back to Idle")
+	(Check (this.leftContact == 0) "Reach test: a hand contact was left after the release")
+	(Check this.acted "Reach test: ActOnReach did not act on the grip")
+	(Check (this.worstFollow < 0.02) "Reach test: the hand did not follow the handle")
+	(Check (this.farChosen == 0) "Reach test: ChooseReachHand found a hand for a point out of reach")
+	(Check (this.farStarted == 0) "Reach test: StartReach started a reach out of reach")
+	(Check this.gaveUp "Reach test: the far reach was not reported out of reach")
+	(Check (this.contactsAtEnd == 2) "Reach test: the far reach came into Contact")
+	(Check (this.plainStarted == 0) "Reach test: StartReach took a button the arm cannot reach with no stretch")
+	(Check (this.stretchStarted != 0) "Reach test: StartReach refused a button within the stretch")
+	(Check (this.stretchFrames > 0) "Reach test: the stretched reach never came into Contact")
+	(Check this.stretched "Reach test: the reach at full stretch was not reported stretched")
+	(Check (this.stretchGap > 0.05) "Reach test: the stretched hand is on a button that is out of the arm's reach")
+	(Check (this.stretchContacts == 3) "Reach test: the stretched reach did not count as a Contact")
+	(Check (this.sightFrames > 0) "Reach test: the reach on sight never came into Contact")
+	(Check this.sightStretched "Reach test: the reach on sight was not reported stretched")
+	(Check (this.sightOff < 0.01) "Reach test: from the eye, the hand is not over the button")
+	(Check (this.reversals == 0) "Reach test: the hand went back on itself while reaching on sight")
+	(Check (this.phase == 11) "Reach test: the scenario did not finish")
+	(Sys.Print "Reach test: passed")
+)
+
+(method DollReachScenario.RenderGui (IGui gui) -> :
+)
+
+(factory Headless.NewDollReachScenario Headless.IScenario (Rococo.Dolls.IDollHouse dolls)(ROID aId) :
+	(construct DollReachScenario dolls aId)
+)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(SetupFonts)
+	(IdCubeTexture cubeId = SetupMaterials)
+
+	(IEngine engine (Engine))
+	(ISceneBuilder scene (SceneBuilder))
+	(scene.Clear)
+	(scene.SetSkyBox cubeId)
+	(scene.SetEnvironmentMap cubeId)
+	(SetupCamera)
+
+	(IECS ecs (GetECS))
+	(ecs.DeprecateAll)
+
+	(IWorld world (T3D.NewHeadlessWorld))
+	(AddFloor scene)
+	(AddLight scene world)
+
+	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
+	(IString dollPath = T3D.Config.Dolls.DollPath)
+	(Rococo.IdDollModel dollId = (dolls.LoadDoll dollPath))
+
+	// She stands at x 1.0, y 4.2 facing -y, as in doll.contacts.sxy, on the floor top
+	(Float32 floorTop = T3D.Config.IK.FloorTopHeight)
+	(Matrix4x4 modelA =
+		( 0  1 0 1.0)
+		(-1  0 0 4.2)
+		( 0  0 1 0)
+		( 0  0 0 1)
+	)
+	(modelA.r2.w = floorTop)
+	(ROID aId = ecs.NewROID)
+	(AddDollSubModel scene dolls dollId "Body" modelA aId)
+
+	(Vec3 modelForward)
+	(T3D.Config.Dolls.ModelForward modelForward)
+	(dolls.SetIKForward aId modelForward)
+	(IString leftLeg = T3D.Config.Dolls.LeftLegBones)
+	(IString rightLeg = T3D.Config.Dolls.RightLegBones)
+	(IString pelvisBone = T3D.Config.Dolls.PelvisBone)
+	(dolls.SetFootBones aId leftLeg rightLeg pelvisBone)
+	(WalkSetUpDoll dolls aId)
+	(dolls.SetWalkTimeStep aId 0.0333333)
+	(IString leftArm = T3D.Config.Dolls.LeftArmBones)
+	(IString rightArm = T3D.Config.Dolls.RightArmBones)
+	(dolls.SetReachArms aId leftArm rightArm)
+
+	(IScenario scenario (Headless.NewDollReachScenario dolls aId))
+	(RunScenario engine scenario)
+)

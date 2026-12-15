@@ -1,0 +1,1281 @@
+// Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
+// The GR overlay of the animatrix: a property panel docked to the right hand side of the screen, in the style of the property panel of the HV editor (hv.editor.gr.panel.cpp and hv.editor.gr.properties.cpp):
+// a dark translucent body with grey edges, section headers in the editor's dark blue tab strip colour, and rows of a name cell, tinted by the kind of the row, and a value cell. Buttons are the editor's dark blue,
+// and a toggle, or the selected choice of a row of choices, is pressed, pale blue with dark text, as the editor's tabs and bool rows are. Sliders fill their slot in the button blue and show their value.
+// The rest of the screen is left clear, for the stage.
+// Above a tab strip, always on show, are the play and step buttons, the gait, the speed, the time scale and the transparency of her body. The Stage tab has the presets, the camera and the telemetry, and the Walk, Run/Sprint and
+// Torso/Arms tabs the sliders of the walk parameters best judged by eye (EWalkTuning). The slider the cursor is over, or that the left button is dragging, is the active tuning, edged in amber, whose bones the stage lights
+#include "animatrix.h"
+#include <rococo.mplat.h>
+#include <rococo.gui.retained.h>
+#include <rococo.gui.retained.ex.h>
+#include <rococo.strings.h>
+#include <rococo.ui.h>
+#include <math.h> // fabs
+
+using namespace Rococo;
+using namespace Rococo::Gui;
+using namespace Rococo::Strings;
+using namespace Rococo::Animatrix;
+
+namespace
+{
+	// The colours of the HV editor's property panel
+	const RGBAb BACK_COLOUR(0, 0, 0, 224);
+	const RGBAb BACK_COLOUR_HOVERED(0, 0, 24, 224);
+	const RGBAb EDGE_COLOUR(128, 128, 128, 255);
+	const RGBAb EDGE_COLOUR_HOVERED(255, 255, 255, 255);
+	const RGBAb STRIP_COLOUR(0, 0, 96, 255);
+	const RGBAb TEXT_COLOUR(224, 224, 224, 255);
+	const RGBAb TEXT_COLOUR_HOVERED(255, 255, 255, 255);
+	const RGBAb HEADER_TEXT_COLOUR(255, 255, 255, 255);
+	const RGBAb EDITOR_COLOUR(0, 0, 0, 255);
+	const RGBAb EDITOR_COLOUR_HOVERED(0, 0, 24, 255);
+	const RGBAb NAME_TINT_FLOAT(64, 0, 0, 128);
+	const RGBAb NAME_TINT_BOOL(0, 0, 64, 128);
+	const RGBAb NAME_TINT_CATEGORY(16, 64, 16, 128);
+	const RGBAb NAME_TINT_READ_ONLY(64, 64, 64, 128);
+	const RGBAb CELL_EDGE_TOP_LEFT(64, 64, 64, 64);
+	const RGBAb CELL_EDGE_BOTTOM_RIGHT(32, 32, 32, 64);
+	const RGBAb CELL_EDGE_TOP_LEFT_HOVERED(255, 255, 255, 255);
+	const RGBAb CELL_EDGE_BOTTOM_RIGHT_HOVERED(224, 224, 224, 255);
+	const RGBAb BUTTON_COLOUR(0, 0, 96, 255);
+	const RGBAb BUTTON_COLOUR_HOVERED(0, 0, 128, 255);
+	const RGBAb BUTTON_COLOUR_PRESSED(192, 192, 255, 255);
+	const RGBAb BUTTON_COLOUR_PRESSED_HOVERED(224, 224, 255, 255);
+	const RGBAb BUTTON_TEXT_COLOUR(255, 255, 255, 255);
+	const RGBAb BUTTON_TEXT_COLOUR_PRESSED(0, 0, 64, 255);
+	const RGBAb BUTTON_EDGE_TOP_LEFT(128, 128, 128, 255);
+	const RGBAb BUTTON_EDGE_BOTTOM_RIGHT(96, 96, 96, 255);
+	const RGBAb TRANSPARENT_COLOUR(0, 0, 0, 0);
+
+	constexpr int32 PANEL_WIDTH = 392;
+	constexpr int32 PANEL_PADDING = 4;
+	constexpr int32 TITLE_HEIGHT = 24;
+	constexpr int32 HEADER_HEIGHT = 20;
+	constexpr int32 ROW_HEIGHT = 22;
+	constexpr int32 LABEL_WIDTH = 120;
+	constexpr int32 VALUE_WIDTH = PANEL_WIDTH - 2 * PANEL_PADDING - LABEL_WIDTH;
+	constexpr int32 TEXT_INDENT = 4;
+	constexpr int32 SLIDER_SLOT_PADDING = 4;
+	constexpr int32 STATUS_LINES = 3;
+	constexpr int32 STATUS_LINE_CHARS = 52;
+	constexpr int32 TELEMETRY_LINES = 8;
+	constexpr int32 MAX_BUTTONS = 64;
+	constexpr int32 MAX_SLIDERS = 48;
+	constexpr int32 TAB_COUNT = 5;          // EPanelTab, Face included
+	constexpr int32 TOOLBAR_HEIGHT = 40;    // The toolbar at the top left: File, then the tools of the modes, with 32 x 32 icons
+	constexpr int32 TOOL_WIDTH = 40;
+	constexpr int32 FILE_BUTTON_WIDTH = 56;
+	constexpr int32 FILE_MENU_WIDTH = 120;
+	constexpr int32 FILE_MENU_ROW_HEIGHT = 24;
+	constexpr cstr LOCOMOTION_ICON = "!textures/toolbars/train.tif";
+	constexpr cstr FACE_ICON = "!textures/toolbars/face.tif";
+	constexpr int32 TAB_WIDTH = 82;
+	constexpr int32 TAB_STRIP_HEIGHT = 22;
+	constexpr int32 ALWAYS_ON_PAGE = -1;    // A row above the tabs, on show whatever the tab
+	const RGBAb ACTIVE_SLIDER_EDGE(255, 168, 24, 255); // The amber of the bones the active slider lights
+
+	// The floating hint box: the panel's dark body, a little more opaque so the stage does not show through the words, its title in the amber of the active slider
+	const RGBAb HINT_BACK_COLOUR(0, 0, 24, 240);
+	const RGBAb HINT_EDGE_COLOUR(160, 160, 176, 255);
+	constexpr int32 HINT_MAX_WIDTH = 320;       // Pixels. The text wraps at spaces to fit
+	constexpr int32 HINT_PADDING = 8;
+	constexpr int32 HINT_GAP = 8;               // Between the box and the row it describes, and between the box and the edges of the screen
+
+	constexpr double MPH_PER_METRE_PER_SECOND = 3600.0 / 1609.344; // A mile is 1609.344 m, an hour 3600 s
+
+	// A speed in both units, as the Speed slider shows it: "1.4 m/s (3.1 mph)"
+	template<size_t CAPACITY> void FormatSpeedBothUnits(char(&buffer)[CAPACITY], double metresPerSecond)
+	{
+		SafeFormat(buffer, "%.1f m/s (%.1f mph)", metresPerSecond, metresPerSecond * MPH_PER_METRE_PER_SECOND);
+	}
+
+	void SetColour(IGRPanel& panel, EGRSchemeColourSurface surface, RGBAb normal, RGBAb hovered)
+	{
+		panel.Set(surface, normal, EGRColourSpec::ForAllRenderStates);
+		panel.Set(surface, hovered, EGRColourSpec::ForAllHoveredStates);
+	}
+
+	void SetColour(IGRPanel& panel, EGRSchemeColourSurface surface, RGBAb colour)
+	{
+		panel.Set(surface, colour, EGRColourSpec::ForAllRenderStates);
+	}
+
+	// A toggle, or a choice, has the pressed render state when it is on
+	void SetButtonColour(IGRPanel& panel, EGRSchemeColourSurface surface, RGBAb normal, RGBAb hovered, RGBAb pressed, RGBAb pressedHovered)
+	{
+		GRWidgetRenderState::ForEachPermutation([&panel, surface, normal, hovered, pressed, pressedHovered](GRWidgetRenderState rs)
+			{
+				bool isPressed = rs.value.bitValues.pressed != 0;
+				bool isHovered = rs.value.bitValues.hovered != 0;
+				panel.Set(surface, isPressed ? (isHovered ? pressedHovered : pressed) : (isHovered ? hovered : normal), rs);
+			}
+		);
+	}
+
+	void MakeBackgroundTransparent(IGRPanel& panel)
+	{
+		SetColour(panel, EGRSchemeColourSurface::CONTAINER_BACKGROUND, TRANSPARENT_COLOUR);
+		SetColour(panel, EGRSchemeColourSurface::CONTAINER_TOP_LEFT, TRANSPARENT_COLOUR);
+		SetColour(panel, EGRSchemeColourSurface::CONTAINER_BOTTOM_RIGHT, TRANSPARENT_COLOUR);
+	}
+
+	GRAlignmentFlags LeftAndVCentred()
+	{
+		GRAlignmentFlags flags;
+		flags.Add(EGRAlignment::Left).Add(EGRAlignment::VCentre);
+		return flags;
+	}
+
+	GRAlignmentFlags Centred()
+	{
+		GRAlignmentFlags flags;
+		flags.Add(EGRAlignment::HCentre).Add(EGRAlignment::VCentre);
+		return flags;
+	}
+
+	// The kind of a row, which tints its name cell as the HV editor tints its property names
+	enum class ERowKind
+	{
+		Choice,   // Buttons, or a row of choices of which one is pressed
+		Scalar,   // A slider
+		Toggle,   // A button that is pressed when the setting is on
+		ReadOnly  // Telemetry
+	};
+
+	RGBAb NameTint(ERowKind kind)
+	{
+		switch (kind)
+		{
+		case ERowKind::Scalar: return NAME_TINT_FLOAT;
+		case ERowKind::Toggle: return NAME_TINT_BOOL;
+		case ERowKind::Choice: return NAME_TINT_CATEGORY;
+		default: return NAME_TINT_READ_ONLY;
+		}
+	}
+
+	struct ButtonSpec
+	{
+		cstr title;
+		EAnimatrixAction action;
+	};
+
+	cstr WalkStateName(int32 state)
+	{
+		switch (state)
+		{
+		case 0: return "off";
+		case 1: return "standing";
+		case 2: return "walking";
+		case 3: return "settling";
+		case 4: return "easing in";
+		default: return "?";
+		}
+	}
+
+	bool Near(float a, float b)
+	{
+		return fabsf(a - b) < 0.001f;
+	}
+
+	// Whether a toggle or choice is pressed, given what the stage shows. False for plain buttons, such as Step
+	bool IsPressed(EAnimatrixAction action, const StageTelemetry& t)
+	{
+		switch (action)
+		{
+		case EAnimatrixAction::PauseResume: return t.isPaused;
+		case EAnimatrixAction::TimeScale_0_1: return Near(t.timeScale, 0.1f);
+		case EAnimatrixAction::TimeScale_0_25: return Near(t.timeScale, 0.25f);
+		case EAnimatrixAction::TimeScale_0_5: return Near(t.timeScale, 0.5f);
+		case EAnimatrixAction::TimeScale_1: return Near(t.timeScale, 1.0f);
+		case EAnimatrixAction::SpeedIdle: return Near(t.targetSpeed, 0.0f);
+		case EAnimatrixAction::SpeedWalk: return Near(t.targetSpeed, 1.4f);
+		case EAnimatrixAction::SpeedJog: return Near(t.targetSpeed, 2.6f);
+		case EAnimatrixAction::SpeedRun: return Near(t.targetSpeed, 3.5f);
+		case EAnimatrixAction::SpeedSprint: return Near(t.targetSpeed, 4.5f);
+		case EAnimatrixAction::ToggleSteps: return t.stepsEnabled;
+		case EAnimatrixAction::CameraSide: return t.camera == ECameraMode::Side;
+		case EAnimatrixAction::CameraThreeQuarter: return t.camera == ECameraMode::ThreeQuarterRear;
+		case EAnimatrixAction::CameraFront: return t.camera == ECameraMode::Front;
+		case EAnimatrixAction::CameraOrbit: return t.camera == ECameraMode::Orbit;
+		case EAnimatrixAction::ViewSpin: return t.isSpinning;
+		case EAnimatrixAction::ToggleBones: return t.showBones;
+		default: return false;
+		}
+	}
+
+	bool IsToggleOrChoice(EAnimatrixAction action)
+	{
+		switch (action)
+		{
+		case EAnimatrixAction::PauseResume:
+		case EAnimatrixAction::TimeScale_0_1:
+		case EAnimatrixAction::TimeScale_0_25:
+		case EAnimatrixAction::TimeScale_0_5:
+		case EAnimatrixAction::TimeScale_1:
+		case EAnimatrixAction::SpeedIdle:
+		case EAnimatrixAction::SpeedWalk:
+		case EAnimatrixAction::SpeedJog:
+		case EAnimatrixAction::SpeedRun:
+		case EAnimatrixAction::SpeedSprint:
+		case EAnimatrixAction::ToggleSteps:
+		case EAnimatrixAction::CameraSide:
+		case EAnimatrixAction::CameraThreeQuarter:
+		case EAnimatrixAction::CameraFront:
+		case EAnimatrixAction::CameraOrbit:
+		case EAnimatrixAction::ViewSpin:
+		case EAnimatrixAction::ToggleBones:
+		case EAnimatrixAction::TabStage:
+		case EAnimatrixAction::TabWalk:
+		case EAnimatrixAction::TabRun:
+		case EAnimatrixAction::TabBody:
+		case EAnimatrixAction::FileMenu:
+		case EAnimatrixAction::ModeLocomotion:
+		case EAnimatrixAction::ModeFace:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	// The tab of a tab button, or -1 if the action is not one
+	int32 TabOf(EAnimatrixAction action)
+	{
+		switch (action)
+		{
+		case EAnimatrixAction::TabStage: return (int32)EPanelTab::Stage;
+		case EAnimatrixAction::TabWalk: return (int32)EPanelTab::Walk;
+		case EAnimatrixAction::TabRun: return (int32)EPanelTab::Run;
+		case EAnimatrixAction::TabBody: return (int32)EPanelTab::Body;
+		default: return -1;
+		}
+	}
+
+	bool IsOnShow(IGRPanel& panel)
+	{
+		return !panel.IsCollapsedOrAncestorCollasped();
+	}
+
+	bool IsInside(const GuiRect& rect, Vec2i p)
+	{
+		return p.x >= rect.left && p.x < rect.right && p.y >= rect.top && p.y < rect.bottom;
+	}
+
+	// A slider row: the slider, the setting or the tuning it drives, and how its value is shown
+	struct SliderRow
+	{
+		IGRWidgetSlider* slider = nullptr;
+		IGRWidgetDivision* row = nullptr;  // The whole row, name and value, over which the cursor makes a tuning active
+		EWalkTuning tuning = EWalkTuning::None; // A tuning of the walk, else the setting
+		bool isActive = false;     // The tuning is active, so its value cell is edged in amber
+		bool showsBothUnits = false; // The value is a speed, shown in metres a second and miles an hour, rather than by the format
+		EAnimatrixSetting setting = EAnimatrixSetting::TimeScale;
+		double toSetting = 1.0;     // The setting is the slider's position times this
+		cstr format = "%.2f";       // The value shown in the slider, of its position
+		cstr name = "";             // Its name, the title of the hint box
+		cstr hint = "";             // What it does, the text of the hint box
+		GRFontId fontId = GRFontId::NONE;
+		double lastPosition = -1.0e30; // The position the panel last gave it, or the user last left it at. Unset at first, so the first update shows the stage's value
+	};
+
+	// Renders a slider as the HV editor's value cells look: a black cell, the slot filled in the button blue up to the value, a pale thumb and the value centred
+	void RenderPropertySlider(IGRRenderContext& g, SliderDesc& s)
+	{
+		auto* row = (SliderRow*)s.context;
+		bool isHovered = g.IsHovered(s.panel);
+		GuiRect rect = s.panel.AbsRect();
+		g.DrawRect(rect, isHovered ? EDITOR_COLOUR_HOVERED : EDITOR_COLOUR);
+
+		GuiRect slot{ rect.left + s.slotPadding.left, rect.top + s.slotPadding.top, rect.right - s.slotPadding.right, rect.bottom - s.slotPadding.bottom };
+		if (slot.right <= slot.left || slot.bottom <= slot.top)
+		{
+			return;
+		}
+
+		int32 x = slot.left + clamp(s.sliderPos, 0, slot.right - slot.left);
+		g.DrawRect(GuiRect{ slot.left, slot.top, x, slot.bottom }, isHovered ? BUTTON_COLOUR_HOVERED : BUTTON_COLOUR);
+		g.DrawRectEdge(slot, isHovered ? CELL_EDGE_TOP_LEFT_HOVERED : BUTTON_EDGE_TOP_LEFT, isHovered ? CELL_EDGE_BOTTOM_RIGHT_HOVERED : BUTTON_EDGE_BOTTOM_RIGHT);
+		g.DrawRect(GuiRect{ x - 2, rect.top + 1, x + 2, rect.bottom - 1 }, s.isRaised ? BUTTON_COLOUR_PRESSED : BUTTON_COLOUR_PRESSED_HOVERED);
+
+		if (row && row->isActive)
+		{
+			g.DrawRectEdge(rect, ACTIVE_SLIDER_EDGE, ACTIVE_SLIDER_EDGE);
+		}
+
+		if (row && row->fontId != GRFontId::NONE)
+		{
+			char text[48];
+			if (row->showsBothUnits)
+			{
+				FormatSpeedBothUnits(text, s.position);
+			}
+			else
+			{
+				SafeFormat(text, row->format, s.position);
+			}
+			g.DrawText(row->fontId, rect, Centred(), { 0, 0 }, to_fstring(text), isHovered ? TEXT_COLOUR_HOVERED : TEXT_COLOUR);
+		}
+	}
+
+	class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEvent>
+	{
+		Platform& platform;
+		bool areToolIconsLoaded = false;
+		IAnimatrixActions& actions;
+
+		IGRWidgetMainFrame* frame = nullptr;
+		IGRWidgetDivision* panel = nullptr;
+		IGRWidgetText* titleText = nullptr;
+		IGRWidgetText* statusTexts[STATUS_LINES] = { nullptr };
+		HString statusLines[STATUS_LINES];
+		IGRWidgetText* telemetryTexts[TELEMETRY_LINES] = { nullptr };
+		HString telemetryLines[TELEMETRY_LINES];
+		HString lastTitle;
+
+		// The read only row at the foot of each tab of tunings: the speeds the settings allow, or the limits of the lean
+		IGRWidgetText* summaryTexts[TAB_COUNT] = { nullptr };
+		HString summaryLines[TAB_COUNT];
+
+		IGRWidgetButton* buttons[MAX_BUTTONS] = { nullptr };
+		EAnimatrixAction buttonActions[MAX_BUTTONS] = { EAnimatrixAction::None };
+		int32 buttonCount = 0;
+
+		SliderRow sliders[MAX_SLIDERS];
+		int32 sliderCount = 0;
+
+		// The pages of the tabs, one on show at a time, between the rows that are always on show and the status
+		IGRWidgetDivision* pages[TAB_COUNT] = { nullptr };
+		int32 pageHeights[TAB_COUNT] = { 0 };
+		int32 buildingPage = ALWAYS_ON_PAGE;
+		IGRWidget* rowParent = nullptr;
+		IGRWidgetDivision* lastRow = nullptr;        // The row AddRowDivision made last
+		IGRWidgetDivision* locomotionRows[8] = { nullptr }; // The rows of the Locomotion mode above the pages: play, gait, the sliders and the tab strip. Hidden in the Face mode
+		int32 locomotionRowCount = 0;
+		EPanelTab selectedTab = EPanelTab::Stage;
+
+		// The toolbar, its File menu, and the mode it shows
+		IGRWidgetDivision* toolbar = nullptr;
+		IGRWidgetDivision* fileMenu = nullptr;
+		EAnimatrixMode mode = EAnimatrixMode::Locomotion;
+		IGRWidgetText* makeoverText = nullptr;      // The Face page
+		IGRWidgetText* faceTexts[3] = { nullptr };
+		HString faceLines[3];
+		HString lastMakeover;
+
+		// The mouse: where it is, and the tuning whose slider the left button went down on, which stays active until it comes up
+		Vec2i cursor{ -1, -1 };
+		bool hasCursor = false;
+		int32 draggedSlider = -1;
+
+		// The floating hint box, the GR widget IGRWidgetFloatingHint, a child of the screen sized client area. It is drawn last, so over the panel and whatever else GR draws, and is only shown beside the panel,
+		// off the slider it describes, so the mouse is never over it
+		IGRWidgetFloatingHint* hint = nullptr;
+		HintBoxInfo hintInfo = {};
+
+		Vec2i screenSpan{ 0, 0 };
+
+		GRFontId fontId = GRFontId::NONE;
+		GRFontId boldFontId = GRFontId::NONE;
+	public:
+		AnimatrixGui(Platform& _platform, IAnimatrixActions& _actions) : platform(_platform), actions(_actions)
+		{
+		}
+
+		void Free() override
+		{
+			delete this;
+		}
+
+		GRFontId BindConsolas(int charHeight, bool isBold)
+		{
+			FontSpec spec;
+			spec.FontName = "Consolas";
+			spec.CharHeight = charHeight;
+			spec.Bold = isBold;
+			spec.CharSet = ECharSet::ANSI;
+			return platform.graphics.GR.Fonts().BindFontId(spec);
+		}
+
+		// The skin of the panel, which its rows inherit: the HV editor's body and its row buttons
+		void ApplySkin(IGRPanel& p)
+		{
+			SetColour(p, EGRSchemeColourSurface::CONTAINER_BACKGROUND, BACK_COLOUR, BACK_COLOUR_HOVERED);
+			SetColour(p, EGRSchemeColourSurface::CONTAINER_TOP_LEFT, EDGE_COLOUR, EDGE_COLOUR_HOVERED);
+			SetColour(p, EGRSchemeColourSurface::CONTAINER_BOTTOM_RIGHT, EDGE_COLOUR, EDGE_COLOUR_HOVERED);
+			SetColour(p, EGRSchemeColourSurface::LABEL_BACKGROUND, TRANSPARENT_COLOUR);
+			SetColour(p, EGRSchemeColourSurface::LABEL_SHADOW, TRANSPARENT_COLOUR);
+			SetColour(p, EGRSchemeColourSurface::TEXT, TEXT_COLOUR, TEXT_COLOUR_HOVERED);
+			SetColour(p, EGRSchemeColourSurface::NAME_TEXT, TEXT_COLOUR, TEXT_COLOUR_HOVERED);
+			SetColour(p, EGRSchemeColourSurface::VALUE_TEXT, TEXT_COLOUR, TEXT_COLOUR_HOVERED);
+			SetColour(p, EGRSchemeColourSurface::READ_ONLY_TEXT, TEXT_COLOUR, TEXT_COLOUR_HOVERED);
+			SetColour(p, EGRSchemeColourSurface::EDITOR, EDITOR_COLOUR, EDITOR_COLOUR_HOVERED);
+			SetButtonColour(p, EGRSchemeColourSurface::BUTTON, BUTTON_COLOUR, BUTTON_COLOUR_HOVERED, BUTTON_COLOUR_PRESSED, BUTTON_COLOUR_PRESSED_HOVERED);
+			SetButtonColour(p, EGRSchemeColourSurface::BUTTON_TEXT, BUTTON_TEXT_COLOUR, BUTTON_TEXT_COLOUR, BUTTON_TEXT_COLOUR_PRESSED, BUTTON_TEXT_COLOUR_PRESSED);
+			SetColour(p, EGRSchemeColourSurface::BUTTON_EDGE_TOP_LEFT, BUTTON_EDGE_TOP_LEFT);
+			SetColour(p, EGRSchemeColourSurface::BUTTON_EDGE_BOTTOM_RIGHT, BUTTON_EDGE_BOTTOM_RIGHT);
+			SetColour(p, EGRSchemeColourSurface::BUTTON_SHADOW, TRANSPARENT_COLOUR);
+		}
+
+		IGRWidgetText& AddText(IGRWidget& parent, cstr text, GRFontId font, int32 indent)
+		{
+			auto& t = CreateText(parent);
+			t.SetText(text).SetFont(font).SetAlignment(LeftAndVCentred(), { indent, 0 });
+			t.SetTextColourSurface(EGRSchemeColourSurface::NAME_TEXT).SetBackColourSurface(EGRSchemeColourSurface::CONTAINER_BACKGROUND);
+			t.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+			SetColour(t.Panel(), EGRSchemeColourSurface::CONTAINER_BACKGROUND, TRANSPARENT_COLOUR);
+			return t;
+		}
+
+		// A row of the panel, or of the page of the tab being built, whose height it adds to
+		IGRWidgetDivision& AddRowDivision(int32 height)
+		{
+			auto& row = CreateDivision(rowParent ? *rowParent : panel->Widget());
+			lastRow = &row;
+			row.Panel().SetExpandToParentHorizontally().SetConstantHeight(height).SetLayoutDirection(ELayoutDirection::LeftToRight);
+			MakeBackgroundTransparent(row.Panel());
+			if (buildingPage != ALWAYS_ON_PAGE)
+			{
+				pageHeights[buildingPage] += height;
+			}
+			return row;
+		}
+
+		// A section header, in the blue of the HV editor's tab strip
+		void AddHeader(cstr caption)
+		{
+			auto& row = AddRowDivision(HEADER_HEIGHT);
+			SetColour(row.Panel(), EGRSchemeColourSurface::CONTAINER_BACKGROUND, STRIP_COLOUR);
+			auto& t = AddText(row.Widget(), caption, boldFontId, TEXT_INDENT);
+			SetColour(t.Panel(), EGRSchemeColourSurface::NAME_TEXT, HEADER_TEXT_COLOUR);
+		}
+
+		// A row of a name cell, tinted by its kind, and the value cell, which it returns. The row itself is given too, if asked for
+		IGRWidgetDivision& AddRow(cstr name, ERowKind kind, IGRWidgetDivision** rowOut = nullptr)
+		{
+			auto& row = AddRowDivision(ROW_HEIGHT);
+			if (rowOut) *rowOut = &row;
+
+			auto& nameCell = CreateDivision(row.Widget());
+			nameCell.Panel().SetConstantWidth(LABEL_WIDTH).SetExpandToParentVertically();
+			nameCell.Panel().SetClipChildren(true);
+			MakeBackgroundTransparent(nameCell.Panel());
+			SetColour(nameCell.Panel(), EGRSchemeColourSurface::CONTAINER_BACKGROUND, NameTint(kind));
+			AddText(nameCell.Widget(), name, fontId, TEXT_INDENT);
+
+			auto& valueCell = CreateDivision(row.Widget());
+			valueCell.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically().SetLayoutDirection(ELayoutDirection::LeftToRight);
+			valueCell.Panel().SetClipChildren(true);
+			SetColour(valueCell.Panel(), EGRSchemeColourSurface::CONTAINER_BACKGROUND, TRANSPARENT_COLOUR);
+			SetColour(valueCell.Panel(), EGRSchemeColourSurface::CONTAINER_TOP_LEFT, CELL_EDGE_TOP_LEFT, CELL_EDGE_TOP_LEFT_HOVERED);
+			SetColour(valueCell.Panel(), EGRSchemeColourSurface::CONTAINER_BOTTOM_RIGHT, CELL_EDGE_BOTTOM_RIGHT, CELL_EDGE_BOTTOM_RIGHT_HOVERED);
+			return valueCell;
+		}
+
+		IGRWidgetButton& AddButton(IGRWidget& valueCell, const ButtonSpec& spec, int32 width)
+		{
+			auto& button = CreateButton(valueCell);
+			button.SetTitle(spec.title);
+			button.SetFontId(fontId, false);
+			button.SetAlignment(Centred(), { 0, 0 });
+			button.SetMetaData(GRControlMetaData{ (int64)spec.action, nullptr }, true);
+			if (IsToggleOrChoice(spec.action))
+			{
+				button.MakeToggleButton();
+			}
+			button.Subscribe(*this);
+			button.Panel().Remove(EGRPanelFlags::AcceptsFocus);
+			button.Panel().SetConstantWidth(width).SetExpandToParentVertically();
+
+			if (buttonCount < MAX_BUTTONS)
+			{
+				buttons[buttonCount] = &button;
+				buttonActions[buttonCount] = spec.action;
+				buttonCount++;
+			}
+			return button;
+		}
+
+		// A row of buttons that share the width of the value cell
+		template<int32 N> void AddButtonRow(cstr name, ERowKind kind, const ButtonSpec (&specs)[N])
+		{
+			auto& valueCell = AddRow(name, kind);
+			int32 width = (VALUE_WIDTH - 2) / N;
+			for (int32 i = 0; i < N; i++)
+			{
+				AddButton(valueCell.Widget(), specs[i], width);
+			}
+		}
+
+		SliderRow* AddSliderRow(cstr name, double minValue, double maxValue, double quantum, double toSetting, cstr format)
+		{
+			IGRWidgetDivision* rowDivision = nullptr;
+			auto& valueCell = AddRow(name, ERowKind::Scalar, &rowDivision);
+			if (sliderCount >= MAX_SLIDERS)
+			{
+				return nullptr;
+			}
+
+			auto& row = sliders[sliderCount++];
+			row.row = rowDivision;
+			row.toSetting = toSetting;
+			row.format = format;
+			row.fontId = fontId;
+
+			auto& slider = CreateSlider(valueCell.Widget());
+			slider.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically();
+			slider.SetRange(minValue, maxValue);
+			slider.SetQuantum(quantum);
+			slider.SetSlotPadding(GRAnchorPadding{ SLIDER_SLOT_PADDING, SLIDER_SLOT_PADDING, 3, 3 });
+			slider.SetGuage(GRFontId::NONE, 0, EGRSchemeColourSurface::TEXT);
+			slider.SetRenderFunction(RenderPropertySlider, &row);
+			row.slider = &slider;
+			return &row;
+		}
+
+		void AddSlider(cstr name, EAnimatrixSetting setting, double minValue, double maxValue, double quantum, double toSetting, cstr format)
+		{
+			auto* row = AddSliderRow(name, minValue, maxValue, quantum, toSetting, format);
+			if (row)
+			{
+				row->setting = setting;
+				row->name = name;
+				row->hint = GetSettingHint(setting);
+			}
+		}
+
+		void AddTuningSlider(EWalkTuning tuning)
+		{
+			auto& spec = GetWalkTuning(tuning);
+			auto* row = AddSliderRow(spec.label, spec.minValue, spec.maxValue, spec.quantum, 1.0, spec.format);
+			if (row)
+			{
+				row->tuning = tuning;
+				row->name = spec.label;
+				row->hint = spec.hint;
+			}
+		}
+
+		IGRWidgetText& AddReadOnly(cstr name)
+		{
+			auto& valueCell = AddRow(name, ERowKind::ReadOnly);
+			return AddText(valueCell.Widget(), "", fontId, TEXT_INDENT);
+		}
+
+		// Starts the page of the tab: its rows go into it, and add to its height
+		void BeginPage(EPanelTab tab)
+		{
+			auto& page = CreateDivision(panel->Widget());
+			page.Panel().SetExpandToParentHorizontally().SetLayoutDirection(ELayoutDirection::TopToBottom);
+			MakeBackgroundTransparent(page.Panel());
+			pages[(int32)tab] = &page;
+			pageHeights[(int32)tab] = 0;
+			buildingPage = (int32)tab;
+			rowParent = &page.Widget();
+		}
+
+		void EndPage()
+		{
+			buildingPage = ALWAYS_ON_PAGE;
+			rowParent = nullptr;
+		}
+
+		// The sliders of the tunings of the tab, in the order of EWalkTuning, a summary row, and the buttons to reset the walk to the preset's and to save it
+		void AddTuningPage(EPanelTab tab, cstr caption, cstr summaryName)
+		{
+			BeginPage(tab);
+			AddHeader(caption);
+			for (int32 i = 0; i < (int32)EWalkTuning::Count; i++)
+			{
+				if (GetWalkTuning((EWalkTuning)i).tab == tab)
+				{
+					AddTuningSlider((EWalkTuning)i);
+				}
+			}
+			summaryTexts[(int32)tab] = &AddReadOnly(summaryName);
+			AddButtonRow("Walk settings", ERowKind::Choice, { ButtonSpec{ "Reset to preset", EAnimatrixAction::ResetWalk }, ButtonSpec{ "Save", EAnimatrixAction::SaveConfig } });
+			EndPage();
+		}
+
+		// The custodian of the GR only draws sprites that were loaded beforehand, which the mhost scripts do, but Animatrix has none, so it loads its tool icons itself
+		void LoadToolIcons()
+		{
+			if (areToolIconsLoaded) return;
+			auto& sprites = platform.graphics.spriteBuilder;
+			sprites.AddSprite(to_fstring(LOCOMOTION_ICON));
+			sprites.AddSprite(to_fstring(FACE_ICON));
+			sprites.LoadAllSprites();
+			areToolIconsLoaded = true;
+		}
+
+		void Build() override
+		{
+			LoadToolIcons();
+			fontId = BindConsolas(14, false);
+			boldFontId = BindConsolas(14, true);
+
+			frame = &platform.graphics.GR.BindFrame(GRIdWidget{ "Animatrix-Frame" });
+			frame->Panel().SetDesc("Animatrix-Frame");
+
+			auto& scheme = frame->Widget().Panel().Root().Scheme();
+			SetSchemeColours_ThemeGrey(scheme);
+
+			// The frame covers the screen and only the panel is drawn, so the stage shows round it
+			frame->MenuBar().Panel().Parent()->SetCollapsed(true);
+			frame->Panel().Set(EGRSchemeColourSurface::BACKGROUND, TRANSPARENT_COLOUR, EGRColourSpec::ForAllRenderStates);
+			frame->ClientArea().Panel().Set(EGRSchemeColourSurface::CONTAINER_BACKGROUND, TRANSPARENT_COLOUR, EGRColourSpec::ForAllRenderStates);
+			frame->ClientArea().Panel().Set(EGRSchemeColourSurface::CONTAINER_TOP_LEFT, TRANSPARENT_COLOUR, EGRColourSpec::ForAllRenderStates);
+			frame->ClientArea().Panel().Set(EGRSchemeColourSurface::CONTAINER_BOTTOM_RIGHT, TRANSPARENT_COLOUR, EGRColourSpec::ForAllRenderStates);
+			frame->ClientArea().Panel().SetLayoutDirection(ELayoutDirection::None);
+
+			panel = &CreateDivision(frame->ClientArea().Widget());
+			panel->Panel().SetDesc("Animatrix-Properties");
+			panel->Panel().SetConstantWidth(PANEL_WIDTH).SetConstantHeight(600).SetLayoutDirection(ELayoutDirection::TopToBottom);
+			panel->Panel().Set(GRAnchorPadding{ PANEL_PADDING, PANEL_PADDING, PANEL_PADDING, PANEL_PADDING });
+			ApplySkin(panel->Panel());
+
+			{
+				auto& titleRow = AddRowDivision(TITLE_HEIGHT);
+				SetColour(titleRow.Panel(), EGRSchemeColourSurface::CONTAINER_BACKGROUND, STRIP_COLOUR);
+				titleText = &AddText(titleRow.Widget(), "Animatrix", boldFontId, TEXT_INDENT);
+				SetColour(titleText->Panel(), EGRSchemeColourSurface::NAME_TEXT, HEADER_TEXT_COLOUR);
+			}
+
+			// The Locomotion mode, whatever its tab, so the gait, the slow motion and the see through body are at hand while the sliders of the walk are tried. Hidden in the Face mode
+			AddButtonRow("Play", ERowKind::Toggle, { ButtonSpec{ "Pause", EAnimatrixAction::PauseResume }, ButtonSpec{ "Step .", EAnimatrixAction::SingleStep }, ButtonSpec{ "Bones B", EAnimatrixAction::ToggleBones } });
+			locomotionRows[locomotionRowCount++] = lastRow;
+			AddButtonRow("Gait", ERowKind::Choice, { ButtonSpec{ "Idle", EAnimatrixAction::SpeedIdle }, ButtonSpec{ "Walk", EAnimatrixAction::SpeedWalk }, ButtonSpec{ "Jog", EAnimatrixAction::SpeedJog }, ButtonSpec{ "Run", EAnimatrixAction::SpeedRun }, ButtonSpec{ "Sprint", EAnimatrixAction::SpeedSprint } });
+			locomotionRows[locomotionRowCount++] = lastRow;
+			AddSlider("Speed", EAnimatrixSetting::Speed, 0.0, 6.0, 0.1, 1.0, "%.1f m/s");
+			locomotionRows[locomotionRowCount++] = lastRow;
+			if (sliderCount > 0) sliders[sliderCount - 1].showsBothUnits = true; // Metres a second and miles an hour
+			AddSlider("Time scale", EAnimatrixSetting::TimeScale, 0.05, 2.0, 0.05, 1.0, "x%.2f");
+			locomotionRows[locomotionRowCount++] = lastRow;
+			AddSlider("Transparency", EAnimatrixSetting::BodyTransparency, 0.0, 100.0, 1.0, 0.01, "%.0f%%");
+			locomotionRows[locomotionRowCount++] = lastRow;
+
+			// The tab strip, as the HV editor's: the tab on show is pressed
+			{
+				auto& strip = AddRowDivision(TAB_STRIP_HEIGHT);
+				SetColour(strip.Panel(), EGRSchemeColourSurface::CONTAINER_BACKGROUND, STRIP_COLOUR);
+				AddButton(strip.Widget(), ButtonSpec{ "Stage", EAnimatrixAction::TabStage }, TAB_WIDTH);
+				AddButton(strip.Widget(), ButtonSpec{ "Walk", EAnimatrixAction::TabWalk }, TAB_WIDTH);
+				AddButton(strip.Widget(), ButtonSpec{ "Run/Sprint", EAnimatrixAction::TabRun }, TAB_WIDTH);
+				AddButton(strip.Widget(), ButtonSpec{ "Torso/Arms", EAnimatrixAction::TabBody }, TAB_WIDTH);
+				AddButton(strip.Widget(), ButtonSpec{ "Hide", EAnimatrixAction::TogglePanel }, PANEL_WIDTH - 2 * PANEL_PADDING - 4 * TAB_WIDTH - 2);
+				locomotionRows[locomotionRowCount++] = lastRow;
+			}
+
+			BeginPage(EPanelTab::Stage);
+			AddHeader("Preset");
+			AddButtonRow("Preset", ERowKind::Choice, { ButtonSpec{ "< Prev", EAnimatrixAction::PresetPrevious }, ButtonSpec{ "Next >", EAnimatrixAction::PresetNext }, ButtonSpec{ "Reload", EAnimatrixAction::ReloadConfig }, ButtonSpec{ "Save", EAnimatrixAction::SaveConfig } });
+
+			AddHeader("Playback");
+			AddButtonRow("Time presets", ERowKind::Choice, { ButtonSpec{ "0.1x", EAnimatrixAction::TimeScale_0_1 }, ButtonSpec{ "0.25x", EAnimatrixAction::TimeScale_0_25 }, ButtonSpec{ "0.5x", EAnimatrixAction::TimeScale_0_5 }, ButtonSpec{ "1x", EAnimatrixAction::TimeScale_1 } });
+			AddButtonRow("Walk", ERowKind::Choice, { ButtonSpec{ "Restart", EAnimatrixAction::RestartWalk }, ButtonSpec{ "Turn", EAnimatrixAction::TurnAround }, ButtonSpec{ "Steps", EAnimatrixAction::ToggleSteps } });
+
+			AddHeader("Camera");
+			AddButtonRow("Camera", ERowKind::Choice, { ButtonSpec{ "Side 1", EAnimatrixAction::CameraSide }, ButtonSpec{ "3/4 2", EAnimatrixAction::CameraThreeQuarter }, ButtonSpec{ "Front 3", EAnimatrixAction::CameraFront }, ButtonSpec{ "Orbit 4", EAnimatrixAction::CameraOrbit } });
+			AddButtonRow("Turn her", ERowKind::Choice, { ButtonSpec{ "-15 deg", EAnimatrixAction::ViewTurnRight }, ButtonSpec{ "+15 deg", EAnimatrixAction::ViewTurnLeft }, ButtonSpec{ "0 deg", EAnimatrixAction::ViewReset }, ButtonSpec{ "Spin", EAnimatrixAction::ViewSpin } });
+
+
+			AddHeader("Telemetry");
+			cstr telemetryNames[TELEMETRY_LINES] = { "Speed", "Time", "Steps", "Left foot", "Right foot", "Pelvis", "View", "Skeleton" };
+			for (int32 i = 0; i < TELEMETRY_LINES; i++)
+			{
+				telemetryTexts[i] = &AddReadOnly(telemetryNames[i]);
+			}
+			EndPage();
+
+			AddTuningPage(EPanelTab::Walk, "Walk: hover a slider, see its bones", "Fastest walk");
+			AddTuningPage(EPanelTab::Run, "Run and sprint: over the Run above speed", "Fastest run");
+			AddTuningPage(EPanelTab::Body, "Torso and arms", "Most lean");
+			BuildFacePage();
+
+			// Every page is as tall as the tallest, so the status below them stays put as the tabs change
+			int32 pageHeight = 0;
+			for (int32 i = 0; i < TAB_COUNT; i++) pageHeight = max(pageHeight, pageHeights[i]);
+			for (int32 i = 0; i < TAB_COUNT; i++)
+			{
+				if (pages[i]) pages[i]->Panel().SetConstantHeight(pageHeight);
+			}
+			SelectTab(EPanelTab::Stage);
+
+			AddHeader("Status");
+			for (int32 i = 0; i < STATUS_LINES; i++)
+			{
+				auto& row = AddRowDivision(ROW_HEIGHT - 4);
+				statusTexts[i] = &AddText(row.Widget(), "", fontId, TEXT_INDENT);
+			}
+
+			BuildHintBox();
+			BuildToolbar();
+
+			platform.graphics.GR.SetVisible(true);
+		}
+
+		// Character Customization: the makeovers, undo and reset, and what the face has
+		void BuildFacePage()
+		{
+			BeginPage(EPanelTab::Face);
+			AddHeader("Character Customization: drag her face");
+			AddButtonRow("Makeover", ERowKind::Choice, { ButtonSpec{ "< Prev", EAnimatrixAction::MakeoverPrevious }, ButtonSpec{ "Next >", EAnimatrixAction::MakeoverNext }, ButtonSpec{ "Save", EAnimatrixAction::FileSave }, ButtonSpec{ "Save new", EAnimatrixAction::MakeoverSaveNew } });
+			makeoverText = &AddReadOnly("Selected");
+
+			AddHeader("Nodes");
+			AddButtonRow("Nodes", ERowKind::Toggle, { ButtonSpec{ "Undo", EAnimatrixAction::FaceUndo }, ButtonSpec{ "Reset", EAnimatrixAction::FaceReset } });
+
+			AddHeader("Face");
+			cstr names[2] = { "Edited", "Undo" };
+			for (int32 i = 0; i < 2; i++)
+			{
+				faceTexts[i] = &AddReadOnly(names[i]);
+			}
+			auto& help = AddReadOnly("Mouse");
+			help.SetText("drag a circle to move its node, right drag turns");
+			EndPage();
+		}
+
+		// The toolbar at the top left of the screen: File, whose menu drops below it, then the tools of the modes, each a 32 x 32 icon
+		void BuildToolbar()
+		{
+			toolbar = &CreateDivision(frame->ClientArea().Widget());
+			toolbar->Panel().SetDesc("Animatrix-Toolbar");
+			toolbar->Panel().SetConstantWidth(FILE_BUTTON_WIDTH + 2 * TOOL_WIDTH + 4).SetConstantHeight(TOOLBAR_HEIGHT).SetLayoutDirection(ELayoutDirection::LeftToRight);
+			toolbar->Panel().SetParentOffset({ 0, 0 });
+			ApplySkin(toolbar->Panel());
+
+			AddButton(toolbar->Widget(), ButtonSpec{ "File", EAnimatrixAction::FileMenu }, FILE_BUTTON_WIDTH);
+			auto& locomotion = AddButton(toolbar->Widget(), ButtonSpec{ "Locomotion", EAnimatrixAction::ModeLocomotion }, TOOL_WIDTH);
+			locomotion.SetImagePath(LOCOMOTION_ICON);
+			auto& face = AddButton(toolbar->Widget(), ButtonSpec{ "Face", EAnimatrixAction::ModeFace }, TOOL_WIDTH);
+			face.SetImagePath(FACE_ICON);
+
+			fileMenu = &CreateDivision(frame->ClientArea().Widget());
+			fileMenu->Panel().SetDesc("Animatrix-FileMenu");
+			fileMenu->Panel().SetConstantWidth(FILE_MENU_WIDTH).SetConstantHeight(3 * FILE_MENU_ROW_HEIGHT + 4).SetLayoutDirection(ELayoutDirection::TopToBottom);
+			fileMenu->Panel().SetParentOffset({ 0, TOOLBAR_HEIGHT });
+			fileMenu->Panel().Set(GRAnchorPadding{ 2, 2, 2, 2 });
+			ApplySkin(fileMenu->Panel());
+
+			const ButtonSpec items[3] = { ButtonSpec{ "Load", EAnimatrixAction::FileLoad }, ButtonSpec{ "Save", EAnimatrixAction::FileSave }, ButtonSpec{ "Exit", EAnimatrixAction::FileExit } };
+			for (auto& item : items)
+			{
+				auto& row = CreateDivision(fileMenu->Widget());
+				row.Panel().SetExpandToParentHorizontally().SetConstantHeight(FILE_MENU_ROW_HEIGHT).SetLayoutDirection(ELayoutDirection::LeftToRight);
+				MakeBackgroundTransparent(row.Panel());
+				AddButton(row.Widget(), item, FILE_MENU_WIDTH - 4);
+			}
+			fileMenu->Panel().SetCollapsed(true);
+		}
+
+		void SetMode(EAnimatrixMode newMode) override
+		{
+			mode = newMode;
+			// The panel shows the controls of the active mode only
+			for (int32 i = 0; i < locomotionRowCount; i++)
+			{
+				if (locomotionRows[i]) locomotionRows[i]->Panel().SetCollapsed(mode == EAnimatrixMode::Face);
+			}
+			SelectTab(mode == EAnimatrixMode::Face ? EPanelTab::Face : EPanelTab::Stage);
+			if (panel && mode == EAnimatrixMode::Face) panel->Panel().SetCollapsed(false);
+		}
+
+		EAnimatrixMode Mode() const override
+		{
+			return mode;
+		}
+
+		void SetFileMenuOpen(bool isOpen) override
+		{
+			if (fileMenu) fileMenu->Panel().SetCollapsed(!isOpen);
+		}
+
+		bool IsFileMenuOpen() const override
+		{
+			return fileMenu && !fileMenu->Panel().IsCollapsed();
+		}
+
+		cstr ToolIconPath(EAnimatrixAction action) const override
+		{
+			switch (action)
+			{
+			case EAnimatrixAction::ModeLocomotion: return LOCOMOTION_ICON;
+			case EAnimatrixAction::ModeFace: return FACE_ICON;
+			default: return nullptr;
+			}
+		}
+
+		void UpdateFacePage(const FacePageInfo& info) override
+		{
+			char text[160];
+			cstr name = info.makeover && *info.makeover ? info.makeover : "(Default)";
+			SafeFormat(text, "%s  %d of %d", name, info.makeoverIndex, info.makeoverCount);
+			SetIfChanged(makeoverText, lastMakeover, info.isBound ? text : "no face to sculpt");
+
+			char lines[2][80];
+			SafeFormat(lines[0], "%d vertices", info.editedVertices);
+			SafeFormat(lines[1], "%d steps", info.undoDepth);
+			for (int32 i = 0; i < 2; i++)
+			{
+				SetIfChanged(faceTexts[i], faceLines[i], lines[i]);
+			}
+		}
+
+		void SelectTab(EPanelTab tab) override
+		{
+			int32 index = (int32)tab;
+			if (index < 0 || index >= TAB_COUNT)
+			{
+				return;
+			}
+
+			selectedTab = tab;
+			for (int32 i = 0; i < TAB_COUNT; i++)
+			{
+				if (pages[i]) pages[i]->Panel().SetCollapsed(i != index);
+			}
+			UpdateHint();
+
+			for (int32 i = 0; i < buttonCount; i++)
+			{
+				int32 buttonTab = TabOf(buttonActions[i]);
+				if (buttonTab >= 0)
+				{
+					buttons[i]->SetPressedNoCallback(buttonTab == index);
+				}
+			}
+		}
+
+		EPanelTab SelectedTab() const override
+		{
+			return selectedTab;
+		}
+
+		void Layout(Vec2i span) override
+		{
+			screenSpan = span;
+			if (!panel || span.x <= 0 || span.y <= 0)
+			{
+				return;
+			}
+
+			// Docked to the right, the full height of the screen, as the property panel of the HV editor is
+			panel->Panel().SetParentOffset({ max(0, span.x - PANEL_WIDTH), 0 });
+			panel->Panel().SetConstantWidth(min(PANEL_WIDTH, span.x));
+			panel->Panel().SetConstantHeight(span.y);
+			UpdateHint();
+		}
+
+		void OnEvent(ButtonEvent& ev) override
+		{
+			if (ev.type != EGRButtonEventType::ButtonClicked)
+			{
+				return;
+			}
+
+			ev.routing = EGREventRouting::Terminate;
+			auto meta = ev.button.MetaData();
+			actions.Execute((EAnimatrixAction)meta.intData);
+		}
+
+		// The slider, of a tuning or of the top bar, whose row is under the point, on the tab on show, or -1
+		int32 SliderAt(Vec2i p) const
+		{
+			if (!panel || panel->Panel().IsCollapsed())
+			{
+				return -1;
+			}
+
+			for (int32 i = 0; i < sliderCount; i++)
+			{
+				auto& row = sliders[i];
+				if (!row.row || !IsOnShow(row.row->Panel()))
+				{
+					continue;
+				}
+
+				if (IsInside(row.row->Panel().AbsRect(), p))
+				{
+					return i;
+				}
+			}
+
+			return -1;
+		}
+
+		// The slider being dragged, else the one the cursor is over, or -1. The tuning that lights her bones and the hint box are both of this slider, so they always agree
+		int32 ActiveSlider() const
+		{
+			if (!panel || panel->Panel().IsCollapsed())
+			{
+				return -1;
+			}
+
+			if (draggedSlider >= 0)
+			{
+				return draggedSlider;
+			}
+
+			return hasCursor ? SliderAt(cursor) : -1;
+		}
+
+		void OnMouse(const MouseEvent& me) override
+		{
+			cursor = me.cursorPos;
+			hasCursor = true;
+
+			if (me.HasFlag(MouseEvent::LDown))
+			{
+				draggedSlider = SliderAt(cursor);
+			}
+
+			if (me.HasFlag(MouseEvent::LUp))
+			{
+				draggedSlider = -1;
+			}
+
+			UpdateHint();
+		}
+
+		EWalkTuning ActiveTuning() const override
+		{
+			int32 index = ActiveSlider();
+			return index >= 0 ? sliders[index].tuning : EWalkTuning::None;
+		}
+
+		// ---- The floating hint box ----
+
+		void BuildHintBox()
+		{
+			hint = &CreateFloatingHint(frame->ClientArea().Widget());
+			auto& p = hint->Panel();
+			p.SetDesc("Animatrix-Hint");
+			SetColour(p, EGRSchemeColourSurface::CONTAINER_BACKGROUND, HINT_BACK_COLOUR);
+			SetColour(p, EGRSchemeColourSurface::CONTAINER_TOP_LEFT, HINT_EDGE_COLOUR);
+			SetColour(p, EGRSchemeColourSurface::CONTAINER_BOTTOM_RIGHT, HINT_EDGE_COLOUR);
+			SetColour(p, EGRSchemeColourSurface::NAME_TEXT, ACTIVE_SLIDER_EDGE);
+			SetColour(p, EGRSchemeColourSurface::TEXT, TEXT_COLOUR);
+			hint->SetFonts(boldFontId, fontId);
+			hint->SetMetrics(HINT_MAX_WIDTH, HINT_PADDING, HINT_GAP);
+			hint->SetTextColourSurfaces(EGRSchemeColourSurface::NAME_TEXT, EGRSchemeColourSurface::TEXT);
+		}
+
+		// Shows the box beside the panel, level with the row of the active slider, or hides it. What is active is what lights her bones, so the two never disagree. Cheap, so it is done wherever the cursor, the tab, the panel or the screen may have changed it
+		void UpdateHint()
+		{
+			int32 index = ActiveSlider();
+			if (!hint || index < 0 || screenSpan.x <= 0 || screenSpan.y <= 0)
+			{
+				if (hint) hint->Hide();
+				return;
+			}
+
+			auto& row = sliders[index];
+			GuiRect rowRect = row.row->Panel().AbsRect();
+			if (!hint->Show(row.name, row.hint, rowRect, EGRHintSide::Left))
+			{
+				return;
+			}
+
+			GRHintPlacement placement;
+			if (hint->TryGetPlacement(placement))
+			{
+				hintInfo.title = row.name;
+				hintInfo.text = row.hint;
+				hintInfo.lineCount = placement.lineCount;
+				hintInfo.isTruncated = placement.isTruncated;
+				hintInfo.rect = placement.rect;
+				hintInfo.sliderRect = rowRect;
+			}
+		}
+
+		// The text the Speed slider of the top bar draws for its position, as RenderPropertySlider makes it
+		bool TryGetSpeedSliderText(char* text, size_t capacity) const override
+		{
+			for (int32 i = 0; i < sliderCount; i++)
+			{
+				auto& row = sliders[i];
+				if (row.tuning == EWalkTuning::None && row.setting == EAnimatrixSetting::Speed && row.slider && text && capacity > 0)
+				{
+					char shown[48];
+					if (row.showsBothUnits)
+					{
+						FormatSpeedBothUnits(shown, row.slider->Position());
+					}
+					else
+					{
+						SafeFormat(shown, row.format, row.slider->Position());
+					}
+					SafeFormat(text, capacity, "%s", shown);
+					return true;
+				}
+			}
+			return false;
+		}
+
+		bool TryGetHintBox(HintBoxInfo& info) const override
+		{
+			if (!hint || !hint->IsShown())
+			{
+				return false;
+			}
+
+			info = hintInfo;
+			info.laidOutRect = hint->Panel().AbsRect();
+			return true;
+		}
+
+
+		static void SetIfChanged(IGRWidgetText* text, HString& last, cstr value)
+		{
+			if (text && !Eq(last, value))
+			{
+				last = value;
+				text->SetText(value);
+			}
+		}
+
+		static double SettingOf(EAnimatrixSetting setting, const StageTelemetry& t)
+		{
+			switch (setting)
+			{
+			case EAnimatrixSetting::TimeScale: return t.timeScale;
+			case EAnimatrixSetting::Speed: return t.targetSpeed;
+			case EAnimatrixSetting::BodyTransparency: return t.bodyTransparency;
+				default: return 0;
+			}
+		}
+
+		// A slider the user moved since the last update sets its setting, or its tuning of the walk. Otherwise it shows the stage's value, which keys, buttons, presets and the reset change too
+		void UpdateSliders(const StageTelemetry& t, const Dolls::IK::WalkSettings& walk)
+		{
+			EWalkTuning active = ActiveTuning();
+			for (int32 i = 0; i < sliderCount; i++)
+			{
+				auto& row = sliders[i];
+				bool isTuning = row.tuning != EWalkTuning::None;
+				row.isActive = isTuning && row.tuning == active;
+
+				double position = row.slider->Position();
+				bool isFirst = row.lastPosition < -1.0e29;
+				if (!isFirst && position != row.lastPosition)
+				{
+					row.lastPosition = position;
+					if (isTuning)
+					{
+						actions.SetWalkTuning(row.tuning, (float)position);
+					}
+					else
+					{
+						actions.SetSetting(row.setting, (float)(position * row.toSetting));
+					}
+				}
+				else
+				{
+					double value = isTuning ? (double)GetWalkTuningValue(walk, row.tuning) : SettingOf(row.setting, t);
+					double wanted = value / row.toSetting;
+					if (isFirst || fabs(wanted - position) > 1.0e-4)
+					{
+						row.slider->SetPosition(wanted);
+					}
+					row.lastPosition = row.slider->Position();
+				}
+			}
+		}
+
+		// What the settings of each tab of tunings come to: the speeds the walk and the run can reach, which their strides and step times cap, and the limits of the lean
+		void UpdateSummaries(const Dolls::IK::WalkSettings& w)
+		{
+			char text[160];
+			float walkCap = w.maxStepMetres / max(0.01f, w.stepSeconds + w.doubleSupportSeconds);
+			SafeFormat(text, "%.2f m/s, stride caps at %.2f", min(w.speed, walkCap), walkCap);
+			SetIfChanged(summaryTexts[(int32)EPanelTab::Walk], summaryLines[(int32)EPanelTab::Walk], text);
+
+			float runCap = w.runMaxStepMetres / max(0.01f, w.runStepSeconds - w.runFlightSeconds);
+			SafeFormat(text, "%.2f m/s, stride caps at %.2f", min(w.runSpeed, runCap), runCap);
+			SetIfChanged(summaryTexts[(int32)EPanelTab::Run], summaryLines[(int32)EPanelTab::Run], text);
+
+			SafeFormat(text, "pitch %.1f deg, roll %.1f deg", w.maxLeanPitch.degrees, w.maxLeanRoll.degrees);
+			SetIfChanged(summaryTexts[(int32)EPanelTab::Body], summaryLines[(int32)EPanelTab::Body], text);
+		}
+
+		// Breaks the status into lines at spaces, as many as fit
+		void UpdateStatus(cstr status)
+		{
+			cstr s = status ? status : "";
+			for (int32 line = 0; line < STATUS_LINES; line++)
+			{
+				while (*s == ' ') s++;
+				int32 n = StringLength(s);
+				int32 take = n;
+				if (n > STATUS_LINE_CHARS)
+				{
+					take = STATUS_LINE_CHARS;
+					for (int32 j = STATUS_LINE_CHARS; j > STATUS_LINE_CHARS / 2; j--)
+					{
+						if (s[j] == ' ') { take = j; break; }
+					}
+				}
+
+				char text[STATUS_LINE_CHARS + 8];
+				SafeFormat(text, "%.*s", take, s);
+				SetIfChanged(statusTexts[line], statusLines[line], text);
+				s += take;
+			}
+		}
+
+		void Update(const StageTelemetry& t, const Dolls::IK::WalkSettings& walk, cstr presetName, cstr status) override
+		{
+			char line[TELEMETRY_LINES][160];
+			SafeFormat(line[0], "%.2f of %.2f m/s%s", t.actualSpeed, t.targetSpeed, t.isPaused ? "  PAUSED" : "");
+			SafeFormat(line[1], "%.2f s  %.2f m  laps %d", t.simSeconds, t.distance, t.wraps);
+			SafeFormat(line[2], "%d  %.0f /min  run %.2f%s", t.steps, t.cadence, t.runBlend, t.isAirborne ? "  AIR" : "");
+			SafeFormat(line[3], "%s  sole %+.3f m", t.leftPlanted ? "planted " : "swinging", t.leftFootHeight);
+			SafeFormat(line[4], "%s  sole %+.3f m", t.rightPlanted ? "planted " : "swinging", t.rightFootHeight);
+			SafeFormat(line[5], "%.3f m  drop %.3f  %s", t.hipHeight, t.pelvisDrop, WalkStateName(t.walkState));
+			SafeFormat(line[6], "%.0f deg  tilt %+.0f  zoom x%.2f", t.viewYaw.degrees, t.viewPitch.degrees, t.viewZoom);
+			SafeFormat(line[7], "%d bones, %d drawn, %d lit%s", t.skeletonBones, t.boneSegments, t.highlightedSegments, t.areBonesDrawn || !t.showBones || t.bodyTransparency > 0 ? "" : " (opaque)");
+
+			for (int32 i = 0; i < TELEMETRY_LINES; i++)
+			{
+				SetIfChanged(telemetryTexts[i], telemetryLines[i], line[i]);
+			}
+
+			char title[256];
+			SafeFormat(title, "Animatrix - %s", presetName && *presetName ? presetName : "(no preset)");
+			SetIfChanged(titleText, lastTitle, title);
+			UpdateStatus(status);
+			UpdateSummaries(walk);
+
+			// Toggles flip themselves when clicked, so each is put as the stage has it, which the click changed through the actions. The tabs are put as the panel has them
+			for (int32 i = 0; i < buttonCount; i++)
+			{
+				int32 buttonTab = TabOf(buttonActions[i]);
+				if (buttonTab >= 0)
+				{
+					buttons[i]->SetPressedNoCallback(buttonTab == (int32)selectedTab);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ModeLocomotion || buttonActions[i] == EAnimatrixAction::ModeFace)
+				{
+					buttons[i]->SetPressedNoCallback((buttonActions[i] == EAnimatrixAction::ModeFace) == (mode == EAnimatrixMode::Face));
+				}
+				else if (buttonActions[i] == EAnimatrixAction::FileMenu)
+				{
+					buttons[i]->SetPressedNoCallback(IsFileMenuOpen());
+				}
+				else if (IsToggleOrChoice(buttonActions[i]))
+				{
+					buttons[i]->SetPressedNoCallback(IsPressed(buttonActions[i], t));
+				}
+			}
+
+			UpdateSliders(t, walk);
+			UpdateHint();
+		}
+
+		void SetPanelCollapsed(bool isCollapsed) override
+		{
+			if (panel) panel->Panel().SetCollapsed(isCollapsed);
+			UpdateHint();
+		}
+
+		bool IsPanelCollapsed() const override
+		{
+			return panel ? panel->Panel().IsCollapsed() : true;
+		}
+
+		bool TryGetButtonCentre(EAnimatrixAction action, Vec2i& centre) const override
+		{
+			// Save is on more than one tab, so the button is the one on show
+			for (int32 i = 0; i < buttonCount; i++)
+			{
+				if (buttonActions[i] == action && IsOnShow(buttons[i]->Panel()))
+				{
+					GuiRect rect = buttons[i]->Panel().AbsRect();
+					if (rect.right <= rect.left || rect.bottom <= rect.top)
+					{
+						return false;
+					}
+
+					centre = Vec2i{ (rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2 };
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		static bool TryGetPointOnSlider(const SliderRow& row, float fraction, Vec2i& point)
+		{
+			if (!IsOnShow(row.slider->Panel()))
+			{
+				return false;
+			}
+
+			GuiRect rect = row.slider->Panel().AbsRect();
+			int32 slot = Width(rect) - 2 * SLIDER_SLOT_PADDING;
+			if (slot <= 0 || rect.bottom <= rect.top)
+			{
+				return false;
+			}
+
+			point = Vec2i{ rect.left + SLIDER_SLOT_PADDING + (int32)(clamp(fraction, 0.0f, 1.0f) * slot + 0.5f), (rect.top + rect.bottom) / 2 };
+			return true;
+		}
+
+		bool TryGetSliderPoint(EAnimatrixSetting setting, float fraction, Vec2i& point) const override
+		{
+			for (int32 i = 0; i < sliderCount; i++)
+			{
+				if (sliders[i].tuning == EWalkTuning::None && sliders[i].setting == setting)
+				{
+					return TryGetPointOnSlider(sliders[i], fraction, point);
+				}
+			}
+
+			return false;
+		}
+
+		bool TryGetTuningSliderPoint(EWalkTuning tuning, float fraction, Vec2i& point) const override
+		{
+			for (int32 i = 0; i < sliderCount; i++)
+			{
+				if (tuning != EWalkTuning::None && sliders[i].tuning == tuning)
+				{
+					return TryGetPointOnSlider(sliders[i], fraction, point);
+				}
+			}
+
+			return false;
+		}
+
+		bool IsOverPanel(Vec2i p) const override
+		{
+			// The toolbar and the open File menu are the panel's too, so a click there neither turns the view nor sculpts
+			if (toolbar && IsInside(toolbar->Panel().AbsRect(), p)) return true;
+			if (IsFileMenuOpen() && IsInside(fileMenu->Panel().AbsRect(), p)) return true;
+
+			if (!panel || panel->Panel().IsCollapsed())
+			{
+				return false;
+			}
+
+			return IsInside(panel->Panel().AbsRect(), p);
+		}
+
+		void GetLayout(Vec2i& span, GuiRect& panelRect) const override
+		{
+			span = screenSpan;
+			panelRect = panel ? panel->Panel().AbsRect() : GuiRect{ 0, 0, 0, 0 };
+		}
+	};
+}
+
+namespace Rococo::Animatrix
+{
+	IAnimatrixGui* CreateAnimatrixGui(Platform& platform, IAnimatrixActions& actions)
+	{
+		return new AnimatrixGui(platform, actions);
+	}
+}

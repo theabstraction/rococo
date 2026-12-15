@@ -122,6 +122,7 @@ struct DX11WindowBacking: IDX11WindowBacking, Windows::IWindow
 				DXGI_SWAP_CHAIN_DESC swapChainDesc = DX11::MakeSwapChainDescription(hWnd);
 
 				VALIDATEDX11(factory.CreateSwapChain(static_cast<ID3D11Device*>(&device), &swapChainDesc, &mainSwapChain));
+				NameDXGIObject(mainSwapChain, "Main swap chain");
 			}
 			else
 			{
@@ -139,6 +140,10 @@ struct DX11WindowBacking: IDX11WindowBacking, Windows::IWindow
 		char depthBufferName[40];
 		SecureFormat(depthBufferName, "hWnd_%llX_depth_%u", hWnd, windowIndex);
 
+		// The back buffer and its view are recreated on every resize, which is not per frame
+		NameDX11Object(backBuffer, "Main back buffer");
+		NameDX11Object(mainBackBufferView, "Main back buffer", "rtv");
+
 		if (!depthBufferId)
 		{
 			depthBufferId = textures.CreateDepthTarget(depthBufferName, newSpan.x, newSpan.y);
@@ -149,7 +154,7 @@ struct DX11WindowBacking: IDX11WindowBacking, Windows::IWindow
 			t.depthView->Release();
 			t.shaderView->Release();
 			t.texture->Release();
-			t = CreateDepthTarget(device, newSpan.x, newSpan.y);
+			t = CreateDepthTarget(device, newSpan.x, newSpan.y, depthBufferName);
 		}
 
 		screenSpan = newSpan;

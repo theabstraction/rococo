@@ -129,8 +129,8 @@ namespace Rococo::Strings
 		// Edge case - source may currently match the target
 		if (s != data->currentBuffer)
 		{
-			FreeHeapStringData(data);
-			data = &nullData;
+			// s may point into our current buffer, so copy it before the old data is released
+			HStringData* newData = &nullData;
 
 			if (s != nullptr && *s != 0)
 			{
@@ -138,11 +138,14 @@ namespace Rococo::Strings
 				char* a = (char*)stringAllocator->Allocate(sizeof(HStringData) + length + 1);
 				char* insertPos = a + sizeof(HStringData);
 				memcpy(insertPos, s, length + 1);
-				data = (HStringData*)a;
-				data->currentBuffer = insertPos;
-				data->length = length;
-				data->refCount = 1;
+				newData = (HStringData*)a;
+				newData->currentBuffer = insertPos;
+				newData->length = length;
+				newData->refCount = 1;
 			}
+
+			FreeHeapStringData(data);
+			data = newData;
 		}
 
 		return *this;

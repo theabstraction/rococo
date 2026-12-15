@@ -105,7 +105,13 @@ namespace Rococo
             virtual Compiler::AllocatorBinding* GetBinding() = 0;
             virtual void SetStringBuilderType(const Compiler::IStructure* typeFastStringBuilder) = 0;
             virtual const Compiler::IStructure* FastStringBuilderType() const = 0;
-            virtual Compiler::FastStringBuilder* CreateAndInitFields(int32 capacity) = 0;
+            // Creates a builder. Capacities of 64, 260 and 1024 use the pooled headers with inline buffers, anything else gets a heap header and buffer.
+            // If [isExpandable] the builder grows on append (up to 1GB); otherwise appends truncate or, with ThrowIfWouldTruncate, throw
+            virtual Compiler::FastStringBuilder* CreateAndInitFields(int32 capacity, bool isExpandable) = 0;
+
+            // Appends [length] chars of [text] (clamped to its nul terminator) using the builder's truncation or expansion rules. Returns the number of chars appended.
+            // Errors are raised through ss.ThrowFromNativeCodeF, so only call this from a native call
+            virtual int32 AppendToBuilder(IPublicScriptSystem& ss, Compiler::FastStringBuilder& sb, cstr text, int32 length) = 0;
         };
 
         IStringPool* NewStringPool();
@@ -374,7 +380,7 @@ namespace Rococo
             void CompileNullObjects();
             void CompileNextClosures();
             void CompileLocalFunctions();
-            void ComputeEnum(Sex::cr_sex sEnum);
+            void ComputeEnum(Sex::cr_sex sEnum, bool isFlags);
             void ComputeEnumsAndConstants();
             void CompileJITStubs();
             void CompileVTables();
@@ -428,12 +434,16 @@ namespace Rococo
         bool TryCompileAsMapNodeCall(CCompileEnvironment& ce, Sex::cr_sex s, cstr name, cstr methodName);
         bool TryCompileAsInlineMapAndReturnValue(CCompileEnvironment& ce, Sex::cr_sex s, cstr instance, cstr methodName, SexyVarType returnType, const Compiler::IStructure& instanceStruct, OUT SexyVarType& outputType);
 
-        void ConstructMemberByRef(CCompileEnvironment& ce, Sex::cr_sex args, int tempDepth, const Compiler::IStructure& type, int offset);
+        void ConstructMemberByRef(CCompileEnvironment& ce, Sex::cr_sex args, int registerIndexToRef, const Compiler::IStructure& type, int offset);
         SCRIPTEXPORT_API cstr GetTypeName(SexyVarType type);
 
-        SexyVarType GetAtomicValueAnyNumeric(CCompileEnvironment& ce, Sex::cr_sex parent, cstr id, int tempdepth);
+        SexyVarType GetAtomicValueAnyNumeric(CCompileEnvironment& ce, Sex::cr_sex parent, cstr id, int targetRegister);
         void AssignVariableToVariable(CCompileEnvironment& ce, Sex::cr_sex exceptionSource, cstr lhs, cstr rhs);
         CStringConstant* CreateStringConstant(CScript& script, int length, cstr s, const Sex::ISExpression* srcExpression);
+
+        // Parses text[0..length) as a value of the enum type: exactly one name, or for a flagger type a list of names delimited by commas and/or whitespace, ORed together
+        bool TryParseEnumText(const Compiler::IStructure& enumType, cstr text, int32 length, OUT int64& value);
+
         Compiler::IFunctionBuilder& DeclareFunctionForModule(Compiler::IModuleBuilder& module, Sex::cr_sex source, Compiler::FunctionPrototype& prototype);
         cstr GetContext(const CScript& script);
         const Sex::ISExpression* GetTryCatchExpression(CScript& script);
@@ -462,10 +472,14 @@ namespace Rococo
         Compiler::IFunctionBuilder& MustMatchFunction(Compiler::IModuleBuilder& module, Sex::cr_sex s, cstr name);
         Compiler::IInterfaceBuilder* MatchInterface(Sex::cr_sex typeExpr, Compiler::IModuleBuilder& module);
         Compiler::IStructureBuilder* MatchStructure(Sex::cr_sex typeExpr, Compiler::IModuleBuilder& module);
+        Compiler::IStructureBuilder* MatchStructure(Sex::cr_sex typeExpr, cstr type, Compiler::IModuleBuilder& module);
         Compiler::IFunctionBuilder* MatchFunction(Sex::cr_sex nameExpr, Compiler::IModuleBuilder& module);
 
         bool TryCompileAssignArchetype(CCompileEnvironment& ce, Sex::cr_sex s, const Compiler::IStructure& elementType, bool allowClosures);
         bool TryCompileArithmeticExpression(CCompileEnvironment& ce, Sex::cr_sex s, bool expected, SexyVarType type);
+        bool TryCompileEnumArithmeticExpression(CCompileEnvironment& ce, Sex::cr_sex s, const Compiler::IStructure& targetType);
+        void CompileEnumOperand(CCompileEnvironment& ce, Sex::cr_sex s, const Compiler::IStructure& enumType);
+        bool TryCompileEnumConstantAsInteger(CCompileEnvironment& ce, Sex::cr_sex s, SexyVarType targetType, VM::DINDEX targetReg);
 
         void CompileFunctionCallAndReturnValue(CCompileEnvironment& ce, Sex::cr_sex s, Compiler::IFunction& callee, SexyVarType returnType, const Compiler::IArchetype* returnArchetype, const Compiler::IStructure* returnTypeStruct);
         Compiler::IProgramObject& GetProgramObject(CScript& script);
@@ -623,6 +637,7 @@ namespace Rococo
         void AddArgVariable(cstr desc, CCompileEnvironment& ce, const Compiler::IStructure& type);
         void AddVariable(CCompileEnvironment& ce, const Compiler::NameString& ns, const Compiler::TypeString& ts);
         int PushInputs(CCompileEnvironment& ce, Sex::cr_sex s, const Compiler::IArchetype& callee, bool isImplicitInput, int firstArgIndex);
+        int PushInputs(CCompileEnvironment& ce, Sex::cr_sex s, const Compiler::IArchetype& callee, int firstIndex, int numberOfInputs);
         int CompileInstancePointerArg(CCompileEnvironment& ce, cstr classInstance);
         void AppendFunctionCallAssembly(CCompileEnvironment& ce, const Compiler::IFunction& callee);
         void RepairStack(CCompileEnvironment& ce, Sex::cr_sex s, const Compiler::IArchetype& callee, int extraArgs = 0);

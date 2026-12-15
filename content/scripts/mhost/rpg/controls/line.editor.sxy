@@ -153,9 +153,9 @@
 	(Int32 txColour = (GetTextColourAtRectUnderCursor this.outerRect g this.isEnabled))
 	
 	(if (this.hasFocus and this.isEnabled)
-		(g.DrawTextWithCaret this.innerRect (#AlignmentFlagsLeft) this.text this.fontIndex txColour this.outerRect caretPos)
+		(g.DrawTextWithCaret this.innerRect .Left this.text this.fontIndex txColour this.outerRect caretPos)
 	else
-		(g.DrawClippedText this.innerRect (#AlignmentFlagsLeft) this.text this.fontIndex txColour this.outerRect)
+		(g.DrawClippedText this.innerRect .Left this.text this.fontIndex txColour this.outerRect)
 	)
 	
 	(Vec2 cursorPos)

@@ -58,6 +58,58 @@
 	(Int32 downKey = (keyboard.GetVKeyFromName "S")) 
 	(Int32 guiToggleKey = (keyboard.GetVKeyFromName "F1"))
 	(Int32 lockViewKey = (keyboard.GetVKeyFromName "L"))
+	(Sys.Type.IString toggleDanceKeyName = T3D.Config.Dolls.ToggleDanceKeyName)
+	(Int32 toggleAmbientOcclusionKey = (keyboard.GetVKeyFromName "F2"))	
+	(Int32 toggleDanceKey = (keyboard.GetVKeyFromName toggleDanceKeyName))
+	// The AO debug view was on F3, which is now the bloom key
+	(Int32 toggleAmbientOcclusionDebugKey = (keyboard.GetVKeyFromName "F4"))
+	// Turns the bloom on and off, see World.ToggleBloom and T3D.Config.PostProcess in t3d_config.sxy
+	(Int32 toggleBloomKey = (keyboard.GetVKeyFromName "F3"))
+	// Switches night mode, lit only by spotlights, on and off, see World.ToggleNight and T3D.Config.Lights in t3d_config.sxy
+	(Sys.Type.IString toggleNightKeyName = T3D.Config.Lights.NightKeyName)
+	(Int32 toggleNightKey = (keyboard.GetVKeyFromName toggleNightKeyName))
+	// Turns the volumetric fog and light shafts on and off, see World.ToggleFog and T3D.Config.Fog in t3d_config.sxy
+	(Sys.Type.IString toggleFogKeyName = T3D.Config.Fog.FogKeyName)
+	(Int32 toggleFogKey = (keyboard.GetVKeyFromName toggleFogKeyName))
+	// Cycles the anti-aliasing, None, FXAA and SMAA, see World.CycleAntiAliasing and T3D.Config.AntiAliasing in t3d_config.sxy
+	(Sys.Type.IString cycleAntiAliasingKeyName = T3D.Config.AntiAliasing.AntiAliasingKeyName)
+	(Int32 cycleAntiAliasingKey = (keyboard.GetVKeyFromName cycleAntiAliasingKeyName))
+	// Cycles the radius of the shadow filter, 0 to 3, see World.CycleShadowFilter and T3D.Config.Shadows in t3d_config.sxy
+	(Sys.Type.IString cycleShadowFilterKeyName = T3D.Config.Shadows.ShadowKeyName)
+	(Int32 cycleShadowFilterKey = (keyboard.GetVKeyFromName cycleShadowFilterKeyName))
+	// Toggles the 3D render scale between Full and Half of the screen, see World.ToggleRenderScale and T3D.Config.RenderScale in t3d_config.sxy
+	(Sys.Type.IString toggleRenderScaleKeyName = T3D.Config.RenderScale.RenderScaleKeyName)
+	(Int32 toggleRenderScaleKey = (keyboard.GetVKeyFromName toggleRenderScaleKeyName))
+	// Sets off the GPU particle explosion again, see World.Explode and T3D.Config.Particles in t3d_config.sxy
+	(Sys.Type.IString explosionKeyName = T3D.Config.Particles.ExplosionKeyName)
+	(Int32 explosionKey = (keyboard.GetVKeyFromName explosionKeyName))
+
+	// ShowMarySueIK: F10 foot IK, F12 look-at, J the step height, K freezing the target. See T3D.Config.IK in t3d_config.sxy
+	(Sys.Type.IString ikFootKeyName = T3D.Config.IK.FootIKKeyName)
+	(Int32 ikFootKey = (keyboard.GetVKeyFromName ikFootKeyName))
+	(Sys.Type.IString ikLookAtKeyName = T3D.Config.IK.LookAtKeyName)
+	(Int32 ikLookAtKey = (keyboard.GetVKeyFromName ikLookAtKeyName))
+	(Sys.Type.IString ikStepKeyName = T3D.Config.IK.StepKeyName)
+	(Int32 ikStepKey = (keyboard.GetVKeyFromName ikStepKeyName))
+	(Sys.Type.IString ikFreezeKeyName = T3D.Config.IK.FreezeTargetKeyName)
+	(Int32 ikFreezeKey = (keyboard.GetVKeyFromName ikFreezeKeyName))
+	// H switches MarySue between the disco dance and her bind pose
+	(Sys.Type.IString ikDanceKeyName = T3D.Config.IK.DanceKeyName)
+	(Int32 ikDanceKey = (keyboard.GetVKeyFromName ikDanceKeyName))
+	// G holds her right hand on the pole or lets it go
+	(Sys.Type.IString ikGripKeyName = T3D.Config.IK.GripKeyName)
+	(Int32 ikGripKey = (keyboard.GetVKeyFromName ikGripKeyName))
+	// B gives her the staff or puts it down, N shifts it between her left hand and both hands
+	(Sys.Type.IString ikStaffKeyName = T3D.Config.IK.StaffKeyName)
+	(Int32 ikStaffKey = (keyboard.GetVKeyFromName ikStaffKeyName))
+	(Sys.Type.IString ikStaffTwoHandedKeyName = T3D.Config.IK.StaffTwoHandedKeyName)
+	(Int32 ikStaffTwoHandedKey = (keyboard.GetVKeyFromName ikStaffTwoHandedKeyName))
+	// P sets her walking to and fro by the procedural gait (T3D.Walk), and stops her
+	(Sys.Type.IString ikWalkKeyName = T3D.Config.Walk.WalkKeyName)
+	(Int32 ikWalkKey = (keyboard.GetVKeyFromName ikWalkKeyName))
+	// M cycles her walk through walking, running, strafing and backpedalling
+	(Sys.Type.IString ikWalkModeKeyName = T3D.Config.Walk.WalkModeKeyName)
+	(Int32 ikWalkModeKey = (keyboard.GetVKeyFromName ikWalkModeKeyName))
 	
 	(this.engine.SetGUIToggleKey guiToggleKey)
 	
@@ -70,6 +122,10 @@
 	(IGuiOverlay guiOverlay (MHost.GuiOverlay))
 	
 	(KeyState keys)
+	
+	(IRendererConfig rc (RendererConfig))
+	
+	(EAmbientOcclusionMode nextAOmode = .Off)
 	
 	(while this.engine.IsRunning	
 		(if (not this.engine.IsAppModal)
@@ -102,21 +158,115 @@
 			(if ((keyEvent.virtualKeyCode == lockViewKey) and keyEvent.isUp)
 				(this.isViewLocked = (not this.isViewLocked))
 			)
+			
+			// To add another key: look up its vkey above with keyboard.GetVKeyFromName, and test for it here, as for the keys above
+			(if ((keyEvent.virtualKeyCode == toggleDanceKey) and keyEvent.isUp)
+				(this.world.ToggleDancerAnimation)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == toggleBloomKey) and keyEvent.isUp)
+				(this.world.ToggleBloom)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == toggleNightKey) and keyEvent.isUp)
+				(this.world.ToggleNight)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == toggleFogKey) and keyEvent.isUp)
+				(this.world.ToggleFog)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == cycleAntiAliasingKey) and keyEvent.isUp)
+				(this.world.CycleAntiAliasing)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == cycleShadowFilterKey) and keyEvent.isUp)
+				(this.world.CycleShadowFilter)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == toggleRenderScaleKey) and keyEvent.isUp)
+				(this.world.ToggleRenderScale)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == explosionKey) and keyEvent.isUp)
+				(this.world.Explode)
+			)
+
+			// ShowMarySueIK keys. In the usual t3d scene these do nothing
+			(if ((keyEvent.virtualKeyCode == ikFootKey) and keyEvent.isUp)
+				(this.world.ToggleIKFeet)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == ikLookAtKey) and keyEvent.isUp)
+				(this.world.ToggleIKLookAt)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == ikStepKey) and keyEvent.isUp)
+				(this.world.CycleIKStep)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == ikFreezeKey) and keyEvent.isUp)
+				(this.world.ToggleIKTargetFrozen)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == ikDanceKey) and keyEvent.isUp)
+				(this.world.ToggleIKDance)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == ikGripKey) and keyEvent.isUp)
+				(this.world.ToggleIKGrip)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == ikStaffKey) and keyEvent.isUp)
+				(this.world.ToggleIKStaff)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == ikStaffTwoHandedKey) and keyEvent.isUp)
+				(this.world.ToggleIKStaffTwoHanded)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == ikWalkKey) and keyEvent.isUp)
+				(this.world.ToggleIKWalk)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == ikWalkModeKey) and keyEvent.isUp)
+				(this.world.CycleIKWalkMode)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == toggleAmbientOcclusionDebugKey) and keyEvent.isUp)
+				(if (nextAOmode == .Debug)
+					(nextAOmode = .On)
+				else
+					(nextAOmode = .Debug)
+				)
+
+				(rc.SetAmbientOcclusionMode nextAOmode)
+			)
+			
+			(if ((keyEvent.virtualKeyCode == toggleAmbientOcclusionKey) and keyEvent.isUp)
+				(if (nextAOmode == .Off)
+					(nextAOmode = .On)
+				else
+					(nextAOmode = .Off)
+				)
+
+				(rc.SetAmbientOcclusionMode nextAOmode)
+			)
 		)
 		
 		(while (this.engine.GetNextMouseEvent mouseEvent)
-			(if (Sys.Maths.I32.HasFlags mouseEvent.buttons (#EvMouseFlagsRUp))
+			(if (mouseEvent.buttons & EvMouseFlags@RUp)
 				(this.isViewLocked = (not this.isViewLocked))
 			)
 		)
 		
 		(while (guiOverlay.GetNextGuiEvent guiEvent)
-			(if (guiEvent.eventId == (#EvIdGRisMadeVisible))
+			(if (guiEvent.eventId == .GRisMadeVisible)
 				(this.overlayHandler.BuildMenus)
 				(continue)
 			)
 			
-			(if (guiEvent.eventId == (#EvIdOverlayButtonClick))
+			(if (guiEvent.eventId == .OverlayButtonClick)
 				(eventString.Clear)
 				(guiOverlay.AppendEventString eventString guiEvent)
 				(T3D.Gui.ButtonArgs buttonArgs = 0)
@@ -124,15 +274,14 @@
 				(continue)
 			)
 			
-			(if (guiEvent.eventId == (#EvIdLogMessage))
+			(if (guiEvent.eventId == .LogMessage)
 				(eventString.Clear)
 				(guiOverlay.AppendEventString eventString guiEvent)
 				(this.world.Log eventString)
 			)
 		)
 		
-		(Vec2 mouseDelta)
-		(this.engine.GetNextMouseDelta mouseDelta)
+		(Vec2 mouseDelta = this.engine.GetNextMouseDelta)
 
 		(if ((not this.isViewLocked) and (not this.engine.IsAppModal))
 			(if ((mouseDelta.x != 0) or (mouseDelta.y != 0))

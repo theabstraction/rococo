@@ -1,0 +1,20 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="18.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.animation.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.binary.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.cache.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.filter.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.ik.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.portfolio.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.sampling.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.skinning.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.texturing.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.walk.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.reach.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\..\source\rococo\rococo.dolls\rococo.dolls.cache.h" />
+  </ItemGroup>
+</Project>

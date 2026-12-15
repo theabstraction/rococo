@@ -1,8 +1,11 @@
 #include "dx11.renderer.h"
 #include <rococo.fonts.hq.h>
 #include <rococo.imaging.h>
+#include <rococo.strings.h>
 #include <vector>
 #include <array>
+#include <algorithm>
+#include <math.h>
 
 using namespace Rococo;
 using namespace Rococo::Strings;
@@ -64,19 +67,16 @@ namespace ANON
 			Rprimed = R;
 			tPrimed = { 0,0,1.0f,1.0f };
 
-			Rprimed.left = R.left;
+			// Each clipped edge moves its texture coordinate by the same fraction of the glyph, so the glyph is cropped rather than squashed into the clipped rect
 			if (Rprimed.left < clipRect.left)
 			{
 				Rprimed.left = clipRect.left;
 				tPrimed.left = (Rprimed.left - R.left) / Width(R);
 			}
-			
+
 			if (Rprimed.top < clipRect.top)
 			{
 				Rprimed.top = clipRect.top;
-			}
-			else
-			{
 				tPrimed.top = (Rprimed.top - R.top) / Height(R);
 			}
 
@@ -85,13 +85,10 @@ namespace ANON
 				Rprimed.right = clipRect.right;
 				tPrimed.right = (Rprimed.right - R.left) / Width(R);
 			}
-			
+
 			if (Rprimed.bottom > clipRect.bottom)
 			{
 				Rprimed.bottom = clipRect.bottom;
-			}
-			else
-			{
 				tPrimed.bottom = (Rprimed.bottom - R.top) / Height(R);
 			}
 		}
@@ -161,45 +158,64 @@ namespace Rococo::DX11
 		IDX11BitmapArray* array;
 	};
 
+	// Windows font face names are case insensitive, and a null name means the default face, as it does for an empty name
+	static bool AreFontNamesEquivalent(cstr a, cstr b)
+	{
+		return EqI(a ? a : "", b ? b : "");
+	}
+
 	bool operator == (const Fonts::FontSpec& a, const Fonts::FontSpec& b)
 	{
 		return
-			Eq(a.fontName, b.fontName) &&
+			AreFontNamesEquivalent(a.fontName, b.fontName) &&
 			a.height == b.height &&
 			a.italic == b.italic &&
 			a.weight == b.weight;
 	}
 
-	DX11::OSFont DuplicateScaled(DX11::OSFont& font, float zoomLevel, ID3D11Device& device, ID3D11DeviceContext& activeDC)
+	// Scales a font height, which may be negative to select by character height, rounding to the nearest pixel
+	static int32 ScaleFontHeight(int32 height, float zoomLevel)
+	{
+		float scaledHeight = (float)height * zoomLevel;
+		return (int32)(scaledHeight < 0 ? scaledHeight - 0.5f : scaledHeight + 0.5f);
+	}
+
+	// Creates a copy of the font at the zoom level, with the extra glyphs, if any, added to its glyph set
+	DX11::OSFont DuplicateScaled(DX11::OSFont& font, float zoomLevel, ID3D11Device& device, ID3D11DeviceContext& activeDC, const std::vector<char32_t>* extraGlyphs = nullptr)
 	{
 		struct ANON : IEventCallback<const GlyphDesc>, IArrayFontSet
 		{
-			std::vector<GlyphDesc> newGlyphs;
+			std::vector<char32_t> newGlyphs;
 
 			void OnEvent(const GlyphDesc& src) override
 			{
-				newGlyphs.push_back(src);
+				newGlyphs.push_back(src.charCode);
 			}
 
 			void Populate(IFontGlyphBuilder& builder)
 			{
-				for (auto& g : newGlyphs)
+				// Copy every glyph of the source font, not just ASCII 32 to 127, so a zoom keeps the extra characters an application added, including those beyond the Basic Multilingual Plane
+				for (char32_t g : newGlyphs)
 				{
-					if (g.charCode >= 32 && g.charCode < 128)
-					{
-						builder.AddGlyph((unsigned char) g.charCode);
-					}
+					builder.AddCodePoint(g);
 				}
 			}
 		} glyphBuilder;
 
 		font.arrayFont->ForEachGlyph(glyphBuilder);
 
+		if (extraGlyphs)
+		{
+			glyphBuilder.newGlyphs.insert(glyphBuilder.newGlyphs.end(), extraGlyphs->begin(), extraGlyphs->end());
+		}
+
 		FontSpec newSpec = font.spec;
-		newSpec.height = (int)(font.spec.height * zoomLevel);
+		newSpec.height = ScaleFontHeight(font.spec.height, zoomLevel);
 		AutoFree<IArrayFontSupervisor> newFont = CreateOSFont(glyphBuilder, newSpec);
 
-		AutoFree<IDX11BitmapArray> new_array2D = CreateDX11BitmapArray(device, activeDC);
+		char arrayName[128];
+		SafeFormat(arrayName, "HQ font %s height %d", font.spec.fontName ? font.spec.fontName : "default", newSpec.height);
+		AutoFree<IDX11BitmapArray> new_array2D = CreateDX11BitmapArray(device, activeDC, false, arrayName);
 		OSFont osFont{ newFont, font.spec, font.spec.fontName, new_array2D };
 		
 		struct : IEventCallback<const Fonts::GlyphDesc>
@@ -267,7 +283,7 @@ namespace Rococo::DX11
 				return defautlSysId;
 			}
 
-			if (id.value >= 0 && id.value <= (int)sysFonts.size())
+			if (id.value >= 0 && id.value < (int)sysFonts.size())
 			{
 				return sysFonts[id.value];
 			}
@@ -315,8 +331,14 @@ namespace Rococo::DX11
 				i++;
 			}
 
-			Fonts::IArrayFontSupervisor* new_Font = Fonts::CreateOSFont(glyphs, spec);
-			IDX11BitmapArray* new_array2D = CreateDX11BitmapArray(device, *activeDC);
+			// The cache keeps the unscaled spec, but the glyphs are rendered at the current zoom level, as SetZoomLevel does for the fonts that already exist
+			FontSpec scaledSpec = spec;
+			scaledSpec.height = ScaleFontHeight(spec.height, zoomLevel);
+
+			Fonts::IArrayFontSupervisor* new_Font = Fonts::CreateOSFont(glyphs, scaledSpec);
+			char arrayName[128];
+			SafeFormat(arrayName, "HQ font %s height %d", spec.fontName ? spec.fontName : "default", scaledSpec.height);
+			IDX11BitmapArray* new_array2D = CreateDX11BitmapArray(device, *activeDC, false, arrayName);
 			OSFont osFont{ new_Font, spec, spec.fontName, new_array2D };
 			osFont.spec.fontName = osFont.fontFamily;
 			osFonts.push_back(osFont); // osFonts manages lifetime, so we can release our references
@@ -352,6 +374,73 @@ namespace Rococo::DX11
 			return ID_FONT{ i + ID_FONT_OSFONT_OFFSET };
 		}
 
+		// A texture array has at most D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION (2048) slices, and each glyph takes one
+		static constexpr int32 MAX_GLYPHS_PER_FONT = 2048;
+
+		std::vector<char32_t> missingGlyphs;
+
+		void EnsureGlyphs(ID_FONT rawId, const fstring& text) override
+		{
+			if (text.buffer == nullptr || text.length <= 0 || activeDC == nullptr)
+			{
+				return;
+			}
+
+			ID_FONT id = NormalizeFontId(rawId);
+			int32 index = id.value - ID_FONT_OSFONT_OFFSET;
+			if (index < 0 || index >= (int32)osFonts.size())
+			{
+				return;
+			}
+
+			auto& osFont = osFonts[(size_t)index];
+
+			int32 room = MAX_GLYPHS_PER_FONT - osFont.arrayFont->NumberOfGlyphs();
+			if (room <= 0)
+			{
+				// The font is full, so the code points it lacks keep the default glyph
+				return;
+			}
+
+			missingGlyphs.clear();
+
+			const char* end = text.buffer + text.length;
+			for (const char* p = text.buffer; p < end; )
+			{
+				char32_t codePoint = ReadUTF8CodePoint(p, end);
+
+				// Control characters have no glyph to show
+				if (codePoint < 0x20 || (codePoint >= 0x7F && codePoint <= 0x9F))
+				{
+					continue;
+				}
+
+				if (osFont.arrayFont->HasGlyph(codePoint) || std::find(missingGlyphs.begin(), missingGlyphs.end(), codePoint) != missingGlyphs.end())
+				{
+					continue;
+				}
+
+				if ((int32)missingGlyphs.size() >= room)
+				{
+					break;
+				}
+
+				missingGlyphs.push_back(codePoint);
+			}
+
+			if (missingGlyphs.empty())
+			{
+				return;
+			}
+
+			// Rebuild the font at the current zoom with the new glyphs. The font id and the cached spec are unchanged, so every user of the font sees the new glyphs
+			DX11::OSFont replacement = DuplicateScaled(osFont, zoomLevel, device, *activeDC, &missingGlyphs);
+			osFont.array->Free();
+			osFont.arrayFont->Free();
+			osFont.array = replacement.array;
+			osFont.arrayFont = replacement.arrayFont;
+		}
+
 		Vec2i EvalSpan(ID_FONT rawId, const fstring& text) const override
 		{
 			ID_FONT id = NormalizeFontId(rawId);
@@ -377,6 +466,7 @@ namespace Rococo::DX11
 			{
 				Vec2 span { 0, 0 };
 				cstr text = nullptr;
+				int32 length = 0;
 				Vec2 startPos{ 0,0 };
 				GuiRectf lastRect = { 0,0,0,0 };
 
@@ -384,16 +474,20 @@ namespace Rococo::DX11
 				{
 					builder.SetCursor(startPos);
 
-					for (const char* p = text; *p != 0; p++)
+					// The text is UTF-8 and need not be null terminated, so decode code points up to its length
+					const char* end = text + length;
+					for (const char* p = text; p < end; )
 					{
-						builder.Write(*p, &lastRect);
+						char32_t codePoint = ReadUTF8CodePoint(p, end);
+						builder.Write(codePoint, &lastRect);
 						span.x = max(lastRect.right, span.x);
 						span.y = max(-lastRect.top, span.y);
 					}
 				}
 			} job;
 
-			job.text = text;
+			job.text = text.buffer;
+			job.length = text.buffer ? text.length : 0;
 
 			job.Render(builder);
 
@@ -464,8 +558,21 @@ namespace Rococo::DX11
 
 		float zoomLevel = 1.0f;
 
+		static constexpr float MIN_ZOOM_LEVEL = 0.25f;
+		static constexpr float MAX_ZOOM_LEVEL = 16.0f;
+
 		void SetZoomLevel(float zoomLevel) override
 		{
+			// A zero, negative or NaN zoom would create empty or inverted fonts, and a huge zoom huge glyph bitmaps for every font
+			if (!(zoomLevel >= MIN_ZOOM_LEVEL))
+			{
+				zoomLevel = MIN_ZOOM_LEVEL;
+			}
+			else if (zoomLevel > MAX_ZOOM_LEVEL)
+			{
+				zoomLevel = MAX_ZOOM_LEVEL;
+			}
+
 			if (this->zoomLevel != zoomLevel && activeDC)
 			{
 				this->zoomLevel = zoomLevel;

@@ -1,0 +1,585 @@
+// headless-frames: 700
+// headless-expect: exit 0
+// headless-expect: frames == N
+// headless-expect: bonePalettes > 0
+// headless-expect: output "Staff test: passed"
+// Doll bone sockets and two handed props: the Body of the doll of T3D.Config.Dolls (MarySue today) takes a staff made by the rod tesselator (MakeStaff) in the hand of T3D.Config.IK.StaffArmBones (IDollHouse.AttachToDollHand),
+// swings it with that arm (StaffSwingPose), then shifts to holding it with both hands, her other arm (T3D.Config.IK.GripBones) reaching for the lower grip of the staff (IDollHouse.SetLimbTargetOnProp, SetLimbEndOrientationOnProp), and back to one hand.
+// Checks: the staff mesh has the length and girth asked for; every frame the staff is where the socket on the posed hand bone puts it (no drift) and moves through a real arc; with the swinging arm settled its grip is on the swing path;
+// the second hand eases onto the lower grip (its weight rising every frame), then stays locked to it to a few millimetres while the staff swings, palm towards the shaft, with the fingers of both hands curled (GetIKReport.fingersCurled);
+// then eases off (its weight falling every frame) and lets go. A failed check throws, which ends mhost with a non-zero exit code. doll.staff.error.sxy checks that a bad bone name throws. No C++ knows the doll's bone names
+
+(' #import (mhost "MHost"))
+
+(' #include
+	"!scripts/mhost/headless/headless.common.sxy"
+	"!scripts/mhost/t3d/t3d_config.sxy"
+	"!scripts/mhost/t3d/objects/t3d.objects.assorted.sxy"
+)
+
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys)
+(using Sys.Maths)
+(using Sys.Type)
+
+(using MPlat)
+(using MHost)
+(using MHost.OS)
+
+(using Rococo)
+(using Rococo.Components.Body)
+(using Rococo.Graphics)
+(using Rococo.Entities)
+(using Rococo.ECS)
+
+(using T3D)
+(using T3D.Objects)
+(using Headless)
+
+(namespace StaffTest)
+
+(function StaffAbs (Float32 x) -> (Float32 y):
+	(if (x < 0) (y = (0 - x)) else (y = x))
+)
+
+// A point in the space of a bone put into the world by the bone's posed world transform
+(function StaffBonePoint (Rococo.Dolls.IDollHouse dolls)(ROID id)(IString boneName)(Vec3 localPoint)(Vec3 world) -> :
+	(Matrix4x4 m)
+	(Bool found = (dolls.GetBoneWorld id boneName m))
+	(Check found "Staff test: a bone was not found")
+	(world.x = ((m.r0.x * localPoint.x) + ((m.r0.y * localPoint.y) + ((m.r0.z * localPoint.z) + m.r0.w))))
+	(world.y = ((m.r1.x * localPoint.x) + ((m.r1.y * localPoint.y) + ((m.r1.z * localPoint.z) + m.r1.w))))
+	(world.z = ((m.r2.x * localPoint.x) + ((m.r2.y * localPoint.y) + ((m.r2.z * localPoint.z) + m.r2.w))))
+)
+
+// A direction in the space of a bone put into the world, unit length
+(function StaffBoneDirection (Rococo.Dolls.IDollHouse dolls)(ROID id)(IString boneName)(Vec3 localPoint)(Vec3 world) -> :
+	(Matrix4x4 m)
+	(Bool found = (dolls.GetBoneWorld id boneName m))
+	(Check found "Staff test: a bone was not found")
+	(world.x = ((m.r0.x * localPoint.x) + ((m.r0.y * localPoint.y) + (m.r0.z * localPoint.z))))
+	(world.y = ((m.r1.x * localPoint.x) + ((m.r1.y * localPoint.y) + (m.r1.z * localPoint.z))))
+	(world.z = ((m.r2.x * localPoint.x) + ((m.r2.y * localPoint.y) + (m.r2.z * localPoint.z))))
+	(Sys.Geometry.F32.Normalize world)
+)
+
+// The angle between two unit vectors, degrees
+(function StaffAngle (Vec3 a)(Vec3 b) -> (Float32 degrees):
+	(Float32 d = (Sys.Geometry.F32.Dot a b))
+	(d = (Sys.Maths.F32.Clamp d -1 1))
+	(Float32 radians = (Sys.Maths.F32.ArcCos d))
+	(degrees = (radians * 57.2957795))
+)
+
+(alias StaffAbs StaffTest.StaffAbs)
+(alias StaffBonePoint StaffTest.StaffBonePoint)
+(alias StaffBoneDirection StaffTest.StaffBoneDirection)
+(alias StaffAngle StaffTest.StaffAngle)
+
+(class DollStaffScenario
+	(implements Headless.IScenario)
+	(IEngine engine)
+	(Rococo.Dolls.IDollHouse dolls)
+	(ROID bodyId)
+	(ROID staffId)
+	(Vec3 eye)
+	(Vec3 forward)
+	(Vec3 shoulderOffset)   // the shoulder of the swinging arm relative to T3D.Config.IK.StaffSwingCentreBone at the bind pose, world
+	(Vec3 hand)             // where the swing puts the grip of the staff this frame, world
+	(Vec3 rightOffset)      // the point of the second hand put on the lower grip, in its bone's space
+	(Float32 swingTime)
+	(Int32 phase)           // 1 one handed, 2 easing on, 3 two handed, 4 easing off, 5 done
+	(Int32 phaseFrames)
+	(Float32 lastWeight)
+	(Float32 worstDrift)    // metres, the staff from its socket on the hand bone
+	(Float32 worstAxisDrift) // degrees, the staff's +Z from the socket's
+	(Float32 worstOneHand)  // metres, the staff grip from the swing path once settled
+	(Int32 oneHandSamples)
+	(Float32 worstLock)     // metres, the second hand's grip point from the lower grip, two handed
+	(Float32 worstPalm)     // degrees, the second palm from facing the shaft, two handed
+	(Int32 lockSamples)
+	(Int32 leastCurled)     // the fewest fingers curled over the two handed frames
+	(Float32 easeOnStart)   // metres, the second hand from the lower grip as it starts to ease on
+	(Float32 easeOnEnd)
+	(Float32 easeOffEnd)
+	(Int32 easeOnFrames)
+	(Int32 easeOffFrames)
+	(Float32 minTipZ)       // the arc of the tip of the staff, world
+	(Float32 maxTipZ)
+	(Vec3 firstTip)         // the staff direction at the first frame, and the largest angle from it over the swing
+	(Float32 arcDegrees)
+	(Vec3 firstGrip)
+	(Float32 gripTravel)
+	(Float32 secondGap)      // the results of MeasureSecondHandGap and MeasureSecondPalmAngle. A method with an output was not found when called on this
+	(Float32 secondPalm)
+)
+
+(method DollStaffScenario.Construct (IEngine engine)(Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(ROID staffId)(Vec3 forward)(Vec3 shoulderOffset)(Vec3 rightOffset) :
+	(this.engine = engine)
+	(this.dolls = dolls)
+	(this.bodyId = bodyId)
+	(this.staffId = staffId)
+	(this.eye = 0 0 2.0)
+	(this.forward = forward)
+	(this.shoulderOffset = shoulderOffset)
+	(this.rightOffset = rightOffset)
+	(this.swingTime = 0)
+	(this.phase = 1)
+	(this.phaseFrames = 0)
+	(this.lastWeight = 0)
+	(this.worstDrift = 0)
+	(this.worstAxisDrift = 0)
+	(this.worstOneHand = 0)
+	(this.oneHandSamples = 0)
+	(this.worstLock = 0)
+	(this.worstPalm = 0)
+	(this.lockSamples = 0)
+	(this.leastCurled = 100)
+	(this.easeOnFrames = 0)
+	(this.easeOffFrames = 0)
+	(this.minTipZ = 100)
+	(this.maxTipZ = -100)
+	(this.arcDegrees = 0)
+	(this.gripTravel = 0)
+)
+
+// Moves the staff arm along the swing for this frame, and with both hands the second hand's elbow pole
+(method DollStaffScenario.Swing (Float32 twoHanded) -> :
+	(IString centreBone = T3D.Config.IK.StaffSwingCentreBone)
+	(Vec3 zero = 0 0 0)
+	(Vec3 centre)
+	(StaffBonePoint this.dolls this.bodyId centreBone zero centre)
+	(Float32 sx = (centre.x + this.shoulderOffset.x))
+	(Float32 sy = (centre.y + this.shoulderOffset.y))
+	(Float32 sz = (centre.z + this.shoulderOffset.z))
+	(Vec3 shoulder = sx sy sz)
+	
+	(Vec3 hand)
+	(Vec3 tip)
+	(Vec3 fingers)
+	(Vec3 palm)
+	(StaffSwingPose this.swingTime twoHanded shoulder this.forward hand tip fingers palm)
+	(this.hand = hand)
+	
+	// The elbow aims out to her left (against palm, which faces her right) and down
+	(Float32 outwards = T3D.Config.IK.StaffElbowOutwards)
+	(Float32 down = T3D.Config.IK.StaffElbowDown)
+	(Float32 px = (hand.x - (outwards * palm.x)))
+	(Float32 py = (hand.y - (outwards * palm.y)))
+	(Float32 pz = (hand.z - down))
+	(Vec3 pole = px py pz)
+	(IString arm = T3D.Config.IK.StaffArmBones)
+	(this.dolls.SetLimbTarget this.bodyId arm hand pole 1)
+	(this.dolls.SetLimbEndOrientation this.bodyId arm fingers palm 1)
+)
+
+// The second hand: reach for the lower grip of the staff, its pole out to her right and below the grip
+(method DollStaffScenario.HoldWithBothHands -> :
+	(Float32 gripZ = T3D.Config.IK.StaffRightGripZ)
+	(Vec3 grip = 0 0 gripZ)
+	(Vec3 gripWorld)
+	(this.dolls.GetPropPointWorld this.staffId grip gripWorld)
+	(Float32 outwards = T3D.Config.IK.StaffElbowOutwards)
+	(Float32 down = T3D.Config.IK.StaffElbowDown)
+	(Float32 rx = this.forward.y)
+	(Float32 ry = (0 - this.forward.x))
+	(Float32 px = (gripWorld.x + (outwards * rx)))
+	(Float32 py = (gripWorld.y + (outwards * ry)))
+	(Float32 pz = (gripWorld.z - down))
+	(Vec3 pole = px py pz)
+	(IString arm = T3D.Config.IK.GripBones)
+	(this.dolls.SetLimbTargetOnProp this.bodyId arm this.staffId grip pole 1)
+	(Vec3 fingers)
+	(T3D.Config.IK.StaffRightFingers fingers)
+	(Vec3 palm)
+	(T3D.Config.IK.StaffRightPalm palm)
+	(this.dolls.SetLimbEndOrientationOnProp this.bodyId arm this.staffId fingers palm 1)
+)
+
+// Sets secondGap: the distance of the second hand's grip point from the lower grip of the staff, metres
+(method DollStaffScenario.MeasureSecondHandGap -> :
+	(IString handBone = T3D.Config.IK.GripHandBone)
+	(Vec3 point)
+	(StaffBonePoint this.dolls this.bodyId handBone this.rightOffset point)
+	(Float32 gripZ = T3D.Config.IK.StaffRightGripZ)
+	(Vec3 grip = 0 0 gripZ)
+	(Vec3 gripWorld)
+	(this.dolls.GetPropPointWorld this.staffId grip gripWorld)
+	(this.secondGap = (Sys.Geometry.F32.Distance point gripWorld))
+)
+
+// Sets secondPalm: the angle of the second palm from the direction to the axis of the staff, degrees
+(method DollStaffScenario.MeasureSecondPalmAngle -> :
+	(IString handBone = T3D.Config.IK.GripHandBone)
+	(Vec3 centre)
+	(T3D.Config.IK.GripPalmCentre centre)
+	(Vec3 normal)
+	(T3D.Config.IK.GripPalmNormal normal)
+	(Vec3 centreWorld)
+	(StaffBonePoint this.dolls this.bodyId handBone centre centreWorld)
+	(Vec3 normalWorld)
+	(StaffBoneDirection this.dolls this.bodyId handBone normal normalWorld)
+	
+	// The nearest point of the axis of the staff to the palm centre
+	(Vec3 origin = 0 0 0)
+	(Vec3 originWorld)
+	(this.dolls.GetPropPointWorld this.staffId origin originWorld)
+	(Vec3 up = 0 0 1)
+	(Vec3 upWorld)
+	(this.dolls.GetPropPointWorld this.staffId up upWorld)
+	(Float32 ax = (upWorld.x - originWorld.x))
+	(Float32 ay = (upWorld.y - originWorld.y))
+	(Float32 az = (upWorld.z - originWorld.z))
+	(Float32 cx = (centreWorld.x - originWorld.x))
+	(Float32 cy = (centreWorld.y - originWorld.y))
+	(Float32 cz = (centreWorld.z - originWorld.z))
+	(Float32 along = ((ax * cx) + ((ay * cy) + (az * cz))))
+	(Float32 tx = ((originWorld.x + (along * ax)) - centreWorld.x))
+	(Float32 ty = ((originWorld.y + (along * ay)) - centreWorld.y))
+	(Float32 tz = ((originWorld.z + (along * az)) - centreWorld.z))
+	(Vec3 toAxis = tx ty tz)
+	(Sys.Geometry.F32.Normalize toAxis)
+	(this.secondPalm = (StaffAngle normalWorld toAxis))
+)
+
+// Every frame: the staff is where its socket on the posed hand bone puts it, and the arc it moves through
+(method DollStaffScenario.CheckSocket -> :
+	(IString arm = T3D.Config.IK.StaffArmBones)
+	(IString handBone = T3D.Config.IK.StaffHandBone)
+	(Matrix4x4 frame)
+	(this.dolls.GetLimbEndFrame this.bodyId arm frame)
+	
+	// The socket's origin is the frame's origin, the end offset of the arm, and the staff's +Z is the frame's axis StaffHandAxisZ
+	(Vec3 socketOrigin = frame.r0.w frame.r1.w frame.r2.w)
+	(Vec3 expected)
+	(StaffBonePoint this.dolls this.bodyId handBone socketOrigin expected)
+	(Vec3 zero = 0 0 0)
+	(Vec3 actual)
+	(this.dolls.GetPropPointWorld this.staffId zero actual)
+	(Float32 drift = (Sys.Geometry.F32.Distance expected actual))
+	(if (drift > this.worstDrift) (this.worstDrift = drift))
+	
+	(Vec3 axisZ)
+	(T3D.Config.IK.StaffHandAxisZ axisZ)
+	(Float32 bx = ((frame.r0.x * axisZ.x) + ((frame.r0.y * axisZ.y) + (frame.r0.z * axisZ.z))))
+	(Float32 by = ((frame.r1.x * axisZ.x) + ((frame.r1.y * axisZ.y) + (frame.r1.z * axisZ.z))))
+	(Float32 bz = ((frame.r2.x * axisZ.x) + ((frame.r2.y * axisZ.y) + (frame.r2.z * axisZ.z))))
+	(Vec3 boneAxis = bx by bz)
+	(Vec3 expectedAxis)
+	(StaffBoneDirection this.dolls this.bodyId handBone boneAxis expectedAxis)
+	(Vec3 one = 0 0 1)
+	(Vec3 oneWorld)
+	(this.dolls.GetPropPointWorld this.staffId one oneWorld)
+	(Float32 dx = (oneWorld.x - actual.x))
+	(Float32 dy = (oneWorld.y - actual.y))
+	(Float32 dz = (oneWorld.z - actual.z))
+	(Vec3 actualAxis = dx dy dz)
+	(Sys.Geometry.F32.Normalize actualAxis)
+	(Float32 axisDrift = (StaffAngle expectedAxis actualAxis))
+	(if (axisDrift > this.worstAxisDrift) (this.worstAxisDrift = axisDrift))
+	
+	// The arc of the tip and the travel of the grip
+	(Float32 tipZ = T3D.Config.IK.StaffTipZ)
+	(Vec3 tip = 0 0 tipZ)
+	(Vec3 tipWorld)
+	(this.dolls.GetPropPointWorld this.staffId tip tipWorld)
+	(if (tipWorld.z < this.minTipZ) (this.minTipZ = tipWorld.z))
+	(if (tipWorld.z > this.maxTipZ) (this.maxTipZ = tipWorld.z))
+	(if (this.phaseFrames == 2)
+		(if (this.phase == 1)
+			(this.firstTip = actualAxis)
+			(this.firstGrip = actual)
+		)
+	)
+	(if ((this.phase == 1) and (this.phaseFrames > 2))
+		(Float32 arc = (StaffAngle this.firstTip actualAxis))
+		(if (arc > this.arcDegrees) (this.arcDegrees = arc))
+		(Float32 travel = (Sys.Geometry.F32.Distance this.firstGrip actual))
+		(if (travel > this.gripTravel) (this.gripTravel = travel))
+	)
+)
+
+(method DollStaffScenario.Advance (Int32 frameIndex) -> :
+	(PlaceCamera this.eye 0 0)
+	(if (frameIndex < 2)
+		(return)
+	)
+	
+	(this.CheckSocket)
+	
+	(IString staffArm = T3D.Config.IK.StaffArmBones)
+	(IString secondArm = T3D.Config.IK.GripBones)
+	(Float32 staffWeight = (this.dolls.GetLimbWeight this.bodyId staffArm))
+	(Float32 secondWeight = (this.dolls.GetLimbWeight this.bodyId secondArm))
+	(Rococo.Dolls.IKReport report)
+	(this.dolls.GetIKReport this.bodyId report)
+	(Int32 curled = report.fingersCurled)
+	
+	// Once the staff arm has eased in, the grip of the staff is on the swing path of the frame before
+	(if ((staffWeight > 0.99) and (this.phase == 1))
+		(Vec3 zero = 0 0 0)
+		(Vec3 grip)
+		(this.dolls.GetPropPointWorld this.staffId zero grip)
+		(Float32 off = (Sys.Geometry.F32.Distance grip this.hand))
+		(if (off > this.worstOneHand) (this.worstOneHand = off))
+		(this.oneHandSamples += 1)
+		(Check (curled >= 5) "Staff test: GetIKReport: the fingers of the hand holding the staff were not curled")
+	)
+	
+	(this.phaseFrames += 1)
+	(this.swingTime += 0.05)
+	
+	(if (this.phase == 1)
+		(this.Swing 0)
+		(if (this.phaseFrames > 400)
+			(Sys.Throw 0 "Staff test: the arm holding the staff took more than 400 frames to ease in")
+		)
+		// The weights ease in exponentially, so the phases wait on a weight close to the goal
+		(if (this.oneHandSamples >= 30)
+			(this.phase = 2)
+			(this.phaseFrames = 0)
+			(this.lastWeight = 0)
+			(this.MeasureSecondHandGap)
+			(this.easeOnStart = this.secondGap)
+			(this.HoldWithBothHands)
+			(Float32 curl = T3D.Config.IK.GripFingerCurl)
+			(Float32 thumbCurl = T3D.Config.IK.GripThumbCurl)
+			(IString fingers = T3D.Config.IK.GripFingerBones)
+			(IString thumb = T3D.Config.IK.GripThumbBones)
+			(this.dolls.SetGrip this.bodyId fingers curl 1)
+			(this.dolls.SetGrip this.bodyId thumb thumbCurl 1)
+		)
+		(return)
+	)
+	
+	(if (this.phase == 2)
+		(Float32 blend2 = secondWeight)
+		(this.Swing blend2)
+		(this.HoldWithBothHands)
+		(if (this.phaseFrames > 1)
+			(Check (secondWeight > this.lastWeight) "Staff test: the weight of the second hand did not rise every frame as it eased onto the staff")
+		)
+		(this.lastWeight = secondWeight)
+		(this.easeOnFrames += 1)
+		(if (secondWeight > 0.99)
+			(this.MeasureSecondHandGap)
+			(this.easeOnEnd = this.secondGap)
+			(this.phase = 3)
+			(this.phaseFrames = 0)
+		)
+		(if (this.phaseFrames > 300)
+			(Sys.Throw 0 "Staff test: the second hand took more than 300 frames to ease onto the staff")
+		)
+		(return)
+	)
+	
+	(if (this.phase == 3)
+		(if (this.phaseFrames > 1)
+			(this.MeasureSecondHandGap)
+			(Float32 gap = this.secondGap)
+			(if (gap > this.worstLock) (this.worstLock = gap))
+			(this.MeasureSecondPalmAngle)
+			(Float32 palmAngle = this.secondPalm)
+			(if (palmAngle > this.worstPalm) (this.worstPalm = palmAngle))
+			(if (curled < this.leastCurled) (this.leastCurled = curled))
+			(this.lockSamples += 1)
+		)
+		(this.Swing 1)
+		(this.HoldWithBothHands)
+		(if (this.phaseFrames >= 60)
+			(this.phase = 4)
+			(this.phaseFrames = 0)
+			(this.lastWeight = 1)
+			(this.dolls.ClearLimbTarget this.bodyId secondArm)
+			(IString fingers2 = T3D.Config.IK.GripFingerBones)
+			(IString thumb2 = T3D.Config.IK.GripThumbBones)
+			(this.dolls.ClearGrip this.bodyId fingers2)
+			(this.dolls.ClearGrip this.bodyId thumb2)
+		)
+		(return)
+	)
+	
+	(if (this.phase == 4)
+		(Float32 blend4 = secondWeight)
+		(this.Swing blend4)
+		(if (this.phaseFrames > 1)
+			(Check (secondWeight < this.lastWeight) "Staff test: the weight of the second hand did not fall every frame as it eased off the staff")
+		)
+		(this.lastWeight = secondWeight)
+		(this.easeOffFrames += 1)
+		(if (secondWeight < 0.01)
+			(this.MeasureSecondHandGap)
+			(this.easeOffEnd = this.secondGap)
+			(this.phase = 5)
+			(this.phaseFrames = 0)
+			(this.Report)
+		)
+		(if (this.phaseFrames > 300)
+			(Sys.Throw 0 "Staff test: the second hand took more than 300 frames to ease off the staff")
+		)
+		(return)
+	)
+	
+	(this.Swing 0)
+)
+
+(method DollStaffScenario.Report -> :
+	(Float32 driftMm = (1000 * this.worstDrift))
+	(Float32 lockMm = (1000 * this.worstLock))
+	(Float32 oneHandMm = (1000 * this.worstOneHand))
+	(Float32 arcRange = (this.maxTipZ - this.minTipZ))
+	(IStringBuilder sb = (Sys.Type.NewParagraphBuilder))
+	(#build sb "Staff test: socket drift " driftMm " mm, axis " this.worstAxisDrift " deg; one hand grip off path " oneHandMm " mm over " this.oneHandSamples " frames; arc " this.arcDegrees " deg, tip rise " arcRange " m, grip travel " this.gripTravel " m")
+	(Sys.Print sb)
+	(IStringBuilder sb2 = (Sys.Type.NewParagraphBuilder))
+	(#build sb2 "Staff test: second hand ease on " this.easeOnFrames " frames, " this.easeOnStart " m to " this.easeOnEnd " m; locked worst " lockMm " mm, palm " this.worstPalm " deg over " this.lockSamples " frames, fingers curled at least " this.leastCurled "; ease off " this.easeOffFrames " frames to " this.easeOffEnd " m")
+	(Sys.Print sb2)
+	
+	(Check (this.worstDrift < 0.0005) "Staff test: the staff drifted from its socket on the hand bone")
+	(Check (this.worstAxisDrift < 0.1) "Staff test: the staff turned away from its socket on the hand bone")
+	(Check (this.oneHandSamples >= 20) "Staff test: the arm holding the staff did not settle for 20 frames")
+	(Check (this.worstOneHand < 0.03) "Staff test: the grip of the staff was more than 3 cm from the swing path")
+	(Check (this.arcDegrees > 30) "Staff test: the staff swung through less than 30 degrees")
+	(Check (arcRange > 0.2) "Staff test: the tip of the staff rose and fell less than 20 cm")
+	(Check (this.gripTravel > 0.1) "Staff test: the hand holding the staff moved less than 10 cm")
+	(Check (this.easeOnFrames > 3) "Staff test: the second hand snapped onto the staff")
+	(Check (this.easeOnEnd < this.easeOnStart) "Staff test: the second hand did not come nearer the lower grip as it eased on")
+	(Check (this.lockSamples >= 50) "Staff test: too few two handed frames were checked")
+	(Check (this.worstLock < 0.005) "Staff test: the second hand was more than 5 mm from the lower grip while the staff swung")
+	(Check (this.worstPalm < 25) "Staff test: the second palm faced more than 25 degrees away from the shaft")
+	(Check (this.leastCurled >= 10) "Staff test: GetIKReport: the fingers of both hands were not curled while holding the staff with both")
+	(Check (this.easeOffFrames > 3) "Staff test: the second hand snapped off the staff")
+	(Check (this.easeOffEnd > this.easeOnEnd) "Staff test: the second hand did not leave the lower grip as it eased off")
+	(Sys.Print "Staff test: passed")
+)
+
+(method DollStaffScenario.RenderGui (IGui gui) -> :
+)
+
+(factory Headless.NewDollStaffScenario Headless.IScenario (IEngine engine)(Rococo.Dolls.IDollHouse dolls)(ROID bodyId)(ROID staffId)(Vec3 forward)(Vec3 shoulderOffset)(Vec3 rightOffset) :
+	(construct DollStaffScenario engine dolls bodyId staffId forward shoulderOffset rightOffset)
+)
+
+(function Main (Int32 id) -> (Int32 exitCode):
+	(SetupFonts)
+	(IdCubeTexture cubeId = SetupMaterials)
+
+	(IEngine engine (Engine))
+	(ISceneBuilder scene (SceneBuilder))
+	(scene.Clear)
+	(scene.SetSkyBox cubeId)
+	(scene.SetEnvironmentMap cubeId)
+	(SetupCamera)
+
+	(IECS ecs (GetECS))
+	(ecs.DeprecateAll)
+
+	(IWorld world (T3D.NewHeadlessWorld))
+	(AddFloor scene)
+	(AddLight scene world)
+
+	(Rococo.Dolls.IDollHouse dolls (Rococo.Dolls.DollHouse))
+	(IString dollPath = T3D.Config.Dolls.DollPath)
+	(Rococo.IdDollModel dollId = (dolls.LoadDoll dollPath))
+
+	(Matrix4x4 model =
+		( 0  1 0 1.0)
+		(-1  0 0 4.2)
+		( 0  0 1 0)
+		( 0  0 0 1)
+	)
+
+	(ROID bodyId = ecs.NewROID)
+	(AddDollSubModel scene dolls dollId "Body" model bodyId)
+	(Vec3 forward = model.r0.x model.r1.x model.r2.x)
+
+	// The staff mesh, from the rod tesselator: its length and girth
+	(Float32 radius = T3D.Config.IK.StaffRadius)
+	(Float32 buttZ = T3D.Config.IK.StaffButtZ)
+	(Float32 tipZ = T3D.Config.IK.StaffTipZ)
+	(Float32 secondZ = T3D.Config.IK.StaffRightGripZ)
+	(Float32 length = (MakeStaff "doll.staff.1" radius buttZ tipZ secondZ))
+	(Float32 asked = (tipZ - buttZ))
+	(Float32 lengthError = (StaffAbs (length - asked)))
+	(Check (lengthError < 0.002) "Staff test: MakeStaff did not end at the tip")
+	(IMeshBuilder mb (MeshBuilder))
+	(Vec3 span)
+	(mb.Span span "doll.staff.1")
+	(Float32 spanError = (StaffAbs (span.z - asked)))
+	(Check (spanError < 0.002) "Staff test: the staff mesh is not as long as the staff")
+	(Float32 girth = (4 * radius))
+	(Check (span.x > (2 * radius)) "Staff test: the staff mesh is thinner than its shaft")
+	(Check (span.x < girth) "Staff test: the staff mesh is wider than twice its shaft")
+	(IStringBuilder sb = (Sys.Type.NewParagraphBuilder))
+	(#build sb "Staff test: staff mesh " span.x " x " span.y " x " span.z " m")
+	(Sys.Print sb)
+
+	(ROID staffId = ecs.NewROID)
+	(IBody staffBody (AddBody staffId))
+	(Vec3 noScale = 1 1 1)
+	(staffBody.SetScale noScale)
+	(Matrix4x4 identity =
+		(1 0 0 0)
+		(0 1 0 0)
+		(0 0 1 0)
+		(0 0 0 1)
+	)
+	(staffBody.SetModelMatrix identity)
+	(staffBody.SetMeshByName "doll.staff.1")
+	(scene.AddDynamicObject staffId)
+
+	// The arms and their hands, named by T3D.Config, as the rig knows no bone names
+	(IString staffArm = T3D.Config.IK.StaffArmBones)
+	(IString secondArm = T3D.Config.IK.GripBones)
+	(dolls.SetHandRates bodyId 20 20)
+	(Degrees wristSwing = T3D.Config.IK.GripWristSwing)
+	(Degrees wristTwist = T3D.Config.IK.GripWristTwist)
+	(dolls.SetWristLimits bodyId wristSwing wristTwist)
+	(Vec3 palmCentre)
+	(T3D.Config.IK.StaffPalmCentre palmCentre)
+	(Vec3 palmNormal)
+	(T3D.Config.IK.StaffPalmNormal palmNormal)
+	(Float32 palmDepth = T3D.Config.IK.GripPalmDepth)
+	(Float32 reach = (palmDepth + radius))
+	(Vec3 staffOffset)
+	(ShaftGripOffset palmCentre palmNormal reach staffOffset)
+	(dolls.SetLimbEndOffset bodyId staffArm staffOffset)
+	(Vec3 rightCentre)
+	(T3D.Config.IK.GripPalmCentre rightCentre)
+	(Vec3 rightNormal)
+	(T3D.Config.IK.GripPalmNormal rightNormal)
+	(Vec3 rightOffset)
+	(ShaftGripOffset rightCentre rightNormal reach rightOffset)
+	(dolls.SetLimbEndOffset bodyId secondArm rightOffset)
+
+	// The staff in the hand: the socket origin is the end offset, so (0 0 0), with the axes of the hand frame from T3D.Config.IK
+	(Vec3 axisZ)
+	(T3D.Config.IK.StaffHandAxisZ axisZ)
+	(Vec3 axisY)
+	(T3D.Config.IK.StaffHandAxisY axisY)
+	(Vec3 socket = 0 0 0)
+	(dolls.AttachToDollHand staffId bodyId staffArm socket axisZ axisY)
+	(Float32 fingerCurl = T3D.Config.IK.StaffFingerCurl)
+	(Float32 thumbCurl = T3D.Config.IK.StaffThumbCurl)
+	(IString staffFingers = T3D.Config.IK.StaffFingerBones)
+	(IString staffThumb = T3D.Config.IK.StaffThumbBones)
+	(dolls.SetGrip bodyId staffFingers fingerCurl 1)
+	(dolls.SetGrip bodyId staffThumb thumbCurl 1)
+
+	// The shoulder the swing moves about, relative to the swing centre bone at the bind pose
+	(IString shoulderBone = T3D.Config.IK.StaffShoulderBone)
+	(IString centreBone = T3D.Config.IK.StaffSwingCentreBone)
+	(Vec3 shoulder)
+	(GetDollBonePosition dolls bodyId shoulderBone shoulder)
+	(Vec3 centre)
+	(GetDollBonePosition dolls bodyId centreBone centre)
+	(Float32 ox = (shoulder.x - centre.x))
+	(Float32 oy = (shoulder.y - centre.y))
+	(Float32 oz = (shoulder.z - centre.z))
+	(Vec3 shoulderOffset = ox oy oz)
+
+	(IScenario scenario (Headless.NewDollStaffScenario engine dolls bodyId staffId forward shoulderOffset rightOffset))
+	(RunScenario engine scenario)
+)

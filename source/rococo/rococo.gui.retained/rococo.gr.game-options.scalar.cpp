@@ -13,7 +13,7 @@ using namespace Rococo::Strings;
 
 namespace GRANON
 {
-	struct GRGameOptionScalarWidget : IGRWidgetGameOptionsScalar, IGRWidgetSupervisor, IScalarInquiry, IGRWidgetLayout
+	struct GRGameOptionScalarWidget : IGRWidgetGameOptionsScalar, IGRWidgetSupervisor, IScalarInquiry, IGRWidgetLayout, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 		IGRWidgetText* title = nullptr;
@@ -81,15 +81,16 @@ namespace GRANON
 			slider->SetGuage(config.SliderFontId, nPlaces, EGRSchemeColourSurface::SLIDER_GUAGE);
 		}
 
+		// The height is set before the fit, so that the options list can sum the heights of its children in its LayoutBeforeExpand
 		void LayoutBeforeFit() override
 		{
-
+			int height = (int)(config.FontHeightToOptionHeightMultiplier * GetCustodian(panel).Fonts().GetFontHeight(config.TitleFontId));
+			panel.SetConstantHeight(height);
 		}
 
 		void LayoutBeforeExpand() override
 		{
-			int height = (int)(config.FontHeightToOptionHeightMultiplier * GetCustodian(panel).Fonts().GetFontHeight(config.TitleFontId));
-			panel.SetConstantHeight(height);
+
 		}
 
 		void LayoutAfterExpand() override
@@ -238,6 +239,11 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (Gui::QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			auto result = QueryForParticularInterface<IGRWidgetLayout>(this, ppOutputArg, interfaceId);
 			if (result == EGRQueryInterfaceResult::SUCCESS)
 			{
@@ -249,6 +255,12 @@ namespace GRANON
 		IGRWidget& Widget()
 		{
 			return *this;
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", tol " << (config.TitlesOnLeft ? "1" : "0");
+			sb << ", spd " << speed;
 		}
 
 		cstr GetImplementationTypeName() const override

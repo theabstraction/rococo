@@ -15,7 +15,7 @@ float4 main(PixelVertex p) : SV_TARGET
 	float clarity = GetClarityAcrossSpan(p.cameraSpacePosition);
 
 	texel.xyz *= clarity;
-	texel.xyz * ambience.localLight.xyz;
+	texel.xyz *= ambience.localLight.xyz;
 
 	return float4(texel.xyz, texel.w);
 	

@@ -13,68 +13,16 @@
 #include <vector>
 
 #include <rococo.package.h>
+#include <rococo.time.h>
 
 using namespace Rococo;
 using namespace Rococo::Strings;
 using namespace Rococo::SexyStudio;
 
-namespace
-{
-	struct SourceTree : ISourceTree
-	{
-		struct Item
-		{
-			HString path;
-			int lineNumber;
-		};
-		std::unordered_map<SOURCE_TREE_ITEM_ID, Item> items;
-
-		stringmap<int> mapSrcToCount;
-
-		void Add(SOURCE_TREE_ITEM_ID item, cstr text, int lineNumber) override
-		{
-			U8FilePath nameAndLineNumber;
-			Format(nameAndLineNumber, "%s#%d", text, lineNumber);
-			auto i = mapSrcToCount.insert(nameAndLineNumber, 1);
-			if (!i.second)
-			{
-				// Already existed
-				i.first->second++;
-			}
-			else
-			{
-				items[item] = { text, lineNumber };
-			}
-		}
-
-		void Clear() override
-		{
-			items.clear();
-			mapSrcToCount.clear();
-		}
-
-		SourceAndLine Find(SOURCE_TREE_ITEM_ID item) const override
-		{
-			auto i = items.find(item);
-			return i != items.end() ? SourceAndLine { i->second.path.c_str(), i->second.lineNumber } : SourceAndLine { nullptr, 0 };
-		}
-
-		void Free() override
-		{
-			delete this;
-		}
-	};
-}
-
 namespace Rococo::SexyStudio
 {
 	using namespace Rococo;
 	using namespace Rococo::Sex;
-
-	SEXYSTUDIO_API ISourceTree* CreateSourceTree()
-	{
-		return new SourceTree();
-	}
 
 	bool TryGetShortPackageName(U8FilePath& path, cstr packagePath)
 	{
@@ -177,11 +125,44 @@ namespace Rococo::SexyStudio
 
 		if (!database.HasResource(sysPackagePath))
 		{
-			database.MarkResource(sysPackagePath);
-
 			AutoFree<IPackageSupervisor> package = OpenZipPackage(widePath, packageShortName);
 
+			// Mark the package only once it has opened, so a package that failed to open is tried again on the next populate, without needing a Clear()
+			database.MarkResource(sysPackagePath);
+
 			PopulateDatabaseWithPackagesRecursive(*package, database, "");
+		}
+	}
+
+	SEXYSTUDIO_API void PopulateWithConfiguredPackages(ISexyDatabase& database, IPackageErrorHandler* onError)
+	{
+		for (size_t i = 0;; i++)
+		{
+			cstr pingPath = database.Config().GetPackage(i);
+			if (!pingPath)
+			{
+				break;
+			}
+
+			if (*pingPath != '!')
+			{
+				// Packages are named by ping path, as the IDE's package view lists them. Anything else is not a package
+				continue;
+			}
+
+			try
+			{
+				U8FilePath sysPath;
+				database.PingPathResolver().PingPathToSysPath(pingPath, sysPath);
+				PopulateTreeWithPackage(sysPath, database); // Skips a package already marked as loaded, so there is no double-loading
+			}
+			catch (IException& ex)
+			{
+				if (onError)
+				{
+					onError->OnPackageError(pingPath, ex);
+				}
+			}
 		}
 	}
 

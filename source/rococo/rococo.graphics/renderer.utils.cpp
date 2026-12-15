@@ -8,9 +8,12 @@
 
 #include <limits>
 #include <new>
+#include <string.h>
+#include <math.h>
 
 #include <rococo.maths.h>
 #include <rococo.time.h>
+#include <rococo.strings.h>
 
 #ifndef ROCOCO_UTILS_EX_API
 #error "ROCOCO_UTILS_EX_API undefined";
@@ -921,22 +924,22 @@ namespace Rococo::Graphics
 		grc.AddTriangle(q + 3);
 	}
 
-	ROCOCO_GRAPHICS_API void DrawRectangle(IGuiRenderContext& grc, const GuiRect& grect, RGBAb diag, RGBAb backdiag)
+	ROCOCO_GRAPHICS_API void DrawRectangle(IGuiRenderContext& grc, const GuiRect& grect, RGBAb bottomLeftColour, RGBAb topRightColour)
 	{
 		GuiRectf rect{ (float)grect.left, (float)grect.top, (float)grect.right, (float)grect.bottom };
 		BaseVertexData noFont{ {0, 0}, 0 };
 		SpriteVertexData solid{ 1.0f, 0, 0, 0 };
 		GuiVertex q[] =
 		{
-			{ {rect.left,  rect.top},    noFont, solid, diag },
-			{ {rect.right, rect.top},    noFont, solid, backdiag },
-			{ {rect.right, rect.bottom}, noFont, solid, diag },
-			{ {rect.right, rect.bottom}, noFont, solid, diag },
-			{ {rect.left,  rect.bottom}, noFont, solid, backdiag },
-			{ {rect.left,  rect.top},    noFont, solid, diag }
+			{ {rect.left,  rect.top},    noFont, solid, topRightColour },
+			{ {rect.right, rect.top},    noFont, solid, topRightColour },
+			{ {rect.right, rect.bottom}, noFont, solid, bottomLeftColour },
+			{ {rect.right, rect.bottom}, noFont, solid, bottomLeftColour },
+			{ {rect.left,  rect.bottom}, noFont, solid, bottomLeftColour },
+			{ {rect.left,  rect.top},    noFont, solid, topRightColour }
 		};
 
-		if (diag.alpha > 0 && backdiag.alpha > 0)
+		if (bottomLeftColour.alpha > 0 && topRightColour.alpha > 0)
 		{
 			grc.AddTriangle(q);
 			grc.AddTriangle(q + 3);
@@ -1144,7 +1147,21 @@ namespace Rococo::Graphics
 	{
 		if (text == nullptr)
 		{
+			return RenderHQText(clipRect, alignment, grc, fontId, fstring{ "", 0 }, RGBAb(0, 0, 0, 0), spacing, glyphCallback, dxShift);
+		}
+
+		return RenderHQText(clipRect, alignment, grc, fontId, fstring{ text, (int32)strlen(text) }, colour, spacing, glyphCallback, dxShift);
+	}
+
+	ROCOCO_GRAPHICS_API GuiRect RenderHQText(const GuiRect& clipRect, int32 alignment, IGuiRenderContext& grc, ID_FONT fontId, const fstring& fText, RGBAb colour, Vec2i spacing, IEventCallback<GlyphContext>* glyphCallback, int dxShift)
+	{
+		cstr text = fText.buffer;
+		int32 length = fText.length;
+
+		if (text == nullptr || length < 0)
+		{
 			text = "";
+			length = 0;
 			colour = RGBAb(0, 0, 0, 0);
 		}
 
@@ -1152,6 +1169,7 @@ namespace Rococo::Graphics
 		struct : IHQTextJob
 		{
 			cstr text;
+			int32 length;
 			RGBAb colour;
 			Vec2 startPos;
 			GuiRectf lastRect = { 0,0,0,0 };
@@ -1162,13 +1180,17 @@ namespace Rococo::Graphics
 				builder.SetColour(colour);
 				builder.SetCursor(startPos);
 
-				for (const char* p = text; *p != 0; p++)
+				// Decode UTF-8 to code points. Casting each char to uint32 sign extended bytes above 0x7F to huge values
+				const char* end = text + length;
+				for (const char* p = text; p < end; )
 				{
-					builder.Write(*p, &lastRect);
+					int32 byteOffset = (int32)(p - text);
+					char32_t codePoint = Strings::ReadUTF8CodePoint(p, end);
+					builder.Write(codePoint, &lastRect);
 
 					if (glyphCallback)
 					{
-						GlyphContext glyph{ Quantize(lastRect), (uint32)*p };
+						GlyphContext glyph{ Quantize(lastRect), (uint32)codePoint, byteOffset };
 						glyphCallback->OnEvent(glyph);
 					}
 				}
@@ -1176,6 +1198,7 @@ namespace Rococo::Graphics
 		} job;
 
 		job.text = text;
+		job.length = length;
 		job.colour = colour;
 		job.startPos = origin;
 		job.glyphCallback = nullptr;
@@ -1477,25 +1500,25 @@ namespace Rococo::Graphics
 		RenderHQText_LeftAligned_VCentre(grc, fontId, finalRect, text, colour);
 	}
 
-	ROCOCO_GRAPHICS_API void DrawBorderAround(IGuiRenderContext& grc, const GuiRect& rect, const Vec2i& width, RGBAb diag, RGBAb backdiag)
+	ROCOCO_GRAPHICS_API void DrawBorderAround(IGuiRenderContext& grc, const GuiRect& rect, const Vec2i& width, RGBAb bottomLeftColour, RGBAb topRightColour)
 	{
-		if (diag.alpha != 0)
+		if (topRightColour.alpha != 0)
 		{
-			GuiRect topRect{ rect.left, rect.top - width.y, rect.right, rect.top };
-			DrawRectangle(grc, topRect, diag, diag);
+			GuiRect topRect{ rect.left, rect.top, rect.right, rect.top + width.y };
+			DrawRectangle(grc, topRect, topRightColour, topRightColour);
 
-			GuiRect rightRect{ rect.right, rect.top, rect.right + width.x, rect.bottom };
-			DrawRectangle(grc, rightRect, diag, diag);
+			GuiRect rightRect{ rect.right - width.x, rect.top, rect.right, rect.bottom };
+			DrawRectangle(grc, rightRect, topRightColour, topRightColour);
 		}
 
 
-		if (backdiag.alpha != 0)
+		if (bottomLeftColour.alpha != 0)
 		{
-			GuiRect bottomRect{ rect.left, rect.bottom, rect.right, rect.bottom + width.y };
-			DrawRectangle(grc, bottomRect, backdiag, backdiag);
+			GuiRect bottomRect{ rect.left, rect.bottom - width.y, rect.right, rect.bottom };
+			DrawRectangle(grc, bottomRect, bottomLeftColour, bottomLeftColour);
 
-			GuiRect leftRect{ rect.left - width.x, rect.top, rect.left, rect.bottom };
-			DrawRectangle(grc, leftRect, backdiag, backdiag);
+			GuiRect leftRect{ rect.left, rect.top, rect.left + width.x, rect.bottom };
+			DrawRectangle(grc, leftRect, bottomLeftColour, bottomLeftColour);
 		}
 	}
 

@@ -233,24 +233,24 @@ namespace Rococo
          ce.Builder.Assembler().Append_SetRegisterImmediate(VM::REGISTER_D7, val, BITCOUNT_32);
       }
 
-      SexyVarType GetAtomicValueAnyNumeric(CCompileEnvironment& ce, cr_sex s, cstr id, int tempdepth)
+      SexyVarType GetAtomicValueAnyNumeric(CCompileEnvironment& ce, cr_sex s, cstr id, int targetRegister)
       {
          SexyVarType type = SexyVarType_Bad;
 
          if (IsCapital(id[0]))
          {
             IFunctionBuilder& f = MustMatchFunction(ce.Builder.Module(), s, id);
-            if (!IsGetAccessor(f) || !IsNumericTypeOrBoolean(f.GetArgument(0).VarType()))
+            if (!IsGetAccessor(f) || !IsNumericTypeOrBoolean(f.GetArgumentType(0).VarType()))
             {
                Throw(s, "Expecting variable or single valued function with no inputs, and return type '%s'", Parse::VarTypeName(type));
             }
 
-            type = f.GetArgument(0).VarType();
+            type = f.GetArgumentType(0).VarType();
             CompileFunctionCallAndReturnValue(ce, s, f, type, NULL, NULL);
 
-            if (tempdepth > Rococo::ROOT_TEMPDEPTH)
+            if (targetRegister > VM::REGISTER_D7)
             {
-               ce.Builder.Assembler().Append_MoveRegister(VM::REGISTER_D7, VM::REGISTER_D4 + tempdepth, GetBitCount(type));
+               ce.Builder.Assembler().Append_MoveRegister(VM::REGISTER_D7, targetRegister, GetBitCount(type));
             }
          }
          else if (Eq(id, "true") || Eq(id, "false"))
@@ -282,9 +282,9 @@ namespace Rococo
                      Throw(s, "Expecting method returning %s", Parse::VarTypeName(type));
                   }
 
-                  if (tempdepth > Rococo::ROOT_TEMPDEPTH)
+                  if (targetRegister > VM::REGISTER_D7)
                   {
-                     ce.Builder.Assembler().Append_MoveRegister(VM::REGISTER_D7, VM::REGISTER_D4 + tempdepth, GetBitCount(type));
+                     ce.Builder.Assembler().Append_MoveRegister(VM::REGISTER_D7, targetRegister, GetBitCount(type));
                   }
                }
                else
@@ -292,7 +292,7 @@ namespace Rococo
                   MemberDef def;
                   if (ce.Builder.TryGetVariableByName(OUT def, id))
                   {
-                     ce.Builder.AssignVariableToRegister(id, tempdepth + VM::REGISTER_D4);
+                     ce.Builder.AssignVariableToRegister(id, targetRegister);
                      type = def.ResolvedType->VarType();
                   }
                   else
@@ -306,7 +306,7 @@ namespace Rococo
                const IStructure* st = ce.Builder.GetVarStructure(id);
                if (st != NULL)
                {
-                  ce.Builder.AssignVariableToRegister(id, tempdepth + VM::REGISTER_D4);
+                  ce.Builder.AssignVariableToRegister(id, targetRegister);
                   type = st->VarType();
                }
                else
@@ -332,30 +332,30 @@ namespace Rococo
          }
       }
 
-      void AddBinaryComparison(cr_sex src, VM::IAssembler& assembler, int booleanTargetId, int sourceA, int sourceB, CONDITION op, SexyVarType type)
+      void AddBinaryComparison(cr_sex src, VM::IAssembler& assembler, int targetRegister, int sourceRegisterA, int sourceRegisterB, CONDITION op, SexyVarType type)
       {
          switch (type)
          {
          case SexyVarType_Float32:
-            assembler.Append_FloatSubtract(VM::REGISTER_D4 + sourceA, VM::REGISTER_D4 + sourceB, VM::FLOATSPEC_SINGLE);
+            assembler.Append_FloatSubtract(sourceRegisterA, sourceRegisterB, VM::FLOATSPEC_SINGLE);
             break;
          case SexyVarType_Float64:
-            assembler.Append_FloatSubtract(VM::REGISTER_D4 + sourceA, VM::REGISTER_D4 + sourceB, VM::FLOATSPEC_DOUBLE);
+            assembler.Append_FloatSubtract(sourceRegisterA, sourceRegisterB, VM::FLOATSPEC_DOUBLE);
             break;
          case SexyVarType_Int32:
-            assembler.Append_IntSubtract(VM::REGISTER_D4 + sourceA, BITCOUNT_32, VM::REGISTER_D4 + sourceB);
+            assembler.Append_IntSubtract(sourceRegisterA, BITCOUNT_32, sourceRegisterB);
             break;
          case SexyVarType_Int64:
-            assembler.Append_IntSubtract(VM::REGISTER_D4 + sourceA, BITCOUNT_64, VM::REGISTER_D4 + sourceB);
+            assembler.Append_IntSubtract(sourceRegisterA, BITCOUNT_64, sourceRegisterB);
             break;
          case SexyVarType_Bool:
-            assembler.Append_BooleanCompare(VM::REGISTER_D4 + sourceA, VM::REGISTER_D4 + sourceB);
+            assembler.Append_BooleanCompare(sourceRegisterA, sourceRegisterB);
             break;
          default:
             Throw(src, "Cannot find subtraction rule for the given type");
          }
 
-         assembler.Append_SetIf(op, VM::REGISTER_D4 + booleanTargetId, GetBitCount(type));
+         assembler.Append_SetIf(op, targetRegister, GetBitCount(type));
       }
 
 
@@ -371,7 +371,7 @@ namespace Rococo
 
          if (IsZero(rValue, rType))
          {
-            SexyVarType varLType = GetAtomicValueAnyNumeric(ce, leftVarExpr, leftVarName, Rococo::ROOT_TEMPDEPTH);
+            SexyVarType varLType = GetAtomicValueAnyNumeric(ce, leftVarExpr, leftVarName, VM::REGISTER_D7);
 
             VariantValue newRValue;
             if (varLType != SexyVarType_Pointer && !Variants::TryRecast(OUT newRValue, IN rValue, rType, varLType))
@@ -383,7 +383,7 @@ namespace Rococo
          }
          else
          {
-            SexyVarType varLType = GetAtomicValueAnyNumeric(ce, leftVarExpr, leftVarName, Rococo::ROOT_TEMPDEPTH + 1);
+            SexyVarType varLType = GetAtomicValueAnyNumeric(ce, leftVarExpr, leftVarName, VM::REGISTER_D8);
 
             VariantValue newRValue;
             if (!Variants::TryRecast(OUT newRValue, IN rValue, rType, varLType))
@@ -392,27 +392,27 @@ namespace Rococo
             }
 
             builder.Assembler().Append_SetRegisterImmediate(VM::REGISTER_D7 + 2, newRValue, GetBitCount(varLType));
-            AddBinaryComparison(parent, builder.Assembler(), Rococo::ROOT_TEMPDEPTH, Rococo::ROOT_TEMPDEPTH + 1, Rococo::ROOT_TEMPDEPTH + 2, op, varLType);
+            AddBinaryComparison(parent, builder.Assembler(), VM::REGISTER_D7, VM::REGISTER_D8, VM::REGISTER_D9, op, varLType);
          }
       }
 
-      void AddBinaryBoolean(cr_sex src, VM::IAssembler& assembler, int booleanTargetId, int sourceA, int sourceB, LOGICAL_OP op)
+      void AddBinaryBoolean(cr_sex src, VM::IAssembler& assembler, int targetRegister, int sourceRegisterA, int sourceRegisterB, LOGICAL_OP op)
       {
-         if (booleanTargetId != sourceA - 1)
+         if (targetRegister != sourceRegisterA - 1)
          {
-            Throw(src, ("Algorthimic error: Expecting [booleanTargetId] to be [sourceA-1]"));
+            Throw(src, ("Algorthimic error: Expecting [targetRegister] to be [sourceRegisterA-1]"));
          }
 
          switch (op)
          {
          case LOGICAL_OP_AND:
-            assembler.Append_LogicalAND(VM::REGISTER_D4 + sourceA, BITCOUNT_32, VM::REGISTER_D4 + sourceB);
+            assembler.Append_LogicalAND(sourceRegisterA, BITCOUNT_32, sourceRegisterB);
             break;
          case LOGICAL_OP_OR:
-            assembler.Append_LogicalOR(VM::REGISTER_D4 + sourceA, BITCOUNT_32, VM::REGISTER_D4 + sourceB);
+            assembler.Append_LogicalOR(sourceRegisterA, BITCOUNT_32, sourceRegisterB);
             break;
          case LOGICAL_OP_XOR:
-            assembler.Append_LogicalXOR(VM::REGISTER_D4 + sourceA, BITCOUNT_32, VM::REGISTER_D4 + sourceB);
+            assembler.Append_LogicalXOR(sourceRegisterA, BITCOUNT_32, sourceRegisterB);
             break;
          }
       }
@@ -434,7 +434,7 @@ namespace Rococo
 
               // Assembly now puts the value in D7
               ce.Builder.Assembler().Append_SetRegisterImmediate(VM::REGISTER_D7 + 1, lValue, BITCOUNT_32);
-              AddBinaryBoolean(parent, ce.Builder.Assembler(), Rococo::ROOT_TEMPDEPTH, Rococo::ROOT_TEMPDEPTH+1, Rococo::ROOT_TEMPDEPTH, op);
+              AddBinaryBoolean(parent, ce.Builder.Assembler(), VM::REGISTER_D7, VM::REGISTER_D7+1, VM::REGISTER_D7, op);
               return;
           }
           else if (varType == SexyVarType_Derivative)
@@ -448,7 +448,7 @@ namespace Rococo
 
           ce.Builder.Assembler().Append_SetRegisterImmediate(VM::REGISTER_D7 + 1, lValue, BITCOUNT_32);
           ce.Builder.AssignVariableToRegister(variableName, VM::REGISTER_D7 + 2);
-          AddBinaryBoolean(parent, ce.Builder.Assembler(), Rococo::ROOT_TEMPDEPTH, Rococo::ROOT_TEMPDEPTH + 1, Rococo::ROOT_TEMPDEPTH + 2, op);
+          AddBinaryBoolean(parent, ce.Builder.Assembler(), VM::REGISTER_D7, VM::REGISTER_D8, VM::REGISTER_D9, op);
       }
 
       void CompileBinaryCompareLiteralVsVariable(CCompileEnvironment& ce, cr_sex parent, cstr leftString, SexyVarType lType, CONDITION op, cstr rightVarName)
@@ -477,7 +477,7 @@ namespace Rococo
 
          ce.Builder.Assembler().Append_SetRegisterImmediate(VM::REGISTER_D7 + 1, newLValue, GetBitCount(varRType));
          ce.Builder.AssignVariableToRegister(rightVarName, VM::REGISTER_D7 + 2);
-         AddBinaryComparison(parent, ce.Builder.Assembler(), Rococo::ROOT_TEMPDEPTH, Rococo::ROOT_TEMPDEPTH + 1, Rococo::ROOT_TEMPDEPTH + 2, op, varRType);
+         AddBinaryComparison(parent, ce.Builder.Assembler(), VM::REGISTER_D7, VM::REGISTER_D8, VM::REGISTER_D9, op, varRType);
       }
 
       void CompileBinaryCompareAtomicVsCompound(CCompileEnvironment& ce, cr_sex parent, cstr varName, CONDITION op, cr_sex s, bool leftToRight);
@@ -512,13 +512,10 @@ namespace Rococo
 
       bool TryCompileAsCompareToEnum(CCompileEnvironment& ce, cr_sex parent, cr_sex leftExpr, cstr leftVarName, CONDITION op, cr_sex sRightExpr)
       {
-          if (!IsAtomic(sRightExpr))
-          {
-              return false;
-          }
-
-          cstr rightExpr = sRightExpr.c_str();
-          if (*rightExpr != '.')
+          // Either .Friday or Day@Friday
+          const IStructure* enumType;
+          cstr enumKey;
+          if (!TryParseEnumConstant(ce, sRightExpr, OUT enumType, OUT enumKey))
           {
               return false;
           }
@@ -531,7 +528,9 @@ namespace Rococo
 
           auto& type = *leftDef.ResolvedType;
 
-          int64 value = AssignEnumToD4(ce, rightExpr + 1, type, sRightExpr);
+          ValidateEnumConstantType(sRightExpr, enumType, type);
+
+          int64 value = AssignEnumToD4(ce, enumKey, type, sRightExpr);
           UNUSED(value);
           // Now we have (leftVarName op D4)
 
@@ -601,23 +600,23 @@ namespace Rococo
 						  Throw(parent, "Operator overload function %s must have 2 inputs and 1 output", compareFunction);
 					  }
 
-					  if (callee.GetArgument(0).VarType() != SexyVarType_Bool)
+					  if (callee.GetArgumentType(0).VarType() != SexyVarType_Bool)
 					  {
 						  Throw(parent, "Operator overload function %s must have Bool as output", compareFunction);
 					  }
 
-					  if (&callee.GetArgument(1) != leftDef.ResolvedType)
+					  if (&callee.GetArgumentType(1) != leftDef.ResolvedType)
 					  {
 						  Throw(parent, "Operator overload function %s first argument must be of type %s of %s. Not %s of %s", compareFunction,
 							  leftDef.ResolvedType->Name(), leftDef.ResolvedType->Module().Name(),
-							  callee.GetArgument(1).Name(), callee.GetArgument(1).Module().Name());
+							  callee.GetArgumentType(1).Name(), callee.GetArgumentType(1).Module().Name());
 					  }
 
-					  if (&callee.GetArgument(2) != rightDef.ResolvedType)
+					  if (&callee.GetArgumentType(2) != rightDef.ResolvedType)
 					  {
 						  Throw(parent, "Operator overload function %s second argument must be of type %s of %s. Not %s of %s", compareFunction,
 							  rightDef.ResolvedType->Name(), rightDef.ResolvedType->Module().Name(),
-							  callee.GetArgument(2).Name(), callee.GetArgument(2).Module().Name());
+							  callee.GetArgumentType(2).Name(), callee.GetArgumentType(2).Module().Name());
 					  }
 					  
 					  const int outputStackAllocCount = AllocFunctionOutput(ce, callee, parent);
@@ -653,7 +652,7 @@ namespace Rococo
 
           if (IsAtomic(leftExpr) && TryCompileAsCompareStruct(ce, parent, leftExpr, leftExpr.c_str(), op, rightExpr)) return;
 
-          SexyVarType varLType = GetAtomicValueAnyNumeric(ce, leftExpr, leftExpr.c_str(), Rococo::ROOT_TEMPDEPTH + 1);
+          SexyVarType varLType = GetAtomicValueAnyNumeric(ce, leftExpr, leftExpr.c_str(), VM::REGISTER_D8);
           if (!TryCompileArithmeticExpression(ce, rightExpr, true, varLType))
           {
               Throw(rightExpr, "Failed to compile expression as a numeric value");
@@ -661,7 +660,7 @@ namespace Rococo
 
           ce.Builder.Assembler().Append_MoveRegister(VM::REGISTER_D7, VM::REGISTER_D7 + 2, GetBitCount(varLType));
 
-          AddBinaryComparison(parent, builder.Assembler(), Rococo::ROOT_TEMPDEPTH, Rococo::ROOT_TEMPDEPTH + 1, Rococo::ROOT_TEMPDEPTH + 2, op, varLType);
+          AddBinaryComparison(parent, builder.Assembler(), VM::REGISTER_D7, VM::REGISTER_D8, VM::REGISTER_D9, op, varLType);
       }
 
       void CompileBinaryCompareVariableVsVariable(CCompileEnvironment& ce, cr_sex parent, cr_sex leftExpr, cstr leftVarName, CONDITION op, cr_sex rightExpr)
@@ -671,15 +670,15 @@ namespace Rococo
 		 if (TryCompileAsCompareStruct(ce, parent, leftExpr, leftVarName, op, rightExpr)) return;
          if (TryCompileAsCompareToEnum(ce, parent, leftExpr, leftVarName, op, rightExpr)) return;
 
-         SexyVarType varLType = GetAtomicValueAnyNumeric(ce, leftExpr, leftVarName, Rococo::ROOT_TEMPDEPTH + 1);
-         SexyVarType varRType = GetAtomicValueAnyNumeric(ce, rightExpr, rightExpr.c_str(), Rococo::ROOT_TEMPDEPTH + 2);
+         SexyVarType varLType = GetAtomicValueAnyNumeric(ce, leftExpr, leftVarName, VM::REGISTER_D8);
+         SexyVarType varRType = GetAtomicValueAnyNumeric(ce, rightExpr, rightExpr.c_str(), VM::REGISTER_D9);
 
          if (varLType != varRType)
          {
             Throw(parent, ("Cannot compare left with right, they are of different types"));
          }
 
-         AddBinaryComparison(parent, builder.Assembler(), Rococo::ROOT_TEMPDEPTH, Rococo::ROOT_TEMPDEPTH + 1, Rococo::ROOT_TEMPDEPTH + 2, op, varLType);
+         AddBinaryComparison(parent, builder.Assembler(), VM::REGISTER_D7, VM::REGISTER_D8, VM::REGISTER_D9, op, varLType);
       }
 
       void CompileBinaryBooleanVariableVsVariable(CCompileEnvironment& ce, cr_sex parent, cr_sex sLeftVarName, LOGICAL_OP op, cr_sex sRightVarName)
@@ -699,7 +698,7 @@ namespace Rococo
              if (varLType == SexyVarType_Bool)
              {
                  ce.Builder.AssignVariableToRegister(sRightVarName.c_str(), VM::REGISTER_D8);
-                 AddBinaryBoolean(parent, ce.Builder.Assembler(), Rococo::ROOT_TEMPDEPTH, Rococo::ROOT_TEMPDEPTH + 1, Rococo::ROOT_TEMPDEPTH, op);
+                 AddBinaryBoolean(parent, ce.Builder.Assembler(), VM::REGISTER_D7, VM::REGISTER_D8, VM::REGISTER_D7, op);
                  return;
              }
              else
@@ -712,7 +711,7 @@ namespace Rococo
 
                  // assembly placed the RHS boolean value in D7
                  ce.Builder.Assembler().Append_RestoreRegister(VM::REGISTER_D8, BITCOUNT_32);
-                 AddBinaryBoolean(parent, ce.Builder.Assembler(), Rococo::ROOT_TEMPDEPTH, Rococo::ROOT_TEMPDEPTH + 1, Rococo::ROOT_TEMPDEPTH, op);
+                 AddBinaryBoolean(parent, ce.Builder.Assembler(), VM::REGISTER_D7, VM::REGISTER_D8, VM::REGISTER_D7, op);
                  return;
              }
          }
@@ -734,7 +733,7 @@ namespace Rococo
 
              // assembly placed the boolean value in D7
              ce.Builder.AssignVariableToRegister(sLeftVarName.c_str(), VM::REGISTER_D8);
-             AddBinaryBoolean(parent, ce.Builder.Assembler(), Rococo::ROOT_TEMPDEPTH, Rococo::ROOT_TEMPDEPTH + 1, Rococo::ROOT_TEMPDEPTH, op);
+             AddBinaryBoolean(parent, ce.Builder.Assembler(), VM::REGISTER_D7, VM::REGISTER_D8, VM::REGISTER_D7, op);
              return;
          }
          else if (varRType == SexyVarType_Derivative)
@@ -748,7 +747,7 @@ namespace Rococo
 
          ce.Builder.AssignVariableToRegister(sLeftVarName.c_str(), VM::REGISTER_D8);
          ce.Builder.AssignVariableToRegister(sRightVarName.c_str(), VM::REGISTER_D9);
-         AddBinaryBoolean(parent, ce.Builder.Assembler(), Rococo::ROOT_TEMPDEPTH, Rococo::ROOT_TEMPDEPTH + 1, Rococo::ROOT_TEMPDEPTH + 2, op);
+         AddBinaryBoolean(parent, ce.Builder.Assembler(), VM::REGISTER_D7, VM::REGISTER_D8, VM::REGISTER_D9, op);
       }
 
       void CompileBinaryCompareAtomicVsCompound(CCompileEnvironment& ce, cr_sex parent, cstr varName, CONDITION op, cr_sex s, bool leftToRight)
@@ -784,16 +783,22 @@ namespace Rococo
             ce.Builder.AssignVariableToRegister(varName, VM::REGISTER_D7 + A);
          }
 
-		 AddArchiveRegister(ce, Rococo::ROOT_TEMPDEPTH + A, Rococo::ROOT_TEMPDEPTH + A, GetBitCount(type));
-		 TryCompileArithmeticExpression(ce, s, true, type);
+		 AddArchiveRegister(ce, VM::REGISTER_D7 + A, VM::REGISTER_D7 + A, GetBitCount(type));
+
+		 // An enum variable compared with an enum expression, e.g. (a == (Access@Read | .Write)), takes the expression's enum type from the variable
+		 MemberDef def;
+		 if (!ce.Builder.TryGetVariableByName(OUT def, varName) || !TryCompileEnumArithmeticExpression(ce, s, *def.ResolvedType))
+		 {
+			 TryCompileArithmeticExpression(ce, s, true, type);
+		 }
 		 ce.Builder.PopLastVariables(1,true);
 
          ce.Builder.Assembler().Append_MoveRegister(VM::REGISTER_D7, VM::REGISTER_D7 + B, GetBitCount(type));
 
-         AddBinaryComparison(parent, ce.Builder.Assembler(), Rococo::ROOT_TEMPDEPTH, Rococo::ROOT_TEMPDEPTH + 1, Rococo::ROOT_TEMPDEPTH + 2, op, type);
+         AddBinaryComparison(parent, ce.Builder.Assembler(), VM::REGISTER_D7, VM::REGISTER_D8, VM::REGISTER_D9, op, type);
       }
 
-      // Compile code to evaluate a boolean and copy the value to the temp variable #tempDepth
+      // Compile code to evaluate a boolean and leave the value in D7
       void CompileBinaryCompareExpression(CCompileEnvironment& ce, cr_sex parent, cr_sex left, CONDITION op, cr_sex right)
       {
          // Types: literal, variable, compound expression
@@ -867,12 +872,12 @@ namespace Rococo
 
                   TryCompileArithmeticExpression(ce, left, true, guessType);
 
-                  AddArchiveRegister(ce, Rococo::ROOT_TEMPDEPTH, Rococo::ROOT_TEMPDEPTH + 1, bits);
+                  AddArchiveRegister(ce, VM::REGISTER_D7, VM::REGISTER_D8, bits);
                   TryCompileArithmeticExpression(ce, right, true, guessType);
                   ce.Builder.Assembler().Append_MoveRegister(VM::REGISTER_D7, VM::REGISTER_D7 + 2, GetBitCount(guessType));
                   ce.Builder.PopLastVariables(1,true);
 
-                  AddBinaryComparison(parent, ce.Builder.Assembler(), Rococo::ROOT_TEMPDEPTH, Rococo::ROOT_TEMPDEPTH + 1, Rococo::ROOT_TEMPDEPTH + 2, op, guessType);
+                  AddBinaryComparison(parent, ce.Builder.Assembler(), VM::REGISTER_D7, VM::REGISTER_D8, VM::REGISTER_D9, op, guessType);
                }
                else
                {
@@ -931,7 +936,7 @@ namespace Rococo
 
             if (invert)
             {
-               ce.Builder.Assembler().Append_MoveRegister(VM::REGISTER_D4 + Rococo::ROOT_TEMPDEPTH, VM::REGISTER_D4 + Rococo::ROOT_TEMPDEPTH + offset, BITCOUNT_32);
+               ce.Builder.Assembler().Append_MoveRegister(VM::REGISTER_D7, VM::REGISTER_D7 + offset, BITCOUNT_32);
             }
 
             if (negate) ce.Builder.Assembler().Append_BooleanNot(VM::REGISTER_D7);
@@ -949,18 +954,18 @@ namespace Rococo
          }
       }
 
-      void AppendBooleanLogicalOp(cr_sex src, LOGICAL_OP op, VM::IAssembler& assember, int tempDepthA, int tempDepthB)
+      void AppendBooleanLogicalOp(cr_sex src, LOGICAL_OP op, VM::IAssembler& assember, int registerA, int registerB)
       {
          switch (op)
          {
          case LOGICAL_OP_AND:
-            assember.Append_LogicalAND(VM::REGISTER_D4 + tempDepthA, BITCOUNT_32, VM::REGISTER_D4 + tempDepthB);
+            assember.Append_LogicalAND(registerA, BITCOUNT_32, registerB);
             break;
          case LOGICAL_OP_OR:
-            assember.Append_LogicalOR(VM::REGISTER_D4 + tempDepthA, BITCOUNT_32, VM::REGISTER_D4 + tempDepthB);
+            assember.Append_LogicalOR(registerA, BITCOUNT_32, registerB);
             break;
          case LOGICAL_OP_XOR:
-            assember.Append_LogicalXOR(VM::REGISTER_D4 + tempDepthA, BITCOUNT_32, VM::REGISTER_D4 + tempDepthB);
+            assember.Append_LogicalXOR(registerA, BITCOUNT_32, registerB);
             break;
          default:
             Throw(src, ("Unhandled logical op type"));
@@ -981,7 +986,7 @@ namespace Rococo
             if (negate) ce.Builder.Assembler().Append_BooleanNot(VM::REGISTER_D7);
             ce.Builder.AssignVariableToRegister(leftString, VM::REGISTER_D8);
             ce.Builder.Assembler().Append_MoveRegister(VM::REGISTER_D7, VM::REGISTER_D9, GetBitCount(type));
-            AppendBooleanLogicalOp(parent, op, ce.Builder.Assembler(), Rococo::ROOT_TEMPDEPTH + 1, Rococo::ROOT_TEMPDEPTH + 2);
+            AppendBooleanLogicalOp(parent, op, ce.Builder.Assembler(), VM::REGISTER_D8, VM::REGISTER_D9);
             return;
          }
          else
@@ -1000,7 +1005,7 @@ namespace Rococo
 
          if (negate) ce.Builder.Assembler().Append_BooleanNot(VM::REGISTER_D7);
 
-         AddArchiveRegister(ce, Rococo::ROOT_TEMPDEPTH, Rococo::ROOT_TEMPDEPTH + 1, BITCOUNT_32);
+         AddArchiveRegister(ce, VM::REGISTER_D7, VM::REGISTER_D8, BITCOUNT_32);
          negate = false;
          if (!TryCompileBooleanExpression(ce, right, true, negate))
          {
@@ -1012,7 +1017,7 @@ namespace Rococo
 
          ce.Builder.Assembler().Append_MoveRegister(VM::REGISTER_D7, VM::REGISTER_D7 + 2, BITCOUNT_32);
 
-         AppendBooleanLogicalOp(parent, op, ce.Builder.Assembler(), Rococo::ROOT_TEMPDEPTH + 1, Rococo::ROOT_TEMPDEPTH + 2);
+         AppendBooleanLogicalOp(parent, op, ce.Builder.Assembler(), VM::REGISTER_D8, VM::REGISTER_D9);
       }
 
       void CompileBinaryBooleanAtomicVsCompoundExpression(CCompileEnvironment& ce, cr_sex parent, cstr leftString, LOGICAL_OP op, cr_sex right)
@@ -1020,14 +1025,14 @@ namespace Rococo
          SexyVarType lType = ce.Builder.GetVarType(leftString);
          if (lType == SexyVarType_Derivative)
          {
-            Throw(parent, "LHS was of a derived type, and cannot be directly used in boolean expressions");
+            Throw(parent, "%s was of a derived type, and cannot be directly used in boolean expressions", leftString);
          }
          else if (lType == SexyVarType_Bad)
          {
             int32 value;
             if (Parse::TryParseBoolean(OUT value, leftString) != Parse::PARSERESULT_GOOD)
             {
-               Throw(parent, "In the boolean expression the LHS was neither an identifier nor a known boolean value");
+               Throw(parent, "In the boolean expression %s was neither an identifier nor a known boolean value", leftString);
             }
 
             CompileBinaryBooleanLiteralVsCompoundExpression(ce, parent, value, op, right);
@@ -1035,13 +1040,13 @@ namespace Rococo
          }
          else if (lType != SexyVarType_Bool)
          {
-            Throw(parent, "Identifier in the LHS of the boolean expression was not of underlying type Int32");
+            Throw(parent, "Identifier %s in the LHS of the boolean expression was not of underlying type Int32", leftString);
          }
 
          CompileBinaryBooleanVariableVsCompoundExpression(ce, parent, leftString, op, right);
       }
 
-      // Compile code to evaluate a boolean and copy the value to the temp variable #tempDepth
+      // Compile code to evaluate a boolean and leave the value in D7
       void CompileBinaryBooleanExpression(CCompileEnvironment& ce, cr_sex parent, cr_sex left, LOGICAL_OP op, cr_sex right)
       {
          // Types: literal, variable, compound expression
@@ -1147,6 +1152,73 @@ namespace Rococo
          Throw(opExpr, "Cannot interpret as a binary logical operation");
       }
 
+      // Flag test, e.g. (access & .Read) or (access & Access@Read), which is true if (access & key) != 0, so a key with several bits tests if any of them is set.
+      // The lhs is a variable or member of the enum type E. With a qualified key, E@Key, it may instead be a plain integer of E's underlying type.
+      // Leaves the Bool result in D7
+      void CompileEnumFlagTest(CCompileEnvironment& ce, cr_sex s, cr_sex left, cr_sex right, CONDITION op)
+      {
+          if (!IsEnumConstantSyntax(right))
+          {
+              Throw(right, "Expecting an enum key on the right of &, e.g. (v & .Key) or (v & EnumType@Key)");
+          }
+
+          cstr leftName = left.c_str();
+
+          MemberDef leftDef;
+          if (!IsAtomic(left) || !ce.Builder.TryGetVariableByName(OUT leftDef, leftName))
+          {
+              Throw(left, "Expecting a variable on the left of &, e.g. (v & .Key) or (v & EnumType@Key)");
+          }
+
+          const IStructure& leftType = *leftDef.ResolvedType;
+
+          const IStructure* keyType;
+          cstr key;
+          TryParseEnumConstant(ce, right, OUT keyType, OUT key);
+
+          if (keyType == nullptr)
+          {
+              // .Key takes its type from the lhs
+              if (leftType.IsEnumType())
+              {
+                  keyType = &leftType;
+              }
+              else if (leftType.IsStrongType())
+              {
+                  Throw(right, "%s is of type %s, which has no enum values", leftName, GetFriendlyName(leftType));
+              }
+              else
+              {
+                  Throw(right, "Cannot infer the enum type of %s from %s %s. Qualify it, e.g. <EnumType>@%s", right.c_str(), GetFriendlyName(leftType), leftName, key);
+              }
+          }
+          else if (&leftType != keyType)
+          {
+              if (leftType.IsStrongType())
+              {
+                  Throw(right, "Type mismatch: %s is of type %s, but %s is of type %s", right.c_str(), GetFriendlyName(*keyType), leftName, GetFriendlyName(leftType));
+              }
+
+              if (leftType.VarType() != keyType->VarType())
+              {
+                  Throw(right, "%s is %s, but %s is of type %s, which is based on %s", leftName, GetFriendlyName(leftType), right.c_str(), GetFriendlyName(*keyType), GetTypeName(keyType->VarType()));
+              }
+          }
+
+          SexyVarType type = keyType->VarType();
+          if (type != SexyVarType_Int32 && type != SexyVarType_Int64)
+          {
+              Throw(right, "& requires an integer enum type, but %s is based on %s", GetFriendlyName(*keyType), GetTypeName(type));
+          }
+
+          BITCOUNT bits = GetBitCount(type);
+
+          TryCompileEnumLiteralToRegister(ce, right, *keyType, VM::REGISTER_D9);
+          ce.Builder.AssignVariableToRegister(leftName, VM::REGISTER_D8);
+          ce.Builder.Assembler().Append_LogicalAND(VM::REGISTER_D8, bits, VM::REGISTER_D9); // D7 = D8 & D9
+          ce.Builder.Assembler().Append_SetIf(op, VM::REGISTER_D7, bits);
+      }
+
       bool TryCompileBooleanExpression(CCompileEnvironment& ce, cr_sex s, bool expected, bool& negate)
       {
           if (IsCompound(s))
@@ -1200,6 +1272,13 @@ namespace Rococo
                   {
                       LOGICAL_OP op = GetBinaryLogicalOp(opExpr);
                       CompileBinaryBooleanExpression(ce, s, left, op, right);
+                      return true;
+                  }
+                  else if (IsAtomic(opExpr) && AreEqual(opExpr.String(), "&"))
+                  {
+                      // Flag test, (v & .Key)
+                      CompileEnumFlagTest(ce, s, left, right, negate ? CONDITION_IF_EQUAL : CONDITION_IF_NOT_EQUAL);
+                      negate = false;
                       return true;
                   }
                   else

@@ -4,9 +4,10 @@
 #include <rococo.maths.h>
 #include <rococo.os.h>
 #include <rococo.time.h>
-#include <rococo.ringbuffer.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <string.h>
 #include <vector>
 
 using namespace Rococo;
@@ -21,6 +22,12 @@ namespace Rococo::Audio
 		FreeAtEnd = 0x1,
 		FreeIfSilent = 0x2,
 		Loop = 0x4,
+	};
+
+	// Returns an instrument slot to the free list. Called from the concert thread, the XAudio2 thread and the sample loader thread
+	ROCOCO_INTERFACE IInstrumentRecycler
+	{
+		virtual void Recycle(IdInstrument id) = 0;
 	};
 
 	struct InstrumentDescriptor: IAudioVoiceContext
@@ -48,29 +55,49 @@ namespace Rococo::Audio
 		Seconds delayRemaining = 0.0_seconds;
 		Time::ticks assignmentStart = 0;
 		IAudio3D* audio3DProcessor = nullptr;
+		IInstrumentRecycler* recycler = nullptr;
 
 		InstrumentDescriptor() : playCount(0), stopCount(0)
 		{
+			pcm_blocks.fill(nullptr);
+
 			size_t nBytesPerBlock = SAMPLES_PER_BLOCK * sizeof(int16);
 			for (auto& block : pcm_blocks)
 			{
 				block = (int16*) AudioAlignedAlloc(nBytesPerBlock, 64);
+				if (!block)
+				{
+					FreeBlocks();
+					Throw(0, "%s: could not allocate %llu bytes for an instrument sample block", __ROCOCO_FUNCTION__, (uint64) nBytesPerBlock);
+				}
 				memset(block, 0, nBytesPerBlock);
 			}
 		}
 
+		void FreeBlocks()
+		{
+			for (auto*& block : pcm_blocks)
+			{
+				if (block) AudioAlignedFree(block);
+				block = nullptr;
+			}
+		}
+
+		IdInstrument Id() const
+		{
+			return IdInstrument(index, salt);
+		}
+
 		virtual ~InstrumentDescriptor()
 		{
-			for (auto* block: pcm_blocks)
-			{
-				AudioAlignedFree(block);
-			}
+			FreeBlocks();
 		}
 		
 		void Assign(IAudioSample* sample, const AudioSource3D& source, OS::IThreadControl& thread)
 		{
 			this->sample = sample;
-			this->priority = priority;
+			this->priority = source.priority; // Previously 'this->priority = priority', a self-assignment that kept the previous owner's priority
+			this->cursor = 0; // Previously kept, so a reused instrument started where its last sample ended
 			this->flags = 0;
 			this->volume = source.volume;
 			this->dopplerVelocity = source.dopplerVelocity;
@@ -98,7 +125,11 @@ namespace Rococo::Audio
 
 			monoVoice->StartPulling();
 
-			StreamCurrentBlock();
+			if (!StreamCurrentBlock())
+			{
+				// Nothing was queued, so no OnSampleComplete will come to free the slot. Previously the slot leaked
+				if (recycler) recycler->Recycle(Id());
+			}
 		}
 
 		void SendPlayMessageOnThread(OS::IThreadControl& thread)
@@ -174,23 +205,21 @@ namespace Rococo::Audio
 		}
 	};
 
-	enum class EConcert3DState
-	{
-		Good,
-		OutOfStaleIds
-	};
-
 	// Private methods in this class indicate that they are run inside the concert thread
-	class Concert3D : public IConcert3DSupervisor, public IConcertGoer, private IOSAudioVoiceCompletionHandler, private OS::IThreadJob
+	class Concert3D : public IConcert3DSupervisor, public IConcertGoer, private IOSAudioVoiceCompletionHandler, private OS::IThreadJob, private IInstrumentRecycler
 	{
-		enum { MAX_VOICES = 255 };
+		enum { MAX_VOICES = 255, STALE_ID_CAPACITY = 2 * MAX_VOICES };
 		IAudioSampleDatabase& sampleDatabase;
 		IOSAudioAPI& osAudio;
 		IAudio3D& audio3Dprocessor;
 		Matrix4x4 worldToGoer;
 
-		// circle buffer appended in the concert thread when instrument samples are exhausted, and consumed in the main thread when freeIds are blank.
-		OneReaderOneWriterCircleBuffer<IdInstrument> staleIds;
+		// Ids of instruments that have finished, appended by the XAudio2 thread (sample exhausted), the concert thread (nothing to play) and
+		// the loader thread (sample failed), and moved to freeIds by the assignment methods on the main thread. Guarded by staleSync.
+		// Reserved up front so that the XAudio2 callback never allocates. Previously a one reader one writer ring, which three writers would corrupt
+		std::vector<IdInstrument> staleIds;
+		AutoFree<OS::ICriticalSection> staleSync;
+		uint32 droppedStaleIds = 0;
 		std::vector<IdInstrument> freeIds;
 		std::array<InstrumentDescriptor, MAX_VOICES> instruments;
 		IdInstrumentSaltType nextSalt = 1;
@@ -203,8 +232,9 @@ namespace Rococo::Audio
 			worldToGoer(Matrix4x4::Identity()),
 			maxVoices(MAX_VOICES),
 			audio3Dprocessor(_audio3Dprocessor),
-			staleIds(MAX_VOICES)
+			staleSync(OS::CreateCriticalSection())
 		{
+			staleIds.reserve(STALE_ID_CAPACITY);
 			freeIds.reserve(MAX_VOICES);
 			InitVectors();		
 
@@ -214,11 +244,26 @@ namespace Rococo::Audio
 
 		virtual ~Concert3D()
 		{
+			// Stop the concert thread first, so that no queued Play message reaches a voice freed below
+			thread = nullptr;
+
+			// Stop every voice before destroying any, so XAudio2 is not calling back into one instrument while another is torn down
+			for (auto& i : instruments)
+			{
+				if (i.monoVoice) i.monoVoice->Stop();
+			}
+
+			// Destroying a voice waits for its callbacks to return. The instruments' sample blocks are freed after this, in ~InstrumentDescriptor
 			for (auto& i : instruments)
 			{
 				Rococo::Free(i.monoVoice);
 				i.monoVoice = nullptr;
+			}
+
+			for (auto& i : instruments)
+			{
 				Rococo::Free(i.emitter);
+				i.emitter = nullptr;
 			}
 		}
 
@@ -238,11 +283,17 @@ namespace Rococo::Audio
 
 		void InitVectors()
 		{
-			freeIds.clear();	
+			freeIds.clear();
+
+			{
+				OS::Lock lock(staleSync);
+				staleIds.clear();
+			}
 
 			IdInstrumentIndexType counter = 1;
 			for (auto& i : instruments)
 			{
+				i.recycler = this;
 				i.audio3DProcessor = &audio3Dprocessor;
 				i.index = counter++;
 				i.salt = nextSalt;
@@ -313,14 +364,6 @@ namespace Rococo::Audio
 
 		IdInstrument AssignFreeInstrument(IdSample sampleId, const Rococo::Audio::AudioSource3D& source) override
 		{
-			switch (state)
-			{
-			case EConcert3DState::Good:
-				break;
-			case EConcert3DState::OutOfStaleIds:
-				Throw(0, "Concert3D -> Out of StaleIds");
-			}
-
 			IAudioSample* sample = sampleDatabase.Find(sampleId);
 
 			if (!sample)
@@ -333,23 +376,77 @@ namespace Rococo::Audio
 				Throw(0, "AssignFreeInstrument([id=%lld], [priority=%d]). priority must be > 0", sampleId.value, source.priority);
 			}
 
-			IdInstrument id;
-			while (staleIds.TryPopFront(OUT id))
+			CollectStaleIds();
+
+			while (!freeIds.empty())
 			{
-				freeIds.push_back(id);
+				IdInstrument id = freeIds.back();
+				freeIds.pop_back();
+
+				// A free id whose salt has moved on belongs to an instrument that was taken by priority since it was freed
+				auto* i = TryGetRef(id);
+				if (i)
+				{
+					return Reassign(*i, *sample, source);
+				}
 			}
 
-			if (freeIds.empty())
+			return IdInstrument::None();
+		}
+
+		static bool Contains(const std::vector<IdInstrument>& ids, IdInstrument id)
+		{
+			for (auto j : ids)
 			{
-				return IdInstrument::None();
+				if (j.Index() == id.Index() && j.Salt() == id.Salt()) return true;
+			}
+			return false;
+		}
+
+		// Moves the stale ids to freeIds, dropping ids that are no longer current and duplicates
+		void CollectStaleIds()
+		{
+			OS::Lock lock(staleSync);
+			for (auto id : staleIds)
+			{
+				if (TryGetRef(id) && !Contains(freeIds, id))
+				{
+					freeIds.push_back(id);
+				}
+			}
+			staleIds.clear();
+		}
+
+		// Called on any thread
+		void Recycle(IdInstrument id) override
+		{
+			OS::Lock lock(staleSync);
+			if (Contains(staleIds, id))
+			{
+				return;
 			}
 
-			id = freeIds.back();
-			freeIds.pop_back();
+			if (staleIds.size() < staleIds.capacity())
+			{
+				staleIds.push_back(id);
+			}
+			else
+			{
+				// Not reachable in practice, as the main thread empties the list on every assignment. The slot can still be taken by priority
+				droppedStaleIds++;
+			}
+		}
 
-			auto& i = GetRef(id);
-			i.salt = id.Salt();
+		// Every assignment gives the instrument a new salt, so ids from earlier assignments of the slot are rejected.
+		// Previously a slot reused from the free list kept its salt, so an old id controlled the new sound
+		void BumpSalt(InstrumentDescriptor& i)
+		{
+			i.salt = nextSalt++;
+			if (nextSalt == 0) nextSalt = 1;
+		}
 
+		void Set3DParameters(InstrumentDescriptor& i, const Rococo::Audio::AudioSource3D& source)
+		{
 			Audio3DObjectFrame frame;
 			frame.dopplerVelocity = source.dopplerVelocity;
 			frame.facingDirection = Vec3{ 0,0,1.0f };
@@ -359,10 +456,15 @@ namespace Rococo::Audio
 			audio3Dprocessor.ComputeDSP(*i.emitter);
 			auto& dsp = i.emitter->Dsp();
 			i.monoVoice->Set3DParameters(dsp);
+		}
 
-			i.Assign(sample, source, *thread);
-
-			return id;
+		// Used by all three assignment paths. Previously the priority paths skipped the 3D set-up, so a stolen instrument played with its previous owner's position
+		IdInstrument Reassign(InstrumentDescriptor& i, IAudioSample& sample, const Rococo::Audio::AudioSource3D& source)
+		{
+			BumpSalt(i);
+			Set3DParameters(i, source);
+			i.Assign(&sample, source, *thread);
+			return i.Id();
 		}
 
 		IdInstrument GetInstrumentWithLeastPriority(int& leastPriority) const
@@ -406,16 +508,7 @@ namespace Rococo::Audio
 			if (source.priority >= leastPriority)
 			{
 				auto& i = GetRef(idLeastPriority);
-				i.salt++;
-
-				if (i.salt > nextSalt)
-				{
-					nextSalt = i.salt + 1;
-				}
-
-				i.Assign(sample, source, *thread);
-
-				return IdInstrument(i.index, i.salt);
+				return Reassign(i, *sample, source);
 			}
 
 			return IdInstrument::None();
@@ -442,16 +535,7 @@ namespace Rococo::Audio
 			IdInstrument idLeastPriority = GetInstrumentWithLeastPriority(OUT leastPriority);
 
 			auto& i = GetRef(idLeastPriority);
-			i.salt++;
-
-			if (i.salt > nextSalt)
-			{
-				nextSalt = i.salt + 1;
-			}
-
-			i.Assign(sample, source, *thread);
-
-			return IdInstrument(i.index, i.salt);
+			return Reassign(i, *sample, source);
 		}
 
 		// Frees the instrument slot when the current sample has completed
@@ -637,23 +721,13 @@ namespace Rococo::Audio
 		}
 
 	private:
-		EConcert3DState state = EConcert3DState::Good;
 
 		void OnSampleComplete(IOSAudioVoice&, IAudioVoiceContext& context) override
 		{
 			auto& i = static_cast<InstrumentDescriptor&>(context);
 			if (!i.StreamCurrentBlock())
 			{
-				IdInstrument id(i.index, i.salt);
-				auto* backSlot = staleIds.GetBackSlot();
-				if (!backSlot)
-				{
-					state = EConcert3DState::OutOfStaleIds;
-					return;
-				}
-
-				*backSlot = id;
-				staleIds.WriteBack();
+				Recycle(i.Id());
 			}
 		}
 
@@ -696,6 +770,19 @@ namespace Rococo::Audio
 			}
 
 			if (nChanges > 0) SendGrossChangeMessageToThread();
+		}
+
+		void OnSampleFailed(IAudioSample& sample) override
+		{
+			// Called on the sample loader thread. Instruments waiting for a sample that will never load are freed. Previously they waited forever
+			for (auto& i : instruments)
+			{
+				if (i.sample == &sample && i.waitingForLoad)
+				{
+					i.waitingForLoad = false;
+					Recycle(i.Id());
+				}
+			}
 		}
 
 		uint32 RunThread(OS::IThreadControl& tc) override

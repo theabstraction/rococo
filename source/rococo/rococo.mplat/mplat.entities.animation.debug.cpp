@@ -1,5 +1,7 @@
 #include "rococo.mplat.h"
-#include "rococo.animation.h"
+#include <rococo.maths.h>
+#include <rococo.dolls.skinning.h>
+#include <components/rococo.components.skeleton.h>
 #include "mplat.components.h"
 
 using namespace Rococo;
@@ -51,58 +53,76 @@ namespace
 		AddDirectionArrow_Forward(model, rc, rod);
 	}
 
-	void DrawBone(const IBone& bone, cr_m4x4 model, IRenderContext& rc, IRodTesselatorSupervisor& rod)
+	// Draws a bone of a doll pose as a tube from the origin of its parent to its own origin, both in world space
+	void DrawBone(cr_vec3 parentOrigin, cr_vec3 origin, IRenderContext& rc, IRodTesselatorSupervisor& rod)
 	{
-		if (bone.Length() > 0)
+		Vec3 delta = origin - parentOrigin;
+		float length = Length(delta);
+		if (length <= 0.0001f)
 		{
-			MaterialVertexData mat;
-			mat.colour = RGBAb(255, 255, 255, 255);
-			mat.gloss = 0;
-
-			rod.Clear();
-
-			rod.SetMaterialTop(mat);
-			rod.SetMaterialMiddle(mat);
-			rod.SetMaterialBottom(mat);
-
-			rod.AddTube(bone.Length(), 0.05_metres, 0.05_metres, 8);
-			rod.TransformVertices(model);
-			rc.Gui3D().Add3DGuiTriangles(rod.begin(), rod.end());
-			rod.Clear();
+			return;
 		}
-	}
 
-	void AddDebugBone(const IBone& bone, const Matrix4x4& model, IRenderContext& rc, IRodTesselatorSupervisor& rod)
-	{
-		DrawBone(bone, model, rc, rod);
-		AddOrientationArrows(model, rc, rod);
+		// The rod tesselator builds tubes along +Z from the origin, so the tube is put in a frame whose Z axis is along the bone
+		Vec3 zAxis = delta * (1.0f / length);
+		Vec3 helper = fabsf(zAxis.z) < 0.9f ? Vec3{ 0, 0, 1.0f } : Vec3{ 1.0f, 0, 0 };
+		Vec3 xAxis = Normalize(Cross(helper, zAxis));
+		Vec3 yAxis = Cross(zAxis, xAxis);
 
-		for (auto& child : bone)
+		Matrix4x4 frame =
 		{
-			Matrix4x4 childModelMatrix = model * child->GetMatrix();
-			AddDebugBone(*child, childModelMatrix, rc, rod);
-		}
+			{ xAxis.x, yAxis.x, zAxis.x, parentOrigin.x },
+			{ xAxis.y, yAxis.y, zAxis.y, parentOrigin.y },
+			{ xAxis.z, yAxis.z, zAxis.z, parentOrigin.z },
+			{ 0,       0,       0,       1.0f }
+		};
+
+		MaterialVertexData mat;
+		mat.colour = RGBAb(255, 255, 255, 255);
+		mat.gloss = 0;
+
+		rod.Clear();
+
+		rod.SetMaterialTop(mat);
+		rod.SetMaterialMiddle(mat);
+		rod.SetMaterialBottom(mat);
+
+		rod.AddTube(Metres{ length }, 0.005_metres, 0.005_metres, 6);
+		rod.TransformVertices(frame);
+		rc.Gui3D().Add3DGuiTriangles(rod.begin(), rod.end());
+		rod.Clear();
 	}
 }
 
 namespace Rococo::Entities
 {
+	// Draws the bones of the doll pose in the entity's skeleton component, and the orientation of its body
 	void AddDebugBones(ID_ENTITY id, IRenderContext& rc, IRodTesselatorSupervisor& rod)
 	{
 		auto skeletonComponent = Components::API::ForISkeletonComponent::Get(id);
-		auto skeleton = skeletonComponent ? skeletonComponent->Skeleton() : nullptr;
-		if (skeleton)
+		auto* pose = skeletonComponent ? skeletonComponent->DollPose() : nullptr;
+		if (!pose)
 		{
-			auto* root = skeleton->Root();
-			if (root)
+			return;
+		}
+
+		auto body = API::ForIBodyComponent::Get(id);
+		if (!body)
+		{
+			return;
+		}
+
+		const Matrix4x4& model = body->Model();
+		AddOrientationArrows(model, rc, rod);
+
+		for (int32 bone = 0; bone < pose->BoneCount(); bone++)
+		{
+			int32 parent = pose->Parent(bone);
+			if (parent >= 0)
 			{
-				auto body = API::ForIBodyComponent::Get(id);
-				if (body)
-				{
-					const Matrix4x4& m = body->Model();
-					AddOrientationArrows(m, rc, rod);
-					AddDebugBone(*root, m, rc, rod);
-				}
+				Vec3 parentOrigin = (model * pose->GetBoneWorld(parent)).GetPosition();
+				Vec3 origin = (model * pose->GetBoneWorld(bone)).GetPosition();
+				DrawBone(parentOrigin, origin, rc, rod);
 			}
 		}
 	}

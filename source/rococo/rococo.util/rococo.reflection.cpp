@@ -26,7 +26,7 @@ namespace Rococo::Reflection
 	ROCOCO_API ReflectionMetaData& ReflectionMetaData::FullRange(float unused)
 	{
 		UNUSED(unused);
-		min.f32Value = std::numeric_limits<float>().min();
+		min.f32Value = std::numeric_limits<float>().lowest();
 		max.f32Value = std::numeric_limits<float>().max();
 		hasMinmax = true;
 		return *this;
@@ -35,7 +35,7 @@ namespace Rococo::Reflection
 	ROCOCO_API ReflectionMetaData& ReflectionMetaData::FullRange(double unused)
 	{
 		UNUSED(unused);
-		min.f64Value = std::numeric_limits<double>().min();
+		min.f64Value = std::numeric_limits<double>().lowest();
 		max.f64Value = std::numeric_limits<double>().max();
 		hasMinmax = true;
 		return *this;

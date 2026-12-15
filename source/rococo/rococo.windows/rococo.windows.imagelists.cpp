@@ -156,6 +156,12 @@ public:
 
     ~TextureArray_ImageList()
     {
+        Clear();
+    }
+
+
+    void Clear() override
+    {
         ResetWidth(0);
     }
 
@@ -166,8 +172,10 @@ public:
         for (auto& i : imageTextures)
         {
             DeleteObject(i.hBitmap);
-            i.hBitmap = nullptr;
+            i.hBitmap = nullptr;           
         }
+
+        imageTextures.clear();
     }
 
     HIMAGELIST CreateImageList()
@@ -197,6 +205,13 @@ public:
         UNUSED(index);
         UNUSED(grayPixels);
         UNUSED(span);
+    }
+
+    void WriteSubImage(size_t index, Vec2i span, IDDSTextureSupervisor* tx) override
+    {
+        UNUSED(index);
+        UNUSED(span);
+        UNUSED(tx);
     }
 };
 

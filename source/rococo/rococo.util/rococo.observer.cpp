@@ -121,7 +121,8 @@ namespace
 			EventBinding evb;
 			auto* src = reinterpret_cast<const LargestPossibleEvent*>(&ev);
 			auto* dst = &evb.largestPossibleEvent;
-			memcpy(dst, src, sizeof(LargestPossibleEvent));
+			// Copy only the event's own bytes (validated above), the event may be smaller than the largest possible event
+			memcpy(dst, src, ev.sizeInBytes);
 			evb.isLossy = quality == PostQuality::Lossy;
 			evb.ref = ref;
 			evb.senderSignature =  senderSignature;

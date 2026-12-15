@@ -51,7 +51,7 @@ GuiPixelVertex ToGuiPixelVertex(GuiPixelVertexOpaque p_opaque)
     p.colour = p_opaque.colour;
     p.base = GetBaseVertexDataFromFloat3(p_opaque.base);
     p.sd = GetSpriteVertexDataFromFloat4(p_opaque.sd);
-    p.position = p_opaque.colour;
+    p.position = p_opaque.position; // This copied the colour, so a pixel shader reading p.position got the colour
     return p;
 }
 
@@ -72,24 +72,27 @@ float4 Transform_Instance_To_World(float4 v)
 	return mul(instance.modelToWorldMatrix, v);
 }
 
+// The model position is scaled along each model axis by instance.scale, see IBody.SetScale, and then transformed by the model matrix
 float4 Transform_Instance_To_World_Scaled(float3 v)
 {
-    float4 hSv = float4(instance.scale.x * v.x, instance.scale.x * v.y,  instance.scale.x * v.z, 1.0f);
+    float4 hSv = float4(instance.scale * v, 1.0f);
 	return mul(instance.modelToWorldMatrix, hSv);
 }
 
-float4x4 GetBoneMatrix(float index)
+float4x4 GetBoneMatrix(uint index)
 {
-	return boneMatrices[(int)index];
+	return boneMatrices[index];
 }
 
-float4 Transform_Model_Vertices_Via_Bone_Weights(float4 v, BoneWeight_2Bones w)
+// Linear blend skinning with up to four bones. Influences that are not used have a zero weight, and so contribute nothing.
+// For directions (w = 0) this blends the rotated vectors, and the caller normalizes the result.
+float4 Transform_Model_Vertices_Via_Bone_Weights(float4 v, BoneWeights_4Bones w)
 {
-	float4x4 skin0 = GetBoneMatrix(w.index0);
-	float4 v0 = mul(skin0, v);
-	float4x4 skin1 = GetBoneMatrix(w.index1);
-	float4 v1 = mul(skin1, v);
-	return lerp(v0, v1, w.weight1);
+	float4 result = mul(GetBoneMatrix(w.indices.x), v) * w.weights.x;
+	result += mul(GetBoneMatrix(w.indices.y), v) * w.weights.y;
+	result += mul(GetBoneMatrix(w.indices.z), v) * w.weights.z;
+	result += mul(GetBoneMatrix(w.indices.w), v) * w.weights.w;
+	return result;
 }
 
 float4 Project_World_To_Screen(float4 v)
@@ -117,13 +120,19 @@ float4 ComputeWorldPosition(ObjectVertex v)
     return Transform_Instance_To_World_Scaled(v.modelPosition);
 }
 
+// A surface scaled by instance.scale has the normal of the model normal divided by the scale. A uniform scale gives back the model normal. The scale is positive
 float3 ComputeWorldNormal(ObjectVertex v)
 {
-    return Transform_Instance_To_World(float4(v.modelNormal.xyz, 0.0f)).xyz;
+    float3 inverseScale = 1.0f / max(abs(instance.scale), float3(0.000001f, 0.000001f, 0.000001f));
+    float3 scaledNormal = v.modelNormal.xyz * inverseScale;
+    float lengthSq = dot(scaledNormal, scaledNormal);
+    float3 modelNormal = (lengthSq > 0.0f) ? (scaledNormal * rsqrt(lengthSq)) : v.modelNormal.xyz;
+    return Transform_Instance_To_World(float4(modelNormal, 0.0f)).xyz;
 }
 
-float4 SampleMaterialByVectors(float3 uvw, float4 colour)
+float4 SampleMaterialByVectors(float2 uv, float index, float4 colour)
 {
+    float3 uvw = float3(uv.xy, index);
 	float4 texel = tx_materials.Sample(matSampler, uvw);
 	float colourToTexelBlendFactor = colour.w;
 	return float4(lerp(colour.xyz, texel.xyz, colourToTexelBlendFactor), 1.0f);
@@ -139,12 +148,46 @@ float3 SignedToUnsignedV3 (float3 p)
 	return float3(SignedToUnsigned(p.x), SignedToUnsigned(p.y), SignedToUnsigned(p.z));
 }
 
-float4 ModulateWithEnvMap(float4 texel, float3 incident, float3 worldNormal, float gloss)
+// Schlick's approximation of the Fresnel reflectance. cosTheta is the cosine of the angle between the view and the normal (or the half vector, for highlights)
+float3 FresnelSchlick(float cosTheta, float3 F0)
+{
+	float k = pow(1.0f - saturate(cosTheta), 5.0f);
+	return F0 + (1.0f - F0) * k;
+}
+
+// The Fresnel reflectance of the environment. Rough surfaces scatter the grazing reflection, so it rises only to the gloss, not to 1, at grazing angles (Lagarde's roughness term)
+float3 GetEnvironmentFresnel(float NdotV, float3 F0, float gloss)
+{
+	float k = pow(1.0f - saturate(NdotV), 5.0f);
+	return F0 + (max(saturate(gloss).xxx, F0) - F0) * k;
+}
+
+// Samples the environment in the mirror direction. The lower the gloss the blurrier the reflection: gloss 1 samples the top mip, a mirror image,
+// and gloss 0 the smallest mip, which is about the average colour of the environment.
+// The mip is (1 - gloss)^2 of the chain, as roughness is commonly squared to make it perceptually even: with 10 mips, gloss 0.15 is at mip 6.5 (soft, as for skin),
+// gloss 0.4 at 3.2 (shapes readable, edges soft) and gloss 0.6 at 1.4 (nearly sharp). A linear curve put gloss 0.4 at 5.4, where mid gloss reflections are only colour.
+// A cube texture without mips, such as one made from a material array, gives a mirror image at every gloss
+float3 SampleEnvironment(float3 incident, float3 worldNormal, float gloss)
 {
 	float3 reflectionVector = normalize(reflect(incident, worldNormal.xyz));
 	float3 r = float3(reflectionVector.x, reflectionVector.z, reflectionVector.y);
-	float4 reflectionColor = tx_cubeMap.Sample(envSampler, r);
-	return float4( lerp(texel.xyz, reflectionColor.xyz, gloss), 1.0f );
+
+	uint width, height, numberOfMips;
+	tx_cubeMap.GetDimensions(0, width, height, numberOfMips);
+	float roughness = 1.0f - saturate(gloss);
+	float lod = roughness * roughness * (float)(numberOfMips - 1);
+
+	return tx_cubeMap.SampleLevel(envSampler, r, lod).xyz;
+}
+
+// Adds the reflection of the environment to the texel of a dielectric. The reflection's strength is the Fresnel reflectance, which is DIELECTRIC_F0 head on, rising at grazing angles,
+// and the texel is scaled down by what is reflected. The gloss only sets how blurred the reflection is, see SampleEnvironment.
+float4 ModulateWithEnvMap(float4 texel, float3 incident, float3 worldNormal, float gloss)
+{
+	float NdotV = dot(worldNormal, -incident);
+	float3 F = GetEnvironmentFresnel(NdotV, DIELECTRIC_F0.xxx, gloss);
+	float3 reflectionColor = SampleEnvironment(incident, worldNormal, gloss);
+	return float4(texel.xyz * (1.0f - F) + reflectionColor * F, 1.0f);
 }
 
 float4 GetPointSpriteTexel(float2 uv, float4 colour)
@@ -187,89 +230,94 @@ float3 fade(float3 t)
     return t * t * t * (t * (t * 6 - 15) + 10);
 }
 
-/*
-// Convert an x into a 0 to 256 value, the permSampler contains a pseudorandom vector
-float perm(float x)
-{
-    return tx_noisePermutationArray.Sample(noisePermutationSampler, x / 256.0f).x * 256.0f;
-}
-
-float3 sampleGrad(float x)
-{
-	return tx_noiseGradientArray.Sample(noiseGradientSampler, x).xyz;
-}
-
-// The gradient array consists of unit length components, so the dot product effectively flips, preserves or nullifies components from p
-float grad(float x, float3 p)
-{
-    return dot(sampleGrad(x), p);
-}
-
-*/
-
-/*
-float inoise_slow(float3 p)
-{
-    float3 P = fmod(floor(p), 256.0); // P is 0 to 255
-    p -= floor(p); // p is 0 to 1, the remainder of removing the integer component of the co-ordinate argument to the function
-    float3 f = fade(p); // f is 0 to 1, using p as the parameter on the p
-	// HASH COORDINATES FOR 6 OF THE 8 CUBE CORNERS 
-    float A = perm(P.x) + P.y;
-    float AA = perm(A) + P.z;
-    float AB = perm(A + 1) + P.z;
-    float B = perm(P.x + 1) + P.y;
-    float BA = perm(B) + P.z;
-    float BB = perm(B + 1) + P.z;
-	// AND ADD BLENDED RESULTS FROM 8 CORNERS OF CUBE
-    return lerp(lerp(lerp(grad(perm(AA), p), grad(perm(BA), p + float3(-1, 0, 0)), f.x), lerp(grad(perm(AB), p + float3(0, -1, 0)), grad(perm(BB), p + float3(-1, -1, 0)), f.x), f.y), lerp(lerp(grad(perm(AA + 1), p + float3(0, 0, -1)), grad(perm(BA + 1), p + float3(-1, 0, -1)), f.x), lerp(grad(perm(AB + 1), p + float3(0, -1, -1)), grad(perm(BB + 1), p + float3(-1, -1, -1)), f.x), f.y), f.z);
-}
-*/
-
-float4 perm2d(float2 p)
-{
-    return tx_noisePermutationArray2D.Sample(noisePermutationSampler, p);
-}
-
-float gradperm(float x, float3 p)
-{
-    return dot(tx_noisePermGradSampler.Sample(noiseGradientSampler, x).xyz, p);
-}
-
-float inoise(float3 p)
-{
-    float3 P = fmod(floor(p), 256.0); // FIND UNIT CUBE THAT CONTAINS POINT
-    p -= floor(p); // FIND RELATIVE X,Y,Z OF POINT IN CUBE.
-    float3 f = fade(p); // COMPUTE FADE CURVES FOR EACH OF X,Y,Z.
-
-    P = P / 256.0;
-    const float one = 1.0 / 256.0;
-	
-    // HASH COORDINATES OF THE 8 CUBE CORNERS
-    float4 AA = perm2d(P.xy) + P.z;
- 
-	// AND ADD BLENDED RESULTS FROM 8 CORNERS OF CUBE
-    return lerp(lerp(lerp(gradperm(AA.x, p),
-                             gradperm(AA.z, p + float3(-1, 0, 0)), f.x),
-                       lerp(gradperm(AA.y, p + float3(0, -1, 0)),
-                             gradperm(AA.w, p + float3(-1, -1, 0)), f.x), f.y),
-                             
-                 lerp(lerp(gradperm(AA.x + one, p + float3(0, 0, -1)),
-                             gradperm(AA.z + one, p + float3(-1, 0, -1)), f.x),
-                       lerp(gradperm(AA.y + one, p + float3(0, -1, -1)),
-                             gradperm(AA.w + one, p + float3(-1, -1, -1)), f.x), f.y), f.z);
-}
-
-float4 SampleMaterialWithoutNoise(ObjectPixelVertex v)
-{
-    return SampleMaterialByVectors(v.uv_material_and_gloss.xyz, v.colour);
-}
-
-float4 SampleMaterialWithNoise(ObjectPixelVertex v)
-{
-	return lerp(lerp(inoise(float3 (v.uv_material_and_gloss.x * 32.0f, v.uv_material_and_gloss.y * 512.0f, 0.0f)), inoise(float3 (v.uv_material_and_gloss.xy * 4096.0f, 0.0f)), 0.75f), SampleMaterialByVectors(v.uv_material_and_gloss.xyz, v.colour), 0.85f);
-}
 
 float4 SampleMaterial(ObjectPixelVertex v)
 {
-	return SampleMaterialWithoutNoise(v);
+    return SampleMaterialByVectors(v.uv_and_gloss.xy, v.textureIndices.x, v.colour);
+}
+
+// What the ORM map of a material gives the G-buffer. See SampleMaterialOrm
+struct MaterialOrm
+{
+    float gloss;      // to colour.w of the G-buffer
+    float metalness;  // to normal.w
+    float occlusion;  // to depth.y: 1 - the ambient occlusion of the map, 0 unoccluded
+};
+
+// The ORM map of the material of the vertex (R = ambient occlusion, G = roughness, B = metallic, linear), found through the colour slice, see tx_materialOrmSlots.
+// How the per vertex gloss and the map combine:
+//   No ORM map:   gloss = the vertex gloss, metalness = 0, occlusion = 0. Exactly what the G-buffer shaders wrote before ORM maps, so materials without one look the same.
+//   With an ORM map: gloss = saturate(vertex gloss * (1 - roughness)). The vertex gloss scales the smoothness of the map: a gloss of 1 shows the map as it is,
+//                 0.5 halves its smoothness and 0 makes the surface fully rough. So scripts keep control of how glossy a material with an ORM map is.
+//                 metalness = the B of the map. occlusion = 1 - the R of the map.
+// The map is always sampled and the result chosen with a select, not a branch, as the slot can differ between the pixels of a quad, and a branch would put the
+// gradient sample in varying flow control. With no ORM map the sample reads slice 0, or the unbound slot, and is discarded by the select
+MaterialOrm SampleMaterialOrm(ObjectPixelVertex v)
+{
+    float vertexGloss = v.uv_and_gloss.z;
+
+    // A negative colour slice is a vertex with no material, see MaterialVertexData::Untextured, which has no ORM map. Without this test the slice clamped to 0, and a flat coloured vertex took the metalness of material 0
+    bool hasColourSlice = v.textureIndices.x > -0.5f;
+    uint colourSlice = (uint) max(v.textureIndices.x + 0.5f, 0.0f);
+    float ormSlot = tx_materialOrmSlots.Load((int)colourSlice);
+    bool hasOrm = hasColourSlice && ormSlot >= 0.5f;
+
+    float3 orm = tx_materialOrm.Sample(matSampler, float3(v.uv_and_gloss.xy, max(ormSlot - 1.0f, 0.0f))).xyz;
+
+    MaterialOrm m;
+    m.gloss = hasOrm ? saturate(vertexGloss * (1.0f - orm.y)) : vertexGloss;
+    m.metalness = hasOrm ? saturate(orm.z) : 0.0f;
+    m.occlusion = hasOrm ? saturate(1.0f - orm.x) : 0.0f;
+    return m;
+}
+
+float3x3 CotangentFrame(float3 N, float3 worldPos, float2 uv)
+{
+    float3 dp1 = ddx(worldPos);
+    float3 dp2 = ddy(worldPos);
+    float2 duv1 = ddx(uv);
+    float2 duv2 = ddy(uv);
+
+    float3 dp2perp = cross(dp2, N);
+    float3 dp1perp = cross(N, dp1);
+    float3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+    float3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+
+    float invmax = rsqrt(max(max(dot(T, T), dot(B, B)), 1e-20f));
+    return float3x3(T * invmax, B * invmax, N);
+}
+
+float3 GetBumpedWorldNormal(ObjectPixelVertex p)
+{
+    float3 N = normalize(p.worldNormal.xyz);
+    float2 uv = p.uv_and_gloss.xy;
+
+    // Rebuild z from xy so two-channel BC5 maps (B = 0) work as well as RGB maps
+    float3 tn;
+    tn.xy = tx_normals.Sample(normalSampler, float3(uv, p.textureIndices.y)).xy * 2.0f - 1.0f;
+    tn.z = sqrt(saturate(1.0f - dot(tn.xy, tn.xy)));
+	// tn.y = -tn.y; // uncomment if the bumps look lit from the wrong side (OpenGL-convention map)
+
+    float3x3 TBN = CotangentFrame(N, p.worldPosition, uv);
+    float3 bumped = normalize(mul(tn, TBN)); // tn.x * T + tn.y * B + tn.z * N
+
+    // A negative normal slice is a vertex with no normal map, see MaterialVertexData::Untextured. The slice clamps to 0 in the sample above, which is some other material's map, so the result is chosen with a select
+    // rather than a branch around the sample, which takes screen space derivatives
+    return p.textureIndices.y > -0.5f ? bumped : N;
+}
+
+// The thresholds of a 4x4 ordered (Bayer) dither, in sixteenths
+static const float SCREEN_DOOR_BAYER4[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+
+// Screen door transparency of a translucent instance, such as a doll body seen through to its bones (IBody.SetTransparency). The G-buffer holds one surface a pixel, so a see through surface is drawn by
+// discarding instance.transparency of its pixels in a 4x4 ordered dither, which shows what is behind it in those pixels. svPosition is the SV_POSITION of the pixel. An opaque instance, transparency 0, takes the branch
+// round the dither, so it is drawn as it was. Call it before anything takes screen space derivatives, so the discarded pixels only become helper lanes
+void ClipScreenDoor(float4 svPosition)
+{
+    [branch] if (instance.transparency > 0.0f)
+    {
+        uint2 cell = uint2(svPosition.xy) & uint2(3u, 3u);
+        float threshold = (SCREEN_DOOR_BAYER4[cell.y * 4u + cell.x] + 0.5f) / 16.0f;
+        clip(threshold - instance.transparency);
+    }
 }

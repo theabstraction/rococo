@@ -34,8 +34,10 @@ namespace Rococo
 
       ID3D11RasterizerState* CreateSpriteRasterizer(ID3D11Device& device);
       ID3D11RasterizerState* CreateObjectRasterizer(ID3D11Device& device);
+	  ID3D11RasterizerState* CreateTwoSidedObjectRasterizer(ID3D11Device& device);
 	  ID3D11RasterizerState* CreateParticleRasterizer(ID3D11Device& device);
 	  ID3D11RasterizerState* CreateShadowRasterizer(ID3D11Device& device);
+	  ID3D11RasterizerState* CreateShadowRasterizer(ID3D11Device& device, int32 depthBias, float slopeScaledBias, float depthBiasClamp, bool isTwoSided = false);
 	  ID3D11RasterizerState* CreateSkyRasterizer(ID3D11Device& device);
 	  ID3D11BlendState* CreateAlphaAdditiveBlend(ID3D11Device& device);
       ID3D11BlendState* CreateAlphaBlend(ID3D11Device& device);
@@ -53,6 +55,7 @@ namespace Rococo
 
       struct TextureBind
       {
+         D3D11_TEXTURE2D_DESC desc = { 0 };
          ID3D11Texture2D* texture = nullptr;
          ID3D11ShaderResourceView* shaderView = nullptr;
 		 ID3D11RenderTargetView* renderView = nullptr;

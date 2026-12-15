@@ -8,7 +8,7 @@ DEFINE_FACTORY_DLL_IALLOCATOR_AS_BLOCK(ecsAllocator, 128, ECSModule)
 
 #include <allocators/rococo.allocators.inl>
 
-DeclareAllocator(TrackingAllocator, ECSModule, g_allocator)
+DeclareAllocator(DefaultAllocator, ECSModule, g_allocator)
 Rococo::Memory::AllocatorMonitor<ECSModule> monitor; // When the progam terminates this object is cleared up and triggers the allocator log
 OVERRIDE_MODULE_ALLOCATORS_WITH_FUNCTOR(g_allocator)
 

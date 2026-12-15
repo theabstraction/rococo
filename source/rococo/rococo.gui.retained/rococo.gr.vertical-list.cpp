@@ -1,6 +1,7 @@
 // Copyright (c)2025 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 #include <rococo.gui.retained.ex.h>
 #include <rococo.maths.i32.h>
+#include <rococo.strings.h>
 
 using namespace Rococo;
 using namespace Rococo::Gui;
@@ -9,7 +10,7 @@ namespace GRANON
 {
 	// Note - this is not that much different from a division widget, and was used for vertical layout before
 	// the panels had such layouts embedded in them.
-	struct GRVerticalList : IGRWidgetVerticalList, IGRNavigator, IGRWidgetSupervisor
+	struct GRVerticalList : IGRWidgetVerticalList, IGRNavigator, IGRWidgetSupervisor, IGRWidgetDebugger
 	{
 		IGRPanel& panel;
 		bool enforcePositiveChildHeights;
@@ -135,6 +136,11 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			if (ppOutputArg) *ppOutputArg = nullptr;
 			if (!interfaceId || *interfaceId == 0) return EGRQueryInterfaceResult::INVALID_ID;
 
@@ -158,6 +164,11 @@ namespace GRANON
 			}
 
 			return EGRQueryInterfaceResult::NOT_IMPLEMENTED;
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", epch " << (enforcePositiveChildHeights ? "1" : "0");
 		}
 
 		cstr GetImplementationTypeName() const override

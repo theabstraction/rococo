@@ -281,6 +281,61 @@ namespace
 		WriteOutput(y, _sf, -_offset);
 	}
 
+	// Lerp(a)(b)(t) -> a * (1 - t) + b * t. t is not clamped, so t = 0 gives a and t = 1 gives b exactly
+	void NativeSysMathsF64Lerp(NativeCallEnvironment& _nce)
+	{
+		Rococo::uint8* _sf = _nce.cpu.SF();
+		ptrdiff_t _offset = 2 * sizeof(size_t);
+		float64 t;
+		_offset += sizeof(t);
+		ReadInput(t, _sf, -_offset);
+
+		float64 b;
+		_offset += sizeof(b);
+		ReadInput(b, _sf, -_offset);
+
+		float64 a;
+		_offset += sizeof(a);
+		ReadInput(a, _sf, -_offset);
+
+		float64 mixed = a * (1.0 - t) + b * t;
+		_offset += sizeof(mixed);
+		WriteOutput(mixed, _sf, -_offset);
+	}
+
+	// SmoothStep(edge0)(edge1)(x), GLSL style: 0 for x <= edge0, 1 for x >= edge1 and 3t^2 - 2t^3 between, where t = (x - edge0) / (edge1 - edge0). If the edges are equal it is a step at that edge
+	void NativeSysMathsF64SmoothStep(NativeCallEnvironment& _nce)
+	{
+		Rococo::uint8* _sf = _nce.cpu.SF();
+		ptrdiff_t _offset = 2 * sizeof(size_t);
+		float64 x;
+		_offset += sizeof(x);
+		ReadInput(x, _sf, -_offset);
+
+		float64 edge1;
+		_offset += sizeof(edge1);
+		ReadInput(edge1, _sf, -_offset);
+
+		float64 edge0;
+		_offset += sizeof(edge0);
+		ReadInput(edge0, _sf, -_offset);
+
+		float64 y;
+		if (edge0 == edge1)
+		{
+			y = x < edge0 ? 0.0 : 1.0;
+		}
+		else
+		{
+			float64 t = (x - edge0) / (edge1 - edge0);
+			t = t < 0.0 ? 0.0 : (t > 1.0 ? 1.0 : t);
+			y = t * t * (3.0 - 2.0 * t);
+		}
+
+		_offset += sizeof(y);
+		WriteOutput(y, _sf, -_offset);
+	}
+
 	void NativeSysMathsF64MaxOf(NativeCallEnvironment& _nce)
 	{
 		Rococo::uint8* _sf = _nce.cpu.SF();
@@ -501,6 +556,8 @@ namespace Sys { namespace Maths { namespace F64 {
 		ss.AddNativeCall(ns, NativeSysMathsF64ErrorFunction, nullptr, ("ErrorFunction(Float64 x) -> (Float64 y)"), __FILE__, __LINE__);
 		ss.AddNativeCall(ns, NativeSysMathsF64MaxOf, nullptr, ("MaxOf(Float64 x)(Float64 y) -> (Float64 maxValue)"), __FILE__, __LINE__);
 		ss.AddNativeCall(ns, NativeSysMathsF64MinOf, nullptr, ("MinOf(Float64 x)(Float64 y) -> (Float64 minValue)"), __FILE__, __LINE__);
+		ss.AddNativeCall(ns, NativeSysMathsF64Lerp, nullptr, ("Lerp(Float64 a)(Float64 b)(Float64 t) -> (Float64 mixed)"), __FILE__, __LINE__);
+		ss.AddNativeCall(ns, NativeSysMathsF64SmoothStep, nullptr, ("SmoothStep(Float64 edge0)(Float64 edge1)(Float64 x) -> (Float64 y)"), __FILE__, __LINE__);
 		ss.AddNativeCall(ns, NativeSysMathsF64RoundToNearest, nullptr, ("RoundToNearest(Float64 x) -> (Float64 y)"), __FILE__, __LINE__);
 		ss.AddNativeCall(ns, NativeSysMathsF64IsInfinity, nullptr, ("IsInfinity(Float64 x) -> (Bool isInfinity)"), __FILE__, __LINE__);
 		ss.AddNativeCall(ns, NativeSysMathsF64IsNan, nullptr, ("IsNan(Float64 x) -> (Bool isNan)"), __FILE__, __LINE__);

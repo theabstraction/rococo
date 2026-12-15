@@ -57,6 +57,30 @@ void TestMaths()
 	Vec3 eye2{ 13.0848932f, -2.31210995f, 1.64999998f };
 	Vec3 dir2{ 0.961057663f, -0.199900240f, -0.190809026f };
 	c = CollideLineAndTriangle(s, eye2, dir2);
+	VALIDATE(c.contactType == ContactType_Face);
+	VALIDATE(c.t > 0.91f && c.t < 0.92f);
+	VALIDATE(fabsf(c.touchPoint.x - 13.9650002f) < 1.0e-5f);
+
+	// A 45-degree hit on the centre of a 2 m right triangle in z = 0.
+	// The old t = (A - P).D was about 1.35 here, not the distance 1.
+	Triangle flat
+	{
+		Vec3 { 0, 0, 0 },
+		Vec3 { 2.0f, 0, 0 },
+		Vec3 { 0, 2.0f, 0 }
+	};
+	Vec3 aim{ 0.5f, 0.5f, 0 };
+	Vec3 dir45 = Normalize(Vec3{ 0, -1.0f, -1.0f });
+	Vec3 eye45 = aim - dir45;
+	c = CollideLineAndTriangle(flat, eye45, dir45);
+	VALIDATE(c.contactType == ContactType_Face);
+	VALIDATE(fabsf(c.t - 1.0f) < 1.0e-5f);
+	VALIDATE(fabsf(c.touchPoint.x - 0.5f) < 1.0e-5f);
+	VALIDATE(fabsf(c.touchPoint.y - 0.5f) < 1.0e-5f);
+	VALIDATE(fabsf(c.touchPoint.z) < 1.0e-5f);
+
+	c = CollideLineAndTriangle(flat, eye45, -1.0f * dir45);
+	VALIDATE(c.t < 0);
 }
 
 void PerformSanityTests()

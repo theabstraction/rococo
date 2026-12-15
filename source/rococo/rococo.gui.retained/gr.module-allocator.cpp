@@ -35,6 +35,14 @@ Rococo::Memory::AllocatorLogFlags GetDefaultMetrics()
 
 static Rococo::Memory::AllocatorLogFlags moduleLogFlags = GetDefaultMetrics();
 
+// The deep tracking allocator walks the call stack with DbgHelp on every allocation, which made GR, and every frame, panel rebuild and self-test that uses it, many times slower:
+// -gr-panel-selftest took 176 seconds under Wine with it and 7 without. Set to 1 to find the call site of a GR leak; the tracking allocator still logs the leaks by size on exit
+#define DEEP_TRACK_GR_ALLOCATIONS 0
+
+#if DEEP_TRACK_GR_ALLOCATIONS
 DeclareAllocator(DeepTrackingAllocator, GuiRetainedModule, g_allocator)
+#else
+DeclareAllocator(DefaultAllocator, GuiRetainedModule, g_allocator)
+#endif
 Rococo::Memory::AllocatorMonitor<GuiRetainedModule> monitor; // When the progam terminates this object is cleared up and triggers the allocator log
 OVERRIDE_MODULE_ALLOCATORS_WITH_FUNCTOR(g_allocator)

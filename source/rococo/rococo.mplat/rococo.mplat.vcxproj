@@ -126,7 +126,6 @@
     <ClCompile Include="mplat.entities.animation.debug.cpp" />
     <ClCompile Include="mplat.entities.mobiles.cpp" />
     <ClCompile Include="mplat.entities.particles.cpp" />
-    <ClCompile Include="mplat.entities.rigs.cpp" />
     <ClCompile Include="mplat.file.browser.cpp" />
     <ClCompile Include="mplat.geometry.quadtree.loose.cpp" />
     <ClCompile Include="mplat.graphics.camera.cpp" />
@@ -176,7 +175,6 @@
     <ClInclude Include="..\include\mplat.audio.h" />
     <ClInclude Include="..\include\mplat.components.decl.h" />
     <ClInclude Include="..\include\mplat.release.h" />
-    <ClInclude Include="..\include\rococo.animation.h" />
     <ClInclude Include="..\include\rococo.component.entities.h" />
     <ClInclude Include="..\include\rococo.maths.h" />
     <ClInclude Include="..\include\rococo.mplat.h" />

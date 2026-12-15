@@ -76,6 +76,11 @@ struct CmdInstallation : Rococo::IO::IInstallationSupervisor
 
 	}
 
+	void AddAssetDirectoryOverride(crwstr sysAssetPath, cstr requiredPrefix) override
+	{
+		Throw(0, "Not implemented: AddAssetDirectoryOverride(%ws, %s)", sysAssetPath, requiredPrefix);
+	}
+
 	void Free() override
 	{
 		delete this;

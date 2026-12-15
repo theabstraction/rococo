@@ -8,6 +8,8 @@
 
 #include <rococo.sexy.ide.h>
 #include <rococo.win32.rendering.h>
+#include <rococo.null.renderer.h>
+#include <rococo.mplat.startup.h>
 
 #include <rococo.strings.h>
 #include <rococo.imaging.h>
@@ -21,11 +23,12 @@
 #include <rococo.maths.h>
 #include <rococo.os.h>
 #include <rococo.allocators.h>
+#include <rococo.dolls.h>
+#include <rococo.mplat.dolls.h>
 #include <3D/rococo.material-builder.h>
 #include <sexy.script.h>
 
 #include <mplat.to.app.events.inl>
-#include "mplat.panel.base.h"
 #include "mplat.components.h"
 #include "mplat.editor.h"
 
@@ -34,6 +37,7 @@
 #include <vector>
 #include <algorithm>
 #include <unordered_set>
+#include <stdio.h>
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -57,9 +61,7 @@ namespace Rococo
 {
 	namespace MPlatImpl
 	{
-		GUI::IPaneContainer* CreatePaneContainer(Platform& platform);
-		IMathsVenue& GetOSVenue();
-		IGuiStackSupervisor* CreateGui(IPublisher& publisher, ISourceCache& cache, IRenderer& renderer, IUtilities& utils);
+		IGuiStackSupervisor* CreateGui();
 	}
 }
 
@@ -96,113 +98,6 @@ namespace Rococo
 		IMeshBuilderSupervisor* CreateMeshBuilder(IRenderer& renderer);
 	}
 }
-
-struct PlatformTabs: IObserver, IUIElement, public IMathsVenue
-{
-	Platform& platform;
-	IMathsVenue* venue = nullptr;
-
-	PlatformTabs(Platform& _platform):
-		platform(_platform)
-	{
-		platform.plumbing.publisher.Subscribe(this, evUIPopulate);
-	}
-
-	~PlatformTabs()
-	{
-		platform.plumbing.publisher.Unsubscribe(this);
-	}
-
-
-	virtual void ShowVenue(IMathsVisitor& visitor)
-	{
-		platform.graphics.renderer.ShowWindowVenue(visitor);
-	}
-
-	void OnEvent(Event& ev) override
-	{
-		auto& pop = As<UIPopulate>(ev);
-
-		venue = nullptr;
-
-		if (Eq(pop.name, "overlay.window"))
-		{
-			pop.renderElement = this;
-			venue = this;
-		}
-		else if (Eq(pop.name, "overlay.renderer"))
-		{
-			pop.renderElement = this;
-			venue = platform.graphics.renderer.Venue();
-		}
-		else if (Eq(pop.name, "overlay.camera"))
-		{
-			pop.renderElement = this;
-			venue = &platform.graphics.camera.Venue();
-		}
-		else if (Eq(pop.name, "overlay.textures"))
-		{
-			pop.renderElement = this;
-			venue = platform.graphics.renderer.TextureVenue();
-		}
-		else if (Eq(pop.name, "overlay.meshes"))
-		{
-			pop.renderElement = this;
-			venue = platform.graphics.meshes.Venue();
-		}
-		else if (Eq(pop.name, "overlay.os"))
-		{
-			pop.renderElement = this;
-			venue = &GetOSVenue();
-		}
-		else if (Eq(pop.name, "overlay.cache"))
-		{
-			pop.renderElement = this;
-			venue = platform.scripts.sourceCache.Venue();
-		}
-		else if (Eq(pop.name, "overlay.performance"))
-		{
-			pop.renderElement = this;
-			venue = platform.plumbing.utilities.Venue();
-		}
-		else
-		{
-		}
-	}
-
-	bool OnKeyboardEvent(const KeyboardEventEx& key)  override
-	{
-		return platform.misc.mathsVisitor.AppendKeyboardEvent(key);
-	}
-
-	void OnRawMouseEvent(const MouseEvent& me) override
-	{
-		platform.misc.mathsVisitor.AppendMouseEvent(me);
-	}
-
-	void OnMouseMove(Vec2i, Vec2i, int)  override
-	{
-
-	}
-
-	void OnMouseLClick(Vec2i cursorPos, bool clickedDown) override
-	{
-		if (!clickedDown) platform.misc.mathsVisitor.SelectAtPos(cursorPos);
-	}
-
-	void OnMouseRClick(Vec2i, bool)  override
-	{
-
-	}
-
-	void Render(IGuiRenderContext& rc, const GuiRect& absRect)  override
-	{
-		platform.misc.mathsVisitor.Clear();
-		if (venue) venue->ShowVenue(platform.misc.mathsVisitor);
-		platform.misc.mathsVisitor.Render(rc, absRect, 4);
-	}
-
-};
 
 HINSTANCE g_Instance = nullptr;
 cstr g_largeIcon = nullptr;
@@ -261,6 +156,12 @@ Rococo::Strings::CLI::CommandLineOption cmdOptionTitle =
 	"Assigns a caption to the main window and other elements of the application"_fstring
 };
 
+Rococo::Strings::CLI::CommandLineOption cmdOptionContent =
+{
+	"-content:"_fstring,
+	"Overrides the content directory that would otherwise be found via content.indicator.txt. Accepts / or \\ slashes, with or without a trailing slash"_fstring
+};
+
 Rococo::Strings::CLI::CommandLineOption cmdOptionFontScale =
 {
 	"-font.scale"_fstring,
@@ -312,18 +213,103 @@ Rococo::Strings::CLI::CommandLineOption cmdOptionPIX =
 	"Load PIX prerequisites. Required when attaching PIX."_fstring
 };
 
+Rococo::Strings::CLI::CommandLineOption cmdOptionNullRenderer =
+{
+	"-null-renderer"_fstring,
+	"Renders with the null renderer of rococo.null.renderer.dll and a null main window that is never shown, rather than DX11. Needs no GPU, display or compiled shaders. Errors go to stderr rather than to message boxes"_fstring
+};
+
+Rococo::Strings::CLI::CommandLineOption cmdOptionNullRendererFrames =
+{
+	"-frames:"_fstring,
+	"With -null-renderer, the frames to run before the application shuts down through its normal path, a positive decimal int32. Overrides MPlatStartupOptions::nullRendererFrames. Defaults to 1"_fstring
+};
+
+Rococo::Strings::CLI::CommandLineOption cmdOptionNullRendererReport =
+{
+	"-renderer-report"_fstring,
+	"With -null-renderer, prints the counts of the draw calls and resource creations to stdout at exit"_fstring
+};
+
+Rococo::Strings::CLI::CommandLineOption cmdOptionNullRendererLog =
+{
+	"-renderer-log"_fstring,
+	"With -null-renderer and -renderer-report, adds a line to the report for each resource created"_fstring
+};
+
 const Rococo::Strings::CLI::CommandLineOption* options[] =
 {
 	&cmdOptionHelp,
 	&cmdOptionPIX,
 	&cmdOptionTitle,
+	&cmdOptionContent,
 	&cmdOptionFontScale,
 	&cmdOptionFontFaceName,
 	&cmdOptionDisableWindowsAssociationInDX11,
 	&cmdOptionInt32_AllocScriptsInitial.spec,
 	&cmdOptionInt32_AllocImagesInitial.spec,
-	&cmdOptionInt32_windowFontSize.spec
+	&cmdOptionInt32_windowFontSize.spec,
+	&cmdOptionNullRenderer,
+	&cmdOptionNullRendererFrames,
+	&cmdOptionNullRendererReport,
+	&cmdOptionNullRendererLog
 };
+
+bool IsNullRendererSelected(const MPlatStartupOptions& startup)
+{
+	return startup.useNullRenderer || Rococo::Strings::CLI::HasSwitch(cmdOptionNullRenderer);
+}
+
+// Keeps rococo.null.renderer.dll loaded for as long as the factory it made. Declare it before the factory, so that it is destroyed after it
+struct NullRendererModule
+{
+	HMODULE hModule = nullptr;
+
+	NullRendererModule() = default;
+	NullRendererModule(const NullRendererModule&) = delete;
+	NullRendererModule& operator = (const NullRendererModule&) = delete;
+
+	~NullRendererModule()
+	{
+		if (hModule)
+		{
+			FreeLibrary(hModule);
+		}
+	}
+};
+
+// The DLL is loaded only when the null renderer is selected, so the DX11 path neither loads it nor depends on it
+IGraphicsWindowFactory* CreateNullRendererWindowFactory(NullRendererModule& module, IO::IInstallation& installation, IGraphicsLogger& logger, const FactorySpec& factorySpec, const MPlatStartupOptions& startup)
+{
+	using namespace Rococo::Graphics::NullRenderer;
+
+	module.hModule = LoadLibraryA(NULL_RENDERER_DLL);
+	if (module.hModule == nullptr)
+	{
+		Throw(GetLastError(), "The null renderer was selected, but %s could not be loaded", NULL_RENDERER_DLL);
+	}
+
+	auto resolveSpec = (FN_Rococo_ResolveNullRendererSpec)GetProcAddress(module.hModule, NULL_RENDERER_RESOLVE_FUNCTION);
+	auto createFactory = (FN_Rococo_CreateNullGraphicsWindowFactory)GetProcAddress(module.hModule, NULL_RENDERER_FACTORY_FUNCTION);
+	if (resolveSpec == nullptr || createFactory == nullptr)
+	{
+		Throw(GetLastError(), "%s lacks %s or %s", NULL_RENDERER_DLL, NULL_RENDERER_RESOLVE_FUNCTION, NULL_RENDERER_FACTORY_FUNCTION);
+	}
+
+	// The command line overrides the startup API, and with neither NULL_RENDERER_DEFAULT_FRAMES keeps a headless run from running forever
+	NullRendererSpec nullSpec;
+	resolveSpec(GetCommandLineA(), startup.nullRendererFrames, startup.printNullRendererReport, NULL_RENDERER_DEFAULT_FRAMES, nullSpec);
+
+	IGraphicsWindowFactory* nullFactory = createFactory(installation, logger, factorySpec, nullSpec);
+	if (nullFactory == nullptr)
+	{
+		Throw(0, "%s returned no factory", NULL_RENDERER_FACTORY_FUNCTION);
+	}
+
+	printf("mplat: null renderer selected, %d frame(s)\n", nullSpec.maxFrames);
+	fflush(stdout);
+	return nullFactory;
+}
 
 void ThrowWhenHelpInformationNeeded()
 {
@@ -432,7 +418,7 @@ void GetMainWindowSpec(WindowSpec& ws, HINSTANCE hInstance, IConfigSupervisor& c
 void FormatMainWindowFont(LOGFONTA& font)
 {
 	font = { 0 };
-	Rococo::Strings::CLI::GetCommandLineArgument("font.facename:"_fstring, GetCommandLineA(), font.lfFaceName, LF_FACESIZE, "Consolas");
+	Rococo::Strings::CLI::GetCommandLineArgument("-font.facename:"_fstring, GetCommandLineA(), font.lfFaceName, LF_FACESIZE, "Consolas");
 	font.lfHeight = Rococo::Strings::CLI::GetClampedCommandLineOption(cmdOptionInt32_windowFontSize);
 }
 
@@ -452,10 +438,10 @@ void LinkComponents(IECSSupervisor& ecs, Platform& platform)
 
 	Rococo::Components::Body::BodyComponentCreationArgs args { platform.graphics.meshes.MeshDictionary()};
 	ECS::LinkToECS_IBodyComponentTable(ecs, args);
-	ECS::LinkToECS_ISkeletonComponentTable(ecs, platform.world.rigs.Skeles());
+	ECS::LinkToECS_ISkeletonComponentTable(ecs);
 }
 
-int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cstr title, HICON hLargeIcon, HICON hSmallIcon)
+int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cstr title, HICON hLargeIcon, HICON hSmallIcon, const MPlatStartupOptions& startup)
 {
 	using namespace Rococo::Components;
 
@@ -499,6 +485,16 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 	AutoFree<IShaderOptionsSupervisor> shaderOptions = Construction::CreateShaderOptions();
 
 	AutoFree<IO::IOSSupervisor> os = IO::GetIOS();
+
+	char contentDir[MAX_PATH];
+	Rococo::Strings::CLI::GetCommandLineArgument("-content:"_fstring, GetCommandLineA(), contentDir, sizeof contentDir, "");
+	if (*contentDir)
+	{
+		WideFilePath wContentDir;
+		Assign(wContentDir, contentDir);
+		IO::SetContentDirectoryOverride(wContentDir);
+	}
+
 	AutoFree<IO::IInstallationSupervisor> installation = CreateInstallation(L"content.indicator.txt", *os);
 	AutoFree<IConfigSupervisor> config = CreateConfig();
 
@@ -571,7 +567,12 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 	factorySpec.smallIcon = hSmallIcon;
 	factorySpec.preparePix = Rococo::Strings::CLI::HasSwitch(cmdOptionPIX);
 
-	AutoFree<IGraphicsWindowFactory> factory = CreateGraphicsWindowFactory(*installation, *logger, factorySpec, *shaderOptions);
+	Rococo::MPlatImpl::SetHeadlessScriptErrors(IsNullRendererSelected(startup));
+
+	NullRendererModule nullRendererModule;
+	AutoFree<IGraphicsWindowFactory> factory = IsNullRendererSelected(startup) ?
+		CreateNullRendererWindowFactory(nullRendererModule, *installation, *logger, factorySpec, startup) :
+		CreateGraphicsWindowFactory(*installation, *logger, factorySpec, *shaderOptions);
 
 	bool dwa = Rococo::Strings::CLI::HasSwitch(cmdOptionDisableWindowsAssociationInDX11);
 
@@ -600,7 +601,10 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 
 	SetWindowTextA(mainWindow->Window(), title);
 
-	AutoFree<IDebuggerWindow> debuggerWindow(CreateDebuggerWindow(mainWindow->Window(), *appControl, *installation));
+	// A null renderer run has no one to drive the debugger window, so the script debugger writes to stdout instead, and never waits for input
+	AutoFree<IDebuggerWindow> debuggerWindow(IsNullRendererSelected(startup) ?
+		GetConsoleAsDebuggerWindow(GetStdoutFormatter(), GetConsoleColourController()) :
+		CreateDebuggerWindow(mainWindow->Window(), *appControl, *installation));
 
 	int32 maxEntities = config->GetInt("mplat.instances.entities.max"_fstring);
 	if (maxEntities <= 0) Throw(0, "Int32 \"mplat.instances.entities.max\" defined in '!scripts/config_mplat.sxy' was not positive");
@@ -610,18 +614,21 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 	AutoFree<Audio::IAudioInstallationSupervisor> audioInstallation = Audio::CreateAudioInstallation(*installation);
 	AutoFree<Audio::IAudioSupervisor> audio = Audio::CreateAudioSupervisor(*audioInstallation, *osAudio, audio_config);
 
-	AutoFree<Rococo::Entities::IRigs> rigs = Rococo::Entities::CreateRigBuilder();
 	AutoFree<Graphics::IMeshBuilderSupervisor> meshes = Graphics::CreateMeshBuilder(mainWindow->Renderer());
+
+	AutoFree<Dolls::IDollLoaderSupervisor> dollLoader = Dolls::CreateDollLoader();
 
 	AutoFree<IComponentFactory<IParticleSystemComponent>> particleSystemFactory;
 	AutoFree<IComponentFactory<IRigsComponent>> rigsFactory;
 
 	ComponentAutoRelease componentReleaser; // Ensure this is created before the ecs system, as component tables must remain valid for the lifetime of the ECS - the ECS references them
 	AutoFree<IECSSupervisor> ecs = CreateECS(32_megabytes);
+	AutoFree<Dolls::IDollHouseSupervisor> dollHouse = Dolls::CreateDollHouse(mainWindow->Renderer(), *meshes, *dollLoader); // After the ecs and the component tables, which have to outlive it, and before the scene, which advances its animations
 	AutoFree<Graphics::IMaterialBuilderSupervisor> materialBuilder = Graphics::Construction::CreateMaterialsBuilder(mainWindow->Renderer(), *publisher);
 	AutoFree<Entities::IMobilesSupervisor> mobiles = Entities::CreateMobilesSupervisor(*ecs);
 	AutoFree<Graphics::ICameraSupervisor> camera = Graphics::CreateCamera(*mobiles, mainWindow->Renderer());
-	AutoFree<Graphics::ISceneSupervisor> scene = Graphics::CreateScene(*ecs, *camera, *rigs);
+	AutoFree<Graphics::ISceneSupervisor> scene = Graphics::CreateScene(*ecs, *camera);
+	scene->SetEntityAnimator(&dollHouse->Animator());
 	AutoFree<IKeyboardSupervisor> keyboard = CreateKeyboardSupervisor(mainWindow->Window());
 	AutoFree<Graphics::ISpriteBuilderSupervisor> spriteBuilder = Graphics::CreateSpriteBuilderSupervisor(mainWindow->Renderer());
 	AutoFree<Graphics::IRimTesselatorSupervisor> rimTesselator = Graphics::CreateRimTesselator();
@@ -629,8 +636,7 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 	AutoFree<Entities::IParticleSystemSupervisor> particles = Entities::CreateParticleSystem(mainWindow->Renderer());
 	AutoFree<Graphics::IRendererConfigSupervisor> rendererConfig = Graphics::CreateRendererConfig(mainWindow->Renderer());
 	AutoFree<IUtilitiesSupervisor> utilities = CreateUtilities(*installation, mainWindow->Renderer());
-	AutoFree<IMathsVisitorSupervisor> mathsVisitor = CreateMathsVisitor(*utilities, *publisher);
-	AutoFree<IGuiStackSupervisor> gui = CreateGui(*publisher, *sourceCache, mainWindow->Renderer(), *utilities);
+	AutoFree<IGuiStackSupervisor> gui = CreateGui();
 	AutoFree<Graphics::IMessagingSupervisor> messaging = Graphics::CreateMessaging();
 
 	Tesselators tesselators{ *rimTesselator, *rodTesselator };
@@ -639,7 +645,6 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 	AutoFree<IInstallationManagerSupervisor> ims = Rococo::MPlatImpl::CreateIMS(*installation);
 	AutoFree<IArchiveSupervisor> archive = Rococo::CreateArchive();
 	AutoFree<IWorldSupervisor> world = Rococo::CreateWorld(*meshes, *ecs);
-	AutoFree<Graphics::ISpritesSupervisor> sprites = Rococo::Graphics::CreateSpriteTable(mainWindow->Renderer());
 
 	Rococo::Gui::GRConfig grConfig;
 
@@ -654,59 +659,24 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 
 	AutoFree<Rococo::MPEditor::IMPEditorSupervisor> editor = Rococo::MPEditor::CreateMPlatEditor(*GR);
 
-	struct PanelCompilationHandlerProxy : IScriptCompilationEventHandler, IDesignator<IScriptCompilationEventHandler>, IScriptEnumerator
-	{
-		IScriptCompilationEventHandler* target = nullptr;
-		void OnInitSexyScript(ScriptCompileArgs& args) override
-		{
-			if (target) target->OnInitSexyScript(args);
-		}
-
-		void OnAddedMainModuleBeforePartialCompile(ScriptCompileArgs&) override
-		{
-		}
-
-		IScriptEnumerator* ImplicitIncludes() override
-		{
-			return this;
-		}
-
-		size_t Count() const override
-		{
-			IScriptEnumerator* inner = target ? target->ImplicitIncludes() : nullptr;
-			return inner ? inner->Count() : 0;
-		}
-
-		cstr ResourceName(size_t index) const override
-		{
-			IScriptEnumerator* inner = target ? target->ImplicitIncludes() : nullptr;
-			return inner ? inner->ResourceName(index) : nullptr;
-		}
-
-		void Designate(IScriptCompilationEventHandler* object)
-		{
-			target = object;
-		}
-	} panelCompilationHandler;
-
 	AutoFree<ISubsystemsSupervisor> subsystems = CreateSubsystemMonitor();
 
 	Platform platform
 	{ 
 		// Platform graphics
-		{ *rendererConfig, mainWindow->Renderer(), *sprites, *gui, *meshes, *materialBuilder, *softBoxBuilder, *spriteBuilder, *camera, *scene, *GR, *mplat_gcs, shaderOptions->Config(), shaderEventHandler},
+		{ *rendererConfig, mainWindow->Renderer(), *gui, *meshes, *materialBuilder, *softBoxBuilder, *spriteBuilder, *camera, *scene, *GR, *mplat_gcs, shaderOptions->Config(), shaderEventHandler},
 
 		// Platform os
 		{ *os, *installation, *ims, *appControl, mainWindow->Window(), title, *mainWindow },
 
 		// Platform scripting
-		{ panelCompilationHandler, panelCompilationHandler, *sourceCache, *debuggerWindow, *ssFactory },
+		{ *sourceCache, *debuggerWindow, *ssFactory },
 
 		// Plaform hardware
 		{ *keyboard, *audio, *xbox360stick },
 
 		// Platform world
-		{ *mobiles, *particles, *rigs, *world, *ecs },
+		{ *mobiles, *particles, *world, *ecs, *dollLoader, dollHouse->Interop(), *dollHouse },
 
 		// Platform data
 		{
@@ -726,7 +696,6 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 
 		// Platform miscellaneous interfaces
 		{
-			*mathsVisitor,
 			*subsystems
 		},
 
@@ -740,8 +709,6 @@ int InitPlatformAndExecuteMainLoop(HINSTANCE hInstance, IMainloop& mainloop, cst
 	gui->PostConstruct(&platform);
 	utilities->SetPlatform(platform);
 	messaging->PostCreate(platform);
-
-	PlatformTabs tabs(platform);
 
 	PerformSanityTests();
 
@@ -802,11 +769,11 @@ struct MainLoop : public IMainloop
 	}
 };
 
-int Main(HINSTANCE hInstance, IAppFactory& appFactory, cstr title, HICON hLargeIcon, HICON hSmallIcon)
+int Main(HINSTANCE hInstance, IAppFactory& appFactory, cstr title, HICON hLargeIcon, HICON hSmallIcon, const MPlatStartupOptions& startup)
 {
 	MainLoop mainLoop;
 	mainLoop.appFactory = &appFactory;
-	return InitPlatformAndExecuteMainLoop(hInstance, mainLoop, title, hLargeIcon, hSmallIcon);
+	return InitPlatformAndExecuteMainLoop(hInstance, mainLoop, title, hLargeIcon, hSmallIcon, startup);
 }
 
 struct DirectMainLoop : public IMainloop
@@ -820,16 +787,42 @@ struct DirectMainLoop : public IMainloop
 	}
 };
 
-int Main(HINSTANCE hInstance, IDirectAppFactory& appFactory, cstr title, HICON hLargeIcon, HICON hSmallIcon)
+int Main(HINSTANCE hInstance, IDirectAppFactory& appFactory, cstr title, HICON hLargeIcon, HICON hSmallIcon, const MPlatStartupOptions& startup)
 {
 	DirectMainLoop mainloop;
 	mainloop.appFactory = &appFactory;
-	return InitPlatformAndExecuteMainLoop(hInstance, mainloop, title, hLargeIcon, hSmallIcon);
+	return InitPlatformAndExecuteMainLoop(hInstance, mainloop, title, hLargeIcon, hSmallIcon, startup);
+}
+
+// A headless run has no one to close a message box, so with the null renderer the error goes to stderr
+void ReportCrash(IException& ex, cstr title, const MPlatStartupOptions& startup)
+{
+	char text[256];
+	SafeFormat(text, "%s crashed", title);
+
+	if (IsNullRendererSelected(startup))
+	{
+		char description[4096];
+		Rococo::OS::BuildExceptionString(description, sizeof(description), ex, true);
+		fprintf(stderr, "%s: %s\n", text, description);
+		fflush(stderr);
+	}
+	else
+	{
+		Windows::ShowErrorBox(NoParent(), ex, text);
+	}
+}
+
+// A crash must not look like success to whoever started a headless run, so with the null renderer an error code of 0 becomes 1
+int CrashExitCode(IException& ex, const MPlatStartupOptions& startup)
+{
+	int code = ex.ErrorCode();
+	return (code == 0 && IsNullRendererSelected(startup)) ? 1 : code;
 }
 
 namespace Rococo
 {
-	int M_Platorm_Win64_Main(HINSTANCE hInstance, IAppFactory& factory, cstr title, HICON hLarge, HICON hSmall)
+	int M_Platorm_Win64_MainEx(HINSTANCE hInstance, IAppFactory& factory, cstr title, HICON hLarge, HICON hSmall, const MPlatStartupOptions& startup)
 	{
 		int errCode = 0;
 
@@ -837,14 +830,12 @@ namespace Rococo
 
 		try
 		{
-			errCode = Main(hInstance, factory, title, hLarge, hSmall);
+			errCode = Main(hInstance, factory, title, hLarge, hSmall, startup);
 		}
 		catch (IException& ex)
 		{
-			char text[256];
-			SafeFormat(text, "%s crashed", title);
-			Windows::ShowErrorBox(NoParent(), ex, text);
-			errCode = ex.ErrorCode();
+			ReportCrash(ex, title, startup);
+			errCode = CrashExitCode(ex, startup);
 		}
 
 		Rococo::OS::TerminateRococoOS();
@@ -852,7 +843,7 @@ namespace Rococo
 		return errCode;
 	}
 
-	int M_Platorm_Win64_MainDirect(HINSTANCE hInstance, IDirectAppFactory& factory, cstr title, HICON hLarge, HICON hSmall)
+	int M_Platorm_Win64_MainDirectEx(HINSTANCE hInstance, IDirectAppFactory& factory, cstr title, HICON hLarge, HICON hSmall, const MPlatStartupOptions& startup)
 	{
 		int errCode = 0;
 
@@ -860,18 +851,28 @@ namespace Rococo
 
 		try
 		{
-			errCode = Main(hInstance, factory, title, hLarge, hSmall);
+			errCode = Main(hInstance, factory, title, hLarge, hSmall, startup);
 		}
 		catch (IException& ex)
 		{
-			char text[256];
-			SafeFormat(text, "%s crashed", title);
-			Windows::ShowErrorBox(NoParent(), ex, text);
-			errCode = ex.ErrorCode();
+			ReportCrash(ex, title, startup);
+			errCode = CrashExitCode(ex, startup);
 		}
 
 		Rococo::OS::TerminateRococoOS();
 
 		return errCode;
+	}
+
+	int M_Platorm_Win64_Main(HINSTANCE hInstance, IAppFactory& factory, cstr title, HICON hLarge, HICON hSmall)
+	{
+		MPlatStartupOptions defaultOptions;
+		return M_Platorm_Win64_MainEx(hInstance, factory, title, hLarge, hSmall, defaultOptions);
+	}
+
+	int M_Platorm_Win64_MainDirect(HINSTANCE hInstance, IDirectAppFactory& factory, cstr title, HICON hLarge, HICON hSmall)
+	{
+		MPlatStartupOptions defaultOptions;
+		return M_Platorm_Win64_MainDirectEx(hInstance, factory, title, hLarge, hSmall, defaultOptions);
 	}
 }

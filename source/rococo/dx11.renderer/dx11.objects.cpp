@@ -10,7 +10,7 @@ namespace ANON
       { "normal",	0, DXGI_FORMAT_R32G32B32_FLOAT,	0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
 	  { "texcoord",	0, DXGI_FORMAT_R32G32_FLOAT,    0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
       { "color",	0, DXGI_FORMAT_R8G8B8A8_UNORM,	0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-      { "texcoord",	1, DXGI_FORMAT_R32G32_FLOAT,	0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+      { "texcoord",	1, DXGI_FORMAT_R32G32B32_FLOAT,	0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
    };
 
    D3D11_INPUT_ELEMENT_DESC skyVertexDesc[] = 
@@ -24,11 +24,10 @@ namespace ANON
 	  { "normal",	0, DXGI_FORMAT_R32G32B32_FLOAT,	0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
 	  { "texcoord",	0, DXGI_FORMAT_R32G32_FLOAT,    0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
 	  { "color",	0, DXGI_FORMAT_R8G8B8A8_UNORM,	0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-	  { "texcoord",	1, DXGI_FORMAT_R32G32_FLOAT,	0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-	  { "blendindices",	0, DXGI_FORMAT_R32_FLOAT,	1, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-	  { "blendweight",	0, DXGI_FORMAT_R32_FLOAT,	1, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-	  { "blendindices",	1, DXGI_FORMAT_R32_FLOAT,	1, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-	  { "blendweight",	1, DXGI_FORMAT_R32_FLOAT,	1, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+	  { "texcoord",	1, DXGI_FORMAT_R32G32B32_FLOAT,	0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+	  // Stream 1 is Rococo::Graphics::BoneWeights, 16 bytes
+	  { "blendindices",	0, DXGI_FORMAT_R16G16B16A16_UINT,	1, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+	  { "blendweight",	0, DXGI_FORMAT_R16G16B16A16_UNORM,	1, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 },
    };
 }
 
@@ -43,13 +42,14 @@ namespace Rococo
 
 	   const uint32 NumberOfSkinnedObjectVertexElements()
 	   {
-		   static_assert(sizeof(ANON::skinnedObjectVertexDesc) / sizeof(D3D11_INPUT_ELEMENT_DESC) == 9, "Vertex data was not 9 fields");
+		   static_assert(sizeof(ANON::skinnedObjectVertexDesc) / sizeof(D3D11_INPUT_ELEMENT_DESC) == 7, "Vertex data was not 7 fields");
+		   static_assert(sizeof(Rococo::Graphics::BoneWeights) == 16, "Bone weights were not 16 bytes wide");
 		   return sizeof(ANON::skinnedObjectVertexDesc) / sizeof(D3D11_INPUT_ELEMENT_DESC);
 	   }
 
       const D3D11_INPUT_ELEMENT_DESC* const GetObjectVertexDesc()
       {
-         static_assert(sizeof(Rococo::Graphics::ObjectVertex) == 44, "Gui vertex data was not 44 bytes wide");
+         static_assert(sizeof(Rococo::Graphics::ObjectVertex) == 48, "Gui vertex data was not 44 bytes wide");
          return ANON::objectVertexDesc;
       }
 
@@ -86,8 +86,57 @@ namespace Rococo
 
          ID3D11RasterizerState* rs = nullptr;
          VALIDATEDX11(device.CreateRasterizerState(&objRenderingDesc, &rs));
+         NameDX11Object(rs, "ObjectRasterizer");
          return rs;
       }
+
+	  // The object rasterizer without back face culling, for two sided mesh sections such as hair cards, see RAL::RALMeshSection::isTwoSided.
+	  // Its description can match that of the sky rasterizer, and D3D11 returns the existing state object, with its reference count raised, when a state with the same description is created again.
+	  // So it may be the sky's state object. Each holder releases its own reference, which is safe, but the object is not given a debug name here, as that could rename the sky rasterizer
+	  ID3D11RasterizerState* CreateTwoSidedObjectRasterizer(ID3D11Device& device)
+	  {
+		  D3D11_RASTERIZER_DESC rd;
+		  rd.FillMode = D3D11_FILL_SOLID;
+		  rd.CullMode = D3D11_CULL_NONE;
+		  rd.FrontCounterClockwise = FALSE; // As for the object rasterizer, so SV_IsFrontFace is true for the faces that the object rasterizer draws
+		  rd.DepthBias = 0;
+		  rd.DepthBiasClamp = 0.0f;
+		  rd.SlopeScaledDepthBias = 0.0f;
+		  rd.DepthClipEnable = TRUE;
+		  rd.ScissorEnable = FALSE;
+		  rd.MultisampleEnable = FALSE;
+		  rd.AntialiasedLineEnable = FALSE;
+
+		  ID3D11RasterizerState* rs = nullptr;
+		  VALIDATEDX11(device.CreateRasterizerState(&rd, &rs));
+		  return rs;
+	  }
+
+	  // The rasterizer of the shadow pass with a raster depth bias. See ShadowSettings in rococo.renderer.types.h.
+	  // The two sided rasterizer does not cull, for two sided alpha clipped sections such as hair cards, see RAL::RALMeshSection::isAlphaClipped. Its description can match that of the two sided object rasterizer,
+	  // when the biases are 0, and D3D11 then returns that state object with its reference count raised, so it is not given a debug name, which would rename the other
+	  ID3D11RasterizerState* CreateShadowRasterizer(ID3D11Device& device, int32 depthBias, float slopeScaledBias, float depthBiasClamp, bool isTwoSided)
+	  {
+		  D3D11_RASTERIZER_DESC rd;
+		  rd.FillMode = D3D11_FILL_SOLID;
+		  rd.CullMode = isTwoSided ? D3D11_CULL_NONE : D3D11_CULL_FRONT; // The back faces, from the light, are drawn, so the lit faces of closed casters are not compared with themselves
+		  rd.FrontCounterClockwise = FALSE;
+		  rd.DepthBias = depthBias;
+		  rd.DepthBiasClamp = depthBiasClamp;
+		  rd.SlopeScaledDepthBias = slopeScaledBias;
+		  rd.DepthClipEnable = TRUE;
+		  rd.ScissorEnable = FALSE;
+		  rd.MultisampleEnable = FALSE;
+		  rd.AntialiasedLineEnable = FALSE;
+
+		  ID3D11RasterizerState* rs = nullptr;
+		  VALIDATEDX11(device.CreateRasterizerState(&rd, &rs));
+		  if (!isTwoSided)
+		  {
+			  NameDX11Object(rs, "ShadowRasterizer");
+		  }
+		  return rs;
+	  }
 
 	  ID3D11RasterizerState* CreateShadowRasterizer(ID3D11Device& device)
 	  {
@@ -104,6 +153,7 @@ namespace Rococo
 
 		  ID3D11RasterizerState* rs = nullptr;
 		  VALIDATEDX11(device.CreateRasterizerState(&rd, &rs));
+		  NameDX11Object(rs, "ShadowRasterizer");
 		  return rs;
 	  }
 
@@ -122,6 +172,7 @@ namespace Rococo
 
 		  ID3D11RasterizerState* rs = nullptr;
 		  VALIDATEDX11(device.CreateRasterizerState(&rd, &rs));
+		  NameDX11Object(rs, "SkyRasterizer");
 		  return rs;
 	  }
 
@@ -133,6 +184,7 @@ namespace Rococo
 
          ID3D11BlendState* noBlend = nullptr;
          VALIDATEDX11(device.CreateBlendState(&disableBlendDesc, &noBlend));
+         NameDX11Object(noBlend, "NoBlend");
          return noBlend;
       }
 
@@ -155,6 +207,7 @@ namespace Rococo
 
 		  ID3D11BlendState* alphaBlend = nullptr;
 		  VALIDATEDX11(device.CreateBlendState(&alphaBlendDesc, &alphaBlend));
+		  NameDX11Object(alphaBlend, "AlphaAdditiveBlend");
 		  return alphaBlend;
 	  }
 
@@ -173,6 +226,7 @@ namespace Rococo
 
 		  ID3D11BlendState* d11Blend = nullptr;
 		  VALIDATEDX11(device.CreateBlendState(&blendDesc, &d11Blend));
+		  NameDX11Object(d11Blend, "AdditiveBlend");
 		  return d11Blend;
 	  }
    }

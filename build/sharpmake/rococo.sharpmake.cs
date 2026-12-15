@@ -165,6 +165,15 @@ namespace Rococo
             }
         }
 
+        // Adds a step that runs BennyHill on an sxh file to generate C++ and SXY code.
+        //   sxh:                         the sxh file, relative to SourceRootPath\projectRelativeToSourceRoot
+        //   xc:                          BennyHill's config (config.xc.sexml, or a legacy config.xc), relative to the same directory as the sxh
+        //   sxyInteropSubDir:            where the generated sxy goes, relative to content\scripts\interop\
+        //   asPreBuildStep:              true  - legacy: a pre-build event runs build\tools\rococo.sxh.bat, which runs nmake on build\tools\rococo.sxh.mak.
+        //                                        Visual Studio's fast up-to-date check does not know about the xc file, so editing only the xc skips the build and the event never runs.
+        //                                false - a CustomBuild item on the sxh file, with the xc file (and sexy.bennyhill.exe) as AdditionalInputs and the sxh.inl as Outputs.
+        //                                        MSBuild then reruns BennyHill on a normal build (F7) whenever the sxh, the xc or BennyHill itself is newer than the sxh.inl
+        //   projectRelativeToSourceRoot: the directory of the sxh file, relative to SourceRootPath
         public void AddSXHFileBuildStep(Configuration conf, Target target, string sxh, string xc, string sxyInteropSubDir, bool asPreBuildStep, string projectRelativeToSourceRoot = "")
         {
             conf.AddPrivateDependency<SexyBennyHillProject>(target);
@@ -174,9 +183,10 @@ namespace Rococo
                 throw new Exception("Expecting file " + sxh + " to end with .sxh");
             }
 
-            if (!xc.EndsWith(".xc"))
+            // BennyHill reads a config ending with .sexml (e.g. config.xc.sexml) with the SEXML config front end, otherwise as a legacy xc file
+            if (!xc.EndsWith(".xc.sexml") && !xc.EndsWith(".xc"))
             {
-                throw new Exception("Expecting config file " + xc + " to end with .xc");
+                throw new Exception("Expecting config file " + xc + " to end with .xc.sexml or .xc");
             }
 
             if (asPreBuildStep)
@@ -191,22 +201,50 @@ namespace Rococo
             }
             else
             {
-                string srcRelative = Roots.GetRelativeToProject(SourceRootPath);
-                string contentRelative = Roots.GetRelativeToProject(Roots.RococoContentPath);
+                // The same command line as rococo.sxh.mak:
+                //     sexy.bennyhill.exe <sxh-dir>\ <content>\scripts\interop\<sxyInteropSubDir>\ <sxh> <sxh-dir>\<xc>
+                // MSBuild runs custom build steps in the project directory (build\projects\) rather than the rococo root, so the paths are relative to the project.
+                string sxhDir = Path.Combine(SourceRootPath, projectRelativeToSourceRoot);
+                string sxhDirRelative = WithTrailingSlash(Roots.GetRelativeToProject(sxhDir));
+                string interopDirRelative = WithTrailingSlash(Roots.GetRelativeToProject(Path.Combine(Roots.RococoContentPath, @"scripts\interop\", sxyInteropSubDir)));
+                string xcPath = Path.Combine(sxhDir, xc);
+                string xcRelative = Roots.GetRelativeToProject(xcPath);
 
-                string[] args = new[] { srcRelative, contentRelative, sxh };
+                // Same exe as BENNY_HILL in rococo.sxh.mak. Not $(OutDir), because the OutDir of a static lib project (e.g. rococo.mplat) is gen\lib\..., not gen\bin\...
+                string bennyHill = Path.Combine(Roots.RococoBinPath, target.Platform.ToString(), @"$(Configuration)\sexy.bennyhill.exe");
+
+                // Sharpmake only emits a CustomBuild item for a KeyInput that is one of the project's files, otherwise it silently drops the step.
+                // SourceFiles is read-only during configuration, so the project constructor must add the sxh file, e.g. SourceFiles.Add(@"code-gen\ecs.sxh")
+                string sxhSourceFile = projectRelativeToSourceRoot.Length == 0 ? sxh : projectRelativeToSourceRoot.TrimEnd('\\') + @"\" + sxh;
+                if (!SourceFiles.Contains(sxhSourceFile))
+                {
+                    throw new Exception("Expecting " + sxhSourceFile + " to be added to the SourceFiles of " + Name + " in its constructor, otherwise Sharpmake drops the custom build step for it");
+                }
 
                 var customStep = new Configuration.CustomFileBuildStep
                 {
-                    KeyInput = sxh,
-                    Output = sxh + ".inl",
-                    Description = "Generates C++ and SXY code from the " + sxh + " file",
-                    Executable = @"$(OutDir)sexy.bennyhill.exe",
-                    ExecutableArguments = string.Format("{0} {1} {2}", srcRelative, contentRelative, sxh)
+                    KeyInput = Path.Combine(sxhDir, sxh),
+                    Output = Path.Combine(sxhDir, sxh + ".inl"), // BennyHill deletes and rewrites this on every run, so it is always newer than the inputs after a successful run
+                    Description = "BennyHill: generating C++ and SXY code from " + sxh + " with " + xc,
+                    Executable = bennyHill,
+                    ExecutableArguments = string.Format("{0} {1} {2} {3}", sxhDirRelative, interopDirRelative, sxh, xcRelative)
                 };
+
+                // Sharpmake also adds the Executable to the AdditionalInputs, so a rebuilt sexy.bennyhill.exe regenerates the code too
+                customStep.AdditionalInputs.Add(xcPath);
 
                 conf.CustomFileBuildSteps.Add(customStep);
             }
+        }
+
+        private static string WithTrailingSlash(string path)
+        {
+            if (path.EndsWith(@"\") || path.EndsWith("/"))
+            {
+                return path;
+            }
+
+            return path + Path.DirectorySeparatorChar;
         }
     }
 
@@ -265,7 +303,7 @@ namespace Rococo
 
             AddTargets(new Target(
                 platform,
-                DevEnv.vs2022,
+                DevEnv.vs2026,
                 Optimization.Debug | Optimization.Release,
                 OutputType.Dll,
                 Blob.NoBlob,
@@ -359,7 +397,7 @@ namespace Rococo
 
             AddTargets(new Target(
                 Platform.win64,
-                DevEnv.vs2022,
+                DevEnv.vs2026,
                 Optimization.Debug | Optimization.Release,
                 OutputType.Dll,
                 Blob.NoBlob,
@@ -450,7 +488,7 @@ namespace Rococo
 
             AddTargets(new Target(
                 Platform.anycpu,
-                DevEnv.vs2022,
+                DevEnv.vs2026,
                 Optimization.Debug | Optimization.Release,
                 OutputType.Dll,
                 Blob.NoBlob,
@@ -495,7 +533,7 @@ namespace Rococo
 
             AddTargets(new Target(
                 platform,
-                DevEnv.vs2022,
+                DevEnv.vs2026,
                 Optimization.Debug | Optimization.Release,
                 OutputType.Dll,
                 Blob.NoBlob,
@@ -541,6 +579,7 @@ namespace Rococo
         {
             StandardInit(conf, target, Configuration.OutputType.Exe);
             conf.AddPublicDependency<RococoUtilsProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
             conf.Options.Add(Sharpmake.Options.Vc.Linker.SubSystem.Console);
         }
     }
@@ -604,7 +643,7 @@ namespace Rococo
             conf.Defines.Add("ROCOCO_ECS_API=__declspec(dllexport)");
             conf.Defines.Add("SCRIPTEXPORT_API=__declspec(dllimport)");
             conf.SolutionFolder = "ECS";
-            AddSXHFileBuildStep(conf, target, @"ecs.sxh", @"..\..\config.xc", @"rococo\components", true, @"code-gen");
+            AddSXHFileBuildStep(conf, target, @"ecs.sxh", @"..\..\config.xc.sexml", @"rococo\components", false, @"code-gen");
         }
     }
 
@@ -666,7 +705,7 @@ namespace Rococo
             conf.AddPublicDependency<RococoECSProject>(target);
             conf.SolutionFolder = "ECS";
             conf.Defines.Add("SCRIPTEXPORT_API=__declspec(dllimport)");
-            AddSXHFileBuildStep(conf, target, @"config.sxh", @"..\..\..\config.xc", @"rococo\components", true, @"code-gen");
+            AddSXHFileBuildStep(conf, target, @"config.sxh", @"..\..\..\config.xc.sexml", @"rococo\components", false, @"code-gen");
         }
     }
 
@@ -687,7 +726,7 @@ namespace Rococo
             conf.AddPublicDependency<RococoMathsProject>(target);
             conf.SolutionFolder = "ECS";
             conf.Defines.Add("SCRIPTEXPORT_API=__declspec(dllimport)");
-            AddSXHFileBuildStep(conf, target, @"animation.sxh", @"..\..\..\config.xc", @"rococo\components", true, @"code-gen");
+            AddSXHFileBuildStep(conf, target, @"animation.sxh", @"..\..\..\config.xc.sexml", @"rococo\components", false, @"code-gen");
         }
     }
 
@@ -708,7 +747,7 @@ namespace Rococo
             conf.AddPublicDependency<RococoMathsProject>(target);
             conf.Defines.Add("SCRIPTEXPORT_API=__declspec(dllimport)");
             conf.SolutionFolder = "ECS";
-            AddSXHFileBuildStep(conf, target, @"body.sxh", @"..\..\..\config.xc", @"rococo\components", true, @"code-gen");
+            AddSXHFileBuildStep(conf, target, @"body.sxh", @"..\..\..\config.xc.sexml", @"rococo\components", false, @"code-gen");
         }
     }
 
@@ -729,7 +768,7 @@ namespace Rococo
             conf.AddPublicDependency<RococoMathsProject>(target);
             conf.Defines.Add("SCRIPTEXPORT_API=__declspec(dllimport)");
             conf.SolutionFolder = "ECS";
-            AddSXHFileBuildStep(conf, target, @"skeleton.sxh", @"..\..\..\config.xc", @"rococo\components", true, @"code-gen");
+            AddSXHFileBuildStep(conf, target, @"skeleton.sxh", @"..\..\..\config.xc.sexml", @"rococo\components", false, @"code-gen");
         }
     }
 
@@ -780,6 +819,106 @@ namespace Rococo
         }
     }
 
+
+    [Sharpmake.Generate]
+    public class RococoHashUpdaterProject : RococoProject
+    {
+        public RococoHashUpdaterProject() : base("rococo.hash.updater")
+        {
+            SetSourcePath(Name);
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Exe);
+            conf.AddPublicDependency<RococoUtilsProject>(target);
+        }
+    }
+
+    [Sharpmake.Generate]
+    public class RococoDollsProject : RococoProject
+    {
+        public RococoDollsProject() : base("rococo.dolls")
+        {
+            SetSourcePath(Name);
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Dll);
+            conf.AddPublicDependency<RococoUtilsProject>(target);
+            conf.AddPublicDependency<SexyUtilProject>(target);
+            conf.AddPublicDependency<SexySParserProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
+            conf.Defines.Add("ROCOCO_DOLLS_API=__declspec(dllexport)");
+        }
+    }
+
+    [Sharpmake.Generate]
+    public class RococoDollsTestProject : RococoProject
+    {
+        public RococoDollsTestProject() : base("rococo.dolls.test")
+        {
+            SetSourcePath(Name);
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Exe);
+            conf.AddPublicDependency<RococoUtilsProject>(target);
+            conf.AddPublicDependency<RococoDollsProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
+            conf.Defines.Add("ROCOCO_DOLLS_API=__declspec(dllimport)");
+        }
+    }
+
+    // Facial modelling: sculpting the face of a doll and its makeovers, with no user interface and no graphics API, so a host app, a game or a third party product can use it. See rococo.face.h
+    [Sharpmake.Generate]
+    public class RococoFaceProject : RococoProject
+    {
+        public RococoFaceProject() : base("rococo.face")
+        {
+            SetSourcePath(Name);
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Dll);
+            conf.AddPublicDependency<RococoUtilsProject>(target);
+            conf.AddPublicDependency<SexyUtilProject>(target);
+            conf.AddPublicDependency<SexySParserProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
+            conf.AddPublicDependency<RococoDollsProject>(target);
+            conf.Defines.Add("ROCOCO_DOLLS_API=__declspec(dllimport)");
+            conf.Defines.Add("ROCOCO_FACE_API=__declspec(dllexport)");
+        }
+    }
+
+    [Sharpmake.Generate]
+    public class RococoFaceTestProject : RococoProject
+    {
+        public RococoFaceTestProject() : base("rococo.face.test")
+        {
+            SetSourcePath(Name);
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Exe);
+            conf.AddPublicDependency<RococoUtilsProject>(target);
+            conf.AddPublicDependency<RococoDollsProject>(target);
+            conf.AddPublicDependency<RococoFaceProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
+            conf.Defines.Add("ROCOCO_DOLLS_API=__declspec(dllimport)");
+            conf.Defines.Add("ROCOCO_FACE_API=__declspec(dllimport)");
+        }
+    }
+
     [Sharpmake.Generate]
     public class RococoSexInferenceProject : RococoProject
     {
@@ -821,23 +960,6 @@ namespace Rococo
     }
 
     [Sharpmake.Generate]
-    public class RococoSexAssetsProject : RococoProject
-    {
-        public RococoSexAssetsProject() : base("rococo.sex.assets")
-        {
-        }
-
-        [Configure()]
-        public void ConfigureAll(Configuration conf, Target target)
-        {
-            StandardInit(conf, target, Configuration.OutputType.Dll);
-            conf.Defines.Add("ROCOCO_MISC_UTILS_API=__declspec(dllexport)");
-            conf.AddPublicDependency<SexyUtilProject>(target);
-            ImportSexyScriptProject(conf,target);
-        }
-    }
-
-    [Sharpmake.Generate]
     public class RococoWindowsProject : RococoProject
     {
         public RococoWindowsProject() : base("rococo.windows")
@@ -852,61 +974,6 @@ namespace Rococo
             conf.AddPublicDependency<RococoGraphicsProject>(target); // Required for the iamge list loader
             ImportSexyScriptProject(conf,target);
             conf.Defines.Add("ROCOCO_WINDOWS_API=__declspec(dllexport)");
-            conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
-            conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");
-        }
-    }
-
-    [Sharpmake.Generate]
-    public class RococoAssetsProject : RococoProject
-    {
-        public RococoAssetsProject() : base("rococo.assets")
-        {
-            SourceFiles.Add(@"..\include\rococo.assets.h");
-            SourceFiles.Add(@"..\include\assets\asset.textures.h");
-            SourceFiles.Add(@"..\include\assets\asset.impl.textures.h");
-        }
-
-        [Configure()]
-        public void ConfigureAll(Configuration conf, Target target)
-        {
-            StandardInit(conf, target, Configuration.OutputType.Dll);
-            conf.AddPublicDependency<RococoDX11RendererProject>(target);
-            conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
-            conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");
-        }
-    }
-
-    [Sharpmake.Generate]
-    public class RococoTextureToolProject : RococoProject
-    {
-        public RococoTextureToolProject() : base("rococo.texture.tool")
-        {
-            SourceFiles.Add(@"..\include\rococo.assets.h");
-        }
-
-        [Configure()]
-        public void ConfigureAll(Configuration conf, Target target)
-        {
-            StandardInit(conf, target, Configuration.OutputType.Exe);
-            conf.AddPublicDependency<RococoAssetsProject>(target);
-            conf.Options.Add(Options.Vc.Linker.SubSystem.Windows);
-        }
-    }
-
-    [Sharpmake.Generate]
-    public class RococoAssetsTestProject : RococoProject
-    {
-        public RococoAssetsTestProject() : base("rococo.assets.test")
-        {
-            SourceFiles.Add(@"..\include\rococo.assets.h");
-        }
-
-        [Configure()]
-        public void ConfigureAll(Configuration conf, Target target)
-        {
-            StandardInit(conf, target, Configuration.OutputType.Exe);
-            conf.AddPublicDependency<RococoAssetsProject>(target);
             conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");
         }
@@ -964,7 +1031,7 @@ namespace Rococo
         {
             AddTargets(new Target(
                Platform.win64,
-               DevEnv.vs2022,
+               DevEnv.vs2026,
                Optimization.Debug | Optimization.Release,
                OutputType.Dll,
                Blob.NoBlob,
@@ -995,7 +1062,7 @@ namespace Rococo
         {
             AddTargets(new Target(
                Platform.win64,
-               DevEnv.vs2022,
+               DevEnv.vs2026,
                Optimization.Debug | Optimization.Release,
                OutputType.Dll,
                Blob.NoBlob,
@@ -1019,39 +1086,6 @@ namespace Rococo
             conf.AddPublicDependency<OggProject>(target);
         }
     }
-    /* 
-     [Sharpmake.Compile]
-     public class VorbisFileProject : Project
-     {
-         public VorbisFileProject()
-         {
-             AddTargets(new Target(
-                Platform.win64,
-                DevEnv.vs2022,
-                Optimization.Debug | Optimization.Release,
-                OutputType.Dll,
-                Blob.NoBlob,
-                BuildSystem.MSBuild,
-                DotNetFramework.v4_8)
-            );
-
-             Name = "lib-vorbis-file";
-         }
-
-         [Configure()]
-         public void ConfigureAll(Configuration conf, Target target)
-         {
-             conf.ProjectPath = @"..\..\source\3rd-Party\libvorbis\win32\VS2022\libvorbisfile";
-             conf.ProjectFileName = "lib-vorbis-file";
-             conf.TargetPath = Path.Combine(Roots.RococoRootPath, @"..\..\build\projects\");
-             conf.TargetFileName = "lib-vorbis-file.vcxproj";
-             conf.Output = Configuration.OutputType.Dll; // Required to create dependencies in a compiled/not-generated object
-             conf.SolutionFolder = " - Third-Party Projects";
-             conf.AddPublicDependency<OggProject>(target);
-             conf.AddPublicDependency<VorbisProject>(target);
-         }
-     }
-     */
 
     [Sharpmake.Generate]
     public class VorbisFileProject : RococoProject
@@ -1060,7 +1094,7 @@ namespace Rococo
         {
             AddTargets(new Target(
                Platform.win64,
-               DevEnv.vs2022,
+               DevEnv.vs2026,
                Optimization.Debug | Optimization.Release,
                OutputType.Dll,
                Blob.NoBlob,
@@ -1138,7 +1172,7 @@ namespace Rococo
     {
         public RococoSexyMathSexProject() : base("rococo.mathsex")
         {
-            SourceFiles.Add(@"code-gen\Mathsex.sxh", @"code-gen\config.xc");
+            SourceFiles.Add(@"code-gen\Mathsex.sxh", @"code-gen\config.xc.sexml");
         }
 
         [Configure()]
@@ -1147,7 +1181,7 @@ namespace Rococo
             StandardInit(conf, target, Configuration.OutputType.Dll);
             conf.AddPublicDependency<RococoMathsProject>(target);
             conf.AddPublicDependency<RococoUtilsProject>(target);
-            AddSXHFileBuildStep(conf, target, @"Mathsex.sxh", @"config.xc", @"rococo\mplat", true, @"code-gen");
+            AddSXHFileBuildStep(conf, target, @"Mathsex.sxh", @"config.xc.sexml", @"rococo\mplat", false, @"code-gen");
         }
     }
 
@@ -1199,8 +1233,51 @@ namespace Rococo
             conf.AddPublicDependency<RococoMathsProject>(target);
             conf.AddPublicDependency<RococoFontsProject>(target);
             conf.AddPublicDependency<RococoRALPipelineProject>(target);
+            conf.AddPublicDependency<RococoDDSProject>(target);
+            conf.AddPublicDependency<RococoSEXMLProject>(target);
             conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");
+        }
+    }
+
+    [Sharpmake.Generate]
+    public class RococoNullRendererProject : RococoProject
+    {
+        public RococoNullRendererProject() : base("rococo.null.renderer")
+        {
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Dll);
+            conf.AddPublicDependency<RococoUtilsProject>(target);
+            conf.AddPublicDependency<RococoGraphicsProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
+            conf.AddPublicDependency<RococoFontsProject>(target);
+            conf.AddPublicDependency<RococoSEXMLProject>(target);
+            conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
+            conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");
+        }
+    }
+
+    [Sharpmake.Generate]
+    public class RococoNullRendererTestProject : RococoProject
+    {
+        public RococoNullRendererTestProject() : base("rococo.null.renderer.test")
+        {
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Exe);
+            conf.AddPublicDependency<RococoUtilsProject>(target);
+            conf.AddPublicDependency<RococoNullRendererProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
+            conf.AddPrivateDependency<RococoMPlatDynamicProject>(target, DependencySetting.OnlyBuildOrder);
+            conf.Defines.Add("SCRIPTEXPORT_API=__declspec(dllimport)");
+            conf.Options.Add(Sharpmake.Options.Vc.Linker.SubSystem.Console);
         }
     }
 
@@ -1284,6 +1361,28 @@ namespace Rococo
     }
 
     [Sharpmake.Generate]
+    public class RococoGuiRetainedCmdLineProject : RococoProject
+    {
+        public RococoGuiRetainedCmdLineProject() : base("rococo.gr.cmd-line.test")
+        {
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Exe);
+            conf.Defines.Add("ROCOCO_GUI_RETAINED_API=__declspec(dllimport)");
+            conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
+            conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");
+            conf.AddPublicDependency<RococoGuiRetainedProject>(target);
+            conf.AddPublicDependency<LibJPegProject>(target);
+            conf.AddPublicDependency<LibTiffProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
+            conf.AddPublicDependency<RococoGreatSexProject>(target);
+        }
+    }
+
+    [Sharpmake.Generate]
     public class RococoGreatSexProject : RococoProject
     {
         public RococoGreatSexProject() : base("rococo.great.sex")
@@ -1321,7 +1420,7 @@ namespace Rococo
     {
         public RococoMPlatProject() : base("rococo.mplat")
         {
-            SourceFiles.Add(@"code-gen\Rococo.sxh", @"code-gen\config.xc");
+            SourceFiles.Add(@"code-gen\Rococo.sxh", @"code-gen\config.xc.sexml");
         }
 
         [Configure()]
@@ -1338,7 +1437,7 @@ namespace Rococo
             conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");
             conf.Defines.Add("SEXYIDE_API=");
-            AddSXHFileBuildStep(conf, target, @"Rococo.sxh", @"config.xc", @"rococo\mplat", true, @"code-gen");
+            AddSXHFileBuildStep(conf, target, @"Rococo.sxh", @"config.xc.sexml", @"rococo\mplat", false, @"code-gen");
         }
     }
 
@@ -1366,7 +1465,10 @@ namespace Rococo
             conf.AddPrivateDependency<RococoSEXMLProject>(target);
             conf.AddPrivateDependency<RococoAudioProject>(target);
             conf.AddPublicDependency<RococoMPlatProject>(target);
+            conf.AddPublicDependency<RococoDollsProject>(target);
             conf.AddPublicDependency<RococoDX11RendererProject>(target);
+            conf.AddPrivateDependency<RococoNullRendererProject>(target, DependencySetting.OnlyBuildOrder); // Loaded with LoadLibrary when -null-renderer is given, so it is not linked
+            conf.Defines.Add("ROCOCO_DOLLS_API=__declspec(dllimport)");
             conf.Defines.Add("SCRIPTEXPORT_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");
@@ -1379,7 +1481,7 @@ namespace Rococo
     {
         public RococoMHostProject() : base("rococo.mhost")
         {
-            SourceFiles.Add(@"code-gen\mhost.sxh", @"code-gen\config.xc");
+            SourceFiles.Add(@"code-gen\mhost.sxh", @"code-gen\config.xc.sexml");
         }
 
         [Configure()]
@@ -1396,9 +1498,48 @@ namespace Rococo
             conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");
             conf.Options.Add(Options.Vc.Linker.SubSystem.Windows);
 
+            conf.VcxprojUserFile = new Configuration.VcxprojUserFileSettings
+            {
+                LocalDebuggerCommandArguments = @"-assets:$(SolutionDir)..\..\assets-cooked\",
+                LocalDebuggerWorkingDirectory = @"[conf.TargetPath]"
+            };
+
             // The third item is relative to the interop directory, which is $(ROCOCO_ROOT)content\scripts\interop\
             // We go back 2 directories which takes us to the content root, which is what mhost is set up for
-            AddSXHFileBuildStep(conf, target, @"mhost.sxh", @"config.xc", @"..\..\", true, @"code-gen");
+            AddSXHFileBuildStep(conf, target, @"mhost.sxh", @"config.xc.sexml", @"..\..\", false, @"code-gen");
+        }
+    }
+
+    // A locomotion workbench, an MPLAT app as Hyperverse is: a doll running on a track in slow motion or at any speed, with a GR overlay. Set up in C++ with no scripts, configured by content\animatrix\*.sexml
+    [Sharpmake.Generate]
+    public class RococoAnimatrixProject : RococoProject
+    {
+        public RococoAnimatrixProject() : base("rococo.animatrix")
+        {
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Exe);
+            conf.AddPublicDependency<RococoWindowsProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
+            conf.AddPublicDependency<RococoGuiRetainedProject>(target);
+            conf.AddPrivateDependency<RococoSEXMLProject>(target);
+            conf.AddPrivateDependency<RococoComponentsSkeletonProject>(target);
+            conf.AddPrivateDependency<RococoDollsProject>(target);
+            conf.AddPrivateDependency<RococoFaceProject>(target);
+            conf.Defines.Add("ROCOCO_FACE_API=__declspec(dllimport)");
+            conf.Defines.Add("SCRIPTEXPORT_API=__declspec(dllimport)");
+            conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
+            conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");
+            conf.Options.Add(Options.Vc.Linker.SubSystem.Windows);
+
+            conf.VcxprojUserFile = new Configuration.VcxprojUserFileSettings
+            {
+                LocalDebuggerCommandArguments = @"-assets:$(SolutionDir)..\..\assets-cooked\",
+                LocalDebuggerWorkingDirectory = @"[conf.TargetPath]"
+            };
         }
     }
 
@@ -1466,6 +1607,7 @@ namespace Rococo
         {
             StandardInit(conf, target, Configuration.OutputType.Dll);
             conf.AddPublicDependency<RococoSexInferenceProject>(target);
+            conf.AddPublicDependency<RococoSEXMLProject>(target);
             conf.AddPublicDependency<SexySParserProject>(target);
             conf.AddPublicDependency<SexyUtilProject>(target);
             conf.Options.Add(Sharpmake.Options.Vc.Linker.SubSystem.Windows);
@@ -1489,7 +1631,7 @@ namespace Rococo
             conf.AddPublicDependency<RococoSexyStudioLibProject>(target);
             conf.AddPublicDependency<RococoSexInferenceProject>(target);
             conf.AddPublicDependency<RococoWindowsProject>(target);
-            ImportSexyScriptProject(conf,target);
+            // No sexy.script: SexyStudio parses with sexy.s-parser and infers types itself. It calls nothing in sexy.script
             conf.AddPublicDependency<SexySParserProject>(target);
             conf.AddPublicDependency<SexyUtilProject>(target);
             conf.AddPublicDependency<RococoSEXMLProject>(target);
@@ -1665,7 +1807,9 @@ namespace Rococo
         public void ConfigureAll(Configuration conf, Target target)
         {
             StandardInit(conf, target, Configuration.OutputType.Exe);
-            conf.AddPublicDependency<RococoSexyStudioProject>(target);
+            // The headless tests link the GUI-free sexystudio-lib. The IDE tests load sexystudio.dll at run time, as Notepad++ does, so it is built first but not linked
+            conf.AddPublicDependency<RococoSexyStudioLibProject>(target);
+            conf.AddPrivateDependency<RococoSexyStudioProject>(target, DependencySetting.OnlyBuildOrder);
             conf.AddPublicDependency<RococoWindowsProject>(target);
             conf.AddPublicDependency<RococoSexInferenceProject>(target);
             conf.SolutionFolder = " - SexyStudio";
@@ -1700,7 +1844,7 @@ namespace Rococo
         public RococoAudioProject() : base("rococo.audio")
         {
             base.SourceFiles.Add("audio.sxh");
-            base.SourceFiles.Add("config.xc");
+            base.SourceFiles.Add("config.xc.sexml");
             SourceFiles.Add(@"..\include\rococo.audio.h");
         }
 
@@ -1714,7 +1858,23 @@ namespace Rococo
             conf.AddPublicDependency<VorbisFileProject>(target);
             conf.IncludePaths.Add(@"..\..\3rd-party\libvorbis\include\");
             conf.IncludePaths.Add(@"..\..\3rd-party\libogg\include\");
-            AddSXHFileBuildStep(conf, target, "Audio.sxh", "config.xc", @"rococo\audio", true);
+            AddSXHFileBuildStep(conf, target, "Audio.sxh", "config.xc.sexml", @"rococo\audio", false);
+        }
+    }
+
+    [Sharpmake.Generate]
+    public class RococoDDSProject : RococoProject
+    {
+        public RococoDDSProject() : base("rococo.dds")
+        {
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Dll);
+            conf.Defines.Add("ROCOCO_DDS_API=__declspec(dllexport)");
+            conf.AddPublicDependency<RococoUtilsProject>(target);
         }
     }
 
@@ -1725,7 +1885,7 @@ namespace Rococo
         {
             AddTargets(new Target(
                Platform.win64,
-               DevEnv.vs2022,
+               DevEnv.vs2026,
                Optimization.Debug | Optimization.Release,
                OutputType.Dll,
                Blob.NoBlob,
@@ -1748,6 +1908,8 @@ namespace Rococo
             conf.Output = Configuration.OutputType.None; // Required to create dependencies in a compiled/not-generated object
 
             conf.AddPrivateDependency<RococoPackagerProject>(target, DependencySetting.OnlyBuildOrder);
+            conf.AddPrivateDependency<RococoHashUpdaterProject>(target, DependencySetting.OnlyBuildOrder);
+            conf.AddPrivateDependency<RococoDollsProject>(target, DependencySetting.OnlyBuildOrder);
             conf.AddPrivateDependency<RococoAudioProject>(target, DependencySetting.OnlyBuildOrder);
             conf.AddPrivateDependency<RococoMPlatProject>(target, DependencySetting.OnlyBuildOrder);
             conf.AddPrivateDependency<RococoMHostProject>(target, DependencySetting.OnlyBuildOrder);
@@ -1764,7 +1926,7 @@ namespace Rococo
         {
             AddTargets(new Target(
                Platform.win64,
-               DevEnv.vs2022,
+               DevEnv.vs2026,
                Optimization.Debug | Optimization.Release,
                OutputType.Dll,
                Blob.NoBlob,
@@ -1786,7 +1948,9 @@ namespace Rococo
 
             conf.Output = Configuration.OutputType.None; // Required to create dependencies in a compiled/not-generated object
 
+            conf.AddPrivateDependency<RococoDollsProject>(target, DependencySetting.OnlyBuildOrder);
             conf.AddPrivateDependency<RococoPackagerProject>(target, DependencySetting.OnlyBuildOrder);
+            conf.AddPrivateDependency<RococoHashUpdaterProject>(target, DependencySetting.OnlyBuildOrder);
             conf.AddPrivateDependency<RococoAudioProject>(target, DependencySetting.OnlyBuildOrder);
             conf.AddPrivateDependency<RococoMPlatProject>(target, DependencySetting.OnlyBuildOrder);
             conf.AddPrivateDependency<RococoMHostProject>(target, DependencySetting.OnlyBuildOrder);
@@ -1909,6 +2073,7 @@ namespace Rococo
             conf.AddPublicDependency<RococoUtilsProject>(target);
             conf.AddPublicDependency<SexySParserProject>(target);
             conf.AddPublicDependency<SexyUtilProject>(target);
+            conf.AddPublicDependency<RococoSEXMLProject>(target); // reads config files (*.xc.sexml), see bennyhill.config.sexml.inl
             conf.Options.Add(new Sharpmake.Options.Vc.Compiler.DisableSpecificWarnings("4100", "4189"));
             conf.SolutionFolder = " - Sexy";
         }
@@ -1998,7 +2163,7 @@ namespace Rococo
             conf.SolutionFolder = " - Sexy";
 
             // We dont need the sxy file, as a copy is embedded in Sys.Types.sxy. So dump to the temp folder
-            AddSXHFileBuildStep(conf, target, "coroutines.sxh", "config.xc", @"..\..\..\gen\temp", true);
+            AddSXHFileBuildStep(conf, target, "coroutines.sxh", "config.xc.sexml", @"..\..\..\gen\temp", false);
         }
     }
 
@@ -2189,6 +2354,7 @@ namespace Rococo
 
         public static void AddRococoMajorLibs(Solution.Configuration conf, Target target)
         {
+            conf.AddProject<RococoDDSProject>(target);
             conf.AddProject<RococoECSProject>(target);
             conf.AddProject<RococoComponentsConfigurationProject>(target);
             conf.AddProject<RococoComponentsAnimationProject>(target);
@@ -2196,7 +2362,12 @@ namespace Rococo
             conf.AddProject<RococoComponentsSkeletonProject>(target);
             conf.AddProject<RococoSEXMLProject>(target);
             conf.AddProject<RococoMathsProject>(target);
+            conf.AddProject<RococoDollsProject>(target);
+            conf.AddProject<RococoDollsTestProject>(target);
+            conf.AddProject<RococoFaceProject>(target);
+            conf.AddProject<RococoFaceTestProject>(target);
             conf.AddProject<RococoPackagerProject>(target);
+            conf.AddProject<RococoHashUpdaterProject>(target);
             conf.AddProject<RococoWindowsProject>(target);
             conf.AddProject<RococoSexyIDEProject>(target);
             conf.AddProject<RococoSexyCmdProject>(target);
@@ -2204,33 +2375,33 @@ namespace Rococo
             conf.AddProject<RococoFontsProject>(target);
             conf.AddProject<RococoFileBrowserProject>(target);
             conf.AddProject<RococoGuiRetainedProject>(target);
+            conf.AddProject<RococoGuiRetainedCmdLineProject>(target);
             conf.AddProject<RococoGreatSexProject>(target);
             conf.AddProject<RococoAudioProject>(target);
             conf.AddProject<RococoAudioTestProject>(target);
             conf.AddProject<RococoECSTestProject>(target);
+            conf.AddProject<RococoNullRendererTestProject>(target);
             conf.AddProject<RococoUtilsTestProject>(target);
             conf.AddProject<RococoIncludeProject>(target);
             conf.AddProject<SexyIncludeProject>(target);
-            conf.AddProject<RococoAssetsProject>(target);
-            conf.AddProject<RococoAssetsTestProject>(target);
             conf.AddProject<RococoGRGDIProject>(target);
             conf.AddProject<RococoGRGDITestProject>(target);
-            conf.AddProject<RococoTextureToolProject>(target);
             conf.AddProject<RococoVersioningProject>(target);
             conf.AddProject<RococoGraphicsProject>(target);
-            conf.AddProject<RococoSexAssetsProject>(target);
             conf.AddProject<RococoSexInferenceProject>(target);
             conf.AddProject<RococoRALPipelineProject>(target);
             conf.AddProject<RococoMPlatProject>(target);
             conf.AddProject<RococoMPlatDynamicProject>(target);
+            conf.AddProject<RococoNullRendererProject>(target);
             conf.AddProject<RococoMHostProject>(target);
+            conf.AddProject<RococoAnimatrixProject>(target);
             conf.AddProject<RococoMathsTestProject>(target);
         }
 
         public static void AddUE5ibs(Solution.Configuration conf, Target target)
         {
             conf.AddProject<RococoSexyGen4UnrealProject>(target);
-            conf.AddProject<SexyUE5APILib>(target);
+            conf.AddProject<SexyUE5APILib>(target, inactiveProject: true);
         }
 
         public static void AddSexyStudio(Solution.Configuration conf, Target target)
@@ -2262,7 +2433,7 @@ namespace Rococo
 
             AddTargets(new Target(
                 Platform.win64,
-                DevEnv.vs2022,
+                DevEnv.vs2026,
                 Optimization.Debug | Optimization.Release,
                 OutputType.Dll,
                 Blob.NoBlob,
@@ -2304,7 +2475,7 @@ namespace Rococo
 
             AddTargets(new Target(
                 Platform.win64,
-                DevEnv.vs2022,
+                DevEnv.vs2026,
                 Optimization.Debug | Optimization.Release,
                 OutputType.Dll,
                 Blob.NoBlob,
@@ -2341,7 +2512,7 @@ namespace Rococo
 
             AddTargets(new Target(
                 Platform.win64,
-                DevEnv.vs2022,
+                DevEnv.vs2026,
                 Optimization.Debug | Optimization.Release,
                 OutputType.Dll,
                 Blob.NoBlob,
@@ -2371,7 +2542,7 @@ namespace Rococo
 
             AddTargets(new Target(
                 Platform.win64,
-                DevEnv.vs2022,
+                DevEnv.vs2026,
                 Optimization.Debug | Optimization.Release,
                 OutputType.Dll,
                 Blob.NoBlob,
@@ -2421,6 +2592,8 @@ namespace Rococo
             arguments.Generate<LibTiffProject>();
             arguments.Generate<LibZipProject>();
 
+            arguments.Generate<RococoDDSProject>();
+
             arguments.Generate<RococoECSProject>();
             arguments.Generate<RococoComponentsAnimationProject>();
             arguments.Generate<RococoComponentsConfigurationProject>();
@@ -2429,19 +2602,28 @@ namespace Rococo
 
             arguments.Generate<RococoMathsProject>();
             arguments.Generate<RococoMathsTestProject>();
+            arguments.Generate<RococoDollsProject>();
+            arguments.Generate<RococoDollsTestProject>();
+            arguments.Generate<RococoFaceProject>();
+            arguments.Generate<RococoFaceTestProject>();
             arguments.Generate<RococoPackagerProject>();
+            arguments.Generate<RococoHashUpdaterProject>();
             arguments.Generate<RococoWindowsProject>();
             arguments.Generate<RococoSexyIDEProject>();
             arguments.Generate<RococoSexyCmdProject>();
             arguments.Generate<RococoSexyMathSexProject>();
             arguments.Generate<RococoFontsProject>();
             arguments.Generate<RococoDX11RendererProject>();
+            arguments.Generate<RococoNullRendererProject>();
+            arguments.Generate<RococoNullRendererTestProject>();
             arguments.Generate<RococoFileBrowserProject>();
             arguments.Generate<RococoGuiRetainedProject>();
+            arguments.Generate<RococoGuiRetainedCmdLineProject>();
 
             arguments.Generate<RococoMPlatProject>();
             arguments.Generate<RococoMPlatDynamicProject>();
             arguments.Generate<RococoMHostProject>();
+            arguments.Generate<RococoAnimatrixProject>();
             arguments.Generate<RococoSexyStudioLibProject>();
             arguments.Generate<RococoSexyStudioProject>();
             arguments.Generate<RococoSexyStudioAppProject>();
@@ -2457,9 +2639,6 @@ namespace Rococo
             arguments.Generate<SexyDotNetCLIProject>();
             //arguments.Generate<SexyDotNetIDEProject>();
             arguments.Generate<RococoIncludeProject>();
-            arguments.Generate<RococoAssetsProject>();
-            arguments.Generate<RococoAssetsTestProject>();
-
             arguments.Generate<RococoGRGDIProject>();
             arguments.Generate<RococoGRGDITestProject>();
 
@@ -2468,12 +2647,10 @@ namespace Rococo
             arguments.Generate<VorbisProject>();
             arguments.Generate<VorbisFileProject>();
 
-            arguments.Generate<RococoTextureToolProject>();
             arguments.Generate<RococoVersioningProject>();
 
             arguments.Generate<RococoSEXMLProject>();
             arguments.Generate<RococoGraphicsProject>();
-            arguments.Generate<RococoSexAssetsProject>();
             arguments.Generate<RococoSexInferenceProject>();
 
             arguments.Generate<RococoDX11HLSLMonitorProject>();

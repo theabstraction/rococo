@@ -15,6 +15,8 @@
 
 #include <rococo.time.h>
 
+#include <string.h>
+
 using namespace Rococo;
 using namespace Rococo::IO;
 
@@ -110,6 +112,20 @@ namespace
 
 			window = Windows::CreateDialogWindow(config, this); // Specify 'this' as our window handler
 
+			// SetOverlappedWindowConfig sets left = CW_USEDEFAULT and top = 0. Windows then reads 'top' as the nCmdShow of the implicit ShowWindow
+			// for a WS_VISIBLE window, and 0 is SW_HIDE, so the window was created hidden and the message loop below waited on it for ever.
+			// Show it explicitly rather than rely on the creation flags, then check that it is visible, so that we exit rather than hang if it is not
+			ShowWindow(*window, SW_SHOWNORMAL); // The return value is the previous visibility, not an error code
+			if (!UpdateWindow(*window))
+			{
+				Throw(GetLastError(), "%s: UpdateWindow failed for the main window", __ROCOCO_FUNCTION__);
+			}
+
+			if (!IsWindowVisible(*window))
+			{
+				Throw(0, "%s: the main window is not visible after ShowWindow(SW_SHOWNORMAL)", __ROCOCO_FUNCTION__);
+			}
+
 			RECT clientRect;
 			GetClientRect(*window, &clientRect);
 
@@ -167,7 +183,7 @@ namespace
 			}
 			else
 			{
-				SafeFormat(statusBuffer, "%s + %s (%.2f, %.2f, %.2f). DSP Calculations Per Second: %llf", bearing, elevation, soundPosition.x, soundPosition.y, soundPosition.z, dspCalcsPerSecond);
+				SafeFormat(statusBuffer, "%s + %s (%.2f, %.2f, %.2f). DSP Calculations Per Second: %f", bearing, elevation, soundPosition.x, soundPosition.y, soundPosition.z, dspCalcsPerSecond);
 			}
 			SetDlgItemTextA(*window, (ControlId)Ids::STATUS_BAR, statusBuffer);
 		}
@@ -182,7 +198,7 @@ namespace
 			{
 				PostQuitMessage(0);
 			}
-			else if (id >= (ControlId) Ids::COMPASS_ID_START && id <= (ControlId)Ids::COMPASS_ID_START + nCompassDirections)
+			else if (id >= (ControlId) Ids::COMPASS_ID_START && id < (ControlId)Ids::COMPASS_ID_START + nCompassDirections)
 			{
 				ControlId index = id - (ControlId)Ids::COMPASS_ID_START;
 				auto& button = compassButtons[index];
@@ -190,14 +206,14 @@ namespace
 				soundPosition.z = height;
 				Rococo::Strings::CopyString(bearing, sizeof(bearing), button.name);
 			}
-			else if (id >= (ControlId)Ids::ELEVATION_ID_START && id <= (ControlId)Ids::ELEVATION_ID_START + nElevations)
+			else if (id >= (ControlId)Ids::ELEVATION_ID_START && id < (ControlId)Ids::ELEVATION_ID_START + nElevations)
 			{
 				ControlId index = id - (ControlId)Ids::ELEVATION_ID_START;
 				auto& button = elevationButtons[index];
 				height = soundPosition.z = button.height;
 				Rococo::Strings::CopyString(elevation, sizeof(elevation), button.name);
 			}
-			else if (id >= (ControlId)Ids::SAMPLE_ID_START && id <= (ControlId)Ids::SAMPLE_ID_START + nSamples)
+			else if (id >= (ControlId)Ids::SAMPLE_ID_START && id < (ControlId)Ids::SAMPLE_ID_START + nSamples)
 			{
 				ControlId index = id - (ControlId)Ids::SAMPLE_ID_START;
 				auto& button = sampleButtons[index];
@@ -236,7 +252,29 @@ namespace
 
 #include <rococo.allocators.h>
 
-int CALLBACK WinMain(HINSTANCE _hInstance, HINSTANCE /* hPrevInstance */, LPSTR /* lpCmdLine */, int /* nCmdShow */)
+namespace
+{
+	// A process on a non-interactive window station (a service, or a CI agent that did not start a desktop session) has nobody to click the buttons
+	bool IsInteractiveWindowStation()
+	{
+		HWINSTA station = GetProcessWindowStation();
+		if (!station)
+		{
+			return false;
+		}
+
+		USEROBJECTFLAGS flags = { 0 };
+		DWORD nBytesNeeded = 0;
+		if (!GetUserObjectInformationA(station, UOI_FLAGS, &flags, sizeof(flags), &nBytesNeeded))
+		{
+			return false;
+		}
+
+		return (flags.dwFlags & WSF_VISIBLE) != 0;
+	}
+}
+
+int CALLBACK WinMain(HINSTANCE _hInstance, HINSTANCE /* hPrevInstance */, LPSTR lpCmdLine, int /* nCmdShow */)
 {
 	using namespace Rococo;
 	using namespace Rococo::Memory;
@@ -260,6 +298,20 @@ int CALLBACK WinMain(HINSTANCE _hInstance, HINSTANCE /* hPrevInstance */, LPSTR 
 		AutoFree<IInstallationSupervisor> installation = CreateInstallation(L"content.indicator.txt", *ios);
 
 		AutoFree<Audio::IAudioInstallationSupervisor> audioInstallation = Audio::CreateAudioInstallation(*installation);
+
+		cstr unitTests = lpCmdLine ? strstr(lpCmdLine, "-unit-tests") : nullptr;
+		if (unitTests)
+		{
+			// Non-interactive: rococo.audio.test.exe -unit-tests[=<name filter>] > results.txt. The exit code is the number of failed tests
+			cstr filter = unitTests[11] == '=' ? unitTests + 12 : nullptr;
+			return Audio::RunAudioUnitTests(*audioInstallation, filter);
+		}
+
+		if (!IsInteractiveWindowStation())
+		{
+			// Without this the app would sit in its message loop for ever, waiting for input that cannot come
+			Throw(0, "The audio test is interactive and this process has no visible desktop. Run it from a desktop session, or run rococo.audio.test.exe -unit-tests");
+		}
 
 		Audio::AudioConfig audio_config{};
 		AutoFree<Audio::IOSAudioAPISupervisor> osAudio = Audio::CreateOSAudio();
@@ -320,10 +372,22 @@ int CALLBACK WinMain(HINSTANCE _hInstance, HINSTANCE /* hPrevInstance */, LPSTR 
 
 			audio->ThrowOnThreadError();
 		}
+
+		return 0;
 	}
 	catch (IException& ex)
 	{
-		Rococo::Windows::ShowErrorBox(NoParent(), ex, "Test threw an exception");
-	}
+		if (IsInteractiveWindowStation())
+		{
+			Rococo::Windows::ShowErrorBox(NoParent(), ex, "Test threw an exception");
+		}
+		else
+		{
+			// A message box on a non-interactive window station waits for ever on a desktop nobody can see
+			OutputDebugStringA(ex.Message());
+			OutputDebugStringA("\n");
+		}
 
+		return ex.ErrorCode() != 0 ? ex.ErrorCode() : 1; // A failed run must not look like a pass
+	}
 }

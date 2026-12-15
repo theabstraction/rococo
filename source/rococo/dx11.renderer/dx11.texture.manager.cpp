@@ -119,6 +119,11 @@ struct MipMappedTextureArray : Textures::IMipMappedTextureArraySupervisor
 		try
 		{
 			VALIDATEDX11(device.CreateTexture2D(&textureArrayDesc, nullptr, &tb.texture));
+			tb.texture->GetDesc(&tb.desc);
+
+			char arrayName[128];
+			SafeFormat(arrayName, "MipMappedTextureArray %s %ux%u x %u", formatName, span, span, numberOfElements);
+			NameDX11Object(tb.texture, arrayName);
 		}
 		catch (IException& ex)
 		{
@@ -149,6 +154,11 @@ struct MipMappedTextureArray : Textures::IMipMappedTextureArraySupervisor
 		try
 		{
 			VALIDATEDX11(device.CreateTexture2D(&textureForExport, nullptr, &tbExportTexture.texture));
+			tbExportTexture.texture->GetDesc(&tbExportTexture.desc);
+
+			char exportName[128];
+			SafeFormat(exportName, "MipMappedTextureArray %s %ux%u export staging", formatName, span, span);
+			NameDX11Object(tbExportTexture.texture, exportName);
 		}
 		catch (IException& ex)
 		{
@@ -160,6 +170,8 @@ struct MipMappedTextureArray : Textures::IMipMappedTextureArraySupervisor
 	~MipMappedTextureArray()
 	{
 		if (tb.texture) tb.texture->Release();
+		if (tb.shaderView) tb.shaderView->Release();
+		if (tb.renderView) tb.renderView->Release();
 		if (tbExportTexture.texture) tbExportTexture.texture->Release();
 	}
 
@@ -191,6 +203,7 @@ struct MipMappedTextureArray : Textures::IMipMappedTextureArraySupervisor
 		desc.Texture2DArray.MipLevels = (UINT)-1;
 		desc.Texture2DArray.MostDetailedMip = mipSlice;
 
+		// This view is transient, it is released when the function returns, so it is not named
 		HRESULT hr = device.CreateShaderResourceView(tb.texture, &desc, &pShaderResourceView);
 		if FAILED(hr)
 		{
@@ -286,6 +299,11 @@ struct MipMappedTextureArray : Textures::IMipMappedTextureArraySupervisor
 
 	void WriteSubImage(uint32 index, uint32 mipMapLevel, const RGBAb* pixels, const GuiRect& targetLocation) override
 	{
+		if (!tb.texture)
+		{
+			Throw(0, "%s: no tb.texture", __ROCOCO_FUNCTION__);
+		}
+
 		if (!activeDC)
 		{
 			Throw(0, "%s: no active DC", __ROCOCO_FUNCTION__);
@@ -308,7 +326,7 @@ struct MipMappedTextureArray : Textures::IMipMappedTextureArraySupervisor
 
 		UINT mipSlice = numberOfMipLevels - mipMapLevel - 1;
 
-		UINT subresourceIndex = D3D11CalcSubresource(mipSlice, (UINT)index, 1);
+		UINT subresourceIndex = D3D11CalcSubresource(mipSlice, (UINT)index, tb.desc.MipLevels);
 		Vec2i targetSpan = Span(targetLocation);
 		D3D11_BOX box;
 		box.left = targetLocation.left;
@@ -331,7 +349,7 @@ struct MipMappedTextureArray : Textures::IMipMappedTextureArraySupervisor
 		}
 
 		UINT srcDepth = Sq(levelSpan) * sizeof(RGBAb);
-		if (tb.texture) activeDC->UpdateSubresource(tb.texture, subresourceIndex, &box, pixels, levelSpan * sizeof(RGBAb), srcDepth);
+		activeDC->UpdateSubresource(tb.texture, subresourceIndex, &box, pixels, levelSpan * sizeof(RGBAb), srcDepth);
 	}
 
 	void WriteSubImage(uint32 index, uint32 mipMapLevel, const uint8* alphaTexels, const GuiRect& targetLocation) override
@@ -397,9 +415,19 @@ struct VolatileTextureItem
 	int32 lastError = 0;
 };
 
+struct DX11RenderTarget;
+
+// The dynamic render targets that exist, so that render target snapshots can find them by name. The texture manager owns it, and the targets remove themselves from it when freed,
+// unless the texture manager went first, in which case it cleared their pointers to it
+struct DynamicTargetRegistry
+{
+	std::vector<DX11RenderTarget*> targets;
+};
+
 struct DX11RenderTarget : RAL::IRenderTargetSupervisor, RAL::ISysRenderTarget, RAL::ISysShaderView
 {
 	HString name;
+	DynamicTargetRegistry* registry = nullptr;
 	ID3D11RenderTargetView* view = nullptr;
 	ID3D11ShaderResourceView* shaderView = nullptr;
 	ID3D11Texture2D* texture2D = nullptr;
@@ -416,6 +444,12 @@ struct DX11RenderTarget : RAL::IRenderTargetSupervisor, RAL::ISysRenderTarget, R
 
 	~DX11RenderTarget()
 	{
+		if (registry)
+		{
+			auto& targets = registry->targets;
+			targets.erase(std::remove(targets.begin(), targets.end(), this), targets.end());
+		}
+
 		if (view) view->Release();
 		view = nullptr;
 
@@ -468,12 +502,14 @@ struct DX11RenderTarget : RAL::IRenderTargetSupervisor, RAL::ISysRenderTarget, R
 		desc.CPUAccessFlags = 0;
 		desc.MiscFlags = 0;
 		VALIDATEDX11(device.CreateTexture2D(&desc, NULL, &texture2D));
+		NameDX11Object(texture2D, name);
 
 		D3D11_RENDER_TARGET_VIEW_DESC rtdesc;
 		rtdesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
 		rtdesc.Texture1D.MipSlice = 0;
 		rtdesc.Format = format;
 		VALIDATEDX11(device.CreateRenderTargetView(texture2D, &rtdesc, &view));
+		NameDX11Object(view, name, "rtv");
 
 		D3D11_SHADER_RESOURCE_VIEW_DESC shaderDesc;
 		shaderDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
@@ -481,6 +517,7 @@ struct DX11RenderTarget : RAL::IRenderTargetSupervisor, RAL::ISysRenderTarget, R
 		shaderDesc.Texture2D.MostDetailedMip = 0;
 		shaderDesc.Format = format;
 		VALIDATEDX11(device.CreateShaderResourceView(texture2D, &shaderDesc, &shaderView));
+		NameDX11Object(shaderView, name, "srv");
 	}
 
 	RAL::ISysRenderTarget& SysRenderTarget() override
@@ -511,17 +548,40 @@ RAL::IRenderTargetSupervisor* CreateDynamicRenderTargetObject(cstr name, IDX11Te
 
 RAL::IRenderTargetSupervisor* CreateDynamicDepthTargetObject(cstr name, IDX11TextureManager& textures, ID3D11Device& device)
 {
-	return new DX11RenderTarget(DXGI_FORMAT_R32_FLOAT, name, textures, device);
+	// The G-buffer depth target. x = the linear view depth, which needs the full 32 bits. y = the occlusion of the material's ORM map (1 - its AO), which g.final_pass.ps
+	// applies to the ambient light. No other G-buffer target had a free channel: colour.w is the gloss, normal.w the metalness and position.w the emission. See GBufferOutput
+	return new DX11RenderTarget(DXGI_FORMAT_R32G32_FLOAT, name, textures, device);
 }
 
 RAL::IRenderTargetSupervisor* CreateDynamicNormalTargetObject(cstr name, IDX11TextureManager& textures, ID3D11Device& device)
 {
-	return new DX11RenderTarget(DXGI_FORMAT_R8G8B8A8_SNORM, name, textures, device);
+	// 16 bits per component. With 8 bits (R8G8B8A8_SNORM) the stored normals step by 1/127, so smooth curved surfaces, such as the skin of a doll,
+	// show stepped contours in the specular highlight and in the environment map reflection, which doubles the angle of the step
+	return new DX11RenderTarget(DXGI_FORMAT_R16G16B16A16_SNORM, name, textures, device);
 }
 
 RAL::IRenderTargetSupervisor* CreateDynamicVec4TargetObject(cstr name, IDX11TextureManager& textures, ID3D11Device& device)
 {
 	return new DX11RenderTarget(DXGI_FORMAT_R32G32B32A32_FLOAT, name, textures, device);
+}
+
+RAL::IRenderTargetSupervisor* CreateDynamicOcclusionTargetObject(cstr name, IDX11TextureManager& textures, ID3D11Device& device)
+{
+	// Ambient occlusion is a visibility from 0 to 1 that is multiplied into the ambient light, so 8 bits are plenty
+	return new DX11RenderTarget(DXGI_FORMAT_R8_UNORM, name, textures, device);
+}
+
+RAL::IRenderTargetSupervisor* CreateDynamicHalfVec4TargetObject(cstr name, IDX11TextureManager& textures, ID3D11Device& device)
+{
+	// 16 bit floats keep a relative precision of 1/2048, ample for the linear depth and octahedral normal of the compact AO target, at half the bandwidth of 32 bit floats
+	return new DX11RenderTarget(DXGI_FORMAT_R16G16B16A16_FLOAT, name, textures, device);
+}
+
+RAL::IRenderTargetSupervisor* CreateDynamicHalfFloatTargetObject(cstr name, IDX11TextureManager& textures, ID3D11Device& device)
+{
+	// The tap depth of the SSAO pass: 2 bytes per texel rather than 4 halves the footprint of the scattered tap reads, and the rounding, within 1/1024 of the depth,
+	// is added to the tap bias. See g.ssao.depth.ps.hlsl
+	return new DX11RenderTarget(DXGI_FORMAT_R16_FLOAT, name, textures, device);
 }
 
 struct DX11TextureManager : IDX11TextureManager, ICubeTextures
@@ -539,8 +599,9 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 	std::vector<TextureItem> orderedTextureList;
 	AutoFree<IDX11CubeTextures> cubeTextures;
 	std::unordered_map<ID_TEXTURE, IDX11BitmapArray*, ID_TEXTURE> genericTextureArray;
-	AutoFree<IDX11Materials> materials;
+	AutoFree<IDX11MaterialsSupervisor> materials;
 	TextureBind backBuffer;
+	DynamicTargetRegistry dynamicTargets;
 
 	DX11TextureManager(IO::IInstallation& installation, ID3D11Device& _device, ID3D11DeviceContext& _dc, IDX11SpecialResources& _specialResources):
 		device(_device),
@@ -554,24 +615,115 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 
 	}
 
+	RAL::IRenderTargetSupervisor* RegisterDynamicTarget(RAL::IRenderTargetSupervisor* target)
+	{
+		// The CreateDynamic...Object functions of this file all make a DX11RenderTarget
+		auto* dx11Target = static_cast<DX11RenderTarget*>(target);
+		dx11Target->registry = &dynamicTargets;
+		dynamicTargets.targets.push_back(dx11Target);
+		return target;
+	}
+
+	void ForEachSnapshotSource(Rococo::Function<void(cstr name, ID3D11Texture2D& texture)> onSource) override
+	{
+		for (auto* target : dynamicTargets.targets)
+		{
+			if (target->texture2D)
+			{
+				onSource(target->name.c_str(), *target->texture2D);
+			}
+		}
+
+		for (auto& i : mapNameToTexture)
+		{
+			size_t index = i.second.value - 1;
+			if (index >= textures.size())
+			{
+				continue;
+			}
+
+			auto& t = textures[index];
+			if (t.texture && (t.renderView || t.depthView))
+			{
+				onSource((cstr) i.first, *t.texture);
+			}
+		}
+	}
+
+	ID_VOLATILE_BITMAP SetVolatileBitmapPixels(cstr name, const RGBAb* pixels, Vec2i span) override
+	{
+		if (name == nullptr || name[0] != '#')
+		{
+			Throw(0, "%s: the name must begin with #", __ROCOCO_FUNCTION__);
+		}
+
+		if (pixels == nullptr || span.x <= 0 || span.y <= 0)
+		{
+			Throw(0, "%s(%s): no pixels, or a span of %d x %d", __ROCOCO_FUNCTION__, name, span.x, span.y);
+		}
+
+		D3D11_TEXTURE2D_DESC desc;
+		desc.Width = (UINT)span.x;
+		desc.Height = (UINT)span.y;
+		desc.MipLevels = 1;
+		desc.ArraySize = 1;
+		desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		desc.SampleDesc.Count = 1;
+		desc.SampleDesc.Quality = 0;
+		desc.Usage = D3D11_USAGE_IMMUTABLE;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		desc.CPUAccessFlags = 0;
+		desc.MiscFlags = 0;
+
+		D3D11_SUBRESOURCE_DATA data;
+		data.pSysMem = pixels;
+		data.SysMemPitch = (UINT)(span.x * sizeof(RGBAb));
+		data.SysMemSlicePitch = 0;
+
+		ID3D11Texture2D* tx2D = nullptr;
+		VALIDATEDX11(device.CreateTexture2D(&desc, &data, &tx2D));
+		NameDX11Object(tx2D, name);
+
+		ID_VOLATILE_BITMAP id = CreateVolatileBitmap(name);
+		auto& item = idToVolatileBitmapSpec[id.value];
+		if (item.tx2D)
+		{
+			item.tx2D->Release();
+		}
+
+		item.tx2D = tx2D;
+		item.lastError = 0;
+		return id;
+	}
+
 	RAL::IRenderTargetSupervisor* CreateDynamicRenderTarget(cstr name) override
 	{
-		return CreateDynamicRenderTargetObject(name, *this, device);
+		return RegisterDynamicTarget(CreateDynamicRenderTargetObject(name, *this, device));
 	}
 
 	RAL::IRenderTargetSupervisor* CreateDynamicDepthTarget(cstr name) override
 	{
-		return CreateDynamicDepthTargetObject(name, *this, device);
+		return RegisterDynamicTarget(CreateDynamicDepthTargetObject(name, *this, device));
 	}
 
 	RAL::IRenderTargetSupervisor* CreateDynamicNormalTarget(cstr name) override
 	{
-		return CreateDynamicNormalTargetObject(name, *this, device);
+		return RegisterDynamicTarget(CreateDynamicNormalTargetObject(name, *this, device));
 	}
 
 	RAL::IRenderTargetSupervisor* CreateDynamicVec4Target(cstr name) override
 	{
-		return CreateDynamicVec4TargetObject(name, *this, device);
+		return RegisterDynamicTarget(CreateDynamicVec4TargetObject(name, *this, device));
+	}
+
+	RAL::IRenderTargetSupervisor* CreateDynamicHalfVec4Target(cstr name) override
+	{
+		return RegisterDynamicTarget(CreateDynamicHalfVec4TargetObject(name, *this, device));
+	}
+
+	RAL::IRenderTargetSupervisor* CreateDynamicHalfFloatTarget(cstr name) override
+	{
+		return RegisterDynamicTarget(CreateDynamicHalfFloatTargetObject(name, *this, device));
 	}
 
 	Textures::IMipMappedTextureArraySupervisor* DefineRGBATextureArray(uint32 numberOfElements, uint32 span, TextureArrayCreationFlags flags)
@@ -611,9 +763,125 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 		return cubeTextures->GetShaderView(id);
 	}
 
+	CubeRenderTarget CreateCubeRenderTarget(cstr name, int32 faceSpan, bool hasMips) override
+	{
+		if (faceSpan < 1 || faceSpan > 4096)
+		{
+			Throw(0, "%s(%s): faceSpan %d. It must be 1 to 4096", __ROCOCO_FUNCTION__, name, faceSpan);
+		}
+
+		D3D11_TEXTURE2D_DESC desc = { 0 };
+		desc.Width = (UINT)faceSpan;
+		desc.Height = (UINT)faceSpan;
+		desc.MipLevels = hasMips ? 0 : 1;
+		desc.ArraySize = 6;
+		desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+		desc.SampleDesc.Count = 1;
+		desc.Usage = D3D11_USAGE_DEFAULT;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+		desc.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE | (hasMips ? D3D11_RESOURCE_MISC_GENERATE_MIPS : 0);
+
+		AutoRelease<ID3D11Texture2D> cube;
+		VALIDATEDX11(device.CreateTexture2D(&desc, nullptr, &cube));
+		NameDX11Object(cube, name);
+
+		D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc;
+		ZeroMemory(&viewDesc, sizeof(viewDesc));
+		viewDesc.Format = desc.Format;
+		viewDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE;
+		viewDesc.TextureCube.MostDetailedMip = 0;
+		viewDesc.TextureCube.MipLevels = (UINT)-1;
+
+		AutoRelease<ID3D11ShaderResourceView> cubeView;
+		VALIDATEDX11(device.CreateShaderResourceView(cube, &viewDesc, &cubeView));
+		NameDX11Object(cubeView, name, "srv");
+
+		CubeRenderTarget target;
+		target.faceSpan = faceSpan;
+		target.hasMips = hasMips;
+
+		for (UINT face = 0; face < 6; face++)
+		{
+			D3D11_RENDER_TARGET_VIEW_DESC faceDesc;
+			ZeroMemory(&faceDesc, sizeof(faceDesc));
+			faceDesc.Format = desc.Format;
+			faceDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
+			faceDesc.Texture2DArray.MipSlice = 0;
+			faceDesc.Texture2DArray.FirstArraySlice = face;
+			faceDesc.Texture2DArray.ArraySize = 1;
+
+			ID3D11RenderTargetView* faceView = nullptr;
+			VALIDATEDX11(device.CreateRenderTargetView(cube, &faceDesc, &faceView));
+
+			char faceName[160];
+			SafeFormat(faceName, "%s.face%u", name, face);
+			NameDX11Object(faceView, faceName, "rtv");
+
+			// Each face holds a reference to the cube, which the destructor and ReleaseCubeRenderTarget release
+			TextureBind tb;
+			tb.texture = cube;
+			tb.texture->AddRef();
+			tb.renderView = faceView;
+			cube->GetDesc(&tb.desc);
+			textures.push_back(tb);
+			target.faces[face] = ID_TEXTURE(textures.size());
+		}
+
+		char depthName[160];
+		SafeFormat(depthName, "%s.depth", name);
+		textures.push_back(DX11::CreateDepthTarget(device, faceSpan, faceSpan, depthName));
+		target.depth = ID_TEXTURE(textures.size());
+
+		cube->AddRef();
+		cubeView->AddRef();
+		target.cube = cubeTextures->AddCubeTexture(cube.Detach(), cubeView.Detach());
+		return target;
+	}
+
+	void ReleaseTextureBind(ID_TEXTURE id)
+	{
+		size_t index = id.value - 1;
+		if (index >= textures.size())
+		{
+			return;
+		}
+
+		auto& t = textures[index];
+		if (t.texture) t.texture->Release();
+		if (t.shaderView) t.shaderView->Release();
+		if (t.renderView) t.renderView->Release();
+		if (t.depthView) t.depthView->Release();
+		t.texture = nullptr;
+		t.shaderView = nullptr;
+		t.renderView = nullptr;
+		t.depthView = nullptr;
+	}
+
+	void ReleaseCubeRenderTarget(const CubeRenderTarget& target) override
+	{
+		for (auto face : target.faces)
+		{
+			ReleaseTextureBind(face);
+		}
+
+		ReleaseTextureBind(target.depth);
+		cubeTextures->ReleaseCubeTexture(target.cube);
+	}
+
+	void GenerateCubeMips(const CubeRenderTarget& target) override
+	{
+		auto* view = cubeTextures->GetShaderView(target.cube);
+		if (!view || !target.hasMips)
+		{
+			Throw(0, "%s: the cube is not a cube render target with mips", __ROCOCO_FUNCTION__);
+		}
+
+		dc.GenerateMips(view);
+	}
+
 	ID_CUBE_TEXTURE CreateSkyboxCubeIdFromMaterialArrayIndices(int32 XMaxFace, int32 XMinFace, int32 YMaxFace, int32 YMinFace, int32 ZMaxFace, int32 ZMinFace) override
 	{
-		return cubeTextures->CreateCubeTextureFromMaterialArray(XMaxFace, XMinFace, YMaxFace, YMinFace, ZMaxFace, ZMinFace, materials->Textures());
+		return cubeTextures->CreateCubeTextureFromMaterialArray(XMaxFace, XMinFace, YMaxFace, YMinFace, ZMaxFace, ZMinFace, materials->GetTextureColourArrayForMaterial( MaterialId { 1 }));
 	}
 
 	void CompressJPeg(const RGBAb* data, Vec2i span, cstr filename, int quality) const override
@@ -645,6 +913,12 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 
 	virtual ~DX11TextureManager()
 	{
+		// Targets freed after the texture manager must not touch its registry
+		for (auto* target : dynamicTargets.targets)
+		{
+			target->registry = nullptr;
+		}
+
 		for (auto& t : textures)
 		{
 			if (t.texture) t.texture->Release();
@@ -674,7 +948,7 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 		auto i = nameToGenericTextureId.find(uniqueName);
 		if (i != nameToGenericTextureId.end()) return i->second;
 
-		IDX11BitmapArray* array = DX11::LoadAlphaBitmapArray(device, span, nElements, enumerator, dc);
+		IDX11BitmapArray* array = DX11::LoadAlphaBitmapArray(device, span, nElements, enumerator, dc, false, uniqueName);
 
 		auto id = ID_TEXTURE{ (size_t)array | 0x8000000000000000LL };
 		nameToGenericTextureId[uniqueName] = id;
@@ -708,8 +982,20 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 
 	void AssignMaterialsToPS() override
 	{
-		auto* view = materials->Textures().View();
-		dc.PSGetShaderResources(TXUNIT_MATERIALS, 1, &view);
+		MaterialId id{ 1 };
+		if (materials->IsDefined(id))
+		{
+			auto* cview = materials->GetTextureColourArrayForMaterial(id).View();
+			dc.PSSetShaderResources(TXUNIT_MATERIALS_COLOUR, 1, &cview);
+
+			auto* nview = materials->GetTextureNormalArrayForMaterial(id).View();
+			dc.PSSetShaderResources(TXUNIT_MATERIALS_NORMAL, 1, &nview);
+
+			// Both are null when no material has an ORM map. Binding null clears any views of an earlier material set, and the shaders then read slot 0, no ORM map
+			ID3D11ShaderResourceView* ormViews[2] = { materials->OrmArrayView(), materials->OrmLookupView() };
+			static_assert(TXUNIT_MATERIALS_ORM_SLOTS == TXUNIT_MATERIALS_ORM + 1, "The ORM array and its lookup are bound together");
+			dc.PSSetShaderResources(TXUNIT_MATERIALS_ORM, 2, ormViews);
+		}
 	}
 
 	void SetRenderTarget(ID_TEXTURE depthTarget, ID_TEXTURE renderTarget) override
@@ -749,13 +1035,56 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 
 	ID_TEXTURE CreateDepthTarget(cstr targetName, int32 width, int32 height) override
 	{
-		TextureBind tb = DX11::CreateDepthTarget(device, width, height);
+		TextureBind tb = DX11::CreateDepthTarget(device, width, height, targetName);
 		textures.push_back(tb);
 		ID_TEXTURE id = ID_TEXTURE{ textures.size() };
 		char name[32];
 		SafeFormat(name, "%s_%llu", targetName, id.value);
 		mapNameToTexture[targetName] = id;
 		return id;
+	}
+
+	void ResizeDepthTarget(ID_TEXTURE id, int32 width, int32 height) override
+	{
+		TextureBind& t = GetTexture(id);
+
+		if (!t.depthView)
+		{
+			Throw(0, "%s: texture %llu is not a depth target", __ROCOCO_FUNCTION__, id.value);
+		}
+
+		// Create first, so that the old texture survives if creation throws. The device context keeps any views of the old texture that are bound until they are replaced
+		// Keep the name the target was created with, so that it can be recognized in a live object report. Resizes are rare, so a search is fine
+		cstr depthName = "ResizedDepthTarget";
+		for (auto& i : mapNameToTexture)
+		{
+			if (i.second == id)
+			{
+				depthName = (cstr)i.first;
+				break;
+			}
+		}
+
+		TextureBind replacement = DX11::CreateDepthTarget(device, width, height, depthName);
+
+		t.depthView->Release();
+
+		if (t.shaderView)
+		{
+			t.shaderView->Release();
+		}
+
+		if (t.renderView)
+		{
+			t.renderView->Release();
+		}
+
+		if (t.texture)
+		{
+			t.texture->Release();
+		}
+
+		t = replacement;
 	}
 
 	ID_VOLATILE_BITMAP CreateVolatileBitmap(cstr pingPath) override
@@ -829,12 +1158,37 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 
 	ID_TEXTURE CreateRenderTarget(cstr renderTargetName, int32 width, int32 height, TextureFormat format) override
 	{
-		TextureBind tb = DX11::CreateRenderTarget(device, width, height, format);
+		TextureBind tb = DX11::CreateRenderTarget(device, width, height, format, renderTargetName);
 		textures.push_back(tb);
 		auto id = ID_TEXTURE(textures.size());
 		char name[32];
 		SafeFormat(name, "%s_%llu", renderTargetName, id.value);
 		mapNameToTexture[name] = id;
+		return id;
+	}
+
+	ID_TEXTURE LoadDDSTexture(cstr pingPath) override
+	{
+		if (pingPath == nullptr || *pingPath == 0)
+		{
+			Throw(0, "%s: blank ping path", __ROCOCO_FUNCTION__);
+		}
+
+		auto i = mapNameToTexture.find(pingPath);
+		if (i != mapNameToTexture.end())
+		{
+			return i->second;
+		}
+
+		TextureBind tb = textureLoader.LoadImmutableDDS(pingPath);
+		textures.push_back(tb);
+
+		ID_TEXTURE id = ID_TEXTURE{ textures.size() };
+		mapNameToTexture[pingPath] = id;
+
+		// The texture venue lists the textures in name order, and builds the list when it is empty
+		orderedTextureList.clear();
+
 		return id;
 	}
 
@@ -893,7 +1247,8 @@ struct DX11TextureManager : IDX11TextureManager, ICubeTextures
 				{
 					span = { 0,0 };
 				}
-				tx2D->Release();
+				// QueryInterface leaves tx2D null if it fails
+				if (tx2D) tx2D->Release();
 				bbResource->Release();
 				return span;
 			}

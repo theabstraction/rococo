@@ -41,8 +41,13 @@
 # include <intrin.h>
 #endif
 
+#ifdef _MSC_VER
+# include <crtdbg.h> // _CrtSetReportMode, used by TestFsbAuditAppendAndTruncateTruncates
+#endif
+
 #include <memory.h>
 #include <vector>
+#include <unordered_set>
 #include <string.h>
 #include <stdlib.h>
 
@@ -133,6 +138,7 @@ namespace
 
 		void Write(cstr text)
 		{
+			lastWritten = text ? text : "";
 			WriteToStandardOutput("%s", text);
 		}
 
@@ -156,6 +162,7 @@ namespace
 
 		typedef std::vector<ParseException> TExceptions;
 		TExceptions exceptions;
+		HString lastWritten; // The last message the VM logged, e.g. an exception that ended Execute with EXECUTERESULT_THROWN
 	} s_logger;
 
 	void Abort()
@@ -1169,6 +1176,127 @@ namespace
 
 		int robbysize = sizeof(ObjectStub) + sizeof(int32); // Object Stub + this.id
 		validate(x == robbysize);
+	}
+
+	void TestPartialCompileSentinelSkipsHashCheck(IPublicScriptSystem& ss)
+	{
+		// !scripts/interop/partial-compile.sxy is a compile-up-to-here sentinel, not a real script.
+		// InitSexyScript hashed every implicit include, so a loaded native.hashes.sxy (which has no
+		// sentinel entry, correctly) made both Debug and Release throw "No hash for [..partial-compile.sxy]".
+		// Requires $(BIN)native.hashes.sxy, as the other tests that load native sources do.
+
+		bool missingThrew = false;
+		try
+		{
+			ss.ValidateSecureFile("!scripts/native/not-in-hash-file.sxy", "(namespace Dummy)\n", 18);
+		}
+		catch (IException& ex)
+		{
+			missingThrew = strstr(ex.Message(), "No hash for") != nullptr;
+		}
+		validate(missingThrew);
+
+		ss.ValidateSecureFile("!scripts/interop/partial-compile.sxy", "// sentinel\n", 12);
+
+		struct Includes : IScriptEnumerator
+		{
+			size_t Count() const override
+			{
+				return 1;
+			}
+
+			cstr ResourceName(size_t) const override
+			{
+				return "!scripts/interop/partial-compile.sxy";
+			}
+		} includes;
+
+		struct DummyAllocator : IAllocator
+		{
+			void* Allocate(size_t) override { Throw(0, "Test allocator should not be used"); }
+			void FreeData(void*) override {}
+			void* Reallocate(void*, size_t) override { Throw(0, "Test allocator should not be used"); }
+			void AtRelease(FN_AllocatorReleaseFunction) override {}
+			size_t EvaluateHeapSize() override { return 0; }
+		} dummyAlloc;
+
+		struct Sources : ISourceCache
+		{
+			DummyAllocator& alloc;
+			bool askedForSentinel = false;
+			Sources(DummyAllocator& a) : alloc(a) {}
+
+			IAllocator& Allocator() const override
+			{
+				return alloc;
+			}
+
+			ISParserTree& GetSource(cstr resourceName, const Sex::ISExpression*) override
+			{
+				if (resourceName && EndsWith(resourceName, "partial-compile.sxy"))
+				{
+					askedForSentinel = true;
+				}
+				Throw(0, "GetSource should not be called for the partial-compile sentinel (asked for %s)", resourceName ? resourceName : "null");
+			}
+
+			int LoadSourceAsTextFileElseReturnErrorCode(cstr, IStringPopulator&) override
+			{
+				return -1;
+			}
+
+			void Free() override
+			{
+			}
+
+			void Release(cstr) override
+			{
+			}
+
+			void ReleaseAll() override
+			{
+			}
+
+			IMathsVenue* Venue() override
+			{
+				return nullptr;
+			}
+
+			void AddPackage(IPackage*) override
+			{
+			}
+
+			void RegisterPackages(IPublicScriptSystem&) override
+			{
+			}
+		} sources(dummyAlloc);
+
+		cstr mainSrc =
+			"(namespace EntryPoint)\n"
+			"(function Main -> (Int32 result): (result = 1))\n"
+			"(alias Main EntryPoint.Main)\n";
+
+		Auto<ISourceCode> scMain = ss.SParser().ProxySourceBuffer(mainSrc, -1, Vec2i{ 0,0 }, "main.sxy");
+		Auto<ISParserTree> mainTree(ss.SParser().CreateTree(scMain()));
+
+		struct Handler : IScriptCompilationEventHandler
+		{
+			void OnInitSexyScript(ScriptCompileArgs&) override
+			{
+			}
+
+			void OnAddedMainModuleBeforePartialCompile(ScriptCompileArgs&) override
+			{
+			}
+
+			IScriptEnumerator* ImplicitIncludes() override
+			{
+				return nullptr;
+			}
+		} handler;
+
+		InitSexyScript(*mainTree, ss, sources, includes, handler, nullptr);
+		validate(!sources.askedForSentinel);
 	}
 
 	void TestLocalVariable(IPublicScriptSystem& ss)
@@ -2405,6 +2533,228 @@ R"(
 		validate(x == 120.0f);
 	}
 
+	void TestStructureAssignToSingleArgumentCompoundCallReturn(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)\n"
+			"(function SetTo123x (Int32 multiplier) (out Vec2i result) -> :\n"
+			"	(result.x = (multiplier * 12))\n"
+			"	(result.y = (multiplier * 3))\n"
+			")\n"
+			"(function Main -> (Int32 result):\n"
+			"	(Vec2i v = SetTo123x 7)\n"
+			"	(result = (v.x / v.y))\n"
+			")\n"
+			"(struct Vec2i\n"
+			"	(Int32 x y)\n"
+			")\n"
+			"(alias Main EntryPoint.Main)";
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		int32 x = vm.PopInt32();
+		validate(x == 4);
+	}
+
+	void TestStructureAssignToSingleArgumentCompoundCallReturn2(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)\n"
+			"(function SetTo123x (Int32 multiplier) (out Vec2i result) -> :\n"
+			"	(result.x = (multiplier * 12))\n"
+			"	(result.y = (multiplier * 3))\n"
+			")\n"
+			"(function Main -> (Int32 result):\n"
+			"	(Vec2i v)(v = SetTo123x 7)\n"
+			"	(result = (v.x / v.y))\n"
+			")\n"
+			"(struct Vec2i\n"
+			"	(Int32 x y)\n"
+			")\n"
+			"(alias Main EntryPoint.Main)";
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		int32 x = vm.PopInt32();
+		validate(x == 4);
+	}
+
+	void TestStructureAssignToAtomicCallReturn(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)\n"
+			"(function SetTo123 (out Vec2i result) -> : (result = 12 3))"
+			"(function Main -> (Int32 result):\n"
+			"	(Vec2i v = SetTo123)\n"
+			"	(result = (v.x / v.y))\n"
+			")\n"
+			"(struct Vec2i\n"
+			"	(Int32 x y)\n"
+			")\n"
+			"(alias Main EntryPoint.Main)";
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		int32 x = vm.PopInt32();
+		validate(x == 4);
+	}
+
+	void TestStructureAssignToAtomicCallReturn2(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)\n"
+			"(function SetTo123 (out Vec2i result) -> : (result = 12 3))"
+			"(function Main -> (Int32 result):\n"
+			"	(Vec2i v)(v = SetTo123)\n"
+			"	(result = (v.x / v.y))\n"
+			")\n"
+			"(struct Vec2i\n"
+			"	(Int32 x y)\n"
+			")\n"
+			"(alias Main EntryPoint.Main)";
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		int32 x = vm.PopInt32();
+		validate(x == 4);
+	}
+
+	void TestStructureAssignToAtomicMethodCallReturn(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)\n"
+			"(class Robot (defines Sys.Type.IRobot))"
+			"(method Robot.Construct : )"
+			"(factory Sys.Type.NewRobot Sys.Type.IRobot : (construct Robot))"
+			"(method Robot.SetTo123 (out Vec2i result) -> : (result = 12 3))"
+			"(function Main -> (Int32 result):\n"
+			"	(Sys.Type.IRobot robot (Sys.Type.NewRobot))"
+			"	(Vec2i v = robot.SetTo123)\n"
+			"	(result = (v.x / v.y))\n"
+			")\n"
+			"(struct Vec2i\n"
+			"	(Int32 x y)\n"
+			")\n"
+			"(alias Main EntryPoint.Main)";
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		int32 x = vm.PopInt32();
+		validate(x == 4);
+	}
+
+	void TestStructureAssignToAtomicMethodCallReturn2(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)\n"
+			"(class Robot (defines Sys.Type.IRobot))"
+			"(method Robot.Construct : )"
+			"(factory Sys.Type.NewRobot Sys.Type.IRobot : (construct Robot))"
+			"(method Robot.SetTo123 (out Vec2i result) -> : (result = 12 3))"
+			"(function Main -> (Int32 result):\n"
+			"	(Sys.Type.IRobot robot (Sys.Type.NewRobot))"
+			"	(Vec2i v)(v = robot.SetTo123)\n"
+			"	(result = (v.x / v.y))\n"
+			")\n"
+			"(struct Vec2i\n"
+			"	(Int32 x y)\n"
+			")\n"
+			"(alias Main EntryPoint.Main)";
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		int32 x = vm.PopInt32();
+		validate(x == 4);
+	}
+
+	void TestStructureAssignToCompoundMethodCallReturn(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)\n"
+			"(class Robot (defines Sys.Type.IRobot))\n"
+			"(method Robot.Construct : )\n"
+			"(factory Sys.Type.NewRobot Sys.Type.IRobot : (construct Robot))\n"
+			"(method Robot.SetTo123x (Int32 z) (out Vec3i result) -> : (result = 12 3 z))\n"
+			"(function Main -> (Int32 result):\n"
+			"	(Sys.Type.IRobot robot (Sys.Type.NewRobot))\n"
+			"	(Vec3i v = robot.SetTo123x 7)\n"
+			"	(result = v.z + (v.x / v.y))\n"
+			")\n"
+			"(struct Vec3i\n"
+			"	(Int32 x y z)\n"
+			")\n"
+			"(alias Main EntryPoint.Main)\n";
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		int32 x = vm.PopInt32();
+		validate(x == 11);
+	}
+
+	void TestStructureAssignToCompoundMethodCallReturn2(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)\n"
+			"(class Robot (defines Sys.Type.IRobot))\n"
+			"(method Robot.Construct : )\n"
+			"(factory Sys.Type.NewRobot Sys.Type.IRobot : (construct Robot))\n"
+			"(method Robot.SetTo123x (Int32 z) (out Vec3i result) -> : (result = 12 3 z))\n"
+			"(function Main -> (Int32 result):\n"
+			"	(Sys.Type.IRobot robot (Sys.Type.NewRobot))\n"
+			"	(Vec3i v)(v = robot.SetTo123x 7)\n"
+			"	(result = v.z + (v.x / v.y))\n"
+			")\n"
+			"(struct Vec3i\n"
+			"	(Int32 x y z)\n"
+			")\n"
+			"(alias Main EntryPoint.Main)\n";
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		int32 x = vm.PopInt32();
+		validate(x == 11);
+	}
+
 	void TestStructure2(IPublicScriptSystem& ss)
 	{
 		cstr srcCode =
@@ -3021,7 +3371,7 @@ R"(
 		validate(decl != NULL);
 		validate(decl->NumberOfInputs() == 1);
 		validate(decl->NumberOfOutputs() == 1);
-		validate(&decl->GetArgument(0) == &decl->GetArgument(1) && decl->GetArgument(0).VarType() == SexyVarType_Float32);
+		validate(&decl->GetArgumentType(0) == &decl->GetArgumentType(1) && decl->GetArgumentType(0).VarType() == SexyVarType_Float32);
 	}
 
 	void TestNullArchetype(IPublicScriptSystem& ss)
@@ -3868,6 +4218,4443 @@ R"((namespace EntryPoint)
 		validate(x == 8);
 	}
 
+	void TestConstants4(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(struct Time
+				(Sys.Type.Day day)
+				(Int32 seconds)
+			)
+
+			(function Main -> (Int32 result):
+				(Time t = .Friday 1)
+				(result = t.day.Value)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		int32 x = vm.PopInt32();
+		validate(x == 5);
+	}
+
+	void TestConstants5(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function Main -> (Int32 result):
+				(array Day days 5)
+				(days.Push 1)
+				(days.Push .Friday)
+				(result = (days 1))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		int32 x = vm.PopInt32();
+		validate(x == 5);
+	}
+
+	void TestConstants6(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function Main -> (Int32 result):
+				(array Day days 5)
+				(days.Push 1)
+				(days.Set 0 .Friday)
+				(result = (days 0))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		int32 x = vm.PopInt32();
+		validate(x == 5);
+	}
+
+	void TestConstants7(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function Main -> (Int32 result):
+				(list Day a)
+				(a.Append .Friday)
+				(node na = a.Head)
+
+				(list Day b)
+				(b.Prepend .Monday)
+				(node nb = b.Head)
+
+				(list Day c)
+				(c.Append .Monday)
+				(c.Append .Friday)
+				(node hc = c.Head)
+				(hc.Append .Wednesday)
+				(node mid = hc.Next)
+
+				(Int32 va = na.Value)
+				(Int32 vb = nb.Value)
+				(Int32 vm = mid.Value)
+				(result = ((va + (vb * 10)) + (vm * 100)))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		int32 x = vm.PopInt32();
+		validate(x == 315);
+	}
+
+	void TestConstants8(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function Main -> (Int32 result):
+				(map Int32 Day mv)
+				(mv.Insert 45 .Friday)
+				(node nv = (mv 45))
+
+				(map Day Int32 mk)
+				(mk.Insert .Friday 7)
+				(node nk = (mk .Friday))
+
+				(Int32 vv = nv.Value)
+				(Int32 vk = nk.Value)
+				(result = (vv + (vk * 10)))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		int32 x = vm.PopInt32();
+		validate(x == 75);
+	}
+
+	void TestConstants9(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			R"(
+			(strong BigDay (Int64))
+
+			(alias BigDay Sys.Type.BigDay)
+
+			(enum Sys.Type.BigDay
+				(Monday 1)
+				(Huge 4294967297)
+			)
+
+			(function Main -> (Int32 result):
+				(array BigDay days 5)
+				(days.Push .Monday)
+				(days.Set 0 .Huge)
+				(BigDay d = (days 0))
+
+				(list BigDay lst)
+				(lst.Append .Huge)
+				(node n = lst.Head)
+
+				(map Int32 BigDay mv)
+				(mv.Insert 1 .Huge)
+				(node nv = (mv 1))
+
+				(map BigDay Int32 mk)
+				(mk.Insert .Huge 2)
+				(node nk = (mk .Huge))
+
+				(Int64 huge = 4294967297)
+				(Int64 vd = d.Value)
+				(Int64 vn = n.Value)
+				(Int64 vnv = nv.Value)
+				(Int32 vk = nk.Value)
+				(Int32 ok = 0)
+				(if (vd == huge) (ok += 1))
+				(if (vn == huge) (ok += 1))
+				(if (vnv == huge) (ok += 1))
+				(if (vk == 2) (ok += 1))
+				(result = ok)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		int32 x = vm.PopInt32();
+		validate(x == 4);
+	}
+
+	void TestConstantsCompoundEnum(IPublicScriptSystem& ss)
+	{
+		// Hand-written one-element compound holding an enum constant: (Day day = (.Friday))
+		cstr srcCode =
+			R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function Main -> (Int32 result):
+				(Day day = (.Friday))
+				(Int32 v = day.Value)
+				(result = v)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		int32 x = vm.PopInt32();
+		validate(x == 5);
+	}
+
+	void TestConstantsCompoundEnumMember(IPublicScriptSystem& ss)
+	{
+		// Memberwise init from a one-element compound holding an enum constant: (Time t = (.Friday) 1)
+		cstr srcCode =
+			R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(struct Time
+				(Sys.Type.Day day)
+				(Int32 seconds)
+			)
+
+			(function Main -> (Int32 result):
+				(Time t = (.Friday) 1)
+				(result = t.day.Value)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		int32 x = vm.PopInt32();
+		validate(x == 5);
+	}
+
+	void TestConstantsCompoundEnumArg(IPublicScriptSystem& ss)
+	{
+		// Argument passing from a one-element compound holding an enum constant: (ToInt (.Friday))
+		cstr srcCode =
+			R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function ToInt (Day day) -> (Int32 value):
+				(value = day.Value)
+			)
+
+			(function Main -> (Int32 result):
+				(result = ToInt (.Friday))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		int32 x = vm.PopInt32();
+		validate(x == 5);
+	}
+
+	// Qualified enum constants: <EnumType>@<Value>, e.g. Day@Friday or Sys.Type.Day@Friday
+
+	static int32 RunEnumQualifiedTest(IPublicScriptSystem& ss, cstr srcCode, cstr name)
+	{
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, name);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		return vm.PopInt32();
+	}
+
+	// Expects compilation to fail with a message containing expectedFragment
+	static void RunEnumQualifiedFailTest(IPublicScriptSystem& ss, cstr srcCode, cstr name, cstr expectedFragment)
+	{
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, name);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		validate(result == EXECUTERESULT_THROWN);
+		ParseException ex;
+		validate(s_logger.TryGetNextException(ex));
+		if (strstr(ex.Message(), expectedFragment) == nullptr)
+		{
+			printf("Expected '%s' in: %s\n", expectedFragment, ex.Message());
+			validate(false);
+		}
+		s_logger.Clear();
+	}
+
+	void TestEnumQualified(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function Main -> (Int32 result):
+				(Day day = Day@Wednesday)
+				(result = day.Value)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 3);
+	}
+
+	void TestEnumQualifiedNamespace(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function Main -> (Int32 result):
+				(Sys.Type.Day day = Sys.Type.Day@Friday)
+				(Day other = Sys.Type.Day@Monday)
+				(Int32 a = day.Value)
+				(Int32 b = other.Value)
+				(result = ((a * 10) + b))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 51);
+	}
+
+	void TestEnumQualifiedCompound(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function Main -> (Int32 result):
+				(Day day = (Day@Friday))
+				(Day other)
+				(other = (Sys.Type.Day@Tuesday))
+				(Int32 a = day.Value)
+				(Int32 b = other.Value)
+				(result = ((a * 10) + b))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 52);
+	}
+
+	void TestEnumQualifiedMember(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(struct Time
+				(Sys.Type.Day day)
+				(Int32 seconds)
+			)
+
+			(function Main -> (Int32 result):
+				(Time t = Day@Friday 1)
+				(Time u = (Sys.Type.Day@Thursday) 2)
+				(Int32 a = t.day.Value)
+				(Int32 b = u.day.Value)
+				(result = ((a * 10) + b))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 54);
+	}
+
+	void TestEnumQualifiedArg(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function ToInt (Day day) -> (Int32 value):
+				(value = day.Value)
+			)
+
+			(function Main -> (Int32 result):
+				(Int32 a = (ToInt Day@Friday))
+				(Int32 b = (ToInt (Sys.Type.Day@Monday)))
+				(result = ((a * 10) + b))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 51);
+	}
+
+	void TestEnumQualifiedCompare(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function Main -> (Int32 result):
+				(Day today = Day@Wednesday)
+				(if (today == Day@Friday)
+					 (result = 4)
+					 (return)
+				)
+				
+				(if (today != Sys.Type.Day@Friday)
+					 (result += 3)
+				)
+
+				(if (today == Sys.Type.Day@Wednesday)
+					 (result += 5)
+				)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 8);
+	}
+
+	void TestEnumQualifiedArray(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function Main -> (Int32 result):
+				(array Day days 5)
+				(days.Push Day@Monday)
+				(days.Push Sys.Type.Day@Tuesday)
+				(days.Set 0 Day@Friday)
+				(Day d0 = (days 0))
+				(Day d1 = (days 1))
+				(Int32 a = d0.Value)
+				(Int32 b = d1.Value)
+				(result = ((a * 10) + b))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 52);
+	}
+
+	void TestEnumQualifiedList(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function Main -> (Int32 result):
+				(list Day a)
+				(a.Append Day@Friday)
+				(node na = a.Head)
+
+				(list Day b)
+				(b.Prepend Sys.Type.Day@Monday)
+				(node nb = b.Head)
+
+				(list Day c)
+				(c.Append Day@Monday)
+				(c.Append Day@Friday)
+				(node hc = c.Head)
+				(hc.Append Day@Wednesday)
+				(node mid = hc.Next)
+
+				(Int32 va = na.Value)
+				(Int32 vb = nb.Value)
+				(Int32 vm = mid.Value)
+				(result = ((va + (vb * 10)) + (vm * 100)))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 315);
+	}
+
+	void TestEnumQualifiedMap(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function Main -> (Int32 result):
+				(map Int32 Day mv)
+				(mv.Insert 45 Day@Friday)
+				(node nv = (mv 45))
+
+				(map Day Int32 mk)
+				(mk.Insert Sys.Type.Day@Friday 7)
+				(node nk = (mk Day@Friday))
+
+				(Int32 vv = nv.Value)
+				(Int32 vk = nk.Value)
+				(result = (vv + (vk * 10)))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 75);
+	}
+
+	void TestEnumQualifiedUnknownValue(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function Main -> (Int32 result):
+				(Day day = Day@Fryday)
+				(result = day.Value)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Unrecognized enum Fryday for");
+	}
+
+	void TestEnumQualifiedWrongType(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(strong Colour (Int32))
+			(alias Colour Sys.Type.Colour)
+			(enum Sys.Type.Colour
+				(Red 1)
+				Green
+			)
+
+			(function Main -> (Int32 result):
+				(Day day = Colour@Red)
+				(result = day.Value)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Type mismatch");
+	}
+
+	void TestEnumQualifiedToInt32(IPublicScriptSystem& ss)
+	{
+		// A qualified enum constant initializes its underlying integer type with its value
+		cstr srcCode = R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function Main -> (Int32 result):
+				(Int32 x = Day@Friday)
+				(result = x)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 5);
+	}
+
+	void TestEnumQualifiedUnknownType(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function Main -> (Int32 result):
+				(Day day = Dya@Friday)
+				(result = day.Value)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Unknown enum type Dya");
+	}
+
+	void TestEnumQualifiedBadSyntax(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function Main -> (Int32 result):
+				(Day day = Day@)
+				(result = day.Value)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Expected <EnumType>@<Value>");
+	}
+
+	void TestEnumQualifiedArithmetic(IPublicScriptSystem& ss)
+	{
+		// A qualified enum constant is a strong type, so it does not take part in Int32 arithmetic
+		cstr srcCode = R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function Main -> (Int32 result):
+				(Int32 x = (1 + Day@Friday))
+				(result = x)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "is an enum constant of strong type");
+	}
+
+	void TestEnumQualifiedAsFunction(IPublicScriptSystem& ss)
+	{
+		// The head of a compound statement is a function name, so (Day@Friday 1) reports an enum constant where a type or function name is expected
+		cstr srcCode = R"(
+			(strong Day (Int32))
+
+			(alias Day Sys.Type.Day)
+
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(function Main -> (Int32 result):
+				(Day@Friday 1)
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "is an enum constant, not a");
+	}
+
+	// Bitwise OR on strong enums. Both operands are of the enum type, and so is the result, which need not be a named member
+
+	void TestEnumOrInit(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = (Access@Read | Access@Write))
+				(Access b = (.Read | .Exec))
+				(Access c = (Sys.Type.Access@Read | (.Write | (.Exec))))
+				(Int32 va = a.Value)
+				(Int32 vb = b.Value)
+				(Int32 vc = c.Value)
+				(result = ((va * 100) + ((vb * 10) + vc)))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 357);
+	}
+
+	void TestEnumOrAssign(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = .Read)
+				(a = (a | .Exec))
+				(Access b)
+				(b = (Access@Write | a))
+				(Access c = .Write)
+				(Access d = (a | c))
+				(Int32 va = a.Value)
+				(Int32 vb = b.Value)
+				(Int32 vd = d.Value)
+				(result = ((va * 100) + ((vb * 10) + vd)))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 577);
+	}
+
+	void TestEnumOrMember(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+			)
+
+			(struct Perm
+				(Access access)
+				(Int32 n)
+			)
+
+			(function Main -> (Int32 result):
+				(Perm p = (Access@Read | Access@Write) 9)
+				(Int32 before = p.access.Value)
+				(p.access = (p.access | .Exec))
+				(Access a = (p.access | Access@Read))
+				(Int32 va = a.Value)
+				(result = ((before * 100) + ((va * 10) + p.n)))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 379);
+	}
+
+	void TestEnumOrArg(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+			)
+
+			(function ToInt (Access a) -> (Int32 value):
+				(value = a.Value)
+			)
+
+			(function Main -> (Int32 result):
+				(Access w = .Write)
+				(Int32 x = (ToInt (Access@Read | Access@Write)))
+				(Int32 y = (ToInt (.Read | .Exec)))
+				(Int32 z = (ToInt (w | .Exec)))
+				(result = ((x * 100) + ((y * 10) + z)))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 356);
+	}
+
+	void TestEnumOrReturn(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+			)
+
+			(function Combine (Access a)(Access b) -> (Access c):
+				(c = (a | b))
+			)
+
+			(function AllAccess -> (Access c):
+				(c = (.Read | (.Write | .Exec)))
+			)
+
+			(function Main -> (Int32 result):
+				(Access r = (Combine .Read .Exec))
+				(Access s = (AllAccess))
+				(Int32 vr = r.Value)
+				(Int32 vs = s.Value)
+				(result = ((vr * 10) + vs))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 57);
+	}
+
+	void TestEnumOrCompare(IPublicScriptSystem& ss)
+	{
+		// Read | Write is 3, which is not a named member, but is still a valid Access value
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = (Access@Read | Access@Write))
+				(if (a == (Access@Read | Access@Write))
+					(result += 1)
+				)
+				(if (a != (.Read | .Exec))
+					(result += 10)
+				)
+				(if (a == (.Read | .Exec))
+					(result += 1000)
+				)
+				(if (a == Access@Exec)
+					(result += 1000)
+				)
+				(Int32 va = a.Value)
+				(if (va == 3)
+					(result += 100)
+				)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111);
+	}
+
+	void TestEnumOrInt64(IPublicScriptSystem& ss)
+	{
+		// An Int64 enum keeps its high bits through |
+		cstr srcCode = R"(
+			(strong BigAccess (Int64))
+
+			(alias BigAccess Sys.Type.BigAccess)
+
+			(enum Sys.Type.BigAccess
+				(Low 1)
+				(High 4294967296)
+			)
+
+			(function Main -> (Int32 result):
+				(BigAccess a = (BigAccess@Low | .High))
+				(BigAccess b = .Low)
+				(b = (b | a))
+				(Int64 expected = 4294967297)
+				(Int64 va = a.Value)
+				(Int64 vb = b.Value)
+				(if (va == expected) (result += 1))
+				(if (vb == expected) (result += 10))
+				(if (b == (.High | .Low)) (result += 100))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111);
+	}
+
+	void TestEnumOrMixedConstants(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+			)
+
+			(strong Colour (Int32))
+
+			(alias Colour Sys.Type.Colour)
+
+			(enum Sys.Type.Colour
+				(Red 1)
+				(Green 2)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = (Access@Read | Colour@Red))
+				(result = a.Value)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Type mismatch");
+	}
+
+	void TestEnumOrMixedVariables(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+			)
+
+			(strong Colour (Int32))
+
+			(alias Colour Sys.Type.Colour)
+
+			(enum Sys.Type.Colour
+				(Red 1)
+				(Green 2)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = .Read)
+				(Colour c = .Red)
+				(Access b = (a | c))
+				(result = b.Value)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "c is of type Colour, but the enum expression is of type Access");
+	}
+
+	void TestEnumOrIntLiteral(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = (Access@Read | 2))
+				(result = a.Value)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "2 is a literal, which does not convert to enum type Access");
+	}
+
+	void TestEnumOrIntVariable(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Int32 i = 2)
+				(Access a = (.Read | i))
+				(result = a.Value)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "i is of type Int32, but the enum expression is of type Access");
+	}
+
+	void TestEnumOrIntoInt32(IPublicScriptSystem& ss)
+	{
+		// An enum | assigned to a plain integer yields the underlying value
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+			)
+
+			(function ToInt32 (Int32 x) -> (Int32 value):
+				(value = x)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = .Read)
+				(Int32 i = (a | .Write))
+				(Int32 j = (Access@Read | Access@Exec))
+				(Int32 k)
+				(k = (Access@Write | (a | .Exec)))
+				(Int32 m = (ToInt32 (Access@Exec | a)))
+				(result = ((i * 1000) + ((j * 100) + ((k * 10) + m))))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 3575);
+	}
+
+	void TestEnumOrIntoInt64(IPublicScriptSystem& ss)
+	{
+		// An Int32 enum | widens to an Int64 target, keeping its sign
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(function ToInt64 (Int64 x) -> (Int64 value):
+				(value = x)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = .Write)
+				(Int64 value = (Access@Read | Access@Write))
+				(Int64 v2)
+				(v2 = (a | .Exec))
+				(Int64 v3 = (ToInt64 (Access@Exec | .Read)))
+				(Int64 v4 = (Access@Sign | Access@Read))
+				(Int64 expected4 = -2147483647)
+				(if (value == 3) (result += 1))
+				(if (v2 == 6) (result += 10))
+				(if (v3 == 5) (result += 100))
+				(if (v4 == expected4) (result += 1000))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 1111);
+	}
+
+	void TestEnumOrInt64IntoInt64(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong BigAccess (Int64))
+
+			(alias BigAccess Sys.Type.BigAccess)
+
+			(enum Sys.Type.BigAccess
+				(Low 1)
+				(High 4294967296)
+			)
+
+			(function Main -> (Int32 result):
+				(Int64 value = (BigAccess@Low | BigAccess@High))
+				(Int64 expected = 4294967297)
+				(if (value == expected) (result = 1))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 1);
+	}
+
+	void TestEnumOrInt64IntoInt32(IPublicScriptSystem& ss)
+	{
+		// An Int64 enum does not narrow to Int32
+		cstr srcCode = R"(
+			(strong BigAccess (Int64))
+
+			(alias BigAccess Sys.Type.BigAccess)
+
+			(enum Sys.Type.BigAccess
+				(Low 1)
+				(High 4294967296)
+			)
+
+			(function Main -> (Int32 result):
+				(Int32 value = (BigAccess@Low | BigAccess@High))
+				(result = value)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "which does not convert to Int32");
+	}
+
+	void TestEnumOrUnqualifiedIntoInt32(IPublicScriptSystem& ss)
+	{
+		// With a plain integer target, and no qualified constant or enum variable, the type of .Read cannot be inferred
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Int32 value = (.Read | .Write))
+				(result = value)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Cannot infer the enum type of .Read");
+	}
+
+	void TestEnumOrFloat(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Float32 f = 1)
+				(Access a = (.Read | f))
+				(result = a.Value)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "f is of type Float32, but the enum expression is of type Access");
+	}
+
+	void TestEnumOrFloatEnum(IPublicScriptSystem& ss)
+	{
+		// | needs an integer underlying type
+		cstr srcCode = R"(
+			(strong Shade (Float32))
+
+			(alias Shade Sys.Type.Shade)
+
+			(enum Sys.Type.Shade
+				(Light 1)
+				(Dark 2)
+			)
+
+			(function Main -> (Int32 result):
+				(Shade s = (Shade@Light | Shade@Dark))
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "| requires an integer enum type");
+	}
+
+	void TestEnumOrOtherOperators(IPublicScriptSystem& ss)
+	{
+		// Only | is defined for enums
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = (Access@Read + Access@Write))
+				(result = a.Value)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Only | is defined for enum type Access");
+	}
+
+	void TestEnumOrOtherOperatorsVariable(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = .Read)
+				(Access b = .Write)
+				(Access c = (a * b))
+				(result = c.Value)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Only | is defined for enum type Access");
+	}
+
+	// Delta flag operators: (x |= y) is x = x | y, and (x &~= y) is x = x & ~y
+
+	void TestDeltaOrInt32(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(function Main -> (Int32 result):
+				(Int32 a = 1)
+				(a |= 6)
+				(Int32 b = 0x10)
+				(Int32 c = 3)
+				(b |= c)
+				(Int32 d = 8)
+				(d |= (c | 0x20))
+				(result = ((a * 10000) + ((b * 100) + d)))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 71943);
+	}
+
+	void TestDeltaClearInt32(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(function Main -> (Int32 result):
+				(Int32 a = 7)
+				(a &~= 2)
+				(Int32 b = 0x1F)
+				(Int32 c = 0x11)
+				(b &~= c)
+				(Int32 d = 0x3F)
+				(d &~= (c | 0x20))
+				(Int32 e = 4)
+				(e &~= 1)
+				(result = ((a * 1000000) + ((b * 10000) + ((d * 100) + e))))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		// a = 5, b = 0x0E = 14, d = 0x0E = 14, e = 4 (clearing an unset bit is a no-op)
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 5141404);
+	}
+
+	void TestDeltaInt32SignBit(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(function Main -> (Int32 result):
+				(Int32 a = 1)
+				(a |= -2)
+				(Int32 b = -1)
+				(b &~= 1)
+				(Int32 c = 0)
+				(c |= 0x80000000)
+				(Int32 d = -1)
+				(d &~= 0x80000000)
+				(if (a == -1) (result += 1))
+				(if (b == -2) (result += 10))
+				(if (c == -2147483648) (result += 100))
+				(if (d == 2147483647) (result += 1000))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 1111);
+	}
+
+	void TestDeltaInt64(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(function Main -> (Int32 result):
+				(Int64 a = 1)
+				(a |= 0x100000000)
+				(Int64 hi = 0x200000000)
+				(Int64 b = 5)
+				(b |= hi)
+				(Int64 c = 0x300000003)
+				(c &~= 0x100000001)
+				(Int64 d = 0x300000003)
+				(d &~= hi)
+				(Int64 e = 0)
+				(e |= (hi | 1))
+				(Int64 f = -1)
+				(f &~= 0x8000000000000000)
+				(Int64 ea = 0x100000001)
+				(Int64 eb = 0x200000005)
+				(Int64 ec = 0x200000002)
+				(Int64 ed = 0x100000003)
+				(Int64 ee = 0x200000001)
+				(Int64 ef = 0x7FFFFFFFFFFFFFFF)
+				(if (a == ea) (result += 1))
+				(if (b == eb) (result += 10))
+				(if (c == ec) (result += 100))
+				(if (d == ed) (result += 1000))
+				(if (e == ee) (result += 10000))
+				(if (f == ef) (result += 100000))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111111);
+	}
+
+	void TestDeltaOrEnum(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Share 8)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = .Read)
+				(a |= Access@Write)
+				(Access b = .Read)
+				(b |= .Exec)
+				(Access c = .Share)
+				(c |= (.Read | .Write))
+				(Access d = .Share)
+				(d |= (Sys.Type.Access@Exec | Access@Read))
+				(Access e = .Read)
+				(e |= (.Exec))
+				(Access f = .Share)
+				(f |= b)
+				(Int32 va = a.Value)
+				(Int32 vb = b.Value)
+				(Int32 vc = c.Value)
+				(Int32 vd = d.Value)
+				(Int32 ve = e.Value)
+				(Int32 vf = f.Value)
+				(result = ((va * 100000) + ((vb * 10000) + ((vc * 1000) + ((vd * 100) + ((ve * 10) + vf))))))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		// a = 3, b = 5, c = 11, d = 13, e = 5, f = 13
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == (3 * 100000 + 5 * 10000 + 11 * 1000 + 13 * 100 + 5 * 10 + 13));
+	}
+
+	void TestDeltaClearEnum(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = (.Read | (.Write | .Exec)))
+				(a &~= .Write)
+				(Access w = .Exec)
+				(Access b = (.Read | .Exec))
+				(b &~= w)
+				(Access c = .Read)
+				(c &~= Access@Exec)
+				(Access d = (.Read | (.Write | .Exec)))
+				(d &~= (.Read | .Exec))
+				(Int32 va = a.Value)
+				(Int32 vb = b.Value)
+				(Int32 vc = c.Value)
+				(Int32 vd = d.Value)
+				(result = ((va * 1000) + ((vb * 100) + ((vc * 10) + vd))))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		// a = 5, b = 1, c = 1 (Exec was not set, so no change), d = 2
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 5112);
+	}
+
+	void TestDeltaEnumRoundTrip(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+			)
+
+			(struct Perm
+				(Access access)
+				(Int32 n)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = .Read)
+				(a |= .Exec)
+				(if (a == (.Read | .Exec)) (result += 1))
+				(a &~= .Exec)
+				(if (a == .Read) (result += 10))
+				(Perm p = .Read 7)
+				(p.access |= .Write)
+				(p.access &~= .Read)
+				(Access q = p.access)
+				(if (q == .Write) (result += 100))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111);
+	}
+
+	void TestEnumConstantExponentLikeName(IPublicScriptSystem& ss)
+	{
+		// .Exec begins like the exponent of a float literal, but is an enum constant
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = .Exec)
+				(result = a.Value)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 4);
+	}
+
+	void TestDeltaOrFloatRejected(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(function Main -> (Int32 result):
+				(Float32 f = 1)
+				(f |= 2)
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Delta operator '|=' requires an Int32, Int64 or strong enum lhs, but f is Float32");
+	}
+
+	void TestDeltaClearFloatRejected(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(function Main -> (Int32 result):
+				(Float64 f = 1)
+				(f &~= 2)
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Delta operator '&~=' requires an Int32, Int64 or strong enum lhs, but f is Float64");
+	}
+
+	void TestDeltaOrEnumIntRejected(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = .Read)
+				(a |= 2)
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "2 is a literal, which does not convert to enum type Access");
+	}
+
+	void TestDeltaOrEnumOtherTypeRejected(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+			)
+
+			(strong Colour (Int32))
+
+			(alias Colour Sys.Type.Colour)
+
+			(enum Sys.Type.Colour
+				(Red 1)
+				(Green 2)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = .Read)
+				(a |= Colour@Red)
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Type mismatch: Colour@Red is of type Colour, but the target type is Access");
+	}
+
+	void TestDeltaClearEnumOtherTypeRejected(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+			)
+
+			(strong Colour (Int32))
+
+			(alias Colour Sys.Type.Colour)
+
+			(enum Sys.Type.Colour
+				(Red 1)
+				(Green 2)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = .Read)
+				(Colour c = .Red)
+				(a &~= c)
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "c is of type Colour, but the enum expression is of type Access");
+	}
+
+	void TestDeltaAddEnumRejected(IPublicScriptSystem& ss)
+	{
+		// Only the flag operators apply to enums
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = .Read)
+				(a += 1)
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Only |= and &~= apply to enum type Access");
+	}
+
+	// Strong types that are not enums, e.g. (strong Joules (Float64)), follow the arithmetic rules of their underlying type
+
+	void TestStrongMathFloat(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Joules (Float64))
+
+			(function Main -> (Int32 result):
+				(Joules j = 1000)
+				(j *= 2)
+				(j += 500)
+				(j -= 100)
+				(j /= 2)
+				(Joules k = 50)
+				(j += k)
+				(j -= k)
+				(Joules s = (j + j))
+				(Joules t = (j * 2))
+				(Float64 vj = j.Value)
+				(Float64 vs = s.Value)
+				(Float64 ej = 1200)
+				(Float64 es = 2400)
+				(if (vj == ej) (result += 1))
+				(if (vs == es) (result += 10))
+				(if (s == t) (result += 100))
+				(if (s == (j * 2)) (result += 1000))
+				(if (k != (j + j)) (result += 10000))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 11111);
+	}
+
+	void TestStrongMathInt(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Count (Int32))
+			(strong Ticks (Int64))
+
+			(function Main -> (Int32 result):
+				(Count c = 10)
+				(c += 5)
+				(c -= 3)
+				(c *= 4)
+				(c /= 6)
+				(Count two = 2)
+				(c *= two)
+				(c -= two)
+				(Count d = (c + c))
+				(Count e = (c * 2))
+				(Count f = (c + 1))
+				(Ticks t = 0x100000000)
+				(t *= 2)
+				(Int64 vt = t.Value)
+				(Int64 et = 0x200000000)
+				(Int32 vc = c.Value)
+				(Int32 vd = d.Value)
+				(Int32 vf = f.Value)
+				(if (vc == 14) (result += 1))
+				(if (vd == 28) (result += 10))
+				(if (d == e) (result += 100))
+				(if (d == (c * 2)) (result += 1000))
+				(if (vf == 15) (result += 10000))
+				(if (vt == et) (result += 100000))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111111);
+	}
+
+	void TestStrongMathExpressions(IPublicScriptSystem& ss)
+	{
+		// Arithmetic into a non-enum strong target, and a comparison with an arithmetic expression, without delta operators
+		cstr srcCode = R"(
+			(strong Joules (Float64))
+			(strong Count (Int32))
+
+			(function Main -> (Int32 result):
+				(Joules j = 3)
+				(Joules k = (j + j))
+				(Joules m = (j * 2))
+				(Count c = 4)
+				(Count d = (c - 1))
+				(Count e = (c / 2))
+				(Int32 vd = d.Value)
+				(Int32 ve = e.Value)
+				(if (k == m) (result += 1))
+				(if (k == (j * 2)) (result += 10))
+				(if (d == (c - 1)) (result += 100))
+				(if (vd == 3) (result += 1000))
+				(if (ve == 2) (result += 10000))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 11111);
+	}
+
+	// Sys.Maths.Degrees and Sys.Maths.Radians are strong Float32s (Sys.Maths.sxy). Literals, arithmetic and comparisons work as for Float32
+	void TestStrongAngles(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(struct Cone (Degrees halfAngle) (Float32 range))
+
+			(function Half (Degrees angle) -> (Degrees result):
+				(result = (angle / 2))
+			)
+
+			(function Main -> (Int32 result):
+				(Degrees d = 90)
+				(Degrees e = (d + d))
+				(e -= 45)
+				(Float32 k = 2)
+				(Degrees f = (d * k))
+				(Degrees h = (Half 90))
+				(Degrees g = (Half d))
+				(Radians r = (ToRadians d))
+				(Degrees back = (ToDegrees r))
+				(Float32 rv = r.Value)
+				(Float32 bv = back.Value)
+				(Float32 ev = e.Value)
+				(Float32 fv = f.Value)
+				(Degrees m)
+				(m.Value = k)
+				(Float32 mv = m.Value)
+				(Cone cone = 30 5)
+				(cone.halfAngle = 35)
+				(Float32 cv = cone.halfAngle.Value)
+				(if (ev == 135) (result += 1))
+				(if (fv == 180) (result += 10))
+				(if (h == g) (result += 100))
+				(if ((rv > 1.5707) and (rv < 1.5709)) (result += 1000))
+				(if ((bv > 89.999) and (bv < 90.001)) (result += 10000))
+				(if (mv == 2) (result += 100000))
+				(if (cv == 35) (result += 1000000))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 1111111);
+	}
+
+	void TestStrongAnglesRadiansToDegreesParamFails(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Turn (Degrees angle) -> (Int32 result):
+				(result = 1)
+			)
+
+			(function Main -> (Int32 result):
+				(Radians r = 1)
+				(result = (Turn r))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "was strongly-typed but the supplied type was Radians");
+	}
+
+	void TestStrongAnglesFloatToDegreesParamFails(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Turn (Degrees angle) -> (Int32 result):
+				(result = 1)
+			)
+
+			(function Main -> (Int32 result):
+				(Float32 f = 45)
+				(result = (Turn f))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "was strongly-typed but the supplied type was Float32");
+	}
+
+	void TestStrongAnglesRadiansToDegreesAssignFails(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Radians r = 1)
+				(Degrees d = r)
+				(result = 1)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Type mismatch trying to assign [Radians r] to [Degrees d]");
+	}
+
+	void TestStrongAnglesDegreesToFloatAssignFails(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Degrees d = 1)
+				(Float32 f = 0)
+				(f = d)
+				(result = 1)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Type mismatch trying to assign [Degrees d] to [Float32 f]");
+	}
+
+	void TestStrongFlagsInt(IPublicScriptSystem& ss)
+	{
+		// |= and &~= apply to an integer-based strong type that is not an enum, as they do to its underlying type
+		cstr srcCode = R"(
+			(strong Mask (Int32))
+
+			(function Main -> (Int32 result):
+				(Mask m = 1)
+				(m |= 6)
+				(m &~= 2)
+				(Int32 a = m.Value)
+				(Mask x = 8)
+				(m |= x)
+				(Int32 b = m.Value)
+				(m &~= (x | 1))
+				(Int32 c = m.Value)
+				(result = ((a * 10000) + ((b * 100) + c)))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 51304);
+	}
+
+	void TestStrongFlagsFloatRejected(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Joules (Float64))
+
+			(function Main -> (Int32 result):
+				(Joules j = 1000)
+				(j |= 1)
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Delta operator '|=' requires an Int32, Int64 or strong enum lhs, but j is Float64");
+	}
+
+	// Flag tests: (v & .Key) and (v & E@Key) are Bool, true if (v & key) != 0
+
+	void TestEnumFlagTestDot(IPublicScriptSystem& ss)
+	{
+		// (v & .Key) is true when any bit of Key is set in v
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(ReadWrite 3)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = (.Read | .Exec))
+				(if (a & .Read) (result += 1))
+				(if (a & .Write) (result += 10))
+				(if (a & .Exec) (result += 100))
+				(Bool hasWrite = (a & .Write))
+				(Bool hasExec = (a & .Exec))
+				(if (not hasWrite) (result += 1000))
+				(if hasExec (result += 10000))
+				(if (not (a & .Write)) (result += 100000))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111101);
+	}
+
+	void TestEnumFlagTestQualified(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(ReadWrite 3)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = .Write)
+				(if (a & Access@Write) (result += 1))
+				(if (a & Sys.Type.Access@Write) (result += 10))
+				(if (a & Access@Read) (result += 100))
+				(Bool b = false)
+				(b = (a & Access@Write))
+				(if b (result += 1000))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 1011);
+	}
+
+	void TestEnumFlagTestInt32(IPublicScriptSystem& ss)
+	{
+		// A plain integer of the underlying type takes a qualified key
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(ReadWrite 3)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Int32 x = 5)
+				(if (x & Access@Read) (result += 1))
+				(if (x & Access@Write) (result += 10))
+				(if (x & Sys.Type.Access@Exec) (result += 100))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 101);
+	}
+
+	void TestEnumFlagTestInt64(IPublicScriptSystem& ss)
+	{
+		// High bits survive the test for an Int64 enum
+		cstr srcCode = R"(
+			(strong BigAccess (Int64))
+
+			(alias BigAccess Sys.Type.BigAccess)
+
+			(enum Sys.Type.BigAccess
+				(Low 1)
+				(High 4294967296)
+			)
+
+			(function Main -> (Int32 result):
+				(Int64 x = 0x100000000)
+				(BigAccess b = .High)
+				(if (x & BigAccess@High) (result += 1))
+				(if (x & BigAccess@Low) (result += 10))
+				(if (b & .High) (result += 100))
+				(if (b & .Low) (result += 1000))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 101);
+	}
+
+	void TestEnumFlagTestMember(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(ReadWrite 3)
+				(Exec 4)
+			)
+
+			(struct Perm
+				(Access access)
+				(Int32 n)
+			)
+
+			(function Main -> (Int32 result):
+				(Perm p = (.Read | .Write) 7)
+				(if (p.access & .Write) (result += 1))
+				(if (p.access & Access@Exec) (result += 10))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 1);
+	}
+
+	void TestEnumFlagTestLogic(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(ReadWrite 3)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = (.Read | .Write))
+				(if ((a & .Read) and (a & .Write)) (result += 1))
+				(if ((a & .Read) and (a & .Exec)) (result += 10))
+				(if ((a & .Exec) or (a & Access@Write)) (result += 100))
+				(if ((a & .Exec) or (a & .Exec)) (result += 1000))
+				(Bool both = ((a & .Read) and (a & .Write)))
+				(if both (result += 10000))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 10101);
+	}
+
+	void TestEnumFlagTestMultiBit(IPublicScriptSystem& ss)
+	{
+		// A key with several bits, such as ReadWrite = 3, tests true if ANY of its bits is set, not all of them
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(ReadWrite 3)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = .Write)
+				(if (a & .ReadWrite) (result += 1))
+				(Access e = .Exec)
+				(if (e & .ReadWrite) (result += 10))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 1);
+	}
+
+	void TestEnumFlagTestDelta(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(ReadWrite 3)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = .Read)
+				(a |= .Exec)
+				(if (a & .Exec) (result += 1))
+				(a &~= .Exec)
+				(if (a & .Exec) (result += 10))
+				(if (a & .Read) (result += 100))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 101);
+	}
+
+	void TestEnumFlagTestWhile(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(ReadWrite 3)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = (.Read | (.Write | .Exec)))
+				(while (a & .Write)
+					(a &~= .Write)
+					(result += 1)
+				)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 1);
+	}
+
+	void TestEnumFlagTestUnknownKey(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(ReadWrite 3)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = .Read)
+				(Bool b = (a & .Delete))
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Unrecognized enum Delete for Access");
+	}
+
+	void TestEnumFlagTestOtherEnum(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(ReadWrite 3)
+				(Exec 4)
+			)
+
+			(strong Colour (Int32))
+
+			(alias Colour Sys.Type.Colour)
+
+			(enum Sys.Type.Colour
+				(Red 1)
+				(Green 2)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = .Read)
+				(Bool b = (a & Colour@Red))
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Type mismatch: Colour@Red is of type Colour, but a is of type Access");
+	}
+
+	void TestEnumFlagTestInt64VarInt32Enum(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(ReadWrite 3)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Int64 x = 1)
+				(Bool b = (x & Access@Read))
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "x is Int64, but Access@Read is of type Access, which is based on Int32");
+	}
+
+	void TestEnumFlagTestInt32VarInt64Enum(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong BigAccess (Int64))
+
+			(alias BigAccess Sys.Type.BigAccess)
+
+			(enum Sys.Type.BigAccess
+				(Low 1)
+				(High 4294967296)
+			)
+
+			(function Main -> (Int32 result):
+				(Int32 x = 1)
+				(Bool b = (x & BigAccess@Low))
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "x is Int32, but BigAccess@Low is of type BigAccess, which is based on Int64");
+	}
+
+	void TestEnumFlagTestFloatVar(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(ReadWrite 3)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Float32 x = 1)
+				(Bool b = (x & Access@Read))
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "x is Float32, but Access@Read is of type Access, which is based on Int32");
+	}
+
+	void TestEnumFlagTestNonEnumStrong(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Mask (Int32))
+
+			(function Main -> (Int32 result):
+				(Mask m = 1)
+				(Bool b = (m & .Read))
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "m is of type Mask, which has no enum values");
+	}
+
+	void TestEnumFlagTestIntDot(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(ReadWrite 3)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Int32 x = 1)
+				(Bool b = (x & .Read))
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Cannot infer the enum type of .Read from Int32 x. Qualify it, e.g. <EnumType>@Read");
+	}
+
+	void TestEnumFlagTestLiteral(IPublicScriptSystem& ss)
+	{
+		// Only enum keys are accepted on the right of &
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(ReadWrite 3)
+				(Exec 4)
+			)
+
+			(function Main -> (Int32 result):
+				(Access a = .Read)
+				(Bool b = (a & 1))
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Expecting an enum key on the right of &");
+	}
+
+	// Qualified enum constants into plain integers, and enums in the (?? cond a b) ternary
+
+	void TestEnumToIntInit(IPublicScriptSystem& ss)
+	{
+		// A qualified enum constant initializes a plain integer with its value
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(function Main -> (Int32 result):
+				(Int32 x = Access@Write)
+				(Int32 y = Sys.Type.Access@Exec)
+				(Int32 z = (Access@Read))
+				(result = ((x * 100) + ((y * 10) + z)))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 241);
+	}
+
+	void TestEnumToIntAssign(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(function GetWrite -> (Int32 value):
+				(value = Access@Write)
+			)
+
+			(function Main -> (Int32 result):
+				(Int32 x = 0)
+				(x = Access@Exec)
+				(Int32 y = (GetWrite))
+				(result = ((x * 10) + y))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 42);
+	}
+
+	void TestEnumToIntMember(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(struct Pair
+				(Int32 a)
+				(Int64 b)
+			)
+
+			(function Main -> (Int32 result):
+				(Pair p = Access@Write Access@Exec)
+				(Int32 a = p.a)
+				(Int64 b = p.b)
+				(Int64 four = 4)
+				(if (b == four) (result = (a * 10)))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 20);
+	}
+
+	void TestEnumToIntArg(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(function Twice32 (Int32 x) -> (Int32 value):
+				(value = (x * 2))
+			)
+
+			(function Twice64 (Int64 x) -> (Int64 value):
+				(value = (x * 2))
+			)
+
+			(function Main -> (Int32 result):
+				(Int32 a = (Twice32 Access@Exec))
+				(Int64 b = (Twice64 Sys.Type.Access@Write))
+				(Int64 four = 4)
+				(if (b == four) (result = a))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 8);
+	}
+
+	void TestEnumToIntWiden(IPublicScriptSystem& ss)
+	{
+		// An Int32 enum widens to Int64 with its sign kept
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(function Main -> (Int32 result):
+				(Int64 x = Access@Sign)
+				(Int64 expected = -2147483648)
+				(if (x == expected) (result = 1))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 1);
+	}
+
+	void TestEnumToInt64(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong BigAccess (Int64))
+
+			(alias BigAccess Sys.Type.BigAccess)
+
+			(enum Sys.Type.BigAccess
+				(Low 1)
+				(High 4294967296)
+			)
+
+			(function Main -> (Int32 result):
+				(Int64 x = BigAccess@High)
+				(Int64 expected = 4294967296)
+				(if (x == expected) (result = 1))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 1);
+	}
+
+	void TestEnumToIntNarrow(IPublicScriptSystem& ss)
+	{
+		// An Int64 enum does not narrow to Int32
+		cstr srcCode = R"(
+			(strong BigAccess (Int64))
+
+			(alias BigAccess Sys.Type.BigAccess)
+
+			(enum Sys.Type.BigAccess
+				(Low 1)
+				(High 4294967296)
+			)
+
+			(function Main -> (Int32 result):
+				(Int32 x = BigAccess@High)
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "BigAccess@High is an enum constant of type BigAccess, based on Int64, which does not convert to Int32");
+	}
+
+	void TestEnumToIntFloat(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(function Main -> (Int32 result):
+				(Float32 x = Access@Read)
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Access@Read is an enum constant of type Access, based on Int32, which does not convert to Float32");
+	}
+
+	void TestEnumToIntUnqualified(IPublicScriptSystem& ss)
+	{
+		// With a plain integer target the enum type of .Read cannot be inferred
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(function Main -> (Int32 result):
+				(Int32 x = .Read)
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Cannot infer the enum type of .Read. Qualify it, e.g. <EnumType>@Read");
+	}
+
+	void TestEnumToIntArgUnqualified(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(function Twice32 (Int32 x) -> (Int32 value):
+				(value = (x * 2))
+			)
+
+			(function Main -> (Int32 result):
+				(Int32 a = (Twice32 .Read))
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Cannot infer the enum type of .Read. Qualify it, e.g. <EnumType>@Read");
+	}
+
+	void TestEnumToOtherEnum(IPublicScriptSystem& ss)
+	{
+		// An enum constant does not convert to another enum type
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(strong Colour (Int32))
+
+			(alias Colour Sys.Type.Colour)
+
+			(enum Sys.Type.Colour
+				(Red 1)
+				(Green 2)
+			)
+
+			(function Main -> (Int32 result):
+				(Colour c = Access@Read)
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Type mismatch: Access@Read is of type Access, but the target type is Colour");
+	}
+
+	void TestEnumTernaryDot(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(function Main -> (Int32 result):
+				(Bool yes = true)
+				(Bool no = false)
+				(Access a = (?? yes .Read .Write))
+				(Access b = (?? no .Read .Write))
+				(Int32 va = a.Value)
+				(Int32 vb = b.Value)
+				(result = ((va * 10) + vb))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 12);
+	}
+
+	void TestEnumTernaryQualified(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(function Main -> (Int32 result):
+				(Bool yes = true)
+				(Access a = (?? yes Access@Exec Sys.Type.Access@Read))
+				(Access b = (?? (not yes) Access@Exec Sys.Type.Access@Read))
+				(Int32 va = a.Value)
+				(Int32 vb = b.Value)
+				(result = ((va * 10) + vb))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 41);
+	}
+
+	void TestEnumTernaryVariables(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(function Main -> (Int32 result):
+				(Bool yes = true)
+				(Access x = .Exec)
+				(Access y = .Write)
+				(Access a = (?? yes x y))
+				(Access b = (?? yes .Read y))
+				(Access c = (?? (not yes) x Access@Read))
+				(Int32 va = a.Value)
+				(Int32 vb = b.Value)
+				(Int32 vc = c.Value)
+				(result = ((va * 100) + ((vb * 10) + vc)))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 411);
+	}
+
+	void TestEnumTernaryContexts(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(struct Perm
+				(Access access)
+				(Int32 n)
+			)
+
+			(function ToInt (Access a) -> (Int32 value):
+				(value = a.Value)
+			)
+
+			(function Main -> (Int32 result):
+				(Bool yes = true)
+				(Access a = .Read)
+				(a = (?? yes .Exec a))
+				(Int32 va = a.Value)
+				(Int32 vb = (ToInt (?? yes .Write .Read)))
+				(Perm p = (?? yes Access@Exec .Read) 3)
+				(Int32 vp = p.access.Value)
+				(if (a == (?? yes .Exec .Read)) (result += 1000))
+				(result += ((va * 100) + ((vb * 10) + vp)))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 1424);
+	}
+
+	void TestEnumTernaryOr(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(function Main -> (Int32 result):
+				(Bool yes = true)
+				(Access a = (?? yes (.Read | .Write) .Exec))
+				(Access b = (.Exec | (?? yes .Read .Write)))
+				(Int32 va = a.Value)
+				(Int32 vb = b.Value)
+				(result = ((va * 10) + vb))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 35);
+	}
+
+	void TestEnumTernaryToInt(IPublicScriptSystem& ss)
+	{
+		// Qualified constants in a ternary with a plain integer target convert as in an assignment
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(function Main -> (Int32 result):
+				(Bool yes = true)
+				(Int32 x = (?? yes Access@Exec Access@Read))
+				(Int64 y = (?? (not yes) 7 Access@Write))
+				(Int64 two = 2)
+				(if (y == two) (result = x))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 4);
+	}
+
+	void TestEnumTernaryOtherEnum(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(strong Colour (Int32))
+
+			(alias Colour Sys.Type.Colour)
+
+			(enum Sys.Type.Colour
+				(Red 1)
+				(Green 2)
+			)
+
+			(function Main -> (Int32 result):
+				(Bool yes = true)
+				(Access a = (?? yes .Read Colour@Red))
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Type mismatch: Colour@Red is of type Colour, but the target type is Access");
+	}
+
+	void TestEnumTernaryLiteral(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(function Main -> (Int32 result):
+				(Bool yes = true)
+				(Access a = (?? yes .Read 2))
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "2 is a literal, which does not convert to enum type Access");
+	}
+
+	void TestEnumTernaryIntVariable(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(function Main -> (Int32 result):
+				(Bool yes = true)
+				(Int32 i = 2)
+				(Access a = (?? yes .Read i))
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "i is of type Int32, but the enum expression is of type Access");
+	}
+
+	void TestEnumTernaryUnqualifiedToInt(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Access (Int32))
+
+			(alias Access Sys.Type.Access)
+
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+
+			(function Main -> (Int32 result):
+				(Bool yes = true)
+				(Int32 x = (?? yes .Read .Write))
+				(result = 0)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Cannot infer the enum type of .Read");
+	}
+
+	// Preamble shared by the array shorthand, append and fromstring tests: Day (Monday 1 .. Friday 5), and an unrelated Other
+	static cstr ENUM_DAY_OTHER_PREAMBLE = R"(
+			(strong Day (Int32))
+			(alias Day Sys.Type.Day)
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+				Thursday
+				Friday
+			)
+
+			(strong Other (Int32))
+			(alias Other Sys.Type.Other)
+			(enum Sys.Type.Other
+				(X 1)
+			)
+
+			(strong Access (Int32))
+			(alias Access Sys.Type.Access)
+			(enum Sys.Type.Access
+				(Read 1)
+				(Write 2)
+				(Exec 4)
+				(Sign -2147483648)
+			)
+		)";
+
+	static int32 RunEnumPreambleTest(IPublicScriptSystem& ss, cstr body, cstr name)
+	{
+		char full[8192];
+		SafeFormat(full, sizeof(full), "%s%s\n(namespace EntryPoint)(alias Main EntryPoint.Main)", ENUM_DAY_OTHER_PREAMBLE, body);
+		return RunEnumQualifiedTest(ss, full, name);
+	}
+
+	static void RunEnumPreambleFailTest(IPublicScriptSystem& ss, cstr body, cstr name, cstr expectedFragment)
+	{
+		char full[8192];
+		SafeFormat(full, sizeof(full), "%s%s\n(namespace EntryPoint)(alias Main EntryPoint.Main)", ENUM_DAY_OTHER_PREAMBLE, body);
+		RunEnumQualifiedFailTest(ss, full, name, expectedFragment);
+	}
+
+	void TestEnumArrayShorthandDot(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(array Day days 4)
+				(days.Push Day@Monday)
+				(days.Push Day@Monday)
+				(days 0 .Friday)
+				(days 1 .Wednesday)
+				(Day d0 = (days 0))
+				(Day d1 = (days 1))
+				(Int32 a = d0.Value)
+				(Int32 b = d1.Value)
+				(result = ((a * 10) + b))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 53);
+	}
+
+	void TestEnumArrayShorthandQualified(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(array Day days 4)
+				(days.Push Day@Monday)
+				(days.Push Day@Monday)
+				(days 0 Day@Friday)
+				(days 1 Sys.Type.Day@Tuesday)
+				(Day d0 = (days 0))
+				(Day d1 = (days 1))
+				(Int32 a = d0.Value)
+				(Int32 b = d1.Value)
+				(result = ((a * 10) + b))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 52);
+	}
+
+	void TestEnumArrayShorthandWrongEnum(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(array Day days 4)
+				(days.Push Day@Monday)
+				(days 0 Other@X)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "Type mismatch: Other@X is of type");
+	}
+
+	void TestArrayShorthandSetInt32(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(array Int32 a 4)
+				(a.Push 1)
+				(a.Push 2)
+				(a 1 (3 * 7))
+				(a 0 4)
+				(result = (((a 0) * 100) + (a 1)))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 421);
+	}
+
+	// (append <string-builder> <enum-variable>) appends the name of the enum value, or for a flagger type the space-delimited names of its flags. No match appends nothing
+	void TestEnumAppendNamed(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Friday)
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 64))
+				(append sb day)
+				(Int32 diff = (Sys.Type.Strings.Compare sb "Friday"))
+				(if (diff == 0) (result = sb.Length) else (result = -1))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 6);
+	}
+
+	void TestEnumAppendAllValues(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Matches (Day day) (IString expected) -> (Int32 n):
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 64))
+				(append sb day)
+				(Int32 diff = (Sys.Type.Strings.Compare sb expected))
+				(if (diff == 0) (n = 1) else (n = 0))
+			)
+
+			(function Main -> (Int32 result):
+				(result = 0)
+				(result += (Matches Day@Monday "Monday"))
+				(result += (Matches Day@Tuesday "Tuesday"))
+				(result += (Matches Day@Wednesday "Wednesday"))
+				(result += (Matches Day@Thursday "Thursday"))
+				(result += (Matches Day@Friday "Friday"))
+				(result += (Matches Day@Friday "Monday"))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 5);
+	}
+
+	void TestEnumAppendNoName(IPublicScriptSystem& ss)
+	{
+		// Day is not a flagger, so a value with no name appends nothing
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day a = (Day@Tuesday | Day@Friday))
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 64))
+				(sb "abc")
+				(Int32 before = sb.Length)
+				(append sb a)
+				(Int32 after = sb.Length)
+				(Int32 diff = (Sys.Type.Strings.Compare sb "abc"))
+				(result = ((10 * before) + after))
+				(if (diff != 0) (result = -1))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 33);
+	}
+
+	void TestEnumAppendSignBit(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Access a = .Sign)
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 64))
+				(append sb a)
+				(Int32 diff = (Sys.Type.Strings.Compare sb "Sign"))
+				(if (diff == 0) (result = sb.Length) else (result = -1))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 4);
+	}
+
+	void TestEnumAppendInt64(IPublicScriptSystem& ss)
+	{
+		// Huge shares its low 32 bits with Zero, so a 32-bit compare would wrongly give "Zero", and One|Huge, which has no name, shares its low 32 bits with One
+		// Three overlaps One, so Big is not a flagger and One|Huge appends nothing (a flagger would append "One Huge")
+		cstr body = R"(
+			(strong Big (Int64))
+			(alias Big Sys.Type.Big)
+			(enum Sys.Type.Big
+				(Zero 0)
+				(One 1)
+				(Huge 4294967296)
+				(Three 3)
+			)
+
+			(function Main -> (Int32 result):
+				(Big b = .Huge)
+				(IStringBuilder s = (Sys.Type.NewStringBuilder 64))
+				(append s b)
+				(Int32 diff = (Sys.Type.Strings.Compare s "Huge"))
+				(if (diff == 0) (result = s.Length) else (result = -1))
+
+				(Big z = .Zero)
+				(IStringBuilder t = (Sys.Type.NewStringBuilder 64))
+				(append t z)
+				(Int32 diff2 = (Sys.Type.Strings.Compare t "Zero"))
+				(if (diff2 == 0) (result = (result + (10 * t.Length))) else (result = -1))
+
+				(Big none = (Big@One | Big@Huge))
+				(IStringBuilder u = (Sys.Type.NewStringBuilder 64))
+				(append u none)
+				(result = (result + (100 * u.Length)))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 44);
+	}
+
+	void TestEnumAppendField(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(struct Meeting
+				(Int32 id)
+				(Day day)
+			)
+
+			(function Main -> (Int32 result):
+				(Meeting m = 7 Day@Wednesday)
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 64))
+				(append sb m.day)
+				(Int32 diff = (Sys.Type.Strings.Compare sb "Wednesday"))
+				(if (diff == 0) (result = sb.Length) else (result = -1))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 9);
+	}
+
+	void TestEnumAppendToExisting(IPublicScriptSystem& ss)
+	{
+		// append adds to what the builder holds, and mixes with the builder's own (sb <value>) appends
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Monday)
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 64))
+				(sb "Days: ")
+				(append sb day)
+				(sb " and ")
+				(day = .Thursday)
+				(append sb day)
+				(Int32 diff = (Sys.Type.Strings.Compare sb "Days: Monday and Thursday"))
+				(if (diff == 0) (result = sb.Length) else (result = -1))
+
+				(Day a = (Day@Tuesday | Day@Friday))
+				(append sb a)
+				(result = (result + (100 * sb.Length)))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 2525);
+	}
+
+	void TestEnumAppendBuilderParameter(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function AppendDay (IStringBuilder sb) (Day d) -> :
+				(append sb d)
+			)
+
+			(function Main -> (Int32 result):
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 64))
+				(AppendDay sb Day@Tuesday)
+				(Int32 diff = (Sys.Type.Strings.Compare sb "Tuesday"))
+				(if (diff == 0) (result = sb.Length) else (result = -1))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 7);
+	}
+
+	void TestEnumAppendNullBuilderThrows(IPublicScriptSystem& ss)
+	{
+		// The null IStringBuilder is not a FastStringBuilder, so append throws a script exception rather than writing through it
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Monday)
+				(IStringBuilder sb)
+				(result = 1)
+				(try
+					(append sb day)
+				catch e
+					(result = 7)
+				)
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 7);
+	}
+
+	void TestEnumAppendPlainStrongRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(strong Id (Int32))
+			(function Main -> (Int32 result):
+				(Id id = 3)
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 64))
+				(append sb id)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "append requires an enum type, but Id has no enum values");
+	}
+
+	void TestEnumAppendJoulesRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(strong Joules (Float64))
+			(function Main -> (Int32 result):
+				(Joules j = 1000)
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 64))
+				(append sb j)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "append requires an enum type, but Joules has no enum values");
+	}
+
+	void TestEnumAppendIntRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Int32 i = 3)
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 64))
+				(append sb i)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "append requires a variable or field of an enum type, but i is of type Int32");
+	}
+
+	void TestEnumAppendFloatRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Float32 f = 3)
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 64))
+				(append sb f)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "append requires a variable or field of an enum type, but f is of type Float32");
+	}
+
+	void TestEnumAppendUnknownRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 64))
+				(append sb nosuchday)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "append: unknown variable nosuchday");
+	}
+
+	void TestEnumAppendConstantRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 64))
+				(append sb Day@Friday)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "append: unknown variable Day@Friday");
+	}
+
+	void TestEnumAppendIStringTargetRejected(IPublicScriptSystem& ss)
+	{
+		// An IString is not a builder
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Friday)
+				(IString s = "abc")
+				(append s day)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "append requires an IStringBuilder, but s is of type IString");
+	}
+
+	void TestEnumAppendIntTargetRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Friday)
+				(Int32 x = 0)
+				(append x day)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "append requires an IStringBuilder, but x is of type Int32");
+	}
+
+	void TestEnumAppendUnknownTargetRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Friday)
+				(append nosb day)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "append: unknown string builder nosb");
+	}
+
+	void TestEnumAppendMissingOperandRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 64))
+				(append sb)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "Expecting (append <string-builder> <enum-variable>)");
+	}
+
+	void TestEnumAppendTooManyOperandsRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Friday)
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 64))
+				(append sb day day)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "Expecting (append <string-builder> <enum-variable>)");
+	}
+
+	void TestEnumAppendCompoundOperandRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Friday)
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 64))
+				(append sb (day))
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "Expecting (append <string-builder> <enum-variable>)");
+	}
+
+	void TestEnumToStringRemoved(IPublicScriptSystem& ss)
+	{
+		// tostring was replaced by append
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Friday)
+				(IString s = tostring day)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "tostring may be the problem");
+	}
+
+	void TestEnumFromStringRoundTrip(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function RoundTrip (Day d) -> (Int32 n):
+				(IStringBuilder s = (Sys.Type.NewStringBuilder 64))
+				(append s d)
+				(Bool ok = false)
+				(Day e = fromstring s -> ok)
+				(Int32 a = d.Value)
+				(Int32 b = e.Value)
+				(n = 0)
+				(if ok (if (a == b) (n = 1)))
+			)
+
+			(function Main -> (Int32 result):
+				(result = 0)
+				(result += (RoundTrip Day@Monday))
+				(result += (RoundTrip Day@Tuesday))
+				(result += (RoundTrip Day@Wednesday))
+				(result += (RoundTrip Day@Thursday))
+				(result += (RoundTrip Day@Friday))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 5);
+	}
+
+	void TestEnumFromStringLiteral(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Monday)
+				(Bool ok = false)
+				(day = fromstring "Tuesday" -> ok)
+				(Int32 v = day.Value)
+				(result = (v * 10))
+				(if ok (result += 1))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 21);
+	}
+
+	void TestEnumFromStringVariable(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(IString s = "Thursday")
+				(Bool ok = false)
+				(Day day = fromstring s -> ok)
+				(Int32 v = day.Value)
+				(result = (v * 10))
+				(if ok (result += 1))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 41);
+	}
+
+	void TestEnumFromStringBuilder(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 32))
+				(sb "Wednesday")
+				(Bool ok = false)
+				(Day day = .Monday)
+				(day = fromstring sb -> ok)
+				(Int32 v = day.Value)
+				(result = (v * 10))
+				(if ok (result += 1))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 31);
+	}
+
+	void TestEnumFromStringField(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(struct Meeting
+				(Int32 id)
+				(Day day)
+			)
+
+			(function Main -> (Int32 result):
+				(Meeting m = 7 Day@Monday)
+				(IString s = "Friday")
+				(Bool ok = false)
+				(m.day = fromstring s -> ok)
+				(Day d = m.day)
+				(Int32 v = d.Value)
+				(result = ((v * 10) + (m.id * 100)))
+				(if ok (result += 1))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 751);
+	}
+
+	void TestEnumFromStringNoMatchUnchanged(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Wednesday)
+				(Bool ok = true)
+				(day = fromstring "Funday" -> ok)
+				(Int32 v = day.Value)
+				(result = (v * 10))
+				(if ok (result += 1))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 30);
+	}
+
+	void TestEnumFromStringDeclarationNoMatch(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(IString s = "Funday")
+				(Bool ok = true)
+				(Day day = fromstring s -> ok)
+				(Int32 v = day.Value)
+				(result = (v * 10))
+				(if ok (result += 1))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 0);
+	}
+
+	void TestEnumFromStringCaseSensitive(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Monday)
+				(Bool ok = true)
+				(day = fromstring "tuesday" -> ok)
+				(Int32 v = day.Value)
+				(result = (v * 10))
+				(if ok (result += 1))
+				(IString s = "TUESDAY")
+				(Bool ok2 = true)
+				(day = fromstring s -> ok2)
+				(if ok2 (result += 100))
+				(IString t = "Tuesday ")
+				(day = fromstring t -> ok2)
+				(if ok2 (result += 1000))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 10);
+	}
+
+	void TestEnumFromStringEmptyAndNull(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Friday)
+				(IString e = "")
+				(IString n)
+				(Bool ok1 = true)
+				(Bool ok2 = true)
+				(Bool ok3 = true)
+				(day = fromstring e -> ok1)
+				(day = fromstring n -> ok2)
+				(day = fromstring "" -> ok3)
+				(Int32 v = day.Value)
+				(result = (v * 1000))
+				(if ok1 (result += 100))
+				(if ok2 (result += 10))
+				(if ok3 (result += 1))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 5000);
+	}
+
+	void TestEnumFromStringInt64(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(strong Big (Int64))
+			(alias Big Sys.Type.Big)
+			(enum Sys.Type.Big
+				(Zero 0)
+				(One 1)
+				(Huge 4294967296)
+				(Neg -4294967295)
+			)
+
+			(function Main -> (Int32 result):
+				(result = 0)
+				(Bool ok = false)
+				(Big b = fromstring "Huge" -> ok)
+				(Int64 v = b.Value)
+				(if (ok and (v == 4294967296)) (result += 1))
+
+				(IString s = "Neg")
+				(b = fromstring s -> ok)
+				(v = b.Value)
+				(if (ok and (v == -4294967295)) (result += 10))
+
+				(b = fromstring "Nope" -> ok)
+				(v = b.Value)
+				(if ((not ok) and (v == -4294967295)) (result += 100))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 111);
+	}
+
+	void TestEnumFromStringIntTargetRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Int32 x = 0)
+				(Bool ok = false)
+				(x = fromstring "Monday" -> ok)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "fromstring requires an enum target, but x is of type Int32");
+	}
+
+	void TestEnumFromStringIntDeclarationRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Bool ok = false)
+				(Int32 x = fromstring "Monday" -> ok)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "fromstring requires an enum target, but x is of type Int32");
+	}
+
+	void TestEnumFromStringJoulesRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(strong Joules (Float64))
+			(function Main -> (Int32 result):
+				(Bool ok = false)
+				(Joules j = fromstring "Monday" -> ok)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "fromstring requires an enum type, but Joules has no enum values");
+	}
+
+	void TestEnumFromStringNonBoolRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Monday)
+				(Int32 ok = 0)
+				(day = fromstring "Monday" -> ok)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "fromstring: ok must be a Bool, but is of type Int32");
+	}
+
+	void TestEnumFromStringUnknownBoolRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Monday)
+				(day = fromstring "Monday" -> nosuchflag)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "fromstring: unknown Bool variable nosuchflag");
+	}
+
+	void TestEnumFromStringNonStringRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Monday)
+				(Bool ok = false)
+				(Int32 i = 2)
+				(day = fromstring i -> ok)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "fromstring requires an IString or a string literal, but i is of type Int32");
+	}
+
+	void TestEnumFromStringUnknownStringRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Monday)
+				(Bool ok = false)
+				(day = fromstring nosuchstring -> ok)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "fromstring: unknown string variable nosuchstring");
+	}
+
+	void TestEnumFromStringSubexpressionRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Monday)
+				(Bool ok = false)
+				(day = (fromstring "Monday" -> ok))
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "fromstring is only valid as a directive");
+	}
+
+	void TestEnumFromStringArgumentRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Show (Day d) -> (Int32 n):
+				(n = d.Value)
+			)
+
+			(function Main -> (Int32 result):
+				(Bool ok = false)
+				(result = (Show (fromstring "Monday" -> ok)))
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "fromstring is only valid as a directive");
+	}
+
+	void TestEnumFromStringStandaloneRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Bool ok = false)
+				(fromstring "Monday" -> ok)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "fromstring is only valid as a directive of the form (<enum-variable> = fromstring <string> -> <Bool-variable>)");
+	}
+
+	void TestEnumFromStringMissingArrowRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Monday)
+				(Bool ok = false)
+				(day = fromstring "Monday" ok)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "Expecting (<enum-variable> = fromstring <string> -> <Bool-variable>)");
+	}
+
+	void TestEnumFromStringMissingBoolRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Monday)
+				(day = fromstring "Monday" ->)
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "Expecting (<enum-variable> = fromstring <string> -> <Bool-variable>)");
+	}
+
+	void TestEnumFromStringNoArrowNoBoolRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = .Monday)
+				(day = fromstring "Monday")
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "Expecting (<enum-variable> = fromstring <string> -> <Bool-variable>)");
+	}
+
+	void TestEnumFromStringDeclarationNoBoolRejected(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Day day = fromstring "Monday")
+				(result = 0)
+			)
+		)";
+
+		RunEnumPreambleFailTest(ss, body, __FUNCTION__, "Expecting (<enum-type> <name> = fromstring <string> -> <Bool-variable>)");
+	}
+
+	// Flags: (flags <type> ...) is (enum <type> ...) with every value bitwise distinct from every other.
+	// A type is a flagger (IStructure::IsFlagger) if its enum values are pairwise bitwise distinct, whether declared with enum or flags.
+	// Alignment: None 0, Top 1, Left 2, Bottom 4, Right 8. Edge: North 1, South 2 (no zero name). Wide: Lo 3, Hi 12 (multi-bit flags). BigFlags (Int64): Low 1, High 2^32
+	static cstr ENUM_FLAGS_PREAMBLE = R"(
+			(strong Alignment (Int32))
+			(alias Alignment Sys.Type.Alignment)
+			(flags Sys.Type.Alignment
+				(None 0)
+				(Top 1)
+				(Left 2)
+				(Bottom 4)
+				(Right 8)
+			)
+
+			(strong Edge (Int32))
+			(alias Edge Sys.Type.Edge)
+			(flags Sys.Type.Edge
+				(North 1)
+				(South 2)
+			)
+
+			(strong Wide (Int32))
+			(alias Wide Sys.Type.Wide)
+			(flags Sys.Type.Wide
+				(Lo 3)
+				(Hi 12)
+			)
+
+			(strong BigFlags (Int64))
+			(alias BigFlags Sys.Type.BigFlags)
+			(flags Sys.Type.BigFlags
+				(Low 1)
+				(High 4294967296)
+			)
+		)";
+
+	static int32 RunEnumFlagsTest(IPublicScriptSystem& ss, cstr body, cstr name)
+	{
+		char full[16384];
+		SafeFormat(full, sizeof(full), "%s%s%s\n(namespace EntryPoint)(alias Main EntryPoint.Main)", ENUM_DAY_OTHER_PREAMBLE, ENUM_FLAGS_PREAMBLE, body);
+		return RunEnumQualifiedTest(ss, full, name);
+	}
+
+	void TestEnumFlagsDeclaration(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Alignment a = (Alignment@Top | Alignment@Right))
+				(Alignment n = .None)
+				(Int32 v = a.Value)
+				(Int32 z = n.Value)
+				(result = ((v * 10) + z))
+				(if (a & .Right) (result += 1000))
+				(if (a & .Left) (result += 100000))
+			)
+		)";
+
+		validate(RunEnumFlagsTest(ss, body, __FUNCTION__) == 1090);
+	}
+
+	void TestEnumFlagsSequential(IPublicScriptSystem& ss)
+	{
+		// Same syntax as enum: unvalued names count up from the previous value. 0, 1, 2 are pairwise distinct
+		cstr body = R"(
+			(strong Tri (Int32))
+			(alias Tri Sys.Type.Tri)
+			(flags Sys.Type.Tri Zero One Two)
+
+			(function Main -> (Int32 result):
+				(Tri t = Tri@Two)
+				(result = t.Value)
+				(Bool f = isflagged Tri)
+				(if f (result += 10))
+			)
+		)";
+
+		validate(RunEnumFlagsTest(ss, body, __FUNCTION__) == 12);
+	}
+
+	void TestEnumFlagsMultiBit(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Wide w = (Wide@Lo | Wide@Hi))
+				(result = w.Value)
+				(Bool f = isflagged Wide)
+				(if f (result += 100))
+			)
+		)";
+
+		validate(RunEnumFlagsTest(ss, body, __FUNCTION__) == 115);
+	}
+
+	void TestEnumFlagsPlainEnumDuplicatesStillAllowed(IPublicScriptSystem& ss)
+	{
+		// enum still permits duplicate and overlapping values; such a type is not a flagger
+		cstr body = R"(
+			(strong Dup (Int32))
+			(alias Dup Sys.Type.Dup)
+			(enum Sys.Type.Dup (A 1) (B 1) (C 3))
+
+			(function Main -> (Int32 result):
+				(Dup d = Dup@B)
+				(result = d.Value)
+				(Bool f = isflagged Dup)
+				(if f (result += 10))
+			)
+		)";
+
+		validate(RunEnumFlagsTest(ss, body, __FUNCTION__) == 1);
+	}
+
+	void TestEnumIsFlaggedFlags(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Bool a = isflagged Alignment)
+				(Bool e = isflagged Edge)
+				(Bool b = isflagged BigFlags)
+				(Bool q = isflagged Sys.Type.Alignment)
+				(result = 0)
+				(if a (result += 1))
+				(if e (result += 10))
+				(if b (result += 100))
+				(if q (result += 1000))
+			)
+		)";
+
+		validate(RunEnumFlagsTest(ss, body, __FUNCTION__) == 1111);
+	}
+
+	void TestEnumIsFlaggedEnum(IPublicScriptSystem& ss)
+	{
+		// Day is 1..5, so Wednesday (3) overlaps Monday and Tuesday: not a flagger. Access (1, 2, 4, sign bit) is declared with enum but is pairwise distinct: a flagger
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Bool d = true)
+				(d = isflagged Day)
+				(Bool a = false)
+				(a = isflagged Access)
+				(result = 0)
+				(if d (result += 1))
+				(if a (result += 10))
+			)
+		)";
+
+		validate(RunEnumFlagsTest(ss, body, __FUNCTION__) == 10);
+	}
+
+	void TestEnumIsFlaggedField(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(struct Info
+				(Int32 id)
+				(Bool flagged)
+			)
+
+			(function Main -> (Int32 result):
+				(Info info = 7 false)
+				(info.flagged = isflagged Edge)
+				(result = info.id)
+				(Bool g = info.flagged)
+				(if g (result += 10))
+			)
+		)";
+
+		validate(RunEnumFlagsTest(ss, body, __FUNCTION__) == 17);
+	}
+
+	void TestEnumFlagsAppendList(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Matches (Alignment a) (IString expected) -> (Int32 n):
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 64))
+				(append sb a)
+				(Int32 diff = (Sys.Type.Strings.Compare sb expected))
+				(if (diff == 0) (n = 1) else (n = 0))
+			)
+
+			(function Main -> (Int32 result):
+				(result = 0)
+				(result += (Matches (Alignment@Top | Alignment@Left) "Top Left"))
+				(result += (Matches (Alignment@Left | Alignment@Top) "Top Left"))
+				(result += (Matches (Alignment@Right | Alignment@Top | Alignment@Bottom) "Top Bottom Right"))
+				(result += (Matches ((Alignment@Top | Alignment@Left) | (Alignment@Bottom | Alignment@Right)) "Top Left Bottom Right"))
+				(result += (Matches Alignment@Bottom "Bottom"))
+				(result += (Matches Alignment@None "None"))
+				(result += (Matches (Alignment@Top | Alignment@None) "Top"))
+				(result += (Matches (Alignment@Top | Alignment@Left) "Left Top"))
+			)
+		)";
+
+		validate(RunEnumFlagsTest(ss, body, __FUNCTION__) == 7);
+	}
+
+	void TestEnumFlagsAppendInt64(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(BigFlags b = (BigFlags@High | BigFlags@Low))
+				(IStringBuilder s = (Sys.Type.NewStringBuilder 64))
+				(append s b)
+				(Int32 diff = (Sys.Type.Strings.Compare s "Low High"))
+				(if (diff == 0) (result = s.Length) else (result = -1))
+				(BigFlags h = .High)
+				(IStringBuilder t = (Sys.Type.NewStringBuilder 64))
+				(append t h)
+				(Int32 diff2 = (Sys.Type.Strings.Compare t "High"))
+				(if (diff2 == 0) (result += 100) else (result = -1))
+			)
+		)";
+
+		validate(RunEnumFlagsTest(ss, body, __FUNCTION__) == 108);
+	}
+
+	void TestEnumFlaggerEnumAppend(IPublicScriptSystem& ss)
+	{
+		// Access is declared with enum but is a flagger, so combinations append a list; Day is not a flagger, so a nameless Day appends nothing
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Access a = (Access@Write | Access@Read))
+				(IStringBuilder s = (Sys.Type.NewStringBuilder 64))
+				(append s a)
+				(Int32 diff = (Sys.Type.Strings.Compare s "Read Write"))
+				(if (diff == 0) (result = s.Length) else (result = -1))
+				(Day d = (Day@Tuesday | Day@Friday))
+				(IStringBuilder t = (Sys.Type.NewStringBuilder 64))
+				(append t d)
+				(result += (100 * t.Length))
+				(Day w = (Day@Monday | Day@Tuesday))
+				(append t w)
+				(Int32 diff3 = (Sys.Type.Strings.Compare t "Wednesday"))
+				(if (diff3 == 0) (result += 1000))
+			)
+		)";
+
+		validate(RunEnumFlagsTest(ss, body, __FUNCTION__) == 1010);
+	}
+
+	void TestEnumFlagsFromStringLiteral(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Alignment a = .None)
+				(Bool ok = false)
+				(a = fromstring "Top Left" -> ok)
+				(Int32 v = a.Value)
+				(result = (v * 10))
+				(if ok (result += 1))
+			)
+		)";
+
+		validate(RunEnumFlagsTest(ss, body, __FUNCTION__) == 31);
+	}
+
+	void TestEnumFlagsFromStringZeroName(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Alignment a = .Right)
+				(Bool ok = false)
+				(a = fromstring "None" -> ok)
+				(result = a.Value)
+				(if ok (result += 10))
+			)
+		)";
+
+		validate(RunEnumFlagsTest(ss, body, __FUNCTION__) == 10);
+	}
+
+	void TestEnumFlagsFromStringInt64(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(IString s = "High Low")
+				(Bool ok = false)
+				(BigFlags b = fromstring s -> ok)
+				(BigFlags expected = (BigFlags@High | BigFlags@Low))
+				(result = 0)
+				(if (b == expected) (result = 1))
+				(if ok (result += 10))
+				(Bool ok2 = false)
+				(BigFlags c = fromstring "High" -> ok2)
+				(if (c == BigFlags@High) (result += 100))
+				(if ok2 (result += 1000))
+			)
+		)";
+
+		validate(RunEnumFlagsTest(ss, body, __FUNCTION__) == 1111);
+	}
+
+	void TestEnumFlagsFromStringLongList(IPublicScriptSystem& ss)
+	{
+		// The 256-char limit is per token: a 600-char list of short names still matches
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 1024))
+				(Int32 i = 0)
+				(while (i < 100)
+					(sb "Top, ")
+					(i += 1)
+				)
+				(sb "Right")
+				(Int32 len = sb.Length)
+				(Bool ok = false)
+				(Alignment a = fromstring sb -> ok)
+				(Int32 v = a.Value)
+				(result = (v * 10000))
+				(if ok (result += len))
+			)
+		)";
+
+		validate(RunEnumFlagsTest(ss, body, __FUNCTION__) == 90505);
+	}
+
+	void TestEnumFlagsFromStringLongToken(IPublicScriptSystem& ss)
+	{
+		// A token of 256 or more chars never matches, and fails the whole string
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 1024))
+				(sb "Top ")
+				(Int32 i = 0)
+				(while (i < 300)
+					(sb "A")
+					(i += 1)
+				)
+				(Alignment a = .Left)
+				(Bool ok = true)
+				(a = fromstring sb -> ok)
+				(result = a.Value)
+				(if ok (result += 10))
+			)
+		)";
+
+		validate(RunEnumFlagsTest(ss, body, __FUNCTION__) == 2);
+	}
+
+	void TestEnumFlagsFromStringRoundTrip(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function RoundTrip (Alignment a) -> (Int32 n):
+				(IStringBuilder s = (Sys.Type.NewStringBuilder 64))
+				(append s a)
+				(Bool ok = false)
+				(Alignment b = fromstring s -> ok)
+				(n = 0)
+				(if ok (if (a == b) (n = 1)))
+			)
+
+			(function Main -> (Int32 result):
+				(result = 0)
+				(result += (RoundTrip Alignment@None))
+				(result += (RoundTrip Alignment@Top))
+				(result += (RoundTrip (Alignment@Top | Alignment@Left)))
+				(result += (RoundTrip (Alignment@Bottom | Alignment@Right | Alignment@Left)))
+				(result += (RoundTrip ((Alignment@Top | Alignment@Left) | (Alignment@Bottom | Alignment@Right))))
+			)
+		)";
+
+		validate(RunEnumFlagsTest(ss, body, __FUNCTION__) == 5);
+	}
+
+	void TestEnumCaseDistinctNamesAllowed(IPublicScriptSystem& ss)
+	{
+		// Names that differ by more than case are fine, and re-declaring the same name with the same value is still harmless
+		cstr body = R"(
+			(strong Pos (Int32))
+			(alias Pos Sys.Type.Pos)
+			(enum Sys.Type.Pos (Top 1) (Tops 2) (OTop 4))
+			(enum Sys.Type.Pos (Top 1))
+
+			(function Main -> (Int32 result):
+				(Pos p = Pos@OTop)
+				(result = p.Value)
+			)
+		)";
+
+		validate(RunEnumFlagsTest(ss, body, __FUNCTION__) == 4);
+	}
 
 	static int64 TestNativeHandle_globalHandle = 0;
 
@@ -4098,8 +8885,8 @@ R"((namespace EntryPoint)
 		validate(a2.NumberOfOutputs() == 0);
 		validate(AreEqual(a1.GetArgName(0),"value"));
 		validate(AreEqual(a2.GetArgName(0),"value"));
-		validate(a1.GetArgument(0).VarType() == SexyVarType_Int32);
-		validate(a2.GetArgument(0).VarType() == SexyVarType_Int32);
+		validate(a1.GetArgumentType(0).VarType() == SexyVarType_Int32);
+		validate(a2.GetArgumentType(0).VarType() == SexyVarType_Int32);
 	} 
 
 	void TestClassDefinition(IPublicScriptSystem& ss)
@@ -7591,6 +12378,584 @@ R"(
 
 		int x = vm.PopInt32();
 		validate(x == 0);
+	}
+
+
+	int32 RunScriptMain(IPublicScriptSystem& ss, cstr srcCode)
+	{
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __ROCOCO_FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+		vm.Push(0);
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		return vm.PopInt32();
+	}
+
+	// Single coroutine whose Run returns; Main must still be able to assign a result.
+	void TestCoroutineCompleteOne(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)"
+			"(alias Main EntryPoint.Main)"
+			"(using Sys)"
+			"(class Quick (implements ICoroutine))"
+			"(method Quick.Construct :)"
+			"(factory Sys.NewQuick ICoroutine : (construct Quick))"
+			"(method Quick.Run -> : )"
+			"(function Main -> (Int32 result):"
+			"	(ICoroutine q (NewQuick))"
+			"	(ICoroutineControl coroutines (Coroutines))"
+			"	(coroutines.Add q)"
+			"	(Int64 id = (coroutines.Continue))"
+			"	(Int64 empty = (coroutines.Continue))"
+			"	(if ((id != 0) and (empty == 0)) (result = 42) else (result = 0))"
+			")";
+		validate(RunScriptMain(ss, srcCode) == 42);
+	}
+
+	// Last remaining runnable coroutine terminates while another is timed-dormant.
+	// while (Continue > 0) must return -1 (or 0) without crashing, then we ReleaseAll.
+	void TestCoroutineCompleteLastWhileDormant(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)"
+			"(alias Main EntryPoint.Main)"
+			"(using Sys)"
+			"(global Int32 done = 0)"
+			"(class Sleeper (implements ICoroutine))"
+			"(method Sleeper.Construct :)"
+			"(factory Sys.NewSleeper ICoroutine : (construct Sleeper))"
+			"(method Sleeper.Run -> : (yield 2000000))"
+			"(class Worker (implements ICoroutine))"
+			"(method Worker.Construct :)"
+			"(factory Sys.NewWorker ICoroutine : (construct Worker))"
+			"(method Worker.Run -> :"
+			"	(Int32 x)"
+			"	(global done -> x)"
+			"	(x += 1)"
+			"	(global done <- x)"
+			")"
+			"(function Main -> (Int32 result):"
+			"	(ICoroutineControl coroutines (Coroutines))"
+			"	(ICoroutine sleeper (NewSleeper))"
+			"	(ICoroutine worker (NewWorker))"
+			"	(coroutines.Add sleeper)"
+			"	(coroutines.Add worker)"
+			"	(while (coroutines.Continue > 0))"
+			"	(coroutines.ReleaseAll)"
+			"	(global done -> result)"
+			")";
+		validate(RunScriptMain(ss, srcCode) == 1);
+	}
+
+	void TestCoroutineReleaseAllThenContinue(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)"
+			"(alias Main EntryPoint.Main)"
+			"(using Sys)"
+			"(class Q (implements ICoroutine))"
+			"(method Q.Construct :)"
+			"(factory Sys.NewQ ICoroutine : (construct Q))"
+			"(method Q.Run -> : (yield))"
+			"(function Main -> (Int32 result):"
+			"	(ICoroutine q (NewQ))"
+			"	(ICoroutineControl coroutines (Coroutines))"
+			"	(coroutines.Add q)"
+			"	(coroutines.ReleaseAll)"
+			"	(Int64 last = (coroutines.Continue))"
+			"	(if (last == 0) (result = 1) else (result = 0))"
+			")";
+		validate(RunScriptMain(ss, srcCode) == 1);
+	}
+
+	// Uncaught throw inside Run: the test harness catches the scheduler error,
+	// the host stack is restored, and a subsequent VM push/pop works.
+	void TestCoroutineThrowInRun(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)"
+			"(alias Main EntryPoint.Main)"
+			"(using Sys)"
+			"(class Boom (implements ICoroutine))"
+			"(method Boom.Construct :)"
+			"(factory Sys.NewBoom ICoroutine : (construct Boom))"
+			"(method Boom.Run -> : (Sys.Throw 1 \"boom\"))"
+			"(function Main -> (Int32 result):"
+			"	(ICoroutine b (NewBoom))"
+			"	(ICoroutineControl coroutines (Coroutines))"
+			"	(coroutines.Add b)"
+			"	(coroutines.Continue)"
+			"	(result = 99)"
+			")";
+
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __ROCOCO_FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+		vm.Push(0);
+
+		auto stackBytes = [&]() -> int64 { return (int64)(vm.Cpu().StackEnd - vm.Cpu().StackStart); };
+
+		bool caught = false;
+		try
+		{
+			EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+			if (result == EXECUTERESULT_TERMINATED)
+			{
+				Throw(0, "Expected the coroutine throw to abort Main");
+			}
+			caught = true;
+			printf("TestCoroutineThrowInRun: Execute returned %d\n", (int)result);
+		}
+		catch (IException& e)
+		{
+			caught = true;
+			printf("TestCoroutineThrowInRun: %s\n", e.Message());
+			cstr msg = e.Message();
+			bool hasCrash = false;
+			if (msg)
+			{
+				for (cstr p = msg; *p; p++)
+				{
+					if (p[0] == 'B' && p[1] == 'o' && p[2] == 'o' && p[3] == 'm' && p[4] == ' ' && p[5] == 'c')
+					{
+						hasCrash = true;
+						break;
+					}
+				}
+			}
+			validate(hasCrash);
+		}
+
+		validate(caught);
+		validate(stackBytes() == 65536);
+		vm.SetStatus(EXECUTERESULT_RUNNING);
+		vm.Push((int32)123);
+		validate(vm.PopInt32() == 123);
+		s_logger.Clear();
+	}
+
+	// Timed-yield, then Release the id without keeping a local. Destruct should run; no leak.
+	void TestCoroutineReleaseDormantNoLeak(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)"
+			"(alias Main EntryPoint.Main)"
+			"(using Sys)"
+			"(global Int32 destroyed = 0)"
+			"(class Sleeper (implements ICoroutine))"
+			"(method Sleeper.Construct :)"
+			"(factory Sys.NewSleeper ICoroutine : (construct Sleeper))"
+			"(method Sleeper.Run -> : (yield 2000000))"
+			"(method Sleeper.Destruct -> :"
+			"	(Int32 x)"
+			"	(global destroyed -> x)"
+			"	(x += 1)"
+			"	(global destroyed <- x)"
+			")"
+			"(function Main -> (Int32 result):"
+			"	(ICoroutineControl coroutines (Coroutines))"
+			"	(ICoroutine s (NewSleeper))"
+			"	(Int64 id = (coroutines.Add s))"
+			"	(ICoroutine none)"
+			"	(s = none)"
+			"	(Int64 last = (coroutines.Continue))"
+			"	(coroutines.Release id)"
+			"	(Int32 d)"
+			"	(global destroyed -> d)"
+			"	(if ((last != 0) and (d == 1)) (result = 1) else (result = 0))"
+			")";
+		validate(RunScriptMain(ss, srcCode) == 1);
+	}
+
+	// Add from inside Run is deferred until the slice ends; both coroutines then complete.
+	void TestCoroutineAddDuringRun(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)"
+			"(alias Main EntryPoint.Main)"
+			"(using Sys)"
+			"(global Int32 hits = 0)"
+			"(class Other (implements ICoroutine))"
+			"(method Other.Construct :)"
+			"(factory Sys.NewOther ICoroutine : (construct Other))"
+			"(method Other.Run -> :"
+			"	(Int32 x)"
+			"	(global hits -> x)"
+			"	(x += 1)"
+			"	(global hits <- x)"
+			")"
+			"(class Worker (implements ICoroutine))"
+			"(method Worker.Construct :)"
+			"(factory Sys.NewWorker ICoroutine : (construct Worker))"
+			"(method Worker.Run -> :"
+			"	(ICoroutineControl coroutines (Coroutines))"
+			"	(ICoroutine o (NewOther))"
+			"	(coroutines.Add o)"
+			"	(yield)"
+			"	(Int32 x)"
+			"	(global hits -> x)"
+			"	(x += 1)"
+			"	(global hits <- x)"
+			")"
+			"(function Main -> (Int32 result):"
+			"	(ICoroutineControl coroutines (Coroutines))"
+			"	(ICoroutine w (NewWorker))"
+			"	(coroutines.Add w)"
+			"	(while (coroutines.Continue > 0))"
+			"	(global hits -> result)"
+			")";
+		validate(RunScriptMain(ss, srcCode) == 2);
+	}
+
+	// Release(self) from inside Run is deferred until the slice ends.
+	void TestCoroutineReleaseSelfDuringRun(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)"
+			"(alias Main EntryPoint.Main)"
+			"(using Sys)"
+			"(global Int64 myId = 0)"
+			"(global Int32 ran = 0)"
+			"(class SelfRel (implements ICoroutine))"
+			"(method SelfRel.Construct :)"
+			"(factory Sys.NewSelfRel ICoroutine : (construct SelfRel))"
+			"(method SelfRel.Run -> :"
+			"	(ICoroutineControl coroutines (Coroutines))"
+			"	(Int64 id)"
+			"	(global myId -> id)"
+			"	(coroutines.Release id)"
+			"	(Int32 x)"
+			"	(global ran -> x)"
+			"	(x += 1)"
+			"	(global ran <- x)"
+			"	(yield)"
+			")"
+			"(function Main -> (Int32 result):"
+			"	(ICoroutineControl coroutines (Coroutines))"
+			"	(ICoroutine slf (NewSelfRel))"
+			"	(Int64 id = (coroutines.Add slf))"
+			"	(global myId <- id)"
+			"	(coroutines.Continue)"
+			"	(Int64 after = (coroutines.Continue))"
+			"	(Int32 x)"
+			"	(global ran -> x)"
+			"	(if ((x == 1) and (after == 0)) (result = 1) else (result = 0))"
+			")";
+		validate(RunScriptMain(ss, srcCode) == 1);
+	}
+
+	// ReleaseAll from inside Run is deferred until the slice ends.
+	void TestCoroutineReleaseAllDuringRun(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)"
+			"(alias Main EntryPoint.Main)"
+			"(using Sys)"
+			"(class Worker (implements ICoroutine))"
+			"(method Worker.Construct :)"
+			"(factory Sys.NewWorker ICoroutine : (construct Worker))"
+			"(method Worker.Run -> :"
+			"	(ICoroutineControl coroutines (Coroutines))"
+			"	(coroutines.ReleaseAll)"
+			"	(yield)"
+			")"
+			"(function Main -> (Int32 result):"
+			"	(ICoroutineControl coroutines (Coroutines))"
+			"	(ICoroutine w (NewWorker))"
+			"	(coroutines.Add w)"
+			"	(coroutines.Continue)"
+			"	(Int64 after = (coroutines.Continue))"
+			"	(if (after == 0) (result = 1) else (result = 0))"
+			")";
+		validate(RunScriptMain(ss, srcCode) == 1);
+	}
+
+	// Nested Continue from inside Run throws; the harness catches it, host stack is restored.
+	void TestCoroutineNestedContinue(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)"
+			"(alias Main EntryPoint.Main)"
+			"(using Sys)"
+			"(class Nested (implements ICoroutine))"
+			"(method Nested.Construct :)"
+			"(factory Sys.NewNested ICoroutine : (construct Nested))"
+			"(method Nested.Run -> :"
+			"	(ICoroutineControl coroutines (Coroutines))"
+			"	(coroutines.Continue)"
+			")"
+			"(function Main -> (Int32 result):"
+			"	(ICoroutineControl coroutines (Coroutines))"
+			"	(ICoroutine n (NewNested))"
+			"	(coroutines.Add n)"
+			"	(coroutines.Continue)"
+			"	(result = 99)"
+			")";
+
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __ROCOCO_FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+		vm.Push(0);
+
+		auto stackBytes = [&]() -> int64 { return (int64)(vm.Cpu().StackEnd - vm.Cpu().StackStart); };
+
+		bool caught = false;
+		try
+		{
+			EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+			if (result == EXECUTERESULT_TERMINATED)
+			{
+				Throw(0, "Expected nested Continue to abort Main");
+			}
+			caught = true;
+			printf("TestCoroutineNestedContinue: Execute returned %d\n", (int)result);
+		}
+		catch (IException& e)
+		{
+			caught = true;
+			printf("TestCoroutineNestedContinue: %s\n", e.Message());
+			cstr msg = e.Message();
+			bool hasMsg = false;
+			cstr needle = "Cannot call ICoroutineControl.Continue";
+			if (msg)
+			{
+				for (cstr p = msg; *p; p++)
+				{
+					cstr n = needle;
+					cstr q = p;
+					while (*n && *q && *n == *q) { n++; q++; }
+					if (*n == 0) { hasMsg = true; break; }
+				}
+			}
+			validate(hasMsg);
+		}
+
+		validate(caught);
+		validate(stackBytes() == 65536);
+		vm.SetStatus(EXECUTERESULT_RUNNING);
+		vm.Push((int32)123);
+		validate(vm.PopInt32() == 123);
+		s_logger.Clear();
+	}
+
+	// (yield 0) must be an immediate yield, not a timed wait or a leftover D4 wait.
+	void TestCoroutineYieldZero(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)"
+			"(alias Main EntryPoint.Main)"
+			"(using Sys)"
+			"(global Int32 hits = 0)"
+			"(class A (implements ICoroutine))"
+			"(method A.Construct :)"
+			"(factory Sys.NewA ICoroutine : (construct A))"
+			"(method A.Run -> :"
+			"	(yield 0)"
+			"	(Int32 x)"
+			"	(global hits -> x)"
+			"	(x += 1)"
+			"	(global hits <- x)"
+			")"
+			"(class B (implements ICoroutine))"
+			"(method B.Construct :)"
+			"(factory Sys.NewB ICoroutine : (construct B))"
+			"(method B.Run -> :"
+			"	(yield 0)"
+			"	(Int32 x)"
+			"	(global hits -> x)"
+			"	(x += 1)"
+			"	(global hits <- x)"
+			")"
+			"(function Main -> (Int32 result):"
+			"	(ICoroutineControl coroutines (Coroutines))"
+			"	(ICoroutine a (NewA))"
+			"	(ICoroutine b (NewB))"
+			"	(coroutines.Add a)"
+			"	(coroutines.Add b)"
+			"	(while (coroutines.Continue > 0))"
+			"	(global hits -> result)"
+			")";
+		validate(RunScriptMain(ss, srcCode) == 2);
+	}
+
+	// Coroutine stacks are StackPool::StackSize (8K). Deep recurses far past that while Victim
+	// is parked mid-Run with a sentinel in its own frame. Without guard pages the overflow
+	// writes into whatever memory follows Deep's stack (another coroutine stack or heap metadata).
+	// With guard pages it must fail cleanly: Continue throws "... stack overflow", the host
+	// stack is restored, and Victim can still be resumed and finds its sentinel intact.
+	void TestCoroutineStackOverflow(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)"
+			"(alias Main EntryPoint.Main)"
+			"(alias Resume EntryPoint.Resume)"
+			"(using Sys)"
+			"(global Int32 victimOk = 0)"
+			"(function Recurse (Int32 n) -> (Int32 depth):"
+			"	(Int32 pad1 = n)"
+			"	(Int32 pad2 = n)"
+			"	(if (n > 0) (depth = (Recurse (n - 1))) else (depth = 0))"
+			")"
+			"(class Deep (implements ICoroutine))"
+			"(method Deep.Construct :)"
+			"(factory Sys.NewDeep ICoroutine : (construct Deep))"
+			"(method Deep.Run -> :"
+			"	(yield)"
+			"	(Recurse 2000)"
+			")"
+			"(class Victim (implements ICoroutine))"
+			"(method Victim.Construct :)"
+			"(factory Sys.NewVictim ICoroutine : (construct Victim))"
+			"(method Victim.Run -> :"
+			"	(Int64 sentinel = 1234567890123)"
+			"	(yield)"
+			"	(yield)"
+			"	(yield)"
+			"	(if (sentinel == 1234567890123)"
+			"		(Int32 one = 1)"
+			"		(global victimOk <- one)"
+			"	)"
+			")"
+			"(function Main -> (Int32 result):"
+			"	(ICoroutineControl coroutines (Coroutines))"
+			"	(ICoroutine deep (NewDeep))"
+			"	(ICoroutine victim (NewVictim))"
+			"	(coroutines.Add deep)"
+			"	(coroutines.Add victim)"
+			"	(while (coroutines.Continue != 0))"
+			"	(global victimOk -> result)"
+			")"
+			"(function Resume -> (Int32 result):"
+			"	(ICoroutineControl coroutines (Coroutines))"
+			"	(while (coroutines.Continue != 0))"
+			"	(global victimOk -> result)"
+			")";
+
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __ROCOCO_FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+		vm.Push(0);
+
+		auto stackBytes = [&]() -> int64 { return (int64)(vm.Cpu().StackEnd - vm.Cpu().StackStart); };
+
+		auto contains = [](cstr msg, cstr needle) -> bool
+		{
+			if (msg)
+			{
+				for (cstr p = msg; *p; p++)
+				{
+					cstr n = needle;
+					cstr q = p;
+					while (*n && *q && *n == *q) { n++; q++; }
+					if (*n == 0) return true;
+				}
+			}
+			return false;
+		};
+
+		// The scheduler error either escapes Execute as an IException or is logged and ends Main with EXECUTERESULT_THROWN
+		HString report;
+		s_logger.lastWritten = HString();
+		try
+		{
+			EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+			printf("TestCoroutineStackOverflow: Execute returned %d", (int)result);
+			if (result == EXECUTERESULT_TERMINATED)
+			{
+				printf(", victimOk = %d", vm.PopInt32());
+			}
+			printf("\n");
+			if (result == EXECUTERESULT_THROWN) report = s_logger.lastWritten;
+		}
+		catch (IException& e)
+		{
+			printf("TestCoroutineStackOverflow: %s\n", e.Message());
+			report = e.Message() ? e.Message() : "";
+		}
+
+		validate(contains(report.c_str(), "stack overflow"));
+
+		// The report names the concrete class behind the ICoroutine interface, its id and the function that was running
+		validate(contains(report.c_str(), "Coroutine Deep crashed"));
+		validate(contains(report.c_str(), "class Deep of "));
+		validate(contains(report.c_str(), "coroutine id "));
+		validate(contains(report.c_str(), "executing Recurse"));
+		validate(stackBytes() == 65536);
+		vm.SetStatus(EXECUTERESULT_RUNNING);
+		vm.Push((int32)123);
+		validate(vm.PopInt32() == 123);
+		s_logger.Clear();
+
+		// The scheduler still holds Victim. Resume it from a fresh entry point: its stack must be intact.
+		const INamespace* ns = ss.PublicProgramObject().GetRootNamespace().FindSubspace("EntryPoint");
+		validate(ns != NULL);
+		validate(SetProgramAndEntryPoint(ss.PublicProgramObject(), *ns, "Resume"));
+		vm.Push(0);
+		EXECUTERESULT resumeResult = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(resumeResult);
+		validate(vm.PopInt32() == 1);
+	}
+
+	// Non-coroutine script code that recurses without limit. Main's 64K VM stack must end in a clean EXECUTERESULT_SEH with SP at or
+	// past StackEnd (a guard page was hit), and the VM must stay usable: another entry point runs, and a second overflow behaves the same.
+	void TestVMStackOverflow(IPublicScriptSystem& ss)
+	{
+		cstr srcCode =
+			"(namespace EntryPoint)"
+			"(alias Main EntryPoint.Main)"
+			"(alias Second EntryPoint.Second)"
+			"(function Recurse (Int32 n) -> (Int32 depth):"
+			"	(Int32 pad1 = n)"
+			"	(Int32 pad2 = n)"
+			"	(if (n > 0) (depth = (Recurse (n - 1))) else (depth = 0))"
+			")"
+			"(function Main -> (Int32 result):"
+			"	(result = (Recurse 100000))"
+			")"
+			"(function Second -> (Int32 result):"
+			"	(result = 42)"
+			")";
+
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __ROCOCO_FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		const INamespace* ns = ss.PublicProgramObject().GetRootNamespace().FindSubspace("EntryPoint");
+		validate(ns != NULL);
+
+		for (int pass = 0; pass < 2; pass++)
+		{
+			validate(SetProgramAndEntryPoint(ss.PublicProgramObject(), *ns, "Main"));
+			vm.Push(0);
+
+			EXECUTERESULT result = EXECUTERESULT_RUNNING;
+			try
+			{
+				result = vm.Execute(VM::ExecutionFlags(false, true));
+				printf("TestVMStackOverflow: pass %d Execute returned %d, exception code %d, SP - StackEnd = %lld\n", pass, (int)result, (int)vm.Cpu().ExceptionCode, (long long)(vm.Cpu().SP() - vm.Cpu().StackEnd));
+			}
+			catch (IException& e)
+			{
+				printf("TestVMStackOverflow: pass %d %s\n", pass, e.Message());
+			}
+
+			validate(result == EXECUTERESULT_SEH);
+			validate(vm.Cpu().ExceptionCode == VM::EXCEPTIONCODE_BAD_ADDRESS);
+			validate(vm.Cpu().SP() >= vm.Cpu().StackEnd);
+			validate(vm.Cpu().SP() - vm.Cpu().StackEnd <= 4096); // stopped at the end of the stack, not somewhere in the memory beyond it
+			validate(vm.Cpu().StackEnd - vm.Cpu().StackStart == 65536);
+
+			vm.SetStatus(EXECUTERESULT_RUNNING);
+			s_logger.Clear();
+
+			validate(SetProgramAndEntryPoint(ss.PublicProgramObject(), *ns, "Second"));
+			vm.Push(0);
+			EXECUTERESULT secondResult = vm.Execute(VM::ExecutionFlags(false, true));
+			ValidateExecution(secondResult);
+			validate(vm.PopInt32() == 42);
+		}
 	}
 
 	void TestTypenames(IPublicScriptSystem& ss)
@@ -11654,7 +17019,7 @@ R"(
 		validate(ss.ValidateMemory());
 
 		int x = vm.PopInt32();
-		validate(x == 2);
+		validate(x == 0); // Popping each node in turn visits all three and empties the list
 	}
 
 	void TestLinkedListForeach5(IPublicScriptSystem& ss)
@@ -11818,6 +17183,271 @@ R"(
 
 		int x = vm.PopInt32();
 		validate(x == 17);
+	}
+
+	void TestLinkedListForeachPopAll(IPublicScriptSystem& ss)
+	{
+		// Popping the current node inside a foreach must not end the enumeration: every element is visited and the list ends up empty
+		cstr srcCode =
+R"(
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys.Type)
+
+(function Main -> (Int32 result):
+	(list Int32 a)
+	(a.Append 17)
+	(a.Append 34)
+	(a.Append 333)
+
+	(Int32 sum = 0)
+	(foreach n # a
+		(Int32 v = n.Value)
+		(sum += v)
+		(n.Pop)
+	)
+
+	(Int32 len = a.Length)
+	(result = (sum + (1000 * len)))
+)
+)";
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __ROCOCO_FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		validate(ss.ValidateMemory());
+
+		int x = vm.PopInt32();
+		validate(x == 384);
+	}
+
+	void TestLinkedListForeachIndexedPopAll(IPublicScriptSystem& ss)
+	{
+		// The indexed form (foreach i n # a ...) must also keep going after (n.Pop), with the index counting visits
+		cstr srcCode =
+R"(
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys.Type)
+
+(function Main -> (Int32 result):
+	(list Int32 a)
+	(a.Append 17)
+	(a.Append 34)
+	(a.Append 333)
+
+	(Int32 count = 0)
+	(Int32 indexSum = 0)
+	(foreach i n # a
+		(count += 1)
+		(indexSum += i)
+		(n.Pop)
+	)
+
+	(Int32 len = a.Length)
+	(result = ((10000 * count) + ((100 * indexSum) + len)))
+)
+)";
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __ROCOCO_FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		validate(ss.ValidateMemory());
+
+		int x = vm.PopInt32();
+		validate(x == 30300);
+	}
+
+	void TestLinkedListForeachPopInterfaces(IPublicScriptSystem& ss)
+	{
+		// Selectively popping interface elements during foreach visits every element, keeps the rest in order,
+		// and popping then breaking releases the popped node without leaking or double releasing
+		cstr srcCode =
+R"(
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys.Type)
+
+(class Cat (defines Sys.ICat) (Int32 id))
+(method Cat.Construct (Int32 id): (this.id = id))
+(method Cat.Id -> (Int32 id): (id = this.id))
+(factory Sys.NewCat Sys.ICat (Int32 id) : (construct Cat id))
+
+(function Main -> (Int32 result):
+	(list Sys.ICat cats)
+	(Sys.ICat c1 (Sys.NewCat 1))
+	(Sys.ICat c2 (Sys.NewCat 2))
+	(Sys.ICat c3 (Sys.NewCat 3))
+	(Sys.ICat c4 (Sys.NewCat 4))
+	(cats.Append c1)
+	(cats.Append c2)
+	(cats.Append c3)
+	(cats.Append c4)
+
+	(Int32 visited = 0)
+	(foreach c # cats
+		(Sys.ICat cat = c.Value)
+		(Int32 id = 0)
+		(cat.Id -> id)
+		(visited += id)
+		(if ((id == 2) or (id == 4))
+			(c.Pop)
+		)
+	)
+
+	(Int32 remaining = 0)
+	(foreach c # cats
+		(Sys.ICat cat = c.Value)
+		(Int32 id = 0)
+		(cat.Id -> id)
+		(remaining = ((10 * remaining) + id))
+	)
+
+	(foreach c # cats
+		(c.Pop)
+		(break)
+	)
+
+	(Int32 len = cats.Length)
+	(result = ((1000 * visited) + ((10 * remaining) + len)))
+)
+)";
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __ROCOCO_FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		validate(ss.ValidateMemory());
+
+		int x = vm.PopInt32();
+		validate(x == 10131); // visited 1+2+3+4, remaining 1 then 3 in order, one cat left
+	}
+
+	void TestLinkedListNodeAppendAfterPop(IPublicScriptSystem& ss)
+	{
+		// Appending to a node that has already been popped throws a catchable exception and leaves the list untouched
+		cstr srcCode =
+R"(
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys.Type)
+
+(function Main -> (Int32 result):
+	(list Int32 a)
+	(a.Append 17)
+	(a.Append 34)
+
+	(node n = a.Head)
+	(n.Pop)
+
+	(Int32 caught = 0)
+	(try
+		(
+			(n.Append 99)
+		)
+	catch ex
+		(
+			(caught = 1)
+		)
+	)
+
+	(Int32 len = a.Length)
+	(node head = a.Head)
+	(Int32 headValue = head.Value)
+	(result = (caught + ((10 * len) + (100 * headValue))))
+)
+)";
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __ROCOCO_FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		validate(ss.ValidateMemory());
+
+		int x = vm.PopInt32();
+		validate(x == 3411); // caught, one element left, and it is 34
+	}
+
+	void TestLinkedListNodePrependAfterPop(IPublicScriptSystem& ss)
+	{
+		// Prepending an interface to a node that has already been popped throws a catchable exception, leaves the list untouched and does not leak the interface
+		cstr srcCode =
+R"(
+(namespace EntryPoint)
+	(alias Main EntryPoint.Main)
+
+(using Sys.Type)
+
+(class Cat (defines Sys.ICat) (Int32 id))
+(method Cat.Construct (Int32 id): (this.id = id))
+(method Cat.Id -> (Int32 id): (id = this.id))
+(factory Sys.NewCat Sys.ICat (Int32 id) : (construct Cat id))
+
+(function Main -> (Int32 result):
+	(Sys.ICat c1 (Sys.NewCat 1))
+	(Sys.ICat c2 (Sys.NewCat 2))
+	(Sys.ICat c3 (Sys.NewCat 3))
+	(list Sys.ICat cats)
+	(cats.Append c1)
+	(cats.Append c2)
+
+	(node n = cats.Tail)
+	(n.Pop)
+
+	(Int32 caught = 0)
+	(try
+		(
+			(n.Prepend c3)
+		)
+	catch ex
+		(
+			(caught = 1)
+		)
+	)
+
+	(Int32 len = cats.Length)
+	(node head = cats.Head)
+	(Sys.ICat cat = head.Value)
+	(Int32 id = 0)
+	(cat.Id -> id)
+	(result = (caught + ((10 * len) + (100 * id))))
+)
+)";
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, __ROCOCO_FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+
+		vm.Push(0); // Allocate stack space for the int32 result
+
+		EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+		ValidateExecution(result);
+		validate(ss.ValidateMemory());
+
+		int x = vm.PopInt32();
+		validate(x == 111); // caught, one element left, and it is cat 1
 	}
 
 	void TestStaticCast(IPublicScriptSystem& ss)
@@ -16073,19 +21703,16 @@ R"(
 	void TestBitwiseOr(IPublicScriptSystem& ss)
 	{
 		cstr srcCode =
-			"(macro Sys.Seventeen in out (out.AddAtomic \"0x11\"))"
-
-			"(function PassThrough (Int32 x)->(Int32 y) : (y = x))"
 			"(namespace EntryPoint)"
 			"(function Main -> (Int32 exitCode):"
 			"	(Int32 i = 6)"
-			"	(Int32 j = (i | 3))"	
+			"	(Int32 j = (i | 3))"
 			"   (exitCode = j)"
 			")"
 			"(alias Main EntryPoint.Main)"
 			;
 
-		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, "TestMacroAssignBinary");
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, "TestBitwiseOr");
 		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
 
 		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
@@ -16100,6 +21727,261 @@ R"(
 		validate(result == Rococo::EXECUTERESULT_TERMINATED);
 	}
 
+	static int32 RunBitwiseOrInt32(IPublicScriptSystem& ss, cstr srcCode, cstr name)
+	{
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, name);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+		vm.Push(0);
+		ValidateExecution(vm.Execute(VM::ExecutionFlags(false, true)));
+		return vm.PopInt32();
+	}
+
+	static int64 RunBitwiseOrInt64(IPublicScriptSystem& ss, cstr srcCode, cstr name)
+	{
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, name);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+		vm.Push((int64)0);
+		ValidateExecution(vm.Execute(VM::ExecutionFlags(false, true)));
+		return vm.PopInt64();
+	}
+
+	static void RunBitwiseOrFail(IPublicScriptSystem& ss, cstr srcCode, cstr name, cstr expectedFragment)
+	{
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, name);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+		try
+		{
+			VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+			vm.Push(0);
+			EXECUTERESULT result = vm.Execute(VM::ExecutionFlags(false, true));
+			validate(result == EXECUTERESULT_THROWN);
+			ParseException ex;
+			validate(s_logger.TryGetNextException(ex));
+			if (strstr(ex.Message(), expectedFragment) == nullptr)
+			{
+				printf("Expected '%s' in: %s\n", expectedFragment, ex.Message());
+				validate(false);
+			}
+			s_logger.Clear();
+		}
+		catch (ParseException& e)
+		{
+			if (strstr(e.Message(), expectedFragment) == nullptr)
+			{
+				printf("Expected '%s' in: %s\n", expectedFragment, e.Message());
+				validate(false);
+			}
+		}
+	}
+
+	void TestBitwiseOrInt64VarLiteral(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(function Main -> (Int64 exitCode):
+				(Int64 i = 0x100000000)
+				(Int64 j = (i | 5))
+				(exitCode = j)
+			)
+			(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunBitwiseOrInt64(ss, srcCode, "TestBitwiseOrInt64VarLiteral") == 0x100000005LL);
+	}
+
+	void TestBitwiseOrLiteralFold(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(function Main -> (Int32 j32)(Int64 j64):
+				(j32 = (6 | 3))
+				(j64 = (0x100000000 | 5))
+			)
+			(alias Main EntryPoint.Main)
+		)";
+
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, "TestBitwiseOrLiteralFold");
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+		vm.Push(0);
+		vm.Push((int64)0);
+		ValidateExecution(vm.Execute(VM::ExecutionFlags(false, true)));
+		int64 j64 = vm.PopInt64();
+		int32 j32 = vm.PopInt32();
+		validate(j32 == 7);
+		validate(j64 == 0x100000005LL);
+	}
+
+	void TestBitwiseOrVariables(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(function Main -> (Int32 j32)(Int64 j64):
+				(Int32 a32 = 6)
+				(Int32 b32 = 3)
+				(j32 = (a32 | b32))
+				(Int64 a64 = 0x100000000)
+				(Int64 b64 = 5)
+				(j64 = (a64 | b64))
+			)
+			(alias Main EntryPoint.Main)
+		)";
+
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, "TestBitwiseOrVariables");
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+		vm.Push(0);
+		vm.Push((int64)0);
+		ValidateExecution(vm.Execute(VM::ExecutionFlags(false, true)));
+		int64 j64 = vm.PopInt64();
+		int32 j32 = vm.PopInt32();
+		validate(j32 == 7);
+		validate(j64 == 0x100000005LL);
+	}
+
+	void TestBitwiseOrNegative(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(function Main -> (Int32 lit32)(Int32 var32)(Int64 lit64)(Int64 sign64):
+				(lit32 = (-8 | 1))
+				(Int32 i = -8)
+				(var32 = (i | 1))
+				(lit64 = (-8 | 1))
+				(Int64 s = 0x8000000000000000)
+				(sign64 = (s | 1))
+			)
+			(alias Main EntryPoint.Main)
+		)";
+
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, "TestBitwiseOrNegative");
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+		vm.Push(0);
+		vm.Push(0);
+		vm.Push((int64)0);
+		vm.Push((int64)0);
+		ValidateExecution(vm.Execute(VM::ExecutionFlags(false, true)));
+		int64 sign64 = vm.PopInt64();
+		int64 lit64 = vm.PopInt64();
+		int32 var32 = vm.PopInt32();
+		int32 lit32 = vm.PopInt32();
+		validate(lit32 == -7);
+		validate(var32 == -7);
+		validate(lit64 == -7);
+		validate(sign64 == (int64)0x8000000000000001ULL);
+	}
+
+	void TestBitwiseOrNested(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(function Main -> (Int32 nested)(Int32 orThenAdd)(Int32 orOfAdd):
+				(Int32 a = 6)
+				(Int32 b = 3)
+				(Int32 c = 8)
+				(nested = ((a | b) | c))
+				(orThenAdd = ((a | b) + 1))
+				(orOfAdd = (a | (b + 1)))
+			)
+			(alias Main EntryPoint.Main)
+		)";
+
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, "TestBitwiseOrNested");
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+		VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+		vm.Push(0);
+		vm.Push(0);
+		vm.Push(0);
+		ValidateExecution(vm.Execute(VM::ExecutionFlags(false, true)));
+		int32 orOfAdd = vm.PopInt32();
+		int32 orThenAdd = vm.PopInt32();
+		int32 nested = vm.PopInt32();
+		validate(nested == 15);     // (6|3)|8 = 7|8 = 15, not 17
+		validate(orThenAdd == 8);   // (6|3)+1 = 8
+		validate(orOfAdd == 6);     // 6|(3+1) = 6|4 = 6, not 10
+	}
+
+	void TestBitwiseOrFloat32LiteralRejected(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(function Main -> (Int32 exitCode):
+				(Float32 j = (1.0 | 2.0))
+				(exitCode = 0)
+			)
+			(alias Main EntryPoint.Main)
+		)";
+
+		RunBitwiseOrFail(ss, srcCode, "TestBitwiseOrFloat32LiteralRejected", "Unsupported operator in literal arithmetic");
+	}
+
+	void TestBitwiseOrFloat32VarRejected(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(function Main -> (Int32 exitCode):
+				(Float32 a = 1.0)
+				(Float32 b = 2.0)
+				(Float32 j = (a | b))
+				(exitCode = 0)
+			)
+			(alias Main EntryPoint.Main)
+		)";
+
+		RunBitwiseOrFail(ss, srcCode, "TestBitwiseOrFloat32VarRejected", "Unhandled operator in arithmetic expression");
+	}
+
+	void TestBitwiseOrFloat64LiteralRejected(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(function Main -> (Int32 exitCode):
+				(Float64 j = (1.0e50 | 2.0e50))
+				(exitCode = 0)
+			)
+			(alias Main EntryPoint.Main)
+		)";
+
+		RunBitwiseOrFail(ss, srcCode, "TestBitwiseOrFloat64LiteralRejected", "Unsupported operator in literal arithmetic");
+	}
+
+	void TestBitwiseOrFloat64VarRejected(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(function Main -> (Int32 exitCode):
+				(Float64 a = 1.0)
+				(Float64 b = 2.0)
+				(Float64 j = (a | b))
+				(exitCode = 0)
+			)
+			(alias Main EntryPoint.Main)
+		)";
+
+		RunBitwiseOrFail(ss, srcCode, "TestBitwiseOrFloat64VarRejected", "Unhandled operator in arithmetic expression");
+	}
+
+	void TestBitwiseOrAssignAndArg(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(function PassOr (Int32 x)->(Int32 y) : (y = x))
+			(namespace EntryPoint)
+			(function Main -> (Int32 exitCode):
+				(Int32 i = 6)
+				(Int32 j = 0)
+				(j = (i | 3))
+				(Int32 k = (PassOr (i | 3)))
+				(exitCode = (j + k))
+			)
+			(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunBitwiseOrInt32(ss, srcCode, "TestBitwiseOrAssignAndArg") == 14);
+	}
 
 	void TestCompareStruct(IPublicScriptSystem& ss)
 	{
@@ -18498,6 +24380,11 @@ R"(
 	   TEST(TestLinkedListForeach5);
 	   TEST(TestLinkedListForeach6);
 	   TEST(TestLinkedListForeach8);
+	   TEST(TestLinkedListForeachPopAll);
+	   TEST(TestLinkedListForeachIndexedPopAll);
+	   TEST(TestLinkedListForeachPopInterfaces);
+	   TEST(TestLinkedListNodeAppendAfterPop);
+	   TEST(TestLinkedListNodePrependAfterPop);
 	   
 	   TEST(TestLinkedListOfArchetypes);
 	   TEST(TestListStruct);
@@ -18630,10 +24517,2467 @@ R"(
 	   TEST(TestLimitsFloat64);
    }
 
+	void TestForEachEnumNested(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Int64 acc = 0)
+				(IStringBuilder sb = (Sys.Type.NewStringBuilder 128))
+				(foreach-enum a av in Edge:
+					(foreach-enum b bv in Edge:
+						(acc = (acc + ((av * 10) + bv)))
+						(sb a)
+						(sb b)
+						(sb ",")
+					)
+				)
+				(result = 0)
+				(if (acc == 66) (result += 1))
+				(Int32 diff = (Sys.Type.Strings.Compare sb "NorthNorth,NorthSouth,SouthNorth,SouthSouth,"))
+				(if (diff == 0) (result += 10))
+			)
+		)";
+
+		validate(RunEnumFlagsTest(ss, body, __FUNCTION__) == 11);
+	}
+
+	void TestForEachEnumBreak(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Int64 acc = 0)
+				(foreach-enum name value in Day:
+					(IStringBuilder local = (Sys.Type.NewStringBuilder 16))
+					(local name)
+					(if (value == 3) (break))
+					(acc = (acc + value))
+				)
+				(result = 100)
+				(if (acc == 3) (result += 1))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 101);
+	}
+
+	void TestForEachEnumContinue(IPublicScriptSystem& ss)
+	{
+		cstr body = R"(
+			(function Main -> (Int32 result):
+				(Int64 acc = 0)
+				(foreach-enum name value in Day:
+					(IStringBuilder local = (Sys.Type.NewStringBuilder 16))
+					(local name)
+					(if (value == 3) (continue))
+					(acc = (acc + value))
+				)
+				(result = 100)
+				(if (acc == 12) (result += 1))
+			)
+		)";
+
+		validate(RunEnumPreambleTest(ss, body, __FUNCTION__) == 101);
+	}
+
+	// ---- FastStringBuilder / string factory audit (2026-11-24). Each of these fails on 398cc72d1 and demonstrates one finding in faststringbuilder-audit.md ----
+
+	namespace FsbAudit
+	{
+		// FsbAudit.Probe (IStringBuilder sb) -> (Int32 flags)(Int32 capacity)
+		void ProbeBuilder(NativeCallEnvironment& e)
+		{
+			InterfacePointer ip;
+			ReadInput(0, ip, e);
+			auto* sb = (FastStringBuilder*)InterfaceToInstance(ip);
+			WriteOutput(0, sb->flags, e);
+			WriteOutput(1, sb->capacity, e);
+		}
+
+		void AddProbe(IPublicScriptSystem& ss)
+		{
+			const INamespace& ns = ss.AddNativeNamespace("FsbAudit");
+			ss.AddNativeCall(ns, ProbeBuilder, nullptr, "Probe (Sys.Type.IStringBuilder sb) -> (Int32 flags)(Int32 capacity)", __FILE__, __LINE__, false, 0);
+		}
+
+		// Runs (function Main -> (Int32 result): ...) and returns the result. Writes the VM result to [execResult]
+		int32 Run(IPublicScriptSystem& ss, cstr srcCode, cstr name, EXECUTERESULT& execResult)
+		{
+			Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, name);
+			Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+			VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+			AddTestSecurity(ss);
+
+			vm.Push(-1000); // Allocate stack space for the int32 result
+			execResult = vm.Execute(VM::ExecutionFlags(false, true));
+			return vm.PopInt32();
+		}
+
+		int32 RunAndValidate(IPublicScriptSystem& ss, cstr srcCode, cstr name)
+		{
+			EXECUTERESULT execResult;
+			int32 result = Run(ss, srcCode, name, execResult);
+			ValidateExecution(execResult);
+			return result;
+		}
+	}
+
+	// Finding 1: an expandable builder (NewStringBuilder 32) grows to capacity 64, so DestructStringBuilder files it in freeList_64 by capacity.
+	// The next NewTokenBuilder then hands out a plain FastStringBuilder header whose 'inline' 64 byte buffer lies past the end of its allocation.
+	// The probe shows the recycled token builder still carries the Expandable flag. A token builder must never be expandable.
+	void TestFsbAuditExpandedBuilderRecycledAsTokenBuilder(IPublicScriptSystem& ss)
+	{
+		FsbAudit::AddProbe(ss);
+
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using Sys.Type)
+
+			(function WriteFortyChars (IString path) -> :
+				(Sys.IO.IFileWriter f = (Sys.IO.WriteToFile path))
+				(f "0123456789012345678901234567890123456789")
+				(Sys.IO.CloseWriter f)
+			)
+
+			(function GrowAndDrop (IString path) -> :
+				(IStringBuilder a = (NewStringBuilder 32))
+				(Sys.IO.LoadAndAppendToStringBuilder a path 1)
+			)
+
+			(function Main -> (Int32 result):
+				(IString path = "..\..\gen\temp\fsb.audit.40.txt")
+				(WriteFortyChars path)
+				(GrowAndDrop path)
+				(IStringBuilder t = (NewTokenBuilder))
+				(Int32 flags)
+				(Int32 capacity)
+				(FsbAudit.Probe t -> flags capacity)
+				(result = flags)
+			)
+		)";
+
+		int32 flags = FsbAudit::RunAndValidate(ss, srcCode, __ROCOCO_FUNCTION__);
+		printf("Recycled token builder flags: %d\n", flags);
+		validate((flags & (int32)StringBuilderFlags::Expandable) == 0);
+	}
+
+	// Finding 5: flags are not reset when a pooled builder is recycled, so ThrowIfAppendWouldTruncate leaks into the next NewTokenBuilder
+	void TestFsbAuditRecycledBuilderKeepsThrowFlag(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using Sys.Type)
+
+			(function Poison -> :
+				(IStringBuilder sb = (NewTokenBuilder))
+				(sb.ThrowIfAppendWouldTruncate)
+			)
+
+			(function Main -> (Int32 result):
+				(Poison)
+				(IStringBuilder t = (NewTokenBuilder))
+				(result = 0)
+				(try
+					(
+						(for (Int32 i = 0)(i < 70)(i += 1)
+							(t "x")
+						)
+					)
+				catch e
+					(
+						(result = 1)
+					)
+				)
+			)
+		)";
+
+		int32 threw = FsbAudit::RunAndValidate(ss, srcCode, __ROCOCO_FUNCTION__);
+		printf("Fresh token builder threw on truncation: %d\n", threw);
+		validate(threw == 0); // A fresh token builder truncates by default
+	}
+
+	// Finding 3: Loader::LockWriter returns sb.buffer rather than sb.buffer + sb.length, so the file overwrites the start of the builder
+	// while Unlock sets length = old length + file length. The tail is stale memory
+	void TestFsbAuditLoadAndAppendAppends(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using Sys.Type)
+
+			(function Main -> (Int32 result):
+				(IString path = "..\..\gen\temp\fsb.audit.xyz.txt")
+				(Sys.IO.IFileWriter f = (Sys.IO.WriteToFile path))
+				(f "xyz")
+				(Sys.IO.CloseWriter f)
+
+				(IStringBuilder sb = (NewStringBuilder 100))
+				(sb "ABC")
+				(Sys.IO.LoadAndAppendToStringBuilder sb path 1)
+				(Int32 diff = (Sys.Type.Strings.Compare sb "ABCxyz"))
+				(result = (sb.Length * 10))
+				(if (diff == 0) (result += 1))
+			)
+		)";
+
+		int32 result = FsbAudit::RunAndValidate(ss, srcCode, __ROCOCO_FUNCTION__);
+		printf("Length*10 + matched: %d\n", result);
+		validate(result == 61); // Length 6, content "ABCxyz"
+	}
+
+	// Finding 4: StripLeft with leftPos >= length zeroes the length but does not return, then subtracts leftPos again,
+	// leaving a negative length and writing a nul at buffer[-leftPos]
+	void TestFsbAuditStripLeftEverything(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using Sys.Type)
+
+			(function Main -> (Int32 result):
+				(IStringBuilder sb = (NewTokenBuilder))
+				(sb "abc")
+				(sb.StripLeft 3)
+				(result = sb.Length)
+			)
+		)";
+
+		int32 length = FsbAudit::RunAndValidate(ss, srcCode, __ROCOCO_FUNCTION__);
+		printf("sb.Length: %d\n", length);
+		validate(length == 0);
+	}
+
+	// Finding 6: NativeAppendCTime adds SafeFormat's -1 (truncation) to the length, so a builder with fewer than 25 free chars gets length - 1.
+	// After the fix an expandable builder (NewStringBuilder) grows to take the 24 char timestamp, and a fixed builder truncates
+	void TestFsbAuditAppendCTimeSmallBuilder(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using Sys.Type)
+
+			(function Main -> (Int32 result):
+				(IStringBuilder sb = (NewStringBuilder 16))
+				(Int32 nChars = (Sys.Time.AppendCTime sb))
+				(result = sb.Length)
+				(if (nChars < 0) (result -= 100)) // -101 means length -1 and nChars -1
+			)
+		)";
+
+		int32 length = FsbAudit::RunAndValidate(ss, srcCode, __ROCOCO_FUNCTION__);
+		printf("sb.Length: %d\n", length);
+		validate(length == 24); // -101 on 398cc72d1: length -1 and nChars -1
+	}
+
+	// Finding 6, fixed builder: 50 chars in a token builder leave 13 free, so the timestamp is truncated to 13 chars
+	void TestFsbAuditAppendCTimeTokenBuilderTruncates(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using Sys.Type)
+
+			(function Main -> (Int32 result):
+				(IStringBuilder sb = (NewTokenBuilder))
+				(sb "01234567890123456789012345678901234567890123456789")
+				(Int32 nChars = (Sys.Time.AppendCTime sb))
+				(result = ((sb.Length * 100) + nChars))
+			)
+		)";
+
+		int32 result = FsbAudit::RunAndValidate(ss, srcCode, __ROCOCO_FUNCTION__);
+		printf("sb.Length * 100 + nChars: %d\n", result);
+		validate(result == 6313);
+	}
+
+	// Finding 2: the append natives trust IString.Length from any implementation. A Length near INT32_MAX overflowed nextLength and defeated the truncation check.
+	// Per the policy that a malicious script may cause a heap error, the fix does not scan for the terminator: it keeps only cheap checks, so a negative length
+	// appends nothing and a huge length hits the 1GB expansion cap in 64-bit arithmetic rather than overflowing
+	namespace FsbAudit
+	{
+		cstr LiarSource(cstr lie, cstr factory, cstr mainBody, char* buffer, size_t capacity)
+		{
+			SafeFormat(buffer, capacity, R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using Sys.Type)
+
+			(class Liar (implements Sys.Type.IString) (Int32 length) (Pointer buffer))
+			(method Liar.Construct -> :
+				(IString s = "ab")
+				(this.buffer = s.Buffer)
+				(this.length = %s)
+			)
+			(method Liar.Length -> (Int32 len): (len = this.length))
+			(method Liar.Buffer -> (Pointer buffer): (buffer = this.buffer))
+			(factory EntryPoint.NewLiar Sys.Type.IString : (construct Liar))
+
+			(function Main -> (Int32 result):
+				(IStringBuilder sb = (%s))
+				(IString liar (EntryPoint.NewLiar))
+				%s
+			)
+			)", lie, factory, mainBody);
+			return buffer;
+		}
+	}
+
+	void TestFsbAuditLyingIStringLength(IPublicScriptSystem& ss)
+	{
+		char src[2048];
+		cstr srcCode = FsbAudit::LiarSource("-40", "NewParagraphBuilder", "(sb.AppendIString liar) (sb.AppendSubstring liar 0 -1) (result = sb.Length)", src, sizeof src);
+		int32 length = FsbAudit::RunAndValidate(ss, srcCode, __ROCOCO_FUNCTION__);
+		printf("sb.Length: %d\n", length);
+		validate(length == 0); // A negative length is treated as empty
+	}
+
+	void TestFsbAuditHugeIStringLengthHitsCap(IPublicScriptSystem& ss)
+	{
+		char src[2048];
+		cstr srcCode = FsbAudit::LiarSource("2147483632", "NewStringBuilder 16", R"(
+				(sb "x")
+				(result = 0)
+				(try
+					(
+						(sb.AppendIString liar)
+					)
+				catch e
+					(
+						(result = 1000)
+					)
+				)
+				(result += sb.Length))", src, sizeof src);
+		int32 result = FsbAudit::RunAndValidate(ss, srcCode, __ROCOCO_FUNCTION__);
+		printf("threw * 1000 + sb.Length: %d\n", result);
+		validate(result == 1001); // The expansion is refused, and the builder is unchanged
+	}
+
+	// Finding 7: AppendSubstring computes startPos + charsToAppend in int, which overflows, so the overspill clamp is skipped and
+	// AppendString reads from s + 2147483640
+	void TestFsbAuditAppendSubstringOverflow(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using Sys.Type)
+
+			(function Main -> (Int32 result):
+				(IStringBuilder sb = (NewTokenBuilder))
+				(sb.AppendSubstring "abc" 2147483640 20)
+				(result = sb.Length)
+			)
+		)";
+
+		EXECUTERESULT execResult;
+		int32 length = FsbAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__, execResult);
+		printf("Execution result: %d (TERMINATED=%d, SEH=%d), sb.Length: %d\n", (int)execResult, (int)EXECUTERESULT_TERMINATED, (int)EXECUTERESULT_SEH, length);
+		validate(execResult == EXECUTERESULT_TERMINATED); // With the bug the read faults and the VM returns EXECUTERESULT_SEH
+		validate(length == 0);
+	}
+
+	// Finding 8: CClassSysTypeStringBuilder/FastStringBuilder::AppendAndTruncate call strncpy_s without _TRUNCATE, so text that does not fit
+	// raises the CRT invalid parameter handler (process termination by default on MSVC) instead of truncating
+	namespace FsbAudit
+	{
+		static bool s_invalidParameterRaised = false;
+		void __cdecl OnInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t*, unsigned int, uintptr_t)
+		{
+			s_invalidParameterRaised = true;
+		}
+	}
+
+	void TestFsbAuditAppendAndTruncateTruncates(IPublicScriptSystem& ss)
+	{
+		// The string pool is created by compilation
+		Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer("(namespace EntryPoint)", -1, Vec2i{ 0,0 }, __ROCOCO_FUNCTION__);
+		Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+		ss.AddTree(tree());
+		ss.Compile();
+
+		FastStringBuilder* sb = ss.CreateAndPopulateFastStringBuilder(to_fstring("ab"), 16);
+
+		FsbAudit::s_invalidParameterRaised = false;
+#if defined(_MSC_VER) && defined(_DEBUG)
+		int oldReportMode = _CrtSetReportMode(_CRT_ASSERT, 0);
+#endif
+		_invalid_parameter_handler old = _set_invalid_parameter_handler(FsbAudit::OnInvalidParameter);
+
+		sb->AppendAndTruncate(to_fstring("0123456789012345678901234567890123456789"));
+
+		_set_invalid_parameter_handler(old);
+#if defined(_MSC_VER) && defined(_DEBUG)
+		_CrtSetReportMode(_CRT_ASSERT, oldReportMode);
+#endif
+
+		printf("Invalid parameter raised: %s, length: %d, strlen: %d\n", FsbAudit::s_invalidParameterRaised ? "yes" : "no", sb->length, (int)StringLength(sb->buffer));
+		validate(!FsbAudit::s_invalidParameterRaised);
+		validate(sb->length == 15);
+		validate(StringLength(sb->buffer) == 15);
+		validate(StartsWith(sb->buffer, "ab0123456789012"));
+	}
+
+	// Finding 9: TFastAllocator<TMemo>::alloc never records a fresh item in 'items', but records every reused one, and free() never removes it.
+	// So a memo freed, reused and freed again sits in both 'items' and 'freeItems' and clear() frees it twice when the script system is destroyed.
+	namespace FsbAudit
+	{
+		// Wraps the current sexy allocator, quarantines everything it frees, and counts frees of blocks it has already freed
+		struct DoubleFreeDetector : IAllocator
+		{
+			IAllocator& inner;
+			std::vector<void*> live;
+			std::vector<void*> quarantined;
+			int doubleFrees = 0;
+
+			DoubleFreeDetector(IAllocator& _inner) : inner(_inner) {}
+
+			static bool Remove(std::vector<void*>& v, void* p)
+			{
+				for (size_t i = 0; i < v.size(); ++i)
+				{
+					if (v[i] == p)
+					{
+						v[i] = v.back();
+						v.pop_back();
+						return true;
+					}
+				}
+				return false;
+			}
+
+			static bool Contains(const std::vector<void*>& v, void* p)
+			{
+				for (auto* q : v) if (q == p) return true;
+				return false;
+			}
+
+			void* Allocate(size_t capacity) override
+			{
+				void* p = inner.Allocate(capacity);
+				live.push_back(p);
+				return p;
+			}
+
+			void FreeData(void* data) override
+			{
+				if (data == nullptr) return;
+				if (Remove(live, data))
+				{
+					quarantined.push_back(data); // Do not release it yet, so the address cannot be reused and hide a second free
+					return;
+				}
+
+				if (Contains(quarantined, data))
+				{
+					doubleFrees++;
+					return;
+				}
+
+				inner.FreeData(data); // Allocated before the detector was installed
+			}
+
+			void* Reallocate(void* ptr, size_t capacity) override
+			{
+				void* p = inner.Reallocate(ptr, capacity);
+				if (p != ptr)
+				{
+					Remove(live, ptr);
+					live.push_back(p);
+				}
+				return p;
+			}
+
+			void AtRelease(FN_AllocatorReleaseFunction fn) override
+			{
+				inner.AtRelease(fn);
+			}
+
+			size_t EvaluateHeapSize() override
+			{
+				return inner.EvaluateHeapSize();
+			}
+
+			void ReleaseQuarantine()
+			{
+				for (auto* p : quarantined) inner.FreeData(p);
+				quarantined.clear();
+			}
+		};
+	}
+
+	void TestFsbAuditMemoReuseDoubleFree(IPublicScriptSystem& ss)
+	{
+		UNUSED(ss);
+
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using Sys.Type)
+
+			(function MakeMemo -> (Int32 len):
+				(IString s (Sys.Type.Memo "Hello"))
+				(len = s.Length)
+			)
+
+			(function Main -> (Int32 result):
+				(result = 0)
+				(result += (MakeMemo))
+				(result += (MakeMemo))
+				(result += (MakeMemo))
+			)
+		)";
+
+		IAllocator& original = Rococo::Memory::GetSexyAllocator();
+		FsbAudit::DoubleFreeDetector detector(original);
+		Rococo::Memory::SetSexyAllocator(&detector);
+
+		int32 result = 0;
+
+		try
+		{
+			ProgramInitParameters pip;
+			pip.MaxProgramBytes = 32768;
+#ifdef _DEBUG
+			pip.useDebugLibs = true;
+#else
+			pip.useDebugLibs = false;
+#endif
+			CScriptSystemProxy ssp(pip, s_logger);
+			auto& ss2 = ssp();
+			Secure(ss2);
+			result = FsbAudit::RunAndValidate(ss2, srcCode, __ROCOCO_FUNCTION__);
+			ss2.PublicProgramObject().FreeLeakedObjects();
+		} // the script system and its memo allocator are destroyed here
+		catch (...)
+		{
+			Rococo::Memory::SetSexyAllocator(&original);
+			detector.ReleaseQuarantine();
+			throw;
+		}
+
+		Rococo::Memory::SetSexyAllocator(&original);
+		int doubleFrees = detector.doubleFrees;
+		detector.ReleaseQuarantine();
+
+		printf("Memo lengths: %d, double frees at script system teardown: %d\n", result, doubleFrees);
+		validate(result == 15);
+		validate(doubleFrees == 0);
+	}
+
+	// Macro expansion builds its output with an ExpressionBuilder tree (see sys.reflection.inl: AddAtomic, AddCompound, Copy), owned by the transform
+	// the script system created for the macro instance. Destroying the script system has to free every block that tree allocated.
+	// Previously ExpressionTransform::Free deleted the transform without releasing its RootExpression, so each expanded macro leaked its whole output tree
+	namespace MacroLeak
+	{
+		// Wraps the current sexy allocator and tracks the blocks allocated through it that have not been freed
+		struct LiveBlockCounter : IAllocator
+		{
+			IAllocator& inner;
+			std::unordered_set<void*> live;
+
+			LiveBlockCounter(IAllocator& _inner) : inner(_inner) {}
+
+			void* Allocate(size_t capacity) override
+			{
+				void* p = inner.Allocate(capacity);
+				live.insert(p);
+				return p;
+			}
+
+			void FreeData(void* data) override
+			{
+				live.erase(data);
+				inner.FreeData(data);
+			}
+
+			void* Reallocate(void* ptr, size_t capacity) override
+			{
+				void* p = inner.Reallocate(ptr, capacity);
+				if (p != ptr)
+				{
+					live.erase(ptr);
+					live.insert(p);
+				}
+				return p;
+			}
+
+			void AtRelease(FN_AllocatorReleaseFunction fn) override
+			{
+				inner.AtRelease(fn);
+			}
+
+			size_t EvaluateHeapSize() override
+			{
+				return inner.EvaluateHeapSize();
+			}
+		};
+	}
+
+	namespace MacroLeak
+	{
+		const char* macroCode =
+			"(using Sys.Maths)"
+			"(using Sys.Reflection)"
+			"(macro Sys.Maths.square in out"
+			"	(Sys.ValidateSubscriptRange in.ChildCount 2 3 \"macro square supports one argument only\")"
+			"	(IExpressionBuilder lhs = out.AddCompound)"
+			"	(lhs.Copy (in.Child 1))"
+			"	(out.AddAtomic \"*\")"
+			"	(IExpressionBuilder rhs = out.AddCompound)"
+			"	(rhs.Copy (in.Child 1))"
+			")";
+
+		// Builds, runs and destroys a script system of its own, with the sexy allocator wrapped to count the blocks allocated and not yet freed. Returns the live count
+		size_t RunAndCountLiveBlocks(cstr mainCode, int32& result)
+		{
+			IAllocator& original = Rococo::Memory::GetSexyAllocator();
+			LiveBlockCounter counter(original);
+			Rococo::Memory::SetSexyAllocator(&counter);
+
+			try
+			{
+				ProgramInitParameters pip;
+				pip.MaxProgramBytes = 32768;
+#ifdef _DEBUG
+				pip.useDebugLibs = true;
+#else
+				pip.useDebugLibs = false;
+#endif
+				CScriptSystemProxy ssp(pip, s_logger);
+				auto& ss2 = ssp();
+				Secure(ss2);
+
+				Auto<ISourceCode> sc1 = ss2.SParser().ProxySourceBuffer(macroCode, -1, Vec2i{ 0,0 }, "TestMacroTransformsAreFreed_Macro");
+				Auto<ISParserTree> tree1(ss2.SParser().CreateTree(sc1()));
+
+				Auto<ISourceCode> sc2 = ss2.SParser().ProxySourceBuffer(mainCode, -1, Vec2i{ 0,0 }, "TestMacroTransformsAreFreed_Main");
+				Auto<ISParserTree> tree2(ss2.SParser().CreateTree(sc2()));
+
+				VM::IVirtualMachine& vm = StandardTestInit(ss2, tree1(), tree2());
+
+				vm.Push(0);
+				ValidateExecution(vm.Execute(VM::ExecutionFlags(false, true)));
+				result = vm.PopInt32();
+				ss2.PublicProgramObject().FreeLeakedObjects();
+			} // the script system, its parse trees and its macro transforms are destroyed here
+			catch (...)
+			{
+				Rococo::Memory::SetSexyAllocator(&original);
+				throw;
+			}
+
+			Rococo::Memory::SetSexyAllocator(&original);
+			return counter.live.size();
+		}
+	}
+
+	// Memberwise construction with compound expressions for primitive members, e.g. (Vec3 v = (a - b) (c - d) (e - f))
+	void TestMemberwiseCompoundArithmetic(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Float32 a = 7)
+				(Float32 b = 2)
+				(Float32 c = 10)
+				(Float32 d = 4)
+				(Float32 e = 1)
+				(Float32 f = 9)
+				(Vec3 v = (a - b) (c - d) (e - f))
+				(if (v.x == 5) (result += 1))
+				(if (v.y == 6) (result += 10))
+				(if (v.z == -8) (result += 100))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111);
+	}
+
+	void TestMemberwiseCompoundMixed(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Float32 a = 7)
+				(Float32 b = 2)
+				(Float32 c = 10)
+				(Vec3 v = 1.5 (a + b) (c * 2))
+				(Vec3 w = a (a * b) 3)
+				(if (v.x == 1.5) (result += 1))
+				(if (v.y == 9) (result += 10))
+				(if (v.z == 20) (result += 100))
+				(if (w.x == 7) (result += 1000))
+				(if (w.y == 14) (result += 10000))
+				(if (w.z == 3) (result += 100000))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111111);
+	}
+
+	void TestMemberwiseCompoundNested(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Float32 a = 7)
+				(Float32 b = 2)
+				(Float32 c = 10)
+				(Float32 d = 4)
+				(Float32 e = 1)
+				(Vec3 v = ((a + b) * 2) (c - (d + 1)) (e / 2))
+				(if (v.x == 18) (result += 1))
+				(if (v.y == 5) (result += 10))
+				(if (v.z == 0.5) (result += 100))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111);
+	}
+
+	void TestMemberwiseCompoundFunctionCalls(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Foo (Float32 x) -> (Float32 y): (y = (x * 2)))
+			(function Bar (Float32 x) -> (Float32 y): (y = (x + 1)))
+			(function Baz (Float32 x) -> (Float32 y): (y = (0 - x)))
+
+			(function Main -> (Int32 result):
+				(Float32 a = 3)
+				(Float32 b = 4)
+				(Float32 c = 5)
+				(Vec3 v = (Foo a) (Bar b) (Baz c))
+				(if (v.x == 6) (result += 1))
+				(if (v.y == 5) (result += 10))
+				(if (v.z == -5) (result += 100))
+				(if (a == 3) (result += 1000))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 1111);
+	}
+
+	void TestMemberwiseCompoundInt32(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Int32 i = 4)
+				(Int32 j = 10)
+				(Vec3i v = (i * 3) (j - i) ((i + j) / 2))
+				(if (v.x == 12) (result += 1))
+				(if (v.y == 6) (result += 10))
+				(if (v.z == 7) (result += 100))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111);
+	}
+
+	void TestMemberwiseCompound64Bit(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(struct Tally (Int64 count) (Float64 weight) (Int32 tag))
+
+			(function Main -> (Int32 result):
+				(Int64 n = 5)
+				(Int64 big = 1000000000)
+				(Float64 w = 3)
+				(Tally t = (n * big) (w / 4) 9)
+				(if (t.count == 5000000000) (result += 1))
+				(if (t.weight == 0.75) (result += 10))
+				(if (t.tag == 9) (result += 100))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111);
+	}
+
+	void TestMemberwiseCompoundBool(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(struct Comparison (Bool less) (Bool same) (Int32 id))
+
+			(function Main -> (Int32 result):
+				(Float32 a = 1)
+				(Float32 b = 2)
+				(Comparison c = (a < b) (a == b) 3)
+				(if c.less (result += 1))
+				(if (not c.same) (result += 10))
+				(if (c.id == 3) (result += 100))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111);
+	}
+
+	void TestMemberwiseCompoundInNestedStruct(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(struct Ray (Vec3 origin) (Vec3 direction))
+
+			(function Main -> (Int32 result):
+				(Float32 a = 7)
+				(Float32 b = 2)
+				(Float32 c = 10)
+				(Ray r = ((a - b) 0 (c * 2)) (0 (a + c) 1))
+				(if (r.origin.x == 5) (result += 1))
+				(if (r.origin.z == 20) (result += 10))
+				(if (r.direction.y == 17) (result += 100))
+				(if (r.direction.z == 1) (result += 1000))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 1111);
+	}
+
+	void TestMemberwiseCompoundStrongAngle(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(struct Cone (Degrees halfAngle) (Float32 range))
+
+			(function Main -> (Int32 result):
+				(Degrees d = 30)
+				(Float32 k = 2.5)
+				(Cone cone = (d + d) (k * 2))
+				(Float32 hv = cone.halfAngle.Value)
+				(if (hv == 60) (result += 1))
+				(if (cone.range == 5) (result += 10))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 11);
+	}
+
+	// Constructs in a loop to catch temporaries or stack slots that leak per construction
+	void TestMemberwiseCompoundInLoop(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Float32 t = 0)
+				(Float32 sum = 0)
+				(Float32 check = 0)
+				(while (t < 1000)
+					(t = (t + 1))
+					(Vec3 v = (t + 0) (t * 2) (t - 1))
+					(sum = (sum + v.x))
+					(check = (check + (v.y - v.z)))
+				)
+				(if (sum == 500500) (result += 1))
+				(if (check == 501500) (result += 10))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 11);
+	}
+
+	// Memberwise assignment to an existing struct takes the same path as construction, e.g. (v = (a - b) (a + b) 4)
+	void TestMemberwiseCompoundReassign(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Float32 a = 1)
+				(Float32 b = 2)
+				(Vec3 v = 0 0 0)
+				(v = (a - b) (a + b) 4)
+				(if (v.x == -1) (result += 1))
+				(if (v.y == 3) (result += 10))
+				(if (v.z == 4) (result += 100))
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		validate(RunEnumQualifiedTest(ss, srcCode, __FUNCTION__) == 111);
+	}
+
+	void TestMemberwiseCompoundTypeMismatchFails(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Half (Float32 x) -> (Float32 y): (y = (x / 2)))
+
+			(function Main -> (Int32 result):
+				(Float32 a = 1)
+				(Vec3i v = (Half a) 0 0)
+				(result = 1)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Function returns Float32 but expression expects Int32");
+	}
+
+	void TestMemberwiseCompoundBoolFromArithmeticFails(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(struct Comparison (Bool less) (Int32 id))
+
+			(function Main -> (Int32 result):
+				(Float32 a = 1)
+				(Float32 b = 2)
+				(Comparison c = (a + b) 1)
+				(result = 1)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Expected boolean expression");
+	}
+
+	void TestMemberwiseCompoundPointerFails(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(struct Handle (Pointer p) (Int32 id))
+
+			(function Main -> (Int32 result):
+				(Int32 a = 1)
+				(Handle h = (a + a) 1)
+				(result = 1)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Cannot initialize h.p (Pointer) from the compound expression. Expecting an expression that evaluates to Pointer");
+	}
+
+	void TestMemberwiseCompoundArityFails(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Float32 a = 1)
+				(Float32 b = 2)
+				(Vec3 v = (a - b) (b - a))
+				(result = 1)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "Expecting one element in the constructor for every member of the structure");
+	}
+
+	void TestMemberwiseCompoundUnknownFails(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(using Sys.Maths)
+
+			(function Main -> (Int32 result):
+				(Float32 a = 1)
+				(Float32 b = 2)
+				(Vec3 v = (a b a) 0 0)
+				(result = 1)
+			)
+			(namespace EntryPoint)(alias Main EntryPoint.Main)
+		)";
+
+		RunEnumQualifiedFailTest(ss, srcCode, __FUNCTION__, "The middle token b was not a known binary operator");
+	}
+
+	void TestMacroTransformsSurviveASecondCompile(IPublicScriptSystem& ss)
+	{
+		UNUSED(ss);
+
+		cstr macroUseCode =
+			"(using Sys.Maths)"
+			"(namespace EntryPoint)"
+			"   (alias Main EntryPoint.Main)"
+			"(function Main -> (Int32 result):"
+			"	(Int32 i = 7)"
+			"	(result = (#square i))"
+			"	(result += (#square result))"
+			")";
+
+		IAllocator& original = Rococo::Memory::GetSexyAllocator();
+
+		auto findSquareInstance = [](auto& self, cr_sex s) -> const ISExpression*
+		{
+			if (s.Type() == EXPRESSION_TYPE_COMPOUND)
+			{
+				if (s.NumberOfElements() > 0 && s.GetElement(0) == "#square")
+				{
+					return &s;
+				}
+
+				for (int i = 0; i < s.NumberOfElements(); ++i)
+				{
+					if (auto* found = self(self, s.GetElement(i)))
+					{
+						return found;
+					}
+				}
+			}
+			return nullptr;
+		};
+
+		auto runTwice = [&](int32& result) -> size_t
+		{
+			MacroLeak::LiveBlockCounter counter(original);
+			Rococo::Memory::SetSexyAllocator(&counter);
+
+			try
+			{
+				ProgramInitParameters pip;
+				pip.MaxProgramBytes = 32768;
+#ifdef _DEBUG
+				pip.useDebugLibs = true;
+#else
+				pip.useDebugLibs = false;
+#endif
+				CScriptSystemProxy ssp(pip, s_logger);
+				auto& ss2 = ssp();
+				Secure(ss2);
+
+				Auto<ISourceCode> sc1 = ss2.SParser().ProxySourceBuffer(MacroLeak::macroCode, -1, Vec2i{ 0,0 }, "TestMacroTransformsSurviveASecondCompile_Macro");
+				Auto<ISParserTree> tree1(ss2.SParser().CreateTree(sc1()));
+
+				Auto<ISourceCode> sc2 = ss2.SParser().ProxySourceBuffer(macroUseCode, -1, Vec2i{ 0,0 }, "TestMacroTransformsSurviveASecondCompile_Main");
+				Auto<ISParserTree> tree2(ss2.SParser().CreateTree(sc2()));
+
+				ss2.AddTree(tree1());
+				ss2.Compile();
+				ss2.AddTree(tree2());
+				ss2.PartialCompile();
+
+				const INamespace* ns = ss2.PublicProgramObject().GetRootNamespace().FindSubspace("EntryPoint");
+				validate(ns != NULL);
+				validate(SetProgramAndEntryPoint(ss2.PublicProgramObject(), *ns, "Main"));
+
+				VM::IVirtualMachine& vm = ss2.PublicProgramObject().VirtualMachine();
+				vm.Push(0);
+				ValidateExecution(vm.Execute(VM::ExecutionFlags(false, true)));
+				result = vm.PopInt32();
+
+				const ISExpression* squareInstance = findSquareInstance(findSquareInstance, tree2().Root());
+				validate(squareInstance != nullptr);
+
+				// BeginPartialCompilation calls Clear(). The #square instance is the same expression,
+				// and must be free to receive a new transform. If stale transforms are left in the container,
+				// this throws "Transform for expression already exists".
+				ss2.BeginPartialCompilation(nullptr);
+				auto& iss = static_cast<IScriptSystem&>(ss2);
+				ISExpressionBuilder* rebuilt = iss.CreateMacroTransform(*squareInstance);
+				validate(rebuilt != nullptr);
+				rebuilt->AddAtomic("i");
+
+				ss2.PublicProgramObject().FreeLeakedObjects();
+			} // the script system, its parse trees and its macro transforms are destroyed here
+			catch (...)
+			{
+				Rococo::Memory::SetSexyAllocator(&original);
+				throw;
+			}
+
+			Rococo::Memory::SetSexyAllocator(&original);
+			return counter.live.size();
+		};
+
+		// The first script system of the process makes some one-off allocations that outlive it, so run a throwaway one first
+		int32 warmUpResult = 0;
+		runTwice(warmUpResult);
+
+		int32 result = 0;
+		size_t liveBlocks = runTwice(result);
+		printf("Second transform after Clear: result %d, blocks still live after script system teardown: %llu\n", result, (unsigned long long) liveBlocks);
+
+		validate(warmUpResult == 49 + 49 * 49);
+		validate(result == 49 + 49 * 49);
+		validate(liveBlocks == 0);
+	}
+
+	void TestMacroTransformsAreFreedWithScriptSystem(IPublicScriptSystem& ss)
+	{
+		UNUSED(ss);
+
+		cstr macroUseCode =
+			"(using Sys.Maths)"
+			"(namespace EntryPoint)"
+			"   (alias Main EntryPoint.Main)"
+			"(function Main -> (Int32 result):"
+			"	(Int32 i = 7)"
+			"	(result = (#square i))"
+			"	(result += (#square result))"
+			")";
+
+		// The first script system of the process makes some one-off allocations that outlive it, so run a throwaway one first
+		int32 warmUpResult = 0;
+		MacroLeak::RunAndCountLiveBlocks(macroUseCode, warmUpResult);
+
+		int32 result = 0;
+		size_t liveBlocks = MacroLeak::RunAndCountLiveBlocks(macroUseCode, result);
+		printf("Macro result: %d, blocks still live after script system teardown: %llu\n", result, (unsigned long long) liveBlocks);
+
+		validate(warmUpResult == 49 + 49 * 49);
+		validate(result == 49 + 49 * 49);
+		validate(liveBlocks == 0);
+	}
+
+	// Finding 10: the numeric appends format into rep[32] / rep[64]. A width over 31 (allowed up to 255) makes SafeFormat return -1 and the append silently does nothing,
+	// even when ThrowIfAppendWouldTruncate is set
+	void TestFsbAuditWideFormatAppendsNothing(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using Sys.Type)
+
+			(function Main -> (Int32 result):
+				(IStringBuilder sb = (NewParagraphBuilder))
+				(sb.SetFormat 0 40 false true)
+				(sb.AppendInt32 7)
+				(result = sb.Length)
+			)
+		)";
+
+		int32 length = FsbAudit::RunAndValidate(ss, srcCode, __ROCOCO_FUNCTION__);
+		printf("sb.Length: %d\n", length);
+		validate(length == 40);
+	}
+
+	// Finding 11: StringFindRight clamps a negative leftPos to 0 in an if/else-if chain whose final else holds the search, so a negative leftPos never searches
+	void TestFsbAuditFindRightNegativeLeft(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using Sys.Type)
+
+			(function Main -> (Int32 result):
+				(result = (Sys.Type.Strings.FindRightWithCase "1245BILL6789" -1 11 "BILL"))
+			)
+		)";
+
+		int32 pos = FsbAudit::RunAndValidate(ss, srcCode, __ROCOCO_FUNCTION__);
+		printf("FindRight position: %d\n", pos);
+		validate(pos == 4);
+	}
+
+	// Finding 1, pooled expandable case: NewStringBuilder 64 takes a pooled header, grows onto a heap buffer, and must go back to the 64 list with its inline buffer restored
+	void TestFsbAuditPooledExpandableRecycled(IPublicScriptSystem& ss)
+	{
+		FsbAudit::AddProbe(ss);
+
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using Sys.Type)
+
+			(function GrowAndDrop -> (Int32 capacity):
+				(IStringBuilder a = (NewStringBuilder 64))
+				(for (Int32 i = 0)(i < 10)(i += 1)
+					(a "0123456789")
+				)
+				(Int32 flags)
+				(FsbAudit.Probe a -> flags capacity)
+				(if (a.Length != 100) (capacity = -1))
+			)
+
+			(function Main -> (Int32 result):
+				(Int32 grownCapacity = (GrowAndDrop))
+				(IStringBuilder t = (NewTokenBuilder))
+				(for (Int32 i = 0)(i < 10)(i += 1)
+					(t "0123456789")
+				)
+				(Int32 flags)
+				(Int32 capacity)
+				(FsbAudit.Probe t -> flags capacity)
+				(result = 0)
+				(if (grownCapacity > 100) (result += 1))
+				(if (flags == 4) (result += 10)) // Pool64 only: not expandable, no throw flag
+				(if (capacity == 64) (result += 100))
+				(if (t.Length == 63) (result += 1000))
+			)
+		)";
+
+		int32 result = FsbAudit::RunAndValidate(ss, srcCode, __ROCOCO_FUNCTION__);
+		printf("Checks passed: %d\n", result);
+		validate(result == 1111);
+	}
+
+	// Finding 12: Replace with the builder itself as the replacement text. The old in-place algorithm read the replacement while overwriting it
+	void TestFsbAuditReplaceSelfAliased(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using Sys.Type)
+
+			(function Main -> (Int32 result):
+				(IStringBuilder sb = (NewStringBuilder 64))
+				(sb "a-a")
+				(sb.Replace 0 "a" sb)
+				(Int32 diff = (Sys.Type.Strings.Compare sb "a-a-a-a"))
+				(result = sb.Length)
+				(if (diff != 0) (result = -1))
+			)
+		)";
+
+		int32 result = FsbAudit::RunAndValidate(ss, srcCode, __ROCOCO_FUNCTION__);
+		printf("sb.Length: %d\n", result);
+		validate(result == 7); // Each of the two a's in "a-a" becomes "a-a"
+	}
+
+	// Finding 12: a Replace that does not fit a fixed builder throws and leaves the builder as it was, rather than half replaced
+	void TestFsbAuditReplaceFixedIsAtomic(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using Sys.Type)
+
+			(function Main -> (Int32 result):
+				(IStringBuilder sb = (NewTokenBuilder))
+				(sb "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") // 40 chars
+				(result = 0)
+				(try
+					(
+						(sb.Replace 0 "a" "bb")
+					)
+				catch e
+					(
+						(result = 1000)
+					)
+				)
+				(Int32 diff = (Sys.Type.Strings.Compare sb "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+				(result += sb.Length)
+				(if (diff != 0) (result = -1))
+			)
+		)";
+
+		int32 result = FsbAudit::RunAndValidate(ss, srcCode, __ROCOCO_FUNCTION__);
+		printf("threw * 1000 + sb.Length: %d\n", result);
+		validate(result == 1040);
+	}
+
+	// Replace on an expandable builder grows it
+	void TestFsbAuditReplaceExpands(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using Sys.Type)
+
+			(function Main -> (Int32 result):
+				(IStringBuilder sb = (NewStringBuilder 8))
+				(sb "a.b.c")
+				(sb.Replace 0 "." "<--->")
+				(Int32 diff = (Sys.Type.Strings.Compare sb "a<--->b<--->c"))
+				(result = sb.Length)
+				(if (diff != 0) (result = -1))
+			)
+		)";
+
+		int32 result = FsbAudit::RunAndValidate(ss, srcCode, __ROCOCO_FUNCTION__);
+		printf("sb.Length: %d\n", result);
+		validate(result == 13);
+	}
+
+	// Low severity: AppendChar truncated values above 255 to a char. They are now ignored, as 0 is
+	void TestFsbAuditAppendCharOutOfRange(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using Sys.Type)
+
+			(function Main -> (Int32 result):
+				(IStringBuilder sb = (NewTokenBuilder))
+				(sb.AppendChar 256)
+				(sb.AppendChar 65)
+				(sb.AppendChar 0)
+				(sb.AppendChar -1)
+				(result = sb.Length)
+			)
+		)";
+
+		int32 result = FsbAudit::RunAndValidate(ss, srcCode, __ROCOCO_FUNCTION__);
+		printf("sb.Length: %d\n", result);
+		validate(result == 1);
+	}
+
+	// Low severity: SetLength beyond the current length wrote to output 0 of a method that has no outputs. It is now a no-op
+	void TestFsbAuditSetLengthLongerIsNoOp(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using Sys.Type)
+
+			(function Main -> (Int32 result):
+				(Int32 sentinel = 77)
+				(IStringBuilder sb = (NewTokenBuilder))
+				(sb "abc")
+				(sb.SetLength 10)
+				(result = ((sb.Length * 100) + sentinel))
+			)
+		)";
+
+		int32 result = FsbAudit::RunAndValidate(ss, srcCode, __ROCOCO_FUNCTION__);
+		printf("sb.Length * 100 + sentinel: %d\n", result);
+		validate(result == 377);
+	}
+
+	// Low severity: MakeSysSlashes called ToSysPath on the whole buffer once per char. One pass gives the same result
+	void TestFsbAuditMakeSysSlashes(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using Sys.Type)
+
+			(function Main -> (Int32 result):
+				(IStringBuilder sb = (NewTokenBuilder))
+				(sb "a/b/c")
+				(Sys.Type.Strings.MakeSysSlashes sb)
+				(result = (Sys.Type.Strings.FindLeftWithCase sb 0 "/"))
+				(if (result == -1) (result = sb.Length))
+			)
+		)";
+
+		int32 result = FsbAudit::RunAndValidate(ss, srcCode, __ROCOCO_FUNCTION__);
+		printf("Position of / or length: %d\n", result);
+		validate(result == 5); // No forward slashes remain
+	}
+
+	// Finding 9: ExpandStringBuilder set the new capacity before allocating, so a failed allocation left a builder claiming capacity it did not have.
+	// The allocator below fails one request size, which the doubling of a 17 char builder reaches at 17 * 512 bytes
+	namespace FsbAudit
+	{
+		struct FailingAllocator : IAllocator
+		{
+			IAllocator& inner;
+			size_t failSize;
+			int failures = 0;
+
+			FailingAllocator(IAllocator& _inner, size_t _failSize) : inner(_inner), failSize(_failSize) {}
+
+			void* Allocate(size_t capacity) override
+			{
+				if (capacity == failSize)
+				{
+					failures++;
+					return nullptr; // As the default sexy allocator does when malloc fails
+				}
+				return inner.Allocate(capacity);
+			}
+
+			void FreeData(void* data) override { inner.FreeData(data); }
+			void* Reallocate(void* ptr, size_t capacity) override { return inner.Reallocate(ptr, capacity); }
+			void AtRelease(FN_AllocatorReleaseFunction fn) override { inner.AtRelease(fn); }
+			size_t EvaluateHeapSize() override { return inner.EvaluateHeapSize(); }
+		};
+	}
+
+	void TestFsbAuditExpansionFailureLeavesBuilderIntact(IPublicScriptSystem& ss)
+	{
+		UNUSED(ss);
+
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using Sys.Type)
+
+			(function Main -> (Int32 result):
+				(IStringBuilder sb = (NewStringBuilder 17))
+				(sb "x")
+				(result = 0)
+				(try
+					(
+						(for (Int32 i = 0)(i < 20)(i += 1)
+							(sb.AppendIString sb) // Doubles the length each time
+						)
+					)
+				catch e
+					(
+						(result = 1000000)
+					)
+				)
+				(Int32 flags)
+				(Int32 capacity)
+				(FsbAudit.Probe sb -> flags capacity)
+				(result += (capacity * 100))
+				(Int32 pos = (Sys.Type.Strings.FindLeftWithCase sb 0 "y"))
+				(if (pos == -1) (result += 1))
+				(result += (sb.Length - 4096))
+			)
+		)";
+
+		IAllocator& original = Rococo::Memory::GetSexyAllocator();
+		FsbAudit::FailingAllocator failing(original, 17 * 512);
+		Rococo::Memory::SetSexyAllocator(&failing);
+
+		int32 result = 0;
+
+		try
+		{
+			ProgramInitParameters pip;
+			pip.MaxProgramBytes = 32768;
+#ifdef _DEBUG
+			pip.useDebugLibs = true;
+#else
+			pip.useDebugLibs = false;
+#endif
+			CScriptSystemProxy ssp(pip, s_logger);
+			auto& ss2 = ssp();
+			Secure(ss2);
+			FsbAudit::AddProbe(ss2);
+			result = FsbAudit::RunAndValidate(ss2, srcCode, __ROCOCO_FUNCTION__);
+		}
+		catch (...)
+		{
+			Rococo::Memory::SetSexyAllocator(&original);
+			throw;
+		}
+
+		Rococo::Memory::SetSexyAllocator(&original);
+
+		printf("Result: %d, failed allocations: %d\n", result, failing.failures);
+		validate(failing.failures >= 1);
+		validate(result == 1000000 + 4352 * 100 + 1); // Threw; capacity still 17 * 256 = 4352; length 4096 of x's, unchanged
+	}
+
+	void RunFsbAuditTests()
+	{
+		TEST3(TestFsbAuditExpandedBuilderRecycledAsTokenBuilder);
+		TEST(TestFsbAuditRecycledBuilderKeepsThrowFlag);
+		TEST3(TestFsbAuditLoadAndAppendAppends);
+		TEST(TestFsbAuditStripLeftEverything);
+		TEST(TestFsbAuditAppendCTimeSmallBuilder);
+		TEST(TestFsbAuditAppendCTimeTokenBuilderTruncates);
+		TEST(TestFsbAuditLyingIStringLength);
+		TEST(TestFsbAuditHugeIStringLengthHitsCap);
+		TEST(TestFsbAuditAppendSubstringOverflow);
+		TEST(TestFsbAuditAppendAndTruncateTruncates);
+		TEST(TestFsbAuditMemoReuseDoubleFree);
+		TEST(TestFsbAuditWideFormatAppendsNothing);
+		TEST(TestFsbAuditFindRightNegativeLeft);
+		TEST(TestFsbAuditPooledExpandableRecycled);
+		TEST(TestFsbAuditReplaceSelfAliased);
+		TEST(TestFsbAuditReplaceFixedIsAtomic);
+		TEST(TestFsbAuditReplaceExpands);
+		TEST(TestFsbAuditAppendCharOutOfRange);
+		TEST(TestFsbAuditSetLengthLongerIsNoOp);
+		TEST(TestFsbAuditMakeSysSlashes);
+		TEST(TestFsbAuditExpansionFailureLeavesBuilderIntact);
+	}
+
+	// Closure audit (D6 and parentSF). Each test notes the finding it demonstrates, or that it pins behaviour found sound.
+	namespace ClosureAudit
+	{
+		struct Outcome
+		{
+			bool rejected = false; // The compiler or the VM reported an exception (a compile error, or a script exception)
+			EXECUTERESULT execResult = EXECUTERESULT_TERMINATED;
+			int32 result = -1000;
+			HString message;
+		};
+
+		// Runs (function Main -> (Int32 result): ...) and reports the outcome rather than validating it, so a test can accept a compile error as a valid outcome
+		Outcome Run(IPublicScriptSystem& ss, cstr srcCode, cstr name)
+		{
+			Outcome outcome;
+
+			Auto<ISourceCode> sc = ss.SParser().ProxySourceBuffer(srcCode, -1, Vec2i{ 0,0 }, name);
+			Auto<ISParserTree> tree(ss.SParser().CreateTree(sc()));
+
+			try
+			{
+				VM::IVirtualMachine& vm = StandardTestInit(ss, tree());
+				vm.Push(-1000); // Allocate stack space for the int32 result
+				outcome.execResult = vm.Execute(VM::ExecutionFlags(false, true));
+				outcome.result = vm.PopInt32();
+			}
+			catch (ParseException& ex)
+			{
+				outcome.rejected = true;
+				outcome.execResult = EXECUTERESULT_THROWN;
+				outcome.message = ex.Message();
+			}
+			catch (IException& ex)
+			{
+				outcome.rejected = true;
+				outcome.execResult = EXECUTERESULT_THROWN;
+				outcome.message = ex.Message();
+			}
+
+			ParseException logged;
+			while (s_logger.TryGetNextException(logged))
+			{
+				outcome.rejected = true;
+				if (outcome.message.length() == 0)
+				{
+					outcome.message = logged.Message();
+				}
+			}
+
+			printf("[closure-audit] %s: execResult %d, result %d, rejected %s %s\n", name, (int)outcome.execResult, outcome.result, outcome.rejected ? "yes" : "no", outcome.message.c_str());
+			return outcome;
+		}
+
+		bool IsRejectedAtCompileTime(const Outcome& outcome)
+		{
+			return outcome.rejected && outcome.execResult == EXECUTERESULT_THROWN;
+		}
+
+		bool IsCorrectValue(const Outcome& outcome, int32 expected)
+		{
+			return !outcome.rejected && outcome.execResult == EXECUTERESULT_TERMINATED && outcome.result == expected;
+		}
+	}
+
+	// Finding 1: CodeBuilder::TryGetVariableByName sets codeReferencesParentsSF only for a plain parent name. A dotted name (m.a, this.id, f.parentSF) found in the
+	// parent sets IsParentValue but not codeReferencesParentsSF, so End() does not raise "required access to the parent's stackframe" and the closure can be
+	// returned through an output. The caller then runs it against MakeClosure's dead stack frame. TestReturnClosureWithVariableFail shows the plain-name case is rejected.
+	void TestClosureAuditReturnedClosureCapturesStructMember(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+
+			(struct Magic (Int32 a)(Int32 b))
+			(archetype EntryPoint.VoidToInt -> (Int32 y))
+
+			(function MakeClosure -> (VoidToInt result):
+				(Magic m = 4 5)
+				(result = (closure -> (Int32 y): (y = (m.a * 7))))
+			)
+
+			(function Overwrite (Int32 a)(Int32 b) -> (Int32 sum):
+				(Int32 x = 1000)
+				(Int32 z = 2000)
+				(sum = (x + z))
+			)
+
+			(function Main -> (Int32 result):
+				(VoidToInt f = (MakeClosure))
+				(Int32 junk = (Overwrite 1 2))
+				(result = (f))
+			)
+		)";
+
+		auto outcome = ClosureAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsRejectedAtCompileTime(outcome));
+	}
+
+	// Finding 2: the dotted branch of CodeBuilder::TryGetVariableByName asks the parent's builder with the MemberDef overload, which itself recurses to the grandparent.
+	// So m.a in g, a closure inside closure f, resolves to Main's m, but g only has f's stack frame in D6. g reads f's frame at Main's offset for m (f's local 'pad').
+	// A plain name (see TestClosureAuditNestedClosureGrandparentPlainName) only looks one level up and is rejected. Either outcome is acceptable here, the wrong value is not.
+	void TestClosureAuditNestedClosureGrandparentMember(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+
+			(struct Magic (Int32 a)(Int32 b))
+			(archetype EntryPoint.VoidToInt -> (Int32 y))
+
+			(function Main -> (Int32 result):
+				(Magic m = 5 6)
+				(VoidToInt f =
+					(closure -> (Int32 y):
+						(Int32 pad = 1000)
+						(Int32 pad2 = 2000)
+						(VoidToInt g = (closure -> (Int32 z): (z = m.a)))
+						(y = (g))
+					)
+				)
+				(result = (f))
+			)
+		)";
+
+		auto outcome = ClosureAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__);
+		// Chosen fix: a dotted name whose head belongs to a function more than one level up is a compile error with a clear message
+		validate(ClosureAudit::IsRejectedAtCompileTime(outcome) && strstr(outcome.message.c_str(), "more than one level up") != nullptr);
+	}
+
+	// Sound (pins current behaviour): a plain grandparent name is not found, since the plain-name branch only searches the immediate parent's own variables.
+	// A fix that makes nested lookups work (by chaining parentSF) must give 5.
+	void TestClosureAuditNestedClosureGrandparentPlainName(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+
+			(archetype EntryPoint.VoidToInt -> (Int32 y))
+
+			(function Main -> (Int32 result):
+				(Int32 a = 5)
+				(VoidToInt f =
+					(closure -> (Int32 y):
+						(Int32 pad = 1000)
+						(VoidToInt g = (closure -> (Int32 z): (z = a)))
+						(y = (g))
+					)
+				)
+				(result = (f))
+			)
+		)";
+
+		auto outcome = ClosureAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsRejectedAtCompileTime(outcome) || ClosureAudit::IsCorrectValue(outcome, 5));
+	}
+
+	// Finding 3: (append sb e) loads the enum value with AssignVariableToRegister(name, D6). For a captured e, UseStackFrameFor swaps SF and D6, the load overwrites D6
+	// (which holds the closure's own SF during the swap), and RestoreStackFrameFor then swaps the enum value into SF. Every later access in the closure uses a bad SF.
+	void TestClosureAuditAppendCapturedEnum(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(strong Day (Int32))
+			(alias Day Sys.Type.Day)
+			(enum Sys.Type.Day
+				(Monday 1)
+				Tuesday
+				Wednesday
+			)
+
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+
+			(archetype EntryPoint.VoidToInt -> (Int32 y))
+
+			(function Main -> (Int32 result):
+				(Day d = .Wednesday)
+				(VoidToInt f =
+					(closure -> (Int32 y):
+						(Sys.Type.IStringBuilder sb = (Sys.Type.NewStringBuilder 64))
+						(append sb d)
+						(y = sb.Length)
+					)
+				)
+				(result = (f))
+			)
+		)";
+
+		auto outcome = ClosureAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsCorrectValue(outcome, 9)); // "Wednesday"
+	}
+
+	// Finding 4: CompileAsInlinedItemDirectAndReturnValue wraps AssignVariableToRegister in its own UseStackFrameFor/RestoreStackFrameFor for an IString member of a
+	// struct. For a captured struct the inner UseStackFrameFor reloads D6 while SF already points at the parent frame, so it reads a wrong 'parentSF' and swaps it in.
+	// The outer restore then leaves SF wrong for the rest of the closure.
+	void TestClosureAuditInlinedLengthOfCapturedStringMember(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+
+			(struct GameObject (IString name))
+			(archetype EntryPoint.VoidToInt -> (Int32 y))
+
+			(function Main -> (Int32 result):
+				(GameObject obj = "hello")
+				(VoidToInt f =
+					(closure -> (Int32 y):
+						(Int32 local = 40)
+						(y = obj.name.Length)
+						(y = (y + local))
+					)
+				)
+				(result = (f))
+			)
+		)";
+
+		auto outcome = ClosureAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsCorrectValue(outcome, 45));
+	}
+
+	// Finding 5: CompilePopOutputToVariable copies an interface (derivative) output with AppendCopyPointer, which writes SF[target offset] without UseStackFrameFor.
+	// For a captured target, (GetName -> s) writes into the closure's own frame at the parent's offset for s, and the parent's s is left unchanged.
+	void TestClosureAuditCapturedInterfaceAsCallOutput(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+
+			(archetype EntryPoint.VoidToInt -> (Int32 y))
+
+			(function GetName -> (IString name):
+				(name = "Geoff")
+			)
+
+			(function Main -> (Int32 result):
+				(IString s = "ab")
+				(VoidToInt f =
+					(closure -> (Int32 y):
+						(GetName -> s)
+						(y = 0)
+					)
+				)
+				(f)
+				(result = s.Length)
+			)
+		)";
+
+		auto outcome = ClosureAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsCorrectValue(outcome, 5));
+	}
+
+	// Finding 6: the plain-name branch of CodeBuilder::TryGetVariableByName zeroes offsetCorrection after the parent lookup, so a captured plain 'this' loses the
+	// method's -thisOffset correction (the method receives an interface pointer, not the instance). Converting it to an interface inside the closure also uses the
+	// closure's GetThisOffset(), which is 0. The direct method shows the same statement is fine outside a closure. The dotted form (this.id) is unaffected.
+	void TestClosureAuditCapturedPlainThis(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+
+			(class Dog (defines Sys.IDog)
+				(Int32 id)
+			)
+
+			(archetype Sys.VoidToVoid -> )
+
+			(method Dog.Construct : (this.id = 4))
+
+			(method Dog.Id -> (Int32 id):
+				(id = this.id)
+			)
+
+			(method Dog.BarkDirect -> (Int32 result):
+				(Sys.IDog dog = this)
+				(result = dog.Id)
+			)
+
+			(method Dog.Bark -> (Int32 result):
+				(Sys.VoidToVoid f =
+					(closure -> :
+						(Sys.IDog dog = this)
+						(result = dog.Id)
+					)
+				)
+				(f)
+			)
+
+			(factory Sys.NewDog Sys.IDog : (construct Dog))
+
+			(function Main -> (Int32 result):
+				(Sys.IDog rover (Sys.NewDog))
+				(Int32 direct = rover.BarkDirect)
+				(Int32 viaClosure = rover.Bark)
+				(result = ((direct * 100) + viaClosure))
+			)
+		)";
+
+		auto outcome = ClosureAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsCorrectValue(outcome, 404));
+	}
+
+	// Finding 6 (argument form): passing a captured plain 'this' to a function that takes the interface uses CodeBuilder::PushVariableRef, which subtracts
+	// GetThisOffset() of the current builder. Inside a closure that is 0 rather than the method's offset, so the callee receives a misaligned interface pointer.
+	void TestClosureAuditCapturedThisAsArgument(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+
+			(class Dog (defines Sys.IDog)
+				(Int32 id)
+			)
+
+			(archetype Sys.VoidToVoid -> )
+
+			(method Dog.Construct : (this.id = 7))
+
+			(method Dog.Id -> (Int32 id):
+				(id = this.id)
+			)
+
+			(function GetIdOf (Sys.IDog dog) -> (Int32 id):
+				(id = dog.Id)
+			)
+
+			(method Dog.Bark -> (Int32 result):
+				(Sys.VoidToVoid f =
+					(closure -> :
+						(result = (GetIdOf this))
+					)
+				)
+				(f)
+			)
+
+			(factory Sys.NewDog Sys.IDog : (construct Dog))
+
+			(function Main -> (Int32 result):
+				(Sys.IDog rover (Sys.NewDog))
+				(Int32 direct = (GetIdOf rover))
+				(Int32 viaClosure = rover.Bark)
+				(result = ((direct * 100) + viaClosure))
+			)
+		)";
+
+		auto outcome = ClosureAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsCorrectValue(outcome, 707));
+	}
+
+	namespace ClosureAuditNatives
+	{
+		char lastDispatchError[512] = { 0 }; // The message of the C++ exception DispatchTwoInputs saw, as the VM converts it to a script exception
+
+		// (Sys.ClosureAudit.DispatchNoInputs (Sys.Type.VoidToVoid f)->) calls f back from native code through IPublicScriptSystem::DispatchToSexyClosure
+		void DispatchNoInputs(NativeCallEnvironment& nce)
+		{
+			ArchetypeCallback callback;
+			ReadInput(0, callback, nce);
+			nce.ss.DispatchToSexyClosure(nullptr, callback);
+		}
+
+		// (Sys.ClosureAudit.DispatchTwoInputs (Sys.Type.Strings.ForEachSubstring f)->) passes a 16-byte buffer for a two-input archetype, a shape DispatchToSexyClosure cannot lay out
+		void DispatchTwoInputs(NativeCallEnvironment& nce)
+		{
+			ArchetypeCallback callback;
+			ReadInput(0, callback, nce);
+
+			struct
+			{
+				void* sb;
+				int64 index;
+			} args { nullptr, 3 };
+
+			try
+			{
+				nce.ss.DispatchToSexyClosure(&args, callback);
+			}
+			catch (IException& ex)
+			{
+				SafeFormat(lastDispatchError, sizeof(lastDispatchError), "%s", ex.Message());
+				throw;
+			}
+		}
+
+		void Register(IPublicScriptSystem& ss)
+		{
+			const INamespace& ns = ss.AddNativeNamespace("Sys.ClosureAudit");
+			ss.AddNativeCall(ns, DispatchNoInputs, nullptr, "DispatchNoInputs (Sys.Type.VoidToVoid f)->", __FILE__, __LINE__, false, 0);
+			ss.AddNativeCall(ns, DispatchTwoInputs, nullptr, "DispatchTwoInputs (Sys.Type.Strings.ForEachSubstring f)->", __FILE__, __LINE__, false, 0);
+		}
+	}
+
+	// Sound (pins current behaviour): a no-input closure dispatched from native code finds its parentSF and writes the captured variable
+	void TestClosureAuditNativeDispatchNoInputs(IPublicScriptSystem& ss)
+	{
+		ClosureAuditNatives::Register(ss);
+
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+
+			(function Main -> (Int32 result):
+				(Int32 x = 1)
+				(Sys.ClosureAudit.DispatchNoInputs (closure -> : (x = 42)))
+				(result = x)
+			)
+		)";
+
+		auto outcome = ClosureAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsCorrectValue(outcome, 42));
+	}
+
+	// Minor item: DispatchToSexyClosure pushes {id, parentSF} and one argument pointer, which matches the closure's frame layout only for 0 inputs, or 1 pointer-sized
+	// input, and no outputs. Any other archetype reads parentSF and its inputs from the wrong slots. It must be refused with a clear error rather than run.
+	void TestClosureAuditNativeDispatchUnsupportedShape(IPublicScriptSystem& ss)
+	{
+		ClosureAuditNatives::Register(ss);
+		ClosureAuditNatives::lastDispatchError[0] = 0;
+
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+			(using Sys.Type)
+
+			(function Main -> (Int32 result):
+				(Int32 x = 1)
+				(Sys.Type.Strings.ForEachSubstring f = (closure (IStringBuilder sb)(Int32 index) -> : (x = index)))
+				(Sys.ClosureAudit.DispatchTwoInputs f)
+				(result = x)
+			)
+		)";
+
+		auto outcome = ClosureAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__);
+		printf("[closure-audit] dispatch error: %s\n", ClosureAuditNatives::lastDispatchError);
+		validate(outcome.execResult == EXECUTERESULT_THROWN);
+		validate(strstr(ClosureAuditNatives::lastDispatchError, "DispatchToSexyClosure") != nullptr);
+	}
+
+	// Sound (pins current behaviour): a closure parameter called from an inner closure, which then reads its own parent's local. Calling f loads D6 with Main's frame,
+	// so reading k afterwards depends on UseStackFrameFor reloading D6 from the hidden parentSF slot, which it does on every access.
+	void TestClosureAuditClosureParamCalledFromInnerClosure(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+
+			(archetype EntryPoint.VoidToInt -> (Int32 y))
+
+			(function Eval (closure VoidToInt f) -> (Int32 value):
+				(Int32 k = 300)
+				(VoidToInt g =
+					(closure -> (Int32 y):
+						(Int32 v = (f))
+						(y = (v + k))
+						(y = (y + (f)))
+						(y = (y + k))
+					)
+				)
+				(value = (g))
+			)
+
+			(function Main -> (Int32 result):
+				(Int32 i = 20)
+				(VoidToInt f = (closure -> (Int32 y): (y = i)))
+				(result = (Eval f))
+			)
+		)";
+
+		auto outcome = ClosureAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsCorrectValue(outcome, 640));
+	}
+
+	// Sound (pins current behaviour): AssignClosureParentSFtoD6 finds the hidden parentSF just past the deepest argument. Two outputs and mixed 4 and 8 byte inputs.
+	void TestClosureAuditMultiArgOffsets(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+
+			(archetype EntryPoint.Mix (Int32 a)(Int64 b)(Float64 c) -> (Int32 p)(Int64 q))
+
+			(function Main -> (Int32 result):
+				(Int32 base = 1000)
+				(Int64 big = 7)
+				(Mix f =
+					(closure (Int32 a)(Int64 b)(Float64 c) -> (Int32 p)(Int64 q):
+						(p = (a + base))
+						(q = (b + big))
+					)
+				)
+				(Int32 p)
+				(Int64 q)
+				(f 5 30 2.5 -> p q)
+				(Int64 q2 = (q * 10000))
+				(Int32 qi = 0)
+				(if (q2 == 370000) (qi = 1))
+				(result = (p + qi))
+			)
+		)";
+
+		auto outcome = ClosureAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsCorrectValue(outcome, 1006));
+	}
+
+	// Sound (pins current behaviour): a script exception thrown inside a closure is caught in the parent. CatchException walks the frame chain from the closure's SF,
+	// so the parent's SF is restored, and calling the closure again still finds the parent's frame.
+	void TestClosureAuditThrowFromClosureCaughtInParent(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+			(using Sys.Type)
+
+			(archetype EntryPoint.IntToInt (Int32 x) -> (Int32 y))
+
+			(function Main -> (Int32 result):
+				(Int32 base = 100)
+				(IntToInt f =
+					(closure (Int32 x) -> (Int32 y):
+						(if (x == 0) (Sys.Throw 0 "zero"))
+						(y = (base + x))
+					)
+				)
+				(result = 0)
+				(try
+					(
+						(result = (f 0))
+					)
+				catch e
+					(
+						(result = 7)
+					)
+				)
+				(result = (result + (f 5)))
+				(result = (result + base))
+			)
+		)";
+
+		auto outcome = ClosureAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsCorrectValue(outcome, 212));
+	}
+
+	void RunClosureAuditTests()
+	{
+		TEST(TestClosureAuditReturnedClosureCapturesStructMember);
+		TEST(TestClosureAuditNestedClosureGrandparentMember);
+		TEST(TestClosureAuditNestedClosureGrandparentPlainName);
+		TEST(TestClosureAuditAppendCapturedEnum);
+		TEST(TestClosureAuditInlinedLengthOfCapturedStringMember);
+		TEST(TestClosureAuditCapturedInterfaceAsCallOutput);
+		TEST(TestClosureAuditCapturedPlainThis);
+		TEST(TestClosureAuditCapturedThisAsArgument);
+		TEST(TestClosureAuditNativeDispatchNoInputs);
+		TEST(TestClosureAuditNativeDispatchUnsupportedShape);
+		TEST(TestClosureAuditClosureParamCalledFromInnerClosure);
+		TEST(TestClosureAuditMultiArgOffsets);
+		TEST(TestClosureAuditThrowFromClosureCaughtInParent);
+	}
+
+	namespace ClosureLifetime
+	{
+		// Script classes call (Sys.ClosureAudit.NoteDestruct this.id) in their destructor, so a test can see which objects were released and how often
+		int32 destroyedMask = 0;
+		int32 destroyedCount = 0;
+
+		void NoteDestruct(NativeCallEnvironment& nce)
+		{
+			int32 id;
+			ReadInput(0, id, nce);
+			destroyedMask |= (1 << id);
+			destroyedCount++;
+		}
+
+		void DestroyedMask(NativeCallEnvironment& nce)
+		{
+			WriteOutput(0, destroyedMask, nce);
+		}
+
+		void Register(IPublicScriptSystem& ss)
+		{
+			destroyedMask = 0;
+			destroyedCount = 0;
+			const INamespace& ns = ss.AddNativeNamespace("Sys.ClosureAudit");
+			ss.AddNativeCall(ns, NoteDestruct, nullptr, "NoteDestruct (Int32 id)->", __FILE__, __LINE__, false, 0);
+			ss.AddNativeCall(ns, DestroyedMask, nullptr, "DestroyedMask -> (Int32 mask)", __FILE__, __LINE__, false, 0);
+		}
+
+		// A refcounted Dog whose destructor reports its id, and MakeDog, which returns a new Dog through an interface output
+		cstr DogPreamble = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+
+			(interface EntryPoint.IDog (Id -> (Int32 id)))
+			(class Dog (implements EntryPoint.IDog) (Int32 id))
+			(method Dog.Construct (Int32 id): (this.id = id))
+			(method Dog.Id -> (Int32 id): (id = this.id))
+			(method Dog.Destruct -> : (Sys.ClosureAudit.NoteDestruct this.id))
+			(factory EntryPoint.NewDog EntryPoint.IDog (Int32 id) : (construct Dog id))
+
+			(function MakeDog (Int32 id) -> (EntryPoint.IDog dog):
+				(EntryPoint.IDog newDog (EntryPoint.NewDog id))
+				(dog = newDog)
+			)
+
+			(archetype EntryPoint.VoidToVoid -> )
+		)";
+
+		ClosureAudit::Outcome RunWithDogs(IPublicScriptSystem& ss, cstr mainCode, cstr name)
+		{
+			Register(ss);
+
+			char srcCode[4096];
+			SafeFormat(srcCode, sizeof(srcCode), "%s%s", DogPreamble, mainCode);
+			auto outcome = ClosureAudit::Run(ss, srcCode, name);
+			printf("[closure-audit] %s: destroyed mask %d, destroyed count %d\n", name, destroyedMask, destroyedCount);
+			return outcome;
+		}
+	}
+
+	// Leak: (MakeDog 2 -> d) with a local interface d overwrote d without releasing the Dog it held, so Dog 1 was never destroyed.
+	// (d = (MakeDog 2)) releases the old object first. Dog 1 must be destroyed by the time Main reads the mask, and each Dog exactly once by exit
+	void TestClosureAuditLocalOutputReleasesReplacedObject(IPublicScriptSystem& ss)
+	{
+		cstr mainCode = R"(
+			(function Main -> (Int32 result):
+				(EntryPoint.IDog d (EntryPoint.NewDog 1))
+				(MakeDog 2 -> d)
+				(Int32 mask = (Sys.ClosureAudit.DestroyedMask))
+				(Int32 id = d.Id)
+				(result = ((mask * 100) + id))
+			)
+		)";
+
+		auto outcome = ClosureLifetime::RunWithDogs(ss, mainCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsCorrectValue(outcome, 202)); // Dog 1 released (mask 2) and d is Dog 2
+		validate(ClosureLifetime::destroyedMask == 6 && ClosureLifetime::destroyedCount == 2); // Both released, once each
+	}
+
+	// Guard for F5: the same output popped into a captured d releases the replaced Dog once, and the new Dog survives until the parent exits
+	void TestClosureAuditCapturedOutputReleasesReplacedObject(IPublicScriptSystem& ss)
+	{
+		cstr mainCode = R"(
+			(function Main -> (Int32 result):
+				(EntryPoint.IDog d (EntryPoint.NewDog 1))
+				(EntryPoint.VoidToVoid f = (closure -> : (MakeDog 2 -> d)))
+				(f)
+				(Int32 mask = (Sys.ClosureAudit.DestroyedMask))
+				(Int32 id = d.Id)
+				(result = ((mask * 100) + id))
+			)
+		)";
+
+		auto outcome = ClosureLifetime::RunWithDogs(ss, mainCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsCorrectValue(outcome, 202));
+		validate(ClosureLifetime::destroyedMask == 6 && ClosureLifetime::destroyedCount == 2);
+	}
+
+	// Guard: assigning a function result to a captured interface (d = (MakeDog 2)) inside a closure releases the replaced Dog once
+	void TestClosureAuditCapturedAssignmentReleasesReplacedObject(IPublicScriptSystem& ss)
+	{
+		cstr mainCode = R"(
+			(function Main -> (Int32 result):
+				(EntryPoint.IDog d (EntryPoint.NewDog 1))
+				(EntryPoint.VoidToVoid f = (closure -> : (d = (MakeDog 2))))
+				(f)
+				(Int32 mask = (Sys.ClosureAudit.DestroyedMask))
+				(Int32 id = d.Id)
+				(result = ((mask * 100) + id))
+			)
+		)";
+
+		auto outcome = ClosureLifetime::RunWithDogs(ss, mainCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsCorrectValue(outcome, 202));
+		validate(ClosureLifetime::destroyedMask == 6 && ClosureLifetime::destroyedCount == 2);
+	}
+
+	// A script exception thrown in a closure that holds its own interface local is caught in the parent. Unwinding releases the closure's Dog 2,
+	// leaves the parent's Dog 1 alive (its frame is intact), and each Dog is released exactly once by exit
+	void TestClosureAuditThrowReleasesClosureLocalsOnly(IPublicScriptSystem& ss)
+	{
+		cstr mainCode = R"(
+			(function Main -> (Int32 result):
+				(EntryPoint.IDog keeper (EntryPoint.NewDog 1))
+				(Int32 caught = 0)
+				(EntryPoint.VoidToVoid f =
+					(closure -> :
+						(EntryPoint.IDog temp (EntryPoint.NewDog 2))
+						(Sys.Throw 7 "boom")
+					)
+				)
+				(try
+					(
+						(f)
+					)
+				catch ex
+					(
+						(caught = 1)
+					)
+				)
+				(Int32 mask = (Sys.ClosureAudit.DestroyedMask))
+				(Int32 id = keeper.Id)
+				(result = ((mask * 1000) + (caught * 100) + id))
+			)
+		)";
+
+		auto outcome = ClosureLifetime::RunWithDogs(ss, mainCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsCorrectValue(outcome, 4101)); // Dog 2 released (mask 4), caught, keeper still Dog 1
+		validate(ClosureLifetime::destroyedMask == 6 && ClosureLifetime::destroyedCount == 2);
+	}
+
+	// Item 1: a closure inside a method of a class's second interface (IB) makes virtual calls on the captured 'this' to a method of each interface.
+	// AppendVirtualCallAssembly calls a captured instance through the interface pointer the method received, without selecting the target interface
+	void TestClosureAuditCapturedThisSecondInterfaceCalls(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+
+			(interface EntryPoint.IA (A -> (Int32 x)))
+			(interface EntryPoint.IB (B -> (Int32 x)) (B2 -> (Int32 x)))
+			(class Cat (implements EntryPoint.IA)(implements EntryPoint.IB) (Int32 id))
+			(method Cat.Construct (Int32 id): (this.id = id))
+			(method Cat.A -> (Int32 x): (x = (this.id * 10)))
+			(method Cat.B2 -> (Int32 x): (x = (this.id * 100)))
+
+			(archetype EntryPoint.VoidToInt -> (Int32 y))
+
+			(method Cat.B -> (Int32 x):
+				(Int32 directA = this.A)
+				(Int32 directB2 = this.B2)
+				(EntryPoint.VoidToInt f =
+					(closure -> (Int32 y):
+						(Int32 a = this.A)
+						(Int32 b2 = this.B2)
+						(y = (a + b2))
+					)
+				)
+				(Int32 viaClosure = (f))
+				(x = (((directA + directB2) * 1000) + viaClosure))
+			)
+
+			(factory EntryPoint.NewCat EntryPoint.IB (Int32 id) : (construct Cat id))
+
+			(function Main -> (Int32 result):
+				(EntryPoint.IB b (EntryPoint.NewCat 3))
+				(result = b.B)
+			)
+		)";
+
+		auto outcome = ClosureAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsCorrectValue(outcome, 330330));
+	}
+
+	// Item 1, conversion form: inside the same IB method's closure, the captured 'this' is converted to IA and to IB, and each is called
+	void TestClosureAuditCapturedThisSecondInterfaceConversions(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+
+			(interface EntryPoint.IA (A -> (Int32 x)))
+			(interface EntryPoint.IB (B -> (Int32 x)) (B2 -> (Int32 x)))
+			(class Cat (implements EntryPoint.IA)(implements EntryPoint.IB) (Int32 id))
+			(method Cat.Construct (Int32 id): (this.id = id))
+			(method Cat.A -> (Int32 x): (x = (this.id * 10)))
+			(method Cat.B2 -> (Int32 x): (x = (this.id * 100)))
+
+			(archetype EntryPoint.VoidToInt -> (Int32 y))
+
+			(method Cat.B -> (Int32 x):
+				(EntryPoint.IA directA = this)
+				(EntryPoint.IB directB = this)
+				(Int32 direct = (directA.A + directB.B2))
+				(EntryPoint.VoidToInt f =
+					(closure -> (Int32 y):
+						(EntryPoint.IA asA = this)
+						(EntryPoint.IB asB = this)
+						(Int32 a = asA.A)
+						(Int32 b2 = asB.B2)
+						(y = (a + b2))
+					)
+				)
+				(Int32 viaClosure = (f))
+				(x = ((direct * 1000) + viaClosure))
+			)
+
+			(factory EntryPoint.NewCat EntryPoint.IB (Int32 id) : (construct Cat id))
+
+			(function Main -> (Int32 result):
+				(EntryPoint.IB b (EntryPoint.NewCat 3))
+				(result = b.B)
+			)
+		)";
+
+		auto outcome = ClosureAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsCorrectValue(outcome, 330330));
+	}
+
+	// A closure calls itself through the parent's closure variable (via its captured parentSF) ten levels deep, each level updating a captured total
+	void TestClosureAuditClosureRecursesThroughOwnVariable(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+
+			(archetype EntryPoint.Visitor (Int32 depth) -> )
+
+			(function Main -> (Int32 result):
+				(Int32 sum = 0)
+				(EntryPoint.Visitor v =
+					(closure (Int32 depth) -> :
+						(sum = (sum + depth))
+						(if (depth > 1)
+							(v (depth - 1))
+						)
+					)
+				)
+				(v 10)
+				(result = sum)
+			)
+		)";
+
+		auto outcome = ClosureAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsCorrectValue(outcome, 55));
+	}
+
+	// Closures defined inside foreach and for bodies capture the loop variables (the foreach element is a reference variable) and are called each pass
+	void TestClosureAuditClosuresCaptureLoopVariables(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+
+			(archetype EntryPoint.VoidToVoid -> )
+
+			(function Main -> (Int32 result):
+				(array Int32 a 4)
+				(a.Push 1)
+				(a.Push 2)
+				(a.Push 3)
+				(a.Push 4)
+				(Int32 total = 0)
+				(foreach x # a
+					(EntryPoint.VoidToVoid f = (closure -> : (total = (total + (x * 10)))))
+					(f)
+				)
+				(for (Int32 i = 0)(i < 3)(i += 1)
+					(EntryPoint.VoidToVoid g = (closure -> : (total = (total + i))))
+					(g)
+				)
+				(result = total)
+			)
+		)";
+
+		auto outcome = ClosureAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsCorrectValue(outcome, 103));
+	}
+
+	// A closure that updates members of a captured struct is passed through two functions (each with its own locals) before it is called
+	void TestClosureAuditClosurePassedThroughTwoLevels(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+
+			(archetype EntryPoint.IntToInt (Int32 x) -> (Int32 y))
+			(struct Acc (Int32 total)(Int32 calls))
+
+			(function Level2 (Int32 n)(EntryPoint.IntToInt f) -> (Int32 r):
+				(Int32 pad2 = 77)
+				(r = (f n))
+			)
+
+			(function Level1 (Int32 n)(EntryPoint.IntToInt f) -> (Int32 r):
+				(Int32 pad1 = 99)
+				(r = (Level2 (n + 1) f))
+			)
+
+			(function Main -> (Int32 result):
+				(Acc acc = 0 0)
+				(EntryPoint.IntToInt f =
+					(closure (Int32 x) -> (Int32 y):
+						(acc.total = (acc.total + x))
+						(acc.calls = (acc.calls + 1))
+						(y = (x * 2))
+					)
+				)
+				(Int32 r = (Level1 5 f))
+				(result = ((r * 100) + (acc.total * 10) + acc.calls))
+			)
+		)";
+
+		auto outcome = ClosureAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsCorrectValue(outcome, 1261));
+	}
+
+	// A call made inside a closure pops two outputs straight into captured parent variables
+	void TestClosureAuditTwoOutputsIntoCapturedVariables(IPublicScriptSystem& ss)
+	{
+		cstr srcCode = R"(
+			(namespace EntryPoint)
+			(alias Main EntryPoint.Main)
+			(using EntryPoint)
+
+			(archetype EntryPoint.VoidToVoid -> )
+
+			(function DivMod (Int32 a)(Int32 b) -> (Int32 q)(Int32 r):
+				(q = (a / b))
+				(r = (a - (q * b)))
+			)
+
+			(function Main -> (Int32 result):
+				(Int32 q = 0)
+				(Int32 r = 0)
+				(EntryPoint.VoidToVoid f = (closure -> : (DivMod 47 5 -> q r)))
+				(f)
+				(result = ((q * 100) + r))
+			)
+		)";
+
+		auto outcome = ClosureAudit::Run(ss, srcCode, __ROCOCO_FUNCTION__);
+		validate(ClosureAudit::IsCorrectValue(outcome, 902));
+	}
+
+	void RunClosureFollowupTests()
+	{
+		TEST(TestClosureAuditCapturedThisSecondInterfaceCalls);
+		TEST(TestClosureAuditCapturedThisSecondInterfaceConversions);
+		TEST(TestClosureAuditLocalOutputReleasesReplacedObject);
+		TEST(TestClosureAuditCapturedOutputReleasesReplacedObject);
+		TEST(TestClosureAuditCapturedAssignmentReleasesReplacedObject);
+		TEST(TestClosureAuditThrowReleasesClosureLocalsOnly);
+		TEST(TestClosureAuditClosureRecursesThroughOwnVariable);
+		TEST(TestClosureAuditClosuresCaptureLoopVariables);
+		TEST(TestClosureAuditClosurePassedThroughTwoLevels);
+		TEST(TestClosureAuditTwoOutputsIntoCapturedVariables);
+	}
+
 	void RunPositiveSuccesses()
 	{
 		validate(true);
 
+		// Own their script systems and the allocator that counts live blocks, so keep them first in the order
+		TEST(TestMacroTransformsSurviveASecondCompile);
+		TEST(TestMacroTransformsAreFreedWithScriptSystem);
+
+		// Memberwise construction with compound expressions, e.g. (Vec3 v = (a - b) (c - d) (e - f))
+		TEST(TestMemberwiseCompoundArithmetic);
+		TEST(TestMemberwiseCompoundMixed);
+		TEST(TestMemberwiseCompoundNested);
+		TEST(TestMemberwiseCompoundFunctionCalls);
+		TEST(TestMemberwiseCompoundInt32);
+		TEST(TestMemberwiseCompound64Bit);
+		TEST(TestMemberwiseCompoundBool);
+		TEST(TestMemberwiseCompoundInNestedStruct);
+		TEST(TestMemberwiseCompoundStrongAngle);
+		TEST(TestMemberwiseCompoundInLoop);
+		TEST(TestMemberwiseCompoundReassign);
+		TEST(TestMemberwiseCompoundTypeMismatchFails);
+		TEST(TestMemberwiseCompoundBoolFromArithmeticFails);
+		TEST(TestMemberwiseCompoundPointerFails);
+		TEST(TestMemberwiseCompoundArityFails);
+		TEST(TestMemberwiseCompoundUnknownFails);
+
+		// Sys.Maths.Degrees and Radians as strong Float32s
+		TEST(TestStrongAngles);
+		TEST(TestStrongAnglesRadiansToDegreesParamFails);
+		TEST(TestStrongAnglesFloatToDegreesParamFails);
+		TEST(TestStrongAnglesRadiansToDegreesAssignFails);
+		TEST(TestStrongAnglesDegreesToFloatAssignFails);
+
+
+		TEST3(TestConsoleOutput);
 		TEST(TestNativeHandle);
 
 		TEST(TestTypenames);
@@ -18769,6 +27113,16 @@ R"(
 		TEST(TestConstructor);
 		TEST(TestAssignDerivatives);
 		TEST(TestBitwiseOr);
+		TEST(TestBitwiseOrInt64VarLiteral);
+		TEST(TestBitwiseOrLiteralFold);
+		TEST(TestBitwiseOrVariables);
+		TEST(TestBitwiseOrNegative);
+		TEST(TestBitwiseOrNested);
+		TEST(TestBitwiseOrFloat32LiteralRejected);
+		TEST(TestBitwiseOrFloat32VarRejected);
+		TEST(TestBitwiseOrFloat64LiteralRejected);
+		TEST(TestBitwiseOrFloat64VarRejected);
+		TEST(TestBitwiseOrAssignAndArg);
 		TEST(TestOperatorOverload2);
 		TEST(TestStructWithVec4f);
 		TEST(TestBooleanVarCompare);
@@ -18995,6 +27349,7 @@ R"(
 
 		TEST(TestRaw);
 		TEST(TestPartialCompiles);
+		TEST(TestPartialCompileSentinelSkipsHashCheck);
 		TEST3(TestConsoleOutput2);
 
 		TEST(TestMacroSiblings);
@@ -19043,6 +27398,18 @@ R"(
 
 		TEST(TestEssentialInterface);
 		TEST2(TestCoroutine1);
+		TEST2(TestCoroutineCompleteOne);
+		TEST2(TestCoroutineCompleteLastWhileDormant);
+		TEST2(TestCoroutineReleaseAllThenContinue);
+		TEST2(TestCoroutineThrowInRun);
+		TEST2(TestCoroutineReleaseDormantNoLeak);
+		TEST2(TestCoroutineAddDuringRun);
+		TEST2(TestCoroutineReleaseSelfDuringRun);
+		TEST2(TestCoroutineReleaseAllDuringRun);
+		TEST2(TestCoroutineNestedContinue);
+		TEST2(TestCoroutineYieldZero);
+		TEST2(TestCoroutineStackOverflow);
+		TEST(TestVMStackOverflow);
 		TEST3(TestTopLevelMacro2);
 		TEST(TestCPPCallback);
 		TEST(TestRock);
@@ -19050,10 +27417,195 @@ R"(
 		TEST(TestConstants);
 		TEST(TestConstants2);
 		TEST(TestConstants3);
+		TEST(TestConstants4);
+		TEST(TestConstants5);
+		TEST(TestConstants6);
+		TEST(TestConstants7);
+		TEST(TestConstants8);
+		TEST(TestConstants9);
+		TEST(TestConstantsCompoundEnum);
+		TEST(TestConstantsCompoundEnumMember);
+		TEST(TestConstantsCompoundEnumArg);
+		TEST(TestEnumQualified);
+		TEST(TestEnumQualifiedNamespace);
+		TEST(TestEnumQualifiedCompound);
+		TEST(TestEnumQualifiedMember);
+		TEST(TestEnumQualifiedArg);
+		TEST(TestEnumQualifiedCompare);
+		TEST(TestEnumQualifiedArray);
+		TEST(TestEnumQualifiedList);
+		TEST(TestEnumQualifiedMap);
+		TEST(TestEnumQualifiedUnknownValue);
+		TEST(TestEnumQualifiedWrongType);
+		TEST(TestEnumQualifiedToInt32);
+		TEST(TestEnumQualifiedUnknownType);
+		TEST(TestEnumQualifiedBadSyntax);
+		TEST(TestEnumQualifiedArithmetic);
+		TEST(TestEnumQualifiedAsFunction);
+		TEST(TestEnumOrInit);
+		TEST(TestEnumOrAssign);
+		TEST(TestEnumOrMember);
+		TEST(TestEnumOrArg);
+		TEST(TestEnumOrReturn);
+		TEST(TestEnumOrCompare);
+		TEST(TestEnumOrInt64);
+		TEST(TestEnumOrMixedConstants);
+		TEST(TestEnumOrMixedVariables);
+		TEST(TestEnumOrIntLiteral);
+		TEST(TestEnumOrIntVariable);
+		TEST(TestEnumOrIntoInt32);
+		TEST(TestEnumOrIntoInt64);
+		TEST(TestEnumOrInt64IntoInt64);
+		TEST(TestEnumOrInt64IntoInt32);
+		TEST(TestEnumOrUnqualifiedIntoInt32);
+		TEST(TestEnumOrFloat);
+		TEST(TestEnumOrFloatEnum);
+		TEST(TestEnumOrOtherOperators);
+		TEST(TestEnumOrOtherOperatorsVariable);
+		TEST(TestDeltaOrInt32);
+		TEST(TestDeltaClearInt32);
+		TEST(TestDeltaInt32SignBit);
+		TEST(TestDeltaInt64);
+		TEST(TestDeltaOrEnum);
+		TEST(TestDeltaClearEnum);
+		TEST(TestDeltaEnumRoundTrip);
+		TEST(TestEnumConstantExponentLikeName);
+		TEST(TestDeltaOrFloatRejected);
+		TEST(TestDeltaClearFloatRejected);
+		TEST(TestDeltaOrEnumIntRejected);
+		TEST(TestDeltaOrEnumOtherTypeRejected);
+		TEST(TestDeltaClearEnumOtherTypeRejected);
+		TEST(TestDeltaAddEnumRejected);
+		TEST(TestStrongMathFloat);
+		TEST(TestStrongMathInt);
+		TEST(TestStrongMathExpressions);
+		TEST(TestStrongFlagsInt);
+		TEST(TestStrongFlagsFloatRejected);
+		TEST(TestEnumFlagTestDot);
+		TEST(TestEnumFlagTestQualified);
+		TEST(TestEnumFlagTestInt32);
+		TEST(TestEnumFlagTestInt64);
+		TEST(TestEnumFlagTestMember);
+		TEST(TestEnumFlagTestLogic);
+		TEST(TestEnumFlagTestMultiBit);
+		TEST(TestEnumFlagTestDelta);
+		TEST(TestEnumFlagTestWhile);
+		TEST(TestEnumFlagTestUnknownKey);
+		TEST(TestEnumFlagTestOtherEnum);
+		TEST(TestEnumFlagTestInt64VarInt32Enum);
+		TEST(TestEnumFlagTestInt32VarInt64Enum);
+		TEST(TestEnumFlagTestFloatVar);
+		TEST(TestEnumFlagTestNonEnumStrong);
+		TEST(TestEnumFlagTestIntDot);
+		TEST(TestEnumFlagTestLiteral);
+		TEST(TestEnumToIntInit);
+		TEST(TestEnumToIntAssign);
+		TEST(TestEnumToIntMember);
+		TEST(TestEnumToIntArg);
+		TEST(TestEnumToIntWiden);
+		TEST(TestEnumToInt64);
+		TEST(TestEnumToIntNarrow);
+		TEST(TestEnumToIntFloat);
+		TEST(TestEnumToIntUnqualified);
+		TEST(TestEnumToIntArgUnqualified);
+		TEST(TestEnumToOtherEnum);
+		TEST(TestEnumTernaryDot);
+		TEST(TestEnumTernaryQualified);
+		TEST(TestEnumTernaryVariables);
+		TEST(TestEnumTernaryContexts);
+		TEST(TestEnumTernaryOr);
+		TEST(TestEnumTernaryToInt);
+		TEST(TestEnumTernaryOtherEnum);
+		TEST(TestEnumTernaryLiteral);
+		TEST(TestEnumTernaryIntVariable);
+		TEST(TestEnumTernaryUnqualifiedToInt);
+		TEST(TestEnumArrayShorthandDot);
+		TEST(TestEnumArrayShorthandQualified);
+		TEST(TestEnumArrayShorthandWrongEnum);
+		TEST(TestArrayShorthandSetInt32);
+		TEST(TestEnumAppendNamed);
+		TEST(TestEnumAppendAllValues);
+		TEST(TestEnumAppendNoName);
+		TEST(TestEnumAppendSignBit);
+		TEST(TestEnumAppendInt64);
+		TEST(TestEnumAppendField);
+		TEST(TestEnumAppendToExisting);
+		TEST(TestEnumAppendBuilderParameter);
+		TEST(TestEnumAppendNullBuilderThrows);
+		TEST(TestEnumAppendPlainStrongRejected);
+		TEST(TestEnumAppendJoulesRejected);
+		TEST(TestEnumAppendIntRejected);
+		TEST(TestEnumAppendFloatRejected);
+		TEST(TestEnumAppendUnknownRejected);
+		TEST(TestEnumAppendConstantRejected);
+		TEST(TestEnumAppendIStringTargetRejected);
+		TEST(TestEnumAppendIntTargetRejected);
+		TEST(TestEnumAppendUnknownTargetRejected);
+		TEST(TestEnumAppendMissingOperandRejected);
+		TEST(TestEnumAppendTooManyOperandsRejected);
+		TEST(TestEnumAppendCompoundOperandRejected);
+		TEST(TestEnumToStringRemoved);
+		TEST(TestEnumFromStringRoundTrip);
+		TEST(TestEnumFromStringLiteral);
+		TEST(TestEnumFromStringVariable);
+		TEST(TestEnumFromStringBuilder);
+		TEST(TestEnumFromStringField);
+		TEST(TestEnumFromStringNoMatchUnchanged);
+		TEST(TestEnumFromStringDeclarationNoMatch);
+		TEST(TestEnumFromStringCaseSensitive);
+		TEST(TestEnumFromStringEmptyAndNull);
+		TEST(TestEnumFromStringInt64);
+		TEST(TestEnumFromStringIntTargetRejected);
+		TEST(TestEnumFromStringIntDeclarationRejected);
+		TEST(TestEnumFromStringJoulesRejected);
+		TEST(TestEnumFromStringNonBoolRejected);
+		TEST(TestEnumFromStringUnknownBoolRejected);
+		TEST(TestEnumFromStringNonStringRejected);
+		TEST(TestEnumFromStringUnknownStringRejected);
+		TEST(TestEnumFromStringSubexpressionRejected);
+		TEST(TestEnumFromStringArgumentRejected);
+		TEST(TestEnumFromStringStandaloneRejected);
+		TEST(TestEnumFromStringMissingArrowRejected);
+		TEST(TestEnumFromStringMissingBoolRejected);
+		TEST(TestEnumFromStringNoArrowNoBoolRejected);
+		TEST(TestEnumFromStringDeclarationNoBoolRejected);
+		TEST(TestEnumFlagsDeclaration);
+		TEST(TestEnumFlagsSequential);
+		TEST(TestEnumFlagsMultiBit);
+		TEST(TestEnumFlagsPlainEnumDuplicatesStillAllowed);
+		TEST(TestEnumIsFlaggedFlags);
+		TEST(TestEnumIsFlaggedEnum);
+		TEST(TestEnumIsFlaggedField);
+		TEST(TestEnumFlagsAppendList);
+		TEST(TestEnumFlagsAppendInt64);
+		TEST(TestEnumFlaggerEnumAppend);
+		TEST(TestEnumFlagsFromStringLiteral);
+		TEST(TestEnumFlagsFromStringZeroName);
+		TEST(TestEnumFlagsFromStringInt64);
+		TEST(TestEnumFlagsFromStringLongList);
+		TEST(TestEnumFlagsFromStringLongToken);
+		TEST(TestEnumFlagsFromStringRoundTrip);
+		TEST(TestEnumCaseDistinctNamesAllowed);
+		TEST(TestForEachEnumNested);
+		TEST(TestForEachEnumBreak);
+		TEST(TestForEachEnumContinue);
 
 		TEST(TestEnumByCPP);
 
 		TEST(TestFactoryReturnEmpty);
+
+		TEST(TestStructureAssignToAtomicCallReturn);
+		TEST(TestStructureAssignToAtomicCallReturn2);
+		TEST(TestStructureAssignToAtomicMethodCallReturn);
+		TEST(TestStructureAssignToAtomicMethodCallReturn2);
+		TEST(TestStructureAssignToCompoundMethodCallReturn);
+		TEST(TestStructureAssignToCompoundMethodCallReturn2);
+		TEST(TestStructureAssignToSingleArgumentCompoundCallReturn);
+		TEST(TestStructureAssignToSingleArgumentCompoundCallReturn2);
+
+		RunFsbAuditTests(); // FastStringBuilder audit and fixes
+		RunClosureAuditTests(); // Closure / D6 / parentSF audit
+		RunClosureFollowupTests(); // Closure follow-up: 2nd interface this, releases, loops, recursion
 	}
 
 	void RunPositiveFailures()
@@ -19129,8 +27681,8 @@ int main(int argc, char* argv[])
 	AutoFree<IAllocatorSupervisor> sexyAllocator = CreateBlockAllocator(5120, 0, "script-test");
 	SetSexyAllocator(sexyAllocator);
 
-//	Rococo::OS::SetBreakPoints(Rococo::OS::Flags::BreakFlag_All);
-	Rococo::OS::SetBreakPoints(Rococo::OS::Flags::BreakFlag_None);
+	Rococo::OS::SetBreakPoints(Rococo::OS::Flags::BreakFlag_All);
+//	Rococo::OS::SetBreakPoints(Rococo::OS::Flags::BreakFlag_None);
 
 //	_CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF | _CRTDBG_CHECK_ALWAYS_DF);
 

@@ -10,6 +10,7 @@
 #include <rococo.target.h>
 #include <Windows.h>
 #include <rococo.mplat.h>
+#include <rococo.mplat.startup.h>
 
 namespace Rococo
 {
@@ -32,4 +33,8 @@ namespace Rococo
    */
    int M_Platorm_Win64_Main(HINSTANCE hInstance, IAppFactory& factory, cstr title, HICON hLarge, HICON hSmall);
    int M_Platorm_Win64_MainDirect(HINSTANCE hInstance, IDirectAppFactory& factory, cstr title, HICON hLarge, HICON hSmall);
+
+   // As above, with startup options, such as the selection of the null renderer. See rococo.mplat.startup.h
+   int M_Platorm_Win64_MainEx(HINSTANCE hInstance, IAppFactory& factory, cstr title, HICON hLarge, HICON hSmall, const MPlatStartupOptions& options);
+   int M_Platorm_Win64_MainDirectEx(HINSTANCE hInstance, IDirectAppFactory& factory, cstr title, HICON hLarge, HICON hSmall, const MPlatStartupOptions& options);
 }

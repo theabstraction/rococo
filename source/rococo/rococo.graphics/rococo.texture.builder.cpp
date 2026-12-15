@@ -3,9 +3,8 @@
 #include <rococo.textures.h>
 #include <rococo.imaging.h>
 
-#include <unordered_map>
+#include <rococo.hashtable.h>
 #include <vector>
-#include <string>
 #include <algorithm>
 
 #include <rococo.strings.h>
@@ -16,13 +15,41 @@ namespace
 {
     using namespace Rococo;
     using namespace Rococo::Strings;
+    using namespace Rococo::Graphics;
     using namespace Rococo::Graphics::Textures;
 
-    struct BitmapLocationImpl
+    struct SpriteImpl: ISprite
     {
-        GuiRect uv;
-        Vec2i span;
-        int32 index;
+        GuiRect uv = { 0,0,0,0 };
+        Vec2i span = { 0,0 };
+        int32 index = -1;
+        cstr name = nullptr;
+        IdSprite id;
+
+        cstr Name() const override
+        {
+            return name;
+        }
+
+        int TextureIndex() const override
+        {
+            return index;
+        }
+
+        GuiRect TxUV() const override
+        {
+            return uv;
+        }
+
+        Vec2i Span() const override
+        {
+            return span;
+        }
+
+        Rococo::Graphics::IdSprite Id() const override
+        {
+            return id;
+        }
     };
 
     struct GridCell
@@ -113,15 +140,15 @@ namespace
         }
     };
 
-    void PutBitmapInCell(Grid& g, int32 index, Vec2i pos, BitmapLocationImpl& loc)
+    void PutBitmapInCell(Grid& g, int32 index, Vec2i pos, SpriteImpl& sprite)
     {
         auto& row = g[pos.y];
         auto& cell = row.cells[pos.x];
 
         cell.occupied = true;
-        cell.usedSpan = loc.span;
-        loc.uv = { cell.left, row.top, cell.left + loc.span.x, row.top + loc.span.y };
-        loc.index = index;
+        cell.usedSpan = sprite.span;
+        sprite.uv = { cell.left, row.top, cell.left + sprite.span.x, row.top + sprite.span.y };
+        sprite.index = index;
 
     }
 
@@ -188,7 +215,10 @@ namespace
         ICompressedResourceLoader& loader;
         IBitmapArray& textureArray;
 
-        std::unordered_map<std::string, BitmapLocationImpl>  mapNameToLoc;
+        int newBitmaps = 0;
+
+        stringmap<SpriteImpl*> nameToSprite;
+        std::vector<SpriteImpl*> idToSprite;
 
         struct TextureSpec
         {
@@ -203,6 +233,14 @@ namespace
 
         }
 
+        virtual ~TextureArrayBuilder()
+        {
+            for (auto& i : nameToSprite)
+            {
+                delete i.second;
+            }
+        }
+        
         void Free() override
         {
             Clear();
@@ -211,37 +249,52 @@ namespace
 
         void AddBitmap(cstr name) override
         {
-            if (textureArray.TextureCount() != 0)
+            auto i = nameToSprite.insert(name, nullptr);
+            if (i.second)
             {
-                Throw(0, "Cannot add %s to the bitmap arrays - they have already been computed", name);
-            }
-            auto i = mapNameToLoc.find(name);
-            if (i == mapNameToLoc.end())
-            {
-                i = mapNameToLoc.insert(std::make_pair(std::string(name), BitmapLocationImpl{ GuiRect {0,0,0,0}, {0,0},0 })).first;
+                newBitmaps++;
+                i.first->second = new SpriteImpl();
+                i.first->second->name = i.first->first;
+
+                idToSprite.push_back(i.first->second);
+
+                // Here we define the mapping of SpriteId to sprite* starts at id 1.
+                i.first->second->id.value = (int32)idToSprite.size();
             }
         }
 
-        bool TryGetBitmapLocation(cstr name, BitmapLocation& location) override
+        ISprite* FindBitmap(cstr name) const override
         {
             if (name == nullptr)
             {
-                Throw(0, "TextureArrayBuilder::TryGetBitmapLocation(name, location): name was null");
+                Throw(0, "FindBitmap: name was null");
             }
 
-            auto i = mapNameToLoc.find(name);
-            if (i == mapNameToLoc.end())
+            auto i = nameToSprite.find(name);
+            if (i == nameToSprite.end())
             {
-                location = BitmapLocation{ { 0,0,0,0 }, -1, {0,0} };
-                return false;
+                return nullptr;
             }
             else
             {
-                location.textureIndex = i->second.index;
-                location.txUV = i->second.uv;
-                location.pixelSpan = Dequantize(i->second.span);
-                return true;
+                return i->second;
             }
+        }
+
+        ISprite* FindBitmapById(IdSprite id) const override
+        {
+            if (!id)
+            {
+                return nullptr;
+            }
+
+            size_t zeroIndex = (size_t)(id.value - 1);
+            if (zeroIndex >= idToSprite.size())
+            {
+                Throw(0, "FindBitmapById: Invalid sprite id %d", id.value);
+            }
+
+            return idToSprite[zeroIndex];
         }
 
         int32 EvaluateRequiredTextureSpan(int32 minWidth, IEventCallback<BitmapUpdate>* onUpdate)
@@ -287,25 +340,23 @@ namespace
                 }
             } onLoad;
 
-
             onLoad.maxWidth = textureArray.MaxWidth();
 
             Vec2i maxSpan = { 0,0 };
 
-            auto i = mapNameToLoc.begin();
-            while (i != mapNameToLoc.end())
+            for(auto& i: nameToSprite)
             {
                 onLoad.span = { 0,0 };
-                onLoad.name = i->first.c_str();
+                onLoad.name = i.first;
 
                 try
                 {
-                    loader.Load(i->first.c_str(), onLoad);
+                    loader.Load(i.first, onLoad);
 
                     if (onUpdate)
                     {
                         BitmapUpdate bu;
-                        bu.name = i->first.c_str();
+                        bu.name = i.first;
                         bu.msg = "";
                         bu.hr = 0;
                         onUpdate->OnEvent(bu);
@@ -316,7 +367,7 @@ namespace
                     if (onUpdate)
                     {
                         BitmapUpdate bu;
-                        bu.name = i->first.c_str();
+                        bu.name = i.first;
                         bu.msg = ex.Message();
                         bu.hr = ex.ErrorCode();
                         onUpdate->OnEvent(bu);
@@ -330,20 +381,11 @@ namespace
                     Throw(0, "The span of %s was greater than the largest texture supported (%u x %u)", onLoad.name, textureArray.MaxWidth(), textureArray.MaxWidth());
                 }
 
-                if (onLoad.span.x == 0)
-                {
-                    i = mapNameToLoc.erase(i);
-                }
-                else
-                {
-                    i->second.span = onLoad.span;
-                    i->second.index = -1;
+                i.second->span = onLoad.span;
+                i.second->index = -1;
 
-                    maxSpan.x = max(maxSpan.x, onLoad.span.x);
-                    maxSpan.y = max(maxSpan.y, onLoad.span.y);
-
-                    i++;
-                }
+                maxSpan.x = max(maxSpan.x, onLoad.span.x);
+                maxSpan.y = max(maxSpan.y, onLoad.span.y);
             }
 
             int32 maxWidth = max(maxSpan.x, maxSpan.y);
@@ -378,7 +420,7 @@ namespace
             }
         }
 
-        bool TryInsertColumnElseRow(BitmapLocationImpl& bmp, int32 width, Grid& g, int index)
+        bool TryInsertColumnElseRow(SpriteImpl& bmp, int32 width, Grid& g, int index)
         {
             Vec2i spanUsed = g.SpanUsed();
 
@@ -401,7 +443,7 @@ namespace
             return false;
         }
 
-        bool TryInsertRowElseColumn(BitmapLocationImpl& bmp, int32 width, Grid& g, int index)
+        bool TryInsertRowElseColumn(SpriteImpl& bmp, int32 width, Grid& g, int index)
         {
             Vec2i spanUsed = g.SpanUsed();
 
@@ -432,8 +474,8 @@ namespace
 
                 bool GetRelativeOrder(cstr a, cstr b)
                 {
-                    auto& A = builder->mapNameToLoc[a];
-                    auto& B = builder->mapNameToLoc[b];
+                    auto& A = *builder->nameToSprite[a];
+                    auto& B = *builder->nameToSprite[b];
 
                     if (A.span.x > A.span.y)
                     {
@@ -478,15 +520,15 @@ namespace
             sortBy.builder = this;
 
             std::vector<cstr> orderedNames;
-            for (auto& bmp : mapNameToLoc)
+            for (auto& bmp : nameToSprite)
             {
-                orderedNames.push_back(bmp.first.c_str());
+                orderedNames.push_back(bmp.first);
             }
             std::sort(orderedNames.begin(), orderedNames.end(), sortBy);
 
             for (auto& name : orderedNames)
             {
-                auto& bmp = mapNameToLoc[name];
+                auto& bmp = *nameToSprite[name];
                 for (int32 i = 0; i < textureArray.TextureCount(); ++i)
                 {
                     auto& ts = textureSpecs[i];
@@ -548,11 +590,76 @@ namespace
             }
         }
 
+        struct SubImageWriterOnLoad : public IEventCallback<CompressedTextureBuffer>, public Imaging::IImageLoadEvents
+        {
+            cstr name;
+            Vec2i span;
+            SpriteImpl* loc;
+            IBitmapArray* ta;
+
+            void OnEvent(CompressedTextureBuffer& buffer) override
+            {
+                if (buffer.type == COMPRESSED_TYPE_JPG)
+                {
+                    Imaging::DecompressJPeg(*this, buffer.data, buffer.nBytes);
+                }
+                else
+                {
+                    Imaging::DecompressTiff(*this, buffer.data, buffer.nBytes);
+                }
+            }
+
+            void OnError(const char* message) override
+            {
+                Throw(0, "Could not load image %s:\n%s", name, message);
+            }
+
+            void OnRGBAImage(const Vec2i& span, const RGBAb* data) override
+            {
+                if (this->span.x != span.x || this->span.y != span.y)
+                {
+                    Throw(0, "Span of image %s changed during execution of the application", name);
+                }
+
+                Vec2i spanUv = { loc->uv.right - loc->uv.left, loc->uv.bottom - loc->uv.top };
+                if (span.x != spanUv.x || span.y != spanUv.y)
+                {
+                    Throw(0, "Algorithmic error -> BuildTextures(...) loc inconsistent with span");
+                }
+
+                ta->WriteSubImage(loc->index, data, loc->uv);
+            }
+
+            void OnAlphaImage(const Vec2i&, const uint8*) override
+            {
+                Throw(0, "Image %s was an alpha, or single channel bitmap.\nOnly 32-bt RGBA or 24-bit RGB files supported.", name);
+            }
+        };
+
+        void WriteSubImages()
+        {
+            for (auto& i : nameToSprite)
+            {
+                SubImageWriterOnLoad onLoad;
+                onLoad.name = i.first;
+                onLoad.span = i.second->span;
+                onLoad.loc = i.second;
+                onLoad.ta = &textureArray;
+
+                loader.Load(i.first, onLoad);
+            }
+        }
+
         void BuildBitmaps(int32 minWidth, IEventCallback<BitmapUpdate>* onUpdate = nullptr) override
         {
+            if (newBitmaps == 0)
+            {
+                return;
+            }
+
             if (textureArray.TextureCount() != 0)
             {
-                Throw(0, "Cannot add %llu bitmaps to the bitmap arrays - they have already been computed", textureArray.TextureCount());
+                textureArray.Clear();
             }
 
             int32 width = EvaluateRequiredTextureSpan(minWidth, onUpdate);
@@ -568,61 +675,9 @@ namespace
 
             TileBuildSmallestSquares(width);
 
-            for (auto& i : mapNameToLoc)
-            {
-                struct ANON : public IEventCallback<CompressedTextureBuffer>, public Imaging::IImageLoadEvents
-                {
-                    cstr name;
-                    Vec2i span;
-                    BitmapLocationImpl* loc;
-                    IBitmapArray* ta;
+            WriteSubImages();
 
-                    void OnEvent(CompressedTextureBuffer& buffer) override
-                    {
-                        if (buffer.type == COMPRESSED_TYPE_JPG)
-                        {
-                            Imaging::DecompressJPeg(*this, buffer.data, buffer.nBytes);
-                        }
-                        else
-                        {
-                            Imaging::DecompressTiff(*this, buffer.data, buffer.nBytes);
-                        }
-                    }
-
-                    void OnError(const char* message) override
-                    {
-                        Throw(0, "Could not load image %s:\n%s", name, message);
-                    }
-
-                    void OnRGBAImage(const Vec2i& span, const RGBAb* data) override
-                    {
-                        if (this->span.x != span.x || this->span.y != span.y)
-                        {
-                            Throw(0, "Span of image %s changed during execution of the application", name);
-                        }
-
-                        Vec2i spanUv = { loc->uv.right - loc->uv.left, loc->uv.bottom - loc->uv.top };
-                        if (span.x != spanUv.x || span.y != spanUv.y)
-                        {
-                            Throw(0, "Algorithmic error -> BuildTextures(...) loc inconsistent with span");
-                        }
-
-                        ta->WriteSubImage(loc->index, data, loc->uv);
-                    }
-
-                    void OnAlphaImage(const Vec2i&, const uint8*) override
-                    {
-                        Throw(0, "Image %s was an alpha, or single channel bitmap.\nOnly 32-bt RGBA or 24-bit RGB files supported.", name);
-                    }
-                } onLoad;
-
-                onLoad.name = i.first.c_str();
-                onLoad.span = i.second.span;
-                onLoad.loc = &i.second;
-                onLoad.ta = &textureArray;
-
-                loader.Load(i.first.c_str(), onLoad);
-            }
+            newBitmaps = 0;
         }
 
         void Clear() override

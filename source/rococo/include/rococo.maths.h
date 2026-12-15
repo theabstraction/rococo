@@ -20,6 +20,15 @@ namespace DirectX
    struct XMFLOAT4X4;
 }
 
+namespace Rococo::Graphics
+{
+	struct ReflectionCubeSettings;
+	struct ReflectionFaceCamera;
+	struct FluidSettings;
+	struct FluidConstants;
+	enum class ERenderScale : int32;
+}
+
 namespace Rococo
 {
 	inline void swap(float& a, float& b)
@@ -159,6 +168,12 @@ namespace Rococo
 
 		static void GetRollYawPitchMatrix(Radians roll, Radians yaw, Radians pitch,OUT Matrix4x4& rotationMatrix);
 
+		// Gives the matrix that rotates about the X axis by x, then the Y axis by y, then the Z axis by z, so the result is Rz.Ry.Rx
+		// The matrix rotates vectors by pre multiplying the vector: MP -> P'
+		// Unlike RotateRHAnticlockwiseY, each angle follows the right hand rule for its positive axis: a positive rotation is anticlockwise when looking from the tip of the axis towards the origin.
+		// That means a positive y rotates +Z towards +X.
+		[[nodiscard]] static Matrix4x4 RotateRHAnticlockwiseXThenYThenZ(Radians x, Radians y, Radians z);
+
 		[[nodiscard]] Vec3 GetPosition() const
 		{
 			return Vec3{ row0.w, row1.w, row2.w };
@@ -292,6 +307,7 @@ namespace Rococo
 
 	[[nodiscard]] inline float Sin(Radians theta) { return sinf(theta.radians); }
 	[[nodiscard]] inline float Cos(Radians theta) { return cosf(theta.radians); }
+	[[nodiscard]] inline float Tan(Radians theta) { return tanf(theta.radians); }
 
 	struct Gravity
 	{
@@ -468,6 +484,12 @@ namespace Rococo
 	[[nodiscard]] Vec3 Normalize(cr_vec3 v);
 	[[nodiscard]] bool TryNormalize(cr_vec3 v, Vec3& nv);
 
+	// Gives the unit quaternion in the direction of q. Returns false, and leaves nq unchanged, if q is too close to zero length
+	[[nodiscard]] bool TryNormalize(cr_quat q, Quat& nq);
+
+	// Converts a value in the range 0 to 1 to a normalized unsigned 16-bit integer in the range 0 to 65535. Values outside the range are clamped
+	[[nodiscard]] uint16 FloatToUnorm16(float value);
+
 	[[nodiscard]] inline float LengthSq(Vec2 v) { return Square(v.x) + Square(v.y); }
 	[[nodiscard]] inline float Length(Vec2 v) { return sqrtf(LengthSq(v)); }
 
@@ -638,6 +660,559 @@ namespace Rococo
 		[[nodiscard]] ROCOCO_API double BinaryToDouble(uint64 binaryRepresentation);
 		[[nodiscard]] ROCOCO_API uint32 FloatToBinary(float f);
 		[[nodiscard]] ROCOCO_API uint64 DoubleToBinary(double d);
+	}
+
+	// Helpers for the screen space ambient occlusion pass of the G-buffer renderer, see g.ssao.ps.hlsl and RAL.g-buffer.renderer.cpp
+	namespace Maths::AmbientOcclusion
+	{
+		// The most kernel samples the SSAO pass takes per pixel. It must match AO_MAX_KERNEL_SAMPLES in mplat.types.hlsl
+		enum { MAX_KERNEL_SAMPLES = 16 };
+
+		// Fills samples[0] to samples[nSamples - 1] with a hemisphere kernel in tangent space, where +z is the surface normal and lengths are fractions of the AO radius.
+		// The directions are cosine weighted about the normal, at least 17 degrees above the tangent plane, and spread with the golden angle.
+		// The lengths rise from 0.1 to 1 with the square of the index, so more samples test the near field. w is 0. The kernel is deterministic.
+		// Throws if samples is null, or nSamples is 0 or more than MAX_KERNEL_SAMPLES
+		void GenerateHemisphereKernel(Vec4* samples, uint32 nSamples);
+
+		// Returns the span of an AO target that is 1/downscale of the screen span, rounding up so every screen pixel is covered. A non-positive screen span gives {0,0}. Throws if downscale < 1
+		[[nodiscard]] Vec2i GetTargetSpan(Vec2i screenSpan, int32 downscale);
+
+		// Returns the uv size of one texel of a target of the given span, or {0,0} if the span is not positive
+		[[nodiscard]] Vec2 GetTexelSize(Vec2i targetSpan);
+
+		// The per pixel rotation of the SSAO kernel repeats in tiles of ROTATION_TILE_WIDTH x ROTATION_TILE_WIDTH pixels. It must match AO_ROTATION_TILE_WIDTH in mplat.types.hlsl
+		enum { ROTATION_TILE_WIDTH = 4, ROTATION_TILE_SIZE = ROTATION_TILE_WIDTH * ROTATION_TILE_WIDTH };
+
+		// Fills rotations[0] to rotations[ROTATION_TILE_SIZE - 1], row by row, with the unit rotations (cos, sin) of a 4x4 pixel tile. Each is at the centre of one of 16 equal sectors of a turn,
+		// every sector is used once, edge neighbours differ by at least 3/16 of a turn and diagonal neighbours by at least 2/16, wrapping across tiles.
+		// So every 4x4 block of pixels sees each rotation once, and a 4x4 blur averages the rotation noise away. Throws if rotations is null or nRotations is not ROTATION_TILE_SIZE
+		void GenerateRotationTile(Vec2* rotations, uint32 nRotations);
+
+		// The bilateral weight of the AO blur and upsample for a sample at world position samplePos, given the centre pixel position, its unit face normal and its linear view depth:
+		// exp(-(d / (relativeTolerance * centreDepth))^2), where d is the distance of the sample from the plane of the centre. 1 anywhere on that plane, so floors seen at grazing angles still blur.
+		// A depth or tolerance of zero or less is treated as a tiny positive value. g.api.hlsl has the HLSL twin, AOPlaneWeight
+		[[nodiscard]] float GetPlaneWeight(const Vec3& centrePos, const Vec3& centreFaceNormal, float centreDepth, const Vec3& samplePos, float relativeTolerance);
+
+		// The bilateral weight of the AO blur and upsample from the unit normals of the centre and a sample: saturate(dot)^power, 0 when they face apart, 1 when power <= 0.
+		// g.api.hlsl has the HLSL twin, AONormalWeight
+		[[nodiscard]] float GetNormalWeight(const Vec3& centreNormal, const Vec3& sampleNormal, float power);
+
+		// Encodes a unit vector as a point of the square [-1,1]^2 by projecting it onto an octahedron and folding the lower half over the upper half (Cigolle et al. 2014).
+		// The compact AO target stores the code in two 16 bit floats. A zero vector encodes as {0,0}. g.api.hlsl has the HLSL twin, EncodeOctahedralNormal
+		[[nodiscard]] Vec2 EncodeOctahedral(const Vec3& unitVector);
+
+		// Decodes a point of [-1,1]^2 written by EncodeOctahedral to a unit vector. Any point of the square, even one between codes, gives a unit vector. HLSL twin: DecodeOctahedralNormal
+		[[nodiscard]] Vec3 DecodeOctahedral(Vec2 code);
+
+		// The world space point of linear view depth d seen at NDC (x, y) is origin + d * (centre + x * dx + y * dy), for a perspective projection whose clip w is the linear depth
+		struct DepthRayBasis
+		{
+			Vec3 origin;	// The eye
+			Vec3 centre;	// The ray through NDC (0,0), scaled to a linear depth of 1
+			Vec3 dx;		// Change of the ray per unit of NDC x
+			Vec3 dy;		// Change of the ray per unit of NDC y
+		};
+
+		// Finds the basis from the rows x, y and w of a world to screen matrix (clip = M * world). Returns false, with the basis zeroed, if clip w does not vary with depth,
+		// as for an orthographic projection, or the matrix is otherwise singular. The AO passes use it to rebuild world positions from the linear depth target
+		[[nodiscard]] bool TryGetDepthRayBasis(const Matrix4x4& worldToScreen, DepthRayBasis& basis);
+
+		// The SSAO taps of a half resolution AO target read a copy of the linear depth in 16 bit floats, see g.ssao.depth.ps.hlsl. A 16 bit float has 11 significant bits, and a render
+		// target write may round to nearest or towards zero, so the stored depth is within 1/1024 of the true depth, relative, for depths from 6.2e-5 to 65504
+		constexpr float HALF_FLOAT_RELATIVE_ERROR = 1.0f / 1024.0f;
+
+		// The G-buffer pixel whose depth and normal stand for the AO texel of an AO target 1/downscale of the G-buffer: aoTexel * downscale + downscale / 2, in integers, clamped to
+		// the G-buffer. At half resolution it is the lower right pixel of each 2x2 block, for odd spans as well as even. Throws if downscale < 1, gives {0,0} if gSpan is not positive.
+		// HLSL twin: AOTexelToGPixel in g.api.hlsl
+		[[nodiscard]] Vec2i GetRepresentativePixel(Vec2i aoTexel, Vec2i gSpan, int32 downscale);
+
+		// A tap depth target 1/downscale of the G-buffer holds, at each texel, the depth of its representative pixel (see GetRepresentativePixel). Given a point in G-buffer pixel units,
+		// pixel centres at +0.5, returns the texel whose representative centre is nearest: floor(gPosition / downscale - offset), offset = (downscale / 2 + 0.5) / downscale - 0.5,
+		// clamped to the target of span GetTargetSpan(gSpan, downscale). At downscale 1 that is the pixel containing the point, at 2 it is within 1 pixel on each axis away from the
+		// screen edges. Throws if downscale < 1, gives {0,0} if gSpan is not positive. HLSL twin: GetTapTexel in g.ssao.ps.hlsl
+		[[nodiscard]] Vec2i GetNearestTapTexel(Vec2 gPosition, Vec2i gSpan, int32 downscale);
+
+		// How far a tap's sample must lie behind the stored surface to count as occluded: bias + slopeBiasScale * depthChange * tapScale + relativeError * sampleDepth.
+		// depthChange is the largest change of depth per G-buffer pixel at the centre and tapScale the G-buffer pixels per tap texel, so the slope term covers the depth difference
+		// between a point and the nearest representative pixel on a plane. relativeError covers the rounding of the stored depth, HALF_FLOAT_RELATIVE_ERROR for a 16 bit tap target and
+		// 0 for the 32 bit G-buffer depth. HLSL twin: the bias of the taps in g.ssao.ps.hlsl
+		[[nodiscard]] float GetTapBias(float bias, float slopeBiasScale, float depthChange, float tapScale, float relativeError, float sampleDepth);
+	}
+
+	// Helpers for the HDR post processing of the G-buffer renderer: the bloom chain and the tonemap. See g.bloom.*.ps.hlsl, g.tonemap.ps.hlsl and RAL.g-buffer.renderer.cpp.
+	// Each has an HLSL twin in gbuffer/g.post.api.hlsl, which must be kept in step with it
+	namespace Maths::PostProcess
+	{
+		// The most levels the bloom chain may have. RAL.g-buffer.renderer.cpp sizes its bloom targets by it, and PostProcessSettings::bloomMipCount is clamped to it
+		enum { MAX_BLOOM_MIPS = 8 };
+
+		// Narkowicz's fit of the ACES filmic tonemap curve: x(2.51x + 0.03) / (x(2.43x + 0.59) + 0.14), saturated. 0 maps to 0, 1 to about 0.80, and large values roll off to 1.
+		// Negative and NaN inputs give 0. HLSL twin: ToneMapACESFitted
+		[[nodiscard]] float ToneMapACESFitted(float x);
+
+		// The fraction of a colour whose brightest channel is brightness that the bloom bright pass keeps. Below threshold - knee it is 0, above threshold + knee it is (brightness - threshold) / brightness,
+		// and between the two it follows the quadratic (brightness - threshold + knee)^2 / (4 knee), which meets both without a step. knee = threshold * softKnee, softKnee in [0, 1].
+		// The result is in [0, 1]. Non-positive and NaN brightness give 0. HLSL twin: BloomThresholdFactor
+		[[nodiscard]] float GetBloomThresholdFactor(float brightness, float threshold, float softKnee);
+
+		// The Rec. 709 luma of a linear colour: 0.2126 r + 0.7152 g + 0.0722 b. HLSL twin: Luma
+		[[nodiscard]] float GetLuma(const Vec3& colour);
+
+		// The Karis weight of a sample, 1 / (1 + luma), with which the first bloom downsample averages, so that a single very bright pixel cannot dominate a block. HLSL twin: KarisWeight
+		[[nodiscard]] float GetKarisWeight(const Vec3& colour);
+
+		// The Karis weighted average of samples[0] to samples[nSamples - 1]: the sum of w_i * s_i over the sum of w_i, w_i = GetKarisWeight(s_i). One sample of any brightness among n - 1 black samples
+		// averages to less than 1 / (n - 1) per channel. Throws if samples is null or nSamples is 0. HLSL twin: KarisAverage4
+		[[nodiscard]] Vec3 GetKarisAverage(const Vec3* samples, uint32 nSamples);
+
+		// Fills spans[0] to spans[n - 1] with the spans of the bloom mip chain and returns n. spans[0] is half the screen span and each level is half the one before, rounding up.
+		// A level is added only while the shorter side of the level before it (the screen for spans[0]) is at least 2, and n is at most requestedMips, capacity and MAX_BLOOM_MIPS.
+		// A non-positive screen span gives 0. Throws if spans is null and capacity is not 0
+		[[nodiscard]] uint32 GetBloomMipSpans(Vec2i screenSpan, uint32 requestedMips, Vec2i* spans, uint32 capacity);
+	}
+
+	// Helpers for the scene lights of the G-buffer renderer: the spotlight model, culling the lights to the view and choosing which light casts the shadow. See RAL.g-buffer.renderer.cpp
+	// and gbuffer/g.final_pass.ps.hlsl. The shading functions have HLSL twins in lights.api.hlsl, which must be kept in step with them
+	namespace Maths::Lighting
+	{
+		// The cosines of the inner and outer half angles of a spotlight cone
+		struct SpotCosines
+		{
+			float cosInner;
+			float cosOuter;
+		};
+
+		// The fraction of a light that reaches distance from it: saturate(1 - (distance / range)^4)^2 / (1 + attenuation * distance^2). It is 1 at the light and falls smoothly to 0 at the range,
+		// where the light can be culled. Negative distances are treated as 0, negative attenuation as 0, and a non-positive range gives 0. HLSL twin: GetLightDistanceFalloff
+		[[nodiscard]] float GetLightDistanceFalloff(float distance, float range, float attenuation);
+
+		// The fraction of a spotlight in a direction whose cosine with the spotlight axis is cosAngle: smoothstep(cosOuter, cosInner, cosAngle), so 1 within the inner angle and 0 beyond the
+		// outer. When cosInner <= cosOuter the edge is hard, 1 if cosAngle >= cosOuter else 0. HLSL twin: GetSpotConeFactor
+		[[nodiscard]] float GetSpotConeFactor(float cosAngle, float cosInner, float cosOuter);
+
+		// The cosines of the half angles of a cone. The outer angle is clamped to [0.01, 180] degrees and the inner to [0, outer]. An outer angle of 180 degrees is a point light
+		[[nodiscard]] SpotCosines GetSpotCosines(Degrees innerAngle, Degrees outerAngle);
+
+		// The smallest sphere about the axis that bounds the sector of the sphere of radius range about position within outerAngle of direction. Below 60 degrees it is centred
+		// range / (2 cos outerAngle) along the axis with that radius, which passes through the light and the rim of the sector. From 60 degrees, or if direction is zero, it is the sphere
+		// of the range about the light
+		[[nodiscard]] Sphere GetSpotlightBoundingSphere(cr_vec3 position, cr_vec3 direction, float range, Degrees outerAngle);
+
+		// The six planes of the view frustum of a world to screen matrix (clip = M * world, with D3D clip depth 0 <= z <= w): left, right, bottom, top, near and far, each (n, d) with
+		// n a unit normal into the frustum, so that a point p is inside when n.p + d >= 0
+		void GetFrustumPlanes(const Matrix4x4& worldToScreen, Vec4 planes[6]);
+
+		// True if the sphere is entirely on the outer side of one of the planes from GetFrustumPlanes. Some spheres near the corners outside the frustum give false, which is safe for culling
+		[[nodiscard]] bool IsSphereOutsideFrustum(const Vec4 planes[6], const Sphere& sphere);
+
+		// A light offered to SelectLights
+		struct LightCandidate
+		{
+			Vec3 position;
+			int32 priority;			// Higher first
+			boolean32 castsShadows; // The light may cast the shadow
+			boolean32 isVisible;	// The light is enabled and lights something in view. Other lights are skipped
+		};
+
+		// Puts the indices of the visible candidates in the order the renderer shades them into order[] and returns how many, at most maxLights and capacity. Lights are ranked by priority,
+		// highest first, then by their distance from the eye, nearest first, then by index. order[0] is the best ranked light that casts shadows, and hasShadowCaster is true, or if no visible
+		// light casts shadows it is the best ranked light and hasShadowCaster is false. The rest follow by rank. Throws if order is null and capacity is not 0
+		[[nodiscard]] uint32 SelectLights(const LightCandidate* candidates, uint32 nCandidates, cr_vec3 eye, uint32 maxLights, uint32* order, uint32 capacity, OUT bool& hasShadowCaster);
+	}
+
+	// Helpers of the shadow map of the G-buffer renderer: the filter of the final pass, the normal offset of its receivers and the limits of the shadow settings.
+	// See GetShadowDensity_Box in shadow.api.hlsl, which twins GetShadowFilterWeight, and GetShadowPosNormalOffset, which twins GetShadowTexelWorldSize. Keep each pair in step
+	namespace Maths::Shadows
+	{
+		// The smallest and largest shadow map, in texels on a side, and the widest filter radius. See ShadowSettings in rococo.renderer.types.h
+		enum { MIN_SHADOW_MAP_SIZE = 256, MAX_SHADOW_MAP_SIZE = 8192, MAX_SHADOW_FILTER_RADIUS = 3 };
+
+		// The weight, 0 to 1, of the texel at offset texels from the texel at or below the receiver, in one axis, in a box filter of 2 * radius + 1 texels centred on the receiver
+		// with bilinear ends. fraction is how far, 0 to 1, the receiver lies past the centre of that texel. The weights of offsets -radius to radius + 1 sum to 2 * radius + 1, and
+		// slide smoothly with the fraction, so a shadow edge gives one even ramp, unlike taps spaced wider than a texel, which give a step and a ghost of the edge per tap.
+		// The 2D weight of a texel is the product of its x and y weights over (2 * radius + 1) squared. Radius 0 is one hardware bilinear comparison. Offsets outside the box weigh 0
+		[[nodiscard]] float GetShadowFilterWeight(int32 offset, float fraction, int32 radius);
+
+		// The width in world units of one shadow map texel at distance along the axis of a perspective shadow frustum of fovRadians, full angle, and mapSize texels on a side
+		[[nodiscard]] float GetShadowTexelWorldSize(float distance, float fovRadians, int32 mapSize);
+
+		// The shadow map size the renderer uses for a requested size: clamped to MIN_SHADOW_MAP_SIZE to MAX_SHADOW_MAP_SIZE and rounded down to a multiple of 256
+		[[nodiscard]] int32 GetShadowMapSize(int32 requestedSize);
+	}
+
+	// The dynamic reflection cube of the G-buffer renderer: the limits of its settings, the faces drawn in a frame and the camera of each face. See ReflectionCubeSettings in rococo.renderer.types.h.
+	// The faces are sampled by SampleEnvironment in mplat.api.hlsl, which looks up the world direction (x, y, z) at the cube direction (x, z, y). GetFaceDirection twins that swizzle. Keep them in step
+	namespace Maths::ReflectionCube
+	{
+		enum { FACE_COUNT = 6, MIN_FACE_SPAN = 16, MAX_FACE_SPAN = 256, MAX_FRAMES_PER_UPDATE = 60 };
+
+		// Clamps the settings to the limits given in ReflectionCubeSettings. A face span that is not a power of two is rounded down to one. A near or far plane that is not finite takes its default
+		void ClampSettings(IN OUT Graphics::ReflectionCubeSettings& settings);
+
+		// Writes the indices of the faces drawn in the frame with the given index, counted from the frame the cube was created in, and returns how many there are. A frame that is a multiple of framesPerUpdate
+		// draws facesPerFrame faces, following on from the faces of the update before, so the faces are drawn in turn, 0 to 5 and round again, and no face waits more than 6 / facesPerFrame updates.
+		// Other frames draw none. facesPerFrame and framesPerUpdate are clamped as ClampSettings clamps them, and a negative frame index is taken as 0
+		[[nodiscard]] int32 GetFacesToDraw(int64 frameIndex, int32 facesPerFrame, int32 framesPerUpdate, OUT int32 (&faces)[FACE_COUNT]);
+
+		// The unit world direction of the point (u, v) of a face, with u from -1 at the left of the face to 1 at the right and v from -1 at the top to 1 at the bottom, as D3D11 lays out the faces of a cube.
+		// Throws if the face index is not 0 to 5
+		[[nodiscard]] Vec3 GetFaceDirection(int32 faceIndex, float u, float v);
+
+		// The camera that draws a face from the eye: a 90 degree square frustum centred on the direction of the middle of the face, that puts the world direction of (u, v) of the face at (u, -v) on the screen.
+		// Its view is right handed, as the view of the scene's camera is, so the winding of the triangles, and so the back face culling, is the same as in the main view.
+		// Throws if the face index is not 0 to 5, or the planes are not 0 < near < far
+		void GetFaceCamera(int32 faceIndex, cr_vec3 eye, float nearPlane, float farPlane, OUT Graphics::ReflectionFaceCamera& camera);
+	}
+
+	// The fluid surfaces of the G-buffer renderer, see FluidSettings in rococo.renderer.types.h. The functions that say so have HLSL twins in gbuffer/g.fluid.ps.hlsl and gbuffer/g.final_pass.ps.hlsl
+	// that must be kept in step with them
+	namespace Maths::Fluid
+	{
+		// The period of the shader time, GlobalState::time.x, in seconds
+		enum { SHADER_TIME_PERIOD = 3600 };
+
+		// The refractive index of the fluid. Water's
+		constexpr float REFRACTIVE_INDEX = 1.33f;
+
+		// The least cosine of the angle of a refracted ray to the normal, which bounds the length of its path to the bed
+		constexpr float MIN_PATH_COSINE = 0.1f;
+
+		// Clamps the settings to the limits given in FluidSettings. A value that is not finite takes its default
+		void ClampSettings(IN OUT Graphics::FluidSettings& settings);
+
+		// The constants of the fluid shader for the settings, which are clamped as ClampSettings clamps them
+		void GetConstants(const Graphics::FluidSettings& settings, OUT Graphics::FluidConstants& constants);
+
+		// The shader time of a time in seconds, wrapped to [0, SHADER_TIME_PERIOD). Negative and non-finite times give 0
+		[[nodiscard]] float WrapShaderTime(double seconds);
+
+		// HLSL twin. The Fresnel reflectance F0 + (1 - F0)(1 - cosView)^power of a surface seen at cosView, the cosine of the angle between its normal and the direction to the eye.
+		// cosView is saturated
+		[[nodiscard]] float GetFresnel(float cosView, float F0, float power);
+
+		// HLSL twin. The fraction of the light that crosses the fluid to the bed depth metres below and back, exp(-absorption x turbidity x path), along the view ray refracted by Snell's law
+		// at the surface. The path is depth / max(cos refracted, MIN_PATH_COSINE). airToFluid is the ratio of the refractive indices of air and the fluid. Negative depths count as 0
+		[[nodiscard]] float GetTransmittance(float cosView, float airToFluid, float depth, float absorption, float turbidity);
+
+		// HLSL twin. The w of the G-buffer normal that the fluid shader writes, -(0.5 + 0.5 F), so the final pass can tell fluid from metalness, which is 0 to 1, and read F. F is saturated
+		[[nodiscard]] float EncodeFresnel(float F);
+
+		// HLSL twin. True if the w of a G-buffer normal is that of a fluid, w <= -0.25
+		[[nodiscard]] bool IsFluid(float normalW);
+
+		// HLSL twin. The F of a w that EncodeFresnel wrote, saturate(-2w - 1)
+		[[nodiscard]] float DecodeFresnel(float normalW);
+
+		// The forward pass of fluid surfaces, gbuffer/g.fluid.forward.ps.hlsl, whose twins follow. Linear depths are those of the G-buffer depth target, the view depth of a pixel
+
+		// A G-buffer depth at or beyond this is taken to be the sky, behind any fluid
+		constexpr float SKY_DEPTH = 1.0e6f;
+
+		// HLSL twin. The depth of the scene behind a fluid surface from the G-buffer depth: the sky, whose depth is exactly 1, see IsGBufferSky, and depths that are not positive or not finite
+		// give SKY_DEPTH
+		[[nodiscard]] float GetDepthBehindFluid(float gBufferDepth);
+
+		// HLSL twin. The shift, in fractions of the screen, of where the scene behind the surface is sampled. viewTilt is the camera space x and y of the rippled normal minus the flat normal.
+		// The screen's v runs down where the camera's y runs up. The shift is viewTilt x offsetScale, scaled by the thickness up to a metre, so the shallows bend little, and each axis is
+		// clamped to +-maxOffset. thickness is in metres, negatives count as 0
+		[[nodiscard]] Vec2 GetRefractionOffset(Vec2 viewTilt, float offsetScale, float maxOffset, float thickness);
+
+		// HLSL twin. True if the scene at the shifted sample, of linear depth depthAtOffset, is behind the surface, of linear depth surfaceDepth, so it may be shown through the surface.
+		// If it is not, the sample is of something in front of the fluid, and the unshifted sample is used instead
+		[[nodiscard]] bool IsRefractionSampleBehind(float surfaceDepth, float depthAtOffset);
+
+		// HLSL twin. The length in metres of the view ray through the fluid, from the surface to the scene behind: (depthBehind - surfaceDepth) x eyeDistance / surfaceDepth, the depth difference
+		// stretched along the ray from the eye. eyeDistance is the distance from the eye to the surface. Negative thicknesses give 0
+		[[nodiscard]] float GetViewPathLength(float surfaceDepth, float depthBehind, float eyeDistance);
+
+		// HLSL twin. Beer-Lambert: the fraction of the light from behind the surface that crosses pathLength metres of fluid, exp(-absorption x turbidity x pathLength).
+		// turbidity is saturated, negative paths count as 0
+		[[nodiscard]] float GetAbsorption(float pathLength, float absorption, float turbidity);
+	}
+
+	// The physics of the GPU particle system: the per particle laws of motion of particles.simulate.cs, the emission of particles.emit.cs and the curves over life of particles.vs.
+	// Each function here has an HLSL twin in shaders/particles.api.hlsl that must be kept in step with it. The structs match the HLSL structs of the same names byte for byte.
+	// Units are metres, seconds and radians, +z is up. See IGPUParticles in rococo.renderer.h and IParticleSystem in Rococo.sxh
+	namespace Maths::Particles
+	{
+		enum
+		{
+			MAX_SPECTRUM_KEYS = 8,				// Keys of the colour, size and emissive curve of an emitter
+			MAX_FORCE_FIELDS = 8,				// Attractors, repulsors and vortices shared by every emitter, each emitter picking them by its fieldMask
+			MAX_EMITTERS = 64,					// Emitter slots of the GPU particle system
+			THREAD_GROUP_SIZE = 256,			// Threads of a group of particles.emit.cs and particles.simulate.cs
+			MIN_PARTICLE_CAPACITY = 1024,
+			MAX_PARTICLE_CAPACITY = 1048576,
+			DEFAULT_PARTICLE_CAPACITY = 131072
+		};
+
+		// The bits of ParticlePhysics::flags
+		enum EParticlePhysicsFlags : uint32
+		{
+			PARTICLE_COLLIDE_GROUND = 1,		// Bounce off the plane z = groundHeight
+			PARTICLE_COLLIDE_DEPTH = 2,			// Bounce off the surfaces of the G-buffer, the visible scene, where the particle is on screen
+			PARTICLE_HORIZONTAL_ATTRACTOR = 4,	// The emitter attractor pulls only in x and y, as the convection of a candle flame
+			PARTICLE_KILL_OUTSIDE_HEIGHTS = 8,	// Particles die below minHeight or above maxHeight
+			PARTICLE_ALPHA_BLEND = 16			// Drawn over the scene with premultiplied alpha blending, as smoke and dust, otherwise added to it, as fire, sparks and spells
+		};
+
+		// The state of one particle, 64 bytes. HLSL twin: struct GPUParticle
+		struct ParticleState
+		{
+			Vec3 position;
+			float age;			// Seconds since it was emitted
+			Vec3 velocity;
+			float lifeSpan;		// Seconds it lives
+			float heat;			// Arbitrary units. Gives a lift of ParticlePhysics::buoyancy per unit and cools exponentially at heatDecay per second
+			float rotation;		// Radians, of the billboard about the view axis
+			float spin;			// Radians per second
+			uint32 emitterIndex;
+			float startSize;	// Half width of the billboard, metres, at birth
+			float endSize;		// Half width at death
+			uint32 seed;		// Random seed of the particle
+			uint32 isAlive;
+		};
+
+		static_assert(sizeof(ParticleState) == 64, "ParticleState must match GPUParticle of particles.api.hlsl");
+
+		// The laws of motion of the particles of one emitter, 96 bytes. HLSL twin: struct ParticlePhysics
+		struct ParticlePhysics
+		{
+			Vec3 gravity;			// m/s^2, typically 0 0 -9.81
+			float linearDrag;		// 1/s. Acceleration -linearDrag * (velocity - wind)
+			Vec3 wind;				// m/s. The air velocity that drag pulls the particles towards
+			float quadraticDrag;	// 1/m. Acceleration -quadraticDrag * |velocity - wind| * (velocity - wind)
+			Vec3 attractor;			// World position of the emitter attractor
+			float attractorForce;	// m/s^2 towards the attractor, any distance. Negative repels
+			float buoyancy;			// m/s^2 of lift per unit of heat
+			float heatDecay;		// 1/s. heat(t) = heat(0) * exp(-heatDecay * t)
+			float turbulence;		// m/s^2 amplitude of the curl noise acceleration
+			float turbulenceScale;	// 1/m, the spatial frequency of the curl noise
+			float turbulenceSpeed;	// How fast the curl noise evolves, radians of phase per second
+			float groundHeight;		// z of the ground plane, if PARTICLE_COLLIDE_GROUND
+			float restitution;		// 0 to 1. The fraction of the normal speed kept by a bounce
+			float friction;			// 0 to 1. The fraction of the tangential speed lost in a bounce
+			uint32 flags;			// EParticlePhysicsFlags
+			float minHeight;		// Kill heights, world z, if PARTICLE_KILL_OUTSIDE_HEIGHTS
+			float maxHeight;
+			uint32 fieldMask;		// Bit i set: force field i acts on the particles
+		};
+
+		static_assert(sizeof(ParticlePhysics) == 96, "ParticlePhysics must match ParticlePhysics of particles.api.hlsl");
+
+		// A force field, 48 bytes. HLSL twin: struct ForceField. Within radius of the centre it pulls with strength and swirls about the axis with swirl, both fading as (1 - r/radius)^2
+		struct ForceField
+		{
+			Vec3 centre;
+			float radius;		// Metres. Zero or less turns the field off
+			Vec3 axis;			// Unit axis of the vortex
+			float swirl;		// m/s^2 tangential acceleration about the axis, right handed (anticlockwise looking down the axis). Negative swirls the other way
+			float strength;		// m/s^2 radial acceleration towards the centre. Negative repels
+			float softening;	// Metres. Within this distance of the centre the radial pull eases to zero rather than flipping direction
+			float axialPull;	// m/s^2 along the axis, a vortex that lifts or sucks down
+			float pad;
+		};
+
+		static_assert(sizeof(ForceField) == 48, "ForceField must match ForceField of particles.api.hlsl");
+
+		// One key of the curve over life of an emitter, 32 bytes. HLSL twin: struct SpectrumKey. Keys are in ascending order of relativeLifeLeft: 1 at birth, 0 at death
+		struct SpectrumKey
+		{
+			RGBA colour;			// rgb colour, a opacity
+			float relativeLifeLeft;
+			float sizeScale;		// Multiplies the size lerped from start size to end size
+			float emissive;			// Multiplies the colour, the HDR radiance of the particle
+			float pad;
+		};
+
+		static_assert(sizeof(SpectrumKey) == 32, "SpectrumKey must match SpectrumKey of particles.api.hlsl");
+
+		// The value of the curve at a time of life. Before the first key and after the last the end keys hold. No keys gives white, opaque, size scale 1, emissive 1
+		struct SpectrumSample
+		{
+			RGBA colour;
+			float sizeScale;
+			float emissive;
+		};
+
+		// An integer hash, PCG (O'Neill) output permutation. HLSL twin: ParticleHash
+		[[nodiscard]] uint32 ParticleHash(uint32 x);
+
+		// A float in [0, 1) from the top 24 bits of a hash. HLSL twin: ToUnitFloat
+		[[nodiscard]] float ToUnitFloat(uint32 hash);
+
+		// The vector potential whose curl is GetCurlNoise. Exposed for tests
+		[[nodiscard]] Vec3 GetCurlNoisePotential(cr_vec3 p, float phase);
+
+		// Divergence free noise: the analytic curl of a sum of two octaves of trigonometric potentials, so the flow neither gathers nor thins particles, as turbulent air.
+		// Components are of the order of 1. phase animates it. HLSL twin: CurlNoise
+		[[nodiscard]] Vec3 GetCurlNoise(cr_vec3 p, float phase);
+
+		// The acceleration a force field gives a particle at p. HLSL twin: ForceFieldAcceleration
+		[[nodiscard]] Vec3 GetForceFieldAcceleration(const ForceField& field, cr_vec3 p);
+
+		// The acceleration on the particle from everything but drag. time is seconds of the simulation. HLSL twin: ParticleAcceleration
+		[[nodiscard]] Vec3 GetParticleAcceleration(const ParticleState& p, const ParticlePhysics& physics, const ForceField* fields, uint32 nFields, float time);
+
+		// Advances a particle by dt: semi-implicit Euler with drag applied implicitly, v' = wind + (v - wind + a dt) / (1 + (linearDrag + quadraticDrag |v - wind|) dt), which is stable for any
+		// drag and step and converges to the terminal velocity. Then x' = x + v' dt, heat cools, age and rotation advance, and the particle bounces off the ground if the physics says so.
+		// HLSL twin: IntegrateParticle
+		void IntegrateParticle(ParticleState& p, const ParticlePhysics& physics, const ForceField* fields, uint32 nFields, float time, float dt);
+
+		// If the point is behind the plane n.x + d = 0, n a unit normal, moves it onto the plane and reflects the normal velocity, keeping restitution of it, and keeps
+		// (1 - friction) of the tangential velocity. Returns true if it collided. Velocity moving away from the plane is not reflected. HLSL twin: CollideWithPlane
+		bool CollideWithPlane(Vec3& position, Vec3& velocity, cr_vec3 normal, float d, float restitution, float friction);
+
+		// A unit direction uniformly distributed over the spherical cap of the unit axis whose half angle has cosine cosHalfAngle: 1 the axis only, 0 a hemisphere, -1 the whole sphere.
+		// u1 and u2 are uniform in [0, 1). HLSL twin: ConeDirection
+		[[nodiscard]] Vec3 GetConeDirection(cr_vec3 axis, float cosHalfAngle, float u1, float u2);
+
+		// A point uniformly distributed in the unit ball from three uniforms in [0, 1). HLSL twin: PointInBall
+		[[nodiscard]] Vec3 GetPointInBall(float u1, float u2, float u3);
+
+		// Two unit vectors perpendicular to the unit vector n and to each other (Duff et al. 2017). HLSL twin: OrthonormalBasis
+		void GetOrthonormalBasis(cr_vec3 n, Vec3& tangent, Vec3& bitangent);
+
+		// The relative life left of a particle, 1 at birth to 0 at death. HLSL twin: RelativeLifeLeft
+		[[nodiscard]] float GetRelativeLifeLeft(float age, float lifeSpan);
+
+		// The curve of the keys, in ascending order of relativeLifeLeft, at relativeLifeLeft, lerping between neighbouring keys. HLSL twin: EvaluateSpectrum
+		[[nodiscard]] SpectrumSample EvaluateSpectrum(const SpectrumKey* keys, uint32 nKeys, float relativeLifeLeft);
+
+		// The opacity factor of a soft particle at view depth particleDepth in front of the scene at sceneDepth: 0 where it meets the scene, rising to 1 at softDistance in front.
+		// softDistance of 0 or less gives 1 in front of the scene and 0 behind it. HLSL twin: SoftParticleFade
+		[[nodiscard]] float GetSoftParticleFade(float sceneDepth, float particleDepth, float softDistance);
+
+		// Adds ratePerSecond * dt to the accumulator and takes out the whole particles, which it returns. The fraction carries to the next frame, so any rate is met on average
+		[[nodiscard]] uint32 TakeEmissionCount(float& accumulator, float ratePerSecond, float dt);
+
+		// The number of particles that can be emitted: the request, limited by the free particles of the dead list. HLSL twin: the guard of particles.emit.cs
+		[[nodiscard]] uint32 GetEmitBudget(uint32 requested, uint32 deadCount);
+
+		// Thread groups to dispatch to cover count items at groupSize items per group
+		[[nodiscard]] uint32 GetThreadGroupCount(uint32 count, uint32 groupSize);
+
+		// The capacity the renderer uses for a requested capacity: clamped to MIN_PARTICLE_CAPACITY to MAX_PARTICLE_CAPACITY and rounded up to a multiple of THREAD_GROUP_SIZE
+		[[nodiscard]] uint32 GetParticleCapacity(int32 requested);
+
+		// An estimate of the GPU memory, in bytes, of a particle pool of the capacity: the particle buffer (64 bytes a particle), the dead list (4), two alive lists (8) and two draw lists (64), 140 bytes a particle
+		[[nodiscard]] size_t EstimateParticleMemory(uint32 capacity);
+	}
+
+	// Helpers for the 3D render scale of the G-buffer renderer, which sizes the 3D render targets as a fraction of the output. See Graphics::ERenderScale and RAL.g-buffer.renderer.cpp
+	namespace Maths::RenderScale
+	{
+		// The number by which the scale divides each side of the output span: 1 for Full, 2 for Half. Any other value, which a script can forge from an integer, is taken as Full
+		[[nodiscard]] int32 GetDivisor(Graphics::ERenderScale scale);
+
+		// The scale as the renderer applies it: the scale itself, or Full if it is not one of the enumerated values
+		[[nodiscard]] Graphics::ERenderScale GetValidScale(Graphics::ERenderScale scale);
+
+		// The span of the 3D render targets for an output of the given span: each side divided by the divisor of the scale, rounded up, so every output pixel is covered, and at least 1.
+		// A non-positive output span gives {0,0}
+		[[nodiscard]] Vec2i GetSceneSpan(Vec2i outputSpan, Graphics::ERenderScale scale);
+
+		// The 3D pixel that covers the centre of an output pixel, for mapping a screen position, which is in output pixels, to a pixel of the 3D targets, such as the G-buffer or the depth buffer.
+		// floor((output + 1/2) * sceneSpan / outputSpan), clamped to the scene span. Throws if either span is not positive
+		[[nodiscard]] Vec2i GetScenePixel(Vec2i outputPixel, Vec2i outputSpan, Vec2i sceneSpan);
+
+		// The output position of the centre of a pixel of the 3D targets: (scene + 1/2) * outputSpan / sceneSpan, in output pixels. Throws if either span is not positive
+		[[nodiscard]] Vec2 GetOutputPosition(Vec2i scenePixel, Vec2i outputSpan, Vec2i sceneSpan);
+	}
+
+	// Helpers of the post process anti-aliasing of the G-buffer renderer, which runs on the tonemapped 8 bit colour: an FXAA 3.11 style pass, and an SMAA 1x style morphological pass of
+	// edge detection, blend weights and neighbourhood blending. See gbuffer/g.aa.api.hlsl and RAL.g-buffer.renderer.cpp. Each has an HLSL twin there, which must be kept in step with it.
+	// Edges are found on luma, Maths::PostProcess::GetLuma, of the tonemapped colour
+	namespace Maths::AntiAliasing
+	{
+		// SMAA edge detection: true if the luma step between a pixel and its neighbour is over the threshold and is not much smaller than the steps around it. A step counts only if
+		// delta * localContrastFactor >= maxNearbyDelta, the local contrast adaptation of SMAA, which drops the faint edges beside strong ones. A factor of 0 or less turns that test off.
+		// HLSL twin: IsLumaEdge
+		[[nodiscard]] bool IsLumaEdge(float delta, float threshold, float maxNearbyDelta, float localContrastFactor);
+
+		// The height, in pixels, of the end of a morphological edge, where the reconstructed line meets the crossing edge there: +1/2 when the crossing edge is on the side of the pixel
+		// being blended (its row for a horizontal edge, its column for a vertical edge), -1/2 when it is on the side of the neighbour across the edge, and 0 when there is no crossing edge,
+		// or one on both sides, where the end is not a step of a staircase. HLSL twin: EdgeEndHeight
+		[[nodiscard]] float GetEdgeEndHeight(bool isCrossingOnPixelSide, bool isCrossingOnNeighbourSide);
+
+		// The fractions of a pixel that the line reconstructed along a morphological edge gives to the colours either side of it
+		struct MorphologicalArea
+		{
+			float pixelTakesNeighbour = 0;	// Where the line runs into the pixel: how much of the neighbour's colour the pixel takes
+			float neighbourTakesPixel = 0;	// Where the line runs into the neighbour: how much of the pixel's colour the neighbour takes
+		};
+
+		// The MLAA/SMAA area of a pixel on an edge that runs distanceBack pixels before it and distanceForward pixels after it, with end heights heightBack and heightForward
+		// (GetEdgeEndHeight). The pixel covers [0, 1] along the edge, which runs from -distanceBack to 1 + distanceForward. The line goes straight from end to end, or for a U shape, ends of the
+		// same sign, down to 0 at the middle and back up. The areas are the integral of its positive and negative heights over the pixel, each at most 1/2. Two flat ends give nothing.
+		// HLSL twin: MorphologicalArea in g.aa.api.hlsl, which g.aa.smaa.weights.ps evaluates directly rather than reading an area texture
+		[[nodiscard]] MorphologicalArea GetMorphologicalArea(int32 distanceBack, int32 distanceForward, float heightBack, float heightForward);
+
+		// FXAA: true if the luma range of a pixel and its four neighbours is big enough to anti-alias: range >= max(edgeThresholdMin, maxLuma * edgeThreshold). HLSL twin: g.aa.fxaa.ps
+		[[nodiscard]] bool IsFxaaEdge(float lumaRange, float maxLuma, float edgeThreshold, float edgeThresholdMin);
+
+		// FXAA 3.11's sub-pixel blend: with a = saturate(|lumaAverage - lumaCentre| / lumaRange), (a^2 (3 - 2a))^2 * subpixelQuality, which smooths single pixel detail.
+		// lumaAverage is the weighted average of the 3x3 neighbourhood. HLSL twin: g.aa.fxaa.ps
+		[[nodiscard]] float GetFxaaSubpixelBlend(float lumaAverage, float lumaCentre, float lumaRange, float subpixelQuality);
+
+		// FXAA 3.11's edge blend: how far, as a fraction of a pixel, to shift the read across the edge, 1/2 - the distance to the nearer end / the length of the edge, or 0 when the luma at the
+		// nearer end shows that the pixel is on the far side of the step. Distances are in pixels from the pixel to either end. HLSL twin: g.aa.fxaa.ps
+		[[nodiscard]] float GetFxaaEdgeBlend(float distanceNegative, float distancePositive, bool isNearerEndAStep);
+	}
+
+	// Helpers for the volumetric fog and light shafts of the G-buffer renderer. See gbuffer/g.volumetric.ps.hlsl and RAL.g-buffer.renderer.cpp.
+	// Each has an HLSL twin in gbuffer/g.volumetric.api.hlsl, which must be kept in step with it. World up is +z
+	namespace Maths::VolumetricFog
+	{
+		// The Henyey-Greenstein phase function: the fraction of light scattered per steradian at angle theta from the direction of travel, (1 - g^2) / (4 pi (1 + g^2 - 2 g cosTheta)^1.5).
+		// g > 0 scatters forwards, so light shafts glow when looked at towards the light, g = 0 scatters equally every way, and g < 0 scatters back. g is clamped to [-0.99, 0.99] and cosTheta
+		// to [-1, 1]. It integrates to 1 over the sphere. HLSL twin: HenyeyGreensteinPhase
+		[[nodiscard]] float GetHenyeyGreensteinPhase(float cosTheta, float g);
+
+		// The optical depth along the segment from start to end through height fog of extinction density * exp(-heightFalloff * (z - baseHeight)) per unit length: the exact integral,
+		// density * exp(-heightFalloff * (start.z - baseHeight)) * length * (1 - exp(-a)) / a with a = heightFalloff * (end.z - start.z), using a series when a is near 0.
+		// A non-positive density gives 0 and a negative falloff is treated as 0, uniform fog. The exponent is capped at 40, so fog far below the base stays finite. HLSL twin: HeightFogOpticalDepth
+		[[nodiscard]] float GetHeightFogOpticalDepth(cr_vec3 start, cr_vec3 end, float density, float heightFalloff, float baseHeight);
+
+		// The fraction of the way along a ray at which sample i of nSamples is taken: (i + jitter) / nSamples, so each sample is somewhere in its own equal segment. jitter is clamped to
+		// [0, 1), and a per pixel jitter turns the banding of a few samples into noise that the upsample smooths. Gives 0 if nSamples is 0. HLSL twin: the sample position in g.volumetric.ps
+		[[nodiscard]] float GetRayMarchSampleFraction(uint32 i, uint32 nSamples, float jitter);
+
+		// Jimenez's interleaved gradient noise, frac(52.9829189 * frac(0.06711056 x + 0.00583715 y)), in [0, 1): a dither that differs strongly between neighbouring pixels.
+		// HLSL twin: InterleavedGradientNoise in shadow.api.hlsl
+		[[nodiscard]] float GetInterleavedGradientNoise(float x, float y);
+
+		// Where the fog texel of the given index sits, in pixels of the G-buffer where pixel p covers [p, p + 1): at the centre of its block of downscale x downscale pixels, downscale * texel + downscale / 2.
+		// g.volumetric.ps marches the ray through this point. HLSL twin: the ray of g.volumetric.ps and FogTexelToGPixel in g.volumetric.api.hlsl
+		[[nodiscard]] float GetFogTexelCentre(int32 texel, int32 downscale);
+
+		// The coordinate in the fog target, in texels where texel t is centred on t, at which the upsample reads the fog for the G-buffer pixel: (pixel + 1/2 - downscale/2) / downscale. At full resolution it is the pixel.
+		// At downscale 2 the pixels of each block read a quarter and three quarters of two texels, the same for each pixel, so the fog texels' noise is smoothed the same everywhere. HLSL twin: SampleVolumetricFog
+		[[nodiscard]] float GetFogUpsampleCoordinate(int32 pixel, int32 downscale);
+
+		// The weight of the tap at the given offset, in texels, of the separable blur of the fog target: a Gaussian exp(-offset^2 / (2 sigma^2)) with sigma = radius / 2 + 1/2, so the outermost tap
+		// is still worth about a quarter. 0 beyond the radius. A radius of 0 or less takes the centre tap only. HLSL twin: g.volumetric.blur.ps
+		[[nodiscard]] float GetFogBlurTapWeight(int32 offset, int32 radius);
+
+		// The weight of a fog texel of the given depth for a pixel of the given depth, in the blur and the upsample: exp(-|texelDepth - pixelDepth| / (tolerance * pixelDepth)), 1 at the same depth,
+		// falling with the depth difference relative to the depth, so that fog does not bleed across silhouettes. HLSL twin: FogDepthWeight
+		[[nodiscard]] float GetFogDepthWeight(float texelDepth, float pixelDepth, float tolerance);
+
+		// The dither of the march at a fog texel: interleaved gradient noise at the texel. When animated it is taken at the texel shifted by 5.588238 * (frame mod 64) along both axes, Jimenez's
+		// sequence for temporal use, so that each frame's noise differs and the frames average out. HLSL twin: the jitter of g.volumetric.ps
+		[[nodiscard]] float GetFogFrameJitter(float x, float y, uint32 frame, bool isAnimated);
+
+		// What a ray march has gathered so far: the light scattered towards the eye and the fraction of the light from behind that still gets through
+		struct ScatteringState
+		{
+			Vec3 inscatter{ 0, 0, 0 };
+			float transmittance = 1.0f;
+		};
+
+		// Adds a step of the march of the given optical depth, in which scatteredLight is the light scattered towards the eye per unit of optical depth (the light arriving times the phase
+		// function times the albedo): inscatter += transmittance * (1 - exp(-opticalDepth)) * scatteredLight, then transmittance *= exp(-opticalDepth). With the same light at every step
+		// the sum is scatteredLight * (1 - the total transmittance), however the steps are cut. Negative optical depths are treated as 0. HLSL twin: the loop of g.volumetric.ps
+		void AddScatteringStep(ScatteringState& state, float opticalDepth, cr_vec3 scatteredLight);
 	}
 
 	void ExpandZoneToContain(GuiRect& rect, const Vec2i& p);

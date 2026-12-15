@@ -37,18 +37,37 @@ namespace ANON
 		AutoRelease<ID3D11DeviceContext> dc;
 		AutoRelease<ID3D11Device> device;
 		AutoRelease<IDXGIFactory1> factory;
-		AutoRelease<ID3D11Debug> debug;
 
 		AutoFree<Rococo::DX11::IDX11Renderer> renderer;
 
 		~DX11Factory()
 		{
-			device = nullptr;
+			// The renderer releases everything it made, so free it while we still hold the device and context
+			renderer = nullptr;
+
+			if (dc)
+			{
+				// The context holds a reference to every bound view, buffer, shader and state, and the device defers destruction of released objects until
+				// the context is flushed, so without these two calls the live object report below lists objects that are not leaks.
+				// This happens once, at shutdown. Nothing here runs per frame
+				dc->ClearState();
+				dc->Flush();
+			}
+
+			// Debug builds only. Lists, with their debug names, the objects that are still alive. The device and context are always in the list as we still hold them
+			if (device)
+			{
+				DX11::ReportLiveDX11Objects(*device);
+			}
+
 			dc = nullptr;
 			adapter1 = nullptr;
 			factory = nullptr;
-			renderer = nullptr;
-			debug = nullptr;
+			device = nullptr;
+
+			// Debug builds only. Last, as the device is gone, so what DXGI still lists is not held by the device
+			DX11::ReportLiveDXGIObjects();
+
 			if (atom) UnregisterClassA((cstr)atom, spec.hResourceInstance);
 		}
 
@@ -102,8 +121,6 @@ namespace ANON
 			{
 				Throw(0, "DX 11.1 is required for this application");
 			}
-
-			device->QueryInterface(IID_PPV_ARGS(&debug));
 
 			DX11::Factory rendererFactory { *device, *dc, *factory, (UINT) spec.adapterIndex, *this, installation, logger };
 

@@ -6,8 +6,6 @@
 namespace Rococo::Entities
 {
     struct IAnimation;
-    struct ISkeleton;
-    struct ISkeletons;
 }
 
 namespace Rococo::Components

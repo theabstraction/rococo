@@ -2,302 +2,133 @@
 #pragma once
 
 #include <rococo.game.options.h>
-#include <vector>
+#include <rococo.functional.h>
 
 namespace Rococo::Game::Options
 {
-	enum class EInquiryType
+	// The type-erased database of an IGameOptions implementor. CreateOptionDatabase returns one.
+	// OptionDatabase<T> is a thin owner that binds T's Get and Set methods to this interface.
+	ROCOCO_INTERFACE IOptionDatabaseSupervisor : IOptionDatabase
 	{
-		Choice,
-		Boolean,
-		Scalar,
-		String
+		virtual void AddBoolean(cstr name, const Function<void(IBoolInquiry&)>& inquire, const Function<void(bool value, IGameOptionChangeNotifier& notifier)>& onSelect) = 0;
+		virtual void AddChoice(cstr name, const Function<void(IChoiceInquiry&)>& inquire, const Function<void(cstr value, IGameOptionChangeNotifier& notifier)>& onSelect) = 0;
+		virtual void AddScalar(cstr name, const Function<void(IScalarInquiry&)>& inquire, const Function<void(double value, IGameOptionChangeNotifier& notifier)>& onSelect) = 0;
+		virtual void AddString(cstr name, int capacity, const Function<void(IStringInquiry&)>& inquire, const Function<void(cstr value, IGameOptionChangeNotifier& notifier)>& onSelect) = 0;
+
+		virtual void Build(IGameOptionsBuilder& builder) = 0;
+		virtual void Refresh(IGameOptionsBuilder& builder) = 0;
+		virtual void Free() = 0;
 	};
 
-	template<class T>
-	struct InquiryFunctionDescriptor
-	{
-		typedef void (T::* FN_ChoiceInquireFunction)(IChoiceInquiry&);
-		typedef void (T::* FN_BoolInquireFunction)(IBoolInquiry&);
-		typedef void (T::* FN_ScalarInquireFunction)(IScalarInquiry&);
-		typedef void (T::* FN_StringInquireFunction)(IStringInquiry&);
+	ROCOCO_API IOptionDatabaseSupervisor* CreateOptionDatabase();
 
-		union
-		{
-			FN_BoolInquireFunction BoolInquiryFunction = nullptr;
-			FN_ChoiceInquireFunction ChoiceInquiryFunction;
-			FN_ScalarInquireFunction ScalarInquiryFunction;
-			FN_StringInquireFunction StringInquiryFunction;
-		} functions;
-
-		cstr name = nullptr;
-		EInquiryType type = EInquiryType::Boolean;
-		bool isReadOnly = false;
-		int stringCapacity = 260;
-	};
-
-	template<class T>
-	struct OptionSelectedFunctionDescriptor
-	{
-		typedef void (T::* FN_OnBoolOptionSelected)(bool value, IGameOptionChangeNotifier& requirements);
-		typedef void (T::* FN_OnScalarOptionSelected)(double value, IGameOptionChangeNotifier& requirements);
-		typedef void (T::* FN_OnChoiceSelected)(cstr value, IGameOptionChangeNotifier& requirements);
-		typedef void (T::* FN_OnStringSelected)(cstr value, IGameOptionChangeNotifier& requirements);
-
-		union
-		{
-			FN_OnBoolOptionSelected BoolSelectedFunction = nullptr;
-			FN_OnScalarOptionSelected ScalarSelectedFunction;
-			FN_OnChoiceSelected ChoiceSelectedFunction;
-			FN_OnStringSelected StringSelectedFunction;
-		} functions;
-
-		cstr name = nullptr;
-		EInquiryType type = EInquiryType::Boolean;
-	};
-
+	// Binds the Get and Set methods of T, typically the IGameOptions implementor that owns the database, to a type-erased IOptionDatabaseSupervisor
 	template<class T>
 	struct OptionDatabase : IOptionDatabase
 	{
-		std::vector<InquiryFunctionDescriptor<T>> inquiryFunctions;
-		std::vector<OptionSelectedFunctionDescriptor<T>> optionSelectedFunctions;
-
 		T& owner;
+		AutoFree<IOptionDatabaseSupervisor> db;
 
-		OptionDatabase(T& _owner) : owner(_owner)
+		OptionDatabase(T& _owner) : owner(_owner), db(CreateOptionDatabase())
 		{
-
 		}
 
-		virtual ~OptionDatabase()
+		void AddOption(cstr name, void (T::* inquire)(IBoolInquiry&), void (T::* onSelect)(bool value, IGameOptionChangeNotifier& notifier))
 		{
-
-		}
-
-		void AddOption(cstr name, typename InquiryFunctionDescriptor<T>::FN_BoolInquireFunction inquiry, typename OptionSelectedFunctionDescriptor<T>::FN_OnBoolOptionSelected onSelect)
-		{
-			for (auto& i : inquiryFunctions)
+			Function<void(bool, IGameOptionChangeNotifier&)> selectFn;
+			if (onSelect)
 			{
-				if (strcmp(i.name, name) == 0)
+				selectFn = Function<void(bool, IGameOptionChangeNotifier&)>([this, onSelect](bool value, IGameOptionChangeNotifier& notifier)
 				{
-					// Duplicate
-					return;
-				}
+					(owner.*onSelect)(value, notifier);
+				});
 			}
-			InquiryFunctionDescriptor<T> q;
-			q.functions.BoolInquiryFunction = inquiry;
-			q.name = name;
-			q.type = EInquiryType::Boolean;
-			q.isReadOnly = onSelect == nullptr;
-			inquiryFunctions.push_back(q);
 
-			if (onSelect != nullptr)
-			{
-				OptionSelectedFunctionDescriptor<T> r;
-				r.functions.BoolSelectedFunction = onSelect;
-				r.name = name;
-				r.type = q.type;
-				optionSelectedFunctions.push_back(r);
-			}
+			db->AddBoolean(
+				name,
+				[this, inquire](IBoolInquiry& inquiry) { (owner.*inquire)(inquiry); },
+				selectFn
+			);
 		}
 
-		void AddOption(cstr name, typename InquiryFunctionDescriptor<T>::FN_ChoiceInquireFunction inquiry, typename OptionSelectedFunctionDescriptor<T>::FN_OnChoiceSelected onSelect)
+		void AddOption(cstr name, void (T::* inquire)(IChoiceInquiry&), void (T::* onSelect)(cstr value, IGameOptionChangeNotifier& notifier))
 		{
-			for (auto& i : optionSelectedFunctions)
+			Function<void(cstr, IGameOptionChangeNotifier&)> selectFn;
+			if (onSelect)
 			{
-				if (strcmp(i.name, name) == 0)
+				selectFn = Function<void(cstr, IGameOptionChangeNotifier&)>([this, onSelect](cstr value, IGameOptionChangeNotifier& notifier)
 				{
-					// Duplicate
-					return;
-				}
+					(owner.*onSelect)(value, notifier);
+				});
 			}
 
-			InquiryFunctionDescriptor<T> q;
-			q.functions.ChoiceInquiryFunction = inquiry;
-			q.name = name;
-			q.type = EInquiryType::Choice;
-			q.isReadOnly = onSelect == nullptr;
-			inquiryFunctions.push_back(q);
-
-			if (onSelect != nullptr)
-			{
-				OptionSelectedFunctionDescriptor<T> r;
-				r.functions.ChoiceSelectedFunction = onSelect;
-				r.name = name;
-				r.type = q.type;
-				optionSelectedFunctions.push_back(r);
-			}
+			db->AddChoice(
+				name,
+				[this, inquire](IChoiceInquiry& inquiry) { (owner.*inquire)(inquiry); },
+				selectFn
+			);
 		}
 
-		void AddOption(cstr name, typename InquiryFunctionDescriptor<T>::FN_ScalarInquireFunction option, typename OptionSelectedFunctionDescriptor<T>::FN_OnScalarOptionSelected onSelect)
+		void AddOption(cstr name, void (T::* inquire)(IScalarInquiry&), void (T::* onSelect)(double value, IGameOptionChangeNotifier& notifier))
 		{
-			for (auto& i : optionSelectedFunctions)
+			Function<void(double, IGameOptionChangeNotifier&)> selectFn;
+			if (onSelect)
 			{
-				if (strcmp(i.name, name) == 0)
+				selectFn = Function<void(double, IGameOptionChangeNotifier&)>([this, onSelect](double value, IGameOptionChangeNotifier& notifier)
 				{
-					// Duplicate
-					return;
-				}
+					(owner.*onSelect)(value, notifier);
+				});
 			}
 
-			InquiryFunctionDescriptor<T> q;
-			q.functions.ScalarInquiryFunction = option;
-			q.name = name;
-			q.type = EInquiryType::Scalar;
-			q.isReadOnly = onSelect == nullptr;
-			inquiryFunctions.push_back(q);
-
-			if (onSelect != nullptr)
-			{
-				OptionSelectedFunctionDescriptor<T> r;
-				r.functions.ScalarSelectedFunction = onSelect;
-				r.name = name;
-				r.type = q.type;
-				optionSelectedFunctions.push_back(r);
-			}
+			db->AddScalar(
+				name,
+				[this, inquire](IScalarInquiry& inquiry) { (owner.*inquire)(inquiry); },
+				selectFn
+			);
 		}
 
-		void AddOption(cstr name, int capacity, typename InquiryFunctionDescriptor<T>::FN_StringInquireFunction option, typename OptionSelectedFunctionDescriptor<T>::FN_OnStringSelected onSelect)
+		void AddOption(cstr name, int capacity, void (T::* inquire)(IStringInquiry&), void (T::* onSelect)(cstr value, IGameOptionChangeNotifier& notifier))
 		{
-			for (auto& i : optionSelectedFunctions)
+			Function<void(cstr, IGameOptionChangeNotifier&)> selectFn;
+			if (onSelect)
 			{
-				if (strcmp(i.name, name) == 0)
+				selectFn = Function<void(cstr, IGameOptionChangeNotifier&)>([this, onSelect](cstr value, IGameOptionChangeNotifier& notifier)
 				{
-					// Duplicate
-					return;
-				}
+					(owner.*onSelect)(value, notifier);
+				});
 			}
 
-			InquiryFunctionDescriptor<T> q;
-			q.functions.StringInquiryFunction = option;
-			q.name = name;
-			q.type = EInquiryType::String;
-			q.isReadOnly = onSelect == nullptr;
-			q.stringCapacity = capacity;
-			inquiryFunctions.push_back(q);
-
-			if (onSelect != nullptr)
-			{
-				OptionSelectedFunctionDescriptor<T> r;
-				r.functions.StringSelectedFunction = onSelect;
-				r.name = name;
-				r.type = q.type;
-				optionSelectedFunctions.push_back(r);
-			}
+			db->AddString(
+				name,
+				capacity,
+				[this, inquire](IStringInquiry& inquiry) { (owner.*inquire)(inquiry); },
+				selectFn
+			);
 		}
 
 		void Build(IGameOptionsBuilder& builder)
 		{
-			for (auto& q : inquiryFunctions)
-			{
-				switch (q.type)
-				{
-				case EInquiryType::Boolean:
-				{
-					auto& Q = builder.AddBool(q.name);
-					(owner.*q.functions.BoolInquiryFunction)(Q);
-					break;
-				}
-				case EInquiryType::Choice:
-				{
-					auto& Q = builder.AddChoice(q.name);
-					(owner.*q.functions.ChoiceInquiryFunction)(Q);
-					break;
-				}
-				case EInquiryType::Scalar:
-				{
-					auto& Q = builder.AddScalar(q.name);
-					(owner.*q.functions.ScalarInquiryFunction)(Q);
-					break;
-				}
-				case EInquiryType::String:
-				{
-					auto& Q = builder.AddString(q.name, q.stringCapacity);
-					(owner.*q.functions.StringInquiryFunction)(Q);
-					break;
-				}
-				default:
-					break;
-				}
-			}
+			db->Build(builder);
 		}
 
 		void Refresh(IGameOptionsBuilder& builder)
 		{
-			for (auto& q : inquiryFunctions)
-			{
-				switch (q.type)
-				{
-				case EInquiryType::Boolean:
-				{
-					auto& Q = builder.GetBool(q.name);
-					(owner.*q.functions.BoolInquiryFunction)(Q);
-					break;
-				}
-				case EInquiryType::Choice:
-				{
-					auto& Q = builder.GetChoice(q.name);
-					(owner.*q.functions.ChoiceInquiryFunction)(Q);
-					break;
-				}
-				case EInquiryType::Scalar:
-				{
-					auto& Q = builder.GetScalar(q.name);
-					(owner.*q.functions.ScalarInquiryFunction)(Q);
-					break;
-				}
-				case EInquiryType::String:
-				{
-					auto& Q = builder.GetString(q.name);
-					(owner.*q.functions.StringInquiryFunction)(Q);
-					break;
-				}
-				default:
-					break;
-				}
-			}
+			db->Refresh(builder);
 		}
 
 		void Invoke(cstr name, cstr choice, IGameOptionChangeNotifier& requirements) override
 		{
-			for (auto& r : optionSelectedFunctions)
-			{
-				if (Rococo::Strings::Eq(r.name, name) && r.type == EInquiryType::Choice)
-				{
-					(owner.*r.functions.ChoiceSelectedFunction)(choice, requirements);
-					break;
-				}
-
-				if (Rococo::Strings::Eq(r.name, name) && r.type == EInquiryType::String)
-				{
-					(owner.*r.functions.StringSelectedFunction)(choice, requirements);
-					break;
-				}
-			}
+			db->Invoke(name, choice, requirements);
 		}
 
 		void Invoke(cstr name, bool boolValue, IGameOptionChangeNotifier& requirements) override
 		{
-			for (auto& r : optionSelectedFunctions)
-			{
-				if (Rococo::Strings::Eq(r.name, name) && r.type == EInquiryType::Boolean)
-				{
-					(owner.*r.functions.BoolSelectedFunction)(boolValue, requirements);
-					break;
-				}
-			}
+			db->Invoke(name, boolValue, requirements);
 		}
 
 		void Invoke(cstr name, double scalarValue, IGameOptionChangeNotifier& requirements) override
 		{
-			for (auto& r : optionSelectedFunctions)
-			{
-				if (Rococo::Strings::Eq(r.name, name) && r.type == EInquiryType::Scalar)
-				{
-					(owner.*r.functions.ScalarSelectedFunction)(scalarValue, requirements);
-					break;
-				}
-			}
+			db->Invoke(name, scalarValue, requirements);
 		}
 	};
 }

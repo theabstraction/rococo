@@ -39,7 +39,7 @@ DEFINE_FACTORY_DLL_IALLOCATOR_AS_BLOCK(utilsAllocator, 128, SexyUtils)
 
 #include <allocators/rococo.allocators.inl>
 
-DeclareAllocator(TrackingAllocator, SexyUtils, g_allocator)
+DeclareAllocator(DefaultAllocator, SexyUtils, g_allocator)
 Rococo::Memory::AllocatorMonitor<SexyUtils> monitor; // When the progam terminates this object is cleared up and triggers the allocator log
 OVERRIDE_MODULE_ALLOCATORS_WITH_FUNCTOR(g_allocator)
 #endif

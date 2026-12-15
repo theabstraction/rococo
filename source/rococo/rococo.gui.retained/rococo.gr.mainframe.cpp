@@ -14,7 +14,7 @@ namespace GRANON
 	using namespace Rococo::Gui;
 	using namespace Rococo::Strings;
 
-	struct GRMainFrame: IGRWidgetMainFrameSupervisor, IGRWidgetSupervisor, IGRWidgetLayout, IGRFocusNotifier
+	struct GRMainFrame: IGRWidgetMainFrameSupervisor, IGRWidgetSupervisor, IGRWidgetLayout, IGRFocusNotifier, IGRWidgetDebugger
 	{
 		cstr name;
 		IGRPanel& panel;
@@ -22,14 +22,22 @@ namespace GRANON
 		IGRWidgetMenuBar* menuBar = nullptr;
 		IGRWidgetToolbar* rhsTools = nullptr;
 		IGRWidgetDivision* clientArea = nullptr;
+		IGRMainFrameEventHandler* eventHandler = nullptr;
 
 		GRMainFrame(cstr _name, IGRPanel& _panel) : name(_name), panel(_panel)
-		{
+		{			
 			_panel.SetLayoutDirection(ELayoutDirection::None);
+			_panel.Set(EGRSchemeColourSurface::CONTAINER_BOTTOM_RIGHT, RGBAb(0, 0, 0, 0), EGRColourSpec::ForAllRenderStates);
+			_panel.Set(EGRSchemeColourSurface::CONTAINER_TOP_LEFT, RGBAb(0, 0, 0, 0), EGRColourSpec::ForAllRenderStates);
 		}
 
 		virtual ~GRMainFrame()
 		{
+		}
+
+		void SetFrameEventHandler(IGRMainFrameEventHandler* eventHandler) override
+		{
+			this->eventHandler = eventHandler;
 		}
 
 		void OnTick(float dt) override
@@ -40,6 +48,7 @@ namespace GRANON
 		void LayoutBeforeFit() override
 		{
 			MakeTitleBar();
+			SyncTitleBarHeight();
 			int titleHeight = titleBar->Widget().Panel().Span().y;
 			titleBar->Panel().SetParentOffset({ 0,0 });
 			clientArea->Panel().SetParentOffset({ 0, titleHeight });
@@ -213,8 +222,15 @@ namespace GRANON
 			return &zoomScenarios[zoomScenarios.size() - 1];
 		}
 
+		// Called when the span of the frame changes. Without zoom scenarios the zoom level belongs to the app, which may have set it, as with a UI scale the user chose, so it is left alone.
+		// With them, a zoom level above the most that the best scenario for the new span supports is brought down to that
 		void SyncToBestZoomLevel()
 		{
+			if (zoomScenarios.empty())
+			{
+				return;
+			}
+
 			const ZoomScenario* bestScenario = GetBestZoomScenario();
 			if (!bestScenario || bestScenario->zoomLevels.empty())
 			{
@@ -228,7 +244,7 @@ namespace GRANON
 
 			if (zoomLevel > maxSupportedZoomLevel)
 			{
-				panel.Root().Custodian().SetUIZoom(zoomLevel);
+				panel.Root().Custodian().SetUIZoom(maxSupportedZoomLevel);
 			}
 		}
 
@@ -288,7 +304,7 @@ namespace GRANON
 			return EFlowLogic::CONTINUE;
 		}
 
-		EGREventRouting OnChildEvent(GRWidgetEvent& widgetEvent, IGRWidget&) override
+		EGREventRouting OnChildEvent(GRWidgetEvent& widgetEvent, IGRWidget& sender) override
 		{
 			switch (widgetEvent.eventType)
 			{
@@ -297,6 +313,22 @@ namespace GRANON
 				return EGREventRouting::Terminate;
 			case EGRWidgetEventType::GET_HINT_HOVER:
 				widgetEvent.sMetaData = hoverHint;
+				return EGREventRouting::Terminate;
+			case EGRWidgetEventType::RADIO_SELECT:
+				if (eventHandler)
+				{
+					IGRWidgetRadioButtons* radioButtons = Cast<IGRWidgetRadioButtons>(sender);
+					if (radioButtons)
+					{
+						eventHandler->OnRadioSelect(*this, widgetEvent.sMetaData, *radioButtons);
+					}
+				}
+				return EGREventRouting::Terminate;
+			case EGRWidgetEventType::CHOICE_MADE:
+				if (eventHandler)
+				{
+					eventHandler->OnChoiceMade(*this, widgetEvent.sMetaData, sender);
+				}
 				return EGREventRouting::Terminate;
 			}
 
@@ -429,13 +461,42 @@ namespace GRANON
 
 		enum { TOOLBAR_PIXEL_HEIGHT_DEFAULT = 30};
 
+		// The title bar height at a UI zoom level of 1
+		int32 titleBarHeight = TOOLBAR_PIXEL_HEIGHT_DEFAULT;
+
+		void SetTitleBarHeight(int32 pixelsAtZoom1) override
+		{
+			titleBarHeight = max(0, pixelsAtZoom1);
+			SyncTitleBarHeight();
+		}
+
+		int32 TitleBarHeight() const override
+		{
+			return titleBarHeight;
+		}
+
+		// The zoom scales the fonts of the menus, so the title bar height is scaled with it. A collapsed title bar is left as it is
+		void SyncTitleBarHeight()
+		{
+			if (!titleBar || titleBar->Panel().IsCollapsed())
+			{
+				return;
+			}
+
+			int32 height = ScaleByUIZoom(panel, titleBarHeight);
+			if (titleBar->Panel().Span().y != height)
+			{
+				titleBar->Panel().SetConstantHeight(height);
+			}
+		}
+
 		void MakeTitleBar()
 		{
 			if (!titleBar)
 			{
 				titleBar = &CreateDivision(*this);
 				titleBar->Panel().SetExpandToParentHorizontally();
-				titleBar->Panel().SetConstantHeight(TOOLBAR_PIXEL_HEIGHT_DEFAULT);
+				titleBar->Panel().SetConstantHeight(ScaleByUIZoom(panel, titleBarHeight));
 				titleBar->Panel().SetLayoutDirection(ELayoutDirection::LeftToRight);
 				titleBar->Panel().SetDesc("Frame.TitleBar");
 			}
@@ -481,6 +542,11 @@ namespace GRANON
 
 		EGRQueryInterfaceResult QueryInterface(IGRBase** ppOutputArg, cstr interfaceId) override
 		{
+			if (Gui::QueryForParticularInterface<IGRWidgetDebugger>(this, ppOutputArg, interfaceId) == EGRQueryInterfaceResult::SUCCESS)
+			{
+				return EGRQueryInterfaceResult::SUCCESS;
+			}
+
 			auto result = Gui::QueryForParticularInterface<IGRWidgetLayout>(this, ppOutputArg, interfaceId);
 			if (result == EGRQueryInterfaceResult::SUCCESS)
 			{
@@ -494,6 +560,15 @@ namespace GRANON
 			}
 
 			return Gui::QueryForParticularInterface<IGRWidgetMainFrame>(this, ppOutputArg, interfaceId);
+		}
+
+		void AppendToDebugger(Rococo::Strings::StringBuilder& sb) override
+		{
+			sb << ", lsp " << lastComputedSpan.x << " " << lastComputedSpan.y;
+			sb << ", nzs " << (int32)zoomScenarios.size();
+			sb.AppendFormat(", zl %.2f", (double)panel.Root().Custodian().ZoomLevel());
+			sb << ", hhl " << (int32)hoverHint.length();
+			sb << ", eh " << (eventHandler != nullptr ? "1" : "0");
 		}
 
 		cstr GetImplementationTypeName() const override

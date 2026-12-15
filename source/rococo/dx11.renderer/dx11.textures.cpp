@@ -4,7 +4,7 @@
 #include <rococo.imaging.h>
 #include <rococo.io.h>
 #include <rococo.renderer.formats.h>
-
+#include <rococo.dds.win32.h>
 #include <string>
 
 using namespace Rococo::Strings;
@@ -66,6 +66,7 @@ namespace
          };
 
          VALIDATEDX11(device.CreateTexture2D(&colourSprite, nullptr, &texture));
+         DX11::NameDX11Object(texture, name.c_str());
          dc.UpdateSubresource(texture, 0, nullptr, data, span.x * sizeof(RGBAb), 0);
       }
 
@@ -100,6 +101,7 @@ namespace
          level0Def.SysMemSlicePitch = 0;
 
          VALIDATEDX11(device.CreateTexture2D(&alphaImmutableSprite, &level0Def, &texture));
+         DX11::NameDX11Object(texture, name.c_str());
       }
    public:
       TextureParser(ID3D11Device& _device, ID3D11DeviceContext& _dc, cstr filename, bool _allowAlpha, bool _allowColour) :
@@ -145,7 +147,7 @@ namespace Rococo
          dc(_dc),
          scratchBuffer(_scratchBuffer)
       {
-
+          ddsLoader = CreateDDSSystem(_installation, 2048);
       }
 
       ID3D11Texture2D* TextureLoader::LoadColourBitmapDirect(cstr resourceName)
@@ -164,9 +166,82 @@ namespace Rococo
           return tx;
       }
 
+      TextureBind TextureLoader::LoadDDSColourBitmap(cstr resourceName)
+      {
+          D3D11_USAGE usage = D3D11_USAGE_DEFAULT; // D3D11_USAGE_IMMUTABLE;
+          uint32 bindFlags = D3D11_BIND_SHADER_RESOURCE;
+          uint32 cpuAccessFlags = 0;
+          uint32 miscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+
+          DDSContext context{ device, dc, usage, bindFlags, cpuAccessFlags, miscFlags };
+          AutoFree<IDDSTextureSupervisor> texture = ddsLoader->Load(resourceName, context);
+          
+          ID3D11Texture2D* texture2D = nullptr;
+          HRESULT hr = texture->SysTexture().Resource().QueryInterface(IID_ID3D11Texture2D, (void**) & texture2D);
+          if FAILED(hr)
+          {
+              Throw(hr, "Failed to get a ID3D11Texture2D interface for %s", resourceName);
+          }
+
+          // QueryInterface added the reference that the bind holds on the texture. The view needs an AddRef, as the loader releases its own reference when it is freed
+          texture->SysTexture().TextureView().AddRef();
+
+          NameDX11Object(texture2D, resourceName);
+          NameDX11Object(&texture->SysTexture().TextureView(), resourceName, "srv");
+
+          D3D11_TEXTURE2D_DESC desc;
+          texture2D->GetDesc(&desc);
+
+          TextureBind bind { desc, texture2D, &texture->SysTexture().TextureView(), nullptr, nullptr };
+          return bind;
+
+      }
+
+      // As used by the materials for .dds files: immutable, with the format and mips of the file. GENERATE_MIPS is not used, as it is illegal for block compressed formats, and the mips come from the file
+      TextureBind TextureLoader::LoadImmutableDDS(cstr resourceName)
+      {
+          DDSContext context{ device, dc, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
+          AutoFree<IDDSTextureSupervisor> texture = ddsLoader->Load(resourceName, context);
+
+          ID3D11Resource& resource = texture->SysTexture().Resource();
+
+          D3D11_RESOURCE_DIMENSION dimension = D3D11_RESOURCE_DIMENSION_UNKNOWN;
+          resource.GetType(&dimension);
+          if (dimension != D3D11_RESOURCE_DIMENSION_TEXTURE2D)
+          {
+              Throw(0, "%s: expecting a 2D texture, but the resource dimension was %d", resourceName, (int)dimension);
+          }
+
+          // QueryInterface adds the reference that the bind holds. The loader's reference is released when the AutoFree frees the DDS texture
+          ID3D11Texture2D* texture2D = nullptr;
+          HRESULT hr = resource.QueryInterface(IID_ID3D11Texture2D, (void**)&texture2D);
+          if FAILED(hr)
+          {
+              Throw(hr, "Failed to get a ID3D11Texture2D interface for %s", resourceName);
+          }
+
+          ID3D11ShaderResourceView* view = &texture->SysTexture().TextureView();
+          view->AddRef();
+
+          NameDX11Object(texture2D, resourceName);
+          NameDX11Object(view, resourceName, "srv");
+
+          D3D11_TEXTURE2D_DESC desc;
+          texture2D->GetDesc(&desc);
+
+          TextureBind bind{ desc, texture2D, view, nullptr, nullptr };
+          return bind;
+      }
+
       TextureBind TextureLoader::LoadColourBitmap(cstr resourceName)
       {
          auto* ext = GetFileExtension(resourceName);
+
+         if (EqI(ext, ".DDS"))
+         {
+             return LoadDDSColourBitmap(resourceName);
+         }
+
          if (!Eq(ext, ".tiff") && !Eq(ext, ".tif") && !Eq(ext, ".jpg") && !Eq(ext, ".jpg"))
          {
             Throw(0, "%s\nOnly Tiff and Jpeg files can be used for colour bitmaps", resourceName);
@@ -196,9 +271,13 @@ namespace Rococo
             Throw(hr, "Failed to CreateShaderResourceVie for %s", resourceName);
          }
 
+         NameDX11Object(view, resourceName, "srv");
          dc.GenerateMips(view);
 
-         return{ tx, view };
+         D3D11_TEXTURE2D_DESC tdesc;
+         tx->GetDesc(&tdesc);
+
+         return { tdesc, tx, view };
       }
 
 	  void TextureLoader::LoadColourBitmapIntoAddress(cstr resourceName, IColourBitmapLoadEvent& onLoad)
@@ -277,7 +356,12 @@ namespace Rococo
             Throw(hr, "Failed to CreateShaderResourceVie for %s", resourceName);
          }
 
-         return{ alpha, view };
+         NameDX11Object(view, resourceName, "srv");
+
+         D3D11_TEXTURE2D_DESC tdesc;
+         alpha->GetDesc(&tdesc);
+
+         return{ tdesc, alpha, view };
       }
 
       void GetTextureDesc(TextureDesc& desc, ID3D11Texture2D& texture)

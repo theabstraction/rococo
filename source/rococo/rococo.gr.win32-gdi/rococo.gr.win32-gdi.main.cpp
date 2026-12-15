@@ -34,6 +34,11 @@
 
 #include <rococo.ui.joystick.h>
 
+#include <string.h>
+#include <stdarg.h>
+#include <vector>
+#include <rococo.strings.h>
+
 using namespace Rococo;
 using namespace Rococo::GR;
 using namespace Rococo::GR::Win32;
@@ -221,6 +226,45 @@ namespace GRANON
 	private:
 	};
 
+	// GUI text is UTF-8, so it is converted to UTF-16 for the W GDI functions. The A functions would read it in the ANSI code page and garble anything outside ASCII
+	// Code points beyond the Basic Multilingual Plane become surrogate pairs and malformed UTF-8 becomes U+FFFD, decoded as Strings::ReadUTF8CodePoint decodes it,
+	// so a UTF-8 caret offset maps to a UTF-16 index with Strings::UTF8ToUTF16. Short text uses the inline buffer, long text the heap
+	struct UTF16Text
+	{
+		wchar_t inlineBuffer[256];
+		std::vector<wchar_t> heapBuffer;
+		const wchar_t* buffer = L"";
+		int length = 0;
+
+		UTF16Text(const fstring& text)
+		{
+			if (text.buffer == nullptr || text.length <= 0)
+			{
+				return;
+			}
+
+			int32 nWideChars = Strings::UTF8ToUTF16(text.buffer, text.length, nullptr, 0);
+			if (nWideChars <= 0)
+			{
+				return;
+			}
+
+			wchar_t* target = inlineBuffer;
+			if (nWideChars > (int32)(sizeof(inlineBuffer) / sizeof(wchar_t)))
+			{
+				heapBuffer.resize((size_t)nWideChars);
+				target = heapBuffer.data();
+			}
+
+			int32 nConverted = Strings::UTF8ToUTF16(text.buffer, text.length, target, nWideChars);
+			buffer = target;
+			length = nConverted;
+		}
+
+		UTF16Text(const UTF16Text&) = delete;
+		UTF16Text& operator = (const UTF16Text&) = delete;
+	};
+
 	UINT FormatWin32DrawTextAlignment(GRAlignmentFlags alignment)
 	{
 		UINT format = 0;
@@ -397,6 +441,11 @@ namespace GRANON
 			{
 				delete alphaBuilder.g;
 			}
+		}
+
+		IGRRenderContextDebugger& Debugger() override
+		{
+			return GetNullDebugger();
 		}
 
 		// Get some kind of hover point for the cursor
@@ -1074,50 +1123,68 @@ namespace GRANON
 
 		void DrawEditableText(GRFontId fontId, const GuiRect& textRect, GRAlignmentFlags alignment, Vec2i spacing, const fstring& text, RGBAb colour, const CaretSpec& caret) override
 		{
-			UseClipRect useClip(paintDC, lastScissorRect);
+			// Clip to the text rect as well as the scissors, because the text is shifted left when the caret would be right of the rect
+			GuiRect clipRect = lastScissorRect.IsNormalized() ? IntersectNormalizedRects(lastScissorRect, textRect) : textRect;
+			if (!clipRect.IsNormalized())
+			{
+				return;
+			}
+
+			UseClipRect useClip(paintDC, clipRect);
 
 			SelectFont(custodian, fontId, paintDC);
 
-			TEXTMETRICA tm;
-			GetTextMetricsA(paintDC, &tm);
+			TEXTMETRICW tm;
+			GetTextMetricsW(paintDC, &tm);
+
+			// The text is UTF-8 and the caret a byte offset at a code point boundary. GDI is given UTF-16, so the caret is mapped to the UTF-16 index of its code point,
+			// and the caret spans the whole code point at the caret, which is two UTF-16 units for a surrogate pair
+			UTF16Text wideText(text);
 
 			int caretLeftColumn = 0;
 			int caretRightColumn = 0;
 
-			SIZE textSpan;
-			GetTextExtentPoint32A(paintDC, text, (int) strlen(text), &textSpan);
-
-			if (caret.CaretPos == 0)
+			SIZE textSpan{ 0, 0 };
+			if (wideText.length > 0 && !GetTextExtentPoint32W(paintDC, wideText.buffer, wideText.length, &textSpan))
 			{
-				caretLeftColumn = 0;
-
-				SIZE textSpanFirstChar;
-				GetTextExtentPoint32A(paintDC, text, 1, &textSpanFirstChar);
-				caretRightColumn = textSpanFirstChar.cx;
+				textSpan = { 0, 0 };
 			}
-			else if (caret.CaretPos < 0 || caret.CaretPos >= text.length)
+
+			int32 textLength = text.buffer != nullptr ? max(0, text.length) : 0;
+
+			if (caret.CaretPos < 0 || caret.CaretPos >= textLength)
 			{
 				// Caret is at the end
 				caretLeftColumn = textSpan.cx;
 
 				SIZE textSpanA;
 				// Caret is the span of the glyph 'A'
-				if (GetTextExtentPoint32A(paintDC, "A", 1, &textSpanA))
+				if (GetTextExtentPoint32W(paintDC, L"A", 1, &textSpanA))
 				{
 					caretRightColumn = caretLeftColumn + textSpanA.cx;
 				}
 			}
 			else
 			{
-				SIZE textSpanAtCaret;
-				if (GetTextExtentPoint32A(paintDC, text, caret.CaretPos, &textSpanAtCaret))
+				int32 caretByte = Strings::AlignUTF8Offset(text.buffer, textLength, caret.CaretPos);
+				int32 nextByte = Strings::MoveUTF8Offset(text.buffer, textLength, caretByte, 1);
+				int32 caretIndex = Strings::UTF8ToUTF16(text.buffer, caretByte, nullptr, 0);
+				int32 nextIndex = Strings::UTF8ToUTF16(text.buffer, nextByte, nullptr, 0);
 
-				caretLeftColumn = textSpanAtCaret.cx;
-				
+				SIZE textSpanAtCaret{ 0, 0 };
+				if (caretIndex > 0 && GetTextExtentPoint32W(paintDC, wideText.buffer, caretIndex, &textSpanAtCaret))
+				{
+					caretLeftColumn = textSpanAtCaret.cx;
+				}
+
 				SIZE textSpanAfterCaret;
-				if (GetTextExtentPoint32A(paintDC, text, caret.CaretPos + 1, &textSpanAfterCaret))
+				if (GetTextExtentPoint32W(paintDC, wideText.buffer, nextIndex, &textSpanAfterCaret))
 				{
 					caretRightColumn = textSpanAfterCaret.cx;
+				}
+				else
+				{
+					caretRightColumn = caretLeftColumn;
 				}
 			}
 
@@ -1127,7 +1194,7 @@ namespace GRANON
 
 			UINT format = FormatWin32DrawTextAlignment(alignment);
 
-			format += DT_END_ELLIPSIS;
+			// No DT_END_ELLIPSIS: an ellipsis replaces the end of the text, so the caret columns, which are measured on the whole text, would not match what is drawn
 			format += DT_SINGLELINE;
 			format += DT_NOPREFIX;
 			COLORREF oldColour = SetTextColor(paintDC, RGB(colour.red, colour.green, colour.blue));
@@ -1157,6 +1224,13 @@ namespace GRANON
 			if (alignment.HasSomeFlags(EGRAlignment::Left) && !alignment.HasSomeFlags(EGRAlignment::Right))
 			{
 				rect.left += spacing.x;
+
+				// Keep the caret in view: when it would be right of the rect, shift the text left by the overflow
+				int overflow = rect.left + caretRightColumn - rect.right;
+				if (overflow > 0)
+				{
+					rect.left -= overflow;
+				}
 			}
 			else if (alignment.HasSomeFlags(EGRAlignment::Right) && !alignment.HasSomeFlags(EGRAlignment::Left))
 			{
@@ -1173,7 +1247,7 @@ namespace GRANON
 				caretRightColumn += halfWidth - textSpan.cx / 2;
 			}
 
-			DrawTextA(paintDC, text, text.length, &rect, format);
+			DrawTextW(paintDC, wideText.buffer, wideText.length, &rect, format);
 
 			SetTextColor(paintDC, oldColour);
 
@@ -1189,9 +1263,10 @@ namespace GRANON
 			}
 			else
 			{
-				auto now = Time::TickCount();
-				auto t = now / (Time::TickHz() / caret.BlinksPerSecond);
-				caretColour = (t % caret.BlinksPerSecond == 0) ? caret.CaretColour1 : caret.CaretColour2;
+				// Alternate the colours, each showing for half a blink. The old test, t % BlinksPerSecond == 0, showed CaretColour1 for only one interval in BlinksPerSecond
+				auto halfBlinkTicks = Time::TickHz() / (2 * (Time::ticks) caret.BlinksPerSecond);
+				auto halfBlinks = halfBlinkTicks > 0 ? Time::TickCount() / halfBlinkTicks : 0;
+				caretColour = (halfBlinks & 1) == 0 ? caret.CaretColour1 : caret.CaretColour2;
 			}
 			
 			if (caret.IsInserting)
@@ -1254,18 +1329,35 @@ namespace GRANON
 				rect.top -= (tm.tmInternalLeading >> 1);
 			}
 
-			UINT format = FormatWin32DrawTextAlignment(alignment);
+			// A paragraph wraps at word breaks. DT_VCENTER and DT_BOTTOM only work with DT_SINGLELINE, so they are removed and the wrapped text is measured and placed below
+			UINT format = FormatWin32DrawTextAlignment(alignment) & ~(UINT)(DT_VCENTER | DT_BOTTOM);
 
 			if (!alignment.HasSomeFlags(EGRAlignment::AutoFonts))
 			{
 				format += DT_END_ELLIPSIS;
 			}
 
+			format += DT_WORDBREAK;
 			format += DT_NOPREFIX;
 			format += DT_NOCLIP;
 
+			UTF16Text wideText(text);
+
+			bool isTopAligned = alignment.HasSomeFlags(EGRAlignment::Top) && !alignment.HasSomeFlags(EGRAlignment::Bottom);
+			if (!isTopAligned)
+			{
+				RECT measuredRect = rect;
+				int textHeight = DrawTextW(paintDC, wideText.buffer, wideText.length, &measuredRect, (format & ~(UINT)DT_END_ELLIPSIS) | DT_CALCRECT);
+				int availableHeight = rect.bottom - rect.top;
+				if (textHeight > 0 && textHeight < availableHeight)
+				{
+					bool isBottomAligned = alignment.HasSomeFlags(EGRAlignment::Bottom) && !alignment.HasSomeFlags(EGRAlignment::Top);
+					rect.top += isBottomAligned ? availableHeight - textHeight : (availableHeight - textHeight) / 2;
+				}
+			}
+
 			COLORREF oldColour = SetTextColor(paintDC, RGB(colour.red, colour.green, colour.blue));
-			DrawTextA(paintDC, text, text.length, reinterpret_cast<RECT*>(&rect), format);
+			DrawTextW(paintDC, wideText.buffer, wideText.length, reinterpret_cast<RECT*>(&rect), format);
 			SetTextColor(paintDC, oldColour);
 		}
 
@@ -1322,22 +1414,24 @@ namespace GRANON
 			format += DT_NOPREFIX;
 			format += DT_NOCLIP;
 
+			UTF16Text wideText(text);
+
 			COLORREF oldColour = SetTextColor(paintDC, RGB(colour.red, colour.green, colour.blue));
 
 			if (alignment.HasSomeFlags(EGRAlignment::AutoFonts) && fontId != GRFontId::NONE)
 			{
 				RECT calculatedRect = rect;
-				DrawTextA(paintDC, text, text.length, &calculatedRect, format | DT_CALCRECT);
+				DrawTextW(paintDC, wideText.buffer, wideText.length, &calculatedRect, format | DT_CALCRECT);
 
 				if (calculatedRect.right >= rect.right)
 				{
 					SelectFont(custodian, GRFontId::NONE, paintDC);
-					DrawTextA(paintDC, text, text.length, reinterpret_cast<RECT*>(&rect), format | DT_END_ELLIPSIS);
+					DrawTextW(paintDC, wideText.buffer, wideText.length, reinterpret_cast<RECT*>(&rect), format | DT_END_ELLIPSIS);
 					goto end;
 				}
 			}
 
-			DrawTextA(paintDC, text, text.length, reinterpret_cast<RECT*>(&rect), format);
+			DrawTextW(paintDC, wideText.buffer, wideText.length, reinterpret_cast<RECT*>(&rect), format);
 
 		end:
 			SetTextColor(paintDC, oldColour);
@@ -1520,8 +1614,10 @@ namespace GRANON
 			installation = IO::CreateInstallation(L"content.indicator.txt", *os);
 			FontSpec defaultSpec;
 			defaultSpec.FontName = "Tahoma";
-			BindFontId(defaultSpec);
-			defaultFont = knownFonts[0].handle;
+			if (BindFontId(defaultSpec) == GRFontId::NONE)
+			{
+				Throw(GetLastError(), "%s: could not create the default font Tahoma", __ROCOCO_FUNCTION__);
+			}
 		}
 
 		void Log(const char* format, ...) override
@@ -1621,16 +1717,15 @@ namespace GRANON
 			ReleaseScreenDC();
 		}
 
-		HFONT defaultFont = NULL;
-
+		// The default font is the first known font. Its handle is read each time rather than cached, because RegenerateFont replaces the handle when the zoom changes
 		HFONT DefaultFont() const
 		{
-			return defaultFont;
+			return knownFonts.empty() ? NULL : knownFonts[0].handle;
 		}
 
-		void RegenerateFont(KnownFont& f)
+		void RegenerateFont(KnownFont& f, HDC dc)
 		{
-			if (f.handle && screenDC)
+			if (f.handle && dc)
 			{
 				LOGFONTA clone = f.creator;
 				clone.lfHeight = (LONG)(zoomLevel * f.creator.lfHeight);
@@ -1644,25 +1739,44 @@ namespace GRANON
 				DeleteObject(f.handle);
 				f.handle = newHandle;
 
-				HGDIOBJ oldFont = SelectObject(screenDC, newHandle);
-				if (!GetTextMetricsA(screenDC, &f.metrics))
+				HGDIOBJ oldFont = SelectObject(dc, newHandle);
+				BOOL hasMetrics = GetTextMetricsA(dc, &f.metrics);
+				SelectObject(dc, oldFont);
+
+				if (!hasMetrics)
 				{
 					Throw(GetLastError(), "Could not get font metrics for %s height %d", clone.lfFaceName, clone.lfHeight);
 				}
-				SelectObject(screenDC, oldFont);
 			}
 		}
 
 		void RegenerateFonts()
 		{
+			// The zoom can change before the first paint, when there is no screen DC, so use a DC of our own rather than skip the fonts and leave them at the old zoom
+			HDC dc = screenDC ? screenDC : GetDC(NULL);
+			if (!dc)
+			{
+				Throw(GetLastError(), "%s: GetDC returned NULL", __ROCOCO_FUNCTION__);
+			}
+
 			for (auto& f : knownFonts)
 			{
-				RegenerateFont(f);
+				RegenerateFont(f, dc);
+			}
+
+			if (dc != screenDC)
+			{
+				ReleaseDC(NULL, dc);
 			}
 		}
 
 		const KnownFont* GetFont(GRFontId id) const
 		{
+			if (knownFonts.empty())
+			{
+				return nullptr;
+			}
+
 			size_t arrayIndex = static_cast<size_t>(id);
 
 			if (arrayIndex >= knownFonts.size())
@@ -1689,8 +1803,10 @@ namespace GRANON
 
 			UseFont font(screenDC, f->handle);
 
+			UTF16Text wideText(text);
+
 			SIZE span;
-			if (!GetTextExtentPoint32A(screenDC, text, text.length, OUT & span))
+			if (!GetTextExtentPoint32W(screenDC, wideText.buffer, wideText.length, OUT & span))
 			{
 				return extraSpan;
 			}
@@ -1730,7 +1846,7 @@ namespace GRANON
 			gr.RenderAllFrames(renderer);
 		}
 
-		static bool Match(const LOGFONTA& a, const LOGFONT& b)
+		static bool Match(const LOGFONTA& a, const LOGFONTA& b)
 		{
 			if (!Strings::EqI(a.lfFaceName, b.lfFaceName))
 			{
@@ -1741,14 +1857,15 @@ namespace GRANON
 				a.lfHeight == b.lfHeight
 				&& a.lfItalic == b.lfItalic
 				&& a.lfUnderline == b.lfUnderline
-				&& a.lfWeight == b.lfWeight;
+				&& a.lfWeight == b.lfWeight
+				&& a.lfCharSet == b.lfCharSet;
 			return match;
 		}
 
 		GRFontId BindFontId(const FontSpec& desc) override
 		{
 			LOGFONTA f = { 0 };
-			Strings::SafeFormat(f.lfFaceName, "%s", desc.FontName);
+			Strings::SafeFormat(f.lfFaceName, "%s", desc.FontName ? desc.FontName : "Tahoma");
 			f.lfCharSet = (BYTE)desc.CharSet;
 			f.lfHeight = desc.CharHeight;
 			f.lfItalic = desc.Italic ? 1 : 0;
@@ -1763,10 +1880,11 @@ namespace GRANON
 				}
 			}
 
+			// The known font keeps the unzoomed LOGFONT for matching and regeneration, but the handle is created at the current zoom, as RegenerateFont does
 			LOGFONTA clone = f;
-			clone.lfHeight = (int)(f.lfHeight * zoomLevel);
+			clone.lfHeight = (LONG)((float)f.lfHeight * zoomLevel);
 
-			HFONT hFont = CreateFontIndirectA(&f);
+			HFONT hFont = CreateFontIndirectA(&clone);
 			if (!hFont)
 			{
 				return GRFontId::NONE;
@@ -1784,7 +1902,8 @@ namespace GRANON
 				bool success = GetTextMetricsA(dc, &tm);
 				SelectObject(dc, oldFont);
 
-				DeleteDC(dc);
+				// GetDC must be paired with ReleaseDC. DeleteDC is for DCs that we create
+				ReleaseDC(nullptr, dc);
 
 				if (!success)
 				{
@@ -1827,7 +1946,12 @@ namespace GRANON
 
 		void RouteKeyboardEvent(const KeyboardEventEx& key, IGRSystem& gr) override
 		{
-			GRKeyEvent keyEvent{ *this, eventCount, key };
+			GRKeyContextFlags context{};
+			context.isCtrlHeld = key.isCtrlHeld;
+			context.isShiftHeld = key.isShiftHeld;
+			context.isAltHeld = key.isAltHeld;
+
+			GRKeyEvent keyEvent{ *this, eventCount, key, context };
 			lastRoutingStatus = gr.RouteKeyEvent(keyEvent);
 			if (lastRoutingStatus == EGREventRouting::NextHandler)
 			{
@@ -2118,7 +2242,8 @@ namespace GRANON
 			WCHAR buffer[4] = { 0,0,0,0 };
 			UINT flags = 0;
 			int charsRead = ToUnicodeEx(virtualKeyCode, scancode, keystate, buffer, 4, flags, layout);
-			return (charsRead == 1) ? buffer[0] : 0;
+			// A character beyond the Basic Multilingual Plane arrives as a surrogate pair, two UTF-16 units
+			return (int32)Strings::SingleUTF16CodePoint(buffer, charsRead);
 		}
 
 		std::vector<uint8> rawInputBuffer;

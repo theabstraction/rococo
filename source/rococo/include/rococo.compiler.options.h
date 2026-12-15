@@ -23,8 +23,10 @@
 
 #ifdef _WIN32
 # define CALLTYPE_C __cdecl
+# define EMPTY_BASE_CLASS __declspec(empty_bases)
 #else
 # define CALLTYPE_C
+# define EMPTY_BASE_CLASS
 #endif
 
 #ifdef _WIN32
@@ -33,10 +35,10 @@
 
 #ifdef _WIN32
 # define FORCE_INLINE __forceinline
-# define NOT_INLINE __declspec(noinline)
+# define FORCE_NOT_INLINE __declspec(noinline)
 #else
 # define FORCE_INLINE __attribute__((always_inline)) inline
-# define NOT_INLINE __attribute__((noinline))
+# define FORCE_NOT_INLINE __attribute__((noinline))
 #endif
 
 #endif // ROCOCO
