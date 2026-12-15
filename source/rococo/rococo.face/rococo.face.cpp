@@ -305,8 +305,6 @@ namespace
 			nodeField.assign(lods[0].positions.size(), Vec3{ 0, 0, 0 });
 
 			const auto& p0 = lods[0].bindPositions;
-			int32 n0 = (int32)p0.size();
-
 			boundsMin = boundsMax = p0[0];
 			for (const Vec3& p : p0)
 			{
