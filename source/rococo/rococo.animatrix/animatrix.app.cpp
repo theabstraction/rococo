@@ -97,6 +97,7 @@ namespace
 		AnimatrixOptions options;
 		AutoFree<IStage> stage;
 		AutoFree<IAnimatrixGui> gui;
+		AutoFree<IWeaponStage> weaponStage; // The scene of the Weapons mode, its own and apart from the track's
 
 		AnimatrixConfig config;
 		Dolls::IK::WalkSettings presetWalk; // The walk of the preset as it was loaded, to which Reset to preset takes the sliders back
@@ -143,8 +144,7 @@ namespace
 		// The nodes of her face, the circles drawn on her landmarks: the one under the cursor, and the one the left button drags, its offset as the drag began and how far the mouse has gone since
 		Face::FaceNodeIndex hoverNode;
 		Face::FaceNodeIndex dragNode;
-		float dragStartOffset = 0;   // Along the axis the drag moves: the secondary if isDragSecondary, else the primary
-		bool isDragSecondary = false; // CTRL was held as the drag began, so it moves the node along its secondary axis, until CTRL is released, when it turns to the primary for the rest of the drag
+		float dragStartOffset = 0;
 		Vec2 dragMotion{ 0, 0 };
 		Vec2i lastCursor{ -1, -1 };
 		Vec2i dragCursor{ 0, 0 };     // The cursor at the last node drag event
@@ -153,6 +153,7 @@ namespace
 		AnimatrixApp(Platform& _platform, const AnimatrixOptions& _options) : platform(_platform), options(_options)
 		{
 			stage = CreateStage(platform);
+			weaponStage = CreateWeaponStage(platform);
 			gui = CreateAnimatrixGui(platform, *this);
 			faceStudio = CreateFaceStudio(platform, options.isNullRenderer);
 			platform.graphics.gui.SetLogListener(this);
@@ -467,8 +468,13 @@ namespace
 			config = loaded;
 			presetWalk = config.walk;
 			UseAssets(config);
+			// The weapon stage's bodies are let go first, as the track's stage cannot fold the doll's skin while any body is bound to it
+			bool wasWeapons = weaponStage->IsActive();
+			weaponStage->Deactivate();
 			bool isRebuilt = stage->Apply(config);
 			if (isRebuilt) OnDollBuilt();
+			weaponStage->Build(config);
+			if (wasWeapons) weaponStage->Activate();
 			char verb[128];
 			SafeFormat(verb, "%s: %s", why, isRebuilt ? "stage rebuilt from" : "walk applied live from");
 			ReportDollError(verb);
@@ -598,7 +604,7 @@ namespace
 			platform.plumbing.publisher.Deliver();
 
 			ApplyHeldKeys(clock.DT());
-			stage->Update(Seconds{ clock.DT() });
+			UpdateScene(Seconds{ clock.DT() });
 			hasFaceSkin = false;
 			faceStudio->Flush();
 
@@ -618,13 +624,28 @@ namespace
 			return 5;
 		}
 
+		// Only the scene on show is advanced, so the track's walk is frozen as it was while the Weapons mode shows, and the weapon stage is idle while the track shows
+		void UpdateScene(Seconds dt)
+		{
+			if (mode == EAnimatrixMode::Weapons)
+			{
+				weaponStage->Update(dt);
+			}
+			else
+			{
+				stage->Update(dt);
+			}
+		}
+
 		// The turn keys act for as long as they are held, in real time, so that she turns smoothly whatever the key repeat of the system
 		void ApplyHeldKeys(float realSeconds)
 		{
 			float direction = (turnLeftKeys != 0 ? 1.0f : 0.0f) - (turnRightKeys != 0 ? 1.0f : 0.0f);
 			if (direction != 0)
 			{
-				stage->RotateViewBy(Degrees{ direction * KEY_TURN_DEGREES_PER_SECOND * realSeconds });
+				Degrees turn{ direction * KEY_TURN_DEGREES_PER_SECOND * realSeconds };
+				if (mode == EAnimatrixMode::Weapons) weaponStage->RotateViewBy(turn);
+				else stage->RotateViewBy(turn);
 			}
 		}
 
@@ -653,6 +674,9 @@ namespace
 			int32 index = PresetIndex();
 			char name[U8FilePath::CAPACITY + 32];
 			SafeFormat(name, "%s%s (%d/%d)", config.name.length() > 0 ? config.name.c_str() : presetPing.c_str(), "", index + 1, presetCount);
+			WeaponTelemetry wt{};
+			weaponStage->GetTelemetry(wt);
+			gui->UpdateWeaponsPage(wt);
 			gui->Update(t, walk, name, status);
 			UpdateHighlight();
 		}
@@ -719,6 +743,11 @@ namespace
 				hotReloads++;
 				ReloadPreset("Hot reload of the doll file");
 			}
+			else if (config.weaponsFile.length() > 0 && platform.os.installation.DoPingsMatch(pingName, config.weaponsFile))
+			{
+				hotReloads++;
+				ReloadPreset("Hot reload of the weapons file");
+			}
 			else if (EndsWith(pingName, ".sexml"))
 			{
 				ScanPresets();
@@ -782,6 +811,22 @@ namespace
 			case EAnimatrixAction::FileExit: gui->SetFileMenuOpen(false); Exit(); break;
 			case EAnimatrixAction::ModeLocomotion: SetMode(EAnimatrixMode::Locomotion); break;
 			case EAnimatrixAction::ModeFace: SetMode(EAnimatrixMode::Face); break;
+			case EAnimatrixAction::ModeWeapons: SetMode(EAnimatrixMode::Weapons); break;
+			case EAnimatrixAction::WeaponNext: weaponStage->CycleWeapon(1); break;
+			case EAnimatrixAction::WeaponPrevious: weaponStage->CycleWeapon(-1); break;
+			case EAnimatrixAction::GuardNext: weaponStage->CycleGuard(1); break;
+			case EAnimatrixAction::GuardPrevious: weaponStage->CycleGuard(-1); break;
+			case EAnimatrixAction::SwingNext: weaponStage->CycleSwing(1); break;
+			case EAnimatrixAction::SwingPrevious: weaponStage->CycleSwing(-1); break;
+			case EAnimatrixAction::SwingPlay: weaponStage->PlaySwing(); break;
+			case EAnimatrixAction::ToggleWeaponVolumes:
+				{
+					WeaponTelemetry wt{};
+					weaponStage->GetTelemetry(wt);
+					weaponStage->SetShowVolumes(!wt.showVolumes);
+				}
+				break;
+			case EAnimatrixAction::WeaponViewReset: weaponStage->ResetView(); break;
 			case EAnimatrixAction::FaceUndo: if (faceStudio->Sculpt()) faceStudio->Sculpt()->Undo(); break;
 			case EAnimatrixAction::FaceReset: if (faceStudio->Sculpt()) faceStudio->Sculpt()->Reset(); break;
 			case EAnimatrixAction::MakeoverNext: CycleMakeover(1); break;
@@ -800,6 +845,7 @@ namespace
 			case EAnimatrixSetting::TimeScale: stage->SetTimeScale(value); break;
 			case EAnimatrixSetting::Speed: stage->SetTargetSpeed(value); break;
 			case EAnimatrixSetting::BodyTransparency: stage->SetBodyTransparency(value); break;
+			case EAnimatrixSetting::SwingSpeed: weaponStage->SetSwingSpeed(value); break;
 			default: break;
 			}
 		}
@@ -808,8 +854,13 @@ namespace
 
 		void BuildStage()
 		{
+			// The weapon stage lets go of its bodies first, as the track's stage cannot fold the doll's skin while any body is bound to it
+			bool wasWeapons = weaponStage->IsActive();
+			weaponStage->Deactivate();
 			stage->Build(config);
 			OnDollBuilt();
+			weaponStage->Build(config);
+			if (wasWeapons && mode == EAnimatrixMode::Weapons) weaponStage->Activate();
 		}
 
 		// The doll was built afresh: her face is bound to its new mesh, keeping the makeover she wore, and the face view is put back if it was on
@@ -834,9 +885,6 @@ namespace
 						nodes[i].axis = n.axis;
 						nodes[i].minOffset = n.minOffset;
 						nodes[i].maxOffset = n.maxOffset;
-						nodes[i].secondaryAxis = n.hasSecondaryAxis ? n.secondaryAxis : Vec3{ 0, 0, 0 };
-						nodes[i].minSecondaryOffset = n.minSecondaryOffset;
-						nodes[i].maxSecondaryOffset = n.maxSecondaryOffset;
 						nodes[i].pickRadius = n.pickRadius;
 						nodes[i].facing = n.hasFacing ? n.facing : Vec3{ 0, 0, 0 };
 					}
@@ -880,9 +928,18 @@ namespace
 			dragNode = Face::FaceNodeIndex::Invalid();
 			hoverNode = Face::FaceNodeIndex::Invalid();
 
+			EAnimatrixMode oldMode = mode;
 			mode = newMode;
 			hasFaceSkin = false;
 			gui->SetMode(mode);
+
+			// The Weapons mode has a scene of its own. Entering it starts her afresh in her fighting stance; leaving it gives the screen back to the track's stage as it was left
+			if (oldMode == EAnimatrixMode::Weapons && mode != EAnimatrixMode::Weapons)
+			{
+				weaponStage->Deactivate();
+				stage->ActivateScene();
+			}
+
 			if (mode == EAnimatrixMode::Face)
 			{
 				EnterFaceView();
@@ -890,6 +947,11 @@ namespace
 			else
 			{
 				stage->SetFaceView(false, Vec3{ 0,0,0 }, 0);
+			}
+
+			if (mode == EAnimatrixMode::Weapons)
+			{
+				weaponStage->Activate();
 			}
 			UpdateHighlight();
 		}
@@ -984,6 +1046,10 @@ namespace
 			if (mode == EAnimatrixMode::Face)
 			{
 				SaveFace(false);
+			}
+			else if (mode == EAnimatrixMode::Weapons)
+			{
+				SetStatus("The weapons, guards and swings are edited in %s, which reloads as it is saved", config.weaponsFile.length() > 0 ? config.weaponsFile.c_str() : "the weapons file of the preset");
 			}
 			else
 			{
@@ -1269,72 +1335,35 @@ namespace
 		// The left button drags the node along its axis as it appears on the screen, with a fixed gain: NODE_DRAG_PIXELS_PER_RANGE pixels take it across its whole range,
 		// so it can be set finely. Following the axis one to one on the screen made the whole +-5 mm range of the nose tip only some 17 pixels at the face zoom, so a drag jumped to one end or the other.
 		// The motion is the change of the cursor position, in pixels, not the raw mouse deltas, which are in the mouse's own units
-		// The image on the screen, in pixels, of 1 cm along the axis from the node's bind origin. False if either end is off the view
-		bool TryGetAxisOnScreen(const Face::FaceNode& node, cr_vec3 axis, Vec2& s) const
-		{
-			constexpr float PROBE = 0.01f; // Metres along the axis whose image gives the axis on the screen
-			Vec2 a{ 0, 0 }, b{ 0, 0 };
-			float depthA = 0, depthB = 0, ppmA = 0, ppmB = 0;
-			if (!TryProjectModelPointF(node.bindOrigin, a, depthA, ppmA) || !TryProjectModelPointF(node.bindOrigin + axis * PROBE, b, depthB, ppmB))
-			{
-				return false;
-			}
-
-			s = Vec2{ b.x - a.x, b.y - a.y };
-			return true;
-		}
-
-		// The axis the drag moves along: the secondary while isDragSecondary, else the primary
 		void DragNode()
 		{
 			auto* sculpt = faceStudio->Sculpt();
 			Face::FaceNode node;
 			if (!sculpt || !sculpt->TryGetNode(dragNode, node)) return;
 
-			Vec3 axis = isDragSecondary ? node.secondaryAxis : node.axis;
-			Vec2 s{ 0, 0 };
-			if (!TryGetAxisOnScreen(node, axis, s))
+			constexpr float PROBE = 0.01f; // Metres along the axis whose image gives the axis on the screen
+			Vec2 a, b;
+			float depthA, depthB, ppmA, ppmB;
+			if (!TryProjectModelPointF(node.bindOrigin, a, depthA, ppmA) || !TryProjectModelPointF(node.bindOrigin + node.axis * PROBE, b, depthB, ppmB))
 			{
 				return;
 			}
 
+			Vec2 s{ b.x - a.x, b.y - a.y };
 			float sLen = Length(s);
 			if (sLen < 2.0f)
 			{
 				return; // The axis points at the camera, and its image is under 2 pixels long: turn her to drag it
 			}
 
-			float lo = isDragSecondary ? node.minSecondaryOffset : node.minOffset;
-			float hi = isDragSecondary ? node.maxSecondaryOffset : node.maxOffset;
-			float range = hi - lo;
+			float range = node.maxOffset - node.minOffset;
 			float pixelsAlong = Dot(dragMotion, s) / sLen;
 			float offset = dragStartOffset + pixelsAlong * range / NODE_DRAG_PIXELS_PER_RANGE;
-			float taken = isDragSecondary ? sculpt->SetNodeSecondaryOffset(dragNode, offset) : sculpt->SetNodeOffset(dragNode, offset);
-			float primary = isDragSecondary ? node.offset : taken;
-			float secondary = isDragSecondary ? taken : node.secondaryOffset;
-			if (node.hasSecondaryAxis)
-			{
-				SetStatus("%s, %s axis: %+.2f mm (%+.1f to %+.1f mm). Primary %+.2f mm, secondary %+.2f mm", node.name, isDragSecondary ? "secondary" : "primary", 1000.0f * taken, 1000.0f * lo, 1000.0f * hi, 1000.0f * primary, 1000.0f * secondary);
-			}
-			else
-			{
-				SetStatus("%s: %+.2f mm (%+.1f to %+.1f mm)", node.name, 1000.0f * taken, 1000.0f * lo, 1000.0f * hi);
-			}
+			float taken = sculpt->SetNodeOffset(dragNode, offset);
+			SetStatus("%s: %+.2f mm (%+.1f to %+.1f mm)", node.name, 1000.0f * taken, 1000.0f * node.minOffset, 1000.0f * node.maxOffset);
 		}
 
-		// Releasing CTRL in a secondary axis drag turns it to the primary for the rest of the drag. The drag starts afresh from where the node is, so it does not jump
-		void SwitchDragToPrimary()
-		{
-			if (!dragNode || !isDragSecondary) return;
-			isDragSecondary = false;
-
-			auto* sculpt = faceStudio->Sculpt();
-			Face::FaceNode node;
-			dragStartOffset = (sculpt && sculpt->TryGetNode(dragNode, node)) ? node.offset : 0.0f;
-			dragMotion = Vec2{ 0, 0 };
-		}
-
-		// The circles of the nodes over her face: white, yellow under the cursor, orange while dragged along the primary axis and blue along the secondary, with a line through the dragged node along its axis on the screen
+		// The circles of the nodes over her face: white, yellow under the cursor, orange while dragged
 		void RenderFaceNodes(IGuiRenderContext& g)
 		{
 			auto* sculpt = faceStudio->Sculpt();
@@ -1347,8 +1376,7 @@ namespace
 				float radius;
 				if (!TryGetNodeCircle(index, centre, radius)) continue;
 
-				RGBAb dragColour = isDragSecondary ? RGBAb(64, 200, 255, 255) : RGBAb(255, 160, 32, 255);
-				RGBAb colour = index == dragNode ? dragColour : (index == hoverNode ? RGBAb(255, 240, 64, 255) : RGBAb(255, 255, 255, 230));
+				RGBAb colour = index == dragNode ? RGBAb(255, 160, 32, 255) : (index == hoverNode ? RGBAb(255, 240, 64, 255) : RGBAb(255, 255, 255, 230));
 				int32 thickness = (index == dragNode || index == hoverNode) ? 2 : 1;
 				constexpr int32 SEGMENTS = 24;
 				Vec2i last{ (int32)(centre.x + radius), (int32)centre.y };
@@ -1358,14 +1386,6 @@ namespace
 					Vec2i next{ (int32)(centre.x + radius * Cos(theta)), (int32)(centre.y + radius * Sin(theta)) };
 					Graphics::DrawLine(g, thickness, last, next, colour);
 					last = next;
-				}
-
-				Face::FaceNode node;
-				Vec2 s{ 0, 0 };
-				if (index == dragNode && sculpt->TryGetNode(index, node) && TryGetAxisOnScreen(node, isDragSecondary ? node.secondaryAxis : node.axis, s) && Length(s) >= 2.0f)
-				{
-					Vec2 u = s * (2.0f * radius / Length(s));
-					Graphics::DrawLine(g, 1, Vec2i{ (int32)(centre.x - u.x), (int32)(centre.y - u.y) }, Vec2i{ (int32)(centre.x + u.x), (int32)(centre.y + u.y) }, colour);
 				}
 			}
 		}
@@ -1379,11 +1399,6 @@ namespace
 
 			if (dragNode)
 			{
-				if (isDragSecondary && me.contextFlags.isCtrlHeld == 0)
-				{
-					SwitchDragToPrimary();
-				}
-
 				if (me.HasFlag(MouseEvent::LUp))
 				{
 					if (sculpt) sculpt->EndStroke();
@@ -1409,8 +1424,7 @@ namespace
 				{
 					sculpt->BeginStroke();
 					dragNode = hoverNode;
-					isDragSecondary = me.contextFlags.isCtrlHeld != 0 && node.hasSecondaryAxis;
-					dragStartOffset = isDragSecondary ? node.secondaryOffset : node.offset;
+					dragStartOffset = node.offset;
 					dragMotion = Vec2{ 0, 0 };
 					dragCursor = me.cursorPos;
 					return true;
@@ -1422,13 +1436,6 @@ namespace
 
 		void OnKeyboardEvent(const KeyboardEventEx& key) override
 		{
-			// Releasing CTRL turns a secondary axis drag to the primary at once, without waiting for the mouse to move. Pressing it again does not turn it back
-			constexpr uint16 VKEY_CONTROL = 0x11, VKEY_LCONTROL = 0xA2, VKEY_RCONTROL = 0xA3;
-			if (dragNode && isDragSecondary && key.IsUp() && (key.VKey == VKEY_CONTROL || key.VKey == VKEY_LCONTROL || key.VKey == VKEY_RCONTROL))
-			{
-				SwitchDragToPrimary();
-			}
-
 			// Q and Left turn her one way and E and Right the other, for as long as they are held
 			if (key.VKey == KEY_Q || key.VKey == KEY_LEFT || key.VKey == KEY_E || key.VKey == KEY_RIGHT)
 			{
@@ -1439,7 +1446,29 @@ namespace
 			}
 
 			EAnimatrixAction action = EAnimatrixAction::None;
-			switch (key.VKey)
+			if (mode == EAnimatrixMode::Weapons)
+			{
+				// The Weapons mode has none of the walk's shortcuts
+				switch (key.VKey)
+				{
+				case KEY_SPACE: action = EAnimatrixAction::SwingPlay; break;
+				case KEY_R: action = EAnimatrixAction::WeaponViewReset; break;
+				case KEY_F5: action = EAnimatrixAction::ReloadConfig; break;
+				case KEY_TAB: action = EAnimatrixAction::TogglePanel; break;
+				default: break;
+				}
+
+				if (action != EAnimatrixAction::None)
+				{
+					bool isRepeat = (key.Flags & 0x4000) != 0;
+					if (!key.IsUp() && !isRepeat)
+					{
+						Execute(action);
+					}
+					return;
+				}
+			}
+			else switch (key.VKey)
 			{
 			case KEY_SPACE: action = EAnimatrixAction::PauseResume; break;
 			case KEY_OEM_PERIOD: action = EAnimatrixAction::SingleStep; break;
@@ -1519,13 +1548,16 @@ namespace
 
 			if (isDragging && (me.dx != 0 || me.dy != 0))
 			{
-				stage->DragView(me.dx, me.dy);
+				if (mode == EAnimatrixMode::Weapons) weaponStage->DragView(me.dx, me.dy);
+				else stage->DragView(me.dx, me.dy);
 			}
 
 			if (me.HasFlag(MouseEvent::MouseWheel) && !isOverPanel)
 			{
 				int32 delta = (int16)me.uButtons.data.buttonData;
-				stage->ZoomBy(delta > 0 ? 1 : (delta < 0 ? -1 : 0));
+				int32 clicks = delta > 0 ? 1 : (delta < 0 ? -1 : 0);
+				if (mode == EAnimatrixMode::Weapons) weaponStage->ZoomBy(clicks);
+				else stage->ZoomBy(clicks);
 			}
 		}
 
@@ -1549,7 +1581,7 @@ namespace
 			for (int32 i = 0; i < frames; i++)
 			{
 				ApplyHeldKeys(1.0f / 60.0f);
-				stage->Update(Seconds{ 1.0f / 60.0f });
+				UpdateScene(Seconds{ 1.0f / 60.0f });
 				hasFaceSkin = false;
 				faceStudio->Flush();
 				RefreshGui();
@@ -1753,6 +1785,11 @@ namespace
 		cstr ToolIconPath(EAnimatrixAction action) const override
 		{
 			return gui->ToolIconPath(action);
+		}
+
+		void GetWeaponTelemetry(WeaponTelemetry& telemetry) const override
+		{
+			weaponStage->GetTelemetry(telemetry);
 		}
 
 		bool WasExitRequested() const override

@@ -60,7 +60,12 @@ namespace Rococo::Animatrix
 		MAX_DOLL_SECTIONS = 32,   // Section textures and visibility
 		MAX_DOLL_SKIN_FOLDS = 4,  // Sub models whose helper bones are folded into their ancestors
 		MAX_FACE_NODES = 128,     // (FaceNode ...) directives: the landmarks of the face that Character Customization drags
-		MAX_STAGE_STEPS = 8       // Steps across the track
+		MAX_STAGE_STEPS = 8,      // Steps across the track
+		MAX_WEAPONS = 8,          // (Weapon ...) directives of a weapons file
+		MAX_GUARDS = 32,          // (Guard ...) directives
+		MAX_SWINGS = 32,          // (Swing ...) directives
+		MAX_SWING_KEYS = 8,       // (Key ...) children of a (Swing ...)
+		MAX_BODY_CAPSULES = 24    // (BodyCapsule ...) directives of a doll file
 	};
 
 	// A section of a sub model of the doll: its textures, whether it is drawn, and hair shading. Blank paths leave the section as it is
@@ -92,13 +97,65 @@ namespace Rococo::Animatrix
 		Vec3 axis{ 0, 0, 1 };
 		float minOffset = -0.005f;
 		float maxOffset = 0.005f;
-		Vec3 secondaryAxis{ 0, 0, 0 }; // Optional (#Vec3 Axis2 ...) with (Min2 ...) and (Max2 ...): the direction a CTRL drag moves the node, and how far
-		float minSecondaryOffset = 0;
-		float maxSecondaryOffset = 0;
-		bool hasSecondaryAxis = false;
 		float pickRadius = 0.004f;
 		Vec3 facing{ 0, 0, 0 };    // Optional (#Vec3 Facing ...): the way the landmark faces, model space. Zero derives it from the skin
 		bool hasFacing = false;
+	};
+
+	// ---- The Weapons mode: what of the doll holds a weapon and what the weapon must miss. From the doll file, as each doll has its own hands and body ----
+
+	enum class EWeaponHand : int32
+	{
+		Left = 0,
+		Right = 1
+	};
+
+	// What a body capsule of the doll stands for. The weapon is kept out of every capsule but those of the forearms, which hold it, and its hilt out of none of the arms
+	enum class EBodyPart : int32
+	{
+		Pelvis = 0,
+		Torso,
+		Head,
+		UpperArm,
+		Forearm,
+		Thigh,
+		Shin,
+		Count
+	};
+
+	// A hand that holds a weapon: (WeaponHand (Side Left|Right) ...) in the doll file. The arm is the LeftArm or RightArm chain of the (Doll ...)
+	struct WeaponHandSettings
+	{
+		bool isDefined = false;
+		HString clavicle;            // The bone that follows a far reach (IDollRig::SetLimbReachBones), or blank
+		HString fingers;             // The finger chains that close round the grip, as IDollRig::SetGrip takes them, or blank
+		HString thumb;               // The thumb chain, or blank
+		Vec3 palmCentre{ 0, 0, 0 };  // The centre of the palm, in the space of the hand bone, metres
+		Vec3 palmNormal{ 0, 0, 1 };  // The way the palm faces, in the space of the hand bone. The hand is put so that the grip's axis is PalmDepth plus the radius of the weapon along this from the palm centre
+		float palmDepth = 0.015f;    // Metres of the palm's skin
+		float fingerSign = 1.0f;     // 1: the fingers point along Cross(palm direction, weapon point), which puts the thumb of a right hand towards the point. -1 the other way, for a left hand
+		float fingerCurl = 0.8f;
+		float thumbCurl = 0.5f;
+		Vec3 rest{ 0.05f, 0.2f, 0.95f }; // Where the hand goes when the weapon does not need it, such as on the hip, in her facing space (x ahead, y to her left, z up from the floor), metres
+	};
+
+	// A capsule of her body, from the origin of one bone to the origin of another, the same bone for a sphere, plus offsets in her model space, which do not turn with the bone
+	struct BodyCapsuleSettings
+	{
+		HString name;
+		EBodyPart part = EBodyPart::Torso;
+		HString from;
+		HString to;
+		Vec3 fromOffset{ 0, 0, 0 };
+		Vec3 toOffset{ 0, 0, 0 };
+		float radius = 0.1f;
+	};
+
+	struct WeaponRigSettings
+	{
+		WeaponHandSettings hands[2];   // Indexed by EWeaponHand
+		BodyCapsuleSettings capsules[MAX_BODY_CAPSULES];
+		int32 capsuleCount = 0;
 	};
 
 	// The doll and the names of its parts. Nothing here has a default: the SEXML file names every bone
@@ -124,6 +181,7 @@ namespace Rococo::Animatrix
 		int32 skinFoldCount = 0;
 		FaceNodeSettings faceNodes[MAX_FACE_NODES];
 		int32 faceNodeCount = 0;
+		WeaponRigSettings weaponRig;   // (WeaponHand ...) and (BodyCapsule ...): the Weapons mode
 	};
 
 	// A step across the whole width of the track, which the walk climbs and descends (IDollHouse.AddIKFloorStep)
@@ -188,20 +246,148 @@ namespace Rococo::Animatrix
 	};
 
 	// The tabs of the property panel. Stage has the presets, the camera and the telemetry, and the others the sliders of the walk, the run and sprint, and the torso and arms
+	// ---- The Weapons mode: the weapons, guards and swings of a weapons file, such as content/animatrix/weapons.sexml, which a preset names with (Animatrix (WeaponsFile "<ping path>")) ----
+	// Positions are in her facing space: x ahead of her, towards her opponent, y to her left, z up from the floor, metres, with her standing, before her stance lowers her
+
+	enum class EWeaponMaterial : int32
+	{
+		Steel = 0,
+		Wood = 1
+	};
+
+	// What a swing is doing, as the keys of the swing name it
+	enum class ESwingPhase : int32
+	{
+		None = 0,       // Not swinging: in guard
+		Approach,       // From the guard she was in to the guard the swing starts from
+		WindUp,
+		Strike,
+		FollowThrough,
+		Recovery        // Back to the guard she was in
+	};
+
+	// Where a hand holds a weapon, metres along it from its butt, the end opposite the point
+	struct WeaponGrip
+	{
+		EWeaponHand hand = EWeaponHand::Right;
+		float along = 0;
+	};
+
+	// A weapon: a rod along its length, from the butt (0) to the point, with an optional crosspiece across it and a pommel sphere at the butt. The grips say which hands hold it and where
+	struct WeaponSettings
+	{
+		HString name;
+		EWeaponMaterial material = EWeaponMaterial::Steel;
+		float length = 1.0f;
+		float radius = 0.015f;
+		float tipRadius = 0;      // The radius at the point, which the rod tapers to. 0 is the radius, no taper
+		float crossAlong = 0;     // Where the crosspiece is, metres from the butt. Its length is 0 for none
+		float crossLength = 0;
+		float crossRadius = 0.01f;
+		float pommelRadius = 0;   // 0 for none
+		float handleLength = 0;   // The length from the butt that is wrapped, drawn darker. 0 for none
+		WeaponGrip grips[2];
+		int32 gripCount = 0;
+	};
+
+	// How she stands in guard, for a guard that leads with her left foot. A guard that leads with the right foot is the mirror image, left for right
+	struct WeaponStance
+	{
+		Vec3 leadFoot{ 0.22f, 0.15f, 0 };   // Her ankles on the floor, facing space. The z is ignored: the ankle stays as high as it is in the bind pose
+		Vec3 rearFoot{ -0.24f, -0.17f, 0 };
+		Degrees leadFootYaw{ 10.0f };     // The turn of each foot from straight ahead, anticlockwise seen from above
+		Degrees rearFootYaw{ -35.0f };
+		EWeaponHand lead = EWeaponHand::Left; // The leading foot
+		float crouch = 0.06f;             // How far her pelvis sinks, metres, which bends her knees
+		Degrees hipYaw{ -20.0f };         // Her hips turned from facing ahead, anticlockwise seen from above: a left lead blades her right side back
+		Degrees twist{ 10.0f };           // The turn of her spine above the hips (IDollRig::SetBodyTwist)
+		Degrees lean{ 0.0f };             // Her spine pitched forward (IDollRig::SetBodyLean)
+		float kneePole = 0.5f;            // How far ahead of the leg the knees bend towards, metres
+	};
+
+	// A guard: where the weapon is held and how it points, and how she stands. Unset stance attributes take those of the (Stance ...)
+	struct GuardSettings
+	{
+		HString name;
+		HString weapons;          // The names of the weapons that use it, separated by spaces
+		Vec3 hold{ 0.3f, -0.1f, 1.0f };   // The hold of the weapon, the middle of its grips, facing space
+		Vec3 point{ 1, 0, 0 };    // The way its point goes
+		Vec3 edge{ 0, 0, -1 };    // The way its edge faces, made perpendicular to the point
+		EWeaponHand lead = EWeaponHand::Left;
+		float crouch = 0;
+		Degrees twist{ 0 };
+		Degrees lean{ 0 };
+		bool hasLead = false;
+		bool hasCrouch = false;
+		bool hasTwist = false;
+		bool hasLean = false;
+	};
+
+	// A key of a swing: the weapon at a time, seconds from the start of the swing proper (after the approach to the From guard), and the phase the swing is in up to it
+	struct SwingKey
+	{
+		float time = 0;
+		ESwingPhase phase = ESwingPhase::Strike;
+		Vec3 hold{ 0.3f, -0.1f, 1.0f };
+		Vec3 point{ 1, 0, 0 };
+		Vec3 edge{ 0, 0, -1 };
+	};
+
+	// A swing: from the guard she is in to the From guard, through the keys to the To guard at Duration, and back to her guard over Recovery
+	struct SwingSettings
+	{
+		HString name;
+		HString weapons;          // The names of the weapons that can make it, separated by spaces
+		HString from;             // The guard it starts from, or blank for the guard she is in
+		HString to;               // The guard it ends in, or blank for the guard she is in
+		float approach = 0.3f;    // Seconds from her guard to the From guard, if they differ
+		float duration = 0.6f;    // Seconds from the From guard to the To guard
+		float recovery = 0.5f;    // Seconds back to her guard
+		SwingKey keys[MAX_SWING_KEYS];
+		int32 keyCount = 0;
+	};
+
+	// The scene of the Weapons mode, its own and not the track's
+	struct WeaponArenaSettings
+	{
+		float cameraDistance = 3.0f;
+		float cameraHeight = 1.1f;      // Metres above the floor the camera looks at
+		Degrees cameraYaw{ 50.0f };     // From ahead of her, anticlockwise seen from above
+		Degrees cameraPitch{ 8.0f };
+		float floorSize = 8.0f;
+		float clearance = 0.02f;        // The gap the solver keeps between the weapon and the floor or her body, metres
+		int32 solverIterations = 8;
+		float handClearance = 0.1f;     // The length of the weapon beyond the top grip that may touch her arms and hands, metres
+	};
+
+	struct WeaponsSettings
+	{
+		WeaponSettings weapons[MAX_WEAPONS];
+		int32 weaponCount = 0;
+		WeaponStance stance;
+		GuardSettings guards[MAX_GUARDS];
+		int32 guardCount = 0;
+		SwingSettings swings[MAX_SWINGS];
+		int32 swingCount = 0;
+		WeaponArenaSettings arena;
+	};
+
 	enum class EPanelTab : int32
 	{
 		Stage = 0,
 		Walk = 1,
 		Run = 2,   // Run and sprint: a sprint is the run gait at the top of its speed, as the walker has no sprint parameters of its own
 		Body = 3,  // The torso and the arms
-		Face = 4   // Character Customization: the landmark nodes and the makeovers. Shown by the Face tool of the toolbar, not by a tab
+		Face = 4,  // Character Customization: the landmark nodes and the makeovers. Shown by the Face tool of the toolbar, not by a tab
+		Weapons = 5 // The Weapons mode: weapon, guard and swing. Shown by the Weapons tool of the toolbar, not by a tab
 	};
 
 	// The page the toolbar puts on show
 	enum class EAnimatrixMode : int32
 	{
 		Locomotion = 0,   // The walk on the track, with the Stage, Walk, Run/Sprint and Torso/Arms tabs
-		Face = 1          // Character Customization: the walk stops, she stands at the start in her bind pose, and the camera looks at her face, which the left button sculpts
+		Face = 1,         // Character Customization: the walk stops, she stands at the start in her bind pose, and the camera looks at her face, which the left button sculpts
+		Weapons = 2       // Weapons: a scene of its own, not the track's, in which she stands in a fighting stance, holds a weapon in a guard and swings it. Locomotion is frozen as it was while this shows
 	};
 
 	// The parameters of the walk, the run and the sprint that are best judged by eye, each a field of IK::WalkSettings that the panel gives a slider on the tab of GetWalkTuning(...).tab.
@@ -322,6 +508,8 @@ namespace Rococo::Animatrix
 		DisplaySettings display;
 		StageLighting lighting;
 		Dolls::IK::WalkSettings walk; // Every parameter of the walk and the run. Those a file leaves out keep the defaults of WalkSettings
+		HString weaponsFile;         // Ping path of the weapons file of the Weapons mode, (Animatrix (WeaponsFile "<ping path>")), or blank for none
+		WeaponsSettings weapons;     // From the weapons file
 	};
 
 	// ---- animatrix.config.cpp ----
@@ -339,6 +527,13 @@ namespace Rococo::Animatrix
 
 	// Loads and parses the file at the ping path, as ParseConfig does, and then loads the doll file, as ResolveDollFile does. On an error the config is left half filled, with its dollFile set if it got that far
 	void LoadConfig(IO::IInstallation& installation, cstr pingPath, AnimatrixConfig& config, cstr dollPingOverride = nullptr);
+
+	// Parses the text of a weapons file, which holds (Weapon ...), (Stance ...), (Guard ...), (Swing ... : (Key ...) ...) and (Arena ...) and nothing else. Throws with the position of an unknown directive or attribute,
+	// a value of the wrong kind, or a guard or swing that names a weapon or guard the file does not have
+	void ParseWeaponsFile(cstr name, cstr sexmlText, WeaponsSettings& weapons);
+
+	// Loads the weapons file of config.weaponsFile into config.weapons, or empties them if it is blank
+	void ResolveWeaponsFile(IO::IInstallation& installation, AnimatrixConfig& config);
 
 	// Writes the config as SEXML, every field, so that ParseConfig gives back exactly the same config
 	void FormatConfig(const AnimatrixConfig& config, Strings::StringBuilder& sb);
@@ -366,6 +561,112 @@ namespace Rococo::Animatrix
 	void FromWalkConfig(const Dolls::WalkConfig& config, Dolls::IK::WalkSettings& walk);
 
 	[[nodiscard]] cstr CameraModeName(ECameraMode mode);
+
+	// ---- animatrix.weapons.cpp: the geometry, the guards, the swings and the collision solver of the Weapons mode, apart from any scene ----
+
+	// A weapon in a space: its hold, the middle of its grips, and its turn. The weapon's own axes are its edge (x), its flat (y) and its point (z)
+	struct WeaponPose
+	{
+		Vec3 hold{ 0, 0, 0 };
+		Quat rotation;
+	};
+
+	// The middle of the grips, metres from the butt, or half the length for a weapon with no grips
+	[[nodiscard]] float WeaponHoldAlong(const WeaponSettings& weapon);
+
+	// The pose with the hold at hold, the point along point and the edge as near edge as it can be, perpendicular to the point. False if point is zero or edge is parallel to it and no other way serves
+	[[nodiscard]] bool TryMakeWeaponPose(cr_vec3 hold, cr_vec3 point, cr_vec3 edge, WeaponPose& pose);
+
+	// The weapon's space to the pose's space: the weapon's axes, and its origin at the hold, so that a point of the weapon is (x, y, metres along from the butt minus WeaponHoldAlong)
+	[[nodiscard]] Matrix4x4 WeaponPoseMatrix(const WeaponPose& pose);
+
+	// The point of the weapon at metres along from its butt, on its axis, in the space of the frame
+	[[nodiscard]] Vec3 WeaponPointAt(const WeaponSettings& weapon, cr_m4x4 frame, float along);
+
+	// True if the name is one of the names of the list, separated by spaces or commas
+	[[nodiscard]] bool IsNamedIn(cstr nameList, cstr name);
+
+	// The index of the weapon or guard of the name, or -1
+	[[nodiscard]] int32 FindWeapon(const WeaponsSettings& weapons, cstr name);
+	[[nodiscard]] int32 FindGuard(const WeaponsSettings& weapons, cstr name);
+
+	// The stance of the guard: that of (Stance ...), mirrored for a right lead, with what the guard sets of its own
+	void ResolveGuardStance(const WeaponsSettings& weapons, const GuardSettings& guard, WeaponStance& stance);
+
+	// The pose of the weapon in the guard, facing space, lowered by the crouch of her stance
+	[[nodiscard]] bool TryGetGuardPose(const GuardSettings& guard, float crouch, WeaponPose& pose);
+
+	struct SwingSample
+	{
+		WeaponPose pose;
+		ESwingPhase phase = ESwingPhase::None;
+		bool isFinished = false;   // The time is past the recovery: the pose is her guard
+	};
+
+	// The pose of the weapon at seconds into the swing, facing space: positions on a Catmull-Rom spline through the keys, turns slerped between them. guard is the pose she swings from, and recovers to unless the swing has a To guard,
+	// from and to are the poses of its From and To guards, or nullptr for her guard. The holds of the keys are lowered by the crouch, as the guards' are
+	void SampleSwing(const SwingSettings& swing, const WeaponPose& guard, const WeaponPose* from, const WeaponPose* to, float crouch, float seconds, SwingSample& sample);
+
+	// The seconds of the whole swing, from her guard back to it
+	[[nodiscard]] float SwingTotalSeconds(const SwingSettings& swing, bool hasApproach);
+
+	enum class EWeaponPart : int32
+	{
+		Rod = 0,
+		Cross = 1,
+		Pommel = 2
+	};
+
+	// A part of the weapon as a capsule, a to b, of the radius. A pommel is a sphere, a equal to b. alongA and alongB are the metres from the butt of the ends of a Rod
+	struct WeaponSegment
+	{
+		Vec3 a{ 0, 0, 0 };
+		Vec3 b{ 0, 0, 0 };
+		float radius = 0;
+		EWeaponPart part = EWeaponPart::Rod;
+		float alongA = 0;
+		float alongB = 0;
+	};
+
+	// The parts of the weapon in the frame (WeaponPoseMatrix of its pose): the rod, then the crosspiece and the pommel if it has them. Returns how many, at most 3
+	int32 GetWeaponSegments(const WeaponSettings& weapon, cr_m4x4 frame, WeaponSegment* segments, int32 capacity);
+
+	// A capsule of her body, world space
+	struct BodyCapsule
+	{
+		Vec3 a{ 0, 0, 0 };
+		Vec3 b{ 0, 0, 0 };
+		float radius = 0;
+		EBodyPart part = EBodyPart::Torso;
+	};
+
+	// Where the solver pushed the weapon out: the point of the weapon, the way it was pushed and how deep it was. capsule is the index of the body capsule, or -1 for the floor
+	struct WeaponContact
+	{
+		Vec3 point{ 0, 0, 0 };
+		Vec3 normal{ 0, 0, 1 };
+		float depth = 0;
+		int32 capsule = -1;
+	};
+
+	struct WeaponSolveResult
+	{
+		int32 iterations = 0;
+		int32 contactCount = 0;    // Contacts written, at most the capacity
+		float firstDepth = 0;      // The deepest penetration of the pose as it was given, metres, 0 if none
+		float residualDepth = 0;   // The deepest left when the solver stopped, 0 if none
+	};
+
+	// Pushes the weapon out of the floor (z = floorZ) and the capsules, keeping clearance: each iteration takes the deepest penetration and turns the weapon about its hold, so the hands keep their grips,
+	// to lift that point out, or, for a point near the hold or after half the iterations, moves it bodily. The rod is tested against the capsules only beyond handClearance past its top grip, and no part against forearms;
+	// the crosspiece and pommel are not tested against the arms. Reaching the pose matters less than not penetrating: the frame is changed in place
+	WeaponSolveResult ResolveWeaponCollisions(const WeaponSettings& weapon, Matrix4x4& frame, const BodyCapsule* capsules, int32 capsuleCount, float floorZ, const WeaponArenaSettings& arena, WeaponContact* contacts, int32 contactCapacity);
+
+	// The lowest point of the weapon's surface, world z
+	[[nodiscard]] float WeaponLowestPoint(const WeaponSettings& weapon, cr_m4x4 frame);
+
+	[[nodiscard]] cstr SwingPhaseName(ESwingPhase phase);
+	[[nodiscard]] cstr BodyPartName(EBodyPart part);
 
 	// The slider of the tuning. Throws if it is None or out of range
 	[[nodiscard]] const WalkTuningSpec& GetWalkTuning(EWalkTuning tuning);
@@ -451,6 +752,9 @@ namespace Rococo::Animatrix
 		// Builds the track, its markers and steps, the lights, and loads, binds and starts the doll of the config. A doll that cannot be loaded is reported by DollError, and the stage runs without it
 		virtual void Build(const AnimatrixConfig& config) = 0;
 
+		// Puts the stage's own scene back: its lists of what is drawn, its lights and its camera, as another mode's scene replaced them. Its walk, pose and view are as they were left
+		virtual void ActivateScene() = 0;
+
 		// Applies a new config live: the walk settings at once, the stage and doll rebuilt only if they changed. Returns true if the doll had to be rebuilt
 		virtual bool Apply(const AnimatrixConfig& config) = 0;
 
@@ -534,6 +838,73 @@ namespace Rococo::Animatrix
 	};
 
 	[[nodiscard]] IStage* CreateStage(Platform& platform);
+
+	// ---- animatrix.weapons.stage.cpp ----
+
+	// What the Weapons mode shows, for the panel and the self-tests. The names are valid until the stage is built again
+	struct WeaponTelemetry
+	{
+		bool hasDoll;
+		cstr error;            // Why the mode cannot show, or blank
+		cstr weapon;           // Blank if none
+		cstr guard;
+		cstr swing;
+		int32 weaponIndex;     // Of the weapons file, or -1
+		int32 weaponCount;
+		int32 guardChoice;     // Among the guards of the weapon, or -1
+		int32 guardChoices;
+		int32 swingChoice;     // Among the swings of the weapon, or -1
+		int32 swingChoices;
+		bool isSwinging;
+		ESwingPhase phase;
+		float swingSeconds;
+		float swingSpeed;      // 0.1 to 2, the rate of the swing's clock
+		bool showVolumes;
+		int32 contacts;        // The solver's contacts this frame
+		float firstDepth;      // How deep the weapon was in the floor or her body before the solver, metres
+		float residualDepth;   // And after it
+		float lowestPoint;     // The lowest point of the weapon above the floor, metres
+		float gripGap;         // The furthest a gripping hand's grip point is from its grip on the weapon, metres, after the IK
+		int32 grips;           // Hands on the weapon
+	};
+
+	// The scene of the Weapons mode, its own and apart from the track's IStage: its own doll entities, posed by its own rig, its floor, its weapon, camera and lights. Nothing of the walk runs in it,
+	// and while it shows the track's stage is not advanced, so each keeps its state while the other shows
+	ROCOCO_INTERFACE IWeaponStage
+	{
+		// Takes the config. Nothing is made until Activate. Errors go to the telemetry
+		virtual void Build(const AnimatrixConfig& config) = 0;
+		// Makes its own bodies of the doll, its floor and weapon, puts its scene, lights and camera in place, and starts her in the fighting stance of the guard, the swing stopped.
+		// The doll's model must already be loaded and set up by the track's stage
+		virtual void Activate() = 0;
+		// Frees its bodies, so the doll's skin may be folded again by the track's stage, which binds no body of its own while another is bound
+		virtual void Deactivate() = 0;
+		[[nodiscard]] virtual bool IsActive() const = 0;
+		virtual void Update(Seconds dt) = 0;
+
+		virtual void CycleWeapon(int32 delta) = 0;
+		virtual void CycleGuard(int32 delta) = 0;
+		virtual void CycleSwing(int32 delta) = 0;
+		virtual void PlaySwing() = 0;
+		virtual void SetSwingSpeed(float speed) = 0;
+		virtual void SetShowVolumes(bool isShown) = 0;
+
+		virtual void DragView(int32 dx, int32 dy) = 0;
+		virtual void ZoomBy(int32 clicks) = 0;
+		virtual void RotateViewBy(Degrees turn) = 0;
+		virtual void ResetView() = 0;
+
+		virtual void GetTelemetry(WeaponTelemetry& telemetry) const = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] IWeaponStage* CreateWeaponStage(Platform& platform);
+
+	// ---- animatrix.weapons.selftest.cpp ----
+
+	// The checks of the Weapons mode that need no scene: the weapons file parses, an unknown directive is an error, the weapons have their lengths and the solver keeps a swing out of the floor and her body.
+	// Adds the checks it made to checks and returns the number that failed. Reports to the self-test log
+	[[nodiscard]] int32 RunWeaponSelfTests(int32& checks);
 
 	// ---- animatrix.face.cpp ----
 
@@ -632,7 +1003,17 @@ namespace Rococo::Animatrix
 		FaceReset,       // Her face back to the doll file's
 		MakeoverNext,    // Selects the next makeover in content/save/makeovers/, after (Default), and puts it on her face
 		MakeoverPrevious,
-		MakeoverSaveNew  // Saves her face as a new makeover, face-NNN.doll.s, and selects it
+		MakeoverSaveNew, // Saves her face as a new makeover, face-NNN.doll.s, and selects it
+		ModeWeapons,     // The Weapons tool of the toolbar
+		WeaponNext,      // The next weapon of the weapons file, and its first guard
+		WeaponPrevious,
+		GuardNext,       // The next guard the weapon has
+		GuardPrevious,
+		SwingNext,       // The next swing the weapon has
+		SwingPrevious,
+		SwingPlay,       // Makes the swing from the guard she is in
+		ToggleWeaponVolumes, // Shows her body capsules, the weapon's and the contacts of the solver
+		WeaponViewReset  // The Weapons camera back to the arena's
 	};
 
 	// The values the panel's sliders set
@@ -641,7 +1022,8 @@ namespace Rococo::Animatrix
 		TimeScale = 0,       // 0.05 to 2
 		Speed = 1,           // The target speed, 0 to 6 metres a second
 		BodyTransparency = 2, // 0 to 1
-		Count = 3
+		SwingSpeed = 3,  // 0.1 to 2, the Weapons mode
+		Count = 4
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range
@@ -723,6 +1105,8 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual cstr ToolIconPath(EAnimatrixAction action) const = 0;
 		// Refreshes the Face page, and the face row of the Stage tab
 		virtual void UpdateFacePage(const FacePageInfo& info) = 0;
+		// Refreshes the Weapons page
+		virtual void UpdateWeaponsPage(const WeaponTelemetry& info) = 0;
 
 		virtual void Free() = 0;
 	};
@@ -823,6 +1207,8 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual bool TryProjectModelPoint(cr_vec3 modelPoint, Vec2i& screen) const = 0;
 		// Where the handle of a node is drawn on the screen, its centre in pixels unrounded and its radius in pixels, as the mouse picks it. False if it is not drawn: off the view, facing away from the camera, or hidden behind her face
 		[[nodiscard]] virtual bool TryGetFaceNodeHandle(int32 node, Vec2& centre, float& radius) const = 0;
+		// What the Weapons mode shows
+		virtual void GetWeaponTelemetry(WeaponTelemetry& telemetry) const = 0;
 	};
 
 	// Runs the self-tests on the app, reporting to the self-test log. The options are those the app was started with. Returns the number of checks that failed

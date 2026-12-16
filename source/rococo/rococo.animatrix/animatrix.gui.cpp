@@ -63,7 +63,7 @@ namespace
 	constexpr int32 TELEMETRY_LINES = 8;
 	constexpr int32 MAX_BUTTONS = 64;
 	constexpr int32 MAX_SLIDERS = 48;
-	constexpr int32 TAB_COUNT = 5;          // EPanelTab, Face included
+	constexpr int32 TAB_COUNT = 6;          // EPanelTab, Face and Weapons included
 	constexpr int32 TOOLBAR_HEIGHT = 40;    // The toolbar at the top left: File, then the tools of the modes, with 32 x 32 icons
 	constexpr int32 TOOL_WIDTH = 40;
 	constexpr int32 FILE_BUTTON_WIDTH = 56;
@@ -71,6 +71,8 @@ namespace
 	constexpr int32 FILE_MENU_ROW_HEIGHT = 24;
 	constexpr cstr LOCOMOTION_ICON = "!textures/toolbars/train.tif";
 	constexpr cstr FACE_ICON = "!textures/toolbars/face.tif";
+	constexpr cstr SWORD_ICON = "!textures/toolbars/sword.tif";
+	constexpr int32 MODE_TOOL_COUNT = 3;    // Locomotion, Face and Weapons
 	constexpr int32 TAB_WIDTH = 82;
 	constexpr int32 TAB_STRIP_HEIGHT = 22;
 	constexpr int32 ALWAYS_ON_PAGE = -1;    // A row above the tabs, on show whatever the tab
@@ -233,6 +235,8 @@ namespace
 		case EAnimatrixAction::FileMenu:
 		case EAnimatrixAction::ModeLocomotion:
 		case EAnimatrixAction::ModeFace:
+		case EAnimatrixAction::ModeWeapons:
+		case EAnimatrixAction::ToggleWeaponVolumes:
 			return true;
 		default:
 			return false;
@@ -362,6 +366,12 @@ namespace
 		IGRWidgetText* faceTexts[3] = { nullptr };
 		HString faceLines[3];
 		HString lastMakeover;
+
+		// The Weapons page, and what the weapon stage last showed
+		enum { WEAPON_LINES = 8 };
+		IGRWidgetText* weaponTexts[WEAPON_LINES] = { nullptr };
+		HString weaponLines[WEAPON_LINES];
+		WeaponTelemetry weaponShown = {};
 
 		// The mouse: where it is, and the tuning whose slider the left button went down on, which stays active until it comes up
 		Vec2i cursor{ -1, -1 };
@@ -604,6 +614,7 @@ namespace
 			auto& sprites = platform.graphics.spriteBuilder;
 			sprites.AddSprite(to_fstring(LOCOMOTION_ICON));
 			sprites.AddSprite(to_fstring(FACE_ICON));
+			sprites.AddSprite(to_fstring(SWORD_ICON));
 			sprites.LoadAllSprites();
 			areToolIconsLoaded = true;
 		}
@@ -691,6 +702,7 @@ namespace
 			AddTuningPage(EPanelTab::Run, "Run and sprint: over the Run above speed", "Fastest run");
 			AddTuningPage(EPanelTab::Body, "Torso and arms", "Most lean");
 			BuildFacePage();
+			BuildWeaponsPage();
 
 			// Every page is as tall as the tallest, so the status below them stays put as the tabs change
 			int32 pageHeight = 0;
@@ -736,12 +748,61 @@ namespace
 			EndPage();
 		}
 
+		// The Weapons mode: the weapon, guard and swing, the speed of the swing, the volumes the solver keeps the weapon out of, and what the solver did
+		void BuildWeaponsPage()
+		{
+			BeginPage(EPanelTab::Weapons);
+			AddHeader("Weapons: HEMA and kenjutsu");
+			AddButtonRow("Weapon", ERowKind::Choice, { ButtonSpec{ "< Prev", EAnimatrixAction::WeaponPrevious }, ButtonSpec{ "Next >", EAnimatrixAction::WeaponNext } });
+			weaponTexts[0] = &AddReadOnly("Held");
+			AddButtonRow("Guard", ERowKind::Choice, { ButtonSpec{ "< Prev", EAnimatrixAction::GuardPrevious }, ButtonSpec{ "Next >", EAnimatrixAction::GuardNext } });
+			weaponTexts[1] = &AddReadOnly("Stance");
+			AddButtonRow("Swing", ERowKind::Choice, { ButtonSpec{ "< Prev", EAnimatrixAction::SwingPrevious }, ButtonSpec{ "Next >", EAnimatrixAction::SwingNext }, ButtonSpec{ "Play", EAnimatrixAction::SwingPlay } });
+			weaponTexts[2] = &AddReadOnly("Cut");
+			AddSlider("Swing speed", EAnimatrixSetting::SwingSpeed, 0.1, 2.0, 0.05, 1.0, "x%.2f");
+			AddButtonRow("View", ERowKind::Toggle, { ButtonSpec{ "Volumes", EAnimatrixAction::ToggleWeaponVolumes }, ButtonSpec{ "Reset view", EAnimatrixAction::WeaponViewReset } });
+
+			AddHeader("Solver");
+			cstr names[5] = { "Phase", "Contacts", "Grip gap", "Lowest point", "Keys" };
+			for (int32 i = 0; i < 5; i++)
+			{
+				weaponTexts[3 + i] = &AddReadOnly(names[i]);
+			}
+			weaponTexts[7]->SetText("Space swings, R resets the view, drag turns");
+			EndPage();
+		}
+
+		void UpdateWeaponsPage(const WeaponTelemetry& info) override
+		{
+			weaponShown = info;
+			char lines[WEAPON_LINES][160];
+			bool hasError = info.error && *info.error;
+			SafeFormat(lines[0], "%s  %d of %d", info.weapon && *info.weapon ? info.weapon : "(none)", info.weaponIndex + 1, info.weaponCount);
+			SafeFormat(lines[1], "%s  %d of %d", info.guard && *info.guard ? info.guard : "(none)", info.guardChoice + 1, info.guardChoices);
+			SafeFormat(lines[2], "%s  %d of %d", info.swing && *info.swing ? info.swing : "(none)", info.swingChoice + 1, info.swingChoices);
+			if (hasError)
+			{
+				SafeFormat(lines[3], "%s", info.error);
+			}
+			else
+			{
+				SafeFormat(lines[3], "%s  %.2f s", info.isSwinging ? SwingPhaseName(info.phase) : "guard", info.swingSeconds);
+			}
+			SafeFormat(lines[4], "%d  in %.3f m, left %.3f m", info.contacts, info.firstDepth, info.residualDepth);
+			SafeFormat(lines[5], "%.3f m, %d hands on", info.gripGap, info.grips);
+			SafeFormat(lines[6], "%.3f m above the floor", info.lowestPoint);
+			for (int32 i = 0; i < 7; i++)
+			{
+				SetIfChanged(weaponTexts[i], weaponLines[i], lines[i]);
+			}
+		}
+
 		// The toolbar at the top left of the screen: File, whose menu drops below it, then the tools of the modes, each a 32 x 32 icon
 		void BuildToolbar()
 		{
 			toolbar = &CreateDivision(frame->ClientArea().Widget());
 			toolbar->Panel().SetDesc("Animatrix-Toolbar");
-			toolbar->Panel().SetConstantWidth(FILE_BUTTON_WIDTH + 2 * TOOL_WIDTH + 4).SetConstantHeight(TOOLBAR_HEIGHT).SetLayoutDirection(ELayoutDirection::LeftToRight);
+			toolbar->Panel().SetConstantWidth(FILE_BUTTON_WIDTH + MODE_TOOL_COUNT * TOOL_WIDTH + 4).SetConstantHeight(TOOLBAR_HEIGHT).SetLayoutDirection(ELayoutDirection::LeftToRight);
 			toolbar->Panel().SetParentOffset({ 0, 0 });
 			ApplySkin(toolbar->Panel());
 
@@ -750,6 +811,8 @@ namespace
 			locomotion.SetImagePath(LOCOMOTION_ICON);
 			auto& face = AddButton(toolbar->Widget(), ButtonSpec{ "Face", EAnimatrixAction::ModeFace }, TOOL_WIDTH);
 			face.SetImagePath(FACE_ICON);
+			auto& weapons = AddButton(toolbar->Widget(), ButtonSpec{ "Weapons", EAnimatrixAction::ModeWeapons }, TOOL_WIDTH);
+			weapons.SetImagePath(SWORD_ICON);
 
 			fileMenu = &CreateDivision(frame->ClientArea().Widget());
 			fileMenu->Panel().SetDesc("Animatrix-FileMenu");
@@ -775,10 +838,10 @@ namespace
 			// The panel shows the controls of the active mode only
 			for (int32 i = 0; i < locomotionRowCount; i++)
 			{
-				if (locomotionRows[i]) locomotionRows[i]->Panel().SetCollapsed(mode == EAnimatrixMode::Face);
+				if (locomotionRows[i]) locomotionRows[i]->Panel().SetCollapsed(mode != EAnimatrixMode::Locomotion);
 			}
-			SelectTab(mode == EAnimatrixMode::Face ? EPanelTab::Face : EPanelTab::Stage);
-			if (panel && mode == EAnimatrixMode::Face) panel->Panel().SetCollapsed(false);
+			SelectTab(mode == EAnimatrixMode::Face ? EPanelTab::Face : mode == EAnimatrixMode::Weapons ? EPanelTab::Weapons : EPanelTab::Stage);
+			if (panel && mode != EAnimatrixMode::Locomotion) panel->Panel().SetCollapsed(false);
 		}
 
 		EAnimatrixMode Mode() const override
@@ -802,6 +865,7 @@ namespace
 			{
 			case EAnimatrixAction::ModeLocomotion: return LOCOMOTION_ICON;
 			case EAnimatrixAction::ModeFace: return FACE_ICON;
+			case EAnimatrixAction::ModeWeapons: return SWORD_ICON;
 			default: return nullptr;
 			}
 		}
@@ -1036,13 +1100,14 @@ namespace
 			}
 		}
 
-		static double SettingOf(EAnimatrixSetting setting, const StageTelemetry& t)
+		double SettingOf(EAnimatrixSetting setting, const StageTelemetry& t) const
 		{
 			switch (setting)
 			{
 			case EAnimatrixSetting::TimeScale: return t.timeScale;
 			case EAnimatrixSetting::Speed: return t.targetSpeed;
 			case EAnimatrixSetting::BodyTransparency: return t.bodyTransparency;
+			case EAnimatrixSetting::SwingSpeed: return weaponShown.swingSpeed > 0 ? weaponShown.swingSpeed : 1.0;
 				default: return 0;
 			}
 		}
@@ -1156,9 +1221,14 @@ namespace
 				{
 					buttons[i]->SetPressedNoCallback(buttonTab == (int32)selectedTab);
 				}
-				else if (buttonActions[i] == EAnimatrixAction::ModeLocomotion || buttonActions[i] == EAnimatrixAction::ModeFace)
+				else if (buttonActions[i] == EAnimatrixAction::ModeLocomotion || buttonActions[i] == EAnimatrixAction::ModeFace || buttonActions[i] == EAnimatrixAction::ModeWeapons)
 				{
-					buttons[i]->SetPressedNoCallback((buttonActions[i] == EAnimatrixAction::ModeFace) == (mode == EAnimatrixMode::Face));
+					EAnimatrixMode buttonMode = buttonActions[i] == EAnimatrixAction::ModeFace ? EAnimatrixMode::Face : buttonActions[i] == EAnimatrixAction::ModeWeapons ? EAnimatrixMode::Weapons : EAnimatrixMode::Locomotion;
+					buttons[i]->SetPressedNoCallback(buttonMode == mode);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ToggleWeaponVolumes)
+				{
+					buttons[i]->SetPressedNoCallback(weaponShown.showVolumes);
 				}
 				else if (buttonActions[i] == EAnimatrixAction::FileMenu)
 				{

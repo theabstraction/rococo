@@ -338,6 +338,7 @@ namespace
 			}
 			else if (Eq(a.Name(), "Name")) config.name = GetString(a);
 			else if (Eq(a.Name(), "DollFile")) config.dollFile = GetString(a);
+			else if (Eq(a.Name(), "WeaponsFile")) config.weaponsFile = GetString(a);
 			else ThrowUnknown(d, a);
 		}
 	}
@@ -445,8 +446,7 @@ namespace
 		}
 	}
 
-	// (FaceNode (Name "NoseTip") (Bone "facial_c_nosetip") (#Vec3 Axis 1 0 0) (Min -0.005) (Max 0.005) (#Vec3 Axis2 0 0 1) (Min2 -0.005) (Max2 0.005) (PickRadius 0.004)): a landmark of the Face that Character Customization drags
-	// along the axis, model space, by Min to Max metres, and with CTRL held as the drag begins, along the optional Axis2 by Min2 to Max2 metres
+	// (FaceNode (Name "NoseTip") (Bone "facial_c_nosetip") (#Vec3 Axis 0 0 1) (Min -0.005) (Max 0.005) (PickRadius 0.004)): a landmark of the Face that Character Customization drags along the axis, model space, by Min to Max metres
 	void ParseFaceNode(const ISEXMLDirective& d, Animatrix::DollSettings& doll)
 	{
 		if (doll.faceNodeCount >= Animatrix::MAX_FACE_NODES)
@@ -455,7 +455,6 @@ namespace
 		}
 
 		Animatrix::FaceNodeSettings n;
-		bool hasSecondaryRange = false;
 		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
 		{
 			auto& a = d.GetAttributeByIndex(i);
@@ -473,18 +472,6 @@ namespace
 			}
 			else if (Eq(name, "Min")) n.minOffset = GetFloat(a);
 			else if (Eq(name, "Max")) n.maxOffset = GetFloat(a);
-			else if (Eq(name, "Axis2"))
-			{
-				auto& v = AsSmallVector(a.Value());
-				if (v.NumberOfDimensions() != 3)
-				{
-					ThrowSex(a.S(), "Expecting (#Vec3 Axis2 x y z)");
-				}
-				n.secondaryAxis = Vec3{ (float)v.X()[0], (float)v.X()[1], (float)v.X()[2] };
-				n.hasSecondaryAxis = true;
-			}
-			else if (Eq(name, "Min2")) { n.minSecondaryOffset = GetFloat(a); hasSecondaryRange = true; }
-			else if (Eq(name, "Max2")) { n.maxSecondaryOffset = GetFloat(a); hasSecondaryRange = true; }
 			else if (Eq(name, "PickRadius")) n.pickRadius = GetFloat(a);
 			else if (Eq(name, "Facing"))
 			{
@@ -507,16 +494,6 @@ namespace
 		if (LengthSq(n.axis) <= 0 || n.minOffset > 0 || n.maxOffset < 0 || n.pickRadius <= 0)
 		{
 			ThrowSex(d.S(), "(FaceNode ...) needs a non zero Axis, Min <= 0 <= Max, and a PickRadius above 0");
-		}
-
-		if (hasSecondaryRange && !n.hasSecondaryAxis)
-		{
-			ThrowSex(d.S(), "(FaceNode ...) has Min2 or Max2 without a (#Vec3 Axis2 x y z)");
-		}
-
-		if (n.hasSecondaryAxis && (!(LengthSq(n.secondaryAxis) > 0) || n.minSecondaryOffset > 0 || n.maxSecondaryOffset < 0 || (n.minSecondaryOffset == 0 && n.maxSecondaryOffset == 0)))
-		{
-			ThrowSex(d.S(), "(FaceNode ...) needs a non zero Axis2, and Min2 <= 0 <= Max2 with at least one of them non zero");
 		}
 
 		if (n.hasFacing && !(LengthSq(n.facing) > 0))
@@ -681,6 +658,435 @@ namespace
 		SafeFormat(text, "%.9g", value);
 		b.AddAtomicAttribute(name, text);
 	}
+
+	// ---- The Weapons mode ----
+
+	Vec3 GetVec3(const ISEXMLAttribute& a)
+	{
+		auto& v = AsSmallVector(a.Value());
+		if (v.NumberOfDimensions() != 3)
+		{
+			ThrowSex(a.S(), "Expecting (#Vec3 %s x y z)", a.Name());
+		}
+		return Vec3{ (float)v.X()[0], (float)v.X()[1], (float)v.X()[2] };
+	}
+
+	Degrees GetDegrees(const ISEXMLAttribute& a)
+	{
+		return Degrees{ GetFloat(a) };
+	}
+
+	// A list of names, (#List Weapons A B) or a string "A B", kept as one string separated by spaces
+	HString GetNameList(const ISEXMLAttribute& a)
+	{
+		auto valueType = a.Value().Type();
+		if (valueType == SEXMLValueType::AtomicList || valueType == SEXMLValueType::StringLiteralList || valueType == SEXMLValueType::MixedStringList)
+		{
+			auto& list = AsStringList(a.Value());
+			char joined[1024] = { 0 };
+			StackStringBuilder sb(joined, sizeof joined, StringBuilder::BUILD_EXISTING);
+			for (size_t j = 0; j < list.NumberOfElements(); j++)
+			{
+				sb.AppendFormat("%s%s", j > 0 ? " " : "", list[j].buffer);
+			}
+			return HString(joined);
+		}
+		return GetString(a);
+	}
+
+	template<size_t N> int32 ParseNamed(const ISEXMLAttribute& a, const cstr (&names)[N], cstr what)
+	{
+		cstr text = GetString(a);
+		for (size_t i = 0; i < N; i++)
+		{
+			if (Eq(text, names[i])) return (int32)i;
+		}
+
+		char known[256] = { 0 };
+		StackStringBuilder sb(known, sizeof known, StringBuilder::BUILD_EXISTING);
+		for (size_t i = 0; i < N; i++)
+		{
+			sb.AppendFormat("%s%s", i > 0 ? ", " : "", names[i]);
+		}
+		ThrowSex(a.S(), "Unknown %s %s. Known: %s", what, text, known);
+		return 0;
+	}
+
+	const cstr handNames[] = { "Left", "Right" };
+	const cstr bodyPartNames[] = { "Pelvis", "Torso", "Head", "UpperArm", "Forearm", "Thigh", "Shin" };
+	const cstr materialNames[] = { "Steel", "Wood" };
+	const cstr phaseNames[] = { "None", "Approach", "WindUp", "Strike", "FollowThrough", "Recovery" };
+	static_assert(sizeof(bodyPartNames) / sizeof(bodyPartNames[0]) == (size_t)Animatrix::EBodyPart::Count, "A name for each EBodyPart");
+
+	Animatrix::EWeaponHand GetHand(const ISEXMLAttribute& a) { return (Animatrix::EWeaponHand)ParseNamed(a, handNames, "hand"); }
+
+	// (WeaponHand (Side Left|Right) ...) of a doll file
+	void ParseWeaponHand(const ISEXMLDirective& d, Animatrix::DollSettings& doll)
+	{
+		Animatrix::WeaponHandSettings h;
+		h.isDefined = true;
+		int32 side = -1;
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "Side")) side = (int32)GetHand(a);
+			else if (Eq(name, "Clavicle")) h.clavicle = GetString(a);
+			else if (Eq(name, "Fingers")) h.fingers = GetString(a);
+			else if (Eq(name, "Thumb")) h.thumb = GetString(a);
+			else if (Eq(name, "PalmCentre")) h.palmCentre = GetVec3(a);
+			else if (Eq(name, "PalmNormal")) h.palmNormal = GetVec3(a);
+			else if (Eq(name, "PalmDepth")) h.palmDepth = GetFloat(a);
+			else if (Eq(name, "FingerSign")) h.fingerSign = GetFloat(a) < 0 ? -1.0f : 1.0f;
+			else if (Eq(name, "FingerCurl")) h.fingerCurl = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "ThumbCurl")) h.thumbCurl = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "Rest")) h.rest = GetVec3(a);
+			else ThrowUnknown(d, a);
+		}
+
+		if (side < 0)
+		{
+			ThrowSex(d.S(), "(WeaponHand ...) needs a (Side Left) or (Side Right)");
+		}
+
+		if (!(LengthSq(h.palmNormal) > 0))
+		{
+			ThrowSex(d.S(), "(WeaponHand ...) PalmNormal must be non zero");
+		}
+
+		doll.weaponRig.hands[side] = h;
+	}
+
+	// (BodyCapsule (Name ...) (Part Torso) (From <bone>) (To <bone>) (Radius ...)) of a doll file
+	void ParseBodyCapsule(const ISEXMLDirective& d, Animatrix::DollSettings& doll)
+	{
+		auto& rig = doll.weaponRig;
+		if (rig.capsuleCount >= Animatrix::MAX_BODY_CAPSULES)
+		{
+			ThrowSex(d.S(), "At most %d (BodyCapsule ...) directives", (int32)Animatrix::MAX_BODY_CAPSULES);
+		}
+
+		Animatrix::BodyCapsuleSettings c;
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "Name")) c.name = GetString(a);
+			else if (Eq(name, "Part")) c.part = (Animatrix::EBodyPart)ParseNamed(a, bodyPartNames, "body part");
+			else if (Eq(name, "From")) c.from = GetString(a);
+			else if (Eq(name, "To")) c.to = GetString(a);
+			else if (Eq(name, "FromOffset")) c.fromOffset = GetVec3(a);
+			else if (Eq(name, "ToOffset")) c.toOffset = GetVec3(a);
+			else if (Eq(name, "Radius")) c.radius = GetFloat(a);
+			else ThrowUnknown(d, a);
+		}
+
+		if (c.from.length() == 0 || !(c.radius > 0))
+		{
+			ThrowSex(d.S(), "(BodyCapsule ...) needs a (From <bone>) and a Radius above 0. (To <bone>) is optional, for a sphere");
+		}
+
+		if (c.to.length() == 0) c.to = c.from;
+		rig.capsules[rig.capsuleCount++] = c;
+	}
+
+	void ParseWeapon(const ISEXMLDirective& d, Animatrix::WeaponsSettings& ws)
+	{
+		if (ws.weaponCount >= Animatrix::MAX_WEAPONS)
+		{
+			ThrowSex(d.S(), "At most %d (Weapon ...) directives", (int32)Animatrix::MAX_WEAPONS);
+		}
+
+		Animatrix::WeaponSettings w;
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "Name")) w.name = GetString(a);
+			else if (Eq(name, "Material")) w.material = (Animatrix::EWeaponMaterial)ParseNamed(a, materialNames, "material");
+			else if (Eq(name, "Length")) w.length = GetFloat(a);
+			else if (Eq(name, "Radius")) w.radius = GetFloat(a);
+			else if (Eq(name, "TipRadius")) w.tipRadius = GetFloat(a);
+			else if (Eq(name, "CrossAlong")) w.crossAlong = GetFloat(a);
+			else if (Eq(name, "CrossLength")) w.crossLength = GetFloat(a);
+			else if (Eq(name, "CrossRadius")) w.crossRadius = GetFloat(a);
+			else if (Eq(name, "PommelRadius")) w.pommelRadius = GetFloat(a);
+			else if (Eq(name, "HandleLength")) w.handleLength = GetFloat(a);
+			else if (Eq(name, "LeftGrip") || Eq(name, "RightGrip"))
+			{
+				if (w.gripCount >= 2)
+				{
+					ThrowSex(a.S(), "A weapon has at most two grips");
+				}
+				auto& g = w.grips[w.gripCount++];
+				g.hand = Eq(name, "LeftGrip") ? Animatrix::EWeaponHand::Left : Animatrix::EWeaponHand::Right;
+				g.along = GetFloat(a);
+			}
+			else ThrowUnknown(d, a);
+		}
+
+		if (w.name.length() == 0 || !(w.length > 0) || !(w.radius > 0) || w.gripCount == 0)
+		{
+			ThrowSex(d.S(), "(Weapon ...) needs a Name, a Length and a Radius above 0, and a (LeftGrip <metres>) or (RightGrip <metres>) or both");
+		}
+
+		if (w.gripCount == 2 && w.grips[0].hand == w.grips[1].hand)
+		{
+			ThrowSex(d.S(), "(Weapon %s ...) has two grips for the same hand", w.name.c_str());
+		}
+
+		for (int32 i = 0; i < w.gripCount; i++)
+		{
+			if (w.grips[i].along < 0 || w.grips[i].along > w.length)
+			{
+				ThrowSex(d.S(), "(Weapon %s ...) has a grip off its length", w.name.c_str());
+			}
+		}
+
+		if (Animatrix::FindWeapon(ws, w.name) >= 0)
+		{
+			ThrowSex(d.S(), "Duplicate (Weapon %s ...)", w.name.c_str());
+		}
+
+		ws.weapons[ws.weaponCount++] = w;
+	}
+
+	void ParseStance(const ISEXMLDirective& d, Animatrix::WeaponStance& st)
+	{
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "LeadFoot")) st.leadFoot = GetVec3(a);
+			else if (Eq(name, "RearFoot")) st.rearFoot = GetVec3(a);
+			else if (Eq(name, "LeadFootYaw")) st.leadFootYaw = GetDegrees(a);
+			else if (Eq(name, "RearFootYaw")) st.rearFootYaw = GetDegrees(a);
+			else if (Eq(name, "Lead")) st.lead = GetHand(a);
+			else if (Eq(name, "Crouch")) st.crouch = GetFloat(a);
+			else if (Eq(name, "HipYaw")) st.hipYaw = GetDegrees(a);
+			else if (Eq(name, "Twist")) st.twist = GetDegrees(a);
+			else if (Eq(name, "Lean")) st.lean = GetDegrees(a);
+			else if (Eq(name, "KneePole")) st.kneePole = GetFloat(a);
+			else ThrowUnknown(d, a);
+		}
+	}
+
+	void ParseArena(const ISEXMLDirective& d, Animatrix::WeaponArenaSettings& arena)
+	{
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "CameraDistance")) arena.cameraDistance = GetFloat(a);
+			else if (Eq(name, "CameraHeight")) arena.cameraHeight = GetFloat(a);
+			else if (Eq(name, "CameraYaw")) arena.cameraYaw = GetDegrees(a);
+			else if (Eq(name, "CameraPitch")) arena.cameraPitch = GetDegrees(a);
+			else if (Eq(name, "FloorSize")) arena.floorSize = GetFloat(a);
+			else if (Eq(name, "Clearance")) arena.clearance = GetFloat(a);
+			else if (Eq(name, "SolverIterations")) arena.solverIterations = GetInt(a);
+			else if (Eq(name, "HandClearance")) arena.handClearance = GetFloat(a);
+			else ThrowUnknown(d, a);
+		}
+	}
+
+	void CheckWeaponNames(const ISEXMLDirective& d, const Animatrix::WeaponsSettings& ws, cstr list)
+	{
+		// Each name of the list must be a weapon defined above
+		cstr p = list;
+		while (*p)
+		{
+			while (*p == ' ' || *p == ',') p++;
+			cstr start = p;
+			while (*p && *p != ' ' && *p != ',') p++;
+			size_t n = (size_t)(p - start);
+			if (n == 0) continue;
+			char name[128];
+			if (n >= sizeof name) ThrowSex(d.S(), "A weapon name is too long");
+			memcpy(name, start, n);
+			name[n] = 0;
+			if (Animatrix::FindWeapon(ws, name) < 0)
+			{
+				ThrowSex(d.S(), "Unknown weapon %s. Define it with (Weapon (Name %s) ...) above", name, name);
+			}
+		}
+	}
+
+	void ParseGuard(const ISEXMLDirective& d, Animatrix::WeaponsSettings& ws)
+	{
+		if (ws.guardCount >= Animatrix::MAX_GUARDS)
+		{
+			ThrowSex(d.S(), "At most %d (Guard ...) directives", (int32)Animatrix::MAX_GUARDS);
+		}
+
+		Animatrix::GuardSettings g;
+		bool hasHold = false;
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "Name")) g.name = GetString(a);
+			else if (Eq(name, "Weapons")) g.weapons = GetNameList(a);
+			else if (Eq(name, "Hold")) { g.hold = GetVec3(a); hasHold = true; }
+			else if (Eq(name, "Point")) g.point = GetVec3(a);
+			else if (Eq(name, "Edge")) g.edge = GetVec3(a);
+			else if (Eq(name, "Lead")) { g.lead = GetHand(a); g.hasLead = true; }
+			else if (Eq(name, "Crouch")) { g.crouch = GetFloat(a); g.hasCrouch = true; }
+			else if (Eq(name, "Twist")) { g.twist = GetDegrees(a); g.hasTwist = true; }
+			else if (Eq(name, "Lean")) { g.lean = GetDegrees(a); g.hasLean = true; }
+			else ThrowUnknown(d, a);
+		}
+
+		if (g.name.length() == 0 || !hasHold || g.weapons.length() == 0)
+		{
+			ThrowSex(d.S(), "(Guard ...) needs a Name, (#List Weapons ...) and (#Vec3 Hold x y z)");
+		}
+
+		Animatrix::WeaponPose pose;
+		if (!Animatrix::TryMakeWeaponPose(g.hold, g.point, g.edge, pose))
+		{
+			ThrowSex(d.S(), "(Guard %s ...) needs a non zero Point", g.name.c_str());
+		}
+
+		CheckWeaponNames(d, ws, g.weapons.c_str());
+
+		if (Animatrix::FindGuard(ws, g.name) >= 0)
+		{
+			ThrowSex(d.S(), "Duplicate (Guard %s ...)", g.name.c_str());
+		}
+
+		ws.guards[ws.guardCount++] = g;
+	}
+
+	void ParseSwingKey(const ISEXMLDirective& d, Animatrix::SwingSettings& swing)
+	{
+		if (!Eq(d.FQName(), "Key"))
+		{
+			ThrowSex(d.S(), "Unknown directive (%s ...) in a (Swing ...). Known: Key", d.FQName());
+		}
+
+		if (swing.keyCount >= Animatrix::MAX_SWING_KEYS)
+		{
+			ThrowSex(d.S(), "At most %d (Key ...) in a (Swing ...)", (int32)Animatrix::MAX_SWING_KEYS);
+		}
+
+		Animatrix::SwingKey k;
+		bool hasHold = false;
+		bool hasTime = false;
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "Time")) { k.time = GetFloat(a); hasTime = true; }
+			else if (Eq(name, "Phase")) k.phase = (Animatrix::ESwingPhase)ParseNamed(a, phaseNames, "phase");
+			else if (Eq(name, "Hold")) { k.hold = GetVec3(a); hasHold = true; }
+			else if (Eq(name, "Point")) k.point = GetVec3(a);
+			else if (Eq(name, "Edge")) k.edge = GetVec3(a);
+			else ThrowUnknown(d, a);
+		}
+
+		Animatrix::WeaponPose pose;
+		if (!hasTime || !hasHold || !Animatrix::TryMakeWeaponPose(k.hold, k.point, k.edge, pose))
+		{
+			ThrowSex(d.S(), "(Key ...) needs a Time, (#Vec3 Hold x y z) and a non zero Point");
+		}
+
+		if (swing.keyCount > 0 && k.time <= swing.keys[swing.keyCount - 1].time)
+		{
+			ThrowSex(d.S(), "The keys of (Swing %s ...) must be in order of their times", swing.name.c_str());
+		}
+
+		swing.keys[swing.keyCount++] = k;
+	}
+
+	void ParseSwing(const ISEXMLDirective& d, Animatrix::WeaponsSettings& ws)
+	{
+		if (ws.swingCount >= Animatrix::MAX_SWINGS)
+		{
+			ThrowSex(d.S(), "At most %d (Swing ...) directives", (int32)Animatrix::MAX_SWINGS);
+		}
+
+		Animatrix::SwingSettings sw;
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "Name")) sw.name = GetString(a);
+			else if (Eq(name, "Weapons")) sw.weapons = GetNameList(a);
+			else if (Eq(name, "From")) sw.from = GetString(a);
+			else if (Eq(name, "To")) sw.to = GetString(a);
+			else if (Eq(name, "Approach")) sw.approach = GetFloat(a);
+			else if (Eq(name, "Duration")) sw.duration = GetFloat(a);
+			else if (Eq(name, "Recovery")) sw.recovery = GetFloat(a);
+			else ThrowUnknown(d, a);
+		}
+
+		if (sw.name.length() == 0 || sw.weapons.length() == 0 || !(sw.duration > 0) || sw.approach < 0 || sw.recovery < 0)
+		{
+			ThrowSex(d.S(), "(Swing ...) needs a Name, (#List Weapons ...), a Duration above 0 and an Approach and Recovery not below 0");
+		}
+
+		CheckWeaponNames(d, ws, sw.weapons.c_str());
+
+		if (sw.from.length() > 0 && Animatrix::FindGuard(ws, sw.from) < 0)
+		{
+			ThrowSex(d.S(), "(Swing %s ...) is From the unknown guard %s. Guards must come before the swings that use them", sw.name.c_str(), sw.from.c_str());
+		}
+
+		if (sw.to.length() > 0 && Animatrix::FindGuard(ws, sw.to) < 0)
+		{
+			ThrowSex(d.S(), "(Swing %s ...) is To the unknown guard %s. Guards must come before the swings that use them", sw.name.c_str(), sw.to.c_str());
+		}
+
+		for (size_t i = 0; i < d.NumberOfChildren(); i++)
+		{
+			ParseSwingKey(d.GetChild(i), sw);
+		}
+
+		if (sw.keyCount > 0 && sw.keys[sw.keyCount - 1].time > sw.duration)
+		{
+			ThrowSex(d.S(), "(Swing %s ...) has a key after its Duration", sw.name.c_str());
+		}
+
+		ws.swings[ws.swingCount++] = sw;
+	}
+
+	void BuildWeaponRig(const Animatrix::DollSettings& doll, ISEXMLBuilder& b)
+	{
+		auto& rig = doll.weaponRig;
+		for (int32 i = 0; i < 2; i++)
+		{
+			auto& h = rig.hands[i];
+			if (!h.isDefined) continue;
+			b.AddDirective("WeaponHand");
+			b.AddAtomicAttribute("Side", handNames[i]);
+			if (h.clavicle.length() > 0) b.AddStringLiteral("Clavicle", h.clavicle.c_str());
+			if (h.fingers.length() > 0) b.AddStringLiteral("Fingers", h.fingers.c_str());
+			if (h.thumb.length() > 0) b.AddStringLiteral("Thumb", h.thumb.c_str());
+			b.AddVec3("PalmCentre", h.palmCentre.x, h.palmCentre.y, h.palmCentre.z);
+			b.AddVec3("PalmNormal", h.palmNormal.x, h.palmNormal.y, h.palmNormal.z);
+			AppendNumber(b, "PalmDepth", h.palmDepth);
+			AppendNumber(b, "FingerSign", h.fingerSign);
+			AppendNumber(b, "FingerCurl", h.fingerCurl);
+			AppendNumber(b, "ThumbCurl", h.thumbCurl);
+			b.AddVec3("Rest", h.rest.x, h.rest.y, h.rest.z);
+			b.CloseDirective();
+		}
+
+		for (int32 i = 0; i < rig.capsuleCount; i++)
+		{
+			auto& c = rig.capsules[i];
+			b.AddDirective("BodyCapsule");
+			b.AddStringLiteral("Name", c.name.c_str());
+			b.AddAtomicAttribute("Part", bodyPartNames[(int32)c.part]);
+			b.AddStringLiteral("From", c.from.c_str());
+			b.AddStringLiteral("To", c.to.c_str());
+			b.AddVec3("FromOffset", c.fromOffset.x, c.fromOffset.y, c.fromOffset.z);
+			b.AddVec3("ToOffset", c.toOffset.x, c.toOffset.y, c.toOffset.z);
+			AppendNumber(b, "Radius", c.radius);
+			b.CloseDirective();
+		}
+	}
+
 }
 
 namespace Rococo::Animatrix
@@ -738,7 +1144,8 @@ namespace Rococo::Animatrix
 	{
 		{ "Time scale", "How fast the simulation plays. Lower it for slow motion, to study a single step; raise it above 1 to play faster than real time." },
 		{ "Speed", "How fast she is asked to travel along the track, in metres a second. Raise it to take her from a stroll to a run; at 0 she stops and settles her feet." },
-		{ "Transparency", "How see through her body is. Raise it to fade her skin away and show the bones inside; at 0 she is solid." }
+		{ "Transparency", "How see through her body is. Raise it to fade her skin away and show the bones inside; at 0 she is solid." },
+		{ "Swing speed", "How fast her swings play in the Weapons mode. Lower it to study a cut in slow motion; 1 is the timing of the weapons file." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -860,13 +1267,15 @@ namespace Rococo::Animatrix
 					else if (Eq(fqName, "Section")) ParseSection(d, config.doll);
 					else if (Eq(fqName, "SkinFold")) ParseSkinFold(d, config.doll);
 					else if (Eq(fqName, "FaceNode")) ParseFaceNode(d, config.doll);
+					else if (Eq(fqName, "WeaponHand")) ParseWeaponHand(d, config.doll);
+					else if (Eq(fqName, "BodyCapsule")) ParseBodyCapsule(d, config.doll);
 					else if (Eq(fqName, "Stage")) ParseStage(d, config.stage);
 					else if (Eq(fqName, "Step")) ParseStep(d, config.stage);
 					else if (Eq(fqName, "Playback")) ParsePlayback(d, config.playback);
 					else if (Eq(fqName, "Display")) ParseDisplay(d, config.display);
 					else if (Eq(fqName, "Lighting")) ParseLighting(d, config.lighting);
 					else if (Eq(fqName, "Walk")) ParseWalk(d, config.walk);
-					else ThrowSex(d.S(), "Unknown directive (%s ...). Known: Animatrix, Doll, Section, SkinFold, FaceNode, Stage, Step, Playback, Display, Lighting, Walk", fqName);
+					else ThrowSex(d.S(), "Unknown directive (%s ...). Known: Animatrix, Doll, Section, SkinFold, FaceNode, WeaponHand, BodyCapsule, Stage, Step, Playback, Display, Lighting, Walk", fqName);
 				}
 
 				bool isDollFile = config.dollFile.length() > 0;
@@ -902,7 +1311,9 @@ namespace Rococo::Animatrix
 					else if (Eq(fqName, "Section")) ParseSection(d, doll);
 					else if (Eq(fqName, "SkinFold")) ParseSkinFold(d, doll);
 					else if (Eq(fqName, "FaceNode")) ParseFaceNode(d, doll);
-					else ThrowSex(d.S(), "Unknown directive (%s ...) in a doll file. Known: Doll, Section, SkinFold, FaceNode", fqName);
+					else if (Eq(fqName, "WeaponHand")) ParseWeaponHand(d, doll);
+					else if (Eq(fqName, "BodyCapsule")) ParseBodyCapsule(d, doll);
+					else ThrowSex(d.S(), "Unknown directive (%s ...) in a doll file. Known: Doll, Section, SkinFold, FaceNode, WeaponHand, BodyCapsule", fqName);
 				}
 
 				if (!hasDoll)
@@ -955,6 +1366,44 @@ namespace Rococo::Animatrix
 		HString text = LoadText(installation, pingPath);
 		ParseConfig(pingPath, text.c_str(), config);
 		ResolveDollFile(installation, config, dollPingOverride);
+		ResolveWeaponsFile(installation, config);
+	}
+
+	void ParseWeaponsFile(cstr name, cstr sexmlText, WeaponsSettings& weapons)
+	{
+		weapons = WeaponsSettings();
+
+		OS::ParseSXMLFromString(name, sexmlText, [&weapons](const ISEXMLDirectiveList& items)
+			{
+				for (size_t i = 0; i < items.NumberOfDirectives(); i++)
+				{
+					auto& d = items[i];
+					cstr fqName = d.FQName();
+					if (Eq(fqName, "Weapon")) ParseWeapon(d, weapons);
+					else if (Eq(fqName, "Stance")) ParseStance(d, weapons.stance);
+					else if (Eq(fqName, "Guard")) ParseGuard(d, weapons);
+					else if (Eq(fqName, "Swing")) ParseSwing(d, weapons);
+					else if (Eq(fqName, "Arena")) ParseArena(d, weapons.arena);
+					else ThrowSex(d.S(), "Unknown directive (%s ...) in a weapons file. Known: Weapon, Stance, Guard, Swing, Arena", fqName);
+
+					if (!Eq(fqName, "Swing") && d.NumberOfChildren() > 0)
+					{
+						ThrowSex(d.S(), "(%s ...) takes no child directives", fqName);
+					}
+				}
+			});
+	}
+
+	void ResolveWeaponsFile(IO::IInstallation& installation, AnimatrixConfig& config)
+	{
+		config.weapons = WeaponsSettings();
+		if (config.weaponsFile.length() == 0)
+		{
+			return;
+		}
+
+		HString text = LoadText(installation, config.weaponsFile.c_str());
+		ParseWeaponsFile(config.weaponsFile.c_str(), text.c_str(), config.weapons);
 	}
 
 	// The (Doll ...) and (Section ...) directives, as they stand in a doll file or inline in a preset
@@ -1015,15 +1464,11 @@ namespace Rococo::Animatrix
 			b.AddVec3("Axis", n.axis.x, n.axis.y, n.axis.z);
 			AppendNumber(b, "Min", n.minOffset);
 			AppendNumber(b, "Max", n.maxOffset);
-			if (n.hasSecondaryAxis)
-			{
-				b.AddVec3("Axis2", n.secondaryAxis.x, n.secondaryAxis.y, n.secondaryAxis.z);
-				AppendNumber(b, "Min2", n.minSecondaryOffset);
-				AppendNumber(b, "Max2", n.maxSecondaryOffset);
-			}
 			AppendNumber(b, "PickRadius", n.pickRadius);
 			b.CloseDirective();
 		}
+
+		BuildWeaponRig(doll, b);
 	}
 
 	void BuildConfig(const AnimatrixConfig& config, ISEXMLBuilder& b)
@@ -1034,6 +1479,10 @@ namespace Rococo::Animatrix
 		if (config.dollFile.length() > 0)
 		{
 			b.AddStringLiteral("DollFile", config.dollFile.c_str());
+		}
+		if (config.weaponsFile.length() > 0)
+		{
+			b.AddStringLiteral("WeaponsFile", config.weaponsFile.c_str());
 		}
 		b.CloseDirective();
 

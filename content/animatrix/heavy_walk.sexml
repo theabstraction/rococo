@@ -3,7 +3,7 @@
 // The animatrix reads this file at start (-config:heavy_walk) or from the Preset buttons, and reloads it whenever it is saved. Save in the app writes heavy_walk.saved.sexml beside it, never this file.
 // Unknown directives and attributes are errors, reported with their line in the status line of the panel. Walk parameters left out keep the defaults of Rococo::Dolls::IK::WalkSettings (rococo.dolls.walk.h)
 
-(Animatrix (Version 1) (Name "Heavy walk") (DollFile "!animatrix/dolls/marysue.doll.sexml"))
+(Animatrix (Version 1) (Name "Heavy walk") (DollFile "!animatrix/dolls/marysue.doll.sexml") (WeaponsFile "!animatrix/weapons.sexml"))
 
 // The doll, its bones and the textures of its sections are in the doll file, and no bone name or path is known to the C++. -doll:<name or ping path> picks another doll file without editing this one.
 // The doll file is hot reloaded too: save it and the doll is rebuilt on show

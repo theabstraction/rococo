@@ -1604,6 +1604,15 @@ namespace
 			}
 		}
 
+		// Puts the track's scene, lights and camera back after another scene, the Weapons mode's, has shown. The walk is as it was left
+		void ActivateScene() override
+		{
+			RebuildSceneList();
+			SetLights();
+			isCameraSnapped = false;
+			UpdateCamera(0);
+		}
+
 		void Build(const AnimatrixConfig& newConfig) override
 		{
 			config = newConfig;

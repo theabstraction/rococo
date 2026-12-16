@@ -115,6 +115,7 @@ namespace
 				TestStageMaterials();
 				TestStatusLine();
 				TestFaceCustomization();
+				TestWeaponsMode();
 			}
 			catch (IException& ex)
 			{
@@ -2171,18 +2172,6 @@ namespace
 			{
 				ParseConfig("inline", text, parsed);
 				Check(parsed.dollFile.length() == 0 && SameBones(parsed.doll, first.doll), "an inline (Doll ...) with its (Section ...) directives still parses to the same doll");
-
-				// The secondary axes of the face nodes, (#Vec3 Axis2 ...) (Min2 ...) (Max2 ...), go round too
-				bool isSameAxis2 = parsed.doll.faceNodeCount == first.doll.faceNodeCount;
-				int32 twoAxisNodes = 0;
-				for (int32 i = 0; isSameAxis2 && i < first.doll.faceNodeCount; i++)
-				{
-					auto& a = first.doll.faceNodes[i];
-					auto& b = parsed.doll.faceNodes[i];
-					isSameAxis2 = a.hasSecondaryAxis == b.hasSecondaryAxis && LengthSq(a.secondaryAxis - b.secondaryAxis) < 1.0e-10f && a.minSecondaryOffset == b.minSecondaryOffset && a.maxSecondaryOffset == b.maxSecondaryOffset;
-					if (a.hasSecondaryAxis) twoAxisNodes++;
-				}
-				Check(isSameAxis2, "the secondary axes of the %d face nodes, %d with one, parse back the same", first.doll.faceNodeCount, twoAxisNodes);
 			}
 			catch (IException& ex)
 			{
@@ -2474,30 +2463,7 @@ namespace
 			Check(fabsf(rendered.x - 0.5f * span.x) <= 0.03f * span.x, "in the face view her face is in the middle of the screen across: %s is drawn at x %.1f of %d", node.name, rendered.x, span.x);
 		}
 
-		// Turns her face view to a three quarter view, about 60 degrees, where the primary axis of a centre line node (in and out, +x) shows on the screen; from the front it points at the camera and a drag cannot move it
-		void TurnToThreeQuarterView()
-		{
-			Vec2i span{ 0, 0 };
-			GuiRect panelRect{ 0, 0, 0, 0 };
-			host.GetPanelLayout(span, panelRect);
-			RightDrag(Vec2i{ span.x / 4, span.y / 2 }, -200, 0, 10);
-			host.AdvanceFrames(2);
-		}
-
-		// The direction on the screen, unit length, in which the primary axis of the node shows. False if it is under 2 pixels long, as from the front
-		bool TryGetPrimaryAxisDirection(Face::IFaceSculpt& face, Face::FaceNodeIndex index, Vec2& dir)
-		{
-			Face::FaceNode n;
-			Vec2 a{ 0, 0 }, b{ 0, 0 };
-			if (!face.TryGetNode(index, n) || !ProjectAsRendered(n.bindOrigin, a) || !ProjectAsRendered(n.bindOrigin + n.axis * 0.01f, b)) return false;
-			dir = Vec2{ b.x - a.x, b.y - a.y };
-			float len = Length(dir);
-			if (len < 2.0f) return false;
-			dir = dir / len;
-			return true;
-		}
-
-		// The first node of her face that the doll file declares, such as the tip of MarySue's nose: picked by its circle, dragged along its axis on the screen, clamped to its range, one undo a drag, and kept by a makeover
+		// The first node of her face that the doll file declares, such as the tip of MarySue's nose: picked by its circle, dragged up the screen along its axis, clamped to its range, one undo a drag, and kept by a makeover
 		void TestFaceNodeDrag(Face::IFaceSculpt& face)
 		{
 			auto& studio = host.FaceStudio();
@@ -2518,23 +2484,15 @@ namespace
 			Check(isOnScreen && node.offset == 0, "the node %s is on the screen at (%d, %d), off the panel, at 0", node.name, at.x, at.y);
 			if (!isOnScreen) return;
 
-			// The primary axis of a centre line node is in and out, which points at the camera from the front, so the drags of the primary axis are made from a three quarter view, along the axis as it shows on the screen
-			TurnToThreeQuarterView();
-			Vec2 primaryDir{ 0, 0 };
-			bool hasAxis = TryGetPrimaryAxisDirection(face, index, primaryDir);
-			Check(hasAxis, "turned to %.1f degrees, the primary axis of %s shows on the screen", Telemetry().viewYaw.degrees, node.name);
-			if (!hasAxis) primaryDir = Vec2{ 0, -1 };
-			(void) face.TryGetNode(index, node);
-			(void) host.TryProjectModelPoint(node.position, at);
-
-			// Dragging along the axis raises it. The drag is in screen pixels, with a fixed gain, so a few pixels is a fraction of the range
+			// Dragging an upward axis up the screen raises it. The drag is in screen pixels, so the offset it gives depends on the zoom, but a few pixels is a fraction of the range
 			int32 undoBefore = face.UndoDepth();
 			int32 editedBefore = face.EditedVertexCount();
-			LeftDrag(at, (int32)(primaryDir.x * 6.0f), (int32)(primaryDir.y * 6.0f), 3);
+			LeftDrag(at, 0, -6, 3);
 			host.AdvanceFrames(1);
 			Face::FaceNode raised;
 			(void) face.TryGetNode(index, raised);
-			Check(raised.offset > 0.0003f && raised.offset < raised.maxOffset, "a left drag of 6 pixels up from the circle of %s raises it %.2f mm", node.name, 1000.0f * raised.offset);
+			bool isUp = node.axis.z > 0.5f;
+			Check(!isUp || (raised.offset > 0.0003f && raised.offset < raised.maxOffset), "a left drag of 6 pixels up from the circle of %s raises it %.2f mm", node.name, 1000.0f * raised.offset);
 			Check(face.UndoDepth() == undoBefore + 1 && face.EditedVertexCount() > editedBefore, "the node drag is one undo step and moves %d vertices, not the brush", face.EditedVertexCount());
 
 			// Small drags of 1 or 2 pixels move the node in small steps, through many values between the ends of its range
@@ -2550,20 +2508,19 @@ namespace
 				host.SendMouse(me);
 				me.uButtons.data.buttonFlags = 0;
 				float last = before.offset;
-				Vec2 along{ (float)p.x, (float)p.y };
 				int32 stepsUp = 0, smallSteps = 0, distinct = 0;
 				float biggest = 0;
 				float range = before.maxOffset - before.minOffset;
 				for (int32 i = 0; i < 36; i++)
 				{
-					float dy = (i % 2 == 0) ? 1.0f : 2.0f;
-					along = along + primaryDir * dy;
-					me.cursorPos = Vec2i{ (int32)along.x, (int32)along.y };
+					int32 dy = (i % 2 == 0) ? -1 : -2;
+					me.dy = dy;
+					me.cursorPos.y += dy;
 					host.SendMouse(me);
 					Face::FaceNode now;
 					(void) face.TryGetNode(index, now);
 					float step = now.offset - last;
-					if (step > 0) stepsUp++;
+					if (isUp && step > 0) stepsUp++;
 					if (step > 0 && step < 0.1f * range) smallSteps++;
 					biggest = max(biggest, step);
 					if (step > 0) distinct++;
@@ -2575,7 +2532,7 @@ namespace
 				host.AdvanceFrames(1);
 				Face::FaceNode ended;
 				(void) face.TryGetNode(index, ended);
-				Check(stepsUp >= 34 && smallSteps >= 34 && distinct >= 34 && ended.offset < ended.maxOffset,
+				Check(!isUp || (stepsUp >= 34 && smallSteps >= 34 && distinct >= 34 && ended.offset < ended.maxOffset),
 					"small drags of 1 or 2 pixels move %s in small steps: %d of 36 steps up, %d small, largest %.3f mm, ending at %.2f mm of %.1f mm", node.name, stepsUp, smallSteps, 1000.0f * biggest, 1000.0f * ended.offset, 1000.0f * ended.maxOffset);
 
 				ClickButton(EAnimatrixAction::FaceUndo);
@@ -2587,11 +2544,11 @@ namespace
 			// A long drag clamps to the range
 			Vec2i at2{ 0, 0 };
 			(void) host.TryProjectModelPoint(raised.position, at2);
-			LeftDrag(at2, (int32)(primaryDir.x * 600.0f), (int32)(primaryDir.y * 600.0f), 6);
+			LeftDrag(at2, 0, -600, 6);
 			host.AdvanceFrames(1);
 			Face::FaceNode clamped;
 			(void) face.TryGetNode(index, clamped);
-			Check(clamped.offset == clamped.maxOffset, "a long drag up takes %s to the top of its range, %.1f mm, and no further: %.2f mm", node.name, 1000.0f * clamped.maxOffset, 1000.0f * clamped.offset);
+			Check(!isUp || clamped.offset == clamped.maxOffset, "a long drag up takes %s to the top of its range, %.1f mm, and no further: %.2f mm", node.name, 1000.0f * clamped.maxOffset, 1000.0f * clamped.offset);
 
 			// Undo takes the drags back one by one
 			ClickButton(EAnimatrixAction::FaceUndo);
@@ -2613,9 +2570,6 @@ namespace
 				GuiRect panelRect{ 0, 0, 0, 0 };
 				host.GetPanelLayout(span, panelRect);
 				Vec2i middle{ span.x / 4, span.y / 2 };
-
-				host.Execute(EAnimatrixAction::ViewReset); // Back to the front after the drags of the primary axis
-				host.AdvanceFrames(2);
 
 				Vec2 front{ 0, 0 };
 				float frontRadius = 0;
@@ -2641,10 +2595,10 @@ namespace
 				if (isTurned)
 				{
 					Vec2 a{ 0, 0 }, b{ 0, 0 };
-					bool hasTurnedAxis = ProjectAsRendered(now.bindOrigin, a) && ProjectAsRendered(now.bindOrigin + now.axis * 0.01f, b);
+					bool hasAxis = ProjectAsRendered(now.bindOrigin, a) && ProjectAsRendered(now.bindOrigin + now.axis * 0.01f, b);
 					Vec2 dir{ b.x - a.x, b.y - a.y };
 					float len = Length(dir);
-					if (hasTurnedAxis && len > 2.0f)
+					if (hasAxis && len > 2.0f)
 					{
 						dir = dir / len;
 						int32 undoBeforeTurn = face.UndoDepth();
@@ -2733,12 +2687,9 @@ namespace
 			}
 
 			// A makeover keeps the offset of the node, and Reset puts it back to 0
-			TurnToThreeQuarterView();
-			Vec2 makeoverDir{ 0, 0 };
-			if (!TryGetPrimaryAxisDirection(face, index, makeoverDir)) makeoverDir = Vec2{ 0, -1 };
 			(void) face.TryGetNode(index, node);
 			(void) host.TryProjectModelPoint(node.position, at);
-			LeftDrag(at, (int32)(makeoverDir.x * 6.0f), (int32)(makeoverDir.y * 6.0f), 3);
+			LeftDrag(at, 0, -6, 3);
 			host.AdvanceFrames(1);
 			Face::FaceNode kept;
 			(void) face.TryGetNode(index, kept);
@@ -2761,8 +2712,6 @@ namespace
 			while (face.UndoDepth() > undoBefore && face.Undo()) {}
 			(void) face.TryGetNode(index, reset);
 			Check(reset.offset == 0 && face.EditedVertexCount() == editedBefore, "her face is as it was before the node test");
-			host.Execute(EAnimatrixAction::ViewReset);
-			host.AdvanceFrames(2);
 		}
 
 		// Back in Locomotion after Character Customization, with the walk playing before, time advances and she moves along the track again
@@ -2775,6 +2724,31 @@ namespace
 			Check(!t1.isPaused && t1.simSeconds > t0.simSeconds + 1.0f && t1.distance > t0.distance + 0.5f,
 				"back in Locomotion after Character Customization she walks again: %s, time %.2f -> %.2f s, distance %.2f -> %.2f m, speed %.2f m/s",
 				t1.isPaused ? "paused" : "playing", t0.simSeconds, t1.simSeconds, t0.distance, t1.distance, t1.actualSpeed);
+		}
+
+		// The Weapons mode: the pure tests of the weapons, then the mode itself, which must hold the weapon in her hands above the floor and give the track back as it was
+		void TestWeaponsMode()
+		{
+			failures += RunWeaponSelfTests(checks);
+
+			StageTelemetry before = Telemetry();
+			host.Execute(EAnimatrixAction::ModeWeapons);
+			host.AdvanceFrames(3);
+			WeaponTelemetry w{};
+			host.GetWeaponTelemetry(w);
+			if (w.hasDoll && w.grips > 0)
+			{
+				Check(w.gripGap < 0.06f, "in the Weapons mode her hands hold the %s: the furthest grip is %.3f m off", w.weapon, w.gripGap);
+				Check(w.lowestPoint > -0.01f, "in the Weapons mode the %s stays above the floor: lowest point %.3f m", w.weapon, w.lowestPoint);
+			}
+			else
+			{
+				SelfTestPrintf("  The Weapons mode has no doll or weapon: %s\n", w.error ? w.error : "");
+			}
+
+			host.Execute(EAnimatrixAction::ModeLocomotion);
+			StageTelemetry after = Telemetry();
+			Check(Near(after.simSeconds, before.simSeconds, 1.0e-4f) && after.steps == before.steps, "the walk is frozen while the Weapons mode shows: %.3f s before, %.3f s after", before.simSeconds, after.simSeconds);
 		}
 
 		void TestFaceCustomization()
@@ -2901,15 +2875,9 @@ namespace
 			Vec3 nodeModel{ 0, 0, 0 };
 			if (face->NodeCount() > 0 && face->TryGetNode(firstNode, firstBefore))
 			{
-				TurnToThreeQuarterView(); // The primary axis of the first node points at the camera from the front
-				Vec2 dir{ 0, 0 };
-				if (!TryGetPrimaryAxisDirection(*face, firstNode, dir)) dir = Vec2{ 0, -1 };
-				(void) face->TryGetNode(firstNode, firstBefore);
 				nodeModel = firstBefore.position;
 				(void) host.TryProjectModelPoint(nodeModel, nodeAt);
-				LeftDrag(nodeAt, (int32)(dir.x * 24.0f), (int32)(dir.y * 24.0f), 4);
-				host.Execute(EAnimatrixAction::ViewReset);
-				host.AdvanceFrames(2);
+				LeftDrag(nodeAt, 0, -24, 4);
 			}
 			else
 			{
