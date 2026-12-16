@@ -2858,3 +2858,323 @@ namespace Rococo::Maths::Fluid
 		return expf(-absorption * Saturate(turbidity) * path);
 	}
 }
+namespace Rococo::Maths::Kinematics
+{
+	void GetClosestPointsOfSegments(cr_vec3 p0, cr_vec3 p1, cr_vec3 q0, cr_vec3 q1, OUT Vec3& onP, OUT Vec3& onQ)
+	{
+		Vec3 d1 = p1 - p0;
+		Vec3 d2 = q1 - q0;
+		Vec3 r = p0 - q0;
+		float a = Dot(d1, d1);
+		float e = Dot(d2, d2);
+		float f = Dot(d2, r);
+		float s = 0;
+		float t = 0;
+		constexpr float EPSILON = 1.0e-8f;
+
+		if (a <= EPSILON && e <= EPSILON)
+		{
+			onP = p0;
+			onQ = q0;
+			return;
+		}
+
+		if (a <= EPSILON)
+		{
+			t = clamp(f / e, 0.0f, 1.0f);
+		}
+		else
+		{
+			float c = Dot(d1, r);
+			if (e <= EPSILON)
+			{
+				s = clamp(-c / a, 0.0f, 1.0f);
+			}
+			else
+			{
+				float b = Dot(d1, d2);
+				float denom = a * e - b * b;
+				s = denom > EPSILON ? clamp((b * f - c * e) / denom, 0.0f, 1.0f) : 0.0f;
+				t = (b * s + f) / e;
+				if (t < 0)
+				{
+					t = 0;
+					s = clamp(-c / a, 0.0f, 1.0f);
+				}
+				else if (t > 1.0f)
+				{
+					t = 1.0f;
+					s = clamp((b - c) / a, 0.0f, 1.0f);
+				}
+			}
+		}
+
+		onP = p0 + d1 * s;
+		onQ = q0 + d2 * t;
+	}
+
+	float GetDistanceFromPointToSegment(cr_vec3 p, cr_vec3 a, cr_vec3 b)
+	{
+		Vec3 onP{ 0, 0, 0 };
+		Vec3 onS{ 0, 0, 0 };
+		GetClosestPointsOfSegments(p, p, a, b, OUT onP, OUT onS);
+		return Length(p - onS);
+	}
+
+	void GetClosestPointsOfSegmentAndLine(cr_vec3 a, cr_vec3 b, cr_vec3 linePoint, cr_vec3 lineDirection, OUT Vec3& onSegment, OUT Vec3& onLine)
+	{
+		Vec3 u{ 0, 0, 0 };
+		if (!TryNormalize(lineDirection, OUT u))
+		{
+			onLine = linePoint;
+			Vec3 unused{ 0, 0, 0 };
+			GetClosestPointsOfSegments(linePoint, linePoint, a, b, OUT unused, OUT onSegment);
+			return;
+		}
+
+		// The distance to the line is the length of the part of (x - linePoint) perpendicular to u, which is a convex quadratic of the parameter along the segment
+		Vec3 pa = a - linePoint;
+		Vec3 d = b - a;
+		Vec3 paPerp = pa - u * Dot(pa, u);
+		Vec3 dPerp = d - u * Dot(d, u);
+		float dd = Dot(dPerp, dPerp);
+		float s = dd > 1.0e-12f ? clamp(-Dot(paPerp, dPerp) / dd, 0.0f, 1.0f) : 0.0f;
+		onSegment = a + d * s;
+		onLine = linePoint + u * Dot(onSegment - linePoint, u);
+	}
+
+	float GetDistanceFromSegmentToLine(cr_vec3 a, cr_vec3 b, cr_vec3 linePoint, cr_vec3 lineDirection)
+	{
+		Vec3 onSegment{ 0, 0, 0 };
+		Vec3 onLine{ 0, 0, 0 };
+		GetClosestPointsOfSegmentAndLine(a, b, linePoint, lineDirection, OUT onSegment, OUT onLine);
+		return Length(onSegment - onLine);
+	}
+
+	Vec3 RotatePointAboutAxis(cr_vec3 point, cr_vec3 pivot, cr_vec3 unitAxis, float radians)
+	{
+		// Rodrigues: v cos + (k x v) sin + k (k.v)(1 - cos)
+		Vec3 v = point - pivot;
+		float c = cosf(radians);
+		float s = sinf(radians);
+		return pivot + v * c + Cross(unitAxis, v) * s + unitAxis * (Dot(unitAxis, v) * (1.0f - c));
+	}
+
+	namespace
+	{
+		float HingeClearance(const HingeCylinderProblem& p, float radians)
+		{
+			Vec3 a = RotatePointAboutAxis(p.segmentStart, p.pivot, p.unitAxis, radians);
+			Vec3 b = RotatePointAboutAxis(p.segmentEnd, p.pivot, p.unitAxis, radians);
+			return GetDistanceFromSegmentToLine(a, b, p.cylinderPoint, p.cylinderDirection) - p.segmentRadius - p.cylinderRadius;
+		}
+	}
+
+	HingeCylinderSolution SolveHingeTouchingCylinder(const HingeCylinderProblem& problem)
+	{
+		HingeCylinderSolution result;
+		int32 steps = clamp(problem.scanSteps, 1, 64);
+		int32 bisections = clamp(problem.bisections, 0, 24);
+		float lo = problem.minRadians;
+		float hi = problem.maxRadians > problem.minRadians ? problem.maxRadians : problem.minRadians;
+
+		float clearance = HingeClearance(problem, lo);
+		if (clearance <= 0)
+		{
+			result.radians = lo;
+			result.clearance = clearance;
+			result.touches = true;
+			return result;
+		}
+
+		float step = (hi - lo) / (float)steps;
+		float clear = lo;
+		float clearGap = clearance;
+		for (int32 i = 1; i <= steps; i++)
+		{
+			float angle = (i == steps) ? hi : lo + step * (float)i;
+			float gap = HingeClearance(problem, angle);
+			if (gap <= 0)
+			{
+				// The first touch lies between clear and angle
+				float touching = angle;
+				for (int32 j = 0; j < bisections; j++)
+				{
+					float mid = 0.5f * (clear + touching);
+					float midGap = HingeClearance(problem, mid);
+					if (midGap <= 0)
+					{
+						touching = mid;
+					}
+					else
+					{
+						clear = mid;
+						clearGap = midGap;
+					}
+				}
+
+				result.radians = clear;
+				result.clearance = clearGap;
+				result.touches = true;
+				return result;
+			}
+
+			clear = angle;
+			clearGap = gap;
+		}
+
+		result.radians = hi;
+		result.clearance = clearGap;
+		result.touches = false;
+		return result;
+	}
+	Vec3 ClampPointToBall(cr_vec3 p, cr_vec3 centre, float radius)
+	{
+		float r = radius > 0 ? radius : 0;
+		Vec3 d = p - centre;
+		float len = Length(d);
+		if (len <= r || len < 1.0e-8f)
+		{
+			return p;
+		}
+		return centre + d * (r / len);
+	}
+
+	float GetDistanceOutsideBall(cr_vec3 p, cr_vec3 centre, float radius)
+	{
+		float r = radius > 0 ? radius : 0;
+		float len = Length(p - centre);
+		return len > r ? len - r : 0.0f;
+	}
+
+	Vec3 ApplyRigidMotion(const RigidMotion& motion, cr_vec3 p)
+	{
+		return RotatePointAboutAxis(p, motion.pivot, motion.unitAxis, motion.radians) + motion.translation;
+	}
+
+	void ApplyRigidMotion(const RigidMotion& motion, Matrix4x4& frame)
+	{
+		Vec3 x = RotatePointAboutAxis(Vec3{ frame.row0.x, frame.row1.x, frame.row2.x }, Vec3{ 0, 0, 0 }, motion.unitAxis, motion.radians);
+		Vec3 y = RotatePointAboutAxis(Vec3{ frame.row0.y, frame.row1.y, frame.row2.y }, Vec3{ 0, 0, 0 }, motion.unitAxis, motion.radians);
+		Vec3 z = RotatePointAboutAxis(Vec3{ frame.row0.z, frame.row1.z, frame.row2.z }, Vec3{ 0, 0, 0 }, motion.unitAxis, motion.radians);
+		Vec3 origin = ApplyRigidMotion(motion, frame.GetPosition());
+		frame.row0 = { x.x, y.x, z.x, origin.x };
+		frame.row1 = { x.y, y.y, z.y, origin.y };
+		frame.row2 = { x.z, y.z, z.z, origin.z };
+	}
+
+	namespace
+	{
+		// The shortest turn about pivot that takes the direction from pivot to 'from' towards the direction from pivot to 'to'. False if there is none to make
+		bool TryGetTurnAbout(cr_vec3 pivot, cr_vec3 from, cr_vec3 to, Vec3& unitAxis, float& radians)
+		{
+			Vec3 u{ 0, 0, 0 };
+			Vec3 v{ 0, 0, 0 };
+			if (!TryNormalize(from - pivot, OUT u) || !TryNormalize(to - pivot, OUT v))
+			{
+				return false;
+			}
+
+			Vec3 axis = Cross(u, v);
+			float s = Length(axis);
+			float c = Dot(u, v);
+			if (s < 1.0e-6f)
+			{
+				if (c > 0) return false;
+				// Opposite: half a turn about any perpendicular
+				Vec3 t{ 0, 0, 0 };
+				Vec3 b{ 0, 0, 0 };
+				Maths::Particles::GetOrthonormalBasis(u, OUT t, OUT b);
+				unitAxis = t;
+				radians = 3.14159265f;
+				return true;
+			}
+
+			unitAxis = axis * (1.0f / s);
+			radians = atan2f(s, c);
+			return true;
+		}
+	}
+
+	RigidMotion SolveTwoPointReach(const TwoPointReachProblem& problem)
+	{
+		RigidMotion motion;
+		Vec3 a0 = problem.pointA;
+		Vec3 b0 = problem.pointB;
+		Vec3 a = a0;
+		Vec3 b = b0;
+		int32 passes = clamp(problem.passes, 1, 32);
+
+		for (int32 pass = 0; pass < passes; pass++)
+		{
+			float outA = GetDistanceOutsideBall(a, problem.centreA, problem.radiusA);
+			float outB = GetDistanceOutsideBall(b, problem.centreB, problem.radiusB);
+			if (outA <= 1.0e-6f && outB <= 1.0e-6f)
+			{
+				break;
+			}
+
+			bool isA = outA >= outB;
+			Vec3 p = isA ? a : b;
+			Vec3 q = isA ? b : a;
+			Vec3 centreP = isA ? problem.centreA : problem.centreB;
+			float radiusP = isA ? problem.radiusA : problem.radiusB;
+			Vec3 goal = ClampPointToBall(p, centreP, radiusP);
+
+			// Turn about the other point if that brings this one nearer its goal
+			Vec3 axis{ 0, 0, 1 };
+			float radians = 0;
+			bool isTurned = false;
+			if (TryGetTurnAbout(q, p, goal, OUT axis, OUT radians))
+			{
+				Vec3 turned = RotatePointAboutAxis(p, q, axis, radians);
+				if (Length(turned - goal) < Length(p - goal) - 1.0e-6f)
+				{
+					if (isA) a = turned; else b = turned;
+					isTurned = true;
+				}
+			}
+
+			if (!isTurned)
+			{
+				// Move the body: this point to its goal, and the other along with it
+				Vec3 shift = goal - p;
+				a = a + shift;
+				b = b + shift;
+			}
+			else
+			{
+				// Whatever is still out of reach after the turn is taken by moving the body, half of each point's shortfall
+				Vec3 shift = (ClampPointToBall(a, problem.centreA, problem.radiusA) - a + ClampPointToBall(b, problem.centreB, problem.radiusB) - b) * 0.5f;
+				a = a + shift;
+				b = b + shift;
+			}
+		}
+
+		// The motion from the start to the result: the turn that takes A to B onto the new A to B, about the start of A, then the shift
+		motion.pivot = a0;
+		Vec3 axis{ 0, 0, 1 };
+		float radians = 0;
+		if (Length(b0 - a0) > 1.0e-7f && TryGetTurnAbout(a0, b0, a0 + (b - a), OUT axis, OUT radians))
+		{
+			motion.unitAxis = axis;
+			motion.radians = radians;
+		}
+		motion.translation = a - a0;
+		return motion;
+	}
+}
+
+namespace Rococo::Maths::Smoothing
+{
+	float GetExponentialAverage(float previous, float sample, float dt, float timeConstant, bool isFirst)
+	{
+		if (isFirst || !(timeConstant > 0) || !isfinite(previous))
+		{
+			return sample;
+		}
+
+		float k = 1.0f - expf(-(dt > 0 ? dt : 0.0f) / timeConstant);
+		return previous + (sample - previous) * k;
+	}
+}

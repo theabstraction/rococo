@@ -1215,6 +1215,98 @@ namespace Rococo
 		void AddScatteringStep(ScatteringState& state, float opticalDepth, cr_vec3 scatteredLight);
 	}
 
+	// General 3D queries and joint solves for rigs and collision: closest points of segments and lines, turning points about axes, and closing a hinge until a capsule touches a cylinder
+	namespace Maths::Kinematics
+	{
+		// The closest points of the segments p0-p1 and q0-q1 (Ericson, Real-Time Collision Detection 5.1.9). A segment of zero length is a point
+		void GetClosestPointsOfSegments(cr_vec3 p0, cr_vec3 p1, cr_vec3 q0, cr_vec3 q1, OUT Vec3& onP, OUT Vec3& onQ);
+
+		// The distance from the point p to the segment a-b
+		[[nodiscard]] float GetDistanceFromPointToSegment(cr_vec3 p, cr_vec3 a, cr_vec3 b);
+
+		// The closest points of the segment a-b and the infinite line through linePoint along lineDirection, which need not be unit. A zero direction is taken as the point linePoint
+		void GetClosestPointsOfSegmentAndLine(cr_vec3 a, cr_vec3 b, cr_vec3 linePoint, cr_vec3 lineDirection, OUT Vec3& onSegment, OUT Vec3& onLine);
+
+		// The distance from the segment a-b to the infinite line through linePoint along lineDirection
+		[[nodiscard]] float GetDistanceFromSegmentToLine(cr_vec3 a, cr_vec3 b, cr_vec3 linePoint, cr_vec3 lineDirection);
+
+		// The point turned by radians about the line through pivot along unitAxis, anticlockwise looking down the axis towards the pivot (the right hand rule). unitAxis must be unit length
+		[[nodiscard]] Vec3 RotatePointAboutAxis(cr_vec3 point, cr_vec3 pivot, cr_vec3 unitAxis, float radians);
+
+		// A segment carried by a one degree of freedom hinge, such as a phalanx of a finger, and an infinite cylinder, such as the grip of a weapon
+		struct HingeCylinderProblem
+		{
+			Vec3 pivot{ 0, 0, 0 };            // A point on the hinge axis, such as the origin of the joint
+			Vec3 unitAxis{ 1, 0, 0 };         // The hinge axis, unit length. Positive angles close the segment, by the right hand rule
+			Vec3 segmentStart{ 0, 0, 0 };     // The ends of the segment at angle 0. Both turn with the hinge
+			Vec3 segmentEnd{ 0, 0, 0 };
+			float segmentRadius = 0;          // The segment is a capsule of this radius
+			Vec3 cylinderPoint{ 0, 0, 0 };    // A point on the axis of the cylinder
+			Vec3 cylinderDirection{ 0, 0, 1 };// The direction of its axis, need not be unit
+			float cylinderRadius = 0;
+			float minRadians = 0;             // The range of the hinge searched, from min to max
+			float maxRadians = 1.5708f;
+			int32 scanSteps = 12;             // The even steps from min to max searched for the first touch, which is then refined by bisection. Clamped to 1...64
+			int32 bisections = 6;             // Clamped to 0...24
+		};
+
+		struct HingeCylinderSolution
+		{
+			float radians = 0;     // The angle of the hinge
+			float clearance = 0;   // The gap between the capsule and the cylinder at that angle, negative for overlap
+			bool touches = false;  // True if the capsule meets the cylinder within the range: the angle is then the last one found clear before it touches, or minRadians if it touches already
+		};
+
+		// Closes the hinge from minRadians towards maxRadians until the capsule of the segment first touches the cylinder, and returns that angle, or maxRadians if it never touches.
+		// The first touch is found by an even scan and refined by bisection, so a cylinder the segment could only reach by passing through it at a coarse step is still found at its near side
+		[[nodiscard]] HingeCylinderSolution SolveHingeTouchingCylinder(const HingeCylinderProblem& problem);
+
+		// The point p moved onto the ball of the given radius about centre if it is outside it, along the line to the centre, and p itself if it is inside. A negative radius is taken as 0
+		[[nodiscard]] Vec3 ClampPointToBall(cr_vec3 p, cr_vec3 centre, float radius);
+
+		// How far the point p is outside the ball of the given radius about centre, or 0 if it is inside
+		[[nodiscard]] float GetDistanceOutsideBall(cr_vec3 p, cr_vec3 centre, float radius);
+
+		// A rigid motion: a turn about the line through pivot along unitAxis, then a shift
+		struct RigidMotion
+		{
+			Vec3 pivot{ 0, 0, 0 };
+			Vec3 unitAxis{ 0, 0, 1 };
+			float radians = 0;
+			Vec3 translation{ 0, 0, 0 };
+		};
+
+		// The point moved by the motion
+		[[nodiscard]] Vec3 ApplyRigidMotion(const RigidMotion& motion, cr_vec3 p);
+
+		// The columns and origin of a frame, which turns column vectors, moved by the motion
+		void ApplyRigidMotion(const RigidMotion& motion, Matrix4x4& frame);
+
+		// Two points carried by a rigid body, such as the grips of a weapon held in two hands, each to stay within reach of its own centre, such as a shoulder
+		struct TwoPointReachProblem
+		{
+			Vec3 pointA{ 0, 0, 0 };
+			Vec3 pointB{ 0, 0, 0 };
+			Vec3 centreA{ 0, 0, 0 };
+			Vec3 centreB{ 0, 0, 0 };
+			float radiusA = 0;
+			float radiusB = 0;
+			int32 passes = 4;          // Projection passes, clamped to 1...32
+		};
+
+		// Projects the two points into their balls, keeping the distance between them, with a small motion: while a point is out of reach it is pulled to the edge of its ball,
+		// turning the body about the other point if that brings it nearer its ball, else moving the body. Returns the motion from the given points to the result,
+		// which is nothing if both points are already in reach. Deterministic: the same problem gives the same motion
+		[[nodiscard]] RigidMotion SolveTwoPointReach(const TwoPointReachProblem& problem);
+	}
+
+	namespace Maths::Smoothing
+	{
+		// The exponential moving average of a stream of samples: previous moved towards sample by 1 - exp(-dt / timeConstant). A time constant of 0 or less, or a first sample (isFirst), gives the sample.
+		// After timeConstant seconds the average has moved 63% of the way to a steady sample, after twice it 86%
+		[[nodiscard]] float GetExponentialAverage(float previous, float sample, float dt, float timeConstant, bool isFirst);
+	}
+
 	void ExpandZoneToContain(GuiRect& rect, const Vec2i& p);
 	void ExpandZoneToContain(GuiRectf& rect, const Vec2& p);
 }

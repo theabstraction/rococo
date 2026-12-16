@@ -35,60 +35,6 @@ namespace
 		};
 	}
 
-	// The closest points of the segments p0-p1 and q0-q1 (Ericson, Real-Time Collision Detection 5.1.9). rococo.maths has no segment to segment test
-	void ClosestPointsOfSegments(cr_vec3 p0, cr_vec3 p1, cr_vec3 q0, cr_vec3 q1, Vec3& onP, Vec3& onQ)
-	{
-		Vec3 d1 = p1 - p0;
-		Vec3 d2 = q1 - q0;
-		Vec3 r = p0 - q0;
-		float a = Dot(d1, d1);
-		float e = Dot(d2, d2);
-		float f = Dot(d2, r);
-		float s = 0;
-		float t = 0;
-		constexpr float EPSILON = 1.0e-8f;
-
-		if (a <= EPSILON && e <= EPSILON)
-		{
-			onP = p0;
-			onQ = q0;
-			return;
-		}
-
-		if (a <= EPSILON)
-		{
-			t = clamp(f / e, 0.0f, 1.0f);
-		}
-		else
-		{
-			float c = Dot(d1, r);
-			if (e <= EPSILON)
-			{
-				s = clamp(-c / a, 0.0f, 1.0f);
-			}
-			else
-			{
-				float b = Dot(d1, d2);
-				float denom = a * e - b * b;
-				s = denom > EPSILON ? clamp((b * f - c * e) / denom, 0.0f, 1.0f) : 0.0f;
-				t = (b * s + f) / e;
-				if (t < 0)
-				{
-					t = 0;
-					s = clamp(-c / a, 0.0f, 1.0f);
-				}
-				else if (t > 1.0f)
-				{
-					t = 1.0f;
-					s = clamp((b - c) / a, 0.0f, 1.0f);
-				}
-			}
-		}
-
-		onP = p0 + d1 * s;
-		onQ = q0 + d2 * t;
-	}
-
 	// A uniform Catmull-Rom spline through b and c, with a and d either side, at u from 0 (b) to 1 (c)
 	Vec3 CatmullRom(cr_vec3 a, cr_vec3 b, cr_vec3 c, cr_vec3 d, float u)
 	{
@@ -126,7 +72,7 @@ namespace
 	void TestCapsule(cr_vec3 a, cr_vec3 b, float radius, const BodyCapsule& c, int32 index, float clearance, Penetration& worst)
 	{
 		Vec3 onWeapon, onBody;
-		ClosestPointsOfSegments(a, b, c.a, c.b, onWeapon, onBody);
+		Maths::Kinematics::GetClosestPointsOfSegments(a, b, c.a, c.b, OUT onWeapon, OUT onBody);
 		Vec3 away = onWeapon - onBody;
 		float distance = Length(away);
 		float depth = radius + c.radius + clearance - distance;
@@ -158,6 +104,77 @@ namespace
 			top = max(top, w.grips[i].along);
 		}
 		return w.gripCount > 0 ? top : 0.5f * w.length;
+	}
+	// The body capsules of her trunk: the pelvis, the torso and the head
+	bool IsTrunk(EBodyPart part)
+	{
+		return part == EBodyPart::Pelvis || part == EBodyPart::Torso || part == EBodyPart::Head;
+	}
+
+	// The front of her trunk, facing space (x ahead): the furthest forward its capsules reach
+	bool TryGetTrunkFront(const BodyCapsule* capsules, int32 capsuleCount, float& front)
+	{
+		bool found = false;
+		front = 0;
+		for (int32 i = 0; i < capsuleCount; i++)
+		{
+			auto& c = capsules[i];
+			if (!IsTrunk(c.part)) continue;
+			float f = max(c.a.x, c.b.x) + c.radius;
+			front = found ? max(front, f) : f;
+			found = true;
+		}
+		return found;
+	}
+
+	// The height of her shoulders, from the tops of the upper arm capsules, or of the trunk if she has none
+	float ShoulderHeight(const BodyCapsule* capsules, int32 capsuleCount)
+	{
+		float top = -1.0e30f;
+		for (int32 i = 0; i < capsuleCount; i++)
+		{
+			auto& c = capsules[i];
+			if (c.part == EBodyPart::UpperArm) top = max(top, max(c.a.z, c.b.z));
+		}
+
+		if (top > -1.0e29f) return top;
+
+		for (int32 i = 0; i < capsuleCount; i++)
+		{
+			auto& c = capsules[i];
+			if (IsTrunk(c.part)) top = max(top, max(c.a.z, c.b.z) + c.radius);
+		}
+		return top > -1.0e29f ? top : 1.3f;
+	}
+
+	// The middle of her trunk along her facing, facing space (x ahead): the mean of its capsules' ends
+	float TrunkMiddle(const BodyCapsule* capsules, int32 capsuleCount)
+	{
+		float sum = 0;
+		int32 n = 0;
+		for (int32 i = 0; i < capsuleCount; i++)
+		{
+			auto& c = capsules[i];
+			if (!IsTrunk(c.part)) continue;
+			sum += 0.5f * (c.a.x + c.b.x);
+			n++;
+		}
+		return n > 0 ? sum / (float)n : 0.0f;
+	}
+
+	// Turns the frame about the pivot by the rotation
+	void TurnFrameAbout(Matrix4x4& frame, cr_m4x4 rotation, cr_vec3 pivot)
+	{
+		Vec3 x{ 0, 0, 0 };
+		Vec3 y{ 0, 0, 0 };
+		Vec3 z{ 0, 0, 0 };
+		TransformDirection(rotation, Column(frame, 0), x);
+		TransformDirection(rotation, Column(frame, 1), y);
+		TransformDirection(rotation, Column(frame, 2), z);
+		Vec3 offset = frame.GetPosition() - pivot;
+		Vec3 turned{ 0, 0, 0 };
+		TransformDirection(rotation, offset, turned);
+		frame = FrameOf(x, y, z, pivot + turned);
 	}
 }
 
@@ -220,6 +237,14 @@ namespace Rococo::Animatrix
 		Vec3 p{ 0, 0, 0 };
 		TransformPosition(frame, Vec3{ 0, 0, along - WeaponHoldAlong(weapon) }, p);
 		return p;
+	}
+
+	float WeaponGripRadius(const WeaponSettings& weapon)
+	{
+		if (weapon.gripRadius > 0) return weapon.gripRadius;
+		// As the weapon mesh draws it: a wrapped handle of a steel weapon is 1.15 times its radius
+		if (weapon.material != EWeaponMaterial::Wood && weapon.handleLength > 0) return 1.15f * weapon.radius;
+		return weapon.radius;
 	}
 
 	bool IsNamedIn(cstr nameList, cstr name)
@@ -497,6 +522,116 @@ namespace Rococo::Animatrix
 		}
 
 		return result;
+	}
+
+	// Keeps both grips of a two handed weapon in front of her trunk, before the arm IK. A grip is not in front if it is inside a trunk capsule (pelvis, torso, head), or if it is behind the middle of the trunk,
+	// within the trunk's width and not above her shoulders (a grip held over her head may be behind her front). If one grip is not in front, the weapon is turned about the upright through the other grip,
+	// the bad grip swinging forward to its own side. If both are, or turning cannot do it, the weapon is moved forward bodily. Facing space: x ahead, y to her left. Returns how many times it moved the weapon
+	int32 KeepWeaponGripsInFront(const WeaponSettings& weapon, Matrix4x4& frame, const BodyCapsule* capsules, int32 capsuleCount, float clearance)
+	{
+		float front = 0;
+		if (weapon.gripCount < 2 || !capsules || !TryGetTrunkFront(capsules, capsuleCount, front))
+		{
+			return 0;
+		}
+
+		float margin = max(0.0f, clearance);
+		float limit = front + margin;
+		float middle = TrunkMiddle(capsules, capsuleCount);
+		float shoulderZ = ShoulderHeight(capsules, capsuleCount);
+
+		float halfWidth = 0;
+		for (int32 i = 0; i < capsuleCount; i++)
+		{
+			auto& c = capsules[i];
+			if (IsTrunk(c.part)) halfWidth = max(halfWidth, c.radius + max(fabsf(c.a.y), fabsf(c.b.y)));
+		}
+
+		// How far a grip is from being in front: 0 if it is
+		auto deficit = [&](cr_vec3 g) -> float
+		{
+			// Hands held over her head, as in Jodan, may touch her head capsule, so only grips not above her shoulders are tested against the trunk
+			float inside = 0;
+			for (int32 i = 0; g.z <= shoulderZ + 0.10f && i < capsuleCount; i++)
+			{
+				auto& c = capsules[i];
+				if (!IsTrunk(c.part)) continue;
+				inside = max(inside, c.radius + margin - Maths::Kinematics::GetDistanceFromPointToSegment(g, c.a, c.b));
+			}
+
+			// Behind the middle of her trunk, within its width and not above her shoulders: behind her front but before her middle is beside her, where sword guards hold the hands
+			float behind = 0;
+			if (g.z <= shoulderZ + 0.10f && fabsf(g.y) < halfWidth + 0.05f)
+			{
+				behind = middle - g.x;
+			}
+
+			return max(0.0f, max(inside, behind));
+		};
+
+		int32 moved = 0;
+		for (int32 pass = 0; pass < 3; pass++)
+		{
+			Vec3 grips[2] = { WeaponPointAt(weapon, frame, weapon.grips[0].along), WeaponPointAt(weapon, frame, weapon.grips[1].along) };
+			float d[2] = { deficit(grips[0]), deficit(grips[1]) };
+			if (d[0] <= 1.0e-4f && d[1] <= 1.0e-4f)
+			{
+				break;
+			}
+
+			int32 bad = d[0] >= d[1] ? 0 : 1;
+			int32 other = 1 - bad;
+			bool isOtherGood = d[other] <= 1.0e-4f;
+
+			bool isTurned = false;
+			if (isOtherGood && pass < 2)
+			{
+				Vec3 v = grips[bad] - grips[other];
+				float h = sqrtf(v.x * v.x + v.y * v.y);
+				float need = limit - grips[other].x;
+				if (h > 0.02f && need < h - 0.01f)
+				{
+					constexpr float PI = 3.14159265f;
+					float alpha = atan2f(v.y, v.x);
+					float span = acosf(clamp(need / h, -1.0f, 1.0f));
+					float side = weapon.grips[bad].hand == EWeaponHand::Left ? 1.0f : -1.0f;
+
+					// The two headings that put the grip on the limit: take the nearer turn, but not one that ends on the other hand's side
+					float best = 0;
+					float bestCost = 1.0e30f;
+					for (int32 k = 0; k < 2; k++)
+					{
+						float target = k == 0 ? span : -span;
+						float theta = target - alpha;
+						while (theta > PI) theta -= 2.0f * PI;
+						while (theta < -PI) theta += 2.0f * PI;
+						float y = grips[other].y + h * sinf(target);
+						float cost = fabsf(theta) + (y * side < -0.02f ? 10.0f : 0.0f);
+						if (cost < bestCost)
+						{
+							bestCost = cost;
+							best = theta;
+						}
+					}
+
+					// A little past the limit
+					float extra = 0.03f / h;
+					best += best >= 0 ? extra : -extra;
+					TurnFrameAbout(frame, Dolls::IK::RotationAboutAxis(Vec3{ 0, 0, 1 }, best), grips[other]);
+					isTurned = true;
+				}
+			}
+
+			if (!isTurned)
+			{
+				float shift = max(d[0], d[1]) + 0.005f;
+				frame.SetPosition(frame.GetPosition() + Vec3{ shift, 0, 0 });
+			}
+
+			moved++;
+		}
+
+		return moved;
 	}
 
 	cstr SwingPhaseName(ESwingPhase phase)

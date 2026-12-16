@@ -2,7 +2,7 @@
 // The Weapons mode of the animatrix: a scene of its own, apart from the track of the locomotion stage. She stands on a floor at the world origin in a fighting stance, with a weapon of the weapons file in her hands.
 // Her own bodies of the doll are posed by a rig of this stage, not by the doll house, so nothing of the walk runs here, and the track's stage keeps its state while this one shows.
 // Each frame: the weapon's pose comes from the guard, or from the swing that plays; the solver of animatrix.weapons.cpp turns it out of the floor and her body capsules; her legs are put in the stance,
-// her spine is turned and her hands are put on the grips by the rig's two bone limbs, end orientations and finger grips. No bone name is known here: they come from the doll file
+// her spine is turned and her hands are put on the grips by the rig's two bone limbs and end orientations, and each finger joint closes until it touches the grip. No bone name is known here: they come from the doll file
 #include "animatrix.h"
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
@@ -157,6 +157,58 @@ namespace
 		return -1;
 	}
 
+	constexpr int32 MAX_GRASP_FINGERS = 5;
+	constexpr int32 MAX_PHALANGES = 4;
+
+	// A finger of a gripping hand: its bones root first, the flexion axis of each in the bone's own space, from the bind pose, and the tip of the last bone in its own space
+	struct FingerChain
+	{
+		int32 bones[MAX_PHALANGES] = { -1, -1, -1, -1 };
+		int32 count = 0;
+		Vec3 flexAxes[MAX_PHALANGES] = { Vec3{ 1, 0, 0 }, Vec3{ 1, 0, 0 }, Vec3{ 1, 0, 0 }, Vec3{ 1, 0, 0 } };
+		Vec3 tip{ 0, 0, 0 };
+	};
+
+	// Reads the bone names of one chain, separated by spaces, commas or tabs, up to a semicolon or the end, and returns the position after it. Throws for an unknown bone or too many
+	cstr ParseFingerChain(cstr p, ArrayInternal<Geometry::Bone> bones, FingerChain& chain)
+	{
+		chain.count = 0;
+		while (*p && *p != ';')
+		{
+			while (*p == ' ' || *p == ',' || *p == '	') p++;
+			cstr start = p;
+			while (*p && *p != ' ' && *p != ',' && *p != '	' && *p != ';') p++;
+			size_t length = (size_t)(p - start);
+			if (length == 0) continue;
+
+			char name[128] = { 0 };
+			if (length >= sizeof(name)) Throw(0, "(WeaponHand ...): a finger bone name is too long");
+			memcpy(name, start, length);
+			int32 bone = FindBoneIndex(bones, name);
+			if (bone < 0) Throw(0, "(WeaponHand ...): her skeleton has no finger bone %s", name);
+			if (chain.count >= MAX_PHALANGES) Throw(0, "(WeaponHand ...): a finger chain has more than %d bones", MAX_PHALANGES);
+			chain.bones[chain.count++] = bone;
+		}
+
+		if (*p == ';') p++;
+		return p;
+	}
+
+	// The grasp of a hand, from its finger bones at the bind pose. Directions and points are in the space of the hand bone
+	struct HandRig
+	{
+		FingerChain fingers[MAX_GRASP_FINGERS]; // From the index finger to the little finger
+		int32 fingerCount = 0;
+		FingerChain thumb;
+		bool hasThumb = false;
+		bool isBuilt = false;            // The frame below is valid
+		Vec3 gripDirection{ 1, 0, 0 };   // The grip's axis across the palm, from the index side towards the heel on the little finger side, unit
+		Vec3 palmNormal{ 0, 0, 1 };      // The way the palm faces, unit, perpendicular to the knuckle line and the fingers
+		Vec3 fingerDirection{ 0, 1, 0 }; // Along the middle finger, from the knuckles out, unit, perpendicular to the knuckle line
+		Vec3 gripOrigin{ 0, 0, 0 };      // A point on the grip's axis for a grip of radius 0, the grip inset towards the wrist from the index base and PalmDepth off the palm
+		float gripHalfWidth = 0;         // Half the knuckle span measured along the grip's axis: the hand's grip point is this far along it from gripOrigin, under the middle of the hand
+	};
+
 	class WeaponStage final : public IWeaponStage
 	{
 		Platform& platform;
@@ -190,7 +242,9 @@ namespace
 		int32 swingIndices[MAX_SWINGS] = { 0 };
 		int32 swingCount = 0;
 		int32 swingChoice = -1;
-		bool isGripSet = false;     // The grips, end offsets and finger curls of the weapon are given to the rig
+		bool isGripSet = false;     // The grips and end offsets of the weapon are given to the rig
+		HandRig handRigs[2];        // Indexed by EWeaponHand
+		bool areHandFramesBuilt = false;
 
 		// The live state
 		WeaponStance stance;
@@ -199,6 +253,9 @@ namespace
 		bool isSwinging = false;
 		float swingSeconds = 0;
 		float swingSpeed = 1.0f;
+		float slide = 0;            // How far the weapon has slid forward through her hands, metres
+		float builtSlide = 0;       // The slide the weapon mesh was built with
+		float lunge = 0;            // How far a swing has carried her forward, metres, added to her model and her feet
 		WeaponPose swingStart;
 		WeaponPose swingFrom;
 		WeaponPose swingTo;
@@ -245,6 +302,20 @@ namespace
 		const WeaponSettings* Weapon() const
 		{
 			return weaponIndex >= 0 && weaponIndex < Weapons().weaponCount ? &Weapons().weapons[weaponIndex] : nullptr;
+		}
+
+		mutable WeaponSettings slidWeapon;
+
+		// The weapon as it is held now: when a swing has slid it forward through her hands, its forward grip is further back along it by the slide
+		const WeaponSettings* HeldWeapon() const
+		{
+			auto* weapon = Weapon();
+			if (!weapon || slide <= 0 || weapon->gripCount < 2) return weapon;
+			slidWeapon = *weapon;
+			int32 front = slidWeapon.grips[0].along >= slidWeapon.grips[1].along ? 0 : 1;
+			int32 rear = 1 - front;
+			slidWeapon.grips[front].along = max(slidWeapon.grips[rear].along + 0.15f, slidWeapon.grips[front].along - slide);
+			return &slidWeapon;
 		}
 
 		const GuardSettings* Guard() const
@@ -402,10 +473,10 @@ namespace
 			auto& rod = platform.tesselators.rod;
 			mb.Begin(to_fstring(WEAPON_MESH));
 
-			auto* weapon = Weapon();
+			auto* weapon = HeldWeapon();
 			if (weapon)
 			{
-				float hold = WeaponHoldAlong(*weapon);
+				float hold = WeaponHoldAlong(*weapon); // A slid weapon has its grips further back along it, so its hold is further back
 				auto at = [hold](float along) { return Vec3{ 0, 0, along - hold }; };
 				bool isWood = weapon->material == EWeaponMaterial::Wood;
 				RGBAb body = isWood ? WOOD_COLOUR : STEEL_COLOUR;
@@ -582,6 +653,7 @@ namespace
 			IK::HandSettings hands = rig->GetHandSettings();
 			hands.limbBlendRate = 0;   // The targets are eased here, so the limbs take them at once
 			hands.gripBlendRate = 10.0f;
+			hands.maxWristSwing = 35.0f;   // The wrist bends no more than this from its neutral; the forearm roll takes the rest, so a grip does not fold the wrist
 			rig->SetHandSettings(hands);
 
 			if (doll.spine.length() > 0)
@@ -608,6 +680,34 @@ namespace
 				footBones[i] = FindBoneIndex(bones, foot.c_str());
 
 				auto& h = weaponRig.hands[i];
+				auto& hr = handRigs[i];
+				hr = HandRig();
+				if (h.isDefined)
+				{
+					try
+					{
+						cstr cursor = h.fingers.c_str();
+						while (*cursor && hr.fingerCount < MAX_GRASP_FINGERS)
+						{
+							FingerChain chain;
+							cursor = ParseFingerChain(cursor, bones, chain);
+							if (chain.count > 0) hr.fingers[hr.fingerCount++] = chain;
+						}
+
+						if (h.thumb.length() > 0)
+						{
+							ParseFingerChain(h.thumb.c_str(), bones, hr.thumb);
+							hr.hasThumb = hr.thumb.count > 0;
+						}
+					}
+					catch (IException& ex)
+					{
+						// The hand still goes to the grip, with its fingers as posed. Shown, as it is a fault of the doll file
+						hr = HandRig();
+						error = ex.Message();
+					}
+				}
+
 				if (h.isDefined && h.clavicle.length() > 0 && arms[i][0])
 				{
 					try
@@ -623,6 +723,9 @@ namespace
 					}
 				}
 			}
+
+			areHandFramesBuilt = false;
+			isGripSet = false;
 
 			for (int32 i = 0; i < weaponRig.capsuleCount; i++)
 			{
@@ -886,6 +989,26 @@ namespace
 				}
 			}
 
+			// The lunge and the slide of a swing: in over the approach and the swing, peaking at full extension, and out over the recovery
+			lunge = 0;
+			float newSlide = 0;
+			if (isSwinging && swing)
+			{
+				float toEnd = (hasSwingFrom ? max(0.0f, swing->approach) : 0.0f) + max(0.0f, swing->duration);
+				float recovery = max(0.001f, swing->recovery);
+				float f = swingSeconds < toEnd ? (toEnd > 0 ? swingSeconds / toEnd : 1.0f) : 1.0f - (swingSeconds - toEnd) / recovery;
+				f = clamp(f, 0.0f, 1.0f);
+				f = f * f * (3.0f - 2.0f * f);
+				lunge = max(0.0f, swing->lunge) * f;
+				newSlide = max(0.0f, swing->slide) * f;
+			}
+			slide = newSlide;
+			if (fabsf(slide - builtSlide) > 1.0e-4f)
+			{
+				BuildWeaponMesh();
+				builtSlide = slide;
+			}
+
 			isSnapped = true;
 		}
 
@@ -897,17 +1020,273 @@ namespace
 			Vec3 palm{ 0, 1, 0 };
 		};
 
-		HandGrip GripOf(const WeaponSettings& weapon, const WeaponGrip& grip, cr_vec3 shoulder, float fingerSign) const
+		HandGrip gripsOf[2];
+		bool isOnGrip[2] = { false, false };
+		// The hand on the grip: the grip's axis of the hand rig laid along the weapon, the thumb towards the point (or the butt, as the weapon says), and the roll about the weapon chosen
+		// so that the fingers point on from the forearm, which keeps the wrist near its neutral. The rig clamps what the wrist cannot take (HandSettings.maxWristSwing), and the fingers close round the grip as the hand ends up
+		HandGrip GripOf(const WeaponSettings& weapon, const WeaponGrip& grip, cr_vec3 shoulder) const
 		{
 			HandGrip g;
 			g.target = WeaponPointAt(weapon, weaponFrame, grip.along);
-			Vec3 axis = Unit(ColumnOf(weaponFrame, 2), Vec3{ 0, 0, 1 });
+			Vec3 point = Unit(ColumnOf(weaponFrame, 2), Vec3{ 0, 0, 1 });
 			Vec3 toGrip = g.target - shoulder;
-			Vec3 across = toGrip - axis * Dot(toGrip, axis);
-			g.palm = Unit(across, Unit(Cross(axis, Vec3{ 0, 0, 1 }), Vec3{ 1, 0, 0 }));
-			Vec3 fingers = grip.hand == EWeaponHand::Right ? Cross(g.palm, axis) : Cross(axis, g.palm);
-			g.fingers = fingers * fingerSign;
+			Vec3 across = toGrip - point * Dot(toGrip, point);
+			Vec3 sideways = Unit(Cross(point, Vec3{ 0, 0, 1 }), Vec3{ 1, 0, 0 });
+
+			int32 i = (int32)grip.hand;
+			auto& hr = handRigs[i];
+			if (!hr.isBuilt)
+			{
+				// A hand without finger chains: the palm faces the grip from the shoulder's side
+				g.palm = Unit(across, sideways);
+				g.fingers = grip.hand == EWeaponHand::Right ? Cross(g.palm, point) : Cross(point, g.palm);
+				return g;
+			}
+
+			// The grip direction runs from the index side, where the thumb is, so a thumb towards the point lays it towards the butt
+			Vec3 d = weapon.thumbs[i] == EGripThumb::Butt ? point : point * -1.0f;
+			Vec3 handE = Cross(hr.gripDirection, hr.palmNormal);
+			float fingersOnE = Dot(hr.fingerDirection, handE);
+			Vec3 e = Unit(across, sideways) * (fingersOnE < 0 ? -1.0f : 1.0f);
+			Vec3 n = Cross(e, d);
+
+			// The hand's rotation takes its (gripDirection, palmNormal, handE) to (d, n, e)
+			Matrix4x4 endFrame = rig->LimbEndFrame(ArmOf(grip.hand));
+			Vec3 localFingers = ColumnOf(endFrame, 0);
+			Vec3 localPalm = ColumnOf(endFrame, 1);
+			g.fingers = d * Dot(localFingers, hr.gripDirection) + n * Dot(localFingers, hr.palmNormal) + e * Dot(localFingers, handE);
+			g.palm = d * Dot(localPalm, hr.gripDirection) + n * Dot(localPalm, hr.palmNormal) + e * Dot(localPalm, handE);
 			return g;
+		}
+
+		// The palm frame of each hand rig from the finger bones at the bind pose, and the flexion axis of each finger joint, which closes it towards the palm
+		void BuildHandFrames(const Skinning::ISkeletonPose& pose)
+		{
+			areHandFramesBuilt = true;
+			for (int32 i = 0; i < 2; i++)
+			{
+				auto& hr = handRigs[i];
+				auto& h = config.doll.weaponRig.hands[i];
+				hr.isBuilt = false;
+				if (!h.isDefined || hr.fingerCount < 1 || handBones[i] < 0) continue;
+
+				Matrix4x4 handBind = pose.GetBindWorld(handBones[i]);
+				Matrix4x4 toHand = InvertMatrix(handBind);
+				auto inHand = [&pose, &toHand](int32 bone)
+				{
+					Vec3 p{ 0, 0, 0 };
+					TransformPosition(toHand, pose.BindOrigin(bone), p);
+					return p;
+				};
+
+				const FingerChain& first = hr.fingers[0];
+				const FingerChain& last = hr.fingers[hr.fingerCount - 1];
+				const FingerChain& middle = hr.fingers[hr.fingerCount >= 3 ? 1 : 0];
+				Vec3 indexBase = inHand(first.bones[0]);
+				Vec3 littleBase = inHand(last.bones[0]);
+				Vec3 middleBase = inHand(middle.bones[0]);
+				Vec3 middleNext = middle.count > 1 ? inHand(middle.bones[1]) : middleBase * 2.0f; // One bone: on from the wrist, the hand bone's origin
+
+				Vec3 knuckleLine{ 1, 0, 0 };
+				float span = Length(littleBase - indexBase);
+				if (hr.fingerCount < 2 || !TryNormalize(littleBase - indexBase, knuckleLine))
+				{
+					span = 0;
+					if (!TryNormalize(Cross(middleNext - middleBase, h.palmNormal), knuckleLine)) continue;
+				}
+
+				Vec3 along = middleNext - middleBase;
+				along = along - knuckleLine * Dot(along, knuckleLine);
+				Vec3 fingerDirection{ 0, 0, 0 };
+				if (!TryNormalize(along, fingerDirection)) continue;
+
+				// Which face is the palm: the configured PalmNormal, else the side the fingers bend to at rest
+				Vec3 palmNormal = Cross(knuckleLine, fingerDirection);
+				float side = Dot(palmNormal, h.palmNormal);
+				if (fabsf(side) < 0.1f * Length(h.palmNormal))
+				{
+					side = Dot(palmNormal, inHand(middle.bones[middle.count - 1]) - middleBase - fingerDirection * Dot(inHand(middle.bones[middle.count - 1]) - middleBase, fingerDirection));
+				}
+				if (side < 0) palmNormal = palmNormal * -1.0f;
+
+				float diagonal = Radians(h.gripDiagonal).radians;
+				hr.gripDirection = knuckleLine * cosf(diagonal) - fingerDirection * sinf(diagonal);
+				hr.palmNormal = palmNormal;
+				hr.fingerDirection = fingerDirection;
+				hr.gripOrigin = indexBase - fingerDirection * h.gripInset + palmNormal * h.palmDepth;
+				hr.gripHalfWidth = 0.5f * span / max(0.2f, cosf(diagonal));
+
+				auto buildChain = [&](FingerChain& c)
+				{
+					for (int32 j = 0; j < c.count; j++)
+					{
+						Vec3 o = inHand(c.bones[j]);
+						Vec3 end{ 0, 0, 0 };
+						if (j + 1 < c.count)
+						{
+							end = inHand(c.bones[j + 1]);
+						}
+						else
+						{
+							Vec3 before = j > 0 ? inHand(c.bones[j - 1]) : Vec3{ 0, 0, 0 };
+							end = o + (o - before) * h.tipLength;
+						}
+
+						Matrix4x4 toBone = InvertMatrix(pose.GetBindWorld(c.bones[j]));
+						if (j + 1 == c.count)
+						{
+							Vec3 endInModel{ 0, 0, 0 };
+							TransformPosition(handBind, end, endInModel);
+							TransformPosition(toBone, endInModel, c.tip);
+						}
+
+						// Turning about (bone x palm normal) moves the far end of the bone towards the palm normal, so the finger closes towards the palm
+						Vec3 axis{ 0, 0, 0 };
+						if (!TryNormalize(Cross(end - o, palmNormal), axis)) axis = knuckleLine;
+						Vec3 axisInModel{ 0, 0, 0 };
+						TransformDirection(handBind, axis, axisInModel);
+						Vec3 axisInBone{ 0, 0, 0 };
+						TransformDirection(toBone, axisInModel, axisInBone);
+						c.flexAxes[j] = Unit(axisInBone, Vec3{ 1, 0, 0 });
+					}
+				};
+
+				for (int32 f = 0; f < hr.fingerCount; f++)
+				{
+					buildChain(hr.fingers[f]);
+				}
+
+				if (hr.hasThumb)
+				{
+					buildChain(hr.thumb);
+				}
+
+				hr.isBuilt = true;
+			}
+		}
+
+		// Turns the bone about its origin by radians about the model space axis, as an IK correction on top of the one it has
+		void TurnBone(Skinning::ISkeletonPose& pose, int32 bone, cr_m4x4 world, cr_vec3 modelAxis, float radians)
+		{
+			Vec3 local{ 0, 0, 0 };
+			TransformDirection(InvertMatrix(world), modelAxis, local);
+			Vec3 unitLocal{ 0, 0, 0 };
+			if (!TryNormalize(local, unitLocal)) return;
+
+			Matrix4x4 correction = Matrix4x4::Identity();
+			if (!pose.TryGetIKCorrection(bone, OUT correction))
+			{
+				correction = Matrix4x4::Identity();
+			}
+			pose.SetIKCorrection(bone, correction * IK::RotationAboutAxis(unitLocal, radians));
+		}
+
+		// The far end of joint j of the chain as posed: the origin of the next bone, or the tip of the last
+		Vec3 FingerJointEnd(const Skinning::ISkeletonPose& pose, const FingerChain& c, int32 j, cr_m4x4 world) const
+		{
+			if (j + 1 < c.count) return pose.GetBoneWorld(c.bones[j + 1]).GetPosition();
+			Vec3 tip{ 0, 0, 0 };
+			TransformPosition(world, c.tip, tip);
+			return tip;
+		}
+
+		// Closes each joint of the chain, root first, about its flexion axis until its phalanx, a capsule of the finger radius, touches the grip, within the joint's limit.
+		// The thumb closes about the axis that turns it towards the grip's axis, so it wraps round the grip the other way from the fingers
+		void CloseChain(Skinning::ISkeletonPose& pose, const FingerChain& c, const Degrees (&limits)[3], float fingerRadius, cr_vec3 gripPoint, cr_vec3 gripAxis, float gripRadius, bool isThumb)
+		{
+			for (int32 j = 0; j < c.count; j++)
+			{
+				int32 bone = c.bones[j];
+				Matrix4x4 world = pose.GetBoneWorld(bone);
+				Vec3 o = world.GetPosition();
+				Vec3 end = FingerJointEnd(pose, c, j, world);
+
+				Vec3 axis{ 0, 0, 0 };
+				if (isThumb)
+				{
+					Vec3 onAxis = gripPoint + gripAxis * Dot(o - gripPoint, gripAxis);
+					if (!TryNormalize(Cross(end - o, onAxis - o), axis)) continue;
+				}
+				else
+				{
+					TransformDirection(world, c.flexAxes[j], axis);
+					if (!TryNormalize(axis, axis)) continue;
+				}
+
+				Maths::Kinematics::HingeCylinderProblem problem;
+				problem.pivot = o;
+				problem.unitAxis = axis;
+				problem.segmentStart = o + (end - o) * 0.25f; // The knuckle itself is inside the palm, which the grip lies against
+				problem.segmentEnd = end;
+				problem.segmentRadius = fingerRadius;
+				problem.cylinderPoint = gripPoint;
+				problem.cylinderDirection = gripAxis;
+				problem.cylinderRadius = gripRadius;
+				problem.minRadians = 0;
+				problem.maxRadians = Radians(limits[j < 3 ? j : 2]).radians;
+				auto solution = Maths::Kinematics::SolveHingeTouchingCylinder(problem);
+				if (solution.radians > 0)
+				{
+					TurnBone(pose, bone, world, axis, solution.radians);
+				}
+			}
+		}
+
+		// Swings the base of the thumb across the palm, so that the thumb runs round the grip rather than along it, by no more than the opposition limit
+		void OpposeThumb(Skinning::ISkeletonPose& pose, const FingerChain& c, Degrees maxTurn, cr_vec3 gripAxis)
+		{
+			int32 root = c.bones[0];
+			Matrix4x4 world = pose.GetBoneWorld(root);
+			Vec3 o = world.GetPosition();
+			Matrix4x4 lastWorld = pose.GetBoneWorld(c.bones[c.count - 1]);
+			Vec3 tip = FingerJointEnd(pose, c, c.count - 1, lastWorld);
+
+			Vec3 u{ 0, 0, 0 };
+			Vec3 round{ 0, 0, 0 };
+			if (!TryNormalize(tip - o, u)) return;
+			if (!TryNormalize(u - gripAxis * Dot(u, gripAxis), round)) return;
+
+			Vec3 axis{ 0, 0, 0 };
+			if (!TryNormalize(Cross(u, round), axis)) return;
+			float angle = min(acosf(clamp(Dot(u, round), -1.0f, 1.0f)), Radians(maxTurn).radians);
+			TurnBone(pose, root, world, axis, angle);
+		}
+
+		// The fingers and thumb of each gripping hand closed round the grip on the pose the rig solved, in the doll's model space
+		void SolveGrasps(Skinning::ISkeletonPose& pose, cr_m4x4 model, const WeaponSettings& weapon)
+		{
+			Matrix4x4 toModel = InvertMatrix(model);
+			float gripRadius = WeaponGripRadius(weapon);
+			for (int32 i = 0; i < 2; i++)
+			{
+				auto& hr = handRigs[i];
+				if (!isOnGrip[i] || !hr.isBuilt) continue;
+
+				const WeaponGrip* grip = nullptr;
+				for (int32 j = 0; j < weapon.gripCount; j++)
+				{
+					if (weapon.grips[j].hand == (EWeaponHand)i) grip = &weapon.grips[j];
+				}
+				if (!grip) continue;
+
+				Vec3 gripPoint{ 0, 0, 0 };
+				TransformPosition(toModel, WeaponPointAt(weapon, weaponFrame, grip->along), gripPoint);
+				Vec3 gripAxis{ 0, 0, 0 };
+				TransformDirection(toModel, ColumnOf(weaponFrame, 2), gripAxis);
+				if (!TryNormalize(gripAxis, gripAxis)) continue;
+
+				auto& h = config.doll.weaponRig.hands[i];
+				for (int32 f = 0; f < hr.fingerCount; f++)
+				{
+					CloseChain(pose, hr.fingers[f], h.fingerFlex, h.fingerRadius, gripPoint, gripAxis, gripRadius, false);
+				}
+
+				if (hr.hasThumb)
+				{
+					OpposeThumb(pose, hr.thumb, h.thumbOpposition, gripAxis);
+					CloseChain(pose, hr.thumb, h.thumbFlex, h.fingerRadius, gripPoint, gripAxis, gripRadius, true);
+				}
+			}
 		}
 
 		cstr ArmOf(EWeaponHand hand) const
@@ -915,7 +1294,7 @@ namespace
 			return hand == EWeaponHand::Left ? config.doll.leftArm.c_str() : config.doll.rightArm.c_str();
 		}
 
-		// The end offsets and finger curls of the hands for the weapon, given once a weapon is chosen
+		// The end offsets of the hands for the weapon, given once a weapon is chosen: the point of the hand's grip axis under the middle of the hand, the grip's radius off the palm
 		void SetGrips(const WeaponSettings& weapon)
 		{
 			auto& hands = config.doll.weaponRig.hands;
@@ -932,41 +1311,116 @@ namespace
 				cstr arm = ArmOf(side);
 				if (isGripping && h.isDefined)
 				{
-					rig->SetLimbEndOffset(arm, h.palmCentre + h.palmNormal * (h.palmDepth + weapon.radius));
-					if (h.fingers.length() > 0) rig->SetGrip(h.fingers.c_str(), h.fingerCurl, 1.0f);
-					if (h.thumb.length() > 0) rig->SetGrip(h.thumb.c_str(), h.thumbCurl, 1.0f);
+					float gripRadius = WeaponGripRadius(weapon);
+					auto& hr = handRigs[i];
+					Vec3 offset = hr.isBuilt ? hr.gripOrigin + hr.palmNormal * gripRadius + hr.gripDirection * hr.gripHalfWidth : h.palmCentre + h.palmNormal * (h.palmDepth + gripRadius);
+					rig->SetLimbEndOffset(arm, offset);
 				}
 				else
 				{
 					rig->SetLimbEndOffset(arm, Vec3{ 0, 0, 0 });
-					if (h.fingers.length() > 0) rig->ClearGrip(h.fingers.c_str());
-					if (h.thumb.length() > 0) rig->ClearGrip(h.thumb.c_str());
 				}
 			}
 			isGripSet = true;
 		}
 
-		void PoseDoll(float dt)
+		// A hand target inside her trunk (pelvis, torso or chest capsules, from the doll file), or within the clearance of it, is pushed out to the clearance,
+		// forwards and away from the capsule's axis, so the hand does not sink into her chest
+		Vec3 PushOutOfTrunk(cr_vec3 target, float weaponRadius) const
 		{
-			auto* pose = BodyPose();
-			auto* weapon = Weapon();
-			if (!pose || !rig) return;
-
-			auto& doll = config.doll;
-			Matrix4x4 model = HeadingMatrix(doll.modelForward, stance.hipYaw, Vec3{ 0, 0, -stance.crouch });
-
-			// The capsules come from the pose of the last frame, before the IK of this one is cleared
-			UpdateCapsules(*pose, model);
-
-			weaponFrame = WeaponPoseMatrix(weaponPose);
-			solve = WeaponSolveResult();
-			if (weapon)
+			Vec3 p = target;
+			float clearance = max(0.0f, Weapons().arena.clearance) + weaponRadius;
+			for (int32 pass = 0; pass < 2; pass++)
 			{
-				solve = ResolveWeaponCollisions(*weapon, weaponFrame, capsules, capsuleCount, 0.0f, Weapons().arena, contacts, MAX_CONTACTS);
+				for (int32 i = 0; i < capsuleCount; i++)
+				{
+					auto& c = capsules[i];
+					if (c.part != EBodyPart::Pelvis && c.part != EBodyPart::Torso) continue;
+					Vec3 ab = c.b - c.a;
+					float len2 = Dot(ab, ab);
+					float t = len2 > 1.0e-8f ? clamp(Dot(p - c.a, ab) / len2, 0.0f, 1.0f) : 0.0f;
+					Vec3 onAxis = c.a + ab * t;
+					Vec3 away = p - onAxis;
+					float d = Length(away);
+					float want = c.radius + clearance;
+					if (d >= want) continue;
+					Vec3 dir{ 1, 0, 0 };
+					if (d > 1.0e-5f) dir = away * (1.0f / d);
+					if (dir.x < 0.3f)
+					{
+						// Out to the side or behind: lean the push forwards, so the hand comes round to her front
+						dir = dir + Vec3{ 0.6f, 0, 0 };
+						float l = Length(dir);
+						if (l > 1.0e-5f) dir = dir * (1.0f / l);
+					}
+					p = onAxis + dir * want;
+				}
+			}
+			return p;
+		}
+
+		// The fraction of each arm's length, from the shoulder to the palm point, that a grip may be from its shoulder
+		static constexpr float REACH_FRACTION = 0.97f;
+
+		// Brings both grips of a two handed weapon within reach of their arms, after the collision solve and KeepWeaponGripsInFront, before the arm IK.
+		// Each arm's reach is REACH_FRACTION of its length from the shoulder to the palm point (MeasureLimb, which includes the end offset), on the preview pose.
+		// The reach and the collision and front constraints are projected in turn for a few passes, so they do not fight, and the last projection is the reach,
+		// so both hands end on the shaft whenever both can be reached. Starts from the weapon as it is now, which comes from the target each frame, so it is deterministic
+		void BringGripsWithinReach(const WeaponSettings& weapon, Matrix4x4& frame, const Skinning::ISkeletonPose& pose, cr_m4x4 model)
+		{
+			if (weapon.gripCount < 2) return;
+
+			Maths::Kinematics::TwoPointReachProblem problem;
+			int32 gripOfHand[2] = { -1, -1 };
+			for (int32 j = 0; j < weapon.gripCount; j++)
+			{
+				gripOfHand[(int32)weapon.grips[j].hand] = j;
+			}
+			if (gripOfHand[0] < 0 || gripOfHand[1] < 0) return;
+
+			for (int32 i = 0; i < 2; i++)
+			{
+				if (!config.doll.weaponRig.hands[i].isDefined) return;
+				IK::LimbMeasure m = rig->MeasureLimb(pose, model, ArmOf((EWeaponHand)i));
+				if (!(m.length > 0)) return;
+				if (i == 0) { problem.centreA = m.rootWorld; problem.radiusA = REACH_FRACTION * m.length; }
+				else { problem.centreB = m.rootWorld; problem.radiusB = REACH_FRACTION * m.length; }
 			}
 
-			pose->ClearIKCorrections();
+			constexpr int32 PASSES = 4;
+			for (int32 pass = 0; pass < PASSES; pass++)
+			{
+				problem.pointA = WeaponPointAt(weapon, frame, weapon.grips[gripOfHand[0]].along);
+				problem.pointB = WeaponPointAt(weapon, frame, weapon.grips[gripOfHand[1]].along);
+				problem.passes = 8;
+				bool isOut = Maths::Kinematics::GetDistanceOutsideBall(problem.pointA, problem.centreA, problem.radiusA) > 1.0e-5f
+					|| Maths::Kinematics::GetDistanceOutsideBall(problem.pointB, problem.centreB, problem.radiusB) > 1.0e-5f;
+				if (isOut)
+				{
+					Maths::Kinematics::RigidMotion motion = Maths::Kinematics::SolveTwoPointReach(problem);
+					Maths::Kinematics::ApplyRigidMotion(motion, frame);
+				}
+				else if (pass > 0)
+				{
+					break;
+				}
 
+				if (pass + 1 < PASSES)
+				{
+					// The floor and her body, then both grips in front of her trunk, may push a grip out of reach again: the next pass brings it back
+					ResolveWeaponCollisions(weapon, frame, capsules, capsuleCount, 0.0f, Weapons().arena, nullptr, 0);
+					KeepWeaponGripsInFront(weapon, frame, capsules, capsuleCount, Weapons().arena.clearance);
+				}
+			}
+		}
+
+		// Poses her legs, spine and arms for the weapon frame, and solves the rig. A preview does not advance the easing of the rig
+		void PoseBody(float dt, cr_m4x4 model, bool preview)
+		{
+			auto* pose = BodyPose();
+			auto* weapon = HeldWeapon();
+			auto& doll = config.doll;
+			if (!pose || !rig) return;
 			// The legs: the ankles at the stance, as high as at the bind pose, the knees bent forward, and the feet turned
 			bool isLeftLead = stance.lead == EWeaponHand::Left;
 			cstr legs[2] = { doll.leftLeg.c_str(), doll.rightLeg.c_str() };
@@ -976,7 +1430,7 @@ namespace
 				Vec3 foot = isLead ? stance.leadFoot : stance.rearFoot;
 				Degrees footYaw = isLead ? stance.leadFootYaw : stance.rearFootYaw;
 				Matrix4x4 bindFoot = pose->GetBindWorld(footBones[i]);
-				Vec3 ankle{ foot.x, foot.y, bindFoot.GetPosition().z };
+				Vec3 ankle{ foot.x + lunge, foot.y, bindFoot.GetPosition().z };
 
 				Matrix4x4 footTurn = HeadingMatrix(doll.modelForward, footYaw, Vec3{ 0, 0, 0 });
 				Vec3 ahead{ Cos(Radians(footYaw)), Sin(Radians(footYaw)), 0 };
@@ -1000,11 +1454,10 @@ namespace
 
 			// The arms: each gripping hand to its grip, the free hand to its rest
 			gripsHeld = 0;
+			if (!areHandFramesBuilt) BuildHandFrames(*pose);
 			if (weapon && !isGripSet) SetGrips(*weapon);
 
-			HandGrip gripsOf[2];
-			bool isOnGrip[2] = { false, false };
-			Vec3 forward{ 1, 0, 0 };
+						Vec3 forward{ 1, 0, 0 };
 			for (int32 i = 0; i < 2; i++)
 			{
 				auto side = (EWeaponHand)i;
@@ -1024,9 +1477,17 @@ namespace
 
 				if (grip)
 				{
-					HandGrip g = GripOf(*weapon, *grip, shoulder, h.fingerSign);
+					HandGrip g = GripOf(*weapon, *grip, shoulder);
+					g.target = PushOutOfTrunk(g.target, weapon->radius);
 					Vec3 mid = (shoulder + g.target) * 0.5f;
-					Vec3 elbowPole = mid + Vec3{ 0, 0, -0.4f } + sideAxis * 0.35f - forward * 0.1f;
+					Vec3 elbowPole = mid + Vec3{ 0, 0, -0.4f } + sideAxis * 0.35f + forward * 0.15f; // Down, out to its side and forward, so the elbow bends forward
+					// A hand on the other side of her body: the elbow goes forward and down, in front of her chest, so the arm goes round her front, not across or through her breast
+					float across = i == 0 ? -g.target.y : g.target.y;
+					if (across > 0.02f)
+					{
+						float t = clamp(across / 0.15f, 0.0f, 1.0f);
+						elbowPole = mid + Vec3{ 0, 0, -0.45f } + sideAxis * (0.35f * (1.0f - t)) + forward * (0.15f + 0.45f * t);
+					}
 					rig->SetLimbTarget(arm, g.target, elbowPole, 1.0f);
 					rig->SetLimbEndOrientation(arm, g.fingers, g.palm, 1.0f);
 					gripsOf[i] = g;
@@ -1035,6 +1496,7 @@ namespace
 				}
 				else
 				{
+					isOnGrip[i] = false;
 					Vec3 rest = h.isDefined ? h.rest : Vec3{ 0.05f, i == 0 ? 0.2f : -0.2f, 0.95f };
 					rest.z -= stance.crouch;
 					Vec3 elbowPole = (shoulder + rest) * 0.5f + sideAxis * 0.3f - forward * 0.2f;
@@ -1044,7 +1506,46 @@ namespace
 			}
 
 			IK::DollSurroundings surroundings;
-			rig->Solve(*pose, model, dt, surroundings);
+			rig->Solve(*pose, model, preview ? 0.0f : dt, surroundings);
+
+		}
+
+		void PoseDoll(float dt)
+		{
+			auto* pose = BodyPose();
+			auto* weapon = HeldWeapon();
+			if (!pose || !rig) return;
+
+			auto& doll = config.doll;
+			Matrix4x4 model = HeadingMatrix(doll.modelForward, stance.hipYaw, Vec3{ lunge, 0, -stance.crouch });
+
+			// The capsules of the body as it is posed for this frame's target weapon, not of the last frame's result: the body is posed once to the
+			// target, without advancing the rig's easing, and its capsules taken, so the collision solve starts from the same state every frame and settles the same way
+			weaponFrame = WeaponPoseMatrix(weaponPose);
+			pose->ClearIKCorrections();
+			PoseBody(0.0f, model, true);
+			UpdateCapsules(*pose, model);
+			solve = WeaponSolveResult();
+			if (weapon)
+			{
+				solve = ResolveWeaponCollisions(*weapon, weaponFrame, capsules, capsuleCount, 0.0f, Weapons().arena, contacts, MAX_CONTACTS);
+			}
+
+			// Both grips of a two handed weapon in front of her trunk, so neither arm reaches behind or through her
+			if (weapon)
+			{
+				KeepWeaponGripsInFront(*weapon, weaponFrame, capsules, capsuleCount, Weapons().arena.clearance);
+			}
+
+			// Both grips of a two handed weapon within reach of their arms, so both hands end on the shaft
+			if (weapon)
+			{
+				BringGripsWithinReach(*weapon, weaponFrame, *pose, model);
+			}
+
+			pose->ClearIKCorrections();
+			PoseBody(dt, model, false);
+			if (weapon) SolveGrasps(*pose, model, *weapon);
 
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
 			if (skeleton) skeleton->MarkPaletteStale();
@@ -1066,15 +1567,21 @@ namespace
 				}
 			}
 
-			// How far each gripping hand's grip point ended up from its grip on the weapon
+			// How far each gripping hand's grip point ended up from its grip on the weapon, the worst of the hands
 			gripGap = 0;
 			for (int32 i = 0; i < 2; i++)
 			{
-				if (!isOnGrip[i]) continue;
+				if (!isOnGrip[i] || !weapon) continue;
+				const WeaponGrip* grip = nullptr;
+				for (int32 j = 0; j < weapon->gripCount; j++)
+				{
+					if (weapon->grips[j].hand == (EWeaponHand)i) grip = &weapon->grips[j];
+				}
+				if (!grip) continue;
 				Matrix4x4 endFrame = rig->LimbEndFrame(ArmOf((EWeaponHand)i));
 				Vec3 palmPoint{ 0, 0, 0 };
 				TransformPosition(model * pose->GetBoneWorld(handBones[i]), endFrame.GetPosition(), palmPoint);
-				gripGap = max(gripGap, Length(palmPoint - gripsOf[i].target));
+				gripGap = max(gripGap, Length(palmPoint - WeaponPointAt(*weapon, weaponFrame, grip->along)));
 			}
 
 			auto weaponBody = API::ForIBodyComponent::Get(weaponId);
@@ -1268,7 +1775,7 @@ namespace
 
 		void GetTelemetry(WeaponTelemetry& t) const override
 		{
-			auto* weapon = Weapon();
+			auto* weapon = HeldWeapon();
 			auto* guard = Guard();
 			auto* swing = Swing();
 			t.hasDoll = hasDoll;

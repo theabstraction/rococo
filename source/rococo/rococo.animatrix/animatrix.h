@@ -128,14 +128,19 @@ namespace Rococo::Animatrix
 	{
 		bool isDefined = false;
 		HString clavicle;            // The bone that follows a far reach (IDollRig::SetLimbReachBones), or blank
-		HString fingers;             // The finger chains that close round the grip, as IDollRig::SetGrip takes them, or blank
-		HString thumb;               // The thumb chain, or blank
-		Vec3 palmCentre{ 0, 0, 0 };  // The centre of the palm, in the space of the hand bone, metres
-		Vec3 palmNormal{ 0, 0, 1 };  // The way the palm faces, in the space of the hand bone. The hand is put so that the grip's axis is PalmDepth plus the radius of the weapon along this from the palm centre
-		float palmDepth = 0.015f;    // Metres of the palm's skin
-		float fingerSign = 1.0f;     // 1: the fingers point along Cross(palm direction, weapon point), which puts the thumb of a right hand towards the point. -1 the other way, for a left hand
-		float fingerCurl = 0.8f;
-		float thumbCurl = 0.5f;
+		HString fingers;             // The finger chains that close round the grip, separated by semicolons, each 2 to 4 bones root first, listed from the index finger to the little finger, or blank
+		HString thumb;               // The thumb chain, 2 to 4 bones root first, or blank
+		Vec3 palmCentre{ 0, 0, 0 };  // The centre of the palm, in the space of the hand bone, metres. Used only by a hand without finger chains, whose grip point is PalmDepth plus the radius of the grip along PalmNormal from it
+		Vec3 palmNormal{ 0, 0, 1 };  // Roughly the way the palm faces, in the space of the hand bone. The palm frame is built from the finger bones; this only picks which of its two faces is the palm
+		float palmDepth = 0.015f;    // Metres from the finger bases to the skin of the palm: the axis of the grip is this plus the grip's radius off the palm
+		// The grasp: the hand is turned so that the grip runs diagonally across the palm, from the base of the index finger towards the heel of the hand, and each finger joint closes until its phalanx touches the grip
+		Degrees gripDiagonal{ 25.0f };   // The angle of the grip's axis from the knuckle line (index base to little finger base), turned towards the wrist on the little finger side
+		float gripInset = 0.012f;        // How far towards the wrist from the base of the index finger the grip's axis crosses, metres
+		float fingerRadius = 0.009f;     // The radius of the capsule of each phalanx, metres
+		float tipLength = 0.8f;          // The length of the last phalanx of a chain, which has no child bone to end it, as a fraction of the phalanx before it
+		Degrees fingerFlex[3] = { Degrees{ 90.0f }, Degrees{ 100.0f }, Degrees{ 80.0f } }; // The most each joint of a finger closes, root first. A fourth joint takes the third's limit
+		Degrees thumbFlex[3] = { Degrees{ 40.0f }, Degrees{ 60.0f }, Degrees{ 80.0f } };   // The same for the thumb, which closes towards the grip
+		Degrees thumbOpposition{ 50.0f };  // The most the base of the thumb swings across the palm, so the thumb wraps round the grip rather than lying along it
 		Vec3 rest{ 0.05f, 0.2f, 0.95f }; // Where the hand goes when the weapon does not need it, such as on the hip, in her facing space (x ahead, y to her left, z up from the floor), metres
 	};
 
@@ -267,6 +272,13 @@ namespace Rococo::Animatrix
 	};
 
 	// Where a hand holds a weapon, metres along it from its butt, the end opposite the point
+	// Which way the thumb of a gripping hand points along the weapon
+	enum class EGripThumb : int32
+	{
+		Point = 0,  // Towards the point, as a sword or a spear is held
+		Butt = 1    // Towards the butt, as an icepick grip
+	};
+
 	struct WeaponGrip
 	{
 		EWeaponHand hand = EWeaponHand::Right;
@@ -286,6 +298,8 @@ namespace Rococo::Animatrix
 		float crossRadius = 0.01f;
 		float pommelRadius = 0;   // 0 for none
 		float handleLength = 0;   // The length from the butt that is wrapped, drawn darker. 0 for none
+		float gripRadius = 0;     // The radius the hands close round. 0 is the radius of the rod as drawn where it is held (WeaponGripRadius)
+		EGripThumb thumbs[2] = { EGripThumb::Point, EGripThumb::Point }; // Indexed by EWeaponHand
 		WeaponGrip grips[2];
 		int32 gripCount = 0;
 	};
@@ -343,6 +357,8 @@ namespace Rococo::Animatrix
 		float approach = 0.3f;    // Seconds from her guard to the From guard, if they differ
 		float duration = 0.6f;    // Seconds from the From guard to the To guard
 		float recovery = 0.5f;    // Seconds back to her guard
+		float lunge = 0;          // How far she steps forward at full extension, metres, eased in over the approach and the swing and out over the recovery
+		float slide = 0;          // How far the weapon slides forward through her hands at full extension, metres: its grips move back along it by this, towards the butt
 		SwingKey keys[MAX_SWING_KEYS];
 		int32 keyCount = 0;
 	};
@@ -583,6 +599,9 @@ namespace Rococo::Animatrix
 	// The point of the weapon at metres along from its butt, on its axis, in the space of the frame
 	[[nodiscard]] Vec3 WeaponPointAt(const WeaponSettings& weapon, cr_m4x4 frame, float along);
 
+	// The radius the hands close round: (GripRadius ...) of the weapon, else the radius of its handle as drawn, else its radius
+	[[nodiscard]] float WeaponGripRadius(const WeaponSettings& weapon);
+
 	// True if the name is one of the names of the list, separated by spaces or commas
 	[[nodiscard]] bool IsNamedIn(cstr nameList, cstr name);
 
@@ -661,6 +680,10 @@ namespace Rococo::Animatrix
 	// to lift that point out, or, for a point near the hold or after half the iterations, moves it bodily. The rod is tested against the capsules only beyond handClearance past its top grip, and no part against forearms;
 	// the crosspiece and pommel are not tested against the arms. Reaching the pose matters less than not penetrating: the frame is changed in place
 	WeaponSolveResult ResolveWeaponCollisions(const WeaponSettings& weapon, Matrix4x4& frame, const BodyCapsule* capsules, int32 capsuleCount, float floorZ, const WeaponArenaSettings& arena, WeaponContact* contacts, int32 contactCapacity);
+
+	// Keeps both grips of a two handed weapon in front of her trunk, before the arm IK: a grip inside a trunk capsule (pelvis, torso, head), or behind the middle of the trunk within its width and not above her shoulders,
+	// is brought forward by turning the weapon about the upright through the other grip, to its own side, or by moving the weapon forward bodily if both grips fail or turning cannot. Returns how many times it moved the weapon
+	int32 KeepWeaponGripsInFront(const WeaponSettings& weapon, Matrix4x4& frame, const BodyCapsule* capsules, int32 capsuleCount, float clearance);
 
 	// The lowest point of the weapon's surface, world z
 	[[nodiscard]] float WeaponLowestPoint(const WeaponSettings& weapon, cr_m4x4 frame);

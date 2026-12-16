@@ -9,6 +9,8 @@
 #include <rococo.os.h>
 #include <rococo.ui.h>
 #include <rococo.clock.h>
+#include <rococo.time.h>
+#include <rococo.maths.h>
 #include <rococo.gui.retained.h>
 #include <rococo.api.h>
 #include <rococo.sexml.h>
@@ -224,6 +226,8 @@ namespace
 
 				platform.graphics.GR_Custodian.Render(g, platform.graphics.GR);
 			}
+
+			RenderPerformance(g);
 
 			// No platform.graphics.gui.RenderLog: the app is the log listener, and the messages show in the status line of the panel
 		}
@@ -598,19 +602,80 @@ namespace
 			}
 		}
 
+		// ---- The performance overlay, top right of the 3D view in every mode: smoothed frame rate, frame time, the CPU time of the scene's update (solve) and of building and presenting the frame (render) ----
+
+		static constexpr float PERFORMANCE_TIME_CONSTANT = 0.25f; // Seconds. The averages settle over about half a second
+		float smoothedFrameMs = 0;
+		float smoothedSolveMs = 0;
+		float smoothedRenderMs = 0;
+		bool hasPerformance = false;
+
+		void RecordPerformance(Time::ticks frameTicks, Time::ticks solveTicks, Time::ticks renderTicks)
+		{
+			float frameMs = (float)Time::ToMilliseconds(frameTicks);
+			float solveMs = (float)Time::ToMilliseconds(solveTicks);
+			float renderMs = (float)Time::ToMilliseconds(renderTicks);
+			float dt = 0.001f * frameMs;
+			bool isFirst = !hasPerformance;
+			using Maths::Smoothing::GetExponentialAverage;
+			smoothedFrameMs = GetExponentialAverage(smoothedFrameMs, frameMs, dt, PERFORMANCE_TIME_CONSTANT, isFirst);
+			smoothedSolveMs = GetExponentialAverage(smoothedSolveMs, solveMs, dt, PERFORMANCE_TIME_CONSTANT, isFirst);
+			smoothedRenderMs = GetExponentialAverage(smoothedRenderMs, renderMs, dt, PERFORMANCE_TIME_CONSTANT, isFirst);
+			hasPerformance = true;
+		}
+
+		void RenderPerformance(IGuiRenderContext& g)
+		{
+			if (!hasPerformance) return;
+
+			// The right edge of the 3D view: the left of the panel while it shows, else the screen's
+			GuiMetrics metrics;
+			g.Renderer().GetGuiMetrics(metrics);
+			int32 right = metrics.screenSpan.x;
+			if (platform.graphics.GR.IsVisible())
+			{
+				Vec2i span{ 0, 0 };
+				GuiRect panelRect{ 0, 0, 0, 0 };
+				gui->GetLayout(span, panelRect);
+				if (panelRect.right > panelRect.left && panelRect.left > 0) right = min(right, panelRect.left);
+			}
+
+			char lines[4][48];
+			SafeFormat(lines[0], "%.0f fps", smoothedFrameMs > 0 ? 1000.0f / smoothedFrameMs : 0.0f);
+			SafeFormat(lines[1], "frame %.2f ms", smoothedFrameMs);
+			SafeFormat(lines[2], "solve %.2f ms", smoothedSolveMs);
+			SafeFormat(lines[3], "render %.2f ms", smoothedRenderMs);
+
+			// Light text with a dark shadow, legible over the sky and the floor alike
+			constexpr int32 FONT_SIZE = 16;
+			int32 y = 8;
+			for (auto& line : lines)
+			{
+				Vec2i topRight{ right - 10, y };
+				RenderTopRightAlignedText(g, line, RGBAb(0, 0, 0, 200), FONT_SIZE, Vec2i{ topRight.x + 1, topRight.y + 1 });
+				Vec2i span = RenderTopRightAlignedText(g, line, RGBAb(255, 255, 160, 255), FONT_SIZE, topRight);
+				y += max(FONT_SIZE, span.y) + 2;
+			}
+		}
+
 		uint32 OnFrameUpdated(const IUltraClock& clock) override
 		{
 			platform.os.installation.OS().EnumerateModifiedFiles(*this);
 			platform.plumbing.publisher.Deliver();
 
+			Time::ticks solveStart = Time::TickCount();
 			ApplyHeldKeys(clock.DT());
 			UpdateScene(Seconds{ clock.DT() });
 			hasFaceSkin = false;
 			faceStudio->Flush();
+			Time::ticks solveEnd = Time::TickCount();
 
 			RefreshGui();
 
+			Time::ticks renderStart = Time::TickCount();
 			platform.graphics.renderer.RenderToBackBufferAndPresent(*this);
+			Time::ticks renderEnd = Time::TickCount();
+			RecordPerformance(clock.FrameDelta(), solveEnd - solveStart, renderEnd - renderStart);
 			frameCount++;
 
 			// The self-tests wait for two frames, so GR has laid out the panel that the button test clicks

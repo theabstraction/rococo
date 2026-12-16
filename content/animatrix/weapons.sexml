@@ -2,34 +2,34 @@
 // Unknown directives and attributes are errors, reported with their line in the status line of the panel. No weapon, guard or swing is known to the C++, they are all here.
 //
 // Space: metres. Facing space is hers, standing on the floor: x ahead, y to her left, z up, her feet about the origin. The weapon's own z runs from its butt (0) to its point (Length).
-// (Weapon ...): Name, Material Steel|Wood, Length, Radius, TipRadius, CrossAlong, CrossLength, CrossRadius, PommelRadius, HandleLength, LeftGrip and RightGrip (metres from the butt). The hold is the mean of the grips.
+// (Weapon ...): Name, Material Steel|Wood, Length, Radius, TipRadius, CrossAlong, CrossLength, CrossRadius, PommelRadius, HandleLength, GripRadius (what the hands close round; 0 or none is the handle as drawn), LeftGrip and RightGrip (metres from the butt), LeftThumb and RightThumb Point|Butt (the way the thumb points along it, Point if none). The hold is the mean of the grips.
 // (Stance ...): the fighting stance for a left lead: LeadFoot, RearFoot (ankles, facing space), LeadFootYaw, RearFootYaw, HipYaw, Twist, Lean (degrees), Crouch (metres), Lead Left|Right, KneePole. A right lead mirrors it.
 // (Guard ...): Name, #List Weapons, #Vec3 Hold (the hold, facing space, before the crouch), #Vec3 Point (the way the point goes), #Vec3 Edge (the way the edge faces), and optional Lead, Crouch, Twist, Lean.
 // (Swing ...): Name, #List Weapons, From and To guards (optional), Approach, Duration, Recovery (seconds), then : and its keys (Key (Time) (Phase WindUp|Strike|FollowThrough) (#Vec3 Hold) (#Vec3 Point) (#Vec3 Edge)).
 // (Arena ...): CameraDistance, CameraHeight, CameraYaw, CameraPitch, FloorSize, Clearance, SolverIterations, HandClearance.
 
 // A one handed (arming) sword, three and a half feet
-(Weapon (Name OneHandSword) (Material Steel) (Length 1.0668) (Radius 0.012) (TipRadius 0.003) (CrossAlong 0.16) (CrossLength 0.22) (CrossRadius 0.008) (PommelRadius 0.022) (HandleLength 0.16) (RightGrip 0.09))
+(Weapon (Name OneHandSword) (Material Steel) (Length 1.0668) (Radius 0.012) (TipRadius 0.003) (CrossAlong 0.16) (CrossLength 0.22) (CrossRadius 0.008) (PommelRadius 0.022) (HandleLength 0.16) (GripRadius 0.0138) (RightGrip 0.09))
 
 // A two handed staff, five feet six inches
-(Weapon (Name Staff) (Material Wood) (Length 1.6764) (Radius 0.016) (TipRadius 0.016) (LeftGrip 0.5) (RightGrip 1.1))
+(Weapon (Name Staff) (Material Wood) (Length 1.6764) (Radius 0.016) (TipRadius 0.016) (GripRadius 0.016) (RightGrip 0.10) (LeftGrip 0.70))
 
 // A two handed sword, five feet, with a one foot crosspiece and a pommel
-(Weapon (Name TwoHandSword) (Material Steel) (Length 1.524) (Radius 0.013) (TipRadius 0.003) (CrossAlong 0.3) (CrossLength 0.3048) (CrossRadius 0.01) (PommelRadius 0.026) (HandleLength 0.3) (LeftGrip 0.07) (RightGrip 0.22))
+(Weapon (Name TwoHandSword) (Material Steel) (Length 1.524) (Radius 0.013) (TipRadius 0.003) (CrossAlong 0.3) (CrossLength 0.3048) (CrossRadius 0.01) (PommelRadius 0.026) (HandleLength 0.3) (GripRadius 0.015) (LeftGrip 0.07) (RightGrip 0.22))
 
 (Stance (#Vec3 LeadFoot 0.22 0.15 0) (#Vec3 RearFoot -0.24 -0.17 0) (LeadFootYaw 10) (RearFootYaw -35) (Lead Left) (Crouch 0.06) (HipYaw -20) (Twist 10) (Lean 4) (KneePole 0.5))
 
 // ---- HEMA, the German longsword ----
-(Guard (Name VomTag) (#List Weapons TwoHandSword) (#Vec3 Hold 0.10 -0.18 1.40) (#Vec3 Point -0.3 0 1) (#Vec3 Edge 1 0 0))
+(Guard (Name VomTag) (#List Weapons TwoHandSword) (#Vec3 Hold 0.20 -0.30 1.42) (#Vec3 Point -0.3 0 1) (#Vec3 Edge 1 0 0))
 (Guard (Name Ochs) (#List Weapons TwoHandSword) (#Vec3 Hold 0.15 -0.15 1.58) (#Vec3 Point 1 0.15 -0.25) (#Vec3 Edge 0 0 1))
 (Guard (Name Pflug) (#List Weapons TwoHandSword) (#Vec3 Hold 0.25 -0.12 1.00) (#Vec3 Point 1 0.1 0.35) (#Vec3 Edge 0 0 -1))
-(Guard (Name Alber) (#List Weapons TwoHandSword) (#Vec3 Hold 0.30 -0.02 0.92) (#Vec3 Point 1 0 -0.6) (#Vec3 Edge 0 0 -1))
-(Guard (Name Langort) (#List Weapons TwoHandSword OneHandSword) (#Vec3 Hold 0.45 -0.05 1.22) (#Vec3 Point 1 0 0.05) (#Vec3 Edge 0 0 -1))
+(Guard (Name Alber) (#List Weapons TwoHandSword) (#Vec3 Hold 0.20 -0.04 1.00) (#Vec3 Point 1 0 -0.6) (#Vec3 Edge 0 0 -1))
+(Guard (Name Langort) (#List Weapons TwoHandSword OneHandSword) (#Vec3 Hold 0.33 -0.05 1.22) (#Vec3 Point 1 0 0.05) (#Vec3 Edge 0 0 -1))
 
 // ---- Kenjutsu ----
-(Guard (Name Chudan) (#List Weapons TwoHandSword) (#Vec3 Hold 0.32 -0.03 1.02) (#Vec3 Point 1 0 0.55) (#Vec3 Edge 0 0 -1) (Lead Right) (Twist 0))
+(Guard (Name Chudan) (#List Weapons TwoHandSword) (#Vec3 Hold 0.28 -0.05 1.02) (#Vec3 Point 1 0 0.55) (#Vec3 Edge 0 0 -1) (Lead Right) (Twist 0))
 (Guard (Name Jodan) (#List Weapons TwoHandSword) (#Vec3 Hold 0.10 -0.03 1.70) (#Vec3 Point -0.6 0 1) (#Vec3 Edge 1 0 0) (Twist 0))
-(Guard (Name Gedan) (#List Weapons TwoHandSword) (#Vec3 Hold 0.30 -0.03 0.95) (#Vec3 Point 1 0 -0.5) (#Vec3 Edge 0 0 -1) (Lead Right) (Twist 0))
+(Guard (Name Gedan) (#List Weapons TwoHandSword) (#Vec3 Hold 0.22 -0.07 1.01) (#Vec3 Point 1 0 -0.5) (#Vec3 Edge 0 0 -1) (Lead Right) (Twist 0))
 (Guard (Name Hasso) (#List Weapons TwoHandSword) (#Vec3 Hold 0.18 -0.12 1.42) (#Vec3 Point 0.1 0 1) (#Vec3 Edge 1 0 0))
 (Guard (Name WakiGamae) (#List Weapons TwoHandSword) (#Vec3 Hold 0.05 -0.24 0.98) (#Vec3 Point -1 -0.2 -0.5) (#Vec3 Edge 0 0 -1) (Twist 20))
 
@@ -40,9 +40,10 @@
 (Guard (Name Quarta) (#List Weapons OneHandSword) (#Vec3 Hold 0.38 -0.05 1.05) (#Vec3 Point 1 0 0.2) (#Vec3 Edge 0 1 -0.3) (Lead Right) (Twist 0))
 
 // ---- The staff ----
-(Guard (Name LowGuard) (#List Weapons Staff) (#Vec3 Hold 0.25 -0.05 0.95) (#Vec3 Point 1 0 -0.3) (#Vec3 Edge 0 0 -1))
-(Guard (Name MiddleWard) (#List Weapons Staff) (#Vec3 Hold 0.30 -0.05 1.10) (#Vec3 Point 1 0 0.15) (#Vec3 Edge 0 0 -1))
-(Guard (Name HighGuard) (#List Weapons Staff) (#Vec3 Hold 0.15 -0.05 1.50) (#Vec3 Point 1 0 0.3) (#Vec3 Edge 0 0 -1))
+// Held like a spear, towards its rear end: the right (rear) hand near the butt, at her right hip, the left (lead) hand 0.6 m further along, both in front of her. The tip points forward at the opponent
+(Guard (Name LowGuard) (#List Weapons Staff) (#Vec3 Hold 0.04 -0.24 1.18) (#Vec3 Point 1 0.15 -0.2) (#Vec3 Edge 0 0 -1))
+(Guard (Name MiddleWard) (#List Weapons Staff) (#Vec3 Hold 0.08 -0.24 1.22) (#Vec3 Point 1 0.15 0) (#Vec3 Edge 0 0 -1))
+(Guard (Name HighGuard) (#List Weapons Staff) (#Vec3 Hold 0.24 0.04 1.26) (#Vec3 Point 1 0.15 0.25) (#Vec3 Edge 0 0 -1))
 
 // ---- HEMA cuts ----
 // The cut from above, from the roof down the middle
@@ -98,15 +99,19 @@
 	(Key (Time 0.40) (Phase FollowThrough) (#Vec3 Hold 0.30 0.15 1.45) (#Vec3 Point 0.3 0.4 0.9) (#Vec3 Edge -1 0 0.3))
 )
 
-// ---- Staff ----
-(Swing (Name Thrust) (#List Weapons Staff) (From MiddleWard) (To MiddleWard) (Approach 0.25) (Duration 0.4) (Recovery 0.4) :
-	(Key (Time 0.1) (Phase WindUp) (#Vec3 Hold 0.10 -0.05 1.10) (#Vec3 Point 1 0 0.1) (#Vec3 Edge 0 0 -1))
-	(Key (Time 0.22) (Phase Strike) (#Vec3 Hold 0.55 0.00 1.15) (#Vec3 Point 1 0 0.05) (#Vec3 Edge 0 0 -1))
+// ---- Staff thrusts, like a spear: she draws back a little, lunges forward, the rear hand drives the butt forward and the shaft slides through the lead hand, and the tip travels about a metre ----
+(Swing (Name "Head Thrust") (#List Weapons Staff) (From HighGuard) (To HighGuard) (Approach 0.25) (Duration 0.45) (Recovery 0.5) (Lunge 0.7) (Slide 0.50) :
+	(Key (Time 0.10) (Phase WindUp) (#Vec3 Hold 0.28 -0.10 1.36) (#Vec3 Point 1 0.12 0.22) (#Vec3 Edge 0 0 -1))
+	(Key (Time 0.32) (Phase Strike) (#Vec3 Hold 1.03 -0.03 1.48) (#Vec3 Point 1 0.04 0.10) (#Vec3 Edge 0 0 -1))
 )
 
-(Swing (Name HighStrike) (#List Weapons Staff) (From HighGuard) (To LowGuard) (Approach 0.3) (Duration 0.5) (Recovery 0.5) :
-	(Key (Time 0.15) (Phase Strike) (#Vec3 Hold 0.35 -0.05 1.40) (#Vec3 Point 1 0 0.6) (#Vec3 Edge 0 0 -1))
-	(Key (Time 0.32) (Phase FollowThrough) (#Vec3 Hold 0.40 0.00 1.00) (#Vec3 Point 1 0 -0.3) (#Vec3 Edge 0 0 -1))
+(Swing (Name "Groin Thrust") (#List Weapons Staff) (From MiddleWard) (To MiddleWard) (Approach 0.25) (Duration 0.45) (Recovery 0.5) (Lunge 0.7) (Slide 0.50) :
+	(Key (Time 0.10) (Phase WindUp) (#Vec3 Hold 0.30 -0.10 1.10) (#Vec3 Point 1 0.12 0))
+	(Key (Time 0.32) (Phase Strike) (#Vec3 Hold 0.97 -0.01 1.04) (#Vec3 Point 1 0.04 -0.15) (#Vec3 Edge 0 0 -1))
 )
 
+(Swing (Name "Leg Thrust") (#List Weapons Staff) (From LowGuard) (To LowGuard) (Approach 0.25) (Duration 0.45) (Recovery 0.5) (Lunge 0.7) (Slide 0.50) :
+	(Key (Time 0.10) (Phase WindUp) (#Vec3 Hold 0.30 -0.10 0.98) (#Vec3 Point 1 0.12 -0.2) (#Vec3 Edge 0 0 -1))
+	(Key (Time 0.32) (Phase Strike) (#Vec3 Hold 0.91 0.01 0.98) (#Vec3 Point 1 0.04 -0.40) (#Vec3 Edge 0 0 -1))
+)
 (Arena (CameraDistance 3.0) (CameraHeight 1.1) (CameraYaw 50) (CameraPitch 8) (FloorSize 8) (Clearance 0.02) (SolverIterations 8) (HandClearance 0.1))

@@ -715,10 +715,19 @@ namespace
 	const cstr handNames[] = { "Left", "Right" };
 	const cstr bodyPartNames[] = { "Pelvis", "Torso", "Head", "UpperArm", "Forearm", "Thigh", "Shin" };
 	const cstr materialNames[] = { "Steel", "Wood" };
+	const cstr thumbNames[] = { "Point", "Butt" };
 	const cstr phaseNames[] = { "None", "Approach", "WindUp", "Strike", "FollowThrough", "Recovery" };
 	static_assert(sizeof(bodyPartNames) / sizeof(bodyPartNames[0]) == (size_t)Animatrix::EBodyPart::Count, "A name for each EBodyPart");
 
 	Animatrix::EWeaponHand GetHand(const ISEXMLAttribute& a) { return (Animatrix::EWeaponHand)ParseNamed(a, handNames, "hand"); }
+
+	// The flexion limits of the three joints of a finger, degrees, from a #Vec3
+	void SetFlexLimits(cr_vec3 v, Degrees (&limits)[3])
+	{
+		limits[0] = Degrees{ clamp(v.x, 0.0f, 150.0f) };
+		limits[1] = Degrees{ clamp(v.y, 0.0f, 150.0f) };
+		limits[2] = Degrees{ clamp(v.z, 0.0f, 150.0f) };
+	}
 
 	// (WeaponHand (Side Left|Right) ...) of a doll file
 	void ParseWeaponHand(const ISEXMLDirective& d, Animatrix::DollSettings& doll)
@@ -737,9 +746,13 @@ namespace
 			else if (Eq(name, "PalmCentre")) h.palmCentre = GetVec3(a);
 			else if (Eq(name, "PalmNormal")) h.palmNormal = GetVec3(a);
 			else if (Eq(name, "PalmDepth")) h.palmDepth = GetFloat(a);
-			else if (Eq(name, "FingerSign")) h.fingerSign = GetFloat(a) < 0 ? -1.0f : 1.0f;
-			else if (Eq(name, "FingerCurl")) h.fingerCurl = clamp(GetFloat(a), 0.0f, 1.0f);
-			else if (Eq(name, "ThumbCurl")) h.thumbCurl = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "GripDiagonal")) h.gripDiagonal = Degrees{ clamp(GetFloat(a), 0.0f, 60.0f) };
+			else if (Eq(name, "GripInset")) h.gripInset = clamp(GetFloat(a), -0.05f, 0.05f);
+			else if (Eq(name, "FingerRadius")) h.fingerRadius = clamp(GetFloat(a), 0.001f, 0.03f);
+			else if (Eq(name, "TipLength")) h.tipLength = clamp(GetFloat(a), 0.1f, 2.0f);
+			else if (Eq(name, "FingerFlex")) SetFlexLimits(GetVec3(a), h.fingerFlex);
+			else if (Eq(name, "ThumbFlex")) SetFlexLimits(GetVec3(a), h.thumbFlex);
+			else if (Eq(name, "ThumbOpposition")) h.thumbOpposition = Degrees{ clamp(GetFloat(a), 0.0f, 120.0f) };
 			else if (Eq(name, "Rest")) h.rest = GetVec3(a);
 			else ThrowUnknown(d, a);
 		}
@@ -812,6 +825,9 @@ namespace
 			else if (Eq(name, "CrossRadius")) w.crossRadius = GetFloat(a);
 			else if (Eq(name, "PommelRadius")) w.pommelRadius = GetFloat(a);
 			else if (Eq(name, "HandleLength")) w.handleLength = GetFloat(a);
+			else if (Eq(name, "GripRadius")) w.gripRadius = max(0.0f, GetFloat(a));
+			else if (Eq(name, "LeftThumb")) w.thumbs[(int32)Animatrix::EWeaponHand::Left] = (Animatrix::EGripThumb)ParseNamed(a, thumbNames, "thumb");
+			else if (Eq(name, "RightThumb")) w.thumbs[(int32)Animatrix::EWeaponHand::Right] = (Animatrix::EGripThumb)ParseNamed(a, thumbNames, "thumb");
 			else if (Eq(name, "LeftGrip") || Eq(name, "RightGrip"))
 			{
 				if (w.gripCount >= 2)
@@ -1017,6 +1033,8 @@ namespace
 			else if (Eq(name, "Approach")) sw.approach = GetFloat(a);
 			else if (Eq(name, "Duration")) sw.duration = GetFloat(a);
 			else if (Eq(name, "Recovery")) sw.recovery = GetFloat(a);
+			else if (Eq(name, "Lunge")) sw.lunge = GetFloat(a);
+			else if (Eq(name, "Slide")) sw.slide = GetFloat(a);
 			else ThrowUnknown(d, a);
 		}
 
@@ -1065,9 +1083,13 @@ namespace
 			b.AddVec3("PalmCentre", h.palmCentre.x, h.palmCentre.y, h.palmCentre.z);
 			b.AddVec3("PalmNormal", h.palmNormal.x, h.palmNormal.y, h.palmNormal.z);
 			AppendNumber(b, "PalmDepth", h.palmDepth);
-			AppendNumber(b, "FingerSign", h.fingerSign);
-			AppendNumber(b, "FingerCurl", h.fingerCurl);
-			AppendNumber(b, "ThumbCurl", h.thumbCurl);
+			AppendNumber(b, "GripDiagonal", h.gripDiagonal.degrees);
+			AppendNumber(b, "GripInset", h.gripInset);
+			AppendNumber(b, "FingerRadius", h.fingerRadius);
+			AppendNumber(b, "TipLength", h.tipLength);
+			b.AddVec3("FingerFlex", h.fingerFlex[0].degrees, h.fingerFlex[1].degrees, h.fingerFlex[2].degrees);
+			b.AddVec3("ThumbFlex", h.thumbFlex[0].degrees, h.thumbFlex[1].degrees, h.thumbFlex[2].degrees);
+			AppendNumber(b, "ThumbOpposition", h.thumbOpposition.degrees);
 			b.AddVec3("Rest", h.rest.x, h.rest.y, h.rest.z);
 			b.CloseDirective();
 		}
