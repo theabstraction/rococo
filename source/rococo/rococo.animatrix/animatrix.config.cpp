@@ -445,7 +445,8 @@ namespace
 		}
 	}
 
-	// (FaceNode (Name "NoseTip") (Bone "facial_c_nosetip") (#Vec3 Axis 0 0 1) (Min -0.005) (Max 0.005) (PickRadius 0.004)): a landmark of the Face that Character Customization drags along the axis, model space, by Min to Max metres
+	// (FaceNode (Name "NoseTip") (Bone "facial_c_nosetip") (#Vec3 Axis 1 0 0) (Min -0.005) (Max 0.005) (#Vec3 Axis2 0 0 1) (Min2 -0.005) (Max2 0.005) (PickRadius 0.004)): a landmark of the Face that Character Customization drags
+	// along the axis, model space, by Min to Max metres, and with CTRL held as the drag begins, along the optional Axis2 by Min2 to Max2 metres
 	void ParseFaceNode(const ISEXMLDirective& d, Animatrix::DollSettings& doll)
 	{
 		if (doll.faceNodeCount >= Animatrix::MAX_FACE_NODES)
@@ -454,6 +455,7 @@ namespace
 		}
 
 		Animatrix::FaceNodeSettings n;
+		bool hasSecondaryRange = false;
 		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
 		{
 			auto& a = d.GetAttributeByIndex(i);
@@ -471,6 +473,18 @@ namespace
 			}
 			else if (Eq(name, "Min")) n.minOffset = GetFloat(a);
 			else if (Eq(name, "Max")) n.maxOffset = GetFloat(a);
+			else if (Eq(name, "Axis2"))
+			{
+				auto& v = AsSmallVector(a.Value());
+				if (v.NumberOfDimensions() != 3)
+				{
+					ThrowSex(a.S(), "Expecting (#Vec3 Axis2 x y z)");
+				}
+				n.secondaryAxis = Vec3{ (float)v.X()[0], (float)v.X()[1], (float)v.X()[2] };
+				n.hasSecondaryAxis = true;
+			}
+			else if (Eq(name, "Min2")) { n.minSecondaryOffset = GetFloat(a); hasSecondaryRange = true; }
+			else if (Eq(name, "Max2")) { n.maxSecondaryOffset = GetFloat(a); hasSecondaryRange = true; }
 			else if (Eq(name, "PickRadius")) n.pickRadius = GetFloat(a);
 			else if (Eq(name, "Facing"))
 			{
@@ -493,6 +507,16 @@ namespace
 		if (LengthSq(n.axis) <= 0 || n.minOffset > 0 || n.maxOffset < 0 || n.pickRadius <= 0)
 		{
 			ThrowSex(d.S(), "(FaceNode ...) needs a non zero Axis, Min <= 0 <= Max, and a PickRadius above 0");
+		}
+
+		if (hasSecondaryRange && !n.hasSecondaryAxis)
+		{
+			ThrowSex(d.S(), "(FaceNode ...) has Min2 or Max2 without a (#Vec3 Axis2 x y z)");
+		}
+
+		if (n.hasSecondaryAxis && (!(LengthSq(n.secondaryAxis) > 0) || n.minSecondaryOffset > 0 || n.maxSecondaryOffset < 0 || (n.minSecondaryOffset == 0 && n.maxSecondaryOffset == 0)))
+		{
+			ThrowSex(d.S(), "(FaceNode ...) needs a non zero Axis2, and Min2 <= 0 <= Max2 with at least one of them non zero");
 		}
 
 		if (n.hasFacing && !(LengthSq(n.facing) > 0))
@@ -991,6 +1015,12 @@ namespace Rococo::Animatrix
 			b.AddVec3("Axis", n.axis.x, n.axis.y, n.axis.z);
 			AppendNumber(b, "Min", n.minOffset);
 			AppendNumber(b, "Max", n.maxOffset);
+			if (n.hasSecondaryAxis)
+			{
+				b.AddVec3("Axis2", n.secondaryAxis.x, n.secondaryAxis.y, n.secondaryAxis.z);
+				AppendNumber(b, "Min2", n.minSecondaryOffset);
+				AppendNumber(b, "Max2", n.maxSecondaryOffset);
+			}
 			AppendNumber(b, "PickRadius", n.pickRadius);
 			b.CloseDirective();
 		}

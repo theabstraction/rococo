@@ -163,6 +163,21 @@ namespace
 		return face.AddNode(spec);
 	}
 
+	// The sheet node with a secondary axis, +z, of range -4 mm to 4 mm
+	FaceNodeIndex AddTwoAxisSheetNode(IFaceSculpt& face)
+	{
+		FaceNodeSpec spec;
+		spec.name = "Sheet";
+		spec.boneName = "root";
+		spec.axis = Vec3{ 1, 0, 0 };
+		spec.minOffset = -0.01f;
+		spec.maxOffset = 0.01f;
+		spec.secondaryAxis = Vec3{ 0, 0, 1 };
+		spec.minSecondaryOffset = -0.004f;
+		spec.maxSecondaryOffset = 0.004f;
+		return face.AddNode(spec);
+	}
+
 	void TestCreate(const IDollModel& doll)
 	{
 		AutoFree<IFaceSculptSupervisor> face = CreateFaceSculpt(SubModel(doll, "Face"));
@@ -307,6 +322,35 @@ namespace
 		VALIDATE(Near(p1[35] - b1[35], Vec3{ 0.005f, 0, 0 }, 1.0e-6f));
 		// and its bottom row moves with it
 		VALIDATE(Near(p1[2] - b1[2], Vec3{ 0.005f, 0, 0 }, 1.0e-6f));
+
+		// A single axis node has no secondary axis: it stays at 0
+		FaceNode node;
+		VALIDATE(face->SetNodeSecondaryOffset(sheet, 0.003f) == 0 && face->TryGetNode(sheet, node) && !node.hasSecondaryAxis && node.secondaryOffset == 0);
+
+		// A two axis node moves along its secondary axis too, clamped to its own range, and the moves add
+		AutoFree<IFaceSculptSupervisor> two = CreateFaceSculpt(SubModel(doll, "Face"));
+		FaceNodeIndex sheet2 = AddTwoAxisSheetNode(*two);
+		VALIDATE(two->SetNodeOffset(sheet2, 0.002f) == 0.002f);
+		VALIDATE(two->SetNodeSecondaryOffset(sheet2, 0.003f) == 0.003f);
+		VALIDATE(two->SetNodeSecondaryOffset(sheet2, 0.02f) == 0.004f);
+		VALIDATE(two->TryGetNode(sheet2, node) && node.hasSecondaryAxis && node.offset == 0.002f && node.secondaryOffset == 0.004f && Near(node.secondaryAxis, Vec3{ 0, 0, 1 }, 1.0e-6f));
+		const Vec3* p0 = two->Positions(FaceLod(0));
+		const Vec3* b0 = two->BindPositions(FaceLod(0));
+		for (int32 i : { 0, GRID * GRID / 2, GRID * GRID - 1 }) VALIDATE(Near(p0[i] - b0[i], Vec3{ 0.002f, 0, 0.004f }, 1.0e-6f));
+		VALIDATE(two->UndoDepth() == 3 && two->Undo() && two->TryGetNode(sheet2, node) && node.secondaryOffset == 0.003f && node.offset == 0.002f);
+
+		// A secondary axis parallel to the axis is refused
+		FaceNodeSpec parallel;
+		parallel.name = "Parallel";
+		parallel.boneName = "root";
+		parallel.axis = Vec3{ 1, 0, 0 };
+		parallel.secondaryAxis = Vec3{ -2, 0, 0 };
+		parallel.minSecondaryOffset = -0.001f;
+		parallel.maxSecondaryOffset = 0.001f;
+		bool threw = false;
+		try { (void) two->AddNode(parallel); }
+		catch (IException&) { threw = true; }
+		VALIDATE(threw && two->NodeCount() == 1);
 		printf("%s: ok\n", __FUNCTION__);
 	}
 
@@ -361,6 +405,30 @@ namespace
 		VALIDATE(copy->UndoDepth() == 1); // A load can be undone
 		VALIDATE(copy->Undo());
 		VALIDATE(copy->TryGetNode(sheet, node) && node.offset == 0);
+
+		// Both offsets of a two axis node go round, and a makeover from before secondary axes, one offset per node, loads it as the primary with the secondary at 0
+		{
+			AutoFree<IFaceSculptSupervisor> two = CreateFaceSculpt(SubModel(doll, "Face"));
+			FaceNodeIndex sheet2 = AddTwoAxisSheetNode(*two);
+			VALIDATE(two->SetNodeOffset(sheet2, 0.0025f) == 0.0025f && two->SetNodeSecondaryOffset(sheet2, -0.0015f) == -0.0015f);
+			AutoFree<IDynamicStringBuilder> dsb2 = CreateDynamicStringBuilder(4096);
+			two->WriteMakeover(dsb2->Builder(), "!models/synthetic.doll.s");
+			fstring text2 = *dsb2->Builder();
+			VALIDATE(strstr(text2.buffer, "(N Sheet 0.0025") != nullptr);
+
+			AutoFree<IFaceSculptSupervisor> back = CreateFaceSculpt(SubModel(doll, "Face"));
+			FaceNodeIndex sheetBack = AddTwoAxisSheetNode(*back);
+			back->LoadMakeoverFromString(text2.buffer, (size_t) text2.length, "two-axis");
+			VALIDATE(back->TryGetNode(sheetBack, node) && node.offset == 0.0025f && node.secondaryOffset == -0.0015f);
+
+			cstr old = "(Sexy.FaceMakeover (Version 1.0.0.0) (Units metres) (Source \"x\") (SubModel Face) (Nodes 1 (N Sheet 0.001)))";
+			back->LoadMakeoverFromString(old, strlen(old), "one-value");
+			VALIDATE(back->TryGetNode(sheetBack, node) && node.offset == 0.001f && node.secondaryOffset == 0);
+
+			cstr clampedText = "(Sexy.FaceMakeover (Version 1.0.0.0) (Units metres) (Source \"x\") (SubModel Face) (Nodes 1 (N Sheet 0.001 0.5)))";
+			back->LoadMakeoverFromString(clampedText, strlen(clampedText), "clamped");
+			VALIDATE(back->TryGetNode(sheetBack, node) && node.secondaryOffset == 0.004f);
+		}
 
 		// A makeover of another face, or without its nodes, is refused and the face is left as it was
 		cstr bad1 = "(Sexy.FaceMakeover (Version 1.0.0.0) (Units metres) (Source \"x\") (SubModel Head) (Nodes 1 (N Sheet 0.001)))";

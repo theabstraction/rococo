@@ -72,7 +72,7 @@ namespace Rococo::Face
 	};
 
 	// A node of the face (IFaceSculpt::AddNode): a handle on a landmark, such as the tip of the nose, that the user drags as in MetaHuman Creator's sculpt mode. Not a vertex brush and not a slider:
-	// a node moves one bone of the face, and its descendants, along one direction only, by an offset in metres, as an addition to the bind pose, and the face follows the bone by linear blend skinning
+	// a node moves one bone of the face, and its descendants, along its primary axis, and optionally a secondary axis, each by its own offset in metres, as an addition to the bind pose, and the face follows the bone by linear blend skinning
 	// with the weights of the doll file, so the falloff is the one the rig was painted with. Which bone, which way and how far is the configuration's business (for the animatrix, (FaceNode ...) in the doll's SEXML file);
 	// nothing here knows a bone name. A mirrored pair of landmarks is two nodes, each with its own bone and axis
 	ROCOCO_ID(FaceNodeIndex, int32, -1);
@@ -84,6 +84,9 @@ namespace Rococo::Face
 		Vec3 axis{ 0, 0, 1 };     // The one direction the node moves its bone, in the doll's model space. Normalized; must be finite and non zero
 		float minOffset = -0.005f; // The range of the offset along the axis, in metres. minOffset <= 0 <= maxOffset
 		float maxOffset = 0.005f;
+		Vec3 secondaryAxis{ 0, 0, 0 };  // Optional: a second direction the node moves its bone, model space. Zero, the default, makes the node single axis. Normalized; must be finite and not parallel to axis
+		float minSecondaryOffset = 0;   // The range of the offset along the secondary axis, in metres. minSecondaryOffset <= 0 <= maxSecondaryOffset. Ignored without a secondary axis
+		float maxSecondaryOffset = 0;
 		float pickRadius = 0.004f; // Metres about the node within which a ray picks it (TryPickNode). More than 0
 		Vec3 facing{ 0, 0, 0 };    // Optional: the way the landmark faces, model space. Zero, the default, derives it from the bind normals of the vertices the bone drives
 	};
@@ -98,8 +101,13 @@ namespace Rococo::Face
 		float maxOffset;
 		float pickRadius;
 		float offset;       // Metres along the axis, minOffset to maxOffset. 0 is the doll file's face
+		bool hasSecondaryAxis;    // False for a single axis node, whose secondary offset stays 0
+		Vec3 secondaryAxis;       // Unit length, or zero if the node has none
+		float minSecondaryOffset; // 0 if the node has no secondary axis
+		float maxSecondaryOffset; // 0 if the node has no secondary axis
+		float secondaryOffset;    // Metres along the secondary axis, minSecondaryOffset to maxSecondaryOffset
 		Vec3 bindOrigin;    // The bone's origin at the bind pose, model space
-		Vec3 position;      // bindOrigin + axis * offset, where a host draws the handle
+		Vec3 position;      // bindOrigin + axis * offset + secondaryAxis * secondaryOffset
 		Vec3 facing;        // Unit length, model space: the way the landmark faces, so a host hides the handle when it faces away from the camera
 		int32 vertexCount;  // The vertices of LOD0 that the node moves, those with weight on the bone or its descendants
 		FaceVertexIndex anchorVertex; // The vertex of LOD0 that the node moves most: the one with the greatest sum of weights on the node's bone and its descendants, chosen once when the node is added. Of vertices tied at the greatest sum, the one nearest the bone at the bind pose, then the lowest index. Invalid if no vertex has weight on them
@@ -158,6 +166,8 @@ namespace Rococo::Face
 		// Moves the node to the offset, clamped to its range, and returns the offset it took. Its bone moves by axis * offset from the bind pose, so each vertex of LOD0 moves by axis * offset * w,
 		// where w is the vertex's skin weight on the bone and its descendants, and the normals are recomputed. Outside a stroke a change is its own one step stroke. Throws if the index is out of range or the offset not finite
 		virtual float SetNodeOffset(FaceNodeIndex index, float offset) = 0;
+		// As SetNodeOffset, along the node's secondary axis, clamped to its secondary range. A node with no secondary axis stays at 0, and 0 is returned
+		virtual float SetNodeSecondaryOffset(FaceNodeIndex index, float offset) = 0;
 
 		// The node, of those whose sphere of pickRadius about their position the ray passes through ahead of its origin, nearest the origin along the ray. False if none
 		[[nodiscard]] virtual bool TryPickNode(cr_vec3 rayOrigin, cr_vec3 rayDirection, FaceNodeIndex& node) const = 0;
@@ -187,13 +197,13 @@ namespace Rococo::Face
 
 		// ---- Makeovers ----
 
-		// The makeover as an s-expression, (Sexy.FaceMakeover ...), holding the offset of each node by name, (Nodes <n> (N <name> <offset>) ...), which is the whole face state,
+		// The makeover as an s-expression, (Sexy.FaceMakeover ...), holding the offset of each node by name, (Nodes <n> (N <name> <offset> <secondary offset>) ...), which is the whole face state,
 		// so it loads back exactly. sourceDoll is recorded, such as !models/MarySue.doll.s
 		virtual void WriteMakeover(Strings::StringBuilder& sb, cstr sourceDoll) const = 0;
 		// Writes the makeover to the file, making its folder if need be. Throws on failure
 		virtual void SaveMakeover(crwstr sysPath, cstr sourceDoll) const = 0;
 
-		// Puts the makeover on the face, replacing the node offsets; it can be undone. The sub model name must match. A node the face lacks is ignored, and an offset is clamped to the node's range, so a makeover outlives changes to the node configuration. Throws, leaving the face as it was, if the text is not a makeover of the face
+		// Puts the makeover on the face, replacing the node offsets; it can be undone. The sub model name must match. A node the face lacks is ignored, an (N <name> <offset>) with one offset, as older makeovers have, sets the primary offset and zeroes the secondary, and each offset is clamped to its range, so a makeover outlives changes to the node configuration. Throws, leaving the face as it was, if the text is not a makeover of the face
 		virtual void LoadMakeoverFromString(cstr text, size_t length, cstr sourceName) = 0;
 		virtual void LoadMakeover(crwstr sysPath) = 0;
 	};

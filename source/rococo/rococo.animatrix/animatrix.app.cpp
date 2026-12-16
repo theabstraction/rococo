@@ -143,7 +143,8 @@ namespace
 		// The nodes of her face, the circles drawn on her landmarks: the one under the cursor, and the one the left button drags, its offset as the drag began and how far the mouse has gone since
 		Face::FaceNodeIndex hoverNode;
 		Face::FaceNodeIndex dragNode;
-		float dragStartOffset = 0;
+		float dragStartOffset = 0;   // Along the axis the drag moves: the secondary if isDragSecondary, else the primary
+		bool isDragSecondary = false; // CTRL was held as the drag began, so it moves the node along its secondary axis, until CTRL is released, when it turns to the primary for the rest of the drag
 		Vec2 dragMotion{ 0, 0 };
 		Vec2i lastCursor{ -1, -1 };
 		Vec2i dragCursor{ 0, 0 };     // The cursor at the last node drag event
@@ -833,6 +834,9 @@ namespace
 						nodes[i].axis = n.axis;
 						nodes[i].minOffset = n.minOffset;
 						nodes[i].maxOffset = n.maxOffset;
+						nodes[i].secondaryAxis = n.hasSecondaryAxis ? n.secondaryAxis : Vec3{ 0, 0, 0 };
+						nodes[i].minSecondaryOffset = n.minSecondaryOffset;
+						nodes[i].maxSecondaryOffset = n.maxSecondaryOffset;
 						nodes[i].pickRadius = n.pickRadius;
 						nodes[i].facing = n.hasFacing ? n.facing : Vec3{ 0, 0, 0 };
 					}
@@ -1265,35 +1269,72 @@ namespace
 		// The left button drags the node along its axis as it appears on the screen, with a fixed gain: NODE_DRAG_PIXELS_PER_RANGE pixels take it across its whole range,
 		// so it can be set finely. Following the axis one to one on the screen made the whole +-5 mm range of the nose tip only some 17 pixels at the face zoom, so a drag jumped to one end or the other.
 		// The motion is the change of the cursor position, in pixels, not the raw mouse deltas, which are in the mouse's own units
+		// The image on the screen, in pixels, of 1 cm along the axis from the node's bind origin. False if either end is off the view
+		bool TryGetAxisOnScreen(const Face::FaceNode& node, cr_vec3 axis, Vec2& s) const
+		{
+			constexpr float PROBE = 0.01f; // Metres along the axis whose image gives the axis on the screen
+			Vec2 a{ 0, 0 }, b{ 0, 0 };
+			float depthA = 0, depthB = 0, ppmA = 0, ppmB = 0;
+			if (!TryProjectModelPointF(node.bindOrigin, a, depthA, ppmA) || !TryProjectModelPointF(node.bindOrigin + axis * PROBE, b, depthB, ppmB))
+			{
+				return false;
+			}
+
+			s = Vec2{ b.x - a.x, b.y - a.y };
+			return true;
+		}
+
+		// The axis the drag moves along: the secondary while isDragSecondary, else the primary
 		void DragNode()
 		{
 			auto* sculpt = faceStudio->Sculpt();
 			Face::FaceNode node;
 			if (!sculpt || !sculpt->TryGetNode(dragNode, node)) return;
 
-			constexpr float PROBE = 0.01f; // Metres along the axis whose image gives the axis on the screen
-			Vec2 a, b;
-			float depthA, depthB, ppmA, ppmB;
-			if (!TryProjectModelPointF(node.bindOrigin, a, depthA, ppmA) || !TryProjectModelPointF(node.bindOrigin + node.axis * PROBE, b, depthB, ppmB))
+			Vec3 axis = isDragSecondary ? node.secondaryAxis : node.axis;
+			Vec2 s{ 0, 0 };
+			if (!TryGetAxisOnScreen(node, axis, s))
 			{
 				return;
 			}
 
-			Vec2 s{ b.x - a.x, b.y - a.y };
 			float sLen = Length(s);
 			if (sLen < 2.0f)
 			{
 				return; // The axis points at the camera, and its image is under 2 pixels long: turn her to drag it
 			}
 
-			float range = node.maxOffset - node.minOffset;
+			float lo = isDragSecondary ? node.minSecondaryOffset : node.minOffset;
+			float hi = isDragSecondary ? node.maxSecondaryOffset : node.maxOffset;
+			float range = hi - lo;
 			float pixelsAlong = Dot(dragMotion, s) / sLen;
 			float offset = dragStartOffset + pixelsAlong * range / NODE_DRAG_PIXELS_PER_RANGE;
-			float taken = sculpt->SetNodeOffset(dragNode, offset);
-			SetStatus("%s: %+.2f mm (%+.1f to %+.1f mm)", node.name, 1000.0f * taken, 1000.0f * node.minOffset, 1000.0f * node.maxOffset);
+			float taken = isDragSecondary ? sculpt->SetNodeSecondaryOffset(dragNode, offset) : sculpt->SetNodeOffset(dragNode, offset);
+			float primary = isDragSecondary ? node.offset : taken;
+			float secondary = isDragSecondary ? taken : node.secondaryOffset;
+			if (node.hasSecondaryAxis)
+			{
+				SetStatus("%s, %s axis: %+.2f mm (%+.1f to %+.1f mm). Primary %+.2f mm, secondary %+.2f mm", node.name, isDragSecondary ? "secondary" : "primary", 1000.0f * taken, 1000.0f * lo, 1000.0f * hi, 1000.0f * primary, 1000.0f * secondary);
+			}
+			else
+			{
+				SetStatus("%s: %+.2f mm (%+.1f to %+.1f mm)", node.name, 1000.0f * taken, 1000.0f * lo, 1000.0f * hi);
+			}
 		}
 
-		// The circles of the nodes over her face: white, yellow under the cursor, orange while dragged
+		// Releasing CTRL in a secondary axis drag turns it to the primary for the rest of the drag. The drag starts afresh from where the node is, so it does not jump
+		void SwitchDragToPrimary()
+		{
+			if (!dragNode || !isDragSecondary) return;
+			isDragSecondary = false;
+
+			auto* sculpt = faceStudio->Sculpt();
+			Face::FaceNode node;
+			dragStartOffset = (sculpt && sculpt->TryGetNode(dragNode, node)) ? node.offset : 0.0f;
+			dragMotion = Vec2{ 0, 0 };
+		}
+
+		// The circles of the nodes over her face: white, yellow under the cursor, orange while dragged along the primary axis and blue along the secondary, with a line through the dragged node along its axis on the screen
 		void RenderFaceNodes(IGuiRenderContext& g)
 		{
 			auto* sculpt = faceStudio->Sculpt();
@@ -1306,7 +1347,8 @@ namespace
 				float radius;
 				if (!TryGetNodeCircle(index, centre, radius)) continue;
 
-				RGBAb colour = index == dragNode ? RGBAb(255, 160, 32, 255) : (index == hoverNode ? RGBAb(255, 240, 64, 255) : RGBAb(255, 255, 255, 230));
+				RGBAb dragColour = isDragSecondary ? RGBAb(64, 200, 255, 255) : RGBAb(255, 160, 32, 255);
+				RGBAb colour = index == dragNode ? dragColour : (index == hoverNode ? RGBAb(255, 240, 64, 255) : RGBAb(255, 255, 255, 230));
 				int32 thickness = (index == dragNode || index == hoverNode) ? 2 : 1;
 				constexpr int32 SEGMENTS = 24;
 				Vec2i last{ (int32)(centre.x + radius), (int32)centre.y };
@@ -1316,6 +1358,14 @@ namespace
 					Vec2i next{ (int32)(centre.x + radius * Cos(theta)), (int32)(centre.y + radius * Sin(theta)) };
 					Graphics::DrawLine(g, thickness, last, next, colour);
 					last = next;
+				}
+
+				Face::FaceNode node;
+				Vec2 s{ 0, 0 };
+				if (index == dragNode && sculpt->TryGetNode(index, node) && TryGetAxisOnScreen(node, isDragSecondary ? node.secondaryAxis : node.axis, s) && Length(s) >= 2.0f)
+				{
+					Vec2 u = s * (2.0f * radius / Length(s));
+					Graphics::DrawLine(g, 1, Vec2i{ (int32)(centre.x - u.x), (int32)(centre.y - u.y) }, Vec2i{ (int32)(centre.x + u.x), (int32)(centre.y + u.y) }, colour);
 				}
 			}
 		}
@@ -1329,6 +1379,11 @@ namespace
 
 			if (dragNode)
 			{
+				if (isDragSecondary && me.contextFlags.isCtrlHeld == 0)
+				{
+					SwitchDragToPrimary();
+				}
+
 				if (me.HasFlag(MouseEvent::LUp))
 				{
 					if (sculpt) sculpt->EndStroke();
@@ -1354,7 +1409,8 @@ namespace
 				{
 					sculpt->BeginStroke();
 					dragNode = hoverNode;
-					dragStartOffset = node.offset;
+					isDragSecondary = me.contextFlags.isCtrlHeld != 0 && node.hasSecondaryAxis;
+					dragStartOffset = isDragSecondary ? node.secondaryOffset : node.offset;
 					dragMotion = Vec2{ 0, 0 };
 					dragCursor = me.cursorPos;
 					return true;
@@ -1366,6 +1422,13 @@ namespace
 
 		void OnKeyboardEvent(const KeyboardEventEx& key) override
 		{
+			// Releasing CTRL turns a secondary axis drag to the primary at once, without waiting for the mouse to move. Pressing it again does not turn it back
+			constexpr uint16 VKEY_CONTROL = 0x11, VKEY_LCONTROL = 0xA2, VKEY_RCONTROL = 0xA3;
+			if (dragNode && isDragSecondary && key.IsUp() && (key.VKey == VKEY_CONTROL || key.VKey == VKEY_LCONTROL || key.VKey == VKEY_RCONTROL))
+			{
+				SwitchDragToPrimary();
+			}
+
 			// Q and Left turn her one way and E and Right the other, for as long as they are held
 			if (key.VKey == KEY_Q || key.VKey == KEY_LEFT || key.VKey == KEY_E || key.VKey == KEY_RIGHT)
 			{

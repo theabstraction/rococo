@@ -92,6 +92,10 @@ namespace Rococo::Animatrix
 		Vec3 axis{ 0, 0, 1 };
 		float minOffset = -0.005f;
 		float maxOffset = 0.005f;
+		Vec3 secondaryAxis{ 0, 0, 0 }; // Optional (#Vec3 Axis2 ...) with (Min2 ...) and (Max2 ...): the direction a CTRL drag moves the node, and how far
+		float minSecondaryOffset = 0;
+		float maxSecondaryOffset = 0;
+		bool hasSecondaryAxis = false;
 		float pickRadius = 0.004f;
 		Vec3 facing{ 0, 0, 0 };    // Optional (#Vec3 Facing ...): the way the landmark faces, model space. Zero derives it from the skin
 		bool hasFacing = false;

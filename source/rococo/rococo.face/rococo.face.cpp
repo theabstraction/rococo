@@ -146,7 +146,7 @@ namespace
 	{
 		std::vector<Vec3> positions;
 		std::vector<Vec3> normals;
-		std::vector<float> nodeOffsets;
+		std::vector<float> nodeOffsets; // Two per node: the primary then the secondary offset
 	};
 
 	// A vertex of LOD0 that a node moves, and its skin weight on the node's bone and the bone's descendants, 0 to 1
@@ -165,6 +165,11 @@ namespace
 		float maxOffset;
 		float pickRadius;
 		float offset = 0;
+		bool hasSecondaryAxis = false;
+		Vec3 secondaryAxis{ 0, 0, 0 }; // Unit length, or zero for a single axis node
+		float minSecondaryOffset = 0;
+		float maxSecondaryOffset = 0;
+		float secondaryOffset = 0;
 		Vec3 facing{ 1, 0, 0 }; // Unit length, model space
 		std::vector<NodeVertex> vertices;
 		int32 anchorVertex = -1; // The LOD0 vertex that the node moves most, chosen once in AddNode
@@ -305,6 +310,7 @@ namespace
 			nodeField.assign(lods[0].positions.size(), Vec3{ 0, 0, 0 });
 
 			const auto& p0 = lods[0].bindPositions;
+			
 			boundsMin = boundsMax = p0[0];
 			for (const Vec3& p : p0)
 			{
@@ -572,8 +578,12 @@ namespace
 				undo.erase(undo.begin());
 			}
 			std::vector<float> offsets;
-			offsets.reserve(nodes.size());
-			for (const auto& node : nodes) offsets.push_back(node.offset);
+			offsets.reserve(2 * nodes.size());
+			for (const auto& node : nodes)
+			{
+				offsets.push_back(node.offset);
+				offsets.push_back(node.secondaryOffset);
+			}
 			undo.push_back(Snapshot{ lods[0].positions, lods[0].normals, std::move(offsets) });
 		}
 
@@ -639,6 +649,27 @@ namespace
 				Throw(0, "%s: node %s: the pick radius must be more than 0", __ROCOCO_FUNCTION__, name);
 			}
 
+			// The optional secondary axis: zero means none
+			if (!IsFinite(spec.secondaryAxis))
+			{
+				Throw(0, "%s: node %s: the secondary axis must be finite", __ROCOCO_FUNCTION__, name);
+			}
+
+			Vec3 secondaryAxis{ 0, 0, 0 };
+			bool hasSecondaryAxis = LengthSq(spec.secondaryAxis) > 0;
+			if (hasSecondaryAxis)
+			{
+				if (!TryNormalize(spec.secondaryAxis, secondaryAxis) || fabsf(Dot(secondaryAxis, axis)) > 0.99f)
+				{
+					Throw(0, "%s: node %s: the secondary axis must be non zero and not parallel to the axis", __ROCOCO_FUNCTION__, name);
+				}
+
+				if (!isfinite(spec.minSecondaryOffset) || !isfinite(spec.maxSecondaryOffset) || spec.minSecondaryOffset > 0 || spec.maxSecondaryOffset < 0)
+				{
+					Throw(0, "%s: node %s: the secondary range %g to %g must be finite and include 0", __ROCOCO_FUNCTION__, name, spec.minSecondaryOffset, spec.maxSecondaryOffset);
+				}
+			}
+
 			// The bone and its descendants: a bone is in the subtree if the bone is among it and its ancestors. Parents come before their children, so a walk up ends within the bone count
 			int32 boneCount = (int32)boneNames.size();
 			std::vector<uint8> isInSubtree(boneCount, 0);
@@ -661,6 +692,10 @@ namespace
 			node.axis = axis;
 			node.minOffset = spec.minOffset;
 			node.maxOffset = spec.maxOffset;
+			node.hasSecondaryAxis = hasSecondaryAxis;
+			node.secondaryAxis = secondaryAxis;
+			node.minSecondaryOffset = hasSecondaryAxis ? spec.minSecondaryOffset : 0.0f;
+			node.maxSecondaryOffset = hasSecondaryAxis ? spec.maxSecondaryOffset : 0.0f;
 			node.pickRadius = spec.pickRadius;
 
 			if (!IsFinite(spec.facing))
@@ -732,7 +767,7 @@ namespace
 		Vec3 NodePosition(const Node& node) const
 		{
 			Vec3 origin = node.bone < (int32)boneBindOrigins.size() ? boneBindOrigins[node.bone] : Vec3{ 0, 0, 0 };
-			return origin + node.axis * node.offset;
+			return origin + node.axis * node.offset + node.secondaryAxis * node.secondaryOffset;
 		}
 
 		bool TryGetNode(FaceNodeIndex index, FaceNode& result) const override
@@ -746,6 +781,11 @@ namespace
 			result.maxOffset = node.maxOffset;
 			result.pickRadius = node.pickRadius;
 			result.offset = node.offset;
+			result.hasSecondaryAxis = node.hasSecondaryAxis;
+			result.secondaryAxis = node.secondaryAxis;
+			result.minSecondaryOffset = node.minSecondaryOffset;
+			result.maxSecondaryOffset = node.maxSecondaryOffset;
+			result.secondaryOffset = node.secondaryOffset;
 			result.bindOrigin = node.bone < (int32)boneBindOrigins.size() ? boneBindOrigins[node.bone] : Vec3{ 0, 0, 0 };
 			result.position = NodePosition(node);
 			result.facing = node.facing;
@@ -813,10 +853,11 @@ namespace
 			std::vector<Vec3> field(n0, Vec3{ 0, 0, 0 });
 			for (const auto& node : nodes)
 			{
-				if (node.offset == 0) continue;
+				if (node.offset == 0 && node.secondaryOffset == 0) continue;
+				Vec3 shift = node.axis * node.offset + node.secondaryAxis * node.secondaryOffset;
 				for (const auto& nv : node.vertices)
 				{
-					field[nv.vertex] = field[nv.vertex] + node.axis * (node.offset * nv.weight);
+					field[nv.vertex] = field[nv.vertex] + shift * nv.weight;
 				}
 			}
 
@@ -835,6 +876,17 @@ namespace
 
 		float SetNodeOffset(FaceNodeIndex index, float offset) override
 		{
+			return SetAxisOffset(index, false, offset);
+		}
+
+		float SetNodeSecondaryOffset(FaceNodeIndex index, float offset) override
+		{
+			return SetAxisOffset(index, true, offset);
+		}
+
+		// Moves the node along its primary or secondary axis to the offset, clamped to the axis's range. A node without a secondary axis has the range 0 to 0 there
+		float SetAxisOffset(FaceNodeIndex index, bool isSecondary, float offset)
+		{
 			if (!IsNode(index))
 			{
 				Throw(0, "%s: there is no node %d", __ROCOCO_FUNCTION__, index.value);
@@ -846,12 +898,13 @@ namespace
 			}
 
 			Node& node = nodes[index.value];
-			float value = clamp(offset, node.minOffset, node.maxOffset);
-			if (value == node.offset) return value;
+			float& current = isSecondary ? node.secondaryOffset : node.offset;
+			float value = isSecondary ? clamp(offset, node.minSecondaryOffset, node.maxSecondaryOffset) : clamp(offset, node.minOffset, node.maxOffset);
+			if (value == current) return value;
 
 			if (!isInStroke) PushUndo();
 
-			node.offset = value;
+			current = value;
 
 			int32 first = (int32)nodeField.size(), last = -1;
 			ApplyNodes(first, last);
@@ -898,9 +951,11 @@ namespace
 			if (undo.empty()) return false;
 			lods[0].positions = undo.back().positions;
 			lods[0].normals = undo.back().normals;
-			for (size_t k = 0; k < nodes.size() && k < undo.back().nodeOffsets.size(); k++)
+			const auto& saved = undo.back().nodeOffsets;
+			for (size_t k = 0; k < nodes.size() && 2 * k + 1 < saved.size(); k++)
 			{
-				nodes[k].offset = undo.back().nodeOffsets[k];
+				nodes[k].offset = saved[2 * k];
+				nodes[k].secondaryOffset = saved[2 * k + 1];
 			}
 			undo.pop_back();
 
@@ -920,7 +975,11 @@ namespace
 			lods[0].positions = lods[0].bindPositions;
 			lods[0].normals = lods[0].bindNormals;
 			nodeField.assign(nodeField.size(), Vec3{ 0, 0, 0 });
-			for (auto& node : nodes) node.offset = 0;
+			for (auto& node : nodes)
+			{
+				node.offset = 0;
+				node.secondaryOffset = 0;
+			}
 			groupNormal = groupBindNormal;
 			MarkAllChanged();
 		}
@@ -1021,7 +1080,7 @@ namespace
 			sb.AppendFormat(" (Nodes %d", (int32)nodes.size());
 			for (const auto& node : nodes)
 			{
-				sb.AppendFormat("\n  (N %s %.9g)", node.name.c_str(), node.offset);
+				sb.AppendFormat("\n  (N %s %.9g %.9g)", node.name.c_str(), node.offset, node.secondaryOffset);
 			}
 			sb << ")\n)\n";
 		}
@@ -1101,21 +1160,26 @@ namespace
 
 			// The nodes, read all first, so a bad file leaves the face as it was
 			auto& l0 = lods[0];
-			std::vector<float> newOffsets(nodes.size(), 0.0f);
+			std::vector<float> newOffsets(2 * nodes.size(), 0.0f); // Two per node: the primary then the secondary offset
 			cr_sex sNodes = Child(root, "Nodes");
-			if (sNodes.NumberOfElements() < 2) Throw(sNodes, "Expecting (Nodes <n> (N <name> <offset>)...)");
+			if (sNodes.NumberOfElements() < 2) Throw(sNodes, "Expecting (Nodes <n> (N <name> <offset> <secondary offset>)...)");
 			int32 nNodes = GetInt(sNodes[1], "Nodes");
 			if (nNodes != sNodes.NumberOfElements() - 2) Throw(sNodes, "Expecting %d nodes, found %d", nNodes, sNodes.NumberOfElements() - 2);
 			for (int32 i = 0; i < nNodes; i++)
 			{
 				cr_sex sNode = sNodes[i + 2];
-				if (!IsCompound(sNode) || sNode.NumberOfElements() != 3 || !IsAtomic(sNode[1])) Throw(sNode, "Expecting (N <name> <offset>)");
+				// A makeover from before secondary axes has one offset per node, which is the primary
+				int32 nElements = sNode.NumberOfElements();
+				if (!IsCompound(sNode) || (nElements != 3 && nElements != 4) || !IsAtomic(sNode[1])) Throw(sNode, "Expecting (N <name> <offset> <secondary offset>)");
 				Expect(sNode, 0, "N");
 				float offset = GetFloat(sNode[2], "offset");
+				float secondaryOffset = nElements == 4 ? GetFloat(sNode[3], "secondary offset") : 0.0f;
 				FaceNodeIndex k = FindNode(sNode[1].c_str());
 				if (k)
 				{
-					newOffsets[k.value] = clamp(offset, nodes[k.value].minOffset, nodes[k.value].maxOffset);
+					const Node& node = nodes[k.value];
+					newOffsets[2 * k.value] = clamp(offset, node.minOffset, node.maxOffset);
+					newOffsets[2 * k.value + 1] = clamp(secondaryOffset, node.minSecondaryOffset, node.maxSecondaryOffset);
 				}
 			}
 
@@ -1123,7 +1187,11 @@ namespace
 			l0.positions = l0.bindPositions;
 			l0.normals = l0.bindNormals;
 			nodeField.assign(nodeField.size(), Vec3{ 0, 0, 0 });
-			for (size_t k = 0; k < nodes.size(); k++) nodes[k].offset = newOffsets[k];
+			for (size_t k = 0; k < nodes.size(); k++)
+			{
+				nodes[k].offset = newOffsets[2 * k];
+				nodes[k].secondaryOffset = newOffsets[2 * k + 1];
+			}
 
 			int32 first = (int32)nodeField.size(), last = -1;
 			ApplyNodes(first, last);
