@@ -41,6 +41,10 @@ namespace
 	// A held turn key turns her this many degrees a real second
 	constexpr float KEY_TURN_DEGREES_PER_SECOND = 90.0f;
 
+	// The free camera of the Weapons mode moves this many metres a real second, and this many times faster while Shift is held
+	constexpr float FREE_CAMERA_METRES_PER_SECOND = 2.5f;
+	constexpr float FREE_CAMERA_FAST_MULTIPLIER = 4.0f;
+
 	// A click on a turn button turns her this many degrees
 	constexpr float VIEW_TURN_BUTTON_DEGREES = 15.0f;
 
@@ -52,6 +56,13 @@ namespace
 		KEY_LEFT = 0x25,
 		KEY_RIGHT = 0x27,
 		KEY_E = 0x45,
+		KEY_SHIFT = 0x10,
+		KEY_UP = 0x26,
+		KEY_DOWN = 0x28,
+		KEY_A = 0x41,
+		KEY_D = 0x44,
+		KEY_S = 0x53,
+		KEY_W = 0x57,
 		KEY_Q = 0x51,
 		KEY_F5 = 0x74,
 		KEY_1 = 0x31,
@@ -124,6 +135,14 @@ namespace
 
 		// The turn keys held now, one bit for each of Q and Left, which turn her anticlockwise seen from above, and E and Right, which turn her clockwise
 		int32 turnLeftKeys = 0;
+		// The keys that move the free camera of the Weapons mode, held: forward W, back S, left A, right D, up the Up arrow and down the Down arrow
+		bool freeForwardKey = false;
+		bool freeBackKey = false;
+		bool freeLeftKey = false;
+		bool freeRightKey = false;
+		bool freeUpKey = false;
+		bool freeDownKey = false;
+		bool isShiftHeld = false;
 		int32 turnRightKeys = 0;
 
 		// What the platform logs, kept for the status line. The platform's own log draws a translucent grey box up the bottom of the screen, 400 pixels tall, over the view, so the app takes the messages instead
@@ -705,6 +724,18 @@ namespace
 		// The turn keys act for as long as they are held, in real time, so that she turns smoothly whatever the key repeat of the system
 		void ApplyHeldKeys(float realSeconds)
 		{
+			if (mode == EAnimatrixMode::Weapons && weaponStage->IsFreeCamera())
+			{
+				float forward = (freeForwardKey ? 1.0f : 0.0f) - (freeBackKey ? 1.0f : 0.0f);
+				float right = (freeRightKey ? 1.0f : 0.0f) - (freeLeftKey ? 1.0f : 0.0f);
+				float up = (freeUpKey ? 1.0f : 0.0f) - (freeDownKey ? 1.0f : 0.0f);
+				if (forward != 0 || right != 0 || up != 0)
+				{
+					float speed = FREE_CAMERA_METRES_PER_SECOND * (isShiftHeld ? FREE_CAMERA_FAST_MULTIPLIER : 1.0f);
+					weaponStage->MoveFreeCamera(forward, right, up, speed, realSeconds);
+				}
+			}
+
 			float direction = (turnLeftKeys != 0 ? 1.0f : 0.0f) - (turnRightKeys != 0 ? 1.0f : 0.0f);
 			if (direction != 0)
 			{
@@ -892,6 +923,8 @@ namespace
 				}
 				break;
 			case EAnimatrixAction::WeaponViewReset: weaponStage->ResetView(); break;
+			case EAnimatrixAction::WeaponCameraFollow: weaponStage->SetFreeCamera(false); break;
+			case EAnimatrixAction::WeaponCameraFree: weaponStage->SetFreeCamera(true); break;
 			case EAnimatrixAction::ToggleWeaponAI:
 				{
 					WeaponTelemetry wt{};
@@ -1517,6 +1550,30 @@ namespace
 
 		void OnKeyboardEvent(const KeyboardEventEx& key) override
 		{
+			if (key.VKey == KEY_SHIFT)
+			{
+				isShiftHeld = !key.IsUp();
+			}
+
+			// The free camera of the Weapons mode moves while W A S D and the Up and Down arrows are held. They are tracked in every mode, so a key let go in another mode is not left held
+			{
+				bool* held = nullptr;
+				switch (key.VKey)
+				{
+				case KEY_W: held = &freeForwardKey; break;
+				case KEY_S: held = &freeBackKey; break;
+				case KEY_A: held = &freeLeftKey; break;
+				case KEY_D: held = &freeRightKey; break;
+				case KEY_UP: held = &freeUpKey; break;
+				case KEY_DOWN: held = &freeDownKey; break;
+				default: break;
+				}
+				if (held)
+				{
+					*held = !key.IsUp();
+					return;
+				}
+			}
 			// Q and Left turn her one way and E and Right the other, for as long as they are held
 			if (key.VKey == KEY_Q || key.VKey == KEY_LEFT || key.VKey == KEY_E || key.VKey == KEY_RIGHT)
 			{

@@ -243,6 +243,8 @@ namespace
 		case EAnimatrixAction::DummyModeDummy:
 		case EAnimatrixAction::DummyModeOpponent:
 		case EAnimatrixAction::ToggleKill:
+		case EAnimatrixAction::WeaponCameraFollow:
+		case EAnimatrixAction::WeaponCameraFree:
 			return true;
 		default:
 			return false;
@@ -770,6 +772,7 @@ namespace
 			weaponTexts[2] = &AddReadOnly("Cut");
 			AddSlider("Swing speed", EAnimatrixSetting::SwingSpeed, 0.1, 2.0, 0.05, 1.0, "x%.2f");
 			AddButtonRow("View", ERowKind::Toggle, { ButtonSpec{ "Volumes", EAnimatrixAction::ToggleWeaponVolumes }, ButtonSpec{ "Reset view", EAnimatrixAction::WeaponViewReset } });
+			AddButtonRow("Camera", ERowKind::Choice, { ButtonSpec{ "Follow", EAnimatrixAction::WeaponCameraFollow }, ButtonSpec{ "Free", EAnimatrixAction::WeaponCameraFree } });
 			AddButtonRow("Fighter", ERowKind::Toggle, { ButtonSpec{ "AI", EAnimatrixAction::ToggleWeaponAI }, ButtonSpec{ "Kill", EAnimatrixAction::ToggleKill } });
 			killButton = buttonCount > 0 && buttonActions[buttonCount - 1] == EAnimatrixAction::ToggleKill ? buttons[buttonCount - 1] : nullptr;
 			isKillTitleRevive = false;
@@ -780,7 +783,7 @@ namespace
 			{
 				weaponTexts[3 + i] = &AddReadOnly(names[i]);
 			}
-			weaponTexts[7]->SetText("Space swings, R resets the view, drag turns");
+			weaponTexts[7]->SetText("Space swings, R resets the view, drag turns. Free camera: W A S D, Up Down");
 
 			AddHeader("AI");
 			cstr aiNames[3] = { "Footwork", "Physics", "Balance" };
@@ -1366,6 +1369,10 @@ namespace
 				else if (buttonActions[i] == EAnimatrixAction::ToggleKill)
 				{
 					buttons[i]->SetPressedNoCallback(weaponShown.isDead);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::WeaponCameraFollow || buttonActions[i] == EAnimatrixAction::WeaponCameraFree)
+				{
+					buttons[i]->SetPressedNoCallback((buttonActions[i] == EAnimatrixAction::WeaponCameraFree) == weaponShown.isFreeCamera);
 				}
 				else if (buttonActions[i] == EAnimatrixAction::ToggleDummyMotion)
 				{

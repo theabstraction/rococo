@@ -1128,6 +1128,7 @@ namespace Rococo::Animatrix
 		bool isDead = false;         // She was killed, and lies as a ragdoll
 		bool hasRagdoll = false;     // The doll file gives the bones of her ragdoll, so Kill can work
 		bool isRagdollAsleep = false; // Her ragdoll has come to rest
+		bool isFreeCamera = false;    // The free camera is on, rather than the combat camera that frames the fighters
 	};
 
 	// The scene of the Weapons mode, its own and apart from the track's IStage: its own doll entities, posed by its own rig, its floor, its weapon, camera and lights. Nothing of the walk runs in it,
@@ -1169,6 +1170,14 @@ namespace Rococo::Animatrix
 		virtual void ZoomBy(int32 clicks) = 0;
 		virtual void RotateViewBy(Degrees turn) = 0;
 		virtual void ResetView() = 0;
+
+		// The free camera. On: it starts exactly where the combat camera is and looking the same way, then stays where it is put: W A S D move it forward, left, back and right along
+		// its view levelled to the floor, Up and Down arrows raise and lower it, and the drag and the turn keys look about it. The combat camera goes on following the fighters unseen,
+		// so Off returns to it. R puts the free camera back where the combat camera is, looking the same way
+		virtual void SetFreeCamera(bool isFree) = 0;
+		[[nodiscard]] virtual bool IsFreeCamera() const = 0;
+		// Moves the free camera by its own axes: forward along its levelled view, right along its right and up along the world's up, each -1 to 1, at the given speed in metres a second, for real seconds
+		virtual void MoveFreeCamera(float forward, float right, float up, float metresPerSecond, float realSeconds) = 0;
 
 		virtual void GetTelemetry(WeaponTelemetry& telemetry) const = 0;
 		virtual void Free() = 0;
@@ -1404,7 +1413,9 @@ namespace Rococo::Animatrix
 		DummyModeOpponent, // or an opponent, a second doll
 		OpponentWeaponNext,     // The Opponent mode: the opponent's next weapon, apart from hers
 		OpponentWeaponPrevious,
-		ToggleKill         // Kills her, a ragdoll that drops its weapon, or brings her back to life in her guard
+		ToggleKill,        // Kills her, a ragdoll that drops its weapon, or brings her back to life in her guard
+		WeaponCameraFollow, // The Camera choice of the Weapons mode: the combat camera that frames the fighters,
+		WeaponCameraFree    // or the free camera, moved with W A S D and Up and Down and looked about by dragging
 	};
 
 	// The values the panel's sliders set

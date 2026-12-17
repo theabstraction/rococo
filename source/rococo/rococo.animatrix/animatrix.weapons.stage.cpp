@@ -42,6 +42,8 @@ namespace
 	constexpr float GUARD_TRANSITION_SECONDS = 0.35f;       // The shortest guard to guard transition, a smoothstep from rest to rest
 	constexpr float GUARD_TRANSITION_MAX_SECONDS = 0.60f;   // The longest, for a large change of the hold or the turn of the weapon
 	constexpr float DRAG_DEGREES_PER_PIXEL = 0.3f;
+	constexpr float FREE_CAMERA_WHEEL_METRES = 0.5f;      // The free camera moves this far along its view for each click of the wheel
+	constexpr float FREE_CAMERA_PITCH_LIMIT_DEGREES = 89.0f; // The free camera looks up or down to within a degree of straight up or down
 	constexpr float VOLUMES_TRANSPARENCY = 0.65f;
 	constexpr int32 MAX_CONTACTS = 16;
 	constexpr float CHEST_HEIGHT = 1.0f;
@@ -432,6 +434,11 @@ namespace
 		float cameraSpread = 0;
 		float cameraSpreadRate = 0;
 		bool isCameraSettled = false;
+		// The free camera: where it is, and where it looks, as the yaw of its view anticlockwise from the world's x axis seen from above and the pitch of its view up from level
+		bool isFreeCamera = false;
+		Vec3 freeEye{ 3, 0, 1 };
+		Degrees freeYaw{ 0 };
+		Degrees freePitch{ 0 };
 
 	public:
 		WeaponStage(Platform& _platform, WeaponStage* _host = nullptr) : platform(_platform), host(_host)
@@ -1608,6 +1615,16 @@ namespace
 
 			// Camera space: x right, y up, looking down -z. The camera's orientation is the rotation whose columns are those axes in world space
 			Vec3 forward = NormalizeOr(cameraTarget - cameraEye, Vec3{ 1, 0, 0 });
+			if (isFreeCamera)
+			{
+				forward = FreeForward();
+			}
+			PlaceCamera(isFreeCamera ? freeEye : cameraEye, forward);
+		}
+
+		// Camera space: x right, y up, looking down -z. The camera's orientation is the rotation whose columns are those axes in world space
+		void PlaceCamera(cr_vec3 eye, cr_vec3 forward)
+		{
 			Vec3 right = NormalizeOr(Cross(forward, Vec3{ 0, 0, 1 }), Vec3{ 0, -1, 0 });
 			Vec3 up = Cross(right, forward);
 			Vec3 back = -forward;
@@ -1622,8 +1639,51 @@ namespace
 
 			auto& camera = platform.graphics.camera;
 			camera.SetRHProjection(config.stage.cameraFov, 0.05f, 500.0f);
-			camera.SetPosition(cameraEye);
+			camera.SetPosition(eye);
 			camera.SetOrientation(q);
+		}
+
+		// The unit direction the free camera looks
+		Vec3 FreeForward() const
+		{
+			return Maths::Kinematics::GetDirectionInFrame(Radians{ freeYaw }, Radians{ freePitch }, Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 });
+		}
+
+		// Puts the free camera where the combat camera is, looking the same way, so switching to it or resetting it does not jump
+		void SeedFreeCamera()
+		{
+			freeEye = cameraEye;
+			Radians yaw{ 0 };
+			Radians pitch{ 0 };
+			Maths::Kinematics::GetYawPitchInFrame(cameraTarget - cameraEye, Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 }, OUT yaw, OUT pitch);
+			freeYaw = Maths::WrapToFullTurn(Degrees{ yaw });
+			freePitch = Degrees{ clamp(Degrees{ pitch }.degrees, -FREE_CAMERA_PITCH_LIMIT_DEGREES, FREE_CAMERA_PITCH_LIMIT_DEGREES) };
+		}
+
+		void SetFreeCamera(bool isFree) override
+		{
+			if (isFree && !isFreeCamera)
+			{
+				SeedFreeCamera();
+			}
+			isFreeCamera = isFree;
+			if (isActive) UpdateCamera(0);
+		}
+
+		bool IsFreeCamera() const override
+		{
+			return isFreeCamera;
+		}
+
+		void MoveFreeCamera(float forward, float right, float up, float metresPerSecond, float realSeconds) override
+		{
+			if (!isFreeCamera || realSeconds <= 0) return;
+			Vec3 level = Maths::Kinematics::GetDirectionInFrame(Radians{ freeYaw }, Radians{ 0 }, Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 });
+			Vec3 side = NormalizeOr(Cross(level, Vec3{ 0, 0, 1 }), Vec3{ 0, -1, 0 });
+			Vec3 step = level * forward + side * right + Vec3{ 0, 0, up };
+			float length = Length(step);
+			if (length > 1.0f) step = step / length; // Two keys together move no faster than one
+			freeEye = freeEye + step * (metresPerSecond * realSeconds);
 		}
 
 		void ApplyTransparency()
@@ -4002,17 +4062,35 @@ namespace
 
 		void DragView(int32 dx, int32 dy) override
 		{
+			if (isFreeCamera)
+			{
+				// Looks about the free camera where it is. The drag turns the view the same way as it turns the orbit: to the right, the view turns left
+				freeYaw = Maths::WrapToFullTurn(Degrees{ freeYaw.degrees + DRAG_DEGREES_PER_PIXEL * dx });
+				freePitch = Degrees{ clamp(freePitch.degrees - DRAG_DEGREES_PER_PIXEL * dy, -FREE_CAMERA_PITCH_LIMIT_DEGREES, FREE_CAMERA_PITCH_LIMIT_DEGREES) };
+				return;
+			}
 			RotateViewBy(Degrees{ DRAG_DEGREES_PER_PIXEL * dx });
 			viewPitch = Degrees{ clamp(viewPitch.degrees + DRAG_DEGREES_PER_PIXEL * dy, -60.0f, 60.0f) };
 		}
 
 		void ZoomBy(int32 clicks) override
 		{
+			if (isFreeCamera)
+			{
+				// The wheel moves the free camera along its view, forward as it zooms the combat camera in
+				freeEye = freeEye + FreeForward() * (FREE_CAMERA_WHEEL_METRES * clicks);
+				return;
+			}
 			viewZoom = clamp(viewZoom * powf(0.9f, (float)clicks), 0.25f, 8.0f);
 		}
 
 		void RotateViewBy(Degrees turn) override
 		{
+			if (isFreeCamera)
+			{
+				freeYaw = Maths::WrapToFullTurn(Degrees{ freeYaw.degrees + turn.degrees });
+				return;
+			}
 			float yaw = viewYaw.degrees + turn.degrees;
 			while (yaw >= 360.0f) yaw -= 360.0f;
 			while (yaw < 0) yaw += 360.0f;
@@ -4024,6 +4102,12 @@ namespace
 			viewYaw = Degrees{ 0 };
 			viewPitch = Degrees{ 0 };
 			viewZoom = 1.0f;
+			if (isFreeCamera)
+			{
+				isCameraSettled = false;
+				UpdateCamera(0);
+				SeedFreeCamera();
+			}
 		}
 
 		void GetTelemetry(WeaponTelemetry& t) const override
@@ -4100,6 +4184,7 @@ namespace
 			t.isDead = isDead;
 			t.hasRagdoll = ragdoll != nullptr;
 			t.isRagdollAsleep = isDead && ragdoll && ragdoll->IsAsleep();
+			t.isFreeCamera = isFreeCamera;
 		}
 	};
 }
