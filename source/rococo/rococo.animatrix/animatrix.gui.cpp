@@ -239,6 +239,9 @@ namespace
 		case EAnimatrixAction::ToggleWeaponVolumes:
 		case EAnimatrixAction::ToggleWeaponAI:
 		case EAnimatrixAction::ToggleDummyMotion:
+		case EAnimatrixAction::DummyModeNone:
+		case EAnimatrixAction::DummyModeDummy:
+		case EAnimatrixAction::DummyModeOpponent:
 			return true;
 		default:
 			return false;
@@ -780,11 +783,12 @@ namespace
 				weaponTexts[8 + i] = &AddReadOnly(aiNames[i]);
 			}
 
-			// The attack dummy: how far it stands, whether it bobs and turns, and what the AI attacks and her eyes are on
+			// What she fights, three ways: nothing, the attack dummy, or an opponent, a second doll that fights her. How far it stands, whether the dummy bobs and turns, and what the AI attacks and her eyes are on
 			AddHeader("Attack dummy");
+			AddButtonRow("Dummy", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::DummyModeNone }, ButtonSpec{ "Dummy", EAnimatrixAction::DummyModeDummy }, ButtonSpec{ "Opponent", EAnimatrixAction::DummyModeOpponent } });
 			AddSlider("Dummy distance", EAnimatrixSetting::DummyDistance, 0.8, 4.5, 0.05, 2.6, "%.2f m");
 			AddSlider("Aggression", EAnimatrixSetting::Aggression, 0.0, 1.0, 0.05, 0.5, "%.2f");
-			AddButtonRow("Dummy", ERowKind::Toggle, { ButtonSpec{ "Moving", EAnimatrixAction::ToggleDummyMotion } });
+			AddButtonRow("Dummy motion", ERowKind::Toggle, { ButtonSpec{ "Moving", EAnimatrixAction::ToggleDummyMotion } });
 			cstr dummyNames[3] = { "Target", "Entry", "Eyes" };
 			for (int32 i = 0; i < 3; i++)
 			{
@@ -832,7 +836,7 @@ namespace
 			}
 			if (!info.hasDummy)
 			{
-				SafeFormat(lines[11], "no dummy");
+				SafeFormat(lines[11], info.dummyMode == EDummyMode::Opponent ? "no opponent" : "no dummy");
 				SafeFormat(lines[12], "-");
 				SafeFormat(lines[13], "-");
 			}
@@ -844,7 +848,7 @@ namespace
 				}
 				else
 				{
-					SafeFormat(lines[11], "chest %.2f m away%s", info.targetDistance, info.isDummyMoving ? ", moving" : "");
+					SafeFormat(lines[11], "%s chest %.2f m away%s", info.dummyMode == EDummyMode::Opponent ? "opponent's" : "dummy's", info.targetDistance, info.dummyMode == EDummyMode::Dummy && info.isDummyMoving ? ", moving" : "");
 				}
 				if (info.isAttacking)
 				{
@@ -1319,6 +1323,11 @@ namespace
 				else if (buttonActions[i] == EAnimatrixAction::ToggleDummyMotion)
 				{
 					buttons[i]->SetPressedNoCallback(weaponShown.isDummyMoving);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::DummyModeNone || buttonActions[i] == EAnimatrixAction::DummyModeDummy || buttonActions[i] == EAnimatrixAction::DummyModeOpponent)
+				{
+					EDummyMode buttonMode = buttonActions[i] == EAnimatrixAction::DummyModeNone ? EDummyMode::None : buttonActions[i] == EAnimatrixAction::DummyModeDummy ? EDummyMode::Dummy : EDummyMode::Opponent;
+					buttons[i]->SetPressedNoCallback(buttonMode == weaponShown.dummyMode);
 				}
 				else if (buttonActions[i] == EAnimatrixAction::FileMenu)
 				{

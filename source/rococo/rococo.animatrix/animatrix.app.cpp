@@ -906,6 +906,9 @@ namespace
 					weaponStage->SetDummyMoving(!wt.isDummyMoving);
 				}
 				break;
+			case EAnimatrixAction::DummyModeNone: weaponStage->SetDummyMode(EDummyMode::None); break;
+			case EAnimatrixAction::DummyModeDummy: weaponStage->SetDummyMode(EDummyMode::Dummy); break;
+			case EAnimatrixAction::DummyModeOpponent: weaponStage->SetDummyMode(EDummyMode::Opponent); break;
 			case EAnimatrixAction::FaceUndo: if (faceStudio->Sculpt()) faceStudio->Sculpt()->Undo(); break;
 			case EAnimatrixAction::FaceReset: if (faceStudio->Sculpt()) faceStudio->Sculpt()->Reset(); break;
 			case EAnimatrixAction::MakeoverNext: CycleMakeover(1); break;

@@ -714,10 +714,12 @@ namespace
 
 	const cstr handNames[] = { "Left", "Right" };
 	const cstr bodyPartNames[] = { "Pelvis", "Torso", "Head", "UpperArm", "Forearm", "Thigh", "Shin" };
+	const cstr dummyModeNames[] = { "None", "Dummy", "Opponent" };
 	const cstr materialNames[] = { "Steel", "Wood" };
 	const cstr thumbNames[] = { "Point", "Butt" };
 	const cstr phaseNames[] = { "None", "Approach", "WindUp", "Strike", "FollowThrough", "Recovery" };
 	static_assert(sizeof(bodyPartNames) / sizeof(bodyPartNames[0]) == (size_t)Animatrix::EBodyPart::Count, "A name for each EBodyPart");
+	static_assert(sizeof(dummyModeNames) / sizeof(dummyModeNames[0]) == (size_t)Animatrix::EDummyMode::Count, "A name for each EDummyMode");
 
 	Animatrix::EWeaponHand GetHand(const ISEXMLAttribute& a) { return (Animatrix::EWeaponHand)ParseNamed(a, handNames, "hand"); }
 
@@ -832,6 +834,46 @@ namespace
 		if (c.to.length() == 0) c.to = c.from;
 		rig.capsules[rig.capsuleCount++] = c;
 	}
+
+	// (TargetSpot (Spot Head) (Bone "head") (To "...") (Along 0.5) (#Vec3 Offset ...) (Radius ...) (Weight ...)) of a doll file
+	void ParseTargetSpot(const ISEXMLDirective& d, Animatrix::DollSettings& doll)
+	{
+		if (doll.targetSpotCount >= Animatrix::MAX_TARGET_SPOTS)
+		{
+			ThrowSex(d.S(), "At most %d (TargetSpot ...) directives", (int32)Animatrix::MAX_TARGET_SPOTS);
+		}
+
+		Animatrix::TargetSpotSettings s;
+		bool hasSpot = false;
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "Spot"))
+			{
+				cstr spotName = GetString(a);
+				if (!Combat::TryParseVulnerableSpot(spotName, OUT s.spot))
+				{
+					ThrowSex(a.S(), "Unknown vulnerable spot %s. Known: Head Throat Chest LeftShoulder RightShoulder Abdomen Groin LeftLeg RightLeg", spotName);
+				}
+				hasSpot = true;
+			}
+			else if (Eq(name, "Bone")) s.bone = GetString(a);
+			else if (Eq(name, "To")) s.to = GetString(a);
+			else if (Eq(name, "Along")) s.along = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "Offset")) s.offset = GetVec3(a);
+			else if (Eq(name, "Radius")) s.radius = max(0.005f, GetFloat(a));
+			else if (Eq(name, "Weight")) s.weight = max(0.0f, GetFloat(a));
+			else ThrowUnknown(d, a);
+		}
+		if (!hasSpot || s.bone.length() == 0)
+		{
+			ThrowSex(d.S(), "(TargetSpot ...) needs a (Spot <Head|Throat|Chest|LeftShoulder|RightShoulder|Abdomen|Groin|LeftLeg|RightLeg>) and a (Bone <bone>). (To <bone>), Along, Offset, Radius and Weight are optional");
+		}
+
+		doll.targetSpots[doll.targetSpotCount++] = s;
+	}
+
 
 	void ParseWeapon(const ISEXMLDirective& d, Animatrix::WeaponsSettings& ws)
 	{
@@ -1185,7 +1227,8 @@ namespace
 		{
 			auto& a = d.GetAttributeByIndex(i);
 			cstr name = a.Name();
-			if (Eq(name, "Shown")) m.isShown = GetBool(a);
+			if (Eq(name, "Shown")) m.mode = GetBool(a) ? (m.mode == Animatrix::EDummyMode::None ? Animatrix::EDummyMode::Dummy : m.mode) : Animatrix::EDummyMode::None;
+			else if (Eq(name, "Mode")) m.mode = (Animatrix::EDummyMode)ParseNamed(a, dummyModeNames, "dummy mode");
 			else if (Eq(name, "Distance")) m.distance = GetFloat(a);
 			else if (Eq(name, "MinDistance")) m.minDistance = max(0.3f, GetFloat(a));
 			else if (Eq(name, "MaxDistance")) m.maxDistance = GetFloat(a);
@@ -1471,7 +1514,7 @@ namespace Rococo::Animatrix
 		{ "Speed", "How fast she is asked to travel along the track, in metres a second. Raise it to take her from a stroll to a run; at 0 she stops and settles her feet." },
 		{ "Transparency", "How see through her body is. Raise it to fade her skin away and show the bones inside; at 0 she is solid." },
 		{ "Swing speed", "How fast her swings play in the Weapons mode. Lower it to study a cut in slow motion; 1 is the timing of the weapons file." },
-		{ "Dummy distance", "How far the attack dummy stands from where she starts, in metres. Close, she strikes where she stands or steps in; far, she lunges or charges and brakes first." },
+		{ "Dummy distance", "How far the attack dummy stands from where she starts, in metres, or in the Opponent mode how far apart the two fighters start. Close, she strikes where she stands or steps in; far, she lunges or charges and brakes first." },
 		{ "Aggression", "How aggressive the AI is in the Weapons mode, 0 to 1. Cautious, she waits several seconds between attack sequences; aggressive, she presses again almost at once, and more often follows up with a second attack." }
 	};
 
@@ -1482,6 +1525,12 @@ namespace Rococo::Animatrix
 		int32 i = (int32)setting;
 		if (i < 0 || i >= (int32)EAnimatrixSetting::Count) Throw(0, "%s: setting %d out of range", __FUNCTION__, i);
 		return settingTexts[i].label;
+	}
+
+	cstr DummyModeName(EDummyMode mode)
+	{
+		int32 i = (int32)mode;
+		return i >= 0 && i < (int32)EDummyMode::Count ? dummyModeNames[i] : "?";
 	}
 
 	cstr GetSettingHint(EAnimatrixSetting setting)
@@ -1597,13 +1646,14 @@ namespace Rococo::Animatrix
 					else if (Eq(fqName, "WeaponHand")) ParseWeaponHand(d, config.doll);
 					else if (Eq(fqName, "BodyCapsule")) ParseBodyCapsule(d, config.doll);
 					else if (Eq(fqName, "Gaze")) ParseDollGaze(d, config.doll);
+					else if (Eq(fqName, "TargetSpot")) ParseTargetSpot(d, config.doll);
 					else if (Eq(fqName, "Stage")) ParseStage(d, config.stage);
 					else if (Eq(fqName, "Step")) ParseStep(d, config.stage);
 					else if (Eq(fqName, "Playback")) ParsePlayback(d, config.playback);
 					else if (Eq(fqName, "Display")) ParseDisplay(d, config.display);
 					else if (Eq(fqName, "Lighting")) ParseLighting(d, config.lighting);
 					else if (Eq(fqName, "Walk")) ParseWalk(d, config.walk);
-					else ThrowSex(d.S(), "Unknown directive (%s ...). Known: Animatrix, Doll, Section, SkinFold, FaceNode, WeaponHand, BodyCapsule, Gaze, Stage, Step, Playback, Display, Lighting, Walk", fqName);
+					else ThrowSex(d.S(), "Unknown directive (%s ...). Known: Animatrix, Doll, Section, SkinFold, FaceNode, WeaponHand, BodyCapsule, Gaze, TargetSpot, Stage, Step, Playback, Display, Lighting, Walk", fqName);
 				}
 
 				bool isDollFile = config.dollFile.length() > 0;
@@ -1642,7 +1692,8 @@ namespace Rococo::Animatrix
 					else if (Eq(fqName, "WeaponHand")) ParseWeaponHand(d, doll);
 					else if (Eq(fqName, "BodyCapsule")) ParseBodyCapsule(d, doll);
 					else if (Eq(fqName, "Gaze")) ParseDollGaze(d, doll);
-					else ThrowSex(d.S(), "Unknown directive (%s ...) in a doll file. Known: Doll, Section, SkinFold, FaceNode, WeaponHand, BodyCapsule, Gaze", fqName);
+					else if (Eq(fqName, "TargetSpot")) ParseTargetSpot(d, doll);
+					else ThrowSex(d.S(), "Unknown directive (%s ...) in a doll file. Known: Doll, Section, SkinFold, FaceNode, WeaponHand, BodyCapsule, Gaze, TargetSpot", fqName);
 				}
 
 				if (!hasDoll)

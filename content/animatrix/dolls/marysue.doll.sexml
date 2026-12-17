@@ -1,5 +1,5 @@
 // MarySue: the doll, the bones of her walk and the textures of her sections, for the animatrix presets that name this file with (Animatrix (DollFile "!animatrix/dolls/marysue.doll.sexml")), or -doll:marysue
-// The animatrix hot reloads this file when it is saved. Only (Doll ...), (Section ...), (SkinFold ...), (FaceNode ...), (WeaponHand ...), (Gaze ...) and (BodyCapsule ...) belong here; unknown directives and attributes are errors, reported with their line in the status line of the panel
+// The animatrix hot reloads this file when it is saved. Only (Doll ...), (Section ...), (SkinFold ...), (FaceNode ...), (WeaponHand ...), (Gaze ...), (BodyCapsule ...) and (TargetSpot ...) belong here; unknown directives and attributes are errors, reported with their line in the status line of the panel
 
 // No bone name or path is known to the C++, they are all here. Legs and arms are bone chains, hip or shoulder to ankle or wrist. The Body walks and the followers copy its pose (IDollHouse.FollowIK)
 // ModelForward is the direction the doll faces in the model space of its bind pose. Pelvis is only read for the telemetry
@@ -92,3 +92,15 @@
 	(HeadPitchDownLimit 20)
 	(HeadTurnRate 3)
 )
+
+// Her vulnerable spots, where the other fighter of the Weapons mode's Opponent mode aims and looks: at a bone, or Along the way from it To another, plus an Offset in model space (x her forward, y her left, z up),
+// which turns with her but not with the bone. Left and right are her own. Radius in metres; Weight is the relative chance of a spot being picked, as the dummy's
+(TargetSpot (Spot Head) (Bone "head") (#Vec3 Offset 0.08 0 0.09) (Radius 0.07) (Weight 1.0))
+(TargetSpot (Spot Throat) (Bone "neck_01") (To "head") (Along 0.5) (#Vec3 Offset 0.05 0 0) (Radius 0.035) (Weight 0.7))
+(TargetSpot (Spot Chest) (Bone "spine_04") (To "spine_05") (Along 0.5) (#Vec3 Offset 0.12 0 0) (Radius 0.09) (Weight 1.5))
+(TargetSpot (Spot LeftShoulder) (Bone "upperarm_l") (#Vec3 Offset 0.02 0 0.04) (Radius 0.06) (Weight 0.8))
+(TargetSpot (Spot RightShoulder) (Bone "upperarm_r") (#Vec3 Offset 0.02 0 0.04) (Radius 0.06) (Weight 0.8))
+(TargetSpot (Spot Abdomen) (Bone "spine_02") (#Vec3 Offset 0.12 0 0) (Radius 0.08) (Weight 1.2))
+(TargetSpot (Spot Groin) (Bone "pelvis") (#Vec3 Offset 0.09 0 -0.06) (Radius 0.05) (Weight 0.5))
+(TargetSpot (Spot LeftLeg) (Bone "thigh_l") (To "calf_l") (Along 0.5) (#Vec3 Offset 0.06 0 0) (Radius 0.06) (Weight 0.7))
+(TargetSpot (Spot RightLeg) (Bone "thigh_r") (To "calf_r") (Along 0.5) (#Vec3 Offset 0.06 0 0) (Radius 0.06) (Weight 0.7))

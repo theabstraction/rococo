@@ -213,8 +213,8 @@
 
 // The attack dummy, a rod tesselated post with a padded trunk, arms and head, standing along +x and facing her. The GUI sets its distance and its motion
 (Dummy
-	(Shown true)
-	(Distance 2.6)            // Metres from her feet to the dummy's post
+	(Mode Dummy)              // What she fights at the start: None, Dummy, or Opponent, a second doll of the doll file that fights her. The GUI's three way Dummy toggle sets it
+	(Distance 2.6)            // Metres from her feet to the dummy's post, and in the Opponent mode how far apart the two fighters start
 	(MinDistance 0.8)         // The range of the GUI's Dummy distance
 	(MaxDistance 4.5)
 	(BaseRadius 0.28)

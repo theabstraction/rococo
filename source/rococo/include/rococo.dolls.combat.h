@@ -304,6 +304,47 @@ namespace Rococo::Dolls::Combat
 
 	[[nodiscard]] ROCOCO_DOLLS_API IGazeScheduler* CreateGazeScheduler(const GazeScheduleSettings& settings);
 
+	// ---- A doll as a target ----
+
+	// A vulnerable spot on the bones of a doll: at a bone, or a share of the way from it to another, plus an offset in the doll's model space, which turns with the doll.
+	// The bones are indices of the sub model whose pose is given to IDollTargetBody::Update; the host resolves them from the names of its doll file, so nothing here knows a bone
+	struct DollSpotBinding
+	{
+		EVulnerableSpot spot = EVulnerableSpot::Chest;
+		IK::BoneIndex bone;            // Where the spot is
+		IK::BoneIndex toBone;          // Invalid for the bone alone, else the spot is along from bone towards it
+		float along = 0;               // 0 at bone to 1 at toBone
+		Vec3 offset{ 0, 0, 0 };        // Model space, metres, added after the bones
+		float radius = 0.05f;          // Metres
+		float weight = 1.0f;           // Its relative chance of being chosen, 0 for never
+	};
+
+	// A posed doll as a target, so a fighter attacks a doll as she does a dummy. Its spots are where Update last put them
+	ROCOCO_INTERFACE IDollTargetBody : ITargetBody
+	{
+		virtual void Free() = 0;
+		// Replaces the bindings, at most MAX_DOLL_TARGET_SPOTS of them; the rest are ignored. The spots stay at the origin until Update
+		virtual void SetSpots(const DollSpotBinding* bindings, int32 count) = 0;
+		// Puts the spots on the pose, its model space mapped to the world by modelToWorld, which must be rigid. A binding with a bone out of the range of the pose stays where it was
+		virtual void Update(const Skinning::ISkeletonPose& pose, cr_m4x4 modelToWorld) = 0;
+	};
+
+	enum { MAX_DOLL_TARGET_SPOTS = 32 };
+
+	[[nodiscard]] ROCOCO_DOLLS_API IDollTargetBody* CreateDollTargetBody();
+
+	// A target as another frame sees it: the spots of a body mapped by a matrix, such as from the world into a fighter's own facing space, so that fighter can be placed and turned anywhere.
+	// It holds a pointer to the body, which must outlive it or be replaced first. With no body it has no spots
+	ROCOCO_INTERFACE ITargetBodyView : ITargetBody
+	{
+		virtual void Free() = 0;
+		// The body, or null, and the matrix, which must be rigid, from the body's frame to the view's
+		virtual void SetBody(const ITargetBody* body, cr_m4x4 bodyToView) = 0;
+		[[nodiscard]] virtual const ITargetBody* Body() const = 0;
+	};
+
+	[[nodiscard]] ROCOCO_DOLLS_API ITargetBodyView* CreateTargetBodyView();
+
 	// ---- Names, as SEXML and panels give them ----
 
 	[[nodiscard]] ROCOCO_DOLLS_API cstr VulnerableSpotName(EVulnerableSpot spot);

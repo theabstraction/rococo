@@ -725,6 +725,117 @@ namespace Rococo::Dolls::Combat
 		return new GazeScheduler(settings);
 	}
 
+	namespace
+	{
+		class DollTargetBody final : public IDollTargetBody
+		{
+			DollSpotBinding bindings[MAX_DOLL_TARGET_SPOTS];
+			VulnerableSpot spots[MAX_DOLL_TARGET_SPOTS];
+			int32 count = 0;
+
+		public:
+			void Free() override
+			{
+				delete this;
+			}
+
+			void SetSpots(const DollSpotBinding* newBindings, int32 newCount) override
+			{
+				count = 0;
+				if (!newBindings) return;
+				for (int32 i = 0; i < newCount && count < MAX_DOLL_TARGET_SPOTS; i++)
+				{
+					auto& b = newBindings[i];
+					bindings[count] = b;
+					auto& s = spots[count];
+					s = VulnerableSpot();
+					s.spot = b.spot;
+					s.radius = b.radius;
+					s.weight = b.weight;
+					count++;
+				}
+			}
+
+			void Update(const Skinning::ISkeletonPose& pose, cr_m4x4 modelToWorld) override
+			{
+				int32 bones = pose.BoneCount();
+				auto isBone = [bones](IK::BoneIndex bone) { return bone.value >= 0 && bone.value < bones; };
+				for (int32 i = 0; i < count; i++)
+				{
+					auto& b = bindings[i];
+					if (!isBone(b.bone)) continue;
+					Vec3 at = pose.GetBoneWorld(b.bone.value).GetPosition();
+					if (isBone(b.toBone))
+					{
+						Vec3 to = pose.GetBoneWorld(b.toBone.value).GetPosition();
+						at = at + (to - at) * b.along;
+					}
+					spots[i].worldPosition = TransformPosition(modelToWorld, at + b.offset);
+				}
+			}
+
+			int32 SpotCount() const override
+			{
+				return count;
+			}
+
+			bool TryGetSpot(TargetSpotIndex index, OUT VulnerableSpot& spot) const override
+			{
+				if (index.value < 0 || index.value >= count) return false;
+				spot = spots[index.value];
+				return true;
+			}
+		};
+
+		class TargetBodyView final : public ITargetBodyView
+		{
+			const ITargetBody* body = nullptr;
+			Matrix4x4 bodyToView = Matrix4x4::Identity();
+
+		public:
+			void Free() override
+			{
+				delete this;
+			}
+
+			void SetBody(const ITargetBody* newBody, cr_m4x4 newBodyToView) override
+			{
+				body = newBody;
+				bodyToView = newBodyToView;
+			}
+
+			const ITargetBody* Body() const override
+			{
+				return body;
+			}
+
+			int32 SpotCount() const override
+			{
+				return body ? body->SpotCount() : 0;
+			}
+
+			bool TryGetSpot(TargetSpotIndex index, OUT VulnerableSpot& spot) const override
+			{
+				if (!body) return false;
+				VulnerableSpot s;
+				if (!body->TryGetSpot(index, OUT s)) return false;
+				s.worldPosition = TransformPosition(bodyToView, s.worldPosition);
+				spot = s;
+				return true;
+			}
+		};
+	}
+
+	IDollTargetBody* CreateDollTargetBody()
+	{
+		return new DollTargetBody();
+	}
+
+	ITargetBodyView* CreateTargetBodyView()
+	{
+		return new TargetBodyView();
+	}
+
 	cstr VulnerableSpotName(EVulnerableSpot spot)
 	{
 		switch (spot)

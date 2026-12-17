@@ -66,7 +66,8 @@ namespace Rococo::Animatrix
 		MAX_GUARDS = 32,          // (Guard ...) directives
 		MAX_SWINGS = 32,          // (Swing ...) directives
 		MAX_SWING_KEYS = 8,       // (Key ...) children of a (Swing ...)
-		MAX_BODY_CAPSULES = 24    // (BodyCapsule ...) directives of a doll file
+		MAX_BODY_CAPSULES = 24,   // (BodyCapsule ...) directives of a doll file
+		MAX_TARGET_SPOTS = 16     // (TargetSpot ...) directives of a doll file
 	};
 
 	// A section of a sub model of the doll: its textures, whether it is drawn, and hair shading. Blank paths leave the section as it is
@@ -157,6 +158,19 @@ namespace Rococo::Animatrix
 		float radius = 0.1f;
 	};
 
+	// (TargetSpot ...) of a doll file: a vulnerable spot of her body, where the other fighter of the Weapons mode's Opponent mode aims and looks. At a bone, or a share of the way from it to another,
+	// plus an offset in her model space, which turns with her but not with the bone. Left and right are her own
+	struct TargetSpotSettings
+	{
+		Dolls::Combat::EVulnerableSpot spot = Dolls::Combat::EVulnerableSpot::Chest;
+		HString bone;
+		HString to;                    // Blank for the bone alone
+		float along = 0.5f;            // From the bone towards To, 0 to 1
+		Vec3 offset{ 0, 0, 0 };
+		float radius = 0.05f;
+		float weight = 1.0f;
+	};
+
 	struct WeaponRigSettings
 	{
 		WeaponHandSettings hands[2];   // Indexed by EWeaponHand
@@ -207,6 +221,8 @@ namespace Rococo::Animatrix
 		int32 faceNodeCount = 0;
 		WeaponRigSettings weaponRig;   // (WeaponHand ...) and (BodyCapsule ...): the Weapons mode
 		DollGazeSettings gaze;         // (Gaze ...): her eyes and head in the Weapons mode
+		TargetSpotSettings targetSpots[MAX_TARGET_SPOTS]; // (TargetSpot ...): her vulnerable spots, for the opponent of the Weapons mode
+		int32 targetSpotCount = 0;
 	};
 
 	// A step across the whole width of the track, which the walk climbs and descends (IDollHouse.AddIKFloorStep)
@@ -495,9 +511,18 @@ namespace Rococo::Animatrix
 	};
 
 	// (Dummy ...): the attack dummy of the Weapons mode, a wooden pell with a head, shoulders, arms and legs, in front of her along +x, facing her. Metres, degrees and hertz
+	// What she fights in the Weapons mode: nothing, the attack dummy, or an opponent, a second doll that fights her as she fights it
+	enum class EDummyMode : int32
+	{
+		None = 0,
+		Dummy,
+		Opponent,
+		Count
+	};
+
 	struct DummySettings
 	{
-		bool isShown = true;
+		EDummyMode mode = EDummyMode::Dummy; // At the start. (Mode None|Dummy|Opponent); (Shown false) is None. The panel's three way Dummy toggle sets it
 		float distance = 2.6f;         // From the middle of the floor, where she starts, to its post
 		float minDistance = 0.8f;      // The range of the panel's Dummy distance
 		float maxDistance = 4.5f;
@@ -1073,7 +1098,8 @@ namespace Rococo::Animatrix
 		float balanceShift;    // How far her pelvis has shifted to keep her centre of mass over her feet, metres
 		int32 substeps;        // Of the physics this frame
 		bool isMuscleLimited;  // A muscle hit its force or torque limit this frame
-		bool hasDummy;         // The attack dummy stands in front of her
+		bool hasDummy;         // She has a target: the attack dummy, or the opponent
+		EDummyMode dummyMode;  // What she fights
 		float dummyDistance;   // From the middle of the floor to its post, metres
 		bool isDummyMoving;    // It bobs and turns
 		cstr attackSpot;       // The spot the AI attacks, or blank
@@ -1116,6 +1142,8 @@ namespace Rococo::Animatrix
 		// The attack dummy: its distance from the middle of the floor, metres, clamped to its settings, and whether it bobs and turns
 		virtual void SetDummyDistance(float metres) = 0;
 		virtual void SetDummyMoving(bool isMoving) = 0;
+		// What she fights: nothing, the dummy, or an opponent, a second doll at the dummy's distance that fights her as she fights it. Opponent turns her AI on, so they fight at once
+		virtual void SetDummyMode(EDummyMode mode) = 0;
 		// The aggression of the AI's exchanges, 0 cautious to 1 aggressive, clamped
 		virtual void SetAggression(float value) = 0;
 
@@ -1234,6 +1262,7 @@ namespace Rococo::Animatrix
 	[[nodiscard]] IFighterAI* CreateFighterAI(const FighterAISettings& settings);
 
 	[[nodiscard]] cstr FootworkSetName(EFootworkSet set);
+	[[nodiscard]] cstr DummyModeName(EDummyMode mode);
 	[[nodiscard]] cstr FighterMoveName(EFighterMove move);
 
 	// ---- animatrix.weapons.selftest.cpp ----
@@ -1351,7 +1380,10 @@ namespace Rococo::Animatrix
 		ToggleWeaponVolumes, // Shows her body capsules, the weapon's and the contacts of the solver
 		WeaponViewReset, // The Weapons camera back to the arena's
 		ToggleWeaponAI,  // The AI mode of the Weapons mode: boxer's footwork, bobs and weaves, and the physics of her arms
-		ToggleDummyMotion // The attack dummy bobs up and down and turns, or stands still
+		ToggleDummyMotion, // The attack dummy bobs up and down and turns, or stands still
+		DummyModeNone,     // The three way Dummy toggle: she fights nothing,
+		DummyModeDummy,    // the attack dummy,
+		DummyModeOpponent  // or an opponent, a second doll
 	};
 
 	// The values the panel's sliders set

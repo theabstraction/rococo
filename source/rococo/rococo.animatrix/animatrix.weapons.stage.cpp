@@ -32,6 +32,9 @@ namespace
 	cstr const WEAPON_MESH = "animatrix.weapons.weapon";
 	cstr const VOLUMES_MESH = "animatrix.weapons.volumes";
 	cstr const DUMMY_MESH = "animatrix.weapons.dummy";
+	cstr const OPPONENT_WEAPON_MESH = "animatrix.weapons.opponent.weapon";   // The opponent's own, as its weapon slides through its hands apart from hers
+	cstr const OPPONENT_VOLUMES_MESH = "animatrix.weapons.opponent.volumes";
+	constexpr uint32 OPPONENT_SEED_OFFSET = 7919; // The opponent's random choices are seeded apart from hers, so the two do not move in step
 
 	constexpr float GRIP_SLIDE_RELEASE_SECONDS = 0.15f; // The time constant of a staff's solver slide easing back when less is needed
 	constexpr float GUARD_BLEND_SECONDS = 0.12f;   // The time constant of the weapon and the stance easing to a new guard, about a third of the time to settle
@@ -330,6 +333,18 @@ namespace
 		float targetDistance = 0;
 		Vec3 aimShift{ 0, 0, 0 };
 
+		// What she fights (EDummyMode), and the Opponent mode's second fighter: a stage of this class in the opponent's role, that has no scene of its own. Its doll and weapon are drawn in the scene of
+		// the stage that made it, its host. Each fighter thinks in her own facing space, standing at its origin and facing +x; placement maps that to the world, and her target is seen in it through targetView
+		WeaponStage* host = nullptr;          // The stage whose opponent this is, or null for the stage the app made
+		EDummyMode dummyMode = EDummyMode::Dummy;
+		bool hasDummyModeSet = false;         // Set by the panel, kept when the scene is built again. Else the weapons file's
+		Matrix4x4 placement = Matrix4x4::Identity();
+		AutoFree<Combat::IDollTargetBody> dollTarget;   // Her own spots on her posed bones, for the other fighter
+		AutoFree<Combat::ITargetBodyView> targetView;   // What she attacks and looks at, in her facing space
+		cstr weaponMesh = WEAPON_MESH;
+		cstr volumesMesh = VOLUMES_MESH;
+		AutoFree<WeaponStage> opponent;
+
 		// Her eyes and head: the eye bones of the skeleton that has them, -2 for none, -1 the Body's, else the follower's, and the eased turn of each eye from its head's forward
 		int32 eyeFollower = -2;
 		int32 eyeBones[2] = { -1, -1 };
@@ -368,8 +383,16 @@ namespace
 		Vec3 cameraTarget{ 0, 0, 1 };
 
 	public:
-		WeaponStage(Platform& _platform) : platform(_platform)
+		WeaponStage(Platform& _platform, WeaponStage* _host = nullptr) : platform(_platform), host(_host)
 		{
+			dollTarget = Combat::CreateDollTargetBody();
+			targetView = Combat::CreateTargetBodyView();
+			if (host)
+			{
+				weaponMesh = OPPONENT_WEAPON_MESH;
+				volumesMesh = OPPONENT_VOLUMES_MESH;
+				isAIMode = true; // The opponent always fights
+			}
 		}
 
 		~WeaponStage()
@@ -439,6 +462,8 @@ namespace
 
 		void DestroyEntities()
 		{
+			if (targetView) targetView->SetBody(nullptr, Matrix4x4::Identity());
+			opponent = nullptr; // Its bodies go with it
 			Deprecate(bodyId);
 			for (int32 i = 0; i < followerEntityCount; i++)
 			{
@@ -563,7 +588,7 @@ namespace
 		{
 			auto& mb = platform.graphics.meshes;
 			auto& rod = platform.tesselators.rod;
-			mb.Begin(to_fstring(WEAPON_MESH));
+			mb.Begin(to_fstring(weaponMesh));
 
 			auto* weapon = HeldWeapon();
 			if (weapon)
@@ -632,7 +657,7 @@ namespace
 		{
 			auto& mb = platform.graphics.meshes;
 			auto& rod = platform.tesselators.rod;
-			mb.Begin(to_fstring(VOLUMES_MESH));
+			mb.Begin(to_fstring(volumesMesh));
 			for (int32 i = 0; i < capsuleCount; i++)
 			{
 				auto& c = capsules[i];
@@ -704,7 +729,8 @@ namespace
 		void CreateDummy()
 		{
 			dummy = nullptr;
-			if (!Weapons().dummy.isShown) return;
+			Deprecate(dummyId);
+			if (host || dummyMode != EDummyMode::Dummy) return;
 			dummy = CreateAttackDummy(Weapons().dummy);
 			if (dummyDistance >= 0) dummy->SetDistance(dummyDistance);
 			if (hasDummyMotionSet) dummy->SetMoving(isDummyMoving);
@@ -842,6 +868,7 @@ namespace
 
 				rig = IK::CreateDollRig(bones);
 				ConfigureRig(bones);
+				BindTargetSpots(bones);
 				hasDoll = true;
 			}
 			catch (IException& ex)
@@ -858,6 +885,178 @@ namespace
 				followerEntityCount = 0;
 				rig = nullptr;
 				hasDoll = false;
+			}
+		}
+
+		// Her vulnerable spots on her bones, from the (TargetSpot ...) of the doll file, for the other fighter of the Opponent mode. A spot on a bone she lacks is left out, and reported
+		void BindTargetSpots(ArrayInternal<Geometry::Bone> bones)
+		{
+			auto& doll = config.doll;
+			Combat::DollSpotBinding bindings[MAX_TARGET_SPOTS];
+			int32 count = 0;
+			for (int32 i = 0; i < doll.targetSpotCount && i < MAX_TARGET_SPOTS; i++)
+			{
+				auto& s = doll.targetSpots[i];
+				bool hasTo = s.to.length() > 0;
+				int32 bone = FindBoneIndex(bones, s.bone.c_str());
+				int32 to = hasTo ? FindBoneIndex(bones, s.to.c_str()) : -1;
+				if (bone < 0 || (hasTo && to < 0))
+				{
+					if (error.length() == 0)
+					{
+						char msg[256];
+						SafeFormat(msg, "(TargetSpot (Spot %s)): the doll has no bone %s", Combat::VulnerableSpotName(s.spot), bone < 0 ? s.bone.c_str() : s.to.c_str());
+						error = msg;
+					}
+					continue;
+				}
+
+				auto& b = bindings[count++];
+				b.spot = s.spot;
+				b.bone = IK::BoneIndex{ bone };
+				b.toBone = IK::BoneIndex{ to };
+				b.along = s.along;
+				b.offset = s.offset;
+				b.radius = s.radius;
+				b.weight = s.weight;
+			}
+			dollTarget->SetSpots(bindings, count);
+		}
+
+		// ---- Her target, and where the fighters stand ----
+
+		// What she attacks and looks at, in her facing space: the dummy, the opponent's doll, or, for the opponent, its host's. Null for none
+		const Combat::ITargetBody* Target() const
+		{
+			const Combat::ITargetBodyView* view = targetView;
+			return view && view->Body() ? view : nullptr;
+		}
+
+		// Her target seen from her facing space, this frame
+		void UpdateTargetView()
+		{
+			const Combat::ITargetBody* body = nullptr;
+			if (host)
+			{
+				if (host->hasDoll) body = host->dollTarget;
+			}
+			else if (dummy)
+			{
+				body = dummy;
+			}
+			else if (opponent && opponent->hasDoll)
+			{
+				body = opponent->dollTarget;
+			}
+			targetView->SetBody(body, InvertMatrix(placement));
+		}
+
+		// Her base on the floor, between her feet, in the world: her travel along her facing from where she was placed
+		Vec3 BaseInWorld() const
+		{
+			float travel = footwork && IsAIOn() ? footwork->Travel() : 0.0f;
+			return TransformPosition(placement, Vec3{ travel, 0, 0 });
+		}
+
+		// How far ahead of the origin of her facing space her target stands: the dummy's post, or the other fighter's base. False if she has none
+		bool TryGetTargetPost(OUT float& ahead) const
+		{
+			Vec3 post{ 0, 0, 0 };
+			if (host) post = host->BaseInWorld();
+			else if (dummy) post = dummy->Frame().GetPosition();
+			else if (opponent) post = opponent->BaseInWorld();
+			else return false;
+			ahead = TransformPosition(InvertMatrix(placement), post).x;
+			return true;
+		}
+
+		// How far apart the two fighters of the Opponent mode start, metres: the dummy's distance
+		float OpponentDistance() const
+		{
+			auto& s = Weapons().dummy;
+			float d = dummyDistance >= 0 ? dummyDistance : s.distance;
+			return clamp(d, s.minDistance, max(s.minDistance, s.maxDistance));
+		}
+
+		// Alone, or before the dummy, she stands at the middle of the floor facing +x. In the Opponent mode the two start the distance apart, either side of the middle, facing each other
+		void PlaceFighters()
+		{
+			if (host) return;
+			if (dummyMode != EDummyMode::Opponent)
+			{
+				placement = Matrix4x4::Identity();
+				return;
+			}
+
+			float half = 0.5f * OpponentDistance();
+			placement = Maths::GetHeadingMatrix(Vec3{ 1, 0, 0 }, Degrees{ 0 }, Vec3{ -half, 0, 0 });
+			if (opponent) opponent->placement = Maths::GetHeadingMatrix(Vec3{ 1, 0, 0 }, Degrees{ 180.0f }, Vec3{ half, 0, 0 });
+		}
+
+		// The second fighter of the Opponent mode: a stage of this class in the opponent's role, with her doll and weapon, its AI always on and its random choices seeded apart from hers.
+		// It is made after her doll, whose model it shares, and placed facing her before it is activated, so it settles into its stance where it stands
+		void CreateOpponent()
+		{
+			opponent = nullptr;
+			if (!hasDoll) return;
+
+			auto* o = new WeaponStage(platform, this);
+			opponent = o;
+			o->config = config;
+			auto& ws = o->config.weapons;
+			if (ws.fighter.seed != 0) ws.fighter.seed += OPPONENT_SEED_OFFSET;
+			ws.gaze.seed += OPPONENT_SEED_OFFSET;
+			ws.exchange.seed += OPPONENT_SEED_OFFSET;
+			o->weaponIndex = weaponIndex;
+			o->swingSpeed = swingSpeed;
+			o->showVolumes = showVolumes;
+			o->aggression = exchange ? exchange->Aggression() : aggression;
+			o->EnsureFighter();
+			PlaceFighters();
+			o->Activate();
+
+			if (error.length() == 0)
+			{
+				if (o->error.length() > 0)
+				{
+					char msg[1024];
+					SafeFormat(msg, "Opponent: %s", o->error.c_str());
+					error = msg;
+				}
+				else if (config.doll.targetSpotCount == 0)
+				{
+					error = "The doll file has no (TargetSpot ...) directives, so neither fighter has anything of the other to aim at";
+				}
+			}
+		}
+
+		// Her bodies in the scene: the doll, the weapon and, when shown, the volumes
+		void AddFighterBodies()
+		{
+			auto& sb = platform.graphics.scene.Builder();
+			if (hasDoll)
+			{
+				sb.AddDynamicObject(bodyId);
+				for (int32 i = 0; i < followerEntityCount; i++)
+				{
+					sb.AddDynamicObject(followerIds[i]);
+				}
+			}
+			if (weaponId && Weapon()) sb.AddDynamicObject(weaponId);
+			if (showVolumes && volumesId) sb.AddDynamicObject(volumesId);
+		}
+
+		// One frame of her, the stage's own fighter or its opponent: her eyes pick a spot of her target, the AI decides, the footwork moves and she is posed
+		void StepFighter(float dt)
+		{
+			UpdateTargetView();
+			auto* target = Target();
+			// Every interval her eyes pick a spot, perhaps the same, perhaps the one she attacks, and hold on its live position
+			if (target && gaze) gazeSpot = gaze->Advance(dt, *target, isAttacking ? attackSpot : Combat::TargetSpotIndex::Invalid());
+			if (hasDoll)
+			{
+				AdvanceFighter(dt);
+				PoseAt(dt);
 			}
 		}
 
@@ -911,9 +1110,10 @@ namespace
 		// The live position of the spot her eyes are on: the spot, not where it was, so the eyes keep their lock as the dummy bobs and turns
 		bool TryGetGazePoint(Vec3& point) const
 		{
-			if (!dummy || !gazeSpot) return false;
+			auto* target = Target();
+			if (!target || !gazeSpot) return false;
 			Combat::VulnerableSpot spot;
-			if (!dummy->TryGetSpot(gazeSpot, OUT spot)) return false;
+			if (!target->TryGetSpot(gazeSpot, OUT spot)) return false;
 			point = spot.worldPosition;
 			return true;
 		}
@@ -1098,16 +1298,8 @@ namespace
 			auto& sb = platform.graphics.scene.Builder();
 			sb.Clear();
 			if (floorId) sb.AddStatics(floorId);
-			if (hasDoll)
-			{
-				sb.AddDynamicObject(bodyId);
-				for (int32 i = 0; i < followerEntityCount; i++)
-				{
-					sb.AddDynamicObject(followerIds[i]);
-				}
-			}
-			if (weaponId && Weapon()) sb.AddDynamicObject(weaponId);
-			if (showVolumes && volumesId) sb.AddDynamicObject(volumesId);
+			AddFighterBodies();
+			if (opponent) opponent->AddFighterBodies();
 			if (dummy && dummyId) sb.AddDynamicObject(dummyId);
 		}
 
@@ -1153,7 +1345,7 @@ namespace
 		{
 			auto& li = config.lighting;
 			auto& sb = platform.graphics.scene.Builder();
-			Vec3 chest{ 0, 0, CHEST_HEIGHT };
+			Vec3 chest = opponent ? Vec3{ cameraTarget.x, cameraTarget.y, CHEST_HEIGHT } : Vec3{ 0, 0, CHEST_HEIGHT }; // Between the two fighters of the Opponent mode
 
 			LightSpec key;
 			key.position = PlaceLight(chest, li.keyAzimuth, li.keyElevation, 4.5f);
@@ -1210,9 +1402,18 @@ namespace
 			auto& arena = Weapons().arena;
 			float dummyAt = dummy ? dummy->Distance() : 0.0f;
 			cameraTarget = Vec3{ 0.45f * dummyAt, 0, arena.cameraHeight }; // Between her and the dummy, so both are in view
+			float spread = dummyAt;
+			if (opponent)
+			{
+				// Between the two fighters as they move, and back as far as they are apart, so both stay in view
+				Vec3 a = BaseInWorld();
+				Vec3 b = opponent->BaseInWorld();
+				cameraTarget = Vec3{ 0.5f * (a.x + b.x), 0.5f * (a.y + b.y), arena.cameraHeight };
+				spread = Length(Vec3{ b.x - a.x, b.y - a.y, 0 });
+			}
 			Radians yaw = Degrees{ arena.cameraYaw.degrees + viewYaw.degrees };
 			Radians pitch = Degrees{ clamp(arena.cameraPitch.degrees + viewPitch.degrees, -10.0f, 85.0f) };
-			float d = max(0.3f, (arena.cameraDistance + 0.35f * dummyAt) * viewZoom);
+			float d = max(0.3f, (arena.cameraDistance + 0.35f * spread) * viewZoom);
 			cameraEye = cameraTarget + Vec3{ d * Cos(pitch) * Cos(yaw), d * Cos(pitch) * Sin(yaw), d * Sin(pitch) };
 
 			// Camera space: x right, y up, looking down -z. The camera's orientation is the rotation whose columns are those axes in world space
@@ -2010,13 +2211,14 @@ namespace
 		// from which the entry follows. Her eyes stay locked on the spot until the attack is over. False if there is nothing to attack with
 		bool TryStartAttack(int32 candidate)
 		{
-			if (!dummy || !approach || profileCount <= 0) return false;
+			auto* target = Target();
+			if (!target || !approach || profileCount <= 0) return false;
 			Combat::VulnerableSpot spot;
 			attackSpot = gazeSpot;
-			if (!dummy->TryGetSpot(attackSpot, OUT spot))
+			if (!target->TryGetSpot(attackSpot, OUT spot))
 			{
-				attackSpot = Combat::PickSpot(*dummy, Random::NextFloat(attackRng, 0.0f, 1.0f), Combat::AnySpots());
-				if (!dummy->TryGetSpot(attackSpot, OUT spot))
+				attackSpot = Combat::PickSpot(*target, Random::NextFloat(attackRng, 0.0f, 1.0f), Combat::AnySpots());
+				if (!target->TryGetSpot(attackSpot, OUT spot))
 				{
 					attackSpot = Combat::TargetSpotIndex::Invalid();
 					return false;
@@ -2087,7 +2289,8 @@ namespace
 		void AdvanceAttack(float dt)
 		{
 			Combat::VulnerableSpot spot;
-			if (!dummy || !dummy->TryGetSpot(attackSpot, OUT spot) || attackProfile < 0)
+			auto* target = Target();
+			if (!target || !target->TryGetSpot(attackSpot, OUT spot) || attackProfile < 0)
 			{
 				EndAttack();
 				return;
@@ -2152,9 +2355,10 @@ namespace
 		void AdvanceWithdrawal(float dt)
 		{
 			Combat::VulnerableSpot spot;
-			Combat::TargetSpotIndex chest = dummy ? Combat::FindSpot(*dummy, Combat::EVulnerableSpot::Chest) : Combat::TargetSpotIndex::Invalid();
+			auto* target = Target();
+			Combat::TargetSpotIndex chest = target ? Combat::FindSpot(*target, Combat::EVulnerableSpot::Chest) : Combat::TargetSpotIndex::Invalid();
 			float travel = footwork->Travel();
-			float distance = dummy && dummy->TryGetSpot(chest, OUT spot) ? spot.worldPosition.x - travel : 0.0f;
+			float distance = target && target->TryGetSpot(chest, OUT spot) ? spot.worldPosition.x - travel : 0.0f;
 
 			bool isSettled = !footwork->IsBusy() && !isSwinging;
 			float behind = -Weapons().footwork.maxTravel;
@@ -2188,12 +2392,14 @@ namespace
 				return;
 			}
 
-			// She may close on the dummy up to her stand off, and go back as far as the floor allows
+			// She may close on the dummy, or the other fighter where it is now, up to her stand off, and go back as far as the floor allows
 			float maxTravel = Weapons().footwork.maxTravel;
-			float ahead = dummy ? max(0.0f, dummy->Distance() - Weapons().attack.minStandOff) : maxTravel;
+			float post = 0;
+			float ahead = TryGetTargetPost(OUT post) ? max(0.0f, post - Weapons().attack.minStandOff) : maxTravel;
 			footwork->SetTravelLimits(-maxTravel, ahead);
+			bool hasTarget = Target() != nullptr;
 
-			if (exchange && dummy)
+			if (exchange && hasTarget)
 			{
 				if (isWithdrawing || exchange->Phase() == Combat::EExchangePhase::Withdrawing)
 				{
@@ -2225,7 +2431,7 @@ namespace
 				sense.guardChoices = guardCount;
 				FighterDecision decision = fighter->Think(dt, sense);
 
-				bool usesExchange = exchange && dummy && profileCount > 0;
+				bool usesExchange = exchange && hasTarget && profileCount > 0;
 				if (usesExchange && exchangeCommand.mayStartAttack && !footwork->IsBusy() && !isSwinging)
 				{
 					// The wait is over, or a follow up of the sequence is due: the attack goes for the spot she looks at, the fighter's swing as the candidate
@@ -2678,13 +2884,15 @@ namespace
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
 			if (skeleton) skeleton->MarkPaletteStale();
 
+			// She is posed in her facing space; her placement puts her bodies in the world
+			Matrix4x4 bodyToWorld = placement * model;
 			auto body = API::ForIBodyComponent::Get(bodyId);
-			if (body) body->SetModelMatrix(model);
+			if (body) body->SetModelMatrix(bodyToWorld);
 
 			for (int32 i = 0; i < followerEntityCount; i++)
 			{
 				auto follower = API::ForIBodyComponent::Get(followerIds[i]);
-				if (follower) follower->SetModelMatrix(model);
+				if (follower) follower->SetModelMatrix(bodyToWorld);
 				auto followerSkeleton = API::ForISkeletonComponent::Get(followerIds[i]);
 				auto* followerPose = followerSkeleton ? followerSkeleton->DollPose() : nullptr;
 				if (followerPose && !followerMaps[i].empty())
@@ -2721,9 +2929,17 @@ namespace
 			}
 
 			auto weaponBody = API::ForIBodyComponent::Get(weaponId);
-			if (weaponBody) weaponBody->SetModelMatrix(weaponFrame);
+			if (weaponBody) weaponBody->SetModelMatrix(placement * weaponFrame);
 
-			if (showVolumes) BuildVolumesMesh();
+			if (showVolumes)
+			{
+				BuildVolumesMesh();
+				auto volumesBody = API::ForIBodyComponent::Get(volumesId);
+				if (volumesBody) volumesBody->SetModelMatrix(placement);
+			}
+
+			// Her spots where she now stands, for the other fighter
+			dollTarget->Update(*pose, bodyToWorld);
 		}
 
 		void ResetToStance()
@@ -2786,8 +3002,11 @@ namespace
 				error = "The weapons file defines no (Weapon ...)";
 			}
 
-			BuildFloorMesh();
-			floorId = CreateBody(Matrix4x4::Identity(), FLOOR_MESH);
+			if (!host)
+			{
+				BuildFloorMesh();
+				floorId = CreateBody(Matrix4x4::Identity(), FLOOR_MESH);
+			}
 
 			int32 keep = weaponIndex >= 0 ? weaponIndex : 0;
 			int32 keepGuard = guardChoice;
@@ -2795,16 +3014,18 @@ namespace
 			ChooseWeapon(keep);
 			if (keepGuard >= 0 && keepGuard < guardCount) guardChoice = keepGuard;
 			if (keepSwing >= 0 && keepSwing < swingCount) swingChoice = keepSwing;
-			weaponId = CreateBody(Matrix4x4::Identity(), WEAPON_MESH);
-			platform.graphics.meshes.SetShadowCasting(to_fstring(WEAPON_MESH), true);
+			weaponId = CreateBody(Matrix4x4::Identity(), weaponMesh);
+			platform.graphics.meshes.SetShadowCasting(to_fstring(weaponMesh), true);
 
 			capsuleCount = 0;
 			solve = WeaponSolveResult();
 			BuildVolumesMesh();
-			volumesId = CreateBody(Matrix4x4::Identity(), VOLUMES_MESH);
-			platform.graphics.meshes.SetShadowCasting(to_fstring(VOLUMES_MESH), false);
+			volumesId = CreateBody(placement, volumesMesh);
+			platform.graphics.meshes.SetShadowCasting(to_fstring(volumesMesh), false);
 
+			if (!host && !hasDummyModeSet) dummyMode = Weapons().dummy.mode;
 			CreateDummy();
+			PlaceFighters();
 			gaze = Combat::CreateGazeScheduler(Weapons().gaze);
 			approach = Combat::CreateCombatApproach(Weapons().attack.balance);
 			exchange = Combat::CreateCombatExchange(Weapons().exchange);
@@ -2825,9 +3046,14 @@ namespace
 
 			ApplyTransparency();
 			ResetToStance();
-			RebuildSceneList();
-			UpdateCamera();
-			SetLights();
+			if (!host)
+			{
+				if (dummyMode == EDummyMode::Opponent) CreateOpponent();
+				UpdateTargetView();
+				RebuildSceneList();
+				UpdateCamera();
+				SetLights();
+			}
 		}
 
 		void Deactivate() override
@@ -2850,14 +3076,9 @@ namespace
 				dummy->Advance(realDt);
 				auto dummyBody = API::ForIBodyComponent::Get(dummyId);
 				if (dummyBody) dummyBody->SetModelMatrix(dummy->Frame());
-				// Every interval her eyes pick a spot, perhaps the same, perhaps the one she attacks, and hold on its live position
-				if (gaze) gazeSpot = gaze->Advance(realDt, *dummy, isAttacking ? attackSpot : Combat::TargetSpotIndex::Invalid());
 			}
-			if (hasDoll)
-			{
-				AdvanceFighter(realDt);
-				PoseAt(realDt);
-			}
+			StepFighter(realDt);
+			if (opponent) opponent->StepFighter(realDt);
 			UpdateCamera();
 			UpdateLights();
 		}
@@ -2867,6 +3088,11 @@ namespace
 			if (Weapons().weaponCount == 0) return;
 			ChooseWeapon(weaponIndex + delta);
 			isSnapped = false;
+			if (opponent)
+			{
+				opponent->ChooseWeapon(weaponIndex); // The two fight with the same weapon
+				opponent->isSnapped = false;
+			}
 		}
 
 		void CycleGuard(int32 delta) override
@@ -2897,6 +3123,7 @@ namespace
 		void SetSwingSpeed(float speed) override
 		{
 			swingSpeed = clamp(speed, 0.1f, 2.0f);
+			if (opponent) opponent->SetSwingSpeed(swingSpeed);
 		}
 
 		void SetShowVolumes(bool isShown) override
@@ -2907,8 +3134,9 @@ namespace
 			{
 				if (showVolumes) BuildVolumesMesh();
 				ApplyTransparency();
-				RebuildSceneList();
 			}
+			if (opponent) opponent->SetShowVolumes(isShown);
+			if (isActive && !host) RebuildSceneList();
 		}
 
 		void SetAIMode(bool isOn) override
@@ -2926,12 +3154,35 @@ namespace
 			auto& s = Weapons().dummy;
 			dummyDistance = clamp(metres, s.minDistance, max(s.minDistance, s.maxDistance));
 			if (dummy) dummy->SetDistance(dummyDistance);
+			if (opponent) PlaceFighters(); // Both move apart or together about the middle, each keeping its travel
+		}
+
+		void SetDummyMode(EDummyMode mode) override
+		{
+			if (host || (int32)mode < 0 || mode >= EDummyMode::Count) return;
+			bool isChange = mode != dummyMode || !hasDummyModeSet;
+			dummyMode = mode;
+			hasDummyModeSet = true;
+			if (mode == EDummyMode::Opponent && !isAIMode)
+			{
+				// Two dolls that fight each other: her AI goes on with the opponent's, so they fight at once. The panel's AI turns hers off again
+				isAIMode = true;
+				EnsureFighter();
+			}
+
+			if (isChange && isActive)
+			{
+				// The scene is made again with her new target, or none: her stance, the AI's exchange, the dummy and the opponent start afresh
+				Deactivate();
+				Activate();
+			}
 		}
 
 		void SetAggression(float value) override
 		{
 			aggression = clamp(value, 0.0f, 1.0f);
 			if (exchange) exchange->SetAggression(aggression);
+			if (opponent) opponent->SetAggression(aggression);
 		}
 
 		void SetDummyMoving(bool isMoving) override
@@ -3004,12 +3255,14 @@ namespace
 			t.balanceShift = Length(balanceShift);
 			t.substeps = substeps;
 			t.isMuscleLimited = isMuscleLimited;
-			t.hasDummy = static_cast<bool>(dummy);
+			auto* target = Target();
+			t.hasDummy = target != nullptr;
+			t.dummyMode = hasDummyModeSet || isActive ? dummyMode : Weapons().dummy.mode;
 			t.dummyDistance = dummy ? dummy->Distance() : (dummyDistance >= 0 ? dummyDistance : Weapons().dummy.distance);
-			t.isDummyMoving = dummy ? dummy->IsMoving() : false;
+			t.isDummyMoving = dummy ? dummy->IsMoving() : (hasDummyMotionSet ? isDummyMoving : Weapons().dummy.isMoving);
 			Combat::VulnerableSpot spot;
-			t.attackSpot = dummy && isAttacking && dummy->TryGetSpot(attackSpot, OUT spot) ? Combat::VulnerableSpotName(spot.spot) : "";
-			t.gazeSpot = dummy && dummy->TryGetSpot(gazeSpot, OUT spot) ? Combat::VulnerableSpotName(spot.spot) : "";
+			t.attackSpot = target && isAttacking && target->TryGetSpot(attackSpot, OUT spot) ? Combat::VulnerableSpotName(spot.spot) : "";
+			t.gazeSpot = target && target->TryGetSpot(gazeSpot, OUT spot) ? Combat::VulnerableSpotName(spot.spot) : "";
 			t.gazePicks = gaze ? gaze->Picks() : 0;
 			t.entry = attackEntry;
 			t.approach = approachPhase;
@@ -3020,11 +3273,11 @@ namespace
 			t.attacksInSequence = exchange ? exchange->AttacksInSequence() : 0;
 			t.sequenceLength = exchange ? exchange->SequenceLength() : 0;
 			t.targetDistance = targetDistance;
-			if (!isAttacking && dummy)
+			if (!isAttacking && target)
 			{
-				Combat::TargetSpotIndex chest = Combat::FindSpot(*dummy, Combat::EVulnerableSpot::Chest);
+				Combat::TargetSpotIndex chest = Combat::FindSpot(*target, Combat::EVulnerableSpot::Chest);
 				float travel = footwork && IsAIOn() ? footwork->Travel() : 0.0f;
-				t.targetDistance = dummy->TryGetSpot(chest, OUT spot) ? spot.worldPosition.x - travel : 0.0f;
+				t.targetDistance = target->TryGetSpot(chest, OUT spot) ? spot.worldPosition.x - travel : 0.0f;
 			}
 			t.chargeSpeed = footwork && IsAIOn() ? footwork->Speed() : 0.0f;
 		}
