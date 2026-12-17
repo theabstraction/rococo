@@ -67,6 +67,7 @@ namespace Rococo::Dolls::Ragdoll
 		float restingSpeed = 0.03f;
 		float linearDamping = 0.15f;   // Per second, of the motion of the whole body
 		float relativeDamping = 2.5f;  // Per second, of the motion of its parts relative to the whole, its turning and flailing
+		float headDamping = 16.0f;     // Per second, of the motion of the head chain, its tip and the top of the spine relative to one another, so the head slumps with her chest rather than whipping and lolling about
 		float maxSpeed = 7.0f;         // No particle moves faster, metres a second: faster than a fall from her height, so it only stops constraints that fight from flinging her
 		float sleepSpeed = 0.04f;      // The ragdoll sleeps once no particle has moved faster than this for sleepSeconds
 		float sleepSeconds = 0.6f;

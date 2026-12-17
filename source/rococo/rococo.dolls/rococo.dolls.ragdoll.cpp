@@ -130,6 +130,7 @@ namespace Rococo::Dolls::Ragdoll
 			std::vector<ParticleSeparation> separations;
 			std::vector<Limit> limits;
 			std::vector<int32> particleCluster; // The cluster of each particle, -1 for none or more than one
+			std::vector<int32> headGroup;       // The particles of the head chain, its tip and the top of the spine it hangs from, damped together by settings.headDamping
 			Matrix4x4 modelToWorld = Matrix4x4::Identity();
 			Vec3 modelForward{ 1, 0, 0 };
 			bool isRunning = false;
@@ -292,6 +293,17 @@ namespace Rococo::Dolls::Ragdoll
 				for (auto& node : nodes)
 				{
 					node.end = node.onlyChild >= 0 ? node.onlyChild : node.tip;
+				}
+
+				// The head and neck with the top of the spine they hang from, damped as one so the head goes with her chest
+				headGroup.clear();
+				for (int32 i = 0; i < nodeCount; i++)
+				{
+					auto& node = nodes[i];
+					if (node.role != ERole::Head) continue;
+					headGroup.push_back(i);
+					if (node.tip >= 0) headGroup.push_back(node.tip);
+					if (node.parent >= 0 && nodes[node.parent].role != ERole::Head) headGroup.push_back(node.parent);
 				}
 
 				// The rigid clusters, where the body branches: the bone, its parent, its children, and the bones out to the roots of the limbs that hang from it
@@ -808,6 +820,7 @@ namespace Rococo::Dolls::Ragdoll
 					}
 					Maths::Physics::ApplyParticleFloorFriction(p, count, floor, h);
 					Maths::Physics::DampParticleMotion(p, count, settings.linearDamping, settings.relativeDamping, h);
+					Maths::Physics::DampParticleGroupMotion(p, count, headGroup.data(), (int32)headGroup.size(), settings.headDamping, h);
 					Maths::Physics::ClampParticleSpeeds(p, count, settings.maxSpeed, h);
 					UpdateFrames();
 					fastest = max(fastest, Maths::Physics::GetMaxParticleSpeed(p, count, h));

@@ -19,6 +19,11 @@ namespace Rococo::Strings
 	struct StringBuilder;
 }
 
+namespace Rococo::Dolls::Skinning
+{
+	DECLARE_ROCOCO_INTERFACE ISkeletonPose;
+}
+
 namespace Rococo::Face
 {
 	// A vertex of a LOD of the face, its index in the vertex array of the LOD in the doll file
@@ -216,6 +221,32 @@ namespace Rococo::Face
 
 	// Makes an editable face from the sub model, all of whose LODs it copies. Throws if LOD0 has no triangles
 	[[nodiscard]] ROCOCO_FACE_API IFaceSculptSupervisor* CreateFaceSculpt(const Dolls::Geometry::ISubModel& face);
+
+	// ---- Expressions of a posed face: its bones moved on its skeleton pose, for a face that is skinned on the GPU rather than sculpted. Nothing here knows a bone name ----
+
+	// A node of the face (a FaceNodeSpec, (FaceNode ...) in the animatrix's doll file) as a bone of the skeleton pose of the face: the one direction it moves its bone and how far
+	struct FacePoseNode
+	{
+		int32 bone = -1;          // The bone in the skeleton pose of the face. Out of range bones are skipped
+		Vec3 axis{ 0, 0, 1 };     // The doll's model space. Normalized by MakeAnguished; a zero axis is skipped
+		float minOffset = 0;      // Metres, minOffset <= 0 <= maxOffset
+		float maxOffset = 0;
+	};
+
+	// How MakeAnguished slackens a face. Each node moves to one side of its rest, chosen by the seed, by a fraction of its range on that side, never further than maxOffset
+	struct FaceAnguish
+	{
+		uint32 seed = 0;            // The same seed gives the same face, so it can be put on again each frame without changing
+		float minFraction = 0.25f;  // Of the node's range on the side chosen
+		float maxFraction = 0.55f;
+		float maxOffset = 0.003f;   // Metres. A few millimetres slackens lips, brow and chin without tearing the skin
+		float weight = 1.0f;        // 0 to 1 of the offsets, to ease the face in
+	};
+
+	// The anguished, slack face of the dead: each node's bone, and with it its descendants and the vertices weighted to them, moved along the node's axis by an offset the seed rolls, as described by FaceAnguish.
+	// The moves are put on the IK corrections of the bones in their own space, after the corrections there, so call it each frame after the pose is set (after IK::FollowLeaderPose for a follower)
+	// and the next ClearIKCorrections of the pose takes the face back to life. Nodes are taken in order, so a node below another moves with it as well. Returns the number of nodes moved
+	ROCOCO_FACE_API int32 MakeAnguished(Dolls::Skinning::ISkeletonPose& facePose, const FacePoseNode* nodes, int32 nodeCount, const FaceAnguish& anguish);
 
 	// The extension of makeover files, ".doll.s"
 	[[nodiscard]] ROCOCO_FACE_API cstr GetMakeoverExtension();

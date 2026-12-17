@@ -1223,11 +1223,70 @@ namespace
 	};
 }
 
+namespace
+{
+	// A hash of the seed and an index to [0, 1), so the same seed rolls the same face (splitmix32)
+	float HashToUnit(uint32 seed, uint32 index)
+	{
+		uint32 x = seed + 0x9E3779B9u * (index + 1);
+		x ^= x >> 16;
+		x *= 0x85EBCA6Bu;
+		x ^= x >> 13;
+		x *= 0xC2B2AE35u;
+		x ^= x >> 16;
+		return (float)(x >> 8) * (1.0f / 16777216.0f);
+	}
+}
+
 namespace Rococo::Face
 {
 	ROCOCO_FACE_API IFaceSculptSupervisor* CreateFaceSculpt(const ISubModel& face)
 	{
 		return new FaceSculpt(face);
+	}
+
+	ROCOCO_FACE_API int32 MakeAnguished(Dolls::Skinning::ISkeletonPose& facePose, const FacePoseNode* nodes, int32 nodeCount, const FaceAnguish& anguish)
+	{
+		if (nodes == nullptr || nodeCount <= 0) return 0;
+
+		float weight = Maths::ClampRange(anguish.weight, 0.0f, 1.0f);
+		float minFraction = Maths::ClampRange(anguish.minFraction, 0.0f, 1.0f);
+		float maxFraction = Maths::ClampRange(anguish.maxFraction, minFraction, 1.0f);
+		float maxOffset = anguish.maxOffset > 0 ? anguish.maxOffset : 0.0f;
+		if (weight <= 0 || maxOffset <= 0) return 0;
+
+		int32 boneCount = facePose.BoneCount();
+		int32 moved = 0;
+		for (int32 i = 0; i < nodeCount; i++)
+		{
+			const FacePoseNode& node = nodes[i];
+			if (node.bone < 0 || node.bone >= boneCount) continue;
+
+			Vec3 axis = NormalizeOr(node.axis, Vec3{ 0, 0, 0 });
+			if (LengthSq(axis) == 0) continue;
+
+			// The side and how far, each from its own roll of the seed. A node with no range on the side rolled takes the other
+			float side = HashToUnit(anguish.seed, 2 * (uint32)i);
+			float fraction = minFraction + (maxFraction - minFraction) * HashToUnit(anguish.seed, 2 * (uint32)i + 1);
+			float upper = max(node.maxOffset, 0.0f);
+			float lower = min(node.minOffset, 0.0f);
+			bool isUp = side >= 0.5f ? upper > 0 : !(lower < 0);
+			float offset = (isUp ? upper : lower) * fraction;
+			offset = Maths::ClampRange(offset, -maxOffset, maxOffset) * weight;
+			if (offset == 0) continue;
+
+			// The move in the bone's own space: world * correction' = world * translate(local), so the bone moves by axis * offset in model space whatever its turn and scale
+			Matrix4x4 world = facePose.GetBoneWorld(node.bone);
+			if (!(fabsf(Determinant(world)) > 1.0e-12f)) continue;
+			Vec3 local = TransformDirection(InvertMatrix(world), axis * offset);
+
+			Matrix4x4 correction = Matrix4x4::Identity();
+			if (!facePose.TryGetIKCorrection(node.bone, OUT correction)) correction = Matrix4x4::Identity();
+			facePose.SetIKCorrection(node.bone, correction * Matrix4x4::Translate(local));
+			moved++;
+		}
+
+		return moved;
 	}
 
 	ROCOCO_FACE_API cstr GetMakeoverExtension()

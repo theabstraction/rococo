@@ -3752,6 +3752,31 @@ namespace Rococo::Maths::Physics
 		}
 	}
 
+	void DampParticleGroupMotion(PhysicsParticle* particles, int32 count, const int32* group, int32 groupCount, float relativeRate, float dt)
+	{
+		if (!(dt > 0) || !(relativeRate > 0) || group == nullptr || groupCount < 2) return;
+		Vec3 sum{ 0, 0, 0 };
+		float total = 0;
+		for (int32 k = 0; k < groupCount; k++)
+		{
+			int32 i = group[k];
+			if (i < 0 || i >= count || particles[i].inverseMass <= 0) continue;
+			float m = 1.0f / particles[i].inverseMass;
+			sum = sum + GetParticleVelocity(particles[i], dt) * m;
+			total += m;
+		}
+		if (total <= 0) return;
+		Vec3 mean = sum * (1.0f / total);
+		float keep = expf(-relativeRate * dt);
+		for (int32 k = 0; k < groupCount; k++)
+		{
+			int32 i = group[k];
+			if (i < 0 || i >= count || particles[i].inverseMass <= 0) continue;
+			Vec3 v = GetParticleVelocity(particles[i], dt);
+			SetParticleVelocity(particles[i], mean + (v - mean) * keep, dt);
+		}
+	}
+
 	float GetMaxParticleSpeed(const PhysicsParticle* particles, int32 count, float dt)
 	{
 		if (!(dt > 0)) return 0;

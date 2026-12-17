@@ -1630,6 +1630,11 @@ namespace Rococo
 		// a second (exponential decay). Rates of 0 or less damp nothing
 		void DampParticleMotion(PhysicsParticle* particles, int32 count, float linearRate, float relativeRate, float dt);
 
+		// Damps the motion of a group of the particles relative to one another over dt, by relativeRate a second (exponential decay), keeping the momentum of the group: a part of a body
+		// that should move as one, such as a head on its neck, calmed without slowing the whole. group holds indices of particles; those out of range, and pinned particles, are skipped.
+		// A rate of 0 or less, a dt of 0 or less, or fewer than two particles damp nothing
+		void DampParticleGroupMotion(PhysicsParticle* particles, int32 count, const int32* group, int32 groupCount, float relativeRate, float dt);
+
 		// The speed of the fastest free particle over the last substep of dt, metres a second, to tell when a body has come to rest. 0 for no particles or a dt of 0 or less
 		[[nodiscard]] float GetMaxParticleSpeed(const PhysicsParticle* particles, int32 count, float dt);
 

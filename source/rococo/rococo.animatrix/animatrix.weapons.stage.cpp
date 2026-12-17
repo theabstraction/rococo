@@ -367,6 +367,12 @@ namespace
 		// Kill and revive: the ragdoll of her doll (Ragdoll::IDollRagdoll, from the bones of the doll file), and her weapon dropped from her hands, a rod of two particles (Maths::Physics)
 		AutoFree<Ragdoll::IDollRagdoll> ragdoll;
 		HString ragdollError;                 // Why she has no ragdoll, shown when Kill is pressed
+		// Her dead face: the (FaceNode ...) bones of the doll file's Face follower, slackened by Face::MakeAnguished while she is dead, eased in over DEAD_FACE_EASE_SECONDS
+		std::vector<Rococo::Face::FacePoseNode> deadFaceNodes;
+		int32 deadFaceFollower = -1;          // The follower that is her Face, -1 for none
+		uint32 deadFaceSeed = 0;              // Rolled on each death, so each death has its own face
+		float deadSeconds = 0;                // Since she died
+		static constexpr float DEAD_FACE_EASE_SECONDS = 0.4f;
 		bool isDead = false;
 		Matrix4x4 posedBodyToWorld = Matrix4x4::Identity(); // Her body's model matrix as last posed, kept while she is dead: the ragdoll is mapped back through it
 		Matrix4x4 weaponWorld = Matrix4x4::Identity();      // Her weapon in the world as last posed, and the frame before, for its velocity as it drops
@@ -524,6 +530,8 @@ namespace
 			hasDoll = false;
 			isGripSet = false;
 			ragdoll = nullptr; // She is alive again in the scene made next
+			deadFaceNodes.clear();
+			deadFaceFollower = -1;
 			isDead = false;
 			isWeaponDropped = false;
 			hasWeaponWorld = false;
@@ -912,6 +920,25 @@ namespace
 								error = ex.Message();
 							}
 						}
+
+						// Her Face's nodes, by the bones the doll file names, for her dead face. A node whose bone the follower lacks is left out
+						if (doll.face.length() > 0 && EqI(doll.face.c_str(), doll.followers[i].c_str()))
+						{
+							deadFaceNodes.clear();
+							for (int32 k = 0; k < doll.faceNodeCount; k++)
+							{
+								auto& spec = doll.faceNodes[k];
+								int32 bone = FindBoneIndex(followerBones, spec.bone.c_str());
+								if (bone < 0) continue;
+								Rococo::Face::FacePoseNode node;
+								node.bone = bone;
+								node.axis = spec.axis;
+								node.minOffset = spec.minOffset;
+								node.maxOffset = spec.maxOffset;
+								deadFaceNodes.push_back(node);
+							}
+							deadFaceFollower = deadFaceNodes.empty() ? -1 : followerEntityCount - 1;
+						}
 					}
 				}
 
@@ -933,6 +960,8 @@ namespace
 					followerMaps[i].clear();
 				}
 				followerEntityCount = 0;
+				deadFaceNodes.clear();
+				deadFaceFollower = -1;
 				rig = nullptr;
 				hasDoll = false;
 			}
@@ -3277,6 +3306,8 @@ namespace
 			}
 
 			isDead = true;
+			deadSeconds = 0;
+			deadFaceSeed = Random::Next(attackRng);
 			DropWeapon();
 			isSwinging = false;
 			phase = ESwingPhase::None;
@@ -3315,6 +3346,7 @@ namespace
 		{
 			isDead = false;
 			if (ragdoll) ragdoll->Stop();
+			ClearDeadFace();
 			isWeaponDropped = false;
 			hasWeaponWorld = false;
 			lunge = 0;
@@ -3328,12 +3360,44 @@ namespace
 			SafeFormat(Root().lastEvent, "%s is alive again", FighterName());
 		}
 
+		// Her face slackened in death, by the nodes of her Face, easing in as she falls. Put on each frame after her Face follows her body
+		void MakeDeadFace(Dolls::Skinning::ISkeletonPose& facePose)
+		{
+			if (deadFaceNodes.empty()) return;
+			Rococo::Face::FaceAnguish anguish;
+			anguish.seed = deadFaceSeed;
+			anguish.weight = Maths::SmoothStep01(deadSeconds / DEAD_FACE_EASE_SECONDS);
+			Rococo::Face::MakeAnguished(facePose, deadFaceNodes.data(), (int32)deadFaceNodes.size(), anguish);
+		}
+
+		// The corrections of the bones of her dead face taken off, before her Face follows her body again
+		void UndoDeadFace(Dolls::Skinning::ISkeletonPose& facePose)
+		{
+			for (auto& node : deadFaceNodes)
+			{
+				if (node.bone >= 0 && node.bone < facePose.BoneCount()) facePose.SetIKCorrection(node.bone, Matrix4x4::Identity());
+			}
+		}
+
+		// Her living face back: the corrections of her Face, the dead face among them, cleared, to be set again by the next frame of her alive
+		void ClearDeadFace()
+		{
+			deadSeconds = 0;
+			if (deadFaceFollower < 0 || deadFaceFollower >= followerEntityCount) return;
+			auto followerSkeleton = API::ForISkeletonComponent::Get(followerIds[deadFaceFollower]);
+			auto* followerPose = followerSkeleton ? followerSkeleton->DollPose() : nullptr;
+			if (!followerPose) return;
+			followerPose->ClearIKCorrections();
+			followerSkeleton->MarkPaletteStale();
+		}
+
 		// A frame of her dead: the ragdoll falls and settles, the followers keep to her body, and the weapon falls where it was dropped
 		void StepDead(float dt)
 		{
 			auto* pose = BodyPose();
 			if (!pose || !ragdoll) return;
 
+			deadSeconds += dt;
 			ragdoll->Advance(dt);
 			ragdoll->Apply(*pose);
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
@@ -3349,7 +3413,9 @@ namespace
 				auto* followerPose = followerSkeleton ? followerSkeleton->DollPose() : nullptr;
 				if (followerPose && !followerMaps[i].empty())
 				{
+					if (i == deadFaceFollower) UndoDeadFace(*followerPose); // The dead face is put on afresh each frame, not on top of the last; the other corrections, as those of her eyes, are kept
 					IK::FollowLeaderPose(*pose, *followerPose, ArrayInternal<int32>{ followerMaps[i].data(), followerMaps[i].size() });
+					if (i == deadFaceFollower) MakeDeadFace(*followerPose);
 					followerSkeleton->MarkPaletteStale();
 				}
 			}
