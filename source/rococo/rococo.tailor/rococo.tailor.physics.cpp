@@ -1,8 +1,10 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 // rococo.tailor.dll: IClothPhysics, the state of a cloth and its fixed steps, over the stateless functions of Maths::Physics. A substep: IntegrateParticles with gravity, the gusting wind on
-// the triangles, passes of the stretch (and shear) links, a soft pass of the bend links, the capsules, the floor, then damping and the speed guard
+// the triangles, passes of the stretch (and shear) links, a soft pass of the bend links, the capsules, the collider mesh, the floor, then damping and the speed guard.
+// The collider mesh is Maths::Physics::IParticleMeshCollider: the triangles near each particle are found once a step, and solved against each substep
 #include <rococo.tailor.h>
 #include <rococo.maths.h>
+#include <rococo.api.h>
 #include <vector>
 #include <math.h>
 
@@ -12,6 +14,10 @@ using namespace Rococo::Maths::Physics;
 
 namespace
 {
+	constexpr float MESH_CULL_MARGIN = 0.15f;    // Metres round the cloth as loaded that the triangles of the collider mesh are kept within
+	constexpr float MESH_CONTACT_MARGIN = 0.012f; // Metres a particle may move in a step and still have the right triangles of the collider mesh
+	constexpr float MESH_PROJECT_DEPTH = 0.08f;   // How deep under the collider mesh a particle is found and moved out when the mesh is set and at a reset
+
 	class ClothPhysics final : public IClothPhysicsSupervisor
 	{
 		ClothPhysicsSettings settings;
@@ -26,6 +32,8 @@ namespace
 		std::vector<Vec3> winds;
 		std::vector<Vec3> normals;
 		std::vector<ParticleCapsule> colliders;
+		AutoFree<IParticleMeshColliderSupervisor> mesh;
+		bool hasMesh = false;
 		AerodynamicSettings air;
 		GustingWind wind;
 		bool isWindOn = true;
@@ -100,10 +108,19 @@ namespace
 			}
 			SolveParticleLinksSoft(p, n, bend.data(), (int32)bend.size(), settings.bendStiffness);
 			if (!colliders.empty()) SolveParticleCapsules(p, n, colliders.data(), (int32)colliders.size(), settings.friction);
+			if (hasMesh) mesh->Solve(p, n, settings.friction);
 			if (settings.hasFloor) SolveParticleFloor(p, n, settings.floorHeight);
 
 			DampParticleMotion(p, n, 0.0f, settings.damping, h);
 			ClampParticleSpeeds(p, n, settings.maxSpeed, h);
+		}
+
+		// Any particle under the collider mesh, or nearer it than the clearance, moved out at rest
+		void ProjectOutOfMesh()
+		{
+			if (!hasMesh || particles.empty()) return;
+			int32 moved = mesh->ProjectOut(particles.data(), (int32)particles.size(), MESH_PROJECT_DEPTH);
+			if (moved > 0) UpdateNormals();
 		}
 
 		float SubstepSeconds() const
@@ -212,6 +229,36 @@ namespace
 			if (capsules && count > 0) colliders.assign(capsules, capsules + count);
 		}
 
+		void SetColliderMesh(const Vec3* vertices, int32 vertexCount, const Maths::Triangulation::IndexTriangle* meshTriangles, int32 triangleCount, float clearance) override
+		{
+			hasMesh = false;
+			if (!mesh) mesh = CreateParticleMeshCollider();
+			if (!vertices || !meshTriangles || vertexCount <= 0 || triangleCount <= 0)
+			{
+				mesh->Clear();
+				return;
+			}
+
+			ParticleMeshSettings meshSettings;
+			meshSettings.clearance = clearance;
+			if (!loaded.empty())
+			{
+				meshSettings.isCulled = true;
+				meshSettings.cullMargin = MESH_CULL_MARGIN;
+				meshSettings.cullMin = meshSettings.cullMax = loaded[0];
+				for (auto& q : loaded)
+				{
+					meshSettings.cullMin = Vec3{ min(meshSettings.cullMin.x, q.x), min(meshSettings.cullMin.y, q.y), min(meshSettings.cullMin.z, q.z) };
+					meshSettings.cullMax = Vec3{ max(meshSettings.cullMax.x, q.x), max(meshSettings.cullMax.y, q.y), max(meshSettings.cullMax.z, q.z) };
+				}
+			}
+
+			mesh->SetMesh(vertices, vertexCount, meshTriangles, triangleCount, meshSettings);
+			mesh->SetContactMargin(MESH_CONTACT_MARGIN);
+			hasMesh = !mesh->IsEmpty();
+			ProjectOutOfMesh();
+		}
+
 		void Reset() override
 		{
 			size_t n = loaded.size();
@@ -228,6 +275,7 @@ namespace
 			sinceReset = 0;
 			accumulator = 0;
 			UpdateNormals();
+			ProjectOutOfMesh();
 		}
 
 		int32 Advance(float dt) override
@@ -240,6 +288,7 @@ namespace
 			while (accumulator >= step)
 			{
 				accumulator -= step;
+				if (hasMesh) mesh->FindContacts(particles.data(), (int32)particles.size());
 				for (int32 s = 0; s < settings.substeps; s++)
 				{
 					Substep(h);
@@ -281,6 +330,13 @@ namespace
 			t.links = (int32)(stretch.size() + shear.size() + bend.size());
 			t.triangles = (int32)triangles.size();
 			t.substeps = lastSubsteps;
+			if (hasMesh)
+			{
+				ParticleMeshStats meshStats;
+				mesh->GetStats(meshStats);
+				t.meshTriangles = meshStats.triangles;
+				t.meshContacts = meshStats.contacts;
+			}
 			if (particles.empty()) return;
 
 			float h = SubstepSeconds();

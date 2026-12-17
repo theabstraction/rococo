@@ -135,6 +135,8 @@ namespace Rococo::Tailor
 		float maxStretch = 0;      // Of the most stretched stretch link, a fraction over its rest length
 		float kineticEnergy = 0;   // Joules
 		float gustNow = 0;         // The speed of the wind at the middle of the cloth now
+		int32 meshTriangles = 0;  // Of the collider mesh kept, 0 if it has none
+		int32 meshContacts = 0;   // Particles the collider mesh pushed in the last substep
 	};
 
 	ROCOCO_INTERFACE IClothPhysics
@@ -152,6 +154,12 @@ namespace Rococo::Tailor
 
 		// The solids the cloth wraps round and rests on, copied. Call each frame for moving ones
 		virtual void SetColliders(const Maths::Physics::ParticleCapsule* colliders, int32 count) = 0;
+
+		// A still triangle mesh the cloth keeps clearance off, world space, such as the posed body a garment is on: vertices and triangles of indices into them, either winding, copied.
+		// Its triangles more than 15 cm from the cloth as loaded are dropped, so load the cloth first. Particles under its surface now, to a depth of 8 cm, are moved out at once, and again at
+		// each Reset. It works alongside the capsules of SetColliders, which inside it are a backstop for anything that gets deeper than it looks. A clearance of 0 or less is the particle radius.
+		// No triangles removes it
+		virtual void SetColliderMesh(const Vec3* vertices, int32 vertexCount, const Maths::Triangulation::IndexTriangle* triangles, int32 triangleCount, float clearance) = 0;
 
 		// The cloth back to where it was loaded, at rest, and the wind ramped up again
 		virtual void Reset() = 0;

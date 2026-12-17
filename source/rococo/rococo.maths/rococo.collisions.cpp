@@ -2,6 +2,10 @@
 #include <rococo.maths.h>
 
 #include <algorithm>
+#include <vector>
+#include <unordered_map>
+#include <utility>
+#include <float.h>
 
 namespace Rococo
 {
@@ -880,5 +884,602 @@ namespace Rococo
 		{
 			return LengthSq(eye - sphere.centre) < Sq(sphere.radius);
 		}
+	}
+}
+// ---- Triangle mesh collision for particles (Maths::Physics::IParticleMeshCollider): a hashed grid of the triangles, built once, the few triangles nearest each particle found once a step,
+// and an inelastic push out with Coulomb friction each substep, as SolveParticleCapsules
+namespace Rococo::Maths::Physics
+{
+	Vec3 GetClosestPointOnTriangle(cr_vec3 p, cr_vec3 a, cr_vec3 b, cr_vec3 c, OUT Vec3& weights)
+	{
+		Vec3 ab = b - a;
+		Vec3 ac = c - a;
+		Vec3 ap = p - a;
+		float d1 = Dot(ab, ap);
+		float d2 = Dot(ac, ap);
+		if (d1 <= 0 && d2 <= 0)
+		{
+			weights = Vec3{ 1, 0, 0 };
+			return a;
+		}
+
+		Vec3 bp = p - b;
+		float d3 = Dot(ab, bp);
+		float d4 = Dot(ac, bp);
+		if (d3 >= 0 && d4 <= d3)
+		{
+			weights = Vec3{ 0, 1, 0 };
+			return b;
+		}
+
+		float vc = d1 * d4 - d3 * d2;
+		if (vc <= 0 && d1 >= 0 && d3 <= 0 && d1 - d3 > 0)
+		{
+			float v = d1 / (d1 - d3);
+			weights = Vec3{ 1.0f - v, v, 0 };
+			return a + ab * v;
+		}
+
+		Vec3 cp = p - c;
+		float d5 = Dot(ab, cp);
+		float d6 = Dot(ac, cp);
+		if (d6 >= 0 && d5 <= d6)
+		{
+			weights = Vec3{ 0, 0, 1 };
+			return c;
+		}
+
+		float vb = d5 * d2 - d1 * d6;
+		if (vb <= 0 && d2 >= 0 && d6 <= 0 && d2 - d6 > 0)
+		{
+			float w = d2 / (d2 - d6);
+			weights = Vec3{ 1.0f - w, 0, w };
+			return a + ac * w;
+		}
+
+		float va = d3 * d6 - d5 * d4;
+		if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0 && (d4 - d3) + (d5 - d6) > 0)
+		{
+			float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+			weights = Vec3{ 0, 1.0f - w, w };
+			return b + (c - b) * w;
+		}
+
+		float sum = va + vb + vc;
+		if (!(fabsf(sum) > 1.0e-30f))
+		{
+			weights = Vec3{ 1, 0, 0 };
+			return a; // Degenerate
+		}
+
+		float denom = 1.0f / sum;
+		float v = vb * denom;
+		float w = vc * denom;
+		weights = Vec3{ 1.0f - v - w, v, w };
+		return a + ab * v + ac * w;
+	}
+}
+
+namespace
+{
+	using namespace Rococo;
+	using namespace Rococo::Maths::Physics;
+	using Rococo::Maths::Triangulation::IndexTriangle;
+
+	struct MeshTriangle
+	{
+		Vec3 a{ 0, 0, 0 };
+		Vec3 b{ 0, 0, 0 };
+		Vec3 c{ 0, 0, 0 };
+		Vec3 normal{ 0, 0, 1 };   // Unit, outward
+		Vec3 centre{ 0, 0, 0 };   // Of its bounding sphere
+		float radius = 0;
+		int32 corners[3] = { 0, 0, 0 }; // Welded, into cornerNormals
+	};
+
+	struct GridCell
+	{
+		uint64 key = 0;
+		int32 start = 0;
+		int32 count = 0; // 0: an empty slot of the table
+	};
+
+	// What a closest point test of a particle against a triangle gives
+	struct MeshContact
+	{
+		Vec3 point{ 0, 0, 0 };
+		Vec3 normal{ 0, 0, 1 };  // Outward at the point
+		Vec3 faceNormal{ 0, 0, 1 };  // Of the triangle, the way to push a particle under it out
+		float distance = 0;      // Signed: negative under the surface
+	};
+
+	constexpr int32 GRID_BIAS = 1 << 20;
+
+	uint64 CellKey(int32 ix, int32 iy, int32 iz)
+	{
+		const uint64 mask = (1ull << 21) - 1;
+		return (((uint64)(ix + GRID_BIAS) & mask) << 42) | (((uint64)(iy + GRID_BIAS) & mask) << 21) | ((uint64)(iz + GRID_BIAS) & mask);
+	}
+
+	uint64 HashKey(uint64 key)
+	{
+		key ^= key >> 31;
+		key *= 0x9E3779B97F4A7C15ull;
+		key ^= key >> 29;
+		return key;
+	}
+
+	// The contact is inelastic: the particle keeps none of its step into or out of the surface, and by Coulomb friction its sliding loses up to friction times the depth pushed and the speed in
+	void PushParticle(PhysicsParticle& p, cr_vec3 n, float depth, float mu)
+	{
+		float speedIn = max(0.0f, -Dot(p.position - p.previous, n));
+		p.position = p.position + n * depth;
+		Vec3 step = p.position - p.previous;
+		float normalStep = Dot(step, n);
+		Vec3 slide = step - n * normalStep;
+		float sliding = Length(slide);
+		float grip = mu * (depth + speedIn);
+		float kept = sliding > grip ? (sliding - grip) / sliding : 0.0f;
+		p.previous = p.position - slide * kept;
+	}
+
+	class ParticleMeshCollider final : public IParticleMeshColliderSupervisor
+	{
+		ParticleMeshSettings settings;
+		std::vector<MeshTriangle> triangles;
+		std::vector<Vec3> cornerNormals;
+		std::vector<GridCell> table;
+		std::vector<int32> entries;
+		uint64 tableMask = 0;
+		float cellSize = 0.05f;
+		float inverseCellSize = 20.0f;
+		int32 cellsUsed = 0;
+		std::vector<uint32> stamps;
+		uint32 stamp = 0;
+		std::vector<int32> candidates;   // PARTICLE_MESH_CANDIDATES a particle, -1 for none
+		int32 candidateParticles = 0;
+		float margin = 0.01f;
+		int32 lastContacts = 0;
+
+		float Reach(const PhysicsParticle& p) const
+		{
+			return settings.clearance > 0 ? settings.clearance : p.radius;
+		}
+
+		int32 CellOf(float x) const
+		{
+			return (int32)floorf(x * inverseCellSize);
+		}
+
+		const GridCell* FindCell(uint64 key) const
+		{
+			if (table.empty()) return nullptr;
+			uint64 slot = HashKey(key) & tableMask;
+			for (;;)
+			{
+				const GridCell& cell = table[slot];
+				if (cell.count == 0) return nullptr;
+				if (cell.key == key) return &cell;
+				slot = (slot + 1) & tableMask;
+			}
+		}
+
+		uint32 NextStamp()
+		{
+			if (++stamp == 0)
+			{
+				for (auto& s : stamps) s = 0;
+				stamp = 1;
+			}
+			return stamp;
+		}
+
+		// Calls onTriangle(t) once for each triangle whose bounding sphere comes within r of p
+		template<class ON_TRIANGLE> void ForEachTriangleNear(cr_vec3 p, float r, ON_TRIANGLE onTriangle)
+		{
+			uint32 now = NextStamp();
+			int32 x0 = CellOf(p.x - r), x1 = CellOf(p.x + r);
+			int32 y0 = CellOf(p.y - r), y1 = CellOf(p.y + r);
+			int32 z0 = CellOf(p.z - r), z1 = CellOf(p.z + r);
+			for (int32 ix = x0; ix <= x1; ix++)
+			{
+				for (int32 iy = y0; iy <= y1; iy++)
+				{
+					for (int32 iz = z0; iz <= z1; iz++)
+					{
+						const GridCell* cell = FindCell(CellKey(ix, iy, iz));
+						if (!cell) continue;
+						for (int32 e = cell->start; e < cell->start + cell->count; e++)
+						{
+							int32 t = entries[e];
+							if (stamps[t] == now) continue;
+							stamps[t] = now;
+							const MeshTriangle& tri = triangles[t];
+							float reach = r + tri.radius;
+							if (LengthSq(p - tri.centre) > reach * reach) continue;
+							onTriangle(t);
+						}
+					}
+				}
+			}
+		}
+
+		MeshContact Evaluate(int32 t, cr_vec3 p) const
+		{
+			const MeshTriangle& tri = triangles[t];
+			Vec3 w{ 0, 0, 0 };
+			MeshContact contact;
+			contact.point = GetClosestPointOnTriangle(p, tri.a, tri.b, tri.c, OUT w);
+			contact.faceNormal = tri.normal;
+			constexpr float EDGE = 1.0e-4f;
+			if (w.x > EDGE && w.y > EDGE && w.z > EDGE)
+			{
+				contact.normal = tri.normal;
+			}
+			else
+			{
+				Vec3 blend = cornerNormals[tri.corners[0]] * w.x + cornerNormals[tri.corners[1]] * w.y + cornerNormals[tri.corners[2]] * w.z;
+				contact.normal = NormalizeOr(blend, tri.normal);
+			}
+			Vec3 away = p - contact.point;
+			float distance = Length(away);
+			contact.distance = Dot(away, contact.normal) >= 0 ? distance : -distance;
+			return contact;
+		}
+
+		// The direction to push a particle at p outside the surface out along, from its contact
+		static Vec3 OutwardOf(const MeshContact& contact, cr_vec3 p)
+		{
+			if (contact.distance > 1.0e-6f) return (p - contact.point) * (1.0f / contact.distance);
+			return contact.normal;
+		}
+
+		void BuildGrid(float requestedCellSize)
+		{
+			table.clear();
+			entries.clear();
+			cellsUsed = 0;
+			if (triangles.empty()) return;
+
+			if (requestedCellSize > 0)
+			{
+				cellSize = requestedCellSize;
+			}
+			else
+			{
+				double total = 0;
+				for (auto& t : triangles) total += Length(t.b - t.a) + Length(t.c - t.b) + Length(t.a - t.c);
+				float meanEdge = (float)(total / (3.0 * (double)triangles.size()));
+				cellSize = clamp(2.0f * meanEdge, 0.02f, 0.25f);
+			}
+			inverseCellSize = 1.0f / cellSize;
+
+			std::vector<std::pair<uint64, int32>> keyed;
+			keyed.reserve(triangles.size() * 4);
+			for (int32 t = 0; t < (int32)triangles.size(); t++)
+			{
+				auto& tri = triangles[t];
+				Vec3 lo{ min(tri.a.x, min(tri.b.x, tri.c.x)), min(tri.a.y, min(tri.b.y, tri.c.y)), min(tri.a.z, min(tri.b.z, tri.c.z)) };
+				Vec3 hi{ max(tri.a.x, max(tri.b.x, tri.c.x)), max(tri.a.y, max(tri.b.y, tri.c.y)), max(tri.a.z, max(tri.b.z, tri.c.z)) };
+				for (int32 ix = CellOf(lo.x); ix <= CellOf(hi.x); ix++)
+				{
+					for (int32 iy = CellOf(lo.y); iy <= CellOf(hi.y); iy++)
+					{
+						for (int32 iz = CellOf(lo.z); iz <= CellOf(hi.z); iz++)
+						{
+							keyed.push_back(std::make_pair(CellKey(ix, iy, iz), t));
+						}
+					}
+				}
+			}
+			std::sort(keyed.begin(), keyed.end());
+
+			for (size_t i = 0; i < keyed.size(); i++)
+			{
+				if (i == 0 || keyed[i].first != keyed[i - 1].first) cellsUsed++;
+			}
+
+			size_t tableSize = 16;
+			while (tableSize < 2 * (size_t)cellsUsed) tableSize <<= 1;
+			table.assign(tableSize, GridCell());
+			tableMask = (uint64)(tableSize - 1);
+			entries.resize(keyed.size());
+
+			size_t i = 0;
+			while (i < keyed.size())
+			{
+				size_t j = i;
+				while (j < keyed.size() && keyed[j].first == keyed[i].first)
+				{
+					entries[j] = keyed[j].second;
+					j++;
+				}
+
+				uint64 slot = HashKey(keyed[i].first) & tableMask;
+				while (table[slot].count != 0) slot = (slot + 1) & tableMask;
+				table[slot].key = keyed[i].first;
+				table[slot].start = (int32)i;
+				table[slot].count = (int32)(j - i);
+				i = j;
+			}
+		}
+
+	public:
+		void Free() override
+		{
+			delete this;
+		}
+
+		void Clear() override
+		{
+			triangles.clear();
+			cornerNormals.clear();
+			table.clear();
+			entries.clear();
+			stamps.clear();
+			candidates.clear();
+			candidateParticles = 0;
+			cellsUsed = 0;
+			lastContacts = 0;
+		}
+
+		bool IsEmpty() const override
+		{
+			return triangles.empty();
+		}
+
+		void SetMesh(const Vec3* vertices, int32 vertexCount, const IndexTriangle* source, int32 triangleCount, const ParticleMeshSettings& s) override
+		{
+			Clear();
+			settings = s;
+			settings.insideDepth = max(0.0f, settings.insideDepth);
+			if (!vertices || !source || vertexCount < 3 || triangleCount <= 0) return;
+
+			// The valid triangles, those with indices in range and some area
+			std::vector<IndexTriangle> valid;
+			valid.reserve((size_t)triangleCount);
+			for (int32 i = 0; i < triangleCount; i++)
+			{
+				auto& t = source[i];
+				if (t.a < 0 || t.b < 0 || t.c < 0 || t.a >= vertexCount || t.b >= vertexCount || t.c >= vertexCount) continue;
+				if (LengthSq(Cross(vertices[t.b] - vertices[t.a], vertices[t.c] - vertices[t.a])) < 1.0e-20f) continue;
+				valid.push_back(t);
+			}
+			if (valid.empty()) return;
+
+			// Turned so the normals face out: the volume the triangles enclose, about their centre, is positive if they run anticlockwise seen from outside
+			Vec3 centre{ 0, 0, 0 };
+			for (auto& t : valid) centre = centre + (vertices[t.a] + vertices[t.b] + vertices[t.c]) * (1.0f / 3.0f);
+			centre = centre * (1.0f / (float)valid.size());
+			double volume = 0;
+			for (auto& t : valid)
+			{
+				Vec3 a = vertices[t.a] - centre;
+				volume += (double)Dot(a, Cross(vertices[t.b] - vertices[t.a], vertices[t.c] - vertices[t.a]));
+			}
+			bool flip = volume < 0;
+
+			// Welded corners
+			std::vector<int32> welded((size_t)vertexCount, -1);
+			std::unordered_map<uint64, int32> weldMap;
+			float weld = settings.weldDistance > 0 ? settings.weldDistance : 1.0e-4f;
+			float inverseWeld = 1.0f / weld;
+			auto weldOf = [&](int32 v) -> int32
+			{
+				if (welded[v] >= 0) return welded[v];
+				Vec3 p = vertices[v];
+				uint64 key = CellKey((int32)floorf(p.x * inverseWeld + 0.5f), (int32)floorf(p.y * inverseWeld + 0.5f), (int32)floorf(p.z * inverseWeld + 0.5f));
+				auto it = weldMap.find(key);
+				int32 id = 0;
+				if (it != weldMap.end())
+				{
+					id = it->second;
+				}
+				else
+				{
+					id = (int32)weldMap.size();
+					weldMap[key] = id;
+				}
+				welded[v] = id;
+				return id;
+			};
+
+			triangles.reserve(valid.size());
+			for (auto& t : valid)
+			{
+				Vec3 a = vertices[t.a];
+				Vec3 b = flip ? vertices[t.c] : vertices[t.b];
+				Vec3 c = flip ? vertices[t.b] : vertices[t.c];
+				if (settings.isCulled)
+				{
+					float m = settings.cullMargin;
+					Vec3 lo{ min(a.x, min(b.x, c.x)), min(a.y, min(b.y, c.y)), min(a.z, min(b.z, c.z)) };
+					Vec3 hi{ max(a.x, max(b.x, c.x)), max(a.y, max(b.y, c.y)), max(a.z, max(b.z, c.z)) };
+					if (hi.x < settings.cullMin.x - m || lo.x > settings.cullMax.x + m) continue;
+					if (hi.y < settings.cullMin.y - m || lo.y > settings.cullMax.y + m) continue;
+					if (hi.z < settings.cullMin.z - m || lo.z > settings.cullMax.z + m) continue;
+				}
+
+				MeshTriangle tri;
+				tri.a = a;
+				tri.b = b;
+				tri.c = c;
+				tri.normal = NormalizeOr(Cross(b - a, c - a), Vec3{ 0, 0, 1 }, 1.0e-12f);
+				tri.centre = (a + b + c) * (1.0f / 3.0f);
+				tri.radius = sqrtf(max(LengthSq(a - tri.centre), max(LengthSq(b - tri.centre), LengthSq(c - tri.centre))));
+				tri.corners[0] = weldOf(t.a);
+				tri.corners[1] = weldOf(flip ? t.c : t.b);
+				tri.corners[2] = weldOf(flip ? t.b : t.c);
+				triangles.push_back(tri);
+			}
+
+			// The normal of each corner, the area weighted mean of those of its triangles
+			cornerNormals.assign(weldMap.size(), Vec3{ 0, 0, 0 });
+			for (auto& tri : triangles)
+			{
+				Vec3 areaNormal = Cross(tri.b - tri.a, tri.c - tri.a);
+				for (int32 k = 0; k < 3; k++) cornerNormals[tri.corners[k]] = cornerNormals[tri.corners[k]] + areaNormal;
+			}
+			for (auto& n : cornerNormals) n = NormalizeOr(n, Vec3{ 0, 0, 1 }, 1.0e-12f);
+
+			stamps.assign(triangles.size(), 0);
+			stamp = 0;
+			BuildGrid(settings.cellSize);
+		}
+
+		void GetStats(ParticleMeshStats& stats) const override
+		{
+			stats = ParticleMeshStats();
+			stats.vertices = (int32)cornerNormals.size();
+			stats.triangles = (int32)triangles.size();
+			stats.cells = cellsUsed;
+			stats.cellEntries = (int32)entries.size();
+			stats.cellSize = triangles.empty() ? 0.0f : cellSize;
+			stats.contacts = lastContacts;
+		}
+
+		void SetContactMargin(float newMargin) override
+		{
+			margin = max(0.0f, newMargin);
+		}
+
+		void FindContacts(const PhysicsParticle* particles, int32 count) override
+		{
+			constexpr int32 K = PARTICLE_MESH_CANDIDATES;
+			candidateParticles = 0;
+			if (triangles.empty() || !particles || count <= 0) return;
+			candidates.assign((size_t)count * K, -1);
+			candidateParticles = count;
+
+			for (int32 i = 0; i < count; i++)
+			{
+				auto& p = particles[i];
+				if (p.inverseMass <= 0) continue;
+				float r = max(Reach(p), settings.insideDepth) + margin;
+				int32* nearest = &candidates[(size_t)i * K];
+				float distances[K];
+				for (int32 k = 0; k < K; k++) distances[k] = FLT_MAX;
+
+				ForEachTriangleNear(p.position, r, [&](int32 t)
+				{
+					float d = fabsf(Evaluate(t, p.position).distance);
+					if (d > r || d >= distances[K - 1]) return;
+					int32 k = K - 1;
+					while (k > 0 && distances[k - 1] > d)
+					{
+						distances[k] = distances[k - 1];
+						nearest[k] = nearest[k - 1];
+						k--;
+					}
+					distances[k] = d;
+					nearest[k] = t;
+				});
+			}
+		}
+
+		void Solve(PhysicsParticle* particles, int32 count, float friction) override
+		{
+			constexpr int32 K = PARTICLE_MESH_CANDIDATES;
+			lastContacts = 0;
+			if (triangles.empty() || !particles) return;
+			float mu = max(0.0f, friction);
+			int32 n = min(count, candidateParticles);
+			for (int32 i = 0; i < n; i++)
+			{
+				auto& p = particles[i];
+				if (p.inverseMass <= 0) continue;
+				const int32* nearest = &candidates[(size_t)i * K];
+				if (nearest[0] < 0) continue;
+				float reach = Reach(p);
+
+				// The nearest of the remembered triangles says whether the particle is outside or under the surface
+				MeshContact best;
+				best.distance = FLT_MAX;
+				int32 bestK = -1;
+				float distances[K];
+				for (int32 k = 0; k < K; k++) distances[k] = FLT_MAX;
+				for (int32 k = 0; k < K && nearest[k] >= 0; k++)
+				{
+					MeshContact c = Evaluate(nearest[k], p.position);
+					distances[k] = fabsf(c.distance);
+					if (fabsf(c.distance) < fabsf(best.distance))
+					{
+						best = c;
+						bestK = k;
+					}
+				}
+				if (bestK < 0) continue;
+
+				bool pushed = false;
+				Vec3 start = p.position;
+				if (best.distance < 0)
+				{
+					if (-best.distance > settings.insideDepth) continue; // Too deep to trust: the capsules inside the mesh have it
+					PushParticle(p, best.faceNormal, reach - best.distance, mu);
+					pushed = true;
+				}
+				else if (best.distance < reach)
+				{
+					PushParticle(p, OutwardOf(best, p.position), reach - best.distance, mu);
+					pushed = true;
+				}
+
+				// In a crease the push from one triangle can take it into the reach of another: those it is outside of push it too
+				for (int32 k = 0; k < K && nearest[k] >= 0; k++)
+				{
+					if (k == bestK) continue;
+					if (distances[k] - Length(p.position - start) >= reach) continue; // Too far before the push to be in reach after it
+					MeshContact c = Evaluate(nearest[k], p.position);
+					if (c.distance >= 0 && c.distance < reach)
+					{
+						PushParticle(p, OutwardOf(c, p.position), reach - c.distance, mu);
+						pushed = true;
+					}
+				}
+
+				if (pushed) lastContacts++;
+			}
+		}
+
+		int32 ProjectOut(PhysicsParticle* particles, int32 count, float searchDepth) override
+		{
+			lastContacts = 0;
+			if (triangles.empty() || !particles) return 0;
+			for (int32 i = 0; i < count; i++)
+			{
+				auto& p = particles[i];
+				if (p.inverseMass <= 0) continue;
+				float reach = Reach(p);
+				float r = max(reach, searchDepth);
+
+				MeshContact best;
+				best.distance = FLT_MAX;
+				bool found = false;
+				ForEachTriangleNear(p.position, r, [&](int32 t)
+				{
+					MeshContact c = Evaluate(t, p.position);
+					if (fabsf(c.distance) <= r && fabsf(c.distance) < fabsf(best.distance))
+					{
+						best = c;
+						found = true;
+					}
+				});
+
+				if (!found || best.distance >= reach) continue;
+				Vec3 out = best.distance < 0 ? best.faceNormal : OutwardOf(best, p.position);
+				p.position = best.point + out * reach;
+				p.previous = p.position;
+				lastContacts++;
+			}
+			return lastContacts;
+		}
+	};
+}
+
+namespace Rococo::Maths::Physics
+{
+	IParticleMeshColliderSupervisor* CreateParticleMeshCollider()
+	{
+		return new ParticleMeshCollider();
 	}
 }

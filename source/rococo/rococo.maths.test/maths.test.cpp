@@ -1,6 +1,7 @@
 #include <rococo.SI.h>
 #include <rococo.api.h>
 #include <rococo.maths.h>
+#include <utility>
 #include <rococo.strings.h>
 #include <DirectXMath.h>
 #include <rococo.renderer.types.h>
@@ -4036,10 +4037,70 @@ void ValidateClothLib()
 	}
 }
 
+void ValidateParticleMeshCollider()
+{
+	using namespace Maths::Physics;
+	using Maths::Triangulation::IndexTriangle;
+
+	// A unit cube about the origin, its triangles turned to face out, or all in, which the collider must not care about
+	Vec3 corners[8];
+	for (int32 i = 0; i < 8; i++) corners[i] = Vec3{ (i & 1) ? 0.5f : -0.5f, (i & 2) ? 0.5f : -0.5f, (i & 4) ? 0.5f : -0.5f };
+	const int32 quads[6][4] = { { 0, 2, 6, 4 }, { 1, 3, 7, 5 }, { 0, 1, 5, 4 }, { 2, 3, 7, 6 }, { 0, 1, 3, 2 }, { 4, 5, 7, 6 } };
+
+	for (int32 inward = 0; inward < 2; inward++)
+	{
+		IndexTriangle triangles[12];
+		for (int32 q = 0; q < 6; q++)
+		{
+			for (int32 h = 0; h < 2; h++)
+			{
+				IndexTriangle t;
+				t.a = quads[q][0];
+				t.b = quads[q][1 + h];
+				t.c = quads[q][2 + h];
+				Vec3 centroid = (corners[t.a] + corners[t.b] + corners[t.c]) * (1.0f / 3.0f);
+				bool facesOut = Dot(Cross(corners[t.b] - corners[t.a], corners[t.c] - corners[t.a]), centroid) > 0;
+				if (facesOut == (inward == 1)) std::swap(t.b, t.c);
+				triangles[2 * q + h] = t;
+			}
+		}
+
+		AutoFree<IParticleMeshColliderSupervisor> mesh = CreateParticleMeshCollider();
+		ParticleMeshSettings settings;
+		mesh->SetMesh(corners, 8, triangles, 12, settings);
+		VALIDATE(!mesh->IsEmpty());
+
+		// A particle just under the +x face, moving in, is pushed out to its radius off it and keeps no speed into or out of it; one well outside is left alone
+		PhysicsParticle p[2];
+		p[0].position = Vec3{ 0.49f, 0.1f, 0 };
+		p[0].previous = Vec3{ 0.48f, 0.1f, 0 };
+		p[0].radius = 0.02f;
+		p[1].position = p[1].previous = Vec3{ 0.7f, 0, 0 };
+		p[1].radius = 0.02f;
+		mesh->FindContacts(p, 2);
+		mesh->Solve(p, 2, 0.5f);
+		VALIDATE(fabsf(p[0].position.x - 0.52f) < 1.0e-4f);
+		VALIDATE(fabsf(p[0].position.x - p[0].previous.x) < 1.0e-5f);
+		VALIDATE(p[1].position.x == 0.7f);
+
+		// Deep inside, beyond the inside depth of a substep, but found by the one shot projection, which leaves it outside at rest
+		PhysicsParticle deep;
+		deep.position = deep.previous = Vec3{ 0.4f, 0, 0.1f };
+		deep.radius = 0.02f;
+		mesh->FindContacts(&deep, 1);
+		mesh->Solve(&deep, 1, 0.5f);
+		VALIDATE(deep.position.x == 0.4f);
+		VALIDATE(mesh->ProjectOut(&deep, 1, 0.2f) == 1);
+		VALIDATE(fabsf(deep.position.x - 0.52f) < 1.0e-4f);
+		VALIDATE(deep.position.x == deep.previous.x);
+	}
+}
+
 void test()
 {
 	ValidateClothLib();
 	ValidateParticleVelocitySolve();
+	ValidateParticleMeshCollider();
 	ValidateRenderScaleLib();
 	ValidateParticleLib();
 	ValidateFluidLib();

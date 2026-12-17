@@ -1806,6 +1806,70 @@ namespace Rococo
 		[[nodiscard]] float GetUnfoldedApexDistance(float edge, float pc, float qc, float pd, float qd);
 	}
 
+	// ---- Triangle mesh collision for particles: a still mesh, such as the posed body of a doll under a garment, that cloth particles are kept outside of. Its triangles are found
+	// through a hashed grid built once, and each particle keeps the few triangles nearest it (FindContacts, once a step), which every substep solves against (Solve), so a step costs a
+	// grid search per particle and a substep a handful of closest point tests. Outside is found from the normals at the closest point: the face normal inside a triangle, else the
+	// normals of its corners, welded and smoothed over the triangles round them, so a particle a little under the surface is pushed out along the outward normal, never further in.
+	// Which way the triangles run does not matter: the mesh is turned so its normals face out, by the sign of the volume it encloses
+	namespace Maths::Physics
+	{
+		struct ParticleMeshSettings
+		{
+			float clearance = 0;          // How far off the surface the particle centres are kept: their radius if 0 or less
+			float insideDepth = 0.015f;   // How far under the surface a particle is still found and pushed out. Deeper ones are left to coarser colliders inside the mesh, such as capsules
+			float cellSize = 0;           // Of the grid, metres. 0 or less picks twice the mean edge length of the triangles kept, within 2 cm to 25 cm
+			float weldDistance = 0.0001f; // Corners closer than this are one corner for the normals, as across the UV seams of a skinned mesh
+			bool isCulled = false;        // If true triangles whose bounds miss the box cullMin to cullMax grown by cullMargin are dropped
+			Vec3 cullMin{ 0, 0, 0 };
+			Vec3 cullMax{ 0, 0, 0 };
+			float cullMargin = 0.1f;
+		};
+
+		struct ParticleMeshStats
+		{
+			int32 vertices = 0;       // Welded corners of the triangles kept
+			int32 triangles = 0;      // Kept, after culling and dropping degenerate ones and those with indices out of range
+			int32 cells = 0;          // Of the grid with a triangle in them
+			int32 cellEntries = 0;    // Triangles over all cells
+			float cellSize = 0;
+			int32 contacts = 0;       // Particles the last Solve or ProjectOut pushed
+		};
+
+		enum { PARTICLE_MESH_CANDIDATES = 4 };
+
+		ROCOCO_INTERFACE IParticleMeshCollider
+		{
+			// Copies the triangles, indices into vertices, and builds the normals and the grid. Replaces any mesh it had. No triangles clears it
+			virtual void SetMesh(const Vec3* vertices, int32 vertexCount, const Triangulation::IndexTriangle* triangles, int32 triangleCount, const ParticleMeshSettings& settings) = 0;
+			virtual void Clear() = 0;
+			[[nodiscard]] virtual bool IsEmpty() const = 0;
+			virtual void GetStats(OUT ParticleMeshStats& stats) const = 0;
+
+			// Each particle remembers the PARTICLE_MESH_CANDIDATES triangles nearest it, of those within its reach (the clearance, or its radius) or the insideDepth, the larger, plus margin, the
+			// furthest it may move before the next call. Call once a step, before its substeps
+			virtual void FindContacts(const PhysicsParticle* particles, int32 count) = 0;
+			virtual void SetContactMargin(float margin) = 0;
+
+			// Each free particle within reach outside its remembered triangles, or under them by no more than insideDepth, is pushed out to reach off the surface. The contact is inelastic,
+			// with Coulomb friction, as SolveParticleCapsules. Particles beyond the count of the last FindContacts are left alone
+			virtual void Solve(PhysicsParticle* particles, int32 count, float friction) = 0;
+
+			// One shot, before a simulation starts: each free particle within reach outside the mesh, or under it by no more than searchDepth, is moved out to reach off the surface, at rest.
+			// For a garment placed round a body, so nothing starts inside the skin. Searches more of the grid than FindContacts, so slower. Returns the particles moved
+			virtual int32 ProjectOut(PhysicsParticle* particles, int32 count, float searchDepth) = 0;
+		};
+
+		ROCOCO_INTERFACE IParticleMeshColliderSupervisor : IParticleMeshCollider
+		{
+			virtual void Free() = 0;
+		};
+
+		[[nodiscard]] IParticleMeshColliderSupervisor* CreateParticleMeshCollider();
+
+		// The point of the triangle abc nearest p (Ericson, Real-Time Collision Detection 5.1.5), and its barycentric weights of a, b and c
+		[[nodiscard]] Vec3 GetClosestPointOnTriangle(cr_vec3 p, cr_vec3 a, cr_vec3 b, cr_vec3 c, OUT Vec3& weights);
+	}
+
 	namespace Maths::Smoothing
 	{
 		// The exponential moving average of a stream of samples: previous moved towards sample by 1 - exp(-dt / timeConstant). A time constant of 0 or less, or a first sample (isFirst), gives the sample.

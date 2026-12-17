@@ -2,7 +2,7 @@
 // The Cloth mode of the animatrix: a scene of its own, apart from the track and the Weapons mode. A gallows without a rope, a pole stood on a cross of timbers and a beam from near its top,
 // with a square of cloth anchored along the top of the beam, blown by a gusting wind; beside it, at a toggle, the doll of the config in her bind pose, and at another a T-shirt tailored to her.
 // The physics of both cloths is IClothPhysics of rococo.tailor, over the stateless cloth functions of Maths::Physics: Verlet particles held by links, the air on each triangle, and capsules
-// that the cloth wraps round and rests on. The shirt is drafted by ITailor from her body capsules, the (BodyCapsule ...) of the doll file, seen through IDollTailoring, and cut and sewn by
+// that the cloth wraps round and rests on; the shirt also keeps off her body mesh, a LOD of it in the world, through IClothPhysics::SetColliderMesh. The shirt is drafted by ITailor from her body capsules, the (BodyCapsule ...) of the doll file, seen through IDollTailoring, and cut and sewn by
 // MPlat's IClothTesselator. Each cloth's mesh is made once, front and back faces, and its positions and normals rewritten each frame through IMeshes::UpdateDynamicPositionsAndNormals.
 // The wireframe toggle draws the cloths only as a thin ribbon along each edge of their triangles, both faces, in place of their solid meshes; everything else stays solid
 #include "animatrix.h"
@@ -67,6 +67,9 @@ namespace
 	constexpr float SHIRT_PARTICLE_RADIUS = 0.008f;
 	constexpr float SHIRT_UV_METRES = 0.5f;    // The pattern's metres a repeat of the texture covers
 	constexpr int32 MAX_GARMENT_COLLIDERS = 32;
+	constexpr int32 MAX_COLLIDER_TRIANGLES = 20000; // The body mesh the shirt keeps off is the most detailed LOD of her body with no more triangles than this
+	constexpr float SHIRT_MESH_CLEARANCE = 0.007f;   // Metres the shirt's particles are kept off the body mesh
+	constexpr float MESH_CAPSULE_INSET = 0.01f;      // Metres the garment capsules are drawn in by when the body mesh is there, so the mesh fits the shirt and the capsules only backstop it
 
 	// The wireframe: a ribbon of this width along each edge, lifted off the cloth so it is seen from both sides
 	constexpr float WIRE_HALF_WIDTH = 0.0016f;
@@ -387,6 +390,9 @@ namespace
 		TailorMeasurements measurements;
 		bool hasMeasurements = false;
 		ParticleCapsule garmentColliders[MAX_GARMENT_COLLIDERS];
+		std::vector<Vec3> bodyColliderVertices;                           // Her body mesh in the world, as she stands, for the shirt to keep off
+		std::vector<Maths::Triangulation::IndexTriangle> bodyColliderTriangles;
+		int32 bodyColliderLod = -1;
 		int32 garmentColliderCount = 0;
 		HString dollText;
 		HString shirtText;
@@ -453,6 +459,9 @@ namespace
 			for (int32 i = 0; i < dollFollowerCount; i++) Deprecate(dollFollowerIds[i]);
 			dollFollowerCount = 0;
 			hasDoll = false;
+			bodyColliderVertices.clear();
+			bodyColliderTriangles.clear();
+			bodyColliderLod = -1;
 		}
 
 		void DestroyEntities()
@@ -755,6 +764,8 @@ namespace
 				dollBody.forward = NormalizeOr(forward, Vec3{ 1, 0, 0 });
 				dollBody.up = Vec3{ 0, 0, 1 };
 
+				MakeBodyColliderMesh(*subModel, model);
+
 				hasMeasurements = tailor->TryMeasure(dollBody, measurements);
 				garmentColliderCount = hasMeasurements ? tailor->GetGarmentColliders(dollBody, measurements, garmentColliders, MAX_GARMENT_COLLIDERS) : 0;
 
@@ -769,6 +780,58 @@ namespace
 				dollText = text;
 				DestroyDoll();
 			}
+		}
+
+		// The triangles of her body for the shirt to keep off: the most detailed LOD of the body sub model with no more than MAX_COLLIDER_TRIANGLES triangles, or the least detailed if none is
+		// that small, in the world as she stands in her bind pose, through her model matrix. Any doll will do: the C++ knows no LOD, section or bone of hers
+		void MakeBodyColliderMesh(const Geometry::ISubModel& subModel, const Matrix4x4& model)
+		{
+			bodyColliderVertices.clear();
+			bodyColliderTriangles.clear();
+			bodyColliderLod = -1;
+			int32 lodCount = subModel.GetLODCount();
+			if (lodCount <= 0) return;
+
+			auto triangleCount = [](const Geometry::ILod& lod)
+			{
+				size_t total = 0;
+				for (int32 i = 0; i < lod.GetSectionCount(); i++) total += lod.GetSection(i).GetTriangleArray().nElements;
+				return total;
+			};
+
+			int32 chosen = lodCount - 1;
+			for (int32 l = 0; l < lodCount; l++)
+			{
+				if (triangleCount(subModel.Lod(l)) <= (size_t)MAX_COLLIDER_TRIANGLES)
+				{
+					chosen = l;
+					break;
+				}
+			}
+
+			auto& lod = subModel.Lod(chosen);
+			auto vertices = lod.GetVertexArray();
+			bodyColliderVertices.resize(vertices.nElements);
+			for (size_t i = 0; i < vertices.nElements; i++)
+			{
+				bodyColliderVertices[i] = TransformPosition(model, vertices.data[i].position);
+			}
+
+			bodyColliderTriangles.reserve(triangleCount(lod));
+			for (int32 i = 0; i < lod.GetSectionCount(); i++)
+			{
+				auto sectionTriangles = lod.GetSection(i).GetTriangleArray();
+				for (size_t t = 0; t < sectionTriangles.nElements; t++)
+				{
+					auto& tri = sectionTriangles.data[t];
+					Maths::Triangulation::IndexTriangle corners;
+					corners.a = tri.A;
+					corners.b = tri.B;
+					corners.c = tri.C;
+					bodyColliderTriangles.push_back(corners);
+				}
+			}
+			bodyColliderLod = chosen;
 		}
 
 		// Drafts the shirt to her measurements, cuts and sews it on MPlat's cloth tesselator and takes it into the physics, placed round her
@@ -805,7 +868,24 @@ namespace
 				}
 
 				shirt->LoadFromTesselator(tess);
-				shirt->SetColliders(garmentColliders, garmentColliderCount);
+
+				// Her body mesh fits the shirt; the capsules, drawn in a little under it, only backstop it. The shirt as placed is moved out of the mesh before it drapes
+				bool hasBodyMesh = !bodyColliderTriangles.empty();
+				ParticleCapsule shirtCapsules[MAX_GARMENT_COLLIDERS];
+				for (int32 i = 0; i < garmentColliderCount; i++)
+				{
+					shirtCapsules[i] = garmentColliders[i];
+					if (hasBodyMesh) shirtCapsules[i].radius = max(0.5f * shirtCapsules[i].radius, shirtCapsules[i].radius - MESH_CAPSULE_INSET);
+				}
+				shirt->SetColliders(shirtCapsules, garmentColliderCount);
+				if (hasBodyMesh)
+				{
+					shirt->SetColliderMesh(bodyColliderVertices.data(), (int32)bodyColliderVertices.size(), bodyColliderTriangles.data(), (int32)bodyColliderTriangles.size(), SHIRT_MESH_CLEARANCE);
+				}
+				else
+				{
+					shirt->SetColliderMesh(nullptr, 0, nullptr, 0, 0);
+				}
 
 				// IClothPhysics drops triangles that a seam made degenerate, so the corners are matched to its triangles in order, skipping those
 				std::vector<int32> kept;
@@ -826,8 +906,17 @@ namespace
 				shirtDrawing.wireBodyId = CreateBody(SHIRT_WIRE_MESH);
 				hasShirt = true;
 
+				ClothPhysicsStats shirtStats;
+				shirt->GetStats(shirtStats);
 				char text[256];
-				SafeFormat(text, "4 panels, %d particles, %d tris", shirt->ParticleCount(), shirt->TriangleCount());
+				if (shirtStats.meshTriangles > 0)
+				{
+					SafeFormat(text, "4 panels, %d particles, %d tris, body mesh %d tris (LOD%d)", shirt->ParticleCount(), shirt->TriangleCount(), shirtStats.meshTriangles, bodyColliderLod);
+				}
+				else
+				{
+					SafeFormat(text, "4 panels, %d particles, %d tris, capsules only", shirt->ParticleCount(), shirt->TriangleCount());
+				}
 				shirtText = text;
 			}
 			catch (IException& ex)
