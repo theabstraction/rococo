@@ -34,6 +34,8 @@ namespace
 	cstr const DUMMY_MESH = "animatrix.weapons.dummy";
 
 	constexpr float GUARD_BLEND_SECONDS = 0.12f;   // The time constant of the weapon and the stance easing to a new guard, about a third of the time to settle
+	constexpr float GUARD_TRANSITION_SECONDS = 0.35f;       // The shortest guard to guard transition, a smoothstep from rest to rest
+	constexpr float GUARD_TRANSITION_MAX_SECONDS = 0.60f;   // The longest, for a large change of the hold or the turn of the weapon
 	constexpr float DRAG_DEGREES_PER_PIXEL = 0.3f;
 	constexpr float VOLUMES_TRANSPARENCY = 0.65f;
 	constexpr int32 MAX_CONTACTS = 16;
@@ -269,6 +271,14 @@ namespace
 		bool hasSwingTo = false;
 		ESwingPhase phase = ESwingPhase::None;
 		bool isSnapped = false;
+
+		// A guard to guard transition: from the pose and the stance she had when the guard changed, to the new guard's, on a smoothstep over guardTransitionDuration
+		int32 posedGuardChoice = -1;
+		bool isGuardTransition = false;
+		float guardTransitionSeconds = 0;
+		float guardTransitionDuration = GUARD_TRANSITION_SECONDS;
+		WeaponPose guardTransitionFromPose;
+		WeaponStance guardTransitionFromStance;
 
 		BodyCapsule capsules[MAX_BODY_CAPSULES];
 		int32 capsuleCount = 0;
@@ -1267,7 +1277,45 @@ namespace
 			stance.lean = ease(stance.lean, target.lean);
 			stance.crouch += (target.crouch - stance.crouch) * k;
 			stance.kneePole += (target.kneePole - stance.kneePole) * k;
+			if (stance.lead != target.lead)
+			{
+				// The other lead: the feet keep their places, only their names, lead and rear, change
+				Vec3 foot = stance.leadFoot;
+				stance.leadFoot = stance.rearFoot;
+				stance.rearFoot = foot;
+				Degrees yaw = stance.leadFootYaw;
+				stance.leadFootYaw = stance.rearFootYaw;
+				stance.rearFootYaw = yaw;
+			}
 			stance.lead = target.lead;
+		}
+
+		// The stance between two, by u: the feet as left and right, keeping the lead of the stance she left until the end, when the new lead takes over with its feet where they are
+		static WeaponStance BlendStances(const WeaponStance& from, const WeaponStance& to, float u)
+		{
+			bool fromLeft = from.lead == EWeaponHand::Left;
+			bool toLeft = to.lead == EWeaponHand::Left;
+			Vec3 left = Lerp(fromLeft ? from.leadFoot : from.rearFoot, toLeft ? to.leadFoot : to.rearFoot, u);
+			Vec3 right = Lerp(fromLeft ? from.rearFoot : from.leadFoot, toLeft ? to.rearFoot : to.leadFoot, u);
+			auto ease = [u](Degrees x, Degrees y) { return Degrees{ x.degrees + (y.degrees - x.degrees) * u }; };
+			Degrees leftYaw = ease(fromLeft ? from.leadFootYaw : from.rearFootYaw, toLeft ? to.leadFootYaw : to.rearFootYaw);
+			Degrees rightYaw = ease(fromLeft ? from.rearFootYaw : from.leadFootYaw, toLeft ? to.rearFootYaw : to.leadFootYaw);
+
+			// Until the end she keeps the lead she left with, so the feet keep their names; at the end the new lead takes over, with each foot where it is
+			EWeaponHand lead = u >= 1.0f ? to.lead : from.lead;
+			bool leadIsLeft = lead == EWeaponHand::Left;
+			WeaponStance r = from;
+			r.lead = lead;
+			r.leadFoot = leadIsLeft ? left : right;
+			r.rearFoot = leadIsLeft ? right : left;
+			r.leadFootYaw = leadIsLeft ? leftYaw : rightYaw;
+			r.rearFootYaw = leadIsLeft ? rightYaw : leftYaw;
+			r.hipYaw = ease(from.hipYaw, to.hipYaw);
+			r.twist = ease(from.twist, to.twist);
+			r.lean = ease(from.lean, to.lean);
+			r.crouch = from.crouch + (to.crouch - from.crouch) * u;
+			r.kneePole = from.kneePole + (to.kneePole - from.kneePole) * u;
+			return r;
 		}
 
 		void AdvanceWeaponPose(float dt)
@@ -1283,10 +1331,36 @@ namespace
 			}
 
 			float k = isSnapped ? Maths::Smoothing::GetEaseFraction(1.0f / GUARD_BLEND_SECONDS, dt) : 1.0f;
-			if (!isSnapped) stance = target;
-			EaseStance(target, k);
+			if (!isSnapped)
+			{
+				stance = target;
+				isGuardTransition = false;
+			}
+			else if (guardChoice != posedGuardChoice && !isSwinging)
+			{
+				// Another guard: leave from where she is now, the weapon, the stance and the feet, and arrive over a time that grows with the change
+				guardTransitionFromPose = weaponPose;
+				guardTransitionFromStance = stance;
+				float moved = hasGuardPose ? Length(guardPose.hold - weaponPose.hold) : 0.0f;
+				float turned = hasGuardPose ? Length(Maths::Physics::GetRotationVector(weaponPose.rotation, guardPose.rotation)) : 0.0f;
+				guardTransitionDuration = clamp(GUARD_TRANSITION_SECONDS + 0.25f * moved + 0.06f * turned, GUARD_TRANSITION_SECONDS, GUARD_TRANSITION_MAX_SECONDS);
+				guardTransitionSeconds = 0;
+				isGuardTransition = true;
+			}
+			if (!isSwinging) posedGuardChoice = guardChoice;
+
+			float guardU = 1.0f;
+			if (isGuardTransition)
+			{
+				guardTransitionSeconds += max(0.0f, dt);
+				guardU = Maths::SmoothStep01(guardTransitionSeconds / max(0.001f, guardTransitionDuration));
+			}
+
+			if (isGuardTransition) stance = BlendStances(guardTransitionFromStance, target, guardU);
+			else EaseStance(target, k);
 
 			auto* swing = Swing();
+			if (isSwinging) isGuardTransition = false;   // A swing takes the weapon from where it is, and the guard it ends in follows
 			if (isSwinging && swing)
 			{
 				SwingSample sample;
@@ -1311,6 +1385,11 @@ namespace
 				if (!isSnapped)
 				{
 					weaponPose = guardPose;
+				}
+				else if (isGuardTransition)
+				{
+					weaponPose.hold = Lerp(guardTransitionFromPose.hold, guardPose.hold, guardU);
+					weaponPose.rotation = InterpolateRotations(guardTransitionFromPose.rotation, guardPose.rotation, guardU);
 				}
 				else
 				{
@@ -1339,6 +1418,8 @@ namespace
 				BuildWeaponMesh();
 				builtSlide = slide;
 			}
+
+			if (isGuardTransition && guardTransitionSeconds >= guardTransitionDuration) isGuardTransition = false;
 
 			isSnapped = true;
 		}
