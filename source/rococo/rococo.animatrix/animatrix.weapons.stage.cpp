@@ -309,6 +309,23 @@ namespace
 		AutoFree<Combat::ICombatApproach> approach;
 		AutoFree<Combat::ICombatExchange> exchange;
 		Random::RandomMT attackRng;
+
+		// Parries and hits (Combat::ICombatDefence): her parries from an active guard, what the resolution of the strikes saw coming at her, the forced guard of her parried strikes, and her score
+		AutoFree<Combat::ICombatDefence> defence;
+		Combat::DefenceSense defenceSense;       // Set each frame by the resolution of the strikes, after both fighters are posed, and read by her defence the next
+		Combat::DefenceCommand defenceCommand;   // What her defence asked this frame
+		Combat::CombatScore score;
+		bool isGuardActive = false;      // She holds a guard and has settled into it: not swinging, not on her way into a guard, not parrying, her weapon at the guard
+		bool isStrikeResolved = false;   // The swing under way was parried or has hit, so it scores no more
+		bool isRiposte = false;          // The attack under way is a riposte
+		bool hasParryLine = false;
+		Vec3 parryLineA{ 0, 0, 0 };      // The striking weapon she parries, butt to point, her facing space, as last seen
+		Vec3 parryLineB{ 0, 0, 0 };
+		WeaponPose guardedPose;          // Her weapon in the guard, before the parry is blended in
+		bool isParryPoseApplied = false; // weaponPose is guardedPose blended towards the parry
+		float recoilLunge = 0;           // The lunge and slide of a parried swing, eased out over her forced guard transition
+		float recoilSlide = 0;
+		char lastEvent[96] = { 0 };      // The last parry or hit, kept by the stage the app made
 		float dummyDistance = -1;   // Set by the panel, kept when the scene is built again. Below 0 is the weapons file's
 		bool isDummyMoving = false;
 		bool hasDummyMotionSet = false;
@@ -381,6 +398,12 @@ namespace
 		float viewZoom = 1.0f;
 		Vec3 cameraEye{ 3, 0, 1 };
 		Vec3 cameraTarget{ 0, 0, 1 };
+		// The camera follows what it frames on critically damped springs (Arena CameraFollowHz), so it never jumps as the fighters lunge, charge, withdraw or are placed apart; it snaps only when the scene is made
+		Vec3 cameraFocus{ 0, 0, 1 };
+		Vec3 cameraFocusRate{ 0, 0, 0 };
+		float cameraSpread = 0;
+		float cameraSpreadRate = 0;
+		bool isCameraSettled = false;
 
 	public:
 		WeaponStage(Platform& _platform, WeaponStage* _host = nullptr) : platform(_platform), host(_host)
@@ -1397,20 +1420,40 @@ namespace
 			UpdateLights();
 		}
 
-		void UpdateCamera()
+		void UpdateCamera(float dt)
 		{
 			auto& arena = Weapons().arena;
 			float dummyAt = dummy ? dummy->Distance() : 0.0f;
-			cameraTarget = Vec3{ 0.45f * dummyAt, 0, arena.cameraHeight }; // Between her and the dummy, so both are in view
+			Vec3 focus{ 0.45f * dummyAt, 0, arena.cameraHeight }; // Between her and the dummy, so both are in view
 			float spread = dummyAt;
 			if (opponent)
 			{
 				// Between the two fighters as they move, and back as far as they are apart, so both stay in view
 				Vec3 a = BaseInWorld();
 				Vec3 b = opponent->BaseInWorld();
-				cameraTarget = Vec3{ 0.5f * (a.x + b.x), 0.5f * (a.y + b.y), arena.cameraHeight };
+				focus = Vec3{ 0.5f * (a.x + b.x), 0.5f * (a.y + b.y), arena.cameraHeight };
 				spread = Length(Vec3{ b.x - a.x, b.y - a.y, 0 });
 			}
+
+			if (!isCameraSettled || arena.cameraFollowHz <= 0)
+			{
+				cameraFocus = focus;
+				cameraSpread = spread;
+				cameraFocusRate = Vec3{ 0, 0, 0 };
+				cameraSpreadRate = 0;
+				isCameraSettled = true;
+			}
+			else if (dt > 0)
+			{
+				float hz = arena.cameraFollowHz;
+				Maths::Physics::StepDampedSpring(cameraFocus.x, cameraFocusRate.x, focus.x, hz, 1.0f, 0.0f, dt);
+				Maths::Physics::StepDampedSpring(cameraFocus.y, cameraFocusRate.y, focus.y, hz, 1.0f, 0.0f, dt);
+				Maths::Physics::StepDampedSpring(cameraFocus.z, cameraFocusRate.z, focus.z, hz, 1.0f, 0.0f, dt);
+				Maths::Physics::StepDampedSpring(cameraSpread, cameraSpreadRate, spread, hz, 1.0f, 0.0f, dt);
+			}
+			cameraTarget = cameraFocus;
+			spread = cameraSpread;
+
 			Radians yaw = Degrees{ arena.cameraYaw.degrees + viewYaw.degrees };
 			Radians pitch = Degrees{ clamp(arena.cameraPitch.degrees + viewPitch.degrees, -10.0f, 85.0f) };
 			float d = max(0.3f, (arena.cameraDistance + 0.35f * spread) * viewZoom);
@@ -1531,6 +1574,15 @@ namespace
 
 		void AdvanceWeaponPose(float dt)
 		{
+			// Her parry: it can start only from an active guard, on what the resolution of the strikes saw coming at her last frame. The guard's own easing goes on beneath it
+			defenceSense.isGuardActive = isGuardActive;
+			defenceCommand = defence ? defence->Advance(dt, defenceSense) : Combat::DefenceCommand();
+			if (isParryPoseApplied)
+			{
+				weaponPose = guardedPose;
+				isParryPoseApplied = false;
+			}
+
 			auto* guard = Guard();
 			WeaponStance target = Weapons().stance;
 			WeaponPose guardPose;
@@ -1607,6 +1659,17 @@ namespace
 					weaponPose.hold = Lerp(weaponPose.hold, guardPose.hold, k);
 					weaponPose.rotation = InterpolateRotations(weaponPose.rotation, guardPose.rotation, k);
 				}
+
+				// The parry blended over the guard: her weapon goes out to meet the line of the strike, and back
+				guardedPose = weaponPose;
+				float w = defenceCommand.parryWeight;
+				WeaponPose parryPose;
+				if (w > 0 && TryGetParryPose(guardedPose, OUT parryPose))
+				{
+					weaponPose.hold = Lerp(guardedPose.hold, parryPose.hold, w);
+					weaponPose.rotation = InterpolateRotations(guardedPose.rotation, parryPose.rotation, w);
+					isParryPoseApplied = true;
+				}
 			}
 
 			// The lunge and the slide of a swing: in over the approach and the swing, peaking at full extension, and out over the recovery
@@ -1623,6 +1686,18 @@ namespace
 				swingExtension = f;
 				newSlide = max(0.0f, swing->slide) * f;
 			}
+
+			// A parried swing's lunge and slide ease out over the guard she is forced into, so her body does not jump back
+			if (isGuardTransition && !isSwinging)
+			{
+				float rest = 1.0f - guardU;
+				lunge = max(lunge, recoilLunge * rest);
+				newSlide = max(newSlide, recoilSlide * rest);
+			}
+			else
+			{
+				recoilLunge = recoilSlide = 0;
+			}
 			slide = newSlide;
 			if (fabsf(slide - builtSlide) > 1.0e-4f)
 			{
@@ -1632,7 +1707,88 @@ namespace
 
 			if (isGuardTransition && guardTransitionSeconds >= guardTransitionDuration) isGuardTransition = false;
 
+			// Her guard is active once she has settled into it: not swinging, not on her way into a guard, no parry out, and her weapon at the guard. Only then can she parry
+			isGuardActive = hasGuardPose && isSnapped && !isSwinging && !isGuardTransition && !isParryPoseApplied && Length(weaponPose.hold - guardPose.hold) <= Weapons().parry.guardSettleDistance;
+
 			isSnapped = true;
+		}
+
+		// Her weapon moved from the guard to meet the line of the strike she parries: across the strike, its edge towards it, the point along it she meets with (MeetAlong) on the strike's nearest point,
+		// her hold going at most MaxReach from the guard's. Facing space. False if she has no weapon or no strike to parry
+		bool TryGetParryPose(const WeaponPose& guard, OUT WeaponPose& parryPose) const
+		{
+			auto* weapon = HeldWeapon();
+			if (!weapon || !hasParryLine) return false;
+			auto& p = Weapons().parry;
+			Matrix4x4 frame = WeaponPoseMatrix(guard);
+			Vec3 guardPoint{ 0, 0, 1 };
+			Vec3 guardEdge{ 1, 0, 0 };
+			TransformDirection(frame, Vec3{ 0, 0, 1 }, guardPoint);
+			TransformDirection(frame, Vec3{ 1, 0, 0 }, guardEdge);
+
+			float meetMetres = clamp(p.meetAlong, 0.0f, 1.0f) * weapon->length;
+			Vec3 meet = WeaponPointAt(*weapon, frame, meetMetres);
+			Vec3 onLine{ 0, 0, 0 };
+			Vec3 onMeet{ 0, 0, 0 };
+			Maths::Kinematics::GetClosestPointsOfSegments(parryLineA, parryLineB, meet, meet, OUT onLine, OUT onMeet);
+
+			// Across the strike: the guard's point with its part along the strike taken out
+			Vec3 strikeAxis{ 0, 0, 0 };
+			Vec3 point = guardPoint;
+			if (TryNormalize(parryLineB - parryLineA, OUT strikeAxis))
+			{
+				point = NormalizeOr(guardPoint - strikeAxis * Dot(guardPoint, strikeAxis), guardPoint);
+			}
+			Vec3 edge = NormalizeOr(onLine - meet, guardEdge);
+
+			Vec3 hold = onLine - point * (meetMetres - WeaponHoldAlong(*weapon));
+			Vec3 shift = hold - guard.hold;
+			float reach = Length(shift);
+			if (reach > p.maxReach && reach > 1.0e-6f)
+			{
+				hold = guard.hold + shift * (p.maxReach / reach);
+			}
+
+			if (TryMakeWeaponPose(hold, point, edge, OUT parryPose)) return true;
+			return TryMakeWeaponPose(hold, point, guardEdge, OUT parryPose);
+		}
+
+		// Her strike was parried: it stops, and she is forced into a guard, another if she was already guarding, over at least ParriedRecoverySeconds from where her weapon is.
+		// Her guard is not active until she has settled into it, and she starts no attack before then, so a riposte has its window
+		void ForceIntoGuard(bool wasGuarding)
+		{
+			recoilLunge = lunge;
+			recoilSlide = slide;
+			bool wasAttacking = isAttacking;
+			isSwinging = false;
+			phase = ESwingPhase::None;
+			if (defence) defence->Cancel();
+			if (isParryPoseApplied)
+			{
+				isParryPoseApplied = false; // weaponPose, blended, is where the transition starts
+			}
+
+			if (wasAttacking)
+			{
+				CancelAttack();
+				if (gaze) gaze->Lock(Combat::TargetSpotIndex::Invalid());
+				if (exchange) exchange->OnParried();
+			}
+
+			if (wasGuarding && guardCount > 1 && guardChoice >= 0)
+			{
+				int32 step = 1 + clamp((int32)(Random::NextFloat(attackRng, 0.0f, 1.0f) * (float)(guardCount - 1)), 0, guardCount - 2);
+				guardChoice = (guardChoice + step) % guardCount;
+			}
+			if (guardChoice < 0 && guardCount > 0) guardChoice = 0;
+
+			guardTransitionFromPose = weaponPose;
+			guardTransitionFromStance = stance;
+			guardTransitionSeconds = 0;
+			guardTransitionDuration = max(Weapons().parry.parriedRecoverySeconds, GUARD_TRANSITION_SECONDS);
+			isGuardTransition = true;
+			posedGuardChoice = guardChoice;
+			isGuardActive = false;
 		}
 
 		// The palm's grip on the weapon: where the end offset of the hand goes, and the way the fingers and palm face
@@ -2154,6 +2310,14 @@ namespace
 			CancelAttack();
 			if (gaze) gaze->Lock(Combat::TargetSpotIndex::Invalid());
 			if (exchange) exchange->Reset();
+			if (defence) defence->Cancel();
+			defenceSense = Combat::DefenceSense();
+			defenceCommand = Combat::DefenceCommand();
+			isGuardActive = false;
+			isStrikeResolved = false;
+			hasParryLine = false;
+			isParryPoseApplied = false;
+			recoilLunge = recoilSlide = 0;
 			isWithdrawing = false;
 			exchangeCommand = Combat::ExchangeCommand();
 			if (footwork) footwork->Reset(Weapons().fighter.startFootwork);
@@ -2194,6 +2358,7 @@ namespace
 			approachPhase = Combat::EApproachPhase::Idle;
 			attackEntry = Combat::EAttackEntry::StandStill;
 			aimShift = Vec3{ 0, 0, 0 };
+			isRiposte = false;
 			if (approach) approach->Cancel();
 			if (footwork) footwork->SetCharge(0, 0, false);
 		}
@@ -2247,6 +2412,8 @@ namespace
 			attackEntry = Combat::ChooseAttackEntry(distance, attackProfiles[k], Weapons().attack.balance);
 			if (gaze) gaze->Lock(attackSpot);
 			gazeSpot = attackSpot;
+			isRiposte = exchangeCommand.isRiposte;
+			if (isRiposte) score.ripostes++;
 			if (exchange) exchange->OnAttackStarted();
 			return true;
 		}
@@ -2340,9 +2507,9 @@ namespace
 				{
 					approach->Start(attackProfiles[attackProfile], sense); // The dummy is still out of reach: charge again
 				}
-				else if (!footwork->IsBusy())
+				else if (!footwork->IsBusy() || (isRiposte && command.entry == Combat::EAttackEntry::StandStill))
 				{
-					LaunchAttack(command);
+					LaunchAttack(command); // A riposte in reach goes at once, whatever her feet are doing
 				}
 				break;
 			default:
@@ -2432,7 +2599,9 @@ namespace
 				FighterDecision decision = fighter->Think(dt, sense);
 
 				bool usesExchange = exchange && hasTarget && profileCount > 0;
-				if (usesExchange && exchangeCommand.mayStartAttack && !footwork->IsBusy() && !isSwinging)
+				// No attack while she is on her way into a guard, as when her strike was parried; a riposte goes at once, whatever her feet are doing
+				bool areFeetFree = !footwork->IsBusy() || exchangeCommand.isRiposte;
+				if (usesExchange && exchangeCommand.mayStartAttack && areFeetFree && !isSwinging && !isGuardTransition)
 				{
 					// The wait is over, or a follow up of the sequence is due: the attack goes for the spot she looks at, the fighter's swing as the candidate
 					int32 candidate = decision.move == EFighterMove::Swing ? decision.choice : -1;
@@ -2942,6 +3111,174 @@ namespace
 			dollTarget->Update(*pose, bodyToWorld);
 		}
 
+		// ---- Parries and hits, judged after both fighters are posed, on their weapons and bodies in the world ----
+
+		cstr FighterName() const
+		{
+			return host ? "Fighter 2" : "Fighter 1";
+		}
+
+		// The stage the app made, which keeps the last event for the panel
+		WeaponStage& Root()
+		{
+			return host ? *host : *this;
+		}
+
+		// The rod of her weapon in the world, as posed this frame: butt to point and its radius. False if she has no weapon
+		bool TryGetWorldRod(OUT Vec3& a, OUT Vec3& b, OUT float& radius) const
+		{
+			auto* weapon = HeldWeapon();
+			if (!weapon || !hasDoll) return false;
+			WeaponSegment segments[3];
+			int32 n = GetWeaponSegments(*weapon, placement * weaponFrame, segments, 3);
+			for (int32 i = 0; i < n; i++)
+			{
+				if (segments[i].part == EWeaponPart::Rod)
+				{
+					a = segments[i].a;
+					b = segments[i].b;
+					radius = segments[i].radius;
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// Her swing is coming: from its wind up to its follow through, not yet parried and not yet a hit
+		bool IsStrikeComing() const
+		{
+			return isSwinging && !isStrikeResolved && (phase == ESwingPhase::WindUp || phase == ESwingPhase::Strike || phase == ESwingPhase::FollowThrough);
+		}
+
+		// Her swing can connect: its strike and follow through, not yet parried and not yet a hit
+		bool IsStrikeLive() const
+		{
+			return isSwinging && !isStrikeResolved && (phase == ESwingPhase::Strike || phase == ESwingPhase::FollowThrough);
+		}
+
+		// The gap from the surface of a weapon, the world segment a-b of the radius, to the capsules of her body, and the part of the nearest. 1e9 if she has none
+		float BodyGapTo(cr_vec3 a, cr_vec3 b, float radius, OUT EBodyPart& part) const
+		{
+			float best = 1.0e9f;
+			for (int32 i = 0; i < capsuleCount; i++)
+			{
+				auto& c = capsules[i];
+				Vec3 ca = TransformPosition(placement, c.a);
+				Vec3 cb = TransformPosition(placement, c.b);
+				float gap = Maths::Kinematics::GetDistanceBetweenSegments(a, b, ca, cb) - c.radius - radius;
+				if (gap < best)
+				{
+					best = gap;
+					part = c.part;
+				}
+			}
+			return best;
+		}
+
+		// One fighter's strike against the other this frame: what the defender sees coming, for her parry next frame, then whether her parry meets it (Parried) or it connects with her body (Hit)
+		static void ResolveStrike(WeaponStage& attacker, WeaponStage& defender)
+		{
+			defender.defenceSense.isStrikeIncoming = false;
+			defender.defenceSense.incomingDistance = 1.0e9f;
+			if (!attacker.IsStrikeComing()) return;
+
+			Vec3 a{ 0, 0, 0 };
+			Vec3 b{ 0, 0, 0 };
+			float r = 0;
+			if (!attacker.TryGetWorldRod(OUT a, OUT b, OUT r)) return;
+
+			EBodyPart part = EBodyPart::Torso;
+			float bodyGap = defender.BodyGapTo(a, b, r, OUT part);
+			defender.defenceSense.isStrikeIncoming = true;
+			defender.defenceSense.incomingDistance = bodyGap;
+			Matrix4x4 worldToDefender = InvertMatrix(defender.placement);
+			defender.parryLineA = TransformPosition(worldToDefender, a);
+			defender.parryLineB = TransformPosition(worldToDefender, b);
+			defender.hasParryLine = true;
+
+			if (!attacker.IsStrikeLive()) return;
+
+			Combat::StrikeContact contact;
+			contact.isDefenderParrying = defender.defence && defender.defence->IsParrying();
+			contact.bodyGap = bodyGap;
+			Vec3 da{ 0, 0, 0 };
+			Vec3 db{ 0, 0, 0 };
+			float dr = 0;
+			if (defender.TryGetWorldRod(OUT da, OUT db, OUT dr))
+			{
+				contact.weaponGap = Maths::Kinematics::GetDistanceBetweenSegments(a, b, da, db) - r - dr;
+			}
+
+			auto& root = attacker.Root();
+			switch (Combat::JudgeStrike(contact, attacker.Weapons().parry))
+			{
+			case Combat::EStrikeOutcome::Parried:
+				{
+					bool wasGuarding = attacker.isGuardActive; // Mid strike she is not, so the parrier may riposte
+					bool wasParrying = defender.defence && defender.defence->OnParried();
+					if (wasParrying) defender.score.parries++;
+					attacker.score.parried++;
+					attacker.isStrikeResolved = true;
+					attacker.ForceIntoGuard(wasGuarding);
+					bool isRiposte = !wasGuarding && defender.exchange && defender.IsAIOn() && !defender.isAttacking;
+					if (isRiposte) defender.exchange->GrantRiposte();
+					SafeFormat(root.lastEvent, "%s parried %s%s", defender.FighterName(), attacker.FighterName(), isRiposte ? ", riposte" : "");
+				}
+				break;
+			case Combat::EStrikeOutcome::Hit:
+				{
+					attacker.isStrikeResolved = true;
+					attacker.score.hits++;
+					defender.score.hitsTaken++;
+					bool hasFailedParry = defender.defence && defender.defence->OnHit();
+					if (hasFailedParry) defender.score.failedParries++;
+					SafeFormat(root.lastEvent, "%s hit %s: %s%s%s", attacker.FighterName(), defender.FighterName(), BodyPartName(part), hasFailedParry ? ", parry failed" : "", attacker.isRiposte ? ", riposte" : "");
+				}
+				break;
+			default:
+				break;
+			}
+		}
+
+		// Her live strike against the dummy, which cannot parry: a hit when her weapon touches one of its spots
+		void ResolveDummyStrike()
+		{
+			if (!dummy || !IsStrikeLive()) return;
+			Vec3 a{ 0, 0, 0 };
+			Vec3 b{ 0, 0, 0 };
+			float r = 0;
+			if (!TryGetWorldRod(OUT a, OUT b, OUT r)) return;
+			for (int32 i = 0; i < dummy->SpotCount(); i++)
+			{
+				Combat::VulnerableSpot spot;
+				if (!dummy->TryGetSpot(Combat::TargetSpotIndex{ i }, OUT spot)) continue;
+				float gap = Maths::Kinematics::GetDistanceFromPointToSegment(spot.worldPosition, a, b) - r - spot.radius;
+				if (gap <= 0)
+				{
+					isStrikeResolved = true;
+					score.hits++;
+					SafeFormat(lastEvent, "%s hit the dummy: %s", FighterName(), Combat::VulnerableSpotName(spot.spot));
+					return;
+				}
+			}
+		}
+
+		// After both fighters are posed: each one's strike against the other, or hers against the dummy
+		void ResolveStrikes()
+		{
+			defenceSense.isStrikeIncoming = false;
+			defenceSense.incomingDistance = 1.0e9f;
+			if (opponent && opponent->hasDoll && hasDoll)
+			{
+				ResolveStrike(*this, *opponent);
+				ResolveStrike(*opponent, *this);
+			}
+			else
+			{
+				ResolveDummyStrike();
+			}
+		}
+
 		void ResetToStance()
 		{
 			ResetAIState();
@@ -3030,6 +3367,9 @@ namespace
 			approach = Combat::CreateCombatApproach(Weapons().attack.balance);
 			exchange = Combat::CreateCombatExchange(Weapons().exchange);
 			if (aggression >= 0) exchange->SetAggression(aggression);
+			defence = Combat::CreateCombatDefence(Weapons().parry);
+			score = Combat::CombatScore();
+			lastEvent[0] = 0;
 			isWithdrawing = false;
 			exchangeCommand = Combat::ExchangeCommand();
 			if (Weapons().fighter.seed != 0) attackRng.Seed(Weapons().fighter.seed + 1);
@@ -3051,7 +3391,8 @@ namespace
 				if (dummyMode == EDummyMode::Opponent) CreateOpponent();
 				UpdateTargetView();
 				RebuildSceneList();
-				UpdateCamera();
+				isCameraSettled = false; // The new scene: the camera starts where it frames her
+				UpdateCamera(0);
 				SetLights();
 			}
 		}
@@ -3079,7 +3420,8 @@ namespace
 			}
 			StepFighter(realDt);
 			if (opponent) opponent->StepFighter(realDt);
-			UpdateCamera();
+			ResolveStrikes();
+			UpdateCamera(realDt);
 			UpdateLights();
 		}
 
@@ -3118,6 +3460,10 @@ namespace
 			hasSwingTo = swing->to.length() > 0 && TryGetPoseOfGuard(swing->to.c_str(), swingTo);
 			swingSeconds = 0;
 			isSwinging = true;
+			isStrikeResolved = false;
+			isGuardActive = false;
+			isParryPoseApplied = false; // The swing starts from where the parry left the weapon
+			if (defence) defence->Cancel();
 		}
 
 		void SetSwingSpeed(float speed) override
@@ -3280,6 +3626,12 @@ namespace
 				t.targetDistance = target->TryGetSpot(chest, OUT spot) ? spot.worldPosition.x - travel : 0.0f;
 			}
 			t.chargeSpeed = footwork && IsAIOn() ? footwork->Speed() : 0.0f;
+			t.score = score;
+			t.hasOpponent = opponent && opponent->hasDoll;
+			t.opponentScore = t.hasOpponent ? opponent->score : Combat::CombatScore();
+			t.isGuardActive = isGuardActive;
+			t.defence = defence ? defence->Phase() : Combat::EDefencePhase::Open;
+			t.lastEvent = lastEvent;
 		}
 	};
 }

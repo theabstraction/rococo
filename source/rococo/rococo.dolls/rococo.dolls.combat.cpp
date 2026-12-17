@@ -422,6 +422,7 @@ namespace Rococo::Dolls::Combat
 		float lastDistance = 0;
 		bool hasLastDistance = false;
 		float withdrawalShare = 1.0f;   // Of the withdrawal, by aggression: less near 1, none at 1
+		bool isRiposteDue = false;      // GrantRiposte: she may attack at once
 
 		float Roll()
 		{
@@ -438,6 +439,7 @@ namespace Rococo::Dolls::Combat
 			isAttackUnderWay = false;
 			withdrawn = 0;
 			hasLastDistance = false;
+			isRiposteDue = false;
 		}
 
 		int32 DrawSequenceLength()
@@ -513,12 +515,14 @@ namespace Rococo::Dolls::Combat
 			case EExchangePhase::Waiting:
 				waitLeft = max(0.0f, waitLeft - step);
 				command.mayStartAttack = waitLeft <= 0;
+				command.isRiposte = isRiposteDue;
 				break;
 			case EExchangePhase::Engaged:
 				if (!isAttackUnderWay && attacksInSequence < sequenceLength)
 				{
 					command.mayStartAttack = true;
 					command.isFollowUp = attacksInSequence > 0;
+					command.isRiposte = isRiposteDue;
 				}
 				break;
 			case EExchangePhase::Withdrawing:
@@ -565,6 +569,30 @@ namespace Rococo::Dolls::Combat
 			if (phase != EExchangePhase::Engaged) return;
 			attacksInSequence++;
 			isAttackUnderWay = true;
+			isRiposteDue = false;
+		}
+
+		void OnParried() override
+		{
+			if (phase != EExchangePhase::Engaged) return;
+			sequences++;
+			BeginWait();
+		}
+
+		void GrantRiposte() override
+		{
+			if (phase == EExchangePhase::Engaged)
+			{
+				// A follow up is due as soon as the attack under way, if any, ends; with none under way it is due now
+				if (!isAttackUnderWay) isRiposteDue = true;
+				return;
+			}
+
+			// Waiting or withdrawing: over, and she may attack at once
+			if (phase == EExchangePhase::Withdrawing) sequences++;
+			BeginWait();
+			waitTotal = waitLeft = 0;
+			isRiposteDue = true;
 		}
 
 		void OnAttackEnded() override
@@ -617,6 +645,154 @@ namespace Rococo::Dolls::Combat
 	ICombatExchange* CreateCombatExchange(const ExchangeSettings& settings)
 	{
 		return new CombatExchange(settings);
+	}
+
+	class CombatDefence final : public ICombatDefence
+	{
+		ParrySettings settings;
+		EDefencePhase phase = EDefencePhase::Open;
+		float clock = 0;
+		float weight = 0;
+		float returnFrom = 0;   // The weight the return started from
+		int32 parries = 0;
+		int32 failedParries = 0;
+
+		void BeginReturn()
+		{
+			phase = EDefencePhase::Returning;
+			clock = 0;
+			returnFrom = weight;
+		}
+
+	public:
+		CombatDefence(const ParrySettings& _settings) : settings(_settings)
+		{
+		}
+
+		void Free() override
+		{
+			delete this;
+		}
+
+		void SetSettings(const ParrySettings& s) override
+		{
+			settings = s;
+		}
+
+		const ParrySettings& Settings() const override
+		{
+			return settings;
+		}
+
+		void Reset() override
+		{
+			Cancel();
+			parries = 0;
+			failedParries = 0;
+		}
+
+		DefenceCommand Advance(float dt, const DefenceSense& sense) override
+		{
+			float step = max(0.0f, dt);
+			DefenceCommand command;
+			switch (phase)
+			{
+			case EDefencePhase::Open:
+			case EDefencePhase::Guarding:
+				weight = 0;
+				phase = sense.isGuardActive ? EDefencePhase::Guarding : EDefencePhase::Open;
+				if (phase == EDefencePhase::Guarding && sense.isStrikeIncoming && sense.incomingDistance <= settings.triggerRange)
+				{
+					// Only from an active guard
+					phase = EDefencePhase::Parrying;
+					clock = 0;
+					command.isParryStarted = true;
+				}
+				break;
+			case EDefencePhase::Parrying:
+				clock += step;
+				weight = Maths::SmoothStep01(clock / max(0.001f, settings.parrySeconds));
+				if (clock >= max(settings.parrySeconds, settings.missSeconds)) BeginReturn();
+				break;
+			case EDefencePhase::Binding:
+				clock += step;
+				weight = 1.0f;
+				if (clock >= settings.bindSeconds) BeginReturn();
+				break;
+			case EDefencePhase::Returning:
+				clock += step;
+				weight = returnFrom * (1.0f - Maths::SmoothStep01(clock / max(0.001f, settings.returnSeconds)));
+				if (clock >= settings.returnSeconds)
+				{
+					weight = 0;
+					phase = EDefencePhase::Open;
+				}
+				break;
+			default:
+				break;
+			}
+
+			command.phase = phase;
+			command.parryWeight = weight;
+			return command;
+		}
+
+		bool OnParried() override
+		{
+			if (!IsParrying()) return false;
+			if (phase == EDefencePhase::Parrying) parries++;
+			phase = EDefencePhase::Binding;
+			clock = 0;
+			return true;
+		}
+
+		bool OnHit() override
+		{
+			if (!IsParrying()) return false;
+			failedParries++;
+			BeginReturn();
+			return true;
+		}
+
+		void Cancel() override
+		{
+			phase = EDefencePhase::Open;
+			clock = 0;
+			weight = 0;
+			returnFrom = 0;
+		}
+
+		EDefencePhase Phase() const override
+		{
+			return phase;
+		}
+
+		bool IsParrying() const override
+		{
+			return phase == EDefencePhase::Parrying || phase == EDefencePhase::Binding;
+		}
+
+		int32 Parries() const override
+		{
+			return parries;
+		}
+
+		int32 FailedParries() const override
+		{
+			return failedParries;
+		}
+	};
+
+	ICombatDefence* CreateCombatDefence(const ParrySettings& settings)
+	{
+		return new CombatDefence(settings);
+	}
+
+	EStrikeOutcome JudgeStrike(const StrikeContact& contact, const ParrySettings& settings)
+	{
+		if (contact.isDefenderParrying && contact.weaponGap <= settings.contactRadius) return EStrikeOutcome::Parried;
+		if (contact.bodyGap <= 0) return EStrikeOutcome::Hit;
+		return EStrikeOutcome::None;
 	}
 
 	class GazeScheduler final : public IGazeScheduler
@@ -899,6 +1075,30 @@ namespace Rococo::Dolls::Combat
 		case EExchangePhase::Waiting: return "waiting";
 		case EExchangePhase::Engaged: return "engaged";
 		case EExchangePhase::Withdrawing: return "withdrawing";
+		default: return "?";
+		}
+	}
+
+	cstr DefencePhaseName(EDefencePhase phase)
+	{
+		switch (phase)
+		{
+		case EDefencePhase::Open: return "open";
+		case EDefencePhase::Guarding: return "guarding";
+		case EDefencePhase::Parrying: return "parrying";
+		case EDefencePhase::Binding: return "binding";
+		case EDefencePhase::Returning: return "returning";
+		default: return "?";
+		}
+	}
+
+	cstr StrikeOutcomeName(EStrikeOutcome outcome)
+	{
+		switch (outcome)
+		{
+		case EStrikeOutcome::None: return "none";
+		case EStrikeOutcome::Parried: return "parried";
+		case EStrikeOutcome::Hit: return "hit";
 		default: return "?";
 		}
 	}

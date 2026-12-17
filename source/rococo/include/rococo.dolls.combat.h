@@ -239,6 +239,7 @@ namespace Rococo::Dolls::Combat
 		EExchangePhase phase = EExchangePhase::Waiting;
 		bool mayStartAttack = false;   // Waiting and ready, or a follow up of the sequence is due: an attack on the spot she looks at may start
 		bool isFollowUp = false;       // mayStartAttack is a follow up within the sequence
+		bool isRiposte = false;        // mayStartAttack is a riposte: she parried an opponent who was not in guard, and may attack at once (GrantRiposte)
 		float withdrawSpeed = 0;       // While withdrawing: how fast she goes back, metres a second, slowing to a stop at the stand off
 		float withdrawn = 0;           // While withdrawing: how far she has gone back since it began, metres
 	};
@@ -261,6 +262,10 @@ namespace Rococo::Dolls::Combat
 		virtual void OnAttackStarted() = 0;
 		// The attack under way ended. After the last of the sequence she withdraws
 		virtual void OnAttackEnded() = 0;
+		// The attack under way was parried: the sequence is over at once, with no follow up and no withdrawal, and a fresh wait by aggression begins (the host keeps her from attacking until her guard settles)
+		virtual void OnParried() = 0;
+		// She parried an opponent who was not in guard: any wait or withdrawal is over and she may attack at once, the command saying isRiposte. Nothing if an attack of hers is under way
+		virtual void GrantRiposte() = 0;
 		[[nodiscard]] virtual EExchangePhase Phase() const = 0;
 		[[nodiscard]] virtual float WaitRemaining() const = 0;  // Of the wait between sequences, seconds
 		[[nodiscard]] virtual int32 AttacksInSequence() const = 0; // Started in this sequence
@@ -275,6 +280,109 @@ namespace Rococo::Dolls::Combat
 
 	// How much of her withdrawal after a sequence she makes at this aggression: all of it up to relentlessAggression, then less, to none at 1
 	[[nodiscard]] ROCOCO_DOLLS_API float GetWithdrawalShare(const ExchangeSettings& settings, float aggression);
+
+	// ---- Parries and hits ----
+	//  - A parry needs an active guard: she holds a guard stance, settled into it, not swinging and not on her way into a guard. With no active guard no parry can occur.
+	//  - It starts when the weapon of a live strike of the other comes within triggerRange of her body. Her weapon then goes to meet the line of the strike over parrySeconds; the host moves it, ICombatDefence keeps the time.
+	//  - The strike is parried if the two weapons meet, their surfaces within contactRadius, while she parries. She holds the bind for bindSeconds, then returns to her guard over returnSeconds.
+	//    A parry that has not met the strike within missSeconds is over and she returns. If the strike connects with her body while she parries, the parry has failed and it is a hit.
+	//  - A parried attacker's strike stops and she is forced into a guard, another one if she was already guarding, over at least parriedRecoverySeconds. Her guard is not active until she has settled into it.
+	//  - A parry of an opponent who was not in an active guard gives a riposte: she may attack at once (ICombatExchange::GrantRiposte), likely to land as the other is still recovering into her guard.
+	// The host judges the contact from the weapons and bodies in the world (JudgeStrike) and keeps the score (CombatScore)
+
+	struct ParrySettings
+	{
+		float triggerRange = 0.6f;          // A live strike whose weapon comes this close to her body starts her parry, metres
+		float contactRadius = 0.05f;        // The weapons meet when their surfaces come this close, metres
+		float parrySeconds = 0.16f;         // From her guard to meeting the line of the strike
+		float missSeconds = 0.4f;           // A parry that has not met the strike by then is over
+		float bindSeconds = 0.12f;          // The weapons held together after a parry
+		float returnSeconds = 0.3f;         // From the parry back to her guard
+		float maxReach = 0.4f;              // The furthest her weapon's hold goes from the guard's to meet a strike, metres
+		float meetAlong = 0.6f;             // Where along her weapon she meets the strike, a fraction of its length from the butt
+		float parriedRecoverySeconds = 0.6f; // The shortest time a parried attacker takes to settle into the guard she is forced into
+		float guardSettleDistance = 0.08f;  // Her guard is active once her weapon's hold is this close to the guard's, metres
+	};
+
+	enum class EDefencePhase : int32
+	{
+		Open = 0,   // No active guard: no parry can occur
+		Guarding,   // An active guard: a strike in range is parried
+		Parrying,   // Her weapon goes to meet the strike
+		Binding,    // The strike is parried and the weapons are held together
+		Returning,  // Back to her guard
+		Count
+	};
+
+	// What the defender knows, each frame
+	struct DefenceSense
+	{
+		bool isGuardActive = false;     // She holds a guard stance and has settled into it
+		bool isStrikeIncoming = false;  // A live strike of the other is under way
+		float incomingDistance = 1.0e9f; // From the surface of the striking weapon to her body, metres
+	};
+
+	// What the defence asks of her this frame
+	struct DefenceCommand
+	{
+		EDefencePhase phase = EDefencePhase::Open;
+		float parryWeight = 0;          // 0 her guard to 1 the parry: how far her weapon has gone from the guard to meet the strike
+		bool isParryStarted = false;    // The parry started this frame
+	};
+
+	// The parries of one fighter, stateful: Advance it each frame with what she senses, move her weapon towards the parry by the command's weight, and tell it when the weapons meet or a strike reaches her
+	ROCOCO_INTERFACE ICombatDefence
+	{
+		virtual void Free() = 0;
+		virtual void SetSettings(const ParrySettings& settings) = 0;
+		[[nodiscard]] virtual const ParrySettings& Settings() const = 0;
+		// Open, the counts at 0
+		virtual void Reset() = 0;
+		[[nodiscard]] virtual DefenceCommand Advance(float dt, const DefenceSense& sense) = 0;
+		// The weapons met while she parried: Binding, then Returning. False, and nothing changes, if she was not parrying
+		[[nodiscard]] virtual bool OnParried() = 0;
+		// A strike reached her body: a parry under way has failed, and she returns. True if she was parrying
+		[[nodiscard]] virtual bool OnHit() = 0;
+		// Her parry is over at once, as when she attacks or is forced into a guard: Open, with no weight
+		virtual void Cancel() = 0;
+		[[nodiscard]] virtual EDefencePhase Phase() const = 0;
+		// Parrying or Binding: her weapon is out to meet a strike
+		[[nodiscard]] virtual bool IsParrying() const = 0;
+		[[nodiscard]] virtual int32 Parries() const = 0;        // Since Reset
+		[[nodiscard]] virtual int32 FailedParries() const = 0;  // Parries through which a strike reached her, since Reset
+	};
+
+	[[nodiscard]] ROCOCO_DOLLS_API ICombatDefence* CreateCombatDefence(const ParrySettings& settings);
+
+	enum class EStrikeOutcome : int32
+	{
+		None = 0,  // Nothing met yet
+		Parried,   // The defender's parry met the weapon
+		Hit,       // The weapon connected with the defender's body
+		Count
+	};
+
+	// A live strike against a defender this frame, from the weapons and bodies in the world
+	struct StrikeContact
+	{
+		bool isDefenderParrying = false; // ICombatDefence::IsParrying of the defender
+		float weaponGap = 1.0e9f;        // Between the surfaces of the striking weapon and the defender's, metres
+		float bodyGap = 1.0e9f;          // Between the surface of the striking weapon and the defender's body, metres; 0 or less touches
+	};
+
+	// Parried if the defender parries and the weapons are within contactRadius, else Hit if the weapon touches her body, else None. A parry is judged first, so a strike met by the parry in the frame it reaches her is parried
+	[[nodiscard]] ROCOCO_DOLLS_API EStrikeOutcome JudgeStrike(const StrikeContact& contact, const ParrySettings& settings);
+
+	// The tally of one fighter
+	struct CombatScore
+	{
+		int32 hits = 0;           // Her strikes that connected
+		int32 hitsTaken = 0;      // Strikes that connected with her
+		int32 parries = 0;        // Strikes she parried
+		int32 parried = 0;        // Her strikes that were parried
+		int32 failedParries = 0;  // Her parries through which a strike connected
+		int32 ripostes = 0;       // Attacks she made at once after a parry
+	};
 
 	// ---- Gaze ----
 
@@ -353,4 +461,6 @@ namespace Rococo::Dolls::Combat
 	[[nodiscard]] ROCOCO_DOLLS_API cstr AttackEntryName(EAttackEntry entry);
 	[[nodiscard]] ROCOCO_DOLLS_API cstr ApproachPhaseName(EApproachPhase phase);
 	[[nodiscard]] ROCOCO_DOLLS_API cstr ExchangePhaseName(EExchangePhase phase);
+	[[nodiscard]] ROCOCO_DOLLS_API cstr DefencePhaseName(EDefencePhase phase);
+	[[nodiscard]] ROCOCO_DOLLS_API cstr StrikeOutcomeName(EStrikeOutcome outcome);
 }

@@ -6,10 +6,11 @@
 // (Stance ...): the fighting stance for a left lead: LeadFoot, RearFoot (ankles, facing space), LeadFootYaw, RearFootYaw, HipYaw, Twist, Lean (degrees), Crouch (metres), Lead Left|Right, KneePole. A right lead mirrors it.
 // (Guard ...): Name, #List Weapons, #Vec3 Hold (the hold, facing space, before the crouch), #Vec3 Point (the way the point goes), #Vec3 Edge (the way the edge faces), and optional Lead, Crouch, Twist, Lean.
 // (Swing ...): Name, #List Weapons, From and To guards (optional), Approach, Duration, Recovery (seconds), Kind Cut|Thrust and Targets (the vulnerable spots of the dummy it is for: Head Throat Chest LeftShoulder RightShoulder Abdomen Groin LeftLeg RightLeg), Reach (metres, 0 measures it from its strike), then : and its keys (Key (Time) (Phase WindUp|Strike|FollowThrough) (#Vec3 Hold) (#Vec3 Point) (#Vec3 Edge)).
-// (Arena ...): CameraDistance, CameraHeight, CameraYaw, CameraPitch, FloorSize, Clearance, SolverIterations, HandClearance.
+// (Arena ...): CameraDistance, CameraHeight, CameraYaw, CameraPitch, FloorSize, Clearance, SolverIterations, HandClearance, CameraFollowHz (how quickly the camera follows the fighters, 0 at once).
 // (Footwork ...), (FighterAI ...), (ArmPhysics ...) and (Balance ...): the AI mode, at the end of the file, one setting a line.
 // (Dummy ...), (Attack ...), (Gaze ...) and (Exchange ...): the attack dummy in front of her, how the AI closes on it and strikes, how her eyes pick its spots, and the AI's sequences of attacks,
 // withdrawal and the wait by aggression, after them, one setting a line.
+// (Parry ...): parries from an active guard, the forced guard of a parried attacker, and hits, at the end of the file.
 
 // A one handed (arming) sword, three and a half feet
 (Weapon (Name OneHandSword) (Material Steel) (Length 1.0668) (Radius 0.012) (TipRadius 0.003) (CrossAlong 0.16) (CrossLength 0.22) (CrossRadius 0.008) (PommelRadius 0.022) (HandleLength 0.16) (GripRadius 0.0138) (RightGrip 0.09) (Mass 1.1) (BalanceAlong 0.24))
@@ -133,7 +134,7 @@
 	(Key (Time 0.10) (Phase WindUp) (#Vec3 Hold 0.30 -0.10 0.98) (#Vec3 Point 1 0.12 -0.2) (#Vec3 Edge 0 0 -1))
 	(Key (Time 0.32) (Phase Strike) (#Vec3 Hold 0.91 0.01 0.98) (#Vec3 Point 1 0.04 -0.40) (#Vec3 Edge 0 0 -1))
 )
-(Arena (CameraDistance 3.0) (CameraHeight 1.1) (CameraYaw 50) (CameraPitch 8) (FloorSize 8) (Clearance 0.02) (SolverIterations 8) (HandClearance 0.1))
+(Arena (CameraDistance 3.0) (CameraHeight 1.1) (CameraYaw 50) (CameraPitch 8) (FloorSize 8) (Clearance 0.02) (SolverIterations 8) (HandClearance 0.1) (CameraFollowHz 0.8))
 
 // ---- The AI mode (the AI toggle of the Weapons panel): she moves her feet like a boxer, bobs and weaves, and picks guards and swings herself ----
 // Her arms and the weapon are driven by physics towards the guard or swing, so they lag, overshoot a little and keep correcting, and her hips turn against a swing to keep her balanced
@@ -295,4 +296,20 @@
 	(RelentlessAggression 0.9) // Above this her withdrawal shortens, to none at aggression 1, where she attacks on without going back
 	(HeightTolerance 0.35)    // An attack striking further than this from the spot's height is not effective there, metres
 	(Seed 7)
+)
+
+// Parries and hits. A parry needs an active guard: she holds a guard and has settled into it, not swinging and not on her way into a guard; with none no parry can occur.
+// A live strike whose weapon comes within TriggerRange of her body starts her parry: her weapon goes to meet its line. If the weapons meet it is parried: the attacker's strike stops and she is
+// forced into her guard (another if she was guarding), not guarding until she settles, and the parrier may riposte at once. If the strike reaches her body first, it is a hit, the parry failed
+(Parry
+	(TriggerRange 0.6)        // A strike this close to her body starts her parry, metres
+	(ContactRadius 0.05)      // The weapons meet when their surfaces come this close, metres
+	(ParrySeconds 0.16)       // From her guard to meeting the strike
+	(MissSeconds 0.4)         // A parry that has not met the strike by then is over
+	(BindSeconds 0.12)        // The weapons held together after a parry
+	(ReturnSeconds 0.3)       // Back to her guard
+	(MaxReach 0.4)            // The furthest her hold goes from the guard's to meet a strike, metres
+	(MeetAlong 0.6)           // Where along her weapon she meets it, a fraction of its length from the butt
+	(ParriedRecoverySeconds 0.6) // The shortest time a parried attacker takes to settle into her guard
+	(GuardSettleDistance 0.08) // Her guard is active once her weapon's hold is this close to the guard's, metres
 )

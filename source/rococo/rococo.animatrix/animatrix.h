@@ -415,6 +415,7 @@ namespace Rococo::Animatrix
 		float clearance = 0.02f;        // The gap the solver keeps between the weapon and the floor or her body, metres
 		int32 solverIterations = 8;
 		float handClearance = 0.1f;     // The length of the weapon beyond the top grip that may touch her arms and hands, metres
+		float cameraFollowHz = 0.8f;    // How quickly the camera follows the fighters, the natural frequency of a critically damped spring, Hz. 0 follows at once
 	};
 
 	// ---- The AI mode of the Weapons mode: boxer's footwork, a fighter that picks moves, physics of the arms and weapon, and the balance of her lower body. Set by the weapons file ----
@@ -585,6 +586,7 @@ namespace Rococo::Animatrix
 		AttackSettings attack;                       // (Attack ...)
 		Dolls::Combat::GazeScheduleSettings gaze;    // (Gaze ...): how often her eyes pick a spot of the dummy
 		Dolls::Combat::ExchangeSettings exchange;    // (Exchange ...): sequences of attacks on the spot she looks at, withdrawal, and the wait by aggression
+		Dolls::Combat::ParrySettings parry;          // (Parry ...): parries from an active guard, the forced guard of a parried attacker, and hits
 	};
 
 	enum class EPanelTab : int32
@@ -1115,6 +1117,12 @@ namespace Rococo::Animatrix
 		float waitRemaining = 0;   // Of the wait before the next sequence, seconds
 		int32 attacksInSequence = 0; // Started in this sequence
 		int32 sequenceLength = 0;    // The attacks this sequence has
+		Dolls::Combat::CombatScore score;          // Her hits, parries, failed parries and ripostes since the scene was made
+		Dolls::Combat::CombatScore opponentScore;  // The opponent's, in the Opponent mode
+		bool hasOpponent = false;
+		bool isGuardActive = false;  // She holds a guard and has settled into it, so she can parry
+		Dolls::Combat::EDefencePhase defence = Dolls::Combat::EDefencePhase::Open;
+		cstr lastEvent = "";         // The last parry or hit, such as "hit Chest", or blank
 	};
 
 	// The scene of the Weapons mode, its own and apart from the track's IStage: its own doll entities, posed by its own rig, its floor, its weapon, camera and lights. Nothing of the walk runs in it,

@@ -373,7 +373,7 @@ namespace
 		HString lastMakeover;
 
 		// The Weapons page, and what the weapon stage last showed
-		enum { WEAPON_LINES = 14 };
+		enum { WEAPON_LINES = 17 };
 		IGRWidgetText* weaponTexts[WEAPON_LINES] = { nullptr };
 		HString weaponLines[WEAPON_LINES];
 		WeaponTelemetry weaponShown = {};
@@ -794,6 +794,10 @@ namespace
 			{
 				weaponTexts[11 + i] = &AddReadOnly(dummyNames[i]);
 			}
+			// Parries and hits: the tally of each fighter, and her defence
+			weaponTexts[14] = &AddReadOnly("Score");
+			weaponTexts[15] = &AddReadOnly("Defence");
+			weaponTexts[16] = &AddReadOnly("Last");
 			EndPage();
 		}
 
@@ -874,6 +878,19 @@ namespace
 				}
 				SafeFormat(lines[13], "%s, %d picks", info.gazeSpot && *info.gazeSpot ? info.gazeSpot : "-", info.gazePicks);
 			}
+			// Hits, parries, failed parries and ripostes of each fighter
+			auto& firstScore = info.score;
+			if (info.hasOpponent)
+			{
+				auto& secondScore = info.opponentScore;
+				SafeFormat(lines[14], "H/P/F/R  1: %d/%d/%d/%d  2: %d/%d/%d/%d", firstScore.hits, firstScore.parries, firstScore.failedParries, firstScore.ripostes, secondScore.hits, secondScore.parries, secondScore.failedParries, secondScore.ripostes);
+			}
+			else
+			{
+				SafeFormat(lines[14], "%d hits, %d parries, %d failed", firstScore.hits, firstScore.parries, firstScore.failedParries);
+			}
+			SafeFormat(lines[15], "%s, %s", Dolls::Combat::DefencePhaseName(info.defence), info.isGuardActive ? "guard active" : "no active guard");
+			SafeFormat(lines[16], "%s", info.lastEvent && *info.lastEvent ? info.lastEvent : "-");
 			for (int32 i = 0; i < WEAPON_LINES; i++)
 			{
 				if (i == 7) continue; // The keys, set once

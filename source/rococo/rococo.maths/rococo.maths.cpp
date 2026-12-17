@@ -2951,6 +2951,14 @@ namespace Rococo::Maths::Kinematics
 		return Length(p - onS);
 	}
 
+	float GetDistanceBetweenSegments(cr_vec3 p0, cr_vec3 p1, cr_vec3 q0, cr_vec3 q1)
+	{
+		Vec3 onP{ 0, 0, 0 };
+		Vec3 onQ{ 0, 0, 0 };
+		GetClosestPointsOfSegments(p0, p1, q0, q1, OUT onP, OUT onQ);
+		return Length(onP - onQ);
+	}
+
 	void GetClosestPointsOfSegmentAndLine(cr_vec3 a, cr_vec3 b, cr_vec3 linePoint, cr_vec3 lineDirection, OUT Vec3& onSegment, OUT Vec3& onLine)
 	{
 		Vec3 u{ 0, 0, 0 };

@@ -975,6 +975,7 @@ namespace
 			else if (Eq(name, "Clearance")) arena.clearance = GetFloat(a);
 			else if (Eq(name, "SolverIterations")) arena.solverIterations = GetInt(a);
 			else if (Eq(name, "HandClearance")) arena.handClearance = GetFloat(a);
+			else if (Eq(name, "CameraFollowHz")) arena.cameraFollowHz = max(0.0f, GetFloat(a));
 			else ThrowUnknown(d, a);
 		}
 	}
@@ -1318,6 +1319,27 @@ namespace
 			else if (Eq(name, "RelentlessAggression")) x.relentlessAggression = clamp(GetFloat(a), 0.0f, 1.0f);
 			else if (Eq(name, "HeightTolerance")) x.heightTolerance = max(0.0f, GetFloat(a));
 			else if (Eq(name, "Seed")) x.seed = (uint32)max(0, GetInt(a));
+			else ThrowUnknown(d, a);
+		}
+	}
+
+	// (Parry ...) of a weapons file: parries from an active guard, the forced guard of a parried attacker, and hits
+	void ParseParry(const ISEXMLDirective& d, Combat::ParrySettings& p)
+	{
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "TriggerRange")) p.triggerRange = max(0.0f, GetFloat(a));
+			else if (Eq(name, "ContactRadius")) p.contactRadius = max(0.0f, GetFloat(a));
+			else if (Eq(name, "ParrySeconds")) p.parrySeconds = max(0.01f, GetFloat(a));
+			else if (Eq(name, "MissSeconds")) p.missSeconds = max(0.01f, GetFloat(a));
+			else if (Eq(name, "BindSeconds")) p.bindSeconds = max(0.0f, GetFloat(a));
+			else if (Eq(name, "ReturnSeconds")) p.returnSeconds = max(0.01f, GetFloat(a));
+			else if (Eq(name, "MaxReach")) p.maxReach = max(0.0f, GetFloat(a));
+			else if (Eq(name, "MeetAlong")) p.meetAlong = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "ParriedRecoverySeconds")) p.parriedRecoverySeconds = max(0.0f, GetFloat(a));
+			else if (Eq(name, "GuardSettleDistance")) p.guardSettleDistance = max(0.001f, GetFloat(a));
 			else ThrowUnknown(d, a);
 		}
 	}
@@ -1772,7 +1794,8 @@ namespace Rococo::Animatrix
 					else if (Eq(fqName, "Attack")) ParseAttack(d, weapons.attack);
 					else if (Eq(fqName, "Gaze")) ParseGazeSchedule(d, weapons.gaze);
 					else if (Eq(fqName, "Exchange")) ParseExchange(d, weapons.exchange);
-					else ThrowSex(d.S(), "Unknown directive (%s ...) in a weapons file. Known: Weapon, Stance, Guard, Swing, Arena, Footwork, FighterAI, ArmPhysics, Balance, Dummy, Attack, Gaze, Exchange", fqName);
+					else if (Eq(fqName, "Parry")) ParseParry(d, weapons.parry);
+					else ThrowSex(d.S(), "Unknown directive (%s ...) in a weapons file. Known: Weapon, Stance, Guard, Swing, Arena, Footwork, FighterAI, ArmPhysics, Balance, Dummy, Attack, Gaze, Exchange, Parry", fqName);
 
 					if (!Eq(fqName, "Swing") && d.NumberOfChildren() > 0)
 					{

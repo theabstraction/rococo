@@ -1298,6 +1298,9 @@ namespace Rococo
 		// The distance from the point p to the segment a-b
 		[[nodiscard]] float GetDistanceFromPointToSegment(cr_vec3 p, cr_vec3 a, cr_vec3 b);
 
+		// The distance between the segments p0-p1 and q0-q1: between their closest points (GetClosestPointsOfSegments). Two capsules on them touch when it is no more than the sum of their radii
+		[[nodiscard]] float GetDistanceBetweenSegments(cr_vec3 p0, cr_vec3 p1, cr_vec3 q0, cr_vec3 q1);
+
 		// The closest points of the segment a-b and the infinite line through linePoint along lineDirection, which need not be unit. A zero direction is taken as the point linePoint
 		void GetClosestPointsOfSegmentAndLine(cr_vec3 a, cr_vec3 b, cr_vec3 linePoint, cr_vec3 lineDirection, OUT Vec3& onSegment, OUT Vec3& onLine);
 
