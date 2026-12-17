@@ -404,6 +404,7 @@ namespace
 		float viewZoom = 1.0f;
 		Vec3 cameraEye{ 0, 0, 0 };
 		Vec3 cameraTarget = CAMERA_TARGET;
+		Vec3 viewOffset{ 0, 0, 0 }; // Where WASD, the Up and Down arrows and Shift have moved the orbit camera and its target from where the orbit puts them
 	public:
 		ClothStage(Platform& _platform) : platform(_platform)
 		{
@@ -1052,6 +1053,8 @@ namespace
 			Radians pitch = viewPitch.ToRadians();
 			float d = (isDollInView ? CAMERA_DISTANCE_WITH_DOLL : CAMERA_DISTANCE) * viewZoom;
 			cameraEye = cameraTarget + Vec3{ d * Cos(pitch) * Cos(yaw), d * Cos(pitch) * Sin(yaw), d * Sin(pitch) };
+			cameraTarget = cameraTarget + viewOffset;
+			cameraEye = cameraEye + viewOffset;
 
 			Vec3 forward = NormalizeOr(cameraTarget - cameraEye, Vec3{ 1, 0, 0 });
 			Vec3 right = NormalizeOr(Cross(forward, Vec3{ 0, 0, 1 }), Vec3{ 0, -1, 0 });
@@ -1257,11 +1260,26 @@ namespace
 			if (isActive) UpdateCamera();
 		}
 
+		// Moves the orbit camera and its target together, as the free camera of the Weapons mode moves: forward and right along the level view, up vertical
+		void MoveView(float forward, float right, float up, float metresPerSecond, float realSeconds) override
+		{
+			if (realSeconds <= 0) return;
+			Radians yaw = viewYaw.ToRadians();
+			Vec3 level{ -Cos(yaw), -Sin(yaw), 0 }; // From the eye towards the target, level: the eye is at yaw from the target
+			Vec3 side = NormalizeOr(Cross(level, Vec3{ 0, 0, 1 }), Vec3{ 0, -1, 0 });
+			Vec3 step = level * forward + side * right + Vec3{ 0, 0, up };
+			float length = Length(step);
+			if (length > 1.0f) step = step / length; // Two keys together move no faster than one
+			viewOffset = viewOffset + step * (metresPerSecond * realSeconds);
+			if (isActive) UpdateCamera();
+		}
+
 		void ResetView() override
 		{
 			viewYaw = 25_degrees;
 			viewPitch = 12_degrees;
 			viewZoom = 1.0f;
+			viewOffset = Vec3{ 0, 0, 0 };
 			if (isActive) UpdateCamera();
 		}
 

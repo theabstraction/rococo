@@ -1261,6 +1261,8 @@ namespace Rococo::Animatrix
 		virtual void ZoomBy(int32 clicks) = 0;
 		virtual void RotateViewBy(Degrees turn) = 0;
 		virtual void ResetView() = 0;
+		// Moves the orbit camera and its target together: forward towards the target and right, level, and up vertical, at metresPerSecond for realSeconds
+		virtual void MoveView(float forward, float right, float up, float metresPerSecond, float realSeconds) = 0;
 
 		virtual void GetTelemetry(ClothTelemetry& telemetry) const = 0;
 		virtual void Free() = 0;

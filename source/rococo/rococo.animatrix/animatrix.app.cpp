@@ -778,6 +778,14 @@ namespace
 			}
 		}
 
+		// Lets go of every held camera key, so a key-up missed while the window was not focused cannot leave the camera moving or turning
+		void ReleaseCameraKeys()
+		{
+			freeForwardKey = freeBackKey = freeLeftKey = freeRightKey = freeUpKey = freeDownKey = false;
+			isShiftHeld = false;
+			turnLeftKeys = turnRightKeys = 0;
+		}
+
 		// The turn keys act for as long as they are held, in real time, so that she turns smoothly whatever the key repeat of the system
 		void ApplyHeldKeys(float realSeconds)
 		{
@@ -790,6 +798,17 @@ namespace
 				{
 					float speed = FREE_CAMERA_METRES_PER_SECOND * (isShiftHeld ? FREE_CAMERA_FAST_MULTIPLIER : 1.0f);
 					weaponStage->MoveFreeCamera(forward, right, up, speed, realSeconds);
+				}
+			}
+			else if (mode == EAnimatrixMode::Cloth)
+			{
+				float forward = (freeForwardKey ? 1.0f : 0.0f) - (freeBackKey ? 1.0f : 0.0f);
+				float right = (freeRightKey ? 1.0f : 0.0f) - (freeLeftKey ? 1.0f : 0.0f);
+				float up = (freeUpKey ? 1.0f : 0.0f) - (freeDownKey ? 1.0f : 0.0f);
+				if (forward != 0 || right != 0 || up != 0)
+				{
+					float speed = FREE_CAMERA_METRES_PER_SECOND * (isShiftHeld ? FREE_CAMERA_FAST_MULTIPLIER : 1.0f);
+					clothStage->MoveView(forward, right, up, speed, realSeconds);
 				}
 			}
 
@@ -971,7 +990,7 @@ namespace
 			case EAnimatrixAction::ModeWeapons: SetMode(EAnimatrixMode::Weapons); break;
 			case EAnimatrixAction::ModeCloth: SetMode(EAnimatrixMode::Cloth); break;
 			case EAnimatrixAction::ClothReset: clothStage->ResetCloth(); break;
-			case EAnimatrixAction::ClothViewReset: clothStage->ResetView(); break;
+			case EAnimatrixAction::ClothViewReset: clothStage->ResetView(); ReleaseCameraKeys(); break;
 			case EAnimatrixAction::ToggleClothWind:
 				{
 					ClothTelemetry ct{};

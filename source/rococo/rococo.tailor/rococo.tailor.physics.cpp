@@ -118,6 +118,8 @@ namespace
 			for (int32 pass = 0; pass < passes; pass++)
 			{
 				mesh->SolveChords(particles.data(), (int32)particles.size(), edges.data(), (int32)(edges.size() / 2), triangles.data(), (int32)triangles.size(), settings.friction);
+				// And the other way: the points of the body kept behind the cloth, so none pokes through the inside of a cloth triangle or across an edge away from its middle
+				mesh->SolveSkinPoints(particles.data(), (int32)particles.size(), triangles.data(), (int32)triangles.size());
 			}
 		}
 
@@ -161,6 +163,7 @@ namespace
 			for (int32 pass = 0; pass < CHORD_PROJECT_PASSES && !triangles.empty(); pass++)
 			{
 				moved += mesh->ProjectOutChords(particles.data(), (int32)particles.size(), edges.data(), (int32)(edges.size() / 2), triangles.data(), (int32)triangles.size(), MESH_PROJECT_DEPTH);
+				moved += mesh->ProjectOutSkinPoints(particles.data(), (int32)particles.size(), triangles.data(), (int32)triangles.size(), MESH_PROJECT_DEPTH);
 			}
 			if (moved > 0)
 			{
