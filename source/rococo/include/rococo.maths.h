@@ -1653,6 +1653,85 @@ namespace Rococo
 		// rigid out of that plane too, and it never turns the shape inside out. The rest offsets are from the weighted centre of the rest shape. rotation is the guess on entry and the fit
 		// on exit; scratch has room for shapeCount offsets. A pinned particle stays where it is. Fewer than two particles, an index out of range or a weight of 0 or less does nothing
 		void SolveParticleRigidShape(PhysicsParticle* particles, int32 count, const int32* indices, const Vec3* restOffsets, const float* weights, int32 shapeCount, Matrix4x4& rotation, Vec3* scratch, int32 iterations = 3);
+
+		// ---- Cloth: a sheet of particles on a grid, held by links of three kinds (MakeParticleGridLinks), pushed by the air on its triangles (ApplyParticleTriangleWind) and kept off solid
+		// capsules, such as poles and beams, with friction (SolveParticleCapsules). A substep is: IntegrateParticles with gravity, ApplyParticleTriangleWind, some passes of SolveParticleLinks
+		// for the structural and shear links, a pass of SolveParticleLinksSoft for the bend links, SolveParticleCapsules, SolveParticleFloor, then DampParticleMotion and ClampParticleSpeeds.
+		// The particles of a grid of columns x rows are indexed row * columns + column
+
+		// The kinds of link of a cloth grid
+		enum class EParticleGridLinks : int32
+		{
+			Structural = 0, // Each particle to its neighbours along the row and the column: what the cloth will not stretch
+			Shear = 1,      // Each particle to its diagonal neighbours both ways: what keeps a square cell square
+			Bend = 2        // Each particle to the particle two along the row and the column: how stiffly it folds
+		};
+
+		// The number of links of the kind a grid of columns x rows has. 0 for a grid with fewer than two columns or rows, or an unknown kind
+		[[nodiscard]] int32 GetParticleGridLinkCount(int32 columns, int32 rows, EParticleGridLinks kind);
+
+		// Writes the links of the kind of the grid to links, their lengths the distances between the particles as they are now, which is the rest shape. Returns the number written,
+		// GetParticleGridLinkCount, or fewer if capacity is smaller. Particles must have columns * rows elements
+		int32 MakeParticleGridLinks(const PhysicsParticle* particles, int32 columns, int32 rows, EParticleGridLinks kind, ParticleLink* links, int32 capacity);
+
+		// As SolveParticleLinks, but each link closes only stiffness, 0 to 1, of the gap to its length in a pass: a soft link, such as the bend links of a cloth that folds easily. A stiffness of 0 or less does nothing
+		void SolveParticleLinksSoft(PhysicsParticle* particles, int32 count, const ParticleLink* links, int32 linkCount, float stiffness);
+
+		// A triangle of three particles, by index
+		struct ParticleTriangle
+		{
+			int32 a = -1;
+			int32 b = -1;
+			int32 c = -1;
+		};
+
+		// Writes the two triangles of each cell of the grid, (column, row) (column + 1, row) (column, row + 1) and (column + 1, row) (column + 1, row + 1) (column, row + 1), so each has the normal
+		// Cross(b - a, c - a), the cross product of the way along a row by the way down a column. Returns the number written, 2 (columns - 1) (rows - 1), or fewer if capacity is smaller
+		int32 MakeParticleGridTriangles(int32 columns, int32 rows, ParticleTriangle* triangles, int32 capacity);
+
+		// The normal of each particle, the unit of the sum of the area weighted normals, Cross(b - a, c - a), of the triangles it is in. A particle in no triangle, or in triangles of no area, gets fallback
+		void GetParticleTriangleNormals(const PhysicsParticle* particles, int32 count, const ParticleTriangle* triangles, int32 triangleCount, Vec3* normals, cr_vec3 fallback);
+
+		// The air on a sheet: kg/m^3, and the coefficients of the pressure across a triangle and of the drag along it
+		struct AerodynamicSettings
+		{
+			float airDensity = 1.225f;   // Sea level
+			float normalCoefficient = 1.0f;   // Of the force across the triangle, about 1 for a flat plate face on to the air
+			float tangentCoefficient = 0.05f; // Of the skin drag of the air sliding along it
+		};
+
+		// Pushes the particles of a sheet by the air on its triangles, as an acceleration over the substep dt, after IntegrateParticles. The air of a triangle, w, is the mean of particleWinds at its
+		// corners less its own velocity, the mean of its particles' over the last substep. The force is 0.5 rho A (Cn |w.n| (w.n) n + Ct |w_t| w_t), where n is its unit normal, A its area and w_t
+		// the part of w along it, a third to each corner, divided by their masses. Face on to the air a sheet billows; edge on it is pushed only by the skin drag, so it flutters. Pinned particles,
+		// triangles with an index out of range and those of no area are skipped. A dt of 0 or less does nothing
+		void ApplyParticleTriangleWind(PhysicsParticle* particles, int32 count, const ParticleTriangle* triangles, int32 triangleCount, const Vec3* particleWinds, const AerodynamicSettings& air, float dt);
+
+		// A solid capsule, the points within radius of the segment from a to b, such as a pole or a beam. a == b is a sphere
+		struct ParticleCapsule
+		{
+			Vec3 a{ 0, 0, 0 };
+			Vec3 b{ 0, 0, 0 };
+			float radius = 0;
+		};
+
+		// Each free particle whose ball is in a capsule is pushed out to its surface, away from its axis. The contact is inelastic: the particle keeps none of its speed into or out of the surface,
+		// so a deep push launches nothing; and by Coulomb friction its sliding along the surface over the substep loses up to friction times the depth it was pushed and the speed into the surface
+		// it lost, stopping if that is more. So a cloth wraps round a beam and rests on it rather than sliding off. A particle on the axis itself is left alone
+		void SolveParticleCapsules(PhysicsParticle* particles, int32 count, const ParticleCapsule* capsules, int32 capsuleCount, float friction);
+
+		// A wind that gusts: a steady wind of speed metres a second towards the yaw, anticlockwise from +x seen from above, made to rise and fall and veer by gustiness, 0 steady to 1 squally,
+		// with turbulence, the curl noise of Maths::Particles::GetCurlNoise, which varies it from place to place and moment to moment so a cloth ripples rather than moving as a board
+		struct GustingWind
+		{
+			float speed = 3.0f;
+			Radians yaw{ 0 };
+			float gustiness = 0.5f;          // 0 to 1: the gusts rise to (1 + gustiness) times the speed and fall to (1 - gustiness) times, over seconds, and veer by up to 12 degrees times it
+			float turbulence = 0.25f;        // The size of the turbulence as a fraction of the speed, times (0.25 + gustiness)
+			float turbulenceScale = 2.5f;    // 1/m, the spatial frequency of the turbulence
+		};
+
+		// The velocity of the wind at the point p at the time, seconds. Smooth in both. Never blows backwards: the gust factor is at least 0
+		[[nodiscard]] Vec3 GetGustingWindVelocity(const GustingWind& wind, cr_vec3 p, float time);
 	}
 
 	namespace Maths::Smoothing

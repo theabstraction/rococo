@@ -111,6 +111,7 @@ namespace
 		AutoFree<IStage> stage;
 		AutoFree<IAnimatrixGui> gui;
 		AutoFree<IWeaponStage> weaponStage; // The scene of the Weapons mode, its own and apart from the track's
+		AutoFree<IClothStage> clothStage;   // The scene of the Cloth mode, its own and apart from the others
 
 		AnimatrixConfig config;
 		Dolls::IK::WalkSettings presetWalk; // The walk of the preset as it was loaded, to which Reset to preset takes the sliders back
@@ -175,7 +176,16 @@ namespace
 		{
 			stage = CreateStage(platform);
 			weaponStage = CreateWeaponStage(platform);
+			clothStage = CreateClothStage(platform);
 			gui = CreateAnimatrixGui(platform, *this);
+
+			// The cloth of the Cloth mode is a material of HV's, !textures/hv/materials/hi-rez/fabric.sexml, which is in the cooked assets, as mhost takes it
+			if (options.assets.length() > 0)
+			{
+				WideFilePath wPath;
+				Format(wPath, L"%hs", options.assets.c_str());
+				platform.os.installation.AddAssetDirectoryOverride(wPath, "!textures/hv/materials/");
+			}
 			faceStudio = CreateFaceStudio(platform, options.isNullRenderer);
 			platform.graphics.gui.SetLogListener(this);
 		}
@@ -498,6 +508,8 @@ namespace
 			if (isRebuilt) OnDollBuilt();
 			weaponStage->Build(config);
 			if (wasWeapons) weaponStage->Activate();
+			clothStage->Build(config);
+			if (mode == EAnimatrixMode::Cloth) clothStage->Activate(); // The track's stage may have taken the scene back as it rebuilt
 			char verb[128];
 			SafeFormat(verb, "%s: %s", why, isRebuilt ? "stage rebuilt from" : "walk applied live from");
 			ReportDollError(verb);
@@ -627,7 +639,10 @@ namespace
 		float smoothedFrameMs = 0;
 		float smoothedSolveMs = 0;
 		float smoothedRenderMs = 0;
+		float smoothedClothSimMs = 0;   // The Cloth mode's own: its physics,
+		float smoothedClothMeshMs = 0;  // and its normals and vertex update
 		bool hasPerformance = false;
+		bool hasClothPerformance = false;
 
 		void RecordPerformance(Time::ticks frameTicks, Time::ticks solveTicks, Time::ticks renderTicks)
 		{
@@ -640,6 +655,19 @@ namespace
 			smoothedFrameMs = GetExponentialAverage(smoothedFrameMs, frameMs, dt, PERFORMANCE_TIME_CONSTANT, isFirst);
 			smoothedSolveMs = GetExponentialAverage(smoothedSolveMs, solveMs, dt, PERFORMANCE_TIME_CONSTANT, isFirst);
 			smoothedRenderMs = GetExponentialAverage(smoothedRenderMs, renderMs, dt, PERFORMANCE_TIME_CONSTANT, isFirst);
+			if (mode == EAnimatrixMode::Cloth)
+			{
+				ClothTelemetry ct{};
+				clothStage->GetTelemetry(ct);
+				bool isFirstCloth = !hasClothPerformance;
+				smoothedClothSimMs = GetExponentialAverage(smoothedClothSimMs, ct.simulationMs, dt, PERFORMANCE_TIME_CONSTANT, isFirstCloth);
+				smoothedClothMeshMs = GetExponentialAverage(smoothedClothMeshMs, ct.meshMs, dt, PERFORMANCE_TIME_CONSTANT, isFirstCloth);
+				hasClothPerformance = true;
+			}
+			else
+			{
+				hasClothPerformance = false;
+			}
 			hasPerformance = true;
 		}
 
@@ -659,17 +687,26 @@ namespace
 				if (panelRect.right > panelRect.left && panelRect.left > 0) right = min(right, panelRect.left);
 			}
 
-			char lines[4][48];
+			char lines[6][48];
 			SafeFormat(lines[0], "%.0f fps", smoothedFrameMs > 0 ? 1000.0f / smoothedFrameMs : 0.0f);
 			SafeFormat(lines[1], "frame %.2f ms", smoothedFrameMs);
 			SafeFormat(lines[2], "solve %.2f ms", smoothedSolveMs);
 			SafeFormat(lines[3], "render %.2f ms", smoothedRenderMs);
+			int32 lineCount = 4;
+
+			// The Cloth mode breaks its part of the solve down: the physics of the cloth, and its normals and vertex update. Both are within the solve
+			if (mode == EAnimatrixMode::Cloth)
+			{
+				SafeFormat(lines[lineCount++], "cloth sim %.2f ms", smoothedClothSimMs);
+				SafeFormat(lines[lineCount++], "cloth mesh %.2f ms", smoothedClothMeshMs);
+			}
 
 			// Light text with a dark shadow, legible over the sky and the floor alike
 			constexpr int32 FONT_SIZE = 16;
 			int32 y = 8;
-			for (auto& line : lines)
+			for (int32 i = 0; i < lineCount; i++)
 			{
+				cstr line = lines[i];
 				Vec2i topRight{ right - 10, y };
 				RenderTopRightAlignedText(g, line, RGBAb(0, 0, 0, 200), FONT_SIZE, Vec2i{ topRight.x + 1, topRight.y + 1 });
 				Vec2i span = RenderTopRightAlignedText(g, line, RGBAb(255, 255, 160, 255), FONT_SIZE, topRight);
@@ -715,6 +752,10 @@ namespace
 			{
 				weaponStage->Update(dt);
 			}
+			else if (mode == EAnimatrixMode::Cloth)
+			{
+				clothStage->Update(dt);
+			}
 			else
 			{
 				stage->Update(dt);
@@ -741,6 +782,7 @@ namespace
 			{
 				Degrees turn{ direction * KEY_TURN_DEGREES_PER_SECOND * realSeconds };
 				if (mode == EAnimatrixMode::Weapons) weaponStage->RotateViewBy(turn);
+				else if (mode == EAnimatrixMode::Cloth) clothStage->RotateViewBy(turn);
 				else stage->RotateViewBy(turn);
 			}
 		}
@@ -773,6 +815,9 @@ namespace
 			WeaponTelemetry wt{};
 			weaponStage->GetTelemetry(wt);
 			gui->UpdateWeaponsPage(wt);
+			ClothTelemetry ct{};
+			clothStage->GetTelemetry(ct);
+			gui->UpdateClothPage(ct);
 			gui->Update(t, walk, name, status);
 			UpdateHighlight();
 		}
@@ -908,6 +953,16 @@ namespace
 			case EAnimatrixAction::ModeLocomotion: SetMode(EAnimatrixMode::Locomotion); break;
 			case EAnimatrixAction::ModeFace: SetMode(EAnimatrixMode::Face); break;
 			case EAnimatrixAction::ModeWeapons: SetMode(EAnimatrixMode::Weapons); break;
+			case EAnimatrixAction::ModeCloth: SetMode(EAnimatrixMode::Cloth); break;
+			case EAnimatrixAction::ClothReset: clothStage->ResetCloth(); break;
+			case EAnimatrixAction::ClothViewReset: clothStage->ResetView(); break;
+			case EAnimatrixAction::ToggleClothWind:
+				{
+					ClothTelemetry ct{};
+					clothStage->GetTelemetry(ct);
+					clothStage->SetWindOn(!ct.isWindOn);
+				}
+				break;
 			case EAnimatrixAction::WeaponNext: weaponStage->CycleWeapon(1); break;
 			case EAnimatrixAction::WeaponPrevious: weaponStage->CycleWeapon(-1); break;
 			case EAnimatrixAction::GuardNext: weaponStage->CycleGuard(1); break;
@@ -966,6 +1021,11 @@ namespace
 			case EAnimatrixSetting::SwingSpeed: weaponStage->SetSwingSpeed(value); break;
 			case EAnimatrixSetting::DummyDistance: weaponStage->SetDummyDistance(value); break;
 			case EAnimatrixSetting::Aggression: weaponStage->SetAggression(value); break;
+			case EAnimatrixSetting::WindSpeed: clothStage->SetWindSpeed(value); break;
+			case EAnimatrixSetting::WindYaw: clothStage->SetWindYaw(Degrees{ value }); break;
+			case EAnimatrixSetting::Gustiness: clothStage->SetGustiness(value); break;
+			case EAnimatrixSetting::ClothStiffness: clothStage->SetBendStiffness(value); break;
+			case EAnimatrixSetting::ClothDamping: clothStage->SetDamping(value); break;
 			default: break;
 			}
 		}
@@ -981,6 +1041,8 @@ namespace
 			OnDollBuilt();
 			weaponStage->Build(config);
 			if (wasWeapons && mode == EAnimatrixMode::Weapons) weaponStage->Activate();
+			clothStage->Build(config);
+			if (mode == EAnimatrixMode::Cloth) clothStage->Activate(); // The track's stage may have taken the scene back as it rebuilt
 		}
 
 		// The doll was built afresh: her face is bound to its new mesh, keeping the makeover she wore, and the face view is put back if it was on
@@ -1060,6 +1122,13 @@ namespace
 				stage->ActivateScene();
 			}
 
+			// So has the Cloth mode. Entering it hangs the cloth afresh; leaving it gives the screen back to the track's stage
+			if (oldMode == EAnimatrixMode::Cloth && mode != EAnimatrixMode::Cloth)
+			{
+				clothStage->Deactivate();
+				stage->ActivateScene();
+			}
+
 			if (mode == EAnimatrixMode::Face)
 			{
 				EnterFaceView();
@@ -1072,6 +1141,11 @@ namespace
 			if (mode == EAnimatrixMode::Weapons)
 			{
 				weaponStage->Activate();
+			}
+
+			if (mode == EAnimatrixMode::Cloth && oldMode != EAnimatrixMode::Cloth)
+			{
+				clothStage->Activate();
 			}
 			UpdateHighlight();
 		}
@@ -1170,6 +1244,10 @@ namespace
 			else if (mode == EAnimatrixMode::Weapons)
 			{
 				SetStatus("The weapons, guards and swings are edited in %s, which reloads as it is saved", config.weaponsFile.length() > 0 ? config.weaponsFile.c_str() : "the weapons file of the preset");
+			}
+			else if (mode == EAnimatrixMode::Cloth)
+			{
+				SetStatus("The Cloth mode has nothing to save: its wind and fabric are set by the sliders");
 			}
 			else
 			{
@@ -1606,6 +1684,28 @@ namespace
 					return;
 				}
 			}
+			else if (mode == EAnimatrixMode::Cloth)
+			{
+				// The Cloth mode has none of the walk's shortcuts
+				switch (key.VKey)
+				{
+				case KEY_SPACE: action = EAnimatrixAction::ClothReset; break;
+				case KEY_R: action = EAnimatrixAction::ClothViewReset; break;
+				case KEY_F5: action = EAnimatrixAction::ReloadConfig; break;
+				case KEY_TAB: action = EAnimatrixAction::TogglePanel; break;
+				default: break;
+				}
+
+				if (action != EAnimatrixAction::None)
+				{
+					bool isRepeat = (key.Flags & 0x4000) != 0;
+					if (!key.IsUp() && !isRepeat)
+					{
+						Execute(action);
+					}
+					return;
+				}
+			}
 			else switch (key.VKey)
 			{
 			case KEY_SPACE: action = EAnimatrixAction::PauseResume; break;
@@ -1687,6 +1787,7 @@ namespace
 			if (isDragging && (me.dx != 0 || me.dy != 0))
 			{
 				if (mode == EAnimatrixMode::Weapons) weaponStage->DragView(me.dx, me.dy);
+				else if (mode == EAnimatrixMode::Cloth) clothStage->DragView(me.dx, me.dy);
 				else stage->DragView(me.dx, me.dy);
 			}
 
@@ -1695,6 +1796,7 @@ namespace
 				int32 delta = (int16)me.uButtons.data.buttonData;
 				int32 clicks = delta > 0 ? 1 : (delta < 0 ? -1 : 0);
 				if (mode == EAnimatrixMode::Weapons) weaponStage->ZoomBy(clicks);
+				else if (mode == EAnimatrixMode::Cloth) clothStage->ZoomBy(clicks);
 				else stage->ZoomBy(clicks);
 			}
 		}

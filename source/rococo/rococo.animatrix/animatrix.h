@@ -596,7 +596,8 @@ namespace Rococo::Animatrix
 		Run = 2,   // Run and sprint: a sprint is the run gait at the top of its speed, as the walker has no sprint parameters of its own
 		Body = 3,  // The torso and the arms
 		Face = 4,  // Character Customization: the landmark nodes and the makeovers. Shown by the Face tool of the toolbar, not by a tab
-		Weapons = 5 // The Weapons mode: weapon, guard and swing. Shown by the Weapons tool of the toolbar, not by a tab
+		Weapons = 5, // The Weapons mode: weapon, guard and swing. Shown by the Weapons tool of the toolbar, not by a tab
+		Cloth = 6    // The Cloth mode: the wind and the cloth. Shown by the Cloth tool of the toolbar, not by a tab
 	};
 
 	// The page the toolbar puts on show
@@ -604,7 +605,8 @@ namespace Rococo::Animatrix
 	{
 		Locomotion = 0,   // The walk on the track, with the Stage, Walk, Run/Sprint and Torso/Arms tabs
 		Face = 1,         // Character Customization: the walk stops, she stands at the start in her bind pose, and the camera looks at her face, which the left button sculpts
-		Weapons = 2       // Weapons: a scene of its own, not the track's, in which she stands in a fighting stance, holds a weapon in a guard and swings it. Locomotion is frozen as it was while this shows
+		Weapons = 2,      // Weapons: a scene of its own, not the track's, in which she stands in a fighting stance, holds a weapon in a guard and swings it. Locomotion is frozen as it was while this shows
+		Cloth = 3         // Cloth: a scene of its own, a square cloth anchored on the beam of a gallows, blown by a gusting wind. The other scenes are frozen as they were while this shows
 	};
 
 	// The parameters of the walk, the run and the sprint that are best judged by eye, each a field of IK::WalkSettings that the panel gives a slider on the tab of GetWalkTuning(...).tab.
@@ -1185,6 +1187,65 @@ namespace Rococo::Animatrix
 
 	[[nodiscard]] IWeaponStage* CreateWeaponStage(Platform& platform);
 
+	// ---- animatrix.cloth.stage.cpp ----
+
+	// What the Cloth mode shows, for the panel and the performance overlay. The names are valid until the stage is built again
+	struct ClothTelemetry
+	{
+		bool isActive = false;
+		bool isTextured = false;       // The cloth material was found; else it is a flat canvas colour
+		cstr material = "";            // The ping path of the cloth's material file, or why it is flat
+		int32 particles = 0;
+		int32 links = 0;               // Structural, shear and bend
+		int32 triangles = 0;           // Drawn, both faces
+		int32 substeps = 0;            // Of the physics this frame
+		float windSpeed = 0;           // The steady wind, metres a second
+		Degrees windYaw{ 0 };          // The way it blows, anticlockwise from +x seen from above
+		float gustiness = 0;           // 0 steady to 1 squally
+		float bendStiffness = 0;       // 0 limp to 1 stiff
+		float damping = 0;             // Per second
+		float gustNow = 0;             // The wind at the middle of the cloth now, metres a second
+		float maxSpeed = 0;            // Of its fastest particle, metres a second
+		float maxStretch = 0;          // Of its most stretched structural link, a fraction over its rest length
+		float kineticEnergy = 0;       // Joules
+		float simulationMs = 0;        // The CPU time of the physics this frame
+		float meshMs = 0;              // The CPU time of the normals and the vertex update this frame
+		bool isWindOn = true;
+	};
+
+	// The scene of the Cloth mode, its own and apart from the other modes': a gallows, a pole and a beam without a rope, over a floor, and a square cloth anchored along the top of the beam,
+	// blown by a gusting wind. The physics is the cloth of Maths::Physics: links, the air on its triangles, and capsules for the pole and beam, which it wraps round and rests on
+	ROCOCO_INTERFACE IClothStage
+	{
+		// Takes the lighting and the field of view of the config. Nothing is made until Activate
+		virtual void Build(const AnimatrixConfig& config) = 0;
+		// Makes its meshes and bodies, puts its scene, lights and camera in place and hangs the cloth afresh
+		virtual void Activate() = 0;
+		virtual void Deactivate() = 0;
+		[[nodiscard]] virtual bool IsActive() const = 0;
+		virtual void Update(Seconds dt) = 0;
+
+		// Hangs the cloth still from the beam again
+		virtual void ResetCloth() = 0;
+		virtual void SetWindOn(bool isOn) = 0;
+		virtual void SetWindSpeed(float metresPerSecond) = 0;
+		virtual void SetWindYaw(Degrees yaw) = 0;
+		virtual void SetGustiness(float value) = 0;
+		virtual void SetBendStiffness(float value) = 0;
+		virtual void SetDamping(float perSecond) = 0;
+
+		// The orbit camera about the cloth
+		virtual void DragView(int32 dx, int32 dy) = 0;
+		virtual void ZoomBy(int32 clicks) = 0;
+		virtual void RotateViewBy(Degrees turn) = 0;
+		virtual void ResetView() = 0;
+
+		virtual void GetTelemetry(ClothTelemetry& telemetry) const = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] IClothStage* CreateClothStage(Platform& platform);
+
 	// ---- animatrix.weapons.footwork.cpp ----
 
 	// What the footwork does to her this frame, added to the guard's stance. Facing space, metres
@@ -1415,7 +1476,11 @@ namespace Rococo::Animatrix
 		OpponentWeaponPrevious,
 		ToggleKill,        // Kills her, a ragdoll that drops its weapon, or brings her back to life in her guard
 		WeaponCameraFollow, // The Camera choice of the Weapons mode: the combat camera that frames the fighters,
-		WeaponCameraFree    // or the free camera, moved with W A S D and Up and Down and looked about by dragging
+		WeaponCameraFree,   // or the free camera, moved with W A S D and Up and Down and looked about by dragging
+		ModeCloth,          // The Cloth tool of the toolbar
+		ClothReset,         // Hangs the cloth still from the beam again
+		ClothViewReset,     // The Cloth camera back to where it starts
+		ToggleClothWind     // The wind of the Cloth mode on or off, so the cloth can be seen to settle
 	};
 
 	// The values the panel's sliders set
@@ -1427,7 +1492,12 @@ namespace Rococo::Animatrix
 		SwingSpeed = 3,  // 0.1 to 2, the Weapons mode
 		DummyDistance = 4, // Metres from the middle of the floor to the attack dummy, the Weapons mode
 		Aggression = 5,    // 0 cautious to 1 aggressive, the Weapons mode AI
-		Count = 6
+		WindSpeed = 6,     // 0 to 15 metres a second, the Cloth mode
+		WindYaw = 7,       // -180 to 180 degrees, the way the wind blows, the Cloth mode
+		Gustiness = 8,     // 0 steady to 1 squally, the Cloth mode
+		ClothStiffness = 9, // 0 limp to 1 stiff, the bend links of the cloth
+		ClothDamping = 10, // 0 to 2 per second, the damping of the cloth's motion
+		Count = 11
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range
@@ -1511,6 +1581,8 @@ namespace Rococo::Animatrix
 		virtual void UpdateFacePage(const FacePageInfo& info) = 0;
 		// Refreshes the Weapons page
 		virtual void UpdateWeaponsPage(const WeaponTelemetry& info) = 0;
+		// Refreshes the Cloth page
+		virtual void UpdateClothPage(const ClothTelemetry& info) = 0;
 
 		virtual void Free() = 0;
 	};

@@ -63,7 +63,7 @@ namespace
 	constexpr int32 TELEMETRY_LINES = 8;
 	constexpr int32 MAX_BUTTONS = 64;
 	constexpr int32 MAX_SLIDERS = 48;
-	constexpr int32 TAB_COUNT = 6;          // EPanelTab, Face and Weapons included
+	constexpr int32 TAB_COUNT = 7;          // EPanelTab, Face, Weapons and Cloth included
 	constexpr int32 TOOLBAR_HEIGHT = 40;    // The toolbar at the top left: File, then the tools of the modes, with 32 x 32 icons
 	constexpr int32 TOOL_WIDTH = 40;
 	constexpr int32 FILE_BUTTON_WIDTH = 56;
@@ -72,7 +72,8 @@ namespace
 	constexpr cstr LOCOMOTION_ICON = "!textures/toolbars/train.tif";
 	constexpr cstr FACE_ICON = "!textures/toolbars/face.tif";
 	constexpr cstr SWORD_ICON = "!textures/toolbars/sword.tif";
-	constexpr int32 MODE_TOOL_COUNT = 3;    // Locomotion, Face and Weapons
+	constexpr cstr FLAG_ICON = "!textures/toolbars/flag.tif";
+	constexpr int32 MODE_TOOL_COUNT = 4;    // Locomotion, Face, Weapons and Cloth
 	constexpr int32 TAB_WIDTH = 82;
 	constexpr int32 TAB_STRIP_HEIGHT = 22;
 	constexpr int32 ALWAYS_ON_PAGE = -1;    // A row above the tabs, on show whatever the tab
@@ -245,6 +246,8 @@ namespace
 		case EAnimatrixAction::ToggleKill:
 		case EAnimatrixAction::WeaponCameraFollow:
 		case EAnimatrixAction::WeaponCameraFree:
+		case EAnimatrixAction::ModeCloth:
+		case EAnimatrixAction::ToggleClothWind:
 			return true;
 		default:
 			return false;
@@ -383,6 +386,12 @@ namespace
 		bool isKillTitleRevive = false;
 		HString weaponLines[WEAPON_LINES];
 		WeaponTelemetry weaponShown = {};
+
+		// The Cloth page, and what the cloth stage last showed
+		enum { CLOTH_LINES = 7 };
+		IGRWidgetText* clothTexts[CLOTH_LINES] = { nullptr };
+		HString clothLines[CLOTH_LINES];
+		ClothTelemetry clothShown = {};
 
 		// The mouse: where it is, and the tuning whose slider the left button went down on, which stays active until it comes up
 		Vec2i cursor{ -1, -1 };
@@ -626,6 +635,7 @@ namespace
 			sprites.AddSprite(to_fstring(LOCOMOTION_ICON));
 			sprites.AddSprite(to_fstring(FACE_ICON));
 			sprites.AddSprite(to_fstring(SWORD_ICON));
+			sprites.AddSprite(to_fstring(FLAG_ICON));
 			sprites.LoadAllSprites();
 			areToolIconsLoaded = true;
 		}
@@ -714,6 +724,7 @@ namespace
 			AddTuningPage(EPanelTab::Body, "Torso and arms", "Most lean");
 			BuildFacePage();
 			BuildWeaponsPage();
+			BuildClothPage();
 
 			// Every page is as tall as the tallest, so the status below them stays put as the tabs change
 			int32 pageHeight = 0;
@@ -927,6 +938,49 @@ namespace
 			}
 		}
 
+		// The Cloth mode: the wind, the cloth, the camera, and what the physics did
+		void BuildClothPage()
+		{
+			BeginPage(EPanelTab::Cloth);
+			AddHeader("Cloth: a square of wool in the wind");
+			AddSlider("Wind speed", EAnimatrixSetting::WindSpeed, 0.0, 15.0, 0.1, 1.0, "%.1f m/s");
+			AddSlider("Wind direction", EAnimatrixSetting::WindYaw, -180.0, 180.0, 1.0, 1.0, "%.0f deg");
+			AddSlider("Gustiness", EAnimatrixSetting::Gustiness, 0.0, 1.0, 0.05, 1.0, "%.2f");
+			AddButtonRow("Wind", ERowKind::Toggle, { ButtonSpec{ "Wind on", EAnimatrixAction::ToggleClothWind } });
+
+			AddHeader("Fabric");
+			AddSlider("Stiffness", EAnimatrixSetting::ClothStiffness, 0.0, 1.0, 0.05, 1.0, "%.2f");
+			AddSlider("Damping", EAnimatrixSetting::ClothDamping, 0.0, 2.0, 0.05, 1.0, "%.2f /s");
+			AddButtonRow("Cloth", ERowKind::Choice, { ButtonSpec{ "Reset cloth", EAnimatrixAction::ClothReset }, ButtonSpec{ "Reset view", EAnimatrixAction::ClothViewReset } });
+
+			AddHeader("Physics");
+			cstr names[CLOTH_LINES] = { "Material", "Grid", "Wind now", "Motion", "Stretch", "CPU", "Keys" };
+			for (int32 i = 0; i < CLOTH_LINES; i++)
+			{
+				clothTexts[i] = &AddReadOnly(names[i]);
+			}
+			clothTexts[6]->SetText("Space resets the cloth, R resets the view, drag turns, wheel zooms");
+			EndPage();
+		}
+
+		void UpdateClothPage(const ClothTelemetry& info) override
+		{
+			clothShown = info;
+			char lines[CLOTH_LINES][160];
+			SafeFormat(lines[0], "%s%s", info.isTextured ? "" : "(flat) ", info.material && *info.material ? info.material : "-");
+			SafeFormat(lines[1], "%d particles, %d links, %d tris", info.particles, info.links, info.triangles);
+			SafeFormat(lines[2], "%.1f m/s%s", info.gustNow, info.isWindOn ? "" : " (wind off)");
+			SafeFormat(lines[3], "fastest %.2f m/s, %.3f J", info.maxSpeed, info.kineticEnergy);
+			SafeFormat(lines[4], "%.1f%% at most", 100.0f * info.maxStretch);
+			SafeFormat(lines[5], "sim %.2f ms (%d substeps), mesh %.2f ms", info.simulationMs, info.substeps, info.meshMs);
+			lines[6][0] = 0;
+			for (int32 i = 0; i < CLOTH_LINES; i++)
+			{
+				if (i == 6) continue; // The keys, set once
+				SetIfChanged(clothTexts[i], clothLines[i], lines[i]);
+			}
+		}
+
 		// The toolbar at the top left of the screen: File, whose menu drops below it, then the tools of the modes, each a 32 x 32 icon
 		void BuildToolbar()
 		{
@@ -943,6 +997,8 @@ namespace
 			face.SetImagePath(FACE_ICON);
 			auto& weapons = AddButton(toolbar->Widget(), ButtonSpec{ "Weapons", EAnimatrixAction::ModeWeapons }, TOOL_WIDTH);
 			weapons.SetImagePath(SWORD_ICON);
+			auto& cloth = AddButton(toolbar->Widget(), ButtonSpec{ "Cloth", EAnimatrixAction::ModeCloth }, TOOL_WIDTH);
+			cloth.SetImagePath(FLAG_ICON);
 
 			fileMenu = &CreateDivision(frame->ClientArea().Widget());
 			fileMenu->Panel().SetDesc("Animatrix-FileMenu");
@@ -970,7 +1026,7 @@ namespace
 			{
 				if (locomotionRows[i]) locomotionRows[i]->Panel().SetCollapsed(mode != EAnimatrixMode::Locomotion);
 			}
-			SelectTab(mode == EAnimatrixMode::Face ? EPanelTab::Face : mode == EAnimatrixMode::Weapons ? EPanelTab::Weapons : EPanelTab::Stage);
+			SelectTab(mode == EAnimatrixMode::Face ? EPanelTab::Face : mode == EAnimatrixMode::Weapons ? EPanelTab::Weapons : mode == EAnimatrixMode::Cloth ? EPanelTab::Cloth : EPanelTab::Stage);
 			if (panel && mode != EAnimatrixMode::Locomotion) panel->Panel().SetCollapsed(false);
 		}
 
@@ -996,6 +1052,7 @@ namespace
 			case EAnimatrixAction::ModeLocomotion: return LOCOMOTION_ICON;
 			case EAnimatrixAction::ModeFace: return FACE_ICON;
 			case EAnimatrixAction::ModeWeapons: return SWORD_ICON;
+			case EAnimatrixAction::ModeCloth: return FLAG_ICON;
 			default: return nullptr;
 			}
 		}
@@ -1240,6 +1297,11 @@ namespace
 			case EAnimatrixSetting::SwingSpeed: return weaponShown.swingSpeed > 0 ? weaponShown.swingSpeed : 1.0;
 			case EAnimatrixSetting::DummyDistance: return weaponShown.dummyDistance > 0 ? weaponShown.dummyDistance : 2.6;
 			case EAnimatrixSetting::Aggression: return weaponShown.aggression;
+			case EAnimatrixSetting::WindSpeed: return clothShown.windSpeed;
+			case EAnimatrixSetting::WindYaw: return clothShown.windYaw.degrees;
+			case EAnimatrixSetting::Gustiness: return clothShown.gustiness;
+			case EAnimatrixSetting::ClothStiffness: return clothShown.bendStiffness;
+			case EAnimatrixSetting::ClothDamping: return clothShown.damping;
 				default: return 0;
 			}
 		}
@@ -1353,10 +1415,14 @@ namespace
 				{
 					buttons[i]->SetPressedNoCallback(buttonTab == (int32)selectedTab);
 				}
-				else if (buttonActions[i] == EAnimatrixAction::ModeLocomotion || buttonActions[i] == EAnimatrixAction::ModeFace || buttonActions[i] == EAnimatrixAction::ModeWeapons)
+				else if (buttonActions[i] == EAnimatrixAction::ModeLocomotion || buttonActions[i] == EAnimatrixAction::ModeFace || buttonActions[i] == EAnimatrixAction::ModeWeapons || buttonActions[i] == EAnimatrixAction::ModeCloth)
 				{
-					EAnimatrixMode buttonMode = buttonActions[i] == EAnimatrixAction::ModeFace ? EAnimatrixMode::Face : buttonActions[i] == EAnimatrixAction::ModeWeapons ? EAnimatrixMode::Weapons : EAnimatrixMode::Locomotion;
+					EAnimatrixMode buttonMode = buttonActions[i] == EAnimatrixAction::ModeFace ? EAnimatrixMode::Face : buttonActions[i] == EAnimatrixAction::ModeWeapons ? EAnimatrixMode::Weapons : buttonActions[i] == EAnimatrixAction::ModeCloth ? EAnimatrixMode::Cloth : EAnimatrixMode::Locomotion;
 					buttons[i]->SetPressedNoCallback(buttonMode == mode);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ToggleClothWind)
+				{
+					buttons[i]->SetPressedNoCallback(clothShown.isWindOn);
 				}
 				else if (buttonActions[i] == EAnimatrixAction::ToggleWeaponVolumes)
 				{

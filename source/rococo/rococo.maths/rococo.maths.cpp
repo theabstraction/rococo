@@ -3865,6 +3865,209 @@ namespace Rococo::Maths::Physics
 			p.position = centre + TransformDirection(rotation, restOffsets[k]);
 		}
 	}
+
+	int32 GetParticleGridLinkCount(int32 columns, int32 rows, EParticleGridLinks kind)
+	{
+		if (columns < 2 || rows < 2) return 0;
+		switch (kind)
+		{
+		case EParticleGridLinks::Structural: return (columns - 1) * rows + columns * (rows - 1);
+		case EParticleGridLinks::Shear: return 2 * (columns - 1) * (rows - 1);
+		case EParticleGridLinks::Bend: return max(0, columns - 2) * rows + columns * max(0, rows - 2);
+		default: return 0;
+		}
+	}
+
+	int32 MakeParticleGridLinks(const PhysicsParticle* particles, int32 columns, int32 rows, EParticleGridLinks kind, ParticleLink* links, int32 capacity)
+	{
+		if (!particles || !links || capacity <= 0 || columns < 2 || rows < 2) return 0;
+
+		int32 written = 0;
+		auto add = [&](int32 c0, int32 r0, int32 c1, int32 r1)
+		{
+			if (written >= capacity || c1 < 0 || c1 >= columns || r1 < 0 || r1 >= rows) return;
+			int32 a = r0 * columns + c0;
+			int32 b = r1 * columns + c1;
+			auto& link = links[written++];
+			link.a = a;
+			link.b = b;
+			link.length = Length(particles[b].position - particles[a].position);
+		};
+
+		for (int32 r = 0; r < rows; r++)
+		{
+			for (int32 c = 0; c < columns; c++)
+			{
+				switch (kind)
+				{
+				case EParticleGridLinks::Structural:
+					add(c, r, c + 1, r);
+					add(c, r, c, r + 1);
+					break;
+				case EParticleGridLinks::Shear:
+					add(c, r, c + 1, r + 1);
+					add(c, r, c - 1, r + 1);
+					break;
+				case EParticleGridLinks::Bend:
+					add(c, r, c + 2, r);
+					add(c, r, c, r + 2);
+					break;
+				default:
+					break;
+				}
+			}
+		}
+		return written;
+	}
+
+	void SolveParticleLinksSoft(PhysicsParticle* particles, int32 count, const ParticleLink* links, int32 linkCount, float stiffness)
+	{
+		if (!(stiffness > 0)) return;
+		float k = min(stiffness, 1.0f);
+		for (int32 i = 0; i < linkCount; i++)
+		{
+			auto& link = links[i];
+			if (!IsParticleIndex(link.a, count) || !IsParticleIndex(link.b, count) || link.a == link.b) continue;
+			auto& a = particles[link.a];
+			auto& b = particles[link.b];
+			float w = a.inverseMass + b.inverseMass;
+			if (w <= 0) continue;
+			Vec3 ab = b.position - a.position;
+			float d = Length(ab);
+			if (d < 1.0e-7f) continue;
+			Vec3 correction = ab * (k * (d - link.length) / (d * w));
+			a.position = a.position + correction * a.inverseMass;
+			b.position = b.position - correction * b.inverseMass;
+		}
+	}
+
+	int32 MakeParticleGridTriangles(int32 columns, int32 rows, ParticleTriangle* triangles, int32 capacity)
+	{
+		if (!triangles || capacity <= 0 || columns < 2 || rows < 2) return 0;
+		int32 written = 0;
+		for (int32 r = 0; r + 1 < rows; r++)
+		{
+			for (int32 c = 0; c + 1 < columns; c++)
+			{
+				int32 p00 = r * columns + c;
+				int32 p10 = p00 + 1;
+				int32 p01 = p00 + columns;
+				int32 p11 = p01 + 1;
+				if (written < capacity) triangles[written++] = ParticleTriangle{ p00, p10, p01 };
+				if (written < capacity) triangles[written++] = ParticleTriangle{ p10, p11, p01 };
+			}
+		}
+		return written;
+	}
+
+	void GetParticleTriangleNormals(const PhysicsParticle* particles, int32 count, const ParticleTriangle* triangles, int32 triangleCount, Vec3* normals, cr_vec3 fallback)
+	{
+		if (!particles || !normals || count <= 0) return;
+		for (int32 i = 0; i < count; i++) normals[i] = Vec3{ 0, 0, 0 };
+		for (int32 t = 0; t < triangleCount; t++)
+		{
+			auto& tri = triangles[t];
+			if (!IsParticleIndex(tri.a, count) || !IsParticleIndex(tri.b, count) || !IsParticleIndex(tri.c, count)) continue;
+			Vec3 pa = particles[tri.a].position;
+			Vec3 n = Cross(particles[tri.b].position - pa, particles[tri.c].position - pa); // Twice the area, so the sum is area weighted
+			normals[tri.a] = normals[tri.a] + n;
+			normals[tri.b] = normals[tri.b] + n;
+			normals[tri.c] = normals[tri.c] + n;
+		}
+		for (int32 i = 0; i < count; i++)
+		{
+			float length = Length(normals[i]);
+			normals[i] = (length > 1.0e-12f && isfinite(length)) ? normals[i] * (1.0f / length) : fallback;
+		}
+	}
+
+	void ApplyParticleTriangleWind(PhysicsParticle* particles, int32 count, const ParticleTriangle* triangles, int32 triangleCount, const Vec3* particleWinds, const AerodynamicSettings& air, float dt)
+	{
+		if (!(dt > 0) || !particles || !triangles || !particleWinds) return;
+		float dt2 = dt * dt;
+		float oneThirdOverDt = 1.0f / (3.0f * dt);
+		for (int32 t = 0; t < triangleCount; t++)
+		{
+			auto& tri = triangles[t];
+			if (!IsParticleIndex(tri.a, count) || !IsParticleIndex(tri.b, count) || !IsParticleIndex(tri.c, count)) continue;
+			auto& a = particles[tri.a];
+			auto& b = particles[tri.b];
+			auto& c = particles[tri.c];
+			Vec3 cross = Cross(b.position - a.position, c.position - a.position);
+			float twiceArea = Length(cross);
+			if (!(twiceArea > 1.0e-12f)) continue;
+			Vec3 n = cross * (1.0f / twiceArea);
+			float area = 0.5f * twiceArea;
+
+			Vec3 velocity = ((a.position - a.previous) + (b.position - b.previous) + (c.position - c.previous)) * oneThirdOverDt;
+			Vec3 w = (particleWinds[tri.a] + particleWinds[tri.b] + particleWinds[tri.c]) * (1.0f / 3.0f) - velocity;
+			float wn = Dot(w, n);
+			Vec3 wt = w - n * wn;
+			Vec3 force = (n * (air.normalCoefficient * fabsf(wn) * wn) + wt * (air.tangentCoefficient * Length(wt))) * (0.5f * air.airDensity * area);
+			if (!isfinite(force.x) || !isfinite(force.y) || !isfinite(force.z)) continue;
+			Vec3 share = force * ((1.0f / 3.0f) * dt2);
+			a.position = a.position + share * a.inverseMass;
+			b.position = b.position + share * b.inverseMass;
+			c.position = c.position + share * c.inverseMass;
+		}
+	}
+
+	void SolveParticleCapsules(PhysicsParticle* particles, int32 count, const ParticleCapsule* capsules, int32 capsuleCount, float friction)
+	{
+		if (!particles || !capsules) return;
+		float mu = max(0.0f, friction);
+		for (int32 k = 0; k < capsuleCount; k++)
+		{
+			auto& capsule = capsules[k];
+			Vec3 axis = capsule.b - capsule.a;
+			float axisLengthSq = LengthSq(axis);
+			for (int32 i = 0; i < count; i++)
+			{
+				auto& p = particles[i];
+				if (p.inverseMass <= 0) continue;
+				float s = axisLengthSq > 1.0e-12f ? clamp(Dot(p.position - capsule.a, axis) / axisLengthSq, 0.0f, 1.0f) : 0.0f;
+				Vec3 nearest = capsule.a + axis * s;
+				Vec3 away = p.position - nearest;
+				float reach = capsule.radius + p.radius;
+				float distanceSq = LengthSq(away);
+				if (distanceSq >= reach * reach || distanceSq < 1.0e-14f) continue;
+
+				float distance = sqrtf(distanceSq);
+				Vec3 n = away * (1.0f / distance);
+				float depth = reach - distance;
+				float speedIn = max(0.0f, -Dot(p.position - p.previous, n)); // Into the surface over the substep, as a distance
+
+				p.position = p.position + n * depth;
+
+				// Inelastic: none of the step is kept into or out of the surface
+				Vec3 step = p.position - p.previous;
+				float normalStep = Dot(step, n);
+				Vec3 slide = step - n * normalStep;
+				float sliding = Length(slide);
+				float grip = mu * (depth + speedIn);
+				float kept = sliding > grip ? (sliding - grip) / sliding : 0.0f;
+				p.previous = p.position - slide * kept;
+			}
+		}
+	}
+
+	Vec3 GetGustingWindVelocity(const GustingWind& wind, cr_vec3 p, float time)
+	{
+		float gust = clamp(wind.gustiness, 0.0f, 1.0f);
+		constexpr float TWO_PI = 6.28318531f;
+
+		// Three incommensurate swells, so the gusts never repeat in a way the eye can see
+		float swell = 0.45f * sinf(TWO_PI * 0.23f * time) + 0.30f * sinf(TWO_PI * 0.61f * time + 1.3f) + 0.15f * sinf(TWO_PI * 1.7f * time + 0.4f);
+		float factor = max(0.0f, 1.0f + gust * swell);
+		Radians veer = (12_degrees).ToRadians();
+		float yaw = wind.yaw.radians + gust * veer.radians * sinf(TWO_PI * 0.11f * time + 0.7f);
+		Vec3 steady = Vec3{ cosf(yaw), sinf(yaw), 0 } * (wind.speed * factor);
+
+		float turbulence = max(0.0f, wind.turbulence) * (0.25f + gust) * fabsf(wind.speed);
+		if (turbulence <= 0) return steady;
+		Vec3 swirl = Rococo::Maths::Particles::GetCurlNoise(p * wind.turbulenceScale, 1.3f * time);
+		return steady + swirl * turbulence;
+	}
 }
 
 namespace Rococo::Maths::Smoothing

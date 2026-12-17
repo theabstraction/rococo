@@ -3898,8 +3898,83 @@ void ValidateRenderScaleLib()
 	VALIDATE(threw);
 }
 
+// The fundamentals of the cloth library: the counts of the grid's links and triangles, a capsule keeps a particle out, the wind pushes a sheet face on to it downwind and does not lift one edge on
+void ValidateClothLib()
+{
+	using namespace Maths::Physics;
+
+	VALIDATE(GetParticleGridLinkCount(3, 3, EParticleGridLinks::Structural) == 12);
+	VALIDATE(GetParticleGridLinkCount(3, 3, EParticleGridLinks::Shear) == 8);
+	VALIDATE(GetParticleGridLinkCount(3, 3, EParticleGridLinks::Bend) == 6);
+	VALIDATE(GetParticleGridLinkCount(1, 3, EParticleGridLinks::Structural) == 0);
+
+	// A 3 x 3 sheet in the plane x = 0, rows going down
+	PhysicsParticle sheet[9];
+	for (int32 r = 0; r < 3; r++)
+	{
+		for (int32 c = 0; c < 3; c++)
+		{
+			auto& p = sheet[r * 3 + c];
+			p.position = p.previous = Vec3{ 0, 0.5f * c, -0.5f * r };
+			p.inverseMass = 10.0f;
+		}
+	}
+
+	ParticleLink links[16];
+	VALIDATE(MakeParticleGridLinks(sheet, 3, 3, EParticleGridLinks::Structural, links, 16) == 12);
+	VALIDATE(fabsf(links[0].length - 0.5f) < 1.0e-6f);
+
+	ParticleTriangle triangles[8];
+	VALIDATE(MakeParticleGridTriangles(3, 3, triangles, 8) == 8);
+
+	Vec3 normals[9];
+	GetParticleTriangleNormals(sheet, 9, triangles, 8, normals, Vec3{ 0, 0, 1 });
+	VALIDATE(fabsf(fabsf(normals[4].x) - 1.0f) < 1.0e-5f); // Across the sheet
+
+	Vec3 winds[9];
+	for (auto& w : winds) w = Vec3{ 5, 0, 0 };
+	AerodynamicSettings air;
+	ApplyParticleTriangleWind(sheet, 9, triangles, 8, winds, air, 0.01f);
+	VALIDATE(sheet[4].position.x > 0); // Face on, downwind
+
+	// Edge on, the wind along the sheet: no push across it
+	for (auto& p : sheet) p.position = p.previous = Vec3{ 0, p.previous.y, p.previous.z };
+	for (auto& w : winds) w = Vec3{ 0, 5, 0 };
+	ApplyParticleTriangleWind(sheet, 9, triangles, 8, winds, air, 0.01f);
+	VALIDATE(fabsf(sheet[4].position.x) < 1.0e-6f);
+
+	// A soft link closes only its share of the gap
+	PhysicsParticle pair[2];
+	pair[0].position = pair[0].previous = Vec3{ 0, 0, 0 };
+	pair[1].position = pair[1].previous = Vec3{ 2, 0, 0 };
+	ParticleLink one{ 0, 1, 1.0f };
+	SolveParticleLinksSoft(pair, 2, &one, 1, 0.5f);
+	VALIDATE(fabsf(Length(pair[1].position - pair[0].position) - 1.5f) < 1.0e-5f);
+
+	// A particle inside a beam is put on its surface, and keeps no speed into it
+	PhysicsParticle ball;
+	ball.radius = 0.01f;
+	ball.previous = Vec3{ 0.5f, 0, 0.2f };
+	ball.position = Vec3{ 0.5f, 0, 0.05f };
+	ParticleCapsule beam{ Vec3{ 0, 0, 0 }, Vec3{ 1, 0, 0 }, 0.1f };
+	SolveParticleCapsules(&ball, 1, &beam, 1, 0.5f);
+	VALIDATE(fabsf(Length(ball.position - Vec3{ 0.5f, 0, 0 }) - 0.11f) < 1.0e-5f);
+	VALIDATE(Dot(ball.position - ball.previous, Vec3{ 0, 0, 1 }) > -1.0e-6f);
+
+	// The gusting wind blows the way it is set, and never backwards
+	GustingWind wind;
+	wind.speed = 4.0f;
+	wind.yaw = (90_degrees).ToRadians();
+	for (int32 i = 0; i < 3; i++)
+	{
+		Vec3 v = GetGustingWindVelocity(wind, Vec3{ 0.3f * i, 0, 1 }, 1.7f * i);
+		VALIDATE(isfinite(v.y) && v.y > 0);
+	}
+}
+
 void test()
 {
+	ValidateClothLib();
 	ValidateRenderScaleLib();
 	ValidateParticleLib();
 	ValidateFluidLib();

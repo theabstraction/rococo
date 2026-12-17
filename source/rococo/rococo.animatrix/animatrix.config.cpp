@@ -1537,7 +1537,12 @@ namespace Rococo::Animatrix
 		{ "Transparency", "How see through her body is. Raise it to fade her skin away and show the bones inside; at 0 she is solid." },
 		{ "Swing speed", "How fast her swings play in the Weapons mode. Lower it to study a cut in slow motion; 1 is the timing of the weapons file." },
 		{ "Dummy distance", "How far the attack dummy stands from where she starts, in metres, or in the Opponent mode how far apart the two fighters start. Close, she strikes where she stands or steps in; far, she lunges or charges and brakes first." },
-		{ "Aggression", "How aggressive the AI is in the Weapons mode, 0 to 1. Cautious, she waits several seconds between attack sequences; aggressive, she presses again almost at once, and more often follows up with a second attack." }
+		{ "Aggression", "How aggressive the AI is in the Weapons mode, 0 to 1. Cautious, she waits several seconds between attack sequences; aggressive, she presses again almost at once, and more often follows up with a second attack." },
+		{ "Wind speed", "How hard the wind blows on the cloth in the Cloth mode, in metres a second. A breeze lifts it from the beam; a gale streams it out and makes it flutter." },
+		{ "Wind direction", "The way the wind blows in the Cloth mode, in degrees anticlockwise from +x seen from above. Turn it to 180 to blow the cloth back over the beam and wrap it round." },
+		{ "Gustiness", "How squally the wind is in the Cloth mode, 0 to 1. At 0 it blows steadily; towards 1 it rises, falls and veers over seconds, with turbulence that ripples the cloth." },
+		{ "Stiffness", "How stiffly the cloth folds, 0 to 1. Low, it hangs in soft folds like silk; high, it bends in broad curves like canvas. It never stretches either way." },
+		{ "Damping", "How quickly the cloth loses its motion, per second, besides the drag of the air. Raise it to calm a cloth that flaps too much; 0 leaves only the air." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
