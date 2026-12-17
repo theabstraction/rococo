@@ -19,6 +19,7 @@ namespace
 	constexpr float PI = 3.14159265f;
 	constexpr int32 SIDE_POINTS = 9; // Of the polyline of each side seam of a bodice, from the hem to the underarm
 	constexpr int32 ARMHOLE_POINTS = 7; // Of the polyline of each armhole of a bodice, from the underarm to the shoulder's outer end
+	constexpr int32 CAP_POINTS = 16;    // Of the polyline of each half of a sleeve cap, from the underarm to the crown
 
 	float HeightOf(const TailorMeasurements& m, cr_vec3 p)
 	{
@@ -55,6 +56,8 @@ namespace
 		Vec3 top[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };            // Perpendicular to along, up
 		Vec3 side[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };           // Cross(top, along)
 		float sleeveLength = 0;
+		float capHeight = 0;       // Of the sleeve crown above the underarm corners in the pattern
+		float underarmSleeveY = 0; // Of the sleeve's underarm corners from the cuff in the pattern
 		float capWidth = 0;
 		float cuffWidth = 0;
 
@@ -139,11 +142,12 @@ namespace
 
 		Vec3 PlaceSleeve(int32 i, Vec2 p) const
 		{
-			float f = sleeveLength > 0 ? clamp(p.y / sleeveLength, 0.0f, 1.0f) : 1.0f;
+			float f = underarmSleeveY > 0 ? clamp(p.y / underarmSleeveY, 0.0f, 1.0f) : 1.0f;
 			float width = cuffWidth + (capWidth - cuffWidth) * f;
 			float radius = width / (2.0f * PI);
 			float psi = width > 0 ? 2.0f * PI * p.x / width : 0.0f;
-			return capCentre[i] + along[i] * (sleeveLength - p.y) + (top[i] * cosf(psi) + side[i] * sinf(psi)) * radius;
+			float midCapY = underarmSleeveY + 0.5f * capHeight;
+			return capCentre[i] + along[i] * (midCapY - p.y) + (top[i] * cosf(psi) + side[i] * sinf(psi)) * radius;
 		}
 
 		Vec3 PlacePatternPoint(ID_CLOTH_PANEL panel, Vec2 p) const override
@@ -174,6 +178,19 @@ namespace
 			float length = 0;
 			for (int32 i = 1; i < count; i++) length += Length(points[i] - points[i - 1]);
 			return length;
+		}
+
+		// The arc length of one half of the raised-cosine sleeve cap, from its underarm corner to the crown
+		static float HalfCapLength(float capWidth, float capHeight)
+		{
+			float halfCap = 0.5f * capWidth;
+			Vec2 pts[CAP_POINTS + 1];
+			for (int32 k = 0; k <= CAP_POINTS; k++)
+			{
+				float t = k / (float)CAP_POINTS;
+				pts[k] = Vec2{ halfCap * (1.0f - t), 0.5f * capHeight * (1.0f - cosf(PI * t)) };
+			}
+			return PolylineLength(pts, CAP_POINTS + 1);
 		}
 
 		// A bodice, front or back: the hem, the side, the armhole, the shoulder, the neckline, the other shoulder, armhole and side, anticlockwise seen from outside.
@@ -217,10 +234,11 @@ namespace
 			return id;
 		}
 
-		// A sleeve, a tube cut open along its underside: the cuff, an underarm side, the two halves of the cap, the other underarm side
+		// A set-in sleeve, a tube cut open along its underside: the cuff, an underarm side, the two curved halves of the cap (bell-shaped raised cosine, hollow at the underarm and convex at the crown), and the other underarm side
 		ID_CLOTH_PANEL AddSleeve(IClothTesselator& tess, cstr name, int32 cuffSegments, int32 underarmSegments, int32 capSegments)
 		{
-			float l = wrap.sleeveLength;
+			float uY = wrap.underarmSleeveY;
+			float capH = wrap.capHeight;
 			float halfCap = 0.5f * wrap.capWidth;
 			float halfCuff = 0.5f * wrap.cuffWidth;
 			ID_CLOTH_PANEL id = tess.BeginPanel(name);
@@ -228,11 +246,24 @@ namespace
 			tess.AddEdge(&cuff, 1, cuffSegments);
 			Vec2 underarm{ halfCuff, 0 };
 			tess.AddEdge(&underarm, 1, underarmSegments);
-			Vec2 capA{ halfCap, l };
-			tess.AddEdge(&capA, 1, capSegments);
-			Vec2 capB{ 0, l };
-			tess.AddEdge(&capB, 1, capSegments);
-			Vec2 otherUnderarm{ -halfCap, l };
+
+			Vec2 capA[CAP_POINTS];
+			for (int32 k = 0; k < CAP_POINTS; k++)
+			{
+				float t = k / (float)CAP_POINTS;
+				capA[k] = Vec2{ halfCap * (1.0f - t), uY + 0.5f * capH * (1.0f - cosf(PI * t)) };
+			}
+			tess.AddEdge(capA, CAP_POINTS, capSegments);
+
+			Vec2 capB[CAP_POINTS];
+			for (int32 k = 0; k < CAP_POINTS; k++)
+			{
+				float t = k / (float)CAP_POINTS;
+				capB[k] = Vec2{ -halfCap * t, uY + 0.5f * capH * (1.0f + cosf(PI * t)) };
+			}
+			tess.AddEdge(capB, CAP_POINTS, capSegments);
+
+			Vec2 otherUnderarm{ -halfCap, uY };
 			tess.AddEdge(&otherUnderarm, 1, underarmSegments);
 			tess.EndPanel();
 
@@ -344,7 +375,10 @@ namespace
 			w.foldBase = w.hemHeight + w.straightLength;
 			float patternHeight = w.PatternHeight();
 
-			// The sleeves start where the arms leave the side of the bodice
+			// The sleeves start where the arms leave the side of the bodice. Underarm clearance below the arm follows Winifred Aldrich, Metric Pattern Cutting for Women's Wear (5th ed., close-fitting
+			// bodice p. 16: armscye depth + 0.5 cm), scaled here from the arm radius (~0.7 cm on a 4.5 cm arm)
+			float underarmClearance = 0.15f * m.armRadius;
+			float armDownSum = 0.0f;
 			float underarmHeight = FLT_MAX;
 			for (int32 i = 0; i < 2; i++)
 			{
@@ -359,8 +393,10 @@ namespace
 				w.along[i] = d;
 				w.top[i] = NormalizeOr(m.up - d * Dot(m.up, d), m.forward);
 				w.side[i] = Cross(w.top[i], d);
-				underarmHeight = min(underarmHeight, min(HeightOf(m, w.capCentre[i]), HeightOf(m, s)) - m.armRadius - 0.03f);
+				armDownSum += clamp(-Dot(d, m.up), 0.0f, 1.0f);
+				underarmHeight = min(underarmHeight, min(HeightOf(m, w.capCentre[i]), HeightOf(m, s)) - m.armRadius - underarmClearance);
 			}
+			float armDownSin = 0.5f * armDownSum;
 
 			float underarmY = clamp(w.PatternYOfHeight(underarmHeight), 0.25f * patternHeight, patternHeight - 0.08f);
 
@@ -431,9 +467,47 @@ namespace
 				setArmhole(hi);
 			}
 			float armhole = PolylineLength(armholeCurve, ARMHOLE_POINTS);
-			w.capWidth = 2.0f * armhole;
+
+			// Set-in sleeve cap after Winifred Aldrich, Metric Pattern Cutting for Women's Wear (5th ed., p. 24, "The one-piece sleeve block"): crown height is 1/3 of the full armscye for hanging arms,
+			// adapted here by scaling with sin of the arm's downward angle from horizontal so a T-pose needs no crown and hanging arms take the full 1/3 armscye. The raised-cosine cap curve is sized
+			// along its arc length to match the full armhole plus style.sleeveCapEase (Aldrich nets ~1.4 cm / ~3% on size 12)
+			float fullArmhole = 2.0f * armhole;
+			float targetHalfCap = armhole * (1.0f + max(0.0f, style.sleeveCapEase));
+			float minBicepWidth = 2.0f * PI * (m.armRadius + max(0.0f, style.cuffEase));
+
+			float capHeight = (fullArmhole / 3.0f) * armDownSin;
+			float minUnderarmSeam = min(0.03f, 0.35f * w.sleeveLength);
+			capHeight = min(capHeight, max(0.0f, 2.0f * (w.sleeveLength - minUnderarmSeam)));
+
+			float capWidth = minBicepWidth;
+			if (HalfCapLength(minBicepWidth, capHeight) < targetHalfCap)
+			{
+				float lo = minBicepWidth;
+				float hi = 2.0f * targetHalfCap;
+				for (int32 i = 0; i < 24; i++)
+				{
+					float mid = 0.5f * (lo + hi);
+					if (HalfCapLength(mid, capHeight) < targetHalfCap) lo = mid; else hi = mid;
+				}
+				capWidth = 0.5f * (lo + hi);
+			}
+			else if (capHeight > 0.0f)
+			{
+				float lo = 0.0f;
+				float hi = capHeight;
+				for (int32 i = 0; i < 24; i++)
+				{
+					float mid = 0.5f * (lo + hi);
+					if (HalfCapLength(minBicepWidth, mid) < targetHalfCap) lo = mid; else hi = mid;
+				}
+				capHeight = 0.5f * (lo + hi);
+			}
+
+			w.capHeight = capHeight;
+			w.underarmSleeveY = w.sleeveLength - 0.5f * capHeight;
+			w.capWidth = capWidth;
 			// The cuff hugs the upper arm: the arm's girth plus cuffEase, so the sleeve tapers from its cap
-			w.cuffWidth = min(2.0f * PI * (m.armRadius + max(0.0f, style.cuffEase)), w.capWidth);
+			w.cuffWidth = min(minBicepWidth, w.capWidth);
 
 			Vec2 armholeTop = armholeCurve[ARMHOLE_POINTS - 1];
 			float shoulderLength = Length(Vec2{ neckHalfWidth, patternHeight } - armholeTop);
@@ -454,7 +528,7 @@ namespace
 			segments[3] = SegmentsFor(shoulderLength, 0.6f * edge, 4);             // Shoulder, finer, so its chords cut less into the shoulder
 			segments[4] = SegmentsFor(PolylineLength(neck, NECK_POINTS + 1), edge, 4); // Neckline
 
-			float sleeveSide = sqrtf(w.sleeveLength * w.sleeveLength + 0.25f * (w.capWidth - w.cuffWidth) * (w.capWidth - w.cuffWidth));
+			float sleeveSide = sqrtf(w.underarmSleeveY * w.underarmSleeveY + 0.25f * (w.capWidth - w.cuffWidth) * (w.capWidth - w.cuffWidth));
 			int32 cuffSegments = SegmentsFor(w.cuffWidth, edge, 4);
 			int32 underarmSegments = SegmentsFor(sleeveSide, edge, 2);
 

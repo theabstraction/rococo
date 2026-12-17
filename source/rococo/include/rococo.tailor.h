@@ -80,6 +80,7 @@ namespace Rococo::Tailor
 		float waistFraction = 0.72f;    // The half width of the shirt at the waist, as a fraction of its half width at the chest: under 1 a shaped waist
 		float hipFraction = 0.96f;      // And at the hem, over the hips
 		float shoulderDrop = 0.05f;     // Metres the outer end of the shoulder seam is lowered from the top of the shoulders, so it follows the shoulder's slope
+		float sleeveCapEase = 0.03f;    // Fraction of the armhole length added as ease to the sleeve cap curve, after Winifred Aldrich's one-piece sleeve block (~3%, about 1.3 cm on a 44 cm armscye)
 	};
 
 	enum class EShirtPanel : int32
