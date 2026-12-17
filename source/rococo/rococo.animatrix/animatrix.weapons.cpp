@@ -567,7 +567,28 @@ namespace Rococo::Animatrix
 				behind = middle - g.x;
 			}
 
-			return max(0.0f, max(inside, behind));
+
+			// A staff held high, as in Staff HighGuard: a grip above her shoulders is not let behind its own shoulder, which the test above skips
+			// (it lets a sword held over her head, as in Jodan, go behind her). The swing lunge carries her body forward but not the weapon, and the lag of
+			// the AI physics can leave the staff behind her, so without this the rear hand of the staff ended up on or behind her right shoulder
+			float behindShoulder = 0;
+			if (weapon.material == EWeaponMaterial::Wood && weapon.gripCount >= 2 && g.z > shoulderZ - 0.05f)
+			{
+				bool found = false;
+				float shoulderX = 0;
+				for (int32 i = 0; i < capsuleCount; i++)
+				{
+					auto& c = capsules[i];
+					if (c.part != EBodyPart::UpperArm) continue;
+					Vec3 shoulder = c.a.z >= c.b.z ? c.a : c.b;
+					if ((shoulder.y >= 0) != (g.y >= 0)) continue;
+					if (!found || shoulder.x > shoulderX) shoulderX = shoulder.x;
+					found = true;
+				}
+				if (found) behindShoulder = shoulderX + 0.12f - g.x;
+			}
+
+			return max(0.0f, max(behindShoulder, max(inside, behind)));
 		};
 
 		int32 moved = 0;

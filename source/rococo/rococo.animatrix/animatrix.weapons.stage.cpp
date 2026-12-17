@@ -1466,6 +1466,20 @@ namespace
 			Vec3 e = NormalizeOr(across, sideways) * (fingersOnE < 0 ? -1.0f : 1.0f);
 			Vec3 n = Cross(e, d);
 
+			// A staff is held from below, both palms up under the shaft, the fingers closing over it. Taking the roll from the shoulder to the grip instead
+			// put the rear hand on top of the shaft, palm down, fingers splayed over it, once that hand rose above its shoulder (Staff HighGuard), and rolled
+			// the hands about the shaft on the way there, which turned the left arm round between MiddleWard and HighGuard
+			if (weapon.material == EWeaponMaterial::Wood && weapon.gripCount >= 2)
+			{
+				Vec3 palmUp{ 0, 0, 1 };
+				palmUp = palmUp - point * Dot(palmUp, point);
+				if (TryNormalize(palmUp, palmUp))
+				{
+					n = palmUp;
+					e = Cross(d, n);
+				}
+			}
+
 			// The hand's rotation takes its (gripDirection, palmNormal, handE) to (d, n, e)
 			Matrix4x4 endFrame = rig->LimbEndFrame(ArmOf(grip.hand));
 			Vec3 localFingers = Maths::GetColumn(endFrame, 0);

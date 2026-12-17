@@ -46,7 +46,7 @@
 // Held like a spear, towards its rear end: the right (rear) hand near the butt, at her right hip, the left (lead) hand 0.6 m further along, both in front of her. The tip points forward at the opponent
 (Guard (Name LowGuard) (#List Weapons Staff) (#Vec3 Hold 0.08 -0.16 1.00) (#Vec3 Point 0.95 0.27 -0.14) (#Vec3 Edge 0 0 -1))
 (Guard (Name MiddleWard) (#List Weapons Staff) (#Vec3 Hold 0.19 -0.16 1.15) (#Vec3 Point 0.98 0.20 0.03) (#Vec3 Edge 0 0 -1))
-(Guard (Name HighGuard) (#List Weapons Staff) (#Vec3 Hold 0.23 -0.14 1.44) (#Vec3 Point 0.84 0.48 -0.24) (#Vec3 Edge 0 0 -1))
+(Guard (Name HighGuard) (#List Weapons Staff) (#Vec3 Hold 0.316 -0.025 1.435) (#Vec3 Point 0.552 0.784 -0.285) (#Vec3 Edge 0 0 -1))
 
 // ---- HEMA cuts ----
 // The cut from above, from the roof down the middle
@@ -120,7 +120,7 @@
 
 // ---- Staff thrusts, like a spear: she draws back a little, lunges forward, the rear hand drives the butt forward and the shaft slides through the lead hand, and the tip travels about a metre ----
 (Swing (Name "Head Thrust") (#List Weapons Staff) (From HighGuard) (To HighGuard) (Approach 0.25) (Duration 0.45) (Recovery 0.5) (Lunge 0.7) (Slide 0.50) (Kind Thrust) (Targets "Head Throat LeftShoulder RightShoulder") :
-	(Key (Time 0.10) (Phase WindUp) (#Vec3 Hold 0.11 -0.18 1.47) (#Vec3 Point 0.88 0.46 -0.13) (#Vec3 Edge 0 0 -1))
+	(Key (Time 0.10) (Phase WindUp) (#Vec3 Hold 0.577 -0.113 1.48) (#Vec3 Point 0.495 0.838 -0.229) (#Vec3 Edge 0 0 -1))
 	(Key (Time 0.32) (Phase Strike) (#Vec3 Hold 1.03 -0.03 1.48) (#Vec3 Point 1 0.04 0.10) (#Vec3 Edge 0 0 -1))
 )
 
