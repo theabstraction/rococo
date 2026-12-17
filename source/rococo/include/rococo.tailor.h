@@ -1,0 +1,181 @@
+#pragma once
+// Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
+// Rococo tailoring (rococo.tailor.dll): garments cut from pattern pieces to fit a body, and the cloth physics that drapes them, apart from any doll system or renderer.
+// The body is seen only through IDollTailoring, a handful of capsules with what part of the body each is, and the way it faces, so a third party character system plugs in with a small adapter.
+// The pattern pieces are cut and sewn by MPlat's IClothTesselator (rococo.cloth.tesselator.h); IClothPhysics simulates a cloth from it, or from a grid, with the stateless particle, link,
+// capsule and wind functions of Maths::Physics in rococo.maths. World space is the caller's: metres, any up
+#include <rococo.types.h>
+#include <rococo.maths.h>
+#include <rococo.cloth.tesselator.h>
+
+#ifndef ROCOCO_TAILOR_API
+# define ROCOCO_TAILOR_API ROCOCO_API_IMPORT
+#endif
+
+namespace Rococo::Tailor
+{
+	// What part of the body a capsule is
+	enum class ETailorBodyPart : int32
+	{
+		Pelvis = 0,
+		Torso,
+		Head,
+		UpperArm,
+		Forearm,
+		Thigh,
+		Shin,
+		Other
+	};
+
+	// A capsule of the body: the points within radius of the segment a to b, world space
+	struct TailorCapsule
+	{
+		Vec3 a{ 0, 0, 0 };
+		Vec3 b{ 0, 0, 0 };
+		float radius = 0;
+		ETailorBodyPart part = ETailorBodyPart::Other;
+	};
+
+	// All that tailoring needs of a body: its capsules and its frame. A doll or a third party character implements it with an adapter
+	ROCOCO_INTERFACE IDollTailoring
+	{
+		[[nodiscard]] virtual int32 BodyCapsuleCount() const = 0;
+		[[nodiscard]] virtual TailorCapsule GetBodyCapsule(int32 index) const = 0;
+
+		// The way the body faces and its up, unit vectors, world space
+		virtual void GetBodyFrame(OUT Vec3& forward, OUT Vec3& up) const = 0;
+	};
+
+	// The measurements of a body that a pattern is drafted from, world space. Left and right are the body's own. Heights are along up from the world origin
+	struct TailorMeasurements
+	{
+		Vec3 forward{ 1, 0, 0 };
+		Vec3 up{ 0, 0, 1 };
+		Vec3 left{ 0, 1, 0 };
+		Vec3 torsoAxis{ 0, 0, 0 };     // A point on the upright line through the middle of the torso
+		float halfWidth = 0;           // Of the torso, from the axis to the side, to the outside of the shoulders at least
+		float halfDepth = 0;           // Of the torso, from the axis to the front and back
+		float waistHeight = 0;         // The bottom of the torso capsules
+		float neckBaseHeight = 0;      // The top of the torso capsules' axes
+		float shoulderTopHeight = 0;   // The top of the shoulders, over the arm sockets
+		float neckRadius = 0;
+		Vec3 shoulders[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };           // The arm sockets, left then right: the ends of the upper arms nearer the torso
+		Vec3 elbows[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };
+		float armRadius = 0;           // Of the upper arms
+		bool hasArms = false;
+	};
+
+	// The cut of a T-shirt with drop shoulders: front and back bodices and two sleeves
+	struct ShirtStyle
+	{
+		float ease = 0.025f;            // Metres the shirt stands off the body all round, beyond its capsules
+		float lengthBelowWaist = 0.10f; // Of the hem
+		float sleeveLength = 0.7f;      // A fraction of the upper arm from where the sleeve meets the shoulder to the elbow: under 1 a short sleeve
+		float frontNeckDepth = 0.09f;   // Of the neckline below the shoulder line, in the pattern
+		float backNeckDepth = 0.05f; 
+		float neckEase = 0.035f;        // Metres the neckline stands off the neck at the sides
+		float edgeLength = 0.03f;       // Of the triangles, metres
+	};
+
+	enum class EShirtPanel : int32
+	{
+		Front = 0,
+		Back = 1,
+		LeftSleeve = 2,
+		RightSleeve = 3
+	};
+
+	ROCOCO_INTERFACE ITailor
+	{
+		// Measures the body from its capsules: the torso from those of the Pelvis and Torso, the shoulders and elbows from the UpperArms, the neck from the Head. False if there is no Torso
+		[[nodiscard]] virtual bool TryMeasure(const IDollTailoring& body, OUT TailorMeasurements& measurements) const = 0;
+
+		// Drafts a T-shirt to the measurements onto the tesselator, which it clears, and builds it, placed round the body. Its panels are those of EShirtPanel, in order. Shoulder, side, armhole
+		// and underarm seams are sewn; the hem, neckline and cuffs are open. Throws if the body has no arms
+		virtual void DraftShirt(const TailorMeasurements& measurements, const ShirtStyle& style, Graphics::IClothTesselator& tesselator) = 0;
+
+		// The capsules a garment should rest on and keep out of: the body's, with the tops of the Torso capsules brought down to the shoulders, and capsules added over the shoulders and
+		// round the neck, which a body's capsules seldom cover. Returns the number written, at most capacity
+		virtual int32 GetGarmentColliders(const IDollTailoring& body, const TailorMeasurements& measurements, Maths::Physics::ParticleCapsule* colliders, int32 capacity) const = 0;
+	};
+
+	ROCOCO_INTERFACE ITailorSupervisor : ITailor
+	{
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] ROCOCO_TAILOR_API ITailorSupervisor* CreateTailor();
+
+	// ---- Cloth physics: the state of a cloth and its steps, over the stateless functions of Maths::Physics ----
+
+	struct ClothPhysicsSettings
+	{
+		float arealDensity = 0.25f;     // kg/m^2, a light wool
+		float particleRadius = 0.012f;  // The thickness the colliders and the floor keep the cloth off by
+		float bendStiffness = 0.35f;    // 0 limp to 1 stiff
+		float damping = 0.3f;           // Per second, of the motion of the cloth relative to its mean
+		float friction = 0.5f;          // Coulomb, of the cloth on the colliders
+		float maxSpeed = 20.0f;         // Metres a second, a guard
+		float floorHeight = 0;          // World z, if hasFloor. Gravity is along -z
+		bool hasFloor = true;
+		int32 substeps = 8;             // A step
+		int32 structuralPasses = 3;     // Of the stretch links a substep
+		float stepSeconds = 1.0f / 60.0f;
+		int32 maxStepsPerAdvance = 4;   // A slow frame drops time rather than spiralling
+		float windRampSeconds = 1.5f;   // The wind rises from calm after a reset, so the cloth is not snapped
+	};
+
+	struct ClothPhysicsStats
+	{
+		int32 particles = 0;
+		int32 links = 0;
+		int32 triangles = 0;
+		int32 substeps = 0;        // Of the last Advance
+		float maxSpeed = 0;        // Of the fastest particle, metres a second
+		float maxStretch = 0;      // Of the most stretched stretch link, a fraction over its rest length
+		float kineticEnergy = 0;   // Joules
+		float gustNow = 0;         // The speed of the wind at the middle of the cloth now
+	};
+
+	ROCOCO_INTERFACE IClothPhysics
+	{
+		// Takes the cloth of the tesselator's last Build: its particles as placed and pinned, triangles and links. Replaces any cloth it had and resets it
+		virtual void LoadFromTesselator(const Graphics::IClothTesselator& tesselator) = 0;
+
+		// Takes a sheet of columns x rows particles at the positions, row by row, with stretch, shear and bend links of the grid; pinned, if not null, pins particle i if pinned[i]. Resets it
+		virtual void LoadGrid(const Vec3* positions, const bool* pinned, int32 columns, int32 rows) = 0;
+
+		virtual void SetSettings(const ClothPhysicsSettings& settings) = 0;
+		[[nodiscard]] virtual const ClothPhysicsSettings& Settings() const = 0;
+
+		virtual void SetWind(const Maths::Physics::GustingWind& wind, bool isOn) = 0;
+
+		// The solids the cloth wraps round and rests on, copied. Call each frame for moving ones
+		virtual void SetColliders(const Maths::Physics::ParticleCapsule* colliders, int32 count) = 0;
+
+		// The cloth back to where it was loaded, at rest, and the wind ramped up again
+		virtual void Reset() = 0;
+
+		// Runs the fixed steps that dt, seconds, brings due. A cloth that blows up is reset. Returns the substeps run
+		virtual int32 Advance(float dt) = 0;
+
+		[[nodiscard]] virtual int32 ParticleCount() const = 0;
+		[[nodiscard]] virtual const Maths::Physics::PhysicsParticle* Particles() const = 0;
+
+		[[nodiscard]] virtual int32 TriangleCount() const = 0;
+		[[nodiscard]] virtual const Maths::Physics::ParticleTriangle* Triangles() const = 0;
+
+		// The unit normal of each particle, from its triangles, as UpdateNormals last made them
+		virtual void UpdateNormals() = 0;
+		[[nodiscard]] virtual const Vec3* Normals() const = 0;
+
+		virtual void GetStats(OUT ClothPhysicsStats& stats) const = 0;
+	};
+
+	ROCOCO_INTERFACE IClothPhysicsSupervisor : IClothPhysics
+	{
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] ROCOCO_TAILOR_API IClothPhysicsSupervisor* CreateClothPhysics();
+}

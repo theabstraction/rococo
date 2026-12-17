@@ -5,6 +5,7 @@
 #include <components/rococo.ecs.roid.h>
 #include <rococo.meshes.h>
 #include <rococo.maths.h>
+#include <rococo.cloth.tesselator.h>
 #include <../rococo.mplat/code-gen/rococo.script.types.h>
 #include <rococo.graphics.types.h>
 #include <rococo.renderer.h>
@@ -505,6 +506,14 @@ namespace Rococo
 
 		IRimTesselatorSupervisor* CreateRimTesselator();
 
+		// The pattern pieces of garments, see rococo.cloth.tesselator.h
+		ROCOCO_INTERFACE IClothTesselatorSupervisor : public IClothTesselator
+		{
+			virtual void Free() = 0;
+		};
+
+		IClothTesselatorSupervisor* CreateClothTesselator();
+
 		ROCOCO_INTERFACE IRodTesselatorSupervisor : public IRodTesselator
 		{
 			virtual VertexTriangle* begin() = 0;
@@ -534,6 +543,7 @@ namespace Rococo
 	{
 		Graphics::IRimTesselatorSupervisor& rim;
 		Graphics::IRodTesselator& rod;
+		Graphics::IClothTesselator& cloth; // Pure C++, no script binding
 	};
 
 	namespace Script

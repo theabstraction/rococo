@@ -919,6 +919,26 @@ namespace Rococo
         }
     }
 
+    // Tailoring: garments drafted to fit a body seen only as capsules (IDollTailoring), cut and sewn by MPlat's IClothTesselator, and the cloth physics that drapes them. No doll system, no renderer. See rococo.tailor.h
+    [Sharpmake.Generate]
+    public class RococoTailorProject : RococoProject
+    {
+        public RococoTailorProject() : base("rococo.tailor")
+        {
+            SetSourcePath(Name);
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Dll);
+            conf.AddPublicDependency<RococoUtilsProject>(target);
+            conf.AddPublicDependency<SexyUtilProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
+            conf.Defines.Add("ROCOCO_TAILOR_API=__declspec(dllexport)");
+        }
+    }
+
     [Sharpmake.Generate]
     public class RococoSexInferenceProject : RococoProject
     {
@@ -1529,7 +1549,9 @@ namespace Rococo
             conf.AddPrivateDependency<RococoComponentsSkeletonProject>(target);
             conf.AddPrivateDependency<RococoDollsProject>(target);
             conf.AddPrivateDependency<RococoFaceProject>(target);
+            conf.AddPrivateDependency<RococoTailorProject>(target);
             conf.Defines.Add("ROCOCO_FACE_API=__declspec(dllimport)");
+            conf.Defines.Add("ROCOCO_TAILOR_API=__declspec(dllimport)");
             conf.Defines.Add("SCRIPTEXPORT_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_TIFF_API=__declspec(dllimport)");
@@ -2366,6 +2388,7 @@ namespace Rococo
             conf.AddProject<RococoDollsTestProject>(target);
             conf.AddProject<RococoFaceProject>(target);
             conf.AddProject<RococoFaceTestProject>(target);
+            conf.AddProject<RococoTailorProject>(target);
             conf.AddProject<RococoPackagerProject>(target);
             conf.AddProject<RococoHashUpdaterProject>(target);
             conf.AddProject<RococoWindowsProject>(target);
@@ -2606,6 +2629,7 @@ namespace Rococo
             arguments.Generate<RococoDollsTestProject>();
             arguments.Generate<RococoFaceProject>();
             arguments.Generate<RococoFaceTestProject>();
+            arguments.Generate<RococoTailorProject>();
             arguments.Generate<RococoPackagerProject>();
             arguments.Generate<RococoHashUpdaterProject>();
             arguments.Generate<RococoWindowsProject>();

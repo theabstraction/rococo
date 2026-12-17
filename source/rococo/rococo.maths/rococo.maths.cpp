@@ -7,6 +7,10 @@
 #include <stdlib.h>
 #include <math.h>
 #include <float.h>
+#include <vector>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
 
 #ifdef _WIN32
 #include <DirectXMath.h>
@@ -4278,6 +4282,428 @@ namespace Rococo::Maths::Physics
 		if (turbulence <= 0) return steady;
 		Vec3 swirl = Rococo::Maths::Particles::GetCurlNoise(p * wind.turbulenceScale, 1.3f * time);
 		return steady + swirl * turbulence;
+	}
+}
+
+namespace Rococo::Maths::Triangulation
+{
+	namespace
+	{
+		double Orient(Vec2 a, Vec2 b, Vec2 c)
+		{
+			return ((double)b.x - a.x) * ((double)c.y - a.y) - ((double)b.y - a.y) * ((double)c.x - a.x);
+		}
+
+		// True if d is strictly inside the circle through a, b and c, which run anticlockwise
+		bool IsInCircumcircle(Vec2 a, Vec2 b, Vec2 c, Vec2 d)
+		{
+			double ax = (double)a.x - d.x, ay = (double)a.y - d.y;
+			double bx = (double)b.x - d.x, by = (double)b.y - d.y;
+			double cx = (double)c.x - d.x, cy = (double)c.y - d.y;
+			double det = (ax * ax + ay * ay) * (bx * cy - cx * by) - (bx * bx + by * by) * (ax * cy - cx * ay) + (cx * cx + cy * cy) * (ax * by - bx * ay);
+			return det > 1.0e-18;
+		}
+
+		uint64 DirectedKey(int32 u, int32 v)
+		{
+			return ((uint64)(uint32)u << 32) | (uint64)(uint32)v;
+		}
+
+		uint64 UndirectedKey(int32 u, int32 v)
+		{
+			return u < v ? DirectedKey(u, v) : DirectedKey(v, u);
+		}
+
+		struct Mesher
+		{
+			const Vec2* points;
+			std::vector<IndexTriangle> triangles;
+			std::unordered_map<uint64, int32> edgeOwners; // Directed edge u->v, as it runs in its anticlockwise triangle, to the triangle
+			std::unordered_set<uint64> constrained;       // Undirected boundary edges, never flipped
+			std::vector<std::pair<int32, int32>> pending; // Edges to make Delaunay
+
+			explicit Mesher(const Vec2* _points) : points(_points) {}
+
+			void Register(int32 t)
+			{
+				auto& tri = triangles[t];
+				edgeOwners[DirectedKey(tri.a, tri.b)] = t;
+				edgeOwners[DirectedKey(tri.b, tri.c)] = t;
+				edgeOwners[DirectedKey(tri.c, tri.a)] = t;
+			}
+
+			void Unregister(int32 t)
+			{
+				auto& tri = triangles[t];
+				const uint64 keys[3] = { DirectedKey(tri.a, tri.b), DirectedKey(tri.b, tri.c), DirectedKey(tri.c, tri.a) };
+				for (uint64 key : keys)
+				{
+					auto i = edgeOwners.find(key);
+					if (i != edgeOwners.end() && i->second == t) edgeOwners.erase(i);
+				}
+			}
+
+			int32 Add(int32 a, int32 b, int32 c)
+			{
+				int32 t = (int32)triangles.size();
+				triangles.push_back(IndexTriangle{ a, b, c });
+				Register(t);
+				return t;
+			}
+
+			void Set(int32 t, int32 a, int32 b, int32 c)
+			{
+				Unregister(t);
+				triangles[t] = IndexTriangle{ a, b, c };
+				Register(t);
+			}
+
+			int32 Owner(int32 u, int32 v) const
+			{
+				auto i = edgeOwners.find(DirectedKey(u, v));
+				return i == edgeOwners.end() ? -1 : i->second;
+			}
+
+			// The corner of the triangle that is neither u nor v
+			int32 Apex(int32 t, int32 u, int32 v) const
+			{
+				auto& tri = triangles[t];
+				if (tri.a != u && tri.a != v) return tri.a;
+				if (tri.b != u && tri.b != v) return tri.b;
+				return tri.c;
+			}
+
+			void Push(int32 u, int32 v)
+			{
+				pending.push_back(std::make_pair(u, v));
+			}
+
+			// Lawson's flips: each pending edge that is not a boundary edge and fails the empty circle test is swapped for the other diagonal of its quad, if the quad is convex
+			void Legalize()
+			{
+				int32 guard = 64 * (int32)triangles.size() + 1024;
+				while (!pending.empty() && guard-- > 0)
+				{
+					auto e = pending.back();
+					pending.pop_back();
+					int32 u = e.first;
+					int32 v = e.second;
+					if (constrained.find(UndirectedKey(u, v)) != constrained.end()) continue;
+
+					int32 t1 = Owner(u, v);
+					int32 t2 = Owner(v, u);
+					if (t1 < 0 || t2 < 0) continue;
+
+					int32 c = Apex(t1, u, v);
+					int32 d = Apex(t2, u, v);
+					Vec2 pu = points[u], pv = points[v], pc = points[c], pd = points[d];
+					if (!IsInCircumcircle(pu, pv, pc, pd)) continue;
+
+					// The new diagonal c-d must cross u-v: u and v strictly either side of it
+					double su = Orient(pc, pd, pu);
+					double sv = Orient(pc, pd, pv);
+					if (!((su > 0 && sv < 0) || (su < 0 && sv > 0))) continue;
+
+					// t1 is (u, v, c), t2 is (v, u, d), the quad u, d, v, c anticlockwise. The flip makes (u, d, c) and (d, v, c)
+					Set(t1, u, d, c);
+					Set(t2, d, v, c);
+					Push(u, d);
+					Push(d, v);
+					Push(v, c);
+					Push(c, u);
+				}
+				pending.clear();
+			}
+
+			// The triangle containing p, and the edge it lies on, if any. Returns -1 if none contains it
+			int32 Locate(Vec2 p, double tolerance, int32& edgeU, int32& edgeV) const
+			{
+				edgeU = edgeV = -1;
+				for (int32 t = 0; t < (int32)triangles.size(); t++)
+				{
+					auto& tri = triangles[t];
+					Vec2 a = points[tri.a], b = points[tri.b], c = points[tri.c];
+					double area = Orient(a, b, c);
+					if (area <= 0) continue;
+					double wa = Orient(b, c, p) / area;
+					double wb = Orient(c, a, p) / area;
+					double wc = Orient(a, b, p) / area;
+					if (wa < -tolerance || wb < -tolerance || wc < -tolerance) continue;
+					if (fabs(wc) <= tolerance) { edgeU = tri.a; edgeV = tri.b; }
+					else if (fabs(wa) <= tolerance) { edgeU = tri.b; edgeV = tri.c; }
+					else if (fabs(wb) <= tolerance) { edgeU = tri.c; edgeV = tri.a; }
+					return t;
+				}
+				return -1;
+			}
+
+			bool Insert(int32 index, double tolerance)
+			{
+				Vec2 p = points[index];
+				int32 u = -1, v = -1;
+				int32 t = Locate(p, tolerance, u, v);
+				if (t < 0) return false;
+
+				auto tri = triangles[t];
+				const int32 corners[3] = { tri.a, tri.b, tri.c };
+				for (int32 corner : corners)
+				{
+					Vec2 q = points[corner];
+					if (fabs((double)q.x - p.x) <= 1.0e-7 && fabs((double)q.y - p.y) <= 1.0e-7) return false;
+				}
+
+				if (u < 0)
+				{
+					Set(t, tri.a, tri.b, index);
+					Add(tri.b, tri.c, index);
+					Add(tri.c, tri.a, index);
+					Push(tri.a, tri.b);
+					Push(tri.b, tri.c);
+					Push(tri.c, tri.a);
+				}
+				else
+				{
+					if (constrained.find(UndirectedKey(u, v)) != constrained.end()) return false; // On the boundary: it would split a seam edge
+					int32 c = Apex(t, u, v);
+					int32 t2 = Owner(v, u);
+					Set(t, u, index, c);
+					Add(index, v, c);
+					Push(v, c);
+					Push(c, u);
+					if (t2 >= 0)
+					{
+						int32 d = Apex(t2, u, v);
+						Set(t2, v, index, d);
+						Add(index, u, d);
+						Push(u, d);
+						Push(d, v);
+					}
+				}
+
+				Legalize();
+				return true;
+			}
+		};
+	}
+
+	float GetPolygonSignedArea(const Vec2* ring, int32 count)
+	{
+		if (ring == nullptr || count < 3) return 0;
+		double sum = 0;
+		for (int32 i = 0; i < count; i++)
+		{
+			Vec2 a = ring[i];
+			Vec2 b = ring[(i + 1) % count];
+			sum += (double)a.x * b.y - (double)b.x * a.y;
+		}
+		return (float)sum;
+	}
+
+	bool IsPointInPolygon(const Vec2* ring, int32 count, Vec2 p)
+	{
+		if (ring == nullptr || count < 3) return false;
+		bool isInside = false;
+		for (int32 i = 0, j = count - 1; i < count; j = i++)
+		{
+			Vec2 a = ring[i];
+			Vec2 b = ring[j];
+			if ((a.y > p.y) != (b.y > p.y))
+			{
+				float x = a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y);
+				if (p.x < x) isInside = !isInside;
+			}
+		}
+		return isInside;
+	}
+
+	float GetDistanceToPolygonBoundary(const Vec2* ring, int32 count, Vec2 p)
+	{
+		if (ring == nullptr || count < 2) return FLT_MAX;
+		float best = FLT_MAX;
+		for (int32 i = 0; i < count; i++)
+		{
+			Vec2 a = ring[i];
+			Vec2 b = ring[(i + 1) % count];
+			Vec2 ab = b - a;
+			float lengthSq = Dot(ab, ab);
+			float t = lengthSq > 0 ? clamp(Dot(p - a, ab) / lengthSq, 0.0f, 1.0f) : 0.0f;
+			Vec2 nearest = a + ab * t;
+			Vec2 gap = p - nearest;
+			best = min(best, sqrtf(Dot(gap, gap)));
+		}
+		return best;
+	}
+
+	int32 MakePolygonInteriorLattice(const Vec2* ring, int32 count, float spacing, float margin, Vec2* points, int32 capacity)
+	{
+		if (ring == nullptr || count < 3 || spacing <= 0 || points == nullptr || capacity <= 0) return 0;
+
+		Vec2 lo = ring[0];
+		Vec2 hi = ring[0];
+		for (int32 i = 1; i < count; i++)
+		{
+			lo.x = min(lo.x, ring[i].x);
+			lo.y = min(lo.y, ring[i].y);
+			hi.x = max(hi.x, ring[i].x);
+			hi.y = max(hi.y, ring[i].y);
+		}
+
+		float rowStep = spacing * 0.8660254f;
+		int32 rows = (int32)((hi.y - lo.y) / rowStep) + 1;
+		int32 columns = (int32)((hi.x - lo.x) / spacing) + 2;
+
+		// Centre the lattice in the box so a symmetrical piece gets a symmetrical lattice
+		float y0 = lo.y + 0.5f * ((hi.y - lo.y) - (rows - 1) * rowStep);
+		float x0 = lo.x + 0.5f * ((hi.x - lo.x) - (columns - 1) * spacing);
+
+		int32 written = 0;
+		for (int32 row = 0; row < rows; row++)
+		{
+			float y = y0 + row * rowStep;
+			float shift = (row & 1) ? 0.5f * spacing : 0.0f;
+			for (int32 column = 0; column < columns; column++)
+			{
+				Vec2 p{ x0 + shift - 0.25f * spacing + column * spacing, y };
+				if (!IsPointInPolygon(ring, count, p)) continue;
+				if (GetDistanceToPolygonBoundary(ring, count, p) < margin) continue;
+				if (written >= capacity) return written;
+				points[written++] = p;
+			}
+		}
+
+		return written;
+	}
+
+	int32 GetPolygonTriangleCapacity(int32 boundaryCount, int32 interiorCount)
+	{
+		if (boundaryCount < 3) return 0;
+		return boundaryCount - 2 + 2 * max(0, interiorCount);
+	}
+
+	int32 TriangulatePolygon(const Vec2* points, int32 boundaryCount, int32 pointCount, IndexTriangle* triangles, int32 capacity, bool* usedPoints)
+	{
+		if (points == nullptr || boundaryCount < 3)
+		{
+			Throw(0, "%s: a polygon needs at least three boundary points", __FUNCTION__);
+		}
+
+		if (pointCount < boundaryCount) pointCount = boundaryCount;
+
+		if (triangles == nullptr || capacity < GetPolygonTriangleCapacity(boundaryCount, pointCount - boundaryCount))
+		{
+			Throw(0, "%s: capacity %d is less than the %d triangles it may need", __FUNCTION__, capacity, GetPolygonTriangleCapacity(boundaryCount, pointCount - boundaryCount));
+		}
+
+		// The boundary anticlockwise
+		std::vector<int32> ring((size_t)boundaryCount);
+		bool isClockwise = GetPolygonSignedArea(points, boundaryCount) < 0;
+		for (int32 i = 0; i < boundaryCount; i++)
+		{
+			ring[i] = isClockwise ? boundaryCount - 1 - i : i;
+		}
+
+		Mesher mesher(points);
+		for (int32 i = 0; i < boundaryCount; i++)
+		{
+			mesher.constrained.insert(UndirectedKey(i, (i + 1) % boundaryCount));
+		}
+
+		// Ear clipping. An ear is a strictly convex corner whose triangle holds no other boundary point, not even on its edges, so a straight run is clipped from its ends, keeping every point
+		while (ring.size() > 3)
+		{
+			int32 n = (int32)ring.size();
+			int32 bestEar = -1;
+			double bestQuality = -1;
+			for (int32 i = 0; i < n; i++)
+			{
+				int32 ia = ring[(i + n - 1) % n];
+				int32 ib = ring[i];
+				int32 ic = ring[(i + 1) % n];
+				Vec2 a = points[ia], b = points[ib], c = points[ic];
+				double area = Orient(a, b, c);
+				if (area <= 1.0e-14) continue;
+
+				bool isBlocked = false;
+				for (int32 j = 0; j < n && !isBlocked; j++)
+				{
+					int32 k = ring[j];
+					if (k == ia || k == ib || k == ic) continue;
+					Vec2 q = points[k];
+					if (Orient(a, b, q) >= 0 && Orient(b, c, q) >= 0 && Orient(c, a, q) >= 0) isBlocked = true;
+				}
+				if (isBlocked) continue;
+
+				// Prefer the ear of the fattest triangle: area over the sum of the squares of its sides
+				Vec2 ab = b - a, bc = c - b, ca = a - c;
+				double sides = (double)Dot(ab, ab) + Dot(bc, bc) + Dot(ca, ca);
+				double quality = sides > 0 ? area / sides : 0;
+				if (quality > bestQuality)
+				{
+					bestQuality = quality;
+					bestEar = i;
+				}
+			}
+
+			if (bestEar < 0)
+			{
+				Throw(0, "%s: no ear found with %d boundary points left. The boundary must be a simple polygon", __FUNCTION__, n);
+			}
+
+			mesher.Add(ring[(bestEar + n - 1) % n], ring[bestEar], ring[(bestEar + 1) % n]);
+			ring.erase(ring.begin() + bestEar);
+		}
+
+		if (Orient(points[ring[0]], points[ring[1]], points[ring[2]]) <= 0)
+		{
+			Throw(0, "%s: the last ear of the boundary has no area. The boundary must be a simple polygon", __FUNCTION__);
+		}
+
+		mesher.Add(ring[0], ring[1], ring[2]);
+
+		// The ears to a constrained Delaunay triangulation, then the inner points one by one
+		for (auto& t : mesher.triangles)
+		{
+			mesher.Push(t.a, t.b);
+			mesher.Push(t.b, t.c);
+			mesher.Push(t.c, t.a);
+		}
+		mesher.Legalize();
+
+		for (int32 i = boundaryCount; i < pointCount; i++)
+		{
+			mesher.Insert(i, 1.0e-6);
+		}
+
+		if (usedPoints)
+		{
+			for (int32 i = 0; i < pointCount; i++) usedPoints[i] = false;
+		}
+
+		int32 written = 0;
+		for (auto& t : mesher.triangles)
+		{
+			if (written >= capacity) break;
+			triangles[written++] = t;
+			if (usedPoints)
+			{
+				usedPoints[t.a] = usedPoints[t.b] = usedPoints[t.c] = true;
+			}
+		}
+
+		return written;
+	}
+
+	float GetUnfoldedApexDistance(float edge, float pc, float qc, float pd, float qd)
+	{
+		if (edge <= 0) return 0;
+		// p at the origin, q at (edge, 0), c above the line, d below it
+		float cx = (pc * pc - qc * qc + edge * edge) / (2.0f * edge);
+		float cy = sqrtf(max(0.0f, pc * pc - cx * cx));
+		float dx = (pd * pd - qd * qd + edge * edge) / (2.0f * edge);
+		float dy = -sqrtf(max(0.0f, pd * pd - dx * dx));
+		float gx = cx - dx;
+		float gy = cy - dy;
+		return sqrtf(gx * gx + gy * gy);
 	}
 }
 

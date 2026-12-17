@@ -1211,6 +1211,18 @@ namespace Rococo::Animatrix
 		float simulationMs = 0;        // The CPU time of the physics this frame
 		float meshMs = 0;              // The CPU time of the normals and the vertex update this frame
 		bool isWindOn = true;
+		bool isDollShown = false;     // The doll of the config stands beside the gallows
+		bool isShirtOn = false;       // She wears the shirt tailored to her
+		bool isWireframe = false;     // The cloths are drawn as their edges only
+		bool hasShirt = false;        // The shirt is drafted, simulated and shown
+		cstr doll = "";               // The doll, or why there is none
+		cstr shirt = "";              // The shirt, or why there is none
+		int32 shirtParticles = 0;
+		int32 shirtLinks = 0;
+		int32 shirtTriangles = 0;     // Drawn
+		float shirtMaxStretch = 0;
+		float shirtSimulationMs = 0;  // The CPU time of the shirt's physics this frame
+		float shirtMeshMs = 0;        // And of its normals and vertex update
 	};
 
 	// The scene of the Cloth mode, its own and apart from the other modes': a gallows, a pole and a beam without a rope, over a floor, and a square cloth anchored along the top of the beam,
@@ -1233,6 +1245,13 @@ namespace Rococo::Animatrix
 		virtual void SetGustiness(float value) = 0;
 		virtual void SetBendStiffness(float value) = 0;
 		virtual void SetDamping(float perSecond) = 0;
+
+		// The doll of the config beside the gallows, in her bind pose
+		virtual void SetDollShown(bool isShown) = 0;
+		// The T-shirt that rococo.tailor drafts to her body capsules, put on afresh and draped by the cloth physics. Shows the doll
+		virtual void SetShirtOn(bool isOn) = 0;
+		// The cloths, and only they, drawn as the edges of their triangles
+		virtual void SetWireframe(bool isOn) = 0;
 
 		// The orbit camera about the cloth
 		virtual void DragView(int32 dx, int32 dy) = 0;
@@ -1480,7 +1499,10 @@ namespace Rococo::Animatrix
 		ModeCloth,          // The Cloth tool of the toolbar
 		ClothReset,         // Hangs the cloth still from the beam again
 		ClothViewReset,     // The Cloth camera back to where it starts
-		ToggleClothWind     // The wind of the Cloth mode on or off, so the cloth can be seen to settle
+		ToggleClothWind,    // The wind of the Cloth mode on or off, so the cloth can be seen to settle
+		ToggleClothDoll,    // The doll of the Cloth mode shown or hidden
+		ToggleClothShirt,   // Her tailored shirt on or off
+		ToggleClothWireframe // The cloths drawn as wireframes
 	};
 
 	// The values the panel's sliders set

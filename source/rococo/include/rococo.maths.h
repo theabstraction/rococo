@@ -1765,6 +1765,47 @@ namespace Rococo
 		[[nodiscard]] Vec3 GetGustingWindVelocity(const GustingWind& wind, cr_vec3 p, float time);
 	}
 
+	// ---- Triangulation of a pattern piece: a simple polygon whose boundary is kept exactly, vertex for vertex, plus points inside it, as for the panels of a garment whose sewn edges must
+	// be edges of triangles on both sides of the seam. Unlike TesselateByEarClip, straight runs of boundary vertices are kept, never dropped, so an edge subdivided into n segments stays n edges
+	namespace Maths::Triangulation
+	{
+		// A triangle of three points, by index
+		struct IndexTriangle
+		{
+			int32 a = -1;
+			int32 b = -1;
+			int32 c = -1;
+		};
+
+		// Twice the signed area of the ring, positive if it runs anticlockwise (x right, y up). 0 for fewer than three points
+		[[nodiscard]] float GetPolygonSignedArea(const Vec2* ring, int32 count);
+
+		// True if p is inside the ring, by the even-odd rule. A point on the boundary may be either
+		[[nodiscard]] bool IsPointInPolygon(const Vec2* ring, int32 count, Vec2 p);
+
+		// The distance from p to the nearest point of the boundary of the closed ring. FLT_MAX for fewer than two points
+		[[nodiscard]] float GetDistanceToPolygonBoundary(const Vec2* ring, int32 count, Vec2 p);
+
+		// Writes the points of a triangular lattice of the spacing that are inside the ring and at least margin from its boundary, row by row from the bottom. Returns the number written,
+		// at most capacity. A triangular lattice gives near equilateral triangles; a margin of about half the spacing keeps the triangles at the boundary well shaped. A spacing of 0 or less writes nothing
+		int32 MakePolygonInteriorLattice(const Vec2* ring, int32 count, float spacing, float margin, Vec2* points, int32 capacity);
+
+		// The most triangles TriangulatePolygon writes for boundaryCount boundary points and interiorCount interior points: boundaryCount - 2 + 2 interiorCount
+		[[nodiscard]] int32 GetPolygonTriangleCapacity(int32 boundaryCount, int32 interiorCount);
+
+		// Triangulates the simple polygon whose boundary is points[0] ... points[boundaryCount - 1], in order, either way round, and the points after it, points[boundaryCount] ... points[pointCount - 1],
+		// which should be inside it, by ear clipping the boundary, inserting the inner points and flipping the edges to a constrained Delaunay triangulation. Each boundary edge, (i, i + 1) and
+		// (boundaryCount - 1, 0), is an edge of exactly one triangle, so a run of collinear boundary points is kept and two pieces whose edges have as many points can be sewn without T junctions.
+		// The triangles run anticlockwise (positive GetPolygonSignedArea of their corners), and every boundary point is used. An inner point that is outside the polygon, on its boundary or on top of
+		// another point is left out: usedPoints, if not null, has pointCount elements and gets true for each point that is a corner of a triangle. Returns the number of triangles written.
+		// Throws if there are fewer than three boundary points, the boundary is not simple (no ear can be found) or capacity is less than GetPolygonTriangleCapacity
+		int32 TriangulatePolygon(const Vec2* points, int32 boundaryCount, int32 pointCount, IndexTriangle* triangles, int32 capacity, bool* usedPoints = nullptr);
+
+		// Two triangles share an edge from p to q, one with its apex c, the other with its apex d, on the other side. Given the length of the edge and the distances of the apexes from p and q,
+		// the distance between the apexes when the pair is unfolded flat: the rest length of a bend link across the edge of a cloth, whose rest shape is flat. 0 for an edge of no length
+		[[nodiscard]] float GetUnfoldedApexDistance(float edge, float pc, float qc, float pd, float qd);
+	}
+
 	namespace Maths::Smoothing
 	{
 		// The exponential moving average of a stream of samples: previous moved towards sample by 1 - exp(-dt / timeConstant). A time constant of 0 or less, or a first sample (isFirst), gives the sample.

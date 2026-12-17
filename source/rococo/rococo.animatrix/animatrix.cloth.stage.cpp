@@ -1,17 +1,23 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 // The Cloth mode of the animatrix: a scene of its own, apart from the track and the Weapons mode. A gallows without a rope, a pole stood on a cross of timbers and a beam from near its top,
-// with a square of cloth anchored along the top of the beam, blown by a gusting wind. The physics is the cloth of Maths::Physics in rococo.maths: Verlet particles held by structural, shear and
-// bend links, the air on each triangle by its normal, so the cloth billows and flutters, and capsules for the pole, beam and brace that it wraps round and rests on with friction.
-// The cloth's mesh is made once, front and back faces, and its positions and normals are rewritten each frame through IMeshes::UpdateDynamicPositionsAndNormals
+// with a square of cloth anchored along the top of the beam, blown by a gusting wind; beside it, at a toggle, the doll of the config in her bind pose, and at another a T-shirt tailored to her.
+// The physics of both cloths is IClothPhysics of rococo.tailor, over the stateless cloth functions of Maths::Physics: Verlet particles held by links, the air on each triangle, and capsules
+// that the cloth wraps round and rests on. The shirt is drafted by ITailor from her body capsules, the (BodyCapsule ...) of the doll file, seen through IDollTailoring, and cut and sewn by
+// MPlat's IClothTesselator. Each cloth's mesh is made once, front and back faces, and its positions and normals rewritten each frame through IMeshes::UpdateDynamicPositionsAndNormals.
+// The wireframe toggle draws the cloths only as a thin ribbon along each edge of their triangles, both faces, in place of their solid meshes; everything else stays solid
 #include "animatrix.h"
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
 #include <3D/rococo.material-builder.h>
 #include <rococo.strings.h>
 #include <rococo.time.h>
+#include <rococo.tailor.h>
+#include <rococo.dolls.skinning.h>
 #include <components/rococo.ecs.h>
 #include <components/rococo.components.body.h>
+#include <components/rococo.components.skeleton.h>
 #include <vector>
+#include <unordered_set>
 #include <math.h>
 
 using namespace Rococo;
@@ -20,12 +26,17 @@ using namespace Rococo::Graphics;
 using namespace Rococo::Components;
 using namespace Rococo::Animatrix;
 using namespace Rococo::Maths::Physics;
+using namespace Rococo::Tailor;
+using namespace Rococo::Dolls;
 
 namespace
 {
 	cstr const FLOOR_MESH = "animatrix.cloth.floor";
 	cstr const GALLOWS_MESH = "animatrix.cloth.gallows";
 	cstr const CLOTH_MESH = "animatrix.cloth.cloth";
+	cstr const CLOTH_WIRE_MESH = "animatrix.cloth.cloth.wire";
+	cstr const SHIRT_MESH = "animatrix.cloth.shirt";
+	cstr const SHIRT_WIRE_MESH = "animatrix.cloth.shirt.wire";
 	cstr const CLOTH_MATERIAL_FILE = "!textures/hv/materials/hi-rez/fabric.sexml"; // In assets-cooked, which -assets: stands in for
 	cstr const CLOTH_MATERIAL_NAME = "fabric.wool";
 
@@ -48,19 +59,25 @@ namespace
 	constexpr float CLOTH_SIZE = 1.2f;
 	constexpr float CLOTH_Y0 = -0.4f;          // The end of the anchored edge nearer the pole, clear of the brace
 	constexpr float PARTICLE_RADIUS = 0.012f;  // The thickness the beam and the floor keep the cloth off by
-	constexpr float AREAL_DENSITY = 0.25f;     // kg/m^2, a light wool
 	constexpr float ANCHOR_DEGREES = 100.0f;   // Where round the beam the anchored row is, from +x towards +z
-	constexpr float CONTACT_FRICTION = 0.5f;
-	constexpr float MAX_PARTICLE_SPEED = 20.0f;
-	constexpr int32 SUBSTEPS_PER_STEP = 8;
-	constexpr float STEP_SECONDS = 1.0f / 60.0f;
-	constexpr int32 MAX_STEPS_PER_FRAME = 4;   // A slow frame drops time rather than spiralling
-	constexpr int32 STRUCTURAL_PASSES = 3;
-	constexpr float WIND_RAMP_SECONDS = 1.5f;  // The wind rises from calm after a reset, so the cloth is not snapped
 	constexpr float FACE_OFFSET = 0.0008f;     // Metres each face is lifted along its own normal, so front and back never fight for the same depth
 
+	// The doll stands beside the gallows, past the end of the beam, facing +x, the way the camera starts
+	const Vec3 DOLL_POSITION{ 0.15f, 1.85f, 0.0f };
+	constexpr float SHIRT_PARTICLE_RADIUS = 0.008f;
+	constexpr float SHIRT_UV_METRES = 0.5f;    // The pattern's metres a repeat of the texture covers
+	constexpr int32 MAX_GARMENT_COLLIDERS = 32;
+
+	// The wireframe: a ribbon of this width along each edge, lifted off the cloth so it is seen from both sides
+	constexpr float WIRE_HALF_WIDTH = 0.0016f;
+	constexpr float WIRE_OFFSET = 0.0015f;
+	const RGBAb WIRE_COLOUR(255, 214, 120, 255);
+	const RGBAb SHIRT_FLAT_COLOUR(70, 96, 150, 255);
+
 	const Vec3 CAMERA_TARGET{ 0.0f, 0.0f, 1.65f };
+	const Vec3 CAMERA_TARGET_WITH_DOLL{ 0.1f, 0.85f, 1.45f };
 	constexpr float CAMERA_DISTANCE = 4.2f;
+	constexpr float CAMERA_DISTANCE_WITH_DOLL = 4.6f;
 	constexpr float DRAG_DEGREES_PER_PIXEL = 0.3f;
 
 	const RGBAb FLOOR_LIGHT(150, 145, 135, 255);
@@ -91,62 +108,309 @@ namespace
 		mb.AddTriangle(a, d, c);
 	}
 
+	int32 FindBone(ArrayInternal<Geometry::Bone> bones, cstr name)
+	{
+		if (!name || !*name) return -1;
+		for (size_t i = 0; i < bones.nElements; i++)
+		{
+			cstr boneName = bones.data[i].boneName;
+			if (boneName && EqI(boneName, name)) return (int32)i;
+		}
+		return -1;
+	}
+
+	ETailorBodyPart ToTailorPart(EBodyPart part)
+	{
+		switch (part)
+		{
+		case EBodyPart::Pelvis: return ETailorBodyPart::Pelvis;
+		case EBodyPart::Torso: return ETailorBodyPart::Torso;
+		case EBodyPart::Head: return ETailorBodyPart::Head;
+		case EBodyPart::UpperArm: return ETailorBodyPart::UpperArm;
+		case EBodyPart::Forearm: return ETailorBodyPart::Forearm;
+		case EBodyPart::Thigh: return ETailorBodyPart::Thigh;
+		case EBodyPart::Shin: return ETailorBodyPart::Shin;
+		default: return ETailorBodyPart::Other;
+		}
+	}
+
+	// The doll as tailoring sees her: the world capsules of her body, from the bones the doll file names, and her frame. The adapter between the animatrix's doll and rococo.tailor
+	class DollTailoring final : public IDollTailoring
+	{
+	public:
+		std::vector<TailorCapsule> capsules;
+		Vec3 forward{ 1, 0, 0 };
+		Vec3 up{ 0, 0, 1 };
+
+		int32 BodyCapsuleCount() const override
+		{
+			return (int32)capsules.size();
+		}
+
+		TailorCapsule GetBodyCapsule(int32 index) const override
+		{
+			return index >= 0 && index < (int32)capsules.size() ? capsules[index] : TailorCapsule();
+		}
+
+		void GetBodyFrame(Vec3& outForward, Vec3& outUp) const override
+		{
+			outForward = forward;
+			outUp = up;
+		}
+	};
+
+	// A cloth drawn from its IClothPhysics: a mesh of front and back faces with UVs of its own at each corner, and its wireframe, a ribbon along each edge, both faces
+	struct ClothDrawing
+	{
+		cstr meshName = "";
+		cstr wireName = "";
+		std::vector<int32> corners;      // Particles, three a triangle, the front faces' corners then the back faces'
+		std::vector<Vec2> uvs;           // Of the corners
+		std::vector<Vec3> positions;     // Of the corners, as drawn
+		std::vector<Vec3> normals;
+		std::vector<int32> edges;        // Pairs of particles, each edge of the triangles once
+		std::vector<Vec3> wirePositions; // Twelve a edge: the front ribbon's two triangles, then the back's
+		std::vector<Vec3> wireNormals;
+		ID_SYS_MESH meshId;
+		ID_SYS_MESH wireId;
+		bool hasMesh = false;
+		bool hasWire = false;
+		ROID solidId;
+		ROID wireBodyId;
+
+		// The front of a triangle (a, b, c) of the physics, whose normal is Cross(b - a, c - a), is (a, c, b) in Rococo's winding, its back (a, b, c). uvOf gives the UV of each of its corners
+		template<class UV_OF> void Prepare(const IClothPhysics& physics, UV_OF uvOf)
+		{
+			int32 nTriangles = physics.TriangleCount();
+			auto* triangles = physics.Triangles();
+			corners.resize(6 * (size_t)nTriangles);
+			uvs.resize(6 * (size_t)nTriangles);
+			std::unordered_set<uint64> seen;
+			edges.clear();
+			for (int32 t = 0; t < nTriangles; t++)
+			{
+				auto& tri = triangles[t];
+				const int32 front[3] = { tri.a, tri.c, tri.b };
+				const int32 frontCorner[3] = { 0, 2, 1 };
+				const int32 back[3] = { tri.a, tri.b, tri.c };
+				for (int32 k = 0; k < 3; k++)
+				{
+					corners[3 * t + k] = front[k];
+					uvs[3 * t + k] = uvOf(t, frontCorner[k]);
+					corners[3 * (nTriangles + t) + k] = back[k];
+					uvs[3 * (nTriangles + t) + k] = uvOf(t, k);
+				}
+
+				for (int32 k = 0; k < 3; k++)
+				{
+					int32 u = back[k];
+					int32 v = back[(k + 1) % 3];
+					uint64 key = u < v ? (((uint64)(uint32)u << 32) | (uint32)v) : (((uint64)(uint32)v << 32) | (uint32)u);
+					if (seen.insert(key).second)
+					{
+						edges.push_back(u);
+						edges.push_back(v);
+					}
+				}
+			}
+			positions.resize(corners.size());
+			normals.resize(corners.size());
+			size_t nEdges = edges.size() / 2;
+			wirePositions.resize(12 * nEdges);
+			wireNormals.resize(12 * nEdges);
+		}
+
+		void WriteSolid(const IClothPhysics& physics)
+		{
+			auto* p = physics.Particles();
+			auto* n = physics.Normals();
+			size_t half = corners.size() / 2;
+			for (size_t i = 0; i < corners.size(); i++)
+			{
+				int32 c = corners[i];
+				bool isFront = i < half;
+				Vec3 normal = isFront ? n[c] : -n[c];
+				positions[i] = p[c].position + normal * FACE_OFFSET;
+				normals[i] = normal;
+			}
+		}
+
+		// A ribbon along each edge, in the plane of the cloth there, its front lifted along the mean normal and its back below. Rococo winds a triangle so Cross(b - a, c - a) is against its normal
+		void WriteWire(const IClothPhysics& physics)
+		{
+			auto* p = physics.Particles();
+			auto* n = physics.Normals();
+			size_t nEdges = edges.size() / 2;
+			for (size_t e = 0; e < nEdges; e++)
+			{
+				int32 u = edges[2 * e];
+				int32 v = edges[2 * e + 1];
+				Vec3 pu = p[u].position;
+				Vec3 pv = p[v].position;
+				Vec3 normal = NormalizeOr(n[u] + n[v], Vec3{ 0, 0, 1 });
+				Vec3 side = NormalizeOr(Cross(pv - pu, normal), Vec3{ 0, 0, 1 }) * WIRE_HALF_WIDTH;
+
+				Vec3* out = &wirePositions[12 * e];
+				Vec3* outNormals = &wireNormals[12 * e];
+				for (int32 face = 0; face < 2; face++)
+				{
+					Vec3 lift = normal * (face == 0 ? WIRE_OFFSET : -WIRE_OFFSET);
+					Vec3 a = pu - side + lift;
+					Vec3 b = pu + side + lift;
+					Vec3 c = pv + side + lift;
+					Vec3 d = pv - side + lift;
+					Vec3 facing = face == 0 ? normal : -normal;
+					const Vec3 front[6] = { a, c, b, a, d, c };
+					const Vec3 back[6] = { a, b, c, a, c, d };
+					for (int32 k = 0; k < 6; k++)
+					{
+						out[6 * face + k] = face == 0 ? front[k] : back[k];
+						outNormals[6 * face + k] = facing;
+					}
+				}
+			}
+		}
+
+		void Build(Platform& platform, const IClothPhysics& physics, const MaterialVertexData& material)
+		{
+			WriteSolid(physics);
+			WriteWire(physics);
+			auto& mb = platform.graphics.meshes;
+
+			mb.Begin(to_fstring(meshName));
+			for (size_t i = 0; i + 2 < corners.size(); i += 3)
+			{
+				ObjectVertex v[3];
+				for (int32 k = 0; k < 3; k++)
+				{
+					v[k].position = positions[i + k];
+					v[k].normal = normals[i + k];
+					v[k].uv = uvs[i + k];
+					v[k].material = material;
+				}
+				mb.AddTriangle(v[0], v[1], v[2]);
+			}
+			mb.End(true, false);
+			mb.SetShadowCasting(to_fstring(meshName), true);
+			AABB bounds;
+			hasMesh = mb.TryGetByName(meshName, meshId, bounds);
+
+			auto wireMaterial = MaterialVertexData::Untextured(WIRE_COLOUR, 0.0f);
+			mb.Begin(to_fstring(wireName));
+			for (size_t i = 0; i + 2 < wirePositions.size(); i += 3)
+			{
+				ObjectVertex v[3];
+				for (int32 k = 0; k < 3; k++)
+				{
+					v[k].position = wirePositions[i + k];
+					v[k].normal = wireNormals[i + k];
+					v[k].uv = Vec2{ 0, 0 };
+					v[k].material = wireMaterial;
+				}
+				mb.AddTriangle(v[0], v[1], v[2]);
+			}
+			mb.End(true, false);
+			mb.SetShadowCasting(to_fstring(wireName), false);
+			hasWire = mb.TryGetByName(wireName, wireId, bounds);
+		}
+
+		// Only the mesh that shows is rewritten
+		void Update(Platform& platform, const IClothPhysics& physics, bool isWireframe)
+		{
+			auto& meshes = platform.graphics.renderer.Meshes();
+			if (isWireframe)
+			{
+				if (!hasWire) return;
+				WriteWire(physics);
+				meshes.UpdateDynamicPositionsAndNormals(wireId, wirePositions.data(), wireNormals.data(), (uint32)wirePositions.size());
+			}
+			else
+			{
+				if (!hasMesh) return;
+				WriteSolid(physics);
+				meshes.UpdateDynamicPositionsAndNormals(meshId, positions.data(), normals.data(), (uint32)positions.size());
+			}
+		}
+
+		int32 DrawnTriangles(bool isWireframe) const
+		{
+			return isWireframe ? (int32)(wirePositions.size() / 3) : (int32)(corners.size() / 3);
+		}
+	};
+
 	class ClothStage final : public IClothStage
 	{
 		Platform& platform;
 		StageLighting lighting;
+		DollSettings doll;
 		Degrees fov{ 45.0f };
 		bool isActive = false;
 
 		ROID floorId;
 		ROID gallowsId;
-		ROID clothId;
-		ID_SYS_MESH clothMeshId;
-		bool hasClothMesh = false;
 
-		// The material of the cloth, loaded into the material array once
+		// The material of the cloths, loaded into the material array once
 		bool isMaterialTried = false;
 		bool isTextured = false;
 		MaterialVertexData clothMaterial = MaterialVertexData::Untextured(CANVAS_COLOUR, 0.05f);
+		MaterialVertexData shirtMaterial = MaterialVertexData::Untextured(SHIRT_FLAT_COLOUR, 0.05f);
 		HString materialText;
 
-		// The physics
-		std::vector<PhysicsParticle> particles;
-		std::vector<ParticleLink> structural;
-		std::vector<ParticleLink> shear;
-		std::vector<ParticleLink> bend;
-		std::vector<ParticleTriangle> triangles;
-		std::vector<Vec3> winds;
-		std::vector<Vec3> normals;
+		// The physics, rococo.tailor's
+		AutoFree<IClothPhysicsSupervisor> flag;
+		AutoFree<IClothPhysicsSupervisor> shirt;
+		AutoFree<ITailorSupervisor> tailor;
+		ClothDrawing flagDrawing;
+		ClothDrawing shirtDrawing;
 		ParticleCapsule capsules[3];
 		int32 capsuleCount = 0;
-		AerodynamicSettings air;
 		GustingWind wind;
 		bool isWindOn = true;
 		float bendStiffness = 0.35f;
 		float damping = 0.3f;
-		float simTime = 0;
-		float sinceReset = 0;
-		float accumulator = 0;
 		int32 substepsThisFrame = 0;
 		float simulationMs = 0;
 		float meshMs = 0;
+		float shirtSimulationMs = 0;
+		float shirtMeshMs = 0;
+		bool isWireframe = false;
 
-		// The vertices of the cloth's mesh, front faces then back faces, three corners a triangle
-		std::vector<Vec3> meshPositions;
-		std::vector<Vec3> meshNormals;
+		// The doll and her shirt
+		bool isDollShown = false;
+		bool isShirtOn = false;
+		bool hasDoll = false;
+		bool hasShirt = false;
+		ROID dollBodyId;
+		ROID dollFollowerIds[MAX_DOLL_FOLLOWERS];
+		int32 dollFollowerCount = 0;
+		DollTailoring dollBody;
+		TailorMeasurements measurements;
+		bool hasMeasurements = false;
+		ParticleCapsule garmentColliders[MAX_GARMENT_COLLIDERS];
+		int32 garmentColliderCount = 0;
+		HString dollText;
+		HString shirtText;
 
 		// The orbit camera
 		Degrees viewYaw{ 25.0f };
 		Degrees viewPitch{ 12.0f };
 		float viewZoom = 1.0f;
 		Vec3 cameraEye{ 0, 0, 0 };
+		Vec3 cameraTarget = CAMERA_TARGET;
 	public:
 		ClothStage(Platform& _platform) : platform(_platform)
 		{
 			wind.speed = 3.0f;
 			wind.yaw = (0_degrees).ToRadians();
 			wind.gustiness = 0.5f;
+			flag = CreateClothPhysics();
+			shirt = CreateClothPhysics();
+			tailor = CreateTailor();
+			flagDrawing.meshName = CLOTH_MESH;
+			flagDrawing.wireName = CLOTH_WIRE_MESH;
+			shirtDrawing.meshName = SHIRT_MESH;
+			shirtDrawing.wireName = SHIRT_WIRE_MESH;
+			ApplySettings();
 		}
 
 		void Free() override
@@ -158,6 +422,7 @@ namespace
 		{
 			lighting = config.lighting;
 			fov = config.stage.cameraFov;
+			doll = config.doll;
 			if (isActive) SetLights();
 		}
 
@@ -182,11 +447,24 @@ namespace
 			id = ROID();
 		}
 
+		void DestroyDoll()
+		{
+			Deprecate(dollBodyId);
+			for (int32 i = 0; i < dollFollowerCount; i++) Deprecate(dollFollowerIds[i]);
+			dollFollowerCount = 0;
+			hasDoll = false;
+		}
+
 		void DestroyEntities()
 		{
 			Deprecate(floorId);
 			Deprecate(gallowsId);
-			Deprecate(clothId);
+			Deprecate(flagDrawing.solidId);
+			Deprecate(flagDrawing.wireBodyId);
+			Deprecate(shirtDrawing.solidId);
+			Deprecate(shirtDrawing.wireBodyId);
+			DestroyDoll();
+			hasShirt = false;
 		}
 
 		// ---- The material ----
@@ -213,6 +491,7 @@ namespace
 					clothMaterial.txColourId = materials.GetMaterialColourTextureIndex(id);
 					clothMaterial.txNormalId = materials.GetMaterialNormalTextureIndex(id);
 					clothMaterial.gloss = 0.05f;
+					shirtMaterial = clothMaterial;
 					isTextured = true;
 					materialText = CLOTH_MATERIAL_FILE;
 				}
@@ -325,82 +604,34 @@ namespace
 			capsules[capsuleCount++] = ParticleCapsule{ braceLow, braceHigh, BRACE_RADIUS };
 		}
 
-		// The two faces of each triangle of the cloth, front then back. Rococo winds a triangle so that Cross(b - a, c - a) points against its normal. A grid triangle (a, b, c) has the
-		// normal Cross(b - a, c - a), so its front is (a, c, b) with that normal, and its back (a, b, c) with the opposite
-		void WriteClothVertices()
-		{
-			int32 nTriangles = (int32)triangles.size();
-			for (int32 t = 0; t < nTriangles; t++)
-			{
-				auto& tri = triangles[t];
-				const int32 front[3] = { tri.a, tri.c, tri.b };
-				const int32 back[3] = { tri.a, tri.b, tri.c };
-				for (int32 k = 0; k < 3; k++)
-				{
-					Vec3 n = normals[front[k]];
-					meshPositions[3 * t + k] = particles[front[k]].position + n * FACE_OFFSET;
-					meshNormals[3 * t + k] = n;
-
-					Vec3 nb = normals[back[k]];
-					meshPositions[3 * (nTriangles + t) + k] = particles[back[k]].position - nb * FACE_OFFSET;
-					meshNormals[3 * (nTriangles + t) + k] = -nb;
-				}
-			}
-		}
-
-		Vec2 ClothUV(int32 index) const
-		{
-			int32 column = index % COLUMNS;
-			int32 row = index / COLUMNS;
-			return Vec2{ column / (float)(COLUMNS - 1), row / (float)(ROWS - 1) };
-		}
-
-		void BuildClothMesh()
-		{
-			GetParticleTriangleNormals(particles.data(), PARTICLES, triangles.data(), (int32)triangles.size(), normals.data(), Vec3{ 1, 0, 0 });
-			WriteClothVertices();
-
-			auto& mb = platform.graphics.meshes;
-			mb.Begin(to_fstring(CLOTH_MESH));
-			int32 nTriangles = (int32)triangles.size();
-			for (int32 side = 0; side < 2; side++)
-			{
-				for (int32 t = 0; t < nTriangles; t++)
-				{
-					auto& tri = triangles[t];
-					const int32 front[3] = { tri.a, tri.c, tri.b };
-					const int32 back[3] = { tri.a, tri.b, tri.c };
-					const int32* corners = side == 0 ? front : back;
-					ObjectVertex v[3];
-					for (int32 k = 0; k < 3; k++)
-					{
-						int32 slot = 3 * (side * nTriangles + t) + k;
-						v[k].position = meshPositions[slot];
-						v[k].normal = meshNormals[slot];
-						v[k].uv = ClothUV(corners[k]);
-						v[k].material = clothMaterial;
-					}
-					mb.AddTriangle(v[0], v[1], v[2]);
-				}
-			}
-			mb.End(true, false);
-			mb.SetShadowCasting(to_fstring(CLOTH_MESH), true);
-
-			AABB bounds;
-			hasClothMesh = mb.TryGetByName(CLOTH_MESH, clothMeshId, bounds);
-		}
-
 		// ---- The physics ----
+
+		void ApplySettings()
+		{
+			ClothPhysicsSettings s;
+			s.particleRadius = PARTICLE_RADIUS;
+			s.bendStiffness = bendStiffness;
+			s.damping = damping;
+			flag->SetSettings(s);
+
+			ClothPhysicsSettings t = s;
+			t.particleRadius = SHIRT_PARTICLE_RADIUS;
+			t.arealDensity = 0.15f; // A cotton jersey
+			shirt->SetSettings(t);
+
+			flag->SetWind(wind, isWindOn);
+			shirt->SetWind(wind, isWindOn);
+		}
 
 		// Lays the cloth over the beam and down its +x side, at rest: the anchored row a little over to -x on the top of the beam, round the beam to its +x side, then straight down
 		void HangCloth()
 		{
-			particles.resize(PARTICLES);
+			std::vector<Vec3> positions(PARTICLES);
+			std::vector<char> pinned(PARTICLES, 0);
 			float spacing = CLOTH_SIZE / (float)(COLUMNS - 1);
 			float reach = BEAM_RADIUS + PARTICLE_RADIUS;
 			Radians anchor = Degrees{ ANCHOR_DEGREES }.ToRadians();
 			float arc = anchor.radians * reach;
-			float mass = AREAL_DENSITY * CLOTH_SIZE * CLOTH_SIZE / (float)PARTICLES;
 
 			for (int32 row = 0; row < ROWS; row++)
 			{
@@ -418,103 +649,193 @@ namespace
 
 				for (int32 column = 0; column < COLUMNS; column++)
 				{
-					auto& p = particles[row * COLUMNS + column];
-					p.position = Vec3{ at.x, CLOTH_Y0 + column * spacing, at.z };
-					p.previous = p.position;
-					p.radius = PARTICLE_RADIUS;
-					p.floorPush = 0;
-					p.inverseMass = row == 0 ? 0.0f : 1.0f / mass; // The anchored edge
+					positions[row * COLUMNS + column] = Vec3{ at.x, CLOTH_Y0 + column * spacing, at.z };
+					pinned[row * COLUMNS + column] = row == 0 ? 1 : 0; // The anchored edge
 				}
 			}
 
-			structural.resize(GetParticleGridLinkCount(COLUMNS, ROWS, EParticleGridLinks::Structural));
-			shear.resize(GetParticleGridLinkCount(COLUMNS, ROWS, EParticleGridLinks::Shear));
-			bend.resize(GetParticleGridLinkCount(COLUMNS, ROWS, EParticleGridLinks::Bend));
-			structural.resize(MakeParticleGridLinks(particles.data(), COLUMNS, ROWS, EParticleGridLinks::Structural, structural.data(), (int32)structural.size()));
-			shear.resize(MakeParticleGridLinks(particles.data(), COLUMNS, ROWS, EParticleGridLinks::Shear, shear.data(), (int32)shear.size()));
-			bend.resize(MakeParticleGridLinks(particles.data(), COLUMNS, ROWS, EParticleGridLinks::Bend, bend.data(), (int32)bend.size()));
-
-			triangles.resize(2 * (COLUMNS - 1) * (ROWS - 1));
-			triangles.resize(MakeParticleGridTriangles(COLUMNS, ROWS, triangles.data(), (int32)triangles.size()));
-
-			winds.resize(PARTICLES);
-			normals.resize(PARTICLES);
-			meshPositions.resize(6 * triangles.size());
-			meshNormals.resize(6 * triangles.size());
-
-			sinceReset = 0;
-			accumulator = 0;
+			flag->LoadGrid(positions.data(), reinterpret_cast<const bool*>(pinned.data()), COLUMNS, ROWS);
+			flag->SetColliders(capsules, capsuleCount);
 		}
 
-		void Substep(float h)
+		void BuildFlagMesh()
 		{
-			simTime += h;
-			sinceReset += h;
-
-			PhysicsParticle* p = particles.data();
-			IntegrateParticles(p, PARTICLES, Vec3{ 0, 0, -9.81f }, h);
-
-			if (isWindOn && wind.speed > 0)
+			flagDrawing.Prepare(*flag, [this](int32 t, int32 corner)
 			{
-				float ramp = clamp(sinceReset / WIND_RAMP_SECONDS, 0.0f, 1.0f);
-				ramp = ramp * ramp * (3.0f - 2.0f * ramp);
-				for (int32 i = 0; i < PARTICLES; i++)
-				{
-					winds[i] = GetGustingWindVelocity(wind, p[i].position, simTime) * ramp;
-				}
-			}
-			else
-			{
-				for (auto& w : winds) w = Vec3{ 0, 0, 0 };
-			}
-			// Still air drags the cloth too, so it is applied with or without the wind
-			ApplyParticleTriangleWind(p, PARTICLES, triangles.data(), (int32)triangles.size(), winds.data(), air, h);
-
-			for (int32 pass = 0; pass < STRUCTURAL_PASSES; pass++)
-			{
-				SolveParticleLinks(p, PARTICLES, structural.data(), (int32)structural.size());
-				SolveParticleLinks(p, PARTICLES, shear.data(), (int32)shear.size());
-			}
-			SolveParticleLinksSoft(p, PARTICLES, bend.data(), (int32)bend.size(), bendStiffness);
-			SolveParticleCapsules(p, PARTICLES, capsules, capsuleCount, CONTACT_FRICTION);
-			SolveParticleFloor(p, PARTICLES, 0.0f);
-
-			DampParticleMotion(p, PARTICLES, 0.0f, damping, h);
-			ClampParticleSpeeds(p, PARTICLES, MAX_PARTICLE_SPEED, h);
+				auto& tri = flag->Triangles()[t];
+				int32 index = corner == 0 ? tri.a : corner == 1 ? tri.b : tri.c;
+				int32 column = index % COLUMNS;
+				int32 row = index / COLUMNS;
+				return Vec2{ column / (float)(COLUMNS - 1), row / (float)(ROWS - 1) };
+			});
+			flag->UpdateNormals();
+			flagDrawing.Build(platform, *flag, clothMaterial);
 		}
 
-		void Simulate(float dt)
+		// ---- The doll ----
+
+		// Her bodies in her bind pose, and her body capsules in the world, from the (BodyCapsule ...) of the doll file. The bones are the file's: the C++ knows none
+		void CreateDoll()
 		{
-			substepsThisFrame = 0;
-			accumulator = min(accumulator + dt, MAX_STEPS_PER_FRAME * STEP_SECONDS);
-			float h = STEP_SECONDS / (float)SUBSTEPS_PER_STEP;
-			while (accumulator >= STEP_SECONDS)
+			DestroyDoll();
+			hasMeasurements = false;
+			if (doll.path.length() == 0)
 			{
-				accumulator -= STEP_SECONDS;
-				for (int32 s = 0; s < SUBSTEPS_PER_STEP; s++)
-				{
-					Substep(h);
-					substepsThisFrame++;
-				}
+				dollText = "no doll in the config";
+				return;
 			}
 
-			// A cloth that has blown up is hung again rather than drawn as NaNs
-			for (auto& q : particles)
+			auto& dolls = platform.world.dollHouse;
+			try
 			{
-				if (!isfinite(q.position.x) || !isfinite(q.position.y) || !isfinite(q.position.z))
+				IdDollModel modelId = dolls.LoadDoll(to_fstring(doll.path));
+				Matrix4x4 model = Maths::GetHeadingMatrix(doll.modelForward, Degrees{ 0 }, DOLL_POSITION);
+
+				HString meshName;
 				{
-					HangCloth();
-					break;
+					HStringPopulator populator(meshName);
+					dolls.AppendDollSkinnedMeshName(populator, modelId, to_fstring(doll.body), 0);
 				}
+				dollBodyId = CreateBody(meshName);
+				auto bodyComponent = API::ForIBodyComponent::Get(dollBodyId);
+				if (bodyComponent) bodyComponent->SetModelMatrix(model);
+				dolls.BindSkinnedBody(dollBodyId, modelId, to_fstring(doll.body));
+
+				auto skeleton = API::ForISkeletonComponent::Get(dollBodyId);
+				auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
+				auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+				if (!subModel || !pose) Throw(0, "The body %s has no skeleton", doll.body.c_str());
+				skeleton->MarkPaletteStale();
+
+				for (int32 i = 0; i < doll.followerCount && i < MAX_DOLL_FOLLOWERS; i++)
+				{
+					auto subModelName = to_fstring(doll.followers[i]);
+					meshName = "";
+					{
+						HStringPopulator populator(meshName);
+						dolls.AppendDollSkinnedMeshName(populator, modelId, subModelName, 0);
+					}
+					ROID id = CreateBody(meshName);
+					auto follower = API::ForIBodyComponent::Get(id);
+					if (follower) follower->SetModelMatrix(model);
+					dolls.BindSkinnedBody(id, modelId, subModelName);
+					auto followerSkeleton = API::ForISkeletonComponent::Get(id);
+					if (followerSkeleton) followerSkeleton->MarkPaletteStale();
+					dollFollowerIds[dollFollowerCount++] = id;
+				}
+
+				hasDoll = true;
+
+				// Her capsules, from the bones of her bind pose
+				auto bones = subModel->GetBoneArray();
+				auto& rig = doll.weaponRig;
+				dollBody.capsules.clear();
+				for (int32 i = 0; i < rig.capsuleCount && i < MAX_BODY_CAPSULES; i++)
+				{
+					auto& c = rig.capsules[i];
+					int32 from = FindBone(bones, c.from.c_str());
+					int32 to = FindBone(bones, c.to.c_str());
+					if (from < 0 || to < 0) Throw(0, "(BodyCapsule (Name %s) ...): her skeleton has no bone %s", c.name.c_str(), from < 0 ? c.from.c_str() : c.to.c_str());
+
+					Vec3 fromOffset{ 0, 0, 0 };
+					Vec3 toOffset{ 0, 0, 0 };
+					TransformDirection(model, c.fromOffset, fromOffset);
+					TransformDirection(model, c.toOffset, toOffset);
+
+					TailorCapsule capsule;
+					capsule.a = (model * pose->GetBindWorld(from)).GetPosition() + fromOffset;
+					capsule.b = (model * pose->GetBindWorld(to)).GetPosition() + toOffset;
+					capsule.radius = c.radius;
+					capsule.part = ToTailorPart(c.part);
+					dollBody.capsules.push_back(capsule);
+				}
+
+				Vec3 forward{ 1, 0, 0 };
+				TransformDirection(model, doll.modelForward, forward);
+				dollBody.forward = NormalizeOr(forward, Vec3{ 1, 0, 0 });
+				dollBody.up = Vec3{ 0, 0, 1 };
+
+				hasMeasurements = tailor->TryMeasure(dollBody, measurements);
+				garmentColliderCount = hasMeasurements ? tailor->GetGarmentColliders(dollBody, measurements, garmentColliders, MAX_GARMENT_COLLIDERS) : 0;
+
+				char text[256];
+				SafeFormat(text, "%s, %d body capsules%s", doll.path.c_str(), (int32)dollBody.capsules.size(), hasMeasurements ? "" : " (no Torso capsule: no shirt)");
+				dollText = text;
+			}
+			catch (IException& ex)
+			{
+				char text[512];
+				SafeFormat(text, "doll: %s", ex.Message());
+				dollText = text;
+				DestroyDoll();
 			}
 		}
 
-		void UpdateClothMesh()
+		// Drafts the shirt to her measurements, cuts and sews it on MPlat's cloth tesselator and takes it into the physics, placed round her
+		void CreateShirt()
 		{
-			if (!hasClothMesh) return;
-			GetParticleTriangleNormals(particles.data(), PARTICLES, triangles.data(), (int32)triangles.size(), normals.data(), Vec3{ 1, 0, 0 });
-			WriteClothVertices();
-			platform.graphics.renderer.Meshes().UpdateDynamicPositionsAndNormals(clothMeshId, meshPositions.data(), meshNormals.data(), (uint32)meshPositions.size());
+			hasShirt = false;
+			Deprecate(shirtDrawing.solidId);
+			Deprecate(shirtDrawing.wireBodyId);
+			if (!hasDoll || !hasMeasurements)
+			{
+				shirtText = hasDoll ? "her doll file has no Torso capsule to measure" : "no doll";
+				return;
+			}
+
+			try
+			{
+				auto& tess = platform.tesselators.cloth;
+				ShirtStyle style;
+				tailor->DraftShirt(measurements, style, tess);
+
+				// The UVs of each corner are the pattern coordinates of its panel, a texture repeat every SHIRT_UV_METRES
+				std::vector<Vec2> cornerUVs;
+				int32 nTriangles = tess.TriangleCount();
+				cornerUVs.resize(3 * (size_t)nTriangles);
+				auto* vt = tess.VertexTriangles();
+				auto* vertices = tess.Vertices();
+				for (int32 t = 0; t < nTriangles; t++)
+				{
+					const int32 corner[3] = { vt[t].a, vt[t].b, vt[t].c };
+					for (int32 k = 0; k < 3; k++)
+					{
+						cornerUVs[3 * t + k] = vertices[corner[k]].pattern * (1.0f / SHIRT_UV_METRES);
+					}
+				}
+
+				shirt->LoadFromTesselator(tess);
+				shirt->SetColliders(garmentColliders, garmentColliderCount);
+
+				// IClothPhysics drops triangles that a seam made degenerate, so the corners are matched to its triangles in order, skipping those
+				std::vector<int32> kept;
+				auto* pt = tess.ParticleTriangles();
+				for (int32 t = 0; t < nTriangles; t++)
+				{
+					if (pt[t].a == pt[t].b || pt[t].b == pt[t].c || pt[t].c == pt[t].a) continue;
+					kept.push_back(t);
+				}
+
+				shirtDrawing.Prepare(*shirt, [&cornerUVs, &kept](int32 t, int32 corner)
+				{
+					return cornerUVs[3 * (size_t)kept[t] + corner];
+				});
+				shirt->UpdateNormals();
+				shirtDrawing.Build(platform, *shirt, shirtMaterial);
+				shirtDrawing.solidId = CreateBody(SHIRT_MESH);
+				shirtDrawing.wireBodyId = CreateBody(SHIRT_WIRE_MESH);
+				hasShirt = true;
+
+				char text[256];
+				SafeFormat(text, "4 panels, %d particles, %d tris", shirt->ParticleCount(), shirt->TriangleCount());
+				shirtText = text;
+			}
+			catch (IException& ex)
+			{
+				char text[512];
+				SafeFormat(text, "shirt: %s", ex.Message());
+				shirtText = text;
+			}
 		}
 
 		// ---- The scene ----
@@ -525,16 +846,27 @@ namespace
 			sb.Clear();
 			if (floorId) sb.AddStatics(floorId);
 			if (gallowsId) sb.AddStatics(gallowsId);
-			if (clothId) sb.AddDynamicObject(clothId);
+			ROID flagBody = isWireframe ? flagDrawing.wireBodyId : flagDrawing.solidId;
+			if (flagBody) sb.AddDynamicObject(flagBody);
+			if (isDollShown && hasDoll)
+			{
+				if (dollBodyId) sb.AddDynamicObject(dollBodyId);
+				for (int32 i = 0; i < dollFollowerCount; i++) sb.AddDynamicObject(dollFollowerIds[i]);
+				if (isShirtOn && hasShirt)
+				{
+					ROID shirtBody = isWireframe ? shirtDrawing.wireBodyId : shirtDrawing.solidId;
+					if (shirtBody) sb.AddDynamicObject(shirtBody);
+				}
+			}
 		}
 
 		Vec3 PlaceLight(Degrees azimuthFromCamera, Degrees elevationAboveHorizon, float radius) const
 		{
-			Vec3 toEye = cameraEye - CAMERA_TARGET;
+			Vec3 toEye = cameraEye - cameraTarget;
 			Radians relative = azimuthFromCamera.ToRadians();
 			Radians azimuth{ atan2f(toEye.y, toEye.x) + relative.radians };
 			Radians elevation = elevationAboveHorizon.ToRadians();
-			return CAMERA_TARGET + Vec3{ radius * Cos(elevation) * Cos(azimuth), radius * Cos(elevation) * Sin(azimuth), radius * Sin(elevation) };
+			return cameraTarget + Vec3{ radius * Cos(elevation) * Cos(azimuth), radius * Cos(elevation) * Sin(azimuth), radius * Sin(elevation) };
 		}
 
 		void ApplyLighting()
@@ -573,7 +905,7 @@ namespace
 
 			LightSpec key;
 			key.position = PlaceLight(li.keyAzimuth, li.keyElevation, 5.0f);
-			key.direction = CAMERA_TARGET - key.position;
+			key.direction = cameraTarget - key.position;
 			key.fov = 60_degrees;
 			key.diffuse = RGBA(li.keyIntensity, li.keyIntensity * 0.93f, li.keyIntensity * 0.82f, 1.0f);
 			key.ambience = RGBA(0.45f, 0.5f, 0.6f, 0.5f);
@@ -595,7 +927,7 @@ namespace
 			{
 				SpotlightSpec spec;
 				spec.position = PlaceLight(azimuth, elevation, radius);
-				spec.direction = CAMERA_TARGET - spec.position;
+				spec.direction = cameraTarget - spec.position;
 				spec.colour = tint;
 				spec.intensity = intensity;
 				spec.range = 14.0f;
@@ -624,12 +956,14 @@ namespace
 		// Camera space: x right, y up, looking down -z. The camera's orientation is the rotation whose columns are those axes in world space
 		void UpdateCamera()
 		{
+			bool isDollInView = isDollShown && hasDoll;
+			cameraTarget = isDollInView ? CAMERA_TARGET_WITH_DOLL : CAMERA_TARGET;
 			Radians yaw = viewYaw.ToRadians();
 			Radians pitch = viewPitch.ToRadians();
-			float d = CAMERA_DISTANCE * viewZoom;
-			cameraEye = CAMERA_TARGET + Vec3{ d * Cos(pitch) * Cos(yaw), d * Cos(pitch) * Sin(yaw), d * Sin(pitch) };
+			float d = (isDollInView ? CAMERA_DISTANCE_WITH_DOLL : CAMERA_DISTANCE) * viewZoom;
+			cameraEye = cameraTarget + Vec3{ d * Cos(pitch) * Cos(yaw), d * Cos(pitch) * Sin(yaw), d * Sin(pitch) };
 
-			Vec3 forward = NormalizeOr(CAMERA_TARGET - cameraEye, Vec3{ 1, 0, 0 });
+			Vec3 forward = NormalizeOr(cameraTarget - cameraEye, Vec3{ 1, 0, 0 });
 			Vec3 right = NormalizeOr(Cross(forward, Vec3{ 0, 0, 1 }), Vec3{ 0, -1, 0 });
 			Vec3 up = Cross(right, forward);
 			Vec3 back = -forward;
@@ -659,11 +993,18 @@ namespace
 			BuildFloorMesh();
 			BuildGallowsMesh();
 			HangCloth();
-			BuildClothMesh();
+			BuildFlagMesh();
 
 			floorId = CreateBody(FLOOR_MESH);
 			gallowsId = CreateBody(GALLOWS_MESH);
-			clothId = CreateBody(CLOTH_MESH);
+			flagDrawing.solidId = CreateBody(CLOTH_MESH);
+			flagDrawing.wireBodyId = CreateBody(CLOTH_WIRE_MESH);
+
+			if (isDollShown)
+			{
+				CreateDoll();
+				if (isShirtOn) CreateShirt();
+			}
 
 			RebuildSceneList();
 			UpdateCamera();
@@ -687,12 +1028,27 @@ namespace
 			float frameDt = clamp((float)dt, 0.0f, 0.1f);
 
 			Time::ticks start = Time::TickCount();
-			Simulate(frameDt);
+			substepsThisFrame = flag->Advance(frameDt);
 			Time::ticks simulated = Time::TickCount();
-			UpdateClothMesh();
+			flag->UpdateNormals();
+			flagDrawing.Update(platform, *flag, isWireframe);
 			Time::ticks meshed = Time::TickCount();
 			simulationMs = (float)Time::ToMilliseconds(simulated - start);
 			meshMs = (float)Time::ToMilliseconds(meshed - simulated);
+
+			shirtSimulationMs = 0;
+			shirtMeshMs = 0;
+			if (isDollShown && isShirtOn && hasShirt)
+			{
+				Time::ticks shirtStart = Time::TickCount();
+				shirt->Advance(frameDt);
+				Time::ticks shirtSimulated = Time::TickCount();
+				shirt->UpdateNormals();
+				shirtDrawing.Update(platform, *shirt, isWireframe);
+				Time::ticks shirtMeshed = Time::TickCount();
+				shirtSimulationMs = (float)Time::ToMilliseconds(shirtSimulated - shirtStart);
+				shirtMeshMs = (float)Time::ToMilliseconds(shirtMeshed - shirtSimulated);
+			}
 
 			UpdateCamera();
 			UpdateLights();
@@ -700,39 +1056,90 @@ namespace
 
 		void ResetCloth() override
 		{
-			if (particles.empty()) return;
-			HangCloth();
-			UpdateClothMesh();
+			flag->Reset();
+			flag->UpdateNormals();
+			flagDrawing.Update(platform, *flag, isWireframe);
+			if (hasShirt)
+			{
+				shirt->Reset();
+				shirt->UpdateNormals();
+				shirtDrawing.Update(platform, *shirt, isWireframe);
+			}
 		}
 
 		void SetWindOn(bool isOn) override
 		{
 			isWindOn = isOn;
+			ApplySettings();
 		}
 
 		void SetWindSpeed(float metresPerSecond) override
 		{
 			wind.speed = clamp(metresPerSecond, 0.0f, 15.0f);
+			ApplySettings();
 		}
 
 		void SetWindYaw(Degrees yaw) override
 		{
 			wind.yaw = Degrees{ clamp(yaw.degrees, -180.0f, 180.0f) }.ToRadians();
+			ApplySettings();
 		}
 
 		void SetGustiness(float value) override
 		{
 			wind.gustiness = clamp(value, 0.0f, 1.0f);
+			ApplySettings();
 		}
 
 		void SetBendStiffness(float value) override
 		{
 			bendStiffness = clamp(value, 0.0f, 1.0f);
+			ApplySettings();
 		}
 
 		void SetDamping(float perSecond) override
 		{
 			damping = clamp(perSecond, 0.0f, 2.0f);
+			ApplySettings();
+		}
+
+		void SetDollShown(bool isShown) override
+		{
+			isDollShown = isShown;
+			if (!isActive) return;
+			if (isDollShown && !hasDoll)
+			{
+				CreateDoll();
+				if (isShirtOn) CreateShirt();
+			}
+			RebuildSceneList();
+			UpdateCamera();
+		}
+
+		void SetShirtOn(bool isOn) override
+		{
+			isShirtOn = isOn;
+			if (!isActive) return;
+			if (isShirtOn)
+			{
+				if (!isDollShown)
+				{
+					isDollShown = true;
+					if (!hasDoll) CreateDoll();
+				}
+				CreateShirt(); // Put on afresh each time, so it drapes again
+			}
+			RebuildSceneList();
+			UpdateCamera();
+		}
+
+		void SetWireframe(bool isOn) override
+		{
+			isWireframe = isOn;
+			if (!isActive) return;
+			flagDrawing.Update(platform, *flag, isWireframe);
+			if (hasShirt) shirtDrawing.Update(platform, *shirt, isWireframe);
+			RebuildSceneList();
 		}
 
 		void DragView(int32 dx, int32 dy) override
@@ -768,9 +1175,11 @@ namespace
 			t.isActive = isActive;
 			t.isTextured = isTextured;
 			t.material = materialText.length() > 0 ? materialText.c_str() : CLOTH_MATERIAL_FILE;
-			t.particles = (int32)particles.size();
-			t.links = (int32)(structural.size() + shear.size() + bend.size());
-			t.triangles = hasClothMesh ? 2 * (int32)triangles.size() : 0;
+			ClothPhysicsStats stats;
+			flag->GetStats(stats);
+			t.particles = stats.particles;
+			t.links = stats.links;
+			t.triangles = flagDrawing.hasMesh ? flagDrawing.DrawnTriangles(isWireframe) : 0;
 			t.substeps = substepsThisFrame;
 			t.windSpeed = wind.speed;
 			t.windYaw = Degrees(wind.yaw);
@@ -780,30 +1189,28 @@ namespace
 			t.isWindOn = isWindOn;
 			t.simulationMs = simulationMs;
 			t.meshMs = meshMs;
+			t.maxSpeed = stats.maxSpeed;
+			t.kineticEnergy = stats.kineticEnergy;
+			t.maxStretch = stats.maxStretch;
+			t.gustNow = stats.gustNow;
 
-			if (particles.empty()) return;
-
-			float h = STEP_SECONDS / (float)SUBSTEPS_PER_STEP;
-			t.maxSpeed = GetMaxParticleSpeed(particles.data(), (int32)particles.size(), h);
-			float mass = AREAL_DENSITY * CLOTH_SIZE * CLOTH_SIZE / (float)PARTICLES;
-			float energy = 0;
-			for (auto& p : particles)
+			t.isDollShown = isDollShown;
+			t.isShirtOn = isShirtOn;
+			t.isWireframe = isWireframe;
+			t.hasShirt = hasShirt && isDollShown && isShirtOn;
+			t.doll = dollText.length() > 0 ? dollText.c_str() : (isDollShown ? "-" : "hidden");
+			t.shirt = shirtText.length() > 0 ? shirtText.c_str() : "off";
+			if (t.hasShirt)
 			{
-				if (p.inverseMass <= 0) continue;
-				energy += 0.5f * mass * LengthSq(GetParticleVelocity(p, h));
+				ClothPhysicsStats shirtStats;
+				shirt->GetStats(shirtStats);
+				t.shirtParticles = shirtStats.particles;
+				t.shirtLinks = shirtStats.links;
+				t.shirtTriangles = shirtDrawing.DrawnTriangles(isWireframe);
+				t.shirtMaxStretch = shirtStats.maxStretch;
+				t.shirtSimulationMs = shirtSimulationMs;
+				t.shirtMeshMs = shirtMeshMs;
 			}
-			t.kineticEnergy = energy;
-
-			float stretch = 0;
-			for (auto& link : structural)
-			{
-				if (link.length <= 0) continue;
-				stretch = max(stretch, Length(particles[link.b].position - particles[link.a].position) / link.length - 1.0f);
-			}
-			t.maxStretch = stretch;
-
-			Vec3 middle = particles[PARTICLES / 2].position;
-			t.gustNow = isWindOn ? Length(GetGustingWindVelocity(wind, middle, simTime)) * clamp(sinceReset / WIND_RAMP_SECONDS, 0.0f, 1.0f) : 0.0f;
 		}
 	};
 }

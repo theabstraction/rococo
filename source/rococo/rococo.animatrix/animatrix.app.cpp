@@ -641,6 +641,9 @@ namespace
 		float smoothedRenderMs = 0;
 		float smoothedClothSimMs = 0;   // The Cloth mode's own: its physics,
 		float smoothedClothMeshMs = 0;  // and its normals and vertex update
+		float smoothedShirtSimMs = 0;   // The tailored shirt's physics,
+		float smoothedShirtMeshMs = 0;  // and its normals and vertex update
+		bool hasShirtPerformance = false;
 		bool hasPerformance = false;
 		bool hasClothPerformance = false;
 
@@ -663,10 +666,18 @@ namespace
 				smoothedClothSimMs = GetExponentialAverage(smoothedClothSimMs, ct.simulationMs, dt, PERFORMANCE_TIME_CONSTANT, isFirstCloth);
 				smoothedClothMeshMs = GetExponentialAverage(smoothedClothMeshMs, ct.meshMs, dt, PERFORMANCE_TIME_CONSTANT, isFirstCloth);
 				hasClothPerformance = true;
+				bool isFirstShirt = !hasShirtPerformance;
+				hasShirtPerformance = ct.hasShirt;
+				if (ct.hasShirt)
+				{
+					smoothedShirtSimMs = GetExponentialAverage(smoothedShirtSimMs, ct.shirtSimulationMs, dt, PERFORMANCE_TIME_CONSTANT, isFirstShirt);
+					smoothedShirtMeshMs = GetExponentialAverage(smoothedShirtMeshMs, ct.shirtMeshMs, dt, PERFORMANCE_TIME_CONSTANT, isFirstShirt);
+				}
 			}
 			else
 			{
 				hasClothPerformance = false;
+				hasShirtPerformance = false;
 			}
 			hasPerformance = true;
 		}
@@ -687,7 +698,7 @@ namespace
 				if (panelRect.right > panelRect.left && panelRect.left > 0) right = min(right, panelRect.left);
 			}
 
-			char lines[6][48];
+			char lines[8][48];
 			SafeFormat(lines[0], "%.0f fps", smoothedFrameMs > 0 ? 1000.0f / smoothedFrameMs : 0.0f);
 			SafeFormat(lines[1], "frame %.2f ms", smoothedFrameMs);
 			SafeFormat(lines[2], "solve %.2f ms", smoothedSolveMs);
@@ -699,6 +710,11 @@ namespace
 			{
 				SafeFormat(lines[lineCount++], "cloth sim %.2f ms", smoothedClothSimMs);
 				SafeFormat(lines[lineCount++], "cloth mesh %.2f ms", smoothedClothMeshMs);
+				if (hasShirtPerformance)
+				{
+					SafeFormat(lines[lineCount++], "shirt sim %.2f ms", smoothedShirtSimMs);
+					SafeFormat(lines[lineCount++], "shirt mesh %.2f ms", smoothedShirtMeshMs);
+				}
 			}
 
 			// Light text with a dark shadow, legible over the sky and the floor alike
@@ -961,6 +977,27 @@ namespace
 					ClothTelemetry ct{};
 					clothStage->GetTelemetry(ct);
 					clothStage->SetWindOn(!ct.isWindOn);
+				}
+				break;
+			case EAnimatrixAction::ToggleClothDoll:
+				{
+					ClothTelemetry ct{};
+					clothStage->GetTelemetry(ct);
+					clothStage->SetDollShown(!ct.isDollShown);
+				}
+				break;
+			case EAnimatrixAction::ToggleClothShirt:
+				{
+					ClothTelemetry ct{};
+					clothStage->GetTelemetry(ct);
+					clothStage->SetShirtOn(!ct.isShirtOn);
+				}
+				break;
+			case EAnimatrixAction::ToggleClothWireframe:
+				{
+					ClothTelemetry ct{};
+					clothStage->GetTelemetry(ct);
+					clothStage->SetWireframe(!ct.isWireframe);
 				}
 				break;
 			case EAnimatrixAction::WeaponNext: weaponStage->CycleWeapon(1); break;

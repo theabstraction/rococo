@@ -23,6 +23,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.scene.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.softbox.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.sprite_builder.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.tess.cloth.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.tess.rim.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.text.tesselator.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.gr.uielement.host.cpp" />

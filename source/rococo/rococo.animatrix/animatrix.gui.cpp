@@ -248,6 +248,9 @@ namespace
 		case EAnimatrixAction::WeaponCameraFree:
 		case EAnimatrixAction::ModeCloth:
 		case EAnimatrixAction::ToggleClothWind:
+		case EAnimatrixAction::ToggleClothDoll:
+		case EAnimatrixAction::ToggleClothShirt:
+		case EAnimatrixAction::ToggleClothWireframe:
 			return true;
 		default:
 			return false;
@@ -388,7 +391,7 @@ namespace
 		WeaponTelemetry weaponShown = {};
 
 		// The Cloth page, and what the cloth stage last showed
-		enum { CLOTH_LINES = 7 };
+		enum { CLOTH_LINES = 9 };
 		IGRWidgetText* clothTexts[CLOTH_LINES] = { nullptr };
 		HString clothLines[CLOTH_LINES];
 		ClothTelemetry clothShown = {};
@@ -942,7 +945,7 @@ namespace
 		void BuildClothPage()
 		{
 			BeginPage(EPanelTab::Cloth);
-			AddHeader("Cloth: a square of wool in the wind");
+			AddHeader("Cloth: wool in the wind, and a tailored shirt");
 			AddSlider("Wind speed", EAnimatrixSetting::WindSpeed, 0.0, 15.0, 0.1, 1.0, "%.1f m/s");
 			AddSlider("Wind direction", EAnimatrixSetting::WindYaw, -180.0, 180.0, 1.0, 1.0, "%.0f deg");
 			AddSlider("Gustiness", EAnimatrixSetting::Gustiness, 0.0, 1.0, 0.05, 1.0, "%.2f");
@@ -953,13 +956,16 @@ namespace
 			AddSlider("Damping", EAnimatrixSetting::ClothDamping, 0.0, 2.0, 0.05, 1.0, "%.2f /s");
 			AddButtonRow("Cloth", ERowKind::Choice, { ButtonSpec{ "Reset cloth", EAnimatrixAction::ClothReset }, ButtonSpec{ "Reset view", EAnimatrixAction::ClothViewReset } });
 
+			AddHeader("Tailoring");
+			AddButtonRow("Show", ERowKind::Toggle, { ButtonSpec{ "Doll", EAnimatrixAction::ToggleClothDoll }, ButtonSpec{ "Shirt", EAnimatrixAction::ToggleClothShirt }, ButtonSpec{ "Wireframe", EAnimatrixAction::ToggleClothWireframe } });
+
 			AddHeader("Physics");
-			cstr names[CLOTH_LINES] = { "Material", "Grid", "Wind now", "Motion", "Stretch", "CPU", "Keys" };
+			cstr names[CLOTH_LINES] = { "Material", "Grid", "Wind now", "Motion", "Stretch", "CPU", "Doll", "Shirt", "Keys" };
 			for (int32 i = 0; i < CLOTH_LINES; i++)
 			{
 				clothTexts[i] = &AddReadOnly(names[i]);
 			}
-			clothTexts[6]->SetText("Space resets the cloth, R resets the view, drag turns, wheel zooms");
+			clothTexts[8]->SetText("Space resets the cloths, R resets the view, drag turns, wheel zooms");
 			EndPage();
 		}
 
@@ -973,10 +979,19 @@ namespace
 			SafeFormat(lines[3], "fastest %.2f m/s, %.3f J", info.maxSpeed, info.kineticEnergy);
 			SafeFormat(lines[4], "%.1f%% at most", 100.0f * info.maxStretch);
 			SafeFormat(lines[5], "sim %.2f ms (%d substeps), mesh %.2f ms", info.simulationMs, info.substeps, info.meshMs);
-			lines[6][0] = 0;
+			SafeFormat(lines[6], "%s", info.isDollShown ? (info.doll && *info.doll ? info.doll : "-") : "hidden");
+			if (info.hasShirt)
+			{
+				SafeFormat(lines[7], "%s, %d links, stretch %.1f%%, sim %.2f ms, mesh %.2f ms", info.shirt, info.shirtLinks, 100.0f * info.shirtMaxStretch, info.shirtSimulationMs, info.shirtMeshMs);
+			}
+			else
+			{
+				SafeFormat(lines[7], "%s", info.isShirtOn && info.shirt && *info.shirt ? info.shirt : "off");
+			}
+			lines[8][0] = 0;
 			for (int32 i = 0; i < CLOTH_LINES; i++)
 			{
-				if (i == 6) continue; // The keys, set once
+				if (i == 8) continue; // The keys, set once
 				SetIfChanged(clothTexts[i], clothLines[i], lines[i]);
 			}
 		}
@@ -1423,6 +1438,18 @@ namespace
 				else if (buttonActions[i] == EAnimatrixAction::ToggleClothWind)
 				{
 					buttons[i]->SetPressedNoCallback(clothShown.isWindOn);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ToggleClothDoll)
+				{
+					buttons[i]->SetPressedNoCallback(clothShown.isDollShown);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ToggleClothShirt)
+				{
+					buttons[i]->SetPressedNoCallback(clothShown.isShirtOn);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ToggleClothWireframe)
+				{
+					buttons[i]->SetPressedNoCallback(clothShown.isWireframe);
 				}
 				else if (buttonActions[i] == EAnimatrixAction::ToggleWeaponVolumes)
 				{
