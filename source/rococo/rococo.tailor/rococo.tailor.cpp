@@ -19,7 +19,6 @@ namespace
 	constexpr float PI = 3.14159265f;
 	constexpr int32 SIDE_POINTS = 9; // Of the polyline of each side seam of a bodice, from the hem to the underarm
 	constexpr int32 ARMHOLE_POINTS = 7; // Of the polyline of each armhole of a bodice, from the underarm to the shoulder's outer end
-	constexpr int32 SHOULDER_POINTS = 5; // Of the polyline of each shoulder seam of a bodice, from the shoulder's outer end to the neckline
 
 	float HeightOf(const TailorMeasurements& m, cr_vec3 p)
 	{
@@ -48,6 +47,8 @@ namespace
 		float foldBase = 0;     // The height where the fold over the shoulders starts
 		float straightLength = 0; // Of the pattern, from the hem to the fold
 		float quarter = 0;      // Of the perimeter of the ellipse, the half width of a bodice in the pattern
+		float neckHalfWidth = 0; // Of the neckline, in the pattern: the shoulders are outside it
+		float shoulderClearance = 0; // Metres the shoulders, over the fold, are placed out from the body, fading to 0 at the fold base and at the neckline
 
 		// The sleeves, left then right
 		Vec3 capCentre[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };
@@ -134,7 +135,20 @@ namespace
 				h = foldBase + b * sinf(phi);
 				fold = cosf(phi);
 			}
-			return m.torsoAxis + m.up * h + m.left * (a * sinf(theta)) + m.forward * (b * cosf(theta) * fold);
+			Vec3 placed = m.torsoAxis + m.up * h + m.left * (a * sinf(theta)) + m.forward * (b * cosf(theta) * fold);
+
+			// Over the shoulders the fold is a quarter ellipse, and the chords of its triangles cut inside it, which showed as pinpricks of skin on the shoulder
+			// slope. The shoulders are placed a little out along the fold's normal, fading to 0 at the fold base and towards the neckline, so the neckline stays put
+			if (shoulderClearance > 0 && p.y > straightLength && b > 0)
+			{
+				float phi = min((p.y - straightLength) / b, 0.5f * PI);
+				float across = clamp((fabsf(p.x) - neckHalfWidth) / max(0.25f * (quarter - neckHalfWidth), 0.001f), 0.0f, 1.0f);
+				across = across * across * (3.0f - 2.0f * across);
+				float weight = sinf(phi) * across;
+				Vec3 normal = m.up * sinf(phi) + (m.left * sinf(theta) + m.forward * (cosf(theta) * fold));
+				placed = placed + NormalizeOr(normal, m.up) * (shoulderClearance * weight);
+			}
+			return placed;
 		}
 
 		Vec3 PlaceSleeve(int32 i, Vec2 p) const
@@ -178,7 +192,7 @@ namespace
 
 		// A bodice, front or back: the hem, the side, the armhole, the shoulder, the neckline, the other shoulder, armhole and side, anticlockwise seen from outside.
 		// The sides curve in to the waist, the shoulders slope down from the neckline to the armholes, and the neckline is a rounded crew that meets the shoulders smoothly
-		ID_CLOTH_PANEL AddBodice(IClothTesselator& tess, cstr name, float neckDepth, float neckHalfWidth, const Vec2* side, int32 sideCount, const Vec2* armhole, int32 armholeCount, const Vec2* shoulder, int32 shoulderCount, const int32 segments[5])
+		ID_CLOTH_PANEL AddBodice(IClothTesselator& tess, cstr name, float neckDepth, float neckHalfWidth, const Vec2* side, int32 sideCount, const Vec2* armhole, int32 armholeCount, const int32 segments[5])
 		{
 			float top = wrap.PatternHeight();
 			ID_CLOTH_PANEL id = tess.BeginPanel(name);
@@ -187,7 +201,7 @@ namespace
 			tess.AddEdge(side, sideCount, segments[1]);
 			tess.AddEdge(armhole, armholeCount - 1, segments[2]); // From the underarm up, bowing into the bodice if it must be longer than the straight line
 			Vec2 armholeTop = armhole[armholeCount - 1]; // The armhole's points run from the underarm to the shoulder's outer end, which starts the shoulder edge
-			tess.AddEdge(shoulder, shoulderCount - 1, segments[3]); // From the shoulder's outer end to the neckline, bowed up over the shoulder
+			tess.AddEdge(&armholeTop, 1, segments[3]);
 
 			// A raised cosine: flat where it leaves each shoulder and round at the bottom, so there is no corner at the neck
 			constexpr int32 NECK_POINTS = 16;
@@ -199,10 +213,8 @@ namespace
 			}
 			tess.AddEdge(neck, NECK_POINTS, segments[4]);
 
-			// The other shoulder, from the neckline out to the other armhole, the mirror of the first reversed
-			Vec2 otherShoulder[SHOULDER_POINTS];
-			for (int32 i = 0; i < shoulderCount - 1; i++) otherShoulder[i] = Vec2{ -shoulder[shoulderCount - 1 - i].x, shoulder[shoulderCount - 1 - i].y };
-			tess.AddEdge(otherShoulder, shoulderCount - 1, segments[3]);
+			Vec2 otherShoulder{ -neckHalfWidth, top };
+			tess.AddEdge(&otherShoulder, 1, segments[3]);
 			Vec2 otherArmhole[ARMHOLE_POINTS];
 			for (int32 i = 0; i < armholeCount - 1; i++) otherArmhole[i] = Vec2{ -armhole[armholeCount - 1 - i].x, armhole[armholeCount - 1 - i].y };
 			tess.AddEdge(otherArmhole, armholeCount - 1, segments[2]); // Down to the underarm, which starts the side edge
@@ -379,6 +391,8 @@ namespace
 			w.sleeveLength = max(0.05f, style.sleeveLength * upperArm);
 
 			float neckHalfWidth = min(m.neckRadius + style.neckEase, 0.8f * w.quarter);
+			w.neckHalfWidth = neckHalfWidth;
+			w.shoulderClearance = 0.006f;
 
 			// The sides: full at the chest from the underarm up, drawn in to the waist, and let out a little over the hips at the hem
 			float qChest = w.quarter;
@@ -437,21 +451,7 @@ namespace
 			w.cuffWidth = min(2.0f * PI * (m.armRadius + max(0.0f, style.cuffEase)), w.capWidth);
 
 			Vec2 armholeTop = armholeCurve[ARMHOLE_POINTS - 1];
-
-			// The shoulder seam, from its outer end to the neckline: bowed up toward the top of the shoulders by shoulderCurve, so it follows the round of the
-			// shoulder rather than cutting a straight chord below it, and kept a little under the ridge where the front and back meet
-			Vec2 neckCorner{ neckHalfWidth, patternHeight };
-			Vec2 shoulderCurve[SHOULDER_POINTS];
-			float bow = clamp(style.shoulderCurve, 0.0f, 1.0f);
-			for (int32 i = 0; i < SHOULDER_POINTS; i++)
-			{
-				float t = i / (float)(SHOULDER_POINTS - 1);
-				Vec2 straight = armholeTop + (neckCorner - armholeTop) * t;
-				float lift = bow * (patternHeight - straight.y) * sinf(PI * t);
-				shoulderCurve[i] = Vec2{ straight.x, min(straight.y + lift, patternHeight - 0.002f) };
-			}
-			shoulderCurve[SHOULDER_POINTS - 1] = neckCorner;
-			float shoulderLength = PolylineLength(shoulderCurve, SHOULDER_POINTS);
+			float shoulderLength = Length(Vec2{ neckHalfWidth, patternHeight } - armholeTop);
 			float sideLength = PolylineLength(side, SIDE_POINTS);
 
 			constexpr int32 NECK_POINTS = 16;
@@ -466,7 +466,7 @@ namespace
 			segments[0] = SegmentsFor(2.0f * side[0].x, edge, 4);                  // Hem
 			segments[1] = SegmentsFor(sideLength, edge, 2);                        // Side
 			segments[2] = SegmentsFor(armhole, edge, 3);                           // Armhole
-			segments[3] = SegmentsFor(shoulderLength, 0.6f * edge, 4);             // Shoulder, finer, so its triangles follow the shoulder
+			segments[3] = SegmentsFor(shoulderLength, 0.6f * edge, 4);             // Shoulder, finer, so its chords cut less into the shoulder
 			segments[4] = SegmentsFor(PolylineLength(neck, NECK_POINTS + 1), edge, 4); // Neckline
 
 			float sleeveSide = sqrtf(w.sleeveLength * w.sleeveLength + 0.25f * (w.capWidth - w.cuffWidth) * (w.capWidth - w.cuffWidth));
@@ -477,8 +477,8 @@ namespace
 			tess.SetInteriorSpacing(edge);
 			tess.SetCustomWrap(&wrap);
 
-			ID_CLOTH_PANEL front = AddBodice(tess, "Front Bodice", style.frontNeckDepth, neckHalfWidth, side, SIDE_POINTS, armholeCurve, ARMHOLE_POINTS, shoulderCurve, SHOULDER_POINTS, segments);
-			ID_CLOTH_PANEL back = AddBodice(tess, "Back Bodice", style.backNeckDepth, neckHalfWidth, side, SIDE_POINTS, armholeCurve, ARMHOLE_POINTS, shoulderCurve, SHOULDER_POINTS, segments);
+			ID_CLOTH_PANEL front = AddBodice(tess, "Front Bodice", style.frontNeckDepth, neckHalfWidth, side, SIDE_POINTS, armholeCurve, ARMHOLE_POINTS, segments);
+			ID_CLOTH_PANEL back = AddBodice(tess, "Back Bodice", style.backNeckDepth, neckHalfWidth, side, SIDE_POINTS, armholeCurve, ARMHOLE_POINTS, segments);
 			ID_CLOTH_PANEL sleeves[2];
 			sleeves[0] = AddSleeve(tess, "Left Sleeve", cuffSegments, underarmSegments, segments[2]);
 			sleeves[1] = AddSleeve(tess, "Right Sleeve", cuffSegments, underarmSegments, segments[2]);
