@@ -1646,7 +1646,7 @@ namespace
 		// The unit direction the free camera looks
 		Vec3 FreeForward() const
 		{
-			return Maths::Kinematics::GetDirectionInFrame(Radians{ freeYaw }, Radians{ freePitch }, Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 });
+			return Maths::Kinematics::GetDirectionInFrame(freeYaw.ToRadians(), freePitch.ToRadians(), Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 });
 		}
 
 		// Puts the free camera where the combat camera is, looking the same way, so switching to it or resetting it does not jump
@@ -1656,8 +1656,8 @@ namespace
 			Radians yaw{ 0 };
 			Radians pitch{ 0 };
 			Maths::Kinematics::GetYawPitchInFrame(cameraTarget - cameraEye, Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 }, OUT yaw, OUT pitch);
-			freeYaw = Maths::WrapToFullTurn(Degrees{ yaw });
-			freePitch = Degrees{ clamp(Degrees{ pitch }.degrees, -FREE_CAMERA_PITCH_LIMIT_DEGREES, FREE_CAMERA_PITCH_LIMIT_DEGREES) };
+			freeYaw = Maths::WrapToFullTurn(Degrees(yaw));
+			freePitch = Degrees{ clamp(Degrees(pitch).degrees, -FREE_CAMERA_PITCH_LIMIT_DEGREES, FREE_CAMERA_PITCH_LIMIT_DEGREES) };
 		}
 
 		void SetFreeCamera(bool isFree) override
@@ -1678,7 +1678,7 @@ namespace
 		void MoveFreeCamera(float forward, float right, float up, float metresPerSecond, float realSeconds) override
 		{
 			if (!isFreeCamera || realSeconds <= 0) return;
-			Vec3 level = Maths::Kinematics::GetDirectionInFrame(Radians{ freeYaw }, Radians{ 0 }, Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 });
+			Vec3 level = Maths::Kinematics::GetDirectionInFrame(freeYaw.ToRadians(), Radians{ 0 }, Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 });
 			Vec3 side = NormalizeOr(Cross(level, Vec3{ 0, 0, 1 }), Vec3{ 0, -1, 0 });
 			Vec3 step = level * forward + side * right + Vec3{ 0, 0, up };
 			float length = Length(step);
