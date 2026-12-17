@@ -3534,6 +3534,271 @@ namespace Rococo::Maths::Physics
 	}
 }
 
+namespace Rococo::Maths::Physics
+{
+	namespace
+	{
+		[[nodiscard]] bool IsParticleIndex(int32 i, int32 count)
+		{
+			return i >= 0 && i < count;
+		}
+
+		// The column j of the rotation part of m
+		[[nodiscard]] Vec3 ColumnOf(cr_m4x4 m, int32 j)
+		{
+			switch (j)
+			{
+			case 0: return Vec3{ m.row0.x, m.row1.x, m.row2.x };
+			case 1: return Vec3{ m.row0.y, m.row1.y, m.row2.y };
+			default: return Vec3{ m.row0.z, m.row1.z, m.row2.z };
+			}
+		}
+
+		// Moves the child of a segment from the joint to the new unit direction, keeping its length, the joint and child sharing the correction by their inverse masses
+		void MoveChildToDirection(PhysicsParticle& joint, PhysicsParticle& child, cr_vec3 unitDirection, float length)
+		{
+			float wj = joint.inverseMass;
+			float wc = child.inverseMass;
+			float w = wj + wc;
+			if (w <= 0) return;
+			Vec3 goal = joint.position + unitDirection * length;
+			Vec3 delta = goal - child.position;
+			child.position = child.position + delta * (wc / w);
+			joint.position = joint.position - delta * (wj / w);
+		}
+	}
+
+	void IntegrateParticles(PhysicsParticle* particles, int32 count, cr_vec3 acceleration, float dt)
+	{
+		if (!(dt > 0)) return;
+		Vec3 a = acceleration * (dt * dt);
+		for (int32 i = 0; i < count; i++)
+		{
+			auto& p = particles[i];
+			p.floorPush = 0;
+			if (p.inverseMass <= 0)
+			{
+				p.previous = p.position;
+				continue;
+			}
+			Vec3 now = p.position;
+			p.position = now + (now - p.previous) + a;
+			p.previous = now;
+		}
+	}
+
+	Vec3 GetParticleVelocity(const PhysicsParticle& particle, float dt)
+	{
+		if (!(dt > 0)) return Vec3{ 0, 0, 0 };
+		return (particle.position - particle.previous) * (1.0f / dt);
+	}
+
+	void SetParticleVelocity(PhysicsParticle& particle, cr_vec3 velocity, float dt)
+	{
+		particle.previous = particle.position - velocity * max(dt, 0.0f);
+	}
+
+	void SolveParticleLinks(PhysicsParticle* particles, int32 count, const ParticleLink* links, int32 linkCount)
+	{
+		for (int32 i = 0; i < linkCount; i++)
+		{
+			auto& link = links[i];
+			if (!IsParticleIndex(link.a, count) || !IsParticleIndex(link.b, count) || link.a == link.b) continue;
+			auto& a = particles[link.a];
+			auto& b = particles[link.b];
+			float w = a.inverseMass + b.inverseMass;
+			if (w <= 0) continue;
+			Vec3 ab = b.position - a.position;
+			float d = Length(ab);
+			if (d < 1.0e-7f) continue;
+			Vec3 correction = ab * ((d - link.length) / (d * w));
+			a.position = a.position + correction * a.inverseMass;
+			b.position = b.position - correction * b.inverseMass;
+		}
+	}
+
+	void SolveParticleSeparations(PhysicsParticle* particles, int32 count, const ParticleSeparation* separations, int32 separationCount)
+	{
+		for (int32 i = 0; i < separationCount; i++)
+		{
+			auto& s = separations[i];
+			if (!IsParticleIndex(s.a, count) || !IsParticleIndex(s.b, count) || s.a == s.b) continue;
+			auto& a = particles[s.a];
+			auto& b = particles[s.b];
+			float w = a.inverseMass + b.inverseMass;
+			if (w <= 0) continue;
+			Vec3 ab = b.position - a.position;
+			float d2 = LengthSq(ab);
+			if (d2 >= s.minDistance * s.minDistance || d2 < 1.0e-12f) continue;
+			float d = sqrtf(d2);
+			Vec3 correction = ab * ((d - s.minDistance) / (d * w));
+			a.position = a.position + correction * a.inverseMass;
+			b.position = b.position - correction * b.inverseMass;
+		}
+	}
+
+	void SolveParticleConeLimit(PhysicsParticle* particles, int32 count, int32 joint, int32 child, cr_vec3 unitAxis, float maxRadians)
+	{
+		if (!IsParticleIndex(joint, count) || !IsParticleIndex(child, count) || joint == child) return;
+		auto& j = particles[joint];
+		auto& c = particles[child];
+		Vec3 d = c.position - j.position;
+		float length = Length(d);
+		if (length < 1.0e-6f) return;
+		Vec3 u = d * (1.0f / length);
+		float cosLimit = cosf(clamp(maxRadians, 0.0f, PI()));
+		float cosAngle = Dot(u, unitAxis);
+		if (cosAngle >= cosLimit) return;
+
+		// Turn u back towards the axis in their plane, to the edge of the cone
+		Vec3 side = u - unitAxis * cosAngle;
+		Vec3 sideUnit{ 0, 0, 0 };
+		if (!TryNormalize(side, OUT sideUnit, 1.0e-6f))
+		{
+			// Directly opposite the axis: any perpendicular will do
+			sideUnit = NormalizeOr(Cross(unitAxis, fabsf(unitAxis.z) < 0.9f ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 }), Vec3{ 1, 0, 0 });
+		}
+		float sinLimit = sqrtf(max(0.0f, 1.0f - cosLimit * cosLimit));
+		MoveChildToDirection(j, c, unitAxis * cosLimit + sideUnit * sinLimit, length);
+	}
+
+	void SolveParticleHingeLimit(PhysicsParticle* particles, int32 count, int32 parent, int32 joint, int32 child, cr_vec3 unitHingeAxis, float minRadians, float maxRadians)
+	{
+		if (!IsParticleIndex(parent, count) || !IsParticleIndex(joint, count) || !IsParticleIndex(child, count)) return;
+		auto& p = particles[parent];
+		auto& j = particles[joint];
+		auto& c = particles[child];
+
+		// The parent segment's direction in the plane of the hinge, and the perpendicular in that plane towards which positive angles bend
+		Vec3 parentDir = j.position - p.position;
+		parentDir = parentDir - unitHingeAxis * Dot(parentDir, unitHingeAxis);
+		Vec3 forward{ 0, 0, 0 };
+		if (!TryNormalize(parentDir, OUT forward, 1.0e-6f)) return;
+		Vec3 bendDir = Cross(unitHingeAxis, forward);
+
+		Vec3 d = c.position - j.position;
+		float length = Length(d);
+		if (length < 1.0e-6f) return;
+
+		float x = Dot(d, forward);
+		float y = Dot(d, bendDir);
+		float angle = atan2f(y, x);
+		float clamped = clamp(angle, minRadians, maxRadians);
+		Vec3 u = forward * cosf(clamped) + bendDir * sinf(clamped);
+
+		// Off the plane, or out of range: put it back on the plane at the clamped angle
+		float offPlane = fabsf(Dot(d, unitHingeAxis));
+		if (clamped == angle && offPlane < 1.0e-5f * length) return;
+		MoveChildToDirection(j, c, u, length);
+	}
+
+	void SolveParticleFloor(PhysicsParticle* particles, int32 count, float floorHeight)
+	{
+		for (int32 i = 0; i < count; i++)
+		{
+			auto& p = particles[i];
+			if (p.inverseMass <= 0) continue;
+			float lowest = floorHeight + p.radius;
+			if (p.position.z < lowest)
+			{
+				p.floorPush += lowest - p.position.z;
+				p.position.z = lowest;
+			}
+		}
+	}
+
+	void ApplyParticleFloorFriction(PhysicsParticle* particles, int32 count, const ParticleFloor& floor, float dt)
+	{
+		if (!(dt > 0)) return;
+		for (int32 i = 0; i < count; i++)
+		{
+			auto& p = particles[i];
+			if (p.inverseMass <= 0 || p.floorPush <= 0) continue;
+			Vec3 v = GetParticleVelocity(p, dt);
+			if (v.z < 0) v.z = 0; // No bounce
+			float normalSpeed = p.floorPush / dt;
+			float sliding = sqrtf(v.x * v.x + v.y * v.y);
+			float kept = sliding > floor.restingSpeed ? max(0.0f, 1.0f - floor.friction * normalSpeed / sliding) : 0.0f;
+			v.x *= kept;
+			v.y *= kept;
+			SetParticleVelocity(p, v, dt);
+		}
+	}
+
+	void DampParticleMotion(PhysicsParticle* particles, int32 count, float linearRate, float relativeRate, float dt)
+	{
+		if (!(dt > 0) || count <= 0) return;
+		Vec3 sum{ 0, 0, 0 };
+		float total = 0;
+		for (int32 i = 0; i < count; i++)
+		{
+			auto& p = particles[i];
+			if (p.inverseMass <= 0) continue;
+			float m = 1.0f / p.inverseMass;
+			sum = sum + GetParticleVelocity(p, dt) * m;
+			total += m;
+		}
+		if (total <= 0) return;
+		Vec3 mean = sum * (1.0f / total);
+		float keepMean = linearRate > 0 ? expf(-linearRate * dt) : 1.0f;
+		float keepRelative = relativeRate > 0 ? expf(-relativeRate * dt) : 1.0f;
+		Vec3 newMean = mean * keepMean;
+		for (int32 i = 0; i < count; i++)
+		{
+			auto& p = particles[i];
+			if (p.inverseMass <= 0) continue;
+			Vec3 v = GetParticleVelocity(p, dt);
+			SetParticleVelocity(p, newMean + (v - mean) * keepRelative, dt);
+		}
+	}
+
+	float GetMaxParticleSpeed(const PhysicsParticle* particles, int32 count, float dt)
+	{
+		if (!(dt > 0)) return 0;
+		float fastest = 0;
+		for (int32 i = 0; i < count; i++)
+		{
+			if (particles[i].inverseMass <= 0) continue;
+			fastest = max(fastest, Length(particles[i].position - particles[i].previous) / dt);
+		}
+		return fastest;
+	}
+
+	Matrix4x4 GetBestFitRotation(const Vec3* restOffsets, const Vec3* offsets, const float* weights, int32 count, cr_m4x4 guess, int32 iterations)
+	{
+		if (count < 2) return guess;
+
+		// The covariance A = sum w (offset)(rest offset)^T, by columns
+		Vec3 a[3] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };
+		for (int32 k = 0; k < count; k++)
+		{
+			float w = weights ? weights[k] : 1.0f;
+			Vec3 x = offsets[k] * w;
+			auto& r = restOffsets[k];
+			a[0] = a[0] + x * r.x;
+			a[1] = a[1] + x * r.y;
+			a[2] = a[2] + x * r.z;
+		}
+
+		Matrix4x4 rotation = guess;
+		rotation.row0.w = rotation.row1.w = rotation.row2.w = 0;
+		rotation.row3 = Vec4{ 0, 0, 0, 1 };
+		for (int32 i = 0; i < clamp(iterations, 1, 64); i++)
+		{
+			Vec3 r0 = ColumnOf(rotation, 0);
+			Vec3 r1 = ColumnOf(rotation, 1);
+			Vec3 r2 = ColumnOf(rotation, 2);
+			Vec3 torque = Cross(r0, a[0]) + Cross(r1, a[1]) + Cross(r2, a[2]);
+			float scale = fabsf(Dot(r0, a[0]) + Dot(r1, a[1]) + Dot(r2, a[2])) + 1.0e-9f;
+			Vec3 omega = torque * (1.0f / scale);
+			float w = Length(omega);
+			if (!(w > 1.0e-7f) || !isfinite(w)) break;
+			rotation = Kinematics::RotationAboutAxis(omega * (1.0f / w), w) * rotation;
+		}
+		return rotation;
+	}
+}
+
 namespace Rococo::Maths::Smoothing
 {
 	float GetExponentialAverage(float previous, float sample, float dt, float timeConstant, bool isFirst)

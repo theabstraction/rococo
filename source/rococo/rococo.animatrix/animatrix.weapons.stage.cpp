@@ -15,6 +15,7 @@
 #include <components/rococo.components.skeleton.h>
 #include <rococo.dolls.skinning.h>
 #include <rococo.dolls.ik.h>
+#include <rococo.dolls.ragdoll.h>
 #include <rococo.random.h>
 #include <vector>
 #include <math.h> // atan2f, expf, powf
@@ -361,6 +362,27 @@ namespace
 		cstr weaponMesh = WEAPON_MESH;
 		cstr volumesMesh = VOLUMES_MESH;
 		AutoFree<WeaponStage> opponent;
+		int32 opponentWeaponIndex = -1;       // The opponent's weapon of the weapons file, chosen apart from hers by the panel and kept when the scene is made again. Below 0 is hers
+
+		// Kill and revive: the ragdoll of her doll (Ragdoll::IDollRagdoll, from the bones of the doll file), and her weapon dropped from her hands, a rod of two particles (Maths::Physics)
+		AutoFree<Ragdoll::IDollRagdoll> ragdoll;
+		HString ragdollError;                 // Why she has no ragdoll, shown when Kill is pressed
+		bool isDead = false;
+		Matrix4x4 posedBodyToWorld = Matrix4x4::Identity(); // Her body's model matrix as last posed, kept while she is dead: the ragdoll is mapped back through it
+		Matrix4x4 weaponWorld = Matrix4x4::Identity();      // Her weapon in the world as last posed, and the frame before, for its velocity as it drops
+		Matrix4x4 lastWeaponWorld = Matrix4x4::Identity();
+		float weaponWorldDt = 0;
+		bool hasWeaponWorld = false;
+		bool isWeaponDropped = false;
+		bool isDroppedAsleep = false;
+		bool hasDroppedVelocity = false;
+		Maths::Physics::PhysicsParticle droppedEnds[2];     // Its butt and point
+		Vec3 droppedVelocities[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };
+		Maths::Physics::ParticleLink droppedLink;
+		Matrix4x4 droppedFrame = Matrix4x4::Identity();     // The weapon's frame in the world as it falls, its origin at the hold, as WeaponPoseMatrix places it
+		Vec3 droppedAxis{ 0, 0, 1 };
+		float droppedHold = 0;
+		float droppedStillSeconds = 0;
 
 		// Her eyes and head: the eye bones of the skeleton that has them, -2 for none, -1 the Body's, else the follower's, and the eased turn of each eye from its head's forward
 		int32 eyeFollower = -2;
@@ -501,6 +523,10 @@ namespace
 			rig = nullptr;
 			hasDoll = false;
 			isGripSet = false;
+			ragdoll = nullptr; // She is alive again in the scene made next
+			isDead = false;
+			isWeaponDropped = false;
+			hasWeaponWorld = false;
 		}
 
 		// ---- Choices ----
@@ -893,6 +919,7 @@ namespace
 				ConfigureRig(bones);
 				BindTargetSpots(bones);
 				hasDoll = true;
+				BuildRagdoll(bones);
 			}
 			catch (IException& ex)
 			{
@@ -946,6 +973,85 @@ namespace
 			dollTarget->SetSpots(bindings, count);
 		}
 
+		// The ragdoll of her doll, from the bones its file names: the pelvis, spine, head chain, legs, arms, clavicles and body capsules. Without them Kill cannot work, and says why
+		void BuildRagdoll(ArrayInternal<Geometry::Bone> bones)
+		{
+			ragdoll = nullptr;
+			ragdollError = "";
+			auto* pose = BodyPose();
+			if (!pose) return;
+
+			auto& doll = config.doll;
+			try
+			{
+				auto readChain = [&bones](cstr text, int32* out, int32 capacity, cstr directive)
+				{
+					return ParseBoneNames(text, bones, out, capacity, directive);
+				};
+
+				Ragdoll::RagdollBody body;
+				HString pelvisName = LastBoneOf(doll.pelvis.c_str());
+				int32 pelvis = FindBoneIndex(bones, pelvisName.c_str());
+				if (pelvis < 0) Throw(0, "the doll file's (Pelvis ...) names no bone of her skeleton");
+				body.pelvis = IK::BoneIndex{ pelvis };
+
+				int32 spine[16] = { 0 };
+				IK::BoneIndex spineBones[16];
+				int32 spineCount = readChain(doll.spine.c_str(), spine, 16, "(Spine ...)");
+				for (int32 i = 0; i < spineCount; i++) spineBones[i] = IK::BoneIndex{ spine[i] };
+				body.spine = spineBones;
+				body.spineCount = spineCount;
+
+				int32 head[8] = { 0 };
+				IK::BoneIndex headBones[8];
+				int32 headCount = doll.gaze.isDefined ? readChain(doll.gaze.headChain.c_str(), head, 8, "(Gaze (HeadChain ...))") : 0;
+				for (int32 i = 0; i < headCount; i++) headBones[i] = IK::BoneIndex{ head[i] };
+				body.head = headBones;
+				body.headCount = headCount;
+
+				cstr chains[4] = { doll.leftLeg.c_str(), doll.rightLeg.c_str(), doll.leftArm.c_str(), doll.rightArm.c_str() };
+				cstr directives[4] = { "(LeftLeg ...)", "(RightLeg ...)", "(LeftArm ...)", "(RightArm ...)" };
+				for (int32 limb = 0; limb < 4; limb++)
+				{
+					int32 chain[3] = { -1, -1, -1 };
+					if (readChain(chains[limb], chain, 3, directives[limb]) != 3) Throw(0, "%s needs three bones for the ragdoll", directives[limb]);
+					for (int32 j = 0; j < 3; j++) body.limbs[limb][j] = IK::BoneIndex{ chain[j] };
+				}
+
+				for (int32 i = 0; i < 2; i++)
+				{
+					auto& hand = doll.weaponRig.hands[i];
+					int32 clavicle = hand.isDefined ? FindBoneIndex(bones, hand.clavicle.c_str()) : -1;
+					body.clavicles[i] = IK::BoneIndex{ clavicle };
+				}
+
+				Ragdoll::RagdollVolume volumes[MAX_BODY_CAPSULES];
+				int32 volumeCount = 0;
+				for (int32 i = 0; i < doll.weaponRig.capsuleCount && i < MAX_BODY_CAPSULES; i++)
+				{
+					if (capsuleBones[i].from < 0 || capsuleBones[i].to < 0) continue;
+					auto& c = doll.weaponRig.capsules[i];
+					auto& v = volumes[volumeCount++];
+					v.from = IK::BoneIndex{ capsuleBones[i].from };
+					v.to = IK::BoneIndex{ capsuleBones[i].to };
+					v.fromOffset = c.fromOffset;
+					v.toOffset = c.toOffset;
+					v.radius = c.radius;
+				}
+				body.volumes = volumes;
+				body.volumeCount = volumeCount;
+				body.modelForward = doll.modelForward;
+
+				Ragdoll::RagdollSettings settings;
+				ragdoll = Ragdoll::CreateDollRagdoll(*pose, body, settings);
+			}
+			catch (IException& ex)
+			{
+				ragdoll = nullptr;
+				ragdollError = ex.Message();
+			}
+		}
+
 		// ---- Her target, and where the fighters stand ----
 
 		// What she attacks and looks at, in her facing space: the dummy, the opponent's doll, or, for the opponent, its host's. Null for none
@@ -961,7 +1067,7 @@ namespace
 			const Combat::ITargetBody* body = nullptr;
 			if (host)
 			{
-				if (host->hasDoll) body = host->dollTarget;
+				if (host->hasDoll && !host->isDead) body = host->dollTarget; // A dead fighter is no target
 			}
 			else if (dummy)
 			{
@@ -1030,13 +1136,14 @@ namespace
 			if (ws.fighter.seed != 0) ws.fighter.seed += OPPONENT_SEED_OFFSET;
 			ws.gaze.seed += OPPONENT_SEED_OFFSET;
 			ws.exchange.seed += OPPONENT_SEED_OFFSET;
-			o->weaponIndex = weaponIndex;
+			o->weaponIndex = opponentWeaponIndex >= 0 ? opponentWeaponIndex : weaponIndex; // Its own weapon, once the panel has chosen one
 			o->swingSpeed = swingSpeed;
 			o->showVolumes = showVolumes;
 			o->aggression = exchange ? exchange->Aggression() : aggression;
 			o->EnsureFighter();
 			PlaceFighters();
 			o->Activate();
+			opponentWeaponIndex = o->weaponIndex;
 
 			if (error.length() == 0)
 			{
@@ -1073,6 +1180,11 @@ namespace
 		void StepFighter(float dt)
 		{
 			UpdateTargetView();
+			if (isDead)
+			{
+				StepDead(dt);
+				return;
+			}
 			auto* target = Target();
 			// Every interval her eyes pick a spot, perhaps the same, perhaps the one she attacks, and hold on its live position
 			if (target && gaze) gazeSpot = gaze->Advance(dt, *target, isAttacking ? attackSpot : Combat::TargetSpotIndex::Invalid());
@@ -1426,10 +1538,16 @@ namespace
 			float dummyAt = dummy ? dummy->Distance() : 0.0f;
 			Vec3 focus{ 0.45f * dummyAt, 0, arena.cameraHeight }; // Between her and the dummy, so both are in view
 			float spread = dummyAt;
+			if (isDead && !opponent)
+			{
+				// Between where it looked and where she lies
+				Vec3 lies = ragdoll ? ragdoll->PelvisInWorld() : Vec3{ 0, 0, 0 };
+				focus = Vec3{ 0.5f * (focus.x + lies.x), 0.5f * (focus.y + lies.y), focus.z };
+			}
 			if (opponent)
 			{
-				// Between the two fighters as they move, and back as far as they are apart, so both stay in view
-				Vec3 a = BaseInWorld();
+				// Between the two fighters as they move, and back as far as they are apart, so both stay in view. Dead, she is where her pelvis lies
+				Vec3 a = isDead && ragdoll ? ragdoll->PelvisInWorld() : BaseInWorld();
 				Vec3 b = opponent->BaseInWorld();
 				focus = Vec3{ 0.5f * (a.x + b.x), 0.5f * (a.y + b.y), arena.cameraHeight };
 				spread = Length(Vec3{ b.x - a.x, b.y - a.y, 0 });
@@ -2559,6 +2677,16 @@ namespace
 				return;
 			}
 
+			// Her opponent is dead: she attacks no more, and holds her guard where she stands
+			if (host && host->isDead)
+			{
+				if (isAttacking) CancelAttack();
+				isWithdrawing = false;
+				if (gaze) gaze->Lock(Combat::TargetSpotIndex::Invalid());
+				footwork->Update(dt, footPose);
+				return;
+			}
+
 			// She may close on the dummy, or the other fighter where it is now, up to her stand off, and go back as far as the floor allows
 			float maxTravel = Weapons().footwork.maxTravel;
 			float post = 0;
@@ -3109,6 +3237,245 @@ namespace
 
 			// Her spots where she now stands, for the other fighter
 			dollTarget->Update(*pose, bodyToWorld);
+
+			// Where she and her weapon are, for her ragdoll and the weapon she drops if she is killed
+			posedBodyToWorld = bodyToWorld;
+			lastWeaponWorld = hasWeaponWorld ? weaponWorld : placement * weaponFrame;
+			weaponWorld = placement * weaponFrame;
+			weaponWorldDt = dt;
+			hasWeaponWorld = true;
+		}
+
+		// ---- Kill and revive ----
+
+		// Her doll goes limp from the pose she is in, her knees buckling and her upper body tipping back, and her weapon drops from her hands. She stops fighting, and the opponent stops attacking her
+		void Kill()
+		{
+			auto* pose = BodyPose();
+			if (!pose || !ragdoll)
+			{
+				SafeFormat(Root().lastEvent, "No ragdoll: %s", ragdollError.length() > 0 ? ragdollError.c_str() : "she has no doll");
+				return;
+			}
+
+			Vec3 facing = NormalizeOr(TransformDirection(placement, Vec3{ 1, 0, 0 }), Vec3{ 1, 0, 0 });
+			Vec3 left = Cross(Vec3{ 0, 0, 1 }, facing);
+			Ragdoll::RagdollStart start;
+			start.modelToWorld = posedBodyToWorld;
+			float speed = footwork && IsAIOn() ? footwork->Speed() : 0.0f;
+			start.velocity = facing * clamp(speed, -3.0f, 3.0f);
+			start.kneeBuckleSpeed = 0.7f;
+			start.upperBodyPush = facing * -0.35f + left * Random::NextFloat(attackRng, -0.25f, 0.25f);
+			try
+			{
+				ragdoll->Start(*pose, start);
+			}
+			catch (IException& ex)
+			{
+				SafeFormat(Root().lastEvent, "Ragdoll: %s", ex.Message());
+				return;
+			}
+
+			isDead = true;
+			DropWeapon();
+			isSwinging = false;
+			phase = ESwingPhase::None;
+			swingSeconds = 0;
+			CancelAttack();
+			isWithdrawing = false;
+			if (defence) defence->Cancel();
+			defenceSense = Combat::DefenceSense();
+			defenceCommand = Combat::DefenceCommand();
+			isGuardActive = false;
+			isGuardTransition = false;
+			hasParryLine = false;
+			isParryPoseApplied = false;
+			footPose = FootworkPose();
+			solve = WeaponSolveResult();
+			if (gaze) gaze->Lock(Combat::TargetSpotIndex::Invalid());
+			gazeSpot = Combat::TargetSpotIndex::Invalid();
+			if (opponent) opponent->OnTargetDown();
+			SafeFormat(Root().lastEvent, "%s is dead", FighterName());
+		}
+
+		// The fighter she fought is dead: her swing breaks off into her guard, and her exchange starts again
+		void OnTargetDown()
+		{
+			if (isSwinging || isAttacking) ForceIntoGuard(false);
+			CancelAttack();
+			isWithdrawing = false;
+			if (exchange) exchange->Reset();
+			if (defence) defence->Cancel();
+			defenceSense = Combat::DefenceSense();
+			hasParryLine = false;
+		}
+
+		// Back to life where she started, in the stance of her guard, her weapon in her hands, her footwork, exchange and defence afresh
+		void Revive()
+		{
+			isDead = false;
+			if (ragdoll) ragdoll->Stop();
+			isWeaponDropped = false;
+			hasWeaponWorld = false;
+			lunge = 0;
+			slide = 0;
+			gripSlide = heldGripSlide = 0;
+			recoilLunge = recoilSlide = 0;
+			isGuardTransition = false;
+			if (guardChoice < 0 && guardCount > 0) guardChoice = 0;
+			ResetToStance();
+			if (opponent && opponent->exchange) opponent->exchange->Reset();
+			SafeFormat(Root().lastEvent, "%s is alive again", FighterName());
+		}
+
+		// A frame of her dead: the ragdoll falls and settles, the followers keep to her body, and the weapon falls where it was dropped
+		void StepDead(float dt)
+		{
+			auto* pose = BodyPose();
+			if (!pose || !ragdoll) return;
+
+			ragdoll->Advance(dt);
+			ragdoll->Apply(*pose);
+			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+			if (skeleton) skeleton->MarkPaletteStale();
+			auto body = API::ForIBodyComponent::Get(bodyId);
+			if (body) body->SetModelMatrix(posedBodyToWorld);
+
+			for (int32 i = 0; i < followerEntityCount; i++)
+			{
+				auto follower = API::ForIBodyComponent::Get(followerIds[i]);
+				if (follower) follower->SetModelMatrix(posedBodyToWorld);
+				auto followerSkeleton = API::ForISkeletonComponent::Get(followerIds[i]);
+				auto* followerPose = followerSkeleton ? followerSkeleton->DollPose() : nullptr;
+				if (followerPose && !followerMaps[i].empty())
+				{
+					IK::FollowLeaderPose(*pose, *followerPose, ArrayInternal<int32>{ followerMaps[i].data(), followerMaps[i].size() });
+					followerSkeleton->MarkPaletteStale();
+				}
+			}
+
+			Matrix4x4 worldToFacing = InvertMatrix(placement);
+			AdvanceDroppedWeapon(dt);
+			if (isWeaponDropped)
+			{
+				weaponFrame = worldToFacing * droppedFrame;
+				auto weaponBody = API::ForIBodyComponent::Get(weaponId);
+				if (weaponBody) weaponBody->SetModelMatrix(droppedFrame);
+			}
+
+			if (showVolumes)
+			{
+				UpdateCapsules(*pose, worldToFacing * posedBodyToWorld);
+				solve = WeaponSolveResult();
+				BuildVolumesMesh();
+				auto volumesBody = API::ForIBodyComponent::Get(volumesId);
+				if (volumesBody) volumesBody->SetModelMatrix(placement);
+			}
+
+			dollTarget->Update(*pose, posedBodyToWorld);
+		}
+
+		// Her grip lets go: the weapon is a rod of two particles, its butt and point, moving as it moved in her hands
+		void DropWeapon()
+		{
+			isWeaponDropped = false;
+			auto* weapon = HeldWeapon();
+			if (!weapon) return;
+
+			Matrix4x4 world = placement * weaponFrame;
+			droppedHold = WeaponHoldAlong(*weapon);
+			Vec3 ends[2] = { Vec3{ 0, 0, -droppedHold }, Vec3{ 0, 0, weapon->length - droppedHold } };
+			float radii[2] = { max(weapon->radius * 1.15f, weapon->pommelRadius), max(0.004f, weapon->tipRadius > 0 ? weapon->tipRadius : 0.5f * weapon->radius) };
+			for (int32 i = 0; i < 2; i++)
+			{
+				auto& p = droppedEnds[i];
+				p = Maths::Physics::PhysicsParticle();
+				p.position = p.previous = TransformPosition(world, ends[i]);
+				p.radius = radii[i];
+				p.inverseMass = 1.0f;
+				droppedVelocities[i] = Vec3{ 0, 0, 0 };
+				if (hasWeaponWorld && weaponWorldDt > 1.0e-3f)
+				{
+					Vec3 before = TransformPosition(lastWeaponWorld, ends[i]);
+					Vec3 v = (p.position - before) * (1.0f / weaponWorldDt);
+					float speed = Length(v);
+					droppedVelocities[i] = speed > 6.0f ? v * (6.0f / speed) : v; // A swing at full speed, not a jump of the pose
+				}
+			}
+
+			droppedLink.a = 0;
+			droppedLink.b = 1;
+			droppedLink.length = Length(droppedEnds[1].position - droppedEnds[0].position);
+			droppedFrame = world;
+			droppedAxis = NormalizeOr(droppedEnds[1].position - droppedEnds[0].position, Vec3{ 0, 0, 1 });
+			droppedStillSeconds = 0;
+			isDroppedAsleep = false;
+			hasDroppedVelocity = true;
+			isWeaponDropped = true;
+		}
+
+		// The dropped weapon under gravity, onto the floor with no bounce, friction and damping, until it rests. Its frame turns by the least turn of its rod, rolled flat once it lies on the floor, so a cross lies on it
+		void AdvanceDroppedWeapon(float dt)
+		{
+			if (!isWeaponDropped || isDroppedAsleep) return;
+			dt = min(dt, 1.0f / 30.0f);
+			if (!(dt > 0)) return;
+
+			constexpr int32 SUBSTEPS = 8;
+			float h = dt / (float)SUBSTEPS;
+			if (hasDroppedVelocity)
+			{
+				for (int32 i = 0; i < 2; i++) Maths::Physics::SetParticleVelocity(droppedEnds[i], droppedVelocities[i], h);
+				hasDroppedVelocity = false;
+			}
+
+			Maths::Physics::ParticleFloor floor;
+			floor.height = 0;
+			floor.friction = 0.6f;
+			float fastest = 0;
+			for (int32 s = 0; s < SUBSTEPS; s++)
+			{
+				Maths::Physics::IntegrateParticles(droppedEnds, 2, Vec3{ 0, 0, -9.81f }, h);
+				for (int32 pass = 0; pass < 2; pass++)
+				{
+					Maths::Physics::SolveParticleLinks(droppedEnds, 2, &droppedLink, 1);
+					Maths::Physics::SolveParticleFloor(droppedEnds, 2, floor.height);
+				}
+				Maths::Physics::ApplyParticleFloorFriction(droppedEnds, 2, floor, h);
+				Maths::Physics::DampParticleMotion(droppedEnds, 2, 0.1f, 0.8f, h);
+				fastest = max(fastest, Maths::Physics::GetMaxParticleSpeed(droppedEnds, 2, h));
+			}
+
+			Vec3 axis = droppedAxis;
+			if (TryNormalize(droppedEnds[1].position - droppedEnds[0].position, OUT axis, 1.0e-5f))
+			{
+				Matrix4x4 turn = IK::RotationBetween(droppedAxis, axis);
+				Vec3 at = droppedFrame.GetPosition();
+				droppedFrame.SetPosition(Vec3{ 0, 0, 0 });
+				droppedFrame = turn * droppedFrame;
+				droppedAxis = axis;
+
+				// On the floor it rolls flat: its x axis, the cross, eases into the floor's plane
+				bool isOnFloor = droppedEnds[0].floorPush > 0 || droppedEnds[1].floorPush > 0 || min(droppedEnds[0].position.z - droppedEnds[0].radius, droppedEnds[1].position.z - droppedEnds[1].radius) < 0.01f;
+				if (isOnFloor)
+				{
+					Vec3 x{ droppedFrame.row0.x, droppedFrame.row1.x, droppedFrame.row2.x };
+					Vec3 flat = Cross(axis, Vec3{ 0, 0, 1 });
+					if (Dot(flat, x) < 0) flat = -flat;
+					Vec3 flatUnit{ 0, 0, 0 };
+					if (TryNormalize(flat, OUT flatUnit, 0.05f))
+					{
+						float roll = Maths::Kinematics::TwistAbout(Maths::Kinematics::RotationBetween(x, flatUnit), axis);
+						float k = Maths::Smoothing::GetEaseFraction(6.0f, dt);
+						droppedFrame = Maths::Kinematics::RotationAboutAxis(axis, roll * k) * droppedFrame;
+					}
+				}
+				droppedFrame.SetPosition(at);
+			}
+			droppedFrame.SetPosition(droppedEnds[0].position + droppedAxis * droppedHold);
+
+			droppedStillSeconds = fastest < 0.03f ? droppedStillSeconds + dt : 0.0f;
+			if (droppedStillSeconds > 0.5f) isDroppedAsleep = true;
 		}
 
 		// ---- Parries and hits, judged after both fighters are posed, on their weapons and bodies in the world ----
@@ -3268,6 +3635,12 @@ namespace
 		{
 			defenceSense.isStrikeIncoming = false;
 			defenceSense.incomingDistance = 1.0e9f;
+			if (isDead)
+			{
+				// Nothing strikes her or is struck by her while she is dead
+				if (opponent) opponent->defenceSense = Combat::DefenceSense();
+				return;
+			}
 			if (opponent && opponent->hasDoll && hasDoll)
 			{
 				ResolveStrike(*this, *opponent);
@@ -3318,6 +3691,7 @@ namespace
 			if (isAIMode) EnsureFighter();
 			error = "";
 			weaponIndex = -1;
+			opponentWeaponIndex = -1;
 			guardCount = swingCount = 0;
 			guardChoice = swingChoice = -1;
 			if (wasActive) Activate();
@@ -3425,16 +3799,38 @@ namespace
 			UpdateLights();
 		}
 
+		// Her weapon, or the opponent's: the new weapon's guards and swings, its attack under way and its parry dropped, and its guard taken at once
+		void ChangeWeapon(int32 index)
+		{
+			if (isAttacking) CancelAttack();
+			if (defence) defence->Cancel();
+			isGuardActive = false;
+			isParryPoseApplied = false;
+			isStrikeResolved = false;
+			isGuardTransition = false;
+			ChooseWeapon(index);
+			isSnapped = false;
+		}
+
+		// Her weapon alone; in the Opponent mode the opponent keeps its own (CycleOpponentWeapon)
 		void CycleWeapon(int32 delta) override
 		{
 			if (Weapons().weaponCount == 0) return;
-			ChooseWeapon(weaponIndex + delta);
-			isSnapped = false;
-			if (opponent)
-			{
-				opponent->ChooseWeapon(weaponIndex); // The two fight with the same weapon
-				opponent->isSnapped = false;
-			}
+			ChangeWeapon(weaponIndex + delta);
+		}
+
+		void CycleOpponentWeapon(int32 delta) override
+		{
+			if (host || !opponent || Weapons().weaponCount == 0) return;
+			opponent->ChangeWeapon(opponent->weaponIndex + delta);
+			opponentWeaponIndex = opponent->weaponIndex;
+		}
+
+		void ToggleKill() override
+		{
+			if (host || !isActive) return;
+			if (isDead) Revive();
+			else Kill();
 		}
 
 		void CycleGuard(int32 delta) override
@@ -3453,7 +3849,7 @@ namespace
 		{
 			auto* swing = Swing();
 			auto* guard = Guard();
-			if (!swing || !hasDoll) return;
+			if (!swing || !hasDoll || isDead) return;
 
 			swingStart = weaponPose;
 			hasSwingFrom = swing->from.length() > 0 && !(guard && Eq(guard->name.c_str(), swing->from.c_str())) && TryGetPoseOfGuard(swing->from.c_str(), swingFrom);
@@ -3632,6 +4028,12 @@ namespace
 			t.isGuardActive = isGuardActive;
 			t.defence = defence ? defence->Phase() : Combat::EDefencePhase::Open;
 			t.lastEvent = lastEvent;
+			auto* opponentWeapon = opponent ? opponent->Weapon() : nullptr;
+			t.opponentWeapon = opponentWeapon ? opponentWeapon->name.c_str() : "";
+			t.opponentWeaponIndex = opponent ? opponent->weaponIndex : -1;
+			t.isDead = isDead;
+			t.hasRagdoll = ragdoll != nullptr;
+			t.isRagdollAsleep = isDead && ragdoll && ragdoll->IsAsleep();
 		}
 	};
 }

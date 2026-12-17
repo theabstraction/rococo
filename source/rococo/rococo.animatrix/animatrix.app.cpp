@@ -909,6 +909,9 @@ namespace
 			case EAnimatrixAction::DummyModeNone: weaponStage->SetDummyMode(EDummyMode::None); break;
 			case EAnimatrixAction::DummyModeDummy: weaponStage->SetDummyMode(EDummyMode::Dummy); break;
 			case EAnimatrixAction::DummyModeOpponent: weaponStage->SetDummyMode(EDummyMode::Opponent); break;
+			case EAnimatrixAction::OpponentWeaponNext: weaponStage->CycleOpponentWeapon(1); break;
+			case EAnimatrixAction::OpponentWeaponPrevious: weaponStage->CycleOpponentWeapon(-1); break;
+			case EAnimatrixAction::ToggleKill: weaponStage->ToggleKill(); break;
 			case EAnimatrixAction::FaceUndo: if (faceStudio->Sculpt()) faceStudio->Sculpt()->Undo(); break;
 			case EAnimatrixAction::FaceReset: if (faceStudio->Sculpt()) faceStudio->Sculpt()->Reset(); break;
 			case EAnimatrixAction::MakeoverNext: CycleMakeover(1); break;

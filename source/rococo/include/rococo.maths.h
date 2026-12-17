@@ -1552,6 +1552,86 @@ namespace Rococo
 		// The largest horizontal acceleration or deceleration a body can take on its feet without tipping, by the linear inverted pendulum: its zero moment point, g a / h ahead of or behind
 		// its centre of mass over the floor, must stay within its support, supportReach from that point to the edge of its feet the way it is pushed. A centre of mass of no height, or no reach, gives 0
 		[[nodiscard]] float GetMaxBalancedAcceleration(float centreOfMassHeight, float supportReach, float gravity = 9.81f);
+
+		// ---- Particle physics, position based (Verlet integration with projected constraints): ragdolls, ropes, dropped rods. A particle is a ball of its radius; its velocity is
+		// (position - previous) / dt. A step is: IntegrateParticles, then some passes of the Solve functions in any order the caller likes, then ApplyParticleFloorFriction and DampParticleMotion.
+		// Many short substeps with one or two passes each converge better than a long step with many passes. Constraints move particles by their inverse masses; a particle of inverse mass 0 is pinned
+
+		struct PhysicsParticle
+		{
+			Vec3 position{ 0, 0, 0 };
+			Vec3 previous{ 0, 0, 0 };   // Where it was a substep ago
+			float inverseMass = 1.0f;   // 0 pins it
+			float radius = 0;           // Of its ball, which the floor keeps above it
+			float floorPush = 0;        // How far SolveParticleFloor lifted it over the passes of this substep, the measure of its normal impulse for the friction. Zeroed by IntegrateParticles
+		};
+
+		// Two particles kept exactly length apart
+		struct ParticleLink
+		{
+			int32 a = -1;
+			int32 b = -1;
+			float length = 0;
+		};
+
+		// Two particles kept at least minDistance apart, as two limbs that may not pass through each other
+		struct ParticleSeparation
+		{
+			int32 a = -1;
+			int32 b = -1;
+			float minDistance = 0;
+		};
+
+		// The floor under the particles: its height, and its Coulomb friction and resting speed
+		struct ParticleFloor
+		{
+			float height = 0;
+			float friction = 0.8f;      // Coulomb: a contact loses up to friction times the normal speed the floor took from it of its sliding speed
+			float restingSpeed = 0.03f; // A contact sliding slower than this, metres a second, stops
+		};
+
+		// Verlet: each free particle moves on by its velocity and the acceleration over dt, and previous takes its old position; floorPush starts again from 0. A dt of 0 or less does nothing
+		void IntegrateParticles(PhysicsParticle* particles, int32 count, cr_vec3 acceleration, float dt);
+
+		// The velocity of a particle over the last substep of dt, (position - previous) / dt. Zero for a dt of 0 or less
+		[[nodiscard]] Vec3 GetParticleVelocity(const PhysicsParticle& particle, float dt);
+
+		// Sets the velocity of a particle for the next substep of dt, by moving its previous position
+		void SetParticleVelocity(PhysicsParticle& particle, cr_vec3 velocity, float dt);
+
+		// Each link's particles moved along the line between them, by their inverse masses, until they are its length apart. Links with an index out of range, or between pinned particles, are skipped
+		void SolveParticleLinks(PhysicsParticle* particles, int32 count, const ParticleLink* links, int32 linkCount);
+
+		// Each pair moved apart along the line between them, by their inverse masses, if they are nearer than its minDistance. Coincident particles are left alone
+		void SolveParticleSeparations(PhysicsParticle* particles, int32 count, const ParticleSeparation* separations, int32 separationCount);
+
+		// A cone limit, as of a hip or shoulder: the direction from the joint particle to the child turned back into the cone of maxRadians about unitAxis if it is outside it, keeping their distance.
+		// The joint and child share the correction by their inverse masses. Indices out of range or a zero length are skipped
+		void SolveParticleConeLimit(PhysicsParticle* particles, int32 count, int32 joint, int32 child, cr_vec3 unitAxis, float maxRadians);
+
+		// A hinge limit, as of a knee or elbow: the child segment, joint to child, is put in the plane through the joint perpendicular to unitHingeAxis, and its signed angle from the parent
+		// segment, parent to joint, about the axis (the right hand rule) clamped to minRadians...maxRadians, keeping its length. 0 is straight on from the parent segment, so a minimum
+		// of about 0 stops the joint bending backwards. The child moves, and the joint by their shares of inverse mass. Indices out of range or zero lengths are skipped
+		void SolveParticleHingeLimit(PhysicsParticle* particles, int32 count, int32 parent, int32 joint, int32 child, cr_vec3 unitHingeAxis, float minRadians, float maxRadians);
+
+		// Each free particle lifted so its ball is on or above the floor height, its lift added to floorPush for ApplyParticleFloorFriction
+		void SolveParticleFloor(PhysicsParticle* particles, int32 count, float floorHeight);
+
+		// After the constraints of a substep of dt: a particle the floor lifted loses its downward speed (no bounce) and, by Coulomb friction, up to floor.friction times the normal speed
+		// the floor took from it of its sliding speed, stopping if it slides slower than floor.restingSpeed
+		void ApplyParticleFloorFriction(PhysicsParticle* particles, int32 count, const ParticleFloor& floor, float dt);
+
+		// Damps the motion of the particles over dt: their mean velocity by linearRate a second, and their velocities relative to it, the turning and flailing of the body, by relativeRate
+		// a second (exponential decay). Rates of 0 or less damp nothing
+		void DampParticleMotion(PhysicsParticle* particles, int32 count, float linearRate, float relativeRate, float dt);
+
+		// The speed of the fastest free particle over the last substep of dt, metres a second, to tell when a body has come to rest. 0 for no particles or a dt of 0 or less
+		[[nodiscard]] float GetMaxParticleSpeed(const PhysicsParticle* particles, int32 count, float dt);
+
+		// The rotation that best turns the rest offsets onto the offsets, each pair weighted (null weights are all 1): the rotational part of their covariance, by the iteration of
+		// Mueller, Bender, Chentanez and Macklin, "A Robust Method to Extract the Rotational Part of Deformations" (2016), started from guess, a rotation such as the last answer, which
+		// makes it converge in a pass or two from frame to frame. Offsets are from the centroids, which the caller takes off. Column vectors, as RotationAboutAxis. Few or degenerate points keep guess
+		[[nodiscard]] Matrix4x4 GetBestFitRotation(const Vec3* restOffsets, const Vec3* offsets, const float* weights, int32 count, cr_m4x4 guess, int32 iterations = 8);
 	}
 
 	namespace Maths::Smoothing

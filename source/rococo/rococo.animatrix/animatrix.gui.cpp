@@ -242,6 +242,7 @@ namespace
 		case EAnimatrixAction::DummyModeNone:
 		case EAnimatrixAction::DummyModeDummy:
 		case EAnimatrixAction::DummyModeOpponent:
+		case EAnimatrixAction::ToggleKill:
 			return true;
 		default:
 			return false;
@@ -375,6 +376,9 @@ namespace
 		// The Weapons page, and what the weapon stage last showed
 		enum { WEAPON_LINES = 17 };
 		IGRWidgetText* weaponTexts[WEAPON_LINES] = { nullptr };
+		IGRWidgetDivision* opponentWeaponRow = nullptr; // Shown in the Opponent mode only
+		IGRWidgetButton* killButton = nullptr;          // Kill, or Revive while she is dead
+		bool isKillTitleRevive = false;
 		HString weaponLines[WEAPON_LINES];
 		WeaponTelemetry weaponShown = {};
 
@@ -766,7 +770,9 @@ namespace
 			weaponTexts[2] = &AddReadOnly("Cut");
 			AddSlider("Swing speed", EAnimatrixSetting::SwingSpeed, 0.1, 2.0, 0.05, 1.0, "x%.2f");
 			AddButtonRow("View", ERowKind::Toggle, { ButtonSpec{ "Volumes", EAnimatrixAction::ToggleWeaponVolumes }, ButtonSpec{ "Reset view", EAnimatrixAction::WeaponViewReset } });
-			AddButtonRow("Fighter", ERowKind::Toggle, { ButtonSpec{ "AI", EAnimatrixAction::ToggleWeaponAI } });
+			AddButtonRow("Fighter", ERowKind::Toggle, { ButtonSpec{ "AI", EAnimatrixAction::ToggleWeaponAI }, ButtonSpec{ "Kill", EAnimatrixAction::ToggleKill } });
+			killButton = buttonCount > 0 && buttonActions[buttonCount - 1] == EAnimatrixAction::ToggleKill ? buttons[buttonCount - 1] : nullptr;
+			isKillTitleRevive = false;
 
 			AddHeader("Solver");
 			cstr names[5] = { "Phase", "Contacts", "Grip gap", "Lowest point", "Keys" };
@@ -786,6 +792,9 @@ namespace
 			// What she fights, three ways: nothing, the attack dummy, or an opponent, a second doll that fights her. How far it stands, whether the dummy bobs and turns, and what the AI attacks and her eyes are on
 			AddHeader("Attack dummy");
 			AddButtonRow("Dummy", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::DummyModeNone }, ButtonSpec{ "Dummy", EAnimatrixAction::DummyModeDummy }, ButtonSpec{ "Opponent", EAnimatrixAction::DummyModeOpponent } });
+			AddButtonRow("Opp weapon", ERowKind::Choice, { ButtonSpec{ "< Prev", EAnimatrixAction::OpponentWeaponPrevious }, ButtonSpec{ "Next >", EAnimatrixAction::OpponentWeaponNext } });
+			opponentWeaponRow = lastRow;
+			opponentWeaponRow->Panel().SetCollapsed(true);
 			AddSlider("Dummy distance", EAnimatrixSetting::DummyDistance, 0.8, 4.5, 0.05, 2.6, "%.2f m");
 			AddSlider("Aggression", EAnimatrixSetting::Aggression, 0.0, 1.0, 0.05, 0.5, "%.2f");
 			AddButtonRow("Dummy motion", ERowKind::Toggle, { ButtonSpec{ "Moving", EAnimatrixAction::ToggleDummyMotion } });
@@ -806,7 +815,14 @@ namespace
 			weaponShown = info;
 			char lines[WEAPON_LINES][160];
 			bool hasError = info.error && *info.error;
-			SafeFormat(lines[0], "%s  %d of %d", info.weapon && *info.weapon ? info.weapon : "(none)", info.weaponIndex + 1, info.weaponCount);
+			if (info.hasOpponent)
+			{
+				SafeFormat(lines[0], "%s %d/%d, opp %s %d/%d", info.weapon && *info.weapon ? info.weapon : "(none)", info.weaponIndex + 1, info.weaponCount, info.opponentWeapon && *info.opponentWeapon ? info.opponentWeapon : "(none)", info.opponentWeaponIndex + 1, info.weaponCount);
+			}
+			else
+			{
+				SafeFormat(lines[0], "%s  %d of %d", info.weapon && *info.weapon ? info.weapon : "(none)", info.weaponIndex + 1, info.weaponCount);
+			}
 			SafeFormat(lines[1], "%s  %d of %d", info.guard && *info.guard ? info.guard : "(none)", info.guardChoice + 1, info.guardChoices);
 			SafeFormat(lines[2], "%s  %d of %d", info.swing && *info.swing ? info.swing : "(none)", info.swingChoice + 1, info.swingChoices);
 			if (hasError)
@@ -815,7 +831,8 @@ namespace
 			}
 			else
 			{
-				SafeFormat(lines[3], "%s  %.2f s", info.isSwinging ? SwingPhaseName(info.phase) : "guard", info.swingSeconds);
+				if (info.isDead) SafeFormat(lines[3], "dead, %s", info.isRagdollAsleep ? "at rest" : "falling");
+				else SafeFormat(lines[3], "%s  %.2f s", info.isSwinging ? SwingPhaseName(info.phase) : "guard", info.swingSeconds);
 			}
 			SafeFormat(lines[4], "%d  in %.3f m, left %.3f m", info.contacts, info.firstDepth, info.residualDepth);
 			SafeFormat(lines[5], "%.3f m, %d hands on", info.gripGap, info.grips);
@@ -895,6 +912,15 @@ namespace
 			{
 				if (i == 7) continue; // The keys, set once
 				SetIfChanged(weaponTexts[i], weaponLines[i], lines[i]);
+			}
+
+			// The opponent's weapon row shows in the Opponent mode only, and Kill reads Revive while she is dead
+			bool isOpponentMode = info.dummyMode == EDummyMode::Opponent;
+			if (opponentWeaponRow && opponentWeaponRow->Panel().IsCollapsed() == isOpponentMode) opponentWeaponRow->Panel().SetCollapsed(!isOpponentMode);
+			if (killButton && isKillTitleRevive != info.isDead)
+			{
+				killButton->SetTitle(info.isDead ? "Revive" : "Kill");
+				isKillTitleRevive = info.isDead;
 			}
 		}
 
@@ -1336,6 +1362,10 @@ namespace
 				else if (buttonActions[i] == EAnimatrixAction::ToggleWeaponAI)
 				{
 					buttons[i]->SetPressedNoCallback(weaponShown.isAI);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ToggleKill)
+				{
+					buttons[i]->SetPressedNoCallback(weaponShown.isDead);
 				}
 				else if (buttonActions[i] == EAnimatrixAction::ToggleDummyMotion)
 				{

@@ -1123,6 +1123,11 @@ namespace Rococo::Animatrix
 		bool isGuardActive = false;  // She holds a guard and has settled into it, so she can parry
 		Dolls::Combat::EDefencePhase defence = Dolls::Combat::EDefencePhase::Open;
 		cstr lastEvent = "";         // The last parry or hit, such as "hit Chest", or blank
+		cstr opponentWeapon = "";    // The opponent's weapon in the Opponent mode, or blank
+		int32 opponentWeaponIndex = -1; // Of the weapons file, or -1
+		bool isDead = false;         // She was killed, and lies as a ragdoll
+		bool hasRagdoll = false;     // The doll file gives the bones of her ragdoll, so Kill can work
+		bool isRagdollAsleep = false; // Her ragdoll has come to rest
 	};
 
 	// The scene of the Weapons mode, its own and apart from the track's IStage: its own doll entities, posed by its own rig, its floor, its weapon, camera and lights. Nothing of the walk runs in it,
@@ -1139,7 +1144,12 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual bool IsActive() const = 0;
 		virtual void Update(Seconds dt) = 0;
 
+		// Her weapon. In the Opponent mode the opponent keeps its own
 		virtual void CycleWeapon(int32 delta) = 0;
+		// The Opponent mode: the opponent's weapon, apart from hers
+		virtual void CycleOpponentWeapon(int32 delta) = 0;
+		// Kills her, the stage's own fighter, in any mode: her doll goes limp as a ragdoll and drops its weapon, and the opponent stops attacking. Pressed again, she comes back to life in her guard
+		virtual void ToggleKill() = 0;
 		virtual void CycleGuard(int32 delta) = 0;
 		virtual void CycleSwing(int32 delta) = 0;
 		virtual void PlaySwing() = 0;
@@ -1391,7 +1401,10 @@ namespace Rococo::Animatrix
 		ToggleDummyMotion, // The attack dummy bobs up and down and turns, or stands still
 		DummyModeNone,     // The three way Dummy toggle: she fights nothing,
 		DummyModeDummy,    // the attack dummy,
-		DummyModeOpponent  // or an opponent, a second doll
+		DummyModeOpponent, // or an opponent, a second doll
+		OpponentWeaponNext,     // The Opponent mode: the opponent's next weapon, apart from hers
+		OpponentWeaponPrevious,
+		ToggleKill         // Kills her, a ragdoll that drops its weapon, or brings her back to life in her guard
 	};
 
 	// The values the panel's sliders set
