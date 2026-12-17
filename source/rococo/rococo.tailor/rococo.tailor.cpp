@@ -48,7 +48,6 @@ namespace
 		float straightLength = 0; // Of the pattern, from the hem to the fold
 		float quarter = 0;      // Of the perimeter of the ellipse, the half width of a bodice in the pattern
 		float neckHalfWidth = 0; // Of the neckline, in the pattern: the shoulders are outside it
-		float shoulderClearance = 0; // Metres the shoulders, over the fold, are placed out from the body, fading to 0 at the fold base and at the neckline
 
 		// The sleeves, left then right
 		Vec3 capCentre[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };
@@ -135,20 +134,7 @@ namespace
 				h = foldBase + b * sinf(phi);
 				fold = cosf(phi);
 			}
-			Vec3 placed = m.torsoAxis + m.up * h + m.left * (a * sinf(theta)) + m.forward * (b * cosf(theta) * fold);
-
-			// Over the shoulders the fold is a quarter ellipse, and the chords of its triangles cut inside it, which showed as pinpricks of skin on the shoulder
-			// slope. The shoulders are placed a little out along the fold's normal, fading to 0 at the fold base and towards the neckline, so the neckline stays put
-			if (shoulderClearance > 0 && p.y > straightLength && b > 0)
-			{
-				float phi = min((p.y - straightLength) / b, 0.5f * PI);
-				float across = clamp((fabsf(p.x) - neckHalfWidth) / max(0.25f * (quarter - neckHalfWidth), 0.001f), 0.0f, 1.0f);
-				across = across * across * (3.0f - 2.0f * across);
-				float weight = sinf(phi) * across;
-				Vec3 normal = m.up * sinf(phi) + (m.left * sinf(theta) + m.forward * (cosf(theta) * fold));
-				placed = placed + NormalizeOr(normal, m.up) * (shoulderClearance * weight);
-			}
-			return placed;
+			return m.torsoAxis + m.up * h + m.left * (a * sinf(theta)) + m.forward * (b * cosf(theta) * fold);
 		}
 
 		Vec3 PlaceSleeve(int32 i, Vec2 p) const
@@ -392,7 +378,6 @@ namespace
 
 			float neckHalfWidth = min(m.neckRadius + style.neckEase, 0.8f * w.quarter);
 			w.neckHalfWidth = neckHalfWidth;
-			w.shoulderClearance = 0.006f;
 
 			// The sides: full at the chest from the underarm up, drawn in to the waist, and let out a little over the hips at the hem
 			float qChest = w.quarter;

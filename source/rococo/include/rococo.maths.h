@@ -1857,6 +1857,17 @@ namespace Rococo
 			// One shot, before a simulation starts: each free particle within reach outside the mesh, or under it by no more than searchDepth, is moved out to reach off the surface, at rest.
 			// For a garment placed round a body, so nothing starts inside the skin. Searches more of the grid than FindContacts, so slower. Returns the particles moved
 			virtual int32 ProjectOut(PhysicsParticle* particles, int32 count, float searchDepth) = 0;
+
+			// The chords of a cloth: its triangles are flat, so where the mesh under them is convex (a shoulder, a collarbone, the base of the neck) an edge or a triangle of the cloth can
+			// cut into the skin while its particles are all outside. The middles of the edges, edgeCount pairs of particle indices in edges, and the centroids of the clothTriangles are
+			// kept off the mesh as particles are. A middle within reach outside the mesh, or under it by no more than the insideDepth, moves the free particles it is the middle of out
+			// along the outward normal, by inverse masses, until it is reach off the surface, and takes from them their share of the speed of the middle into the surface, with Coulomb
+			// friction, as Solve. Deeper middles are left alone. Run it after Solve, on the last substeps of a step is enough. Either list may be null
+			virtual void SolveChords(PhysicsParticle* particles, int32 count, const int32* edges, int32 edgeCount, const ParticleTriangle* clothTriangles, int32 clothTriangleCount, float friction) = 0;
+
+			// As ProjectOut, for the middles of the edges and the centroids of the clothTriangles: each within reach outside the mesh, or under it by no more than searchDepth, moves the free
+			// particles it is the middle of out until it is reach off the surface. The previous positions move with them, so no speed is added. Returns the middles moved
+			virtual int32 ProjectOutChords(PhysicsParticle* particles, int32 count, const int32* edges, int32 edgeCount, const ParticleTriangle* clothTriangles, int32 clothTriangleCount, float searchDepth) = 0;
 		};
 
 		ROCOCO_INTERFACE IParticleMeshColliderSupervisor : IParticleMeshCollider

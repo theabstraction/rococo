@@ -4094,6 +4094,93 @@ void ValidateParticleMeshCollider()
 		VALIDATE(fabsf(deep.position.x - 0.52f) < 1.0e-4f);
 		VALIDATE(deep.position.x == deep.previous.x);
 	}
+
+	// The chords of a cloth: a coarse triangle whose corners are all outside the cube, but whose edges and inside cut into it
+	{
+		IndexTriangle triangles[12];
+		for (int32 q = 0; q < 6; q++)
+		{
+			for (int32 h = 0; h < 2; h++)
+			{
+				IndexTriangle t;
+				t.a = quads[q][0];
+				t.b = quads[q][1 + h];
+				t.c = quads[q][2 + h];
+				Vec3 centroid = (corners[t.a] + corners[t.b] + corners[t.c]) * (1.0f / 3.0f);
+				if (Dot(Cross(corners[t.b] - corners[t.a], corners[t.c] - corners[t.a]), centroid) < 0) std::swap(t.b, t.c);
+				triangles[2 * q + h] = t;
+			}
+		}
+		AutoFree<IParticleMeshColliderSupervisor> mesh = CreateParticleMeshCollider();
+		ParticleMeshSettings settings;
+		settings.clearance = 0.01f;
+		mesh->SetMesh(corners, 8, triangles, 12, settings);
+
+		// How far outside the cube a point is, negative inside
+		auto outside = [](cr_vec3 p) -> float
+		{
+			Vec3 d{ fabsf(p.x) - 0.5f, fabsf(p.y) - 0.5f, fabsf(p.z) - 0.5f };
+			if (d.x <= 0 && d.y <= 0 && d.z <= 0) return max(d.x, max(d.y, d.z));
+			return Length(Vec3{ max(d.x, 0.0f), max(d.y, 0.0f), max(d.z, 0.0f) });
+		};
+
+		// Two corners over the +z face and one past the +x face, so the triangle lies across the top edge of the cube between them
+		auto make = [](PhysicsParticle* cloth)
+		{
+			cloth[0].position = cloth[0].previous = Vec3{ 0.30f, -0.15f, 0.53f };
+			cloth[1].position = cloth[1].previous = Vec3{ 0.30f, 0.15f, 0.53f };
+			cloth[2].position = cloth[2].previous = Vec3{ 0.62f, 0, 0.30f };
+		};
+		const int32 clothEdges[6] = { 0, 1, 1, 2, 2, 0 };
+		ParticleTriangle clothTriangle;
+		clothTriangle.a = 0;
+		clothTriangle.b = 1;
+		clothTriangle.c = 2;
+
+		PhysicsParticle cloth[3];
+		make(cloth);
+		for (int32 i = 0; i < 3; i++) VALIDATE(outside(cloth[i].position) > settings.clearance);
+		Vec3 centre = (cloth[0].position + cloth[1].position + cloth[2].position) * (1.0f / 3.0f);
+		VALIDATE(outside(centre) < 0); // The centroid is inside the cube
+		Vec3 sideMiddle = (cloth[1].position + cloth[2].position) * 0.5f;
+		VALIDATE(outside(sideMiddle) < 0); // And so are the middles of two edges
+
+		// The particles alone leave it cutting in
+		mesh->ProjectOut(cloth, 3, 0.2f);
+		centre = (cloth[0].position + cloth[1].position + cloth[2].position) * (1.0f / 3.0f);
+		VALIDATE(outside(centre) < 0);
+
+		// The chords move it out, at rest, and leave every corner outside
+		VALIDATE(mesh->ProjectOutChords(cloth, 3, clothEdges, 3, &clothTriangle, 1, 0.2f) > 0);
+		for (int32 pass = 0; pass < 4; pass++) mesh->ProjectOutChords(cloth, 3, clothEdges, 3, &clothTriangle, 1, 0.2f);
+		mesh->ProjectOut(cloth, 3, 0.2f);
+		centre = (cloth[0].position + cloth[1].position + cloth[2].position) * (1.0f / 3.0f);
+		VALIDATE(outside(centre) >= settings.clearance - 1.0e-4f);
+		for (int32 e = 0; e < 3; e++)
+		{
+			Vec3 m = (cloth[clothEdges[2 * e]].position + cloth[clothEdges[2 * e + 1]].position) * 0.5f;
+			VALIDATE(outside(m) >= settings.clearance - 1.0e-4f);
+		}
+		for (int32 i = 0; i < 3; i++)
+		{
+			VALIDATE(outside(cloth[i].position) >= settings.clearance - 1.0e-4f);
+			VALIDATE(LengthSq(cloth[i].position - cloth[i].previous) < 1.0e-12f);
+		}
+
+		// The solve during a step does the same, and leaves the cloth no speed into the cube
+		make(cloth);
+		mesh->SolveChords(cloth, 3, clothEdges, 3, &clothTriangle, 1, 0.5f);
+		for (int32 pass = 0; pass < 4; pass++) mesh->SolveChords(cloth, 3, clothEdges, 3, &clothTriangle, 1, 0.5f);
+		centre = (cloth[0].position + cloth[1].position + cloth[2].position) * (1.0f / 3.0f);
+		VALIDATE(outside(centre) >= settings.clearance - 1.0e-4f);
+
+		// A pinned corner stays where it is
+		make(cloth);
+		cloth[2].inverseMass = 0;
+		Vec3 pinned = cloth[2].position;
+		mesh->ProjectOutChords(cloth, 3, clothEdges, 3, &clothTriangle, 1, 0.2f);
+		VALIDATE(LengthSq(cloth[2].position - pinned) == 0);
+	}
 }
 
 void test()

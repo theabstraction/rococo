@@ -6,6 +6,7 @@
 #include <rococo.maths.h>
 #include <rococo.api.h>
 #include <vector>
+#include <algorithm>
 #include <math.h>
 
 using namespace Rococo;
@@ -17,6 +18,9 @@ namespace
 	constexpr float MESH_CULL_MARGIN = 0.15f;    // Metres round the cloth as loaded that the triangles of the collider mesh are kept within
 	constexpr float MESH_CONTACT_MARGIN = 0.012f; // Metres a particle may move in a step and still have the right triangles of the collider mesh
 	constexpr float MESH_PROJECT_DEPTH = 0.08f;   // How deep under the collider mesh a particle is found and moved out when the mesh is set and at a reset
+	constexpr int32 CHORD_SUBSTEPS = 2;           // The substeps at the end of each step that keep the middles of the cloth's edges and the centroids of its triangles off the collider mesh
+	constexpr int32 CHORD_STEP_PASSES = 2;        // Passes of the chords on each of those substeps
+	constexpr int32 CHORD_PROJECT_PASSES = 4;     // Passes of the chords when the mesh is set and at a reset
 
 	class ClothPhysics final : public IClothPhysicsSupervisor
 	{
@@ -31,6 +35,7 @@ namespace
 		std::vector<ParticleTriangle> triangles;
 		std::vector<Vec3> winds;
 		std::vector<Vec3> normals;
+		std::vector<int32> edges;      // The edges of the triangles, each once, as pairs of particle indices, for the chords
 		std::vector<ParticleCapsule> colliders;
 		AutoFree<IParticleMeshColliderSupervisor> mesh;
 		bool hasMesh = false;
@@ -77,9 +82,46 @@ namespace
 			shear.clear();
 			bend.clear();
 			triangles.clear();
+			edges.clear();
 		}
 
-		void Substep(float h)
+		// The edges of the triangles, each once, sorted
+		void BuildEdges()
+		{
+			std::vector<uint64> keys;
+			keys.reserve(3 * triangles.size());
+			for (auto& t : triangles)
+			{
+				const int32 ids[3] = { t.a, t.b, t.c };
+				for (int32 k = 0; k < 3; k++)
+				{
+					uint32 a = (uint32)ids[k];
+					uint32 b = (uint32)ids[(k + 1) % 3];
+					if (a > b) std::swap(a, b);
+					keys.push_back(((uint64)a << 32) | (uint64)b);
+				}
+			}
+			std::sort(keys.begin(), keys.end());
+			keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+			edges.clear();
+			edges.reserve(2 * keys.size());
+			for (uint64 key : keys)
+			{
+				edges.push_back((int32)(key >> 32));
+				edges.push_back((int32)(key & 0xFFFFFFFFull));
+			}
+		}
+
+		void SolveChords(int32 passes)
+		{
+			if (!hasMesh || triangles.empty()) return;
+			for (int32 pass = 0; pass < passes; pass++)
+			{
+				mesh->SolveChords(particles.data(), (int32)particles.size(), edges.data(), (int32)(edges.size() / 2), triangles.data(), (int32)triangles.size(), settings.friction);
+			}
+		}
+
+		void Substep(float h, bool solveChords)
 		{
 			simTime += h;
 			sinceReset += h;
@@ -105,6 +147,7 @@ namespace
 			if (!colliders.empty()) SolveParticleCapsules(p, n, colliders.data(), (int32)colliders.size(), settings.friction);
 			if (hasMesh) mesh->Solve(p, n, settings.friction);
 			if (settings.hasFloor) SolveParticleFloor(p, n, settings.floorHeight);
+			if (solveChords) SolveChords(CHORD_STEP_PASSES);
 
 			DampParticleMotion(p, n, 0.0f, settings.damping, h);
 			ClampParticleSpeeds(p, n, settings.maxSpeed, h);
@@ -115,7 +158,16 @@ namespace
 		{
 			if (!hasMesh || particles.empty()) return;
 			int32 moved = mesh->ProjectOut(particles.data(), (int32)particles.size(), MESH_PROJECT_DEPTH);
-			if (moved > 0) UpdateNormals();
+			for (int32 pass = 0; pass < CHORD_PROJECT_PASSES && !triangles.empty(); pass++)
+			{
+				moved += mesh->ProjectOutChords(particles.data(), (int32)particles.size(), edges.data(), (int32)(edges.size() / 2), triangles.data(), (int32)triangles.size(), MESH_PROJECT_DEPTH);
+			}
+			if (moved > 0)
+			{
+				// The chords may have moved particles back within reach of the surface at their corners: the particles again, at rest
+				mesh->ProjectOut(particles.data(), (int32)particles.size(), MESH_PROJECT_DEPTH);
+				UpdateNormals();
+			}
 		}
 
 		float SubstepSeconds() const
@@ -153,6 +205,7 @@ namespace
 				if (t.a == t.b || t.b == t.c || t.c == t.a) continue;
 				triangles.push_back(ParticleTriangle{ t.a, t.b, t.c });
 			}
+			BuildEdges();
 
 			auto copyLinks = [&tess](Graphics::EClothLink kind, std::vector<ParticleLink>& out)
 			{
@@ -193,6 +246,7 @@ namespace
 			triangles.resize((size_t)MakeParticleGridTriangles(columns, rows, triangles.data(), (int32)triangles.size()));
 
 			AreasFromTriangles();
+			BuildEdges();
 			Reset();
 		}
 
@@ -286,7 +340,7 @@ namespace
 				if (hasMesh) mesh->FindContacts(particles.data(), (int32)particles.size());
 				for (int32 s = 0; s < settings.substeps; s++)
 				{
-					Substep(h);
+					Substep(h, s + CHORD_SUBSTEPS >= settings.substeps);
 					lastSubsteps++;
 				}
 			}

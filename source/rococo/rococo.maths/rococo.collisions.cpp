@@ -1441,6 +1441,130 @@ namespace
 			}
 		}
 
+
+		// The triangle of the mesh whose surface is nearest the point q, of those within r of it, and its contact. False if none is within r
+		bool NearestAt(cr_vec3 q, float r, OUT MeshContact& best)
+		{
+			best.distance = FLT_MAX;
+			bool found = false;
+			ForEachTriangleNear(q, r, [&](int32 t)
+			{
+				MeshContact c = Evaluate(t, q);
+				if (fabsf(c.distance) <= r && fabsf(c.distance) < fabsf(best.distance))
+				{
+					best = c;
+					found = true;
+				}
+			});
+			return found;
+		}
+
+		// The middle of k particles of a cloth, ids into particles: k 2, the middle of an edge, or k 3, the centroid of a triangle. If the middle is within reach outside the mesh, or
+		// under it by no more than depth, the free particles are moved out along the outward normal, shared by their inverse masses, until the middle is reach off the surface. A move of
+		// the middle is shared so that each free particle moves k times its share. Projected, the previous positions move with them, so no speed changes, else the middle keeps none of its
+		// speed into or out of the surface and loses sliding to friction, as PushParticle. Returns true if it moved them
+		bool SolveMiddle(PhysicsParticle* particles, const int32* ids, int32 k, float depth, bool isProjected, float mu)
+		{
+			Vec3 middle{ 0, 0, 0 };
+			Vec3 middleStep{ 0, 0, 0 };
+			float sumW = 0;
+			for (int32 j = 0; j < k; j++)
+			{
+				const PhysicsParticle& p = particles[ids[j]];
+				middle = middle + p.position;
+				middleStep = middleStep + (p.position - p.previous);
+				sumW += max(0.0f, p.inverseMass);
+			}
+			if (sumW <= 0) return false;
+			float inverseK = 1.0f / (float)k;
+			middle = middle * inverseK;
+			middleStep = middleStep * inverseK;
+
+			float reach = settings.clearance > 0 ? settings.clearance : particles[ids[0]].radius;
+			MeshContact best;
+			if (!NearestAt(middle, max(reach, depth), OUT best)) return false;
+			if (best.distance >= reach || best.distance < -depth) return false;
+
+			Vec3 n = best.distance < 0 ? best.faceNormal : OutwardOf(best, middle);
+			float push = reach - best.distance;
+
+			// The step of the middle after the move, less its normal part and the sliding lost to friction, is the step it keeps
+			Vec3 keptStep{ 0, 0, 0 };
+			if (!isProjected)
+			{
+				float speedIn = max(0.0f, -Dot(middleStep, n));
+				Vec3 movedStep = middleStep + n * push;
+				Vec3 slide = movedStep - n * Dot(movedStep, n);
+				float sliding = Length(slide);
+				float grip = mu * (push + speedIn);
+				keptStep = slide * (sliding > grip ? (sliding - grip) / sliding : 0.0f);
+			}
+
+			for (int32 j = 0; j < k; j++)
+			{
+				PhysicsParticle& p = particles[ids[j]];
+				if (p.inverseMass <= 0) continue;
+				float share = (float)k * p.inverseMass / sumW;
+				Vec3 move = n * (push * share);
+				p.position = p.position + move;
+				if (isProjected)
+				{
+					p.previous = p.previous + move;
+				}
+				else
+				{
+					// The previous position moves by the particle's share of the move of the middle's previous position, push n + middleStep - keptStep, so the middle's step becomes keptStep
+					p.previous = p.previous + (move + (middleStep - keptStep) * share);
+				}
+			}
+			return true;
+		}
+
+		int32 SolveChordList(PhysicsParticle* particles, int32 count, const int32* edges, int32 edgeCount, const ParticleTriangle* clothTriangles, int32 clothTriangleCount, float depth, bool isProjected, float mu)
+		{
+			int32 moved = 0;
+			if (triangles.empty() || !particles || count <= 0) return 0;
+			int32 ids[3] = { -1, -1, -1 };
+			if (edges)
+			{
+				for (int32 e = 0; e < edgeCount; e++)
+				{
+					ids[0] = edges[2 * e];
+					ids[1] = edges[2 * e + 1];
+					if (ids[0] < 0 || ids[1] < 0 || ids[0] >= count || ids[1] >= count || ids[0] == ids[1]) continue;
+					if (SolveMiddle(particles, ids, 2, depth, isProjected, mu)) moved++;
+				}
+			}
+			if (clothTriangles)
+			{
+				for (int32 t = 0; t < clothTriangleCount; t++)
+				{
+					ids[0] = clothTriangles[t].a;
+					ids[1] = clothTriangles[t].b;
+					ids[2] = clothTriangles[t].c;
+					bool bad = false;
+					for (int32 j = 0; j < 3; j++)
+					{
+						if (ids[j] < 0 || ids[j] >= count) bad = true;
+					}
+					if (bad || ids[0] == ids[1] || ids[1] == ids[2] || ids[0] == ids[2]) continue;
+					if (SolveMiddle(particles, ids, 3, depth, isProjected, mu)) moved++;
+				}
+			}
+			return moved;
+		}
+
+		void SolveChords(PhysicsParticle* particles, int32 count, const int32* edges, int32 edgeCount, const ParticleTriangle* clothTriangles, int32 clothTriangleCount, float friction) override
+		{
+			lastContacts = SolveChordList(particles, count, edges, edgeCount, clothTriangles, clothTriangleCount, settings.insideDepth, false, max(0.0f, friction));
+		}
+
+		int32 ProjectOutChords(PhysicsParticle* particles, int32 count, const int32* edges, int32 edgeCount, const ParticleTriangle* clothTriangles, int32 clothTriangleCount, float searchDepth) override
+		{
+			lastContacts = SolveChordList(particles, count, edges, edgeCount, clothTriangles, clothTriangleCount, max(0.0f, searchDepth), true, 0.0f);
+			return lastContacts;
+		}
+
 		int32 ProjectOut(PhysicsParticle* particles, int32 count, float searchDepth) override
 		{
 			lastContacts = 0;
