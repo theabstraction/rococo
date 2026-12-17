@@ -262,7 +262,9 @@ namespace
 		float swingSeconds = 0;
 		float swingSpeed = 1.0f;
 		float slide = 0;            // How far the weapon has slid forward through her hands, metres
+		float gripSlide = 0;        // Extra slide, metres, that a staff's solver adds so that a grip held high is not left behind its shoulder
 		float builtSlide = 0;       // The slide the weapon mesh was built with
+		float builtGripSlide = 0;   // The solver's extra slide the weapon mesh was built with
 		float lunge = 0;            // How far a swing has carried her forward, metres, added to her model and her feet
 		WeaponPose swingStart;
 		WeaponPose swingFrom;
@@ -394,11 +396,12 @@ namespace
 		const WeaponSettings* HeldWeapon() const
 		{
 			auto* weapon = Weapon();
-			if (!weapon || slide <= 0 || weapon->gripCount < 2) return weapon;
+			float total = slide + gripSlide;
+			if (!weapon || total <= 0 || weapon->gripCount < 2) return weapon;
 			slidWeapon = *weapon;
 			int32 front = slidWeapon.grips[0].along >= slidWeapon.grips[1].along ? 0 : 1;
 			int32 rear = 1 - front;
-			slidWeapon.grips[front].along = max(slidWeapon.grips[rear].along + 0.15f, slidWeapon.grips[front].along - slide);
+			slidWeapon.grips[front].along = max(slidWeapon.grips[rear].along + 0.15f, slidWeapon.grips[front].along - total);
 			return &slidWeapon;
 		}
 
@@ -1853,6 +1856,73 @@ namespace
 			}
 		}
 
+		// How far behind its own shoulder a high grip of a staff is, in metres ahead: 0 if it is not. The same test as the high staff part of KeepWeaponGripsInFront
+		float HighGripBehindShoulder(const WeaponSettings& weapon, cr_m4x4 frame) const
+		{
+			float shoulderZ = -1.0e30f;
+			for (int32 i = 0; i < capsuleCount; i++)
+			{
+				auto& c = capsules[i];
+				if (c.part == EBodyPart::UpperArm) shoulderZ = max(shoulderZ, max(c.a.z, c.b.z));
+			}
+			if (shoulderZ < -1.0e29f) return 0;
+
+			float worst = 0;
+			for (int32 j = 0; j < weapon.gripCount; j++)
+			{
+				Vec3 g = WeaponPointAt(weapon, frame, weapon.grips[j].along);
+				if (!(g.z > shoulderZ - 0.05f)) continue;
+				bool found = false;
+				float shoulderX = 0;
+				for (int32 i = 0; i < capsuleCount; i++)
+				{
+					auto& c = capsules[i];
+					if (c.part != EBodyPart::UpperArm) continue;
+					Vec3 shoulder = c.a.z >= c.b.z ? c.a : c.b;
+					if ((shoulder.y >= 0) != (g.y >= 0)) continue;
+					if (!found || shoulder.x > shoulderX) shoulderX = shoulder.x;
+					found = true;
+				}
+				if (found) worst = max(worst, shoulderX + 0.12f - g.x);
+			}
+			return max(0.0f, worst);
+		}
+
+		// A staff pointing forward with its grips far apart, held at shoulder height, as at the end of a thrust: the lead hand, stretched out in front, is at the end of
+		// its reach, and the rear grip 0.6 m back along the shaft is then behind the rear shoulder. Pushing the staff forward to bring the rear grip in front of its shoulder
+		// puts the lead hand out of reach, and BringGripsWithinReach, which has the last word so that both hands stay on the shaft, pulls it back again: the two cannot both
+		// be met while the grips are that far apart. So the staff slides forward through her hands, the lead grip moving back along it, until the grips are close enough
+		// for both, as the hands of a thrust let the shaft slide. Each step shortens the grip spacing by a little more than the rear grip is behind, and the solve is run
+		// again, so the spacing ends just close enough and changes smoothly with the pose
+		void FitStaffGripSpacing(Matrix4x4& frame, const Skinning::ISkeletonPose& pose, cr_m4x4 model)
+		{
+			auto* base = Weapon();
+			if (!base || base->material != EWeaponMaterial::Wood || base->gripCount < 2) return;
+
+			for (int32 step = 0; step < 12; step++)
+			{
+				auto* weapon = HeldWeapon();
+				if (!weapon) return;
+				float behind = HighGripBehindShoulder(*weapon, frame);
+				if (behind <= 1.0e-3f) return;
+
+				int32 front = weapon->grips[0].along >= weapon->grips[1].along ? 0 : 1;
+				int32 rear = 1 - front;
+				float spacing = weapon->grips[front].along - weapon->grips[rear].along;
+				if (spacing <= 0.15f + 1.0e-4f) return;
+
+				Vec3 direction = NormalizeOr(Maths::GetColumn(frame, 2), Vec3{ 1, 0, 0 });
+				float along = 2.0f * behind / max(0.35f, fabsf(direction.x)) + 0.005f;
+				gripSlide += min(along, spacing - 0.15f);
+
+				weapon = HeldWeapon();
+				if (!weapon) return;
+				ResolveWeaponCollisions(*weapon, frame, capsules, capsuleCount, 0.0f, Weapons().arena, nullptr, 0);
+				KeepWeaponGripsInFront(*weapon, frame, capsules, capsuleCount, Weapons().arena.clearance);
+				BringGripsWithinReach(*weapon, frame, pose, model);
+			}
+		}
+
 		bool IsAIOn() const
 		{
 			return isAIMode && footwork && fighter;
@@ -2299,6 +2369,12 @@ namespace
 			WeaponSolveResult physicsSolve = ResolveWeaponCollisions(weapon, projected, capsules, capsuleCount, 0.0f, Weapons().arena, physicsContacts, MAX_CONTACTS);
 			KeepWeaponGripsInFront(weapon, projected, capsules, capsuleCount, Weapons().arena.clearance);
 			BringGripsWithinReach(weapon, projected, pose, model);
+			FitStaffGripSpacing(projected, pose, model);
+			// The spacing may have changed, and with it the centre of mass
+			if (auto* held = HeldWeapon())
+			{
+				BuildArmMass(*held);
+			}
 
 			Vec3 projectedCentre{ 0, 0, 0 };
 			TransformPosition(projected, armMass.centre, projectedCentre);
@@ -2550,6 +2626,14 @@ namespace
 				BringGripsWithinReach(*weapon, weaponFrame, *pose, model);
 			}
 
+			// A staff held high whose rear grip the reach solve left behind its shoulder slides forward through her hands until both can be met
+			gripSlide = 0;
+			if (weapon)
+			{
+				FitStaffGripSpacing(weaponFrame, *pose, model);
+				weapon = HeldWeapon();
+			}
+
 			// The arms and weapon chase that, the intention, with inertia
 			if (weapon && IsPhysicsOn())
 			{
@@ -2607,6 +2691,13 @@ namespace
 				Vec3 palmPoint{ 0, 0, 0 };
 				TransformPosition(model * pose->GetBoneWorld(handBones[i]), endFrame.GetPosition(), palmPoint);
 				gripGap = max(gripGap, Length(palmPoint - WeaponPointAt(*weapon, weaponFrame, grip->along)));
+			}
+
+			if (fabsf(gripSlide - builtGripSlide) > 1.0e-4f || fabsf(slide - builtSlide) > 1.0e-4f)
+			{
+				BuildWeaponMesh();
+				builtGripSlide = gripSlide;
+				builtSlide = slide;
 			}
 
 			auto weaponBody = API::ForIBodyComponent::Get(weaponId);
