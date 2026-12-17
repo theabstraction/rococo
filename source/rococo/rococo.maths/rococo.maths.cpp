@@ -3715,8 +3715,8 @@ namespace Rococo::Maths::Physics
 			auto& p = particles[i];
 			if (p.inverseMass <= 0 || p.floorPush <= 0) continue;
 			Vec3 v = GetParticleVelocity(p, dt);
-			if (v.z < 0) v.z = 0; // No bounce
 			float normalSpeed = p.floorPush / dt;
+			v.z = max(0.0f, v.z - normalSpeed); // No bounce, and the lift of the floor gives no upward speed, which would launch a particle that started in the floor
 			float sliding = sqrtf(v.x * v.x + v.y * v.y);
 			float kept = sliding > floor.restingSpeed ? max(0.0f, 1.0f - floor.friction * normalSpeed / sliding) : 0.0f;
 			v.x *= kept;
@@ -3762,6 +3762,20 @@ namespace Rococo::Maths::Physics
 			fastest = max(fastest, Length(particles[i].position - particles[i].previous) / dt);
 		}
 		return fastest;
+	}
+
+	void ClampParticleSpeeds(PhysicsParticle* particles, int32 count, float maxSpeed, float dt)
+	{
+		if (!(dt > 0) || !(maxSpeed > 0)) return;
+		float maxStep = maxSpeed * dt;
+		for (int32 i = 0; i < count; i++)
+		{
+			auto& p = particles[i];
+			if (p.inverseMass <= 0) continue;
+			Vec3 step = p.position - p.previous;
+			float length = Length(step);
+			if (length > maxStep && isfinite(length)) p.previous = p.position - step * (maxStep / length);
+		}
 	}
 
 	Matrix4x4 GetBestFitRotation(const Vec3* restOffsets, const Vec3* offsets, const float* weights, int32 count, cr_m4x4 guess, int32 iterations)
@@ -4041,6 +4055,37 @@ namespace Rococo::Maths::Kinematics
 		if (s < 1.0e-7f)
 		{
 			return c > 0 ? Matrix4x4::Identity() : RotationAboutAxis(GetAnyPerpendicular(ua), PI());
+		}
+
+		return RotationAboutAxis(axis, atan2f(s, c));
+	}
+
+	Matrix4x4 RotationBetween(cr_vec3 a, cr_vec3 b, cr_vec3 axisIfOpposite)
+	{
+		Vec3 ua{ 1, 0, 0 };
+		Vec3 ub{ 1, 0, 0 };
+		if (!TryNormalize(a, OUT ua, TINY) || !TryNormalize(b, OUT ub, TINY))
+		{
+			return Matrix4x4::Identity();
+		}
+
+		float c = Dot(ua, ub);
+		Vec3 axis = Cross(ua, ub);
+		float s = Length(axis);
+
+		// Within about a degree of opposite the axis of the cross product is unreliable: half turn about the given axis instead, made perpendicular to a
+		if (c < 0 && s < 0.02f)
+		{
+			Vec3 side = axisIfOpposite - ua * Dot(axisIfOpposite, ua);
+			Vec3 unitSide{ 0, 0, 1 };
+			if (!TryNormalize(side, OUT unitSide, 1.0e-4f)) unitSide = GetAnyPerpendicular(ua);
+			Matrix4x4 halfTurn = RotationAboutAxis(unitSide, PI());
+			return RotationBetween(TransformDirection(halfTurn, ua), ub) * halfTurn; // The half turn, then the small turn left from -a to b
+		}
+
+		if (s < 1.0e-7f)
+		{
+			return Matrix4x4::Identity();
 		}
 
 		return RotationAboutAxis(axis, atan2f(s, c));

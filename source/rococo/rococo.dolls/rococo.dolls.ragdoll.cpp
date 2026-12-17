@@ -33,7 +33,7 @@ namespace Rococo::Dolls::Ragdoll
 		enum class EFrameKind : int32
 		{
 			Inherit = 0, // Turns with its parent: a chain's end with no tip
-			Transport,   // Carried by the least turn of its segment, from the bone to its one child or tip
+			Transport,   // Turns with its parent, then by the least turn of its segment (to its one child or tip) about its joint's reference axis: a swing with no twist of its own
 			Cluster      // Turns with the rigid cluster it is part of, by the best fit rotation of the cluster
 		};
 
@@ -58,7 +58,9 @@ namespace Rococo::Dolls::Ragdoll
 			int32 cluster = -1;     // The cluster whose rotation it takes, for EFrameKind::Cluster
 			Matrix4x4 startRotation = Matrix4x4::Identity(); // The rotation and scale of the bone in the world when the ragdoll started, its translation zero
 			Matrix4x4 delta = Matrix4x4::Identity();         // The turn of the bone since then, a rotation
-			Vec3 lastDirection{ 0, 0, 1 }; // Of its segment, for EFrameKind::Transport
+			Vec3 referenceStart{ 0, 0, 1 };  // For EFrameKind::Transport: the axis its swing is measured from, in the world when the ragdoll started: its cone's axis, or for a knee or elbow the bone above it
+			Matrix4x4 startSwingInverse = Matrix4x4::Identity(); // The inverse of the least turn from referenceStart to the direction of its segment when the ragdoll started
+			Vec3 lastSwingAxis{ 1, 0, 0 };   // The axis of its last swing, so a swing near a half turn keeps turning the same way
 		};
 
 		struct Cluster
@@ -426,10 +428,11 @@ namespace Rococo::Dolls::Ragdoll
 					}
 				}
 
+				// Each segment's swing is measured from its own direction until BuildLimits gives it the axis of its joint
 				for (int32 i = 0; i < nodeCount; i++)
 				{
 					auto& node = nodes[i];
-					if (node.end >= 0) node.lastDirection = NormalizeOr(particles[node.end].position - particles[i].position, Vec3{ 0, 0, 1 });
+					node.referenceStart = node.end >= 0 ? NormalizeOr(particles[node.end].position - particles[i].position, Vec3{ 0, 0, 1 }) : Vec3{ 0, 0, 1 };
 				}
 
 				// Links: each bone and its tip their lengths as she is now, and each cluster rigid
@@ -474,6 +477,7 @@ namespace Rococo::Dolls::Ragdoll
 				BuildLimits(pose);
 				BuildSeparations();
 				BuildStartVelocities(start);
+				BuildSwingFrames();
 
 				hasStartVelocities = true;
 				isRunning = true;
@@ -559,6 +563,7 @@ namespace Rococo::Dolls::Ragdoll
 						hinge.minRadians = min(ToRadians(Degrees{ -2.0f }), angle - 0.02f);
 						hinge.maxRadians = max(most, angle + 0.02f);
 						limits.push_back(hinge);
+						node.referenceStart = NormalizeOr(upper, node.referenceStart);
 						continue;
 					}
 
@@ -576,6 +581,24 @@ namespace Rococo::Dolls::Ragdoll
 					cone.startAxis = axis;
 					cone.maxRadians = max(ToRadians(ConeOf(node)), AngleBetween(axis, direction) + 0.05f);
 					limits.push_back(cone);
+					node.referenceStart = axis;
+				}
+			}
+
+			// The swing of each segment from its reference axis as she starts, which UpdateFrames takes off again, so every frame starts as the pose she died in
+			void BuildSwingFrames()
+			{
+				for (int32 i = 0; i < (int32)nodes.size(); i++)
+				{
+					auto& node = nodes[i];
+					node.startSwingInverse = Matrix4x4::Identity();
+					node.lastSwingAxis = AnyPerpendicular(node.referenceStart);
+					if (node.frame != EFrameKind::Transport || node.end < 0) continue;
+					Vec3 direction = particles[node.end].position - particles[i].position;
+					Matrix4x4 swing = Maths::Kinematics::RotationBetween(node.referenceStart, direction, node.lastSwingAxis);
+					node.startSwingInverse = TransposeMatrix(RotationPart(swing));
+					Vec3 axis = Cross(node.referenceStart, direction);
+					node.lastSwingAxis = NormalizeOr(axis, node.lastSwingAxis);
 				}
 			}
 
@@ -714,11 +737,17 @@ namespace Rococo::Dolls::Ragdoll
 						break;
 					case EFrameKind::Transport:
 						{
+							// Hierarchical: the bone first turns with its parent, which carries its reference axis, then swings from that axis to its segment as it is now. Its twist about its
+							// own length is so its parent's, whatever way she lies, and the twist between parent and child stays as it was when she died: no candy wrapper at a knee or waist
 							Vec3 direction{ 0, 0, 1 };
 							if (TryNormalize(particles[node.end].position - particles[i].position, OUT direction, 1.0e-5f))
 							{
-								node.delta = Orthonormalized(Maths::Kinematics::RotationBetween(node.lastDirection, direction) * node.delta);
-								node.lastDirection = direction;
+								Matrix4x4 parentDelta = node.parent >= 0 ? nodes[node.parent].delta : Matrix4x4::Identity();
+								Vec3 reference = NormalizeOr(TransformDirection(parentDelta, node.referenceStart), node.referenceStart);
+								Matrix4x4 swing = Maths::Kinematics::RotationBetween(reference, direction, node.lastSwingAxis);
+								Vec3 swingAxis = Cross(reference, direction);
+								if (LengthSq(swingAxis) > 1.0e-6f) node.lastSwingAxis = Normalize(swingAxis);
+								node.delta = Orthonormalized(swing * parentDelta * node.startSwingInverse);
 							}
 						}
 						break;
@@ -766,6 +795,7 @@ namespace Rococo::Dolls::Ragdoll
 					}
 					Maths::Physics::ApplyParticleFloorFriction(p, count, floor, h);
 					Maths::Physics::DampParticleMotion(p, count, settings.linearDamping, settings.relativeDamping, h);
+					Maths::Physics::ClampParticleSpeeds(p, count, settings.maxSpeed, h);
 					UpdateFrames();
 					fastest = max(fastest, Maths::Physics::GetMaxParticleSpeed(p, count, h));
 				}

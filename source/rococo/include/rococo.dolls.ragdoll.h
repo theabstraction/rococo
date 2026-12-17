@@ -14,7 +14,9 @@
 //    neck are cones about their bind pose directions from their parents. Particles of parts that are not neighbours keep apart, so her limbs do not pass through each other or her trunk.
 //  - The floor holds each particle's ball above it, with no bounce, Coulomb friction and damping, and the ragdoll sleeps once it has come to rest.
 //  - It starts from the pose exactly as it is (Start), so there is no pop the frame she dies, and is written back to the pose as IK corrections of the simulated bones (Apply); the bones it does
-//    not simulate, such as fingers, keep their poses relative to their parents. The frames of the bones are carried from the pose she died in by the least turn, so the skin does not twist.
+//    not simulate, such as fingers, keep their poses relative to their parents. The frames of the bones are found from the pelvis out: each bone turns with its parent, then
+//    by the least turn of its own segment from its joint's axis, so no bone twists against its parent and the skin does not pinch at a knee, the waist or a shoulder.
+//  - The floor's lift gives no upward speed and no particle moves faster than maxSpeed, so a body that starts touching the floor, or whose constraints fight, is not flung about.
 // Positions are world space, metres, z up. Speeds metres a second, times seconds
 
 namespace Rococo::Dolls::Ragdoll
@@ -57,13 +59,14 @@ namespace Rococo::Dolls::Ragdoll
 	{
 		float gravity = 9.81f;
 		int32 substeps = 8;          // Of each frame, clamped to 1...32
-		int32 passes = 2;            // Of the constraints each substep, clamped to 1...16
+		int32 passes = 4;            // Of the constraints each substep, clamped to 1...16
 		float maxFrameSeconds = 1.0f / 30.0f; // A longer frame is simulated as this, so a stall does not make it explode
 		float floorHeight = 0;
 		float friction = 0.8f;
 		float restingSpeed = 0.03f;
 		float linearDamping = 0.15f;   // Per second, of the motion of the whole body
-		float relativeDamping = 1.2f;  // Per second, of the motion of its parts relative to the whole, its turning and flailing
+		float relativeDamping = 2.5f;  // Per second, of the motion of its parts relative to the whole, its turning and flailing
+		float maxSpeed = 7.0f;         // No particle moves faster, metres a second: faster than a fall from her height, so it only stops constraints that fight from flinging her
 		float sleepSpeed = 0.04f;      // The ragdoll sleeps once no particle has moved faster than this for sleepSeconds
 		float sleepSeconds = 0.6f;
 		float defaultRadius = 0.04f;   // Of a particle no volume gives a radius

@@ -1321,6 +1321,10 @@ namespace Rococo
 		// The rotation that takes unit vector a to unit vector b by the shortest arc. Opposite vectors rotate by 180 degrees about any perpendicular axis
 		[[nodiscard]] Matrix4x4 RotationBetween(cr_vec3 a, cr_vec3 b);
 
+		// The rotation that takes a to b by the shortest arc, as RotationBetween, but opposite (or nearly opposite) vectors turn by 180 degrees about axisIfOpposite made perpendicular to a,
+		// so a caller that passes the axis of its last turn gets no sudden flip of the frame. An axisIfOpposite parallel to a, or zero, falls back to any perpendicular. Zero vectors give the identity
+		[[nodiscard]] Matrix4x4 RotationBetween(cr_vec3 a, cr_vec3 b, cr_vec3 axisIfOpposite);
+
 		// The unit quaternion of a rotation matrix, with s >= 0
 		[[nodiscard]] Quat GetUnitQuat(cr_m4x4 rotation);
 
@@ -1617,8 +1621,9 @@ namespace Rococo
 		// Each free particle lifted so its ball is on or above the floor height, its lift added to floorPush for ApplyParticleFloorFriction
 		void SolveParticleFloor(PhysicsParticle* particles, int32 count, float floorHeight);
 
-		// After the constraints of a substep of dt: a particle the floor lifted loses its downward speed (no bounce) and, by Coulomb friction, up to floor.friction times the normal speed
-		// the floor took from it of its sliding speed, stopping if it slides slower than floor.restingSpeed
+		// After the constraints of a substep of dt: a particle the floor lifted loses its downward speed and the upward speed the lift itself gave it (no bounce, and a particle that started
+		// inside the floor, or that other constraints pressed into it, is not launched out of it), and, by Coulomb friction, up to floor.friction times the normal speed the floor took from it
+		// of its sliding speed, stopping if it slides slower than floor.restingSpeed
 		void ApplyParticleFloorFriction(PhysicsParticle* particles, int32 count, const ParticleFloor& floor, float dt);
 
 		// Damps the motion of the particles over dt: their mean velocity by linearRate a second, and their velocities relative to it, the turning and flailing of the body, by relativeRate
@@ -1627,6 +1632,10 @@ namespace Rococo
 
 		// The speed of the fastest free particle over the last substep of dt, metres a second, to tell when a body has come to rest. 0 for no particles or a dt of 0 or less
 		[[nodiscard]] float GetMaxParticleSpeed(const PhysicsParticle* particles, int32 count, float dt);
+
+		// Each free particle moving faster than maxSpeed over the substep dt slowed to maxSpeed, keeping its direction: a guard against constraints that fight putting energy into a body.
+		// A maxSpeed or dt of 0 or less does nothing
+		void ClampParticleSpeeds(PhysicsParticle* particles, int32 count, float maxSpeed, float dt);
 
 		// The rotation that best turns the rest offsets onto the offsets, each pair weighted (null weights are all 1): the rotational part of their covariance, by the iteration of
 		// Mueller, Bender, Chentanez and Macklin, "A Robust Method to Extract the Rotational Part of Deformations" (2016), started from guess, a rotation such as the last answer, which
