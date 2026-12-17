@@ -784,15 +784,12 @@ namespace
 			}
 		}
 
-		// The triangles of her body for the shirt to keep off: the most detailed LOD of the body sub model with no more than MAX_COLLIDER_TRIANGLES triangles, or the least detailed if none is
-		// that small, in the world as she stands in her bind pose, through her model matrix. Any doll will do: the C++ knows no LOD, section or bone of hers
-		void MakeBodyColliderMesh(const Geometry::ISubModel& subModel, const Matrix4x4& model)
+		// Adds the triangles of one sub model of her doll to the shirt's collider: the most detailed LOD of it with no more than MAX_COLLIDER_TRIANGLES triangles, or the least
+		// detailed if none is that small, in the world as she stands in her bind pose, through her model matrix. Returns the LOD taken, or -1 if the sub model has none
+		int32 AppendColliderMesh(const Geometry::ISubModel& subModel, const Matrix4x4& model)
 		{
-			bodyColliderVertices.clear();
-			bodyColliderTriangles.clear();
-			bodyColliderLod = -1;
 			int32 lodCount = subModel.GetLODCount();
-			if (lodCount <= 0) return;
+			if (lodCount <= 0) return -1;
 
 			auto triangleCount = [](const Geometry::ILod& lod)
 			{
@@ -813,13 +810,14 @@ namespace
 
 			auto& lod = subModel.Lod(chosen);
 			auto vertices = lod.GetVertexArray();
-			bodyColliderVertices.resize(vertices.nElements);
+			int32 first = (int32)bodyColliderVertices.size();
+			bodyColliderVertices.reserve(bodyColliderVertices.size() + vertices.nElements);
 			for (size_t i = 0; i < vertices.nElements; i++)
 			{
-				bodyColliderVertices[i] = TransformPosition(model, vertices.data[i].position);
+				bodyColliderVertices.push_back(TransformPosition(model, vertices.data[i].position));
 			}
 
-			bodyColliderTriangles.reserve(triangleCount(lod));
+			bodyColliderTriangles.reserve(bodyColliderTriangles.size() + triangleCount(lod));
 			for (int32 i = 0; i < lod.GetSectionCount(); i++)
 			{
 				auto sectionTriangles = lod.GetSection(i).GetTriangleArray();
@@ -827,13 +825,32 @@ namespace
 				{
 					auto& tri = sectionTriangles.data[t];
 					Maths::Triangulation::IndexTriangle corners;
-					corners.a = tri.A;
-					corners.b = tri.B;
-					corners.c = tri.C;
+					corners.a = first + tri.A;
+					corners.b = first + tri.B;
+					corners.c = first + tri.C;
 					bodyColliderTriangles.push_back(corners);
 				}
 			}
-			bodyColliderLod = chosen;
+			return chosen;
+		}
+
+		// The triangles of her doll for the shirt to keep off: those of her body sub model and of every follower drawn with her that is skin, such as a head and neck mesh that reaches
+		// down over the clavicles where the body mesh is open, but not her hair. Any doll will do: the C++ knows no LOD, section or bone of hers
+		void MakeBodyColliderMesh(const Geometry::ISubModel& subModel, const Matrix4x4& model)
+		{
+			bodyColliderVertices.clear();
+			bodyColliderTriangles.clear();
+			bodyColliderLod = AppendColliderMesh(subModel, model);
+
+			for (int32 i = 0; i < dollFollowerCount; i++)
+			{
+				auto followerSkeleton = API::ForISkeletonComponent::Get(dollFollowerIds[i]);
+				auto* followerModel = followerSkeleton ? followerSkeleton->DollSubModel() : nullptr;
+				// Hair cards are thin strips that stand off the head and would push a collar or neckline about, as well as adding many small triangles, so the shirt does not keep off them.
+				// The doll file names the groom's hair sub model Hair
+				if (i < doll.followerCount && EqI(doll.followers[i].c_str(), "Hair")) continue;
+				if (followerModel) AppendColliderMesh(*followerModel, model);
+			}
 		}
 
 		// Drafts the shirt to her measurements, cuts and sews it on MPlat's cloth tesselator and takes it into the physics, placed round her

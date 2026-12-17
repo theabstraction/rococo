@@ -1037,7 +1037,6 @@ namespace
 		std::vector<uint32> stamps;
 		uint32 stamp = 0;
 		std::vector<int32> candidates;   // PARTICLE_MESH_CANDIDATES a particle, -1 for none
-		std::vector<int32> nearby;      // The mesh triangles near the cloth triangle in hand, for SolveSkinSamples
 		int32 candidateParticles = 0;
 		float margin = 0.01f;
 		int32 lastContacts = 0;
@@ -1323,112 +1322,9 @@ namespace
 			}
 			for (auto& n : cornerNormals) n = NormalizeOr(n, Vec3{ 0, 0, 1 }, 1.0e-12f);
 
-
 			stamps.assign(triangles.size(), 0);
 			stamp = 0;
 			BuildGrid(settings.cellSize);
-		}
-
-		// Each sample of the mesh (a corner, the middle of an edge, the centre of a triangle) whose projection along its outward normal falls inside a cloth triangle, and that is
-		// less than the clearance outside that triangle, or behind it by no more than depth, moves the cloth triangle out along the sample's normal until it is the clearance outside
-		// the sample. The move is shared by the free corners of the cloth triangle by their barycentric weights and inverse masses, so the point of the cloth over the sample moves
-		// out by the full amount. Projected, the previous positions move too. Returns the samples that moved the cloth
-		int32 SolveSkinSamples(PhysicsParticle* particles, int32 count, const ParticleTriangle* clothTriangles, int32 clothTriangleCount, float depth, bool isProjected)
-		{
-			int32 moved = 0;
-			if (triangles.empty() || !particles || !clothTriangles || count <= 0) return 0;
-
-			for (int32 c = 0; c < clothTriangleCount; c++)
-			{
-				const ParticleTriangle& ct = clothTriangles[c];
-				if (ct.a < 0 || ct.b < 0 || ct.c < 0 || ct.a >= count || ct.b >= count || ct.c >= count) continue;
-				if (ct.a == ct.b || ct.b == ct.c || ct.c == ct.a) continue;
-				PhysicsParticle* cp[3] = { &particles[ct.a], &particles[ct.b], &particles[ct.c] };
-				float w[3] = { max(0.0f, cp[0]->inverseMass), max(0.0f, cp[1]->inverseMass), max(0.0f, cp[2]->inverseMass) };
-				if (w[0] + w[1] + w[2] <= 0) continue;
-
-				Vec3 a = cp[0]->position;
-				Vec3 b = cp[1]->position;
-				Vec3 cpos = cp[2]->position;
-				Vec3 faceNormal = Cross(b - a, cpos - a);
-				float twiceArea = Length(faceNormal);
-				if (twiceArea < 1.0e-10f) continue;
-				faceNormal = faceNormal / twiceArea;
-
-				float reach = settings.clearance > 0 ? settings.clearance : cp[0]->radius;
-				Vec3 centre = (a + b + cpos) * (1.0f / 3.0f);
-				float radius = sqrtf(max(LengthSq(a - centre), max(LengthSq(b - centre), LengthSq(cpos - centre))));
-				float band = max(reach, depth);
-
-				// The mesh triangles near the cloth triangle, and their samples
-				nearby.clear();
-				ForEachTriangleNear(centre, radius + band, [&](int32 t) { nearby.push_back(t); });
-				for (int32 t : nearby)
-				{
-					const MeshTriangle& mt = triangles[t];
-					// Its three corners, three edge middles and centre. A sample shared by several triangles is tested once for each, which only repeats a push that is then zero
-					Vec3 pts[7];
-					Vec3 nrm[7];
-					pts[0] = mt.a; pts[1] = mt.b; pts[2] = mt.c;
-					pts[3] = (mt.a + mt.b) * 0.5f; pts[4] = (mt.b + mt.c) * 0.5f; pts[5] = (mt.c + mt.a) * 0.5f;
-					pts[6] = mt.centre;
-					for (int32 k = 0; k < 3; k++) nrm[k] = cornerNormals[mt.corners[k]];
-					for (int32 k = 0; k < 3; k++) nrm[3 + k] = NormalizeOr(cornerNormals[mt.corners[k]] + cornerNormals[mt.corners[(k + 1) % 3]], mt.normal, 1.0e-12f);
-					nrm[6] = mt.normal;
-
-					for (int32 k = 0; k < 7; k++)
-					{
-						const Vec3& s = pts[k];
-						const Vec3& n = nrm[k];
-						// Where the line through the sample along its normal meets the plane of the cloth triangle
-						float denom = Dot(n, faceNormal);
-						if (fabsf(denom) < 0.2f) continue; // The cloth is side on to the skin here: another cloth triangle faces it
-						float along = Dot(a - s, faceNormal) / denom; // From the sample to the plane, along n: positive if the plane is outside the sample
-						if (along >= reach || along < -depth) continue;
-						Vec3 hit = s + n * along;
-
-						// Barycentric coordinates of the hit in the cloth triangle
-						Vec3 v0 = b - a;
-						Vec3 v1 = cpos - a;
-						Vec3 v2 = hit - a;
-						float d00 = Dot(v0, v0), d01 = Dot(v0, v1), d11 = Dot(v1, v1);
-						float d20 = Dot(v2, v0), d21 = Dot(v2, v1);
-						float det = d00 * d11 - d01 * d01;
-						if (fabsf(det) < 1.0e-16f) continue;
-						float bv = (d11 * d20 - d01 * d21) / det;
-						float bw = (d00 * d21 - d01 * d20) / det;
-						float bu = 1.0f - bv - bw;
-						constexpr float EDGE = -0.001f;
-						if (bu < EDGE || bv < EDGE || bw < EDGE) continue;
-						bu = max(0.0f, bu); bv = max(0.0f, bv); bw = max(0.0f, bw);
-						float sum = bu + bv + bw;
-						bu /= sum; bv /= sum; bw /= sum;
-
-						float bary[3] = { bu, bv, bw };
-						float denomMove = 0;
-						for (int32 j = 0; j < 3; j++) denomMove += bary[j] * bary[j] * w[j];
-						if (denomMove <= 0) continue;
-						float push = reach - along;
-						for (int32 j = 0; j < 3; j++)
-						{
-							if (w[j] <= 0) continue;
-							Vec3 move = n * (push * bary[j] * w[j] / denomMove);
-							cp[j]->position = cp[j]->position + move;
-							if (isProjected) cp[j]->previous = cp[j]->previous + move;
-						}
-						// The cloth triangle moved and tilted: refresh it for the next sample
-						a = cp[0]->position;
-						b = cp[1]->position;
-						cpos = cp[2]->position;
-						faceNormal = Cross(b - a, cpos - a);
-						twiceArea = Length(faceNormal);
-						if (twiceArea < 1.0e-10f) break;
-						faceNormal = faceNormal / twiceArea;
-						moved++;
-					}
-				}
-			}
-			return moved;
 		}
 
 		void GetStats(ParticleMeshStats& stats) const override
@@ -1666,17 +1562,6 @@ namespace
 		int32 ProjectOutChords(PhysicsParticle* particles, int32 count, const int32* edges, int32 edgeCount, const ParticleTriangle* clothTriangles, int32 clothTriangleCount, float searchDepth) override
 		{
 			lastContacts = SolveChordList(particles, count, edges, edgeCount, clothTriangles, clothTriangleCount, max(0.0f, searchDepth), true, 0.0f);
-			return lastContacts;
-		}
-
-		void SolveSkinPoints(PhysicsParticle* particles, int32 count, const ParticleTriangle* clothTriangles, int32 clothTriangleCount) override
-		{
-			lastContacts = SolveSkinSamples(particles, count, clothTriangles, clothTriangleCount, settings.insideDepth, false);
-		}
-
-		int32 ProjectOutSkinPoints(PhysicsParticle* particles, int32 count, const ParticleTriangle* clothTriangles, int32 clothTriangleCount, float searchDepth) override
-		{
-			lastContacts = SolveSkinSamples(particles, count, clothTriangles, clothTriangleCount, max(0.0f, searchDepth), true);
 			return lastContacts;
 		}
 

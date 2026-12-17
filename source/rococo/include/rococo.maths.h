@@ -1868,14 +1868,6 @@ namespace Rococo
 			// As ProjectOut, for the middles of the edges and the centroids of the clothTriangles: each within reach outside the mesh, or under it by no more than searchDepth, moves the free
 			// particles it is the middle of out until it is reach off the surface. The previous positions move with them, so no speed is added. Returns the middles moved
 			virtual int32 ProjectOutChords(PhysicsParticle* particles, int32 count, const int32* edges, int32 edgeCount, const ParticleTriangle* clothTriangles, int32 clothTriangleCount, float searchDepth) = 0;
-			// The other way round from the chords: the points of the mesh itself, its corners, the middles of its edges and the centres of its triangles, are kept behind the cloth.
-			// A point of the body can poke through the inside of a flat cloth triangle, or across an edge away from its middle, while every particle, edge middle and centroid of the
-			// cloth is outside. Each mesh point whose line along its outward normal meets a cloth triangle inside it, less than the clearance outside the point or behind it by no more
-			// than the insideDepth, moves the free corners of that cloth triangle out along the normal until the cloth is the clearance outside it. Run it after SolveChords
-			virtual void SolveSkinPoints(PhysicsParticle* particles, int32 count, const ParticleTriangle* clothTriangles, int32 clothTriangleCount) = 0;
-
-			// As SolveSkinPoints, at rest: the previous positions move with the particles, so no speed is added, and mesh points behind the cloth by up to searchDepth are found. Returns the points that moved the cloth
-			virtual int32 ProjectOutSkinPoints(PhysicsParticle* particles, int32 count, const ParticleTriangle* clothTriangles, int32 clothTriangleCount, float searchDepth) = 0;
 		};
 
 		ROCOCO_INTERFACE IParticleMeshColliderSupervisor : IParticleMeshCollider
