@@ -67,7 +67,7 @@ namespace Rococo::Dolls::Ragdoll
 		{
 			std::vector<int32> nodes;     // Their particles are the node indices
 			std::vector<Vec3> rest;       // Offsets from the centroid when the ragdoll started
-			std::vector<Vec3> offsets;    // Scratch: the offsets now
+			std::vector<Vec3> offsets;    // Scratch: the offsets now, for the best fit rotation
 			std::vector<float> weights;   // Masses
 			Matrix4x4 rotation = Matrix4x4::Identity();
 		};
@@ -758,6 +758,18 @@ namespace Rococo::Dolls::Ragdoll
 				}
 			}
 
+			// Each cluster held to its shape as she died, turned and moved as a rigid body, keeping its momentum. Its links alone hold only its edges, and the points of a cluster are
+			// nearly in a plane, the pelvis between the hips and the chest between the shoulders, so it would fold through that plane: the best fit rotation of the cluster, and with it
+			// the frames of the bones on it and the axes of the limits they carry, would swing far from the bones, and the limits would fling her limbs about, spinning her as she fell
+			void SolveClusterShapes()
+			{
+				int32 count = (int32)particles.size();
+				for (auto& c : clusters)
+				{
+					Maths::Physics::SolveParticleRigidShape(particles.data(), count, c.nodes.data(), c.rest.data(), c.weights.data(), (int32)c.nodes.size(), c.rotation, c.offsets.data(), 2);
+				}
+			}
+
 			void Advance(float dt) override
 			{
 				if (!isRunning || isAsleep) return;
@@ -789,6 +801,7 @@ namespace Rococo::Dolls::Ragdoll
 					for (int32 pass = 0; pass < passes; pass++)
 					{
 						Maths::Physics::SolveParticleLinks(p, count, links.data(), (int32)links.size());
+						SolveClusterShapes();
 						ApplyLimits();
 						Maths::Physics::SolveParticleSeparations(p, count, separations.data(), (int32)separations.size());
 						Maths::Physics::SolveParticleFloor(p, count, settings.floorHeight);

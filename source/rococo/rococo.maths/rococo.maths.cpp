@@ -3811,6 +3811,35 @@ namespace Rococo::Maths::Physics
 		}
 		return rotation;
 	}
+
+	void SolveParticleRigidShape(PhysicsParticle* particles, int32 count, const int32* indices, const Vec3* restOffsets, const float* weights, int32 shapeCount, Matrix4x4& rotation, Vec3* scratch, int32 iterations)
+	{
+		if (shapeCount < 2 || !particles || !indices || !restOffsets || !weights || !scratch) return;
+
+		Vec3 centre{ 0, 0, 0 };
+		float total = 0;
+		for (int32 k = 0; k < shapeCount; k++)
+		{
+			if (!IsParticleIndex(indices[k], count) || !(weights[k] > 0)) return;
+			centre = centre + particles[indices[k]].position * weights[k];
+			total += weights[k];
+		}
+		centre = centre * (1.0f / total);
+
+		for (int32 k = 0; k < shapeCount; k++)
+		{
+			scratch[k] = particles[indices[k]].position - centre;
+		}
+
+		rotation = GetBestFitRotation(restOffsets, scratch, weights, shapeCount, rotation, iterations);
+
+		for (int32 k = 0; k < shapeCount; k++)
+		{
+			auto& p = particles[indices[k]];
+			if (p.inverseMass <= 0) continue;
+			p.position = centre + TransformDirection(rotation, restOffsets[k]);
+		}
+	}
 }
 
 namespace Rococo::Maths::Smoothing

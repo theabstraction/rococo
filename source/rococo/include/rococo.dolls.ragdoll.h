@@ -9,7 +9,8 @@
 //    volumes of her body, as its doll file names them. Every bone between those and the pelvis is simulated too, so the ragdoll is the tree of her skeleton from the pelvis out to the chains.
 //  - Each simulated bone is a particle at its origin. A bone that ends a chain (a foot, a hand, the head) has a tip particle too, at the far end of its volume or of its farthest child, so it
 //    has a direction of its own. Links keep every bone its length. Where the body branches (the pelvis, the chest), the bone, its parent, its children, and the bones out to the roots of the
-//    limbs that hang from it are one rigid cluster, so the hips and the shoulder girdle keep their shape.
+//    limbs that hang from it are one rigid cluster, so the hips and the shoulder girdle keep their shape. A cluster is held by matching its shape (SolveParticleRigidShape), not by its links
+//    alone, as its points are nearly in a plane and links would let it fold through that plane, swinging the frames and joint limits on it and spinning her as she fell.
 //  - Joint limits keep her anatomy: knees and elbows are hinges that do not bend backwards, about the axis they bend on when she dies; hips, shoulders, ankles, wrists, the spine and the
 //    neck are cones about their bind pose directions from their parents. Particles of parts that are not neighbours keep apart, so her limbs do not pass through each other or her trunk.
 //  - The floor holds each particle's ball above it, with no bounce, Coulomb friction and damping, and the ragdoll sleeps once it has come to rest.

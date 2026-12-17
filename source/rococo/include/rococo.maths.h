@@ -1641,6 +1641,13 @@ namespace Rococo
 		// Mueller, Bender, Chentanez and Macklin, "A Robust Method to Extract the Rotational Part of Deformations" (2016), started from guess, a rotation such as the last answer, which
 		// makes it converge in a pass or two from frame to frame. Offsets are from the centroids, which the caller takes off. Column vectors, as RotationAboutAxis. Few or degenerate points keep guess
 		[[nodiscard]] Matrix4x4 GetBestFitRotation(const Vec3* restOffsets, const Vec3* offsets, const float* weights, int32 count, cr_m4x4 guess, int32 iterations = 8);
+
+		// A rigid shape, matched with a stiffness of 1 (Mueller, Heidelberger, Teschner and Gross, "Meshless Deformations Based on Shape Matching", 2005): the particles of indices are put
+		// where the rest offsets, turned by the best fit rotation (GetBestFitRotation), put them about the weighted centre of the particles. With weights the masses of the particles it keeps
+		// their linear and angular momentum, so it starts no spin of its own. Unlike links between every pair, it holds a shape whose points are nearly in a plane, as a pelvis and its hips,
+		// rigid out of that plane too, and it never turns the shape inside out. The rest offsets are from the weighted centre of the rest shape. rotation is the guess on entry and the fit
+		// on exit; scratch has room for shapeCount offsets. A pinned particle stays where it is. Fewer than two particles, an index out of range or a weight of 0 or less does nothing
+		void SolveParticleRigidShape(PhysicsParticle* particles, int32 count, const int32* indices, const Vec3* restOffsets, const float* weights, int32 shapeCount, Matrix4x4& rotation, Vec3* scratch, int32 iterations = 3);
 	}
 
 	namespace Maths::Smoothing
