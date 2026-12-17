@@ -300,6 +300,7 @@ namespace
 		AutoFree<IAttackDummy> dummy;
 		AutoFree<Combat::IGazeScheduler> gaze;
 		AutoFree<Combat::ICombatApproach> approach;
+		AutoFree<Combat::ICombatExchange> exchange;
 		Random::RandomMT attackRng;
 		float dummyDistance = -1;   // Set by the panel, kept when the scene is built again. Below 0 is the weapons file's
 		bool isDummyMoving = false;
@@ -319,6 +320,9 @@ namespace
 		float swingExtension = 0;        // 0 to 1, as the lunge of a swing: in to the strike and out over the recovery
 		Combat::EAttackEntry attackEntry = Combat::EAttackEntry::StandStill;
 		Combat::EApproachPhase approachPhase = Combat::EApproachPhase::Idle;
+		Combat::ExchangeCommand exchangeCommand; // What the exchange asked this frame
+		bool isWithdrawing = false;
+		float aggression = -1;      // Set by the panel, kept when the scene is built again. Below 0 is the weapons file's
 		float targetDistance = 0;
 		Vec3 aimShift{ 0, 0, 0 };
 
@@ -1860,6 +1864,10 @@ namespace
 			lastMove = EFighterMove::Hold;
 			footPose = FootworkPose();
 			CancelAttack();
+			if (gaze) gaze->Lock(Combat::TargetSpotIndex::Invalid());
+			if (exchange) exchange->Reset();
+			isWithdrawing = false;
+			exchangeCommand = Combat::ExchangeCommand();
 			if (footwork) footwork->Reset(Weapons().fighter.startFootwork);
 			if (fighter) fighter->Reset();
 			if (footwork)
@@ -1902,21 +1910,36 @@ namespace
 			if (footwork) footwork->SetCharge(0, 0, false);
 		}
 
-		// The AI's attack: a random spot of the dummy, the attack for it, and the closing of the distance to it, from which the entry follows. False if there is nothing to attack with
-		bool TryStartAttack()
+		// An attack is over, by its recovery or cut short: the exchange counts it, and her eyes go back to scanning
+		void EndAttack()
+		{
+			bool wasAttacking = isAttacking;
+			CancelAttack();
+			if (gaze) gaze->Lock(Combat::TargetSpotIndex::Invalid());
+			if (wasAttacking && exchange) exchange->OnAttackEnded();
+		}
+
+		// The AI's attack: on the spot her eyes are on, with the attack that suits it (the fighter's pick if it does, else a better one), and the closing of the distance to it,
+		// from which the entry follows. Her eyes stay locked on the spot until the attack is over. False if there is nothing to attack with
+		bool TryStartAttack(int32 candidate)
 		{
 			if (!dummy || !approach || profileCount <= 0) return false;
-			attackSpot = Combat::PickSpot(*dummy, Random::NextFloat(attackRng, 0.0f, 1.0f), Combat::AnySpots());
 			Combat::VulnerableSpot spot;
+			attackSpot = gazeSpot;
 			if (!dummy->TryGetSpot(attackSpot, OUT spot))
 			{
-				attackSpot = Combat::TargetSpotIndex::Invalid();
-				return false;
+				attackSpot = Combat::PickSpot(*dummy, Random::NextFloat(attackRng, 0.0f, 1.0f), Combat::AnySpots());
+				if (!dummy->TryGetSpot(attackSpot, OUT spot))
+				{
+					attackSpot = Combat::TargetSpotIndex::Invalid();
+					return false;
+				}
 			}
 
 			auto sense = ApproachSenseOf(spot.worldPosition);
 			float distance = Combat::GetDistanceAlongFacing(sense.base, spot.worldPosition, sense.facing);
-			int32 k = Combat::ChooseAttack(attackProfiles, profileCount, spot.spot, spot.worldPosition.z, distance, Random::NextFloat(attackRng, 0.0f, 1.0f), Weapons().attack.balance);
+			bool ignoredEffective = false; // Whether it suits the spot; the closest alternative is used when none does
+			int32 k = Combat::ChooseAttackForSpot(attackProfiles, profileCount, candidate, spot.spot, spot.worldPosition.z, distance, Random::NextFloat(attackRng, 0.0f, 1.0f), Weapons().exchange.heightTolerance, Weapons().attack.balance, OUT ignoredEffective);
 			if (k < 0)
 			{
 				attackSpot = Combat::TargetSpotIndex::Invalid();
@@ -1933,6 +1956,9 @@ namespace
 			targetDistance = distance;
 			approachPhase = approach->Phase();
 			attackEntry = Combat::ChooseAttackEntry(distance, attackProfiles[k], Weapons().attack.balance);
+			if (gaze) gaze->Lock(attackSpot);
+			gazeSpot = attackSpot;
+			if (exchange) exchange->OnAttackStarted();
 			return true;
 		}
 
@@ -1942,7 +1968,7 @@ namespace
 			auto* swing = Swing();
 			if (!swing)
 			{
-				CancelAttack();
+				EndAttack();
 				return;
 			}
 
@@ -1976,7 +2002,7 @@ namespace
 			Combat::VulnerableSpot spot;
 			if (!dummy || !dummy->TryGetSpot(attackSpot, OUT spot) || attackProfile < 0)
 			{
-				CancelAttack();
+				EndAttack();
 				return;
 			}
 
@@ -1993,14 +2019,14 @@ namespace
 			{
 				if (!isSwinging && !footwork->IsBusy())
 				{
-					CancelAttack();
+					EndAttack();
 				}
 				return;
 			}
 
 			if (attackClock > 8.0f)
 			{
-				CancelAttack(); // A charge that never closes, such as on a dummy that keeps out of reach of the arena
+				EndAttack(); // A charge that never closes, such as on a dummy that keeps out of reach of the arena
 				return;
 			}
 
@@ -2030,18 +2056,48 @@ namespace
 				}
 				break;
 			default:
-				CancelAttack();
+				EndAttack();
 				break;
 			}
 		}
 
-		// The fighter decides, and the footwork moves: before the weapon's pose is advanced, so a swing it starts begins this frame
+		// After a sequence: she backpedals out of measure at the exchange's speed, in retreat step-drags, until it has her at the stand off or she can go back no further
+		void AdvanceWithdrawal(float dt)
+		{
+			Combat::VulnerableSpot spot;
+			Combat::TargetSpotIndex chest = dummy ? Combat::FindSpot(*dummy, Combat::EVulnerableSpot::Chest) : Combat::TargetSpotIndex::Invalid();
+			float travel = footwork->Travel();
+			float distance = dummy && dummy->TryGetSpot(chest, OUT spot) ? spot.worldPosition.x - travel : 0.0f;
+
+			bool isSettled = !footwork->IsBusy() && !isSwinging;
+			float behind = -Weapons().footwork.maxTravel;
+			bool canWithdraw = travel > behind + 0.02f || !isSettled;
+			exchangeCommand = exchange->Advance(dt, distance, canWithdraw);
+
+			if (exchangeCommand.phase != Combat::EExchangePhase::Withdrawing)
+			{
+				isWithdrawing = false;
+				approachPhase = Combat::EApproachPhase::Idle;
+				return;
+			}
+
+			approachPhase = Combat::EApproachPhase::Withdrawing;
+			if (isSettled && travel > behind + 0.02f)
+			{
+				if (footwork->TryStart(EFighterMove::Retreat)) lastMove = EFighterMove::Retreat;
+			}
+		}
+
+		// The fighter decides, and the footwork moves: before the weapon's pose is advanced, so a swing it starts begins this frame.
+		// The exchange governs the attacks: a sequence of one or two, each on the spot she looks at, then a withdrawal, then a wait set by aggression
 		void AdvanceFighter(float dt)
 		{
 			if (!IsAIOn())
 			{
 				footPose = FootworkPose();
 				if (isAttacking) CancelAttack();
+				if (gaze) gaze->Lock(Combat::TargetSpotIndex::Invalid());
+				isWithdrawing = false;
 				return;
 			}
 
@@ -2050,7 +2106,24 @@ namespace
 			float ahead = dummy ? max(0.0f, dummy->Distance() - Weapons().attack.minStandOff) : maxTravel;
 			footwork->SetTravelLimits(-maxTravel, ahead);
 
-			if (isAttacking)
+			if (exchange && dummy)
+			{
+				if (isWithdrawing || exchange->Phase() == Combat::EExchangePhase::Withdrawing)
+				{
+					isWithdrawing = true;
+					AdvanceWithdrawal(dt);
+				}
+				else
+				{
+					exchangeCommand = exchange->Advance(dt, 0, true);
+				}
+			}
+
+			if (isWithdrawing)
+			{
+				// Nothing else while she goes back
+			}
+			else if (isAttacking)
 			{
 				AdvanceAttack(dt);
 			}
@@ -2064,41 +2137,56 @@ namespace
 				sense.swingChoices = swingCount;
 				sense.guardChoices = guardCount;
 				FighterDecision decision = fighter->Think(dt, sense);
-				switch (decision.move)
+
+				bool usesExchange = exchange && dummy && profileCount > 0;
+				if (usesExchange && exchangeCommand.mayStartAttack && !footwork->IsBusy() && !isSwinging)
 				{
-				case EFighterMove::Advance:
-				case EFighterMove::Retreat:
-				case EFighterMove::Bob:
-				case EFighterMove::WeaveLeft:
-				case EFighterMove::WeaveRight:
-					if (footwork->TryStart(decision.move)) lastMove = decision.move;
-					break;
-				case EFighterMove::SwitchFootwork:
-					footwork->SetFootwork(footwork->Footwork() == EFootworkSet::Arched ? EFootworkSet::Planted : EFootworkSet::Arched);
-					lastMove = decision.move;
-					break;
-				case EFighterMove::Swing:
-					// With the dummy there, a swing is an attack on a spot of it, entered by the distance. Without it, a swing where she stands
-					if (TryStartAttack())
+					// The wait is over, or a follow up of the sequence is due: the attack goes for the spot she looks at, the fighter's swing as the candidate
+					int32 candidate = decision.move == EFighterMove::Swing ? decision.choice : -1;
+					if (TryStartAttack(candidate)) lastMove = EFighterMove::Swing;
+				}
+				else
+				{
+					switch (decision.move)
 					{
+					case EFighterMove::Advance:
+					case EFighterMove::Bob:
+					case EFighterMove::WeaveLeft:
+					case EFighterMove::WeaveRight:
+						if (footwork->TryStart(decision.move)) lastMove = decision.move;
+						break;
+					case EFighterMove::Retreat:
+						// Between sequences she keeps her measure, and does not wander back out of it
+						if (usesExchange && exchange->Phase() == Combat::EExchangePhase::Waiting && exchange->WaitRemaining() <= 0) break;
+						if (footwork->TryStart(decision.move)) lastMove = decision.move;
+						break;
+					case EFighterMove::SwitchFootwork:
+						footwork->SetFootwork(footwork->Footwork() == EFootworkSet::Arched ? EFootworkSet::Planted : EFootworkSet::Arched);
 						lastMove = decision.move;
+						break;
+					case EFighterMove::Swing:
+						// With the exchange, a swing waits for the exchange's turn. Without a dummy, a swing where she stands
+						if (usesExchange)
+						{
+							break;
+						}
+						else if (decision.choice >= 0 && decision.choice < swingCount)
+						{
+							swingChoice = decision.choice;
+							PlaySwing();
+							lastMove = decision.move;
+						}
+						break;
+					case EFighterMove::ChangeGuard:
+						if (decision.choice >= 0 && decision.choice < guardCount)
+						{
+							guardChoice = decision.choice;
+							lastMove = decision.move;
+						}
+						break;
+					default:
+						break;
 					}
-					else if (decision.choice >= 0 && decision.choice < swingCount)
-					{
-						swingChoice = decision.choice;
-						PlaySwing();
-						lastMove = decision.move;
-					}
-					break;
-				case EFighterMove::ChangeGuard:
-					if (decision.choice >= 0 && decision.choice < guardCount)
-					{
-						guardChoice = decision.choice;
-						lastMove = decision.move;
-					}
-					break;
-				default:
-					break;
 				}
 			}
 
@@ -2594,6 +2682,10 @@ namespace
 			CreateDummy();
 			gaze = Combat::CreateGazeScheduler(Weapons().gaze);
 			approach = Combat::CreateCombatApproach(Weapons().attack.balance);
+			exchange = Combat::CreateCombatExchange(Weapons().exchange);
+			if (aggression >= 0) exchange->SetAggression(aggression);
+			isWithdrawing = false;
+			exchangeCommand = Combat::ExchangeCommand();
 			if (Weapons().fighter.seed != 0) attackRng.Seed(Weapons().fighter.seed + 1);
 			gazeSpot = Combat::TargetSpotIndex::Invalid();
 
@@ -2711,6 +2803,12 @@ namespace
 			if (dummy) dummy->SetDistance(dummyDistance);
 		}
 
+		void SetAggression(float value) override
+		{
+			aggression = clamp(value, 0.0f, 1.0f);
+			if (exchange) exchange->SetAggression(aggression);
+		}
+
 		void SetDummyMoving(bool isMoving) override
 		{
 			isDummyMoving = isMoving;
@@ -2791,6 +2889,11 @@ namespace
 			t.entry = attackEntry;
 			t.approach = approachPhase;
 			t.isAttacking = isAttacking;
+			t.aggression = exchange ? exchange->Aggression() : (aggression >= 0 ? aggression : Weapons().exchange.aggression);
+			t.exchange = exchange && IsAIOn() ? exchange->Phase() : Combat::EExchangePhase::Waiting;
+			t.waitRemaining = exchange ? exchange->WaitRemaining() : 0.0f;
+			t.attacksInSequence = exchange ? exchange->AttacksInSequence() : 0;
+			t.sequenceLength = exchange ? exchange->SequenceLength() : 0;
 			t.targetDistance = targetDistance;
 			if (!isAttacking && dummy)
 			{

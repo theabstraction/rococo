@@ -156,6 +156,73 @@ namespace Rococo::Dolls::Combat
 		return -1;
 	}
 
+	AttackFitness GetAttackFitness(const AttackProfile& attack, EVulnerableSpot spot, float spotHeight, float distance, float heightTolerance, const CombatBalanceSettings& settings)
+	{
+		AttackFitness f;
+		f.isDirect = attack.targets.bits == 0 || HasSpot(attack.targets, spot);
+		f.heightGap = fabsf(attack.strikeHeight - spotHeight);
+		f.isEffective = f.isDirect && f.heightGap <= max(0.0f, heightTolerance);
+
+		bool beyondStep = distance - attack.strikeReach > settings.stepDistance + settings.rangeTolerance; // A thrust is favoured from further out
+		float heightScore = 1.0f / (0.15f + f.heightGap);
+		float kindScore = attack.kind == EAttackKind::Thrust ? (beyondStep ? 1.4f : 0.85f) : (beyondStep ? 0.85f : 1.2f);
+		f.score = heightScore * kindScore * (f.isDirect ? 1.0f : 0.25f);
+		return f;
+	}
+
+	int32 ChooseAttackForSpot(const AttackProfile* attacks, int32 count, int32 candidate, EVulnerableSpot spot, float spotHeight, float distance, float roll01, float heightTolerance, const CombatBalanceSettings& settings, OUT bool& effective)
+	{
+		effective = false;
+		if (!attacks || count <= 0) return -1;
+		int32 n = min(count, 64);
+
+		AttackFitness fitness[64];
+		for (int32 i = 0; i < n; i++)
+		{
+			fitness[i] = GetAttackFitness(attacks[i], spot, spotHeight, distance, heightTolerance, settings);
+		}
+
+		if (candidate >= 0 && candidate < n && fitness[candidate].isEffective)
+		{
+			effective = true;
+			return candidate;
+		}
+
+		// The effective attacks, by score
+		float total = 0;
+		for (int32 i = 0; i < n; i++)
+		{
+			if (fitness[i].isEffective) total += max(0.0f, fitness[i].score);
+		}
+		if (total > 0)
+		{
+			effective = true;
+			float pick = Maths::Clamp01(roll01) * total;
+			for (int32 i = 0; i < n; i++)
+			{
+				if (!fitness[i].isEffective || fitness[i].score <= 0) continue;
+				if (pick <= fitness[i].score) return i;
+				pick -= fitness[i].score;
+			}
+			for (int32 i = n - 1; i >= 0; i--)
+			{
+				if (fitness[i].isEffective && fitness[i].score > 0) return i;
+			}
+		}
+
+		// None effective: the closest. One meant for the spot but off in height first, then the nearest in strike height
+		int32 best = -1;
+		for (int32 pass = 0; pass < 2 && best < 0; pass++)
+		{
+			for (int32 i = 0; i < n; i++)
+			{
+				if (pass == 0 && !fitness[i].isDirect) continue;
+				if (best < 0 || fitness[i].heightGap < fitness[best].heightGap) best = i;
+			}
+		}
+		return best;
+	}
+
 	class CombatApproach final : public ICombatApproach
 	{
 		CombatBalanceSettings settings;
@@ -304,6 +371,223 @@ namespace Rococo::Dolls::Combat
 		return new CombatApproach(settings);
 	}
 
+	float GetExchangeWait(const ExchangeSettings& settings, float aggression, float jitter01)
+	{
+		float a = Maths::Clamp01(aggression);
+		float lo = Lerp(max(0.0f, settings.cautiousWaitMin), max(0.0f, settings.aggressiveWaitMin), a);
+		float hi = Lerp(max(0.0f, settings.cautiousWaitMax), max(0.0f, settings.aggressiveWaitMax), a);
+		if (hi < lo)
+		{
+			float t = lo;
+			lo = hi;
+			hi = t;
+		}
+		float wait = lo + (hi - lo) * Maths::Clamp01(jitter01);
+		float jitter = clamp(settings.waitJitter, 0.0f, 0.9f);
+		return max(0.0f, wait * (1.0f + jitter * (2.0f * Maths::Clamp01(jitter01) - 1.0f)));
+	}
+
+	class CombatExchange final : public ICombatExchange
+	{
+		ExchangeSettings settings;
+		Random::RandomMT rng;
+		EExchangePhase phase = EExchangePhase::Waiting;
+		float waitTotal = 0;
+		float waitLeft = 0;
+		int32 attacksInSequence = 0;
+		int32 sequenceLength = 0;
+		int32 sequences = 0;
+		bool isAttackUnderWay = false;
+		float withdrawn = 0;
+		float lastDistance = 0;
+		bool hasLastDistance = false;
+
+		float Roll()
+		{
+			return Random::NextFloat(rng, 0.0f, 1.0f);
+		}
+
+		void BeginWait()
+		{
+			phase = EExchangePhase::Waiting;
+			waitTotal = GetExchangeWait(settings, settings.aggression, Roll());
+			waitLeft = waitTotal;
+			attacksInSequence = 0;
+			sequenceLength = 0;
+			isAttackUnderWay = false;
+			withdrawn = 0;
+			hasLastDistance = false;
+		}
+
+		int32 DrawSequenceLength()
+		{
+			int32 lo = max(1, settings.minAttacks);
+			int32 hi = max(lo, settings.maxAttacks);
+			if (hi == lo) return lo;
+			float a = Maths::Clamp01(settings.aggression);
+			float chance = Maths::Clamp01(Lerp(settings.twoAttackChanceCalm, settings.twoAttackChanceAggressive, a));
+			return Roll() < chance ? hi : lo;
+		}
+
+	public:
+		CombatExchange(const ExchangeSettings& _settings) : settings(_settings), rng(_settings.seed)
+		{
+			settings.aggression = Maths::Clamp01(settings.aggression);
+			Reset();
+		}
+
+		void Free() override
+		{
+			delete this;
+		}
+
+		void SetSettings(const ExchangeSettings& s) override
+		{
+			settings = s;
+			settings.aggression = Maths::Clamp01(settings.aggression);
+		}
+
+		const ExchangeSettings& Settings() const override
+		{
+			return settings;
+		}
+
+		void SetAggression(float aggression) override
+		{
+			float a = Maths::Clamp01(aggression);
+			if (phase == EExchangePhase::Waiting && waitTotal > 0)
+			{
+				// The wait under way keeps its fraction, scaled to the new aggression's range
+				float before = GetExchangeWait(settings, settings.aggression, 0.5f);
+				float after = GetExchangeWait(settings, a, 0.5f);
+				if (before > 0)
+				{
+					float scale = after / before;
+					waitTotal *= scale;
+					waitLeft *= scale;
+				}
+			}
+			settings.aggression = a;
+		}
+
+		float Aggression() const override
+		{
+			return settings.aggression;
+		}
+
+		void Reset() override
+		{
+			if (settings.seed != 0) rng.Seed(settings.seed);
+			sequences = 0;
+			BeginWait();
+		}
+
+		ExchangeCommand Advance(float dt, float distanceToTarget, bool canWithdraw) override
+		{
+			float step = max(0.0f, dt);
+			ExchangeCommand command;
+
+			switch (phase)
+			{
+			case EExchangePhase::Waiting:
+				waitLeft = max(0.0f, waitLeft - step);
+				command.mayStartAttack = waitLeft <= 0;
+				break;
+			case EExchangePhase::Engaged:
+				if (!isAttackUnderWay && attacksInSequence < sequenceLength)
+				{
+					command.mayStartAttack = true;
+					command.isFollowUp = attacksInSequence > 0;
+				}
+				break;
+			case EExchangePhase::Withdrawing:
+				{
+					if (hasLastDistance && distanceToTarget > lastDistance)
+					{
+						withdrawn += distanceToTarget - lastDistance;
+					}
+					lastDistance = distanceToTarget;
+					hasLastDistance = true;
+
+					float toStandOff = max(0.0f, settings.standOffDistance - distanceToTarget);
+					float toDistance = max(0.0f, settings.withdrawDistance - withdrawn);
+					float left = max(toStandOff, toDistance);
+					if (left <= 0.02f || !canWithdraw)
+					{
+						sequences++;
+						BeginWait();
+						break;
+					}
+
+					float speed = max(0.05f, settings.withdrawSpeed);
+					command.withdrawSpeed = min(speed, max(0.15f, 2.5f * left)); // Slowing into the stand off
+					command.withdrawn = withdrawn;
+				}
+				break;
+			default:
+				break;
+			}
+
+			command.phase = phase;
+			return command;
+		}
+
+		void OnAttackStarted() override
+		{
+			if (phase == EExchangePhase::Waiting)
+			{
+				phase = EExchangePhase::Engaged;
+				attacksInSequence = 0;
+				sequenceLength = DrawSequenceLength();
+			}
+			if (phase != EExchangePhase::Engaged) return;
+			attacksInSequence++;
+			isAttackUnderWay = true;
+		}
+
+		void OnAttackEnded() override
+		{
+			if (phase != EExchangePhase::Engaged || !isAttackUnderWay) return;
+			isAttackUnderWay = false;
+			if (attacksInSequence >= sequenceLength)
+			{
+				phase = EExchangePhase::Withdrawing;
+				withdrawn = 0;
+				hasLastDistance = false;
+			}
+		}
+
+		EExchangePhase Phase() const override
+		{
+			return phase;
+		}
+
+		float WaitRemaining() const override
+		{
+			return phase == EExchangePhase::Waiting ? waitLeft : 0.0f;
+		}
+
+		int32 AttacksInSequence() const override
+		{
+			return attacksInSequence;
+		}
+
+		int32 SequenceLength() const override
+		{
+			return sequenceLength;
+		}
+
+		int32 Sequences() const override
+		{
+			return sequences;
+		}
+	};
+
+	ICombatExchange* CreateCombatExchange(const ExchangeSettings& settings)
+	{
+		return new CombatExchange(settings);
+	}
+
 	class GazeScheduler final : public IGazeScheduler
 	{
 		GazeScheduleSettings settings;
@@ -342,11 +626,22 @@ namespace Rococo::Dolls::Combat
 			clock = 0;
 			nextPick = 0; // Pick at once
 			spot = TargetSpotIndex::Invalid();
+			lock = TargetSpotIndex::Invalid();
 			picks = 0;
 		}
 
 		TargetSpotIndex Advance(float dt, const ITargetBody& body, TargetSpotIndex attackSpot) override
 		{
+			if (lock)
+			{
+				VulnerableSpot s;
+				if (body.TryGetSpot(lock, OUT s))
+				{
+					spot = lock;
+					return spot;
+				}
+				lock = TargetSpotIndex::Invalid();
+			}
 			clock += max(0.0f, dt);
 			if (clock >= nextPick)
 			{
@@ -378,6 +673,20 @@ namespace Rococo::Dolls::Combat
 		{
 			return picks;
 		}
+
+		void Lock(TargetSpotIndex locked) override
+		{
+			lock = locked;
+			if (lock) spot = lock;
+		}
+
+		TargetSpotIndex Locked() const override
+		{
+			return lock;
+		}
+
+	private:
+		TargetSpotIndex lock;
 	};
 
 	IGazeScheduler* CreateGazeScheduler(const GazeScheduleSettings& settings)
@@ -436,6 +745,18 @@ namespace Rococo::Dolls::Combat
 		case EApproachPhase::StoppingCharge: return "brake";
 		case EApproachPhase::Planting: return "plant";
 		case EApproachPhase::Ready: return "ready";
+		case EApproachPhase::Withdrawing: return "withdrawing";
+		default: return "?";
+		}
+	}
+
+	cstr ExchangePhaseName(EExchangePhase phase)
+	{
+		switch (phase)
+		{
+		case EExchangePhase::Waiting: return "waiting";
+		case EExchangePhase::Engaged: return "engaged";
+		case EExchangePhase::Withdrawing: return "withdrawing";
 		default: return "?";
 		}
 	}

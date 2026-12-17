@@ -1250,6 +1250,32 @@ namespace
 		}
 	}
 
+	// (Exchange ...) of a weapons file: the AI's sequences of attacks, withdrawal and the wait by aggression
+	void ParseExchange(const ISEXMLDirective& d, Combat::ExchangeSettings& x)
+	{
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "MinAttacks")) x.minAttacks = clamp(GetInt(a), 1, 8);
+			else if (Eq(name, "MaxAttacks")) x.maxAttacks = clamp(GetInt(a), 1, 8);
+			else if (Eq(name, "Aggression")) x.aggression = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "CautiousWaitMin")) x.cautiousWaitMin = max(0.0f, GetFloat(a));
+			else if (Eq(name, "CautiousWaitMax")) x.cautiousWaitMax = max(0.0f, GetFloat(a));
+			else if (Eq(name, "AggressiveWaitMin")) x.aggressiveWaitMin = max(0.0f, GetFloat(a));
+			else if (Eq(name, "AggressiveWaitMax")) x.aggressiveWaitMax = max(0.0f, GetFloat(a));
+			else if (Eq(name, "WaitJitter")) x.waitJitter = clamp(GetFloat(a), 0.0f, 0.9f);
+			else if (Eq(name, "TwoAttackChanceCalm")) x.twoAttackChanceCalm = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "TwoAttackChanceAggressive")) x.twoAttackChanceAggressive = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "WithdrawDistance")) x.withdrawDistance = max(0.0f, GetFloat(a));
+			else if (Eq(name, "StandOffDistance")) x.standOffDistance = max(0.0f, GetFloat(a));
+			else if (Eq(name, "WithdrawSpeed")) x.withdrawSpeed = max(0.05f, GetFloat(a));
+			else if (Eq(name, "HeightTolerance")) x.heightTolerance = max(0.0f, GetFloat(a));
+			else if (Eq(name, "Seed")) x.seed = (uint32)max(0, GetInt(a));
+			else ThrowUnknown(d, a);
+		}
+	}
+
 	// (Gaze ...) of a weapons file: how often her eyes pick a spot of the dummy
 	void ParseGazeSchedule(const ISEXMLDirective& d, Combat::GazeScheduleSettings& g)
 	{
@@ -1442,7 +1468,8 @@ namespace Rococo::Animatrix
 		{ "Speed", "How fast she is asked to travel along the track, in metres a second. Raise it to take her from a stroll to a run; at 0 she stops and settles her feet." },
 		{ "Transparency", "How see through her body is. Raise it to fade her skin away and show the bones inside; at 0 she is solid." },
 		{ "Swing speed", "How fast her swings play in the Weapons mode. Lower it to study a cut in slow motion; 1 is the timing of the weapons file." },
-		{ "Dummy distance", "How far the attack dummy stands from where she starts, in metres. Close, she strikes where she stands or steps in; far, she lunges or charges and brakes first." }
+		{ "Dummy distance", "How far the attack dummy stands from where she starts, in metres. Close, she strikes where she stands or steps in; far, she lunges or charges and brakes first." },
+		{ "Aggression", "How aggressive the AI is in the Weapons mode, 0 to 1. Cautious, she waits several seconds between attack sequences; aggressive, she presses again almost at once, and more often follows up with a second attack." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -1690,7 +1717,8 @@ namespace Rococo::Animatrix
 					else if (Eq(fqName, "Dummy")) ParseDummy(d, weapons.dummy);
 					else if (Eq(fqName, "Attack")) ParseAttack(d, weapons.attack);
 					else if (Eq(fqName, "Gaze")) ParseGazeSchedule(d, weapons.gaze);
-					else ThrowSex(d.S(), "Unknown directive (%s ...) in a weapons file. Known: Weapon, Stance, Guard, Swing, Arena, Footwork, FighterAI, ArmPhysics, Balance, Dummy, Attack, Gaze", fqName);
+					else if (Eq(fqName, "Exchange")) ParseExchange(d, weapons.exchange);
+					else ThrowSex(d.S(), "Unknown directive (%s ...) in a weapons file. Known: Weapon, Stance, Guard, Swing, Arena, Footwork, FighterAI, ArmPhysics, Balance, Dummy, Attack, Gaze, Exchange", fqName);
 
 					if (!Eq(fqName, "Swing") && d.NumberOfChildren() > 0)
 					{

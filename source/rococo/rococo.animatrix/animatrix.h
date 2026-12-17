@@ -559,6 +559,7 @@ namespace Rococo::Animatrix
 		DummySettings dummy;                         // (Dummy ...)
 		AttackSettings attack;                       // (Attack ...)
 		Dolls::Combat::GazeScheduleSettings gaze;    // (Gaze ...): how often her eyes pick a spot of the dummy
+		Dolls::Combat::ExchangeSettings exchange;    // (Exchange ...): sequences of attacks on the spot she looks at, withdrawal, and the wait by aggression
 	};
 
 	enum class EPanelTab : int32
@@ -1083,6 +1084,11 @@ namespace Rococo::Animatrix
 		bool isAttacking;      // An AI attack is under way, from its choice to its recovery
 		float targetDistance;  // Along her facing from her to the spot attacked, or the dummy's chest, metres
 		float chargeSpeed;     // Her body's speed forward, metres a second
+		float aggression = 0.5f; // 0 cautious to 1 aggressive: how long she waits between attack sequences
+		Dolls::Combat::EExchangePhase exchange = Dolls::Combat::EExchangePhase::Waiting; // Where the AI's exchange is
+		float waitRemaining = 0;   // Of the wait before the next sequence, seconds
+		int32 attacksInSequence = 0; // Started in this sequence
+		int32 sequenceLength = 0;    // The attacks this sequence has
 	};
 
 	// The scene of the Weapons mode, its own and apart from the track's IStage: its own doll entities, posed by its own rig, its floor, its weapon, camera and lights. Nothing of the walk runs in it,
@@ -1110,6 +1116,8 @@ namespace Rococo::Animatrix
 		// The attack dummy: its distance from the middle of the floor, metres, clamped to its settings, and whether it bobs and turns
 		virtual void SetDummyDistance(float metres) = 0;
 		virtual void SetDummyMoving(bool isMoving) = 0;
+		// The aggression of the AI's exchanges, 0 cautious to 1 aggressive, clamped
+		virtual void SetAggression(float value) = 0;
 
 		virtual void DragView(int32 dx, int32 dy) = 0;
 		virtual void ZoomBy(int32 clicks) = 0;
@@ -1354,7 +1362,8 @@ namespace Rococo::Animatrix
 		BodyTransparency = 2, // 0 to 1
 		SwingSpeed = 3,  // 0.1 to 2, the Weapons mode
 		DummyDistance = 4, // Metres from the middle of the floor to the attack dummy, the Weapons mode
-		Count = 5
+		Aggression = 5,    // 0 cautious to 1 aggressive, the Weapons mode AI
+		Count = 6
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

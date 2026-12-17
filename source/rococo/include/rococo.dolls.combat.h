@@ -131,6 +131,22 @@ namespace Rococo::Dolls::Combat
 	// thrusts favoured beyond a step, cuts within it. -1 if there are none
 	[[nodiscard]] ROCOCO_DOLLS_API int32 ChooseAttack(const AttackProfile* attacks, int32 count, EVulnerableSpot spot, float spotHeight, float distance, float roll01, const CombatBalanceSettings& settings);
 
+	// How well an attack suits the spot she looks at: whether it is meant for it, and how near its strike height is to the spot's
+	struct AttackFitness
+	{
+		bool isEffective = false;  // It is meant for the spot (or for any), and its strike height is within heightTolerance of the spot's
+		bool isDirect = false;     // It is meant for the spot, or for any
+		float heightGap = 0;       // Between its strike height and the spot's, metres
+		float score = 0;           // Higher is better: directness, the height gap, and the kind against the distance
+	};
+
+	[[nodiscard]] ROCOCO_DOLLS_API AttackFitness GetAttackFitness(const AttackProfile& attack, EVulnerableSpot spot, float spotHeight, float distance, float heightTolerance, const CombatBalanceSettings& settings);
+
+	// The attack for the spot she looks at. The candidate (an index into attacks, -1 for none) is kept if it is effective there. Otherwise the effective attacks are
+	// picked among by score and roll from 0 to 1. If none is effective, the closest is taken: one meant for the spot, else the nearest in strike height, so she never stalls.
+	// effective says whether the attack returned is effective there. -1 only if there are no attacks
+	[[nodiscard]] ROCOCO_DOLLS_API int32 ChooseAttackForSpot(const AttackProfile* attacks, int32 count, int32 candidate, EVulnerableSpot spot, float spotHeight, float distance, float roll01, float heightTolerance, const CombatBalanceSettings& settings, OUT bool& effective);
+
 	// ---- Closing the distance ----
 
 	enum class EApproachPhase : int32
@@ -140,6 +156,7 @@ namespace Rococo::Dolls::Combat
 		StoppingCharge,  // Braking, short of range, to absorb her momentum
 		Planting,        // Stopped, holding the plant for plantSeconds
 		Ready,           // Commit now: the command's entry and entryTravel are the attack's from where she is
+		Withdrawing,     // After her sequence of attacks: going back out of measure (ICombatExchange)
 		Count
 	};
 
@@ -183,6 +200,76 @@ namespace Rococo::Dolls::Combat
 
 	[[nodiscard]] ROCOCO_DOLLS_API ICombatApproach* CreateCombatApproach(const CombatBalanceSettings& settings);
 
+	// ---- Exchanges: sequences of attacks, withdrawal, and the wait set by aggression ----
+
+	enum class EExchangePhase : int32
+	{
+		Waiting = 0,  // Between sequences: she holds her guard and the wait set by aggression runs down. Ready once it has
+		Engaged,      // A sequence: an attack is under way, or a follow up of the sequence is about to start
+		Withdrawing,  // The sequence is over: she goes back out to the stand off
+		Count
+	};
+
+	// How many attacks she makes in a sequence, how far she withdraws, and how long she waits between sequences by aggression
+	struct ExchangeSettings
+	{
+		int32 minAttacks = 1;             // Attacks in a sequence, at least
+		int32 maxAttacks = 2;             // And at most
+		float aggression = 0.5f;         // 0 cautious to 1 aggressive: the wait between sequences, and the chance of the longer sequence
+		float cautiousWaitMin = 3.5f;    // Seconds she waits between sequences at aggression 0
+		float cautiousWaitMax = 4.5f;
+		float aggressiveWaitMin = 0.3f;  // And at aggression 1
+		float aggressiveWaitMax = 0.6f;
+		float waitJitter = 0.1f;         // Each wait is this fraction shorter or longer, at random
+		float twoAttackChanceCalm = 0.2f;       // The chance a sequence has maxAttacks attacks, at aggression 0
+		float twoAttackChanceAggressive = 0.8f; // And at aggression 1
+		float withdrawDistance = 0.6f;   // After a sequence she goes back at least this far, metres
+		float standOffDistance = 1.8f;   // And until she is at least this far from the target, along her facing, metres
+		float withdrawSpeed = 1.0f;      // Metres a second going back
+		float heightTolerance = 0.35f;   // An attack whose strike height is further than this from the spot's is not effective there, metres
+		uint32 seed = 7;                 // Of its random choices, so a run repeats
+	};
+
+	// What the exchange asks of her this frame
+	struct ExchangeCommand
+	{
+		EExchangePhase phase = EExchangePhase::Waiting;
+		bool mayStartAttack = false;   // Waiting and ready, or a follow up of the sequence is due: an attack on the spot she looks at may start
+		bool isFollowUp = false;       // mayStartAttack is a follow up within the sequence
+		float withdrawSpeed = 0;       // While withdrawing: how fast she goes back, metres a second, slowing to a stop at the stand off
+		float withdrawn = 0;           // While withdrawing: how far she has gone back since it began, metres
+	};
+
+	// The exchanges of one fighter: sequences of 1 or 2 attacks on the spot she looks at, a withdrawal after each sequence, and a wait before the next set by aggression.
+	// The host starts attacks when the command allows, tells it when each attack starts and ends, and while it withdraws takes her back at the command's speed
+	ROCOCO_INTERFACE ICombatExchange
+	{
+		virtual void Free() = 0;
+		virtual void SetSettings(const ExchangeSettings& settings) = 0;
+		[[nodiscard]] virtual const ExchangeSettings& Settings() const = 0;
+		// 0 cautious to 1 aggressive. A wait already running is scaled to the new aggression
+		virtual void SetAggression(float aggression) = 0;
+		[[nodiscard]] virtual float Aggression() const = 0;
+		// Back to Waiting with a fresh wait, the seed too
+		virtual void Reset() = 0;
+		// Advances the wait and the withdrawal. distanceToTarget is along her facing to the target, metres; canWithdraw is false once she can go back no further
+		[[nodiscard]] virtual ExchangeCommand Advance(float dt, float distanceToTarget, bool canWithdraw) = 0;
+		// An attack started, as the command allowed. The first of a sequence draws how many the sequence has
+		virtual void OnAttackStarted() = 0;
+		// The attack under way ended. After the last of the sequence she withdraws
+		virtual void OnAttackEnded() = 0;
+		[[nodiscard]] virtual EExchangePhase Phase() const = 0;
+		[[nodiscard]] virtual float WaitRemaining() const = 0;  // Of the wait between sequences, seconds
+		[[nodiscard]] virtual int32 AttacksInSequence() const = 0; // Started in this sequence
+		[[nodiscard]] virtual int32 SequenceLength() const = 0;    // The attacks this sequence has
+		[[nodiscard]] virtual int32 Sequences() const = 0;         // Finished since Reset
+	};
+
+	[[nodiscard]] ROCOCO_DOLLS_API ICombatExchange* CreateCombatExchange(const ExchangeSettings& settings);
+
+	// A wait between sequences at this aggression, seconds: the cautious range at 0 to the aggressive range at 1, interpolated, with jitter01 from 0 to 1
+	[[nodiscard]] ROCOCO_DOLLS_API float GetExchangeWait(const ExchangeSettings& settings, float aggression, float jitter01);
+
 	// ---- Gaze ----
 
 	struct GazeScheduleSettings
@@ -204,6 +291,9 @@ namespace Rococo::Dolls::Combat
 		[[nodiscard]] virtual TargetSpotIndex Advance(float dt, const ITargetBody& body, TargetSpotIndex attackSpot) = 0;
 		[[nodiscard]] virtual TargetSpotIndex Spot() const = 0;
 		[[nodiscard]] virtual int32 Picks() const = 0; // Since Reset
+		// Locks the eyes on a spot, which Advance then returns without picking, until Invalid releases them and the scanning goes on
+		virtual void Lock(TargetSpotIndex spot) = 0;
+		[[nodiscard]] virtual TargetSpotIndex Locked() const = 0;
 	};
 
 	[[nodiscard]] ROCOCO_DOLLS_API IGazeScheduler* CreateGazeScheduler(const GazeScheduleSettings& settings);
@@ -215,4 +305,5 @@ namespace Rococo::Dolls::Combat
 	[[nodiscard]] ROCOCO_DOLLS_API bool TryParseVulnerableSpot(cstr name, OUT EVulnerableSpot& spot);
 	[[nodiscard]] ROCOCO_DOLLS_API cstr AttackEntryName(EAttackEntry entry);
 	[[nodiscard]] ROCOCO_DOLLS_API cstr ApproachPhaseName(EApproachPhase phase);
+	[[nodiscard]] ROCOCO_DOLLS_API cstr ExchangePhaseName(EExchangePhase phase);
 }

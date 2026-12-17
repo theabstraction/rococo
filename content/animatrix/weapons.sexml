@@ -8,7 +8,8 @@
 // (Swing ...): Name, #List Weapons, From and To guards (optional), Approach, Duration, Recovery (seconds), Kind Cut|Thrust and Targets (the vulnerable spots of the dummy it is for: Head Throat Chest LeftShoulder RightShoulder Abdomen Groin LeftLeg RightLeg), Reach (metres, 0 measures it from its strike), then : and its keys (Key (Time) (Phase WindUp|Strike|FollowThrough) (#Vec3 Hold) (#Vec3 Point) (#Vec3 Edge)).
 // (Arena ...): CameraDistance, CameraHeight, CameraYaw, CameraPitch, FloorSize, Clearance, SolverIterations, HandClearance.
 // (Footwork ...), (FighterAI ...), (ArmPhysics ...) and (Balance ...): the AI mode, at the end of the file, one setting a line.
-// (Dummy ...), (Attack ...) and (Gaze ...): the attack dummy in front of her, how the AI closes on it and strikes, and how her eyes pick its spots, after them, one setting a line.
+// (Dummy ...), (Attack ...), (Gaze ...) and (Exchange ...): the attack dummy in front of her, how the AI closes on it and strikes, how her eyes pick its spots, and the AI's sequences of attacks,
+// withdrawal and the wait by aggression, after them, one setting a line.
 
 // A one handed (arming) sword, three and a half feet
 (Weapon (Name OneHandSword) (Material Steel) (Length 1.0668) (Radius 0.012) (TipRadius 0.003) (CrossAlong 0.16) (CrossLength 0.22) (CrossRadius 0.008) (PommelRadius 0.022) (HandleLength 0.16) (GripRadius 0.0138) (RightGrip 0.09) (Mass 1.1) (BalanceAlong 0.24))
@@ -118,12 +119,12 @@
 )
 
 // ---- Staff thrusts, like a spear: she draws back a little, lunges forward, the rear hand drives the butt forward and the shaft slides through the lead hand, and the tip travels about a metre ----
-(Swing (Name "Head Thrust") (#List Weapons Staff) (From HighGuard) (To HighGuard) (Approach 0.25) (Duration 0.45) (Recovery 0.5) (Lunge 0.7) (Slide 0.50) (Kind Thrust) (Targets "Head Throat") :
+(Swing (Name "Head Thrust") (#List Weapons Staff) (From HighGuard) (To HighGuard) (Approach 0.25) (Duration 0.45) (Recovery 0.5) (Lunge 0.7) (Slide 0.50) (Kind Thrust) (Targets "Head Throat LeftShoulder RightShoulder") :
 	(Key (Time 0.10) (Phase WindUp) (#Vec3 Hold 0.11 -0.18 1.47) (#Vec3 Point 0.88 0.46 -0.13) (#Vec3 Edge 0 0 -1))
 	(Key (Time 0.32) (Phase Strike) (#Vec3 Hold 1.03 -0.03 1.48) (#Vec3 Point 1 0.04 0.10) (#Vec3 Edge 0 0 -1))
 )
 
-(Swing (Name "Groin Thrust") (#List Weapons Staff) (From MiddleWard) (To MiddleWard) (Approach 0.25) (Duration 0.45) (Recovery 0.5) (Lunge 0.7) (Slide 0.50) (Kind Thrust) (Targets "Groin Abdomen") :
+(Swing (Name "Groin Thrust") (#List Weapons Staff) (From MiddleWard) (To MiddleWard) (Approach 0.25) (Duration 0.45) (Recovery 0.5) (Lunge 0.7) (Slide 0.50) (Kind Thrust) (Targets "Chest Abdomen Groin") :
 	(Key (Time 0.10) (Phase WindUp) (#Vec3 Hold 0.30 -0.10 1.10) (#Vec3 Point 1 0.12 0))
 	(Key (Time 0.32) (Phase Strike) (#Vec3 Hold 0.97 -0.01 1.04) (#Vec3 Point 1 0.04 -0.15) (#Vec3 Edge 0 0 -1))
 )
@@ -271,4 +272,24 @@
 	(Jitter 0.05)             // Plus or minus, seconds
 	(AttackBias 0.5)          // The chance of picking the attacked spot while attacking
 	(Seed 1)                  // 0 seeds from the clock
+)
+
+// The AI's exchanges: each attack goes for the spot her eyes are on, with an attack of the weapon that suits it. A sequence is one or two attacks, then she withdraws out of measure,
+// then waits before the next sequence, for a time set by aggression (the panel's Aggression slider, 0 cautious to 1 aggressive)
+(Exchange
+	(MinAttacks 1)            // Attacks in a sequence
+	(MaxAttacks 2)
+	(Aggression 0.5)          // The slider's start
+	(CautiousWaitMin 3.5)     // Seconds between sequences at aggression 0
+	(CautiousWaitMax 4.5)
+	(AggressiveWaitMin 0.3)   // And at aggression 1
+	(AggressiveWaitMax 0.6)
+	(WaitJitter 0.1)          // Each wait a tenth shorter or longer, at random
+	(TwoAttackChanceCalm 0.2)       // The chance of a two attack sequence at aggression 0
+	(TwoAttackChanceAggressive 0.8) // And at aggression 1
+	(WithdrawDistance 0.6)    // After a sequence she goes back at least this far, metres
+	(StandOffDistance 1.8)    // And until she is this far from the dummy's chest, metres
+	(WithdrawSpeed 1.0)       // Metres a second going back
+	(HeightTolerance 0.35)    // An attack striking further than this from the spot's height is not effective there, metres
+	(Seed 7)
 )

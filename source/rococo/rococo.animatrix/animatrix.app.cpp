@@ -926,6 +926,7 @@ namespace
 			case EAnimatrixSetting::BodyTransparency: stage->SetBodyTransparency(value); break;
 			case EAnimatrixSetting::SwingSpeed: weaponStage->SetSwingSpeed(value); break;
 			case EAnimatrixSetting::DummyDistance: weaponStage->SetDummyDistance(value); break;
+			case EAnimatrixSetting::Aggression: weaponStage->SetAggression(value); break;
 			default: break;
 			}
 		}

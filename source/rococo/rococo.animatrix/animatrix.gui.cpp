@@ -783,6 +783,7 @@ namespace
 			// The attack dummy: how far it stands, whether it bobs and turns, and what the AI attacks and her eyes are on
 			AddHeader("Attack dummy");
 			AddSlider("Dummy distance", EAnimatrixSetting::DummyDistance, 0.8, 4.5, 0.05, 2.6, "%.2f m");
+			AddSlider("Aggression", EAnimatrixSetting::Aggression, 0.0, 1.0, 0.05, 0.5, "%.2f");
 			AddButtonRow("Dummy", ERowKind::Toggle, { ButtonSpec{ "Moving", EAnimatrixAction::ToggleDummyMotion } });
 			cstr dummyNames[3] = { "Target", "Entry", "Eyes" };
 			for (int32 i = 0; i < 3; i++)
@@ -849,11 +850,23 @@ namespace
 				{
 					bool isClosing = info.approach == Dolls::Combat::EApproachPhase::Charging || info.approach == Dolls::Combat::EApproachPhase::StoppingCharge || info.approach == Dolls::Combat::EApproachPhase::Planting;
 					if (isClosing) SafeFormat(lines[12], "charge, %s, %.2f m/s", Dolls::Combat::ApproachPhaseName(info.approach), info.chargeSpeed);
-					else SafeFormat(lines[12], "%s attack", Dolls::Combat::AttackEntryName(info.entry));
+					else SafeFormat(lines[12], "%s attack, %d of %d", Dolls::Combat::AttackEntryName(info.entry), info.attacksInSequence, info.sequenceLength);
+				}
+				else if (!info.isAI)
+				{
+					SafeFormat(lines[12], "AI off");
+				}
+				else if (info.exchange == Dolls::Combat::EExchangePhase::Withdrawing)
+				{
+					SafeFormat(lines[12], "withdrawing after %d of %d", info.attacksInSequence, info.sequenceLength);
+				}
+				else if (info.waitRemaining > 0)
+				{
+					SafeFormat(lines[12], "waiting %.1f s, aggression %.2f", info.waitRemaining, info.aggression);
 				}
 				else
 				{
-					SafeFormat(lines[12], info.isAI ? "between attacks" : "AI off");
+					SafeFormat(lines[12], "ready, aggression %.2f", info.aggression);
 				}
 				SafeFormat(lines[13], "%s, %d picks", info.gazeSpot && *info.gazeSpot ? info.gazeSpot : "-", info.gazePicks);
 			}
@@ -1176,6 +1189,7 @@ namespace
 			case EAnimatrixSetting::BodyTransparency: return t.bodyTransparency;
 			case EAnimatrixSetting::SwingSpeed: return weaponShown.swingSpeed > 0 ? weaponShown.swingSpeed : 1.0;
 			case EAnimatrixSetting::DummyDistance: return weaponShown.dummyDistance > 0 ? weaponShown.dummyDistance : 2.6;
+			case EAnimatrixSetting::Aggression: return weaponShown.aggression;
 				default: return 0;
 			}
 		}
