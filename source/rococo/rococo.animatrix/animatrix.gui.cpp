@@ -251,6 +251,7 @@ namespace
 		case EAnimatrixAction::ToggleClothDoll:
 		case EAnimatrixAction::ToggleClothShirt:
 		case EAnimatrixAction::ToggleClothWireframe:
+		case EAnimatrixAction::ToggleClothShirtWind:
 			return true;
 		default:
 			return false;
@@ -958,6 +959,7 @@ namespace
 
 			AddHeader("Tailoring");
 			AddButtonRow("Show", ERowKind::Toggle, { ButtonSpec{ "Doll", EAnimatrixAction::ToggleClothDoll }, ButtonSpec{ "Shirt", EAnimatrixAction::ToggleClothShirt }, ButtonSpec{ "Wireframe", EAnimatrixAction::ToggleClothWireframe } });
+			AddButtonRow("Wind", ERowKind::Toggle, { ButtonSpec{ "Shirt wind", EAnimatrixAction::ToggleClothShirtWind } });
 
 			AddHeader("Physics");
 			cstr names[CLOTH_LINES] = { "Material", "Grid", "Wind now", "Motion", "Stretch", "CPU", "Doll", "Shirt", "Keys" };
@@ -1446,6 +1448,10 @@ namespace
 				else if (buttonActions[i] == EAnimatrixAction::ToggleClothShirt)
 				{
 					buttons[i]->SetPressedNoCallback(clothShown.isShirtOn);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ToggleClothShirtWind)
+				{
+					buttons[i]->SetPressedNoCallback(clothShown.isShirtWindOn);
 				}
 				else if (buttonActions[i] == EAnimatrixAction::ToggleClothWireframe)
 				{

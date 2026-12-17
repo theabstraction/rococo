@@ -68,13 +68,19 @@ namespace Rococo::Tailor
 	// The cut of a T-shirt with drop shoulders: front and back bodices and two sleeves
 	struct ShirtStyle
 	{
-		float ease = 0.025f;            // Metres the shirt stands off the body all round, beyond its capsules
-		float lengthBelowWaist = 0.10f; // Of the hem
-		float sleeveLength = 0.7f;      // A fraction of the upper arm from where the sleeve meets the shoulder to the elbow: under 1 a short sleeve
-		float frontNeckDepth = 0.09f;   // Of the neckline below the shoulder line, in the pattern
-		float backNeckDepth = 0.05f; 
-		float neckEase = 0.035f;        // Metres the neckline stands off the neck at the sides
+		float ease = 0.02f;             // Metres the shirt stands off the body all round, beyond its capsules, at the chest and the hips
+		float lengthBelowWaist = 0.04f; // Of the hem: a classic T-shirt ends at the high hip
+		float sleeveLength = 0.6f;      // A fraction of the upper arm from where the sleeve meets the shoulder to the elbow: under 1 a short sleeve
+		float frontNeckDepth = 0.08f;   // Of the neckline below the shoulder line, in the pattern
+		float backNeckDepth = 0.06f;   // Deeper than before, so the back collar lies down behind the neck rather than bunching up against it
+		float neckEase = 0.012f;        // Metres the neckline stands off the neck at the sides
 		float edgeLength = 0.03f;       // Of the triangles, metres
+		float sleeveEase = 0.025f;      // Metres the sleeve cap and the armhole stand off the upper arm, where the sleeve meets the shoulder
+		float cuffEase = 0.008f;        // Metres the cuff stands off the upper arm: the sleeve tapers from the cap to 2 pi (armRadius + cuffEase) at the cuff
+		float waistFraction = 0.72f;    // The half width of the shirt at the waist, as a fraction of its half width at the chest: under 1 a shaped waist
+		float hipFraction = 0.96f;      // And at the hem, over the hips
+		float shoulderDrop = 0.035f;    // Metres the outer end of the shoulder seam is lowered from the top of the shoulders, so it follows the shoulder's slope
+		float shoulderCurve = 0.5f;     // How far the shoulder seam bows back up toward the top of the shoulders between its ends, 0 straight to 1 up to the top
 	};
 
 	enum class EShirtPanel : int32

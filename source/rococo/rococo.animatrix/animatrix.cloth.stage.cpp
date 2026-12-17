@@ -69,7 +69,7 @@ namespace
 	constexpr int32 MAX_GARMENT_COLLIDERS = 32;
 	constexpr int32 MAX_COLLIDER_TRIANGLES = 20000; // The body mesh the shirt keeps off is the most detailed LOD of her body with no more triangles than this
 	constexpr float SHIRT_MESH_CLEARANCE = 0.007f;   // Metres the shirt's particles are kept off the body mesh
-	constexpr float MESH_CAPSULE_INSET = 0.01f;      // Metres the garment capsules are drawn in by when the body mesh is there, so the mesh fits the shirt and the capsules only backstop it
+	constexpr float MESH_CAPSULE_BACKSTOP = 0.55f;   // The share of their radius the garment capsules keep when the body mesh is there: well inside her, so they only backstop the mesh and never hold a fitted waist or sleeve out
 
 	// The wireframe: a ribbon of this width along each edge, lifted off the cloth so it is seen from both sides
 	constexpr float WIRE_HALF_WIDTH = 0.0016f;
@@ -369,6 +369,7 @@ namespace
 		int32 capsuleCount = 0;
 		GustingWind wind;
 		bool isWindOn = true;
+		bool isShirtWindOn = false;
 		float bendStiffness = 0.35f;
 		float damping = 0.3f;
 		int32 substepsThisFrame = 0;
@@ -629,7 +630,7 @@ namespace
 			shirt->SetSettings(t);
 
 			flag->SetWind(wind, isWindOn);
-			shirt->SetWind(wind, isWindOn);
+			shirt->SetWind(wind, isWindOn && isShirtWindOn);
 		}
 
 		// Lays the cloth over the beam and down its +x side, at rest: the anchored row a little over to -x on the top of the beam, round the beam to its +x side, then straight down
@@ -869,13 +870,13 @@ namespace
 
 				shirt->LoadFromTesselator(tess);
 
-				// Her body mesh fits the shirt; the capsules, drawn in a little under it, only backstop it. The shirt as placed is moved out of the mesh before it drapes
+				// Her body mesh fits the shirt; the capsules, drawn well in under it, only backstop it. The shirt as placed is moved out of the mesh before it drapes
 				bool hasBodyMesh = !bodyColliderTriangles.empty();
 				ParticleCapsule shirtCapsules[MAX_GARMENT_COLLIDERS];
 				for (int32 i = 0; i < garmentColliderCount; i++)
 				{
 					shirtCapsules[i] = garmentColliders[i];
-					if (hasBodyMesh) shirtCapsules[i].radius = max(0.5f * shirtCapsules[i].radius, shirtCapsules[i].radius - MESH_CAPSULE_INSET);
+					if (hasBodyMesh) shirtCapsules[i].radius *= MESH_CAPSULE_BACKSTOP;
 				}
 				shirt->SetColliders(shirtCapsules, garmentColliderCount);
 				if (hasBodyMesh)
@@ -1222,6 +1223,12 @@ namespace
 			UpdateCamera();
 		}
 
+		void SetShirtWindOn(bool isOn) override
+		{
+			isShirtWindOn = isOn;
+			ApplySettings();
+		}
+
 		void SetWireframe(bool isOn) override
 		{
 			isWireframe = isOn;
@@ -1286,6 +1293,7 @@ namespace
 			t.isDollShown = isDollShown;
 			t.isShirtOn = isShirtOn;
 			t.isWireframe = isWireframe;
+			t.isShirtWindOn = isShirtWindOn;
 			t.hasShirt = hasShirt && isDollShown && isShirtOn;
 			t.doll = dollText.length() > 0 ? dollText.c_str() : (isDollShown ? "-" : "hidden");
 			t.shirt = shirtText.length() > 0 ? shirtText.c_str() : "off";

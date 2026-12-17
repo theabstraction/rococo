@@ -87,19 +87,14 @@ namespace
 			PhysicsParticle* p = particles.data();
 			IntegrateParticles(p, n, Vec3{ 0, 0, -9.81f }, h);
 
-			float ramp = settings.windRampSeconds > 0 ? clamp(sinceReset / settings.windRampSeconds, 0.0f, 1.0f) : 1.0f;
-			ramp = ramp * ramp * (3.0f - 2.0f * ramp);
+			// With the wind off, or no wind, nothing of the wind is computed: no gusts and no air on the triangles, so a cloth that does not blow costs nothing for it
 			if (isWindOn && wind.speed > 0)
 			{
+				float ramp = settings.windRampSeconds > 0 ? clamp(sinceReset / settings.windRampSeconds, 0.0f, 1.0f) : 1.0f;
+				ramp = ramp * ramp * (3.0f - 2.0f * ramp);
 				for (int32 i = 0; i < n; i++) winds[i] = GetGustingWindVelocity(wind, p[i].position, simTime) * ramp;
+				ApplyParticleTriangleWind(p, n, triangles.data(), (int32)triangles.size(), winds.data(), air, h);
 			}
-			else
-			{
-				for (auto& w : winds) w = Vec3{ 0, 0, 0 };
-			}
-
-			// Still air drags the cloth too, so it is applied with or without the wind
-			ApplyParticleTriangleWind(p, n, triangles.data(), (int32)triangles.size(), winds.data(), air, h);
 
 			for (int32 pass = 0; pass < settings.structuralPasses; pass++)
 			{

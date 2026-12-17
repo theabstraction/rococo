@@ -17,6 +17,9 @@ using namespace Rococo::Maths::Physics;
 namespace
 {
 	constexpr float PI = 3.14159265f;
+	constexpr int32 SIDE_POINTS = 9; // Of the polyline of each side seam of a bodice, from the hem to the underarm
+	constexpr int32 ARMHOLE_POINTS = 7; // Of the polyline of each armhole of a bodice, from the underarm to the shoulder's outer end
+	constexpr int32 SHOULDER_POINTS = 5; // Of the polyline of each shoulder seam of a bodice, from the shoulder's outer end to the neckline
 
 	float HeightOf(const TailorMeasurements& m, cr_vec3 p)
 	{
@@ -94,6 +97,15 @@ namespace
 			return x < 0 ? -angle : angle;
 		}
 
+		// The arc length from the front of the ellipse to the point whose lateral distance from the axis is the given fraction of a, at most the quarter
+		float ArcOfLateral(float lateral) const
+		{
+			float theta = asinf(clamp(lateral / max(a, 0.001f), 0.0f, 1.0f));
+			float f = theta / (0.5f * PI) * (float)ARC_SAMPLES;
+			int32 i = min((int32)f, ARC_SAMPLES - 1);
+			return arcs[i] + (arcs[i + 1] - arcs[i]) * (f - (float)i);
+		}
+
 		float PatternHeight() const
 		{
 			return straightLength + 0.5f * PI * b;
@@ -156,36 +168,49 @@ namespace
 	{
 		ShirtWrap wrap;
 
-		// A bodice, front or back: the hem, the side, the armhole, the shoulder, the neckline, the other shoulder, armhole and side, anticlockwise seen from outside
-		ID_CLOTH_PANEL AddBodice(IClothTesselator& tess, cstr name, float neckDepth, float neckHalfWidth, float underarmY, const int32 segments[5])
+		// The length of a polyline
+		static float PolylineLength(const Vec2* points, int32 count)
 		{
-			float q = wrap.quarter;
+			float length = 0;
+			for (int32 i = 1; i < count; i++) length += Length(points[i] - points[i - 1]);
+			return length;
+		}
+
+		// A bodice, front or back: the hem, the side, the armhole, the shoulder, the neckline, the other shoulder, armhole and side, anticlockwise seen from outside.
+		// The sides curve in to the waist, the shoulders slope down from the neckline to the armholes, and the neckline is a rounded crew that meets the shoulders smoothly
+		ID_CLOTH_PANEL AddBodice(IClothTesselator& tess, cstr name, float neckDepth, float neckHalfWidth, const Vec2* side, int32 sideCount, const Vec2* armhole, int32 armholeCount, const Vec2* shoulder, int32 shoulderCount, const int32 segments[5])
+		{
 			float top = wrap.PatternHeight();
 			ID_CLOTH_PANEL id = tess.BeginPanel(name);
-			Vec2 hem{ -q, 0 };
+			Vec2 hem{ -side[0].x, 0 };
 			tess.AddEdge(&hem, 1, segments[0]);
-			Vec2 side{ q, 0 };
-			tess.AddEdge(&side, 1, segments[1]);
-			Vec2 armhole{ q, underarmY };
-			tess.AddEdge(&armhole, 1, segments[2]);
-			Vec2 shoulder{ q, top };
-			tess.AddEdge(&shoulder, 1, segments[3]);
+			tess.AddEdge(side, sideCount, segments[1]);
+			tess.AddEdge(armhole, armholeCount - 1, segments[2]); // From the underarm up, bowing into the bodice if it must be longer than the straight line
+			Vec2 armholeTop = armhole[armholeCount - 1]; // The armhole's points run from the underarm to the shoulder's outer end, which starts the shoulder edge
+			tess.AddEdge(shoulder, shoulderCount - 1, segments[3]); // From the shoulder's outer end to the neckline, bowed up over the shoulder
 
-			constexpr int32 NECK_POINTS = 12;
+			// A raised cosine: flat where it leaves each shoulder and round at the bottom, so there is no corner at the neck
+			constexpr int32 NECK_POINTS = 16;
 			Vec2 neck[NECK_POINTS];
 			for (int32 k = 0; k < NECK_POINTS; k++)
 			{
-				float t = PI * k / (float)NECK_POINTS;
-				neck[k] = Vec2{ neckHalfWidth * cosf(t), top - neckDepth * sinf(t) };
+				float u = k / (float)NECK_POINTS;
+				neck[k] = Vec2{ neckHalfWidth * cosf(PI * u), top - neckDepth * 0.5f * (1.0f - cosf(2.0f * PI * u)) };
 			}
 			tess.AddEdge(neck, NECK_POINTS, segments[4]);
 
-			Vec2 otherShoulder{ -neckHalfWidth, top };
-			tess.AddEdge(&otherShoulder, 1, segments[3]);
-			Vec2 otherArmhole{ -q, top };
-			tess.AddEdge(&otherArmhole, 1, segments[2]);
-			Vec2 otherSide{ -q, underarmY };
-			tess.AddEdge(&otherSide, 1, segments[1]);
+			// The other shoulder, from the neckline out to the other armhole, the mirror of the first reversed
+			Vec2 otherShoulder[SHOULDER_POINTS];
+			for (int32 i = 0; i < shoulderCount - 1; i++) otherShoulder[i] = Vec2{ -shoulder[shoulderCount - 1 - i].x, shoulder[shoulderCount - 1 - i].y };
+			tess.AddEdge(otherShoulder, shoulderCount - 1, segments[3]);
+			Vec2 otherArmhole[ARMHOLE_POINTS];
+			for (int32 i = 0; i < armholeCount - 1; i++) otherArmhole[i] = Vec2{ -armhole[armholeCount - 1 - i].x, armhole[armholeCount - 1 - i].y };
+			tess.AddEdge(otherArmhole, armholeCount - 1, segments[2]); // Down to the underarm, which starts the side edge
+
+			// The other side, from the underarm down to the hem, the mirror of the first
+			Vec2 otherSide[SIDE_POINTS]; // From the underarm down, without the hem corner, which starts the hem edge
+			for (int32 i = 0; i < sideCount - 1; i++) otherSide[i] = Vec2{ -side[sideCount - 1 - i].x, side[sideCount - 1 - i].y };
+			tess.AddEdge(otherSide, sideCount - 1, segments[1]);
 			tess.EndPanel();
 
 			ClothPanelPlacement placement;
@@ -340,22 +365,109 @@ namespace
 			}
 
 			float underarmY = clamp(w.PatternYOfHeight(underarmHeight), 0.25f * patternHeight, patternHeight - 0.08f);
-			float armhole = patternHeight - underarmY;
-			w.capWidth = 2.0f * armhole;
-			w.cuffWidth = max(2.0f * PI * (m.armRadius + style.ease + 0.01f), 0.75f * w.capWidth);
-			w.cuffWidth = min(w.cuffWidth, w.capWidth);
+
+			// The shoulder seam slopes down from the neckline to the armhole, by shoulderDrop in height, but stays on the fold over the shoulders and leaves the armhole some length
+			float shoulderY = w.PatternYOfHeight(max(w.foldBase + 0.25f * w.b, topHeight - max(0.0f, style.shoulderDrop)));
+			shoulderY = clamp(shoulderY, underarmY + 0.04f, patternHeight);
+
+			// The sleeves fit the upper arm with sleeveEase all round: the armhole is half the sleeve's circumference, and the shoulder's outer end is lowered until the armhole is that long
+			float sleeveRadius = m.armRadius + max(0.0f, style.sleeveEase);
+			float armholeTarget = PI * sleeveRadius;
+			if (shoulderY - underarmY > armholeTarget) shoulderY = underarmY + armholeTarget;
 
 			float upperArm = 0.5f * (Length(m.elbows[0] - w.capCentre[0]) + Length(m.elbows[1] - w.capCentre[1]));
 			w.sleeveLength = max(0.05f, style.sleeveLength * upperArm);
 
 			float neckHalfWidth = min(m.neckRadius + style.neckEase, 0.8f * w.quarter);
 
+			// The sides: full at the chest from the underarm up, drawn in to the waist, and let out a little over the hips at the hem
+			float qChest = w.quarter;
+			float qWaist = w.ArcOfLateral(clamp(style.waistFraction, 0.5f, 1.0f) * w.a);
+			float qHip = w.ArcOfLateral(clamp(style.hipFraction, 0.5f, 1.0f) * w.a);
+			float waistHeight = m.waistHeight + 0.30f * (m.neckBaseHeight - m.waistHeight);
+			float waistY = clamp(waistHeight - w.hemHeight, 0.0f, underarmY);
+
+			Vec2 side[SIDE_POINTS];
+			for (int32 i = 0; i < SIDE_POINTS; i++)
+			{
+				float y = underarmY * i / (float)(SIDE_POINTS - 1);
+				float x;
+				if (y >= waistY || waistY <= 0)
+				{
+					float f = underarmY > waistY ? (y - waistY) / (underarmY - waistY) : 1.0f;
+					f = clamp(f, 0.0f, 1.0f);
+					f = f * f * (3.0f - 2.0f * f);
+					x = qWaist + (qChest - qWaist) * f;
+				}
+				else
+				{
+					float f = y / waistY;
+					f = f * f * (3.0f - 2.0f * f);
+					x = qHip + (qWaist - qHip) * f;
+				}
+				side[i] = Vec2{ x, y };
+			}
+
+			// The armhole, from the underarm to the shoulder's outer end: straight if that is long enough for the sleeve, else bowed into the bodice until it is
+			Vec2 armholeCurve[ARMHOLE_POINTS];
+			auto setArmhole = [&](float bow)
+			{
+				for (int32 i = 0; i < ARMHOLE_POINTS; i++)
+				{
+					float t = i / (float)(ARMHOLE_POINTS - 1);
+					armholeCurve[i] = Vec2{ qChest - bow * sinf(PI * t), underarmY + (shoulderY - underarmY) * t };
+				}
+			};
+			setArmhole(0.0f);
+			if (PolylineLength(armholeCurve, ARMHOLE_POINTS) < armholeTarget)
+			{
+				float lo = 0.0f;
+				float hi = 0.5f * (qChest - neckHalfWidth);
+				for (int32 i = 0; i < 24; i++)
+				{
+					float mid = 0.5f * (lo + hi);
+					setArmhole(mid);
+					if (PolylineLength(armholeCurve, ARMHOLE_POINTS) < armholeTarget) lo = mid; else hi = mid;
+				}
+				setArmhole(hi);
+			}
+			float armhole = PolylineLength(armholeCurve, ARMHOLE_POINTS);
+			w.capWidth = 2.0f * armhole;
+			// The cuff hugs the upper arm: the arm's girth plus cuffEase, so the sleeve tapers from its cap
+			w.cuffWidth = min(2.0f * PI * (m.armRadius + max(0.0f, style.cuffEase)), w.capWidth);
+
+			Vec2 armholeTop = armholeCurve[ARMHOLE_POINTS - 1];
+
+			// The shoulder seam, from its outer end to the neckline: bowed up toward the top of the shoulders by shoulderCurve, so it follows the round of the
+			// shoulder rather than cutting a straight chord below it, and kept a little under the ridge where the front and back meet
+			Vec2 neckCorner{ neckHalfWidth, patternHeight };
+			Vec2 shoulderCurve[SHOULDER_POINTS];
+			float bow = clamp(style.shoulderCurve, 0.0f, 1.0f);
+			for (int32 i = 0; i < SHOULDER_POINTS; i++)
+			{
+				float t = i / (float)(SHOULDER_POINTS - 1);
+				Vec2 straight = armholeTop + (neckCorner - armholeTop) * t;
+				float lift = bow * (patternHeight - straight.y) * sinf(PI * t);
+				shoulderCurve[i] = Vec2{ straight.x, min(straight.y + lift, patternHeight - 0.002f) };
+			}
+			shoulderCurve[SHOULDER_POINTS - 1] = neckCorner;
+			float shoulderLength = PolylineLength(shoulderCurve, SHOULDER_POINTS);
+			float sideLength = PolylineLength(side, SIDE_POINTS);
+
+			constexpr int32 NECK_POINTS = 16;
+			Vec2 neck[NECK_POINTS + 1];
+			for (int32 k = 0; k <= NECK_POINTS; k++)
+			{
+				float u = k / (float)NECK_POINTS;
+				neck[k] = Vec2{ neckHalfWidth * cosf(PI * u), patternHeight - style.frontNeckDepth * 0.5f * (1.0f - cosf(2.0f * PI * u)) };
+			}
+
 			int32 segments[5];
-			segments[0] = SegmentsFor(2.0f * w.quarter, edge, 4);                 // Hem
-			segments[1] = SegmentsFor(underarmY, edge, 2);                        // Side
-			segments[2] = SegmentsFor(armhole, edge, 3);                          // Armhole
-			segments[3] = SegmentsFor(w.quarter - neckHalfWidth, edge, 2);        // Shoulder
-			segments[4] = SegmentsFor(PI * 0.5f * (neckHalfWidth + style.frontNeckDepth), edge, 4); // Neckline, about half the ellipse
+			segments[0] = SegmentsFor(2.0f * side[0].x, edge, 4);                  // Hem
+			segments[1] = SegmentsFor(sideLength, edge, 2);                        // Side
+			segments[2] = SegmentsFor(armhole, edge, 3);                           // Armhole
+			segments[3] = SegmentsFor(shoulderLength, 0.6f * edge, 4);             // Shoulder, finer, so its triangles follow the shoulder
+			segments[4] = SegmentsFor(PolylineLength(neck, NECK_POINTS + 1), edge, 4); // Neckline
 
 			float sleeveSide = sqrtf(w.sleeveLength * w.sleeveLength + 0.25f * (w.capWidth - w.cuffWidth) * (w.capWidth - w.cuffWidth));
 			int32 cuffSegments = SegmentsFor(w.cuffWidth, edge, 4);
@@ -365,8 +477,8 @@ namespace
 			tess.SetInteriorSpacing(edge);
 			tess.SetCustomWrap(&wrap);
 
-			ID_CLOTH_PANEL front = AddBodice(tess, "Front Bodice", style.frontNeckDepth, neckHalfWidth, underarmY, segments);
-			ID_CLOTH_PANEL back = AddBodice(tess, "Back Bodice", style.backNeckDepth, neckHalfWidth, underarmY, segments);
+			ID_CLOTH_PANEL front = AddBodice(tess, "Front Bodice", style.frontNeckDepth, neckHalfWidth, side, SIDE_POINTS, armholeCurve, ARMHOLE_POINTS, shoulderCurve, SHOULDER_POINTS, segments);
+			ID_CLOTH_PANEL back = AddBodice(tess, "Back Bodice", style.backNeckDepth, neckHalfWidth, side, SIDE_POINTS, armholeCurve, ARMHOLE_POINTS, shoulderCurve, SHOULDER_POINTS, segments);
 			ID_CLOTH_PANEL sleeves[2];
 			sleeves[0] = AddSleeve(tess, "Left Sleeve", cuffSegments, underarmSegments, segments[2]);
 			sleeves[1] = AddSleeve(tess, "Right Sleeve", cuffSegments, underarmSegments, segments[2]);

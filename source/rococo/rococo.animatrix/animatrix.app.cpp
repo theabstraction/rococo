@@ -1000,6 +1000,13 @@ namespace
 					clothStage->SetWireframe(!ct.isWireframe);
 				}
 				break;
+			case EAnimatrixAction::ToggleClothShirtWind:
+				{
+					ClothTelemetry ct{};
+					clothStage->GetTelemetry(ct);
+					clothStage->SetShirtWindOn(!ct.isShirtWindOn);
+				}
+				break;
 			case EAnimatrixAction::WeaponNext: weaponStage->CycleWeapon(1); break;
 			case EAnimatrixAction::WeaponPrevious: weaponStage->CycleWeapon(-1); break;
 			case EAnimatrixAction::GuardNext: weaponStage->CycleGuard(1); break;

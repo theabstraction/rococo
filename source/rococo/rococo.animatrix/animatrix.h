@@ -1214,6 +1214,7 @@ namespace Rococo::Animatrix
 		bool isDollShown = false;     // The doll of the config stands beside the gallows
 		bool isShirtOn = false;       // She wears the shirt tailored to her
 		bool isWireframe = false;     // The cloths are drawn as their edges only
+		bool isShirtWindOn = false;   // The shirt is blown by the wind too: off, it only drapes, and its wind costs nothing
 		bool hasShirt = false;        // The shirt is drafted, simulated and shown
 		cstr doll = "";               // The doll, or why there is none
 		cstr shirt = "";              // The shirt, or why there is none
@@ -1252,6 +1253,8 @@ namespace Rococo::Animatrix
 		virtual void SetShirtOn(bool isOn) = 0;
 		// The cloths, and only they, drawn as the edges of their triangles
 		virtual void SetWireframe(bool isOn) = 0;
+		// The wind on the shirt, only while the wind is on: off by default, so the shirt drapes and costs nothing for the wind
+		virtual void SetShirtWindOn(bool isOn) = 0;
 
 		// The orbit camera about the cloth
 		virtual void DragView(int32 dx, int32 dy) = 0;
@@ -1502,7 +1505,8 @@ namespace Rococo::Animatrix
 		ToggleClothWind,    // The wind of the Cloth mode on or off, so the cloth can be seen to settle
 		ToggleClothDoll,    // The doll of the Cloth mode shown or hidden
 		ToggleClothShirt,   // Her tailored shirt on or off
-		ToggleClothWireframe // The cloths drawn as wireframes
+		ToggleClothWireframe, // The cloths drawn as wireframes
+		ToggleClothShirtWind // The wind on the tailored shirt, on or off
 	};
 
 	// The values the panel's sliders set
