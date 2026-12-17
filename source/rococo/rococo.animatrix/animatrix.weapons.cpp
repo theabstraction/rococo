@@ -13,6 +13,8 @@ namespace
 {
 	constexpr float NEAR_HOLD_METRES = 0.08f;   // A contact this near the hold is pushed out bodily: turning about the hold would barely move it
 	constexpr float MAX_TURN_RADIANS = 0.6f;    // The most one iteration turns the weapon
+	constexpr float MIN_FORWARD_NORMAL = 0.3f;  // A butt side contact whose normal points ahead at least this much is pushed out ahead of her
+	constexpr float MAX_FORWARD_PUSH = 3.0f;     // The most, in depths, such a forward push moves the weapon
 
 	struct Penetration
 	{
@@ -469,10 +471,22 @@ namespace Rococo::Animatrix
 			float leverLength = Length(lever);
 			Vec3 unitAxis{ 1, 0, 0 };
 			bool isNearHold = leverLength < NEAR_HOLD_METRES || !TryNormalize(axis, unitAxis) || Length(axis) < 0.2f * leverLength;
-			if (isNearHold || iteration >= maxIterations / 2)
+
+			// A contact on the butt side of the hold, such as the pommel of a sword held low with its point down and forward (Alber, Gedan) sunk in her belly:
+			// turning about the hold to free it swings the long blade on the other side of the hold sideways, across her body, and crosses her arms.
+			// So such a contact moves the weapon bodily, ahead of her when the contact pushes it forward, keeping the direction the guard gives the blade
+			bool isButtSide = worst.capsule >= 0 && Dot(lever, Maths::GetColumn(frame, 2)) < 0.0f;
+			if (isButtSide || isNearHold || iteration >= maxIterations / 2)
 			{
 				// Bodily: the hands follow it
-				frame.SetPosition(hold + worst.normal * worst.depth);
+				Vec3 push = worst.normal * worst.depth;
+				Vec3 ahead{ 1, 0, 0 }; // Facing space: x ahead
+				float forward = Dot(worst.normal, ahead);
+				if (isButtSide && forward > MIN_FORWARD_NORMAL)
+				{
+					push = ahead * min(worst.depth / forward, MAX_FORWARD_PUSH * worst.depth);
+				}
+				frame.SetPosition(hold + push);
 				continue;
 			}
 
