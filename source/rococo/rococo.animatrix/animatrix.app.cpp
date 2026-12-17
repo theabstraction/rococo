@@ -892,6 +892,13 @@ namespace
 				}
 				break;
 			case EAnimatrixAction::WeaponViewReset: weaponStage->ResetView(); break;
+			case EAnimatrixAction::ToggleWeaponAI:
+				{
+					WeaponTelemetry wt{};
+					weaponStage->GetTelemetry(wt);
+					weaponStage->SetAIMode(!wt.isAI);
+				}
+				break;
 			case EAnimatrixAction::FaceUndo: if (faceStudio->Sculpt()) faceStudio->Sculpt()->Undo(); break;
 			case EAnimatrixAction::FaceReset: if (faceStudio->Sculpt()) faceStudio->Sculpt()->Reset(); break;
 			case EAnimatrixAction::MakeoverNext: CycleMakeover(1); break;
@@ -1175,19 +1182,13 @@ namespace
 			Vec4 h = screenToWorld * Vec4{ ndcX, ndcY, ndcZ, 1.0f };
 			if (!isfinite(h.w) || fabsf(h.w) < 1.0e-12f) return false;
 			world = Vec3{ h.x / h.w, h.y / h.w, h.z / h.w };
-			return isfinite(world.x) && isfinite(world.y) && isfinite(world.z);
+			return IsFinite(world);
 		}
 
 		// Model space of her face from world space, by the inverse of her model matrix, a rotation and a translation
 		static Vec3 WorldToModelDirection(const Matrix4x4& model, cr_vec3 w)
 		{
 			return Vec3{ model.row0.x * w.x + model.row1.x * w.y + model.row2.x * w.z, model.row0.y * w.x + model.row1.y * w.y + model.row2.y * w.z, model.row0.z * w.x + model.row1.z * w.y + model.row2.z * w.z };
-		}
-
-		static Vec3 ModelToWorldPoint(const Matrix4x4& model, cr_vec3 p)
-		{
-			Vec4 w = model * Vec4{ p.x, p.y, p.z, 1.0f };
-			return Vec3{ w.x, w.y, w.z };
 		}
 
 		bool TryPickFace(Vec2i screen, Face::FacePick& pick, float& depth) const
@@ -1219,7 +1220,7 @@ namespace
 				return false;
 			}
 
-			depth = Length(ModelToWorldPoint(model, pick.point) - eye);
+			depth = Length(TransformPosition(model, pick.point) - eye);
 			return true;
 		}
 
@@ -1235,7 +1236,7 @@ namespace
 				return false;
 			}
 
-			Vec3 world = ModelToWorldPoint(model, modelPoint);
+			Vec3 world = TransformPosition(model, modelPoint);
 			Vec4 clip = worldToScreen * Vec4{ world.x, world.y, world.z, 1.0f };
 			if (!isfinite(clip.w) || clip.w <= 0.001f) return false; // Behind the camera
 			float nx = clip.x / clip.w;
@@ -1334,7 +1335,7 @@ namespace
 			}
 
 			Vec4 f = model * Vec4{ facing.x, facing.y, facing.z, 0.0f };
-			Vec3 world = ModelToWorldPoint(model, position);
+			Vec3 world = TransformPosition(model, position);
 			return Dot(Vec3{ f.x, f.y, f.z }, eye - world) > 0.0f;
 		}
 

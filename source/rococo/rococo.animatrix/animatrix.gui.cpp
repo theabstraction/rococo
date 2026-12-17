@@ -237,6 +237,7 @@ namespace
 		case EAnimatrixAction::ModeFace:
 		case EAnimatrixAction::ModeWeapons:
 		case EAnimatrixAction::ToggleWeaponVolumes:
+		case EAnimatrixAction::ToggleWeaponAI:
 			return true;
 		default:
 			return false;
@@ -368,7 +369,7 @@ namespace
 		HString lastMakeover;
 
 		// The Weapons page, and what the weapon stage last showed
-		enum { WEAPON_LINES = 8 };
+		enum { WEAPON_LINES = 11 };
 		IGRWidgetText* weaponTexts[WEAPON_LINES] = { nullptr };
 		HString weaponLines[WEAPON_LINES];
 		WeaponTelemetry weaponShown = {};
@@ -761,6 +762,7 @@ namespace
 			weaponTexts[2] = &AddReadOnly("Cut");
 			AddSlider("Swing speed", EAnimatrixSetting::SwingSpeed, 0.1, 2.0, 0.05, 1.0, "x%.2f");
 			AddButtonRow("View", ERowKind::Toggle, { ButtonSpec{ "Volumes", EAnimatrixAction::ToggleWeaponVolumes }, ButtonSpec{ "Reset view", EAnimatrixAction::WeaponViewReset } });
+			AddButtonRow("Fighter", ERowKind::Toggle, { ButtonSpec{ "AI", EAnimatrixAction::ToggleWeaponAI } });
 
 			AddHeader("Solver");
 			cstr names[5] = { "Phase", "Contacts", "Grip gap", "Lowest point", "Keys" };
@@ -769,6 +771,13 @@ namespace
 				weaponTexts[3 + i] = &AddReadOnly(names[i]);
 			}
 			weaponTexts[7]->SetText("Space swings, R resets the view, drag turns");
+
+			AddHeader("AI");
+			cstr aiNames[3] = { "Footwork", "Physics", "Balance" };
+			for (int32 i = 0; i < 3; i++)
+			{
+				weaponTexts[8 + i] = &AddReadOnly(aiNames[i]);
+			}
 			EndPage();
 		}
 
@@ -791,8 +800,27 @@ namespace
 			SafeFormat(lines[4], "%d  in %.3f m, left %.3f m", info.contacts, info.firstDepth, info.residualDepth);
 			SafeFormat(lines[5], "%.3f m, %d hands on", info.gripGap, info.grips);
 			SafeFormat(lines[6], "%.3f m above the floor", info.lowestPoint);
-			for (int32 i = 0; i < 7; i++)
+			if (info.isAI)
 			{
+				SafeFormat(lines[8], "%s, %s, %+.2f m", FootworkSetName(info.footwork), FighterMoveName(info.move), info.travel);
+				SafeFormat(lines[10], "hips %+.1f deg, pelvis %.3f m", info.counterTurn.degrees, info.balanceShift);
+			}
+			else
+			{
+				SafeFormat(lines[8], "off");
+				SafeFormat(lines[10], "-");
+			}
+			if (info.isPhysics)
+			{
+				SafeFormat(lines[9], "lag %.3f m, %d substeps%s", info.weaponLag, info.substeps, info.isMuscleLimited ? ", at limit" : "");
+			}
+			else
+			{
+				SafeFormat(lines[9], "off");
+			}
+			for (int32 i = 0; i < WEAPON_LINES; i++)
+			{
+				if (i == 7) continue; // The keys, set once
 				SetIfChanged(weaponTexts[i], weaponLines[i], lines[i]);
 			}
 		}
@@ -1229,6 +1257,10 @@ namespace
 				else if (buttonActions[i] == EAnimatrixAction::ToggleWeaponVolumes)
 				{
 					buttons[i]->SetPressedNoCallback(weaponShown.showVolumes);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ToggleWeaponAI)
+				{
+					buttons[i]->SetPressedNoCallback(weaponShown.isAI);
 				}
 				else if (buttonActions[i] == EAnimatrixAction::FileMenu)
 				{

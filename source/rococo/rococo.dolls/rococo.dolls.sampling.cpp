@@ -331,9 +331,7 @@ namespace Rococo::Dolls::Skinning
 				return 1.0f;
 			}
 
-			float x = blendElapsed / blendDuration;
-			x = x < 0 ? 0 : (x > 1.0f ? 1.0f : x);
-			return x * x * (3.0f - 2.0f * x);
+			return Maths::SmoothStep01(blendElapsed / blendDuration);
 		}
 
 		void EndBlend()

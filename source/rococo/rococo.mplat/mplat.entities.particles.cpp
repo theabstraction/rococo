@@ -57,11 +57,6 @@ namespace ANON
 		double freeAfter = 0;	// Simulation time after which the particles of the last emitter of the slot are dead
 	};
 
-	float Clamp01(float f)
-	{
-		return f < 0 ? 0 : (f > 1.0f ? 1.0f : f);
-	}
-
 	struct ParticleSystem final : public IParticleSystemSupervisor, public IGPUParticleEmitterSource
 	{
 		IRenderer& renderer;
@@ -419,8 +414,8 @@ namespace ANON
 			p.turbulenceScale = def.turbulenceScale;
 			p.turbulenceSpeed = def.turbulenceSpeed;
 			p.groundHeight = origin.z + def.groundHeight;
-			p.restitution = Clamp01(def.restitution);
-			p.friction = Clamp01(def.friction);
+			p.restitution = Maths::Clamp01(def.restitution);
+			p.friction = Maths::Clamp01(def.friction);
 			p.minHeight = origin.z + def.minHeight;
 			p.maxHeight = origin.z + def.maxHeight;
 			p.fieldMask = (uint32)def.fieldMask & ((1u << MAX_FORCE_FIELDS) - 1);
@@ -443,8 +438,7 @@ namespace ANON
 			g.spawnRadius = max(0.0f, def.spawnRadius);
 			g.spawnExtent = Vec3{ fabsf(def.spawnExtent.x), fabsf(def.spawnExtent.y), fabsf(def.spawnExtent.z) };
 
-			Vec3 dir;
-			g.direction = TryNormalize(def.direction, dir) ? dir : Vec3{ 0, 0, 1 };
+			g.direction = NormalizeOr(def.direction, Vec3{ 0, 0, 1 });
 
 			float coneDegrees = def.coneAngle < 0 ? 0 : (def.coneAngle > 180.0f ? 180.0f : def.coneAngle);
 			g.cosHalfAngle = cosf(coneDegrees * 0.0174532925f);
@@ -461,7 +455,7 @@ namespace ANON
 			g.minSpin = def.minSpin * 0.0174532925f;
 			g.maxSpin = def.maxSpin * 0.0174532925f;
 			g.initialHeat = def.initialHeat;
-			g.attractorSpawnBlend = Clamp01(def.attractorSpawnBlend);
+			g.attractorSpawnBlend = Maths::Clamp01(def.attractorSpawnBlend);
 			g.softDistance = max(0.0f, def.softDistance);
 			g.emissive = max(0.0f, def.emissive);
 			g.numberOfKeys = e.numberOfKeys;
@@ -510,8 +504,7 @@ namespace ANON
 					{
 						field.centre = body->Model().GetPosition() + f.def.offset;
 						field.radius = f.def.radius;
-						Vec3 axis;
-						field.axis = TryNormalize(f.def.axis, axis) ? axis : Vec3{ 0, 0, 1 };
+						field.axis = NormalizeOr(f.def.axis, Vec3{ 0, 0, 1 });
 						field.swirl = f.def.swirl;
 						field.strength = f.def.strength;
 						field.softening = max(0.0f, f.def.softening);

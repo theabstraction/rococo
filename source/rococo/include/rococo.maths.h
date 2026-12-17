@@ -416,6 +416,10 @@ namespace Rococo
 	void TransformDirection(cr_m4x4 t, cr_vec3 n, Vec3& tn);
 	void TransformPosition(cr_m4x4 t, cr_vec3 p, Vec3& tp);
 
+	// t applied to the direction n (no translation) or to the position p, returned by value. The out parameter forms above call these
+	[[nodiscard]] Vec3 TransformDirection(cr_m4x4 t, cr_vec3 n);
+	[[nodiscard]] Vec3 TransformPosition(cr_m4x4 t, cr_vec3 p);
+
 	[[nodiscard]] inline Vec3 Cross(cr_vec3 a, cr_vec3 b)
 	{
 		// |i   j  k|
@@ -481,11 +485,81 @@ namespace Rococo
 	[[nodiscard]] inline bool IsInRange(cr_vec3 v, float range) { return LengthSq(v) < Square(range); }
 	[[nodiscard]] float Length(cr_vec3 v);
 	void swap(float& a, float &b);
+	// The unit vector along v. Throws if v is (nearly) zero. Use NormalizeOr when a short vector is expected
 	[[nodiscard]] Vec3 Normalize(cr_vec3 v);
+
+	// The shortest vector that NormalizeOr and TryNormalize give a direction to unless told otherwise: sqrt(1e-7), the limit TryNormalize has always had
+	constexpr float NORMALIZE_MIN_LENGTH = 3.16227766e-4f;
+
+	// The unit vector along v, or fallback if v is no longer than minLength or is not finite (a NaN or infinite component, or a square length past FLT_MAX). A minLength of 0 refuses only the zero vector.
+	// This is the one normalization routine: the others call it or share its test. It returns by value, so the result is built in the caller's variable (guaranteed copy elision, no out parameter),
+	// and it takes one square root, one reciprocal and a single test that catches zero, short and non finite vectors together, as a NaN fails every comparison
+	[[nodiscard]] Vec3 NormalizeOr(cr_vec3 v, cr_vec3 fallback, float minLength = NORMALIZE_MIN_LENGTH);
+	[[nodiscard]] Vec2 NormalizeOr(Vec2 v, Vec2 fallback, float minLength = NORMALIZE_MIN_LENGTH);
+
+	// The unit vector along v in nv, as NormalizeOr. False, leaving nv unchanged, if v is no longer than minLength (NORMALIZE_MIN_LENGTH in the two argument form) or is not finite
 	[[nodiscard]] bool TryNormalize(cr_vec3 v, Vec3& nv);
+	[[nodiscard]] bool TryNormalize(cr_vec3 v, Vec3& nv, float minLength);
 
 	// Gives the unit quaternion in the direction of q. Returns false, and leaves nq unchanged, if q is too close to zero length
 	[[nodiscard]] bool TryNormalize(cr_quat q, Quat& nq);
+
+	// True if no component is NaN or infinite
+	[[nodiscard]] inline bool IsFinite(cr_vec3 v) { return isfinite(v.x) && isfinite(v.y) && isfinite(v.z); }
+
+	// General scalar, angle, interpolation and frame routines, written once here for the dolls, the face, animatrix and the renderers
+	namespace Maths
+	{
+		// x clamped to [0, 1]. NaN gives 0
+		[[nodiscard]] float Clamp01(float x);
+
+		// x clamped to [lo, hi]. NaN gives lo
+		[[nodiscard]] float ClampRange(float x, float lo, float hi);
+
+		// The cubic smoothstep 3t^2 - 2t^3 of t clamped to [0, 1]. NaN gives 0
+		[[nodiscard]] float SmoothStep01(float t);
+
+		// 0 at or below edge0, 1 at or above edge1, and the cubic smoothstep between. edge0 must differ from edge1
+		[[nodiscard]] float SmoothStep(float edge0, float edge1, float x);
+
+		// The angle brought into [-180, 180) degrees, or [-pi, pi) radians. A non finite angle gives 0
+		[[nodiscard]] Degrees WrapToHalfTurn(Degrees angle);
+		[[nodiscard]] Radians WrapToHalfTurn(Radians angle);
+
+		// The angle brought into [0, 360) degrees. A non finite angle gives 0
+		[[nodiscard]] Degrees WrapToFullTurn(Degrees angle);
+
+		// A uniform Catmull-Rom spline through b and c, with a and d either side, at u from 0 (b) to 1 (c)
+		[[nodiscard]] Vec3 CatmullRom(cr_vec3 a, cr_vec3 b, cr_vec3 c, cr_vec3 d, float u);
+
+		// The part of v perpendicular to the unit axis
+		[[nodiscard]] Vec3 GetPerpendicularPart(cr_vec3 v, cr_vec3 unitAxis);
+
+		// Two unit vectors perpendicular to the unit vector n and to each other (Duff et al. 2017). HLSL twin: OrthonormalBasis in shaders/particles.api.hlsl
+		void GetOrthonormalBasis(cr_vec3 n, Vec3& tangent, Vec3& bitangent);
+
+		// A unit vector perpendicular to the unit vector: the tangent of GetOrthonormalBasis
+		[[nodiscard]] Vec3 GetAnyPerpendicular(cr_vec3 unit);
+
+		// Column i of the rotation part of the matrix: its x (0), y (1) or z (2) axis. Any other i gives the z axis
+		[[nodiscard]] Vec3 GetColumn(cr_m4x4 m, int32 i);
+
+		// The frame with the axes x, y and z as its columns and its origin at origin. The axes are taken as they are, not normalized
+		[[nodiscard]] Matrix4x4 FrameFromAxes(cr_vec3 x, cr_vec3 y, cr_vec3 z, cr_vec3 origin);
+
+		// The matrix without its translation
+		[[nodiscard]] Matrix4x4 GetRotationPart(cr_m4x4 m);
+
+		// The frame whose z axis runs from a towards b, with its origin at a, so that what is built along +z from its origin runs from a to b, and the distance from a to b.
+		// Its x and y axes are those of GetOrthonormalBasis. False if a and b are no further apart than minLength
+		[[nodiscard]] bool TryGetFrameAlong(cr_vec3 a, cr_vec3 b, float minLength, OUT Matrix4x4& frame, OUT float& length);
+
+		// The rotation about +z that turns modelForward to the heading, anticlockwise from +x, then the translation to position
+		[[nodiscard]] Matrix4x4 GetHeadingMatrix(cr_vec3 modelForward, Degrees heading, cr_vec3 position);
+
+		// The barycentric weights of the corners A, B and C (x, y and z) for the point p, taken as in the plane of the triangle. A triangle without area gives a third each
+		[[nodiscard]] Vec3 GetBarycentricWeights(const Triangle& t, cr_vec3 p);
+	}
 
 	// Converts a value in the range 0 to 1 to a normalized unsigned 16-bit integer in the range 0 to 65535. Values outside the range are clamped
 	[[nodiscard]] uint16 FloatToUnorm16(float value);
@@ -1070,8 +1144,8 @@ namespace Rococo
 		// A point uniformly distributed in the unit ball from three uniforms in [0, 1). HLSL twin: PointInBall
 		[[nodiscard]] Vec3 GetPointInBall(float u1, float u2, float u3);
 
-		// Two unit vectors perpendicular to the unit vector n and to each other (Duff et al. 2017). HLSL twin: OrthonormalBasis
-		void GetOrthonormalBasis(cr_vec3 n, Vec3& tangent, Vec3& bitangent);
+		// Two unit vectors perpendicular to the unit vector n and to each other. It is Maths::GetOrthonormalBasis, shared with frame building. HLSL twin: OrthonormalBasis
+		using Maths::GetOrthonormalBasis;
 
 		// The relative life left of a particle, 1 at birth to 0 at death. HLSL twin: RelativeLifeLeft
 		[[nodiscard]] float GetRelativeLifeLeft(float age, float lifeSpan);
@@ -1230,8 +1304,46 @@ namespace Rococo
 		// The distance from the segment a-b to the infinite line through linePoint along lineDirection
 		[[nodiscard]] float GetDistanceFromSegmentToLine(cr_vec3 a, cr_vec3 b, cr_vec3 linePoint, cr_vec3 lineDirection);
 
+		// The vector v turned by radians about unitAxis, anticlockwise looking down the axis towards the origin (the right hand rule, Rodrigues). unitAxis must be unit length
+		[[nodiscard]] Vec3 RotateVectorAboutAxis(cr_vec3 v, cr_vec3 unitAxis, float radians);
+
 		// The point turned by radians about the line through pivot along unitAxis, anticlockwise looking down the axis towards the pivot (the right hand rule). unitAxis must be unit length
 		[[nodiscard]] Vec3 RotatePointAboutAxis(cr_vec3 point, cr_vec3 pivot, cr_vec3 unitAxis, float radians);
+
+		// Rotation matrices here rotate column vectors (v' = R v), as Matrix4x4::FromQuatAndThenTranspose makes them
+
+		// A rotation of radians about the axis, anticlockwise looking down the axis towards the origin. The axis is normalized. A zero or non finite axis, or a non finite angle, gives the identity
+		[[nodiscard]] Matrix4x4 RotationAboutAxis(cr_vec3 axis, float radians);
+
+		// The rotation that takes unit vector a to unit vector b by the shortest arc. Opposite vectors rotate by 180 degrees about any perpendicular axis
+		[[nodiscard]] Matrix4x4 RotationBetween(cr_vec3 a, cr_vec3 b);
+
+		// The unit quaternion of a rotation matrix, with s >= 0
+		[[nodiscard]] Quat GetUnitQuat(cr_m4x4 rotation);
+
+		// The angle of a rotation matrix, radians from 0 to pi, and its unit axis, so that RotationAboutAxis(axis, angle) gives the rotation back. The axis is (0, 0, 1) when the angle is 0
+		[[nodiscard]] float RotationAngle(cr_m4x4 rotation, OUT Vec3& axis);
+
+		// The rotation with its angle cut down to maxRadians about the same axis. A rotation within the limit is returned as it is
+		[[nodiscard]] Matrix4x4 ClampRotation(cr_m4x4 rotation, float maxRadians);
+
+		// The swing-twist split of a rotation about the unit axis, rotation = swing * twist, where twist turns about the axis and swing about an axis perpendicular to it. Returns the twist, radians from -pi to pi, anticlockwise looking down the axis
+		[[nodiscard]] float TwistAbout(cr_m4x4 rotation, cr_vec3 axis);
+
+		// The rotation whose columns are the unit vector along x, the unit part of side perpendicular to it, and their cross product, x cross y. False, leaving frame unchanged, if either is zero, not finite, or they are parallel to within half a degree
+		[[nodiscard]] bool TryMakeFrame(cr_vec3 x, cr_vec3 side, OUT Matrix4x4& frame);
+
+		struct TwoBoneSolution
+		{
+			Vec3 mid;        // The new position of the middle joint, such as the knee or elbow
+			Vec3 end;        // The new position of the end joint, such as the ankle or wrist. It is the target if it was in reach
+			bool isInReach;  // False if the end is more than a millimetre from the target, as the target was further than the limb can reach, or nearer than it can fold. The end is then on the line to it
+		};
+
+		// Closed form two bone IK. root, mid and end are the joint positions of the limb as it is posed. The bone lengths |mid - root| and |end - mid| are kept.
+		// The middle joint bends towards the pole, a point such as one in front of the knee. If the pole is on the line from the root to the target, the limb keeps the side it bends to now, and if it is straight, an arbitrary perpendicular is used.
+		// A target out of reach gives a nearly straight limb pointing at it, kept short of full extension by a millimetre, so the knee does not snap. A target at the root keeps the current direction of the limb. Never returns non finite values for finite input
+		[[nodiscard]] TwoBoneSolution SolveTwoBone(cr_vec3 root, cr_vec3 mid, cr_vec3 end, cr_vec3 target, cr_vec3 pole);
 
 		// A segment carried by a one degree of freedom hinge, such as a phalanx of a finger, and an infinite cylinder, such as the grip of a weapon
 		struct HingeCylinderProblem
@@ -1294,10 +1406,126 @@ namespace Rococo
 			int32 passes = 4;          // Projection passes, clamped to 1...32
 		};
 
-		// Projects the two points into their balls, keeping the distance between them, with a small motion: while a point is out of reach it is pulled to the edge of its ball,
-		// turning the body about the other point if that brings it nearer its ball, else moving the body. Returns the motion from the given points to the result,
+		// Moves the two points into their balls by a shift alone, keeping the distance between them and the direction from one to the other, so a weapon keeps its orientation:
+		// while a point is out of reach the body is moved so that point goes to the edge of its ball. The body is not turned, so if no shift can bring both points into reach,
+		// the result is a compromise in which one of them may still be out. Returns the motion from the given points to the result, a translation,
 		// which is nothing if both points are already in reach. Deterministic: the same problem gives the same motion
 		[[nodiscard]] RigidMotion SolveTwoPointReach(const TwoPointReachProblem& problem);
+	}
+
+	// Rigid body dynamics and balance for rigs: mass properties, a rigid body driven by stable PD muscles, angular momentum, a damped spring, the centre of mass of point masses and the support polygon of feet
+	namespace Maths::Physics
+	{
+		// A symmetric 3 x 3 matrix, such as an inertia tensor
+		struct SymmetricMatrix3
+		{
+			float xx = 0;
+			float yy = 0;
+			float zz = 0;
+			float xy = 0;
+			float xz = 0;
+			float yz = 0;
+		};
+
+		// m v
+		[[nodiscard]] Vec3 Multiply(const SymmetricMatrix3& m, cr_vec3 v);
+
+		// The inverse of m. False, and inverse zero, if m is singular
+		[[nodiscard]] bool TryInvert(const SymmetricMatrix3& m, OUT SymmetricMatrix3& inverse);
+
+		// R m R^T, where R is the 3 x 3 rotation of the frame: a tensor of a body's own space turned into the space of the frame
+		[[nodiscard]] SymmetricMatrix3 RotateTensor(const SymmetricMatrix3& m, cr_m4x4 frame);
+
+		// The mass, centre of mass and inertia of a body in its own space. The inertia is about the centre of mass
+		struct MassProperties
+		{
+			float mass = 0;
+			Vec3 centre{ 0, 0, 0 };
+			SymmetricMatrix3 inertia;
+		};
+
+		// Adds a part of the given mass, centre and inertia about that centre to the body, by the parallel axis theorem. A part of no mass or less changes nothing
+		void AddPart(MassProperties& body, float mass, cr_vec3 centre, const SymmetricMatrix3& inertiaAboutCentre);
+
+		// Adds a point mass at p, in the body's space
+		void AddPointMass(MassProperties& body, float mass, cr_vec3 p);
+
+		// Adds a solid cylinder of the given mass and radius from a to b, in the body's space. A cylinder of zero length is a point mass
+		void AddSolidCylinder(MassProperties& body, float mass, cr_vec3 a, cr_vec3 b, float radius);
+
+		// A rigid body in motion, world space: its centre of mass, its orientation (body space to world), its velocity and its angular velocity
+		struct RigidBodyState
+		{
+			Vec3 position{ 0, 0, 0 };
+			Quat orientation;
+			Vec3 linearVelocity{ 0, 0, 0 };
+			Vec3 angularVelocity{ 0, 0, 0 };
+		};
+
+		// A stable PD muscle (Tan, Liu and Turk 2011, Stable Proportional-Derivative Controllers): its gains given as the natural frequency and damping ratio of the response, so that they scale with
+		// the mass and inertia it drives, and limits on the force and torque it can make. A damping ratio below 1 overshoots a little and corrects back
+		struct StablePDMuscle
+		{
+			float frequencyHz = 4.0f;
+			float dampingRatio = 0.7f;
+			float maxForce = 1.0e9f;    // Newtons, the limit of the length of the muscle force, the gravity feed-forward included
+			float maxTorque = 1.0e9f;   // Newton metres, the limit of the length of the muscle torque
+		};
+
+		// Where the muscles drive a rigid body to, and the other forces on it
+		struct RigidBodyDrive
+		{
+			Vec3 targetPosition{ 0, 0, 0 };        // Of the centre of mass
+			Vec3 targetLinearVelocity{ 0, 0, 0 };
+			Quat targetOrientation;
+			Vec3 targetAngularVelocity{ 0, 0, 0 };
+			StablePDMuscle muscle;
+			Vec3 gravity{ 0, 0, -9.81f };
+			float gravityFeedForward = 1.0f;       // The fraction of the body's weight the muscles carry before the PD, by inverse dynamics. 1 holds a body still at its target
+			Vec3 externalForce{ 0, 0, 0 };        // Through the centre of mass
+			Vec3 externalTorque{ 0, 0, 0 };
+		};
+
+		// What the muscles did in a step
+		struct RigidBodyDriveResult
+		{
+			Vec3 muscleForce{ 0, 0, 0 };
+			Vec3 muscleTorque{ 0, 0, 0 };
+			bool isForceLimited = false;
+			bool isTorqueLimited = false;
+		};
+
+		// The rotation vector, world space, of the shortest turn from one orientation to another: its axis times its angle in radians
+		[[nodiscard]] Vec3 GetRotationVector(cr_quat from, cr_quat to);
+
+		// Turns the orientation by the world angular velocity over dt, and normalizes it
+		void IntegrateOrientation(Quat& orientation, cr_vec3 angularVelocity, float dt);
+
+		// Steps the body by dt, semi-implicitly: the stable PD force and torque towards the drive's target are found with the damping implicit over the step, so a stiff muscle
+		// at a coarse step does not blow up, then limited, then the velocities and the pose are advanced. The gyroscopic torque is explicit. A body of no mass is not moved
+		RigidBodyDriveResult StepDrivenRigidBody(RigidBodyState& state, const MassProperties& body, const RigidBodyDrive& drive, float dt);
+
+		// The angular momentum of the body about the point, world space: its spin about its centre of mass plus the moment of its momentum
+		[[nodiscard]] Vec3 GetAngularMomentum(const RigidBodyState& state, const MassProperties& body, cr_vec3 about);
+
+		// Moves the body to a corrected pose, such as a constraint or collision projection gave, and takes out the parts of its velocities that drove it into the correction,
+		// as a projection of position based dynamics does, so the body does not keep pressing into the constraint
+		void ApplyPositionCorrection(RigidBodyState& state, cr_vec3 correctedPosition, cr_quat correctedOrientation);
+
+		// Steps the damped spring x'' = w^2 (target - x) - 2 z w x' + acceleration by dt, with the spring and damping implicit, so it is stable at any step. w is 2 pi frequencyHz, z the damping ratio
+		void StepDampedSpring(float& x, float& velocity, float target, float frequencyHz, float dampingRatio, float acceleration, float dt);
+
+		// The centre of mass of point masses. The origin if their total mass is zero or less
+		[[nodiscard]] Vec3 GetCentreOfMass(const Vec3* points, const float* masses, int32 count);
+
+		// The convex hull of the points, anticlockwise seen from +z, by Andrew's monotone chain. The points are sorted in place. hull must have room for count + 1 points. Returns the number of points of the hull
+		[[nodiscard]] int32 GetConvexHull(Vec2* points, int32 count, Vec2* hull);
+
+		// True if p is inside or on the edge of the convex polygon, whose points go anticlockwise
+		[[nodiscard]] bool IsPointInConvexPolygon(cr_vec2 p, const Vec2* polygon, int32 count);
+
+		// The point of the convex polygon, anticlockwise, nearest to p: p itself if it is inside. A polygon of no points gives p
+		[[nodiscard]] Vec2 GetClosestPointOfConvexPolygon(cr_vec2 p, const Vec2* polygon, int32 count);
 	}
 
 	namespace Maths::Smoothing
@@ -1305,6 +1533,13 @@ namespace Rococo
 		// The exponential moving average of a stream of samples: previous moved towards sample by 1 - exp(-dt / timeConstant). A time constant of 0 or less, or a first sample (isFirst), gives the sample.
 		// After timeConstant seconds the average has moved 63% of the way to a steady sample, after twice it 86%
 		[[nodiscard]] float GetExponentialAverage(float previous, float sample, float dt, float timeConstant, bool isFirst);
+
+		// The fraction of the gap to a goal that closes in dt seconds when it closes exponentially at rate per second: 1 - exp(-rate dt). A rate of 0 or less, or not finite, is instant (1).
+		// A dt of 0 or less, or not finite, closes nothing (0). GetExponentialAverage is this with a rate of 1 / timeConstant
+		[[nodiscard]] float GetEaseFraction(float rate, float dt);
+
+		// value moved towards goal by GetEaseFraction(rate, dt), landing on the goal once within 1e-4 of it
+		[[nodiscard]] float EaseTowards(float value, float goal, float rate, float dt);
 	}
 
 	void ExpandZoneToContain(GuiRect& rect, const Vec2i& p);

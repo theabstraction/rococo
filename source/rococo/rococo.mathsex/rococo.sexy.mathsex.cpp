@@ -229,42 +229,24 @@ namespace Rococo
 		  a.z *= scale;
 	  }
 
+	  // The Sexy natives normalize in place and leave a zero (or non finite) vector as it is: NormalizeOr with the vector as its own fallback and a minimum length of 0
 	  void SafeNormalize(Vec3& a)
 	  {
-		  float ds = LengthSq(a);
-
-		  if (ds == 0) return;
-
-		  float scale = 1.0f / sqrtf(ds);
-
-		  a.x *= scale;
-		  a.y *= scale;
-		  a.z *= scale;
+		  a = NormalizeOr(a, a, 0.0f);
 	  }
 
 	  void SafeNormalize(Vec2& a)
 	  {
-		  float ds = LengthSq(a);
-
-		  if (ds == 0) return;
-
-		  float scale = 1.0f / sqrtf(ds);
-
-		  a.x *= scale;
-		  a.y *= scale;
+		  a = NormalizeOr(a, a, 0.0f);
 	  }
 
 	  void SafeNormalize(Vec4& a)
 	  {
-		  float ds = LengthSq(reinterpret_cast<Vec3&>(a));
-
-		  if (ds == 0) return;
-
-		  float scale = 1.0f / sqrtf(ds);
-
-		  a.x *= scale;
-		  a.y *= scale;
-		  a.z *= scale;
+		  Vec3 xyz{ a.x, a.y, a.z };
+		  Vec3 n = NormalizeOr(xyz, xyz, 0.0f);
+		  a.x = n.x;
+		  a.y = n.y;
+		  a.z = n.z;
 	  }
 
 	  void GetNormal(const Triangle& t, OUT Vec3& normal)

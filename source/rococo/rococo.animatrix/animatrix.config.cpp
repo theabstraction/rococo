@@ -826,6 +826,8 @@ namespace
 			else if (Eq(name, "PommelRadius")) w.pommelRadius = GetFloat(a);
 			else if (Eq(name, "HandleLength")) w.handleLength = GetFloat(a);
 			else if (Eq(name, "GripRadius")) w.gripRadius = max(0.0f, GetFloat(a));
+			else if (Eq(name, "Mass")) w.mass = max(0.0f, GetFloat(a));
+			else if (Eq(name, "BalanceAlong")) w.balanceAlong = GetFloat(a);
 			else if (Eq(name, "LeftThumb")) w.thumbs[(int32)Animatrix::EWeaponHand::Left] = (Animatrix::EGripThumb)ParseNamed(a, thumbNames, "thumb");
 			else if (Eq(name, "RightThumb")) w.thumbs[(int32)Animatrix::EWeaponHand::Right] = (Animatrix::EGripThumb)ParseNamed(a, thumbNames, "thumb");
 			else if (Eq(name, "LeftGrip") || Eq(name, "RightGrip"))
@@ -901,6 +903,108 @@ namespace
 			else if (Eq(name, "Clearance")) arena.clearance = GetFloat(a);
 			else if (Eq(name, "SolverIterations")) arena.solverIterations = GetInt(a);
 			else if (Eq(name, "HandClearance")) arena.handClearance = GetFloat(a);
+			else ThrowUnknown(d, a);
+		}
+	}
+
+	const cstr footworkSetNames[] = { "Planted", "Arched" };
+	const cstr fighterMoveWeightNames[] = { "HoldWeight", "AdvanceWeight", "RetreatWeight", "BobWeight", "WeaveLeftWeight", "WeaveRightWeight", "SwitchFootworkWeight", "SwingWeight", "ChangeGuardWeight" };
+	static_assert(sizeof(fighterMoveWeightNames) / sizeof(fighterMoveWeightNames[0]) == (size_t)Animatrix::EFighterMove::Count, "A weight for each EFighterMove");
+
+	void ParseFootwork(const ISEXMLDirective& d, Animatrix::FootworkSettings& f)
+	{
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "PlantedWidth")) f.plantedWidth = GetFloat(a);
+			else if (Eq(name, "PlantedCrouch")) f.plantedCrouch = GetFloat(a);
+			else if (Eq(name, "ArchedWidth")) f.archedWidth = GetFloat(a);
+			else if (Eq(name, "ArchedCrouch")) f.archedCrouch = GetFloat(a);
+			else if (Eq(name, "HeelLift")) f.heelLift = max(0.0f, GetFloat(a));
+			else if (Eq(name, "AnkleToBall")) f.ankleToBall = max(0.02f, GetFloat(a));
+			else if (Eq(name, "BounceHeight")) f.bounceHeight = max(0.0f, GetFloat(a));
+			else if (Eq(name, "BounceRate")) f.bounceRate = max(0.0f, GetFloat(a));
+			else if (Eq(name, "PlantedStep")) f.plantedStep = max(0.0f, GetFloat(a));
+			else if (Eq(name, "ArchedStep")) f.archedStep = max(0.0f, GetFloat(a));
+			else if (Eq(name, "PlantedStepSeconds")) f.plantedStepSeconds = max(0.05f, GetFloat(a));
+			else if (Eq(name, "ArchedStepSeconds")) f.archedStepSeconds = max(0.05f, GetFloat(a));
+			else if (Eq(name, "StepLift")) f.stepLift = max(0.0f, GetFloat(a));
+			else if (Eq(name, "SetBlendSeconds")) f.setBlendSeconds = max(0.0f, GetFloat(a));
+			else if (Eq(name, "BobDepth")) f.bobDepth = max(0.0f, GetFloat(a));
+			else if (Eq(name, "BobSeconds")) f.bobSeconds = max(0.05f, GetFloat(a));
+			else if (Eq(name, "BobLean")) f.bobLean = GetDegrees(a);
+			else if (Eq(name, "WeaveWidth")) f.weaveWidth = max(0.0f, GetFloat(a));
+			else if (Eq(name, "WeaveDepth")) f.weaveDepth = max(0.0f, GetFloat(a));
+			else if (Eq(name, "WeaveSeconds")) f.weaveSeconds = max(0.05f, GetFloat(a));
+			else if (Eq(name, "WeaveRoll")) f.weaveRoll = GetDegrees(a);
+			else if (Eq(name, "MaxTravel")) f.maxTravel = max(0.0f, GetFloat(a));
+			else ThrowUnknown(d, a);
+		}
+	}
+
+	void ParseFighterAI(const ISEXMLDirective& d, Animatrix::FighterAISettings& f)
+	{
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "Seed")) f.seed = (uint32)max(0, GetInt(a));
+			else if (Eq(name, "MinThink")) f.minThink = max(0.05f, GetFloat(a));
+			else if (Eq(name, "MaxThink")) f.maxThink = max(0.05f, GetFloat(a));
+			else if (Eq(name, "StartFootwork")) f.startFootwork = (Animatrix::EFootworkSet)ParseNamed(a, footworkSetNames, "footwork");
+			else
+			{
+				bool isWeight = false;
+				for (int32 j = 0; j < (int32)Animatrix::EFighterMove::Count; j++)
+				{
+					if (Eq(name, fighterMoveWeightNames[j]))
+					{
+						f.weights[j] = max(0.0f, GetFloat(a));
+						isWeight = true;
+					}
+				}
+				if (!isWeight) ThrowUnknown(d, a);
+			}
+		}
+	}
+
+	void ParseArmPhysics(const ISEXMLDirective& d, Animatrix::ArmPhysicsSettings& p)
+	{
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "SubstepHz")) p.substepHz = clamp(GetInt(a), 240, 1000);
+			else if (Eq(name, "FrequencyHz")) p.frequencyHz = max(0.0f, GetFloat(a));
+			else if (Eq(name, "DampingRatio")) p.dampingRatio = max(0.0f, GetFloat(a));
+			else if (Eq(name, "MaxForce")) p.maxForce = max(0.0f, GetFloat(a));
+			else if (Eq(name, "MaxTorque")) p.maxTorque = max(0.0f, GetFloat(a));
+			else if (Eq(name, "GravityFeedForward")) p.gravityFeedForward = GetFloat(a);
+			else if (Eq(name, "VelocityFeedForward")) p.velocityFeedForward = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "HandMass")) p.handMass = max(0.0f, GetFloat(a));
+			else if (Eq(name, "InManualMode")) p.inManualMode = GetBool(a);
+			else ThrowUnknown(d, a);
+		}
+	}
+
+	void ParseBalance(const ISEXMLDirective& d, Animatrix::BalanceSettings& b)
+	{
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "BodyMass")) b.bodyMass = max(1.0f, GetFloat(a));
+			else if (Eq(name, "PelvisHeight")) b.pelvisHeight = GetFloat(a);
+			else if (Eq(name, "TrunkInertia")) b.trunkInertia = max(0.0f, GetFloat(a));
+			else if (Eq(name, "CounterFrequencyHz")) b.counterFrequencyHz = max(0.0f, GetFloat(a));
+			else if (Eq(name, "CounterDampingRatio")) b.counterDampingRatio = max(0.0f, GetFloat(a));
+			else if (Eq(name, "MaxCounterTurn")) b.maxCounterTurn = GetDegrees(a);
+			else if (Eq(name, "PelvisShiftSeconds")) b.pelvisShiftSeconds = max(0.0f, GetFloat(a));
+			else if (Eq(name, "MaxPelvisShift")) b.maxPelvisShift = max(0.0f, GetFloat(a));
+			else if (Eq(name, "FootLength")) b.footLength = max(0.05f, GetFloat(a));
+			else if (Eq(name, "FootWidth")) b.footWidth = max(0.02f, GetFloat(a));
+			else if (Eq(name, "HeelToAnkle")) b.heelToAnkle = max(0.0f, GetFloat(a));
 			else ThrowUnknown(d, a);
 		}
 	}
@@ -1406,7 +1510,11 @@ namespace Rococo::Animatrix
 					else if (Eq(fqName, "Guard")) ParseGuard(d, weapons);
 					else if (Eq(fqName, "Swing")) ParseSwing(d, weapons);
 					else if (Eq(fqName, "Arena")) ParseArena(d, weapons.arena);
-					else ThrowSex(d.S(), "Unknown directive (%s ...) in a weapons file. Known: Weapon, Stance, Guard, Swing, Arena", fqName);
+					else if (Eq(fqName, "Footwork")) ParseFootwork(d, weapons.footwork);
+					else if (Eq(fqName, "FighterAI")) ParseFighterAI(d, weapons.fighter);
+					else if (Eq(fqName, "ArmPhysics")) ParseArmPhysics(d, weapons.armPhysics);
+					else if (Eq(fqName, "Balance")) ParseBalance(d, weapons.balance);
+					else ThrowSex(d.S(), "Unknown directive (%s ...) in a weapons file. Known: Weapon, Stance, Guard, Swing, Arena, Footwork, FighterAI, ArmPhysics, Balance", fqName);
 
 					if (!Eq(fqName, "Swing") && d.NumberOfChildren() > 0)
 					{

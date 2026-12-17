@@ -45,55 +45,32 @@ namespace
 	const RGBAb FLOOR_LIGHT(150, 145, 135, 255);
 	const RGBAb FLOOR_DARK(105, 100, 95, 255);
 
-	Vec3 ColumnOf(cr_m4x4 m, int32 i)
+	// The point the elbow of an arm whose hand grips a weapon bends towards. Only the part of the pole across the line from the shoulder to the hand bends the arm: the part along it does nothing.
+	// A hand ahead of her shoulder takes a pole down, out to its side and a little forward, so the elbow hangs down and out beneath the arm.
+	// A hand down by her hip or behind her shoulder reaches down or back, which leaves the forward part of that pole to bend the arm, so the elbow would point forward. An elbow only flexes one way,
+	// so the IK turned the upper arm round to bend it, kinking and pinching the elbow of the rear hand on the staff. So as the reach turns from ahead to down and back the pole swings behind her,
+	// and the elbow points back and out, as it does with a hand on the hip.
+	// A hand across her body (across > 0, metres past her midline) takes a pole forward and down, in front of her chest, so the arm goes round her front, not across or through her breast
+	Vec3 GripElbowPole(cr_vec3 shoulder, cr_vec3 hand, cr_vec3 forward, cr_vec3 sideAxis, float across)
 	{
-		switch (i)
+		Vec3 mid = (shoulder + hand) * 0.5f;
+		Vec3 reach = NormalizeOr(hand - shoulder, Vec3{ 0, 0, -1 });
+
+		// 0 when the reach is 0.35 or more ahead, up to 1 when it is straight down or behind
+		float behind = 1.0f - Maths::SmoothStep(0.05f, 0.35f, Dot(reach, forward));
+		float forwardPart = 0.15f + (-0.40f - 0.15f) * behind;
+		float sidePart = 0.35f;
+		float downPart = 0.4f;
+
+		if (across > 0.02f)
 		{
-		case 0: return Vec3{ m.row0.x, m.row1.x, m.row2.x };
-		case 1: return Vec3{ m.row0.y, m.row1.y, m.row2.y };
-		default: return Vec3{ m.row0.z, m.row1.z, m.row2.z };
-		}
-	}
-
-	Vec3 Unit(cr_vec3 v, cr_vec3 fallback)
-	{
-		Vec3 n{ 0, 0, 0 };
-		return TryNormalize(v, n) ? n : fallback;
-	}
-
-	// The rotation about z that turns the model's forward to the heading, in degrees anticlockwise from +x
-	Matrix4x4 HeadingMatrix(cr_vec3 modelForward, Degrees heading, cr_vec3 position)
-	{
-		Radians modelYaw{ atan2f(modelForward.y, modelForward.x) };
-		Radians theta{ Radians(heading).radians - modelYaw.radians };
-		Matrix4x4 m = Matrix4x4::RotateRHAnticlockwiseZ(theta);
-		m.SetPosition(position);
-		return m;
-	}
-
-	// The frame whose z axis runs from a towards b, with its origin at a
-	bool TryGetFrameAlong(cr_vec3 a, cr_vec3 b, Matrix4x4& frame, float& length)
-	{
-		Vec3 axis = b - a;
-		length = Length(axis);
-		if (length < 0.0005f)
-		{
-			return false;
+			float t = clamp(across / 0.15f, 0.0f, 1.0f);
+			downPart = 0.45f;
+			sidePart *= 1.0f - t;
+			forwardPart += (0.6f - forwardPart) * t;
 		}
 
-		Vec3 zAxis = axis * (1.0f / length);
-		Vec3 xAxis{ 0, 0, 0 };
-		Vec3 yAxis{ 0, 0, 0 };
-		Maths::Particles::GetOrthonormalBasis(zAxis, xAxis, yAxis);
-
-		frame =
-		{
-			{ xAxis.x, yAxis.x, zAxis.x, a.x },
-			{ xAxis.y, yAxis.y, zAxis.y, a.y },
-			{ xAxis.z, yAxis.z, zAxis.z, a.z },
-			{ 0,       0,       0,       1.0f }
-		};
-		return true;
+		return mid + Vec3{ 0, 0, -downPart } + sideAxis * sidePart + forward * forwardPart;
 	}
 
 	void AddFloorQuad(IMeshBuilder& mb, float x0, float y0, float x1, float y1, RGBAb colour)
@@ -271,6 +248,34 @@ namespace
 		float gripGap = 0;
 		int32 gripsHeld = 0;
 		bool showVolumes = false;
+
+		// The AI mode: the boxer's footwork and the fighter that picks her moves
+		bool isAIMode = false;
+		AutoFree<IBoxerFootwork> footwork;
+		AutoFree<IFighterAI> fighter;
+		FootworkPose footPose;
+		EFighterMove lastMove = EFighterMove::Hold;
+
+		// The physics of her arms and the weapon: the weapon with her hands and forearms lumped at its grips, a rigid body driven by muscles towards the intention
+		Maths::Physics::RigidBodyState armBody;
+		Maths::Physics::MassProperties armMass;
+		Matrix4x4 simulatedFrame = Matrix4x4::Identity();  // The weapon's frame the physics left it in, after the projections
+		Matrix4x4 lastIntention = Matrix4x4::Identity();
+		bool hasArmBody = false;
+		int32 armWeapon = -1;
+		float weaponLag = 0;
+		int32 substeps = 0;
+		bool isMuscleLimited = false;
+
+		// The balance of her lower body: the counter turn of her hips, radians, and the shift of her pelvis
+		float counterTurn = 0;
+		float counterTurnRate = 0;
+		float lastSpin = 0;
+		bool hasLastSpin = false;
+		Vec3 balanceShift{ 0, 0, 0 };
+		Vec3 feetAnkles[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } }; // Where PoseBody put her ankles, and the turns of her feet, indexed by leg
+		Degrees feetYaws[2] = { Degrees{ 0 }, Degrees{ 0 } };
+		bool areFeetKnown = false;
 
 		// The camera orbits her
 		Degrees viewYaw{ 0 };
@@ -456,7 +461,7 @@ namespace
 		{
 			Matrix4x4 frame = Matrix4x4::Identity();
 			float length = 0;
-			if (!TryGetFrameAlong(a, b, frame, length)) return;
+			if (!Maths::TryGetFrameAlong(a, b, 0.0005f, frame, length)) return;
 			rod.Clear();
 			rod.UseSmoothNormals();
 			rod.SetTubeCaps(true, true);
@@ -579,7 +584,7 @@ namespace
 			try
 			{
 				IdDollModel modelId = dolls.LoadDoll(to_fstring(doll.path));
-				Matrix4x4 model = HeadingMatrix(doll.modelForward, Degrees{ 0 }, Vec3{ 0, 0, 0 });
+				Matrix4x4 model = Maths::GetHeadingMatrix(doll.modelForward, Degrees{ 0 }, Vec3{ 0, 0, 0 });
 
 				HString meshName;
 				{
@@ -866,8 +871,8 @@ namespace
 			cameraEye = cameraTarget + Vec3{ d * Cos(pitch) * Cos(yaw), d * Cos(pitch) * Sin(yaw), d * Sin(pitch) };
 
 			// Camera space: x right, y up, looking down -z. The camera's orientation is the rotation whose columns are those axes in world space
-			Vec3 forward = Unit(cameraTarget - cameraEye, Vec3{ 1, 0, 0 });
-			Vec3 right = Unit(Cross(forward, Vec3{ 0, 0, 1 }), Vec3{ 0, -1, 0 });
+			Vec3 forward = NormalizeOr(cameraTarget - cameraEye, Vec3{ 1, 0, 0 });
+			Vec3 right = NormalizeOr(Cross(forward, Vec3{ 0, 0, 1 }), Vec3{ 0, -1, 0 });
 			Vec3 up = Cross(right, forward);
 			Vec3 back = -forward;
 
@@ -952,7 +957,7 @@ namespace
 				hasGuardPose = TryGetGuardPose(*guard, target.crouch, guardPose);
 			}
 
-			float k = isSnapped ? 1.0f - expf(-dt / GUARD_BLEND_SECONDS) : 1.0f;
+			float k = isSnapped ? Maths::Smoothing::GetEaseFraction(1.0f / GUARD_BLEND_SECONDS, dt) : 1.0f;
 			if (!isSnapped) stance = target;
 			EaseStance(target, k);
 
@@ -997,8 +1002,7 @@ namespace
 				float toEnd = (hasSwingFrom ? max(0.0f, swing->approach) : 0.0f) + max(0.0f, swing->duration);
 				float recovery = max(0.001f, swing->recovery);
 				float f = swingSeconds < toEnd ? (toEnd > 0 ? swingSeconds / toEnd : 1.0f) : 1.0f - (swingSeconds - toEnd) / recovery;
-				f = clamp(f, 0.0f, 1.0f);
-				f = f * f * (3.0f - 2.0f * f);
+				f = Maths::SmoothStep01(f);
 				lunge = max(0.0f, swing->lunge) * f;
 				newSlide = max(0.0f, swing->slide) * f;
 			}
@@ -1028,17 +1032,17 @@ namespace
 		{
 			HandGrip g;
 			g.target = WeaponPointAt(weapon, weaponFrame, grip.along);
-			Vec3 point = Unit(ColumnOf(weaponFrame, 2), Vec3{ 0, 0, 1 });
+			Vec3 point = NormalizeOr(Maths::GetColumn(weaponFrame, 2), Vec3{ 0, 0, 1 });
 			Vec3 toGrip = g.target - shoulder;
 			Vec3 across = toGrip - point * Dot(toGrip, point);
-			Vec3 sideways = Unit(Cross(point, Vec3{ 0, 0, 1 }), Vec3{ 1, 0, 0 });
+			Vec3 sideways = NormalizeOr(Cross(point, Vec3{ 0, 0, 1 }), Vec3{ 1, 0, 0 });
 
 			int32 i = (int32)grip.hand;
 			auto& hr = handRigs[i];
 			if (!hr.isBuilt)
 			{
 				// A hand without finger chains: the palm faces the grip from the shoulder's side
-				g.palm = Unit(across, sideways);
+				g.palm = NormalizeOr(across, sideways);
 				g.fingers = grip.hand == EWeaponHand::Right ? Cross(g.palm, point) : Cross(point, g.palm);
 				return g;
 			}
@@ -1047,13 +1051,13 @@ namespace
 			Vec3 d = weapon.thumbs[i] == EGripThumb::Butt ? point : point * -1.0f;
 			Vec3 handE = Cross(hr.gripDirection, hr.palmNormal);
 			float fingersOnE = Dot(hr.fingerDirection, handE);
-			Vec3 e = Unit(across, sideways) * (fingersOnE < 0 ? -1.0f : 1.0f);
+			Vec3 e = NormalizeOr(across, sideways) * (fingersOnE < 0 ? -1.0f : 1.0f);
 			Vec3 n = Cross(e, d);
 
 			// The hand's rotation takes its (gripDirection, palmNormal, handE) to (d, n, e)
 			Matrix4x4 endFrame = rig->LimbEndFrame(ArmOf(grip.hand));
-			Vec3 localFingers = ColumnOf(endFrame, 0);
-			Vec3 localPalm = ColumnOf(endFrame, 1);
+			Vec3 localFingers = Maths::GetColumn(endFrame, 0);
+			Vec3 localPalm = Maths::GetColumn(endFrame, 1);
 			g.fingers = d * Dot(localFingers, hr.gripDirection) + n * Dot(localFingers, hr.palmNormal) + e * Dot(localFingers, handE);
 			g.palm = d * Dot(localPalm, hr.gripDirection) + n * Dot(localPalm, hr.palmNormal) + e * Dot(localPalm, handE);
 			return g;
@@ -1147,7 +1151,7 @@ namespace
 						TransformDirection(handBind, axis, axisInModel);
 						Vec3 axisInBone{ 0, 0, 0 };
 						TransformDirection(toBone, axisInModel, axisInBone);
-						c.flexAxes[j] = Unit(axisInBone, Vec3{ 1, 0, 0 });
+						c.flexAxes[j] = NormalizeOr(axisInBone, Vec3{ 1, 0, 0 });
 					}
 				};
 
@@ -1272,7 +1276,7 @@ namespace
 				Vec3 gripPoint{ 0, 0, 0 };
 				TransformPosition(toModel, WeaponPointAt(weapon, weaponFrame, grip->along), gripPoint);
 				Vec3 gripAxis{ 0, 0, 0 };
-				TransformDirection(toModel, ColumnOf(weaponFrame, 2), gripAxis);
+				TransformDirection(toModel, Maths::GetColumn(weaponFrame, 2), gripAxis);
 				if (!TryNormalize(gripAxis, gripAxis)) continue;
 
 				auto& h = config.doll.weaponRig.hands[i];
@@ -1414,6 +1418,266 @@ namespace
 			}
 		}
 
+		bool IsAIOn() const
+		{
+			return isAIMode && footwork && fighter;
+		}
+
+		bool IsPhysicsOn() const
+		{
+			return IsAIOn() || Weapons().armPhysics.inManualMode;
+		}
+
+		void ResetAIState()
+		{
+			hasArmBody = false;
+			armWeapon = -1;
+			weaponLag = 0;
+			substeps = 0;
+			isMuscleLimited = false;
+			counterTurn = counterTurnRate = 0;
+			lastSpin = 0;
+			hasLastSpin = false;
+			balanceShift = Vec3{ 0, 0, 0 };
+			areFeetKnown = false;
+			lastMove = EFighterMove::Hold;
+			footPose = FootworkPose();
+			if (footwork) footwork->Reset(Weapons().fighter.startFootwork);
+			if (fighter) fighter->Reset();
+			if (footwork)
+			{
+				footwork->Update(0, footPose);
+			}
+		}
+
+		void EnsureFighter()
+		{
+			if (!footwork) footwork = CreateBoxerFootwork(Weapons().footwork);
+			if (!fighter) fighter = CreateFighterAI(Weapons().fighter);
+		}
+
+		// The fighter decides, and the footwork moves: before the weapon's pose is advanced, so a swing it starts begins this frame
+		void AdvanceFighter(float dt)
+		{
+			if (!IsAIOn())
+			{
+				footPose = FootworkPose();
+				return;
+			}
+
+			FighterSense sense;
+			sense.travel = footwork->Travel();
+			sense.maxTravel = Weapons().footwork.maxTravel;
+			sense.isFootworkBusy = footwork->IsBusy();
+			sense.isSwinging = isSwinging;
+			sense.swingChoices = swingCount;
+			sense.guardChoices = guardCount;
+			FighterDecision decision = fighter->Think(dt, sense);
+			switch (decision.move)
+			{
+			case EFighterMove::Advance:
+			case EFighterMove::Retreat:
+			case EFighterMove::Bob:
+			case EFighterMove::WeaveLeft:
+			case EFighterMove::WeaveRight:
+				if (footwork->TryStart(decision.move)) lastMove = decision.move;
+				break;
+			case EFighterMove::SwitchFootwork:
+				footwork->SetFootwork(footwork->Footwork() == EFootworkSet::Arched ? EFootworkSet::Planted : EFootworkSet::Arched);
+				lastMove = decision.move;
+				break;
+			case EFighterMove::Swing:
+				if (decision.choice >= 0 && decision.choice < swingCount)
+				{
+					swingChoice = decision.choice;
+					PlaySwing();
+					lastMove = decision.move;
+				}
+				break;
+			case EFighterMove::ChangeGuard:
+				if (decision.choice >= 0 && decision.choice < guardCount)
+				{
+					guardChoice = decision.choice;
+					lastMove = decision.move;
+				}
+				break;
+			default:
+				break;
+			}
+
+			footwork->Update(dt, footPose);
+		}
+
+		// The mass of the weapon, a rod and a lump that put its centre of mass at its balance, and of the gripping hands and forearms at the grips, in the weapon's frame (WeaponPoseMatrix)
+		void BuildArmMass(const WeaponSettings& weapon)
+		{
+			using namespace Maths::Physics;
+			armMass = MassProperties();
+			const auto& physics = Weapons().armPhysics;
+			float mass = weapon.mass > 0 ? weapon.mass : 1.2f;
+			float length = max(0.01f, weapon.length);
+			float balance = weapon.balanceAlong >= 0 ? min(weapon.balanceAlong, length) : length / 3.0f;
+			Matrix4x4 identity = Matrix4x4::Identity();
+			constexpr float ROD_SHARE = 0.6f; // Of the weapon's mass in the even rod, the rest in the lump
+			AddSolidCylinder(armMass, mass * ROD_SHARE, WeaponPointAt(weapon, identity, 0), WeaponPointAt(weapon, identity, length), max(0.001f, weapon.radius));
+			float lumpAlong = clamp((balance - ROD_SHARE * 0.5f * length) / (1.0f - ROD_SHARE), 0.0f, length);
+			AddPointMass(armMass, mass * (1.0f - ROD_SHARE), WeaponPointAt(weapon, identity, lumpAlong));
+			for (int32 j = 0; j < weapon.gripCount; j++)
+			{
+				AddPointMass(armMass, max(0.0f, physics.handMass), WeaponPointAt(weapon, identity, weapon.grips[j].along));
+			}
+		}
+
+		// The weapon's frame from the body's centre of mass and orientation
+		Matrix4x4 FrameOfArmBody() const
+		{
+			Matrix4x4 frame;
+			Matrix4x4::FromQuat(armBody.orientation, frame);
+			Vec3 offset{ 0, 0, 0 };
+			TransformDirection(frame, armMass.centre, offset);
+			frame.SetPosition(armBody.position - offset);
+			return frame;
+		}
+
+		// The arms and weapon chase the intention, the frame the guard or swing and the solvers gave, as a rigid body driven by torque limited stable PD muscles at a fixed substep, with
+		// gravity fed forward. The result is projected out of the floor and her body, in front of her trunk and within reach of both shoulders, and the velocity into those constraints taken out
+		void StepArmPhysics(float dt, const WeaponSettings& weapon, Matrix4x4& frame, const Skinning::ISkeletonPose& pose, cr_m4x4 model)
+		{
+			using namespace Maths::Physics;
+			const auto& physics = Weapons().armPhysics;
+			BuildArmMass(weapon);
+
+			Matrix4x4 intention = frame;
+			if (!hasArmBody || armWeapon != weaponIndex)
+			{
+				simulatedFrame = intention;
+				lastIntention = intention;
+				armBody = RigidBodyState();
+				hasArmBody = true;
+				armWeapon = weaponIndex;
+			}
+
+			// The state from the frame it was left in, with the centre of mass of this frame's mass, which a slide through her hands moves
+			TransformPosition(simulatedFrame, armMass.centre, armBody.position);
+			Matrix4x4::GetRotationQuat(simulatedFrame, armBody.orientation);
+
+			Vec3 fromCentre{ 0, 0, 0 };
+			Vec3 toCentre{ 0, 0, 0 };
+			TransformPosition(lastIntention, armMass.centre, fromCentre);
+			TransformPosition(intention, armMass.centre, toCentre);
+			Quat fromTurn;
+			Quat toTurn;
+			Matrix4x4::GetRotationQuat(lastIntention, fromTurn);
+			Matrix4x4::GetRotationQuat(intention, toTurn);
+
+			float feed = clamp(physics.velocityFeedForward, 0.0f, 1.0f) / max(dt, 1.0e-4f);
+			RigidBodyDrive drive;
+			drive.targetLinearVelocity = (toCentre - fromCentre) * feed;
+			drive.targetAngularVelocity = GetRotationVector(fromTurn, toTurn) * feed;
+			drive.muscle.frequencyHz = physics.frequencyHz;
+			drive.muscle.dampingRatio = physics.dampingRatio;
+			drive.muscle.maxForce = physics.maxForce;
+			drive.muscle.maxTorque = physics.maxTorque;
+			drive.gravityFeedForward = physics.gravityFeedForward;
+
+			float rate = (float)clamp(physics.substepHz, 240, 1000);
+			substeps = clamp((int32)ceilf(dt * rate), 1, 64);
+			float h = dt / (float)substeps;
+			isMuscleLimited = false;
+			for (int32 k = 0; k < substeps; k++)
+			{
+				// The intention moves evenly through the frame, so the muscles see a smooth target at each substep
+				float s = (float)(k + 1) / (float)substeps;
+				drive.targetPosition = Lerp(fromCentre, toCentre, s);
+				drive.targetOrientation = InterpolateRotations(fromTurn, toTurn, s);
+				RigidBodyDriveResult result = StepDrivenRigidBody(armBody, armMass, drive, h);
+				isMuscleLimited = isMuscleLimited || result.isForceLimited || result.isTorqueLimited;
+			}
+
+			Matrix4x4 projected = FrameOfArmBody();
+			ResolveWeaponCollisions(weapon, projected, capsules, capsuleCount, 0.0f, Weapons().arena, nullptr, 0);
+			KeepWeaponGripsInFront(weapon, projected, capsules, capsuleCount, Weapons().arena.clearance);
+			BringGripsWithinReach(weapon, projected, pose, model);
+
+			Vec3 projectedCentre{ 0, 0, 0 };
+			TransformPosition(projected, armMass.centre, projectedCentre);
+			Quat projectedTurn;
+			Matrix4x4::GetRotationQuat(projected, projectedTurn);
+			ApplyPositionCorrection(armBody, projectedCentre, projectedTurn);
+
+			simulatedFrame = projected;
+			lastIntention = intention;
+			weaponLag = Length(projected.GetPosition() - intention.GetPosition());
+			frame = projected;
+		}
+
+		// Her hips and lower torso turn against the change of the angular momentum of the arms and weapon about the vertical, through her pelvis, and spring back.
+		// Her pelvis shifts so her centre of mass, her body at the pelvis and the arms and weapon, stays over the support polygon of her feet: the whole of each foot planted, the balls and toes arched
+		void UpdateBalance(float dt, cr_m4x4 model)
+		{
+			using namespace Maths::Physics;
+			const auto& b = Weapons().balance;
+			if (!IsPhysicsOn() || !hasArmBody || !(dt > 0))
+			{
+				counterTurn = counterTurnRate = 0;
+				hasLastSpin = false;
+				balanceShift = Vec3{ 0, 0, 0 };
+				return;
+			}
+
+			Vec3 pelvis = model.GetPosition() - balanceShift + Vec3{ 0, 0, b.pelvisHeight };
+			float spin = GetAngularMomentum(armBody, armMass, pelvis).z;
+			float reaction = hasLastSpin ? -(spin - lastSpin) / dt : 0.0f; // The torque the arms put on her trunk
+			lastSpin = spin;
+			hasLastSpin = true;
+			float acceleration = b.trunkInertia > 0 ? reaction / b.trunkInertia : 0.0f;
+			StepDampedSpring(counterTurn, counterTurnRate, 0.0f, b.counterFrequencyHz, b.counterDampingRatio, acceleration, dt);
+			float maxTurn = fabsf(Radians(b.maxCounterTurn).radians);
+			if (fabsf(counterTurn) > maxTurn)
+			{
+				counterTurn = counterTurn > 0 ? maxTurn : -maxTurn;
+				counterTurnRate = 0;
+			}
+
+			if (!areFeetKnown) return;
+
+			// The corners of the parts of her feet on the floor
+			Vec2 corners[8];
+			int32 n = 0;
+			float heelLift = IsAIOn() ? footPose.heelLift : 0.0f;
+			float back = heelLift > 0.005f ? -min(Weapons().footwork.ankleToBall - 0.02f, b.footLength - b.heelToAnkle) : b.heelToAnkle;
+			float front = b.footLength - b.heelToAnkle;
+			for (int32 i = 0; i < 2; i++)
+			{
+				Radians yaw = feetYaws[i];
+				Vec2 ahead{ Cos(yaw), Sin(yaw) };
+				Vec2 left{ -ahead.y, ahead.x };
+				Vec2 a{ feetAnkles[i].x, feetAnkles[i].y };
+				float w = 0.5f * b.footWidth;
+				corners[n++] = Vec2{ a.x - ahead.x * back + left.x * w, a.y - ahead.y * back + left.y * w };
+				corners[n++] = Vec2{ a.x - ahead.x * back - left.x * w, a.y - ahead.y * back - left.y * w };
+				corners[n++] = Vec2{ a.x + ahead.x * front + left.x * w, a.y + ahead.y * front + left.y * w };
+				corners[n++] = Vec2{ a.x + ahead.x * front - left.x * w, a.y + ahead.y * front - left.y * w };
+			}
+			Vec2 hull[9];
+			int32 hullCount = GetConvexHull(corners, n, hull);
+
+			Vec3 points[2] = { pelvis, armBody.position };
+			float masses[2] = { max(1.0f, b.bodyMass), armMass.mass };
+			Vec3 com = GetCentreOfMass(points, masses, 2);
+			Vec2 comOnFloor{ com.x, com.y };
+			Vec2 edge = GetClosestPointOfConvexPolygon(comOnFloor, hull, hullCount);
+
+			// Moving her pelvis by s moves the centre of mass by s times her body's share of the mass
+			float total = masses[0] + masses[1];
+			Vec3 want{ (edge.x - comOnFloor.x) * total / masses[0], (edge.y - comOnFloor.y) * total / masses[0], 0 };
+			float l = Length(want);
+			float maxShift = max(0.0f, b.maxPelvisShift);
+			if (l > maxShift && l > 0) want = want * (maxShift / l);
+			float k = Maths::Smoothing::GetEaseFraction(b.pelvisShiftSeconds > 0 ? 1.0f / b.pelvisShiftSeconds : 0.0f, dt);
+			balanceShift = Lerp(balanceShift, want, k);
+		}
+
 		// Poses her legs, spine and arms for the weapon frame, and solves the rig. A preview does not advance the easing of the rig
 		void PoseBody(float dt, cr_m4x4 model, bool preview)
 		{
@@ -1423,6 +1687,7 @@ namespace
 			if (!pose || !rig) return;
 			// The legs: the ankles at the stance, as high as at the bind pose, the knees bent forward, and the feet turned
 			bool isLeftLead = stance.lead == EWeaponHand::Left;
+			bool isAI = IsAIOn();
 			cstr legs[2] = { doll.leftLeg.c_str(), doll.rightLeg.c_str() };
 			for (int32 i = 0; i < 2; i++)
 			{
@@ -1431,8 +1696,22 @@ namespace
 				Degrees footYaw = isLead ? stance.leadFootYaw : stance.rearFootYaw;
 				Matrix4x4 bindFoot = pose->GetBindWorld(footBones[i]);
 				Vec3 ankle{ foot.x + lunge, foot.y, bindFoot.GetPosition().z };
+				if (isAI)
+				{
+					// The footwork: the travel and the step of each foot, each foot further out to its own side, the lift of a stepping foot and the heels raised on the balls of the feet
+					Vec3 shift = isLead ? footPose.leadFootShift : footPose.rearFootShift;
+					float outward = foot.y >= 0 ? 1.0f : -1.0f;
+					ankle.x += shift.x;
+					ankle.y += shift.y + outward * footPose.spread;
+					ankle.z += shift.z + footPose.heelLift;
+				}
+				if (!preview)
+				{
+					feetAnkles[i] = ankle;
+					feetYaws[i] = footYaw;
+				}
 
-				Matrix4x4 footTurn = HeadingMatrix(doll.modelForward, footYaw, Vec3{ 0, 0, 0 });
+				Matrix4x4 footTurn = Maths::GetHeadingMatrix(doll.modelForward, footYaw, Vec3{ 0, 0, 0 });
 				Vec3 ahead{ Cos(Radians(footYaw)), Sin(Radians(footYaw)), 0 };
 				Vec3 pole = ankle + Vec3{ 0, 0, 0.45f } + ahead * stance.kneePole;
 				rig->SetLimbTarget(legs[i], ankle, pole, 1.0f);
@@ -1440,17 +1719,35 @@ namespace
 				Matrix4x4 endFrame = rig->LimbEndFrame(legs[i]);
 				Vec3 bindFingers{ 0, 0, 0 };
 				Vec3 bindPalm{ 0, 0, 0 };
-				TransformDirection(bindFoot, ColumnOf(endFrame, 0), bindFingers);
-				TransformDirection(bindFoot, ColumnOf(endFrame, 1), bindPalm);
+				TransformDirection(bindFoot, Maths::GetColumn(endFrame, 0), bindFingers);
+				TransformDirection(bindFoot, Maths::GetColumn(endFrame, 1), bindPalm);
 				Vec3 fingers{ 0, 0, 0 };
 				Vec3 palm{ 0, 0, 0 };
 				TransformDirection(footTurn, bindFingers, fingers);
 				TransformDirection(footTurn, bindPalm, palm);
+				if (isAI && footPose.heelLift > 0)
+				{
+					// Heels up: the foot pitches toes down about the line across it, by the angle that raises the ankle by the lift above the ball of the foot
+					float ballDistance = max(0.02f, Weapons().footwork.ankleToBall);
+					float pitch = asinf(clamp(footPose.heelLift / ballDistance, 0.0f, 0.9f));
+					Vec3 across{ -ahead.y, ahead.x, 0 };
+					fingers = Maths::Kinematics::RotatePointAboutAxis(fingers, Vec3{ 0, 0, 0 }, across, pitch);
+					palm = Maths::Kinematics::RotatePointAboutAxis(palm, Vec3{ 0, 0, 0 }, across, pitch);
+				}
 				rig->SetLimbEndOrientation(legs[i], fingers, palm, 1.0f);
 			}
 
-			rig->SetBodyTwist(Degrees{ stance.twist.degrees - stance.hipYaw.degrees * 0.5f });
-			rig->SetBodyLean(stance.lean, Degrees{ 0 });
+			// The counter turn of her hips is taken back out of her spine, so her lower body turns against the swing and her chest keeps its line
+			Degrees counter = Radians{ counterTurn };
+			rig->SetBodyTwist(Degrees{ stance.twist.degrees - stance.hipYaw.degrees * 0.5f - counter.degrees });
+			if (isAI)
+			{
+				rig->SetBodyLean(Degrees{ stance.lean.degrees + footPose.leanForward.degrees }, footPose.rollLeft);
+			}
+			else
+			{
+				rig->SetBodyLean(stance.lean, Degrees{ 0 });
+			}
 
 			// The arms: each gripping hand to its grip, the free hand to its rest
 			gripsHeld = 0;
@@ -1479,15 +1776,8 @@ namespace
 				{
 					HandGrip g = GripOf(*weapon, *grip, shoulder);
 					g.target = PushOutOfTrunk(g.target, weapon->radius);
-					Vec3 mid = (shoulder + g.target) * 0.5f;
-					Vec3 elbowPole = mid + Vec3{ 0, 0, -0.4f } + sideAxis * 0.35f + forward * 0.15f; // Down, out to its side and forward, so the elbow bends forward
-					// A hand on the other side of her body: the elbow goes forward and down, in front of her chest, so the arm goes round her front, not across or through her breast
 					float across = i == 0 ? -g.target.y : g.target.y;
-					if (across > 0.02f)
-					{
-						float t = clamp(across / 0.15f, 0.0f, 1.0f);
-						elbowPole = mid + Vec3{ 0, 0, -0.45f } + sideAxis * (0.35f * (1.0f - t)) + forward * (0.15f + 0.45f * t);
-					}
+					Vec3 elbowPole = GripElbowPole(shoulder, g.target, forward, sideAxis, across);
 					rig->SetLimbTarget(arm, g.target, elbowPole, 1.0f);
 					rig->SetLimbEndOrientation(arm, g.fingers, g.palm, 1.0f);
 					gripsOf[i] = g;
@@ -1499,6 +1789,7 @@ namespace
 					isOnGrip[i] = false;
 					Vec3 rest = h.isDefined ? h.rest : Vec3{ 0.05f, i == 0 ? 0.2f : -0.2f, 0.95f };
 					rest.z -= stance.crouch;
+					if (isAI) rest = rest + footPose.bodyShift;
 					Vec3 elbowPole = (shoulder + rest) * 0.5f + sideAxis * 0.3f - forward * 0.2f;
 					rig->SetLimbTarget(arm, rest, elbowPole, 0.6f);
 					rig->SetLimbEndOrientation(arm, forward, sideAxis * -1.0f, 0.0f);
@@ -1517,11 +1808,15 @@ namespace
 			if (!pose || !rig) return;
 
 			auto& doll = config.doll;
-			Matrix4x4 model = HeadingMatrix(doll.modelForward, stance.hipYaw, Vec3{ lunge, 0, -stance.crouch });
+			// The AI mode carries her body and the weapon's intention by the footwork, turns her hips against the swing and shifts her pelvis over her feet
+			Vec3 carry = IsAIOn() ? footPose.bodyShift : Vec3{ 0, 0, 0 };
+			Degrees counter = Radians{ counterTurn };
+			Degrees hipYaw{ stance.hipYaw.degrees + counter.degrees };
+			Matrix4x4 model = Maths::GetHeadingMatrix(doll.modelForward, hipYaw, Vec3{ lunge + carry.x + balanceShift.x, carry.y + balanceShift.y, -stance.crouch + carry.z });
 
 			// The capsules of the body as it is posed for this frame's target weapon, not of the last frame's result: the body is posed once to the
 			// target, without advancing the rig's easing, and its capsules taken, so the collision solve starts from the same state every frame and settles the same way
-			weaponFrame = WeaponPoseMatrix(weaponPose);
+			weaponFrame = Matrix4x4::Translate(carry) * WeaponPoseMatrix(weaponPose);
 			pose->ClearIKCorrections();
 			PoseBody(0.0f, model, true);
 			UpdateCapsules(*pose, model);
@@ -1543,9 +1838,24 @@ namespace
 				BringGripsWithinReach(*weapon, weaponFrame, *pose, model);
 			}
 
+			// The arms and weapon chase that, the intention, with inertia
+			if (weapon && IsPhysicsOn())
+			{
+				StepArmPhysics(dt, *weapon, weaponFrame, *pose, model);
+			}
+			else
+			{
+				hasArmBody = false;
+				weaponLag = 0;
+				substeps = 0;
+				isMuscleLimited = false;
+			}
+
 			pose->ClearIKCorrections();
 			PoseBody(dt, model, false);
+			areFeetKnown = true;
 			if (weapon) SolveGrasps(*pose, model, *weapon);
+			UpdateBalance(dt, model);
 
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
 			if (skeleton) skeleton->MarkPaletteStale();
@@ -1592,6 +1902,7 @@ namespace
 
 		void ResetToStance()
 		{
+			ResetAIState();
 			isSwinging = false;
 			swingSeconds = 0;
 			phase = ESwingPhase::None;
@@ -1604,6 +1915,11 @@ namespace
 				PoseAt(0);
 				PoseAt(0);
 			}
+			// The physics and balance start from the settled stance, at rest
+			hasArmBody = false;
+			counterTurn = counterTurnRate = 0;
+			hasLastSpin = false;
+			balanceShift = Vec3{ 0, 0, 0 };
 		}
 
 		void PoseAt(float dt)
@@ -1618,6 +1934,9 @@ namespace
 			bool wasActive = isActive;
 			if (wasActive) Deactivate();
 			config = newConfig;
+			footwork = nullptr; // Made again from the new settings when the AI mode next runs
+			fighter = nullptr;
+			if (isAIMode) EnsureFighter();
 			error = "";
 			weaponIndex = -1;
 			guardCount = swingCount = 0;
@@ -1692,6 +2011,7 @@ namespace
 			float realDt = clamp((float)dt, 0.0f, 0.1f);
 			if (hasDoll)
 			{
+				AdvanceFighter(realDt);
 				PoseAt(realDt);
 			}
 			UpdateCamera();
@@ -1747,6 +2067,16 @@ namespace
 			}
 		}
 
+		void SetAIMode(bool isOn) override
+		{
+			if (isAIMode == isOn) return;
+			isAIMode = isOn;
+			if (isAIMode) EnsureFighter();
+			isSwinging = false;
+			phase = ESwingPhase::None;
+			ResetAIState();
+		}
+
 		void DragView(int32 dx, int32 dy) override
 		{
 			RotateViewBy(Degrees{ DRAG_DEGREES_PER_PIXEL * dx });
@@ -1800,6 +2130,16 @@ namespace
 			t.lowestPoint = weapon ? WeaponLowestPoint(*weapon, weaponFrame) : 0;
 			t.gripGap = gripGap;
 			t.grips = gripsHeld;
+			t.isAI = IsAIOn();
+			t.isPhysics = IsPhysicsOn() && hasArmBody;
+			t.footwork = footwork ? footwork->Footwork() : Weapons().fighter.startFootwork;
+			t.move = !IsAIOn() ? EFighterMove::Hold : isSwinging ? EFighterMove::Swing : footPose.move != EFighterMove::Hold ? footPose.move : lastMove; // The move under way, else the last decision
+			t.travel = footwork && IsAIOn() ? footwork->Travel() : 0.0f;
+			t.weaponLag = weaponLag;
+			t.counterTurn = Radians{ counterTurn };
+			t.balanceShift = Length(balanceShift);
+			t.substeps = substeps;
+			t.isMuscleLimited = isMuscleLimited;
 		}
 	};
 }

@@ -15,28 +15,6 @@ namespace Rococo::Dolls::IK
 		constexpr float CONTACT_WEIGHT = 0.97f; // The weight past which a hand stopped short is taken as having got as far as it can
 		constexpr float CLOSING_METRES = 0.001f; // A gap shrinking by less than this is no longer closing
 
-		[[nodiscard]] bool IsFinite3(cr_vec3 v)
-		{
-			return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
-		}
-
-		[[nodiscard]] bool TryUnitVec(cr_vec3 v, OUT Vec3& unit)
-		{
-			float len = Length(v);
-			if (!IsFinite3(v) || !(len > 1.0e-6f))
-			{
-				return false;
-			}
-			unit = v * (1.0f / len);
-			return true;
-		}
-
-		// The part of v across the unit normal
-		[[nodiscard]] Vec3 Across(cr_vec3 v, cr_vec3 unitNormal)
-		{
-			return v - unitNormal * Dot(v, unitNormal);
-		}
-
 		void CheckRange(cstr fn, cstr name, float value, float lo, float hi)
 		{
 			if (!isfinite(value) || value < lo || value > hi)
@@ -48,7 +26,7 @@ namespace Rococo::Dolls::IK
 		// The target with a unit normal and an axis across it. Throws if it has none
 		[[nodiscard]] ReachTarget CheckedTarget(cstr fn, const ReachTarget& target)
 		{
-			if (!IsFinite3(target.worldPoint) || !IsFinite3(target.worldNormal) || !IsFinite3(target.worldAxis))
+			if (!IsFinite(target.worldPoint) || !IsFinite(target.worldNormal) || !IsFinite(target.worldAxis))
 			{
 				Throw(0, "%s: the point (%g, %g, %g), normal (%g, %g, %g) and axis (%g, %g, %g) of the target have to be finite", fn, target.worldPoint.x, target.worldPoint.y, target.worldPoint.z,
 					target.worldNormal.x, target.worldNormal.y, target.worldNormal.z, target.worldAxis.x, target.worldAxis.y, target.worldAxis.z);
@@ -60,12 +38,12 @@ namespace Rococo::Dolls::IK
 			}
 
 			ReachTarget t = target;
-			if (!TryUnitVec(target.worldNormal, OUT t.worldNormal))
+			if (!TryNormalize(target.worldNormal, OUT t.worldNormal, 1.0e-6f))
 			{
 				Throw(0, "%s: the normal of the target is zero", fn);
 			}
 
-			if (!TryUnitVec(Across(target.worldAxis, t.worldNormal), OUT t.worldAxis))
+			if (!TryNormalize(Maths::GetPerpendicularPart(target.worldAxis, t.worldNormal), OUT t.worldAxis, 1.0e-6f))
 			{
 				Throw(0, "%s: the axis (%g, %g, %g) of the target is zero or along its normal (%g, %g, %g)", fn, target.worldAxis.x, target.worldAxis.y, target.worldAxis.z, t.worldNormal.x, t.worldNormal.y, t.worldNormal.z);
 			}
@@ -154,7 +132,7 @@ namespace Rococo::Dolls::IK
 			{
 				cstr fn = "IDollReach.SetFingertip";
 				int32 i = Index(fn, side);
-				if (!IsFinite3(localOffset) || Length(localOffset) > 1.0f)
+				if (!IsFinite(localOffset) || Length(localOffset) > 1.0f)
 				{
 					Throw(0, "%s: the offset (%g, %g, %g) has to be finite and at most a metre long", fn, localOffset.x, localOffset.y, localOffset.z);
 				}
@@ -165,7 +143,7 @@ namespace Rococo::Dolls::IK
 			{
 				cstr fn = "IDollReach.SetPalm";
 				int32 i = Index(fn, side);
-				if (!IsFinite3(localOffset) || Length(localOffset) > 1.0f)
+				if (!IsFinite(localOffset) || Length(localOffset) > 1.0f)
 				{
 					Throw(0, "%s: the offset (%g, %g, %g) has to be finite and at most a metre long", fn, localOffset.x, localOffset.y, localOffset.z);
 				}
@@ -199,7 +177,7 @@ namespace Rococo::Dolls::IK
 
 			void SetSight(cr_vec3 worldEye) override
 			{
-				if (!IsFinite3(worldEye))
+				if (!IsFinite(worldEye))
 				{
 					Throw(0, "IDollReach.SetSight: the eye (%g, %g, %g) has to be finite", worldEye.x, worldEye.y, worldEye.z);
 				}
@@ -237,7 +215,7 @@ namespace Rococo::Dolls::IK
 			EReachHand ChooseHand(const ISkeletonPose& pose, cr_m4x4 model, cr_vec3 worldPoint, EReachHand which) const override
 			{
 				cstr fn = "IDollReach.ChooseHand";
-				if (!IsFinite3(worldPoint))
+				if (!IsFinite(worldPoint))
 				{
 					Throw(0, "%s: the point (%g, %g, %g) has to be finite", fn, worldPoint.x, worldPoint.y, worldPoint.z);
 				}

@@ -84,38 +84,6 @@ namespace
 	constexpr float GUIDE_FOOT_RADIUS = 0.16f; // The fan of the foot's pitch, about the ankle
 	constexpr float PI_F = 3.14159265f;
 
-	// The frame whose z axis runs from a towards b, with its origin at a, so that what the rod tesselator builds along +z from its origin runs from a to b. False if a and b are too close to have a direction
-	bool TryGetFrameAlong(cr_vec3 a, cr_vec3 b, Matrix4x4& frame, float& length)
-	{
-		Vec3 axis = b - a;
-		length = Length(axis);
-		if (length < 0.001f)
-		{
-			return false;
-		}
-
-		Vec3 zAxis = axis * (1.0f / length);
-		Vec3 xAxis, yAxis;
-		Maths::Particles::GetOrthonormalBasis(zAxis, xAxis, yAxis);
-
-		frame =
-		{
-			{ xAxis.x, yAxis.x, zAxis.x, a.x },
-			{ xAxis.y, yAxis.y, zAxis.y, a.y },
-			{ xAxis.z, yAxis.z, zAxis.z, a.z },
-			{ 0,       0,       0,       1.0f }
-		};
-		return true;
-	}
-
-	// Degrees 0 up to but not including 360
-	Degrees WrapDegrees(Degrees angle)
-	{
-		float wrapped = fmodf(angle.degrees, 360.0f);
-		if (wrapped < 0) wrapped += 360.0f;
-		return Degrees{ wrapped >= 360.0f ? 0.0f : wrapped };
-	}
-
 	ObjectVertex MakeVertex(cr_vec3 p, cr_vec3 n, RGBAb colour, float u, float v)
 	{
 		ObjectVertex ov;
@@ -149,23 +117,6 @@ namespace
 		AddQuad(mb, { x1, y1, z0 }, { x0, y1, z0 }, { x0, y1, z1 }, { x1, y1, z1 }, { 0, 1, 0 }, side);
 		AddQuad(mb, { x0, y1, z0 }, { x0, y0, z0 }, { x0, y0, z1 }, { x0, y1, z1 }, { -1, 0, 0 }, side);
 		AddQuad(mb, { x1, y0, z0 }, { x1, y1, z0 }, { x1, y1, z1 }, { x1, y0, z1 }, { 1, 0, 0 }, side);
-	}
-
-	// The rotation about z that turns the model's forward to the heading, in degrees anticlockwise from +x
-	Matrix4x4 HeadingMatrix(cr_vec3 modelForward, float headingDegrees, cr_vec3 position)
-	{
-		Radians modelYaw{ atan2f(modelForward.y, modelForward.x) };
-		Radians theta{ Degrees{ headingDegrees } - modelYaw };
-		Matrix4x4 m = Matrix4x4::RotateRHAnticlockwiseZ(theta);
-		m.SetPosition(position);
-		return m;
-	}
-
-	// The unit vector along v, or +x if v is too short to have a direction
-	Vec3 NormalizedOrX(cr_vec3 v)
-	{
-		Vec3 n;
-		return TryNormalize(v, n) ? n : Vec3{ 1, 0, 0 };
 	}
 
 	class Stage final : public IStage
@@ -580,7 +531,7 @@ namespace
 			// The rod tesselator builds along +z from its origin, so the bone is built along z and put in a frame whose z is along the bone, at a
 			Matrix4x4 frame;
 			float length;
-			if (!TryGetFrameAlong(a, b, frame, length))
+			if (!Maths::TryGetFrameAlong(a, b, 0.001f, frame, length))
 			{
 				return;
 			}
@@ -611,7 +562,7 @@ namespace
 		{
 			Matrix4x4 frame;
 			float length;
-			if (!TryGetFrameAlong(a, b, frame, length))
+			if (!Maths::TryGetFrameAlong(a, b, 0.001f, frame, length))
 			{
 				return;
 			}
@@ -628,7 +579,7 @@ namespace
 		{
 			Matrix4x4 frame;
 			float length;
-			if (!TryGetFrameAlong(centre, centre + Vec3{ 0, 0, 1.0f }, frame, length))
+			if (!Maths::TryGetFrameAlong(centre, centre + Vec3{ 0, 0, 1.0f }, 0.001f, frame, length))
 			{
 				return;
 			}
@@ -902,7 +853,7 @@ namespace
 		void AddGuide(IRodTesselator& rod, IMeshBuilder& mb, const Skinning::ISkeletonPose& pose, cr_m4x4 model)
 		{
 			auto& spec = GetWalkTuning(tuning);
-			Vec3 forward = NormalizedOrX(Vec3{ status.forward.x, status.forward.y, 0 });
+			Vec3 forward = NormalizeOr(Vec3{ status.forward.x, status.forward.y, 0 }, Vec3{ 1, 0, 0 });
 			Vec3 left = Cross(Vec3{ 0, 0, 1.0f }, forward);
 
 			switch (spec.guide)
@@ -1338,7 +1289,7 @@ namespace
 				ApplySkinFolds();
 				ApplySections();
 
-				Matrix4x4 model = HeadingMatrix(doll.modelForward, direction > 0 ? 0.0f : 180.0f, StartPosition());
+				Matrix4x4 model = Maths::GetHeadingMatrix(doll.modelForward, Degrees{ direction > 0 ? 0.0f : 180.0f }, StartPosition());
 
 				HString meshName;
 				{
@@ -1434,7 +1385,7 @@ namespace
 			Vec3 velocity = status.velocity;
 			Vec3 start = StartPosition();
 			start.y = status.root.y;
-			Matrix4x4 model = HeadingMatrix(config.doll.modelForward, status.heading.degrees, start);
+			Matrix4x4 model = Maths::GetHeadingMatrix(config.doll.modelForward, Degrees{ status.heading.degrees }, start);
 
 			dolls.StopWalk(bodyId);
 			auto body = API::ForIBodyComponent::Get(bodyId);
@@ -1531,7 +1482,7 @@ namespace
 			Vec3 focus = hasDoll ? status.root : Vec3{ StartPosition().x, 0, st.floorHeight };
 			Vec3 target{ focus.x, focus.y, st.floorHeight + st.cameraHeight };
 
-			float k = isCameraSnapped ? 1.0f - expf(-8.0f * realDt) : 1.0f;
+			float k = isCameraSnapped ? Maths::Smoothing::GetEaseFraction(8.0f, realDt) : 1.0f;
 			cameraTarget = Lerp(cameraTarget, target, k);
 			isCameraSnapped = true;
 
@@ -1561,8 +1512,8 @@ namespace
 			cameraEye = cameraTarget + TurnAndTilt(offset);
 
 			// Camera space: x right, y up, looking down -z. The camera's orientation is the rotation whose columns are those axes in world space
-			Vec3 forward = NormalizedOrX(cameraTarget - cameraEye);
-			Vec3 right = NormalizedOrX(Cross(forward, Vec3{ 0, 0, 1 }));
+			Vec3 forward = NormalizeOr(cameraTarget - cameraEye, Vec3{ 1, 0, 0 });
+			Vec3 right = NormalizeOr(Cross(forward, Vec3{ 0, 0, 1 }), Vec3{ 1, 0, 0 });
 			Vec3 up = Cross(right, forward);
 			Vec3 back = -forward;
 
@@ -1719,7 +1670,7 @@ namespace
 			config.doll.pelvis = newConfig.doll.pelvis;
 
 			if (old.stage.camera != newConfig.stage.camera) cameraMode = newConfig.stage.camera;
-			if (old.stage.viewYaw.degrees != newConfig.stage.viewYaw.degrees) viewYaw = WrapDegrees(newConfig.stage.viewYaw);
+			if (old.stage.viewYaw.degrees != newConfig.stage.viewYaw.degrees) viewYaw = Maths::WrapToFullTurn(newConfig.stage.viewYaw);
 			if (old.stage.stepsEnabled != newConfig.stage.stepsEnabled) SetStepsEnabled(newConfig.stage.stepsEnabled);
 			if (old.playback.speed != newConfig.playback.speed) SetTargetSpeed(newConfig.playback.speed);
 			if (old.playback.timeScale != newConfig.playback.timeScale) SetTimeScale(newConfig.playback.timeScale);
@@ -1745,7 +1696,7 @@ namespace
 			// The turntable runs in real time, paused or not
 			if (isSpinning)
 			{
-				viewYaw = WrapDegrees(Degrees{ viewYaw.degrees + SPIN_DEGREES_PER_SECOND * realDt });
+				viewYaw = Maths::WrapToFullTurn(Degrees{ viewYaw.degrees + SPIN_DEGREES_PER_SECOND * realDt });
 			}
 
 			if (!isPaused && !isFaceView)
@@ -1919,7 +1870,7 @@ namespace
 			auto& dolls = platform.world.dollHouse;
 			dolls.StopWalk(bodyId);
 
-			Matrix4x4 model = HeadingMatrix(config.doll.modelForward, direction > 0 ? 0.0f : 180.0f, StartPosition());
+			Matrix4x4 model = Maths::GetHeadingMatrix(config.doll.modelForward, Degrees{ direction > 0 ? 0.0f : 180.0f }, StartPosition());
 			auto body = API::ForIBodyComponent::Get(bodyId);
 			if (body) body->SetModelMatrix(model);
 			for (int32 i = 0; i < followerEntityCount; i++)
@@ -1957,12 +1908,12 @@ namespace
 
 		void SetViewYaw(Degrees yaw) override
 		{
-			viewYaw = WrapDegrees(yaw);
+			viewYaw = Maths::WrapToFullTurn(yaw);
 		}
 
 		void RotateViewBy(Degrees turn) override
 		{
-			viewYaw = WrapDegrees(Degrees{ viewYaw.degrees + turn.degrees });
+			viewYaw = Maths::WrapToFullTurn(Degrees{ viewYaw.degrees + turn.degrees });
 		}
 
 		Degrees ViewYaw() const override
@@ -1982,7 +1933,7 @@ namespace
 
 		void ResetView() override
 		{
-			viewYaw = WrapDegrees(config.stage.viewYaw);
+			viewYaw = Maths::WrapToFullTurn(config.stage.viewYaw);
 			viewPitch = Degrees{ 0.0f };
 			viewZoom = 1.0f;
 		}
@@ -2060,7 +2011,7 @@ namespace
 			}
 
 			cr_m4x4 model = body->Model();
-			Vec3 forward = NormalizedOrX(Vec3{ status.forward.x, status.forward.y, 0 });
+			Vec3 forward = NormalizeOr(Vec3{ status.forward.x, status.forward.y, 0 }, Vec3{ 1, 0, 0 });
 			Vec3 feet = (BoneWorld(*pose, model, leftLegChain.back()) + BoneWorld(*pose, model, rightLegChain.back())) * 0.5f;
 			return Dot(BoneWorld(*pose, model, pelvisBone) - feet, forward);
 		}
@@ -2093,16 +2044,16 @@ namespace
 		// The camera of the face view: in front of her face, turned and tilted by the drag about the point it looks at, and zoomed by the wheel
 		void UpdateFaceCamera(float realDt)
 		{
-			Vec3 target = TransformPoint(faceViewModel, faceFocus);
-			float k = isCameraSnapped ? 1.0f - expf(-12.0f * realDt) : 1.0f;
+			Vec3 target = TransformPosition(faceViewModel, faceFocus);
+			float k = isCameraSnapped ? Maths::Smoothing::GetEaseFraction(12.0f, realDt) : 1.0f;
 			facePivot = Lerp(facePivot, target, k);
 			isCameraSnapped = true;
 
 			// Heading 0 turns her model forward to +x of the world
 			float d = faceDistance * viewZoom;
 			Vec3 eyeOffset = TurnAndTilt(Vec3{ d, 0, 0 });
-			Vec3 forward = NormalizedOrX(-eyeOffset);
-			Vec3 right = NormalizedOrX(Cross(forward, Vec3{ 0, 0, 1 }));
+			Vec3 forward = NormalizeOr(-eyeOffset, Vec3{ 1, 0, 0 });
+			Vec3 right = NormalizeOr(Cross(forward, Vec3{ 0, 0, 1 }), Vec3{ 1, 0, 0 });
 
 			// Her face is in the centre of the screen, even where the panel covers the right of it, and the turn and tilt orbit the pivot
 			cameraTarget = facePivot;
@@ -2124,12 +2075,6 @@ namespace
 			camera.SetOrientation(q);
 		}
 
-		static Vec3 TransformPoint(const Matrix4x4& m, cr_vec3 p)
-		{
-			Vec4 r = m * Vec4{ p.x, p.y, p.z, 1.0f };
-			return Vec3{ r.x, r.y, r.z };
-		}
-
 		void SetFaceView(bool isOn, cr_vec3 modelFocus, float viewDistance) override
 		{
 			if (isOn)
@@ -2148,7 +2093,7 @@ namespace
 				faceDistance = clamp(viewDistance, 0.1f, 10.0f);
 
 				// She stands at the start, facing along +x, in her bind pose, which is the pose the nodes are placed from
-				faceViewModel = HeadingMatrix(config.doll.modelForward, 0.0f, StartPosition());
+				faceViewModel = Maths::GetHeadingMatrix(config.doll.modelForward, Degrees{ 0.0f }, StartPosition());
 				if (hasDoll)
 				{
 					auto& dolls = platform.world.dollHouse;

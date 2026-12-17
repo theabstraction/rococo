@@ -21,35 +21,15 @@ namespace Rococo::Dolls::IK
 
 	// ---- Pure solvers, used by the rig and open to tests ----
 
-	struct TwoBoneSolution
-	{
-		Vec3 mid;        // The new position of the middle joint, such as the knee or elbow
-		Vec3 end;        // The new position of the end joint, such as the ankle or wrist. It is the target if it was in reach
-		bool isInReach;  // False if the end is more than a millimetre from the target, as the target was further than the limb can reach, or nearer than it can fold. The end is then on the line to it
-	};
-
-	// Closed form two bone IK. root, mid and end are the joint positions of the limb as it is posed. The bone lengths |mid - root| and |end - mid| are kept.
-	// The middle joint bends towards the pole, a point such as one in front of the knee. If the pole is on the line from the root to the target, the limb keeps the side it bends to now, and if it is straight, an arbitrary perpendicular is used.
-	// A target out of reach gives a nearly straight limb pointing at it, kept short of full extension by a millimetre, so the knee does not snap. A target at the root keeps the current direction of the limb. Never returns non finite values for finite input
-	[[nodiscard]] ROCOCO_DOLLS_API TwoBoneSolution SolveTwoBone(cr_vec3 root, cr_vec3 mid, cr_vec3 end, cr_vec3 target, cr_vec3 pole);
-
-	// The rotation that takes unit vector a to unit vector b by the shortest arc, as a matrix that rotates column vectors. Opposite vectors rotate by 180 degrees about any perpendicular axis
-	[[nodiscard]] ROCOCO_DOLLS_API Matrix4x4 RotationBetween(cr_vec3 a, cr_vec3 b);
-
-	// A rotation of radians about the axis, anticlockwise looking down the axis towards the origin. The axis is normalized. A zero axis gives the identity
-	[[nodiscard]] ROCOCO_DOLLS_API Matrix4x4 RotationAboutAxis(cr_vec3 axis, float radians);
-
-	// The angle of a rotation matrix, radians from 0 to pi, and its unit axis, so that RotationAboutAxis(axis, angle) gives the rotation back. The axis is (0, 0, 1) when the angle is 0
-	[[nodiscard]] ROCOCO_DOLLS_API float RotationAngle(cr_m4x4 rotation, OUT Vec3& axis);
-
-	// The rotation with its angle cut down to maxRadians about the same axis. A rotation within the limit is returned as it is
-	[[nodiscard]] ROCOCO_DOLLS_API Matrix4x4 ClampRotation(cr_m4x4 rotation, float maxRadians);
-
-	// The swing-twist split of a rotation about the unit axis, rotation = swing * twist, where twist turns about the axis and swing about an axis perpendicular to it. Returns the twist, radians from -pi to pi, anticlockwise looking down the axis
-	[[nodiscard]] ROCOCO_DOLLS_API float TwistAbout(cr_m4x4 rotation, cr_vec3 axis);
-
-	// The rotation whose columns are the unit vector along x, the unit part of side perpendicular to it, and their cross product, x cross y. False, leaving frame unchanged, if either is zero, not finite, or they are parallel to within half a degree
-	[[nodiscard]] ROCOCO_DOLLS_API bool TryMakeFrame(cr_vec3 x, cr_vec3 side, OUT Matrix4x4& frame);
+	// The two bone solve and the rotation routines are general maths, written once in rococo.maths (Maths::Kinematics), where they are documented
+	using Maths::Kinematics::TwoBoneSolution;
+	using Maths::Kinematics::SolveTwoBone;
+	using Maths::Kinematics::RotationBetween;
+	using Maths::Kinematics::RotationAboutAxis;
+	using Maths::Kinematics::RotationAngle;
+	using Maths::Kinematics::ClampRotation;
+	using Maths::Kinematics::TwistAbout;
+	using Maths::Kinematics::TryMakeFrame;
 
 	// Yaw and pitch of a direction in the frame of a character facing forward, with Z up. Yaw is anticlockwise about Z from forward (positive to the left), pitch is up from the horizontal. Degrees
 	struct YawPitch

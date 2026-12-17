@@ -14,42 +14,16 @@ using namespace Rococo::Strings;
 
 namespace Rococo::Dolls::IK
 {
+	using Rococo::Maths::ClampRange;
+	using Rococo::Maths::SmoothStep01;
+	using Rococo::Maths::WrapToHalfTurn;
+	using Rococo::Maths::Kinematics::RotateVectorAboutAxis;
+	using Rococo::Maths::Smoothing::GetEaseFraction;
+
 	namespace
 	{
 		constexpr float PI_F = 3.14159265f;
 		const Vec3 UP{ 0, 0, 1 };
-
-		[[nodiscard]] float Clampf(float x, float lo, float hi)
-		{
-			return x < lo ? lo : (x > hi ? hi : x);
-		}
-
-		[[nodiscard]] float SmoothStep01(float t)
-		{
-			t = Clampf(t, 0, 1);
-			return t * t * (3.0f - 2.0f * t);
-		}
-
-		// The fraction of a gap a rate closes in dt, 1 for a rate of 0 or less (instant)
-		[[nodiscard]] float RateFraction(float rate, float dt)
-		{
-			return rate > 0 ? 1.0f - expf(-rate * dt) : 1.0f;
-		}
-
-		[[nodiscard]] float WrapRadians(float a)
-		{
-			if (!isfinite(a))
-			{
-				return 0;
-			}
-
-			a = fmodf(a + PI_F, 2.0f * PI_F);
-			if (a < 0)
-			{
-				a += 2.0f * PI_F;
-			}
-			return a - PI_F;
-		}
 
 		[[nodiscard]] float FlatDistance(cr_vec3 a, cr_vec3 b)
 		{
@@ -78,13 +52,6 @@ namespace Rococo::Dolls::IK
 			return root + BodyDirection(yaw, local);
 		}
 
-		// v turned by radians about the unit axis, anticlockwise looking down the axis towards the origin (Rodrigues)
-		[[nodiscard]] Vec3 RotateAbout(cr_vec3 v, cr_vec3 unitAxis, float radians)
-		{
-			float c = cosf(radians), s = sinf(radians);
-			return v * c + Cross(unitAxis, v) * s + unitAxis * (Dot(unitAxis, v) * (1.0f - c));
-		}
-
 		// How a foot is turned: its heading, the alignment to its floor (pitch about its side, then roll about its forward), and its heel and toe roll, which adds to the pitch. Radians
 		struct FootTurn
 		{
@@ -101,8 +68,8 @@ namespace Rococo::Dolls::IK
 			Vec3 l = Leftward(turn.yaw);
 			Vec3 w = f * local.x + l * local.y + UP * local.z;
 			float pitch = turn.slopePitch + (withRoll ? turn.roll : 0.0f);
-			w = RotateAbout(w, l, pitch);
-			return RotateAbout(w, f, turn.slopeRoll);
+			w = RotateVectorAboutAxis(w, l, pitch);
+			return RotateVectorAboutAxis(w, f, turn.slopeRoll);
 		}
 
 		// The alignment of a foot heading along yaw to a floor of unit normal n, within the ankle limits, radians. An up normal gives zero
@@ -111,8 +78,8 @@ namespace Rococo::Dolls::IK
 			float a = Dot(n, Forward(yaw));
 			float b = Dot(n, Leftward(yaw));
 			float c = n.z;
-			pitch = Clampf(asinf(Clampf(a, -1.0f, 1.0f)), -maxPitch, maxPitch);
-			roll = Clampf(atan2f(-b, c > 0.01f ? c : 0.01f), -maxRoll, maxRoll);
+			pitch = ClampRange(asinf(ClampRange(a, -1.0f, 1.0f)), -maxPitch, maxPitch);
+			roll = ClampRange(atan2f(-b, c > 0.01f ? c : 0.01f), -maxRoll, maxRoll);
 		}
 
 		// Where the swinging foot is at t, 0 to 1, of its swing: smoothly along the ground, rising early when it steps up and dropping late when it steps down, so it clears the edge, plus lift times sin(pi t).
@@ -123,7 +90,7 @@ namespace Rococo::Dolls::IK
 			Vec3 p = Lerp(from, to, s);
 			float rise = to.z - from.z;
 			float base = from.z + rise * (rise > 0 ? SmoothStep01((earlyLift ? 4.0f : 3.0f) * t) : SmoothStep01(3.0f * t - 2.0f));
-			float tl = earlyLift ? powf(Clampf(t, 0, 1), 0.6f) : t;
+			float tl = earlyLift ? powf(ClampRange(t, 0, 1), 0.6f) : t;
 			p.z = base + lift * sinf(PI_F * tl);
 			return p;
 		}
@@ -875,12 +842,12 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 			// The sideways part of the travel relative to the facing, -1 to 1, to the left positive
 			[[nodiscard]] float TravelSideways() const
 			{
-				return sinf(WrapRadians(travelYaw - yaw));
+				return sinf(WrapToHalfTurn(Radians{ travelYaw - yaw }).radians);
 			}
 
 			[[nodiscard]] float TravelForwards() const
 			{
-				return cosf(WrapRadians(travelYaw - yaw));
+				return cosf(WrapToHalfTurn(Radians{ travelYaw - yaw }).radians);
 			}
 
 			// How far, 0 to 1, the feet are brought in from their own sides to the centre line (WalkSettings.tightrope) at speed v: by the share of the travel along the facing, forwards or backwards, squared, so a strafe keeps them apart,
@@ -888,7 +855,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 			[[nodiscard]] float LineShare(float v) const
 			{
 				float along = TravelForwards();
-				return ws.tightrope * along * along * SmoothStep01(Clampf(v / TIGHTROPE_FULL_SPEED, 0, 1));
+				return ws.tightrope * along * along * SmoothStep01(ClampRange(v / TIGHTROPE_FULL_SPEED, 0, 1));
 			}
 
 			// Where foot i stands in the body frame at speed v: its place at the bind pose with its line moved in towards the centre line by LineShare
@@ -1048,7 +1015,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 
 			void StartMoving(const ISkeletonPose& pose, cr_m4x4 model, const IDollFloorQuery* floor, cr_vec3 velocity) override
 			{
-				if (!isfinite(velocity.x) || !isfinite(velocity.y) || !isfinite(velocity.z))
+				if (!IsFinite(velocity))
 				{
 					Throw(0, "IDollWalker.StartMoving: the velocity has to be finite");
 				}
@@ -1504,8 +1471,8 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				// How fast the facing turns, so a body that has caught up with a facing that is still turning goes on following it, and ends aligned when the facing stops
 				if (hasLastViewYaw && dt > 0)
 				{
-					float rate = fabsf(WrapRadians(viewYaw - lastViewYaw)) / dt;
-					viewYawRate += (rate - viewYawRate) * RateFraction(20.0f, dt);
+					float rate = fabsf(WrapToHalfTurn(Radians{ viewYaw - lastViewYaw }).radians) / dt;
+					viewYawRate += (rate - viewYawRate) * GetEaseFraction(20.0f, dt);
 				}
 				else
 				{
@@ -1522,7 +1489,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 					return viewYaw;
 				}
 
-				float error = fabsf(WrapRadians(viewYaw - yaw));
+				float error = fabsf(WrapToHalfTurn(Radians{ viewYaw - yaw }).radians);
 				if (!isChasingFacing && error > zone)
 				{
 					isChasingFacing = true;
@@ -1542,13 +1509,13 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				float maxTwist = Radiansf(ws.maxTorsoTwist);
 				if (maxTwist > 0 && hasFacing)
 				{
-					float error = WrapRadians(atan2f(facingWant.y, facingWant.x) - yaw);
+					float error = WrapToHalfTurn(Radians{ atan2f(facingWant.y, facingWant.x) - yaw }).radians;
 					float zone = IsHoldingStill() ? Radiansf(ws.facingDeadZone) : 0.0f;
 					float excess = fabsf(error) > zone ? error - (error > 0 ? zone : -zone) : 0.0f;
-					goal = Clampf(excess, -maxTwist, maxTwist);
+					goal = ClampRange(excess, -maxTwist, maxTwist);
 				}
 
-				torsoTwist += (goal - torsoTwist) * RateFraction(ws.torsoTwistRate, dt);
+				torsoTwist += (goal - torsoTwist) * GetEaseFraction(ws.torsoTwistRate, dt);
 				if (goal == 0 && fabsf(torsoTwist) < 1.0e-5f) torsoTwist = 0;
 				rig.SetBodyTwist(Degrees{ torsoTwist / DEGREES_TO_RADIANS_QUOTIENT() });
 			}
@@ -1560,7 +1527,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				float goal = IsEasingIn() ? 0.0f : wantSpeed;
 				float wantYaw = atan2f(want.y, want.x);
 				float faceYaw = FacingGoalYaw(hasFacing ? atan2f(facingWant.y, facingWant.x) : wantYaw, dt);
-				float delta = WrapRadians(faceYaw - yaw);
+				float delta = WrapToHalfTurn(Radians{ faceYaw - yaw }).radians;
 
 				// Nearly still, the facing turns at pivotTurnRate. With a facing (WalkIntent.facing) the turn also waits for a planted foot twisted far from it to step, so a turn on the spot goes in pivot steps.
 				// Without one the walk turns as it always has, so the default gait is unchanged
@@ -1571,17 +1538,17 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				{
 					if (!swings[i].active && Twist(i) > worstTwist) worstTwist = Twist(i);
 				}
-				float turnLeash = hasFacing ? Clampf((2.4f * maxTwist - worstTwist) / (0.6f * maxTwist), 0, 1) : 1.0f;
+				float turnLeash = hasFacing ? ClampRange((2.4f * maxTwist - worstTwist) / (0.6f * maxTwist), 0, 1) : 1.0f;
 				float maxTurn = rate * dt * turnLeash;
-				float turn = Clampf(delta, -maxTurn, maxTurn);
+				float turn = ClampRange(delta, -maxTurn, maxTurn);
 				if (!IsEasingIn())
 				{
-					yaw = WrapRadians(yaw + turn);
+					yaw = WrapToHalfTurn(Radians{ yaw + turn }).radians;
 				}
 
 				// The travel. By default it is the heading. With a facing it turns towards the direction asked for at turnRate, at once while the body is still
 				float travelGoal = hasFacing ? wantYaw : yaw;
-				float travelDelta = WrapRadians(travelGoal - travelYaw);
+				float travelDelta = WrapToHalfTurn(Radians{ travelGoal - travelYaw }).radians;
 				if (!hasFacing && fabsf(travelDelta) < 1.0e-4f)
 				{
 					travelYaw = yaw;
@@ -1593,13 +1560,13 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				else if (!IsEasingIn())
 				{
 					float maxTravelTurn = 2.0f * Radiansf(ws.turnRate) * dt;
-					travelYaw = WrapRadians(travelYaw + Clampf(travelDelta, -maxTravelTurn, maxTravelTurn));
+					travelYaw = WrapToHalfTurn(Radians{ travelYaw + ClampRange(travelDelta, -maxTravelTurn, maxTravelTurn) }).radians;
 				}
 
 				// The speed falls as the cosine of the error of the travel scaled so it reaches 0 at turnSlowdown: she stands to turn sharply, and only walks on when she is nearly round,
 				// so she does not leave a planted foot behind her on the outside of the turn
 				float slowdown = Radiansf(ws.turnSlowdown);
-				float travelError = hasFacing ? WrapRadians(wantYaw - travelYaw) : WrapRadians(wantYaw - yaw);
+				float travelError = hasFacing ? WrapToHalfTurn(Radians{ wantYaw - travelYaw }).radians : WrapToHalfTurn(Radians{ wantYaw - yaw }).radians;
 				float scaled = fabsf(travelError) * (0.5f * PI_F / (slowdown < 0.5f * PI_F ? slowdown : 0.5f * PI_F));
 				float alignment = scaled < 0.5f * PI_F ? cosf(scaled) : 0.0f;
 
@@ -1610,7 +1577,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				// The body runs while it is asked to or is still going at a run's pace: slowing from a run it keeps running strides, braking, until its speed falls below runThresholdSpeed, as a runner does, rather than taking walking strides at a run's speed
 				float paceForGait = wantSpeed > speed ? wantSpeed : speed;
 				bool wantsRun = !IsEasingIn() && paceForGait > ws.runThresholdSpeed && c > 0.906f && postureSpeed > 0.99f; // within 25 degrees, and standing
-				runBlend += ((wantsRun ? 1.0f : 0.0f) - runBlend) * RateFraction(ws.runBlendRate, dt);
+				runBlend += ((wantsRun ? 1.0f : 0.0f) - runBlend) * GetEaseFraction(ws.runBlendRate, dt);
 				if (runBlend < 1.0e-4f) runBlend = 0;
 				if (runBlend > 1.0f - 1.0e-4f) runBlend = 1.0f;
 
@@ -1641,7 +1608,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 					float endR = LeashEnd(i);
 					float startR = LeashStart(i);
 					float lengthR = endR - startR > 0.001f ? endR - startR : 0.001f;
-					float l = Clampf((endR - span) / lengthR, 0, 1);
+					float l = ClampRange((endR - span) / lengthR, 0, 1);
 					leash = l < leash ? l : leash;
 
 					// How far the pelvis would have to drop below its natural height for the leg to reach the foot, with the heel raised as far as it may be, counted by how much the foot is to the side of the hip rather than behind it, along the travel,
@@ -1651,15 +1618,15 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 					float across = fabsf(-dx * sinf(travelYaw) + dy * cosf(travelYaw));
 					float flat = sqrtf(dx * dx + dy * dy);
 					float sideways = flat > 0.001f ? across / flat : 0;
-					float turned = maxTwist > 0.001f ? Clampf(Twist(i) / maxTwist, 0, 1) : 1.0f;
+					float turned = maxTwist > 0.001f ? ClampRange(Twist(i) / maxTwist, 0, 1) : 1.0f;
 					float drop = DropFor(i) * (sideways > turned ? sideways : turned);
-					float d = Clampf((ws.leashEndDropMetres - drop) / (ws.leashEndDropMetres - ws.leashStartDropMetres), 0, 1);
+					float d = ClampRange((ws.leashEndDropMetres - drop) / (ws.leashEndDropMetres - ws.leashStartDropMetres), 0, 1);
 					leash = d < leash ? d : leash;
 				}
 
 				goal *= leash;
 				float maxDv = AccelerationNow() * dt;
-				speed += Clampf(goal - speed, -maxDv, maxDv);
+				speed += ClampRange(goal - speed, -maxDv, maxDv);
 				if (leash < 1 && speed > goal)
 				{
 					speed = goal;
@@ -1687,7 +1654,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				if (dt > 0)
 				{
 					Vec3 acceleration = (velocity - lastVelocity) * (1.0f / dt);
-					smoothedAcceleration = smoothedAcceleration + (acceleration - smoothedAcceleration) * RateFraction(2.0f * ws.leanRate, dt);
+					smoothedAcceleration = smoothedAcceleration + (acceleration - smoothedAcceleration) * GetEaseFraction(2.0f * ws.leanRate, dt);
 				}
 				lastVelocity = velocity;
 
@@ -1699,25 +1666,25 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				{
 					stairGoal = 0; // standing on stairs she stands upright
 				}
-				stairBlend += (stairGoal - stairBlend) * RateFraction(ws.stairBlendRate, dt);
+				stairBlend += (stairGoal - stairBlend) * GetEaseFraction(ws.stairBlendRate, dt);
 				if (fabsf(stairBlend - stairGoal) < 1.0e-4f) stairBlend = stairGoal;
 				float stairLean = stairBlend > 0 ? Radiansf(ws.stairLeanUp) * stairBlend : Radiansf(ws.stairLeanDown) * stairBlend;
 				// The lean of the gait: walkLean walking, by the speed up to WALK_LEAN_FULL_SPEED and along the travel relative to the facing (back when backpedalling, none strafing), blending into runLean as the gait runs
 				float travelAlong = Dot(Forward(travelYaw), Forward(yaw));
-				float walkLean = Radiansf(ws.walkLean) * Clampf(speed / WALK_LEAN_FULL_SPEED, 0, 1) * travelAlong;
+				float walkLean = Radiansf(ws.walkLean) * ClampRange(speed / WALK_LEAN_FULL_SPEED, 0, 1) * travelAlong;
 				float leadGoal = IsEasingIn() ? 0.0f : PelvisLeadGoal();
-				pelvisLead += (leadGoal - pelvisLead) * RateFraction(PELVIS_LEAD_RATE, dt);
+				pelvisLead += (leadGoal - pelvisLead) * GetEaseFraction(PELVIS_LEAD_RATE, dt);
 				if (fabsf(pelvisLead - leadGoal) < 1.0e-4f) pelvisLead = leadGoal;
 				float gaitLean = Lerp(walkLean, Radiansf(ws.runLean), runBlend);
-				float pitchGoal = Clampf(Radiansf(ws.leanPerAcceleration) * along + gaitLean + stairLean, -maxPitch, maxPitch);
-				float rollGoal = Clampf(Radiansf(ws.bankPerAcceleration) * across, -maxRoll, maxRoll);
+				float pitchGoal = ClampRange(Radiansf(ws.leanPerAcceleration) * along + gaitLean + stairLean, -maxPitch, maxPitch);
+				float rollGoal = ClampRange(Radiansf(ws.bankPerAcceleration) * across, -maxRoll, maxRoll);
 				if (IsEasingIn())
 				{
 					pitchGoal = 0;
 					rollGoal = 0;
 				}
 
-				float k = RateFraction(ws.leanRate, dt);
+				float k = GetEaseFraction(ws.leanRate, dt);
 				leanPitch += (pitchGoal - leanPitch) * k;
 				leanRoll += (rollGoal - leanRoll) * k;
 				if (fabsf(leanPitch) < 1.0e-5f) leanPitch = 0;
@@ -1729,7 +1696,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 			[[nodiscard]] float PelvisLeadGoal() const
 			{
 				float travelAlong = Dot(Forward(travelYaw), Forward(yaw));
-				return Clampf(speed / WALK_LEAN_FULL_SPEED, 0, 1) * travelAlong * Lerp(1.0f, RUN_PELVIS_FORWARD_GAIN, runBlend);
+				return ClampRange(speed / WALK_LEAN_FULL_SPEED, 0, 1) * travelAlong * Lerp(1.0f, RUN_PELVIS_FORWARD_GAIN, runBlend);
 			}
 
 			// Moves the swinging feet along their arcs, rolling them, and plants each when it lands
@@ -1798,7 +1765,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 						{
 							f.pinned = f.pinned + Leftward(yaw) * (Sigma(i) * sw.swingOut * sinf(PI_F * sw.t));
 						}
-						f.turn.yaw = sw.fromTurn.yaw + WrapRadians(sw.toTurn.yaw - sw.fromTurn.yaw) * s;
+						f.turn.yaw = sw.fromTurn.yaw + WrapToHalfTurn(Radians{ sw.toTurn.yaw - sw.fromTurn.yaw }).radians * s;
 						f.turn.slopePitch = Lerp(sw.fromTurn.slopePitch, sw.toTurn.slopePitch, s);
 						f.turn.slopeRoll = Lerp(sw.fromTurn.slopeRoll, sw.toTurn.slopeRoll, s);
 						f.turn.roll = SwingRoll(sw.t, sw.fromTurn.roll, sw.toeOff, sw.strike);
@@ -1815,7 +1782,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 			// Planted feet: the roll of heel strike eases to 0, and the alignment eases to the floor's, about the heel, so the heel stays put
 			void SettleFeet(float dt)
 			{
-				float k = RateFraction(ws.footSettleRate, dt);
+				float k = GetEaseFraction(ws.footSettleRate, dt);
 				for (int i = 0; i < 2; i++)
 				{
 					if (swings[i].active)
@@ -1869,7 +1836,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 
 			[[nodiscard]] float Twist(int i) const
 			{
-				return fabsf(WrapRadians(yaw - feet[i].turn.yaw));
+				return fabsf(WrapToHalfTurn(Radians{ yaw - feet[i].turn.yaw }).radians);
 			}
 
 			[[nodiscard]] static EWalkFoot FootOf(int i)
@@ -2066,7 +2033,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				{
 					float travel = Travel(speed, goalSpeed, accel, remaining);
 					float change = accel * remaining;
-					float landingSpeed = speed + Clampf(goalSpeed - speed, -change, change);
+					float landingSpeed = speed + ClampRange(goalSpeed - speed, -change, change);
 					arrivalSpeed = landingSpeed;
 					float stride = StrideFor(landingSpeed); // the stair stride is in the speed, which StairStrideScale slows
 					lead = travel + 0.5f * stride + Sigma(i) * TravelSideways() * 0.5f * stride;
@@ -2257,7 +2224,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 
 				float seconds = swings[p].seconds;
 				float flight = seconds > 0 ? ws.runFlightSeconds * RunCadenceScale() / seconds : 0.0f;
-				float f = Clampf(flight, 0.0f, 0.45f);
+				float f = ClampRange(flight, 0.0f, 0.45f);
 				return -cosf(2.0f * PI_F * (t - 0.5f) / (1.0f - f));
 			}
 
@@ -2392,7 +2359,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 
 				if (f.ballRoll > 0)
 				{
-					f.ballRoll *= 1.0f - RateFraction(ws.footSettleRate, dt);
+					f.ballRoll *= 1.0f - GetEaseFraction(ws.footSettleRate, dt);
 					if (f.ballRoll < 1.0e-3f) f.ballRoll = 0;
 				}
 
@@ -2470,7 +2437,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 
 				float stagger = fabsf(feet[0].along - feet[1].along);
 				float settleTwist = 0.3f * Radiansf(ws.maxFootTwist);
-				bool isFacing = !hasFacing || !isChasingFacing || fabsf(WrapRadians(atan2f(facingWant.y, facingWant.x) - yaw)) < 0.01f;
+				bool isFacing = !hasFacing || !isChasingFacing || fabsf(WrapToHalfTurn(Radians{ atan2f(facingWant.y, facingWant.x) - yaw }).radians) < 0.01f;
 				bool isSettled = isFacing && feet[0].off <= ws.settleMetres && feet[1].off <= ws.settleMetres && stagger <= ws.settleMetres && Twist(0) <= settleTwist && Twist(1) <= settleTwist;
 				state = (ActiveSwings() == 0 && speed < 0.01f && isSettled) ? EWalkState::Standing : EWalkState::Settling;
 			}
@@ -2541,7 +2508,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 			[[nodiscard]] float ArmSwing(int i) const
 			{
 				float half = 0.5f * Lerp(ws.maxStepMetres, 0.6f * ws.runMaxStepMetres, runBlend);
-				return Clampf(-feet[i].facingAlong / half, -1.0f, 1.0f);
+				return ClampRange(-feet[i].facingAlong / half, -1.0f, 1.0f);
 			}
 
 			// Hangs a free arm from its shoulder, armHangFraction of its length down and armOutwardsMetres out to its side, and swings it armSwingMetres forwards and back against the foot on its side, the elbow bending back.
@@ -2570,7 +2537,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 					Vec3 pole = Lerp(shoulder, hand, 0.5f) + elbowOffset;
 					if (arm.anchor >= 0)
 					{
-						Vec3 hangUnleaned = RotateAbout(RotateAbout(hand - shoulder, Leftward(yaw), -leanPitch), Forward(yaw), leanRoll); // the lean is a pitch about the body's left, then a roll to the left
+						Vec3 hangUnleaned = RotateVectorAboutAxis(RotateVectorAboutAxis(hand - shoulder, Leftward(yaw), -leanPitch), Forward(yaw), leanRoll); // the lean is a pitch about the body's left, then a roll to the left
 						Matrix4x4 toAnchor = InvertMatrix(model * AnimatedWorld(pose, arm.anchor));
 						Vec3 anchorPoint;
 						TransformPosition(toAnchor, shoulder + hangUnleaned, OUT anchorPoint);

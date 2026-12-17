@@ -6,6 +6,7 @@
 
 #include <stdlib.h>
 #include <math.h>
+#include <float.h>
 
 #ifdef _WIN32
 #include <DirectXMath.h>
@@ -706,18 +707,34 @@ namespace Rococo
 		}
 	}
 
+	Vec3 TransformDirection(cr_m4x4 m, cr_vec3 v)
+	{
+		return Vec3
+		{
+			m.row0.x * v.x + m.row0.y * v.y + m.row0.z * v.z,
+			m.row1.x * v.x + m.row1.y * v.y + m.row1.z * v.z,
+			m.row2.x * v.x + m.row2.y * v.y + m.row2.z * v.z
+		};
+	}
+
+	Vec3 TransformPosition(cr_m4x4 m, cr_vec3 v)
+	{
+		return Vec3
+		{
+			m.row0.x * v.x + m.row0.y * v.y + m.row0.z * v.z + m.row0.w,
+			m.row1.x * v.x + m.row1.y * v.y + m.row1.z * v.z + m.row1.w,
+			m.row2.x * v.x + m.row2.y * v.y + m.row2.z * v.z + m.row2.w
+		};
+	}
+
 	void TransformDirection(cr_m4x4 m, cr_vec3 v, Vec3& np)
 	{
-		np.x = m.row0.x * v.x + m.row0.y * v.y + m.row0.z * v.z;
-		np.y = m.row1.x * v.x + m.row1.y * v.y + m.row1.z * v.z;
-		np.z = m.row2.x * v.x + m.row2.y * v.y + m.row2.z * v.z;
+		np = TransformDirection(m, v);
 	}
 
 	void TransformPosition(cr_m4x4 m, cr_vec3 v, Vec3& tp)
 	{
-		tp.x = m.row0.x * v.x + m.row0.y * v.y + m.row0.z * v.z + m.row0.w;
-		tp.y = m.row1.x * v.x + m.row1.y * v.y + m.row1.z * v.z + m.row1.w;
-		tp.z = m.row2.x * v.x + m.row2.y * v.y + m.row2.z * v.z + m.row2.w;
+		tp = TransformPosition(m, v);
 	}
 
 #ifdef _WIN32
@@ -876,18 +893,53 @@ namespace Rococo
 		return v * f;
 	}
 
-	bool TryNormalize(cr_vec3 v, Vec3& nv)
+	namespace
 	{
-		const float epsilon = 0.0000001f;
-		float l = LengthSq(v);
-		if (l <= epsilon)
+		// The test NormalizeOr and TryNormalize share: true if a vector of square length lengthSq is longer than minLength and finite. A NaN fails both comparisons, an infinite square length the second
+		FORCE_INLINE bool HasDirection(float lengthSq, float minLength)
+		{
+			return lengthSq > minLength * minLength && lengthSq <= FLT_MAX;
+		}
+	}
+
+	Vec3 NormalizeOr(cr_vec3 v, cr_vec3 fallback, float minLength)
+	{
+		float lengthSq = v.x * v.x + v.y * v.y + v.z * v.z;
+		if (HasDirection(lengthSq, minLength))
+		{
+			float k = 1.0f / sqrtf(lengthSq);
+			return Vec3{ v.x * k, v.y * k, v.z * k };
+		}
+		return fallback;
+	}
+
+	Vec2 NormalizeOr(Vec2 v, Vec2 fallback, float minLength)
+	{
+		float lengthSq = v.x * v.x + v.y * v.y;
+		if (HasDirection(lengthSq, minLength))
+		{
+			float k = 1.0f / sqrtf(lengthSq);
+			return Vec2{ v.x * k, v.y * k };
+		}
+		return fallback;
+	}
+
+	bool TryNormalize(cr_vec3 v, Vec3& nv, float minLength)
+	{
+		float lengthSq = v.x * v.x + v.y * v.y + v.z * v.z;
+		if (!HasDirection(lengthSq, minLength))
 		{
 			return false;
 		}
 
-		float f = 1.0f / sqrtf(l);
-		nv = v * f;
+		float k = 1.0f / sqrtf(lengthSq);
+		nv = Vec3{ v.x * k, v.y * k, v.z * k };
 		return true;
+	}
+
+	bool TryNormalize(cr_vec3 v, Vec3& nv)
+	{
+		return TryNormalize(v, nv, NORMALIZE_MIN_LENGTH);
 	}
 
 	bool TryNormalize(cr_quat q, Quat& nq)
@@ -1761,11 +1813,6 @@ namespace Rococo::Maths::PostProcess
 
 namespace Rococo::Maths::Lighting
 {
-	static float Saturate(float x)
-	{
-		return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x);
-	}
-
 	float GetLightDistanceFalloff(float distance, float range, float attenuation)
 	{
 		if (!(range > 0.0f))
@@ -1778,7 +1825,7 @@ namespace Rococo::Maths::Lighting
 
 		float q = d / range;
 		float q2 = q * q;
-		float window = Saturate(1.0f - q2 * q2);
+		float window = Clamp01(1.0f - q2 * q2);
 		return (window * window) / (1.0f + k * d * d);
 	}
 
@@ -1789,8 +1836,7 @@ namespace Rococo::Maths::Lighting
 			return cosAngle >= cosOuter ? 1.0f : 0.0f;
 		}
 
-		float t = Saturate((cosAngle - cosOuter) / (cosInner - cosOuter));
-		return t * t * (3.0f - 2.0f * t);
+		return SmoothStep01((cosAngle - cosOuter) / (cosInner - cosOuter));
 	}
 
 	SpotCosines GetSpotCosines(Degrees innerAngle, Degrees outerAngle)
@@ -2185,9 +2231,7 @@ namespace Rococo::Maths::AntiAliasing
 			return 0.0f;
 		}
 
-		float a = fabsf(lumaAverage - lumaCentre) / lumaRange;
-		a = a < 0.0f ? 0.0f : (a > 1.0f ? 1.0f : a);
-		float b = a * a * (3.0f - 2.0f * a);
+		float b = SmoothStep01(fabsf(lumaAverage - lumaCentre) / lumaRange);
 		return b * b * subpixelQuality;
 	}
 
@@ -2600,15 +2644,6 @@ namespace Rococo::Maths::Particles
 		}
 	}
 
-	void GetOrthonormalBasis(cr_vec3 n, Vec3& tangent, Vec3& bitangent)
-	{
-		float sign = n.z >= 0 ? 1.0f : -1.0f;
-		float a = -1.0f / (sign + n.z);
-		float b = n.x * n.y * a;
-		tangent = Vec3{ 1.0f + sign * n.x * n.x * a, sign * b, -sign * n.x };
-		bitangent = Vec3{ b, sign + n.y * n.y * a, -n.y };
-	}
-
 	Vec3 GetConeDirection(cr_vec3 axis, float cosHalfAngle, float u1, float u2)
 	{
 		float z = 1.0f - u1 * (1.0f - cosHalfAngle);
@@ -2779,28 +2814,23 @@ namespace Rococo::Maths::Fluid
 		return t < (float)SHADER_TIME_PERIOD ? t : 0.0f;
 	}
 
-	static float Saturate(float x)
-	{
-		return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x);
-	}
-
 	float GetFresnel(float cosView, float F0, float power)
 	{
-		return F0 + (1.0f - F0) * powf(Saturate(1.0f - Saturate(cosView)), power);
+		return F0 + (1.0f - F0) * powf(Clamp01(1.0f - Clamp01(cosView)), power);
 	}
 
 	float GetTransmittance(float cosView, float airToFluid, float depth, float absorption, float turbidity)
 	{
-		float c = Saturate(cosView);
+		float c = Clamp01(cosView);
 		float sinRefracted2 = airToFluid * airToFluid * (1.0f - c * c);
-		float cosRefracted = sqrtf(Saturate(1.0f - sinRefracted2));
+		float cosRefracted = sqrtf(Clamp01(1.0f - sinRefracted2));
 		float pathLength = (depth > 0.0f ? depth : 0.0f) / (cosRefracted > MIN_PATH_COSINE ? cosRefracted : MIN_PATH_COSINE);
 		return expf(-absorption * turbidity * pathLength);
 	}
 
 	float EncodeFresnel(float F)
 	{
-		return -0.5f - 0.5f * Saturate(F);
+		return -0.5f - 0.5f * Clamp01(F);
 	}
 
 	bool IsFluid(float normalW)
@@ -2810,7 +2840,7 @@ namespace Rococo::Maths::Fluid
 
 	float DecodeFresnel(float normalW)
 	{
-		return Saturate(-2.0f * normalW - 1.0f);
+		return Clamp01(-2.0f * normalW - 1.0f);
 	}
 
 	float GetDepthBehindFluid(float gBufferDepth)
@@ -2826,7 +2856,7 @@ namespace Rococo::Maths::Fluid
 
 	Vec2 GetRefractionOffset(Vec2 viewTilt, float offsetScale, float maxOffset, float thickness)
 	{
-		float k = offsetScale * Saturate(thickness);
+		float k = offsetScale * Clamp01(thickness);
 		float m = maxOffset > 0.0f ? maxOffset : 0.0f;
 		float u = viewTilt.x * k;
 		float v = -viewTilt.y * k;
@@ -2855,7 +2885,7 @@ namespace Rococo::Maths::Fluid
 	float GetAbsorption(float pathLength, float absorption, float turbidity)
 	{
 		float path = pathLength > 0.0f ? pathLength : 0.0f;
-		return expf(-absorption * Saturate(turbidity) * path);
+		return expf(-absorption * Clamp01(turbidity) * path);
 	}
 }
 namespace Rococo::Maths::Kinematics
@@ -2951,13 +2981,17 @@ namespace Rococo::Maths::Kinematics
 		return Length(onSegment - onLine);
 	}
 
-	Vec3 RotatePointAboutAxis(cr_vec3 point, cr_vec3 pivot, cr_vec3 unitAxis, float radians)
+	Vec3 RotateVectorAboutAxis(cr_vec3 v, cr_vec3 unitAxis, float radians)
 	{
 		// Rodrigues: v cos + (k x v) sin + k (k.v)(1 - cos)
-		Vec3 v = point - pivot;
 		float c = cosf(radians);
 		float s = sinf(radians);
-		return pivot + v * c + Cross(unitAxis, v) * s + unitAxis * (Dot(unitAxis, v) * (1.0f - c));
+		return v * c + Cross(unitAxis, v) * s + unitAxis * (Dot(unitAxis, v) * (1.0f - c));
+	}
+
+	Vec3 RotatePointAboutAxis(cr_vec3 point, cr_vec3 pivot, cr_vec3 unitAxis, float radians)
+	{
+		return pivot + RotateVectorAboutAxis(point - pivot, unitAxis, radians);
 	}
 
 	namespace
@@ -3063,50 +3097,16 @@ namespace Rococo::Maths::Kinematics
 		frame.row2 = { x.z, y.z, z.z, origin.z };
 	}
 
-	namespace
-	{
-		// The shortest turn about pivot that takes the direction from pivot to 'from' towards the direction from pivot to 'to'. False if there is none to make
-		bool TryGetTurnAbout(cr_vec3 pivot, cr_vec3 from, cr_vec3 to, Vec3& unitAxis, float& radians)
-		{
-			Vec3 u{ 0, 0, 0 };
-			Vec3 v{ 0, 0, 0 };
-			if (!TryNormalize(from - pivot, OUT u) || !TryNormalize(to - pivot, OUT v))
-			{
-				return false;
-			}
-
-			Vec3 axis = Cross(u, v);
-			float s = Length(axis);
-			float c = Dot(u, v);
-			if (s < 1.0e-6f)
-			{
-				if (c > 0) return false;
-				// Opposite: half a turn about any perpendicular
-				Vec3 t{ 0, 0, 0 };
-				Vec3 b{ 0, 0, 0 };
-				Maths::Particles::GetOrthonormalBasis(u, OUT t, OUT b);
-				unitAxis = t;
-				radians = 3.14159265f;
-				return true;
-			}
-
-			unitAxis = axis * (1.0f / s);
-			radians = atan2f(s, c);
-			return true;
-		}
-	}
-
 	RigidMotion SolveTwoPointReach(const TwoPointReachProblem& problem)
 	{
 		RigidMotion motion;
-		Vec3 a0 = problem.pointA;
-		Vec3 b0 = problem.pointB;
-		Vec3 a = a0;
-		Vec3 b = b0;
+		Vec3 shift{ 0, 0, 0 };
 		int32 passes = clamp(problem.passes, 1, 32);
 
 		for (int32 pass = 0; pass < passes; pass++)
 		{
+			Vec3 a = problem.pointA + shift;
+			Vec3 b = problem.pointB + shift;
 			float outA = GetDistanceOutsideBall(a, problem.centreA, problem.radiusA);
 			float outB = GetDistanceOutsideBall(b, problem.centreB, problem.radiusB);
 			if (outA <= 1.0e-6f && outB <= 1.0e-6f)
@@ -3114,54 +3114,386 @@ namespace Rococo::Maths::Kinematics
 				break;
 			}
 
+			// Move the body, so the orientation of the line from A to B is kept: the point furthest out of reach goes to the edge of its ball, and the other moves with it.
+			// If the other is then out of reach the next pass moves it back, so the shift settles where both are in reach, if a shift can do that
 			bool isA = outA >= outB;
 			Vec3 p = isA ? a : b;
-			Vec3 q = isA ? b : a;
 			Vec3 centreP = isA ? problem.centreA : problem.centreB;
 			float radiusP = isA ? problem.radiusA : problem.radiusB;
-			Vec3 goal = ClampPointToBall(p, centreP, radiusP);
+			shift = shift + ClampPointToBall(p, centreP, radiusP) - p;
+		}
 
-			// Turn about the other point if that brings this one nearer its goal
-			Vec3 axis{ 0, 0, 1 };
-			float radians = 0;
-			bool isTurned = false;
-			if (TryGetTurnAbout(q, p, goal, OUT axis, OUT radians))
+		motion.translation = shift;
+		return motion;
+	}
+}
+
+namespace
+{
+	using namespace Rococo;
+
+	Quat MultiplyQuats(cr_quat a, cr_quat b)
+	{
+		// (a.s + a.v)(b.s + b.v)
+		Vec3 v = b.v * a.s + a.v * b.s + Cross(a.v, b.v);
+		float s = a.s * b.s - Dot(a.v, b.v);
+		return Quat(v, s);
+	}
+
+	Quat ConjugateOf(cr_quat q)
+	{
+		return Quat(-q.v, q.s);
+	}
+
+	Quat NormalizedOrIdentity(cr_quat q)
+	{
+		Quat n;
+		if (!TryNormalize(q, n)) return Quat();
+		return n;
+	}
+
+	// The inertia of a point mass at offset d from the centre: m ((d.d) I - d d^T)
+	Rococo::Maths::Physics::SymmetricMatrix3 PointInertia(float mass, cr_vec3 d)
+	{
+		Rococo::Maths::Physics::SymmetricMatrix3 r;
+		r.xx = mass * (d.y * d.y + d.z * d.z);
+		r.yy = mass * (d.x * d.x + d.z * d.z);
+		r.zz = mass * (d.x * d.x + d.y * d.y);
+		r.xy = -mass * d.x * d.y;
+		r.xz = -mass * d.x * d.z;
+		r.yz = -mass * d.y * d.z;
+		return r;
+	}
+
+	Rococo::Maths::Physics::SymmetricMatrix3 SumOf(const Rococo::Maths::Physics::SymmetricMatrix3& a, const Rococo::Maths::Physics::SymmetricMatrix3& b)
+	{
+		Rococo::Maths::Physics::SymmetricMatrix3 r;
+		r.xx = a.xx + b.xx; r.yy = a.yy + b.yy; r.zz = a.zz + b.zz;
+		r.xy = a.xy + b.xy; r.xz = a.xz + b.xz; r.yz = a.yz + b.yz;
+		return r;
+	}
+
+	Vec3 ClampLength(cr_vec3 v, float maxLength, bool& isLimited)
+	{
+		float l = Length(v);
+		isLimited = false;
+		if (maxLength >= 0 && l > maxLength && l > 0)
+		{
+			isLimited = true;
+			return v * (maxLength / l);
+		}
+		return v;
+	}
+
+	float Cross2(cr_vec2 o, cr_vec2 a, cr_vec2 b)
+	{
+		return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+	}
+}
+
+namespace Rococo::Maths::Physics
+{
+	Vec3 Multiply(const SymmetricMatrix3& m, cr_vec3 v)
+	{
+		return Vec3{ m.xx * v.x + m.xy * v.y + m.xz * v.z, m.xy * v.x + m.yy * v.y + m.yz * v.z, m.xz * v.x + m.yz * v.y + m.zz * v.z };
+	}
+
+	bool TryInvert(const SymmetricMatrix3& m, OUT SymmetricMatrix3& inverse)
+	{
+		// The cofactors of a symmetric matrix are symmetric
+		float cxx = m.yy * m.zz - m.yz * m.yz;
+		float cxy = m.xz * m.yz - m.xy * m.zz;
+		float cxz = m.xy * m.yz - m.xz * m.yy;
+		float cyy = m.xx * m.zz - m.xz * m.xz;
+		float cyz = m.xy * m.xz - m.xx * m.yz;
+		float czz = m.xx * m.yy - m.xy * m.xy;
+		float det = m.xx * cxx + m.xy * cxy + m.xz * cxz;
+		inverse = SymmetricMatrix3();
+		if (!(fabsf(det) > 1.0e-20f) || !isfinite(det)) return false;
+		float k = 1.0f / det;
+		inverse.xx = cxx * k; inverse.xy = cxy * k; inverse.xz = cxz * k;
+		inverse.yy = cyy * k; inverse.yz = cyz * k; inverse.zz = czz * k;
+		return true;
+	}
+
+	SymmetricMatrix3 RotateTensor(const SymmetricMatrix3& m, cr_m4x4 frame)
+	{
+		// The columns of R are the frame's axes. R m R^T = sum over i, j of m_ij c_i c_j^T
+		Vec3 c[3] = { Vec3{ frame.row0.x, frame.row1.x, frame.row2.x }, Vec3{ frame.row0.y, frame.row1.y, frame.row2.y }, Vec3{ frame.row0.z, frame.row1.z, frame.row2.z } };
+		float mm[3][3] = { { m.xx, m.xy, m.xz }, { m.xy, m.yy, m.yz }, { m.xz, m.yz, m.zz } };
+		float r[3][3] = { { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 } };
+		for (int i = 0; i < 3; i++)
+		{
+			for (int j = 0; j < 3; j++)
 			{
-				Vec3 turned = RotatePointAboutAxis(p, q, axis, radians);
-				if (Length(turned - goal) < Length(p - goal) - 1.0e-6f)
+				float k = mm[i][j];
+				if (k == 0) continue;
+				float ci[3] = { c[i].x, c[i].y, c[i].z };
+				float cj[3] = { c[j].x, c[j].y, c[j].z };
+				for (int a = 0; a < 3; a++)
 				{
-					if (isA) a = turned; else b = turned;
-					isTurned = true;
+					for (int b = 0; b < 3; b++)
+					{
+						r[a][b] += k * ci[a] * cj[b];
+					}
 				}
 			}
-
-			if (!isTurned)
-			{
-				// Move the body: this point to its goal, and the other along with it
-				Vec3 shift = goal - p;
-				a = a + shift;
-				b = b + shift;
-			}
-			else
-			{
-				// Whatever is still out of reach after the turn is taken by moving the body, half of each point's shortfall
-				Vec3 shift = (ClampPointToBall(a, problem.centreA, problem.radiusA) - a + ClampPointToBall(b, problem.centreB, problem.radiusB) - b) * 0.5f;
-				a = a + shift;
-				b = b + shift;
-			}
 		}
+		SymmetricMatrix3 out;
+		out.xx = r[0][0]; out.yy = r[1][1]; out.zz = r[2][2];
+		out.xy = 0.5f * (r[0][1] + r[1][0]);
+		out.xz = 0.5f * (r[0][2] + r[2][0]);
+		out.yz = 0.5f * (r[1][2] + r[2][1]);
+		return out;
+	}
 
-		// The motion from the start to the result: the turn that takes A to B onto the new A to B, about the start of A, then the shift
-		motion.pivot = a0;
-		Vec3 axis{ 0, 0, 1 };
-		float radians = 0;
-		if (Length(b0 - a0) > 1.0e-7f && TryGetTurnAbout(a0, b0, a0 + (b - a), OUT axis, OUT radians))
+	void AddPart(MassProperties& body, float mass, cr_vec3 centre, const SymmetricMatrix3& inertiaAboutCentre)
+	{
+		if (!(mass > 0)) return;
+		float total = body.mass + mass;
+		Vec3 newCentre = (body.centre * body.mass + centre * mass) * (1.0f / total);
+		SymmetricMatrix3 a = SumOf(body.inertia, PointInertia(body.mass, body.centre - newCentre));
+		SymmetricMatrix3 b = SumOf(inertiaAboutCentre, PointInertia(mass, centre - newCentre));
+		body.inertia = SumOf(a, b);
+		body.centre = newCentre;
+		body.mass = total;
+	}
+
+	void AddPointMass(MassProperties& body, float mass, cr_vec3 p)
+	{
+		AddPart(body, mass, p, SymmetricMatrix3());
+	}
+
+	void AddSolidCylinder(MassProperties& body, float mass, cr_vec3 a, cr_vec3 b, float radius)
+	{
+		Vec3 ab = b - a;
+		float length = Length(ab);
+		Vec3 centre = (a + b) * 0.5f;
+		if (!(length > 1.0e-6f))
 		{
-			motion.unitAxis = axis;
-			motion.radians = radians;
+			AddPointMass(body, mass, centre);
+			return;
 		}
-		motion.translation = a - a0;
-		return motion;
+
+		Vec3 u = ab * (1.0f / length);
+		float r2 = radius * radius;
+		float across = mass * (3.0f * r2 + length * length) / 12.0f;
+		float along = 0.5f * mass * r2;
+		// across I + (along - across) u u^T
+		float k = along - across;
+		SymmetricMatrix3 inertia;
+		inertia.xx = across + k * u.x * u.x;
+		inertia.yy = across + k * u.y * u.y;
+		inertia.zz = across + k * u.z * u.z;
+		inertia.xy = k * u.x * u.y;
+		inertia.xz = k * u.x * u.z;
+		inertia.yz = k * u.y * u.z;
+		AddPart(body, mass, centre, inertia);
+	}
+
+	Vec3 GetRotationVector(cr_quat from, cr_quat to)
+	{
+		// The turn d with to = d from, taken the short way round
+		Quat d = MultiplyQuats(to, ConjugateOf(from));
+		if (d.s < 0) d = Quat(-d.v, -d.s);
+		float sinHalf = Length(d.v);
+		if (sinHalf < 1.0e-7f) return d.v * 2.0f;
+		float angle = 2.0f * atan2f(sinHalf, d.s);
+		return d.v * (angle / sinHalf);
+	}
+
+	void IntegrateOrientation(Quat& orientation, cr_vec3 angularVelocity, float dt)
+	{
+		// The exact turn of the angular velocity over the step, which keeps a fast spin true where the first order update would drift
+		Vec3 r = angularVelocity * dt;
+		float angle = Length(r);
+		Quat turn;
+		if (angle > 1.0e-8f)
+		{
+			float h = 0.5f * angle;
+			turn = Quat(r * (sinf(h) / angle), cosf(h));
+		}
+		orientation = NormalizedOrIdentity(MultiplyQuats(turn, orientation));
+	}
+
+	RigidBodyDriveResult StepDrivenRigidBody(RigidBodyState& state, const MassProperties& body, const RigidBodyDrive& drive, float dt)
+	{
+		RigidBodyDriveResult result;
+		if (!(body.mass > 0) || !(dt > 0)) return result;
+
+		float w = 2.0f * 3.14159265f * max(0.0f, drive.muscle.frequencyHz);
+		float z = max(0.0f, drive.muscle.dampingRatio);
+		float kp = w * w;          // Per unit mass or inertia
+		float kd = 2.0f * z * w;
+		float implicit = 1.0f / (1.0f + dt * kd + dt * dt * kp);
+
+		// Linear: the stable PD acceleration, with the position predicted at the end of the step and the damping implicit
+		Vec3 positionError = drive.targetPosition - (state.position + state.linearVelocity * dt);
+		Vec3 velocityError = drive.targetLinearVelocity - state.linearVelocity;
+		Vec3 pdAcceleration = (positionError * kp + velocityError * kd) * implicit;
+		Vec3 feedForward = drive.gravity * (-drive.gravityFeedForward * body.mass);
+		bool isForceLimited = false;
+		Vec3 muscleForce = ClampLength(pdAcceleration * body.mass + feedForward, drive.muscle.maxForce, isForceLimited);
+
+		// Angular: the same in the world space of the body's inertia
+		Matrix4x4 rotation;
+		Matrix4x4::FromQuat(state.orientation, rotation);
+		SymmetricMatrix3 inertia = RotateTensor(body.inertia, rotation);
+		Quat predicted = state.orientation;
+		IntegrateOrientation(predicted, state.angularVelocity, dt);
+		Vec3 angleError = GetRotationVector(predicted, drive.targetOrientation);
+		Vec3 spinError = drive.targetAngularVelocity - state.angularVelocity;
+		Vec3 pdAngular = (angleError * kp + spinError * kd) * implicit;
+		bool isTorqueLimited = false;
+		Vec3 muscleTorque = ClampLength(Multiply(inertia, pdAngular), drive.muscle.maxTorque, isTorqueLimited);
+
+		// Newton and Euler, semi-implicit: the velocities, then the pose with the new velocities
+		Vec3 force = muscleForce + drive.gravity * body.mass + drive.externalForce;
+		state.linearVelocity = state.linearVelocity + force * (dt / body.mass);
+		state.position = state.position + state.linearVelocity * dt;
+
+		Vec3 spin = Multiply(inertia, state.angularVelocity);
+		Vec3 torque = muscleTorque + drive.externalTorque - Cross(state.angularVelocity, spin);
+		SymmetricMatrix3 inverse;
+		if (TryInvert(inertia, inverse))
+		{
+			state.angularVelocity = state.angularVelocity + Multiply(inverse, torque) * dt;
+		}
+		IntegrateOrientation(state.orientation, state.angularVelocity, dt);
+
+		result.muscleForce = muscleForce;
+		result.muscleTorque = muscleTorque;
+		result.isForceLimited = isForceLimited;
+		result.isTorqueLimited = isTorqueLimited;
+		return result;
+	}
+
+	Vec3 GetAngularMomentum(const RigidBodyState& state, const MassProperties& body, cr_vec3 about)
+	{
+		Matrix4x4 rotation;
+		Matrix4x4::FromQuat(state.orientation, rotation);
+		SymmetricMatrix3 inertia = RotateTensor(body.inertia, rotation);
+		return Multiply(inertia, state.angularVelocity) + Cross(state.position - about, state.linearVelocity * body.mass);
+	}
+
+	void ApplyPositionCorrection(RigidBodyState& state, cr_vec3 correctedPosition, cr_quat correctedOrientation)
+	{
+		Vec3 shift = correctedPosition - state.position;
+		float d = Length(shift);
+		if (d > 1.0e-7f)
+		{
+			Vec3 n = shift * (1.0f / d);
+			float into = Dot(state.linearVelocity, n);
+			if (into < 0) state.linearVelocity = state.linearVelocity - n * into;
+		}
+
+		Vec3 turn = GetRotationVector(state.orientation, correctedOrientation);
+		float a = Length(turn);
+		if (a > 1.0e-7f)
+		{
+			Vec3 n = turn * (1.0f / a);
+			float into = Dot(state.angularVelocity, n);
+			if (into < 0) state.angularVelocity = state.angularVelocity - n * into;
+		}
+
+		state.position = correctedPosition;
+		state.orientation = NormalizedOrIdentity(correctedOrientation);
+	}
+
+	void StepDampedSpring(float& x, float& velocity, float target, float frequencyHz, float dampingRatio, float acceleration, float dt)
+	{
+		if (!(dt > 0)) return;
+		float w = 2.0f * 3.14159265f * max(0.0f, frequencyHz);
+		float kp = w * w;
+		float kd = 2.0f * max(0.0f, dampingRatio) * w;
+		// v' = v + dt (kp (target - x - dt v') - kd v' + a)
+		velocity = (velocity + dt * (kp * (target - x) + acceleration)) / (1.0f + dt * kd + dt * dt * kp);
+		x += velocity * dt;
+	}
+
+	Vec3 GetCentreOfMass(const Vec3* points, const float* masses, int32 count)
+	{
+		Vec3 sum{ 0, 0, 0 };
+		float total = 0;
+		for (int32 i = 0; i < count; i++)
+		{
+			sum = sum + points[i] * masses[i];
+			total += masses[i];
+		}
+		return total > 0 ? sum * (1.0f / total) : Vec3{ 0, 0, 0 };
+	}
+
+	int32 GetConvexHull(Vec2* points, int32 count, Vec2* hull)
+	{
+		if (count <= 0) return 0;
+
+		// Insertion sort by x then y: the polygons of feet have a handful of points
+		for (int32 i = 1; i < count; i++)
+		{
+			Vec2 p = points[i];
+			int32 j = i - 1;
+			while (j >= 0 && (points[j].x > p.x || (points[j].x == p.x && points[j].y > p.y)))
+			{
+				points[j + 1] = points[j];
+				j--;
+			}
+			points[j + 1] = p;
+		}
+
+		if (count < 3)
+		{
+			for (int32 i = 0; i < count; i++) hull[i] = points[i];
+			return count;
+		}
+
+		int32 k = 0;
+		for (int32 i = 0; i < count; i++)
+		{
+			while (k >= 2 && Cross2(hull[k - 2], hull[k - 1], points[i]) <= 0) k--;
+			hull[k++] = points[i];
+		}
+		for (int32 i = count - 2, lower = k + 1; i >= 0; i--)
+		{
+			while (k >= lower && Cross2(hull[k - 2], hull[k - 1], points[i]) <= 0) k--;
+			hull[k++] = points[i];
+		}
+		return k - 1; // The last point is the first again
+	}
+
+	bool IsPointInConvexPolygon(cr_vec2 p, const Vec2* polygon, int32 count)
+	{
+		if (count < 3) return false;
+		for (int32 i = 0; i < count; i++)
+		{
+			cr_vec2 a = polygon[i];
+			cr_vec2 b = polygon[(i + 1) % count];
+			if (Cross2(a, b, p) < 0) return false;
+		}
+		return true;
+	}
+
+	Vec2 GetClosestPointOfConvexPolygon(cr_vec2 p, const Vec2* polygon, int32 count)
+	{
+		if (count <= 0 || IsPointInConvexPolygon(p, polygon, count)) return p;
+
+		Vec2 best = polygon[0];
+		float bestD2 = 1.0e30f;
+		for (int32 i = 0; i < count; i++)
+		{
+			cr_vec2 a = polygon[i];
+			cr_vec2 b = polygon[(i + 1) % count];
+			Vec2 ab{ b.x - a.x, b.y - a.y };
+			float len2 = ab.x * ab.x + ab.y * ab.y;
+			float t = len2 > 1.0e-12f ? clamp(((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / len2, 0.0f, 1.0f) : 0.0f;
+			Vec2 q{ a.x + ab.x * t, a.y + ab.y * t };
+			float d2 = (p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y);
+			if (d2 < bestD2)
+			{
+				bestD2 = d2;
+				best = q;
+			}
+		}
+		return best;
 	}
 }
 
@@ -3174,7 +3506,370 @@ namespace Rococo::Maths::Smoothing
 			return sample;
 		}
 
-		float k = 1.0f - expf(-(dt > 0 ? dt : 0.0f) / timeConstant);
+		float k = GetEaseFraction(1.0f / timeConstant, dt);
 		return previous + (sample - previous) * k;
 	}
+
+	float GetEaseFraction(float rate, float dt)
+	{
+		if (!(rate > 0.0f) || !isfinite(rate))
+		{
+			return 1.0f;
+		}
+
+		if (!(dt > 0.0f) || !isfinite(dt))
+		{
+			return 0.0f;
+		}
+
+		return 1.0f - expf(-rate * dt);
+	}
+
+	float EaseTowards(float value, float goal, float rate, float dt)
+	{
+		float next = Lerp(value, goal, GetEaseFraction(rate, dt));
+		return fabsf(next - goal) < 1.0e-4f ? goal : next;
+	}
 }
+
+namespace Rococo::Maths
+{
+	float Clamp01(float x)
+	{
+		if (!(x > 0.0f)) return 0.0f; // and NaN
+		return x < 1.0f ? x : 1.0f;
+	}
+
+	float ClampRange(float x, float lo, float hi)
+	{
+		if (!(x > lo)) return lo; // and NaN
+		return x < hi ? x : hi;
+	}
+
+	float SmoothStep01(float t)
+	{
+		float x = Clamp01(t);
+		return x * x * (3.0f - 2.0f * x);
+	}
+
+	float SmoothStep(float edge0, float edge1, float x)
+	{
+		return SmoothStep01((x - edge0) / (edge1 - edge0));
+	}
+
+	Degrees WrapToHalfTurn(Degrees angle)
+	{
+		if (!isfinite(angle.degrees))
+		{
+			return Degrees{ 0 };
+		}
+
+		float a = fmodf(angle.degrees + 180.0f, 360.0f);
+		if (a < 0) a += 360.0f;
+		a -= 180.0f;
+		return Degrees{ a < 180.0f ? a : -180.0f };
+	}
+
+	Radians WrapToHalfTurn(Radians angle)
+	{
+		if (!isfinite(angle.radians))
+		{
+			return Radians{ 0 };
+		}
+
+		constexpr float TURN = 2.0f * PI();
+		float a = fmodf(angle.radians + PI(), TURN);
+		if (a < 0) a += TURN;
+		a -= PI();
+		return Radians{ a < PI() ? a : -PI() };
+	}
+
+	Degrees WrapToFullTurn(Degrees angle)
+	{
+		if (!isfinite(angle.degrees))
+		{
+			return Degrees{ 0 };
+		}
+
+		float a = fmodf(angle.degrees, 360.0f);
+		if (a < 0) a += 360.0f;
+		return Degrees{ a < 360.0f ? a : 0.0f };
+	}
+
+	Vec3 CatmullRom(cr_vec3 a, cr_vec3 b, cr_vec3 c, cr_vec3 d, float u)
+	{
+		float u2 = u * u;
+		float u3 = u2 * u;
+		return ((b * 2.0f) + (c - a) * u + (a * 2.0f - b * 5.0f + c * 4.0f - d) * u2 + (b * 3.0f - a - c * 3.0f + d) * u3) * 0.5f;
+	}
+
+	Vec3 GetPerpendicularPart(cr_vec3 v, cr_vec3 unitAxis)
+	{
+		return v - unitAxis * Dot(v, unitAxis);
+	}
+
+	void GetOrthonormalBasis(cr_vec3 n, Vec3& tangent, Vec3& bitangent)
+	{
+		float sign = n.z >= 0 ? 1.0f : -1.0f;
+		float a = -1.0f / (sign + n.z);
+		float b = n.x * n.y * a;
+		tangent = Vec3{ 1.0f + sign * n.x * n.x * a, sign * b, -sign * n.x };
+		bitangent = Vec3{ b, sign + n.y * n.y * a, -n.y };
+	}
+
+	Vec3 GetAnyPerpendicular(cr_vec3 unit)
+	{
+		Vec3 tangent{ 1, 0, 0 };
+		Vec3 bitangent{ 0, 1, 0 };
+		GetOrthonormalBasis(unit, tangent, bitangent);
+		return tangent;
+	}
+
+	Vec3 GetColumn(cr_m4x4 m, int32 i)
+	{
+		switch (i)
+		{
+		case 0: return Vec3{ m.row0.x, m.row1.x, m.row2.x };
+		case 1: return Vec3{ m.row0.y, m.row1.y, m.row2.y };
+		default: return Vec3{ m.row0.z, m.row1.z, m.row2.z };
+		}
+	}
+
+	Matrix4x4 FrameFromAxes(cr_vec3 x, cr_vec3 y, cr_vec3 z, cr_vec3 origin)
+	{
+		return Matrix4x4
+		{
+			{ x.x, y.x, z.x, origin.x },
+			{ x.y, y.y, z.y, origin.y },
+			{ x.z, y.z, z.z, origin.z },
+			{ 0,   0,   0,   1.0f }
+		};
+	}
+
+	Matrix4x4 GetRotationPart(cr_m4x4 m)
+	{
+		Matrix4x4 r = m;
+		r.SetPosition(Vec3{ 0, 0, 0 });
+		r.row3 = Vec4{ 0, 0, 0, 1 };
+		return r;
+	}
+
+	bool TryGetFrameAlong(cr_vec3 a, cr_vec3 b, float minLength, OUT Matrix4x4& frame, OUT float& length)
+	{
+		Vec3 axis = b - a;
+		length = Length(axis);
+		if (!(length > minLength) || !isfinite(length))
+		{
+			return false;
+		}
+
+		Vec3 zAxis = axis * (1.0f / length);
+		Vec3 xAxis{ 1, 0, 0 };
+		Vec3 yAxis{ 0, 1, 0 };
+		GetOrthonormalBasis(zAxis, xAxis, yAxis);
+		frame = FrameFromAxes(xAxis, yAxis, zAxis, a);
+		return true;
+	}
+
+	Matrix4x4 GetHeadingMatrix(cr_vec3 modelForward, Degrees heading, cr_vec3 position)
+	{
+		Radians modelYaw{ atan2f(modelForward.y, modelForward.x) };
+		Radians theta{ Radians(heading).radians - modelYaw.radians };
+		Matrix4x4 m = Matrix4x4::RotateRHAnticlockwiseZ(theta);
+		m.SetPosition(position);
+		return m;
+	}
+
+	Vec3 GetBarycentricWeights(const Triangle& t, cr_vec3 p)
+	{
+		Vec3 v0 = t.B - t.A;
+		Vec3 v1 = t.C - t.A;
+		Vec3 v2 = p - t.A;
+		float d00 = Dot(v0, v0), d01 = Dot(v0, v1), d11 = Dot(v1, v1), d20 = Dot(v2, v0), d21 = Dot(v2, v1);
+		float denominator = d00 * d11 - d01 * d01;
+		if (denominator == 0 || !isfinite(denominator))
+		{
+			constexpr float THIRD = 1.0f / 3.0f;
+			return Vec3{ THIRD, THIRD, THIRD };
+		}
+
+		float wb = (d11 * d20 - d01 * d21) / denominator;
+		float wc = (d00 * d21 - d01 * d20) / denominator;
+		return Vec3{ 1.0f - wb - wc, wb, wc };
+	}
+}
+
+namespace Rococo::Maths::Kinematics
+{
+	namespace
+	{
+		constexpr float TINY = 1.0e-6f; // A micron: shorter vectors have no direction for the rotations and the two bone solve
+	}
+
+	Matrix4x4 RotationAboutAxis(cr_vec3 axis, float radians)
+	{
+		Vec3 n{ 0, 0, 1 };
+		if (!TryNormalize(axis, OUT n, TINY) || !isfinite(radians))
+		{
+			return Matrix4x4::Identity();
+		}
+
+		// The quaternion (n sin(t/2), cos(t/2)) of the rotation, turned into a matrix for column vectors
+		float half = 0.5f * radians;
+		Quat q(n * sinf(half), cosf(half));
+
+		Matrix4x4 m;
+		Matrix4x4::FromQuatAndThenTranspose(q, OUT m);
+		return m;
+	}
+
+	Matrix4x4 RotationBetween(cr_vec3 a, cr_vec3 b)
+	{
+		Vec3 ua{ 1, 0, 0 };
+		Vec3 ub{ 1, 0, 0 };
+		if (!TryNormalize(a, OUT ua, TINY) || !TryNormalize(b, OUT ub, TINY))
+		{
+			return Matrix4x4::Identity();
+		}
+
+		Vec3 axis = Cross(ua, ub);
+		float s = Length(axis);
+		float c = Dot(ua, ub);
+
+		if (s < 1.0e-7f)
+		{
+			return c > 0 ? Matrix4x4::Identity() : RotationAboutAxis(GetAnyPerpendicular(ua), PI());
+		}
+
+		return RotationAboutAxis(axis, atan2f(s, c));
+	}
+
+	Quat GetUnitQuat(cr_m4x4 rotation)
+	{
+		// The matrices here rotate column vectors, as FromQuatAndThenTranspose makes them, so GetRotationQuat is given the transpose
+		Quat q;
+		Matrix4x4::GetRotationQuat(TransposeMatrix(rotation), OUT q);
+		Quat unit;
+		if (!TryNormalize(q, OUT unit))
+		{
+			return Quat();
+		}
+		return unit.s < 0 ? Quat(unit.v * -1.0f, -unit.s) : unit;
+	}
+
+	float RotationAngle(cr_m4x4 rotation, OUT Vec3& axis)
+	{
+		Quat q = GetUnitQuat(rotation);
+		float sinHalf = Length(q.v);
+		if (!(sinHalf > 1.0e-7f) || !TryNormalize(q.v, OUT axis, TINY))
+		{
+			axis = Vec3{ 0, 0, 1 };
+			return 0;
+		}
+		return 2.0f * atan2f(sinHalf, q.s);
+	}
+
+	Matrix4x4 ClampRotation(cr_m4x4 rotation, float maxRadians)
+	{
+		Vec3 axis{ 0, 0, 1 };
+		float angle = RotationAngle(rotation, OUT axis);
+		float limit = fabsf(maxRadians);
+		if (!(angle > limit) || !isfinite(limit))
+		{
+			return rotation;
+		}
+		return RotationAboutAxis(axis, limit);
+	}
+
+	float TwistAbout(cr_m4x4 rotation, cr_vec3 axis)
+	{
+		Vec3 n{ 0, 0, 1 };
+		if (!TryNormalize(axis, OUT n, TINY))
+		{
+			return 0;
+		}
+
+		// The twist is the quaternion (n (q.v . n), q.s), normalized. s >= 0, so the angle is in [-pi, pi]
+		Quat q = GetUnitQuat(rotation);
+		float along = Dot(q.v, n);
+		if (fabsf(along) < 1.0e-7f && fabsf(q.s) < 1.0e-7f)
+		{
+			return 0; // a half turn about a perpendicular axis has no twist
+		}
+		return 2.0f * atan2f(along, q.s);
+	}
+
+	bool TryMakeFrame(cr_vec3 x, cr_vec3 side, OUT Matrix4x4& frame)
+	{
+		Vec3 ux{ 1, 0, 0 };
+		Vec3 uside{ 0, 1, 0 };
+		if (!TryNormalize(x, OUT ux, TINY) || !TryNormalize(side, OUT uside, TINY))
+		{
+			return false;
+		}
+
+		Vec3 perpendicular = GetPerpendicularPart(uside, ux);
+		Vec3 uy{ 0, 1, 0 };
+		if (!TryNormalize(perpendicular, OUT uy, 0.0087f)) // sin(0.5 degrees)
+		{
+			return false;
+		}
+
+		frame = FrameFromAxes(ux, uy, Cross(ux, uy), Vec3{ 0, 0, 0 });
+		return true;
+	}
+
+	TwoBoneSolution SolveTwoBone(cr_vec3 root, cr_vec3 mid, cr_vec3 end, cr_vec3 target, cr_vec3 pole)
+	{
+		float upperLength = Length(mid - root);
+		float lowerLength = Length(end - mid);
+
+		if (!(upperLength > TINY) || !(lowerLength > TINY))
+		{
+			return TwoBoneSolution{ mid, end, false };
+		}
+
+		// The direction from the root to the target, or if the target is at the root, the direction the limb points now
+		Vec3 direction{ 0, 0, -1 };
+		float distance = Length(target - root);
+		if (!(distance > TINY) || !TryNormalize(target - root, OUT direction, TINY))
+		{
+			distance = 0;
+			if (!TryNormalize(end - root, OUT direction, TINY) && !TryNormalize(mid - root, OUT direction, TINY))
+			{
+				direction = Vec3{ 0, 0, -1 };
+			}
+		}
+
+		constexpr float margin = 1.0e-3f; // A millimetre short of straight or folded, so the bend direction is never lost
+		float maxReach = upperLength + lowerLength - margin;
+		float minReach = fabsf(upperLength - lowerLength) + margin;
+		if (minReach > maxReach)
+		{
+			minReach = maxReach;
+		}
+
+		float reach = ClampRange(distance, minReach, maxReach);
+
+		// The side the middle joint bends to: towards the pole, else the side it bends to now, else anything. Each must be over 1e-5 across the line to count
+		Vec3 bend{ 0, 0, 0 };
+		if (!TryNormalize(GetPerpendicularPart(pole - root, direction), OUT bend, 1.0e-5f))
+		{
+			if (!TryNormalize(GetPerpendicularPart(mid - root, direction), OUT bend, 1.0e-5f))
+			{
+				bend = GetAnyPerpendicular(direction);
+			}
+		}
+
+		float cosRoot = (upperLength * upperLength + reach * reach - lowerLength * lowerLength) / (2.0f * upperLength * reach);
+		cosRoot = ClampRange(cosRoot, -1.0f, 1.0f);
+		float sinRoot = sqrtf(1.0f - cosRoot * cosRoot);
+
+		TwoBoneSolution solution;
+		solution.mid = root + (direction * cosRoot + bend * sinRoot) * upperLength;
+		solution.end = root + direction * reach;
+		solution.isInReach = Length(solution.end - target) <= margin + 1.0e-4f; // A limb that is straight, or folded, by a millimetre still reaches
+		return solution;
+	}
+}
+

@@ -299,6 +299,8 @@ namespace Rococo::Animatrix
 		float pommelRadius = 0;   // 0 for none
 		float handleLength = 0;   // The length from the butt that is wrapped, drawn darker. 0 for none
 		float gripRadius = 0;     // The radius the hands close round. 0 is the radius of the rod as drawn where it is held (WeaponGripRadius)
+		float mass = 0;           // Kilograms, for the physics of the AI mode. 0 is 1.2
+		float balanceAlong = -1;  // Its centre of mass, metres from the butt. Below 0 is a third of its length
 		EGripThumb thumbs[2] = { EGripThumb::Point, EGripThumb::Point }; // Indexed by EWeaponHand
 		WeaponGrip grips[2];
 		int32 gripCount = 0;
@@ -376,6 +378,99 @@ namespace Rococo::Animatrix
 		float handClearance = 0.1f;     // The length of the weapon beyond the top grip that may touch her arms and hands, metres
 	};
 
+	// ---- The AI mode of the Weapons mode: boxer's footwork, a fighter that picks moves, physics of the arms and weapon, and the balance of her lower body. Set by the weapons file ----
+
+	// The two sets of footwork
+	enum class EFootworkSet : int32
+	{
+		Planted = 0, // Both feet flat, a wide braced base, the knees flexed to take momentum
+		Arched = 1   // Up on the balls of the feet, bouncing lightly, for quick advances and retreats
+	};
+
+	// The moves the fighter can make
+	enum class EFighterMove : int32
+	{
+		Hold = 0,        // Keep doing what she is doing
+		Advance,         // A step-drag forward: the lead foot, then the rear
+		Retreat,         // A step-drag back: the rear foot, then the lead
+		Bob,             // A dip from the knees and hips
+		WeaveLeft,       // A U shaped slip under and out to her left
+		WeaveRight,
+		SwitchFootwork,  // Planted to arched or arched to planted
+		Swing,           // One of the weapon's swings
+		ChangeGuard,     // One of the weapon's guards
+		Count
+	};
+
+	// (Footwork ...): the boxer's footwork of the AI mode. Metres, seconds and degrees
+	struct FootworkSettings
+	{
+		float plantedWidth = 0.06f;       // How much further out to its side each foot goes from the guard's stance, planted
+		float plantedCrouch = 0.06f;      // How much further her pelvis sinks, planted
+		float archedWidth = 0.0f;
+		float archedCrouch = 0.02f;
+		float heelLift = 0.045f;          // How high the heels rise, arched, at the ankle, the foot pivoting about its ball
+		float ankleToBall = 0.14f;        // From the ankle to the ball of the foot along the floor
+		float bounceHeight = 0.02f;       // The dip of the bounce, arched
+		float bounceRate = 2.2f;          // Bounces a second
+		float plantedStep = 0.12f;        // The length of a step-drag, planted
+		float archedStep = 0.24f;
+		float plantedStepSeconds = 0.5f;  // The time of a whole step-drag, both feet
+		float archedStepSeconds = 0.26f;
+		float stepLift = 0.035f;          // How high a stepping foot clears the floor
+		float setBlendSeconds = 0.25f;    // The time constant of the change from one set to the other
+		float bobDepth = 0.12f;
+		float bobSeconds = 0.45f;
+		Degrees bobLean{ 10.0f };         // Her spine pitches forward in a bob, at the bottom
+		float weaveWidth = 0.14f;         // How far her body slips to the side in a weave
+		float weaveDepth = 0.08f;         // And how far it dips under
+		float weaveSeconds = 0.6f;
+		Degrees weaveRoll{ 9.0f };        // Her spine rolls into the slip
+		float maxTravel = 1.2f;           // How far she may go ahead of or behind the middle of the floor
+	};
+
+	// (FighterAI ...): the fighter that picks the moves of the AI mode. The weights are relative chances of each move when she decides
+	struct FighterAISettings
+	{
+		uint32 seed = 1789;               // The seed of its random choices, so a run can be seen again. 0 takes a seed from the clock
+		float minThink = 0.35f;           // Seconds from one decision to the next, at random between these
+		float maxThink = 1.1f;
+		EFootworkSet startFootwork = EFootworkSet::Arched;
+		float weights[(int32)EFighterMove::Count] = { 2, 3, 3, 2, 1.5f, 1.5f, 1, 2, 1 }; // Indexed by EFighterMove
+	};
+
+	// (ArmPhysics ...): the physics of her arms and the weapon. The guard or the swing and the solvers give the intention; the weapon and the masses of her hands and forearms, lumped
+	// at the grips, are a rigid body driven towards it by stable PD muscles, so they lag, overshoot a little and keep correcting
+	struct ArmPhysicsSettings
+	{
+		int32 substepHz = 360;            // Substeps a second, 240 to 1000
+		float frequencyHz = 5.0f;         // The natural frequency of the muscles' response
+		float dampingRatio = 0.55f;       // Below 1 overshoots a little
+		float maxForce = 260.0f;          // Newtons
+		float maxTorque = 70.0f;          // Newton metres
+		float gravityFeedForward = 1.0f;  // The fraction of the weight the muscles carry before the PD
+		float velocityFeedForward = 0.4f; // The fraction of the intention's own velocity the muscles chase: 0 lags most, 1 least
+		float handMass = 1.2f;            // Kilograms of each gripping hand and forearm, at its grip
+		bool inManualMode = false;        // Also run the physics when the AI is off
+	};
+
+	// (Balance ...): her lower body against the swing: the hips and lower torso turn against the angular momentum of the arms and weapon about the vertical,
+	// and the pelvis shifts to keep her centre of mass over her feet
+	struct BalanceSettings
+	{
+		float bodyMass = 58.0f;           // Kilograms of her body without the gripping hands and forearms
+		float pelvisHeight = 0.95f;       // The height of her centre of mass standing, metres
+		float trunkInertia = 1.6f;        // Kilogram square metres of her hips and lower torso about the vertical
+		float counterFrequencyHz = 2.0f;  // The spring that brings the counter turn back
+		float counterDampingRatio = 0.9f;
+		Degrees maxCounterTurn{ 25.0f };
+		float pelvisShiftSeconds = 0.12f; // The time constant of the shift of the pelvis
+		float maxPelvisShift = 0.08f;     // Metres
+		float footLength = 0.24f;         // Heel to toe, metres
+		float footWidth = 0.09f;
+		float heelToAnkle = 0.06f;        // From the back of the heel forward to the ankle
+	};
+
 	struct WeaponsSettings
 	{
 		WeaponSettings weapons[MAX_WEAPONS];
@@ -386,6 +481,10 @@ namespace Rococo::Animatrix
 		SwingSettings swings[MAX_SWINGS];
 		int32 swingCount = 0;
 		WeaponArenaSettings arena;
+		FootworkSettings footwork;
+		FighterAISettings fighter;
+		ArmPhysicsSettings armPhysics;
+		BalanceSettings balance;
 	};
 
 	enum class EPanelTab : int32
@@ -889,6 +988,16 @@ namespace Rococo::Animatrix
 		float lowestPoint;     // The lowest point of the weapon above the floor, metres
 		float gripGap;         // The furthest a gripping hand's grip point is from its grip on the weapon, metres, after the IK
 		int32 grips;           // Hands on the weapon
+		bool isAI;             // The AI mode is on
+		bool isPhysics;        // The arms and weapon are driven by physics
+		EFootworkSet footwork;
+		EFighterMove move;     // The move under way
+		float travel;          // Metres from the middle of the floor
+		float weaponLag;       // How far the weapon's hold is from its intention, metres
+		Degrees counterTurn;   // The turn of her hips against the swing
+		float balanceShift;    // How far her pelvis has shifted to keep her centre of mass over her feet, metres
+		int32 substeps;        // Of the physics this frame
+		bool isMuscleLimited;  // A muscle hit its force or torque limit this frame
 	};
 
 	// The scene of the Weapons mode, its own and apart from the track's IStage: its own doll entities, posed by its own rig, its floor, its weapon, camera and lights. Nothing of the walk runs in it,
@@ -911,6 +1020,8 @@ namespace Rococo::Animatrix
 		virtual void PlaySwing() = 0;
 		virtual void SetSwingSpeed(float speed) = 0;
 		virtual void SetShowVolumes(bool isShown) = 0;
+		// The AI mode: she moves her feet like a boxer, bobs and weaves, and picks guards and swings herself, her arms and weapon driven by physics
+		virtual void SetAIMode(bool isOn) = 0;
 
 		virtual void DragView(int32 dx, int32 dy) = 0;
 		virtual void ZoomBy(int32 clicks) = 0;
@@ -922,6 +1033,73 @@ namespace Rococo::Animatrix
 	};
 
 	[[nodiscard]] IWeaponStage* CreateWeaponStage(Platform& platform);
+
+	// ---- animatrix.weapons.footwork.cpp ----
+
+	// What the footwork does to her this frame, added to the guard's stance. Facing space, metres
+	struct FootworkPose
+	{
+		Vec3 leadFootShift{ 0, 0, 0 };   // Added to the lead ankle: the travel, the step and, in z, the lift of a stepping foot
+		Vec3 rearFootShift{ 0, 0, 0 };
+		float spread = 0;                // Each foot moves this much further out to its own side
+		float heelLift = 0;              // How high both heels are raised at the ankle, pivoting about the balls of the feet
+		Vec3 bodyShift{ 0, 0, 0 };       // Added to her model and carried by the weapon's intention: the travel, the bob, the weave, the bounce and the extra crouch (negative z)
+		Degrees leanForward{ 0 };        // Added to the stance's lean
+		Degrees rollLeft{ 0 };           // The roll of her spine to her left
+		float arched = 0;                // 0 planted, 1 arched, between while it changes
+		EFootworkSet set = EFootworkSet::Planted;
+		EFighterMove move = EFighterMove::Hold; // The footwork move under way, or Hold
+	};
+
+	// The boxer's footwork of the AI mode, a system of its own: the two sets, the step-drags, the bounce, the bobs and the weaves. One move at a time
+	ROCOCO_INTERFACE IBoxerFootwork
+	{
+		// Back to the middle of the floor, standing still in the set
+		virtual void Reset(EFootworkSet set) = 0;
+		virtual void SetFootwork(EFootworkSet set) = 0;
+		[[nodiscard]] virtual EFootworkSet Footwork() const = 0;
+		// Starts Advance, Retreat, Bob, WeaveLeft or WeaveRight. False if a move is under way or the move is not one of the footwork's
+		[[nodiscard]] virtual bool TryStart(EFighterMove move) = 0;
+		[[nodiscard]] virtual bool IsBusy() const = 0;
+		// How far she has travelled forward from the middle of the floor, metres
+		[[nodiscard]] virtual float Travel() const = 0;
+		virtual void Update(float dt, OUT FootworkPose& pose) = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] IBoxerFootwork* CreateBoxerFootwork(const FootworkSettings& settings);
+
+	// What the fighter knows when it decides
+	struct FighterSense
+	{
+		float travel = 0;           // From the middle of the floor, metres
+		float maxTravel = 1.0f;
+		bool isFootworkBusy = false;
+		bool isSwinging = false;
+		int32 swingChoices = 0;
+		int32 guardChoices = 0;
+	};
+
+	// A decision: the move, and for Swing or ChangeGuard the index of the swing or guard among the weapon's
+	struct FighterDecision
+	{
+		EFighterMove move = EFighterMove::Hold;
+		int32 choice = -1;
+	};
+
+	// The fighter of the AI mode: a random scheduler of moves, seeded so that a run repeats
+	ROCOCO_INTERFACE IFighterAI
+	{
+		virtual void Reset() = 0;
+		// Advances its clock, and when a decision is due and the move can start, decides. Otherwise Hold
+		[[nodiscard]] virtual FighterDecision Think(float dt, const FighterSense& sense) = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] IFighterAI* CreateFighterAI(const FighterAISettings& settings);
+
+	[[nodiscard]] cstr FootworkSetName(EFootworkSet set);
+	[[nodiscard]] cstr FighterMoveName(EFighterMove move);
 
 	// ---- animatrix.weapons.selftest.cpp ----
 
@@ -1036,7 +1214,8 @@ namespace Rococo::Animatrix
 		SwingPrevious,
 		SwingPlay,       // Makes the swing from the guard she is in
 		ToggleWeaponVolumes, // Shows her body capsules, the weapon's and the contacts of the solver
-		WeaponViewReset  // The Weapons camera back to the arena's
+		WeaponViewReset, // The Weapons camera back to the arena's
+		ToggleWeaponAI   // The AI mode of the Weapons mode: boxer's footwork, bobs and weaves, and the physics of her arms
 	};
 
 	// The values the panel's sliders set

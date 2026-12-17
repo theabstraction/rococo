@@ -74,8 +74,7 @@ namespace Rococo::Random
 		result.y = NextFloat(rng, -1.0f, 1.0f);
 		result.z = NextFloat(rng, -1.0f, 1.0f);
 
-		Vec3 modResult;
-		return TryNormalize(result, modResult) ? modResult : Vec3{ 1,0,0 };
+		return NormalizeOr(result, Vec3{ 1,0,0 });
 	}
 
 	struct ShufflerImpl

@@ -479,13 +479,6 @@ namespace
 			return { d * axis.x - v.x, d * axis.y - v.y };
 		}
 
-		[[nodiscard]] static Vec2 Unit(cr_vec2 v, cr_vec2 fallback)
-		{
-			float len = sqrtf(v.x * v.x + v.y * v.y);
-			if (len < 1.0e-12f) return fallback;
-			return { v.x / len, v.y / len };
-		}
-
 		// Adds the triangle with its vertices transformed, wound as SetWinding says, unless it has no area
 		void EmitTriangle(const ObjectVertex& a, const ObjectVertex& b, const ObjectVertex& c, cr_m4x4 normalTransform)
 		{
@@ -495,14 +488,8 @@ namespace
 				Vec3 p;
 				TransformPositions(&x.position, 1, transform, &p);
 				x.position = p;
-				Vec3 n
-				{
-					normalTransform.row0.x * x.normal.x + normalTransform.row0.y * x.normal.y + normalTransform.row0.z * x.normal.z,
-					normalTransform.row1.x * x.normal.x + normalTransform.row1.y * x.normal.y + normalTransform.row1.z * x.normal.z,
-					normalTransform.row2.x * x.normal.x + normalTransform.row2.y * x.normal.y + normalTransform.row2.z * x.normal.z
-				};
-				Vec3 nn;
-				x.normal = TryNormalize(n, nn) ? nn : n;
+				Vec3 n = TransformDirection(normalTransform, x.normal);
+				x.normal = NormalizeOr(n, n);
 				x.material = material;
 			}
 
@@ -795,7 +782,7 @@ namespace
 			auto meanNormal = [&edges, n](size_t i) -> Vec2
 			{
 				Vec2 sum = edges[(i + n - 1) % n].normal + edges[i].normal;
-				return Unit(sum, edges[i].normal);
+				return NormalizeOr(sum, edges[i].normal, 1.0e-12f);
 			};
 
 			// The texture axes of each edge: true for (z, y), false for (x, z), from the mean normal of its run of smooth edges
@@ -845,8 +832,8 @@ namespace
 				Vec2 nEnd = e.normal;
 				if (smooth[i]) nStart = meanNormal(i);
 				if (smooth[j]) nEnd = meanNormal(j);
-				if (!smooth[i] && smooth[j]) nStart = Unit(Reflect(nEnd, e.normal), e.normal);
-				if (smooth[i] && !smooth[j]) nEnd = Unit(Reflect(nStart, e.normal), e.normal);
+				if (!smooth[i] && smooth[j]) nStart = NormalizeOr(Reflect(nEnd, e.normal), e.normal, 1.0e-12f);
+				if (smooth[i] && !smooth[j]) nEnd = NormalizeOr(Reflect(nStart, e.normal), e.normal, 1.0e-12f);
 
 				cr_vec2 p = pts[i];
 				cr_vec2 q = pts[j];

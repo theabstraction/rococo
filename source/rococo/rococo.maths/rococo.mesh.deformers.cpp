@@ -49,12 +49,6 @@ namespace Rococo::Graphics::Deformers
 			}
 		}
 
-		Vec3 NormalizeOr(cr_vec3 v, cr_vec3 fallback)
-		{
-			Vec3 n;
-			return TryNormalize(v, n) ? n : fallback;
-		}
-
 		const float MIN_CURVATURE = 1.0e-6f;
 	}
 
@@ -283,14 +277,7 @@ namespace Rococo::Graphics::Rods
 		float absLength = fabsf(length);
 		float sign = length < 0 ? -1.0f : 1.0f;
 		Vec3 n{ cosTheta * absLength, sinTheta * absLength, (bottomRadius - topRadius) * sign };
-		float len2 = n.x * n.x + n.y * n.y + n.z * n.z;
-		if (len2 < 1.0e-24f)
-		{
-			return Vec3{ cosTheta, sinTheta, 0 };
-		}
-
-		float invLen = 1.0f / sqrtf(len2);
-		return Vec3{ n.x * invLen, n.y * invLen, n.z * invLen };
+		return NormalizeOr(n, Vec3{ cosTheta, sinTheta, 0 }, 1.0e-12f);
 	}
 
 	size_t TubeTriangleCount(const TubeSpec& spec)

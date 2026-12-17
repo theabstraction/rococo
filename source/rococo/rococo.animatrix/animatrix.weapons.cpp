@@ -14,41 +14,6 @@ namespace
 	constexpr float NEAR_HOLD_METRES = 0.08f;   // A contact this near the hold is pushed out bodily: turning about the hold would barely move it
 	constexpr float MAX_TURN_RADIANS = 0.6f;    // The most one iteration turns the weapon
 
-	Vec3 Column(cr_m4x4 m, int32 i)
-	{
-		switch (i)
-		{
-		case 0: return Vec3{ m.row0.x, m.row1.x, m.row2.x };
-		case 1: return Vec3{ m.row0.y, m.row1.y, m.row2.y };
-		default: return Vec3{ m.row0.z, m.row1.z, m.row2.z };
-		}
-	}
-
-	Matrix4x4 FrameOf(cr_vec3 x, cr_vec3 y, cr_vec3 z, cr_vec3 origin)
-	{
-		return Matrix4x4
-		{
-			{ x.x, y.x, z.x, origin.x },
-			{ x.y, y.y, z.y, origin.y },
-			{ x.z, y.z, z.z, origin.z },
-			{ 0, 0, 0, 1.0f }
-		};
-	}
-
-	// A uniform Catmull-Rom spline through b and c, with a and d either side, at u from 0 (b) to 1 (c)
-	Vec3 CatmullRom(cr_vec3 a, cr_vec3 b, cr_vec3 c, cr_vec3 d, float u)
-	{
-		float u2 = u * u;
-		float u3 = u2 * u;
-		return ((b * 2.0f) + (c - a) * u + (a * 2.0f - b * 5.0f + c * 4.0f - d) * u2 + (b * 3.0f - a - c * 3.0f + d) * u3) * 0.5f;
-	}
-
-	float SmoothStep01(float u)
-	{
-		float x = clamp(u, 0.0f, 1.0f);
-		return x * x * (3.0f - 2.0f * x);
-	}
-
 	struct Penetration
 	{
 		Vec3 point{ 0, 0, 0 };
@@ -168,13 +133,13 @@ namespace
 		Vec3 x{ 0, 0, 0 };
 		Vec3 y{ 0, 0, 0 };
 		Vec3 z{ 0, 0, 0 };
-		TransformDirection(rotation, Column(frame, 0), x);
-		TransformDirection(rotation, Column(frame, 1), y);
-		TransformDirection(rotation, Column(frame, 2), z);
+		TransformDirection(rotation, Maths::GetColumn(frame, 0), x);
+		TransformDirection(rotation, Maths::GetColumn(frame, 1), y);
+		TransformDirection(rotation, Maths::GetColumn(frame, 2), z);
 		Vec3 offset = frame.GetPosition() - pivot;
 		Vec3 turned{ 0, 0, 0 };
 		TransformDirection(rotation, offset, turned);
-		frame = FrameOf(x, y, z, pivot + turned);
+		frame = Maths::FrameFromAxes(x, y, z, pivot + turned);
 	}
 }
 
@@ -218,7 +183,7 @@ namespace Rococo::Animatrix
 		}
 
 		Vec3 y = Cross(z, x);
-		Matrix4x4 m = FrameOf(x, y, z, Vec3{ 0, 0, 0 });
+		Matrix4x4 m = Maths::FrameFromAxes(x, y, z, Vec3{ 0, 0, 0 });
 		Matrix4x4::GetRotationQuat(m, pose.rotation);
 		pose.hold = hold;
 		return true;
@@ -381,14 +346,14 @@ namespace Rococo::Animatrix
 		ESwingPhase phase = phases[k + 1];
 		if (phase == ESwingPhase::Approach || phase == ESwingPhase::Recovery)
 		{
-			u = SmoothStep01(u);
+			u = Maths::SmoothStep01(u);
 		}
 
 		const Vec3& a = poses[max(0, k - 1)].hold;
 		const Vec3& b = poses[k].hold;
 		const Vec3& c = poses[k + 1].hold;
 		const Vec3& d = poses[min(n - 1, k + 2)].hold;
-		sample.pose.hold = CatmullRom(a, b, c, d, u);
+		sample.pose.hold = Maths::CatmullRom(a, b, c, d, u);
 		sample.pose.rotation = InterpolateRotations(poses[k].rotation, poses[k + 1].rotation, u);
 		sample.phase = phase;
 	}
@@ -409,7 +374,7 @@ namespace Rococo::Animatrix
 		if (weapon.crossLength > 0 && count < capacity)
 		{
 			Vec3 centre = WeaponPointAt(weapon, frame, weapon.crossAlong);
-			Vec3 x = Column(frame, 0) * (0.5f * weapon.crossLength);
+			Vec3 x = Maths::GetColumn(frame, 0) * (0.5f * weapon.crossLength);
 			auto& cross = segments[count++];
 			cross.a = centre - x;
 			cross.b = centre + x;
@@ -513,20 +478,20 @@ namespace Rococo::Animatrix
 
 			// Turned about the hold, so the grips barely move, until the point is out along the normal
 			float turn = min(MAX_TURN_RADIANS, worst.depth / leverLength);
-			Matrix4x4 rotation = Dolls::IK::RotationAboutAxis(unitAxis, turn);
+			Matrix4x4 rotation = Maths::Kinematics::RotationAboutAxis(unitAxis, turn);
 			Vec3 x, y, z;
-			TransformDirection(rotation, Column(frame, 0), x);
-			TransformDirection(rotation, Column(frame, 1), y);
-			TransformDirection(rotation, Column(frame, 2), z);
-			frame = FrameOf(x, y, z, hold);
+			TransformDirection(rotation, Maths::GetColumn(frame, 0), x);
+			TransformDirection(rotation, Maths::GetColumn(frame, 1), y);
+			TransformDirection(rotation, Maths::GetColumn(frame, 2), z);
+			frame = Maths::FrameFromAxes(x, y, z, hold);
 		}
 
 		return result;
 	}
 
 	// Keeps both grips of a two handed weapon in front of her trunk, before the arm IK. A grip is not in front if it is inside a trunk capsule (pelvis, torso, head), or if it is behind the middle of the trunk,
-	// within the trunk's width and not above her shoulders (a grip held over her head may be behind her front). If one grip is not in front, the weapon is turned about the upright through the other grip,
-	// the bad grip swinging forward to its own side. If both are, or turning cannot do it, the weapon is moved forward bodily. Facing space: x ahead, y to her left. Returns how many times it moved the weapon
+	// within the trunk's width and not above her shoulders (a grip held over her head may be behind her front). The weapon is moved forward bodily, keeping its orientation,
+	// until both grips are in front, so the blade or shaft keeps the direction the guard or swing gives it. Facing space: x ahead, y to her left. Returns how many times it moved the weapon
 	int32 KeepWeaponGripsInFront(const WeaponSettings& weapon, Matrix4x4& frame, const BodyCapsule* capsules, int32 capsuleCount, float clearance)
 	{
 		float front = 0;
@@ -536,7 +501,6 @@ namespace Rococo::Animatrix
 		}
 
 		float margin = max(0.0f, clearance);
-		float limit = front + margin;
 		float middle = TrunkMiddle(capsules, capsuleCount);
 		float shoulderZ = ShoulderHeight(capsules, capsuleCount);
 
@@ -579,55 +543,8 @@ namespace Rococo::Animatrix
 				break;
 			}
 
-			int32 bad = d[0] >= d[1] ? 0 : 1;
-			int32 other = 1 - bad;
-			bool isOtherGood = d[other] <= 1.0e-4f;
-
-			bool isTurned = false;
-			if (isOtherGood && pass < 2)
-			{
-				Vec3 v = grips[bad] - grips[other];
-				float h = sqrtf(v.x * v.x + v.y * v.y);
-				float need = limit - grips[other].x;
-				if (h > 0.02f && need < h - 0.01f)
-				{
-					constexpr float PI = 3.14159265f;
-					float alpha = atan2f(v.y, v.x);
-					float span = acosf(clamp(need / h, -1.0f, 1.0f));
-					float side = weapon.grips[bad].hand == EWeaponHand::Left ? 1.0f : -1.0f;
-
-					// The two headings that put the grip on the limit: take the nearer turn, but not one that ends on the other hand's side
-					float best = 0;
-					float bestCost = 1.0e30f;
-					for (int32 k = 0; k < 2; k++)
-					{
-						float target = k == 0 ? span : -span;
-						float theta = target - alpha;
-						while (theta > PI) theta -= 2.0f * PI;
-						while (theta < -PI) theta += 2.0f * PI;
-						float y = grips[other].y + h * sinf(target);
-						float cost = fabsf(theta) + (y * side < -0.02f ? 10.0f : 0.0f);
-						if (cost < bestCost)
-						{
-							bestCost = cost;
-							best = theta;
-						}
-					}
-
-					// A little past the limit
-					float extra = 0.03f / h;
-					best += best >= 0 ? extra : -extra;
-					TurnFrameAbout(frame, Dolls::IK::RotationAboutAxis(Vec3{ 0, 0, 1 }, best), grips[other]);
-					isTurned = true;
-				}
-			}
-
-			if (!isTurned)
-			{
-				float shift = max(d[0], d[1]) + 0.005f;
-				frame.SetPosition(frame.GetPosition() + Vec3{ shift, 0, 0 });
-			}
-
+			float shift = max(d[0], d[1]) + 0.005f;
+			frame.SetPosition(frame.GetPosition() + Vec3{ shift, 0, 0 });
 			moved++;
 		}
 

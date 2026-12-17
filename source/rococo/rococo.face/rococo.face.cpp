@@ -64,11 +64,6 @@ namespace
 		IO::CreateDirectoryFolder(container);
 	}
 
-	bool IsFinite(cr_vec3 v)
-	{
-		return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
-	}
-
 	uint64 CellKey(int32 x, int32 y, int32 z)
 	{
 		// 21 bits each, offset so negative cells fit
@@ -409,8 +404,7 @@ namespace
 					int32 k = lod.toLod0[i];
 					lod.positions[i] = lod.bindPositions[i] + (l0.positions[k] - l0.bindPositions[k]);
 					Vec3 n = lod.bindNormals[i] + (l0.normals[k] - l0.bindNormals[k]);
-					Vec3 unit;
-					lod.normals[i] = TryNormalize(n, unit) ? unit : lod.bindNormals[i];
+					lod.normals[i] = NormalizeOr(n, lod.bindNormals[i]);
 				}
 			}
 		}
@@ -428,8 +422,7 @@ namespace
 					continue;
 				}
 				// A group whose triangles did not move keeps the doll file's normals bit for bit, so EditedVertexCount counts only the vertices the edit reached
-				Vec3 unit;
-				Vec3 newNormal = !Differs(now, then) ? l0.bindNormals[i] : (TryNormalize(l0.bindNormals[i] + (now - then), unit) ? unit : l0.bindNormals[i]);
+				Vec3 newNormal = !Differs(now, then) ? l0.bindNormals[i] : NormalizeOr(l0.bindNormals[i] + (now - then), l0.bindNormals[i]);
 				if (newNormal.x != l0.normals[i].x || newNormal.y != l0.normals[i].y || newNormal.z != l0.normals[i].z)
 				{
 					l0.normals[i] = newNormal;
@@ -549,19 +542,8 @@ namespace
 			}
 
 			// Barycentric weights of the hit, for the interpolated normal
-			Vec3 v0 = p[t.b] - p[t.a], v1 = p[t.c] - p[t.a], v2 = bestPoint - p[t.a];
-			float d00 = Dot(v0, v0), d01 = Dot(v0, v1), d11 = Dot(v1, v1), d20 = Dot(v2, v0), d21 = Dot(v2, v1);
-			float denominator = d00 * d11 - d01 * d01;
-			float wb = 0.3333f, wc = 0.3333f;
-			if (denominator != 0)
-			{
-				wb = (d11 * d20 - d01 * d21) / denominator;
-				wc = (d00 * d21 - d01 * d20) / denominator;
-			}
-			float wa = 1.0f - wb - wc;
-			Vec3 normal = n[t.a] * wa + n[t.b] * wb + n[t.c] * wc;
-			Vec3 unit;
-			pick.normal = TryNormalize(normal, unit) ? unit : n[nearest];
+			Vec3 w = Maths::GetBarycentricWeights(Rococo::Triangle{ p[t.a], p[t.b], p[t.c] }, bestPoint);
+			pick.normal = NormalizeOr(n[t.a] * w.x + n[t.b] * w.y + n[t.c] * w.z, n[nearest]);
 			pick.point = bestPoint;
 			pick.nearestVertex = FaceVertexIndex(nearest);
 			pick.triangle = FaceTriangleIndex(best);
@@ -752,8 +734,7 @@ namespace
 					facing = facing + bindN[nv.vertex] * nv.weight;
 				}
 			}
-			Vec3 unitFacing;
-			node.facing = TryNormalize(facing, unitFacing) ? unitFacing : Vec3{ 1, 0, 0 };
+			node.facing = NormalizeOr(facing, Vec3{ 1, 0, 0 });
 
 			nodes.push_back(std::move(node));
 			return FaceNodeIndex((int32)nodes.size() - 1);
@@ -831,8 +812,7 @@ namespace
 			}
 
 			position = skinnedP;
-			Vec3 unit{ 0, 0, 0 };
-			normal = TryNormalize(skinnedN, unit) ? unit : n;
+			normal = NormalizeOr(skinnedN, n);
 			return true;
 		}
 

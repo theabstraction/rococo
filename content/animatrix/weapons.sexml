@@ -2,20 +2,21 @@
 // Unknown directives and attributes are errors, reported with their line in the status line of the panel. No weapon, guard or swing is known to the C++, they are all here.
 //
 // Space: metres. Facing space is hers, standing on the floor: x ahead, y to her left, z up, her feet about the origin. The weapon's own z runs from its butt (0) to its point (Length).
-// (Weapon ...): Name, Material Steel|Wood, Length, Radius, TipRadius, CrossAlong, CrossLength, CrossRadius, PommelRadius, HandleLength, GripRadius (what the hands close round; 0 or none is the handle as drawn), LeftGrip and RightGrip (metres from the butt), LeftThumb and RightThumb Point|Butt (the way the thumb points along it, Point if none). The hold is the mean of the grips.
+// (Weapon ...): Name, Material Steel|Wood, Length, Radius, TipRadius, CrossAlong, CrossLength, CrossRadius, PommelRadius, HandleLength, GripRadius (what the hands close round; 0 or none is the handle as drawn), LeftGrip and RightGrip (metres from the butt), LeftThumb and RightThumb Point|Butt (the way the thumb points along it, Point if none), Mass (kilograms) and BalanceAlong (its centre of mass, metres from the butt) for the physics of the AI mode. The hold is the mean of the grips.
 // (Stance ...): the fighting stance for a left lead: LeadFoot, RearFoot (ankles, facing space), LeadFootYaw, RearFootYaw, HipYaw, Twist, Lean (degrees), Crouch (metres), Lead Left|Right, KneePole. A right lead mirrors it.
 // (Guard ...): Name, #List Weapons, #Vec3 Hold (the hold, facing space, before the crouch), #Vec3 Point (the way the point goes), #Vec3 Edge (the way the edge faces), and optional Lead, Crouch, Twist, Lean.
 // (Swing ...): Name, #List Weapons, From and To guards (optional), Approach, Duration, Recovery (seconds), then : and its keys (Key (Time) (Phase WindUp|Strike|FollowThrough) (#Vec3 Hold) (#Vec3 Point) (#Vec3 Edge)).
 // (Arena ...): CameraDistance, CameraHeight, CameraYaw, CameraPitch, FloorSize, Clearance, SolverIterations, HandClearance.
+// (Footwork ...), (FighterAI ...), (ArmPhysics ...) and (Balance ...): the AI mode, at the end of the file, one setting a line.
 
 // A one handed (arming) sword, three and a half feet
-(Weapon (Name OneHandSword) (Material Steel) (Length 1.0668) (Radius 0.012) (TipRadius 0.003) (CrossAlong 0.16) (CrossLength 0.22) (CrossRadius 0.008) (PommelRadius 0.022) (HandleLength 0.16) (GripRadius 0.0138) (RightGrip 0.09))
+(Weapon (Name OneHandSword) (Material Steel) (Length 1.0668) (Radius 0.012) (TipRadius 0.003) (CrossAlong 0.16) (CrossLength 0.22) (CrossRadius 0.008) (PommelRadius 0.022) (HandleLength 0.16) (GripRadius 0.0138) (RightGrip 0.09) (Mass 1.1) (BalanceAlong 0.24))
 
 // A two handed staff, five feet six inches
-(Weapon (Name Staff) (Material Wood) (Length 1.6764) (Radius 0.016) (TipRadius 0.016) (GripRadius 0.016) (RightGrip 0.10) (LeftGrip 0.70))
+(Weapon (Name Staff) (Material Wood) (Length 1.6764) (Radius 0.016) (TipRadius 0.016) (GripRadius 0.016) (RightGrip 0.10) (LeftGrip 0.70) (Mass 1.8) (BalanceAlong 0.84))
 
 // A two handed sword, five feet, with a one foot crosspiece and a pommel
-(Weapon (Name TwoHandSword) (Material Steel) (Length 1.524) (Radius 0.013) (TipRadius 0.003) (CrossAlong 0.3) (CrossLength 0.3048) (CrossRadius 0.01) (PommelRadius 0.026) (HandleLength 0.3) (GripRadius 0.015) (LeftGrip 0.07) (RightGrip 0.22))
+(Weapon (Name TwoHandSword) (Material Steel) (Length 1.524) (Radius 0.013) (TipRadius 0.003) (CrossAlong 0.3) (CrossLength 0.3048) (CrossRadius 0.01) (PommelRadius 0.026) (HandleLength 0.3) (GripRadius 0.015) (LeftGrip 0.07) (RightGrip 0.22) (Mass 1.6) (BalanceAlong 0.40))
 
 (Stance (#Vec3 LeadFoot 0.22 0.15 0) (#Vec3 RearFoot -0.24 -0.17 0) (LeadFootYaw 10) (RearFootYaw -35) (Lead Left) (Crouch 0.06) (HipYaw -20) (Twist 10) (Lean 4) (KneePole 0.5))
 
@@ -41,9 +42,9 @@
 
 // ---- The staff ----
 // Held like a spear, towards its rear end: the right (rear) hand near the butt, at her right hip, the left (lead) hand 0.6 m further along, both in front of her. The tip points forward at the opponent
-(Guard (Name LowGuard) (#List Weapons Staff) (#Vec3 Hold 0.04 -0.24 1.18) (#Vec3 Point 1 0.15 -0.2) (#Vec3 Edge 0 0 -1))
-(Guard (Name MiddleWard) (#List Weapons Staff) (#Vec3 Hold 0.08 -0.24 1.22) (#Vec3 Point 1 0.15 0) (#Vec3 Edge 0 0 -1))
-(Guard (Name HighGuard) (#List Weapons Staff) (#Vec3 Hold 0.24 0.04 1.26) (#Vec3 Point 1 0.15 0.25) (#Vec3 Edge 0 0 -1))
+(Guard (Name LowGuard) (#List Weapons Staff) (#Vec3 Hold 0.08 -0.16 1.00) (#Vec3 Point 0.95 0.27 -0.14) (#Vec3 Edge 0 0 -1))
+(Guard (Name MiddleWard) (#List Weapons Staff) (#Vec3 Hold 0.19 -0.16 1.15) (#Vec3 Point 0.98 0.20 0.03) (#Vec3 Edge 0 0 -1))
+(Guard (Name HighGuard) (#List Weapons Staff) (#Vec3 Hold 0.18 -0.16 1.27) (#Vec3 Point 0.91 0.20 0.36) (#Vec3 Edge 0 0 -1))
 
 // ---- HEMA cuts ----
 // The cut from above, from the roof down the middle
@@ -115,3 +116,79 @@
 	(Key (Time 0.32) (Phase Strike) (#Vec3 Hold 0.91 0.01 0.98) (#Vec3 Point 1 0.04 -0.40) (#Vec3 Edge 0 0 -1))
 )
 (Arena (CameraDistance 3.0) (CameraHeight 1.1) (CameraYaw 50) (CameraPitch 8) (FloorSize 8) (Clearance 0.02) (SolverIterations 8) (HandClearance 0.1))
+
+// ---- The AI mode (the AI toggle of the Weapons panel): she moves her feet like a boxer, bobs and weaves, and picks guards and swings herself ----
+// Her arms and the weapon are driven by physics towards the guard or swing, so they lag, overshoot a little and keep correcting, and her hips turn against a swing to keep her balanced
+
+// The boxer's footwork. Planted: both feet flat, a wider braced base, the knees flexed to take momentum. Arched: up on the balls of the feet, bouncing, for quick advances and retreats.
+// An advance is a step-drag, the lead foot first; a retreat moves the rear foot first. Metres, seconds, degrees
+(Footwork
+	(PlantedWidth 0.06)       // Each foot further out to its side than the guard's stance
+	(PlantedCrouch 0.06)      // Her pelvis sinks further, bending the knees
+	(ArchedWidth 0.0)
+	(ArchedCrouch 0.02)
+	(HeelLift 0.045)          // The heels rise this much at the ankle, arched, the feet pivoting about their balls
+	(AnkleToBall 0.14)        // From the ankle to the ball of the foot along the floor
+	(BounceHeight 0.02)       // The dip of the bounce, arched
+	(BounceRate 2.2)          // Bounces a second
+	(PlantedStep 0.12)        // The length of a step-drag
+	(ArchedStep 0.24)
+	(PlantedStepSeconds 0.5)  // The time of a step-drag, both feet
+	(ArchedStepSeconds 0.26)
+	(StepLift 0.035)          // How high a stepping foot clears the floor
+	(SetBlendSeconds 0.25)    // The time constant of the change from one set to the other
+	(BobDepth 0.12)
+	(BobSeconds 0.45)
+	(BobLean 10)              // Her spine pitches forward at the bottom of a bob
+	(WeaveWidth 0.14)         // How far she slips to the side in a weave
+	(WeaveDepth 0.08)         // And how far she dips under
+	(WeaveSeconds 0.6)
+	(WeaveRoll 9)             // Her spine rolls into the slip
+	(MaxTravel 1.2)           // How far she may go ahead of or behind the middle of the floor
+)
+
+// The fighter: at random intervals it picks a move by its weight, never one that cannot start. The same Seed gives the same run; 0 takes a seed from the clock
+(FighterAI
+	(Seed 1789)
+	(MinThink 0.35)           // Seconds between decisions, at random between these
+	(MaxThink 1.1)
+	(StartFootwork Arched)    // Planted or Arched
+	(HoldWeight 2)
+	(AdvanceWeight 3)
+	(RetreatWeight 3)
+	(BobWeight 2)
+	(WeaveLeftWeight 1.5)
+	(WeaveRightWeight 1.5)
+	(SwitchFootworkWeight 1)
+	(SwingWeight 2)
+	(ChangeGuardWeight 1)
+)
+
+// The physics of her arms and the weapon: the weapon (its Mass and BalanceAlong above) with her hands and forearms lumped at the grips, a rigid body driven by stable PD muscles
+// towards the intention, with gravity fed forward, then kept out of the floor and her body, in front of her trunk and within reach of both shoulders
+(ArmPhysics
+	(SubstepHz 360)           // Substeps a second, 240 to 1000
+	(FrequencyHz 5.0)         // The natural frequency of the muscles' response
+	(DampingRatio 0.55)       // Below 1 overshoots a little and corrects back
+	(MaxForce 260)            // Newtons
+	(MaxTorque 70)            // Newton metres
+	(GravityFeedForward 1.0)  // The fraction of the weight the muscles carry before the PD
+	(VelocityFeedForward 0.4) // The fraction of the intention's own velocity the muscles chase: 0 lags most, 1 least
+	(HandMass 1.2)            // Kilograms of each gripping hand and forearm
+	(InManualMode false)      // Also run the physics with the AI off
+)
+
+// Her lower body against the swing: the hips and lower torso turn against the angular momentum of the arms and weapon about the vertical, and the pelvis shifts to keep her centre of mass over her feet
+(Balance
+	(BodyMass 58)             // Kilograms, without the gripping hands and forearms
+	(PelvisHeight 0.95)       // The height of her centre of mass, metres
+	(TrunkInertia 1.6)        // Kilogram square metres of her hips and lower torso about the vertical
+	(CounterFrequencyHz 2.0)  // The spring that brings the counter turn back
+	(CounterDampingRatio 0.9)
+	(MaxCounterTurn 25)       // Degrees
+	(PelvisShiftSeconds 0.12)
+	(MaxPelvisShift 0.08)     // Metres
+	(FootLength 0.24)         // Heel to toe
+	(FootWidth 0.09)
+	(HeelToAnkle 0.06)        // From the back of the heel to the ankle
+)

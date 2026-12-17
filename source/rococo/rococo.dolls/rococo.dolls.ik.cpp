@@ -13,286 +13,26 @@ using namespace Rococo::Strings;
 
 namespace Rococo::Dolls::IK
 {
+	using namespace Rococo::Maths;
+	using namespace Rococo::Maths::Kinematics;
+	using Rococo::Maths::Smoothing::GetEaseFraction;
+	using Rococo::Maths::Smoothing::EaseTowards;
+
 	namespace
 	{
 		constexpr float TINY = 1.0e-6f;
 		const Vec3 MODEL_UP{ 0, 0, 1 };
 
-		// TransformDirection and TransformPosition of rococo.maths, returning the result
-		[[nodiscard]] Vec3 TransformedDirection(cr_m4x4 m, cr_vec3 v)
-		{
-			Vec3 result;
-			TransformDirection(m, v, OUT result);
-			return result;
-		}
-
-		[[nodiscard]] Vec3 TransformedPosition(cr_m4x4 m, cr_vec3 v)
-		{
-			Vec3 result;
-			TransformPosition(m, v, OUT result);
-			return result;
-		}
-
-		// The unit vector along v. False, leaving unit unchanged, if v is too short or not finite
-		[[nodiscard]] bool TryUnit(cr_vec3 v, OUT Vec3& unit)
-		{
-			// TryNormalize of rococo.maths refuses vectors under about 3e-4 long, so the length is checked here, at a micron, as the IK did before
-			if (!isfinite(v.x) || !isfinite(v.y) || !isfinite(v.z) || !(Length(v) > TINY))
-			{
-				return false;
-			}
-			return TryNormalize(v, OUT unit);
-		}
-
-		// The rotation of a rigid matrix, without its translation
-		[[nodiscard]] Matrix4x4 RotationPart(cr_m4x4 m)
-		{
-			Matrix4x4 r = m;
-			r.SetPosition(Vec3{ 0, 0, 0 });
-			r.row3 = Vec4{ 0, 0, 0, 1 };
-			return r;
-		}
-
-		// A unit vector perpendicular to the unit vector
-		[[nodiscard]] Vec3 AnyPerpendicular(cr_vec3 unit)
-		{
-			Vec3 helper = fabsf(unit.z) < 0.9f ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 };
-			Vec3 p;
-			return TryNormalize(Cross(unit, helper), OUT p) ? p : Vec3{ 0, 0, 1 };
-		}
-
-		// The fraction of the way a value moves to its goal in dt seconds at the rate. Rates of 0 or less are instant
-		[[nodiscard]] float EaseFraction(float rate, float dt)
-		{
-			if (!(rate > 0.0f) || !isfinite(rate))
-			{
-				return 1.0f;
-			}
-
-			if (!(dt > 0.0f) || !isfinite(dt))
-			{
-				return 0.0f;
-			}
-
-			return 1.0f - expf(-rate * dt);
-		}
-
-		[[nodiscard]] float EaseTowards(float value, float goal, float rate, float dt)
-		{
-			float next = Lerp(value, goal, EaseFraction(rate, dt));
-			return fabsf(next - goal) < 1.0e-4f ? goal : next;
-		}
-
-		// Brings degrees into [-180, 180]
-		[[nodiscard]] float WrapDegrees(float degrees)
-		{
-			while (degrees > 180.0f) degrees -= 360.0f;
-			while (degrees < -180.0f) degrees += 360.0f;
-			return degrees;
-		}
-
 		[[nodiscard]] Vec3 Horizontal(cr_vec3 v)
 		{
 			return Vec3{ v.x, v.y, 0 };
 		}
-
-		[[nodiscard]] float Clamp01(float x)
-		{
-			if (!(x > 0.0f)) return 0.0f; // and NaN
-			return x < 1.0f ? x : 1.0f;
-		}
-
-		[[nodiscard]] float ClampRange(float x, float lo, float hi)
-		{
-			if (!(x > lo)) return lo;
-			return x < hi ? x : hi;
-		}
-	}
-
-	Matrix4x4 RotationAboutAxis(cr_vec3 axis, float radians)
-	{
-		Vec3 n;
-		if (!TryUnit(axis, OUT n) || !isfinite(radians))
-		{
-			return Matrix4x4::Identity();
-		}
-
-		// The quaternion (n sin(t/2), cos(t/2)) of the rotation, turned into a matrix for column vectors by rococo.maths
-		float half = 0.5f * radians;
-		Quat q(n * sinf(half), cosf(half));
-
-		Matrix4x4 m;
-		Matrix4x4::FromQuatAndThenTranspose(q, OUT m);
-		return m;
-	}
-
-	Matrix4x4 RotationBetween(cr_vec3 a, cr_vec3 b)
-	{
-		Vec3 ua, ub;
-		if (!TryUnit(a, OUT ua) || !TryUnit(b, OUT ub))
-		{
-			return Matrix4x4::Identity();
-		}
-
-		Vec3 axis = Cross(ua, ub);
-		float s = Length(axis);
-		float c = Dot(ua, ub);
-
-		if (s < 1.0e-7f)
-		{
-			return c > 0 ? Matrix4x4::Identity() : RotationAboutAxis(AnyPerpendicular(ua), PI());
-		}
-
-		return RotationAboutAxis(axis, atan2f(s, c));
-	}
-
-	namespace
-	{
-		// The unit quaternion of a rotation matrix of the IK, with s >= 0. The IK's matrices rotate column vectors, as FromQuatAndThenTranspose makes them, so GetRotationQuat is given the transpose
-		[[nodiscard]] Quat QuatOf(cr_m4x4 rotation)
-		{
-			Quat q;
-			Matrix4x4::GetRotationQuat(TransposeMatrix(rotation), OUT q);
-			Quat unit;
-			if (!TryNormalize(q, OUT unit))
-			{
-				return Quat();
-			}
-			return unit.s < 0 ? Quat(unit.v * -1.0f, -unit.s) : unit;
-		}
-
-		// The matrix with the columns x, y and z
-		[[nodiscard]] Matrix4x4 FromColumns(cr_vec3 x, cr_vec3 y, cr_vec3 z)
-		{
-			Matrix4x4 m;
-			m.row0 = Vec4{ x.x, y.x, z.x, 0 };
-			m.row1 = Vec4{ x.y, y.y, z.y, 0 };
-			m.row2 = Vec4{ x.z, y.z, z.z, 0 };
-			m.row3 = Vec4{ 0, 0, 0, 1 };
-			return m;
-		}
-	}
-
-	float RotationAngle(cr_m4x4 rotation, OUT Vec3& axis)
-	{
-		Quat q = QuatOf(rotation);
-		float sinHalf = Length(q.v);
-		if (!(sinHalf > 1.0e-7f) || !TryUnit(q.v, OUT axis))
-		{
-			axis = Vec3{ 0, 0, 1 };
-			return 0;
-		}
-		return 2.0f * atan2f(sinHalf, q.s);
-	}
-
-	Matrix4x4 ClampRotation(cr_m4x4 rotation, float maxRadians)
-	{
-		Vec3 axis;
-		float angle = RotationAngle(rotation, OUT axis);
-		float limit = fabsf(maxRadians);
-		if (!(angle > limit) || !isfinite(limit))
-		{
-			return rotation;
-		}
-		return RotationAboutAxis(axis, limit);
-	}
-
-	float TwistAbout(cr_m4x4 rotation, cr_vec3 axis)
-	{
-		Vec3 n;
-		if (!TryUnit(axis, OUT n))
-		{
-			return 0;
-		}
-
-		// The twist is the quaternion (n (q.v . n), q.s), normalized. s >= 0, so the angle is in [-pi, pi]
-		Quat q = QuatOf(rotation);
-		float along = Dot(q.v, n);
-		if (fabsf(along) < 1.0e-7f && fabsf(q.s) < 1.0e-7f)
-		{
-			return 0; // a half turn about a perpendicular axis has no twist
-		}
-		return 2.0f * atan2f(along, q.s);
-	}
-
-	bool TryMakeFrame(cr_vec3 x, cr_vec3 side, OUT Matrix4x4& frame)
-	{
-		Vec3 ux, uside;
-		if (!TryUnit(x, OUT ux) || !TryUnit(side, OUT uside))
-		{
-			return false;
-		}
-
-		Vec3 perpendicular = uside - ux * Dot(uside, ux);
-		Vec3 uy;
-		if (!(Length(perpendicular) > 0.0087f) || !TryUnit(perpendicular, OUT uy)) // sin(0.5 degrees)
-		{
-			return false;
-		}
-
-		frame = FromColumns(ux, uy, Cross(ux, uy));
-		return true;
-	}
-
-	TwoBoneSolution SolveTwoBone(cr_vec3 root, cr_vec3 mid, cr_vec3 end, cr_vec3 target, cr_vec3 pole)
-	{
-		float upperLength = Length(mid - root);
-		float lowerLength = Length(end - mid);
-
-		if (!(upperLength > TINY) || !(lowerLength > TINY))
-		{
-			return TwoBoneSolution{ mid, end, false };
-		}
-
-		// The direction from the root to the target, or if the target is at the root, the direction the limb points now
-		Vec3 direction;
-		float distance = Length(target - root);
-		if (!(distance > TINY) || !TryUnit(target - root, OUT direction))
-		{
-			distance = 0;
-			if (!TryUnit(end - root, OUT direction) && !TryUnit(mid - root, OUT direction))
-			{
-				direction = Vec3{ 0, 0, -1 };
-			}
-		}
-
-		constexpr float margin = 1.0e-3f; // A millimetre short of straight or folded, so the bend direction is never lost
-		float maxReach = upperLength + lowerLength - margin;
-		float minReach = fabsf(upperLength - lowerLength) + margin;
-		if (minReach > maxReach)
-		{
-			minReach = maxReach;
-		}
-
-		float reach = ClampRange(distance, minReach, maxReach);
-
-		// The side the middle joint bends to: towards the pole, else the side it bends to now, else anything
-		auto perpendicularOf = [&direction](cr_vec3 v) { return v - direction * Dot(v, direction); };
-
-		Vec3 bend;
-		if (!TryUnit(perpendicularOf(pole - root), OUT bend) || Length(perpendicularOf(pole - root)) < 1.0e-5f)
-		{
-			if (!TryUnit(perpendicularOf(mid - root), OUT bend) || Length(perpendicularOf(mid - root)) < 1.0e-5f)
-			{
-				bend = AnyPerpendicular(direction);
-			}
-		}
-
-		float cosRoot = (upperLength * upperLength + reach * reach - lowerLength * lowerLength) / (2.0f * upperLength * reach);
-		cosRoot = ClampRange(cosRoot, -1.0f, 1.0f);
-		float sinRoot = sqrtf(1.0f - cosRoot * cosRoot);
-
-		TwoBoneSolution solution;
-		solution.mid = root + (direction * cosRoot + bend * sinRoot) * upperLength;
-		solution.end = root + direction * reach;
-		solution.isInReach = Length(solution.end - target) <= margin + 1.0e-4f; // A limb that is straight, or folded, by a millimetre still reaches
-		return solution;
 	}
 
 	YawPitch GetYawPitch(cr_vec3 direction, cr_vec3 forward)
 	{
 		Vec3 f;
-		if (!TryUnit(Horizontal(forward), OUT f))
+		if (!TryNormalize(Horizontal(forward), OUT f, TINY))
 		{
 			f = Vec3{ 0, 1, 0 };
 		}
@@ -312,7 +52,7 @@ namespace Rococo::Dolls::IK
 	Vec3 DirectionFromYawPitch(YawPitch angles, cr_vec3 forward)
 	{
 		Vec3 f;
-		if (!TryUnit(Horizontal(forward), OUT f))
+		if (!TryNormalize(Horizontal(forward), OUT f, TINY))
 		{
 			f = Vec3{ 0, 1, 0 };
 		}
@@ -373,7 +113,7 @@ namespace Rococo::Dolls::IK
 			void SetPlane(float baseHeight, cr_vec3 normal) override
 			{
 				Vec3 n;
-				if (!isfinite(baseHeight) || !TryUnit(normal, OUT n) || n.z < 0.1f)
+				if (!isfinite(baseHeight) || !TryNormalize(normal, OUT n, TINY) || n.z < 0.1f)
 				{
 					Throw(0, "IStepFloor.SetPlane: the height has to be finite, and the normal (%g, %g, %g) has to point up", normal.x, normal.y, normal.z);
 				}
@@ -844,7 +584,7 @@ namespace Rococo::Dolls::IK
 				}
 
 				Vec3 forward;
-				if (TryUnit(sum, OUT forward))
+				if (TryNormalize(sum, OUT forward, TINY))
 				{
 					return forward;
 				}
@@ -854,7 +594,7 @@ namespace Rococo::Dolls::IK
 					BoneIndex head = lookChain.back();
 					Vec3 eyeSum{ 0,0,0 };
 					for (auto e : eyes) eyeSum += BindOrigin(e) - BindOrigin(head);
-					if (TryUnit(Horizontal(eyeSum), OUT forward))
+					if (TryNormalize(Horizontal(eyeSum), OUT forward, TINY))
 					{
 						return forward;
 					}
@@ -878,10 +618,9 @@ namespace Rococo::Dolls::IK
 				for (size_t i = 0; i < bindWorld.size(); i++)
 				{
 					// Bind rotations are orthonormal, so the inverse is the transpose
-					Matrix4x4 inverseRotation = TransposeMatrix(RotationPart(bindWorld[i]));
-					Vec3 local = TransformedDirection(inverseRotation, modelForward);
-					Vec3 unit;
-					localForward[i] = TryUnit(local, OUT unit) ? unit : Vec3{ 0, 1, 0 };
+					Matrix4x4 inverseRotation = TransposeMatrix(GetRotationPart(bindWorld[i]));
+					Vec3 local = TransformDirection(inverseRotation, modelForward);
+					localForward[i] = NormalizeOr(local, Vec3{ 0, 1, 0 }, TINY);
 				}
 			}
 
@@ -1241,7 +980,7 @@ namespace Rococo::Dolls::IK
 
 			void SetLookAt(cr_vec3 worldTarget, float weight) override
 			{
-				if (!isfinite(worldTarget.x) || !isfinite(worldTarget.y) || !isfinite(worldTarget.z))
+				if (!IsFinite(worldTarget))
 				{
 					Throw(0, "IDollRig.SetLookAt: the target was not finite");
 				}
@@ -1318,7 +1057,7 @@ namespace Rococo::Dolls::IK
 					BoneIndex ankle = legs[k].end;
 					Matrix4x4 toAnkle = InvertMatrix(bindWorld[ankle.value]);
 					Vec3 a = BindOrigin(ankle);
-					soleHeel[k] = TransformedPosition(toAnkle, Vec3{ a.x, a.y, 0 });
+					soleHeel[k] = TransformPosition(toAnkle, Vec3{ a.x, a.y, 0 });
 
 					// The ball is the child of the ankle furthest from it across the floor, so helper bones about the ankle, such as twist or volume bones, are passed over
 					float furthest = 0;
@@ -1340,7 +1079,7 @@ namespace Rococo::Dolls::IK
 					hasSoleBall[k] = furthest > 0;
 					if (hasSoleBall[k])
 					{
-						soleBall[k] = TransformedPosition(toAnkle, Vec3{ ball.x, ball.y, 0 });
+						soleBall[k] = TransformPosition(toAnkle, Vec3{ ball.x, ball.y, 0 });
 					}
 				}
 			}
@@ -1372,7 +1111,7 @@ namespace Rococo::Dolls::IK
 			{
 				BoneChain2 chain = ParseChain2("IDollRig.SetLimbTarget", chainBones);
 
-				if (!isfinite(worldTarget.x) || !isfinite(worldTarget.y) || !isfinite(worldTarget.z) || !isfinite(worldPole.x) || !isfinite(worldPole.y) || !isfinite(worldPole.z))
+				if (!IsFinite(worldTarget) || !IsFinite(worldPole))
 				{
 					Throw(0, "IDollRig.SetLimbTarget: the target and pole have to be finite");
 				}
@@ -1406,7 +1145,7 @@ namespace Rococo::Dolls::IK
 						limb.chain = chain;
 						limb.endOffset = RememberedEndOffset(chain);
 						limb.endFrameLocal = ComputeEndFrame(chain);
-						limb.bindRelation = TransposeMatrix(RotationPart(bindWorld[chain.mid.value])) * RotationPart(bindWorld[chain.end.value]);
+						limb.bindRelation = TransposeMatrix(GetRotationPart(bindWorld[chain.mid.value])) * GetRotationPart(bindWorld[chain.end.value]);
 						return limb;
 					}
 				}
@@ -1459,7 +1198,7 @@ namespace Rococo::Dolls::IK
 					return false;
 				}
 
-				return TryUnit(sum, OUT unitAxis);
+				return TryNormalize(sum, OUT unitAxis, TINY);
 			}
 
 			// The fingers, palm and their cross product of the end bone of the chain, as the columns of a rotation in the end bone's space. See SetLimbEndOrientation in rococo.dolls.ik.h
@@ -1481,9 +1220,9 @@ namespace Rococo::Dolls::IK
 				}
 
 				Vec3 fingers;
-				if (count == 0 || !TryUnit(sum * (1.0f / (float)count) - origin, OUT fingers))
+				if (count == 0 || !TryNormalize(sum * (1.0f / (float)count) - origin, OUT fingers, TINY))
 				{
-					if (!TryUnit(origin - BindOrigin(chain.mid), OUT fingers))
+					if (!TryNormalize(origin - BindOrigin(chain.mid), OUT fingers, TINY))
 					{
 						fingers = modelForward;
 					}
@@ -1516,7 +1255,7 @@ namespace Rococo::Dolls::IK
 				Vec3 unitMean;
 				Vec3 palm;
 				bool hasPalm = false;
-				if (TryUnit(meanAxis, OUT unitMean))
+				if (TryNormalize(meanAxis, OUT unitMean, TINY))
 				{
 					Vec3 agreed{ 0, 0, 0 };
 					for (auto& a : axes)
@@ -1525,7 +1264,7 @@ namespace Rococo::Dolls::IK
 					}
 
 					Vec3 bendAxis;
-					hasPalm = (TryUnit(agreed, OUT bendAxis) || TryUnit(meanAxis, OUT bendAxis)) && TryUnit(Cross(bendAxis, fingers), OUT palm);
+					hasPalm = (TryNormalize(agreed, OUT bendAxis, TINY) || TryNormalize(meanAxis, OUT bendAxis, TINY)) && TryNormalize(Cross(bendAxis, fingers), OUT palm, TINY);
 				}
 
 				Matrix4x4 frame;
@@ -1534,7 +1273,7 @@ namespace Rococo::Dolls::IK
 					frame = Matrix4x4::Identity();
 				}
 
-				return TransposeMatrix(RotationPart(bindWorld[end.value])) * frame;
+				return TransposeMatrix(GetRotationPart(bindWorld[end.value])) * frame;
 			}
 
 			void SetLimbEndOrientation(cstr chainBones, cr_vec3 worldFingers, cr_vec3 worldPalm, float weight) override
@@ -1563,7 +1302,7 @@ namespace Rococo::Dolls::IK
 			void SetLimbEndOffset(cstr chainBones, cr_vec3 localOffset) override
 			{
 				BoneChain2 chain = ParseChain2("IDollRig.SetLimbEndOffset", chainBones);
-				if (!isfinite(localOffset.x) || !isfinite(localOffset.y) || !isfinite(localOffset.z) || Length(localOffset) > 1.0f)
+				if (!IsFinite(localOffset) || Length(localOffset) > 1.0f)
 				{
 					Throw(0, "IDollRig.SetLimbEndOffset: the offset (%g, %g, %g) has to be finite and at most a metre long", localOffset.x, localOffset.y, localOffset.z);
 				}
@@ -1583,7 +1322,7 @@ namespace Rococo::Dolls::IK
 			{
 				BoneChain2 chain = ParseChain2("IDollRig.SetFootBallTurn", chainBones);
 				Vec3 unit;
-				if (!isfinite(worldAxis.x) || !isfinite(worldAxis.y) || !isfinite(worldAxis.z) || !TryUnit(worldAxis, OUT unit))
+				if (!IsFinite(worldAxis) || !TryNormalize(worldAxis, OUT unit, TINY))
 				{
 					Throw(0, "IDollRig.SetFootBallTurn: the axis (%g, %g, %g) has to be finite and not zero", worldAxis.x, worldAxis.y, worldAxis.z);
 				}
@@ -1658,7 +1397,7 @@ namespace Rococo::Dolls::IK
 
 					BoneIndex ball = BallOf(t.chain.end);
 					Vec3 axis;
-					if (ball && TryUnit(TransformedDirection(inverseModel, t.worldAxis), OUT axis))
+					if (ball && TryNormalize(TransformDirection(inverseModel, t.worldAxis), OUT axis, TINY))
 					{
 						RotateBone(ball, RotationAboutAxis(axis, t.radians));
 					}
@@ -1732,7 +1471,7 @@ namespace Rococo::Dolls::IK
 				BoneChain2 chain = ParseChain2("IDollRig.SetLimbTargetOnBone", chainBones);
 				BoneIndex anchor = ParseAnchor("IDollRig.SetLimbTargetOnBone", chainBones, chain, anchorBone);
 
-				if (!isfinite(anchorPoint.x) || !isfinite(anchorPoint.y) || !isfinite(anchorPoint.z) || !isfinite(worldPole.x) || !isfinite(worldPole.y) || !isfinite(worldPole.z) || !isfinite(weight))
+				if (!IsFinite(anchorPoint) || !IsFinite(worldPole) || !isfinite(weight))
 				{
 					Throw(0, "IDollRig.SetLimbTargetOnBone: the point, pole and weight have to be finite");
 				}
@@ -1786,7 +1525,7 @@ namespace Rococo::Dolls::IK
 			{
 				BoneChain2 chain = ParseChain2("IDollRig.SetLimbTargetBending", chainBones);
 
-				if (!isfinite(worldTarget.x) || !isfinite(worldTarget.y) || !isfinite(worldTarget.z) || !isfinite(weight))
+				if (!IsFinite(worldTarget) || !isfinite(weight))
 				{
 					Throw(0, "IDollRig.SetLimbTargetBending: the target and weight have to be finite");
 				}
@@ -1799,10 +1538,6 @@ namespace Rococo::Dolls::IK
 				slot.goalWeight = Clamp01(weight);
 			}
 
-			[[nodiscard]] static bool IsFinite3(cr_vec3 v)
-			{
-				return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
-			}
 
 			void SetHandContact(cstr chainBones, const HandContactTarget& target) override
 			{
@@ -1827,7 +1562,7 @@ namespace Rococo::Dolls::IK
 					Throw(0, "%s: unknown contact kind %d for '%s'", fn, (int)target.kind, chainBones);
 				}
 
-				if (!IsFinite3(target.worldPoint) || !IsFinite3(target.worldNormal) || !IsFinite3(target.worldUp) || !isfinite(target.weight))
+				if (!IsFinite(target.worldPoint) || !IsFinite(target.worldNormal) || !IsFinite(target.worldUp) || !isfinite(target.weight))
 				{
 					Throw(0, "%s: the point (%g, %g, %g), normal (%g, %g, %g), up (%g, %g, %g) and weight (%g) of '%s' have to be finite", fn, target.worldPoint.x, target.worldPoint.y, target.worldPoint.z,
 						target.worldNormal.x, target.worldNormal.y, target.worldNormal.z, target.worldUp.x, target.worldUp.y, target.worldUp.z, target.weight, chainBones);
@@ -1849,7 +1584,7 @@ namespace Rococo::Dolls::IK
 				}
 
 				Vec3 normal;
-				if (!TryUnit(target.worldNormal, OUT normal))
+				if (!TryNormalize(target.worldNormal, OUT normal, TINY))
 				{
 					Throw(0, "%s: the normal of the contact of '%s' is zero", fn, chainBones);
 				}
@@ -1919,7 +1654,7 @@ namespace Rococo::Dolls::IK
 						status.weight = limb.weight;
 						status.goalWeight = limb.goalWeight;
 						status.gap = limb.isContactSolved ? limb.contactGap : 0.0f;
-						status.effectorWorld = limb.isContactSolved ? TransformedPosition(lastModel, limb.contactEffector) : Vec3{ 0, 0, 0 };
+						status.effectorWorld = limb.isContactSolved ? TransformPosition(lastModel, limb.contactEffector) : Vec3{ 0, 0, 0 };
 						break;
 					}
 				}
@@ -1948,7 +1683,7 @@ namespace Rococo::Dolls::IK
 				}
 
 				LimbMeasure m;
-				m.rootWorld = TransformedPosition(model, PoseWorld(pose, chain.root.value).GetPosition());
+				m.rootWorld = TransformPosition(model, PoseWorld(pose, chain.root.value).GetPosition());
 				Vec3 root = bindWorld[chain.root.value].GetPosition();
 				Vec3 mid = bindWorld[chain.mid.value].GetPosition();
 				Vec3 end = bindWorld[chain.end.value].GetPosition();
@@ -1968,7 +1703,7 @@ namespace Rococo::Dolls::IK
 				{
 					Vec3 up = c.worldUp - c.worldNormal * Dot(c.worldUp, c.worldNormal);
 					Vec3 unitUp;
-					if (TryUnit(up, OUT unitUp))
+					if (TryNormalize(up, OUT unitUp, TINY))
 					{
 						return c.worldPoint + unitUp * c.palmOffset;
 					}
@@ -1982,9 +1717,9 @@ namespace Rococo::Dolls::IK
 				Vec3 n = c.worldNormal;
 				Vec3 up = c.worldUp - n * Dot(c.worldUp, n);
 				Vec3 unitUp;
-				if (!TryUnit(up, OUT unitUp))
+				if (!TryNormalize(up, OUT unitUp, TINY))
 				{
-					unitUp = AnyPerpendicular(n);
+					unitUp = GetAnyPerpendicular(n);
 				}
 
 				switch (c.kind)
@@ -2018,11 +1753,11 @@ namespace Rococo::Dolls::IK
 					}
 
 					const HandContactTarget& c = limb.contact;
-					Vec3 goal = TransformedPosition(inverseModel, ContactPalmPoint(c));
+					Vec3 goal = TransformPosition(inverseModel, ContactPalmPoint(c));
 					limb.contactGoal = goal;
 
 					// The goal itself, so the reach follow-through turns towards the contact, not towards where the arm can get to now. ClampContactGoals cuts it back after the follow-through
-					limb.worldTarget = TransformedPosition(model, goal);
+					limb.worldTarget = TransformPosition(model, goal);
 					ContactDirections(c, OUT limb.worldFingers, OUT limb.worldPalm);
 				}
 			}
@@ -2046,7 +1781,7 @@ namespace Rococo::Dolls::IK
 					float distance = Length(fromRoot);
 					limb.isContactClamped = distance > maxReach && distance > 1.0e-6f;
 					Vec3 reached = limb.isContactClamped ? root + fromRoot * (maxReach / distance) : goal;
-					limb.worldTarget = TransformedPosition(model, reached);
+					limb.worldTarget = TransformPosition(model, reached);
 				}
 			}
 
@@ -2062,7 +1797,7 @@ namespace Rococo::Dolls::IK
 
 					report.contactsActive++;
 					report.contactWeight = limb.weight > report.contactWeight ? limb.weight : report.contactWeight;
-					limb.contactEffector = EndEffector(limb, RotationPart(world[limb.chain.end.value]));
+					limb.contactEffector = EndEffector(limb, GetRotationPart(world[limb.chain.end.value]));
 					float gap = Length(limb.contactEffector - limb.contactGoal);
 					limb.contactGap = gap;
 					limb.isContactSolved = true;
@@ -2079,27 +1814,27 @@ namespace Rococo::Dolls::IK
 			{
 				Vec3 a = Position(chain.root), b = Position(chain.mid), c = Position(chain.end);
 				Vec3 along;
-				if (TryUnit(c - a, OUT along))
+				if (TryNormalize(c - a, OUT along, TINY))
 				{
 					Vec3 bend;
 					Vec3 perpendicular = (b - a) - along * Dot(b - a, along);
-					if (Length(perpendicular) > 0.01f && TryUnit(perpendicular, OUT bend))
+					if (Length(perpendicular) > 0.01f && TryNormalize(perpendicular, OUT bend, TINY))
 					{
 						return b + bend * 0.5f;
 					}
 
 					Vec3 ba = bindWorld[chain.root.value].GetPosition(), bb = bindWorld[chain.mid.value].GetPosition(), bc = bindWorld[chain.end.value].GetPosition();
 					Vec3 bindAlong;
-					if (TryUnit(bc - ba, OUT bindAlong))
+					if (TryNormalize(bc - ba, OUT bindAlong, TINY))
 					{
 						Vec3 bindPerpendicular = (bb - ba) - bindAlong * Dot(bb - ba, bindAlong);
 						if (Length(bindPerpendicular) > 0.005f)
 						{
 							// From the bind pose into the root bone's space, and out by where the root is now
-							Vec3 local = TransformedDirection(TransposeMatrix(RotationPart(bindWorld[chain.root.value])), bindPerpendicular);
-							Vec3 now = TransformedDirection(world[chain.root.value], local);
+							Vec3 local = TransformDirection(TransposeMatrix(GetRotationPart(bindWorld[chain.root.value])), bindPerpendicular);
+							Vec3 now = TransformDirection(world[chain.root.value], local);
 							Vec3 sideNow = now - along * Dot(now, along);
-							if (TryUnit(sideNow, OUT bend))
+							if (TryNormalize(sideNow, OUT bend, TINY))
 							{
 								return b + bend * 0.5f;
 							}
@@ -2187,7 +1922,7 @@ namespace Rococo::Dolls::IK
 				for (int k = 0; k < 2; k++)
 				{
 					ankles[k] = Position(legs[k].end);
-					footRotation[k] = RotationPart(world[legs[k].end.value]);
+					footRotation[k] = GetRotationPart(world[legs[k].end.value]);
 				}
 
 				TranslateBone(pelvis, MODEL_UP * -drop);
@@ -2199,7 +1934,7 @@ namespace Rococo::Dolls::IK
 					bool inReach = SolveChain(leg, ankles[k], pole);
 					if (!inReach) report.limbsOutOfReach++;
 
-					Matrix4x4 now = RotationPart(world[leg.end.value]);
+					Matrix4x4 now = GetRotationPart(world[leg.end.value]);
 					RotateBone(leg.end, footRotation[k] * TransposeMatrix(now));
 				}
 
@@ -2228,14 +1963,14 @@ namespace Rococo::Dolls::IK
 
 					if (limb.targetAnchor)
 					{
-						limb.worldTarget = TransformedPosition(model, TransformedPosition(world[limb.targetAnchor.value], limb.anchorTarget));
+						limb.worldTarget = TransformPosition(model, TransformPosition(world[limb.targetAnchor.value], limb.anchorTarget));
 					}
 
 					if (limb.endAnchor)
 					{
 						const Matrix4x4& a = world[limb.endAnchor.value];
-						limb.worldFingers = TransformedDirection(model, TransformedDirection(a, limb.anchorFingers));
-						limb.worldPalm = TransformedDirection(model, TransformedDirection(a, limb.anchorPalm));
+						limb.worldFingers = TransformDirection(model, TransformDirection(a, limb.anchorFingers));
+						limb.worldPalm = TransformDirection(model, TransformDirection(a, limb.anchorPalm));
 					}
 				}
 			}
@@ -2319,7 +2054,7 @@ namespace Rococo::Dolls::IK
 				}
 
 				Vec3 mean;
-				if (!TryUnit(sum, OUT mean))
+				if (!TryNormalize(sum, OUT mean, TINY))
 				{
 					Throw(0, "%s: every finger of '%s' is straight at the bind pose, so the way they bend is not known", functionName, fingerChains);
 				}
@@ -2333,7 +2068,7 @@ namespace Rococo::Dolls::IK
 						// The mean axis, made perpendicular to the finger
 						Vec3 along;
 						BoneIndex next = f.jointCount > 1 ? f.joints[1] : MainChild(f.joints[0]);
-						bool isPerpendicular = next && TryUnit(BindOrigin(next) - BindOrigin(f.joints[0]), OUT along) && TryUnit(mean - along * Dot(mean, along), OUT axis);
+						bool isPerpendicular = next && TryNormalize(BindOrigin(next) - BindOrigin(f.joints[0]), OUT along, TINY) && TryNormalize(mean - along * Dot(mean, along), OUT axis, TINY);
 						if (!isPerpendicular)
 						{
 							axis = mean;
@@ -2342,8 +2077,8 @@ namespace Rococo::Dolls::IK
 
 					for (int32 j = 0; j < f.jointCount; j++)
 					{
-						Vec3 local = TransformedDirection(TransposeMatrix(RotationPart(bindWorld[f.joints[j].value])), axis);
-						if (!TryUnit(local, OUT f.axisLocal[j]))
+						Vec3 local = TransformDirection(TransposeMatrix(GetRotationPart(bindWorld[f.joints[j].value])), axis);
+						if (!TryNormalize(local, OUT f.axisLocal[j], TINY))
 						{
 							f.axisLocal[j] = Vec3{ 1, 0, 0 };
 						}
@@ -2613,7 +2348,7 @@ namespace Rococo::Dolls::IK
 			void SetModelForward(cr_vec3 forward) override
 			{
 				Vec3 f;
-				if (!TryUnit(Horizontal(forward), OUT f))
+				if (!TryNormalize(Horizontal(forward), OUT f, TINY))
 				{
 					Throw(0, "IDollRig.SetModelForward: (%g, %g, %g) has no horizontal direction", forward.x, forward.y, forward.z);
 				}
@@ -2726,9 +2461,8 @@ namespace Rococo::Dolls::IK
 
 			[[nodiscard]] Vec3 Forward(BoneIndex bone) const
 			{
-				Vec3 f = TransformedDirection(world[bone.value], localForward[bone.value]);
-				Vec3 unit;
-				return TryUnit(f, OUT unit) ? unit : modelForward;
+				Vec3 f = TransformDirection(world[bone.value], localForward[bone.value]);
+				return NormalizeOr(f, modelForward, TINY);
 			}
 
 			// Solves a two bone chain for a model space target and pole, returns true if in reach
@@ -2755,10 +2489,10 @@ namespace Rococo::Dolls::IK
 				Vec3 a = Position(chain.root), b = Position(chain.mid), c = Position(chain.end);
 				Vec3 along;
 				Vec3 bend;
-				if (TryUnit(c - a, OUT along))
+				if (TryNormalize(c - a, OUT along, TINY))
 				{
 					Vec3 perpendicular = (b - a) - along * Dot(b - a, along);
-					if (Length(perpendicular) > 0.01f && TryUnit(perpendicular, OUT bend))
+					if (Length(perpendicular) > 0.01f && TryNormalize(perpendicular, OUT bend, TINY))
 					{
 						return b + bend * 0.5f;
 					}
@@ -2777,7 +2511,7 @@ namespace Rococo::Dolls::IK
 
 				const FootSettings& fs = footSettings;
 				Vec3 modelUp;
-				if (!TryUnit(TransformedDirection(inverseModel, Vec3{ 0, 0, 1 }), OUT modelUp))
+				if (!TryNormalize(TransformDirection(inverseModel, Vec3{ 0, 0, 1 }), OUT modelUp, TINY))
 				{
 					modelUp = MODEL_UP;
 				}
@@ -2790,11 +2524,11 @@ namespace Rococo::Dolls::IK
 				for (int k = 0; k < 2; k++)
 				{
 					ankles[k] = Position(legs[k].end);
-					Vec3 worldAnkle = TransformedPosition(model, ankles[k]);
+					Vec3 worldAnkle = TransformPosition(model, ankles[k]);
 
 					// The sole plane of the animation is the model's z = 0, so a foot on it rests on the floor under it
 					Vec3 soleModel{ ankles[k].x, ankles[k].y, 0 };
-					Vec3 worldSole = TransformedPosition(model, soleModel);
+					Vec3 worldSole = TransformPosition(model, soleModel);
 
 					UNUSED(worldAnkle);
 					FloorHit sample;
@@ -2802,8 +2536,7 @@ namespace Rococo::Dolls::IK
 					{
 						lift[k] = ClampRange(sample.height - worldSole.z, -fabsf(fs.maxStepDown), fabsf(fs.maxStepUp));
 						hasFloor[k] = true;
-						Vec3 n;
-						normals[k] = TryUnit(TransformedDirection(inverseModel, sample.normal), OUT n) ? n : modelUp;
+						normals[k] = NormalizeOr(TransformDirection(inverseModel, sample.normal), modelUp, TINY);
 					}
 					else
 					{
@@ -2812,13 +2545,12 @@ namespace Rococo::Dolls::IK
 					}
 				}
 
-				float f = hasFootHistory ? EaseFraction(fs.rate, dt) : 1.0f;
+				float f = hasFootHistory ? GetEaseFraction(fs.rate, dt) : 1.0f;
 				for (int k = 0; k < 2; k++)
 				{
 					smoothedLift[k] = Lerp(smoothedLift[k], lift[k], f);
 					Vec3 blended = Lerp(smoothedNormal[k], normals[k], f);
-					Vec3 unit;
-					smoothedNormal[k] = TryUnit(blended, OUT unit) ? unit : modelUp;
+					smoothedNormal[k] = NormalizeOr(blended, modelUp, TINY);
 				}
 				hasFootHistory = true;
 
@@ -2841,10 +2573,10 @@ namespace Rococo::Dolls::IK
 						}
 
 						const Matrix4x4& ankleWorld = world[legs[k].end.value];
-						float lowest = TransformedPosition(ankleWorld, soleHeel[k]).z;
+						float lowest = TransformPosition(ankleWorld, soleHeel[k]).z;
 						if (hasSoleBall[k])
 						{
-							float ballZ = TransformedPosition(ankleWorld, soleBall[k]).z;
+							float ballZ = TransformPosition(ankleWorld, soleBall[k]).z;
 							lowest = ballZ < lowest ? ballZ : lowest;
 						}
 						push[k] = lowest < 0 ? -lowest : 0.0f;
@@ -2857,7 +2589,7 @@ namespace Rococo::Dolls::IK
 				Matrix4x4 footRotation[2];
 				for (int k = 0; k < 2; k++)
 				{
-					footRotation[k] = RotationPart(world[legs[k].end.value]);
+					footRotation[k] = GetRotationPart(world[legs[k].end.value]);
 				}
 
 				TranslateBone(pelvis, modelUp * pelvisOffset);
@@ -2888,7 +2620,7 @@ namespace Rococo::Dolls::IK
 					report.footPlanted[k] = hasFloor[k] && inReach && !isStretched && footWeight >= 1.0f && fabsf(smoothedLift[k] - lift[k]) < 1.0e-3f;
 
 					// The foot keeps its animated orientation, then tilts to lie on the floor
-					Matrix4x4 now = RotationPart(world[leg.end.value]);
+					Matrix4x4 now = GetRotationPart(world[leg.end.value]);
 					RotateBone(leg.end, footRotation[k] * TransposeMatrix(now));
 
 					Vec3 axis = Cross(modelUp, smoothedNormal[k]);
@@ -2926,7 +2658,7 @@ namespace Rococo::Dolls::IK
 			{
 				Vec3 a = from - pivot, b = target - pivot;
 				Vec3 unitA, unitB;
-				if (!TryUnit(a, OUT unitA) || !TryUnit(b, OUT unitB))
+				if (!TryNormalize(a, OUT unitA, TINY) || !TryNormalize(b, OUT unitB, TINY))
 				{
 					return false;
 				}
@@ -2959,12 +2691,12 @@ namespace Rococo::Dolls::IK
 						Vec3 root = Position(r.chain.root);
 						Vec3 mid = Position(r.chain.mid);
 						float length = Length(mid - root) + Length(Position(r.chain.end) - mid) + Length(limb->endOffset);
-						Vec3 target = TransformedPosition(inverseModel, limb->worldTarget);
+						Vec3 target = TransformPosition(inverseModel, limb->worldTarget);
 						if (length > 1.0e-4f)
 						{
 							// The target's own distance, not that of the effector gliding to it, so a limb animated straight, such as an arm hanging, does not count as reaching, and the demand falls with the weight as the limb eases out
 							float f = Clamp01((Length(target - root) / length - start) / (1.0f - start));
-							demand = f * f * (3.0f - 2.0f * f) * limb->weight;
+							demand = SmoothStep01(f) * limb->weight;
 						}
 						r.target = target;
 						r.hasTarget = true;
@@ -3069,13 +2801,13 @@ namespace Rococo::Dolls::IK
 			// The model space point of the end that goes on the target: the end bone's origin plus its offset turned by the rotation
 			[[nodiscard]] Vec3 EndEffector(const Limb& limb, cr_m4x4 endRotation) const
 			{
-				return Position(limb.chain.end) + TransformedDirection(endRotation, limb.endOffset);
+				return Position(limb.chain.end) + TransformDirection(endRotation, limb.endOffset);
 			}
 
 			// The share of the way to its goal a limb goes for an eased weight: the weight, or its smoothstep for a hand contact
 			[[nodiscard]] static float BlendOf(const Limb& limb, float weight)
 			{
-				return limb.HasContact() ? weight * weight * (3.0f - 2.0f * weight) : weight;
+				return limb.HasContact() ? SmoothStep01(weight) : weight;
 			}
 
 			// Puts the end effector of the limb (the end bone's origin plus its offset) on the target, then turns the end to its orientation, if it has one.
@@ -3084,20 +2816,20 @@ namespace Rococo::Dolls::IK
 			void SolveLimbPosition(const Limb& limb, cr_m4x4 inverseModel)
 			{
 				BoneIndex end = limb.chain.end;
-				Vec3 target = TransformedPosition(inverseModel, limb.worldTarget);
-				Vec3 pole = limb.isBending ? BendingPole(limb.chain) : TransformedPosition(inverseModel, limb.worldPole);
+				Vec3 target = TransformPosition(inverseModel, limb.worldTarget);
+				Vec3 pole = limb.isBending ? BendingPole(limb.chain) : TransformPosition(inverseModel, limb.worldPole);
 				bool hasOffset = Length(limb.endOffset) > 1.0e-6f;
 
 				// The weight blends the effector from where the animation put it to the target. A hand contact blends on a smoothstep of it, so the hand sets off and arrives gently
-				Vec3 blendedTarget = Lerp(EndEffector(limb, RotationPart(world[end.value])), target, BlendOf(limb, limb.weight));
+				Vec3 blendedTarget = Lerp(EndEffector(limb, GetRotationPart(world[end.value])), target, BlendOf(limb, limb.weight));
 
 				bool inReach = true;
 				int32 passes = (hasOffset && limb.endWeight <= 0) ? 8 : 1;
 				for (int32 i = 0; i < passes; i++)
 				{
-					Matrix4x4 rotation = RotationPart(world[end.value]);
-					inReach = SolveChain(limb.chain, blendedTarget - TransformedDirection(rotation, limb.endOffset), pole);
-					if (Length(EndEffector(limb, RotationPart(world[end.value])) - blendedTarget) < 1.0e-4f)
+					Matrix4x4 rotation = GetRotationPart(world[end.value]);
+					inReach = SolveChain(limb.chain, blendedTarget - TransformDirection(rotation, limb.endOffset), pole);
+					if (Length(EndEffector(limb, GetRotationPart(world[end.value])) - blendedTarget) < 1.0e-4f)
 					{
 						break; // within a tenth of a millimetre
 					}
@@ -3109,9 +2841,9 @@ namespace Rococo::Dolls::IK
 
 					if (hasOffset)
 					{
-						Matrix4x4 solved = RotationPart(world[end.value]);
-						inReach = SolveChain(limb.chain, blendedTarget - TransformedDirection(solved, limb.endOffset), pole);
-						RotateBone(end, solved * TransposeMatrix(RotationPart(world[end.value])));
+						Matrix4x4 solved = GetRotationPart(world[end.value]);
+						inReach = SolveChain(limb.chain, blendedTarget - TransformDirection(solved, limb.endOffset), pole);
+						RotateBone(end, solved * TransposeMatrix(GetRotationPart(world[end.value])));
 					}
 				}
 
@@ -3124,23 +2856,23 @@ namespace Rococo::Dolls::IK
 			// So the hand turns the least it can to point at the contact, however the arm comes to it, with no twist of the forearm that the pose did not already have
 			void PokeDirections(const Limb& limb, OUT Vec3& fingers, OUT Vec3& palm) const
 			{
-				Matrix4x4 carried = RotationPart(world[limb.chain.end.value]);
-				Vec3 nowFingers = TransformedDirection(carried, Vec3{ limb.endFrameLocal.row0.x, limb.endFrameLocal.row1.x, limb.endFrameLocal.row2.x });
-				Vec3 nowPalm = TransformedDirection(carried, Vec3{ limb.endFrameLocal.row0.y, limb.endFrameLocal.row1.y, limb.endFrameLocal.row2.y });
+				Matrix4x4 carried = GetRotationPart(world[limb.chain.end.value]);
+				Vec3 nowFingers = TransformDirection(carried, Vec3{ limb.endFrameLocal.row0.x, limb.endFrameLocal.row1.x, limb.endFrameLocal.row2.x });
+				Vec3 nowPalm = TransformDirection(carried, Vec3{ limb.endFrameLocal.row0.y, limb.endFrameLocal.row1.y, limb.endFrameLocal.row2.y });
 				fingers = nowFingers;
 				palm = nowPalm;
 
 				Vec3 along;
-				if (!TryUnit(limb.contactGoal - Position(limb.chain.mid), OUT along))
+				if (!TryNormalize(limb.contactGoal - Position(limb.chain.mid), OUT along, TINY))
 				{
 					return;
 				}
 
 				Vec3 square = nowPalm - along * Dot(nowPalm, along);
 				Vec3 unitSquare;
-				if (!TryUnit(square, OUT unitSquare))
+				if (!TryNormalize(square, OUT unitSquare, TINY))
 				{
-					unitSquare = AnyPerpendicular(along); // the palm faces along the way the fingers have to point: there is no roll to keep
+					unitSquare = GetAnyPerpendicular(along); // the palm faces along the way the fingers have to point: there is no roll to keep
 				}
 
 				fingers = along;
@@ -3149,8 +2881,8 @@ namespace Rococo::Dolls::IK
 
 			void SolveEndOrientation(const Limb& limb, cr_m4x4 inverseModel)
 			{
-				Vec3 goalFingers = TransformedDirection(inverseModel, limb.worldFingers);
-				Vec3 goalPalm = TransformedDirection(inverseModel, limb.worldPalm);
+				Vec3 goalFingers = TransformDirection(inverseModel, limb.worldFingers);
+				Vec3 goalPalm = TransformDirection(inverseModel, limb.worldPalm);
 				if (limb.HasContact() && limb.contact.kind == EHandContactKind::Poke)
 				{
 					PokeDirections(limb, OUT goalFingers, OUT goalPalm);
@@ -3172,9 +2904,9 @@ namespace Rococo::Dolls::IK
 
 				// The roll about the middle bone, relative to the neutral wrist, twists the middle bone. Its end stays where it is, as it is on the axis
 				Vec3 axis;
-				if (TryUnit(Position(end) - Position(mid), OUT axis))
+				if (TryNormalize(Position(end) - Position(mid), OUT axis, TINY))
 				{
-					Matrix4x4 neutral = RotationPart(world[mid.value]) * limb.bindRelation;
+					Matrix4x4 neutral = GetRotationPart(world[mid.value]) * limb.bindRelation;
 					float twist = TwistAbout(desired * TransposeMatrix(neutral), axis);
 					float maxTwist = Radians(Degrees{ fabsf(hs.maxForearmTwist) });
 					if (fabsf(twist) > maxTwist + 1.0e-4f)
@@ -3189,7 +2921,7 @@ namespace Rococo::Dolls::IK
 				}
 
 				// What is left is clamped to the wrist cone about the neutral wrist
-				Matrix4x4 neutral = RotationPart(world[mid.value]) * limb.bindRelation;
+				Matrix4x4 neutral = GetRotationPart(world[mid.value]) * limb.bindRelation;
 				Matrix4x4 deviation = desired * TransposeMatrix(neutral);
 				Vec3 swingAxis;
 				float swing = RotationAngle(deviation, OUT swingAxis);
@@ -3203,7 +2935,7 @@ namespace Rococo::Dolls::IK
 				// The end turns from where it is by the weight of the way to the goal
 				Matrix4x4 goal = deviation * neutral;
 				Vec3 turnAxis;
-				float turn = RotationAngle(goal * TransposeMatrix(RotationPart(world[end.value])), OUT turnAxis);
+				float turn = RotationAngle(goal * TransposeMatrix(GetRotationPart(world[end.value])), OUT turnAxis);
 				if (turn * w > 1.0e-6f)
 				{
 					RotateBone(end, RotationAboutAxis(turnAxis, turn * w));
@@ -3231,7 +2963,7 @@ namespace Rococo::Dolls::IK
 							float angle = Radians(Degrees{ handSettings.maxCurl[j] }) * g.curl * g.weight;
 							if (angle != 0)
 							{
-								RotateBone(f.joints[j], RotationAboutAxis(TransformedDirection(world[f.joints[j].value], f.axisLocal[j]), angle));
+								RotateBone(f.joints[j], RotationAboutAxis(TransformDirection(world[f.joints[j].value], f.axisLocal[j]), angle));
 							}
 						}
 						report.fingersCurled++;
@@ -3244,13 +2976,13 @@ namespace Rococo::Dolls::IK
 			{
 				Vec3 f = Forward(reference);
 				YawPitch now = GetYawPitch(f, modelForward);
-				float yaw = Radians(Degrees{ WrapDegrees(goal.yaw - now.yaw) * fraction });
+				float yaw = Radians(Degrees{ WrapToHalfTurn(Degrees{ goal.yaw - now.yaw }).degrees * fraction });
 				float pitch = Radians(Degrees{ (goal.pitch - now.pitch) * fraction });
 
 				// Pitch about the horizontal right of the reference forward (positive is up), then yaw about up (positive is left), so neither disturbs the other
 				Vec3 right = Cross(Horizontal(f), MODEL_UP);
 				Vec3 unitRight;
-				if (!TryUnit(right, OUT unitRight))
+				if (!TryNormalize(right, OUT unitRight, TINY))
 				{
 					unitRight = Cross(modelForward, MODEL_UP);
 				}
@@ -3460,7 +3192,7 @@ namespace Rococo::Dolls::IK
 						continue;
 					}
 
-					Vec3 offset = TransformedDirection(inverseModel, ls.x);
+					Vec3 offset = TransformDirection(inverseModel, ls.x);
 					float length = Length(offset);
 					if (length < 1.0e-6f)
 					{
@@ -3468,10 +3200,10 @@ namespace Rococo::Dolls::IK
 					}
 
 					BoneIndex end = ls.chain.end;
-					Matrix4x4 endRotation = RotationPart(world[end.value]);
+					Matrix4x4 endRotation = GetRotationPart(world[end.value]);
 					bool inReach = SolveChain(ls.chain, Position(end) + offset, DefaultPole(ls.chain));
 					UNUSED(inReach); // a spring pushing a straight limb further is only as far as it reaches
-					RotateBone(end, endRotation * TransposeMatrix(RotationPart(world[end.value])));
+					RotateBone(end, endRotation * TransposeMatrix(GetRotationPart(world[end.value])));
 					report.springLimbOffset = length > report.springLimbOffset ? length : report.springLimbOffset;
 				}
 			}
@@ -3523,13 +3255,13 @@ namespace Rococo::Dolls::IK
 				}
 
 				const LookAtSettings& ls = lookSettings;
-				Vec3 target = TransformedPosition(inverseModel, lookTarget);
+				Vec3 target = TransformPosition(inverseModel, lookTarget);
 
 				if (!lookChain.empty())
 				{
 					BoneIndex head = lookChain.back();
 					Vec3 toTarget;
-					if (TryUnit(target - Position(head), OUT toTarget))
+					if (TryNormalize(target - Position(head), OUT toTarget, TINY))
 					{
 						YawPitch goal = ClampYawPitch(GetYawPitch(toTarget, modelForward), ls.yawLimit, ls.pitchUpLimit, ls.pitchDownLimit);
 						if (!hasLookSmoothed)
@@ -3539,14 +3271,14 @@ namespace Rococo::Dolls::IK
 						}
 						else
 						{
-							float f = EaseFraction(ls.turnRate, dt);
-							lookSmoothed.yaw += WrapDegrees(goal.yaw - lookSmoothed.yaw) * f;
+							float f = GetEaseFraction(ls.turnRate, dt);
+							lookSmoothed.yaw += WrapToHalfTurn(Degrees{ goal.yaw - lookSmoothed.yaw }).degrees * f;
 							lookSmoothed.pitch += (goal.pitch - lookSmoothed.pitch) * f;
 						}
 
 						// The weight blends the animated head direction with the goal
 						YawPitch animated = GetYawPitch(Forward(head), modelForward);
-						YawPitch blended{ animated.yaw + WrapDegrees(lookSmoothed.yaw - animated.yaw) * lookWeight, animated.pitch + (lookSmoothed.pitch - animated.pitch) * lookWeight };
+						YawPitch blended{ animated.yaw + WrapToHalfTurn(Degrees{ lookSmoothed.yaw - animated.yaw }).degrees * lookWeight, animated.pitch + (lookSmoothed.pitch - animated.pitch) * lookWeight };
 
 						// More of the turn goes to the bones nearer the head: shares 1, 2, 3 ... of the total. The last bone takes what is left, so the head reaches the goal
 						float remaining = 0;
@@ -3579,7 +3311,7 @@ namespace Rococo::Dolls::IK
 				{
 					eyeRate = eyeSettings.trackRate > ls.turnRate ? eyeSettings.trackRate : ls.turnRate;
 				}
-				float eyeFraction = (hasEyeSmoothed && eyeRate > 0) ? EaseFraction(eyeRate, dt) : 1.0f;
+				float eyeFraction = (hasEyeSmoothed && eyeRate > 0) ? GetEaseFraction(eyeRate, dt) : 1.0f;
 
 				for (size_t k = 0; k < eyes.size(); k++)
 				{
@@ -3588,14 +3320,14 @@ namespace Rococo::Dolls::IK
 					BoneIndex reference = parent >= 0 ? BoneIndex(parent) : eye;
 
 					Vec3 toTarget;
-					if (!TryUnit(target - Position(eye), OUT toTarget))
+					if (!TryNormalize(target - Position(eye), OUT toTarget, TINY))
 					{
 						continue;
 					}
 
 					YawPitch want = GetYawPitch(toTarget, modelForward);
 					YawPitch base = GetYawPitch(Forward(reference), modelForward);
-					YawPitch relative{ WrapDegrees(want.yaw - base.yaw) + saccadeOffset.yaw, want.pitch - base.pitch + saccadeOffset.pitch };
+					YawPitch relative{ WrapToHalfTurn(Degrees{ want.yaw - base.yaw }).degrees + saccadeOffset.yaw, want.pitch - base.pitch + saccadeOffset.pitch };
 					relative = ClampYawPitch(relative, ls.eyeYawLimit, ls.eyePitchLimit, ls.eyePitchLimit);
 					YawPitch goal{ base.yaw + relative.yaw, base.pitch + relative.pitch };
 
@@ -3606,24 +3338,24 @@ namespace Rococo::Dolls::IK
 					}
 					else
 					{
-						smoothed.yaw += WrapDegrees(goal.yaw - smoothed.yaw) * eyeFraction;
+						smoothed.yaw += WrapToHalfTurn(Degrees{ goal.yaw - smoothed.yaw }).degrees * eyeFraction;
 						smoothed.pitch += (goal.pitch - smoothed.pitch) * eyeFraction;
 					}
 
 					// Within the limits of the head as it is now
-					YawPitch held{ WrapDegrees(smoothed.yaw - base.yaw), smoothed.pitch - base.pitch };
+					YawPitch held{ WrapToHalfTurn(Degrees{ smoothed.yaw - base.yaw }).degrees, smoothed.pitch - base.pitch };
 					held = ClampYawPitch(held, ls.eyeYawLimit, ls.eyePitchLimit, ls.eyePitchLimit);
 					smoothed = YawPitch{ base.yaw + held.yaw, base.pitch + held.pitch };
 
 					YawPitch animated = GetYawPitch(Forward(eye), modelForward);
-					YawPitch blended{ animated.yaw + WrapDegrees(smoothed.yaw - animated.yaw) * lookWeight, animated.pitch + (smoothed.pitch - animated.pitch) * lookWeight };
+					YawPitch blended{ animated.yaw + WrapToHalfTurn(Degrees{ smoothed.yaw - animated.yaw }).degrees * lookWeight, animated.pitch + (smoothed.pitch - animated.pitch) * lookWeight };
 					TurnTowards(eye, eye, blended, 1.0f);
 
 					if (k == 0)
 					{
 						YawPitch solved = GetYawPitch(Forward(eye), modelForward);
 						YawPitch head = GetYawPitch(Forward(reference), modelForward);
-						report.eyeYaw = Degrees{ WrapDegrees(solved.yaw - head.yaw) };
+						report.eyeYaw = Degrees{ WrapToHalfTurn(Degrees{ solved.yaw - head.yaw }).degrees };
 						report.eyePitch = Degrees{ solved.pitch - head.pitch };
 						report.eyeDirection = Forward(eye);
 					}
