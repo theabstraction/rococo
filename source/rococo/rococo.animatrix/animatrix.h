@@ -850,7 +850,7 @@ namespace Rococo::Animatrix
 	};
 
 	// Pushes the weapon out of the floor (z = floorZ) and the capsules, keeping clearance: each iteration takes the deepest penetration and turns the weapon about its hold, so the hands keep their grips,
-	// to lift that point out, or, for a point near the hold or after half the iterations, moves it bodily. The rod is tested against the capsules only beyond handClearance past its top grip, and no part against forearms;
+	// to lift that point out, or, for a point near the hold or after half the iterations, moves it bodily. The rod is tested against the capsules only beyond handClearance past its top grip, and from the butt to there against the trunk (pelvis, torso, head) only, and no part against forearms;
 	// the crosspiece and pommel are not tested against the arms. Reaching the pose matters less than not penetrating: the frame is changed in place
 	WeaponSolveResult ResolveWeaponCollisions(const WeaponSettings& weapon, Matrix4x4& frame, const BodyCapsule* capsules, int32 capsuleCount, float floorZ, const WeaponArenaSettings& arena, WeaponContact* contacts, int32 contactCapacity);
 

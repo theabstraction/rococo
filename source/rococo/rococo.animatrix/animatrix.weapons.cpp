@@ -428,19 +428,42 @@ namespace Rococo::Animatrix
 				TestFloor(s.a, s.radius, floorZ, clearance, worst);
 				TestFloor(s.b, s.radius, floorZ, clearance, worst);
 
-				Vec3 a = s.a;
 				if (s.part == EWeaponPart::Rod)
 				{
-					if (bladeStart >= s.alongB) continue;
-					a = WeaponPointAt(weapon, frame, max(s.alongA, bladeStart));
+					// Beyond the top grip, past handClearance, the rod is kept out of every capsule but the forearms
+					float split = clamp(bladeStart, s.alongA, s.alongB);
+					if (split < s.alongB)
+					{
+						Vec3 bladeA = WeaponPointAt(weapon, frame, split);
+						for (int32 j = 0; j < capsuleCount; j++)
+						{
+							auto& c = capsules[j];
+							if (c.part == EBodyPart::Forearm) continue;
+							TestCapsule(bladeA, s.b, s.radius, c, j, clearance, worst);
+						}
+					}
+
+					// From the butt to there, the shaft and both grips may pass close to the arms that hold it, but not through her trunk:
+					// the pelvis, torso, chest and head. Skipping this part let the rear of the staff and its rear grip sink into her chest (Contacts 0)
+					if (split > s.alongA)
+					{
+						Vec3 gripB = WeaponPointAt(weapon, frame, split);
+						for (int32 j = 0; j < capsuleCount; j++)
+						{
+							auto& c = capsules[j];
+							if (!IsTrunk(c.part)) continue;
+							TestCapsule(s.a, gripB, s.radius, c, j, clearance, worst);
+						}
+					}
+					continue;
 				}
 
 				for (int32 j = 0; j < capsuleCount; j++)
 				{
 					auto& c = capsules[j];
 					if (c.part == EBodyPart::Forearm) continue;
-					if (s.part != EWeaponPart::Rod && c.part == EBodyPart::UpperArm) continue;
-					TestCapsule(a, s.b, s.radius, c, j, clearance, worst);
+					if (c.part == EBodyPart::UpperArm) continue;
+					TestCapsule(s.a, s.b, s.radius, c, j, clearance, worst);
 				}
 			}
 

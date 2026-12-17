@@ -2111,7 +2111,9 @@ namespace
 			}
 
 			Matrix4x4 projected = FrameOfArmBody();
-			ResolveWeaponCollisions(weapon, projected, capsules, capsuleCount, 0.0f, Weapons().arena, nullptr, 0);
+			// The contacts the physics pose makes, which the lag of the arms can cause after the intention was solved clear: shown when the intention made none
+			WeaponContact physicsContacts[MAX_CONTACTS];
+			WeaponSolveResult physicsSolve = ResolveWeaponCollisions(weapon, projected, capsules, capsuleCount, 0.0f, Weapons().arena, physicsContacts, MAX_CONTACTS);
 			KeepWeaponGripsInFront(weapon, projected, capsules, capsuleCount, Weapons().arena.clearance);
 			BringGripsWithinReach(weapon, projected, pose, model);
 
@@ -2120,6 +2122,12 @@ namespace
 			Quat projectedTurn;
 			Matrix4x4::GetRotationQuat(projected, projectedTurn);
 			ApplyPositionCorrection(armBody, projectedCentre, projectedTurn);
+
+			if (solve.contactCount == 0 && physicsSolve.contactCount > 0)
+			{
+				solve = physicsSolve;
+				for (int32 i = 0; i < physicsSolve.contactCount && i < MAX_CONTACTS; i++) contacts[i] = physicsContacts[i];
+			}
 
 			simulatedFrame = projected;
 			lastIntention = intention;
