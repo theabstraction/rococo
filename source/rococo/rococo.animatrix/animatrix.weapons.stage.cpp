@@ -1556,7 +1556,8 @@ namespace
 				problem.minRadians = 0;
 				problem.maxRadians = Radians(limits[j < 3 ? j : 2]).radians;
 				auto solution = Maths::Kinematics::SolveHingeTouchingCylinder(problem);
-				if (solution.radians > 0)
+				// A thumb that cannot reach the grip within its limit stays as it is: closing it to the limit bent it back on itself, as when the hand is off the grip
+				if (solution.radians > 0 && (!isThumb || solution.touches))
 				{
 					TurnBone(pose, bone, world, axis, solution.radians);
 				}
@@ -1564,7 +1565,7 @@ namespace
 		}
 
 		// Swings the base of the thumb across the palm, so that the thumb runs round the grip rather than along it, by no more than the opposition limit
-		void OpposeThumb(Skinning::ISkeletonPose& pose, const FingerChain& c, Degrees maxTurn, cr_vec3 gripAxis)
+		void OpposeThumb(Skinning::ISkeletonPose& pose, const FingerChain& c, Degrees maxTurn, cr_vec3 gripPoint, cr_vec3 gripAxis)
 		{
 			int32 root = c.bones[0];
 			Matrix4x4 world = pose.GetBoneWorld(root);
@@ -1580,6 +1581,14 @@ namespace
 			Vec3 axis{ 0, 0, 0 };
 			if (!TryNormalize(Cross(u, round), axis)) return;
 			float angle = min(acosf(clamp(Dot(u, round), -1.0f, 1.0f)), Radians(maxTurn).radians);
+
+			// The swing turns the thumb about its base on a sphere, so it can carry the thumb away from the grip, where it lay along the shaft:
+			// a staff grip keeps the thumb along the shaft. Only swing it if the tip ends no further from the grip's axis than it is now
+			Vec3 swung = Maths::Kinematics::RotatePointAboutAxis(tip, o, axis, angle);
+			float before = Maths::Kinematics::GetDistanceFromPointToSegment(tip, gripPoint - gripAxis * 10.0f, gripPoint + gripAxis * 10.0f);
+			float after = Maths::Kinematics::GetDistanceFromPointToSegment(swung, gripPoint - gripAxis * 10.0f, gripPoint + gripAxis * 10.0f);
+			if (after > before + 0.001f) return;
+
 			TurnBone(pose, root, world, axis, angle);
 		}
 
@@ -1614,7 +1623,7 @@ namespace
 
 				if (hr.hasThumb)
 				{
-					OpposeThumb(pose, hr.thumb, h.thumbOpposition, gripAxis);
+					OpposeThumb(pose, hr.thumb, h.thumbOpposition, gripPoint, gripAxis);
 					CloseChain(pose, hr.thumb, h.thumbFlex, h.fingerRadius, gripPoint, gripAxis, gripRadius, true);
 				}
 			}
@@ -2282,7 +2291,8 @@ namespace
 				if (grip)
 				{
 					HandGrip g = GripOf(*weapon, *grip, shoulder);
-					g.target = PushOutOfTrunk(g.target, weapon->radius);
+					// The hand goes to its grip on the shaft. Pushing the target out of her trunk instead took the hand off the shaft
+					// (the rear grip of the staff sunk in her chest sent the right hand up to her chin), so the grip itself is the target
 					float across = i == 0 ? -g.target.y : g.target.y;
 					Vec3 elbowPole = GripElbowPole(shoulder, g.target, forward, sideAxis, across);
 					rig->SetLimbTarget(arm, g.target, elbowPole, 1.0f);
