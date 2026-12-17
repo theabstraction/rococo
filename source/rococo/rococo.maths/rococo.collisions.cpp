@@ -994,6 +994,8 @@ namespace
 	};
 
 	constexpr int32 GRID_BIAS = 1 << 20;
+	constexpr float SDF_UNPOPULATED = 1.0e6f;
+	constexpr int32 MAX_SDF_VOXELS = 1000000;
 
 	uint64 CellKey(int32 ix, int32 iy, int32 iz)
 	{
@@ -1041,6 +1043,24 @@ namespace
 		float margin = 0.01f;
 		int32 lastContacts = 0;
 
+		// Narrow-band 3D signed distance field over the kept triangles' bounds, built once in SetMesh.
+		// Populated voxels within sdfBand of the surface hold the exact signed distance from Evaluate; unpopulated voxels hold SDF_UNPOPULATED.
+		// Runtime Solve and SolveChords sample this flat float array with trilinear interpolation and its analytical gradient in O(1) (matching a GPU Texture3D<float> layout),
+		// while ProjectOut and deeper queries continue to use the exact hashed triangle grid.
+		std::vector<float> sdf;
+		Vec3 sdfOrigin{ 0, 0, 0 };
+		float sdfStep = 0;
+		float sdfInvStep = 0;
+		float sdfBand = 0;
+		float sdfValidLimit = 0;
+		float sdfMaxQuery = 0;
+		int32 sdfNx = 0;
+		int32 sdfNy = 0;
+		int32 sdfNz = 0;
+		int32 sdfStrideY = 0;
+		int32 sdfStrideZ = 0;
+		bool hasSdf = false;
+
 		float Reach(const PhysicsParticle& p) const
 		{
 			return settings.clearance > 0 ? settings.clearance : p.radius;
@@ -1053,11 +1073,12 @@ namespace
 
 		const GridCell* FindCell(uint64 key) const
 		{
-			if (table.empty()) return nullptr;
+			const GridCell* cells = table.data();
+			if (cells == nullptr) return nullptr;
 			uint64 slot = HashKey(key) & tableMask;
 			for (;;)
 			{
-				const GridCell& cell = table[slot];
+				const GridCell& cell = cells[slot];
 				if (cell.count == 0) return nullptr;
 				if (cell.key == key) return &cell;
 				slot = (slot + 1) & tableMask;
@@ -1078,6 +1099,9 @@ namespace
 		template<class ON_TRIANGLE> void ForEachTriangleNear(cr_vec3 p, float r, ON_TRIANGLE onTriangle)
 		{
 			uint32 now = NextStamp();
+			const int32* cellEntries = entries.data();
+			uint32* seen = stamps.data();
+			const MeshTriangle* tris = triangles.data();
 			int32 x0 = CellOf(p.x - r), x1 = CellOf(p.x + r);
 			int32 y0 = CellOf(p.y - r), y1 = CellOf(p.y + r);
 			int32 z0 = CellOf(p.z - r), z1 = CellOf(p.z + r);
@@ -1091,10 +1115,10 @@ namespace
 						if (!cell) continue;
 						for (int32 e = cell->start; e < cell->start + cell->count; e++)
 						{
-							int32 t = entries[e];
-							if (stamps[t] == now) continue;
-							stamps[t] = now;
-							const MeshTriangle& tri = triangles[t];
+							int32 t = cellEntries[e];
+							if (seen[t] == now) continue;
+							seen[t] = now;
+							const MeshTriangle& tri = tris[t];
 							float reach = r + tri.radius;
 							if (LengthSq(p - tri.centre) > reach * reach) continue;
 							onTriangle(t);
@@ -1106,7 +1130,8 @@ namespace
 
 		MeshContact Evaluate(int32 t, cr_vec3 p) const
 		{
-			const MeshTriangle& tri = triangles[t];
+			const MeshTriangle& tri = triangles.data()[t];
+			const Vec3* normals = cornerNormals.data();
 			Vec3 w{ 0, 0, 0 };
 			MeshContact contact;
 			contact.point = GetClosestPointOnTriangle(p, tri.a, tri.b, tri.c, OUT w);
@@ -1118,7 +1143,7 @@ namespace
 			}
 			else
 			{
-				Vec3 blend = cornerNormals[tri.corners[0]] * w.x + cornerNormals[tri.corners[1]] * w.y + cornerNormals[tri.corners[2]] * w.z;
+				Vec3 blend = normals[tri.corners[0]] * w.x + normals[tri.corners[1]] * w.y + normals[tri.corners[2]] * w.z;
 				contact.normal = NormalizeOr(blend, tri.normal);
 			}
 			Vec3 away = p - contact.point;
@@ -1134,12 +1159,16 @@ namespace
 			return contact.normal;
 		}
 
-		void BuildGrid(float requestedCellSize)
+		float BuildGrid(float requestedCellSize)
 		{
 			table.clear();
 			entries.clear();
 			cellsUsed = 0;
-			if (triangles.empty()) return;
+			if (triangles.empty()) return 0.0f;
+
+			double total = 0;
+			for (auto& t : triangles) total += Length(t.b - t.a) + Length(t.c - t.b) + Length(t.a - t.c);
+			float meanEdge = (float)(total / (3.0 * (double)triangles.size()));
 
 			if (requestedCellSize > 0)
 			{
@@ -1147,9 +1176,6 @@ namespace
 			}
 			else
 			{
-				double total = 0;
-				for (auto& t : triangles) total += Length(t.b - t.a) + Length(t.c - t.b) + Length(t.a - t.c);
-				float meanEdge = (float)(total / (3.0 * (double)triangles.size()));
 				cellSize = clamp(2.0f * meanEdge, 0.02f, 0.25f);
 			}
 			inverseCellSize = 1.0f / cellSize;
@@ -1202,6 +1228,297 @@ namespace
 				table[slot].count = (int32)(j - i);
 				i = j;
 			}
+			return meanEdge;
+		}
+
+		void ClearSdf()
+		{
+			sdf.clear();
+			sdfOrigin = Vec3{ 0, 0, 0 };
+			sdfStep = 0;
+			sdfInvStep = 0;
+			sdfBand = 0;
+			sdfValidLimit = 0;
+			sdfMaxQuery = 0;
+			sdfNx = 0;
+			sdfNy = 0;
+			sdfNz = 0;
+			sdfStrideY = 0;
+			sdfStrideZ = 0;
+			hasSdf = false;
+		}
+
+		void BuildSdf(float meanEdge)
+		{
+			ClearSdf();
+			if (triangles.empty()) return;
+
+			float maxQuery = max(settings.clearance > 0 ? settings.clearance : 0.02f, settings.insideDepth);
+			if (maxQuery <= 0) return;
+
+			const MeshTriangle* tris = triangles.data();
+			int32 triCount = (int32)triangles.size();
+			Vec3 meshMin = tris[0].a;
+			Vec3 meshMax = tris[0].a;
+			for (int32 t = 0; t < triCount; t++)
+			{
+				const MeshTriangle& tri = tris[t];
+				meshMin.x = min(meshMin.x, min(tri.a.x, min(tri.b.x, tri.c.x)));
+				meshMin.y = min(meshMin.y, min(tri.a.y, min(tri.b.y, tri.c.y)));
+				meshMin.z = min(meshMin.z, min(tri.a.z, min(tri.b.z, tri.c.z)));
+				meshMax.x = max(meshMax.x, max(tri.a.x, max(tri.b.x, tri.c.x)));
+				meshMax.y = max(meshMax.y, max(tri.a.y, max(tri.b.y, tri.c.y)));
+				meshMax.z = max(meshMax.z, max(tri.a.z, max(tri.b.z, tri.c.z)));
+			}
+
+			// A band of maxQuery + 1.85 * step guarantees that every voxel cell containing a point within maxQuery of the surface has all 8 corners populated (sqrt(3) < 1.85)
+			float step = clamp(meanEdge, 0.008f, 0.020f);
+			float band = maxQuery + 1.85f * step;
+			Vec3 extent = (meshMax - meshMin) + Vec3{ 2.0f * band, 2.0f * band, 2.0f * band };
+			int32 nx = (int32)ceilf(extent.x / step) + 1;
+			int32 ny = (int32)ceilf(extent.y / step) + 1;
+			int32 nz = (int32)ceilf(extent.z / step) + 1;
+			double total = (double)nx * (double)ny * (double)nz;
+			if (total > (double)MAX_SDF_VOXELS)
+			{
+				float scale = powf((float)(total / (double)MAX_SDF_VOXELS), 1.0f / 3.0f) * 1.02f;
+				step *= scale;
+				band = maxQuery + 1.85f * step;
+				extent = (meshMax - meshMin) + Vec3{ 2.0f * band, 2.0f * band, 2.0f * band };
+				nx = (int32)ceilf(extent.x / step) + 1;
+				ny = (int32)ceilf(extent.y / step) + 1;
+				nz = (int32)ceilf(extent.z / step) + 1;
+				total = (double)nx * (double)ny * (double)nz;
+			}
+			if (step > 0.04f || nx < 2 || ny < 2 || nz < 2 || total > (double)MAX_SDF_VOXELS * 1.2)
+			{
+				return;
+			}
+
+			sdfOrigin = meshMin - Vec3{ band, band, band };
+			sdfStep = step;
+			sdfInvStep = 1.0f / step;
+			sdfBand = band;
+			sdfValidLimit = band + 1.0f;
+			sdfMaxQuery = maxQuery;
+			sdfNx = nx;
+			sdfNy = ny;
+			sdfNz = nz;
+			sdfStrideY = nx;
+			sdfStrideZ = nx * ny;
+
+			size_t voxelCount = (size_t)sdfStrideZ * (size_t)nz;
+			std::vector<float> bestDistSq(voxelCount, band * band);
+			std::vector<int32> bestTri(voxelCount, -1);
+			float* bestSqPtr = bestDistSq.data();
+			int32* bestTriPtr = bestTri.data();
+
+			float ox = sdfOrigin.x;
+			float oy = sdfOrigin.y;
+			float oz = sdfOrigin.z;
+			float invStep = sdfInvStep;
+			int32 strideY = sdfStrideY;
+			int32 strideZ = sdfStrideZ;
+
+			for (int32 t = 0; t < triCount; t++)
+			{
+				const MeshTriangle& tri = tris[t];
+				float loX = min(tri.a.x, min(tri.b.x, tri.c.x)) - band;
+				float loY = min(tri.a.y, min(tri.b.y, tri.c.y)) - band;
+				float loZ = min(tri.a.z, min(tri.b.z, tri.c.z)) - band;
+				float hiX = max(tri.a.x, max(tri.b.x, tri.c.x)) + band;
+				float hiY = max(tri.a.y, max(tri.b.y, tri.c.y)) + band;
+				float hiZ = max(tri.a.z, max(tri.b.z, tri.c.z)) + band;
+
+				int32 x0 = max(0, (int32)floorf((loX - ox) * invStep));
+				int32 x1 = min(nx - 1, (int32)ceilf((hiX - ox) * invStep));
+				int32 y0 = max(0, (int32)floorf((loY - oy) * invStep));
+				int32 y1 = min(ny - 1, (int32)ceilf((hiY - oy) * invStep));
+				int32 z0 = max(0, (int32)floorf((loZ - oz) * invStep));
+				int32 z1 = min(nz - 1, (int32)ceilf((hiZ - oz) * invStep));
+
+				float maxSphere = band + tri.radius;
+				float maxSphereSq = maxSphere * maxSphere;
+				float stepNx = tri.normal.x * step;
+
+				for (int32 iz = z0; iz <= z1; iz++)
+				{
+					float vz = oz + (float)iz * step;
+					float dz = vz - tri.centre.z;
+					float dzSq = dz * dz;
+					if (dzSq >= maxSphereSq) continue;
+					float pdZ = (vz - tri.a.z) * tri.normal.z;
+					int32 zBase = iz * strideZ;
+
+					for (int32 iy = y0; iy <= y1; iy++)
+					{
+						float vy = oy + (float)iy * step;
+						float dy = vy - tri.centre.y;
+						float dyzSq = dy * dy + dzSq;
+						if (dyzSq >= maxSphereSq) continue;
+						float pdYZ = (vy - tri.a.y) * tri.normal.y + pdZ;
+						int32 rowBase = zBase + iy * strideY;
+
+						float vx0 = ox + (float)x0 * step;
+						float pd = (vx0 - tri.a.x) * tri.normal.x + pdYZ;
+						for (int32 ix = x0; ix <= x1; ix++, pd += stepNx)
+						{
+							int32 idx = rowBase + ix;
+							float curBestSq = bestSqPtr[idx];
+							if (pd * pd >= curBestSq) continue;
+							float vx = ox + (float)ix * step;
+							float dx = vx - tri.centre.x;
+							if (dx * dx + dyzSq >= maxSphereSq) continue;
+
+							Vec3 vPos{ vx, vy, vz };
+							Vec3 w{ 0, 0, 0 };
+							Vec3 cp = GetClosestPointOnTriangle(vPos, tri.a, tri.b, tri.c, OUT w);
+							float dSq = LengthSq(vPos - cp);
+							if (dSq < curBestSq)
+							{
+								bestSqPtr[idx] = dSq;
+								bestTriPtr[idx] = t;
+							}
+						}
+					}
+				}
+			}
+
+			sdf.assign(voxelCount, SDF_UNPOPULATED);
+			float* sdfPtr = sdf.data();
+			for (int32 iz = 0; iz < nz; iz++)
+			{
+				float vz = oz + (float)iz * step;
+				int32 zBase = iz * strideZ;
+				for (int32 iy = 0; iy < ny; iy++)
+				{
+					float vy = oy + (float)iy * step;
+					int32 rowBase = zBase + iy * strideY;
+					for (int32 ix = 0; ix < nx; ix++)
+					{
+						int32 idx = rowBase + ix;
+						int32 triIdx = bestTriPtr[idx];
+						if (triIdx < 0) continue;
+						Vec3 vPos{ ox + (float)ix * step, vy, vz };
+						sdfPtr[idx] = Evaluate(triIdx, vPos).distance;
+					}
+				}
+			}
+
+			hasSdf = true;
+		}
+
+		// Samples the narrow-band SDF at q. Returns true only when q is in contact (-depth <= dist < reach), writing the signed distance and unit outward normal from the trilinear gradient
+		bool SampleSdf(cr_vec3 q, float reach, float depth, OUT float& outDist, OUT Vec3& outNormal) const
+		{
+			float gx = (q.x - sdfOrigin.x) * sdfInvStep;
+			float gy = (q.y - sdfOrigin.y) * sdfInvStep;
+			float gz = (q.z - sdfOrigin.z) * sdfInvStep;
+			if (!(gx >= 0.0f && gy >= 0.0f && gz >= 0.0f && gx < (float)(sdfNx - 1) && gy < (float)(sdfNy - 1) && gz < (float)(sdfNz - 1)))
+			{
+				return false;
+			}
+
+			int32 ix = (int32)gx;
+			int32 iy = (int32)gy;
+			int32 iz = (int32)gz;
+			float fx = gx - (float)ix;
+			float fy = gy - (float)iy;
+			float fz = gz - (float)iz;
+
+			const float* row00 = sdf.data() + iz * sdfStrideZ + iy * sdfStrideY + ix;
+			const float* row10 = row00 + sdfStrideY;
+			const float* row01 = row00 + sdfStrideZ;
+			const float* row11 = row01 + sdfStrideY;
+
+			float c000 = row00[0];
+			float c100 = row00[1];
+			float c010 = row10[0];
+			float c110 = row10[1];
+			float c001 = row01[0];
+			float c101 = row01[1];
+			float c011 = row11[0];
+			float c111 = row11[1];
+
+			float limit = sdfValidLimit;
+			if (c000 > limit || c100 > limit || c010 > limit || c110 > limit || c001 > limit || c101 > limit || c011 > limit || c111 > limit)
+			{
+				return false;
+			}
+
+			float d00 = c000 + (c100 - c000) * fx;
+			float d10 = c010 + (c110 - c010) * fx;
+			float d01 = c001 + (c101 - c001) * fx;
+			float d11 = c011 + (c111 - c011) * fx;
+			float d0 = d00 + (d10 - d00) * fy;
+			float d1 = d01 + (d11 - d01) * fy;
+			float dist = d0 + (d1 - d0) * fz;
+			if (dist >= reach || dist < -depth) return false;
+
+			float oneMinusFy = 1.0f - fy;
+			float oneMinusFz = 1.0f - fz;
+			float gradX = ((c100 - c000) * oneMinusFy + (c110 - c010) * fy) * oneMinusFz + ((c101 - c001) * oneMinusFy + (c111 - c011) * fy) * fz;
+			float gradY = (d10 - d00) * oneMinusFz + (d11 - d01) * fz;
+			float gradZ = d1 - d0;
+			Vec3 grad{ gradX, gradY, gradZ };
+			float lenSq = LengthSq(grad);
+			if (lenSq < 1.0e-12f) return false;
+
+			outDist = dist;
+			outNormal = grad * (1.0f / sqrtf(lenSq));
+			return true;
+		}
+
+		void SolveParticleFromCandidates(PhysicsParticle& p, const int32* nearest, float mu, OUT bool& pushed)
+		{
+			constexpr int32 K = PARTICLE_MESH_CANDIDATES;
+			pushed = false;
+			if (nearest[0] < 0) return;
+			float reach = Reach(p);
+
+			// The nearest of the remembered triangles says whether the particle is outside or under the surface
+			MeshContact best;
+			best.distance = FLT_MAX;
+			int32 bestK = -1;
+			float distances[K];
+			for (int32 k = 0; k < K; k++) distances[k] = FLT_MAX;
+			for (int32 k = 0; k < K && nearest[k] >= 0; k++)
+			{
+				MeshContact c = Evaluate(nearest[k], p.position);
+				distances[k] = fabsf(c.distance);
+				if (fabsf(c.distance) < fabsf(best.distance))
+				{
+					best = c;
+					bestK = k;
+				}
+			}
+			if (bestK < 0) return;
+
+			Vec3 start = p.position;
+			if (best.distance < 0)
+			{
+				if (-best.distance > settings.insideDepth) return; // Too deep to trust: the capsules inside the mesh have it
+				PushParticle(p, best.faceNormal, reach - best.distance, mu);
+				pushed = true;
+			}
+			else if (best.distance < reach)
+			{
+				PushParticle(p, OutwardOf(best, p.position), reach - best.distance, mu);
+				pushed = true;
+			}
+
+			// In a crease the push from one triangle can take it into the reach of another: those it is outside of push it too
+			for (int32 k = 0; k < K && nearest[k] >= 0; k++)
+			{
+				if (k == bestK) continue;
+				if (distances[k] - Length(p.position - start) >= reach) continue; // Too far before the push to be in reach after it
+				MeshContact c = Evaluate(nearest[k], p.position);
+				if (c.distance >= 0 && c.distance < reach)
+				{
+					PushParticle(p, OutwardOf(c, p.position), reach - c.distance, mu);
+					pushed = true;
+				}
+			}
 		}
 
 	public:
@@ -1218,6 +1535,7 @@ namespace
 			entries.clear();
 			stamps.clear();
 			candidates.clear();
+			ClearSdf();
 			candidateParticles = 0;
 			cellsUsed = 0;
 			lastContacts = 0;
@@ -1324,7 +1642,8 @@ namespace
 
 			stamps.assign(triangles.size(), 0);
 			stamp = 0;
-			BuildGrid(settings.cellSize);
+			float meanEdge = BuildGrid(settings.cellSize);
+			BuildSdf(meanEdge);
 		}
 
 		void GetStats(ParticleMeshStats& stats) const override
@@ -1348,6 +1667,24 @@ namespace
 			constexpr int32 K = PARTICLE_MESH_CANDIDATES;
 			candidateParticles = 0;
 			if (triangles.empty() || !particles || count <= 0) return;
+
+			// When the narrow-band SDF covers every particle's query radius, Solve samples the SDF directly in O(1) without per-step candidate lists
+			if (hasSdf)
+			{
+				if (settings.clearance > 0 && max(settings.clearance, settings.insideDepth) <= sdfMaxQuery) return;
+				bool allCovered = true;
+				for (int32 i = 0; i < count; i++)
+				{
+					if (particles[i].inverseMass <= 0) continue;
+					if (max(Reach(particles[i]), settings.insideDepth) > sdfMaxQuery)
+					{
+						allCovered = false;
+						break;
+					}
+				}
+				if (allCovered) return;
+			}
+
 			candidates.assign((size_t)count * K, -1);
 			candidateParticles = count;
 
@@ -1381,62 +1718,41 @@ namespace
 		{
 			constexpr int32 K = PARTICLE_MESH_CANDIDATES;
 			lastContacts = 0;
-			if (triangles.empty() || !particles) return;
+			if (triangles.empty() || !particles || count <= 0) return;
 			float mu = max(0.0f, friction);
+
+			if (hasSdf)
+			{
+				for (int32 i = 0; i < count; i++)
+				{
+					auto& p = particles[i];
+					if (p.inverseMass <= 0) continue;
+					float reach = Reach(p);
+					if (max(reach, settings.insideDepth) <= sdfMaxQuery)
+					{
+						float dist = 0;
+						Vec3 n{ 0, 0, 1 };
+						if (!SampleSdf(p.position, reach, settings.insideDepth, OUT dist, OUT n)) continue;
+						PushParticle(p, n, reach - dist, mu);
+						lastContacts++;
+					}
+					else if (i < candidateParticles)
+					{
+						bool pushed = false;
+						SolveParticleFromCandidates(p, &candidates[(size_t)i * K], mu, OUT pushed);
+						if (pushed) lastContacts++;
+					}
+				}
+				return;
+			}
+
 			int32 n = min(count, candidateParticles);
 			for (int32 i = 0; i < n; i++)
 			{
 				auto& p = particles[i];
 				if (p.inverseMass <= 0) continue;
-				const int32* nearest = &candidates[(size_t)i * K];
-				if (nearest[0] < 0) continue;
-				float reach = Reach(p);
-
-				// The nearest of the remembered triangles says whether the particle is outside or under the surface
-				MeshContact best;
-				best.distance = FLT_MAX;
-				int32 bestK = -1;
-				float distances[K];
-				for (int32 k = 0; k < K; k++) distances[k] = FLT_MAX;
-				for (int32 k = 0; k < K && nearest[k] >= 0; k++)
-				{
-					MeshContact c = Evaluate(nearest[k], p.position);
-					distances[k] = fabsf(c.distance);
-					if (fabsf(c.distance) < fabsf(best.distance))
-					{
-						best = c;
-						bestK = k;
-					}
-				}
-				if (bestK < 0) continue;
-
 				bool pushed = false;
-				Vec3 start = p.position;
-				if (best.distance < 0)
-				{
-					if (-best.distance > settings.insideDepth) continue; // Too deep to trust: the capsules inside the mesh have it
-					PushParticle(p, best.faceNormal, reach - best.distance, mu);
-					pushed = true;
-				}
-				else if (best.distance < reach)
-				{
-					PushParticle(p, OutwardOf(best, p.position), reach - best.distance, mu);
-					pushed = true;
-				}
-
-				// In a crease the push from one triangle can take it into the reach of another: those it is outside of push it too
-				for (int32 k = 0; k < K && nearest[k] >= 0; k++)
-				{
-					if (k == bestK) continue;
-					if (distances[k] - Length(p.position - start) >= reach) continue; // Too far before the push to be in reach after it
-					MeshContact c = Evaluate(nearest[k], p.position);
-					if (c.distance >= 0 && c.distance < reach)
-					{
-						PushParticle(p, OutwardOf(c, p.position), reach - c.distance, mu);
-						pushed = true;
-					}
-				}
-
+				SolveParticleFromCandidates(p, &candidates[(size_t)i * K], mu, OUT pushed);
 				if (pushed) lastContacts++;
 			}
 		}
@@ -1481,12 +1797,21 @@ namespace
 			middleStep = middleStep * inverseK;
 
 			float reach = settings.clearance > 0 ? settings.clearance : particles[ids[0]].radius;
-			MeshContact best;
-			if (!NearestAt(middle, max(reach, depth), OUT best)) return false;
-			if (best.distance >= reach || best.distance < -depth) return false;
-
-			Vec3 n = best.distance < 0 ? best.faceNormal : OutwardOf(best, middle);
-			float push = reach - best.distance;
+			Vec3 n{ 0, 0, 1 };
+			float dist = 0;
+			if (!isProjected && hasSdf && max(reach, depth) <= sdfMaxQuery)
+			{
+				if (!SampleSdf(middle, reach, depth, OUT dist, OUT n)) return false;
+			}
+			else
+			{
+				MeshContact best;
+				if (!NearestAt(middle, max(reach, depth), OUT best)) return false;
+				if (best.distance >= reach || best.distance < -depth) return false;
+				dist = best.distance;
+				n = best.distance < 0 ? best.faceNormal : OutwardOf(best, middle);
+			}
+			float push = reach - dist;
 
 			// The step of the middle after the move, less its normal part and the sliding lost to friction, is the step it keeps
 			Vec3 keptStep{ 0, 0, 0 };
