@@ -3803,6 +3803,217 @@ namespace Rococo::Maths::Physics
 		}
 	}
 
+	namespace
+	{
+		// a and b lose their relative velocity along the unit n: all of it if bilateral, else only that which closes along n (b moving towards -n from a)
+		void StopRelativeVelocity(PhysicsParticle& a, PhysicsParticle& b, cr_vec3 n, bool isBilateral, float dt)
+		{
+			float w = a.inverseMass + b.inverseMass;
+			if (w <= 0) return;
+			Vec3 va = GetParticleVelocity(a, dt);
+			Vec3 vb = GetParticleVelocity(b, dt);
+			float along = Dot(vb - va, n);
+			if (!isBilateral && along >= 0) return;
+			float lambda = -along / w;
+			if (a.inverseMass > 0) SetParticleVelocity(a, va - n * (lambda * a.inverseMass), dt);
+			if (b.inverseMass > 0) SetParticleVelocity(b, vb + n * (lambda * b.inverseMass), dt);
+		}
+
+		[[nodiscard]] bool IsOnFloor(const PhysicsParticle& p, const ParticleFloor& floor, float tolerance)
+		{
+			return p.inverseMass > 0 && p.position.z <= floor.height + p.radius + tolerance;
+		}
+	}
+
+	void CarryParticleCorrections(PhysicsParticle* particles, int32 count, const Vec3* positionsBefore)
+	{
+		if (positionsBefore == nullptr) return;
+		for (int32 i = 0; i < count; i++)
+		{
+			auto& p = particles[i];
+			p.previous = p.previous + (p.position - positionsBefore[i]);
+		}
+	}
+
+	void SolveParticleLinkVelocities(PhysicsParticle* particles, int32 count, const ParticleLink* links, int32 linkCount, float dt)
+	{
+		if (!(dt > 0)) return;
+		for (int32 i = 0; i < linkCount; i++)
+		{
+			auto& link = links[i];
+			if (!IsParticleIndex(link.a, count) || !IsParticleIndex(link.b, count) || link.a == link.b) continue;
+			auto& a = particles[link.a];
+			auto& b = particles[link.b];
+			Vec3 n{ 0, 0, 0 };
+			if (!TryNormalize(b.position - a.position, OUT n, 1.0e-7f)) continue;
+			StopRelativeVelocity(a, b, n, true, dt);
+		}
+	}
+
+	void SolveParticleSeparationVelocities(PhysicsParticle* particles, int32 count, const ParticleSeparation* separations, int32 separationCount, float tolerance, float dt)
+	{
+		if (!(dt > 0)) return;
+		for (int32 i = 0; i < separationCount; i++)
+		{
+			auto& s = separations[i];
+			if (!IsParticleIndex(s.a, count) || !IsParticleIndex(s.b, count) || s.a == s.b) continue;
+			auto& a = particles[s.a];
+			auto& b = particles[s.b];
+			Vec3 ab = b.position - a.position;
+			float reach = s.minDistance + tolerance;
+			if (LengthSq(ab) > reach * reach) continue;
+			Vec3 n{ 0, 0, 0 };
+			if (!TryNormalize(ab, OUT n, 1.0e-6f)) continue;
+			StopRelativeVelocity(a, b, n, false, dt);
+		}
+	}
+
+	void SolveParticleRigidVelocities(PhysicsParticle* particles, int32 count, const int32* group, int32 groupCount, float dt)
+	{
+		if (!(dt > 0) || group == nullptr || groupCount < 2) return;
+
+		float total = 0;
+		int32 freeCount = 0;
+		Vec3 centre{ 0, 0, 0 };
+		Vec3 momentum{ 0, 0, 0 };
+		for (int32 k = 0; k < groupCount; k++)
+		{
+			int32 i = group[k];
+			if (!IsParticleIndex(i, count) || particles[i].inverseMass <= 0) continue;
+			float m = 1.0f / particles[i].inverseMass;
+			centre = centre + particles[i].position * m;
+			momentum = momentum + GetParticleVelocity(particles[i], dt) * m;
+			total += m;
+			freeCount++;
+		}
+		if (freeCount < 2 || total <= 0) return;
+		centre = centre * (1.0f / total);
+		Vec3 mean = momentum * (1.0f / total);
+
+		// Angular momentum and inertia about the centre of mass
+		Vec3 angularMomentum{ 0, 0, 0 };
+		SymmetricMatrix3 inertia;
+		for (int32 k = 0; k < groupCount; k++)
+		{
+			int32 i = group[k];
+			if (!IsParticleIndex(i, count) || particles[i].inverseMass <= 0) continue;
+			float m = 1.0f / particles[i].inverseMass;
+			Vec3 r = particles[i].position - centre;
+			angularMomentum = angularMomentum + Cross(r, GetParticleVelocity(particles[i], dt) - mean) * m;
+			inertia.xx += m * (r.y * r.y + r.z * r.z);
+			inertia.yy += m * (r.x * r.x + r.z * r.z);
+			inertia.zz += m * (r.x * r.x + r.y * r.y);
+			inertia.xy -= m * r.x * r.y;
+			inertia.xz -= m * r.x * r.z;
+			inertia.yz -= m * r.y * r.z;
+		}
+
+		// Points on a line have no inertia about it: a whisker on the diagonal keeps the tensor invertible, and gives no spin about that line
+		float trace = inertia.xx + inertia.yy + inertia.zz;
+		Vec3 omega{ 0, 0, 0 };
+		if (trace > 1.0e-9f)
+		{
+			float whisker = 1.0e-6f * trace;
+			inertia.xx += whisker;
+			inertia.yy += whisker;
+			inertia.zz += whisker;
+			SymmetricMatrix3 inverse;
+			if (TryInvert(inertia, OUT inverse)) omega = Multiply(inverse, angularMomentum);
+		}
+
+		for (int32 k = 0; k < groupCount; k++)
+		{
+			int32 i = group[k];
+			if (!IsParticleIndex(i, count) || particles[i].inverseMass <= 0) continue;
+			SetParticleVelocity(particles[i], mean + Cross(omega, particles[i].position - centre), dt);
+		}
+	}
+
+	void SolveParticleConeLimitVelocity(PhysicsParticle* particles, int32 count, int32 joint, int32 child, cr_vec3 unitAxis, float maxRadians, float toleranceRadians, float dt)
+	{
+		if (!(dt > 0) || !IsParticleIndex(joint, count) || !IsParticleIndex(child, count) || joint == child) return;
+		auto& j = particles[joint];
+		auto& c = particles[child];
+		Vec3 u{ 0, 0, 0 };
+		if (!TryNormalize(c.position - j.position, OUT u, 1.0e-6f)) return;
+		float cosAngle = clamp(Dot(u, unitAxis), -1.0f, 1.0f);
+		float angle = acosf(cosAngle);
+		if (angle < clamp(maxRadians, 0.0f, PI()) - toleranceRadians) return;
+
+		Vec3 sideUnit{ 0, 0, 0 };
+		if (!TryNormalize(u - unitAxis * cosAngle, OUT sideUnit, 1.0e-6f)) return;
+
+		// Inward: the way u turns as its angle from the axis shrinks
+		Vec3 inward = unitAxis * sinf(angle) - sideUnit * cosAngle;
+		StopRelativeVelocity(j, c, inward, false, dt);
+	}
+
+	void SolveParticleHingeLimitVelocity(PhysicsParticle* particles, int32 count, int32 parent, int32 joint, int32 child, cr_vec3 unitHingeAxis, float minRadians, float maxRadians, float toleranceRadians, float dt)
+	{
+		if (!(dt > 0) || !IsParticleIndex(parent, count) || !IsParticleIndex(joint, count) || !IsParticleIndex(child, count)) return;
+		auto& p = particles[parent];
+		auto& j = particles[joint];
+		auto& c = particles[child];
+
+		Vec3 parentDir = j.position - p.position;
+		parentDir = parentDir - unitHingeAxis * Dot(parentDir, unitHingeAxis);
+		Vec3 forward{ 0, 0, 0 };
+		if (!TryNormalize(parentDir, OUT forward, 1.0e-6f)) return;
+		Vec3 bendDir = Cross(unitHingeAxis, forward);
+
+		Vec3 d = c.position - j.position;
+		if (LengthSq(d) < 1.0e-12f) return;
+
+		// The child turns only about the hinge
+		StopRelativeVelocity(j, c, unitHingeAxis, true, dt);
+
+		float angle = atan2f(Dot(d, bendDir), Dot(d, forward));
+		Vec3 bending = bendDir * cosf(angle) - forward * sinf(angle); // The way the child moves as the angle grows
+		if (angle >= maxRadians - toleranceRadians)
+		{
+			StopRelativeVelocity(j, c, -bending, false, dt);
+		}
+		else if (angle <= minRadians + toleranceRadians)
+		{
+			StopRelativeVelocity(j, c, bending, false, dt);
+		}
+	}
+
+	void SolveParticleFloorVelocities(PhysicsParticle* particles, int32 count, const ParticleFloor& floor, float tolerance, float dt)
+	{
+		if (!(dt > 0)) return;
+		for (int32 i = 0; i < count; i++)
+		{
+			auto& p = particles[i];
+			if (!IsOnFloor(p, floor, tolerance)) continue;
+			Vec3 v = GetParticleVelocity(p, dt);
+			if (v.z >= 0) continue;
+			float normalSpeed = -v.z;
+			v.z = 0;
+			float slide = sqrtf(v.x * v.x + v.y * v.y);
+			if (slide > 0)
+			{
+				float keep = max(0.0f, 1.0f - floor.friction * normalSpeed / slide);
+				v.x *= keep;
+				v.y *= keep;
+			}
+			SetParticleVelocity(p, v, dt);
+		}
+	}
+
+	void StopRestingParticles(PhysicsParticle* particles, int32 count, const ParticleFloor& floor, float tolerance, float dt)
+	{
+		if (!(dt > 0)) return;
+		for (int32 i = 0; i < count; i++)
+		{
+			auto& p = particles[i];
+			if (!IsOnFloor(p, floor, tolerance)) continue;
+			Vec3 v = GetParticleVelocity(p, dt);
+			if (v.z > 0 || v.x * v.x + v.y * v.y >= floor.restingSpeed * floor.restingSpeed) continue;
+			SetParticleVelocity(p, Vec3{ 0, 0, 0 }, dt);
+		}
+	}
+
 	Matrix4x4 GetBestFitRotation(const Vec3* restOffsets, const Vec3* offsets, const float* weights, int32 count, cr_m4x4 guess, int32 iterations)
 	{
 		if (count < 2) return guess;

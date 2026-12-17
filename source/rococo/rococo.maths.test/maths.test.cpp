@@ -3899,6 +3899,70 @@ void ValidateRenderScaleLib()
 }
 
 // The fundamentals of the cloth library: the counts of the grid's links and triangles, a capsule keeps a particle out, the wind pushes a sheet face on to it downwind and does not lift one edge on
+void ValidateParticleVelocitySolve()
+{
+	using namespace Maths::Physics;
+	const float dt = 0.01f;
+
+	auto kinetic = [dt](const PhysicsParticle* ps, int32 n)
+		{
+			float e = 0;
+			for (int32 i = 0; i < n; i++) e += 0.5f * LengthSq(GetParticleVelocity(ps[i], dt)) / ps[i].inverseMass;
+			return e;
+		};
+
+	// A position correction carried into previous gives no velocity
+	PhysicsParticle pair[2];
+	pair[0].position = pair[0].previous = Vec3{ 0, 0, 1 };
+	pair[1].position = Vec3{ 1, 0, 1 };
+	pair[1].previous = Vec3{ 1.0f, -0.01f, 1.0f }; // Moving +y at 1 m/s
+	Vec3 before[2] = { pair[0].position, pair[1].position };
+	pair[1].position = pair[1].position + Vec3{ 0.2f, 0, 0 };
+	CarryParticleCorrections(pair, 2, before);
+	VALIDATE(LengthSq(GetParticleVelocity(pair[1], dt) - Vec3{ 0, 1, 0 }) < 1.0e-6f);
+
+	// A link loses its stretching speed but keeps its turning, and gains no energy
+	SetParticleVelocity(pair[1], Vec3{ 3, 1, 0 }, dt);
+	ParticleLink link;
+	link.a = 0;
+	link.b = 1;
+	link.length = 1.2f;
+	float e0 = kinetic(pair, 2);
+	SolveParticleLinkVelocities(pair, 2, &link, 1, dt);
+	Vec3 rel = GetParticleVelocity(pair[1], dt) - GetParticleVelocity(pair[0], dt);
+	VALIDATE(fabsf(rel.x) < 1.0e-3f);
+	VALIDATE(fabsf(rel.y - 1.0f) < 1.0e-3f);
+	VALIDATE(kinetic(pair, 2) <= e0 + 1.0e-4f);
+
+	// A rigid group keeps its momentum and gains no energy
+	PhysicsParticle body[3];
+	body[0].position = Vec3{ 0, 0, 0 };
+	body[1].position = Vec3{ 1, 0, 0 };
+	body[2].position = Vec3{ 0, 1, 0 };
+	Vec3 velocities[3] = { Vec3{ 1, 0, 0 }, Vec3{ 0, 2, 0 }, Vec3{ 0, 0, -1 } };
+	for (int32 i = 0; i < 3; i++) SetParticleVelocity(body[i], velocities[i], dt);
+	int32 group[3] = { 0, 1, 2 };
+	e0 = kinetic(body, 3);
+	SolveParticleRigidVelocities(body, 3, group, 3, dt);
+	Vec3 momentum{ 0, 0, 0 };
+	for (int32 i = 0; i < 3; i++) momentum = momentum + GetParticleVelocity(body[i], dt);
+	VALIDATE(LengthSq(momentum - Vec3{ 1, 2, -1 }) < 1.0e-4f);
+	VALIDATE(kinetic(body, 3) <= e0 + 1.0e-4f);
+
+	// A ball landing on the floor loses its fall and some of its slide, and a slow one rests
+	PhysicsParticle ball;
+	ball.radius = 0.1f;
+	ball.position = Vec3{ 0, 0, 0.1f };
+	SetParticleVelocity(ball, Vec3{ 2, 0, -1 }, dt);
+	ParticleFloor floor;
+	SolveParticleFloorVelocities(&ball, 1, floor, 0.001f, dt);
+	Vec3 v = GetParticleVelocity(ball, dt);
+	VALIDATE(fabsf(v.z) < 1.0e-4f && v.x > 0 && v.x < 2.0f);
+	SetParticleVelocity(ball, Vec3{ 0.01f, 0, 0 }, dt);
+	StopRestingParticles(&ball, 1, floor, 0.001f, dt);
+	VALIDATE(LengthSq(GetParticleVelocity(ball, dt)) < 1.0e-8f);
+}
+
 void ValidateClothLib()
 {
 	using namespace Maths::Physics;
@@ -3975,6 +4039,7 @@ void ValidateClothLib()
 void test()
 {
 	ValidateClothLib();
+	ValidateParticleVelocitySolve();
 	ValidateRenderScaleLib();
 	ValidateParticleLib();
 	ValidateFluidLib();

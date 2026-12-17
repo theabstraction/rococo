@@ -1642,6 +1642,37 @@ namespace Rococo
 		// A maxSpeed or dt of 0 or less does nothing
 		void ClampParticleSpeeds(PhysicsParticle* particles, int32 count, float maxSpeed, float dt);
 
+		// ---- The velocity solve, after position-only projection. Run the position constraints as usual, then CarryParticleCorrections so their corrections move the particles without
+		// changing their velocities, then some passes of the Solve...Velocities functions below. Each takes from a constraint in force only the velocity that would break it, by an
+		// inelastic impulse shared by inverse masses, so no constraint can add kinetic energy: a body falls freely under gravity, and its joints and contacts can only stop motion
+
+		// Each particle's previous position moved by as much as it moved since positionsBefore, its positions at the start of the constraint passes: the corrections of the passes give
+		// it no velocity. positionsBefore holds count positions
+		void CarryParticleCorrections(PhysicsParticle* particles, int32 count, const Vec3* positionsBefore);
+
+		// Each link's particles lose their relative velocity along the line between them, so it neither stretches nor shrinks. Indices out of range, or pinned pairs, are skipped
+		void SolveParticleLinkVelocities(PhysicsParticle* particles, int32 count, const ParticleLink* links, int32 linkCount, float dt);
+
+		// Each pair no further apart than its minDistance plus tolerance loses its relative velocity towards each other along the line between them
+		void SolveParticleSeparationVelocities(PhysicsParticle* particles, int32 count, const ParticleSeparation* separations, int32 separationCount, float tolerance, float dt);
+
+		// The free particles of the group made to move as one rigid body, keeping their linear and angular momentum: the motion that would bend the group is taken away.
+		// group holds indices of particles; those out of range, and pinned particles, are skipped. Fewer than two free particles are left alone
+		void SolveParticleRigidVelocities(PhysicsParticle* particles, int32 count, const int32* group, int32 groupCount, float dt);
+
+		// The velocity part of SolveParticleConeLimit: if the child is at or past the edge of the cone, within toleranceRadians, the joint and child lose their relative velocity outward
+		void SolveParticleConeLimitVelocity(PhysicsParticle* particles, int32 count, int32 joint, int32 child, cr_vec3 unitAxis, float maxRadians, float toleranceRadians, float dt);
+
+		// The velocity part of SolveParticleHingeLimit: the joint and child lose their relative velocity along the hinge axis, and, if the angle is at or past either limit, within
+		// toleranceRadians, their relative velocity that would bend it further
+		void SolveParticleHingeLimitVelocity(PhysicsParticle* particles, int32 count, int32 parent, int32 joint, int32 child, cr_vec3 unitHingeAxis, float minRadians, float maxRadians, float toleranceRadians, float dt);
+
+		// Each free particle touching the floor, its ball within tolerance of it, loses its downward velocity and, by Coulomb friction, up to floor.friction times that of its sliding
+		void SolveParticleFloorVelocities(PhysicsParticle* particles, int32 count, const ParticleFloor& floor, float tolerance, float dt);
+
+		// After the velocity passes: each free particle touching the floor, within tolerance, that is not rising and slides slower than floor.restingSpeed, stops
+		void StopRestingParticles(PhysicsParticle* particles, int32 count, const ParticleFloor& floor, float tolerance, float dt);
+
 		// The rotation that best turns the rest offsets onto the offsets, each pair weighted (null weights are all 1): the rotational part of their covariance, by the iteration of
 		// Mueller, Bender, Chentanez and Macklin, "A Robust Method to Extract the Rotational Part of Deformations" (2016), started from guess, a rotation such as the last answer, which
 		// makes it converge in a pass or two from frame to frame. Offsets are from the centroids, which the caller takes off. Column vectors, as RotationAboutAxis. Few or degenerate points keep guess

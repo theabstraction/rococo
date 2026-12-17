@@ -126,6 +126,7 @@ namespace Rococo::Dolls::Ragdoll
 			std::vector<Cluster> clusters;
 			std::vector<PhysicsParticle> particles;
 			std::vector<Vec3> startVelocities;
+			std::vector<Vec3> positionsBefore; // Scratch: the positions at the start of each substep's constraint passes
 			std::vector<ParticleLink> links;
 			std::vector<ParticleSeparation> separations;
 			std::vector<Limit> limits;
@@ -730,6 +731,25 @@ namespace Rococo::Dolls::Ragdoll
 				}
 			}
 
+			// The velocity part of the limits: a joint at the edge of its cone or hinge loses the velocity that would take it further
+			void ApplyLimitVelocities(float dt)
+			{
+				int32 count = (int32)particles.size();
+				float tolerance = ToRadians(settings.limitTolerance);
+				for (auto& limit : limits)
+				{
+					Vec3 axis = NormalizeOr(TransformDirection(nodes[limit.frameNode].delta, limit.startAxis), limit.startAxis);
+					if (limit.kind == ELimitKind::Hinge)
+					{
+						Maths::Physics::SolveParticleHingeLimitVelocity(particles.data(), count, limit.parent, limit.joint, limit.child, axis, limit.minRadians, limit.maxRadians, tolerance, dt);
+					}
+					else
+					{
+						Maths::Physics::SolveParticleConeLimitVelocity(particles.data(), count, limit.joint, limit.child, axis, limit.maxRadians, tolerance, dt);
+					}
+				}
+			}
+
 			void UpdateFrames()
 			{
 				for (auto& c : clusters)
@@ -782,6 +802,16 @@ namespace Rococo::Dolls::Ragdoll
 				}
 			}
 
+			// Each cluster's particles made to move as a rigid body, keeping its momentum
+			void SolveClusterVelocities(float dt)
+			{
+				int32 count = (int32)particles.size();
+				for (auto& c : clusters)
+				{
+					Maths::Physics::SolveParticleRigidVelocities(particles.data(), count, c.nodes.data(), (int32)c.nodes.size(), dt);
+				}
+			}
+
 			void Advance(float dt) override
 			{
 				if (!isRunning || isAsleep) return;
@@ -790,6 +820,7 @@ namespace Rococo::Dolls::Ragdoll
 
 				int32 substeps = clamp(settings.substeps, 1, 32);
 				int32 passes = clamp(settings.passes, 1, 16);
+				int32 velocityPasses = clamp(settings.velocityPasses, 1, 16);
 				float h = dt / (float)substeps;
 				int32 count = (int32)particles.size();
 				auto* p = particles.data();
@@ -806,10 +837,16 @@ namespace Rococo::Dolls::Ragdoll
 				floor.restingSpeed = settings.restingSpeed;
 				Vec3 gravity{ 0, 0, -settings.gravity };
 
+				positionsBefore.resize(particles.size());
+
 				float fastest = 0;
 				for (int32 s = 0; s < substeps; s++)
 				{
 					Maths::Physics::IntegrateParticles(p, count, gravity, h);
+
+					// Position only: the constraints put the particles where they may be, without changing their velocities, then the velocity solve takes away only the velocity
+					// that would break a constraint in force. Projected positions alone give velocity to whatever they move, and joint limits fighting the clusters pumped energy into her
+					for (int32 i = 0; i < count; i++) positionsBefore[i] = p[i].position;
 					for (int32 pass = 0; pass < passes; pass++)
 					{
 						Maths::Physics::SolveParticleLinks(p, count, links.data(), (int32)links.size());
@@ -818,7 +855,18 @@ namespace Rococo::Dolls::Ragdoll
 						Maths::Physics::SolveParticleSeparations(p, count, separations.data(), (int32)separations.size());
 						Maths::Physics::SolveParticleFloor(p, count, settings.floorHeight);
 					}
-					Maths::Physics::ApplyParticleFloorFriction(p, count, floor, h);
+					Maths::Physics::CarryParticleCorrections(p, count, positionsBefore.data());
+
+					for (int32 pass = 0; pass < velocityPasses; pass++)
+					{
+						Maths::Physics::SolveParticleLinkVelocities(p, count, links.data(), (int32)links.size(), h);
+						SolveClusterVelocities(h);
+						ApplyLimitVelocities(h);
+						Maths::Physics::SolveParticleSeparationVelocities(p, count, separations.data(), (int32)separations.size(), settings.contactTolerance, h);
+						Maths::Physics::SolveParticleFloorVelocities(p, count, floor, settings.contactTolerance, h);
+					}
+					Maths::Physics::StopRestingParticles(p, count, floor, settings.contactTolerance, h);
+
 					Maths::Physics::DampParticleMotion(p, count, settings.linearDamping, settings.relativeDamping, h);
 					Maths::Physics::DampParticleGroupMotion(p, count, headGroup.data(), (int32)headGroup.size(), settings.headDamping, h);
 					Maths::Physics::ClampParticleSpeeds(p, count, settings.maxSpeed, h);

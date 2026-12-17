@@ -60,11 +60,14 @@ namespace Rococo::Dolls::Ragdoll
 	{
 		float gravity = 9.81f;
 		int32 substeps = 8;          // Of each frame, clamped to 1...32
-		int32 passes = 4;            // Of the constraints each substep, clamped to 1...16
+		int32 passes = 4;            // Of the constraints each substep, clamped to 1...16. They move the particles without changing their velocities
+		int32 velocityPasses = 4;    // Of the velocity solve each substep, after the constraint passes, clamped to 1...16. It takes from each constraint in force only the velocity that would break it, so constraints never add energy
 		float maxFrameSeconds = 1.0f / 30.0f; // A longer frame is simulated as this, so a stall does not make it explode
 		float floorHeight = 0;
 		float friction = 0.8f;
 		float restingSpeed = 0.03f;
+		float contactTolerance = 0.001f; // Metres: how near the floor, or the least distance of a separation, a particle counts as touching it in the velocity solve
+		Degrees limitTolerance = 0.6_degrees; // How near the edge of a cone or hinge limit a joint counts as at it in the velocity solve
 		float linearDamping = 0.15f;   // Per second, of the motion of the whole body
 		float relativeDamping = 2.5f;  // Per second, of the motion of its parts relative to the whole, its turning and flailing
 		float headDamping = 16.0f;     // Per second, of the motion of the head chain, its tip and the top of the spine relative to one another, so the head slumps with her chest rather than whipping and lolling about
