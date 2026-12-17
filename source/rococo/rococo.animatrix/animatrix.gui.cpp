@@ -238,6 +238,7 @@ namespace
 		case EAnimatrixAction::ModeWeapons:
 		case EAnimatrixAction::ToggleWeaponVolumes:
 		case EAnimatrixAction::ToggleWeaponAI:
+		case EAnimatrixAction::ToggleDummyMotion:
 			return true;
 		default:
 			return false;
@@ -369,7 +370,7 @@ namespace
 		HString lastMakeover;
 
 		// The Weapons page, and what the weapon stage last showed
-		enum { WEAPON_LINES = 11 };
+		enum { WEAPON_LINES = 14 };
 		IGRWidgetText* weaponTexts[WEAPON_LINES] = { nullptr };
 		HString weaponLines[WEAPON_LINES];
 		WeaponTelemetry weaponShown = {};
@@ -778,6 +779,16 @@ namespace
 			{
 				weaponTexts[8 + i] = &AddReadOnly(aiNames[i]);
 			}
+
+			// The attack dummy: how far it stands, whether it bobs and turns, and what the AI attacks and her eyes are on
+			AddHeader("Attack dummy");
+			AddSlider("Dummy distance", EAnimatrixSetting::DummyDistance, 0.8, 4.5, 0.05, 2.6, "%.2f m");
+			AddButtonRow("Dummy", ERowKind::Toggle, { ButtonSpec{ "Moving", EAnimatrixAction::ToggleDummyMotion } });
+			cstr dummyNames[3] = { "Target", "Entry", "Eyes" };
+			for (int32 i = 0; i < 3; i++)
+			{
+				weaponTexts[11 + i] = &AddReadOnly(dummyNames[i]);
+			}
 			EndPage();
 		}
 
@@ -817,6 +828,34 @@ namespace
 			else
 			{
 				SafeFormat(lines[9], "off");
+			}
+			if (!info.hasDummy)
+			{
+				SafeFormat(lines[11], "no dummy");
+				SafeFormat(lines[12], "-");
+				SafeFormat(lines[13], "-");
+			}
+			else
+			{
+				if (info.isAttacking && info.attackSpot && *info.attackSpot)
+				{
+					SafeFormat(lines[11], "%s, %.2f m away", info.attackSpot, info.targetDistance);
+				}
+				else
+				{
+					SafeFormat(lines[11], "chest %.2f m away%s", info.targetDistance, info.isDummyMoving ? ", moving" : "");
+				}
+				if (info.isAttacking)
+				{
+					bool isClosing = info.approach == Dolls::Combat::EApproachPhase::Charging || info.approach == Dolls::Combat::EApproachPhase::StoppingCharge || info.approach == Dolls::Combat::EApproachPhase::Planting;
+					if (isClosing) SafeFormat(lines[12], "charge, %s, %.2f m/s", Dolls::Combat::ApproachPhaseName(info.approach), info.chargeSpeed);
+					else SafeFormat(lines[12], "%s attack", Dolls::Combat::AttackEntryName(info.entry));
+				}
+				else
+				{
+					SafeFormat(lines[12], info.isAI ? "between attacks" : "AI off");
+				}
+				SafeFormat(lines[13], "%s, %d picks", info.gazeSpot && *info.gazeSpot ? info.gazeSpot : "-", info.gazePicks);
 			}
 			for (int32 i = 0; i < WEAPON_LINES; i++)
 			{
@@ -1136,6 +1175,7 @@ namespace
 			case EAnimatrixSetting::Speed: return t.targetSpeed;
 			case EAnimatrixSetting::BodyTransparency: return t.bodyTransparency;
 			case EAnimatrixSetting::SwingSpeed: return weaponShown.swingSpeed > 0 ? weaponShown.swingSpeed : 1.0;
+			case EAnimatrixSetting::DummyDistance: return weaponShown.dummyDistance > 0 ? weaponShown.dummyDistance : 2.6;
 				default: return 0;
 			}
 		}
@@ -1261,6 +1301,10 @@ namespace
 				else if (buttonActions[i] == EAnimatrixAction::ToggleWeaponAI)
 				{
 					buttons[i]->SetPressedNoCallback(weaponShown.isAI);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ToggleDummyMotion)
+				{
+					buttons[i]->SetPressedNoCallback(weaponShown.isDummyMoving);
 				}
 				else if (buttonActions[i] == EAnimatrixAction::FileMenu)
 				{

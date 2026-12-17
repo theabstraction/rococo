@@ -3,6 +3,8 @@
 // Footwork: two sets, planted (feet flat, a wider braced base, knees flexed) and arched (heels up on the balls of the feet, bouncing), blended over a short time when she changes.
 // The step-drags of an advance move the lead foot first and drag the rear after it; a retreat moves the rear foot first. Her body travels smoothly over the whole step.
 // A bob dips her from the knees and hips and pitches her spine forward; a weave slips her under and out to one side in a U, rolling her spine into it.
+// The legwork of an attack: an attacking step lands the lead foot with the strike and drags the rear after it; a lunge drives the lead foot out, deep and leaning, the rear anchored, and comes back to guard.
+// The charge runs her body forward with quick alternating steps of the feet under it, and its braking plants a wider, lower base, leaning back against her momentum, the feet stopping where she will.
 // The fighter is a random scheduler, seeded from the weapons file so a run repeats: at random intervals it picks a move by its weight, never one that cannot start.
 // Nothing here knows a bone or a doll: the stage turns the pose into ankle targets, her model and her spine
 #include "animatrix.h"
@@ -11,6 +13,7 @@
 
 using namespace Rococo;
 using namespace Rococo::Animatrix;
+using namespace Rococo::Dolls;
 
 namespace
 {
@@ -25,21 +28,47 @@ namespace
 	class BoxerFootwork final : public IBoxerFootwork
 	{
 		FootworkSettings settings;
+		AttackSettings attack;
 		EFootworkSet set = EFootworkSet::Planted;
 		float arched = 0;
 		float travel = 0;        // Where her body is at rest between moves
 		float leadAt = 0;        // Where each foot is at rest between moves
 		float rearAt = 0;
 		float bounceClock = 0;
+		float limitBehind = 0;   // The travel she keeps within
+		float limitAhead = 0;
 
 		EFighterMove move = EFighterMove::Hold;
 		float moveClock = 0;
 		float moveSeconds = 0;
 		float stepLength = 0;    // Signed: forward positive
 
+		// The legwork of an attack
+		Combat::EAttackEntry entry = Combat::EAttackEntry::StandStill;
+		bool isEntering = false;
+		float entryClock = 0;
+		float entryMetres = 0;
+		float strikeSeconds = 0;
+		float recoverySeconds = 0;
+
+		// The charge: her body runs at chargeSpeed and her feet step under it, one at a time
+		bool isCharging = false;     // From the first SetCharge with a speed until her feet have closed under her again
+		bool isBraking = false;
+		float chargeSpeed = 0;
+		float chargeDeceleration = 0;
+		float bodySpeed = 0;
+		float brakeWeight = 0;       // Eases in and out with the braking
+		bool isFootStepping = false;
+		bool isLeadStepping = false;
+		float footClock = 0;
+		float footFrom = 0;
+		float footTo = 0;
+
 	public:
-		BoxerFootwork(const FootworkSettings& _settings) : settings(_settings)
+		BoxerFootwork(const FootworkSettings& _settings, const AttackSettings& _attack) : settings(_settings), attack(_attack)
 		{
+			limitBehind = -max(0.0f, settings.maxTravel);
+			limitAhead = max(0.0f, settings.maxTravel);
 		}
 
 		void Free() override
@@ -55,6 +84,13 @@ namespace
 			bounceClock = 0;
 			move = EFighterMove::Hold;
 			moveClock = moveSeconds = stepLength = 0;
+			isEntering = false;
+			entry = Combat::EAttackEntry::StandStill;
+			entryClock = entryMetres = strikeSeconds = recoverySeconds = 0;
+			isCharging = isBraking = false;
+			chargeSpeed = chargeDeceleration = bodySpeed = brakeWeight = 0;
+			isFootStepping = false;
+			footClock = footFrom = footTo = 0;
 		}
 
 		void SetFootwork(EFootworkSet newSet) override
@@ -69,12 +105,23 @@ namespace
 
 		bool IsBusy() const override
 		{
-			return move != EFighterMove::Hold;
+			return move != EFighterMove::Hold || isEntering || isCharging;
 		}
 
 		float Travel() const override
 		{
 			return travel;
+		}
+
+		float Speed() const override
+		{
+			return bodySpeed;
+		}
+
+		void SetTravelLimits(float behind, float ahead) override
+		{
+			limitBehind = min(0.0f, behind);
+			limitAhead = max(limitBehind, ahead);
 		}
 
 		float ByArch(float planted, float archedValue) const
@@ -91,9 +138,8 @@ namespace
 			case EFighterMove::Retreat:
 				{
 					float length = ByArch(settings.plantedStep, settings.archedStep);
-					float limit = max(0.0f, settings.maxTravel);
 					float to = travel + (newMove == EFighterMove::Advance ? length : -length);
-					to = clamp(to, -limit, limit);
+					to = clamp(to, limitBehind, limitAhead);
 					stepLength = to - travel;
 					if (fabsf(stepLength) < 0.01f) return false;
 					moveSeconds = max(0.05f, ByArch(settings.plantedStepSeconds, settings.archedStepSeconds));
@@ -114,6 +160,160 @@ namespace
 			return true;
 		}
 
+		bool TryStartAttackEntry(Combat::EAttackEntry newEntry, float metres, float strike, float recovery) override
+		{
+			if (newEntry == Combat::EAttackEntry::StandStill) return true;
+			if (newEntry != Combat::EAttackEntry::Step && newEntry != Combat::EAttackEntry::Lunge) return false;
+			if (IsBusy()) return false;
+			float room = newEntry == Combat::EAttackEntry::Step ? limitAhead - travel : 1.0e9f; // A lunge comes back, so it may reach past the limit
+			entryMetres = clamp(metres, 0.0f, max(0.0f, room));
+			strikeSeconds = max(0.05f, strike);
+			recoverySeconds = max(0.05f, recovery);
+			entry = newEntry;
+			entryClock = 0;
+			isEntering = true;
+			return true;
+		}
+
+		void SetCharge(float speed, float deceleration, bool braking) override
+		{
+			chargeSpeed = max(0.0f, speed);
+			chargeDeceleration = max(0.0f, deceleration);
+			isBraking = braking;
+			if (chargeSpeed > 0 || isBraking)
+			{
+				isCharging = true;
+				set = isBraking ? EFootworkSet::Planted : EFootworkSet::Arched;
+			}
+		}
+
+		// The charge: her body at the speed, and her feet stepping under and ahead of it, the one further behind first. Once the charge has stopped her feet close under her and the charge is over
+		void UpdateCharge(float step, float& leadX, float& rearX, float& leadLift, float& rearLift)
+		{
+			bodySpeed = chargeSpeed;
+			travel += bodySpeed * step;
+			if (travel >= limitAhead)
+			{
+				travel = limitAhead;
+				bodySpeed = 0;
+			}
+
+			float stepSeconds = max(0.08f, attack.chargeStepSeconds);
+			float target = travel;
+			if (isBraking)
+			{
+				target = travel + min(0.6f, Maths::Physics::GetStoppingDistance(bodySpeed, max(0.1f, chargeDeceleration)));
+			}
+			else if (bodySpeed > 0)
+			{
+				target = travel + bodySpeed * stepSeconds;
+			}
+			target = min(target, limitAhead);
+
+			if (!isFootStepping)
+			{
+				bool isLeadBehind = leadAt <= rearAt;
+				float behind = isLeadBehind ? leadAt : rearAt;
+				float other = isLeadBehind ? rearAt : leadAt;
+				// The foot further behind steps to the target, or the other if that one is further from it
+				bool stepLead = isLeadBehind;
+				if (fabsf(target - other) > fabsf(target - behind)) stepLead = !isLeadBehind;
+				float from = stepLead ? leadAt : rearAt;
+				if (fabsf(target - from) > 0.03f)
+				{
+					isFootStepping = true;
+					isLeadStepping = stepLead;
+					footClock = 0;
+					footFrom = from;
+					footTo = target;
+				}
+			}
+
+			if (isFootStepping)
+			{
+				footClock += step;
+				float t = clamp(footClock / stepSeconds, 0.0f, 1.0f);
+				float x = footFrom + (footTo - footFrom) * Maths::SmoothStep01(t);
+				float lift = max(0.0f, attack.chargeStepLift) * Hump(t);
+				if (isLeadStepping)
+				{
+					leadX = x;
+					leadLift = lift;
+				}
+				else
+				{
+					rearX = x;
+					rearLift = lift;
+				}
+				if (t >= 1.0f)
+				{
+					if (isLeadStepping) leadAt = footTo; else rearAt = footTo;
+					isFootStepping = false;
+				}
+			}
+
+			// Over once she has stopped and both feet are back under her
+			if (chargeSpeed <= 0 && !isBraking && !isFootStepping && fabsf(leadAt - travel) <= 0.03f && fabsf(rearAt - travel) <= 0.03f)
+			{
+				leadAt = rearAt = travel;
+				leadX = rearX = travel;
+				isCharging = false;
+				bodySpeed = 0;
+			}
+		}
+
+		// An attacking step or lunge, timed so the lead foot lands with the strike
+		void UpdateEntry(float step, float& leadX, float& rearX, float& bodyX, float& leadLift, float& rearLift, float& dip, float& leanDegrees)
+		{
+			entryClock += step;
+			float T = strikeSeconds;
+			float R = recoverySeconds;
+			float m = entryMetres;
+			float c = entryClock;
+			float lift = max(0.0f, settings.stepLift);
+
+			if (entry == Combat::EAttackEntry::Step)
+			{
+				float leadT = clamp((c - 0.15f * T) / (0.85f * T), 0.0f, 1.0f);
+				float rearSeconds = 0.6f * R;
+				float rearT = clamp((c - T) / rearSeconds, 0.0f, 1.0f);
+				float share = clamp(attack.stepBodyShare, 0.0f, 1.0f);
+				leadX = leadAt + m * Maths::SmoothStep01(leadT);
+				rearX = rearAt + m * Maths::SmoothStep01(rearT);
+				leadLift = lift * Hump(leadT);
+				rearLift = lift * Hump(rearT);
+				bodyX = travel + m * (share * Maths::SmoothStep01(clamp(c / T, 0.0f, 1.0f)) + (1.0f - share) * Maths::SmoothStep01(rearT));
+				if (c >= T + rearSeconds)
+				{
+					travel += m;
+					leadAt += m;
+					rearAt += m;
+					leadX = leadAt;
+					rearX = rearAt;
+					bodyX = travel;
+					isEntering = false;
+				}
+			}
+			else
+			{
+				// The lunge: out with the lead foot over the strike, the rear foot anchored, and back to guard over the recovery
+				float outT = clamp((c - 0.1f * T) / (0.9f * T), 0.0f, 1.0f);
+				float backT = clamp((c - T) / R, 0.0f, 1.0f);
+				float extension = Maths::SmoothStep01(outT) * (1.0f - Maths::SmoothStep01(backT));
+				leadX = leadAt + m * extension;
+				leadLift = 1.5f * lift * (c < T ? Hump(outT) : Hump(backT));
+				bodyX = travel + m * clamp(attack.lungeBodyShare, 0.0f, 1.0f) * extension;
+				dip += max(0.0f, attack.lungeCrouch) * extension;
+				leanDegrees += attack.lungeLean.degrees * extension;
+				if (c >= T + R)
+				{
+					leadX = leadAt;
+					bodyX = travel;
+					isEntering = false;
+				}
+			}
+		}
+
 		void Update(float dt, OUT FootworkPose& pose) override
 		{
 			pose = FootworkPose();
@@ -129,8 +329,26 @@ namespace
 			float rearLift = 0;
 			float dip = 0;
 			float slip = 0;
-			Degrees lean{ 0 };
+			float leanDegrees = 0;
 			Degrees roll{ 0 };
+			bool wasCharging = isCharging;
+			bool wasEntering = isEntering;
+			Combat::EAttackEntry entryShown = entry;
+
+			if (isCharging)
+			{
+				UpdateCharge(step, leadX, rearX, leadLift, rearLift);
+				bodyX = travel;
+			}
+			else
+			{
+				bodySpeed = 0;
+			}
+
+			if (isEntering)
+			{
+				UpdateEntry(step, leadX, rearX, bodyX, leadLift, rearLift, dip, leanDegrees);
+			}
 
 			if (move != EFighterMove::Hold)
 			{
@@ -177,8 +395,8 @@ namespace
 				case EFighterMove::Bob:
 					{
 						float h = Hump(t);
-						dip = settings.bobDepth * h;
-						lean = Degrees{ settings.bobLean.degrees * h };
+						dip += settings.bobDepth * h;
+						leanDegrees += settings.bobLean.degrees * h;
 					}
 					break;
 				case EFighterMove::WeaveLeft:
@@ -187,9 +405,9 @@ namespace
 						float side = move == EFighterMove::WeaveLeft ? 1.0f : -1.0f;
 						float h = Hump(t);
 						slip = side * settings.weaveWidth * h;
-						dip = settings.weaveDepth * h;
+						dip += settings.weaveDepth * h;
 						roll = Degrees{ side * settings.weaveRoll.degrees * h };
-						lean = Degrees{ 0.4f * settings.bobLean.degrees * h };
+						leanDegrees += 0.4f * settings.bobLean.degrees * h;
 					}
 					break;
 				default:
@@ -203,7 +421,22 @@ namespace
 				}
 			}
 
-			// The bounce of the arched set: a light dip at the bounce rate, which bends her knees, her feet staying on their balls
+			// Braking: she sinks into a wider base and leans back against her momentum, by how hard she brakes. Charging: she leans into the run
+			float brakeGoal = 0;
+			if (isCharging && isBraking)
+			{
+				float hardest = max(0.1f, attack.balance.brakeDeceleration);
+				brakeGoal = clamp(chargeDeceleration / hardest, 0.0f, 1.0f);
+			}
+			brakeWeight = Maths::Smoothing::EaseTowards(brakeWeight, brakeGoal, 12.0f, step);
+			dip += max(0.0f, attack.brakeCrouch) * brakeWeight;
+			leanDegrees -= attack.brakeLean.degrees * brakeWeight;
+			if (isCharging && attack.balance.maxChargeSpeed > 0)
+			{
+				leanDegrees += attack.chargeLean.degrees * clamp(bodySpeed / attack.balance.maxChargeSpeed, 0.0f, 1.0f);
+			}
+
+			// The bounce of the arched set: a light dip at the bounce rate, which bends her knees, her feet staying on their balls. Not while she runs in
 			bounceClock += step;
 			float rate = max(0.0f, settings.bounceRate);
 			if (rate > 0)
@@ -211,18 +444,23 @@ namespace
 				float period = 1.0f / rate;
 				while (bounceClock >= period) bounceClock -= period;
 			}
-			float bounce = rate > 0 ? 0.5f * (1.0f - cosf(2.0f * HALF_TURN * rate * bounceClock)) : 0.0f;
+			float bounce = rate > 0 && !isCharging ? 0.5f * (1.0f - cosf(2.0f * HALF_TURN * rate * bounceClock)) : 0.0f;
 			float crouch = ByArch(settings.plantedCrouch, settings.archedCrouch) + arched * settings.bounceHeight * bounce;
 
 			pose.leadFootShift = Vec3{ leadX, 0, leadLift };
 			pose.rearFootShift = Vec3{ rearX, 0, rearLift };
-			pose.spread = ByArch(settings.plantedWidth, settings.archedWidth);
+			pose.spread = ByArch(settings.plantedWidth, settings.archedWidth) + max(0.0f, attack.brakeWidth) * brakeWeight;
 			pose.heelLift = arched * max(0.0f, settings.heelLift);
 			pose.bodyShift = Vec3{ bodyX, slip, -crouch - dip };
-			pose.leanForward = lean;
+			pose.leanForward = Degrees{ leanDegrees };
 			pose.rollLeft = roll;
 			pose.arched = arched;
 			pose.set = set;
+			pose.isAttacking = isEntering || wasEntering;
+			pose.entry = pose.isAttacking ? entryShown : wasCharging ? Combat::EAttackEntry::Charge : Combat::EAttackEntry::StandStill;
+			pose.isCharging = wasCharging && !isBraking;
+			pose.isBraking = wasCharging && isBraking;
+			pose.speed = bodySpeed;
 		}
 	};
 
@@ -313,9 +551,9 @@ namespace
 
 namespace Rococo::Animatrix
 {
-	IBoxerFootwork* CreateBoxerFootwork(const FootworkSettings& settings)
+	IBoxerFootwork* CreateBoxerFootwork(const FootworkSettings& settings, const AttackSettings& attack)
 	{
-		return new BoxerFootwork(settings);
+		return new BoxerFootwork(settings, attack);
 	}
 
 	IFighterAI* CreateFighterAI(const FighterAISettings& settings)

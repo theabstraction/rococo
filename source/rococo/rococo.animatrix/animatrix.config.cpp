@@ -770,6 +770,36 @@ namespace
 		doll.weaponRig.hands[side] = h;
 	}
 
+	// (Gaze (EyesOf Face) (Eyes "...") (HeadChain "...") ...) of a doll file: her eyes and head in the Weapons mode
+	void ParseDollGaze(const ISEXMLDirective& d, Animatrix::DollSettings& doll)
+	{
+		auto& g = doll.gaze;
+		g = Animatrix::DollGazeSettings();
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "EyesOf")) g.eyesOf = GetString(a);
+			else if (Eq(name, "Eyes")) g.eyes = GetString(a);
+			else if (Eq(name, "HeadChain")) g.headChain = GetString(a);
+			else if (Eq(name, "MaxEyeYaw")) g.maxEyeYaw = Degrees{ clamp(GetFloat(a), 0.0f, 89.0f) };
+			else if (Eq(name, "MaxEyePitch")) g.maxEyePitch = Degrees{ clamp(GetFloat(a), 0.0f, 89.0f) };
+			else if (Eq(name, "SaccadeRate")) g.saccadeRate = clamp(GetFloat(a), 0.0f, 1000.0f);
+			else if (Eq(name, "HeadThreshold")) g.headThreshold = Degrees{ clamp(GetFloat(a), 0.0f, 89.0f) };
+			else if (Eq(name, "HeadShare")) g.headShare = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "HeadYawLimit")) g.headYawLimit = Degrees{ clamp(GetFloat(a), 0.0f, 89.0f) };
+			else if (Eq(name, "HeadPitchUpLimit")) g.headPitchUpLimit = Degrees{ clamp(GetFloat(a), 0.0f, 89.0f) };
+			else if (Eq(name, "HeadPitchDownLimit")) g.headPitchDownLimit = Degrees{ clamp(GetFloat(a), 0.0f, 89.0f) };
+			else if (Eq(name, "HeadTurnRate")) g.headTurnRate = clamp(GetFloat(a), 0.0f, 1000.0f);
+			else ThrowUnknown(d, a);
+		}
+		if (g.eyes.length() == 0 && g.headChain.length() == 0)
+		{
+			ThrowSex(d.S(), "(Gaze ...) needs (Eyes \"<bones>\"), (HeadChain \"<bones>\") or both");
+		}
+		g.isDefined = true;
+	}
+
 	// (BodyCapsule (Name ...) (Part Torso) (From <bone>) (To <bone>) (Radius ...)) of a doll file
 	void ParseBodyCapsule(const ISEXMLDirective& d, Animatrix::DollSettings& doll)
 	{
@@ -1118,6 +1148,123 @@ namespace
 		swing.keys[swing.keyCount++] = k;
 	}
 
+	const cstr attackKindNames[] = { "Cut", "Thrust" };
+
+	// (Targets "Head Throat") or (#List Targets Head Throat): vulnerable spots, by the names of Dolls::Combat::EVulnerableSpot
+	Combat::VulnerableSpotSet GetSpotSet(const ISEXMLAttribute& a)
+	{
+		HString list = GetNameList(a);
+		Combat::VulnerableSpotSet set;
+		cstr p = list.c_str();
+		char name[64];
+		while (*p)
+		{
+			while (*p == ' ' || *p == ',') p++;
+			if (!*p) break;
+			int32 n = 0;
+			while (*p && *p != ' ' && *p != ',')
+			{
+				if (n < (int32)sizeof(name) - 1) name[n++] = *p;
+				p++;
+			}
+			name[n] = 0;
+			Combat::EVulnerableSpot spot = Combat::EVulnerableSpot::Chest;
+			if (!Combat::TryParseVulnerableSpot(name, OUT spot))
+			{
+				ThrowSex(a.S(), "Unknown vulnerable spot %s. Known: Head Throat Chest LeftShoulder RightShoulder Abdomen Groin LeftLeg RightLeg", name);
+			}
+			set = Combat::WithSpot(set, spot);
+		}
+		return set;
+	}
+
+	// (Dummy ...) of a weapons file
+	void ParseDummy(const ISEXMLDirective& d, Animatrix::DummySettings& m)
+	{
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "Shown")) m.isShown = GetBool(a);
+			else if (Eq(name, "Distance")) m.distance = GetFloat(a);
+			else if (Eq(name, "MinDistance")) m.minDistance = max(0.3f, GetFloat(a));
+			else if (Eq(name, "MaxDistance")) m.maxDistance = GetFloat(a);
+			else if (Eq(name, "BaseRadius")) m.baseRadius = max(0.01f, GetFloat(a));
+			else if (Eq(name, "BaseHeight")) m.baseHeight = max(0.005f, GetFloat(a));
+			else if (Eq(name, "HipHeight")) m.hipHeight = max(0.2f, GetFloat(a));
+			else if (Eq(name, "LegSpread")) m.legSpread = max(0.0f, GetFloat(a));
+			else if (Eq(name, "LegRadius")) m.legRadius = max(0.005f, GetFloat(a));
+			else if (Eq(name, "WaistRadius")) m.waistRadius = max(0.02f, GetFloat(a));
+			else if (Eq(name, "ChestRadius")) m.chestRadius = max(0.02f, GetFloat(a));
+			else if (Eq(name, "ShoulderHeight")) m.shoulderHeight = max(0.3f, GetFloat(a));
+			else if (Eq(name, "ShoulderWidth")) m.shoulderWidth = max(0.05f, GetFloat(a));
+			else if (Eq(name, "ArmLength")) m.armLength = max(0.0f, GetFloat(a));
+			else if (Eq(name, "ArmRadius")) m.armRadius = max(0.005f, GetFloat(a));
+			else if (Eq(name, "NeckLength")) m.neckLength = max(0.0f, GetFloat(a));
+			else if (Eq(name, "NeckRadius")) m.neckRadius = max(0.005f, GetFloat(a));
+			else if (Eq(name, "HeadRadius")) m.headRadius = max(0.02f, GetFloat(a));
+			else if (Eq(name, "Moving")) m.isMoving = GetBool(a);
+			else if (Eq(name, "BobHeight")) m.bobHeight = max(0.0f, GetFloat(a));
+			else if (Eq(name, "BobRate")) m.bobRate = max(0.0f, GetFloat(a));
+			else if (Eq(name, "TurnAmplitude")) m.turnAmplitude = GetDegrees(a);
+			else if (Eq(name, "TurnRate")) m.turnRate = max(0.0f, GetFloat(a));
+			else ThrowUnknown(d, a);
+		}
+		m.maxDistance = max(m.minDistance, m.maxDistance);
+		m.distance = clamp(m.distance, m.minDistance, m.maxDistance);
+	}
+
+	// (Attack ...) of a weapons file
+	void ParseAttack(const ISEXMLDirective& d, Animatrix::AttackSettings& k)
+	{
+		auto& b = k.balance;
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "StepDistance")) b.stepDistance = max(0.0f, GetFloat(a));
+			else if (Eq(name, "LungeDistance")) b.lungeDistance = max(0.0f, GetFloat(a));
+			else if (Eq(name, "RangeTolerance")) b.rangeTolerance = max(0.0f, GetFloat(a));
+			else if (Eq(name, "MaxChargeSpeed")) b.maxChargeSpeed = max(0.0f, GetFloat(a));
+			else if (Eq(name, "ChargeAcceleration")) b.chargeAcceleration = max(0.0f, GetFloat(a));
+			else if (Eq(name, "BrakeDeceleration")) b.brakeDeceleration = max(0.1f, GetFloat(a));
+			else if (Eq(name, "StoppingMargin")) b.stoppingMargin = max(0.0f, GetFloat(a));
+			else if (Eq(name, "LungeSlack")) b.lungeSlack = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "PlantSeconds")) b.plantSeconds = max(0.0f, GetFloat(a));
+			else if (Eq(name, "SettleSpeed")) b.settleSpeed = max(0.0f, GetFloat(a));
+			else if (Eq(name, "LungeCrouch")) k.lungeCrouch = max(0.0f, GetFloat(a));
+			else if (Eq(name, "LungeLean")) k.lungeLean = GetDegrees(a);
+			else if (Eq(name, "LungeBodyShare")) k.lungeBodyShare = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "StepBodyShare")) k.stepBodyShare = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "ChargeStepSeconds")) k.chargeStepSeconds = max(0.08f, GetFloat(a));
+			else if (Eq(name, "ChargeStepLift")) k.chargeStepLift = max(0.0f, GetFloat(a));
+			else if (Eq(name, "ChargeLean")) k.chargeLean = GetDegrees(a);
+			else if (Eq(name, "BrakeCrouch")) k.brakeCrouch = max(0.0f, GetFloat(a));
+			else if (Eq(name, "BrakeLean")) k.brakeLean = GetDegrees(a);
+			else if (Eq(name, "BrakeWidth")) k.brakeWidth = max(0.0f, GetFloat(a));
+			else if (Eq(name, "MinStandOff")) k.minStandOff = max(0.3f, GetFloat(a));
+			else if (Eq(name, "MaxAimShift")) k.maxAimShift = max(0.0f, GetFloat(a));
+			else if (Eq(name, "CentreOfMassHeight")) k.centreOfMassHeight = max(0.1f, GetFloat(a));
+			else if (Eq(name, "SupportAhead")) k.supportAhead = max(0.01f, GetFloat(a));
+			else ThrowUnknown(d, a);
+		}
+	}
+
+	// (Gaze ...) of a weapons file: how often her eyes pick a spot of the dummy
+	void ParseGazeSchedule(const ISEXMLDirective& d, Combat::GazeScheduleSettings& g)
+	{
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			cstr name = a.Name();
+			if (Eq(name, "Interval")) g.intervalSeconds = max(0.05f, GetFloat(a));
+			else if (Eq(name, "Jitter")) g.jitterSeconds = max(0.0f, GetFloat(a));
+			else if (Eq(name, "AttackBias")) g.attackBias = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(name, "Seed")) g.seed = (uint32)max(0, GetInt(a));
+			else ThrowUnknown(d, a);
+		}
+	}
+
 	void ParseSwing(const ISEXMLDirective& d, Animatrix::WeaponsSettings& ws)
 	{
 		if (ws.swingCount >= Animatrix::MAX_SWINGS)
@@ -1139,6 +1286,9 @@ namespace
 			else if (Eq(name, "Recovery")) sw.recovery = GetFloat(a);
 			else if (Eq(name, "Lunge")) sw.lunge = GetFloat(a);
 			else if (Eq(name, "Slide")) sw.slide = GetFloat(a);
+			else if (Eq(name, "Kind")) sw.kind = (Combat::EAttackKind)ParseNamed(a, attackKindNames, "attack kind");
+			else if (Eq(name, "Targets")) sw.targets = GetSpotSet(a);
+			else if (Eq(name, "Reach")) sw.reach = max(0.0f, GetFloat(a));
 			else ThrowUnknown(d, a);
 		}
 
@@ -1170,6 +1320,26 @@ namespace
 		}
 
 		ws.swings[ws.swingCount++] = sw;
+	}
+
+	void BuildDollGaze(const Animatrix::DollSettings& doll, ISEXMLBuilder& b)
+	{
+		auto& g = doll.gaze;
+		if (!g.isDefined) return;
+		b.AddDirective("Gaze");
+		if (g.eyesOf.length() > 0) b.AddStringLiteral("EyesOf", g.eyesOf.c_str());
+		if (g.eyes.length() > 0) b.AddStringLiteral("Eyes", g.eyes.c_str());
+		if (g.headChain.length() > 0) b.AddStringLiteral("HeadChain", g.headChain.c_str());
+		AppendNumber(b, "MaxEyeYaw", g.maxEyeYaw.degrees);
+		AppendNumber(b, "MaxEyePitch", g.maxEyePitch.degrees);
+		AppendNumber(b, "SaccadeRate", g.saccadeRate);
+		AppendNumber(b, "HeadThreshold", g.headThreshold.degrees);
+		AppendNumber(b, "HeadShare", g.headShare);
+		AppendNumber(b, "HeadYawLimit", g.headYawLimit.degrees);
+		AppendNumber(b, "HeadPitchUpLimit", g.headPitchUpLimit.degrees);
+		AppendNumber(b, "HeadPitchDownLimit", g.headPitchDownLimit.degrees);
+		AppendNumber(b, "HeadTurnRate", g.headTurnRate);
+		b.CloseDirective();
 	}
 
 	void BuildWeaponRig(const Animatrix::DollSettings& doll, ISEXMLBuilder& b)
@@ -1271,7 +1441,8 @@ namespace Rococo::Animatrix
 		{ "Time scale", "How fast the simulation plays. Lower it for slow motion, to study a single step; raise it above 1 to play faster than real time." },
 		{ "Speed", "How fast she is asked to travel along the track, in metres a second. Raise it to take her from a stroll to a run; at 0 she stops and settles her feet." },
 		{ "Transparency", "How see through her body is. Raise it to fade her skin away and show the bones inside; at 0 she is solid." },
-		{ "Swing speed", "How fast her swings play in the Weapons mode. Lower it to study a cut in slow motion; 1 is the timing of the weapons file." }
+		{ "Swing speed", "How fast her swings play in the Weapons mode. Lower it to study a cut in slow motion; 1 is the timing of the weapons file." },
+		{ "Dummy distance", "How far the attack dummy stands from where she starts, in metres. Close, she strikes where she stands or steps in; far, she lunges or charges and brakes first." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -1395,13 +1566,14 @@ namespace Rococo::Animatrix
 					else if (Eq(fqName, "FaceNode")) ParseFaceNode(d, config.doll);
 					else if (Eq(fqName, "WeaponHand")) ParseWeaponHand(d, config.doll);
 					else if (Eq(fqName, "BodyCapsule")) ParseBodyCapsule(d, config.doll);
+					else if (Eq(fqName, "Gaze")) ParseDollGaze(d, config.doll);
 					else if (Eq(fqName, "Stage")) ParseStage(d, config.stage);
 					else if (Eq(fqName, "Step")) ParseStep(d, config.stage);
 					else if (Eq(fqName, "Playback")) ParsePlayback(d, config.playback);
 					else if (Eq(fqName, "Display")) ParseDisplay(d, config.display);
 					else if (Eq(fqName, "Lighting")) ParseLighting(d, config.lighting);
 					else if (Eq(fqName, "Walk")) ParseWalk(d, config.walk);
-					else ThrowSex(d.S(), "Unknown directive (%s ...). Known: Animatrix, Doll, Section, SkinFold, FaceNode, WeaponHand, BodyCapsule, Stage, Step, Playback, Display, Lighting, Walk", fqName);
+					else ThrowSex(d.S(), "Unknown directive (%s ...). Known: Animatrix, Doll, Section, SkinFold, FaceNode, WeaponHand, BodyCapsule, Gaze, Stage, Step, Playback, Display, Lighting, Walk", fqName);
 				}
 
 				bool isDollFile = config.dollFile.length() > 0;
@@ -1439,7 +1611,8 @@ namespace Rococo::Animatrix
 					else if (Eq(fqName, "FaceNode")) ParseFaceNode(d, doll);
 					else if (Eq(fqName, "WeaponHand")) ParseWeaponHand(d, doll);
 					else if (Eq(fqName, "BodyCapsule")) ParseBodyCapsule(d, doll);
-					else ThrowSex(d.S(), "Unknown directive (%s ...) in a doll file. Known: Doll, Section, SkinFold, FaceNode, WeaponHand, BodyCapsule", fqName);
+					else if (Eq(fqName, "Gaze")) ParseDollGaze(d, doll);
+					else ThrowSex(d.S(), "Unknown directive (%s ...) in a doll file. Known: Doll, Section, SkinFold, FaceNode, WeaponHand, BodyCapsule, Gaze", fqName);
 				}
 
 				if (!hasDoll)
@@ -1514,7 +1687,10 @@ namespace Rococo::Animatrix
 					else if (Eq(fqName, "FighterAI")) ParseFighterAI(d, weapons.fighter);
 					else if (Eq(fqName, "ArmPhysics")) ParseArmPhysics(d, weapons.armPhysics);
 					else if (Eq(fqName, "Balance")) ParseBalance(d, weapons.balance);
-					else ThrowSex(d.S(), "Unknown directive (%s ...) in a weapons file. Known: Weapon, Stance, Guard, Swing, Arena, Footwork, FighterAI, ArmPhysics, Balance", fqName);
+					else if (Eq(fqName, "Dummy")) ParseDummy(d, weapons.dummy);
+					else if (Eq(fqName, "Attack")) ParseAttack(d, weapons.attack);
+					else if (Eq(fqName, "Gaze")) ParseGazeSchedule(d, weapons.gaze);
+					else ThrowSex(d.S(), "Unknown directive (%s ...) in a weapons file. Known: Weapon, Stance, Guard, Swing, Arena, Footwork, FighterAI, ArmPhysics, Balance, Dummy, Attack, Gaze", fqName);
 
 					if (!Eq(fqName, "Swing") && d.NumberOfChildren() > 0)
 					{
@@ -1599,6 +1775,7 @@ namespace Rococo::Animatrix
 		}
 
 		BuildWeaponRig(doll, b);
+		BuildDollGaze(doll, b);
 	}
 
 	void BuildConfig(const AnimatrixConfig& config, ISEXMLBuilder& b)

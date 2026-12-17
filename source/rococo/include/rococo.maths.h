@@ -1327,6 +1327,13 @@ namespace Rococo
 		// The rotation with its angle cut down to maxRadians about the same axis. A rotation within the limit is returned as it is
 		[[nodiscard]] Matrix4x4 ClampRotation(cr_m4x4 rotation, float maxRadians);
 
+		// The yaw and pitch of a direction in a frame that faces forward with up above it: yaw anticlockwise about up from forward (towards Cross(up, forward), the frame's left), pitch up from the plane
+		// of forward and left. Forward and up must be unit and perpendicular. The direction need not be unit; a zero direction gives 0 and 0
+		void GetYawPitchInFrame(cr_vec3 direction, cr_vec3 forward, cr_vec3 up, OUT Radians& yaw, OUT Radians& pitch);
+
+		// The unit direction of the yaw and pitch in the frame of forward and up, the inverse of GetYawPitchInFrame
+		[[nodiscard]] Vec3 GetDirectionInFrame(Radians yaw, Radians pitch, cr_vec3 forward, cr_vec3 up);
+
 		// The swing-twist split of a rotation about the unit axis, rotation = swing * twist, where twist turns about the axis and swing about an axis perpendicular to it. Returns the twist, radians from -pi to pi, anticlockwise looking down the axis
 		[[nodiscard]] float TwistAbout(cr_m4x4 rotation, cr_vec3 axis);
 
@@ -1526,6 +1533,22 @@ namespace Rococo
 
 		// The point of the convex polygon, anticlockwise, nearest to p: p itself if it is inside. A polygon of no points gives p
 		[[nodiscard]] Vec2 GetClosestPointOfConvexPolygon(cr_vec2 p, const Vec2* polygon, int32 count);
+
+		// ---- Braking and balance of a body that runs and stops, such as a fighter closing on a target ----
+
+		// The distance a body moving at speed covers as it brakes to a stop at a constant deceleration: v^2 / (2 a). A body at rest, or moving backwards, needs none.
+		// A deceleration of 0 or less never stops a moving body: FLT_MAX
+		[[nodiscard]] float GetStoppingDistance(float speed, float deceleration);
+
+		// The fastest a body may move and still brake to a stop within the distance at the deceleration: sqrt(2 a d), the inverse of GetStoppingDistance. 0 for no distance or no deceleration
+		[[nodiscard]] float GetSpeedToStopWithin(float distance, float deceleration);
+
+		// speed moved towards goal by dt, rising by at most acceleration dt and falling by at most deceleration dt, landing on the goal when it is within that. Rates of 0 or less hold the speed
+		[[nodiscard]] float StepSpeedTowards(float speed, float goal, float acceleration, float deceleration, float dt);
+
+		// The largest horizontal acceleration or deceleration a body can take on its feet without tipping, by the linear inverted pendulum: its zero moment point, g a / h ahead of or behind
+		// its centre of mass over the floor, must stay within its support, supportReach from that point to the edge of its feet the way it is pushed. A centre of mass of no height, or no reach, gives 0
+		[[nodiscard]] float GetMaxBalancedAcceleration(float centreOfMassHeight, float supportReach, float gravity = 9.81f);
 	}
 
 	namespace Maths::Smoothing

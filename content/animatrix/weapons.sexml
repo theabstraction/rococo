@@ -5,9 +5,10 @@
 // (Weapon ...): Name, Material Steel|Wood, Length, Radius, TipRadius, CrossAlong, CrossLength, CrossRadius, PommelRadius, HandleLength, GripRadius (what the hands close round; 0 or none is the handle as drawn), LeftGrip and RightGrip (metres from the butt), LeftThumb and RightThumb Point|Butt (the way the thumb points along it, Point if none), Mass (kilograms) and BalanceAlong (its centre of mass, metres from the butt) for the physics of the AI mode. The hold is the mean of the grips.
 // (Stance ...): the fighting stance for a left lead: LeadFoot, RearFoot (ankles, facing space), LeadFootYaw, RearFootYaw, HipYaw, Twist, Lean (degrees), Crouch (metres), Lead Left|Right, KneePole. A right lead mirrors it.
 // (Guard ...): Name, #List Weapons, #Vec3 Hold (the hold, facing space, before the crouch), #Vec3 Point (the way the point goes), #Vec3 Edge (the way the edge faces), and optional Lead, Crouch, Twist, Lean.
-// (Swing ...): Name, #List Weapons, From and To guards (optional), Approach, Duration, Recovery (seconds), then : and its keys (Key (Time) (Phase WindUp|Strike|FollowThrough) (#Vec3 Hold) (#Vec3 Point) (#Vec3 Edge)).
+// (Swing ...): Name, #List Weapons, From and To guards (optional), Approach, Duration, Recovery (seconds), Kind Cut|Thrust and Targets (the vulnerable spots of the dummy it is for: Head Throat Chest LeftShoulder RightShoulder Abdomen Groin LeftLeg RightLeg), Reach (metres, 0 measures it from its strike), then : and its keys (Key (Time) (Phase WindUp|Strike|FollowThrough) (#Vec3 Hold) (#Vec3 Point) (#Vec3 Edge)).
 // (Arena ...): CameraDistance, CameraHeight, CameraYaw, CameraPitch, FloorSize, Clearance, SolverIterations, HandClearance.
 // (Footwork ...), (FighterAI ...), (ArmPhysics ...) and (Balance ...): the AI mode, at the end of the file, one setting a line.
+// (Dummy ...), (Attack ...) and (Gaze ...): the attack dummy in front of her, how the AI closes on it and strikes, and how her eyes pick its spots, after them, one setting a line.
 
 // A one handed (arming) sword, three and a half feet
 (Weapon (Name OneHandSword) (Material Steel) (Length 1.0668) (Radius 0.012) (TipRadius 0.003) (CrossAlong 0.16) (CrossLength 0.22) (CrossRadius 0.008) (PommelRadius 0.022) (HandleLength 0.16) (GripRadius 0.0138) (RightGrip 0.09) (Mass 1.1) (BalanceAlong 0.24))
@@ -48,70 +49,86 @@
 
 // ---- HEMA cuts ----
 // The cut from above, from the roof down the middle
-(Swing (Name Oberhau) (#List Weapons TwoHandSword OneHandSword) (From VomTag) (To Alber) (Approach 0.3) (Duration 0.55) (Recovery 0.5) :
+(Swing (Name Oberhau) (#List Weapons TwoHandSword OneHandSword) (From VomTag) (To Alber) (Approach 0.3) (Duration 0.55) (Recovery 0.5) (Kind Cut) (Targets "Head LeftShoulder RightShoulder") :
 	(Key (Time 0.12) (Phase WindUp) (#Vec3 Hold 0.00 -0.20 1.55) (#Vec3 Point -0.6 0 0.8) (#Vec3 Edge 1 0 0))
 	(Key (Time 0.28) (Phase Strike) (#Vec3 Hold 0.35 -0.08 1.45) (#Vec3 Point 0.6 0 0.8) (#Vec3 Edge 1 0 -0.5))
 	(Key (Time 0.38) (Phase Strike) (#Vec3 Hold 0.45 -0.03 1.20) (#Vec3 Point 1 0 0) (#Vec3 Edge 0 0 -1))
 )
 
 // The strike of wrath: from the right shoulder, diagonally down to her left
-(Swing (Name Zornhau) (#List Weapons TwoHandSword OneHandSword) (From VomTag) (To Alber) (Approach 0.3) (Duration 0.5) (Recovery 0.5) :
+(Swing (Name Zornhau) (#List Weapons TwoHandSword OneHandSword) (From VomTag) (To Alber) (Approach 0.3) (Duration 0.5) (Recovery 0.5) (Kind Cut) (Targets "Head Throat LeftShoulder") :
 	(Key (Time 0.1) (Phase WindUp) (#Vec3 Hold 0.00 -0.22 1.50) (#Vec3 Point -0.5 -0.3 0.8) (#Vec3 Edge 1 0.3 0))
 	(Key (Time 0.25) (Phase Strike) (#Vec3 Hold 0.40 0.00 1.30) (#Vec3 Point 0.8 0.4 0.2) (#Vec3 Edge 0 1 -1))
 	(Key (Time 0.38) (Phase FollowThrough) (#Vec3 Hold 0.40 0.10 1.00) (#Vec3 Point 0.6 0.6 -0.5) (#Vec3 Edge 0 1 -1))
 )
 
 // The middle cut, level, from her right
-(Swing (Name Mittelhau) (#List Weapons TwoHandSword OneHandSword) (From Ochs) (To Langort) (Approach 0.3) (Duration 0.55) (Recovery 0.5) :
+(Swing (Name Mittelhau) (#List Weapons TwoHandSword OneHandSword) (From Ochs) (To Langort) (Approach 0.3) (Duration 0.55) (Recovery 0.5) (Kind Cut) (Targets "Throat Chest Abdomen") :
 	(Key (Time 0.12) (Phase WindUp) (#Vec3 Hold 0.10 -0.30 1.30) (#Vec3 Point -0.3 -1 0.1) (#Vec3 Edge 1 0 0))
 	(Key (Time 0.28) (Phase Strike) (#Vec3 Hold 0.45 -0.05 1.25) (#Vec3 Point 0.7 -0.7 0) (#Vec3 Edge 0.7 0.7 0))
 	(Key (Time 0.42) (Phase FollowThrough) (#Vec3 Hold 0.35 0.25 1.25) (#Vec3 Point 0.3 1 0) (#Vec3 Edge -1 0.3 0))
 )
 
 // The cut from below, rising from her right
-(Swing (Name Unterhau) (#List Weapons TwoHandSword OneHandSword) (To Langort) (Approach 0.3) (Duration 0.5) (Recovery 0.5) :
+(Swing (Name Unterhau) (#List Weapons TwoHandSword OneHandSword) (To Langort) (Approach 0.3) (Duration 0.5) (Recovery 0.5) (Kind Cut) (Targets "Groin Abdomen LeftLeg RightLeg") :
 	(Key (Time 0.12) (Phase WindUp) (#Vec3 Hold 0.10 -0.25 0.85) (#Vec3 Point -0.6 -0.4 -0.6) (#Vec3 Edge 0 0 1))
 	(Key (Time 0.28) (Phase Strike) (#Vec3 Hold 0.40 -0.05 1.00) (#Vec3 Point 0.8 0.2 0.3) (#Vec3 Edge 0 0 1))
 	(Key (Time 0.40) (Phase FollowThrough) (#Vec3 Hold 0.35 0.15 1.35) (#Vec3 Point 0.5 0.5 0.7) (#Vec3 Edge -0.3 0 1))
 )
 
 // ---- Kenjutsu cuts ----
-(Swing (Name "Shomen-uchi") (#List Weapons TwoHandSword) (From Jodan) (To Chudan) (Approach 0.3) (Duration 0.45) (Recovery 0.5) :
+(Swing (Name "Shomen-uchi") (#List Weapons TwoHandSword) (From Jodan) (To Chudan) (Approach 0.3) (Duration 0.45) (Recovery 0.5) (Kind Cut) (Targets "Head") :
 	(Key (Time 0.12) (Phase Strike) (#Vec3 Hold 0.35 -0.03 1.60) (#Vec3 Point 0.5 0 1) (#Vec3 Edge 1 0 0))
 	(Key (Time 0.24) (Phase Strike) (#Vec3 Hold 0.50 0.00 1.30) (#Vec3 Point 1 0 0.15) (#Vec3 Edge 0 0 -1))
 	(Key (Time 0.34) (Phase FollowThrough) (#Vec3 Hold 0.45 0.00 1.10) (#Vec3 Point 1 0 -0.1) (#Vec3 Edge 0 0 -1))
 )
 
-(Swing (Name "Kesa-giri") (#List Weapons TwoHandSword) (From Hasso) (To Gedan) (Approach 0.3) (Duration 0.5) (Recovery 0.5) :
+(Swing (Name "Kesa-giri") (#List Weapons TwoHandSword) (From Hasso) (To Gedan) (Approach 0.3) (Duration 0.5) (Recovery 0.5) (Kind Cut) (Targets "LeftShoulder RightShoulder Throat") :
 	(Key (Time 0.1) (Phase WindUp) (#Vec3 Hold 0.12 -0.15 1.50) (#Vec3 Point -0.2 -0.2 1) (#Vec3 Edge 1 0 0))
 	(Key (Time 0.25) (Phase Strike) (#Vec3 Hold 0.40 -0.05 1.30) (#Vec3 Point 0.7 0.3 0.5) (#Vec3 Edge 0.3 0.5 -0.8))
 	(Key (Time 0.38) (Phase FollowThrough) (#Vec3 Hold 0.35 0.15 0.95) (#Vec3 Point 0.5 0.6 -0.6) (#Vec3 Edge 0 1 -1))
 )
 
-(Swing (Name "Do-giri") (#List Weapons TwoHandSword) (From Chudan) (To Chudan) (Approach 0.25) (Duration 0.5) (Recovery 0.5) :
+(Swing (Name "Do-giri") (#List Weapons TwoHandSword) (From Chudan) (To Chudan) (Approach 0.25) (Duration 0.5) (Recovery 0.5) (Kind Cut) (Targets "Abdomen Chest") :
 	(Key (Time 0.12) (Phase WindUp) (#Vec3 Hold 0.15 -0.25 1.25) (#Vec3 Point -0.4 -0.8 0.3) (#Vec3 Edge 0.5 0.8 0))
 	(Key (Time 0.26) (Phase Strike) (#Vec3 Hold 0.45 -0.05 1.05) (#Vec3 Point 0.7 -0.6 0) (#Vec3 Edge 0.6 0.8 0))
 	(Key (Time 0.40) (Phase FollowThrough) (#Vec3 Hold 0.35 0.25 1.05) (#Vec3 Point 0.2 1 0) (#Vec3 Edge -1 0.2 0))
 )
 
-(Swing (Name "Kiri-age") (#List Weapons TwoHandSword) (From WakiGamae) (To Chudan) (Approach 0.3) (Duration 0.5) (Recovery 0.5) :
+(Swing (Name "Kiri-age") (#List Weapons TwoHandSword) (From WakiGamae) (To Chudan) (Approach 0.3) (Duration 0.5) (Recovery 0.5) (Kind Cut) (Targets "Groin Abdomen LeftLeg") :
 	(Key (Time 0.12) (Phase WindUp) (#Vec3 Hold 0.30 -0.12 0.95) (#Vec3 Point 0.6 -0.3 -0.4) (#Vec3 Edge 0 0 1))
 	(Key (Time 0.26) (Phase Strike) (#Vec3 Hold 0.45 0.00 1.15) (#Vec3 Point 0.8 0.2 0.4) (#Vec3 Edge -0.2 0.3 1))
 	(Key (Time 0.40) (Phase FollowThrough) (#Vec3 Hold 0.30 0.15 1.45) (#Vec3 Point 0.3 0.4 0.9) (#Vec3 Edge -1 0 0.3))
 )
 
+// The thrusts of the swords, for the dummy's throat, chest and belly: from Langort, from Chudan and the one handed stoccata from Terza
+(Swing (Name Stich) (#List Weapons TwoHandSword OneHandSword) (From Langort) (To Langort) (Approach 0.25) (Duration 0.4) (Recovery 0.45) (Kind Thrust) (Targets "Throat Chest Abdomen") :
+	(Key (Time 0.10) (Phase WindUp) (#Vec3 Hold 0.22 -0.05 1.24) (#Vec3 Point 1 0 0.08) (#Vec3 Edge 0 0 -1))
+	(Key (Time 0.26) (Phase Strike) (#Vec3 Hold 0.55 -0.03 1.30) (#Vec3 Point 1 0 0.02) (#Vec3 Edge 0 0 -1))
+)
+
+(Swing (Name Tsuki) (#List Weapons TwoHandSword) (From Chudan) (To Chudan) (Approach 0.25) (Duration 0.4) (Recovery 0.45) (Kind Thrust) (Targets "Throat Chest") :
+	(Key (Time 0.10) (Phase WindUp) (#Vec3 Hold 0.22 -0.05 1.05) (#Vec3 Point 1 0 0.45) (#Vec3 Edge 0 0 -1))
+	(Key (Time 0.26) (Phase Strike) (#Vec3 Hold 0.50 -0.03 1.30) (#Vec3 Point 1 0 0.10) (#Vec3 Edge 0 0 -1))
+)
+
+(Swing (Name Stoccata) (#List Weapons OneHandSword) (From Terza) (To Terza) (Approach 0.25) (Duration 0.4) (Recovery 0.45) (Kind Thrust) (Targets "Chest Abdomen Throat") :
+	(Key (Time 0.10) (Phase WindUp) (#Vec3 Hold 0.30 -0.18 1.08) (#Vec3 Point 1 0.05 0.15) (#Vec3 Edge 0 0 -1))
+	(Key (Time 0.26) (Phase Strike) (#Vec3 Hold 0.70 -0.08 1.30) (#Vec3 Point 1 0.03 0.0) (#Vec3 Edge 0 0 -1))
+)
+
 // ---- Staff thrusts, like a spear: she draws back a little, lunges forward, the rear hand drives the butt forward and the shaft slides through the lead hand, and the tip travels about a metre ----
-(Swing (Name "Head Thrust") (#List Weapons Staff) (From HighGuard) (To HighGuard) (Approach 0.25) (Duration 0.45) (Recovery 0.5) (Lunge 0.7) (Slide 0.50) :
+(Swing (Name "Head Thrust") (#List Weapons Staff) (From HighGuard) (To HighGuard) (Approach 0.25) (Duration 0.45) (Recovery 0.5) (Lunge 0.7) (Slide 0.50) (Kind Thrust) (Targets "Head Throat") :
 	(Key (Time 0.10) (Phase WindUp) (#Vec3 Hold 0.28 -0.10 1.36) (#Vec3 Point 1 0.12 0.22) (#Vec3 Edge 0 0 -1))
 	(Key (Time 0.32) (Phase Strike) (#Vec3 Hold 1.03 -0.03 1.48) (#Vec3 Point 1 0.04 0.10) (#Vec3 Edge 0 0 -1))
 )
 
-(Swing (Name "Groin Thrust") (#List Weapons Staff) (From MiddleWard) (To MiddleWard) (Approach 0.25) (Duration 0.45) (Recovery 0.5) (Lunge 0.7) (Slide 0.50) :
+(Swing (Name "Groin Thrust") (#List Weapons Staff) (From MiddleWard) (To MiddleWard) (Approach 0.25) (Duration 0.45) (Recovery 0.5) (Lunge 0.7) (Slide 0.50) (Kind Thrust) (Targets "Groin Abdomen") :
 	(Key (Time 0.10) (Phase WindUp) (#Vec3 Hold 0.30 -0.10 1.10) (#Vec3 Point 1 0.12 0))
 	(Key (Time 0.32) (Phase Strike) (#Vec3 Hold 0.97 -0.01 1.04) (#Vec3 Point 1 0.04 -0.15) (#Vec3 Edge 0 0 -1))
 )
 
-(Swing (Name "Leg Thrust") (#List Weapons Staff) (From LowGuard) (To LowGuard) (Approach 0.25) (Duration 0.45) (Recovery 0.5) (Lunge 0.7) (Slide 0.50) :
+(Swing (Name "Leg Thrust") (#List Weapons Staff) (From LowGuard) (To LowGuard) (Approach 0.25) (Duration 0.45) (Recovery 0.5) (Lunge 0.7) (Slide 0.50) (Kind Thrust) (Targets "LeftLeg RightLeg") :
 	(Key (Time 0.10) (Phase WindUp) (#Vec3 Hold 0.30 -0.10 0.98) (#Vec3 Point 1 0.12 -0.2) (#Vec3 Edge 0 0 -1))
 	(Key (Time 0.32) (Phase Strike) (#Vec3 Hold 0.91 0.01 0.98) (#Vec3 Point 1 0.04 -0.40) (#Vec3 Edge 0 0 -1))
 )
@@ -191,4 +208,67 @@
 	(FootLength 0.24)         // Heel to toe
 	(FootWidth 0.09)
 	(HeelToAnkle 0.06)        // From the back of the heel to the ankle
+)
+
+// The attack dummy, a rod tesselated post with a padded trunk, arms and head, standing along +x and facing her. The GUI sets its distance and its motion
+(Dummy
+	(Shown true)
+	(Distance 2.6)            // Metres from her feet to the dummy's post
+	(MinDistance 0.8)         // The range of the GUI's Dummy distance
+	(MaxDistance 4.5)
+	(BaseRadius 0.28)
+	(BaseHeight 0.06)
+	(HipHeight 0.92)
+	(LegSpread 0.11)
+	(LegRadius 0.05)
+	(WaistRadius 0.13)
+	(ChestRadius 0.17)
+	(ShoulderHeight 1.42)
+	(ShoulderWidth 0.42)
+	(ArmLength 0.48)
+	(ArmRadius 0.04)
+	(NeckLength 0.1)
+	(NeckRadius 0.05)
+	(HeadRadius 0.11)
+	(Moving false)            // Whether it starts bobbing and turning; the GUI's Dummy Moving toggles it
+	(BobHeight 0.05)          // Metres up and down
+	(BobRate 0.45)            // Bobs a second
+	(TurnAmplitude 25)        // Degrees either way about the vertical
+	(TurnRate 0.18)           // Turns a second
+)
+
+// The AI's attacks on the dummy: stand still, step or lunge by the distance, or charge and brake before range so as not to lose her balance
+(Attack
+	(StepDistance 0.35)       // Beyond her reach by up to this, she steps into the strike
+	(LungeDistance 0.8)       // Beyond the step, by up to this, she lunges; further still, she charges
+	(RangeTolerance 0.08)     // Closer than her reach by this, she still stands still
+	(MaxChargeSpeed 3.0)      // Metres a second
+	(ChargeAcceleration 4.0)  // Metres a second squared
+	(BrakeDeceleration 4.5)   // At most, and no more than her balance allows
+	(StoppingMargin 0.15)     // She brakes this much before her stopping distance
+	(LungeSlack 0.8)          // The share of the lunge she brakes to be within, so the lunge finishes the closing
+	(PlantSeconds 0.18)       // The planted base settles before the strike
+	(SettleSpeed 0.12)        // Metres a second: the charge is stopped below this
+	(LungeCrouch 0.12)        // Metres her pelvis sinks in a lunge
+	(LungeLean 12)            // Degrees forward
+	(LungeBodyShare 0.6)      // The share of the lead foot's travel her body gains in a lunge, the rear foot anchored
+	(StepBodyShare 1.0)       // And in a step, the rear foot following
+	(ChargeStepSeconds 0.2)   // A stride of the arched charge
+	(ChargeStepLift 0.06)
+	(ChargeLean 8)            // Degrees forward at full speed
+	(BrakeCrouch 0.08)        // The balance brake: lower, leaning back, the base wider
+	(BrakeLean 6)
+	(BrakeWidth 0.05)
+	(MinStandOff 1.0)         // She never comes closer to the dummy's post than this
+	(MaxAimShift 0.18)        // Metres the strike is moved towards the live spot
+	(CentreOfMassHeight 0.95) // For the balance limit of the brake: g times SupportAhead over this
+	(SupportAhead 0.32)
+)
+
+// Her eyes on the dummy: a spot each interval, which may be the same one, held on as it moves. While she attacks they favour the spot she attacks
+(Gaze
+	(Interval 0.25)           // Seconds between picks
+	(Jitter 0.05)             // Plus or minus, seconds
+	(AttackBias 0.5)          // The chance of picking the attacked spot while attacking
+	(Seed 1)                  // 0 seeds from the clock
 )

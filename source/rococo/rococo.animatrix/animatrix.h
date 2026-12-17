@@ -8,6 +8,7 @@
 #include <rococo.types.h>
 #include <rococo.maths.h>
 #include <rococo.dolls.walk.h>
+#include <rococo.dolls.combat.h>
 #include <rococo.strings.h>
 #include <rococo.face.h>
 
@@ -163,6 +164,24 @@ namespace Rococo::Animatrix
 		int32 capsuleCount = 0;
 	};
 
+	// (Gaze ...) of the doll file: her eyes, and the head that turns slightly after them, in the Weapons mode. The bone names are the doll's: the C++ knows none
+	struct DollGazeSettings
+	{
+		bool isDefined = false;
+		HString eyesOf;                       // The follower whose skeleton has the eye bones, such as Face, or blank for the Body
+		HString eyes;                         // The eye bones, separated by spaces, such as "facial_l_eye facial_r_eye". Each looks along ModelForward at the bind pose
+		HString headChain;                    // The chain of the Body that turns her head, root first, such as "neck_01 neck_02 head", or blank for the eyes alone
+		Degrees maxEyeYaw{ 30.0f };           // How far the eyes turn left or right of the head's forward
+		Degrees maxEyePitch{ 22.0f };         // And up or down
+		float saccadeRate = 40.0f;            // Per second: how fast the eyes jump to a new spot and keep on it
+		Degrees headThreshold{ 12.0f };       // The eyes alone take a spot this far off her facing; only the rest turns the head
+		float headShare = 0.35f;              // The fraction of the angle beyond the threshold that the head turns, 0 to 1
+		Degrees headYawLimit{ 20.0f };        // The most the head turns for the gaze
+		Degrees headPitchUpLimit{ 10.0f };
+		Degrees headPitchDownLimit{ 20.0f };
+		float headTurnRate = 3.0f;            // Per second, slower than the eyes, so the gaze leads and the head follows
+	};
+
 	// The doll and the names of its parts. Nothing here has a default: the SEXML file names every bone
 	struct DollSettings
 	{
@@ -187,6 +206,7 @@ namespace Rococo::Animatrix
 		FaceNodeSettings faceNodes[MAX_FACE_NODES];
 		int32 faceNodeCount = 0;
 		WeaponRigSettings weaponRig;   // (WeaponHand ...) and (BodyCapsule ...): the Weapons mode
+		DollGazeSettings gaze;         // (Gaze ...): her eyes and head in the Weapons mode
 	};
 
 	// A step across the whole width of the track, which the walk climbs and descends (IDollHouse.AddIKFloorStep)
@@ -361,6 +381,9 @@ namespace Rococo::Animatrix
 		float recovery = 0.5f;    // Seconds back to her guard
 		float lunge = 0;          // How far she steps forward at full extension, metres, eased in over the approach and the swing and out over the recovery
 		float slide = 0;          // How far the weapon slides forward through her hands at full extension, metres: its grips move back along it by this, towards the butt
+		Dolls::Combat::EAttackKind kind = Dolls::Combat::EAttackKind::Cut; // (Kind Cut|Thrust): how it strikes, for the AI's choice of attack
+		Dolls::Combat::VulnerableSpotSet targets; // (Targets "Head Throat ..."): the spots of a target it is meant for. None is any
+		float reach = 0;          // (Reach ...): how far ahead of her its striking point gets, standing, metres. 0 measures it from the Strike keys
 		SwingKey keys[MAX_SWING_KEYS];
 		int32 keyCount = 0;
 	};
@@ -471,6 +494,54 @@ namespace Rococo::Animatrix
 		float heelToAnkle = 0.06f;        // From the back of the heel forward to the ankle
 	};
 
+	// (Dummy ...): the attack dummy of the Weapons mode, a wooden pell with a head, shoulders, arms and legs, in front of her along +x, facing her. Metres, degrees and hertz
+	struct DummySettings
+	{
+		bool isShown = true;
+		float distance = 2.6f;         // From the middle of the floor, where she starts, to its post
+		float minDistance = 0.8f;      // The range of the panel's Dummy distance
+		float maxDistance = 4.5f;
+		float baseRadius = 0.28f;      // Its round foot
+		float baseHeight = 0.06f;
+		float hipHeight = 0.92f;       // The top of its legs
+		float legSpread = 0.11f;       // Each leg's distance from the middle
+		float legRadius = 0.05f;
+		float waistRadius = 0.13f;
+		float chestRadius = 0.17f;
+		float shoulderHeight = 1.42f;
+		float shoulderWidth = 0.42f;   // Shoulder to shoulder
+		float armLength = 0.48f;
+		float armRadius = 0.04f;
+		float neckLength = 0.1f;
+		float neckRadius = 0.05f;
+		float headRadius = 0.11f;
+		bool isMoving = false;         // It bobs and turns at the start. The panel's Moving toggles it
+		float bobHeight = 0.05f;       // Up and down, either way
+		float bobRate = 0.45f;         // Bobs a second
+		Degrees turnAmplitude{ 25.0f }; // It turns this far either way about its post
+		float turnRate = 0.18f;        // Turns a second
+	};
+
+	// (Attack ...): how the AI mode goes into an attack on the dummy: the entries and the charge (Dolls::Combat::CombatBalanceSettings), and how her legs and body carry each
+	struct AttackSettings
+	{
+		Dolls::Combat::CombatBalanceSettings balance;
+		float lungeCrouch = 0.12f;       // How much further her pelvis sinks at the full extension of a lunge
+		Degrees lungeLean{ 12.0f };      // Her spine pitches forward this much into a lunge
+		float lungeBodyShare = 0.6f;     // Her body goes this fraction of the lead foot's lunge, the rear foot anchored
+		float stepBodyShare = 1.0f;      // And of an attacking step, the rear foot following
+		float chargeStepSeconds = 0.2f;  // Each foot's quick step as she charges, arched
+		float chargeStepLift = 0.06f;
+		Degrees chargeLean{ 8.0f };      // Her spine pitches forward at full charge speed
+		float brakeCrouch = 0.08f;       // Her pelvis sinks this much as she brakes at full deceleration, to absorb her momentum
+		Degrees brakeLean{ 6.0f };       // And her spine pitches back this much
+		float brakeWidth = 0.05f;        // Her feet go this much wider to brace
+		float minStandOff = 1.0f;        // The closest she goes to the dummy's post, metres
+		float maxAimShift = 0.18f;       // The most the strike is raised, lowered or moved aside to meet its spot, metres
+		float centreOfMassHeight = 0.95f; // For the limit of her braking (Maths::Physics::GetMaxBalancedAcceleration)
+		float supportAhead = 0.32f;      // From her centre of mass to the toes of her lead foot as she brakes
+	};
+
 	struct WeaponsSettings
 	{
 		WeaponSettings weapons[MAX_WEAPONS];
@@ -485,6 +556,9 @@ namespace Rococo::Animatrix
 		FighterAISettings fighter;
 		ArmPhysicsSettings armPhysics;
 		BalanceSettings balance;
+		DummySettings dummy;                         // (Dummy ...)
+		AttackSettings attack;                       // (Attack ...)
+		Dolls::Combat::GazeScheduleSettings gaze;    // (Gaze ...): how often her eyes pick a spot of the dummy
 	};
 
 	enum class EPanelTab : int32
@@ -998,6 +1072,17 @@ namespace Rococo::Animatrix
 		float balanceShift;    // How far her pelvis has shifted to keep her centre of mass over her feet, metres
 		int32 substeps;        // Of the physics this frame
 		bool isMuscleLimited;  // A muscle hit its force or torque limit this frame
+		bool hasDummy;         // The attack dummy stands in front of her
+		float dummyDistance;   // From the middle of the floor to its post, metres
+		bool isDummyMoving;    // It bobs and turns
+		cstr attackSpot;       // The spot the AI attacks, or blank
+		cstr gazeSpot;         // The spot her eyes are on, or blank
+		int32 gazePicks;       // The spots her eyes have picked since the mode started
+		Dolls::Combat::EAttackEntry entry;     // The entry of the attack under way, or chosen
+		Dolls::Combat::EApproachPhase approach; // Where the closing of the distance is
+		bool isAttacking;      // An AI attack is under way, from its choice to its recovery
+		float targetDistance;  // Along her facing from her to the spot attacked, or the dummy's chest, metres
+		float chargeSpeed;     // Her body's speed forward, metres a second
 	};
 
 	// The scene of the Weapons mode, its own and apart from the track's IStage: its own doll entities, posed by its own rig, its floor, its weapon, camera and lights. Nothing of the walk runs in it,
@@ -1022,6 +1107,9 @@ namespace Rococo::Animatrix
 		virtual void SetShowVolumes(bool isShown) = 0;
 		// The AI mode: she moves her feet like a boxer, bobs and weaves, and picks guards and swings herself, her arms and weapon driven by physics
 		virtual void SetAIMode(bool isOn) = 0;
+		// The attack dummy: its distance from the middle of the floor, metres, clamped to its settings, and whether it bobs and turns
+		virtual void SetDummyDistance(float metres) = 0;
+		virtual void SetDummyMoving(bool isMoving) = 0;
 
 		virtual void DragView(int32 dx, int32 dy) = 0;
 		virtual void ZoomBy(int32 clicks) = 0;
@@ -1049,6 +1137,11 @@ namespace Rococo::Animatrix
 		float arched = 0;                // 0 planted, 1 arched, between while it changes
 		EFootworkSet set = EFootworkSet::Planted;
 		EFighterMove move = EFighterMove::Hold; // The footwork move under way, or Hold
+		Dolls::Combat::EAttackEntry entry = Dolls::Combat::EAttackEntry::StandStill; // The legwork of an attack under way, StandStill for none
+		bool isAttacking = false;        // An attacking step or lunge is under way
+		bool isCharging = false;         // She runs in
+		bool isBraking = false;          // She brakes a charge into a planted base
+		float speed = 0;                 // Of her body forward, metres a second
 	};
 
 	// The boxer's footwork of the AI mode, a system of its own: the two sets, the step-drags, the bounce, the bobs and the weaves. One move at a time
@@ -1063,11 +1156,45 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual bool IsBusy() const = 0;
 		// How far she has travelled forward from the middle of the floor, metres
 		[[nodiscard]] virtual float Travel() const = 0;
+		// Her body's speed forward, metres a second
+		[[nodiscard]] virtual float Speed() const = 0;
+		// How far behind (negative) and ahead of the middle of the floor she may travel, as the dummy allows
+		virtual void SetTravelLimits(float behind, float ahead) = 0;
+		// The legwork of an attack, timed to its strike: Step, a step-drag forward by metres whose lead foot lands as the strike does, at strikeSeconds, and the rear foot follows over the recovery;
+		// Lunge, the lead foot driving forward by metres, the knees deep and her trunk leaning, the rear foot anchored, landing at strikeSeconds, then back to guard over recoverySeconds. StandStill starts nothing and is true.
+		// False if a move is under way or she is charging
+		[[nodiscard]] virtual bool TryStartAttackEntry(Dolls::Combat::EAttackEntry entry, float metres, float strikeSeconds, float recoverySeconds) = 0;
+		// The charge: her body runs forward at speed, metres a second, the feet in quick alternating steps under it. Braking, she plants a wide base, sinks and leans back by the deceleration,
+		// and her feet stop where she will. Speed 0 and not braking ends the charge, her feet closing under her
+		virtual void SetCharge(float speed, float deceleration, bool isBraking) = 0;
 		virtual void Update(float dt, OUT FootworkPose& pose) = 0;
 		virtual void Free() = 0;
 	};
 
-	[[nodiscard]] IBoxerFootwork* CreateBoxerFootwork(const FootworkSettings& settings);
+	[[nodiscard]] IBoxerFootwork* CreateBoxerFootwork(const FootworkSettings& settings, const AttackSettings& attack);
+
+	// ---- animatrix.weapons.dummy.cpp ----
+
+	// The attack dummy of the Weapons mode: where it stands, how it bobs and turns, and its vulnerable spots, live in world space, for her eyes and the AI's attacks (Dolls::Combat::ITargetBody).
+	// Its dummy space has its post on the floor at the origin, +x the way it faces, towards her, +y its own left, z up. The mesh is the stage's
+	ROCOCO_INTERFACE IAttackDummy : public Dolls::Combat::ITargetBody
+	{
+		virtual void Free() = 0;
+		// Its clocks back to the start: standing straight at its height
+		virtual void Reset() = 0;
+		// Clamped to the settings' MinDistance and MaxDistance
+		virtual void SetDistance(float metres) = 0;
+		[[nodiscard]] virtual float Distance() const = 0;
+		virtual void SetMoving(bool isMoving) = 0;
+		[[nodiscard]] virtual bool IsMoving() const = 0;
+		virtual void Advance(float dt) = 0;
+		// Dummy space to world, this frame
+		[[nodiscard]] virtual Matrix4x4 Frame() const = 0;
+		// A spot in dummy space, for the marks of the mesh. False if the index is not of a spot
+		[[nodiscard]] virtual bool TryGetLocalSpot(Dolls::Combat::TargetSpotIndex index, OUT Dolls::Combat::VulnerableSpot& spot) const = 0;
+	};
+
+	[[nodiscard]] IAttackDummy* CreateAttackDummy(const DummySettings& settings);
 
 	// What the fighter knows when it decides
 	struct FighterSense
@@ -1215,7 +1342,8 @@ namespace Rococo::Animatrix
 		SwingPlay,       // Makes the swing from the guard she is in
 		ToggleWeaponVolumes, // Shows her body capsules, the weapon's and the contacts of the solver
 		WeaponViewReset, // The Weapons camera back to the arena's
-		ToggleWeaponAI   // The AI mode of the Weapons mode: boxer's footwork, bobs and weaves, and the physics of her arms
+		ToggleWeaponAI,  // The AI mode of the Weapons mode: boxer's footwork, bobs and weaves, and the physics of her arms
+		ToggleDummyMotion // The attack dummy bobs up and down and turns, or stands still
 	};
 
 	// The values the panel's sliders set
@@ -1225,7 +1353,8 @@ namespace Rococo::Animatrix
 		Speed = 1,           // The target speed, 0 to 6 metres a second
 		BodyTransparency = 2, // 0 to 1
 		SwingSpeed = 3,  // 0.1 to 2, the Weapons mode
-		Count = 4
+		DummyDistance = 4, // Metres from the middle of the floor to the attack dummy, the Weapons mode
+		Count = 5
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

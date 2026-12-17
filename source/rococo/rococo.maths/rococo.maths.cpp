@@ -3411,6 +3411,35 @@ namespace Rococo::Maths::Physics
 		x += velocity * dt;
 	}
 
+	float GetStoppingDistance(float speed, float deceleration)
+	{
+		if (!(speed > 0)) return 0;
+		if (!(deceleration > 0)) return FLT_MAX;
+		return speed * speed / (2.0f * deceleration);
+	}
+
+	float GetSpeedToStopWithin(float distance, float deceleration)
+	{
+		if (!(distance > 0) || !(deceleration > 0)) return 0;
+		return sqrtf(2.0f * deceleration * distance);
+	}
+
+	float StepSpeedTowards(float speed, float goal, float acceleration, float deceleration, float dt)
+	{
+		if (!(dt > 0)) return speed;
+		if (goal > speed)
+		{
+			return acceleration > 0 ? min(goal, speed + acceleration * dt) : speed;
+		}
+		return deceleration > 0 ? max(goal, speed - deceleration * dt) : speed;
+	}
+
+	float GetMaxBalancedAcceleration(float centreOfMassHeight, float supportReach, float gravity)
+	{
+		if (!(centreOfMassHeight > 0) || !(supportReach > 0) || !(gravity > 0)) return 0;
+		return gravity * supportReach / centreOfMassHeight;
+	}
+
 	Vec3 GetCentreOfMass(const Vec3* points, const float* masses, int32 count)
 	{
 		Vec3 sum{ 0, 0, 0 };
@@ -3779,6 +3808,24 @@ namespace Rococo::Maths::Kinematics
 			return rotation;
 		}
 		return RotationAboutAxis(axis, limit);
+	}
+
+	void GetYawPitchInFrame(cr_vec3 direction, cr_vec3 forward, cr_vec3 up, OUT Radians& yaw, OUT Radians& pitch)
+	{
+		Vec3 left = Cross(up, forward);
+		float f = Dot(direction, forward);
+		float l = Dot(direction, left);
+		float u = Dot(direction, up);
+		float across = sqrtf(f * f + l * l);
+		yaw = Radians{ across > 0 ? atan2f(l, f) : 0.0f };
+		pitch = Radians{ (across > 0 || u != 0) ? atan2f(u, across) : 0.0f };
+	}
+
+	Vec3 GetDirectionInFrame(Radians yaw, Radians pitch, cr_vec3 forward, cr_vec3 up)
+	{
+		Vec3 left = Cross(up, forward);
+		float cp = cosf(pitch.radians);
+		return forward * (cp * cosf(yaw.radians)) + left * (cp * sinf(yaw.radians)) + up * sinf(pitch.radians);
 	}
 
 	float TwistAbout(cr_m4x4 rotation, cr_vec3 axis)

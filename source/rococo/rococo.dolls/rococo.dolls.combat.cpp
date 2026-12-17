@@ -1,0 +1,442 @@
+#include <rococo.dolls.combat.h>
+#include <rococo.maths.h>
+#include <rococo.random.h>
+#include <rococo.strings.h>
+#include <math.h>
+
+// Combat for NPCs and the fighters of the animatrix: see rococo.dolls.combat.h for the rules
+
+using namespace Rococo;
+using namespace Rococo::Strings;
+using namespace Rococo::Dolls::Combat;
+
+namespace Rococo::Dolls::Combat
+{
+	namespace
+	{
+		[[nodiscard]] float HorizontalLength(cr_vec3 v)
+		{
+			return sqrtf(v.x * v.x + v.y * v.y);
+		}
+
+		[[nodiscard]] Vec3 HorizontalUnit(cr_vec3 v)
+		{
+			return NormalizeOr(Vec3{ v.x, v.y, 0 }, Vec3{ 1, 0, 0 });
+		}
+	}
+
+	VulnerableSpotSet AnySpots()
+	{
+		VulnerableSpotSet set;
+		for (int32 i = 0; i < (int32)EVulnerableSpot::Count; i++)
+		{
+			set = WithSpot(set, (EVulnerableSpot)i);
+		}
+		return set;
+	}
+
+	VulnerableSpotSet WithSpot(VulnerableSpotSet set, EVulnerableSpot spot)
+	{
+		int32 i = (int32)spot;
+		if (i >= 0 && i < (int32)EVulnerableSpot::Count)
+		{
+			set.bits |= (1u << i);
+		}
+		return set;
+	}
+
+	bool HasSpot(VulnerableSpotSet set, EVulnerableSpot spot)
+	{
+		int32 i = (int32)spot;
+		return i >= 0 && i < (int32)EVulnerableSpot::Count && (set.bits & (1u << i)) != 0;
+	}
+
+	TargetSpotIndex FindSpot(const ITargetBody& body, EVulnerableSpot spot)
+	{
+		VulnerableSpot s;
+		for (int32 i = 0; i < body.SpotCount(); i++)
+		{
+			TargetSpotIndex index{ i };
+			if (body.TryGetSpot(index, OUT s) && s.spot == spot) return index;
+		}
+		return TargetSpotIndex::Invalid();
+	}
+
+	TargetSpotIndex PickSpot(const ITargetBody& body, float roll01, VulnerableSpotSet allowed)
+	{
+		float total = 0;
+		VulnerableSpot s;
+		for (int32 i = 0; i < body.SpotCount(); i++)
+		{
+			if (!body.TryGetSpot(TargetSpotIndex{ i }, OUT s)) continue;
+			if (allowed.bits != 0 && !HasSpot(allowed, s.spot)) continue;
+			total += max(0.0f, s.weight);
+		}
+		if (!(total > 0)) return TargetSpotIndex::Invalid();
+
+		float pick = Maths::Clamp01(roll01) * total;
+		for (int32 i = 0; i < body.SpotCount(); i++)
+		{
+			if (!body.TryGetSpot(TargetSpotIndex{ i }, OUT s)) continue;
+			if (allowed.bits != 0 && !HasSpot(allowed, s.spot)) continue;
+			float w = max(0.0f, s.weight);
+			if (w <= 0) continue;
+			if (pick <= w) return TargetSpotIndex{ i };
+			pick -= w;
+		}
+
+		for (int32 i = body.SpotCount() - 1; i >= 0; i--)
+		{
+			if (!body.TryGetSpot(TargetSpotIndex{ i }, OUT s)) continue;
+			if (allowed.bits != 0 && !HasSpot(allowed, s.spot)) continue;
+			if (s.weight > 0) return TargetSpotIndex{ i };
+		}
+		return TargetSpotIndex::Invalid();
+	}
+
+	float GetDistanceAlongFacing(cr_vec3 base, cr_vec3 point, cr_vec3 facing)
+	{
+		return Dot(point - base, HorizontalUnit(facing));
+	}
+
+	EAttackEntry ChooseAttackEntry(float distance, const AttackProfile& attack, const CombatBalanceSettings& settings)
+	{
+		float reach = max(0.0f, attack.strikeReach);
+		float excess = distance - reach;
+		float tol = max(0.0f, settings.rangeTolerance);
+		if (excess <= tol) return EAttackEntry::StandStill;
+		if (attack.canStep && excess <= settings.stepDistance + tol) return EAttackEntry::Step;
+		if (attack.canLunge && excess <= settings.lungeDistance + tol) return EAttackEntry::Lunge;
+		return EAttackEntry::Charge;
+	}
+
+	float GetEntryTravel(EAttackEntry entry, float distance, const AttackProfile& attack, const CombatBalanceSettings& settings)
+	{
+		float excess = max(0.0f, distance - max(0.0f, attack.strikeReach));
+		switch (entry)
+		{
+		case EAttackEntry::Step: return min(excess, max(0.0f, settings.stepDistance));
+		case EAttackEntry::Lunge: return min(excess, max(0.0f, settings.lungeDistance));
+		default: return 0;
+		}
+	}
+
+	int32 ChooseAttack(const AttackProfile* attacks, int32 count, EVulnerableSpot spot, float spotHeight, float distance, float roll01, const CombatBalanceSettings& settings)
+	{
+		if (!attacks || count <= 0) return -1;
+
+		float weights[64] = { 0 };
+		float total = 0;
+		int32 n = min(count, 64);
+		for (int32 i = 0; i < n; i++)
+		{
+			auto& a = attacks[i];
+			bool beyondStep = distance - a.strikeReach > settings.stepDistance + settings.rangeTolerance; // A thrust is favoured from further out
+			if (a.targets.bits != 0 && !HasSpot(a.targets, spot)) continue;
+			float heightGap = fabsf(a.strikeHeight - spotHeight);
+			float heightScore = 1.0f / (0.15f + heightGap);
+			float kindScore = a.kind == EAttackKind::Thrust ? (beyondStep ? 1.4f : 0.85f) : (beyondStep ? 0.85f : 1.2f);
+			float w = heightScore * kindScore;
+			weights[i] = w;
+			total += w;
+		}
+		if (!(total > 0)) return -1;
+
+		float pick = Maths::Clamp01(roll01) * total;
+		for (int32 i = 0; i < n; i++)
+		{
+			if (weights[i] <= 0) continue;
+			if (pick <= weights[i]) return i;
+			pick -= weights[i];
+		}
+		for (int32 i = n - 1; i >= 0; i--)
+		{
+			if (weights[i] > 0) return i;
+		}
+		return -1;
+	}
+
+	class CombatApproach final : public ICombatApproach
+	{
+		CombatBalanceSettings settings;
+		AttackProfile attack;
+		EApproachPhase phase = EApproachPhase::Idle;
+		float speed = 0;
+		float plantClock = 0;
+		bool hasAttack = false;
+
+	public:
+		CombatApproach(const CombatBalanceSettings& _settings) : settings(_settings)
+		{
+		}
+
+		void Free() override
+		{
+			delete this;
+		}
+
+		void SetSettings(const CombatBalanceSettings& s) override
+		{
+			settings = s;
+		}
+
+		const CombatBalanceSettings& Settings() const override
+		{
+			return settings;
+		}
+
+		void Cancel() override
+		{
+			phase = EApproachPhase::Idle;
+			speed = 0;
+			plantClock = 0;
+			hasAttack = false;
+		}
+
+		void Start(const AttackProfile& a, const ApproachSense& sense) override
+		{
+			attack = a;
+			hasAttack = true;
+			plantClock = 0;
+			speed = HorizontalLength(sense.velocity);
+			float distance = GetDistanceAlongFacing(sense.base, sense.target, sense.facing);
+			EAttackEntry entry = ChooseAttackEntry(distance, attack, settings);
+			if (entry == EAttackEntry::Charge)
+			{
+				phase = EApproachPhase::Charging;
+			}
+			else
+			{
+				phase = EApproachPhase::Ready;
+				speed = 0;
+			}
+		}
+
+		ApproachCommand Advance(float dt, const ApproachSense& sense) override
+		{
+			ApproachCommand command;
+			if (!hasAttack)
+			{
+				command.phase = EApproachPhase::Idle;
+				return command;
+			}
+
+			float distance = GetDistanceAlongFacing(sense.base, sense.target, sense.facing);
+			float alongSpeed = Dot(sense.velocity, HorizontalUnit(sense.facing));
+			if (alongSpeed > speed) speed = alongSpeed; // Keep up if the host has already moved her
+
+			float brakeCap = Maths::Physics::GetMaxBalancedAcceleration(sense.centreOfMassHeight, sense.supportAhead);
+			float brake = settings.brakeDeceleration > 0 && brakeCap > 0 ? min(settings.brakeDeceleration, brakeCap) : max(settings.brakeDeceleration, brakeCap);
+			float stop = Maths::Physics::GetStoppingDistance(max(0.0f, speed), brake) + max(0.0f, settings.stoppingMargin);
+			float lungeReach = max(0.0f, attack.strikeReach) + max(0.0f, settings.lungeDistance) * Maths::Clamp01(settings.lungeSlack);
+			float gap = distance - lungeReach; // How much further than the point a lunge reaches
+
+			command.distance = distance;
+			command.gap = gap;
+			command.stoppingDistance = stop;
+			command.deceleration = brake;
+
+			float step = max(0.0f, dt);
+			switch (phase)
+			{
+			case EApproachPhase::Charging:
+				{
+					if (gap <= stop)
+					{
+						phase = EApproachPhase::StoppingCharge;
+					}
+					else
+					{
+						speed = Maths::Physics::StepSpeedTowards(speed, settings.maxChargeSpeed, settings.chargeAcceleration, brake, step);
+					}
+				}
+				break;
+			case EApproachPhase::StoppingCharge:
+				{
+					speed = Maths::Physics::StepSpeedTowards(speed, 0, 0, brake, step);
+					if (speed <= settings.settleSpeed || gap <= settings.rangeTolerance)
+					{
+						speed = 0;
+						phase = EApproachPhase::Planting;
+						plantClock = 0;
+					}
+				}
+				break;
+			case EApproachPhase::Planting:
+				{
+					speed = 0;
+					plantClock += step;
+					if (plantClock >= max(0.0f, settings.plantSeconds))
+					{
+						phase = EApproachPhase::Ready;
+					}
+				}
+				break;
+			case EApproachPhase::Ready:
+				speed = 0;
+				break;
+			default:
+				break;
+			}
+
+			// A charge that has closed far enough that a lunge reaches while still Charging is Ready at once, without overshooting
+			if (phase == EApproachPhase::Charging && gap <= settings.rangeTolerance)
+			{
+				speed = 0;
+				phase = EApproachPhase::Ready;
+			}
+
+			command.phase = phase;
+			command.speed = speed;
+			command.entry = ChooseAttackEntry(distance, attack, settings);
+			command.entryTravel = GetEntryTravel(command.entry, distance, attack, settings);
+			return command;
+		}
+
+		EApproachPhase Phase() const override
+		{
+			return phase;
+		}
+	};
+
+	ICombatApproach* CreateCombatApproach(const CombatBalanceSettings& settings)
+	{
+		return new CombatApproach(settings);
+	}
+
+	class GazeScheduler final : public IGazeScheduler
+	{
+		GazeScheduleSettings settings;
+		Random::RandomMT rng;
+		float clock = 0;
+		float nextPick = 0;
+		TargetSpotIndex spot = TargetSpotIndex::Invalid();
+		int32 picks = 0;
+
+		float NextInterval()
+		{
+			float lo = max(0.05f, settings.intervalSeconds - max(0.0f, settings.jitterSeconds));
+			float hi = max(lo, settings.intervalSeconds + max(0.0f, settings.jitterSeconds));
+			return Random::NextFloat(rng, lo, hi);
+		}
+
+	public:
+		GazeScheduler(const GazeScheduleSettings& _settings) : settings(_settings), rng(_settings.seed)
+		{
+			Reset();
+		}
+
+		void Free() override
+		{
+			delete this;
+		}
+
+		void SetSettings(const GazeScheduleSettings& s) override
+		{
+			settings = s;
+		}
+
+		void Reset() override
+		{
+			if (settings.seed != 0) rng.Seed(settings.seed);
+			clock = 0;
+			nextPick = 0; // Pick at once
+			spot = TargetSpotIndex::Invalid();
+			picks = 0;
+		}
+
+		TargetSpotIndex Advance(float dt, const ITargetBody& body, TargetSpotIndex attackSpot) override
+		{
+			clock += max(0.0f, dt);
+			if (clock >= nextPick)
+			{
+				clock = 0;
+				nextPick = NextInterval();
+				float roll = Random::NextFloat(rng, 0.0f, 1.0f);
+				bool takeAttack = attackSpot && Random::NextFloat(rng, 0.0f, 1.0f) < Maths::Clamp01(settings.attackBias);
+				if (takeAttack)
+				{
+					VulnerableSpot s;
+					if (body.TryGetSpot(attackSpot, OUT s)) spot = attackSpot;
+					else spot = PickSpot(body, roll, VulnerableSpotSet());
+				}
+				else
+				{
+					spot = PickSpot(body, roll, VulnerableSpotSet());
+				}
+				picks++;
+			}
+			return spot;
+		}
+
+		TargetSpotIndex Spot() const override
+		{
+			return spot;
+		}
+
+		int32 Picks() const override
+		{
+			return picks;
+		}
+	};
+
+	IGazeScheduler* CreateGazeScheduler(const GazeScheduleSettings& settings)
+	{
+		return new GazeScheduler(settings);
+	}
+
+	cstr VulnerableSpotName(EVulnerableSpot spot)
+	{
+		switch (spot)
+		{
+		case EVulnerableSpot::Head: return "Head";
+		case EVulnerableSpot::Throat: return "Throat";
+		case EVulnerableSpot::Chest: return "Chest";
+		case EVulnerableSpot::LeftShoulder: return "LeftShoulder";
+		case EVulnerableSpot::RightShoulder: return "RightShoulder";
+		case EVulnerableSpot::Abdomen: return "Abdomen";
+		case EVulnerableSpot::Groin: return "Groin";
+		case EVulnerableSpot::LeftLeg: return "LeftLeg";
+		case EVulnerableSpot::RightLeg: return "RightLeg";
+		default: return "?";
+		}
+	}
+
+	bool TryParseVulnerableSpot(cstr name, OUT EVulnerableSpot& spot)
+	{
+		for (int32 i = 0; i < (int32)EVulnerableSpot::Count; i++)
+		{
+			if (Eq(name, VulnerableSpotName((EVulnerableSpot)i)))
+			{
+				spot = (EVulnerableSpot)i;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	cstr AttackEntryName(EAttackEntry entry)
+	{
+		switch (entry)
+		{
+		case EAttackEntry::StandStill: return "stand";
+		case EAttackEntry::Step: return "step";
+		case EAttackEntry::Lunge: return "lunge";
+		case EAttackEntry::Charge: return "charge";
+		default: return "?";
+		}
+	}
+
+	cstr ApproachPhaseName(EApproachPhase phase)
+	{
+		switch (phase)
+		{
+		case EApproachPhase::Idle: return "idle";
+		case EApproachPhase::Charging: return "charge";
+		case EApproachPhase::StoppingCharge: return "brake";
+		case EApproachPhase::Planting: return "plant";
+		case EApproachPhase::Ready: return "ready";
+		default: return "?";
+		}
+	}
+}

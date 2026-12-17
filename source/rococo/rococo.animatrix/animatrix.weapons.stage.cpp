@@ -15,6 +15,7 @@
 #include <components/rococo.components.skeleton.h>
 #include <rococo.dolls.skinning.h>
 #include <rococo.dolls.ik.h>
+#include <rococo.random.h>
 #include <vector>
 #include <math.h> // atan2f, expf, powf
 
@@ -30,6 +31,7 @@ namespace
 	cstr const FLOOR_MESH = "animatrix.weapons.floor";
 	cstr const WEAPON_MESH = "animatrix.weapons.weapon";
 	cstr const VOLUMES_MESH = "animatrix.weapons.volumes";
+	cstr const DUMMY_MESH = "animatrix.weapons.dummy";
 
 	constexpr float GUARD_BLEND_SECONDS = 0.12f;   // The time constant of the weapon and the stance easing to a new guard, about a third of the time to settle
 	constexpr float DRAG_DEGREES_PER_PIXEL = 0.3f;
@@ -44,6 +46,9 @@ namespace
 	const RGBAb CONTACT_COLOUR(255, 40, 40, 255);
 	const RGBAb FLOOR_LIGHT(150, 145, 135, 255);
 	const RGBAb FLOOR_DARK(105, 100, 95, 255);
+	const RGBAb DARK_WOOD_COLOUR(85, 56, 32, 255);
+	const RGBAb CANVAS_COLOUR(196, 172, 128, 255);
+	const RGBAb MARK_COLOUR(170, 30, 30, 255);
 
 	// The point the elbow of an arm whose hand grips a weapon bends towards. Only the part of the pole across the line from the shoulder to the hand bends the arm: the part along it does nothing.
 	// A hand ahead of her shoulder takes a pole down, out to its side and a little forward, so the elbow hangs down and out beneath the arm.
@@ -132,6 +137,30 @@ namespace
 			}
 		}
 		return -1;
+	}
+
+	// Reads up to capacity bone names, separated by spaces, commas or tabs, into out, and returns how many. Throws, naming the directive, for an unknown bone or too many
+	int32 ParseBoneNames(cstr text, ArrayInternal<Geometry::Bone> bones, int32* out, int32 capacity, cstr directive)
+	{
+		int32 count = 0;
+		cstr p = text ? text : "";
+		while (*p)
+		{
+			while (*p == ' ' || *p == ',' || *p == '	') p++;
+			cstr start = p;
+			while (*p && *p != ' ' && *p != ',' && *p != '	') p++;
+			size_t length = (size_t)(p - start);
+			if (length == 0) continue;
+
+			char name[128] = { 0 };
+			if (length >= sizeof(name)) Throw(0, "%s: a bone name is too long", directive);
+			memcpy(name, start, length);
+			int32 bone = FindBoneIndex(bones, name);
+			if (bone < 0) Throw(0, "%s: the skeleton has no bone %s", directive, name);
+			if (count >= capacity) Throw(0, "%s: more than %d bones", directive, capacity);
+			out[count++] = bone;
+		}
+		return count;
 	}
 
 	constexpr int32 MAX_GRASP_FINGERS = 5;
@@ -256,6 +285,42 @@ namespace
 		FootworkPose footPose;
 		EFighterMove lastMove = EFighterMove::Hold;
 
+		// The attack dummy in front of her, her eyes on it and the AI's attacks on it
+		ROID dummyId;
+		AutoFree<IAttackDummy> dummy;
+		AutoFree<Combat::IGazeScheduler> gaze;
+		AutoFree<Combat::ICombatApproach> approach;
+		Random::RandomMT attackRng;
+		float dummyDistance = -1;   // Set by the panel, kept when the scene is built again. Below 0 is the weapons file's
+		bool isDummyMoving = false;
+		bool hasDummyMotionSet = false;
+		Combat::TargetSpotIndex gazeSpot;
+		Combat::TargetSpotIndex attackSpot;
+
+		// The attacks of the weapon, one for each of its swings, and where the AI's attack is
+		Combat::AttackProfile attackProfiles[MAX_SWINGS];
+		float strikeKeyTimes[MAX_SWINGS] = { 0 };   // Seconds into the swing proper of its strike
+		Vec3 strikePoints[MAX_SWINGS];              // Its striking point at the strike, facing space, standing
+		int32 profileCount = 0;
+		int32 attackProfile = -1;
+		bool isAttacking = false;        // From the choice of the attack to the end of its recovery
+		bool isAttackLaunched = false;   // The swing and its legwork are under way
+		float attackClock = 0;
+		float swingExtension = 0;        // 0 to 1, as the lunge of a swing: in to the strike and out over the recovery
+		Combat::EAttackEntry attackEntry = Combat::EAttackEntry::StandStill;
+		Combat::EApproachPhase approachPhase = Combat::EApproachPhase::Idle;
+		float targetDistance = 0;
+		Vec3 aimShift{ 0, 0, 0 };
+
+		// Her eyes and head: the eye bones of the skeleton that has them, -2 for none, -1 the Body's, else the follower's, and the eased turn of each eye from its head's forward
+		int32 eyeFollower = -2;
+		int32 eyeBones[2] = { -1, -1 };
+		int32 eyeCount = 0;
+		float eyeYaws[2] = { 0, 0 };     // Radians
+		float eyePitches[2] = { 0, 0 };
+		bool hasHeadChain = false;
+		int32 headBone = -1;
+
 		// The physics of her arms and the weapon: the weapon with her hands and forearms lumped at its grips, a rigid body driven by muscles towards the intention
 		Maths::Physics::RigidBodyState armBody;
 		Maths::Physics::MassProperties armMass;
@@ -364,6 +429,7 @@ namespace
 			Deprecate(floorId);
 			Deprecate(weaponId);
 			Deprecate(volumesId);
+			Deprecate(dummyId);
 			rig = nullptr;
 			hasDoll = false;
 			isGripSet = false;
@@ -398,6 +464,7 @@ namespace
 			guardChoice = guardCount > 0 ? 0 : -1;
 			swingChoice = swingCount > 0 ? 0 : -1;
 			BuildWeaponMesh();
+			BuildAttackProfiles();
 		}
 
 		static int32 Cycle(int32 choice, int32 count, int32 delta)
@@ -567,6 +634,114 @@ namespace
 			mb.End(true, false);
 		}
 
+		// The attack dummy in its own space: its post on the floor at the origin, +x towards her. Placed each frame by the dummy's frame
+		void BuildDummyMesh()
+		{
+			auto& mb = platform.graphics.meshes;
+			auto& rod = platform.tesselators.rod;
+			mb.Begin(to_fstring(DUMMY_MESH));
+			auto& s = Weapons().dummy;
+			float half = 0.5f * s.shoulderWidth;
+			float neckTop = s.shoulderHeight + s.neckLength;
+			float headCentre = neckTop + s.headRadius;
+
+			AddTube(rod, mb, Vec3{ 0, 0, 0 }, Vec3{ 0, 0, s.baseHeight }, s.baseRadius, 0.92f * s.baseRadius, DARK_WOOD_COLOUR, 0.2f, 20);
+			for (int32 side = -1; side <= 1; side += 2)
+			{
+				float y = side * s.legSpread;
+				AddTube(rod, mb, Vec3{ 0, y, s.baseHeight }, Vec3{ 0, y, s.hipHeight }, 0.85f * s.legRadius, s.legRadius, WOOD_COLOUR, 0.25f, 10);
+
+				// The shoulders, and the arms hanging forward and a little out from them
+				Vec3 shoulder{ 0, side * half, s.shoulderHeight };
+				Vec3 hand{ 0.18f, side * (half + 0.06f), s.shoulderHeight - 0.9f * s.armLength };
+				AddBall(rod, mb, shoulder, 1.6f * s.armRadius, WOOD_COLOUR, 0.25f);
+				AddTube(rod, mb, shoulder, hand, s.armRadius, 0.85f * s.armRadius, WOOD_COLOUR, 0.25f, 10);
+				AddBall(rod, mb, hand, 1.2f * s.armRadius, DARK_WOOD_COLOUR, 0.2f);
+			}
+			AddTube(rod, mb, Vec3{ 0, -s.legSpread - s.legRadius, s.hipHeight }, Vec3{ 0, s.legSpread + s.legRadius, s.hipHeight }, 1.1f * s.legRadius, 1.1f * s.legRadius, DARK_WOOD_COLOUR, 0.2f, 10);
+			AddTube(rod, mb, Vec3{ 0, 0, s.hipHeight - 0.04f }, Vec3{ 0, 0, s.shoulderHeight }, s.waistRadius, s.chestRadius, CANVAS_COLOUR, 0.12f, 18);
+			AddTube(rod, mb, Vec3{ 0, -half, s.shoulderHeight }, Vec3{ 0, half, s.shoulderHeight }, 1.3f * s.armRadius, 1.3f * s.armRadius, WOOD_COLOUR, 0.25f, 10);
+			AddTube(rod, mb, Vec3{ 0, 0, s.shoulderHeight }, Vec3{ 0, 0, neckTop + 0.02f }, s.neckRadius, s.neckRadius, WOOD_COLOUR, 0.25f, 10);
+			AddBall(rod, mb, Vec3{ 0, 0, headCentre }, s.headRadius, CANVAS_COLOUR, 0.12f);
+
+			// A mark on each vulnerable spot, so the eyes and the strikes can be judged against them
+			if (dummy)
+			{
+				for (int32 i = 0; i < dummy->SpotCount(); i++)
+				{
+					Combat::VulnerableSpot spot;
+					if (dummy->TryGetLocalSpot(Combat::TargetSpotIndex{ i }, OUT spot))
+					{
+						AddBall(rod, mb, spot.worldPosition, 0.018f, MARK_COLOUR, 0.3f);
+					}
+				}
+			}
+
+			rod.Clear();
+			mb.End(true, false);
+		}
+
+		void CreateDummy()
+		{
+			dummy = nullptr;
+			if (!Weapons().dummy.isShown) return;
+			dummy = CreateAttackDummy(Weapons().dummy);
+			if (dummyDistance >= 0) dummy->SetDistance(dummyDistance);
+			if (hasDummyMotionSet) dummy->SetMoving(isDummyMoving);
+			dummy->Reset();
+			BuildDummyMesh();
+			dummyId = CreateBody(dummy->Frame(), DUMMY_MESH);
+			platform.graphics.meshes.SetShadowCasting(to_fstring(DUMMY_MESH), true);
+		}
+
+		// The attacks of the weapon's swings: how far ahead and how high each strikes, standing, from its Strike keys, the striking point a cut's three quarters along the blade from the hold and a thrust's point
+		void BuildAttackProfiles()
+		{
+			profileCount = 0;
+			auto* weapon = Weapon();
+			if (!weapon) return;
+			float holdAlong = WeaponHoldAlong(*weapon);
+			float crouch = Weapons().stance.crouch;
+			for (int32 i = 0; i < swingCount && profileCount < MAX_SWINGS; i++)
+			{
+				auto& sw = Weapons().swings[swingIndices[i]];
+				Combat::AttackProfile p;
+				p.id = i;
+				p.kind = sw.kind;
+				p.targets = sw.targets;
+				float strikeAlong = sw.kind == Combat::EAttackKind::Thrust ? weapon->length : holdAlong + 0.75f * (weapon->length - holdAlong);
+
+				Vec3 best{ 0, 0, 1.2f };
+				float bestTime = 0.5f * sw.duration;
+				bool hasStrike = false;
+				for (int32 pass = 0; pass < 2 && !hasStrike; pass++)
+				{
+					for (int32 k = 0; k < sw.keyCount; k++)
+					{
+						auto& key = sw.keys[k];
+						if (pass == 0 && key.phase != ESwingPhase::Strike) continue; // The second pass takes any key, for a swing with no Strike key
+						Vec3 dir = NormalizeOr(key.point, Vec3{ 1, 0, 0 });
+						Vec3 at = key.hold + dir * (strikeAlong - holdAlong);
+						at.z -= crouch;
+						if (!hasStrike || at.x > best.x)
+						{
+							best = at;
+							bestTime = key.time;
+							hasStrike = true;
+						}
+					}
+				}
+
+				p.strikeReach = sw.reach > 0 ? sw.reach : max(0.1f, best.x);
+				p.strikeHeight = best.z;
+				strikePoints[profileCount] = best;
+				strikeKeyTimes[profileCount] = bestTime;
+				p.commitSeconds = max(0.05f, sw.approach + bestTime);
+				p.recoverySeconds = max(0.05f, sw.duration - bestTime + sw.recovery);
+				attackProfiles[profileCount++] = p;
+			}
+		}
+
 		// ---- The doll ----
 
 		Skinning::ISkeletonPose* BodyPose() const
@@ -578,6 +753,9 @@ namespace
 
 		void CreateDoll()
 		{
+			eyeFollower = -2;
+			eyeCount = 0;
+			eyeYaws[0] = eyeYaws[1] = eyePitches[0] = eyePitches[1] = 0;
 			auto& doll = config.doll;
 			auto& dolls = platform.world.dollHouse;
 
@@ -624,6 +802,21 @@ namespace
 						map.assign(followerBones.nElements, -1);
 						int32 matched = IK::MapBonesByName(bones, followerBones, map.data(), (int32)map.size());
 						if (matched == 0) map.clear();
+
+						if (doll.gaze.isDefined && doll.gaze.eyesOf.length() > 0 && EqI(doll.gaze.eyesOf.c_str(), doll.followers[i].c_str()))
+						{
+							try
+							{
+								eyeCount = ParseBoneNames(doll.gaze.eyes.c_str(), followerBones, eyeBones, 2, "(Gaze (Eyes ...))");
+								eyeFollower = eyeCount > 0 ? followerEntityCount - 1 : -2;
+							}
+							catch (IException& ex)
+							{
+								eyeCount = 0;
+								eyeFollower = -2;
+								error = ex.Message();
+							}
+						}
 					}
 				}
 
@@ -648,6 +841,134 @@ namespace
 			}
 		}
 
+		// Her head turns slightly after her eyes by the rig's look-at, on the head chain of the doll file. The eyes of the Body, if the doll file puts them there, are found here; those of a follower in CreateDoll
+		void ConfigureGaze(ArrayInternal<Geometry::Bone> bones)
+		{
+			auto& g = config.doll.gaze;
+			hasHeadChain = false;
+			headBone = -1;
+			if (!g.isDefined) return;
+
+			if (g.eyesOf.length() == 0 && g.eyes.length() > 0)
+			{
+				try
+				{
+					eyeCount = ParseBoneNames(g.eyes.c_str(), bones, eyeBones, 2, "(Gaze (Eyes ...))");
+					eyeFollower = eyeCount > 0 ? -1 : -2;
+				}
+				catch (IException& ex)
+				{
+					eyeCount = 0;
+					eyeFollower = -2;
+					error = ex.Message();
+				}
+			}
+
+			if (g.headChain.length() > 0)
+			{
+				try
+				{
+					rig->SetLookAtBones(g.headChain.c_str(), "");
+					IK::LookAtSettings look = rig->GetLookAtSettings();
+					look.yawLimit = g.headYawLimit.degrees;
+					look.pitchUpLimit = g.headPitchUpLimit.degrees;
+					look.pitchDownLimit = g.headPitchDownLimit.degrees;
+					look.turnRate = g.headTurnRate;
+					rig->SetLookAtSettings(look);
+					HString last = LastBoneOf(g.headChain.c_str());
+					headBone = FindBoneIndex(bones, last.c_str());
+					hasHeadChain = headBone >= 0;
+				}
+				catch (IException& ex)
+				{
+					char msg[512];
+					SafeFormat(msg, "(Gaze (HeadChain %s)): %s", g.headChain.c_str(), ex.Message());
+					error = msg;
+				}
+			}
+		}
+
+		// The live position of the spot her eyes are on: the spot, not where it was, so the eyes keep their lock as the dummy bobs and turns
+		bool TryGetGazePoint(Vec3& point) const
+		{
+			if (!dummy || !gazeSpot) return false;
+			Combat::VulnerableSpot spot;
+			if (!dummy->TryGetSpot(gazeSpot, OUT spot)) return false;
+			point = spot.worldPosition;
+			return true;
+		}
+
+		// The head looks at a point turned from her facing by only a share of the gaze beyond the threshold the eyes take alone, so it turns slightly, and only when it must
+		void AimHead(const Skinning::ISkeletonPose& pose, cr_m4x4 model)
+		{
+			if (!hasHeadChain) return;
+			Vec3 target{ 0, 0, 0 };
+			if (!TryGetGazePoint(target))
+			{
+				rig->ClearLookAt();
+				return;
+			}
+
+			auto& g = config.doll.gaze;
+			Vec3 head = (model * pose.GetBoneWorld(headBone)).GetPosition();
+			Vec3 forward{ 1, 0, 0 }; // Facing space: x ahead, towards the dummy
+			Vec3 up{ 0, 0, 1 };
+			Radians yaw{ 0 };
+			Radians pitch{ 0 };
+			Maths::Kinematics::GetYawPitchInFrame(target - head, forward, up, OUT yaw, OUT pitch);
+
+			Radians threshold = g.headThreshold;
+			auto share = [&g, &threshold](float angle, Radians limit)
+			{
+				float beyond = max(0.0f, fabsf(angle) - threshold.radians) * g.headShare;
+				return copysignf(min(beyond, limit.radians), angle);
+			};
+			Radians headYaw{ share(yaw.radians, g.headYawLimit) };
+			Radians headPitch{ share(pitch.radians, pitch.radians > 0 ? Radians(g.headPitchUpLimit) : Radians(g.headPitchDownLimit)) };
+			Vec3 look = head + Maths::Kinematics::GetDirectionInFrame(headYaw, headPitch, forward, up) * 2.0f;
+			rig->SetLookAt(look, 1.0f);
+		}
+
+		// Each eye turns from its head's forward to the spot, quickly, a saccade, and is held on it as the spot moves, within the eyes' limits. The eyes look along ModelForward at the bind pose
+		void AimEyes(Skinning::ISkeletonPose& eyePose, cr_m4x4 model, float dt)
+		{
+			if (eyeCount <= 0) return;
+			Vec3 worldTarget{ 0, 0, 0 };
+			bool hasTarget = TryGetGazePoint(worldTarget);
+			auto& g = config.doll.gaze;
+			Vec3 target = TransformPosition(InvertMatrix(model), worldTarget);
+			Vec3 modelForward = NormalizeOr(config.doll.modelForward, Vec3{ 1, 0, 0 });
+			for (int32 i = 0; i < eyeCount; i++)
+			{
+				int32 bone = eyeBones[i];
+				Matrix4x4 world = eyePose.GetBoneWorld(bone);
+				Matrix4x4 skin = eyePose.GetSkinMatrix(bone);
+				Vec3 forward = NormalizeOr(TransformDirection(skin, modelForward), modelForward);
+				Vec3 rawUp = TransformDirection(skin, Vec3{ 0, 0, 1 });
+				Vec3 up = NormalizeOr(rawUp - forward * Dot(rawUp, forward), Vec3{ 0, 0, 1 });
+
+				Radians yaw{ 0 };
+				Radians pitch{ 0 };
+				if (hasTarget)
+				{
+					Maths::Kinematics::GetYawPitchInFrame(target - world.GetPosition(), forward, up, OUT yaw, OUT pitch);
+				}
+				Radians maxYaw = g.maxEyeYaw;
+				Radians maxPitch = g.maxEyePitch;
+				float goalYaw = clamp(yaw.radians, -maxYaw.radians, maxYaw.radians);
+				float goalPitch = clamp(pitch.radians, -maxPitch.radians, maxPitch.radians);
+				eyeYaws[i] = Maths::Smoothing::EaseTowards(eyeYaws[i], goalYaw, g.saccadeRate, dt);
+				eyePitches[i] = Maths::Smoothing::EaseTowards(eyePitches[i], goalPitch, g.saccadeRate, dt);
+
+				Vec3 look = Maths::Kinematics::GetDirectionInFrame(Radians{ eyeYaws[i] }, Radians{ eyePitches[i] }, forward, up);
+				Vec3 axis = Cross(forward, look);
+				float sine = Length(axis);
+				if (sine < 1.0e-6f) continue;
+				float angle = atan2f(sine, Dot(forward, look));
+				TurnBone(eyePose, bone, world, axis * (1.0f / sine), angle);
+			}
+		}
+
 		void ConfigureRig(ArrayInternal<Geometry::Bone> bones)
 		{
 			auto& doll = config.doll;
@@ -665,6 +986,8 @@ namespace
 			{
 				rig->SetLeanSpine(doll.spine.c_str());
 			}
+
+			ConfigureGaze(bones);
 
 			cstr arms[2] = { doll.leftArm.c_str(), doll.rightArm.c_str() };
 			cstr legs[2] = { doll.leftLeg.c_str(), doll.rightLeg.c_str() };
@@ -765,6 +1088,7 @@ namespace
 			}
 			if (weaponId && Weapon()) sb.AddDynamicObject(weaponId);
 			if (showVolumes && volumesId) sb.AddDynamicObject(volumesId);
+			if (dummy && dummyId) sb.AddDynamicObject(dummyId);
 		}
 
 		Vec3 PlaceLight(cr_vec3 centre, Degrees azimuthFromCamera, Degrees elevationAboveHorizon, float radius) const
@@ -864,10 +1188,11 @@ namespace
 		void UpdateCamera()
 		{
 			auto& arena = Weapons().arena;
-			cameraTarget = Vec3{ 0, 0, arena.cameraHeight };
+			float dummyAt = dummy ? dummy->Distance() : 0.0f;
+			cameraTarget = Vec3{ 0.45f * dummyAt, 0, arena.cameraHeight }; // Between her and the dummy, so both are in view
 			Radians yaw = Degrees{ arena.cameraYaw.degrees + viewYaw.degrees };
 			Radians pitch = Degrees{ clamp(arena.cameraPitch.degrees + viewPitch.degrees, -10.0f, 85.0f) };
-			float d = max(0.3f, arena.cameraDistance * viewZoom);
+			float d = max(0.3f, (arena.cameraDistance + 0.35f * dummyAt) * viewZoom);
 			cameraEye = cameraTarget + Vec3{ d * Cos(pitch) * Cos(yaw), d * Cos(pitch) * Sin(yaw), d * Sin(pitch) };
 
 			// Camera space: x right, y up, looking down -z. The camera's orientation is the rotation whose columns are those axes in world space
@@ -996,6 +1321,7 @@ namespace
 
 			// The lunge and the slide of a swing: in over the approach and the swing, peaking at full extension, and out over the recovery
 			lunge = 0;
+			swingExtension = 0;
 			float newSlide = 0;
 			if (isSwinging && swing)
 			{
@@ -1004,6 +1330,7 @@ namespace
 				float f = swingSeconds < toEnd ? (toEnd > 0 ? swingSeconds / toEnd : 1.0f) : 1.0f - (swingSeconds - toEnd) / recovery;
 				f = Maths::SmoothStep01(f);
 				lunge = max(0.0f, swing->lunge) * f;
+				swingExtension = f;
 				newSlide = max(0.0f, swing->slide) * f;
 			}
 			slide = newSlide;
@@ -1442,6 +1769,7 @@ namespace
 			areFeetKnown = false;
 			lastMove = EFighterMove::Hold;
 			footPose = FootworkPose();
+			CancelAttack();
 			if (footwork) footwork->Reset(Weapons().fighter.startFootwork);
 			if (fighter) fighter->Reset();
 			if (footwork)
@@ -1452,8 +1780,169 @@ namespace
 
 		void EnsureFighter()
 		{
-			if (!footwork) footwork = CreateBoxerFootwork(Weapons().footwork);
+			if (!footwork) footwork = CreateBoxerFootwork(Weapons().footwork, Weapons().attack);
 			if (!fighter) fighter = CreateFighterAI(Weapons().fighter);
+		}
+
+		// Her base on the floor and its velocity, as the closing of the distance senses them: her travel along +x
+		Combat::ApproachSense ApproachSenseOf(cr_vec3 target) const
+		{
+			Combat::ApproachSense sense;
+			float travel = footwork ? footwork->Travel() : 0.0f;
+			sense.base = Vec3{ travel, 0, 0 };
+			sense.velocity = Vec3{ footwork ? footwork->Speed() : 0.0f, 0, 0 };
+			sense.facing = Vec3{ 1, 0, 0 };
+			sense.target = target;
+			sense.centreOfMassHeight = Weapons().attack.centreOfMassHeight;
+			sense.supportAhead = Weapons().attack.supportAhead;
+			return sense;
+		}
+
+		void CancelAttack()
+		{
+			isAttacking = false;
+			isAttackLaunched = false;
+			attackClock = 0;
+			attackProfile = -1;
+			attackSpot = Combat::TargetSpotIndex::Invalid();
+			approachPhase = Combat::EApproachPhase::Idle;
+			attackEntry = Combat::EAttackEntry::StandStill;
+			aimShift = Vec3{ 0, 0, 0 };
+			if (approach) approach->Cancel();
+			if (footwork) footwork->SetCharge(0, 0, false);
+		}
+
+		// The AI's attack: a random spot of the dummy, the attack for it, and the closing of the distance to it, from which the entry follows. False if there is nothing to attack with
+		bool TryStartAttack()
+		{
+			if (!dummy || !approach || profileCount <= 0) return false;
+			attackSpot = Combat::PickSpot(*dummy, Random::NextFloat(attackRng, 0.0f, 1.0f), Combat::AnySpots());
+			Combat::VulnerableSpot spot;
+			if (!dummy->TryGetSpot(attackSpot, OUT spot))
+			{
+				attackSpot = Combat::TargetSpotIndex::Invalid();
+				return false;
+			}
+
+			auto sense = ApproachSenseOf(spot.worldPosition);
+			float distance = Combat::GetDistanceAlongFacing(sense.base, spot.worldPosition, sense.facing);
+			int32 k = Combat::ChooseAttack(attackProfiles, profileCount, spot.spot, spot.worldPosition.z, distance, Random::NextFloat(attackRng, 0.0f, 1.0f), Weapons().attack.balance);
+			if (k < 0)
+			{
+				attackSpot = Combat::TargetSpotIndex::Invalid();
+				return false;
+			}
+
+			attackProfile = k;
+			swingChoice = attackProfiles[k].id;
+			approach->SetSettings(Weapons().attack.balance);
+			approach->Start(attackProfiles[k], sense);
+			isAttacking = true;
+			isAttackLaunched = false;
+			attackClock = 0;
+			targetDistance = distance;
+			approachPhase = approach->Phase();
+			attackEntry = Combat::ChooseAttackEntry(distance, attackProfiles[k], Weapons().attack.balance);
+			return true;
+		}
+
+		// The swing and its legwork from where she is: the step or lunge timed so that the lead foot lands with the strike
+		void LaunchAttack(const Combat::ApproachCommand& command)
+		{
+			auto* swing = Swing();
+			if (!swing)
+			{
+				CancelAttack();
+				return;
+			}
+
+			auto* guard = Guard();
+			bool needsFrom = swing->from.length() > 0 && !(guard && Eq(guard->name.c_str(), swing->from.c_str()));
+			float rate = max(0.1f, swingSpeed);
+			float strikeTime = ((needsFrom ? max(0.0f, swing->approach) : 0.0f) + strikeKeyTimes[attackProfile]) / rate;
+			float recovery = (max(0.0f, swing->duration - strikeKeyTimes[attackProfile]) + max(0.0f, swing->recovery)) / rate;
+
+			// The reach gained is the travel of her body, which carries the weapon: all of a step's, a share of a lunge's
+			auto& attack = Weapons().attack;
+			float gain = command.entryTravel;
+			float metres = gain;
+			if (command.entry == Combat::EAttackEntry::Step) metres = gain / max(0.2f, attack.stepBodyShare);
+			if (command.entry == Combat::EAttackEntry::Lunge) metres = min(1.2f, gain / max(0.2f, attack.lungeBodyShare));
+			if (!footwork->TryStartAttackEntry(command.entry, metres, strikeTime, recovery))
+			{
+				return; // Her feet are still busy: try again next frame
+			}
+
+			attackEntry = command.entry;
+			PlaySwing();
+			isAttackLaunched = true;
+			if (approach) approach->Cancel();
+			approachPhase = Combat::EApproachPhase::Ready;
+		}
+
+		// While the attack is under way: the distance is closed by the approach, braking before range, then the entry is launched, and the strike is aimed at the live spot
+		void AdvanceAttack(float dt)
+		{
+			Combat::VulnerableSpot spot;
+			if (!dummy || !dummy->TryGetSpot(attackSpot, OUT spot) || attackProfile < 0)
+			{
+				CancelAttack();
+				return;
+			}
+
+			attackClock += dt;
+			auto sense = ApproachSenseOf(spot.worldPosition);
+			targetDistance = Combat::GetDistanceAlongFacing(sense.base, spot.worldPosition, sense.facing);
+
+			// The strike meets the spot: raised, lowered or moved aside by at most MaxAimShift, live as the dummy moves
+			Vec3 strike = strikePoints[attackProfile];
+			float most = Weapons().attack.maxAimShift;
+			aimShift = Vec3{ 0, clamp(spot.worldPosition.y - strike.y, -most, most), clamp(spot.worldPosition.z - strike.z, -most, most) };
+
+			if (isAttackLaunched)
+			{
+				if (!isSwinging && !footwork->IsBusy())
+				{
+					CancelAttack();
+				}
+				return;
+			}
+
+			if (attackClock > 8.0f)
+			{
+				CancelAttack(); // A charge that never closes, such as on a dummy that keeps out of reach of the arena
+				return;
+			}
+
+			Combat::ApproachCommand command = approach->Advance(dt, sense);
+			approachPhase = command.phase;
+			switch (command.phase)
+			{
+			case Combat::EApproachPhase::Charging:
+				attackEntry = Combat::EAttackEntry::Charge;
+				footwork->SetCharge(command.speed, command.deceleration, false);
+				break;
+			case Combat::EApproachPhase::StoppingCharge:
+			case Combat::EApproachPhase::Planting:
+				attackEntry = Combat::EAttackEntry::Charge;
+				footwork->SetCharge(command.speed, command.deceleration, true);
+				break;
+			case Combat::EApproachPhase::Ready:
+				footwork->SetCharge(0, 0, false);
+				attackEntry = command.entry;
+				if (command.entry == Combat::EAttackEntry::Charge)
+				{
+					approach->Start(attackProfiles[attackProfile], sense); // The dummy is still out of reach: charge again
+				}
+				else if (!footwork->IsBusy())
+				{
+					LaunchAttack(command);
+				}
+				break;
+			default:
+				CancelAttack();
+				break;
+			}
 		}
 
 		// The fighter decides, and the footwork moves: before the weapon's pose is advanced, so a swing it starts begins this frame
@@ -1462,47 +1951,65 @@ namespace
 			if (!IsAIOn())
 			{
 				footPose = FootworkPose();
+				if (isAttacking) CancelAttack();
 				return;
 			}
 
-			FighterSense sense;
-			sense.travel = footwork->Travel();
-			sense.maxTravel = Weapons().footwork.maxTravel;
-			sense.isFootworkBusy = footwork->IsBusy();
-			sense.isSwinging = isSwinging;
-			sense.swingChoices = swingCount;
-			sense.guardChoices = guardCount;
-			FighterDecision decision = fighter->Think(dt, sense);
-			switch (decision.move)
+			// She may close on the dummy up to her stand off, and go back as far as the floor allows
+			float maxTravel = Weapons().footwork.maxTravel;
+			float ahead = dummy ? max(0.0f, dummy->Distance() - Weapons().attack.minStandOff) : maxTravel;
+			footwork->SetTravelLimits(-maxTravel, ahead);
+
+			if (isAttacking)
 			{
-			case EFighterMove::Advance:
-			case EFighterMove::Retreat:
-			case EFighterMove::Bob:
-			case EFighterMove::WeaveLeft:
-			case EFighterMove::WeaveRight:
-				if (footwork->TryStart(decision.move)) lastMove = decision.move;
-				break;
-			case EFighterMove::SwitchFootwork:
-				footwork->SetFootwork(footwork->Footwork() == EFootworkSet::Arched ? EFootworkSet::Planted : EFootworkSet::Arched);
-				lastMove = decision.move;
-				break;
-			case EFighterMove::Swing:
-				if (decision.choice >= 0 && decision.choice < swingCount)
+				AdvanceAttack(dt);
+			}
+			else
+			{
+				FighterSense sense;
+				sense.travel = footwork->Travel();
+				sense.maxTravel = max(maxTravel, ahead);
+				sense.isFootworkBusy = footwork->IsBusy();
+				sense.isSwinging = isSwinging;
+				sense.swingChoices = swingCount;
+				sense.guardChoices = guardCount;
+				FighterDecision decision = fighter->Think(dt, sense);
+				switch (decision.move)
 				{
-					swingChoice = decision.choice;
-					PlaySwing();
+				case EFighterMove::Advance:
+				case EFighterMove::Retreat:
+				case EFighterMove::Bob:
+				case EFighterMove::WeaveLeft:
+				case EFighterMove::WeaveRight:
+					if (footwork->TryStart(decision.move)) lastMove = decision.move;
+					break;
+				case EFighterMove::SwitchFootwork:
+					footwork->SetFootwork(footwork->Footwork() == EFootworkSet::Arched ? EFootworkSet::Planted : EFootworkSet::Arched);
 					lastMove = decision.move;
+					break;
+				case EFighterMove::Swing:
+					// With the dummy there, a swing is an attack on a spot of it, entered by the distance. Without it, a swing where she stands
+					if (TryStartAttack())
+					{
+						lastMove = decision.move;
+					}
+					else if (decision.choice >= 0 && decision.choice < swingCount)
+					{
+						swingChoice = decision.choice;
+						PlaySwing();
+						lastMove = decision.move;
+					}
+					break;
+				case EFighterMove::ChangeGuard:
+					if (decision.choice >= 0 && decision.choice < guardCount)
+					{
+						guardChoice = decision.choice;
+						lastMove = decision.move;
+					}
+					break;
+				default:
+					break;
 				}
-				break;
-			case EFighterMove::ChangeGuard:
-				if (decision.choice >= 0 && decision.choice < guardCount)
-				{
-					guardChoice = decision.choice;
-					lastMove = decision.move;
-				}
-				break;
-			default:
-				break;
 			}
 
 			footwork->Update(dt, footPose);
@@ -1796,6 +2303,8 @@ namespace
 				}
 			}
 
+			AimHead(*pose, model);
+
 			IK::DollSurroundings surroundings;
 			rig->Solve(*pose, model, preview ? 0.0f : dt, surroundings);
 
@@ -1816,7 +2325,9 @@ namespace
 
 			// The capsules of the body as it is posed for this frame's target weapon, not of the last frame's result: the body is posed once to the
 			// target, without advancing the rig's easing, and its capsules taken, so the collision solve starts from the same state every frame and settles the same way
-			weaponFrame = Matrix4x4::Translate(carry) * WeaponPoseMatrix(weaponPose);
+			// An AI attack aims its strike at the live spot, by as much as the swing is extended
+			Vec3 aim = isAttacking && isAttackLaunched ? aimShift * swingExtension : Vec3{ 0, 0, 0 };
+			weaponFrame = Matrix4x4::Translate(carry + aim) * WeaponPoseMatrix(weaponPose);
 			pose->ClearIKCorrections();
 			PoseBody(0.0f, model, true);
 			UpdateCapsules(*pose, model);
@@ -1857,6 +2368,8 @@ namespace
 			if (weapon) SolveGrasps(*pose, model, *weapon);
 			UpdateBalance(dt, model);
 
+			if (eyeFollower == -1) AimEyes(*pose, model, dt);
+
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
 			if (skeleton) skeleton->MarkPaletteStale();
 
@@ -1873,6 +2386,7 @@ namespace
 				{
 					followerPose->ClearIKCorrections();
 					IK::FollowLeaderPose(*pose, *followerPose, ArrayInternal<int32>{ followerMaps[i].data(), followerMaps[i].size() });
+					if (eyeFollower == i) AimEyes(*followerPose, model, dt);
 					followerSkeleton->MarkPaletteStale();
 				}
 			}
@@ -1978,6 +2492,12 @@ namespace
 			volumesId = CreateBody(Matrix4x4::Identity(), VOLUMES_MESH);
 			platform.graphics.meshes.SetShadowCasting(to_fstring(VOLUMES_MESH), false);
 
+			CreateDummy();
+			gaze = Combat::CreateGazeScheduler(Weapons().gaze);
+			approach = Combat::CreateCombatApproach(Weapons().attack.balance);
+			if (Weapons().fighter.seed != 0) attackRng.Seed(Weapons().fighter.seed + 1);
+			gazeSpot = Combat::TargetSpotIndex::Invalid();
+
 			if (config.doll.path.length() > 0)
 			{
 				CreateDoll();
@@ -2009,6 +2529,14 @@ namespace
 		{
 			if (!isActive) return;
 			float realDt = clamp((float)dt, 0.0f, 0.1f);
+			if (dummy)
+			{
+				dummy->Advance(realDt);
+				auto dummyBody = API::ForIBodyComponent::Get(dummyId);
+				if (dummyBody) dummyBody->SetModelMatrix(dummy->Frame());
+				// Every interval her eyes pick a spot, perhaps the same, perhaps the one she attacks, and hold on its live position
+				if (gaze) gazeSpot = gaze->Advance(realDt, *dummy, isAttacking ? attackSpot : Combat::TargetSpotIndex::Invalid());
+			}
 			if (hasDoll)
 			{
 				AdvanceFighter(realDt);
@@ -2077,6 +2605,20 @@ namespace
 			ResetAIState();
 		}
 
+		void SetDummyDistance(float metres) override
+		{
+			auto& s = Weapons().dummy;
+			dummyDistance = clamp(metres, s.minDistance, max(s.minDistance, s.maxDistance));
+			if (dummy) dummy->SetDistance(dummyDistance);
+		}
+
+		void SetDummyMoving(bool isMoving) override
+		{
+			isDummyMoving = isMoving;
+			hasDummyMotionSet = true;
+			if (dummy) dummy->SetMoving(isMoving);
+		}
+
 		void DragView(int32 dx, int32 dy) override
 		{
 			RotateViewBy(Degrees{ DRAG_DEGREES_PER_PIXEL * dx });
@@ -2140,6 +2682,24 @@ namespace
 			t.balanceShift = Length(balanceShift);
 			t.substeps = substeps;
 			t.isMuscleLimited = isMuscleLimited;
+			t.hasDummy = static_cast<bool>(dummy);
+			t.dummyDistance = dummy ? dummy->Distance() : (dummyDistance >= 0 ? dummyDistance : Weapons().dummy.distance);
+			t.isDummyMoving = dummy ? dummy->IsMoving() : false;
+			Combat::VulnerableSpot spot;
+			t.attackSpot = dummy && isAttacking && dummy->TryGetSpot(attackSpot, OUT spot) ? Combat::VulnerableSpotName(spot.spot) : "";
+			t.gazeSpot = dummy && dummy->TryGetSpot(gazeSpot, OUT spot) ? Combat::VulnerableSpotName(spot.spot) : "";
+			t.gazePicks = gaze ? gaze->Picks() : 0;
+			t.entry = attackEntry;
+			t.approach = approachPhase;
+			t.isAttacking = isAttacking;
+			t.targetDistance = targetDistance;
+			if (!isAttacking && dummy)
+			{
+				Combat::TargetSpotIndex chest = Combat::FindSpot(*dummy, Combat::EVulnerableSpot::Chest);
+				float travel = footwork && IsAIOn() ? footwork->Travel() : 0.0f;
+				t.targetDistance = dummy->TryGetSpot(chest, OUT spot) ? spot.worldPosition.x - travel : 0.0f;
+			}
+			t.chargeSpeed = footwork && IsAIOn() ? footwork->Speed() : 0.0f;
 		}
 	};
 }

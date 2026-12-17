@@ -1,5 +1,5 @@
 // MarySue: the doll, the bones of her walk and the textures of her sections, for the animatrix presets that name this file with (Animatrix (DollFile "!animatrix/dolls/marysue.doll.sexml")), or -doll:marysue
-// The animatrix hot reloads this file when it is saved. Only (Doll ...), (Section ...), (SkinFold ...), (FaceNode ...), (WeaponHand ...) and (BodyCapsule ...) belong here; unknown directives and attributes are errors, reported with their line in the status line of the panel
+// The animatrix hot reloads this file when it is saved. Only (Doll ...), (Section ...), (SkinFold ...), (FaceNode ...), (WeaponHand ...), (Gaze ...) and (BodyCapsule ...) belong here; unknown directives and attributes are errors, reported with their line in the status line of the panel
 
 // No bone name or path is known to the C++, they are all here. Legs and arms are bone chains, hip or shoulder to ankle or wrist. The Body walks and the followers copy its pose (IDollHouse.FollowIK)
 // ModelForward is the direction the doll faces in the model space of its bind pose. Pelvis is only read for the telemetry
@@ -76,3 +76,19 @@
 (BodyCapsule (Name "thigh right") (Part Thigh) (From "thigh_r") (To "calf_r") (Radius 0.075))
 (BodyCapsule (Name "shin left") (Part Shin) (From "calf_l") (To "foot_l") (Radius 0.055))
 (BodyCapsule (Name "shin right") (Part Shin) (From "calf_r") (To "foot_r") (Radius 0.055))
+
+// Her gaze in the Weapons mode: the eyes are bones of her Face follower, aimed after it follows the Body; the head turns slightly by the look-at of the Body's neck and head
+(Gaze
+	(EyesOf "Face")           // The follower with the eye bones; Body if they are in the Body
+	(Eyes "facial_l_eye facial_r_eye")
+	(HeadChain "neck_01 neck_02 head")
+	(MaxEyeYaw 30)            // Degrees the eyes turn in their sockets
+	(MaxEyePitch 25)
+	(SaccadeRate 40)          // How fast the eyes jump to a new spot
+	(HeadThreshold 12)        // Degrees off the head's forward before the head turns
+	(HeadShare 0.35)          // The share of the angle beyond it the head takes
+	(HeadYawLimit 20)
+	(HeadPitchUpLimit 10)
+	(HeadPitchDownLimit 20)
+	(HeadTurnRate 3)
+)

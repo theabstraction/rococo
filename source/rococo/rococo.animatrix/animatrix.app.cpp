@@ -899,6 +899,13 @@ namespace
 					weaponStage->SetAIMode(!wt.isAI);
 				}
 				break;
+			case EAnimatrixAction::ToggleDummyMotion:
+				{
+					WeaponTelemetry wt{};
+					weaponStage->GetTelemetry(wt);
+					weaponStage->SetDummyMoving(!wt.isDummyMoving);
+				}
+				break;
 			case EAnimatrixAction::FaceUndo: if (faceStudio->Sculpt()) faceStudio->Sculpt()->Undo(); break;
 			case EAnimatrixAction::FaceReset: if (faceStudio->Sculpt()) faceStudio->Sculpt()->Reset(); break;
 			case EAnimatrixAction::MakeoverNext: CycleMakeover(1); break;
@@ -918,6 +925,7 @@ namespace
 			case EAnimatrixSetting::Speed: stage->SetTargetSpeed(value); break;
 			case EAnimatrixSetting::BodyTransparency: stage->SetBodyTransparency(value); break;
 			case EAnimatrixSetting::SwingSpeed: weaponStage->SetSwingSpeed(value); break;
+			case EAnimatrixSetting::DummyDistance: weaponStage->SetDummyDistance(value); break;
 			default: break;
 			}
 		}
