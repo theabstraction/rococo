@@ -58,6 +58,7 @@ namespace Rococo::Dolls
 			return (int) value;
 		}
 
+		// TODO stick these asserts in the s-parser library
 		static void AssertAtomicLiteral(cr_sex s, cstr expected, cstr errMsg)
 		{
 			if (!IsAtomic(s) || !Eq(expected, s.c_str()))
