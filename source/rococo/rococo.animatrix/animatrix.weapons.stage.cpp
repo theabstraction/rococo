@@ -33,6 +33,7 @@ namespace
 	cstr const VOLUMES_MESH = "animatrix.weapons.volumes";
 	cstr const DUMMY_MESH = "animatrix.weapons.dummy";
 
+	constexpr float GRIP_SLIDE_RELEASE_SECONDS = 0.15f; // The time constant of a staff's solver slide easing back when less is needed
 	constexpr float GUARD_BLEND_SECONDS = 0.12f;   // The time constant of the weapon and the stance easing to a new guard, about a third of the time to settle
 	constexpr float GUARD_TRANSITION_SECONDS = 0.35f;       // The shortest guard to guard transition, a smoothstep from rest to rest
 	constexpr float GUARD_TRANSITION_MAX_SECONDS = 0.60f;   // The longest, for a large change of the hold or the turn of the weapon
@@ -265,6 +266,7 @@ namespace
 		float gripSlide = 0;        // Extra slide, metres, that a staff's solver adds so that a grip held high is not left behind its shoulder
 		float builtSlide = 0;       // The slide the weapon mesh was built with
 		float builtGripSlide = 0;   // The solver's extra slide the weapon mesh was built with
+		float heldGripSlide = 0;    // The solver's extra slide in use, following what the solver asks for: at once when it asks for more, eased when it asks for less
 		float lunge = 0;            // How far a swing has carried her forward, metres, added to her model and her feet
 		WeaponPose swingStart;
 		WeaponPose swingFrom;
@@ -397,7 +399,8 @@ namespace
 		{
 			auto* weapon = Weapon();
 			float total = slide + gripSlide;
-			if (!weapon || total <= 0 || weapon->gripCount < 2) return weapon;
+			if (!weapon || weapon->gripCount < 2) return weapon;
+			// Always the copy, even with no slide, so a caller's pointer to it follows later changes of the slide
 			slidWeapon = *weapon;
 			int32 front = slidWeapon.grips[0].along >= slidWeapon.grips[1].along ? 0 : 1;
 			int32 rear = 1 - front;
@@ -1871,7 +1874,7 @@ namespace
 			for (int32 j = 0; j < weapon.gripCount; j++)
 			{
 				Vec3 g = WeaponPointAt(weapon, frame, weapon.grips[j].along);
-				if (!(g.z > shoulderZ - 0.05f)) continue;
+				if (!(g.z > shoulderZ - 0.40f)) continue;
 				bool found = false;
 				float shoulderX = 0;
 				for (int32 i = 0; i < capsuleCount; i++)
@@ -2646,6 +2649,23 @@ namespace
 				substeps = 0;
 				isMuscleLimited = false;
 			}
+
+			// The solver's slide, after the intention and the physics pose have both had their say: taken at once when it grows, so the rear hand is never left behind
+			// its shoulder, and eased back when it shrinks, so the spacing does not jump or flicker from frame to frame as the pose moves about the solver's threshold
+			auto* base = Weapon();
+			if (!base || base->material != EWeaponMaterial::Wood || base->gripCount < 2) gripSlide = heldGripSlide = 0;
+			if (gripSlide >= heldGripSlide)
+			{
+				heldGripSlide = gripSlide;
+			}
+			else
+			{
+				heldGripSlide += (gripSlide - heldGripSlide) * Maths::Smoothing::GetEaseFraction(1.0f / GRIP_SLIDE_RELEASE_SECONDS, dt);
+				if (heldGripSlide - gripSlide < 1.0e-4f) heldGripSlide = gripSlide;
+			}
+			gripSlide = heldGripSlide;
+			weapon = HeldWeapon();
+
 
 			pose->ClearIKCorrections();
 			PoseBody(dt, model, false);

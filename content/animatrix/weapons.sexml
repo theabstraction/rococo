@@ -282,14 +282,17 @@
 	(Aggression 0.5)          // The slider's start
 	(CautiousWaitMin 3.5)     // Seconds between sequences at aggression 0
 	(CautiousWaitMax 4.5)
-	(AggressiveWaitMin 0.3)   // And at aggression 1
-	(AggressiveWaitMax 0.6)
+	(BalancedWaitMin 1.2)    // Seconds between sequences at aggression 0.5
+	(BalancedWaitMax 1.8)
+	(AggressiveWaitMin 0.0)   // And at aggression 1: none
+	(AggressiveWaitMax 0.0)
 	(WaitJitter 0.1)          // Each wait a tenth shorter or longer, at random
 	(TwoAttackChanceCalm 0.2)       // The chance of a two attack sequence at aggression 0
-	(TwoAttackChanceAggressive 0.8) // And at aggression 1
+	(TwoAttackChanceAggressive 1.0) // And at aggression 1
 	(WithdrawDistance 0.6)    // After a sequence she goes back at least this far, metres
 	(StandOffDistance 1.8)    // And until she is this far from the dummy's chest, metres
 	(WithdrawSpeed 1.0)       // Metres a second going back
+	(RelentlessAggression 0.9) // Above this her withdrawal shortens, to none at aggression 1, where she attacks on without going back
 	(HeightTolerance 0.35)    // An attack striking further than this from the spot's height is not effective there, metres
 	(Seed 7)
 )

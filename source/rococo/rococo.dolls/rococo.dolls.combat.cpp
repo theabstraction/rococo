@@ -374,8 +374,20 @@ namespace Rococo::Dolls::Combat
 	float GetExchangeWait(const ExchangeSettings& settings, float aggression, float jitter01)
 	{
 		float a = Maths::Clamp01(aggression);
-		float lo = Lerp(max(0.0f, settings.cautiousWaitMin), max(0.0f, settings.aggressiveWaitMin), a);
-		float hi = Lerp(max(0.0f, settings.cautiousWaitMax), max(0.0f, settings.aggressiveWaitMax), a);
+		float lo = 0;
+		float hi = 0;
+		if (a <= 0.5f)
+		{
+			lo = Lerp(max(0.0f, settings.cautiousWaitMin), max(0.0f, settings.balancedWaitMin), 2.0f * a);
+			hi = Lerp(max(0.0f, settings.cautiousWaitMax), max(0.0f, settings.balancedWaitMax), 2.0f * a);
+		}
+		else
+		{
+			// Smoothly down to the aggressive range, which is no wait at all by default, so the top of the slider is relentless
+			float u = Maths::SmoothStep01(2.0f * a - 1.0f);
+			lo = Lerp(max(0.0f, settings.balancedWaitMin), max(0.0f, settings.aggressiveWaitMin), u);
+			hi = Lerp(max(0.0f, settings.balancedWaitMax), max(0.0f, settings.aggressiveWaitMax), u);
+		}
 		if (hi < lo)
 		{
 			float t = lo;
@@ -385,6 +397,14 @@ namespace Rococo::Dolls::Combat
 		float wait = lo + (hi - lo) * Maths::Clamp01(jitter01);
 		float jitter = clamp(settings.waitJitter, 0.0f, 0.9f);
 		return max(0.0f, wait * (1.0f + jitter * (2.0f * Maths::Clamp01(jitter01) - 1.0f)));
+	}
+
+	float GetWithdrawalShare(const ExchangeSettings& settings, float aggression)
+	{
+		float a = Maths::Clamp01(aggression);
+		float from = clamp(settings.relentlessAggression, 0.0f, 0.999f);
+		if (a <= from) return 1.0f;
+		return 1.0f - Maths::SmoothStep01((a - from) / (1.0f - from));
 	}
 
 	class CombatExchange final : public ICombatExchange
@@ -401,6 +421,7 @@ namespace Rococo::Dolls::Combat
 		float withdrawn = 0;
 		float lastDistance = 0;
 		bool hasLastDistance = false;
+		float withdrawalShare = 1.0f;   // Of the withdrawal, by aggression: less near 1, none at 1
 
 		float Roll()
 		{
@@ -502,6 +523,7 @@ namespace Rococo::Dolls::Combat
 				break;
 			case EExchangePhase::Withdrawing:
 				{
+					withdrawalShare = GetWithdrawalShare(settings, settings.aggression);
 					if (hasLastDistance && distanceToTarget > lastDistance)
 					{
 						withdrawn += distanceToTarget - lastDistance;
@@ -509,8 +531,8 @@ namespace Rococo::Dolls::Combat
 					lastDistance = distanceToTarget;
 					hasLastDistance = true;
 
-					float toStandOff = max(0.0f, settings.standOffDistance - distanceToTarget);
-					float toDistance = max(0.0f, settings.withdrawDistance - withdrawn);
+					float toStandOff = withdrawalShare * max(0.0f, settings.standOffDistance - distanceToTarget);
+					float toDistance = max(0.0f, withdrawalShare * settings.withdrawDistance - withdrawn);
 					float left = max(toStandOff, toDistance);
 					if (left <= 0.02f || !canWithdraw)
 					{
@@ -551,6 +573,15 @@ namespace Rococo::Dolls::Combat
 			isAttackUnderWay = false;
 			if (attacksInSequence >= sequenceLength)
 			{
+				withdrawalShare = GetWithdrawalShare(settings, settings.aggression);
+				if (withdrawalShare <= 0.0f)
+				{
+					// Relentless: no going back and no wait, the next sequence starts as soon as this attack's swing and footwork are done
+					sequences++;
+					attacksInSequence = 0;
+					sequenceLength = DrawSequenceLength();
+					return;
+				}
 				phase = EExchangePhase::Withdrawing;
 				withdrawn = 0;
 				hasLastDistance = false;

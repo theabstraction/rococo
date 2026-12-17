@@ -568,11 +568,11 @@ namespace Rococo::Animatrix
 			}
 
 
-			// A staff held high, as in Staff HighGuard: a grip above her shoulders is not let behind its own shoulder, which the test above skips
+			// A staff, as in Staff HighGuard or a thrust at chest height: a grip above her lower ribs (0.4 m under her shoulders) is not let behind its own shoulder, which the test above skips
 			// (it lets a sword held over her head, as in Jodan, go behind her). The swing lunge carries her body forward but not the weapon, and the lag of
 			// the AI physics can leave the staff behind her, so without this the rear hand of the staff ended up on or behind her right shoulder
 			float behindShoulder = 0;
-			if (weapon.material == EWeaponMaterial::Wood && weapon.gripCount >= 2 && g.z > shoulderZ - 0.05f)
+			if (weapon.material == EWeaponMaterial::Wood && weapon.gripCount >= 2 && g.z > shoulderZ - 0.40f)
 			{
 				bool found = false;
 				float shoulderX = 0;

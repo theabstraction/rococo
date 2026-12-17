@@ -218,14 +218,17 @@ namespace Rococo::Dolls::Combat
 		float aggression = 0.5f;         // 0 cautious to 1 aggressive: the wait between sequences, and the chance of the longer sequence
 		float cautiousWaitMin = 3.5f;    // Seconds she waits between sequences at aggression 0
 		float cautiousWaitMax = 4.5f;
-		float aggressiveWaitMin = 0.3f;  // And at aggression 1
-		float aggressiveWaitMax = 0.6f;
+		float balancedWaitMin = 1.2f;    // Seconds she waits between sequences at aggression 0.5
+		float balancedWaitMax = 1.8f;
+		float aggressiveWaitMin = 0.0f;  // And at aggression 1: none, she attacks relentlessly
+		float aggressiveWaitMax = 0.0f;
 		float waitJitter = 0.1f;         // Each wait is this fraction shorter or longer, at random
 		float twoAttackChanceCalm = 0.2f;       // The chance a sequence has maxAttacks attacks, at aggression 0
-		float twoAttackChanceAggressive = 0.8f; // And at aggression 1
+		float twoAttackChanceAggressive = 1.0f; // And at aggression 1
 		float withdrawDistance = 0.6f;   // After a sequence she goes back at least this far, metres
 		float standOffDistance = 1.8f;   // And until she is at least this far from the target, along her facing, metres
 		float withdrawSpeed = 1.0f;      // Metres a second going back
+		float relentlessAggression = 0.9f; // Above this aggression her withdrawal after a sequence shortens, to none at 1, where she attacks on without going back
 		float heightTolerance = 0.35f;   // An attack whose strike height is further than this from the spot's is not effective there, metres
 		uint32 seed = 7;                 // Of its random choices, so a run repeats
 	};
@@ -267,8 +270,11 @@ namespace Rococo::Dolls::Combat
 
 	[[nodiscard]] ROCOCO_DOLLS_API ICombatExchange* CreateCombatExchange(const ExchangeSettings& settings);
 
-	// A wait between sequences at this aggression, seconds: the cautious range at 0 to the aggressive range at 1, interpolated, with jitter01 from 0 to 1
+	// A wait between sequences at this aggression, seconds: the cautious range at 0 to the balanced range at 0.5, then to the aggressive range at 1 (smoothly above 0.5), with jitter01 from 0 to 1
 	[[nodiscard]] ROCOCO_DOLLS_API float GetExchangeWait(const ExchangeSettings& settings, float aggression, float jitter01);
+
+	// How much of her withdrawal after a sequence she makes at this aggression: all of it up to relentlessAggression, then less, to none at 1
+	[[nodiscard]] ROCOCO_DOLLS_API float GetWithdrawalShare(const ExchangeSettings& settings, float aggression);
 
 	// ---- Gaze ----
 

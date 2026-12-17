@@ -1262,6 +1262,8 @@ namespace
 			else if (Eq(name, "Aggression")) x.aggression = clamp(GetFloat(a), 0.0f, 1.0f);
 			else if (Eq(name, "CautiousWaitMin")) x.cautiousWaitMin = max(0.0f, GetFloat(a));
 			else if (Eq(name, "CautiousWaitMax")) x.cautiousWaitMax = max(0.0f, GetFloat(a));
+			else if (Eq(name, "BalancedWaitMin")) x.balancedWaitMin = max(0.0f, GetFloat(a));
+			else if (Eq(name, "BalancedWaitMax")) x.balancedWaitMax = max(0.0f, GetFloat(a));
 			else if (Eq(name, "AggressiveWaitMin")) x.aggressiveWaitMin = max(0.0f, GetFloat(a));
 			else if (Eq(name, "AggressiveWaitMax")) x.aggressiveWaitMax = max(0.0f, GetFloat(a));
 			else if (Eq(name, "WaitJitter")) x.waitJitter = clamp(GetFloat(a), 0.0f, 0.9f);
@@ -1270,6 +1272,7 @@ namespace
 			else if (Eq(name, "WithdrawDistance")) x.withdrawDistance = max(0.0f, GetFloat(a));
 			else if (Eq(name, "StandOffDistance")) x.standOffDistance = max(0.0f, GetFloat(a));
 			else if (Eq(name, "WithdrawSpeed")) x.withdrawSpeed = max(0.05f, GetFloat(a));
+			else if (Eq(name, "RelentlessAggression")) x.relentlessAggression = clamp(GetFloat(a), 0.0f, 1.0f);
 			else if (Eq(name, "HeightTolerance")) x.heightTolerance = max(0.0f, GetFloat(a));
 			else if (Eq(name, "Seed")) x.seed = (uint32)max(0, GetInt(a));
 			else ThrowUnknown(d, a);
