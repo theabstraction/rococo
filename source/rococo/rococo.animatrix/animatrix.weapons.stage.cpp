@@ -4,6 +4,7 @@
 // Each frame: the weapon's pose comes from the guard, or from the swing that plays; the solver of animatrix.weapons.cpp turns it out of the floor and her body capsules; her legs are put in the stance,
 // her spine is turned and her hands are put on the grips by the rig's two bone limbs and end orientations, and each finger joint closes until it touches the grip. No bone name is known here: they come from the doll file
 #include "animatrix.h"
+#include "animatrix.skinned.shirt.h"
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
 #include <3D/rococo.material-builder.h>
@@ -297,6 +298,8 @@ namespace
 		float gripGap = 0;
 		int32 gripsHeld = 0;
 		bool showVolumes = false;
+		bool showShirt = false;
+		SkinnedShirt shirt;
 
 		// The AI mode: the boxer's footwork and the fighter that picks her moves
 		bool isAIMode = false;
@@ -522,6 +525,7 @@ namespace
 		{
 			if (targetView) targetView->SetBody(nullptr, Matrix4x4::Identity());
 			opponent = nullptr; // Its bodies go with it
+			shirt.Destroy(platform);
 			Deprecate(bodyId);
 			for (int32 i = 0; i < followerEntityCount; i++)
 			{
@@ -1207,6 +1211,10 @@ namespace
 				{
 					sb.AddDynamicObject(followerIds[i]);
 				}
+				if (!host && showShirt && shirt.IsCreated())
+				{
+					sb.AddDynamicObject(shirt.EntityId());
+				}
 			}
 			if (weaponId && Weapon()) sb.AddDynamicObject(weaponId);
 			if (showVolumes && volumesId) sb.AddDynamicObject(volumesId);
@@ -1219,6 +1227,7 @@ namespace
 			if (isDead)
 			{
 				StepDead(dt);
+				if (!host && hasDoll && showShirt && shirt.IsCreated()) shirt.Update(platform, bodyId);
 				return;
 			}
 			auto* target = Target();
@@ -1228,6 +1237,7 @@ namespace
 			{
 				AdvanceFighter(dt);
 				PoseAt(dt);
+				if (!host && showShirt && shirt.IsCreated()) shirt.Update(platform, bodyId);
 			}
 		}
 
@@ -3886,6 +3896,7 @@ namespace
 
 			ApplyTransparency();
 			ResetToStance();
+			if (!host && showShirt && hasDoll) shirt.Create(platform, "animatrix.weapons.shirt", config.doll, bodyId, followerIds, followerEntityCount);
 			if (!host)
 			{
 				if (dummyMode == EDummyMode::Opponent) CreateOpponent();
@@ -4005,6 +4016,24 @@ namespace
 			}
 			if (opponent) opponent->SetShowVolumes(isShown);
 			if (isActive && !host) RebuildSceneList();
+		}
+
+		void SetShowShirt(bool isShown) override
+		{
+			if (host || showShirt == isShown) return;
+			showShirt = isShown;
+			if (isActive && hasDoll)
+			{
+				if (showShirt)
+				{
+					shirt.Create(platform, "animatrix.weapons.shirt", config.doll, bodyId, followerIds, followerEntityCount);
+				}
+				else
+				{
+					shirt.Destroy(platform);
+				}
+				RebuildSceneList();
+			}
 		}
 
 		void SetAIMode(bool isOn) override
@@ -4131,6 +4160,7 @@ namespace
 			t.swingSeconds = swingSeconds;
 			t.swingSpeed = swingSpeed;
 			t.showVolumes = showVolumes;
+			t.showShirt = showShirt;
 			t.contacts = solve.contactCount;
 			t.firstDepth = solve.firstDepth;
 			t.residualDepth = solve.residualDepth;

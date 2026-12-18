@@ -468,14 +468,15 @@ namespace
 			}
 			float armhole = PolylineLength(armholeCurve, ARMHOLE_POINTS);
 
-			// Set-in sleeve cap after Winifred Aldrich, Metric Pattern Cutting for Women's Wear (5th ed., p. 24, "The one-piece sleeve block"): crown height is 1/3 of the full armscye for hanging arms,
-			// adapted here by scaling with sin of the arm's downward angle from horizontal so a T-pose needs no crown and hanging arms take the full 1/3 armscye. The raised-cosine cap curve is sized
-			// along its arc length to match the full armhole plus style.sleeveCapEase (Aldrich nets ~1.4 cm / ~3% on size 12)
+			// Set-in sleeve cap after Winifred Aldrich, Metric Pattern Cutting for Women's Wear (5th ed., p. 24, "The one-piece sleeve block" and flat/casual sleeve adaptations): crown height is
+			// style.sleeveCapCrownFraction of the full armscye for hanging arms (~0.16 for a flat T-shirt sleeve vs 1/3 for a tailored woven sleeve), scaled by sin of the arm's downward angle from
+			// horizontal so a T-pose needs no crown. The raised-cosine cap curve is sized along its arc length to match the full armhole plus style.sleeveCapEase (~0.5% for a flat T-shirt insertion)
 			float fullArmhole = 2.0f * armhole;
 			float targetHalfCap = armhole * (1.0f + max(0.0f, style.sleeveCapEase));
 			float minBicepWidth = 2.0f * PI * (m.armRadius + max(0.0f, style.cuffEase));
 
-			float capHeight = (fullArmhole / 3.0f) * armDownSin;
+			float crownFraction = clamp(style.sleeveCapCrownFraction, 0.0f, 0.45f);
+			float capHeight = (fullArmhole * crownFraction) * armDownSin;
 			float minUnderarmSeam = min(0.03f, 0.35f * w.sleeveLength);
 			capHeight = min(capHeight, max(0.0f, 2.0f * (w.sleeveLength - minUnderarmSeam)));
 
@@ -638,10 +639,336 @@ namespace
 	};
 }
 
+namespace
+{
+	struct BoneWeightEntry
+	{
+		int32 bone = 0;
+		float weight = 0;
+	};
+
+	void AddWeightedInfluences(BoneWeightEntry* entries, int32& entryCount, int32 capacity, const GarmentSkinWeights& src, float scale)
+	{
+		if (scale <= 0.0f) return;
+		for (int32 k = 0; k < 4; k++)
+		{
+			float w = src.weight[k] * scale;
+			if (w <= 0.0f) continue;
+			int32 bone = src.bone[k];
+			bool merged = false;
+			for (int32 j = 0; j < entryCount; j++)
+			{
+				if (entries[j].bone == bone)
+				{
+					entries[j].weight += w;
+					merged = true;
+					break;
+				}
+			}
+			if (!merged && entryCount < capacity)
+			{
+				entries[entryCount++] = BoneWeightEntry{ bone, w };
+			}
+		}
+	}
+
+	GarmentSkinWeights FinalizeTop4Weights(BoneWeightEntry* entries, int32 entryCount)
+	{
+		// Insertion sort, heaviest first; ties broken by lower bone index
+		for (int32 i = 1; i < entryCount; i++)
+		{
+			BoneWeightEntry e = entries[i];
+			int32 j = i - 1;
+			while (j >= 0 && (entries[j].weight < e.weight || (entries[j].weight == e.weight && entries[j].bone > e.bone)))
+			{
+				entries[j + 1] = entries[j];
+				j--;
+			}
+			entries[j + 1] = e;
+		}
+
+		GarmentSkinWeights result;
+		if (entryCount <= 0 || entries[0].weight <= 0.0f)
+		{
+			return result;
+		}
+
+		int32 kept = min(entryCount, 4);
+		float total = 0.0f;
+		for (int32 i = 0; i < kept; i++) total += entries[i].weight;
+		if (total <= 0.0f) return result;
+
+		float invTotal = 1.0f / total;
+		for (int32 i = 0; i < kept; i++)
+		{
+			result.bone[i] = entries[i].bone;
+			result.weight[i] = entries[i].weight * invTotal;
+		}
+		for (int32 i = kept; i < 4; i++)
+		{
+			result.bone[i] = result.bone[0];
+			result.weight[i] = 0.0f;
+		}
+		return result;
+	}
+
+	void AddUniqueNeighbour(std::vector<std::vector<int32>>& adjacency, int32 u, int32 v)
+	{
+		if (u == v || u < 0 || v < 0) return;
+		auto& list = adjacency[(size_t)u];
+		for (int32 n : list)
+		{
+			if (n == v) return;
+		}
+		list.push_back(v);
+	}
+}
+
 namespace Rococo::Tailor
 {
 	ROCOCO_TAILOR_API ITailorSupervisor* CreateTailor()
 	{
 		return new TailorImpl();
+	}
+
+	ROCOCO_TAILOR_API void TransferSkinWeights(
+		const Vec3* clothVertices,
+		int32 clothVertexCount,
+		const Maths::Physics::ParticleTriangle* clothTriangles,
+		int32 clothTriangleCount,
+		const Vec3* bodyVertices,
+		const GarmentSkinWeights* bodyWeights,
+		int32 bodyVertexCount,
+		const Maths::Triangulation::IndexTriangle* bodyTriangles,
+		int32 bodyTriangleCount,
+		const SkinWeightTransferSettings& settings,
+		OUT GarmentSkinWeights* outClothWeights)
+	{
+		if (!outClothWeights || clothVertexCount <= 0) return;
+
+		for (int32 i = 0; i < clothVertexCount; i++)
+		{
+			outClothWeights[i] = GarmentSkinWeights();
+		}
+
+		if (!clothVertices || !bodyVertices || !bodyWeights || !bodyTriangles || bodyVertexCount <= 0 || bodyTriangleCount <= 0)
+		{
+			return;
+		}
+
+		// Compute body mesh bounds for a uniform 3D spatial grid
+		Vec3 bMin{ FLT_MAX, FLT_MAX, FLT_MAX };
+		Vec3 bMax{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
+		for (int32 i = 0; i < bodyVertexCount; i++)
+		{
+			Vec3 p = bodyVertices[i];
+			bMin.x = min(bMin.x, p.x); bMin.y = min(bMin.y, p.y); bMin.z = min(bMin.z, p.z);
+			bMax.x = max(bMax.x, p.x); bMax.y = max(bMax.y, p.y); bMax.z = max(bMax.z, p.z);
+		}
+
+		Vec3 extent = bMax - bMin;
+		float maxExtent = max(extent.x, max(extent.y, extent.z));
+		float cellSize = max(0.02f, maxExtent / 32.0f);
+		float invCell = 1.0f / cellSize;
+
+		int32 nx = clamp((int32)ceilf(extent.x * invCell) + 1, 1, 64);
+		int32 ny = clamp((int32)ceilf(extent.y * invCell) + 1, 1, 64);
+		int32 nz = clamp((int32)ceilf(extent.z * invCell) + 1, 1, 64);
+		int32 totalCells = nx * ny * nz;
+
+		auto cellIndex = [nx, ny](int32 x, int32 y, int32 z) -> int32
+		{
+			return (z * ny + y) * nx + x;
+		};
+
+		// Two-pass CSR grid of triangle indices per cell
+		std::vector<int32> cellCounts((size_t)totalCells, 0);
+		for (int32 t = 0; t < bodyTriangleCount; t++)
+		{
+			auto tri = bodyTriangles[t];
+			if (tri.a < 0 || tri.a >= bodyVertexCount || tri.b < 0 || tri.b >= bodyVertexCount || tri.c < 0 || tri.c >= bodyVertexCount) continue;
+			Vec3 va = bodyVertices[tri.a];
+			Vec3 vb = bodyVertices[tri.b];
+			Vec3 vc = bodyVertices[tri.c];
+			int32 x0 = clamp((int32)floorf((min(va.x, min(vb.x, vc.x)) - bMin.x) * invCell), 0, nx - 1);
+			int32 y0 = clamp((int32)floorf((min(va.y, min(vb.y, vc.y)) - bMin.y) * invCell), 0, ny - 1);
+			int32 z0 = clamp((int32)floorf((min(va.z, min(vb.z, vc.z)) - bMin.z) * invCell), 0, nz - 1);
+			int32 x1 = clamp((int32)floorf((max(va.x, max(vb.x, vc.x)) - bMin.x) * invCell), 0, nx - 1);
+			int32 y1 = clamp((int32)floorf((max(va.y, max(vb.y, vc.y)) - bMin.y) * invCell), 0, ny - 1);
+			int32 z1 = clamp((int32)floorf((max(va.z, max(vb.z, vc.z)) - bMin.z) * invCell), 0, nz - 1);
+			for (int32 z = z0; z <= z1; z++)
+			{
+				for (int32 y = y0; y <= y1; y++)
+				{
+					for (int32 x = x0; x <= x1; x++)
+					{
+						cellCounts[(size_t)cellIndex(x, y, z)]++;
+					}
+				}
+			}
+		}
+
+		std::vector<int32> cellOffsets((size_t)totalCells + 1, 0);
+		for (int32 c = 0; c < totalCells; c++)
+		{
+			cellOffsets[(size_t)c + 1] = cellOffsets[(size_t)c] + cellCounts[(size_t)c];
+		}
+
+		std::vector<int32> cellTris((size_t)cellOffsets[(size_t)totalCells], 0);
+		std::vector<int32> cellCursor = cellOffsets;
+		for (int32 t = 0; t < bodyTriangleCount; t++)
+		{
+			auto tri = bodyTriangles[t];
+			if (tri.a < 0 || tri.a >= bodyVertexCount || tri.b < 0 || tri.b >= bodyVertexCount || tri.c < 0 || tri.c >= bodyVertexCount) continue;
+			Vec3 va = bodyVertices[tri.a];
+			Vec3 vb = bodyVertices[tri.b];
+			Vec3 vc = bodyVertices[tri.c];
+			int32 x0 = clamp((int32)floorf((min(va.x, min(vb.x, vc.x)) - bMin.x) * invCell), 0, nx - 1);
+			int32 y0 = clamp((int32)floorf((min(va.y, min(vb.y, vc.y)) - bMin.y) * invCell), 0, ny - 1);
+			int32 z0 = clamp((int32)floorf((min(va.z, min(vb.z, vc.z)) - bMin.z) * invCell), 0, nz - 1);
+			int32 x1 = clamp((int32)floorf((max(va.x, max(vb.x, vc.x)) - bMin.x) * invCell), 0, nx - 1);
+			int32 y1 = clamp((int32)floorf((max(va.y, max(vb.y, vc.y)) - bMin.y) * invCell), 0, ny - 1);
+			int32 z1 = clamp((int32)floorf((max(va.z, max(vb.z, vc.z)) - bMin.z) * invCell), 0, nz - 1);
+			for (int32 z = z0; z <= z1; z++)
+			{
+				for (int32 y = y0; y <= y1; y++)
+				{
+					for (int32 x = x0; x <= x1; x++)
+					{
+						int32 ci = cellIndex(x, y, z);
+						cellTris[(size_t)cellCursor[(size_t)ci]++] = t;
+					}
+				}
+			}
+		}
+
+		std::vector<int32> seenStamp((size_t)bodyTriangleCount, 0);
+		int32 maxGridRadius = max(nx, max(ny, nz));
+
+		for (int32 vi = 0; vi < clothVertexCount; vi++)
+		{
+			Vec3 p = clothVertices[vi];
+			int32 stamp = vi + 1;
+
+			int32 cx = clamp((int32)floorf((p.x - bMin.x) * invCell), 0, nx - 1);
+			int32 cy = clamp((int32)floorf((p.y - bMin.y) * invCell), 0, ny - 1);
+			int32 cz = clamp((int32)floorf((p.z - bMin.z) * invCell), 0, nz - 1);
+
+			float bestDistSq = FLT_MAX;
+			int32 bestTri = -1;
+			Vec3 bestBary{ 1.0f, 0.0f, 0.0f };
+
+			auto testTri = [&](int32 t)
+			{
+				if (seenStamp[(size_t)t] == stamp) return;
+				seenStamp[(size_t)t] = stamp;
+				auto tri = bodyTriangles[t];
+				Vec3 bary{ 0, 0, 0 };
+				Vec3 closest = Maths::Physics::GetClosestPointOnTriangle(p, bodyVertices[tri.a], bodyVertices[tri.b], bodyVertices[tri.c], bary);
+				Vec3 d = p - closest;
+				float dSq = Dot(d, d);
+				if (dSq < bestDistSq)
+				{
+					bestDistSq = dSq;
+					bestTri = t;
+					bestBary = bary;
+				}
+			};
+
+			// Expand grid rings until the next ring cannot beat bestDistSq
+			for (int32 r = 0; r <= maxGridRadius; r++)
+			{
+				if (bestTri >= 0 && r > 1)
+				{
+					float minRingDist = (float)(r - 1) * cellSize;
+					if (minRingDist * minRingDist > bestDistSq) break;
+				}
+
+				int32 x0 = max(0, cx - r);
+				int32 x1 = min(nx - 1, cx + r);
+				int32 y0 = max(0, cy - r);
+				int32 y1 = min(ny - 1, cy + r);
+				int32 z0 = max(0, cz - r);
+				int32 z1 = min(nz - 1, cz + r);
+
+				for (int32 z = z0; z <= z1; z++)
+				{
+					for (int32 y = y0; y <= y1; y++)
+					{
+						for (int32 x = x0; x <= x1; x++)
+						{
+							if (r > 0 && x > x0 && x < x1 && y > y0 && y < y1 && z > z0 && z < z1) continue;
+							int32 ci = cellIndex(x, y, z);
+							int32 begin = cellOffsets[(size_t)ci];
+							int32 end = cellOffsets[(size_t)ci + 1];
+							for (int32 k = begin; k < end; k++)
+							{
+								testTri(cellTris[(size_t)k]);
+							}
+						}
+					}
+				}
+			}
+
+			if (bestTri >= 0)
+			{
+				auto tri = bodyTriangles[bestTri];
+				BoneWeightEntry entries[12];
+				int32 entryCount = 0;
+				AddWeightedInfluences(entries, entryCount, 12, bodyWeights[tri.a], bestBary.x);
+				AddWeightedInfluences(entries, entryCount, 12, bodyWeights[tri.b], bestBary.y);
+				AddWeightedInfluences(entries, entryCount, 12, bodyWeights[tri.c], bestBary.z);
+				outClothWeights[vi] = FinalizeTop4Weights(entries, entryCount);
+			}
+		}
+
+		// Laplacian smoothing along cloth edges to prevent harsh weight jumps across armpits and creases
+		int32 passes = clamp(settings.smoothingPasses, 0, 16);
+		float alpha = clamp(settings.smoothingFactor, 0.0f, 1.0f);
+		if (passes > 0 && alpha > 0.0f && clothTriangles != nullptr && clothTriangleCount > 0)
+		{
+			std::vector<std::vector<int32>> adjacency((size_t)clothVertexCount);
+			for (int32 t = 0; t < clothTriangleCount; t++)
+			{
+				auto tri = clothTriangles[t];
+				if (tri.a < 0 || tri.a >= clothVertexCount || tri.b < 0 || tri.b >= clothVertexCount || tri.c < 0 || tri.c >= clothVertexCount) continue;
+				AddUniqueNeighbour(adjacency, tri.a, tri.b);
+				AddUniqueNeighbour(adjacency, tri.b, tri.a);
+				AddUniqueNeighbour(adjacency, tri.b, tri.c);
+				AddUniqueNeighbour(adjacency, tri.c, tri.b);
+				AddUniqueNeighbour(adjacency, tri.c, tri.a);
+				AddUniqueNeighbour(adjacency, tri.a, tri.c);
+			}
+
+			std::vector<GarmentSkinWeights> scratch((size_t)clothVertexCount);
+			for (int32 pass = 0; pass < passes; pass++)
+			{
+				for (int32 vi = 0; vi < clothVertexCount; vi++)
+				{
+					const auto& neighbours = adjacency[(size_t)vi];
+					if (neighbours.empty())
+					{
+						scratch[(size_t)vi] = outClothWeights[vi];
+						continue;
+					}
+
+					constexpr int32 MAX_SMOOTH_ENTRIES = 64;
+					BoneWeightEntry entries[MAX_SMOOTH_ENTRIES];
+					int32 entryCount = 0;
+					AddWeightedInfluences(entries, entryCount, MAX_SMOOTH_ENTRIES, outClothWeights[vi], 1.0f - alpha);
+					float neighbourScale = alpha / (float)neighbours.size();
+					for (int32 n : neighbours)
+					{
+						AddWeightedInfluences(entries, entryCount, MAX_SMOOTH_ENTRIES, outClothWeights[n], neighbourScale);
+					}
+					scratch[(size_t)vi] = FinalizeTop4Weights(entries, entryCount);
+				}
+
+				for (int32 vi = 0; vi < clothVertexCount; vi++)
+				{
+					outClothWeights[vi] = scratch[(size_t)vi];
+				}
+			}
+		}
 	}
 }

@@ -945,6 +945,7 @@ namespace Rococo::Animatrix
 		Degrees heading;        // The way she faces, degrees anticlockwise from +x seen from above
 		float bodyTransparency; // 0 opaque to 1 invisible, as her body and the sub models that follow it are drawn
 		bool showBones;         // The Show Bones setting
+		bool showShirt;         // The tailored skinned shirt on the runner
 		bool areBonesDrawn;     // The bones are in the scene: Show Bones is on, her body is see through and she has a skeleton
 		int32 skeletonBones;    // Bones of the pose of her body
 		int32 boneSegments;     // Bones drawn, each from its parent's joint to its own: the bones with a parent that is not a root, that are not helper bones folded by (SkinFold ...), and that are not too short to see
@@ -1008,6 +1009,7 @@ namespace Rococo::Animatrix
 		virtual void SetBodyTransparency(float transparency) = 0;
 		[[nodiscard]] virtual float BodyTransparency() const = 0;
 		virtual void SetShowBones(bool isShown) = 0;
+		virtual void SetShowShirt(bool isShown) = 0;
 
 		// The bone mesh as last built, in world space, for the self-tests: zero triangles when neither the bones nor a guide are drawn
 		[[nodiscard]] virtual int32 BoneMeshTriangleCount() const = 0;
@@ -1086,6 +1088,7 @@ namespace Rococo::Animatrix
 		float swingSeconds;
 		float swingSpeed;      // 0.1 to 2, the rate of the swing's clock
 		bool showVolumes;
+		bool showShirt;
 		int32 contacts;        // The solver's contacts this frame
 		float firstDepth;      // How deep the weapon was in the floor or her body before the solver, metres
 		float residualDepth;   // And after it
@@ -1158,6 +1161,7 @@ namespace Rococo::Animatrix
 		virtual void PlaySwing() = 0;
 		virtual void SetSwingSpeed(float speed) = 0;
 		virtual void SetShowVolumes(bool isShown) = 0;
+		virtual void SetShowShirt(bool isShown) = 0;
 		// The AI mode: she moves her feet like a boxer, bobs and weaves, and picks guards and swings herself, her arms and weapon driven by physics
 		virtual void SetAIMode(bool isOn) = 0;
 		// The attack dummy: its distance from the middle of the floor, metres, clamped to its settings, and whether it bobs and turns
@@ -1508,7 +1512,9 @@ namespace Rococo::Animatrix
 		ToggleClothDoll,    // The doll of the Cloth mode shown or hidden
 		ToggleClothShirt,   // Her tailored shirt on or off
 		ToggleClothWireframe, // The cloths drawn as wireframes
-		ToggleClothShirtWind // The wind on the tailored shirt, on or off
+		ToggleClothShirtWind, // The wind on the tailored shirt, on or off
+		ToggleStageShirt,     // Skinned tailored shirt on the runner (Locomotion mode)
+		ToggleWeaponShirt     // Skinned tailored shirt on the fencer (Weapons mode)
 	};
 
 	// The values the panel's sliders set

@@ -204,6 +204,7 @@ namespace
 		case EAnimatrixAction::CameraOrbit: return t.camera == ECameraMode::Orbit;
 		case EAnimatrixAction::ViewSpin: return t.isSpinning;
 		case EAnimatrixAction::ToggleBones: return t.showBones;
+		case EAnimatrixAction::ToggleStageShirt: return t.showShirt;
 		default: return false;
 		}
 	}
@@ -229,6 +230,7 @@ namespace
 		case EAnimatrixAction::CameraOrbit:
 		case EAnimatrixAction::ViewSpin:
 		case EAnimatrixAction::ToggleBones:
+		case EAnimatrixAction::ToggleStageShirt:
 		case EAnimatrixAction::TabStage:
 		case EAnimatrixAction::TabWalk:
 		case EAnimatrixAction::TabRun:
@@ -238,6 +240,7 @@ namespace
 		case EAnimatrixAction::ModeFace:
 		case EAnimatrixAction::ModeWeapons:
 		case EAnimatrixAction::ToggleWeaponVolumes:
+		case EAnimatrixAction::ToggleWeaponShirt:
 		case EAnimatrixAction::ToggleWeaponAI:
 		case EAnimatrixAction::ToggleDummyMotion:
 		case EAnimatrixAction::DummyModeNone:
@@ -678,7 +681,7 @@ namespace
 			}
 
 			// The Locomotion mode, whatever its tab, so the gait, the slow motion and the see through body are at hand while the sliders of the walk are tried. Hidden in the Face mode
-			AddButtonRow("Play", ERowKind::Toggle, { ButtonSpec{ "Pause", EAnimatrixAction::PauseResume }, ButtonSpec{ "Step .", EAnimatrixAction::SingleStep }, ButtonSpec{ "Bones B", EAnimatrixAction::ToggleBones } });
+			AddButtonRow("Play", ERowKind::Toggle, { ButtonSpec{ "Pause", EAnimatrixAction::PauseResume }, ButtonSpec{ "Step .", EAnimatrixAction::SingleStep }, ButtonSpec{ "Bones B", EAnimatrixAction::ToggleBones }, ButtonSpec{ "Shirt", EAnimatrixAction::ToggleStageShirt } });
 			locomotionRows[locomotionRowCount++] = lastRow;
 			AddButtonRow("Gait", ERowKind::Choice, { ButtonSpec{ "Idle", EAnimatrixAction::SpeedIdle }, ButtonSpec{ "Walk", EAnimatrixAction::SpeedWalk }, ButtonSpec{ "Jog", EAnimatrixAction::SpeedJog }, ButtonSpec{ "Run", EAnimatrixAction::SpeedRun }, ButtonSpec{ "Sprint", EAnimatrixAction::SpeedSprint } });
 			locomotionRows[locomotionRowCount++] = lastRow;
@@ -786,7 +789,7 @@ namespace
 			AddButtonRow("Swing", ERowKind::Choice, { ButtonSpec{ "< Prev", EAnimatrixAction::SwingPrevious }, ButtonSpec{ "Next >", EAnimatrixAction::SwingNext }, ButtonSpec{ "Play", EAnimatrixAction::SwingPlay } });
 			weaponTexts[2] = &AddReadOnly("Cut");
 			AddSlider("Swing speed", EAnimatrixSetting::SwingSpeed, 0.1, 2.0, 0.05, 1.0, "x%.2f");
-			AddButtonRow("View", ERowKind::Toggle, { ButtonSpec{ "Volumes", EAnimatrixAction::ToggleWeaponVolumes }, ButtonSpec{ "Reset view", EAnimatrixAction::WeaponViewReset } });
+			AddButtonRow("View", ERowKind::Toggle, { ButtonSpec{ "Volumes", EAnimatrixAction::ToggleWeaponVolumes }, ButtonSpec{ "Shirt", EAnimatrixAction::ToggleWeaponShirt }, ButtonSpec{ "Reset view", EAnimatrixAction::WeaponViewReset } });
 			AddButtonRow("Camera", ERowKind::Choice, { ButtonSpec{ "Follow", EAnimatrixAction::WeaponCameraFollow }, ButtonSpec{ "Free", EAnimatrixAction::WeaponCameraFree } });
 			AddButtonRow("Fighter", ERowKind::Toggle, { ButtonSpec{ "AI", EAnimatrixAction::ToggleWeaponAI }, ButtonSpec{ "Kill", EAnimatrixAction::ToggleKill } });
 			killButton = buttonCount > 0 && buttonActions[buttonCount - 1] == EAnimatrixAction::ToggleKill ? buttons[buttonCount - 1] : nullptr;
@@ -1460,6 +1463,10 @@ namespace
 				else if (buttonActions[i] == EAnimatrixAction::ToggleWeaponVolumes)
 				{
 					buttons[i]->SetPressedNoCallback(weaponShown.showVolumes);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ToggleWeaponShirt)
+				{
+					buttons[i]->SetPressedNoCallback(weaponShown.showShirt);
 				}
 				else if (buttonActions[i] == EAnimatrixAction::ToggleWeaponAI)
 				{

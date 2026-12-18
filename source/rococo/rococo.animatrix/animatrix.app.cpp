@@ -977,6 +977,13 @@ namespace
 					stage->SetShowBones(!t.showBones);
 				}
 				break;
+			case EAnimatrixAction::ToggleStageShirt:
+				{
+					StageTelemetry t;
+					stage->GetTelemetry(t);
+					stage->SetShowShirt(!t.showShirt);
+				}
+				break;
 			case EAnimatrixAction::TabStage: SetMode(EAnimatrixMode::Locomotion); gui->SelectTab(EPanelTab::Stage); UpdateHighlight(); break;
 			case EAnimatrixAction::TabWalk: SetMode(EAnimatrixMode::Locomotion); gui->SelectTab(EPanelTab::Walk); UpdateHighlight(); break;
 			case EAnimatrixAction::TabRun: SetMode(EAnimatrixMode::Locomotion); gui->SelectTab(EPanelTab::Run); UpdateHighlight(); break;
@@ -1038,6 +1045,13 @@ namespace
 					WeaponTelemetry wt{};
 					weaponStage->GetTelemetry(wt);
 					weaponStage->SetShowVolumes(!wt.showVolumes);
+				}
+				break;
+			case EAnimatrixAction::ToggleWeaponShirt:
+				{
+					WeaponTelemetry wt{};
+					weaponStage->GetTelemetry(wt);
+					weaponStage->SetShowShirt(!wt.showShirt);
 				}
 				break;
 			case EAnimatrixAction::WeaponViewReset: weaponStage->ResetView(); break;

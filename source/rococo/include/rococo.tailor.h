@@ -80,7 +80,8 @@ namespace Rococo::Tailor
 		float waistFraction = 0.72f;    // The half width of the shirt at the waist, as a fraction of its half width at the chest: under 1 a shaped waist
 		float hipFraction = 0.96f;      // And at the hem, over the hips
 		float shoulderDrop = 0.05f;     // Metres the outer end of the shoulder seam is lowered from the top of the shoulders, so it follows the shoulder's slope
-		float sleeveCapEase = 0.03f;    // Fraction of the armhole length added as ease to the sleeve cap curve, after Winifred Aldrich's one-piece sleeve block (~3%, about 1.3 cm on a 44 cm armscye)
+		float sleeveCapCrownFraction = 0.16f; // Crown height of the sleeve cap as a fraction of the full armscye for hanging arms (scaled by arm downward angle): ~0.16 for a flat T-shirt sleeve, ~0.33 for a tailored woven sleeve (Aldrich)
+		float sleeveCapEase = 0.005f;         // Fraction of the armhole length added as ease to the sleeve cap curve: ~0.005 for a flat T-shirt insertion, ~0.03 for a tailored woven sleeve (Aldrich)
 	};
 
 	enum class EShirtPanel : int32
@@ -111,6 +112,38 @@ namespace Rococo::Tailor
 	};
 
 	[[nodiscard]] ROCOCO_TAILOR_API ITailorSupervisor* CreateTailor();
+
+	// ---- Skinning weight transfer: bind a draped garment to a skinned body without coupling rococo.tailor to any doll system ----
+
+	// Four bone influences on a vertex, weights normalized to add to 1. Unused slots have weight 0 and the heaviest bone index
+	struct GarmentSkinWeights
+	{
+		int32 bone[4] = { 0, 0, 0, 0 };
+		float weight[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
+	};
+
+	struct SkinWeightTransferSettings
+	{
+		int32 smoothingPasses = 2;    // Laplacian passes along cloth edges to soften transitions across creases such as armpits
+		float smoothingFactor = 0.5f; // Blend towards the mean of edge neighbours each pass (0 none, 0.5 half)
+	};
+
+	// Transfers skinning weights from a triangulated body surface onto a cloth mesh in the same bind/rest pose space.
+	// Each cloth vertex samples the closest point on the nearest body triangle (Maths::Physics::GetClosestPointOnTriangle), interpolates its three corners' weights
+	// by barycentric coordinates, keeps the four heaviest influences normalized to 1, and smooths along the cloth's triangle edges.
+	// Writes clothVertexCount entries to outClothWeights
+	ROCOCO_TAILOR_API void TransferSkinWeights(
+		const Vec3* clothVertices,
+		int32 clothVertexCount,
+		const Maths::Physics::ParticleTriangle* clothTriangles,
+		int32 clothTriangleCount,
+		const Vec3* bodyVertices,
+		const GarmentSkinWeights* bodyWeights,
+		int32 bodyVertexCount,
+		const Maths::Triangulation::IndexTriangle* bodyTriangles,
+		int32 bodyTriangleCount,
+		const SkinWeightTransferSettings& settings,
+		OUT GarmentSkinWeights* outClothWeights);
 
 	// ---- Cloth physics: the state of a cloth and its steps, over the stateless functions of Maths::Physics ----
 

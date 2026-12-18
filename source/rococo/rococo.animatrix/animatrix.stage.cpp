@@ -3,6 +3,7 @@
 // Time: each frame advances the walk by the scaled frame time (ISceneSupervisor::AdvanceAnimations), divided into equal steps no longer than the fixed step, so slow motion is a short step every frame rather than full steps on some frames.
 // Display: the body can be made see through (IBody::SetTransparency, screen door in the G-buffer shaders), and its skeleton is then drawn inside it as tapered bones and joint balls built with the platform's rod tesselator from the posed skeleton
 #include "animatrix.h"
+#include "animatrix.skinned.shirt.h"
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
 #include <3D/rococo.material-builder.h>
@@ -195,6 +196,8 @@ namespace
 		// The see through body and the bones inside it
 		float bodyTransparency = 0;
 		bool showBones = true;
+		bool showShirt = false;
+		SkinnedShirt shirt;
 		bool areBonesDrawn = false;
 		bool isBoneMeshStale = true;
 		int32 boneSegments = 0;
@@ -1158,6 +1161,7 @@ namespace
 			{
 			}
 
+			shirt.Destroy(platform);
 			if (bodyId) platform.world.ECS.Deprecate(bodyId);
 			for (int32 i = 0; i < followerEntityCount; i++)
 			{
@@ -1547,6 +1551,10 @@ namespace
 				{
 					sb.AddDynamicObject(followerIds[i]);
 				}
+				if (showShirt && shirt.IsCreated())
+				{
+					sb.AddDynamicObject(shirt.EntityId());
+				}
 			}
 
 			if (isBoneMeshInScene)
@@ -1590,6 +1598,7 @@ namespace
 
 			ApplyIKFloor();
 			CreateDoll();
+			if (showShirt && hasDoll) shirt.Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount);
 			ChooseBones();
 			areBonesDrawn = false;
 			isGuideDrawn = false;
@@ -1716,6 +1725,7 @@ namespace
 				}
 			}
 
+			if (hasDoll && showShirt && shirt.IsCreated()) shirt.Update(platform, bodyId);
 			UpdateCamera(realDt);
 			UpdateLights();
 			BuildBonesIfStale();
@@ -1725,6 +1735,7 @@ namespace
 		void SingleStep() override
 		{
 			AdvanceBy(config.playback.fixedStepSeconds);
+			if (hasDoll && showShirt && shirt.IsCreated()) shirt.Update(platform, bodyId);
 			UpdateLights();
 			BuildBonesIfStale();
 		}
@@ -1744,6 +1755,21 @@ namespace
 		{
 			showBones = isShown;
 			ApplyDisplay();
+		}
+
+		void SetShowShirt(bool isShown) override
+		{
+			if (showShirt == isShown) return;
+			showShirt = isShown;
+			if (showShirt && hasDoll)
+			{
+				shirt.Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount);
+			}
+			else
+			{
+				shirt.Destroy(platform);
+			}
+			RebuildSceneList();
 		}
 
 		int32 BoneMeshTriangleCount() const override
@@ -1971,6 +1997,7 @@ namespace
 			t.isSpinning = isSpinning;
 			t.bodyTransparency = bodyTransparency;
 			t.showBones = showBones;
+			t.showShirt = showShirt;
 			t.areBonesDrawn = areBonesDrawn;
 			t.boneSegments = areBonesDrawn ? boneSegments : 0;
 			t.boneMeshBuilds = boneMeshBuilds;
