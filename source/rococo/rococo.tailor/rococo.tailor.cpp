@@ -513,16 +513,31 @@ namespace
 
 			// Set-in sleeve cap after Winifred Aldrich, Metric Pattern Cutting for Women's Wear (5th ed., p. 24, "The one-piece sleeve block" and flat/casual sleeve adaptations): crown height is
 			// style.sleeveCapCrownFraction of the full armscye for hanging arms (~0.16 for a flat T-shirt sleeve vs 1/3 for a tailored woven sleeve), scaled by sin of the arm's downward angle from
-			// horizontal so a T-pose needs no crown. The raised-cosine cap curve is sized along its arc length to match the full armhole plus style.sleeveCapEase (~0.5% for a flat T-shirt insertion)
+			// horizontal so a T-pose needs no crown. The raised-cosine cap curve is sized along its arc length to match the full armhole plus style.sleeveCapEase (~0.5% for a flat T-shirt insertion).
+			// A crown that leaves the cap too short at the bicep girth is raised until the cap is long enough, rather than the sleeve being widened past the bicep: a sleeve wider than the arm
+			// drops away from it underneath, flaring the cuff like a bell and folding at the front of the armpit. Only if the crown cannot rise that far (a short sleeve, or a T-pose) is the sleeve widened
 			float fullArmhole = 2.0f * armhole;
 			float targetHalfCap = armhole * (1.0f + max(0.0f, style.sleeveCapEase));
 
 			float crownFraction = clamp(style.sleeveCapCrownFraction, 0.0f, 0.45f);
 			float capHeight = (fullArmhole * crownFraction) * armDownSin;
 			float minUnderarmSeam = min(0.03f, 0.35f * w.sleeveLength);
-			capHeight = min(capHeight, max(0.0f, 2.0f * (w.sleeveLength - minUnderarmSeam)));
+			float maxCapHeight = max(0.0f, 2.0f * (w.sleeveLength - minUnderarmSeam));
+			capHeight = min(capHeight, maxCapHeight);
 
 			float capWidth = minBicepWidth;
+			if (HalfCapLength(minBicepWidth, capHeight) < targetHalfCap && armDownSin > 0.0f && maxCapHeight > capHeight)
+			{
+				float lo = capHeight;
+				float hi = maxCapHeight;
+				for (int32 i = 0; i < 24; i++)
+				{
+					float mid = 0.5f * (lo + hi);
+					if (HalfCapLength(minBicepWidth, mid) < targetHalfCap) lo = mid; else hi = mid;
+				}
+				capHeight = HalfCapLength(minBicepWidth, maxCapHeight) >= targetHalfCap ? 0.5f * (lo + hi) : maxCapHeight;
+			}
+
 			if (HalfCapLength(minBicepWidth, capHeight) < targetHalfCap)
 			{
 				float lo = minBicepWidth;
