@@ -167,12 +167,28 @@ namespace Rococo::Tailor
 		int32 panelRegionCount,
 		OUT uint32* outParticleRegions);
 
+	// What the skin weight transfer did for one cloth vertex, for debug drawing. The matched body point is bind pose: bodyVertices[tri.a] * bodyBarycentric.x + [tri.b] * .y + [tri.c] * .z
+	// of the matched body triangle, so a caller can follow it on the live posed body by blending the triangle's three skinned body vertices the same way
+	struct SkinTransferDebugLink
+	{
+		uint32 bodyTriangleIndex = 0xFFFFFFFFu; // The body triangle the vertex was matched to, or ~0u if none
+		Vec3 bodyBarycentric{ 1.0f, 0.0f, 0.0f }; // Weights of the matched point on the corners a, b and c of that triangle
+		uint32 clothRegion = BodyRegionMask::Any;  // The vertex's region mask, as given (Any if no regions were given)
+		uint32 bodyRegion = BodyRegionMask::Any;   // The region of the matched body triangle (Any if no regions were given)
+		int32 dominantBoneIndex = 0;               // The heaviest bone of the vertex's weights after smoothing
+		float dominantBoneWeight = 0;
+		float linkDistance = 0;                    // Bind pose distance from the cloth vertex to the matched body point, metres
+		bool isSeam = false;                       // The vertex's mask spans more than one part (the body, an arm, a leg), such as a particle welded from a bodice and a sleeve
+		bool isFallback = false;                   // No body triangle shared a region with the vertex, so it was matched against every triangle
+	};
+
 	// Transfers skinning weights from a triangulated body surface onto a cloth mesh in the same bind/rest pose space.
 	// Each cloth vertex samples the closest point on the body triangle with the lowest distance + normalAlignmentWeight * (1 - cos of the outward normals) (Maths::Physics::GetClosestPointOnTriangle), interpolates its three corners' weights
 	// by barycentric coordinates, keeps the four heaviest influences normalized to 1, and smooths along the cloth's triangle edges.
 	// If clothVertexRegions (clothVertexCount masks) and bodyTriangleRegions (bodyTriangleCount masks) are both given, a cloth vertex only takes weights from body triangles whose
 	// region shares a bit with its own mask, so a bodice ignores the arms and a sleeve ignores the torso; a vertex with no such triangle, or mask None, uses every triangle.
-	// Writes clothVertexCount entries to outClothWeights
+	// Writes clothVertexCount entries to outClothWeights.
+	// If outDebugLinks is given, it gets clothVertexCount SkinTransferDebugLinks: the body triangle and point each cloth vertex took its weights from, before the smoothing passes
 
 	ROCOCO_TAILOR_API void TransferSkinWeights(
 		const Vec3* clothVertices,
@@ -187,7 +203,8 @@ namespace Rococo::Tailor
 		const SkinWeightTransferSettings& settings,
 		OUT GarmentSkinWeights* outClothWeights,
 		const uint32* clothVertexRegions = nullptr,
-		const uint32* bodyTriangleRegions = nullptr);
+		const uint32* bodyTriangleRegions = nullptr,
+		OUT SkinTransferDebugLink* outDebugLinks = nullptr);
 
 	// ---- Cloth physics: the state of a cloth and its steps, over the stateless functions of Maths::Physics ----
 

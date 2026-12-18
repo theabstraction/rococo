@@ -845,8 +845,14 @@ namespace Rococo::Tailor
 		const SkinWeightTransferSettings& settings,
 		OUT GarmentSkinWeights* outClothWeights,
 		const uint32* clothVertexRegions,
-		const uint32* bodyTriangleRegions)
+		const uint32* bodyTriangleRegions,
+		OUT SkinTransferDebugLink* outDebugLinks)
 	{
+		if (outDebugLinks != nullptr && clothVertexCount > 0)
+		{
+			for (int32 i = 0; i < clothVertexCount; i++) outDebugLinks[i] = SkinTransferDebugLink();
+		}
+
 		if (!outClothWeights || clothVertexCount <= 0) return;
 
 		for (int32 i = 0; i < clothVertexCount; i++)
@@ -1009,6 +1015,7 @@ namespace Rococo::Tailor
 			{
 				regionMask = clothVertexRegions[vi];
 			}
+			bool isFallback = false;
 
 			// score = distance + normalAlignmentWeight * (1 - cos), where cos is the agreement of the cloth's outward normal with the body triangle's outward normal.
 			// The penalty is never negative, so score >= distance. Across the armpit the underside of the sleeve faces the ribcage, whose outward normal points back at it,
@@ -1075,6 +1082,7 @@ namespace Rococo::Tailor
 			{
 				// No triangle of the vertex's regions: fall back to every triangle
 				regionMask = BodyRegionMask::Any;
+				isFallback = true;
 				stamp = vi + 1 + clothVertexCount;
 				for (int32 r = 0; r <= maxGridRadius; r++)
 				{
@@ -1120,6 +1128,32 @@ namespace Rococo::Tailor
 				AddWeightedInfluences(entries, entryCount, 12, bodyWeights[tri.b], bestBary.y);
 				AddWeightedInfluences(entries, entryCount, 12, bodyWeights[tri.c], bestBary.z);
 				outClothWeights[vi] = FinalizeTop4Weights(entries, entryCount);
+
+				if (outDebugLinks != nullptr)
+				{
+					SkinTransferDebugLink& link = outDebugLinks[vi];
+					link.bodyTriangleIndex = (uint32)bestTri;
+					link.bodyBarycentric = bestBary;
+					Vec3 matched = bodyVertices[tri.a] * bestBary.x + bodyVertices[tri.b] * bestBary.y + bodyVertices[tri.c] * bestBary.z;
+					link.linkDistance = Length(p - matched);
+				}
+			}
+
+			if (outDebugLinks != nullptr)
+			{
+				SkinTransferDebugLink& link = outDebugLinks[vi];
+				bool haveRegions = clothVertexRegions != nullptr && bodyTriangleRegions != nullptr;
+				link.clothRegion = haveRegions ? clothVertexRegions[vi] : BodyRegionMask::Any;
+				link.bodyRegion = (haveRegions && bestTri >= 0) ? bodyTriangleRegions[bestTri] : BodyRegionMask::Any;
+				link.isFallback = isFallback;
+				// A seam joins panels of different parts: the bodice's own mask is Torso | Pelvis, so count parts (arms and legs each one), not bits
+				const uint32 parts[5] = { BodyRegionMask::Torso | BodyRegionMask::Pelvis | BodyRegionMask::Head, BodyRegionMask::LeftArm, BodyRegionMask::RightArm, BodyRegionMask::LeftLeg, BodyRegionMask::RightLeg };
+				int32 partCount = 0;
+				for (uint32 part : parts)
+				{
+					if ((link.clothRegion & part) != 0) partCount++;
+				}
+				link.isSeam = link.clothRegion != BodyRegionMask::Any && partCount > 1;
 			}
 		}
 
@@ -1169,6 +1203,22 @@ namespace Rococo::Tailor
 				{
 					outClothWeights[vi] = scratch[(size_t)vi];
 				}
+			}
+		}
+
+		if (outDebugLinks != nullptr)
+		{
+			// The dominant bone, after the smoothing passes
+			for (int32 vi = 0; vi < clothVertexCount; vi++)
+			{
+				const GarmentSkinWeights& w = outClothWeights[vi];
+				int32 best = 0;
+				for (int32 k = 1; k < 4; k++)
+				{
+					if (w.weight[k] > w.weight[best]) best = k;
+				}
+				outDebugLinks[vi].dominantBoneIndex = w.bone[best];
+				outDebugLinks[vi].dominantBoneWeight = w.weight[best];
 			}
 		}
 	}

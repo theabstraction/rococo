@@ -198,6 +198,8 @@ namespace
 		bool showBones = true;
 		bool showShirt = false;
 		AutoFree<ISkinnedShirt> shirt = CreateSkinnedShirt();
+		int32 skinLinkDebug = 0; // ESkinLinkDebug of the shirt's skin link debug draw
+		bool isLinkDebugInScene = false;
 		bool areBonesDrawn = false;
 		bool isBoneMeshStale = true;
 		int32 boneSegments = 0;
@@ -1554,8 +1556,13 @@ namespace
 				if (showShirt && shirt->IsCreated())
 				{
 					sb.AddDynamicObject(shirt->EntityId());
+					if (shirt->LinkDebugEntityId())
+					{
+						sb.AddDynamicObject(shirt->LinkDebugEntityId());
+					}
 				}
 			}
+			isLinkDebugInScene = showShirt && shirt->IsCreated() && (bool)shirt->LinkDebugEntityId();
 
 			if (isBoneMeshInScene)
 			{
@@ -1726,6 +1733,7 @@ namespace
 			}
 
 			if (hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
+			SyncLinkDebugScene();
 			UpdateCamera(realDt);
 			UpdateLights();
 			BuildBonesIfStale();
@@ -1736,6 +1744,7 @@ namespace
 		{
 			AdvanceBy(config.playback.fixedStepSeconds);
 			if (hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
+			SyncLinkDebugScene();
 			UpdateLights();
 			BuildBonesIfStale();
 		}
@@ -1755,6 +1764,25 @@ namespace
 		{
 			showBones = isShown;
 			ApplyDisplay();
+		}
+
+		// The debug rods are made by the shirt's update, so the scene list is rebuilt once they exist
+		void SyncLinkDebugScene()
+		{
+			bool want = showShirt && shirt->IsCreated() && (bool)shirt->LinkDebugEntityId();
+			if (want != isLinkDebugInScene) RebuildSceneList();
+		}
+
+		void SetSkinLinkDebug(int32 mode) override
+		{
+			skinLinkDebug = clamp(mode, 0, 2);
+			shirt->SetLinkDebugMode((ESkinLinkDebug)skinLinkDebug);
+			if (skinLinkDebug != 0 && !showShirt)
+			{
+				SetShowShirt(true);
+			}
+			if (hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
+			SyncLinkDebugScene();
 		}
 
 		void SetShowShirt(bool isShown) override
@@ -1998,6 +2026,7 @@ namespace
 			t.bodyTransparency = bodyTransparency;
 			t.showBones = showBones;
 			t.showShirt = showShirt;
+			t.skinLinkDebug = skinLinkDebug;
 			t.areBonesDrawn = areBonesDrawn;
 			t.boneSegments = areBonesDrawn ? boneSegments : 0;
 			t.boneMeshBuilds = boneMeshBuilds;

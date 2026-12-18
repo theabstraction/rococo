@@ -10,6 +10,14 @@ namespace Rococo::Animatrix
 {
 	// ---- animatrix.skinned.shirt.cpp ----
 
+	// What the skin link debug draw of a skinned shirt shows
+	enum class ESkinLinkDebug : int32
+	{
+		Off = 0,
+		All,               // A rod from every cloth particle to the body point it took its skin weights from
+		SeamsAndSuspects   // Only the seam particles (such as the armholes) and the suspect links: mismatched, fallback, unmatched or longer than 3 cm
+	};
+
 	// A tailored shirt drafted and settled in the doll's bind model space, skinned from the body and its skin followers, and deformed each frame from the doll's live pose
 	ROCOCO_INTERFACE ISkinnedShirt
 	{
@@ -22,6 +30,10 @@ namespace Rococo::Animatrix
 		virtual void Update(Platform& platform, Components::ROID bodyId) = 0;
 		// Removes the shirt's entity
 		virtual void Destroy(Platform& platform) = 0;
+		// The skin link debug draw: which mode it is in, and the entity of its rods, which is added to the scene while it is not Off
+		virtual void SetLinkDebugMode(ESkinLinkDebug mode) = 0;
+		[[nodiscard]] virtual ESkinLinkDebug LinkDebugMode() const = 0;
+		[[nodiscard]] virtual Components::ROID LinkDebugEntityId() const = 0;
 		virtual void Free() = 0;
 	};
 

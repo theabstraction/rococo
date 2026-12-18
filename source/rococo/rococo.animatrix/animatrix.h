@@ -535,6 +535,7 @@ namespace Rococo::Animatrix
 		float bodyTransparency; // 0 opaque to 1 invisible, as her body and the sub models that follow it are drawn
 		bool showBones;         // The Show Bones setting
 		bool showShirt;         // The tailored skinned shirt on the runner
+		int32 skinLinkDebug;    // The skin link debug draw of the runner's shirt: 0 off, 1 all links, 2 seams and suspect links
 		bool areBonesDrawn;     // The bones are in the scene: Show Bones is on, her body is see through and she has a skeleton
 		int32 skeletonBones;    // Bones of the pose of her body
 		int32 boneSegments;     // Bones drawn, each from its parent's joint to its own: the bones with a parent that is not a root, that are not helper bones folded by (SkinFold ...), and that are not too short to see
@@ -599,6 +600,8 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual float BodyTransparency() const = 0;
 		virtual void SetShowBones(bool isShown) = 0;
 		virtual void SetShowShirt(bool isShown) = 0;
+		// The skin link debug draw of the shirt, 0 off, 1 all links, 2 seams and suspect links. Turns the shirt on if it is off
+		virtual void SetSkinLinkDebug(int32 mode) = 0;
 
 		// The bone mesh as last built, in world space, for the self-tests: zero triangles when neither the bones nor a guide are drawn
 		[[nodiscard]] virtual int32 BoneMeshTriangleCount() const = 0;
@@ -1011,6 +1014,7 @@ namespace Rococo::Animatrix
 		ToggleClothWireframe, // The cloths drawn as wireframes
 		ToggleClothShirtWind, // The wind on the tailored shirt, on or off
 		ToggleStageShirt,     // Skinned tailored shirt on the runner (Locomotion mode)
+		CycleStageSkinLinks,  // The skin link debug draw of the runner's shirt: Off, All links, Seams and suspect links, and round again (key L)
 		ToggleWeaponShirt     // Skinned tailored shirt on the fencer (Weapons mode)
 	};
 

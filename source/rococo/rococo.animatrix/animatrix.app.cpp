@@ -56,6 +56,7 @@ namespace
 		KEY_LEFT = 0x25,
 		KEY_RIGHT = 0x27,
 		KEY_E = 0x45,
+		KEY_L = 0x4C,
 		KEY_SHIFT = 0x10,
 		KEY_UP = 0x26,
 		KEY_DOWN = 0x28,
@@ -984,6 +985,13 @@ namespace
 					stage->SetShowShirt(!t.showShirt);
 				}
 				break;
+			case EAnimatrixAction::CycleStageSkinLinks:
+				{
+					StageTelemetry t;
+					stage->GetTelemetry(t);
+					stage->SetSkinLinkDebug((t.skinLinkDebug + 1) % 3);
+				}
+				break;
 			case EAnimatrixAction::TabStage: SetMode(EAnimatrixMode::Locomotion); gui->SelectTab(EPanelTab::Stage); UpdateHighlight(); break;
 			case EAnimatrixAction::TabWalk: SetMode(EAnimatrixMode::Locomotion); gui->SelectTab(EPanelTab::Walk); UpdateHighlight(); break;
 			case EAnimatrixAction::TabRun: SetMode(EAnimatrixMode::Locomotion); gui->SelectTab(EPanelTab::Run); UpdateHighlight(); break;
@@ -1801,13 +1809,14 @@ namespace
 			case KEY_F5: action = EAnimatrixAction::ReloadConfig; break;
 			case KEY_TAB: action = EAnimatrixAction::TogglePanel; break;
 			case KEY_B: action = EAnimatrixAction::ToggleBones; break;
+			case KEY_L: action = EAnimatrixAction::CycleStageSkinLinks; break;
 			default: break;
 			}
 
 			if (action != EAnimatrixAction::None)
 			{
 				// The shortcuts act as the key goes down, and repeat while it is held, except those that toggle
-				bool isToggle = action == EAnimatrixAction::PauseResume || action == EAnimatrixAction::TogglePanel || action == EAnimatrixAction::ReloadConfig || action == EAnimatrixAction::ToggleBones;
+				bool isToggle = action == EAnimatrixAction::PauseResume || action == EAnimatrixAction::TogglePanel || action == EAnimatrixAction::ReloadConfig || action == EAnimatrixAction::ToggleBones || action == EAnimatrixAction::CycleStageSkinLinks;
 				if (!key.IsUp() && !(isToggle && (key.Flags & 0x4000) != 0))
 				{
 					Execute(action);

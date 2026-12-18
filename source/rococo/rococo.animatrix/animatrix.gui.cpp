@@ -205,6 +205,7 @@ namespace
 		case EAnimatrixAction::ViewSpin: return t.isSpinning;
 		case EAnimatrixAction::ToggleBones: return t.showBones;
 		case EAnimatrixAction::ToggleStageShirt: return t.showShirt;
+		case EAnimatrixAction::CycleStageSkinLinks: return t.skinLinkDebug != 0;
 		default: return false;
 		}
 	}
@@ -231,6 +232,7 @@ namespace
 		case EAnimatrixAction::ViewSpin:
 		case EAnimatrixAction::ToggleBones:
 		case EAnimatrixAction::ToggleStageShirt:
+		case EAnimatrixAction::CycleStageSkinLinks:
 		case EAnimatrixAction::TabStage:
 		case EAnimatrixAction::TabWalk:
 		case EAnimatrixAction::TabRun:
@@ -682,6 +684,8 @@ namespace
 
 			// The Locomotion mode, whatever its tab, so the gait, the slow motion and the see through body are at hand while the sliders of the walk are tried. Hidden in the Face mode
 			AddButtonRow("Play", ERowKind::Toggle, { ButtonSpec{ "Pause", EAnimatrixAction::PauseResume }, ButtonSpec{ "Step .", EAnimatrixAction::SingleStep }, ButtonSpec{ "Bones B", EAnimatrixAction::ToggleBones }, ButtonSpec{ "Shirt", EAnimatrixAction::ToggleStageShirt } });
+			locomotionRows[locomotionRowCount++] = lastRow;
+			AddButtonRow("Links", ERowKind::Toggle, { ButtonSpec{ "Skin links L", EAnimatrixAction::CycleStageSkinLinks } });
 			locomotionRows[locomotionRowCount++] = lastRow;
 			AddButtonRow("Gait", ERowKind::Choice, { ButtonSpec{ "Idle", EAnimatrixAction::SpeedIdle }, ButtonSpec{ "Walk", EAnimatrixAction::SpeedWalk }, ButtonSpec{ "Jog", EAnimatrixAction::SpeedJog }, ButtonSpec{ "Run", EAnimatrixAction::SpeedRun }, ButtonSpec{ "Sprint", EAnimatrixAction::SpeedSprint } });
 			locomotionRows[locomotionRowCount++] = lastRow;
