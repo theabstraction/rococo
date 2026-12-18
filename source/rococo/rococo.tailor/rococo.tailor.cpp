@@ -18,7 +18,7 @@ namespace
 {
 	constexpr float PI = 3.14159265f;
 	constexpr int32 SIDE_POINTS = 9; // Of the polyline of each side seam of a bodice, from the hem to the underarm
-	constexpr int32 ARMHOLE_POINTS = 7; // Of the polyline of each armhole of a bodice, from the underarm to the shoulder's outer end
+	constexpr int32 ARMHOLE_POINTS = 15; // Of the polyline of each armhole of a bodice, from the underarm to the shoulder's outer end
 	constexpr int32 CAP_POINTS = 16;    // Of the polyline of each half of a sleeve cap, from the underarm to the crown
 
 	float HeightOf(const TailorMeasurements& m, cr_vec3 p)
@@ -201,8 +201,8 @@ namespace
 			ID_CLOTH_PANEL id = tess.BeginPanel(name);
 			Vec2 hem{ -side[0].x, 0 };
 			tess.AddEdge(&hem, 1, segments[0]);
-			tess.AddEdge(side, sideCount, segments[1]);
-			tess.AddEdge(armhole, armholeCount - 1, segments[2]); // From the underarm up, bowing into the bodice if it must be longer than the straight line
+			tess.AddEdge(side, sideCount - 1, segments[1]); // Up to the underarm, which starts the armhole edge
+			tess.AddEdge(armhole, armholeCount - 1, segments[2]); // From the underarm, scooping into the bodice, to the shoulder's outer end, which starts the shoulder edge
 			Vec2 armholeTop = armhole[armholeCount - 1]; // The armhole's points run from the underarm to the shoulder's outer end, which starts the shoulder edge
 			tess.AddEdge(&armholeTop, 1, segments[3]);
 
@@ -443,29 +443,72 @@ namespace
 				side[i] = Vec2{ x, y };
 			}
 
-			// The armhole, from the underarm to the shoulder's outer end: straight if that is long enough for the sleeve, else bowed into the bodice until it is
+			// The armscye, from the underarm to the shoulder's outer end, after Winifred Aldrich, Metric Pattern Cutting for Women's Wear (5th ed., close-fitting bodice block p. 16): it leaves
+			// the side seam heading into the bodice and curves up to the shoulder point, narrowing from the chest to the shoulder, rather than rising up the side and bowing back out to it.
+			// A quarter ellipse does that: horizontal inward tangent at the underarm, vertical tangent at the shoulder. Its shoulder end is the shoulder point, at the top of the shoulders and at the
+			// measured lateral position of the arm sockets. The length is left to that shape rather than stretched to half the sleeve's eased girth (armholeTarget), which would widen the sleeve
+			// cap and leave slack under the arm: it is only raised toward the top of the pattern, or brought inward, if it is shorter than the narrowest cap the sleeve can have, and lowered if
+			// it is longer than armholeTarget
+			float shoulderReach = 0.5f * (fabsf(Dot(m.shoulders[0] - m.torsoAxis, m.left)) + fabsf(Dot(m.shoulders[1] - m.torsoAxis, m.left)));
+			float qShoulder = clamp(w.ArcOfLateral(shoulderReach), neckHalfWidth + 0.02f, qChest);
+			float shoulderTopY = clamp(w.PatternYOfHeight(m.shoulderTopHeight), underarmY + 0.04f, patternHeight - 0.03f);
+			float minBicepWidth = 2.0f * PI * (m.armRadius + max(0.0f, style.cuffEase));
+			float minArmhole = 0.5f * minBicepWidth / (1.0f + max(0.0f, style.sleeveCapEase)); // The shortest armhole the narrowest sleeve cap can be sewn to without gathering
+
 			Vec2 armholeCurve[ARMHOLE_POINTS];
-			auto setArmhole = [&](float bow)
+			auto setArmhole = [&](float qEnd, float yEnd)
 			{
 				for (int32 i = 0; i < ARMHOLE_POINTS; i++)
 				{
 					float t = i / (float)(ARMHOLE_POINTS - 1);
-					armholeCurve[i] = Vec2{ qChest - bow * sinf(PI * t), underarmY + (shoulderY - underarmY) * t };
+					armholeCurve[i] = Vec2{ qChest - (qChest - qEnd) * sinf(0.5f * PI * t), underarmY + (yEnd - underarmY) * (1.0f - cosf(0.5f * PI * t)) };
 				}
 			};
-			setArmhole(0.0f);
-			if (PolylineLength(armholeCurve, ARMHOLE_POINTS) < armholeTarget)
+			shoulderY = shoulderTopY;
+			setArmhole(qShoulder, shoulderY);
+			if (PolylineLength(armholeCurve, ARMHOLE_POINTS) < minArmhole)
 			{
-				float lo = 0.0f;
-				float hi = 0.5f * (qChest - neckHalfWidth);
+				float yMax = patternHeight - 0.03f;
+				setArmhole(qShoulder, yMax);
+				if (PolylineLength(armholeCurve, ARMHOLE_POINTS) >= minArmhole)
+				{
+					float lo = shoulderTopY;
+					float hi = yMax;
+					for (int32 i = 0; i < 24; i++)
+					{
+						float mid = 0.5f * (lo + hi);
+						setArmhole(qShoulder, mid);
+						if (PolylineLength(armholeCurve, ARMHOLE_POINTS) < minArmhole) lo = mid; else hi = mid;
+					}
+					shoulderY = 0.5f * (lo + hi);
+				}
+				else
+				{
+					shoulderY = yMax;
+					float lo = neckHalfWidth + 0.02f;
+					float hi = qShoulder;
+					for (int32 i = 0; i < 24; i++)
+					{
+						float mid = 0.5f * (lo + hi);
+						setArmhole(mid, shoulderY);
+						if (PolylineLength(armholeCurve, ARMHOLE_POINTS) > minArmhole) lo = mid; else hi = mid;
+					}
+					qShoulder = 0.5f * (lo + hi);
+				}
+			}
+			else if (PolylineLength(armholeCurve, ARMHOLE_POINTS) > armholeTarget)
+			{
+				float lo = underarmY + 0.02f;
+				float hi = shoulderTopY;
 				for (int32 i = 0; i < 24; i++)
 				{
 					float mid = 0.5f * (lo + hi);
-					setArmhole(mid);
-					if (PolylineLength(armholeCurve, ARMHOLE_POINTS) < armholeTarget) lo = mid; else hi = mid;
+					setArmhole(qShoulder, mid);
+					if (PolylineLength(armholeCurve, ARMHOLE_POINTS) > armholeTarget) hi = mid; else lo = mid;
 				}
-				setArmhole(hi);
+				shoulderY = 0.5f * (lo + hi);
 			}
+			setArmhole(qShoulder, shoulderY);
 			float armhole = PolylineLength(armholeCurve, ARMHOLE_POINTS);
 
 			// Set-in sleeve cap after Winifred Aldrich, Metric Pattern Cutting for Women's Wear (5th ed., p. 24, "The one-piece sleeve block" and flat/casual sleeve adaptations): crown height is
@@ -473,7 +516,6 @@ namespace
 			// horizontal so a T-pose needs no crown. The raised-cosine cap curve is sized along its arc length to match the full armhole plus style.sleeveCapEase (~0.5% for a flat T-shirt insertion)
 			float fullArmhole = 2.0f * armhole;
 			float targetHalfCap = armhole * (1.0f + max(0.0f, style.sleeveCapEase));
-			float minBicepWidth = 2.0f * PI * (m.armRadius + max(0.0f, style.cuffEase));
 
 			float crownFraction = clamp(style.sleeveCapCrownFraction, 0.0f, 0.45f);
 			float capHeight = (fullArmhole * crownFraction) * armDownSin;
