@@ -809,12 +809,17 @@ namespace
 
 			// The neckline and the shoulder seams are a boundary condition of the shirt: conformed to the body collider surface,
 			// they hug the shoulders and collarbone without puffing into peaks or fluttering
-			tess.PinEdge(front, 4);
-			tess.PinEdge(back, 4);
-			tess.PinEdge(front, 3);
-			tess.PinEdge(front, 5);
-			tess.PinEdge(back, 3);
-			tess.PinEdge(back, 5);
+			// A loose shirt (negative narrowness) keeps them free, so that its wide neckline can drape: pinned and snapped onto the
+			// body, the loose neckline is pulled in against the neck and the surplus cloth rolls into a band across the upper chest
+			if (narrowness >= 0.0f)
+			{
+				tess.PinEdge(front, 4);
+				tess.PinEdge(back, 4);
+				tess.PinEdge(front, 3);
+				tess.PinEdge(front, 5);
+				tess.PinEdge(back, 3);
+				tess.PinEdge(back, 5);
+			}
 
 			// Armholes to the halves of the caps. Cap A (edge 2) runs from the underarm to the top of the shoulder, cap B (edge 3) back down; the front armhole of the body's left runs up (edge 2),
 			// of its right down (edge 6), and the back's the other way
