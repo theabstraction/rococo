@@ -269,9 +269,33 @@ namespace Rococo::Animatrix
 		Walk = 1,
 		Run = 2,   // Run and sprint: a sprint is the run gait at the top of its speed, as the walker has no sprint parameters of its own
 		Body = 3,  // The torso and the arms
-		Face = 4,  // Character Customization: the landmark nodes and the makeovers. Shown by the Face tool of the toolbar, not by a tab
-		Weapons = 5, // The Weapons mode: weapon, guard and swing. Shown by the Weapons tool of the toolbar, not by a tab
-		Cloth = 6    // The Cloth mode: the wind and the cloth. Shown by the Cloth tool of the toolbar, not by a tab
+		Shirt = 4, // Live tailored shirt fit and sleeve colour on the runner
+		Face = 5,  // Character Customization: the landmark nodes and the makeovers. Shown by the Face tool of the toolbar, not by a tab
+		Weapons = 6, // The Weapons mode: weapon, guard and swing. Shown by the Weapons tool of the toolbar, not by a tab
+		Cloth = 7    // The Cloth mode: the wind and the cloth. Shown by the Cloth tool of the toolbar, not by a tab
+	};
+
+	enum class EShirtSleeveColour : int32
+	{
+		MatchBodice = 0,
+		White,
+		Black,
+		Red,
+		Blue,
+		Green,
+		Navy,
+		Gold,
+		Count
+	};
+
+	struct ShirtGuiSettings
+	{
+		EShirtSleeveColour sleeveColour = EShirtSleeveColour::MatchBodice;
+		float narrowness = 0.0f;        // -1 loose/wide to +1 narrow/fitted
+		float lengthBelowWaist = 0.04f; // -0.12 cropped to +0.35 long, metres
+		float sleeveLength = 0.6f;      // 0.20 short cap to 1.95 full wrist
+		float upperArmTaper = 0.0f;     // -1 flared/wide to +1 tapered/snug at bicep/elbow
+		float wristTaper = 0.0f;        // -1 flared/wide to +1 tapered/snug at cuff/wrist
 	};
 
 	// The page the toolbar puts on show
@@ -536,6 +560,7 @@ namespace Rococo::Animatrix
 		bool showBones;         // The Show Bones setting
 		bool showShirt;         // The tailored skinned shirt on the runner
 		int32 skinLinkDebug;    // The skin link debug draw of the runner's shirt: 0 off, 1 all links, 2 seams and suspect links
+		ShirtGuiSettings shirt; // Live tailored shirt fit and sleeve colour on the runner
 		bool areBonesDrawn;     // The bones are in the scene: Show Bones is on, her body is see through and she has a skeleton
 		int32 skeletonBones;    // Bones of the pose of her body
 		int32 boneSegments;     // Bones drawn, each from its parent's joint to its own: the bones with a parent that is not a root, that are not helper bones folded by (SkinFold ...), and that are not too short to see
@@ -602,6 +627,9 @@ namespace Rococo::Animatrix
 		virtual void SetShowShirt(bool isShown) = 0;
 		// The skin link debug draw of the shirt, 0 off, 1 all links, 2 seams and suspect links. Turns the shirt on if it is off
 		virtual void SetSkinLinkDebug(int32 mode) = 0;
+		// Live tailored shirt fit and sleeve colour on the runner. Changing geometry re-drapes the shirt (and turns it on); changing sleeve colour alone updates immediately
+		virtual void SetShirtSettings(const ShirtGuiSettings& settings) = 0;
+		virtual void SetShirtSleeveColour(EShirtSleeveColour colour) = 0;
 
 		// The bone mesh as last built, in world space, for the self-tests: zero triangles when neither the bones nor a guide are drawn
 		[[nodiscard]] virtual int32 BoneMeshTriangleCount() const = 0;
@@ -976,6 +1004,7 @@ namespace Rococo::Animatrix
 		TabWalk,
 		TabRun,
 		TabBody,
+		TabShirt,
 		ResetWalk,       // The walk settings back to those of the preset as it was loaded, live
 		FileMenu,        // Opens or closes the File menu of the toolbar
 		FileLoad,        // Locomotion: reloads the preset. Face: puts the selected makeover on her face
@@ -1018,7 +1047,16 @@ namespace Rococo::Animatrix
 		ToggleClothShirtWind, // The wind on the tailored shirt, on or off
 		ToggleStageShirt,     // Skinned tailored shirt on the runner (Locomotion mode)
 		CycleStageSkinLinks,  // The skin link debug draw of the runner's shirt: Off, All links, Seams and suspect links, and round again (key L)
-		ToggleWeaponShirt     // Skinned tailored shirt on the fencer (Weapons mode)
+		ToggleWeaponShirt,    // Skinned tailored shirt on the fencer (Weapons mode)
+		ResetStageShirt,      // Resets the runner's shirt fit and sleeve colour to default
+		ShirtSleeveMatch,     // Sleeve colour presets for the runner's shirt
+		ShirtSleeveWhite,
+		ShirtSleeveBlack,
+		ShirtSleeveRed,
+		ShirtSleeveBlue,
+		ShirtSleeveGreen,
+		ShirtSleeveNavy,
+		ShirtSleeveGold
 	};
 
 	// The values the panel's sliders set
@@ -1035,7 +1073,12 @@ namespace Rococo::Animatrix
 		Gustiness = 8,     // 0 steady to 1 squally, the Cloth mode
 		ClothStiffness = 9, // 0 limp to 1 stiff, the bend links of the cloth
 		ClothDamping = 10, // 0 to 2 per second, the damping of the cloth's motion
-		Count = 11
+		ShirtNarrowness = 11,    // -1 wide/loose to +1 narrow/fitted bodice
+		ShirtLength = 12,        // -0.12 cropped to +0.35 long, metres below waist
+		ShirtSleeveLength = 13,  // 0.20 short cap to 1.95 full wrist
+		ShirtUpperArmTaper = 14, // -1 flared to +1 tapered at upper arm
+		ShirtWristTaper = 15,    // -1 flared to +1 tapered at cuff/wrist
+		Count = 16
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

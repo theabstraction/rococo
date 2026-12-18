@@ -83,7 +83,7 @@ namespace
 	const Vec3 CAMERA_TARGET_WITH_DOLL{ 0.1f, 0.85f, 1.45f };
 	constexpr float CAMERA_DISTANCE = 4.2f;
 	constexpr float CAMERA_DISTANCE_WITH_DOLL = 4.6f;
-	constexpr float DRAG_DEGREES_PER_PIXEL = 0.3f;
+	constexpr float FREE_LOOK_DEGREES_PER_PIXEL = 0.12f;
 	constexpr float FREE_CAMERA_WHEEL_METRES = 0.5f;        // The wheel moves the camera this far along its view for each click
 	constexpr float FREE_CAMERA_PITCH_LIMIT_DEGREES = 89.0f; // The camera looks up or down to within a degree of straight up or down
 
@@ -1374,8 +1374,8 @@ namespace
 		void DragView(int32 dx, int32 dy) override
 		{
 			if (!isViewPlaced) PlaceDefaultView();
-			viewYaw = Maths::WrapToFullTurn(Degrees{ viewYaw.degrees + DRAG_DEGREES_PER_PIXEL * dx });
-			viewPitch = Degrees{ clamp(viewPitch.degrees - DRAG_DEGREES_PER_PIXEL * dy, -FREE_CAMERA_PITCH_LIMIT_DEGREES, FREE_CAMERA_PITCH_LIMIT_DEGREES) };
+			viewYaw = Maths::WrapToFullTurn(Degrees{ viewYaw.degrees + FREE_LOOK_DEGREES_PER_PIXEL * dx });
+			viewPitch = Degrees{ clamp(viewPitch.degrees - FREE_LOOK_DEGREES_PER_PIXEL * dy, -FREE_CAMERA_PITCH_LIMIT_DEGREES, FREE_CAMERA_PITCH_LIMIT_DEGREES) };
 			if (isActive) UpdateCamera();
 		}
 

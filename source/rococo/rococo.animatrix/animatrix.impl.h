@@ -26,7 +26,9 @@ namespace Rococo::Animatrix
 		// The ECS entity of the shirt, valid while it is created
 		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
 		// Drafts and settles the shirt for the doll bodyId, named meshName, and skins it from the body and followerIds. Destroys any earlier shirt. False if it could not be made
-		virtual bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount) = 0;
+		virtual bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const ShirtGuiSettings& shirtSettings = ShirtGuiSettings()) = 0;
+		// Updates only the sleeve colour on the existing shirt mesh immediately, without re-draping
+		virtual void SetSleeveColour(Platform& platform, EShirtSleeveColour colour) = 0;
 		// Moves the shirt with the doll bodyId and skins it from the doll's pose
 		virtual void Update(Platform& platform, Components::ROID bodyId) = 0;
 		// Removes the shirt's entity

@@ -61,8 +61,11 @@ namespace Rococo::Tailor
 		float neckRadius = 0;
 		Vec3 shoulders[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };           // The arm sockets, left then right: the ends of the upper arms nearer the torso
 		Vec3 elbows[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };
+		Vec3 wrists[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };              // The far ends of the forearms, left then right (zero if no Forearm capsules)
 		float armRadius = 0;           // Of the upper arms
+		float forearmRadius = 0;       // Of the forearms (defaults to armRadius if no Forearm capsules)
 		bool hasArms = false;
+		bool hasForearms = false;
 	};
 
 	// The cut of a T-shirt with drop shoulders: front and back bodices and two sleeves
@@ -70,7 +73,7 @@ namespace Rococo::Tailor
 	{
 		float ease = 0.02f;             // Metres the shirt stands off the body all round, beyond its capsules, at the chest and the hips
 		float lengthBelowWaist = 0.04f; // Of the hem: a classic T-shirt ends at the high hip
-		float sleeveLength = 0.6f;      // A fraction of the upper arm from where the sleeve meets the shoulder to the elbow: under 1 a short sleeve
+		float sleeveLength = 0.6f;      // 0..1 fraction of the upper arm (shoulder to elbow); 1..2 extends down the forearm to the wrist
 		float frontNeckDepth = 0.08f;   // Of the neckline below the shoulder line, in the pattern
 		float backNeckDepth = 0.045f;
 		float neckEase = 0.012f;        // Metres the neckline stands off the neck at the sides
@@ -82,6 +85,9 @@ namespace Rococo::Tailor
 		float shoulderDrop = 0.05f;     // Metres the outer end of the shoulder seam is lowered from the top of the shoulders, so it follows the shoulder's slope
 		float sleeveCapCrownFraction = 0.16f; // Crown height of the sleeve cap as a fraction of the full armscye for hanging arms (scaled by arm downward angle): ~0.16 for a flat T-shirt sleeve, ~0.33 for a tailored woven sleeve (Aldrich)
 		float sleeveCapEase = 0.005f;         // Fraction of the armhole length added as ease to the sleeve cap curve: ~0.005 for a flat T-shirt insertion, ~0.03 for a tailored woven sleeve (Aldrich)
+		float narrowness = 0.0f;              // Bodice fit adjustment: 0 default, positive narrower/more fitted (up to 1), negative wider/looser (down to -1)
+		float upperArmTaper = 0.0f;           // Upper-arm sleeve taper: 0 default, positive tighter at bicep/elbow (up to 1), negative wider/flared (down to -1)
+		float wristTaper = 0.0f;              // Cuff/wrist sleeve taper: 0 default, positive tighter at cuff/wrist (up to 1), negative wider/flared (down to -1)
 	};
 
 	enum class EShirtPanel : int32

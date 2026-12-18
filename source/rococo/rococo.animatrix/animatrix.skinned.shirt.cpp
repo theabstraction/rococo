@@ -340,6 +340,33 @@ namespace Rococo::Animatrix
 			}
 		}
 
+		static Graphics::MaterialVertexData MakeSleeveMaterial(const Graphics::MaterialVertexData& bodiceMaterial, EShirtSleeveColour colour)
+		{
+			if (colour == EShirtSleeveColour::MatchBodice) return bodiceMaterial;
+
+			RGBAb tint(244, 244, 246, 0);
+			switch (colour)
+			{
+			case EShirtSleeveColour::White: tint = RGBAb(244, 244, 246, 0); break;
+			case EShirtSleeveColour::Black: tint = RGBAb(34, 34, 40, 0); break;
+			case EShirtSleeveColour::Red:   tint = RGBAb(196, 44, 44, 0); break;
+			case EShirtSleeveColour::Blue:  tint = RGBAb(52, 112, 212, 0); break;
+			case EShirtSleeveColour::Green: tint = RGBAb(46, 148, 76, 0); break;
+			case EShirtSleeveColour::Navy:  tint = RGBAb(34, 52, 108, 0); break;
+			case EShirtSleeveColour::Gold:  tint = RGBAb(218, 174, 48, 0); break;
+			default: return bodiceMaterial;
+			}
+
+			if (bodiceMaterial.txColourId != Graphics::TextureSliceId(-1))
+			{
+				Graphics::MaterialVertexData mat = bodiceMaterial;
+				// Alpha blends the fabric colour texture over the vertex colour (~19% weave, ~81% crisp sleeve colour) while keeping the wool normal map
+				mat.colour = RGBAb(tint.red, tint.green, tint.blue, 48);
+				return mat;
+			}
+			return Graphics::MaterialVertexData::Untextured(tint, bodiceMaterial.gloss);
+		}
+
 		static Graphics::MaterialVertexData LoadShirtMaterial(Platform& platform)
 		{
 			auto flat = Graphics::MaterialVertexData::Untextured(RGBAb(70, 96, 150, 255), 0.05f);
@@ -384,8 +411,41 @@ namespace Rococo::Animatrix
 
 		std::vector<int32> corners;
 		std::vector<Vec2> uvs;
+		std::vector<uint8> triIsSleeve;
 		std::vector<Vec3> drawPositions;
 		std::vector<Vec3> drawNormals;
+		Graphics::MaterialVertexData bodiceMaterial;
+		EShirtSleeveColour sleeveColour = EShirtSleeveColour::MatchBodice;
+
+		bool RebuildMesh(Platform& platform)
+		{
+			if (corners.empty() || triIsSleeve.empty() || shirtMeshName.length() == 0) return false;
+			auto sleeveMaterial = MakeSleeveMaterial(bodiceMaterial, sleeveColour);
+			size_t nTris = triIsSleeve.size();
+			auto& mb = platform.graphics.meshes;
+			mb.Begin(to_fstring(shirtMeshName.c_str()));
+			for (size_t i = 0; i + 2 < corners.size(); i += 3)
+			{
+				size_t triIdx = (i / 3) % nTris;
+				const auto& mat = triIsSleeve[triIdx] != 0 ? sleeveMaterial : bodiceMaterial;
+				Graphics::ObjectVertex v[3];
+				for (int32 k = 0; k < 3; k++)
+				{
+					v[k].position = drawPositions[i + k];
+					v[k].normal = drawNormals[i + k];
+					v[k].uv = uvs[i + k];
+					v[k].material = mat;
+				}
+				mb.AddTriangle(v[0], v[1], v[2]);
+			}
+			mb.End(true, false);
+			// The double-sided zero-thickness shell would self-shadow, and the body underneath already casts the ground shadow
+			mb.SetShadowCasting(to_fstring(shirtMeshName.c_str()), false);
+
+			AABB bounds;
+			hasMesh = mb.TryGetByName(shirtMeshName.c_str(), meshId, bounds);
+			return hasMesh;
+		}
 
 		void WriteDrawArrays(const Vec3* particlePos, const Vec3* particleNorm)
 		{
@@ -477,6 +537,7 @@ namespace Rococo::Animatrix
 			skinnedNormals.clear();
 			corners.clear();
 			uvs.clear();
+			triIsSleeve.clear();
 			drawPositions.clear();
 			drawNormals.clear();
 			debugLinks.clear();
@@ -488,11 +549,12 @@ namespace Rococo::Animatrix
 			shirtMeshName = HString();
 		}
 
-		bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount) override
+		bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const ShirtGuiSettings& shirtSettings) override
 		{
 			Destroy(platform);
 			if (!bodyId) return false;
 			shirtMeshName = HString(meshName);
+			sleeveColour = shirtSettings.sleeveColour;
 
 			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
 			auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
@@ -556,6 +618,11 @@ namespace Rococo::Animatrix
 				// Draft and settle the shirt in bind model space
 				auto& tess = platform.tesselators.cloth;
 				Tailor::ShirtStyle style;
+				style.narrowness = shirtSettings.narrowness;
+				style.lengthBelowWaist = shirtSettings.lengthBelowWaist;
+				style.sleeveLength = shirtSettings.sleeveLength;
+				style.upperArmTaper = shirtSettings.upperArmTaper;
+				style.wristTaper = shirtSettings.wristTaper;
 				tailor->DraftShirt(measurements, style, tess);
 
 				int32 tessTriCount = tess.TriangleCount();
@@ -691,46 +758,30 @@ namespace Rococo::Animatrix
 
 				corners.resize(6 * (size_t)nTris);
 				uvs.resize(6 * (size_t)nTris);
+				triIsSleeve.assign((size_t)nTris, 0);
 				for (int32 t = 0; t < nTris; t++)
 				{
 					auto& tri = physTris[t];
+					int32 srcTri = kept[(size_t)t];
+					int32 panelVal = tessVerts[vt[srcTri].a].panel.value;
+					triIsSleeve[(size_t)t] = (panelVal == (int32)Tailor::EShirtPanel::LeftSleeve || panelVal == (int32)Tailor::EShirtPanel::RightSleeve) ? 1 : 0;
 					const int32 front[3] = { tri.a, tri.c, tri.b };
 					const int32 frontCorner[3] = { 0, 2, 1 };
 					const int32 back[3] = { tri.a, tri.b, tri.c };
 					for (int32 k = 0; k < 3; k++)
 					{
 						corners[3 * (size_t)t + k] = front[k];
-						uvs[3 * (size_t)t + k] = cornerUVs[3 * (size_t)kept[(size_t)t] + frontCorner[k]];
+						uvs[3 * (size_t)t + k] = cornerUVs[3 * (size_t)srcTri + frontCorner[k]];
 						corners[3 * (size_t)(nTris + t) + k] = back[k];
-						uvs[3 * (size_t)(nTris + t) + k] = cornerUVs[3 * (size_t)kept[(size_t)t] + k];
+						uvs[3 * (size_t)(nTris + t) + k] = cornerUVs[3 * (size_t)srcTri + k];
 					}
 				}
 				drawPositions.resize(corners.size());
 				drawNormals.resize(corners.size());
 				WriteDrawArrays(bindPositions.data(), bindNormals.data());
 
-				auto material = LoadShirtMaterial(platform);
-				auto& mb = platform.graphics.meshes;
-				mb.Begin(to_fstring(meshName));
-				for (size_t i = 0; i + 2 < corners.size(); i += 3)
-				{
-					Graphics::ObjectVertex v[3];
-					for (int32 k = 0; k < 3; k++)
-					{
-						v[k].position = drawPositions[i + k];
-						v[k].normal = drawNormals[i + k];
-						v[k].uv = uvs[i + k];
-						v[k].material = material;
-					}
-					mb.AddTriangle(v[0], v[1], v[2]);
-				}
-				mb.End(true, false);
-				// The double-sided zero-thickness shell would self-shadow, and the body underneath already casts the ground shadow
-				mb.SetShadowCasting(to_fstring(meshName), false);
-
-				AABB bounds;
-				hasMesh = mb.TryGetByName(meshName, meshId, bounds);
-				if (!hasMesh) return false;
+				bodiceMaterial = LoadShirtMaterial(platform);
+				if (!RebuildMesh(platform)) return false;
 
 				entityId = platform.world.ECS.NewROID();
 				auto shirtBody = Components::API::ForIBodyComponent::Add(entityId);
@@ -808,6 +859,20 @@ namespace Rococo::Animatrix
 				{
 					debugBody->SetModelMatrix(dollBody ? dollBody->Model() : Matrix4x4::Identity());
 					debugBody->SetScale(dollBody ? dollBody->Scale() : Vec3{ 1, 1, 1 });
+				}
+			}
+		}
+
+		void SetSleeveColour(Platform& platform, EShirtSleeveColour colour) override
+		{
+			if (sleeveColour == colour) return;
+			sleeveColour = colour;
+			if (!IsCreated()) return;
+			if (RebuildMesh(platform))
+			{
+				if (auto shirtBody = Components::API::ForIBodyComponent::Get(entityId))
+				{
+					shirtBody->SetMeshByName(to_fstring(shirtMeshName.c_str()));
 				}
 			}
 		}

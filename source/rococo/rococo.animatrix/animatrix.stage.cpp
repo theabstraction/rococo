@@ -199,6 +199,7 @@ namespace
 		bool showShirt = false;
 		AutoFree<ISkinnedShirt> shirt = CreateSkinnedShirt();
 		int32 skinLinkDebug = 0; // ESkinLinkDebug of the shirt's skin link debug draw
+		ShirtGuiSettings shirtSettings;
 		bool isLinkDebugInScene = false;
 		bool areBonesDrawn = false;
 		bool isBoneMeshStale = true;
@@ -1605,7 +1606,7 @@ namespace
 
 			ApplyIKFloor();
 			CreateDoll();
-			if (showShirt && hasDoll) shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount);
+			if (showShirt && hasDoll) shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
 			ChooseBones();
 			areBonesDrawn = false;
 			isGuideDrawn = false;
@@ -1791,13 +1792,56 @@ namespace
 			showShirt = isShown;
 			if (showShirt && hasDoll)
 			{
-				shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount);
+				shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
 			}
 			else
 			{
 				shirt->Destroy(platform);
 			}
 			RebuildSceneList();
+		}
+
+		void SetShirtSleeveColour(EShirtSleeveColour colour) override
+		{
+			shirtSettings.sleeveColour = colour;
+			if (!showShirt)
+			{
+				SetShowShirt(true);
+				return;
+			}
+			if (hasDoll && shirt->IsCreated())
+			{
+				shirt->SetSleeveColour(platform, colour);
+			}
+		}
+
+		void SetShirtSettings(const ShirtGuiSettings& settings) override
+		{
+			bool geometryChanged =
+				fabsf(shirtSettings.narrowness - settings.narrowness) > 1.0e-4f ||
+				fabsf(shirtSettings.lengthBelowWaist - settings.lengthBelowWaist) > 1.0e-4f ||
+				fabsf(shirtSettings.sleeveLength - settings.sleeveLength) > 1.0e-4f ||
+				fabsf(shirtSettings.upperArmTaper - settings.upperArmTaper) > 1.0e-4f ||
+				fabsf(shirtSettings.wristTaper - settings.wristTaper) > 1.0e-4f;
+			bool colourChanged = shirtSettings.sleeveColour != settings.sleeveColour;
+			shirtSettings = settings;
+			if (!showShirt)
+			{
+				SetShowShirt(true);
+				return;
+			}
+			if (!hasDoll) return;
+			if (geometryChanged || !shirt->IsCreated())
+			{
+				shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
+				shirt->SetLinkDebugMode((ESkinLinkDebug)skinLinkDebug);
+				if (shirt->IsCreated()) shirt->Update(platform, bodyId);
+				RebuildSceneList();
+			}
+			else if (colourChanged)
+			{
+				shirt->SetSleeveColour(platform, shirtSettings.sleeveColour);
+			}
 		}
 
 		int32 BoneMeshTriangleCount() const override
@@ -2027,6 +2071,7 @@ namespace
 			t.showBones = showBones;
 			t.showShirt = showShirt;
 			t.skinLinkDebug = skinLinkDebug;
+			t.shirt = shirtSettings;
 			t.areBonesDrawn = areBonesDrawn;
 			t.boneSegments = areBonesDrawn ? boneSegments : 0;
 			t.boneMeshBuilds = boneMeshBuilds;

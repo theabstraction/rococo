@@ -43,6 +43,7 @@ namespace
 	constexpr float GUARD_TRANSITION_SECONDS = 0.35f;       // The shortest guard to guard transition, a smoothstep from rest to rest
 	constexpr float GUARD_TRANSITION_MAX_SECONDS = 0.60f;   // The longest, for a large change of the hold or the turn of the weapon
 	constexpr float DRAG_DEGREES_PER_PIXEL = 0.3f;
+	constexpr float FREE_LOOK_DEGREES_PER_PIXEL = 0.12f;
 	constexpr float FREE_CAMERA_WHEEL_METRES = 0.5f;      // The free camera moves this far along its view for each click of the wheel
 	constexpr float FREE_CAMERA_PITCH_LIMIT_DEGREES = 89.0f; // The free camera looks up or down to within a degree of straight up or down
 	constexpr float VOLUMES_TRANSPARENCY = 0.65f;
@@ -4094,8 +4095,8 @@ namespace
 			if (isFreeCamera)
 			{
 				// Looks about the free camera where it is. The drag turns the view the same way as it turns the orbit: to the right, the view turns left
-				freeYaw = Maths::WrapToFullTurn(Degrees{ freeYaw.degrees + DRAG_DEGREES_PER_PIXEL * dx });
-				freePitch = Degrees{ clamp(freePitch.degrees - DRAG_DEGREES_PER_PIXEL * dy, -FREE_CAMERA_PITCH_LIMIT_DEGREES, FREE_CAMERA_PITCH_LIMIT_DEGREES) };
+				freeYaw = Maths::WrapToFullTurn(Degrees{ freeYaw.degrees + FREE_LOOK_DEGREES_PER_PIXEL * dx });
+				freePitch = Degrees{ clamp(freePitch.degrees - FREE_LOOK_DEGREES_PER_PIXEL * dy, -FREE_CAMERA_PITCH_LIMIT_DEGREES, FREE_CAMERA_PITCH_LIMIT_DEGREES) };
 				return;
 			}
 			RotateViewBy(Degrees{ DRAG_DEGREES_PER_PIXEL * dx });

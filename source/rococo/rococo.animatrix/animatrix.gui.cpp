@@ -61,9 +61,9 @@ namespace
 	constexpr int32 STATUS_LINES = 3;
 	constexpr int32 STATUS_LINE_CHARS = 52;
 	constexpr int32 TELEMETRY_LINES = 8;
-	constexpr int32 MAX_BUTTONS = 64;
-	constexpr int32 MAX_SLIDERS = 48;
-	constexpr int32 TAB_COUNT = 7;          // EPanelTab, Face, Weapons and Cloth included
+	constexpr int32 MAX_BUTTONS = 96;
+	constexpr int32 MAX_SLIDERS = 64;
+	constexpr int32 TAB_COUNT = 8;          // EPanelTab, Shirt, Face, Weapons and Cloth included
 	constexpr int32 TOOLBAR_HEIGHT = 40;    // The toolbar at the top left: File, then the tools of the modes, with 32 x 32 icons
 	constexpr int32 TOOL_WIDTH = 40;
 	constexpr int32 FILE_BUTTON_WIDTH = 56;
@@ -74,7 +74,6 @@ namespace
 	constexpr cstr SWORD_ICON = "!textures/toolbars/sword.tif";
 	constexpr cstr FLAG_ICON = "!textures/toolbars/flag.tif";
 	constexpr int32 MODE_TOOL_COUNT = 4;    // Locomotion, Face, Weapons and Cloth
-	constexpr int32 TAB_WIDTH = 82;
 	constexpr int32 TAB_STRIP_HEIGHT = 22;
 	constexpr int32 ALWAYS_ON_PAGE = -1;    // A row above the tabs, on show whatever the tab
 	const RGBAb ACTIVE_SLIDER_EDGE(255, 168, 24, 255); // The amber of the bones the active slider lights
@@ -206,6 +205,14 @@ namespace
 		case EAnimatrixAction::ToggleBones: return t.showBones;
 		case EAnimatrixAction::ToggleStageShirt: return t.showShirt;
 		case EAnimatrixAction::CycleStageSkinLinks: return t.skinLinkDebug != 0;
+		case EAnimatrixAction::ShirtSleeveMatch: return t.shirt.sleeveColour == EShirtSleeveColour::MatchBodice;
+		case EAnimatrixAction::ShirtSleeveWhite: return t.shirt.sleeveColour == EShirtSleeveColour::White;
+		case EAnimatrixAction::ShirtSleeveBlack: return t.shirt.sleeveColour == EShirtSleeveColour::Black;
+		case EAnimatrixAction::ShirtSleeveRed:   return t.shirt.sleeveColour == EShirtSleeveColour::Red;
+		case EAnimatrixAction::ShirtSleeveBlue:  return t.shirt.sleeveColour == EShirtSleeveColour::Blue;
+		case EAnimatrixAction::ShirtSleeveGreen: return t.shirt.sleeveColour == EShirtSleeveColour::Green;
+		case EAnimatrixAction::ShirtSleeveNavy:  return t.shirt.sleeveColour == EShirtSleeveColour::Navy;
+		case EAnimatrixAction::ShirtSleeveGold:  return t.shirt.sleeveColour == EShirtSleeveColour::Gold;
 		default: return false;
 		}
 	}
@@ -237,6 +244,15 @@ namespace
 		case EAnimatrixAction::TabWalk:
 		case EAnimatrixAction::TabRun:
 		case EAnimatrixAction::TabBody:
+		case EAnimatrixAction::TabShirt:
+		case EAnimatrixAction::ShirtSleeveMatch:
+		case EAnimatrixAction::ShirtSleeveWhite:
+		case EAnimatrixAction::ShirtSleeveBlack:
+		case EAnimatrixAction::ShirtSleeveRed:
+		case EAnimatrixAction::ShirtSleeveBlue:
+		case EAnimatrixAction::ShirtSleeveGreen:
+		case EAnimatrixAction::ShirtSleeveNavy:
+		case EAnimatrixAction::ShirtSleeveGold:
 		case EAnimatrixAction::FileMenu:
 		case EAnimatrixAction::ModeLocomotion:
 		case EAnimatrixAction::ModeFace:
@@ -272,6 +288,7 @@ namespace
 		case EAnimatrixAction::TabWalk: return (int32)EPanelTab::Walk;
 		case EAnimatrixAction::TabRun: return (int32)EPanelTab::Run;
 		case EAnimatrixAction::TabBody: return (int32)EPanelTab::Body;
+		case EAnimatrixAction::TabShirt: return (int32)EPanelTab::Shirt;
 		default: return -1;
 		}
 	}
@@ -701,11 +718,17 @@ namespace
 			{
 				auto& strip = AddRowDivision(TAB_STRIP_HEIGHT);
 				SetColour(strip.Panel(), EGRSchemeColourSurface::CONTAINER_BACKGROUND, STRIP_COLOUR);
-				AddButton(strip.Widget(), ButtonSpec{ "Stage", EAnimatrixAction::TabStage }, TAB_WIDTH);
-				AddButton(strip.Widget(), ButtonSpec{ "Walk", EAnimatrixAction::TabWalk }, TAB_WIDTH);
-				AddButton(strip.Widget(), ButtonSpec{ "Run/Sprint", EAnimatrixAction::TabRun }, TAB_WIDTH);
-				AddButton(strip.Widget(), ButtonSpec{ "Torso/Arms", EAnimatrixAction::TabBody }, TAB_WIDTH);
-				AddButton(strip.Widget(), ButtonSpec{ "Hide", EAnimatrixAction::TogglePanel }, PANEL_WIDTH - 2 * PANEL_PADDING - 4 * TAB_WIDTH - 2);
+				constexpr int32 W_STAGE = 56;
+				constexpr int32 W_WALK = 52;
+				constexpr int32 W_RUN = 82;
+				constexpr int32 W_BODY = 82;
+				constexpr int32 W_SHIRT = 56;
+				AddButton(strip.Widget(), ButtonSpec{ "Stage", EAnimatrixAction::TabStage }, W_STAGE);
+				AddButton(strip.Widget(), ButtonSpec{ "Walk", EAnimatrixAction::TabWalk }, W_WALK);
+				AddButton(strip.Widget(), ButtonSpec{ "Run/Sprint", EAnimatrixAction::TabRun }, W_RUN);
+				AddButton(strip.Widget(), ButtonSpec{ "Torso/Arms", EAnimatrixAction::TabBody }, W_BODY);
+				AddButton(strip.Widget(), ButtonSpec{ "Shirt", EAnimatrixAction::TabShirt }, W_SHIRT);
+				AddButton(strip.Widget(), ButtonSpec{ "Hide", EAnimatrixAction::TogglePanel }, PANEL_WIDTH - 2 * PANEL_PADDING - (W_STAGE + W_WALK + W_RUN + W_BODY + W_SHIRT) - 2);
 				locomotionRows[locomotionRowCount++] = lastRow;
 			}
 
@@ -733,6 +756,7 @@ namespace
 			AddTuningPage(EPanelTab::Walk, "Walk: hover a slider, see its bones", "Fastest walk");
 			AddTuningPage(EPanelTab::Run, "Run and sprint: over the Run above speed", "Fastest run");
 			AddTuningPage(EPanelTab::Body, "Torso and arms", "Most lean");
+			BuildShirtPage();
 			BuildFacePage();
 			BuildWeaponsPage();
 			BuildClothPage();
@@ -757,6 +781,26 @@ namespace
 			BuildToolbar();
 
 			platform.graphics.GR.SetVisible(true);
+		}
+
+		// Live tailored shirt fit and sleeve colour on the runner
+		void BuildShirtPage()
+		{
+			BeginPage(EPanelTab::Shirt);
+			AddHeader("Shirt: live tailored fit");
+			AddButtonRow("Shirt", ERowKind::Toggle, { ButtonSpec{ "Shirt", EAnimatrixAction::ToggleStageShirt }, ButtonSpec{ "Skin links L", EAnimatrixAction::CycleStageSkinLinks }, ButtonSpec{ "Reset", EAnimatrixAction::ResetStageShirt } });
+
+			AddHeader("Sleeve colour");
+			AddButtonRow("Sleeves", ERowKind::Choice, { ButtonSpec{ "Match", EAnimatrixAction::ShirtSleeveMatch }, ButtonSpec{ "White", EAnimatrixAction::ShirtSleeveWhite }, ButtonSpec{ "Black", EAnimatrixAction::ShirtSleeveBlack }, ButtonSpec{ "Red", EAnimatrixAction::ShirtSleeveRed } });
+			AddButtonRow("More", ERowKind::Choice, { ButtonSpec{ "Blue", EAnimatrixAction::ShirtSleeveBlue }, ButtonSpec{ "Green", EAnimatrixAction::ShirtSleeveGreen }, ButtonSpec{ "Navy", EAnimatrixAction::ShirtSleeveNavy }, ButtonSpec{ "Gold", EAnimatrixAction::ShirtSleeveGold } });
+
+			AddHeader("Cut and taper");
+			AddSlider("Narrowness", EAnimatrixSetting::ShirtNarrowness, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
+			AddSlider("Shirt length", EAnimatrixSetting::ShirtLength, -0.12, 0.35, 0.01, 1.0, "%+.2f m");
+			AddSlider("Sleeve length", EAnimatrixSetting::ShirtSleeveLength, 0.20, 1.95, 0.05, 1.0, "%.2f");
+			AddSlider("Upper arm", EAnimatrixSetting::ShirtUpperArmTaper, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
+			AddSlider("Wrist taper", EAnimatrixSetting::ShirtWristTaper, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
+			EndPage();
 		}
 
 		// Character Customization: the makeovers, undo and reset, and what the face has
@@ -1327,7 +1371,12 @@ namespace
 			case EAnimatrixSetting::Gustiness: return clothShown.gustiness;
 			case EAnimatrixSetting::ClothStiffness: return clothShown.bendStiffness;
 			case EAnimatrixSetting::ClothDamping: return clothShown.damping;
-				default: return 0;
+			case EAnimatrixSetting::ShirtNarrowness: return t.shirt.narrowness;
+			case EAnimatrixSetting::ShirtLength: return t.shirt.lengthBelowWaist;
+			case EAnimatrixSetting::ShirtSleeveLength: return t.shirt.sleeveLength;
+			case EAnimatrixSetting::ShirtUpperArmTaper: return t.shirt.upperArmTaper;
+			case EAnimatrixSetting::ShirtWristTaper: return t.shirt.wristTaper;
+			default: return 0;
 			}
 		}
 
@@ -1343,6 +1392,17 @@ namespace
 
 				double position = row.slider->Position();
 				bool isFirst = row.lastPosition < -1.0e29;
+				bool isShirtGeometry = !isTuning && (
+					row.setting == EAnimatrixSetting::ShirtNarrowness ||
+					row.setting == EAnimatrixSetting::ShirtLength ||
+					row.setting == EAnimatrixSetting::ShirtSleeveLength ||
+					row.setting == EAnimatrixSetting::ShirtUpperArmTaper ||
+					row.setting == EAnimatrixSetting::ShirtWristTaper);
+				if (isShirtGeometry && draggedSlider == i)
+				{
+					// Defer cloth re-drape until mouse release so dragging stays smooth while showing the live readout
+					continue;
+				}
 				if (!isFirst && position != row.lastPosition)
 				{
 					row.lastPosition = position;

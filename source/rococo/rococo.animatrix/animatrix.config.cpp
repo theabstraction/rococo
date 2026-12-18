@@ -1542,7 +1542,12 @@ namespace Rococo::Animatrix
 		{ "Wind direction", "The way the wind blows in the Cloth mode, in degrees anticlockwise from +x seen from above. Turn it to 180 to blow the cloth back over the beam and wrap it round." },
 		{ "Gustiness", "How squally the wind is in the Cloth mode, 0 to 1. At 0 it blows steadily; towards 1 it rises, falls and veers over seconds, with turbulence that ripples the cloth." },
 		{ "Stiffness", "How stiffly the cloth folds, 0 to 1. Low, it hangs in soft folds like silk; high, it bends in broad curves like canvas. It never stretches either way." },
-		{ "Damping", "How quickly the cloth loses its motion, per second, besides the drag of the air. Raise it to calm a cloth that flaps too much; 0 leaves only the air." }
+		{ "Damping", "How quickly the cloth loses its motion, per second, besides the drag of the air. Raise it to calm a cloth that flaps too much; 0 leaves only the air." },
+		{ "Narrowness", "How fitted or loose the bodice is around the torso, waist and hips. Positive narrows the fit; negative loosens it." },
+		{ "Shirt length", "How far the hem extends below the waist, in metres. Negative crops the shirt above the waist; positive lengthens it over the hips." },
+		{ "Sleeve length", "How far the sleeves reach down the arm: 0.20 is a short cap sleeve, 0.60 a T-shirt, 1.00 the elbow, and up to 1.95 a full wrist-length sleeve." },
+		{ "Upper arm", "Taper of the sleeve around the bicep and elbow. Positive tightens the upper sleeve; negative widens it." },
+		{ "Wrist taper", "Taper of the sleeve cuff at the wrist or sleeve end. Positive cinches the cuff snug; negative flares it wider." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");

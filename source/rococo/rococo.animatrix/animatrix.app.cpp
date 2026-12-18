@@ -1003,6 +1003,18 @@ namespace
 			case EAnimatrixAction::TabWalk: SetMode(EAnimatrixMode::Locomotion); gui->SelectTab(EPanelTab::Walk); UpdateHighlight(); break;
 			case EAnimatrixAction::TabRun: SetMode(EAnimatrixMode::Locomotion); gui->SelectTab(EPanelTab::Run); UpdateHighlight(); break;
 			case EAnimatrixAction::TabBody: SetMode(EAnimatrixMode::Locomotion); gui->SelectTab(EPanelTab::Body); UpdateHighlight(); break;
+			case EAnimatrixAction::TabShirt: SetMode(EAnimatrixMode::Locomotion); gui->SelectTab(EPanelTab::Shirt); UpdateHighlight(); break;
+			case EAnimatrixAction::ResetStageShirt:
+				stage->SetShirtSettings(ShirtGuiSettings());
+				break;
+			case EAnimatrixAction::ShirtSleeveMatch: stage->SetShirtSleeveColour(EShirtSleeveColour::MatchBodice); break;
+			case EAnimatrixAction::ShirtSleeveWhite: stage->SetShirtSleeveColour(EShirtSleeveColour::White); break;
+			case EAnimatrixAction::ShirtSleeveBlack: stage->SetShirtSleeveColour(EShirtSleeveColour::Black); break;
+			case EAnimatrixAction::ShirtSleeveRed:   stage->SetShirtSleeveColour(EShirtSleeveColour::Red); break;
+			case EAnimatrixAction::ShirtSleeveBlue:  stage->SetShirtSleeveColour(EShirtSleeveColour::Blue); break;
+			case EAnimatrixAction::ShirtSleeveGreen: stage->SetShirtSleeveColour(EShirtSleeveColour::Green); break;
+			case EAnimatrixAction::ShirtSleeveNavy:  stage->SetShirtSleeveColour(EShirtSleeveColour::Navy); break;
+			case EAnimatrixAction::ShirtSleeveGold:  stage->SetShirtSleeveColour(EShirtSleeveColour::Gold); break;
 			case EAnimatrixAction::FileMenu: gui->SetFileMenuOpen(!gui->IsFileMenuOpen()); break;
 			case EAnimatrixAction::FileLoad: gui->SetFileMenuOpen(false); FileLoad(); break;
 			case EAnimatrixAction::FileSave: gui->SetFileMenuOpen(false); FileSave(); break;
@@ -1118,6 +1130,23 @@ namespace
 			case EAnimatrixSetting::Gustiness: clothStage->SetGustiness(value); break;
 			case EAnimatrixSetting::ClothStiffness: clothStage->SetBendStiffness(value); break;
 			case EAnimatrixSetting::ClothDamping: clothStage->SetDamping(value); break;
+			case EAnimatrixSetting::ShirtNarrowness:
+			case EAnimatrixSetting::ShirtLength:
+			case EAnimatrixSetting::ShirtSleeveLength:
+			case EAnimatrixSetting::ShirtUpperArmTaper:
+			case EAnimatrixSetting::ShirtWristTaper:
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				ShirtGuiSettings s = t.shirt;
+				if (setting == EAnimatrixSetting::ShirtNarrowness) s.narrowness = clamp(value, -1.0f, 1.0f);
+				else if (setting == EAnimatrixSetting::ShirtLength) s.lengthBelowWaist = clamp(value, -0.12f, 0.35f);
+				else if (setting == EAnimatrixSetting::ShirtSleeveLength) s.sleeveLength = clamp(value, 0.20f, 1.95f);
+				else if (setting == EAnimatrixSetting::ShirtUpperArmTaper) s.upperArmTaper = clamp(value, -1.0f, 1.0f);
+				else if (setting == EAnimatrixSetting::ShirtWristTaper) s.wristTaper = clamp(value, -1.0f, 1.0f);
+				stage->SetShirtSettings(s);
+				break;
+			}
 			default: break;
 			}
 		}
