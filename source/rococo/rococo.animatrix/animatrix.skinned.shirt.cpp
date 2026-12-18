@@ -413,6 +413,17 @@ namespace Rococo::Animatrix
 				Tailor::SkinWeightTransferSettings transferSettings;
 				transferSettings.smoothingPasses = 2;
 				transferSettings.smoothingFactor = 0.5f;
+				// Region masks: bodice particles take weights from the torso and pelvis only, sleeve particles from their own arm only, and particles of the armhole seams,
+				// welded from a bodice and a sleeve, from either. The smoothing passes then blend the weights across the seams
+				std::vector<uint32> bodyRegions(colliderTris.size(), Tailor::BodyRegionMask::Any);
+				Tailor::ClassifyBodyTrianglesByRegion(bindBody, measurements, colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), bodyRegions.data());
+
+				const uint32 bodiceRegions = Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Pelvis;
+				uint32 panelRegions[4] = { bodiceRegions, bodiceRegions, Tailor::BodyRegionMask::LeftArm, Tailor::BodyRegionMask::RightArm }; // EShirtPanel order: Front, Back, LeftSleeve, RightSleeve
+				std::vector<uint32> particleRegions((size_t)tess.ParticleCount(), Tailor::BodyRegionMask::Any);
+				Tailor::ClassifyClothParticlesByPanelRegions(tess, panelRegions, 4, particleRegions.data());
+				bool haveParticleRegions = (int32)particleRegions.size() == nParticles;
+
 				Tailor::TransferSkinWeights(
 					bindPositions.data(),
 					nParticles,
@@ -424,7 +435,9 @@ namespace Rococo::Animatrix
 					colliderTris.data(),
 					(int32)colliderTris.size(),
 					transferSettings,
-					rawWeights.data());
+					rawWeights.data(),
+					haveParticleRegions ? particleRegions.data() : nullptr,
+					bodyRegions.data());
 
 				// Compact used bone indices into a small palette for fast per-frame LBS
 				std::unordered_map<int32, int32> boneToPalette;

@@ -129,10 +129,51 @@ namespace Rococo::Tailor
 		float normalAlignmentWeight = 0.05f; // Metres added to a body triangle's distance per unit of (1 - cos) between the cloth vertex's outward normal and the triangle's outward normal, so a vertex prefers the surface facing the same way (e.g. the arm, not the ribcage, under the armpit). 0 chooses by proximity alone, as does a null clothTriangles
 	};
 
+	// ---- Body regions: which part of the body a garment piece lies on, so skin weights are taken from that part only ----
+
+	// Bits of the body, combined into masks. Left and right are the body's own
+	namespace BodyRegionMask
+	{
+		constexpr uint32 None = 0;
+		constexpr uint32 Torso = 1u << 0;
+		constexpr uint32 Pelvis = 1u << 1;
+		constexpr uint32 Head = 1u << 2;
+		constexpr uint32 LeftArm = 1u << 3;
+		constexpr uint32 RightArm = 1u << 4;
+		constexpr uint32 LeftLeg = 1u << 5;
+		constexpr uint32 RightLeg = 1u << 6;
+		constexpr uint32 Any = 0xFFFFFFFFu;
+	}
+
+	// Gives each body triangle the region of the body capsule its centroid is nearest to, by the distance to the capsule's segment less its radius
+	// (Maths::Kinematics::GetDistanceFromPointToSegment). The arms are UpperArm and Forearm, the legs Thigh and Shin, sided by which side of the torso axis
+	// the capsule's middle is on (the centroid's side if that middle is on the axis). A triangle nearest a capsule of no known part, or a body with no capsules, is Any.
+	// Writes bodyTriangleCount entries to outTriangleRegions
+	ROCOCO_TAILOR_API void ClassifyBodyTrianglesByRegion(
+		const IDollTailoring& body,
+		const TailorMeasurements& measurements,
+		const Vec3* bodyVertices,
+		int32 bodyVertexCount,
+		const Maths::Triangulation::IndexTriangle* bodyTriangles,
+		int32 bodyTriangleCount,
+		OUT uint32* outTriangleRegions);
+
+	// Gives each cloth particle the regions of the panels it belongs to, from the caller's region mask of each panel (panelRegions[panel], panelRegionCount of them):
+	// a particle of one panel gets that panel's mask, a particle welded from panels of a seam gets the union of theirs, so seam particles may take weights from either side.
+	// A panel beyond panelRegionCount, or a particle no vertex uses, is Any. Writes tesselator.ParticleCount() entries to outParticleRegions
+	ROCOCO_TAILOR_API void ClassifyClothParticlesByPanelRegions(
+		const Graphics::IClothTesselator& tesselator,
+		const uint32* panelRegions,
+		int32 panelRegionCount,
+		OUT uint32* outParticleRegions);
+
 	// Transfers skinning weights from a triangulated body surface onto a cloth mesh in the same bind/rest pose space.
 	// Each cloth vertex samples the closest point on the body triangle with the lowest distance + normalAlignmentWeight * (1 - cos of the outward normals) (Maths::Physics::GetClosestPointOnTriangle), interpolates its three corners' weights
 	// by barycentric coordinates, keeps the four heaviest influences normalized to 1, and smooths along the cloth's triangle edges.
+	// If clothVertexRegions (clothVertexCount masks) and bodyTriangleRegions (bodyTriangleCount masks) are both given, a cloth vertex only takes weights from body triangles whose
+	// region shares a bit with its own mask, so a bodice ignores the arms and a sleeve ignores the torso; a vertex with no such triangle, or mask None, uses every triangle.
 	// Writes clothVertexCount entries to outClothWeights
+
 	ROCOCO_TAILOR_API void TransferSkinWeights(
 		const Vec3* clothVertices,
 		int32 clothVertexCount,
@@ -144,7 +185,9 @@ namespace Rococo::Tailor
 		const Maths::Triangulation::IndexTriangle* bodyTriangles,
 		int32 bodyTriangleCount,
 		const SkinWeightTransferSettings& settings,
-		OUT GarmentSkinWeights* outClothWeights);
+		OUT GarmentSkinWeights* outClothWeights,
+		const uint32* clothVertexRegions = nullptr,
+		const uint32* bodyTriangleRegions = nullptr);
 
 	// ---- Cloth physics: the state of a cloth and its steps, over the stateless functions of Maths::Physics ----
 

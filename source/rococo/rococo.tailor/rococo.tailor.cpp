@@ -137,7 +137,51 @@ namespace
 				h = foldBase + b * sinf(phi);
 				fold = cosf(phi);
 			}
-			return m.torsoAxis + m.up * h + m.left * (a * sinf(theta)) + m.forward * (b * cosf(theta) * fold);
+			return ClearOfUpperArms(m.torsoAxis + m.up * h + m.left * (a * sinf(theta)) + m.forward * (b * cosf(theta) * fold));
+		}
+
+		// The elliptic cylinder of the bodices is wider than the torso where the arms leave it, so near the armholes, the back ones most, bodice points can be placed inside an upper arm.
+		// The first collision step would push such a point out of the arm on whichever side it is nearer, and one pushed out on the arm's side stays in a pinched pocket.
+		// So a point inside an upper arm capsule, plus the cloth's clearance, is moved out of it towards the torso: along the way from the arm's axis to the point if that way leads
+		// towards the torso axis, else straight towards the torso axis. Only the initial placement changes; the rest lengths stay those of the pattern
+		Vec3 ClearOfUpperArms(cr_vec3 placed) const
+		{
+			constexpr float CLEARANCE = 0.008f; // Metres, the radius of the shirt's particles
+			if (!m.hasArms) return placed;
+			Vec3 p = placed;
+			for (int32 pass = 0; pass < 2; pass++)
+			{
+				for (int32 i = 0; i < 2; i++)
+				{
+					Vec3 onPoint{ 0, 0, 0 };
+					Vec3 onArm{ 0, 0, 0 };
+					Maths::Kinematics::GetClosestPointsOfSegments(p, p, m.shoulders[i], m.elbows[i], onPoint, onArm);
+					float clear = m.armRadius + CLEARANCE;
+					Vec3 away = p - onArm;
+					float distance = Length(away);
+					if (distance >= clear) continue;
+
+					// The shoulder end of the upper arm is inside the shoulder, where the bodice over the shoulder is placed: a point whose nearest place on the arm is the shoulder
+					// itself, or within the arm's radius of it along the arm, is left where it is, as moving it towards the torso there buries it in the shoulder and upper back
+					if (Length(onArm - m.shoulders[i]) < m.armRadius) continue;
+
+					Vec3 axisPoint = m.torsoAxis + m.up * Dot(onArm - m.torsoAxis, m.up);
+					Vec3 toTorso = axisPoint - onArm;
+					Vec3 dir = distance > 1.0e-5f ? away * (1.0f / distance) : Vec3{ 0, 0, 0 };
+					if (Dot(dir, toTorso) <= 0.0f) dir = NormalizeOr(toTorso, dir);
+					if (Dot(dir, dir) < 0.5f) continue;
+
+					// Step out along dir until the point is clear of the capsule. Along the radial way one step of the depth does it; towards the axis it can take more
+					for (int32 k = 0; k < 64; k++)
+					{
+						Maths::Kinematics::GetClosestPointsOfSegments(p, p, m.shoulders[i], m.elbows[i], onPoint, onArm);
+						float depth = clear - Length(p - onArm);
+						if (depth <= 0.0f) break;
+						p = p + dir * max(0.0005f, depth);
+					}
+				}
+			}
+			return p;
 		}
 
 		Vec3 PlaceSleeve(int32 i, Vec2 p) const
@@ -799,7 +843,9 @@ namespace Rococo::Tailor
 		const Maths::Triangulation::IndexTriangle* bodyTriangles,
 		int32 bodyTriangleCount,
 		const SkinWeightTransferSettings& settings,
-		OUT GarmentSkinWeights* outClothWeights)
+		OUT GarmentSkinWeights* outClothWeights,
+		const uint32* clothVertexRegions,
+		const uint32* bodyTriangleRegions)
 	{
 		if (!outClothWeights || clothVertexCount <= 0) return;
 
@@ -957,6 +1003,13 @@ namespace Rococo::Tailor
 			int32 bestTri = -1;
 			Vec3 bestBary{ 1.0f, 0.0f, 0.0f };
 
+			// The regions this vertex may take weights from: its mask, if the regions are given and the mask is not None
+			uint32 regionMask = BodyRegionMask::Any;
+			if (clothVertexRegions != nullptr && bodyTriangleRegions != nullptr && clothVertexRegions[vi] != BodyRegionMask::None)
+			{
+				regionMask = clothVertexRegions[vi];
+			}
+
 			// score = distance + normalAlignmentWeight * (1 - cos), where cos is the agreement of the cloth's outward normal with the body triangle's outward normal.
 			// The penalty is never negative, so score >= distance. Across the armpit the underside of the sleeve faces the ribcage, whose outward normal points back at it,
 			// so a ribcage triangle costs at least normalAlignmentWeight more (twice that when fully opposed) and loses to the arm even when it is a little nearer
@@ -964,6 +1017,7 @@ namespace Rococo::Tailor
 			{
 				if (seenStamp[(size_t)t] == stamp) return;
 				seenStamp[(size_t)t] = stamp;
+				if ((bodyTriangleRegions != nullptr) && ((bodyTriangleRegions[t] & regionMask) == 0)) return;
 				auto tri = bodyTriangles[t];
 				Vec3 bary{ 0, 0, 0 };
 				Vec3 closest = Maths::Physics::GetClosestPointOnTriangle(p, bodyVertices[tri.a], bodyVertices[tri.b], bodyVertices[tri.c], bary);
@@ -1011,6 +1065,46 @@ namespace Rococo::Tailor
 							for (int32 k = begin; k < end; k++)
 							{
 								testTri(cellTris[(size_t)k]);
+							}
+						}
+					}
+				}
+			}
+
+			if (bestTri < 0 && regionMask != BodyRegionMask::Any)
+			{
+				// No triangle of the vertex's regions: fall back to every triangle
+				regionMask = BodyRegionMask::Any;
+				stamp = vi + 1 + clothVertexCount;
+				for (int32 r = 0; r <= maxGridRadius; r++)
+				{
+					if (bestTri >= 0 && r > 1)
+					{
+						float minRingDist = (float)(r - 1) * cellSize;
+						if (minRingDist > bestScore) break;
+					}
+
+					int32 x0 = max(0, cx - r);
+					int32 x1 = min(nx - 1, cx + r);
+					int32 y0 = max(0, cy - r);
+					int32 y1 = min(ny - 1, cy + r);
+					int32 z0 = max(0, cz - r);
+					int32 z1 = min(nz - 1, cz + r);
+
+					for (int32 z = z0; z <= z1; z++)
+					{
+						for (int32 y = y0; y <= y1; y++)
+						{
+							for (int32 x = x0; x <= x1; x++)
+							{
+								if (r > 0 && x > x0 && x < x1 && y > y0 && y < y1 && z > z0 && z < z1) continue;
+								int32 ci = cellIndex(x, y, z);
+								int32 begin = cellOffsets[(size_t)ci];
+								int32 end = cellOffsets[(size_t)ci + 1];
+								for (int32 k = begin; k < end; k++)
+								{
+									testTri(cellTris[(size_t)k]);
+								}
 							}
 						}
 					}
@@ -1076,6 +1170,95 @@ namespace Rococo::Tailor
 					outClothWeights[vi] = scratch[(size_t)vi];
 				}
 			}
+		}
+	}
+
+	ROCOCO_TAILOR_API void ClassifyBodyTrianglesByRegion(
+		const IDollTailoring& body,
+		const TailorMeasurements& measurements,
+		const Vec3* bodyVertices,
+		int32 bodyVertexCount,
+		const Maths::Triangulation::IndexTriangle* bodyTriangles,
+		int32 bodyTriangleCount,
+		OUT uint32* outTriangleRegions)
+	{
+		if (outTriangleRegions == nullptr || bodyTriangleCount <= 0) return;
+		for (int32 t = 0; t < bodyTriangleCount; t++) outTriangleRegions[t] = BodyRegionMask::Any;
+		if (bodyVertices == nullptr || bodyTriangles == nullptr || bodyVertexCount <= 0) return;
+
+		int32 capsuleCount = body.BodyCapsuleCount();
+		if (capsuleCount <= 0) return;
+
+		std::vector<TailorCapsule> capsules((size_t)capsuleCount);
+		for (int32 i = 0; i < capsuleCount; i++) capsules[(size_t)i] = body.GetBodyCapsule(i);
+
+		for (int32 t = 0; t < bodyTriangleCount; t++)
+		{
+			auto tri = bodyTriangles[t];
+			if (tri.a < 0 || tri.a >= bodyVertexCount || tri.b < 0 || tri.b >= bodyVertexCount || tri.c < 0 || tri.c >= bodyVertexCount) continue;
+			Vec3 centroid = (bodyVertices[tri.a] + bodyVertices[tri.b] + bodyVertices[tri.c]) * (1.0f / 3.0f);
+
+			int32 nearest = -1;
+			float nearestDistance = FLT_MAX;
+			for (int32 i = 0; i < capsuleCount; i++)
+			{
+				const TailorCapsule& c = capsules[(size_t)i];
+				float d = Maths::Kinematics::GetDistanceFromPointToSegment(centroid, c.a, c.b) - c.radius;
+				if (d < nearestDistance)
+				{
+					nearestDistance = d;
+					nearest = i;
+				}
+			}
+			if (nearest < 0) continue;
+
+			const TailorCapsule& c = capsules[(size_t)nearest];
+			Vec3 middle = (c.a + c.b) * 0.5f;
+			float side = Dot(middle - measurements.torsoAxis, measurements.left);
+			if (fabsf(side) < 1.0e-4f) side = Dot(centroid - measurements.torsoAxis, measurements.left);
+			bool isLeft = side >= 0.0f;
+
+			switch (c.part)
+			{
+			case ETailorBodyPart::Torso: outTriangleRegions[t] = BodyRegionMask::Torso; break;
+			case ETailorBodyPart::Pelvis: outTriangleRegions[t] = BodyRegionMask::Pelvis; break;
+			case ETailorBodyPart::Head: outTriangleRegions[t] = BodyRegionMask::Head; break;
+			case ETailorBodyPart::UpperArm:
+			case ETailorBodyPart::Forearm: outTriangleRegions[t] = isLeft ? BodyRegionMask::LeftArm : BodyRegionMask::RightArm; break;
+			case ETailorBodyPart::Thigh:
+			case ETailorBodyPart::Shin: outTriangleRegions[t] = isLeft ? BodyRegionMask::LeftLeg : BodyRegionMask::RightLeg; break;
+			default: outTriangleRegions[t] = BodyRegionMask::Any; break;
+			}
+		}
+	}
+
+	ROCOCO_TAILOR_API void ClassifyClothParticlesByPanelRegions(
+		const Graphics::IClothTesselator& tesselator,
+		const uint32* panelRegions,
+		int32 panelRegionCount,
+		OUT uint32* outParticleRegions)
+	{
+		int32 particleCount = tesselator.ParticleCount();
+		if (outParticleRegions == nullptr || particleCount <= 0) return;
+		for (int32 i = 0; i < particleCount; i++) outParticleRegions[i] = BodyRegionMask::None;
+
+		const ClothVertex* vertices = tesselator.Vertices();
+		int32 vertexCount = tesselator.VertexCount();
+		if (vertices != nullptr)
+		{
+			for (int32 v = 0; v < vertexCount; v++)
+			{
+				int32 particle = vertices[v].particle;
+				if (particle < 0 || particle >= particleCount) continue;
+				int32 panel = vertices[v].panel.value;
+				uint32 mask = (panelRegions != nullptr && panel >= 0 && panel < panelRegionCount) ? panelRegions[panel] : BodyRegionMask::Any;
+				outParticleRegions[particle] |= mask;
+			}
+		}
+
+		for (int32 i = 0; i < particleCount; i++)
+		{
+			if (outParticleRegions[i] == BodyRegionMask::None) outParticleRegions[i] = BodyRegionMask::Any;
 		}
 	}
 }
