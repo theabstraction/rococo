@@ -1815,7 +1815,7 @@ namespace
 			}
 		}
 
-		void SetShirtSettings(const ShirtGuiSettings& settings) override
+		void SetShirtSettings(const ShirtGuiSettings& settings, bool showIfOff) override
 		{
 			bool geometryChanged =
 				fabsf(shirtSettings.narrowness - settings.narrowness) > 1.0e-4f ||
@@ -1827,7 +1827,7 @@ namespace
 			shirtSettings = settings;
 			if (!showShirt)
 			{
-				SetShowShirt(true);
+				if (showIfOff) SetShowShirt(true);
 				return;
 			}
 			if (!hasDoll) return;

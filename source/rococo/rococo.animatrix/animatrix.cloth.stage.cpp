@@ -167,6 +167,33 @@ namespace
 	};
 
 	// A cloth drawn from its IClothPhysics: a mesh of front and back faces with UVs of its own at each corner, and its wireframe, a ribbon along each edge, both faces
+	// The sleeves' material for a sleeve colour: the bodice's own for Match, else the colour with a little of the fabric's weave blended over it, keeping the fabric's normal map
+	MaterialVertexData MakeSleeveMaterial(const MaterialVertexData& bodiceMaterial, EShirtSleeveColour colour)
+	{
+		if (colour == EShirtSleeveColour::MatchBodice) return bodiceMaterial;
+
+		RGBAb tint(244, 244, 246, 0);
+		switch (colour)
+		{
+		case EShirtSleeveColour::White: tint = RGBAb(244, 244, 246, 0); break;
+		case EShirtSleeveColour::Black: tint = RGBAb(34, 34, 40, 0); break;
+		case EShirtSleeveColour::Red:   tint = RGBAb(196, 44, 44, 0); break;
+		case EShirtSleeveColour::Blue:  tint = RGBAb(52, 112, 212, 0); break;
+		case EShirtSleeveColour::Green: tint = RGBAb(46, 148, 76, 0); break;
+		case EShirtSleeveColour::Navy:  tint = RGBAb(34, 52, 108, 0); break;
+		case EShirtSleeveColour::Gold:  tint = RGBAb(218, 174, 48, 0); break;
+		default: return bodiceMaterial;
+		}
+
+		if (bodiceMaterial.txColourId != TextureSliceId(-1))
+		{
+			MaterialVertexData mat = bodiceMaterial;
+			mat.colour = RGBAb(tint.red, tint.green, tint.blue, 48);
+			return mat;
+		}
+		return MaterialVertexData::Untextured(tint, bodiceMaterial.gloss);
+	}
+
 	struct ClothDrawing
 	{
 		cstr meshName = "";
@@ -278,22 +305,26 @@ namespace
 			}
 		}
 
-		void Build(Platform& platform, const IClothPhysics& physics, const MaterialVertexData& material)
+		// sleeveTriangles, if given, marks the triangles of the sleeves (one a physics triangle), which are drawn with sleeveMaterial
+		void Build(Platform& platform, const IClothPhysics& physics, const MaterialVertexData& material, const std::vector<uint8>* sleeveTriangles = nullptr, const MaterialVertexData& sleeveMaterial = MaterialVertexData())
 		{
 			WriteSolid(physics);
 			WriteWire(physics);
 			auto& mb = platform.graphics.meshes;
+			size_t nTriangles = corners.size() / 6;
 
 			mb.Begin(to_fstring(meshName));
 			for (size_t i = 0; i + 2 < corners.size(); i += 3)
 			{
+				size_t t = nTriangles > 0 ? (i / 3) % nTriangles : 0;
+				bool isSleeve = sleeveTriangles && t < sleeveTriangles->size() && (*sleeveTriangles)[t] != 0;
 				ObjectVertex v[3];
 				for (int32 k = 0; k < 3; k++)
 				{
 					v[k].position = positions[i + k];
 					v[k].normal = normals[i + k];
 					v[k].uv = uvs[i + k];
-					v[k].material = material;
+					v[k].material = isSleeve ? sleeveMaterial : material;
 				}
 				mb.AddTriangle(v[0], v[1], v[2]);
 			}
@@ -361,6 +392,8 @@ namespace
 		bool isTextured = false;
 		MaterialVertexData clothMaterial = MaterialVertexData::Untextured(CANVAS_COLOUR, 0.05f);
 		MaterialVertexData shirtMaterial = MaterialVertexData::Untextured(SHIRT_FLAT_COLOUR, 0.05f);
+		ShirtGuiSettings shirtSettings;             // The tailored shirt's fit and sleeve colour
+		std::vector<uint8> shirtSleeveTriangles;    // 1 for each shirt triangle of a sleeve, in the physics' triangle order
 		HString materialText;
 
 		// The physics, rococo.tailor's
@@ -889,6 +922,11 @@ namespace
 			{
 				auto& tess = platform.tesselators.cloth;
 				ShirtStyle style;
+				style.narrowness = shirtSettings.narrowness;
+				style.lengthBelowWaist = shirtSettings.lengthBelowWaist;
+				style.sleeveLength = shirtSettings.sleeveLength;
+				style.upperArmTaper = shirtSettings.upperArmTaper;
+				style.wristTaper = shirtSettings.wristTaper;
 				tailor->DraftShirt(measurements, style, tess);
 
 				// Region masks, as for the skinned shirt: bodice particles take weights from the torso and pelvis only, sleeve particles from their own arm only,
@@ -947,7 +985,13 @@ namespace
 					return cornerUVs[3 * (size_t)kept[t] + corner];
 				});
 				shirt->UpdateNormals();
-				shirtDrawing.Build(platform, *shirt, shirtMaterial);
+				shirtSleeveTriangles.assign((size_t)max(shirt->TriangleCount(), 0), 0);
+				for (int32 t = 0; t < shirt->TriangleCount() && (size_t)t < kept.size(); t++)
+				{
+					int32 panel = vertices[vt[kept[(size_t)t]].a].panel.value;
+					shirtSleeveTriangles[(size_t)t] = (panel == (int32)EShirtPanel::LeftSleeve || panel == (int32)EShirtPanel::RightSleeve) ? 1 : 0;
+				}
+				shirtDrawing.Build(platform, *shirt, shirtMaterial, &shirtSleeveTriangles, MakeSleeveMaterial(shirtMaterial, shirtSettings.sleeveColour));
 				shirtDrawing.solidId = CreateBody(SHIRT_MESH);
 				shirtDrawing.wireBodyId = CreateBody(SHIRT_WIRE_MESH);
 				hasShirt = true;
@@ -1327,6 +1371,35 @@ namespace
 			UpdateCamera();
 		}
 
+		void SetShirtSettings(const ShirtGuiSettings& settings, bool showIfOff) override
+		{
+			bool geometryChanged =
+				fabsf(shirtSettings.narrowness - settings.narrowness) > 1.0e-4f ||
+				fabsf(shirtSettings.lengthBelowWaist - settings.lengthBelowWaist) > 1.0e-4f ||
+				fabsf(shirtSettings.sleeveLength - settings.sleeveLength) > 1.0e-4f ||
+				fabsf(shirtSettings.upperArmTaper - settings.upperArmTaper) > 1.0e-4f ||
+				fabsf(shirtSettings.wristTaper - settings.wristTaper) > 1.0e-4f;
+			bool colourChanged = shirtSettings.sleeveColour != settings.sleeveColour;
+			shirtSettings = settings;
+
+			if (!isShirtOn)
+			{
+				if (showIfOff) SetShirtOn(true); // Drafts with the new settings, and shows the doll
+				return;
+			}
+			if (!isActive) return;
+			if (geometryChanged || !hasShirt)
+			{
+				CreateShirt();
+				RebuildSceneList();
+			}
+			else if (colourChanged && hasShirt)
+			{
+				shirtDrawing.Build(platform, *shirt, shirtMaterial, &shirtSleeveTriangles, MakeSleeveMaterial(shirtMaterial, shirtSettings.sleeveColour));
+				if (auto body = API::ForIBodyComponent::Get(shirtDrawing.solidId)) body->SetMeshByName(to_fstring(SHIRT_MESH));
+			}
+		}
+
 		void SetShirtOn(bool isOn) override
 		{
 			isShirtOn = isOn;
@@ -1370,11 +1443,11 @@ namespace
 			RebuildSceneList();
 		}
 
-		// Looks about where the camera is. The drag turns the view as it did the orbit: dragged to the right, the view turns left
+		// Looks about where the camera is. Dragged to the right, the view turns to the right (the yaw is anticlockwise from +x seen from above, so it decreases)
 		void DragView(int32 dx, int32 dy) override
 		{
 			if (!isViewPlaced) PlaceDefaultView();
-			viewYaw = Maths::WrapToFullTurn(Degrees{ viewYaw.degrees + FREE_LOOK_DEGREES_PER_PIXEL * dx });
+			viewYaw = Maths::WrapToFullTurn(Degrees{ viewYaw.degrees - FREE_LOOK_DEGREES_PER_PIXEL * dx });
 			viewPitch = Degrees{ clamp(viewPitch.degrees - FREE_LOOK_DEGREES_PER_PIXEL * dy, -FREE_CAMERA_PITCH_LIMIT_DEGREES, FREE_CAMERA_PITCH_LIMIT_DEGREES) };
 			if (isActive) UpdateCamera();
 		}
@@ -1394,14 +1467,14 @@ namespace
 			if (isActive) UpdateCamera();
 		}
 
-		// Flies the camera: forward along its level view, right level, up vertical
+		// Flies the camera: forward along its view, pitch included, so looking down and going forward goes down; right level; up vertical
 		void MoveView(float forward, float right, float up, float metresPerSecond, float realSeconds) override
 		{
 			if (realSeconds <= 0) return;
 			if (!isViewPlaced) PlaceDefaultView();
-			Vec3 level = Maths::Kinematics::GetDirectionInFrame(viewYaw.ToRadians(), Radians{ 0 }, Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 });
-			Vec3 side = NormalizeOr(Cross(level, Vec3{ 0, 0, 1 }), Vec3{ 0, -1, 0 });
-			Vec3 step = level * forward + side * right + Vec3{ 0, 0, up };
+			Vec3 look = ViewForward();
+			Vec3 side = NormalizeOr(Cross(look, Vec3{ 0, 0, 1 }), Vec3{ 0, -1, 0 });
+			Vec3 step = look * forward + side * right + Vec3{ 0, 0, up };
 			float length = Length(step);
 			if (length > 1.0f) step = step / length; // Two keys together move no faster than one
 			cameraEye = cameraEye + step * (metresPerSecond * realSeconds);

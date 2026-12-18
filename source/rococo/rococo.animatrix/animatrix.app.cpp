@@ -1005,16 +1005,53 @@ namespace
 			case EAnimatrixAction::TabBody: SetMode(EAnimatrixMode::Locomotion); gui->SelectTab(EPanelTab::Body); UpdateHighlight(); break;
 			case EAnimatrixAction::TabShirt: SetMode(EAnimatrixMode::Locomotion); gui->SelectTab(EPanelTab::Shirt); UpdateHighlight(); break;
 			case EAnimatrixAction::ResetStageShirt:
-				stage->SetShirtSettings(ShirtGuiSettings());
+				ApplyShirtSettings(ShirtGuiSettings());
 				break;
-			case EAnimatrixAction::ShirtSleeveMatch: stage->SetShirtSleeveColour(EShirtSleeveColour::MatchBodice); break;
-			case EAnimatrixAction::ShirtSleeveWhite: stage->SetShirtSleeveColour(EShirtSleeveColour::White); break;
-			case EAnimatrixAction::ShirtSleeveBlack: stage->SetShirtSleeveColour(EShirtSleeveColour::Black); break;
-			case EAnimatrixAction::ShirtSleeveRed:   stage->SetShirtSleeveColour(EShirtSleeveColour::Red); break;
-			case EAnimatrixAction::ShirtSleeveBlue:  stage->SetShirtSleeveColour(EShirtSleeveColour::Blue); break;
-			case EAnimatrixAction::ShirtSleeveGreen: stage->SetShirtSleeveColour(EShirtSleeveColour::Green); break;
-			case EAnimatrixAction::ShirtSleeveNavy:  stage->SetShirtSleeveColour(EShirtSleeveColour::Navy); break;
-			case EAnimatrixAction::ShirtSleeveGold:  stage->SetShirtSleeveColour(EShirtSleeveColour::Gold); break;
+			case EAnimatrixAction::ShirtSleeveMatch: ApplyShirtSleeveColour(EShirtSleeveColour::MatchBodice); break;
+			case EAnimatrixAction::ShirtSleeveWhite: ApplyShirtSleeveColour(EShirtSleeveColour::White); break;
+			case EAnimatrixAction::ShirtSleeveBlack: ApplyShirtSleeveColour(EShirtSleeveColour::Black); break;
+			case EAnimatrixAction::ShirtSleeveRed:   ApplyShirtSleeveColour(EShirtSleeveColour::Red); break;
+			case EAnimatrixAction::ShirtSleeveBlue:  ApplyShirtSleeveColour(EShirtSleeveColour::Blue); break;
+			case EAnimatrixAction::ShirtSleeveGreen: ApplyShirtSleeveColour(EShirtSleeveColour::Green); break;
+			case EAnimatrixAction::ShirtSleeveNavy:  ApplyShirtSleeveColour(EShirtSleeveColour::Navy); break;
+			case EAnimatrixAction::ShirtSleeveGold:  ApplyShirtSleeveColour(EShirtSleeveColour::Gold); break;
+			case EAnimatrixAction::ShirtPresetTee:
+			case EAnimatrixAction::ShirtPresetCrop:
+			case EAnimatrixAction::ShirtPresetLongSleeve:
+			case EAnimatrixAction::ShirtPresetFitted:
+			case EAnimatrixAction::ShirtPresetLoose:
+			{
+				// A preset sets the cut and keeps the sleeve colour
+				ShirtGuiSettings s = CurrentShirtSettings();
+				EShirtSleeveColour colour = s.sleeveColour;
+				s = ShirtGuiSettings();
+				s.sleeveColour = colour;
+				if (action == EAnimatrixAction::ShirtPresetCrop)
+				{
+					s.lengthBelowWaist = -0.08f;
+					s.sleeveLength = 0.35f;
+				}
+				else if (action == EAnimatrixAction::ShirtPresetLongSleeve)
+				{
+					s.lengthBelowWaist = 0.10f;
+					s.sleeveLength = 1.90f;
+					s.wristTaper = 0.3f;
+				}
+				else if (action == EAnimatrixAction::ShirtPresetFitted)
+				{
+					s.narrowness = 0.7f;
+					s.upperArmTaper = 0.5f;
+					s.wristTaper = 0.5f;
+				}
+				else if (action == EAnimatrixAction::ShirtPresetLoose)
+				{
+					s.narrowness = -0.7f;
+					s.upperArmTaper = -0.6f;
+					s.wristTaper = -0.5f;
+				}
+				ApplyShirtSettings(s);
+				break;
+			}
 			case EAnimatrixAction::FileMenu: gui->SetFileMenuOpen(!gui->IsFileMenuOpen()); break;
 			case EAnimatrixAction::FileLoad: gui->SetFileMenuOpen(false); FileLoad(); break;
 			case EAnimatrixAction::FileSave: gui->SetFileMenuOpen(false); FileSave(); break;
@@ -1115,6 +1152,29 @@ namespace
 			}
 		}
 
+		// The shirt fit and sleeve colour are kept by the runner's stage, and given to the Cloth and Weapons stages too, so every mode shows the same shirt
+		ShirtGuiSettings CurrentShirtSettings()
+		{
+			StageTelemetry t{};
+			stage->GetTelemetry(t);
+			return t.shirt;
+		}
+
+		void ApplyShirtSettings(const ShirtGuiSettings& s)
+		{
+			// Only the stage of the mode on show puts its shirt on if it was off; the others keep the settings for when their shirt is next shown
+			stage->SetShirtSettings(s, mode == EAnimatrixMode::Locomotion);
+			clothStage->SetShirtSettings(s, mode == EAnimatrixMode::Cloth);
+			weaponStage->SetShirtSettings(s, mode == EAnimatrixMode::Weapons);
+		}
+
+		void ApplyShirtSleeveColour(EShirtSleeveColour colour)
+		{
+			ShirtGuiSettings s = CurrentShirtSettings();
+			s.sleeveColour = colour;
+			ApplyShirtSettings(s);
+		}
+
 		void SetSetting(EAnimatrixSetting setting, float value) override
 		{
 			switch (setting)
@@ -1144,7 +1204,7 @@ namespace
 				else if (setting == EAnimatrixSetting::ShirtSleeveLength) s.sleeveLength = clamp(value, 0.20f, 1.95f);
 				else if (setting == EAnimatrixSetting::ShirtUpperArmTaper) s.upperArmTaper = clamp(value, -1.0f, 1.0f);
 				else if (setting == EAnimatrixSetting::ShirtWristTaper) s.wristTaper = clamp(value, -1.0f, 1.0f);
-				stage->SetShirtSettings(s);
+				ApplyShirtSettings(s);
 				break;
 			}
 			default: break;

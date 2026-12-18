@@ -301,6 +301,7 @@ namespace
 		bool showVolumes = false;
 		bool showShirt = false;
 		AutoFree<ISkinnedShirt> shirt = CreateSkinnedShirt();
+		ShirtGuiSettings shirtSettings;
 
 		// The AI mode: the boxer's footwork and the fighter that picks her moves
 		bool isAIMode = false;
@@ -1689,9 +1690,10 @@ namespace
 		void MoveFreeCamera(float forward, float right, float up, float metresPerSecond, float realSeconds) override
 		{
 			if (!isFreeCamera || realSeconds <= 0) return;
-			Vec3 level = Maths::Kinematics::GetDirectionInFrame(freeYaw.ToRadians(), Radians{ 0 }, Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 });
-			Vec3 side = NormalizeOr(Cross(level, Vec3{ 0, 0, 1 }), Vec3{ 0, -1, 0 });
-			Vec3 step = level * forward + side * right + Vec3{ 0, 0, up };
+			// Forward along the view, pitch included, so looking down and going forward goes down; right level; up vertical
+			Vec3 look = FreeForward();
+			Vec3 side = NormalizeOr(Cross(look, Vec3{ 0, 0, 1 }), Vec3{ 0, -1, 0 });
+			Vec3 step = look * forward + side * right + Vec3{ 0, 0, up };
 			float length = Length(step);
 			if (length > 1.0f) step = step / length; // Two keys together move no faster than one
 			freeEye = freeEye + step * (metresPerSecond * realSeconds);
@@ -3897,7 +3899,7 @@ namespace
 
 			ApplyTransparency();
 			ResetToStance();
-			if (!host && showShirt && hasDoll) shirt->Create(platform, "animatrix.weapons.shirt", config.doll, bodyId, followerIds, followerEntityCount);
+			if (!host && showShirt && hasDoll) shirt->Create(platform, "animatrix.weapons.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
 			if (!host)
 			{
 				if (dummyMode == EDummyMode::Opponent) CreateOpponent();
@@ -4019,6 +4021,35 @@ namespace
 			if (isActive && !host) RebuildSceneList();
 		}
 
+		void SetShirtSettings(const ShirtGuiSettings& settings, bool showIfOff) override
+		{
+			bool geometryChanged =
+				fabsf(shirtSettings.narrowness - settings.narrowness) > 1.0e-4f ||
+				fabsf(shirtSettings.lengthBelowWaist - settings.lengthBelowWaist) > 1.0e-4f ||
+				fabsf(shirtSettings.sleeveLength - settings.sleeveLength) > 1.0e-4f ||
+				fabsf(shirtSettings.upperArmTaper - settings.upperArmTaper) > 1.0e-4f ||
+				fabsf(shirtSettings.wristTaper - settings.wristTaper) > 1.0e-4f;
+			bool colourChanged = shirtSettings.sleeveColour != settings.sleeveColour;
+			shirtSettings = settings;
+			if (host) return;
+			if (!showShirt)
+			{
+				if (showIfOff) SetShowShirt(true);
+				return;
+			}
+			if (!isActive || !hasDoll) return;
+			if (geometryChanged || !shirt->IsCreated())
+			{
+				shirt->Create(platform, "animatrix.weapons.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
+				if (shirt->IsCreated()) shirt->Update(platform, bodyId);
+				RebuildSceneList();
+			}
+			else if (colourChanged)
+			{
+				shirt->SetSleeveColour(platform, shirtSettings.sleeveColour);
+			}
+		}
+
 		void SetShowShirt(bool isShown) override
 		{
 			if (host || showShirt == isShown) return;
@@ -4027,7 +4058,7 @@ namespace
 			{
 				if (showShirt)
 				{
-					shirt->Create(platform, "animatrix.weapons.shirt", config.doll, bodyId, followerIds, followerEntityCount);
+					shirt->Create(platform, "animatrix.weapons.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
 				}
 				else
 				{
@@ -4094,8 +4125,8 @@ namespace
 		{
 			if (isFreeCamera)
 			{
-				// Looks about the free camera where it is. The drag turns the view the same way as it turns the orbit: to the right, the view turns left
-				freeYaw = Maths::WrapToFullTurn(Degrees{ freeYaw.degrees + FREE_LOOK_DEGREES_PER_PIXEL * dx });
+				// Looks about the free camera where it is. Dragged to the right, the view turns to the right (the yaw is anticlockwise from +x seen from above, so it decreases)
+				freeYaw = Maths::WrapToFullTurn(Degrees{ freeYaw.degrees - FREE_LOOK_DEGREES_PER_PIXEL * dx });
 				freePitch = Degrees{ clamp(freePitch.degrees - FREE_LOOK_DEGREES_PER_PIXEL * dy, -FREE_CAMERA_PITCH_LIMIT_DEGREES, FREE_CAMERA_PITCH_LIMIT_DEGREES) };
 				return;
 			}

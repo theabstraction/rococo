@@ -628,7 +628,7 @@ namespace Rococo::Animatrix
 		// The skin link debug draw of the shirt, 0 off, 1 all links, 2 seams and suspect links. Turns the shirt on if it is off
 		virtual void SetSkinLinkDebug(int32 mode) = 0;
 		// Live tailored shirt fit and sleeve colour on the runner. Changing geometry re-drapes the shirt (and turns it on); changing sleeve colour alone updates immediately
-		virtual void SetShirtSettings(const ShirtGuiSettings& settings) = 0;
+		virtual void SetShirtSettings(const ShirtGuiSettings& settings, bool showIfOff = true) = 0;
 		virtual void SetShirtSleeveColour(EShirtSleeveColour colour) = 0;
 
 		// The bone mesh as last built, in world space, for the self-tests: zero triangles when neither the bones nor a guide are drawn
@@ -782,6 +782,8 @@ namespace Rococo::Animatrix
 		virtual void SetSwingSpeed(float speed) = 0;
 		virtual void SetShowVolumes(bool isShown) = 0;
 		virtual void SetShowShirt(bool isShown) = 0;
+		// The tailored shirt's fit and sleeve colour, as on the runner. Changing the fit re-drafts and re-skins the shirt (and turns it on); changing the sleeve colour alone recolours it
+		virtual void SetShirtSettings(const ShirtGuiSettings& settings, bool showIfOff = true) = 0;
 		// The AI mode: she moves her feet like a boxer, bobs and weaves, and picks guards and swings herself, her arms and weapon driven by physics
 		virtual void SetAIMode(bool isOn) = 0;
 		// The attack dummy: its distance from the middle of the floor, metres, clamped to its settings, and whether it bobs and turns
@@ -882,6 +884,8 @@ namespace Rococo::Animatrix
 		virtual void SetShirtWindOn(bool isOn) = 0;
 		// The skin link debug draw of her shirt in her bind pose: 0 off, 1 all links, 2 seams and suspect links. Turns the shirt on if it was off
 		virtual void SetSkinLinkDebug(int32 mode) = 0;
+		// The tailored shirt's fit and sleeve colour, as on the runner. Changing the fit drafts and drapes the shirt afresh (and turns it on); changing the sleeve colour alone recolours it
+		virtual void SetShirtSettings(const ShirtGuiSettings& settings, bool showIfOff = true) = 0;
 
 		// The free camera: drag looks about where the camera is, WASD and the Up and Down arrows fly it, the wheel moves it along its view
 		virtual void DragView(int32 dx, int32 dy) = 0;
@@ -1056,7 +1060,12 @@ namespace Rococo::Animatrix
 		ShirtSleeveBlue,
 		ShirtSleeveGreen,
 		ShirtSleeveNavy,
-		ShirtSleeveGold
+		ShirtSleeveGold,
+		ShirtPresetTee,       // Shirt style presets: the default T-shirt,
+		ShirtPresetCrop,      // a cropped top with short sleeves,
+		ShirtPresetLongSleeve, // a long sleeved shirt,
+		ShirtPresetFitted,    // a fitted bodice with tapered sleeves,
+		ShirtPresetLoose      // and a loose bodice with wide sleeves
 	};
 
 	// The values the panel's sliders set
