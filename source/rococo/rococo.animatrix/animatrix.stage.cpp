@@ -199,6 +199,8 @@ namespace
 		bool showShirt = false;
 		AutoFree<ISkinnedShirt> shirt = CreateSkinnedShirt();
 		int32 skinLinkDebug = 0; // ESkinLinkDebug of the shirt's skin link debug draw
+		bool isShirtDiag = false;
+		bool isShirtDiagInScene = false;
 		ShirtGuiSettings shirtSettings;
 		bool isLinkDebugInScene = false;
 		bool areBonesDrawn = false;
@@ -1561,9 +1563,14 @@ namespace
 					{
 						sb.AddDynamicObject(shirt->LinkDebugEntityId());
 					}
+					if (shirt->DiagOverlayEntityId())
+					{
+						sb.AddDynamicObject(shirt->DiagOverlayEntityId());
+					}
 				}
 			}
 			isLinkDebugInScene = showShirt && shirt->IsCreated() && (bool)shirt->LinkDebugEntityId();
+			isShirtDiagInScene = showShirt && shirt->IsCreated() && (bool)shirt->DiagOverlayEntityId();
 
 			if (isBoneMeshInScene)
 			{
@@ -1770,8 +1777,9 @@ namespace
 		// The debug rods are made by the shirt's update, so the scene list is rebuilt once they exist
 		void SyncLinkDebugScene()
 		{
-			bool want = showShirt && shirt->IsCreated() && (bool)shirt->LinkDebugEntityId();
-			if (want != isLinkDebugInScene) RebuildSceneList();
+			bool wantLink = showShirt && shirt->IsCreated() && (bool)shirt->LinkDebugEntityId();
+			bool wantDiag = showShirt && shirt->IsCreated() && (bool)shirt->DiagOverlayEntityId();
+			if (wantLink != isLinkDebugInScene || wantDiag != isShirtDiagInScene) RebuildSceneList();
 		}
 
 		void SetSkinLinkDebug(int32 mode) override
@@ -1784,6 +1792,28 @@ namespace
 			}
 			if (hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
 			SyncLinkDebugScene();
+		}
+
+		void SetShirtDiagOverlay(bool isOn) override
+		{
+			isShirtDiag = isOn;
+			shirt->SetDiagOverlay(isShirtDiag);
+			if (isShirtDiag && !showShirt)
+			{
+				SetShowShirt(true);
+			}
+			if (hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
+			SyncLinkDebugScene();
+		}
+
+		bool DumpShirtSnapshot(OUT char* outPath, size_t outPathCapacity, OUT char* outError, size_t outErrorCapacity) const override
+		{
+			if (!hasDoll || !showShirt || !shirt->IsCreated())
+			{
+				if (outError && outErrorCapacity > 0) Strings::SafeFormat(outError, outErrorCapacity, "turn on Shirt before dumping");
+				return false;
+			}
+			return shirt->DumpSnapshot(config.doll.path.c_str(), outPath, outPathCapacity, outError, outErrorCapacity);
 		}
 
 		void SetShowShirt(bool isShown) override
@@ -1835,6 +1865,7 @@ namespace
 			{
 				shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
 				shirt->SetLinkDebugMode((ESkinLinkDebug)skinLinkDebug);
+				shirt->SetDiagOverlay(isShirtDiag);
 				if (shirt->IsCreated()) shirt->Update(platform, bodyId);
 				RebuildSceneList();
 			}
@@ -2071,6 +2102,7 @@ namespace
 			t.showBones = showBones;
 			t.showShirt = showShirt;
 			t.skinLinkDebug = skinLinkDebug;
+			t.isShirtDiag = isShirtDiag;
 			t.shirt = shirtSettings;
 			t.areBonesDrawn = areBonesDrawn;
 			t.boneSegments = areBonesDrawn ? boneSegments : 0;

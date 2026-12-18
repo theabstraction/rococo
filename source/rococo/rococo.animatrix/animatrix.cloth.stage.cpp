@@ -443,6 +443,13 @@ namespace
 		std::vector<Vec3> shirtParticlePositions;
 		Components::ROID linkDebugId;
 		bool isLinkDebugInScene = false;
+		bool isDiagOverlay = false;
+		Components::ROID diagOverlayId;
+		bool isDiagOverlayInScene = false;
+		std::vector<Tailor::ShirtSeamEdge> shirtSeamEdges;
+		std::vector<uint8> shirtPinnedFlags;
+		std::vector<int32> shirtTrianglePanels;
+		std::vector<Vec3> shirtPrevPositions;
 
 		// The free camera: where it is, and where it looks, as the yaw of its view anticlockwise from the world's x axis seen from above and the pitch of its view up from level.
 		// Nothing it does turns it towards a target. cameraTarget is only where the lights are aimed, the middle of the scene
@@ -521,6 +528,9 @@ namespace
 			Deprecate(shirtDrawing.solidId);
 			Deprecate(shirtDrawing.wireBodyId);
 			SkinLinks::DestroyMesh(platform, linkDebugId);
+			isLinkDebugInScene = false;
+			ShirtDiag::DestroyOverlayMesh(platform, diagOverlayId);
+			isDiagOverlayInScene = false;
 			DestroyDoll();
 			hasShirt = false;
 		}
@@ -920,6 +930,13 @@ namespace
 			Deprecate(shirtDrawing.solidId);
 			Deprecate(shirtDrawing.wireBodyId);
 			SkinLinks::DestroyMesh(platform, linkDebugId);
+			isLinkDebugInScene = false;
+			ShirtDiag::DestroyOverlayMesh(platform, diagOverlayId);
+			isDiagOverlayInScene = false;
+			shirtSeamEdges.clear();
+			shirtPinnedFlags.clear();
+			shirtTrianglePanels.clear();
+			shirtPrevPositions.clear();
 			if (!hasDoll || !hasMeasurements)
 			{
 				shirtText = hasDoll ? "her doll file has no Torso capsule to measure" : "no doll";
@@ -994,10 +1011,24 @@ namespace
 				});
 				shirt->UpdateNormals();
 				shirtSleeveTriangles.assign((size_t)max(shirt->TriangleCount(), 0), 0);
+				shirtTrianglePanels.assign((size_t)max(shirt->TriangleCount(), 0), 0);
 				for (int32 t = 0; t < shirt->TriangleCount() && (size_t)t < kept.size(); t++)
 				{
 					int32 panel = vertices[vt[kept[(size_t)t]].a].panel.value;
+					shirtTrianglePanels[(size_t)t] = panel;
 					shirtSleeveTriangles[(size_t)t] = (panel == (int32)EShirtPanel::LeftSleeve || panel == (int32)EShirtPanel::RightSleeve) ? 1 : 0;
+				}
+				int32 seamCount = Tailor::ExtractShirtSeamEdges(tess, nullptr, 0);
+				shirtSeamEdges.resize((size_t)max(seamCount, 0));
+				if (seamCount > 0) Tailor::ExtractShirtSeamEdges(tess, shirtSeamEdges.data(), seamCount);
+				int32 nP = shirt->ParticleCount();
+				auto* pArr = shirt->Particles();
+				shirtPinnedFlags.assign((size_t)max(nP, 0), 0);
+				shirtPrevPositions.resize((size_t)max(nP, 0));
+				for (int32 pi = 0; pi < nP; pi++)
+				{
+					shirtPinnedFlags[(size_t)pi] = pArr[pi].inverseMass <= 0.0f ? 1 : 0;
+					shirtPrevPositions[(size_t)pi] = pArr[pi].position;
 				}
 				shirtDrawing.Build(platform, *shirt, shirtMaterial, &shirtSleeveTriangles, MakeSleeveMaterial(shirtMaterial, shirtSettings.sleeveColour));
 				shirtDrawing.solidId = CreateBody(SHIRT_MESH);
@@ -1099,6 +1130,51 @@ namespace
 				}
 			}
 			if (linkDebugId && IsLinkDebugWanted()) sb.AddDynamicObject(linkDebugId);
+			if (diagOverlayId && IsDiagOverlayWanted()) sb.AddDynamicObject(diagOverlayId);
+		}
+
+		bool IsDiagOverlayWanted() const
+		{
+			return isDiagOverlay && isDollShown && hasDoll && isShirtOn && hasShirt;
+		}
+
+		void UpdateDiagOverlay()
+		{
+			if (!IsDiagOverlayWanted())
+			{
+				if (diagOverlayId)
+				{
+					ShirtDiag::DestroyOverlayMesh(platform, diagOverlayId);
+					if (isDiagOverlayInScene)
+					{
+						isDiagOverlayInScene = false;
+						RebuildSceneList();
+					}
+				}
+				return;
+			}
+
+			int32 n = shirt->ParticleCount();
+			auto* particles = shirt->Particles();
+			shirtParticlePositions.resize((size_t)n);
+			for (int32 i = 0; i < n; i++) shirtParticlePositions[(size_t)i] = particles[i].position;
+
+			ShirtDiag::BuildOverlayMesh(
+				platform, "animatrix.cloth.shirt.diag",
+				shirtParticlePositions.data(), n,
+				shirt->Triangles(), shirt->TriangleCount(),
+				shirtPinnedFlags.data(), shirtTrianglePanels.data(),
+				shirtSeamEdges.data(), (int32)shirtSeamEdges.size(),
+				bodyColliderVertices.data(), (int32)bodyColliderVertices.size(),
+				bodyColliderTriangles.data(), (int32)bodyColliderTriangles.size(),
+				diagOverlayId);
+
+			bool want = (bool)diagOverlayId;
+			if (want != isDiagOverlayInScene)
+			{
+				isDiagOverlayInScene = want;
+				RebuildSceneList();
+			}
 		}
 
 		Vec3 PlaceLight(Degrees azimuthFromCamera, Degrees elevationAboveHorizon, float radius) const
@@ -1301,6 +1377,10 @@ namespace
 			shirtMeshMs = 0;
 			if (isDollShown && isShirtOn && hasShirt)
 			{
+				int32 nPrev = shirt->ParticleCount();
+				auto* pPrev = shirt->Particles();
+				shirtPrevPositions.resize((size_t)max(nPrev, 0));
+				for (int32 pi = 0; pi < nPrev; pi++) shirtPrevPositions[(size_t)pi] = pPrev[pi].position;
 				Time::ticks shirtStart = Time::TickCount();
 				shirt->Advance(frameDt);
 				Time::ticks shirtSimulated = Time::TickCount();
@@ -1312,6 +1392,7 @@ namespace
 			}
 
 			UpdateLinkDebug();
+			UpdateDiagOverlay();
 
 			UpdateCamera();
 			UpdateLights();
@@ -1451,6 +1532,64 @@ namespace
 			RebuildSceneList();
 		}
 
+		void SetDiagOverlay(bool isOn) override
+		{
+			isDiagOverlay = isOn;
+			if (!isActive) return;
+			if (isDiagOverlay && !isShirtOn)
+			{
+				SetShirtOn(true);
+			}
+			UpdateDiagOverlay();
+		}
+
+		bool DumpShirtSnapshot(OUT char* outPath, size_t outPathCapacity, OUT char* outError, size_t outErrorCapacity) const override
+		{
+			if (!isDollShown || !hasDoll || !isShirtOn || !hasShirt)
+			{
+				if (outError && outErrorCapacity > 0) SafeFormat(outError, outErrorCapacity, "turn on Shirt before dumping");
+				return false;
+			}
+			int32 n = shirt->ParticleCount();
+			auto* particles = shirt->Particles();
+			std::vector<Vec3> pos((size_t)n);
+			for (int32 i = 0; i < n; i++) pos[(size_t)i] = particles[i].position;
+
+			std::vector<Tailor::TailorCapsule> caps((size_t)dollBody.BodyCapsuleCount());
+			for (int32 ci = 0; ci < dollBody.BodyCapsuleCount(); ci++) caps[(size_t)ci] = dollBody.GetBodyCapsule(ci);
+			Vec3 fwd{ 1, 0, 0 };
+			Vec3 upVec{ 0, 0, 1 };
+			dollBody.GetBodyFrame(fwd, upVec);
+
+			ShirtDiag::SnapshotParams sp;
+			sp.modeName = "cloth";
+			sp.dollName = doll.path.c_str();
+			sp.shirtSettings = shirtSettings;
+			sp.clothStiffness = bendStiffness;
+			sp.clothDamping = damping;
+			sp.isWindOn = isWindOn;
+			sp.isShirtWindOn = isShirtWindOn;
+			sp.skinLinkDebug = skinLinkDebug;
+			sp.bodyForward = fwd;
+			sp.bodyUp = upVec;
+			sp.capsules = caps.data();
+			sp.capsuleCount = (int32)caps.size();
+			sp.clothPositions = pos.data();
+			sp.prevClothPositions = (int32)shirtPrevPositions.size() == n ? shirtPrevPositions.data() : nullptr;
+			sp.particleCount = n;
+			sp.clothTriangles = shirt->Triangles();
+			sp.triangleCount = shirt->TriangleCount();
+			sp.pinnedFlags = (int32)shirtPinnedFlags.size() == n ? shirtPinnedFlags.data() : nullptr;
+			sp.trianglePanels = (int32)shirtTrianglePanels.size() == shirt->TriangleCount() ? shirtTrianglePanels.data() : nullptr;
+			sp.seamEdges = shirtSeamEdges.data();
+			sp.seamEdgeCount = (int32)shirtSeamEdges.size();
+			sp.bodyVertices = bodyColliderVertices.data();
+			sp.bodyVertexCount = (int32)bodyColliderVertices.size();
+			sp.bodyTriangles = bodyColliderTriangles.data();
+			sp.bodyTriangleCount = (int32)bodyColliderTriangles.size();
+			return ShirtDiag::WriteSnapshot(sp, outPath, outPathCapacity, outError, outErrorCapacity);
+		}
+
 		// Looks about where the camera is. Dragged to the right, the view turns to the right (the yaw is anticlockwise from +x seen from above, so it decreases)
 		void DragView(int32 dx, int32 dy) override
 		{
@@ -1523,6 +1662,7 @@ namespace
 			t.isDollShown = isDollShown;
 			t.isShirtOn = isShirtOn;
 			t.isWireframe = isWireframe;
+			t.isDiagOverlay = isDiagOverlay;
 			t.isShirtWindOn = isShirtWindOn;
 			t.hasShirt = hasShirt && isDollShown && isShirtOn;
 			t.doll = dollText.length() > 0 ? dollText.c_str() : (isDollShown ? "-" : "hidden");

@@ -560,6 +560,7 @@ namespace Rococo::Animatrix
 		bool showBones;         // The Show Bones setting
 		bool showShirt;         // The tailored skinned shirt on the runner
 		int32 skinLinkDebug;    // The skin link debug draw of the runner's shirt: 0 off, 1 all links, 2 seams and suspect links
+		bool isShirtDiag;       // The seam/pin/penetration diagnostic overlay on the runner's shirt
 		ShirtGuiSettings shirt; // Live tailored shirt fit and sleeve colour on the runner
 		bool areBonesDrawn;     // The bones are in the scene: Show Bones is on, her body is see through and she has a skeleton
 		int32 skeletonBones;    // Bones of the pose of her body
@@ -627,6 +628,10 @@ namespace Rococo::Animatrix
 		virtual void SetShowShirt(bool isShown) = 0;
 		// The skin link debug draw of the shirt, 0 off, 1 all links, 2 seams and suspect links. Turns the shirt on if it is off
 		virtual void SetSkinLinkDebug(int32 mode) = 0;
+		// Seam, pin and penetration/inverted-triangle debug overlay on the runner's shirt (off by default, zero cost when off)
+		virtual void SetShirtDiagOverlay(bool isOn) = 0;
+		// Dumps the posed body collider, skinned shirt mesh and SEXML diagnostic report (animatrix.cloth.dump.sexml). Returns true on success
+		virtual bool DumpShirtSnapshot(OUT char* outPath, size_t outPathCapacity, OUT char* outError, size_t outErrorCapacity) const = 0;
 		// Live tailored shirt fit and sleeve colour on the runner. Changing geometry re-drapes the shirt (and turns it on); changing sleeve colour alone updates immediately
 		virtual void SetShirtSettings(const ShirtGuiSettings& settings, bool showIfOff = true) = 0;
 		virtual void SetShirtSleeveColour(EShirtSleeveColour colour) = 0;
@@ -840,6 +845,7 @@ namespace Rococo::Animatrix
 		bool isDollShown = false;     // The doll of the config stands beside the gallows
 		bool isShirtOn = false;       // She wears the shirt tailored to her
 		bool isWireframe = false;     // The cloths are drawn as their edges only
+		bool isDiagOverlay = false;   // Seam, pin and penetration/inverted-triangle debug overlay on the shirt
 		bool isShirtWindOn = false;   // The shirt is blown by the wind too: off, it only drapes, and its wind costs nothing
 		bool hasShirt = false;        // The shirt is drafted, simulated and shown
 		cstr doll = "";               // The doll, or why there is none
@@ -880,6 +886,10 @@ namespace Rococo::Animatrix
 		virtual void SetShirtOn(bool isOn) = 0;
 		// The cloths, and only they, drawn as the edges of their triangles
 		virtual void SetWireframe(bool isOn) = 0;
+		// Seam, pin and penetration/inverted-triangle debug overlay on the shirt (off by default, zero cost when off)
+		virtual void SetDiagOverlay(bool isOn) = 0;
+		// Dumps the body collider, settled shirt mesh and SEXML diagnostic report (animatrix.cloth.dump.sexml). Returns true on success
+		virtual bool DumpShirtSnapshot(OUT char* outPath, size_t outPathCapacity, OUT char* outError, size_t outErrorCapacity) const = 0;
 		// The wind on the shirt, only while the wind is on: off by default, so the shirt drapes and costs nothing for the wind
 		virtual void SetShirtWindOn(bool isOn) = 0;
 		// The skin link debug draw of her shirt in her bind pose: 0 off, 1 all links, 2 seams and suspect links. Turns the shirt on if it was off
@@ -1065,7 +1075,9 @@ namespace Rococo::Animatrix
 		ShirtPresetCrop,      // a cropped top with short sleeves,
 		ShirtPresetLongSleeve, // a long sleeved shirt,
 		ShirtPresetFitted,    // a fitted bodice with tapered sleeves,
-		ShirtPresetLoose      // and a loose bodice with wide sleeves
+		ShirtPresetLoose,     // and a loose bodice with wide sleeves
+		ToggleShirtDiag,      // Seam, pin and penetration/inverted-triangle debug overlay on the shirt (key G)
+		DumpShirtSnapshot     // Writes animatrix.cloth.dump.sexml + body/shirt OBJs for offline diagnosis (key F9)
 	};
 
 	// The values the panel's sliders set

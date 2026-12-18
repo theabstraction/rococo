@@ -304,4 +304,107 @@ namespace Rococo::Tailor
 	};
 
 	[[nodiscard]] ROCOCO_TAILOR_API IClothPhysicsSupervisor* CreateClothPhysics();
+
+	// ---- Garment diagnostics: seam/panel metadata and collider-surface evaluation (shared by Animatrix and headless tools) ----
+
+	enum class EShirtSeamKind : int32
+	{
+		Neckline = 0,
+		Shoulder = 1,
+		Armhole = 2,
+		Side = 3,
+		Underarm = 4,
+		Hem = 5,
+		Cuff = 6
+	};
+
+	// One edge along a named shirt seam or open boundary, in particle indices of the tesselator/cloth
+	struct ShirtSeamEdge
+	{
+		int32 a = 0;
+		int32 b = 0;
+		EShirtSeamKind kind = EShirtSeamKind::Neckline;
+		int32 panel = 0; // EShirtPanel index
+	};
+
+	// Extracts the named shirt seam and boundary edges (neckline, shoulder, armhole, side, underarm, hem, cuff) from a tesselator
+	// built by ITailor::DraftShirt, deduplicating welded seam edges. Returns the total edge count; writes up to capacity if outEdges is non-null
+	ROCOCO_TAILOR_API int32 ExtractShirtSeamEdges(
+		const Graphics::IClothTesselator& tesselator,
+		OUT ShirtSeamEdge* outEdges,
+		int32 capacity);
+
+	// Writes the EShirtPanel index (0 Front, 1 Back, 2 LeftSleeve, 3 RightSleeve) for each triangle of tesselator.
+	// Returns total triangle count; writes up to capacity if outTrianglePanels is non-null
+	ROCOCO_TAILOR_API int32 ExtractShirtTrianglePanels(
+		const Graphics::IClothTesselator& tesselator,
+		OUT int32* outTrianglePanels,
+		int32 capacity);
+
+	// Returns a short ASCII name for a seam kind ("neckline", "shoulder", "armhole", "side", "underarm", "hem", "cuff")
+	[[nodiscard]] ROCOCO_TAILOR_API cstr ShirtSeamKindName(EShirtSeamKind kind);
+
+	// Returns a short ASCII name for a shirt panel ("front", "back", "left_sleeve", "right_sleeve")
+	[[nodiscard]] ROCOCO_TAILOR_API cstr ShirtPanelName(EShirtPanel panel);
+
+	// Per-particle surface diagnostic against a collider mesh
+	struct GarmentParticleDiag
+	{
+		float signedDistance = 0;    // Metres: negative means under the collider surface
+		float penetrationDepth = 0;  // Metres inside the collider (> 0 only when isInside != 0)
+		int32 nearestBodyTriangle = -1;
+		uint8 isInside = 0;          // 1 if signedDistance < -1.5 mm (and not over an open body rim)
+		uint8 isPinned = 0;          // 1 if particle is pinned
+		uint8 pad[2] = { 0, 0 };
+	};
+
+	// Per-triangle diagnostic against a collider mesh
+	struct GarmentTriangleDiag
+	{
+		float area = 0;              // Triangle area, m^2
+		float normalDotBody = 0;     // Dot(clothNormal, nearestBodyOutwardNormal): negative means flipped inward
+		uint8 isInverted = 0;        // 1 if triangle faces strongly inward relative to the body surface
+		uint8 isPenetrating = 0;     // 1 if any vertex or the centroid is inside the collider
+		uint8 isDegenerate = 0;      // 1 if near-zero area
+		uint8 pad = 0;
+	};
+
+	// Summary metrics of one garment evaluation
+	struct GarmentDiagSummary
+	{
+		int32 particleCount = 0;
+		int32 triangleCount = 0;
+		int32 pinnedCount = 0;
+		int32 insideParticleCount = 0;
+		int32 penetratingTriangleCount = 0;
+		int32 invertedTriangleCount = 0;
+		int32 degenerateTriangleCount = 0;
+		float maxPenetrationDepth = 0;      // Metres
+		int32 worstPenetrationParticle = -1;
+		Vec3 worstPenetrationPos{ 0, 0, 0 };
+		float hemZ = 0;                     // Lowest Z of bodice (or all particles if panels omitted)
+		float topZ = 0;                     // Highest Z of garment
+		float lateFrameMaxMotion = 0;       // Max free-particle displacement from prevPositions, metres (0 if prevPositions is null)
+		float waistReversalMetres = 0;      // Z span of inward-folded bodice triangles in the waist band
+		bool isWaistMonotonic = true;       // False if waistReversalMetres > 1.5 cm
+	};
+
+	// Evaluates garment particle and triangle diagnostics against a collider mesh in the same world/model space.
+	// pinnedFlags (optional, particleCount), trianglePanels (optional, triangleCount), prevPositions (optional, particleCount),
+	// outParticleDiags (optional, particleCount) and outTriangleDiags (optional, triangleCount) may each be null
+	ROCOCO_TAILOR_API void EvaluateGarmentDiagnostics(
+		const Vec3* clothPositions,
+		int32 particleCount,
+		const Maths::Physics::ParticleTriangle* clothTriangles,
+		int32 triangleCount,
+		const Vec3* bodyVertices,
+		int32 bodyVertexCount,
+		const Maths::Triangulation::IndexTriangle* bodyTriangles,
+		int32 bodyTriangleCount,
+		const uint8* pinnedFlags,
+		const int32* trianglePanels,
+		const Vec3* prevPositions,
+		OUT GarmentDiagSummary& summary,
+		OUT GarmentParticleDiag* outParticleDiags,
+		OUT GarmentTriangleDiag* outTriangleDiags);
 }

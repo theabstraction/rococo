@@ -470,6 +470,16 @@ namespace Rococo::Animatrix
 		std::vector<Vec3> skinnedBodyPositions;
 		ESkinLinkDebug linkDebugMode = ESkinLinkDebug::Off;
 		Components::ROID debugEntityId;
+		bool isDiagOverlay = false;
+		Components::ROID diagOverlayEntityId;
+		std::vector<Maths::Physics::ParticleTriangle> clothTriangles;
+		std::vector<uint8> pinnedFlags;
+		std::vector<int32> trianglePanels;
+		std::vector<Tailor::ShirtSeamEdge> seamEdges;
+		std::vector<Tailor::TailorCapsule> tailorCapsules;
+		Vec3 bodyForward{ 1, 0, 0 };
+		Vec3 bodyUp{ 0, 0, 1 };
+		ShirtGuiSettings lastShirtSettings;
 		HString shirtMeshName;
 
 		// Skins the body vertices the links use from the doll's live pose, into skinnedBodyPositions
@@ -510,6 +520,21 @@ namespace Rococo::Animatrix
 			SkinLinks::BuildMesh(platform, name.c_str(), linkDebugMode, debugLinks.data(), (int32)debugLinks.size(), skinnedPositions.data(), (int32)skinnedPositions.size(), skinnedBodyPositions.data(), (int32)skinnedBodyPositions.size(), bodyTriangles.data(), (int32)bodyTriangles.size(), debugEntityId);
 		}
 
+		void BuildDiagOverlayMesh(Platform& platform)
+		{
+			HString name;
+			Strings::Format(name, "%s.diag", shirtMeshName.c_str());
+			ShirtDiag::BuildOverlayMesh(
+				platform, name.c_str(),
+				skinnedPositions.data(), (int32)skinnedPositions.size(),
+				clothTriangles.data(), (int32)clothTriangles.size(),
+				pinnedFlags.data(), trianglePanels.data(),
+				seamEdges.data(), (int32)seamEdges.size(),
+				skinnedBodyPositions.data(), (int32)skinnedBodyPositions.size(),
+				bodyTriangles.data(), (int32)bodyTriangles.size(),
+				diagOverlayEntityId);
+		}
+
 	public:
 		void Free() override
 		{
@@ -546,6 +571,12 @@ namespace Rococo::Animatrix
 			bodyTriangles.clear();
 			skinnedBodyPositions.clear();
 			DestroyLinkDebug(platform);
+			ShirtDiag::DestroyOverlayMesh(platform, diagOverlayEntityId);
+			clothTriangles.clear();
+			pinnedFlags.clear();
+			trianglePanels.clear();
+			seamEdges.clear();
+			tailorCapsules.clear();
 			shirtMeshName = HString();
 		}
 
@@ -554,6 +585,7 @@ namespace Rococo::Animatrix
 			Destroy(platform);
 			if (!bodyId) return false;
 			shirtMeshName = HString(meshName);
+			lastShirtSettings = shirtSettings;
 			sleeveColour = shirtSettings.sleeveColour;
 
 			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
@@ -723,6 +755,28 @@ namespace Rococo::Animatrix
 				bodyBindPositions = colliderVerts;
 				bodyBindWeights = colliderWeights;
 				bodyTriangles = colliderTris;
+				skinnedBodyPositions = colliderVerts;
+
+				// Store diagnostic metadata (seam edges, pin flags, panel per physics triangle, capsules)
+				bindBody.GetBodyFrame(bodyForward, bodyUp);
+				tailorCapsules.resize((size_t)bindBody.BodyCapsuleCount());
+				for (int32 ci = 0; ci < bindBody.BodyCapsuleCount(); ci++) tailorCapsules[(size_t)ci] = bindBody.GetBodyCapsule(ci);
+				clothTriangles.assign(physTris, physTris + nTris);
+				pinnedFlags.assign((size_t)nParticles, 0);
+				for (int32 pi = 0; pi < nParticles; pi++) pinnedFlags[(size_t)pi] = particles[pi].inverseMass <= 0.0f ? 1 : 0;
+				int32 seamCount = Tailor::ExtractShirtSeamEdges(tess, nullptr, 0);
+				seamEdges.resize((size_t)max(seamCount, 0));
+				if (seamCount > 0) Tailor::ExtractShirtSeamEdges(tess, seamEdges.data(), seamCount);
+				std::vector<int32> tessTriPanels((size_t)max(tess.TriangleCount(), 0), 0);
+				Tailor::ExtractShirtTrianglePanels(tess, tessTriPanels.data(), (int32)tessTriPanels.size());
+				trianglePanels.clear();
+				trianglePanels.reserve((size_t)nTris);
+				auto* tessPt = tess.ParticleTriangles();
+				for (int32 ti = 0; ti < tess.TriangleCount(); ti++)
+				{
+					if (tessPt[ti].a == tessPt[ti].b || tessPt[ti].b == tessPt[ti].c || tessPt[ti].c == tessPt[ti].a) continue;
+					trianglePanels.push_back(tessTriPanels[(size_t)ti]);
+				}
 
 				// Compact used bone indices into a small palette for fast per-frame LBS
 				std::unordered_map<int32, int32> boneToPalette;
@@ -858,9 +912,11 @@ namespace Rococo::Animatrix
 
 			if (shirtBody) shirtBody->SetTransparency(linkDebugMode != ESkinLinkDebug::Off ? SkinLinks::SHIRT_LINK_TRANSPARENCY : 0.0f);
 
+			bool skinnedBody = false;
 			if (linkDebugMode != ESkinLinkDebug::Off && !debugLinks.empty())
 			{
 				SkinBodyVertices(*pose);
+				skinnedBody = true;
 				BuildLinkDebugMesh(platform);
 				auto debugBody = Components::API::ForIBodyComponent::Get(debugEntityId);
 				if (debugBody)
@@ -868,6 +924,21 @@ namespace Rococo::Animatrix
 					debugBody->SetModelMatrix(dollBody ? dollBody->Model() : Matrix4x4::Identity());
 					debugBody->SetScale(dollBody ? dollBody->Scale() : Vec3{ 1, 1, 1 });
 				}
+			}
+			if (isDiagOverlay)
+			{
+				if (!skinnedBody) SkinBodyVertices(*pose);
+				BuildDiagOverlayMesh(platform);
+				auto diagBody = Components::API::ForIBodyComponent::Get(diagOverlayEntityId);
+				if (diagBody)
+				{
+					diagBody->SetModelMatrix(dollBody ? dollBody->Model() : Matrix4x4::Identity());
+					diagBody->SetScale(dollBody ? dollBody->Scale() : Vec3{ 1, 1, 1 });
+				}
+			}
+			else if (diagOverlayEntityId)
+			{
+				ShirtDiag::DestroyOverlayMesh(platform, diagOverlayEntityId);
 			}
 		}
 
@@ -903,6 +974,52 @@ namespace Rococo::Animatrix
 		Components::ROID LinkDebugEntityId() const override
 		{
 			return linkDebugMode != ESkinLinkDebug::Off && IsCreated() ? debugEntityId : Components::ROID();
+		}
+
+		void SetDiagOverlay(bool isOn) override
+		{
+			isDiagOverlay = isOn;
+		}
+
+		bool IsDiagOverlay() const override { return isDiagOverlay; }
+
+		Components::ROID DiagOverlayEntityId() const override
+		{
+			return isDiagOverlay && IsCreated() ? diagOverlayEntityId : Components::ROID();
+		}
+
+		bool DumpSnapshot(cstr dollName, OUT char* outPath, size_t outPathCapacity, OUT char* outError, size_t outErrorCapacity) const override
+		{
+			if (!IsCreated() || skinnedPositions.empty() || clothTriangles.empty())
+			{
+				if (outError && outErrorCapacity > 0) Strings::SafeFormat(outError, outErrorCapacity, "runner shirt is not active");
+				return false;
+			}
+			ShirtDiag::SnapshotParams sp;
+			sp.modeName = "skinned";
+			sp.dollName = dollName ? dollName : "";
+			sp.shirtSettings = lastShirtSettings;
+			sp.clothStiffness = 0.35f;
+			sp.clothDamping = 0.45f;
+			sp.skinLinkDebug = (int32)linkDebugMode;
+			sp.bodyForward = bodyForward;
+			sp.bodyUp = bodyUp;
+			sp.capsules = tailorCapsules.data();
+			sp.capsuleCount = (int32)tailorCapsules.size();
+			sp.clothPositions = skinnedPositions.data();
+			sp.particleCount = (int32)skinnedPositions.size();
+			sp.clothTriangles = clothTriangles.data();
+			sp.triangleCount = (int32)clothTriangles.size();
+			sp.pinnedFlags = pinnedFlags.data();
+			sp.trianglePanels = trianglePanels.size() == clothTriangles.size() ? trianglePanels.data() : nullptr;
+			sp.seamEdges = seamEdges.data();
+			sp.seamEdgeCount = (int32)seamEdges.size();
+			const auto& bodyPos = skinnedBodyPositions.size() == bodyBindPositions.size() ? skinnedBodyPositions : bodyBindPositions;
+			sp.bodyVertices = bodyPos.data();
+			sp.bodyVertexCount = (int32)bodyPos.size();
+			sp.bodyTriangles = bodyTriangles.data();
+			sp.bodyTriangleCount = (int32)bodyTriangles.size();
+			return ShirtDiag::WriteSnapshot(sp, outPath, outPathCapacity, outError, outErrorCapacity);
 		}
 	};
 

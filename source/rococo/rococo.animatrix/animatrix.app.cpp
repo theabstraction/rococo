@@ -65,7 +65,9 @@ namespace
 		KEY_S = 0x53,
 		KEY_W = 0x57,
 		KEY_Q = 0x51,
+		KEY_G = 0x47,
 		KEY_F5 = 0x74,
+		KEY_F9 = 0x78,
 		KEY_1 = 0x31,
 		KEY_2 = 0x32,
 		KEY_3 = 0x33,
@@ -1090,6 +1092,35 @@ namespace
 					clothStage->SetWireframe(!ct.isWireframe);
 				}
 				break;
+			case EAnimatrixAction::ToggleShirtDiag:
+				if (mode == EAnimatrixMode::Cloth)
+				{
+					ClothTelemetry ct{};
+					clothStage->GetTelemetry(ct);
+					bool next = !ct.isDiagOverlay;
+					clothStage->SetDiagOverlay(next);
+					SetStatus(next ? "Shirt diag overlay ON (cyan neck, yellow shoulder, magenta armhole, green side, white pins, red bad tris)" : "Shirt diag overlay OFF");
+				}
+				else
+				{
+					StageTelemetry st{};
+					stage->GetTelemetry(st);
+					bool next = !st.isShirtDiag;
+					stage->SetShirtDiagOverlay(next);
+					SetStatus(next ? "Shirt diag overlay ON (cyan neck, yellow shoulder, magenta armhole, green side, white pins, red bad tris)" : "Shirt diag overlay OFF");
+				}
+				break;
+			case EAnimatrixAction::DumpShirtSnapshot:
+				{
+					char outPath[768] = { 0 };
+					char outErr[256] = { 0 };
+					bool ok = (mode == EAnimatrixMode::Cloth)
+						? clothStage->DumpShirtSnapshot(outPath, sizeof outPath, outErr, sizeof outErr)
+						: stage->DumpShirtSnapshot(outPath, sizeof outPath, outErr, sizeof outErr);
+					if (ok) SetStatus("Dumped %s", outPath);
+					else SetStatus("Dump shirt failed: %s", outErr[0] ? outErr : "unknown error");
+				}
+				break;
 			case EAnimatrixAction::ToggleClothShirtWind:
 				{
 					ClothTelemetry ct{};
@@ -1872,6 +1903,8 @@ namespace
 				{
 				case KEY_SPACE: action = EAnimatrixAction::ClothReset; break;
 				case KEY_L: action = EAnimatrixAction::CycleStageSkinLinks; break;
+				case KEY_G: action = EAnimatrixAction::ToggleShirtDiag; break;
+				case KEY_F9: action = EAnimatrixAction::DumpShirtSnapshot; break;
 				case KEY_R: action = EAnimatrixAction::ClothViewReset; break;
 				case KEY_F5: action = EAnimatrixAction::ReloadConfig; break;
 				case KEY_TAB: action = EAnimatrixAction::TogglePanel; break;
@@ -1907,13 +1940,15 @@ namespace
 			case KEY_TAB: action = EAnimatrixAction::TogglePanel; break;
 			case KEY_B: action = EAnimatrixAction::ToggleBones; break;
 			case KEY_L: action = EAnimatrixAction::CycleStageSkinLinks; break;
+			case KEY_G: action = EAnimatrixAction::ToggleShirtDiag; break;
+			case KEY_F9: action = EAnimatrixAction::DumpShirtSnapshot; break;
 			default: break;
 			}
 
 			if (action != EAnimatrixAction::None)
 			{
 				// The shortcuts act as the key goes down, and repeat while it is held, except those that toggle
-				bool isToggle = action == EAnimatrixAction::PauseResume || action == EAnimatrixAction::TogglePanel || action == EAnimatrixAction::ReloadConfig || action == EAnimatrixAction::ToggleBones || action == EAnimatrixAction::CycleStageSkinLinks;
+				bool isToggle = action == EAnimatrixAction::PauseResume || action == EAnimatrixAction::TogglePanel || action == EAnimatrixAction::ReloadConfig || action == EAnimatrixAction::ToggleBones || action == EAnimatrixAction::CycleStageSkinLinks || action == EAnimatrixAction::ToggleShirtDiag || action == EAnimatrixAction::DumpShirtSnapshot;
 				if (!key.IsUp() && !(isToggle && (key.Flags & 0x4000) != 0))
 				{
 					Execute(action);

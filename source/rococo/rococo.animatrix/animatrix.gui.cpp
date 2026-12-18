@@ -205,6 +205,7 @@ namespace
 		case EAnimatrixAction::ToggleBones: return t.showBones;
 		case EAnimatrixAction::ToggleStageShirt: return t.showShirt;
 		case EAnimatrixAction::CycleStageSkinLinks: return t.skinLinkDebug != 0;
+		case EAnimatrixAction::ToggleShirtDiag: return t.isShirtDiag;
 		case EAnimatrixAction::ShirtSleeveMatch: return t.shirt.sleeveColour == EShirtSleeveColour::MatchBodice;
 		case EAnimatrixAction::ShirtSleeveWhite: return t.shirt.sleeveColour == EShirtSleeveColour::White;
 		case EAnimatrixAction::ShirtSleeveBlack: return t.shirt.sleeveColour == EShirtSleeveColour::Black;
@@ -240,6 +241,7 @@ namespace
 		case EAnimatrixAction::ToggleBones:
 		case EAnimatrixAction::ToggleStageShirt:
 		case EAnimatrixAction::CycleStageSkinLinks:
+		case EAnimatrixAction::ToggleShirtDiag:
 		case EAnimatrixAction::TabStage:
 		case EAnimatrixAction::TabWalk:
 		case EAnimatrixAction::TabRun:
@@ -794,6 +796,7 @@ namespace
 			BeginPage(EPanelTab::Shirt);
 			AddHeader("Shirt: live tailored fit");
 			AddButtonRow("Shirt", ERowKind::Toggle, { ButtonSpec{ "Shirt", EAnimatrixAction::ToggleStageShirt }, ButtonSpec{ "Skin links L", EAnimatrixAction::CycleStageSkinLinks }, ButtonSpec{ "Reset", EAnimatrixAction::ResetStageShirt } });
+			AddButtonRow("Diag", ERowKind::Toggle, { ButtonSpec{ "Diag G", EAnimatrixAction::ToggleShirtDiag }, ButtonSpec{ "Dump shirt F9", EAnimatrixAction::DumpShirtSnapshot } });
 			AddButtonRow("Presets", ERowKind::Choice, { ButtonSpec{ "Tee", EAnimatrixAction::ShirtPresetTee }, ButtonSpec{ "Crop", EAnimatrixAction::ShirtPresetCrop }, ButtonSpec{ "Long slv", EAnimatrixAction::ShirtPresetLongSleeve }, ButtonSpec{ "Fitted", EAnimatrixAction::ShirtPresetFitted }, ButtonSpec{ "Loose", EAnimatrixAction::ShirtPresetLoose } });
 
 			AddHeader("Sleeve colour");
@@ -1018,8 +1021,8 @@ namespace
 			AddButtonRow("Cloth", ERowKind::Choice, { ButtonSpec{ "Reset cloth", EAnimatrixAction::ClothReset }, ButtonSpec{ "Reset view", EAnimatrixAction::ClothViewReset } });
 
 			AddHeader("Tailoring");
-			AddButtonRow("Show", ERowKind::Toggle, { ButtonSpec{ "Doll", EAnimatrixAction::ToggleClothDoll }, ButtonSpec{ "Shirt", EAnimatrixAction::ToggleClothShirt }, ButtonSpec{ "Wireframe", EAnimatrixAction::ToggleClothWireframe } });
-			AddButtonRow("Wind", ERowKind::Toggle, { ButtonSpec{ "Shirt wind", EAnimatrixAction::ToggleClothShirtWind } });
+			AddButtonRow("Show", ERowKind::Toggle, { ButtonSpec{ "Doll", EAnimatrixAction::ToggleClothDoll }, ButtonSpec{ "Shirt", EAnimatrixAction::ToggleClothShirt }, ButtonSpec{ "Wireframe", EAnimatrixAction::ToggleClothWireframe }, ButtonSpec{ "Diag G", EAnimatrixAction::ToggleShirtDiag } });
+			AddButtonRow("Wind", ERowKind::Toggle, { ButtonSpec{ "Shirt wind", EAnimatrixAction::ToggleClothShirtWind }, ButtonSpec{ "Dump shirt F9", EAnimatrixAction::DumpShirtSnapshot } });
 			AddButtonRow("Links", ERowKind::Toggle, { ButtonSpec{ "Skin links L", EAnimatrixAction::CycleStageSkinLinks }, ButtonSpec{ "Reset fit", EAnimatrixAction::ResetStageShirt } });
 			AddButtonRow("Presets", ERowKind::Choice, { ButtonSpec{ "Tee", EAnimatrixAction::ShirtPresetTee }, ButtonSpec{ "Crop", EAnimatrixAction::ShirtPresetCrop }, ButtonSpec{ "Long slv", EAnimatrixAction::ShirtPresetLongSleeve }, ButtonSpec{ "Fitted", EAnimatrixAction::ShirtPresetFitted }, ButtonSpec{ "Loose", EAnimatrixAction::ShirtPresetLoose } });
 			AddButtonRow("Sleeves", ERowKind::Choice, { ButtonSpec{ "Match", EAnimatrixAction::ShirtSleeveMatch }, ButtonSpec{ "White", EAnimatrixAction::ShirtSleeveWhite }, ButtonSpec{ "Black", EAnimatrixAction::ShirtSleeveBlack }, ButtonSpec{ "Red", EAnimatrixAction::ShirtSleeveRed } });
@@ -1545,6 +1548,10 @@ namespace
 				else if (buttonActions[i] == EAnimatrixAction::ToggleClothWireframe)
 				{
 					buttons[i]->SetPressedNoCallback(clothShown.isWireframe);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ToggleShirtDiag && mode == EAnimatrixMode::Cloth)
+				{
+					buttons[i]->SetPressedNoCallback(clothShown.isDiagOverlay);
 				}
 				else if (buttonActions[i] == EAnimatrixAction::ToggleWeaponVolumes)
 				{

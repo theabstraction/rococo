@@ -37,6 +37,12 @@ namespace Rococo::Animatrix
 		virtual void SetLinkDebugMode(ESkinLinkDebug mode) = 0;
 		[[nodiscard]] virtual ESkinLinkDebug LinkDebugMode() const = 0;
 		[[nodiscard]] virtual Components::ROID LinkDebugEntityId() const = 0;
+		// Seam, pin and penetration/inverted-triangle debug overlay (off by default, zero cost when off)
+		virtual void SetDiagOverlay(bool isOn) = 0;
+		[[nodiscard]] virtual bool IsDiagOverlay() const = 0;
+		[[nodiscard]] virtual Components::ROID DiagOverlayEntityId() const = 0;
+		// Dumps the current posed body collider, skinned shirt mesh and animatrix.cloth.dump.sexml
+		virtual bool DumpSnapshot(cstr dollName, OUT char* outPath, size_t outPathCapacity, OUT char* outError, size_t outErrorCapacity) const = 0;
 		virtual void Free() = 0;
 	};
 
@@ -65,5 +71,69 @@ namespace Rococo::Animatrix
 
 		// Deprecates the entity of the links, if it is active
 		void DestroyMesh(Platform& platform, Components::ROID& debugEntityId);
+	}
+
+	// ---- animatrix.shirt.diag.cpp: SEXML/OBJ snapshot dump and 3D seam/pin/penetration overlay, shared by Cloth and Skinned modes ----
+
+	namespace ShirtDiag
+	{
+		struct SnapshotParams
+		{
+			cstr modeName = "cloth";
+			cstr dollName = "";
+			ShirtGuiSettings shirtSettings;
+			float clothStiffness = 0;
+			float clothDamping = 0;
+			bool isWindOn = false;
+			bool isShirtWindOn = false;
+			int32 skinLinkDebug = 0;
+			Vec3 bodyForward{ 1, 0, 0 };
+			Vec3 bodyUp{ 0, 0, 1 };
+			const Tailor::TailorCapsule* capsules = nullptr;
+			int32 capsuleCount = 0;
+			const Vec3* clothPositions = nullptr;
+			const Vec3* prevClothPositions = nullptr;
+			int32 particleCount = 0;
+			const Maths::Physics::ParticleTriangle* clothTriangles = nullptr;
+			int32 triangleCount = 0;
+			const uint8* pinnedFlags = nullptr;
+			const int32* trianglePanels = nullptr;
+			const Tailor::ShirtSeamEdge* seamEdges = nullptr;
+			int32 seamEdgeCount = 0;
+			const Vec3* bodyVertices = nullptr;
+			int32 bodyVertexCount = 0;
+			const Maths::Triangulation::IndexTriangle* bodyTriangles = nullptr;
+			int32 bodyTriangleCount = 0;
+		};
+
+		// Writes animatrix_shirt_dump/animatrix.cloth.dump.sexml + companion body/shirt OBJs.
+		// On success writes the full path to animatrix.cloth.dump.sexml into outPath and returns true.
+		bool WriteSnapshot(
+			const SnapshotParams& params,
+			OUT char* outPath,
+			size_t outPathCapacity,
+			OUT char* outError,
+			size_t outErrorCapacity);
+
+		// Builds (or rebuilds) the 3D diagnostic overlay mesh (colour-coded seams, pinned vertex crosses, red penetrating/inverted triangles).
+		void BuildOverlayMesh(
+			Platform& platform,
+			cstr meshName,
+			const Vec3* clothPositions,
+			int32 particleCount,
+			const Maths::Physics::ParticleTriangle* clothTriangles,
+			int32 triangleCount,
+			const uint8* pinnedFlags,
+			const int32* trianglePanels,
+			const Tailor::ShirtSeamEdge* seamEdges,
+			int32 seamEdgeCount,
+			const Vec3* bodyVertices,
+			int32 bodyVertexCount,
+			const Maths::Triangulation::IndexTriangle* bodyTriangles,
+			int32 bodyTriangleCount,
+			Components::ROID& overlayEntityId);
+
+		// Deprecates the overlay entity if active
+		void DestroyOverlayMesh(Platform& platform, Components::ROID& overlayEntityId);
 	}
 }

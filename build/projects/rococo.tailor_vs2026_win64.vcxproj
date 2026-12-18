@@ -241,6 +241,7 @@
   <ItemGroup>
     <ClCompile Include="..\..\source\rococo\rococo.tailor\rococo.tailor.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.tailor\rococo.tailor.physics.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.tailor\rococo.tailor.diag.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
