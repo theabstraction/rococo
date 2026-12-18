@@ -986,6 +986,13 @@ namespace
 				}
 				break;
 			case EAnimatrixAction::CycleStageSkinLinks:
+				if (mode == EAnimatrixMode::Cloth)
+				{
+					ClothTelemetry ct;
+					clothStage->GetTelemetry(ct);
+					clothStage->SetSkinLinkDebug((ct.skinLinkDebug + 1) % 3);
+				}
+				else
 				{
 					StageTelemetry t;
 					stage->GetTelemetry(t);
@@ -1775,6 +1782,7 @@ namespace
 				switch (key.VKey)
 				{
 				case KEY_SPACE: action = EAnimatrixAction::ClothReset; break;
+				case KEY_L: action = EAnimatrixAction::CycleStageSkinLinks; break;
 				case KEY_R: action = EAnimatrixAction::ClothViewReset; break;
 				case KEY_F5: action = EAnimatrixAction::ReloadConfig; break;
 				case KEY_TAB: action = EAnimatrixAction::TogglePanel; break;

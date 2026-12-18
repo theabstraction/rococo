@@ -5,6 +5,7 @@
 
 #include "animatrix.h"
 #include <components/rococo.ecs.roid.h>
+#include <rococo.tailor.h>
 
 namespace Rococo::Animatrix
 {
@@ -38,4 +39,29 @@ namespace Rococo::Animatrix
 	};
 
 	[[nodiscard]] ISkinnedShirt* CreateSkinnedShirt();
+
+	// The skin link debug draw of animatrix.skinned.shirt.cpp, shared with the shirt of the Cloth mode
+	namespace SkinLinks
+	{
+		constexpr float SHIRT_LINK_TRANSPARENCY = 0.6f; // The shirt is dithered away this much while the links show
+
+		// Builds (or rebuilds) the mesh of rods and balls of the links, named meshName, into debugEntityId, which is made if it is not active.
+		// clothPositions (clothCount) are the cloth particles as drawn now, bodyPositions (bodyCount) the body vertices as posed now, both in the same space
+		void BuildMesh(
+			Platform& platform,
+			cstr meshName,
+			ESkinLinkDebug linkDebugMode,
+			const Tailor::SkinTransferDebugLink* debugLinks,
+			int32 linkCount,
+			const Vec3* clothPositions,
+			int32 clothCount,
+			const Vec3* bodyPositions,
+			int32 bodyCount,
+			const Maths::Triangulation::IndexTriangle* bodyTriangles,
+			int32 bodyTriangleCount,
+			Components::ROID& debugEntityId);
+
+		// Deprecates the entity of the links, if it is active
+		void DestroyMesh(Platform& platform, Components::ROID& debugEntityId);
+	}
 }

@@ -459,12 +459,18 @@ namespace
 			float neckHalfWidth = min(m.neckRadius + style.neckEase, 0.8f * w.quarter);
 			w.neckHalfWidth = neckHalfWidth;
 
-			// The sides: full at the chest from the underarm up, drawn in to the waist, and let out a little over the hips at the hem
-			float qChest = w.quarter;
+			// The sides: full at the chest up to the underarm, drawn in to the waist, and let out a little over the hips at the hem
+
+			// Under the arms the bodice is only as wide as the torso itself, not the ellipse, which is widened to the arm sockets and stands off by the ease: cut to the ellipse,
+			// the side seam and the underarm flare out from the ribcage below the armhole and bridge the hollow under the arm. So the side seam ends at the underarm at the arc of
+			// the torso's half depth (its capsule radius), and the armhole starts there. Never wider than the ellipse, and not so narrow that the shoulder end of the armhole is outside it
+			float underarmLateral = clamp(m.halfDepth, 0.5f * w.a, w.a);
+			float qUnderarm = min(w.quarter, w.ArcOfLateral(underarmLateral));
 			float qWaist = w.ArcOfLateral(clamp(style.waistFraction, 0.5f, 1.0f) * w.a);
 			float qHip = w.ArcOfLateral(clamp(style.hipFraction, 0.5f, 1.0f) * w.a);
 			float waistHeight = m.waistHeight + 0.30f * (m.neckBaseHeight - m.waistHeight);
 			float waistY = clamp(waistHeight - w.hemHeight, 0.0f, underarmY);
+			qUnderarm = max(qUnderarm, qWaist); // The sides never draw in again above the waist
 
 			Vec2 side[SIDE_POINTS];
 			for (int32 i = 0; i < SIDE_POINTS; i++)
@@ -476,7 +482,7 @@ namespace
 					float f = underarmY > waistY ? (y - waistY) / (underarmY - waistY) : 1.0f;
 					f = clamp(f, 0.0f, 1.0f);
 					f = f * f * (3.0f - 2.0f * f);
-					x = qWaist + (qChest - qWaist) * f;
+					x = qWaist + (qUnderarm - qWaist) * f;
 				}
 				else
 				{
@@ -494,7 +500,7 @@ namespace
 			// cap and leave slack under the arm: it is only raised toward the top of the pattern, or brought inward, if it is shorter than the narrowest cap the sleeve can have, and lowered if
 			// it is longer than armholeTarget
 			float shoulderReach = 0.5f * (fabsf(Dot(m.shoulders[0] - m.torsoAxis, m.left)) + fabsf(Dot(m.shoulders[1] - m.torsoAxis, m.left)));
-			float qShoulder = clamp(w.ArcOfLateral(shoulderReach), neckHalfWidth + 0.02f, qChest);
+			float qShoulder = clamp(w.ArcOfLateral(shoulderReach), neckHalfWidth + 0.02f, qUnderarm);
 			float shoulderTopY = clamp(w.PatternYOfHeight(m.shoulderTopHeight), underarmY + 0.04f, patternHeight - 0.03f);
 			float minBicepWidth = 2.0f * PI * (m.armRadius + max(0.0f, style.cuffEase));
 			float minArmhole = 0.5f * minBicepWidth / (1.0f + max(0.0f, style.sleeveCapEase)); // The shortest armhole the narrowest sleeve cap can be sewn to without gathering
@@ -505,7 +511,7 @@ namespace
 				for (int32 i = 0; i < ARMHOLE_POINTS; i++)
 				{
 					float t = i / (float)(ARMHOLE_POINTS - 1);
-					armholeCurve[i] = Vec2{ qChest - (qChest - qEnd) * sinf(0.5f * PI * t), underarmY + (yEnd - underarmY) * (1.0f - cosf(0.5f * PI * t)) };
+					armholeCurve[i] = Vec2{ qUnderarm - (qUnderarm - qEnd) * sinf(0.5f * PI * t), underarmY + (yEnd - underarmY) * (1.0f - cosf(0.5f * PI * t)) };
 				}
 			};
 			shoulderY = shoulderTopY;
@@ -1191,10 +1197,26 @@ namespace Rococo::Tailor
 					BoneWeightEntry entries[MAX_SMOOTH_ENTRIES];
 					int32 entryCount = 0;
 					AddWeightedInfluences(entries, entryCount, MAX_SMOOTH_ENTRIES, outClothWeights[vi], 1.0f - alpha);
-					float neighbourScale = alpha / (float)neighbours.size();
+					// Only neighbours whose regions lie within this vertex's own regions lend their weights: a bodice vertex takes none from the armhole seam or a sleeve,
+					// so arm bones do not bleed into the bodice under the arm, while a seam vertex, whose regions span both, still blends with the bodice and the sleeve
+					int32 used = 0;
 					for (int32 n : neighbours)
 					{
-						AddWeightedInfluences(entries, entryCount, MAX_SMOOTH_ENTRIES, outClothWeights[n], neighbourScale);
+						if (clothVertexRegions != nullptr && (clothVertexRegions[n] & ~clothVertexRegions[vi]) != 0) continue;
+						used++;
+					}
+					if (used > 0)
+					{
+						float neighbourScale = alpha / (float)used;
+						for (int32 n : neighbours)
+						{
+							if (clothVertexRegions != nullptr && (clothVertexRegions[n] & ~clothVertexRegions[vi]) != 0) continue;
+							AddWeightedInfluences(entries, entryCount, MAX_SMOOTH_ENTRIES, outClothWeights[n], neighbourScale);
+						}
+					}
+					else
+					{
+						AddWeightedInfluences(entries, entryCount, MAX_SMOOTH_ENTRIES, outClothWeights[vi], alpha); // No compatible neighbour: unchanged
 					}
 					scratch[(size_t)vi] = FinalizeTop4Weights(entries, entryCount);
 				}

@@ -19,6 +19,152 @@
 
 namespace Rococo::Animatrix
 {
+	// ---- Skin link debug draw, shared by the skinned shirt and the shirt of the Cloth mode ----
+
+	namespace SkinLinks
+	{
+	constexpr float LINK_RADIUS = 0.0012f;
+	constexpr float LINK_END_RADIUS = 0.003f;   // The ball at the body end of a link
+	constexpr float LONG_LINK_METRES = 0.03f;    // A link longer than this in the bind pose is drawn red, as are mismatched and fallback links
+	const RGBAb LINK_TORSO_COLOUR{ 40, 220, 70, 255 };
+	const RGBAb LINK_LEFT_ARM_COLOUR{ 50, 110, 255, 255 };
+	const RGBAb LINK_RIGHT_ARM_COLOUR{ 220, 60, 230, 255 };
+	const RGBAb LINK_SEAM_COLOUR{ 255, 220, 20, 255 };
+	const RGBAb LINK_SUSPECT_COLOUR{ 255, 30, 30, 255 };
+	const RGBAb LINK_OTHER_COLOUR{ 230, 230, 230, 255 };
+
+	bool IsSuspectLink(const Tailor::SkinTransferDebugLink& link)
+	{
+		if (link.bodyTriangleIndex == 0xFFFFFFFFu || link.isFallback || link.linkDistance > LONG_LINK_METRES) return true;
+		return (link.clothRegion & link.bodyRegion) == 0;
+	}
+
+	RGBAb LinkColour(const Tailor::SkinTransferDebugLink& link)
+	{
+		if (IsSuspectLink(link)) return LINK_SUSPECT_COLOUR;
+		if (link.isSeam) return LINK_SEAM_COLOUR;
+		if ((link.clothRegion & Tailor::BodyRegionMask::LeftArm) != 0) return LINK_LEFT_ARM_COLOUR;
+		if ((link.clothRegion & Tailor::BodyRegionMask::RightArm) != 0) return LINK_RIGHT_ARM_COLOUR;
+		if ((link.clothRegion & (Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Pelvis)) != 0) return LINK_TORSO_COLOUR;
+		return LINK_OTHER_COLOUR;
+	}
+
+	void SetRodMaterial(Graphics::IRodTesselator& rod, RGBAb colour)
+	{
+		auto material = Graphics::MaterialVertexData::Untextured(colour, 0.1f);
+		rod.SetMaterialBottom(material);
+		rod.SetMaterialMiddle(material);
+		rod.SetMaterialTop(material);
+	}
+
+	void EmitRod(Graphics::IRodTesselator& rod, Graphics::IMeshBuilder& mb, cr_m4x4 frame)
+	{
+		rod.TransformVertices(frame);
+		Graphics::VertexTriangle t;
+		while (rod.PopNextTriangle(t))
+		{
+			mb.AddTriangleEx(t);
+		}
+	}
+
+	void AddLinkRod(Graphics::IRodTesselator& rod, Graphics::IMeshBuilder& mb, cr_vec3 a, cr_vec3 b, RGBAb colour)
+	{
+		Matrix4x4 frame = Matrix4x4::Identity();
+		float length = 0;
+		if (!Maths::TryGetFrameAlong(a, b, 0.0005f, frame, length)) return;
+		rod.Clear();
+		rod.UseSmoothNormals();
+		rod.SetTubeCaps(false, false);
+		SetRodMaterial(rod, colour);
+		rod.SetOrigin(Vec3{ 0, 0, 0 });
+		rod.AddTube(Metres{ length }, Metres{ LINK_RADIUS }, Metres{ LINK_RADIUS }, 4);
+		EmitRod(rod, mb, frame);
+	}
+
+	void AddLinkBall(Graphics::IRodTesselator& rod, Graphics::IMeshBuilder& mb, cr_vec3 centre, RGBAb colour)
+	{
+		rod.Clear();
+		rod.UseSmoothNormals();
+		SetRodMaterial(rod, colour);
+		rod.SetOrigin(Vec3{ 0, 0, -LINK_END_RADIUS });
+		rod.AddSphere(Metres{ LINK_END_RADIUS }, 4, 5); // AddSphere throws unless nRings >= 4 and nDivs >= 3
+		EmitRod(rod, mb, Matrix4x4::Translate(centre));
+	}
+
+	// Builds (or rebuilds) the mesh of rods and balls of the links, named meshName, into entityId, which is made if it is not active.
+	// clothPositions are the cloth particles as drawn now, bodyPositions the body vertices as posed now, both in the same space
+	void BuildMesh(
+		Platform& platform,
+		cstr meshName,
+		ESkinLinkDebug linkDebugMode,
+		const Tailor::SkinTransferDebugLink* debugLinks,
+		int32 linkCount,
+		const Vec3* clothPositions,
+		int32 clothCount,
+		const Vec3* bodyPositions,
+		int32 bodyCount,
+		const Maths::Triangulation::IndexTriangle* bodyTriangles,
+		int32 bodyTriangleCount,
+		Components::ROID& debugEntityId)
+	{
+		auto& rod = platform.tesselators.rod;
+		auto& mb = platform.graphics.meshes;
+		mb.Begin(to_fstring(meshName));
+		int32 drawn = 0;
+		size_t n = (size_t)min(max(linkCount, 0), max(clothCount, 0));
+		for (size_t i = 0; linkDebugMode != ESkinLinkDebug::Off && i < n; i++)
+		{
+			const auto& link = debugLinks[i];
+			if (link.bodyTriangleIndex >= (uint32)max(bodyTriangleCount, 0)) continue;
+			if (linkDebugMode == ESkinLinkDebug::SeamsAndSuspects && !link.isSeam && !IsSuspectLink(link)) continue;
+
+			const auto& tri = bodyTriangles[link.bodyTriangleIndex];
+			if (tri.a < 0 || tri.a >= bodyCount || tri.b < 0 || tri.b >= bodyCount || tri.c < 0 || tri.c >= bodyCount) continue;
+			Vec3 bodyPoint = bodyPositions[(size_t)tri.a] * link.bodyBarycentric.x + bodyPositions[(size_t)tri.b] * link.bodyBarycentric.y + bodyPositions[(size_t)tri.c] * link.bodyBarycentric.z;
+			RGBAb colour = LinkColour(link);
+			AddLinkRod(rod, mb, clothPositions[i], bodyPoint, colour);
+			AddLinkBall(rod, mb, bodyPoint, colour);
+			drawn++;
+		}
+		rod.Clear();
+
+		if (drawn == 0)
+		{
+			// A mesh needs triangles: a token sliver far under the floor
+			Graphics::ObjectVertex v[3];
+			for (int32 k = 0; k < 3; k++)
+			{
+				v[k].position = Vec3{ 0.001f * (float)k, 0, -100.0f };
+				v[k].normal = Vec3{ 0, 0, 1 };
+				v[k].uv = Vec2{ 0, 0 };
+				v[k].material = Graphics::MaterialVertexData::Untextured(LINK_OTHER_COLOUR, 0.1f);
+			}
+			mb.AddTriangle(v[0], v[1], v[2]);
+		}
+
+		mb.End(true, false);
+		mb.SetShadowCasting(to_fstring(meshName), false);
+
+		if (!debugEntityId || !platform.world.ECS.IsActive(debugEntityId))
+		{
+			debugEntityId = platform.world.ECS.NewROID();
+			auto debugBody = Components::API::ForIBodyComponent::Add(debugEntityId);
+			debugBody->SetModelMatrix(Matrix4x4::Identity());
+			debugBody->SetScale(Vec3{ 1, 1, 1 });
+			debugBody->SetMeshByName(to_fstring(meshName));
+		}
+	}
+
+		void DestroyMesh(Platform& platform, Components::ROID& debugEntityId)
+		{
+			if (debugEntityId && platform.world.ECS.IsActive(debugEntityId))
+			{
+				platform.world.ECS.Deprecate(debugEntityId);
+			}
+			debugEntityId = Components::ROID();
+		}
+	}
+
 	class SkinnedShirt final : public ISkinnedShirt
 	{
 		static constexpr float FACE_OFFSET = 0.0008f;
@@ -257,18 +403,6 @@ namespace Rococo::Animatrix
 
 		// ---- Skin link debug draw: a thin rod from each cloth particle to the body point it took its skin weights from, in the doll's model space ----
 
-		static constexpr float LINK_RADIUS = 0.0012f;
-		static constexpr float LINK_END_RADIUS = 0.003f;   // The ball at the body end of a link
-		static constexpr float LONG_LINK_METRES = 0.03f;    // A link longer than this in the bind pose is drawn red, as are mismatched and fallback links
-		static constexpr float SHIRT_LINK_TRANSPARENCY = 0.6f; // The shirt is dithered away this much while the links show, so the links under it can be seen
-
-		const RGBAb LINK_TORSO_COLOUR{ 40, 220, 70, 255 };
-		const RGBAb LINK_LEFT_ARM_COLOUR{ 50, 110, 255, 255 };
-		const RGBAb LINK_RIGHT_ARM_COLOUR{ 220, 60, 230, 255 };
-		const RGBAb LINK_SEAM_COLOUR{ 255, 220, 20, 255 };
-		const RGBAb LINK_SUSPECT_COLOUR{ 255, 30, 30, 255 };
-		const RGBAb LINK_OTHER_COLOUR{ 230, 230, 230, 255 };
-
 		std::vector<Tailor::SkinTransferDebugLink> debugLinks;
 		std::vector<Vec3> bodyBindPositions;
 		std::vector<Tailor::GarmentSkinWeights> bodyBindWeights;
@@ -277,64 +411,6 @@ namespace Rococo::Animatrix
 		ESkinLinkDebug linkDebugMode = ESkinLinkDebug::Off;
 		Components::ROID debugEntityId;
 		HString shirtMeshName;
-
-		static bool IsSuspectLink(const Tailor::SkinTransferDebugLink& link)
-		{
-			if (link.bodyTriangleIndex == 0xFFFFFFFFu || link.isFallback || link.linkDistance > LONG_LINK_METRES) return true;
-			return (link.clothRegion & link.bodyRegion) == 0;
-		}
-
-		RGBAb LinkColour(const Tailor::SkinTransferDebugLink& link)
-		{
-			if (IsSuspectLink(link)) return LINK_SUSPECT_COLOUR;
-			if (link.isSeam) return LINK_SEAM_COLOUR;
-			if ((link.clothRegion & Tailor::BodyRegionMask::LeftArm) != 0) return LINK_LEFT_ARM_COLOUR;
-			if ((link.clothRegion & Tailor::BodyRegionMask::RightArm) != 0) return LINK_RIGHT_ARM_COLOUR;
-			if ((link.clothRegion & (Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Pelvis)) != 0) return LINK_TORSO_COLOUR;
-			return LINK_OTHER_COLOUR;
-		}
-
-		static void SetRodMaterial(Graphics::IRodTesselator& rod, RGBAb colour)
-		{
-			auto material = Graphics::MaterialVertexData::Untextured(colour, 0.1f);
-			rod.SetMaterialBottom(material);
-			rod.SetMaterialMiddle(material);
-			rod.SetMaterialTop(material);
-		}
-
-		static void EmitRod(Graphics::IRodTesselator& rod, Graphics::IMeshBuilder& mb, cr_m4x4 frame)
-		{
-			rod.TransformVertices(frame);
-			Graphics::VertexTriangle t;
-			while (rod.PopNextTriangle(t))
-			{
-				mb.AddTriangleEx(t);
-			}
-		}
-
-		static void AddLinkRod(Graphics::IRodTesselator& rod, Graphics::IMeshBuilder& mb, cr_vec3 a, cr_vec3 b, RGBAb colour)
-		{
-			Matrix4x4 frame = Matrix4x4::Identity();
-			float length = 0;
-			if (!Maths::TryGetFrameAlong(a, b, 0.0005f, frame, length)) return;
-			rod.Clear();
-			rod.UseSmoothNormals();
-			rod.SetTubeCaps(false, false);
-			SetRodMaterial(rod, colour);
-			rod.SetOrigin(Vec3{ 0, 0, 0 });
-			rod.AddTube(Metres{ length }, Metres{ LINK_RADIUS }, Metres{ LINK_RADIUS }, 4);
-			EmitRod(rod, mb, frame);
-		}
-
-		static void AddLinkBall(Graphics::IRodTesselator& rod, Graphics::IMeshBuilder& mb, cr_vec3 centre, RGBAb colour)
-		{
-			rod.Clear();
-			rod.UseSmoothNormals();
-			SetRodMaterial(rod, colour);
-			rod.SetOrigin(Vec3{ 0, 0, -LINK_END_RADIUS });
-			rod.AddSphere(Metres{ LINK_END_RADIUS }, 4, 5); // AddSphere throws unless nRings >= 4 and nDivs >= 3
-			EmitRod(rod, mb, Matrix4x4::Translate(centre));
-		}
 
 		// Skins the body vertices the links use from the doll's live pose, into skinnedBodyPositions
 		void SkinBodyVertices(Dolls::Skinning::ISkeletonPose& pose)
@@ -369,54 +445,9 @@ namespace Rococo::Animatrix
 
 		void BuildLinkDebugMesh(Platform& platform)
 		{
-			auto& rod = platform.tesselators.rod;
-			auto& mb = platform.graphics.meshes;
 			HString name;
 			Strings::Format(name, "%s.skinlinks", shirtMeshName.c_str());
-			mb.Begin(name.to_fstring());
-			int32 drawn = 0;
-			size_t n = min(debugLinks.size(), skinnedPositions.size());
-			for (size_t i = 0; linkDebugMode != ESkinLinkDebug::Off && i < n; i++)
-			{
-				const auto& link = debugLinks[i];
-				if (link.bodyTriangleIndex >= bodyTriangles.size()) continue;
-				if (linkDebugMode == ESkinLinkDebug::SeamsAndSuspects && !link.isSeam && !IsSuspectLink(link)) continue;
-
-				const auto& tri = bodyTriangles[link.bodyTriangleIndex];
-				if (tri.a < 0 || (size_t)tri.a >= skinnedBodyPositions.size() || tri.b < 0 || (size_t)tri.b >= skinnedBodyPositions.size() || tri.c < 0 || (size_t)tri.c >= skinnedBodyPositions.size()) continue;
-				Vec3 bodyPoint = skinnedBodyPositions[(size_t)tri.a] * link.bodyBarycentric.x + skinnedBodyPositions[(size_t)tri.b] * link.bodyBarycentric.y + skinnedBodyPositions[(size_t)tri.c] * link.bodyBarycentric.z;
-				RGBAb colour = LinkColour(link);
-				AddLinkRod(rod, mb, skinnedPositions[i], bodyPoint, colour);
-				AddLinkBall(rod, mb, bodyPoint, colour);
-				drawn++;
-			}
-			rod.Clear();
-
-			if (drawn == 0)
-			{
-				// A mesh needs triangles: a token sliver far under the floor
-				Graphics::ObjectVertex v[3];
-				for (int32 k = 0; k < 3; k++)
-				{
-					v[k].position = Vec3{ 0.001f * (float)k, 0, -100.0f };
-					v[k].normal = Vec3{ 0, 0, 1 };
-					v[k].uv = Vec2{ 0, 0 };
-					v[k].material = Graphics::MaterialVertexData::Untextured(LINK_OTHER_COLOUR, 0.1f);
-				}
-				mb.AddTriangle(v[0], v[1], v[2]);
-			}
-
-			mb.End(true, false);
-			mb.SetShadowCasting(name.to_fstring(), false);
-
-			if (!debugEntityId || !platform.world.ECS.IsActive(debugEntityId))
-			{
-				debugEntityId = platform.world.ECS.NewROID();
-				auto debugBody = Components::API::ForIBodyComponent::Add(debugEntityId);
-				debugBody->SetModelMatrix(Matrix4x4::Identity());
-				debugBody->SetScale(Vec3{ 1, 1, 1 });
-				debugBody->SetMeshByName(name.to_fstring());
-			}
+			SkinLinks::BuildMesh(platform, name.c_str(), linkDebugMode, debugLinks.data(), (int32)debugLinks.size(), skinnedPositions.data(), (int32)skinnedPositions.size(), skinnedBodyPositions.data(), (int32)skinnedBodyPositions.size(), bodyTriangles.data(), (int32)bodyTriangles.size(), debugEntityId);
 		}
 
 	public:
@@ -766,7 +797,7 @@ namespace Rococo::Animatrix
 			WriteDrawArrays(skinnedPositions.data(), skinnedNormals.data());
 			platform.graphics.renderer.Meshes().UpdateDynamicPositionsAndNormals(meshId, drawPositions.data(), drawNormals.data(), (uint32)drawPositions.size());
 
-			if (shirtBody) shirtBody->SetTransparency(linkDebugMode != ESkinLinkDebug::Off ? SHIRT_LINK_TRANSPARENCY : 0.0f);
+			if (shirtBody) shirtBody->SetTransparency(linkDebugMode != ESkinLinkDebug::Off ? SkinLinks::SHIRT_LINK_TRANSPARENCY : 0.0f);
 
 			if (linkDebugMode != ESkinLinkDebug::Off && !debugLinks.empty())
 			{

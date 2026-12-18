@@ -967,6 +967,7 @@ namespace
 			AddHeader("Tailoring");
 			AddButtonRow("Show", ERowKind::Toggle, { ButtonSpec{ "Doll", EAnimatrixAction::ToggleClothDoll }, ButtonSpec{ "Shirt", EAnimatrixAction::ToggleClothShirt }, ButtonSpec{ "Wireframe", EAnimatrixAction::ToggleClothWireframe } });
 			AddButtonRow("Wind", ERowKind::Toggle, { ButtonSpec{ "Shirt wind", EAnimatrixAction::ToggleClothShirtWind } });
+			AddButtonRow("Links", ERowKind::Toggle, { ButtonSpec{ "Skin links L", EAnimatrixAction::CycleStageSkinLinks } });
 
 			AddHeader("Physics");
 			cstr names[CLOTH_LINES] = { "Material", "Grid", "Wind now", "Motion", "Stretch", "CPU", "Doll", "Shirt", "Keys" };
@@ -974,7 +975,7 @@ namespace
 			{
 				clothTexts[i] = &AddReadOnly(names[i]);
 			}
-			clothTexts[8]->SetText("Space resets the cloths, R resets the view, drag turns, wheel zooms");
+			clothTexts[8]->SetText("Drag looks about, WASD flies, Up/Down rise and fall, wheel moves along the view. Space resets the cloths, R resets the view");
 			EndPage();
 		}
 
@@ -1459,6 +1460,10 @@ namespace
 				else if (buttonActions[i] == EAnimatrixAction::ToggleClothShirtWind)
 				{
 					buttons[i]->SetPressedNoCallback(clothShown.isShirtWindOn);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::CycleStageSkinLinks && mode == EAnimatrixMode::Cloth)
+				{
+					buttons[i]->SetPressedNoCallback(clothShown.skinLinkDebug != 0);
 				}
 				else if (buttonActions[i] == EAnimatrixAction::ToggleClothWireframe)
 				{

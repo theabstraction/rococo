@@ -6,6 +6,7 @@
 // MPlat's IClothTesselator. Each cloth's mesh is made once, front and back faces, and its positions and normals rewritten each frame through IMeshes::UpdateDynamicPositionsAndNormals.
 // The wireframe toggle draws the cloths only as a thin ribbon along each edge of their triangles, both faces, in place of their solid meshes; everything else stays solid
 #include "animatrix.h"
+#include "animatrix.impl.h"
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
 #include <3D/rococo.material-builder.h>
@@ -37,6 +38,7 @@ namespace
 	cstr const CLOTH_WIRE_MESH = "animatrix.cloth.cloth.wire";
 	cstr const SHIRT_MESH = "animatrix.cloth.shirt";
 	cstr const SHIRT_WIRE_MESH = "animatrix.cloth.shirt.wire";
+	cstr const SHIRT_LINK_MESH = "animatrix.cloth.shirt.skinlinks";
 	cstr const CLOTH_MATERIAL_FILE = "!textures/hv/materials/hi-rez/fabric.sexml"; // In assets-cooked, which -assets: stands in for
 	cstr const CLOTH_MATERIAL_NAME = "fabric.wool";
 
@@ -82,6 +84,8 @@ namespace
 	constexpr float CAMERA_DISTANCE = 4.2f;
 	constexpr float CAMERA_DISTANCE_WITH_DOLL = 4.6f;
 	constexpr float DRAG_DEGREES_PER_PIXEL = 0.3f;
+	constexpr float FREE_CAMERA_WHEEL_METRES = 0.5f;        // The wheel moves the camera this far along its view for each click
+	constexpr float FREE_CAMERA_PITCH_LIMIT_DEGREES = 89.0f; // The camera looks up or down to within a degree of straight up or down
 
 	const RGBAb FLOOR_LIGHT(150, 145, 135, 255);
 	const RGBAb FLOOR_DARK(105, 100, 95, 255);
@@ -398,13 +402,22 @@ namespace
 		HString dollText;
 		HString shirtText;
 
-		// The orbit camera
-		Degrees viewYaw{ 25.0f };
-		Degrees viewPitch{ 12.0f };
-		float viewZoom = 1.0f;
+		// The skin link debug draw of her shirt: the regions of her body triangles and of the shirt's particles, and the links of the last draw
+		int32 skinLinkDebug = 0; // ESkinLinkDebug: 0 off, 1 all links, 2 seams and suspect links
+		std::vector<uint32> bodyTriangleRegions;
+		std::vector<uint32> shirtParticleRegions;
+		std::vector<Tailor::SkinTransferDebugLink> debugLinks;
+		std::vector<Vec3> shirtParticlePositions;
+		Components::ROID linkDebugId;
+		bool isLinkDebugInScene = false;
+
+		// The free camera: where it is, and where it looks, as the yaw of its view anticlockwise from the world's x axis seen from above and the pitch of its view up from level.
+		// Nothing it does turns it towards a target. cameraTarget is only where the lights are aimed, the middle of the scene
+		Degrees viewYaw{ 0.0f };
+		Degrees viewPitch{ 0.0f };
 		Vec3 cameraEye{ 0, 0, 0 };
 		Vec3 cameraTarget = CAMERA_TARGET;
-		Vec3 viewOffset{ 0, 0, 0 }; // Where WASD, the Up and Down arrows and Shift have moved the orbit camera and its target from where the orbit puts them
+		bool isViewPlaced = false; // The free camera starts where the old orbit view was, once
 	public:
 		ClothStage(Platform& _platform) : platform(_platform)
 		{
@@ -474,6 +487,7 @@ namespace
 			Deprecate(flagDrawing.wireBodyId);
 			Deprecate(shirtDrawing.solidId);
 			Deprecate(shirtDrawing.wireBodyId);
+			SkinLinks::DestroyMesh(platform, linkDebugId);
 			DestroyDoll();
 			hasShirt = false;
 		}
@@ -769,6 +783,11 @@ namespace
 				MakeBodyColliderMesh(*subModel, model);
 
 				hasMeasurements = tailor->TryMeasure(dollBody, measurements);
+				bodyTriangleRegions.assign(bodyColliderTriangles.size(), Tailor::BodyRegionMask::Any);
+				if (hasMeasurements && !bodyColliderTriangles.empty())
+				{
+					Tailor::ClassifyBodyTrianglesByRegion(dollBody, measurements, bodyColliderVertices.data(), (int32)bodyColliderVertices.size(), bodyColliderTriangles.data(), (int32)bodyColliderTriangles.size(), bodyTriangleRegions.data());
+				}
 				garmentColliderCount = hasMeasurements ? tailor->GetGarmentColliders(dollBody, measurements, garmentColliders, MAX_GARMENT_COLLIDERS) : 0;
 
 				char text[256];
@@ -859,6 +878,7 @@ namespace
 			hasShirt = false;
 			Deprecate(shirtDrawing.solidId);
 			Deprecate(shirtDrawing.wireBodyId);
+			SkinLinks::DestroyMesh(platform, linkDebugId);
 			if (!hasDoll || !hasMeasurements)
 			{
 				shirtText = hasDoll ? "her doll file has no Torso capsule to measure" : "no doll";
@@ -870,6 +890,13 @@ namespace
 				auto& tess = platform.tesselators.cloth;
 				ShirtStyle style;
 				tailor->DraftShirt(measurements, style, tess);
+
+				// Region masks, as for the skinned shirt: bodice particles take weights from the torso and pelvis only, sleeve particles from their own arm only,
+				// and particles of the armhole seams, welded from a bodice and a sleeve, from either
+				const uint32 bodiceRegions = Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Pelvis;
+				uint32 panelRegions[4] = { bodiceRegions, bodiceRegions, Tailor::BodyRegionMask::LeftArm, Tailor::BodyRegionMask::RightArm }; // EShirtPanel order
+				shirtParticleRegions.assign((size_t)max(tess.ParticleCount(), 0), Tailor::BodyRegionMask::Any);
+				Tailor::ClassifyClothParticlesByPanelRegions(tess, panelRegions, 4, shirtParticleRegions.data());
 
 				// The UVs of each corner are the pattern coordinates of its panel, a texture repeat every SHIRT_UV_METRES
 				std::vector<Vec2> cornerUVs;
@@ -946,6 +973,59 @@ namespace
 			}
 		}
 
+		bool IsLinkDebugWanted() const
+		{
+			return skinLinkDebug != 0 && isDollShown && hasDoll && isShirtOn && hasShirt;
+		}
+
+		// Works out, for the shirt as it is now, which body point each particle takes its skin weights from, as the skinned shirt does for its bind pose,
+		// and draws the links. The body weights play no part in where a link goes, so they are left at their defaults
+		void UpdateLinkDebug()
+		{
+			float transparency = skinLinkDebug != 0 && isShirtOn && hasShirt ? SkinLinks::SHIRT_LINK_TRANSPARENCY : 0.0f;
+			for (ROID id : { shirtDrawing.solidId, shirtDrawing.wireBodyId })
+			{
+				auto shirtBody = API::ForIBodyComponent::Get(id);
+				if (shirtBody) shirtBody->SetTransparency(transparency);
+			}
+
+			if (!IsLinkDebugWanted() || bodyColliderTriangles.empty())
+			{
+				if (isLinkDebugInScene) { isLinkDebugInScene = false; RebuildSceneList(); }
+				return;
+			}
+
+			int32 n = shirt->ParticleCount();
+			auto* particles = shirt->Particles();
+			shirtParticlePositions.resize((size_t)n);
+			for (int32 i = 0; i < n; i++) shirtParticlePositions[(size_t)i] = particles[i].position;
+
+			std::vector<Tailor::GarmentSkinWeights> bodyWeights(bodyColliderVertices.size());
+			std::vector<Tailor::GarmentSkinWeights> clothWeights((size_t)n);
+			debugLinks.assign((size_t)n, Tailor::SkinTransferDebugLink());
+			Tailor::SkinWeightTransferSettings transferSettings;
+			bool haveRegions = (int32)shirtParticleRegions.size() == n && bodyTriangleRegions.size() == bodyColliderTriangles.size();
+			Tailor::TransferSkinWeights(
+				shirtParticlePositions.data(), n, shirt->Triangles(), shirt->TriangleCount(),
+				bodyColliderVertices.data(), bodyWeights.data(), (int32)bodyColliderVertices.size(),
+				bodyColliderTriangles.data(), (int32)bodyColliderTriangles.size(),
+				transferSettings, clothWeights.data(),
+				haveRegions ? shirtParticleRegions.data() : nullptr,
+				haveRegions ? bodyTriangleRegions.data() : nullptr,
+				debugLinks.data());
+
+			SkinLinks::BuildMesh(platform, SHIRT_LINK_MESH, (ESkinLinkDebug)skinLinkDebug, debugLinks.data(), (int32)debugLinks.size(),
+				shirtParticlePositions.data(), n, bodyColliderVertices.data(), (int32)bodyColliderVertices.size(),
+				bodyColliderTriangles.data(), (int32)bodyColliderTriangles.size(), linkDebugId);
+
+			bool want = (bool)linkDebugId;
+			if (want != isLinkDebugInScene)
+			{
+				isLinkDebugInScene = want;
+				RebuildSceneList();
+			}
+		}
+
 		// ---- The scene ----
 
 		void RebuildSceneList()
@@ -966,6 +1046,7 @@ namespace
 					if (shirtBody) sb.AddDynamicObject(shirtBody);
 				}
 			}
+			if (linkDebugId && IsLinkDebugWanted()) sb.AddDynamicObject(linkDebugId);
 		}
 
 		Vec3 PlaceLight(Degrees azimuthFromCamera, Degrees elevationAboveHorizon, float radius) const
@@ -1062,18 +1143,36 @@ namespace
 		}
 
 		// Camera space: x right, y up, looking down -z. The camera's orientation is the rotation whose columns are those axes in world space
-		void UpdateCamera()
+		// The unit direction the free camera looks
+		Vec3 ViewForward() const
+		{
+			return Maths::Kinematics::GetDirectionInFrame(viewYaw.ToRadians(), viewPitch.ToRadians(), Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 });
+		}
+
+		// Puts the free camera where the orbit view used to start: out from the middle of the scene, looking at it. After that it is Mark's to move
+		void PlaceDefaultView()
 		{
 			bool isDollInView = isDollShown && hasDoll;
 			cameraTarget = isDollInView ? CAMERA_TARGET_WITH_DOLL : CAMERA_TARGET;
-			Radians yaw = viewYaw.ToRadians();
-			Radians pitch = viewPitch.ToRadians();
-			float d = (isDollInView ? CAMERA_DISTANCE_WITH_DOLL : CAMERA_DISTANCE) * viewZoom;
+			Radians yaw = (25_degrees).ToRadians();
+			Radians pitch = (12_degrees).ToRadians();
+			float d = isDollInView ? CAMERA_DISTANCE_WITH_DOLL : CAMERA_DISTANCE;
 			cameraEye = cameraTarget + Vec3{ d * Cos(pitch) * Cos(yaw), d * Cos(pitch) * Sin(yaw), d * Sin(pitch) };
-			cameraTarget = cameraTarget + viewOffset;
-			cameraEye = cameraEye + viewOffset;
+			Radians lookYaw{ 0 };
+			Radians lookPitch{ 0 };
+			Maths::Kinematics::GetYawPitchInFrame(cameraTarget - cameraEye, Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 }, OUT lookYaw, OUT lookPitch);
+			viewYaw = Maths::WrapToFullTurn(Degrees(lookYaw));
+			viewPitch = Degrees{ clamp(Degrees(lookPitch).degrees, -FREE_CAMERA_PITCH_LIMIT_DEGREES, FREE_CAMERA_PITCH_LIMIT_DEGREES) };
+			isViewPlaced = true;
+		}
 
-			Vec3 forward = NormalizeOr(cameraTarget - cameraEye, Vec3{ 1, 0, 0 });
+		// Camera space: x right, y up, looking down -z. The camera's orientation is the rotation whose columns are those axes in world space
+		void UpdateCamera()
+		{
+			if (!isViewPlaced) PlaceDefaultView();
+			cameraTarget = isDollShown && hasDoll ? CAMERA_TARGET_WITH_DOLL : CAMERA_TARGET;
+
+			Vec3 forward = ViewForward();
 			Vec3 right = NormalizeOr(Cross(forward, Vec3{ 0, 0, 1 }), Vec3{ 0, -1, 0 });
 			Vec3 up = Cross(right, forward);
 			Vec3 back = -forward;
@@ -1159,6 +1258,8 @@ namespace
 				shirtSimulationMs = (float)Time::ToMilliseconds(shirtSimulated - shirtStart);
 				shirtMeshMs = (float)Time::ToMilliseconds(shirtMeshed - shirtSimulated);
 			}
+
+			UpdateLinkDebug();
 
 			UpdateCamera();
 			UpdateLights();
@@ -1249,6 +1350,17 @@ namespace
 			ApplySettings();
 		}
 
+		void SetSkinLinkDebug(int32 mode) override
+		{
+			skinLinkDebug = clamp(mode, 0, 2);
+			if (!isActive) return;
+			if (skinLinkDebug != 0 && !isShirtOn)
+			{
+				SetShirtOn(true);
+			}
+			UpdateLinkDebug();
+		}
+
 		void SetWireframe(bool isOn) override
 		{
 			isWireframe = isOn;
@@ -1258,45 +1370,47 @@ namespace
 			RebuildSceneList();
 		}
 
+		// Looks about where the camera is. The drag turns the view as it did the orbit: dragged to the right, the view turns left
 		void DragView(int32 dx, int32 dy) override
 		{
-			RotateViewBy(Degrees{ DRAG_DEGREES_PER_PIXEL * dx });
-			viewPitch = Degrees{ clamp(viewPitch.degrees + DRAG_DEGREES_PER_PIXEL * dy, -10.0f, 80.0f) };
+			if (!isViewPlaced) PlaceDefaultView();
+			viewYaw = Maths::WrapToFullTurn(Degrees{ viewYaw.degrees + DRAG_DEGREES_PER_PIXEL * dx });
+			viewPitch = Degrees{ clamp(viewPitch.degrees - DRAG_DEGREES_PER_PIXEL * dy, -FREE_CAMERA_PITCH_LIMIT_DEGREES, FREE_CAMERA_PITCH_LIMIT_DEGREES) };
 			if (isActive) UpdateCamera();
 		}
 
+		// The wheel moves the camera along its view
 		void ZoomBy(int32 clicks) override
 		{
-			viewZoom = clamp(viewZoom * powf(0.9f, (float)clicks), 0.25f, 4.0f);
+			if (!isViewPlaced) PlaceDefaultView();
+			cameraEye = cameraEye + ViewForward() * (FREE_CAMERA_WHEEL_METRES * clicks);
 			if (isActive) UpdateCamera();
 		}
 
 		void RotateViewBy(Degrees turn) override
 		{
+			if (!isViewPlaced) PlaceDefaultView();
 			viewYaw = Maths::WrapToFullTurn(Degrees{ viewYaw.degrees + turn.degrees });
 			if (isActive) UpdateCamera();
 		}
 
-		// Moves the orbit camera and its target together, as the free camera of the Weapons mode moves: forward and right along the level view, up vertical
+		// Flies the camera: forward along its level view, right level, up vertical
 		void MoveView(float forward, float right, float up, float metresPerSecond, float realSeconds) override
 		{
 			if (realSeconds <= 0) return;
-			Radians yaw = viewYaw.ToRadians();
-			Vec3 level{ -Cos(yaw), -Sin(yaw), 0 }; // From the eye towards the target, level: the eye is at yaw from the target
+			if (!isViewPlaced) PlaceDefaultView();
+			Vec3 level = Maths::Kinematics::GetDirectionInFrame(viewYaw.ToRadians(), Radians{ 0 }, Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 });
 			Vec3 side = NormalizeOr(Cross(level, Vec3{ 0, 0, 1 }), Vec3{ 0, -1, 0 });
 			Vec3 step = level * forward + side * right + Vec3{ 0, 0, up };
 			float length = Length(step);
 			if (length > 1.0f) step = step / length; // Two keys together move no faster than one
-			viewOffset = viewOffset + step * (metresPerSecond * realSeconds);
+			cameraEye = cameraEye + step * (metresPerSecond * realSeconds);
 			if (isActive) UpdateCamera();
 		}
 
 		void ResetView() override
 		{
-			viewYaw = 25_degrees;
-			viewPitch = 12_degrees;
-			viewZoom = 1.0f;
-			viewOffset = Vec3{ 0, 0, 0 };
+			PlaceDefaultView();
 			if (isActive) UpdateCamera();
 		}
 
@@ -1342,6 +1456,7 @@ namespace
 				t.shirtMaxStretch = shirtStats.maxStretch;
 				t.shirtSimulationMs = shirtSimulationMs;
 				t.shirtMeshMs = shirtMeshMs;
+			t.skinLinkDebug = skinLinkDebug;
 			}
 		}
 	};

@@ -814,6 +814,7 @@ namespace Rococo::Animatrix
 		bool hasShirt = false;        // The shirt is drafted, simulated and shown
 		cstr doll = "";               // The doll, or why there is none
 		cstr shirt = "";              // The shirt, or why there is none
+		int32 skinLinkDebug = 0;       // The skin link debug draw of her shirt: 0 off, 1 all links, 2 seams and suspect links
 		int32 shirtParticles = 0;
 		int32 shirtLinks = 0;
 		int32 shirtTriangles = 0;     // Drawn
@@ -851,8 +852,10 @@ namespace Rococo::Animatrix
 		virtual void SetWireframe(bool isOn) = 0;
 		// The wind on the shirt, only while the wind is on: off by default, so the shirt drapes and costs nothing for the wind
 		virtual void SetShirtWindOn(bool isOn) = 0;
+		// The skin link debug draw of her shirt in her bind pose: 0 off, 1 all links, 2 seams and suspect links. Turns the shirt on if it was off
+		virtual void SetSkinLinkDebug(int32 mode) = 0;
 
-		// The orbit camera about the cloth
+		// The free camera: drag looks about where the camera is, WASD and the Up and Down arrows fly it, the wheel moves it along its view
 		virtual void DragView(int32 dx, int32 dy) = 0;
 		virtual void ZoomBy(int32 clicks) = 0;
 		virtual void RotateViewBy(Degrees turn) = 0;
