@@ -126,10 +126,11 @@ namespace Rococo::Tailor
 	{
 		int32 smoothingPasses = 2;    // Laplacian passes along cloth edges to soften transitions across creases such as armpits
 		float smoothingFactor = 0.5f; // Blend towards the mean of edge neighbours each pass (0 none, 0.5 half)
+		float normalAlignmentWeight = 0.05f; // Metres added to a body triangle's distance per unit of (1 - cos) between the cloth vertex's outward normal and the triangle's outward normal, so a vertex prefers the surface facing the same way (e.g. the arm, not the ribcage, under the armpit). 0 chooses by proximity alone, as does a null clothTriangles
 	};
 
 	// Transfers skinning weights from a triangulated body surface onto a cloth mesh in the same bind/rest pose space.
-	// Each cloth vertex samples the closest point on the nearest body triangle (Maths::Physics::GetClosestPointOnTriangle), interpolates its three corners' weights
+	// Each cloth vertex samples the closest point on the body triangle with the lowest distance + normalAlignmentWeight * (1 - cos of the outward normals) (Maths::Physics::GetClosestPointOnTriangle), interpolates its three corners' weights
 	// by barycentric coordinates, keeps the four heaviest influences normalized to 1, and smooths along the cloth's triangle edges.
 	// Writes clothVertexCount entries to outClothWeights
 	ROCOCO_TAILOR_API void TransferSkinWeights(

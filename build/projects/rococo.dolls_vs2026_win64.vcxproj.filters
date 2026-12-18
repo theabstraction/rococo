@@ -15,9 +15,13 @@
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.combat.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.reach.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.ragdoll.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.weapons.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.weapons.footwork.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.weapons.dummy.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\source\rococo\rococo.dolls\rococo.dolls.cache.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.dolls.ragdoll.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.dolls.weapons.h" />
   </ItemGroup>
 </Project>

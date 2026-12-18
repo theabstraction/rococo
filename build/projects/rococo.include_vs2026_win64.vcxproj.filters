@@ -121,6 +121,7 @@
     <ClInclude Include="..\..\source\rococo\include\rococo.dolls.walk.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.dolls.reach.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.dolls.combat.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.dolls.weapons.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.domme.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.dx12.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.editors.h" />

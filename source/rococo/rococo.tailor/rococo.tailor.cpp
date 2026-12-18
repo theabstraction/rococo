@@ -902,6 +902,44 @@ namespace Rococo::Tailor
 		std::vector<int32> seenStamp((size_t)bodyTriangleCount, 0);
 		int32 maxGridRadius = max(nx, max(ny, nz));
 
+		// Outward unit normals, so a cloth vertex can prefer the body surface that faces the same way as the cloth there. Without cloth triangles, or with the weight 0, the choice is by proximity alone
+		float normalWeight = max(0.0f, settings.normalAlignmentWeight);
+		bool useNormals = normalWeight > 0.0f && clothTriangles != nullptr && clothTriangleCount > 0;
+		std::vector<Vec3> clothNormals;
+		std::vector<Vec3> bodyOutwardNormals;
+		if (useNormals)
+		{
+			// Cloth particle triangles (from IClothTesselator) wind so Cross(b - a, c - a) points out of the garment: the panels are anticlockwise seen from outside and placed without mirroring
+			clothNormals.assign((size_t)clothVertexCount, Vec3{ 0, 0, 0 });
+			for (int32 t = 0; t < clothTriangleCount; t++)
+			{
+				auto tri = clothTriangles[t];
+				if (tri.a < 0 || tri.a >= clothVertexCount || tri.b < 0 || tri.b >= clothVertexCount || tri.c < 0 || tri.c >= clothVertexCount) continue;
+				Vec3 pa = clothVertices[tri.a];
+				Vec3 n = Cross(clothVertices[tri.b] - pa, clothVertices[tri.c] - pa); // Twice the area, so the sum is area weighted
+				clothNormals[(size_t)tri.a] = clothNormals[(size_t)tri.a] + n;
+				clothNormals[(size_t)tri.b] = clothNormals[(size_t)tri.b] + n;
+				clothNormals[(size_t)tri.c] = clothNormals[(size_t)tri.c] + n;
+			}
+			for (int32 i = 0; i < clothVertexCount; i++)
+			{
+				float length = Length(clothNormals[(size_t)i]);
+				clothNormals[(size_t)i] = (length > 1.0e-12f && isfinite(length)) ? clothNormals[(size_t)i] * (1.0f / length) : Vec3{ 0, 0, 0 };
+			}
+
+			// Body triangles are Rococo mesh triangles, wound so Cross(b - a, c - a) points against the vertex normals, into the body, so the outward normal is the negated cross
+			bodyOutwardNormals.assign((size_t)bodyTriangleCount, Vec3{ 0, 0, 0 });
+			for (int32 t = 0; t < bodyTriangleCount; t++)
+			{
+				auto tri = bodyTriangles[t];
+				if (tri.a < 0 || tri.a >= bodyVertexCount || tri.b < 0 || tri.b >= bodyVertexCount || tri.c < 0 || tri.c >= bodyVertexCount) continue;
+				Vec3 va = bodyVertices[tri.a];
+				Vec3 n = Cross(bodyVertices[tri.b] - va, bodyVertices[tri.c] - va);
+				float length = Length(n);
+				if (length > 1.0e-12f && isfinite(length)) bodyOutwardNormals[(size_t)t] = n * (-1.0f / length);
+			}
+		}
+
 		for (int32 vi = 0; vi < clothVertexCount; vi++)
 		{
 			Vec3 p = clothVertices[vi];
@@ -911,10 +949,17 @@ namespace Rococo::Tailor
 			int32 cy = clamp((int32)floorf((p.y - bMin.y) * invCell), 0, ny - 1);
 			int32 cz = clamp((int32)floorf((p.z - bMin.z) * invCell), 0, nz - 1);
 
-			float bestDistSq = FLT_MAX;
+			// A cloth vertex whose normal could not be formed (isolated or degenerate) is matched by proximity alone
+			Vec3 clothNormal = useNormals ? clothNormals[(size_t)vi] : Vec3{ 0, 0, 0 };
+			bool hasClothNormal = Dot(clothNormal, clothNormal) > 0.5f;
+
+			float bestScore = FLT_MAX;
 			int32 bestTri = -1;
 			Vec3 bestBary{ 1.0f, 0.0f, 0.0f };
 
+			// score = distance + normalAlignmentWeight * (1 - cos), where cos is the agreement of the cloth's outward normal with the body triangle's outward normal.
+			// The penalty is never negative, so score >= distance. Across the armpit the underside of the sleeve faces the ribcage, whose outward normal points back at it,
+			// so a ribcage triangle costs at least normalAlignmentWeight more (twice that when fully opposed) and loses to the arm even when it is a little nearer
 			auto testTri = [&](int32 t)
 			{
 				if (seenStamp[(size_t)t] == stamp) return;
@@ -923,22 +968,27 @@ namespace Rococo::Tailor
 				Vec3 bary{ 0, 0, 0 };
 				Vec3 closest = Maths::Physics::GetClosestPointOnTriangle(p, bodyVertices[tri.a], bodyVertices[tri.b], bodyVertices[tri.c], bary);
 				Vec3 d = p - closest;
-				float dSq = Dot(d, d);
-				if (dSq < bestDistSq)
+				float score = sqrtf(Dot(d, d));
+				if (hasClothNormal)
 				{
-					bestDistSq = dSq;
+					float cosAngle = clamp(Dot(clothNormal, bodyOutwardNormals[(size_t)t]), -1.0f, 1.0f);
+					score += normalWeight * (1.0f - cosAngle);
+				}
+				if (score < bestScore)
+				{
+					bestScore = score;
 					bestTri = t;
 					bestBary = bary;
 				}
 			};
 
-			// Expand grid rings until the next ring cannot beat bestDistSq
+			// Expand grid rings until the next ring cannot beat bestScore. Every triangle in ring r or beyond is at least (r - 1) cell sizes away, and its score is at least its distance
 			for (int32 r = 0; r <= maxGridRadius; r++)
 			{
 				if (bestTri >= 0 && r > 1)
 				{
 					float minRingDist = (float)(r - 1) * cellSize;
-					if (minRingDist * minRingDist > bestDistSq) break;
+					if (minRingDist > bestScore) break;
 				}
 
 				int32 x0 = max(0, cx - r);

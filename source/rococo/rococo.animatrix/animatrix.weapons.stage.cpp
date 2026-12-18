@@ -1,7 +1,7 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 // The Weapons mode of the animatrix: a scene of its own, apart from the track of the locomotion stage. She stands on a floor at the world origin in a fighting stance, with a weapon of the weapons file in her hands.
 // Her own bodies of the doll are posed by a rig of this stage, not by the doll house, so nothing of the walk runs here, and the track's stage keeps its state while this one shows.
-// Each frame: the weapon's pose comes from the guard, or from the swing that plays; the solver of animatrix.weapons.cpp turns it out of the floor and her body capsules; her legs are put in the stance,
+// Each frame: the weapon's pose comes from the guard, or from the swing that plays; the solver of rococo.dolls.weapons.cpp turns it out of the floor and her body capsules; her legs are put in the stance,
 // her spine is turned and her hands are put on the grips by the rig's two bone limbs and end orientations, and each finger joint closes until it touches the grip. No bone name is known here: they come from the doll file
 #include "animatrix.h"
 #include "animatrix.impl.h"
