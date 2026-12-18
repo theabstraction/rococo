@@ -6,6 +6,7 @@
 #include <rococo.maths.h>
 #include <rococo.strings.h>
 #include <vector>
+#include <algorithm>
 #include <math.h>
 #include <float.h>
 
@@ -191,6 +192,10 @@ namespace
 			return p;
 		}
 
+		// The shoulder fold closes front and back onto one line across the top, which runs through the neck opening. So the neckline, the neck ends of the shoulder seams and the bodice
+		// near them are drafted inside the opening, up to 8 cm under the body's surface, and the collider mesh does not always find them there: with the follower triangles inside the body
+		// dropped, the outer neck is nearer to some of them than the body, and they stay in the opening. From there they sink through the opening and the shirt is pulled off the shoulders,
+		// and while they sit in it they jitter against the neck.
 		float SleeveWidthAt(float y) const
 		{
 			if (underarmSleeveY <= 0.0f) return capWidth;
@@ -563,14 +568,14 @@ namespace
 			// the side seam and the underarm flare out from the ribcage below the armhole and bridge the hollow under the arm. So the side seam ends at the underarm at the arc of
 			// the torso's half depth (its capsule radius), and the armhole starts there. Never wider than the ellipse, and not so narrow that the shoulder end of the armhole is outside it
 			float baseUnderarmLat = narrowness >= 0.0f
-				? m.halfDepth * (1.0f - 0.14f * narrowness)
+				? m.halfDepth
 				: m.halfDepth + (-narrowness) * 0.035f;
 			float underarmLateral = clamp(baseUnderarmLat, 0.5f * w.a, w.a);
 			float effWaistFrac = narrowness >= 0.0f
-				? style.waistFraction * (1.0f - 0.18f * narrowness)
+				? style.waistFraction
 				: style.waistFraction + (1.0f - style.waistFraction) * (-narrowness);
 			float effHipFrac = narrowness >= 0.0f
-				? style.hipFraction * (1.0f - 0.18f * narrowness)
+				? style.hipFraction
 				: style.hipFraction + (1.0f - style.hipFraction) * (-narrowness);
 			float qUnderarm = min(w.quarter, w.ArcOfLateral(underarmLateral));
 			float qWaist = w.ArcOfLateral(clamp(effWaistFrac, 0.5f, 1.0f) * w.a);
@@ -801,6 +806,15 @@ namespace
 			tess.AddSeam(front, 7, back, 1, true);
 			tess.AddSeam(front, 3, back, 5, true); // Shoulder seams
 			tess.AddSeam(front, 5, back, 3, true);
+
+			// The neckline and the shoulder seams are a boundary condition of the shirt: conformed to the body collider surface,
+			// they hug the shoulders and collarbone without puffing into peaks or fluttering
+			tess.PinEdge(front, 4);
+			tess.PinEdge(back, 4);
+			tess.PinEdge(front, 3);
+			tess.PinEdge(front, 5);
+			tess.PinEdge(back, 3);
+			tess.PinEdge(back, 5);
 
 			// Armholes to the halves of the caps. Cap A (edge 2) runs from the underarm to the top of the shoulder, cap B (edge 3) back down; the front armhole of the body's left runs up (edge 2),
 			// of its right down (edge 6), and the back's the other way
@@ -1578,6 +1592,36 @@ ROCOCO_TAILOR_API int32 RemoveFollowerTrianglesInsideBody(
 		forEachCell(t, [&](int32 ci) { cellTris[(size_t)cursor[(size_t)ci]++] = t; });
 	}
 
+	// Open boundary vertices of the body mesh (edges shared by only one body triangle, such as an open neck hole):
+	// a closest point on a boundary rim means p sits over the open hole rather than under closed skin
+	std::vector<uint64> bodyEdges;
+	bodyEdges.reserve((size_t)firstFollowerTriangle * 3);
+	for (int32 t = 0; t < firstFollowerTriangle; t++)
+	{
+		const auto& tri = triangles[t];
+		if (!ValidTriangle(tri, vertexCount)) continue;
+		const int32 c[3] = { tri.a, tri.b, tri.c };
+		for (int32 k = 0; k < 3; k++)
+		{
+			int32 u = min(c[k], c[(k + 1) % 3]);
+			int32 v = max(c[k], c[(k + 1) % 3]);
+			bodyEdges.push_back(((uint64)(uint32)u << 32) | (uint64)(uint32)v);
+		}
+	}
+	std::sort(bodyEdges.begin(), bodyEdges.end());
+	std::vector<uint8> isBoundaryVertex((size_t)vertexCount, 0);
+	for (size_t i = 0; i < bodyEdges.size(); )
+	{
+		size_t j = i + 1;
+		while (j < bodyEdges.size() && bodyEdges[j] == bodyEdges[i]) j++;
+		if (j - i == 1)
+		{
+			isBoundaryVertex[(size_t)(bodyEdges[i] >> 32)] = 1;
+			isBoundaryVertex[(size_t)(bodyEdges[i] & 0xffffffffu)] = 1;
+		}
+		i = j;
+	}
+
 	// The signed distance of p from the body: the distance to its nearest triangle, negative under the surface
 	int32 maxRing = nx + ny + nz;
 	auto signedDistance = [&](cr_vec3 p) -> float
@@ -1585,8 +1629,10 @@ ROCOCO_TAILOR_API int32 RemoveFollowerTrianglesInsideBody(
 		int32 cx = cellOf(p.x, bMin.x, nx);
 		int32 cy = cellOf(p.y, bMin.y, ny);
 		int32 cz = cellOf(p.z, bMin.z, nz);
+		if (p.x < bMin.x || p.x > bMax.x || p.y < bMin.y || p.y > bMax.y || p.z < bMin.z || p.z > bMax.z) return FLT_MAX;
 		float bestSq = FLT_MAX;
 		float bestSign = 1.0f;
+		bool bestOnBoundary = false;
 		for (int32 r = 0; r <= maxRing; r++)
 		{
 			// Every triangle in ring r or beyond is at least (r - 1) cells away
@@ -1615,12 +1661,14 @@ ROCOCO_TAILOR_API int32 RemoveFollowerTrianglesInsideBody(
 								Vec3 n = Cross(vertices[tri.b] - vertices[tri.a], vertices[tri.c] - vertices[tri.a]) * outwardSign;
 								bestSq = dSq;
 								bestSign = Dot(d, n) < 0 ? -1.0f : 1.0f;
+								bestOnBoundary = (bary.x > 1.0e-3f && isBoundaryVertex[(size_t)tri.a]) || (bary.y > 1.0e-3f && isBoundaryVertex[(size_t)tri.b]) || (bary.z > 1.0e-3f && isBoundaryVertex[(size_t)tri.c]);
 							}
 						}
 					}
 				}
 			}
 		}
+		if (bestOnBoundary) return FLT_MAX;
 		return bestSq < FLT_MAX ? bestSign * sqrtf(bestSq) : FLT_MAX;
 	};
 

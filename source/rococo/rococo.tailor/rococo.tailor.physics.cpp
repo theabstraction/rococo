@@ -6,6 +6,7 @@
 #include <rococo.maths.h>
 #include <rococo.api.h>
 #include <vector>
+#include <float.h>
 #include <algorithm>
 #include <math.h>
 
@@ -154,6 +155,129 @@ namespace
 		}
 
 		// Any particle under the collider mesh, or nearer it than the clearance, moved out at rest
+		static bool TryIntersectRayTriangle(cr_vec3 orig, cr_vec3 dir, cr_vec3 a, cr_vec3 b, cr_vec3 c, float& outT)
+		{
+			Vec3 ab = b - a;
+			Vec3 ac = c - a;
+			Vec3 pvec = Cross(dir, ac);
+			float det = Dot(ab, pvec);
+			if (fabsf(det) < 1.0e-8f) return false;
+			float invDet = 1.0f / det;
+			Vec3 tvec = orig - a;
+			float u = Dot(tvec, pvec) * invDet;
+			if (u < -1.0e-5f || u > 1.0f + 1.0e-5f) return false;
+			Vec3 qvec = Cross(tvec, ab);
+			float v = Dot(dir, qvec) * invDet;
+			if (v < -1.0e-5f || u + v > 1.0f + 1.0e-5f) return false;
+			float t = Dot(ac, qvec) * invDet;
+			if (t <= 1.0e-5f) return false;
+			outT = t;
+			return true;
+		}
+
+		// Conforms pinned boundary particles (such as a shirt neckline and shoulder seams) onto the collider surface (+ clearance),
+		// considering only triangles at or below the pinned boundary band so head/face geometry above the neck is never involved.
+		void SnapPinnedToMesh(const Vec3* vertices, int32 vertexCount, const Maths::Triangulation::IndexTriangle* meshTriangles, int32 triangleCount, float clearance)
+		{
+			int32 pinCount = 0;
+			Vec3 axis{ 0, 0, 0 };
+			float minPinZ = FLT_MAX;
+			float maxPinZ = -FLT_MAX;
+			for (size_t i = 0; i < isPinned.size() && i < loaded.size(); i++)
+			{
+				if (!isPinned[i]) continue;
+				axis = axis + loaded[i];
+				minPinZ = min(minPinZ, loaded[i].z);
+				maxPinZ = max(maxPinZ, loaded[i].z);
+				pinCount++;
+			}
+			if (pinCount == 0) return;
+			axis = axis * (1.0f / (float)pinCount);
+
+			// Keep only collider triangles in the shoulder/neck-base band (strictly excluding head/chin above the neck)
+			float zLo = minPinZ - 0.12f;
+			float zHi = maxPinZ + 0.045f;
+			std::vector<int32> bandTris;
+			bandTris.reserve(512);
+			for (int32 t = 0; t < triangleCount; t++)
+			{
+				const auto& tri = meshTriangles[t];
+				if (tri.a < 0 || tri.b < 0 || tri.c < 0 || tri.a >= vertexCount || tri.b >= vertexCount || tri.c >= vertexCount) continue;
+				float za = vertices[tri.a].z, zb = vertices[tri.b].z, zc = vertices[tri.c].z;
+				if (max(za, max(zb, zc)) > zHi) continue;
+				if (min(za, min(zb, zc)) < zLo) continue;
+				bandTris.push_back(t);
+			}
+			if (bandTris.empty()) return;
+
+			auto castBand = [&](cr_vec3 orig, cr_vec3 dir, Vec3& outHit) -> bool
+			{
+				float bestT = FLT_MAX;
+				for (int32 ti : bandTris)
+				{
+					const auto& tri = meshTriangles[ti];
+					float t = 0;
+					if (TryIntersectRayTriangle(orig, dir, vertices[tri.a], vertices[tri.b], vertices[tri.c], t) && t < bestT)
+					{
+						bestT = t;
+					}
+				}
+				if (bestT == FLT_MAX) return false;
+				outHit = orig + dir * bestT;
+				return true;
+			};
+
+			float offset = max(clearance, 0.004f);
+			Vec3 origin{ axis.x, axis.y, minPinZ - 0.10f };
+			for (size_t i = 0; i < isPinned.size() && i < particles.size(); i++)
+			{
+				if (!isPinned[i]) continue;
+				Vec3 p = loaded[i];
+				Vec3 bestPos = p;
+				bool found = false;
+
+				// 1. Spherical inward ray from outside toward the upper-chest origin below the pinned loop:
+				// hits the shoulder slope cleanly along the shoulders and the collarbone/trapezius around the neckline
+				Vec3 radial = p - origin;
+				float rLen = Length(radial);
+				if (rLen > 1.0e-4f)
+				{
+					Vec3 dirOut = radial * (1.0f / rLen);
+					Vec3 hit{ 0, 0, 0 };
+					if (castBand(origin + dirOut * 0.35f, dirOut * -1.0f, hit) && LengthSq(hit - p) < 0.08f * 0.08f)
+					{
+						bestPos = hit + dirOut * offset;
+						found = true;
+					}
+				}
+
+				// 2. Fallback: horizontal inward ray toward the axis at p.z (for steep back-neck particles)
+				if (!found)
+				{
+					float dx = p.x - axis.x;
+					float dy = p.y - axis.y;
+					float r = sqrtf(dx * dx + dy * dy);
+					if (r > 1.0e-4f)
+					{
+						Vec3 dirOut{ dx / r, dy / r, 0.0f };
+						Vec3 hit{ 0, 0, 0 };
+						if (castBand(Vec3{ axis.x, axis.y, p.z } + dirOut * 0.30f, dirOut * -1.0f, hit) && LengthSq(hit - p) < 0.08f * 0.08f)
+						{
+							bestPos = hit + dirOut * offset;
+							found = true;
+						}
+					}
+				}
+
+				if (found)
+				{
+					loaded[i] = bestPos;
+					particles[i].position = bestPos;
+					particles[i].previous = bestPos;
+				}
+			}
+		}
+
 		void ProjectOutOfMesh()
 		{
 			if (!hasMesh || particles.empty()) return;
@@ -305,6 +429,7 @@ namespace
 			mesh->SetMesh(vertices, vertexCount, meshTriangles, triangleCount, meshSettings);
 			mesh->SetContactMargin(MESH_CONTACT_MARGIN);
 			hasMesh = !mesh->IsEmpty();
+			if (hasMesh) SnapPinnedToMesh(vertices, vertexCount, meshTriangles, triangleCount, clearance);
 			ProjectOutOfMesh();
 		}
 
