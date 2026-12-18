@@ -1479,3 +1479,163 @@ namespace Rococo::Tailor
 		}
 	}
 }
+
+namespace Rococo::Tailor
+{
+namespace
+{
+	bool ValidTriangle(const Maths::Triangulation::IndexTriangle& t, int32 vertexCount)
+	{
+		return t.a >= 0 && t.b >= 0 && t.c >= 0 && t.a < vertexCount && t.b < vertexCount && t.c < vertexCount;
+	}
+}
+
+ROCOCO_TAILOR_API int32 RemoveFollowerTrianglesInsideBody(
+	const Vec3* vertices,
+	int32 vertexCount,
+	Maths::Triangulation::IndexTriangle* triangles,
+	int32 triangleCount,
+	int32 firstFollowerTriangle)
+{
+	constexpr float INSIDE_TOLERANCE = 0.0015f; // Metres under the body's surface a follower triangle's centroid must be to count as inside it
+
+	if (vertices == nullptr || triangles == nullptr || vertexCount <= 0 || firstFollowerTriangle <= 0 || triangleCount <= firstFollowerTriangle)
+	{
+		return triangleCount;
+	}
+
+	// The body's outward side: the volume its triangles enclose, about their centre, is positive if they run anticlockwise seen from outside
+	Vec3 centre{ 0, 0, 0 };
+	int32 bodyCount = 0;
+	Vec3 bMin{ FLT_MAX, FLT_MAX, FLT_MAX };
+	Vec3 bMax{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
+	for (int32 t = 0; t < firstFollowerTriangle; t++)
+	{
+		const auto& tri = triangles[t];
+		if (!ValidTriangle(tri, vertexCount)) continue;
+		centre = centre + (vertices[tri.a] + vertices[tri.b] + vertices[tri.c]) * (1.0f / 3.0f);
+		bodyCount++;
+		for (int32 k : { tri.a, tri.b, tri.c })
+		{
+			const Vec3& v = vertices[k];
+			bMin = Vec3{ min(bMin.x, v.x), min(bMin.y, v.y), min(bMin.z, v.z) };
+			bMax = Vec3{ max(bMax.x, v.x), max(bMax.y, v.y), max(bMax.z, v.z) };
+		}
+	}
+	if (bodyCount == 0) return triangleCount;
+	centre = centre * (1.0f / (float)bodyCount);
+
+	double volume = 0;
+	for (int32 t = 0; t < firstFollowerTriangle; t++)
+	{
+		const auto& tri = triangles[t];
+		if (!ValidTriangle(tri, vertexCount)) continue;
+		Vec3 a = vertices[tri.a] - centre;
+		volume += (double)Dot(a, Cross(vertices[tri.b] - vertices[tri.a], vertices[tri.c] - vertices[tri.a]));
+	}
+	float outwardSign = volume < 0 ? -1.0f : 1.0f;
+
+	// A uniform grid of the body triangles, by their bounding boxes
+	Vec3 extent = bMax - bMin;
+	float cellSize = max(0.02f, max(extent.x, max(extent.y, extent.z)) / 32.0f);
+	float invCell = 1.0f / cellSize;
+	int32 nx = clamp((int32)ceilf(extent.x * invCell) + 1, 1, 64);
+	int32 ny = clamp((int32)ceilf(extent.y * invCell) + 1, 1, 64);
+	int32 nz = clamp((int32)ceilf(extent.z * invCell) + 1, 1, 64);
+	auto cellOf = [&](float v, float lo, int32 n) { return clamp((int32)floorf((v - lo) * invCell), 0, n - 1); };
+	auto cellIndex = [nx, ny](int32 x, int32 y, int32 z) { return (z * ny + y) * nx + x; };
+
+	std::vector<int32> cellStart((size_t)(nx * ny * nz) + 1, 0);
+	auto forEachCell = [&](int32 t, auto&& fn)
+	{
+		const auto& tri = triangles[t];
+		Vec3 a = vertices[tri.a];
+		Vec3 b = vertices[tri.b];
+		Vec3 c = vertices[tri.c];
+		int32 x0 = cellOf(min(a.x, min(b.x, c.x)), bMin.x, nx);
+		int32 y0 = cellOf(min(a.y, min(b.y, c.y)), bMin.y, ny);
+		int32 z0 = cellOf(min(a.z, min(b.z, c.z)), bMin.z, nz);
+		int32 x1 = cellOf(max(a.x, max(b.x, c.x)), bMin.x, nx);
+		int32 y1 = cellOf(max(a.y, max(b.y, c.y)), bMin.y, ny);
+		int32 z1 = cellOf(max(a.z, max(b.z, c.z)), bMin.z, nz);
+		for (int32 z = z0; z <= z1; z++)
+			for (int32 y = y0; y <= y1; y++)
+				for (int32 x = x0; x <= x1; x++)
+					fn(cellIndex(x, y, z));
+	};
+
+	for (int32 t = 0; t < firstFollowerTriangle; t++)
+	{
+		if (!ValidTriangle(triangles[t], vertexCount)) continue;
+		forEachCell(t, [&](int32 ci) { cellStart[(size_t)ci + 1]++; });
+	}
+	for (size_t i = 1; i < cellStart.size(); i++) cellStart[i] += cellStart[i - 1];
+	std::vector<int32> cellTris((size_t)cellStart.back(), 0);
+	std::vector<int32> cursor = cellStart;
+	for (int32 t = 0; t < firstFollowerTriangle; t++)
+	{
+		if (!ValidTriangle(triangles[t], vertexCount)) continue;
+		forEachCell(t, [&](int32 ci) { cellTris[(size_t)cursor[(size_t)ci]++] = t; });
+	}
+
+	// The signed distance of p from the body: the distance to its nearest triangle, negative under the surface
+	int32 maxRing = nx + ny + nz;
+	auto signedDistance = [&](cr_vec3 p) -> float
+	{
+		int32 cx = cellOf(p.x, bMin.x, nx);
+		int32 cy = cellOf(p.y, bMin.y, ny);
+		int32 cz = cellOf(p.z, bMin.z, nz);
+		float bestSq = FLT_MAX;
+		float bestSign = 1.0f;
+		for (int32 r = 0; r <= maxRing; r++)
+		{
+			// Every triangle in ring r or beyond is at least (r - 1) cells away
+			if (bestSq < FLT_MAX && r > 1)
+			{
+				float least = (float)(r - 1) * cellSize;
+				if (least * least > bestSq) break;
+			}
+			for (int32 z = max(0, cz - r); z <= min(nz - 1, cz + r); z++)
+			{
+				for (int32 y = max(0, cy - r); y <= min(ny - 1, cy + r); y++)
+				{
+					for (int32 x = max(0, cx - r); x <= min(nx - 1, cx + r); x++)
+					{
+						if (r > 0 && x > cx - r && x < cx + r && y > cy - r && y < cy + r && z > cz - r && z < cz + r) continue;
+						int32 ci = cellIndex(x, y, z);
+						for (int32 k = cellStart[(size_t)ci]; k < cellStart[(size_t)ci + 1]; k++)
+						{
+							const auto& tri = triangles[cellTris[(size_t)k]];
+							Vec3 bary{ 0, 0, 0 };
+							Vec3 q = Maths::Physics::GetClosestPointOnTriangle(p, vertices[tri.a], vertices[tri.b], vertices[tri.c], bary);
+							Vec3 d = p - q;
+							float dSq = Dot(d, d);
+							if (dSq < bestSq)
+							{
+								Vec3 n = Cross(vertices[tri.b] - vertices[tri.a], vertices[tri.c] - vertices[tri.a]) * outwardSign;
+								bestSq = dSq;
+								bestSign = Dot(d, n) < 0 ? -1.0f : 1.0f;
+							}
+						}
+					}
+				}
+			}
+		}
+		return bestSq < FLT_MAX ? bestSign * sqrtf(bestSq) : FLT_MAX;
+	};
+
+	int32 kept = firstFollowerTriangle;
+	for (int32 t = firstFollowerTriangle; t < triangleCount; t++)
+	{
+		const auto& tri = triangles[t];
+		bool inside = false;
+		if (ValidTriangle(tri, vertexCount))
+		{
+			Vec3 centroid = (vertices[tri.a] + vertices[tri.b] + vertices[tri.c]) * (1.0f / 3.0f);
+			inside = signedDistance(centroid) < -INSIDE_TOLERANCE;
+		}
+		if (!inside) triangles[kept++] = tri;
+	}
+	return kept;
+}
+}

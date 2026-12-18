@@ -893,6 +893,7 @@ namespace
 			bodyColliderVertices.clear();
 			bodyColliderTriangles.clear();
 			bodyColliderLod = AppendColliderMesh(subModel, model);
+			int32 bodyTriangleCount = (int32)bodyColliderTriangles.size();
 
 			for (int32 i = 0; i < dollFollowerCount; i++)
 			{
@@ -902,6 +903,13 @@ namespace
 				// The doll file names the groom's hair sub model Hair
 				if (i < doll.followerCount && EqI(doll.followers[i].c_str(), "Hair")) continue;
 				if (followerModel) AppendColliderMesh(*followerModel, model);
+			}
+
+			// Surfaces of a follower inside her body, such as the inside of her neck, would hide particles inside her from the collider: drop them
+			if (bodyTriangleCount > 0 && (int32)bodyColliderTriangles.size() > bodyTriangleCount)
+			{
+				int32 kept = Tailor::RemoveFollowerTrianglesInsideBody(bodyColliderVertices.data(), (int32)bodyColliderVertices.size(), bodyColliderTriangles.data(), (int32)bodyColliderTriangles.size(), bodyTriangleCount);
+				bodyColliderTriangles.resize((size_t)kept);
 			}
 		}
 

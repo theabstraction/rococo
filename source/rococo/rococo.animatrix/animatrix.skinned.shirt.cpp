@@ -596,6 +596,7 @@ namespace Rococo::Animatrix
 				std::vector<Tailor::GarmentSkinWeights> colliderWeights;
 				std::vector<Maths::Triangulation::IndexTriangle> colliderTris;
 				AppendSkinnedCollider(*subModel, nullptr, 0, colliderVerts, colliderWeights, colliderTris);
+				int32 bodyTriangleCount = (int32)colliderTris.size();
 
 				for (int32 i = 0; i < followerCount; i++)
 				{
@@ -611,6 +612,13 @@ namespace Rococo::Animatrix
 						Dolls::IK::MapBonesByName(bones, followerBones, boneMap.data(), (int32)boneMap.size());
 					}
 					AppendSkinnedCollider(*followerModel, boneMap.data(), (int32)boneMap.size(), colliderVerts, colliderWeights, colliderTris);
+				}
+
+				// Surfaces of a follower inside her body, such as the inside of her neck, would hide particles inside her from the collider: drop them
+				if (bodyTriangleCount > 0 && (int32)colliderTris.size() > bodyTriangleCount)
+				{
+					int32 kept = Tailor::RemoveFollowerTrianglesInsideBody(colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), bodyTriangleCount);
+					colliderTris.resize((size_t)kept);
 				}
 
 				if (colliderTris.empty()) return false;
