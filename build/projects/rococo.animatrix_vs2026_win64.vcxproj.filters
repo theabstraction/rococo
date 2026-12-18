@@ -8,6 +8,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.main.win32.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.selftest.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.selftest.log.win32.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.skinned.shirt.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.stage.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.weapons.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.weapons.dummy.cpp" />
@@ -18,5 +19,6 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\source\rococo\rococo.animatrix\animatrix.h" />
+    <ClInclude Include="..\..\source\rococo\rococo.animatrix\animatrix.impl.h" />
   </ItemGroup>
 </Project>

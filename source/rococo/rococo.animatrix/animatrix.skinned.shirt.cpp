@@ -1,10 +1,9 @@
-#pragma once
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
-// Reusable skinned shirt helper for rococo.animatrix stages (Locomotion, Weapons, etc.):
+// The skinned shirt of rococo.animatrix stages (Locomotion, Weapons, etc.), behind ISkinnedShirt (animatrix.impl.h):
 // drafts and settles a tailored shirt in the doll's bind model space, transfers skinning weights from the body (and non-Hair skin followers)
 // via Rococo::Tailor::TransferSkinWeights (barycentric closest-triangle interpolation + Laplacian edge smoothing),
 // and deforms the shirt mesh each frame from the doll's live ISkeletonPose.
-#include "animatrix.h"
+#include "animatrix.impl.h"
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
 #include <3D/rococo.material-builder.h>
@@ -20,7 +19,7 @@
 
 namespace Rococo::Animatrix
 {
-	class SkinnedShirt
+	class SkinnedShirt final : public ISkinnedShirt
 	{
 		static constexpr float FACE_OFFSET = 0.0008f;
 		static constexpr float SHIRT_PARTICLE_RADIUS = 0.008f;
@@ -256,10 +255,15 @@ namespace Rococo::Animatrix
 		}
 
 	public:
-		bool IsCreated() const { return hasMesh && (bool)entityId; }
-		Components::ROID EntityId() const { return entityId; }
+		void Free() override
+		{
+			delete this;
+		}
 
-		void Destroy(Platform& platform)
+		bool IsCreated() const override { return hasMesh && (bool)entityId; }
+		Components::ROID EntityId() const override { return entityId; }
+
+		void Destroy(Platform& platform) override
 		{
 			if (entityId && platform.world.ECS.IsActive(entityId))
 			{
@@ -281,7 +285,7 @@ namespace Rococo::Animatrix
 			drawNormals.clear();
 		}
 
-		bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount)
+		bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount) override
 		{
 			Destroy(platform);
 			if (!bodyId) return false;
@@ -498,7 +502,8 @@ namespace Rococo::Animatrix
 					mb.AddTriangle(v[0], v[1], v[2]);
 				}
 				mb.End(true, false);
-				mb.SetShadowCasting(to_fstring(meshName), true);
+				// The double-sided zero-thickness shell would self-shadow, and the body underneath already casts the ground shadow
+				mb.SetShadowCasting(to_fstring(meshName), false);
 
 				AABB bounds;
 				hasMesh = mb.TryGetByName(meshName, meshId, bounds);
@@ -528,7 +533,7 @@ namespace Rococo::Animatrix
 			}
 		}
 
-		void Update(Platform& platform, Components::ROID bodyId)
+		void Update(Platform& platform, Components::ROID bodyId) override
 		{
 			if (!IsCreated() || !bodyId) return;
 
@@ -570,4 +575,9 @@ namespace Rococo::Animatrix
 			platform.graphics.renderer.Meshes().UpdateDynamicPositionsAndNormals(meshId, drawPositions.data(), drawNormals.data(), (uint32)drawPositions.size());
 		}
 	};
+
+	ISkinnedShirt* CreateSkinnedShirt()
+	{
+		return new SkinnedShirt();
+	}
 }
