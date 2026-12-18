@@ -814,7 +814,10 @@ namespace
 			if (narrowness >= 0.0f)
 			{
 				tess.PinEdge(front, 4);
-				tess.PinEdge(back, 4);
+				// The back neckline stays free. Pinned, its particles where it leaves the shoulder seams (the neck-side ends of the back)
+				// are snapped up the side of the neck by the ray from below, well above the shoulder seam and the rest of the back neckline,
+				// and the cloth beside them is pulled up into pinched peaks with stepped notches. Free, the back neckline settles onto the
+				// upper back between the pinned shoulder seams and lies smooth. The front neckline stays pinned, so the collar cannot flutter
 				tess.PinEdge(front, 3);
 				tess.PinEdge(front, 5);
 				tess.PinEdge(back, 3);

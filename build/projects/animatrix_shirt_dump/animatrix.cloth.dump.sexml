@@ -1,0 +1,2839 @@
+(ShirtDiag
+	(Version 1)
+	(Mode "skinned")
+	(Doll "!models/MarySue.doll.s")
+	(BodyObj "animatrix.cloth.dump.body.obj")
+	(ShirtObj "animatrix.cloth.dump.shirt.obj") :
+	(Settings
+		(Narrowness 0.700000)
+		(LengthBelowWaist 0.040000)
+		(SleeveLength 0.600000)
+		(UpperArmTaper 0.500000)
+		(WristTaper 0.500000)
+		(ClothStiffness 0.350000)
+		(ClothDamping 0.450000)
+		(WindOn false)
+		(ShirtWindOn false)
+		(SkinLinkDebug 0)
+	) // Settings
+
+	(Summary
+		(Particles 610)
+		(Triangles 1164)
+		(Pinned 28)
+		(InsideParticles 158)
+		(PenetratingTriangles 399)
+		(InvertedTriangles 57)
+		(DegenerateTriangles 0)
+		(MaxPenetrationMm 60.583450)
+		(WorstPenetrationParticle 460)
+		(#Vec3 WorstPenetrationPos -0.0301682 -0.0172894 1.33244)
+		(HemZ 0.872787)
+		(TopZ 1.430336)
+		(WaistMonotonic true)
+		(WaistReversalMm 0.000000)
+		(LateFrameMaxMotionMm 0.000000)
+	) // Summary
+
+	(BodyFrame
+		(#Vec3 Forward 1 0 0)
+		(#Vec3 Up 0 0 1)
+	) // BodyFrame
+
+	(BodyCapsules :
+		(Capsule
+			(Part "Pelvis")
+			(#Vec3 A 0.02021 -5e-06 0.860559)
+			(#Vec3 B 0.0197554 -5.00173e-06 0.93243)
+			(Radius 0.150000)
+		) // Capsule
+
+		(Capsule
+			(Part "Torso")
+			(#Vec3 A 0.0197554 -5.00173e-06 0.93243)
+			(#Vec3 B 0.0076854 -4.56409e-06 1.25241)
+			(Radius 0.140000)
+		) // Capsule
+
+		(Capsule
+			(Part "Torso")
+			(#Vec3 A 0.0076854 -4.56409e-06 1.25241)
+			(#Vec3 B -0.0143001 -4.17031e-06 1.39442)
+			(Radius 0.120000)
+		) // Capsule
+
+		(Capsule
+			(Part "Head")
+			(#Vec3 A 0.0279736 -5.10466e-06 1.54056)
+			(#Vec3 B 0.0279736 -5.10466e-06 1.62056)
+			(Radius 0.100000)
+		) // Capsule
+
+		(Capsule
+			(Part "UpperArm")
+			(#Vec3 A -0.019876 0.151283 1.31955)
+			(#Vec3 B -0.0130345 0.305155 1.11795)
+			(Radius 0.045000)
+		) // Capsule
+
+		(Capsule
+			(Part "UpperArm")
+			(#Vec3 A -0.019876 -0.151292 1.31955)
+			(#Vec3 B -0.0130346 -0.305164 1.11795)
+			(Radius 0.045000)
+		) // Capsule
+
+		(Capsule
+			(Part "Forearm")
+			(#Vec3 A -0.0130345 0.305155 1.11795)
+			(#Vec3 B 0.137917 0.428421 0.970255)
+			(Radius 0.035000)
+		) // Capsule
+
+		(Capsule
+			(Part "Forearm")
+			(#Vec3 A -0.0130346 -0.305164 1.11795)
+			(#Vec3 B 0.137917 -0.42843 0.970254)
+			(Radius 0.035000)
+		) // Capsule
+
+		(Capsule
+			(Part "Thigh")
+			(#Vec3 A 0.021791 0.089359 0.889363)
+			(#Vec3 B 0.0131013 0.109048 0.468563)
+			(Radius 0.075000)
+		) // Capsule
+
+		(Capsule
+			(Part "Thigh")
+			(#Vec3 A 0.021791 -0.089369 0.889363)
+			(#Vec3 B 0.0131013 -0.109058 0.468563)
+			(Radius 0.075000)
+		) // Capsule
+
+		(Capsule
+			(Part "Shin")
+			(#Vec3 A 0.0131013 0.109048 0.468563)
+			(#Vec3 B -0.00197392 0.126317 0.0773352)
+			(Radius 0.055000)
+		) // Capsule
+
+		(Capsule
+			(Part "Shin")
+			(#Vec3 A 0.0131013 -0.109058 0.468563)
+			(#Vec3 B -0.00197393 -0.126327 0.0773348)
+			(Radius 0.055000)
+		) // Capsule
+
+	) // BodyCapsules
+
+	(PinnedParticles :
+		(Pin
+			(Index 33)
+			(#Vec3 Pos 0.0824278 0.179773 1.35629)
+		) // Pin
+
+		(Pin
+			(Index 34)
+			(#Vec3 Pos 0.0946765 0.151876 1.36475)
+		) // Pin
+
+		(Pin
+			(Index 35)
+			(#Vec3 Pos 0.096069 0.143452 1.36611)
+		) // Pin
+
+		(Pin
+			(Index 36)
+			(#Vec3 Pos 0.0967684 0.133088 1.36825)
+		) // Pin
+
+		(Pin
+			(Index 37)
+			(#Vec3 Pos 0.0949989 0.120865 1.37384)
+		) // Pin
+
+		(Pin
+			(Index 38)
+			(#Vec3 Pos 0.0939234 0.106945 1.37699)
+		) // Pin
+
+		(Pin
+			(Index 39)
+			(#Vec3 Pos 0.0927317 0.0934415 1.3829)
+		) // Pin
+
+		(Pin
+			(Index 40)
+			(#Vec3 Pos 0.0938827 0.0798773 1.3882)
+		) // Pin
+
+		(Pin
+			(Index 41)
+			(#Vec3 Pos 0.116532 0.0574664 1.36447)
+		) // Pin
+
+		(Pin
+			(Index 42)
+			(#Vec3 Pos 0.136743 0.0382232 1.34637)
+		) // Pin
+
+		(Pin
+			(Index 43)
+			(#Vec3 Pos 0.147003 0.0138169 1.32795)
+		) // Pin
+
+		(Pin
+			(Index 44)
+			(#Vec3 Pos 0.147089 -0.0138406 1.32802)
+		) // Pin
+
+		(Pin
+			(Index 45)
+			(#Vec3 Pos 0.136616 -0.0381644 1.34621)
+		) // Pin
+
+		(Pin
+			(Index 46)
+			(#Vec3 Pos 0.116465 -0.0573995 1.36432)
+		) // Pin
+
+		(Pin
+			(Index 47)
+			(#Vec3 Pos 0.0938108 -0.0796856 1.38787)
+		) // Pin
+
+		(Pin
+			(Index 48)
+			(#Vec3 Pos 0.0926644 -0.0932216 1.38258)
+		) // Pin
+
+		(Pin
+			(Index 49)
+			(#Vec3 Pos 0.0937202 -0.107001 1.37637)
+		) // Pin
+
+		(Pin
+			(Index 50)
+			(#Vec3 Pos 0.0978304 -0.123392 1.36896)
+		) // Pin
+
+		(Pin
+			(Index 51)
+			(#Vec3 Pos 0.0984007 -0.135407 1.36384)
+		) // Pin
+
+		(Pin
+			(Index 52)
+			(#Vec3 Pos 0.0971216 -0.145497 1.36226)
+		) // Pin
+
+		(Pin
+			(Index 53)
+			(#Vec3 Pos 0.095534 -0.153865 1.36118)
+		) // Pin
+
+		(Pin
+			(Index 54)
+			(#Vec3 Pos 0.0826444 -0.180799 1.35308)
+		) // Pin
+
+		(Pin
+			(Index 295)
+			(#Vec3 Pos 0.0758476 -0.0729121 1.41575)
+		) // Pin
+
+		(Pin
+			(Index 296)
+			(#Vec3 Pos 0.00818801 -0.084135 1.38805)
+		) // Pin
+
+		(Pin
+			(Index 297)
+			(#Vec3 Pos -0.00295329 -0.0262535 1.38844)
+		) // Pin
+
+		(Pin
+			(Index 298)
+			(#Vec3 Pos -0.00297788 0.0262511 1.38845)
+		) // Pin
+
+		(Pin
+			(Index 299)
+			(#Vec3 Pos 0.00822624 0.0840879 1.38804)
+		) // Pin
+
+		(Pin
+			(Index 300)
+			(#Vec3 Pos 0.0758651 0.0730246 1.41602)
+		) // Pin
+
+	) // PinnedParticles
+
+	(SeamEdges :
+		(Edge
+			(Kind "neckline")
+			(Panel "front")
+			(A 40)
+			(B 41)
+		) // Edge
+
+		(Edge
+			(Kind "neckline")
+			(Panel "front")
+			(A 41)
+			(B 42)
+		) // Edge
+
+		(Edge
+			(Kind "neckline")
+			(Panel "front")
+			(A 42)
+			(B 43)
+		) // Edge
+
+		(Edge
+			(Kind "neckline")
+			(Panel "front")
+			(A 43)
+			(B 44)
+		) // Edge
+
+		(Edge
+			(Kind "neckline")
+			(Panel "front")
+			(A 44)
+			(B 45)
+		) // Edge
+
+		(Edge
+			(Kind "neckline")
+			(Panel "front")
+			(A 45)
+			(B 46)
+		) // Edge
+
+		(Edge
+			(Kind "neckline")
+			(Panel "front")
+			(A 46)
+			(B 47)
+		) // Edge
+
+		(Edge
+			(Kind "neckline")
+			(Panel "back")
+			(A 47)
+			(B 295)
+		) // Edge
+
+		(Edge
+			(Kind "neckline")
+			(Panel "back")
+			(A 295)
+			(B 296)
+		) // Edge
+
+		(Edge
+			(Kind "neckline")
+			(Panel "back")
+			(A 296)
+			(B 297)
+		) // Edge
+
+		(Edge
+			(Kind "neckline")
+			(Panel "back")
+			(A 297)
+			(B 298)
+		) // Edge
+
+		(Edge
+			(Kind "neckline")
+			(Panel "back")
+			(A 298)
+			(B 299)
+		) // Edge
+
+		(Edge
+			(Kind "neckline")
+			(Panel "back")
+			(A 299)
+			(B 300)
+		) // Edge
+
+		(Edge
+			(Kind "neckline")
+			(Panel "back")
+			(A 300)
+			(B 40)
+		) // Edge
+
+		(Edge
+			(Kind "shoulder")
+			(Panel "front")
+			(A 33)
+			(B 34)
+		) // Edge
+
+		(Edge
+			(Kind "shoulder")
+			(Panel "front")
+			(A 34)
+			(B 35)
+		) // Edge
+
+		(Edge
+			(Kind "shoulder")
+			(Panel "front")
+			(A 35)
+			(B 36)
+		) // Edge
+
+		(Edge
+			(Kind "shoulder")
+			(Panel "front")
+			(A 36)
+			(B 37)
+		) // Edge
+
+		(Edge
+			(Kind "shoulder")
+			(Panel "front")
+			(A 37)
+			(B 38)
+		) // Edge
+
+		(Edge
+			(Kind "shoulder")
+			(Panel "front")
+			(A 38)
+			(B 39)
+		) // Edge
+
+		(Edge
+			(Kind "shoulder")
+			(Panel "front")
+			(A 39)
+			(B 40)
+		) // Edge
+
+		(Edge
+			(Kind "shoulder")
+			(Panel "front")
+			(A 47)
+			(B 48)
+		) // Edge
+
+		(Edge
+			(Kind "shoulder")
+			(Panel "front")
+			(A 48)
+			(B 49)
+		) // Edge
+
+		(Edge
+			(Kind "shoulder")
+			(Panel "front")
+			(A 49)
+			(B 50)
+		) // Edge
+
+		(Edge
+			(Kind "shoulder")
+			(Panel "front")
+			(A 50)
+			(B 51)
+		) // Edge
+
+		(Edge
+			(Kind "shoulder")
+			(Panel "front")
+			(A 51)
+			(B 52)
+		) // Edge
+
+		(Edge
+			(Kind "shoulder")
+			(Panel "front")
+			(A 52)
+			(B 53)
+		) // Edge
+
+		(Edge
+			(Kind "shoulder")
+			(Panel "front")
+			(A 53)
+			(B 54)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "front")
+			(A 27)
+			(B 28)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "front")
+			(A 28)
+			(B 29)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "front")
+			(A 29)
+			(B 30)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "front")
+			(A 30)
+			(B 31)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "front")
+			(A 31)
+			(B 32)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "front")
+			(A 32)
+			(B 33)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "front")
+			(A 54)
+			(B 55)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "front")
+			(A 55)
+			(B 56)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "front")
+			(A 56)
+			(B 57)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "front")
+			(A 57)
+			(B 58)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "front")
+			(A 58)
+			(B 59)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "front")
+			(A 59)
+			(B 60)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "back")
+			(A 60)
+			(B 290)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "back")
+			(A 290)
+			(B 291)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "back")
+			(A 291)
+			(B 292)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "back")
+			(A 292)
+			(B 293)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "back")
+			(A 293)
+			(B 294)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "back")
+			(A 294)
+			(B 54)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "back")
+			(A 33)
+			(B 301)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "back")
+			(A 301)
+			(B 302)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "back")
+			(A 302)
+			(B 303)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "back")
+			(A 303)
+			(B 304)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "back")
+			(A 304)
+			(B 305)
+		) // Edge
+
+		(Edge
+			(Kind "armhole")
+			(Panel "back")
+			(A 305)
+			(B 27)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 14)
+			(B 15)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 15)
+			(B 16)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 16)
+			(B 17)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 17)
+			(B 18)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 18)
+			(B 19)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 19)
+			(B 20)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 20)
+			(B 21)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 21)
+			(B 22)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 22)
+			(B 23)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 23)
+			(B 24)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 24)
+			(B 25)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 25)
+			(B 26)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 26)
+			(B 27)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 60)
+			(B 61)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 61)
+			(B 62)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 62)
+			(B 63)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 63)
+			(B 64)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 64)
+			(B 65)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 65)
+			(B 66)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 66)
+			(B 67)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 67)
+			(B 68)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 68)
+			(B 69)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 69)
+			(B 70)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 70)
+			(B 71)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 71)
+			(B 72)
+		) // Edge
+
+		(Edge
+			(Kind "side")
+			(Panel "front")
+			(A 72)
+			(B 0)
+		) // Edge
+
+		(Edge
+			(Kind "underarm")
+			(Panel "left_sleeve")
+			(A 514)
+			(B 523)
+		) // Edge
+
+		(Edge
+			(Kind "underarm")
+			(Panel "left_sleeve")
+			(A 523)
+			(B 524)
+		) // Edge
+
+		(Edge
+			(Kind "underarm")
+			(Panel "left_sleeve")
+			(A 524)
+			(B 525)
+		) // Edge
+
+		(Edge
+			(Kind "underarm")
+			(Panel "left_sleeve")
+			(A 525)
+			(B 526)
+		) // Edge
+
+		(Edge
+			(Kind "underarm")
+			(Panel "left_sleeve")
+			(A 526)
+			(B 27)
+		) // Edge
+
+		(Edge
+			(Kind "underarm")
+			(Panel "right_sleeve")
+			(A 562)
+			(B 571)
+		) // Edge
+
+		(Edge
+			(Kind "underarm")
+			(Panel "right_sleeve")
+			(A 571)
+			(B 572)
+		) // Edge
+
+		(Edge
+			(Kind "underarm")
+			(Panel "right_sleeve")
+			(A 572)
+			(B 573)
+		) // Edge
+
+		(Edge
+			(Kind "underarm")
+			(Panel "right_sleeve")
+			(A 573)
+			(B 574)
+		) // Edge
+
+		(Edge
+			(Kind "underarm")
+			(Panel "right_sleeve")
+			(A 574)
+			(B 60)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "front")
+			(A 0)
+			(B 1)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "front")
+			(A 1)
+			(B 2)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "front")
+			(A 2)
+			(B 3)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "front")
+			(A 3)
+			(B 4)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "front")
+			(A 4)
+			(B 5)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "front")
+			(A 5)
+			(B 6)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "front")
+			(A 6)
+			(B 7)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "front")
+			(A 7)
+			(B 8)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "front")
+			(A 8)
+			(B 9)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "front")
+			(A 9)
+			(B 10)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "front")
+			(A 10)
+			(B 11)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "front")
+			(A 11)
+			(B 12)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "front")
+			(A 12)
+			(B 13)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "front")
+			(A 13)
+			(B 14)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "back")
+			(A 14)
+			(B 277)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "back")
+			(A 277)
+			(B 278)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "back")
+			(A 278)
+			(B 279)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "back")
+			(A 279)
+			(B 280)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "back")
+			(A 280)
+			(B 281)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "back")
+			(A 281)
+			(B 282)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "back")
+			(A 282)
+			(B 283)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "back")
+			(A 283)
+			(B 284)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "back")
+			(A 284)
+			(B 285)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "back")
+			(A 285)
+			(B 286)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "back")
+			(A 286)
+			(B 287)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "back")
+			(A 287)
+			(B 288)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "back")
+			(A 288)
+			(B 289)
+		) // Edge
+
+		(Edge
+			(Kind "hem")
+			(Panel "back")
+			(A 289)
+			(B 0)
+		) // Edge
+
+		(Edge
+			(Kind "cuff")
+			(Panel "left_sleeve")
+			(A 514)
+			(B 515)
+		) // Edge
+
+		(Edge
+			(Kind "cuff")
+			(Panel "left_sleeve")
+			(A 515)
+			(B 516)
+		) // Edge
+
+		(Edge
+			(Kind "cuff")
+			(Panel "left_sleeve")
+			(A 516)
+			(B 517)
+		) // Edge
+
+		(Edge
+			(Kind "cuff")
+			(Panel "left_sleeve")
+			(A 517)
+			(B 518)
+		) // Edge
+
+		(Edge
+			(Kind "cuff")
+			(Panel "left_sleeve")
+			(A 518)
+			(B 519)
+		) // Edge
+
+		(Edge
+			(Kind "cuff")
+			(Panel "left_sleeve")
+			(A 519)
+			(B 520)
+		) // Edge
+
+		(Edge
+			(Kind "cuff")
+			(Panel "left_sleeve")
+			(A 520)
+			(B 521)
+		) // Edge
+
+		(Edge
+			(Kind "cuff")
+			(Panel "left_sleeve")
+			(A 521)
+			(B 522)
+		) // Edge
+
+		(Edge
+			(Kind "cuff")
+			(Panel "left_sleeve")
+			(A 522)
+			(B 514)
+		) // Edge
+
+		(Edge
+			(Kind "cuff")
+			(Panel "right_sleeve")
+			(A 562)
+			(B 563)
+		) // Edge
+
+		(Edge
+			(Kind "cuff")
+			(Panel "right_sleeve")
+			(A 563)
+			(B 564)
+		) // Edge
+
+		(Edge
+			(Kind "cuff")
+			(Panel "right_sleeve")
+			(A 564)
+			(B 565)
+		) // Edge
+
+		(Edge
+			(Kind "cuff")
+			(Panel "right_sleeve")
+			(A 565)
+			(B 566)
+		) // Edge
+
+		(Edge
+			(Kind "cuff")
+			(Panel "right_sleeve")
+			(A 566)
+			(B 567)
+		) // Edge
+
+		(Edge
+			(Kind "cuff")
+			(Panel "right_sleeve")
+			(A 567)
+			(B 568)
+		) // Edge
+
+		(Edge
+			(Kind "cuff")
+			(Panel "right_sleeve")
+			(A 568)
+			(B 569)
+		) // Edge
+
+		(Edge
+			(Kind "cuff")
+			(Panel "right_sleeve")
+			(A 569)
+			(B 570)
+		) // Edge
+
+		(Edge
+			(Kind "cuff")
+			(Panel "right_sleeve")
+			(A 570)
+			(B 562)
+		) // Edge
+
+	) // SeamEdges
+
+	(PenetratingParticles :
+		(Particle
+			(Index 3)
+			(DepthMm 2.517908)
+			(#Vec3 Pos 0.0849327 -0.119022 0.937341)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 4)
+			(DepthMm 7.348721)
+			(#Vec3 Pos 0.0939672 -0.0885415 0.935835)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 5)
+			(DepthMm 6.625414)
+			(#Vec3 Pos 0.103596 -0.0579025 0.926265)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 6)
+			(DepthMm 1.837935)
+			(#Vec3 Pos 0.115321 -0.0260519 0.916053)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 75)
+			(DepthMm 10.748489)
+			(#Vec3 Pos 0.0727757 -0.113969 0.955001)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 76)
+			(DepthMm 13.494043)
+			(#Vec3 Pos 0.0883108 -0.0817462 0.951557)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 77)
+			(DepthMm 6.980199)
+			(#Vec3 Pos 0.105516 -0.051122 0.941567)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 78)
+			(DepthMm 2.308760)
+			(#Vec3 Pos 0.116737 -0.0172239 0.935233)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 86)
+			(DepthMm 7.339534)
+			(#Vec3 Pos 0.0518271 -0.128185 0.968189)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 87)
+			(DepthMm 16.291071)
+			(#Vec3 Pos 0.0725013 -0.101712 0.971065)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 88)
+			(DepthMm 11.404230)
+			(#Vec3 Pos 0.0945882 -0.0687406 0.965349)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 89)
+			(DepthMm 5.826853)
+			(#Vec3 Pos 0.110954 -0.0367866 0.959538)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 97)
+			(DepthMm 5.027865)
+			(#Vec3 Pos 0.0676391 -0.118185 0.983119)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 98)
+			(DepthMm 11.065673)
+			(#Vec3 Pos 0.0853452 -0.0884413 0.985659)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 99)
+			(DepthMm 6.739939)
+			(#Vec3 Pos 0.102937 -0.0550404 0.982605)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 107)
+			(DepthMm 4.526067)
+			(#Vec3 Pos 0.0782611 -0.104992 1.00247)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 108)
+			(DepthMm 5.512978)
+			(#Vec3 Pos 0.0938135 -0.0726747 1.00266)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 285)
+			(DepthMm 1.925889)
+			(#Vec3 Pos -0.0829103 -0.0772325 0.878347)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 286)
+			(DepthMm 4.181211)
+			(#Vec3 Pos -0.0660865 -0.109111 0.872787)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 287)
+			(DepthMm 2.521244)
+			(#Vec3 Pos -0.0442014 -0.131798 0.87359)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 290)
+			(DepthMm 42.259789)
+			(#Vec3 Pos -0.0355036 -0.133196 1.28664)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 291)
+			(DepthMm 37.887199)
+			(#Vec3 Pos -0.0185031 -0.133763 1.33587)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 292)
+			(DepthMm 10.491852)
+			(#Vec3 Pos 0.00352766 -0.150272 1.35551)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 297)
+			(DepthMm 32.362171)
+			(#Vec3 Pos -0.00295329 -0.0262535 1.38844)
+			(Pinned true)
+		) // Particle
+
+		(Particle
+			(Index 298)
+			(DepthMm 32.474186)
+			(#Vec3 Pos -0.00297788 0.0262511 1.38845)
+			(Pinned true)
+		) // Particle
+
+		(Particle
+			(Index 304)
+			(DepthMm 20.180103)
+			(#Vec3 Pos -0.0466322 0.158826 1.31748)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 365)
+			(DepthMm 2.184953)
+			(#Vec3 Pos -0.0158241 0.0814738 1.07653)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 370)
+			(DepthMm 2.462629)
+			(#Vec3 Pos -0.0219876 -0.0730371 1.07468)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 373)
+			(DepthMm 10.650082)
+			(#Vec3 Pos -0.0263297 0.0673885 1.10095)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 374)
+			(DepthMm 7.769772)
+			(#Vec3 Pos -0.0423942 0.0413512 1.10532)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 376)
+			(DepthMm 2.576407)
+			(#Vec3 Pos -0.0485222 -0.0279746 1.10474)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 377)
+			(DepthMm 11.511820)
+			(#Vec3 Pos -0.0320419 -0.0571879 1.10354)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 378)
+			(DepthMm 6.229664)
+			(#Vec3 Pos -0.017479 -0.0850088 1.10042)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 380)
+			(DepthMm 1.831236)
+			(#Vec3 Pos 0.000499212 0.108799 1.12109)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 381)
+			(DepthMm 12.002169)
+			(#Vec3 Pos -0.0239279 0.0861976 1.1239)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 382)
+			(DepthMm 18.261562)
+			(#Vec3 Pos -0.0365404 0.0569279 1.12742)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 383)
+			(DepthMm 15.354883)
+			(#Vec3 Pos -0.0453558 0.0244251 1.13141)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 384)
+			(DepthMm 10.151110)
+			(#Vec3 Pos -0.0484049 -0.00701173 1.1333)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 385)
+			(DepthMm 19.326366)
+			(#Vec3 Pos -0.0415633 -0.040605 1.13159)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 386)
+			(DepthMm 14.193723)
+			(#Vec3 Pos -0.0313027 -0.0732855 1.12397)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 387)
+			(DepthMm 6.717103)
+			(#Vec3 Pos -0.0115401 -0.0996946 1.12247)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 390)
+			(DepthMm 11.771408)
+			(#Vec3 Pos -0.0221239 0.102591 1.14863)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 391)
+			(DepthMm 21.363560)
+			(#Vec3 Pos -0.037311 0.0752824 1.15024)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 392)
+			(DepthMm 25.201962)
+			(#Vec3 Pos -0.046352 0.0436898 1.15471)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 393)
+			(DepthMm 25.555428)
+			(#Vec3 Pos -0.0435504 0.00904961 1.15948)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 394)
+			(DepthMm 25.860069)
+			(#Vec3 Pos -0.0460111 -0.0239406 1.1577)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 395)
+			(DepthMm 23.666542)
+			(#Vec3 Pos -0.0447156 -0.0552287 1.15309)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 396)
+			(DepthMm 18.521343)
+			(#Vec3 Pos -0.0305307 -0.0889912 1.15076)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 397)
+			(DepthMm 3.657573)
+			(#Vec3 Pos -0.00746502 -0.114639 1.1454)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 399)
+			(DepthMm 10.250837)
+			(#Vec3 Pos -0.0167209 0.116794 1.17128)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 400)
+			(DepthMm 23.445549)
+			(#Vec3 Pos -0.0363328 0.0928704 1.17408)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 401)
+			(DepthMm 31.521286)
+			(#Vec3 Pos -0.0502125 0.0577258 1.18125)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 402)
+			(DepthMm 32.992538)
+			(#Vec3 Pos -0.0506591 0.0275944 1.18331)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 403)
+			(DepthMm 30.897100)
+			(#Vec3 Pos -0.0497118 -0.00765736 1.18549)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 404)
+			(DepthMm 32.750332)
+			(#Vec3 Pos -0.0521809 -0.0392402 1.18349)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 405)
+			(DepthMm 28.296125)
+			(#Vec3 Pos -0.0455078 -0.0741907 1.17731)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 406)
+			(DepthMm 20.182655)
+			(#Vec3 Pos -0.03144 -0.10189 1.1757)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 410)
+			(DepthMm 24.734478)
+			(#Vec3 Pos -0.0368917 0.107015 1.20016)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 411)
+			(DepthMm 34.982140)
+			(#Vec3 Pos -0.0503704 0.07886 1.2046)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 412)
+			(DepthMm 39.017014)
+			(#Vec3 Pos -0.0555644 0.0430698 1.20971)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 413)
+			(DepthMm 38.452686)
+			(#Vec3 Pos -0.0524078 0.00880099 1.21406)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 414)
+			(DepthMm 39.115345)
+			(#Vec3 Pos -0.0541759 -0.0206932 1.21333)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 415)
+			(DepthMm 38.577309)
+			(#Vec3 Pos -0.05592 -0.0544036 1.21136)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 416)
+			(DepthMm 31.259432)
+			(#Vec3 Pos -0.0458236 -0.0920689 1.20379)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 417)
+			(DepthMm 19.131193)
+			(#Vec3 Pos -0.0286087 -0.117652 1.20137)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 420)
+			(DepthMm 24.355120)
+			(#Vec3 Pos -0.0309202 0.121569 1.22724)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 421)
+			(DepthMm 36.172333)
+			(#Vec3 Pos -0.0484579 0.0951127 1.23108)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 422)
+			(DepthMm 44.810211)
+			(#Vec3 Pos -0.0560129 0.0604622 1.23889)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 423)
+			(DepthMm 44.390682)
+			(#Vec3 Pos -0.0548801 0.0289045 1.24113)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 424)
+			(DepthMm 43.078892)
+			(#Vec3 Pos -0.0516739 -0.00562426 1.24325)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 425)
+			(DepthMm 44.381187)
+			(#Vec3 Pos -0.0557252 -0.0359947 1.24211)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 426)
+			(DepthMm 42.500992)
+			(#Vec3 Pos -0.0549559 -0.0733633 1.23695)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 427)
+			(DepthMm 36.198063)
+			(#Vec3 Pos -0.0428102 -0.104528 1.23561)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 428)
+			(DepthMm 15.446555)
+			(#Vec3 Pos -0.0226196 -0.131496 1.22966)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 431)
+			(DepthMm 23.597082)
+			(#Vec3 Pos -0.0269803 0.131933 1.25376)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 432)
+			(DepthMm 44.927387)
+			(#Vec3 Pos -0.0403996 0.108144 1.26073)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 433)
+			(DepthMm 48.032017)
+			(#Vec3 Pos -0.0521832 0.0752567 1.26843)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 434)
+			(DepthMm 49.648800)
+			(#Vec3 Pos -0.0523368 0.0431185 1.27093)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 435)
+			(DepthMm 48.436630)
+			(#Vec3 Pos -0.0484531 0.0138138 1.27211)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 436)
+			(DepthMm 48.894947)
+			(#Vec3 Pos -0.0494352 -0.0202703 1.27227)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 437)
+			(DepthMm 49.807079)
+			(#Vec3 Pos -0.0527109 -0.0490445 1.27307)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 438)
+			(DepthMm 47.215164)
+			(#Vec3 Pos -0.0488835 -0.0842117 1.26884)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 439)
+			(DepthMm 45.134758)
+			(#Vec3 Pos -0.0371688 -0.111522 1.26568)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 443)
+			(DepthMm 37.736294)
+			(#Vec3 Pos -0.022831 0.144146 1.28007)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 444)
+			(DepthMm 52.002048)
+			(#Vec3 Pos -0.032746 0.116625 1.29135)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 445)
+			(DepthMm 50.678688)
+			(#Vec3 Pos -0.0414464 0.0908812 1.29643)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 446)
+			(DepthMm 53.576965)
+			(#Vec3 Pos -0.0461081 0.0590978 1.3011)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 447)
+			(DepthMm 54.353046)
+			(#Vec3 Pos -0.0433213 0.0292182 1.30121)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 448)
+			(DepthMm 53.066185)
+			(#Vec3 Pos -0.0399135 -0.00326957 1.3016)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 449)
+			(DepthMm 54.973499)
+			(#Vec3 Pos -0.042827 -0.0313316 1.30233)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 450)
+			(DepthMm 54.641945)
+			(#Vec3 Pos -0.0438819 -0.0637368 1.30276)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 451)
+			(DepthMm 54.516674)
+			(#Vec3 Pos -0.0365033 -0.0896302 1.30279)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 452)
+			(DepthMm 54.870819)
+			(#Vec3 Pos -0.0297298 -0.114819 1.2975)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 453)
+			(DepthMm 45.156063)
+			(#Vec3 Pos -0.0244321 -0.137969 1.286)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 454)
+			(DepthMm 49.737041)
+			(#Vec3 Pos -0.0196055 0.153384 1.30521)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 456)
+			(DepthMm 53.845615)
+			(#Vec3 Pos -0.0261422 0.101782 1.32264)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 457)
+			(DepthMm 54.800140)
+			(#Vec3 Pos -0.0330386 0.0754066 1.32791)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 458)
+			(DepthMm 58.639149)
+			(#Vec3 Pos -0.0342062 0.0426603 1.33062)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 459)
+			(DepthMm 59.634892)
+			(#Vec3 Pos -0.03116 0.01357 1.33)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 460)
+			(DepthMm 60.583450)
+			(#Vec3 Pos -0.0301682 -0.0172894 1.33244)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 461)
+			(DepthMm 60.135777)
+			(#Vec3 Pos -0.0313178 -0.0445374 1.33417)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 462)
+			(DepthMm 57.479492)
+			(#Vec3 Pos -0.0292179 -0.0760542 1.32944)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 463)
+			(DepthMm 55.476883)
+			(#Vec3 Pos -0.0205903 -0.10257 1.32633)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 464)
+			(DepthMm 52.947041)
+			(#Vec3 Pos -0.0180619 -0.12443 1.32055)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 465)
+			(DepthMm 48.182724)
+			(#Vec3 Pos -0.0156743 -0.146111 1.31729)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 466)
+			(DepthMm 21.438055)
+			(#Vec3 Pos -0.00928618 0.173288 1.33009)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 467)
+			(DepthMm 29.205347)
+			(#Vec3 Pos -0.00688539 0.142863 1.34088)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 468)
+			(DepthMm 30.540995)
+			(#Vec3 Pos -0.00938612 0.117092 1.34602)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 469)
+			(DepthMm 35.767246)
+			(#Vec3 Pos -0.0167616 0.0892025 1.35052)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 470)
+			(DepthMm 40.604881)
+			(#Vec3 Pos -0.0207277 0.0591057 1.35686)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 471)
+			(DepthMm 53.184658)
+			(#Vec3 Pos -0.0199323 0.0262631 1.36043)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 472)
+			(DepthMm 56.443890)
+			(#Vec3 Pos -0.0167489 -0.000755006 1.36076)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 473)
+			(DepthMm 48.577072)
+			(#Vec3 Pos -0.0195762 -0.0344698 1.35974)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 474)
+			(DepthMm 33.524689)
+			(#Vec3 Pos -0.0159133 -0.063059 1.36046)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 475)
+			(DepthMm 29.031727)
+			(#Vec3 Pos -0.0105316 -0.0917432 1.35334)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 476)
+			(DepthMm 25.047661)
+			(#Vec3 Pos -0.00307081 -0.1168 1.34948)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 477)
+			(DepthMm 25.875416)
+			(#Vec3 Pos -0.00167631 -0.140282 1.34391)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 480)
+			(DepthMm 4.347936)
+			(#Vec3 Pos 0.00331843 0.107927 1.37164)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 481)
+			(DepthMm 10.878663)
+			(#Vec3 Pos -0.00487155 0.0756373 1.37899)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 482)
+			(DepthMm 25.104959)
+			(#Vec3 Pos -0.00852647 0.0459869 1.38189)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 483)
+			(DepthMm 47.302578)
+			(#Vec3 Pos -0.00943931 -0.00354774 1.37901)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 484)
+			(DepthMm 43.766918)
+			(#Vec3 Pos -0.00454434 -0.00743078 1.3876)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 485)
+			(DepthMm 18.129246)
+			(#Vec3 Pos -0.00443704 -0.0502324 1.38527)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 486)
+			(DepthMm 3.427970)
+			(#Vec3 Pos 0.000345078 -0.08235 1.38101)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 487)
+			(DepthMm 2.445122)
+			(#Vec3 Pos 0.00758364 -0.110603 1.37088)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 495)
+			(DepthMm 17.763721)
+			(#Vec3 Pos 0.00932688 0.0331563 1.40836)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 496)
+			(DepthMm 32.377266)
+			(#Vec3 Pos 0.0104612 -0.00299802 1.41007)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 497)
+			(DepthMm 10.926315)
+			(#Vec3 Pos 0.00997025 -0.0412328 1.40732)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 515)
+			(DepthMm 5.990602)
+			(#Vec3 Pos -0.0211139 0.196483 1.19249)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 516)
+			(DepthMm 19.429787)
+			(#Vec3 Pos -0.00797514 0.240129 1.2116)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 528)
+			(DepthMm 8.206492)
+			(#Vec3 Pos 0.0137336 0.217024 1.22355)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 533)
+			(DepthMm 8.703278)
+			(#Vec3 Pos -0.0530896 0.185873 1.30588)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 534)
+			(DepthMm 13.845251)
+			(#Vec3 Pos -0.0581178 0.154952 1.28155)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 541)
+			(DepthMm 9.170199)
+			(#Vec3 Pos -0.0300703 0.189173 1.32895)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 542)
+			(DepthMm 24.942533)
+			(#Vec3 Pos -0.04227 0.160111 1.31356)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 543)
+			(DepthMm 35.176132)
+			(#Vec3 Pos -0.0383573 0.140897 1.28337)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 550)
+			(DepthMm 22.780197)
+			(#Vec3 Pos -0.0233146 0.164888 1.33414)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 552)
+			(DepthMm 21.639551)
+			(#Vec3 Pos -0.0288504 0.143228 1.26195)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 560)
+			(DepthMm 27.465330)
+			(#Vec3 Pos -0.0113533 0.145724 1.34248)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 561)
+			(DepthMm 42.177544)
+			(#Vec3 Pos -0.0308391 0.136839 1.28474)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 569)
+			(DepthMm 24.923586)
+			(#Vec3 Pos -0.0366604 -0.225481 1.22998)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 570)
+			(DepthMm 10.925811)
+			(#Vec3 Pos -0.0474751 -0.183848 1.22519)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 571)
+			(DepthMm 12.960946)
+			(#Vec3 Pos -0.0354214 -0.145458 1.25518)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 572)
+			(DepthMm 3.301000)
+			(#Vec3 Pos -0.00614945 -0.148997 1.24895)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 574)
+			(DepthMm 5.507340)
+			(#Vec3 Pos -0.0100637 -0.141837 1.23932)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 575)
+			(DepthMm 24.189922)
+			(#Vec3 Pos -0.0568882 -0.133303 1.28711)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 576)
+			(DepthMm 9.410323)
+			(#Vec3 Pos -0.0585966 -0.150197 1.3259)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 581)
+			(DepthMm 17.074036)
+			(#Vec3 Pos -0.0106555 -0.219225 1.25405)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 582)
+			(DepthMm 20.773254)
+			(#Vec3 Pos -0.0146276 -0.188857 1.23368)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 583)
+			(DepthMm 25.190035)
+			(#Vec3 Pos -0.0448812 -0.136436 1.27053)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 584)
+			(DepthMm 36.734547)
+			(#Vec3 Pos -0.0389945 -0.126068 1.31845)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 585)
+			(DepthMm 10.418457)
+			(#Vec3 Pos -0.0393847 -0.158521 1.3452)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 590)
+			(DepthMm 13.425328)
+			(#Vec3 Pos 0.00604916 -0.201306 1.25467)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 591)
+			(DepthMm 4.255759)
+			(#Vec3 Pos 0.00138773 -0.168454 1.24507)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 592)
+			(DepthMm 34.970570)
+			(#Vec3 Pos -0.0452219 -0.123471 1.31015)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 593)
+			(DepthMm 29.494118)
+			(#Vec3 Pos -0.0205554 -0.135091 1.34455)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 601)
+			(DepthMm 30.307743)
+			(#Vec3 Pos -0.0488838 -0.131723 1.30615)
+			(Pinned false)
+		) // Particle
+
+		(Particle
+			(Index 602)
+			(DepthMm 5.817106)
+			(#Vec3 Pos -0.036582 -0.160198 1.35222)
+			(Pinned false)
+		) // Particle
+
+	) // PenetratingParticles
+
+	(InvertedTriangles :
+		(Triangle
+			(Index 532)
+			(Panel "back")
+			(A 302)
+			(B 303)
+			(C 466)
+			(NormalDotBody -0.400027)
+		) // Triangle
+
+		(Triangle
+			(Index 533)
+			(Panel "back")
+			(A 305)
+			(B 27)
+			(C 442)
+			(NormalDotBody -0.773272)
+		) // Triangle
+
+		(Triangle
+			(Index 740)
+			(Panel "back")
+			(A 27)
+			(B 430)
+			(C 442)
+			(NormalDotBody -0.711698)
+		) // Triangle
+
+		(Triangle
+			(Index 800)
+			(Panel "back")
+			(A 442)
+			(B 443)
+			(C 454)
+			(NormalDotBody -0.359172)
+		) // Triangle
+
+		(Triangle
+			(Index 824)
+			(Panel "back")
+			(A 304)
+			(B 442)
+			(C 454)
+			(NormalDotBody -0.556657)
+		) // Triangle
+
+		(Triangle
+			(Index 842)
+			(Panel "back")
+			(A 453)
+			(B 290)
+			(C 465)
+			(NormalDotBody -0.599189)
+		) // Triangle
+
+		(Triangle
+			(Index 844)
+			(Panel "back")
+			(A 290)
+			(B 291)
+			(C 465)
+			(NormalDotBody -0.961831)
+		) // Triangle
+
+		(Triangle
+			(Index 854)
+			(Panel "back")
+			(A 470)
+			(B 471)
+			(C 482)
+			(NormalDotBody -0.456812)
+		) // Triangle
+
+		(Triangle
+			(Index 856)
+			(Panel "back")
+			(A 472)
+			(B 473)
+			(C 484)
+			(NormalDotBody -0.765805)
+		) // Triangle
+
+		(Triangle
+			(Index 860)
+			(Panel "back")
+			(A 473)
+			(B 474)
+			(C 485)
+			(NormalDotBody -0.407270)
+		) // Triangle
+
+		(Triangle
+			(Index 868)
+			(Panel "back")
+			(A 291)
+			(B 292)
+			(C 465)
+			(NormalDotBody -0.347375)
+		) // Triangle
+
+		(Triangle
+			(Index 876)
+			(Panel "back")
+			(A 493)
+			(B 494)
+			(C 505)
+			(NormalDotBody -0.454404)
+		) // Triangle
+
+		(Triangle
+			(Index 878)
+			(Panel "back")
+			(A 482)
+			(B 483)
+			(C 495)
+			(NormalDotBody -0.654175)
+		) // Triangle
+
+		(Triangle
+			(Index 880)
+			(Panel "back")
+			(A 471)
+			(B 472)
+			(C 483)
+			(NormalDotBody -0.558183)
+		) // Triangle
+
+		(Triangle
+			(Index 881)
+			(Panel "back")
+			(A 470)
+			(B 458)
+			(C 471)
+			(NormalDotBody -0.257286)
+		) // Triangle
+
+		(Triangle
+			(Index 882)
+			(Panel "back")
+			(A 483)
+			(B 484)
+			(C 496)
+			(NormalDotBody -0.835964)
+		) // Triangle
+
+		(Triangle
+			(Index 903)
+			(Panel "back")
+			(A 481)
+			(B 470)
+			(C 482)
+			(NormalDotBody -0.403747)
+		) // Triangle
+
+		(Triangle
+			(Index 905)
+			(Panel "back")
+			(A 482)
+			(B 471)
+			(C 483)
+			(NormalDotBody -0.507716)
+		) // Triangle
+
+		(Triangle
+			(Index 906)
+			(Panel "back")
+			(A 484)
+			(B 485)
+			(C 497)
+			(NormalDotBody -0.438614)
+		) // Triangle
+
+		(Triangle
+			(Index 907)
+			(Panel "back")
+			(A 483)
+			(B 472)
+			(C 484)
+			(NormalDotBody -0.620474)
+		) // Triangle
+
+		(Triangle
+			(Index 908)
+			(Panel "back")
+			(A 485)
+			(B 486)
+			(C 498)
+			(NormalDotBody -0.253633)
+		) // Triangle
+
+		(Triangle
+			(Index 909)
+			(Panel "back")
+			(A 484)
+			(B 473)
+			(C 485)
+			(NormalDotBody -0.439367)
+		) // Triangle
+
+		(Triangle
+			(Index 911)
+			(Panel "back")
+			(A 485)
+			(B 474)
+			(C 486)
+			(NormalDotBody -0.357930)
+		) // Triangle
+
+		(Triangle
+			(Index 926)
+			(Panel "back")
+			(A 299)
+			(B 300)
+			(C 505)
+			(NormalDotBody -0.946046)
+		) // Triangle
+
+		(Triangle
+			(Index 931)
+			(Panel "back")
+			(A 495)
+			(B 483)
+			(C 496)
+			(NormalDotBody -0.825593)
+		) // Triangle
+
+		(Triangle
+			(Index 933)
+			(Panel "back")
+			(A 496)
+			(B 484)
+			(C 497)
+			(NormalDotBody -0.761883)
+		) // Triangle
+
+		(Triangle
+			(Index 934)
+			(Panel "back")
+			(A 295)
+			(B 296)
+			(C 507)
+			(NormalDotBody -0.881664)
+		) // Triangle
+
+		(Triangle
+			(Index 935)
+			(Panel "back")
+			(A 497)
+			(B 485)
+			(C 498)
+			(NormalDotBody -0.280951)
+		) // Triangle
+
+		(Triangle
+			(Index 950)
+			(Panel "back")
+			(A 494)
+			(B 495)
+			(C 506)
+			(NormalDotBody -0.263912)
+		) // Triangle
+
+		(Triangle
+			(Index 970)
+			(Panel "left_sleeve")
+			(A 28)
+			(B 526)
+			(C 553)
+			(NormalDotBody -0.825110)
+		) // Triangle
+
+		(Triangle
+			(Index 972)
+			(Panel "left_sleeve")
+			(A 305)
+			(B 304)
+			(C 561)
+			(NormalDotBody -0.565567)
+		) // Triangle
+
+		(Triangle
+			(Index 978)
+			(Panel "left_sleeve")
+			(A 523)
+			(B 524)
+			(C 543)
+			(NormalDotBody -0.791728)
+		) // Triangle
+
+		(Triangle
+			(Index 980)
+			(Panel "left_sleeve")
+			(A 534)
+			(B 523)
+			(C 543)
+			(NormalDotBody -0.431352)
+		) // Triangle
+
+		(Triangle
+			(Index 982)
+			(Panel "left_sleeve")
+			(A 524)
+			(B 523)
+			(C 535)
+			(NormalDotBody -0.386575)
+		) // Triangle
+
+		(Triangle
+			(Index 983)
+			(Panel "left_sleeve")
+			(A 525)
+			(B 524)
+			(C 535)
+			(NormalDotBody -0.267176)
+		) // Triangle
+
+		(Triangle
+			(Index 1009)
+			(Panel "left_sleeve")
+			(A 524)
+			(B 525)
+			(C 552)
+			(NormalDotBody -0.313578)
+		) // Triangle
+
+		(Triangle
+			(Index 1041)
+			(Panel "left_sleeve")
+			(A 302)
+			(B 559)
+			(C 560)
+			(NormalDotBody -0.332989)
+		) // Triangle
+
+		(Triangle
+			(Index 1043)
+			(Panel "left_sleeve")
+			(A 304)
+			(B 303)
+			(C 560)
+			(NormalDotBody -0.685820)
+		) // Triangle
+
+		(Triangle
+			(Index 1046)
+			(Panel "left_sleeve")
+			(A 551)
+			(B 543)
+			(C 552)
+			(NormalDotBody -0.772317)
+		) // Triangle
+
+		(Triangle
+			(Index 1061)
+			(Panel "left_sleeve")
+			(A 303)
+			(B 302)
+			(C 560)
+			(NormalDotBody -0.337288)
+		) // Triangle
+
+		(Triangle
+			(Index 1063)
+			(Panel "left_sleeve")
+			(A 304)
+			(B 560)
+			(C 561)
+			(NormalDotBody -0.263037)
+		) // Triangle
+
+		(Triangle
+			(Index 1064)
+			(Panel "left_sleeve")
+			(A 560)
+			(B 551)
+			(C 561)
+			(NormalDotBody -0.594397)
+		) // Triangle
+
+		(Triangle
+			(Index 1066)
+			(Panel "right_sleeve")
+			(A 290)
+			(B 60)
+			(C 574)
+			(NormalDotBody -0.330913)
+		) // Triangle
+
+		(Triangle
+			(Index 1069)
+			(Panel "right_sleeve")
+			(A 290)
+			(B 574)
+			(C 601)
+			(NormalDotBody -0.444770)
+		) // Triangle
+
+		(Triangle
+			(Index 1075)
+			(Panel "right_sleeve")
+			(A 571)
+			(B 562)
+			(C 575)
+			(NormalDotBody -0.494915)
+		) // Triangle
+
+		(Triangle
+			(Index 1081)
+			(Panel "right_sleeve")
+			(A 572)
+			(B 571)
+			(C 583)
+			(NormalDotBody -0.633791)
+		) // Triangle
+
+		(Triangle
+			(Index 1087)
+			(Panel "right_sleeve")
+			(A 291)
+			(B 290)
+			(C 601)
+			(NormalDotBody -0.369424)
+		) // Triangle
+
+		(Triangle
+			(Index 1106)
+			(Panel "right_sleeve")
+			(A 598)
+			(B 599)
+			(C 608)
+			(NormalDotBody -0.853917)
+		) // Triangle
+
+		(Triangle
+			(Index 1126)
+			(Panel "right_sleeve")
+			(A 600)
+			(B 574)
+			(C 609)
+			(NormalDotBody -0.769773)
+		) // Triangle
+
+		(Triangle
+			(Index 1128)
+			(Panel "right_sleeve")
+			(A 573)
+			(B 583)
+			(C 592)
+			(NormalDotBody -0.738872)
+		) // Triangle
+
+		(Triangle
+			(Index 1131)
+			(Panel "right_sleeve")
+			(A 592)
+			(B 584)
+			(C 593)
+			(NormalDotBody -0.471726)
+		) // Triangle
+
+		(Triangle
+			(Index 1144)
+			(Panel "right_sleeve")
+			(A 573)
+			(B 574)
+			(C 600)
+			(NormalDotBody -0.667774)
+		) // Triangle
+
+		(Triangle
+			(Index 1147)
+			(Panel "right_sleeve")
+			(A 592)
+			(B 593)
+			(C 602)
+			(NormalDotBody -0.567545)
+		) // Triangle
+
+		(Triangle
+			(Index 1149)
+			(Panel "right_sleeve")
+			(A 601)
+			(B 592)
+			(C 602)
+			(NormalDotBody -0.852773)
+		) // Triangle
+
+		(Triangle
+			(Index 1151)
+			(Panel "right_sleeve")
+			(A 602)
+			(B 593)
+			(C 603)
+			(NormalDotBody -0.584858)
+		) // Triangle
+
+		(Triangle
+			(Index 1161)
+			(Panel "right_sleeve")
+			(A 607)
+			(B 598)
+			(C 608)
+			(NormalDotBody -0.489297)
+		) // Triangle
+
+		(Triangle
+			(Index 1163)
+			(Panel "right_sleeve")
+			(A 608)
+			(B 599)
+			(C 609)
+			(NormalDotBody -0.280349)
+		) // Triangle
+
+	) // InvertedTriangles
+
+) // ShirtDiag

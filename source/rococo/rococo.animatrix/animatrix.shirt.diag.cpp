@@ -197,9 +197,9 @@ namespace Rococo::Animatrix::ShirtDiag
 		char bodyPath[600] = { 0 };
 		char shirtPath[600] = { 0 };
 		char sexmlPath[600] = { 0 };
-		SafeFormat(bodyPath, "%s\animatrix.cloth.dump.body.obj", fullDir);
-		SafeFormat(shirtPath, "%s\animatrix.cloth.dump.shirt.obj", fullDir);
-		SafeFormat(sexmlPath, "%s\animatrix.cloth.dump.sexml", fullDir);
+		SafeFormat(bodyPath, "%s\\animatrix.cloth.dump.body.obj", fullDir);
+		SafeFormat(shirtPath, "%s\\animatrix.cloth.dump.shirt.obj", fullDir);
+		SafeFormat(sexmlPath, "%s\\animatrix.cloth.dump.sexml", fullDir);
 
 		if (params.bodyVertices && params.bodyVertexCount > 0 && params.bodyTriangles && params.bodyTriangleCount > 0)
 		{
