@@ -4,6 +4,7 @@
 #include <rococo.tailor.h>
 #include <vector>
 #include <algorithm>
+#include <unordered_map>
 #include <math.h>
 #include <float.h>
 
@@ -606,3 +607,336 @@ namespace Rococo::Tailor
 		}
 	}
 }
+
+namespace Rococo::Tailor
+{
+	// A collar or lapel is worn on top of the bodice, but the cloth solver has no cloth-to-cloth collision, so a settled collar or lapel can sink into or through the front bodice,
+	// where it shows as a strip z-fighting with, or poking through, the chest. Each collar particle within reach of the front bodice is moved out along the bodice's outward normal
+	// (the normal of the nearest front triangle, turned to face the body's forward) until it is at least clearance in front of it. Particles further than maxReach from the front
+	// bodice, such as the back of the collar, are left alone
+	ROCOCO_TAILOR_API int32 LiftCollarInFrontOfBodice(
+		Vec3* positions,
+		int32 particleCount,
+		const Maths::Physics::ParticleTriangle* triangles,
+		int32 triangleCount,
+		const int32* trianglePanels,
+		int32 frontPanel,
+		int32 collarPanel,
+		Vec3 forward,
+		float clearance,
+		float maxReach)
+	{
+		if (!positions || !triangles || !trianglePanels || particleCount <= 0 || triangleCount <= 0 || frontPanel < 0 || collarPanel < 0) return 0;
+
+		std::vector<uint8> isCollar((size_t)particleCount, 0);
+		int32 collarCount = 0;
+		int32 frontCount = 0;
+		for (int32 t = 0; t < triangleCount; t++)
+		{
+			const auto& tri = triangles[t];
+			if (tri.a < 0 || tri.b < 0 || tri.c < 0 || tri.a >= particleCount || tri.b >= particleCount || tri.c >= particleCount) continue;
+			if (trianglePanels[t] == frontPanel) frontCount++;
+			if (trianglePanels[t] != collarPanel) continue;
+			for (int32 k : { tri.a, tri.b, tri.c })
+			{
+				if (!isCollar[(size_t)k]) { isCollar[(size_t)k] = 1; collarCount++; }
+			}
+		}
+		if (collarCount == 0 || frontCount == 0) return 0;
+
+		Vec3 fwd = NormalizeOr(forward, Vec3{ 0, 1, 0 });
+		int32 moved = 0;
+		for (int32 i = 0; i < particleCount; i++)
+		{
+			if (!isCollar[(size_t)i]) continue;
+			Vec3 p = positions[i];
+			float bestSq = maxReach * maxReach;
+			Vec3 bestQ{ 0, 0, 0 };
+			Vec3 bestN{ 0, 0, 0 };
+			bool found = false;
+			for (int32 t = 0; t < triangleCount; t++)
+			{
+				if (trianglePanels[t] != frontPanel) continue;
+				const auto& tri = triangles[t];
+				if (tri.a < 0 || tri.b < 0 || tri.c < 0 || tri.a >= particleCount || tri.b >= particleCount || tri.c >= particleCount) continue;
+				Vec3 a = positions[tri.a];
+				Vec3 b = positions[tri.b];
+				Vec3 c = positions[tri.c];
+				Vec3 w{ 0, 0, 0 };
+				Vec3 q = Maths::Physics::GetClosestPointOnTriangle(p, a, b, c, OUT w);
+				float dSq = LengthSq(p - q);
+				if (dSq >= bestSq) continue;
+				Vec3 n = Cross(b - a, c - a);
+				if (LengthSq(n) < 1.0e-14f) continue;
+				bestSq = dSq;
+				bestQ = q;
+				bestN = Normalize(n);
+				found = true;
+			}
+			if (!found) continue;
+			if (Dot(bestN, fwd) < 0.0f) bestN = -bestN;
+			float depth = Dot(p - bestQ, bestN);
+			if (depth >= clearance) continue;
+			positions[i] = p + bestN * (clearance - depth);
+			moved++;
+		}
+		return moved;
+	}
+}
+
+namespace
+{
+	// A uniform grid of triangle or point indices over an axis aligned box, for neighbour queries
+	struct CoverGrid
+	{
+		Vec3 lo{ 0, 0, 0 };
+		float cell = 0.02f;
+		int32 nx = 1;
+		int32 ny = 1;
+		int32 nz = 1;
+		std::vector<int32> start; // nx*ny*nz + 1 offsets into items
+		std::vector<int32> items;
+
+		int32 Coord(float v, float o, int32 n) const
+		{
+			int32 c = (int32)floorf((v - o) / cell);
+			return c < 0 ? 0 : (c >= n ? n - 1 : c);
+		}
+
+		int32 Index(int32 x, int32 y, int32 z) const { return (z * ny + y) * nx + x; }
+
+		void Build(Vec3 bMin, Vec3 bMax, float cellSize, const std::vector<Vec3>& mins, const std::vector<Vec3>& maxs)
+		{
+			cell = cellSize > 1.0e-4f ? cellSize : 1.0e-4f;
+			lo = bMin;
+			auto count = [&](float a, float b) { int32 n = (int32)floorf((b - a) / cell) + 1; return n < 1 ? 1 : (n > 256 ? 256 : n); };
+			nx = count(bMin.x, bMax.x);
+			ny = count(bMin.y, bMax.y);
+			nz = count(bMin.z, bMax.z);
+			// Keep the cell size consistent with a capped count
+			float span = max(bMax.x - bMin.x, max(bMax.y - bMin.y, bMax.z - bMin.z));
+			if (span / cell > 255.0f) cell = span / 255.0f;
+
+			int32 cells = nx * ny * nz;
+			std::vector<int32> counts((size_t)cells + 1, 0);
+			auto each = [&](size_t i, auto&& fn)
+			{
+				int32 x0 = Coord(mins[i].x, lo.x, nx), x1 = Coord(maxs[i].x, lo.x, nx);
+				int32 y0 = Coord(mins[i].y, lo.y, ny), y1 = Coord(maxs[i].y, lo.y, ny);
+				int32 z0 = Coord(mins[i].z, lo.z, nz), z1 = Coord(maxs[i].z, lo.z, nz);
+				for (int32 z = z0; z <= z1; z++) for (int32 y = y0; y <= y1; y++) for (int32 x = x0; x <= x1; x++) fn(Index(x, y, z));
+			};
+			for (size_t i = 0; i < mins.size(); i++) each(i, [&](int32 c) { counts[(size_t)c + 1]++; });
+			for (int32 c = 0; c < cells; c++) counts[(size_t)c + 1] += counts[(size_t)c];
+			start = counts;
+			items.assign((size_t)counts[(size_t)cells], 0);
+			std::vector<int32> fill(start.begin(), start.end() - 1);
+			for (size_t i = 0; i < mins.size(); i++) each(i, [&](int32 c) { items[(size_t)fill[(size_t)c]++] = (int32)i; });
+		}
+	};
+
+	bool RayHitsTriangle(Vec3 o, Vec3 d, Vec3 a, Vec3 b, Vec3 c, float tMin, float tMax)
+	{
+		Vec3 e1 = b - a;
+		Vec3 e2 = c - a;
+		Vec3 pv = Cross(d, e2);
+		float det = Dot(e1, pv);
+		if (fabsf(det) < 1.0e-12f) return false;
+		float inv = 1.0f / det;
+		Vec3 tv = o - a;
+		float u = Dot(tv, pv) * inv;
+		if (u < -1.0e-5f || u > 1.0f + 1.0e-5f) return false;
+		Vec3 qv = Cross(tv, e1);
+		float v = Dot(d, qv) * inv;
+		if (v < -1.0e-5f || u + v > 1.0f + 1.0e-5f) return false;
+		float t = Dot(e2, qv) * inv;
+		return t >= tMin && t <= tMax;
+	}
+}
+
+namespace Rococo::Tailor
+{
+	ROCOCO_TAILOR_API void ComputeCoveredBodyTriangles(
+		const Vec3* clothVertices,
+		int32 clothVertexCount,
+		const Maths::Physics::ParticleTriangle* clothTriangles,
+		int32 clothTriangleCount,
+		const Vec3* bodyVertices,
+		int32 bodyVertexCount,
+		const Maths::Triangulation::IndexTriangle* bodyTriangles,
+		int32 bodyTriangleCount,
+		const uint32* bodyTriangleRegions,
+		float boundaryMargin,
+		OUT uint8* outBodyTriangleCovered)
+	{
+		if (!outBodyTriangleCovered || bodyTriangleCount <= 0) return;
+		for (int32 t = 0; t < bodyTriangleCount; t++) outBodyTriangleCovered[t] = 0;
+		if (!clothVertices || !clothTriangles || !bodyVertices || !bodyTriangles || clothVertexCount <= 0 || clothTriangleCount <= 0 || bodyVertexCount <= 0) return;
+
+		constexpr float RAY_BACK = 0.015f;
+		constexpr float RAY_FRONT = 0.080f;
+		constexpr float NEAR_CLOTH = 0.030f;
+
+		auto validCloth = [&](const Maths::Physics::ParticleTriangle& t)
+		{
+			return t.a >= 0 && t.b >= 0 && t.c >= 0 && t.a < clothVertexCount && t.b < clothVertexCount && t.c < clothVertexCount && t.a != t.b && t.b != t.c && t.c != t.a;
+		};
+		auto validBody = [&](const Maths::Triangulation::IndexTriangle& t)
+		{
+			return t.a >= 0 && t.b >= 0 && t.c >= 0 && t.a < bodyVertexCount && t.b < bodyVertexCount && t.c < bodyVertexCount;
+		};
+
+		// Open boundary: cloth edges used by one triangle only
+		std::unordered_map<uint64, int32> edgeUse;
+		edgeUse.reserve((size_t)clothTriangleCount * 3);
+		auto key = [](int32 u, int32 v) { int32 lo = u < v ? u : v, hi = u < v ? v : u; return ((uint64)(uint32)lo << 32) | (uint64)(uint32)hi; };
+		for (int32 t = 0; t < clothTriangleCount; t++)
+		{
+			const auto& tri = clothTriangles[t];
+			if (!validCloth(tri)) continue;
+			edgeUse[key(tri.a, tri.b)]++;
+			edgeUse[key(tri.b, tri.c)]++;
+			edgeUse[key(tri.c, tri.a)]++;
+		}
+		std::vector<uint8> isBoundary((size_t)clothVertexCount, 0);
+		for (const auto& e : edgeUse)
+		{
+			if (e.second != 1) continue;
+			isBoundary[(size_t)(uint32)(e.first >> 32)] = 1;
+			isBoundary[(size_t)(uint32)(e.first & 0xFFFFFFFFull)] = 1;
+		}
+
+		// Outward side of the body from the volume its triangles enclose
+		double volume = 0.0;
+		Vec3 bMin{ FLT_MAX, FLT_MAX, FLT_MAX }, bMax{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
+		for (int32 t = 0; t < bodyTriangleCount; t++)
+		{
+			const auto& tri = bodyTriangles[t];
+			if (!validBody(tri)) continue;
+			Vec3 a = bodyVertices[tri.a], b = bodyVertices[tri.b], c = bodyVertices[tri.c];
+			volume += (double)Dot(a, Cross(b, c));
+			for (Vec3 q : { a, b, c })
+			{
+				bMin = Vec3{ min(bMin.x, q.x), min(bMin.y, q.y), min(bMin.z, q.z) };
+				bMax = Vec3{ max(bMax.x, q.x), max(bMax.y, q.y), max(bMax.z, q.z) };
+			}
+		}
+		float outwardSign = volume < 0.0 ? -1.0f : 1.0f;
+
+		// Grids over the body box, grown by the ray reach
+		float grow = RAY_FRONT + NEAR_CLOTH;
+		Vec3 gMin = bMin - Vec3{ grow, grow, grow }, gMax = bMax + Vec3{ grow, grow, grow };
+		std::vector<Vec3> triMin, triMax;
+		std::vector<int32> triIds;
+		for (int32 t = 0; t < clothTriangleCount; t++)
+		{
+			const auto& tri = clothTriangles[t];
+			if (!validCloth(tri)) continue;
+			Vec3 a = clothVertices[tri.a], b = clothVertices[tri.b], c = clothVertices[tri.c];
+			triMin.push_back(Vec3{ min(a.x, min(b.x, c.x)), min(a.y, min(b.y, c.y)), min(a.z, min(b.z, c.z)) });
+			triMax.push_back(Vec3{ max(a.x, max(b.x, c.x)), max(a.y, max(b.y, c.y)), max(a.z, max(b.z, c.z)) });
+			triIds.push_back(t);
+		}
+		CoverGrid clothGrid;
+		clothGrid.Build(gMin, gMax, 0.025f, triMin, triMax);
+
+		std::vector<Vec3> bnd;
+		for (int32 i = 0; i < clothVertexCount; i++) if (isBoundary[(size_t)i]) bnd.push_back(clothVertices[i]);
+		std::vector<Vec3> bndBox = bnd;
+		CoverGrid bndGrid;
+		if (!bnd.empty()) bndGrid.Build(gMin, gMax, 0.025f, bndBox, bndBox);
+
+		std::vector<int32> stamp((size_t)clothTriangleCount, -1);
+
+		auto nearBoundary = [&](Vec3 p)
+		{
+			if (bnd.empty()) return false;
+			float m = boundaryMargin;
+			int32 x0 = bndGrid.Coord(p.x - m, bndGrid.lo.x, bndGrid.nx), x1 = bndGrid.Coord(p.x + m, bndGrid.lo.x, bndGrid.nx);
+			int32 y0 = bndGrid.Coord(p.y - m, bndGrid.lo.y, bndGrid.ny), y1 = bndGrid.Coord(p.y + m, bndGrid.lo.y, bndGrid.ny);
+			int32 z0 = bndGrid.Coord(p.z - m, bndGrid.lo.z, bndGrid.nz), z1 = bndGrid.Coord(p.z + m, bndGrid.lo.z, bndGrid.nz);
+			for (int32 z = z0; z <= z1; z++) for (int32 y = y0; y <= y1; y++) for (int32 x = x0; x <= x1; x++)
+			{
+				int32 c = bndGrid.Index(x, y, z);
+				for (int32 k = bndGrid.start[(size_t)c]; k < bndGrid.start[(size_t)c + 1]; k++)
+				{
+					if (LengthSq(bnd[(size_t)bndGrid.items[(size_t)k]] - p) < m * m) return true;
+				}
+			}
+			return false;
+		};
+
+		// Does the outward ray from q, from -RAY_BACK to +RAY_FRONT along n, hit a cloth triangle whose normal agrees with n?
+		auto rayCovered = [&](Vec3 q, Vec3 n, int32 stampId)
+		{
+			Vec3 o = q - n * RAY_BACK;
+			Vec3 e = q + n * RAY_FRONT;
+			int32 x0 = clothGrid.Coord(min(o.x, e.x), clothGrid.lo.x, clothGrid.nx), x1 = clothGrid.Coord(max(o.x, e.x), clothGrid.lo.x, clothGrid.nx);
+			int32 y0 = clothGrid.Coord(min(o.y, e.y), clothGrid.lo.y, clothGrid.ny), y1 = clothGrid.Coord(max(o.y, e.y), clothGrid.lo.y, clothGrid.ny);
+			int32 z0 = clothGrid.Coord(min(o.z, e.z), clothGrid.lo.z, clothGrid.nz), z1 = clothGrid.Coord(max(o.z, e.z), clothGrid.lo.z, clothGrid.nz);
+			for (int32 z = z0; z <= z1; z++) for (int32 y = y0; y <= y1; y++) for (int32 x = x0; x <= x1; x++)
+			{
+				int32 c = clothGrid.Index(x, y, z);
+				for (int32 k = clothGrid.start[(size_t)c]; k < clothGrid.start[(size_t)c + 1]; k++)
+				{
+					int32 gi = clothGrid.items[(size_t)k];
+					int32 t = triIds[(size_t)gi];
+					if (stamp[(size_t)t] == stampId) continue;
+					stamp[(size_t)t] = stampId;
+					const auto& tri = clothTriangles[t];
+					Vec3 a = clothVertices[tri.a], b = clothVertices[tri.b], d = clothVertices[tri.c];
+					Vec3 cn = Cross(b - a, d - a);
+					float len = sqrtf(LengthSq(cn));
+					if (len < 1.0e-10f) continue;
+					if (fabsf(Dot(cn, n)) / len <= 0.25f) continue;
+					if (RayHitsTriangle(o, n, a, b, d, 0.0f, RAY_BACK + RAY_FRONT)) return true;
+				}
+			}
+			return false;
+		};
+
+		auto nearCloth = [&](Vec3 q)
+		{
+			int32 x0 = clothGrid.Coord(q.x - NEAR_CLOTH, clothGrid.lo.x, clothGrid.nx), x1 = clothGrid.Coord(q.x + NEAR_CLOTH, clothGrid.lo.x, clothGrid.nx);
+			int32 y0 = clothGrid.Coord(q.y - NEAR_CLOTH, clothGrid.lo.y, clothGrid.ny), y1 = clothGrid.Coord(q.y + NEAR_CLOTH, clothGrid.lo.y, clothGrid.ny);
+			int32 z0 = clothGrid.Coord(q.z - NEAR_CLOTH, clothGrid.lo.z, clothGrid.nz), z1 = clothGrid.Coord(q.z + NEAR_CLOTH, clothGrid.lo.z, clothGrid.nz);
+			for (int32 z = z0; z <= z1; z++) for (int32 y = y0; y <= y1; y++) for (int32 x = x0; x <= x1; x++)
+			{
+				int32 c = clothGrid.Index(x, y, z);
+				for (int32 k = clothGrid.start[(size_t)c]; k < clothGrid.start[(size_t)c + 1]; k++)
+				{
+					const auto& tri = clothTriangles[triIds[(size_t)clothGrid.items[(size_t)k]]];
+					Vec3 w{ 0, 0, 0 };
+					Vec3 cp = Maths::Physics::GetClosestPointOnTriangle(q, clothVertices[tri.a], clothVertices[tri.b], clothVertices[tri.c], OUT w);
+					if (LengthSq(cp - q) < NEAR_CLOTH * NEAR_CLOTH) return true;
+				}
+			}
+			return false;
+		};
+
+		int32 stampId = 0;
+		for (int32 t = 0; t < bodyTriangleCount; t++)
+		{
+			const auto& tri = bodyTriangles[t];
+			if (!validBody(tri)) continue;
+			// A shirt covers the torso, pelvis and arms only: never hide the head or the legs, or a triangle of no known region
+			if (bodyTriangleRegions && (bodyTriangleRegions[t] & ~(BodyRegionMask::Torso | BodyRegionMask::Pelvis | BodyRegionMask::LeftArm | BodyRegionMask::RightArm))) continue;
+			if (!bodyTriangleRegions) continue;
+			Vec3 a = bodyVertices[tri.a], b = bodyVertices[tri.b], c = bodyVertices[tri.c];
+			Vec3 n = Cross(b - a, c - a) * outwardSign;
+			float len = sqrtf(LengthSq(n));
+			if (len < 1.0e-10f) continue;
+			n = n / len;
+			if (nearBoundary(a) || nearBoundary(b) || nearBoundary(c)) continue;
+			Vec3 centroid = (a + b + c) * (1.0f / 3.0f);
+			if (!rayCovered(centroid, n, stampId++)) continue;
+			bool allNear = true;
+			for (Vec3 q : { a, b, c })
+			{
+				if (!rayCovered(q, n, stampId++) && !nearCloth(q)) { allNear = false; break; }
+			}
+			if (allNear) outBodyTriangleCovered[t] = 1;
+		}
+	}
+}
+

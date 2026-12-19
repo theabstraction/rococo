@@ -1010,8 +1010,8 @@ namespace
 				for (int32 p = 0; p < panelCount; p++)
 				{
 					cstr pName = tess.PanelName(ID_CLOTH_PANEL(p));
-					if (EqI(pName, "Left Sleeve") || EqI(pName, "Left Cuff")) panelRegions[(size_t)p] = Tailor::BodyRegionMask::LeftArm;
-					else if (EqI(pName, "Right Sleeve") || EqI(pName, "Right Cuff")) panelRegions[(size_t)p] = Tailor::BodyRegionMask::RightArm;
+					if (EqI(pName, "Left Sleeve") || Strings::EndsWithI(pName, "Left Cuff") || Strings::EndsWithI(pName, "Left Lip Cuff")) panelRegions[(size_t)p] = Tailor::BodyRegionMask::LeftArm;
+					else if (EqI(pName, "Right Sleeve") || Strings::EndsWithI(pName, "Right Cuff") || Strings::EndsWithI(pName, "Right Lip Cuff")) panelRegions[(size_t)p] = Tailor::BodyRegionMask::RightArm;
 					else if (EqI(pName, "Collar")) panelRegions[(size_t)p] = collarRegions;
 					else panelRegions[(size_t)p] = bodiceRegions;
 				}
@@ -1076,7 +1076,7 @@ namespace
 					shirtTrianglePanels[(size_t)t] = panelId.value;
 					uint8 mark = 0;
 					if (EqI(pName, "Left Sleeve") || EqI(pName, "Right Sleeve")) mark = 1;
-					else if (EqI(pName, "Left Cuff") || EqI(pName, "Right Cuff"))
+					else if (Strings::EndsWithI(pName, "Cuff"))
 					{
 						float minY = 0.0f;
 						for (int32 k = 0; k < 3; k++) minY = min(minY, cornerUVs[3 * (size_t)kept[(size_t)t] + k].y * SHIRT_UV_METRES);

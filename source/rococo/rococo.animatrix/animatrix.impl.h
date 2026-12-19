@@ -23,6 +23,10 @@ namespace Rococo::Animatrix
 	ROCOCO_INTERFACE ISkinnedShirt
 	{
 		[[nodiscard]] virtual bool IsCreated() const = 0;
+		// The body triangles, LOD 0 in the order the renderer mesh bakes them (section by section), that the settled shirt covers (Tailor::ComputeCoveredBodyTriangles).
+		// Empty while the shirt is not created
+		// Writes the count and returns the flags, one per body triangle
+		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
 		// The ECS entity of the shirt, valid while it is created
 		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
 		// Drafts and settles the shirt for the doll bodyId, named meshName, and skins it from the body and followerIds. Destroys any earlier shirt. False if it could not be made

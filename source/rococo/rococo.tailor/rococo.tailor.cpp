@@ -72,6 +72,8 @@ namespace
 		float cuffLip = 0;         // Metres the turned-in lip of the cuff folds inward from the cuff's mouth toward the arm
 		EShirtCollarStyle collarStyle = EShirtCollarStyle::None;
 		ID_CLOTH_PANEL collarPanel;
+		ID_CLOTH_PANEL lipPanels[2]; // The turned-in lips of the cuffs, placed as the cuffs are
+		ID_CLOTH_PANEL cuffPanels[2]; // The cuff bands: the left lip panel comes between them, so the right band is not EShirtPanel::RightCuff
 		float frontNeckDepth = 0.08f;
 		float backNeckDepth = 0.045f;
 		float collarHalfLen = 0.0f;
@@ -366,6 +368,9 @@ namespace
 		Vec3 PlacePatternPoint(ID_CLOTH_PANEL panel, Vec2 p) const override
 		{
 			if (panel == collarPanel) return PlaceCollar(p);
+			// The lip panels come after the cuffs, so their indices are not EShirtPanel values
+			if (lipPanels[0] && panel == lipPanels[0]) return PlaceCuff(0, p);
+			if (lipPanels[1] && panel == lipPanels[1]) return PlaceCuff(1, p);
 			switch ((EShirtPanel)panel.value)
 			{
 			case EShirtPanel::Front:
@@ -376,13 +381,16 @@ namespace
 				return PlaceSleeve(0, p);
 			case EShirtPanel::RightSleeve:
 				return PlaceSleeve(1, p);
-			case EShirtPanel::LeftCuff:
-				return PlaceCuff(0, p);
-			case EShirtPanel::RightCuff:
-				return PlaceCuff(1, p);
 			default:
-				return m.torsoAxis;
+				break;
 			}
+			// Cuff bands and lips by panel id, since the panels are interleaved: left band, left lip, right band, right lip
+			for (int32 i = 0; i < 2; i++)
+			{
+				if (cuffPanels[i] && panel == cuffPanels[i]) return PlaceCuff(i, p);
+				if (lipPanels[i] && panel == lipPanels[i]) return PlaceCuff(i, p);
+			}
+			return m.torsoAxis;
 		}
 	};
 
@@ -617,6 +625,8 @@ namespace
 				: style.collarStyle == (int32)EShirtCollarStyle::Lapel ? EShirtCollarStyle::Lapel
 				: EShirtCollarStyle::None;
 			wrap.collarPanel = ID_CLOTH_PANEL();
+			wrap.lipPanels[0] = wrap.lipPanels[1] = ID_CLOTH_PANEL();
+			wrap.cuffPanels[0] = wrap.cuffPanels[1] = ID_CLOTH_PANEL();
 			wrap.frontNeckDepth = style.frontNeckDepth;
 			wrap.backNeckDepth = style.backNeckDepth;
 			wrap.collarHalfLen = 0.0f;
@@ -945,22 +955,29 @@ namespace
 			if (wrap.cuffBand > 0.0f)
 			{
 				float halfCuff = 0.5f * w.cuffWidth;
+				float mouth = -wrap.cuffBand;
 				float bottom = -(wrap.cuffBand + wrap.cuffLip);
-				int32 sideSegments = SegmentsFor(wrap.cuffBand + wrap.cuffLip, 0.5f * edge, 2);
+				int32 bandSideSegments = SegmentsFor(wrap.cuffBand, 0.5f * edge, 1);
+				int32 lipSideSegments = SegmentsFor(wrap.cuffLip, 0.5f * edge, 1);
 				cstr names[2] = { "Left Cuff", "Right Cuff" };
+				cstr lipNames[2] = { "Left Lip Cuff", "Right Lip Cuff" };
+				ID_CLOTH_PANEL lips[2];
 				for (int32 i = 0; i < 2; i++)
 				{
-					// Anticlockwise in the pattern, as the sleeve is: back along the top edge from the right, down the left side, along the return edge and up the right side.
-					// Clockwise, the cuff's triangles would face inward and the cuff would be lit from inside
+					// The cuff is two panels, the band and its turned-in lip, so that the mouth between them is an edge that can be pinned.
+					// With only the return edge pinned, the loose mouth was free to be dragged down the arm at the underarm seam, into a sharp point
+
+					// The band: anticlockwise in the pattern, as the sleeve is: back along the top edge from the right, down the left side, along the mouth and up the right side
 					cuffs[i] = tess.BeginPanel(names[i]);
+					wrap.cuffPanels[i] = cuffs[i];
 					Vec2 topRight{ halfCuff, 0.0f };
 					tess.AddEdge(&topRight, 1, cuffSegments);
-					Vec2 left[2] = { Vec2{ -halfCuff, 0.0f }, Vec2{ -halfCuff, bottom } };
-					tess.AddEdge(left, 2, sideSegments);
-					Vec2 bottomLeft{ -halfCuff, bottom };
-					tess.AddEdge(&bottomLeft, 1, cuffSegments);
-					Vec2 right[2] = { Vec2{ halfCuff, bottom }, Vec2{ halfCuff, 0.0f } };
-					tess.AddEdge(right, 2, sideSegments);
+					Vec2 left[2] = { Vec2{ -halfCuff, 0.0f }, Vec2{ -halfCuff, mouth } };
+					tess.AddEdge(left, 2, bandSideSegments);
+					Vec2 mouthLeft{ -halfCuff, mouth };
+					tess.AddEdge(&mouthLeft, 1, cuffSegments);
+					Vec2 right[2] = { Vec2{ halfCuff, mouth }, Vec2{ halfCuff, 0.0f } };
+					tess.AddEdge(right, 2, bandSideSegments);
 					tess.EndPanel();
 					ClothPanelPlacement placement;
 					placement.wrap = EClothWrap::Custom;
@@ -968,7 +985,25 @@ namespace
 
 					tess.AddSeam(sleeves[i], 0, cuffs[i], 0, true);  // The cuff sewn to the end of the sleeve. The edges run opposite ways, so reversed
 					tess.AddSeam(cuffs[i], 1, cuffs[i], 3, true);  // The cuff closed into a tube, as the sleeve's underarm seam
-					tess.PinEdge(cuffs[i], 2);                     // The return edge of the turned-in lip, held against the arm
+					tess.PinEdge(cuffs[i], 2);                     // The mouth, held as a ring round the arm
+
+					// The turned-in lip, from the mouth down to its return edge, anticlockwise the same way
+					lips[i] = tess.BeginPanel(lipNames[i]);
+					wrap.lipPanels[i] = lips[i];
+					Vec2 lipTopRight{ halfCuff, mouth };
+					tess.AddEdge(&lipTopRight, 1, cuffSegments);
+					Vec2 lipLeft[2] = { Vec2{ -halfCuff, mouth }, Vec2{ -halfCuff, bottom } };
+					tess.AddEdge(lipLeft, 2, lipSideSegments);
+					Vec2 bottomLeft{ -halfCuff, bottom };
+					tess.AddEdge(&bottomLeft, 1, cuffSegments);
+					Vec2 lipRight[2] = { Vec2{ halfCuff, bottom }, Vec2{ halfCuff, mouth } };
+					tess.AddEdge(lipRight, 2, lipSideSegments);
+					tess.EndPanel();
+					tess.SetPlacement(lips[i], placement);
+
+					tess.AddSeam(cuffs[i], 2, lips[i], 0, true);   // The lip sewn to the mouth of the band
+					tess.AddSeam(lips[i], 1, lips[i], 3, true);   // The lip closed into a tube
+					tess.PinEdge(lips[i], 2);                     // The return edge of the turned-in lip, held against the arm
 				}
 			}
 

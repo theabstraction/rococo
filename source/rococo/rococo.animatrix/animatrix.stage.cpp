@@ -955,6 +955,111 @@ namespace
 		}
 
 		// Gives her body and the sub models that follow it the transparency, and puts the bones in the scene or takes them out
+		bool bodyCoverHidden = false;
+		const uint8* bodyCoverSource = nullptr; // The coverage flags the hidden body mesh was built from
+
+		// Rebuilds the body's LOD 0 skinned renderer mesh from the doll, as the doll house baked it: three vertices a triangle, section by section.
+		// When covered is given, each covered body triangle is collapsed to a point and given one corner's bone weights, so skinning keeps it degenerate
+		bool RebuildBodyMesh(const uint8* covered, int32 coveredCount)
+		{
+			auto& dolls = platform.world.dollHouse;
+			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
+			auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
+			if (!subModel || subModel->GetLODCount() <= 0 || bodyMeshName.length() == 0) return false;
+			auto& lod = subModel->Lod(0);
+
+			auto bones = subModel->GetBoneArray();
+			std::vector<int32> foldTargets(bones.nElements);
+			cstr helpers = "";
+			for (int32 i = 0; i < config.doll.skinFoldCount; i++)
+			{
+				if (EqI(config.doll.skinFolds[i].subModel.c_str(), bodySubModel.c_str())) helpers = config.doll.skinFolds[i].helperBones.c_str();
+			}
+			AutoFree<Dolls::Skinning::ISubModelSkin> skin;
+			try
+			{
+				(void)Dolls::Skinning::MapSkinFolds(bones, helpers, foldTargets.data(), (int32)foldTargets.size());
+				skin = Dolls::Skinning::BuildSubModelSkin(lod, (int32)bones.nElements, BoneMatrices::BONE_MATRIX_CAPACITY, { foldTargets.data(), foldTargets.size() });
+			}
+			catch (IException&)
+			{
+				return false;
+			}
+			auto weights = skin->VertexWeights();
+			auto toWeights = [](const Dolls::Skinning::SkinWeights4& w)
+			{
+				BoneWeights result;
+				for (int k = 0; k < BoneWeights::MAX_BONES_PER_VERTEX; k++)
+				{
+					result.index[k] = (uint16)w.bone[k];
+					result.weight[k] = w.weight[k];
+				}
+				return result;
+			};
+
+			auto vertices = lod.GetVertexArray();
+			auto& meshes = platform.graphics.meshes;
+			meshes.Begin(to_fstring(bodyMeshName.c_str()));
+			int32 triangleIndex = 0;
+			for (int32 s = 0; s < lod.GetSectionCount(); s++)
+			{
+				const auto& section = lod.GetSection(s);
+				const RGBAb placeholders[] = { RGBAb(222, 184, 160, 0), RGBAb(70, 45, 35, 0), RGBAb(235, 235, 235, 0), RGBAb(60, 100, 160, 0), RGBAb(150, 60, 60, 0) };
+				MaterialVertexData material = MaterialVertexData::Untextured(placeholders[(size_t)section.MaterialIndex() % 5], 0.1f);
+				auto triangles = section.GetTriangleArray();
+				for (size_t i = 0; i < triangles.nElements; i++, triangleIndex++)
+				{
+					auto t = triangles.data[i];
+					int32 idx[3] = { t.A, t.B, t.C };
+					ObjectVertex v[3];
+					BoneWeights bw[3];
+					for (int k = 0; k < 3; k++)
+					{
+						const auto& src = vertices.data[idx[k]];
+						v[k].position = src.position;
+						v[k].normal = src.normal;
+						v[k].uv = src.uv;
+						v[k].material = material;
+						bw[k] = (size_t)idx[k] < weights.nElements ? toWeights(weights.data[idx[k]]) : BoneWeights();
+					}
+					if (covered && triangleIndex < coveredCount && covered[triangleIndex])
+					{
+						for (int k = 1; k < 3; k++)
+						{
+							v[k].position = v[0].position;
+							v[k].normal = v[0].normal;
+							bw[k] = bw[0];
+						}
+					}
+					meshes.AddTriangle(v[0], v[1], v[2]);
+					meshes.AddBoneWeights(bw[0], bw[1], bw[2]);
+				}
+			}
+			meshes.End(false, false);
+
+			// Rebuilding the mesh drops its sections, which carry the textures and hidden flags: give them back
+			ApplySections();
+			return true;
+		}
+
+		// Hides the body triangles under the shirt only while the shirt is shown and opaque and the skin link debug draw is off, and restores them otherwise
+		void SyncBodyCover()
+		{
+			int32 coveredCount = 0;
+			const uint8* covered = nullptr;
+			if (hasDoll && showShirt && shirt->IsCreated() && bodyTransparency <= 0.0f && skinLinkDebug == 0)
+			{
+				covered = shirt->CoveredBodyTriangles(OUT coveredCount);
+			}
+			bool wantHidden = covered != nullptr && coveredCount > 0;
+			if (wantHidden == bodyCoverHidden && (!wantHidden || covered == bodyCoverSource)) return;
+			if (RebuildBodyMesh(wantHidden ? covered : nullptr, coveredCount))
+			{
+				bodyCoverHidden = wantHidden;
+				bodyCoverSource = wantHidden ? covered : nullptr;
+			}
+		}
+
 		void ApplyDisplay()
 		{
 			if (hasDoll)
@@ -992,6 +1097,7 @@ namespace
 			}
 
 			BuildBonesIfStale();
+			SyncBodyCover();
 		}
 
 		// The floor of the walk: a plane at the track's height, and the steps if they are enabled. Steps lower than the track are pits
@@ -1305,6 +1411,8 @@ namespace
 					HStringPopulator populator(meshName);
 					dolls.AppendDollSkinnedMeshName(populator, dollModelId, to_fstring(doll.body), 0);
 				}
+				bodyCoverHidden = false;
+				bodyCoverSource = nullptr;
 				bodyId = CreateBody(model, meshName);
 				dolls.BindSkinnedBody(bodyId, dollModelId, to_fstring(doll.body));
 				bodySubModel = doll.body;
@@ -1614,6 +1722,8 @@ namespace
 			ApplyIKFloor();
 			CreateDoll();
 			if (showShirt && hasDoll) shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
+			bodyCoverSource = nullptr;
+			SyncBodyCover();
 			ChooseBones();
 			areBonesDrawn = false;
 			isGuideDrawn = false;
@@ -1792,6 +1902,7 @@ namespace
 			}
 			if (hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
 			SyncLinkDebugScene();
+			SyncBodyCover();
 		}
 
 		void SetShirtDiagOverlay(bool isOn) override
@@ -1823,12 +1934,14 @@ namespace
 			if (showShirt && hasDoll)
 			{
 				shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
+				bodyCoverSource = nullptr;
 			}
 			else
 			{
 				shirt->Destroy(platform);
 			}
 			RebuildSceneList();
+			SyncBodyCover();
 		}
 
 		void SetShirtSleeveColour(EShirtSleeveColour colour) override
@@ -1871,6 +1984,7 @@ namespace
 			if (geometryChanged || !shirt->IsCreated())
 			{
 				shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
+				bodyCoverSource = nullptr;
 				shirt->SetLinkDebugMode((ESkinLinkDebug)skinLinkDebug);
 				shirt->SetDiagOverlay(isShirtDiag);
 				if (shirt->IsCreated()) shirt->Update(platform, bodyId);
@@ -1887,6 +2001,7 @@ namespace
 				}
 				if (weaveChanged) shirt->SetWeave(platform, shirtSettings.weave);
 			}
+			SyncBodyCover();
 		}
 
 		int32 BoneMeshTriangleCount() const override

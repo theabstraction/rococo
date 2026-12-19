@@ -366,7 +366,8 @@ namespace
 				if (isPinnedVertex[i])
 				{
 					particle.isPinned = true;
-					if (EndsWith(panels[vertices[i].panel.value].name.c_str(), " Cuff")) particle.isCuffPin = true;
+					cstr panelName = panels[vertices[i].panel.value].name.c_str();
+					if (EndsWith(panelName, " Cuff") || EndsWith(panelName, "Collar")) particle.isCuffPin = true;
 				}
 				if (isSeamVertex[i]) particle.isOnSeam = true;
 			}

@@ -355,6 +355,41 @@ namespace Rococo::Tailor
 		int32 capacity);
 
 	// Returns a short ASCII name for a seam kind ("neckline", "shoulder", "armhole", "side", "underarm", "hem", "cuff")
+	// Marks the bind-pose body triangles that a settled garment covers, so a renderer can hide them under an opaque garment instead of letting the body show through it.
+	// clothVertices/clothTriangles are the settled garment in bind pose, bodyVertices/bodyTriangles the bind-pose body. bodyTriangleRegions, if given, is the region mask of each
+	// body triangle (ClassifyBodyTrianglesByRegion), and only triangles whose region is within Torso | Pelvis | LeftArm | RightArm can be covered, so Head, LeftLeg, RightLeg and unknown regions never are (none are covered if bodyTriangleRegions is null). A cloth edge shared by only one cloth triangle is an open boundary (neckline, cuff mouths,
+	// hem, lapel edges), and a body triangle with any vertex nearer than boundaryMargin (about 0.020 m) to an open-boundary cloth vertex is not covered. Otherwise a body triangle is
+	// covered when an outward ray along its normal, from 0.015 m inside to 0.080 m outside its centroid, hits a cloth triangle whose plane is roughly parallel to it (|Dot| > 0.25),
+	// and each of its three vertices is either hit the same way or within 0.030 m of the cloth. The body's outward side is taken from the volume it encloses. Uses spatial grids.
+	// Writes bodyTriangleCount entries (1 covered, 0 not) to outBodyTriangleCovered
+	ROCOCO_TAILOR_API void ComputeCoveredBodyTriangles(
+		const Vec3* clothVertices,
+		int32 clothVertexCount,
+		const Maths::Physics::ParticleTriangle* clothTriangles,
+		int32 clothTriangleCount,
+		const Vec3* bodyVertices,
+		int32 bodyVertexCount,
+		const Maths::Triangulation::IndexTriangle* bodyTriangles,
+		int32 bodyTriangleCount,
+		const uint32* bodyTriangleRegions,
+		float boundaryMargin,
+		OUT uint8* outBodyTriangleCovered);
+
+	// Moves collar or lapel particles that are nearer than clearance in front of the front bodice, or behind it, out along the bodice's outward normal until they are clearance in
+	// front of it. trianglePanels gives the panel of each triangle, frontPanel and collarPanel are panel indices, forward the body's forward. Collar particles further than maxReach
+	// from the front bodice are left alone. Returns the number of particles moved. See rococo.tailor.diag.cpp
+	ROCOCO_TAILOR_API int32 LiftCollarInFrontOfBodice(
+		Vec3* positions,
+		int32 particleCount,
+		const Maths::Physics::ParticleTriangle* triangles,
+		int32 triangleCount,
+		const int32* trianglePanels,
+		int32 frontPanel,
+		int32 collarPanel,
+		Vec3 forward,
+		float clearance,
+		float maxReach);
+
 	[[nodiscard]] ROCOCO_TAILOR_API cstr ShirtSeamKindName(EShirtSeamKind kind);
 
 	// Returns a short ASCII name for a shirt panel ("front", "back", "left_sleeve", "right_sleeve")

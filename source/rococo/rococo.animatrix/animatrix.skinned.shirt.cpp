@@ -449,6 +449,7 @@ namespace Rococo::Animatrix
 		bool hasMesh = false;
 
 		std::vector<Vec3> bindPositions;
+		std::vector<uint8> coveredBodyTriangles;
 		std::vector<Vec3> bindNormals;
 		std::vector<Tailor::GarmentSkinWeights> skinWeights; // Bone indices are indices into paletteBones
 		std::vector<int32> paletteBones;
@@ -822,6 +823,40 @@ namespace Rococo::Animatrix
 		}
 
 		bool IsCreated() const override { return hasMesh && (bool)entityId; }
+		const uint8* CoveredBodyTriangles(OUT int32& count) const override { count = (int32)coveredBodyTriangles.size(); return coveredBodyTriangles.empty() ? nullptr : coveredBodyTriangles.data(); }
+
+		// Marks the LOD 0 body triangles the settled shirt covers, so the stage can hide them while the shirt is shown opaque
+		void ComputeBodyCoverage(const Dolls::Geometry::ISubModel& subModel, const Tailor::IDollTailoring& bindBody, const Tailor::TailorMeasurements& measurements)
+		{
+			coveredBodyTriangles.clear();
+			if (subModel.GetLODCount() <= 0 || bindPositions.empty() || clothTriangles.empty()) return;
+			auto& lod = subModel.Lod(0);
+			auto vertices = lod.GetVertexArray();
+			std::vector<Vec3> bodyVerts;
+			bodyVerts.reserve(vertices.nElements);
+			for (size_t i = 0; i < vertices.nElements; i++) bodyVerts.push_back(vertices.data[i].position);
+			std::vector<Maths::Triangulation::IndexTriangle> bodyTris;
+			for (int32 s = 0; s < lod.GetSectionCount(); s++)
+			{
+				auto sectionTris = lod.GetSection(s).GetTriangleArray();
+				for (size_t t = 0; t < sectionTris.nElements; t++)
+				{
+					const auto& tri = sectionTris.data[t];
+					Maths::Triangulation::IndexTriangle it;
+					it.a = tri.A;
+					it.b = tri.B;
+					it.c = tri.C;
+					bodyTris.push_back(it);
+				}
+			}
+			if (bodyTris.empty()) return;
+			std::vector<uint32> regions(bodyTris.size(), Tailor::BodyRegionMask::Any);
+			Tailor::ClassifyBodyTrianglesByRegion(bindBody, measurements, bodyVerts.data(), (int32)bodyVerts.size(), bodyTris.data(), (int32)bodyTris.size(), regions.data());
+			coveredBodyTriangles.assign(bodyTris.size(), 0);
+			Tailor::ComputeCoveredBodyTriangles(bindPositions.data(), (int32)bindPositions.size(), clothTriangles.data(), (int32)clothTriangles.size(),
+				bodyVerts.data(), (int32)bodyVerts.size(), bodyTris.data(), (int32)bodyTris.size(), regions.data(), 0.020f, coveredBodyTriangles.data());
+		}
+
 		Components::ROID EntityId() const override { return entityId; }
 
 		void Destroy(Platform& platform) override
@@ -856,6 +891,7 @@ namespace Rococo::Animatrix
 			DestroyLinkDebug(platform);
 			ShirtDiag::DestroyOverlayMesh(platform, diagOverlayEntityId);
 			clothTriangles.clear();
+			coveredBodyTriangles.clear();
 			pinnedFlags.clear();
 			trianglePanels.clear();
 			seamEdges.clear();
@@ -1009,6 +1045,7 @@ namespace Rococo::Animatrix
 					bindNormals[(size_t)i] = norms[i];
 				}
 
+
 				// Transfer skinning weights from body + skin followers onto settled shirt particles
 				std::vector<Tailor::GarmentSkinWeights> rawWeights((size_t)nParticles);
 				debugLinks.assign((size_t)nParticles, Tailor::SkinTransferDebugLink());
@@ -1029,8 +1066,8 @@ namespace Rococo::Animatrix
 				for (int32 p = 0; p < panelCount; p++)
 				{
 					cstr pName = tess.PanelName(Graphics::ID_CLOTH_PANEL(p));
-					if (Strings::EqI(pName, "Left Sleeve") || Strings::EqI(pName, "Left Cuff")) panelRegions[(size_t)p] = leftArm;
-					else if (Strings::EqI(pName, "Right Sleeve") || Strings::EqI(pName, "Right Cuff")) panelRegions[(size_t)p] = rightArm;
+					if (Strings::EqI(pName, "Left Sleeve") || Strings::EndsWithI(pName, "Left Cuff") || Strings::EndsWithI(pName, "Left Lip Cuff")) panelRegions[(size_t)p] = leftArm;
+					else if (Strings::EqI(pName, "Right Sleeve") || Strings::EndsWithI(pName, "Right Cuff") || Strings::EndsWithI(pName, "Right Lip Cuff")) panelRegions[(size_t)p] = rightArm;
 					else if (Strings::EqI(pName, "Collar")) panelRegions[(size_t)p] = collarRegions;
 					else panelRegions[(size_t)p] = bodiceRegions;
 				}
@@ -1078,6 +1115,22 @@ namespace Rococo::Animatrix
 				{
 					if (tessPt[ti].a == tessPt[ti].b || tessPt[ti].b == tessPt[ti].c || tessPt[ti].c == tessPt[ti].a) continue;
 					trianglePanels.push_back(tessTriPanels[(size_t)ti]);
+				}
+				// A collar or lapel is worn over the bodice: lift any of its particles that settled into or behind the front bodice to 4 mm in front of it
+				if ((int32)trianglePanels.size() == nTris)
+				{
+					int32 frontPanel = -1;
+					int32 collarPanel = -1;
+					for (int32 p = 0; p < tess.PanelCount(); p++)
+					{
+						cstr pName = tess.PanelName(Graphics::ID_CLOTH_PANEL(p));
+						if (Strings::EqI(pName, "Front Bodice")) frontPanel = p;
+						else if (Strings::EqI(pName, "Collar")) collarPanel = p;
+					}
+					if (frontPanel >= 0 && collarPanel >= 0)
+					{
+						Tailor::LiftCollarInFrontOfBodice(bindPositions.data(), nParticles, physTris, nTris, trianglePanels.data(), frontPanel, collarPanel, bindBody.forward, 0.004f, 0.030f);
+					}
 				}
 
 				// Compact used bone indices into a small palette for fast per-frame LBS
@@ -1138,7 +1191,7 @@ namespace Rococo::Animatrix
 					{
 						kind = 1;
 					}
-					else if (Strings::EqI(pName, "Left Cuff") || Strings::EqI(pName, "Right Cuff"))
+					else if (Strings::EndsWithI(pName, "Cuff"))
 					{
 						float minY = 0.0f;
 						for (int32 k = 0; k < 3; k++) minY = min(minY, cornerUVs[3 * (size_t)srcTri + k].y * SHIRT_UV_METRES);
@@ -1187,6 +1240,8 @@ namespace Rococo::Animatrix
 					shirtBody->SetScale(Vec3{ 1, 1, 1 });
 				}
 				shirtBody->SetMeshByName(to_fstring(meshName));
+
+				ComputeBodyCoverage(*subModel, bindBody, measurements);
 
 				Update(platform, bodyId);
 				return true;

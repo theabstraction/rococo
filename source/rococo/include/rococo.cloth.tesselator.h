@@ -44,7 +44,7 @@ namespace Rococo::Graphics
 		Vec3 position{ 0, 0, 0 };   // As placed, the mean of the placements of its vertices
 		float area = 0;             // m^2 of cloth it carries, a third of each triangle it is a corner of: its mass is this times the areal density of the cloth
 		bool isPinned = false;      // A vertex of an edge given to PinEdge
-		bool isCuffPin = false;     // A pinned vertex of a cuff panel (a panel named "... Cuff"): held where it was placed, not snapped as the neckline is
+		bool isCuffPin = false;     // A pinned vertex of a cuff panel (a panel named "... Cuff") or of a collar or lapel panel (named "...Collar"): held where it was placed, not snapped as the neckline is
 		bool isOnSeam = false;
 	};
 
