@@ -27,7 +27,7 @@ namespace
 {
 	constexpr float SHIRT_PARTICLE_RADIUS = 0.008f;
 	constexpr float SHIRT_MESH_CLEARANCE = 0.005f;
-	constexpr float MESH_CAPSULE_BACKSTOP = 0.85f;
+	constexpr float MESH_CAPSULE_BACKSTOP = 0.55f;
 	constexpr int32 MAX_GARMENT_COLLIDERS = 64;
 	constexpr size_t DIAG_PATH_CAPACITY = 600;
 
@@ -664,7 +664,7 @@ namespace
 
 			ClothPhysicsSettings ps;
 			ps.particleRadius = SHIRT_PARTICLE_RADIUS;
-			ps.bendStiffness = 0.25f;
+			ps.bendStiffness = 0.35f;
 			ps.damping = damping;
 			ps.hasFloor = true;
 			ps.floorHeight = 0.0f;

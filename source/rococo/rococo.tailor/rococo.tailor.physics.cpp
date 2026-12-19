@@ -16,6 +16,43 @@ using namespace Rococo::Maths::Physics;
 
 namespace
 {
+	// A Jacobi pass of the links, instead of the Gauss-Seidel sweep of Maths::Physics::SolveParticleLinks: every link's correction is worked out from the
+	// positions at the start of the pass, and each particle then moves by the mean of the corrections of its links. The result does not depend on the order
+	// of the links, so a shirt drafted mirror-symmetric on a mirror-symmetric body stays so as it settles. The Gauss-Seidel sweep follows the link list,
+	// panel by panel, front and back bodices then the left sleeve then the right, and moves one side before the other, which left the settled armholes
+	// 10 to 20 mm out of mirror. stiffness is the part of the gap to the rest length closed by a link, 1 for the stretch links, less for soft bend links
+	void SolveParticleLinksJacobi(PhysicsParticle* particles, int32 count, const ParticleLink* links, int32 linkCount, float stiffness, std::vector<Vec3>& corrections, std::vector<int32>& linkCounts)
+	{
+		if (count <= 0 || linkCount <= 0 || !(stiffness > 0.0f)) return;
+		float k = min(stiffness, 1.0f);
+		corrections.assign((size_t)count, Vec3{ 0, 0, 0 });
+		linkCounts.assign((size_t)count, 0);
+		for (int32 i = 0; i < linkCount; i++)
+		{
+			auto& link = links[i];
+			if (link.a < 0 || link.b < 0 || link.a >= count || link.b >= count || link.a == link.b) continue;
+			auto& a = particles[link.a];
+			auto& b = particles[link.b];
+			float w = a.inverseMass + b.inverseMass;
+			if (w <= 0) continue;
+			Vec3 ab = b.position - a.position;
+			float d = Length(ab);
+			if (d < 1.0e-7f) continue;
+			Vec3 correction = ab * (k * (d - link.length) / (d * w));
+			corrections[(size_t)link.a] = corrections[(size_t)link.a] + correction * a.inverseMass;
+			corrections[(size_t)link.b] = corrections[(size_t)link.b] - correction * b.inverseMass;
+			linkCounts[(size_t)link.a]++;
+			linkCounts[(size_t)link.b]++;
+		}
+		for (int32 i = 0; i < count; i++)
+		{
+			if (linkCounts[(size_t)i] > 0 && particles[i].inverseMass > 0.0f)
+			{
+				particles[i].position = particles[i].position + corrections[(size_t)i] * (1.0f / (float)linkCounts[(size_t)i]);
+			}
+		}
+	}
+
 	constexpr float MESH_CULL_MARGIN = 0.15f;    // Metres round the cloth as loaded that the triangles of the collider mesh are kept within
 	constexpr float MESH_CONTACT_MARGIN = 0.012f; // Metres a particle may move in a step and still have the right triangles of the collider mesh
 	constexpr float MESH_PROJECT_DEPTH = 0.08f;   // How deep under the collider mesh a particle is found and moved out when the mesh is set and at a reset
@@ -47,7 +84,8 @@ namespace
 		float sinceReset = 0;
 		float accumulator = 0;
 		int32 lastSubsteps = 0;
-		int32 linkSweepCount = 0;   // Structural link passes so far, whose parity gives the direction of the next Gauss-Seidel sweep
+		std::vector<Vec3> linkCorrections;   // Scratch of the Jacobi link passes
+		std::vector<int32> linkCounts;
 
 		void ApplyMasses()
 		{
@@ -140,16 +178,13 @@ namespace
 				ApplyParticleTriangleWind(p, n, triangles.data(), (int32)triangles.size(), winds.data(), air, h);
 			}
 
-			// Gauss-Seidel passes in alternating directions, so that the end of the link list solved last, and so best satisfied, changes from pass to pass:
-			// the links follow the panels, front and back bodices then the left sleeve then the right, and always ending with the right sleeve would favour it
+			// Jacobi passes, which do not depend on the order of the links, so that the two sides of a mirror-symmetric shirt settle alike (SolveParticleLinksJacobi)
 			for (int32 pass = 0; pass < settings.structuralPasses; pass++)
 			{
-				bool reverse = (linkSweepCount & 1) != 0;
-				linkSweepCount++;
-				SolveParticleLinks(p, n, stretch.data(), (int32)stretch.size(), reverse);
-				if (!shear.empty()) SolveParticleLinks(p, n, shear.data(), (int32)shear.size(), reverse);
+				SolveParticleLinksJacobi(p, n, stretch.data(), (int32)stretch.size(), 1.0f, linkCorrections, linkCounts);
+				if (!shear.empty()) SolveParticleLinksJacobi(p, n, shear.data(), (int32)shear.size(), 1.0f, linkCorrections, linkCounts);
 			}
-			SolveParticleLinksSoft(p, n, bend.data(), (int32)bend.size(), settings.bendStiffness);
+			SolveParticleLinksJacobi(p, n, bend.data(), (int32)bend.size(), settings.bendStiffness, linkCorrections, linkCounts);
 			if (!colliders.empty()) SolveParticleCapsules(p, n, colliders.data(), (int32)colliders.size(), settings.friction);
 			if (hasMesh) mesh->Solve(p, n, settings.friction);
 			if (settings.hasFloor) SolveParticleFloor(p, n, settings.floorHeight);
@@ -280,6 +315,215 @@ namespace
 					particles[i].position = bestPos;
 					particles[i].previous = bestPos;
 				}
+			}
+		}
+
+		static Vec3 Flat(cr_vec3 p)
+		{
+			return Vec3{ p.x, p.y, 0.0f };
+		}
+
+		// The nearest point of the collider mesh to p, with the outward normal of its triangle
+		bool NearestOnMesh(cr_vec3 p, const std::vector<Vec3>& verts, const std::vector<Maths::Triangulation::IndexTriangle>& tris, float orientation, OUT Vec3& q, OUT Vec3& normal, OUT float& signedDistance) const
+		{
+			float best = FLT_MAX;
+			bool found = false;
+			for (auto& t : tris)
+			{
+				Vec3 weights{ 0, 0, 0 };
+				Vec3 c = GetClosestPointOnTriangle(p, verts[(size_t)t.a], verts[(size_t)t.b], verts[(size_t)t.c], weights);
+				float d2 = LengthSq(c - p);
+				if (d2 < best)
+				{
+					best = d2;
+					q = c;
+					normal = NormalizeOr(Cross(verts[(size_t)t.b] - verts[(size_t)t.a], verts[(size_t)t.c] - verts[(size_t)t.a]) * orientation, Vec3{ 0, 0, 1 }, 1.0e-12f);
+					found = true;
+				}
+			}
+			if (found) signedDistance = sqrtf(best) * (Dot(p - q, normal) < 0.0f ? -1.0f : 1.0f);
+			return found;
+		}
+
+		// The drafted shirt does not start where it should round the armholes. The elliptic cylinder of the bodices bridges the hollow of the upper chest in front
+		// of the shoulders, so the front bodice beside the armhole starts 20 to 29 mm off the skin and settles bridging it by more than 30 mm. The underarm and the
+		// rear armhole seams are welded to the mean of placements that straddle the armpit, so they start up to 28 mm inside the body and the sleeve: the projection
+		// out of the mesh then drags them out sideways and leaves a fold of 130 to 155 degrees between the bodice and the sleeve along the rear armhole.
+		// So, once the body mesh is known and before anything is projected, the particles round the armholes are placed on the body's contour: each one under the
+		// skin, or nearer it than the clearance, goes to the clearance off the nearest point of the skin, and each one of the front that stands further off than
+		// the stand-off is drawn in towards it.  The band is found from the capsules: out to the sides of the torso, from under the armpits to the shoulders.
+		// Pinned particles (the neckline and the shoulder seams) are left to SnapPinnedToMesh
+		void ConformArmholesToMesh(const Vec3* vertices, int32 vertexCount, const Maths::Triangulation::IndexTriangle* meshTriangles, int32 triangleCount, float clearance)
+		{
+			if (colliders.empty() || loaded.empty() || !vertices || !meshTriangles) return;
+
+			std::vector<Vec3> verts(vertices, vertices + vertexCount);
+			std::vector<Maths::Triangulation::IndexTriangle> tris;
+			float volume = 0.0f;
+			for (int32 t = 0; t < triangleCount; t++)
+			{
+				auto& tri = meshTriangles[t];
+				if (tri.a < 0 || tri.b < 0 || tri.c < 0 || tri.a >= vertexCount || tri.b >= vertexCount || tri.c >= vertexCount) continue;
+				tris.push_back(tri);
+				volume += Dot(verts[(size_t)tri.a], Cross(verts[(size_t)tri.b], verts[(size_t)tri.c]));
+			}
+			if (tris.empty()) return;
+			float orientation = volume < 0.0f ? -1.0f : 1.0f;
+
+			// The torso capsules: the straighter upright of them, against the lateral upper arms. Up is along them, towards the neck, which is the end nearer the upper arms
+			Vec3 up{ 0, 0, 1 };
+			Vec3 torsoCentre{ 0, 0, 0 };
+			int32 torsoCount = 0;
+			float torsoRadius = 0.0f;
+			for (auto& c : colliders)
+			{
+				Vec3 d = c.b - c.a;
+				if (fabsf(d.z) > 0.8f * Length(d) && fabsf(d.z) > 1.0e-4f)
+				{
+					torsoCentre = torsoCentre + (c.a + c.b) * 0.5f;
+					torsoRadius = max(torsoRadius, c.radius);
+					torsoCount++;
+				}
+			}
+			if (torsoCount == 0) return;
+			torsoCentre = torsoCentre * (1.0f / (float)torsoCount);
+
+			// The upper arms: the capsules that run out sideways from the torso. Their inner ends are the shoulders. The forearms also run out sideways,
+			// from the elbows, so of the lateral capsules the two whose inner ends are highest are taken as the upper arms
+			float shoulderHeight = -FLT_MAX;
+			float armRadius = 0.0f;
+			Vec3 armInner[2] = { Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 } };
+			int32 armCount = 0;
+			for (int32 pick = 0; pick < 2; pick++)
+			{
+				int32 bestIndex = -1;
+				Vec3 bestInner{ 0, 0, 0 };
+				float bestHeight = -FLT_MAX;
+				for (int32 ci = 0; ci < (int32)colliders.size(); ci++)
+				{
+					auto& c = colliders[(size_t)ci];
+					Vec3 d = c.b - c.a;
+					Vec3 horizontal = d - up * Dot(d, up);
+					if (Length(d) < 1.0e-4f || Length(horizontal) < 0.5f * Length(d)) continue;
+					Vec3 inner = Length(Flat(c.a) - Flat(torsoCentre)) < Length(Flat(c.b) - Flat(torsoCentre)) ? c.a : c.b;
+					bool taken = false;
+					for (int32 k = 0; k < armCount; k++) if (LengthSq(armInner[k] - inner) < 1.0e-10f) taken = true;
+					if (taken) continue;
+					if (Dot(inner, up) > bestHeight)
+					{
+						bestHeight = Dot(inner, up);
+						bestInner = inner;
+						bestIndex = ci;
+					}
+				}
+				if (bestIndex < 0) break;
+				armInner[armCount++] = bestInner;
+				shoulderHeight = max(shoulderHeight, bestHeight);
+				armRadius = max(armRadius, colliders[(size_t)bestIndex].radius);
+			}
+
+			if (armCount == 0 || shoulderHeight == -FLT_MAX) return;
+
+			float standOff = max(clearance, 0.005f) + 0.007f;
+			float low = shoulderHeight - 3.2f * armRadius;
+			float high = shoulderHeight + 1.6f * armRadius;
+
+			// The forward direction: the engine's bodies face +X in their bind pose. Only the front is drawn in; the back keeps its drafted ease
+			Vec3 forward{ 1, 0, 0 };
+
+			size_t n = loaded.size();
+			std::vector<char> inBand(n, 0);
+			for (size_t i = 0; i < n; i++)
+			{
+				if (isPinned[i]) continue;
+				Vec3 p = loaded[i];
+				float h = Dot(p, up);
+				if (h < low || h > high) continue;
+				Vec3 lateral = Flat(p) - Flat(torsoCentre);
+				if (Length(lateral) < 0.55f * torsoRadius) continue;
+				// Not the sleeve further out along the arm than the shoulder joint, where the sleeve hangs free of the armpit
+				bool beyondArm = false;
+				for (int32 k = 0; k < min(armCount, 2); k++)
+				{
+					Vec3 out = Flat(armInner[k]) - Flat(torsoCentre);
+					if (Dot(lateral, out) > 1.25f * LengthSq(out)) beyondArm = true;
+				}
+				if (!beyondArm) inBand[i] = 1;
+			}
+
+			std::vector<Vec3> placed = loaded;
+			for (size_t i = 0; i < n; i++)
+			{
+				if (!inBand[i]) continue;
+				Vec3 q{ 0, 0, 0 };
+				Vec3 normal{ 0, 0, 1 };
+				float sd = 0.0f;
+				if (!NearestOnMesh(placed[i], verts, tris, orientation, q, normal, sd)) continue;
+				if (sd < standOff && sd < clearance + 0.002f)
+				{
+					placed[i] = q + normal * standOff;
+				}
+				else if (sd > standOff + 0.005f && Dot(normal, forward) > 0.3f)
+				{
+					placed[i] = q + normal * (standOff + 0.4f * (sd - standOff));
+				}
+			}
+
+			std::vector<std::vector<int32>> neighbours(n);
+			for (size_t e = 0; e + 1 < edges.size(); e += 2)
+			{
+				neighbours[(size_t)edges[e]].push_back(edges[e + 1]);
+				neighbours[(size_t)edges[e + 1]].push_back(edges[e]);
+			}
+
+			// The particles can be off the skin while the flat chords between them, across the crease of the armpit, cut into it. The projection of the chords
+			// then pushes the seam particles out sideways and folds the sleeve against the bodice. So each edge with an end in the band whose middle is nearer
+			// the skin than the chord clearance is lifted out along the skin's outward normal, by moving its free ends, until its middle is clear
+			float chordClear = max(clearance, 0.004f);
+			for (int32 pass = 0; pass < 6; pass++)
+			{
+				int32 moved = 0;
+				for (size_t e = 0; e + 1 < edges.size(); e += 2)
+				{
+					int32 i = edges[e];
+					int32 j = edges[e + 1];
+					if (!inBand[(size_t)i] && !inBand[(size_t)j]) continue;
+					Vec3 middle = (placed[(size_t)i] + placed[(size_t)j]) * 0.5f;
+					Vec3 q{ 0, 0, 0 };
+					Vec3 normal{ 0, 0, 1 };
+					float sd = 0.0f;
+					if (!NearestOnMesh(middle, verts, tris, orientation, q, normal, sd) || sd >= chordClear) continue;
+					bool freeI = !isPinned[(size_t)i];
+					bool freeJ = !isPinned[(size_t)j];
+					if (!freeI && !freeJ) continue;
+					float share = freeI && freeJ ? 0.5f : 1.0f;
+					Vec3 push = normal * ((chordClear - sd) * share);
+					if (freeI) placed[(size_t)i] = placed[(size_t)i] + push;
+					if (freeJ) placed[(size_t)j] = placed[(size_t)j] + push;
+					moved++;
+				}
+				for (size_t i = 0; i < n; i++)
+				{
+					if (isPinned[i]) continue;
+					bool near = inBand[i] != 0;
+					for (int32 k : neighbours[i]) if (inBand[(size_t)k]) near = true;
+					if (!near) continue;
+					Vec3 q{ 0, 0, 0 };
+					Vec3 normal{ 0, 0, 1 };
+					float sd = 0.0f;
+					if (NearestOnMesh(placed[i], verts, tris, orientation, q, normal, sd) && sd < standOff)
+					{
+						placed[i] = q + normal * standOff;
+					}
+				}
+				if (moved == 0) break;
+			}
+
+			for (size_t i = 0; i < n; i++)
+			{
+				if (!inBand[i]) continue;
+				loaded[i] = placed[i];
+				particles[i].position = particles[i].previous = placed[i];
 			}
 		}
 
@@ -435,6 +679,7 @@ namespace
 			mesh->SetContactMargin(MESH_CONTACT_MARGIN);
 			hasMesh = !mesh->IsEmpty();
 			if (hasMesh) SnapPinnedToMesh(vertices, vertexCount, meshTriangles, triangleCount, clearance);
+			if (hasMesh) ConformArmholesToMesh(vertices, vertexCount, meshTriangles, triangleCount, clearance);
 			ProjectOutOfMesh();
 		}
 
