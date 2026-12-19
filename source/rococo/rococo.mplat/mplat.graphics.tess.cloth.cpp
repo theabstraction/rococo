@@ -363,7 +363,11 @@ namespace
 				auto& particle = particles[p];
 				particle.position = particle.position + at;
 				weldCount[p]++;
-				if (isPinnedVertex[i]) particle.isPinned = true;
+				if (isPinnedVertex[i])
+				{
+					particle.isPinned = true;
+					if (EndsWith(panels[vertices[i].panel.value].name.c_str(), " Cuff")) particle.isCuffPin = true;
+				}
 				if (isSeamVertex[i]) particle.isOnSeam = true;
 			}
 

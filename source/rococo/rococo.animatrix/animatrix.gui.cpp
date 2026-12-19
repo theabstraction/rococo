@@ -214,6 +214,14 @@ namespace
 		case EAnimatrixAction::ShirtSleeveGreen: return t.shirt.sleeveColour == EShirtSleeveColour::Green;
 		case EAnimatrixAction::ShirtSleeveNavy:  return t.shirt.sleeveColour == EShirtSleeveColour::Navy;
 		case EAnimatrixAction::ShirtSleeveGold:  return t.shirt.sleeveColour == EShirtSleeveColour::Gold;
+		case EAnimatrixAction::ShirtCuffMatch: return t.shirt.cuffColour == EShirtSleeveColour::MatchBodice;
+		case EAnimatrixAction::ShirtCuffWhite: return t.shirt.cuffColour == EShirtSleeveColour::White;
+		case EAnimatrixAction::ShirtCuffBlack: return t.shirt.cuffColour == EShirtSleeveColour::Black;
+		case EAnimatrixAction::ShirtCuffRed: return t.shirt.cuffColour == EShirtSleeveColour::Red;
+		case EAnimatrixAction::ShirtCuffBlue: return t.shirt.cuffColour == EShirtSleeveColour::Blue;
+		case EAnimatrixAction::ShirtCuffGreen: return t.shirt.cuffColour == EShirtSleeveColour::Green;
+		case EAnimatrixAction::ShirtCuffNavy: return t.shirt.cuffColour == EShirtSleeveColour::Navy;
+		case EAnimatrixAction::ShirtCuffGold: return t.shirt.cuffColour == EShirtSleeveColour::Gold;
 		default: return false;
 		}
 	}
@@ -255,6 +263,14 @@ namespace
 		case EAnimatrixAction::ShirtSleeveGreen:
 		case EAnimatrixAction::ShirtSleeveNavy:
 		case EAnimatrixAction::ShirtSleeveGold:
+		case EAnimatrixAction::ShirtCuffMatch:
+		case EAnimatrixAction::ShirtCuffWhite:
+		case EAnimatrixAction::ShirtCuffBlack:
+		case EAnimatrixAction::ShirtCuffRed:
+		case EAnimatrixAction::ShirtCuffBlue:
+		case EAnimatrixAction::ShirtCuffGreen:
+		case EAnimatrixAction::ShirtCuffNavy:
+		case EAnimatrixAction::ShirtCuffGold:
 		case EAnimatrixAction::ShirtPresetTee:
 		case EAnimatrixAction::ShirtPresetCrop:
 		case EAnimatrixAction::ShirtPresetLongSleeve:
@@ -803,12 +819,17 @@ namespace
 			AddButtonRow("Sleeves", ERowKind::Choice, { ButtonSpec{ "Match", EAnimatrixAction::ShirtSleeveMatch }, ButtonSpec{ "White", EAnimatrixAction::ShirtSleeveWhite }, ButtonSpec{ "Black", EAnimatrixAction::ShirtSleeveBlack }, ButtonSpec{ "Red", EAnimatrixAction::ShirtSleeveRed } });
 			AddButtonRow("More", ERowKind::Choice, { ButtonSpec{ "Blue", EAnimatrixAction::ShirtSleeveBlue }, ButtonSpec{ "Green", EAnimatrixAction::ShirtSleeveGreen }, ButtonSpec{ "Navy", EAnimatrixAction::ShirtSleeveNavy }, ButtonSpec{ "Gold", EAnimatrixAction::ShirtSleeveGold } });
 
+			AddHeader("Cuff colour");
+			AddButtonRow("Cuffs", ERowKind::Choice, { ButtonSpec{ "Match", EAnimatrixAction::ShirtCuffMatch }, ButtonSpec{ "White", EAnimatrixAction::ShirtCuffWhite }, ButtonSpec{ "Black", EAnimatrixAction::ShirtCuffBlack }, ButtonSpec{ "Red", EAnimatrixAction::ShirtCuffRed } });
+			AddButtonRow("More", ERowKind::Choice, { ButtonSpec{ "Blue", EAnimatrixAction::ShirtCuffBlue }, ButtonSpec{ "Green", EAnimatrixAction::ShirtCuffGreen }, ButtonSpec{ "Navy", EAnimatrixAction::ShirtCuffNavy }, ButtonSpec{ "Gold", EAnimatrixAction::ShirtCuffGold } });
+
 			AddHeader("Cut and taper");
 			AddSlider("Narrowness", EAnimatrixSetting::ShirtNarrowness, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
 			AddSlider("Shirt length", EAnimatrixSetting::ShirtLength, -0.12, 0.35, 0.01, 1.0, "%+.2f m");
 			AddSlider("Sleeve length", EAnimatrixSetting::ShirtSleeveLength, 0.20, 1.95, 0.05, 1.0, "%.2f");
 			AddSlider("Upper arm", EAnimatrixSetting::ShirtUpperArmTaper, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
 			AddSlider("Wrist taper", EAnimatrixSetting::ShirtWristTaper, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
+			AddSlider("Cuff height", EAnimatrixSetting::ShirtCuffHeight, 0.0, 0.12, 0.005, 1.0, "%.3f m");
 			EndPage();
 		}
 
@@ -1032,6 +1053,7 @@ namespace
 			AddSlider("Sleeve length", EAnimatrixSetting::ShirtSleeveLength, 0.20, 1.95, 0.05, 1.0, "%.2f");
 			AddSlider("Upper arm", EAnimatrixSetting::ShirtUpperArmTaper, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
 			AddSlider("Wrist taper", EAnimatrixSetting::ShirtWristTaper, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
+			AddSlider("Cuff height", EAnimatrixSetting::ShirtCuffHeight, 0.0, 0.12, 0.005, 1.0, "%.3f m");
 
 			AddHeader("Physics");
 			cstr names[CLOTH_LINES] = { "Material", "Grid", "Wind now", "Motion", "Stretch", "CPU", "Doll", "Shirt", "Keys" };
@@ -1396,6 +1418,7 @@ namespace
 			case EAnimatrixSetting::ShirtSleeveLength: return t.shirt.sleeveLength;
 			case EAnimatrixSetting::ShirtUpperArmTaper: return t.shirt.upperArmTaper;
 			case EAnimatrixSetting::ShirtWristTaper: return t.shirt.wristTaper;
+			case EAnimatrixSetting::ShirtCuffHeight: return t.shirt.cuffHeight;
 			default: return 0;
 			}
 		}

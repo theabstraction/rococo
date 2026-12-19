@@ -1017,6 +1017,14 @@ namespace
 			case EAnimatrixAction::ShirtSleeveGreen: ApplyShirtSleeveColour(EShirtSleeveColour::Green); break;
 			case EAnimatrixAction::ShirtSleeveNavy:  ApplyShirtSleeveColour(EShirtSleeveColour::Navy); break;
 			case EAnimatrixAction::ShirtSleeveGold:  ApplyShirtSleeveColour(EShirtSleeveColour::Gold); break;
+			case EAnimatrixAction::ShirtCuffMatch: ApplyShirtCuffColour(EShirtSleeveColour::MatchBodice); break;
+			case EAnimatrixAction::ShirtCuffWhite: ApplyShirtCuffColour(EShirtSleeveColour::White); break;
+			case EAnimatrixAction::ShirtCuffBlack: ApplyShirtCuffColour(EShirtSleeveColour::Black); break;
+			case EAnimatrixAction::ShirtCuffRed: ApplyShirtCuffColour(EShirtSleeveColour::Red); break;
+			case EAnimatrixAction::ShirtCuffBlue: ApplyShirtCuffColour(EShirtSleeveColour::Blue); break;
+			case EAnimatrixAction::ShirtCuffGreen: ApplyShirtCuffColour(EShirtSleeveColour::Green); break;
+			case EAnimatrixAction::ShirtCuffNavy: ApplyShirtCuffColour(EShirtSleeveColour::Navy); break;
+			case EAnimatrixAction::ShirtCuffGold: ApplyShirtCuffColour(EShirtSleeveColour::Gold); break;
 			case EAnimatrixAction::ShirtPresetTee:
 			case EAnimatrixAction::ShirtPresetCrop:
 			case EAnimatrixAction::ShirtPresetLongSleeve:
@@ -1026,8 +1034,12 @@ namespace
 				// A preset sets the cut and keeps the sleeve colour
 				ShirtGuiSettings s = CurrentShirtSettings();
 				EShirtSleeveColour colour = s.sleeveColour;
+				EShirtSleeveColour cuff = s.cuffColour;
+				float cuffHeight = s.cuffHeight;
 				s = ShirtGuiSettings();
 				s.sleeveColour = colour;
+				s.cuffColour = cuff;
+				s.cuffHeight = cuffHeight;
 				if (action == EAnimatrixAction::ShirtPresetCrop)
 				{
 					s.lengthBelowWaist = -0.08f;
@@ -1206,6 +1218,13 @@ namespace
 			ApplyShirtSettings(s);
 		}
 
+		void ApplyShirtCuffColour(EShirtSleeveColour colour)
+		{
+			ShirtGuiSettings s = CurrentShirtSettings();
+			s.cuffColour = colour;
+			ApplyShirtSettings(s);
+		}
+
 		void SetSetting(EAnimatrixSetting setting, float value) override
 		{
 			switch (setting)
@@ -1235,6 +1254,7 @@ namespace
 				else if (setting == EAnimatrixSetting::ShirtSleeveLength) s.sleeveLength = clamp(value, 0.20f, 1.95f);
 				else if (setting == EAnimatrixSetting::ShirtUpperArmTaper) s.upperArmTaper = clamp(value, -1.0f, 1.0f);
 				else if (setting == EAnimatrixSetting::ShirtWristTaper) s.wristTaper = clamp(value, -1.0f, 1.0f);
+				else if (setting == EAnimatrixSetting::ShirtCuffHeight) s.cuffHeight = clamp(value, 0.0f, 0.12f);
 				ApplyShirtSettings(s);
 				break;
 			}

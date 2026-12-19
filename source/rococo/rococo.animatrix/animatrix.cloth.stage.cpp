@@ -41,6 +41,22 @@ namespace
 	cstr const SHIRT_LINK_MESH = "animatrix.cloth.shirt.skinlinks";
 	cstr const CLOTH_MATERIAL_FILE = "!textures/hv/materials/hi-rez/fabric.sexml"; // In assets-cooked, which -assets: stands in for
 	cstr const CLOTH_MATERIAL_NAME = "fabric.wool";
+	cstr const WEAVE_PIXEL_SHADER = "!shaders/compiled/g.weave.ps"; // gbuffer/g.weave.ps.hlsl: the procedural plain weave, no fabric texture
+	const RGBAb SHIRT_WOOL_COLOUR(128, 125, 121, 255);                        // The average colour of the fabric.wool colour map
+
+	// True if the weave shader is compiled and can be loaded. If it is not, the shirt keeps the fabric.wool material
+	bool IsWeaveShaderAvailable(Platform& platform)
+	{
+		try
+		{
+			platform.graphics.renderer.Shaders().CreatePixelShader(WEAVE_PIXEL_SHADER);
+			return true;
+		}
+		catch (IException&)
+		{
+			return false;
+		}
+	}
 
 	// The gallows, world space, z up. The beam runs along y, the cloth hangs from it across x
 	constexpr float POLE_Y = -0.95f;
@@ -194,6 +210,13 @@ namespace
 		return MaterialVertexData::Untextured(tint, bodiceMaterial.gloss);
 	}
 
+	// The cuffs' material: the sleeves' for Match, else the preset colour, as the sleeves take theirs
+	MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodiceMaterial, const ShirtGuiSettings& settings)
+	{
+		MaterialVertexData sleeveMaterial = MakeSleeveMaterial(bodiceMaterial, settings.sleeveColour);
+		return settings.cuffColour == EShirtSleeveColour::MatchBodice ? sleeveMaterial : MakeSleeveMaterial(bodiceMaterial, settings.cuffColour);
+	}
+
 	struct ClothDrawing
 	{
 		cstr meshName = "";
@@ -306,7 +329,8 @@ namespace
 		}
 
 		// sleeveTriangles, if given, marks the triangles of the sleeves (one a physics triangle), which are drawn with sleeveMaterial
-		void Build(Platform& platform, const IClothPhysics& physics, const MaterialVertexData& material, const std::vector<uint8>* sleeveTriangles = nullptr, const MaterialVertexData& sleeveMaterial = MaterialVertexData())
+		// sleeveTriangles, if given, marks each physics triangle: 1 a sleeve, 2 a cuff band, 3 a cuff's turned-in lip (darkened), drawn with sleeveMaterial or cuffMaterial
+		void Build(Platform& platform, const IClothPhysics& physics, const MaterialVertexData& material, const std::vector<uint8>* sleeveTriangles = nullptr, const MaterialVertexData& sleeveMaterial = MaterialVertexData(), const MaterialVertexData& cuffMaterial = MaterialVertexData())
 		{
 			WriteSolid(physics);
 			WriteWire(physics);
@@ -317,14 +341,16 @@ namespace
 			for (size_t i = 0; i + 2 < corners.size(); i += 3)
 			{
 				size_t t = nTriangles > 0 ? (i / 3) % nTriangles : 0;
-				bool isSleeve = sleeveTriangles && t < sleeveTriangles->size() && (*sleeveTriangles)[t] != 0;
+				int32 mark = sleeveTriangles && t < sleeveTriangles->size() ? (*sleeveTriangles)[t] : 0;
+				MaterialVertexData lipMaterial = cuffMaterial;
+				lipMaterial.colour = RGBAb((uint8)(cuffMaterial.colour.red * 0.45f), (uint8)(cuffMaterial.colour.green * 0.45f), (uint8)(cuffMaterial.colour.blue * 0.45f), cuffMaterial.colour.alpha);
 				ObjectVertex v[3];
 				for (int32 k = 0; k < 3; k++)
 				{
 					v[k].position = positions[i + k];
 					v[k].normal = normals[i + k];
 					v[k].uv = uvs[i + k];
-					v[k].material = isSleeve ? sleeveMaterial : material;
+					v[k].material = mark == 3 ? lipMaterial : mark == 2 ? cuffMaterial : mark == 1 ? sleeveMaterial : material;
 				}
 				mb.AddTriangle(v[0], v[1], v[2]);
 			}
@@ -392,6 +418,7 @@ namespace
 		bool isTextured = false;
 		MaterialVertexData clothMaterial = MaterialVertexData::Untextured(CANVAS_COLOUR, 0.05f);
 		MaterialVertexData shirtMaterial = MaterialVertexData::Untextured(SHIRT_FLAT_COLOUR, 0.05f);
+		bool isShirtWoven = false;                  // The shirt is drawn with the weave shader, dyed with its vertex colours
 		ShirtGuiSettings shirtSettings;             // The tailored shirt's fit and sleeve colour
 		std::vector<uint8> shirtSleeveTriangles;    // 1 for each shirt triangle of a sleeve, in the physics' triangle order
 		HString materialText;
@@ -573,6 +600,13 @@ namespace
 				char text[256];
 				SafeFormat(text, "flat: %s. Start with -assets:<assets-cooked>", ex.Message());
 				materialText = text;
+			}
+
+			// The shirt is drawn with the procedural weave shader, dyed with its vertex colours, rather than with the fabric.wool texture. The flag keeps the texture
+			if (IsWeaveShaderAvailable(platform))
+			{
+				shirtMaterial = MaterialVertexData::Untextured(SHIRT_WOOL_COLOUR, 0.05f);
+				isShirtWoven = true;
 			}
 		}
 
@@ -952,6 +986,7 @@ namespace
 				style.sleeveLength = shirtSettings.sleeveLength;
 				style.upperArmTaper = shirtSettings.upperArmTaper;
 				style.wristTaper = shirtSettings.wristTaper;
+				style.cuffHeight = shirtSettings.cuffHeight;
 				tailor->DraftShirt(measurements, style, tess);
 
 				// Region masks, as for the skinned shirt: bodice particles take weights from the torso and pelvis only, sleeve particles from their own arm only,
@@ -1017,6 +1052,13 @@ namespace
 					int32 panel = vertices[vt[kept[(size_t)t]].a].panel.value;
 					shirtTrianglePanels[(size_t)t] = panel;
 					shirtSleeveTriangles[(size_t)t] = (panel == (int32)EShirtPanel::LeftSleeve || panel == (int32)EShirtPanel::RightSleeve) ? 1 : 0;
+					if (panel == (int32)EShirtPanel::LeftCuff || panel == (int32)EShirtPanel::RightCuff)
+					{
+						// The lip is the part of the cuff past its mouth, at pattern y below -cuffHeight. The UVs are the pattern's metres over SHIRT_UV_METRES
+						float minY = 0.0f;
+						for (int32 k = 0; k < 3; k++) minY = min(minY, cornerUVs[3 * (size_t)kept[(size_t)t] + k].y * SHIRT_UV_METRES);
+						shirtSleeveTriangles[(size_t)t] = minY < -shirtSettings.cuffHeight - 0.0005f ? 3 : 2;
+					}
 				}
 				int32 seamCount = Tailor::ExtractShirtSeamEdges(tess, nullptr, 0);
 				shirtSeamEdges.resize((size_t)max(seamCount, 0));
@@ -1030,7 +1072,11 @@ namespace
 					shirtPinnedFlags[(size_t)pi] = pArr[pi].inverseMass <= 0.0f ? 1 : 0;
 					shirtPrevPositions[(size_t)pi] = pArr[pi].position;
 				}
-				shirtDrawing.Build(platform, *shirt, shirtMaterial, &shirtSleeveTriangles, MakeSleeveMaterial(shirtMaterial, shirtSettings.sleeveColour));
+				shirtDrawing.Build(platform, *shirt, shirtMaterial, &shirtSleeveTriangles, MakeSleeveMaterial(shirtMaterial, shirtSettings.sleeveColour), ShirtCuffMaterial(shirtMaterial, shirtSettings));
+				if (isShirtWoven)
+				{
+					platform.graphics.meshes.SetSpecialAmbientShader(to_fstring(SHIRT_MESH), "!shaders/compiled/object.vs"_fstring, to_fstring(WEAVE_PIXEL_SHADER), false);
+				}
 				shirtDrawing.solidId = CreateBody(SHIRT_MESH);
 				shirtDrawing.wireBodyId = CreateBody(SHIRT_WIRE_MESH);
 				hasShirt = true;
@@ -1467,8 +1513,9 @@ namespace
 				fabsf(shirtSettings.lengthBelowWaist - settings.lengthBelowWaist) > 1.0e-4f ||
 				fabsf(shirtSettings.sleeveLength - settings.sleeveLength) > 1.0e-4f ||
 				fabsf(shirtSettings.upperArmTaper - settings.upperArmTaper) > 1.0e-4f ||
-				fabsf(shirtSettings.wristTaper - settings.wristTaper) > 1.0e-4f;
-			bool colourChanged = shirtSettings.sleeveColour != settings.sleeveColour;
+				fabsf(shirtSettings.wristTaper - settings.wristTaper) > 1.0e-4f ||
+				fabsf(shirtSettings.cuffHeight - settings.cuffHeight) > 1.0e-4f;
+			bool colourChanged = shirtSettings.sleeveColour != settings.sleeveColour || shirtSettings.cuffColour != settings.cuffColour;
 			shirtSettings = settings;
 
 			if (!isShirtOn)
@@ -1484,7 +1531,11 @@ namespace
 			}
 			else if (colourChanged && hasShirt)
 			{
-				shirtDrawing.Build(platform, *shirt, shirtMaterial, &shirtSleeveTriangles, MakeSleeveMaterial(shirtMaterial, shirtSettings.sleeveColour));
+				shirtDrawing.Build(platform, *shirt, shirtMaterial, &shirtSleeveTriangles, MakeSleeveMaterial(shirtMaterial, shirtSettings.sleeveColour), ShirtCuffMaterial(shirtMaterial, shirtSettings));
+				if (isShirtWoven)
+				{
+					platform.graphics.meshes.SetSpecialAmbientShader(to_fstring(SHIRT_MESH), "!shaders/compiled/object.vs"_fstring, to_fstring(WEAVE_PIXEL_SHADER), false);
+				}
 				if (auto body = API::ForIBodyComponent::Get(shirtDrawing.solidId)) body->SetMeshByName(to_fstring(SHIRT_MESH));
 			}
 		}

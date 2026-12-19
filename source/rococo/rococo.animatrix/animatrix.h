@@ -296,6 +296,8 @@ namespace Rococo::Animatrix
 		float sleeveLength = 0.6f;      // 0.20 short cap to 1.95 full wrist
 		float upperArmTaper = 0.0f;     // -1 flared/wide to +1 tapered/snug at bicep/elbow
 		float wristTaper = 0.0f;        // -1 flared/wide to +1 tapered/snug at cuff/wrist
+		float cuffHeight = 0.025f;      // 0 no cuffs to 0.12 m: the turned cuff band at the end of each sleeve
+		EShirtSleeveColour cuffColour = EShirtSleeveColour::MatchBodice; // Of the cuffs: MatchBodice matches the sleeve
 	};
 
 	// The page the toolbar puts on show
@@ -1077,7 +1079,15 @@ namespace Rococo::Animatrix
 		ShirtPresetFitted,    // a fitted bodice with tapered sleeves,
 		ShirtPresetLoose,     // and a loose bodice with wide sleeves
 		ToggleShirtDiag,      // Seam, pin and penetration/inverted-triangle debug overlay on the shirt (key G)
-		DumpShirtSnapshot     // Writes animatrix.cloth.dump.sexml + body/shirt OBJs for offline diagnosis (key F9)
+		DumpShirtSnapshot,    // Writes animatrix.cloth.dump.sexml + body/shirt OBJs for offline diagnosis (key F9)
+		ShirtCuffMatch,       // Cuff colour presets for the shirt, as the sleeve colours: Match matches the sleeve
+		ShirtCuffWhite,
+		ShirtCuffBlack,
+		ShirtCuffRed,
+		ShirtCuffBlue,
+		ShirtCuffGreen,
+		ShirtCuffNavy,
+		ShirtCuffGold
 	};
 
 	// The values the panel's sliders set
@@ -1099,7 +1109,8 @@ namespace Rococo::Animatrix
 		ShirtSleeveLength = 13,  // 0.20 short cap to 1.95 full wrist
 		ShirtUpperArmTaper = 14, // -1 flared to +1 tapered at upper arm
 		ShirtWristTaper = 15,    // -1 flared to +1 tapered at cuff/wrist
-		Count = 16
+		ShirtCuffHeight = 16,    // 0 no cuffs to 0.12 m
+		Count = 17
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

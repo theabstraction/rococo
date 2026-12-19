@@ -68,6 +68,8 @@ namespace
 		float capWidth = 0;
 		float upperArmWidth = 0;   // Circumference at midSleeveY
 		float cuffWidth = 0;
+		float cuffBand = 0;        // Metres of the turned cuff band down the arm from the sleeve's end, 0 for no cuffs
+		float cuffLip = 0;         // Metres the turned-in lip of the cuff folds inward from the cuff's mouth toward the arm
 
 		enum { ARC_SAMPLES = 128 };
 		float arcs[ARC_SAMPLES + 1] = { 0 }; // The arc length of the ellipse from its front, at angles 0 to pi/2
@@ -238,6 +240,35 @@ namespace
 			return centre + (frameTop * cosf(psi) + frameSide * sinf(psi)) * radius;
 		}
 
+		// A turned cuff: from the sleeve's end (y = 0) down the arm to the cuff's mouth (y = -cuffBand), a band at the sleeve's cuff radius, as a turned-back cuff
+		// stands a little proud of the sleeve. From the mouth on, the hem lip turns inward, toward the arm's axis, by cuffLip at its return edge (y = -cuffBand - lip),
+		// which is pinned, so the lip closes onto the arm and hides the thin edge of the cloth
+		Vec3 PlaceCuff(int32 i, Vec2 p) const
+		{
+			Vec3 surface = PlaceSleeve(i, p);
+			float lipStart = -cuffBand;
+			if (p.y >= lipStart || cuffLip <= 0.0f) return surface;
+
+			// The axis of the arm at p: the middle of two opposite points of the sleeve's placement there
+			Vec3 oppositeA = PlaceSleeve(i, Vec2{ 0.0f, p.y });
+			Vec3 oppositeB = PlaceSleeve(i, Vec2{ 0.5f * cuffWidth, p.y });
+			Vec3 centre = (oppositeA + oppositeB) * 0.5f;
+			Vec3 radial = surface - centre;
+			float radius = Length(radial);
+			if (radius < 1.0e-5f) return surface;
+
+			// A quarter turn of the lip: it leaves the mouth along the arm and ends turned in, so its normals curve round the fold
+			float lipT = clamp((lipStart - p.y) / cuffLip, 0.0f, 1.0f);
+			float inward = min(cuffLip, 0.6f * radius) * (1.0f - cosf(0.5f * PI * lipT));
+			float backUp = cuffLip * sinf(0.5f * PI * lipT) * 0.5f;
+			Vec3 placed = centre + radial * ((radius - inward) / radius);
+
+			// Back up the arm a little as it turns in, so the lip lies inside the cuff
+			Vec3 down = PlaceSleeve(i, Vec2{ p.x, p.y - 0.001f }) - PlaceSleeve(i, Vec2{ p.x, p.y + 0.001f });
+			down = NormalizeOr(down, Vec3{ 0, 0, 0 });
+			return placed - down * backUp;
+		}
+
 		Vec3 PlacePatternPoint(ID_CLOTH_PANEL panel, Vec2 p) const override
 		{
 			switch ((EShirtPanel)panel.value)
@@ -250,6 +281,10 @@ namespace
 				return PlaceSleeve(0, p);
 			case EShirtPanel::RightSleeve:
 				return PlaceSleeve(1, p);
+			case EShirtPanel::LeftCuff:
+				return PlaceCuff(0, p);
+			case EShirtPanel::RightCuff:
+				return PlaceCuff(1, p);
 			default:
 				return m.torsoAxis;
 			}
@@ -481,6 +516,9 @@ namespace
 			if (!m.hasArms) Throw(0, "%s: the body has no arms to put sleeves on", __FUNCTION__);
 
 			float edge = max(0.01f, style.edgeLength);
+			wrap.cuffBand = clamp(style.cuffHeight, 0.0f, 0.12f);
+			wrap.cuffLip = wrap.cuffBand > 0.0f ? clamp(style.cuffTurnIn, 0.002f, 0.02f) : 0.0f;
+
 			float narrowness = clamp(style.narrowness, -1.0f, 1.0f);
 			float effEase = narrowness >= 0.0f
 				? style.ease + (0.005f - style.ease) * narrowness
@@ -799,6 +837,37 @@ namespace
 			ID_CLOTH_PANEL sleeves[2];
 			sleeves[0] = AddSleeve(tess, "Left Sleeve", cuffSegments, underarmSegments, segments[2]);
 			sleeves[1] = AddSleeve(tess, "Right Sleeve", cuffSegments, underarmSegments, segments[2]);
+
+			// The turned cuffs: a band sewn to the end of each sleeve, ending in a turned-in lip whose return edge is pinned, a boundary condition like the neckline
+			ID_CLOTH_PANEL cuffs[2];
+			if (wrap.cuffBand > 0.0f)
+			{
+				float halfCuff = 0.5f * w.cuffWidth;
+				float bottom = -(wrap.cuffBand + wrap.cuffLip);
+				int32 sideSegments = SegmentsFor(wrap.cuffBand + wrap.cuffLip, 0.5f * edge, 2);
+				cstr names[2] = { "Left Cuff", "Right Cuff" };
+				for (int32 i = 0; i < 2; i++)
+				{
+					// Anticlockwise in the pattern: down the left side, along the return edge, up the right side, and back along the top edge, which runs against the sleeve's cuff edge
+					cuffs[i] = tess.BeginPanel(names[i]);
+					Vec2 topLeft{ -halfCuff, 0.0f };
+					tess.AddEdge(&topLeft, 1, sideSegments);
+					Vec2 bottomLeft{ -halfCuff, bottom };
+					tess.AddEdge(&bottomLeft, 1, cuffSegments);
+					Vec2 right[2] = { Vec2{ halfCuff, bottom }, Vec2{ halfCuff, 0.0f } };
+					tess.AddEdge(right, 2, sideSegments);
+					Vec2 topRight{ halfCuff, 0.0f };
+					tess.AddEdge(&topRight, 1, cuffSegments);
+					tess.EndPanel();
+					ClothPanelPlacement placement;
+					placement.wrap = EClothWrap::Custom;
+					tess.SetPlacement(cuffs[i], placement);
+
+					tess.AddSeam(sleeves[i], 0, cuffs[i], 3, true);  // The cuff sewn to the end of the sleeve. The edges run opposite ways, so reversed
+					tess.AddSeam(cuffs[i], 0, cuffs[i], 2, true);  // The cuff closed into a tube, as the sleeve's underarm seam
+					tess.PinEdge(cuffs[i], 1);                     // The return edge of the turned-in lip, held against the arm
+				}
+			}
 
 			// The edges of a bodice: 0 hem, 1 side and 2 armhole of the right of the pattern, 3 shoulder, 4 neckline, 5 shoulder, 6 armhole and 7 side of the left. Seen from outside, the right
 			// of the front is the body's left, the right of the back the body's right

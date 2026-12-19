@@ -4028,8 +4028,9 @@ namespace
 				fabsf(shirtSettings.lengthBelowWaist - settings.lengthBelowWaist) > 1.0e-4f ||
 				fabsf(shirtSettings.sleeveLength - settings.sleeveLength) > 1.0e-4f ||
 				fabsf(shirtSettings.upperArmTaper - settings.upperArmTaper) > 1.0e-4f ||
-				fabsf(shirtSettings.wristTaper - settings.wristTaper) > 1.0e-4f;
-			bool colourChanged = shirtSettings.sleeveColour != settings.sleeveColour;
+				fabsf(shirtSettings.wristTaper - settings.wristTaper) > 1.0e-4f ||
+				fabsf(shirtSettings.cuffHeight - settings.cuffHeight) > 1.0e-4f;
+			bool colourChanged = shirtSettings.sleeveColour != settings.sleeveColour || shirtSettings.cuffColour != settings.cuffColour;
 			shirtSettings = settings;
 			if (host) return;
 			if (!showShirt)
@@ -4047,6 +4048,7 @@ namespace
 			else if (colourChanged)
 			{
 				shirt->SetSleeveColour(platform, shirtSettings.sleeveColour);
+				shirt->SetCuffColour(platform, shirtSettings.cuffColour);
 			}
 		}
 

@@ -200,6 +200,21 @@ namespace Rococo::Animatrix
 		static constexpr int32 SETTLE_FRAMES = 45;
 		static constexpr cstr MATERIAL_FILE = "!textures/hv/materials/hi-rez/fabric.sexml";
 		static constexpr cstr MATERIAL_NAME = "fabric.wool";
+		static constexpr cstr WEAVE_PIXEL_SHADER = "!shaders/compiled/g.weave.ps"; // gbuffer/g.weave.ps.hlsl: the procedural plain weave, no fabric texture
+
+		// True if the weave shader is compiled and can be loaded. If it is not, the shirt keeps the fabric.wool material
+		static bool IsWeaveShaderAvailable(Platform& platform)
+		{
+			try
+			{
+				platform.graphics.renderer.Shaders().CreatePixelShader(WEAVE_PIXEL_SHADER);
+				return true;
+			}
+			catch (IException&)
+			{
+				return false;
+			}
+		}
 
 		class BindDollTailoring final : public Tailor::IDollTailoring
 		{
@@ -392,6 +407,11 @@ namespace Rococo::Animatrix
 
 		static Graphics::MaterialVertexData LoadShirtMaterial(Platform& platform)
 		{
+			// The weave shader dyes the cloth with the vertex colour, so the bodice is the wool's average colour and no fabric texture is loaded
+			if (IsWeaveShaderAvailable(platform))
+			{
+				return Graphics::MaterialVertexData::Untextured(RGBAb(128, 125, 121, 255), 0.05f);
+			}
 			auto flat = Graphics::MaterialVertexData::Untextured(RGBAb(70, 96, 150, 255), 0.05f);
 			try
 			{
@@ -439,18 +459,31 @@ namespace Rococo::Animatrix
 		std::vector<Vec3> drawNormals;
 		Graphics::MaterialVertexData bodiceMaterial;
 		EShirtSleeveColour sleeveColour = EShirtSleeveColour::MatchBodice;
+		EShirtSleeveColour cuffColour = EShirtSleeveColour::MatchBodice;
+		float cuffHeight = 0.025f;
+		std::vector<uint8> triCuff; // 0 not a cuff, 1 the cuff band, 2 its turned-in lip, which is darkened
+
+		static Graphics::MaterialVertexData DarkenLip(Graphics::MaterialVertexData mat)
+		{
+			// The inside of the turned-in lip is in shadow: darkened, so the fold reads as thick cloth
+			mat.colour = RGBAb((uint8)(mat.colour.red * 0.45f), (uint8)(mat.colour.green * 0.45f), (uint8)(mat.colour.blue * 0.45f), mat.colour.alpha);
+			return mat;
+		}
 
 		bool RebuildMesh(Platform& platform)
 		{
 			if (corners.empty() || triIsSleeve.empty() || shirtMeshName.length() == 0) return false;
 			auto sleeveMaterial = MakeSleeveMaterial(bodiceMaterial, sleeveColour);
+			auto cuffMaterial = cuffColour == EShirtSleeveColour::MatchBodice ? sleeveMaterial : MakeSleeveMaterial(bodiceMaterial, cuffColour);
+			auto lipMaterial = DarkenLip(cuffMaterial);
 			size_t nTris = triIsSleeve.size();
 			auto& mb = platform.graphics.meshes;
 			mb.Begin(to_fstring(shirtMeshName.c_str()));
 			for (size_t i = 0; i + 2 < corners.size(); i += 3)
 			{
 				size_t triIdx = (i / 3) % nTris;
-				const auto& mat = triIsSleeve[triIdx] != 0 ? sleeveMaterial : bodiceMaterial;
+				uint8 cuff = triIdx < triCuff.size() ? triCuff[triIdx] : 0;
+				const auto& mat = cuff == 2 ? lipMaterial : cuff == 1 ? cuffMaterial : triIsSleeve[triIdx] != 0 ? sleeveMaterial : bodiceMaterial;
 				Graphics::ObjectVertex v[3];
 				for (int32 k = 0; k < 3; k++)
 				{
@@ -464,6 +497,10 @@ namespace Rococo::Animatrix
 			mb.End(true, false);
 			// The double-sided zero-thickness shell would self-shadow, and the body underneath already casts the ground shadow
 			mb.SetShadowCasting(to_fstring(shirtMeshName.c_str()), false);
+			if (bodiceMaterial.txColourId == Graphics::TextureSliceId(-1) && IsWeaveShaderAvailable(platform))
+			{
+				mb.SetSpecialAmbientShader(to_fstring(shirtMeshName.c_str()), "!shaders/compiled/object.vs"_fstring, to_fstring(WEAVE_PIXEL_SHADER), false);
+			}
 
 			AABB bounds;
 			hasMesh = mb.TryGetByName(shirtMeshName.c_str(), meshId, bounds);
@@ -686,6 +723,9 @@ namespace Rococo::Animatrix
 				style.sleeveLength = shirtSettings.sleeveLength;
 				style.upperArmTaper = shirtSettings.upperArmTaper;
 				style.wristTaper = shirtSettings.wristTaper;
+			style.cuffHeight = shirtSettings.cuffHeight;
+			cuffHeight = shirtSettings.cuffHeight;
+			cuffColour = shirtSettings.cuffColour;
 				tailor->DraftShirt(measurements, style, tess);
 
 				int32 tessTriCount = tess.TriangleCount();
@@ -754,9 +794,11 @@ namespace Rococo::Animatrix
 				Tailor::ClassifyBodyTrianglesByRegion(bindBody, measurements, colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), bodyRegions.data());
 
 				const uint32 bodiceRegions = Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Pelvis;
-				uint32 panelRegions[4] = { bodiceRegions, bodiceRegions, Tailor::BodyRegionMask::LeftArm, Tailor::BodyRegionMask::RightArm }; // EShirtPanel order: Front, Back, LeftSleeve, RightSleeve
+				const uint32 leftArm = Tailor::BodyRegionMask::LeftArm;
+				const uint32 rightArm = Tailor::BodyRegionMask::RightArm;
+				uint32 panelRegions[6] = { bodiceRegions, bodiceRegions, leftArm, rightArm, leftArm, rightArm }; // EShirtPanel order: Front, Back, LeftSleeve, RightSleeve, LeftCuff, RightCuff
 				std::vector<uint32> particleRegions((size_t)tess.ParticleCount(), Tailor::BodyRegionMask::Any);
-				Tailor::ClassifyClothParticlesByPanelRegions(tess, panelRegions, 4, particleRegions.data());
+				Tailor::ClassifyClothParticlesByPanelRegions(tess, panelRegions, 6, particleRegions.data());
 				bool haveParticleRegions = (int32)particleRegions.size() == nParticles;
 
 				Tailor::TransferSkinWeights(
@@ -844,12 +886,21 @@ namespace Rococo::Animatrix
 				corners.resize(6 * (size_t)nTris);
 				uvs.resize(6 * (size_t)nTris);
 				triIsSleeve.assign((size_t)nTris, 0);
+				triCuff.assign((size_t)nTris, 0);
 				for (int32 t = 0; t < nTris; t++)
 				{
 					auto& tri = physTris[t];
 					int32 srcTri = kept[(size_t)t];
 					int32 panelVal = tessVerts[vt[srcTri].a].panel.value;
 					triIsSleeve[(size_t)t] = (panelVal == (int32)Tailor::EShirtPanel::LeftSleeve || panelVal == (int32)Tailor::EShirtPanel::RightSleeve) ? 1 : 0;
+					if (panelVal == (int32)Tailor::EShirtPanel::LeftCuff || panelVal == (int32)Tailor::EShirtPanel::RightCuff)
+					{
+						// The lip is the part of the cuff past its mouth, at pattern y below -cuffHeight. The UVs are the pattern's metres over SHIRT_UV_METRES
+						float minY = 0.0f;
+						for (int32 k = 0; k < 3; k++) minY = min(minY, cornerUVs[3 * (size_t)srcTri + k].y * SHIRT_UV_METRES);
+						triCuff[(size_t)t] = minY < -cuffHeight - 0.0005f ? 2 : 1;
+						triIsSleeve[(size_t)t] = 1;
+					}
 					const int32 front[3] = { tri.a, tri.c, tri.b };
 					const int32 frontCorner[3] = { 0, 2, 1 };
 					const int32 back[3] = { tri.a, tri.b, tri.c };
@@ -962,6 +1013,20 @@ namespace Rococo::Animatrix
 			else if (diagOverlayEntityId)
 			{
 				ShirtDiag::DestroyOverlayMesh(platform, diagOverlayEntityId);
+			}
+		}
+
+		void SetCuffColour(Platform& platform, EShirtSleeveColour colour) override
+		{
+			if (cuffColour == colour) return;
+			cuffColour = colour;
+			if (!IsCreated()) return;
+			if (RebuildMesh(platform))
+			{
+				if (auto shirtBody = Components::API::ForIBodyComponent::Get(entityId))
+				{
+					shirtBody->SetMeshByName(to_fstring(shirtMeshName.c_str()));
+				}
 			}
 		}
 

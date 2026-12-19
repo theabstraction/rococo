@@ -1547,7 +1547,8 @@ namespace Rococo::Animatrix
 		{ "Shirt length", "How far the hem extends below the waist, in metres. Negative crops the shirt above the waist; positive lengthens it over the hips." },
 		{ "Sleeve length", "How far the sleeves reach down the arm: 0.20 is a short cap sleeve, 0.60 a T-shirt, 1.00 the elbow, and up to 1.95 a full wrist-length sleeve." },
 		{ "Upper arm", "Taper of the sleeve around the bicep and elbow. Positive tightens the upper sleeve; negative widens it." },
-		{ "Wrist taper", "Taper of the sleeve cuff at the wrist or sleeve end. Positive cinches the cuff snug; negative flares it wider." }
+		{ "Wrist taper", "Taper of the sleeve cuff at the wrist or sleeve end. Positive cinches the cuff snug; negative flares it wider." },
+		{ "Cuff height", "Height of the turned cuff band at the end of each sleeve, in metres. 0 for no cuffs. The cuff hem turns in onto the arm." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");

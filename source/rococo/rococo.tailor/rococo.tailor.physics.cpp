@@ -67,6 +67,7 @@ namespace
 		std::vector<Vec3> loaded;      // Where Reset puts them
 		std::vector<float> areas;      // m^2 each carries
 		std::vector<bool> isPinned;
+		std::vector<bool> isCuffPin;   // Pinned cuff return edges, left out of the neckline snap
 		std::vector<ParticleLink> stretch;
 		std::vector<ParticleLink> shear;
 		std::vector<ParticleLink> bend;
@@ -234,6 +235,24 @@ namespace
 			if (pinCount == 0) return;
 			axis = axis * (1.0f / (float)pinCount);
 
+			// The pinned return edges of turned-in cuff lips are left where the drafting placed them, against the arm: the snap below is for the neckline and shoulders
+			Vec3 neckAxis{ 0, 0, 0 };
+			int32 neckCount = 0;
+			float neckMinZ = FLT_MAX;
+			float neckMaxZ = -FLT_MAX;
+			for (size_t i = 0; i < isPinned.size() && i < loaded.size(); i++)
+			{
+				if (!isPinned[i] || (i < isCuffPin.size() && isCuffPin[i])) continue;
+				neckAxis = neckAxis + loaded[i];
+				neckMinZ = min(neckMinZ, loaded[i].z);
+				neckMaxZ = max(neckMaxZ, loaded[i].z);
+				neckCount++;
+			}
+			if (neckCount == 0) return;
+			axis = neckAxis * (1.0f / (float)neckCount);
+			minPinZ = neckMinZ;
+			maxPinZ = neckMaxZ;
+
 			// Keep only collider triangles in the shoulder/neck-base band (strictly excluding head/chin above the neck)
 			float zLo = minPinZ - 0.12f;
 			float zHi = maxPinZ + 0.045f;
@@ -271,7 +290,7 @@ namespace
 			Vec3 origin{ axis.x, axis.y, minPinZ - 0.10f };
 			for (size_t i = 0; i < isPinned.size() && i < particles.size(); i++)
 			{
-				if (!isPinned[i]) continue;
+				if (!isPinned[i] || (i < isCuffPin.size() && isCuffPin[i])) continue;
 				Vec3 p = loaded[i];
 				Vec3 bestPos = p;
 				bool found = false;
@@ -563,11 +582,13 @@ namespace
 			loaded.resize((size_t)n);
 			areas.resize((size_t)n);
 			isPinned.resize((size_t)n);
+			isCuffPin.assign((size_t)n, false);
 			for (int32 i = 0; i < n; i++)
 			{
 				loaded[i] = src[i].position;
 				areas[i] = src[i].area;
 				isPinned[i] = src[i].isPinned;
+				isCuffPin[i] = src[i].isCuffPin;
 			}
 
 			int32 nt = tess.TriangleCount();
