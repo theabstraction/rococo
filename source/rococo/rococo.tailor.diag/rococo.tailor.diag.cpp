@@ -52,7 +52,7 @@ namespace
 		else
 		{
 			SecureFormat(out, capacity, "%s%s%s", dir, IO::GetFileSeparatorString(), name);
-+		}
+		}
 	}
 
 	ETailorBodyPart ParseBodyPart(cstr name)
