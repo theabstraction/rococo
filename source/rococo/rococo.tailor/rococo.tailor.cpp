@@ -260,13 +260,9 @@ namespace
 			// A quarter turn of the lip: it leaves the mouth along the arm and ends turned in, so its normals curve round the fold
 			float lipT = clamp((lipStart - p.y) / cuffLip, 0.0f, 1.0f);
 			float inward = min(cuffLip, 0.6f * radius) * (1.0f - cosf(0.5f * PI * lipT));
-			float backUp = cuffLip * sinf(0.5f * PI * lipT) * 0.5f;
-			Vec3 placed = centre + radial * ((radius - inward) / radius);
-
-			// Back up the arm a little as it turns in, so the lip lies inside the cuff
-			Vec3 down = PlaceSleeve(i, Vec2{ p.x, p.y - 0.001f }) - PlaceSleeve(i, Vec2{ p.x, p.y + 0.001f });
-			down = NormalizeOr(down, Vec3{ 0, 0, 0 });
-			return placed - down * backUp;
+			// Straight on down the arm, so the lip continues the cuff's lines and the pinned return edge stays a ring parallel to the mouth:
+			// turned back up inside the cuff, the lip folded over the mouth and pulled the loose cuff mouth into a sharp point at the underarm
+			return centre + radial * ((radius - inward) / radius);
 		}
 
 		Vec3 PlacePatternPoint(ID_CLOTH_PANEL panel, Vec2 p) const override
@@ -848,24 +844,25 @@ namespace
 				cstr names[2] = { "Left Cuff", "Right Cuff" };
 				for (int32 i = 0; i < 2; i++)
 				{
-					// Anticlockwise in the pattern: down the left side, along the return edge, up the right side, and back along the top edge, which runs against the sleeve's cuff edge
+					// Anticlockwise in the pattern, as the sleeve is: back along the top edge from the right, down the left side, along the return edge and up the right side.
+					// Clockwise, the cuff's triangles would face inward and the cuff would be lit from inside
 					cuffs[i] = tess.BeginPanel(names[i]);
-					Vec2 topLeft{ -halfCuff, 0.0f };
-					tess.AddEdge(&topLeft, 1, sideSegments);
+					Vec2 topRight{ halfCuff, 0.0f };
+					tess.AddEdge(&topRight, 1, cuffSegments);
+					Vec2 left[2] = { Vec2{ -halfCuff, 0.0f }, Vec2{ -halfCuff, bottom } };
+					tess.AddEdge(left, 2, sideSegments);
 					Vec2 bottomLeft{ -halfCuff, bottom };
 					tess.AddEdge(&bottomLeft, 1, cuffSegments);
 					Vec2 right[2] = { Vec2{ halfCuff, bottom }, Vec2{ halfCuff, 0.0f } };
 					tess.AddEdge(right, 2, sideSegments);
-					Vec2 topRight{ halfCuff, 0.0f };
-					tess.AddEdge(&topRight, 1, cuffSegments);
 					tess.EndPanel();
 					ClothPanelPlacement placement;
 					placement.wrap = EClothWrap::Custom;
 					tess.SetPlacement(cuffs[i], placement);
 
-					tess.AddSeam(sleeves[i], 0, cuffs[i], 3, true);  // The cuff sewn to the end of the sleeve. The edges run opposite ways, so reversed
-					tess.AddSeam(cuffs[i], 0, cuffs[i], 2, true);  // The cuff closed into a tube, as the sleeve's underarm seam
-					tess.PinEdge(cuffs[i], 1);                     // The return edge of the turned-in lip, held against the arm
+					tess.AddSeam(sleeves[i], 0, cuffs[i], 0, true);  // The cuff sewn to the end of the sleeve. The edges run opposite ways, so reversed
+					tess.AddSeam(cuffs[i], 1, cuffs[i], 3, true);  // The cuff closed into a tube, as the sleeve's underarm seam
+					tess.PinEdge(cuffs[i], 2);                     // The return edge of the turned-in lip, held against the arm
 				}
 			}
 

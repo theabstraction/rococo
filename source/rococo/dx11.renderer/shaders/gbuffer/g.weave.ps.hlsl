@@ -10,7 +10,7 @@
 // The dye is the vertex colour. The sleeve colour presets give the sleeves their own vertex colour, so the weave follows the preset.
 
 static const float WEAVE_UV_METRES = 0.5f;          // Metres of the flat pattern in one UV unit
-static const float WEAVE_THREADS_PER_METRE = 1200.0f; // Threads of the plain weave per metre, about 30 to the inch
+static const float WEAVE_THREADS_PER_METRE = 480.0f;  // Threads of the plain weave per metre, about 12 to the inch: a coarse cotton, resolved without aliasing at arm's length
 
 // A cheap hash of a thread index, 0 to 1, for the slight differences between the threads of real yarn
 float WeaveHash(int i, int salt)
@@ -35,10 +35,13 @@ GBufferOutput main(ObjectPixelVertex p)
     float2 uv = p.uv_and_gloss.xy;
     float2 weaveUV = uv * (WEAVE_UV_METRES * WEAVE_THREADS_PER_METRE); // In threads
 
-    // Analytic mipmapping: the threads a pixel spans. Once a thread is narrower than about two pixels the thread detail fades to the average of the weave
-    float2 footprint = fwidth(weaveUV);
-    float threadsPerPixel = max(footprint.x, footprint.y);
-    float detail = 1.0f - smoothstep(0.35f, 1.0f, threadsPerPixel);
+    // Analytic mipmapping: the threads a pixel spans, from the screen-space Jacobian of the weave coordinates, the same whichever way the threads run on screen.
+    // A thread spans two pixels at 0.5 threads per pixel, the Nyquist limit, so the thread detail starts fading well before that and is gone by about 0.55,
+    // which leaves no moire and no jumps where the footprint changes from one triangle to the next
+    float2 footprintU = float2(ddx(weaveUV.x), ddy(weaveUV.x));
+    float2 footprintV = float2(ddx(weaveUV.y), ddy(weaveUV.y));
+    float threadsPerPixel = max(length(footprintU), length(footprintV));
+    float detail = 1.0f - smoothstep(0.18f, 0.55f, threadsPerPixel);
 
     float2 cellF = floor(weaveUV);
     int2 cell = int2(cellF);
