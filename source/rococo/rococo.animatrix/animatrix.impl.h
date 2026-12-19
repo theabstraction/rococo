@@ -27,10 +27,16 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
 		// Drafts and settles the shirt for the doll bodyId, named meshName, and skins it from the body and followerIds. Destroys any earlier shirt. False if it could not be made
 		virtual bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const ShirtGuiSettings& shirtSettings = ShirtGuiSettings()) = 0;
+		// Updates only the body colour on the existing shirt mesh immediately, without re-draping
+		virtual void SetBodyColour(Platform& platform, EShirtSleeveColour colour) = 0;
 		// Updates only the sleeve colour on the existing shirt mesh immediately, without re-draping
 		virtual void SetSleeveColour(Platform& platform, EShirtSleeveColour colour) = 0;
 		// Updates only the cuff colour on the existing shirt mesh immediately, without re-draping
 		virtual void SetCuffColour(Platform& platform, EShirtSleeveColour colour) = 0;
+		// Swaps the procedural weave pixel shader on the existing shirt mesh immediately, without re-draping
+		virtual void SetWeave(Platform& platform, EShirtWeave weave) = 0;
+		// Changes the fabric subdivision density exponent (0..6 -> ~10k * 2^n mesh points) without re-draping
+		virtual void SetMeshDensityExp(Platform& platform, int32 densityExp) = 0;
 		// Moves the shirt with the doll bodyId and skins it from the doll's pose
 		virtual void Update(Platform& platform, Components::ROID bodyId) = 0;
 		// Removes the shirt's entity
@@ -49,6 +55,15 @@ namespace Rococo::Animatrix
 	};
 
 	[[nodiscard]] ISkinnedShirt* CreateSkinnedShirt();
+
+	// Shared procedural weave shader paths and uniform k x k Phong subdivision helpers for both skinned and Cloth-mode shirts
+	namespace ShirtWeave
+	{
+		[[nodiscard]] cstr PixelShaderPath(EShirtWeave weave);
+		[[nodiscard]] bool IsShaderAvailable(Platform& platform, EShirtWeave weave);
+		[[nodiscard]] int32 ChooseSubdivisionFactor(int32 baseVertices, int32 baseEdges, int32 baseTriangles, int32 densityExp, OUT int32& outActualPoints);
+		[[nodiscard]] Vec3 EvalPhongPosition(const Vec3& p0, const Vec3& p1, const Vec3& p2, const Vec3& n0, const Vec3& n1, const Vec3& n2, float u, float v, float w);
+	}
 
 	// The skin link debug draw of animatrix.skinned.shirt.cpp, shared with the shirt of the Cloth mode
 	namespace SkinLinks

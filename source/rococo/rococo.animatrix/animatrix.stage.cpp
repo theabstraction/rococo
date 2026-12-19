@@ -1853,8 +1853,14 @@ namespace
 				fabsf(shirtSettings.sleeveLength - settings.sleeveLength) > 1.0e-4f ||
 				fabsf(shirtSettings.upperArmTaper - settings.upperArmTaper) > 1.0e-4f ||
 				fabsf(shirtSettings.wristTaper - settings.wristTaper) > 1.0e-4f ||
-				fabsf(shirtSettings.cuffHeight - settings.cuffHeight) > 1.0e-4f;
-			bool colourChanged = shirtSettings.sleeveColour != settings.sleeveColour || shirtSettings.cuffColour != settings.cuffColour;
+				fabsf(shirtSettings.cuffHeight - settings.cuffHeight) > 1.0e-4f ||
+				shirtSettings.collar != settings.collar;
+			bool densityChanged = shirtSettings.meshDensityExp != settings.meshDensityExp;
+			bool weaveChanged = shirtSettings.weave != settings.weave;
+			bool colourChanged =
+				shirtSettings.bodyColour != settings.bodyColour ||
+				shirtSettings.sleeveColour != settings.sleeveColour ||
+				shirtSettings.cuffColour != settings.cuffColour;
 			shirtSettings = settings;
 			if (!showShirt)
 			{
@@ -1870,10 +1876,16 @@ namespace
 				if (shirt->IsCreated()) shirt->Update(platform, bodyId);
 				RebuildSceneList();
 			}
-			else if (colourChanged)
+			else
 			{
-				shirt->SetSleeveColour(platform, shirtSettings.sleeveColour);
-				shirt->SetCuffColour(platform, shirtSettings.cuffColour);
+				if (densityChanged) shirt->SetMeshDensityExp(platform, shirtSettings.meshDensityExp);
+				if (colourChanged)
+				{
+					shirt->SetBodyColour(platform, shirtSettings.bodyColour);
+					shirt->SetSleeveColour(platform, shirtSettings.sleeveColour);
+					shirt->SetCuffColour(platform, shirtSettings.cuffColour);
+				}
+				if (weaveChanged) shirt->SetWeave(platform, shirtSettings.weave);
 			}
 		}
 

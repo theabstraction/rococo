@@ -318,6 +318,9 @@ namespace Rococo::Tailor
 		case EShirtPanel::Back:        return "back";
 		case EShirtPanel::LeftSleeve:  return "left_sleeve";
 		case EShirtPanel::RightSleeve: return "right_sleeve";
+		case EShirtPanel::LeftCuff:    return "left_cuff";
+		case EShirtPanel::RightCuff:   return "right_cuff";
+		case EShirtPanel::Collar:      return "collar";
 		default: return "unknown";
 		}
 	}

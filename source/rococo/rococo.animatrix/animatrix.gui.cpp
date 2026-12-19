@@ -222,6 +222,28 @@ namespace
 		case EAnimatrixAction::ShirtCuffGreen: return t.shirt.cuffColour == EShirtSleeveColour::Green;
 		case EAnimatrixAction::ShirtCuffNavy: return t.shirt.cuffColour == EShirtSleeveColour::Navy;
 		case EAnimatrixAction::ShirtCuffGold: return t.shirt.cuffColour == EShirtSleeveColour::Gold;
+		case EAnimatrixAction::ShirtBodyDefault: return t.shirt.bodyColour == EShirtSleeveColour::MatchBodice;
+		case EAnimatrixAction::ShirtBodyWhite: return t.shirt.bodyColour == EShirtSleeveColour::White;
+		case EAnimatrixAction::ShirtBodyBlack: return t.shirt.bodyColour == EShirtSleeveColour::Black;
+		case EAnimatrixAction::ShirtBodyRed:   return t.shirt.bodyColour == EShirtSleeveColour::Red;
+		case EAnimatrixAction::ShirtBodyBlue:  return t.shirt.bodyColour == EShirtSleeveColour::Blue;
+		case EAnimatrixAction::ShirtBodyGreen: return t.shirt.bodyColour == EShirtSleeveColour::Green;
+		case EAnimatrixAction::ShirtBodyNavy:  return t.shirt.bodyColour == EShirtSleeveColour::Navy;
+		case EAnimatrixAction::ShirtBodyGold:  return t.shirt.bodyColour == EShirtSleeveColour::Gold;
+		case EAnimatrixAction::ShirtWeavePlain:       return t.shirt.weave == EShirtWeave::Plain;
+		case EAnimatrixAction::ShirtWeaveTwill:       return t.shirt.weave == EShirtWeave::Twill;
+		case EAnimatrixAction::ShirtWeaveHerringbone: return t.shirt.weave == EShirtWeave::Herringbone;
+		case EAnimatrixAction::ShirtWeaveBasket:      return t.shirt.weave == EShirtWeave::Basket;
+		case EAnimatrixAction::ShirtCollarNone:   return t.shirt.collar == EShirtCollar::None;
+		case EAnimatrixAction::ShirtCollarCollar: return t.shirt.collar == EShirtCollar::Collar;
+		case EAnimatrixAction::ShirtCollarLapel:  return t.shirt.collar == EShirtCollar::Lapel;
+		case EAnimatrixAction::ShirtMesh10k:  return t.shirt.meshDensityExp == 0;
+		case EAnimatrixAction::ShirtMesh20k:  return t.shirt.meshDensityExp == 1;
+		case EAnimatrixAction::ShirtMesh40k:  return t.shirt.meshDensityExp == 2;
+		case EAnimatrixAction::ShirtMesh80k:  return t.shirt.meshDensityExp == 3;
+		case EAnimatrixAction::ShirtMesh160k: return t.shirt.meshDensityExp == 4;
+		case EAnimatrixAction::ShirtMesh320k: return t.shirt.meshDensityExp == 5;
+		case EAnimatrixAction::ShirtMesh640k: return t.shirt.meshDensityExp == 6;
 		default: return false;
 		}
 	}
@@ -271,6 +293,28 @@ namespace
 		case EAnimatrixAction::ShirtCuffGreen:
 		case EAnimatrixAction::ShirtCuffNavy:
 		case EAnimatrixAction::ShirtCuffGold:
+		case EAnimatrixAction::ShirtBodyDefault:
+		case EAnimatrixAction::ShirtBodyWhite:
+		case EAnimatrixAction::ShirtBodyBlack:
+		case EAnimatrixAction::ShirtBodyRed:
+		case EAnimatrixAction::ShirtBodyBlue:
+		case EAnimatrixAction::ShirtBodyGreen:
+		case EAnimatrixAction::ShirtBodyNavy:
+		case EAnimatrixAction::ShirtBodyGold:
+		case EAnimatrixAction::ShirtWeavePlain:
+		case EAnimatrixAction::ShirtWeaveTwill:
+		case EAnimatrixAction::ShirtWeaveHerringbone:
+		case EAnimatrixAction::ShirtWeaveBasket:
+		case EAnimatrixAction::ShirtCollarNone:
+		case EAnimatrixAction::ShirtCollarCollar:
+		case EAnimatrixAction::ShirtCollarLapel:
+		case EAnimatrixAction::ShirtMesh10k:
+		case EAnimatrixAction::ShirtMesh20k:
+		case EAnimatrixAction::ShirtMesh40k:
+		case EAnimatrixAction::ShirtMesh80k:
+		case EAnimatrixAction::ShirtMesh160k:
+		case EAnimatrixAction::ShirtMesh320k:
+		case EAnimatrixAction::ShirtMesh640k:
 		case EAnimatrixAction::ShirtPresetTee:
 		case EAnimatrixAction::ShirtPresetCrop:
 		case EAnimatrixAction::ShirtPresetLongSleeve:
@@ -814,6 +858,15 @@ namespace
 			AddButtonRow("Shirt", ERowKind::Toggle, { ButtonSpec{ "Shirt", EAnimatrixAction::ToggleStageShirt }, ButtonSpec{ "Skin links L", EAnimatrixAction::CycleStageSkinLinks }, ButtonSpec{ "Reset", EAnimatrixAction::ResetStageShirt } });
 			AddButtonRow("Diag", ERowKind::Toggle, { ButtonSpec{ "Diag G", EAnimatrixAction::ToggleShirtDiag }, ButtonSpec{ "Dump shirt F9", EAnimatrixAction::DumpShirtSnapshot } });
 			AddButtonRow("Presets", ERowKind::Choice, { ButtonSpec{ "Tee", EAnimatrixAction::ShirtPresetTee }, ButtonSpec{ "Crop", EAnimatrixAction::ShirtPresetCrop }, ButtonSpec{ "Long slv", EAnimatrixAction::ShirtPresetLongSleeve }, ButtonSpec{ "Fitted", EAnimatrixAction::ShirtPresetFitted }, ButtonSpec{ "Loose", EAnimatrixAction::ShirtPresetLoose } });
+
+			AddButtonRow("Weave", ERowKind::Choice, { ButtonSpec{ "Plain", EAnimatrixAction::ShirtWeavePlain }, ButtonSpec{ "Twill", EAnimatrixAction::ShirtWeaveTwill }, ButtonSpec{ "Herring", EAnimatrixAction::ShirtWeaveHerringbone }, ButtonSpec{ "Basket", EAnimatrixAction::ShirtWeaveBasket } });
+			AddButtonRow("Collar", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::ShirtCollarNone }, ButtonSpec{ "Collar", EAnimatrixAction::ShirtCollarCollar }, ButtonSpec{ "Lapel", EAnimatrixAction::ShirtCollarLapel } });
+			AddButtonRow("Mesh pts", ERowKind::Choice, { ButtonSpec{ "10k", EAnimatrixAction::ShirtMesh10k }, ButtonSpec{ "20k", EAnimatrixAction::ShirtMesh20k }, ButtonSpec{ "40k", EAnimatrixAction::ShirtMesh40k }, ButtonSpec{ "80k", EAnimatrixAction::ShirtMesh80k } });
+			AddButtonRow("Dense", ERowKind::Choice, { ButtonSpec{ "160k", EAnimatrixAction::ShirtMesh160k }, ButtonSpec{ "320k", EAnimatrixAction::ShirtMesh320k }, ButtonSpec{ "640k", EAnimatrixAction::ShirtMesh640k } });
+
+			AddHeader("Body colour");
+			AddButtonRow("Body", ERowKind::Choice, { ButtonSpec{ "Wool", EAnimatrixAction::ShirtBodyDefault }, ButtonSpec{ "White", EAnimatrixAction::ShirtBodyWhite }, ButtonSpec{ "Black", EAnimatrixAction::ShirtBodyBlack }, ButtonSpec{ "Red", EAnimatrixAction::ShirtBodyRed } });
+			AddButtonRow("More", ERowKind::Choice, { ButtonSpec{ "Blue", EAnimatrixAction::ShirtBodyBlue }, ButtonSpec{ "Green", EAnimatrixAction::ShirtBodyGreen }, ButtonSpec{ "Navy", EAnimatrixAction::ShirtBodyNavy }, ButtonSpec{ "Gold", EAnimatrixAction::ShirtBodyGold } });
 
 			AddHeader("Sleeve colour");
 			AddButtonRow("Sleeves", ERowKind::Choice, { ButtonSpec{ "Match", EAnimatrixAction::ShirtSleeveMatch }, ButtonSpec{ "White", EAnimatrixAction::ShirtSleeveWhite }, ButtonSpec{ "Black", EAnimatrixAction::ShirtSleeveBlack }, ButtonSpec{ "Red", EAnimatrixAction::ShirtSleeveRed } });

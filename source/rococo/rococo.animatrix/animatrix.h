@@ -288,9 +288,27 @@ namespace Rococo::Animatrix
 		Count
 	};
 
+	// Procedural fabric weave shader for the tailored shirt
+	enum class EShirtWeave : int32
+	{
+		Plain = 0,       // 1x1 plain weave (cotton broadcloth / linen)
+		Twill = 1,       // 2/2 diagonal twill (denim / chino)
+		Herringbone = 2, // Reversing 2/2 chevron twill (wool / tweed suiting)
+		Basket = 3       // 2x2 paired-yarn basket weave (oxford / mat)
+	};
+
+	// Optional neckline trim for the tailored shirt
+	enum class EShirtCollar : int32
+	{
+		None = 0,
+		Collar = 1, // Turned-down shirt collar
+		Lapel = 2   // Notched collar and lapels framing a V-front
+	};
+
 	struct ShirtGuiSettings
 	{
-		EShirtSleeveColour sleeveColour = EShirtSleeveColour::MatchBodice;
+		EShirtSleeveColour bodyColour = EShirtSleeveColour::MatchBodice;   // MatchBodice = default wool grey
+		EShirtSleeveColour sleeveColour = EShirtSleeveColour::MatchBodice; // MatchBodice = matches body colour
 		float narrowness = 0.0f;        // -1 loose/wide to +1 narrow/fitted
 		float lengthBelowWaist = 0.04f; // -0.12 cropped to +0.35 long, metres
 		float sleeveLength = 0.6f;      // 0.20 short cap to 1.95 full wrist
@@ -298,6 +316,9 @@ namespace Rococo::Animatrix
 		float wristTaper = 0.0f;        // -1 flared/wide to +1 tapered/snug at cuff/wrist
 		float cuffHeight = 0.025f;      // 0 no cuffs to 0.12 m: the turned cuff band at the end of each sleeve
 		EShirtSleeveColour cuffColour = EShirtSleeveColour::MatchBodice; // Of the cuffs: MatchBodice matches the sleeve
+		EShirtWeave weave = EShirtWeave::Plain;
+		EShirtCollar collar = EShirtCollar::None;
+		int32 meshDensityExp = 0;       // 0..6: targets ~10,000 * 2^n subdivided fabric mesh points (10k..640k)
 	};
 
 	// The page the toolbar puts on show
@@ -1087,7 +1108,29 @@ namespace Rococo::Animatrix
 		ShirtCuffBlue,
 		ShirtCuffGreen,
 		ShirtCuffNavy,
-		ShirtCuffGold
+		ShirtCuffGold,
+		ShirtBodyDefault,     // Bodice colour presets for the shirt: Default is wool grey
+		ShirtBodyWhite,
+		ShirtBodyBlack,
+		ShirtBodyRed,
+		ShirtBodyBlue,
+		ShirtBodyGreen,
+		ShirtBodyNavy,
+		ShirtBodyGold,
+		ShirtWeavePlain,      // Procedural weave pixel shaders for the shirt
+		ShirtWeaveTwill,
+		ShirtWeaveHerringbone,
+		ShirtWeaveBasket,
+		ShirtCollarNone,      // Optional shirt neckline collar / lapel
+		ShirtCollarCollar,
+		ShirtCollarLapel,
+		ShirtMesh10k,         // Fabric mesh density targets: 10,000 * 2^n for n = 0..6
+		ShirtMesh20k,
+		ShirtMesh40k,
+		ShirtMesh80k,
+		ShirtMesh160k,
+		ShirtMesh320k,
+		ShirtMesh640k
 	};
 
 	// The values the panel's sliders set

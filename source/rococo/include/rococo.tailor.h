@@ -90,6 +90,14 @@ namespace Rococo::Tailor
 		float wristTaper = 0.0f;              // Cuff/wrist sleeve taper: 0 default, positive tighter at cuff/wrist (up to 1), negative wider/flared (down to -1)
 		float cuffHeight = 0.025f;            // Metres of the turned cuff band at the end of each sleeve, down the arm from the sleeve's end. 0 for no cuffs
 		float cuffTurnIn = 0.006f;            // Metres the turned-in hem lip at the mouth of the cuff folds inward, toward the arm
+		int32 collarStyle = 0;                // EShirtCollarStyle: 0 None, 1 folded shirt Collar, 2 notched collar and Lapel
+	};
+
+	enum class EShirtCollarStyle : int32
+	{
+		None = 0,
+		Collar = 1,
+		Lapel = 2
 	};
 
 	enum class EShirtPanel : int32
@@ -99,7 +107,8 @@ namespace Rococo::Tailor
 		LeftSleeve = 2,
 		RightSleeve = 3,
 		LeftCuff = 4,   // The turned cuff band and its turned-in hem lip, only when ShirtStyle::cuffHeight > 0
-		RightCuff = 5
+		RightCuff = 5,
+		Collar = 6      // Optional folded collar or notched collar-and-lapel, only when ShirtStyle::collarStyle != None
 	};
 
 	ROCOCO_INTERFACE ITailor

@@ -210,11 +210,22 @@ namespace
 		return MaterialVertexData::Untextured(tint, bodiceMaterial.gloss);
 	}
 
-	// The cuffs' material: the sleeves' for Match, else the preset colour, as the sleeves take theirs
-	MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodiceMaterial, const ShirtGuiSettings& settings)
+	MaterialVertexData ShirtBodyMaterial(const MaterialVertexData& baseMaterial, const ShirtGuiSettings& settings)
 	{
-		MaterialVertexData sleeveMaterial = MakeSleeveMaterial(bodiceMaterial, settings.sleeveColour);
-		return settings.cuffColour == EShirtSleeveColour::MatchBodice ? sleeveMaterial : MakeSleeveMaterial(bodiceMaterial, settings.cuffColour);
+		return MakeSleeveMaterial(baseMaterial, settings.bodyColour);
+	}
+
+	// The cuffs' material: the sleeves' for Match, else the preset colour, as the sleeves take theirs
+	MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, const ShirtGuiSettings& settings)
+	{
+		MaterialVertexData sleeveMaterial = MakeSleeveMaterial(bodyMaterial, settings.sleeveColour);
+		return settings.cuffColour == EShirtSleeveColour::MatchBodice ? sleeveMaterial : MakeSleeveMaterial(bodyMaterial, settings.cuffColour);
+	}
+
+	cstr ActiveClothWeaveShader(Platform& platform, EShirtWeave weave)
+	{
+		if (ShirtWeave::IsShaderAvailable(platform, weave)) return ShirtWeave::PixelShaderPath(weave);
+		return ShirtWeave::PixelShaderPath(EShirtWeave::Plain);
 	}
 
 	struct ClothDrawing
@@ -344,13 +355,15 @@ namespace
 				int32 mark = sleeveTriangles && t < sleeveTriangles->size() ? (*sleeveTriangles)[t] : 0;
 				MaterialVertexData lipMaterial = cuffMaterial;
 				lipMaterial.colour = RGBAb((uint8)(cuffMaterial.colour.red * 0.45f), (uint8)(cuffMaterial.colour.green * 0.45f), (uint8)(cuffMaterial.colour.blue * 0.45f), cuffMaterial.colour.alpha);
+				MaterialVertexData collarCreaseMaterial = material;
+				collarCreaseMaterial.colour = RGBAb((uint8)(material.colour.red * 0.65f), (uint8)(material.colour.green * 0.65f), (uint8)(material.colour.blue * 0.65f), material.colour.alpha);
 				ObjectVertex v[3];
 				for (int32 k = 0; k < 3; k++)
 				{
 					v[k].position = positions[i + k];
 					v[k].normal = normals[i + k];
 					v[k].uv = uvs[i + k];
-					v[k].material = mark == 3 ? lipMaterial : mark == 2 ? cuffMaterial : mark == 1 ? sleeveMaterial : material;
+					v[k].material = mark == 5 ? collarCreaseMaterial : mark == 3 ? lipMaterial : mark == 2 ? cuffMaterial : mark == 1 ? sleeveMaterial : material;
 				}
 				mb.AddTriangle(v[0], v[1], v[2]);
 			}
@@ -987,14 +1000,23 @@ namespace
 				style.upperArmTaper = shirtSettings.upperArmTaper;
 				style.wristTaper = shirtSettings.wristTaper;
 				style.cuffHeight = shirtSettings.cuffHeight;
+				style.collarStyle = (int32)shirtSettings.collar;
 				tailor->DraftShirt(measurements, style, tess);
 
-				// Region masks, as for the skinned shirt: bodice particles take weights from the torso and pelvis only, sleeve particles from their own arm only,
-				// and particles of the armhole seams, welded from a bodice and a sleeve, from either
 				const uint32 bodiceRegions = Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Pelvis;
-				uint32 panelRegions[4] = { bodiceRegions, bodiceRegions, Tailor::BodyRegionMask::LeftArm, Tailor::BodyRegionMask::RightArm }; // EShirtPanel order
+				const uint32 collarRegions = Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Head;
+				int32 panelCount = tess.PanelCount();
+				std::vector<uint32> panelRegions((size_t)max(panelCount, 1), bodiceRegions);
+				for (int32 p = 0; p < panelCount; p++)
+				{
+					cstr pName = tess.PanelName(ID_CLOTH_PANEL(p));
+					if (EqI(pName, "Left Sleeve") || EqI(pName, "Left Cuff")) panelRegions[(size_t)p] = Tailor::BodyRegionMask::LeftArm;
+					else if (EqI(pName, "Right Sleeve") || EqI(pName, "Right Cuff")) panelRegions[(size_t)p] = Tailor::BodyRegionMask::RightArm;
+					else if (EqI(pName, "Collar")) panelRegions[(size_t)p] = collarRegions;
+					else panelRegions[(size_t)p] = bodiceRegions;
+				}
 				shirtParticleRegions.assign((size_t)max(tess.ParticleCount(), 0), Tailor::BodyRegionMask::Any);
-				Tailor::ClassifyClothParticlesByPanelRegions(tess, panelRegions, 4, shirtParticleRegions.data());
+				Tailor::ClassifyClothParticlesByPanelRegions(tess, panelRegions.data(), panelCount, shirtParticleRegions.data());
 
 				// The UVs of each corner are the pattern coordinates of its panel, a texture repeat every SHIRT_UV_METRES
 				std::vector<Vec2> cornerUVs;
@@ -1049,16 +1071,24 @@ namespace
 				shirtTrianglePanels.assign((size_t)max(shirt->TriangleCount(), 0), 0);
 				for (int32 t = 0; t < shirt->TriangleCount() && (size_t)t < kept.size(); t++)
 				{
-					int32 panel = vertices[vt[kept[(size_t)t]].a].panel.value;
-					shirtTrianglePanels[(size_t)t] = panel;
-					shirtSleeveTriangles[(size_t)t] = (panel == (int32)EShirtPanel::LeftSleeve || panel == (int32)EShirtPanel::RightSleeve) ? 1 : 0;
-					if (panel == (int32)EShirtPanel::LeftCuff || panel == (int32)EShirtPanel::RightCuff)
+					ID_CLOTH_PANEL panelId = vertices[vt[kept[(size_t)t]].a].panel;
+					cstr pName = tess.PanelName(panelId);
+					shirtTrianglePanels[(size_t)t] = panelId.value;
+					uint8 mark = 0;
+					if (EqI(pName, "Left Sleeve") || EqI(pName, "Right Sleeve")) mark = 1;
+					else if (EqI(pName, "Left Cuff") || EqI(pName, "Right Cuff"))
 					{
-						// The lip is the part of the cuff past its mouth, at pattern y below -cuffHeight. The UVs are the pattern's metres over SHIRT_UV_METRES
 						float minY = 0.0f;
 						for (int32 k = 0; k < 3; k++) minY = min(minY, cornerUVs[3 * (size_t)kept[(size_t)t] + k].y * SHIRT_UV_METRES);
-						shirtSleeveTriangles[(size_t)t] = minY < -shirtSettings.cuffHeight - 0.0005f ? 3 : 2;
+						mark = minY < -shirtSettings.cuffHeight - 0.0005f ? 3 : 2;
 					}
+					else if (EqI(pName, "Collar"))
+					{
+						float maxY = 0.0f;
+						for (int32 k = 0; k < 3; k++) maxY = max(maxY, cornerUVs[3 * (size_t)kept[(size_t)t] + k].y * SHIRT_UV_METRES);
+						mark = maxY < 0.019f ? 5 : 4;
+					}
+					shirtSleeveTriangles[(size_t)t] = mark;
 				}
 				int32 seamCount = Tailor::ExtractShirtSeamEdges(tess, nullptr, 0);
 				shirtSeamEdges.resize((size_t)max(seamCount, 0));
@@ -1072,10 +1102,11 @@ namespace
 					shirtPinnedFlags[(size_t)pi] = pArr[pi].inverseMass <= 0.0f ? 1 : 0;
 					shirtPrevPositions[(size_t)pi] = pArr[pi].position;
 				}
-				shirtDrawing.Build(platform, *shirt, shirtMaterial, &shirtSleeveTriangles, MakeSleeveMaterial(shirtMaterial, shirtSettings.sleeveColour), ShirtCuffMaterial(shirtMaterial, shirtSettings));
+				MaterialVertexData bodyMat = ShirtBodyMaterial(shirtMaterial, shirtSettings);
+				shirtDrawing.Build(platform, *shirt, bodyMat, &shirtSleeveTriangles, MakeSleeveMaterial(bodyMat, shirtSettings.sleeveColour), ShirtCuffMaterial(bodyMat, shirtSettings));
 				if (isShirtWoven)
 				{
-					platform.graphics.meshes.SetSpecialAmbientShader(to_fstring(SHIRT_MESH), "!shaders/compiled/object.vs"_fstring, to_fstring(WEAVE_PIXEL_SHADER), false);
+					platform.graphics.meshes.SetSpecialAmbientShader(to_fstring(SHIRT_MESH), "!shaders/compiled/object.vs"_fstring, to_fstring(ActiveClothWeaveShader(platform, shirtSettings.weave)), false);
 				}
 				shirtDrawing.solidId = CreateBody(SHIRT_MESH);
 				shirtDrawing.wireBodyId = CreateBody(SHIRT_WIRE_MESH);
@@ -1514,8 +1545,13 @@ namespace
 				fabsf(shirtSettings.sleeveLength - settings.sleeveLength) > 1.0e-4f ||
 				fabsf(shirtSettings.upperArmTaper - settings.upperArmTaper) > 1.0e-4f ||
 				fabsf(shirtSettings.wristTaper - settings.wristTaper) > 1.0e-4f ||
-				fabsf(shirtSettings.cuffHeight - settings.cuffHeight) > 1.0e-4f;
-			bool colourChanged = shirtSettings.sleeveColour != settings.sleeveColour || shirtSettings.cuffColour != settings.cuffColour;
+				fabsf(shirtSettings.cuffHeight - settings.cuffHeight) > 1.0e-4f ||
+				shirtSettings.collar != settings.collar;
+			bool colourChanged =
+				shirtSettings.bodyColour != settings.bodyColour ||
+				shirtSettings.sleeveColour != settings.sleeveColour ||
+				shirtSettings.cuffColour != settings.cuffColour;
+			bool weaveChanged = shirtSettings.weave != settings.weave;
 			shirtSettings = settings;
 
 			if (!isShirtOn)
@@ -1529,14 +1565,18 @@ namespace
 				CreateShirt();
 				RebuildSceneList();
 			}
-			else if (colourChanged && hasShirt)
+			else if ((colourChanged || weaveChanged) && hasShirt)
 			{
-				shirtDrawing.Build(platform, *shirt, shirtMaterial, &shirtSleeveTriangles, MakeSleeveMaterial(shirtMaterial, shirtSettings.sleeveColour), ShirtCuffMaterial(shirtMaterial, shirtSettings));
+				if (colourChanged)
+				{
+					MaterialVertexData bodyMat = ShirtBodyMaterial(shirtMaterial, shirtSettings);
+					shirtDrawing.Build(platform, *shirt, bodyMat, &shirtSleeveTriangles, MakeSleeveMaterial(bodyMat, shirtSettings.sleeveColour), ShirtCuffMaterial(bodyMat, shirtSettings));
+					if (auto body = API::ForIBodyComponent::Get(shirtDrawing.solidId)) body->SetMeshByName(to_fstring(SHIRT_MESH));
+				}
 				if (isShirtWoven)
 				{
-					platform.graphics.meshes.SetSpecialAmbientShader(to_fstring(SHIRT_MESH), "!shaders/compiled/object.vs"_fstring, to_fstring(WEAVE_PIXEL_SHADER), false);
+					platform.graphics.meshes.SetSpecialAmbientShader(to_fstring(SHIRT_MESH), "!shaders/compiled/object.vs"_fstring, to_fstring(ActiveClothWeaveShader(platform, shirtSettings.weave)), false);
 				}
-				if (auto body = API::ForIBodyComponent::Get(shirtDrawing.solidId)) body->SetMeshByName(to_fstring(SHIRT_MESH));
 			}
 		}
 

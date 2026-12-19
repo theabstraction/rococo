@@ -1025,21 +1025,51 @@ namespace
 			case EAnimatrixAction::ShirtCuffGreen: ApplyShirtCuffColour(EShirtSleeveColour::Green); break;
 			case EAnimatrixAction::ShirtCuffNavy: ApplyShirtCuffColour(EShirtSleeveColour::Navy); break;
 			case EAnimatrixAction::ShirtCuffGold: ApplyShirtCuffColour(EShirtSleeveColour::Gold); break;
+			case EAnimatrixAction::ShirtBodyDefault: ApplyShirtBodyColour(EShirtSleeveColour::MatchBodice); break;
+			case EAnimatrixAction::ShirtBodyWhite:   ApplyShirtBodyColour(EShirtSleeveColour::White); break;
+			case EAnimatrixAction::ShirtBodyBlack:   ApplyShirtBodyColour(EShirtSleeveColour::Black); break;
+			case EAnimatrixAction::ShirtBodyRed:     ApplyShirtBodyColour(EShirtSleeveColour::Red); break;
+			case EAnimatrixAction::ShirtBodyBlue:    ApplyShirtBodyColour(EShirtSleeveColour::Blue); break;
+			case EAnimatrixAction::ShirtBodyGreen:   ApplyShirtBodyColour(EShirtSleeveColour::Green); break;
+			case EAnimatrixAction::ShirtBodyNavy:    ApplyShirtBodyColour(EShirtSleeveColour::Navy); break;
+			case EAnimatrixAction::ShirtBodyGold:    ApplyShirtBodyColour(EShirtSleeveColour::Gold); break;
+			case EAnimatrixAction::ShirtWeavePlain:       ApplyShirtWeave(EShirtWeave::Plain); break;
+			case EAnimatrixAction::ShirtWeaveTwill:       ApplyShirtWeave(EShirtWeave::Twill); break;
+			case EAnimatrixAction::ShirtWeaveHerringbone: ApplyShirtWeave(EShirtWeave::Herringbone); break;
+			case EAnimatrixAction::ShirtWeaveBasket:      ApplyShirtWeave(EShirtWeave::Basket); break;
+			case EAnimatrixAction::ShirtCollarNone:   ApplyShirtCollar(EShirtCollar::None); break;
+			case EAnimatrixAction::ShirtCollarCollar: ApplyShirtCollar(EShirtCollar::Collar); break;
+			case EAnimatrixAction::ShirtCollarLapel:  ApplyShirtCollar(EShirtCollar::Lapel); break;
+			case EAnimatrixAction::ShirtMesh10k:  ApplyShirtMeshDensity(0); break;
+			case EAnimatrixAction::ShirtMesh20k:  ApplyShirtMeshDensity(1); break;
+			case EAnimatrixAction::ShirtMesh40k:  ApplyShirtMeshDensity(2); break;
+			case EAnimatrixAction::ShirtMesh80k:  ApplyShirtMeshDensity(3); break;
+			case EAnimatrixAction::ShirtMesh160k: ApplyShirtMeshDensity(4); break;
+			case EAnimatrixAction::ShirtMesh320k: ApplyShirtMeshDensity(5); break;
+			case EAnimatrixAction::ShirtMesh640k: ApplyShirtMeshDensity(6); break;
 			case EAnimatrixAction::ShirtPresetTee:
 			case EAnimatrixAction::ShirtPresetCrop:
 			case EAnimatrixAction::ShirtPresetLongSleeve:
 			case EAnimatrixAction::ShirtPresetFitted:
 			case EAnimatrixAction::ShirtPresetLoose:
 			{
-				// A preset sets the cut and keeps the sleeve colour
+				// A preset sets the cut and keeps the colours, weave, collar and mesh density
 				ShirtGuiSettings s = CurrentShirtSettings();
+				EShirtSleeveColour bodyCol = s.bodyColour;
 				EShirtSleeveColour colour = s.sleeveColour;
 				EShirtSleeveColour cuff = s.cuffColour;
 				float cuffHeight = s.cuffHeight;
+				EShirtWeave weave = s.weave;
+				EShirtCollar collar = s.collar;
+				int32 meshExp = s.meshDensityExp;
 				s = ShirtGuiSettings();
+				s.bodyColour = bodyCol;
 				s.sleeveColour = colour;
 				s.cuffColour = cuff;
 				s.cuffHeight = cuffHeight;
+				s.weave = weave;
+				s.collar = collar;
+				s.meshDensityExp = meshExp;
 				if (action == EAnimatrixAction::ShirtPresetCrop)
 				{
 					s.lengthBelowWaist = -0.08f;
@@ -1218,10 +1248,38 @@ namespace
 			ApplyShirtSettings(s);
 		}
 
+		void ApplyShirtBodyColour(EShirtSleeveColour colour)
+		{
+			ShirtGuiSettings s = CurrentShirtSettings();
+			s.bodyColour = colour;
+			ApplyShirtSettings(s);
+		}
+
 		void ApplyShirtCuffColour(EShirtSleeveColour colour)
 		{
 			ShirtGuiSettings s = CurrentShirtSettings();
 			s.cuffColour = colour;
+			ApplyShirtSettings(s);
+		}
+
+		void ApplyShirtWeave(EShirtWeave weave)
+		{
+			ShirtGuiSettings s = CurrentShirtSettings();
+			s.weave = weave;
+			ApplyShirtSettings(s);
+		}
+
+		void ApplyShirtCollar(EShirtCollar collar)
+		{
+			ShirtGuiSettings s = CurrentShirtSettings();
+			s.collar = collar;
+			ApplyShirtSettings(s);
+		}
+
+		void ApplyShirtMeshDensity(int32 exp)
+		{
+			ShirtGuiSettings s = CurrentShirtSettings();
+			s.meshDensityExp = clamp(exp, 0, 6);
 			ApplyShirtSettings(s);
 		}
 

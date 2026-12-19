@@ -15,6 +15,7 @@
 #include <components/rococo.components.body.h>
 #include <components/rococo.components.skeleton.h>
 #include <vector>
+#include <algorithm>
 #include <unordered_map>
 
 namespace Rococo::Animatrix
@@ -200,20 +201,22 @@ namespace Rococo::Animatrix
 		static constexpr int32 SETTLE_FRAMES = 45;
 		static constexpr cstr MATERIAL_FILE = "!textures/hv/materials/hi-rez/fabric.sexml";
 		static constexpr cstr MATERIAL_NAME = "fabric.wool";
-		static constexpr cstr WEAVE_PIXEL_SHADER = "!shaders/compiled/g.weave.ps"; // gbuffer/g.weave.ps.hlsl: the procedural plain weave, no fabric texture
+		static constexpr int32 MAX_SUBDIV_K = 28; // Supports up to ~784k mesh points on a ~1k-particle shirt
 
-		// True if the weave shader is compiled and can be loaded. If it is not, the shirt keeps the fabric.wool material
-		static bool IsWeaveShaderAvailable(Platform& platform)
+		static EShirtWeave ResolveAvailableWeave(Platform& platform, EShirtWeave requested, OUT bool& outHasWeave)
 		{
-			try
+			if (ShirtWeave::IsShaderAvailable(platform, requested))
 			{
-				platform.graphics.renderer.Shaders().CreatePixelShader(WEAVE_PIXEL_SHADER);
-				return true;
+				outHasWeave = true;
+				return requested;
 			}
-			catch (IException&)
+			if (requested != EShirtWeave::Plain && ShirtWeave::IsShaderAvailable(platform, EShirtWeave::Plain))
 			{
-				return false;
+				outHasWeave = true;
+				return EShirtWeave::Plain;
 			}
+			outHasWeave = false;
+			return EShirtWeave::Plain;
 		}
 
 		class BindDollTailoring final : public Tailor::IDollTailoring
@@ -405,10 +408,12 @@ namespace Rococo::Animatrix
 			return Graphics::MaterialVertexData::Untextured(tint, bodiceMaterial.gloss);
 		}
 
-		static Graphics::MaterialVertexData LoadShirtMaterial(Platform& platform)
+		static Graphics::MaterialVertexData LoadShirtMaterial(Platform& platform, EShirtWeave weave)
 		{
 			// The weave shader dyes the cloth with the vertex colour, so the bodice is the wool's average colour and no fabric texture is loaded
-			if (IsWeaveShaderAvailable(platform))
+			bool hasWeave = false;
+			ResolveAvailableWeave(platform, weave, hasWeave);
+			if (hasWeave)
 			{
 				return Graphics::MaterialVertexData::Untextured(RGBAb(128, 125, 121, 255), 0.05f);
 			}
@@ -452,72 +457,287 @@ namespace Rococo::Animatrix
 		std::vector<Vec3> skinnedPositions;
 		std::vector<Vec3> skinnedNormals;
 
-		std::vector<int32> corners;
-		std::vector<Vec2> uvs;
-		std::vector<uint8> triIsSleeve;
+		// Base (physics-resolution) triangles: 3 particle indices & 3 UVs per base triangle, in front-facing winding (a, c, b)
+		std::vector<int32> baseCorners;
+		std::vector<Vec2> baseUVs;
+		// Per base triangle material kind: 0 bodice, 1 sleeve, 2 cuff band, 3 cuff turned-in lip, 4 collar/lapel outer, 5 collar/lapel stand crease
+		std::vector<uint8> baseTriKind;
+		int32 baseEdgeCount = 0;
+
+		// Uniform k x k Phong subdivision state (keeps physics fast at ~1k particles while rendering ~10k..640k smooth mesh points)
+		int32 meshDensityExp = 0;
+		int32 subdivK = 1;
+		int32 actualMeshPoints = 0;
+		std::vector<Vec3> gridPosScratch;
+		std::vector<Vec3> gridNormScratch;
+		std::vector<Vec2> gridUVScratch;
+
 		std::vector<Vec3> drawPositions;
 		std::vector<Vec3> drawNormals;
 		Graphics::MaterialVertexData bodiceMaterial;
+		EShirtSleeveColour bodyColour = EShirtSleeveColour::MatchBodice;
 		EShirtSleeveColour sleeveColour = EShirtSleeveColour::MatchBodice;
 		EShirtSleeveColour cuffColour = EShirtSleeveColour::MatchBodice;
+		EShirtWeave weave = EShirtWeave::Plain;
 		float cuffHeight = 0.025f;
-		std::vector<uint8> triCuff; // 0 not a cuff, 1 the cuff band, 2 its turned-in lip, which is darkened
 
-		static Graphics::MaterialVertexData DarkenLip(Graphics::MaterialVertexData mat)
+		static Graphics::MaterialVertexData DarkenMaterial(Graphics::MaterialVertexData mat, float factor)
 		{
-			// The inside of the turned-in lip is in shadow: darkened, so the fold reads as thick cloth
-			mat.colour = RGBAb((uint8)(mat.colour.red * 0.45f), (uint8)(mat.colour.green * 0.45f), (uint8)(mat.colour.blue * 0.45f), mat.colour.alpha);
+			mat.colour = RGBAb((uint8)(mat.colour.red * factor), (uint8)(mat.colour.green * factor), (uint8)(mat.colour.blue * factor), mat.colour.alpha);
 			return mat;
 		}
 
-		bool RebuildMesh(Platform& platform)
+		static int32 GridIndex(int32 k, int32 row, int32 col)
 		{
-			if (corners.empty() || triIsSleeve.empty() || shirtMeshName.length() == 0) return false;
-			auto sleeveMaterial = MakeSleeveMaterial(bodiceMaterial, sleeveColour);
-			auto cuffMaterial = cuffColour == EShirtSleeveColour::MatchBodice ? sleeveMaterial : MakeSleeveMaterial(bodiceMaterial, cuffColour);
-			auto lipMaterial = DarkenLip(cuffMaterial);
-			size_t nTris = triIsSleeve.size();
-			auto& mb = platform.graphics.meshes;
-			mb.Begin(to_fstring(shirtMeshName.c_str()));
-			for (size_t i = 0; i + 2 < corners.size(); i += 3)
-			{
-				size_t triIdx = (i / 3) % nTris;
-				uint8 cuff = triIdx < triCuff.size() ? triCuff[triIdx] : 0;
-				const auto& mat = cuff == 2 ? lipMaterial : cuff == 1 ? cuffMaterial : triIsSleeve[triIdx] != 0 ? sleeveMaterial : bodiceMaterial;
-				Graphics::ObjectVertex v[3];
-				for (int32 k = 0; k < 3; k++)
-				{
-					v[k].position = drawPositions[i + k];
-					v[k].normal = drawNormals[i + k];
-					v[k].uv = uvs[i + k];
-					v[k].material = mat;
-				}
-				mb.AddTriangle(v[0], v[1], v[2]);
-			}
-			mb.End(true, false);
-			// The double-sided zero-thickness shell would self-shadow, and the body underneath already casts the ground shadow
-			mb.SetShadowCasting(to_fstring(shirtMeshName.c_str()), false);
-			if (bodiceMaterial.txColourId == Graphics::TextureSliceId(-1) && IsWeaveShaderAvailable(platform))
-			{
-				mb.SetSpecialAmbientShader(to_fstring(shirtMeshName.c_str()), "!shaders/compiled/object.vs"_fstring, to_fstring(WEAVE_PIXEL_SHADER), false);
-			}
+			return row * (k + 1) - (row * (row - 1)) / 2 + col;
+		}
 
-			AABB bounds;
-			hasMesh = mb.TryGetByName(shirtMeshName.c_str(), meshId, bounds);
-			return hasMesh;
+		void ConfigureSubdivision()
+		{
+			int32 nBaseTris = (int32)baseTriKind.size();
+			int32 nBaseVerts = (int32)bindPositions.size();
+			subdivK = ShirtWeave::ChooseSubdivisionFactor(nBaseVerts, baseEdgeCount, nBaseTris, meshDensityExp, actualMeshPoints);
+			if (subdivK < 1) subdivK = 1;
+			if (subdivK > MAX_SUBDIV_K) subdivK = MAX_SUBDIV_K;
+
+			size_t gridVerts = (size_t)((subdivK + 1) * (subdivK + 2) / 2);
+			gridPosScratch.resize(gridVerts);
+			gridNormScratch.resize(gridVerts);
+			gridUVScratch.resize(gridVerts);
+
+			size_t totalDrawVerts = 6 * (size_t)nBaseTris * (size_t)subdivK * (size_t)subdivK;
+			drawPositions.resize(totalDrawVerts);
+			drawNormals.resize(totalDrawVerts);
 		}
 
 		void WriteDrawArrays(const Vec3* particlePos, const Vec3* particleNorm)
 		{
-			size_t half = corners.size() / 2;
-			for (size_t i = 0; i < corners.size(); i++)
+			size_t nBaseTris = baseTriKind.size();
+			int32 k = subdivK;
+			size_t subTrisPerBase = (size_t)(k * k);
+			size_t half = 3 * nBaseTris * subTrisPerBase;
+			float invK = 1.0f / (float)k;
+
+			for (size_t t = 0; t < nBaseTris; t++)
 			{
-				int32 idx = corners[i];
-				bool isFront = i < half;
-				Vec3 n = isFront ? particleNorm[idx] : -particleNorm[idx];
-				drawPositions[i] = particlePos[idx] + n * FACE_OFFSET;
-				drawNormals[i] = n;
+				int32 i0 = baseCorners[3 * t + 0];
+				int32 i1 = baseCorners[3 * t + 1];
+				int32 i2 = baseCorners[3 * t + 2];
+
+				Vec3 p0 = particlePos[i0];
+				Vec3 p1 = particlePos[i1];
+				Vec3 p2 = particlePos[i2];
+				Vec3 n0 = particleNorm[i0];
+				Vec3 n1 = particleNorm[i1];
+				Vec3 n2 = particleNorm[i2];
+
+				if (k == 1)
+				{
+					size_t fOff = 3 * t;
+					size_t bOff = half + 3 * t;
+					drawPositions[fOff + 0] = p0 + n0 * FACE_OFFSET;
+					drawPositions[fOff + 1] = p1 + n1 * FACE_OFFSET;
+					drawPositions[fOff + 2] = p2 + n2 * FACE_OFFSET;
+					drawNormals[fOff + 0] = n0;
+					drawNormals[fOff + 1] = n1;
+					drawNormals[fOff + 2] = n2;
+
+					drawPositions[bOff + 0] = p0 - n0 * FACE_OFFSET;
+					drawPositions[bOff + 1] = p2 - n2 * FACE_OFFSET;
+					drawPositions[bOff + 2] = p1 - n1 * FACE_OFFSET;
+					drawNormals[bOff + 0] = -n0;
+					drawNormals[bOff + 1] = -n2;
+					drawNormals[bOff + 2] = -n1;
+					continue;
+				}
+
+				Vec3 faceFallback = NormalizeOr(n0 + n1 + n2, Vec3{ 0, 0, 1 });
+				for (int32 r = 0; r <= k; r++)
+				{
+					float v = (float)r * invK;
+					int32 rowBase = GridIndex(k, r, 0);
+					int32 maxC = k - r;
+					for (int32 c = 0; c <= maxC; c++)
+					{
+						float w = (float)c * invK;
+						float u = 1.0f - v - w;
+						Vec3 pos = ShirtWeave::EvalPhongPosition(p0, p1, p2, n0, n1, n2, u, v, w);
+						Vec3 nrm = NormalizeOr(n0 * u + n1 * v + n2 * w, faceFallback);
+						gridPosScratch[(size_t)(rowBase + c)] = pos;
+						gridNormScratch[(size_t)(rowBase + c)] = nrm;
+					}
+				}
+
+				size_t fCursor = 3 * t * subTrisPerBase;
+				size_t bCursor = half + fCursor;
+				auto emitSubTri = [&](int32 gA, int32 gB, int32 gC)
+				{
+					Vec3 pa = gridPosScratch[(size_t)gA];
+					Vec3 pb = gridPosScratch[(size_t)gB];
+					Vec3 pc = gridPosScratch[(size_t)gC];
+					Vec3 na = gridNormScratch[(size_t)gA];
+					Vec3 nb = gridNormScratch[(size_t)gB];
+					Vec3 nc = gridNormScratch[(size_t)gC];
+
+					drawPositions[fCursor + 0] = pa + na * FACE_OFFSET;
+					drawPositions[fCursor + 1] = pb + nb * FACE_OFFSET;
+					drawPositions[fCursor + 2] = pc + nc * FACE_OFFSET;
+					drawNormals[fCursor + 0] = na;
+					drawNormals[fCursor + 1] = nb;
+					drawNormals[fCursor + 2] = nc;
+					fCursor += 3;
+
+					drawPositions[bCursor + 0] = pa - na * FACE_OFFSET;
+					drawPositions[bCursor + 1] = pc - nc * FACE_OFFSET;
+					drawPositions[bCursor + 2] = pb - nb * FACE_OFFSET;
+					drawNormals[bCursor + 0] = -na;
+					drawNormals[bCursor + 1] = -nc;
+					drawNormals[bCursor + 2] = -nb;
+					bCursor += 3;
+				};
+
+				for (int32 r = 0; r < k; r++)
+				{
+					int32 row0 = GridIndex(k, r, 0);
+					int32 row1 = GridIndex(k, r + 1, 0);
+					int32 cells = k - r;
+					for (int32 c = 0; c < cells; c++)
+					{
+						emitSubTri(row0 + c, row1 + c, row0 + c + 1);
+						if (c + 1 < cells)
+						{
+							emitSubTri(row0 + c + 1, row1 + c, row1 + c + 1);
+						}
+					}
+				}
 			}
+		}
+
+		void ApplyActiveWeaveShader(Platform& platform)
+		{
+			if (bodiceMaterial.txColourId != Graphics::TextureSliceId(-1)) return;
+			bool hasWeave = false;
+			EShirtWeave active = ResolveAvailableWeave(platform, weave, hasWeave);
+			if (hasWeave)
+			{
+				platform.graphics.meshes.SetSpecialAmbientShader(to_fstring(shirtMeshName.c_str()), "!shaders/compiled/object.vs"_fstring, to_fstring(ShirtWeave::PixelShaderPath(active)), false);
+			}
+		}
+
+		bool RebuildMesh(Platform& platform)
+		{
+			if (baseCorners.empty() || baseTriKind.empty() || drawPositions.empty() || shirtMeshName.length() == 0) return false;
+			auto bodyMat = MakeSleeveMaterial(bodiceMaterial, bodyColour);
+			auto sleeveMat = MakeSleeveMaterial(bodyMat, sleeveColour);
+			auto cuffMat = cuffColour == EShirtSleeveColour::MatchBodice ? sleeveMat : MakeSleeveMaterial(bodyMat, cuffColour);
+			auto lipMat = DarkenMaterial(cuffMat, 0.45f);
+			auto collarMat = bodyMat;
+			auto collarCreaseMat = DarkenMaterial(bodyMat, 0.65f);
+
+			size_t nBaseTris = baseTriKind.size();
+			int32 k = subdivK;
+			size_t subTrisPerBase = (size_t)(k * k);
+			size_t half = 3 * nBaseTris * subTrisPerBase;
+			float invK = 1.0f / (float)k;
+
+			auto matForKind = [&](uint8 kind) -> const Graphics::MaterialVertexData&
+			{
+				switch (kind)
+				{
+				case 1: return sleeveMat;
+				case 2: return cuffMat;
+				case 3: return lipMat;
+				case 4: return collarMat;
+				case 5: return collarCreaseMat;
+				default: return bodyMat;
+				}
+			};
+
+			auto& mb = platform.graphics.meshes;
+			mb.Begin(to_fstring(shirtMeshName.c_str()));
+
+			for (int32 pass = 0; pass < 2; pass++)
+			{
+				size_t cursor = pass == 0 ? 0 : half;
+				for (size_t t = 0; t < nBaseTris; t++)
+				{
+					const auto& mat = matForKind(baseTriKind[t]);
+					Vec2 uv0 = baseUVs[3 * t + 0];
+					Vec2 uv1 = baseUVs[3 * t + 1];
+					Vec2 uv2 = baseUVs[3 * t + 2];
+
+					if (k == 1)
+					{
+						Graphics::ObjectVertex v[3];
+						const Vec2 triUV[3] = { uv0, pass == 0 ? uv1 : uv2, pass == 0 ? uv2 : uv1 };
+						for (int32 j = 0; j < 3; j++)
+						{
+							v[j].position = drawPositions[cursor + j];
+							v[j].normal = drawNormals[cursor + j];
+							v[j].uv = triUV[j];
+							v[j].material = mat;
+						}
+						mb.AddTriangle(v[0], v[1], v[2]);
+						cursor += 3;
+						continue;
+					}
+
+					for (int32 r = 0; r <= k; r++)
+					{
+						float vf = (float)r * invK;
+						int32 rowBase = GridIndex(k, r, 0);
+						int32 maxC = k - r;
+						for (int32 c = 0; c <= maxC; c++)
+						{
+							float wf = (float)c * invK;
+							float uf = 1.0f - vf - wf;
+							gridUVScratch[(size_t)(rowBase + c)] = uv0 * uf + uv1 * vf + uv2 * wf;
+						}
+					}
+
+					auto emitUVTri = [&](int32 gA, int32 gB, int32 gC)
+					{
+						Graphics::ObjectVertex v[3];
+						const Vec2 triUV[3] = {
+							gridUVScratch[(size_t)gA],
+							gridUVScratch[(size_t)(pass == 0 ? gB : gC)],
+							gridUVScratch[(size_t)(pass == 0 ? gC : gB)]
+						};
+						for (int32 j = 0; j < 3; j++)
+						{
+							v[j].position = drawPositions[cursor + j];
+							v[j].normal = drawNormals[cursor + j];
+							v[j].uv = triUV[j];
+							v[j].material = mat;
+						}
+						mb.AddTriangle(v[0], v[1], v[2]);
+						cursor += 3;
+					};
+
+					for (int32 r = 0; r < k; r++)
+					{
+						int32 row0 = GridIndex(k, r, 0);
+						int32 row1 = GridIndex(k, r + 1, 0);
+						int32 cells = k - r;
+						for (int32 c = 0; c < cells; c++)
+						{
+							emitUVTri(row0 + c, row1 + c, row0 + c + 1);
+							if (c + 1 < cells)
+							{
+								emitUVTri(row0 + c + 1, row1 + c, row1 + c + 1);
+							}
+						}
+					}
+				}
+			}
+
+			mb.End(true, false);
+			mb.SetShadowCasting(to_fstring(shirtMeshName.c_str()), false);
+			ApplyActiveWeaveShader(platform);
+
+			AABB bounds;
+			hasMesh = mb.TryGetByName(shirtMeshName.c_str(), meshId, bounds);
+			return hasMesh;
 		}
 
 
@@ -620,9 +840,12 @@ namespace Rococo::Animatrix
 			skinPalette.clear();
 			skinnedPositions.clear();
 			skinnedNormals.clear();
-			corners.clear();
-			uvs.clear();
-			triIsSleeve.clear();
+			baseCorners.clear();
+			baseUVs.clear();
+			baseTriKind.clear();
+			baseEdgeCount = 0;
+			subdivK = 1;
+			actualMeshPoints = 0;
 			drawPositions.clear();
 			drawNormals.clear();
 			debugLinks.clear();
@@ -646,7 +869,10 @@ namespace Rococo::Animatrix
 			if (!bodyId) return false;
 			shirtMeshName = HString(meshName);
 			lastShirtSettings = shirtSettings;
+			bodyColour = shirtSettings.bodyColour;
 			sleeveColour = shirtSettings.sleeveColour;
+			weave = shirtSettings.weave;
+			meshDensityExp = clamp(shirtSettings.meshDensityExp, 0, 6);
 
 			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
 			auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
@@ -723,9 +949,10 @@ namespace Rococo::Animatrix
 				style.sleeveLength = shirtSettings.sleeveLength;
 				style.upperArmTaper = shirtSettings.upperArmTaper;
 				style.wristTaper = shirtSettings.wristTaper;
-			style.cuffHeight = shirtSettings.cuffHeight;
-			cuffHeight = shirtSettings.cuffHeight;
-			cuffColour = shirtSettings.cuffColour;
+				style.cuffHeight = shirtSettings.cuffHeight;
+				style.collarStyle = (int32)shirtSettings.collar;
+				cuffHeight = shirtSettings.cuffHeight;
+				cuffColour = shirtSettings.cuffColour;
 				tailor->DraftShirt(measurements, style, tess);
 
 				int32 tessTriCount = tess.TriangleCount();
@@ -794,11 +1021,21 @@ namespace Rococo::Animatrix
 				Tailor::ClassifyBodyTrianglesByRegion(bindBody, measurements, colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), bodyRegions.data());
 
 				const uint32 bodiceRegions = Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Pelvis;
+				const uint32 collarRegions = Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Head;
 				const uint32 leftArm = Tailor::BodyRegionMask::LeftArm;
 				const uint32 rightArm = Tailor::BodyRegionMask::RightArm;
-				uint32 panelRegions[6] = { bodiceRegions, bodiceRegions, leftArm, rightArm, leftArm, rightArm }; // EShirtPanel order: Front, Back, LeftSleeve, RightSleeve, LeftCuff, RightCuff
+				int32 panelCount = tess.PanelCount();
+				std::vector<uint32> panelRegions((size_t)max(panelCount, 1), bodiceRegions);
+				for (int32 p = 0; p < panelCount; p++)
+				{
+					cstr pName = tess.PanelName(Graphics::ID_CLOTH_PANEL(p));
+					if (Strings::EqI(pName, "Left Sleeve") || Strings::EqI(pName, "Left Cuff")) panelRegions[(size_t)p] = leftArm;
+					else if (Strings::EqI(pName, "Right Sleeve") || Strings::EqI(pName, "Right Cuff")) panelRegions[(size_t)p] = rightArm;
+					else if (Strings::EqI(pName, "Collar")) panelRegions[(size_t)p] = collarRegions;
+					else panelRegions[(size_t)p] = bodiceRegions;
+				}
 				std::vector<uint32> particleRegions((size_t)tess.ParticleCount(), Tailor::BodyRegionMask::Any);
-				Tailor::ClassifyClothParticlesByPanelRegions(tess, panelRegions, 6, particleRegions.data());
+				Tailor::ClassifyClothParticlesByPanelRegions(tess, panelRegions.data(), panelCount, particleRegions.data());
 				bool haveParticleRegions = (int32)particleRegions.size() == nParticles;
 
 				Tailor::TransferSkinWeights(
@@ -883,40 +1120,58 @@ namespace Rococo::Animatrix
 					kept.push_back(t);
 				}
 
-				corners.resize(6 * (size_t)nTris);
-				uvs.resize(6 * (size_t)nTris);
-				triIsSleeve.assign((size_t)nTris, 0);
-				triCuff.assign((size_t)nTris, 0);
+				// Count unique undirected edges of the base cloth mesh for exact k x k vertex-count targeting
+				std::vector<uint64> uniqueEdges;
+				uniqueEdges.reserve(3 * (size_t)nTris);
+				baseCorners.resize(3 * (size_t)nTris);
+				baseUVs.resize(3 * (size_t)nTris);
+				baseTriKind.assign((size_t)nTris, 0);
 				for (int32 t = 0; t < nTris; t++)
 				{
 					auto& tri = physTris[t];
 					int32 srcTri = kept[(size_t)t];
-					int32 panelVal = tessVerts[vt[srcTri].a].panel.value;
-					triIsSleeve[(size_t)t] = (panelVal == (int32)Tailor::EShirtPanel::LeftSleeve || panelVal == (int32)Tailor::EShirtPanel::RightSleeve) ? 1 : 0;
-					if (panelVal == (int32)Tailor::EShirtPanel::LeftCuff || panelVal == (int32)Tailor::EShirtPanel::RightCuff)
+					Graphics::ID_CLOTH_PANEL panelId = tessVerts[vt[srcTri].a].panel;
+					cstr pName = tess.PanelName(panelId);
+
+					uint8 kind = 0;
+					if (Strings::EqI(pName, "Left Sleeve") || Strings::EqI(pName, "Right Sleeve"))
 					{
-						// The lip is the part of the cuff past its mouth, at pattern y below -cuffHeight. The UVs are the pattern's metres over SHIRT_UV_METRES
+						kind = 1;
+					}
+					else if (Strings::EqI(pName, "Left Cuff") || Strings::EqI(pName, "Right Cuff"))
+					{
 						float minY = 0.0f;
 						for (int32 k = 0; k < 3; k++) minY = min(minY, cornerUVs[3 * (size_t)srcTri + k].y * SHIRT_UV_METRES);
-						triCuff[(size_t)t] = minY < -cuffHeight - 0.0005f ? 2 : 1;
-						triIsSleeve[(size_t)t] = 1;
+						kind = minY < -cuffHeight - 0.0005f ? 3 : 2;
 					}
+					else if (Strings::EqI(pName, "Collar"))
+					{
+						float maxY = 0.0f;
+						for (int32 k = 0; k < 3; k++) maxY = max(maxY, cornerUVs[3 * (size_t)srcTri + k].y * SHIRT_UV_METRES);
+						kind = maxY < 0.019f ? 5 : 4;
+					}
+					baseTriKind[(size_t)t] = kind;
+
 					const int32 front[3] = { tri.a, tri.c, tri.b };
 					const int32 frontCorner[3] = { 0, 2, 1 };
-					const int32 back[3] = { tri.a, tri.b, tri.c };
 					for (int32 k = 0; k < 3; k++)
 					{
-						corners[3 * (size_t)t + k] = front[k];
-						uvs[3 * (size_t)t + k] = cornerUVs[3 * (size_t)srcTri + frontCorner[k]];
-						corners[3 * (size_t)(nTris + t) + k] = back[k];
-						uvs[3 * (size_t)(nTris + t) + k] = cornerUVs[3 * (size_t)srcTri + k];
+						baseCorners[3 * (size_t)t + k] = front[k];
+						baseUVs[3 * (size_t)t + k] = cornerUVs[3 * (size_t)srcTri + frontCorner[k]];
+						int32 ea = front[k];
+						int32 eb = front[(k + 1) % 3];
+						if (ea > eb) std::swap(ea, eb);
+						uniqueEdges.push_back(((uint64)(uint32)ea << 32) | (uint64)(uint32)eb);
 					}
 				}
-				drawPositions.resize(corners.size());
-				drawNormals.resize(corners.size());
+				std::sort(uniqueEdges.begin(), uniqueEdges.end());
+				uniqueEdges.erase(std::unique(uniqueEdges.begin(), uniqueEdges.end()), uniqueEdges.end());
+				baseEdgeCount = (int32)uniqueEdges.size();
+
+				ConfigureSubdivision();
 				WriteDrawArrays(bindPositions.data(), bindNormals.data());
 
-				bodiceMaterial = LoadShirtMaterial(platform);
+				bodiceMaterial = LoadShirtMaterial(platform, weave);
 				if (!RebuildMesh(platform)) return false;
 
 				entityId = platform.world.ECS.NewROID();
@@ -1016,6 +1271,64 @@ namespace Rococo::Animatrix
 			}
 		}
 
+		void SetBodyColour(Platform& platform, EShirtSleeveColour colour) override
+		{
+			if (bodyColour == colour) return;
+			bodyColour = colour;
+			lastShirtSettings.bodyColour = colour;
+			if (!IsCreated()) return;
+			if (RebuildMesh(platform))
+			{
+				if (auto shirtBody = Components::API::ForIBodyComponent::Get(entityId))
+				{
+					shirtBody->SetMeshByName(to_fstring(shirtMeshName.c_str()));
+				}
+			}
+		}
+
+		void SetWeave(Platform& platform, EShirtWeave newWeave) override
+		{
+			if (weave == newWeave) return;
+			weave = newWeave;
+			lastShirtSettings.weave = newWeave;
+			if (!IsCreated()) return;
+			if (bodiceMaterial.txColourId == Graphics::TextureSliceId(-1))
+			{
+				ApplyActiveWeaveShader(platform);
+			}
+			else
+			{
+				bodiceMaterial = LoadShirtMaterial(platform, weave);
+				if (RebuildMesh(platform))
+				{
+					if (auto shirtBody = Components::API::ForIBodyComponent::Get(entityId))
+					{
+						shirtBody->SetMeshByName(to_fstring(shirtMeshName.c_str()));
+					}
+				}
+			}
+		}
+
+		void SetMeshDensityExp(Platform& platform, int32 densityExp) override
+		{
+			int32 clamped = clamp(densityExp, 0, 6);
+			if (meshDensityExp == clamped) return;
+			meshDensityExp = clamped;
+			lastShirtSettings.meshDensityExp = clamped;
+			if (!IsCreated() || baseCorners.empty()) return;
+			ConfigureSubdivision();
+			const Vec3* pos = skinnedPositions.size() == bindPositions.size() ? skinnedPositions.data() : bindPositions.data();
+			const Vec3* nrm = skinnedNormals.size() == bindNormals.size() ? skinnedNormals.data() : bindNormals.data();
+			WriteDrawArrays(pos, nrm);
+			if (RebuildMesh(platform))
+			{
+				if (auto shirtBody = Components::API::ForIBodyComponent::Get(entityId))
+				{
+					shirtBody->SetMeshByName(to_fstring(shirtMeshName.c_str()));
+				}
+			}
+		}
+
 		void SetCuffColour(Platform& platform, EShirtSleeveColour colour) override
 		{
 			if (cuffColour == colour) return;
@@ -1110,6 +1423,70 @@ namespace Rococo::Animatrix
 			return ShirtDiag::WriteSnapshot(sp, outPath, outPathCapacity, outError, outErrorCapacity);
 		}
 	};
+
+	namespace ShirtWeave
+	{
+		cstr PixelShaderPath(EShirtWeave weave)
+		{
+			switch (weave)
+			{
+			case EShirtWeave::Twill:       return "!shaders/compiled/g.weave.twill.ps";
+			case EShirtWeave::Herringbone: return "!shaders/compiled/g.weave.herringbone.ps";
+			case EShirtWeave::Basket:      return "!shaders/compiled/g.weave.basket.ps";
+			default:                       return "!shaders/compiled/g.weave.ps";
+			}
+		}
+
+		bool IsShaderAvailable(Platform& platform, EShirtWeave weave)
+		{
+			try
+			{
+				platform.graphics.renderer.Shaders().CreatePixelShader(PixelShaderPath(weave));
+				return true;
+			}
+			catch (IException&)
+			{
+				return false;
+			}
+		}
+
+		int32 ChooseSubdivisionFactor(int32 baseVertices, int32 baseEdges, int32 baseTriangles, int32 densityExp, OUT int32& outActualPoints)
+		{
+			int32 exp = clamp(densityExp, 0, 6);
+			int64 target = 10000LL << exp;
+			int32 bestK = 1;
+			int64 bestDiff = INT64_MAX;
+			int64 bestCount = baseVertices;
+
+			for (int32 k = 1; k <= 28; k++)
+			{
+				int64 km1 = (int64)(k - 1);
+				int64 km2 = (int64)(k - 2);
+				int64 count = (int64)baseVertices + (int64)baseEdges * km1 + (int64)baseTriangles * (km1 * km2) / 2;
+				int64 diff = count >= target ? count - target : target - count;
+				if (diff < bestDiff)
+				{
+					bestDiff = diff;
+					bestK = k;
+					bestCount = count;
+				}
+				if (count > target && diff > bestDiff) break;
+			}
+
+			outActualPoints = (int32)bestCount;
+			return bestK;
+		}
+
+		Vec3 EvalPhongPosition(const Vec3& p0, const Vec3& p1, const Vec3& p2, const Vec3& n0, const Vec3& n1, const Vec3& n2, float u, float v, float w)
+		{
+			Vec3 pLin = p0 * u + p1 * v + p2 * w;
+			Vec3 pi0 = pLin - n0 * Dot(pLin - p0, n0);
+			Vec3 pi1 = pLin - n1 * Dot(pLin - p1, n1);
+			Vec3 pi2 = pLin - n2 * Dot(pLin - p2, n2);
+			Vec3 pCurved = pi0 * u + pi1 * v + pi2 * w;
+			return pLin * (1.0f - 0.65f) + pCurved * 0.65f;
+		}
+	}
 
 	ISkinnedShirt* CreateSkinnedShirt()
 	{
