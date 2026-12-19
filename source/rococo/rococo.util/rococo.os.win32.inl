@@ -4754,6 +4754,7 @@ namespace Rococo::IO
 		if (err == 0)
 		{
 			context = fp;
+			return;
 		}
 
 		char msg[256];

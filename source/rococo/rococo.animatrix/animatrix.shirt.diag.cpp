@@ -1,6 +1,6 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 // Tailoring diagnostic helpers for rococo.animatrix:
-//   - WriteSnapshot: dumps posed body collider OBJ, settled/skinned shirt OBJ (grouped by panel), and human-readable SEXML (animatrix.cloth.dump.sexml)
+//   - WriteSnapshot: dumps the posed body collider, the settled/skinned shirt (grouped by panel) and the diagnostic report as one SEXML file (animatrix.cloth.dump.sexml)
 //   - BuildOverlayMesh: draws colour-coded seam edges, pinned vertex crosses, and bright red penetrating/inverted triangles
 #include "animatrix.impl.h"
 #include <rococo.mplat.h>
@@ -11,10 +11,7 @@
 #include <components/rococo.ecs.h>
 #include <components/rococo.components.body.h>
 #include <vector>
-#include <stdio.h>
 #include <stdlib.h>
-#include <direct.h>
-#include <errno.h>
 
 using namespace Rococo;
 using namespace Rococo::Strings;
@@ -124,39 +121,58 @@ namespace Rococo::Animatrix::ShirtDiag
 			mb.AddTriangle(vb[0], vb[1], vb[2]);
 		}
 
-		void WriteBodyObj(cstr path, const Vec3* verts, int32 vertCount, const IndexTriangle* tris, int32 triCount)
+		void AddMeshVertices(ISEXMLBuilder& b, const Vec3* verts, int32 vertCount)
 		{
-			IO::File f(path, "wb");
-			f.PrintF("# Animatrix body collider snapshot\r\n");
+			b.AddDirective("Vertices");
 			for (int32 i = 0; i < vertCount; i++)
 			{
-				f.PrintF("v %.6f %.6f %.6f\r\n", verts[i].x, verts[i].y, verts[i].z);
+				b.AddDirective("Vertex");
+				b.AddVec3("P", verts[i].x, verts[i].y, verts[i].z);
+				b.CloseDirective();
 			}
-			f.PrintF("g body\r\n");
-			for (int32 t = 0; t < triCount; t++)
-			{
-				f.PrintF("f %d %d %d\r\n", tris[t].a + 1, tris[t].b + 1, tris[t].c + 1);
-			}
+			b.CloseDirective();
 		}
 
-		void WriteShirtObj(cstr path, const Vec3* verts, int32 vertCount, const ParticleTriangle* tris, int32 triCount, const int32* trianglePanels)
+		void AddTriangle(ISEXMLBuilder& b, int32 a, int32 bi, int32 c)
 		{
-			IO::File f(path, "wb");
-			f.PrintF("# Animatrix shirt snapshot (grouped by panel)\r\n");
-			for (int32 i = 0; i < vertCount; i++)
+			b.AddDirective("Triangle");
+			b.AddAtomicAttribute("A", a);
+			b.AddAtomicAttribute("B", bi);
+			b.AddAtomicAttribute("C", c);
+			b.CloseDirective();
+		}
+
+		// Triangle indices are zero based
+		void AddBodyMesh(ISEXMLBuilder& b, const Vec3* verts, int32 vertCount, const IndexTriangle* tris, int32 triCount)
+		{
+			b.AddDirective("BodyMesh");
+			AddMeshVertices(b, verts, vertCount);
+			b.AddDirective("Triangles");
+			for (int32 t = 0; t < triCount; t++)
 			{
-				f.PrintF("v %.6f %.6f %.6f\r\n", verts[i].x, verts[i].y, verts[i].z);
+				AddTriangle(b, tris[t].a, tris[t].b, tris[t].c);
 			}
+			b.CloseDirective();
+			b.CloseDirective();
+		}
+
+		void AddShirtMesh(ISEXMLBuilder& b, const Vec3* verts, int32 vertCount, const ParticleTriangle* tris, int32 triCount, const int32* trianglePanels)
+		{
+			b.AddDirective("ShirtMesh");
+			AddMeshVertices(b, verts, vertCount);
 			for (int32 panel = 0; panel < 4; panel++)
 			{
-				f.PrintF("g %s\r\n", ShirtPanelName((EShirtPanel)panel));
+				b.AddDirective("Panel");
+				b.AddStringLiteral("Name", ShirtPanelName((EShirtPanel)panel));
 				for (int32 t = 0; t < triCount; t++)
 				{
 					int32 tp = trianglePanels != nullptr ? trianglePanels[t] : 0;
 					if (tp != panel) continue;
-					f.PrintF("f %d %d %d\r\n", tris[t].a + 1, tris[t].b + 1, tris[t].c + 1);
+					AddTriangle(b, tris[t].a, tris[t].b, tris[t].c);
 				}
+				b.CloseDirective();
 			}
+			b.CloseDirective();
 		}
 	}
 
@@ -177,9 +193,15 @@ namespace Rococo::Animatrix::ShirtDiag
 		}
 
 		cstr dumpDir = "animatrix_shirt_dump";
-		if (_mkdir(dumpDir) != 0 && errno != EEXIST)
+		try
 		{
-			if (outError && outErrorCapacity > 0) SafeFormat(outError, outErrorCapacity, "could not create folder %s", dumpDir);
+			U8FilePath dumpFolder;
+			Assign(dumpFolder, dumpDir);
+			IO::CreateDirectoryFolder(dumpFolder);
+		}
+		catch (IException& ex)
+		{
+			if (outError && outErrorCapacity > 0) SafeFormat(outError, outErrorCapacity, "%s", ex.Message());
 			return false;
 		}
 
@@ -189,26 +211,8 @@ namespace Rococo::Animatrix::ShirtDiag
 			SafeFormat(fullDir, "%s", dumpDir);
 		}
 
-		char bodyPath[600] = { 0 };
-		char shirtPath[600] = { 0 };
 		char sexmlPath[600] = { 0 };
-		SafeFormat(bodyPath, "%s\\animatrix.cloth.dump.body.obj", fullDir);
-		SafeFormat(shirtPath, "%s\\animatrix.cloth.dump.shirt.obj", fullDir);
 		SafeFormat(sexmlPath, "%s\\animatrix.cloth.dump.sexml", fullDir);
-
-		try
-		{
-			if (params.bodyVertices && params.bodyVertexCount > 0 && params.bodyTriangles && params.bodyTriangleCount > 0)
-			{
-				WriteBodyObj(bodyPath, params.bodyVertices, params.bodyVertexCount, params.bodyTriangles, params.bodyTriangleCount);
-				WriteShirtObj(shirtPath, params.clothPositions, params.particleCount, params.clothTriangles, params.triangleCount, params.trianglePanels);
-			}
-		}
-		catch(IException& ex)
-		{
-			if (outError && outErrorCapacity > 0) SafeFormat(outError, outErrorCapacity, "%s", ex.Message());
-			return false;
-		}
 
 		// Evaluate full diagnostics
 		GarmentDiagSummary summary;
@@ -235,11 +239,10 @@ namespace Rococo::Animatrix::ShirtDiag
 		AutoFree<ISEXMLBuilder> b = CreateSEXMLBuilder(dsb->Builder(), false);
 
 		b->AddDirective("ShirtDiag");
-		b->AddAtomicAttribute("Version", 1);
+		// Version 2: the body and shirt meshes are stored in this file (BodyMesh and ShirtMesh), not in companion OBJ files
+		b->AddAtomicAttribute("Version", 2);
 		b->AddStringLiteral("Mode", params.modeName ? params.modeName : "unknown");
 		b->AddStringLiteral("Doll", params.dollName ? params.dollName : "");
-		b->AddStringLiteral("BodyObj", "animatrix.cloth.dump.body.obj");
-		b->AddStringLiteral("ShirtObj", "animatrix.cloth.dump.shirt.obj");
 
 		b->AddDirective("Settings");
 		b->AddAtomicAttribute("Narrowness", params.shirtSettings.narrowness);
@@ -350,18 +353,25 @@ namespace Rococo::Animatrix::ShirtDiag
 		}
 		b->CloseDirective();
 
+		if (params.bodyVertices && params.bodyVertexCount > 0 && params.bodyTriangles && params.bodyTriangleCount > 0)
+		{
+			AddBodyMesh(*b, params.bodyVertices, params.bodyVertexCount, params.bodyTriangles, params.bodyTriangleCount);
+		}
+		AddShirtMesh(*b, params.clothPositions, params.particleCount, params.clothTriangles, params.triangleCount, params.trianglePanels);
+
 		b->CloseDirective();
 		b->ValidateClosed();
 
-		FILE* fp = fopen(sexmlPath, "wb");
-		if (!fp)
+		try
 		{
-			if (outError && outErrorCapacity > 0) SafeFormat(outError, outErrorCapacity, "could not write %s", sexmlPath);
+			fstring text = *dsb->Builder();
+			IO::SaveBinaryFile(sexmlPath, (const uint8*)text.buffer, (size_t)text.length);
+		}
+		catch (IException& ex)
+		{
+			if (outError && outErrorCapacity > 0) SafeFormat(outError, outErrorCapacity, "%s", ex.Message());
 			return false;
 		}
-		fstring text = *dsb->Builder();
-		fwrite(text.buffer, 1, (size_t)text.length, fp);
-		fclose(fp);
 
 		if (outPath && outPathCapacity > 0)
 		{

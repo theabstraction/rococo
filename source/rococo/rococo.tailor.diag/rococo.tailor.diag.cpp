@@ -1,27 +1,19 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 // Headless C++ tailoring diagnostic CLI (rococo.tailor.diag.exe):
-//   --inspect  <dir-or-sexml>   Reads animatrix.cloth.dump.sexml + companion OBJs and prints penetration hotspots, inverted triangles and seam kinks.
-//   --simulate <dir-or-obj>     Runs rococo.tailor on a body collider across all 6 presets (Tee, Crop, Long, Fitted, Loose, Max) and prints a summary table.
+//   --inspect  <dir-or-sexml>   Reads animatrix.cloth.dump.sexml (which holds the body and shirt meshes) and prints penetration hotspots, inverted triangles and seam kinks.
+//   --simulate <dir-or-sexml>   Runs rococo.tailor on the body collider in a dump across all 6 presets (Tee, Crop, Long, Fitted, Loose, Max) and prints a summary table.
 //                               Options: --preset <all|tee|crop|long|fitted|loose|max> --frames <N> --damping <D> --out <dir>
 #include <rococo.tailor.h>
 #include <rococo.mplat.h>
 #include <rococo.sexml.h>
 #include <rococo.strings.h>
+#include <rococo.io.h>
 #include <vector>
-#include <string>
 #include <algorithm>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include <math.h>
 #include <float.h>
-#ifdef _WIN32
-# include <direct.h>
-# include <errno.h>
-#else
-# include <sys/stat.h>
-# include <errno.h>
-#endif
 
 using namespace Rococo;
 using namespace Rococo::Tailor;
@@ -37,161 +29,73 @@ namespace
 	constexpr float SHIRT_MESH_CLEARANCE = 0.005f;
 	constexpr float MESH_CAPSULE_BACKSTOP = 0.85f;
 	constexpr int32 MAX_GARMENT_COLLIDERS = 64;
+	constexpr size_t DIAG_PATH_CAPACITY = 600;
 
-	bool MakeDirIfNeeded(cstr dir)
+	void MakeDirIfNeeded(cstr dir)
 	{
-#ifdef _WIN32
-		return _mkdir(dir) == 0 || errno == EEXIST;
-#else
-		return mkdir(dir, 0755) == 0 || errno == EEXIST;
-#endif
+		U8FilePath folder;
+		Assign(folder, dir);
+		IO::CreateDirectoryFolder(folder);
 	}
 
-	bool FileExists(cstr path)
+	void JoinPath(char* out, size_t capacity, cstr dir, cstr name)
 	{
-		FILE* fp = fopen(path, "rb");
-		if (!fp) return false;
-		fclose(fp);
-		return true;
-	}
-
-	std::string DirNameOf(const std::string& path)
-	{
-		size_t pos = path.find_last_of("/\\");
-		return pos == std::string::npos ? std::string(".") : path.substr(0, pos);
-	}
-
-	std::string JoinPath(const std::string& dir, const std::string& name)
-	{
-		if (dir.empty() || dir == ".") return name;
-		char last = dir.back();
-		if (last == '/' || last == '\\') return dir + name;
-		return dir + "/" + name;
+		size_t len = strlen(dir);
+		if (len == 0 || Eq(dir, "."))
+		{
+			CopyString(out, capacity, name);
+		}
+		else if (dir[len - 1] == '/' || dir[len - 1] == '\\')
+		{
+			SecureFormat(out, capacity, "%s%s", dir, name);
+		}
+		else
+		{
+			SecureFormat(out, capacity, "%s%s%s", dir, IO::GetFileSeparatorString(), name);
++		}
 	}
 
 	ETailorBodyPart ParseBodyPart(cstr name)
 	{
 		if (!name) return ETailorBodyPart::Other;
-		if (strcmp(name, "Pelvis") == 0) return ETailorBodyPart::Pelvis;
-		if (strcmp(name, "Torso") == 0) return ETailorBodyPart::Torso;
-		if (strcmp(name, "Head") == 0) return ETailorBodyPart::Head;
-		if (strcmp(name, "UpperArm") == 0) return ETailorBodyPart::UpperArm;
-		if (strcmp(name, "Forearm") == 0) return ETailorBodyPart::Forearm;
-		if (strcmp(name, "Thigh") == 0) return ETailorBodyPart::Thigh;
-		if (strcmp(name, "Shin") == 0) return ETailorBodyPart::Shin;
+		if (Eq(name, "Pelvis")) return ETailorBodyPart::Pelvis;
+		if (Eq(name, "Torso")) return ETailorBodyPart::Torso;
+		if (Eq(name, "Head")) return ETailorBodyPart::Head;
+		if (Eq(name, "UpperArm")) return ETailorBodyPart::UpperArm;
+		if (Eq(name, "Forearm")) return ETailorBodyPart::Forearm;
+		if (Eq(name, "Thigh")) return ETailorBodyPart::Thigh;
+		if (Eq(name, "Shin")) return ETailorBodyPart::Shin;
 		return ETailorBodyPart::Other;
 	}
 
 	EShirtSeamKind ParseSeamKind(cstr name)
 	{
 		if (!name) return EShirtSeamKind::Neckline;
-		if (strcmp(name, "neckline") == 0) return EShirtSeamKind::Neckline;
-		if (strcmp(name, "shoulder") == 0) return EShirtSeamKind::Shoulder;
-		if (strcmp(name, "armhole") == 0) return EShirtSeamKind::Armhole;
-		if (strcmp(name, "side") == 0) return EShirtSeamKind::Side;
-		if (strcmp(name, "underarm") == 0) return EShirtSeamKind::Underarm;
-		if (strcmp(name, "hem") == 0) return EShirtSeamKind::Hem;
-		if (strcmp(name, "cuff") == 0) return EShirtSeamKind::Cuff;
+		if (Eq(name, "neckline")) return EShirtSeamKind::Neckline;
+		if (Eq(name, "shoulder")) return EShirtSeamKind::Shoulder;
+		if (Eq(name, "armhole")) return EShirtSeamKind::Armhole;
+		if (Eq(name, "side")) return EShirtSeamKind::Side;
+		if (Eq(name, "underarm")) return EShirtSeamKind::Underarm;
+		if (Eq(name, "hem")) return EShirtSeamKind::Hem;
+		if (Eq(name, "cuff")) return EShirtSeamKind::Cuff;
 		return EShirtSeamKind::Neckline;
 	}
 
 	int32 ParsePanelName(cstr name)
 	{
 		if (!name) return 0;
-		if (strcmp(name, "front") == 0) return (int32)EShirtPanel::Front;
-		if (strcmp(name, "back") == 0) return (int32)EShirtPanel::Back;
-		if (strcmp(name, "left_sleeve") == 0) return (int32)EShirtPanel::LeftSleeve;
-		if (strcmp(name, "right_sleeve") == 0) return (int32)EShirtPanel::RightSleeve;
+		if (Eq(name, "front")) return (int32)EShirtPanel::Front;
+		if (Eq(name, "back")) return (int32)EShirtPanel::Back;
+		if (Eq(name, "left_sleeve")) return (int32)EShirtPanel::LeftSleeve;
+		if (Eq(name, "right_sleeve")) return (int32)EShirtPanel::RightSleeve;
 		return 0;
-	}
-
-	bool LoadObj(cstr path, std::vector<Vec3>& verts, std::vector<IndexTriangle>& tris, std::vector<int32>* triPanels = nullptr)
-	{
-		FILE* fp = fopen(path, "rb");
-		if (!fp) return false;
-		verts.clear();
-		tris.clear();
-		if (triPanels) triPanels->clear();
-
-		int32 currentPanel = 0;
-		char line[512] = { 0 };
-		while (fgets(line, sizeof line, fp) != nullptr)
-		{
-			if (line[0] == 'v' && (line[1] == ' ' || line[1] == '\t'))
-			{
-				float x = 0.0f, y = 0.0f, z = 0.0f;
-				if (sscanf(line + 2, "%f %f %f", &x, &y, &z) == 3)
-				{
-					verts.push_back(Vec3{ x, y, z });
-				}
-			}
-			else if (line[0] == 'g' && (line[1] == ' ' || line[1] == '\t'))
-			{
-				char gname[64] = { 0 };
-				if (sscanf(line + 2, "%63s", gname) == 1)
-				{
-					currentPanel = ParsePanelName(gname);
-				}
-			}
-			else if (line[0] == 'f' && (line[1] == ' ' || line[1] == '\t'))
-			{
-				int32 idx[4] = { 0, 0, 0, 0 };
-				int32 count = 0;
-				const char* p = line + 2;
-				while (*p && count < 4)
-				{
-					while (*p == ' ' || *p == '\t') p++;
-					if (*p == 0 || *p == '\r' || *p == '\n') break;
-					int32 v = (int32)strtol(p, nullptr, 10);
-					if (v < 0) v = (int32)verts.size() + v + 1;
-					idx[count++] = v - 1;
-					while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') p++;
-				}
-				if (count >= 3)
-				{
-					tris.push_back(IndexTriangle{ idx[0], idx[1], idx[2] });
-					if (triPanels) triPanels->push_back(currentPanel);
-					if (count == 4)
-					{
-						tris.push_back(IndexTriangle{ idx[0], idx[2], idx[3] });
-						if (triPanels) triPanels->push_back(currentPanel);
-					}
-				}
-			}
-		}
-		fclose(fp);
-		return !verts.empty() && !tris.empty();
-	}
-
-	bool WriteObj(cstr path, const Vec3* verts, int32 vertCount, const ParticleTriangle* tris, int32 triCount, const int32* triPanels)
-	{
-		FILE* fp = fopen(path, "wb");
-		if (!fp) return false;
-		fprintf(fp, "# rococo.tailor.diag shirt mesh\r\n");
-		for (int32 i = 0; i < vertCount; i++)
-		{
-			fprintf(fp, "v %.6f %.6f %.6f\r\n", verts[i].x, verts[i].y, verts[i].z);
-		}
-		for (int32 panel = 0; panel < 4; panel++)
-		{
-			fprintf(fp, "g %s\r\n", ShirtPanelName((EShirtPanel)panel));
-			for (int32 t = 0; t < triCount; t++)
-			{
-				int32 tp = triPanels ? triPanels[t] : 0;
-				if (tp != panel) continue;
-				fprintf(fp, "f %d %d %d\r\n", tris[t].a + 1, tris[t].b + 1, tris[t].c + 1);
-			}
-		}
-		fclose(fp);
-		return true;
 	}
 
 	struct DumpData
 	{
-		std::string mode = "unknown";
-		std::string doll;
-		std::string bodyObj = "animatrix.cloth.dump.body.obj";
-		std::string shirtObj = "animatrix.cloth.dump.shirt.obj";
+		HString mode = "unknown";
+		HString doll;
+		int32 version = 1;
 		float narrowness = 0.0f;
 		float lengthBelowWaist = 0.04f;
 		float sleeveLength = 0.6f;
@@ -208,66 +112,87 @@ namespace
 		std::vector<TailorCapsule> capsules;
 		std::vector<int32> pinnedIndices;
 		std::vector<ShirtSeamEdge> seamEdges;
+		std::vector<Vec3> bodyVertices;
+		std::vector<IndexTriangle> bodyTriangles;
+		std::vector<Vec3> shirtVertices;
+		std::vector<ParticleTriangle> shirtTriangles;
+		std::vector<int32> shirtTrianglePanels;
 	};
 
-	cstr AttrStr(const ISEXMLDirective& d, cstr name, cstr defVal = "")
+	// SEXML has GetOptionalAttribute overloads for int, bool and string, but none for float or Vec3, so these two read those with the SEXML casts
+	float OptionalFloat(const ISEXMLDirective& d, cstr name, float defVal)
+	{
+		const ISEXMLAttribute* a = d.FindAttributeByName(name);
+		return a ? (float)AsAtomicDouble(a->Value()) : defVal;
+	}
+
+	Vec3 OptionalVec3(const ISEXMLDirective& d, cstr name, Vec3 defVal)
 	{
 		const ISEXMLAttribute* a = d.FindAttributeByName(name);
 		if (!a) return defVal;
-		const auto& v = a->Value();
-		if (v.Type() == SEXMLValueType::Atomic || v.Type() == SEXMLValueType::StringLiteral)
+		const auto& v = AsSmallVector(a->Value());
+		if (v.NumberOfDimensions() < 3) return defVal;
+		return Vec3{ (float)v.X()[0], (float)v.X()[1], (float)v.X()[2] };
+	}
+
+	bool IsValidTriangle(int32 a, int32 bi, int32 c, size_t vertexCount)
+	{
+		int32 n = (int32)vertexCount;
+		return a >= 0 && a < n && bi >= 0 && bi < n && c >= 0 && c < n;
+	}
+
+	void LoadVertices(const ISEXMLDirective& mesh, std::vector<Vec3>& verts)
+	{
+		size_t start = 0;
+		const ISEXMLDirective* vertices = mesh.FindFirstChild(start, "Vertices");
+		if (!vertices) return;
+		for (size_t i = 0; i < vertices->NumberOfChildren(); i++)
 		{
-			return static_cast<const ISEXMLAttributeStringValue&>(v).c_str();
+			const auto& v = vertices->GetChild(i);
+			if (!Eq(v.FQName(), "Vertex")) continue;
+			verts.push_back(OptionalVec3(v, "P", Vec3{ 0, 0, 0 }));
 		}
-		return defVal;
 	}
 
-	float AttrFloat(const ISEXMLDirective& d, cstr name, float defVal = 0.0f)
+	// Appends the Triangle children of [parent] whose indices refer to vertices in [0, vertexCount)
+	template<class TRIANGLE>
+	void LoadTriangles(const ISEXMLDirective& parent, size_t vertexCount, std::vector<TRIANGLE>& tris, std::vector<int32>* panels, int32 panel)
 	{
-		cstr s = AttrStr(d, name, nullptr);
-		return s ? (float)atof(s) : defVal;
-	}
-
-	int32 AttrInt(const ISEXMLDirective& d, cstr name, int32 defVal = 0)
-	{
-		cstr s = AttrStr(d, name, nullptr);
-		return s ? (int32)atoi(s) : defVal;
-	}
-
-	bool AttrBool(const ISEXMLDirective& d, cstr name, bool defVal = false)
-	{
-		cstr s = AttrStr(d, name, nullptr);
-		if (!s) return defVal;
-		return strcmp(s, "true") == 0 || strcmp(s, "1") == 0;
-	}
-
-	Vec3 AttrVec3(const ISEXMLDirective& d, cstr name, Vec3 defVal)
-	{
-		const ISEXMLAttribute* a = d.FindAttributeByName(name);
-		if (!a) return defVal;
-		const auto& v = a->Value();
-		if (v.Type() == SEXMLValueType::SmallVector)
+		for (size_t i = 0; i < parent.NumberOfChildren(); i++)
 		{
-			const auto& sv = static_cast<const ISEXMLAttributeSmallVectorValue&>(v);
-			if (sv.NumberOfDimensions() >= 3)
-			{
-				const double* x = sv.X();
-				return Vec3{ (float)x[0], (float)x[1], (float)x[2] };
-			}
+			const auto& t = parent.GetChild(i);
+			if (!Eq(t.FQName(), "Triangle")) continue;
+			int32 a = GetOptionalAttribute(t, "A", -1);
+			int32 bi = GetOptionalAttribute(t, "B", -1);
+			int32 c = GetOptionalAttribute(t, "C", -1);
+			if (!IsValidTriangle(a, bi, c, vertexCount)) continue;
+			TRIANGLE tri{};
+			tri.a = a;
+			tri.b = bi;
+			tri.c = c;
+			tris.push_back(tri);
+			if (panels) panels->push_back(panel);
 		}
-		if (v.Type() == SEXMLValueType::AtomicList || v.Type() == SEXMLValueType::MixedStringList)
+	}
+
+	void LoadBodyMesh(const ISEXMLDirective& mesh, DumpData& out)
+	{
+		LoadVertices(mesh, out.bodyVertices);
+		size_t start = 0;
+		const ISEXMLDirective* triangles = mesh.FindFirstChild(start, "Triangles");
+		if (triangles) LoadTriangles(*triangles, out.bodyVertices.size(), out.bodyTriangles, nullptr, 0);
+	}
+
+	void LoadShirtMesh(const ISEXMLDirective& mesh, DumpData& out)
+	{
+		LoadVertices(mesh, out.shirtVertices);
+		for (size_t i = 0; i < mesh.NumberOfChildren(); i++)
 		{
-			const auto& list = static_cast<const ISEXMLAttributeStringListValue&>(v);
-			if (list.NumberOfElements() >= 3)
-			{
-				return Vec3{
-					(float)atof(list[0].buffer),
-					(float)atof(list[1].buffer),
-					(float)atof(list[2].buffer)
-				};
-			}
+			const auto& panel = mesh.GetChild(i);
+			if (!Eq(panel.FQName(), "Panel")) continue;
+			int32 panelIndex = ParsePanelName(GetOptionalAttribute(panel, "Name", to_fstring("front")).buffer);
+			LoadTriangles(panel, out.shirtVertices.size(), out.shirtTriangles, &out.shirtTrianglePanels, panelIndex);
 		}
-		return defVal;
 	}
 
 	bool LoadDumpSexml(cstr path, DumpData& out)
@@ -279,79 +204,86 @@ namespace
 				for (size_t i = 0; i < top.NumberOfDirectives(); i++)
 				{
 					const auto& root = top[i];
-					if (strcmp(root.FQName(), "ShirtDiag") != 0) continue;
+					if (!Eq(root.FQName(), "ShirtDiag")) continue;
 
-					out.mode = AttrStr(root, "Mode", "unknown");
-					out.doll = AttrStr(root, "Doll", "");
-					out.bodyObj = AttrStr(root, "BodyObj", "animatrix.cloth.dump.body.obj");
-					out.shirtObj = AttrStr(root, "ShirtObj", "animatrix.cloth.dump.shirt.obj");
+					out.version = GetOptionalAttribute(root, "Version", 1);
+					out.mode = GetOptionalAttribute(root, "Mode", to_fstring("unknown")).buffer;
+					out.doll = GetOptionalAttribute(root, "Doll", to_fstring("")).buffer;
 
 					const auto& children = root.Children();
 					for (size_t c = 0; c < children.NumberOfDirectives(); c++)
 					{
 						const auto& child = children[c];
 						cstr cname = child.FQName();
-						if (strcmp(cname, "Settings") == 0)
+						if (Eq(cname, "Settings"))
 						{
-							out.narrowness = AttrFloat(child, "Narrowness", 0.0f);
-							out.lengthBelowWaist = AttrFloat(child, "LengthBelowWaist", 0.04f);
-							out.sleeveLength = AttrFloat(child, "SleeveLength", 0.6f);
-							out.upperArmTaper = AttrFloat(child, "UpperArmTaper", 0.0f);
-							out.wristTaper = AttrFloat(child, "WristTaper", 0.0f);
-							out.clothStiffness = AttrFloat(child, "ClothStiffness", 0.25f);
-							out.clothDamping = AttrFloat(child, "ClothDamping", 0.30f);
-							out.windOn = AttrBool(child, "WindOn", false);
-							out.shirtWindOn = AttrBool(child, "ShirtWindOn", false);
-							out.skinLinkDebug = AttrInt(child, "SkinLinkDebug", 0);
+							out.narrowness = OptionalFloat(child, "Narrowness", 0.0f);
+							out.lengthBelowWaist = OptionalFloat(child, "LengthBelowWaist", 0.04f);
+							out.sleeveLength = OptionalFloat(child, "SleeveLength", 0.6f);
+							out.upperArmTaper = OptionalFloat(child, "UpperArmTaper", 0.0f);
+							out.wristTaper = OptionalFloat(child, "WristTaper", 0.0f);
+							out.clothStiffness = OptionalFloat(child, "ClothStiffness", 0.25f);
+							out.clothDamping = OptionalFloat(child, "ClothDamping", 0.30f);
+							out.windOn = GetOptionalAttribute(child, "WindOn", false);
+							out.shirtWindOn = GetOptionalAttribute(child, "ShirtWindOn", false);
+							out.skinLinkDebug = GetOptionalAttribute(child, "SkinLinkDebug", 0);
 						}
-						else if (strcmp(cname, "Summary") == 0)
+						else if (Eq(cname, "Summary"))
 						{
-							out.lateFrameMaxMotionMm = AttrFloat(child, "LateFrameMaxMotionMm", 0.0f);
+							out.lateFrameMaxMotionMm = OptionalFloat(child, "LateFrameMaxMotionMm", 0.0f);
 						}
-						else if (strcmp(cname, "BodyFrame") == 0)
+						else if (Eq(cname, "BodyFrame"))
 						{
-							out.bodyForward = AttrVec3(child, "Forward", Vec3{ 1, 0, 0 });
-							out.bodyUp = AttrVec3(child, "Up", Vec3{ 0, 0, 1 });
+							out.bodyForward = OptionalVec3(child, "Forward", Vec3{ 1, 0, 0 });
+							out.bodyUp = OptionalVec3(child, "Up", Vec3{ 0, 0, 1 });
 						}
-						else if (strcmp(cname, "BodyCapsules") == 0)
+						else if (Eq(cname, "BodyCapsules"))
 						{
 							const auto& caps = child.Children();
 							for (size_t k = 0; k < caps.NumberOfDirectives(); k++)
 							{
 								const auto& cd = caps[k];
-								if (strcmp(cd.FQName(), "Capsule") != 0) continue;
+								if (!Eq(cd.FQName(), "Capsule")) continue;
 								TailorCapsule tc;
-								tc.part = ParseBodyPart(AttrStr(cd, "Part", "Other"));
-								tc.a = AttrVec3(cd, "A", Vec3{ 0, 0, 0 });
-								tc.b = AttrVec3(cd, "B", Vec3{ 0, 0, 0 });
-								tc.radius = AttrFloat(cd, "Radius", 0.05f);
+								tc.part = ParseBodyPart(GetOptionalAttribute(cd, "Part", to_fstring("Other")).buffer);
+								tc.a = OptionalVec3(cd, "A", Vec3{ 0, 0, 0 });
+								tc.b = OptionalVec3(cd, "B", Vec3{ 0, 0, 0 });
+								tc.radius = OptionalFloat(cd, "Radius", 0.05f);
 								out.capsules.push_back(tc);
 							}
 						}
-						else if (strcmp(cname, "PinnedParticles") == 0)
+						else if (Eq(cname, "PinnedParticles"))
 						{
 							const auto& pins = child.Children();
 							for (size_t k = 0; k < pins.NumberOfDirectives(); k++)
 							{
 								const auto& pd = pins[k];
-								if (strcmp(pd.FQName(), "Pin") != 0) continue;
-								out.pinnedIndices.push_back(AttrInt(pd, "Index", -1));
+								if (!Eq(pd.FQName(), "Pin")) continue;
+								out.pinnedIndices.push_back(GetOptionalAttribute(pd, "Index", -1));
 							}
 						}
-						else if (strcmp(cname, "SeamEdges") == 0)
+						else if (Eq(cname, "SeamEdges"))
 						{
 							const auto& edges = child.Children();
 							for (size_t k = 0; k < edges.NumberOfDirectives(); k++)
 							{
 								const auto& ed = edges[k];
-								if (strcmp(ed.FQName(), "Edge") != 0) continue;
+								if (!Eq(ed.FQName(), "Edge")) continue;
 								ShirtSeamEdge se;
-								se.kind = ParseSeamKind(AttrStr(ed, "Kind", "neckline"));
-								se.panel = ParsePanelName(AttrStr(ed, "Panel", "front"));
-								se.a = AttrInt(ed, "A", 0);
-								se.b = AttrInt(ed, "B", 0);
+								se.kind = ParseSeamKind(GetOptionalAttribute(ed, "Kind", to_fstring("neckline")).buffer);
+								se.panel = ParsePanelName(GetOptionalAttribute(ed, "Panel", to_fstring("front")).buffer);
+								se.a = GetOptionalAttribute(ed, "A", 0);
+								se.b = GetOptionalAttribute(ed, "B", 0);
 								out.seamEdges.push_back(se);
 							}
+						}
+						else if (Eq(cname, "BodyMesh"))
+						{
+							LoadBodyMesh(child, out);
+						}
+						else if (Eq(cname, "ShirtMesh"))
+						{
+							LoadShirtMesh(child, out);
 						}
 					}
 				}
@@ -462,52 +394,37 @@ namespace
 		}
 	}
 
+
 	int RunInspect(cstr targetPath)
 	{
-		std::string sexmlPath = targetPath;
-		std::string dir = ".";
-		if (sexmlPath.size() < 6 || sexmlPath.substr(sexmlPath.size() - 6) != ".sexml")
+		char sexmlPath[DIAG_PATH_CAPACITY] = { 0 };
+		if (EndsWithI(targetPath, ".sexml"))
 		{
-			dir = sexmlPath;
-			sexmlPath = JoinPath(dir, "animatrix.cloth.dump.sexml");
+			CopyString(sexmlPath, sizeof sexmlPath, targetPath);
 		}
 		else
 		{
-			dir = DirNameOf(sexmlPath);
+			JoinPath(sexmlPath, sizeof sexmlPath, targetPath, "animatrix.cloth.dump.sexml");
 		}
 
 		DumpData dump;
-		if (!LoadDumpSexml(sexmlPath.c_str(), dump))
+		if (!LoadDumpSexml(sexmlPath, dump))
 		{
-			fprintf(stderr, "Failed to load SEXML dump: %s\n", sexmlPath.c_str());
+			fprintf(stderr, "Failed to load SEXML dump: %s\n", sexmlPath);
 			return 1;
 		}
 
-		std::string bodyPath = JoinPath(dir, dump.bodyObj);
-		std::string shirtPath = JoinPath(dir, dump.shirtObj);
-
-		std::vector<Vec3> bodyVerts;
-		std::vector<IndexTriangle> bodyTris;
-		if (!LoadObj(bodyPath.c_str(), bodyVerts, bodyTris))
+		if (dump.bodyVertices.empty() || dump.bodyTriangles.empty() || dump.shirtVertices.empty() || dump.shirtTriangles.empty())
 		{
-			fprintf(stderr, "Failed to load body OBJ: %s\n", bodyPath.c_str());
+			fprintf(stderr, "%s has no BodyMesh/ShirtMesh (version %d). Make a new dump with F9 in Animatrix.\n", sexmlPath, dump.version);
 			return 1;
 		}
 
-		std::vector<Vec3> shirtVerts;
-		std::vector<IndexTriangle> shirtIdxTris;
-		std::vector<int32> triPanels;
-		if (!LoadObj(shirtPath.c_str(), shirtVerts, shirtIdxTris, &triPanels))
-		{
-			fprintf(stderr, "Failed to load shirt OBJ: %s\n", shirtPath.c_str());
-			return 1;
-		}
-
-		std::vector<ParticleTriangle> shirtTris(shirtIdxTris.size());
-		for (size_t i = 0; i < shirtIdxTris.size(); i++)
-		{
-			shirtTris[i] = ParticleTriangle{ shirtIdxTris[i].a, shirtIdxTris[i].b, shirtIdxTris[i].c };
-		}
+		const std::vector<Vec3>& bodyVerts = dump.bodyVertices;
+		const std::vector<IndexTriangle>& bodyTris = dump.bodyTriangles;
+		const std::vector<Vec3>& shirtVerts = dump.shirtVertices;
+		const std::vector<ParticleTriangle>& shirtTris = dump.shirtTriangles;
+		const std::vector<int32>& triPanels = dump.shirtTrianglePanels;
 
 		std::vector<uint8> pinned(shirtVerts.size(), 0);
 		for (int32 idx : dump.pinnedIndices)
@@ -527,7 +444,7 @@ namespace
 			summary, pDiags.data(), tDiags.data());
 
 		printf("=== Animatrix Shirt Diagnostic Report ===\n");
-		printf("File:      %s\n", sexmlPath.c_str());
+		printf("File:      %s\n", sexmlPath);
 		printf("Mode:      %s   Doll: %s\n", dump.mode.c_str(), dump.doll.c_str());
 		printf("Settings:  narrowness=%+.0f%%  length=%+.2fm  sleeve=%.2f  upperArm=%+.0f%%  wrist=%+.0f%%  stiff=%.2f  damp=%.2f\n",
 			dump.narrowness * 100.0f, dump.lengthBelowWaist, dump.sleeveLength,
@@ -609,41 +526,81 @@ namespace
 		{ "Max",         "max",    1.00f,  0.04f, 0.60f,  0.50f,  0.50f },
 	};
 
+	// Writes a simulated shirt as SEXML, with the same ShirtMesh layout as the Animatrix dump
+	void WriteShirtSexml(cstr path, cstr presetName, const Vec3* verts, int32 vertCount, const ParticleTriangle* tris, int32 triCount, const int32* triPanels)
+	{
+		AutoFree<IDynamicStringBuilder> dsb = CreateDynamicStringBuilder(64_kilobytes);
+		AutoFree<ISEXMLBuilder> b = CreateSEXMLBuilder(dsb->Builder(), false);
+
+		b->AddDirective("ShirtDiag");
+		b->AddAtomicAttribute("Version", 2);
+		b->AddStringLiteral("Preset", presetName);
+
+		b->AddDirective("ShirtMesh");
+		b->AddDirective("Vertices");
+		for (int32 i = 0; i < vertCount; i++)
+		{
+			b->AddDirective("Vertex");
+			b->AddVec3("P", verts[i].x, verts[i].y, verts[i].z);
+			b->CloseDirective();
+		}
+		b->CloseDirective();
+
+		for (int32 panel = 0; panel < 4; panel++)
+		{
+			b->AddDirective("Panel");
+			b->AddStringLiteral("Name", ShirtPanelName((EShirtPanel)panel));
+			for (int32 t = 0; t < triCount; t++)
+			{
+				int32 tp = triPanels ? triPanels[t] : 0;
+				if (tp != panel) continue;
+				b->AddDirective("Triangle");
+				b->AddAtomicAttribute("A", tris[t].a);
+				b->AddAtomicAttribute("B", tris[t].b);
+				b->AddAtomicAttribute("C", tris[t].c);
+				b->CloseDirective();
+			}
+			b->CloseDirective();
+		}
+		b->CloseDirective();
+
+		b->CloseDirective();
+		b->ValidateClosed();
+
+		fstring text = *dsb->Builder();
+		IO::SaveBinaryFile(path, (const uint8*)text.buffer, (size_t)text.length);
+	}
+
 	int RunSimulate(cstr targetPath, cstr presetFilter, int32 frames, float damping, cstr outDir)
 	{
-		std::string bodyPath;
-		SimpleDollTailoring dollBody;
 		DumpData dump;
-		bool loadedSexml = false;
+		SimpleDollTailoring dollBody;
 
-		std::string tp = targetPath;
-		if (tp.size() >= 6 && tp.substr(tp.size() - 6) == ".sexml")
+		char sexmlPath[DIAG_PATH_CAPACITY] = { 0 };
+		if (EndsWithI(targetPath, ".sexml"))
 		{
-			loadedSexml = LoadDumpSexml(tp.c_str(), dump);
-			bodyPath = JoinPath(DirNameOf(tp), dump.bodyObj);
-		}
-		else if (tp.size() >= 4 && tp.substr(tp.size() - 4) == ".obj")
-		{
-			bodyPath = tp;
-			std::string maybeSexml = JoinPath(DirNameOf(tp), "animatrix.cloth.dump.sexml");
-			if (FileExists(maybeSexml.c_str())) loadedSexml = LoadDumpSexml(maybeSexml.c_str(), dump);
+			CopyString(sexmlPath, sizeof sexmlPath, targetPath);
 		}
 		else
 		{
-			std::string sexmlPath = JoinPath(tp, "animatrix.cloth.dump.sexml");
-			if (FileExists(sexmlPath.c_str())) loadedSexml = LoadDumpSexml(sexmlPath.c_str(), dump);
-			bodyPath = JoinPath(tp, loadedSexml ? dump.bodyObj : std::string("animatrix.cloth.dump.body.obj"));
+			JoinPath(sexmlPath, sizeof sexmlPath, targetPath, "animatrix.cloth.dump.sexml");
 		}
 
-		std::vector<Vec3> bodyVerts;
-		std::vector<IndexTriangle> bodyTris;
-		if (!LoadObj(bodyPath.c_str(), bodyVerts, bodyTris))
+		if (!LoadDumpSexml(sexmlPath, dump))
 		{
-			fprintf(stderr, "Failed to load body collider OBJ: %s\n", bodyPath.c_str());
+			fprintf(stderr, "Failed to load SEXML dump: %s\n", sexmlPath);
 			return 1;
 		}
 
-		if (loadedSexml && !dump.capsules.empty())
+		const std::vector<Vec3>& bodyVerts = dump.bodyVertices;
+		const std::vector<IndexTriangle>& bodyTris = dump.bodyTriangles;
+		if (bodyVerts.empty() || bodyTris.empty())
+		{
+			fprintf(stderr, "%s has no BodyMesh (version %d). Make a new dump with F9 in Animatrix.\n", sexmlPath, dump.version);
+			return 1;
+		}
+
+		if (!dump.capsules.empty())
 		{
 			dollBody.capsules = dump.capsules;
 			dollBody.forward = dump.bodyForward;
@@ -669,7 +626,18 @@ namespace
 		int32 colliderCount = tailor->GetGarmentColliders(dollBody, m, colliders, MAX_GARMENT_COLLIDERS);
 		for (int32 i = 0; i < colliderCount; i++) colliders[i].radius *= MESH_CAPSULE_BACKSTOP;
 
-		if (outDir && *outDir) MakeDirIfNeeded(outDir);
+		if (outDir && *outDir)
+		{
+			try
+			{
+				MakeDirIfNeeded(outDir);
+			}
+			catch (IException& ex)
+			{
+				fprintf(stderr, "%s\n", ex.Message());
+				return 1;
+			}
+		}
 
 		printf("Body collider: %d verts, %d tris  (frames=%d, damping=%.2f)\n",
 			(int32)bodyVerts.size(), (int32)bodyTris.size(), frames, damping);
@@ -679,7 +647,7 @@ namespace
 
 		for (const auto& preset : PRESETS)
 		{
-			if (presetFilter && strcmp(presetFilter, "all") != 0 && strcmp(presetFilter, preset.key) != 0)
+			if (presetFilter && !Eq(presetFilter, "all") && !Eq(presetFilter, preset.key))
 			{
 				continue;
 			}
@@ -762,21 +730,32 @@ namespace
 
 			if (outDir && *outDir)
 			{
-				std::string objOut = JoinPath(outDir, std::string("shirt_") + preset.key + ".obj");
-				WriteObj(objOut.c_str(), curPos.data(), nP, physics->Triangles(), physics->TriangleCount(),
-					physPanels.size() == (size_t)physics->TriangleCount() ? physPanels.data() : nullptr);
+				char outPath[DIAG_PATH_CAPACITY] = { 0 };
+				char fileName[64] = { 0 };
+				SafeFormat(fileName, "shirt_%s.sexml", preset.key);
+				JoinPath(outPath, sizeof outPath, outDir, fileName);
+				try
+				{
+					WriteShirtSexml(outPath, preset.name, curPos.data(), nP, physics->Triangles(), physics->TriangleCount(),
+						physPanels.size() == (size_t)physics->TriangleCount() ? physPanels.data() : nullptr);
+				}
+				catch (IException& ex)
+				{
+					fprintf(stderr, "Could not write %s: %s\n", outPath, ex.Message());
+				}
 			}
 		}
 
 		return 0;
 	}
 
+
 	void PrintUsage()
 	{
 		printf("rococo.tailor.diag - Headless tailoring diagnostic tool\n");
 		printf("Usage:\n");
 		printf("  rococo.tailor.diag --inspect  <dir-or-animatrix.cloth.dump.sexml>\n");
-		printf("  rococo.tailor.diag --simulate <dir-or-sexml-or-body.obj> [--preset all|tee|crop|long|fitted|loose|max] [--frames 600] [--damping 0.30] [--out <dir>]\n");
+		printf("  rococo.tailor.diag --simulate <dir-or-sexml> [--preset all|tee|crop|long|fitted|loose|max] [--frames 600] [--damping 0.30] [--out <dir>]\n");
 	}
 }
 
@@ -797,34 +776,34 @@ int main(int argc, char** argv)
 
 	for (int i = 1; i < argc; i++)
 	{
-		if (strcmp(argv[i], "--inspect") == 0 && i + 1 < argc)
+		if (Eq(argv[i], "--inspect") && i + 1 < argc)
 		{
 			doSimulate = false;
 			target = argv[++i];
 		}
-		else if (strcmp(argv[i], "--simulate") == 0 && i + 1 < argc)
+		else if (Eq(argv[i], "--simulate") && i + 1 < argc)
 		{
 			doSimulate = true;
 			target = argv[++i];
 		}
-		else if (strcmp(argv[i], "--preset") == 0 && i + 1 < argc)
+		else if (Eq(argv[i], "--preset") && i + 1 < argc)
 		{
 			preset = argv[++i];
 		}
-		else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc)
+		else if (Eq(argv[i], "--frames") && i + 1 < argc)
 		{
 			frames = atoi(argv[++i]);
 			if (frames < 1) frames = 1;
 		}
-		else if (strcmp(argv[i], "--damping") == 0 && i + 1 < argc)
+		else if (Eq(argv[i], "--damping") && i + 1 < argc)
 		{
 			damping = (float)atof(argv[++i]);
 		}
-		else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc)
+		else if (Eq(argv[i], "--out") && i + 1 < argc)
 		{
 			outDir = argv[++i];
 		}
-		else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0)
+		else if (Eq(argv[i], "-h") || Eq(argv[i], "--help"))
 		{
 			PrintUsage();
 			return 0;
