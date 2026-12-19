@@ -962,7 +962,6 @@ namespace
 		// When covered is given, each covered body triangle is collapsed to a point and given one corner's bone weights, so skinning keeps it degenerate
 		bool RebuildBodyMesh(const uint8* covered, int32 coveredCount)
 		{
-			auto& dolls = platform.world.dollHouse;
 			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
 			auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
 			if (!subModel || subModel->GetLODCount() <= 0 || bodyMeshName.length() == 0) return false;
@@ -1666,7 +1665,7 @@ namespace
 				}
 				if (showShirt && shirt->IsCreated())
 				{
-					sb.AddDynamicObject(shirt->EntityId());
+					sb.AddStatics(shirt->EntityId());
 					if (shirt->LinkDebugEntityId())
 					{
 						sb.AddDynamicObject(shirt->LinkDebugEntityId());

@@ -733,7 +733,8 @@ namespace Rococo::Animatrix
 			}
 
 			mb.End(true, false);
-			mb.SetShadowCasting(to_fstring(shirtMeshName.c_str()), false);
+			// The shirt casts shadows, as the body did under it: the body triangles it covers are collapsed, so without this their shadow is lost
+			mb.SetShadowCasting(to_fstring(shirtMeshName.c_str()), true);
 			ApplyActiveWeaveShader(platform);
 
 			AABB bounds;
