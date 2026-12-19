@@ -1604,7 +1604,9 @@ namespace Rococo
 		void SetParticleVelocity(PhysicsParticle& particle, cr_vec3 velocity, float dt);
 
 		// Each link's particles moved along the line between them, by their inverse masses, until they are its length apart. Links with an index out of range, or between pinned particles, are skipped
-		void SolveParticleLinks(PhysicsParticle* particles, int32 count, const ParticleLink* links, int32 linkCount);
+		// reverse visits the links from the last to the first: a caller that alternates the direction from pass to pass keeps the order from favouring one end of the list,
+		// such as one side of a garment whose links follow its panels
+		void SolveParticleLinks(PhysicsParticle* particles, int32 count, const ParticleLink* links, int32 linkCount, bool reverse = false);
 
 		// Each pair moved apart along the line between them, by their inverse masses, if they are nearer than its minDistance. Coincident particles are left alone
 		void SolveParticleSeparations(PhysicsParticle* particles, int32 count, const ParticleSeparation* separations, int32 separationCount);

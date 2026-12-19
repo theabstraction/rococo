@@ -32,6 +32,11 @@ namespace Rococo::Animatrix
 	const RGBAb LINK_SEAM_COLOUR{ 255, 220, 20, 255 };
 	const RGBAb LINK_SUSPECT_COLOUR{ 255, 30, 30, 255 };
 	const RGBAb LINK_OTHER_COLOUR{ 230, 230, 230, 255 };
+	// Heads of red (suspect) links show the cause, in this priority: black = unmatched, orange = fallback, cyan = region mismatch, white = longer than 30 mm
+	const RGBAb LINK_UNMATCHED_HEAD_COLOUR{ 20, 20, 20, 255 };
+	const RGBAb LINK_FALLBACK_HEAD_COLOUR{ 255, 140, 0, 255 };
+	const RGBAb LINK_MISMATCH_HEAD_COLOUR{ 0, 235, 255, 255 };
+	const RGBAb LINK_LONG_HEAD_COLOUR{ 255, 255, 255, 255 };
 
 	bool IsSuspectLink(const Tailor::SkinTransferDebugLink& link)
 	{
@@ -47,6 +52,16 @@ namespace Rococo::Animatrix
 		if ((link.clothRegion & Tailor::BodyRegionMask::RightArm) != 0) return LINK_RIGHT_ARM_COLOUR;
 		if ((link.clothRegion & (Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Pelvis)) != 0) return LINK_TORSO_COLOUR;
 		return LINK_OTHER_COLOUR;
+	}
+
+	// The ball at the body end of a link: for a suspect link the colour of its cause, otherwise the shaft colour
+	RGBAb LinkHeadColour(const Tailor::SkinTransferDebugLink& link)
+	{
+		if (link.bodyTriangleIndex == 0xFFFFFFFFu) return LINK_UNMATCHED_HEAD_COLOUR;
+		if (!IsSuspectLink(link)) return LinkColour(link);
+		if (link.isFallback) return LINK_FALLBACK_HEAD_COLOUR;
+		if ((link.clothRegion & link.bodyRegion) == 0) return LINK_MISMATCH_HEAD_COLOUR;
+		return LINK_LONG_HEAD_COLOUR;
 	}
 
 	void SetRodMaterial(Graphics::IRodTesselator& rod, RGBAb colour)
@@ -115,6 +130,14 @@ namespace Rococo::Animatrix
 		for (size_t i = 0; linkDebugMode != ESkinLinkDebug::Off && i < n; i++)
 		{
 			const auto& link = debugLinks[i];
+			if (link.bodyTriangleIndex == 0xFFFFFFFFu)
+			{
+				// Unmatched: there is no body point, so mark the cloth vertex with a black head and no shaft
+				if (linkDebugMode == ESkinLinkDebug::SeamsAndSuspects && !link.isSeam && !IsSuspectLink(link)) continue;
+				AddLinkBall(rod, mb, clothPositions[i], LINK_UNMATCHED_HEAD_COLOUR);
+				drawn++;
+				continue;
+			}
 			if (link.bodyTriangleIndex >= (uint32)max(bodyTriangleCount, 0)) continue;
 			if (linkDebugMode == ESkinLinkDebug::SeamsAndSuspects && !link.isSeam && !IsSuspectLink(link)) continue;
 
@@ -123,7 +146,7 @@ namespace Rococo::Animatrix
 			Vec3 bodyPoint = bodyPositions[(size_t)tri.a] * link.bodyBarycentric.x + bodyPositions[(size_t)tri.b] * link.bodyBarycentric.y + bodyPositions[(size_t)tri.c] * link.bodyBarycentric.z;
 			RGBAb colour = LinkColour(link);
 			AddLinkRod(rod, mb, clothPositions[i], bodyPoint, colour);
-			AddLinkBall(rod, mb, bodyPoint, colour);
+			AddLinkBall(rod, mb, bodyPoint, LinkHeadColour(link));
 			drawn++;
 		}
 		rod.Clear();

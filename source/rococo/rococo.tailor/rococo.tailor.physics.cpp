@@ -47,6 +47,7 @@ namespace
 		float sinceReset = 0;
 		float accumulator = 0;
 		int32 lastSubsteps = 0;
+		int32 linkSweepCount = 0;   // Structural link passes so far, whose parity gives the direction of the next Gauss-Seidel sweep
 
 		void ApplyMasses()
 		{
@@ -139,10 +140,14 @@ namespace
 				ApplyParticleTriangleWind(p, n, triangles.data(), (int32)triangles.size(), winds.data(), air, h);
 			}
 
+			// Gauss-Seidel passes in alternating directions, so that the end of the link list solved last, and so best satisfied, changes from pass to pass:
+			// the links follow the panels, front and back bodices then the left sleeve then the right, and always ending with the right sleeve would favour it
 			for (int32 pass = 0; pass < settings.structuralPasses; pass++)
 			{
-				SolveParticleLinks(p, n, stretch.data(), (int32)stretch.size());
-				if (!shear.empty()) SolveParticleLinks(p, n, shear.data(), (int32)shear.size());
+				bool reverse = (linkSweepCount & 1) != 0;
+				linkSweepCount++;
+				SolveParticleLinks(p, n, stretch.data(), (int32)stretch.size(), reverse);
+				if (!shear.empty()) SolveParticleLinks(p, n, shear.data(), (int32)shear.size(), reverse);
 			}
 			SolveParticleLinksSoft(p, n, bend.data(), (int32)bend.size(), settings.bendStiffness);
 			if (!colliders.empty()) SolveParticleCapsules(p, n, colliders.data(), (int32)colliders.size(), settings.friction);

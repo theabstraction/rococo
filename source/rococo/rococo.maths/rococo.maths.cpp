@@ -3602,10 +3602,11 @@ namespace Rococo::Maths::Physics
 		particle.previous = particle.position - velocity * max(dt, 0.0f);
 	}
 
-	void SolveParticleLinks(PhysicsParticle* particles, int32 count, const ParticleLink* links, int32 linkCount)
+	void SolveParticleLinks(PhysicsParticle* particles, int32 count, const ParticleLink* links, int32 linkCount, bool reverse)
 	{
-		for (int32 i = 0; i < linkCount; i++)
+		for (int32 k = 0; k < linkCount; k++)
 		{
+			int32 i = reverse ? linkCount - 1 - k : k;
 			auto& link = links[i];
 			if (!IsParticleIndex(link.a, count) || !IsParticleIndex(link.b, count) || link.a == link.b) continue;
 			auto& a = particles[link.a];
@@ -4554,16 +4555,22 @@ namespace Rococo::Maths::Triangulation
 
 		// Centre the lattice in the box so a symmetrical piece gets a symmetrical lattice
 		float y0 = lo.y + 0.5f * ((hi.y - lo.y) - (rows - 1) * rowStep);
-		float x0 = lo.x + 0.5f * ((hi.x - lo.x) - (columns - 1) * spacing);
+		// Columns are laid out from the x centre of the box outwards, so a piece symmetrical about that centre gets interior
+		// points symmetrical about it on every row: an even row has a column on the centre and columns a spacing apart either
+		// side, an odd row has columns half a spacing either side of it and a spacing apart from there. Laid out from one end
+		// of the box, the columns of a row fall symmetrically only for some widths, and a lattice shifted by a quarter spacing
+		// to centre its stagger is never symmetrical, which showed as an asymmetric grid on the back of a fitted shirt
+		float centreX = (lo.x + hi.x) * 0.5f;
+		int32 halfColumns = columns / 2 + 1;
 
 		int32 written = 0;
 		for (int32 row = 0; row < rows; row++)
 		{
 			float y = y0 + row * rowStep;
 			float shift = (row & 1) ? 0.5f * spacing : 0.0f;
-			for (int32 column = 0; column < columns; column++)
+			for (int32 column = -halfColumns; column <= halfColumns; column++)
 			{
-				Vec2 p{ x0 + shift - 0.25f * spacing + column * spacing, y };
+				Vec2 p{ centreX + shift + column * spacing, y };
 				if (!IsPointInPolygon(ring, count, p)) continue;
 				if (GetDistanceToPolygonBoundary(ring, count, p) < margin) continue;
 				if (written >= capacity) return written;

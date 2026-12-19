@@ -1190,6 +1190,11 @@ namespace Rococo::Tailor
 			}
 			bool isFallback = false;
 
+			// The nearest triangle of the vertex's regions by distance alone, kept beside the best scoring one
+			int32 nearestTri = -1;
+			float nearestDistance = FLT_MAX;
+			Vec3 nearestBary{ 1.0f, 0.0f, 0.0f };
+
 			// score = distance + normalAlignmentWeight * (1 - cos), where cos is the agreement of the cloth's outward normal with the body triangle's outward normal.
 			// The penalty is never negative, so score >= distance. Across the armpit the underside of the sleeve faces the ribcage, whose outward normal points back at it,
 			// so a ribcage triangle costs at least normalAlignmentWeight more (twice that when fully opposed) and loses to the arm even when it is a little nearer
@@ -1203,6 +1208,12 @@ namespace Rococo::Tailor
 				Vec3 closest = Maths::Physics::GetClosestPointOnTriangle(p, bodyVertices[tri.a], bodyVertices[tri.b], bodyVertices[tri.c], bary);
 				Vec3 d = p - closest;
 				float score = sqrtf(Dot(d, d));
+				if (score < nearestDistance)
+				{
+					nearestDistance = score;
+					nearestTri = t;
+					nearestBary = bary;
+				}
 				if (hasClothNormal)
 				{
 					float cosAngle = clamp(Dot(clothNormal, bodyOutwardNormals[(size_t)t]), -1.0f, 1.0f);
@@ -1256,6 +1267,8 @@ namespace Rococo::Tailor
 				// No triangle of the vertex's regions: fall back to every triangle
 				regionMask = BodyRegionMask::Any;
 				isFallback = true;
+				nearestTri = -1;
+				nearestDistance = FLT_MAX;
 				stamp = vi + 1 + clothVertexCount;
 				for (int32 r = 0; r <= maxGridRadius; r++)
 				{
@@ -1289,6 +1302,20 @@ namespace Rococo::Tailor
 							}
 						}
 					}
+				}
+			}
+
+			// A cloth vertex in a fold, such as a particle of an armhole seam where the sleeve folds back against the bodice, can have an averaged normal
+			// that points into the body. The normal penalty then rejects the body triangle right beside it, whose outward normal faces against that normal,
+			// and the vertex takes its weights from a triangle facing its normal some way off, across the armpit, so it follows the wrong surface when the
+			// arm moves. Where the nearest triangle of its regions faces against the cloth normal, the normal says nothing reliable, so the nearest is taken
+			if (hasClothNormal && bestTri >= 0 && nearestTri >= 0 && nearestTri != bestTri)
+			{
+				float nearestCos = clamp(Dot(clothNormal, bodyOutwardNormals[(size_t)nearestTri]), -1.0f, 1.0f);
+				if (nearestCos < 0.0f)
+				{
+					bestTri = nearestTri;
+					bestBary = nearestBary;
 				}
 			}
 
