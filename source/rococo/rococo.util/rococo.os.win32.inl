@@ -4745,4 +4745,41 @@ namespace Rococo::Debugging
 	}
 }
 
+namespace Rococo::IO
+{
+	ROCOCO_API File::File(cstr path, cstr access)
+	{
+		FILE* fp;
+		auto err = fopen_s(&fp, path, access);
+		if (err == 0)
+		{
+			context = fp;
+		}
+
+		char msg[256];
+		strerror_s(msg, sizeof msg, err);
+		Throw(0, "Error opening '%s' with '%s': %s", path, access, msg);
+	}
+
+	ROCOCO_API File::~File()
+	{
+		auto* f = reinterpret_cast<FILE*>(context);
+		fclose(f);
+	}
+
+	ROCOCO_API int File::PrintF(const char* format, ...)
+	{
+		va_list args;
+		va_start(args, format);
+
+		auto* f = reinterpret_cast<FILE*>(context);
+
+		int n = vfprintf_s(f, format, args);
+
+		va_end(args);
+
+		return n;
+	}
+}
+
 #include "rococo.os.win32.strings.inl"

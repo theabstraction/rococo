@@ -475,6 +475,18 @@ namespace Rococo::IO
 	ROCOCO_API void DeleteUserFile(cstr filename);
 
 	ROCOCO_API bool TrySwapExtension(U8FilePath& path, cstr expectedExtension, cstr newExtenson);
+
+	class File
+	{
+	public:
+		// Arguments follow the rule of fopen(path, access)
+		ROCOCO_API File(cstr path, cstr access);
+		ROCOCO_API ~File();
+
+		ROCOCO_API int PrintF(const char* format, ...);
+	private:
+		void* context;
+	};
 }
 
 #endif

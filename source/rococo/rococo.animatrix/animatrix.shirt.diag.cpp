@@ -7,6 +7,7 @@
 #include <rococo.renderer.h>
 #include <rococo.sexml.h>
 #include <rococo.strings.h>
+#include <rococo.io.h>
 #include <components/rococo.ecs.h>
 #include <components/rococo.components.body.h>
 #include <vector>
@@ -123,45 +124,39 @@ namespace Rococo::Animatrix::ShirtDiag
 			mb.AddTriangle(vb[0], vb[1], vb[2]);
 		}
 
-		bool WriteBodyObj(cstr path, const Vec3* verts, int32 vertCount, const IndexTriangle* tris, int32 triCount)
+		void WriteBodyObj(cstr path, const Vec3* verts, int32 vertCount, const IndexTriangle* tris, int32 triCount)
 		{
-			FILE* fp = fopen(path, "wb");
-			if (!fp) return false;
-			fprintf(fp, "# Animatrix body collider snapshot\r\n");
+			IO::File f(path, "wb");
+			f.PrintF("# Animatrix body collider snapshot\r\n");
 			for (int32 i = 0; i < vertCount; i++)
 			{
-				fprintf(fp, "v %.6f %.6f %.6f\r\n", verts[i].x, verts[i].y, verts[i].z);
+				f.PrintF("v %.6f %.6f %.6f\r\n", verts[i].x, verts[i].y, verts[i].z);
 			}
-			fprintf(fp, "g body\r\n");
+			f.PrintF("g body\r\n");
 			for (int32 t = 0; t < triCount; t++)
 			{
-				fprintf(fp, "f %d %d %d\r\n", tris[t].a + 1, tris[t].b + 1, tris[t].c + 1);
+				f.PrintF("f %d %d %d\r\n", tris[t].a + 1, tris[t].b + 1, tris[t].c + 1);
 			}
-			fclose(fp);
-			return true;
 		}
 
-		bool WriteShirtObj(cstr path, const Vec3* verts, int32 vertCount, const ParticleTriangle* tris, int32 triCount, const int32* trianglePanels)
+		void WriteShirtObj(cstr path, const Vec3* verts, int32 vertCount, const ParticleTriangle* tris, int32 triCount, const int32* trianglePanels)
 		{
-			FILE* fp = fopen(path, "wb");
-			if (!fp) return false;
-			fprintf(fp, "# Animatrix shirt snapshot (grouped by panel)\r\n");
+			IO::File f(path, "wb");
+			f.PrintF("# Animatrix shirt snapshot (grouped by panel)\r\n");
 			for (int32 i = 0; i < vertCount; i++)
 			{
-				fprintf(fp, "v %.6f %.6f %.6f\r\n", verts[i].x, verts[i].y, verts[i].z);
+				f.PrintF("v %.6f %.6f %.6f\r\n", verts[i].x, verts[i].y, verts[i].z);
 			}
 			for (int32 panel = 0; panel < 4; panel++)
 			{
-				fprintf(fp, "g %s\r\n", ShirtPanelName((EShirtPanel)panel));
+				f.PrintF("g %s\r\n", ShirtPanelName((EShirtPanel)panel));
 				for (int32 t = 0; t < triCount; t++)
 				{
 					int32 tp = trianglePanels != nullptr ? trianglePanels[t] : 0;
 					if (tp != panel) continue;
-					fprintf(fp, "f %d %d %d\r\n", tris[t].a + 1, tris[t].b + 1, tris[t].c + 1);
+					f.PrintF("f %d %d %d\r\n", tris[t].a + 1, tris[t].b + 1, tris[t].c + 1);
 				}
 			}
-			fclose(fp);
-			return true;
 		}
 	}
 
@@ -201,18 +196,17 @@ namespace Rococo::Animatrix::ShirtDiag
 		SafeFormat(shirtPath, "%s\\animatrix.cloth.dump.shirt.obj", fullDir);
 		SafeFormat(sexmlPath, "%s\\animatrix.cloth.dump.sexml", fullDir);
 
-		if (params.bodyVertices && params.bodyVertexCount > 0 && params.bodyTriangles && params.bodyTriangleCount > 0)
+		try
 		{
-			if (!WriteBodyObj(bodyPath, params.bodyVertices, params.bodyVertexCount, params.bodyTriangles, params.bodyTriangleCount))
+			if (params.bodyVertices && params.bodyVertexCount > 0 && params.bodyTriangles && params.bodyTriangleCount > 0)
 			{
-				if (outError && outErrorCapacity > 0) SafeFormat(outError, outErrorCapacity, "could not write %s", bodyPath);
-				return false;
+				WriteBodyObj(bodyPath, params.bodyVertices, params.bodyVertexCount, params.bodyTriangles, params.bodyTriangleCount);
+				WriteShirtObj(shirtPath, params.clothPositions, params.particleCount, params.clothTriangles, params.triangleCount, params.trianglePanels);
 			}
 		}
-
-		if (!WriteShirtObj(shirtPath, params.clothPositions, params.particleCount, params.clothTriangles, params.triangleCount, params.trianglePanels))
+		catch(IException& ex)
 		{
-			if (outError && outErrorCapacity > 0) SafeFormat(outError, outErrorCapacity, "could not write %s", shirtPath);
+			if (outError && outErrorCapacity > 0) SafeFormat(outError, outErrorCapacity, "%s", ex.Message());
 			return false;
 		}
 
