@@ -1,5 +1,6 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 #include "..\mplat.api.hlsl"
+#include "g.weave.common.hlsl"
 
 // The G-buffer shader of woven cloth, such as the tailored shirt of the animatrix, drawn in place of g.object.ps by giving the mesh
 // "!shaders/compiled/g.weave.ps" with IMeshBuilder.SetSpecialAmbientShader. It needs no fabric texture: the weave is computed from the UVs.
@@ -47,24 +48,22 @@ GBufferOutput main(ObjectPixelVertex p)
     int2 cell = int2(cellF);
     float2 f = weaveUV - cellF;
 
-    // Plain 1x1 weave: the warp (running along v) is on top where ix + iy is even, the weft (running along u) where it is odd
-    bool isWarpOnTop = ((cell.x + cell.y) & 1) == 0;
+    // Plain 1x1 weave: continuous warp (running along v) and weft (running along u) yarns, each rising over and dipping under the crossing yarns
+    float warpX = f.x * 2.0f - 1.0f;
+    float weftX = f.y * 2.0f - 1.0f;
+    float warpSign = ((cell.x & 1) == 0) ? 1.0f : -1.0f;
+    float weftSign = ((cell.y & 1) == 0) ? -1.0f : 1.0f;
+    float warpOver = warpSign * sin(3.14159265f * weaveUV.y);
+    float weftOver = weftSign * sin(3.14159265f * weaveUV.x);
+    WeaveYarn warp = EvalWeaveYarn(warpX, weaveUV.y, warpOver, warpSign * 3.14159265f * cos(3.14159265f * weaveUV.y), cell.x, true, threadsPerPixel);
+    WeaveYarn weft = EvalWeaveYarn(weftX, weaveUV.x, weftOver, weftSign * 3.14159265f * cos(3.14159265f * weaveUV.x), cell.y, false, threadsPerPixel);
 
-    // Across the thread on top, and along it
-    float across = isWarpOnTop ? f.x : f.y;
-    float along = isWarpOnTop ? f.y : f.x;
-    float x = across * 2.0f - 1.0f;
-
-    // The thread dips where it passes under the crossing thread, and rises between crossings
-    float dip = 0.75f + 0.25f * WeaveArch(along * 2.0f - 1.0f);
-    float arch = WeaveArch(x) * dip;
-
-    // The gaps between threads are darker
-    float gap = smoothstep(0.0f, 0.22f, arch);
-
-    // The slope of the thread's top across its width, d(arch)/d(across), for the normal. Guarded where the arch is flat at the edges
-    float dArch = -x * dip / max(WeaveArch(x), 0.2f);
-    float2 slope = (isWarpOnTop ? float2(dArch, 0.0f) : float2(0.0f, dArch)) * 0.55f * detail;
+    float warpVar = 0.95f + 0.10f * WeaveHash(cell.x, 1);
+    float weftVar = 0.95f + 0.10f * WeaveHash(cell.y, 2);
+    WeaveSurface surf = BlendWeaveYarns(warp, weft, 1.03f * warpVar, 0.95f * weftVar, detail);
+    float2 slope = surf.slope;
+    float arch = surf.round;
+    float gap = surf.shade;
 
     float3 N = normalize(p.worldNormal.xyz);
     float3x3 TBN = CotangentFrame(N, p.worldPosition.xyz, uv);
@@ -73,28 +72,29 @@ GBufferOutput main(ObjectPixelVertex p)
 
     // Yarn colour: the dye, a little different for the warp and the weft, with a slight variation from thread to thread
     float3 dye = p.colour.rgb;
-    float threadTone = isWarpOnTop ? 1.03f : 0.95f;
-    float variation = WeaveHash(isWarpOnTop ? cell.x : cell.y, isWarpOnTop ? 1 : 2);
-    threadTone *= 0.95f + 0.10f * variation;
 
     // The average of the weave, seen at a distance: the mean of the thread tones and the darkening of the gaps
     static const float AVERAGE_TONE = 0.86f;
-    float tone = lerp(AVERAGE_TONE, threadTone * lerp(0.45f, 1.0f, gap), detail);
-    float3 albedo = dye * tone;
+    float tone = lerp(AVERAGE_TONE, surf.tone * gap, detail);
+    float3 albedo = dye * tone * lerp(1.0f, surf.fibre, detail);
 
     // Cotton sheen: the micro fuzz of the fibres scatters light at grazing angles
+    // Mid-scale slub, yarn grain and heathering, visible at 2 to 10 m after the thread weave has faded out
+    ClothVariation cloth = ClothMidScale(uv * WEAVE_UV_METRES);
+    ApplyClothMidScale(albedo, bumped, TBN, cloth);
+
+    // Matte cloth with a soft microfiber sheen at grazing angles, in place of the plastic look
     float3 toEye = normalize(global.eye.xyz - p.worldPosition.xyz);
-    float grazing = pow(1.0f - saturate(dot(N, toEye)), 3.0f);
-    albedo += dye * 0.35f * grazing + 0.02f * grazing;
+    albedo += ClothSheen(dye, N, toEye, cloth.albedo);
 
     // Cloth is rough: a low gloss, a little higher on the tops of the threads
-    float gloss = p.uv_and_gloss.z * lerp(1.0f, 0.8f + 0.4f * arch, detail);
+    float gloss = ClothGloss(p.uv_and_gloss.z, lerp(1.0f, 0.8f + 0.4f * arch, detail), cloth.gloss);
 
     GBufferOutput output;
     output.colour = float4(albedo, saturate(gloss));
     output.normal = float4(bumped, 0.0f); // metalness 0
     // The gaps between the threads occlude some of the ambient light
-    output.depth = float4(p.position.w, 0.35f * (1.0f - gap) * detail, 0.0f, 0.0f);
+    output.depth = float4(p.position.w, 0.6f * (1.0f - gap) * detail, 0.0f, 0.0f);
     output.position = float4(p.worldPosition.xyz, 1.0f + max(instance.emissive, 0.0f));
     return output;
 }

@@ -1,5 +1,6 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 #include "..\mplat.api.hlsl"
+#include "g.weave.common.hlsl"
 
 // The G-buffer shader of 2/2 diagonal twill cloth (denim, chino, gabardine), drawn in place of g.object.ps by giving the mesh
 // "!shaders/compiled/g.weave.twill.ps" with IMeshBuilder.SetSpecialAmbientShader. Computed from the flat-pattern UVs with no fabric texture.
@@ -38,26 +39,21 @@ GBufferOutput main(ObjectPixelVertex p)
     int2 cell = int2(cellF);
     float2 f = weaveUV - cellF;
 
-    // 2/2 diagonal twill: warp floats over 2 weft threads, then under 2, stepping by 1 each row to form 45-degree diagonal wales
-    int phase = (cell.x + cell.y) & 3;
-    bool isWarpOnTop = phase < 2;
+    // 2/2 diagonal twill: continuous warp and weft yarns, each passing over 2 crossing yarns, then under 2, the floats stepping by 1 each row
+    float warpX = f.x * 2.0f - 1.0f;
+    float weftX = f.y * 2.0f - 1.0f;
+    float halfPi = 1.57079633f;
+    float warpArg = halfPi * (weaveUV.y + (float)cell.x);
+    float weftArg = halfPi * (weaveUV.x + (float)cell.y - 3.0f);
+    WeaveYarn warp = EvalWeaveYarn(warpX, weaveUV.y, sin(warpArg), halfPi * cos(warpArg), cell.x, true, threadsPerPixel);
+    WeaveYarn weft = EvalWeaveYarn(weftX, weaveUV.x, cos(weftArg), -halfPi * sin(weftArg), cell.y, false, threadsPerPixel);
 
-    // Position across the top yarn and along its 2-cell float
-    float across = isWarpOnTop ? f.x : f.y;
-    float alongFloat = isWarpOnTop
-        ? (phase == 0 ? 0.5f * f.y : 0.5f + 0.5f * f.y)
-        : (phase == 2 ? 0.5f * f.x : 0.5f + 0.5f * f.x);
-    float x = across * 2.0f - 1.0f;
-    float y = alongFloat * 2.0f - 1.0f;
-
-    float dip = 0.72f + 0.28f * WeaveArch(y);
-    float arch = WeaveArch(x) * dip;
-    float gap = smoothstep(0.0f, 0.20f, arch);
-
-    // Slope across the thread plus gentle longitudinal slope along the 2-thread float to accentuate the diagonal twill rib
-    float dAcross = -x * dip / max(WeaveArch(x), 0.2f);
-    float dAlong = -0.28f * y * WeaveArch(x) / max(WeaveArch(y), 0.25f);
-    float2 slope = (isWarpOnTop ? float2(dAcross, dAlong) : float2(dAlong, dAcross)) * 0.60f * detail;
+    float warpVar = 0.95f + 0.10f * WeaveHash(cell.x, 11);
+    float weftVar = 0.95f + 0.10f * WeaveHash(cell.y, 17);
+    WeaveSurface surf = BlendWeaveYarns(warp, weft, 1.07f * warpVar, 0.89f * weftVar, detail);
+    float2 slope = surf.slope;
+    float arch = surf.round;
+    float gap = surf.shade;
 
     float3 N = normalize(p.worldNormal.xyz);
     float3x3 TBN = CotangentFrame(N, p.worldPosition.xyz, uv);
@@ -66,24 +62,25 @@ GBufferOutput main(ObjectPixelVertex p)
 
     // Twill shows stronger contrast between warp (dyed) and weft (lighter/darker) yarns
     float3 dye = p.colour.rgb;
-    float threadTone = isWarpOnTop ? 1.07f : 0.89f;
-    float variation = WeaveHash(isWarpOnTop ? cell.x : cell.y, isWarpOnTop ? 11 : 17);
-    threadTone *= 0.95f + 0.10f * variation;
 
     static const float AVERAGE_TONE = 0.86f;
-    float tone = lerp(AVERAGE_TONE, threadTone * lerp(0.42f, 1.0f, gap), detail);
-    float3 albedo = dye * tone;
+    float tone = lerp(AVERAGE_TONE, surf.tone * gap, detail);
+    float3 albedo = dye * tone * lerp(1.0f, surf.fibre, detail);
 
+    // Mid-scale slub, yarn grain and heathering, visible at 2 to 10 m after the thread weave has faded out
+    ClothVariation cloth = ClothMidScale(uv * WEAVE_UV_METRES);
+    ApplyClothMidScale(albedo, bumped, TBN, cloth);
+
+    // Matte cloth with a soft microfiber sheen at grazing angles, in place of the plastic look
     float3 toEye = normalize(global.eye.xyz - p.worldPosition.xyz);
-    float grazing = pow(1.0f - saturate(dot(N, toEye)), 3.0f);
-    albedo += dye * 0.35f * grazing + 0.02f * grazing;
+    albedo += ClothSheen(dye, N, toEye, cloth.albedo);
 
-    float gloss = p.uv_and_gloss.z * lerp(1.0f, 0.85f + 0.45f * arch, detail);
+    float gloss = ClothGloss(p.uv_and_gloss.z, lerp(1.0f, 0.85f + 0.45f * arch, detail), cloth.gloss);
 
     GBufferOutput output;
     output.colour = float4(albedo, saturate(gloss));
     output.normal = float4(bumped, 0.0f);
-    output.depth = float4(p.position.w, 0.38f * (1.0f - gap) * detail, 0.0f, 0.0f);
+    output.depth = float4(p.position.w, 0.6f * (1.0f - gap) * detail, 0.0f, 0.0f);
     output.position = float4(p.worldPosition.xyz, 1.0f + max(instance.emissive, 0.0f));
     return output;
 }

@@ -1,5 +1,6 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 #include "..\mplat.api.hlsl"
+#include "g.weave.common.hlsl"
 
 // The G-buffer shader of 2x2 basket weave (oxford, mat, hopsack), drawn in place of g.object.ps by giving the mesh
 // "!shaders/compiled/g.weave.basket.ps" with IMeshBuilder.SetSpecialAmbientShader. Computed from the flat-pattern UVs with no fabric texture.
@@ -35,35 +36,27 @@ GBufferOutput main(ObjectPixelVertex p)
 
     float2 cellF = floor(weaveUV);
     int2 cell = int2(cellF);
+    float2 f = weaveUV - cellF;
+
+    // 2x2 basket weave: continuous warp and weft yarns, paired so that two neighbouring yarns pass over and under together
     float2 blockF = floor(weaveUV * 0.5f);
     int2 block = int2(blockF);
-    float2 bf = weaveUV * 0.5f - blockF; // [0, 1) within the 2x2 paired yarn block
+    float warpX = f.x * 2.0f - 1.0f;
+    float weftX = f.y * 2.0f - 1.0f;
+    float halfPi = 1.57079633f;
+    float warpSign = ((block.x & 1) == 0) ? 1.0f : -1.0f;
+    float weftSign = ((block.y & 1) == 0) ? -1.0f : 1.0f;
+    float warpOver = warpSign * sin(halfPi * weaveUV.y);
+    float weftOver = weftSign * sin(halfPi * weaveUV.x);
+    WeaveYarn warp = EvalWeaveYarn(warpX, weaveUV.y, warpOver, warpSign * halfPi * cos(halfPi * weaveUV.y), cell.x, true, threadsPerPixel);
+    WeaveYarn weft = EvalWeaveYarn(weftX, weaveUV.x, weftOver, weftSign * halfPi * cos(halfPi * weaveUV.x), cell.y, false, threadsPerPixel);
 
-    // 2x2 basket weave: paired warp yarns cross over and under paired weft yarns in a bold checkerboard
-    bool isWarpOnTop = ((block.x + block.y) & 1) == 0;
-
-    float acrossPair = isWarpOnTop ? bf.x : bf.y;
-    float alongPair = isWarpOnTop ? bf.y : bf.x;
-
-    // Two parallel yarns side by side within the pair, separated by a fine central crease
-    float acrossYarn = frac(acrossPair * 2.0f);
-    float xYarn = acrossYarn * 2.0f - 1.0f;
-    float xPair = acrossPair * 2.0f - 1.0f;
-    float yPair = alongPair * 2.0f - 1.0f;
-
-    float dip = 0.70f + 0.30f * WeaveArch(yPair);
-    float pairEnvelope = 0.80f + 0.20f * WeaveArch(xPair);
-    float yarnArch = WeaveArch(xYarn);
-    float arch = yarnArch * pairEnvelope * dip;
-
-    // Deeper shadow at the edges of the 2x2 block, lighter crease between the two paired yarns
-    float blockEdge = smoothstep(0.0f, 0.16f, min(acrossPair, 1.0f - acrossPair)) * smoothstep(0.0f, 0.14f, min(alongPair, 1.0f - alongPair));
-    float pairCrease = 0.72f + 0.28f * smoothstep(0.0f, 0.12f, abs(acrossPair - 0.5f));
-    float gap = saturate(blockEdge * pairCrease * smoothstep(0.0f, 0.18f, arch));
-
-    float dAcross = -xYarn * dip * pairEnvelope / max(yarnArch, 0.22f);
-    float dAlong = -0.30f * yPair * yarnArch / max(WeaveArch(yPair), 0.25f);
-    float2 slope = (isWarpOnTop ? float2(dAcross, dAlong) : float2(dAlong, dAcross)) * 0.58f * detail;
+    float warpVar = 0.95f + 0.10f * WeaveHash(cell.x, 31);
+    float weftVar = 0.95f + 0.10f * WeaveHash(cell.y, 37);
+    WeaveSurface surf = BlendWeaveYarns(warp, weft, 1.05f * warpVar, 0.92f * weftVar, detail);
+    float2 slope = surf.slope;
+    float arch = surf.round;
+    float gap = surf.shade;
 
     float3 N = normalize(p.worldNormal.xyz);
     float3x3 TBN = CotangentFrame(N, p.worldPosition.xyz, uv);
@@ -71,24 +64,25 @@ GBufferOutput main(ObjectPixelVertex p)
     float3 bumped = normalize(mul(tn, TBN));
 
     float3 dye = p.colour.rgb;
-    float threadTone = isWarpOnTop ? 1.05f : 0.92f;
-    float variation = WeaveHash(isWarpOnTop ? cell.x : cell.y, isWarpOnTop ? 31 : 37);
-    threadTone *= 0.95f + 0.10f * variation;
 
     static const float AVERAGE_TONE = 0.86f;
-    float tone = lerp(AVERAGE_TONE, threadTone * lerp(0.40f, 1.0f, gap), detail);
-    float3 albedo = dye * tone;
+    float tone = lerp(AVERAGE_TONE, surf.tone * gap, detail);
+    float3 albedo = dye * tone * lerp(1.0f, surf.fibre, detail);
 
+    // Mid-scale slub, yarn grain and heathering, visible at 2 to 10 m after the thread weave has faded out
+    ClothVariation cloth = ClothMidScale(uv * WEAVE_UV_METRES);
+    ApplyClothMidScale(albedo, bumped, TBN, cloth);
+
+    // Matte cloth with a soft microfiber sheen at grazing angles, in place of the plastic look
     float3 toEye = normalize(global.eye.xyz - p.worldPosition.xyz);
-    float grazing = pow(1.0f - saturate(dot(N, toEye)), 3.0f);
-    albedo += dye * 0.35f * grazing + 0.02f * grazing;
+    albedo += ClothSheen(dye, N, toEye, cloth.albedo);
 
-    float gloss = p.uv_and_gloss.z * lerp(1.0f, 0.78f + 0.44f * arch, detail);
+    float gloss = ClothGloss(p.uv_and_gloss.z, lerp(1.0f, 0.78f + 0.44f * arch, detail), cloth.gloss);
 
     GBufferOutput output;
     output.colour = float4(albedo, saturate(gloss));
     output.normal = float4(bumped, 0.0f);
-    output.depth = float4(p.position.w, 0.40f * (1.0f - gap) * detail, 0.0f, 0.0f);
+    output.depth = float4(p.position.w, 0.6f * (1.0f - gap) * detail, 0.0f, 0.0f);
     output.position = float4(p.worldPosition.xyz, 1.0f + max(instance.emissive, 0.0f));
     return output;
 }

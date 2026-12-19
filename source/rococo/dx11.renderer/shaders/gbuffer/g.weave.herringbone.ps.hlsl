@@ -1,5 +1,6 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 #include "..\mplat.api.hlsl"
+#include "g.weave.common.hlsl"
 
 // The G-buffer shader of herringbone weave (reversing 2/2 chevron twill, wool/tweed suiting), drawn in place of g.object.ps by giving the mesh
 // "!shaders/compiled/g.weave.herringbone.ps" with IMeshBuilder.SetSpecialAmbientShader. Computed from the flat-pattern UVs with no fabric texture.
@@ -41,25 +42,24 @@ GBufferOutput main(ObjectPixelVertex p)
     // Reverse the 2/2 twill direction every HERRINGBONE_STRIPE columns to form crisp vertical chevron columns
     int stripe = (int)floor(cellF.x / HERRINGBONE_STRIPE);
     bool reverse = (stripe & 1) != 0;
-    int diag = reverse ? (cell.y - cell.x) : (cell.y + cell.x);
-    int phase = diag & 3;
-    bool isWarpOnTop = phase < 2;
 
-    float across = isWarpOnTop ? f.x : f.y;
-    float alongFloat = isWarpOnTop
-        ? (phase == 0 ? 0.5f * f.y : 0.5f + 0.5f * f.y)
-        : (phase == 2 ? (reverse ? 0.5f * (1.0f - f.x) : 0.5f * f.x) : (reverse ? 0.5f + 0.5f * (1.0f - f.x) : 0.5f + 0.5f * f.x));
-    float x = across * 2.0f - 1.0f;
-    float y = alongFloat * 2.0f - 1.0f;
+    // 2/2 herringbone: continuous warp and weft yarns, each passing over 2 crossing yarns, then under 2, stepping the opposite way in reversed columns
+    float warpX = f.x * 2.0f - 1.0f;
+    float weftX = f.y * 2.0f - 1.0f;
+    float halfPi = 1.57079633f;
+    float dir = reverse ? -1.0f : 1.0f;
+    float warpArg = halfPi * (weaveUV.y + dir * (float)cell.x);
+    float weftArg = halfPi * (weaveUV.x + dir * (float)cell.y + (reverse ? 2.0f : -3.0f));
+    WeaveYarn warp = EvalWeaveYarn(warpX, weaveUV.y, sin(warpArg), halfPi * cos(warpArg), cell.x, true, threadsPerPixel);
+    WeaveYarn weft = EvalWeaveYarn(weftX, weaveUV.x, cos(weftArg), -halfPi * sin(weftArg), cell.y, false, threadsPerPixel);
 
-    float dip = 0.72f + 0.28f * WeaveArch(y);
-    float arch = WeaveArch(x) * dip;
-    float gap = smoothstep(0.0f, 0.20f, arch);
-
-    float dAcross = -x * dip / max(WeaveArch(x), 0.2f);
-    float dAlong = -0.28f * y * WeaveArch(x) / max(WeaveArch(y), 0.25f);
-    if (!isWarpOnTop && reverse) dAlong = -dAlong;
-    float2 slope = (isWarpOnTop ? float2(dAcross, dAlong) : float2(dAlong, dAcross)) * 0.60f * detail;
+    float stripeShade = reverse ? 0.96f : 1.04f;
+    float warpVar = 0.95f + 0.10f * WeaveHash(cell.x, 23);
+    float weftVar = 0.95f + 0.10f * WeaveHash(cell.y, 29);
+    WeaveSurface surf = BlendWeaveYarns(warp, weft, 1.06f * warpVar * stripeShade, 0.90f * weftVar * stripeShade, detail);
+    float2 slope = surf.slope;
+    float arch = surf.round;
+    float gap = surf.shade;
 
     float3 N = normalize(p.worldNormal.xyz);
     float3x3 TBN = CotangentFrame(N, p.worldPosition.xyz, uv);
@@ -68,25 +68,25 @@ GBufferOutput main(ObjectPixelVertex p)
 
     // Slight light/dark alternation between ascending and descending chevron columns, as real herringbone catches light from opposite ridges
     float3 dye = p.colour.rgb;
-    float stripeShade = reverse ? 0.96f : 1.04f;
-    float threadTone = (isWarpOnTop ? 1.06f : 0.90f) * stripeShade;
-    float variation = WeaveHash(isWarpOnTop ? cell.x : cell.y, isWarpOnTop ? 23 : 29);
-    threadTone *= 0.95f + 0.10f * variation;
 
     static const float AVERAGE_TONE = 0.86f;
-    float tone = lerp(AVERAGE_TONE, threadTone * lerp(0.42f, 1.0f, gap), detail);
-    float3 albedo = dye * tone;
+    float tone = lerp(AVERAGE_TONE, surf.tone * gap, detail);
+    float3 albedo = dye * tone * lerp(1.0f, surf.fibre, detail);
 
+    // Mid-scale slub, yarn grain and heathering, visible at 2 to 10 m after the thread weave has faded out
+    ClothVariation cloth = ClothMidScale(uv * WEAVE_UV_METRES);
+    ApplyClothMidScale(albedo, bumped, TBN, cloth);
+
+    // Matte cloth with a soft microfiber sheen at grazing angles, in place of the plastic look
     float3 toEye = normalize(global.eye.xyz - p.worldPosition.xyz);
-    float grazing = pow(1.0f - saturate(dot(N, toEye)), 3.0f);
-    albedo += dye * 0.35f * grazing + 0.02f * grazing;
+    albedo += ClothSheen(dye, N, toEye, cloth.albedo);
 
-    float gloss = p.uv_and_gloss.z * lerp(1.0f, 0.82f + 0.42f * arch, detail);
+    float gloss = ClothGloss(p.uv_and_gloss.z, lerp(1.0f, 0.82f + 0.42f * arch, detail), cloth.gloss);
 
     GBufferOutput output;
     output.colour = float4(albedo, saturate(gloss));
     output.normal = float4(bumped, 0.0f);
-    output.depth = float4(p.position.w, 0.38f * (1.0f - gap) * detail, 0.0f, 0.0f);
+    output.depth = float4(p.position.w, 0.6f * (1.0f - gap) * detail, 0.0f, 0.0f);
     output.position = float4(p.worldPosition.xyz, 1.0f + max(instance.emissive, 0.0f));
     return output;
 }
