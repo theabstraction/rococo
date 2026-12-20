@@ -19,6 +19,7 @@
 #include <components/rococo.components.skeleton.h>
 #include <vector>
 #include <unordered_set>
+#include <unordered_map>
 #include <math.h>
 
 using namespace Rococo;
@@ -264,6 +265,20 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 		ROID solidId;
 		ROID wireBodyId;
 
+		// Layering with the trousers, as offsets of the particles from where the physics puts them, so the physics itself is unchanged
+		std::vector<Vec3> layerOffsets;
+		std::vector<uint8> hiddenEdges;     // Tucked: 1 for each edge below the cutoff
+		bool clipTucked = false;            // Tucked with the trousers on: the drawn shirt is clipped below the cutoff, and the mesh carries spare triangles
+		bool builtClipTucked = false;
+		float tuckCutoff = 0;
+		std::vector<float> clipHeights;     // Of the particles, along the body up, when the layering was worked out
+
+		Vec3 LayeredPosition(const Maths::Physics::PhysicsParticle* p, int32 c) const
+		{
+			Vec3 q = p[c].position;
+			return (size_t)c < layerOffsets.size() ? q + layerOffsets[(size_t)c] : q;
+		}
+
 		// The front of a triangle (a, b, c) of the physics, whose normal is Cross(b - a, c - a), is (a, c, b) in Rococo's winding, its back (a, b, c). uvOf gives the UV of each of its corners
 		template<class UV_OF> void Prepare(const IClothPhysics& physics, UV_OF uvOf)
 		{
@@ -306,17 +321,143 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			wireNormals.resize(12 * nEdges);
 		}
 
+		// Tucked: the shirt is clipped at the cutoff, by the heights the particles had when the layering was worked out, so the cut is a fixed line.
+		// tri is the physics triangle, face 0 front, 1 back. Writes the clipped triangles into the triangle's slot and its spare
+		void WriteClippedTriangle(const IClothPhysics& physics, size_t t, int32 face, size_t nTriangles)
+		{
+			size_t base = (face == 0 ? 0 : 3 * nTriangles) + 3 * t;
+			size_t spare = 6 * nTriangles + (face == 0 ? 0 : 3 * nTriangles) + 3 * t;
+			int32 c[3] = { corners[base], corners[base + 1], corners[base + 2] };
+			Vec3 p[3];
+			Vec3 nn[3];
+			float h[3] = { 0, 0, 0 };
+			for (int32 k = 0; k < 3; k++)
+			{
+				nn[k] = normals[base + k];
+				p[k] = LayeredPosition(physics.Particles(), c[k]) + nn[k] * FACE_OFFSET;
+				h[k] = (size_t)c[k] < clipHeights.size() ? clipHeights[(size_t)c[k]] : tuckCutoff;
+			}
+			Vec3 outP[6];
+			Vec3 outN[6];
+			int32 made = 0;
+			int32 above = 0;
+			for (int32 k = 0; k < 3; k++) if (h[k] >= tuckCutoff) above++;
+			if (above == 3)
+			{
+				for (int32 k = 0; k < 3; k++) { outP[k] = p[k]; outN[k] = nn[k]; }
+				made = 1;
+			}
+			else if (above > 0)
+			{
+				Vec3 polyP[4];
+				Vec3 polyN[4];
+				int32 nPoly = 0;
+				for (int32 i = 0; i < 3; i++)
+				{
+					int32 j = (i + 1) % 3;
+					bool inI = h[i] >= tuckCutoff;
+					bool inJ = h[j] >= tuckCutoff;
+					if (inI) { polyP[nPoly] = p[i]; polyN[nPoly] = nn[i]; nPoly++; }
+					if (inI != inJ)
+					{
+						float f = (tuckCutoff - h[i]) / (h[j] - h[i]);
+						polyP[nPoly] = p[i] + (p[j] - p[i]) * f;
+						polyN[nPoly] = nn[i] + (nn[j] - nn[i]) * f;
+						nPoly++;
+					}
+				}
+				if (nPoly >= 3)
+				{
+					for (int32 k = 0; k < 3; k++) { outP[k] = polyP[k]; outN[k] = polyN[k]; }
+					made = 1;
+					if (nPoly == 4)
+					{
+						outP[3] = polyP[0]; outP[4] = polyP[2]; outP[5] = polyP[3];
+						outN[3] = polyN[0]; outN[4] = polyN[2]; outN[5] = polyN[3];
+						made = 2;
+					}
+				}
+			}
+			for (int32 part = 0; part < 2; part++)
+			{
+				size_t at = part == 0 ? base : spare;
+				for (int32 k = 0; k < 3; k++)
+				{
+					bool has = part < made;
+					positions[at + k] = has ? outP[3 * part + k] : Vec3{ 0, 0, 0 };
+					normals[at + k] = has ? outN[3 * part + k] : nn[k];
+				}
+			}
+		}
+
+		// Tucked: the UVs of each triangle and its spare, clipped at the cutoff as WriteClippedTriangle clips their positions
+		void ClipUVs(size_t nTriangles)
+		{
+			for (int32 face = 0; face < 2; face++)
+			{
+				for (size_t t = 0; t < nTriangles; t++)
+				{
+					size_t base = (face == 0 ? 0 : 3 * nTriangles) + 3 * t;
+					size_t spare = 6 * nTriangles + base;
+					Vec2 uv[3] = { uvs[base], uvs[base + 1], uvs[base + 2] };
+					float h[3] = { 0, 0, 0 };
+					for (int32 k = 0; k < 3; k++)
+					{
+						int32 c = corners[base + k];
+						h[k] = (size_t)c < clipHeights.size() ? clipHeights[(size_t)c] : tuckCutoff;
+					}
+					Vec2 poly[4] = { uv[0], uv[1], uv[2], uv[2] };
+					int32 nPoly = 0;
+					int32 above = 0;
+					for (int32 k = 0; k < 3; k++) if (h[k] >= tuckCutoff) above++;
+					if (above == 1 || above == 2)
+					{
+						for (int32 i = 0; i < 3; i++)
+						{
+							int32 j = (i + 1) % 3;
+							bool inI = h[i] >= tuckCutoff;
+							bool inJ = h[j] >= tuckCutoff;
+							if (inI) poly[nPoly++] = uv[i];
+							if (inI != inJ)
+							{
+								float f = (tuckCutoff - h[i]) / (h[j] - h[i]);
+								poly[nPoly++] = uv[i] + (uv[j] - uv[i]) * f;
+							}
+						}
+					}
+					else
+					{
+						nPoly = 3;
+					}
+					for (int32 k = 0; k < 3; k++) uvs[base + k] = poly[k];
+					uvs[spare + 0] = poly[0];
+					uvs[spare + 1] = nPoly == 4 ? poly[2] : poly[1];
+					uvs[spare + 2] = nPoly == 4 ? poly[3] : poly[2];
+				}
+			}
+		}
+
 		void WriteSolid(const IClothPhysics& physics)
 		{
 			auto* p = physics.Particles();
 			auto* n = physics.Normals();
 			size_t half = corners.size() / 2;
+			size_t nTriangles = half / 3;
+			if (clipTucked && positions.size() == 2 * corners.size())
+			{
+				for (size_t t = 0; t < nTriangles; t++)
+				{
+					WriteClippedTriangle(physics, t, 0, nTriangles);
+					WriteClippedTriangle(physics, t, 1, nTriangles);
+				}
+				return;
+			}
 			for (size_t i = 0; i < corners.size(); i++)
 			{
 				int32 c = corners[i];
 				bool isFront = i < half;
 				Vec3 normal = isFront ? n[c] : -n[c];
-				positions[i] = p[c].position + normal * FACE_OFFSET;
+				positions[i] = LayeredPosition(p, c) + normal * FACE_OFFSET;
 				normals[i] = normal;
 			}
 		}
@@ -331,8 +472,16 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			{
 				int32 u = edges[2 * e];
 				int32 v = edges[2 * e + 1];
-				Vec3 pu = p[u].position;
-				Vec3 pv = p[v].position;
+				Vec3 pu = LayeredPosition(p, u);
+				Vec3 pv = LayeredPosition(p, v);
+				if (e < hiddenEdges.size() && hiddenEdges[e]) pu = pv = Vec3{ 0, 0, 0 };
+				else if (clipTucked && (size_t)u < clipHeights.size() && (size_t)v < clipHeights.size())
+				{
+					// Tucked: an edge crossing the cutoff ends on it
+					float hu = clipHeights[(size_t)u], hv = clipHeights[(size_t)v];
+					if (hu < tuckCutoff && hv > hu) pu = pu + (pv - pu) * ((tuckCutoff - hu) / (hv - hu));
+					else if (hv < tuckCutoff && hu > hv) pv = pv + (pu - pv) * ((tuckCutoff - hv) / (hu - hv));
+				}
 				Vec3 normal = NormalizeOr(n[u] + n[v], Vec3{ 0, 0, 1 });
 				Vec3 side = NormalizeOr(Cross(pv - pu, normal), Vec3{ 0, 0, 1 }) * WIRE_HALF_WIDTH;
 
@@ -357,6 +506,21 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			}
 		}
 
+		// Tucked: an edge with both ends below the cutoff is not drawn in the wireframe
+		void ComputeHiddenEdges()
+		{
+			hiddenEdges.clear();
+			if (!clipTucked) return;
+			hiddenEdges.assign(edges.size() / 2, 0);
+			for (size_t e = 0; e < hiddenEdges.size(); e++)
+			{
+				size_t u = (size_t)edges[2 * e], v = (size_t)edges[2 * e + 1];
+				bool belowU = u < clipHeights.size() && clipHeights[u] < tuckCutoff;
+				bool belowV = v < clipHeights.size() && clipHeights[v] < tuckCutoff;
+				hiddenEdges[e] = belowU && belowV ? 1 : 0;
+			}
+		}
+
 		// sleeveTriangles, if given, marks the triangles of the sleeves (one a physics triangle), which are drawn with sleeveMaterial
 		// sleeveTriangles, if given, marks each physics triangle: 1 a sleeve, 2 a cuff band, 3 a cuff's turned-in lip (darkened), drawn with sleeveMaterial or cuffMaterial
 		void Build(Platform& platform, const IClothPhysics& physics, const MaterialVertexData& material, const std::vector<uint8>* sleeveTriangles = nullptr, const MaterialVertexData& sleeveMaterial = MaterialVertexData(), const MaterialVertexData& cuffMaterial = MaterialVertexData())
@@ -365,9 +529,19 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			WriteWire(physics);
 			auto& mb = platform.graphics.meshes;
 			size_t nTriangles = corners.size() / 6;
+			builtClipTucked = clipTucked;
+			if (clipTucked)
+			{
+				positions.resize(2 * corners.size());
+				normals.resize(2 * corners.size());
+				// The spares take the UVs of the triangles they belong to
+				uvs.resize(2 * corners.size());
+				ClipUVs(nTriangles);
+				WriteSolid(physics);
+			}
 
 			mb.Begin(to_fstring(meshName));
-			for (size_t i = 0; i + 2 < corners.size(); i += 3)
+			for (size_t i = 0; i + 2 < positions.size(); i += 3)
 			{
 				size_t t = nTriangles > 0 ? (i / 3) % nTriangles : 0;
 				int32 mark = sleeveTriangles && t < sleeveTriangles->size() ? (*sleeveTriangles)[t] : 0;
@@ -1154,6 +1328,8 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 				SafeFormat(text, "shirt: %s", ex.Message());
 				shirtText = text;
 			}
+			shirtDrawing.layerOffsets.clear();
+			ApplyShirtTrouserLayer();
 		}
 
 		bool IsLinkDebugWanted() const
@@ -1452,6 +1628,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 				if (isShirtOn) CreateShirt();
 				if (showTrousers) CreateTrousers();
 			}
+				ApplyShirtTrouserLayer();
 
 			RebuildSceneList();
 			UpdateCamera();
@@ -1574,6 +1751,76 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			RebuildSceneList();
 		}
 
+		// Layers the cloth shirt with the trousers, as the skinned shirt is layered. The shirt's particles are where the physics has them now and the trousers are taken
+		// into the world through the doll's model matrix; the offsets are drawn, so the physics is left as it is. No trousers means no layering
+		void ApplyShirtTrouserLayer()
+		{
+			shirtDrawing.layerOffsets.clear();
+			shirtDrawing.hiddenEdges.clear();
+			shirtDrawing.clipHeights.clear();
+			shirtDrawing.clipTucked = false;
+			if (hasShirt && showTrousers && trousers->IsCreated())
+			{
+				// Tucked: the waistband is flared out a little, so the tucked shirt stays behind it
+				trousers->SetWaistbandFlare(isShirtOn && shirtSettings.tucked ? 0.005f : 0.0f);
+				if (isDollShown && hasDoll) trousers->Update(platform, dollBodyId);
+				int32 trouserCount = 0;
+				const Vec3* trouserBind = trousers->BindPositions(trouserCount);
+				Matrix4x4 dollModel = Matrix4x4::Identity();
+				if (auto dollBodyComponent = API::ForIBodyComponent::Get(dollBodyId)) dollModel = dollBodyComponent->Model();
+				std::vector<Vec3> trouserWorld((size_t)max(trouserCount, 0));
+				for (int32 i = 0; i < trouserCount; i++) trouserWorld[(size_t)i] = TransformPosition(dollModel, trouserBind[i]);
+				Vec3 bodyUpWorld = NormalizeOr(TransformDirection(dollModel, Vec3{ 0, 0, 1 }), Vec3{ 0, 0, 1 });
+				float waistZ = Dot(TransformPosition(dollModel, Vec3{ 0, 0, trousers->WaistHeight() }), bodyUpWorld);
+
+				int32 nP = shirt->ParticleCount();
+				auto* particles = shirt->Particles();
+				std::vector<Vec3> shirtNow((size_t)max(nP, 0));
+				for (int32 i = 0; i < nP; i++) shirtNow[(size_t)i] = particles[i].position;
+				int32 nT = shirt->TriangleCount();
+				auto* tris = shirt->Triangles();
+				std::vector<int32> corners((size_t)max(nT, 0) * 3);
+				for (int32 t = 0; t < nT; t++)
+				{
+					corners[3 * (size_t)t] = tris[t].a;
+					corners[3 * (size_t)t + 1] = tris[t].b;
+					corners[3 * (size_t)t + 2] = tris[t].c;
+				}
+				std::vector<Vec3> layered;
+				LayerShirtOverTrousers(shirtNow.data(), nP, trouserWorld.data(), trouserCount, waistZ, bodyUpWorld, shirtSettings.tucked, layered);
+				if (layered.size() == shirtNow.size())
+				{
+					shirtDrawing.layerOffsets.resize(layered.size());
+					for (size_t i = 0; i < layered.size(); i++) shirtDrawing.layerOffsets[i] = layered[i] - shirtNow[i];
+					if (shirtSettings.tucked)
+					{
+						shirtDrawing.clipTucked = true;
+						shirtDrawing.tuckCutoff = waistZ - 0.015f;
+						shirtDrawing.clipHeights.resize(shirtNow.size());
+						for (size_t i = 0; i < shirtNow.size(); i++) shirtDrawing.clipHeights[i] = Dot(shirtNow[i], bodyUpWorld);
+					}
+				}
+				shirtDrawing.ComputeHiddenEdges();
+			}
+			else if (showTrousers && trousers->IsCreated())
+			{
+				trousers->SetWaistbandFlare(0.0f);
+				if (isDollShown && hasDoll) trousers->Update(platform, dollBodyId);
+			}
+			if (hasShirt)
+			{
+				// The clipped shirt carries spare triangles, so its mesh is made again, with its UVs clipped, whenever the clip changes
+				MaterialVertexData bodyMat = ShirtBodyMaterial(shirtMaterial, shirtSettings);
+				shirtDrawing.Build(platform, *shirt, bodyMat, &shirtSleeveTriangles, ShirtSleeveMaterial(bodyMat, shirtSettings), ShirtCuffMaterial(bodyMat, shirtSettings));
+				if (auto body = API::ForIBodyComponent::Get(shirtDrawing.solidId)) body->SetMeshByName(to_fstring(SHIRT_MESH));
+				if (isShirtWoven)
+				{
+					platform.graphics.meshes.SetSpecialAmbientShader(to_fstring(SHIRT_MESH), "!shaders/compiled/object.vs"_fstring, to_fstring(ActiveClothWeaveShader(platform, shirtSettings.weave)), false);
+				}
+				shirtDrawing.Update(platform, *shirt, isWireframe);
+			}
+		}
+
 		void SetShowTrousers(bool isShown) override
 		{
 			if (showTrousers == isShown) return;
@@ -1589,6 +1836,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			{
 				trousers->Destroy(platform);
 			}
+			ApplyShirtTrouserLayer();
 			RebuildSceneList();
 		}
 
@@ -1614,6 +1862,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 				trousers->SetAppearance(platform, trousersSettings);
 				trousers->Update(platform, dollBodyId);
 			}
+			ApplyShirtTrouserLayer();
 		}
 
 		void SetDollShown(bool isShown) override
@@ -1625,6 +1874,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 				CreateDoll();
 				if (isShirtOn) CreateShirt();
 				if (showTrousers) CreateTrousers();
+				ApplyShirtTrouserLayer();
 			}
 			RebuildSceneList();
 			UpdateCamera();
@@ -1674,6 +1924,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 					platform.graphics.meshes.SetSpecialAmbientShader(to_fstring(SHIRT_MESH), "!shaders/compiled/object.vs"_fstring, to_fstring(ActiveClothWeaveShader(platform, shirtSettings.weave)), false);
 				}
 			}
+			ApplyShirtTrouserLayer();
 		}
 
 		void SetShirtOn(bool isOn) override

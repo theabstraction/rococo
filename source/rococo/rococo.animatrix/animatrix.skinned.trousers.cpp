@@ -213,6 +213,9 @@ namespace Rococo::Animatrix
 		std::vector<Vec3> skinnedBodyPositions;
 		Components::ROID debugEntityId;
 		TrousersGuiSettings settings;
+		float waistHeight = 0; // Of the trouser waist, along the body up axis
+		std::vector<Vec3> settledBindPositions; // The settled bind particles before any waistband flare
+		float waistbandFlare = 0;              // Metres the top of the waistband is flared out, while a tucked shirt is shown
 
 		bool IsCreated() const override { return entityId && hasMesh; }
 		Components::ROID EntityId() const override { return entityId; }
@@ -367,6 +370,7 @@ namespace Rococo::Animatrix
 				if (!tailor->TryMeasure(bindBody, measurements)) return false;
 				Tailor::TrouserMeasurements trouserMeasurements;
 				if (!Tailor::TryMeasureTrousers(bindBody, measurements, trouserMeasurements)) return false;
+				waistHeight = trouserMeasurements.waistHeight;
 
 				std::vector<Vec3> colliderVerts;
 				std::vector<Tailor::GarmentSkinWeights> colliderWeights;
@@ -442,6 +446,7 @@ namespace Rococo::Animatrix
 					bindPositions[(size_t)i] = particles[i].position;
 					bindNormals[(size_t)i] = norms[i];
 				}
+				settledBindPositions = bindPositions;
 
 				// The panels are all triangulated anticlockwise in the pattern, but the wrap turns the front left and the back right panels
 				// inside out, so their normals point into the body and cancel those of the other panel along the seams, leaving a dark jagged seam.
@@ -558,6 +563,7 @@ namespace Rococo::Animatrix
 					}
 				}
 
+				ApplyWaistbandFlare();
 				skinnedPositions.clear();
 				skinnedNormals.clear();
 				if (!RebuildMesh(platform)) return false;
@@ -759,6 +765,47 @@ namespace Rococo::Animatrix
 		Components::ROID LinkDebugEntityId() const override
 		{
 			return linkDebugMode != ESkinLinkDebug::Off && IsCreated() ? debugEntityId : Components::ROID();
+		}
+
+		// Flares the top 3 cm of the waistband out radially, from nothing 3 cm below the waist to flareMetres at the waist, from the settled particles
+		void ApplyWaistbandFlare()
+		{
+			if (settledBindPositions.size() != bindPositions.size()) return;
+			bindPositions = settledBindPositions;
+			if (waistbandFlare <= 0.0f || bindPositions.empty()) return;
+			Vec3 axis{ 0, 0, 0 };
+			for (auto& q : settledBindPositions) axis = axis + q;
+			axis = axis * (1.0f / (float)settledBindPositions.size());
+			constexpr float BAND = 0.03f;
+			for (auto& q : bindPositions)
+			{
+				float t = clamp((q.z - (waistHeight - BAND)) / BAND, 0.0f, 1.0f);
+				if (t <= 0.0f) continue;
+				t = t * t * (3.0f - 2.0f * t);
+				Vec3 radial{ q.x - axis.x, q.y - axis.y, 0 };
+				float r = Length(radial);
+				if (r < 1.0e-4f) continue;
+				q = q + radial * (waistbandFlare * t / r);
+			}
+		}
+
+		void SetWaistbandFlare(float flareMetres) override
+		{
+			flareMetres = max(0.0f, flareMetres);
+			if (flareMetres == waistbandFlare) return;
+			waistbandFlare = flareMetres;
+			if (!IsCreated()) return;
+			ApplyWaistbandFlare();
+			skinnedPositions.clear();
+			skinnedNormals.clear();
+		}
+
+		float WaistHeight() const override { return IsCreated() ? waistHeight : 0.0f; }
+
+		const Vec3* BindPositions(OUT int32& count) const override
+		{
+			count = IsCreated() ? (int32)bindPositions.size() : 0;
+			return count > 0 ? bindPositions.data() : nullptr;
 		}
 
 		void Free() override { delete this; }

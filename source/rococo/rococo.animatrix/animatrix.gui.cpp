@@ -248,6 +248,8 @@ namespace
 		case EAnimatrixAction::ShirtCollarNone:   return t.shirt.collar == EShirtCollar::None;
 		case EAnimatrixAction::ShirtCollarCollar: return t.shirt.collar == EShirtCollar::Collar;
 		case EAnimatrixAction::ShirtCollarLapel:  return t.shirt.collar == EShirtCollar::Lapel;
+		case EAnimatrixAction::ShirtTuckUntucked: return !t.shirt.tucked;
+		case EAnimatrixAction::ShirtTuckTucked:   return t.shirt.tucked;
 		case EAnimatrixAction::ShirtMesh10k:  return t.shirt.meshDensityExp == 0;
 		case EAnimatrixAction::ShirtMesh20k:  return t.shirt.meshDensityExp == 1;
 		case EAnimatrixAction::ShirtMesh40k:  return t.shirt.meshDensityExp == 2;
@@ -338,6 +340,8 @@ namespace
 		case EAnimatrixAction::ShirtCollarNone:
 		case EAnimatrixAction::ShirtCollarCollar:
 		case EAnimatrixAction::ShirtCollarLapel:
+		case EAnimatrixAction::ShirtTuckUntucked:
+		case EAnimatrixAction::ShirtTuckTucked:
 		case EAnimatrixAction::ShirtMesh10k:
 		case EAnimatrixAction::ShirtMesh20k:
 		case EAnimatrixAction::ShirtMesh40k:
@@ -1040,6 +1044,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 			AddButtonRow("Weave", ERowKind::Choice, { ButtonSpec{ "Plain", EAnimatrixAction::ShirtWeavePlain }, ButtonSpec{ "Twill", EAnimatrixAction::ShirtWeaveTwill }, ButtonSpec{ "Herring", EAnimatrixAction::ShirtWeaveHerringbone }, ButtonSpec{ "Basket", EAnimatrixAction::ShirtWeaveBasket } });
 			AddButtonRow("Collar", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::ShirtCollarNone }, ButtonSpec{ "Collar", EAnimatrixAction::ShirtCollarCollar }, ButtonSpec{ "Lapel", EAnimatrixAction::ShirtCollarLapel } });
+			AddButtonRow("Tuck", ERowKind::Choice, { ButtonSpec{ "Untucked", EAnimatrixAction::ShirtTuckUntucked }, ButtonSpec{ "Tucked", EAnimatrixAction::ShirtTuckTucked } });
 			AddButtonRow("Mesh pts", ERowKind::Choice, { ButtonSpec{ "10k", EAnimatrixAction::ShirtMesh10k }, ButtonSpec{ "20k", EAnimatrixAction::ShirtMesh20k }, ButtonSpec{ "40k", EAnimatrixAction::ShirtMesh40k }, ButtonSpec{ "80k", EAnimatrixAction::ShirtMesh80k } });
 			AddButtonRow("Dense", ERowKind::Choice, { ButtonSpec{ "160k", EAnimatrixAction::ShirtMesh160k }, ButtonSpec{ "320k", EAnimatrixAction::ShirtMesh320k }, ButtonSpec{ "640k", EAnimatrixAction::ShirtMesh640k } });
 

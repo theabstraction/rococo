@@ -6,6 +6,7 @@
 #include "animatrix.h"
 #include <components/rococo.ecs.roid.h>
 #include <rococo.tailor.h>
+#include <vector>
 
 namespace Rococo::Animatrix
 {
@@ -43,6 +44,8 @@ namespace Rococo::Animatrix
 		virtual void SetWeave(Platform& platform, EShirtWeave weave) = 0;
 		// Changes the fabric subdivision density exponent (0..6 -> ~10k * 2^n mesh points) without re-draping
 		virtual void SetMeshDensityExp(Platform& platform, int32 densityExp) = 0;
+		// Layers the shirt with the trousers: tucked hides the shirt below the trouser waist, untucked lets its bottom out over the trouser surface. Null trousers means no trousers
+		virtual void SetTrouserLayer(const Vec3* trouserBindPositions, int32 trouserCount, float waistHeight, cr_vec3 up, bool tucked) = 0;
 		// Moves the shirt with the doll bodyId and skins it from the doll's pose
 		virtual void Update(Platform& platform, Components::ROID bodyId) = 0;
 		// Removes the shirt's entity
@@ -61,6 +64,9 @@ namespace Rococo::Animatrix
 	};
 
 	[[nodiscard]] ISkinnedShirt* CreateSkinnedShirt();
+
+	// Layers a shirt with the trousers, in one space (animatrix.skinned.shirt.cpp): tucked draws it in inside the trousers, untucked lets it out over them. The tucked clip is the drawer's
+	void LayerShirtOverTrousers(const Vec3* shirt, int32 shirtCount, const Vec3* trousers, int32 trouserCount, float waistHeight, cr_vec3 up, bool tucked, std::vector<Vec3>& layered);
 
 
 		// ---- animatrix.skinned.trousers.cpp ----
@@ -84,6 +90,12 @@ namespace Rococo::Animatrix
 			[[nodiscard]] virtual ESkinLinkDebug LinkDebugMode() const = 0;
 			[[nodiscard]] virtual Components::ROID LinkDebugEntityId() const = 0;
 			virtual void Destroy(Platform& platform) = 0;
+			// The height of the trouser waist, along the body up axis, while the trousers are created. 0 otherwise
+			[[nodiscard]] virtual float WaistHeight() const = 0;
+			// Flares the top 3 cm of the waistband out radially by up to flareMetres at the waist, so a tucked shirt stays hidden behind it. 0 restores the settled waistband
+		virtual void SetWaistbandFlare(float flareMetres) = 0;
+		// The settled bind-pose trouser particles, valid while the trousers are created
+			[[nodiscard]] virtual const Vec3* BindPositions(OUT int32& count) const = 0;
 			virtual void Free() = 0;
 		};
 

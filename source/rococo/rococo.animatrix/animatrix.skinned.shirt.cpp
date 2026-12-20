@@ -487,6 +487,11 @@ namespace Rococo::Animatrix
 
 		std::vector<Vec3> drawPositions;
 		std::vector<Vec3> drawNormals;
+		std::vector<float> drawBindHeights;  // Tucked: bind-pose height of each front-face draw vertex, for clipping the UVs of the spares at the mesh build
+		std::vector<float> gridHeightScratch; // Tucked: bind-pose height of each subdivision grid point
+		bool clipSpares = false;             // Tucked with the trousers on: the draw arrays carry spare triangles for the clips
+		bool builtClipSpares = false;        // Whether the mesh was built with the spares
+		float tuckCutoff = 0;                // Tucked: bind-pose height below which the shirt is clipped away
 		Graphics::MaterialVertexData bodiceMaterial;
 		EShirtSleeveColour bodyColour = EShirtSleeveColour::MatchBodice;
 		EShirtSleeveColour sleeveColour = EShirtSleeveColour::MatchBodice;
@@ -523,10 +528,108 @@ namespace Rococo::Animatrix
 			gridPosScratch.resize(gridVerts);
 			gridNormScratch.resize(gridVerts);
 			gridUVScratch.resize(gridVerts);
+			gridHeightScratch.resize(gridVerts);
 
 			size_t totalDrawVerts = 6 * (size_t)nBaseTris * (size_t)subdivK * (size_t)subdivK;
+			// Tucked: each drawn triangle, front and back, has a spare beside it, for the second triangle a clip against the cutoff can make
+			clipSpares = hideBelowWaist;
+			if (clipSpares) totalDrawVerts *= 2;
 			drawPositions.resize(totalDrawVerts);
 			drawNormals.resize(totalDrawVerts);
+			drawBindHeights.resize(totalDrawVerts);
+		}
+
+		// Tucked: clips a drawn triangle, given in its front winding, against the cutoff plane, by the bind-pose heights of its corners, so the cut is a
+		// fixed horizontal line on the shirt. The skinned positions and normals are interpolated at the bind-pose edge fractions. Writes 0, 1 or 2 triangles
+		int32 ClipTuckTriangle(const Vec3* p, const Vec3* n, const float* h, Vec3* outP, Vec3* outN) const
+		{
+			int32 above = 0;
+			for (int32 i = 0; i < 3; i++) if (h[i] >= tuckCutoff) above++;
+			if (above == 3)
+			{
+				for (int32 i = 0; i < 3; i++) { outP[i] = p[i]; outN[i] = n[i]; }
+				return 1;
+			}
+			if (above == 0) return 0;
+
+			Vec3 polyP[4];
+			Vec3 polyN[4];
+			int32 nPoly = 0;
+			for (int32 i = 0; i < 3; i++)
+			{
+				int32 j = (i + 1) % 3;
+				bool inI = h[i] >= tuckCutoff;
+				bool inJ = h[j] >= tuckCutoff;
+				if (inI)
+				{
+					polyP[nPoly] = p[i];
+					polyN[nPoly] = n[i];
+					nPoly++;
+				}
+				if (inI != inJ)
+				{
+					float f = (tuckCutoff - h[i]) / (h[j] - h[i]);
+					polyP[nPoly] = p[i] + (p[j] - p[i]) * f;
+					polyN[nPoly] = NormalizeOr(n[i] + (n[j] - n[i]) * f, n[i]);
+					nPoly++;
+				}
+			}
+			if (nPoly < 3) return 0;
+			outP[0] = polyP[0]; outP[1] = polyP[1]; outP[2] = polyP[2];
+			outN[0] = polyN[0]; outN[1] = polyN[1]; outN[2] = polyN[2];
+			if (nPoly == 3) return 1;
+			outP[3] = polyP[0]; outP[4] = polyP[2]; outP[5] = polyP[3];
+			outN[3] = polyN[0]; outN[4] = polyN[2]; outN[5] = polyN[3];
+			return 2;
+		}
+
+		// Writes one drawn triangle, front and back, into its slot, and when tucked clips it first; a second triangle from the clip goes to the spare slot.
+		// slot and spareSlot count vertices of the front faces; the back faces follow all the front faces, total of them
+		void EmitDrawTriangle(size_t slot, size_t spareSlot, size_t total, const Vec3* p, const Vec3* n, const float* h)
+		{
+			Vec3 cp[6];
+			Vec3 cn[6];
+			int32 made = 1;
+			if (clipSpares)
+			{
+				made = ClipTuckTriangle(p, n, h, cp, cn);
+			}
+			else
+			{
+				for (int32 i = 0; i < 3; i++) { cp[i] = p[i]; cn[i] = n[i]; }
+			}
+			for (int32 part = 0; part < 2; part++)
+			{
+				if (part == 1 && !clipSpares) break;
+				size_t at = part == 0 ? slot : spareSlot;
+				if (part < made)
+				{
+					const Vec3* q = cp + 3 * part;
+					const Vec3* m = cn + 3 * part;
+					drawPositions[at + 0] = q[0] + m[0] * FACE_OFFSET;
+					drawPositions[at + 1] = q[1] + m[1] * FACE_OFFSET;
+					drawPositions[at + 2] = q[2] + m[2] * FACE_OFFSET;
+					drawNormals[at + 0] = m[0];
+					drawNormals[at + 1] = m[1];
+					drawNormals[at + 2] = m[2];
+					drawPositions[total + at + 0] = q[0] - m[0] * FACE_OFFSET;
+					drawPositions[total + at + 1] = q[2] - m[2] * FACE_OFFSET;
+					drawPositions[total + at + 2] = q[1] - m[1] * FACE_OFFSET;
+					drawNormals[total + at + 0] = -m[0];
+					drawNormals[total + at + 1] = -m[2];
+					drawNormals[total + at + 2] = -m[1];
+				}
+				else
+				{
+					for (int32 j = 0; j < 3; j++)
+					{
+						drawPositions[at + j] = Vec3{ 0, 0, 0 };
+						drawNormals[at + j] = Vec3{ 0, 0, 1 };
+						drawPositions[total + at + j] = Vec3{ 0, 0, 0 };
+						drawNormals[total + at + j] = Vec3{ 0, 0, 1 };
+					}
+				}
+			}
 		}
 
 		void WriteDrawArrays(const Vec3* particlePos, const Vec3* particleNorm)
@@ -534,8 +637,10 @@ namespace Rococo::Animatrix
 			size_t nBaseTris = baseTriKind.size();
 			int32 k = subdivK;
 			size_t subTrisPerBase = (size_t)(k * k);
-			size_t half = 3 * nBaseTris * subTrisPerBase;
+			size_t total = 3 * nBaseTris * subTrisPerBase; // Vertices of the front faces; the back faces follow, then the spares when tucked
+			size_t spareBase = 2 * total;
 			float invK = 1.0f / (float)k;
+			Vec3 up = NormalizeOr(bodyUp, Vec3{ 0, 0, 1 });
 
 			for (size_t t = 0; t < nBaseTris; t++)
 			{
@@ -549,24 +654,25 @@ namespace Rococo::Animatrix
 				Vec3 n0 = particleNorm[i0];
 				Vec3 n1 = particleNorm[i1];
 				Vec3 n2 = particleNorm[i2];
+				float h0 = 0.0f, h1 = 0.0f, h2 = 0.0f;
+				if (clipSpares && (size_t)i0 < bindPositions.size() && (size_t)i1 < bindPositions.size() && (size_t)i2 < bindPositions.size())
+				{
+					h0 = Dot(bindPositions[(size_t)i0], up);
+					h1 = Dot(bindPositions[(size_t)i1], up);
+					h2 = Dot(bindPositions[(size_t)i2], up);
+				}
 
 				if (k == 1)
 				{
-					size_t fOff = 3 * t;
-					size_t bOff = half + 3 * t;
-					drawPositions[fOff + 0] = p0 + n0 * FACE_OFFSET;
-					drawPositions[fOff + 1] = p1 + n1 * FACE_OFFSET;
-					drawPositions[fOff + 2] = p2 + n2 * FACE_OFFSET;
-					drawNormals[fOff + 0] = n0;
-					drawNormals[fOff + 1] = n1;
-					drawNormals[fOff + 2] = n2;
-
-					drawPositions[bOff + 0] = p0 - n0 * FACE_OFFSET;
-					drawPositions[bOff + 1] = p2 - n2 * FACE_OFFSET;
-					drawPositions[bOff + 2] = p1 - n1 * FACE_OFFSET;
-					drawNormals[bOff + 0] = -n0;
-					drawNormals[bOff + 1] = -n2;
-					drawNormals[bOff + 2] = -n1;
+					const Vec3 p[3] = { p0, p1, p2 };
+					const Vec3 n[3] = { n0, n1, n2 };
+					const float h[3] = { h0, h1, h2 };
+					size_t slot = 3 * t;
+					EmitDrawTriangle(slot, spareBase + slot, total, p, n, h);
+					if (clipSpares)
+					{
+						drawBindHeights[slot + 0] = h0; drawBindHeights[slot + 1] = h1; drawBindHeights[slot + 2] = h2;
+					}
 					continue;
 				}
 
@@ -584,35 +690,23 @@ namespace Rococo::Animatrix
 						Vec3 nrm = NormalizeOr(n0 * u + n1 * v + n2 * w, faceFallback);
 						gridPosScratch[(size_t)(rowBase + c)] = pos;
 						gridNormScratch[(size_t)(rowBase + c)] = nrm;
+						gridHeightScratch[(size_t)(rowBase + c)] = h0 * u + h1 * v + h2 * w;
 					}
 				}
 
-				size_t fCursor = 3 * t * subTrisPerBase;
-				size_t bCursor = half + fCursor;
+				size_t subIndex = 0;
 				auto emitSubTri = [&](int32 gA, int32 gB, int32 gC)
 				{
-					Vec3 pa = gridPosScratch[(size_t)gA];
-					Vec3 pb = gridPosScratch[(size_t)gB];
-					Vec3 pc = gridPosScratch[(size_t)gC];
-					Vec3 na = gridNormScratch[(size_t)gA];
-					Vec3 nb = gridNormScratch[(size_t)gB];
-					Vec3 nc = gridNormScratch[(size_t)gC];
-
-					drawPositions[fCursor + 0] = pa + na * FACE_OFFSET;
-					drawPositions[fCursor + 1] = pb + nb * FACE_OFFSET;
-					drawPositions[fCursor + 2] = pc + nc * FACE_OFFSET;
-					drawNormals[fCursor + 0] = na;
-					drawNormals[fCursor + 1] = nb;
-					drawNormals[fCursor + 2] = nc;
-					fCursor += 3;
-
-					drawPositions[bCursor + 0] = pa - na * FACE_OFFSET;
-					drawPositions[bCursor + 1] = pc - nc * FACE_OFFSET;
-					drawPositions[bCursor + 2] = pb - nb * FACE_OFFSET;
-					drawNormals[bCursor + 0] = -na;
-					drawNormals[bCursor + 1] = -nc;
-					drawNormals[bCursor + 2] = -nb;
-					bCursor += 3;
+					const Vec3 p[3] = { gridPosScratch[(size_t)gA], gridPosScratch[(size_t)gB], gridPosScratch[(size_t)gC] };
+					const Vec3 n[3] = { gridNormScratch[(size_t)gA], gridNormScratch[(size_t)gB], gridNormScratch[(size_t)gC] };
+					const float h[3] = { gridHeightScratch[(size_t)gA], gridHeightScratch[(size_t)gB], gridHeightScratch[(size_t)gC] };
+					size_t slot = 3 * (t * subTrisPerBase + subIndex);
+					EmitDrawTriangle(slot, spareBase + slot, total, p, n, h);
+					if (clipSpares)
+					{
+						for (int32 j = 0; j < 3; j++) drawBindHeights[slot + j] = h[j];
+					}
+					subIndex++;
 				};
 
 				for (int32 r = 0; r < k; r++)
@@ -657,6 +751,7 @@ namespace Rococo::Animatrix
 			int32 k = subdivK;
 			size_t subTrisPerBase = (size_t)(k * k);
 			size_t half = 3 * nBaseTris * subTrisPerBase;
+			size_t total = half;
 			float invK = 1.0f / (float)k;
 
 			auto matForKind = [&](uint8 kind) -> const Graphics::MaterialVertexData&
@@ -674,6 +769,9 @@ namespace Rococo::Animatrix
 
 			auto& mb = platform.graphics.meshes;
 			mb.Begin(to_fstring(shirtMeshName.c_str()));
+			builtClipSpares = clipSpares;
+			std::vector<Vec2> cornerUVs;   // UVs of the front and back draw vertices, in draw order, to give the spares theirs
+			std::vector<uint8> cornerKinds;
 
 			for (int32 pass = 0; pass < 2; pass++)
 			{
@@ -697,6 +795,10 @@ namespace Rococo::Animatrix
 							v[j].material = mat;
 						}
 						mb.AddTriangle(v[0], v[1], v[2]);
+						if (clipSpares)
+						{
+							for (int32 j = 0; j < 3; j++) { cornerUVs.push_back(v[j].uv); cornerKinds.push_back(baseTriKind[t]); }
+						}
 						cursor += 3;
 						continue;
 					}
@@ -730,6 +832,10 @@ namespace Rococo::Animatrix
 							v[j].material = mat;
 						}
 						mb.AddTriangle(v[0], v[1], v[2]);
+						if (clipSpares)
+						{
+							for (int32 j = 0; j < 3; j++) { cornerUVs.push_back(v[j].uv); cornerKinds.push_back(baseTriKind[t]); }
+						}
 						cursor += 3;
 					};
 
@@ -746,6 +852,60 @@ namespace Rococo::Animatrix
 								emitUVTri(row0 + c + 1, row1 + c, row1 + c + 1);
 							}
 						}
+					}
+				}
+			}
+
+			// Tucked: the spare triangles, front then back, each taking the UVs of the triangle it belongs to, clipped as that triangle is, by bind-pose height
+			if (clipSpares && cornerUVs.size() == 2 * total)
+			{
+				for (int32 pass = 0; pass < 2; pass++)
+				{
+					for (size_t tri = 0; tri < total / 3; tri++)
+					{
+						size_t src = (pass == 0 ? 0 : total) + 3 * tri;
+						size_t at = 2 * total + (pass == 0 ? 0 : total) + 3 * tri;
+						const Vec2 uv[3] = { cornerUVs[src], cornerUVs[src + 1], cornerUVs[src + 2] };
+						// The front winding decides the clip; the back face lists its corners in the opposite order
+						float h[3] = { 0, 0, 0 };
+						Vec2 uvFront[3];
+						for (int32 j = 0; j < 3; j++)
+						{
+							int32 f = pass == 0 ? j : (j == 0 ? 0 : 3 - j);
+							h[j] = drawBindHeights[3 * tri + f];
+							uvFront[j] = cornerUVs[3 * tri + f];
+						}
+						Vec2 poly[4];
+						int32 nPoly = 0;
+						int32 above = 0;
+						for (int32 j = 0; j < 3; j++) if (h[j] >= tuckCutoff) above++;
+						if (above == 1 || above == 2)
+						{
+							for (int32 i = 0; i < 3; i++)
+							{
+								int32 j = (i + 1) % 3;
+								bool inI = h[i] >= tuckCutoff;
+								bool inJ = h[j] >= tuckCutoff;
+								if (inI) poly[nPoly++] = uvFront[i];
+								if (inI != inJ)
+								{
+									float f = (tuckCutoff - h[i]) / (h[j] - h[i]);
+									poly[nPoly++] = uvFront[i] + (uvFront[j] - uvFront[i]) * f;
+								}
+							}
+						}
+						Graphics::ObjectVertex v[3];
+						bool second = nPoly == 4;
+						const Vec2 secondFront[3] = { poly[0], poly[2], poly[3] };
+						for (int32 j = 0; j < 3; j++)
+						{
+							int32 f = pass == 0 ? j : (j == 0 ? 0 : 3 - j);
+							v[j].position = drawPositions[at + j];
+							v[j].normal = drawNormals[at + j];
+							v[j].uv = second ? secondFront[f] : uv[j];
+							v[j].material = matForKind(cornerKinds[src]);
+						}
+						mb.AddTriangle(v[0], v[1], v[2]);
 					}
 				}
 			}
@@ -779,6 +939,13 @@ namespace Rococo::Animatrix
 		std::vector<Tailor::TailorCapsule> tailorCapsules;
 		Vec3 bodyForward{ 1, 0, 0 };
 		Vec3 bodyUp{ 0, 0, 1 };
+
+		// Layering with the trousers
+		std::vector<Vec3> trouserBind;
+		float trouserWaistHeight = 0;
+		bool layerTucked = false;
+		bool hideBelowWaist = false;
+		std::vector<Vec3> layeredBind;
 		ShirtGuiSettings lastShirtSettings;
 		HString shirtMeshName;
 
@@ -836,6 +1003,28 @@ namespace Rococo::Animatrix
 		}
 
 	public:
+
+		// Works out the shirt as layered with the trousers, in the bind pose. Both are skinned from the body, so the layering holds as she moves
+		void ApplyTrouserLayer()
+		{
+			layeredBind.clear();
+			hideBelowWaist = false;
+			if (trouserBind.empty() || bindPositions.empty()) return;
+			LayerShirtOverTrousers(bindPositions.data(), (int32)bindPositions.size(), trouserBind.data(), (int32)trouserBind.size(), trouserWaistHeight, bodyUp, layerTucked, layeredBind);
+			hideBelowWaist = layerTucked && !layeredBind.empty();
+			tuckCutoff = trouserWaistHeight - 0.015f;
+		}
+
+		void SetTrouserLayer(const Vec3* trouserBindPositions, int32 trouserCount, float waistHeight, cr_vec3 up, bool tucked) override
+		{
+			trouserBind.clear();
+			if (trouserBindPositions && trouserCount > 0) trouserBind.assign(trouserBindPositions, trouserBindPositions + trouserCount);
+			trouserWaistHeight = waistHeight;
+			layerTucked = tucked;
+			if (LengthSq(up) > 0.5f) bodyUp = up;
+			ApplyTrouserLayer();
+		}
+
 		void Free() override
 		{
 			delete this;
@@ -1262,6 +1451,7 @@ namespace Rococo::Animatrix
 				shirtBody->SetMeshByName(to_fstring(meshName));
 
 				ComputeBodyCoverage(*subModel, bindBody, measurements);
+				ApplyTrouserLayer();
 
 				Update(platform, bodyId);
 				return true;
@@ -1276,6 +1466,17 @@ namespace Rococo::Animatrix
 		void Update(Platform& platform, Components::ROID bodyId) override
 		{
 			if (!IsCreated() || !bodyId) return;
+
+			// Tucking or untucking changes whether the draw arrays carry the spare triangles, so the mesh is made again when that changes
+			if (builtClipSpares != hideBelowWaist)
+			{
+				ConfigureSubdivision();
+				WriteDrawArrays(bindPositions.data(), bindNormals.data());
+				if (RebuildMesh(platform))
+				{
+					if (auto rebuiltBody = Components::API::ForIBodyComponent::Get(entityId)) rebuiltBody->SetMeshByName(to_fstring(shirtMeshName.c_str()));
+				}
+			}
 
 			auto dollBody = Components::API::ForIBodyComponent::Get(bodyId);
 			auto shirtBody = Components::API::ForIBodyComponent::Get(entityId);
@@ -1295,7 +1496,7 @@ namespace Rococo::Animatrix
 			for (size_t i = 0; i < nParticles; i++)
 			{
 				const auto& sw = skinWeights[i];
-				Vec3 bp = bindPositions[i];
+				Vec3 bp = layeredBind.size() == bindPositions.size() ? layeredBind[i] : bindPositions[i];
 				Vec3 bn = bindNormals[i];
 				Vec3 p{ 0, 0, 0 };
 				Vec3 n{ 0, 0, 0 };
@@ -1601,5 +1802,92 @@ namespace Rococo::Animatrix
 	ISkinnedShirt* CreateSkinnedShirt()
 	{
 		return new SkinnedShirt();
+	}
+
+	// Layers a shirt with the trousers, in one space, for the skinned shirt and the shirt of the Cloth mode. shirtCorners gives the shirt's triangles as triples of particle indices.
+	// Tucked: from 3.5 cm above the trouser waist down, the shirt is drawn in to 6 mm inside the trouser surface, and it is clipped 1.5 cm below the waist when drawn, Untucked: from 5 cm above the trouser waist down to the hem, vertices inside the trouser surface plus 9 mm are let out to it,
+	// ramping in over those 5 cm. layered gets the moved shirt positions
+	void LayerShirtOverTrousers(const Vec3* shirt, int32 shirtCount, const Vec3* trousers, int32 trouserCount, float waistHeight, cr_vec3 up, bool tucked, std::vector<Vec3>& layered)
+	{
+		layered.clear();
+		if (!shirt || shirtCount <= 0 || !trousers || trouserCount <= 0) return;
+		Vec3 axisUp = NormalizeOr(up, Vec3{ 0, 0, 1 });
+		Vec3 axis{ 0, 0, 0 };
+		for (int32 i = 0; i < trouserCount; i++) axis = axis + trousers[i];
+		axis = axis * (1.0f / (float)trouserCount);
+
+		layered.assign(shirt, shirt + shirtCount);
+		if (tucked)
+		{
+			// From 3.5 cm above the trouser waist down, draw the shirt in to 6 mm inside the trouser surface, ramping in fully by the waist,
+			// so the tucked shirt stays inside the waistband. Where no trouser vertex is near, fall back to drawing it 8 mm in
+			constexpr float TUCK_CLEARANCE = 0.006f;
+			constexpr float TUCK_RAMP = 0.035f;
+			for (auto& q : layered)
+			{
+				float h = Dot(q, axisUp);
+				if (h > waistHeight + TUCK_RAMP) continue;
+				Vec3 radial = q - axis;
+				radial = radial - axisUp * Dot(radial, axisUp);
+				float r = Length(radial);
+				if (r < 1.0e-4f) continue;
+				Vec3 dir = radial * (1.0f / r);
+				float trouserR = 0;
+				for (int32 pass = 0; pass < 2 && trouserR <= 0; pass++)
+				{
+					float heightWindow = pass == 0 ? 0.025f : 0.05f;
+					float sideWindow = pass == 0 ? 0.035f : 0.07f;
+					for (int32 i = 0; i < trouserCount; i++)
+					{
+						const Vec3& tp = trousers[i];
+						if (fabsf(Dot(tp, axisUp) - h) > heightWindow) continue;
+						Vec3 tr = tp - axis;
+						tr = tr - axisUp * Dot(tr, axisUp);
+						float along = Dot(tr, dir);
+						if (along <= 0) continue;
+						Vec3 side = tr - dir * along;
+						if (Length(side) > sideWindow) continue;
+						trouserR = max(trouserR, along);
+					}
+				}
+				float want = trouserR > 0 ? max(0.0f, trouserR - TUCK_CLEARANCE) : r - 0.008f;
+				if (r <= want) continue;
+				float blend = clamp((waistHeight + TUCK_RAMP - h) / TUCK_RAMP, 0.0f, 1.0f);
+				blend = blend * blend * (3.0f - 2.0f * blend);
+				q = q - dir * ((r - want) * blend);
+			}
+			return;		}
+
+		constexpr float CLEARANCE = 0.009f;
+		constexpr float RAMP = 0.05f;
+		for (auto& q : layered)
+		{
+			float h = Dot(q, axisUp);
+			if (h > waistHeight + RAMP) continue;
+			Vec3 radial = q - axis;
+			radial = radial - axisUp * Dot(radial, axisUp);
+			float r = Length(radial);
+			if (r < 1.0e-4f) continue;
+			Vec3 dir = radial * (1.0f / r);
+			float trouserR = 0;
+			for (int32 i = 0; i < trouserCount; i++)
+			{
+				const Vec3& tp = trousers[i];
+				if (fabsf(Dot(tp, axisUp) - h) > 0.025f) continue;
+				Vec3 tr = tp - axis;
+				tr = tr - axisUp * Dot(tr, axisUp);
+				float along = Dot(tr, dir);
+				if (along <= 0) continue;
+				Vec3 side = tr - dir * along;
+				if (Length(side) > 0.035f) continue;
+				trouserR = max(trouserR, along);
+			}
+			if (trouserR <= 0) continue;
+			float want = trouserR + CLEARANCE;
+			if (r >= want) continue;
+			float blend = clamp((waistHeight + RAMP - h) / RAMP, 0.0f, 1.0f);
+			blend = blend * blend * (3.0f - 2.0f * blend);
+			q = q + dir * ((want - r) * blend);
+		}
 	}
 }

@@ -326,6 +326,7 @@ namespace Rococo::Animatrix
 		RGBAb customSleeveColour{ 244, 244, 246, 255 };
 		bool useCustomCuffColour = false;
 		RGBAb customCuffColour{ 244, 244, 246, 255 };
+		bool tucked = false;            // Tucked: the shirt is hidden below the trouser waist. Untucked: its bottom is let out over the trousers
 	};
 
 
@@ -1193,8 +1194,10 @@ namespace Rococo::Animatrix
 		TrouserWeaveTwill,
 		TrouserWeaveHerringbone,
 		TrouserWeaveBasket,
-		CycleTrouserSkinLinks // The skin link debug draw of the trousers: Off, All links, Seams and suspect links, and round again
-	};
+		CycleTrouserSkinLinks, // The skin link debug draw of the trousers: Off, All links, Seams and suspect links, and round again
+		ShirtTuckUntucked,    // The shirt hangs over the trousers
+		ShirtTuckTucked,      // The shirt is tucked into the trousers, hidden below the trouser waist
+};
 
 	// The values the panel's sliders set
 	enum class EAnimatrixSetting : int32

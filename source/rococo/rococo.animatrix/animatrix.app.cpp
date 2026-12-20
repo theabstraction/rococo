@@ -1054,6 +1054,14 @@ namespace
 			case EAnimatrixAction::ShirtCollarNone:   ApplyShirtCollar(EShirtCollar::None); break;
 			case EAnimatrixAction::ShirtCollarCollar: ApplyShirtCollar(EShirtCollar::Collar); break;
 			case EAnimatrixAction::ShirtCollarLapel:  ApplyShirtCollar(EShirtCollar::Lapel); break;
+			case EAnimatrixAction::ShirtTuckUntucked:
+			case EAnimatrixAction::ShirtTuckTucked:
+				{
+					ShirtGuiSettings s = CurrentShirtSettings();
+					s.tucked = action == EAnimatrixAction::ShirtTuckTucked;
+					ApplyShirtSettings(s);
+				}
+				break;
 			case EAnimatrixAction::ShirtMesh10k:  ApplyShirtMeshDensity(0); break;
 			case EAnimatrixAction::ShirtMesh20k:  ApplyShirtMeshDensity(1); break;
 			case EAnimatrixAction::ShirtMesh40k:  ApplyShirtMeshDensity(2); break;

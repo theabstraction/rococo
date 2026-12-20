@@ -3916,6 +3916,7 @@ namespace
 			ResetToStance();
 			if (!host && showShirt && hasDoll) shirt->Create(platform, "animatrix.weapons.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
 			if (!host && showTrousers && hasDoll) trousers->Create(platform, "animatrix.weapons.trousers", config.doll, bodyId, followerIds, followerEntityCount, trousersSettings);
+			ApplyShirtTrouserLayer();
 			if (!host)
 			{
 				if (dummyMode == EDummyMode::Opponent) CreateOpponent();
@@ -4079,6 +4080,7 @@ namespace
 				}
 				if (weaveChanged) shirt->SetWeave(platform, shirtSettings.weave);
 			}
+			ApplyShirtTrouserLayer();
 		}
 
 		void SetShowShirt(bool isShown) override
@@ -4097,6 +4099,7 @@ namespace
 				}
 				RebuildSceneList();
 			}
+			ApplyShirtTrouserLayer();
 		}
 
 		void SetTrouserSkinLinkDebug(int32 mode) override
@@ -4105,6 +4108,24 @@ namespace
 			trousers->SetLinkDebugMode((ESkinLinkDebug)trouserSkinLinkDebug);
 			if (!host && isActive && hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
 			RebuildSceneList();
+		}
+
+		void ApplyShirtTrouserLayer()
+		{
+			if (host) return;
+			int32 n = 0;
+			const Vec3* bp = nullptr;
+			float waist = 0;
+			if (showTrousers && trousers->IsCreated())
+			{
+				// Tucked with the shirt shown: the waistband is flared out a little, so the tucked shirt stays behind it
+				trousers->SetWaistbandFlare(showShirt && shirt->IsCreated() && shirtSettings.tucked ? 0.005f : 0.0f);
+				if (isActive && hasDoll) trousers->Update(platform, bodyId);
+				bp = trousers->BindPositions(n);
+				waist = trousers->WaistHeight();
+			}
+			shirt->SetTrouserLayer(bp, n, waist, Vec3{ 0, 0, 1 }, shirtSettings.tucked);
+			if (hasDoll && shirt->IsCreated()) shirt->Update(platform, bodyId);
 		}
 
 		void SetShowTrousers(bool isShown) override
@@ -4123,6 +4144,7 @@ namespace
 				}
 				RebuildSceneList();
 			}
+			ApplyShirtTrouserLayer();
 		}
 
 		void SetTrousersSettings(const TrousersGuiSettings& settings, bool showIfOff) override
@@ -4146,6 +4168,7 @@ namespace
 				trousers->SetAppearance(platform, trousersSettings);
 			}
 			if (trousers->IsCreated()) trousers->Update(platform, bodyId);
+			ApplyShirtTrouserLayer();
 		}
 
 		void SetAIMode(bool isOn) override

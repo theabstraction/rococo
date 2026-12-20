@@ -1855,6 +1855,7 @@ namespace
 			CreateDoll();
 			if (showShirt && hasDoll) shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
 			if (showTrousers && hasDoll) trousers->Create(platform, "animatrix.stage.trousers", config.doll, bodyId, followerIds, followerEntityCount, trousersSettings);
+			ApplyShirtTrouserLayer();
 			bodyCoverSource = nullptr;
 			SyncBodyCover();
 			ChooseBones();
@@ -2073,6 +2074,23 @@ namespace
 			RebuildSceneList();
 		}
 
+		void ApplyShirtTrouserLayer()
+		{
+			int32 n = 0;
+			const Vec3* bp = nullptr;
+			float waist = 0;
+			if (showTrousers && trousers->IsCreated())
+			{
+				// Tucked with the shirt shown: the waistband is flared out a little, so the tucked shirt stays behind it
+				trousers->SetWaistbandFlare(showShirt && shirt->IsCreated() && shirtSettings.tucked ? 0.005f : 0.0f);
+				trousers->Update(platform, bodyId);
+				bp = trousers->BindPositions(n);
+				waist = trousers->WaistHeight();
+			}
+			shirt->SetTrouserLayer(bp, n, waist, Vec3{ 0, 0, 1 }, shirtSettings.tucked);
+			if (hasDoll && shirt->IsCreated()) shirt->Update(platform, bodyId);
+		}
+
 		void SetShowTrousers(bool isShown) override
 		{
 			if (showTrousers == isShown) return;
@@ -2085,6 +2103,7 @@ namespace
 			{
 				trousers->Destroy(platform);
 			}
+			ApplyShirtTrouserLayer();
 			RebuildSceneList();
 			SyncBodyCover();
 		}
@@ -2111,6 +2130,7 @@ namespace
 			}
 			if (trousers->IsCreated()) trousers->Update(platform, bodyId);
 			SyncBodyCover();
+			ApplyShirtTrouserLayer();
 		}
 
 		void SetShowShirt(bool isShown) override
@@ -2127,6 +2147,7 @@ namespace
 			{
 				shirt->Destroy(platform);
 			}
+			ApplyShirtTrouserLayer();
 			RebuildSceneList();
 			SyncBodyCover();
 		}
@@ -2190,6 +2211,7 @@ namespace
 				if (weaveChanged) shirt->SetWeave(platform, shirtSettings.weave);
 			}
 			SyncBodyCover();
+			ApplyShirtTrouserLayer();
 		}
 
 		int32 BoneMeshTriangleCount() const override
