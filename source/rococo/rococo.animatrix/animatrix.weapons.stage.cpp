@@ -305,6 +305,7 @@ namespace
 		bool showTrousers = false;
 		AutoFree<ISkinnedTrousers> trousers = CreateSkinnedTrousers();
 		TrousersGuiSettings trousersSettings;
+		int32 trouserSkinLinkDebug = 0; // ESkinLinkDebug of the trousers' skin link debug draw
 
 		// The AI mode: the boxer's footwork and the fighter that picks her moves
 		bool isAIMode = false;
@@ -1224,6 +1225,10 @@ namespace
 				if (!host && showTrousers && trousers->IsCreated())
 				{
 					sb.AddStatics(trousers->EntityId());
+				}
+				if (!host && showTrousers && trousers->LinkDebugEntityId())
+				{
+					sb.AddDynamicObject(trousers->LinkDebugEntityId());
 				}
 			}
 			if (weaponId && Weapon()) sb.AddDynamicObject(weaponId);
@@ -4092,6 +4097,14 @@ namespace
 				}
 				RebuildSceneList();
 			}
+		}
+
+		void SetTrouserSkinLinkDebug(int32 mode) override
+		{
+			trouserSkinLinkDebug = clamp(mode, 0, 2);
+			trousers->SetLinkDebugMode((ESkinLinkDebug)trouserSkinLinkDebug);
+			if (!host && isActive && hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
+			RebuildSceneList();
 		}
 
 		void SetShowTrousers(bool isShown) override

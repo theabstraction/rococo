@@ -611,6 +611,7 @@ namespace Rococo::Animatrix
 		bool showShirt;         // The tailored skinned shirt on the runner
 		bool showTrousers;      // The tailored skinned trousers on the runner
 		TrousersGuiSettings trousers; // Length, fit, colour and weave of the trousers
+		int32 trouserSkinLinkDebug = 0; // The skin link debug draw of the trousers: 0 off, 1 all links, 2 seams and suspect links
 		int32 skinLinkDebug;    // The skin link debug draw of the runner's shirt: 0 off, 1 all links, 2 seams and suspect links
 		bool isShirtDiag;       // The seam/pin/penetration diagnostic overlay on the runner's shirt
 		ShirtGuiSettings shirt; // Live tailored shirt fit and sleeve colour on the runner
@@ -682,6 +683,8 @@ namespace Rococo::Animatrix
 		virtual void SetShowTrousers(bool isShown) = 0;
 		// Length, fit, colour and weave of the trousers. Changing length or fit re-drafts them (and turns them on); colour and weave alone update the mesh
 		virtual void SetTrousersSettings(const TrousersGuiSettings& settings, bool showIfOff = true) = 0;
+		// The skin link debug draw of the trousers: 0 off, 1 all links, 2 seams and suspect links
+		virtual void SetTrouserSkinLinkDebug(int32 mode) = 0;
 		// The skin link debug draw of the shirt, 0 off, 1 all links, 2 seams and suspect links. Turns the shirt on if it is off
 		virtual void SetSkinLinkDebug(int32 mode) = 0;
 		// Seam, pin and penetration/inverted-triangle debug overlay on the runner's shirt (off by default, zero cost when off)
@@ -848,6 +851,8 @@ namespace Rococo::Animatrix
 		// The tailored skinned trousers, as on the runner. Changing length or fit re-drafts them (and turns them on); colour and weave alone update the mesh
 		virtual void SetShowTrousers(bool isShown) = 0;
 		virtual void SetTrousersSettings(const TrousersGuiSettings& settings, bool showIfOff = true) = 0;
+		// The skin link debug draw of the trousers: 0 off, 1 all links, 2 seams and suspect links
+		virtual void SetTrouserSkinLinkDebug(int32 mode) = 0;
 		// The AI mode: she moves her feet like a boxer, bobs and weaves, and picks guards and swings herself, her arms and weapon driven by physics
 		virtual void SetAIMode(bool isOn) = 0;
 		// The attack dummy: its distance from the middle of the floor, metres, clamped to its settings, and whether it bobs and turns
@@ -958,6 +963,8 @@ namespace Rococo::Animatrix
 		// The tailored skinned trousers, as on the runner. Changing length or fit re-drafts them (and turns them on); colour and weave alone update the mesh
 		virtual void SetShowTrousers(bool isShown) = 0;
 		virtual void SetTrousersSettings(const TrousersGuiSettings& settings, bool showIfOff = true) = 0;
+		// The skin link debug draw of the trousers: 0 off, 1 all links, 2 seams and suspect links
+		virtual void SetTrouserSkinLinkDebug(int32 mode) = 0;
 
 		// The free camera: drag looks about where the camera is, WASD and the Up and Down arrows fly it, the wheel moves it along its view
 		virtual void DragView(int32 dx, int32 dy) = 0;
@@ -1185,7 +1192,8 @@ namespace Rococo::Animatrix
 		TrouserWeavePlain,    // Procedural weave pixel shaders for the trousers
 		TrouserWeaveTwill,
 		TrouserWeaveHerringbone,
-		TrouserWeaveBasket
+		TrouserWeaveBasket,
+		CycleTrouserSkinLinks // The skin link debug draw of the trousers: Off, All links, Seams and suspect links, and round again
 	};
 
 	// The values the panel's sliders set

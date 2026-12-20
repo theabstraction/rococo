@@ -36,7 +36,8 @@ namespace
 	{
 		t = TrouserMeasurements();
 		t.body = m;
-		t.waistHeight = m.waistHeight;
+		// The bottom of the torso capsules is the top of the pelvis, low on the hips: the natural waist is a little way up the torso
+		t.waistHeight = m.waistHeight + 0.15f * max(0.0f, m.neckBaseHeight - m.waistHeight);
 
 		float pelvisLow = FLT_MAX;
 		float pelvisRadius = 0;
@@ -339,6 +340,10 @@ namespace Rococo::Tailor
 		tess.AddSeam(fr, 0, br, 4, true);  // Right outseam
 		tess.AddSeam(fl, 3, bl, 1, true);  // Left inseam
 		tess.AddSeam(fr, 3, br, 1, true);  // Right inseam
+
+		// The waist is held up: the top edge of every panel is a pinned boundary, as the neckline of the shirt is, so settling never drops it.
+		// Its corners are the ends of the outseams and the centre seams, so the pinned waist holds all four panels
+		for (int32 i = 0; i < 4; i++) tess.PinEdge(draft.panels[i], i < 2 ? 1 : 3);
 
 		try
 		{

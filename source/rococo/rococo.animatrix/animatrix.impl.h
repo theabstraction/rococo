@@ -79,6 +79,10 @@ namespace Rococo::Animatrix
 		virtual void SetAppearance(Platform& platform, const TrousersGuiSettings& settings) = 0;
 			virtual void SetWeave(Platform& platform, EShirtWeave weave) = 0;
 			virtual void Update(Platform& platform, Components::ROID bodyId) = 0;
+			// The skin link debug draw, as the shirt's: which mode it is in, and the entity of its rods, which is added to the scene while it is not Off
+			virtual void SetLinkDebugMode(ESkinLinkDebug mode) = 0;
+			[[nodiscard]] virtual ESkinLinkDebug LinkDebugMode() const = 0;
+			[[nodiscard]] virtual Components::ROID LinkDebugEntityId() const = 0;
 			virtual void Destroy(Platform& platform) = 0;
 			virtual void Free() = 0;
 		};

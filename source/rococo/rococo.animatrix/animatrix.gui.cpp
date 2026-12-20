@@ -256,6 +256,7 @@ namespace
 		case EAnimatrixAction::ShirtMesh320k: return t.shirt.meshDensityExp == 5;
 		case EAnimatrixAction::ShirtMesh640k: return t.shirt.meshDensityExp == 6;
 		case EAnimatrixAction::ToggleStageTrousers: return t.showTrousers;
+		case EAnimatrixAction::CycleTrouserSkinLinks: return t.trouserSkinLinkDebug != 0;
 		case EAnimatrixAction::TrouserLengthShorts: return t.trousers.length == ETrouserLength::Shorts;
 		case EAnimatrixAction::TrouserLengthKnee: return t.trousers.length == ETrouserLength::Knee;
 		case EAnimatrixAction::TrouserLengthCapri: return t.trousers.length == ETrouserLength::Capri;
@@ -298,6 +299,7 @@ namespace
 		case EAnimatrixAction::ToggleBones:
 		case EAnimatrixAction::ToggleStageShirt:
 		case EAnimatrixAction::ToggleStageTrousers:
+		case EAnimatrixAction::CycleTrouserSkinLinks:
 		case EAnimatrixAction::CycleStageSkinLinks:
 		case EAnimatrixAction::ToggleShirtDiag:
 		case EAnimatrixAction::TabStage:
@@ -1056,7 +1058,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 			AddHeader("Trousers");
 			trouserRows[trouserRowCount++] = lastRow;
-			AddButtonRow("Trousers", ERowKind::Toggle, { ButtonSpec{ "Trousers", EAnimatrixAction::ToggleStageTrousers } });
+			AddButtonRow("Trousers", ERowKind::Toggle, { ButtonSpec{ "Trousers", EAnimatrixAction::ToggleStageTrousers }, ButtonSpec{ "Tr. links", EAnimatrixAction::CycleTrouserSkinLinks } });
 			trouserRows[trouserRowCount++] = lastRow;
 			AddButtonRow("Length", ERowKind::Choice, { ButtonSpec{ "Shorts", EAnimatrixAction::TrouserLengthShorts }, ButtonSpec{ "Knee", EAnimatrixAction::TrouserLengthKnee }, ButtonSpec{ "Capri", EAnimatrixAction::TrouserLengthCapri }, ButtonSpec{ "Full", EAnimatrixAction::TrouserLengthFull } });
 			trouserRows[trouserRowCount++] = lastRow;

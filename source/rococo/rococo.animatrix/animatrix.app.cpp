@@ -1071,6 +1071,16 @@ namespace
 					clothStage->SetShowTrousers(isShown);
 				}
 				break;
+			case EAnimatrixAction::CycleTrouserSkinLinks:
+				{
+					StageTelemetry t{};
+					stage->GetTelemetry(t);
+					int32 next = (t.trouserSkinLinkDebug + 1) % 3;
+					stage->SetTrouserSkinLinkDebug(next);
+					weaponStage->SetTrouserSkinLinkDebug(next);
+					clothStage->SetTrouserSkinLinkDebug(next);
+				}
+				break;
 			case EAnimatrixAction::TrouserLengthShorts: ApplyTrouserChoice(0, 0); break;
 			case EAnimatrixAction::TrouserLengthKnee: ApplyTrouserChoice(0, 1); break;
 			case EAnimatrixAction::TrouserLengthCapri: ApplyTrouserChoice(0, 2); break;

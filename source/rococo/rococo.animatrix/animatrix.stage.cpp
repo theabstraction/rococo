@@ -203,6 +203,7 @@ namespace
 		bool showShirt = false;
 		AutoFree<ISkinnedShirt> shirt = CreateSkinnedShirt();
 		int32 skinLinkDebug = 0; // ESkinLinkDebug of the shirt's skin link debug draw
+		int32 trouserSkinLinkDebug = 0; // ESkinLinkDebug of the trousers' skin link debug draw
 		bool isShirtDiag = false;
 		bool isShirtDiagInScene = false;
 		ShirtGuiSettings shirtSettings;
@@ -1803,6 +1804,10 @@ namespace
 				{
 					sb.AddStatics(trousers->EntityId());
 				}
+				if (showTrousers && trousers->LinkDebugEntityId())
+				{
+					sb.AddDynamicObject(trousers->LinkDebugEntityId());
+				}
 			}
 			isLinkDebugInScene = showShirt && shirt->IsCreated() && (bool)shirt->LinkDebugEntityId();
 			isShirtDiagInScene = showShirt && shirt->IsCreated() && (bool)shirt->DiagOverlayEntityId();
@@ -2059,6 +2064,14 @@ namespace
 			return shirt->DumpSnapshot(config.doll.path.c_str(), outPath, outPathCapacity, outError, outErrorCapacity);
 		}
 
+
+		void SetTrouserSkinLinkDebug(int32 mode) override
+		{
+			trouserSkinLinkDebug = clamp(mode, 0, 2);
+			trousers->SetLinkDebugMode((ESkinLinkDebug)trouserSkinLinkDebug);
+			if (hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
+			RebuildSceneList();
+		}
 
 		void SetShowTrousers(bool isShown) override
 		{
@@ -2406,6 +2419,7 @@ namespace
 			t.showBones = showBones;
 			t.showShirt = showShirt;
 			t.showTrousers = showTrousers;
+			t.trouserSkinLinkDebug = trouserSkinLinkDebug;
 			t.trousers = trousersSettings;
 			t.skinLinkDebug = skinLinkDebug;
 			t.isShirtDiag = isShirtDiag;

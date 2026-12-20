@@ -318,6 +318,7 @@ namespace Rococo::Tailor
 		float stepSeconds = 1.0f / 60.0f;
 		int32 maxStepsPerAdvance = 4;   // A slow frame drops time rather than spiralling
 		float windRampSeconds = 1.5f;   // The wind rises from calm after a reset, so the cloth is not snapped
+		bool snapPinnedRingToSkin = false; // Pinned particles, such as a trouser waist, are snapped horizontally onto the collider mesh at their own height, all the way round, instead of as a shirt neckline
 	};
 
 	struct ClothPhysicsStats

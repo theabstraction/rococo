@@ -454,6 +454,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 		bool showTrousers = false;
 		AutoFree<ISkinnedTrousers> trousers = CreateSkinnedTrousers();
 		TrousersGuiSettings trousersSettings;
+		int32 trouserSkinLinkDebug = 0; // ESkinLinkDebug of the trousers' skin link debug draw
 		std::vector<uint8> shirtSleeveTriangles;    // 1 for each shirt triangle of a sleeve, in the physics' triangle order
 		HString materialText;
 
@@ -1226,6 +1227,10 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 				{
 					sb.AddStatics(trousers->EntityId());
 				}
+				if (showTrousers && trousers->LinkDebugEntityId())
+				{
+					sb.AddDynamicObject(trousers->LinkDebugEntityId());
+				}
 				if (isShirtOn && hasShirt)
 				{
 					ROID shirtBody = isWireframe ? shirtDrawing.wireBodyId : shirtDrawing.solidId;
@@ -1559,6 +1564,14 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			if (!hasDoll) return;
 			trousers->Create(platform, "animatrix.cloth.trousers", doll, dollBodyId, dollFollowerIds, dollFollowerCount, trousersSettings);
 			if (trousers->IsCreated()) trousers->Update(platform, dollBodyId);
+		}
+
+		void SetTrouserSkinLinkDebug(int32 mode) override
+		{
+			trouserSkinLinkDebug = clamp(mode, 0, 2);
+			trousers->SetLinkDebugMode((ESkinLinkDebug)trouserSkinLinkDebug);
+			if (isActive && isDollShown && hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, dollBodyId);
+			RebuildSceneList();
 		}
 
 		void SetShowTrousers(bool isShown) override

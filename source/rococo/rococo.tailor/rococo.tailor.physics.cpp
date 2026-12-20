@@ -287,6 +287,67 @@ namespace
 			};
 
 			float offset = max(clearance, 0.004f);
+
+			// A level pinned ring round the body, such as a trouser waist, is not a neckline: the ray from 10 cm below would run up and out,
+			// and at the centre back it can leave the ring lifted and pulled out into a spike. Such a ring is snapped straight inwards,
+			// horizontally at its own height, and keeps that height
+			if (settings.snapPinnedRingToSkin)
+			{
+				// Every pinned particle goes to the skin at its own height: a horizontal ray from the axis of the ring out through the particle,
+				// taking the first hit of any collider triangle that spans that height, which is the torso wall, never an arm beyond it.
+				// If the ray misses, the nearest point of the mesh to the axis at that height. It keeps its height
+				float clearanceOut = offset;
+				std::vector<Vec3> meshVerts(vertices, vertices + vertexCount);
+				std::vector<Maths::Triangulation::IndexTriangle> meshTris(meshTriangles, meshTriangles + triangleCount);
+				for (size_t i = 0; i < isPinned.size() && i < particles.size(); i++)
+				{
+					if (!isPinned[i] || (i < isCuffPin.size() && isCuffPin[i])) continue;
+					Vec3 p = loaded[i];
+					float dx = p.x - axis.x;
+					float dy = p.y - axis.y;
+					float r = sqrtf(dx * dx + dy * dy);
+					if (r <= 1.0e-4f) continue;
+					Vec3 dirOut{ dx / r, dy / r, 0.0f };
+					Vec3 from{ axis.x, axis.y, p.z };
+					float bestT = FLT_MAX;
+					for (int32 t = 0; t < triangleCount; t++)
+					{
+						const auto& tri = meshTriangles[t];
+						if (tri.a < 0 || tri.b < 0 || tri.c < 0 || tri.a >= vertexCount || tri.b >= vertexCount || tri.c >= vertexCount) continue;
+						float za = vertices[tri.a].z, zb = vertices[tri.b].z, zc = vertices[tri.c].z;
+						if (min(za, min(zb, zc)) > p.z || max(za, max(zb, zc)) < p.z) continue;
+						float tt = 0;
+						if (TryIntersectRayTriangle(from, dirOut, vertices[tri.a], vertices[tri.b], vertices[tri.c], tt) && tt > 1.0e-3f && tt < bestT) bestT = tt;
+					}
+					Vec3 snapped = p;
+					bool found = false;
+					if (bestT < 0.40f)
+					{
+						snapped = from + dirOut * (bestT + clearanceOut);
+						found = true;
+					}
+					else
+					{
+						Vec3 q{ 0, 0, 0 };
+						Vec3 nrm{ 0, 0, 1 };
+						float sd = 0;
+						if (NearestOnMesh(from, meshVerts, meshTris, 1.0f, q, nrm, sd) && LengthSq(q - from) < 0.40f * 0.40f)
+						{
+							snapped = q + dirOut * clearanceOut;
+							found = true;
+						}
+					}
+					if (found && LengthSq(snapped - p) < 0.20f * 0.20f)
+					{
+						snapped.z = p.z;
+						loaded[i] = snapped;
+						particles[i].position = snapped;
+						particles[i].previous = snapped;
+					}
+				}
+				return;
+			}
+
 			Vec3 origin{ axis.x, axis.y, minPinZ - 0.10f };
 			for (size_t i = 0; i < isPinned.size() && i < particles.size(); i++)
 			{

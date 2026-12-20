@@ -203,6 +203,15 @@ namespace Rococo::Animatrix
 		std::vector<int32> corners;   // 3 particle indices per triangle, front facing
 		std::vector<Vec2> cornerUVs;  // 3 pattern UVs per triangle
 		std::vector<uint8> coveredBodyTriangles;
+
+		// The skin link debug draw
+		ESkinLinkDebug linkDebugMode = ESkinLinkDebug::Off;
+		std::vector<Tailor::SkinTransferDebugLink> debugLinks;
+		std::vector<Vec3> bodyBindPositions;
+		std::vector<Tailor::GarmentSkinWeights> bodyBindWeights;
+		std::vector<Maths::Triangulation::IndexTriangle> bodyTriangles;
+		std::vector<Vec3> skinnedBodyPositions;
+		Components::ROID debugEntityId;
 		TrousersGuiSettings settings;
 
 		bool IsCreated() const override { return entityId && hasMesh; }
@@ -256,7 +265,7 @@ namespace Rococo::Animatrix
 			return hasMesh;
 		}
 
-		void ComputeBodyCoverage(const Dolls::Geometry::ISubModel& subModel, const Tailor::IDollTailoring& bindBody, const Tailor::TailorMeasurements& measurements, const std::vector<Maths::Physics::ParticleTriangle>& clothTriangles)
+		void ComputeBodyCoverage(const Dolls::Geometry::ISubModel& subModel, const Tailor::IDollTailoring& bindBody, const Tailor::TailorMeasurements& measurements, const Tailor::TrouserMeasurements& tm, const std::vector<Maths::Physics::ParticleTriangle>& clothTriangles)
 		{
 			coveredBodyTriangles.clear();
 			if (subModel.GetLODCount() <= 0 || bindPositions.empty() || clothTriangles.empty()) return;
@@ -285,6 +294,39 @@ namespace Rococo::Animatrix
 			const uint32 trouserRegions = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::LeftLeg | Tailor::BodyRegionMask::RightLeg;
 			Tailor::ComputeCoveredBodyTriangles(bindPositions.data(), (int32)bindPositions.size(), clothTriangles.data(), (int32)clothTriangles.size(),
 				bodyVerts.data(), (int32)bodyVerts.size(), bodyTris.data(), (int32)bodyTris.size(), regions.data(), 0.020f, coveredBodyTriangles.data(), trouserRegions);
+
+			// Besides what the settled cloth covers, the trousers always hide the groin, and long trousers the thighs, so a deep stride never shows skin through them
+			const auto& m = tm.body;
+			auto heightOf = [&m](cr_vec3 q) { return Dot(q, m.up); };
+			float kneeH = min(heightOf(tm.legs[0].knee), heightOf(tm.legs[1].knee));
+			float ankleH = min(heightOf(tm.legs[0].ankle), heightOf(tm.legs[1].ankle));
+			float hemH = ankleH + 0.03f;
+			switch (settings.length)
+			{
+			case ETrouserLength::Shorts: hemH = tm.crotchHeight - 0.45f * (tm.crotchHeight - kneeH); break;
+			case ETrouserLength::Knee:   hemH = kneeH - 0.05f; break;
+			case ETrouserLength::Capri:  hemH = 0.5f * (kneeH + ankleH); break;
+			default: break;
+			}
+			hemH = min(hemH, tm.crotchHeight - 0.05f);
+
+			constexpr float WAIST_MARGIN = 0.025f; // Skin above the waistband, less this, stays visible
+			constexpr float HEM_MARGIN = 0.03f;    // Skin below the hem, less this, stays visible
+			float top = tm.waistHeight - WAIST_MARGIN;
+			float groinBottom = tm.crotchHeight - 0.06f;
+			float bottom = settings.length == ETrouserLength::Shorts ? groinBottom : max(groinBottom, hemH + HEM_MARGIN);
+			const uint32 legRegions = Tailor::BodyRegionMask::LeftLeg | Tailor::BodyRegionMask::RightLeg;
+			for (size_t t = 0; t < bodyTris.size() && t < coveredBodyTriangles.size(); t++)
+			{
+				if (coveredBodyTriangles[t]) continue;
+				const auto& tri = bodyTris[t];
+				if (tri.a < 0 || tri.b < 0 || tri.c < 0 || tri.a >= (int32)bodyVerts.size() || tri.b >= (int32)bodyVerts.size() || tri.c >= (int32)bodyVerts.size()) continue;
+				float h = heightOf((bodyVerts[(size_t)tri.a] + bodyVerts[(size_t)tri.b] + bodyVerts[(size_t)tri.c]) * (1.0f / 3.0f));
+				if (h > top || h < bottom) continue;
+				bool isGroin = h >= groinBottom && (regions[t] & trouserRegions) != 0;
+				bool isThigh = settings.length != ETrouserLength::Shorts && (regions[t] & legRegions) != 0;
+				if (isGroin || isThigh) coveredBodyTriangles[t] = 1;
+			}
 		}
 
 		bool Create(Platform& platform, cstr name, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const TrousersGuiSettings& trousersSettings) override
@@ -372,6 +414,7 @@ namespace Rococo::Animatrix
 				physSettings.particleRadius = 0.008f;
 				physSettings.bendStiffness = 0.35f;
 				physSettings.damping = 0.45f;
+				physSettings.snapPinnedRingToSkin = true; // The pinned waist goes to the skin at its own height, all the way round
 				physSettings.hasFloor = true;
 				physSettings.floorHeight = 0.0f;
 				physics->SetSettings(physSettings);
@@ -400,6 +443,41 @@ namespace Rococo::Animatrix
 					bindNormals[(size_t)i] = norms[i];
 				}
 
+				// The panels are all triangulated anticlockwise in the pattern, but the wrap turns the front left and the back right panels
+				// inside out, so their normals point into the body and cancel those of the other panel along the seams, leaving a dark jagged seam.
+				// Turn each triangle's normal out of the body before averaging them
+				std::vector<Maths::Physics::ParticleTriangle> oriented(physTris, physTris + nTris);
+				for (auto& tri : oriented)
+				{
+					Vec3 a = bindPositions[(size_t)tri.a];
+					Vec3 n = Cross(bindPositions[(size_t)tri.b] - a, bindPositions[(size_t)tri.c] - a);
+					Vec3 c = (a + bindPositions[(size_t)tri.b] + bindPositions[(size_t)tri.c]) * (1.0f / 3.0f);
+					float h = Dot(c, measurements.up);
+					Vec3 axisPoint = measurements.torsoAxis + measurements.up * (h - Dot(measurements.torsoAxis, measurements.up));
+					if (h < trouserMeasurements.crotchHeight)
+					{
+						int32 leg = Dot(c - measurements.torsoAxis, measurements.left) >= 0.0f ? 0 : 1;
+						const auto& L = trouserMeasurements.legs[leg];
+						float hipH = Dot(L.hip, measurements.up);
+						float kneeH = Dot(L.knee, measurements.up);
+						if (h >= kneeH) axisPoint = L.hip + (L.knee - L.hip) * clamp((hipH - h) / max(hipH - kneeH, 0.01f), 0.0f, 1.0f);
+						else axisPoint = L.knee + (L.ankle - L.knee) * clamp((kneeH - h) / max(kneeH - Dot(L.ankle, measurements.up), 0.01f), 0.0f, 1.0f);
+					}
+					Vec3 outward = c - axisPoint;
+					outward = outward - measurements.up * Dot(outward, measurements.up);
+					if (Dot(n, outward) < 0.0f) std::swap(tri.b, tri.c);
+				}
+				std::vector<Vec3> orientedNormals((size_t)nParticles, Vec3{ 0, 0, 0 });
+				for (auto& tri : oriented)
+				{
+					Vec3 a = bindPositions[(size_t)tri.a];
+					Vec3 n = Cross(bindPositions[(size_t)tri.b] - a, bindPositions[(size_t)tri.c] - a);
+					orientedNormals[(size_t)tri.a] = orientedNormals[(size_t)tri.a] + n;
+					orientedNormals[(size_t)tri.b] = orientedNormals[(size_t)tri.b] + n;
+					orientedNormals[(size_t)tri.c] = orientedNormals[(size_t)tri.c] + n;
+				}
+				for (int32 i = 0; i < nParticles; i++) bindNormals[(size_t)i] = NormalizeOr(orientedNormals[(size_t)i], bindNormals[(size_t)i]);
+
 				// Left leg panels take weights from the pelvis and the left leg only, right leg panels from the pelvis and the right leg only,
 				// so no panel across the inner thigh takes weights from the other leg
 				const uint32 leftRegions = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::LeftLeg;
@@ -418,12 +496,17 @@ namespace Rococo::Animatrix
 				Tailor::ClassifyBodyTrianglesByRegion(bindBody, measurements, colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), bodyRegions.data());
 
 				std::vector<Tailor::GarmentSkinWeights> rawWeights((size_t)nParticles);
+				debugLinks.assign((size_t)nParticles, Tailor::SkinTransferDebugLink());
 				Tailor::SkinWeightTransferSettings transferSettings;
 				transferSettings.smoothingPasses = 2;
 				transferSettings.smoothingFactor = 0.5f;
 				Tailor::TransferSkinWeights(bindPositions.data(), nParticles, physTris, nTris, colliderVerts.data(), colliderWeights.data(), (int32)colliderVerts.size(),
 					colliderTris.data(), (int32)colliderTris.size(), transferSettings, rawWeights.data(),
-					(int32)particleRegions.size() == nParticles ? particleRegions.data() : nullptr, bodyRegions.data(), nullptr);
+					(int32)particleRegions.size() == nParticles ? particleRegions.data() : nullptr, bodyRegions.data(), debugLinks.data());
+				bodyBindPositions = colliderVerts;
+				bodyBindWeights = colliderWeights;
+				bodyTriangles = colliderTris;
+				skinnedBodyPositions = colliderVerts;
 
 				std::unordered_map<int32, int32> boneToPalette;
 				paletteBones.clear();
@@ -494,7 +577,7 @@ namespace Rococo::Animatrix
 				trousersBody->SetMeshByName(to_fstring(name));
 
 				std::vector<Maths::Physics::ParticleTriangle> clothTriangles(physTris, physTris + nTris);
-				ComputeBodyCoverage(*subModel, bindBody, measurements, clothTriangles);
+				ComputeBodyCoverage(*subModel, bindBody, measurements, trouserMeasurements, clothTriangles);
 
 				Update(platform, bodyId);
 				return true;
@@ -574,6 +657,21 @@ namespace Rococo::Animatrix
 			if (drawDirtyMesh(platform))
 			{
 			}
+
+			if (trousersBody) trousersBody->SetTransparency(linkDebugMode != ESkinLinkDebug::Off ? SkinLinks::SHIRT_LINK_TRANSPARENCY : 0.0f);
+			if (linkDebugMode != ESkinLinkDebug::Off && !debugLinks.empty())
+			{
+				SkinBodyVertices(*pose);
+				HString name;
+				Strings::Format(name, "%s.skinlinks", meshName.c_str());
+				SkinLinks::BuildMesh(platform, name.c_str(), linkDebugMode, debugLinks.data(), (int32)debugLinks.size(), skinnedPositions.data(), (int32)skinnedPositions.size(), skinnedBodyPositions.data(), (int32)skinnedBodyPositions.size(), bodyTriangles.data(), (int32)bodyTriangles.size(), debugEntityId);
+				auto debugBody = Components::API::ForIBodyComponent::Get(debugEntityId);
+				if (debugBody)
+				{
+					debugBody->SetModelMatrix(dollBody ? dollBody->Model() : Matrix4x4::Identity());
+					debugBody->SetScale(dollBody ? dollBody->Scale() : Vec3{ 1, 1, 1 });
+				}
+			}
 		}
 
 		bool drawDirtyMesh(Platform& platform)
@@ -618,6 +716,49 @@ namespace Rococo::Animatrix
 			cornerUVs.clear();
 			coveredBodyTriangles.clear();
 			meshName = HString();
+			SkinLinks::DestroyMesh(platform, debugEntityId);
+			debugLinks.clear();
+			bodyBindPositions.clear();
+			bodyBindWeights.clear();
+			bodyTriangles.clear();
+			skinnedBodyPositions.clear();
+		}
+
+		void SkinBodyVertices(Dolls::Skinning::ISkeletonPose& pose)
+		{
+			size_t n = bodyBindPositions.size();
+			skinnedBodyPositions.resize(n);
+			for (size_t i = 0; i < n; i++)
+			{
+				const auto& bw = bodyBindWeights[i];
+				Vec3 p{ 0, 0, 0 };
+				float sum = 0;
+				for (int32 k = 0; k < 4; k++)
+				{
+					float w = bw.weight[k];
+					if (w <= 0.0f || bw.bone[k] < 0 || bw.bone[k] >= pose.BoneCount()) continue;
+					p = p + TransformPosition(pose.GetSkinMatrix(bw.bone[k]), bodyBindPositions[i]) * w;
+					sum += w;
+				}
+				skinnedBodyPositions[i] = sum > 0.0f ? p * (1.0f / sum) : bodyBindPositions[i];
+			}
+		}
+
+		void SetLinkDebugMode(ESkinLinkDebug mode) override
+		{
+			linkDebugMode = mode;
+			if (linkDebugMode == ESkinLinkDebug::Off && IsCreated())
+			{
+				auto trousersBody = Components::API::ForIBodyComponent::Get(entityId);
+				if (trousersBody) trousersBody->SetTransparency(0.0f);
+			}
+		}
+
+		ESkinLinkDebug LinkDebugMode() const override { return linkDebugMode; }
+
+		Components::ROID LinkDebugEntityId() const override
+		{
+			return linkDebugMode != ESkinLinkDebug::Off && IsCreated() ? debugEntityId : Components::ROID();
 		}
 
 		void Free() override { delete this; }
