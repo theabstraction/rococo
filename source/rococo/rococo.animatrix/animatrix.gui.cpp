@@ -73,7 +73,7 @@ namespace
 	constexpr int32 STATUS_LINE_CHARS = 52;
 	constexpr int32 TELEMETRY_LINES = 8;
 	constexpr int32 MAX_BUTTONS = 160;
-	constexpr int32 MAX_SLIDERS = 64;
+	constexpr int32 MAX_SLIDERS = 128;
 	constexpr int32 TAB_COUNT = 8;          // EPanelTab, Shirt, Face, Weapons and Cloth included
 	constexpr int32 TOOLBAR_HEIGHT = 40;    // The toolbar at the top left: File, then the tools of the modes, with 32 x 32 icons
 	constexpr int32 TOOL_WIDTH = 40;
@@ -258,6 +258,11 @@ namespace
 		case EAnimatrixAction::ShirtMesh320k: return t.shirt.meshDensityExp == 5;
 		case EAnimatrixAction::ShirtMesh640k: return t.shirt.meshDensityExp == 6;
 		case EAnimatrixAction::ToggleStageTrousers: return t.showTrousers;
+		case EAnimatrixAction::ToggleStageSoles: return t.showSoles;
+		case EAnimatrixAction::ShoeUpperNone: return t.soles.upperStyle == EShoeUpperStyle::None;
+		case EAnimatrixAction::ShoeUpperShoe: return t.soles.upperStyle == EShoeUpperStyle::Shoe;
+		case EAnimatrixAction::ShoeUpperOpenToe: return t.soles.upperStyle == EShoeUpperStyle::OpenToe;
+		case EAnimatrixAction::ShoeUpperSandal: return t.soles.upperStyle == EShoeUpperStyle::Sandal;
 		case EAnimatrixAction::CycleTrouserSkinLinks: return t.trouserSkinLinkDebug != 0;
 		case EAnimatrixAction::TrouserLengthShorts: return t.trousers.length == ETrouserLength::Shorts;
 		case EAnimatrixAction::TrouserLengthKnee: return t.trousers.length == ETrouserLength::Knee;
@@ -301,6 +306,11 @@ namespace
 		case EAnimatrixAction::ToggleBones:
 		case EAnimatrixAction::ToggleStageShirt:
 		case EAnimatrixAction::ToggleStageTrousers:
+		case EAnimatrixAction::ToggleStageSoles:
+		case EAnimatrixAction::ShoeUpperNone:
+		case EAnimatrixAction::ShoeUpperShoe:
+		case EAnimatrixAction::ShoeUpperOpenToe:
+		case EAnimatrixAction::ShoeUpperSandal:
 		case EAnimatrixAction::CycleTrouserSkinLinks:
 		case EAnimatrixAction::CycleStageSkinLinks:
 		case EAnimatrixAction::ToggleShirtDiag:
@@ -571,8 +581,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		int32 clothOnlyRowCount = 0;
 		bool isBuildingClothing = false;
 
-		// The colour pickers of the clothing panel, from the Gui Retained API: 0 shirt body, 1 shirt sleeves, 2 shirt cuffs, 3 trousers
-		enum { CLOTHING_COLOUR_COUNT = 4 };
+		enum { CLOTHING_COLOUR_COUNT = 6 }; // 0 shirt body, 1 shirt sleeves, 2 shirt cuffs, 3 trousers, 4 soles, 5 shoe uppers
 		IGRWidgetColourPicker* colourPickers[CLOTHING_COLOUR_COUNT] = { nullptr };
 		RGBAb shownColours[CLOTHING_COLOUR_COUNT];
 		bool hasShownColour[CLOTHING_COLOUR_COUNT] = { false };
@@ -805,6 +814,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			ShowColour(1, sleeve);
 			ShowColour(2, cuff);
 			ShowColour(3, trousers);
+			ShowColour(4, t.soles.colour);
+			ShowColour(5, t.soles.upperColour);
 		}
 
 		SliderRow* AddSliderRow(cstr name, double minValue, double maxValue, double quantum, double toSetting, cstr format)
@@ -1039,7 +1050,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddButtonRow("Shirt", ERowKind::Toggle, { ButtonSpec{ "Shirt", EAnimatrixAction::ToggleStageShirt }, ButtonSpec{ "Skin links L", EAnimatrixAction::CycleStageSkinLinks }, ButtonSpec{ "Reset", EAnimatrixAction::ResetStageShirt } });
 			AddButtonRow("Diag", ERowKind::Toggle, { ButtonSpec{ "Diag G", EAnimatrixAction::ToggleShirtDiag }, ButtonSpec{ "Dump shirt F9", EAnimatrixAction::DumpShirtSnapshot } });
 			AddButtonRow("Wind", ERowKind::Toggle, { ButtonSpec{ "Shirt wind", EAnimatrixAction::ToggleClothShirtWind } });
-			clothOnlyRows[clothOnlyRowCount++] = lastRow;
+			if (clothOnlyRowCount < MAX_CLOTH_ONLY_ROWS) clothOnlyRows[clothOnlyRowCount++] = lastRow;
 			AddButtonRow("Presets", ERowKind::Choice, { ButtonSpec{ "Tee", EAnimatrixAction::ShirtPresetTee }, ButtonSpec{ "Crop", EAnimatrixAction::ShirtPresetCrop }, ButtonSpec{ "Long slv", EAnimatrixAction::ShirtPresetLongSleeve }, ButtonSpec{ "Fitted", EAnimatrixAction::ShirtPresetFitted }, ButtonSpec{ "Loose", EAnimatrixAction::ShirtPresetLoose } });
 
 			AddButtonRow("Weave", ERowKind::Choice, { ButtonSpec{ "Plain", EAnimatrixAction::ShirtWeavePlain }, ButtonSpec{ "Twill", EAnimatrixAction::ShirtWeaveTwill }, ButtonSpec{ "Herring", EAnimatrixAction::ShirtWeaveHerringbone }, ButtonSpec{ "Basket", EAnimatrixAction::ShirtWeaveBasket } });
@@ -1060,6 +1071,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Upper arm", EAnimatrixSetting::ShirtUpperArmTaper, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
 			AddSlider("Wrist taper", EAnimatrixSetting::ShirtWristTaper, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
 			AddSlider("Cuff height", EAnimatrixSetting::ShirtCuffHeight, 0.0, 0.12, 0.005, 1.0, "%.3f m");
+			AddSlider("Shirt gloss", EAnimatrixSetting::ShirtGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
 
 			AddHeader("Trousers");
 			trouserRows[trouserRowCount++] = lastRow;
@@ -1073,6 +1085,22 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			trouserRows[trouserRowCount++] = lastRow;
 			AddButtonRow("Tr. weave", ERowKind::Choice, { ButtonSpec{ "Plain", EAnimatrixAction::TrouserWeavePlain }, ButtonSpec{ "Twill", EAnimatrixAction::TrouserWeaveTwill }, ButtonSpec{ "Herring", EAnimatrixAction::TrouserWeaveHerringbone }, ButtonSpec{ "Basket", EAnimatrixAction::TrouserWeaveBasket } });
 			trouserRows[trouserRowCount++] = lastRow;
+			AddSlider("Trouser gloss", EAnimatrixSetting::TrouserGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
+			trouserRows[trouserRowCount++] = lastRow;
+
+			AddHeader("Soles");
+			AddButtonRow("Soles", ERowKind::Toggle, { ButtonSpec{ "Soles", EAnimatrixAction::ToggleStageSoles } });
+			AddSlider("Sole height", EAnimatrixSetting::SoleHeight, 0.005, 0.05, 0.001, 1.0, "%.3f m");
+			AddSlider("Toe rise", EAnimatrixSetting::SoleToeRise, 0.0, 0.03, 0.001, 1.0, "%.3f m");
+			AddSlider("Heel elevation", EAnimatrixSetting::SoleHeelElevation, 0.0, 0.03, 0.001, 1.0, "%.3f m");
+			AddColourRow("Sole colour", 4, nullptr, EAnimatrixAction::None);
+			AddSlider("Sole gloss", EAnimatrixSetting::SoleGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
+			AddButtonRow("Upper", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::ShoeUpperNone }, ButtonSpec{ "Shoe", EAnimatrixAction::ShoeUpperShoe }, ButtonSpec{ "Open-Toe", EAnimatrixAction::ShoeUpperOpenToe }, ButtonSpec{ "Sandal", EAnimatrixAction::ShoeUpperSandal } });
+			AddSlider("Collar height", EAnimatrixSetting::ShoeCollarHeight, 0.02, 0.12, 0.001, 1.0, "%.3f m");
+			AddColourRow("Upper colour", 5, nullptr, EAnimatrixAction::None);
+			AddSlider("Upper gloss", EAnimatrixSetting::UpperGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
+			AddSlider("Cloth gloss", EAnimatrixSetting::ClothGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
+			if (clothOnlyRowCount < MAX_CLOTH_ONLY_ROWS) clothOnlyRows[clothOnlyRowCount++] = lastRow;
 			isBuildingClothing = false;
 		}
 
@@ -1662,6 +1690,15 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::ShirtUpperArmTaper: return t.shirt.upperArmTaper;
 			case EAnimatrixSetting::ShirtWristTaper: return t.shirt.wristTaper;
 			case EAnimatrixSetting::ShirtCuffHeight: return t.shirt.cuffHeight;
+			case EAnimatrixSetting::SoleHeight: return t.soles.soleHeight;
+			case EAnimatrixSetting::SoleToeRise: return t.soles.toeRise;
+			case EAnimatrixSetting::SoleHeelElevation: return t.soles.heelElevation;
+			case EAnimatrixSetting::ShoeCollarHeight: return t.soles.collarHeight;
+			case EAnimatrixSetting::ShirtGloss: return t.shirt.gloss;
+			case EAnimatrixSetting::TrouserGloss: return t.trousers.gloss;
+			case EAnimatrixSetting::SoleGloss: return t.soles.soleGloss;
+			case EAnimatrixSetting::UpperGloss: return t.soles.upperGloss;
+			case EAnimatrixSetting::ClothGloss: return clothShown.clothGloss;
 			default: return 0;
 			}
 		}

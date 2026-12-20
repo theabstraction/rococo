@@ -100,6 +100,48 @@ namespace Rococo::Animatrix
 		};
 
 		[[nodiscard]] ISkinnedTrousers* CreateSkinnedTrousers();
+	// ---- animatrix.soles.cpp ----
+
+	// Shoe soles fitted to the doll's own feet, built from the bind-pose foot geometry with the rim tesselator, and attached rigidly to the foot bones
+	ROCOCO_INTERFACE IShoeSoles
+	{
+		[[nodiscard]] virtual bool IsCreated() const = 0;
+		// The ECS entity of the soles, valid while they are created
+		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
+		// How far wearing the soles raises the doll, so the bottom of the soles rests on the floor. 0 while they are not created
+		[[nodiscard]] virtual float LiftHeight() const = 0;
+		// Builds the soles for the doll bodyId from its feet and those of its followers. Destroys any earlier soles. False if the feet could not be found
+		virtual bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const SolesGuiSettings& settings) = 0;
+		// Changes only the colour, without rebuilding
+		virtual void SetAppearance(Platform& platform, const SolesGuiSettings& settings) = 0;
+		// Moves the soles with the doll and attaches each rigidly to its foot bone, as posed now
+		virtual void Update(Platform& platform, Components::ROID bodyId) = 0;
+		virtual void Destroy(Platform& platform) = 0;
+		// The body triangles, LOD 0 in the order the renderer mesh bakes them, of the feet hidden below the entrance of a closed shoe or open-toe shoe. All 0 for soles only and sandals
+		[[nodiscard]] virtual const uint8* HiddenFootTriangles(OUT int32& count) const = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] IShoeSoles* CreateShoeSoles();
+
+	// What ApplySoleLift last did to a doll's bodies, so a lift is never added twice when nothing else moved the doll
+	struct SoleLiftState
+	{
+		bool applied = false;
+		float lift = 0;
+		float lastZ = 0;
+	};
+
+	// Raises the doll body and its followers by lift metres along world z (0 puts them back). Call it after the doll's placement for the frame
+	void ApplySoleLift(Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, float lift, SoleLiftState& state);
+
+	// Gives a garment entity drawn in the doll's model space (the skinned shirt, the skinned trousers and their debug draws) the doll's model matrix and scale as they are now,
+	// so it follows the doll's sole lift. Call it after ApplySoleLift: a garment updated before the lift would otherwise keep the doll's unlifted placement
+	void FollowDollModel(Components::ROID dollBodyId, Components::ROID garmentId);
+
+	// Moves a garment entity drawn in world space with an identity model matrix (the Cloth mode shirt and its debug draws) up by lift metres along world z
+	void LiftWorldEntity(Components::ROID garmentId, float lift);
+
 	// Shared procedural weave shader paths and uniform k x k Phong subdivision helpers for both skinned and Cloth-mode shirts
 	namespace ShirtWeave
 	{

@@ -1434,6 +1434,7 @@ namespace Rococo::Animatrix
 				WriteDrawArrays(bindPositions.data(), bindNormals.data());
 
 				bodiceMaterial = LoadShirtMaterial(platform, weave);
+				bodiceMaterial.gloss = clamp(shirtSettings.gloss, 0.0f, 1.0f);
 				if (!RebuildMesh(platform)) return false;
 
 				entityId = platform.world.ECS.NewROID();
@@ -1572,6 +1573,8 @@ namespace Rococo::Animatrix
 			lastShirtSettings.customSleeveColour = s.customSleeveColour;
 			lastShirtSettings.useCustomCuffColour = s.useCustomCuffColour;
 			lastShirtSettings.customCuffColour = s.customCuffColour;
+			lastShirtSettings.gloss = s.gloss;
+			bodiceMaterial.gloss = clamp(s.gloss, 0.0f, 1.0f);
 			if (!IsCreated()) return;
 			if (RebuildMesh(platform))
 			{
@@ -1610,6 +1613,7 @@ namespace Rococo::Animatrix
 			else
 			{
 				bodiceMaterial = LoadShirtMaterial(platform, weave);
+				bodiceMaterial.gloss = clamp(lastShirtSettings.gloss, 0.0f, 1.0f);
 				if (RebuildMesh(platform))
 				{
 					if (auto shirtBody = Components::API::ForIBodyComponent::Get(entityId))

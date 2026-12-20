@@ -230,7 +230,7 @@ namespace Rococo::Animatrix
 		{
 			if (corners.empty() || meshName.length() == 0) return false;
 			RGBAb tint = settings.useCustomColour ? RGBAb(settings.customColour.red, settings.customColour.green, settings.customColour.blue, 255) : ColourTint(settings.colour, RGBAb(58, 64, 84, 255));
-			auto mat = Graphics::MaterialVertexData::Untextured(tint, 0.05f);
+			auto mat = Graphics::MaterialVertexData::Untextured(tint, clamp(settings.gloss, 0.0f, 1.0f));
 			auto& mb = platform.graphics.meshes;
 			mb.Begin(to_fstring(meshName.c_str()));
 			size_t nTris = corners.size() / 3;
@@ -609,6 +609,7 @@ namespace Rococo::Animatrix
 			settings.useCustomColour = appearance.useCustomColour;
 			settings.customColour = appearance.customColour;
 			settings.weave = appearance.weave;
+			settings.gloss = appearance.gloss;
 			SetColourAndWeave(platform);
 		}
 

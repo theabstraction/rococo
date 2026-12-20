@@ -327,6 +327,7 @@ namespace Rococo::Animatrix
 		bool useCustomCuffColour = false;
 		RGBAb customCuffColour{ 244, 244, 246, 255 };
 		bool tucked = false;            // Tucked: the shirt is hidden below the trouser waist. Untucked: its bottom is let out over the trousers
+		float gloss = 0.05f;            // The gloss of the shirt material, body, sleeves, cuffs and collar, 0 matte to 1 mirror
 	};
 
 
@@ -339,6 +340,29 @@ namespace Rococo::Animatrix
 		Full = 3
 	};
 
+	// The style of the shoe upper over the soles
+	enum class EShoeUpperStyle : int32
+	{
+		None = 0,    // Soles only
+		Shoe,        // A closed shoe: closed heel cup and toe cap, with a collar opening
+		OpenToe,     // A closed heel and vamp, with the toe cap open
+		Sandal       // Two straps, leaving the foot visible
+	};
+
+	// The shoe soles, each fitted to the doll's own foot
+	struct SolesGuiSettings
+	{
+		float soleHeight = 0.018f;     // The thickness of the sole under the foot, 0.005 to 0.05 m. Wearing soles raises the doll by this
+		float toeRise = 0.009f;        // The toe spring: how far the front of the sole curves up towards the toe, 0 to 0.03 m
+		float heelElevation = 0.0f;    // How far the heel is raised above the forefoot, 0 to 0.03 m
+		RGBAb colour{ 42, 36, 32, 255 };
+		EShoeUpperStyle upperStyle = EShoeUpperStyle::Shoe;
+		float collarHeight = 0.055f;   // How far the collar entrance of the shoe rises above the sole top, 0.02 to 0.12 m
+		RGBAb upperColour{ 96, 58, 36, 255 };
+		float soleGloss = 0.06f;       // The gloss of the sole and its sides, 0 matte to 1 mirror
+		float upperGloss = 0.58f;      // The gloss of the top of the upper, 0 matte to 1 mirror. Its sides stay proportionally more matte
+	};
+
 	struct TrousersGuiSettings
 	{
 		ETrouserLength length = ETrouserLength::Full;
@@ -347,6 +371,7 @@ namespace Rococo::Animatrix
 		EShirtWeave weave = EShirtWeave::Twill;
 		bool useCustomColour = false;                    // True if the colour was chosen with the colour picker, in customColour
 		RGBAb customColour{ 34, 52, 108, 255 };
+		float gloss = 0.05f;            // The gloss of the trouser material, 0 matte to 1 mirror
 	};
 
 	// The page the toolbar puts on show
@@ -466,6 +491,16 @@ namespace Rococo::Animatrix
 	};
 
 	// Everything an animatrix SEXML file holds
+	// The gloss of each clothing material, 0 matte to 1 mirror
+	struct ClothingGlossSettings
+	{
+		float shirt = 0.05f;
+		float trousers = 0.05f;
+		float sole = 0.06f;
+		float upper = 0.58f;
+		float cloth = 0.05f;   // The hanging cloth of the Cloth mode
+	};
+
 	struct AnimatrixConfig
 	{
 		HString name;                // A title for the GUI
@@ -477,6 +512,7 @@ namespace Rococo::Animatrix
 		StageLighting lighting;
 		Dolls::IK::WalkSettings walk; // Every parameter of the walk and the run. Those a file leaves out keep the defaults of WalkSettings
 		HString weaponsFile;         // Ping path of the weapons file of the Weapons mode, (Animatrix (WeaponsFile "<ping path>")), or blank for none
+		ClothingGlossSettings clothing; // The gloss of the clothing materials, from an optional (Clothing ...) directive. Save writes the gloss on show
 		WeaponsSettings weapons;     // From the weapons file
 	};
 
@@ -611,6 +647,8 @@ namespace Rococo::Animatrix
 		bool showBones;         // The Show Bones setting
 		bool showShirt;         // The tailored skinned shirt on the runner
 		bool showTrousers;      // The tailored skinned trousers on the runner
+		bool showSoles = false; // The shoe soles fitted to her feet
+		SolesGuiSettings soles; // Thickness, toe rise, heel elevation and colour of the soles
 		TrousersGuiSettings trousers; // Length, fit, colour and weave of the trousers
 		int32 trouserSkinLinkDebug = 0; // The skin link debug draw of the trousers: 0 off, 1 all links, 2 seams and suspect links
 		int32 skinLinkDebug;    // The skin link debug draw of the runner's shirt: 0 off, 1 all links, 2 seams and suspect links
@@ -686,6 +724,10 @@ namespace Rococo::Animatrix
 		virtual void SetTrousersSettings(const TrousersGuiSettings& settings, bool showIfOff = true) = 0;
 		// The skin link debug draw of the trousers: 0 off, 1 all links, 2 seams and suspect links
 		virtual void SetTrouserSkinLinkDebug(int32 mode) = 0;
+		// The shoe soles fitted to her feet: shown or hidden. Wearing them raises the doll by the height of the soles
+		virtual void SetShowSoles(bool isShown) = 0;
+		// Thickness, toe rise, heel elevation and colour of the soles. Changing the shape rebuilds them from her feet
+		virtual void SetSolesSettings(const SolesGuiSettings& settings) = 0;
 		// The skin link debug draw of the shirt, 0 off, 1 all links, 2 seams and suspect links. Turns the shirt on if it is off
 		virtual void SetSkinLinkDebug(int32 mode) = 0;
 		// Seam, pin and penetration/inverted-triangle debug overlay on the runner's shirt (off by default, zero cost when off)
@@ -854,6 +896,10 @@ namespace Rococo::Animatrix
 		virtual void SetTrousersSettings(const TrousersGuiSettings& settings, bool showIfOff = true) = 0;
 		// The skin link debug draw of the trousers: 0 off, 1 all links, 2 seams and suspect links
 		virtual void SetTrouserSkinLinkDebug(int32 mode) = 0;
+		// The shoe soles fitted to her feet: shown or hidden. Wearing them raises the doll by the height of the soles
+		virtual void SetShowSoles(bool isShown) = 0;
+		// Thickness, toe rise, heel elevation and colour of the soles. Changing the shape rebuilds them from her feet
+		virtual void SetSolesSettings(const SolesGuiSettings& settings) = 0;
 		// The AI mode: she moves her feet like a boxer, bobs and weaves, and picks guards and swings herself, her arms and weapon driven by physics
 		virtual void SetAIMode(bool isOn) = 0;
 		// The attack dummy: its distance from the middle of the floor, metres, clamped to its settings, and whether it bobs and turns
@@ -902,6 +948,7 @@ namespace Rococo::Animatrix
 		float damping = 0;             // Per second
 		float gustNow = 0;             // The wind at the middle of the cloth now, metres a second
 		float maxSpeed = 0;            // Of its fastest particle, metres a second
+		float clothGloss = 0.05f;      // The gloss of the hanging cloth
 		float maxStretch = 0;          // Of its most stretched structural link, a fraction over its rest length
 		float kineticEnergy = 0;       // Joules
 		float simulationMs = 0;        // The CPU time of the physics this frame
@@ -966,6 +1013,13 @@ namespace Rococo::Animatrix
 		virtual void SetTrousersSettings(const TrousersGuiSettings& settings, bool showIfOff = true) = 0;
 		// The skin link debug draw of the trousers: 0 off, 1 all links, 2 seams and suspect links
 		virtual void SetTrouserSkinLinkDebug(int32 mode) = 0;
+		// The shoe soles fitted to her feet: shown or hidden. Wearing them raises the doll by the height of the soles
+		virtual void SetShowSoles(bool isShown) = 0;
+		// Thickness, toe rise, heel elevation and colour of the soles. Changing the shape rebuilds them from her feet
+		virtual void SetSolesSettings(const SolesGuiSettings& settings) = 0;
+		// The gloss of the hanging cloth of the Cloth mode, 0 matte to 1 mirror. Rebuilds the cloth mesh, not the scene list
+		virtual void SetClothGloss(float gloss) = 0;
+		[[nodiscard]] virtual float ClothGloss() const = 0;
 
 		// The free camera: drag looks about where the camera is, WASD and the Up and Down arrows fly it, the wheel moves it along its view
 		virtual void DragView(int32 dx, int32 dy) = 0;
@@ -1197,6 +1251,11 @@ namespace Rococo::Animatrix
 		CycleTrouserSkinLinks, // The skin link debug draw of the trousers: Off, All links, Seams and suspect links, and round again
 		ShirtTuckUntucked,    // The shirt hangs over the trousers
 		ShirtTuckTucked,      // The shirt is tucked into the trousers, hidden below the trouser waist
+		ToggleStageSoles,     // Shoe soles fitted to the doll's feet, which raise the doll by the height of the soles
+		ShoeUpperNone,        // Upper styles over the soles
+		ShoeUpperShoe,
+		ShoeUpperOpenToe,
+		ShoeUpperSandal,
 };
 
 	// The values the panel's sliders set
@@ -1219,7 +1278,16 @@ namespace Rococo::Animatrix
 		ShirtUpperArmTaper = 14, // -1 flared to +1 tapered at upper arm
 		ShirtWristTaper = 15,    // -1 flared to +1 tapered at cuff/wrist
 		ShirtCuffHeight = 16,    // 0 no cuffs to 0.12 m
-		Count = 17
+		SoleHeight = 17,         // 0.005 to 0.05 m, the thickness of the shoe soles
+		SoleToeRise = 18,        // 0 to 0.03 m, the toe spring of the shoe soles
+		SoleHeelElevation = 19,  // 0 to 0.03 m, how far the heel is raised above the forefoot
+		ShoeCollarHeight = 20,   // 0.02 to 0.12 m, the height of the shoe collar entrance above the sole top
+		ShirtGloss = 21,         // 0 to 1, the gloss of the shirt material
+		TrouserGloss = 22,       // 0 to 1, the gloss of the trouser material
+		SoleGloss = 23,          // 0 to 1, the gloss of the sole
+		UpperGloss = 24,         // 0 to 1, the gloss of the top of the shoe upper
+		ClothGloss = 25,         // 0 to 1, the gloss of the hanging cloth of the Cloth mode
+		Count = 26
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

@@ -460,6 +460,7 @@ namespace
 
 			presetPing = pingPath;
 			config = loaded;
+			ApplyClothingGloss();
 			presetWalk = config.walk;
 			UseAssets(config);
 			BuildStage();
@@ -502,6 +503,7 @@ namespace
 			}
 
 			config = loaded;
+			ApplyClothingGloss();
 			presetWalk = config.walk;
 			UseAssets(config);
 			// The weapon stage's bodies are let go first, as the track's stage cannot fold the doll's skin while any body is bound to it
@@ -552,9 +554,41 @@ namespace
 			{
 				live.walk = walk;
 			}
+
+			StageTelemetry clothingTelemetry{};
+			stage->GetTelemetry(clothingTelemetry);
+			live.clothing.shirt = clothingTelemetry.shirt.gloss;
+			live.clothing.trousers = clothingTelemetry.trousers.gloss;
+			live.clothing.sole = clothingTelemetry.soles.soleGloss;
+			live.clothing.upper = clothingTelemetry.soles.upperGloss;
+			live.clothing.cloth = clothStage->ClothGloss();
 		}
 
 		// Saves beside the preset as <name>.saved.sexml, so the commented presets are never overwritten
+		// Applies the clothing gloss of a loaded config to the shirt, trousers and shoes of every stage, and to the hanging cloth
+		void ApplyClothingGloss()
+		{
+			StageTelemetry t{};
+			stage->GetTelemetry(t);
+			ShirtGuiSettings shirt = t.shirt;
+			shirt.gloss = config.clothing.shirt;
+			stage->SetShirtSettings(shirt, false);
+			weaponStage->SetShirtSettings(shirt, false);
+			clothStage->SetShirtSettings(shirt, false);
+			TrousersGuiSettings trousers = t.trousers;
+			trousers.gloss = config.clothing.trousers;
+			stage->SetTrousersSettings(trousers, false);
+			weaponStage->SetTrousersSettings(trousers, false);
+			clothStage->SetTrousersSettings(trousers, false);
+			SolesGuiSettings soles = t.soles;
+			soles.soleGloss = config.clothing.sole;
+			soles.upperGloss = config.clothing.upper;
+			stage->SetSolesSettings(soles);
+			weaponStage->SetSolesSettings(soles);
+			clothStage->SetSolesSettings(soles);
+			clothStage->SetClothGloss(config.clothing.cloth);
+		}
+
 		bool SavePreset(HString& savedPing)
 		{
 			char ping[U8FilePath::CAPACITY];
@@ -625,6 +659,7 @@ namespace
 
 			UseAssets(config);
 			BuildStage();
+			ApplyClothingGloss();
 
 			if (keptError.length() > 0)
 			{
@@ -1079,6 +1114,30 @@ namespace
 					clothStage->SetShowTrousers(isShown);
 				}
 				break;
+			case EAnimatrixAction::ShoeUpperNone:
+			case EAnimatrixAction::ShoeUpperShoe:
+			case EAnimatrixAction::ShoeUpperOpenToe:
+			case EAnimatrixAction::ShoeUpperSandal:
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				SolesGuiSettings s = t.soles;
+				s.upperStyle = action == EAnimatrixAction::ShoeUpperNone ? EShoeUpperStyle::None : action == EAnimatrixAction::ShoeUpperShoe ? EShoeUpperStyle::Shoe : action == EAnimatrixAction::ShoeUpperOpenToe ? EShoeUpperStyle::OpenToe : EShoeUpperStyle::Sandal;
+				stage->SetSolesSettings(s);
+				weaponStage->SetSolesSettings(s);
+				clothStage->SetSolesSettings(s);
+			}
+			break;
+			case EAnimatrixAction::ToggleStageSoles:
+				{
+					StageTelemetry t{};
+					stage->GetTelemetry(t);
+					bool isShown = !t.showSoles;
+					stage->SetShowSoles(isShown);
+					weaponStage->SetShowSoles(isShown);
+					clothStage->SetShowSoles(isShown);
+				}
+				break;
 			case EAnimatrixAction::CycleTrouserSkinLinks:
 				{
 					StageTelemetry t{};
@@ -1383,6 +1442,28 @@ namespace
 		void SetClothingColour(int32 part, RGBAb colour) override
 		{
 			RGBAb rgb(colour.red, colour.green, colour.blue, 255);
+			if (part == 5)
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				SolesGuiSettings s = t.soles;
+				s.upperColour = rgb;
+				stage->SetSolesSettings(s);
+				weaponStage->SetSolesSettings(s);
+				clothStage->SetSolesSettings(s);
+				return;
+			}
+			if (part == 4)
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				SolesGuiSettings s = t.soles;
+				s.colour = rgb;
+				stage->SetSolesSettings(s);
+				weaponStage->SetSolesSettings(s);
+				clothStage->SetSolesSettings(s);
+				return;
+			}
 			if (part == 3)
 			{
 				StageTelemetry t{};
@@ -1437,6 +1518,48 @@ namespace
 			case EAnimatrixSetting::ShirtSleeveLength:
 			case EAnimatrixSetting::ShirtUpperArmTaper:
 			case EAnimatrixSetting::ShirtWristTaper:
+			case EAnimatrixSetting::SoleHeight:
+			case EAnimatrixSetting::SoleToeRise:
+			case EAnimatrixSetting::SoleHeelElevation:
+			case EAnimatrixSetting::ShoeCollarHeight:
+			case EAnimatrixSetting::SoleGloss:
+			case EAnimatrixSetting::UpperGloss:
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				SolesGuiSettings s = t.soles;
+				if (setting == EAnimatrixSetting::SoleHeight) s.soleHeight = clamp(value, 0.005f, 0.05f);
+				else if (setting == EAnimatrixSetting::SoleToeRise) s.toeRise = clamp(value, 0.0f, 0.03f);
+				else if (setting == EAnimatrixSetting::SoleHeelElevation) s.heelElevation = clamp(value, 0.0f, 0.03f);
+					else if (setting == EAnimatrixSetting::ShoeCollarHeight) s.collarHeight = clamp(value, 0.02f, 0.12f);
+				else if (setting == EAnimatrixSetting::SoleGloss) s.soleGloss = clamp(value, 0.0f, 1.0f);
+				else s.upperGloss = clamp(value, 0.0f, 1.0f);
+				stage->SetSolesSettings(s);
+				weaponStage->SetSolesSettings(s);
+				clothStage->SetSolesSettings(s);
+				break;
+			}
+			case EAnimatrixSetting::ShirtGloss:
+			{
+				ShirtGuiSettings s = CurrentShirtSettings();
+				s.gloss = clamp(value, 0.0f, 1.0f);
+				ApplyShirtSettings(s);
+			}
+			break;
+			case EAnimatrixSetting::TrouserGloss:
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				TrousersGuiSettings s = t.trousers;
+				s.gloss = clamp(value, 0.0f, 1.0f);
+				stage->SetTrousersSettings(s, false);
+				weaponStage->SetTrousersSettings(s, false);
+				clothStage->SetTrousersSettings(s, false);
+			}
+			break;
+			case EAnimatrixSetting::ClothGloss:
+				clothStage->SetClothGloss(clamp(value, 0.0f, 1.0f));
+				break;
 			case EAnimatrixSetting::ShirtCuffHeight:
 			{
 				StageTelemetry t{};
@@ -2294,6 +2417,7 @@ namespace
 		void ShowConfig(const AnimatrixConfig& shown) override
 		{
 			config = shown;
+			ApplyClothingGloss();
 			hasFaceSkin = false;
 			presetWalk = config.walk;
 			UseAssets(config);

@@ -209,6 +209,10 @@ namespace
 		ShirtGuiSettings shirtSettings;
 		bool showTrousers = false;
 		AutoFree<ISkinnedTrousers> trousers = CreateSkinnedTrousers();
+		bool showSoles = false;
+		AutoFree<IShoeSoles> soles = CreateShoeSoles();
+		SolesGuiSettings solesSettings;
+		SoleLiftState soleLift;
 		TrousersGuiSettings trousersSettings;
 		std::vector<uint8> unionCovered;
 		std::vector<uint8> shownCovered; // The coverage flags the hidden body mesh was last built from
@@ -1167,6 +1171,28 @@ namespace
 					coveredCount = (int32)unionCovered.size();
 				}
 			}
+			// A closed shoe or an open-toe shoe hides the foot triangles below its collar entrance, while the soles are shown. Sole only and sandals hide none
+			if (hasDoll && showSoles && soles->IsCreated())
+			{
+				int32 footCount = 0;
+				const uint8* footHidden = soles->HiddenFootTriangles(OUT footCount);
+				if (footHidden && footCount > 0)
+				{
+					if (covered && coveredCount > 0)
+					{
+						std::vector<uint8> merged(covered, covered + coveredCount);
+						merged.resize((size_t)max(coveredCount, footCount), 0);
+						for (int32 i = 0; i < footCount; i++) merged[(size_t)i] |= footHidden[i];
+						unionCovered.swap(merged);
+					}
+					else
+					{
+						unionCovered.assign(footHidden, footHidden + footCount);
+					}
+					covered = unionCovered.data();
+					coveredCount = (int32)unionCovered.size();
+				}
+			}
 			bool wantHidden = covered != nullptr && coveredCount > 0;
 			bool sameFlags = !wantHidden || (coveredCount == (int32)shownCovered.size() && std::equal(shownCovered.begin(), shownCovered.end(), covered));
 			if (wantHidden == bodyCoverHidden && sameFlags) return;
@@ -1392,6 +1418,7 @@ namespace
 
 			shirt->Destroy(platform);
 			trousers->Destroy(platform);
+			soles->Destroy(platform);
 			if (bodyId) platform.world.ECS.Deprecate(bodyId);
 			if (coveredBodyMeshName.length() > 0)
 			{
@@ -1775,6 +1802,8 @@ namespace
 		// The scene's lists of what it draws: the track, and the doll's entities if it has one. Rebuilt whole, so an entity that was deprecated, such as a doll that failed to set up, is never left in them
 		void RebuildSceneList()
 		{
+			// Before the stage is built its track, markers and steps do not exist yet, and settings can arrive before then (the clothing gloss of the config at start)
+			if (!trackId || !markersId || !stepsId) return;
 			auto& sb = platform.graphics.scene.Builder();
 			sb.Clear();
 			sb.AddStatics(trackId);
@@ -1807,6 +1836,10 @@ namespace
 				if (showTrousers && trousers->LinkDebugEntityId())
 				{
 					sb.AddDynamicObject(trousers->LinkDebugEntityId());
+				}
+				if (showSoles && soles->IsCreated())
+				{
+					sb.AddStatics(soles->EntityId());
 				}
 			}
 			isLinkDebugInScene = showShirt && shirt->IsCreated() && (bool)shirt->LinkDebugEntityId();
@@ -1855,6 +1888,8 @@ namespace
 			CreateDoll();
 			if (showShirt && hasDoll) shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
 			if (showTrousers && hasDoll) trousers->Create(platform, "animatrix.stage.trousers", config.doll, bodyId, followerIds, followerEntityCount, trousersSettings);
+			if (showSoles && hasDoll) soles->Create(platform, "animatrix.stage.soles", config.doll, bodyId, followerIds, followerEntityCount, solesSettings);
+			soleLift = SoleLiftState();
 			ApplyShirtTrouserLayer();
 			bodyCoverSource = nullptr;
 			SyncBodyCover();
@@ -1986,6 +2021,7 @@ namespace
 
 			if (hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
 			if (hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
+			UpdateSoles();
 			SyncLinkDebugScene();
 			UpdateCamera(realDt);
 			UpdateLights();
@@ -1998,6 +2034,7 @@ namespace
 			AdvanceBy(config.playback.fixedStepSeconds);
 			if (hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
 			if (hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
+			UpdateSoles();
 			SyncLinkDebugScene();
 			UpdateLights();
 			BuildBonesIfStale();
@@ -2038,6 +2075,7 @@ namespace
 			}
 			if (hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
 			if (hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
+			UpdateSoles();
 			SyncLinkDebugScene();
 			SyncBodyCover();
 		}
@@ -2052,6 +2090,7 @@ namespace
 			}
 			if (hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
 			if (hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
+			UpdateSoles();
 			SyncLinkDebugScene();
 		}
 
@@ -2071,6 +2110,7 @@ namespace
 			trouserSkinLinkDebug = clamp(mode, 0, 2);
 			trousers->SetLinkDebugMode((ESkinLinkDebug)trouserSkinLinkDebug);
 			if (hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
+			UpdateSoles();
 			RebuildSceneList();
 		}
 
@@ -2089,6 +2129,43 @@ namespace
 			}
 			shirt->SetTrouserLayer(bp, n, waist, Vec3{ 0, 0, 1 }, shirtSettings.tucked);
 			if (hasDoll && shirt->IsCreated()) shirt->Update(platform, bodyId);
+		}
+
+		// The soles ride on her feet, and wearing them raises her by their height so their bottoms rest on the floor
+		void UpdateSoles()
+		{
+			if (!hasDoll) return;
+			bool worn = showSoles && soles->IsCreated();
+			ApplySoleLift(bodyId, followerIds, followerEntityCount, worn ? soles->LiftHeight() : 0.0f, soleLift);
+			if (worn) soles->Update(platform, bodyId);
+
+			// The shirt and trousers take the doll's model matrix in their own update, which runs before the lift, so they are given it again now it is lifted
+			FollowDollModel(bodyId, shirt->EntityId());
+			FollowDollModel(bodyId, shirt->LinkDebugEntityId());
+			FollowDollModel(bodyId, shirt->DiagOverlayEntityId());
+			FollowDollModel(bodyId, trousers->EntityId());
+			FollowDollModel(bodyId, trousers->LinkDebugEntityId());
+		}
+
+		void SetShowSoles(bool isShown) override
+		{
+			if (showSoles == isShown) return;
+			showSoles = isShown;
+			if (showSoles && hasDoll && !soles->IsCreated()) soles->Create(platform, "animatrix.stage.soles", config.doll, bodyId, followerIds, followerEntityCount, solesSettings);
+			UpdateSoles();
+			SyncBodyCover();
+			RebuildSceneList();
+		}
+
+		void SetSolesSettings(const SolesGuiSettings& settings) override
+		{
+			bool shapeChanged = fabsf(settings.soleHeight - solesSettings.soleHeight) > 1.0e-5f || fabsf(settings.toeRise - solesSettings.toeRise) > 1.0e-5f || fabsf(settings.heelElevation - solesSettings.heelElevation) > 1.0e-5f || settings.upperStyle != solesSettings.upperStyle || fabsf(settings.collarHeight - solesSettings.collarHeight) > 1.0e-5f;
+			solesSettings = settings;
+			if (shapeChanged && hasDoll && soles->IsCreated()) soles->Create(platform, "animatrix.stage.soles", config.doll, bodyId, followerIds, followerEntityCount, solesSettings);
+			else if (soles->IsCreated()) soles->SetAppearance(platform, solesSettings);
+			UpdateSoles();
+			SyncBodyCover();
+			RebuildSceneList();
 		}
 
 		void SetShowTrousers(bool isShown) override
@@ -2178,6 +2255,7 @@ namespace
 				shirtSettings.collar != settings.collar;
 			bool densityChanged = shirtSettings.meshDensityExp != settings.meshDensityExp;
 			bool weaveChanged = shirtSettings.weave != settings.weave;
+			bool glossChanged = fabsf(shirtSettings.gloss - settings.gloss) > 1.0e-4f;
 			bool colourChanged =
 				shirtSettings.bodyColour != settings.bodyColour ||
 				shirtSettings.sleeveColour != settings.sleeveColour ||
@@ -2204,7 +2282,7 @@ namespace
 			else
 			{
 				if (densityChanged) shirt->SetMeshDensityExp(platform, shirtSettings.meshDensityExp);
-				if (colourChanged)
+				if (colourChanged || glossChanged)
 				{
 					shirt->SetColours(platform, shirtSettings);
 				}
@@ -2441,6 +2519,8 @@ namespace
 			t.showBones = showBones;
 			t.showShirt = showShirt;
 			t.showTrousers = showTrousers;
+			t.showSoles = showSoles;
+			t.soles = solesSettings;
 			t.trouserSkinLinkDebug = trouserSkinLinkDebug;
 			t.trousers = trousersSettings;
 			t.skinLinkDebug = skinLinkDebug;

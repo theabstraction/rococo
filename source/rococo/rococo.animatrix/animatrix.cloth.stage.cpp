@@ -622,11 +622,16 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 		bool isMaterialTried = false;
 		bool isTextured = false;
 		MaterialVertexData clothMaterial = MaterialVertexData::Untextured(CANVAS_COLOUR, 0.05f);
+		float clothGloss = 0.05f;   // The gloss of the hanging cloth, chosen in the Clothing panel or by (Clothing (ClothGloss ...))
 		MaterialVertexData shirtMaterial = MaterialVertexData::Untextured(SHIRT_FLAT_COLOUR, 0.05f);
 		bool isShirtWoven = false;                  // The shirt is drawn with the weave shader, dyed with its vertex colours
 		ShirtGuiSettings shirtSettings;             // The tailored shirt's fit and sleeve colour
 		bool showTrousers = false;
 		AutoFree<ISkinnedTrousers> trousers = CreateSkinnedTrousers();
+		bool showSoles = false;
+		AutoFree<IShoeSoles> soles = CreateShoeSoles();
+		SolesGuiSettings solesSettings;
+		SoleLiftState soleLift;
 		TrousersGuiSettings trousersSettings;
 		int32 trouserSkinLinkDebug = 0; // ESkinLinkDebug of the trousers' skin link debug draw
 		std::vector<uint8> shirtSleeveTriangles;    // 1 for each shirt triangle of a sleeve, in the physics' triangle order
@@ -768,6 +773,8 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			ShirtDiag::DestroyOverlayMesh(platform, diagOverlayId);
 			isDiagOverlayInScene = false;
 			trousers->Destroy(platform);
+			soles->Destroy(platform);
+			soleLift = SoleLiftState();
 			DestroyDoll();
 			hasShirt = false;
 		}
@@ -775,6 +782,14 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 		// ---- The material ----
 
 		// The wool of the HV materials, from the cooked assets. Without -assets:, or if the file is not there, the cloth is a flat canvas colour
+		// The shirt material with the gloss chosen in the Clothing panel
+		MaterialVertexData GlossedShirtMaterial() const
+		{
+			MaterialVertexData m = shirtMaterial;
+			m.gloss = clamp(shirtSettings.gloss, 0.0f, 1.0f);
+			return m;
+		}
+
 		void EnsureMaterial()
 		{
 			if (isMaterialTried) return;
@@ -981,7 +996,9 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 				return Vec2{ column / (float)(COLUMNS - 1), row / (float)(ROWS - 1) };
 			});
 			flag->UpdateNormals();
-			flagDrawing.Build(platform, *flag, clothMaterial);
+			MaterialVertexData flagMaterial = clothMaterial;
+			flagMaterial.gloss = clamp(clothGloss, 0.0f, 1.0f);
+			flagDrawing.Build(platform, *flag, flagMaterial);
 		}
 
 		// ---- The doll ----
@@ -1299,7 +1316,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 					shirtPinnedFlags[(size_t)pi] = pArr[pi].inverseMass <= 0.0f ? 1 : 0;
 					shirtPrevPositions[(size_t)pi] = pArr[pi].position;
 				}
-				MaterialVertexData bodyMat = ShirtBodyMaterial(shirtMaterial, shirtSettings);
+				MaterialVertexData bodyMat = ShirtBodyMaterial(GlossedShirtMaterial(), shirtSettings);
 				shirtDrawing.Build(platform, *shirt, bodyMat, &shirtSleeveTriangles, ShirtSleeveMaterial(bodyMat, shirtSettings), ShirtCuffMaterial(bodyMat, shirtSettings));
 				if (isShirtWoven)
 				{
@@ -1406,6 +1423,10 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 				if (showTrousers && trousers->LinkDebugEntityId())
 				{
 					sb.AddDynamicObject(trousers->LinkDebugEntityId());
+				}
+				if (showSoles && soles->IsCreated() && soles->EntityId())
+				{
+					sb.AddStatics(soles->EntityId());
 				}
 				if (isShirtOn && hasShirt)
 				{
@@ -1621,12 +1642,13 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			flagDrawing.solidId = CreateBody(CLOTH_MESH);
 			flagDrawing.wireBodyId = CreateBody(CLOTH_WIRE_MESH);
 
-			if (showTrousers) isDollShown = true;
+			if (showTrousers || showSoles) isDollShown = true;
 			if (isDollShown)
 			{
 				CreateDoll();
 				if (isShirtOn) CreateShirt();
 				if (showTrousers) CreateTrousers();
+				if (showSoles) CreateSoles();
 			}
 				ApplyShirtTrouserLayer();
 
@@ -1679,6 +1701,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			}
 
 			if (isDollShown && hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, dollBodyId);
+			UpdateSoles();
 
 			UpdateLinkDebug();
 			UpdateDiagOverlay();
@@ -1810,7 +1833,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			if (hasShirt)
 			{
 				// The clipped shirt carries spare triangles, so its mesh is made again, with its UVs clipped, whenever the clip changes
-				MaterialVertexData bodyMat = ShirtBodyMaterial(shirtMaterial, shirtSettings);
+				MaterialVertexData bodyMat = ShirtBodyMaterial(GlossedShirtMaterial(), shirtSettings);
 				shirtDrawing.Build(platform, *shirt, bodyMat, &shirtSleeveTriangles, ShirtSleeveMaterial(bodyMat, shirtSettings), ShirtCuffMaterial(bodyMat, shirtSettings));
 				if (auto body = API::ForIBodyComponent::Get(shirtDrawing.solidId)) body->SetMeshByName(to_fstring(SHIRT_MESH));
 				if (isShirtWoven)
@@ -1819,6 +1842,70 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 				}
 				shirtDrawing.Update(platform, *shirt, isWireframe);
 			}
+		}
+
+		void CreateSoles()
+		{
+			if (!hasDoll) return;
+			soles->Create(platform, "animatrix.cloth.soles", doll, dollBodyId, dollFollowerIds, dollFollowerCount, solesSettings);
+		}
+
+		// The soles ride on her feet, and wearing them raises her by their height so their bottoms rest on the floor
+		void UpdateSoles()
+		{
+			if (!isDollShown || !hasDoll) return;
+			bool worn = showSoles && soles->IsCreated();
+			ApplySoleLift(dollBodyId, dollFollowerIds, dollFollowerCount, worn ? soles->LiftHeight() : 0.0f, soleLift);
+			if (worn) soles->Update(platform, dollBodyId);
+
+			// The trousers take the doll's model matrix in their own update, which runs before the lift, so they are given it again now it is lifted.
+			// The Cloth shirt and its debug draws are in world space on identity matrices, as her body was before the lift, so they are raised by the lift
+			FollowDollModel(dollBodyId, trousers->EntityId());
+			FollowDollModel(dollBodyId, trousers->LinkDebugEntityId());
+			float lift = soleLift.applied ? soleLift.lift : 0.0f;
+			LiftWorldEntity(shirtDrawing.solidId, lift);
+			LiftWorldEntity(shirtDrawing.wireBodyId, lift);
+			LiftWorldEntity(linkDebugId, lift);
+			LiftWorldEntity(diagOverlayId, lift);
+		}
+
+		void SetShowSoles(bool isShown) override
+		{
+			if (showSoles == isShown) return;
+			showSoles = isShown;
+			if (!isActive) return;
+			if (showSoles)
+			{
+				if (!isDollShown) SetDollShown(true);
+				if (!hasDoll) CreateDoll();
+				CreateSoles();
+			}
+			UpdateSoles();
+			if (isActive) RebuildSceneList();
+		}
+
+		void SetClothGloss(float gloss) override
+		{
+			gloss = clamp(gloss, 0.0f, 1.0f);
+			if (fabsf(gloss - clothGloss) < 1.0e-4f) return;
+			clothGloss = gloss;
+			if (!isActive || !flag) return;
+			MaterialVertexData flagMaterial = clothMaterial;
+			flagMaterial.gloss = clothGloss;
+			flagDrawing.Build(platform, *flag, flagMaterial);
+			if (auto body = API::ForIBodyComponent::Get(flagDrawing.solidId)) body->SetMeshByName(to_fstring(CLOTH_MESH));
+		}
+
+		float ClothGloss() const override { return clothGloss; }
+
+		void SetSolesSettings(const SolesGuiSettings& settings) override
+		{
+			bool shapeChanged = fabsf(settings.soleHeight - solesSettings.soleHeight) > 1.0e-5f || fabsf(settings.toeRise - solesSettings.toeRise) > 1.0e-5f || fabsf(settings.heelElevation - solesSettings.heelElevation) > 1.0e-5f || settings.upperStyle != solesSettings.upperStyle || fabsf(settings.collarHeight - solesSettings.collarHeight) > 1.0e-5f;
+			solesSettings = settings;
+			if (shapeChanged && hasDoll && soles->IsCreated()) CreateSoles();
+			else if (soles->IsCreated()) soles->SetAppearance(platform, solesSettings);
+			UpdateSoles();
+			if (isActive) RebuildSceneList();
 		}
 
 		void SetShowTrousers(bool isShown) override
@@ -1874,6 +1961,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 				CreateDoll();
 				if (isShirtOn) CreateShirt();
 				if (showTrousers) CreateTrousers();
+				if (showSoles) CreateSoles();
 				ApplyShirtTrouserLayer();
 			}
 			RebuildSceneList();
@@ -1898,6 +1986,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 				shirtSettings.useCustomSleeveColour != settings.useCustomSleeveColour || (settings.useCustomSleeveColour && !(shirtSettings.customSleeveColour.red == settings.customSleeveColour.red && shirtSettings.customSleeveColour.green == settings.customSleeveColour.green && shirtSettings.customSleeveColour.blue == settings.customSleeveColour.blue)) ||
 				shirtSettings.useCustomCuffColour != settings.useCustomCuffColour || (settings.useCustomCuffColour && !(shirtSettings.customCuffColour.red == settings.customCuffColour.red && shirtSettings.customCuffColour.green == settings.customCuffColour.green && shirtSettings.customCuffColour.blue == settings.customCuffColour.blue));
 			bool weaveChanged = shirtSettings.weave != settings.weave;
+			bool glossChanged = fabsf(shirtSettings.gloss - settings.gloss) > 1.0e-4f;
 			shirtSettings = settings;
 
 			if (!isShirtOn)
@@ -1913,9 +2002,9 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			}
 			else if ((colourChanged || weaveChanged) && hasShirt)
 			{
-				if (colourChanged)
+				if (colourChanged || glossChanged)
 				{
-					MaterialVertexData bodyMat = ShirtBodyMaterial(shirtMaterial, shirtSettings);
+					MaterialVertexData bodyMat = ShirtBodyMaterial(GlossedShirtMaterial(), shirtSettings);
 					shirtDrawing.Build(platform, *shirt, bodyMat, &shirtSleeveTriangles, ShirtSleeveMaterial(bodyMat, shirtSettings), ShirtCuffMaterial(bodyMat, shirtSettings));
 					if (auto body = API::ForIBodyComponent::Get(shirtDrawing.solidId)) body->SetMeshByName(to_fstring(SHIRT_MESH));
 				}
@@ -2076,6 +2165,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 		{
 			t = ClothTelemetry();
 			t.isActive = isActive;
+			t.clothGloss = clothGloss;
 			t.isTextured = isTextured;
 			t.material = materialText.length() > 0 ? materialText.c_str() : CLOTH_MATERIAL_FILE;
 			ClothPhysicsStats stats;

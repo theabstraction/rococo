@@ -628,6 +628,20 @@ namespace
 		if (lighting.shadowBiasClamp < 0 || lighting.shadowBiasClamp > 0.1f) ThrowSex(d.S(), "ShadowBiasClamp must be 0 to 0.1");
 	}
 
+	void ParseClothing(const ISEXMLDirective& d, Animatrix::ClothingGlossSettings& clothing)
+	{
+		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
+		{
+			auto& a = d.GetAttributeByIndex(i);
+			if (Eq(a.Name(), "ShirtGloss")) clothing.shirt = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(a.Name(), "TrouserGloss")) clothing.trousers = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(a.Name(), "SoleGloss")) clothing.sole = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(a.Name(), "UpperGloss")) clothing.upper = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(a.Name(), "ClothGloss")) clothing.cloth = clamp(GetFloat(a), 0.0f, 1.0f);
+			else ThrowUnknown(d, a);
+		}
+	}
+
 	void ParseWalk(const ISEXMLDirective& d, WalkSettings& walk)
 	{
 		for (size_t i = 0; i < d.NumberOfAttributes(); i++)
@@ -1548,7 +1562,16 @@ namespace Rococo::Animatrix
 		{ "Sleeve length", "How far the sleeves reach down the arm: 0.20 is a short cap sleeve, 0.60 a T-shirt, 1.00 the elbow, and up to 1.95 a full wrist-length sleeve." },
 		{ "Upper arm", "Taper of the sleeve around the bicep and elbow. Positive tightens the upper sleeve; negative widens it." },
 		{ "Wrist taper", "Taper of the sleeve cuff at the wrist or sleeve end. Positive cinches the cuff snug; negative flares it wider." },
-		{ "Cuff height", "Height of the turned cuff band at the end of each sleeve, in metres. 0 for no cuffs. The cuff hem turns in onto the arm." }
+		{ "Cuff height", "Height of the turned cuff band at the end of each sleeve, in metres. 0 for no cuffs. The cuff hem turns in onto the arm." },
+	{ "Sole height", "The thickness of the shoe soles, in metres. Wearing soles raises her by this, so the bottoms of the soles rest on the floor." },
+	{ "Toe rise", "The toe spring: how far the front of the soles curves up towards the toe, as flat soled shoes do, in metres." },
+	{ "Heel elevation", "How far the heel of each sole is raised above the forefoot, in metres. The soles stay rigid." },
+	{ "Collar height", "How far the collar entrance of the shoe rises above the sole top, in metres. The foot is hidden below the entrance of a shoe or an open-toe shoe." },
+	{ "Shirt gloss", "The gloss of the shirt material, 0 matte to 1 mirror." },
+	{ "Trouser gloss", "The gloss of the trouser material, 0 matte to 1 mirror." },
+	{ "Sole gloss", "The gloss of the sole and its sides, 0 matte to 1 mirror." },
+	{ "Upper gloss", "The gloss of the top of the shoe upper, 0 matte to 1 mirror. Its sides stay more matte, in proportion." },
+	{ "Cloth gloss", "The gloss of the hanging cloth of the Cloth mode, 0 matte to 1 mirror." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -1686,7 +1709,8 @@ namespace Rococo::Animatrix
 					else if (Eq(fqName, "Display")) ParseDisplay(d, config.display);
 					else if (Eq(fqName, "Lighting")) ParseLighting(d, config.lighting);
 					else if (Eq(fqName, "Walk")) ParseWalk(d, config.walk);
-					else ThrowSex(d.S(), "Unknown directive (%s ...). Known: Animatrix, Doll, Section, SkinFold, FaceNode, WeaponHand, BodyCapsule, Gaze, TargetSpot, Stage, Step, Playback, Display, Lighting, Walk", fqName);
+					else if (Eq(fqName, "Clothing")) ParseClothing(d, config.clothing);
+					else ThrowSex(d.S(), "Unknown directive (%s ...). Known: Animatrix, Doll, Section, SkinFold, FaceNode, WeaponHand, BodyCapsule, Gaze, TargetSpot, Stage, Step, Playback, Display, Lighting, Walk, Clothing", fqName);
 				}
 
 				bool isDollFile = config.dollFile.length() > 0;
@@ -1982,6 +2006,15 @@ namespace Rococo::Animatrix
 				AppendNumber(b, p.name, ReadSettings(config.walk, p));
 			}
 		}
+		b.CloseDirective();
+
+		// The gloss of the clothing materials, 0 matte to 1 mirror
+		b.AddDirective("Clothing");
+		AppendNumber(b, "ShirtGloss", config.clothing.shirt);
+		AppendNumber(b, "TrouserGloss", config.clothing.trousers);
+		AppendNumber(b, "SoleGloss", config.clothing.sole);
+		AppendNumber(b, "UpperGloss", config.clothing.upper);
+		AppendNumber(b, "ClothGloss", config.clothing.cloth);
 		b.CloseDirective();
 		b.ValidateClosed();
 	}

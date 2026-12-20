@@ -304,6 +304,10 @@ namespace
 		ShirtGuiSettings shirtSettings;
 		bool showTrousers = false;
 		AutoFree<ISkinnedTrousers> trousers = CreateSkinnedTrousers();
+		bool showSoles = false;
+		AutoFree<IShoeSoles> soles = CreateShoeSoles();
+		SolesGuiSettings solesSettings;
+		SoleLiftState soleLift;
 		TrousersGuiSettings trousersSettings;
 		int32 trouserSkinLinkDebug = 0; // ESkinLinkDebug of the trousers' skin link debug draw
 
@@ -533,6 +537,8 @@ namespace
 			opponent = nullptr; // Its bodies go with it
 			shirt->Destroy(platform);
 			trousers->Destroy(platform);
+			soles->Destroy(platform);
+			soleLift = SoleLiftState();
 			Deprecate(bodyId);
 			for (int32 i = 0; i < followerEntityCount; i++)
 			{
@@ -1230,6 +1236,10 @@ namespace
 				{
 					sb.AddDynamicObject(trousers->LinkDebugEntityId());
 				}
+				if (!host && showSoles && soles->IsCreated())
+				{
+					sb.AddStatics(soles->EntityId());
+				}
 			}
 			if (weaponId && Weapon()) sb.AddDynamicObject(weaponId);
 			if (showVolumes && volumesId) sb.AddDynamicObject(volumesId);
@@ -1244,6 +1254,7 @@ namespace
 				StepDead(dt);
 				if (!host && hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
 				if (!host && hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
+				UpdateSoles();
 				return;
 			}
 			auto* target = Target();
@@ -1255,6 +1266,7 @@ namespace
 				PoseAt(dt);
 				if (!host && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
 				if (!host && hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
+				UpdateSoles();
 			}
 		}
 
@@ -3916,6 +3928,7 @@ namespace
 			ResetToStance();
 			if (!host && showShirt && hasDoll) shirt->Create(platform, "animatrix.weapons.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
 			if (!host && showTrousers && hasDoll) trousers->Create(platform, "animatrix.weapons.trousers", config.doll, bodyId, followerIds, followerEntityCount, trousersSettings);
+			if (!host && showSoles && hasDoll) soles->Create(platform, "animatrix.weapons.soles", config.doll, bodyId, followerIds, followerEntityCount, solesSettings);
 			ApplyShirtTrouserLayer();
 			if (!host)
 			{
@@ -4050,6 +4063,7 @@ namespace
 				shirtSettings.collar != settings.collar;
 			bool densityChanged = shirtSettings.meshDensityExp != settings.meshDensityExp;
 			bool weaveChanged = shirtSettings.weave != settings.weave;
+			bool glossChanged = fabsf(shirtSettings.gloss - settings.gloss) > 1.0e-4f;
 			bool colourChanged =
 				shirtSettings.bodyColour != settings.bodyColour ||
 				shirtSettings.sleeveColour != settings.sleeveColour ||
@@ -4074,7 +4088,7 @@ namespace
 			else
 			{
 				if (densityChanged) shirt->SetMeshDensityExp(platform, shirtSettings.meshDensityExp);
-				if (colourChanged)
+				if (colourChanged || glossChanged)
 				{
 					shirt->SetColours(platform, shirtSettings);
 				}
@@ -4126,6 +4140,42 @@ namespace
 			}
 			shirt->SetTrouserLayer(bp, n, waist, Vec3{ 0, 0, 1 }, shirtSettings.tucked);
 			if (hasDoll && shirt->IsCreated()) shirt->Update(platform, bodyId);
+		}
+
+		// The soles ride on her feet, and wearing them raises her by their height so their bottoms rest on the floor
+		void UpdateSoles()
+		{
+			if (host || !hasDoll) return;
+			bool worn = showSoles && soles->IsCreated();
+			ApplySoleLift(bodyId, followerIds, followerEntityCount, worn ? soles->LiftHeight() : 0.0f, soleLift);
+			if (worn) soles->Update(platform, bodyId);
+
+			// The shirt and trousers take the doll's model matrix in their own update, which runs before the lift, so they are given it again now it is lifted
+			FollowDollModel(bodyId, shirt->EntityId());
+			FollowDollModel(bodyId, shirt->LinkDebugEntityId());
+			FollowDollModel(bodyId, shirt->DiagOverlayEntityId());
+			FollowDollModel(bodyId, trousers->EntityId());
+			FollowDollModel(bodyId, trousers->LinkDebugEntityId());
+		}
+
+		void SetShowSoles(bool isShown) override
+		{
+			if (host || showSoles == isShown) return;
+			showSoles = isShown;
+			if (showSoles && isActive && hasDoll && !soles->IsCreated()) soles->Create(platform, "animatrix.weapons.soles", config.doll, bodyId, followerIds, followerEntityCount, solesSettings);
+			UpdateSoles();
+			if (isActive) RebuildSceneList();
+		}
+
+		void SetSolesSettings(const SolesGuiSettings& settings) override
+		{
+			if (host) return;
+			bool shapeChanged = fabsf(settings.soleHeight - solesSettings.soleHeight) > 1.0e-5f || fabsf(settings.toeRise - solesSettings.toeRise) > 1.0e-5f || fabsf(settings.heelElevation - solesSettings.heelElevation) > 1.0e-5f || settings.upperStyle != solesSettings.upperStyle || fabsf(settings.collarHeight - solesSettings.collarHeight) > 1.0e-5f;
+			solesSettings = settings;
+			if (shapeChanged && isActive && hasDoll && soles->IsCreated()) soles->Create(platform, "animatrix.weapons.soles", config.doll, bodyId, followerIds, followerEntityCount, solesSettings);
+			else if (soles->IsCreated()) soles->SetAppearance(platform, solesSettings);
+			UpdateSoles();
+			if (isActive) RebuildSceneList();
 		}
 
 		void SetShowTrousers(bool isShown) override
