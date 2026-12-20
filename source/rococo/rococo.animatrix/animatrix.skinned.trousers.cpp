@@ -217,7 +217,8 @@ namespace Rococo::Animatrix
 		bool RebuildMesh(Platform& platform)
 		{
 			if (corners.empty() || meshName.length() == 0) return false;
-			auto mat = Graphics::MaterialVertexData::Untextured(ColourTint(settings.colour, RGBAb(58, 64, 84, 255)), 0.05f);
+			RGBAb tint = settings.useCustomColour ? RGBAb(settings.customColour.red, settings.customColour.green, settings.customColour.blue, 255) : ColourTint(settings.colour, RGBAb(58, 64, 84, 255));
+			auto mat = Graphics::MaterialVertexData::Untextured(tint, 0.05f);
 			auto& mb = platform.graphics.meshes;
 			mb.Begin(to_fstring(meshName.c_str()));
 			size_t nTris = corners.size() / 3;
@@ -511,6 +512,15 @@ namespace Rococo::Animatrix
 			skinnedPositions.clear();
 			skinnedNormals.clear();
 			RebuildMesh(platform);
+		}
+
+		void SetAppearance(Platform& platform, const TrousersGuiSettings& appearance) override
+		{
+			settings.colour = appearance.colour;
+			settings.useCustomColour = appearance.useCustomColour;
+			settings.customColour = appearance.customColour;
+			settings.weave = appearance.weave;
+			SetColourAndWeave(platform);
 		}
 
 		void SetColour(Platform& platform, EShirtSleeveColour colour) override

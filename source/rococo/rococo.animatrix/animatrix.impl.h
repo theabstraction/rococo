@@ -35,6 +35,8 @@ namespace Rococo::Animatrix
 		virtual void SetBodyColour(Platform& platform, EShirtSleeveColour colour) = 0;
 		// Updates only the sleeve colour on the existing shirt mesh immediately, without re-draping
 		virtual void SetSleeveColour(Platform& platform, EShirtSleeveColour colour) = 0;
+		// Takes the body, sleeve and cuff colours of the settings, presets or colours chosen with the colour picker, without re-draping
+		virtual void SetColours(Platform& platform, const ShirtGuiSettings& settings) = 0;
 		// Updates only the cuff colour on the existing shirt mesh immediately, without re-draping
 		virtual void SetCuffColour(Platform& platform, EShirtSleeveColour colour) = 0;
 		// Swaps the procedural weave pixel shader on the existing shirt mesh immediately, without re-draping
@@ -73,6 +75,8 @@ namespace Rococo::Animatrix
 			virtual bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const TrousersGuiSettings& settings) = 0;
 			// Changes the colour or the weave on the existing mesh, without re-drafting
 			virtual void SetColour(Platform& platform, EShirtSleeveColour colour) = 0;
+		// Takes the colour, preset or chosen with the colour picker, and the weave of the settings, without re-drafting
+		virtual void SetAppearance(Platform& platform, const TrousersGuiSettings& settings) = 0;
 			virtual void SetWeave(Platform& platform, EShirtWeave weave) = 0;
 			virtual void Update(Platform& platform, Components::ROID bodyId) = 0;
 			virtual void Destroy(Platform& platform) = 0;

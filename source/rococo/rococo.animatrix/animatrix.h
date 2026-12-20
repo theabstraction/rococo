@@ -319,6 +319,13 @@ namespace Rococo::Animatrix
 		EShirtWeave weave = EShirtWeave::Plain;
 		EShirtCollar collar = EShirtCollar::None;
 		int32 meshDensityExp = 0;       // 0..6: targets ~10,000 * 2^n subdivided fabric mesh points (10k..640k)
+		// Colours chosen with the colour picker. Each is used while its flag is set, otherwise the preset colour above is used
+		bool useCustomBodyColour = false;
+		RGBAb customBodyColour{ 128, 125, 121, 255 };
+		bool useCustomSleeveColour = false;
+		RGBAb customSleeveColour{ 244, 244, 246, 255 };
+		bool useCustomCuffColour = false;
+		RGBAb customCuffColour{ 244, 244, 246, 255 };
 	};
 
 
@@ -337,6 +344,8 @@ namespace Rococo::Animatrix
 		float fit = 0.0f;   // -1 loose to +1 close fitting
 		EShirtSleeveColour colour = EShirtSleeveColour::Navy;
 		EShirtWeave weave = EShirtWeave::Twill;
+		bool useCustomColour = false;                    // True if the colour was chosen with the colour picker, in customColour
+		RGBAb customColour{ 34, 52, 108, 255 };
 	};
 
 	// The page the toolbar puts on show
@@ -1219,6 +1228,9 @@ namespace Rococo::Animatrix
 
 		// Sets the walk parameter of the tuning live, as its slider does, clamped to the slider's range
 		virtual void SetWalkTuning(EWalkTuning tuning, float value) = 0;
+
+		// A colour chosen with the colour picker of the clothing panel: part 0 shirt body, 1 shirt sleeves, 2 shirt cuffs, 3 trousers. Choosing a sleeve or cuff colour stops it matching
+		virtual void SetClothingColour(int32 part, RGBAb colour) = 0;
 	};
 
 	ROCOCO_INTERFACE IAnimatrixGui
@@ -1228,6 +1240,9 @@ namespace Rococo::Animatrix
 
 		// Docks the panel to the right hand side of the screen, as tall as the screen. Call before GR renders, with the span of the screen
 		virtual void Layout(Vec2i screenSpan) = 0;
+
+		// True while a channel box of a colour picker of the clothing panel has the keyboard focus, so the keys typed there are not taken as shortcuts
+		virtual bool IsEditingColour() const = 0;
 
 		// Refreshes the property rows, the sliders and toggles from the telemetry and the walk settings the doll has, and the status line. A slider the user moved since the last update sets its value through the actions
 		virtual void Update(const StageTelemetry& telemetry, const Dolls::IK::WalkSettings& walk, cstr presetName, cstr status) = 0;

@@ -381,6 +381,18 @@ namespace Rococo::Animatrix
 			}
 		}
 
+		// The material of a part dyed with a colour chosen with the colour picker
+		static Graphics::MaterialVertexData MakeTintedMaterial(const Graphics::MaterialVertexData& bodiceMaterial, RGBAb tint)
+		{
+			if (bodiceMaterial.txColourId != Graphics::TextureSliceId(-1))
+			{
+				Graphics::MaterialVertexData mat = bodiceMaterial;
+				mat.colour = RGBAb(tint.red, tint.green, tint.blue, 48);
+				return mat;
+			}
+			return Graphics::MaterialVertexData::Untextured(RGBAb(tint.red, tint.green, tint.blue, 255), bodiceMaterial.gloss);
+		}
+
 		static Graphics::MaterialVertexData MakeSleeveMaterial(const Graphics::MaterialVertexData& bodiceMaterial, EShirtSleeveColour colour)
 		{
 			if (colour == EShirtSleeveColour::MatchBodice) return bodiceMaterial;
@@ -479,6 +491,12 @@ namespace Rococo::Animatrix
 		EShirtSleeveColour bodyColour = EShirtSleeveColour::MatchBodice;
 		EShirtSleeveColour sleeveColour = EShirtSleeveColour::MatchBodice;
 		EShirtSleeveColour cuffColour = EShirtSleeveColour::MatchBodice;
+		bool useCustomBodyColour = false;
+		RGBAb customBodyColour{ 128, 125, 121, 255 };
+		bool useCustomSleeveColour = false;
+		RGBAb customSleeveColour{ 244, 244, 246, 255 };
+		bool useCustomCuffColour = false;
+		RGBAb customCuffColour{ 244, 244, 246, 255 };
 		EShirtWeave weave = EShirtWeave::Plain;
 		float cuffHeight = 0.025f;
 
@@ -628,9 +646,9 @@ namespace Rococo::Animatrix
 		bool RebuildMesh(Platform& platform)
 		{
 			if (baseCorners.empty() || baseTriKind.empty() || drawPositions.empty() || shirtMeshName.length() == 0) return false;
-			auto bodyMat = MakeSleeveMaterial(bodiceMaterial, bodyColour);
-			auto sleeveMat = MakeSleeveMaterial(bodyMat, sleeveColour);
-			auto cuffMat = cuffColour == EShirtSleeveColour::MatchBodice ? sleeveMat : MakeSleeveMaterial(bodyMat, cuffColour);
+			auto bodyMat = useCustomBodyColour ? MakeTintedMaterial(bodiceMaterial, customBodyColour) : MakeSleeveMaterial(bodiceMaterial, bodyColour);
+			auto sleeveMat = useCustomSleeveColour ? MakeTintedMaterial(bodyMat, customSleeveColour) : MakeSleeveMaterial(bodyMat, sleeveColour);
+			auto cuffMat = useCustomCuffColour ? MakeTintedMaterial(bodyMat, customCuffColour) : cuffColour == EShirtSleeveColour::MatchBodice ? sleeveMat : MakeSleeveMaterial(bodyMat, cuffColour);
 			auto lipMat = DarkenMaterial(cuffMat, 0.45f);
 			auto collarMat = bodyMat;
 			auto collarCreaseMat = DarkenMaterial(bodyMat, 0.65f);
@@ -908,6 +926,7 @@ namespace Rococo::Animatrix
 			lastShirtSettings = shirtSettings;
 			bodyColour = shirtSettings.bodyColour;
 			sleeveColour = shirtSettings.sleeveColour;
+			TakeCustomColours(shirtSettings);
 			weave = shirtSettings.weave;
 			meshDensityExp = clamp(shirtSettings.meshDensityExp, 0, 6);
 
@@ -1324,6 +1343,41 @@ namespace Rococo::Animatrix
 			else if (diagOverlayEntityId)
 			{
 				ShirtDiag::DestroyOverlayMesh(platform, diagOverlayEntityId);
+			}
+		}
+
+		void TakeCustomColours(const ShirtGuiSettings& s)
+		{
+			useCustomBodyColour = s.useCustomBodyColour;
+			customBodyColour = s.customBodyColour;
+			useCustomSleeveColour = s.useCustomSleeveColour;
+			customSleeveColour = s.customSleeveColour;
+			useCustomCuffColour = s.useCustomCuffColour;
+			customCuffColour = s.customCuffColour;
+		}
+
+		void SetColours(Platform& platform, const ShirtGuiSettings& s) override
+		{
+			bodyColour = s.bodyColour;
+			sleeveColour = s.sleeveColour;
+			cuffColour = s.cuffColour;
+			TakeCustomColours(s);
+			lastShirtSettings.bodyColour = s.bodyColour;
+			lastShirtSettings.sleeveColour = s.sleeveColour;
+			lastShirtSettings.cuffColour = s.cuffColour;
+			lastShirtSettings.useCustomBodyColour = s.useCustomBodyColour;
+			lastShirtSettings.customBodyColour = s.customBodyColour;
+			lastShirtSettings.useCustomSleeveColour = s.useCustomSleeveColour;
+			lastShirtSettings.customSleeveColour = s.customSleeveColour;
+			lastShirtSettings.useCustomCuffColour = s.useCustomCuffColour;
+			lastShirtSettings.customCuffColour = s.customCuffColour;
+			if (!IsCreated()) return;
+			if (RebuildMesh(platform))
+			{
+				if (auto shirtBody = Components::API::ForIBodyComponent::Get(entityId))
+				{
+					shirtBody->SetMeshByName(to_fstring(shirtMeshName.c_str()));
+				}
 			}
 		}
 

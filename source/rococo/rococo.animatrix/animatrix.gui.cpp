@@ -11,6 +11,7 @@
 #include <rococo.gui.retained.ex.h>
 #include <rococo.strings.h>
 #include <rococo.ui.h>
+#include <rococo.os.h> // OS::TryGetColourFromDialog, the Windows colour dialog of the colour pickers
 #include <math.h> // fabs
 
 using namespace Rococo;
@@ -468,7 +469,22 @@ namespace
 		}
 	}
 
-	class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEvent>
+		// The Windows colour dialog, which the host supplies to a colour picker so GR itself does not depend on any dialog
+	struct Win32ColourDialog : IGRColourDialog
+	{
+		bool TryPickColour(IGRWidgetColourPicker& picker, RGBAb initialColour, RGBAb& chosenColour) override
+		{
+			RGBAb colour = initialColour;
+			if (!OS::TryGetColourFromDialog(colour, GetCustodian(picker.Panel()).Owner()))
+			{
+				return false;
+			}
+			chosenColour = colour;
+			return true;
+		}
+	};
+
+class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEvent>, public IGRColourPickerEvents
 	{
 		Platform& platform;
 		bool areToolIconsLoaded = false;
@@ -548,6 +564,13 @@ namespace
 		IGRWidgetDivision* clothOnlyRows[MAX_CLOTH_ONLY_ROWS] = { nullptr }; // Shown in the Cloth mode only: the shirt wind
 		int32 clothOnlyRowCount = 0;
 		bool isBuildingClothing = false;
+
+		// The colour pickers of the clothing panel, from the Gui Retained API: 0 shirt body, 1 shirt sleeves, 2 shirt cuffs, 3 trousers
+		enum { CLOTHING_COLOUR_COUNT = 4 };
+		IGRWidgetColourPicker* colourPickers[CLOTHING_COLOUR_COUNT] = { nullptr };
+		RGBAb shownColours[CLOTHING_COLOUR_COUNT];
+		bool hasShownColour[CLOTHING_COLOUR_COUNT] = { false };
+		Win32ColourDialog colourDialog;
 
 		GRFontId fontId = GRFontId::NONE;
 		GRFontId boldFontId = GRFontId::NONE;
@@ -680,6 +703,102 @@ namespace
 			{
 				AddButton(valueCell.Widget(), specs[i], width);
 			}
+		}
+
+		// A row of the clothing panel: a name, the colour picker of a part, and optionally a button such as Match
+		void AddColourRow(cstr name, int32 part, cstr buttonTitle, EAnimatrixAction buttonAction)
+		{
+			auto& valueCell = AddRow(name, ERowKind::Choice);
+			auto& picker = CreateColourPicker(valueCell.Widget(), fontId);
+			picker.Panel().SetExpandToParentVertically();
+			picker.SetColourDialog(&colourDialog).SetEventHandler(this);
+			colourPickers[part] = &picker;
+			if (buttonTitle)
+			{
+				AddButton(valueCell.Widget(), ButtonSpec{ buttonTitle, buttonAction }, 64);
+			}
+		}
+
+		int32 ColourPartOf(IGRWidgetColourPicker& picker) const
+		{
+			for (int32 i = 0; i < CLOTHING_COLOUR_COUNT; i++)
+			{
+				if (colourPickers[i] == &picker) return i;
+			}
+			return -1;
+		}
+
+		void OnColourChanged(IGRWidgetColourPicker& picker, RGBAb colour, EGRValueChange change) override
+		{
+			UNUSED(change);
+			int32 part = ColourPartOf(picker);
+			if (part < 0) return;
+			shownColours[part] = colour;
+			hasShownColour[part] = true;
+			actions.SetClothingColour(part, colour);
+		}
+
+		// True while a channel box of a colour picker has the keyboard focus, so the shortcuts do not take its digits
+		bool IsEditingColour() const override
+		{
+			int64 focus = platform.graphics.GR.GetFocusId();
+			if (focus < 0) return false;
+			for (int32 i = 0; i < CLOTHING_COLOUR_COUNT; i++)
+			{
+				if (!colourPickers[i]) continue;
+				for (int32 c = 0; c < 4; c++)
+				{
+					auto* editor = colourPickers[i]->ChannelEditor(c);
+					if (editor && editor->Panel().Id() == focus) return true;
+				}
+			}
+			return false;
+		}
+
+		static RGBAb PresetColour(EShirtSleeveColour colour, RGBAb fallback)
+		{
+			switch (colour)
+			{
+				case EShirtSleeveColour::White: return RGBAb(244, 244, 246, 255);
+				case EShirtSleeveColour::Black: return RGBAb(34, 34, 40, 255);
+				case EShirtSleeveColour::Red:   return RGBAb(196, 44, 44, 255);
+				case EShirtSleeveColour::Blue:  return RGBAb(52, 112, 212, 255);
+				case EShirtSleeveColour::Green: return RGBAb(46, 148, 76, 255);
+				case EShirtSleeveColour::Navy:  return RGBAb(34, 52, 108, 255);
+				case EShirtSleeveColour::Gold:  return RGBAb(218, 174, 48, 255);
+				default: return fallback;
+			}
+		}
+
+		static bool SameRGB(RGBAb a, RGBAb b)
+		{
+			return a.red == b.red && a.green == b.green && a.blue == b.blue;
+		}
+
+		void ShowColour(int32 part, RGBAb colour)
+		{
+			if (!colourPickers[part]) return;
+			if (hasShownColour[part] && SameRGB(shownColours[part], colour)) return;
+			shownColours[part] = colour;
+			hasShownColour[part] = true;
+			colourPickers[part]->SetColour(RGBAb(colour.red, colour.green, colour.blue, 255), false);
+		}
+
+		// Shows the colours the clothing has now, unless the user is typing into a picker
+		void UpdateColourPickers(const StageTelemetry& t)
+		{
+			if (IsEditingColour()) return;
+			const ShirtGuiSettings& sh = t.shirt;
+			RGBAb wool(128, 125, 121, 255);
+			RGBAb body = sh.useCustomBodyColour ? sh.customBodyColour : PresetColour(sh.bodyColour, wool);
+			RGBAb sleeve = sh.useCustomSleeveColour ? sh.customSleeveColour : sh.sleeveColour == EShirtSleeveColour::MatchBodice ? body : PresetColour(sh.sleeveColour, body);
+			RGBAb cuff = sh.useCustomCuffColour ? sh.customCuffColour : sh.cuffColour == EShirtSleeveColour::MatchBodice ? sleeve : PresetColour(sh.cuffColour, body);
+			const TrousersGuiSettings& tr = t.trousers;
+			RGBAb trousers = tr.useCustomColour ? tr.customColour : PresetColour(tr.colour, RGBAb(58, 64, 84, 255));
+			ShowColour(0, body);
+			ShowColour(1, sleeve);
+			ShowColour(2, cuff);
+			ShowColour(3, trousers);
 		}
 
 		SliderRow* AddSliderRow(cstr name, double minValue, double maxValue, double quantum, double toSetting, cstr format)
@@ -856,11 +975,6 @@ namespace
 			AddButtonRow("Time presets", ERowKind::Choice, { ButtonSpec{ "0.1x", EAnimatrixAction::TimeScale_0_1 }, ButtonSpec{ "0.25x", EAnimatrixAction::TimeScale_0_25 }, ButtonSpec{ "0.5x", EAnimatrixAction::TimeScale_0_5 }, ButtonSpec{ "1x", EAnimatrixAction::TimeScale_1 } });
 			AddButtonRow("Walk", ERowKind::Choice, { ButtonSpec{ "Restart", EAnimatrixAction::RestartWalk }, ButtonSpec{ "Turn", EAnimatrixAction::TurnAround }, ButtonSpec{ "Steps", EAnimatrixAction::ToggleSteps } });
 
-			AddHeader("Camera");
-			AddButtonRow("Camera", ERowKind::Choice, { ButtonSpec{ "Side 1", EAnimatrixAction::CameraSide }, ButtonSpec{ "3/4 2", EAnimatrixAction::CameraThreeQuarter }, ButtonSpec{ "Front 3", EAnimatrixAction::CameraFront }, ButtonSpec{ "Orbit 4", EAnimatrixAction::CameraOrbit } });
-			AddButtonRow("Turn her", ERowKind::Choice, { ButtonSpec{ "-15 deg", EAnimatrixAction::ViewTurnRight }, ButtonSpec{ "+15 deg", EAnimatrixAction::ViewTurnLeft }, ButtonSpec{ "0 deg", EAnimatrixAction::ViewReset }, ButtonSpec{ "Spin", EAnimatrixAction::ViewSpin } });
-
-
 			AddHeader("Telemetry");
 			cstr telemetryNames[TELEMETRY_LINES] = { "Speed", "Time", "Steps", "Left foot", "Right foot", "Pelvis", "View", "Skeleton" };
 			for (int32 i = 0; i < TELEMETRY_LINES; i++)
@@ -927,17 +1041,10 @@ namespace
 			AddButtonRow("Mesh pts", ERowKind::Choice, { ButtonSpec{ "10k", EAnimatrixAction::ShirtMesh10k }, ButtonSpec{ "20k", EAnimatrixAction::ShirtMesh20k }, ButtonSpec{ "40k", EAnimatrixAction::ShirtMesh40k }, ButtonSpec{ "80k", EAnimatrixAction::ShirtMesh80k } });
 			AddButtonRow("Dense", ERowKind::Choice, { ButtonSpec{ "160k", EAnimatrixAction::ShirtMesh160k }, ButtonSpec{ "320k", EAnimatrixAction::ShirtMesh320k }, ButtonSpec{ "640k", EAnimatrixAction::ShirtMesh640k } });
 
-			AddHeader("Body colour");
-			AddButtonRow("Body", ERowKind::Choice, { ButtonSpec{ "Wool", EAnimatrixAction::ShirtBodyDefault }, ButtonSpec{ "White", EAnimatrixAction::ShirtBodyWhite }, ButtonSpec{ "Black", EAnimatrixAction::ShirtBodyBlack }, ButtonSpec{ "Red", EAnimatrixAction::ShirtBodyRed } });
-			AddButtonRow("More", ERowKind::Choice, { ButtonSpec{ "Blue", EAnimatrixAction::ShirtBodyBlue }, ButtonSpec{ "Green", EAnimatrixAction::ShirtBodyGreen }, ButtonSpec{ "Navy", EAnimatrixAction::ShirtBodyNavy }, ButtonSpec{ "Gold", EAnimatrixAction::ShirtBodyGold } });
-
-			AddHeader("Sleeve colour");
-			AddButtonRow("Sleeves", ERowKind::Choice, { ButtonSpec{ "Match", EAnimatrixAction::ShirtSleeveMatch }, ButtonSpec{ "White", EAnimatrixAction::ShirtSleeveWhite }, ButtonSpec{ "Black", EAnimatrixAction::ShirtSleeveBlack }, ButtonSpec{ "Red", EAnimatrixAction::ShirtSleeveRed } });
-			AddButtonRow("More", ERowKind::Choice, { ButtonSpec{ "Blue", EAnimatrixAction::ShirtSleeveBlue }, ButtonSpec{ "Green", EAnimatrixAction::ShirtSleeveGreen }, ButtonSpec{ "Navy", EAnimatrixAction::ShirtSleeveNavy }, ButtonSpec{ "Gold", EAnimatrixAction::ShirtSleeveGold } });
-
-			AddHeader("Cuff colour");
-			AddButtonRow("Cuffs", ERowKind::Choice, { ButtonSpec{ "Match", EAnimatrixAction::ShirtCuffMatch }, ButtonSpec{ "White", EAnimatrixAction::ShirtCuffWhite }, ButtonSpec{ "Black", EAnimatrixAction::ShirtCuffBlack }, ButtonSpec{ "Red", EAnimatrixAction::ShirtCuffRed } });
-			AddButtonRow("More", ERowKind::Choice, { ButtonSpec{ "Blue", EAnimatrixAction::ShirtCuffBlue }, ButtonSpec{ "Green", EAnimatrixAction::ShirtCuffGreen }, ButtonSpec{ "Navy", EAnimatrixAction::ShirtCuffNavy }, ButtonSpec{ "Gold", EAnimatrixAction::ShirtCuffGold } });
+			AddHeader("Colours");
+			AddColourRow("Body", 0, nullptr, EAnimatrixAction::None);
+			AddColourRow("Sleeves", 1, "Match", EAnimatrixAction::ShirtSleeveMatch);
+			AddColourRow("Cuffs", 2, "Match", EAnimatrixAction::ShirtCuffMatch);
 
 			AddHeader("Cut and taper");
 			AddSlider("Narrowness", EAnimatrixSetting::ShirtNarrowness, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
@@ -955,7 +1062,7 @@ namespace
 			trouserRows[trouserRowCount++] = lastRow;
 			AddButtonRow("Fit", ERowKind::Choice, { ButtonSpec{ "Loose", EAnimatrixAction::TrouserFitLoose }, ButtonSpec{ "Regular", EAnimatrixAction::TrouserFitRegular }, ButtonSpec{ "Fitted", EAnimatrixAction::TrouserFitFitted } });
 			trouserRows[trouserRowCount++] = lastRow;
-			AddButtonRow("Colour", ERowKind::Choice, { ButtonSpec{ "Navy", EAnimatrixAction::TrouserColourNavy }, ButtonSpec{ "Black", EAnimatrixAction::TrouserColourBlack }, ButtonSpec{ "Grey", EAnimatrixAction::TrouserColourGrey }, ButtonSpec{ "Khaki", EAnimatrixAction::TrouserColourKhaki } });
+			AddColourRow("Colour", 3, nullptr, EAnimatrixAction::None);
 			trouserRows[trouserRowCount++] = lastRow;
 			AddButtonRow("Tr. weave", ERowKind::Choice, { ButtonSpec{ "Plain", EAnimatrixAction::TrouserWeavePlain }, ButtonSpec{ "Twill", EAnimatrixAction::TrouserWeaveTwill }, ButtonSpec{ "Herring", EAnimatrixAction::TrouserWeaveHerringbone }, ButtonSpec{ "Basket", EAnimatrixAction::TrouserWeaveBasket } });
 			trouserRows[trouserRowCount++] = lastRow;
@@ -1754,6 +1861,7 @@ namespace
 			}
 
 			UpdateSliders(t, walk);
+			UpdateColourPickers(t);
 			UpdateHint();
 		}
 

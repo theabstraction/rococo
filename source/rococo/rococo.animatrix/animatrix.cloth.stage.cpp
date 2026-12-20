@@ -210,15 +210,33 @@ namespace
 		return MaterialVertexData::Untextured(tint, bodiceMaterial.gloss);
 	}
 
+	// The material of a part dyed with a colour chosen with the colour picker, as MakeSleeveMaterial dyes it with a preset
+	MaterialVertexData MakeTintedMaterial(const MaterialVertexData& bodiceMaterial, RGBAb tint)
+	{
+		if (bodiceMaterial.txColourId != TextureSliceId(-1))
+		{
+			MaterialVertexData mat = bodiceMaterial;
+			mat.colour = RGBAb(tint.red, tint.green, tint.blue, 48);
+			return mat;
+		}
+		return MaterialVertexData::Untextured(RGBAb(tint.red, tint.green, tint.blue, 255), bodiceMaterial.gloss);
+	}
+
 	MaterialVertexData ShirtBodyMaterial(const MaterialVertexData& baseMaterial, const ShirtGuiSettings& settings)
 	{
-		return MakeSleeveMaterial(baseMaterial, settings.bodyColour);
+		return settings.useCustomBodyColour ? MakeTintedMaterial(baseMaterial, settings.customBodyColour) : MakeSleeveMaterial(baseMaterial, settings.bodyColour);
 	}
 
 	// The cuffs' material: the sleeves' for Match, else the preset colour, as the sleeves take theirs
-	MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, const ShirtGuiSettings& settings)
+		MaterialVertexData ShirtSleeveMaterial(const MaterialVertexData& bodyMaterial, const ShirtGuiSettings& settings)
 	{
-		MaterialVertexData sleeveMaterial = MakeSleeveMaterial(bodyMaterial, settings.sleeveColour);
+		return settings.useCustomSleeveColour ? MakeTintedMaterial(bodyMaterial, settings.customSleeveColour) : MakeSleeveMaterial(bodyMaterial, settings.sleeveColour);
+	}
+
+MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, const ShirtGuiSettings& settings)
+	{
+		MaterialVertexData sleeveMaterial = settings.useCustomSleeveColour ? MakeTintedMaterial(bodyMaterial, settings.customSleeveColour) : MakeSleeveMaterial(bodyMaterial, settings.sleeveColour);
+		if (settings.useCustomCuffColour) return MakeTintedMaterial(bodyMaterial, settings.customCuffColour);
 		return settings.cuffColour == EShirtSleeveColour::MatchBodice ? sleeveMaterial : MakeSleeveMaterial(bodyMaterial, settings.cuffColour);
 	}
 
@@ -1103,7 +1121,7 @@ namespace
 					shirtPrevPositions[(size_t)pi] = pArr[pi].position;
 				}
 				MaterialVertexData bodyMat = ShirtBodyMaterial(shirtMaterial, shirtSettings);
-				shirtDrawing.Build(platform, *shirt, bodyMat, &shirtSleeveTriangles, MakeSleeveMaterial(bodyMat, shirtSettings.sleeveColour), ShirtCuffMaterial(bodyMat, shirtSettings));
+				shirtDrawing.Build(platform, *shirt, bodyMat, &shirtSleeveTriangles, ShirtSleeveMaterial(bodyMat, shirtSettings), ShirtCuffMaterial(bodyMat, shirtSettings));
 				if (isShirtWoven)
 				{
 					platform.graphics.meshes.SetSpecialAmbientShader(to_fstring(SHIRT_MESH), "!shaders/compiled/object.vs"_fstring, to_fstring(ActiveClothWeaveShader(platform, shirtSettings.weave)), false);
@@ -1550,7 +1568,10 @@ namespace
 			bool colourChanged =
 				shirtSettings.bodyColour != settings.bodyColour ||
 				shirtSettings.sleeveColour != settings.sleeveColour ||
-				shirtSettings.cuffColour != settings.cuffColour;
+				shirtSettings.cuffColour != settings.cuffColour ||
+				shirtSettings.useCustomBodyColour != settings.useCustomBodyColour || (settings.useCustomBodyColour && !(shirtSettings.customBodyColour.red == settings.customBodyColour.red && shirtSettings.customBodyColour.green == settings.customBodyColour.green && shirtSettings.customBodyColour.blue == settings.customBodyColour.blue)) ||
+				shirtSettings.useCustomSleeveColour != settings.useCustomSleeveColour || (settings.useCustomSleeveColour && !(shirtSettings.customSleeveColour.red == settings.customSleeveColour.red && shirtSettings.customSleeveColour.green == settings.customSleeveColour.green && shirtSettings.customSleeveColour.blue == settings.customSleeveColour.blue)) ||
+				shirtSettings.useCustomCuffColour != settings.useCustomCuffColour || (settings.useCustomCuffColour && !(shirtSettings.customCuffColour.red == settings.customCuffColour.red && shirtSettings.customCuffColour.green == settings.customCuffColour.green && shirtSettings.customCuffColour.blue == settings.customCuffColour.blue));
 			bool weaveChanged = shirtSettings.weave != settings.weave;
 			shirtSettings = settings;
 
@@ -1570,7 +1591,7 @@ namespace
 				if (colourChanged)
 				{
 					MaterialVertexData bodyMat = ShirtBodyMaterial(shirtMaterial, shirtSettings);
-					shirtDrawing.Build(platform, *shirt, bodyMat, &shirtSleeveTriangles, MakeSleeveMaterial(bodyMat, shirtSettings.sleeveColour), ShirtCuffMaterial(bodyMat, shirtSettings));
+					shirtDrawing.Build(platform, *shirt, bodyMat, &shirtSleeveTriangles, ShirtSleeveMaterial(bodyMat, shirtSettings), ShirtCuffMaterial(bodyMat, shirtSettings));
 					if (auto body = API::ForIBodyComponent::Get(shirtDrawing.solidId)) body->SetMeshByName(to_fstring(SHIRT_MESH));
 				}
 				if (isShirtWoven)

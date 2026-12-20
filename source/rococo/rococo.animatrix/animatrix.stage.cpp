@@ -2093,7 +2093,7 @@ namespace
 			}
 			else
 			{
-				trousers->SetColour(platform, trousersSettings.colour);
+				trousers->SetAppearance(platform, trousersSettings);
 				trousers->SetWeave(platform, trousersSettings.weave);
 			}
 			if (trousers->IsCreated()) trousers->Update(platform, bodyId);
@@ -2147,7 +2147,10 @@ namespace
 			bool colourChanged =
 				shirtSettings.bodyColour != settings.bodyColour ||
 				shirtSettings.sleeveColour != settings.sleeveColour ||
-				shirtSettings.cuffColour != settings.cuffColour;
+				shirtSettings.cuffColour != settings.cuffColour ||
+				shirtSettings.useCustomBodyColour != settings.useCustomBodyColour || (settings.useCustomBodyColour && !(shirtSettings.customBodyColour.red == settings.customBodyColour.red && shirtSettings.customBodyColour.green == settings.customBodyColour.green && shirtSettings.customBodyColour.blue == settings.customBodyColour.blue)) ||
+				shirtSettings.useCustomSleeveColour != settings.useCustomSleeveColour || (settings.useCustomSleeveColour && !(shirtSettings.customSleeveColour.red == settings.customSleeveColour.red && shirtSettings.customSleeveColour.green == settings.customSleeveColour.green && shirtSettings.customSleeveColour.blue == settings.customSleeveColour.blue)) ||
+				shirtSettings.useCustomCuffColour != settings.useCustomCuffColour || (settings.useCustomCuffColour && !(shirtSettings.customCuffColour.red == settings.customCuffColour.red && shirtSettings.customCuffColour.green == settings.customCuffColour.green && shirtSettings.customCuffColour.blue == settings.customCuffColour.blue));
 			shirtSettings = settings;
 			if (!showShirt)
 			{
@@ -2169,9 +2172,7 @@ namespace
 				if (densityChanged) shirt->SetMeshDensityExp(platform, shirtSettings.meshDensityExp);
 				if (colourChanged)
 				{
-					shirt->SetBodyColour(platform, shirtSettings.bodyColour);
-					shirt->SetSleeveColour(platform, shirtSettings.sleeveColour);
-					shirt->SetCuffColour(platform, shirtSettings.cuffColour);
+					shirt->SetColours(platform, shirtSettings);
 				}
 				if (weaveChanged) shirt->SetWeave(platform, shirtSettings.weave);
 			}

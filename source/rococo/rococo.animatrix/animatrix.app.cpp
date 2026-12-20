@@ -1098,14 +1098,19 @@ namespace
 				EShirtWeave weave = s.weave;
 				EShirtCollar collar = s.collar;
 				int32 meshExp = s.meshDensityExp;
+				ShirtGuiSettings before = s;
 				s = ShirtGuiSettings();
 				s.bodyColour = bodyCol;
 				s.sleeveColour = colour;
+			s.useCustomSleeveColour = false;
 				s.cuffColour = cuff;
 				s.cuffHeight = cuffHeight;
 				s.weave = weave;
 				s.collar = collar;
 				s.meshDensityExp = meshExp;
+				s.useCustomBodyColour = before.useCustomBodyColour; s.customBodyColour = before.customBodyColour;
+				s.useCustomSleeveColour = before.useCustomSleeveColour; s.customSleeveColour = before.customSleeveColour;
+				s.useCustomCuffColour = before.useCustomCuffColour; s.customCuffColour = before.customCuffColour;
 				if (action == EAnimatrixAction::ShirtPresetCrop)
 				{
 					s.lengthBelowWaist = -0.08f;
@@ -1288,6 +1293,7 @@ namespace
 		{
 			ShirtGuiSettings s = CurrentShirtSettings();
 			s.bodyColour = colour;
+			s.useCustomBodyColour = false;
 			ApplyShirtSettings(s);
 		}
 
@@ -1295,6 +1301,7 @@ namespace
 		{
 			ShirtGuiSettings s = CurrentShirtSettings();
 			s.cuffColour = colour;
+			s.useCustomCuffColour = false;
 			ApplyShirtSettings(s);
 		}
 
@@ -1322,7 +1329,7 @@ namespace
 			{
 			case 0: s.length = (ETrouserLength)clamp(value, 0, 3); break;
 			case 1: s.fit = value == 0 ? -1.0f : value == 2 ? 1.0f : 0.0f; break;
-			case 2: s.colour = value == 1 ? EShirtSleeveColour::Black : value == 2 ? EShirtSleeveColour::MatchBodice : value == 3 ? EShirtSleeveColour::Gold : EShirtSleeveColour::Navy; break;
+			case 2: s.useCustomColour = false; s.colour = value == 1 ? EShirtSleeveColour::Black : value == 2 ? EShirtSleeveColour::MatchBodice : value == 3 ? EShirtSleeveColour::Gold : EShirtSleeveColour::Navy; break;
 			default: s.weave = (EShirtWeave)clamp(value, 0, 3); break;
 			}
 			stage->SetTrousersSettings(s, true);
@@ -1332,6 +1339,43 @@ namespace
 		{
 			ShirtGuiSettings s = CurrentShirtSettings();
 			s.meshDensityExp = clamp(exp, 0, 6);
+			ApplyShirtSettings(s);
+		}
+
+		void SetClothingColour(int32 part, RGBAb colour) override
+		{
+			RGBAb rgb(colour.red, colour.green, colour.blue, 255);
+			if (part == 3)
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				TrousersGuiSettings s = t.trousers;
+				s.useCustomColour = true;
+				s.customColour = rgb;
+				stage->SetTrousersSettings(s, true);
+				return;
+			}
+
+			ShirtGuiSettings s = CurrentShirtSettings();
+			if (part == 0)
+			{
+				s.useCustomBodyColour = true;
+				s.customBodyColour = rgb;
+			}
+			else if (part == 1)
+			{
+				s.useCustomSleeveColour = true;
+				s.customSleeveColour = rgb;
+			}
+			else if (part == 2)
+			{
+				s.useCustomCuffColour = true;
+				s.customCuffColour = rgb;
+			}
+			else
+			{
+				return;
+			}
 			ApplyShirtSettings(s);
 		}
 
@@ -2001,6 +2045,17 @@ namespace
 				int32& held = (key.VKey == KEY_Q || key.VKey == KEY_LEFT) ? turnLeftKeys : turnRightKeys;
 				int32 bit = (key.VKey == KEY_Q || key.VKey == KEY_E) ? 1 : 2;
 				held = key.IsUp() ? (held & ~bit) : (held | bit);
+				return;
+			}
+
+			// While a colour picker of the clothing panel is being typed into, the keys go to it, not to the shortcuts
+			if (gui->IsEditingColour())
+			{
+				if (platform.graphics.GR.IsVisible())
+				{
+					auto routing = platform.graphics.GR_Custodian.RouteKeyboardEvent(key, platform.graphics.GR);
+					UNUSED(routing);
+				}
 				return;
 			}
 
