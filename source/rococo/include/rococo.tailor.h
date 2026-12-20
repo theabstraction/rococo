@@ -111,6 +111,62 @@ namespace Rococo::Tailor
 		Collar = 6      // Optional folded collar or notched collar-and-lapel, only when ShirtStyle::collarStyle != None
 	};
 
+
+	// ---- Trousers: four leg panels drafted from the pelvis and leg capsules ----
+
+	enum class ETrouserLength : int32
+	{
+		Shorts = 0, // Mid thigh
+		Knee = 1,   // Just below the knee
+		Capri = 2,  // Midway between the knee and the ankle
+		Full = 3    // To the ankle
+	};
+
+	enum class ETrouserPanel : int32
+	{
+		FrontLeft = 0,
+		FrontRight = 1,
+		BackLeft = 2,
+		BackRight = 3,
+		Count = 4
+	};
+
+	struct TrouserSpec
+	{
+		ETrouserLength length = ETrouserLength::Full;
+		float ease = 0.018f;       // Metres the trousers stand off the body all round
+		float fit = 0.0f;          // -1 loose to +1 close fitting, added to or taken from the ease
+		float waistRise = 0.0f;    // Metres the waistband is raised above the waist
+		float hemFlare = 0.0f;     // -1 tapered to +1 flared at the hem
+		float edgeLength = 0.025f; // Of the triangles, metres
+	};
+
+	// One leg, left then right, from the pelvis and leg capsules
+	struct TrouserLegMeasurements
+	{
+		Vec3 hip{ 0, 0, 0 };    // The top of the thigh capsule
+		Vec3 knee{ 0, 0, 0 };   // Where the thigh meets the shin
+		Vec3 ankle{ 0, 0, 0 };  // The bottom of the shin capsule
+		float thighRadius = 0;
+		float kneeRadius = 0;
+		float ankleRadius = 0;
+	};
+
+	struct TrouserMeasurements
+	{
+		TailorMeasurements body;
+		TrouserLegMeasurements legs[2];
+		float waistHeight = 0;
+		float crotchHeight = 0;  // The bottom of the pelvis, where the legs divide
+		float hipRadius = 0;     // Of the pelvis
+		bool hasLegs = false;
+	};
+
+	// The panels of the last DraftTrousers, stored by the ids the tesselator gave them, never by position
+	struct TrouserDraft
+	{
+		Graphics::ID_CLOTH_PANEL panels[(int32)ETrouserPanel::Count];
+	};
 	ROCOCO_INTERFACE ITailor
 	{
 		// Measures the body from its capsules: the torso from those of the Pelvis and Torso, the shoulders and elbows from the UpperArms, the neck from the Head. False if there is no Torso
@@ -237,6 +293,14 @@ namespace Rococo::Tailor
 		const uint32* bodyTriangleRegions = nullptr,
 		OUT SkinTransferDebugLink* outDebugLinks = nullptr);
 
+	// Measures the legs of a body from its Thigh and Shin capsules, sided by which side of the torso axis they are on, and the pelvis: the crotch height from the bottom of the
+	// Pelvis capsules, the hip radius. measurements is the result of TryMeasure. False if the body has no Thigh capsules on both sides
+	ROCOCO_TAILOR_API bool TryMeasureTrousers(const IDollTailoring& body, const TailorMeasurements& measurements, OUT TrouserMeasurements& trousers);
+
+	// Drafts trousers to the measurements onto the tesselator, which it clears, and builds them, wrapped round the pelvis and legs. Four panels, Front Left, Front Right, Back Left,
+	// Back Right, whose ids are returned in draft. The centre front rise, centre back seat, outseams and inseams are sewn; the waist and the hems are open. Throws if there are no legs
+	ROCOCO_TAILOR_API void DraftTrousers(const TrouserMeasurements& measurements, const TrouserSpec& spec, Graphics::IClothTesselator& tesselator, OUT TrouserDraft& draft);
+
 	// ---- Cloth physics: the state of a cloth and its steps, over the stateless functions of Maths::Physics ----
 
 	struct ClothPhysicsSettings
@@ -357,7 +421,7 @@ namespace Rococo::Tailor
 	// Returns a short ASCII name for a seam kind ("neckline", "shoulder", "armhole", "side", "underarm", "hem", "cuff")
 	// Marks the bind-pose body triangles that a settled garment covers, so a renderer can hide them under an opaque garment instead of letting the body show through it.
 	// clothVertices/clothTriangles are the settled garment in bind pose, bodyVertices/bodyTriangles the bind-pose body. bodyTriangleRegions, if given, is the region mask of each
-	// body triangle (ClassifyBodyTrianglesByRegion), and only triangles whose region is within Torso | Pelvis | LeftArm | RightArm can be covered, so Head, LeftLeg, RightLeg and unknown regions never are (none are covered if bodyTriangleRegions is null). A cloth edge shared by only one cloth triangle is an open boundary (neckline, cuff mouths,
+	// body triangle (ClassifyBodyTrianglesByRegion), and only triangles whose region is within allowedRegionMask can be covered (Torso | Pelvis | LeftArm | RightArm for a shirt, Pelvis | LeftLeg | RightLeg for trousers), so other regions never are (none are covered if bodyTriangleRegions is null). A cloth edge shared by only one cloth triangle is an open boundary (neckline, cuff mouths,
 	// hem, lapel edges), and a body triangle with any vertex nearer than boundaryMargin (about 0.020 m) to an open-boundary cloth vertex is not covered. Otherwise a body triangle is
 	// covered when an outward ray along its normal, from 0.015 m inside to 0.080 m outside its centroid, hits a cloth triangle whose plane is roughly parallel to it (|Dot| > 0.25),
 	// and each of its three vertices is either hit the same way or within 0.030 m of the cloth. The body's outward side is taken from the volume it encloses. Uses spatial grids.
@@ -373,7 +437,8 @@ namespace Rococo::Tailor
 		int32 bodyTriangleCount,
 		const uint32* bodyTriangleRegions,
 		float boundaryMargin,
-		OUT uint8* outBodyTriangleCovered);
+		OUT uint8* outBodyTriangleCovered,
+		uint32 allowedRegionMask = BodyRegionMask::Torso | BodyRegionMask::Pelvis | BodyRegionMask::LeftArm | BodyRegionMask::RightArm);
 
 	// Moves collar or lapel particles that are nearer than clearance in front of the front bodice, or behind it, out along the bodice's outward normal until they are clearance in
 	// front of it. trianglePanels gives the panel of each triangle, frontPanel and collarPanel are panel indices, forward the body's forward. Collar particles further than maxReach

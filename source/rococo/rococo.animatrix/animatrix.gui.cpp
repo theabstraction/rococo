@@ -244,6 +244,22 @@ namespace
 		case EAnimatrixAction::ShirtMesh160k: return t.shirt.meshDensityExp == 4;
 		case EAnimatrixAction::ShirtMesh320k: return t.shirt.meshDensityExp == 5;
 		case EAnimatrixAction::ShirtMesh640k: return t.shirt.meshDensityExp == 6;
+		case EAnimatrixAction::ToggleStageTrousers: return t.showTrousers;
+		case EAnimatrixAction::TrouserLengthShorts: return t.trousers.length == ETrouserLength::Shorts;
+		case EAnimatrixAction::TrouserLengthKnee: return t.trousers.length == ETrouserLength::Knee;
+		case EAnimatrixAction::TrouserLengthCapri: return t.trousers.length == ETrouserLength::Capri;
+		case EAnimatrixAction::TrouserLengthFull: return t.trousers.length == ETrouserLength::Full;
+		case EAnimatrixAction::TrouserFitLoose: return t.trousers.fit < -0.5f;
+		case EAnimatrixAction::TrouserFitRegular: return t.trousers.fit >= -0.5f && t.trousers.fit <= 0.5f;
+		case EAnimatrixAction::TrouserFitFitted: return t.trousers.fit > 0.5f;
+		case EAnimatrixAction::TrouserColourNavy: return t.trousers.colour == EShirtSleeveColour::Navy;
+		case EAnimatrixAction::TrouserColourBlack: return t.trousers.colour == EShirtSleeveColour::Black;
+		case EAnimatrixAction::TrouserColourGrey: return t.trousers.colour == EShirtSleeveColour::MatchBodice;
+		case EAnimatrixAction::TrouserColourKhaki: return t.trousers.colour == EShirtSleeveColour::Gold;
+		case EAnimatrixAction::TrouserWeavePlain: return t.trousers.weave == EShirtWeave::Plain;
+		case EAnimatrixAction::TrouserWeaveTwill: return t.trousers.weave == EShirtWeave::Twill;
+		case EAnimatrixAction::TrouserWeaveHerringbone: return t.trousers.weave == EShirtWeave::Herringbone;
+		case EAnimatrixAction::TrouserWeaveBasket: return t.trousers.weave == EShirtWeave::Basket;
 		default: return false;
 		}
 	}
@@ -270,6 +286,7 @@ namespace
 		case EAnimatrixAction::ViewSpin:
 		case EAnimatrixAction::ToggleBones:
 		case EAnimatrixAction::ToggleStageShirt:
+		case EAnimatrixAction::ToggleStageTrousers:
 		case EAnimatrixAction::CycleStageSkinLinks:
 		case EAnimatrixAction::ToggleShirtDiag:
 		case EAnimatrixAction::TabStage:
@@ -315,6 +332,21 @@ namespace
 		case EAnimatrixAction::ShirtMesh160k:
 		case EAnimatrixAction::ShirtMesh320k:
 		case EAnimatrixAction::ShirtMesh640k:
+		case EAnimatrixAction::TrouserLengthShorts:
+		case EAnimatrixAction::TrouserLengthKnee:
+		case EAnimatrixAction::TrouserLengthCapri:
+		case EAnimatrixAction::TrouserLengthFull:
+		case EAnimatrixAction::TrouserFitLoose:
+		case EAnimatrixAction::TrouserFitRegular:
+		case EAnimatrixAction::TrouserFitFitted:
+		case EAnimatrixAction::TrouserColourNavy:
+		case EAnimatrixAction::TrouserColourBlack:
+		case EAnimatrixAction::TrouserColourGrey:
+		case EAnimatrixAction::TrouserColourKhaki:
+		case EAnimatrixAction::TrouserWeavePlain:
+		case EAnimatrixAction::TrouserWeaveTwill:
+		case EAnimatrixAction::TrouserWeaveHerringbone:
+		case EAnimatrixAction::TrouserWeaveBasket:
 		case EAnimatrixAction::ShirtPresetTee:
 		case EAnimatrixAction::ShirtPresetCrop:
 		case EAnimatrixAction::ShirtPresetLongSleeve:
@@ -883,6 +915,13 @@ namespace
 			AddSlider("Upper arm", EAnimatrixSetting::ShirtUpperArmTaper, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
 			AddSlider("Wrist taper", EAnimatrixSetting::ShirtWristTaper, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
 			AddSlider("Cuff height", EAnimatrixSetting::ShirtCuffHeight, 0.0, 0.12, 0.005, 1.0, "%.3f m");
+
+			AddHeader("Trousers");
+			AddButtonRow("Trousers", ERowKind::Toggle, { ButtonSpec{ "Trousers", EAnimatrixAction::ToggleStageTrousers } });
+			AddButtonRow("Length", ERowKind::Choice, { ButtonSpec{ "Shorts", EAnimatrixAction::TrouserLengthShorts }, ButtonSpec{ "Knee", EAnimatrixAction::TrouserLengthKnee }, ButtonSpec{ "Capri", EAnimatrixAction::TrouserLengthCapri }, ButtonSpec{ "Full", EAnimatrixAction::TrouserLengthFull } });
+			AddButtonRow("Fit", ERowKind::Choice, { ButtonSpec{ "Loose", EAnimatrixAction::TrouserFitLoose }, ButtonSpec{ "Regular", EAnimatrixAction::TrouserFitRegular }, ButtonSpec{ "Fitted", EAnimatrixAction::TrouserFitFitted } });
+			AddButtonRow("Colour", ERowKind::Choice, { ButtonSpec{ "Navy", EAnimatrixAction::TrouserColourNavy }, ButtonSpec{ "Black", EAnimatrixAction::TrouserColourBlack }, ButtonSpec{ "Grey", EAnimatrixAction::TrouserColourGrey }, ButtonSpec{ "Khaki", EAnimatrixAction::TrouserColourKhaki } });
+			AddButtonRow("Tr. weave", ERowKind::Choice, { ButtonSpec{ "Plain", EAnimatrixAction::TrouserWeavePlain }, ButtonSpec{ "Twill", EAnimatrixAction::TrouserWeaveTwill }, ButtonSpec{ "Herring", EAnimatrixAction::TrouserWeaveHerringbone }, ButtonSpec{ "Basket", EAnimatrixAction::TrouserWeaveBasket } });
 			EndPage();
 		}
 

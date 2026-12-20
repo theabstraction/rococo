@@ -6,6 +6,8 @@
 #include "animatrix.impl.h"
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
+#include <rococo.renderer.textures.h>
+#include <RAL/RAL.h>
 #include <3D/rococo.material-builder.h>
 #include <rococo.strings.h>
 #include <rococo.io.h>
@@ -15,6 +17,7 @@
 #include <components/rococo.components.skeleton.h>
 #include <rococo.dolls.skinning.h>
 #include <vector>
+#include <algorithm>
 #include <math.h> // atan2f, fmodf, expf, powf and sqrtf, which rococo.maths does not wrap
 #include <string.h> // memcpy
 
@@ -183,6 +186,7 @@ namespace
 		// The skinned meshes of the sub models of the doll, as the doll house names them: the body, then the followers
 		HString bodySubModel;
 		HString bodyMeshName;
+		HString coveredBodyMeshName; // The locomotion body's own mesh while clothing hides the triangles it covers, so the doll's shared body mesh, which the other stages draw, is never changed
 		HString followerSubModels[MAX_DOLL_FOLLOWERS];
 		HString followerMeshNames[MAX_DOLL_FOLLOWERS];
 		// The view: turned about her up axis, tilted, zoomed, and optionally turning on its own
@@ -202,6 +206,11 @@ namespace
 		bool isShirtDiag = false;
 		bool isShirtDiagInScene = false;
 		ShirtGuiSettings shirtSettings;
+		bool showTrousers = false;
+		AutoFree<ISkinnedTrousers> trousers = CreateSkinnedTrousers();
+		TrousersGuiSettings trousersSettings;
+		std::vector<uint8> unionCovered;
+		std::vector<uint8> shownCovered; // The coverage flags the hidden body mesh was last built from
 		bool isLinkDebugInScene = false;
 		bool areBonesDrawn = false;
 		bool isBoneMeshStale = true;
@@ -965,6 +974,15 @@ namespace
 			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
 			auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
 			if (!subModel || subModel->GetLODCount() <= 0 || bodyMeshName.length() == 0) return false;
+
+			if (!covered)
+			{
+				// Nothing is covered: the body draws the doll's shared mesh again, which is as the doll house baked it
+				SetBodyMesh(bodyMeshName.c_str());
+				return true;
+			}
+
+			if (coveredBodyMeshName.length() == 0) coveredBodyMeshName = "animatrix.locomotion.body.covered";
 			auto& lod = subModel->Lod(0);
 
 			auto bones = subModel->GetBoneArray();
@@ -998,7 +1016,7 @@ namespace
 
 			auto vertices = lod.GetVertexArray();
 			auto& meshes = platform.graphics.meshes;
-			meshes.Begin(to_fstring(bodyMeshName.c_str()));
+			meshes.Begin(to_fstring(coveredBodyMeshName.c_str()));
 			int32 triangleIndex = 0;
 			for (int32 s = 0; s < lod.GetSectionCount(); s++)
 			{
@@ -1036,9 +1054,85 @@ namespace
 			}
 			meshes.End(false, false);
 
-			// Rebuilding the mesh drops its sections, which carry the textures and hidden flags: give them back
-			ApplySections();
+			// The doll house draws its skinned meshes with the skinned vertex shaders, which apply the bone palette. Without them the body would be drawn in its bind pose
+			meshes.SetSpecialAmbientShader(to_fstring(coveredBodyMeshName.c_str()), "!shaders/compiled/skinned_2bone.ambient.vs"_fstring, "!shaders/compiled/g.object.ps"_fstring, false);
+			meshes.SetSpecialSpotlightShader(to_fstring(coveredBodyMeshName.c_str()), "!shaders/compiled/skinned_2bone.vs"_fstring, "!shaders/compiled/object.ps"_fstring, false);
+
+			// The new mesh has no sections, which carry the textures and hidden flags: give it the body's
+			ApplyCoveredBodySections(lod);
+			SetBodyMesh(coveredBodyMeshName.c_str());
 			return true;
+		}
+
+		// Draws the given mesh on the locomotion body
+		void SetBodyMesh(cstr meshName)
+		{
+			auto body = API::ForIBodyComponent::Get(bodyId);
+			if (body) body->SetMeshByName(to_fstring(meshName));
+		}
+
+		// Gives the covered body mesh the sections of the body, as ApplySections gives them to the doll's shared meshes through the doll house
+		void ApplyCoveredBodySections(const Dolls::Geometry::ILod& lod)
+		{
+			auto& doll = config.doll;
+			ID_SYS_MESH meshId;
+			AABB bounds;
+			if (!platform.graphics.meshes.TryGetByName(coveredBodyMeshName.c_str(), OUT meshId, OUT bounds)) return;
+
+			int32 nSections = lod.GetSectionCount();
+			std::vector<RAL::RALMeshSection> sections((size_t)nSections);
+			for (int32 s = 0; s < nSections; s++)
+			{
+				Dolls::Texturing::SectionVertexRange range = Dolls::Texturing::GetSectionVertexRange(lod, s);
+				sections[(size_t)s].firstVertex = (uint32)range.firstVertex;
+				sections[(size_t)s].vertexCount = (uint32)range.vertexCount;
+			}
+
+			auto& renderer = platform.graphics.renderer;
+			for (int32 i = 0; i < doll.sectionCount; i++)
+			{
+				auto& src = doll.sections[i];
+				if (!Eq(src.subModel, bodySubModel) || src.index < 0 || src.index >= nSections) continue;
+				RAL::RALMeshSection& section = sections[(size_t)src.index];
+
+				try
+				{
+					Dolls::Texturing::SectionMaps maps;
+					if (src.colour.length() > 0 && AssetExists(src.colour.c_str()))
+					{
+						maps.hasColour = true;
+						maps.alphaClip = src.alphaClip;
+						section.colour = renderer.Textures().LoadDDSTexture(src.colour.c_str());
+						if (src.normal.length() > 0 && AssetExists(src.normal.c_str()))
+						{
+							maps.hasNormal = true;
+							section.normal = renderer.Textures().LoadDDSTexture(src.normal.c_str());
+						}
+						if (src.srmf.length() > 0 && AssetExists(src.srmf.c_str()))
+						{
+							maps.hasSRMF = true;
+							section.srmf = renderer.Textures().LoadDDSTexture(src.srmf.c_str());
+						}
+						if (src.hairTangent.length() > 0 && AssetExists(src.hairTangent.c_str()))
+						{
+							maps.hasHairTangent = true;
+							section.hairTangent = renderer.Textures().LoadDDSTexture(src.hairTangent.c_str());
+						}
+						cstr pixelShader = Dolls::Texturing::GetSectionPixelShader(maps);
+						if (pixelShader) section.psAmbientShader = renderer.Shaders().CreatePixelShader(pixelShader);
+						section.isAlphaClipped = maps.alphaClip;
+					}
+				}
+				catch (IException&)
+				{
+					// As ApplySections: a section whose textures fail to load is drawn flat coloured
+				}
+
+				section.isTwoSided = src.twoSided;
+				section.isHidden = src.hidden;
+			}
+
+			renderer.Meshes().SetMeshSections(meshId, sections.data(), (uint32)sections.size());
 		}
 
 		// Hides the body triangles under the shirt only while the shirt is shown and opaque and the skin link debug draw is off, and restores them otherwise
@@ -1050,12 +1144,36 @@ namespace
 			{
 				covered = shirt->CoveredBodyTriangles(OUT coveredCount);
 			}
+			// The trousers hide the pelvis and leg triangles they cover: union them with the shirt's, so wearing both hides the body under both
+			if (hasDoll && showTrousers && trousers->IsCreated() && bodyTransparency <= 0.0f)
+			{
+				int32 trouserCount = 0;
+				const uint8* trouserCovered = trousers->CoveredBodyTriangles(OUT trouserCount);
+				if (trouserCovered && trouserCount > 0)
+				{
+					if (covered && coveredCount > 0)
+					{
+						int32 n = max(coveredCount, trouserCount);
+						unionCovered.assign((size_t)n, 0);
+						for (int32 i = 0; i < coveredCount; i++) unionCovered[(size_t)i] |= covered[i];
+						for (int32 i = 0; i < trouserCount; i++) unionCovered[(size_t)i] |= trouserCovered[i];
+					}
+					else
+					{
+						unionCovered.assign(trouserCovered, trouserCovered + trouserCount);
+					}
+					covered = unionCovered.data();
+					coveredCount = (int32)unionCovered.size();
+				}
+			}
 			bool wantHidden = covered != nullptr && coveredCount > 0;
-			if (wantHidden == bodyCoverHidden && (!wantHidden || covered == bodyCoverSource)) return;
+			bool sameFlags = !wantHidden || (coveredCount == (int32)shownCovered.size() && std::equal(shownCovered.begin(), shownCovered.end(), covered));
+			if (wantHidden == bodyCoverHidden && sameFlags) return;
 			if (RebuildBodyMesh(wantHidden ? covered : nullptr, coveredCount))
 			{
 				bodyCoverHidden = wantHidden;
 				bodyCoverSource = wantHidden ? covered : nullptr;
+				if (wantHidden) shownCovered.assign(covered, covered + coveredCount); else shownCovered.clear();
 			}
 		}
 
@@ -1272,7 +1390,13 @@ namespace
 			}
 
 			shirt->Destroy(platform);
+			trousers->Destroy(platform);
 			if (bodyId) platform.world.ECS.Deprecate(bodyId);
+			if (coveredBodyMeshName.length() > 0)
+			{
+				platform.graphics.meshes.Delete(to_fstring(coveredBodyMeshName.c_str()));
+				coveredBodyMeshName = "";
+			}
 			for (int32 i = 0; i < followerEntityCount; i++)
 			{
 				if (followerIds[i]) platform.world.ECS.Deprecate(followerIds[i]);
@@ -1675,6 +1799,10 @@ namespace
 						sb.AddDynamicObject(shirt->DiagOverlayEntityId());
 					}
 				}
+				if (showTrousers && trousers->IsCreated())
+				{
+					sb.AddStatics(trousers->EntityId());
+				}
 			}
 			isLinkDebugInScene = showShirt && shirt->IsCreated() && (bool)shirt->LinkDebugEntityId();
 			isShirtDiagInScene = showShirt && shirt->IsCreated() && (bool)shirt->DiagOverlayEntityId();
@@ -1721,6 +1849,7 @@ namespace
 			ApplyIKFloor();
 			CreateDoll();
 			if (showShirt && hasDoll) shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
+			if (showTrousers && hasDoll) trousers->Create(platform, "animatrix.stage.trousers", config.doll, bodyId, followerIds, followerEntityCount, trousersSettings);
 			bodyCoverSource = nullptr;
 			SyncBodyCover();
 			ChooseBones();
@@ -1850,6 +1979,7 @@ namespace
 			}
 
 			if (hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
+			if (hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
 			SyncLinkDebugScene();
 			UpdateCamera(realDt);
 			UpdateLights();
@@ -1861,6 +1991,7 @@ namespace
 		{
 			AdvanceBy(config.playback.fixedStepSeconds);
 			if (hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
+			if (hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
 			SyncLinkDebugScene();
 			UpdateLights();
 			BuildBonesIfStale();
@@ -1900,6 +2031,7 @@ namespace
 				SetShowShirt(true);
 			}
 			if (hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
+			if (hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
 			SyncLinkDebugScene();
 			SyncBodyCover();
 		}
@@ -1913,6 +2045,7 @@ namespace
 				SetShowShirt(true);
 			}
 			if (hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
+			if (hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
 			SyncLinkDebugScene();
 		}
 
@@ -1926,16 +2059,58 @@ namespace
 			return shirt->DumpSnapshot(config.doll.path.c_str(), outPath, outPathCapacity, outError, outErrorCapacity);
 		}
 
+
+		void SetShowTrousers(bool isShown) override
+		{
+			if (showTrousers == isShown) return;
+			showTrousers = isShown;
+			if (showTrousers && hasDoll)
+			{
+				trousers->Create(platform, "animatrix.stage.trousers", config.doll, bodyId, followerIds, followerEntityCount, trousersSettings);
+			}
+			else if (!showTrousers)
+			{
+				trousers->Destroy(platform);
+			}
+			RebuildSceneList();
+			SyncBodyCover();
+		}
+
+		void SetTrousersSettings(const TrousersGuiSettings& settings, bool showIfOff) override
+		{
+			bool geometryChanged = settings.length != trousersSettings.length || fabsf(settings.fit - trousersSettings.fit) > 1.0e-4f;
+			trousersSettings = settings;
+			if (!showTrousers)
+			{
+				if (showIfOff) SetShowTrousers(true);
+				return;
+			}
+			if (!hasDoll) return;
+			if (geometryChanged || !trousers->IsCreated())
+			{
+				trousers->Create(platform, "animatrix.stage.trousers", config.doll, bodyId, followerIds, followerEntityCount, trousersSettings);
+				RebuildSceneList();
+			}
+			else
+			{
+				trousers->SetColour(platform, trousersSettings.colour);
+				trousers->SetWeave(platform, trousersSettings.weave);
+			}
+			if (trousers->IsCreated()) trousers->Update(platform, bodyId);
+			SyncBodyCover();
+		}
+
 		void SetShowShirt(bool isShown) override
 		{
-			if (showShirt == isShown) return;
+			// A shirt that is on but not created, such as one whose doll was rebuilt, is made again rather than left missing
+			if (showShirt == isShown && (!isShown || !hasDoll || shirt->IsCreated())) return;
 			showShirt = isShown;
 			if (showShirt && hasDoll)
 			{
 				shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
 				bodyCoverSource = nullptr;
 			}
-			else
+			else if (!showShirt)
 			{
 				shirt->Destroy(platform);
 			}
@@ -2229,6 +2404,8 @@ namespace
 			t.bodyTransparency = bodyTransparency;
 			t.showBones = showBones;
 			t.showShirt = showShirt;
+			t.showTrousers = showTrousers;
+			t.trousers = trousersSettings;
 			t.skinLinkDebug = skinLinkDebug;
 			t.isShirtDiag = isShirtDiag;
 			t.shirt = shirtSettings;

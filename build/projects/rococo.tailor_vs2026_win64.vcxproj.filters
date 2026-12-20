@@ -3,6 +3,7 @@
   <ItemGroup>
     <ClCompile Include="..\..\source\rococo\rococo.tailor\rococo.tailor.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.tailor\rococo.tailor.physics.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.tailor\rococo.tailor.trousers.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.tailor\rococo.tailor.diag.cpp" />
   </ItemGroup>
   <ItemGroup>

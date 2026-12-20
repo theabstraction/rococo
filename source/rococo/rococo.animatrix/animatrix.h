@@ -321,6 +321,24 @@ namespace Rococo::Animatrix
 		int32 meshDensityExp = 0;       // 0..6: targets ~10,000 * 2^n subdivided fabric mesh points (10k..640k)
 	};
 
+
+	// The length of the tailored trousers
+	enum class ETrouserLength : int32
+	{
+		Shorts = 0,
+		Knee = 1,
+		Capri = 2,
+		Full = 3
+	};
+
+	struct TrousersGuiSettings
+	{
+		ETrouserLength length = ETrouserLength::Full;
+		float fit = 0.0f;   // -1 loose to +1 close fitting
+		EShirtSleeveColour colour = EShirtSleeveColour::Navy;
+		EShirtWeave weave = EShirtWeave::Twill;
+	};
+
 	// The page the toolbar puts on show
 	enum class EAnimatrixMode : int32
 	{
@@ -582,6 +600,8 @@ namespace Rococo::Animatrix
 		float bodyTransparency; // 0 opaque to 1 invisible, as her body and the sub models that follow it are drawn
 		bool showBones;         // The Show Bones setting
 		bool showShirt;         // The tailored skinned shirt on the runner
+		bool showTrousers;      // The tailored skinned trousers on the runner
+		TrousersGuiSettings trousers; // Length, fit, colour and weave of the trousers
 		int32 skinLinkDebug;    // The skin link debug draw of the runner's shirt: 0 off, 1 all links, 2 seams and suspect links
 		bool isShirtDiag;       // The seam/pin/penetration diagnostic overlay on the runner's shirt
 		ShirtGuiSettings shirt; // Live tailored shirt fit and sleeve colour on the runner
@@ -649,6 +669,10 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual float BodyTransparency() const = 0;
 		virtual void SetShowBones(bool isShown) = 0;
 		virtual void SetShowShirt(bool isShown) = 0;
+		// The tailored skinned trousers on the runner
+		virtual void SetShowTrousers(bool isShown) = 0;
+		// Length, fit, colour and weave of the trousers. Changing length or fit re-drafts them (and turns them on); colour and weave alone update the mesh
+		virtual void SetTrousersSettings(const TrousersGuiSettings& settings, bool showIfOff = true) = 0;
 		// The skin link debug draw of the shirt, 0 off, 1 all links, 2 seams and suspect links. Turns the shirt on if it is off
 		virtual void SetSkinLinkDebug(int32 mode) = 0;
 		// Seam, pin and penetration/inverted-triangle debug overlay on the runner's shirt (off by default, zero cost when off)
@@ -1130,7 +1154,23 @@ namespace Rococo::Animatrix
 		ShirtMesh80k,
 		ShirtMesh160k,
 		ShirtMesh320k,
-		ShirtMesh640k
+		ShirtMesh640k,
+		ToggleStageTrousers,  // Skinned tailored trousers on the runner
+		TrouserLengthShorts,  // Trouser length presets
+		TrouserLengthKnee,
+		TrouserLengthCapri,
+		TrouserLengthFull,
+		TrouserFitLoose,      // Trouser fit presets: loose, regular, fitted
+		TrouserFitRegular,
+		TrouserFitFitted,
+		TrouserColourNavy,    // Trouser colours
+		TrouserColourBlack,
+		TrouserColourGrey,
+		TrouserColourKhaki,
+		TrouserWeavePlain,    // Procedural weave pixel shaders for the trousers
+		TrouserWeaveTwill,
+		TrouserWeaveHerringbone,
+		TrouserWeaveBasket
 	};
 
 	// The values the panel's sliders set

@@ -60,6 +60,26 @@ namespace Rococo::Animatrix
 
 	[[nodiscard]] ISkinnedShirt* CreateSkinnedShirt();
 
+
+		// ---- animatrix.skinned.trousers.cpp ----
+
+		// Tailored trousers drafted and settled in the doll's bind model space, skinned from the body, and deformed each frame from the doll's pose
+		ROCOCO_INTERFACE ISkinnedTrousers
+		{
+			[[nodiscard]] virtual bool IsCreated() const = 0;
+			// The body triangles, LOD 0 in the order the renderer mesh bakes them, that the settled trousers cover, within the pelvis and the legs only
+			[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
+			[[nodiscard]] virtual Components::ROID EntityId() const = 0;
+			virtual bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const TrousersGuiSettings& settings) = 0;
+			// Changes the colour or the weave on the existing mesh, without re-drafting
+			virtual void SetColour(Platform& platform, EShirtSleeveColour colour) = 0;
+			virtual void SetWeave(Platform& platform, EShirtWeave weave) = 0;
+			virtual void Update(Platform& platform, Components::ROID bodyId) = 0;
+			virtual void Destroy(Platform& platform) = 0;
+			virtual void Free() = 0;
+		};
+
+		[[nodiscard]] ISkinnedTrousers* CreateSkinnedTrousers();
 	// Shared procedural weave shader paths and uniform k x k Phong subdivision helpers for both skinned and Cloth-mode shirts
 	namespace ShirtWeave
 	{

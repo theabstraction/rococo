@@ -1047,6 +1047,28 @@ namespace
 			case EAnimatrixAction::ShirtMesh160k: ApplyShirtMeshDensity(4); break;
 			case EAnimatrixAction::ShirtMesh320k: ApplyShirtMeshDensity(5); break;
 			case EAnimatrixAction::ShirtMesh640k: ApplyShirtMeshDensity(6); break;
+			case EAnimatrixAction::ToggleStageTrousers:
+				{
+					StageTelemetry t;
+					stage->GetTelemetry(t);
+					stage->SetShowTrousers(!t.showTrousers);
+				}
+				break;
+			case EAnimatrixAction::TrouserLengthShorts: ApplyTrouserChoice(0, 0); break;
+			case EAnimatrixAction::TrouserLengthKnee: ApplyTrouserChoice(0, 1); break;
+			case EAnimatrixAction::TrouserLengthCapri: ApplyTrouserChoice(0, 2); break;
+			case EAnimatrixAction::TrouserLengthFull: ApplyTrouserChoice(0, 3); break;
+			case EAnimatrixAction::TrouserFitLoose: ApplyTrouserChoice(1, 0); break;
+			case EAnimatrixAction::TrouserFitRegular: ApplyTrouserChoice(1, 1); break;
+			case EAnimatrixAction::TrouserFitFitted: ApplyTrouserChoice(1, 2); break;
+			case EAnimatrixAction::TrouserColourNavy: ApplyTrouserChoice(2, 0); break;
+			case EAnimatrixAction::TrouserColourBlack: ApplyTrouserChoice(2, 1); break;
+			case EAnimatrixAction::TrouserColourGrey: ApplyTrouserChoice(2, 2); break;
+			case EAnimatrixAction::TrouserColourKhaki: ApplyTrouserChoice(2, 3); break;
+			case EAnimatrixAction::TrouserWeavePlain: ApplyTrouserChoice(3, 0); break;
+			case EAnimatrixAction::TrouserWeaveTwill: ApplyTrouserChoice(3, 1); break;
+			case EAnimatrixAction::TrouserWeaveHerringbone: ApplyTrouserChoice(3, 2); break;
+			case EAnimatrixAction::TrouserWeaveBasket: ApplyTrouserChoice(3, 3); break;
 			case EAnimatrixAction::ShirtPresetTee:
 			case EAnimatrixAction::ShirtPresetCrop:
 			case EAnimatrixAction::ShirtPresetLongSleeve:
@@ -1274,6 +1296,22 @@ namespace
 			ShirtGuiSettings s = CurrentShirtSettings();
 			s.collar = collar;
 			ApplyShirtSettings(s);
+		}
+
+		// Trouser choices from the Shirt page: kind 0 length, 1 fit, 2 colour, 3 weave
+		void ApplyTrouserChoice(int32 kind, int32 value)
+		{
+			StageTelemetry t;
+			stage->GetTelemetry(t);
+			TrousersGuiSettings s = t.trousers;
+			switch (kind)
+			{
+			case 0: s.length = (ETrouserLength)clamp(value, 0, 3); break;
+			case 1: s.fit = value == 0 ? -1.0f : value == 2 ? 1.0f : 0.0f; break;
+			case 2: s.colour = value == 1 ? EShirtSleeveColour::Black : value == 2 ? EShirtSleeveColour::MatchBodice : value == 3 ? EShirtSleeveColour::Gold : EShirtSleeveColour::Navy; break;
+			default: s.weave = (EShirtWeave)clamp(value, 0, 3); break;
+			}
+			stage->SetTrousersSettings(s, true);
 		}
 
 		void ApplyShirtMeshDensity(int32 exp)

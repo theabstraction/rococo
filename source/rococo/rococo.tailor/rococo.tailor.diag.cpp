@@ -767,7 +767,8 @@ namespace Rococo::Tailor
 		int32 bodyTriangleCount,
 		const uint32* bodyTriangleRegions,
 		float boundaryMargin,
-		OUT uint8* outBodyTriangleCovered)
+		OUT uint8* outBodyTriangleCovered,
+		uint32 allowedRegionMask)
 	{
 		if (!outBodyTriangleCovered || bodyTriangleCount <= 0) return;
 		for (int32 t = 0; t < bodyTriangleCount; t++) outBodyTriangleCovered[t] = 0;
@@ -920,7 +921,7 @@ namespace Rococo::Tailor
 			const auto& tri = bodyTriangles[t];
 			if (!validBody(tri)) continue;
 			// A shirt covers the torso, pelvis and arms only: never hide the head or the legs, or a triangle of no known region
-			if (bodyTriangleRegions && (bodyTriangleRegions[t] & ~(BodyRegionMask::Torso | BodyRegionMask::Pelvis | BodyRegionMask::LeftArm | BodyRegionMask::RightArm))) continue;
+			if (bodyTriangleRegions && (bodyTriangleRegions[t] & ~allowedRegionMask)) continue;
 			if (!bodyTriangleRegions) continue;
 			Vec3 a = bodyVertices[tri.a], b = bodyVertices[tri.b], c = bodyVertices[tri.c];
 			Vec3 n = Cross(b - a, c - a) * outwardSign;
