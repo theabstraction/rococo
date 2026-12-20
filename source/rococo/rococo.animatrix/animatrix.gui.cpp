@@ -45,11 +45,21 @@ namespace
 	const RGBAb BUTTON_COLOUR_PRESSED_HOVERED(224, 224, 255, 255);
 	const RGBAb BUTTON_TEXT_COLOUR(255, 255, 255, 255);
 	const RGBAb BUTTON_TEXT_COLOUR_PRESSED(0, 0, 64, 255);
-	const RGBAb BUTTON_EDGE_TOP_LEFT(128, 128, 128, 255);
-	const RGBAb BUTTON_EDGE_BOTTOM_RIGHT(96, 96, 96, 255);
+	// The bevel of a button. The edge named top left is drawn along the bottom and the left, and the one named bottom right along the top and the right,
+	// so a raised button has its light edges along the top and the right, and a pressed one, a toggle that is on, has them along the bottom and the left
+	const RGBAb BUTTON_EDGE_TOP_LEFT(4, 4, 24, 255);
+	const RGBAb BUTTON_EDGE_BOTTOM_RIGHT(120, 128, 196, 255);
+	const RGBAb BUTTON_EDGE_TOP_LEFT_HOVERED(16, 16, 48, 255);
+	const RGBAb BUTTON_EDGE_BOTTOM_RIGHT_HOVERED(236, 240, 255, 255);
+	const RGBAb BUTTON_EDGE_TOP_LEFT_PRESSED(236, 236, 255, 255);
+	const RGBAb BUTTON_EDGE_BOTTOM_RIGHT_PRESSED(64, 64, 128, 255);
+	const RGBAb BUTTON_EDGE_TOP_LEFT_PRESSED_HOVERED(255, 255, 255, 255);
+	const RGBAb BUTTON_EDGE_BOTTOM_RIGHT_PRESSED_HOVERED(80, 80, 150, 255);
+	constexpr int32 BUTTON_GAP = 3;          // Pixels between neighbouring buttons, so each reads as a button of its own
 	const RGBAb TRANSPARENT_COLOUR(0, 0, 0, 0);
 
 	constexpr int32 PANEL_WIDTH = 392;
+	constexpr int32 CLOTHING_PANEL_WIDTH = PANEL_WIDTH; // The clothing panel on the left is as wide as the property panel on the right
 	constexpr int32 PANEL_PADDING = 4;
 	constexpr int32 TITLE_HEIGHT = 24;
 	constexpr int32 HEADER_HEIGHT = 20;
@@ -530,6 +540,15 @@ namespace
 
 		Vec2i screenSpan{ 0, 0 };
 
+		// The clothing panel, docked to the left under the toolbar, shared by every mode: the shirt and the trousers, moved here from the right hand panel
+		IGRWidgetDivision* clothingPanel = nullptr;
+		enum { MAX_TROUSER_ROWS = 8, MAX_CLOTH_ONLY_ROWS = 2 };
+		IGRWidgetDivision* trouserRows[MAX_TROUSER_ROWS] = { nullptr }; // Shown in the Locomotion and Face modes, whose stage has the trousers
+		int32 trouserRowCount = 0;
+		IGRWidgetDivision* clothOnlyRows[MAX_CLOTH_ONLY_ROWS] = { nullptr }; // Shown in the Cloth mode only: the shirt wind
+		int32 clothOnlyRowCount = 0;
+		bool isBuildingClothing = false;
+
 		GRFontId fontId = GRFontId::NONE;
 		GRFontId boldFontId = GRFontId::NONE;
 	public:
@@ -567,8 +586,8 @@ namespace
 			SetColour(p, EGRSchemeColourSurface::EDITOR, EDITOR_COLOUR, EDITOR_COLOUR_HOVERED);
 			SetButtonColour(p, EGRSchemeColourSurface::BUTTON, BUTTON_COLOUR, BUTTON_COLOUR_HOVERED, BUTTON_COLOUR_PRESSED, BUTTON_COLOUR_PRESSED_HOVERED);
 			SetButtonColour(p, EGRSchemeColourSurface::BUTTON_TEXT, BUTTON_TEXT_COLOUR, BUTTON_TEXT_COLOUR, BUTTON_TEXT_COLOUR_PRESSED, BUTTON_TEXT_COLOUR_PRESSED);
-			SetColour(p, EGRSchemeColourSurface::BUTTON_EDGE_TOP_LEFT, BUTTON_EDGE_TOP_LEFT);
-			SetColour(p, EGRSchemeColourSurface::BUTTON_EDGE_BOTTOM_RIGHT, BUTTON_EDGE_BOTTOM_RIGHT);
+			SetButtonColour(p, EGRSchemeColourSurface::BUTTON_EDGE_TOP_LEFT, BUTTON_EDGE_TOP_LEFT, BUTTON_EDGE_TOP_LEFT_HOVERED, BUTTON_EDGE_TOP_LEFT_PRESSED, BUTTON_EDGE_TOP_LEFT_PRESSED_HOVERED);
+			SetButtonColour(p, EGRSchemeColourSurface::BUTTON_EDGE_BOTTOM_RIGHT, BUTTON_EDGE_BOTTOM_RIGHT, BUTTON_EDGE_BOTTOM_RIGHT_HOVERED, BUTTON_EDGE_BOTTOM_RIGHT_PRESSED, BUTTON_EDGE_BOTTOM_RIGHT_PRESSED_HOVERED);
 			SetColour(p, EGRSchemeColourSurface::BUTTON_SHADOW, TRANSPARENT_COLOUR);
 		}
 
@@ -585,7 +604,7 @@ namespace
 		// A row of the panel, or of the page of the tab being built, whose height it adds to
 		IGRWidgetDivision& AddRowDivision(int32 height)
 		{
-			auto& row = CreateDivision(rowParent ? *rowParent : panel->Widget());
+			auto& row = CreateDivision(rowParent ? *rowParent : isBuildingClothing ? clothingPanel->Widget() : panel->Widget());
 			lastRow = &row;
 			row.Panel().SetExpandToParentHorizontally().SetConstantHeight(height).SetLayoutDirection(ELayoutDirection::LeftToRight);
 			MakeBackgroundTransparent(row.Panel());
@@ -620,6 +639,7 @@ namespace
 
 			auto& valueCell = CreateDivision(row.Widget());
 			valueCell.Panel().SetExpandToParentHorizontally().SetExpandToParentVertically().SetLayoutDirection(ELayoutDirection::LeftToRight);
+			valueCell.Panel().SetChildPadding(BUTTON_GAP);
 			valueCell.Panel().SetClipChildren(true);
 			SetColour(valueCell.Panel(), EGRSchemeColourSurface::CONTAINER_BACKGROUND, TRANSPARENT_COLOUR);
 			SetColour(valueCell.Panel(), EGRSchemeColourSurface::CONTAINER_TOP_LEFT, CELL_EDGE_TOP_LEFT, CELL_EDGE_TOP_LEFT_HOVERED);
@@ -799,9 +819,7 @@ namespace
 			}
 
 			// The Locomotion mode, whatever its tab, so the gait, the slow motion and the see through body are at hand while the sliders of the walk are tried. Hidden in the Face mode
-			AddButtonRow("Play", ERowKind::Toggle, { ButtonSpec{ "Pause", EAnimatrixAction::PauseResume }, ButtonSpec{ "Step .", EAnimatrixAction::SingleStep }, ButtonSpec{ "Bones B", EAnimatrixAction::ToggleBones }, ButtonSpec{ "Shirt", EAnimatrixAction::ToggleStageShirt } });
-			locomotionRows[locomotionRowCount++] = lastRow;
-			AddButtonRow("Links", ERowKind::Toggle, { ButtonSpec{ "Skin links L", EAnimatrixAction::CycleStageSkinLinks } });
+			AddButtonRow("Play", ERowKind::Toggle, { ButtonSpec{ "Pause", EAnimatrixAction::PauseResume }, ButtonSpec{ "Step .", EAnimatrixAction::SingleStep }, ButtonSpec{ "Bones B", EAnimatrixAction::ToggleBones } });
 			locomotionRows[locomotionRowCount++] = lastRow;
 			AddButtonRow("Gait", ERowKind::Choice, { ButtonSpec{ "Idle", EAnimatrixAction::SpeedIdle }, ButtonSpec{ "Walk", EAnimatrixAction::SpeedWalk }, ButtonSpec{ "Jog", EAnimatrixAction::SpeedJog }, ButtonSpec{ "Run", EAnimatrixAction::SpeedRun }, ButtonSpec{ "Sprint", EAnimatrixAction::SpeedSprint } });
 			locomotionRows[locomotionRowCount++] = lastRow;
@@ -821,13 +839,12 @@ namespace
 				constexpr int32 W_WALK = 56;
 				constexpr int32 W_RUN = 56;
 				constexpr int32 W_BODY = 60;
-				constexpr int32 W_SHIRT = 60;
 				AddButton(strip.Widget(), ButtonSpec{ "Stage", EAnimatrixAction::TabStage }, W_STAGE);
 				AddButton(strip.Widget(), ButtonSpec{ "Walk", EAnimatrixAction::TabWalk }, W_WALK);
 				AddButton(strip.Widget(), ButtonSpec{ "Run", EAnimatrixAction::TabRun }, W_RUN);
 				AddButton(strip.Widget(), ButtonSpec{ "Body", EAnimatrixAction::TabBody }, W_BODY);
-				AddButton(strip.Widget(), ButtonSpec{ "Shirt", EAnimatrixAction::TabShirt }, W_SHIRT);
-				AddButton(strip.Widget(), ButtonSpec{ "Hide", EAnimatrixAction::TogglePanel }, PANEL_WIDTH - 2 * PANEL_PADDING - (W_STAGE + W_WALK + W_RUN + W_BODY + W_SHIRT) - 2);
+				strip.Panel().SetChildPadding(BUTTON_GAP);
+				AddButton(strip.Widget(), ButtonSpec{ "Hide", EAnimatrixAction::TogglePanel }, PANEL_WIDTH - 2 * PANEL_PADDING - (W_STAGE + W_WALK + W_RUN + W_BODY) - 3 * BUTTON_GAP - 2);
 				locomotionRows[locomotionRowCount++] = lastRow;
 			}
 
@@ -855,7 +872,6 @@ namespace
 			AddTuningPage(EPanelTab::Walk, "Walk: hover a slider, see its bones", "Fastest walk");
 			AddTuningPage(EPanelTab::Run, "Run and sprint: over the Run above speed", "Fastest run");
 			AddTuningPage(EPanelTab::Body, "Torso and arms", "Most lean");
-			BuildShirtPage();
 			BuildFacePage();
 			BuildWeaponsPage();
 			BuildClothPage();
@@ -877,18 +893,33 @@ namespace
 			}
 
 			BuildHintBox();
+			BuildClothingPanel();
 			BuildToolbar();
 
 			platform.graphics.GR.SetVisible(true);
 		}
 
-		// Live tailored shirt fit and sleeve colour on the runner
-		void BuildShirtPage()
+		// The clothing panel on the left: the shirt and the trousers of every mode, which were on the Shirt page, the Weapons page and the Cloth page of the right hand panel
+		void BuildClothingPanel()
 		{
-			BeginPage(EPanelTab::Shirt);
+			clothingPanel = &CreateDivision(frame->ClientArea().Widget());
+			clothingPanel->Panel().SetDesc("Animatrix-Clothing");
+			clothingPanel->Panel().SetConstantWidth(CLOTHING_PANEL_WIDTH).SetConstantHeight(600).SetLayoutDirection(ELayoutDirection::TopToBottom);
+			clothingPanel->Panel().Set(GRAnchorPadding{ PANEL_PADDING, PANEL_PADDING, PANEL_PADDING, PANEL_PADDING });
+			ApplySkin(clothingPanel->Panel());
+			isBuildingClothing = true;
+
+			{
+				auto& titleRow = AddRowDivision(TITLE_HEIGHT);
+				SetColour(titleRow.Panel(), EGRSchemeColourSurface::CONTAINER_BACKGROUND, STRIP_COLOUR);
+				auto& t = AddText(titleRow.Widget(), "Clothing", boldFontId, TEXT_INDENT);
+				SetColour(t.Panel(), EGRSchemeColourSurface::NAME_TEXT, HEADER_TEXT_COLOUR);
+			}
 			AddHeader("Shirt: live tailored fit");
 			AddButtonRow("Shirt", ERowKind::Toggle, { ButtonSpec{ "Shirt", EAnimatrixAction::ToggleStageShirt }, ButtonSpec{ "Skin links L", EAnimatrixAction::CycleStageSkinLinks }, ButtonSpec{ "Reset", EAnimatrixAction::ResetStageShirt } });
 			AddButtonRow("Diag", ERowKind::Toggle, { ButtonSpec{ "Diag G", EAnimatrixAction::ToggleShirtDiag }, ButtonSpec{ "Dump shirt F9", EAnimatrixAction::DumpShirtSnapshot } });
+			AddButtonRow("Wind", ERowKind::Toggle, { ButtonSpec{ "Shirt wind", EAnimatrixAction::ToggleClothShirtWind } });
+			clothOnlyRows[clothOnlyRowCount++] = lastRow;
 			AddButtonRow("Presets", ERowKind::Choice, { ButtonSpec{ "Tee", EAnimatrixAction::ShirtPresetTee }, ButtonSpec{ "Crop", EAnimatrixAction::ShirtPresetCrop }, ButtonSpec{ "Long slv", EAnimatrixAction::ShirtPresetLongSleeve }, ButtonSpec{ "Fitted", EAnimatrixAction::ShirtPresetFitted }, ButtonSpec{ "Loose", EAnimatrixAction::ShirtPresetLoose } });
 
 			AddButtonRow("Weave", ERowKind::Choice, { ButtonSpec{ "Plain", EAnimatrixAction::ShirtWeavePlain }, ButtonSpec{ "Twill", EAnimatrixAction::ShirtWeaveTwill }, ButtonSpec{ "Herring", EAnimatrixAction::ShirtWeaveHerringbone }, ButtonSpec{ "Basket", EAnimatrixAction::ShirtWeaveBasket } });
@@ -917,13 +948,20 @@ namespace
 			AddSlider("Cuff height", EAnimatrixSetting::ShirtCuffHeight, 0.0, 0.12, 0.005, 1.0, "%.3f m");
 
 			AddHeader("Trousers");
+			trouserRows[trouserRowCount++] = lastRow;
 			AddButtonRow("Trousers", ERowKind::Toggle, { ButtonSpec{ "Trousers", EAnimatrixAction::ToggleStageTrousers } });
+			trouserRows[trouserRowCount++] = lastRow;
 			AddButtonRow("Length", ERowKind::Choice, { ButtonSpec{ "Shorts", EAnimatrixAction::TrouserLengthShorts }, ButtonSpec{ "Knee", EAnimatrixAction::TrouserLengthKnee }, ButtonSpec{ "Capri", EAnimatrixAction::TrouserLengthCapri }, ButtonSpec{ "Full", EAnimatrixAction::TrouserLengthFull } });
+			trouserRows[trouserRowCount++] = lastRow;
 			AddButtonRow("Fit", ERowKind::Choice, { ButtonSpec{ "Loose", EAnimatrixAction::TrouserFitLoose }, ButtonSpec{ "Regular", EAnimatrixAction::TrouserFitRegular }, ButtonSpec{ "Fitted", EAnimatrixAction::TrouserFitFitted } });
+			trouserRows[trouserRowCount++] = lastRow;
 			AddButtonRow("Colour", ERowKind::Choice, { ButtonSpec{ "Navy", EAnimatrixAction::TrouserColourNavy }, ButtonSpec{ "Black", EAnimatrixAction::TrouserColourBlack }, ButtonSpec{ "Grey", EAnimatrixAction::TrouserColourGrey }, ButtonSpec{ "Khaki", EAnimatrixAction::TrouserColourKhaki } });
+			trouserRows[trouserRowCount++] = lastRow;
 			AddButtonRow("Tr. weave", ERowKind::Choice, { ButtonSpec{ "Plain", EAnimatrixAction::TrouserWeavePlain }, ButtonSpec{ "Twill", EAnimatrixAction::TrouserWeaveTwill }, ButtonSpec{ "Herring", EAnimatrixAction::TrouserWeaveHerringbone }, ButtonSpec{ "Basket", EAnimatrixAction::TrouserWeaveBasket } });
-			EndPage();
+			trouserRows[trouserRowCount++] = lastRow;
+			isBuildingClothing = false;
 		}
+
 
 		// Character Customization: the makeovers, undo and reset, and what the face has
 		void BuildFacePage()
@@ -959,10 +997,7 @@ namespace
 			AddButtonRow("Swing", ERowKind::Choice, { ButtonSpec{ "< Prev", EAnimatrixAction::SwingPrevious }, ButtonSpec{ "Next >", EAnimatrixAction::SwingNext }, ButtonSpec{ "Play", EAnimatrixAction::SwingPlay } });
 			weaponTexts[2] = &AddReadOnly("Cut");
 			AddSlider("Swing speed", EAnimatrixSetting::SwingSpeed, 0.1, 2.0, 0.05, 1.0, "x%.2f");
-			AddButtonRow("View", ERowKind::Toggle, { ButtonSpec{ "Volumes", EAnimatrixAction::ToggleWeaponVolumes }, ButtonSpec{ "Shirt", EAnimatrixAction::ToggleWeaponShirt }, ButtonSpec{ "Reset view", EAnimatrixAction::WeaponViewReset } });
-			AddButtonRow("Presets", ERowKind::Choice, { ButtonSpec{ "Tee", EAnimatrixAction::ShirtPresetTee }, ButtonSpec{ "Crop", EAnimatrixAction::ShirtPresetCrop }, ButtonSpec{ "Long slv", EAnimatrixAction::ShirtPresetLongSleeve }, ButtonSpec{ "Fitted", EAnimatrixAction::ShirtPresetFitted }, ButtonSpec{ "Loose", EAnimatrixAction::ShirtPresetLoose } });
-			AddButtonRow("Sleeves", ERowKind::Choice, { ButtonSpec{ "Match", EAnimatrixAction::ShirtSleeveMatch }, ButtonSpec{ "White", EAnimatrixAction::ShirtSleeveWhite }, ButtonSpec{ "Black", EAnimatrixAction::ShirtSleeveBlack }, ButtonSpec{ "Red", EAnimatrixAction::ShirtSleeveRed } });
-			AddButtonRow("More", ERowKind::Choice, { ButtonSpec{ "Blue", EAnimatrixAction::ShirtSleeveBlue }, ButtonSpec{ "Green", EAnimatrixAction::ShirtSleeveGreen }, ButtonSpec{ "Navy", EAnimatrixAction::ShirtSleeveNavy }, ButtonSpec{ "Gold", EAnimatrixAction::ShirtSleeveGold } });
+			AddButtonRow("View", ERowKind::Toggle, { ButtonSpec{ "Volumes", EAnimatrixAction::ToggleWeaponVolumes }, ButtonSpec{ "Reset view", EAnimatrixAction::WeaponViewReset } });
 			AddButtonRow("Camera", ERowKind::Choice, { ButtonSpec{ "Follow", EAnimatrixAction::WeaponCameraFollow }, ButtonSpec{ "Free", EAnimatrixAction::WeaponCameraFree } });
 			AddButtonRow("Fighter", ERowKind::Toggle, { ButtonSpec{ "AI", EAnimatrixAction::ToggleWeaponAI }, ButtonSpec{ "Kill", EAnimatrixAction::ToggleKill } });
 			killButton = buttonCount > 0 && buttonActions[buttonCount - 1] == EAnimatrixAction::ToggleKill ? buttons[buttonCount - 1] : nullptr;
@@ -1134,18 +1169,7 @@ namespace
 			AddButtonRow("Cloth", ERowKind::Choice, { ButtonSpec{ "Reset cloth", EAnimatrixAction::ClothReset }, ButtonSpec{ "Reset view", EAnimatrixAction::ClothViewReset } });
 
 			AddHeader("Tailoring");
-			AddButtonRow("Show", ERowKind::Toggle, { ButtonSpec{ "Doll", EAnimatrixAction::ToggleClothDoll }, ButtonSpec{ "Shirt", EAnimatrixAction::ToggleClothShirt }, ButtonSpec{ "Wireframe", EAnimatrixAction::ToggleClothWireframe }, ButtonSpec{ "Diag G", EAnimatrixAction::ToggleShirtDiag } });
-			AddButtonRow("Wind", ERowKind::Toggle, { ButtonSpec{ "Shirt wind", EAnimatrixAction::ToggleClothShirtWind }, ButtonSpec{ "Dump shirt F9", EAnimatrixAction::DumpShirtSnapshot } });
-			AddButtonRow("Links", ERowKind::Toggle, { ButtonSpec{ "Skin links L", EAnimatrixAction::CycleStageSkinLinks }, ButtonSpec{ "Reset fit", EAnimatrixAction::ResetStageShirt } });
-			AddButtonRow("Presets", ERowKind::Choice, { ButtonSpec{ "Tee", EAnimatrixAction::ShirtPresetTee }, ButtonSpec{ "Crop", EAnimatrixAction::ShirtPresetCrop }, ButtonSpec{ "Long slv", EAnimatrixAction::ShirtPresetLongSleeve }, ButtonSpec{ "Fitted", EAnimatrixAction::ShirtPresetFitted }, ButtonSpec{ "Loose", EAnimatrixAction::ShirtPresetLoose } });
-			AddButtonRow("Sleeves", ERowKind::Choice, { ButtonSpec{ "Match", EAnimatrixAction::ShirtSleeveMatch }, ButtonSpec{ "White", EAnimatrixAction::ShirtSleeveWhite }, ButtonSpec{ "Black", EAnimatrixAction::ShirtSleeveBlack }, ButtonSpec{ "Red", EAnimatrixAction::ShirtSleeveRed } });
-			AddButtonRow("More", ERowKind::Choice, { ButtonSpec{ "Blue", EAnimatrixAction::ShirtSleeveBlue }, ButtonSpec{ "Green", EAnimatrixAction::ShirtSleeveGreen }, ButtonSpec{ "Navy", EAnimatrixAction::ShirtSleeveNavy }, ButtonSpec{ "Gold", EAnimatrixAction::ShirtSleeveGold } });
-			AddSlider("Narrowness", EAnimatrixSetting::ShirtNarrowness, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
-			AddSlider("Shirt length", EAnimatrixSetting::ShirtLength, -0.12, 0.35, 0.01, 1.0, "%+.2f m");
-			AddSlider("Sleeve length", EAnimatrixSetting::ShirtSleeveLength, 0.20, 1.95, 0.05, 1.0, "%.2f");
-			AddSlider("Upper arm", EAnimatrixSetting::ShirtUpperArmTaper, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
-			AddSlider("Wrist taper", EAnimatrixSetting::ShirtWristTaper, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
-			AddSlider("Cuff height", EAnimatrixSetting::ShirtCuffHeight, 0.0, 0.12, 0.005, 1.0, "%.3f m");
+			AddButtonRow("Show", ERowKind::Toggle, { ButtonSpec{ "Doll", EAnimatrixAction::ToggleClothDoll }, ButtonSpec{ "Wireframe", EAnimatrixAction::ToggleClothWireframe } });
 
 			AddHeader("Physics");
 			cstr names[CLOTH_LINES] = { "Material", "Grid", "Wind now", "Motion", "Stretch", "CPU", "Doll", "Shirt", "Keys" };
@@ -1189,7 +1213,8 @@ namespace
 		{
 			toolbar = &CreateDivision(frame->ClientArea().Widget());
 			toolbar->Panel().SetDesc("Animatrix-Toolbar");
-			toolbar->Panel().SetConstantWidth(FILE_BUTTON_WIDTH + MODE_TOOL_COUNT * TOOL_WIDTH + 4).SetConstantHeight(TOOLBAR_HEIGHT).SetLayoutDirection(ELayoutDirection::LeftToRight);
+			toolbar->Panel().SetConstantWidth(FILE_BUTTON_WIDTH + MODE_TOOL_COUNT * TOOL_WIDTH + 4 + MODE_TOOL_COUNT * BUTTON_GAP).SetConstantHeight(TOOLBAR_HEIGHT).SetLayoutDirection(ELayoutDirection::LeftToRight);
+			toolbar->Panel().SetChildPadding(BUTTON_GAP);
 			toolbar->Panel().SetParentOffset({ 0, 0 });
 			ApplySkin(toolbar->Panel());
 
@@ -1231,6 +1256,21 @@ namespace
 			}
 			SelectTab(mode == EAnimatrixMode::Face ? EPanelTab::Face : mode == EAnimatrixMode::Weapons ? EPanelTab::Weapons : mode == EAnimatrixMode::Cloth ? EPanelTab::Cloth : EPanelTab::Stage);
 			if (panel && mode != EAnimatrixMode::Locomotion) panel->Panel().SetCollapsed(false);
+			SyncClothingRows();
+		}
+
+		// The trousers are the Locomotion stage's, which the Face mode shows too, and the shirt wind is the Cloth mode's
+		void SyncClothingRows()
+		{
+			bool hasTrousers = mode == EAnimatrixMode::Locomotion || mode == EAnimatrixMode::Face;
+			for (int32 i = 0; i < trouserRowCount; i++)
+			{
+				if (trouserRows[i]) trouserRows[i]->Panel().SetCollapsed(!hasTrousers);
+			}
+			for (int32 i = 0; i < clothOnlyRowCount; i++)
+			{
+				if (clothOnlyRows[i]) clothOnlyRows[i]->Panel().SetCollapsed(mode != EAnimatrixMode::Cloth);
+			}
 		}
 
 		EAnimatrixMode Mode() const override
@@ -1318,6 +1358,14 @@ namespace
 			panel->Panel().SetParentOffset({ max(0, span.x - PANEL_WIDTH), 0 });
 			panel->Panel().SetConstantWidth(min(PANEL_WIDTH, span.x));
 			panel->Panel().SetConstantHeight(span.y);
+
+			// The clothing panel is docked to the left, under the toolbar, and is only as tall as its rows
+			if (clothingPanel)
+			{
+				clothingPanel->Panel().SetParentOffset({ 0, TOOLBAR_HEIGHT });
+				clothingPanel->Panel().SetConstantWidth(min(CLOTHING_PANEL_WIDTH, span.x));
+				clothingPanel->Panel().SetConstantHeight(max(0, span.y - TOOLBAR_HEIGHT));
+			}
 			UpdateHint();
 		}
 
@@ -1336,11 +1384,6 @@ namespace
 		// The slider, of a tuning or of the top bar, whose row is under the point, on the tab on show, or -1
 		int32 SliderAt(Vec2i p) const
 		{
-			if (!panel || panel->Panel().IsCollapsed())
-			{
-				return -1;
-			}
-
 			for (int32 i = 0; i < sliderCount; i++)
 			{
 				auto& row = sliders[i];
@@ -1361,11 +1404,6 @@ namespace
 		// The slider being dragged, else the one the cursor is over, or -1. The tuning that lights her bones and the hint box are both of this slider, so they always agree
 		int32 ActiveSlider() const
 		{
-			if (!panel || panel->Panel().IsCollapsed())
-			{
-				return -1;
-			}
-
 			if (draggedSlider >= 0)
 			{
 				return draggedSlider;
@@ -1701,6 +1739,14 @@ namespace
 				{
 					buttons[i]->SetPressedNoCallback(IsFileMenuOpen());
 				}
+				else if (buttonActions[i] == EAnimatrixAction::ToggleStageShirt && mode == EAnimatrixMode::Weapons)
+				{
+					buttons[i]->SetPressedNoCallback(weaponShown.showShirt);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ToggleStageShirt && mode == EAnimatrixMode::Cloth)
+				{
+					buttons[i]->SetPressedNoCallback(clothShown.isShirtOn);
+				}
 				else if (IsToggleOrChoice(buttonActions[i]))
 				{
 					buttons[i]->SetPressedNoCallback(IsPressed(buttonActions[i], t));
@@ -1791,6 +1837,7 @@ namespace
 		{
 			// The toolbar and the open File menu are the panel's too, so a click there neither turns the view nor sculpts
 			if (toolbar && IsInside(toolbar->Panel().AbsRect(), p)) return true;
+			if (clothingPanel && !clothingPanel->Panel().IsCollapsed() && IsInside(clothingPanel->Panel().AbsRect(), p)) return true;
 			if (IsFileMenuOpen() && IsInside(fileMenu->Panel().AbsRect(), p)) return true;
 
 			if (!panel || panel->Panel().IsCollapsed())

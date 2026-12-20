@@ -981,6 +981,20 @@ namespace
 				}
 				break;
 			case EAnimatrixAction::ToggleStageShirt:
+				// The Shirt button of the clothing panel, which every mode shares: it turns the shirt of the mode on show on or off
+				if (mode == EAnimatrixMode::Weapons)
+				{
+					WeaponTelemetry wt{};
+					weaponStage->GetTelemetry(wt);
+					weaponStage->SetShowShirt(!wt.showShirt);
+				}
+				else if (mode == EAnimatrixMode::Cloth)
+				{
+					ClothTelemetry ct{};
+					clothStage->GetTelemetry(ct);
+					clothStage->SetShirtOn(!ct.isShirtOn);
+				}
+				else
 				{
 					StageTelemetry t;
 					stage->GetTelemetry(t);
@@ -1341,6 +1355,7 @@ namespace
 			case EAnimatrixSetting::ShirtSleeveLength:
 			case EAnimatrixSetting::ShirtUpperArmTaper:
 			case EAnimatrixSetting::ShirtWristTaper:
+			case EAnimatrixSetting::ShirtCuffHeight:
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
