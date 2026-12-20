@@ -559,7 +559,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		// The clothing panel, docked to the left under the toolbar, shared by every mode: the shirt and the trousers, moved here from the right hand panel
 		IGRWidgetDivision* clothingPanel = nullptr;
 		enum { MAX_TROUSER_ROWS = 8, MAX_CLOTH_ONLY_ROWS = 2 };
-		IGRWidgetDivision* trouserRows[MAX_TROUSER_ROWS] = { nullptr }; // Shown in the Locomotion and Face modes, whose stage has the trousers
+		IGRWidgetDivision* trouserRows[MAX_TROUSER_ROWS] = { nullptr }; // The trousers, on show in every mode
 		int32 trouserRowCount = 0;
 		IGRWidgetDivision* clothOnlyRows[MAX_CLOTH_ONLY_ROWS] = { nullptr }; // Shown in the Cloth mode only: the shirt wind
 		int32 clothOnlyRowCount = 0;
@@ -1369,10 +1369,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		// The trousers are the Locomotion stage's, which the Face mode shows too, and the shirt wind is the Cloth mode's
 		void SyncClothingRows()
 		{
-			bool hasTrousers = mode == EAnimatrixMode::Locomotion || mode == EAnimatrixMode::Face;
 			for (int32 i = 0; i < trouserRowCount; i++)
 			{
-				if (trouserRows[i]) trouserRows[i]->Panel().SetCollapsed(!hasTrousers);
+				if (trouserRows[i]) trouserRows[i]->Panel().SetCollapsed(false);
 			}
 			for (int32 i = 0; i < clothOnlyRowCount; i++)
 			{

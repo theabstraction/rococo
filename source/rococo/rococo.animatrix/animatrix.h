@@ -845,6 +845,9 @@ namespace Rococo::Animatrix
 		virtual void SetShowShirt(bool isShown) = 0;
 		// The tailored shirt's fit and sleeve colour, as on the runner. Changing the fit re-drafts and re-skins the shirt (and turns it on); changing the sleeve colour alone recolours it
 		virtual void SetShirtSettings(const ShirtGuiSettings& settings, bool showIfOff = true) = 0;
+		// The tailored skinned trousers, as on the runner. Changing length or fit re-drafts them (and turns them on); colour and weave alone update the mesh
+		virtual void SetShowTrousers(bool isShown) = 0;
+		virtual void SetTrousersSettings(const TrousersGuiSettings& settings, bool showIfOff = true) = 0;
 		// The AI mode: she moves her feet like a boxer, bobs and weaves, and picks guards and swings herself, her arms and weapon driven by physics
 		virtual void SetAIMode(bool isOn) = 0;
 		// The attack dummy: its distance from the middle of the floor, metres, clamped to its settings, and whether it bobs and turns
@@ -952,6 +955,9 @@ namespace Rococo::Animatrix
 		virtual void SetSkinLinkDebug(int32 mode) = 0;
 		// The tailored shirt's fit and sleeve colour, as on the runner. Changing the fit drafts and drapes the shirt afresh (and turns it on); changing the sleeve colour alone recolours it
 		virtual void SetShirtSettings(const ShirtGuiSettings& settings, bool showIfOff = true) = 0;
+		// The tailored skinned trousers, as on the runner. Changing length or fit re-drafts them (and turns them on); colour and weave alone update the mesh
+		virtual void SetShowTrousers(bool isShown) = 0;
+		virtual void SetTrousersSettings(const TrousersGuiSettings& settings, bool showIfOff = true) = 0;
 
 		// The free camera: drag looks about where the camera is, WASD and the Up and Down arrows fly it, the wheel moves it along its view
 		virtual void DragView(int32 dx, int32 dy) = 0;

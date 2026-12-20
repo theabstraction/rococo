@@ -451,6 +451,9 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 		MaterialVertexData shirtMaterial = MaterialVertexData::Untextured(SHIRT_FLAT_COLOUR, 0.05f);
 		bool isShirtWoven = false;                  // The shirt is drawn with the weave shader, dyed with its vertex colours
 		ShirtGuiSettings shirtSettings;             // The tailored shirt's fit and sleeve colour
+		bool showTrousers = false;
+		AutoFree<ISkinnedTrousers> trousers = CreateSkinnedTrousers();
+		TrousersGuiSettings trousersSettings;
 		std::vector<uint8> shirtSleeveTriangles;    // 1 for each shirt triangle of a sleeve, in the physics' triangle order
 		HString materialText;
 
@@ -589,6 +592,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			isLinkDebugInScene = false;
 			ShirtDiag::DestroyOverlayMesh(platform, diagOverlayId);
 			isDiagOverlayInScene = false;
+			trousers->Destroy(platform);
 			DestroyDoll();
 			hasShirt = false;
 		}
@@ -1218,6 +1222,10 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			{
 				if (dollBodyId) sb.AddDynamicObject(dollBodyId);
 				for (int32 i = 0; i < dollFollowerCount; i++) sb.AddDynamicObject(dollFollowerIds[i]);
+				if (showTrousers && trousers->IsCreated() && trousers->EntityId())
+				{
+					sb.AddStatics(trousers->EntityId());
+				}
 				if (isShirtOn && hasShirt)
 				{
 					ROID shirtBody = isWireframe ? shirtDrawing.wireBodyId : shirtDrawing.solidId;
@@ -1432,10 +1440,12 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			flagDrawing.solidId = CreateBody(CLOTH_MESH);
 			flagDrawing.wireBodyId = CreateBody(CLOTH_WIRE_MESH);
 
+			if (showTrousers) isDollShown = true;
 			if (isDollShown)
 			{
 				CreateDoll();
 				if (isShirtOn) CreateShirt();
+				if (showTrousers) CreateTrousers();
 			}
 
 			RebuildSceneList();
@@ -1485,6 +1495,8 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 				shirtSimulationMs = (float)Time::ToMilliseconds(shirtSimulated - shirtStart);
 				shirtMeshMs = (float)Time::ToMilliseconds(shirtMeshed - shirtSimulated);
 			}
+
+			if (isDollShown && hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, dollBodyId);
 
 			UpdateLinkDebug();
 			UpdateDiagOverlay();
@@ -1542,6 +1554,55 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			ApplySettings();
 		}
 
+		void CreateTrousers()
+		{
+			if (!hasDoll) return;
+			trousers->Create(platform, "animatrix.cloth.trousers", doll, dollBodyId, dollFollowerIds, dollFollowerCount, trousersSettings);
+			if (trousers->IsCreated()) trousers->Update(platform, dollBodyId);
+		}
+
+		void SetShowTrousers(bool isShown) override
+		{
+			if (showTrousers == isShown) return;
+			showTrousers = isShown;
+			if (!isActive) return;
+			if (showTrousers)
+			{
+				if (!isDollShown) SetDollShown(true);
+				if (!hasDoll) CreateDoll();
+				CreateTrousers();
+			}
+			else
+			{
+				trousers->Destroy(platform);
+			}
+			RebuildSceneList();
+		}
+
+		void SetTrousersSettings(const TrousersGuiSettings& settings, bool showIfOff) override
+		{
+			bool geometryChanged = settings.length != trousersSettings.length || fabsf(settings.fit - trousersSettings.fit) > 1.0e-4f;
+			trousersSettings = settings;
+			if (!showTrousers)
+			{
+				if (showIfOff) SetShowTrousers(true);
+				return;
+			}
+			if (!isActive) return;
+			if (!isDollShown) SetDollShown(true);
+			if (!hasDoll) CreateDoll();
+			if (geometryChanged || !trousers->IsCreated())
+			{
+				CreateTrousers();
+				RebuildSceneList();
+			}
+			else
+			{
+				trousers->SetAppearance(platform, trousersSettings);
+				trousers->Update(platform, dollBodyId);
+			}
+		}
+
 		void SetDollShown(bool isShown) override
 		{
 			isDollShown = isShown;
@@ -1550,6 +1611,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			{
 				CreateDoll();
 				if (isShirtOn) CreateShirt();
+				if (showTrousers) CreateTrousers();
 			}
 			RebuildSceneList();
 			UpdateCamera();

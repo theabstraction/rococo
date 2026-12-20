@@ -302,6 +302,9 @@ namespace
 		bool showShirt = false;
 		AutoFree<ISkinnedShirt> shirt = CreateSkinnedShirt();
 		ShirtGuiSettings shirtSettings;
+		bool showTrousers = false;
+		AutoFree<ISkinnedTrousers> trousers = CreateSkinnedTrousers();
+		TrousersGuiSettings trousersSettings;
 
 		// The AI mode: the boxer's footwork and the fighter that picks her moves
 		bool isAIMode = false;
@@ -528,6 +531,7 @@ namespace
 			if (targetView) targetView->SetBody(nullptr, Matrix4x4::Identity());
 			opponent = nullptr; // Its bodies go with it
 			shirt->Destroy(platform);
+			trousers->Destroy(platform);
 			Deprecate(bodyId);
 			for (int32 i = 0; i < followerEntityCount; i++)
 			{
@@ -1217,6 +1221,10 @@ namespace
 				{
 					sb.AddDynamicObject(shirt->EntityId());
 				}
+				if (!host && showTrousers && trousers->IsCreated())
+				{
+					sb.AddStatics(trousers->EntityId());
+				}
 			}
 			if (weaponId && Weapon()) sb.AddDynamicObject(weaponId);
 			if (showVolumes && volumesId) sb.AddDynamicObject(volumesId);
@@ -1230,6 +1238,7 @@ namespace
 			{
 				StepDead(dt);
 				if (!host && hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
+				if (!host && hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
 				return;
 			}
 			auto* target = Target();
@@ -1240,6 +1249,7 @@ namespace
 				AdvanceFighter(dt);
 				PoseAt(dt);
 				if (!host && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
+				if (!host && hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
 			}
 		}
 
@@ -3900,6 +3910,7 @@ namespace
 			ApplyTransparency();
 			ResetToStance();
 			if (!host && showShirt && hasDoll) shirt->Create(platform, "animatrix.weapons.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
+			if (!host && showTrousers && hasDoll) trousers->Create(platform, "animatrix.weapons.trousers", config.doll, bodyId, followerIds, followerEntityCount, trousersSettings);
 			if (!host)
 			{
 				if (dummyMode == EDummyMode::Opponent) CreateOpponent();
@@ -4081,6 +4092,47 @@ namespace
 				}
 				RebuildSceneList();
 			}
+		}
+
+		void SetShowTrousers(bool isShown) override
+		{
+			if (host || showTrousers == isShown) return;
+			showTrousers = isShown;
+			if (isActive && hasDoll)
+			{
+				if (showTrousers)
+				{
+					trousers->Create(platform, "animatrix.weapons.trousers", config.doll, bodyId, followerIds, followerEntityCount, trousersSettings);
+				}
+				else
+				{
+					trousers->Destroy(platform);
+				}
+				RebuildSceneList();
+			}
+		}
+
+		void SetTrousersSettings(const TrousersGuiSettings& settings, bool showIfOff) override
+		{
+			bool geometryChanged = settings.length != trousersSettings.length || fabsf(settings.fit - trousersSettings.fit) > 1.0e-4f;
+			trousersSettings = settings;
+			if (host) return;
+			if (!showTrousers)
+			{
+				if (showIfOff) SetShowTrousers(true);
+				return;
+			}
+			if (!isActive || !hasDoll) return;
+			if (geometryChanged || !trousers->IsCreated())
+			{
+				trousers->Create(platform, "animatrix.weapons.trousers", config.doll, bodyId, followerIds, followerEntityCount, trousersSettings);
+				RebuildSceneList();
+			}
+			else
+			{
+				trousers->SetAppearance(platform, trousersSettings);
+			}
+			if (trousers->IsCreated()) trousers->Update(platform, bodyId);
 		}
 
 		void SetAIMode(bool isOn) override

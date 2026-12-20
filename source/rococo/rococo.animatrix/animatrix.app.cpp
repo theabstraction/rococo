@@ -1065,7 +1065,10 @@ namespace
 				{
 					StageTelemetry t;
 					stage->GetTelemetry(t);
-					stage->SetShowTrousers(!t.showTrousers);
+					bool isShown = !t.showTrousers;
+					stage->SetShowTrousers(isShown);
+					weaponStage->SetShowTrousers(isShown);
+					clothStage->SetShowTrousers(isShown);
 				}
 				break;
 			case EAnimatrixAction::TrouserLengthShorts: ApplyTrouserChoice(0, 0); break;
@@ -1274,6 +1277,23 @@ namespace
 			return t.shirt;
 		}
 
+		void ApplyTrousersSettings(const TrousersGuiSettings& s)
+		{
+			// The trousers are shared by every mode, as the shirt settings are
+			stage->SetTrousersSettings(s, true);
+			weaponStage->SetTrousersSettings(s, true);
+			clothStage->SetTrousersSettings(s, true);
+			
+			// A choice turns the trousers on; keep the runner's state, which the toggle reads, in step
+			StageTelemetry t{};
+			stage->GetTelemetry(t);
+			if (t.showTrousers)
+			{
+				weaponStage->SetShowTrousers(true);
+				clothStage->SetShowTrousers(true);
+			}
+		}
+
 		void ApplyShirtSettings(const ShirtGuiSettings& s)
 		{
 			// Only the stage of the mode on show puts its shirt on if it was off; the others keep the settings for when their shirt is next shown
@@ -1332,7 +1352,7 @@ namespace
 			case 2: s.useCustomColour = false; s.colour = value == 1 ? EShirtSleeveColour::Black : value == 2 ? EShirtSleeveColour::MatchBodice : value == 3 ? EShirtSleeveColour::Gold : EShirtSleeveColour::Navy; break;
 			default: s.weave = (EShirtWeave)clamp(value, 0, 3); break;
 			}
-			stage->SetTrousersSettings(s, true);
+			ApplyTrousersSettings(s);
 		}
 
 		void ApplyShirtMeshDensity(int32 exp)
@@ -1352,7 +1372,7 @@ namespace
 				TrousersGuiSettings s = t.trousers;
 				s.useCustomColour = true;
 				s.customColour = rgb;
-				stage->SetTrousersSettings(s, true);
+				ApplyTrousersSettings(s);
 				return;
 			}
 
