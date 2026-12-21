@@ -62,16 +62,30 @@ namespace Rococo::Animatrix
 		}
 
 		// Builds the trousers mesh from the draw corners rococo.apparel gives, in draw order: both sides of every triangle, front then back
-		bool RebuildMesh(Platform& platform)
+		void RebuildMesh(Platform& platform)
 		{
-			if (!geometry || !geometry->IsBuilt() || meshName.length() == 0) return false;
+			if (!geometry || !geometry->IsBuilt())
+			{
+				Throw(0, "The trousers mesh %s cannot be rebuilt: the trousers have not been built", meshName.c_str());
+			}
+			if (meshName.length() == 0)
+			{
+				Throw(0, "The trousers mesh cannot be rebuilt: the trousers have no mesh name");
+			}
 			const Vec3* pos = nullptr;
 			const Vec3* nrm = nullptr;
 			int32 count = 0;
 			geometry->GetDrawMesh(pos, nrm, count);
 			int32 uvCount = 0;
 			const Vec2* uvs = geometry->DrawUVs(uvCount);
-			if (count <= 0 || !pos || !nrm || !uvs || uvCount != count) return false;
+			if (count <= 0 || !pos || !nrm)
+			{
+				Throw(0, "The trousers mesh %s cannot be rebuilt: the built trousers have no draw corners", meshName.c_str());
+			}
+			if (!uvs || uvCount != count)
+			{
+				Throw(0, "The trousers mesh %s cannot be rebuilt: the trousers have %d draw corners, but %d UVs", meshName.c_str(), count, uvs ? uvCount : 0);
+			}
 
 			RGBAb tint = settings.useCustomColour ? RGBAb(settings.customColour.red, settings.customColour.green, settings.customColour.blue, 255) : ColourTint(settings.colour, RGBAb(58, 64, 84, 255));
 			auto mat = Graphics::MaterialVertexData::Untextured(tint, clamp(settings.gloss, 0.0f, 1.0f));
@@ -101,13 +115,23 @@ namespace Rococo::Animatrix
 			}
 			AABB bounds;
 			hasMesh = mb.TryGetByName(meshName.c_str(), meshId, bounds);
-			return hasMesh;
+			if (!hasMesh)
+			{
+				Throw(0, "The trousers mesh %s cannot be rebuilt: the mesh builder did not keep a mesh of that name", meshName.c_str());
+			}
 		}
 
-		bool Create(Platform& platform, cstr name, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const TrousersSettings& trousersSettings) override
+		void Create(Platform& platform, cstr name, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const TrousersSettings& trousersSettings) override
 		{
 			Destroy(platform);
-			if (!bodyId || !geometry) return false;
+			if (!bodyId)
+			{
+				Throw(0, "ISkinnedTrousers::Create: the trousers %s cannot be made for the body %s: no body entity was given", name, doll.body.c_str());
+			}
+			if (!geometry)
+			{
+				Throw(0, "ISkinnedTrousers::Create: the trousers %s have no rococo.apparel trousers geometry", name);
+			}
 			meshName = HString(name);
 			settings = trousersSettings;
 
@@ -115,16 +139,12 @@ namespace Rococo::Animatrix
 			std::vector<const Dolls::Geometry::ISubModel*> followerModels;
 			ApparelInput::GatherDollApparelInput(doll, bodyId, followerIds, followerCount, followerModels, input);
 
-			if (!geometry->Build(input, trousersSettings)) return false;
-
 			try
 			{
+				geometry->Build(input, trousersSettings);
+
 				// Build leaves the draw mesh in the bind pose, so the renderer mesh starts in the bind pose. Update poses it below
-				if (!RebuildMesh(platform))
-				{
-					Destroy(platform);
-					return false;
-				}
+				RebuildMesh(platform);
 
 				entityId = platform.world.ECS.NewROID();
 				auto trousersBody = Components::API::ForIBodyComponent::Add(entityId);
@@ -135,18 +155,17 @@ namespace Rococo::Animatrix
 				}
 				else
 				{
-					trousersBody->SetModelMatrix(Matrix4x4::Identity());
-					trousersBody->SetScale(Vec3{ 1, 1, 1 });
+					Throw(0, "ISkinnedTrousers::Create: the trousers %s cannot be placed: the body %s, entity #%llX, has no body component", name, doll.body.c_str(), (unsigned long long) bodyId.Value());
 				}
 				trousersBody->SetMeshByName(to_fstring(name));
 
 				Update(platform, bodyId);
-				return true;
 			}
 			catch (IException&)
 			{
+				// Leave no half made trousers, and let the caller see why they could not be made
 				Destroy(platform);
-				return false;
+				throw;
 			}
 		}
 
@@ -182,7 +201,11 @@ namespace Rococo::Animatrix
 
 		void Update(Platform& platform, Components::ROID bodyId) override
 		{
-			if (!IsCreated() || !bodyId) return;
+			if (!IsCreated()) return;
+			if (!bodyId)
+			{
+				Throw(0, "ISkinnedTrousers::Update: the trousers %s are created, but no body entity was given to pose them from", meshName.c_str());
+			}
 			auto dollBody = Components::API::ForIBodyComponent::Get(bodyId);
 			auto trousersBody = Components::API::ForIBodyComponent::Get(entityId);
 			if (dollBody && trousersBody)
@@ -192,7 +215,10 @@ namespace Rococo::Animatrix
 			}
 			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
 			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
-			if (!pose) return;
+			if (!pose)
+			{
+				Throw(0, "ISkinnedTrousers::Update: the trousers %s are created, but the body entity #%llX has no doll pose to pose them from. Bind the body to its doll with BindSkinnedBody", meshName.c_str(), (unsigned long long) bodyId.Value());
+			}
 
 			geometry->Pose(*pose);
 

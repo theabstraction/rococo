@@ -569,10 +569,17 @@ namespace Rococo::Apparel
 			tailorCapsules.clear();
 		}
 
-		bool Build(const DollApparelInput& doll, const ShirtSettings& shirtSettings) override
+		void Build(const DollApparelInput& doll, const ShirtSettings& shirtSettings) override
 		{
 			Clear();
-			if (!doll.body || !doll.pose) return false;
+			if (!doll.body)
+			{
+				Throw(0, "ISkinnedShirtGeometry::Build: the shirt cannot be made because the doll has no body sub model. Give DollApparelInput::body the doll's body");
+			}
+			if (!doll.pose)
+			{
+				Throw(0, "ISkinnedShirtGeometry::Build: the shirt cannot be made because the body %s has no pose. Give DollApparelInput::pose the pose the body is bound to", doll.body->Name());
+			}
 			meshDensityExp = clamp(shirtSettings.meshDensityExp, 0, 6);
 
 			auto* subModel = doll.body;
@@ -587,7 +594,10 @@ namespace Rococo::Apparel
 					auto& c = doll.capsules[i];
 					int32 from = FindBoneByName(bones, c.from.c_str());
 					int32 to = FindBoneByName(bones, c.to.c_str());
-					if (from < 0 || to < 0) continue;
+					if (from < 0 || to < 0)
+					{
+						Throw(0, "The shirt of the body %s: (BodyCapsule (Name %s) ...): her skeleton has no bone %s. Correct the capsule's bones in the doll file", subModel->Name(), c.name.c_str(), from < 0 ? c.from.c_str() : c.to.c_str());
+					}
 
 					Tailor::TailorCapsule cap;
 					cap.a = pose->GetBindWorld(from).GetPosition() + c.fromOffset;
@@ -602,9 +612,13 @@ namespace Rococo::Apparel
 
 				AutoFree<Tailor::ITailorSupervisor> tailor(Tailor::CreateTailor());
 				Tailor::TailorMeasurements measurements;
-				if (!tailor->TryMeasure(bindBody, measurements) || !measurements.hasArms)
+				if (!tailor->TryMeasure(bindBody, measurements))
 				{
-					return false;
+					Throw(0, "The shirt of the body %s: her doll file has no Torso capsule to measure. Add a (BodyCapsule ...) of part Torso to the doll file", subModel->Name());
+				}
+				if (!measurements.hasArms)
+				{
+					Throw(0, "The shirt of the body %s: her doll file has no UpperArm capsules on both sides, so the shirt has no arms to put sleeves on. Add a (BodyCapsule ...) of part UpperArm for each arm to the doll file", subModel->Name());
 				}
 
 				// Build collider mesh + per-vertex body skin weights in bind model space
@@ -636,7 +650,10 @@ namespace Rococo::Apparel
 					colliderTris.resize((size_t)kept);
 				}
 
-				if (colliderTris.empty()) return false;
+				if (colliderTris.empty())
+				{
+					Throw(0, "The shirt of the body %s: the body has no triangles to settle the shirt against. Give the body's finest LOD a mesh with triangles", subModel->Name());
+				}
 
 				// Draft and settle the shirt in bind model space
 				AutoFree<Graphics::IClothTesselatorSupervisor> tessSupervisor = Graphics::CreateClothTesselator();
@@ -893,12 +910,12 @@ namespace Rococo::Apparel
 
 				// The draw mesh stays in the bind pose: the caller builds its renderer mesh from it and poses the shirt afterwards
 				isBuilt = true;
-				return true;
 			}
 			catch (IException&)
 			{
+				// Leave nothing half built, and let the caller see why the shirt could not be made
 				Clear();
-				return false;
+				throw;
 			}
 		}
 

@@ -2155,7 +2155,7 @@ namespace Rococo::Apparel
 			}
 		}
 
-		bool Build(const DollApparelInput& doll, const SolesSettings& solesSettings) override
+		void Build(const DollApparelInput& doll, const SolesSettings& solesSettings) override
 		{
 			Clear();
 			settings = solesSettings;
@@ -2165,7 +2165,10 @@ namespace Rococo::Apparel
 			settings.collarHeight = clamp(settings.collarHeight, 0.02f, 0.12f);
 
 			auto* subModel = doll.body;
-			if (!subModel) return false;
+			if (!subModel)
+			{
+				Throw(0, "IShoeGeometry::Build: the shoes cannot be made because the doll has no body sub model. Give DollApparelInput::body the doll's body");
+			}
 			const auto* followerModels = doll.followers;
 			const int32 followerCount = doll.followerCount;
 
@@ -2179,7 +2182,10 @@ namespace Rococo::Apparel
 					FootGeometry& foot = feet[side];
 					foot = FootGeometry();
 					foot.footBone = LastBoneOfChain(bones, side == 0 ? doll.leftLeg : doll.rightLeg);
-					if (foot.footBone < 0) continue;
+					if (foot.footBone < 0)
+					{
+						Throw(0, "The shoes of the body %s: the %s foot bone was not found: no bone of the (%s %s) chain is in her skeleton. Name the %s leg bones, hip to ankle, in (%s ...) of the doll file", subModel->Name(), side == 0 ? "left" : "right", side == 0 ? "LeftLeg" : "RightLeg", side == 0 ? doll.leftLeg : doll.rightLeg, side == 0 ? "left" : "right", side == 0 ? "LeftLeg" : "RightLeg");
+					}
 					std::vector<uint8> marks;
 					MarkFootBones(bones, foot.footBone, marks);
 					AppendFootVertices(*subModel, nullptr, marks, foot.points);
@@ -2194,8 +2200,7 @@ namespace Rococo::Apparel
 					}
 					if (!FitFoot(foot, doll.modelForward))
 					{
-						foot.outline.clear();
-						continue;
+						Throw(0, "The shoes of the body %s: the %s foot could not be fitted from the vertices skinned to it and its toes: there are too few of them, the foot is too short, or its outline has a gap. Check the skin weights of the %s foot in the doll", subModel->Name(), side == 0 ? "left" : "right", side == 0 ? "left" : "right");
 					}
 					ShiftOutlineBackKeepingToe(foot);
 					AppendNearbyVertices(*subModel, foot);
@@ -2207,7 +2212,10 @@ namespace Rococo::Apparel
 					lowest = min(lowest, foot.lowestZ);
 					built++;
 				}
-				if (built == 0) return false;
+				if (built == 0)
+				{
+					Throw(0, "The shoes of the body %s: neither foot was built", subModel->Name());
+				}
 
 				AutoFree<Graphics::IRimTesselatorSupervisor> rim = Graphics::CreateRimTesselator();
 				bindCorners.clear();
@@ -2230,7 +2238,10 @@ namespace Rococo::Apparel
 				OrientWindingToNormals();
 				ComputeCornerSkinning(*subModel);
 				ComputeHiddenFootTriangles(*subModel);
-				if (bindCorners.empty()) return false;
+				if (bindCorners.empty())
+				{
+					Throw(0, "The shoes of the body %s: no shoe triangles were built from her feet", subModel->Name());
+				}
 
 				// The bottom of the soles rests on the floor once the doll is raised by this
 				lift = settings.soleHeight - lowest;
@@ -2238,12 +2249,12 @@ namespace Rococo::Apparel
 				posedCorners.clear();
 				posedNormals.clear();
 				isBuilt = true;
-				return true;
 			}
 			catch (IException&)
 			{
+				// Leave nothing half built, and let the caller see why the shoes could not be made
 				Clear();
-				return false;
+				throw;
 			}
 		}
 

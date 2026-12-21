@@ -974,17 +974,28 @@ namespace
 
 		// Rebuilds the body's LOD 0 skinned renderer mesh from the doll, as the doll house baked it: three vertices a triangle, section by section.
 		// When covered is given, each covered body triangle is collapsed to a point and given one corner's bone weights, so skinning keeps it degenerate
-		bool RebuildBodyMesh(const uint8* covered, int32 coveredCount)
+		void RebuildBodyMesh(const uint8* covered, int32 coveredCount)
 		{
 			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
 			auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
-			if (!subModel || subModel->GetLODCount() <= 0 || bodyMeshName.length() == 0) return false;
+			if (!subModel)
+			{
+				Throw(0, "RebuildBodyMesh: the body %s, entity #%llX, has no skeleton sub model, so its covered skin cannot be built. Bind the body to its doll with BindSkinnedBody", bodySubModel.c_str(), (unsigned long long) bodyId.Value());
+			}
+			if (subModel->GetLODCount() <= 0)
+			{
+				Throw(0, "RebuildBodyMesh: the body %s has no LOD, so its covered skin cannot be built", bodySubModel.c_str());
+			}
+			if (bodyMeshName.length() == 0)
+			{
+				Throw(0, "RebuildBodyMesh: the body %s has no mesh name, so its covered skin cannot be built", bodySubModel.c_str());
+			}
 
 			if (!covered)
 			{
 				// Nothing is covered: the body draws the doll's shared mesh again, which is as the doll house baked it
 				SetBodyMesh(bodyMeshName.c_str());
-				return true;
+				return;
 			}
 
 			if (coveredBodyMeshName.length() == 0) coveredBodyMeshName = "animatrix.locomotion.body.covered";
@@ -1003,9 +1014,9 @@ namespace
 				(void)Dolls::Skinning::MapSkinFolds(bones, helpers, foldTargets.data(), (int32)foldTargets.size());
 				skin = Dolls::Skinning::BuildSubModelSkin(lod, (int32)bones.nElements, BoneMatrices::BONE_MATRIX_CAPACITY, { foldTargets.data(), foldTargets.size() });
 			}
-			catch (IException&)
+			catch (IException& ex)
 			{
-				return false;
+				Throw(ex.ErrorCode(), "RebuildBodyMesh: the covered skin of the body %s could not be built: %s", bodySubModel.c_str(), ex.Message());
 			}
 			auto weights = skin->VertexWeights();
 			auto toWeights = [](const Dolls::Skinning::SkinWeights4& w)
@@ -1066,7 +1077,6 @@ namespace
 			// The new mesh has no sections, which carry the textures and hidden flags: give it the body's
 			ApplyCoveredBodySections(lod);
 			SetBodyMesh(coveredBodyMeshName.c_str());
-			return true;
 		}
 
 		// Draws the given mesh on the locomotion body
@@ -1196,12 +1206,18 @@ namespace
 			bool wantHidden = covered != nullptr && coveredCount > 0;
 			bool sameFlags = !wantHidden || (coveredCount == (int32)shownCovered.size() && std::equal(shownCovered.begin(), shownCovered.end(), covered));
 			if (wantHidden == bodyCoverHidden && sameFlags) return;
-			if (RebuildBodyMesh(wantHidden ? covered : nullptr, coveredCount))
+			// With no doll there is no body whose skin could be shown or hidden again
+			if (!hasDoll)
 			{
-				bodyCoverHidden = wantHidden;
-				bodyCoverSource = wantHidden ? covered : nullptr;
-				if (wantHidden) shownCovered.assign(covered, covered + coveredCount); else shownCovered.clear();
+				bodyCoverHidden = false;
+				bodyCoverSource = nullptr;
+				shownCovered.clear();
+				return;
 			}
+			RebuildBodyMesh(wantHidden ? covered : nullptr, coveredCount);
+			bodyCoverHidden = wantHidden;
+			bodyCoverSource = wantHidden ? covered : nullptr;
+			if (wantHidden) shownCovered.assign(covered, covered + coveredCount); else shownCovered.clear();
 		}
 
 		void ApplyDisplay()

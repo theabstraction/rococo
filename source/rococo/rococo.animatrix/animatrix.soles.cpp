@@ -35,14 +35,24 @@ namespace Rococo::Animatrix
 		Components::ROID EntityId() const override { return IsCreated() ? entityId : Components::ROID(); }
 		float LiftHeight() const override { return IsCreated() ? geometry->LiftHeight() : 0.0f; }
 
-		bool RebuildMesh(Platform& platform)
+		void RebuildMesh(Platform& platform)
 		{
-			if (!geometry || !geometry->IsBuilt() || meshName.length() == 0) return false;
+			if (!geometry || !geometry->IsBuilt())
+			{
+				Throw(0, "The soles mesh %s cannot be rebuilt: the soles have not been built", meshName.c_str());
+			}
+			if (meshName.length() == 0)
+			{
+				Throw(0, "The soles mesh cannot be rebuilt: the soles have no mesh name");
+			}
 			const Vec3* pos = nullptr;
 			const Vec3* nrm = nullptr;
 			int32 count = 0;
 			geometry->GetDrawMesh(pos, nrm, count);
-			if (count <= 0 || !pos || !nrm) return false;
+			if (count <= 0 || !pos || !nrm)
+			{
+				Throw(0, "The soles mesh %s cannot be rebuilt: the built soles have no draw corners", meshName.c_str());
+			}
 			const Vec2* uvs = geometry->CornerUVs();
 			const uint8* isUpper = geometry->CornerIsUpper();
 			const float* gloss = geometry->CornerGloss();
@@ -82,13 +92,23 @@ namespace Rococo::Animatrix
 			mb.SetShadowCasting(to_fstring(meshName.c_str()), true);
 			AABB bounds;
 			hasMesh = mb.TryGetByName(meshName.c_str(), meshId, bounds);
-			return hasMesh;
+			if (!hasMesh)
+			{
+				Throw(0, "The soles mesh %s cannot be rebuilt: the mesh builder did not keep a mesh of that name", meshName.c_str());
+			}
 		}
 
-		bool Create(Platform& platform, cstr name, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const SolesSettings& solesSettings) override
+		void Create(Platform& platform, cstr name, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const SolesSettings& solesSettings) override
 		{
 			Destroy(platform);
-			if (!bodyId || !geometry) return false;
+			if (!bodyId)
+			{
+				Throw(0, "IShoeSoles::Create: the soles %s cannot be made for the body %s: no body entity was given", name, doll.body.c_str());
+			}
+			if (!geometry)
+			{
+				Throw(0, "IShoeSoles::Create: the soles %s have no rococo.apparel shoe geometry", name);
+			}
 			meshName = HString(name);
 			settings = solesSettings;
 
@@ -96,28 +116,31 @@ namespace Rococo::Animatrix
 			std::vector<const Dolls::Geometry::ISubModel*> followerModels;
 			ApparelInput::GatherDollApparelInput(doll, bodyId, followerIds, followerCount, followerModels, input);
 
-			if (!geometry->Build(input, solesSettings)) return false;
-			if (!RebuildMesh(platform))
+			try
 			{
-				geometry->Clear();
-				return false;
-			}
+				geometry->Build(input, solesSettings);
+				RebuildMesh(platform);
 
-			entityId = platform.world.ECS.NewROID();
-			auto soleBody = API::ForIBodyComponent::Add(entityId);
-			if (auto dollBody = API::ForIBodyComponent::Get(bodyId))
-			{
-				soleBody->SetModelMatrix(dollBody->Model());
-				soleBody->SetScale(dollBody->Scale());
+				entityId = platform.world.ECS.NewROID();
+				auto soleBody = API::ForIBodyComponent::Add(entityId);
+				if (auto dollBody = API::ForIBodyComponent::Get(bodyId))
+				{
+					soleBody->SetModelMatrix(dollBody->Model());
+					soleBody->SetScale(dollBody->Scale());
+				}
+				else
+				{
+					Throw(0, "IShoeSoles::Create: the soles %s cannot be placed: the body %s, entity #%llX, has no body component", name, doll.body.c_str(), (unsigned long long) bodyId.Value());
+				}
+				soleBody->SetMeshByName(to_fstring(name));
+				Update(platform, bodyId);
 			}
-			else
+			catch (IException&)
 			{
-				soleBody->SetModelMatrix(Matrix4x4::Identity());
-				soleBody->SetScale(Vec3{ 1, 1, 1 });
+				// Leave no half made soles, and let the caller see why they could not be made
+				Destroy(platform);
+				throw;
 			}
-			soleBody->SetMeshByName(to_fstring(name));
-			Update(platform, bodyId);
-			return true;
 		}
 
 		void SetAppearance(Platform& platform, const SolesSettings& appearance) override
@@ -133,7 +156,11 @@ namespace Rococo::Animatrix
 
 		void Update(Platform& platform, Components::ROID bodyId) override
 		{
-			if (!IsCreated() || !bodyId) return;
+			if (!IsCreated()) return;
+			if (!bodyId)
+			{
+				Throw(0, "IShoeSoles::Update: the soles %s are created, but no body entity was given to pose them from", meshName.c_str());
+			}
 			auto dollBody = API::ForIBodyComponent::Get(bodyId);
 			auto soleBody = API::ForIBodyComponent::Get(entityId);
 			if (dollBody && soleBody)
@@ -143,7 +170,10 @@ namespace Rococo::Animatrix
 			}
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
 			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
-			if (!pose) return;
+			if (!pose)
+			{
+				Throw(0, "IShoeSoles::Update: the soles %s are created, but the body entity #%llX has no doll pose to pose them from. Bind the body to its doll with BindSkinnedBody", meshName.c_str(), (unsigned long long) bodyId.Value());
+			}
 
 			geometry->Pose(*pose);
 			const Vec3* pos = nullptr;

@@ -183,8 +183,9 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual bool IsBuilt() const = 0;
 		// How far wearing the shoes raises the doll, so the bottom of the soles rests on the floor. 0 while they are not built
 		[[nodiscard]] virtual float LiftHeight() const = 0;
-		// Builds the shoes for the doll from its feet and those of its followers. Clears any earlier shoes. False if the feet could not be found
-		virtual bool Build(const DollApparelInput& doll, const SolesSettings& settings) = 0;
+		// Builds the shoes for the doll from its feet and those of its followers. Clears any earlier shoes.
+		// Throws, saying what to fix, if the doll has no body, a foot bone is not found, a foot cannot be fitted, or no shoe triangles are built
+		virtual void Build(const DollApparelInput& doll, const SolesSettings& settings) = 0;
 		// Takes the colours and gloss of the settings, without rebuilding
 		virtual void SetAppearance(const SolesSettings& settings) = 0;
 		// Poses the shoes from the doll's pose: each sole and the lower and front of its upper follow the foot bone, the back of the upper takes the heel and ankle skin blend
@@ -226,9 +227,10 @@ namespace Rococo::Apparel
 	ROCOCO_INTERFACE ISkinnedShirtGeometry
 	{
 		[[nodiscard]] virtual bool IsBuilt() const = 0;
-		// Drafts and settles the shirt for the doll and skins it from the body and its followers. Clears any earlier shirt. False if it could not be made.
+		// Drafts and settles the shirt for the doll and skins it from the body and its followers. Clears any earlier shirt.
+		// Throws, saying what to fix, if the doll has no body or pose, or the doll file does not give the body what the shirt needs
 		// Afterwards the draw mesh is in the bind pose and its layout counts as built: the caller builds its renderer mesh from it, then calls Pose each frame
-		virtual bool Build(const DollApparelInput& doll, const ShirtSettings& settings) = 0;
+		virtual void Build(const DollApparelInput& doll, const ShirtSettings& settings) = 0;
 		// The body triangles, LOD 0 in the order the renderer mesh bakes them, that the settled shirt covers. Empty while the shirt is not built
 		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
 		// Layers the shirt with the trousers: tucked hides the shirt below the trouser waist, untucked lets its bottom out over the trouser surface. Null trousers means no trousers
@@ -263,9 +265,10 @@ namespace Rococo::Apparel
 	ROCOCO_INTERFACE ISkinnedTrousersGeometry
 	{
 		[[nodiscard]] virtual bool IsBuilt() const = 0;
-		// Drafts and settles the trousers for the doll and skins them from the body. Clears any earlier trousers. False if they could not be made.
+		// Drafts and settles the trousers for the doll and skins them from the body. Clears any earlier trousers.
+		// Throws, saying what to fix, if the doll has no body or pose, or the doll file does not give the body what the trousers need
 		// Afterwards the draw mesh is in the bind pose: the caller builds its renderer mesh from it, then calls Pose each frame
-		virtual bool Build(const DollApparelInput& doll, const TrousersSettings& settings) = 0;
+		virtual void Build(const DollApparelInput& doll, const TrousersSettings& settings) = 0;
 		// The body triangles, LOD 0 in the order the renderer mesh bakes them, that the settled trousers cover, within the pelvis and the legs only
 		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
 		// Skins the trousers from the doll's pose

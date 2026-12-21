@@ -26,7 +26,13 @@ namespace Rococo::Animatrix
 		{
 			if (i < doll.followerCount && Strings::EqI(doll.followers[i].c_str(), "Hair")) continue;
 			auto followerSkel = Components::API::ForISkeletonComponent::Get(followerIds[i]);
-			followerModels[(size_t)i] = followerSkel ? followerSkel->DollSubModel() : nullptr;
+			auto* followerModel = followerSkel ? followerSkel->DollSubModel() : nullptr;
+			if (!followerModel)
+			{
+				cstr followerName = i < doll.followerCount ? doll.followers[i].c_str() : "";
+				Throw(0, "GatherDollApparelInput: the follower %s, entity #%llX, of the body %s has no skeleton sub model. Bind it to the doll with BindSkinnedBody", followerName, (unsigned long long) followerIds[i].Value(), doll.body.c_str());
+			}
+			followerModels[(size_t)i] = followerModel;
 		}
 		input.body = subModel;
 		input.pose = pose;

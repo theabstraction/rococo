@@ -159,10 +159,17 @@ namespace Rococo::Apparel
 			}
 		}
 
-		bool Build(const DollApparelInput& doll, const TrousersSettings& trousersSettings) override
+		void Build(const DollApparelInput& doll, const TrousersSettings& trousersSettings) override
 		{
 			Clear();
-			if (!doll.body || !doll.pose) return false;
+			if (!doll.body)
+			{
+				Throw(0, "ISkinnedTrousersGeometry::Build: the trousers cannot be made because the doll has no body sub model. Give DollApparelInput::body the doll's body");
+			}
+			if (!doll.pose)
+			{
+				Throw(0, "ISkinnedTrousersGeometry::Build: the trousers cannot be made because the body %s has no pose. Give DollApparelInput::pose the pose the body is bound to", doll.body->Name());
+			}
 			settings = trousersSettings;
 
 			auto* subModel = doll.body;
@@ -177,7 +184,10 @@ namespace Rococo::Apparel
 					auto& c = doll.capsules[i];
 					int32 from = FindBoneByName(bones, c.from.c_str());
 					int32 to = FindBoneByName(bones, c.to.c_str());
-					if (from < 0 || to < 0) continue;
+					if (from < 0 || to < 0)
+					{
+						Throw(0, "The trousers of the body %s: (BodyCapsule (Name %s) ...): her skeleton has no bone %s. Correct the capsule's bones in the doll file", subModel->Name(), c.name.c_str(), from < 0 ? c.from.c_str() : c.to.c_str());
+					}
 					Tailor::TailorCapsule cap;
 					cap.a = pose->GetBindWorld(from).GetPosition() + c.fromOffset;
 					cap.b = pose->GetBindWorld(to).GetPosition() + c.toOffset;
@@ -190,9 +200,15 @@ namespace Rococo::Apparel
 
 				AutoFree<Tailor::ITailorSupervisor> tailor(Tailor::CreateTailor());
 				Tailor::TailorMeasurements measurements;
-				if (!tailor->TryMeasure(bindBody, measurements)) return false;
+				if (!tailor->TryMeasure(bindBody, measurements))
+				{
+					Throw(0, "The trousers of the body %s: her doll file has no Torso capsule to measure. Add a (BodyCapsule ...) of part Torso to the doll file", subModel->Name());
+				}
 				Tailor::TrouserMeasurements trouserMeasurements;
-				if (!Tailor::TryMeasureTrousers(bindBody, measurements, trouserMeasurements)) return false;
+				if (!Tailor::TryMeasureTrousers(bindBody, measurements, trouserMeasurements))
+				{
+					Throw(0, "The trousers of the body %s: her doll file has no Thigh capsules on both sides, so the trousers have no legs to go on. Add a (BodyCapsule ...) of part Thigh for each leg to the doll file", subModel->Name());
+				}
 				waistHeight = trouserMeasurements.waistHeight;
 
 				std::vector<Vec3> colliderVerts;
@@ -215,7 +231,10 @@ namespace Rococo::Apparel
 					int32 kept = Tailor::RemoveFollowerTrianglesInsideBody(colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), bodyTriangleCount);
 					colliderTris.resize((size_t)kept);
 				}
-				if (colliderTris.empty()) return false;
+				if (colliderTris.empty())
+				{
+					Throw(0, "The trousers of the body %s: the body has no triangles to settle the trousers against. Give the body's finest LOD a mesh with triangles", subModel->Name());
+				}
 
 				AutoFree<Graphics::IClothTesselatorSupervisor> tessSupervisor = Graphics::CreateClothTesselator();
 				auto& tess = *tessSupervisor;
@@ -389,7 +408,10 @@ namespace Rococo::Apparel
 				ApplyWaistbandFlare();
 				skinnedPositions.clear();
 				skinnedNormals.clear();
-				if (corners.empty()) return false;
+				if (corners.empty())
+				{
+					Throw(0, "The trousers of the body %s: the drafted trousers have no triangles", subModel->Name());
+				}
 
 				std::vector<Maths::Physics::ParticleTriangle> clothTriangles(physTris, physTris + nTris);
 				ComputeBodyCoverage(*subModel, bindBody, measurements, trouserMeasurements, clothTriangles);
@@ -397,12 +419,12 @@ namespace Rococo::Apparel
 				isBuilt = true;
 				// The draw mesh stays in the bind pose: the caller builds its renderer mesh from it and poses the trousers afterwards
 				WriteDrawArrays();
-				return true;
 			}
 			catch (IException&)
 			{
+				// Leave nothing half built, and let the caller see why the trousers could not be made
 				Clear();
-				return false;
+				throw;
 			}
 		}
 

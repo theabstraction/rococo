@@ -39,8 +39,9 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
 		// The ECS entity of the shirt, valid while it is created
 		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
-		// Drafts and settles the shirt for the doll bodyId, named meshName, and skins it from the body and followerIds. Destroys any earlier shirt. False if it could not be made
-		virtual bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const ShirtSettings& shirtSettings = ShirtSettings()) = 0;
+		// Drafts and settles the shirt for the doll bodyId, named meshName, and skins it from the body and followerIds. Destroys any earlier shirt.
+		// Throws, saying what to fix, if the shirt could not be made
+		virtual void Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const ShirtSettings& shirtSettings = ShirtSettings()) = 0;
 		// Updates only the body colour on the existing shirt mesh immediately, without re-draping
 		virtual void SetBodyColour(Platform& platform, EShirtSleeveColour colour) = 0;
 		// Updates only the sleeve colour on the existing shirt mesh immediately, without re-draping
@@ -87,7 +88,9 @@ namespace Rococo::Animatrix
 			// The body triangles, LOD 0 in the order the renderer mesh bakes them, that the settled trousers cover, within the pelvis and the legs only
 			[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
 			[[nodiscard]] virtual Components::ROID EntityId() const = 0;
-			virtual bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const TrousersSettings& settings) = 0;
+			// Drafts and settles the trousers for the doll bodyId, named meshName, and skins them from the body and followerIds. Destroys any earlier trousers.
+			// Throws, saying what to fix, if the trousers could not be made
+			virtual void Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const TrousersSettings& settings) = 0;
 			// Changes the colour or the weave on the existing mesh, without re-drafting
 			virtual void SetColour(Platform& platform, EShirtSleeveColour colour) = 0;
 		// Takes the colour, preset or chosen with the colour picker, and the weave of the settings, without re-drafting
@@ -119,8 +122,9 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
 		// How far wearing the soles raises the doll, so the bottom of the soles rests on the floor. 0 while they are not created
 		[[nodiscard]] virtual float LiftHeight() const = 0;
-		// Builds the soles for the doll bodyId from its feet and those of its followers. Destroys any earlier soles. False if the feet could not be found
-		virtual bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const SolesSettings& settings) = 0;
+		// Builds the soles for the doll bodyId from its feet and those of its followers. Destroys any earlier soles.
+		// Throws, saying what to fix, if the soles could not be made
+		virtual void Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const SolesSettings& settings) = 0;
 		// Changes only the colour, without rebuilding
 		virtual void SetAppearance(Platform& platform, const SolesSettings& settings) = 0;
 		// Moves the soles with the doll and attaches each rigidly to its foot bone, as posed now

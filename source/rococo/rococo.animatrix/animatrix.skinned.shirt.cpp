@@ -329,9 +329,16 @@ namespace Rococo::Animatrix
 		}
 
 		// Builds the shirt mesh from the draw corners rococo.apparel gives, in draw order: both sides of every drawn triangle, front then back, then the spare triangles of the tucked clip
-		bool RebuildMesh(Platform& platform)
+		void RebuildMesh(Platform& platform)
 		{
-			if (!geometry || !geometry->IsBuilt() || shirtMeshName.length() == 0) return false;
+			if (!geometry || !geometry->IsBuilt())
+			{
+				Throw(0, "The shirt mesh %s cannot be rebuilt: the shirt has not been built", shirtMeshName.c_str());
+			}
+			if (shirtMeshName.length() == 0)
+			{
+				Throw(0, "The shirt mesh cannot be rebuilt: the shirt has no mesh name");
+			}
 			const Vec3* pos = nullptr;
 			const Vec3* nrm = nullptr;
 			int32 count = 0;
@@ -339,7 +346,14 @@ namespace Rococo::Animatrix
 			std::vector<Vec2> cornerUVs;
 			std::vector<uint8> cornerKinds;
 			geometry->GetDrawAttributes(cornerUVs, cornerKinds);
-			if (count <= 0 || !pos || !nrm || cornerUVs.size() != (size_t)count || cornerKinds.size() != (size_t)count) return false;
+			if (count <= 0 || !pos || !nrm)
+			{
+				Throw(0, "The shirt mesh %s cannot be rebuilt: the built shirt has no draw corners", shirtMeshName.c_str());
+			}
+			if (cornerUVs.size() != (size_t)count || cornerKinds.size() != (size_t)count)
+			{
+				Throw(0, "The shirt mesh %s cannot be rebuilt: the shirt has %d draw corners, but %d UVs and %d material kinds", shirtMeshName.c_str(), count, (int32)cornerUVs.size(), (int32)cornerKinds.size());
+			}
 
 			auto bodyMat = useCustomBodyColour ? MakeTintedMaterial(bodiceMaterial, customBodyColour) : MakeSleeveMaterial(bodiceMaterial, bodyColour);
 			auto sleeveMat = useCustomSleeveColour ? MakeTintedMaterial(bodyMat, customSleeveColour) : MakeSleeveMaterial(bodyMat, sleeveColour);
@@ -384,17 +398,18 @@ namespace Rococo::Animatrix
 
 			AABB bounds;
 			hasMesh = mb.TryGetByName(shirtMeshName.c_str(), meshId, bounds);
-			return hasMesh;
+			if (!hasMesh)
+			{
+				Throw(0, "The shirt mesh %s cannot be rebuilt: the mesh builder did not keep a mesh of that name", shirtMeshName.c_str());
+			}
 		}
 
 		void RebuildAndAssignMesh(Platform& platform)
 		{
-			if (RebuildMesh(platform))
+			RebuildMesh(platform);
+			if (auto shirtBody = Components::API::ForIBodyComponent::Get(entityId))
 			{
-				if (auto shirtBody = Components::API::ForIBodyComponent::Get(entityId))
-				{
-					shirtBody->SetMeshByName(to_fstring(shirtMeshName.c_str()));
-				}
+				shirtBody->SetMeshByName(to_fstring(shirtMeshName.c_str()));
 			}
 		}
 
@@ -460,10 +475,17 @@ namespace Rococo::Animatrix
 			if (geometry) geometry->Clear();
 		}
 
-		bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const ShirtSettings& shirtSettings) override
+		void Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const ShirtSettings& shirtSettings) override
 		{
 			Destroy(platform);
-			if (!bodyId || !geometry) return false;
+			if (!bodyId)
+			{
+				Throw(0, "ISkinnedShirt::Create: the shirt %s cannot be made for the body %s: no body entity was given", meshName, doll.body.c_str());
+			}
+			if (!geometry)
+			{
+				Throw(0, "ISkinnedShirt::Create: the shirt %s has no rococo.apparel shirt geometry", meshName);
+			}
 			shirtMeshName = HString(meshName);
 			lastShirtSettings = shirtSettings;
 			bodyColour = shirtSettings.bodyColour;
@@ -476,19 +498,15 @@ namespace Rococo::Animatrix
 			std::vector<const Dolls::Geometry::ISubModel*> followerModels;
 			ApparelInput::GatherDollApparelInput(doll, bodyId, followerIds, followerCount, followerModels, input);
 
-			if (!geometry->Build(input, shirtSettings)) return false;
-
 			try
 			{
+				geometry->Build(input, shirtSettings);
+
 				// Build leaves the draw mesh in the bind pose, so the renderer mesh starts in the bind pose. Update poses it below
 
 				bodiceMaterial = LoadShirtMaterial(platform, weave);
 				bodiceMaterial.gloss = clamp(shirtSettings.gloss, 0.0f, 1.0f);
-				if (!RebuildMesh(platform))
-				{
-					Destroy(platform);
-					return false;
-				}
+				RebuildMesh(platform);
 
 				entityId = platform.world.ECS.NewROID();
 				auto shirtBody = Components::API::ForIBodyComponent::Add(entityId);
@@ -499,37 +517,43 @@ namespace Rococo::Animatrix
 				}
 				else
 				{
-					shirtBody->SetModelMatrix(Matrix4x4::Identity());
-					shirtBody->SetScale(Vec3{ 1, 1, 1 });
+					Throw(0, "ISkinnedShirt::Create: the shirt %s cannot be placed: the body %s, entity #%llX, has no body component", meshName, doll.body.c_str(), (unsigned long long) bodyId.Value());
 				}
 				shirtBody->SetMeshByName(to_fstring(meshName));
 
 				Update(platform, bodyId);
-				return true;
 			}
 			catch (IException&)
 			{
+				// Leave no half made shirt, and let the caller see why it could not be made
 				Destroy(platform);
-				return false;
+				throw;
 			}
 		}
 
 		void Update(Platform& platform, Components::ROID bodyId) override
 		{
-			if (!IsCreated() || !bodyId) return;
+			if (!IsCreated()) return;
+			if (!bodyId)
+			{
+				Throw(0, "ISkinnedShirt::Update: the shirt %s is created, but no body entity was given to pose it from", shirtMeshName.c_str());
+			}
 
 			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
 			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+			if (!pose)
+			{
+				Throw(0, "ISkinnedShirt::Update: the shirt %s is created, but the body entity #%llX has no doll pose to pose it from. Bind the body to its doll with BindSkinnedBody", shirtMeshName.c_str(), (unsigned long long) bodyId.Value());
+			}
 
 			// Tucking or untucking changes whether the draw arrays carry the spare triangles. Pose then leaves the draw mesh in the bind pose for the new layout
 			// and reports NeedsMeshRebuild, so the renderer mesh is made again from the bind-pose draw mesh and the shirt is posed again
 			if (pose) geometry->Pose(*pose);
 			if (geometry->NeedsMeshRebuild())
 			{
-				if (RebuildMesh(platform))
-				{
-					if (auto rebuiltBody = Components::API::ForIBodyComponent::Get(entityId)) rebuiltBody->SetMeshByName(to_fstring(shirtMeshName.c_str()));
-				}
+				// If the rebuild throws, MeshRebuilt is not called, so the rebuild is not taken as done
+				RebuildMesh(platform);
+				if (auto rebuiltBody = Components::API::ForIBodyComponent::Get(entityId)) rebuiltBody->SetMeshByName(to_fstring(shirtMeshName.c_str()));
 				geometry->MeshRebuilt();
 				if (pose) geometry->Pose(*pose);
 			}
@@ -541,8 +565,6 @@ namespace Rococo::Animatrix
 				shirtBody->SetModelMatrix(dollBody->Model());
 				shirtBody->SetScale(dollBody->Scale());
 			}
-
-			if (!pose) return;
 
 			const Vec3* pos = nullptr;
 			const Vec3* nrm = nullptr;
