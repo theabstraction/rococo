@@ -1,0 +1,2811 @@
+// Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
+// The locomotion stage of the animatrix: a track with stride markers and optional steps, a light that follows the doll, the doll itself walking under the doll house's procedural walk, and the camera.
+// Time: each frame advances the walk by the scaled frame time (ISceneSupervisor::AdvanceAnimations), divided into equal steps no longer than the fixed step, so slow motion is a short step every frame rather than full steps on some frames.
+// Display: the body can be made see through (IBody::SetTransparency, screen door in the G-buffer shaders), and its skeleton is then drawn inside it as tapered bones and joint balls built with the platform's rod tesselator from the posed skeleton
+#include "animatrix.h"
+#include "animatrix.impl.h"
+#include <rococo.mplat.h>
+#include <rococo.renderer.h>
+#include <rococo.renderer.textures.h>
+#include <RAL/RAL.h>
+#include <3D/rococo.material-builder.h>
+#include <rococo.strings.h>
+#include <rococo.io.h>
+#include <rococo.os.h>
+#include <components/rococo.ecs.h>
+#include <components/rococo.components.body.h>
+#include <components/rococo.components.skeleton.h>
+#include <rococo.dolls.skinning.h>
+#include <vector>
+#include <algorithm>
+#include <math.h> // atan2f, fmodf, expf, powf and sqrtf, which rococo.maths does not wrap
+#include <string.h> // memcpy
+
+using namespace Rococo;
+using namespace Rococo::Strings;
+using namespace Rococo::Graphics;
+using namespace Rococo::Components;
+using namespace Rococo::Dolls;
+using namespace Rococo::Animatrix;
+
+namespace
+{
+	constexpr float MIN_TIME_SCALE = 0.05f;
+	constexpr float MAX_TIME_SCALE = 2.0f;
+	constexpr float MAX_SPEED = 6.0f;
+
+	// The doll starts this far from the end of the track it runs from, and is taken back when it is this far from the other end
+	constexpr float TRACK_MARGIN = 2.0f;
+
+	// At most this many steps a frame, so a hitch does not snowball
+	constexpr int32 MAX_STEPS_PER_FRAME = 8;
+
+	// The turntable turns her this many degrees a real second, and a mouse drag this many degrees a pixel
+	constexpr float SPIN_DEGREES_PER_SECOND = 30.0f;
+	constexpr float DRAG_DEGREES_PER_PIXEL = 0.3f;
+
+	// The Orbit camera looks from this far round anticlockwise from +x, and this far above the horizon
+	constexpr float ORBIT_YAW_DEGREES = 90.0f;
+	constexpr float ORBIT_PITCH_DEGREES = 10.0f;
+
+	// The vertical field of view of the face view of Character Customization, narrow, as a portrait lens
+	constexpr float FACE_VIEW_FOV_DEGREES = 30.0f;
+
+	// However the view is tilted, the camera stays between these elevations, in degrees above the horizon
+	constexpr float MIN_ELEVATION_DEGREES = -10.0f;
+	constexpr float MAX_ELEVATION_DEGREES = 85.0f;
+
+	// The lights aim at her chest, and sit this far from it
+	constexpr float CHEST_HEIGHT = 0.9f;
+	constexpr float KEY_DISTANCE = 4.5f;
+	constexpr float FILL_DISTANCE = 5.0f;
+	constexpr float RIM_DISTANCE = 4.5f;
+
+	// The 3D bones: a bone shorter than this at the bind pose is not drawn, as it is a nub or an offset with nothing to see. Its children are still drawn from its parent's joint
+	constexpr float MIN_BONE_METRES = 0.01f;
+
+	// The bones are octahedral, as Blender draws them: four sided, widest a fraction of the way from the parent's joint, tapering to a point at the bone's own joint, which has a ball.
+	// The width is a fraction of the length, within limits, so the fingers are fine and the thighs are not fat
+	constexpr float BONE_WIDEST_FRACTION = 0.12f;
+	constexpr float BONE_RADIUS_FRACTION = 0.09f;
+	constexpr float BONE_MIN_RADIUS = 0.0035f;
+	constexpr float BONE_MAX_RADIUS = 0.022f;
+	constexpr float JOINT_RADIUS_FRACTION = 0.7f; // Of the radius of the bone that ends at the joint
+	const RGBAb BONE_COLOUR(232, 222, 196, 255);
+	const RGBAb JOINT_COLOUR(120, 170, 255, 255);
+	constexpr float BONE_GLOSS = 0.35f;
+
+	// While a tuning slider is active the bones it moves are amber, and its guide is cyan: thin rods and balls, built with the rod tesselator into the bone mesh
+	const RGBAb HIGHLIGHT_BONE_COLOUR(255, 168, 24, 255);
+	const RGBAb HIGHLIGHT_JOINT_COLOUR(255, 214, 72, 255);
+	const RGBAb GUIDE_COLOUR(48, 232, 255, 255);
+	constexpr float GUIDE_RADIUS = 0.005f;
+	constexpr float GUIDE_BALL_RADIUS = 0.014f;
+	constexpr int32 GUIDE_ARC_SEGMENTS = 16;
+	constexpr float REPOSE_SECONDS = 1.0e-4f;  // The step that poses her again, paused, when Pelvis forward moves
+	constexpr float GUIDE_AHEAD = 0.3f;        // The bars of the pelvis stand this far ahead of it, so that they show beside her body in the side view
+	constexpr float GUIDE_TICK = 0.14f;        // The width of the ticks across the bars
+	constexpr float GUIDE_FOOT_RADIUS = 0.16f; // The fan of the foot's pitch, about the ankle
+	constexpr float PI_F = 3.14159265f;
+
+	ObjectVertex MakeVertex(cr_vec3 p, cr_vec3 n, RGBAb colour, float u, float v)
+	{
+		ObjectVertex ov;
+		ov.position = p;
+		ov.normal = n;
+		ov.uv = Vec2{ u, v };
+		// These meshes have no texture. Untextured gives a colour blend of 0 (the alpha of a vertex colour is how much of the material texture is blended in over the colour, and an opaque 255 sampled slice 0 of the
+		// material array, which is black) and no normal map or ORM map (a default slice is slice 0, so the flat floor was bumped by the normal map of material 0, stretched over the whole quad, and took its metalness)
+		ov.material = MaterialVertexData::Untextured(colour, 0.1f);
+		return ov;
+	}
+
+	// A quad a b c d, anticlockwise seen from the side the normal points to
+	void AddQuad(IMeshBuilder& mb, cr_vec3 a, cr_vec3 b, cr_vec3 c, cr_vec3 d, cr_vec3 n, RGBAb colour)
+	{
+		auto va = MakeVertex(a, n, colour, 0, 0);
+		auto vb = MakeVertex(b, n, colour, 1, 0);
+		auto vc = MakeVertex(c, n, colour, 1, 1);
+		auto vd = MakeVertex(d, n, colour, 0, 1);
+
+		// Rococo winds triangles so that Cross(b - a, c - a) points against the normal
+		mb.AddTriangle(va, vc, vb);
+		mb.AddTriangle(va, vd, vc);
+	}
+
+	// A box from (x0, y0, z0) to (x1, y1, z1), the bottom face left out
+	void AddBox(IMeshBuilder& mb, float x0, float y0, float z0, float x1, float y1, float z1, RGBAb top, RGBAb side)
+	{
+		AddQuad(mb, { x0, y0, z1 }, { x1, y0, z1 }, { x1, y1, z1 }, { x0, y1, z1 }, { 0, 0, 1 }, top);
+		AddQuad(mb, { x0, y0, z0 }, { x1, y0, z0 }, { x1, y0, z1 }, { x0, y0, z1 }, { 0, -1, 0 }, side);
+		AddQuad(mb, { x1, y1, z0 }, { x0, y1, z0 }, { x0, y1, z1 }, { x1, y1, z1 }, { 0, 1, 0 }, side);
+		AddQuad(mb, { x0, y1, z0 }, { x0, y0, z0 }, { x0, y0, z1 }, { x0, y1, z1 }, { -1, 0, 0 }, side);
+		AddQuad(mb, { x1, y0, z0 }, { x1, y1, z0 }, { x1, y1, z1 }, { x1, y0, z1 }, { 1, 0, 0 }, side);
+	}
+
+	class Stage final : public IStage
+	{
+		Platform& platform;
+		AnimatrixConfig config;
+
+		ROID trackId;
+		ROID markersId;
+		ROID stepsId;
+		ROID bonesId;
+
+		IdDollModel dollModelId;
+		ROID bodyId;
+		ROID followerIds[MAX_DOLL_FOLLOWERS];
+		int32 followerEntityCount = 0;
+		bool hasDoll = false;
+		HString dollError;
+
+		// The bone each bone of her face folds its skin weights into, from the SkinFold helper patterns of the config, found by pattern matching every helper pattern against every bone of the face.
+		// That is costly, so it is done once, and kept until the doll, its face sub model or the config changes: dollGeneration counts those changes
+		uint32 dollGeneration = 1;
+		mutable std::vector<int32> faceFoldTargets;
+		mutable const void* faceFoldSubModel = nullptr;
+		mutable int32 faceFoldBoneCount = -1;
+		mutable uint32 faceFoldGeneration = 0;
+
+		bool isPaused = false;
+		float timeScale = 1.0f;
+		float targetSpeed = 1.4f;
+		float direction = 1.0f;     // +1 along +x, -1 along -x
+		bool stepsEnabled = false;
+		ECameraMode cameraMode = ECameraMode::Side;
+
+		float simSeconds = 0;
+		float distance = 0;
+		Vec3 lastRoot{ 0, 0, 0 };
+		int32 wraps = 0;
+
+		enum { STEP_HISTORY = 16 };
+		float stepTimes[STEP_HISTORY] = { 0 };
+		int32 stepHistoryCount = 0;
+		int32 lastStepCount = 0;
+
+		WalkStatus status = {};
+		int32 texturedSections = 0;
+		int32 untexturedSections = 0;
+		int32 foldedSkinBones = 0;
+		float pelvisHeight = 0;
+
+		Vec3 cameraTarget{ 0, 0, 1 };
+		Vec3 cameraEye{ 0, 4, 1 };
+		bool isCameraSnapped = false;
+
+		// The face view of Character Customization: she stands at the start in her bind pose and the camera looks at her face
+		bool isFaceView = false;
+		bool wasPausedBeforeFaceView = false;
+		Vec3 faceFocus{ 0, 0, 0 };   // Model space
+		float faceDistance = 0.6f;
+		Vec3 facePivot{ 0, 0, 0 };
+		Matrix4x4 faceViewModel = Matrix4x4::Identity();
+
+		// The skinned meshes of the sub models of the doll, as the doll house names them: the body, then the followers
+		HString bodySubModel;
+		HString bodyMeshName;
+		HString coveredBodyMeshName; // The locomotion body's own mesh while clothing hides the triangles it covers, so the doll's shared body mesh, which the other stages draw, is never changed
+		HString followerSubModels[MAX_DOLL_FOLLOWERS];
+		HString followerMeshNames[MAX_DOLL_FOLLOWERS];
+		// The view: turned about her up axis, tilted, zoomed, and optionally turning on its own
+		Degrees viewYaw{ 0.0f };
+		Degrees viewPitch{ 0.0f };
+		float viewZoom = 1.0f;
+		bool isSpinning = false;
+
+		HString skyError;
+
+		// The see through body and the bones inside it
+		float bodyTransparency = 0;
+		bool showBones = true;
+		bool showShirt = false;
+		AutoFree<ISkinnedShirt> shirt = CreateSkinnedShirt();
+		int32 skinLinkDebug = 0; // ESkinLinkDebug of the shirt's skin link debug draw
+		int32 trouserSkinLinkDebug = 0; // ESkinLinkDebug of the trousers' skin link debug draw
+		bool isShirtDiag = false;
+		bool isShirtDiagInScene = false;
+		ShirtSettings shirtSettings;
+		bool showTrousers = false;
+		AutoFree<ISkinnedTrousers> trousers = CreateSkinnedTrousers();
+		bool showSoles = false;
+		AutoFree<IShoeSoles> soles = CreateShoeSoles();
+		SolesSettings solesSettings;
+		SoleLiftState soleLift;
+		TrousersSettings trousersSettings;
+		std::vector<uint8> unionCovered;
+		std::vector<uint8> shownCovered; // The coverage flags the hidden body mesh was last built from
+		bool isLinkDebugInScene = false;
+		bool areBonesDrawn = false;
+		bool isBoneMeshStale = true;
+		int32 boneSegments = 0;
+		int64 boneMeshBuilds = 0;
+		std::vector<int32> boneParents; // For each bone of her body's pose, the bone whose joint its bone is drawn from, or -1 if it is not drawn
+		struct BoneTriangle { Vec3 a, b, c; EBoneMeshPart part; };
+		std::vector<BoneTriangle> boneTriangles; // The world positions of the triangles of the bone mesh as last built, for the self-tests
+
+		// The highlight of the active tuning slider, and its guide
+		EWalkTuning tuning = EWalkTuning::None;
+		bool isGuideDrawn = false;    // The guide of the tuning is in the bone mesh
+		bool isBoneMeshInScene = false; // The bone mesh is drawn: the bones, the guide, or both
+		int32 highlightedSegments = 0;
+		int32 guideTriangles = 0;
+		std::vector<uint32> boneGroups; // For each bone of her body's pose, the EBoneGroup flags of the parts of the doll's chains it is in
+		std::vector<int32> leftLegChain, rightLegChain, leftArmChain, rightArmChain, spineChain; // The bones of the chains of the doll file, root first, as found in her skeleton
+		int32 pelvisBone = -1;
+
+	public:
+		Stage(Platform& _platform) : platform(_platform)
+		{
+		}
+
+		~Stage()
+		{
+			DestroyDoll();
+		}
+
+		void Free() override
+		{
+			delete this;
+		}
+
+		bool AssetExists(cstr pingPath)
+		{
+			if (pingPath == nullptr || *pingPath == 0) return false;
+			try
+			{
+				U8FilePath sysPath;
+				platform.os.installation.ConvertPingPathToSysPath(pingPath, OUT sysPath);
+				return IO::IsFileExistant(sysPath.buf);
+			}
+			catch (IException&)
+			{
+				return false;
+			}
+		}
+
+		ROID CreateBody(cr_m4x4 model, cstr meshName)
+		{
+			ROID id = platform.world.ECS.NewROID();
+			auto body = API::ForIBodyComponent::Add(id);
+			body->SetModelMatrix(model);
+			body->SetScale(Vec3{ 1, 1, 1 });
+			body->SetMeshByName(to_fstring(meshName));
+			return id;
+		}
+
+		// The track and its lines are flat and lie on the floor, which nothing is under, so they have no shadow to cast. Left out of the shadow pass they cannot shadow themselves or her feet
+		void DisableShadowCasting(cstr meshName)
+		{
+			platform.graphics.meshes.SetShadowCasting(to_fstring(meshName), false);
+		}
+
+		void BuildTrackMeshes()
+		{
+			auto& mb = platform.graphics.meshes;
+			auto& st = config.stage;
+			float z = st.floorHeight;
+			float halfWidth = 0.5f * st.trackWidth;
+
+			RGBAb trackColour(112, 118, 126, 255);
+			RGBAb apron(66, 70, 76, 255);
+			mb.Begin(to_fstring(TRACK_MESH));
+			AddQuad(mb, { -4.0f, -halfWidth - 3.0f, z - 0.002f }, { st.trackLength + 4.0f, -halfWidth - 3.0f, z - 0.002f }, { st.trackLength + 4.0f, halfWidth + 3.0f, z - 0.002f }, { -4.0f, halfWidth + 3.0f, z - 0.002f }, { 0, 0, 1 }, apron);
+			AddQuad(mb, { 0, -halfWidth, z }, { st.trackLength, -halfWidth, z }, { st.trackLength, halfWidth, z }, { 0, halfWidth, z }, { 0, 0, 1 }, trackColour);
+			mb.End(true, false);
+			DisableShadowCasting(TRACK_MESH);
+
+			// A thin line across the track every marker, brighter every 5 m and 10 m, and lines along the centre and edges, a few millimetres proud of the track so they never flicker into it
+			mb.Begin(to_fstring(MARKER_MESH));
+			float lift = z + 0.003f;
+			int32 nMarkers = (int32)(st.trackLength / st.markerSpacing);
+			for (int32 i = 0; i <= nMarkers; i++)
+			{
+				float x = i * st.markerSpacing;
+				float metres = x;
+				bool isTen = fmodf(metres + 0.001f, 10.0f) < 0.01f;
+				bool isFive = fmodf(metres + 0.001f, 5.0f) < 0.01f;
+				RGBAb colour = isTen ? RGBAb(240, 200, 60, 255) : (isFive ? RGBAb(220, 220, 220, 255) : RGBAb(150, 150, 150, 255));
+				float w = isTen ? 0.04f : 0.02f;
+				AddQuad(mb, { x - w, -halfWidth, lift }, { x + w, -halfWidth, lift }, { x + w, halfWidth, lift }, { x - w, halfWidth, lift }, { 0, 0, 1 }, colour);
+			}
+
+			RGBAb edge(200, 200, 200, 255);
+			AddQuad(mb, { 0, -halfWidth, lift }, { st.trackLength, -halfWidth, lift }, { st.trackLength, -halfWidth + 0.03f, lift }, { 0, -halfWidth + 0.03f, lift }, { 0, 0, 1 }, edge);
+			AddQuad(mb, { 0, halfWidth - 0.03f, lift }, { st.trackLength, halfWidth - 0.03f, lift }, { st.trackLength, halfWidth, lift }, { 0, halfWidth, lift }, { 0, 0, 1 }, edge);
+			AddQuad(mb, { 0, -0.01f, lift }, { st.trackLength, -0.01f, lift }, { st.trackLength, 0.01f, lift }, { 0, 0.01f, lift }, { 0, 0, 1 }, RGBAb(110, 110, 110, 255));
+			mb.End(true, false);
+			DisableShadowCasting(MARKER_MESH);
+
+			// The steps, or a token sliver under the track if there are none, as a mesh needs triangles
+			mb.Begin(to_fstring(STEPS_MESH));
+			RGBAb stepTop(150, 120, 90, 255);
+			RGBAb stepSide(110, 85, 60, 255);
+			for (int32 i = 0; i < st.stepCount; i++)
+			{
+				auto& step = st.steps[i];
+				float top = z + step.height;
+				AddBox(mb, step.startX, -halfWidth, min(top, z), step.startX + step.length, halfWidth, max(top, z), stepTop, stepSide);
+			}
+
+			if (st.stepCount == 0)
+			{
+				AddQuad(mb, { 0, 0, z - 0.01f }, { 0.01f, 0, z - 0.01f }, { 0.01f, 0.01f, z - 0.01f }, { 0, 0.01f, z - 0.01f }, { 0, 0, 1 }, stepSide);
+			}
+			mb.End(true, false);
+
+			// The bones are built from her pose each frame they show. Until then the mesh is a token sliver under the track, as a mesh needs triangles
+			BuildBonePlaceholder();
+		}
+
+		void BuildBonePlaceholder()
+		{
+			auto& mb = platform.graphics.meshes;
+			float z = config.stage.floorHeight - 0.02f;
+			mb.Begin(to_fstring(BONES_MESH));
+			AddQuad(mb, { 0, 0, z }, { 0.01f, 0, z }, { 0.01f, 0.01f, z }, { 0, 0.01f, z }, { 0, 0, 1 }, BONE_COLOUR);
+			mb.End(true, false);
+			DisableShadowCasting(BONES_MESH);
+		}
+
+		// The pose of her body, or nullptr if she has none
+		Skinning::ISkeletonPose* BodyPose() const
+		{
+			if (!hasDoll) return nullptr;
+			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+			return skeleton ? skeleton->DollPose() : nullptr;
+		}
+
+		// Chooses the bones to draw, from the skeleton of her body: those with a parent that is not a root (a root, such as the root of a MetaHuman, is at the floor, and its bone to the pelvis is not a bone of her body),
+		// that are not the helper bones her doll file folds into their ancestors for the body (SkinFold ...), as they sit rigidly on their parents, and that are long enough to see.
+		// Each is drawn from the joint of its nearest drawn ancestor, or of its parent if none is. Nothing here knows a bone name
+		void ChooseBones()
+		{
+			boneParents.clear();
+			boneGroups.clear();
+			leftLegChain.clear();
+			rightLegChain.clear();
+			leftArmChain.clear();
+			rightArmChain.clear();
+			spineChain.clear();
+			pelvisBone = -1;
+			if (!hasDoll)
+			{
+				return;
+			}
+
+			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+			auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
+			if (!pose || !subModel)
+			{
+				return;
+			}
+
+			int32 nBones = pose->BoneCount();
+			boneParents.resize((size_t)nBones, -1);
+			ChooseBoneGroups(*pose, subModel->GetBoneArray());
+
+			HString patterns;
+			for (int32 i = 0; i < config.doll.skinFoldCount; i++)
+			{
+				auto& f = config.doll.skinFolds[i];
+				if (EqI(f.subModel.c_str(), config.doll.body.c_str()))
+				{
+					char joined[4096];
+					SafeFormat(joined, "%s %s", patterns.c_str(), f.helperBones.c_str());
+					patterns = joined;
+				}
+			}
+
+			std::vector<int32> foldTargets((size_t)nBones);
+			for (int32 i = 0; i < nBones; i++) foldTargets[i] = i;
+			if (patterns.length() > 0)
+			{
+				try
+				{
+					[[maybe_unused]] int32 folded = Skinning::MapSkinFolds(subModel->GetBoneArray(), patterns.c_str(), foldTargets.data(), nBones);
+				}
+				catch (IException&)
+				{
+					// A pattern that matches nothing fails the skin build too, which reports it. The bones are drawn unfolded
+					for (int32 i = 0; i < nBones; i++) foldTargets[i] = i;
+				}
+			}
+
+			for (int32 i = 0; i < nBones; i++)
+			{
+				int32 parent = pose->Parent(i);
+				if (parent < 0 || pose->Parent(parent) < 0 || foldTargets[i] != i)
+				{
+					continue;
+				}
+
+				if (Length(pose->BindOrigin(i) - pose->BindOrigin(parent)) < MIN_BONE_METRES)
+				{
+					continue;
+				}
+
+				boneParents[i] = parent;
+			}
+		}
+
+		// The bone of the name in her skeleton, ignoring case, or -1
+		static int32 FindBone(ArrayInternal<Geometry::Bone> bones, cstr name)
+		{
+			for (size_t i = 0; i < bones.nElements; i++)
+			{
+				cstr boneName = bones.data[i].boneName;
+				if (boneName && EqI(boneName, name))
+				{
+					return (int32)i;
+				}
+			}
+			return -1;
+		}
+
+		// The bones of a chain of the doll file, names separated by spaces or commas, root first. Names her skeleton has not got are left out
+		static void FindChain(ArrayInternal<Geometry::Bone> bones, cstr chain, std::vector<int32>& indices)
+		{
+			indices.clear();
+			cstr p = chain ? chain : "";
+			while (*p)
+			{
+				while (*p == ' ' || *p == ',' || *p == '\t') p++;
+				cstr start = p;
+				while (*p && *p != ' ' && *p != ',' && *p != '\t') p++;
+				size_t n = (size_t)(p - start);
+				if (n > 0 && n < 128)
+				{
+					char name[128];
+					memcpy(name, start, n);
+					name[n] = 0;
+					int32 index = FindBone(bones, name);
+					if (index >= 0) indices.push_back(index);
+				}
+			}
+		}
+
+		// The first bone of a limb's chain is its upper part, the last its end, and those between its middle
+		void MarkLimb(const std::vector<int32>& chain, EBoneGroup upper, EBoneGroup middle, EBoneGroup end)
+		{
+			for (size_t i = 0; i < chain.size(); i++)
+			{
+				EBoneGroup group = (i == 0) ? upper : ((i + 1 == chain.size()) ? end : middle);
+				boneGroups[(size_t)chain[i]] |= (uint32)group;
+			}
+		}
+
+		// Sorts her bones into the groups that the tunings highlight, from the chains the doll file gives the walk. Nothing here knows a bone name
+		void ChooseBoneGroups(const Skinning::ISkeletonPose& pose, ArrayInternal<Geometry::Bone> bones)
+		{
+			int32 nBones = pose.BoneCount();
+			boneGroups.assign((size_t)nBones, 0);
+
+			auto& doll = config.doll;
+			FindChain(bones, doll.leftLeg, leftLegChain);
+			FindChain(bones, doll.rightLeg, rightLegChain);
+			FindChain(bones, doll.leftArm, leftArmChain);
+			FindChain(bones, doll.rightArm, rightArmChain);
+			FindChain(bones, doll.spine, spineChain);
+
+			pelvisBone = doll.pelvis.length() > 0 ? FindBone(bones, doll.pelvis) : -1;
+			if (pelvisBone < 0 && !leftLegChain.empty())
+			{
+				pelvisBone = pose.Parent(leftLegChain[0]);
+			}
+
+			MarkLimb(leftLegChain, EBoneGroup::Thighs, EBoneGroup::Shins, EBoneGroup::Feet);
+			MarkLimb(rightLegChain, EBoneGroup::Thighs, EBoneGroup::Shins, EBoneGroup::Feet);
+			MarkLimb(leftArmChain, EBoneGroup::UpperArms, EBoneGroup::Forearms, EBoneGroup::Hands);
+			MarkLimb(rightArmChain, EBoneGroup::UpperArms, EBoneGroup::Forearms, EBoneGroup::Hands);
+			for (int32 i : spineChain) boneGroups[(size_t)i] |= (uint32)EBoneGroup::Spine;
+			if (pelvisBone >= 0 && pelvisBone < nBones) boneGroups[(size_t)pelvisBone] |= (uint32)EBoneGroup::Pelvis;
+
+			// The toes are part of the foot and the fingers of the hand. A parent is always before its children
+			constexpr uint32 inherited = (uint32)EBoneGroup::Feet | (uint32)EBoneGroup::Hands;
+			for (int32 i = 0; i < nBones; i++)
+			{
+				int32 parent = pose.Parent(i);
+				if (parent >= 0 && parent < i)
+				{
+					boneGroups[(size_t)i] |= boneGroups[(size_t)parent] & inherited;
+				}
+			}
+		}
+
+		// Moves what the rod tesselator built along +z from its origin into the frame, and adds it to the mesh being built as the part
+		void EmitRod(IRodTesselator& rod, IMeshBuilder& mb, cr_m4x4 frame, EBoneMeshPart part)
+		{
+			rod.TransformVertices(frame);
+
+			VertexTriangle t;
+			while (rod.PopNextTriangle(t))
+			{
+				mb.AddTriangleEx(t);
+				boneTriangles.push_back(BoneTriangle{ t.a.position, t.b.position, t.c.position, part });
+			}
+		}
+
+		void SetRodMaterial(IRodTesselator& rod, RGBAb colour)
+		{
+			auto material = MaterialVertexData::Untextured(colour, BONE_GLOSS);
+			rod.SetMaterialBottom(material);
+			rod.SetMaterialMiddle(material);
+			rod.SetMaterialTop(material);
+		}
+
+		// A ball whose centre is at z in the frame. A sphere is centred one radius on from the origin
+		void AddBall(IRodTesselator& rod, IMeshBuilder& mb, cr_m4x4 frame, float z, float radius, bool isLit)
+		{
+			rod.Clear();
+			rod.UseSmoothNormals();
+			SetRodMaterial(rod, isLit ? HIGHLIGHT_JOINT_COLOUR : JOINT_COLOUR);
+			rod.SetOrigin(Vec3{ 0, 0, z - radius });
+			rod.AddSphere(Metres{ radius }, 4, 6);
+			EmitRod(rod, mb, frame, isLit ? EBoneMeshPart::HighlightedBone : EBoneMeshPart::Bone);
+		}
+
+		// Adds an octahedral bone from a to b, and a ball at b, and at a if isBallAtStart, to the mesh being built, with the platform's rod tesselator. The lit parts are in the colours of the highlight
+		void AddBone(IRodTesselator& rod, IMeshBuilder& mb, cr_vec3 a, cr_vec3 b, bool isBallAtStart, bool isBoneLit, bool isEndLit, bool isStartLit)
+		{
+			// The rod tesselator builds along +z from its origin, so the bone is built along z and put in a frame whose z is along the bone, at a
+			Matrix4x4 frame;
+			float length;
+			if (!Maths::TryGetFrameAlong(a, b, 0.001f, frame, length))
+			{
+				return;
+			}
+
+			float radius = clamp(BONE_RADIUS_FRACTION * length, BONE_MIN_RADIUS, BONE_MAX_RADIUS);
+			float ball = JOINT_RADIUS_FRACTION * radius;
+
+			rod.Clear();
+			rod.UseFaceNormals();
+			rod.SetTubeCaps(false, false);
+			rod.SetOrigin(Vec3{ 0, 0, 0 });
+			SetRodMaterial(rod, isBoneLit ? HIGHLIGHT_BONE_COLOUR : BONE_COLOUR);
+			rod.AddTube(Metres{ BONE_WIDEST_FRACTION * length }, Metres{ 0 }, Metres{ radius }, 4);
+			rod.AddTube(Metres{ (1.0f - BONE_WIDEST_FRACTION) * length }, Metres{ radius }, Metres{ 0 }, 4);
+			EmitRod(rod, mb, frame, isBoneLit ? EBoneMeshPart::HighlightedBone : EBoneMeshPart::Bone);
+
+			AddBall(rod, mb, frame, length, ball, isEndLit);
+			if (isBallAtStart)
+			{
+				AddBall(rod, mb, frame, 0, ball, isStartLit);
+			}
+		}
+
+		// ---- The guides of the tunings, in world space ----
+
+		// A thin rod of the guide from a to b, capped at both ends
+		void AddGuideRod(IRodTesselator& rod, IMeshBuilder& mb, cr_vec3 a, cr_vec3 b)
+		{
+			Matrix4x4 frame;
+			float length;
+			if (!Maths::TryGetFrameAlong(a, b, 0.001f, frame, length))
+			{
+				return;
+			}
+
+			rod.Clear();
+			rod.UseFaceNormals();
+			rod.SetOrigin(Vec3{ 0, 0, 0 });
+			SetRodMaterial(rod, GUIDE_COLOUR);
+			rod.AddTube(Metres{ length }, Metres{ GUIDE_RADIUS }, Metres{ GUIDE_RADIUS }, 6);
+			EmitRod(rod, mb, frame, EBoneMeshPart::Guide);
+		}
+
+		void AddGuideBall(IRodTesselator& rod, IMeshBuilder& mb, cr_vec3 centre)
+		{
+			Matrix4x4 frame;
+			float length;
+			if (!Maths::TryGetFrameAlong(centre, centre + Vec3{ 0, 0, 1.0f }, 0.001f, frame, length))
+			{
+				return;
+			}
+
+			rod.Clear();
+			rod.UseSmoothNormals();
+			SetRodMaterial(rod, GUIDE_COLOUR);
+			rod.SetOrigin(Vec3{ 0, 0, -GUIDE_BALL_RADIUS });
+			rod.AddSphere(Metres{ GUIDE_BALL_RADIUS }, 4, 8);
+			EmitRod(rod, mb, frame, EBoneMeshPart::Guide);
+		}
+
+		// A tick across a bar, along the axis, centred on the point
+		void AddGuideTick(IRodTesselator& rod, IMeshBuilder& mb, cr_vec3 centre, cr_vec3 axis)
+		{
+			AddGuideRod(rod, mb, centre - axis * (0.5f * GUIDE_TICK), centre + axis * (0.5f * GUIDE_TICK));
+		}
+
+		// An arc of the circle about the centre in the plane of the unit axes u and v, from angle a0 to a1, anticlockwise from u towards v, with a ball at each end
+		void AddGuideArc(IRodTesselator& rod, IMeshBuilder& mb, cr_vec3 centre, cr_vec3 u, cr_vec3 v, float radius, Radians a0, Radians a1)
+		{
+			Vec3 last{ 0, 0, 0 };
+			for (int32 k = 0; k <= GUIDE_ARC_SEGMENTS; k++)
+			{
+				Radians theta{ a0.radians + (a1.radians - a0.radians) * (float)k / (float)GUIDE_ARC_SEGMENTS };
+				Vec3 p = centre + u * (radius * Cos(theta)) + v * (radius * Sin(theta));
+				if (k > 0) AddGuideRod(rod, mb, last, p);
+				last = p;
+			}
+
+			AddGuideBall(rod, mb, centre + u * (radius * Cos(a0)) + v * (radius * Sin(a0)));
+			AddGuideBall(rod, mb, last);
+		}
+
+		Vec3 BoneWorld(const Skinning::ISkeletonPose& pose, cr_m4x4 model, int32 bone) const
+		{
+			return (model * pose.GetBoneWorld(bone)).GetPosition();
+		}
+
+		// The height of the bone above the floor as she stands in her bind pose
+		float StandingHeight(const Skinning::ISkeletonPose& pose, int32 bone) const
+		{
+			return config.stage.floorHeight + pose.BindOrigin(bone).z;
+		}
+
+		// Under each hip, the arc the ankle swings through, a stride long and as high as the lift. The line on the floor is the longest stride, either side of the hip
+		void AddStrideArcs(IRodTesselator& rod, IMeshBuilder& mb, const Skinning::ISkeletonPose& pose, cr_m4x4 model, cr_vec3 forward, EWalkGait gait)
+		{
+			auto& w = config.walk;
+			bool isRun = gait == EWalkGait::Run;
+			float top = isRun ? w.runSpeed : w.speed;
+			float cycle = isRun ? max(0.05f, w.runStepSeconds - w.runFlightSeconds) : w.stepSeconds + w.doubleSupportSeconds;
+			float longest = isRun ? w.runMaxStepMetres : w.maxStepMetres;
+			float lift = isRun ? w.runLiftMetres : w.liftMetres;
+			float speed = isRun ? clamp(targetSpeed, min(w.runThresholdSpeed, top), top) : (targetSpeed > 0.05f ? min(targetSpeed, top) : top);
+
+			// The body moves a step at each swing, and the swinging foot from a step behind to a step ahead
+			float step = min(longest, speed * cycle);
+			Vec3 up{ 0, 0, 1.0f };
+
+			const std::vector<int32>* legs[2] = { &leftLegChain, &rightLegChain };
+			for (auto* leg : legs)
+			{
+				if (leg->empty()) continue;
+
+				Vec3 hip = BoneWorld(pose, model, leg->front());
+				float ankleHeight = StandingHeight(pose, leg->back());
+				Vec3 centre{ hip.x, hip.y, ankleHeight };
+
+				Vec3 last{ 0, 0, 0 };
+				for (int32 k = 0; k <= GUIDE_ARC_SEGMENTS; k++)
+				{
+					float t = (float)k / (float)GUIDE_ARC_SEGMENTS;
+					Vec3 p = centre + forward * (step * (2.0f * t - 1.0f)) + up * (lift * Sin(Radians{ PI_F * t }));
+					if (k > 0) AddGuideRod(rod, mb, last, p);
+					last = p;
+				}
+				AddGuideBall(rod, mb, centre - forward * step);
+				AddGuideBall(rod, mb, centre + up * lift);
+				AddGuideBall(rod, mb, last);
+
+				Vec3 onFloor{ hip.x, hip.y, config.stage.floorHeight + 0.006f };
+				AddGuideRod(rod, mb, onFloor - forward * longest, onFloor + forward * longest);
+			}
+		}
+
+		// At each ankle, a fan from the heel strike, toes up, to the toe off, toes down
+		void AddFootPitchFans(IRodTesselator& rod, IMeshBuilder& mb, const Skinning::ISkeletonPose& pose, cr_m4x4 model, cr_vec3 forward)
+		{
+			auto& w = config.walk;
+			Vec3 down{ 0, 0, -1.0f };
+			Radians toesUp = -w.heelStrikePitch;
+			Radians toesDown = w.toeOffPitch;
+
+			const std::vector<int32>* legs[2] = { &leftLegChain, &rightLegChain };
+			for (auto* leg : legs)
+			{
+				if (leg->empty()) continue;
+				Vec3 ankle = BoneWorld(pose, model, leg->back());
+				AddGuideArc(rod, mb, ankle, forward, down, GUIDE_FOOT_RADIUS, toesUp, toesDown);
+				AddGuideRod(rod, mb, ankle, ankle + forward * (GUIDE_FOOT_RADIUS * Cos(toesUp)) + down * (GUIDE_FOOT_RADIUS * Sin(toesUp)));
+				AddGuideRod(rod, mb, ankle, ankle + forward * (GUIDE_FOOT_RADIUS * Cos(toesDown)) + down * (GUIDE_FOOT_RADIUS * Sin(toesDown)));
+			}
+		}
+
+		// From the middle of each leg, forwards to the point the knee bends towards
+		void AddKneePoles(IRodTesselator& rod, IMeshBuilder& mb, const Skinning::ISkeletonPose& pose, cr_m4x4 model, cr_vec3 forward)
+		{
+			const std::vector<int32>* legs[2] = { &leftLegChain, &rightLegChain };
+			for (auto* leg : legs)
+			{
+				if (leg->size() < 2) continue;
+				Vec3 middle = (BoneWorld(pose, model, leg->front()) + BoneWorld(pose, model, leg->back())) * 0.5f;
+				Vec3 pole = middle + forward * config.walk.kneePoleMetres;
+				AddGuideRod(rod, mb, middle, pole);
+				AddGuideBall(rod, mb, pole);
+			}
+		}
+
+		// The bars ahead of the pelvis: the rise and fall of the walk or the run, the sway to either side, and the dip of a landing
+		void AddPelvisBar(IRodTesselator& rod, IMeshBuilder& mb, const Skinning::ISkeletonPose& pose, cr_m4x4 model, cr_vec3 forward, cr_vec3 left, EWalkGuide guide, EWalkGait gait)
+		{
+			if (pelvisBone < 0) return;
+
+			auto& w = config.walk;
+			Vec3 pelvis = BoneWorld(pose, model, pelvisBone);
+			float standing = StandingHeight(pose, pelvisBone);
+			Vec3 base = Vec3{ pelvis.x, pelvis.y, standing } + forward * GUIDE_AHEAD;
+			Vec3 up{ 0, 0, 1.0f };
+
+			if (guide == EWalkGuide::PelvisForwardBar)
+			{
+				// The pelvis is pelvisForwardMetres ahead of the place over the feet, which the walk centres the stride on
+				Vec3 under{ pelvis.x, pelvis.y, config.stage.floorHeight + 0.006f };
+				Vec3 centre = under - forward * w.pelvisForwardMetres;
+				AddGuideRod(rod, mb, pelvis, under);
+				AddGuideRod(rod, mb, centre, under);
+				AddGuideBall(rod, mb, under);
+				AddGuideBall(rod, mb, pelvis);
+				AddGuideTick(rod, mb, centre, left);
+				return;
+			}
+
+			if (guide == EWalkGuide::PelvisSwayBar)
+			{
+				Vec3 centre = Vec3{ pelvis.x, pelvis.y, pelvis.z } + forward * GUIDE_AHEAD;
+				AddGuideRod(rod, mb, centre - left * w.shiftMetres, centre + left * w.shiftMetres);
+				AddGuideBall(rod, mb, centre - left * w.shiftMetres);
+				AddGuideBall(rod, mb, centre + left * w.shiftMetres);
+				AddGuideTick(rod, mb, centre, up);
+				return;
+			}
+
+			float low, high;
+			if (guide == EWalkGuide::PelvisDipBar)
+			{
+				float dip = min(w.maxLandingDipMetres, w.landingDipMetres * w.runLandingImpact);
+				low = -dip;
+				high = 0;
+			}
+			else if (gait == EWalkGait::Run)
+			{
+				float middle = -w.runCrouchMetres;
+				low = middle - 0.5f * w.runBounceMetres;
+				high = middle + 0.5f * w.runBounceMetres;
+			}
+			else
+			{
+				low = -w.crouchMetres;
+				high = low + w.bobMetres;
+			}
+
+			// From standing height down to the lowest the setting takes her, with ticks at standing, and at either end of the span
+			AddGuideRod(rod, mb, base + up * max(0.0f, high), base + up * low);
+			AddGuideTick(rod, mb, base, left);
+			AddGuideTick(rod, mb, base + up * low, left);
+			AddGuideTick(rod, mb, base + up * high, left);
+			AddGuideBall(rod, mb, base + up * low);
+			AddGuideBall(rod, mb, base + up * high);
+		}
+
+		// The lean of the torso about the pelvis, against the upright: forwards for the pitch, to either side for the bank
+		void AddTorsoFan(IRodTesselator& rod, IMeshBuilder& mb, const Skinning::ISkeletonPose& pose, cr_m4x4 model, cr_vec3 forward, cr_vec3 left, EWalkGuide guide)
+		{
+			if (pelvisBone < 0) return;
+
+			auto& w = config.walk;
+			Vec3 pelvis = BoneWorld(pose, model, pelvisBone);
+			float length = 0.5f;
+			if (!spineChain.empty())
+			{
+				length = max(0.3f, Length(BoneWorld(pose, model, spineChain.back()) - pelvis) + 0.15f);
+			}
+
+			Vec3 up{ 0, 0, 1.0f };
+			AddGuideRod(rod, mb, pelvis, pelvis + up * length);
+
+			if (guide == EWalkGuide::TorsoRollArc)
+			{
+				// The bank of a turn at the walk's speed and turn rate, or the most the torso rolls
+				float centripetal = w.speed * Radians(w.turnRate).radians;
+				float roll = (tuning == EWalkTuning::MaxLeanRoll) ? w.maxLeanRoll.degrees : min(w.bankPerAcceleration.degrees * centripetal, w.maxLeanRoll.degrees);
+				Radians r = Degrees{ roll };
+				AddGuideArc(rod, mb, pelvis, up, left, 0.8f * length, Radians{ -r.radians }, r);
+				AddGuideRod(rod, mb, pelvis, pelvis + (up * Cos(r) + left * Sin(r)) * length);
+				AddGuideRod(rod, mb, pelvis, pelvis + (up * Cos(r) - left * Sin(r)) * length);
+				return;
+			}
+
+			// The lean of running fully, of acceleration at the walk's or the run's rate, or the most the torso pitches
+			float pitch;
+			switch (tuning)
+			{
+			case EWalkTuning::RunLean: pitch = w.runLean.degrees; break;
+			case EWalkTuning::WalkLean: pitch = w.walkLean.degrees; break;
+			case EWalkTuning::LeanPerAcceleration: pitch = w.leanPerAcceleration.degrees * w.acceleration; break;
+			case EWalkTuning::RunAcceleration: pitch = w.runLean.degrees + w.leanPerAcceleration.degrees * w.runAcceleration; break;
+			default: pitch = w.maxLeanPitch.degrees; break;
+			}
+			pitch = clamp(pitch, -w.maxLeanPitch.degrees, w.maxLeanPitch.degrees);
+
+			Radians p = Degrees{ pitch };
+			Radians most = w.maxLeanPitch;
+			AddGuideArc(rod, mb, pelvis, up, forward, 0.8f * length, Radians{ 0 }, p);
+			AddGuideRod(rod, mb, pelvis, pelvis + (up * Cos(p) + forward * Sin(p)) * length);
+			AddGuideTick(rod, mb, pelvis + (up * Cos(most) + forward * Sin(most)) * length, left);
+		}
+
+		// From each shoulder, the arc the hand swings through, hanging below it and out to its side
+		void AddArmSwingArcs(IRodTesselator& rod, IMeshBuilder& mb, const Skinning::ISkeletonPose& pose, cr_m4x4 model, cr_vec3 forward, cr_vec3 left, EWalkGait gait)
+		{
+			auto& w = config.walk;
+			bool isRun = gait == EWalkGait::Run;
+			float swing = isRun ? w.runArmSwingMetres : w.armSwingMetres;
+			float hangFraction = isRun ? w.runArmHangFraction : w.armHangFraction;
+			Vec3 up{ 0, 0, 1.0f };
+
+			struct Arm { const std::vector<int32>* chain; float side; };
+			Arm arms[2] = { { &leftArmChain, 1.0f }, { &rightArmChain, -1.0f } };
+			for (auto& arm : arms)
+			{
+				auto& chain = *arm.chain;
+				if (chain.size() < 2) continue;
+
+				float armLength = 0;
+				for (size_t i = 1; i < chain.size(); i++)
+				{
+					armLength += Length(pose.BindOrigin(chain[i]) - pose.BindOrigin(chain[i - 1]));
+				}
+
+				float hang = hangFraction * armLength;
+				float reach = min(swing, 0.95f * hang);
+				Vec3 shoulder = BoneWorld(pose, model, chain.front());
+				Vec3 pivot = shoulder + left * (arm.side * w.armOutwardsMetres);
+
+				Vec3 last{ 0, 0, 0 };
+				for (int32 k = 0; k <= GUIDE_ARC_SEGMENTS; k++)
+				{
+					float s = reach * (2.0f * (float)k / (float)GUIDE_ARC_SEGMENTS - 1.0f);
+					Vec3 p = pivot + forward * s - up * sqrtf(max(hang * hang - s * s, 0.0f));
+					if (k > 0) AddGuideRod(rod, mb, last, p);
+					else AddGuideRod(rod, mb, shoulder, p);
+					last = p;
+				}
+				AddGuideRod(rod, mb, shoulder, last);
+				AddGuideBall(rod, mb, pivot - up * hang);
+			}
+		}
+
+		// The guide of the active tuning, sized by the walk settings as they are now
+		void AddGuide(IRodTesselator& rod, IMeshBuilder& mb, const Skinning::ISkeletonPose& pose, cr_m4x4 model)
+		{
+			auto& spec = GetWalkTuning(tuning);
+			Vec3 forward = NormalizeOr(Vec3{ status.forward.x, status.forward.y, 0 }, Vec3{ 1, 0, 0 });
+			Vec3 left = Cross(Vec3{ 0, 0, 1.0f }, forward);
+
+			switch (spec.guide)
+			{
+			case EWalkGuide::StrideArc: AddStrideArcs(rod, mb, pose, model, forward, spec.gait); break;
+			case EWalkGuide::FootPitchArc: AddFootPitchFans(rod, mb, pose, model, forward); break;
+			case EWalkGuide::KneePole: AddKneePoles(rod, mb, pose, model, forward); break;
+			case EWalkGuide::PelvisRiseBar:
+			case EWalkGuide::PelvisForwardBar:
+			case EWalkGuide::PelvisSwayBar:
+			case EWalkGuide::PelvisDipBar: AddPelvisBar(rod, mb, pose, model, forward, left, spec.guide, spec.gait); break;
+			case EWalkGuide::TorsoPitchArc:
+			case EWalkGuide::TorsoRollArc: AddTorsoFan(rod, mb, pose, model, forward, left, spec.guide); break;
+			case EWalkGuide::ArmSwingArc: AddArmSwingArcs(rod, mb, pose, model, forward, left, spec.gait); break;
+			default: break;
+			}
+		}
+
+		// Builds the bone mesh from her pose as it is now, in world space, when it is drawn and her pose, the highlight or the walk settings have changed since it was last built: the bones if they show, with those the active tuning moves lit,
+		// and the guide of the tuning if it has one
+		void BuildBonesIfStale()
+		{
+			if (!isBoneMeshInScene || !isBoneMeshStale)
+			{
+				return;
+			}
+
+			auto* pose = BodyPose();
+			auto body = API::ForIBodyComponent::Get(bodyId);
+			if (!pose || !body || (int32)boneParents.size() != pose->BoneCount())
+			{
+				return;
+			}
+
+			cr_m4x4 model = body->Model();
+			auto& rod = platform.tesselators.rod;
+			auto& mb = platform.graphics.meshes;
+
+			std::vector<uint8> isDrawnJoint(boneParents.size(), 0);
+			for (size_t i = 0; i < boneParents.size(); i++)
+			{
+				if (boneParents[i] >= 0) isDrawnJoint[i] = 1;
+			}
+
+			// A segment from a parent's joint to its child's is the parent bone as it is seen, so it is lit if the parent is in a group of the tuning. A joint ball is lit with the bone that ends there, or if its own bone is in a group
+			uint32 lit = tuning != EWalkTuning::None ? GetWalkTuning(tuning).boneGroups : 0;
+			bool hasGroups = boneGroups.size() == boneParents.size();
+
+			mb.Begin(to_fstring(BONES_MESH));
+			boneTriangles.clear();
+			int32 segments = 0;
+			int32 litSegments = 0;
+			for (int32 i = 0; areBonesDrawn && i < (int32)boneParents.size(); i++)
+			{
+				int32 parent = boneParents[i];
+				if (parent < 0) continue;
+
+				Vec3 a = (model * pose->GetBoneWorld(parent)).GetPosition();
+				Vec3 b = (model * pose->GetBoneWorld(i)).GetPosition();
+
+				// The joint a bone starts at has a ball of its own if no drawn bone ends there, as at the pelvis, from which the spine and the legs start. Only the first bone from it draws it
+				bool isBallAtStart = !isDrawnJoint[parent];
+				if (isBallAtStart) isDrawnJoint[parent] = 1;
+
+				bool isBoneLit = hasGroups && (boneGroups[(size_t)parent] & lit) != 0;
+				bool isEndLit = isBoneLit || (hasGroups && (boneGroups[(size_t)i] & lit) != 0);
+				AddBone(rod, mb, a, b, isBallAtStart, isBoneLit, isEndLit, isBoneLit);
+				segments++;
+				if (isBoneLit) litSegments++;
+			}
+
+			size_t beforeGuide = boneTriangles.size();
+			if (isGuideDrawn)
+			{
+				AddGuide(rod, mb, *pose, model);
+			}
+			rod.Clear();
+
+			if (boneTriangles.empty())
+			{
+				float z = config.stage.floorHeight - 0.02f;
+				AddQuad(mb, { 0, 0, z }, { 0.01f, 0, z }, { 0.01f, 0.01f, z }, { 0, 0.01f, z }, { 0, 0, 1 }, BONE_COLOUR);
+			}
+
+			mb.End(true, false);
+			boneSegments = segments;
+			highlightedSegments = litSegments;
+			guideTriangles = (int32)(boneTriangles.size() - beforeGuide);
+			boneMeshBuilds++;
+			isBoneMeshStale = false;
+		}
+
+		// Gives her body and the sub models that follow it the transparency, and puts the bones in the scene or takes them out
+		bool bodyCoverHidden = false;
+		const uint8* bodyCoverSource = nullptr; // The coverage flags the hidden body mesh was built from
+
+		// Rebuilds the body's LOD 0 skinned renderer mesh from the doll, as the doll house baked it: three vertices a triangle, section by section.
+		// When covered is given, each covered body triangle is collapsed to a point and given one corner's bone weights, so skinning keeps it degenerate
+		bool RebuildBodyMesh(const uint8* covered, int32 coveredCount)
+		{
+			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
+			auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
+			if (!subModel || subModel->GetLODCount() <= 0 || bodyMeshName.length() == 0) return false;
+
+			if (!covered)
+			{
+				// Nothing is covered: the body draws the doll's shared mesh again, which is as the doll house baked it
+				SetBodyMesh(bodyMeshName.c_str());
+				return true;
+			}
+
+			if (coveredBodyMeshName.length() == 0) coveredBodyMeshName = "animatrix.locomotion.body.covered";
+			auto& lod = subModel->Lod(0);
+
+			auto bones = subModel->GetBoneArray();
+			std::vector<int32> foldTargets(bones.nElements);
+			cstr helpers = "";
+			for (int32 i = 0; i < config.doll.skinFoldCount; i++)
+			{
+				if (EqI(config.doll.skinFolds[i].subModel.c_str(), bodySubModel.c_str())) helpers = config.doll.skinFolds[i].helperBones.c_str();
+			}
+			AutoFree<Dolls::Skinning::ISubModelSkin> skin;
+			try
+			{
+				(void)Dolls::Skinning::MapSkinFolds(bones, helpers, foldTargets.data(), (int32)foldTargets.size());
+				skin = Dolls::Skinning::BuildSubModelSkin(lod, (int32)bones.nElements, BoneMatrices::BONE_MATRIX_CAPACITY, { foldTargets.data(), foldTargets.size() });
+			}
+			catch (IException&)
+			{
+				return false;
+			}
+			auto weights = skin->VertexWeights();
+			auto toWeights = [](const Dolls::Skinning::SkinWeights4& w)
+			{
+				BoneWeights result;
+				for (int k = 0; k < BoneWeights::MAX_BONES_PER_VERTEX; k++)
+				{
+					result.index[k] = (uint16)w.bone[k];
+					result.weight[k] = w.weight[k];
+				}
+				return result;
+			};
+
+			auto vertices = lod.GetVertexArray();
+			auto& meshes = platform.graphics.meshes;
+			meshes.Begin(to_fstring(coveredBodyMeshName.c_str()));
+			int32 triangleIndex = 0;
+			for (int32 s = 0; s < lod.GetSectionCount(); s++)
+			{
+				const auto& section = lod.GetSection(s);
+				const RGBAb placeholders[] = { RGBAb(222, 184, 160, 0), RGBAb(70, 45, 35, 0), RGBAb(235, 235, 235, 0), RGBAb(60, 100, 160, 0), RGBAb(150, 60, 60, 0) };
+				MaterialVertexData material = MaterialVertexData::Untextured(placeholders[(size_t)section.MaterialIndex() % 5], 0.1f);
+				auto triangles = section.GetTriangleArray();
+				for (size_t i = 0; i < triangles.nElements; i++, triangleIndex++)
+				{
+					auto t = triangles.data[i];
+					int32 idx[3] = { t.A, t.B, t.C };
+					ObjectVertex v[3];
+					BoneWeights bw[3];
+					for (int k = 0; k < 3; k++)
+					{
+						const auto& src = vertices.data[idx[k]];
+						v[k].position = src.position;
+						v[k].normal = src.normal;
+						v[k].uv = src.uv;
+						v[k].material = material;
+						bw[k] = (size_t)idx[k] < weights.nElements ? toWeights(weights.data[idx[k]]) : BoneWeights();
+					}
+					if (covered && triangleIndex < coveredCount && covered[triangleIndex])
+					{
+						for (int k = 1; k < 3; k++)
+						{
+							v[k].position = v[0].position;
+							v[k].normal = v[0].normal;
+							bw[k] = bw[0];
+						}
+					}
+					meshes.AddTriangle(v[0], v[1], v[2]);
+					meshes.AddBoneWeights(bw[0], bw[1], bw[2]);
+				}
+			}
+			meshes.End(false, false);
+
+			// The doll house draws its skinned meshes with the skinned vertex shaders, which apply the bone palette. Without them the body would be drawn in its bind pose
+			meshes.SetSpecialAmbientShader(to_fstring(coveredBodyMeshName.c_str()), "!shaders/compiled/skinned_2bone.ambient.vs"_fstring, "!shaders/compiled/g.object.ps"_fstring, false);
+			meshes.SetSpecialSpotlightShader(to_fstring(coveredBodyMeshName.c_str()), "!shaders/compiled/skinned_2bone.vs"_fstring, "!shaders/compiled/object.ps"_fstring, false);
+
+			// The new mesh has no sections, which carry the textures and hidden flags: give it the body's
+			ApplyCoveredBodySections(lod);
+			SetBodyMesh(coveredBodyMeshName.c_str());
+			return true;
+		}
+
+		// Draws the given mesh on the locomotion body
+		void SetBodyMesh(cstr meshName)
+		{
+			auto body = API::ForIBodyComponent::Get(bodyId);
+			if (body) body->SetMeshByName(to_fstring(meshName));
+		}
+
+		// Gives the covered body mesh the sections of the body, as ApplySections gives them to the doll's shared meshes through the doll house
+		void ApplyCoveredBodySections(const Dolls::Geometry::ILod& lod)
+		{
+			auto& doll = config.doll;
+			ID_SYS_MESH meshId;
+			AABB bounds;
+			if (!platform.graphics.meshes.TryGetByName(coveredBodyMeshName.c_str(), OUT meshId, OUT bounds)) return;
+
+			int32 nSections = lod.GetSectionCount();
+			std::vector<RAL::RALMeshSection> sections((size_t)nSections);
+			for (int32 s = 0; s < nSections; s++)
+			{
+				Dolls::Texturing::SectionVertexRange range = Dolls::Texturing::GetSectionVertexRange(lod, s);
+				sections[(size_t)s].firstVertex = (uint32)range.firstVertex;
+				sections[(size_t)s].vertexCount = (uint32)range.vertexCount;
+			}
+
+			auto& renderer = platform.graphics.renderer;
+			for (int32 i = 0; i < doll.sectionCount; i++)
+			{
+				auto& src = doll.sections[i];
+				if (!Eq(src.subModel, bodySubModel) || src.index < 0 || src.index >= nSections) continue;
+				RAL::RALMeshSection& section = sections[(size_t)src.index];
+
+				try
+				{
+					Dolls::Texturing::SectionMaps maps;
+					if (src.colour.length() > 0 && AssetExists(src.colour.c_str()))
+					{
+						maps.hasColour = true;
+						maps.alphaClip = src.alphaClip;
+						section.colour = renderer.Textures().LoadDDSTexture(src.colour.c_str());
+						if (src.normal.length() > 0 && AssetExists(src.normal.c_str()))
+						{
+							maps.hasNormal = true;
+							section.normal = renderer.Textures().LoadDDSTexture(src.normal.c_str());
+						}
+						if (src.srmf.length() > 0 && AssetExists(src.srmf.c_str()))
+						{
+							maps.hasSRMF = true;
+							section.srmf = renderer.Textures().LoadDDSTexture(src.srmf.c_str());
+						}
+						if (src.hairTangent.length() > 0 && AssetExists(src.hairTangent.c_str()))
+						{
+							maps.hasHairTangent = true;
+							section.hairTangent = renderer.Textures().LoadDDSTexture(src.hairTangent.c_str());
+						}
+						cstr pixelShader = Dolls::Texturing::GetSectionPixelShader(maps);
+						if (pixelShader) section.psAmbientShader = renderer.Shaders().CreatePixelShader(pixelShader);
+						section.isAlphaClipped = maps.alphaClip;
+					}
+				}
+				catch (IException&)
+				{
+					// As ApplySections: a section whose textures fail to load is drawn flat coloured
+				}
+
+				section.isTwoSided = src.twoSided;
+				section.isHidden = src.hidden;
+			}
+
+			renderer.Meshes().SetMeshSections(meshId, sections.data(), (uint32)sections.size());
+		}
+
+		// Hides the body triangles under the shirt only while the shirt is shown and opaque and the skin link debug draw is off, and restores them otherwise
+		void SyncBodyCover()
+		{
+			int32 coveredCount = 0;
+			const uint8* covered = nullptr;
+			if (hasDoll && showShirt && shirt->IsCreated() && bodyTransparency <= 0.0f && skinLinkDebug == 0)
+			{
+				covered = shirt->CoveredBodyTriangles(OUT coveredCount);
+			}
+			// The trousers hide the pelvis and leg triangles they cover: union them with the shirt's, so wearing both hides the body under both
+			if (hasDoll && showTrousers && trousers->IsCreated() && bodyTransparency <= 0.0f)
+			{
+				int32 trouserCount = 0;
+				const uint8* trouserCovered = trousers->CoveredBodyTriangles(OUT trouserCount);
+				if (trouserCovered && trouserCount > 0)
+				{
+					if (covered && coveredCount > 0)
+					{
+						int32 n = max(coveredCount, trouserCount);
+						unionCovered.assign((size_t)n, 0);
+						for (int32 i = 0; i < coveredCount; i++) unionCovered[(size_t)i] |= covered[i];
+						for (int32 i = 0; i < trouserCount; i++) unionCovered[(size_t)i] |= trouserCovered[i];
+					}
+					else
+					{
+						unionCovered.assign(trouserCovered, trouserCovered + trouserCount);
+					}
+					covered = unionCovered.data();
+					coveredCount = (int32)unionCovered.size();
+				}
+			}
+			// A closed shoe or an open-toe shoe hides the foot triangles below its collar entrance, while the soles are shown. Sole only and sandals hide none
+			if (hasDoll && showSoles && soles->IsCreated())
+			{
+				int32 footCount = 0;
+				const uint8* footHidden = soles->HiddenFootTriangles(OUT footCount);
+				if (footHidden && footCount > 0)
+				{
+					if (covered && coveredCount > 0)
+					{
+						std::vector<uint8> merged(covered, covered + coveredCount);
+						merged.resize((size_t)max(coveredCount, footCount), 0);
+						for (int32 i = 0; i < footCount; i++) merged[(size_t)i] |= footHidden[i];
+						unionCovered.swap(merged);
+					}
+					else
+					{
+						unionCovered.assign(footHidden, footHidden + footCount);
+					}
+					covered = unionCovered.data();
+					coveredCount = (int32)unionCovered.size();
+				}
+			}
+			bool wantHidden = covered != nullptr && coveredCount > 0;
+			bool sameFlags = !wantHidden || (coveredCount == (int32)shownCovered.size() && std::equal(shownCovered.begin(), shownCovered.end(), covered));
+			if (wantHidden == bodyCoverHidden && sameFlags) return;
+			if (RebuildBodyMesh(wantHidden ? covered : nullptr, coveredCount))
+			{
+				bodyCoverHidden = wantHidden;
+				bodyCoverSource = wantHidden ? covered : nullptr;
+				if (wantHidden) shownCovered.assign(covered, covered + coveredCount); else shownCovered.clear();
+			}
+		}
+
+		void ApplyDisplay()
+		{
+			if (hasDoll)
+			{
+				auto body = API::ForIBodyComponent::Get(bodyId);
+				if (body) body->SetTransparency(bodyTransparency);
+				for (int32 i = 0; i < followerEntityCount; i++)
+				{
+					auto follower = API::ForIBodyComponent::Get(followerIds[i]);
+					if (follower) follower->SetTransparency(bodyTransparency);
+				}
+			}
+
+			bool isDrawn = hasDoll && showBones && bodyTransparency > 0 && !boneParents.empty() && bonesId;
+			bool isGuide = hasDoll && bonesId && BodyPose() != nullptr && tuning != EWalkTuning::None && GetWalkTuning(tuning).guide != EWalkGuide::None;
+			if (isDrawn != areBonesDrawn || isGuide != isGuideDrawn)
+			{
+				areBonesDrawn = isDrawn;
+				isGuideDrawn = isGuide;
+				isBoneMeshStale = true;
+			}
+
+			// The guide of an active slider is drawn even when her body is opaque, as it stands out of her
+			bool isInScene = areBonesDrawn || isGuideDrawn;
+			if (isInScene != isBoneMeshInScene)
+			{
+				isBoneMeshInScene = isInScene;
+				if (!isInScene)
+				{
+					boneTriangles.clear();
+					highlightedSegments = 0;
+					guideTriangles = 0;
+				}
+				RebuildSceneList();
+			}
+
+			BuildBonesIfStale();
+			SyncBodyCover();
+		}
+
+		// The floor of the walk: a plane at the track's height, and the steps if they are enabled. Steps lower than the track are pits
+		void ApplyIKFloor()
+		{
+			auto& dolls = platform.world.dollHouse;
+			auto& st = config.stage;
+			dolls.ClearIKFloor();
+			dolls.SetIKFloorPlane(st.floorHeight, Vec3{ 0, 0, 1 });
+
+			if (stepsEnabled)
+			{
+				float halfWidth = 0.5f * st.trackWidth + 2.0f;
+				for (int32 i = 0; i < st.stepCount; i++)
+				{
+					auto& step = st.steps[i];
+					dolls.AddIKFloorStep(step.startX, -halfWidth, step.startX + step.length, halfWidth, st.floorHeight + step.height);
+				}
+			}
+
+			if (stepsId)
+			{
+				auto body = API::ForIBodyComponent::Get(stepsId);
+				if (body)
+				{
+					// Hidden steps go far below the track
+					body->SetModelMatrix(Matrix4x4::Translate(Vec3{ 0, 0, stepsEnabled ? 0.0f : -1000.0f }));
+				}
+			}
+		}
+
+		void SetLights()
+		{
+			auto& sb = platform.graphics.scene.Builder();
+			sb.ClearLights();
+			sb.SetClearColour(0.04f, 0.05f, 0.07f, 1.0f);
+			ApplyLighting();
+			UpdateLights();
+		}
+
+		// The renderer's exposure, sky, ambient and shadow settings, and the sky box and environment map. The sky box is also what the shiny surfaces of the doll reflect
+		void ApplyLighting()
+		{
+			auto& li = config.lighting;
+			auto& rc = platform.graphics.rendererConfig;
+			rc.SetExposure(li.exposure);
+			rc.SetBloom(0.6f, 1.5f, 0.5f);
+			rc.SetSkyLighting(li.skyBrightness, li.ambient, li.reflection);
+			rc.SetShadowQuality(li.shadowMapSize, li.shadowFilterRadius, li.shadowNormalOffset);
+			rc.SetShadowBias(li.shadowDepthBias, li.shadowSlopeBias, li.shadowBiasClamp);
+
+			auto& sb = platform.graphics.scene.Builder();
+			skyError = "";
+			ID_CUBE_TEXTURE cubeId;
+			if (li.skyBox.length() > 0)
+			{
+				try
+				{
+					cubeId = platform.graphics.materials.CreateCubeTexture(to_fstring(li.skyBox), to_fstring(li.skyBoxExtension));
+				}
+				catch (IException& ex)
+				{
+					char msg[1024];
+					SafeFormat(msg, "The sky box %s: %s", li.skyBox.c_str(), ex.Message());
+					skyError = msg;
+				}
+			}
+
+			sb.SetSkyBox(cubeId);
+			sb.SetEnvironmentMap(cubeId);
+		}
+
+		// A point on a sphere about the centre, its azimuth measured anticlockwise seen from above from the direction of the camera, and its elevation above the horizon, both in degrees
+		Vec3 PlaceLight(cr_vec3 centre, Degrees azimuthFromCamera, Degrees elevationAboveHorizon, float radius) const
+		{
+			Vec3 toEye = cameraEye - cameraTarget;
+			Radians relative = azimuthFromCamera;
+			Radians azimuth{ atan2f(toEye.y, toEye.x) + relative.radians };
+			Radians elevation = elevationAboveHorizon;
+			return centre + Vec3{ radius * Cos(elevation) * Cos(azimuth), radius * Cos(elevation) * Sin(azimuth), radius * Sin(elevation) };
+		}
+
+		// +1 if the doll's front is on the anticlockwise side of the camera's direction seen from above, -1 if it is on the clockwise side. The key light goes to that side, so that it lights the front of her that the camera sees
+		// instead of her back. With the camera dead ahead or dead behind either side will do, so the last is kept
+		float FrontSide()
+		{
+			Degrees heading = hasDoll ? status.heading : Degrees{ direction > 0 ? 0.0f : 180.0f };
+			Radians h = heading;
+			Vec3 toEye = cameraEye - cameraTarget;
+			float horizontal = sqrtf(toEye.x * toEye.x + toEye.y * toEye.y);
+			if (horizontal > 0.001f)
+			{
+				float cross = (toEye.x * sinf(h.radians) - toEye.y * cosf(h.radians)) / horizontal;
+				if (fabsf(cross) > 0.05f)
+				{
+					frontSide = cross > 0 ? 1.0f : -1.0f;
+				}
+			}
+			return frontSide;
+		}
+
+		// Three point lighting that follows the doll and keeps its place relative to the camera: a warm key that casts the shadow, a cool fill from the other side, and a rim from behind her
+		float frontSide = 1.0f;
+
+		void UpdateLights()
+		{
+			auto& li = config.lighting;
+			auto& sb = platform.graphics.scene.Builder();
+
+			Vec3 focus = hasDoll ? status.root : Vec3{ 2.0f, 0, config.stage.floorHeight };
+			Vec3 chest{ focus.x, focus.y, config.stage.floorHeight + CHEST_HEIGHT };
+
+			float side = FrontSide();
+			LightSpec key;
+			key.position = PlaceLight(chest, Degrees{ side * li.keyAzimuth.degrees }, li.keyElevation, KEY_DISTANCE);
+			key.direction = chest - key.position;
+			key.fov = Degrees{ 60.0f };
+			key.diffuse = RGBA(li.keyIntensity, li.keyIntensity * 0.93f, li.keyIntensity * 0.82f, 1.0f);
+			key.ambience = RGBA(0.45f, 0.5f, 0.6f, 0.5f);
+			key.cutoffAngle = Degrees{ 30.0f };
+			key.cutoffPower = 10.0f;
+			key.attenuation = -0.5f; // pow(R^2, -0.5): the 1/R fall off that t3d lights MarySue with, so a diffuse of 4 gives her 0.9 at 4.5 m, not the 1.6 that -0.3 gave and that burned out the lit side
+			key.nearPlane = Metres{ 1.0f };
+			key.farPlane = Metres{ 20.0f };
+			key.fogConstant = -0.02f;
+			key.shadowFudge = 1.0f;
+
+			// The shadow frustum spans only the doll and the track about her, at a distance of a few metres, so that the shadow map is dense and its depth precise: the cure for the striping of a surface that shadows itself
+			bool isKeyOn = li.keyIntensity > 0;
+			sb.SetLight(key, 0);
+			sb.SetLightPriority(0, 100);
+			sb.SetLightShadows(0, isKeyOn);
+			sb.SetLightEnabled(0, isKeyOn);
+
+			auto spot = [&](int32 slot, Degrees azimuth, Degrees elevation, float radius, RGBA tint, float intensity, int32 priority)
+			{
+				SpotlightSpec spec;
+				spec.position = PlaceLight(chest, azimuth, elevation, radius);
+				spec.direction = chest - spec.position;
+				spec.colour = tint;
+				spec.intensity = intensity;
+				spec.range = 14.0f;
+				spec.attenuation = 0.02f;
+				spec.innerAngle = Degrees{ 25.0f };
+				spec.outerAngle = Degrees{ 50.0f };
+				spec.priority = priority;
+				spec.castsShadows = false;
+				sb.SetSpotlight(spec, slot);
+				sb.SetLightEnabled(slot, intensity > 0);
+			};
+
+			spot(1, Degrees{ -side * (li.keyAzimuth.degrees + 15.0f) }, Degrees{ 12.0f }, FILL_DISTANCE, RGBA(0.62f, 0.74f, 1.0f, 1.0f), li.fillIntensity, 50);
+			spot(2, Degrees{ -side * 150.0f }, Degrees{ 35.0f }, RIM_DISTANCE, RGBA(1.0f, 0.95f, 0.9f, 1.0f), li.rimIntensity, 40);
+		}
+
+		void DestroyDoll()
+		{
+			if (!hasDoll && !bodyId)
+			{
+				return;
+			}
+
+			try
+			{
+				if (bodyId && platform.world.ECS.IsActive(bodyId))
+				{
+					platform.world.dollHouse.StopWalk(bodyId);
+					platform.world.dollHouse.ClearIK(bodyId);
+				}
+			}
+			catch (IException&)
+			{
+			}
+
+			shirt->Destroy(platform);
+			trousers->Destroy(platform);
+			soles->Destroy(platform);
+			if (bodyId) platform.world.ECS.Deprecate(bodyId);
+			if (coveredBodyMeshName.length() > 0)
+			{
+				platform.graphics.meshes.Delete(to_fstring(coveredBodyMeshName.c_str()));
+				coveredBodyMeshName = "";
+			}
+			for (int32 i = 0; i < followerEntityCount; i++)
+			{
+				if (followerIds[i]) platform.world.ECS.Deprecate(followerIds[i]);
+				followerIds[i] = ROID();
+			}
+
+			bodyId = ROID();
+			followerEntityCount = 0;
+			hasDoll = false;
+			dollGeneration++;
+			bodySubModel = "";
+			bodyMeshName = "";
+			boneParents.clear();
+			boneTriangles.clear();
+			boneSegments = 0;
+			areBonesDrawn = false;
+		}
+
+		// Folds the skin weights of the helper bones of the sub models, before the bodies are bound to the skins
+		void ApplySkinFolds()
+		{
+			auto& dolls = platform.world.dollHouse;
+			auto& doll = config.doll;
+			foldedSkinBones = 0;
+			for (int32 i = 0; i < doll.skinFoldCount; i++)
+			{
+				auto& f = doll.skinFolds[i];
+				foldedSkinBones += dolls.FoldSkinWeights(dollModelId, to_fstring(f.subModel), to_fstring(f.helperBones));
+			}
+		}
+
+		void ApplySections()
+		{
+			auto& dolls = platform.world.dollHouse;
+			auto& doll = config.doll;
+			texturedSections = 0;
+			untexturedSections = 0;
+			for (int32 i = 0; i < doll.sectionCount; i++)
+			{
+				auto& s = doll.sections[i];
+				auto subModel = to_fstring(s.subModel);
+				if (s.colour.length() > 0)
+				{
+					// Textures come from the cooked assets (-assets:<dir>). Without them the doll is flat coloured, which is fine for studying the gait
+					if (AssetExists(s.colour))
+					{
+						cstr normal = AssetExists(s.normal) ? s.normal.c_str() : "";
+						cstr srmf = AssetExists(s.srmf) ? s.srmf.c_str() : "";
+						dolls.SetSectionTextures(dollModelId, subModel, s.index, to_fstring(s.colour), to_fstring(normal), to_fstring(srmf), s.alphaClip);
+						texturedSections++;
+					}
+					else
+					{
+						untexturedSections++;
+					}
+				}
+
+				if (s.hairTangent.length() > 0 && AssetExists(s.hairTangent))
+				{
+					dolls.SetSectionHairShading(dollModelId, subModel, s.index, to_fstring(s.hairTangent));
+				}
+
+				if (s.twoSided)
+				{
+					dolls.SetSectionTwoSided(dollModelId, subModel, s.index, true);
+				}
+
+				if (s.hidden)
+				{
+					dolls.SetSectionVisible(dollModelId, subModel, s.index, false);
+				}
+			}
+		}
+
+		Vec3 StartPosition() const
+		{
+			auto& st = config.stage;
+			float x = direction > 0 ? TRACK_MARGIN : st.trackLength - TRACK_MARGIN;
+			return Vec3{ x, 0, st.floorHeight };
+		}
+
+		void ConfigureWalk()
+		{
+			auto& dolls = platform.world.dollHouse;
+			auto& doll = config.doll;
+
+			dolls.SetWalkLegs(bodyId, to_fstring(doll.leftLeg), to_fstring(doll.rightLeg));
+			if (doll.armSwing)
+			{
+				dolls.SetWalkArms(bodyId, to_fstring(doll.leftArm), to_fstring(doll.rightArm));
+			}
+			else
+			{
+				dolls.SetWalkArms(bodyId, ""_fstring, ""_fstring);
+			}
+			dolls.SetWalkSpine(bodyId, to_fstring(doll.spine));
+			ApplyWalkSettings();
+
+			// No fixed walk time step (IDollHouse.SetWalkTimeStep): the walk, its IK and the bodies that follow it take the dt given to AdvanceAnimations, so a frame of slow motion is a short step
+		}
+
+		void ApplyWalkSettings()
+		{
+			WalkConfig wc;
+			ToWalkConfig(config.walk, wc);
+			platform.world.dollHouse.SetWalkSettings(bodyId, wc);
+		}
+
+		void CreateDoll()
+		{
+			DestroyDoll();
+			dollError = "";
+
+			auto& doll = config.doll;
+			auto& dolls = platform.world.dollHouse;
+
+			if (!AssetExists(doll.path))
+			{
+				char msg[512];
+				SafeFormat(msg, "The doll %s was not found", doll.path.c_str());
+				dollError = msg;
+				return;
+			}
+
+			try
+			{
+				dollModelId = dolls.LoadDoll(to_fstring(doll.path));
+				ApplySkinFolds();
+				ApplySections();
+
+				Matrix4x4 model = Maths::GetHeadingMatrix(doll.modelForward, Degrees{ direction > 0 ? 0.0f : 180.0f }, StartPosition());
+
+				HString meshName;
+				{
+					HStringPopulator populator(meshName);
+					dolls.AppendDollSkinnedMeshName(populator, dollModelId, to_fstring(doll.body), 0);
+				}
+				bodyCoverHidden = false;
+				bodyCoverSource = nullptr;
+				bodyId = CreateBody(model, meshName);
+				dolls.BindSkinnedBody(bodyId, dollModelId, to_fstring(doll.body));
+				bodySubModel = doll.body;
+				bodyMeshName = meshName;
+
+				for (int32 i = 0; i < doll.followerCount; i++)
+				{
+					auto subModel = to_fstring(doll.followers[i]);
+					meshName = "";
+					{
+						HStringPopulator populator(meshName);
+						dolls.AppendDollSkinnedMeshName(populator, dollModelId, subModel, 0);
+					}
+					ROID id = CreateBody(model, meshName);
+					followerSubModels[followerEntityCount] = doll.followers[i];
+					followerMeshNames[followerEntityCount] = meshName;
+					followerIds[followerEntityCount++] = id;
+					dolls.BindSkinnedBody(id, dollModelId, subModel);
+				}
+
+				dolls.SetIKForward(bodyId, doll.modelForward);
+				for (int32 i = 0; i < followerEntityCount; i++)
+				{
+					dolls.FollowIK(followerIds[i], bodyId);
+				}
+
+				ConfigureWalk();
+				hasDoll = true;
+				dollGeneration++;
+				StartWalkFromRest();
+			}
+			catch (IException& ex)
+			{
+				char msg[1024];
+				SafeFormat(msg, "Doll %s: %s", doll.path.c_str(), ex.Message());
+				dollError = msg;
+				DestroyDoll();
+			}
+		}
+
+		void ResetCounters()
+		{
+			simSeconds = 0;
+			distance = 0;
+			stepHistoryCount = 0;
+			lastStepCount = 0;
+			isCameraSnapped = false;
+		}
+
+		void StartWalkFromRest()
+		{
+			if (!hasDoll) return;
+
+			auto& dolls = platform.world.dollHouse;
+			dolls.StartWalk(bodyId);
+			dolls.SetWalkIntent(bodyId, Vec3{ direction, 0, 0 }, targetSpeed);
+			ResetCounters();
+			ReadStatus();
+			lastRoot = status.root;
+		}
+
+		void ReadStatus()
+		{
+			if (!hasDoll) return;
+			platform.world.dollHouse.GetWalkStatus(bodyId, status);
+
+			pelvisHeight = 0;
+			if (config.doll.pelvis.length() > 0)
+			{
+				Matrix4x4 world;
+				if (platform.world.dollHouse.GetBoneWorld(bodyId, to_fstring(config.doll.pelvis), world))
+				{
+					pelvisHeight = world.row2.w - config.stage.floorHeight;
+				}
+			}
+		}
+
+		// Takes the doll back to the start of the track, keeping its gait: the walk restarts already moving at its velocity
+		void WrapIfAtEnd()
+		{
+			auto& st = config.stage;
+			float x = status.root.x;
+			bool atEnd = direction > 0 ? (x > st.trackLength - TRACK_MARGIN) : (x < TRACK_MARGIN);
+			if (!atEnd) return;
+
+			auto& dolls = platform.world.dollHouse;
+			Vec3 velocity = status.velocity;
+			Vec3 start = StartPosition();
+			start.y = status.root.y;
+			Matrix4x4 model = Maths::GetHeadingMatrix(config.doll.modelForward, Degrees{ status.heading.degrees }, start);
+
+			dolls.StopWalk(bodyId);
+			auto body = API::ForIBodyComponent::Get(bodyId);
+			if (body) body->SetModelMatrix(model);
+			for (int32 i = 0; i < followerEntityCount; i++)
+			{
+				auto follower = API::ForIBodyComponent::Get(followerIds[i]);
+				if (follower) follower->SetModelMatrix(model);
+			}
+
+			dolls.StartWalkMoving(bodyId, velocity);
+			dolls.SetWalkIntent(bodyId, Vec3{ direction, 0, 0 }, targetSpeed);
+			wraps++;
+			ReadStatus();
+			lastRoot = status.root;
+			isCameraSnapped = false;
+		}
+
+		// Advances the animations, and the walk, by dt seconds of simulated time
+		void AdvanceBy(float dt)
+		{
+			platform.graphics.scene.AdvanceAnimations(Seconds{ dt });
+
+			if (!hasDoll) return;
+
+			isBoneMeshStale = true;
+
+			ReadStatus();
+			simSeconds += dt;
+
+			float dx = status.root.x - lastRoot.x;
+			float dy = status.root.y - lastRoot.y;
+			distance += Length(Vec2{ dx, dy });
+			lastRoot = status.root;
+
+			if (status.steps != lastStepCount)
+			{
+				lastStepCount = status.steps;
+				if (stepHistoryCount < STEP_HISTORY)
+				{
+					stepTimes[stepHistoryCount++] = simSeconds;
+				}
+				else
+				{
+					for (int32 i = 1; i < STEP_HISTORY; i++) stepTimes[i - 1] = stepTimes[i];
+					stepTimes[STEP_HISTORY - 1] = simSeconds;
+				}
+			}
+
+			WrapIfAtEnd();
+		}
+
+		float Cadence() const
+		{
+			// Steps a minute over the recent steps, if the last was not long ago
+			if (stepHistoryCount < 3) return 0;
+			float first = stepTimes[0];
+			float last = stepTimes[stepHistoryCount - 1];
+			if (simSeconds - last > 2.0f || last <= first) return 0;
+			return 60.0f * (stepHistoryCount - 1) / (last - first);
+		}
+
+		// The offset of the camera from what it looks at, turned about the up axis the other way to the view yaw, so that she appears to turn anticlockwise seen from above as the yaw grows, then tilted by the view pitch.
+		// Nothing but the camera and the lights move: her walk, her feet and the track do not know
+		Vec3 TurnAndTilt(cr_vec3 offset) const
+		{
+			Radians turn = -viewYaw;
+			Vec3 turned;
+			TransformDirection(Matrix4x4::RotateRHAnticlockwiseZ(turn), offset, turned);
+
+			float horizontal = Length(Vec2{ turned.x, turned.y });
+			float length = Length(turned);
+			if (horizontal < 1.0e-4f || length < 1.0e-4f)
+			{
+				return turned;
+			}
+
+			Degrees elevation = Radians{ atan2f(turned.z, horizontal) };
+			Radians tilted = Degrees{ clamp(elevation.degrees + viewPitch.degrees, MIN_ELEVATION_DEGREES, MAX_ELEVATION_DEGREES) };
+			float scale = length * Cos(tilted) / horizontal;
+			return Vec3{ turned.x * scale, turned.y * scale, length * Sin(tilted) };
+		}
+
+		void UpdateCamera(float realDt)
+		{
+			auto& st = config.stage;
+
+			if (isFaceView)
+			{
+				UpdateFaceCamera(realDt);
+				return;
+			}
+
+			Vec3 focus = hasDoll ? status.root : Vec3{ StartPosition().x, 0, st.floorHeight };
+			Vec3 target{ focus.x, focus.y, st.floorHeight + st.cameraHeight };
+
+			float k = isCameraSnapped ? Maths::Smoothing::GetEaseFraction(8.0f, realDt) : 1.0f;
+			cameraTarget = Lerp(cameraTarget, target, k);
+			isCameraSnapped = true;
+
+			float d = st.cameraDistance * viewZoom;
+			Vec3 offset;
+			switch (cameraMode)
+			{
+			case ECameraMode::ThreeQuarterRear:
+				offset = Vec3{ -direction * 0.75f * d, 0.6f * d, 0.35f * d };
+				break;
+			case ECameraMode::Front:
+				offset = Vec3{ direction * d, 0.1f * d, 0.1f * d };
+				break;
+			case ECameraMode::Orbit:
+				{
+					Radians yaw = Degrees{ ORBIT_YAW_DEGREES };
+					Radians pitch = Degrees{ ORBIT_PITCH_DEGREES };
+					offset = Vec3{ d * Cos(pitch) * Cos(yaw), d * Cos(pitch) * Sin(yaw), d * Sin(pitch) };
+				}
+				break;
+			default:
+				// Side on from the doll's left as it runs along +x, level with the target
+				offset = Vec3{ 0, direction * d, 0.05f * d };
+				break;
+			}
+
+			cameraEye = cameraTarget + TurnAndTilt(offset);
+
+			// Camera space: x right, y up, looking down -z. The camera's orientation is the rotation whose columns are those axes in world space
+			Vec3 forward = NormalizeOr(cameraTarget - cameraEye, Vec3{ 1, 0, 0 });
+			Vec3 right = NormalizeOr(Cross(forward, Vec3{ 0, 0, 1 }), Vec3{ 1, 0, 0 });
+			Vec3 up = Cross(right, forward);
+			Vec3 back = -forward;
+
+			Matrix4x4 rotation = Matrix4x4::Identity();
+			rotation.row0 = Vec4{ right.x, up.x, back.x, 0 };
+			rotation.row1 = Vec4{ right.y, up.y, back.y, 0 };
+			rotation.row2 = Vec4{ right.z, up.z, back.z, 0 };
+
+			Quat q;
+			Matrix4x4::GetRotationQuat(rotation, q);
+
+			auto& camera = platform.graphics.camera;
+			camera.SetRHProjection(st.cameraFov, 0.05f, 500.0f);
+			camera.SetPosition(cameraEye);
+			camera.SetOrientation(q);
+		}
+
+		// The scene's lists of what it draws: the track, and the doll's entities if it has one. Rebuilt whole, so an entity that was deprecated, such as a doll that failed to set up, is never left in them
+		void RebuildSceneList()
+		{
+			// Before the stage is built its track, markers and steps do not exist yet, and settings can arrive before then (the clothing gloss of the config at start)
+			if (!trackId || !markersId || !stepsId) return;
+			auto& sb = platform.graphics.scene.Builder();
+			sb.Clear();
+			sb.AddStatics(trackId);
+			sb.AddStatics(markersId);
+			sb.AddStatics(stepsId);
+
+			if (hasDoll)
+			{
+				sb.AddDynamicObject(bodyId);
+				for (int32 i = 0; i < followerEntityCount; i++)
+				{
+					sb.AddDynamicObject(followerIds[i]);
+				}
+				if (showShirt && shirt->IsCreated())
+				{
+					sb.AddStatics(shirt->EntityId());
+					if (shirt->LinkDebugEntityId())
+					{
+						sb.AddDynamicObject(shirt->LinkDebugEntityId());
+					}
+					if (shirt->DiagOverlayEntityId())
+					{
+						sb.AddDynamicObject(shirt->DiagOverlayEntityId());
+					}
+				}
+				if (showTrousers && trousers->IsCreated())
+				{
+					sb.AddStatics(trousers->EntityId());
+				}
+				if (showTrousers && trousers->LinkDebugEntityId())
+				{
+					sb.AddDynamicObject(trousers->LinkDebugEntityId());
+				}
+				if (showSoles && soles->IsCreated())
+				{
+					sb.AddStatics(soles->EntityId());
+				}
+			}
+			isLinkDebugInScene = showShirt && shirt->IsCreated() && (bool)shirt->LinkDebugEntityId();
+			isShirtDiagInScene = showShirt && shirt->IsCreated() && (bool)shirt->DiagOverlayEntityId();
+
+			if (isBoneMeshInScene)
+			{
+				sb.AddDynamicObject(bonesId);
+			}
+		}
+
+		// Puts the track's scene, lights and camera back after another scene, the Weapons mode's, has shown. The walk is as it was left
+		void ActivateScene() override
+		{
+			RebuildSceneList();
+			SetLights();
+			isCameraSnapped = false;
+			UpdateCamera(0);
+		}
+
+		void Build(const AnimatrixConfig& newConfig) override
+		{
+			config = newConfig;
+			dollGeneration++;
+			timeScale = clamp(config.playback.timeScale, MIN_TIME_SCALE, MAX_TIME_SCALE);
+			targetSpeed = clamp(config.playback.speed, 0.0f, MAX_SPEED);
+			stepsEnabled = config.stage.stepsEnabled;
+			cameraMode = config.stage.camera;
+			bodyTransparency = clamp(config.display.bodyTransparency, 0.0f, 1.0f);
+			showBones = config.display.showBones;
+			direction = 1.0f;
+			wraps = 0;
+			ResetView();
+
+			DestroyDoll();
+			platform.graphics.scene.Builder().Clear();
+
+			BuildTrackMeshes();
+
+			if (!trackId || !platform.world.ECS.IsActive(trackId)) trackId = CreateBody(Matrix4x4::Identity(), TRACK_MESH);
+			if (!markersId || !platform.world.ECS.IsActive(markersId)) markersId = CreateBody(Matrix4x4::Identity(), MARKER_MESH);
+			if (!stepsId || !platform.world.ECS.IsActive(stepsId)) stepsId = CreateBody(Matrix4x4::Identity(), STEPS_MESH);
+			if (!bonesId || !platform.world.ECS.IsActive(bonesId)) bonesId = CreateBody(Matrix4x4::Identity(), BONES_MESH);
+
+			ApplyIKFloor();
+			CreateDoll();
+			if (showShirt && hasDoll) shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
+			if (showTrousers && hasDoll) trousers->Create(platform, "animatrix.stage.trousers", config.doll, bodyId, followerIds, followerEntityCount, trousersSettings);
+			if (showSoles && hasDoll) soles->Create(platform, "animatrix.stage.soles", config.doll, bodyId, followerIds, followerEntityCount, solesSettings);
+			soleLift = SoleLiftState();
+			ApplyShirtTrouserLayer();
+			bodyCoverSource = nullptr;
+			SyncBodyCover();
+			ChooseBones();
+			areBonesDrawn = false;
+			isGuideDrawn = false;
+			isBoneMeshInScene = false;
+			boneTriangles.clear();
+			highlightedSegments = 0;
+			guideTriangles = 0;
+			RebuildSceneList();
+			ApplyDisplay();
+			SetLights();
+			UpdateCamera(0);
+		}
+
+		static bool SameDoll(const DollSettings& a, const DollSettings& b)
+		{
+			if (!Eq(a.path, b.path) || !Eq(a.body, b.body) || a.followerCount != b.followerCount || a.sectionCount != b.sectionCount) return false;
+			for (int32 i = 0; i < a.followerCount; i++) if (!Eq(a.followers[i], b.followers[i])) return false;
+			if (!Eq(a.leftLeg, b.leftLeg) || !Eq(a.rightLeg, b.rightLeg) || !Eq(a.leftArm, b.leftArm) || !Eq(a.rightArm, b.rightArm) || !Eq(a.spine, b.spine)) return false;
+			if (a.armSwing != b.armSwing || a.modelForward.x != b.modelForward.x || a.modelForward.y != b.modelForward.y || a.modelForward.z != b.modelForward.z) return false;
+			for (int32 i = 0; i < a.sectionCount; i++)
+			{
+				auto& s = a.sections[i];
+				auto& t = b.sections[i];
+				if (!Eq(s.subModel, t.subModel) || s.index != t.index || !Eq(s.colour, t.colour) || !Eq(s.normal, t.normal) || !Eq(s.srmf, t.srmf) || !Eq(s.hairTangent, t.hairTangent) || s.alphaClip != t.alphaClip || s.hidden != t.hidden || s.twoSided != t.twoSided) return false;
+			}
+			if (a.skinFoldCount != b.skinFoldCount) return false;
+			for (int32 i = 0; i < a.skinFoldCount; i++)
+			{
+				if (!Eq(a.skinFolds[i].subModel, b.skinFolds[i].subModel) || !Eq(a.skinFolds[i].helperBones, b.skinFolds[i].helperBones)) return false;
+			}
+			return true;
+		}
+
+		static bool SameStage(const StageSettings& a, const StageSettings& b)
+		{
+			if (a.trackLength != b.trackLength || a.trackWidth != b.trackWidth || a.floorHeight != b.floorHeight || a.markerSpacing != b.markerSpacing || a.stepCount != b.stepCount) return false;
+			for (int32 i = 0; i < a.stepCount; i++)
+			{
+				if (a.steps[i].startX != b.steps[i].startX || a.steps[i].length != b.steps[i].length || a.steps[i].height != b.steps[i].height) return false;
+			}
+			return true;
+		}
+
+		static bool SameLighting(const StageLighting& a, const StageLighting& b)
+		{
+			return Eq(a.skyBox, b.skyBox) && Eq(a.skyBoxExtension, b.skyBoxExtension) && a.skyBrightness == b.skyBrightness && a.ambient == b.ambient && a.reflection == b.reflection && a.exposure == b.exposure &&
+				a.keyIntensity == b.keyIntensity && a.keyAzimuth.degrees == b.keyAzimuth.degrees && a.keyElevation.degrees == b.keyElevation.degrees && a.fillIntensity == b.fillIntensity && a.rimIntensity == b.rimIntensity &&
+				a.shadowMapSize == b.shadowMapSize && a.shadowFilterRadius == b.shadowFilterRadius && a.shadowNormalOffset == b.shadowNormalOffset &&
+				a.shadowDepthBias == b.shadowDepthBias && a.shadowSlopeBias == b.shadowSlopeBias && a.shadowBiasClamp == b.shadowBiasClamp;
+		}
+
+		bool Apply(const AnimatrixConfig& newConfig) override
+		{
+			bool isDollSame = SameDoll(config.doll, newConfig.doll);
+			bool isStageSame = SameStage(config.stage, newConfig.stage);
+
+			if (!isDollSame || !isStageSame || !hasDoll)
+			{
+				// Rebuilt, but the view stays as it is turned, unless the file changed its Yaw
+				Degrees keptYaw = viewYaw;
+				Degrees keptPitch = viewPitch;
+				float keptZoom = viewZoom;
+				bool isYawChanged = config.stage.viewYaw.degrees != newConfig.stage.viewYaw.degrees;
+				Build(newConfig);
+				if (!isYawChanged)
+				{
+					viewYaw = keptYaw;
+					viewPitch = keptPitch;
+					viewZoom = keptZoom;
+				}
+				return true;
+			}
+
+			// The walk changes live, mid stride, as does the playback and the camera
+			AnimatrixConfig old = config;
+			config = newConfig;
+			dollGeneration++;
+			config.doll.pelvis = newConfig.doll.pelvis;
+
+			if (old.stage.camera != newConfig.stage.camera) cameraMode = newConfig.stage.camera;
+			if (old.stage.viewYaw.degrees != newConfig.stage.viewYaw.degrees) viewYaw = Maths::WrapToFullTurn(newConfig.stage.viewYaw);
+			if (old.stage.stepsEnabled != newConfig.stage.stepsEnabled) SetStepsEnabled(newConfig.stage.stepsEnabled);
+			if (old.playback.speed != newConfig.playback.speed) SetTargetSpeed(newConfig.playback.speed);
+			if (old.playback.timeScale != newConfig.playback.timeScale) SetTimeScale(newConfig.playback.timeScale);
+			if (old.display.bodyTransparency != newConfig.display.bodyTransparency) SetBodyTransparency(newConfig.display.bodyTransparency);
+			if (old.display.showBones != newConfig.display.showBones) SetShowBones(newConfig.display.showBones);
+			if (!SameLighting(old.lighting, newConfig.lighting))
+			{
+				ApplyLighting();
+			}
+
+			ApplyWalkSettings();
+
+			// The guide of an active slider is sized by the walk settings
+			isBoneMeshStale = true;
+			BuildBonesIfStale();
+			return false;
+		}
+
+		void Update(Seconds dt) override
+		{
+			float realDt = clamp((float)dt, 0.0f, 0.25f);
+
+			// The turntable runs in real time, paused or not
+			if (isSpinning)
+			{
+				viewYaw = Maths::WrapToFullTurn(Degrees{ viewYaw.degrees + SPIN_DEGREES_PER_SECOND * realDt });
+			}
+
+			if (!isPaused && !isFaceView)
+			{
+				// Every frame advances, by the frame time scaled. Slow motion is a short step each frame, at the frame rate of the display, and not full steps on some frames and none on others.
+				// A scaled frame longer than FixedStepSeconds, as at 2x or after a hitch, is divided into equal steps no longer than it, up to MAX_STEPS_PER_FRAME of them, the rest of a hitch being dropped
+				float dtScaled = min(realDt * timeScale, MAX_STEPS_PER_FRAME * config.playback.fixedStepSeconds);
+				if (dtScaled > 0)
+				{
+					// A little slack, so that a frame of exactly one step is not divided by rounding
+					int32 n = max(1, (int32)ceilf(dtScaled / (config.playback.fixedStepSeconds * 1.001f)));
+					float dtEach = dtScaled / (float)n;
+					for (int32 i = 0; i < n; i++)
+					{
+						AdvanceBy(dtEach);
+					}
+				}
+			}
+
+			if (hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
+			if (hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
+			UpdateSoles();
+			SyncLinkDebugScene();
+			UpdateCamera(realDt);
+			UpdateLights();
+			BuildBonesIfStale();
+		}
+
+		// The single step is not slow motion: it is always one fixed step, whatever the time scale
+		void SingleStep() override
+		{
+			AdvanceBy(config.playback.fixedStepSeconds);
+			if (hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
+			if (hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
+			UpdateSoles();
+			SyncLinkDebugScene();
+			UpdateLights();
+			BuildBonesIfStale();
+		}
+
+		void SetBodyTransparency(float transparency) override
+		{
+			bodyTransparency = (transparency > 0.0f) ? min(transparency, 1.0f) : 0.0f;
+			ApplyDisplay();
+		}
+
+		float BodyTransparency() const override
+		{
+			return bodyTransparency;
+		}
+
+		void SetShowBones(bool isShown) override
+		{
+			showBones = isShown;
+			ApplyDisplay();
+		}
+
+		// The debug rods are made by the shirt's update, so the scene list is rebuilt once they exist
+		void SyncLinkDebugScene()
+		{
+			bool wantLink = showShirt && shirt->IsCreated() && (bool)shirt->LinkDebugEntityId();
+			bool wantDiag = showShirt && shirt->IsCreated() && (bool)shirt->DiagOverlayEntityId();
+			if (wantLink != isLinkDebugInScene || wantDiag != isShirtDiagInScene) RebuildSceneList();
+		}
+
+		void SetSkinLinkDebug(int32 mode) override
+		{
+			skinLinkDebug = clamp(mode, 0, 2);
+			shirt->SetLinkDebugMode((ESkinLinkDebug)skinLinkDebug);
+			if (skinLinkDebug != 0 && !showShirt)
+			{
+				SetShowShirt(true);
+			}
+			if (hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
+			if (hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
+			UpdateSoles();
+			SyncLinkDebugScene();
+			SyncBodyCover();
+		}
+
+		void SetShirtDiagOverlay(bool isOn) override
+		{
+			isShirtDiag = isOn;
+			shirt->SetDiagOverlay(isShirtDiag);
+			if (isShirtDiag && !showShirt)
+			{
+				SetShowShirt(true);
+			}
+			if (hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
+			if (hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
+			UpdateSoles();
+			SyncLinkDebugScene();
+		}
+
+		bool DumpShirtSnapshot(OUT char* outPath, size_t outPathCapacity, OUT char* outError, size_t outErrorCapacity) const override
+		{
+			if (!hasDoll || !showShirt || !shirt->IsCreated())
+			{
+				if (outError && outErrorCapacity > 0) Strings::SafeFormat(outError, outErrorCapacity, "turn on Shirt before dumping");
+				return false;
+			}
+			return shirt->DumpSnapshot(config.doll.path.c_str(), outPath, outPathCapacity, outError, outErrorCapacity);
+		}
+
+
+		void SetTrouserSkinLinkDebug(int32 mode) override
+		{
+			trouserSkinLinkDebug = clamp(mode, 0, 2);
+			trousers->SetLinkDebugMode((ESkinLinkDebug)trouserSkinLinkDebug);
+			if (hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
+			UpdateSoles();
+			RebuildSceneList();
+		}
+
+		void ApplyShirtTrouserLayer()
+		{
+			int32 n = 0;
+			const Vec3* bp = nullptr;
+			float waist = 0;
+			if (showTrousers && trousers->IsCreated())
+			{
+				// Tucked with the shirt shown: the waistband is flared out a little, so the tucked shirt stays behind it
+				trousers->SetWaistbandFlare(showShirt && shirt->IsCreated() && shirtSettings.tucked ? 0.005f : 0.0f);
+				trousers->Update(platform, bodyId);
+				bp = trousers->BindPositions(n);
+				waist = trousers->WaistHeight();
+			}
+			shirt->SetTrouserLayer(bp, n, waist, Vec3{ 0, 0, 1 }, shirtSettings.tucked);
+			if (hasDoll && shirt->IsCreated()) shirt->Update(platform, bodyId);
+		}
+
+		// The soles ride on her feet, and wearing them raises her by their height so their bottoms rest on the floor
+		void UpdateSoles()
+		{
+			if (!hasDoll) return;
+			bool worn = showSoles && soles->IsCreated();
+			ApplySoleLift(bodyId, followerIds, followerEntityCount, worn ? soles->LiftHeight() : 0.0f, soleLift);
+			if (worn) soles->Update(platform, bodyId);
+
+			// The shirt and trousers take the doll's model matrix in their own update, which runs before the lift, so they are given it again now it is lifted
+			FollowDollModel(bodyId, shirt->EntityId());
+			FollowDollModel(bodyId, shirt->LinkDebugEntityId());
+			FollowDollModel(bodyId, shirt->DiagOverlayEntityId());
+			FollowDollModel(bodyId, trousers->EntityId());
+			FollowDollModel(bodyId, trousers->LinkDebugEntityId());
+		}
+
+		void SetShowSoles(bool isShown) override
+		{
+			if (showSoles == isShown) return;
+			showSoles = isShown;
+			if (showSoles && hasDoll && !soles->IsCreated()) soles->Create(platform, "animatrix.stage.soles", config.doll, bodyId, followerIds, followerEntityCount, solesSettings);
+			UpdateSoles();
+			SyncBodyCover();
+			RebuildSceneList();
+		}
+
+		void SetSolesSettings(const SolesSettings& settings) override
+		{
+			bool shapeChanged = fabsf(settings.soleHeight - solesSettings.soleHeight) > 1.0e-5f || fabsf(settings.toeRise - solesSettings.toeRise) > 1.0e-5f || fabsf(settings.heelElevation - solesSettings.heelElevation) > 1.0e-5f || settings.upperStyle != solesSettings.upperStyle || fabsf(settings.collarHeight - solesSettings.collarHeight) > 1.0e-5f || (settings.upperStyle == EShoeUpperStyle::Boot && fabsf(settings.bootHeight - solesSettings.bootHeight) > 1.0e-5f);
+			solesSettings = settings;
+			if (shapeChanged && hasDoll && soles->IsCreated()) soles->Create(platform, "animatrix.stage.soles", config.doll, bodyId, followerIds, followerEntityCount, solesSettings);
+			else if (soles->IsCreated()) soles->SetAppearance(platform, solesSettings);
+			UpdateSoles();
+			SyncBodyCover();
+			RebuildSceneList();
+		}
+
+		void SetShowTrousers(bool isShown) override
+		{
+			if (showTrousers == isShown) return;
+			showTrousers = isShown;
+			if (showTrousers && hasDoll)
+			{
+				trousers->Create(platform, "animatrix.stage.trousers", config.doll, bodyId, followerIds, followerEntityCount, trousersSettings);
+			}
+			else if (!showTrousers)
+			{
+				trousers->Destroy(platform);
+			}
+			ApplyShirtTrouserLayer();
+			RebuildSceneList();
+			SyncBodyCover();
+		}
+
+		void SetTrousersSettings(const TrousersSettings& settings, bool showIfOff) override
+		{
+			bool geometryChanged = settings.length != trousersSettings.length || fabsf(settings.fit - trousersSettings.fit) > 1.0e-4f;
+			trousersSettings = settings;
+			if (!showTrousers)
+			{
+				if (showIfOff) SetShowTrousers(true);
+				return;
+			}
+			if (!hasDoll) return;
+			if (geometryChanged || !trousers->IsCreated())
+			{
+				trousers->Create(platform, "animatrix.stage.trousers", config.doll, bodyId, followerIds, followerEntityCount, trousersSettings);
+				RebuildSceneList();
+			}
+			else
+			{
+				trousers->SetAppearance(platform, trousersSettings);
+				trousers->SetWeave(platform, trousersSettings.weave);
+			}
+			if (trousers->IsCreated()) trousers->Update(platform, bodyId);
+			SyncBodyCover();
+			ApplyShirtTrouserLayer();
+		}
+
+		void SetShowShirt(bool isShown) override
+		{
+			// A shirt that is on but not created, such as one whose doll was rebuilt, is made again rather than left missing
+			if (showShirt == isShown && (!isShown || !hasDoll || shirt->IsCreated())) return;
+			showShirt = isShown;
+			if (showShirt && hasDoll)
+			{
+				shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
+				bodyCoverSource = nullptr;
+			}
+			else if (!showShirt)
+			{
+				shirt->Destroy(platform);
+			}
+			ApplyShirtTrouserLayer();
+			RebuildSceneList();
+			SyncBodyCover();
+		}
+
+		void SetShirtSleeveColour(EShirtSleeveColour colour) override
+		{
+			shirtSettings.sleeveColour = colour;
+			if (!showShirt)
+			{
+				SetShowShirt(true);
+				return;
+			}
+			if (hasDoll && shirt->IsCreated())
+			{
+				shirt->SetSleeveColour(platform, colour);
+			}
+		}
+
+		void SetShirtSettings(const ShirtSettings& settings, bool showIfOff) override
+		{
+			bool geometryChanged =
+				fabsf(shirtSettings.narrowness - settings.narrowness) > 1.0e-4f ||
+				fabsf(shirtSettings.lengthBelowWaist - settings.lengthBelowWaist) > 1.0e-4f ||
+				fabsf(shirtSettings.sleeveLength - settings.sleeveLength) > 1.0e-4f ||
+				fabsf(shirtSettings.upperArmTaper - settings.upperArmTaper) > 1.0e-4f ||
+				fabsf(shirtSettings.wristTaper - settings.wristTaper) > 1.0e-4f ||
+				fabsf(shirtSettings.cuffHeight - settings.cuffHeight) > 1.0e-4f ||
+				shirtSettings.collar != settings.collar;
+			bool densityChanged = shirtSettings.meshDensityExp != settings.meshDensityExp;
+			bool weaveChanged = shirtSettings.weave != settings.weave;
+			bool glossChanged = fabsf(shirtSettings.gloss - settings.gloss) > 1.0e-4f;
+			bool colourChanged =
+				shirtSettings.bodyColour != settings.bodyColour ||
+				shirtSettings.sleeveColour != settings.sleeveColour ||
+				shirtSettings.cuffColour != settings.cuffColour ||
+				shirtSettings.useCustomBodyColour != settings.useCustomBodyColour || (settings.useCustomBodyColour && !(shirtSettings.customBodyColour.red == settings.customBodyColour.red && shirtSettings.customBodyColour.green == settings.customBodyColour.green && shirtSettings.customBodyColour.blue == settings.customBodyColour.blue)) ||
+				shirtSettings.useCustomSleeveColour != settings.useCustomSleeveColour || (settings.useCustomSleeveColour && !(shirtSettings.customSleeveColour.red == settings.customSleeveColour.red && shirtSettings.customSleeveColour.green == settings.customSleeveColour.green && shirtSettings.customSleeveColour.blue == settings.customSleeveColour.blue)) ||
+				shirtSettings.useCustomCuffColour != settings.useCustomCuffColour || (settings.useCustomCuffColour && !(shirtSettings.customCuffColour.red == settings.customCuffColour.red && shirtSettings.customCuffColour.green == settings.customCuffColour.green && shirtSettings.customCuffColour.blue == settings.customCuffColour.blue));
+			shirtSettings = settings;
+			if (!showShirt)
+			{
+				if (showIfOff) SetShowShirt(true);
+				return;
+			}
+			if (!hasDoll) return;
+			if (geometryChanged || !shirt->IsCreated())
+			{
+				shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
+				bodyCoverSource = nullptr;
+				shirt->SetLinkDebugMode((ESkinLinkDebug)skinLinkDebug);
+				shirt->SetDiagOverlay(isShirtDiag);
+				if (shirt->IsCreated()) shirt->Update(platform, bodyId);
+				RebuildSceneList();
+			}
+			else
+			{
+				if (densityChanged) shirt->SetMeshDensityExp(platform, shirtSettings.meshDensityExp);
+				if (colourChanged || glossChanged)
+				{
+					shirt->SetColours(platform, shirtSettings);
+				}
+				if (weaveChanged) shirt->SetWeave(platform, shirtSettings.weave);
+			}
+			SyncBodyCover();
+			ApplyShirtTrouserLayer();
+		}
+
+		int32 BoneMeshTriangleCount() const override
+		{
+			return isBoneMeshInScene ? (int32)boneTriangles.size() : 0;
+		}
+
+		EBoneMeshPart BoneMeshTrianglePart(int32 index) const override
+		{
+			if (!isBoneMeshInScene || index < 0 || index >= (int32)boneTriangles.size())
+			{
+				return EBoneMeshPart::Bone;
+			}
+			return boneTriangles[(size_t)index].part;
+		}
+
+		void SetTuningHighlight(EWalkTuning newTuning) override
+		{
+			if (newTuning != EWalkTuning::None && ((int32)newTuning < 0 || (int32)newTuning >= (int32)EWalkTuning::Count))
+			{
+				newTuning = EWalkTuning::None;
+			}
+
+			if (newTuning == tuning)
+			{
+				return;
+			}
+
+			tuning = newTuning;
+			isBoneMeshStale = true;
+			ApplyDisplay();
+		}
+
+		bool TrySetWalkSettings(const Dolls::IK::WalkSettings& walk, HString& error) override
+		{
+			bool isPelvisMoved = walk.pelvisForwardMetres != config.walk.pelvisForwardMetres;
+			if (hasDoll)
+			{
+				try
+				{
+					WalkConfig wc;
+					ToWalkConfig(walk, wc);
+					platform.world.dollHouse.SetWalkSettings(bodyId, wc);
+				}
+				catch (IException& ex)
+				{
+					error = ex.Message();
+					return false;
+				}
+			}
+
+			config.walk = walk;
+
+			// Paused, the pelvis goes to its new place over her feet at once: the doll house does nothing for a step of 0, so the walk takes a step of a tenth of a millisecond, too short to move her feet
+			if (hasDoll && isPaused && isPelvisMoved)
+			{
+				AdvanceBy(REPOSE_SECONDS);
+			}
+
+			// The guide is sized by the settings, so it follows the slider at once, paused or not
+			if (isGuideDrawn)
+			{
+				isBoneMeshStale = true;
+				BuildBonesIfStale();
+			}
+			return true;
+		}
+
+		bool TryGetBoneMeshTriangle(int32 index, Vec3& a, Vec3& b, Vec3& c) const override
+		{
+			if (!isBoneMeshInScene || index < 0 || index >= (int32)boneTriangles.size())
+			{
+				return false;
+			}
+
+			auto& t = boneTriangles[(size_t)index];
+			a = t.a;
+			b = t.b;
+			c = t.c;
+			return true;
+		}
+
+		void SetPaused(bool paused) override
+		{
+			isPaused = paused;
+		}
+
+		bool IsPaused() const override
+		{
+			return isPaused;
+		}
+
+		void SetTimeScale(float scale) override
+		{
+			timeScale = clamp(scale, MIN_TIME_SCALE, MAX_TIME_SCALE);
+		}
+
+		float TimeScale() const override
+		{
+			return timeScale;
+		}
+
+		void SetTargetSpeed(float metresPerSecond) override
+		{
+			targetSpeed = clamp(metresPerSecond, 0.0f, MAX_SPEED);
+			if (hasDoll)
+			{
+				platform.world.dollHouse.SetWalkIntent(bodyId, Vec3{ direction, 0, 0 }, targetSpeed);
+			}
+		}
+
+		float TargetSpeed() const override
+		{
+			return targetSpeed;
+		}
+
+		void RestartWalk() override
+		{
+			if (!hasDoll)
+			{
+				return;
+			}
+
+			auto& dolls = platform.world.dollHouse;
+			dolls.StopWalk(bodyId);
+
+			Matrix4x4 model = Maths::GetHeadingMatrix(config.doll.modelForward, Degrees{ direction > 0 ? 0.0f : 180.0f }, StartPosition());
+			auto body = API::ForIBodyComponent::Get(bodyId);
+			if (body) body->SetModelMatrix(model);
+			for (int32 i = 0; i < followerEntityCount; i++)
+			{
+				auto follower = API::ForIBodyComponent::Get(followerIds[i]);
+				if (follower) follower->SetModelMatrix(model);
+			}
+
+			// The pose goes back to the bind pose, so the feet plant where they stand
+			dolls.ResetPose(bodyId);
+			StartWalkFromRest();
+			isBoneMeshStale = true;
+			BuildBonesIfStale();
+		}
+
+		void TurnAround() override
+		{
+			direction = -direction;
+			if (hasDoll)
+			{
+				platform.world.dollHouse.SetWalkIntent(bodyId, Vec3{ direction, 0, 0 }, targetSpeed);
+			}
+		}
+
+		void SetStepsEnabled(bool enabled) override
+		{
+			stepsEnabled = enabled;
+			ApplyIKFloor();
+		}
+
+		void SetCameraMode(ECameraMode mode) override
+		{
+			cameraMode = mode;
+		}
+
+		void SetViewYaw(Degrees yaw) override
+		{
+			viewYaw = Maths::WrapToFullTurn(yaw);
+		}
+
+		void RotateViewBy(Degrees turn) override
+		{
+			viewYaw = Maths::WrapToFullTurn(Degrees{ viewYaw.degrees + turn.degrees });
+		}
+
+		Degrees ViewYaw() const override
+		{
+			return viewYaw;
+		}
+
+		void SetViewSpin(bool isOn) override
+		{
+			isSpinning = isOn;
+		}
+
+		bool IsViewSpinning() const override
+		{
+			return isSpinning;
+		}
+
+		void ResetView() override
+		{
+			viewYaw = Maths::WrapToFullTurn(config.stage.viewYaw);
+			viewPitch = Degrees{ 0.0f };
+			viewZoom = 1.0f;
+		}
+
+		void DragView(int32 dx, int32 dy) override
+		{
+			RotateViewBy(Degrees{ DRAG_DEGREES_PER_PIXEL * dx });
+			viewPitch = Degrees{ clamp(viewPitch.degrees + DRAG_DEGREES_PER_PIXEL * dy, -60.0f, 60.0f) };
+		}
+
+		void ZoomBy(int32 clicks) override
+		{
+			viewZoom = clamp(viewZoom * powf(0.9f, (float)clicks), 0.25f, 8.0f);
+		}
+
+		void GetTelemetry(StageTelemetry& t) const override
+		{
+			t = StageTelemetry{};
+			t.hasDoll = hasDoll;
+			t.isPaused = isPaused;
+			t.targetSpeed = targetSpeed;
+			t.timeScale = timeScale;
+			t.simSeconds = simSeconds;
+			t.distance = distance;
+			t.wraps = wraps;
+			t.camera = cameraMode;
+			t.stepsEnabled = stepsEnabled;
+			t.texturedSections = texturedSections;
+			t.untexturedSections = untexturedSections;
+			t.foldedSkinBones = foldedSkinBones;
+			t.viewYaw = viewYaw;
+			t.viewPitch = viewPitch;
+			t.viewZoom = viewZoom;
+			t.heading = hasDoll ? status.heading : Degrees{ direction > 0 ? 0.0f : 180.0f };
+			t.isSpinning = isSpinning;
+			t.bodyTransparency = bodyTransparency;
+			t.showBones = showBones;
+			t.showShirt = showShirt;
+			t.showTrousers = showTrousers;
+			t.showSoles = showSoles;
+			t.soles = solesSettings;
+			t.trouserSkinLinkDebug = trouserSkinLinkDebug;
+			t.trousers = trousersSettings;
+			t.skinLinkDebug = skinLinkDebug;
+			t.isShirtDiag = isShirtDiag;
+			t.shirt = shirtSettings;
+			t.areBonesDrawn = areBonesDrawn;
+			t.boneSegments = areBonesDrawn ? boneSegments : 0;
+			t.boneMeshBuilds = boneMeshBuilds;
+			t.tuning = tuning;
+			t.highlightedSegments = areBonesDrawn ? highlightedSegments : 0;
+			t.guideTriangles = isGuideDrawn ? guideTriangles : 0;
+			if (auto* pose = BodyPose())
+			{
+				t.skeletonBones = pose->BoneCount();
+			}
+
+			if (hasDoll)
+			{
+				t.actualSpeed = status.speed;
+				t.steps = status.steps;
+				t.cadence = Cadence();
+				t.runBlend = status.runBlend;
+				t.isAirborne = status.isAirborne != 0;
+				t.leftPlanted = status.leftPlanted != 0;
+				t.rightPlanted = status.rightPlanted != 0;
+				t.leftFootHeight = min(status.leftHeel.z, status.leftBall.z) - status.leftFloorHeight;
+				t.rightFootHeight = min(status.rightHeel.z, status.rightBall.z) - status.rightFloorHeight;
+				t.hipHeight = pelvisHeight;
+				t.pelvisDrop = status.pelvisDrop;
+				t.pelvisAhead = PelvisAhead();
+				t.walkState = (int32)platform.world.dollHouse.GetWalkState(bodyId);
+			}
+		}
+
+		// The Pelvis bone ahead of the midpoint of the ankles, the last bones of the leg chains, along her heading. 0 without the bones
+		float PelvisAhead() const
+		{
+			auto* pose = BodyPose();
+			auto body = API::ForIBodyComponent::Get(bodyId);
+			if (!pose || !body || pelvisBone < 0 || leftLegChain.empty() || rightLegChain.empty() || max(pelvisBone, max(leftLegChain.back(), rightLegChain.back())) >= pose->BoneCount())
+			{
+				return 0;
+			}
+
+			cr_m4x4 model = body->Model();
+			Vec3 forward = NormalizeOr(Vec3{ status.forward.x, status.forward.y, 0 }, Vec3{ 1, 0, 0 });
+			Vec3 feet = (BoneWorld(*pose, model, leftLegChain.back()) + BoneWorld(*pose, model, rightLegChain.back())) * 0.5f;
+			return Dot(BoneWorld(*pose, model, pelvisBone) - feet, forward);
+		}
+
+		cstr DollError() const override
+		{
+			return dollError.length() > 0 ? dollError.c_str() : skyError.c_str();
+		}
+
+		bool TryGetLiveWalkSettings(Dolls::IK::WalkSettings& walk) const override
+		{
+			if (!hasDoll) return false;
+			WalkConfig wc;
+			platform.world.dollHouse.GetWalkSettings(bodyId, wc);
+			FromWalkConfig(wc, walk);
+			return true;
+		}
+
+		void GetCameraPose(Vec3& eye, Vec3& target) const override
+		{
+			eye = cameraEye;
+			target = cameraTarget;
+		}
+
+		Degrees CameraFov() const override
+		{
+			return isFaceView ? Degrees{ FACE_VIEW_FOV_DEGREES } : config.stage.cameraFov;
+		}
+
+		// The camera of the face view: in front of her face, turned and tilted by the drag about the point it looks at, and zoomed by the wheel
+		void UpdateFaceCamera(float realDt)
+		{
+			Vec3 target = TransformPosition(faceViewModel, faceFocus);
+			float k = isCameraSnapped ? Maths::Smoothing::GetEaseFraction(12.0f, realDt) : 1.0f;
+			facePivot = Lerp(facePivot, target, k);
+			isCameraSnapped = true;
+
+			// Heading 0 turns her model forward to +x of the world
+			float d = faceDistance * viewZoom;
+			Vec3 eyeOffset = TurnAndTilt(Vec3{ d, 0, 0 });
+			Vec3 forward = NormalizeOr(-eyeOffset, Vec3{ 1, 0, 0 });
+			Vec3 right = NormalizeOr(Cross(forward, Vec3{ 0, 0, 1 }), Vec3{ 1, 0, 0 });
+
+			// Her face is in the centre of the screen, even where the panel covers the right of it, and the turn and tilt orbit the pivot
+			cameraTarget = facePivot;
+			cameraEye = cameraTarget + eyeOffset;
+			Vec3 up = Cross(right, forward);
+			Vec3 back = -forward;
+
+			Matrix4x4 rotation = Matrix4x4::Identity();
+			rotation.row0 = Vec4{ right.x, up.x, back.x, 0 };
+			rotation.row1 = Vec4{ right.y, up.y, back.y, 0 };
+			rotation.row2 = Vec4{ right.z, up.z, back.z, 0 };
+
+			Quat q;
+			Matrix4x4::GetRotationQuat(rotation, q);
+
+			auto& camera = platform.graphics.camera;
+			camera.SetRHProjection(Degrees{ FACE_VIEW_FOV_DEGREES }, 0.02f, 100.0f);
+			camera.SetPosition(cameraEye);
+			camera.SetOrientation(q);
+		}
+
+		void SetFaceView(bool isOn, cr_vec3 modelFocus, float viewDistance) override
+		{
+			if (isOn)
+			{
+				if (!isFaceView)
+				{
+					wasPausedBeforeFaceView = isPaused;
+					viewYaw = Degrees{ 0 };
+					viewPitch = Degrees{ 0 };
+					viewZoom = 1.0f;
+					isSpinning = false;
+				}
+
+				isFaceView = true;
+				faceFocus = modelFocus;
+				faceDistance = clamp(viewDistance, 0.1f, 10.0f);
+
+				// She stands at the start, facing along +x, in her bind pose, which is the pose the nodes are placed from
+				faceViewModel = Maths::GetHeadingMatrix(config.doll.modelForward, Degrees{ 0.0f }, StartPosition());
+				if (hasDoll)
+				{
+					auto& dolls = platform.world.dollHouse;
+					dolls.StopWalk(bodyId);
+					auto body = API::ForIBodyComponent::Get(bodyId);
+					if (body) body->SetModelMatrix(faceViewModel);
+					for (int32 i = 0; i < followerEntityCount; i++)
+					{
+						auto follower = API::ForIBodyComponent::Get(followerIds[i]);
+						if (follower) follower->SetModelMatrix(faceViewModel);
+					}
+					dolls.ResetPose(bodyId);
+					isBoneMeshStale = true;
+				}
+				isCameraSnapped = false;
+			}
+			else if (isFaceView)
+			{
+				isFaceView = false;
+				isPaused = wasPausedBeforeFaceView;
+				viewYaw = config.stage.viewYaw;
+				viewPitch = Degrees{ 0 };
+				viewZoom = 1.0f;
+				isCameraSnapped = false;
+				direction = 1.0f;
+				RestartWalk();
+			}
+		}
+
+		bool IsFaceView() const override
+		{
+			return isFaceView;
+		}
+
+		// Her model matrix as the renderer draws her face now: the model matrix of the face follower's body component, or of her body if the face is not a follower
+		bool TryGetFaceViewModelMatrix(Matrix4x4& model) const override
+		{
+			if (!isFaceView || !hasDoll) return false;
+			ROID id = bodyId;
+			for (int32 i = 0; i < followerEntityCount; i++)
+			{
+				if (config.doll.face.length() > 0 && Eq(followerSubModels[i], config.doll.face))
+				{
+					id = followerIds[i];
+					break;
+				}
+			}
+
+			auto body = API::ForIBodyComponent::Get(id);
+			model = body ? body->Model() : faceViewModel;
+			return true;
+		}
+
+		bool TryGetFaceSkinning(Matrix4x4* boneSkinMatrices, int32* foldTargets, int32 capacity, int32& boneCount) const override
+		{
+			boneCount = 0;
+			if (!hasDoll) return false;
+
+			ROID id = bodyId;
+			for (int32 i = 0; i < followerEntityCount; i++)
+			{
+				if (config.doll.face.length() > 0 && Eq(followerSubModels[i], config.doll.face))
+				{
+					id = followerIds[i];
+					break;
+				}
+			}
+
+			auto skeleton = API::ForISkeletonComponent::Get(id);
+			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+			auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
+			if (!pose || !subModel) return false;
+
+			int32 nBones = pose->BoneCount();
+			boneCount = nBones;
+			if (!boneSkinMatrices && !foldTargets) return true; // The caller only asks for the bone count
+			if (!boneSkinMatrices || !foldTargets || capacity < nBones) return false;
+
+			for (int32 b = 0; b < nBones; b++)
+			{
+				boneSkinMatrices[b] = pose->GetSkinMatrix(b);
+			}
+
+			const std::vector<int32>& targets = GetFaceFoldTargets(subModel, nBones);
+			memcpy(foldTargets, targets.data(), (size_t)nBones * sizeof(int32));
+			return true;
+		}
+
+		// The fold targets of her face, from the cache. They are found again only if the face sub model, its bone count or the doll generation is not that of the cache
+		template<class TSubModel>
+		const std::vector<int32>& GetFaceFoldTargets(const TSubModel* subModel, int32 nBones) const
+		{
+			if (faceFoldSubModel == (const void*) subModel && faceFoldBoneCount == nBones && faceFoldGeneration == dollGeneration)
+			{
+				return faceFoldTargets;
+			}
+
+			faceFoldTargets.resize((size_t)nBones);
+			for (int32 b = 0; b < nBones; b++) faceFoldTargets[b] = b;
+
+			HString patterns;
+			for (int32 i = 0; i < config.doll.skinFoldCount; i++)
+			{
+				auto& f = config.doll.skinFolds[i];
+				if (EqI(f.subModel.c_str(), config.doll.face.c_str()))
+				{
+					char joined[4096];
+					SafeFormat(joined, "%s %s", patterns.c_str(), f.helperBones.c_str());
+					patterns = joined;
+				}
+			}
+
+			if (patterns.length() > 0)
+			{
+				std::vector<int32> targets((size_t)nBones, 0);
+				try
+				{
+					(void) Dolls::Skinning::MapSkinFolds(subModel->GetBoneArray(), patterns.c_str(), targets.data(), nBones);
+					faceFoldTargets = targets;
+				}
+				catch (IException&)
+				{
+					// The folds were refused when the doll was bound, so this does not happen. Skin unfolded if it does, and the refusal is cached too, so it is not thrown on every call
+				}
+			}
+
+			faceFoldSubModel = subModel;
+			faceFoldBoneCount = nBones;
+			faceFoldGeneration = dollGeneration;
+			return faceFoldTargets;
+		}
+
+		bool TryGetSubModelMeshName(cstr subModel, HString& meshName) const override
+		{
+			if (!hasDoll || subModel == nullptr) return false;
+			if (Eq(bodySubModel, subModel))
+			{
+				meshName = bodyMeshName;
+				return true;
+			}
+			for (int32 i = 0; i < followerEntityCount; i++)
+			{
+				if (Eq(followerSubModels[i], subModel))
+				{
+					meshName = followerMeshNames[i];
+					return true;
+				}
+			}
+			return false;
+		}
+	};
+}
+
+namespace Rococo::Animatrix
+{
+	IStage* CreateStage(Platform& platform)
+	{
+		return new Stage(platform);
+	}
+}
