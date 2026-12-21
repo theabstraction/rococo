@@ -346,7 +346,7 @@ namespace Rococo::Animatrix
 		None = 0,    // Soles only
 		Shoe,        // A closed shoe: closed heel cup and toe cap, with a collar opening
 		OpenToe,     // A closed heel and vamp, with the toe cap open
-		Sandal       // Two straps, leaving the foot visible
+		Sandal       // One front strap over the forefoot, leaving the toes and the ankle visible
 	};
 
 	// The shoe soles, each fitted to the doll's own foot
