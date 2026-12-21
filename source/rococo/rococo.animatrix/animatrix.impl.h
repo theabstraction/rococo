@@ -21,14 +21,6 @@ namespace Rococo::Animatrix
 
 	// ---- animatrix.skinned.shirt.cpp ----
 
-	// What the skin link debug draw of a skinned shirt shows
-	enum class ESkinLinkDebug : int32
-	{
-		Off = 0,
-		All,               // A rod from every cloth particle to the body point it took its skin weights from
-		SeamsAndSuspects   // Only the seam particles (such as the armholes) and the suspect links: mismatched, fallback, unmatched or longer than 3 cm
-	};
-
 	// A tailored shirt drafted and settled in the doll's bind model space, skinned from the body and its skin appendages, and deformed each frame from the doll's live pose
 	ROCOCO_INTERFACE ISkinnedShirt
 	{
@@ -74,9 +66,6 @@ namespace Rococo::Animatrix
 	};
 
 	[[nodiscard]] ISkinnedShirt* CreateSkinnedShirt();
-
-	// Layers a shirt with the trousers, in one space (animatrix.skinned.shirt.cpp): tucked draws it in inside the trousers, untucked lets it out over them. The tucked clip is the drawer's
-	void LayerShirtOverTrousers(const Vec3* shirt, int32 shirtCount, const Vec3* trousers, int32 trouserCount, float waistHeight, cr_vec3 up, bool tucked, std::vector<Vec3>& layered);
 
 
 		// ---- animatrix.skinned.trousers.cpp ----
@@ -155,13 +144,11 @@ namespace Rococo::Animatrix
 	// Moves a garment entity drawn in world space with an identity model matrix (the Cloth mode shirt and its debug draws) up by lift metres along world z
 	void LiftWorldEntity(Components::ROID garmentId, float lift);
 
-	// Shared procedural weave shader paths and uniform k x k Phong subdivision helpers for both skinned and Cloth-mode shirts
+	// Shared procedural weave shader paths for both skinned and Cloth-mode shirts
 	namespace ShirtWeave
 	{
 		[[nodiscard]] cstr PixelShaderPath(EShirtWeave weave);
 		[[nodiscard]] bool IsShaderAvailable(Platform& platform, EShirtWeave weave);
-		[[nodiscard]] int32 ChooseSubdivisionFactor(int32 baseVertices, int32 baseEdges, int32 baseTriangles, int32 densityExp, OUT int32& outActualPoints);
-		[[nodiscard]] Vec3 EvalPhongPosition(const Vec3& p0, const Vec3& p1, const Vec3& p2, const Vec3& n0, const Vec3& n1, const Vec3& n2, float u, float v, float w);
 	}
 
 	// The skin link debug draw of animatrix.skinned.shirt.cpp, shared with the shirt of the Cloth mode

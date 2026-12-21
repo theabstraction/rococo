@@ -16,25 +16,6 @@
 
 namespace Rococo::Animatrix
 {
-	namespace
-	{
-
-	RGBAb ColourTint(EShirtSleeveColour colour, RGBAb fallback)
-	{
-		switch (colour)
-		{
-		case EShirtSleeveColour::White: return RGBAb(244, 244, 246, 255);
-		case EShirtSleeveColour::Black: return RGBAb(34, 34, 40, 255);
-		case EShirtSleeveColour::Red:   return RGBAb(196, 44, 44, 255);
-		case EShirtSleeveColour::Blue:  return RGBAb(52, 112, 212, 255);
-		case EShirtSleeveColour::Green: return RGBAb(46, 148, 76, 255);
-		case EShirtSleeveColour::Navy:  return RGBAb(34, 52, 108, 255);
-		case EShirtSleeveColour::Gold:  return RGBAb(218, 174, 48, 255);
-		default: return fallback;
-		}
-	}
-	}
-
 	class SkinnedTrousers final : public ISkinnedTrousers
 	{
 		Components::ROID entityId;
@@ -87,8 +68,9 @@ namespace Rococo::Animatrix
 				Throw(0, "The trousers mesh %s cannot be rebuilt: the trousers have %d draw corners, but %d UVs", meshName.c_str(), count, uvs ? uvCount : 0);
 			}
 
-			RGBAb tint = settings.useCustomColour ? RGBAb(settings.customColour.red, settings.customColour.green, settings.customColour.blue, 255) : ColourTint(settings.colour, RGBAb(58, 64, 84, 255));
-			auto mat = Graphics::MaterialVertexData::Untextured(tint, clamp(settings.gloss, 0.0f, 1.0f));
+			// The colour and gloss are rococo.apparel's rules
+			auto trouserMaterial = Apparel::TrouserMaterial(settings);
+			auto mat = Graphics::MaterialVertexData::Untextured(trouserMaterial.colour, trouserMaterial.gloss);
 			auto& mb = platform.graphics.meshes;
 			mb.Begin(to_fstring(meshName.c_str()));
 			for (int32 i = 0; i + 2 < count; i += 3)
@@ -107,9 +89,11 @@ namespace Rococo::Animatrix
 			mb.End(true, false);
 			// The trousers cast shadows, as the body did under them
 			mb.SetShadowCasting(to_fstring(meshName.c_str()), true);
-			bool hasWeave = ShirtWeave::IsShaderAvailable(platform, settings.weave);
-			EShirtWeave weave = hasWeave ? settings.weave : EShirtWeave::Plain;
-			if (hasWeave || ShirtWeave::IsShaderAvailable(platform, EShirtWeave::Plain))
+			bool isRequestedAvailable = ShirtWeave::IsShaderAvailable(platform, settings.weave);
+			bool isPlainAvailable = settings.weave != EShirtWeave::Plain && !isRequestedAvailable ? ShirtWeave::IsShaderAvailable(platform, EShirtWeave::Plain) : isRequestedAvailable;
+			bool hasWeave = false;
+			EShirtWeave weave = Apparel::ChooseAvailableWeave(settings.weave, isRequestedAvailable, isPlainAvailable, hasWeave);
+			if (hasWeave)
 			{
 				platform.graphics.meshes.SetSpecialAmbientShader(to_fstring(meshName.c_str()), "!shaders/compiled/object.vs"_fstring, to_fstring(ShirtWeave::PixelShaderPath(weave)), false);
 			}

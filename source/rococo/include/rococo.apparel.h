@@ -303,4 +303,255 @@ namespace Rococo::Apparel
 		ROCOCO_APPAREL_API int32 ChooseSubdivisionFactor(int32 baseVertices, int32 baseEdges, int32 baseTriangles, int32 densityExp, OUT int32& outActualPoints);
 		ROCOCO_APPAREL_API Vec3 EvalPhongPosition(const Vec3& p0, const Vec3& p1, const Vec3& p2, const Vec3& n0, const Vec3& n1, const Vec3& n2, float u, float v, float w);
 	}
+
+	// The live-physics shirt of the Cloth mode: a tailored shirt drafted to the doll and simulated live by IClothPhysics in the world where the doll stands,
+	// not in her bind model space, so wind turbulence sampled at the particles' positions drapes the shirt as it always has. The caller places the doll with her model matrix,
+	// steps the physics when it chooses, and builds and draws its renderer meshes from the draw arrays. Failures throw, and the caller may keep the message to show
+	ROCOCO_INTERFACE IClothShirtGeometry
+	{
+		// Takes the doll as she stands in her bind pose: her body capsules in the world, through model, from the bones the doll file names, her frame,
+		// and the body mesh she keeps the shirt off, from her body and her skin appendages (null entries skipped; leave out hair). Clears any earlier doll.
+		// Throws, as the Cloth stage did, if a (BodyCapsule ...) names a bone her skeleton does not have
+		virtual void SetDoll(const DollApparelInput& doll, const Matrix4x4& model) = 0;
+		// Forgets the doll's body mesh, as destroying the doll did
+		virtual void ClearDoll() = 0;
+		[[nodiscard]] virtual bool HasDoll() const = 0;
+		// True if her body could be measured, that is her doll file has a Torso capsule. A shirt can be built only then
+		[[nodiscard]] virtual bool HasMeasurements() const = 0;
+		[[nodiscard]] virtual int32 BodyCapsuleCount() const = 0;
+		// Her body capsules in the world, BodyCapsuleCount of them. Null if there are none
+		[[nodiscard]] virtual const Tailor::TailorCapsule* BodyCapsules() const = 0;
+		virtual void GetBodyFrame(Vec3& outForward, Vec3& outUp) const = 0;
+		// The LOD of her body taken for the body mesh. -1 if she has none
+		[[nodiscard]] virtual int32 BodyColliderLod() const = 0;
+		[[nodiscard]] virtual const Vec3* BodyColliderVertices(OUT int32& count) const = 0;
+		[[nodiscard]] virtual const Maths::Triangulation::IndexTriangle* BodyColliderTriangles(OUT int32& count) const = 0;
+		// The body region of each body mesh triangle, for the skin link debug draw
+		[[nodiscard]] virtual const uint32* BodyTriangleRegions(OUT int32& count) const = 0;
+
+		// Drafts the shirt to her measurements, cuts and sews it on MPlat's cloth tesselator and takes it into the physics, placed round her in the world. Clears any earlier shirt.
+		// Throws if there is no doll or she could not be measured, or if drafting or the physics fails
+		virtual void BuildShirt(const ShirtSettings& settings) = 0;
+		virtual void ClearShirt() = 0;
+		[[nodiscard]] virtual bool IsShirtBuilt() const = 0;
+
+		// The live physics, in the world
+		virtual void SetPhysicsSettings(const Tailor::ClothPhysicsSettings& settings) = 0;
+		virtual void SetWind(const Maths::Physics::GustingWind& wind, bool isOn) = 0;
+		// Runs the fixed steps that dt, seconds, brings due. Returns the substeps run
+		virtual int32 Advance(float dt) = 0;
+		virtual void UpdateNormals() = 0;
+		virtual void Reset() = 0;
+		virtual void GetStats(OUT Tailor::ClothPhysicsStats& stats) const = 0;
+		[[nodiscard]] virtual int32 ParticleCount() const = 0;
+		[[nodiscard]] virtual const Maths::Physics::PhysicsParticle* Particles() const = 0;
+		[[nodiscard]] virtual int32 TriangleCount() const = 0;
+		[[nodiscard]] virtual const Maths::Physics::ParticleTriangle* Triangles() const = 0;
+
+		// The Apparel::EShirtMaterialKind of each shirt triangle, in the physics' triangle order: 0 bodice, 1 sleeve, 2 cuff band, 3 cuff turned-in lip, 4 collar, 5 collar crease
+		[[nodiscard]] virtual const uint8* TriangleMaterialKinds(OUT int32& count) const = 0;
+		[[nodiscard]] virtual const uint32* ShirtParticleRegions(OUT int32& count) const = 0;
+		[[nodiscard]] virtual const uint8* PinnedFlags(OUT int32& count) const = 0;
+		[[nodiscard]] virtual const int32* TrianglePanels(OUT int32& count) const = 0;
+		[[nodiscard]] virtual const Tailor::ShirtSeamEdge* SeamEdges(OUT int32& count) const = 0;
+
+		// Layers the shirt with the trousers, given in the world, as the skinned shirt is layered: the offsets are drawn, so the physics is left as it is.
+		// Tucked: the drawn shirt is clipped 1.5 cm below the trouser waist, by the heights the particles have now
+		virtual void LayerWithTrousers(const Vec3* trouserWorld, int32 trouserCount, float waistAlongUp, cr_vec3 bodyUpWorld, bool tucked) = 0;
+		virtual void ClearTrouserLayer() = 0;
+
+		// Works out the solid and wire draw arrays from the shirt as it is now, and when tucked lays out the spare triangles and clips their UVs
+		virtual void RefreshDraw() = 0;
+		// Rewrites only the draw arrays of the mesh that shows
+		virtual void RefreshDrawn(bool isWireframe) = 0;
+		// The solid draw corners: both sides of every triangle, front then back, then the spare triangles when tucked. positions and normals: count corners
+		virtual void GetSolidDraw(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT int32& count) const = 0;
+		// The UV of each solid draw corner, in draw order
+		[[nodiscard]] virtual const Vec2* SolidUVs() const = 0;
+		// The shirt's physics triangles, which the solid draw corners repeat front, back and, when tucked, as spares
+		[[nodiscard]] virtual int32 DrawTriangleCount() const = 0;
+		// The wireframe draw corners: a ribbon along each edge, both faces
+		virtual void GetWireDraw(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT int32& count) const = 0;
+		[[nodiscard]] virtual int32 DrawnTriangles(bool isWireframe) const = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] ROCOCO_APPAREL_API IClothShirtGeometry* CreateClothShirtGeometry();
+
+	// ---- Colour and material rules, apart from the renderer (rococo.apparel.materials.cpp) ----
+
+	// A garment material without the renderer's texture ids. A material that keeps its textures takes the colour and normal texture ids of the fabric it is based on,
+	// which the caller fills in. A material that keeps none is drawn flat, with colour alpha 0, as the renderer's MaterialVertexData::Untextured stores it
+	struct GarmentMaterial
+	{
+		RGBAb colour{ 255, 255, 255, 0 };
+		float gloss = 0.0f;
+		bool keepsTextures = false;
+	};
+
+	// The material kind of a shirt draw corner, as GetDrawAttributes and the Cloth mode shirt give it
+	enum class EShirtMaterialKind : int32
+	{
+		Bodice = 0,
+		Sleeve = 1,
+		CuffBand = 2,
+		CuffLip = 3,      // The cuff's turned-in lip, darkened
+		Collar = 4,       // Collar or lapel outer
+		CollarCrease = 5  // Collar or lapel stand crease, darkened
+	};
+	enum { SHIRT_MATERIAL_KIND_COUNT = 6 };
+
+	// The weave to draw with: the requested weave if its shader is available, else Plain if the plain weave shader is available. outHasWeave is false,
+	// and Plain returned, if neither shader is available. The caller checks whether the renderer has each shader
+	[[nodiscard]] ROCOCO_APPAREL_API EShirtWeave ChooseAvailableWeave(EShirtWeave requested, bool isRequestedAvailable, bool isPlainAvailable, OUT bool& outHasWeave);
+
+	// The base material of the shirt: the wool's average colour, flat, if a weave shader dyes it; else the fabric.wool texture, kept, if it is loaded;
+	// else a flat fallback colour. Gloss 0.05
+	[[nodiscard]] ROCOCO_APPAREL_API GarmentMaterial ShirtBaseMaterial(bool hasWeave, bool isFabricLoaded);
+
+	// The base material dyed with a preset colour. MatchBodice, or a colour that is not a preset, leaves it as it is
+	[[nodiscard]] ROCOCO_APPAREL_API GarmentMaterial DyeShirtMaterial(const GarmentMaterial& baseMaterial, EShirtSleeveColour colour);
+	// The base material dyed with a colour chosen with the colour picker
+	[[nodiscard]] ROCOCO_APPAREL_API GarmentMaterial TintShirtMaterial(const GarmentMaterial& baseMaterial, RGBAb tint);
+
+	// The materials of the shirt's parts, indexed by EShirtMaterialKind, from its base material and the colours of the settings
+	ROCOCO_APPAREL_API void GetShirtPartMaterials(const GarmentMaterial& baseMaterial, const ShirtSettings& settings, OUT GarmentMaterial parts[SHIRT_MATERIAL_KIND_COUNT]);
+
+	// The flat material of the trousers, from their colour or the colour chosen with the colour picker, and their gloss clamped to 0..1
+	[[nodiscard]] ROCOCO_APPAREL_API GarmentMaterial TrouserMaterial(const TrousersSettings& settings);
+
+	// The colour of a shoe draw corner: the sole colour or the upper colour, darkened by ao where ao is below 0.999 (the folded collar rim). Alpha 0, as a flat material
+	[[nodiscard]] ROCOCO_APPAREL_API RGBAb ShoeCornerColour(const SolesSettings& settings, bool isUpper, float ao);
+	// ---- Shirt diagnostics: the debug meaning of the skin links, the diagnostic overlay and the snapshot, apart from the renderer (rococo.apparel.diagnostics.cpp) ----
+
+	// True when a skin link is suspect: unmatched, a fallback, longer than 3 cm in the bind pose, or with cloth and body regions that do not meet.
+	// The SeamsAndSuspects skin link debug draw shows only the seam particles and the suspect links
+	[[nodiscard]] ROCOCO_APPAREL_API bool IsSuspectSkinLink(const Tailor::SkinTransferDebugLink& link);
+	// The colour of the shaft of a link: red when suspect, yellow for a seam, blue for the left arm, magenta for the right arm, green for the torso and pelvis, light grey otherwise
+	[[nodiscard]] ROCOCO_APPAREL_API RGBAb SkinLinkColour(const Tailor::SkinTransferDebugLink& link);
+	// The colour of the ball at the body end of a link. For a suspect link it shows the cause, in this priority: black = unmatched, orange = fallback, cyan = region mismatch, white = longer than 3 cm.
+	// Otherwise it is the shaft colour
+	[[nodiscard]] ROCOCO_APPAREL_API RGBAb SkinLinkHeadColour(const Tailor::SkinTransferDebugLink& link);
+	// The light grey of a link with no region, used for the token triangle of a link draw with nothing to show
+	[[nodiscard]] ROCOCO_APPAREL_API RGBAb SkinLinkOtherColour();
+	// The black of the ball that marks an unmatched cloth particle
+	[[nodiscard]] ROCOCO_APPAREL_API RGBAb SkinLinkUnmatchedHeadColour();
+
+	// Draws the shirt diagnostic overlay. The caller implements it on its rod tesselator and mesh builder
+	ROCOCO_INTERFACE IShirtOverlaySink
+	{
+		// A rod from a to b, of the given radius and colour
+		virtual void AddRod(cr_vec3 a, cr_vec3 b, float radius, RGBAb colour) = 0;
+		// A triangle drawn on both sides, moved offset along its normal in each direction, in the given colour
+		virtual void AddOffsetTriangle(cr_vec3 a, cr_vec3 b, cr_vec3 c, float offset, RGBAb colour) = 0;
+	};
+
+	// The bright white of the pinned vertex crosses, used for the token triangle of an overlay with nothing to draw
+	[[nodiscard]] ROCOCO_APPAREL_API RGBAb ShirtOverlayPinColour();
+
+	// Gives the sink the overlay of a shirt: colour-coded seam edges (neckline cyan, shoulder yellow, armhole magenta, side green, underarm orange),
+	// white crosses on the pinned particles, and bright red triangles that penetrate the body or are inverted. Gives back how many of these it drew, 0 when there is nothing to draw
+	ROCOCO_APPAREL_API int32 BuildShirtOverlay(
+		IShirtOverlaySink& sink,
+		const Vec3* clothPositions,
+		int32 particleCount,
+		const Maths::Physics::ParticleTriangle* clothTriangles,
+		int32 triangleCount,
+		const uint8* pinnedFlags,
+		const int32* trianglePanels,
+		const Tailor::ShirtSeamEdge* seamEdges,
+		int32 seamEdgeCount,
+		const Vec3* bodyVertices,
+		int32 bodyVertexCount,
+		const Maths::Triangulation::IndexTriangle* bodyTriangles,
+		int32 bodyTriangleCount);
+
+	// Writes the SEXML of a shirt snapshot. The caller implements it on its SEXML builder
+	ROCOCO_INTERFACE IShirtSnapshotWriter
+	{
+		virtual void AddDirective(cstr name) = 0;
+		virtual void CloseDirective() = 0;
+		virtual void AddAtomicAttribute(cstr name, int32 value) = 0;
+		virtual void AddAtomicAttribute(cstr name, bool value) = 0;
+		virtual void AddAtomicAttribute(cstr name, float value) = 0;
+		virtual void AddStringLiteral(cstr name, cstr value) = 0;
+		virtual void AddVec3(cstr name, double x, double y, double z) = 0;
+	};
+
+	// What a shirt snapshot describes: the shirt and its settings, the body capsules and frame, and the body collider mesh
+	struct ShirtSnapshotParams
+	{
+		cstr modeName = "cloth";
+		cstr dollName = "";
+		ShirtSettings shirtSettings;
+		float clothStiffness = 0;
+		float clothDamping = 0;
+		bool isWindOn = false;
+		bool isShirtWindOn = false;
+		int32 skinLinkDebug = 0;
+		Vec3 bodyForward{ 1, 0, 0 };
+		Vec3 bodyUp{ 0, 0, 1 };
+		const Tailor::TailorCapsule* capsules = nullptr;
+		int32 capsuleCount = 0;
+		const Vec3* clothPositions = nullptr;
+		const Vec3* prevClothPositions = nullptr;
+		int32 particleCount = 0;
+		const Maths::Physics::ParticleTriangle* clothTriangles = nullptr;
+		int32 triangleCount = 0;
+		const uint8* pinnedFlags = nullptr;
+		const int32* trianglePanels = nullptr;
+		const Tailor::ShirtSeamEdge* seamEdges = nullptr;
+		int32 seamEdgeCount = 0;
+		const Vec3* bodyVertices = nullptr;
+		int32 bodyVertexCount = 0;
+		const Maths::Triangulation::IndexTriangle* bodyTriangles = nullptr;
+		int32 bodyTriangleCount = 0;
+	};
+
+	// The headline figures of a shirt snapshot, for the text that names the written file
+	struct ShirtSnapshotResult
+	{
+		int32 insideParticleCount = 0;
+		int32 invertedTriangleCount = 0;
+		float maxPenetrationDepth = 0;
+	};
+
+	// Evaluates the shirt diagnostics and writes the snapshot through the writer: the settings, the summary, the body frame and capsules, the pinned particles,
+	// the seam edges, the penetrating particles, the inverted triangles, the body mesh (when given) and the shirt mesh grouped by panel.
+	// The caller makes sure there is a shirt mesh to describe
+	ROCOCO_APPAREL_API void WriteShirtSnapshot(const ShirtSnapshotParams& params, IShirtSnapshotWriter& writer, OUT ShirtSnapshotResult& result);
+
+	// ---- Covered body skin: the body's skin with the triangles under clothing collapsed, and the union of the garments' coverage (rococo.apparel.covered.body.cpp) ----
+
+	// The skinning data of one covered body corner: up to four bone influences, laid out as the renderer's BoneWeights (four uint16 bone indices, then four uint16 unorm16 weights)
+	struct CoveredBodyBoneWeights
+	{
+		enum { MAX_BONES_PER_VERTEX = 4 };
+		uint16 index[MAX_BONES_PER_VERTEX] = { 0, 0, 0, 0 };
+		uint16 weight[MAX_BONES_PER_VERTEX] = { 0, 0, 0, 0 };
+	};
+
+	// One corner of a covered body triangle, in the body's bind model space. The colour is the flat placeholder colour of its section, with alpha 0
+	struct CoveredBodyCorner
+	{
+		Vec3 position;
+		Vec3 normal;
+		Vec2 uv;
+		RGBAb colour;
+		float gloss = 0.0f;
+		CoveredBodyBoneWeights boneWeights;
+	};
+
+	// Fills corners, three a triangle, with the LOD 0 skin of a body, as the doll house bakes its skinned mesh: section by section, each section in its flat placeholder colour.
+	// The bone weights fold the helper bones named by foldHelpers (a list of bone name patterns, blank or null for none) into their ancestors.
+	// Each body triangle, numbered in that order, whose covered flag is set (covered[i] for i < coveredCount) is collapsed to its first corner and given that corner's bone weights,
+	// so skinning keeps it degenerate. Null covered collapses nothing.
+	// bodyName names the body in errors, and bonePaletteCapacity is the most bones the renderer's palette holds.
+	// Returns the number of corners written. Throws, saying what to fix, if the body has no LOD, its skin or skin folds cannot be built, or corners is null or capacity is too small
+	ROCOCO_APPAREL_API int32 BuildCoveredBodySkin(const Dolls::Geometry::ISubModel& subModel, cstr foldHelpers, cstr bodyName, uint32 bonePaletteCapacity, const uint8* covered, int32 coveredCount, OUT CoveredBodyCorner* corners, int32 capacity);
+
+	// Writes into merged the union of two sets of body coverage flags, such as those of the shirt and the trousers, or of the garments so far and the shoes,
+	// padded with 0 to the longer. A set that is null or has a count of 0 or less covers nothing. Returns the number of flags written, 0 if neither covers anything.
+	// Throws if something is covered and merged is null or capacity is less than the number of flags needed
+	ROCOCO_APPAREL_API int32 MergeCoveredBodyTriangles(const uint8* first, int32 firstCount, const uint8* second, int32 secondCount, OUT uint8* merged, int32 capacity);
 }

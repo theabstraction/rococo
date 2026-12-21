@@ -24,44 +24,7 @@ namespace Rococo::Animatrix
 	{
 	constexpr float LINK_RADIUS = 0.0012f;
 	constexpr float LINK_END_RADIUS = 0.003f;   // The ball at the body end of a link
-	constexpr float LONG_LINK_METRES = 0.03f;    // A link longer than this in the bind pose is drawn red, as are mismatched and fallback links
-	const RGBAb LINK_TORSO_COLOUR{ 40, 220, 70, 255 };
-	const RGBAb LINK_LEFT_ARM_COLOUR{ 50, 110, 255, 255 };
-	const RGBAb LINK_RIGHT_ARM_COLOUR{ 220, 60, 230, 255 };
-	const RGBAb LINK_SEAM_COLOUR{ 255, 220, 20, 255 };
-	const RGBAb LINK_SUSPECT_COLOUR{ 255, 30, 30, 255 };
-	const RGBAb LINK_OTHER_COLOUR{ 230, 230, 230, 255 };
-	// Heads of red (suspect) links show the cause, in this priority: black = unmatched, orange = fallback, cyan = region mismatch, white = longer than 30 mm
-	const RGBAb LINK_UNMATCHED_HEAD_COLOUR{ 20, 20, 20, 255 };
-	const RGBAb LINK_FALLBACK_HEAD_COLOUR{ 255, 140, 0, 255 };
-	const RGBAb LINK_MISMATCH_HEAD_COLOUR{ 0, 235, 255, 255 };
-	const RGBAb LINK_LONG_HEAD_COLOUR{ 255, 255, 255, 255 };
-
-	bool IsSuspectLink(const Tailor::SkinTransferDebugLink& link)
-	{
-		if (link.bodyTriangleIndex == 0xFFFFFFFFu || link.isFallback || link.linkDistance > LONG_LINK_METRES) return true;
-		return (link.clothRegion & link.bodyRegion) == 0;
-	}
-
-	RGBAb LinkColour(const Tailor::SkinTransferDebugLink& link)
-	{
-		if (IsSuspectLink(link)) return LINK_SUSPECT_COLOUR;
-		if (link.isSeam) return LINK_SEAM_COLOUR;
-		if ((link.clothRegion & Tailor::BodyRegionMask::LeftArm) != 0) return LINK_LEFT_ARM_COLOUR;
-		if ((link.clothRegion & Tailor::BodyRegionMask::RightArm) != 0) return LINK_RIGHT_ARM_COLOUR;
-		if ((link.clothRegion & (Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Pelvis)) != 0) return LINK_TORSO_COLOUR;
-		return LINK_OTHER_COLOUR;
-	}
-
-	// The ball at the body end of a link: for a suspect link the colour of its cause, otherwise the shaft colour
-	RGBAb LinkHeadColour(const Tailor::SkinTransferDebugLink& link)
-	{
-		if (link.bodyTriangleIndex == 0xFFFFFFFFu) return LINK_UNMATCHED_HEAD_COLOUR;
-		if (!IsSuspectLink(link)) return LinkColour(link);
-		if (link.isFallback) return LINK_FALLBACK_HEAD_COLOUR;
-		if ((link.clothRegion & link.bodyRegion) == 0) return LINK_MISMATCH_HEAD_COLOUR;
-		return LINK_LONG_HEAD_COLOUR;
-	}
+	// Which links are suspect, and the colours of the shafts and heads, are the work of rococo.apparel (Apparel::IsSuspectSkinLink, SkinLinkColour and SkinLinkHeadColour)
 
 	void SetRodMaterial(Graphics::IRodTesselator& rod, RGBAb colour)
 	{
@@ -132,20 +95,20 @@ namespace Rococo::Animatrix
 			if (link.bodyTriangleIndex == 0xFFFFFFFFu)
 			{
 				// Unmatched: there is no body point, so mark the cloth vertex with a black head and no shaft
-				if (linkDebugMode == ESkinLinkDebug::SeamsAndSuspects && !link.isSeam && !IsSuspectLink(link)) continue;
-				AddLinkBall(rod, mb, clothPositions[i], LINK_UNMATCHED_HEAD_COLOUR);
+				if (linkDebugMode == ESkinLinkDebug::SeamsAndSuspects && !link.isSeam && !Apparel::IsSuspectSkinLink(link)) continue;
+				AddLinkBall(rod, mb, clothPositions[i], Apparel::SkinLinkUnmatchedHeadColour());
 				drawn++;
 				continue;
 			}
 			if (link.bodyTriangleIndex >= (uint32)max(bodyTriangleCount, 0)) continue;
-			if (linkDebugMode == ESkinLinkDebug::SeamsAndSuspects && !link.isSeam && !IsSuspectLink(link)) continue;
+			if (linkDebugMode == ESkinLinkDebug::SeamsAndSuspects && !link.isSeam && !Apparel::IsSuspectSkinLink(link)) continue;
 
 			const auto& tri = bodyTriangles[link.bodyTriangleIndex];
 			if (tri.a < 0 || tri.a >= bodyCount || tri.b < 0 || tri.b >= bodyCount || tri.c < 0 || tri.c >= bodyCount) continue;
 			Vec3 bodyPoint = bodyPositions[(size_t)tri.a] * link.bodyBarycentric.x + bodyPositions[(size_t)tri.b] * link.bodyBarycentric.y + bodyPositions[(size_t)tri.c] * link.bodyBarycentric.z;
-			RGBAb colour = LinkColour(link);
+			RGBAb colour = Apparel::SkinLinkColour(link);
 			AddLinkRod(rod, mb, clothPositions[i], bodyPoint, colour);
-			AddLinkBall(rod, mb, bodyPoint, LinkHeadColour(link));
+			AddLinkBall(rod, mb, bodyPoint, Apparel::SkinLinkHeadColour(link));
 			drawn++;
 		}
 		rod.Clear();
@@ -159,7 +122,7 @@ namespace Rococo::Animatrix
 				v[k].position = Vec3{ 0.001f * (float)k, 0, -100.0f };
 				v[k].normal = Vec3{ 0, 0, 1 };
 				v[k].uv = Vec2{ 0, 0 };
-				v[k].material = Graphics::MaterialVertexData::Untextured(LINK_OTHER_COLOUR, 0.1f);
+				v[k].material = Graphics::MaterialVertexData::Untextured(Apparel::SkinLinkOtherColour(), 0.1f);
 			}
 			mb.AddTriangle(v[0], v[1], v[2]);
 		}
@@ -194,60 +157,35 @@ namespace Rococo::Animatrix
 		static constexpr cstr MATERIAL_FILE = "!textures/hv/materials/hi-rez/fabric.sexml";
 		static constexpr cstr MATERIAL_NAME = "fabric.wool";
 
+		static Apparel::GarmentMaterial ToGarmentMaterial(const Graphics::MaterialVertexData& m)
+		{
+			Apparel::GarmentMaterial g;
+			g.colour = m.colour;
+			g.gloss = m.gloss;
+			g.keepsTextures = m.txColourId != Graphics::TextureSliceId(-1);
+			return g;
+		}
+
+		// The renderer material of a garment material. One that keeps its textures takes the texture ids of the fabric in texturedBase
+		static Graphics::MaterialVertexData ToRendererMaterial(const Apparel::GarmentMaterial& g, const Graphics::MaterialVertexData& texturedBase)
+		{
+			Graphics::MaterialVertexData m = texturedBase;
+			m.colour = g.colour;
+			m.gloss = g.gloss;
+			if (!g.keepsTextures)
+			{
+				m.txColourId = Graphics::TextureSliceId(-1);
+				m.txNormalId = Graphics::TextureSliceId(-1);
+			}
+			return m;
+		}
+
+		// rococo.apparel chooses the weave; this checks which weave shaders the renderer has
 		static EShirtWeave ResolveAvailableWeave(Platform& platform, EShirtWeave requested, OUT bool& outHasWeave)
 		{
-			if (ShirtWeave::IsShaderAvailable(platform, requested))
-			{
-				outHasWeave = true;
-				return requested;
-			}
-			if (requested != EShirtWeave::Plain && ShirtWeave::IsShaderAvailable(platform, EShirtWeave::Plain))
-			{
-				outHasWeave = true;
-				return EShirtWeave::Plain;
-			}
-			outHasWeave = false;
-			return EShirtWeave::Plain;
-		}
-
-
-		// The material of a part dyed with a colour chosen with the colour picker
-		static Graphics::MaterialVertexData MakeTintedMaterial(const Graphics::MaterialVertexData& bodiceMaterial, RGBAb tint)
-		{
-			if (bodiceMaterial.txColourId != Graphics::TextureSliceId(-1))
-			{
-				Graphics::MaterialVertexData mat = bodiceMaterial;
-				mat.colour = RGBAb(tint.red, tint.green, tint.blue, 48);
-				return mat;
-			}
-			return Graphics::MaterialVertexData::Untextured(RGBAb(tint.red, tint.green, tint.blue, 255), bodiceMaterial.gloss);
-		}
-
-		static Graphics::MaterialVertexData MakeSleeveMaterial(const Graphics::MaterialVertexData& bodiceMaterial, EShirtSleeveColour colour)
-		{
-			if (colour == EShirtSleeveColour::MatchBodice) return bodiceMaterial;
-
-			RGBAb tint(244, 244, 246, 0);
-			switch (colour)
-			{
-			case EShirtSleeveColour::White: tint = RGBAb(244, 244, 246, 0); break;
-			case EShirtSleeveColour::Black: tint = RGBAb(34, 34, 40, 0); break;
-			case EShirtSleeveColour::Red:   tint = RGBAb(196, 44, 44, 0); break;
-			case EShirtSleeveColour::Blue:  tint = RGBAb(52, 112, 212, 0); break;
-			case EShirtSleeveColour::Green: tint = RGBAb(46, 148, 76, 0); break;
-			case EShirtSleeveColour::Navy:  tint = RGBAb(34, 52, 108, 0); break;
-			case EShirtSleeveColour::Gold:  tint = RGBAb(218, 174, 48, 0); break;
-			default: return bodiceMaterial;
-			}
-
-			if (bodiceMaterial.txColourId != Graphics::TextureSliceId(-1))
-			{
-				Graphics::MaterialVertexData mat = bodiceMaterial;
-				// Alpha blends the fabric colour texture over the vertex colour (~19% weave, ~81% crisp sleeve colour) while keeping the wool normal map
-				mat.colour = RGBAb(tint.red, tint.green, tint.blue, 48);
-				return mat;
-			}
-			return Graphics::MaterialVertexData::Untextured(tint, bodiceMaterial.gloss);
+			bool isRequestedAvailable = ShirtWeave::IsShaderAvailable(platform, requested);
+			bool isPlainAvailable = requested != EShirtWeave::Plain && !isRequestedAvailable ? ShirtWeave::IsShaderAvailable(platform, EShirtWeave::Plain) : false;
+			return Apparel::ChooseAvailableWeave(requested, isRequestedAvailable, isPlainAvailable, outHasWeave);
 		}
 
 		static Graphics::MaterialVertexData LoadShirtMaterial(Platform& platform, EShirtWeave weave)
@@ -257,9 +195,8 @@ namespace Rococo::Animatrix
 			ResolveAvailableWeave(platform, weave, hasWeave);
 			if (hasWeave)
 			{
-				return Graphics::MaterialVertexData::Untextured(RGBAb(128, 125, 121, 255), 0.05f);
+				return ToRendererMaterial(Apparel::ShirtBaseMaterial(true, false), Graphics::MaterialVertexData());
 			}
-			auto flat = Graphics::MaterialVertexData::Untextured(RGBAb(70, 96, 150, 255), 0.05f);
 			try
 			{
 				auto& materials = platform.graphics.renderer.Materials();
@@ -273,23 +210,15 @@ namespace Rococo::Animatrix
 				if (materials.IsDefined(id))
 				{
 					Graphics::MaterialVertexData textured;
-					textured.colour = RGBAb(255, 255, 255, 255);
 					textured.txColourId = materials.GetMaterialColourTextureIndex(id);
 					textured.txNormalId = materials.GetMaterialNormalTextureIndex(id);
-					textured.gloss = 0.05f;
-					return textured;
+					return ToRendererMaterial(Apparel::ShirtBaseMaterial(false, true), textured);
 				}
 			}
 			catch (IException&)
 			{
 			}
-			return flat;
-		}
-
-		static Graphics::MaterialVertexData DarkenMaterial(Graphics::MaterialVertexData mat, float factor)
-		{
-			mat.colour = RGBAb((uint8)(mat.colour.red * factor), (uint8)(mat.colour.green * factor), (uint8)(mat.colour.blue * factor), mat.colour.alpha);
-			return mat;
+			return ToRendererMaterial(Apparel::ShirtBaseMaterial(false, false), Graphics::MaterialVertexData());
 		}
 
 		Components::ROID entityId;
@@ -355,24 +284,25 @@ namespace Rococo::Animatrix
 				Throw(0, "The shirt mesh %s cannot be rebuilt: the shirt has %d draw corners, but %d UVs and %d material kinds", shirtMeshName.c_str(), count, (int32)cornerUVs.size(), (int32)cornerKinds.size());
 			}
 
-			auto bodyMat = useCustomBodyColour ? MakeTintedMaterial(bodiceMaterial, customBodyColour) : MakeSleeveMaterial(bodiceMaterial, bodyColour);
-			auto sleeveMat = useCustomSleeveColour ? MakeTintedMaterial(bodyMat, customSleeveColour) : MakeSleeveMaterial(bodyMat, sleeveColour);
-			auto cuffMat = useCustomCuffColour ? MakeTintedMaterial(bodyMat, customCuffColour) : cuffColour == EShirtSleeveColour::MatchBodice ? sleeveMat : MakeSleeveMaterial(bodyMat, cuffColour);
-			auto lipMat = DarkenMaterial(cuffMat, 0.45f);
-			auto collarMat = bodyMat;
-			auto collarCreaseMat = DarkenMaterial(bodyMat, 0.65f);
+			// The colours of the parts are rococo.apparel's rules
+			ShirtSettings colours;
+			colours.bodyColour = bodyColour;
+			colours.sleeveColour = sleeveColour;
+			colours.cuffColour = cuffColour;
+			colours.useCustomBodyColour = useCustomBodyColour;
+			colours.customBodyColour = customBodyColour;
+			colours.useCustomSleeveColour = useCustomSleeveColour;
+			colours.customSleeveColour = customSleeveColour;
+			colours.useCustomCuffColour = useCustomCuffColour;
+			colours.customCuffColour = customCuffColour;
+			Apparel::GarmentMaterial parts[Apparel::SHIRT_MATERIAL_KIND_COUNT];
+			Apparel::GetShirtPartMaterials(ToGarmentMaterial(bodiceMaterial), colours, parts);
+			Graphics::MaterialVertexData partMaterials[Apparel::SHIRT_MATERIAL_KIND_COUNT];
+			for (int32 k = 0; k < Apparel::SHIRT_MATERIAL_KIND_COUNT; k++) partMaterials[k] = ToRendererMaterial(parts[k], bodiceMaterial);
 
 			auto matForKind = [&](uint8 kind) -> const Graphics::MaterialVertexData&
 			{
-				switch (kind)
-				{
-				case 1: return sleeveMat;
-				case 2: return cuffMat;
-				case 3: return lipMat;
-				case 4: return collarMat;
-				case 5: return collarCreaseMat;
-				default: return bodyMat;
-				}
+				return partMaterials[kind < Apparel::SHIRT_MATERIAL_KIND_COUNT ? kind : 0];
 			};
 
 			auto& mb = platform.graphics.meshes;
@@ -762,26 +692,10 @@ namespace Rococo::Animatrix
 				return false;
 			}
 		}
-
-		int32 ChooseSubdivisionFactor(int32 baseVertices, int32 baseEdges, int32 baseTriangles, int32 densityExp, OUT int32& outActualPoints)
-		{
-			return Apparel::ShirtWeave::ChooseSubdivisionFactor(baseVertices, baseEdges, baseTriangles, densityExp, outActualPoints);
-		}
-
-		Vec3 EvalPhongPosition(const Vec3& p0, const Vec3& p1, const Vec3& p2, const Vec3& n0, const Vec3& n1, const Vec3& n2, float u, float v, float w)
-		{
-			return Apparel::ShirtWeave::EvalPhongPosition(p0, p1, p2, n0, n1, n2, u, v, w);
-		}
 	}
 
 	ISkinnedShirt* CreateSkinnedShirt()
 	{
 		return new SkinnedShirt();
-	}
-
-	// Layers a shirt with the trousers, in one space, for the skinned shirt and the shirt of the Cloth mode (rococo.apparel does the layering)
-	void LayerShirtOverTrousers(const Vec3* shirt, int32 shirtCount, const Vec3* trousers, int32 trouserCount, float waistHeight, cr_vec3 up, bool tucked, std::vector<Vec3>& layered)
-	{
-		Apparel::LayerShirtOverTrousers(shirt, shirtCount, trousers, trouserCount, waistHeight, up, tucked, layered);
 	}
 }

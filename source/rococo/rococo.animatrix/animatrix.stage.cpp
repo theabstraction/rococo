@@ -1001,72 +1001,44 @@ namespace
 			if (coveredBodyMeshName.length() == 0) coveredBodyMeshName = "animatrix.locomotion.body.covered";
 			auto& lod = subModel->Lod(0);
 
-			auto bones = subModel->GetBoneArray();
-			std::vector<int32> foldTargets(bones.nElements);
 			cstr helpers = "";
 			for (int32 i = 0; i < config.doll.skinFoldCount; i++)
 			{
 				if (EqI(config.doll.skinFolds[i].subModel.c_str(), bodySubModel.c_str())) helpers = config.doll.skinFolds[i].helperBones.c_str();
 			}
-			AutoFree<Dolls::Skinning::ISubModelSkin> skin;
-			try
-			{
-				(void)Dolls::Skinning::MapSkinFolds(bones, helpers, foldTargets.data(), (int32)foldTargets.size());
-				skin = Dolls::Skinning::BuildSubModelSkin(lod, (int32)bones.nElements, BoneMatrices::BONE_MATRIX_CAPACITY, { foldTargets.data(), foldTargets.size() });
-			}
-			catch (IException& ex)
-			{
-				Throw(ex.ErrorCode(), "RebuildBodyMesh: the covered skin of the body %s could not be built: %s", bodySubModel.c_str(), ex.Message());
-			}
-			auto weights = skin->VertexWeights();
-			auto toWeights = [](const Dolls::Skinning::SkinWeights4& w)
+
+			// rococo.apparel fills the corners of the covered skin, three a triangle, which are then added to the renderer mesh
+			int32 cornerCapacity = 0;
+			for (int32 s = 0; s < lod.GetSectionCount(); s++) cornerCapacity += 3 * (int32)lod.GetSection(s).GetTriangleArray().nElements;
+			std::vector<Apparel::CoveredBodyCorner> corners((size_t)cornerCapacity);
+			int32 cornerCount = Apparel::BuildCoveredBodySkin(*subModel, helpers, bodySubModel.c_str(), BoneMatrices::BONE_MATRIX_CAPACITY, covered, coveredCount, corners.data(), cornerCapacity);
+
+			auto toBoneWeights = [](const Apparel::CoveredBodyBoneWeights& w)
 			{
 				BoneWeights result;
 				for (int k = 0; k < BoneWeights::MAX_BONES_PER_VERTEX; k++)
 				{
-					result.index[k] = (uint16)w.bone[k];
+					result.index[k] = w.index[k];
 					result.weight[k] = w.weight[k];
 				}
 				return result;
 			};
+			auto toVertex = [](const Apparel::CoveredBodyCorner& c)
+			{
+				ObjectVertex v;
+				v.position = c.position;
+				v.normal = c.normal;
+				v.uv = c.uv;
+				v.material = MaterialVertexData::Untextured(c.colour, c.gloss);
+				return v;
+			};
 
-			auto vertices = lod.GetVertexArray();
 			auto& meshes = platform.graphics.meshes;
 			meshes.Begin(to_fstring(coveredBodyMeshName.c_str()));
-			int32 triangleIndex = 0;
-			for (int32 s = 0; s < lod.GetSectionCount(); s++)
+			for (int32 i = 0; i + 2 < cornerCount; i += 3)
 			{
-				const auto& section = lod.GetSection(s);
-				const RGBAb placeholders[] = { RGBAb(222, 184, 160, 0), RGBAb(70, 45, 35, 0), RGBAb(235, 235, 235, 0), RGBAb(60, 100, 160, 0), RGBAb(150, 60, 60, 0) };
-				MaterialVertexData material = MaterialVertexData::Untextured(placeholders[(size_t)section.MaterialIndex() % 5], 0.1f);
-				auto triangles = section.GetTriangleArray();
-				for (size_t i = 0; i < triangles.nElements; i++, triangleIndex++)
-				{
-					auto t = triangles.data[i];
-					int32 idx[3] = { t.A, t.B, t.C };
-					ObjectVertex v[3];
-					BoneWeights bw[3];
-					for (int k = 0; k < 3; k++)
-					{
-						const auto& src = vertices.data[idx[k]];
-						v[k].position = src.position;
-						v[k].normal = src.normal;
-						v[k].uv = src.uv;
-						v[k].material = material;
-						bw[k] = (size_t)idx[k] < weights.nElements ? toWeights(weights.data[idx[k]]) : BoneWeights();
-					}
-					if (covered && triangleIndex < coveredCount && covered[triangleIndex])
-					{
-						for (int k = 1; k < 3; k++)
-						{
-							v[k].position = v[0].position;
-							v[k].normal = v[0].normal;
-							bw[k] = bw[0];
-						}
-					}
-					meshes.AddTriangle(v[0], v[1], v[2]);
-					meshes.AddBoneWeights(bw[0], bw[1], bw[2]);
-				}
+				meshes.AddTriangle(toVertex(corners[(size_t)i]), toVertex(corners[(size_t)i + 1]), toVertex(corners[(size_t)i + 2]));
+				meshes.AddBoneWeights(toBoneWeights(corners[(size_t)i].boneWeights), toBoneWeights(corners[(size_t)i + 1].boneWeights), toBoneWeights(corners[(size_t)i + 2].boneWeights));
 			}
 			meshes.End(false, false);
 
@@ -1166,19 +1138,9 @@ namespace
 				const uint8* trouserCovered = trousers->CoveredBodyTriangles(OUT trouserCount);
 				if (trouserCovered && trouserCount > 0)
 				{
-					if (covered && coveredCount > 0)
-					{
-						int32 n = max(coveredCount, trouserCount);
-						unionCovered.assign((size_t)n, 0);
-						for (int32 i = 0; i < coveredCount; i++) unionCovered[(size_t)i] |= covered[i];
-						for (int32 i = 0; i < trouserCount; i++) unionCovered[(size_t)i] |= trouserCovered[i];
-					}
-					else
-					{
-						unionCovered.assign(trouserCovered, trouserCovered + trouserCount);
-					}
+					unionCovered.resize((size_t)max(covered && coveredCount > 0 ? coveredCount : 0, trouserCount));
+					coveredCount = Apparel::MergeCoveredBodyTriangles(covered, coveredCount, trouserCovered, trouserCount, unionCovered.data(), (int32)unionCovered.size());
 					covered = unionCovered.data();
-					coveredCount = (int32)unionCovered.size();
 				}
 			}
 			// A closed shoe or an open-toe shoe hides the foot triangles below its collar entrance, while the soles are shown. Sole only and sandals hide none
@@ -1188,19 +1150,11 @@ namespace
 				const uint8* footHidden = soles->HiddenFootTriangles(OUT footCount);
 				if (footHidden && footCount > 0)
 				{
-					if (covered && coveredCount > 0)
-					{
-						std::vector<uint8> merged(covered, covered + coveredCount);
-						merged.resize((size_t)max(coveredCount, footCount), 0);
-						for (int32 i = 0; i < footCount; i++) merged[(size_t)i] |= footHidden[i];
-						unionCovered.swap(merged);
-					}
-					else
-					{
-						unionCovered.assign(footHidden, footHidden + footCount);
-					}
+					std::vector<uint8> merged((size_t)max(covered && coveredCount > 0 ? coveredCount : 0, footCount));
+					int32 mergedCount = Apparel::MergeCoveredBodyTriangles(covered, coveredCount, footHidden, footCount, merged.data(), (int32)merged.size());
+					unionCovered.swap(merged);
 					covered = unionCovered.data();
-					coveredCount = (int32)unionCovered.size();
+					coveredCount = mergedCount;
 				}
 			}
 			bool wantHidden = covered != nullptr && coveredCount > 0;

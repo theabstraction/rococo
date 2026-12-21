@@ -43,7 +43,6 @@ namespace
 	cstr const CLOTH_MATERIAL_FILE = "!textures/hv/materials/hi-rez/fabric.sexml"; // In assets-cooked, which -assets: stands in for
 	cstr const CLOTH_MATERIAL_NAME = "fabric.wool";
 	cstr const WEAVE_PIXEL_SHADER = "!shaders/compiled/g.weave.ps"; // gbuffer/g.weave.ps.hlsl: the procedural plain weave, no fabric texture
-	const RGBAb SHIRT_WOOL_COLOUR(128, 125, 121, 255);                        // The average colour of the fabric.wool colour map
 
 	// True if the weave shader is compiled and can be loaded. If it is not, the shirt keeps the fabric.wool material
 	bool IsWeaveShaderAvailable(Platform& platform)
@@ -84,17 +83,11 @@ namespace
 	// The doll stands beside the gallows, past the end of the beam, facing +x, the way the camera starts
 	const Vec3 DOLL_POSITION{ 0.15f, 1.85f, 0.0f };
 	constexpr float SHIRT_PARTICLE_RADIUS = 0.008f;
-	constexpr float SHIRT_UV_METRES = 0.5f;    // The pattern's metres a repeat of the texture covers
-	constexpr int32 MAX_GARMENT_COLLIDERS = 32;
-	constexpr int32 MAX_COLLIDER_TRIANGLES = 20000; // The body mesh the shirt keeps off is the most detailed LOD of her body with no more triangles than this
-	constexpr float SHIRT_MESH_CLEARANCE = 0.007f;   // Metres the shirt's particles are kept off the body mesh
-	constexpr float MESH_CAPSULE_BACKSTOP = 0.55f;   // The share of their radius the garment capsules keep when the body mesh is there: well inside her, so they only backstop the mesh and never hold a fitted waist or sleeve out
 
 	// The wireframe: a ribbon of this width along each edge, lifted off the cloth so it is seen from both sides
 	constexpr float WIRE_HALF_WIDTH = 0.0016f;
 	constexpr float WIRE_OFFSET = 0.0015f;
 	const RGBAb WIRE_COLOUR(255, 214, 120, 255);
-	const RGBAb SHIRT_FLAT_COLOUR(70, 96, 150, 255);
 
 	const Vec3 CAMERA_TARGET{ 0.0f, 0.0f, 1.65f };
 	const Vec3 CAMERA_TARGET_WITH_DOLL{ 0.1f, 0.85f, 1.45f };
@@ -132,113 +125,37 @@ namespace
 		mb.AddTriangle(a, d, c);
 	}
 
-	int32 FindBone(ArrayInternal<Geometry::Bone> bones, cstr name)
-	{
-		if (!name || !*name) return -1;
-		for (size_t i = 0; i < bones.nElements; i++)
-		{
-			cstr boneName = bones.data[i].boneName;
-			if (boneName && EqI(boneName, name)) return (int32)i;
-		}
-		return -1;
-	}
-
-	ETailorBodyPart ToTailorPart(EBodyPart part)
-	{
-		switch (part)
-		{
-		case EBodyPart::Pelvis: return ETailorBodyPart::Pelvis;
-		case EBodyPart::Torso: return ETailorBodyPart::Torso;
-		case EBodyPart::Head: return ETailorBodyPart::Head;
-		case EBodyPart::UpperArm: return ETailorBodyPart::UpperArm;
-		case EBodyPart::Forearm: return ETailorBodyPart::Forearm;
-		case EBodyPart::Thigh: return ETailorBodyPart::Thigh;
-		case EBodyPart::Shin: return ETailorBodyPart::Shin;
-		default: return ETailorBodyPart::Other;
-		}
-	}
-
-	// The doll as tailoring sees her: the world capsules of her body, from the bones the doll file names, and her frame. The adapter between the animatrix's doll and rococo.tailor
-	class DollTailoring final : public IDollTailoring
-	{
-	public:
-		std::vector<TailorCapsule> capsules;
-		Vec3 forward{ 1, 0, 0 };
-		Vec3 up{ 0, 0, 1 };
-
-		int32 BodyCapsuleCount() const override
-		{
-			return (int32)capsules.size();
-		}
-
-		TailorCapsule GetBodyCapsule(int32 index) const override
-		{
-			return index >= 0 && index < (int32)capsules.size() ? capsules[index] : TailorCapsule();
-		}
-
-		void GetBodyFrame(Vec3& outForward, Vec3& outUp) const override
-		{
-			outForward = forward;
-			outUp = up;
-		}
-	};
-
 	// A cloth drawn from its IClothPhysics: a mesh of front and back faces with UVs of its own at each corner, and its wireframe, a ribbon along each edge, both faces
-	// The sleeves' material for a sleeve colour: the bodice's own for Match, else the colour with a little of the fabric's weave blended over it, keeping the fabric's normal map
-	MaterialVertexData MakeSleeveMaterial(const MaterialVertexData& bodiceMaterial, EShirtSleeveColour colour)
-	{
-		if (colour == EShirtSleeveColour::MatchBodice) return bodiceMaterial;
 
-		RGBAb tint(244, 244, 246, 0);
-		switch (colour)
+	Apparel::GarmentMaterial ToGarmentMaterial(const MaterialVertexData& m)
+	{
+		Apparel::GarmentMaterial g;
+		g.colour = m.colour;
+		g.gloss = m.gloss;
+		g.keepsTextures = m.txColourId != TextureSliceId(-1);
+		return g;
+	}
+
+	// The renderer material of a garment material. One that keeps its textures takes the texture ids of the fabric in texturedBase
+	MaterialVertexData ToRendererMaterial(const Apparel::GarmentMaterial& g, const MaterialVertexData& texturedBase)
+	{
+		MaterialVertexData m = texturedBase;
+		m.colour = g.colour;
+		m.gloss = g.gloss;
+		if (!g.keepsTextures)
 		{
-		case EShirtSleeveColour::White: tint = RGBAb(244, 244, 246, 0); break;
-		case EShirtSleeveColour::Black: tint = RGBAb(34, 34, 40, 0); break;
-		case EShirtSleeveColour::Red:   tint = RGBAb(196, 44, 44, 0); break;
-		case EShirtSleeveColour::Blue:  tint = RGBAb(52, 112, 212, 0); break;
-		case EShirtSleeveColour::Green: tint = RGBAb(46, 148, 76, 0); break;
-		case EShirtSleeveColour::Navy:  tint = RGBAb(34, 52, 108, 0); break;
-		case EShirtSleeveColour::Gold:  tint = RGBAb(218, 174, 48, 0); break;
-		default: return bodiceMaterial;
+			m.txColourId = TextureSliceId(-1);
+			m.txNormalId = TextureSliceId(-1);
 		}
-
-		if (bodiceMaterial.txColourId != TextureSliceId(-1))
-		{
-			MaterialVertexData mat = bodiceMaterial;
-			mat.colour = RGBAb(tint.red, tint.green, tint.blue, 48);
-			return mat;
-		}
-		return MaterialVertexData::Untextured(tint, bodiceMaterial.gloss);
+		return m;
 	}
 
-	// The material of a part dyed with a colour chosen with the colour picker, as MakeSleeveMaterial dyes it with a preset
-	MaterialVertexData MakeTintedMaterial(const MaterialVertexData& bodiceMaterial, RGBAb tint)
+	// The materials of the shirt's parts, indexed by Apparel::EShirtMaterialKind, from the shirt's base material and the colours of the settings (rococo.apparel's rules)
+	void ShirtPartMaterials(const MaterialVertexData& baseMaterial, const ShirtSettings& settings, OUT MaterialVertexData parts[Apparel::SHIRT_MATERIAL_KIND_COUNT])
 	{
-		if (bodiceMaterial.txColourId != TextureSliceId(-1))
-		{
-			MaterialVertexData mat = bodiceMaterial;
-			mat.colour = RGBAb(tint.red, tint.green, tint.blue, 48);
-			return mat;
-		}
-		return MaterialVertexData::Untextured(RGBAb(tint.red, tint.green, tint.blue, 255), bodiceMaterial.gloss);
-	}
-
-	MaterialVertexData ShirtBodyMaterial(const MaterialVertexData& baseMaterial, const ShirtSettings& settings)
-	{
-		return settings.useCustomBodyColour ? MakeTintedMaterial(baseMaterial, settings.customBodyColour) : MakeSleeveMaterial(baseMaterial, settings.bodyColour);
-	}
-
-	// The cuffs' material: the sleeves' for Match, else the preset colour, as the sleeves take theirs
-		MaterialVertexData ShirtSleeveMaterial(const MaterialVertexData& bodyMaterial, const ShirtSettings& settings)
-	{
-		return settings.useCustomSleeveColour ? MakeTintedMaterial(bodyMaterial, settings.customSleeveColour) : MakeSleeveMaterial(bodyMaterial, settings.sleeveColour);
-	}
-
-MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, const ShirtSettings& settings)
-	{
-		MaterialVertexData sleeveMaterial = settings.useCustomSleeveColour ? MakeTintedMaterial(bodyMaterial, settings.customSleeveColour) : MakeSleeveMaterial(bodyMaterial, settings.sleeveColour);
-		if (settings.useCustomCuffColour) return MakeTintedMaterial(bodyMaterial, settings.customCuffColour);
-		return settings.cuffColour == EShirtSleeveColour::MatchBodice ? sleeveMaterial : MakeSleeveMaterial(bodyMaterial, settings.cuffColour);
+		Apparel::GarmentMaterial g[Apparel::SHIRT_MATERIAL_KIND_COUNT];
+		Apparel::GetShirtPartMaterials(ToGarmentMaterial(baseMaterial), settings, g);
+		for (int32 k = 0; k < Apparel::SHIRT_MATERIAL_KIND_COUNT; k++) parts[k] = ToRendererMaterial(g[k], baseMaterial);
 	}
 
 	cstr ActiveClothWeaveShader(Platform& platform, EShirtWeave weave)
@@ -264,20 +181,6 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 		bool hasWire = false;
 		ROID solidId;
 		ROID wireBodyId;
-
-		// Layering with the trousers, as offsets of the particles from where the physics puts them, so the physics itself is unchanged
-		std::vector<Vec3> layerOffsets;
-		std::vector<uint8> hiddenEdges;     // Tucked: 1 for each edge below the cutoff
-		bool clipTucked = false;            // Tucked with the trousers on: the drawn shirt is clipped below the cutoff, and the mesh carries spare triangles
-		bool builtClipTucked = false;
-		float tuckCutoff = 0;
-		std::vector<float> clipHeights;     // Of the particles, along the body up, when the layering was worked out
-
-		Vec3 LayeredPosition(const Maths::Physics::PhysicsParticle* p, int32 c) const
-		{
-			Vec3 q = p[c].position;
-			return (size_t)c < layerOffsets.size() ? q + layerOffsets[(size_t)c] : q;
-		}
 
 		// The front of a triangle (a, b, c) of the physics, whose normal is Cross(b - a, c - a), is (a, c, b) in Rococo's winding, its back (a, b, c). uvOf gives the UV of each of its corners
 		template<class UV_OF> void Prepare(const IClothPhysics& physics, UV_OF uvOf)
@@ -321,143 +224,17 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			wireNormals.resize(12 * nEdges);
 		}
 
-		// Tucked: the shirt is clipped at the cutoff, by the heights the particles had when the layering was worked out, so the cut is a fixed line.
-		// tri is the physics triangle, face 0 front, 1 back. Writes the clipped triangles into the triangle's slot and its spare
-		void WriteClippedTriangle(const IClothPhysics& physics, size_t t, int32 face, size_t nTriangles)
-		{
-			size_t base = (face == 0 ? 0 : 3 * nTriangles) + 3 * t;
-			size_t spare = 6 * nTriangles + (face == 0 ? 0 : 3 * nTriangles) + 3 * t;
-			int32 c[3] = { corners[base], corners[base + 1], corners[base + 2] };
-			Vec3 p[3];
-			Vec3 nn[3];
-			float h[3] = { 0, 0, 0 };
-			for (int32 k = 0; k < 3; k++)
-			{
-				nn[k] = normals[base + k];
-				p[k] = LayeredPosition(physics.Particles(), c[k]) + nn[k] * FACE_OFFSET;
-				h[k] = (size_t)c[k] < clipHeights.size() ? clipHeights[(size_t)c[k]] : tuckCutoff;
-			}
-			Vec3 outP[6];
-			Vec3 outN[6];
-			int32 made = 0;
-			int32 above = 0;
-			for (int32 k = 0; k < 3; k++) if (h[k] >= tuckCutoff) above++;
-			if (above == 3)
-			{
-				for (int32 k = 0; k < 3; k++) { outP[k] = p[k]; outN[k] = nn[k]; }
-				made = 1;
-			}
-			else if (above > 0)
-			{
-				Vec3 polyP[4];
-				Vec3 polyN[4];
-				int32 nPoly = 0;
-				for (int32 i = 0; i < 3; i++)
-				{
-					int32 j = (i + 1) % 3;
-					bool inI = h[i] >= tuckCutoff;
-					bool inJ = h[j] >= tuckCutoff;
-					if (inI) { polyP[nPoly] = p[i]; polyN[nPoly] = nn[i]; nPoly++; }
-					if (inI != inJ)
-					{
-						float f = (tuckCutoff - h[i]) / (h[j] - h[i]);
-						polyP[nPoly] = p[i] + (p[j] - p[i]) * f;
-						polyN[nPoly] = nn[i] + (nn[j] - nn[i]) * f;
-						nPoly++;
-					}
-				}
-				if (nPoly >= 3)
-				{
-					for (int32 k = 0; k < 3; k++) { outP[k] = polyP[k]; outN[k] = polyN[k]; }
-					made = 1;
-					if (nPoly == 4)
-					{
-						outP[3] = polyP[0]; outP[4] = polyP[2]; outP[5] = polyP[3];
-						outN[3] = polyN[0]; outN[4] = polyN[2]; outN[5] = polyN[3];
-						made = 2;
-					}
-				}
-			}
-			for (int32 part = 0; part < 2; part++)
-			{
-				size_t at = part == 0 ? base : spare;
-				for (int32 k = 0; k < 3; k++)
-				{
-					bool has = part < made;
-					positions[at + k] = has ? outP[3 * part + k] : Vec3{ 0, 0, 0 };
-					normals[at + k] = has ? outN[3 * part + k] : nn[k];
-				}
-			}
-		}
-
-		// Tucked: the UVs of each triangle and its spare, clipped at the cutoff as WriteClippedTriangle clips their positions
-		void ClipUVs(size_t nTriangles)
-		{
-			for (int32 face = 0; face < 2; face++)
-			{
-				for (size_t t = 0; t < nTriangles; t++)
-				{
-					size_t base = (face == 0 ? 0 : 3 * nTriangles) + 3 * t;
-					size_t spare = 6 * nTriangles + base;
-					Vec2 uv[3] = { uvs[base], uvs[base + 1], uvs[base + 2] };
-					float h[3] = { 0, 0, 0 };
-					for (int32 k = 0; k < 3; k++)
-					{
-						int32 c = corners[base + k];
-						h[k] = (size_t)c < clipHeights.size() ? clipHeights[(size_t)c] : tuckCutoff;
-					}
-					Vec2 poly[4] = { uv[0], uv[1], uv[2], uv[2] };
-					int32 nPoly = 0;
-					int32 above = 0;
-					for (int32 k = 0; k < 3; k++) if (h[k] >= tuckCutoff) above++;
-					if (above == 1 || above == 2)
-					{
-						for (int32 i = 0; i < 3; i++)
-						{
-							int32 j = (i + 1) % 3;
-							bool inI = h[i] >= tuckCutoff;
-							bool inJ = h[j] >= tuckCutoff;
-							if (inI) poly[nPoly++] = uv[i];
-							if (inI != inJ)
-							{
-								float f = (tuckCutoff - h[i]) / (h[j] - h[i]);
-								poly[nPoly++] = uv[i] + (uv[j] - uv[i]) * f;
-							}
-						}
-					}
-					else
-					{
-						nPoly = 3;
-					}
-					for (int32 k = 0; k < 3; k++) uvs[base + k] = poly[k];
-					uvs[spare + 0] = poly[0];
-					uvs[spare + 1] = nPoly == 4 ? poly[2] : poly[1];
-					uvs[spare + 2] = nPoly == 4 ? poly[3] : poly[2];
-				}
-			}
-		}
-
 		void WriteSolid(const IClothPhysics& physics)
 		{
 			auto* p = physics.Particles();
 			auto* n = physics.Normals();
 			size_t half = corners.size() / 2;
-			size_t nTriangles = half / 3;
-			if (clipTucked && positions.size() == 2 * corners.size())
-			{
-				for (size_t t = 0; t < nTriangles; t++)
-				{
-					WriteClippedTriangle(physics, t, 0, nTriangles);
-					WriteClippedTriangle(physics, t, 1, nTriangles);
-				}
-				return;
-			}
 			for (size_t i = 0; i < corners.size(); i++)
 			{
 				int32 c = corners[i];
 				bool isFront = i < half;
 				Vec3 normal = isFront ? n[c] : -n[c];
-				positions[i] = LayeredPosition(p, c) + normal * FACE_OFFSET;
+				positions[i] = p[c].position + normal * FACE_OFFSET;
 				normals[i] = normal;
 			}
 		}
@@ -472,16 +249,8 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			{
 				int32 u = edges[2 * e];
 				int32 v = edges[2 * e + 1];
-				Vec3 pu = LayeredPosition(p, u);
-				Vec3 pv = LayeredPosition(p, v);
-				if (e < hiddenEdges.size() && hiddenEdges[e]) pu = pv = Vec3{ 0, 0, 0 };
-				else if (clipTucked && (size_t)u < clipHeights.size() && (size_t)v < clipHeights.size())
-				{
-					// Tucked: an edge crossing the cutoff ends on it
-					float hu = clipHeights[(size_t)u], hv = clipHeights[(size_t)v];
-					if (hu < tuckCutoff && hv > hu) pu = pu + (pv - pu) * ((tuckCutoff - hu) / (hv - hu));
-					else if (hv < tuckCutoff && hu > hv) pv = pv + (pu - pv) * ((tuckCutoff - hv) / (hu - hv));
-				}
+				Vec3 pu = p[u].position;
+				Vec3 pv = p[v].position;
 				Vec3 normal = NormalizeOr(n[u] + n[v], Vec3{ 0, 0, 1 });
 				Vec3 side = NormalizeOr(Cross(pv - pu, normal), Vec3{ 0, 0, 1 }) * WIRE_HALF_WIDTH;
 
@@ -506,56 +275,22 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			}
 		}
 
-		// Tucked: an edge with both ends below the cutoff is not drawn in the wireframe
-		void ComputeHiddenEdges()
-		{
-			hiddenEdges.clear();
-			if (!clipTucked) return;
-			hiddenEdges.assign(edges.size() / 2, 0);
-			for (size_t e = 0; e < hiddenEdges.size(); e++)
-			{
-				size_t u = (size_t)edges[2 * e], v = (size_t)edges[2 * e + 1];
-				bool belowU = u < clipHeights.size() && clipHeights[u] < tuckCutoff;
-				bool belowV = v < clipHeights.size() && clipHeights[v] < tuckCutoff;
-				hiddenEdges[e] = belowU && belowV ? 1 : 0;
-			}
-		}
-
-		// sleeveTriangles, if given, marks the triangles of the sleeves (one a physics triangle), which are drawn with sleeveMaterial
-		// sleeveTriangles, if given, marks each physics triangle: 1 a sleeve, 2 a cuff band, 3 a cuff's turned-in lip (darkened), drawn with sleeveMaterial or cuffMaterial
-		void Build(Platform& platform, const IClothPhysics& physics, const MaterialVertexData& material, const std::vector<uint8>* sleeveTriangles = nullptr, const MaterialVertexData& sleeveMaterial = MaterialVertexData(), const MaterialVertexData& cuffMaterial = MaterialVertexData())
+		void Build(Platform& platform, const IClothPhysics& physics, const MaterialVertexData& material)
 		{
 			WriteSolid(physics);
 			WriteWire(physics);
 			auto& mb = platform.graphics.meshes;
-			size_t nTriangles = corners.size() / 6;
-			builtClipTucked = clipTucked;
-			if (clipTucked)
-			{
-				positions.resize(2 * corners.size());
-				normals.resize(2 * corners.size());
-				// The spares take the UVs of the triangles they belong to
-				uvs.resize(2 * corners.size());
-				ClipUVs(nTriangles);
-				WriteSolid(physics);
-			}
 
 			mb.Begin(to_fstring(meshName));
 			for (size_t i = 0; i + 2 < positions.size(); i += 3)
 			{
-				size_t t = nTriangles > 0 ? (i / 3) % nTriangles : 0;
-				int32 mark = sleeveTriangles && t < sleeveTriangles->size() ? (*sleeveTriangles)[t] : 0;
-				MaterialVertexData lipMaterial = cuffMaterial;
-				lipMaterial.colour = RGBAb((uint8)(cuffMaterial.colour.red * 0.45f), (uint8)(cuffMaterial.colour.green * 0.45f), (uint8)(cuffMaterial.colour.blue * 0.45f), cuffMaterial.colour.alpha);
-				MaterialVertexData collarCreaseMaterial = material;
-				collarCreaseMaterial.colour = RGBAb((uint8)(material.colour.red * 0.65f), (uint8)(material.colour.green * 0.65f), (uint8)(material.colour.blue * 0.65f), material.colour.alpha);
 				ObjectVertex v[3];
 				for (int32 k = 0; k < 3; k++)
 				{
 					v[k].position = positions[i + k];
 					v[k].normal = normals[i + k];
 					v[k].uv = uvs[i + k];
-					v[k].material = mark == 5 ? collarCreaseMaterial : mark == 3 ? lipMaterial : mark == 2 ? cuffMaterial : mark == 1 ? sleeveMaterial : material;
+					v[k].material = material;
 				}
 				mb.AddTriangle(v[0], v[1], v[2]);
 			}
@@ -623,7 +358,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 		bool isTextured = false;
 		MaterialVertexData clothMaterial = MaterialVertexData::Untextured(CANVAS_COLOUR, 0.05f);
 		float clothGloss = 0.05f;   // The gloss of the hanging cloth, chosen in the Clothing panel or by (Clothing (ClothGloss ...))
-		MaterialVertexData shirtMaterial = MaterialVertexData::Untextured(SHIRT_FLAT_COLOUR, 0.05f);
+		MaterialVertexData shirtMaterial = ToRendererMaterial(Apparel::ShirtBaseMaterial(false, false), MaterialVertexData());
 		bool isShirtWoven = false;                  // The shirt is drawn with the weave shader, dyed with its vertex colours
 		ShirtSettings shirtSettings;             // The tailored shirt's fit and sleeve colour
 		bool showTrousers = false;
@@ -634,13 +369,11 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 		SoleLiftState soleLift;
 		TrousersSettings trousersSettings;
 		int32 trouserSkinLinkDebug = 0; // ESkinLinkDebug of the trousers' skin link debug draw
-		std::vector<uint8> shirtSleeveTriangles;    // 1 for each shirt triangle of a sleeve, in the physics' triangle order
 		HString materialText;
 
 		// The physics, rococo.tailor's
 		AutoFree<IClothPhysicsSupervisor> flag;
-		AutoFree<IClothPhysicsSupervisor> shirt;
-		AutoFree<ITailorSupervisor> tailor;
+		AutoFree<Apparel::IClothShirtGeometry> clothShirt; // The doll as tailoring sees her, her body mesh and her live-physics shirt, in the world, from rococo.apparel
 		ClothDrawing flagDrawing;
 		ClothDrawing shirtDrawing;
 		ParticleCapsule capsules[3];
@@ -665,21 +398,11 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 		ROID dollBodyId;
 		ROID dollAppendageIds[MAX_DOLL_APPENDAGES];
 		int32 dollAppendageCount = 0;
-		DollTailoring dollBody;
-		TailorMeasurements measurements;
-		bool hasMeasurements = false;
-		ParticleCapsule garmentColliders[MAX_GARMENT_COLLIDERS];
-		std::vector<Vec3> bodyColliderVertices;                           // Her body mesh in the world, as she stands, for the shirt to keep off
-		std::vector<Maths::Triangulation::IndexTriangle> bodyColliderTriangles;
-		int32 bodyColliderLod = -1;
-		int32 garmentColliderCount = 0;
 		HString dollText;
 		HString shirtText;
 
 		// The skin link debug draw of her shirt: the regions of her body triangles and of the shirt's particles, and the links of the last draw
 		int32 skinLinkDebug = 0; // ESkinLinkDebug: 0 off, 1 all links, 2 seams and suspect links
-		std::vector<uint32> bodyTriangleRegions;
-		std::vector<uint32> shirtParticleRegions;
 		std::vector<Tailor::SkinTransferDebugLink> debugLinks;
 		std::vector<Vec3> shirtParticlePositions;
 		Components::ROID linkDebugId;
@@ -687,9 +410,6 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 		bool isDiagOverlay = false;
 		Components::ROID diagOverlayId;
 		bool isDiagOverlayInScene = false;
-		std::vector<Tailor::ShirtSeamEdge> shirtSeamEdges;
-		std::vector<uint8> shirtPinnedFlags;
-		std::vector<int32> shirtTrianglePanels;
 		std::vector<Vec3> shirtPrevPositions;
 
 		// The free camera: where it is, and where it looks, as the yaw of its view anticlockwise from the world's x axis seen from above and the pitch of its view up from level.
@@ -706,8 +426,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			wind.yaw = (0_degrees).ToRadians();
 			wind.gustiness = 0.5f;
 			flag = CreateClothPhysics();
-			shirt = CreateClothPhysics();
-			tailor = CreateTailor();
+			clothShirt = Apparel::CreateClothShirtGeometry();
 			flagDrawing.meshName = CLOTH_MESH;
 			flagDrawing.wireName = CLOTH_WIRE_MESH;
 			shirtDrawing.meshName = SHIRT_MESH;
@@ -755,9 +474,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			for (int32 i = 0; i < dollAppendageCount; i++) Deprecate(dollAppendageIds[i]);
 			dollAppendageCount = 0;
 			hasDoll = false;
-			bodyColliderVertices.clear();
-			bodyColliderTriangles.clear();
-			bodyColliderLod = -1;
+			clothShirt->ClearDoll();
 		}
 
 		void DestroyEntities()
@@ -830,7 +547,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			// The shirt is drawn with the procedural weave shader, dyed with its vertex colours, rather than with the fabric.wool texture. The flag keeps the texture
 			if (IsWeaveShaderAvailable(platform))
 			{
-				shirtMaterial = MaterialVertexData::Untextured(SHIRT_WOOL_COLOUR, 0.05f);
+				shirtMaterial = ToRendererMaterial(Apparel::ShirtBaseMaterial(true, false), MaterialVertexData());
 				isShirtWoven = true;
 			}
 		}
@@ -944,10 +661,10 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			ClothPhysicsSettings t = s;
 			t.particleRadius = SHIRT_PARTICLE_RADIUS;
 			t.arealDensity = 0.15f; // A cotton jersey
-			shirt->SetSettings(t);
+			clothShirt->SetPhysicsSettings(t);
 
 			flag->SetWind(wind, isWindOn);
-			shirt->SetWind(wind, isWindOn && isShirtWindOn);
+			clothShirt->SetWind(wind, isWindOn && isShirtWindOn);
 		}
 
 		// Lays the cloth over the beam and down its +x side, at rest: the anchored row a little over to -x on the top of the beam, round the beam to its +x side, then straight down
@@ -1007,7 +724,6 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 		void CreateDoll()
 		{
 			DestroyDoll();
-			hasMeasurements = false;
 			if (doll.path.length() == 0)
 			{
 				dollText = "no doll in the config";
@@ -1055,47 +771,28 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 
 				hasDoll = true;
 
-				// Her capsules, from the bones of her bind pose
-				auto bones = subModel->GetBoneArray();
-				auto& rig = doll.weaponRig;
-				dollBody.capsules.clear();
-				for (int32 i = 0; i < rig.capsuleCount && i < MAX_BODY_CAPSULES; i++)
+				// Her capsules, from the bones of her bind pose, and her body mesh, through rococo.apparel, in the world where she stands
+				Apparel::DollApparelInput input;
+				std::vector<const Geometry::ISubModel*> appendageModels((size_t)max(dollAppendageCount, 0), nullptr);
+				for (int32 i = 0; i < dollAppendageCount; i++)
 				{
-					auto& c = rig.capsules[i];
-					int32 from = FindBone(bones, c.from.c_str());
-					int32 to = FindBone(bones, c.to.c_str());
-					if (from < 0 || to < 0) Throw(0, "(BodyCapsule (Name %s) ...): her skeleton has no bone %s", c.name.c_str(), from < 0 ? c.from.c_str() : c.to.c_str());
-
-					Vec3 fromOffset{ 0, 0, 0 };
-					Vec3 toOffset{ 0, 0, 0 };
-					TransformDirection(model, c.fromOffset, fromOffset);
-					TransformDirection(model, c.toOffset, toOffset);
-
-					TailorCapsule capsule;
-					capsule.a = (model * pose->GetBindWorld(from)).GetPosition() + fromOffset;
-					capsule.b = (model * pose->GetBindWorld(to)).GetPosition() + toOffset;
-					capsule.radius = c.radius;
-					capsule.part = ToTailorPart(c.part);
-					dollBody.capsules.push_back(capsule);
+					// Hair cards are thin strips that stand off the head and would push a collar or neckline about, as well as adding many small triangles, so the shirt does not keep off them.
+					// The doll file names the groom's hair sub model Hair
+					if (i < doll.appendageCount && EqI(doll.appendages[i].c_str(), "Hair")) continue;
+					auto appendageSkeleton = API::ForISkeletonComponent::Get(dollAppendageIds[i]);
+					appendageModels[(size_t)i] = appendageSkeleton ? appendageSkeleton->DollSubModel() : nullptr;
 				}
-
-				Vec3 forward{ 1, 0, 0 };
-				TransformDirection(model, doll.modelForward, forward);
-				dollBody.forward = NormalizeOr(forward, Vec3{ 1, 0, 0 });
-				dollBody.up = Vec3{ 0, 0, 1 };
-
-				MakeBodyColliderMesh(*subModel, model);
-
-				hasMeasurements = tailor->TryMeasure(dollBody, measurements);
-				bodyTriangleRegions.assign(bodyColliderTriangles.size(), Tailor::BodyRegionMask::Any);
-				if (hasMeasurements && !bodyColliderTriangles.empty())
-				{
-					Tailor::ClassifyBodyTrianglesByRegion(dollBody, measurements, bodyColliderVertices.data(), (int32)bodyColliderVertices.size(), bodyColliderTriangles.data(), (int32)bodyColliderTriangles.size(), bodyTriangleRegions.data());
-				}
-				garmentColliderCount = hasMeasurements ? tailor->GetGarmentColliders(dollBody, measurements, garmentColliders, MAX_GARMENT_COLLIDERS) : 0;
+				input.body = subModel;
+				input.pose = pose;
+				input.appendages = appendageModels.empty() ? nullptr : appendageModels.data();
+				input.appendageCount = dollAppendageCount;
+				input.modelForward = doll.modelForward;
+				input.capsules = doll.weaponRig.capsules;
+				input.capsuleCount = doll.weaponRig.capsuleCount;
+				clothShirt->SetDoll(input, model);
 
 				char text[256];
-				SafeFormat(text, "%s, %d body capsules%s", doll.path.c_str(), (int32)dollBody.capsules.size(), hasMeasurements ? "" : " (no Torso capsule: no shirt)");
+				SafeFormat(text, "%s, %d body capsules%s", doll.path.c_str(), clothShirt->BodyCapsuleCount(), clothShirt->HasMeasurements() ? "" : " (no Torso capsule: no shirt)");
 				dollText = text;
 			}
 			catch (IException& ex)
@@ -1107,84 +804,94 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			}
 		}
 
-		// Adds the triangles of one sub model of her doll to the shirt's collider: the most detailed LOD of it with no more than MAX_COLLIDER_TRIANGLES triangles, or the least
-		// detailed if none is that small, in the world as she stands in her bind pose, through her model matrix. Returns the LOD taken, or -1 if the sub model has none
-		int32 AppendColliderMesh(const Geometry::ISubModel& subModel, const Matrix4x4& model)
+		// Makes the shirt's solid and wire meshes from the draw arrays of rococo.apparel, as ClothDrawing::Build made them for the shirt,
+		// each triangle with the material of its part, by its Apparel::EShirtMaterialKind
+		void BuildShirtMeshes()
 		{
-			int32 lodCount = subModel.GetLODCount();
-			if (lodCount <= 0) return -1;
+			clothShirt->RefreshDraw();
+			const Vec3* positions = nullptr;
+			const Vec3* normals = nullptr;
+			int32 positionCount = 0;
+			clothShirt->GetSolidDraw(positions, normals, positionCount);
+			const Vec2* uvs = clothShirt->SolidUVs();
+			int32 kindCount = 0;
+			const uint8* kinds = clothShirt->TriangleMaterialKinds(kindCount);
+			int32 nTriangles = clothShirt->DrawTriangleCount();
 
-			auto triangleCount = [](const Geometry::ILod& lod)
-			{
-				size_t total = 0;
-				for (int32 i = 0; i < lod.GetSectionCount(); i++) total += lod.GetSection(i).GetTriangleArray().nElements;
-				return total;
-			};
+			MaterialVertexData parts[Apparel::SHIRT_MATERIAL_KIND_COUNT];
+			ShirtPartMaterials(GlossedShirtMaterial(), shirtSettings, parts);
 
-			int32 chosen = lodCount - 1;
-			for (int32 l = 0; l < lodCount; l++)
+			auto& mb = platform.graphics.meshes;
+			mb.Begin(to_fstring(shirtDrawing.meshName));
+			for (int32 i = 0; i + 2 < positionCount; i += 3)
 			{
-				if (triangleCount(subModel.Lod(l)) <= (size_t)MAX_COLLIDER_TRIANGLES)
+				size_t t = nTriangles > 0 ? ((size_t)i / 3) % (size_t)nTriangles : 0;
+				int32 mark = kinds && t < (size_t)kindCount ? kinds[t] : 0;
+				ObjectVertex v[3];
+				for (int32 k = 0; k < 3; k++)
 				{
-					chosen = l;
-					break;
+					v[k].position = positions[i + k];
+					v[k].normal = normals[i + k];
+					v[k].uv = uvs[i + k];
+					v[k].material = mark > 0 && mark < Apparel::SHIRT_MATERIAL_KIND_COUNT ? parts[mark] : parts[0];
 				}
+				mb.AddTriangle(v[0], v[1], v[2]);
 			}
+			mb.End(true, false);
+			mb.SetShadowCasting(to_fstring(shirtDrawing.meshName), true);
+			AABB bounds;
+			shirtDrawing.hasMesh = mb.TryGetByName(shirtDrawing.meshName, shirtDrawing.meshId, bounds);
 
-			auto& lod = subModel.Lod(chosen);
-			auto vertices = lod.GetVertexArray();
-			int32 first = (int32)bodyColliderVertices.size();
-			bodyColliderVertices.reserve(bodyColliderVertices.size() + vertices.nElements);
-			for (size_t i = 0; i < vertices.nElements; i++)
+			const Vec3* wirePositions = nullptr;
+			const Vec3* wireNormals = nullptr;
+			int32 wireCount = 0;
+			clothShirt->GetWireDraw(wirePositions, wireNormals, wireCount);
+			auto wireMaterial = MaterialVertexData::Untextured(WIRE_COLOUR, 0.0f);
+			mb.Begin(to_fstring(shirtDrawing.wireName));
+			for (int32 i = 0; i + 2 < wireCount; i += 3)
 			{
-				bodyColliderVertices.push_back(TransformPosition(model, vertices.data[i].position));
-			}
-
-			bodyColliderTriangles.reserve(bodyColliderTriangles.size() + triangleCount(lod));
-			for (int32 i = 0; i < lod.GetSectionCount(); i++)
-			{
-				auto sectionTriangles = lod.GetSection(i).GetTriangleArray();
-				for (size_t t = 0; t < sectionTriangles.nElements; t++)
+				ObjectVertex v[3];
+				for (int32 k = 0; k < 3; k++)
 				{
-					auto& tri = sectionTriangles.data[t];
-					Maths::Triangulation::IndexTriangle corners;
-					corners.a = first + tri.A;
-					corners.b = first + tri.B;
-					corners.c = first + tri.C;
-					bodyColliderTriangles.push_back(corners);
+					v[k].position = wirePositions[i + k];
+					v[k].normal = wireNormals[i + k];
+					v[k].uv = Vec2{ 0, 0 };
+					v[k].material = wireMaterial;
 				}
+				mb.AddTriangle(v[0], v[1], v[2]);
 			}
-			return chosen;
+			mb.End(true, false);
+			mb.SetShadowCasting(to_fstring(shirtDrawing.wireName), false);
+			shirtDrawing.hasWire = mb.TryGetByName(shirtDrawing.wireName, shirtDrawing.wireId, bounds);
 		}
 
-		// The triangles of her doll for the shirt to keep off: those of her body sub model and of every appendage drawn with her that is skin, such as a head and neck mesh that reaches
-		// down over the clavicles where the body mesh is open, but not her hair. Any doll will do: the C++ knows no LOD, section or bone of hers
-		void MakeBodyColliderMesh(const Geometry::ISubModel& subModel, const Matrix4x4& model)
+		// Only the shirt mesh that shows is rewritten, from the draw arrays of rococo.apparel
+		void UpdateShirtDrawing()
 		{
-			bodyColliderVertices.clear();
-			bodyColliderTriangles.clear();
-			bodyColliderLod = AppendColliderMesh(subModel, model);
-			int32 bodyTriangleCount = (int32)bodyColliderTriangles.size();
-
-			for (int32 i = 0; i < dollAppendageCount; i++)
+			auto& meshes = platform.graphics.renderer.Meshes();
+			if (isWireframe)
 			{
-				auto appendageSkeleton = API::ForISkeletonComponent::Get(dollAppendageIds[i]);
-				auto* appendageModel = appendageSkeleton ? appendageSkeleton->DollSubModel() : nullptr;
-				// Hair cards are thin strips that stand off the head and would push a collar or neckline about, as well as adding many small triangles, so the shirt does not keep off them.
-				// The doll file names the groom's hair sub model Hair
-				if (i < doll.appendageCount && EqI(doll.appendages[i].c_str(), "Hair")) continue;
-				if (appendageModel) AppendColliderMesh(*appendageModel, model);
+				if (!shirtDrawing.hasWire) return;
+				clothShirt->RefreshDrawn(true);
+				const Vec3* positions = nullptr;
+				const Vec3* normals = nullptr;
+				int32 count = 0;
+				clothShirt->GetWireDraw(positions, normals, count);
+				meshes.UpdateDynamicPositionsAndNormals(shirtDrawing.wireId, positions, normals, (uint32)count);
 			}
-
-			// Surfaces of a appendage inside her body, such as the inside of her neck, would hide particles inside her from the collider: drop them
-			if (bodyTriangleCount > 0 && (int32)bodyColliderTriangles.size() > bodyTriangleCount)
+			else
 			{
-				int32 kept = Tailor::RemoveAppendageTrianglesInsideBody(bodyColliderVertices.data(), (int32)bodyColliderVertices.size(), bodyColliderTriangles.data(), (int32)bodyColliderTriangles.size(), bodyTriangleCount);
-				bodyColliderTriangles.resize((size_t)kept);
+				if (!shirtDrawing.hasMesh) return;
+				clothShirt->RefreshDrawn(false);
+				const Vec3* positions = nullptr;
+				const Vec3* normals = nullptr;
+				int32 count = 0;
+				clothShirt->GetSolidDraw(positions, normals, count);
+				meshes.UpdateDynamicPositionsAndNormals(shirtDrawing.meshId, positions, normals, (uint32)count);
 			}
 		}
 
-		// Drafts the shirt to her measurements, cuts and sews it on MPlat's cloth tesselator and takes it into the physics, placed round her
+		// Drafts the shirt to her measurements, cuts and sews it on MPlat's cloth tesselator and takes it into the physics, placed round her, through rococo.apparel
 		void CreateShirt()
 		{
 			hasShirt = false;
@@ -1194,11 +901,9 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			isLinkDebugInScene = false;
 			ShirtDiag::DestroyOverlayMesh(platform, diagOverlayId);
 			isDiagOverlayInScene = false;
-			shirtSeamEdges.clear();
-			shirtPinnedFlags.clear();
-			shirtTrianglePanels.clear();
+			clothShirt->ClearShirt();
 			shirtPrevPositions.clear();
-			if (!hasDoll || !hasMeasurements)
+			if (!hasDoll || !clothShirt->HasMeasurements())
 			{
 				shirtText = hasDoll ? "her doll file has no Torso capsule to measure" : "no doll";
 				return;
@@ -1206,118 +911,16 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 
 			try
 			{
-				auto& tess = platform.tesselators.cloth;
-				ShirtStyle style;
-				style.narrowness = shirtSettings.narrowness;
-				style.lengthBelowWaist = shirtSettings.lengthBelowWaist;
-				style.sleeveLength = shirtSettings.sleeveLength;
-				style.upperArmTaper = shirtSettings.upperArmTaper;
-				style.wristTaper = shirtSettings.wristTaper;
-				style.cuffHeight = shirtSettings.cuffHeight;
-				style.collarStyle = (int32)shirtSettings.collar;
-				tailor->DraftShirt(measurements, style, tess);
+				clothShirt->BuildShirt(shirtSettings);
 
-				const uint32 bodiceRegions = Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Pelvis;
-				const uint32 collarRegions = Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Head;
-				int32 panelCount = tess.PanelCount();
-				std::vector<uint32> panelRegions((size_t)max(panelCount, 1), bodiceRegions);
-				for (int32 p = 0; p < panelCount; p++)
-				{
-					cstr pName = tess.PanelName(ID_CLOTH_PANEL(p));
-					if (EqI(pName, "Left Sleeve") || Strings::EndsWithI(pName, "Left Cuff") || Strings::EndsWithI(pName, "Left Lip Cuff")) panelRegions[(size_t)p] = Tailor::BodyRegionMask::LeftArm;
-					else if (EqI(pName, "Right Sleeve") || Strings::EndsWithI(pName, "Right Cuff") || Strings::EndsWithI(pName, "Right Lip Cuff")) panelRegions[(size_t)p] = Tailor::BodyRegionMask::RightArm;
-					else if (EqI(pName, "Collar")) panelRegions[(size_t)p] = collarRegions;
-					else panelRegions[(size_t)p] = bodiceRegions;
-				}
-				shirtParticleRegions.assign((size_t)max(tess.ParticleCount(), 0), Tailor::BodyRegionMask::Any);
-				Tailor::ClassifyClothParticlesByPanelRegions(tess, panelRegions.data(), panelCount, shirtParticleRegions.data());
-
-				// The UVs of each corner are the pattern coordinates of its panel, a texture repeat every SHIRT_UV_METRES
-				std::vector<Vec2> cornerUVs;
-				int32 nTriangles = tess.TriangleCount();
-				cornerUVs.resize(3 * (size_t)nTriangles);
-				auto* vt = tess.VertexTriangles();
-				auto* vertices = tess.Vertices();
-				for (int32 t = 0; t < nTriangles; t++)
-				{
-					const int32 corner[3] = { vt[t].a, vt[t].b, vt[t].c };
-					for (int32 k = 0; k < 3; k++)
-					{
-						cornerUVs[3 * t + k] = vertices[corner[k]].pattern * (1.0f / SHIRT_UV_METRES);
-					}
-				}
-
-				shirt->LoadFromTesselator(tess);
-
-				// Her body mesh fits the shirt; the capsules, drawn well in under it, only backstop it. The shirt as placed is moved out of the mesh before it drapes
-				bool hasBodyMesh = !bodyColliderTriangles.empty();
-				ParticleCapsule shirtCapsules[MAX_GARMENT_COLLIDERS];
-				for (int32 i = 0; i < garmentColliderCount; i++)
-				{
-					shirtCapsules[i] = garmentColliders[i];
-					if (hasBodyMesh) shirtCapsules[i].radius *= MESH_CAPSULE_BACKSTOP;
-				}
-				shirt->SetColliders(shirtCapsules, garmentColliderCount);
-				if (hasBodyMesh)
-				{
-					shirt->SetColliderMesh(bodyColliderVertices.data(), (int32)bodyColliderVertices.size(), bodyColliderTriangles.data(), (int32)bodyColliderTriangles.size(), SHIRT_MESH_CLEARANCE);
-				}
-				else
-				{
-					shirt->SetColliderMesh(nullptr, 0, nullptr, 0, 0);
-				}
-
-				// IClothPhysics drops triangles that a seam made degenerate, so the corners are matched to its triangles in order, skipping those
-				std::vector<int32> kept;
-				auto* pt = tess.ParticleTriangles();
-				for (int32 t = 0; t < nTriangles; t++)
-				{
-					if (pt[t].a == pt[t].b || pt[t].b == pt[t].c || pt[t].c == pt[t].a) continue;
-					kept.push_back(t);
-				}
-
-				shirtDrawing.Prepare(*shirt, [&cornerUVs, &kept](int32 t, int32 corner)
-				{
-					return cornerUVs[3 * (size_t)kept[t] + corner];
-				});
-				shirt->UpdateNormals();
-				shirtSleeveTriangles.assign((size_t)max(shirt->TriangleCount(), 0), 0);
-				shirtTrianglePanels.assign((size_t)max(shirt->TriangleCount(), 0), 0);
-				for (int32 t = 0; t < shirt->TriangleCount() && (size_t)t < kept.size(); t++)
-				{
-					ID_CLOTH_PANEL panelId = vertices[vt[kept[(size_t)t]].a].panel;
-					cstr pName = tess.PanelName(panelId);
-					shirtTrianglePanels[(size_t)t] = panelId.value;
-					uint8 mark = 0;
-					if (EqI(pName, "Left Sleeve") || EqI(pName, "Right Sleeve")) mark = 1;
-					else if (Strings::EndsWithI(pName, "Cuff"))
-					{
-						float minY = 0.0f;
-						for (int32 k = 0; k < 3; k++) minY = min(minY, cornerUVs[3 * (size_t)kept[(size_t)t] + k].y * SHIRT_UV_METRES);
-						mark = minY < -shirtSettings.cuffHeight - 0.0005f ? 3 : 2;
-					}
-					else if (EqI(pName, "Collar"))
-					{
-						float maxY = 0.0f;
-						for (int32 k = 0; k < 3; k++) maxY = max(maxY, cornerUVs[3 * (size_t)kept[(size_t)t] + k].y * SHIRT_UV_METRES);
-						mark = maxY < 0.019f ? 5 : 4;
-					}
-					shirtSleeveTriangles[(size_t)t] = mark;
-				}
-				int32 seamCount = Tailor::ExtractShirtSeamEdges(tess, nullptr, 0);
-				shirtSeamEdges.resize((size_t)max(seamCount, 0));
-				if (seamCount > 0) Tailor::ExtractShirtSeamEdges(tess, shirtSeamEdges.data(), seamCount);
-				int32 nP = shirt->ParticleCount();
-				auto* pArr = shirt->Particles();
-				shirtPinnedFlags.assign((size_t)max(nP, 0), 0);
+				int32 nP = clothShirt->ParticleCount();
+				auto* pArr = clothShirt->Particles();
 				shirtPrevPositions.resize((size_t)max(nP, 0));
 				for (int32 pi = 0; pi < nP; pi++)
 				{
-					shirtPinnedFlags[(size_t)pi] = pArr[pi].inverseMass <= 0.0f ? 1 : 0;
 					shirtPrevPositions[(size_t)pi] = pArr[pi].position;
 				}
-				MaterialVertexData bodyMat = ShirtBodyMaterial(GlossedShirtMaterial(), shirtSettings);
-				shirtDrawing.Build(platform, *shirt, bodyMat, &shirtSleeveTriangles, ShirtSleeveMaterial(bodyMat, shirtSettings), ShirtCuffMaterial(bodyMat, shirtSettings));
+				BuildShirtMeshes();
 				if (isShirtWoven)
 				{
 					platform.graphics.meshes.SetSpecialAmbientShader(to_fstring(SHIRT_MESH), "!shaders/compiled/object.vs"_fstring, to_fstring(ActiveClothWeaveShader(platform, shirtSettings.weave)), false);
@@ -1327,15 +930,15 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 				hasShirt = true;
 
 				ClothPhysicsStats shirtStats;
-				shirt->GetStats(shirtStats);
+				clothShirt->GetStats(shirtStats);
 				char text[256];
 				if (shirtStats.meshTriangles > 0)
 				{
-					SafeFormat(text, "4 panels, %d particles, %d tris, body mesh %d tris (LOD%d)", shirt->ParticleCount(), shirt->TriangleCount(), shirtStats.meshTriangles, bodyColliderLod);
+					SafeFormat(text, "4 panels, %d particles, %d tris, body mesh %d tris (LOD%d)", clothShirt->ParticleCount(), clothShirt->TriangleCount(), shirtStats.meshTriangles, clothShirt->BodyColliderLod());
 				}
 				else
 				{
-					SafeFormat(text, "4 panels, %d particles, %d tris, capsules only", shirt->ParticleCount(), shirt->TriangleCount());
+					SafeFormat(text, "4 panels, %d particles, %d tris, capsules only", clothShirt->ParticleCount(), clothShirt->TriangleCount());
 				}
 				shirtText = text;
 			}
@@ -1345,7 +948,6 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 				SafeFormat(text, "shirt: %s", ex.Message());
 				shirtText = text;
 			}
-			shirtDrawing.layerOffsets.clear();
 			ApplyShirtTrouserLayer();
 		}
 
@@ -1365,34 +967,42 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 				if (shirtBody) shirtBody->SetTransparency(transparency);
 			}
 
-			if (!IsLinkDebugWanted() || bodyColliderTriangles.empty())
+			int32 bodyTriangleCount = 0;
+			const auto* bodyTriangles = clothShirt->BodyColliderTriangles(bodyTriangleCount);
+			if (!IsLinkDebugWanted() || bodyTriangleCount == 0)
 			{
 				if (isLinkDebugInScene) { isLinkDebugInScene = false; RebuildSceneList(); }
 				return;
 			}
 
-			int32 n = shirt->ParticleCount();
-			auto* particles = shirt->Particles();
+			int32 n = clothShirt->ParticleCount();
+			auto* particles = clothShirt->Particles();
 			shirtParticlePositions.resize((size_t)n);
 			for (int32 i = 0; i < n; i++) shirtParticlePositions[(size_t)i] = particles[i].position;
 
-			std::vector<Tailor::GarmentSkinWeights> bodyWeights(bodyColliderVertices.size());
+			int32 bodyVertexCount = 0;
+			const Vec3* bodyVertices = clothShirt->BodyColliderVertices(bodyVertexCount);
+			int32 shirtRegionCount = 0;
+			const uint32* shirtRegions = clothShirt->ShirtParticleRegions(shirtRegionCount);
+			int32 bodyRegionCount = 0;
+			const uint32* bodyRegions = clothShirt->BodyTriangleRegions(bodyRegionCount);
+			std::vector<Tailor::GarmentSkinWeights> bodyWeights((size_t)bodyVertexCount);
 			std::vector<Tailor::GarmentSkinWeights> clothWeights((size_t)n);
 			debugLinks.assign((size_t)n, Tailor::SkinTransferDebugLink());
 			Tailor::SkinWeightTransferSettings transferSettings;
-			bool haveRegions = (int32)shirtParticleRegions.size() == n && bodyTriangleRegions.size() == bodyColliderTriangles.size();
+			bool haveRegions = shirtRegionCount == n && bodyRegionCount == bodyTriangleCount;
 			Tailor::TransferSkinWeights(
-				shirtParticlePositions.data(), n, shirt->Triangles(), shirt->TriangleCount(),
-				bodyColliderVertices.data(), bodyWeights.data(), (int32)bodyColliderVertices.size(),
-				bodyColliderTriangles.data(), (int32)bodyColliderTriangles.size(),
+				shirtParticlePositions.data(), n, clothShirt->Triangles(), clothShirt->TriangleCount(),
+				bodyVertices, bodyWeights.data(), bodyVertexCount,
+				bodyTriangles, bodyTriangleCount,
 				transferSettings, clothWeights.data(),
-				haveRegions ? shirtParticleRegions.data() : nullptr,
-				haveRegions ? bodyTriangleRegions.data() : nullptr,
+				haveRegions ? shirtRegions : nullptr,
+				haveRegions ? bodyRegions : nullptr,
 				debugLinks.data());
 
 			SkinLinks::BuildMesh(platform, SHIRT_LINK_MESH, (ESkinLinkDebug)skinLinkDebug, debugLinks.data(), (int32)debugLinks.size(),
-				shirtParticlePositions.data(), n, bodyColliderVertices.data(), (int32)bodyColliderVertices.size(),
-				bodyColliderTriangles.data(), (int32)bodyColliderTriangles.size(), linkDebugId);
+				shirtParticlePositions.data(), n, bodyVertices, bodyVertexCount,
+				bodyTriangles, bodyTriangleCount, linkDebugId);
 
 			bool want = (bool)linkDebugId;
 			if (want != isLinkDebugInScene)
@@ -1459,19 +1069,20 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 				return;
 			}
 
-			int32 n = shirt->ParticleCount();
-			auto* particles = shirt->Particles();
+			int32 n = clothShirt->ParticleCount();
+			auto* particles = clothShirt->Particles();
 			shirtParticlePositions.resize((size_t)n);
 			for (int32 i = 0; i < n; i++) shirtParticlePositions[(size_t)i] = particles[i].position;
 
+			int32 pinnedCount = 0, panelCount = 0, seamCount = 0, bodyVertexCount = 0, bodyTriangleCount = 0;
 			ShirtDiag::BuildOverlayMesh(
 				platform, "animatrix.cloth.shirt.diag",
 				shirtParticlePositions.data(), n,
-				shirt->Triangles(), shirt->TriangleCount(),
-				shirtPinnedFlags.data(), shirtTrianglePanels.data(),
-				shirtSeamEdges.data(), (int32)shirtSeamEdges.size(),
-				bodyColliderVertices.data(), (int32)bodyColliderVertices.size(),
-				bodyColliderTriangles.data(), (int32)bodyColliderTriangles.size(),
+				clothShirt->Triangles(), clothShirt->TriangleCount(),
+				clothShirt->PinnedFlags(pinnedCount), clothShirt->TrianglePanels(panelCount),
+				clothShirt->SeamEdges(seamCount), seamCount,
+				clothShirt->BodyColliderVertices(bodyVertexCount), bodyVertexCount,
+				clothShirt->BodyColliderTriangles(bodyTriangleCount), bodyTriangleCount,
 				diagOverlayId);
 
 			bool want = (bool)diagOverlayId;
@@ -1686,15 +1297,15 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			shirtMeshMs = 0;
 			if (isDollShown && isShirtOn && hasShirt)
 			{
-				int32 nPrev = shirt->ParticleCount();
-				auto* pPrev = shirt->Particles();
+				int32 nPrev = clothShirt->ParticleCount();
+				auto* pPrev = clothShirt->Particles();
 				shirtPrevPositions.resize((size_t)max(nPrev, 0));
 				for (int32 pi = 0; pi < nPrev; pi++) shirtPrevPositions[(size_t)pi] = pPrev[pi].position;
 				Time::ticks shirtStart = Time::TickCount();
-				shirt->Advance(frameDt);
+				clothShirt->Advance(frameDt);
 				Time::ticks shirtSimulated = Time::TickCount();
-				shirt->UpdateNormals();
-				shirtDrawing.Update(platform, *shirt, isWireframe);
+				clothShirt->UpdateNormals();
+				UpdateShirtDrawing();
 				Time::ticks shirtMeshed = Time::TickCount();
 				shirtSimulationMs = (float)Time::ToMilliseconds(shirtSimulated - shirtStart);
 				shirtMeshMs = (float)Time::ToMilliseconds(shirtMeshed - shirtSimulated);
@@ -1717,9 +1328,9 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			flagDrawing.Update(platform, *flag, isWireframe);
 			if (hasShirt)
 			{
-				shirt->Reset();
-				shirt->UpdateNormals();
-				shirtDrawing.Update(platform, *shirt, isWireframe);
+				clothShirt->Reset();
+				clothShirt->UpdateNormals();
+				UpdateShirtDrawing();
 			}
 		}
 
@@ -1778,10 +1389,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 		// into the world through the doll's model matrix; the offsets are drawn, so the physics is left as it is. No trousers means no layering
 		void ApplyShirtTrouserLayer()
 		{
-			shirtDrawing.layerOffsets.clear();
-			shirtDrawing.hiddenEdges.clear();
-			shirtDrawing.clipHeights.clear();
-			shirtDrawing.clipTucked = false;
+			clothShirt->ClearTrouserLayer();
 			if (hasShirt && showTrousers && trousers->IsCreated())
 			{
 				// Tucked: the waistband is flared out a little, so the tucked shirt stays behind it
@@ -1796,34 +1404,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 				Vec3 bodyUpWorld = NormalizeOr(TransformDirection(dollModel, Vec3{ 0, 0, 1 }), Vec3{ 0, 0, 1 });
 				float waistZ = Dot(TransformPosition(dollModel, Vec3{ 0, 0, trousers->WaistHeight() }), bodyUpWorld);
 
-				int32 nP = shirt->ParticleCount();
-				auto* particles = shirt->Particles();
-				std::vector<Vec3> shirtNow((size_t)max(nP, 0));
-				for (int32 i = 0; i < nP; i++) shirtNow[(size_t)i] = particles[i].position;
-				int32 nT = shirt->TriangleCount();
-				auto* tris = shirt->Triangles();
-				std::vector<int32> corners((size_t)max(nT, 0) * 3);
-				for (int32 t = 0; t < nT; t++)
-				{
-					corners[3 * (size_t)t] = tris[t].a;
-					corners[3 * (size_t)t + 1] = tris[t].b;
-					corners[3 * (size_t)t + 2] = tris[t].c;
-				}
-				std::vector<Vec3> layered;
-				LayerShirtOverTrousers(shirtNow.data(), nP, trouserWorld.data(), trouserCount, waistZ, bodyUpWorld, shirtSettings.tucked, layered);
-				if (layered.size() == shirtNow.size())
-				{
-					shirtDrawing.layerOffsets.resize(layered.size());
-					for (size_t i = 0; i < layered.size(); i++) shirtDrawing.layerOffsets[i] = layered[i] - shirtNow[i];
-					if (shirtSettings.tucked)
-					{
-						shirtDrawing.clipTucked = true;
-						shirtDrawing.tuckCutoff = waistZ - 0.015f;
-						shirtDrawing.clipHeights.resize(shirtNow.size());
-						for (size_t i = 0; i < shirtNow.size(); i++) shirtDrawing.clipHeights[i] = Dot(shirtNow[i], bodyUpWorld);
-					}
-				}
-				shirtDrawing.ComputeHiddenEdges();
+				clothShirt->LayerWithTrousers(trouserWorld.data(), trouserCount, waistZ, bodyUpWorld, shirtSettings.tucked);
 			}
 			else if (showTrousers && trousers->IsCreated())
 			{
@@ -1833,14 +1414,13 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			if (hasShirt)
 			{
 				// The clipped shirt carries spare triangles, so its mesh is made again, with its UVs clipped, whenever the clip changes
-				MaterialVertexData bodyMat = ShirtBodyMaterial(GlossedShirtMaterial(), shirtSettings);
-				shirtDrawing.Build(platform, *shirt, bodyMat, &shirtSleeveTriangles, ShirtSleeveMaterial(bodyMat, shirtSettings), ShirtCuffMaterial(bodyMat, shirtSettings));
+				BuildShirtMeshes();
 				if (auto body = API::ForIBodyComponent::Get(shirtDrawing.solidId)) body->SetMeshByName(to_fstring(SHIRT_MESH));
 				if (isShirtWoven)
 				{
 					platform.graphics.meshes.SetSpecialAmbientShader(to_fstring(SHIRT_MESH), "!shaders/compiled/object.vs"_fstring, to_fstring(ActiveClothWeaveShader(platform, shirtSettings.weave)), false);
 				}
-				shirtDrawing.Update(platform, *shirt, isWireframe);
+				UpdateShirtDrawing();
 			}
 		}
 
@@ -2004,8 +1584,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			{
 				if (colourChanged || glossChanged)
 				{
-					MaterialVertexData bodyMat = ShirtBodyMaterial(GlossedShirtMaterial(), shirtSettings);
-					shirtDrawing.Build(platform, *shirt, bodyMat, &shirtSleeveTriangles, ShirtSleeveMaterial(bodyMat, shirtSettings), ShirtCuffMaterial(bodyMat, shirtSettings));
+					BuildShirtMeshes();
 					if (auto body = API::ForIBodyComponent::Get(shirtDrawing.solidId)) body->SetMeshByName(to_fstring(SHIRT_MESH));
 				}
 				if (isShirtWoven)
@@ -2055,7 +1634,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			isWireframe = isOn;
 			if (!isActive) return;
 			flagDrawing.Update(platform, *flag, isWireframe);
-			if (hasShirt) shirtDrawing.Update(platform, *shirt, isWireframe);
+			if (hasShirt) UpdateShirtDrawing();
 			RebuildSceneList();
 		}
 
@@ -2077,16 +1656,16 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 				if (outError && outErrorCapacity > 0) SafeFormat(outError, outErrorCapacity, "turn on Shirt before dumping");
 				return false;
 			}
-			int32 n = shirt->ParticleCount();
-			auto* particles = shirt->Particles();
+			int32 n = clothShirt->ParticleCount();
+			auto* particles = clothShirt->Particles();
 			std::vector<Vec3> pos((size_t)n);
 			for (int32 i = 0; i < n; i++) pos[(size_t)i] = particles[i].position;
 
-			std::vector<Tailor::TailorCapsule> caps((size_t)dollBody.BodyCapsuleCount());
-			for (int32 ci = 0; ci < dollBody.BodyCapsuleCount(); ci++) caps[(size_t)ci] = dollBody.GetBodyCapsule(ci);
+			int32 capsuleCount = clothShirt->BodyCapsuleCount();
+			const Tailor::TailorCapsule* caps = clothShirt->BodyCapsules();
 			Vec3 fwd{ 1, 0, 0 };
 			Vec3 upVec{ 0, 0, 1 };
-			dollBody.GetBodyFrame(fwd, upVec);
+			clothShirt->GetBodyFrame(fwd, upVec);
 
 			ShirtDiag::SnapshotParams sp;
 			sp.modeName = "cloth";
@@ -2099,21 +1678,24 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			sp.skinLinkDebug = skinLinkDebug;
 			sp.bodyForward = fwd;
 			sp.bodyUp = upVec;
-			sp.capsules = caps.data();
-			sp.capsuleCount = (int32)caps.size();
+			sp.capsules = caps;
+			sp.capsuleCount = capsuleCount;
 			sp.clothPositions = pos.data();
 			sp.prevClothPositions = (int32)shirtPrevPositions.size() == n ? shirtPrevPositions.data() : nullptr;
 			sp.particleCount = n;
-			sp.clothTriangles = shirt->Triangles();
-			sp.triangleCount = shirt->TriangleCount();
-			sp.pinnedFlags = (int32)shirtPinnedFlags.size() == n ? shirtPinnedFlags.data() : nullptr;
-			sp.trianglePanels = (int32)shirtTrianglePanels.size() == shirt->TriangleCount() ? shirtTrianglePanels.data() : nullptr;
-			sp.seamEdges = shirtSeamEdges.data();
-			sp.seamEdgeCount = (int32)shirtSeamEdges.size();
-			sp.bodyVertices = bodyColliderVertices.data();
-			sp.bodyVertexCount = (int32)bodyColliderVertices.size();
-			sp.bodyTriangles = bodyColliderTriangles.data();
-			sp.bodyTriangleCount = (int32)bodyColliderTriangles.size();
+			int32 pinnedCount = 0, panelCount = 0, seamCount = 0, bodyVertexCount = 0, bodyTriangleCount = 0;
+			sp.clothTriangles = clothShirt->Triangles();
+			sp.triangleCount = clothShirt->TriangleCount();
+			const uint8* pinnedFlags = clothShirt->PinnedFlags(pinnedCount);
+			const int32* trianglePanels = clothShirt->TrianglePanels(panelCount);
+			sp.pinnedFlags = pinnedCount == n ? pinnedFlags : nullptr;
+			sp.trianglePanels = panelCount == clothShirt->TriangleCount() ? trianglePanels : nullptr;
+			sp.seamEdges = clothShirt->SeamEdges(seamCount);
+			sp.seamEdgeCount = seamCount;
+			sp.bodyVertices = clothShirt->BodyColliderVertices(bodyVertexCount);
+			sp.bodyVertexCount = bodyVertexCount;
+			sp.bodyTriangles = clothShirt->BodyColliderTriangles(bodyTriangleCount);
+			sp.bodyTriangleCount = bodyTriangleCount;
 			return ShirtDiag::WriteSnapshot(sp, outPath, outPathCapacity, outError, outErrorCapacity);
 		}
 
@@ -2198,10 +1780,10 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			if (t.hasShirt)
 			{
 				ClothPhysicsStats shirtStats;
-				shirt->GetStats(shirtStats);
+				clothShirt->GetStats(shirtStats);
 				t.shirtParticles = shirtStats.particles;
 				t.shirtLinks = shirtStats.links;
-				t.shirtTriangles = shirtDrawing.DrawnTriangles(isWireframe);
+				t.shirtTriangles = clothShirt->DrawnTriangles(isWireframe);
 				t.shirtMaxStretch = shirtStats.maxStretch;
 				t.shirtSimulationMs = shirtSimulationMs;
 				t.shirtMeshMs = shirtMeshMs;

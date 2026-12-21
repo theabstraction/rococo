@@ -58,10 +58,9 @@ namespace Rococo::Animatrix
 			const float* gloss = geometry->CornerGloss();
 			const float* ao = geometry->CornerAO();
 
-			RGBAb tint(settings.colour.red, settings.colour.green, settings.colour.blue, 255);
-			auto mat = Graphics::MaterialVertexData::Untextured(tint, 0.25f);
-			RGBAb upperTint(settings.upperColour.red, settings.upperColour.green, settings.upperColour.blue, 255);
-			auto upperMat = Graphics::MaterialVertexData::Untextured(upperTint, 0.35f);
+			// The sole and upper colours, and the AO rim, are rococo.apparel's rules (ShoeCornerColour). Each corner's gloss comes from rococo.apparel
+			auto mat = Graphics::MaterialVertexData::Untextured(Apparel::ShoeCornerColour(settings, false, 1.0f), 0.25f);
+			auto upperMat = Graphics::MaterialVertexData::Untextured(Apparel::ShoeCornerColour(settings, true, 1.0f), 0.35f);
 			auto& mb = platform.graphics.meshes;
 			mb.Begin(to_fstring(meshName.c_str()));
 			// Both sides, as the trousers are drawn, so the sole is seen whichever way the rim winds its triangles. The draw mesh already holds both sides, front then back
@@ -75,15 +74,7 @@ namespace Rococo::Animatrix
 					v[j].normal = nrm[c];
 					v[j].uv = uvs[c];
 					v[j].material = isUpper[c] ? upperMat : mat;
-					float a = ao[c];
-					if (a < 0.999f)
-					{
-						// The folded collar rim, darkened in proportion to the upper colour, so a new upper colour keeps the AO rim
-						RGBAb& col = v[j].material.colour;
-						col.red = (uint8)clamp((int32)(col.red * a + 0.5f), 0, 255);
-						col.green = (uint8)clamp((int32)(col.green * a + 0.5f), 0, 255);
-						col.blue = (uint8)clamp((int32)(col.blue * a + 0.5f), 0, 255);
-					}
+					v[j].material.colour = Apparel::ShoeCornerColour(settings, isUpper[c] != 0, ao[c]);
 					v[j].material.gloss = gloss[c];
 				}
 				mb.AddTriangle(v[0], v[1], v[2]);

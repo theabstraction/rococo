@@ -286,6 +286,7 @@ namespace Rococo::Animatrix
 	using Apparel::EShoeUpperStyle;
 	using Apparel::SolesSettings;
 	using Apparel::TrousersSettings;
+	using Apparel::ESkinLinkDebug;
 
 	// The page the toolbar puts on show
 	enum class EAnimatrixMode : int32
