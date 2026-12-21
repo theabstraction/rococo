@@ -473,6 +473,27 @@ namespace Rococo::Apparel
 			count = (int32)drawPositions.size();
 		}
 
+		// The finished draw corners, triangle by triangle, each with the trousers' material
+		void WriteDrawCorners(const TrousersSettings& settings, IApparelDrawSink& sink) const override
+		{
+			int32 count = (int32)drawPositions.size();
+			if (count <= 0 || drawUVs.size() != (size_t)count) return;
+			GarmentMaterial mat = TrouserMaterial(settings);
+			for (int32 i = 0; i + 2 < count; i += 3)
+			{
+				GarmentDrawCorner c[3];
+				for (int32 j = 0; j < 3; j++)
+				{
+					int32 k = i + j;
+					c[j].position = drawPositions[(size_t)k];
+					c[j].normal = k < (int32)drawNormals.size() ? drawNormals[(size_t)k] : Vec3{ 0, 0, 1 };
+					c[j].uv = drawUVs[(size_t)k];
+					c[j].material = mat;
+				}
+				sink.AddTriangle(c[0], c[1], c[2]);
+			}
+		}
+
 		const Vec2* DrawUVs(OUT int32& count) const override
 		{
 			count = (int32)drawUVs.size();

@@ -16,6 +16,37 @@
 
 namespace Rococo::Animatrix
 {
+	// Copies the finished draw corners rococo.apparel gives into the mesh builder, filling in the texture ids of textureSource for a material that keeps its textures
+	struct MeshBuilderDrawSink final : Apparel::IApparelDrawSink
+	{
+		Graphics::IMeshBuilder& mb;
+		const Graphics::MaterialVertexData& textureSource;
+
+		MeshBuilderDrawSink(Graphics::IMeshBuilder& _mb, const Graphics::MaterialVertexData& _textureSource) : mb(_mb), textureSource(_textureSource) {}
+
+		static Graphics::ObjectVertex ToVertex(const Apparel::GarmentDrawCorner& c, const Graphics::MaterialVertexData& textureSource)
+		{
+			Graphics::ObjectVertex v;
+			v.position = c.position;
+			v.normal = c.normal;
+			v.uv = c.uv;
+			v.material = textureSource;
+			v.material.colour = c.material.colour;
+			v.material.gloss = c.material.gloss;
+			if (!c.material.keepsTextures)
+			{
+				v.material.txColourId = Graphics::TextureSliceId(-1);
+				v.material.txNormalId = Graphics::TextureSliceId(-1);
+			}
+			return v;
+		}
+
+		void AddTriangle(const Apparel::GarmentDrawCorner& a, const Apparel::GarmentDrawCorner& b, const Apparel::GarmentDrawCorner& c) override
+		{
+			mb.AddTriangle(ToVertex(a, textureSource), ToVertex(b, textureSource), ToVertex(c, textureSource));
+		}
+	};
+
 	class SkinnedTrousers final : public ISkinnedTrousers
 	{
 		Components::ROID entityId;
@@ -68,24 +99,11 @@ namespace Rococo::Animatrix
 				Throw(0, "The trousers mesh %s cannot be rebuilt: the trousers have %d draw corners, but %d UVs", meshName.c_str(), count, uvs ? uvCount : 0);
 			}
 
-			// The colour and gloss are rococo.apparel's rules
-			auto trouserMaterial = Apparel::TrouserMaterial(settings);
-			auto mat = Graphics::MaterialVertexData::Untextured(trouserMaterial.colour, trouserMaterial.gloss);
+			// The colour and gloss are rococo.apparel's rules: it gives the finished draw corners with their material
 			auto& mb = platform.graphics.meshes;
 			mb.Begin(to_fstring(meshName.c_str()));
-			for (int32 i = 0; i + 2 < count; i += 3)
-			{
-				Graphics::ObjectVertex v[3];
-				for (int32 j = 0; j < 3; j++)
-				{
-					int32 c = i + j;
-					v[j].position = pos[c];
-					v[j].normal = nrm[c];
-					v[j].uv = uvs[c];
-					v[j].material = mat;
-				}
-				mb.AddTriangle(v[0], v[1], v[2]);
-			}
+			MeshBuilderDrawSink sink(mb, Graphics::MaterialVertexData());
+			geometry->WriteDrawCorners(settings, sink);
 			mb.End(true, false);
 			// The trousers cast shadows, as the body did under them
 			mb.SetShadowCasting(to_fstring(meshName.c_str()), true);
@@ -265,6 +283,11 @@ namespace Rococo::Animatrix
 		{
 			// As before, the trousers are put back in the bind pose, and the next Update poses them again
 			if (geometry) geometry->SetWaistbandFlare(flareMetres);
+		}
+
+		Apparel::ISkinnedTrousersGeometry* Geometry() override
+		{
+			return geometry;
 		}
 
 		float WaistHeight() const override { return IsCreated() ? geometry->WaistHeight() : 0.0f; }

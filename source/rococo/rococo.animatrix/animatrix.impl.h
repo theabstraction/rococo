@@ -48,6 +48,8 @@ namespace Rococo::Animatrix
 		virtual void SetMeshDensityExp(Platform& platform, int32 densityExp) = 0;
 		// Layers the shirt with the trousers: tucked hides the shirt below the trouser waist, untucked lets its bottom out over the trouser surface. Null trousers means no trousers
 		virtual void SetTrouserLayer(const Vec3* trouserBindPositions, int32 trouserCount, float waistHeight, cr_vec3 up, bool tucked) = 0;
+		// The shirt of rococo.apparel behind this shirt, for the outfit (Apparel::IApparelOutfit) that layers it with the trousers
+		[[nodiscard]] virtual Apparel::ISkinnedShirtGeometry* Geometry() = 0;
 		// Moves the shirt with the doll bodyId and skins it from the doll's pose
 		virtual void Update(Platform& platform, Components::ROID bodyId) = 0;
 		// Removes the shirt's entity
@@ -95,6 +97,8 @@ namespace Rococo::Animatrix
 			[[nodiscard]] virtual float WaistHeight() const = 0;
 			// Flares the top 3 cm of the waistband out radially by up to flareMetres at the waist, so a tucked shirt stays hidden behind it. 0 restores the settled waistband
 		virtual void SetWaistbandFlare(float flareMetres) = 0;
+		// The trousers of rococo.apparel behind these trousers, for the outfit (Apparel::IApparelOutfit) that layers the shirt with them
+		[[nodiscard]] virtual Apparel::ISkinnedTrousersGeometry* Geometry() = 0;
 		// The settled bind-pose trouser particles, valid while the trousers are created
 			[[nodiscard]] virtual const Vec3* BindPositions(OUT int32& count) const = 0;
 			virtual void Free() = 0;

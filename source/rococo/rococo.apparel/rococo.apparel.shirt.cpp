@@ -286,6 +286,35 @@ namespace Rococo::Apparel
 		}
 
 		// UVs and material kind of each draw corner, in draw order, as the mesh build adds them. Tucked: the spares follow, front then back, each taking the UVs of the triangle it belongs to, clipped as that triangle is
+		// The finished solid draw corners, triangle by triangle, each triangle with the material of its part, as the animatrix's mesh build gave them
+		void WriteDrawCorners(const GarmentMaterial& baseMaterial, const ShirtSettings& colours, IApparelDrawSink& sink) const override
+		{
+			std::vector<Vec2> cornerUVs;
+			std::vector<uint8> cornerKinds;
+			GetDrawAttributes(cornerUVs, cornerKinds);
+			int32 count = (int32)drawPositions.size();
+			if (count <= 0 || cornerUVs.size() != (size_t)count || cornerKinds.size() != (size_t)count) return;
+
+			GarmentMaterial parts[SHIRT_MATERIAL_KIND_COUNT];
+			GetShirtPartMaterials(baseMaterial, colours, parts);
+
+			for (int32 i = 0; i + 2 < count; i += 3)
+			{
+				uint8 kind = cornerKinds[(size_t)i];
+				const GarmentMaterial& mat = parts[kind < SHIRT_MATERIAL_KIND_COUNT ? kind : 0];
+				GarmentDrawCorner c[3];
+				for (int32 j = 0; j < 3; j++)
+				{
+					int32 k = i + j;
+					c[j].position = drawPositions[(size_t)k];
+					c[j].normal = k < (int32)drawNormals.size() ? drawNormals[(size_t)k] : Vec3{ 0, 0, 1 };
+					c[j].uv = cornerUVs[(size_t)k];
+					c[j].material = mat;
+				}
+				sink.AddTriangle(c[0], c[1], c[2]);
+			}
+		}
+
 		void GetDrawAttributes(std::vector<Vec2>& uvs, std::vector<uint8>& kinds) const override
 		{
 			uvs.clear(); kinds.clear();

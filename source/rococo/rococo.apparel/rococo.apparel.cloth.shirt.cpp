@@ -693,6 +693,32 @@ namespace Rococo::Apparel
 			count = (int32)wirePositions.size();
 		}
 
+		// The finished solid draw corners, triangle by triangle, each triangle with the material of its shirt part, by its Apparel::EShirtMaterialKind,
+		// as the Cloth stage's mesh build gave them
+		void WriteSolidDrawCorners(const GarmentMaterial& baseMaterial, const ShirtSettings& settings, IApparelDrawSink& sink) const override
+		{
+			int32 positionCount = (int32)positions.size();
+			if (positionCount <= 0 || uvs.size() < (size_t)positionCount || normals.size() < (size_t)positionCount) return;
+			int32 nTriangles = (int32)(corners.size() / 6);
+			GarmentMaterial parts[SHIRT_MATERIAL_KIND_COUNT];
+			GetShirtPartMaterials(baseMaterial, settings, parts);
+			for (int32 i = 0; i + 2 < positionCount; i += 3)
+			{
+				size_t t = nTriangles > 0 ? ((size_t)i / 3) % (size_t)nTriangles : 0;
+				int32 mark = t < shirtTriangleKinds.size() ? shirtTriangleKinds[t] : 0;
+				const GarmentMaterial& mat = mark > 0 && mark < SHIRT_MATERIAL_KIND_COUNT ? parts[mark] : parts[0];
+				GarmentDrawCorner c[3];
+				for (int32 k = 0; k < 3; k++)
+				{
+					c[k].position = positions[(size_t)(i + k)];
+					c[k].normal = normals[(size_t)(i + k)];
+					c[k].uv = uvs[(size_t)(i + k)];
+					c[k].material = mat;
+				}
+				sink.AddTriangle(c[0], c[1], c[2]);
+			}
+		}
+
 		int32 DrawnTriangles(bool isWireframe) const override
 		{
 			return isWireframe ? (int32)(wirePositions.size() / 3) : (int32)(corners.size() / 3);

@@ -22,6 +22,37 @@ namespace Rococo::Animatrix
 	using namespace Rococo::Components;
 
 
+	// Copies the finished draw corners rococo.apparel gives into the mesh builder, filling in the texture ids of textureSource for a material that keeps its textures
+	struct MeshBuilderDrawSink final : Apparel::IApparelDrawSink
+	{
+		Graphics::IMeshBuilder& mb;
+		const Graphics::MaterialVertexData& textureSource;
+
+		MeshBuilderDrawSink(Graphics::IMeshBuilder& _mb, const Graphics::MaterialVertexData& _textureSource) : mb(_mb), textureSource(_textureSource) {}
+
+		static Graphics::ObjectVertex ToVertex(const Apparel::GarmentDrawCorner& c, const Graphics::MaterialVertexData& textureSource)
+		{
+			Graphics::ObjectVertex v;
+			v.position = c.position;
+			v.normal = c.normal;
+			v.uv = c.uv;
+			v.material = textureSource;
+			v.material.colour = c.material.colour;
+			v.material.gloss = c.material.gloss;
+			if (!c.material.keepsTextures)
+			{
+				v.material.txColourId = Graphics::TextureSliceId(-1);
+				v.material.txNormalId = Graphics::TextureSliceId(-1);
+			}
+			return v;
+		}
+
+		void AddTriangle(const Apparel::GarmentDrawCorner& a, const Apparel::GarmentDrawCorner& b, const Apparel::GarmentDrawCorner& c) override
+		{
+			mb.AddTriangle(ToVertex(a, textureSource), ToVertex(b, textureSource), ToVertex(c, textureSource));
+		}
+	};
+
 	class ShoeSoles final : public IShoeSoles
 	{
 		Components::ROID entityId;
@@ -53,32 +84,13 @@ namespace Rococo::Animatrix
 			{
 				Throw(0, "The soles mesh %s cannot be rebuilt: the built soles have no draw corners", meshName.c_str());
 			}
-			const Vec2* uvs = geometry->CornerUVs();
-			const uint8* isUpper = geometry->CornerIsUpper();
-			const float* gloss = geometry->CornerGloss();
-			const float* ao = geometry->CornerAO();
 
-			// The sole and upper colours, and the AO rim, are rococo.apparel's rules (ShoeCornerColour). Each corner's gloss comes from rococo.apparel
-			auto mat = Graphics::MaterialVertexData::Untextured(Apparel::ShoeCornerColour(settings, false, 1.0f), 0.25f);
-			auto upperMat = Graphics::MaterialVertexData::Untextured(Apparel::ShoeCornerColour(settings, true, 1.0f), 0.35f);
+			// The sole and upper colours, the AO rim and each corner's gloss are rococo.apparel's rules: it gives the finished draw corners with their materials
 			auto& mb = platform.graphics.meshes;
 			mb.Begin(to_fstring(meshName.c_str()));
 			// Both sides, as the trousers are drawn, so the sole is seen whichever way the rim winds its triangles. The draw mesh already holds both sides, front then back
-			for (int32 i = 0; i + 2 < count; i += 3)
-			{
-				Graphics::ObjectVertex v[3];
-				for (int32 j = 0; j < 3; j++)
-				{
-					int32 c = i + j;
-					v[j].position = pos[c];
-					v[j].normal = nrm[c];
-					v[j].uv = uvs[c];
-					v[j].material = isUpper[c] ? upperMat : mat;
-					v[j].material.colour = Apparel::ShoeCornerColour(settings, isUpper[c] != 0, ao[c]);
-					v[j].material.gloss = gloss[c];
-				}
-				mb.AddTriangle(v[0], v[1], v[2]);
-			}
+			MeshBuilderDrawSink sink(mb, Graphics::MaterialVertexData());
+			geometry->WriteDrawCorners(settings, sink);
 			mb.End(true, false);
 			mb.SetShadowCasting(to_fstring(meshName.c_str()), true);
 			AABB bounds;

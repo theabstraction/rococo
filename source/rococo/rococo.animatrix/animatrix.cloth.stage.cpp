@@ -150,13 +150,36 @@ namespace
 		return m;
 	}
 
-	// The materials of the shirt's parts, indexed by Apparel::EShirtMaterialKind, from the shirt's base material and the colours of the settings (rococo.apparel's rules)
-	void ShirtPartMaterials(const MaterialVertexData& baseMaterial, const ShirtSettings& settings, OUT MaterialVertexData parts[Apparel::SHIRT_MATERIAL_KIND_COUNT])
+	// Copies the finished draw corners rococo.apparel gives into the mesh builder, filling in the texture ids of textureSource for a material that keeps its textures
+	struct MeshBuilderDrawSink final : Apparel::IApparelDrawSink
 	{
-		Apparel::GarmentMaterial g[Apparel::SHIRT_MATERIAL_KIND_COUNT];
-		Apparel::GetShirtPartMaterials(ToGarmentMaterial(baseMaterial), settings, g);
-		for (int32 k = 0; k < Apparel::SHIRT_MATERIAL_KIND_COUNT; k++) parts[k] = ToRendererMaterial(g[k], baseMaterial);
-	}
+		IMeshBuilder& mb;
+		const MaterialVertexData& textureSource;
+
+		MeshBuilderDrawSink(IMeshBuilder& _mb, const MaterialVertexData& _textureSource) : mb(_mb), textureSource(_textureSource) {}
+
+		static ObjectVertex ToVertex(const Apparel::GarmentDrawCorner& c, const MaterialVertexData& textureSource)
+		{
+			ObjectVertex v;
+			v.position = c.position;
+			v.normal = c.normal;
+			v.uv = c.uv;
+			v.material = textureSource;
+			v.material.colour = c.material.colour;
+			v.material.gloss = c.material.gloss;
+			if (!c.material.keepsTextures)
+			{
+				v.material.txColourId = TextureSliceId(-1);
+				v.material.txNormalId = TextureSliceId(-1);
+			}
+			return v;
+		}
+
+		void AddTriangle(const Apparel::GarmentDrawCorner& a, const Apparel::GarmentDrawCorner& b, const Apparel::GarmentDrawCorner& c) override
+		{
+			mb.AddTriangle(ToVertex(a, textureSource), ToVertex(b, textureSource), ToVertex(c, textureSource));
+		}
+	};
 
 	cstr ActiveClothWeaveShader(Platform& platform, EShirtWeave weave)
 	{
@@ -363,6 +386,7 @@ namespace
 		ShirtSettings shirtSettings;             // The tailored shirt's fit and sleeve colour
 		bool showTrousers = false;
 		AutoFree<ISkinnedTrousers> trousers = CreateSkinnedTrousers();
+		AutoFree<Apparel::IApparelOutfit> outfit = Apparel::CreateApparelOutfit(); // Layers the shirt with the trousers, and flares the waistband
 		bool showSoles = false;
 		AutoFree<IShoeSoles> soles = CreateShoeSoles();
 		SolesSettings solesSettings;
@@ -809,34 +833,12 @@ namespace
 		void BuildShirtMeshes()
 		{
 			clothShirt->RefreshDraw();
-			const Vec3* positions = nullptr;
-			const Vec3* normals = nullptr;
-			int32 positionCount = 0;
-			clothShirt->GetSolidDraw(positions, normals, positionCount);
-			const Vec2* uvs = clothShirt->SolidUVs();
-			int32 kindCount = 0;
-			const uint8* kinds = clothShirt->TriangleMaterialKinds(kindCount);
-			int32 nTriangles = clothShirt->DrawTriangleCount();
-
-			MaterialVertexData parts[Apparel::SHIRT_MATERIAL_KIND_COUNT];
-			ShirtPartMaterials(GlossedShirtMaterial(), shirtSettings, parts);
-
+			// Which shirt part each draw triangle belongs to, and the materials of the parts, are rococo.apparel's: it gives the finished draw corners with their materials
 			auto& mb = platform.graphics.meshes;
 			mb.Begin(to_fstring(shirtDrawing.meshName));
-			for (int32 i = 0; i + 2 < positionCount; i += 3)
-			{
-				size_t t = nTriangles > 0 ? ((size_t)i / 3) % (size_t)nTriangles : 0;
-				int32 mark = kinds && t < (size_t)kindCount ? kinds[t] : 0;
-				ObjectVertex v[3];
-				for (int32 k = 0; k < 3; k++)
-				{
-					v[k].position = positions[i + k];
-					v[k].normal = normals[i + k];
-					v[k].uv = uvs[i + k];
-					v[k].material = mark > 0 && mark < Apparel::SHIRT_MATERIAL_KIND_COUNT ? parts[mark] : parts[0];
-				}
-				mb.AddTriangle(v[0], v[1], v[2]);
-			}
+			MaterialVertexData shirtBase = GlossedShirtMaterial();
+			MeshBuilderDrawSink sink(mb, shirtBase);
+			clothShirt->WriteSolidDrawCorners(ToGarmentMaterial(shirtBase), shirtSettings, sink);
 			mb.End(true, false);
 			mb.SetShadowCasting(to_fstring(shirtDrawing.meshName), true);
 			AABB bounds;
@@ -1387,30 +1389,21 @@ namespace
 
 		// Layers the cloth shirt with the trousers, as the skinned shirt is layered. The shirt's particles are where the physics has them now and the trousers are taken
 		// into the world through the doll's model matrix; the offsets are drawn, so the physics is left as it is. No trousers means no layering
+		// The outfit of rococo.apparel layers the cloth shirt with the trousers, applies the tuck and flares the waistband, from what is shown and the tucked setting
 		void ApplyShirtTrouserLayer()
 		{
-			clothShirt->ClearTrouserLayer();
-			if (hasShirt && showTrousers && trousers->IsCreated())
+			Apparel::OutfitVisibility shown;
+			shown.isShirtShown = isShirtOn && hasShirt;
+			shown.isTrousersShown = showTrousers && trousers->IsCreated();
+			shown.tucked = shirtSettings.tucked;
+			outfit->BeginClothShirtLayer(clothShirt, trousers->Geometry(), hasShirt, isShirtOn, shown);
+			if (shown.isTrousersShown)
 			{
-				// Tucked: the waistband is flared out a little, so the tucked shirt stays behind it
-				trousers->SetWaistbandFlare(isShirtOn && shirtSettings.tucked ? 0.005f : 0.0f);
-				if (isDollShown && hasDoll) trousers->Update(platform, dollBodyId);
-				int32 trouserCount = 0;
-				const Vec3* trouserBind = trousers->BindPositions(trouserCount);
-				Matrix4x4 dollModel = Matrix4x4::Identity();
-				if (auto dollBodyComponent = API::ForIBodyComponent::Get(dollBodyId)) dollModel = dollBodyComponent->Model();
-				std::vector<Vec3> trouserWorld((size_t)max(trouserCount, 0));
-				for (int32 i = 0; i < trouserCount; i++) trouserWorld[(size_t)i] = TransformPosition(dollModel, trouserBind[i]);
-				Vec3 bodyUpWorld = NormalizeOr(TransformDirection(dollModel, Vec3{ 0, 0, 1 }), Vec3{ 0, 0, 1 });
-				float waistZ = Dot(TransformPosition(dollModel, Vec3{ 0, 0, trousers->WaistHeight() }), bodyUpWorld);
-
-				clothShirt->LayerWithTrousers(trouserWorld.data(), trouserCount, waistZ, bodyUpWorld, shirtSettings.tucked);
-			}
-			else if (showTrousers && trousers->IsCreated())
-			{
-				trousers->SetWaistbandFlare(0.0f);
 				if (isDollShown && hasDoll) trousers->Update(platform, dollBodyId);
 			}
+			Matrix4x4 dollModel = Matrix4x4::Identity();
+			if (auto dollBodyComponent = API::ForIBodyComponent::Get(dollBodyId)) dollModel = dollBodyComponent->Model();
+			outfit->LayerClothShirt(clothShirt, trousers->Geometry(), hasShirt, shown, dollModel);
 			if (hasShirt)
 			{
 				// The clipped shirt carries spare triangles, so its mesh is made again, with its UVs clipped, whenever the clip changes

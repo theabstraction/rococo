@@ -152,6 +152,37 @@ namespace Rococo::Animatrix
 
 
 
+	// Copies the finished draw corners rococo.apparel gives into the mesh builder, filling in the texture ids of textureSource for a material that keeps its textures
+	struct MeshBuilderDrawSink final : Apparel::IApparelDrawSink
+	{
+		Graphics::IMeshBuilder& mb;
+		const Graphics::MaterialVertexData& textureSource;
+
+		MeshBuilderDrawSink(Graphics::IMeshBuilder& _mb, const Graphics::MaterialVertexData& _textureSource) : mb(_mb), textureSource(_textureSource) {}
+
+		static Graphics::ObjectVertex ToVertex(const Apparel::GarmentDrawCorner& c, const Graphics::MaterialVertexData& textureSource)
+		{
+			Graphics::ObjectVertex v;
+			v.position = c.position;
+			v.normal = c.normal;
+			v.uv = c.uv;
+			v.material = textureSource;
+			v.material.colour = c.material.colour;
+			v.material.gloss = c.material.gloss;
+			if (!c.material.keepsTextures)
+			{
+				v.material.txColourId = Graphics::TextureSliceId(-1);
+				v.material.txNormalId = Graphics::TextureSliceId(-1);
+			}
+			return v;
+		}
+
+		void AddTriangle(const Apparel::GarmentDrawCorner& a, const Apparel::GarmentDrawCorner& b, const Apparel::GarmentDrawCorner& c) override
+		{
+			mb.AddTriangle(ToVertex(a, textureSource), ToVertex(b, textureSource), ToVertex(c, textureSource));
+		}
+	};
+
 	class SkinnedShirt final : public ISkinnedShirt
 	{
 		static constexpr cstr MATERIAL_FILE = "!textures/hv/materials/hi-rez/fabric.sexml";
@@ -284,7 +315,7 @@ namespace Rococo::Animatrix
 				Throw(0, "The shirt mesh %s cannot be rebuilt: the shirt has %d draw corners, but %d UVs and %d material kinds", shirtMeshName.c_str(), count, (int32)cornerUVs.size(), (int32)cornerKinds.size());
 			}
 
-			// The colours of the parts are rococo.apparel's rules
+			// The colours of the parts, and which part each corner belongs to, are rococo.apparel's: it gives the finished draw corners with their materials
 			ShirtSettings colours;
 			colours.bodyColour = bodyColour;
 			colours.sleeveColour = sleeveColour;
@@ -295,32 +326,11 @@ namespace Rococo::Animatrix
 			colours.customSleeveColour = customSleeveColour;
 			colours.useCustomCuffColour = useCustomCuffColour;
 			colours.customCuffColour = customCuffColour;
-			Apparel::GarmentMaterial parts[Apparel::SHIRT_MATERIAL_KIND_COUNT];
-			Apparel::GetShirtPartMaterials(ToGarmentMaterial(bodiceMaterial), colours, parts);
-			Graphics::MaterialVertexData partMaterials[Apparel::SHIRT_MATERIAL_KIND_COUNT];
-			for (int32 k = 0; k < Apparel::SHIRT_MATERIAL_KIND_COUNT; k++) partMaterials[k] = ToRendererMaterial(parts[k], bodiceMaterial);
-
-			auto matForKind = [&](uint8 kind) -> const Graphics::MaterialVertexData&
-			{
-				return partMaterials[kind < Apparel::SHIRT_MATERIAL_KIND_COUNT ? kind : 0];
-			};
 
 			auto& mb = platform.graphics.meshes;
 			mb.Begin(to_fstring(shirtMeshName.c_str()));
-			for (int32 i = 0; i + 2 < count; i += 3)
-			{
-				Graphics::ObjectVertex v[3];
-				const auto& mat = matForKind(cornerKinds[(size_t)i]);
-				for (int32 j = 0; j < 3; j++)
-				{
-					int32 c = i + j;
-					v[j].position = pos[c];
-					v[j].normal = nrm[c];
-					v[j].uv = cornerUVs[(size_t)c];
-					v[j].material = mat;
-				}
-				mb.AddTriangle(v[0], v[1], v[2]);
-			}
+			MeshBuilderDrawSink sink(mb, bodiceMaterial);
+			geometry->WriteDrawCorners(ToGarmentMaterial(bodiceMaterial), colours, sink);
 			mb.End(true, false);
 			// The shirt casts shadows, as the body did under it: the body triangles it covers are collapsed, so without this their shadow is lost
 			mb.SetShadowCasting(to_fstring(shirtMeshName.c_str()), true);
@@ -369,6 +379,11 @@ namespace Rococo::Animatrix
 		void SetTrouserLayer(const Vec3* trouserBindPositions, int32 trouserCount, float waistHeight, cr_vec3 up, bool tucked) override
 		{
 			if (geometry) geometry->SetTrouserLayer(trouserBindPositions, trouserCount, waistHeight, up, tucked);
+		}
+
+		Apparel::ISkinnedShirtGeometry* Geometry() override
+		{
+			return geometry;
 		}
 
 		void Free() override

@@ -40,6 +40,9 @@ namespace Rococo::Apparel
 {
 	using Rococo::Strings::HString;
 
+	struct GarmentMaterial;
+	ROCOCO_INTERFACE IApparelDrawSink;
+
 	// ---- Style settings, shared with the animatrix, which names them as it always did ----
 
 	enum class EShirtSleeveColour : int32
@@ -197,6 +200,8 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual const uint8* CornerIsUpper() const = 0;
 		[[nodiscard]] virtual const float* CornerGloss() const = 0;
 		[[nodiscard]] virtual const float* CornerAO() const = 0;
+		// The finished draw corners, each with the colour of its sole or upper, darkened by its AO, and its gloss, for the caller to copy into its renderer mesh. See IApparelDrawSink
+		virtual void WriteDrawCorners(const SolesSettings& settings, IApparelDrawSink& sink) const = 0;
 		// The body triangles, LOD 0 in the order the renderer mesh bakes them, of the feet hidden below the entrance of a closed shoe or open-toe shoe. All 0 for soles only and sandals
 		[[nodiscard]] virtual const uint8* HiddenFootTriangles(OUT int32& count) const = 0;
 		virtual void Clear() = 0;
@@ -250,6 +255,8 @@ namespace Rococo::Apparel
 		virtual void GetDrawMesh(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT int32& count) const = 0;
 		// UVs and material kind of each draw corner, in draw order, for the mesh build. kind: 0 bodice, 1 sleeve, 2 cuff band, 3 cuff turned-in lip, 4 collar/lapel outer, 5 collar/lapel stand crease
 		virtual void GetDrawAttributes(std::vector<Vec2>& uvs, std::vector<uint8>& kinds) const = 0;
+		// The finished solid draw corners, with the material of each corner's part, for the caller to copy into its renderer mesh. See IApparelDrawSink
+		virtual void WriteDrawCorners(const GarmentMaterial& baseMaterial, const ShirtSettings& colours, IApparelDrawSink& sink) const = 0;
 		// The skin link debug data. UpdateSkinLinks skins the body vertices from the pose
 		virtual void UpdateSkinLinks(Dolls::Skinning::ISkeletonPose& pose) = 0;
 		[[nodiscard]] virtual SkinLinkData GetSkinLinkData() const = 0;
@@ -280,6 +287,8 @@ namespace Rococo::Apparel
 		virtual void GetDrawMesh(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT int32& count) const = 0;
 		// UVs of each draw corner, in draw order
 		[[nodiscard]] virtual const Vec2* DrawUVs(OUT int32& count) const = 0;
+		// The finished draw corners, each with the trousers' material, for the caller to copy into its renderer mesh. See IApparelDrawSink
+		virtual void WriteDrawCorners(const TrousersSettings& settings, IApparelDrawSink& sink) const = 0;
 		virtual void UpdateSkinLinks(Dolls::Skinning::ISkeletonPose& pose) = 0;
 		[[nodiscard]] virtual SkinLinkData GetSkinLinkData() const = 0;
 		// The height of the trouser waist, along the body up axis, while the trousers are built. 0 otherwise
@@ -373,6 +382,9 @@ namespace Rococo::Apparel
 		// The wireframe draw corners: a ribbon along each edge, both faces
 		virtual void GetWireDraw(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT int32& count) const = 0;
 		[[nodiscard]] virtual int32 DrawnTriangles(bool isWireframe) const = 0;
+		// The finished solid draw corners of the draw arrays as RefreshDraw or RefreshDrawn left them, each with the material of its shirt part, for the caller to copy into its renderer mesh.
+		// See IApparelDrawSink
+		virtual void WriteSolidDrawCorners(const GarmentMaterial& baseMaterial, const ShirtSettings& settings, IApparelDrawSink& sink) const = 0;
 		virtual void Free() = 0;
 	};
 
@@ -422,6 +434,57 @@ namespace Rococo::Apparel
 
 	// The colour of a shoe draw corner: the sole colour or the upper colour, darkened by ao where ao is below 0.999 (the folded collar rim). Alpha 0, as a flat material
 	[[nodiscard]] ROCOCO_APPAREL_API RGBAb ShoeCornerColour(const SolesSettings& settings, bool isUpper, float ao);
+	// ---- Finished draw corners ----
+
+	// One corner of a garment's draw mesh, ready for the renderer mesh, in draw order. The material is the garment's own, without the renderer's texture ids:
+	// the caller fills those in from the fabric it loaded when the material keeps its textures
+	struct GarmentDrawCorner
+	{
+		Vec3 position;
+		Vec3 normal;
+		Vec2 uv;
+		GarmentMaterial material;
+	};
+
+	// Takes the finished draw corners of a garment, triangle by triangle, three corners each, in draw order
+	ROCOCO_INTERFACE IApparelDrawSink
+	{
+		virtual void AddTriangle(const GarmentDrawCorner& a, const GarmentDrawCorner& b, const GarmentDrawCorner& c) = 0;
+	};
+
+	// ---- The outfit: a shirt and trousers worn together ----
+
+	// What the caller shows of the outfit, from its GUI state and whether each garment is made
+	struct OutfitVisibility
+	{
+		bool isShirtShown = false;      // The shirt is shown, and made
+		bool isTrousersShown = false;   // The trousers are shown, and made
+		bool tucked = false;            // The shirt is tucked into the trousers
+	};
+
+	// The shirt and the trousers of a doll as one outfit: it applies the tuck, the layering of the shirt with the trousers, and the waistband flare of the trousers,
+	// given only what is shown and whether the shirt is tucked. The geometries are the caller's and may be null, which means that garment is not there.
+	// The caller updates the trousers after the flare is applied and the shirt after it is layered, as it always did
+	ROCOCO_INTERFACE IApparelOutfit
+	{
+		// The skinned outfit, in the doll's bind model space. Flares the trousers' waistband out by 0.005 m when the shirt is shown and tucked, else restores it,
+		// when the trousers are shown. The caller then updates the trousers, and calls LayerSkinnedShirt
+		virtual void ApplySkinnedTrouserFlare(ISkinnedTrousersGeometry* trousers, const OutfitVisibility& shown) = 0;
+		// Layers the skinned shirt with the trousers as they are now, tucked or untucked, or with no trousers when they are not shown. The caller then updates the shirt
+		virtual void LayerSkinnedShirt(ISkinnedShirtGeometry* shirt, const ISkinnedTrousersGeometry* trousers, const OutfitVisibility& shown) = 0;
+
+		// The outfit of the Cloth mode, whose shirt is simulated in the world where the doll stands, placed by dollModel.
+		// Clears the cloth shirt's trouser layer, then flares the trousers' waistband as the skinned outfit does, when the shirt is built and the trousers are shown;
+		// restores it when the trousers are shown and the shirt is not built. isShirtOn is whether the shirt is turned on, which decides the flare with the tucked setting.
+		// The caller then updates the trousers, and calls LayerClothShirt
+		virtual void BeginClothShirtLayer(IClothShirtGeometry* clothShirt, ISkinnedTrousersGeometry* trousers, bool isShirtBuilt, bool isShirtOn, const OutfitVisibility& shown) = 0;
+		// Layers the cloth shirt, if it is built, with the trousers as they are now, taken into the world through dollModel, tucked or untucked. The caller then makes the shirt meshes again
+		virtual void LayerClothShirt(IClothShirtGeometry* clothShirt, const ISkinnedTrousersGeometry* trousers, bool isShirtBuilt, const OutfitVisibility& shown, const Matrix4x4& dollModel) = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] ROCOCO_APPAREL_API IApparelOutfit* CreateApparelOutfit();
+
 	// ---- Shirt diagnostics: the debug meaning of the skin links, the diagnostic overlay and the snapshot, apart from the renderer (rococo.apparel.diagnostics.cpp) ----
 
 	// True when a skin link is suspect: unmatched, a fallback, longer than 3 cm in the bind pose, or with cloth and body regions that do not meet.

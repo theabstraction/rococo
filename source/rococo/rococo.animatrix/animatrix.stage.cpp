@@ -209,6 +209,7 @@ namespace
 		ShirtSettings shirtSettings;
 		bool showTrousers = false;
 		AutoFree<ISkinnedTrousers> trousers = CreateSkinnedTrousers();
+		AutoFree<Apparel::IApparelOutfit> outfit = Apparel::CreateApparelOutfit(); // Layers the shirt with the trousers, and flares the waistband
 		bool showSoles = false;
 		AutoFree<IShoeSoles> soles = CreateShoeSoles();
 		SolesSettings solesSettings;
@@ -2084,20 +2085,19 @@ namespace
 			RebuildSceneList();
 		}
 
+		// The outfit of rococo.apparel layers the shirt with the trousers, applies the tuck and flares the waistband, from what is shown and the tucked setting
 		void ApplyShirtTrouserLayer()
 		{
-			int32 n = 0;
-			const Vec3* bp = nullptr;
-			float waist = 0;
-			if (showTrousers && trousers->IsCreated())
+			Apparel::OutfitVisibility shown;
+			shown.isShirtShown = showShirt && shirt->IsCreated();
+			shown.isTrousersShown = showTrousers && trousers->IsCreated();
+			shown.tucked = shirtSettings.tucked;
+			outfit->ApplySkinnedTrouserFlare(trousers->Geometry(), shown);
+			if (shown.isTrousersShown)
 			{
-				// Tucked with the shirt shown: the waistband is flared out a little, so the tucked shirt stays behind it
-				trousers->SetWaistbandFlare(showShirt && shirt->IsCreated() && shirtSettings.tucked ? 0.005f : 0.0f);
 				trousers->Update(platform, bodyId);
-				bp = trousers->BindPositions(n);
-				waist = trousers->WaistHeight();
 			}
-			shirt->SetTrouserLayer(bp, n, waist, Vec3{ 0, 0, 1 }, shirtSettings.tucked);
+			outfit->LayerSkinnedShirt(shirt->Geometry(), trousers->Geometry(), shown);
 			if (hasDoll && shirt->IsCreated()) shirt->Update(platform, bodyId);
 		}
 

@@ -377,6 +377,34 @@ namespace Rococo::Apparel
 		const float* CornerGloss() const override { return drawGloss.data(); }
 		const float* CornerAO() const override { return drawAO.data(); }
 
+		// The finished draw corners, triangle by triangle, as the mesh is given by GetDrawMesh: each with the colour of its sole or upper, darkened by its AO, and its gloss
+		void WriteDrawCorners(const SolesSettings& settings, IApparelDrawSink& sink) const override
+		{
+			const Vec3* pos = nullptr;
+			const Vec3* nrm = nullptr;
+			int32 count = 0;
+			GetDrawMesh(pos, nrm, count);
+			BuildDrawAttributes();
+			if (count <= 0 || !pos || !nrm) return;
+			if (drawUVs.size() < (size_t)count || drawUpper.size() < (size_t)count || drawGloss.size() < (size_t)count || drawAO.size() < (size_t)count) return;
+			for (int32 i = 0; i + 2 < count; i += 3)
+			{
+				GarmentDrawCorner c[3];
+				for (int32 j = 0; j < 3; j++)
+				{
+					int32 k = i + j;
+					c[j].position = pos[k];
+					c[j].normal = nrm[k];
+					c[j].uv = drawUVs[(size_t)k];
+					c[j].material = GarmentMaterial();
+					c[j].material.colour = ShoeCornerColour(settings, drawUpper[(size_t)k] != 0, drawAO[(size_t)k]);
+					c[j].material.gloss = drawGloss[(size_t)k];
+					c[j].material.keepsTextures = false;
+				}
+				sink.AddTriangle(c[0], c[1], c[2]);
+			}
+		}
+
 		// Builds one sole from the fitted foot, through the rim tesselator
 		bool BuildSole(Graphics::IRimTesselator& rim, int32 side)
 		{
