@@ -41,6 +41,18 @@
 # include <intrin.h>
 #endif
 
+#ifdef _WIN32
+// Declared here rather than including <windows.h>, which this project forbids (rococo.os.win32.h).
+extern "C" __declspec(dllimport) void* __stdcall GetModuleHandleA(const char* lpModuleName);
+extern "C" __declspec(dllimport) void* __stdcall GetProcAddress(void* hModule, const char* lpProcName);
+// Wine's ntdll exports wine_get_version. Native Windows does not.
+static bool IsRunningUnderWine()
+{
+	void* ntdll = GetModuleHandleA("ntdll.dll");
+	return ntdll != nullptr && GetProcAddress(ntdll, "wine_get_version") != nullptr;
+}
+#endif
+
 #ifdef _MSC_VER
 # include <crtdbg.h> // _CrtSetReportMode, used by TestFsbAuditAppendAndTruncateTruncates
 #endif
@@ -12942,7 +12954,14 @@ R"(
 			}
 
 			validate(result == EXECUTERESULT_SEH);
+#ifdef _WIN32
+			// Under Wine the __except filter sees the access violation, but GetExceptionCode() in the __except body reads 0,
+			// which the VM reports as EXCEPTIONCODE_UNKNOWN. Accept that only under Wine. Native Windows still requires BAD_ADDRESS.
+			bool wineLostExceptionCode = vm.Cpu().ExceptionCode == VM::EXCEPTIONCODE_UNKNOWN && IsRunningUnderWine();
+			validate(vm.Cpu().ExceptionCode == VM::EXCEPTIONCODE_BAD_ADDRESS || wineLostExceptionCode);
+#else
 			validate(vm.Cpu().ExceptionCode == VM::EXCEPTIONCODE_BAD_ADDRESS);
+#endif
 			validate(vm.Cpu().SP() >= vm.Cpu().StackEnd);
 			validate(vm.Cpu().SP() - vm.Cpu().StackEnd <= 4096); // stopped at the end of the stack, not somewhere in the memory beyond it
 			validate(vm.Cpu().StackEnd - vm.Cpu().StackStart == 65536);
