@@ -346,7 +346,8 @@ namespace Rococo::Animatrix
 		None = 0,    // Soles only
 		Shoe,        // A closed shoe: closed heel cup and toe cap, with a collar opening
 		OpenToe,     // A closed heel and vamp, with the toe cap open
-		Sandal       // One front strap over the forefoot, leaving the toes and the ankle visible
+		Sandal,      // One front strap over the forefoot, leaving the toes and the ankle visible
+		Boot         // The closed shoe with a shaft rising from the ankle collar up the lower leg, topped by the folded AO rim
 	};
 
 	// The shoe soles, each fitted to the doll's own foot
@@ -358,6 +359,7 @@ namespace Rococo::Animatrix
 		RGBAb colour{ 42, 36, 32, 255 };
 		EShoeUpperStyle upperStyle = EShoeUpperStyle::Shoe;
 		float collarHeight = 0.055f;   // How far the collar entrance of the shoe rises above the sole top, 0.02 to 0.12 m
+		float bootHeight = 0.22f;      // How far the top of the boot shaft rises above the sole top, 0.08 m at the ankle to 0.42 m half way up the leg
 		RGBAb upperColour{ 96, 58, 36, 255 };
 		float soleGloss = 0.06f;       // The gloss of the sole and its sides, 0 matte to 1 mirror
 		float upperGloss = 0.58f;      // The gloss of the top of the upper, 0 matte to 1 mirror. Its sides stay proportionally more matte
@@ -499,6 +501,10 @@ namespace Rococo::Animatrix
 		float sole = 0.06f;
 		float upper = 0.58f;
 		float cloth = 0.05f;   // The hanging cloth of the Cloth mode
+		bool hasUpperStyle = false;    // True if (Clothing ...) gave Upper, the shoe upper style
+		EShoeUpperStyle upperStyle = EShoeUpperStyle::Shoe;
+		bool hasBootHeight = false;    // True if (Clothing ...) gave BootHeight
+		float bootHeight = 0.22f;
 	};
 
 	struct AnimatrixConfig
@@ -1256,6 +1262,7 @@ namespace Rococo::Animatrix
 		ShoeUpperShoe,
 		ShoeUpperOpenToe,
 		ShoeUpperSandal,
+		ShoeUpperBoot,
 };
 
 	// The values the panel's sliders set
@@ -1287,7 +1294,8 @@ namespace Rococo::Animatrix
 		SoleGloss = 23,          // 0 to 1, the gloss of the sole
 		UpperGloss = 24,         // 0 to 1, the gloss of the top of the shoe upper
 		ClothGloss = 25,         // 0 to 1, the gloss of the hanging cloth of the Cloth mode
-		Count = 26
+		BootHeight = 26,         // 0.08 to 0.42 m, the height of the top of the boot shaft above the sole top
+		Count = 27
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

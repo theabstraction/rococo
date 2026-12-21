@@ -561,6 +561,8 @@ namespace
 			live.clothing.trousers = clothingTelemetry.trousers.gloss;
 			live.clothing.sole = clothingTelemetry.soles.soleGloss;
 			live.clothing.upper = clothingTelemetry.soles.upperGloss;
+			live.clothing.upperStyle = clothingTelemetry.soles.upperStyle;
+			live.clothing.bootHeight = clothingTelemetry.soles.bootHeight;
 			live.clothing.cloth = clothStage->ClothGloss();
 		}
 
@@ -583,6 +585,8 @@ namespace
 			SolesGuiSettings soles = t.soles;
 			soles.soleGloss = config.clothing.sole;
 			soles.upperGloss = config.clothing.upper;
+			if (config.clothing.hasUpperStyle) soles.upperStyle = config.clothing.upperStyle;
+			if (config.clothing.hasBootHeight) soles.bootHeight = config.clothing.bootHeight;
 			stage->SetSolesSettings(soles);
 			weaponStage->SetSolesSettings(soles);
 			clothStage->SetSolesSettings(soles);
@@ -1118,11 +1122,12 @@ namespace
 			case EAnimatrixAction::ShoeUpperShoe:
 			case EAnimatrixAction::ShoeUpperOpenToe:
 			case EAnimatrixAction::ShoeUpperSandal:
+			case EAnimatrixAction::ShoeUpperBoot:
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
 				SolesGuiSettings s = t.soles;
-				s.upperStyle = action == EAnimatrixAction::ShoeUpperNone ? EShoeUpperStyle::None : action == EAnimatrixAction::ShoeUpperShoe ? EShoeUpperStyle::Shoe : action == EAnimatrixAction::ShoeUpperOpenToe ? EShoeUpperStyle::OpenToe : EShoeUpperStyle::Sandal;
+				s.upperStyle = action == EAnimatrixAction::ShoeUpperNone ? EShoeUpperStyle::None : action == EAnimatrixAction::ShoeUpperShoe ? EShoeUpperStyle::Shoe : action == EAnimatrixAction::ShoeUpperOpenToe ? EShoeUpperStyle::OpenToe : action == EAnimatrixAction::ShoeUpperBoot ? EShoeUpperStyle::Boot : EShoeUpperStyle::Sandal;
 				stage->SetSolesSettings(s);
 				weaponStage->SetSolesSettings(s);
 				clothStage->SetSolesSettings(s);
@@ -1522,6 +1527,7 @@ namespace
 			case EAnimatrixSetting::SoleToeRise:
 			case EAnimatrixSetting::SoleHeelElevation:
 			case EAnimatrixSetting::ShoeCollarHeight:
+			case EAnimatrixSetting::BootHeight:
 			case EAnimatrixSetting::SoleGloss:
 			case EAnimatrixSetting::UpperGloss:
 			{
@@ -1532,6 +1538,7 @@ namespace
 				else if (setting == EAnimatrixSetting::SoleToeRise) s.toeRise = clamp(value, 0.0f, 0.03f);
 				else if (setting == EAnimatrixSetting::SoleHeelElevation) s.heelElevation = clamp(value, 0.0f, 0.03f);
 					else if (setting == EAnimatrixSetting::ShoeCollarHeight) s.collarHeight = clamp(value, 0.02f, 0.12f);
+				else if (setting == EAnimatrixSetting::BootHeight) s.bootHeight = clamp(value, 0.08f, 0.42f);
 				else if (setting == EAnimatrixSetting::SoleGloss) s.soleGloss = clamp(value, 0.0f, 1.0f);
 				else s.upperGloss = clamp(value, 0.0f, 1.0f);
 				stage->SetSolesSettings(s);

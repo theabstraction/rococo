@@ -300,7 +300,7 @@ namespace Rococo::Animatrix
 			Vec3 p = vertices.data[i].position;
 			Vec2 f = foot.ToFrame(p);
 			if (f.x < -0.08f || f.x > foot.Length() + 0.05f || fabsf(f.y) > 0.10f) continue;
-			if (p.z > foot.lowestZ + 0.25f) continue;
+			if (p.z > foot.lowestZ + 0.60f) continue;   // Up to half way up the leg and a little more, for the boot shaft. The collar fit only reads its band round the collar
 			foot.legPoints.push_back(p);
 		}
 	}
@@ -409,7 +409,7 @@ namespace Rococo::Animatrix
 		static constexpr float UPPER_CLEARANCE = 0.003f;
 		static constexpr float UPPER_THICKNESS = 0.002f;
 		static constexpr float OPEN_TOE_CUT = 0.80f;
-		static constexpr uint8 SOLE_GROUP = 0, UPPER_OUTER = 1, UPPER_INNER = 2, UPPER_RIM = 3, UPPER_WALL = 5;
+		static constexpr uint8 SOLE_GROUP = 0, UPPER_OUTER = 1, UPPER_INNER = 2, UPPER_RIM = 3, UPPER_WALL = 5, UPPER_SHAFT = 6;
 		static constexpr float SOLE_GLOSS = 0.06f;        // Matte sole and its sides
 		static constexpr float UPPER_SIDE_GLOSS = 0.12f;   // Matte sides of the upper, lining and rim caps
 		static constexpr float UPPER_TOP_GLOSS = 0.58f;    // Smooth, partially reflective top of the upper
@@ -606,6 +606,7 @@ namespace Rococo::Animatrix
 			switch (settings.upperStyle)
 			{
 			case EShoeUpperStyle::Shoe:
+			case EShoeUpperStyle::Boot:
 				return CollarCover(u, s);
 			case EShoeUpperStyle::OpenToe:
 				return min(CollarCover(u, s), OPEN_TOE_CUT - u);
@@ -759,7 +760,7 @@ namespace Rococo::Animatrix
 		}
 
 		// The height of the raised rim above the sole top, by where it is around the opening: back, sides, or toward the throat
-		float RimRise(const FootGeometry& foot, int32 side, const Vec2& f) const
+		float RimRise(const FootGeometry&, int32 side, const Vec2& f) const
 		{
 			if (collarLoop[side].size() < 3) return WALL_SIDE_RISE;
 			Vec2 q = f - collarCentre[side];
@@ -1045,6 +1046,267 @@ namespace Rococo::Animatrix
 			}
 		}
 
+		// ---- Boot: the closed shoe, with a shaft fitted to the lower leg rising from the ankle collar to the boot height, topped by the folded AO rim ----
+
+		static constexpr float BOOT_CLEARANCE = 0.0055f;   // How far outside the measured lower leg each shaft ring stands, metres
+		static constexpr float BOOT_RING_SPACING = 0.018f; // Vertical spacing of the shaft rings, metres
+		static constexpr int32 BOOT_MAX_RINGS = 24;
+		std::vector<Vec3> collarEdge[2];   // Bind model space of the fitted ankle collar edge of each foot, as the raised quarters left it
+		float bootTopZ[2] = { 0, 0 };      // Bind z of the top ring of the boot shaft, per foot
+
+		// The furthest the leg reaches from the centre, per angular bin, in the band around height z. False if the band holds no leg vertex
+		bool LegRadiiAt(const FootGeometry& foot, const Vec2& centre, float z, float band, float xLimit, float* out) const
+		{
+			for (int32 b = 0; b < COLLAR_BINS; b++) out[b] = -1.0f;
+			bool any = false;
+			for (const Vec3& p : foot.legPoints)
+			{
+				if (fabsf(p.z - z) > band) continue;
+				Vec2 f = foot.ToFrame(p);
+				if (f.x > xLimit) continue;
+				Vec2 q = f - centre;
+				float r = Length(q);
+				if (r < 1.0e-5f || r > 0.12f) continue;
+				float ang = atan2f(q.y, q.x);
+				if (ang < 0) ang += 6.2831853f;
+				int32 bin = clamp((int32)(ang / 6.2831853f * COLLAR_BINS), 0, COLLAR_BINS - 1);
+				out[bin] = max(out[bin], r);
+				any = true;
+			}
+			if (!any) return false;
+			// Empty bins take the nearest measured bin, and each bin takes its neighbours' reach, so a sparse band still covers the surface between its vertices
+			for (int32 b = 0; b < COLLAR_BINS; b++)
+			{
+				if (out[b] >= 0) continue;
+				for (int32 k = 1; k < COLLAR_BINS; k++)
+				{
+					float a = out[(b + k) % COLLAR_BINS], c = out[(b + COLLAR_BINS - k) % COLLAR_BINS];
+					if (a >= 0 || c >= 0) { out[b] = max(a, c); break; }
+				}
+			}
+			float wide[COLLAR_BINS];
+			for (int32 b = 0; b < COLLAR_BINS; b++) wide[b] = max(out[b], max(out[(b + COLLAR_BINS - 1) % COLLAR_BINS], out[(b + 1) % COLLAR_BINS]));
+			for (int32 pass = 0; pass < 2; pass++)
+			{
+				float sm[COLLAR_BINS];
+				for (int32 b = 0; b < COLLAR_BINS; b++) sm[b] = max(wide[b], 0.25f * wide[(b + COLLAR_BINS - 1) % COLLAR_BINS] + 0.5f * wide[b] + 0.25f * wide[(b + 1) % COLLAR_BINS]);
+				for (int32 b = 0; b < COLLAR_BINS; b++) wide[b] = sm[b];
+			}
+			for (int32 b = 0; b < COLLAR_BINS; b++) out[b] = wide[b];
+			return true;
+		}
+
+		void BuildBootShaft(const UpperGrid& g, int32 side)
+		{
+			const FootGeometry& foot = feet[side];
+			collarEdge[side].clear();
+			if (collarPoly.size() < 3 || collarLoop[side].size() != collarPoly.size()) return;
+			const size_t n = collarPoly.size();
+
+			// The ankle collar ring: the fitted collar polygon on the raised upper
+			std::vector<Vec3> base(n, Vec3{ 0, 0, 0 });
+			for (size_t k = 0; k < n; k++)
+			{
+				base[k] = SurfaceAt(g, collarPoly[k].x, collarPoly[k].y, false);
+				collarEdge[side].push_back(base[k]);
+			}
+			const Vec2 centre = collarCentre[side];
+
+			float soleTop = SoleTopZ(foot, 0.28f);
+			float zTop = soleTop + max(settings.collarHeight + 0.02f, settings.bootHeight);
+			bootTopZ[side] = zTop;
+			float baseMeanZ = 0;
+			for (size_t k = 0; k < n; k++) baseMeanZ += base[k].z;
+			baseMeanZ /= (float)n;
+			float span = max(zTop - baseMeanZ, 0.005f);
+			int32 segments = clamp((int32)ceilf(span / BOOT_RING_SPACING), 2, BOOT_MAX_RINGS);
+
+			// The front limit of the leg, as the collar fit uses it: the throat of the opening
+			float grow = clamp((settings.collarHeight - 0.055f) / 0.065f, -1.0f, 1.0f);
+			float throat = 0.46f + 0.05f * grow;
+			float throatX = foot.ToFrame(SurfaceAt(g, throat, 0.5f, false)).x + 0.004f;
+
+			// Measured leg rings, one per shaft ring, smoothed vertically
+			std::vector<float> legR((size_t)(segments + 1) * COLLAR_BINS, -1.0f);
+			std::vector<uint8> legFound((size_t)segments + 1, 0);
+			for (int32 r = 1; r <= segments; r++)
+			{
+				float t = (float)r / (float)segments;
+				float z = Lerp(baseMeanZ, zTop, t);
+				float tmp[COLLAR_BINS];
+				if (LegRadiiAt(foot, centre, z, 0.6f * span / (float)segments + 0.004f, throatX, tmp))
+				{
+					legFound[(size_t)r] = 1;
+					for (int32 b = 0; b < COLLAR_BINS; b++) legR[(size_t)r * COLLAR_BINS + (size_t)b] = tmp[b];
+				}
+			}
+			// Rings with no leg vertices take the nearest ring that has some
+			for (int32 r = 1; r <= segments; r++)
+			{
+				if (legFound[(size_t)r]) continue;
+				for (int32 k = 1; k <= segments; k++)
+				{
+					int32 lo = r - k, hi = r + k;
+					int32 src = (lo >= 1 && legFound[(size_t)lo]) ? lo : (hi <= segments && legFound[(size_t)hi]) ? hi : -1;
+					if (src < 0) continue;
+					for (int32 b = 0; b < COLLAR_BINS; b++) legR[(size_t)r * COLLAR_BINS + (size_t)b] = legR[(size_t)src * COLLAR_BINS + (size_t)b];
+					legFound[(size_t)r] = 2;
+					break;
+				}
+			}
+			for (int32 pass = 0; pass < 2; pass++)
+			{
+				std::vector<float> sm = legR;
+				for (int32 r = 1; r <= segments; r++)
+				{
+					if (!legFound[(size_t)r]) continue;
+					int32 ra = r > 1 ? r - 1 : r, rb = r < segments ? r + 1 : r;
+					if (!legFound[(size_t)ra]) ra = r;
+					if (!legFound[(size_t)rb]) rb = r;
+					for (int32 b = 0; b < COLLAR_BINS; b++)
+					{
+						float v = 0.25f * legR[(size_t)ra * COLLAR_BINS + (size_t)b] + 0.5f * legR[(size_t)r * COLLAR_BINS + (size_t)b] + 0.25f * legR[(size_t)rb * COLLAR_BINS + (size_t)b];
+						sm[(size_t)r * COLLAR_BINS + (size_t)b] = max(legR[(size_t)r * COLLAR_BINS + (size_t)b], v);
+					}
+				}
+				legR.swap(sm);
+			}
+
+			// Shaft rings: ring 0 is the ankle collar ring exactly; higher rings ease from it to the measured leg plus the clearance, never inside the leg
+			std::vector<Vec3> rings((size_t)(segments + 1) * n, Vec3{ 0, 0, 0 });
+			for (size_t k = 0; k < n; k++) rings[k] = base[k];
+			for (int32 r = 1; r <= segments; r++)
+			{
+				float t = (float)r / (float)segments;
+				float w = SmoothStep01(t / 0.45f);
+				for (size_t k = 0; k < n; k++)
+				{
+					Vec2 b0 = foot.ToFrame(base[k]);
+					Vec2 q = b0 - centre;
+					float r0 = Length(q);
+					Vec2 dir = r0 > 1.0e-6f ? q * (1.0f / r0) : Vec2{ 1, 0 };
+					float ang = atan2f(dir.y, dir.x);
+					if (ang < 0) ang += 6.2831853f;
+					float fb = ang / 6.2831853f * COLLAR_BINS - 0.5f;
+					int32 bA = ((int32)floorf(fb) % COLLAR_BINS + COLLAR_BINS) % COLLAR_BINS;
+					int32 bB = (bA + 1) % COLLAR_BINS;
+					float fr = fb - floorf(fb);
+					float radius = r0;
+					if (legFound[(size_t)r])
+					{
+						float leg = Lerp(legR[(size_t)r * COLLAR_BINS + (size_t)bA], legR[(size_t)r * COLLAR_BINS + (size_t)bB], fr) + BOOT_CLEARANCE;
+						float blended = Lerp(r0, leg, w);
+						// Never inside the leg plus its clearance once the shaft has left the collar, without a step at the collar
+						radius = blended + max(0.0f, leg - blended) * w;
+					}
+					Vec2 p = centre + dir * radius;
+					float z = Lerp(base[k].z, zTop, t);
+					rings[(size_t)r * n + k] = foot.FromFrame(p.x, p.y, z);
+				}
+			}
+
+			// Outer shaft and inner lining, both smooth with the upper
+			for (int32 r = 0; r < segments; r++)
+			{
+				for (size_t k = 0; k < n; k++)
+				{
+					size_t m = (k + 1) % n;
+					Vec3 a = rings[(size_t)r * n + k], b = rings[(size_t)r * n + m];
+					Vec3 c = rings[(size_t)(r + 1) * n + m], d = rings[(size_t)(r + 1) * n + k];
+					AddUpperQuad(a, b, c, d, side, UPPER_SHAFT);
+					// No inner lining down the shaft: the shaft is closed, its inside is only seen through the top opening, where the folded
+					// rim's inner lip covers it, and the second pass draws the back of the shaft. A lining 2 mm inside the shaft showed through
+					// the front of the shaft as a dark jagged patch once the leg bent inside the boot
+				}
+			}
+
+			BuildBootTopRim(foot, &rings[(size_t)segments * n], n, centre, side);
+		}
+
+		// The folded AO rim of the shoe, on the top ring of the boot shaft: the same profile, AO darkening and matte inner lip
+		void BuildBootTopRim(const FootGeometry& foot, const Vec3* top, size_t n, const Vec2& centre, int32 side)
+		{
+			if (n < 3) return;
+			constexpr int32 PROFILE = AO_ARC + 2 + AO_FOLD;
+			std::vector<Vec3> rings(n * PROFILE, Vec3{ 0, 0, 0 });
+			std::vector<Vec3> ringRef(n * PROFILE, Vec3{ 0, 0, 1 });
+			std::vector<Vec3> ringOut(n, Vec3{ 0, 0, 0 });
+			std::vector<Vec3> ringTan(n, Vec3{ 1, 0, 0 });
+			float profileAO[PROFILE];
+			for (int32 k = 0; k < PROFILE; k++)
+			{
+				if (k <= 1) profileAO[k] = 1.0f;
+				else if (k < 2 + AO_ARC) profileAO[k] = Lerp(1.0f, 0.8f, (float)(k - 1) / (float)AO_ARC);
+				else profileAO[k] = Lerp(0.8f, AO_DARK, (float)(k - 1 - AO_ARC) / (float)AO_FOLD);
+			}
+			Vec3 c3 = foot.FromFrame(centre.x, centre.y, 0.0f);
+			for (size_t p = 0; p < n; p++)
+			{
+				Vec3 o = top[p];
+				size_t prev = p > 0 ? p - 1 : n - 1;
+				size_t next = p + 1 < n ? p + 1 : 0;
+				Vec3 tangent = NormalizeOr(top[next] - top[prev], foot.forward);
+				ringTan[p] = tangent;
+				Vec3 outward = o - c3;
+				outward = outward - foot.up * Dot(outward, foot.up);
+				outward = outward - tangent * Dot(outward, tangent);
+				outward = NormalizeOr(outward, NormalizeOr(Cross(tangent, foot.up), foot.forward));
+				Vec3 flat = o - c3;
+				flat = flat - foot.up * Dot(flat, foot.up);
+				if (Dot(outward, flat) < 0) outward = -outward;
+				ringOut[p] = outward;
+				Vec3 up = foot.up;
+				size_t w = p * PROFILE;
+				rings[w + 0] = o - up * AO_SKIRT;
+				rings[w + 1] = o;
+				constexpr float HALF_PI = 1.5707963f;
+				for (int32 k = 1; k <= AO_ARC; k++)
+				{
+					float t = HALF_PI * (float)k / (float)AO_ARC;
+					rings[w + 1 + (size_t)k] = o + outward * (AO_SHOULDER * cosf(t)) + up * (AO_SHOULDER * sinf(t));
+				}
+				Vec3 shoulderTop = o + up * AO_SHOULDER;
+				for (int32 k = 1; k <= AO_FOLD; k++)
+				{
+					float t = (float)k / (float)AO_FOLD;
+					rings[w + 1 + AO_ARC + (size_t)k] = shoulderTop - outward * (AO_INWARD * t) - up * (AO_DROP * t * t);
+				}
+				for (int32 k = 1; k <= AO_ARC; k++) rings[w + 1 + (size_t)k] = rings[w + 1 + (size_t)k] - outward * AO_SHOULDER;
+				for (int32 k = 1; k <= AO_FOLD; k++) rings[w + 1 + AO_ARC + (size_t)k] = rings[w + 1 + AO_ARC + (size_t)k] - outward * AO_SHOULDER;
+			}
+			for (size_t p = 0; p < n; p++)
+			{
+				for (int32 k = 0; k < PROFILE; k++)
+				{
+					int32 ka = max(k - 1, 0), kb = min(k + 1, PROFILE - 1);
+					Vec3 d = rings[p * PROFILE + (size_t)kb] - rings[p * PROFILE + (size_t)ka];
+					Vec3 nrm = Cross(ringTan[p], d);
+					nrm = nrm - ringTan[p] * Dot(nrm, ringTan[p]);
+					nrm = NormalizeOr(nrm, foot.up);
+					float upness = Dot(nrm, foot.up);
+					bool faceOutward = k == 0;
+					if (fabsf(upness) > 0.05f && !faceOutward) { if (upness < 0) nrm = -nrm; }
+					else if (faceOutward) { if (Dot(nrm, ringOut[p]) < 0) nrm = -nrm; }
+					else if (Dot(nrm, ringOut[p]) > 0) nrm = -nrm;
+					ringRef[p * PROFILE + (size_t)k] = nrm;
+				}
+			}
+			for (size_t p = 0; p < n; p++)
+			{
+				size_t q = (p + 1) % n;
+				for (int32 k = 0; k + 1 < PROFILE; k++)
+				{
+					Vec3 a = rings[p * PROFILE + (size_t)k], b = rings[q * PROFILE + (size_t)k];
+					Vec3 c = rings[q * PROFILE + (size_t)k + 1], d = rings[p * PROFILE + (size_t)k + 1];
+					Vec3 ra = ringRef[p * PROFILE + (size_t)k] + ringRef[q * PROFILE + (size_t)k];
+					Vec3 rb = ringRef[p * PROFILE + (size_t)k + 1] + ringRef[q * PROFILE + (size_t)k + 1];
+					float ao0 = profileAO[k], ao1 = profileAO[k + 1];
+					AddBeadTriangleAO(a, b, c, side, ra, ao0, ao0, ao1);
+					AddBeadTriangleAO(a, c, d, side, rb, ao0, ao1, ao1);
+				}
+			}
+		}
+
 		void BuildUpper(int32 side)
 		{
 			const FootGeometry& foot = feet[side];
@@ -1058,7 +1320,7 @@ namespace Rococo::Animatrix
 			UpperGrid g;
 			BuildUpperGrid(foot, g);
 			collarPoly.clear();
-			bool quarters = settings.upperStyle == EShoeUpperStyle::Shoe || settings.upperStyle == EShoeUpperStyle::OpenToe;
+			bool quarters = settings.upperStyle == EShoeUpperStyle::Shoe || settings.upperStyle == EShoeUpperStyle::OpenToe || settings.upperStyle == EShoeUpperStyle::Boot;
 			if (quarters) FitCollarToAnkle(foot, g, side);
 			if (quarters) RaiseQuarters(foot, g, side);
 			collarSegments.clear();
@@ -1067,7 +1329,8 @@ namespace Rococo::Animatrix
 				for (int32 j = 0; j < UPPER_STEPS - 1; j++) EmitUpperCell(g, i, j, side);
 			}
 			if (quarters) BuildQuarterWalls(foot, g, side);
-			BuildCollarBead(g, side);
+			if (settings.upperStyle == EShoeUpperStyle::Boot) BuildBootShaft(g, side);   // The shaft carries the folded rim at its top, none at the ankle
+			else BuildCollarBead(g, side);
 		}
 
 		// Moves the shoe back on the foot by FOOT_FORWARD, keeping the toe where it was: the outline is shifted back by FOOT_FORWARD and stretched
@@ -1160,21 +1423,30 @@ namespace Rococo::Animatrix
 					Vec3 outward = beadRefs[tri] + beadRefs[tri + 1] + beadRefs[tri + 2];
 					flip = Dot(fn, outward) < 0;
 				}
-				else if (grp == UPPER_WALL)
+				else if (grp == UPPER_WALL || grp == UPPER_SHAFT)
 				{
-					const FootGeometry& f = feet[cornerFoot[tri] == 1 ? 1 : 0];
+					int32 sd = cornerFoot[tri] == 1 ? 1 : 0;
+					const FootGeometry& f = feet[sd];
 					Vec3 centre = (bindCorners[tri] + bindCorners[tri + 1] + bindCorners[tri + 2]) * (1.0f / 3.0f);
 					Vec2 q = f.ToFrame(centre);
 					Vec3 outward = centre - f.FromFrame(q.x, 0.0f, centre.z);
 					outward = outward - f.up * Dot(outward, f.up);
 					if (q.x < 0.02f) outward = outward - f.forward * (0.02f - q.x);
+					// The boot shaft wraps round the collar centre, which lies near the foot's middle line, so on the front and back of the
+					// shaft the sideways reference above is nearly perpendicular to the face and flips front faces inward: shade them dark.
+					// Face the shaft away from the collar centre instead
+					if (grp == UPPER_SHAFT)
+					{
+						outward = centre - f.FromFrame(collarCentre[sd].x, collarCentre[sd].y, centre.z);
+						outward = outward - f.up * Dot(outward, f.up);
+					}
 					flip = Dot(fn, outward) < 0;
 				}
 				if (flip) for (size_t k = 0; k < 3; k++) faceN[tri + k] = -faceN[tri + k];
 			}
 			for (size_t c = 0; c < n; c++) { keys[c] = keyOf(c); if (cornerGroup[c] == SOLE_GROUP) keys[c].group = 10 + solePart[c]; }
 			// The quarter walls meet the raised rim of the upper along the sole outline: shade across that join as one smooth surface
-			for (size_t c = 0; c < n; c++) if (keys[c].group == UPPER_WALL) keys[c].group = UPPER_OUTER;
+			for (size_t c = 0; c < n; c++) if (keys[c].group == UPPER_WALL || keys[c].group == UPPER_SHAFT) keys[c].group = UPPER_OUTER;
 			std::vector<size_t> order(n);
 			for (size_t c = 0; c < n; c++) order[c] = c;
 			std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return less(keys[a], keys[b]); });
@@ -1193,7 +1465,7 @@ namespace Rococo::Animatrix
 			// The outer upper faces outward: its top faces up. Flip the group if its winding faces inward
 			float outerZ = 0;
 			for (size_t c = 0; c < n; c++) if (cornerGroup[c] == UPPER_OUTER) outerZ += bindNormals[c].z;
-			if (outerZ < 0) for (size_t c = 0; c < n; c++) if (cornerGroup[c] == UPPER_OUTER || cornerGroup[c] == UPPER_WALL) bindNormals[c] = -bindNormals[c];
+			if (outerZ < 0) for (size_t c = 0; c < n; c++) if (cornerGroup[c] == UPPER_OUTER || cornerGroup[c] == UPPER_WALL || cornerGroup[c] == UPPER_SHAFT) bindNormals[c] = -bindNormals[c];
 			for (size_t c = 0; c < n; c++)
 			{
 				if (cornerGroup[c] == UPPER_OUTER)
@@ -1334,7 +1606,8 @@ namespace Rococo::Animatrix
 					if (foot.footBone < 0 || foot.outline.size() < 3) continue;
 					Vec2 f = foot.ToFrame(q);
 					if (f.x < -0.06f || f.x > foot.Length() + 0.06f || fabsf(f.y) > 0.12f) continue;
-					if (q.z > foot.lowestZ + 0.25f) continue;
+					float reach = settings.upperStyle == EShoeUpperStyle::Boot ? max(0.25f, settings.bootHeight + 0.08f) : 0.25f;
+					if (q.z > foot.lowestZ + reach) continue;
 					nearFoot[side].push_back((int32)v);
 				}
 			}
@@ -1344,6 +1617,24 @@ namespace Rococo::Animatrix
 				const FootGeometry& foot = feet[cornerFoot[c] == 1 ? 1 : 0];
 				if (foot.footBone < 0 || foot.footBone >= boneCount || foot.outline.size() < 3) continue;
 				float blend = max(HeelSkinBlend(foot, bindCorners[c]), CollarSkinBlend(foot, cornerFoot[c] == 1 ? 1 : 0, bindCorners[c], cornerGroup[c] == UPPER_BEAD));
+				if (settings.upperStyle == EShoeUpperStyle::Boot)
+				{
+					// The boot shaft, from the ankle collar up, and its top rim follow the nearby leg skin, fully from a little above the collar
+					int32 sd = cornerFoot[c] == 1 ? 1 : 0;
+					const std::vector<Vec3>& edge = collarEdge[sd];
+					if (!edge.empty())
+					{
+						float edgeZ = 0;
+						for (const Vec3& e : edge) edgeZ += e.z;
+						edgeZ /= (float)edge.size();
+						float z = bindCorners[c].z;
+						if (cornerGroup[c] == UPPER_SHAFT || z >= edgeZ - 0.004f)
+						{
+							float up = SmoothStep01((z - edgeZ + 0.004f) / 0.05f);
+							blend = max(blend, Lerp(max(blend, 0.6f), 1.0f, up));
+						}
+					}
+				}
 				if (blend <= 0.0f) continue;
 
 				// The nearest body vertices of this side of the doll, within reach of this foot
@@ -1579,7 +1870,7 @@ namespace Rococo::Animatrix
 		// True if a cut edge lies on the collar opening (not on the open-toe cut)
 		bool IsCollarEdge(const UpperParam& a, const UpperParam& b) const
 		{
-			if (settings.upperStyle != EShoeUpperStyle::Shoe && settings.upperStyle != EShoeUpperStyle::OpenToe) return false;
+			if (settings.upperStyle != EShoeUpperStyle::Shoe && settings.upperStyle != EShoeUpperStyle::OpenToe && settings.upperStyle != EShoeUpperStyle::Boot) return false;
 			float mu = 0.5f * (a.u + b.u), ms = 0.5f * (a.s + b.s);
 			// The polygon field is a distance in (u, s); the default oval's field is quadratic
 			return fabsf(CollarCover(mu, ms)) < (collarPoly.size() < 3 ? 0.02f : 0.004f);
@@ -1826,6 +2117,27 @@ namespace Rococo::Animatrix
 			}
 		}
 
+		// The boot shaft's finished normals face out of the shaft, away from the collar centre, whatever the smoothing averaged. Run after
+		// FinishNormalsAndGloss, before OrientWindingToNormals
+		void OrientShaftNormals()
+		{
+			size_t n = bindCorners.size();
+			for (size_t t = 0; t + 2 < n; t += 3)
+			{
+				if (cornerGroup[t] != UPPER_SHAFT) continue;
+				int32 sd = cornerFoot[t] == 1 ? 1 : 0;
+				const FootGeometry& f = feet[sd];
+				Vec3 c = (bindCorners[t] + bindCorners[t + 1] + bindCorners[t + 2]) * (1.0f / 3.0f);
+				Vec3 outward = c - f.FromFrame(collarCentre[sd].x, collarCentre[sd].y, c.z);
+				outward = outward - f.up * Dot(outward, f.up);
+				Vec3 nrm = bindNormals[t] + bindNormals[t + 1] + bindNormals[t + 2];
+				if (Dot(nrm, outward) < 0)
+				{
+					for (size_t k = 0; k < 3; k++) bindNormals[t + k] = -bindNormals[t + k];
+				}
+			}
+		}
+
 		bool RebuildMesh(Platform& platform)
 		{
 			if (bindCorners.empty() || meshName.length() == 0) return false;
@@ -1948,6 +2260,7 @@ namespace Rococo::Animatrix
 				for (int32 side = 0; side < 2; side++) BuildUpper(side);
 				FinishNormalsAndGloss();
 				OrientBeadNormals();
+				OrientShaftNormals();
 				OrientWindingToNormals();
 				ComputeCornerSkinning(*subModel);
 				ComputeHiddenFootTriangles(*subModel);
@@ -2064,7 +2377,7 @@ namespace Rococo::Animatrix
 			platform.graphics.renderer.Meshes().UpdateDynamicPositionsAndNormals(meshId, posedCorners.data(), posedNormals.data(), (uint32)posedCorners.size());
 		}
 
-		// Foot triangles of the body hidden by a closed shoe: triangles weighted mostly to a foot or its toes, below the collar entrance.
+		// Foot triangles of the body hidden by a closed shoe, or foot and lower leg triangles hidden by a boot: triangles weighted mostly to a foot or its toes, below the collar entrance.
 		// Open-toe shoes leave the toes in front of the cutout visible. Sole only and sandals hide nothing.
 		void ComputeHiddenFootTriangles(const Dolls::Geometry::ISubModel& subModel)
 		{
@@ -2074,7 +2387,8 @@ namespace Rococo::Animatrix
 			int32 triangleCount = 0;
 			for (int32 s = 0; s < lod.GetSectionCount(); s++) triangleCount += (int32)lod.GetSection(s).GetTriangleArray().nElements;
 			hiddenFootTriangles.assign((size_t)triangleCount, 0);
-			if (settings.upperStyle != EShoeUpperStyle::Shoe && settings.upperStyle != EShoeUpperStyle::OpenToe) return;
+			const bool boot = settings.upperStyle == EShoeUpperStyle::Boot;
+			if (settings.upperStyle != EShoeUpperStyle::Shoe && settings.upperStyle != EShoeUpperStyle::OpenToe && !boot) return;
 
 			auto bones = subModel.GetBoneArray();
 			std::vector<uint8> side(bones.nElements, 0); // 1 left foot, 2 right foot
@@ -2083,6 +2397,17 @@ namespace Rococo::Animatrix
 				if (feet[k].footBone < 0 || feet[k].outline.size() < 3) continue;
 				std::vector<uint8> marks;
 				MarkFootBones(bones, feet[k].footBone, marks);
+				if (boot)
+				{
+					// A boot also covers the lower leg: mark the calf, the parent of the foot, and its descendants, but not the thigh above the knee
+					int32 calf = (size_t)feet[k].footBone < bones.nElements ? bones.data[feet[k].footBone].parentBoneId : -1;
+					if (calf >= 0 && (size_t)calf < bones.nElements)
+					{
+						std::vector<uint8> legMarks;
+						MarkFootBones(bones, calf, legMarks);
+						for (size_t b = 0; b < marks.size() && b < legMarks.size(); b++) if (legMarks[b]) marks[b] = 1;
+					}
+				}
 				for (size_t b = 0; b < marks.size(); b++) if (marks[b]) side[b] = (uint8)(k + 1);
 			}
 			auto vertices = lod.GetVertexArray();
@@ -2115,6 +2440,18 @@ namespace Rococo::Animatrix
 					float u = (Dot(centre, f.forward) - f.heelS) / max(f.Length(), 0.01f);
 					if (settings.upperStyle == EShoeUpperStyle::OpenToe && u > OPEN_TOE_CUT) continue;
 					float soleTop = SoleTopZ(f, 0.28f);
+					if (boot)
+					{
+						// Inside this leg's own corridor only, so the other leg is never touched, and only where all of the triangle is below the cull,
+						// 18 mm below the top rim, so the leg skin runs on down past the inner lip of the top rim and meets it in one smooth line
+						Vec2 fc = f.ToFrame(centre);
+						if (fc.x < -0.10f || fc.x > f.Length() + 0.06f || fabsf(fc.y) > 0.11f) continue;
+						float top = bootTopZ[foot] > 0 ? bootTopZ[foot] : soleTop + max(settings.collarHeight + 0.02f, settings.bootHeight);
+						float cull = soleTop + max(0.010f, top - soleTop - 0.018f);
+						float highest = max(vertices.data[tri.A].position.z, max(vertices.data[tri.B].position.z, vertices.data[tri.C].position.z));
+						if (highest < cull) hiddenFootTriangles[(size_t)index] = 1;
+						continue;
+					}
 					if (u > 0.48f)
 					{
 						// Under the closed vamp and toe: hidden below the collar entrance, as before

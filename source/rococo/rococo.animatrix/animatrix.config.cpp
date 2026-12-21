@@ -638,6 +638,22 @@ namespace
 			else if (Eq(a.Name(), "SoleGloss")) clothing.sole = clamp(GetFloat(a), 0.0f, 1.0f);
 			else if (Eq(a.Name(), "UpperGloss")) clothing.upper = clamp(GetFloat(a), 0.0f, 1.0f);
 			else if (Eq(a.Name(), "ClothGloss")) clothing.cloth = clamp(GetFloat(a), 0.0f, 1.0f);
+			else if (Eq(a.Name(), "Upper"))
+			{
+				cstr style = GetString(a);
+				if (Eq(style, "None")) clothing.upperStyle = Animatrix::EShoeUpperStyle::None;
+				else if (Eq(style, "Shoe")) clothing.upperStyle = Animatrix::EShoeUpperStyle::Shoe;
+				else if (Eq(style, "OpenToe") || Eq(style, "Open-Toe")) clothing.upperStyle = Animatrix::EShoeUpperStyle::OpenToe;
+				else if (Eq(style, "Sandal")) clothing.upperStyle = Animatrix::EShoeUpperStyle::Sandal;
+				else if (Eq(style, "Boot")) clothing.upperStyle = Animatrix::EShoeUpperStyle::Boot;
+				else ThrowSex(d.S(), "Upper must be None, Shoe, OpenToe, Sandal or Boot");
+				clothing.hasUpperStyle = true;
+			}
+			else if (Eq(a.Name(), "BootHeight"))
+			{
+				clothing.bootHeight = clamp(GetFloat(a), 0.08f, 0.42f);
+				clothing.hasBootHeight = true;
+			}
 			else ThrowUnknown(d, a);
 		}
 	}
@@ -1571,7 +1587,8 @@ namespace Rococo::Animatrix
 	{ "Trouser gloss", "The gloss of the trouser material, 0 matte to 1 mirror." },
 	{ "Sole gloss", "The gloss of the sole and its sides, 0 matte to 1 mirror." },
 	{ "Upper gloss", "The gloss of the top of the shoe upper, 0 matte to 1 mirror. Its sides stay more matte, in proportion." },
-	{ "Cloth gloss", "The gloss of the hanging cloth of the Cloth mode, 0 matte to 1 mirror." }
+	{ "Cloth gloss", "The gloss of the hanging cloth of the Cloth mode, 0 matte to 1 mirror." },
+	{ "Boot height", "How far the top of the boot shaft rises above the sole top, in metres, from the ankle up to half way up the leg. Used by the Boot upper." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -2015,6 +2032,10 @@ namespace Rococo::Animatrix
 		AppendNumber(b, "SoleGloss", config.clothing.sole);
 		AppendNumber(b, "UpperGloss", config.clothing.upper);
 		AppendNumber(b, "ClothGloss", config.clothing.cloth);
+		static const char* const upperStyleNames[] = { "None", "Shoe", "OpenToe", "Sandal", "Boot" };
+		int32 styleIndex = clamp((int32)config.clothing.upperStyle, 0, 4);
+		b.AddAtomicAttribute("Upper", upperStyleNames[styleIndex]);
+		AppendNumber(b, "BootHeight", config.clothing.bootHeight);
 		b.CloseDirective();
 		b.ValidateClosed();
 	}

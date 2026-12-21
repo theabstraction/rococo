@@ -263,6 +263,7 @@ namespace
 		case EAnimatrixAction::ShoeUpperShoe: return t.soles.upperStyle == EShoeUpperStyle::Shoe;
 		case EAnimatrixAction::ShoeUpperOpenToe: return t.soles.upperStyle == EShoeUpperStyle::OpenToe;
 		case EAnimatrixAction::ShoeUpperSandal: return t.soles.upperStyle == EShoeUpperStyle::Sandal;
+		case EAnimatrixAction::ShoeUpperBoot: return t.soles.upperStyle == EShoeUpperStyle::Boot;
 		case EAnimatrixAction::CycleTrouserSkinLinks: return t.trouserSkinLinkDebug != 0;
 		case EAnimatrixAction::TrouserLengthShorts: return t.trousers.length == ETrouserLength::Shorts;
 		case EAnimatrixAction::TrouserLengthKnee: return t.trousers.length == ETrouserLength::Knee;
@@ -311,6 +312,7 @@ namespace
 		case EAnimatrixAction::ShoeUpperShoe:
 		case EAnimatrixAction::ShoeUpperOpenToe:
 		case EAnimatrixAction::ShoeUpperSandal:
+		case EAnimatrixAction::ShoeUpperBoot:
 		case EAnimatrixAction::CycleTrouserSkinLinks:
 		case EAnimatrixAction::CycleStageSkinLinks:
 		case EAnimatrixAction::ToggleShirtDiag:
@@ -1095,8 +1097,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Heel elevation", EAnimatrixSetting::SoleHeelElevation, 0.0, 0.03, 0.001, 1.0, "%.3f m");
 			AddColourRow("Sole colour", 4, nullptr, EAnimatrixAction::None);
 			AddSlider("Sole gloss", EAnimatrixSetting::SoleGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
-			AddButtonRow("Upper", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::ShoeUpperNone }, ButtonSpec{ "Shoe", EAnimatrixAction::ShoeUpperShoe }, ButtonSpec{ "Open-Toe", EAnimatrixAction::ShoeUpperOpenToe }, ButtonSpec{ "Sandal", EAnimatrixAction::ShoeUpperSandal } });
+			AddButtonRow("Upper", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::ShoeUpperNone }, ButtonSpec{ "Shoe", EAnimatrixAction::ShoeUpperShoe }, ButtonSpec{ "Open", EAnimatrixAction::ShoeUpperOpenToe }, ButtonSpec{ "Sandal", EAnimatrixAction::ShoeUpperSandal }, ButtonSpec{ "Boot", EAnimatrixAction::ShoeUpperBoot } });
 			AddSlider("Collar height", EAnimatrixSetting::ShoeCollarHeight, 0.02, 0.12, 0.001, 1.0, "%.3f m");
+			AddSlider("Boot height", EAnimatrixSetting::BootHeight, 0.08, 0.42, 0.001, 1.0, "%.3f m");
 			AddColourRow("Upper colour", 5, nullptr, EAnimatrixAction::None);
 			AddSlider("Upper gloss", EAnimatrixSetting::UpperGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
 			AddSlider("Cloth gloss", EAnimatrixSetting::ClothGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
@@ -1694,6 +1697,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::SoleToeRise: return t.soles.toeRise;
 			case EAnimatrixSetting::SoleHeelElevation: return t.soles.heelElevation;
 			case EAnimatrixSetting::ShoeCollarHeight: return t.soles.collarHeight;
+			case EAnimatrixSetting::BootHeight: return t.soles.bootHeight;
 			case EAnimatrixSetting::ShirtGloss: return t.shirt.gloss;
 			case EAnimatrixSetting::TrouserGloss: return t.trousers.gloss;
 			case EAnimatrixSetting::SoleGloss: return t.soles.soleGloss;
