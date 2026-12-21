@@ -11,7 +11,6 @@
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.skinned.shirt.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.skinned.trousers.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.soles.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.tess.rim.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.shirt.diag.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.stage.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.weapons.selftest.cpp" />

@@ -12,6 +12,7 @@
 #include <rococo.dolls.weapons.h>
 #include <rococo.strings.h>
 #include <rococo.face.h>
+#include <rococo.apparel.h>
 
 namespace Rococo
 {
@@ -275,106 +276,16 @@ namespace Rococo::Animatrix
 		Cloth = 7    // The Cloth mode: the wind and the cloth. Shown by the Cloth tool of the toolbar, not by a tab
 	};
 
-	enum class EShirtSleeveColour : int32
-	{
-		MatchBodice = 0,
-		White,
-		Black,
-		Red,
-		Blue,
-		Green,
-		Navy,
-		Gold,
-		Count
-	};
-
-	// Procedural fabric weave shader for the tailored shirt
-	enum class EShirtWeave : int32
-	{
-		Plain = 0,       // 1x1 plain weave (cotton broadcloth / linen)
-		Twill = 1,       // 2/2 diagonal twill (denim / chino)
-		Herringbone = 2, // Reversing 2/2 chevron twill (wool / tweed suiting)
-		Basket = 3       // 2x2 paired-yarn basket weave (oxford / mat)
-	};
-
-	// Optional neckline trim for the tailored shirt
-	enum class EShirtCollar : int32
-	{
-		None = 0,
-		Collar = 1, // Turned-down shirt collar
-		Lapel = 2   // Notched collar and lapels framing a V-front
-	};
-
-	struct ShirtGuiSettings
-	{
-		EShirtSleeveColour bodyColour = EShirtSleeveColour::MatchBodice;   // MatchBodice = default wool grey
-		EShirtSleeveColour sleeveColour = EShirtSleeveColour::MatchBodice; // MatchBodice = matches body colour
-		float narrowness = 0.0f;        // -1 loose/wide to +1 narrow/fitted
-		float lengthBelowWaist = 0.04f; // -0.12 cropped to +0.35 long, metres
-		float sleeveLength = 0.6f;      // 0.20 short cap to 1.95 full wrist
-		float upperArmTaper = 0.0f;     // -1 flared/wide to +1 tapered/snug at bicep/elbow
-		float wristTaper = 0.0f;        // -1 flared/wide to +1 tapered/snug at cuff/wrist
-		float cuffHeight = 0.025f;      // 0 no cuffs to 0.12 m: the turned cuff band at the end of each sleeve
-		EShirtSleeveColour cuffColour = EShirtSleeveColour::MatchBodice; // Of the cuffs: MatchBodice matches the sleeve
-		EShirtWeave weave = EShirtWeave::Plain;
-		EShirtCollar collar = EShirtCollar::None;
-		int32 meshDensityExp = 0;       // 0..6: targets ~10,000 * 2^n subdivided fabric mesh points (10k..640k)
-		// Colours chosen with the colour picker. Each is used while its flag is set, otherwise the preset colour above is used
-		bool useCustomBodyColour = false;
-		RGBAb customBodyColour{ 128, 125, 121, 255 };
-		bool useCustomSleeveColour = false;
-		RGBAb customSleeveColour{ 244, 244, 246, 255 };
-		bool useCustomCuffColour = false;
-		RGBAb customCuffColour{ 244, 244, 246, 255 };
-		bool tucked = false;            // Tucked: the shirt is hidden below the trouser waist. Untucked: its bottom is let out over the trousers
-		float gloss = 0.05f;            // The gloss of the shirt material, body, sleeves, cuffs and collar, 0 matte to 1 mirror
-	};
-
-
-	// The length of the tailored trousers
-	enum class ETrouserLength : int32
-	{
-		Shorts = 0,
-		Knee = 1,
-		Capri = 2,
-		Full = 3
-	};
-
-	// The style of the shoe upper over the soles
-	enum class EShoeUpperStyle : int32
-	{
-		None = 0,    // Soles only
-		Shoe,        // A closed shoe: closed heel cup and toe cap, with a collar opening
-		OpenToe,     // A closed heel and vamp, with the toe cap open
-		Sandal,      // One front strap over the forefoot, leaving the toes and the ankle visible
-		Boot         // The closed shoe with a shaft rising from the ankle collar up the lower leg, topped by the folded AO rim
-	};
-
-	// The shoe soles, each fitted to the doll's own foot
-	struct SolesGuiSettings
-	{
-		float soleHeight = 0.018f;     // The thickness of the sole under the foot, 0.005 to 0.05 m. Wearing soles raises the doll by this
-		float toeRise = 0.009f;        // The toe spring: how far the front of the sole curves up towards the toe, 0 to 0.03 m
-		float heelElevation = 0.0f;    // How far the heel is raised above the forefoot, 0 to 0.03 m
-		RGBAb colour{ 42, 36, 32, 255 };
-		EShoeUpperStyle upperStyle = EShoeUpperStyle::Shoe;
-		float collarHeight = 0.055f;   // How far the collar entrance of the shoe rises above the sole top, 0.02 to 0.12 m
-		float bootHeight = 0.22f;      // How far the top of the boot shaft rises above the sole top, 0.08 m at the ankle to 0.42 m half way up the leg
-		RGBAb upperColour{ 96, 58, 36, 255 };
-		float soleGloss = 0.06f;       // The gloss of the sole and its sides, 0 matte to 1 mirror
-		float upperGloss = 0.58f;      // The gloss of the top of the upper, 0 matte to 1 mirror. Its sides stay proportionally more matte
-	};
-
-	struct TrousersGuiSettings
-	{
-		ETrouserLength length = ETrouserLength::Full;
-		float fit = 0.0f;   // -1 loose to +1 close fitting
-		EShirtSleeveColour colour = EShirtSleeveColour::Navy;
-		EShirtWeave weave = EShirtWeave::Twill;
-		bool useCustomColour = false;                    // True if the colour was chosen with the colour picker, in customColour
-		RGBAb customColour{ 34, 52, 108, 255 };
-		float gloss = 0.05f;            // The gloss of the trouser material, 0 matte to 1 mirror
-	};
+	// The apparel style settings and enums now live in rococo.apparel (rococo.apparel.h), which drafts, fits and skins the shoes, shirts and trousers.
+	// The animatrix keeps its old names for them
+	using Apparel::EShirtSleeveColour;
+	using Apparel::EShirtWeave;
+	using Apparel::EShirtCollar;
+	using Apparel::ShirtGuiSettings;
+	using Apparel::ETrouserLength;
+	using Apparel::EShoeUpperStyle;
+	using Apparel::SolesGuiSettings;
+	using Apparel::TrousersGuiSettings;
 
 	// The page the toolbar puts on show
 	enum class EAnimatrixMode : int32

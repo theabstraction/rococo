@@ -1,0 +1,1156 @@
+// Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
+// The skinned shirt of rococo.apparel, behind ISkinnedShirtGeometry (rococo.apparel.h):
+// drafts and settles a tailored shirt in the doll's bind model space, transfers skinning weights from the body (and non-Hair skin followers)
+// via Rococo::Tailor::TransferSkinWeights (barycentric closest-triangle interpolation + Laplacian edge smoothing),
+// and deforms the shirt mesh each frame from the doll's live ISkeletonPose.
+#include <rococo.apparel.h>
+#include "rococo.apparel.internal.h"
+#include <rococo.mplat.h>
+#include <rococo.cloth.tesselator.h>
+#include <rococo.strings.h>
+#include <rococo.tailor.h>
+#include <rococo.dolls.skinning.h>
+#include <rococo.dolls.ik.h>
+#include <rococo.dolls.weapons.h>
+#include <vector>
+#include <algorithm>
+#include <unordered_map>
+
+namespace Rococo::Apparel
+{
+	// ---- Skin link debug draw, shared by the skinned shirt and the shirt of the Cloth mode ----
+
+
+	class SkinnedShirtGeometry final : public ISkinnedShirtGeometry
+	{
+		static constexpr float FACE_OFFSET = 0.0008f;
+		static constexpr float SHIRT_PARTICLE_RADIUS = 0.008f;
+		static constexpr float SHIRT_UV_METRES = 0.5f;
+		static constexpr int32 MAX_GARMENT_COLLIDERS = 32;
+		static constexpr float SHIRT_MESH_CLEARANCE = 0.007f;
+		static constexpr float MESH_CAPSULE_BACKSTOP = 0.55f;
+		static constexpr int32 SETTLE_FRAMES = 45;
+		static constexpr int32 MAX_SUBDIV_K = 28; // Supports up to ~784k mesh points on a ~1k-particle shirt
+
+
+
+		std::vector<Vec3> bindPositions;
+		std::vector<uint8> coveredBodyTriangles;
+		std::vector<Vec3> bindNormals;
+		std::vector<Tailor::GarmentSkinWeights> skinWeights; // Bone indices are indices into paletteBones
+		std::vector<int32> paletteBones;
+		std::vector<Matrix4x4> skinPalette;
+
+		std::vector<Vec3> skinnedPositions;
+		std::vector<Vec3> skinnedNormals;
+
+		// Base (physics-resolution) triangles: 3 particle indices & 3 UVs per base triangle, in front-facing winding (a, c, b)
+		std::vector<int32> baseCorners;
+		std::vector<Vec2> baseUVs;
+		// Per base triangle material kind: 0 bodice, 1 sleeve, 2 cuff band, 3 cuff turned-in lip, 4 collar/lapel outer, 5 collar/lapel stand crease
+		std::vector<uint8> baseTriKind;
+		int32 baseEdgeCount = 0;
+
+		// Uniform k x k Phong subdivision state (keeps physics fast at ~1k particles while rendering ~10k..640k smooth mesh points)
+		int32 meshDensityExp = 0;
+		int32 subdivK = 1;
+		int32 actualMeshPoints = 0;
+		std::vector<Vec3> gridPosScratch;
+		std::vector<Vec3> gridNormScratch;
+		mutable std::vector<Vec2> gridUVScratch;
+
+		std::vector<Vec3> drawPositions;
+		std::vector<Vec3> drawNormals;
+		std::vector<float> drawBindHeights;  // Tucked: bind-pose height of each front-face draw vertex, for clipping the UVs of the spares at the mesh build
+		std::vector<float> gridHeightScratch; // Tucked: bind-pose height of each subdivision grid point
+		bool clipSpares = false;             // Tucked with the trousers on: the draw arrays carry spare triangles for the clips
+		bool builtClipSpares = false;        // Whether the draw layout was last built with the spares
+		bool layoutChanged = false;          // The draw layout changed since the draw arrays were last prepared for a mesh build, as when the density changes
+		bool isBuilt = false;
+		float tuckCutoff = 0;                // Tucked: bind-pose height below which the shirt is clipped away
+		float cuffHeight = 0.025f;
+
+		static int32 GridIndex(int32 k, int32 row, int32 col)
+		{
+			return row * (k + 1) - (row * (row - 1)) / 2 + col;
+		}
+
+		void ConfigureSubdivision()
+		{
+			int32 nBaseTris = (int32)baseTriKind.size();
+			int32 nBaseVerts = (int32)bindPositions.size();
+			subdivK = ShirtWeave::ChooseSubdivisionFactor(nBaseVerts, baseEdgeCount, nBaseTris, meshDensityExp, actualMeshPoints);
+			if (subdivK < 1) subdivK = 1;
+			if (subdivK > MAX_SUBDIV_K) subdivK = MAX_SUBDIV_K;
+
+			size_t gridVerts = (size_t)((subdivK + 1) * (subdivK + 2) / 2);
+			gridPosScratch.resize(gridVerts);
+			gridNormScratch.resize(gridVerts);
+			gridUVScratch.resize(gridVerts);
+			gridHeightScratch.resize(gridVerts);
+
+			size_t totalDrawVerts = 6 * (size_t)nBaseTris * (size_t)subdivK * (size_t)subdivK;
+			// Tucked: each drawn triangle, front and back, has a spare beside it, for the second triangle a clip against the cutoff can make
+			clipSpares = hideBelowWaist;
+			if (clipSpares) totalDrawVerts *= 2;
+			drawPositions.resize(totalDrawVerts);
+			drawNormals.resize(totalDrawVerts);
+			drawBindHeights.resize(totalDrawVerts);
+		}
+
+		// Tucked: clips a drawn triangle, given in its front winding, against the cutoff plane, by the bind-pose heights of its corners, so the cut is a
+		// fixed horizontal line on the shirt. The skinned positions and normals are interpolated at the bind-pose edge fractions. Writes 0, 1 or 2 triangles
+		int32 ClipTuckTriangle(const Vec3* p, const Vec3* n, const float* h, Vec3* outP, Vec3* outN) const
+		{
+			int32 above = 0;
+			for (int32 i = 0; i < 3; i++) if (h[i] >= tuckCutoff) above++;
+			if (above == 3)
+			{
+				for (int32 i = 0; i < 3; i++) { outP[i] = p[i]; outN[i] = n[i]; }
+				return 1;
+			}
+			if (above == 0) return 0;
+
+			Vec3 polyP[4];
+			Vec3 polyN[4];
+			int32 nPoly = 0;
+			for (int32 i = 0; i < 3; i++)
+			{
+				int32 j = (i + 1) % 3;
+				bool inI = h[i] >= tuckCutoff;
+				bool inJ = h[j] >= tuckCutoff;
+				if (inI)
+				{
+					polyP[nPoly] = p[i];
+					polyN[nPoly] = n[i];
+					nPoly++;
+				}
+				if (inI != inJ)
+				{
+					float f = (tuckCutoff - h[i]) / (h[j] - h[i]);
+					polyP[nPoly] = p[i] + (p[j] - p[i]) * f;
+					polyN[nPoly] = NormalizeOr(n[i] + (n[j] - n[i]) * f, n[i]);
+					nPoly++;
+				}
+			}
+			if (nPoly < 3) return 0;
+			outP[0] = polyP[0]; outP[1] = polyP[1]; outP[2] = polyP[2];
+			outN[0] = polyN[0]; outN[1] = polyN[1]; outN[2] = polyN[2];
+			if (nPoly == 3) return 1;
+			outP[3] = polyP[0]; outP[4] = polyP[2]; outP[5] = polyP[3];
+			outN[3] = polyN[0]; outN[4] = polyN[2]; outN[5] = polyN[3];
+			return 2;
+		}
+
+		// Writes one drawn triangle, front and back, into its slot, and when tucked clips it first; a second triangle from the clip goes to the spare slot.
+		// slot and spareSlot count vertices of the front faces; the back faces follow all the front faces, total of them
+		void EmitDrawTriangle(size_t slot, size_t spareSlot, size_t total, const Vec3* p, const Vec3* n, const float* h)
+		{
+			Vec3 cp[6];
+			Vec3 cn[6];
+			int32 made = 1;
+			if (clipSpares)
+			{
+				made = ClipTuckTriangle(p, n, h, cp, cn);
+			}
+			else
+			{
+				for (int32 i = 0; i < 3; i++) { cp[i] = p[i]; cn[i] = n[i]; }
+			}
+			for (int32 part = 0; part < 2; part++)
+			{
+				if (part == 1 && !clipSpares) break;
+				size_t at = part == 0 ? slot : spareSlot;
+				if (part < made)
+				{
+					const Vec3* q = cp + 3 * part;
+					const Vec3* m = cn + 3 * part;
+					drawPositions[at + 0] = q[0] + m[0] * FACE_OFFSET;
+					drawPositions[at + 1] = q[1] + m[1] * FACE_OFFSET;
+					drawPositions[at + 2] = q[2] + m[2] * FACE_OFFSET;
+					drawNormals[at + 0] = m[0];
+					drawNormals[at + 1] = m[1];
+					drawNormals[at + 2] = m[2];
+					drawPositions[total + at + 0] = q[0] - m[0] * FACE_OFFSET;
+					drawPositions[total + at + 1] = q[2] - m[2] * FACE_OFFSET;
+					drawPositions[total + at + 2] = q[1] - m[1] * FACE_OFFSET;
+					drawNormals[total + at + 0] = -m[0];
+					drawNormals[total + at + 1] = -m[2];
+					drawNormals[total + at + 2] = -m[1];
+				}
+				else
+				{
+					for (int32 j = 0; j < 3; j++)
+					{
+						drawPositions[at + j] = Vec3{ 0, 0, 0 };
+						drawNormals[at + j] = Vec3{ 0, 0, 1 };
+						drawPositions[total + at + j] = Vec3{ 0, 0, 0 };
+						drawNormals[total + at + j] = Vec3{ 0, 0, 1 };
+					}
+				}
+			}
+		}
+
+		void WriteDrawArrays(const Vec3* particlePos, const Vec3* particleNorm)
+		{
+			size_t nBaseTris = baseTriKind.size();
+			int32 k = subdivK;
+			size_t subTrisPerBase = (size_t)(k * k);
+			size_t total = 3 * nBaseTris * subTrisPerBase; // Vertices of the front faces; the back faces follow, then the spares when tucked
+			size_t spareBase = 2 * total;
+			float invK = 1.0f / (float)k;
+			Vec3 up = NormalizeOr(bodyUp, Vec3{ 0, 0, 1 });
+
+			for (size_t t = 0; t < nBaseTris; t++)
+			{
+				int32 i0 = baseCorners[3 * t + 0];
+				int32 i1 = baseCorners[3 * t + 1];
+				int32 i2 = baseCorners[3 * t + 2];
+
+				Vec3 p0 = particlePos[i0];
+				Vec3 p1 = particlePos[i1];
+				Vec3 p2 = particlePos[i2];
+				Vec3 n0 = particleNorm[i0];
+				Vec3 n1 = particleNorm[i1];
+				Vec3 n2 = particleNorm[i2];
+				float h0 = 0.0f, h1 = 0.0f, h2 = 0.0f;
+				if (clipSpares && (size_t)i0 < bindPositions.size() && (size_t)i1 < bindPositions.size() && (size_t)i2 < bindPositions.size())
+				{
+					h0 = Dot(bindPositions[(size_t)i0], up);
+					h1 = Dot(bindPositions[(size_t)i1], up);
+					h2 = Dot(bindPositions[(size_t)i2], up);
+				}
+
+				if (k == 1)
+				{
+					const Vec3 p[3] = { p0, p1, p2 };
+					const Vec3 n[3] = { n0, n1, n2 };
+					const float h[3] = { h0, h1, h2 };
+					size_t slot = 3 * t;
+					EmitDrawTriangle(slot, spareBase + slot, total, p, n, h);
+					if (clipSpares)
+					{
+						drawBindHeights[slot + 0] = h0; drawBindHeights[slot + 1] = h1; drawBindHeights[slot + 2] = h2;
+					}
+					continue;
+				}
+
+				Vec3 faceFallback = NormalizeOr(n0 + n1 + n2, Vec3{ 0, 0, 1 });
+				for (int32 r = 0; r <= k; r++)
+				{
+					float v = (float)r * invK;
+					int32 rowBase = GridIndex(k, r, 0);
+					int32 maxC = k - r;
+					for (int32 c = 0; c <= maxC; c++)
+					{
+						float w = (float)c * invK;
+						float u = 1.0f - v - w;
+						Vec3 pos = ShirtWeave::EvalPhongPosition(p0, p1, p2, n0, n1, n2, u, v, w);
+						Vec3 nrm = NormalizeOr(n0 * u + n1 * v + n2 * w, faceFallback);
+						gridPosScratch[(size_t)(rowBase + c)] = pos;
+						gridNormScratch[(size_t)(rowBase + c)] = nrm;
+						gridHeightScratch[(size_t)(rowBase + c)] = h0 * u + h1 * v + h2 * w;
+					}
+				}
+
+				size_t subIndex = 0;
+				auto emitSubTri = [&](int32 gA, int32 gB, int32 gC)
+				{
+					const Vec3 p[3] = { gridPosScratch[(size_t)gA], gridPosScratch[(size_t)gB], gridPosScratch[(size_t)gC] };
+					const Vec3 n[3] = { gridNormScratch[(size_t)gA], gridNormScratch[(size_t)gB], gridNormScratch[(size_t)gC] };
+					const float h[3] = { gridHeightScratch[(size_t)gA], gridHeightScratch[(size_t)gB], gridHeightScratch[(size_t)gC] };
+					size_t slot = 3 * (t * subTrisPerBase + subIndex);
+					EmitDrawTriangle(slot, spareBase + slot, total, p, n, h);
+					if (clipSpares)
+					{
+						for (int32 j = 0; j < 3; j++) drawBindHeights[slot + j] = h[j];
+					}
+					subIndex++;
+				};
+
+				for (int32 r = 0; r < k; r++)
+				{
+					int32 row0 = GridIndex(k, r, 0);
+					int32 row1 = GridIndex(k, r + 1, 0);
+					int32 cells = k - r;
+					for (int32 c = 0; c < cells; c++)
+					{
+						emitSubTri(row0 + c, row1 + c, row0 + c + 1);
+						if (c + 1 < cells)
+						{
+							emitSubTri(row0 + c + 1, row1 + c, row1 + c + 1);
+						}
+					}
+				}
+			}
+		}
+
+		// UVs and material kind of each draw corner, in draw order, as the mesh build adds them. Tucked: the spares follow, front then back, each taking the UVs of the triangle it belongs to, clipped as that triangle is
+		void GetDrawAttributes(std::vector<Vec2>& uvs, std::vector<uint8>& kinds) const override
+		{
+			uvs.clear(); kinds.clear();
+			if (baseCorners.empty() || baseTriKind.empty() || drawPositions.empty()) return;
+
+			size_t nBaseTris = baseTriKind.size();
+			int32 k = subdivK;
+			size_t subTrisPerBase = (size_t)(k * k);
+			size_t half = 3 * nBaseTris * subTrisPerBase;
+			size_t total = half;
+			float invK = 1.0f / (float)k;
+
+			auto& cornerUVs = uvs;
+			auto& cornerKinds = kinds;
+
+			for (int32 pass = 0; pass < 2; pass++)
+			{
+				size_t cursor = pass == 0 ? 0 : half;
+				for (size_t t = 0; t < nBaseTris; t++)
+				{
+					Vec2 uv0 = baseUVs[3 * t + 0];
+					Vec2 uv1 = baseUVs[3 * t + 1];
+					Vec2 uv2 = baseUVs[3 * t + 2];
+
+					if (k == 1)
+					{
+						Vec2 v[3];
+						const Vec2 triUV[3] = { uv0, pass == 0 ? uv1 : uv2, pass == 0 ? uv2 : uv1 };
+						for (int32 j = 0; j < 3; j++)
+						{
+							v[j] = triUV[j];
+						}
+						for (int32 j = 0; j < 3; j++) { cornerUVs.push_back(v[j]); cornerKinds.push_back(baseTriKind[t]); }
+						cursor += 3;
+						continue;
+					}
+
+					for (int32 r = 0; r <= k; r++)
+					{
+						float vf = (float)r * invK;
+						int32 rowBase = GridIndex(k, r, 0);
+						int32 maxC = k - r;
+						for (int32 c = 0; c <= maxC; c++)
+						{
+							float wf = (float)c * invK;
+							float uf = 1.0f - vf - wf;
+							gridUVScratch[(size_t)(rowBase + c)] = uv0 * uf + uv1 * vf + uv2 * wf;
+						}
+					}
+
+					auto emitUVTri = [&](int32 gA, int32 gB, int32 gC)
+					{
+						Vec2 v[3];
+						const Vec2 triUV[3] = {
+							gridUVScratch[(size_t)gA],
+							gridUVScratch[(size_t)(pass == 0 ? gB : gC)],
+							gridUVScratch[(size_t)(pass == 0 ? gC : gB)]
+						};
+						for (int32 j = 0; j < 3; j++)
+						{
+							v[j] = triUV[j];
+						}
+						for (int32 j = 0; j < 3; j++) { cornerUVs.push_back(v[j]); cornerKinds.push_back(baseTriKind[t]); }
+						cursor += 3;
+					};
+
+					for (int32 r = 0; r < k; r++)
+					{
+						int32 row0 = GridIndex(k, r, 0);
+						int32 row1 = GridIndex(k, r + 1, 0);
+						int32 cells = k - r;
+						for (int32 c = 0; c < cells; c++)
+						{
+							emitUVTri(row0 + c, row1 + c, row0 + c + 1);
+							if (c + 1 < cells)
+							{
+								emitUVTri(row0 + c + 1, row1 + c, row1 + c + 1);
+							}
+						}
+					}
+				}
+			}
+
+			// Tucked: the spare triangles, front then back, each taking the UVs of the triangle it belongs to, clipped as that triangle is, by bind-pose height
+			if (clipSpares && cornerUVs.size() == 2 * total)
+			{
+				std::vector<Vec2> spareUVs;
+				std::vector<uint8> spareKinds;
+				for (int32 pass = 0; pass < 2; pass++)
+				{
+					for (size_t tri = 0; tri < total / 3; tri++)
+					{
+						size_t src = (pass == 0 ? 0 : total) + 3 * tri;
+						const Vec2 uv[3] = { cornerUVs[src], cornerUVs[src + 1], cornerUVs[src + 2] };
+						// The front winding decides the clip; the back face lists its corners in the opposite order
+						float h[3] = { 0, 0, 0 };
+						Vec2 uvFront[3];
+						for (int32 j = 0; j < 3; j++)
+						{
+							int32 f = pass == 0 ? j : (j == 0 ? 0 : 3 - j);
+							h[j] = drawBindHeights[3 * tri + f];
+							uvFront[j] = cornerUVs[3 * tri + f];
+						}
+						Vec2 poly[4];
+						int32 nPoly = 0;
+						int32 above = 0;
+						for (int32 j = 0; j < 3; j++) if (h[j] >= tuckCutoff) above++;
+						if (above == 1 || above == 2)
+						{
+							for (int32 i = 0; i < 3; i++)
+							{
+								int32 j = (i + 1) % 3;
+								bool inI = h[i] >= tuckCutoff;
+								bool inJ = h[j] >= tuckCutoff;
+								if (inI) poly[nPoly++] = uvFront[i];
+								if (inI != inJ)
+								{
+									float f = (tuckCutoff - h[i]) / (h[j] - h[i]);
+									poly[nPoly++] = uvFront[i] + (uvFront[j] - uvFront[i]) * f;
+								}
+							}
+						}
+						Vec2 v[3];
+						bool second = nPoly == 4;
+						const Vec2 secondFront[3] = { poly[0], poly[2], poly[3] };
+						for (int32 j = 0; j < 3; j++)
+						{
+							int32 f = pass == 0 ? j : (j == 0 ? 0 : 3 - j);
+							v[j] = second ? secondFront[f] : uv[j];
+						}
+						uint8 kind = cornerKinds[src];
+						for (int32 j = 0; j < 3; j++) { spareUVs.push_back(v[j]); spareKinds.push_back(kind); }
+					}
+				}
+				cornerUVs.insert(cornerUVs.end(), spareUVs.begin(), spareUVs.end());
+				cornerKinds.insert(cornerKinds.end(), spareKinds.begin(), spareKinds.end());
+			}
+
+			// The shirt casts shadows, as the body did under it: the body triangles it covers are collapsed, so without this their shadow is lost
+
+		}
+
+
+		// ---- Skin link debug draw: a thin rod from each cloth particle to the body point it took its skin weights from, in the doll's model space ----
+
+		std::vector<Tailor::SkinTransferDebugLink> debugLinks;
+		std::vector<Vec3> bodyBindPositions;
+		std::vector<Tailor::GarmentSkinWeights> bodyBindWeights;
+		std::vector<Maths::Triangulation::IndexTriangle> bodyTriangles;
+		std::vector<Vec3> skinnedBodyPositions;
+		std::vector<Maths::Physics::ParticleTriangle> clothTriangles;
+		std::vector<uint8> pinnedFlags;
+		std::vector<int32> trianglePanels;
+		std::vector<Tailor::ShirtSeamEdge> seamEdges;
+		std::vector<Tailor::TailorCapsule> tailorCapsules;
+		Vec3 bodyForward{ 1, 0, 0 };
+		Vec3 bodyUp{ 0, 0, 1 };
+
+		// Layering with the trousers
+		std::vector<Vec3> trouserBind;
+		float trouserWaistHeight = 0;
+		bool layerTucked = false;
+		bool hideBelowWaist = false;
+		std::vector<Vec3> layeredBind;
+		ShirtGuiSettings lastShirtSettings;
+
+		// Skins the body vertices the links use from the doll's live pose, into skinnedBodyPositions
+		void SkinBodyVertices(Dolls::Skinning::ISkeletonPose& pose)
+		{
+			size_t n = bodyBindPositions.size();
+			// Skin each body vertex from its own bones, through GetSkinMatrix, which is what the palette holds for a bone
+			skinnedBodyPositions.resize(n);
+			for (size_t i = 0; i < n; i++)
+			{
+				const auto& bw = bodyBindWeights[i];
+				Vec3 p{ 0, 0, 0 };
+				float sum = 0;
+				for (int32 k = 0; k < 4; k++)
+				{
+					float w = bw.weight[k];
+					if (w <= 0.0f || bw.bone[k] < 0 || bw.bone[k] >= pose.BoneCount()) continue;
+					p = p + TransformPosition(pose.GetSkinMatrix(bw.bone[k]), bodyBindPositions[i]) * w;
+					sum += w;
+				}
+				skinnedBodyPositions[i] = sum > 0.0f ? p * (1.0f / sum) : bodyBindPositions[i];
+			}
+		}
+
+	public:
+
+		// Works out the shirt as layered with the trousers, in the bind pose. Both are skinned from the body, so the layering holds as she moves
+		void ApplyTrouserLayer()
+		{
+			layeredBind.clear();
+			hideBelowWaist = false;
+			if (trouserBind.empty() || bindPositions.empty()) return;
+			LayerShirtOverTrousers(bindPositions.data(), (int32)bindPositions.size(), trouserBind.data(), (int32)trouserBind.size(), trouserWaistHeight, bodyUp, layerTucked, layeredBind);
+			hideBelowWaist = layerTucked && !layeredBind.empty();
+			tuckCutoff = trouserWaistHeight - 0.015f;
+		}
+
+		void SetTrouserLayer(const Vec3* trouserBindPositions, int32 trouserCount, float waistHeight, cr_vec3 up, bool tucked) override
+		{
+			trouserBind.clear();
+			if (trouserBindPositions && trouserCount > 0) trouserBind.assign(trouserBindPositions, trouserBindPositions + trouserCount);
+			trouserWaistHeight = waistHeight;
+			layerTucked = tucked;
+			if (LengthSq(up) > 0.5f) bodyUp = up;
+			ApplyTrouserLayer();
+		}
+
+		void Free() override
+		{
+			delete this;
+		}
+
+
+		const uint8* CoveredBodyTriangles(OUT int32& count) const override { count = (int32)coveredBodyTriangles.size(); return coveredBodyTriangles.empty() ? nullptr : coveredBodyTriangles.data(); }
+
+		// Marks the LOD 0 body triangles the settled shirt covers, so the stage can hide them while the shirt is shown opaque
+		void ComputeBodyCoverage(const Dolls::Geometry::ISubModel& subModel, const Tailor::IDollTailoring& bindBody, const Tailor::TailorMeasurements& measurements)
+		{
+			coveredBodyTriangles.clear();
+			if (subModel.GetLODCount() <= 0 || bindPositions.empty() || clothTriangles.empty()) return;
+			auto& lod = subModel.Lod(0);
+			auto vertices = lod.GetVertexArray();
+			std::vector<Vec3> bodyVerts;
+			bodyVerts.reserve(vertices.nElements);
+			for (size_t i = 0; i < vertices.nElements; i++) bodyVerts.push_back(vertices.data[i].position);
+			std::vector<Maths::Triangulation::IndexTriangle> bodyTris;
+			for (int32 s = 0; s < lod.GetSectionCount(); s++)
+			{
+				auto sectionTris = lod.GetSection(s).GetTriangleArray();
+				for (size_t t = 0; t < sectionTris.nElements; t++)
+				{
+					const auto& tri = sectionTris.data[t];
+					Maths::Triangulation::IndexTriangle it;
+					it.a = tri.A;
+					it.b = tri.B;
+					it.c = tri.C;
+					bodyTris.push_back(it);
+				}
+			}
+			if (bodyTris.empty()) return;
+			std::vector<uint32> regions(bodyTris.size(), Tailor::BodyRegionMask::Any);
+			Tailor::ClassifyBodyTrianglesByRegion(bindBody, measurements, bodyVerts.data(), (int32)bodyVerts.size(), bodyTris.data(), (int32)bodyTris.size(), regions.data());
+			coveredBodyTriangles.assign(bodyTris.size(), 0);
+			Tailor::ComputeCoveredBodyTriangles(bindPositions.data(), (int32)bindPositions.size(), clothTriangles.data(), (int32)clothTriangles.size(),
+				bodyVerts.data(), (int32)bodyVerts.size(), bodyTris.data(), (int32)bodyTris.size(), regions.data(), 0.020f, coveredBodyTriangles.data());
+		}
+
+		bool IsBuilt() const override { return isBuilt; }
+
+		void Clear() override
+		{
+			isBuilt = false;
+			bindPositions.clear();
+			bindNormals.clear();
+			skinWeights.clear();
+			paletteBones.clear();
+			skinPalette.clear();
+			skinnedPositions.clear();
+			skinnedNormals.clear();
+			baseCorners.clear();
+			baseUVs.clear();
+			baseTriKind.clear();
+			baseEdgeCount = 0;
+			subdivK = 1;
+			actualMeshPoints = 0;
+			drawPositions.clear();
+			drawNormals.clear();
+			debugLinks.clear();
+			bodyBindPositions.clear();
+			bodyBindWeights.clear();
+			bodyTriangles.clear();
+			skinnedBodyPositions.clear();
+			clothTriangles.clear();
+			coveredBodyTriangles.clear();
+			pinnedFlags.clear();
+			trianglePanels.clear();
+			seamEdges.clear();
+			tailorCapsules.clear();
+		}
+
+		bool Build(const DollApparelInput& doll, const ShirtGuiSettings& shirtSettings) override
+		{
+			Clear();
+			if (!doll.body || !doll.pose) return false;
+			lastShirtSettings = shirtSettings;
+			meshDensityExp = clamp(shirtSettings.meshDensityExp, 0, 6);
+
+			auto* subModel = doll.body;
+			auto* pose = doll.pose;
+
+			try
+			{
+				auto bones = subModel->GetBoneArray();
+				BindDollTailoring bindBody;
+				for (int32 i = 0; doll.capsules && i < doll.capsuleCount && i < Dolls::Weapons::MAX_BODY_CAPSULES; i++)
+				{
+					auto& c = doll.capsules[i];
+					int32 from = FindBoneByName(bones, c.from.c_str());
+					int32 to = FindBoneByName(bones, c.to.c_str());
+					if (from < 0 || to < 0) continue;
+
+					Tailor::TailorCapsule cap;
+					cap.a = pose->GetBindWorld(from).GetPosition() + c.fromOffset;
+					cap.b = pose->GetBindWorld(to).GetPosition() + c.toOffset;
+					cap.radius = c.radius;
+					cap.part = ToTailorPart(c.part);
+					bindBody.capsules.push_back(cap);
+				}
+
+				bindBody.forward = NormalizeOr(doll.modelForward, Vec3{ 1, 0, 0 });
+				bindBody.up = Vec3{ 0, 0, 1 };
+
+				AutoFree<Tailor::ITailorSupervisor> tailor(Tailor::CreateTailor());
+				Tailor::TailorMeasurements measurements;
+				if (!tailor->TryMeasure(bindBody, measurements) || !measurements.hasArms)
+				{
+					return false;
+				}
+
+				// Build collider mesh + per-vertex body skin weights in bind model space
+				std::vector<Vec3> colliderVerts;
+				std::vector<Tailor::GarmentSkinWeights> colliderWeights;
+				std::vector<Maths::Triangulation::IndexTriangle> colliderTris;
+				AppendSkinnedCollider(*subModel, nullptr, 0, colliderVerts, colliderWeights, colliderTris);
+				int32 bodyTriangleCount = (int32)colliderTris.size();
+
+				// The caller leaves out followers that are not skin, such as hair
+				for (int32 i = 0; doll.followers && i < doll.followerCount; i++)
+				{
+					auto* followerModel = doll.followers[i];
+					if (!followerModel) continue;
+
+					auto followerBones = followerModel->GetBoneArray();
+					std::vector<int32> boneMap(followerBones.nElements, -1);
+					if (!boneMap.empty())
+					{
+						Dolls::IK::MapBonesByName(bones, followerBones, boneMap.data(), (int32)boneMap.size());
+					}
+					AppendSkinnedCollider(*followerModel, boneMap.data(), (int32)boneMap.size(), colliderVerts, colliderWeights, colliderTris);
+				}
+
+				// Surfaces of a follower inside her body, such as the inside of her neck, would hide particles inside her from the collider: drop them
+				if (bodyTriangleCount > 0 && (int32)colliderTris.size() > bodyTriangleCount)
+				{
+					int32 kept = Tailor::RemoveFollowerTrianglesInsideBody(colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), bodyTriangleCount);
+					colliderTris.resize((size_t)kept);
+				}
+
+				if (colliderTris.empty()) return false;
+
+				// Draft and settle the shirt in bind model space
+				AutoFree<Graphics::IClothTesselatorSupervisor> tessSupervisor = Graphics::CreateClothTesselator();
+				auto& tess = *tessSupervisor;
+				Tailor::ShirtStyle style;
+				style.narrowness = shirtSettings.narrowness;
+				style.lengthBelowWaist = shirtSettings.lengthBelowWaist;
+				style.sleeveLength = shirtSettings.sleeveLength;
+				style.upperArmTaper = shirtSettings.upperArmTaper;
+				style.wristTaper = shirtSettings.wristTaper;
+				style.cuffHeight = shirtSettings.cuffHeight;
+				style.collarStyle = (int32)shirtSettings.collar;
+				cuffHeight = shirtSettings.cuffHeight;
+				tailor->DraftShirt(measurements, style, tess);
+
+				int32 tessTriCount = tess.TriangleCount();
+				std::vector<Vec2> cornerUVs(3 * (size_t)tessTriCount);
+				auto* vt = tess.VertexTriangles();
+				auto* tessVerts = tess.Vertices();
+				for (int32 t = 0; t < tessTriCount; t++)
+				{
+					const int32 c[3] = { vt[t].a, vt[t].b, vt[t].c };
+					for (int32 k = 0; k < 3; k++)
+					{
+						cornerUVs[3 * (size_t)t + k] = tessVerts[c[k]].pattern * (1.0f / SHIRT_UV_METRES);
+					}
+				}
+
+				AutoFree<Tailor::IClothPhysicsSupervisor> physics(Tailor::CreateClothPhysics());
+				physics->LoadFromTesselator(tess);
+
+				Tailor::ClothPhysicsSettings physSettings;
+				physSettings.particleRadius = SHIRT_PARTICLE_RADIUS;
+				physSettings.bendStiffness = 0.35f;
+				physSettings.damping = 0.45f;
+				physSettings.hasFloor = true;
+				physSettings.floorHeight = 0.0f;
+				physics->SetSettings(physSettings);
+
+				Maths::Physics::GustingWind noWind;
+				noWind.speed = 0.0f;
+				physics->SetWind(noWind, false);
+
+				Maths::Physics::ParticleCapsule colliders[MAX_GARMENT_COLLIDERS];
+				int32 colliderCount = tailor->GetGarmentColliders(bindBody, measurements, colliders, MAX_GARMENT_COLLIDERS);
+				for (int32 i = 0; i < colliderCount; i++) colliders[i].radius *= MESH_CAPSULE_BACKSTOP;
+				physics->SetColliders(colliders, colliderCount);
+				physics->SetColliderMesh(colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), SHIRT_MESH_CLEARANCE);
+
+				for (int32 frame = 0; frame < SETTLE_FRAMES; frame++)
+				{
+					physics->Advance(physSettings.stepSeconds);
+				}
+				physics->UpdateNormals();
+
+				int32 nParticles = physics->ParticleCount();
+				int32 nTris = physics->TriangleCount();
+				auto* particles = physics->Particles();
+				auto* norms = physics->Normals();
+				auto* physTris = physics->Triangles();
+
+				bindPositions.resize((size_t)nParticles);
+				bindNormals.resize((size_t)nParticles);
+				for (int32 i = 0; i < nParticles; i++)
+				{
+					bindPositions[(size_t)i] = particles[i].position;
+					bindNormals[(size_t)i] = norms[i];
+				}
+
+
+				// Transfer skinning weights from body + skin followers onto settled shirt particles
+				std::vector<Tailor::GarmentSkinWeights> rawWeights((size_t)nParticles);
+				debugLinks.assign((size_t)nParticles, Tailor::SkinTransferDebugLink());
+				Tailor::SkinWeightTransferSettings transferSettings;
+				transferSettings.smoothingPasses = 2;
+				transferSettings.smoothingFactor = 0.5f;
+				// Region masks: bodice particles take weights from the torso and pelvis only, sleeve particles from their own arm only, and particles of the armhole seams,
+				// welded from a bodice and a sleeve, from either. The smoothing passes then blend the weights across the seams
+				std::vector<uint32> bodyRegions(colliderTris.size(), Tailor::BodyRegionMask::Any);
+				Tailor::ClassifyBodyTrianglesByRegion(bindBody, measurements, colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), bodyRegions.data());
+
+				const uint32 bodiceRegions = Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Pelvis;
+				const uint32 collarRegions = Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Head;
+				const uint32 leftArm = Tailor::BodyRegionMask::LeftArm;
+				const uint32 rightArm = Tailor::BodyRegionMask::RightArm;
+				int32 panelCount = tess.PanelCount();
+				std::vector<uint32> panelRegions((size_t)max(panelCount, 1), bodiceRegions);
+				for (int32 p = 0; p < panelCount; p++)
+				{
+					cstr pName = tess.PanelName(Graphics::ID_CLOTH_PANEL(p));
+					if (Strings::EqI(pName, "Left Sleeve") || Strings::EndsWithI(pName, "Left Cuff") || Strings::EndsWithI(pName, "Left Lip Cuff")) panelRegions[(size_t)p] = leftArm;
+					else if (Strings::EqI(pName, "Right Sleeve") || Strings::EndsWithI(pName, "Right Cuff") || Strings::EndsWithI(pName, "Right Lip Cuff")) panelRegions[(size_t)p] = rightArm;
+					else if (Strings::EqI(pName, "Collar")) panelRegions[(size_t)p] = collarRegions;
+					else panelRegions[(size_t)p] = bodiceRegions;
+				}
+				std::vector<uint32> particleRegions((size_t)tess.ParticleCount(), Tailor::BodyRegionMask::Any);
+				Tailor::ClassifyClothParticlesByPanelRegions(tess, panelRegions.data(), panelCount, particleRegions.data());
+				bool haveParticleRegions = (int32)particleRegions.size() == nParticles;
+
+				Tailor::TransferSkinWeights(
+					bindPositions.data(),
+					nParticles,
+					physTris,
+					nTris,
+					colliderVerts.data(),
+					colliderWeights.data(),
+					(int32)colliderVerts.size(),
+					colliderTris.data(),
+					(int32)colliderTris.size(),
+					transferSettings,
+					rawWeights.data(),
+					haveParticleRegions ? particleRegions.data() : nullptr,
+					bodyRegions.data(),
+					debugLinks.data());
+
+				bodyBindPositions = colliderVerts;
+				bodyBindWeights = colliderWeights;
+				bodyTriangles = colliderTris;
+				skinnedBodyPositions = colliderVerts;
+
+				// Store diagnostic metadata (seam edges, pin flags, panel per physics triangle, capsules)
+				bindBody.GetBodyFrame(bodyForward, bodyUp);
+				tailorCapsules.resize((size_t)bindBody.BodyCapsuleCount());
+				for (int32 ci = 0; ci < bindBody.BodyCapsuleCount(); ci++) tailorCapsules[(size_t)ci] = bindBody.GetBodyCapsule(ci);
+				clothTriangles.assign(physTris, physTris + nTris);
+				pinnedFlags.assign((size_t)nParticles, 0);
+				for (int32 pi = 0; pi < nParticles; pi++) pinnedFlags[(size_t)pi] = particles[pi].inverseMass <= 0.0f ? 1 : 0;
+				int32 seamCount = Tailor::ExtractShirtSeamEdges(tess, nullptr, 0);
+				seamEdges.resize((size_t)max(seamCount, 0));
+				if (seamCount > 0) Tailor::ExtractShirtSeamEdges(tess, seamEdges.data(), seamCount);
+				std::vector<int32> tessTriPanels((size_t)max(tess.TriangleCount(), 0), 0);
+				Tailor::ExtractShirtTrianglePanels(tess, tessTriPanels.data(), (int32)tessTriPanels.size());
+				trianglePanels.clear();
+				trianglePanels.reserve((size_t)nTris);
+				auto* tessPt = tess.ParticleTriangles();
+				for (int32 ti = 0; ti < tess.TriangleCount(); ti++)
+				{
+					if (tessPt[ti].a == tessPt[ti].b || tessPt[ti].b == tessPt[ti].c || tessPt[ti].c == tessPt[ti].a) continue;
+					trianglePanels.push_back(tessTriPanels[(size_t)ti]);
+				}
+				// A collar or lapel is worn over the bodice: lift any of its particles that settled into or behind the front bodice to 4 mm in front of it
+				if ((int32)trianglePanels.size() == nTris)
+				{
+					int32 frontPanel = -1;
+					int32 collarPanel = -1;
+					for (int32 p = 0; p < tess.PanelCount(); p++)
+					{
+						cstr pName = tess.PanelName(Graphics::ID_CLOTH_PANEL(p));
+						if (Strings::EqI(pName, "Front Bodice")) frontPanel = p;
+						else if (Strings::EqI(pName, "Collar")) collarPanel = p;
+					}
+					if (frontPanel >= 0 && collarPanel >= 0)
+					{
+						Tailor::LiftCollarInFrontOfBodice(bindPositions.data(), nParticles, physTris, nTris, trianglePanels.data(), frontPanel, collarPanel, bindBody.forward, 0.004f, 0.030f);
+					}
+				}
+
+				// Compact used bone indices into a small palette for fast per-frame LBS
+				std::unordered_map<int32, int32> boneToPalette;
+				paletteBones.clear();
+				int32 bodyBoneCount = pose->BoneCount();
+				skinWeights.resize((size_t)nParticles);
+				for (int32 i = 0; i < nParticles; i++)
+				{
+					Tailor::GarmentSkinWeights mapped = rawWeights[(size_t)i];
+					for (int32 k = 0; k < 4; k++)
+					{
+						int32 b = mapped.bone[k];
+						if (b < 0 || b >= bodyBoneCount) b = 0;
+						auto it = boneToPalette.find(b);
+						if (it == boneToPalette.end())
+						{
+							int32 slot = (int32)paletteBones.size();
+							boneToPalette.emplace(b, slot);
+							paletteBones.push_back(b);
+							mapped.bone[k] = slot;
+						}
+						else
+						{
+							mapped.bone[k] = it->second;
+						}
+					}
+					skinWeights[(size_t)i] = mapped;
+				}
+				skinPalette.resize(paletteBones.size(), Matrix4x4::Identity());
+				skinnedPositions.resize((size_t)nParticles);
+				skinnedNormals.resize((size_t)nParticles);
+
+				// Build front + back face corner tables matching kept triangles
+				std::vector<int32> kept;
+				auto* pt = tess.ParticleTriangles();
+				for (int32 t = 0; t < tessTriCount; t++)
+				{
+					if (pt[t].a == pt[t].b || pt[t].b == pt[t].c || pt[t].c == pt[t].a) continue;
+					kept.push_back(t);
+				}
+
+				// Count unique undirected edges of the base cloth mesh for exact k x k vertex-count targeting
+				std::vector<uint64> uniqueEdges;
+				uniqueEdges.reserve(3 * (size_t)nTris);
+				baseCorners.resize(3 * (size_t)nTris);
+				baseUVs.resize(3 * (size_t)nTris);
+				baseTriKind.assign((size_t)nTris, 0);
+				for (int32 t = 0; t < nTris; t++)
+				{
+					auto& tri = physTris[t];
+					int32 srcTri = kept[(size_t)t];
+					Graphics::ID_CLOTH_PANEL panelId = tessVerts[vt[srcTri].a].panel;
+					cstr pName = tess.PanelName(panelId);
+
+					uint8 kind = 0;
+					if (Strings::EqI(pName, "Left Sleeve") || Strings::EqI(pName, "Right Sleeve"))
+					{
+						kind = 1;
+					}
+					else if (Strings::EndsWithI(pName, "Cuff"))
+					{
+						float minY = 0.0f;
+						for (int32 k = 0; k < 3; k++) minY = min(minY, cornerUVs[3 * (size_t)srcTri + k].y * SHIRT_UV_METRES);
+						kind = minY < -cuffHeight - 0.0005f ? 3 : 2;
+					}
+					else if (Strings::EqI(pName, "Collar"))
+					{
+						float maxY = 0.0f;
+						for (int32 k = 0; k < 3; k++) maxY = max(maxY, cornerUVs[3 * (size_t)srcTri + k].y * SHIRT_UV_METRES);
+						kind = maxY < 0.019f ? 5 : 4;
+					}
+					baseTriKind[(size_t)t] = kind;
+
+					const int32 front[3] = { tri.a, tri.c, tri.b };
+					const int32 frontCorner[3] = { 0, 2, 1 };
+					for (int32 k = 0; k < 3; k++)
+					{
+						baseCorners[3 * (size_t)t + k] = front[k];
+						baseUVs[3 * (size_t)t + k] = cornerUVs[3 * (size_t)srcTri + frontCorner[k]];
+						int32 ea = front[k];
+						int32 eb = front[(k + 1) % 3];
+						if (ea > eb) std::swap(ea, eb);
+						uniqueEdges.push_back(((uint64)(uint32)ea << 32) | (uint64)(uint32)eb);
+					}
+				}
+				std::sort(uniqueEdges.begin(), uniqueEdges.end());
+				uniqueEdges.erase(std::unique(uniqueEdges.begin(), uniqueEdges.end()), uniqueEdges.end());
+				baseEdgeCount = (int32)uniqueEdges.size();
+
+				ConfigureSubdivision();
+				WriteDrawArrays(bindPositions.data(), bindNormals.data());
+
+				builtClipSpares = clipSpares;
+				layoutChanged = false;
+
+				ComputeBodyCoverage(*subModel, bindBody, measurements);
+				ApplyTrouserLayer();
+
+				isBuilt = true;
+				Pose(*pose);
+				return true;
+			}
+			catch (IException&)
+			{
+				Clear();
+				return false;
+			}
+		}
+
+		void Pose(Dolls::Skinning::ISkeletonPose& pose) override
+		{
+			if (!isBuilt) return;
+
+			// Tucking or untucking changes whether the draw arrays carry the spare triangles, so the mesh is made again when that changes
+			if (builtClipSpares != hideBelowWaist)
+			{
+				ConfigureSubdivision();
+				WriteDrawArrays(bindPositions.data(), bindNormals.data());
+				layoutChanged = true;
+			}
+
+			if (paletteBones.empty()) return;
+
+			pose.ComputePalette(ArrayInternal<int32>{ paletteBones.data(), paletteBones.size() }, skinPalette.data());
+
+			size_t nParticles = bindPositions.size();
+			for (size_t i = 0; i < nParticles; i++)
+			{
+				const auto& sw = skinWeights[i];
+				Vec3 bp = layeredBind.size() == bindPositions.size() ? layeredBind[i] : bindPositions[i];
+				Vec3 bn = bindNormals[i];
+				Vec3 p{ 0, 0, 0 };
+				Vec3 n{ 0, 0, 0 };
+				for (int32 k = 0; k < 4; k++)
+				{
+					float w = sw.weight[k];
+					if (w <= 0.0f) continue;
+					const Matrix4x4& m = skinPalette[(size_t)sw.bone[k]];
+					p = p + TransformPosition(m, bp) * w;
+					n = n + TransformDirection(m, bn) * w;
+				}
+				skinnedPositions[i] = p;
+				skinnedNormals[i] = NormalizeOr(n, bn);
+			}
+
+			WriteDrawArrays(skinnedPositions.data(), skinnedNormals.data());
+		}
+
+		// True when the draw mesh changed its layout since the mesh was last built, as when tucking or untucking adds or removes the spare triangles
+		bool NeedsMeshRebuild() const override { return builtClipSpares != hideBelowWaist || layoutChanged; }
+
+		// Makes the draw arrays for the bind pose again, for a mesh made again, and marks the layout as built
+		void PrepareMeshBuild() override
+		{
+			if (baseCorners.empty()) return;
+			ConfigureSubdivision();
+			WriteDrawArrays(bindPositions.data(), bindNormals.data());
+			builtClipSpares = clipSpares;
+			layoutChanged = false;
+		}
+
+		void GetDrawMesh(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT int32& count) const override
+		{
+			positions = drawPositions.empty() ? nullptr : drawPositions.data();
+			normals = drawNormals.empty() ? nullptr : drawNormals.data();
+			count = (int32)drawPositions.size();
+		}
+
+		void UpdateSkinLinks(Dolls::Skinning::ISkeletonPose& pose) override
+		{
+			if (!isBuilt) return;
+			SkinBodyVertices(pose);
+		}
+
+		SkinLinkData GetSkinLinkData() const override
+		{
+			SkinLinkData d;
+			d.links = debugLinks.empty() ? nullptr : debugLinks.data();
+			d.linkCount = (int32)debugLinks.size();
+			d.clothPositions = skinnedPositions.empty() ? nullptr : skinnedPositions.data();
+			d.clothCount = (int32)skinnedPositions.size();
+			const auto& bodyPos = skinnedBodyPositions.size() == bodyBindPositions.size() ? skinnedBodyPositions : bodyBindPositions;
+			d.bodyPositions = bodyPos.empty() ? nullptr : bodyPos.data();
+			d.bodyCount = (int32)bodyPos.size();
+			d.bodyTriangles = bodyTriangles.empty() ? nullptr : bodyTriangles.data();
+			d.bodyTriangleCount = (int32)bodyTriangles.size();
+			return d;
+		}
+
+		bool GetDiagnosticSnapshot(OUT ShirtGuiSettings& settings, OUT Vec3& bodyForward_, OUT Vec3& bodyUp_) const override
+		{
+			if (!isBuilt || skinnedPositions.empty() || clothTriangles.empty()) return false;
+			settings = lastShirtSettings;
+			bodyForward_ = bodyForward;
+			bodyUp_ = bodyUp;
+			return true;
+		}
+
+		const Tailor::TailorCapsule* DiagnosticCapsules(OUT int32& count) const override { count = (int32)tailorCapsules.size(); return tailorCapsules.empty() ? nullptr : tailorCapsules.data(); }
+		const Vec3* DiagnosticClothPositions(OUT int32& count) const override { count = (int32)skinnedPositions.size(); return skinnedPositions.empty() ? nullptr : skinnedPositions.data(); }
+		const Maths::Physics::ParticleTriangle* DiagnosticClothTriangles(OUT int32& count) const override { count = (int32)clothTriangles.size(); return clothTriangles.empty() ? nullptr : clothTriangles.data(); }
+		const uint8* DiagnosticPinnedFlags() const override { return pinnedFlags.empty() ? nullptr : pinnedFlags.data(); }
+		const int32* DiagnosticTrianglePanels() const override { return trianglePanels.size() == clothTriangles.size() && !trianglePanels.empty() ? trianglePanels.data() : nullptr; }
+		const Tailor::ShirtSeamEdge* DiagnosticSeamEdges(OUT int32& count) const override { count = (int32)seamEdges.size(); return seamEdges.empty() ? nullptr : seamEdges.data(); }
+		const Vec3* DiagnosticBodyVertices(OUT int32& count) const override
+		{
+			const auto& bodyPos = skinnedBodyPositions.size() == bodyBindPositions.size() ? skinnedBodyPositions : bodyBindPositions;
+			count = (int32)bodyPos.size();
+			return bodyPos.empty() ? nullptr : bodyPos.data();
+		}
+		const Maths::Triangulation::IndexTriangle* DiagnosticBodyTriangles(OUT int32& count) const override { count = (int32)bodyTriangles.size(); return bodyTriangles.empty() ? nullptr : bodyTriangles.data(); }
+
+		void SetMeshDensityExp(int32 densityExp) override
+		{
+			int32 clamped = clamp(densityExp, 0, 6);
+			if (meshDensityExp == clamped) return;
+			meshDensityExp = clamped;
+			lastShirtSettings.meshDensityExp = clamped;
+			if (!isBuilt || baseCorners.empty()) return;
+			ConfigureSubdivision();
+			const Vec3* pos = skinnedPositions.size() == bindPositions.size() ? skinnedPositions.data() : bindPositions.data();
+			const Vec3* nrm = skinnedNormals.size() == bindNormals.size() ? skinnedNormals.data() : bindNormals.data();
+			WriteDrawArrays(pos, nrm);
+		}
+
+	};
+
+	namespace ShirtWeave
+	{
+		int32 ChooseSubdivisionFactor(int32 baseVertices, int32 baseEdges, int32 baseTriangles, int32 densityExp, OUT int32& outActualPoints)
+		{
+			int32 exp = clamp(densityExp, 0, 6);
+			int64 target = 10000LL << exp;
+			int32 bestK = 1;
+			int64 bestDiff = INT64_MAX;
+			int64 bestCount = baseVertices;
+
+			for (int32 k = 1; k <= 28; k++)
+			{
+				int64 km1 = (int64)(k - 1);
+				int64 km2 = (int64)(k - 2);
+				int64 count = (int64)baseVertices + (int64)baseEdges * km1 + (int64)baseTriangles * (km1 * km2) / 2;
+				int64 diff = count >= target ? count - target : target - count;
+				if (diff < bestDiff)
+				{
+					bestDiff = diff;
+					bestK = k;
+					bestCount = count;
+				}
+				if (count > target && diff > bestDiff) break;
+			}
+
+			outActualPoints = (int32)bestCount;
+			return bestK;
+		}
+
+		Vec3 EvalPhongPosition(const Vec3& p0, const Vec3& p1, const Vec3& p2, const Vec3& n0, const Vec3& n1, const Vec3& n2, float u, float v, float w)
+		{
+			Vec3 pLin = p0 * u + p1 * v + p2 * w;
+			Vec3 pi0 = pLin - n0 * Dot(pLin - p0, n0);
+			Vec3 pi1 = pLin - n1 * Dot(pLin - p1, n1);
+			Vec3 pi2 = pLin - n2 * Dot(pLin - p2, n2);
+			Vec3 pCurved = pi0 * u + pi1 * v + pi2 * w;
+			return pLin * (1.0f - 0.65f) + pCurved * 0.65f;
+		}
+	}
+
+	ISkinnedShirtGeometry* CreateSkinnedShirtGeometry()
+	{
+		return new SkinnedShirtGeometry();
+	}
+
+	// Layers a shirt with the trousers, in one space, for the skinned shirt and the shirt of the Cloth mode. shirtCorners gives the shirt's triangles as triples of particle indices.
+	// Tucked: from 3.5 cm above the trouser waist down, the shirt is drawn in to 6 mm inside the trouser surface, and it is clipped 1.5 cm below the waist when drawn, Untucked: from 5 cm above the trouser waist down to the hem, vertices inside the trouser surface plus 9 mm are let out to it,
+	// ramping in over those 5 cm. layered gets the moved shirt positions
+	void LayerShirtOverTrousers(const Vec3* shirt, int32 shirtCount, const Vec3* trousers, int32 trouserCount, float waistHeight, cr_vec3 up, bool tucked, std::vector<Vec3>& layered)
+	{
+		layered.clear();
+		if (!shirt || shirtCount <= 0 || !trousers || trouserCount <= 0) return;
+		Vec3 axisUp = NormalizeOr(up, Vec3{ 0, 0, 1 });
+		Vec3 axis{ 0, 0, 0 };
+		for (int32 i = 0; i < trouserCount; i++) axis = axis + trousers[i];
+		axis = axis * (1.0f / (float)trouserCount);
+
+		layered.assign(shirt, shirt + shirtCount);
+		if (tucked)
+		{
+			// From 3.5 cm above the trouser waist down, draw the shirt in to 6 mm inside the trouser surface, ramping in fully by the waist,
+			// so the tucked shirt stays inside the waistband. Where no trouser vertex is near, fall back to drawing it 8 mm in
+			constexpr float TUCK_CLEARANCE = 0.006f;
+			constexpr float TUCK_RAMP = 0.035f;
+			for (auto& q : layered)
+			{
+				float h = Dot(q, axisUp);
+				if (h > waistHeight + TUCK_RAMP) continue;
+				Vec3 radial = q - axis;
+				radial = radial - axisUp * Dot(radial, axisUp);
+				float r = Length(radial);
+				if (r < 1.0e-4f) continue;
+				Vec3 dir = radial * (1.0f / r);
+				float trouserR = 0;
+				for (int32 pass = 0; pass < 2 && trouserR <= 0; pass++)
+				{
+					float heightWindow = pass == 0 ? 0.025f : 0.05f;
+					float sideWindow = pass == 0 ? 0.035f : 0.07f;
+					for (int32 i = 0; i < trouserCount; i++)
+					{
+						const Vec3& tp = trousers[i];
+						if (fabsf(Dot(tp, axisUp) - h) > heightWindow) continue;
+						Vec3 tr = tp - axis;
+						tr = tr - axisUp * Dot(tr, axisUp);
+						float along = Dot(tr, dir);
+						if (along <= 0) continue;
+						Vec3 side = tr - dir * along;
+						if (Length(side) > sideWindow) continue;
+						trouserR = max(trouserR, along);
+					}
+				}
+				float want = trouserR > 0 ? max(0.0f, trouserR - TUCK_CLEARANCE) : r - 0.008f;
+				if (r <= want) continue;
+				float blend = clamp((waistHeight + TUCK_RAMP - h) / TUCK_RAMP, 0.0f, 1.0f);
+				blend = blend * blend * (3.0f - 2.0f * blend);
+				q = q - dir * ((r - want) * blend);
+			}
+			return;		}
+
+		constexpr float CLEARANCE = 0.009f;
+		constexpr float RAMP = 0.05f;
+		for (auto& q : layered)
+		{
+			float h = Dot(q, axisUp);
+			if (h > waistHeight + RAMP) continue;
+			Vec3 radial = q - axis;
+			radial = radial - axisUp * Dot(radial, axisUp);
+			float r = Length(radial);
+			if (r < 1.0e-4f) continue;
+			Vec3 dir = radial * (1.0f / r);
+			float trouserR = 0;
+			for (int32 i = 0; i < trouserCount; i++)
+			{
+				const Vec3& tp = trousers[i];
+				if (fabsf(Dot(tp, axisUp) - h) > 0.025f) continue;
+				Vec3 tr = tp - axis;
+				tr = tr - axisUp * Dot(tr, axisUp);
+				float along = Dot(tr, dir);
+				if (along <= 0) continue;
+				Vec3 side = tr - dir * along;
+				if (Length(side) > 0.035f) continue;
+				trouserR = max(trouserR, along);
+			}
+			if (trouserR <= 0) continue;
+			float want = trouserR + CLEARANCE;
+			if (r >= want) continue;
+			float blend = clamp((waistHeight + RAMP - h) / RAMP, 0.0f, 1.0f);
+			blend = blend * blend * (3.0f - 2.0f * blend);
+			q = q + dir * ((want - r) * blend);
+		}
+	}
+}

@@ -939,6 +939,33 @@ namespace Rococo
         }
     }
 
+    // Apparel: shoes, boots, sandals, skinned shirts and skinned trousers fitted to a doll's bind-pose geometry and skeleton, apart from any scene, ECS or renderer. Uses the doll and tailoring interfaces. See rococo.apparel.h
+    [Sharpmake.Generate]
+    public class RococoApparelProject : RococoProject
+    {
+        public RococoApparelProject() : base("rococo.apparel")
+        {
+            SetSourcePath(Name);
+            // Shoes are cut with MPlat's rim tesselator and garments with its cloth tesselator, both compiled into this library
+            SourceFiles.Add(Path.Combine(SourceRootPath, "..", "rococo.mplat", "mplat.graphics.tess.rim.cpp"));
+            SourceFiles.Add(Path.Combine(SourceRootPath, "..", "rococo.mplat", "mplat.graphics.tess.cloth.cpp"));
+        }
+
+        [Configure()]
+        public void ConfigureAll(Configuration conf, Target target)
+        {
+            StandardInit(conf, target, Configuration.OutputType.Dll);
+            conf.AddPublicDependency<RococoUtilsProject>(target);
+            conf.AddPublicDependency<SexyUtilProject>(target);
+            conf.AddPublicDependency<RococoMathsProject>(target);
+            conf.AddPublicDependency<RococoDollsProject>(target);
+            conf.AddPublicDependency<RococoTailorProject>(target);
+            conf.Defines.Add("ROCOCO_APPAREL_API=__declspec(dllexport)");
+            conf.Defines.Add("ROCOCO_TAILOR_API=__declspec(dllimport)");
+            conf.Defines.Add("ROCOCO_DOLLS_API=__declspec(dllimport)");
+        }
+    }
+
     [Sharpmake.Generate]
     public class RococoSexInferenceProject : RococoProject
     {
@@ -1550,7 +1577,9 @@ namespace Rococo
             conf.AddPrivateDependency<RococoDollsProject>(target);
             conf.AddPrivateDependency<RococoFaceProject>(target);
             conf.AddPrivateDependency<RococoTailorProject>(target);
+            conf.AddPrivateDependency<RococoApparelProject>(target);
             conf.Defines.Add("ROCOCO_FACE_API=__declspec(dllimport)");
+            conf.Defines.Add("ROCOCO_APPAREL_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_TAILOR_API=__declspec(dllimport)");
             conf.Defines.Add("SCRIPTEXPORT_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_JPEG_API=__declspec(dllimport)");
@@ -2389,6 +2418,7 @@ namespace Rococo
             conf.AddProject<RococoFaceProject>(target);
             conf.AddProject<RococoFaceTestProject>(target);
             conf.AddProject<RococoTailorProject>(target);
+            conf.AddProject<RococoApparelProject>(target);
             conf.AddProject<RococoPackagerProject>(target);
             conf.AddProject<RococoHashUpdaterProject>(target);
             conf.AddProject<RococoWindowsProject>(target);
@@ -2630,6 +2660,7 @@ namespace Rococo
             arguments.Generate<RococoFaceProject>();
             arguments.Generate<RococoFaceTestProject>();
             arguments.Generate<RococoTailorProject>();
+            arguments.Generate<RococoApparelProject>();
             arguments.Generate<RococoPackagerProject>();
             arguments.Generate<RococoHashUpdaterProject>();
             arguments.Generate<RococoWindowsProject>();
