@@ -113,7 +113,7 @@ namespace Rococo::Animatrix
 
 			Apparel::DollApparelInput input;
 			std::vector<const Dolls::Geometry::ISubModel*> followerModels;
-			if (!ApparelInput::GatherDollApparelInput(doll, bodyId, followerIds, followerCount, followerModels, input)) return false;
+			ApparelInput::GatherDollApparelInput(doll, bodyId, followerIds, followerCount, followerModels, input);
 
 			if (!geometry->Build(input, trousersSettings)) return false;
 

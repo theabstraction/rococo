@@ -15,7 +15,7 @@ namespace Rococo::Animatrix
 	{
 	// Gathers the doll for rococo.apparel from the animatrix's ECS entities: the body's sub model and pose, and the followers' sub models.
 	// A follower named "Hair" is not skin, so it is passed as nullptr, as the animatrix used to skip it
-	bool GatherDollApparelInput(const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount,
+	void GatherDollApparelInput(const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount,
 		std::vector<const Dolls::Geometry::ISubModel*>& followerModels, OUT Apparel::DollApparelInput& input);
 	}
 

@@ -7,7 +7,7 @@ namespace Rococo::Animatrix
 {
 	namespace ApparelInput
 	{
-	bool GatherDollApparelInput(const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount,
+	void GatherDollApparelInput(const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount,
 		std::vector<const Dolls::Geometry::ISubModel*>& followerModels, OUT Apparel::DollApparelInput& input)
 	{
 		auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
@@ -37,7 +37,6 @@ namespace Rococo::Animatrix
 		input.modelForward = doll.modelForward;
 		input.capsules = doll.weaponRig.capsules;
 		input.capsuleCount = doll.weaponRig.capsuleCount;
-		return true;
 	}
 }
 }
