@@ -352,19 +352,19 @@ namespace
 			if (Eq(name, "Path")) doll.path = GetString(a);
 			else if (Eq(name, "AssetFolder")) doll.assetFolder = GetString(a);
 			else if (Eq(name, "Body")) doll.body = GetString(a);
-			else if (Eq(name, "Followers"))
+			else if (Eq(name, "Appendages"))
 			{
 				auto& list = AsStringList(a.Value());
 				size_t n = list.NumberOfElements();
-				if (n > Animatrix::MAX_DOLL_FOLLOWERS)
+				if (n > Animatrix::MAX_DOLL_APPENDAGES)
 				{
-					ThrowSex(a.S(), "At most %d followers", (int32) Animatrix::MAX_DOLL_FOLLOWERS);
+					ThrowSex(a.S(), "At most %d appendages", (int32) Animatrix::MAX_DOLL_APPENDAGES);
 				}
 
-				doll.followerCount = (int32)n;
+				doll.appendageCount = (int32)n;
 				for (size_t j = 0; j < n; j++)
 				{
-					doll.followers[j] = list[j].buffer;
+					doll.appendages[j] = list[j].buffer;
 				}
 			}
 			else if (Eq(name, "LeftLeg")) doll.leftLeg = GetString(a);
@@ -1876,10 +1876,10 @@ namespace Rococo::Animatrix
 		b.AddStringLiteral("Path", doll.path.c_str());
 		b.AddStringLiteral("AssetFolder", doll.assetFolder.c_str());
 		b.AddStringLiteral("Body", doll.body.c_str());
-		b.OpenListAttribute("Followers");
-		for (int32 i = 0; i < doll.followerCount; i++)
+		b.OpenListAttribute("Appendages");
+		for (int32 i = 0; i < doll.appendageCount; i++)
 		{
-			b.AddEscapedStringToList(doll.followers[i].c_str());
+			b.AddEscapedStringToList(doll.appendages[i].c_str());
 		}
 		b.CloseListAttribute();
 		b.AddStringLiteral("LeftLeg", doll.leftLeg.c_str());

@@ -36,9 +36,9 @@ namespace Rococo::Apparel
 
 	Tailor::GarmentSkinWeights ExtractVertexWeights(
 		const Dolls::Geometry::Vertex& v,
-		const int32* followerToBodyMap,
-		int32 followerBoneCount,
-		ArrayInternal<Dolls::Geometry::Bone> followerBones)
+		const int32* appendageToBodyMap,
+		int32 appendageBoneCount,
+		ArrayInternal<Dolls::Geometry::Bone> appendageBones)
 	{
 		Dolls::Geometry::Influence mapped[Dolls::Geometry::Vertex::MAX_INFLUENCES];
 		int32 mappedCount = 0;
@@ -47,20 +47,20 @@ namespace Rococo::Apparel
 			auto inf = v.influences[k];
 			if (inf.weight <= 0) continue;
 			int32 boneId = inf.boneId;
-			if (followerToBodyMap != nullptr)
+			if (appendageToBodyMap != nullptr)
 			{
 				int32 resolved = -1;
 				int32 cursor = boneId;
 				int32 guard = 0;
-				while (cursor >= 0 && cursor < followerBoneCount && guard < 64)
+				while (cursor >= 0 && cursor < appendageBoneCount && guard < 64)
 				{
-					if (followerToBodyMap[cursor] >= 0)
+					if (appendageToBodyMap[cursor] >= 0)
 					{
-						resolved = followerToBodyMap[cursor];
+						resolved = appendageToBodyMap[cursor];
 						break;
 					}
-					if ((size_t)cursor >= followerBones.nElements) break;
-					int32 parent = followerBones.data[cursor].parentBoneId;
+					if ((size_t)cursor >= appendageBones.nElements) break;
+					int32 parent = appendageBones.data[cursor].parentBoneId;
 					if (parent == cursor) break;
 					cursor = parent;
 					guard++;
@@ -95,8 +95,8 @@ namespace Rococo::Apparel
 
 	void AppendSkinnedCollider(
 		const Dolls::Geometry::ISubModel& subModel,
-		const int32* followerToBodyMap,
-		int32 followerBoneCount,
+		const int32* appendageToBodyMap,
+		int32 appendageBoneCount,
 		std::vector<Vec3>& outVertices,
 		std::vector<Tailor::GarmentSkinWeights>& outWeights,
 		std::vector<Maths::Triangulation::IndexTriangle>& outTriangles)
@@ -123,14 +123,14 @@ namespace Rococo::Apparel
 
 		auto& lod = subModel.Lod(chosen);
 		auto vertices = lod.GetVertexArray();
-		auto followerBones = subModel.GetBoneArray();
+		auto appendageBones = subModel.GetBoneArray();
 		int32 firstVertex = (int32)outVertices.size();
 		outVertices.reserve(outVertices.size() + vertices.nElements);
 		outWeights.reserve(outWeights.size() + vertices.nElements);
 		for (size_t i = 0; i < vertices.nElements; i++)
 		{
 			outVertices.push_back(vertices.data[i].position);
-			outWeights.push_back(ExtractVertexWeights(vertices.data[i], followerToBodyMap, followerBoneCount, followerBones));
+			outWeights.push_back(ExtractVertexWeights(vertices.data[i], appendageToBodyMap, appendageBoneCount, appendageBones));
 		}
 
 		outTriangles.reserve(outTriangles.size() + countLodTris(lod));

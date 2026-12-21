@@ -663,8 +663,8 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 		bool hasDoll = false;
 		bool hasShirt = false;
 		ROID dollBodyId;
-		ROID dollFollowerIds[MAX_DOLL_FOLLOWERS];
-		int32 dollFollowerCount = 0;
+		ROID dollAppendageIds[MAX_DOLL_APPENDAGES];
+		int32 dollAppendageCount = 0;
 		DollTailoring dollBody;
 		TailorMeasurements measurements;
 		bool hasMeasurements = false;
@@ -752,8 +752,8 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 		void DestroyDoll()
 		{
 			Deprecate(dollBodyId);
-			for (int32 i = 0; i < dollFollowerCount; i++) Deprecate(dollFollowerIds[i]);
-			dollFollowerCount = 0;
+			for (int32 i = 0; i < dollAppendageCount; i++) Deprecate(dollAppendageIds[i]);
+			dollAppendageCount = 0;
 			hasDoll = false;
 			bodyColliderVertices.clear();
 			bodyColliderTriangles.clear();
@@ -1036,21 +1036,21 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 				if (!subModel || !pose) Throw(0, "The body %s has no skeleton", doll.body.c_str());
 				skeleton->MarkPaletteStale();
 
-				for (int32 i = 0; i < doll.followerCount && i < MAX_DOLL_FOLLOWERS; i++)
+				for (int32 i = 0; i < doll.appendageCount && i < MAX_DOLL_APPENDAGES; i++)
 				{
-					auto subModelName = to_fstring(doll.followers[i]);
+					auto subModelName = to_fstring(doll.appendages[i]);
 					meshName = "";
 					{
 						HStringPopulator populator(meshName);
 						dolls.AppendDollSkinnedMeshName(populator, modelId, subModelName, 0);
 					}
 					ROID id = CreateBody(meshName);
-					auto follower = API::ForIBodyComponent::Get(id);
-					if (follower) follower->SetModelMatrix(model);
+					auto appendage = API::ForIBodyComponent::Get(id);
+					if (appendage) appendage->SetModelMatrix(model);
 					dolls.BindSkinnedBody(id, modelId, subModelName);
-					auto followerSkeleton = API::ForISkeletonComponent::Get(id);
-					if (followerSkeleton) followerSkeleton->MarkPaletteStale();
-					dollFollowerIds[dollFollowerCount++] = id;
+					auto appendageSkeleton = API::ForISkeletonComponent::Get(id);
+					if (appendageSkeleton) appendageSkeleton->MarkPaletteStale();
+					dollAppendageIds[dollAppendageCount++] = id;
 				}
 
 				hasDoll = true;
@@ -1157,7 +1157,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			return chosen;
 		}
 
-		// The triangles of her doll for the shirt to keep off: those of her body sub model and of every follower drawn with her that is skin, such as a head and neck mesh that reaches
+		// The triangles of her doll for the shirt to keep off: those of her body sub model and of every appendage drawn with her that is skin, such as a head and neck mesh that reaches
 		// down over the clavicles where the body mesh is open, but not her hair. Any doll will do: the C++ knows no LOD, section or bone of hers
 		void MakeBodyColliderMesh(const Geometry::ISubModel& subModel, const Matrix4x4& model)
 		{
@@ -1166,20 +1166,20 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			bodyColliderLod = AppendColliderMesh(subModel, model);
 			int32 bodyTriangleCount = (int32)bodyColliderTriangles.size();
 
-			for (int32 i = 0; i < dollFollowerCount; i++)
+			for (int32 i = 0; i < dollAppendageCount; i++)
 			{
-				auto followerSkeleton = API::ForISkeletonComponent::Get(dollFollowerIds[i]);
-				auto* followerModel = followerSkeleton ? followerSkeleton->DollSubModel() : nullptr;
+				auto appendageSkeleton = API::ForISkeletonComponent::Get(dollAppendageIds[i]);
+				auto* appendageModel = appendageSkeleton ? appendageSkeleton->DollSubModel() : nullptr;
 				// Hair cards are thin strips that stand off the head and would push a collar or neckline about, as well as adding many small triangles, so the shirt does not keep off them.
 				// The doll file names the groom's hair sub model Hair
-				if (i < doll.followerCount && EqI(doll.followers[i].c_str(), "Hair")) continue;
-				if (followerModel) AppendColliderMesh(*followerModel, model);
+				if (i < doll.appendageCount && EqI(doll.appendages[i].c_str(), "Hair")) continue;
+				if (appendageModel) AppendColliderMesh(*appendageModel, model);
 			}
 
-			// Surfaces of a follower inside her body, such as the inside of her neck, would hide particles inside her from the collider: drop them
+			// Surfaces of a appendage inside her body, such as the inside of her neck, would hide particles inside her from the collider: drop them
 			if (bodyTriangleCount > 0 && (int32)bodyColliderTriangles.size() > bodyTriangleCount)
 			{
-				int32 kept = Tailor::RemoveFollowerTrianglesInsideBody(bodyColliderVertices.data(), (int32)bodyColliderVertices.size(), bodyColliderTriangles.data(), (int32)bodyColliderTriangles.size(), bodyTriangleCount);
+				int32 kept = Tailor::RemoveAppendageTrianglesInsideBody(bodyColliderVertices.data(), (int32)bodyColliderVertices.size(), bodyColliderTriangles.data(), (int32)bodyColliderTriangles.size(), bodyTriangleCount);
 				bodyColliderTriangles.resize((size_t)kept);
 			}
 		}
@@ -1415,7 +1415,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			if (isDollShown && hasDoll)
 			{
 				if (dollBodyId) sb.AddDynamicObject(dollBodyId);
-				for (int32 i = 0; i < dollFollowerCount; i++) sb.AddDynamicObject(dollFollowerIds[i]);
+				for (int32 i = 0; i < dollAppendageCount; i++) sb.AddDynamicObject(dollAppendageIds[i]);
 				if (showTrousers && trousers->IsCreated() && trousers->EntityId())
 				{
 					sb.AddStatics(trousers->EntityId());
@@ -1762,7 +1762,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 		void CreateTrousers()
 		{
 			if (!hasDoll) return;
-			trousers->Create(platform, "animatrix.cloth.trousers", doll, dollBodyId, dollFollowerIds, dollFollowerCount, trousersSettings);
+			trousers->Create(platform, "animatrix.cloth.trousers", doll, dollBodyId, dollAppendageIds, dollAppendageCount, trousersSettings);
 			if (trousers->IsCreated()) trousers->Update(platform, dollBodyId);
 		}
 
@@ -1847,7 +1847,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 		void CreateSoles()
 		{
 			if (!hasDoll) return;
-			soles->Create(platform, "animatrix.cloth.soles", doll, dollBodyId, dollFollowerIds, dollFollowerCount, solesSettings);
+			soles->Create(platform, "animatrix.cloth.soles", doll, dollBodyId, dollAppendageIds, dollAppendageCount, solesSettings);
 		}
 
 		// The soles ride on her feet, and wearing them raises her by their height so their bottoms rest on the floor
@@ -1855,7 +1855,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 		{
 			if (!isDollShown || !hasDoll) return;
 			bool worn = showSoles && soles->IsCreated();
-			ApplySoleLift(dollBodyId, dollFollowerIds, dollFollowerCount, worn ? soles->LiftHeight() : 0.0f, soleLift);
+			ApplySoleLift(dollBodyId, dollAppendageIds, dollAppendageCount, worn ? soles->LiftHeight() : 0.0f, soleLift);
 			if (worn) soles->Update(platform, dollBodyId);
 
 			// The trousers take the doll's model matrix in their own update, which runs before the lift, so they are given it again now it is lifted.

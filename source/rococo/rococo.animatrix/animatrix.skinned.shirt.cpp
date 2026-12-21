@@ -475,7 +475,7 @@ namespace Rococo::Animatrix
 			if (geometry) geometry->Clear();
 		}
 
-		void Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const ShirtSettings& shirtSettings) override
+		void Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const ShirtSettings& shirtSettings) override
 		{
 			Destroy(platform);
 			if (!bodyId)
@@ -495,8 +495,8 @@ namespace Rococo::Animatrix
 			meshDensityExp = clamp(shirtSettings.meshDensityExp, 0, 6);
 
 			Apparel::DollApparelInput input;
-			std::vector<const Dolls::Geometry::ISubModel*> followerModels;
-			ApparelInput::GatherDollApparelInput(doll, bodyId, followerIds, followerCount, followerModels, input);
+			std::vector<const Dolls::Geometry::ISubModel*> appendageModels;
+			ApparelInput::GatherDollApparelInput(doll, bodyId, appendageIds, appendageCount, appendageModels, input);
 
 			try
 			{

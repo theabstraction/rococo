@@ -14,7 +14,7 @@
 //
 // Shoes are always fitted: each sole is built from the doll's own foot, per left and right foot, never from a generic shoe template.
 //  - The feet are found from the leg chains of the doll file (DollApparelInput.leftLeg / rightLeg): the last bone of a leg chain is the foot, and its descendants are the toes.
-//  - FootGeometry gathers the bind-pose vertices of the body (and of its followers) weighted mostly to that foot, in the doll's bind model space.
+//  - FootGeometry gathers the bind-pose vertices of the body (and of its appendages) weighted mostly to that foot, in the doll's bind model space.
 //  - The foot's frame comes from those vertices: forward from the heel to the toe along the doll's model forward, up the model z, lateral across.
 //  - The outline is the silhouette of the foot's vertices seen from above, sampled by direction and offset outward by a small shoe margin, so it follows this foot's own shape.
 //  - The footbed is the lower envelope of the foot's vertices along its length, so the top of the sole meets the sole of this foot.
@@ -75,8 +75,8 @@ namespace Rococo::Apparel
 			}
 		}
 
-		// Adds the vertices of a sub model's LOD 0 whose strongest influence is on a marked bone. followerToBody maps follower bones to body bones, or null for the body
-		void AppendFootVertices(const Dolls::Geometry::ISubModel& subModel, const int32* followerToBody, const std::vector<uint8>& marks, std::vector<Vec3>& out)
+		// Adds the vertices of a sub model's LOD 0 whose strongest influence is on a marked bone. appendageToBody maps appendage bones to body bones, or null for the body
+		void AppendFootVertices(const Dolls::Geometry::ISubModel& subModel, const int32* appendageToBody, const std::vector<uint8>& marks, std::vector<Vec3>& out)
 		{
 			if (subModel.GetLODCount() <= 0) return;
 			auto& lod = subModel.Lod(0);
@@ -95,15 +95,15 @@ namespace Rococo::Apparel
 					}
 				}
 				if (bestBone < 0) continue;
-				if (followerToBody)
+				if (appendageToBody)
 				{
-					auto followerBones = subModel.GetBoneArray();
+					auto appendageBones = subModel.GetBoneArray();
 					int32 cursor = bestBone;
 					int32 resolved = -1;
-					for (int32 guard = 0; cursor >= 0 && (size_t)cursor < followerBones.nElements && guard < 64; guard++)
+					for (int32 guard = 0; cursor >= 0 && (size_t)cursor < appendageBones.nElements && guard < 64; guard++)
 					{
-						if (followerToBody[cursor] >= 0) { resolved = followerToBody[cursor]; break; }
-						int32 parent = followerBones.data[cursor].parentBoneId;
+						if (appendageToBody[cursor] >= 0) { resolved = appendageToBody[cursor]; break; }
+						int32 parent = appendageBones.data[cursor].parentBoneId;
 						if (parent == cursor) break;
 						cursor = parent;
 					}
@@ -125,7 +125,7 @@ namespace Rococo::Apparel
 			float centreT = 0;              // Along lateral
 			float lowestZ = 0;              // The lowest point of the foot
 			std::vector<Vec2> outline;      // Foot frame: x along forward from the heel, y along lateral from centreT, anticlockwise, with the margin
-		std::vector<Vec3> legPoints;    // Bind model space: every body and follower vertex near this foot, the ankle and lower leg included
+		std::vector<Vec3> legPoints;    // Bind model space: every body and appendage vertex near this foot, the ankle and lower leg included
 			float footbed[FOOTBED_SAMPLES] = { 0 }; // The height of the underside of the foot along its length, relative to lowestZ
 
 			float Length() const { return toeS - heelS; }
@@ -2169,8 +2169,8 @@ namespace Rococo::Apparel
 			{
 				Throw(0, "IShoeGeometry::Build: the shoes cannot be made because the doll has no body sub model. Give DollApparelInput::body the doll's body");
 			}
-			const auto* followerModels = doll.followers;
-			const int32 followerCount = doll.followerCount;
+			const auto* appendageModels = doll.appendages;
+			const int32 appendageCount = doll.appendageCount;
 
 			try
 			{
@@ -2189,14 +2189,14 @@ namespace Rococo::Apparel
 					std::vector<uint8> marks;
 					MarkFootBones(bones, foot.footBone, marks);
 					AppendFootVertices(*subModel, nullptr, marks, foot.points);
-					for (int32 i = 0; followerModels && i < followerCount; i++)
+					for (int32 i = 0; appendageModels && i < appendageCount; i++)
 					{
-						auto* followerModel = followerModels[i];
-						if (!followerModel) continue;
-						auto followerBones = followerModel->GetBoneArray();
-						std::vector<int32> boneMap(followerBones.nElements, -1);
-						if (!boneMap.empty()) Dolls::IK::MapBonesByName(bones, followerBones, boneMap.data(), (int32)boneMap.size());
-						AppendFootVertices(*followerModel, boneMap.data(), marks, foot.points);
+						auto* appendageModel = appendageModels[i];
+						if (!appendageModel) continue;
+						auto appendageBones = appendageModel->GetBoneArray();
+						std::vector<int32> boneMap(appendageBones.nElements, -1);
+						if (!boneMap.empty()) Dolls::IK::MapBonesByName(bones, appendageBones, boneMap.data(), (int32)boneMap.size());
+						AppendFootVertices(*appendageModel, boneMap.data(), marks, foot.points);
 					}
 					if (!FitFoot(foot, doll.modelForward))
 					{
@@ -2204,10 +2204,10 @@ namespace Rococo::Apparel
 					}
 					ShiftOutlineBackKeepingToe(foot);
 					AppendNearbyVertices(*subModel, foot);
-					for (int32 i = 0; followerModels && i < followerCount; i++)
+					for (int32 i = 0; appendageModels && i < appendageCount; i++)
 					{
-						auto* followerModel = followerModels[i];
-						if (followerModel) AppendNearbyVertices(*followerModel, foot);
+						auto* appendageModel = appendageModels[i];
+						if (appendageModel) AppendNearbyVertices(*appendageModel, foot);
 					}
 					lowest = min(lowest, foot.lowestZ);
 					built++;

@@ -121,7 +121,7 @@ namespace Rococo::Animatrix
 			}
 		}
 
-		void Create(Platform& platform, cstr name, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const TrousersSettings& trousersSettings) override
+		void Create(Platform& platform, cstr name, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const TrousersSettings& trousersSettings) override
 		{
 			Destroy(platform);
 			if (!bodyId)
@@ -136,8 +136,8 @@ namespace Rococo::Animatrix
 			settings = trousersSettings;
 
 			Apparel::DollApparelInput input;
-			std::vector<const Dolls::Geometry::ISubModel*> followerModels;
-			ApparelInput::GatherDollApparelInput(doll, bodyId, followerIds, followerCount, followerModels, input);
+			std::vector<const Dolls::Geometry::ISubModel*> appendageModels;
+			ApparelInput::GatherDollApparelInput(doll, bodyId, appendageIds, appendageCount, appendageModels, input);
 
 			try
 			{

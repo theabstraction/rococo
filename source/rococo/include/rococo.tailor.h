@@ -242,17 +242,17 @@ namespace Rococo::Tailor
 		int32 panelRegionCount,
 		OUT uint32* outParticleRegions);
 
-	// Drops the triangles from firstFollowerTriangle to the end of a collider mesh made of a body followed by its followers (a head and neck mesh, say), whose centroids lie under the
-	// surface of the body, the triangles before firstFollowerTriangle. A follower often has surfaces inside the body, such as the inside of its neck, mouth or eye sockets, and a cloth
-	// particle inside the body but outside such a surface would take it for the nearest surface and be left inside the body. Triangles of a follower on or outside the body, such as a
+	// Drops the triangles from firstAppendageTriangle to the end of a collider mesh made of a body followed by its appendages (a head and neck mesh, say), whose centroids lie under the
+	// surface of the body, the triangles before firstAppendageTriangle. A appendage often has surfaces inside the body, such as the inside of its neck, mouth or eye sockets, and a cloth
+	// particle inside the body but outside such a surface would take it for the nearest surface and be left inside the body. Triangles of a appendage on or outside the body, such as a
 	// neck that closes an opening of the body, are kept. The body's outward side is taken from the volume its triangles enclose, so either winding does. triangleCount is the count on
 	// entry. Returns the count kept, the triangles compacted in place
-	ROCOCO_TAILOR_API int32 RemoveFollowerTrianglesInsideBody(
+	ROCOCO_TAILOR_API int32 RemoveAppendageTrianglesInsideBody(
 		const Vec3* vertices,
 		int32 vertexCount,
 		Maths::Triangulation::IndexTriangle* triangles,
 		int32 triangleCount,
-		int32 firstFollowerTriangle);
+		int32 firstAppendageTriangle);
 
 	// What the skin weight transfer did for one cloth vertex, for debug drawing. The matched body point is bind pose: bodyVertices[tri.a] * bodyBarycentric.x + [tri.b] * .y + [tri.c] * .z
 	// of the matched body triangle, so a caller can follow it on the live posed body by blending the triangle's three skinned body vertices the same way

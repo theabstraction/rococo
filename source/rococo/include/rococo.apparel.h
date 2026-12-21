@@ -147,8 +147,8 @@ namespace Rococo::Apparel
 	{
 		const Dolls::Geometry::ISubModel* body = nullptr;          // The body sub model, whose bones are the skeleton the garments are skinned to
 		Dolls::Skinning::ISkeletonPose* pose = nullptr;            // The body's pose, for the bind positions of the capsule bones and for skinning. Shoes need it only to pose
-		const Dolls::Geometry::ISubModel* const* followers = nullptr; // Skin followers whose surfaces join the body's, such as a face. Null entries are skipped. Leave out hair
-		int32 followerCount = 0;
+		const Dolls::Geometry::ISubModel* const* appendages = nullptr; // Skin appendages whose surfaces join the body's, such as a face. Null entries are skipped. Leave out hair
+		int32 appendageCount = 0;
 		cstr leftLeg = "";                 // The leg chains of the doll file, root first, hip to ankle: the last bone is the foot
 		cstr rightLeg = "";
 		Vec3 modelForward{ 1, 0, 0 };      // The direction the doll faces in its bind model space
@@ -171,7 +171,7 @@ namespace Rococo::Apparel
 		int32 linkCount = 0;
 		const Vec3* clothPositions = nullptr;  // The garment particles, skinned
 		int32 clothCount = 0;
-		const Vec3* bodyPositions = nullptr;   // The body and follower vertices, skinned by UpdateSkinLinks
+		const Vec3* bodyPositions = nullptr;   // The body and appendage vertices, skinned by UpdateSkinLinks
 		int32 bodyCount = 0;
 		const Maths::Triangulation::IndexTriangle* bodyTriangles = nullptr;
 		int32 bodyTriangleCount = 0;
@@ -183,7 +183,7 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual bool IsBuilt() const = 0;
 		// How far wearing the shoes raises the doll, so the bottom of the soles rests on the floor. 0 while they are not built
 		[[nodiscard]] virtual float LiftHeight() const = 0;
-		// Builds the shoes for the doll from its feet and those of its followers. Clears any earlier shoes.
+		// Builds the shoes for the doll from its feet and those of its appendages. Clears any earlier shoes.
 		// Throws, saying what to fix, if the doll has no body, a foot bone is not found, a foot cannot be fitted, or no shoe triangles are built
 		virtual void Build(const DollApparelInput& doll, const SolesSettings& settings) = 0;
 		// Takes the colours and gloss of the settings, without rebuilding
@@ -223,11 +223,11 @@ namespace Rococo::Apparel
 		Vec3 bodyUp{ 0, 0, 1 };
 	};
 
-	// A tailored shirt drafted and settled in the doll's bind model space, skinned from the body and its skin followers, and deformed each frame from the doll's live pose
+	// A tailored shirt drafted and settled in the doll's bind model space, skinned from the body and its skin appendages, and deformed each frame from the doll's live pose
 	ROCOCO_INTERFACE ISkinnedShirtGeometry
 	{
 		[[nodiscard]] virtual bool IsBuilt() const = 0;
-		// Drafts and settles the shirt for the doll and skins it from the body and its followers. Clears any earlier shirt.
+		// Drafts and settles the shirt for the doll and skins it from the body and its appendages. Clears any earlier shirt.
 		// Throws, saying what to fix, if the doll has no body or pose, or the doll file does not give the body what the shirt needs
 		// Afterwards the draw mesh is in the bind pose and its layout counts as built: the caller builds its renderer mesh from it, then calls Pose each frame
 		virtual void Build(const DollApparelInput& doll, const ShirtSettings& settings) = 0;

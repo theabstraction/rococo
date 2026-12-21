@@ -200,7 +200,7 @@ namespace Rococo::Dolls
 			// The looks apply to both the static and the skinned mesh of the sub model, and so to every instance of the doll model
 			std::map<SkinKey, std::vector<SectionLook>> sectionLooks;
 
-			// IK, see rococo.dolls.ik.h. A list, as there are few bodies with IK, and leaders are solved before their followers, and dolls before those whose paired targets follow them
+			// IK, see rococo.dolls.ik.h. A list, as there are few bodies with IK, and leaders are solved before their appendages, and dolls before those whose paired targets follow them
 			std::vector<IKBody> ikBodies;
 			AutoFree<IK::IStepFloorSupervisor> testFloor = IK::CreateStepFloor(); // The floor of IDollHouse.SetIKFloorPlane and AddIKFloorStep
 			const IK::IDollFloorQuery* hostFloor = nullptr; // The floor of SetFloorQuery, which replaces the test floor
@@ -535,7 +535,7 @@ namespace Rococo::Dolls
 			}
 
 			// IK runs after the animation is sampled, every frame, as targets and floors move even when the animation does not.
-			// The IK corrections of each pose are cleared and solved again: leaders first, then followers, which copy their leader's corrections before solving their own rig (such as the eyes of a Face)
+			// The IK corrections of each pose are cleared and solved again: leaders first, then appendages, which copy their leader's corrections before solving their own rig (such as the eyes of a Face)
 			void UpdateIK(float dtSeconds)
 			{
 				if (ikBodies.empty())
@@ -548,7 +548,7 @@ namespace Rococo::Dolls
 
 				bool hasDead = false;
 
-				// Leaders and dolls in the first pass, followers in the second. Within a pass a body whose paired targets follow other dolls waits until those dolls are solved, so it reaches for their solved bones.
+				// Leaders and dolls in the first pass, appendages in the second. Within a pass a body whose paired targets follow other dolls waits until those dolls are solved, so it reaches for their solved bones.
 				// If every body left waits on another, they wait on each other: a look-at, which needs no millimetres, stops waiting first, so two dolls looking at each other still order their hands, and if that is not enough the first is solved with the others' poses as they are
 				solvedIK.assign(ikBodies.size(), 0);
 				for (int pass = 0; pass < 2; pass++)
@@ -726,7 +726,7 @@ namespace Rococo::Dolls
 
 			void SolveIKBody(IKBody& b, int pass, float dtSeconds, const IK::DollSurroundings& surroundings, bool& hasDead)
 			{
-				bool isFollower = pass == 1;
+				bool isAppendage = pass == 1;
 
 				Ref<ISkeletonComponent> skeleton;
 				auto* pose = BoundPose(b.id, b.subModel, OUT skeleton);
@@ -740,7 +740,7 @@ namespace Rococo::Dolls
 				bool hadCorrections = pose->HasIKCorrections();
 				pose->ClearIKCorrections();
 
-				if (isFollower)
+				if (isAppendage)
 				{
 					IKBody* leader = FindIKBody(b.leader);
 					Ref<ISkeletonComponent> leaderSkeleton;
@@ -749,21 +749,21 @@ namespace Rococo::Dolls
 					{
 						if (b.leaderSubModel != leader->subModel)
 						{
-							auto followerBones = b.subModel->GetBoneArray();
-							b.leaderMap.resize(followerBones.nElements);
-							int32 matched = IK::MapBonesByName(leader->subModel->GetBoneArray(), followerBones, b.leaderMap.data(), (int32)b.leaderMap.size());
+							auto appendageBones = b.subModel->GetBoneArray();
+							b.leaderMap.resize(appendageBones.nElements);
+							int32 matched = IK::MapBonesByName(leader->subModel->GetBoneArray(), appendageBones, b.leaderMap.data(), (int32)b.leaderMap.size());
 							UNUSED(matched);
 							b.leaderSubModel = leader->subModel;
 						}
 
-						// The shared bones take the leader's skinning matrices, so the seams where the follower's mesh meets the leader's stay closed even where their skeletons were bound with different bone lengths
+						// The shared bones take the leader's skinning matrices, so the seams where the appendage's mesh meets the leader's stay closed even where their skeletons were bound with different bone lengths
 						IK::FollowLeaderPose(*leaderPose, *pose, { b.leaderMap.data(), b.leaderMap.size() });
 					}
 				}
 
 				// A walk with a fixed time step (SetWalkTimeStep) solves its rig with the same step, as do the bodies that follow its IK, so the eyes of a Face keep pace with the head of the Body
 				float bodyDt = (b.walker && b.walkTimeStep > 0) ? b.walkTimeStep : dtSeconds;
-				if (isFollower && !(b.walker && b.walkTimeStep > 0))
+				if (isAppendage && !(b.walker && b.walkTimeStep > 0))
 				{
 					const IKBody* walkLeader = FindIKBody(b.leader);
 					if (walkLeader && walkLeader->walker && walkLeader->walkTimeStep > 0)
@@ -774,7 +774,7 @@ namespace Rococo::Dolls
 
 				if (b.walker && b.walker->Report().state != EWalkState::Off)
 				{
-					// The walk moves the body, and the bodies that follow its IK, such as the Face and Hair, before the rig is solved. Followers are solved in the second pass, so they are solved at the new model matrix too
+					// The walk moves the body, and the bodies that follow its IK, such as the Face and Hair, before the rig is solved. Appendages are solved in the second pass, so they are solved at the new model matrix too
 					b.walker->Advance(bodyDt, *pose, surroundings.floor);
 					Matrix4x4 walkModel = b.walker->Model();
 					auto walkBody = Components::API::ForIBodyComponent::Get(b.id);
@@ -783,8 +783,8 @@ namespace Rococo::Dolls
 					{
 						if (f.leader == b.id)
 						{
-							auto followerBody = Components::API::ForIBodyComponent::Get(f.id);
-							if (followerBody) followerBody->SetModelMatrix(walkModel);
+							auto appendageBody = Components::API::ForIBodyComponent::Get(f.id);
+							if (appendageBody) appendageBody->SetModelMatrix(walkModel);
 						}
 					}
 				}
@@ -2173,9 +2173,9 @@ namespace Rococo::Dolls
 				WithRig("SetIKForward", entityId, [&](IK::IDollRig& rig) { rig.SetModelForward(modelForward); });
 			}
 
-			void FollowIK(ROID followerId, ROID leaderId) override
+			void FollowIK(ROID appendageId, ROID leaderId) override
 			{
-				if (followerId == leaderId)
+				if (appendageId == leaderId)
 				{
 					Throw(0, "IDollHouse.FollowIK: an entity cannot follow itself");
 				}
@@ -2186,18 +2186,18 @@ namespace Rococo::Dolls
 					Throw(0, "IDollHouse.FollowIK: entity #%llX follows another, so it cannot lead", (unsigned long long) leaderId.Value());
 				}
 
-				IKBody& follower = GetIKBody("FollowIK", followerId); // may move leader in the vector, so leader is not used after this
+				IKBody& appendage = GetIKBody("FollowIK", appendageId); // may move leader in the vector, so leader is not used after this
 
 				for (auto& b : ikBodies)
 				{
-					if (b.leader == followerId)
+					if (b.leader == appendageId)
 					{
-						Throw(0, "IDollHouse.FollowIK: entity #%llX leads others, so it cannot follow", (unsigned long long) followerId.Value());
+						Throw(0, "IDollHouse.FollowIK: entity #%llX leads others, so it cannot follow", (unsigned long long) appendageId.Value());
 					}
 				}
 
-				follower.leader = leaderId;
-				follower.leaderSubModel = nullptr;
+				appendage.leader = leaderId;
+				appendage.leaderSubModel = nullptr;
 			}
 
 			void ClearIK(ROID entityId) override

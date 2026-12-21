@@ -1,6 +1,6 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 // The skinned shirt of rococo.apparel, behind ISkinnedShirtGeometry (rococo.apparel.h):
-// drafts and settles a tailored shirt in the doll's bind model space, transfers skinning weights from the body (and non-Hair skin followers)
+// drafts and settles a tailored shirt in the doll's bind model space, transfers skinning weights from the body (and non-Hair skin appendages)
 // via Rococo::Tailor::TransferSkinWeights (barycentric closest-triangle interpolation + Laplacian edge smoothing),
 // and deforms the shirt mesh each frame from the doll's live ISkeletonPose.
 #include <rococo.apparel.h>
@@ -628,25 +628,25 @@ namespace Rococo::Apparel
 				AppendSkinnedCollider(*subModel, nullptr, 0, colliderVerts, colliderWeights, colliderTris);
 				int32 bodyTriangleCount = (int32)colliderTris.size();
 
-				// The caller leaves out followers that are not skin, such as hair
-				for (int32 i = 0; doll.followers && i < doll.followerCount; i++)
+				// The caller leaves out appendages that are not skin, such as hair
+				for (int32 i = 0; doll.appendages && i < doll.appendageCount; i++)
 				{
-					auto* followerModel = doll.followers[i];
-					if (!followerModel) continue;
+					auto* appendageModel = doll.appendages[i];
+					if (!appendageModel) continue;
 
-					auto followerBones = followerModel->GetBoneArray();
-					std::vector<int32> boneMap(followerBones.nElements, -1);
+					auto appendageBones = appendageModel->GetBoneArray();
+					std::vector<int32> boneMap(appendageBones.nElements, -1);
 					if (!boneMap.empty())
 					{
-						Dolls::IK::MapBonesByName(bones, followerBones, boneMap.data(), (int32)boneMap.size());
+						Dolls::IK::MapBonesByName(bones, appendageBones, boneMap.data(), (int32)boneMap.size());
 					}
-					AppendSkinnedCollider(*followerModel, boneMap.data(), (int32)boneMap.size(), colliderVerts, colliderWeights, colliderTris);
+					AppendSkinnedCollider(*appendageModel, boneMap.data(), (int32)boneMap.size(), colliderVerts, colliderWeights, colliderTris);
 				}
 
-				// Surfaces of a follower inside her body, such as the inside of her neck, would hide particles inside her from the collider: drop them
+				// Surfaces of a appendage inside her body, such as the inside of her neck, would hide particles inside her from the collider: drop them
 				if (bodyTriangleCount > 0 && (int32)colliderTris.size() > bodyTriangleCount)
 				{
-					int32 kept = Tailor::RemoveFollowerTrianglesInsideBody(colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), bodyTriangleCount);
+					int32 kept = Tailor::RemoveAppendageTrianglesInsideBody(colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), bodyTriangleCount);
 					colliderTris.resize((size_t)kept);
 				}
 
@@ -724,7 +724,7 @@ namespace Rococo::Apparel
 				}
 
 
-				// Transfer skinning weights from body + skin followers onto settled shirt particles
+				// Transfer skinning weights from body + skin appendages onto settled shirt particles
 				std::vector<Tailor::GarmentSkinWeights> rawWeights((size_t)nParticles);
 				debugLinks.assign((size_t)nParticles, Tailor::SkinTransferDebugLink());
 				Tailor::SkinWeightTransferSettings transferSettings;

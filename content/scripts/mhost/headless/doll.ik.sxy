@@ -239,7 +239,7 @@
 	(this.blendChecks += 1)
 )
 
-// The feet, the pelvis and the followers, as solved in the frame before
+// The feet, the pelvis and the appendages, as solved in the frame before
 (method DollIKScenario.CheckFeet -> :
 	(IString leftFoot = T3D.Config.Dolls.LeftFootBone)
 	(IString rightFoot = T3D.Config.Dolls.RightFootBone)

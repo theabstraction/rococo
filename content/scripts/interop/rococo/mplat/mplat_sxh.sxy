@@ -767,8 +767,8 @@
 	/*  The direction the doll faces in model space at its bind pose. Until it is set it is guessed from the legs (from each ankle to its children, the balls of the feet, +X for MarySue), or else from the head to the eyes, or else +Y */
 	(SetIKForward (Rococo.ROID entityId)(const Sys.Maths.Vec3 modelForward) -> )
 
-	/*  Gives the follower the pose of the leader each frame, animation and IK included, for the bones they share by name: each shared bone takes the skinning matrix of the leader's (IK::FollowLeaderPose), so the Face and Hair of a doll move with the Body and the seams where their meshes meet stay closed, even where their skeletons were bound with other bone lengths. The follower's own look-at, such as its eyes, is solved on top. A leader cannot follow */
-	(FollowIK (Rococo.ROID followerId)(Rococo.ROID leaderId) -> )
+	/*  Gives the appendage the pose of the leader each frame, animation and IK included, for the bones they share by name: each shared bone takes the skinning matrix of the leader's (IK::FollowLeaderPose), so the Face and Hair of a doll move with the Body and the seams where their meshes meet stay closed, even where their skeletons were bound with other bone lengths. The appendage's own look-at, such as its eyes, is solved on top. A leader cannot follow */
+	(FollowIK (Rococo.ROID appendageId)(Rococo.ROID leaderId) -> )
 
 	/*  Removes the IK of the entity, its rig and what it follows, and returns it to the animation */
 	(ClearIK (Rococo.ROID entityId) -> )
@@ -948,7 +948,7 @@
 	(method ProxyIDollHouse.SetLimbTargetOnProp (Rococo.ROID dollId)(Sys.Type.IString chainBones)(Rococo.ROID propId)(const Sys.Maths.Vec3 propPoint)(const Sys.Maths.Vec3 pole)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLimbTargetOnProp this.hObject dollId chainBones propId propPoint pole weight))
 	(method ProxyIDollHouse.SetLimbEndOrientationOnProp (Rococo.ROID dollId)(Sys.Type.IString chainBones)(Rococo.ROID propId)(const Sys.Maths.Vec3 fingers)(const Sys.Maths.Vec3 palm)(Float32 weight) ->  : (Rococo.Dolls.Native.IDollHouseSetLimbEndOrientationOnProp this.hObject dollId chainBones propId fingers palm weight))
 	(method ProxyIDollHouse.SetIKForward (Rococo.ROID entityId)(const Sys.Maths.Vec3 modelForward) ->  : (Rococo.Dolls.Native.IDollHouseSetIKForward this.hObject entityId modelForward))
-	(method ProxyIDollHouse.FollowIK (Rococo.ROID followerId)(Rococo.ROID leaderId) ->  : (Rococo.Dolls.Native.IDollHouseFollowIK this.hObject followerId leaderId))
+	(method ProxyIDollHouse.FollowIK (Rococo.ROID appendageId)(Rococo.ROID leaderId) ->  : (Rococo.Dolls.Native.IDollHouseFollowIK this.hObject appendageId leaderId))
 	(method ProxyIDollHouse.ClearIK (Rococo.ROID entityId) ->  : (Rococo.Dolls.Native.IDollHouseClearIK this.hObject entityId))
 	(method ProxyIDollHouse.ClearIKFloor  ->  : (Rococo.Dolls.Native.IDollHouseClearIKFloor this.hObject ))
 	(method ProxyIDollHouse.SetIKFloorPlane (Float32 baseHeight)(const Sys.Maths.Vec3 normal) ->  : (Rococo.Dolls.Native.IDollHouseSetIKFloorPlane this.hObject baseHeight normal))

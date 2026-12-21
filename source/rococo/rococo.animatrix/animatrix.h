@@ -66,7 +66,7 @@ namespace Rococo::Animatrix
 
 	enum
 	{
-		MAX_DOLL_FOLLOWERS = 4,   // Sub models that follow the IK of the body, such as a Face and Hair
+		MAX_DOLL_APPENDAGES = 4,   // Sub models that follow the IK of the body, such as a Face and Hair
 		MAX_DOLL_SECTIONS = 32,   // Section textures and visibility
 		MAX_DOLL_SKIN_FOLDS = 4,  // Sub models whose helper bones are folded into their ancestors
 		MAX_FACE_NODES = 128,     // (FaceNode ...) directives: the landmarks of the face that Character Customization drags
@@ -135,7 +135,7 @@ namespace Rococo::Animatrix
 	struct DollGazeSettings
 	{
 		bool isDefined = false;
-		HString eyesOf;                       // The follower whose skeleton has the eye bones, such as Face, or blank for the Body
+		HString eyesOf;                       // The appendage whose skeleton has the eye bones, such as Face, or blank for the Body
 		HString eyes;                         // The eye bones, separated by spaces, such as "facial_l_eye facial_r_eye". Each looks along ModelForward at the bind pose
 		HString headChain;                    // The chain of the Body that turns her head, root first, such as "neck_01 neck_02 head", or blank for the eyes alone
 		Degrees maxEyeYaw{ 30.0f };           // How far the eyes turn left or right of the head's forward
@@ -155,8 +155,8 @@ namespace Rococo::Animatrix
 		HString path;                        // Ping path of the doll, such as !models/<name>.doll.s
 		HString assetFolder;                 // The ping folder, such as !textures/dolls/, whose files -assets:<dir> takes from the cooked assets instead of content/. Blank if the doll has none
 		HString body;                        // The sub model that walks, such as Body
-		HString followers[MAX_DOLL_FOLLOWERS]; // Sub models that follow the body's IK (IDollHouse.FollowIK)
-		int32 followerCount = 0;
+		HString appendages[MAX_DOLL_APPENDAGES]; // Sub models that follow the body's IK (IDollHouse.FollowIK)
+		int32 appendageCount = 0;
 		HString leftLeg;                     // Two bone chains root first, hip to ankle
 		HString rightLeg;
 		HString leftArm;                     // Two bone chains root first, shoulder to hand. Blank for an arm that does not swing
@@ -164,7 +164,7 @@ namespace Rococo::Animatrix
 		HString spine;                       // The spine the walk leans, root first, or blank
 		HString pelvis;                      // A bone whose height the telemetry shows, such as the pelvis, or blank
 		Vec3 modelForward{ 1, 0, 0 };        // The direction the doll faces in the model space of its bind pose
-		HString face;                        // The follower whose vertices the Character Customization page sculpts and the makeovers change, such as Face. Blank for a doll without one
+		HString face;                        // The appendage whose vertices the Character Customization page sculpts and the makeovers change, such as Face. Blank for a doll without one
 		bool armSwing = true;                // False: the arms are not given to the walk
 		SectionSettings sections[MAX_DOLL_SECTIONS];
 		int32 sectionCount = 0;
@@ -704,7 +704,7 @@ namespace Rococo::Animatrix
 		// The skinning of her face as the GPU draws it now: boneSkinMatrices[b] is the skinning matrix of bone b of her face (ISkeletonPose::GetSkinMatrix), and foldTargets[b] the bone that bone b's weights are folded into.
 		// boneCount bones are written if both arrays hold at least that many. False if there is no doll or an array is too small
 		[[nodiscard]] virtual bool TryGetFaceSkinning(Matrix4x4* boneSkinMatrices, int32* foldTargets, int32 capacity, int32& boneCount) const = 0;
-		// The name of the skinned renderer mesh of a sub model of the doll, the body or a follower, as the doll house names it. False if the doll has no such sub model
+		// The name of the skinned renderer mesh of a sub model of the doll, the body or a appendage, as the doll house names it. False if the doll has no such sub model
 		[[nodiscard]] virtual bool TryGetSubModelMeshName(cstr subModel, HString& meshName) const = 0;
 		virtual void Free() = 0;
 	};

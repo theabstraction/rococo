@@ -2,7 +2,7 @@
 #pragma once
 
 // Internal helpers shared by the skinned shirt and the skinned trousers of rococo.apparel: the doll's body capsules as tailoring sees them,
-// and the bind-pose body and skin follower surfaces, with their skin weights mapped to the body's bones, as the colliders the garments are settled against
+// and the bind-pose body and skin appendage surfaces, with their skin weights mapped to the body's bones, as the colliders the garments are settled against
 
 #include <rococo.apparel.h>
 #include <rococo.dolls.skinning.h>
@@ -38,11 +38,11 @@ namespace Rococo::Apparel
 	// The index of the bone named name, ignoring case. -1 if there is none
 	int32 FindBoneByName(ArrayInternal<Dolls::Geometry::Bone> bones, cstr name);
 
-	// The four strongest skin influences of a vertex, as weights that sum to 1. A follower's bones are mapped to the body's bones through followerToBodyMap,
+	// The four strongest skin influences of a vertex, as weights that sum to 1. A appendage's bones are mapped to the body's bones through appendageToBodyMap,
 	// walking up to a mapped parent where a bone is not mapped itself
-	Tailor::GarmentSkinWeights ExtractVertexWeights(const Dolls::Geometry::Vertex& v, const int32* followerToBodyMap, int32 followerBoneCount, ArrayInternal<Dolls::Geometry::Bone> followerBones);
+	Tailor::GarmentSkinWeights ExtractVertexWeights(const Dolls::Geometry::Vertex& v, const int32* appendageToBodyMap, int32 appendageBoneCount, ArrayInternal<Dolls::Geometry::Bone> appendageBones);
 
 	// Appends the bind-pose vertices, their skin weights and the triangles of the finest LOD of subModel with at most 20,000 triangles, as a collider
-	void AppendSkinnedCollider(const Dolls::Geometry::ISubModel& subModel, const int32* followerToBodyMap, int32 followerBoneCount,
+	void AppendSkinnedCollider(const Dolls::Geometry::ISubModel& subModel, const int32* appendageToBodyMap, int32 appendageBoneCount,
 		std::vector<Vec3>& outVertices, std::vector<Tailor::GarmentSkinWeights>& outWeights, std::vector<Maths::Triangulation::IndexTriangle>& outTriangles);
 }

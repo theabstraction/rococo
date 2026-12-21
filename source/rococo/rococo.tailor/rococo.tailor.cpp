@@ -202,7 +202,7 @@ namespace
 		}
 
 		// The shoulder fold closes front and back onto one line across the top, which runs through the neck opening. So the neckline, the neck ends of the shoulder seams and the bodice
-		// near them are drafted inside the opening, up to 8 cm under the body's surface, and the collider mesh does not always find them there: with the follower triangles inside the body
+		// near them are drafted inside the opening, up to 8 cm under the body's surface, and the collider mesh does not always find them there: with the appendage triangles inside the body
 		// dropped, the outer neck is nearer to some of them than the body, and they stay in the opening. From there they sink through the opening and the shirt is pulled off the shoulders,
 		// and while they sit in it they jitter against the neck.
 		float SleeveWidthAt(float y) const
@@ -1820,16 +1820,16 @@ namespace
 	}
 }
 
-ROCOCO_TAILOR_API int32 RemoveFollowerTrianglesInsideBody(
+ROCOCO_TAILOR_API int32 RemoveAppendageTrianglesInsideBody(
 	const Vec3* vertices,
 	int32 vertexCount,
 	Maths::Triangulation::IndexTriangle* triangles,
 	int32 triangleCount,
-	int32 firstFollowerTriangle)
+	int32 firstAppendageTriangle)
 {
-	constexpr float INSIDE_TOLERANCE = 0.0015f; // Metres under the body's surface a follower triangle's centroid must be to count as inside it
+	constexpr float INSIDE_TOLERANCE = 0.0015f; // Metres under the body's surface a appendage triangle's centroid must be to count as inside it
 
-	if (vertices == nullptr || triangles == nullptr || vertexCount <= 0 || firstFollowerTriangle <= 0 || triangleCount <= firstFollowerTriangle)
+	if (vertices == nullptr || triangles == nullptr || vertexCount <= 0 || firstAppendageTriangle <= 0 || triangleCount <= firstAppendageTriangle)
 	{
 		return triangleCount;
 	}
@@ -1839,7 +1839,7 @@ ROCOCO_TAILOR_API int32 RemoveFollowerTrianglesInsideBody(
 	int32 bodyCount = 0;
 	Vec3 bMin{ FLT_MAX, FLT_MAX, FLT_MAX };
 	Vec3 bMax{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
-	for (int32 t = 0; t < firstFollowerTriangle; t++)
+	for (int32 t = 0; t < firstAppendageTriangle; t++)
 	{
 		const auto& tri = triangles[t];
 		if (!ValidTriangle(tri, vertexCount)) continue;
@@ -1856,7 +1856,7 @@ ROCOCO_TAILOR_API int32 RemoveFollowerTrianglesInsideBody(
 	centre = centre * (1.0f / (float)bodyCount);
 
 	double volume = 0;
-	for (int32 t = 0; t < firstFollowerTriangle; t++)
+	for (int32 t = 0; t < firstAppendageTriangle; t++)
 	{
 		const auto& tri = triangles[t];
 		if (!ValidTriangle(tri, vertexCount)) continue;
@@ -1894,7 +1894,7 @@ ROCOCO_TAILOR_API int32 RemoveFollowerTrianglesInsideBody(
 					fn(cellIndex(x, y, z));
 	};
 
-	for (int32 t = 0; t < firstFollowerTriangle; t++)
+	for (int32 t = 0; t < firstAppendageTriangle; t++)
 	{
 		if (!ValidTriangle(triangles[t], vertexCount)) continue;
 		forEachCell(t, [&](int32 ci) { cellStart[(size_t)ci + 1]++; });
@@ -1902,7 +1902,7 @@ ROCOCO_TAILOR_API int32 RemoveFollowerTrianglesInsideBody(
 	for (size_t i = 1; i < cellStart.size(); i++) cellStart[i] += cellStart[i - 1];
 	std::vector<int32> cellTris((size_t)cellStart.back(), 0);
 	std::vector<int32> cursor = cellStart;
-	for (int32 t = 0; t < firstFollowerTriangle; t++)
+	for (int32 t = 0; t < firstAppendageTriangle; t++)
 	{
 		if (!ValidTriangle(triangles[t], vertexCount)) continue;
 		forEachCell(t, [&](int32 ci) { cellTris[(size_t)cursor[(size_t)ci]++] = t; });
@@ -1911,8 +1911,8 @@ ROCOCO_TAILOR_API int32 RemoveFollowerTrianglesInsideBody(
 	// Open boundary vertices of the body mesh (edges shared by only one body triangle, such as an open neck hole):
 	// a closest point on a boundary rim means p sits over the open hole rather than under closed skin
 	std::vector<uint64> bodyEdges;
-	bodyEdges.reserve((size_t)firstFollowerTriangle * 3);
-	for (int32 t = 0; t < firstFollowerTriangle; t++)
+	bodyEdges.reserve((size_t)firstAppendageTriangle * 3);
+	for (int32 t = 0; t < firstAppendageTriangle; t++)
 	{
 		const auto& tri = triangles[t];
 		if (!ValidTriangle(tri, vertexCount)) continue;
@@ -1988,8 +1988,8 @@ ROCOCO_TAILOR_API int32 RemoveFollowerTrianglesInsideBody(
 		return bestSq < FLT_MAX ? bestSign * sqrtf(bestSq) : FLT_MAX;
 	};
 
-	int32 kept = firstFollowerTriangle;
-	for (int32 t = firstFollowerTriangle; t < triangleCount; t++)
+	int32 kept = firstAppendageTriangle;
+	for (int32 t = firstAppendageTriangle; t < triangleCount; t++)
 	{
 		const auto& tri = triangles[t];
 		bool inside = false;

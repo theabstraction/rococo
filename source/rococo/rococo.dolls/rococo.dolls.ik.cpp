@@ -220,18 +220,18 @@ namespace Rococo::Dolls::IK
 	}
 
 
-	int32 MapBonesByName(ArrayInternal<Bone> leaderBones, ArrayInternal<Bone> followerBones, int32* map, int32 mapCapacity)
+	int32 MapBonesByName(ArrayInternal<Bone> leaderBones, ArrayInternal<Bone> appendageBones, int32* map, int32 mapCapacity)
 	{
-		if (mapCapacity < (int32)followerBones.nElements)
+		if (mapCapacity < (int32)appendageBones.nElements)
 		{
-			Throw(0, "MapBonesByName: the map has room for %d bones, but the follower has %llu", mapCapacity, (unsigned long long) followerBones.nElements);
+			Throw(0, "MapBonesByName: the map has room for %d bones, but the appendage has %llu", mapCapacity, (unsigned long long) appendageBones.nElements);
 		}
 
 		int32 matched = 0;
-		for (size_t i = 0; i < followerBones.nElements; i++)
+		for (size_t i = 0; i < appendageBones.nElements; i++)
 		{
 			map[i] = -1;
-			cstr name = followerBones.data[i].boneName;
+			cstr name = appendageBones.data[i].boneName;
 			for (size_t j = 0; j < leaderBones.nElements && name; j++)
 			{
 				if (leaderBones.data[j].boneName && EqI(name, leaderBones.data[j].boneName))
@@ -245,51 +245,51 @@ namespace Rococo::Dolls::IK
 		return matched;
 	}
 
-	void FollowLeaderPose(const ISkeletonPose& leader, ISkeletonPose& follower, ArrayInternal<int32> map)
+	void FollowLeaderPose(const ISkeletonPose& leader, ISkeletonPose& appendage, ArrayInternal<int32> map)
 	{
-		int32 n = follower.BoneCount();
+		int32 n = appendage.BoneCount();
 		if ((int32)map.nElements != n)
 		{
-			Throw(0, "FollowLeaderPose: the map has %llu entries, but the follower has %d bones", (unsigned long long) map.nElements, n);
+			Throw(0, "FollowLeaderPose: the map has %llu entries, but the appendage has %d bones", (unsigned long long) map.nElements, n);
 		}
 
-		// The world matrices of the follower as it will be posed. A parent precedes its children, so each bone finds its parent's matrix already made
+		// The world matrices of the appendage as it will be posed. A parent precedes its children, so each bone finds its parent's matrix already made
 		std::vector<Matrix4x4> world((size_t)n);
 
 		for (int32 i = 0; i < n; i++)
 		{
-			int32 parent = follower.Parent(i);
+			int32 parent = appendage.Parent(i);
 			Matrix4x4 parentWorld = parent >= 0 ? world[parent] : Matrix4x4::Identity();
 
 			int32 j = map.data[i];
 			if (j >= 0 && j < leader.BoneCount())
 			{
-				// The follower bone takes the skinning matrix of the leader bone: world = skin(leader) * bindWorld(follower). The correction in its own space makes parentWorld * local * correction equal that
-				Matrix4x4 target = leader.GetSkinMatrix(j) * follower.GetBindWorld(i);
-				Matrix4x4 posedWithoutCorrection = parentWorld * follower.GetBoneLocal(i);
+				// The appendage bone takes the skinning matrix of the leader bone: world = skin(leader) * bindWorld(appendage). The correction in its own space makes parentWorld * local * correction equal that
+				Matrix4x4 target = leader.GetSkinMatrix(j) * appendage.GetBindWorld(i);
+				Matrix4x4 posedWithoutCorrection = parentWorld * appendage.GetBoneLocal(i);
 
 				if (!(fabsf(Determinant(posedWithoutCorrection)) > 1.0e-12f))
 				{
-					Throw(0, "FollowLeaderPose: follower bone %d is posed with a singular matrix", i);
+					Throw(0, "FollowLeaderPose: appendage bone %d is posed with a singular matrix", i);
 				}
 
-				follower.SetIKCorrection(i, InvertMatrix(posedWithoutCorrection) * target);
+				appendage.SetIKCorrection(i, InvertMatrix(posedWithoutCorrection) * target);
 				world[i] = target;
 			}
 			else
 			{
 				Matrix4x4 correction;
-				bool hasCorrection = follower.TryGetIKCorrection(i, OUT correction);
-				world[i] = hasCorrection ? parentWorld * follower.GetBoneLocal(i) * correction : parentWorld * follower.GetBoneLocal(i);
+				bool hasCorrection = appendage.TryGetIKCorrection(i, OUT correction);
+				world[i] = hasCorrection ? parentWorld * appendage.GetBoneLocal(i) * correction : parentWorld * appendage.GetBoneLocal(i);
 			}
 		}
 	}
 
-	void CopyIKCorrections(const ISkeletonPose& leader, ISkeletonPose& follower, ArrayInternal<int32> map)
+	void CopyIKCorrections(const ISkeletonPose& leader, ISkeletonPose& appendage, ArrayInternal<int32> map)
 	{
-		if ((int32)map.nElements != follower.BoneCount())
+		if ((int32)map.nElements != appendage.BoneCount())
 		{
-			Throw(0, "CopyIKCorrections: the map has %llu entries, but the follower has %d bones", (unsigned long long) map.nElements, follower.BoneCount());
+			Throw(0, "CopyIKCorrections: the map has %llu entries, but the appendage has %d bones", (unsigned long long) map.nElements, appendage.BoneCount());
 		}
 
 		if (!leader.HasIKCorrections())
@@ -305,7 +305,7 @@ namespace Rococo::Dolls::IK
 				Matrix4x4 correction;
 				if (leader.TryGetIKCorrection(j, OUT correction))
 				{
-					follower.SetIKCorrection(i, correction);
+					appendage.SetIKCorrection(i, correction);
 				}
 			}
 		}

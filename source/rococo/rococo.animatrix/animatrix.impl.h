@@ -13,10 +13,10 @@ namespace Rococo::Animatrix
 {
 	namespace ApparelInput
 	{
-	// Gathers the doll for rococo.apparel from the animatrix's ECS entities: the body's sub model and pose, and the followers' sub models.
-	// A follower named "Hair" is not skin, so it is passed as nullptr, as the animatrix used to skip it
-	void GatherDollApparelInput(const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount,
-		std::vector<const Dolls::Geometry::ISubModel*>& followerModels, OUT Apparel::DollApparelInput& input);
+	// Gathers the doll for rococo.apparel from the animatrix's ECS entities: the body's sub model and pose, and the appendages' sub models.
+	// A appendage named "Hair" is not skin, so it is passed as nullptr, as the animatrix used to skip it
+	void GatherDollApparelInput(const DollSettings& doll, Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount,
+		std::vector<const Dolls::Geometry::ISubModel*>& appendageModels, OUT Apparel::DollApparelInput& input);
 	}
 
 	// ---- animatrix.skinned.shirt.cpp ----
@@ -29,7 +29,7 @@ namespace Rococo::Animatrix
 		SeamsAndSuspects   // Only the seam particles (such as the armholes) and the suspect links: mismatched, fallback, unmatched or longer than 3 cm
 	};
 
-	// A tailored shirt drafted and settled in the doll's bind model space, skinned from the body and its skin followers, and deformed each frame from the doll's live pose
+	// A tailored shirt drafted and settled in the doll's bind model space, skinned from the body and its skin appendages, and deformed each frame from the doll's live pose
 	ROCOCO_INTERFACE ISkinnedShirt
 	{
 		[[nodiscard]] virtual bool IsCreated() const = 0;
@@ -39,9 +39,9 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
 		// The ECS entity of the shirt, valid while it is created
 		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
-		// Drafts and settles the shirt for the doll bodyId, named meshName, and skins it from the body and followerIds. Destroys any earlier shirt.
+		// Drafts and settles the shirt for the doll bodyId, named meshName, and skins it from the body and appendageIds. Destroys any earlier shirt.
 		// Throws, saying what to fix, if the shirt could not be made
-		virtual void Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const ShirtSettings& shirtSettings = ShirtSettings()) = 0;
+		virtual void Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const ShirtSettings& shirtSettings = ShirtSettings()) = 0;
 		// Updates only the body colour on the existing shirt mesh immediately, without re-draping
 		virtual void SetBodyColour(Platform& platform, EShirtSleeveColour colour) = 0;
 		// Updates only the sleeve colour on the existing shirt mesh immediately, without re-draping
@@ -88,9 +88,9 @@ namespace Rococo::Animatrix
 			// The body triangles, LOD 0 in the order the renderer mesh bakes them, that the settled trousers cover, within the pelvis and the legs only
 			[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
 			[[nodiscard]] virtual Components::ROID EntityId() const = 0;
-			// Drafts and settles the trousers for the doll bodyId, named meshName, and skins them from the body and followerIds. Destroys any earlier trousers.
+			// Drafts and settles the trousers for the doll bodyId, named meshName, and skins them from the body and appendageIds. Destroys any earlier trousers.
 			// Throws, saying what to fix, if the trousers could not be made
-			virtual void Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const TrousersSettings& settings) = 0;
+			virtual void Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const TrousersSettings& settings) = 0;
 			// Changes the colour or the weave on the existing mesh, without re-drafting
 			virtual void SetColour(Platform& platform, EShirtSleeveColour colour) = 0;
 		// Takes the colour, preset or chosen with the colour picker, and the weave of the settings, without re-drafting
@@ -122,9 +122,9 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
 		// How far wearing the soles raises the doll, so the bottom of the soles rests on the floor. 0 while they are not created
 		[[nodiscard]] virtual float LiftHeight() const = 0;
-		// Builds the soles for the doll bodyId from its feet and those of its followers. Destroys any earlier soles.
+		// Builds the soles for the doll bodyId from its feet and those of its appendages. Destroys any earlier soles.
 		// Throws, saying what to fix, if the soles could not be made
-		virtual void Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const SolesSettings& settings) = 0;
+		virtual void Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const SolesSettings& settings) = 0;
 		// Changes only the colour, without rebuilding
 		virtual void SetAppearance(Platform& platform, const SolesSettings& settings) = 0;
 		// Moves the soles with the doll and attaches each rigidly to its foot bone, as posed now
@@ -145,8 +145,8 @@ namespace Rococo::Animatrix
 		float lastZ = 0;
 	};
 
-	// Raises the doll body and its followers by lift metres along world z (0 puts them back). Call it after the doll's placement for the frame
-	void ApplySoleLift(Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, float lift, SoleLiftState& state);
+	// Raises the doll body and its appendages by lift metres along world z (0 puts them back). Call it after the doll's placement for the frame
+	void ApplySoleLift(Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, float lift, SoleLiftState& state);
 
 	// Gives a garment entity drawn in the doll's model space (the skinned shirt, the skinned trousers and their debug draws) the doll's model matrix and scale as they are now,
 	// so it follows the doll's sole lift. Call it after ApplySoleLift: a garment updated before the lift would otherwise keep the doll's unlifted placement

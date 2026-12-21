@@ -7,8 +7,8 @@ namespace Rococo::Animatrix
 {
 	namespace ApparelInput
 	{
-	void GatherDollApparelInput(const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount,
-		std::vector<const Dolls::Geometry::ISubModel*>& followerModels, OUT Apparel::DollApparelInput& input)
+	void GatherDollApparelInput(const DollSettings& doll, Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount,
+		std::vector<const Dolls::Geometry::ISubModel*>& appendageModels, OUT Apparel::DollApparelInput& input)
 	{
 		auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
 		auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
@@ -21,23 +21,23 @@ namespace Rococo::Animatrix
 		{
 			Throw(0, "GatherDollApparelInput: the body %s, entity #%llX, has not been bound to a doll with BindSkinnedBody", doll.body.c_str(), (unsigned long long) bodyId.Value());
 		}
-		followerModels.assign((size_t)max(followerCount, 0), nullptr);
-		for (int32 i = 0; followerIds && i < followerCount; i++)
+		appendageModels.assign((size_t)max(appendageCount, 0), nullptr);
+		for (int32 i = 0; appendageIds && i < appendageCount; i++)
 		{
-			if (i < doll.followerCount && Strings::EqI(doll.followers[i].c_str(), "Hair")) continue;
-			auto followerSkel = Components::API::ForISkeletonComponent::Get(followerIds[i]);
-			auto* followerModel = followerSkel ? followerSkel->DollSubModel() : nullptr;
-			if (!followerModel)
+			if (i < doll.appendageCount && Strings::EqI(doll.appendages[i].c_str(), "Hair")) continue;
+			auto appendageSkel = Components::API::ForISkeletonComponent::Get(appendageIds[i]);
+			auto* appendageModel = appendageSkel ? appendageSkel->DollSubModel() : nullptr;
+			if (!appendageModel)
 			{
-				cstr followerName = i < doll.followerCount ? doll.followers[i].c_str() : "";
-				Throw(0, "GatherDollApparelInput: the follower %s, entity #%llX, of the body %s has no skeleton sub model. Bind it to the doll with BindSkinnedBody", followerName, (unsigned long long) followerIds[i].Value(), doll.body.c_str());
+				cstr appendageName = i < doll.appendageCount ? doll.appendages[i].c_str() : "";
+				Throw(0, "GatherDollApparelInput: the appendage %s, entity #%llX, of the body %s has no skeleton sub model. Bind it to the doll with BindSkinnedBody", appendageName, (unsigned long long) appendageIds[i].Value(), doll.body.c_str());
 			}
-			followerModels[(size_t)i] = followerModel;
+			appendageModels[(size_t)i] = appendageModel;
 		}
 		input.body = subModel;
 		input.pose = pose;
-		input.followers = followerModels.empty() ? nullptr : followerModels.data();
-		input.followerCount = followerCount;
+		input.appendages = appendageModels.empty() ? nullptr : appendageModels.data();
+		input.appendageCount = appendageCount;
 		input.leftLeg = doll.leftLeg.c_str();
 		input.rightLeg = doll.rightLeg.c_str();
 		input.modelForward = doll.modelForward;

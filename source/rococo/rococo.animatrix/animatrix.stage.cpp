@@ -135,8 +135,8 @@ namespace
 
 		IdDollModel dollModelId;
 		ROID bodyId;
-		ROID followerIds[MAX_DOLL_FOLLOWERS];
-		int32 followerEntityCount = 0;
+		ROID appendageIds[MAX_DOLL_APPENDAGES];
+		int32 appendageEntityCount = 0;
 		bool hasDoll = false;
 		HString dollError;
 
@@ -183,12 +183,12 @@ namespace
 		Vec3 facePivot{ 0, 0, 0 };
 		Matrix4x4 faceViewModel = Matrix4x4::Identity();
 
-		// The skinned meshes of the sub models of the doll, as the doll house names them: the body, then the followers
+		// The skinned meshes of the sub models of the doll, as the doll house names them: the body, then the appendages
 		HString bodySubModel;
 		HString bodyMeshName;
 		HString coveredBodyMeshName; // The locomotion body's own mesh while clothing hides the triangles it covers, so the doll's shared body mesh, which the other stages draw, is never changed
-		HString followerSubModels[MAX_DOLL_FOLLOWERS];
-		HString followerMeshNames[MAX_DOLL_FOLLOWERS];
+		HString appendageSubModels[MAX_DOLL_APPENDAGES];
+		HString appendageMeshNames[MAX_DOLL_APPENDAGES];
 		// The view: turned about her up axis, tilted, zoomed, and optionally turning on its own
 		Degrees viewYaw{ 0.0f };
 		Degrees viewPitch{ 0.0f };
@@ -1226,10 +1226,10 @@ namespace
 			{
 				auto body = API::ForIBodyComponent::Get(bodyId);
 				if (body) body->SetTransparency(bodyTransparency);
-				for (int32 i = 0; i < followerEntityCount; i++)
+				for (int32 i = 0; i < appendageEntityCount; i++)
 				{
-					auto follower = API::ForIBodyComponent::Get(followerIds[i]);
-					if (follower) follower->SetTransparency(bodyTransparency);
+					auto appendage = API::ForIBodyComponent::Get(appendageIds[i]);
+					if (appendage) appendage->SetTransparency(bodyTransparency);
 				}
 			}
 
@@ -1441,14 +1441,14 @@ namespace
 				platform.graphics.meshes.Delete(to_fstring(coveredBodyMeshName.c_str()));
 				coveredBodyMeshName = "";
 			}
-			for (int32 i = 0; i < followerEntityCount; i++)
+			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
-				if (followerIds[i]) platform.world.ECS.Deprecate(followerIds[i]);
-				followerIds[i] = ROID();
+				if (appendageIds[i]) platform.world.ECS.Deprecate(appendageIds[i]);
+				appendageIds[i] = ROID();
 			}
 
 			bodyId = ROID();
-			followerEntityCount = 0;
+			appendageEntityCount = 0;
 			hasDoll = false;
 			dollGeneration++;
 			bodySubModel = "";
@@ -1585,25 +1585,25 @@ namespace
 				bodySubModel = doll.body;
 				bodyMeshName = meshName;
 
-				for (int32 i = 0; i < doll.followerCount; i++)
+				for (int32 i = 0; i < doll.appendageCount; i++)
 				{
-					auto subModel = to_fstring(doll.followers[i]);
+					auto subModel = to_fstring(doll.appendages[i]);
 					meshName = "";
 					{
 						HStringPopulator populator(meshName);
 						dolls.AppendDollSkinnedMeshName(populator, dollModelId, subModel, 0);
 					}
 					ROID id = CreateBody(model, meshName);
-					followerSubModels[followerEntityCount] = doll.followers[i];
-					followerMeshNames[followerEntityCount] = meshName;
-					followerIds[followerEntityCount++] = id;
+					appendageSubModels[appendageEntityCount] = doll.appendages[i];
+					appendageMeshNames[appendageEntityCount] = meshName;
+					appendageIds[appendageEntityCount++] = id;
 					dolls.BindSkinnedBody(id, dollModelId, subModel);
 				}
 
 				dolls.SetIKForward(bodyId, doll.modelForward);
-				for (int32 i = 0; i < followerEntityCount; i++)
+				for (int32 i = 0; i < appendageEntityCount; i++)
 				{
-					dolls.FollowIK(followerIds[i], bodyId);
+					dolls.FollowIK(appendageIds[i], bodyId);
 				}
 
 				ConfigureWalk();
@@ -1674,10 +1674,10 @@ namespace
 			dolls.StopWalk(bodyId);
 			auto body = API::ForIBodyComponent::Get(bodyId);
 			if (body) body->SetModelMatrix(model);
-			for (int32 i = 0; i < followerEntityCount; i++)
+			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
-				auto follower = API::ForIBodyComponent::Get(followerIds[i]);
-				if (follower) follower->SetModelMatrix(model);
+				auto appendage = API::ForIBodyComponent::Get(appendageIds[i]);
+				if (appendage) appendage->SetModelMatrix(model);
 			}
 
 			dolls.StartWalkMoving(bodyId, velocity);
@@ -1829,9 +1829,9 @@ namespace
 			if (hasDoll)
 			{
 				sb.AddDynamicObject(bodyId);
-				for (int32 i = 0; i < followerEntityCount; i++)
+				for (int32 i = 0; i < appendageEntityCount; i++)
 				{
-					sb.AddDynamicObject(followerIds[i]);
+					sb.AddDynamicObject(appendageIds[i]);
 				}
 				if (showShirt && shirt->IsCreated())
 				{
@@ -1902,9 +1902,9 @@ namespace
 
 			ApplyIKFloor();
 			CreateDoll();
-			if (showShirt && hasDoll) shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
-			if (showTrousers && hasDoll) trousers->Create(platform, "animatrix.stage.trousers", config.doll, bodyId, followerIds, followerEntityCount, trousersSettings);
-			if (showSoles && hasDoll) soles->Create(platform, "animatrix.stage.soles", config.doll, bodyId, followerIds, followerEntityCount, solesSettings);
+			if (showShirt && hasDoll) shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, appendageIds, appendageEntityCount, shirtSettings);
+			if (showTrousers && hasDoll) trousers->Create(platform, "animatrix.stage.trousers", config.doll, bodyId, appendageIds, appendageEntityCount, trousersSettings);
+			if (showSoles && hasDoll) soles->Create(platform, "animatrix.stage.soles", config.doll, bodyId, appendageIds, appendageEntityCount, solesSettings);
 			soleLift = SoleLiftState();
 			ApplyShirtTrouserLayer();
 			bodyCoverSource = nullptr;
@@ -1924,8 +1924,8 @@ namespace
 
 		static bool SameDoll(const DollSettings& a, const DollSettings& b)
 		{
-			if (!Eq(a.path, b.path) || !Eq(a.body, b.body) || a.followerCount != b.followerCount || a.sectionCount != b.sectionCount) return false;
-			for (int32 i = 0; i < a.followerCount; i++) if (!Eq(a.followers[i], b.followers[i])) return false;
+			if (!Eq(a.path, b.path) || !Eq(a.body, b.body) || a.appendageCount != b.appendageCount || a.sectionCount != b.sectionCount) return false;
+			for (int32 i = 0; i < a.appendageCount; i++) if (!Eq(a.appendages[i], b.appendages[i])) return false;
 			if (!Eq(a.leftLeg, b.leftLeg) || !Eq(a.rightLeg, b.rightLeg) || !Eq(a.leftArm, b.leftArm) || !Eq(a.rightArm, b.rightArm) || !Eq(a.spine, b.spine)) return false;
 			if (a.armSwing != b.armSwing || a.modelForward.x != b.modelForward.x || a.modelForward.y != b.modelForward.y || a.modelForward.z != b.modelForward.z) return false;
 			for (int32 i = 0; i < a.sectionCount; i++)
@@ -2152,7 +2152,7 @@ namespace
 		{
 			if (!hasDoll) return;
 			bool worn = showSoles && soles->IsCreated();
-			ApplySoleLift(bodyId, followerIds, followerEntityCount, worn ? soles->LiftHeight() : 0.0f, soleLift);
+			ApplySoleLift(bodyId, appendageIds, appendageEntityCount, worn ? soles->LiftHeight() : 0.0f, soleLift);
 			if (worn) soles->Update(platform, bodyId);
 
 			// The shirt and trousers take the doll's model matrix in their own update, which runs before the lift, so they are given it again now it is lifted
@@ -2167,7 +2167,7 @@ namespace
 		{
 			if (showSoles == isShown) return;
 			showSoles = isShown;
-			if (showSoles && hasDoll && !soles->IsCreated()) soles->Create(platform, "animatrix.stage.soles", config.doll, bodyId, followerIds, followerEntityCount, solesSettings);
+			if (showSoles && hasDoll && !soles->IsCreated()) soles->Create(platform, "animatrix.stage.soles", config.doll, bodyId, appendageIds, appendageEntityCount, solesSettings);
 			UpdateSoles();
 			SyncBodyCover();
 			RebuildSceneList();
@@ -2177,7 +2177,7 @@ namespace
 		{
 			bool shapeChanged = fabsf(settings.soleHeight - solesSettings.soleHeight) > 1.0e-5f || fabsf(settings.toeRise - solesSettings.toeRise) > 1.0e-5f || fabsf(settings.heelElevation - solesSettings.heelElevation) > 1.0e-5f || settings.upperStyle != solesSettings.upperStyle || fabsf(settings.collarHeight - solesSettings.collarHeight) > 1.0e-5f || (settings.upperStyle == EShoeUpperStyle::Boot && fabsf(settings.bootHeight - solesSettings.bootHeight) > 1.0e-5f);
 			solesSettings = settings;
-			if (shapeChanged && hasDoll && soles->IsCreated()) soles->Create(platform, "animatrix.stage.soles", config.doll, bodyId, followerIds, followerEntityCount, solesSettings);
+			if (shapeChanged && hasDoll && soles->IsCreated()) soles->Create(platform, "animatrix.stage.soles", config.doll, bodyId, appendageIds, appendageEntityCount, solesSettings);
 			else if (soles->IsCreated()) soles->SetAppearance(platform, solesSettings);
 			UpdateSoles();
 			SyncBodyCover();
@@ -2190,7 +2190,7 @@ namespace
 			showTrousers = isShown;
 			if (showTrousers && hasDoll)
 			{
-				trousers->Create(platform, "animatrix.stage.trousers", config.doll, bodyId, followerIds, followerEntityCount, trousersSettings);
+				trousers->Create(platform, "animatrix.stage.trousers", config.doll, bodyId, appendageIds, appendageEntityCount, trousersSettings);
 			}
 			else if (!showTrousers)
 			{
@@ -2213,7 +2213,7 @@ namespace
 			if (!hasDoll) return;
 			if (geometryChanged || !trousers->IsCreated())
 			{
-				trousers->Create(platform, "animatrix.stage.trousers", config.doll, bodyId, followerIds, followerEntityCount, trousersSettings);
+				trousers->Create(platform, "animatrix.stage.trousers", config.doll, bodyId, appendageIds, appendageEntityCount, trousersSettings);
 				RebuildSceneList();
 			}
 			else
@@ -2233,7 +2233,7 @@ namespace
 			showShirt = isShown;
 			if (showShirt && hasDoll)
 			{
-				shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
+				shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, appendageIds, appendageEntityCount, shirtSettings);
 				bodyCoverSource = nullptr;
 			}
 			else if (!showShirt)
@@ -2288,7 +2288,7 @@ namespace
 			if (!hasDoll) return;
 			if (geometryChanged || !shirt->IsCreated())
 			{
-				shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
+				shirt->Create(platform, "animatrix.stage.shirt", config.doll, bodyId, appendageIds, appendageEntityCount, shirtSettings);
 				bodyCoverSource = nullptr;
 				shirt->SetLinkDebugMode((ESkinLinkDebug)skinLinkDebug);
 				shirt->SetDiagOverlay(isShirtDiag);
@@ -2435,10 +2435,10 @@ namespace
 			Matrix4x4 model = Maths::GetHeadingMatrix(config.doll.modelForward, Degrees{ direction > 0 ? 0.0f : 180.0f }, StartPosition());
 			auto body = API::ForIBodyComponent::Get(bodyId);
 			if (body) body->SetModelMatrix(model);
-			for (int32 i = 0; i < followerEntityCount; i++)
+			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
-				auto follower = API::ForIBodyComponent::Get(followerIds[i]);
-				if (follower) follower->SetModelMatrix(model);
+				auto appendage = API::ForIBodyComponent::Get(appendageIds[i]);
+				if (appendage) appendage->SetModelMatrix(model);
 			}
 
 			// The pose goes back to the bind pose, so the feet plant where they stand
@@ -2671,10 +2671,10 @@ namespace
 					dolls.StopWalk(bodyId);
 					auto body = API::ForIBodyComponent::Get(bodyId);
 					if (body) body->SetModelMatrix(faceViewModel);
-					for (int32 i = 0; i < followerEntityCount; i++)
+					for (int32 i = 0; i < appendageEntityCount; i++)
 					{
-						auto follower = API::ForIBodyComponent::Get(followerIds[i]);
-						if (follower) follower->SetModelMatrix(faceViewModel);
+						auto appendage = API::ForIBodyComponent::Get(appendageIds[i]);
+						if (appendage) appendage->SetModelMatrix(faceViewModel);
 					}
 					dolls.ResetPose(bodyId);
 					isBoneMeshStale = true;
@@ -2699,16 +2699,16 @@ namespace
 			return isFaceView;
 		}
 
-		// Her model matrix as the renderer draws her face now: the model matrix of the face follower's body component, or of her body if the face is not a follower
+		// Her model matrix as the renderer draws her face now: the model matrix of the face appendage's body component, or of her body if the face is not a appendage
 		bool TryGetFaceViewModelMatrix(Matrix4x4& model) const override
 		{
 			if (!isFaceView || !hasDoll) return false;
 			ROID id = bodyId;
-			for (int32 i = 0; i < followerEntityCount; i++)
+			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
-				if (config.doll.face.length() > 0 && Eq(followerSubModels[i], config.doll.face))
+				if (config.doll.face.length() > 0 && Eq(appendageSubModels[i], config.doll.face))
 				{
-					id = followerIds[i];
+					id = appendageIds[i];
 					break;
 				}
 			}
@@ -2724,11 +2724,11 @@ namespace
 			if (!hasDoll) return false;
 
 			ROID id = bodyId;
-			for (int32 i = 0; i < followerEntityCount; i++)
+			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
-				if (config.doll.face.length() > 0 && Eq(followerSubModels[i], config.doll.face))
+				if (config.doll.face.length() > 0 && Eq(appendageSubModels[i], config.doll.face))
 				{
-					id = followerIds[i];
+					id = appendageIds[i];
 					break;
 				}
 			}
@@ -2805,11 +2805,11 @@ namespace
 				meshName = bodyMeshName;
 				return true;
 			}
-			for (int32 i = 0; i < followerEntityCount; i++)
+			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
-				if (Eq(followerSubModels[i], subModel))
+				if (Eq(appendageSubModels[i], subModel))
 				{
-					meshName = followerMeshNames[i];
+					meshName = appendageMeshNames[i];
 					return true;
 				}
 			}

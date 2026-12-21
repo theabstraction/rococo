@@ -662,8 +662,8 @@
 		(SetLimbEndOrientationOnProp (ROID dollId)(IString chainBones)(ROID propId)(const Vec3 fingers)(const Vec3 palm)(Float32 weight))
 		// The direction the doll faces in model space at its bind pose. Until it is set it is guessed from the legs (from each ankle to its children, the balls of the feet, +X for MarySue), or else from the head to the eyes, or else +Y
 		(SetIKForward (ROID entityId)(const Vec3 modelForward))
-		// Gives the follower the pose of the leader each frame, animation and IK included, for the bones they share by name: each shared bone takes the skinning matrix of the leader's (IK::FollowLeaderPose), so the Face and Hair of a doll move with the Body and the seams where their meshes meet stay closed, even where their skeletons were bound with other bone lengths. The follower's own look-at, such as its eyes, is solved on top. A leader cannot follow
-		(FollowIK (ROID followerId)(ROID leaderId))
+		// Gives the appendage the pose of the leader each frame, animation and IK included, for the bones they share by name: each shared bone takes the skinning matrix of the leader's (IK::FollowLeaderPose), so the Face and Hair of a doll move with the Body and the seams where their meshes meet stay closed, even where their skeletons were bound with other bone lengths. The appendage's own look-at, such as its eyes, is solved on top. A leader cannot follow
+		(FollowIK (ROID appendageId)(ROID leaderId))
 		// Removes the IK of the entity, its rig and what it follows, and returns it to the animation
 		(ClearIK (ROID entityId))
 		// The test floor of foot IK, used when the host gives none: a plane through (0, 0, baseHeight) with an upward normal, and flat topped boxes such as steps. ClearIKFloor removes both, and then there is no floor

@@ -98,7 +98,7 @@ namespace Rococo::Animatrix
 			}
 		}
 
-		void Create(Platform& platform, cstr name, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const SolesSettings& solesSettings) override
+		void Create(Platform& platform, cstr name, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const SolesSettings& solesSettings) override
 		{
 			Destroy(platform);
 			if (!bodyId)
@@ -113,8 +113,8 @@ namespace Rococo::Animatrix
 			settings = solesSettings;
 
 			Apparel::DollApparelInput input;
-			std::vector<const Dolls::Geometry::ISubModel*> followerModels;
-			ApparelInput::GatherDollApparelInput(doll, bodyId, followerIds, followerCount, followerModels, input);
+			std::vector<const Dolls::Geometry::ISubModel*> appendageModels;
+			ApparelInput::GatherDollApparelInput(doll, bodyId, appendageIds, appendageCount, appendageModels, input);
 
 			try
 			{
@@ -212,7 +212,7 @@ namespace Rococo::Animatrix
 		return new ShoeSoles();
 	}
 
-	void ApplySoleLift(Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, float lift, SoleLiftState& state)
+	void ApplySoleLift(Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, float lift, SoleLiftState& state)
 	{
 		auto body = API::ForIBodyComponent::Get(bodyId);
 		if (!body)
@@ -231,13 +231,13 @@ namespace Rococo::Animatrix
 		if (newZ == z) return;
 		m.row2.w = newZ;
 		body->SetModelMatrix(m);
-		for (int32 i = 0; followerIds && i < followerCount; i++)
+		for (int32 i = 0; appendageIds && i < appendageCount; i++)
 		{
-			auto follower = API::ForIBodyComponent::Get(followerIds[i]);
-			if (!follower) continue;
-			Matrix4x4 fm = follower->Model();
+			auto appendage = API::ForIBodyComponent::Get(appendageIds[i]);
+			if (!appendage) continue;
+			Matrix4x4 fm = appendage->Model();
 			fm.row2.w += newZ - z;
-			follower->SetModelMatrix(fm);
+			appendage->SetModelMatrix(fm);
 		}
 	}
 

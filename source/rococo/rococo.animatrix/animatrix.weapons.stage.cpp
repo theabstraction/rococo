@@ -236,9 +236,9 @@ namespace
 		ROID weaponId;
 		ROID volumesId;
 		ROID bodyId;
-		ROID followerIds[MAX_DOLL_FOLLOWERS];
-		std::vector<int32> followerMaps[MAX_DOLL_FOLLOWERS];
-		int32 followerEntityCount = 0;
+		ROID appendageIds[MAX_DOLL_APPENDAGES];
+		std::vector<int32> appendageMaps[MAX_DOLL_APPENDAGES];
+		int32 appendageEntityCount = 0;
 		bool hasDoll = false;
 		HString error;
 
@@ -382,9 +382,9 @@ namespace
 		// Kill and revive: the ragdoll of her doll (Ragdoll::IDollRagdoll, from the bones of the doll file), and her weapon dropped from her hands, a rod of two particles (Maths::Physics)
 		AutoFree<Ragdoll::IDollRagdoll> ragdoll;
 		HString ragdollError;                 // Why she has no ragdoll, shown when Kill is pressed
-		// Her dead face: the (FaceNode ...) bones of the doll file's Face follower, slackened by Face::MakeAnguished while she is dead, eased in over DEAD_FACE_EASE_SECONDS
+		// Her dead face: the (FaceNode ...) bones of the doll file's Face appendage, slackened by Face::MakeAnguished while she is dead, eased in over DEAD_FACE_EASE_SECONDS
 		std::vector<Rococo::Face::FacePoseNode> deadFaceNodes;
-		int32 deadFaceFollower = -1;          // The follower that is her Face, -1 for none
+		int32 deadFaceAppendage = -1;          // The appendage that is her Face, -1 for none
 		uint32 deadFaceSeed = 0;              // Rolled on each death, so each death has its own face
 		float deadSeconds = 0;                // Since she died
 		static constexpr float DEAD_FACE_EASE_SECONDS = 0.4f;
@@ -405,8 +405,8 @@ namespace
 		float droppedHold = 0;
 		float droppedStillSeconds = 0;
 
-		// Her eyes and head: the eye bones of the skeleton that has them, -2 for none, -1 the Body's, else the follower's, and the eased turn of each eye from its head's forward
-		int32 eyeFollower = -2;
+		// Her eyes and head: the eye bones of the skeleton that has them, -2 for none, -1 the Body's, else the appendage's, and the eased turn of each eye from its head's forward
+		int32 eyeAppendage = -2;
 		int32 eyeBones[2] = { -1, -1 };
 		int32 eyeCount = 0;
 		float eyeYaws[2] = { 0, 0 };     // Radians
@@ -540,12 +540,12 @@ namespace
 			soles->Destroy(platform);
 			soleLift = SoleLiftState();
 			Deprecate(bodyId);
-			for (int32 i = 0; i < followerEntityCount; i++)
+			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
-				Deprecate(followerIds[i]);
-				followerMaps[i].clear();
+				Deprecate(appendageIds[i]);
+				appendageMaps[i].clear();
 			}
-			followerEntityCount = 0;
+			appendageEntityCount = 0;
 			Deprecate(floorId);
 			Deprecate(weaponId);
 			Deprecate(volumesId);
@@ -555,7 +555,7 @@ namespace
 			isGripSet = false;
 			ragdoll = nullptr; // She is alive again in the scene made next
 			deadFaceNodes.clear();
-			deadFaceFollower = -1;
+			deadFaceAppendage = -1;
 			isDead = false;
 			isWeaponDropped = false;
 			hasWeaponWorld = false;
@@ -880,7 +880,7 @@ namespace
 
 		void CreateDoll()
 		{
-			eyeFollower = -2;
+			eyeAppendage = -2;
 			eyeCount = 0;
 			eyeYaws[0] = eyeYaws[1] = eyePitches[0] = eyePitches[1] = 0;
 			auto& doll = config.doll;
@@ -908,51 +908,51 @@ namespace
 
 				auto bones = subModel->GetBoneArray();
 
-				for (int32 i = 0; i < doll.followerCount; i++)
+				for (int32 i = 0; i < doll.appendageCount; i++)
 				{
-					auto subModelName = to_fstring(doll.followers[i]);
+					auto subModelName = to_fstring(doll.appendages[i]);
 					meshName = "";
 					{
 						HStringPopulator populator(meshName);
 						dolls.AppendDollSkinnedMeshName(populator, modelId, subModelName, 0);
 					}
 					ROID id = CreateBody(model, meshName);
-					followerIds[followerEntityCount++] = id;
+					appendageIds[appendageEntityCount++] = id;
 					dolls.BindSkinnedBody(id, modelId, subModelName);
 
-					auto followerSkeleton = API::ForISkeletonComponent::Get(id);
-					auto* followerModel = followerSkeleton ? followerSkeleton->DollSubModel() : nullptr;
-					if (followerModel)
+					auto appendageSkeleton = API::ForISkeletonComponent::Get(id);
+					auto* appendageModel = appendageSkeleton ? appendageSkeleton->DollSubModel() : nullptr;
+					if (appendageModel)
 					{
-						auto followerBones = followerModel->GetBoneArray();
-						auto& map = followerMaps[followerEntityCount - 1];
-						map.assign(followerBones.nElements, -1);
-						int32 matched = IK::MapBonesByName(bones, followerBones, map.data(), (int32)map.size());
+						auto appendageBones = appendageModel->GetBoneArray();
+						auto& map = appendageMaps[appendageEntityCount - 1];
+						map.assign(appendageBones.nElements, -1);
+						int32 matched = IK::MapBonesByName(bones, appendageBones, map.data(), (int32)map.size());
 						if (matched == 0) map.clear();
 
-						if (doll.gaze.isDefined && doll.gaze.eyesOf.length() > 0 && EqI(doll.gaze.eyesOf.c_str(), doll.followers[i].c_str()))
+						if (doll.gaze.isDefined && doll.gaze.eyesOf.length() > 0 && EqI(doll.gaze.eyesOf.c_str(), doll.appendages[i].c_str()))
 						{
 							try
 							{
-								eyeCount = ParseBoneNames(doll.gaze.eyes.c_str(), followerBones, eyeBones, 2, "(Gaze (Eyes ...))");
-								eyeFollower = eyeCount > 0 ? followerEntityCount - 1 : -2;
+								eyeCount = ParseBoneNames(doll.gaze.eyes.c_str(), appendageBones, eyeBones, 2, "(Gaze (Eyes ...))");
+								eyeAppendage = eyeCount > 0 ? appendageEntityCount - 1 : -2;
 							}
 							catch (IException& ex)
 							{
 								eyeCount = 0;
-								eyeFollower = -2;
+								eyeAppendage = -2;
 								error = ex.Message();
 							}
 						}
 
-						// Her Face's nodes, by the bones the doll file names, for her dead face. A node whose bone the follower lacks is left out
-						if (doll.face.length() > 0 && EqI(doll.face.c_str(), doll.followers[i].c_str()))
+						// Her Face's nodes, by the bones the doll file names, for her dead face. A node whose bone the appendage lacks is left out
+						if (doll.face.length() > 0 && EqI(doll.face.c_str(), doll.appendages[i].c_str()))
 						{
 							deadFaceNodes.clear();
 							for (int32 k = 0; k < doll.faceNodeCount; k++)
 							{
 								auto& spec = doll.faceNodes[k];
-								int32 bone = FindBoneIndex(followerBones, spec.bone.c_str());
+								int32 bone = FindBoneIndex(appendageBones, spec.bone.c_str());
 								if (bone < 0) continue;
 								Rococo::Face::FacePoseNode node;
 								node.bone = bone;
@@ -961,7 +961,7 @@ namespace
 								node.maxOffset = spec.maxOffset;
 								deadFaceNodes.push_back(node);
 							}
-							deadFaceFollower = deadFaceNodes.empty() ? -1 : followerEntityCount - 1;
+							deadFaceAppendage = deadFaceNodes.empty() ? -1 : appendageEntityCount - 1;
 						}
 					}
 				}
@@ -978,14 +978,14 @@ namespace
 				SafeFormat(msg, "Doll %s: %s", doll.path.c_str(), ex.Message());
 				error = msg;
 				Deprecate(bodyId);
-				for (int32 i = 0; i < followerEntityCount; i++)
+				for (int32 i = 0; i < appendageEntityCount; i++)
 				{
-					Deprecate(followerIds[i]);
-					followerMaps[i].clear();
+					Deprecate(appendageIds[i]);
+					appendageMaps[i].clear();
 				}
-				followerEntityCount = 0;
+				appendageEntityCount = 0;
 				deadFaceNodes.clear();
-				deadFaceFollower = -1;
+				deadFaceAppendage = -1;
 				rig = nullptr;
 				hasDoll = false;
 			}
@@ -1220,9 +1220,9 @@ namespace
 			if (hasDoll)
 			{
 				sb.AddDynamicObject(bodyId);
-				for (int32 i = 0; i < followerEntityCount; i++)
+				for (int32 i = 0; i < appendageEntityCount; i++)
 				{
-					sb.AddDynamicObject(followerIds[i]);
+					sb.AddDynamicObject(appendageIds[i]);
 				}
 				if (!host && showShirt && shirt->IsCreated())
 				{
@@ -1270,7 +1270,7 @@ namespace
 			}
 		}
 
-		// Her head turns slightly after her eyes by the rig's look-at, on the head chain of the doll file. The eyes of the Body, if the doll file puts them there, are found here; those of a follower in CreateDoll
+		// Her head turns slightly after her eyes by the rig's look-at, on the head chain of the doll file. The eyes of the Body, if the doll file puts them there, are found here; those of a appendage in CreateDoll
 		void ConfigureGaze(ArrayInternal<Geometry::Bone> bones)
 		{
 			auto& g = config.doll.gaze;
@@ -1283,12 +1283,12 @@ namespace
 				try
 				{
 					eyeCount = ParseBoneNames(g.eyes.c_str(), bones, eyeBones, 2, "(Gaze (Eyes ...))");
-					eyeFollower = eyeCount > 0 ? -1 : -2;
+					eyeAppendage = eyeCount > 0 ? -1 : -2;
 				}
 				catch (IException& ex)
 				{
 					eyeCount = 0;
-					eyeFollower = -2;
+					eyeAppendage = -2;
 					error = ex.Message();
 				}
 			}
@@ -1731,10 +1731,10 @@ namespace
 			float transparency = showVolumes ? VOLUMES_TRANSPARENCY : 0.0f;
 			auto body = API::ForIBodyComponent::Get(bodyId);
 			if (body) body->SetTransparency(transparency);
-			for (int32 i = 0; i < followerEntityCount; i++)
+			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
-				auto follower = API::ForIBodyComponent::Get(followerIds[i]);
-				if (follower) follower->SetTransparency(transparency);
+				auto appendage = API::ForIBodyComponent::Get(appendageIds[i]);
+				if (appendage) appendage->SetTransparency(transparency);
 			}
 		}
 
@@ -3305,7 +3305,7 @@ namespace
 			if (weapon) SolveGrasps(*pose, model, *weapon);
 			UpdateBalance(dt, model);
 
-			if (eyeFollower == -1) AimEyes(*pose, model, dt);
+			if (eyeAppendage == -1) AimEyes(*pose, model, dt);
 
 			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
 			if (skeleton) skeleton->MarkPaletteStale();
@@ -3315,18 +3315,18 @@ namespace
 			auto body = API::ForIBodyComponent::Get(bodyId);
 			if (body) body->SetModelMatrix(bodyToWorld);
 
-			for (int32 i = 0; i < followerEntityCount; i++)
+			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
-				auto follower = API::ForIBodyComponent::Get(followerIds[i]);
-				if (follower) follower->SetModelMatrix(bodyToWorld);
-				auto followerSkeleton = API::ForISkeletonComponent::Get(followerIds[i]);
-				auto* followerPose = followerSkeleton ? followerSkeleton->DollPose() : nullptr;
-				if (followerPose && !followerMaps[i].empty())
+				auto appendage = API::ForIBodyComponent::Get(appendageIds[i]);
+				if (appendage) appendage->SetModelMatrix(bodyToWorld);
+				auto appendageSkeleton = API::ForISkeletonComponent::Get(appendageIds[i]);
+				auto* appendagePose = appendageSkeleton ? appendageSkeleton->DollPose() : nullptr;
+				if (appendagePose && !appendageMaps[i].empty())
 				{
-					followerPose->ClearIKCorrections();
-					IK::FollowLeaderPose(*pose, *followerPose, ArrayInternal<int32>{ followerMaps[i].data(), followerMaps[i].size() });
-					if (eyeFollower == i) AimEyes(*followerPose, model, dt);
-					followerSkeleton->MarkPaletteStale();
+					appendagePose->ClearIKCorrections();
+					IK::FollowLeaderPose(*pose, *appendagePose, ArrayInternal<int32>{ appendageMaps[i].data(), appendageMaps[i].size() });
+					if (eyeAppendage == i) AimEyes(*appendagePose, model, dt);
+					appendageSkeleton->MarkPaletteStale();
 				}
 			}
 
@@ -3483,15 +3483,15 @@ namespace
 		void ClearDeadFace()
 		{
 			deadSeconds = 0;
-			if (deadFaceFollower < 0 || deadFaceFollower >= followerEntityCount) return;
-			auto followerSkeleton = API::ForISkeletonComponent::Get(followerIds[deadFaceFollower]);
-			auto* followerPose = followerSkeleton ? followerSkeleton->DollPose() : nullptr;
-			if (!followerPose) return;
-			followerPose->ClearIKCorrections();
-			followerSkeleton->MarkPaletteStale();
+			if (deadFaceAppendage < 0 || deadFaceAppendage >= appendageEntityCount) return;
+			auto appendageSkeleton = API::ForISkeletonComponent::Get(appendageIds[deadFaceAppendage]);
+			auto* appendagePose = appendageSkeleton ? appendageSkeleton->DollPose() : nullptr;
+			if (!appendagePose) return;
+			appendagePose->ClearIKCorrections();
+			appendageSkeleton->MarkPaletteStale();
 		}
 
-		// A frame of her dead: the ragdoll falls and settles, the followers keep to her body, and the weapon falls where it was dropped
+		// A frame of her dead: the ragdoll falls and settles, the appendages keep to her body, and the weapon falls where it was dropped
 		void StepDead(float dt)
 		{
 			auto* pose = BodyPose();
@@ -3505,18 +3505,18 @@ namespace
 			auto body = API::ForIBodyComponent::Get(bodyId);
 			if (body) body->SetModelMatrix(posedBodyToWorld);
 
-			for (int32 i = 0; i < followerEntityCount; i++)
+			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
-				auto follower = API::ForIBodyComponent::Get(followerIds[i]);
-				if (follower) follower->SetModelMatrix(posedBodyToWorld);
-				auto followerSkeleton = API::ForISkeletonComponent::Get(followerIds[i]);
-				auto* followerPose = followerSkeleton ? followerSkeleton->DollPose() : nullptr;
-				if (followerPose && !followerMaps[i].empty())
+				auto appendage = API::ForIBodyComponent::Get(appendageIds[i]);
+				if (appendage) appendage->SetModelMatrix(posedBodyToWorld);
+				auto appendageSkeleton = API::ForISkeletonComponent::Get(appendageIds[i]);
+				auto* appendagePose = appendageSkeleton ? appendageSkeleton->DollPose() : nullptr;
+				if (appendagePose && !appendageMaps[i].empty())
 				{
-					if (i == deadFaceFollower) UndoDeadFace(*followerPose); // The dead face is put on afresh each frame, not on top of the last; the other corrections, as those of her eyes, are kept
-					IK::FollowLeaderPose(*pose, *followerPose, ArrayInternal<int32>{ followerMaps[i].data(), followerMaps[i].size() });
-					if (i == deadFaceFollower) MakeDeadFace(*followerPose);
-					followerSkeleton->MarkPaletteStale();
+					if (i == deadFaceAppendage) UndoDeadFace(*appendagePose); // The dead face is put on afresh each frame, not on top of the last; the other corrections, as those of her eyes, are kept
+					IK::FollowLeaderPose(*pose, *appendagePose, ArrayInternal<int32>{ appendageMaps[i].data(), appendageMaps[i].size() });
+					if (i == deadFaceAppendage) MakeDeadFace(*appendagePose);
+					appendageSkeleton->MarkPaletteStale();
 				}
 			}
 
@@ -3926,9 +3926,9 @@ namespace
 
 			ApplyTransparency();
 			ResetToStance();
-			if (!host && showShirt && hasDoll) shirt->Create(platform, "animatrix.weapons.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
-			if (!host && showTrousers && hasDoll) trousers->Create(platform, "animatrix.weapons.trousers", config.doll, bodyId, followerIds, followerEntityCount, trousersSettings);
-			if (!host && showSoles && hasDoll) soles->Create(platform, "animatrix.weapons.soles", config.doll, bodyId, followerIds, followerEntityCount, solesSettings);
+			if (!host && showShirt && hasDoll) shirt->Create(platform, "animatrix.weapons.shirt", config.doll, bodyId, appendageIds, appendageEntityCount, shirtSettings);
+			if (!host && showTrousers && hasDoll) trousers->Create(platform, "animatrix.weapons.trousers", config.doll, bodyId, appendageIds, appendageEntityCount, trousersSettings);
+			if (!host && showSoles && hasDoll) soles->Create(platform, "animatrix.weapons.soles", config.doll, bodyId, appendageIds, appendageEntityCount, solesSettings);
 			ApplyShirtTrouserLayer();
 			if (!host)
 			{
@@ -4081,7 +4081,7 @@ namespace
 			if (!isActive || !hasDoll) return;
 			if (geometryChanged || !shirt->IsCreated())
 			{
-				shirt->Create(platform, "animatrix.weapons.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
+				shirt->Create(platform, "animatrix.weapons.shirt", config.doll, bodyId, appendageIds, appendageEntityCount, shirtSettings);
 				if (shirt->IsCreated()) shirt->Update(platform, bodyId);
 				RebuildSceneList();
 			}
@@ -4105,7 +4105,7 @@ namespace
 			{
 				if (showShirt)
 				{
-					shirt->Create(platform, "animatrix.weapons.shirt", config.doll, bodyId, followerIds, followerEntityCount, shirtSettings);
+					shirt->Create(platform, "animatrix.weapons.shirt", config.doll, bodyId, appendageIds, appendageEntityCount, shirtSettings);
 				}
 				else
 				{
@@ -4147,7 +4147,7 @@ namespace
 		{
 			if (host || !hasDoll) return;
 			bool worn = showSoles && soles->IsCreated();
-			ApplySoleLift(bodyId, followerIds, followerEntityCount, worn ? soles->LiftHeight() : 0.0f, soleLift);
+			ApplySoleLift(bodyId, appendageIds, appendageEntityCount, worn ? soles->LiftHeight() : 0.0f, soleLift);
 			if (worn) soles->Update(platform, bodyId);
 
 			// The shirt and trousers take the doll's model matrix in their own update, which runs before the lift, so they are given it again now it is lifted
@@ -4162,7 +4162,7 @@ namespace
 		{
 			if (host || showSoles == isShown) return;
 			showSoles = isShown;
-			if (showSoles && isActive && hasDoll && !soles->IsCreated()) soles->Create(platform, "animatrix.weapons.soles", config.doll, bodyId, followerIds, followerEntityCount, solesSettings);
+			if (showSoles && isActive && hasDoll && !soles->IsCreated()) soles->Create(platform, "animatrix.weapons.soles", config.doll, bodyId, appendageIds, appendageEntityCount, solesSettings);
 			UpdateSoles();
 			if (isActive) RebuildSceneList();
 		}
@@ -4172,7 +4172,7 @@ namespace
 			if (host) return;
 			bool shapeChanged = fabsf(settings.soleHeight - solesSettings.soleHeight) > 1.0e-5f || fabsf(settings.toeRise - solesSettings.toeRise) > 1.0e-5f || fabsf(settings.heelElevation - solesSettings.heelElevation) > 1.0e-5f || settings.upperStyle != solesSettings.upperStyle || fabsf(settings.collarHeight - solesSettings.collarHeight) > 1.0e-5f || (settings.upperStyle == EShoeUpperStyle::Boot && fabsf(settings.bootHeight - solesSettings.bootHeight) > 1.0e-5f);
 			solesSettings = settings;
-			if (shapeChanged && isActive && hasDoll && soles->IsCreated()) soles->Create(platform, "animatrix.weapons.soles", config.doll, bodyId, followerIds, followerEntityCount, solesSettings);
+			if (shapeChanged && isActive && hasDoll && soles->IsCreated()) soles->Create(platform, "animatrix.weapons.soles", config.doll, bodyId, appendageIds, appendageEntityCount, solesSettings);
 			else if (soles->IsCreated()) soles->SetAppearance(platform, solesSettings);
 			UpdateSoles();
 			if (isActive) RebuildSceneList();
@@ -4186,7 +4186,7 @@ namespace
 			{
 				if (showTrousers)
 				{
-					trousers->Create(platform, "animatrix.weapons.trousers", config.doll, bodyId, followerIds, followerEntityCount, trousersSettings);
+					trousers->Create(platform, "animatrix.weapons.trousers", config.doll, bodyId, appendageIds, appendageEntityCount, trousersSettings);
 				}
 				else
 				{
@@ -4210,7 +4210,7 @@ namespace
 			if (!isActive || !hasDoll) return;
 			if (geometryChanged || !trousers->IsCreated())
 			{
-				trousers->Create(platform, "animatrix.weapons.trousers", config.doll, bodyId, followerIds, followerEntityCount, trousersSettings);
+				trousers->Create(platform, "animatrix.weapons.trousers", config.doll, bodyId, appendageIds, appendageEntityCount, trousersSettings);
 				RebuildSceneList();
 			}
 			else

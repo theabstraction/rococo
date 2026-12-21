@@ -2067,7 +2067,7 @@
 (function IDollHouseSetIKForward689  (Pointer hObject)(Rococo.ROID entityId)(const Sys.Maths.Vec3 modelForward) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7117))
 (alias IDollHouseSetIKForward689 Rococo.Dolls.Native.IDollHouseSetIKForward)
 
-(function IDollHouseFollowIK690  (Pointer hObject)(Rococo.ROID followerId)(Rococo.ROID leaderId) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7118))
+(function IDollHouseFollowIK690  (Pointer hObject)(Rococo.ROID appendageId)(Rococo.ROID leaderId) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7118))
 (alias IDollHouseFollowIK690 Rococo.Dolls.Native.IDollHouseFollowIK)
 
 (function IDollHouseClearIKFloor691  (Pointer hObject) ->  : (source "D:\work\rococo\source\rococo\rococo.mplat\code-gen\rococo.sxh.inl" 7120))

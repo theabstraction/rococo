@@ -244,7 +244,7 @@ namespace Rococo::Face
 	};
 
 	// The anguished, slack face of the dead: each node's bone, and with it its descendants and the vertices weighted to them, moved along the node's axis by an offset the seed rolls, as described by FaceAnguish.
-	// The moves are put on the IK corrections of the bones in their own space, after the corrections there, so call it each frame after the pose is set (after IK::FollowLeaderPose for a follower)
+	// The moves are put on the IK corrections of the bones in their own space, after the corrections there, so call it each frame after the pose is set (after IK::FollowLeaderPose for a appendage)
 	// and the next ClearIKCorrections of the pose takes the face back to life. Nodes are taken in order, so a node below another moves with it as well. Returns the number of nodes moved
 	ROCOCO_FACE_API int32 MakeAnguished(Dolls::Skinning::ISkeletonPose& facePose, const FacePoseNode* nodes, int32 nodeCount, const FaceAnguish& anguish);
 

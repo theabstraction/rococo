@@ -5765,13 +5765,13 @@ void TestLookAt()
 	VALIDATE(NearlyEqual3(BonePosition(*pose, model, 8), Apply(model, Vec3{ -0.1f, 0.4f, 0.4f }), 1.0e-3f));
 	VALIDATE(rig->LastReport().limbsSolved == 1 && rig->LastReport().limbsOutOfReach == 0);
 
-	// A follower skeleton with the same bones, in another order, gets the same pose through CopyIKCorrections
-	Geometry::Bone followerBones[4] = { biped.bones[0], biped.bones[1], biped.bones[10], biped.bones[11] };
-	followerBones[2].parentBoneId = 1; followerBones[2].boneId = 2;
-	followerBones[3].parentBoneId = 2; followerBones[3].boneId = 3;
-	AutoFree<ISkeletonPose> follower = CreateSkeletonPose(ArrayInternal<Geometry::Bone>{ followerBones, 4 });
+	// A appendage skeleton with the same bones, in another order, gets the same pose through CopyIKCorrections
+	Geometry::Bone appendageBones[4] = { biped.bones[0], biped.bones[1], biped.bones[10], biped.bones[11] };
+	appendageBones[2].parentBoneId = 1; appendageBones[2].boneId = 2;
+	appendageBones[3].parentBoneId = 2; appendageBones[3].boneId = 3;
+	AutoFree<ISkeletonPose> appendage = CreateSkeletonPose(ArrayInternal<Geometry::Bone>{ appendageBones, 4 });
 	int32 map[4];
-	VALIDATE(MapBonesByName(biped.Array(), ArrayInternal<Geometry::Bone>{ followerBones, 4 }, map, 4) == 4);
+	VALIDATE(MapBonesByName(biped.Array(), ArrayInternal<Geometry::Bone>{ appendageBones, 4 }, map, 4) == 4);
 	VALIDATE(map[2] == 10 && map[3] == 11);
 
 	rig->Limbs().ClearLimbTarget("thigh_r calf_r foot_r");
@@ -5780,11 +5780,11 @@ void TestLookAt()
 	rig->LookAt().SetLookAtSettings(ls);
 	pose->ClearIKCorrections();
 	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
-	CopyIKCorrections(*pose, *follower, ArrayInternal<int32>{ map, 4 });
-	VALIDATE(NearlyEqual3(Rotate3(follower->GetBoneWorld(3), Vec3{ 0, 1, 0 }), Rotate3(pose->GetBoneWorld(11), Vec3{ 0, 1, 0 }), 1.0e-5f));
-	VALIDATE(NearlyEqual3(follower->GetBoneWorld(3).GetPosition(), pose->GetBoneWorld(11).GetPosition(), 1.0e-5f));
+	CopyIKCorrections(*pose, *appendage, ArrayInternal<int32>{ map, 4 });
+	VALIDATE(NearlyEqual3(Rotate3(appendage->GetBoneWorld(3), Vec3{ 0, 1, 0 }), Rotate3(pose->GetBoneWorld(11), Vec3{ 0, 1, 0 }), 1.0e-5f));
+	VALIDATE(NearlyEqual3(appendage->GetBoneWorld(3).GetPosition(), pose->GetBoneWorld(11).GetPosition(), 1.0e-5f));
 
-	printf("IK look-at: passed (aim, yaw and pitch clamps, weight, smoothing, clear, bad bones, limb target, follower)\n");
+	printf("IK look-at: passed (aim, yaw and pitch clamps, weight, smoothing, clear, bad bones, limb target, appendage)\n");
 }
 
 // The Face and Hair of MarySue follow her Body with FollowLeaderPose. The Face's lower spine is bound with other bone lengths than the Body's, but from spine_04 up the bind poses agree, and that is where the neck seam is
@@ -5798,21 +5798,21 @@ void TestFollowLeaderPoseOnDoll(const IDollModel& doll)
 
 	for (int32 s = 1; s < doll.SubModelCount(); s++)
 	{
-		const Geometry::ISubModel& follower = doll.GetSubModel(s);
-		AutoFree<ISkeletonPose> followerPose = CreateSkeletonPose(follower.GetBoneArray());
-		std::vector<int32> map(follower.GetBoneArray().nElements);
-		int32 shared = MapBonesByName(body.GetBoneArray(), follower.GetBoneArray(), map.data(), (int32)map.size());
+		const Geometry::ISubModel& appendage = doll.GetSubModel(s);
+		AutoFree<ISkeletonPose> appendagePose = CreateSkeletonPose(appendage.GetBoneArray());
+		std::vector<int32> map(appendage.GetBoneArray().nElements);
+		int32 shared = MapBonesByName(body.GetBoneArray(), appendage.GetBoneArray(), map.data(), (int32)map.size());
 		VALIDATE(shared > 0);
 
-		// At rest the follower's skinning matrices are the identity
+		// At rest the appendage's skinning matrices are the identity
 		bodyPose->ResetPose();
 		bodyPose->ClearIKCorrections();
-		FollowLeaderPose(*bodyPose, *followerPose, { map.data(), map.size() });
+		FollowLeaderPose(*bodyPose, *appendagePose, { map.data(), map.size() });
 		float restGap = 0;
-		for (int32 i = 0; i < followerPose->BoneCount(); i++)
+		for (int32 i = 0; i < appendagePose->BoneCount(); i++)
 		{
-			Vec3 p = followerPose->BindOrigin(i);
-			float gap = Length(Apply(followerPose->GetSkinMatrix(i), p) - p);
+			Vec3 p = appendagePose->BindOrigin(i);
+			float gap = Length(Apply(appendagePose->GetSkinMatrix(i), p) - p);
 			if (gap > restGap) restGap = gap;
 		}
 		VALIDATE(restGap < 1.0e-5f);
@@ -5829,16 +5829,16 @@ void TestFollowLeaderPoseOnDoll(const IDollModel& doll)
 		bodyPose->SetIKCorrection(body.GetBoneIndex("spine_02"), Euler(8, 0, 0));
 		bodyPose->SetIKCorrection(body.GetBoneIndex("neck_01"), Euler(0, 0, 20));
 
-		followerPose->ClearIKCorrections();
-		FollowLeaderPose(*bodyPose, *followerPose, { map.data(), map.size() });
+		appendagePose->ClearIKCorrections();
+		FollowLeaderPose(*bodyPose, *appendagePose, { map.data(), map.size() });
 
 		// Every shared bone skins as the Body's does
 		float skinGap = 0;
-		for (int32 i = 0; i < followerPose->BoneCount(); i++)
+		for (int32 i = 0; i < appendagePose->BoneCount(); i++)
 		{
 			if (map[i] < 0) continue;
-			Vec3 p = followerPose->BindOrigin(i);
-			float gap = Length(Apply(followerPose->GetSkinMatrix(i), p) - Apply(bodyPose->GetSkinMatrix(map[i]), p));
+			Vec3 p = appendagePose->BindOrigin(i);
+			float gap = Length(Apply(appendagePose->GetSkinMatrix(i), p) - Apply(bodyPose->GetSkinMatrix(map[i]), p));
 			if (gap > skinGap) skinGap = gap;
 		}
 		VALIDATE(skinGap < 1.0e-5f);
@@ -5848,18 +5848,18 @@ void TestFollowLeaderPoseOnDoll(const IDollModel& doll)
 		int32 seamBones = 0;
 		for (cstr name : { "spine_04", "spine_05", "neck_01", "neck_02", "head", "clavicle_l", "clavicle_r" })
 		{
-			int32 f = follower.GetBoneIndex(name);
+			int32 f = appendage.GetBoneIndex(name);
 			int32 b = body.GetBoneIndex(name);
 			if (f < 0 || b < 0) continue;
 			seamBones++;
-			float gap = Length(followerPose->GetBoneWorld(f).GetPosition() - bodyPose->GetBoneWorld(b).GetPosition());
+			float gap = Length(appendagePose->GetBoneWorld(f).GetPosition() - bodyPose->GetBoneWorld(b).GetPosition());
 			if (gap > boneGap) boneGap = gap;
 		}
 		VALIDATE(seamBones > 0);
 		VALIDATE(boneGap < 1.0e-5f);
 
 		printf("Follow leader pose on %s: %d bones shared with %s, rest gap %.6f mm, posed skin gap %.6f mm, %d seam bones within %.6f mm\n",
-			follower.Name(), shared, body.Name(), restGap * 1000.0f, skinGap * 1000.0f, seamBones, boneGap * 1000.0f);
+			appendage.Name(), shared, body.Name(), restGap * 1000.0f, skinGap * 1000.0f, seamBones, boneGap * 1000.0f);
 	}
 }
 
@@ -6389,7 +6389,7 @@ void TestIKOnDoll(const IDollModel& doll)
 	VALIDATE(faceHead > 0);
 	float headGap = Length(Apply(model, facePose->GetBoneWorld(faceHead).GetPosition()) - headNow);
 	float axisGap = AngleBetweenDegrees(Rotate3(facePose->GetBoneWorld(faceHead), Vec3{ 1, 0, 0 }), Rotate3(pose->GetBoneWorld(head), Vec3{ 1, 0, 0 }));
-	printf("IK on %s: %d bones shared with %s, follower head gap %.5f m, %.4f degrees\n", face.Name(), shared, body.Name(), headGap, axisGap);
+	printf("IK on %s: %d bones shared with %s, appendage head gap %.5f m, %.4f degrees\n", face.Name(), shared, body.Name(), headGap, axisGap);
 	VALIDATE(headGap < 1.0e-3f && axisGap < 0.1f);
 
 	// The Face's own rig aims the eyes
@@ -7180,13 +7180,13 @@ void TestFootPushLift()
 	printf("IK foot push lift: passed\n");
 }
 
-// A spine of eight bones: the leader's, and a follower's with the same bones from spine_04 up but a lower spine bound with other bone lengths, as the Face of a MetaHuman has, plus a jaw of its own
-struct FollowerSpines
+// A spine of eight bones: the leader's, and a appendage's with the same bones from spine_04 up but a lower spine bound with other bone lengths, as the Face of a MetaHuman has, plus a jaw of its own
+struct AppendageSpines
 {
 	Geometry::Bone leader[8];
-	Geometry::Bone follower[9];
+	Geometry::Bone appendage[9];
 
-	FollowerSpines()
+	AppendageSpines()
 	{
 		leader[0] = MakeBone(0, -1, "root", Vec3{ 0, 0, 0 });
 		leader[1] = MakeBone(1, 0, "pelvis", Vec3{ 0, 0, 0.90f });
@@ -7197,31 +7197,31 @@ struct FollowerSpines
 		leader[6] = MakeBone(6, 5, "neck_01", Vec3{ 0, 0.01f, 0.15f });
 		leader[7] = MakeBone(7, 6, "head", Vec3{ 0, 0, 0.10f });
 
-		// spine_04 is at 1.19 m in both, but the follower's spine_03 to spine_04 is 0.1336 m to the leader's 0.08 m
-		follower[0] = MakeBone(0, -1, "root", Vec3{ 0, 0, 0 });
-		follower[1] = MakeBone(1, 0, "pelvis", Vec3{ 0, 0, 0.87f });
-		follower[2] = MakeBone(2, 1, "spine_01", Vec3{ 0, 0, 0.03f });
-		follower[3] = MakeBone(3, 2, "spine_02", Vec3{ 0, 0, 0.05f });
-		follower[4] = MakeBone(4, 3, "spine_03", Vec3{ 0, 0, 0.1064f });
-		follower[5] = MakeBone(5, 4, "spine_04", Vec3{ 0, 0, 0.1336f });
-		follower[6] = MakeBone(6, 5, "neck_01", Vec3{ 0, 0.01f, 0.15f });
-		follower[7] = MakeBone(7, 6, "head", Vec3{ 0, 0, 0.10f });
-		follower[8] = MakeBone(8, 7, "jaw", Vec3{ 0, 0.05f, -0.03f });
+		// spine_04 is at 1.19 m in both, but the appendage's spine_03 to spine_04 is 0.1336 m to the leader's 0.08 m
+		appendage[0] = MakeBone(0, -1, "root", Vec3{ 0, 0, 0 });
+		appendage[1] = MakeBone(1, 0, "pelvis", Vec3{ 0, 0, 0.87f });
+		appendage[2] = MakeBone(2, 1, "spine_01", Vec3{ 0, 0, 0.03f });
+		appendage[3] = MakeBone(3, 2, "spine_02", Vec3{ 0, 0, 0.05f });
+		appendage[4] = MakeBone(4, 3, "spine_03", Vec3{ 0, 0, 0.1064f });
+		appendage[5] = MakeBone(5, 4, "spine_04", Vec3{ 0, 0, 0.1336f });
+		appendage[6] = MakeBone(6, 5, "neck_01", Vec3{ 0, 0.01f, 0.15f });
+		appendage[7] = MakeBone(7, 6, "head", Vec3{ 0, 0, 0.10f });
+		appendage[8] = MakeBone(8, 7, "jaw", Vec3{ 0, 0.05f, -0.03f });
 	}
 
 	ArrayInternal<Geometry::Bone> Leader() { return { leader, 8 }; }
-	ArrayInternal<Geometry::Bone> Follower() { return { follower, 9 }; }
+	ArrayInternal<Geometry::Bone> Appendage() { return { appendage, 9 }; }
 };
 
 // The largest distance between where the skinning matrices of the two poses take the point, over pairs of mapped bones
-float LargestSkinGap(const Skinning::ISkeletonPose& leader, const Skinning::ISkeletonPose& follower, const int32* map, Vec3 point)
+float LargestSkinGap(const Skinning::ISkeletonPose& leader, const Skinning::ISkeletonPose& appendage, const int32* map, Vec3 point)
 {
 	float largest = 0;
-	for (int32 i = 0; i < follower.BoneCount(); i++)
+	for (int32 i = 0; i < appendage.BoneCount(); i++)
 	{
 		if (map[i] >= 0)
 		{
-			float gap = Length(Apply(follower.GetSkinMatrix(i), point) - Apply(leader.GetSkinMatrix(map[i]), point));
+			float gap = Length(Apply(appendage.GetSkinMatrix(i), point) - Apply(leader.GetSkinMatrix(map[i]), point));
 			if (gap > largest) largest = gap;
 		}
 	}
@@ -7233,54 +7233,54 @@ void TestFollowLeaderPose()
 	using namespace IK;
 	using namespace Skinning;
 
-	FollowerSpines spines;
+	AppendageSpines spines;
 	AutoFree<ISkeletonPose> leader = CreateSkeletonPose(spines.Leader());
-	AutoFree<ISkeletonPose> follower = CreateSkeletonPose(spines.Follower());
+	AutoFree<ISkeletonPose> appendage = CreateSkeletonPose(spines.Appendage());
 
 	int32 map[9];
-	VALIDATE(MapBonesByName(spines.Leader(), spines.Follower(), map, 9) == 8);
+	VALIDATE(MapBonesByName(spines.Leader(), spines.Appendage(), map, 9) == 8);
 	VALIDATE(map[8] == -1);
 
-	// At rest every skinning matrix of the follower is the identity, though its lower spine is bound elsewhere
-	FollowLeaderPose(*leader, *follower, ArrayInternal<int32>{ map, 9 });
+	// At rest every skinning matrix of the appendage is the identity, though its lower spine is bound elsewhere
+	FollowLeaderPose(*leader, *appendage, ArrayInternal<int32>{ map, 9 });
 	Vec3 probe{ 0.2f, -0.1f, 1.1f };
 	for (int32 i = 0; i < 9; i++)
 	{
-		VALIDATE(Length(Apply(follower->GetSkinMatrix(i), probe) - probe) < 1.0e-5f);
+		VALIDATE(Length(Apply(appendage->GetSkinMatrix(i), probe) - probe) < 1.0e-5f);
 	}
 
-	// The leader tilts its pelvis, bends its spine, and its IK turns the neck. The follower has an animation of its own on a shared bone, and a stale IK correction
+	// The leader tilts its pelvis, bends its spine, and its IK turns the neck. The appendage has an animation of its own on a shared bone, and a stale IK correction
 	leader->SetRotation(1, Euler(0, 20, 0));
 	leader->SetRotation(3, Euler(15, 0, 0));
 	leader->SetIKCorrection(6, Euler(0, 0, 25));
-	follower->SetRotation(4, Euler(30, 0, 0));
-	follower->SetIKCorrection(5, Euler(0, 40, 0));
+	appendage->SetRotation(4, Euler(30, 0, 0));
+	appendage->SetIKCorrection(5, Euler(0, 40, 0));
 
-	follower->ClearIKCorrections();
-	FollowLeaderPose(*leader, *follower, ArrayInternal<int32>{ map, 9 });
+	appendage->ClearIKCorrections();
+	FollowLeaderPose(*leader, *appendage, ArrayInternal<int32>{ map, 9 });
 
 	// Where the bind poses agree, from spine_04 up, the bones are where the leader's are, to 0.01 mm, and turned as they are
 	for (int32 i = 5; i <= 7; i++)
 	{
-		Matrix4x4 f = follower->GetBoneWorld(i);
+		Matrix4x4 f = appendage->GetBoneWorld(i);
 		Matrix4x4 l = leader->GetBoneWorld(map[i]);
 		VALIDATE(Length(f.GetPosition() - l.GetPosition()) < 1.0e-5f);
 		VALIDATE(NearlyEqual3(Rotate3(f, Vec3{ 1, 0, 0 }), Rotate3(l, Vec3{ 1, 0, 0 }), 1.0e-5f));
 		VALIDATE(NearlyEqual3(Rotate3(f, Vec3{ 0, 1, 0 }), Rotate3(l, Vec3{ 0, 1, 0 }), 1.0e-5f));
 	}
 
-	// Every shared bone skins as the leader's does, so the vertices of a seam move together, and the jaw, which only the follower has, is carried by the head
-	VALIDATE(LargestSkinGap(*leader, *follower, map, probe) < 1.0e-5f);
-	VALIDATE(Length(Apply(follower->GetSkinMatrix(8), probe) - Apply(leader->GetSkinMatrix(7), probe)) < 1.0e-5f);
+	// Every shared bone skins as the leader's does, so the vertices of a seam move together, and the jaw, which only the appendage has, is carried by the head
+	VALIDATE(LargestSkinGap(*leader, *appendage, map, probe) < 1.0e-5f);
+	VALIDATE(Length(Apply(appendage->GetSkinMatrix(8), probe) - Apply(leader->GetSkinMatrix(7), probe)) < 1.0e-5f);
 
-	// The pose is in the IK layer, so the follower's own rig can solve on top of it, and it is gone when the corrections are cleared
-	VALIDATE(follower->HasIKCorrections());
-	follower->ClearIKCorrections();
-	VALIDATE(Length(follower->GetBoneWorld(5).GetPosition() - leader->GetBoneWorld(5).GetPosition()) > 0.01f);
+	// The pose is in the IK layer, so the appendage's own rig can solve on top of it, and it is gone when the corrections are cleared
+	VALIDATE(appendage->HasIKCorrections());
+	appendage->ClearIKCorrections();
+	VALIDATE(Length(appendage->GetBoneWorld(5).GetPosition() - leader->GetBoneWorld(5).GetPosition()) > 0.01f);
 
-	VALIDATE(Throws([&]() { FollowLeaderPose(*leader, *follower, ArrayInternal<int32>{ map, 8 }); }));
+	VALIDATE(Throws([&]() { FollowLeaderPose(*leader, *appendage, ArrayInternal<int32>{ map, 8 }); }));
 
-	printf("IK follow leader pose: passed (rest identity, shared bones on the leader's to 0.01 mm despite other bind lengths, follower-only bone carried, map size)\n");
+	printf("IK follow leader pose: passed (rest identity, shared bones on the leader's to 0.01 mm despite other bind lengths, appendage-only bone carried, map size)\n");
 }
 
 void TestIK()
