@@ -1,0 +1,184 @@
+// Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
+#pragma once
+
+// rococo.apparel.rendering (rococo.apparel.rendering.dll): the dressed doll as a whole, from the doll SEXML to the garment entities an mplat app adds to its scene.
+// The app names the doll SEXML as the animatrix does, or gives the doll description of an animatrix config that defines its doll inline. It sets the outfit, the wind of the live-physics shirt
+// and the doll's placement, and calls Update each frame. The dressed doll makes and poses the garments, layers the shirt with the trousers, lifts the doll onto its soles and hides the body
+// triangles the garments cover. The app adds the garment entities to its own scene through a sink, as the app rebuilds its scene list
+
+#include <rococo.apparel.h>
+#include <components/rococo.ecs.roid.h>
+#include <rococo.dolls.weapons.h>
+
+#ifndef ROCOCO_APPAREL_RENDERING_API
+# define ROCOCO_APPAREL_RENDERING_API ROCOCO_API_IMPORT
+#endif
+
+namespace Rococo
+{
+	struct Platform;
+}
+
+namespace Rococo::Apparel
+{
+	// ---- The doll description: what a doll file gives, or an animatrix config that defines its doll inline ----
+
+	enum
+	{
+		MAX_DOLL_APPENDAGES = 4,   // Sub models that follow the IK of the body, such as a Face and Hair
+		MAX_DOLL_SECTIONS = 32,    // (Section ...) directives
+		MAX_DOLL_SKIN_FOLDS = 4,   // (SkinFold ...) directives
+		MAX_DOLL_BODY_CAPSULES = Dolls::Weapons::MAX_BODY_CAPSULES // (BodyCapsule ...) directives
+	};
+
+	// A section of a sub model of the doll: its textures, whether it is drawn, and hair shading. Blank paths leave the section as it is
+	struct DollSectionDescription
+	{
+		HString subModel;
+		int32 index = 0;
+		HString colour;
+		HString normal;
+		HString srmf;
+		HString hairTangent;
+		bool alphaClip = false;
+		bool hidden = false;
+		bool twoSided = false;   // Backs of the faces drawn too, as hair cards want
+	};
+
+	// The helper bones of a sub model, such as twist and corrective bones that nothing animates, whose skin weights are given to their nearest ancestors that are not helpers
+	struct DollSkinFoldDescription
+	{
+		HString subModel;
+		HString helperBones; // Bone names separated by spaces or commas, in which * matches any run of characters
+	};
+
+	// The doll and the names of its parts, as the (Doll ...), (Section ...), (SkinFold ...) and (BodyCapsule ...) directives of a doll file give them.
+	// The (FaceNode ...), (WeaponHand ...), (Gaze ...) and (TargetSpot ...) directives of a doll file are for the animatrix and the Weapons mode, and are not kept.
+	// Nothing here has a default: the SEXML file names every bone
+	struct DollDescription
+	{
+		HString path;                        // Ping path of the doll, such as !models/<name>.doll.s
+		HString assetFolder;                 // The ping folder, such as !textures/dolls/, whose files -assets:<dir> takes from the cooked assets instead of content/. Blank if the doll has none
+		HString body;                        // The sub model that walks, such as Body
+		HString appendages[MAX_DOLL_APPENDAGES]; // Sub models that follow the body's IK (IDollHouse.FollowIK)
+		int32 appendageCount = 0;
+		HString leftLeg;                     // Two bone chains root first, hip to ankle
+		HString rightLeg;
+		HString leftArm;                     // Two bone chains root first, shoulder to hand. Blank for an arm that does not swing
+		HString rightArm;
+		HString spine;                       // The spine the walk leans, root first, or blank
+		HString pelvis;                      // A bone whose height the telemetry shows, such as the pelvis, or blank
+		Vec3 modelForward{ 1, 0, 0 };        // The direction the doll faces in the model space of its bind pose
+		HString face;                        // The appendage whose vertices are sculpted, such as Face. Blank for a doll without one
+		bool armSwing = true;                // False: the arms are not given to the walk
+		DollSectionDescription sections[MAX_DOLL_SECTIONS];
+		int32 sectionCount = 0;
+		DollSkinFoldDescription skinFolds[MAX_DOLL_SKIN_FOLDS];
+		int32 skinFoldCount = 0;
+		Dolls::Weapons::BodyCapsuleSettings capsules[MAX_DOLL_BODY_CAPSULES]; // The capsules the shirts and trousers are drafted and settled on
+		int32 capsuleCount = 0;
+	};
+
+	// ---- The outfit ----
+
+	// Which shirt the doll wears
+	enum class EShirtKind : int32
+	{
+		Skinned = 0,   // Drafted and settled once in the doll's bind pose, skinned to the body, and posed each frame with the doll's pose
+		LivePhysics    // Drafted to the doll and simulated every frame by the cloth physics in the world, so it drapes and moves in the wind
+	};
+
+	// What the doll wears: the settings of each garment, whether each is shown, and which shirt. The shirt is tucked into the trousers by shirt.tucked, as in the animatrix
+	struct DressedOutfit
+	{
+		ShirtSettings shirt;
+		TrousersSettings trousers;
+		SolesSettings soles;
+		bool isShirtShown = false;
+		bool isTrousersShown = false;
+		bool isSolesShown = false;
+		EShirtKind shirtKind = EShirtKind::Skinned;
+	};
+
+	// ---- The dressed doll ----
+
+	// Receives the garment entities of a dressed doll, so the app adds them to its own scene
+	ROCOCO_INTERFACE IDressedDollSceneSink
+	{
+		virtual void AddGarment(Components::ROID garmentId) = 0;
+	};
+
+	ROCOCO_INTERFACE IDressedDoll
+	{
+		// Loads the doll SEXML. A name that starts with ! or # is a ping path, as it is. Any other name is a doll file in the doll folder:
+		// marysue is !animatrix/dolls/marysue.doll.sexml, and marysue.doll.sexml is the same file. Replaces any doll loaded before
+		virtual void LoadDollFile(cstr dollSexml) = 0;
+
+		// Takes the doll description of an animatrix config that defines its doll inline, or one the app fills in itself. Replaces any doll loaded before.
+		// The description is copied
+		virtual void SetDollDescription(const DollDescription& doll) = 0;
+
+		// Gives the dressed doll the entity of the doll's body and the entities of its appendages, in the order of the doll description's appendages,
+		// bound to the doll with BindSkinnedBody. The garments are made again by the next Update. The appendage array is copied
+		virtual void SetDollEntities(Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount) = 0;
+
+		// Sets what the doll wears. The garments that changed are made again by the next Update
+		virtual void SetOutfit(const DressedOutfit& outfit) = 0;
+
+		// The wind of the live-physics shirt, in the world, metres a second. Only its horizontal part is used: the cloth's gusting wind is a speed and a yaw, and always blows horizontally.
+		// gustiness is 0 to 1, as Maths::Physics::GustingWind.gustiness. Off when isWindOn is false. The skinned shirt ignores it
+		virtual void SetWind(cr_vec3 wind, bool isWindOn, float gustiness) = 0;
+
+		// The bend stiffness (0 to 1) and damping (0 to 2 a second) of the live-physics shirt, as the animatrix's Cloth mode sets them. 0.35 and 0.3 until set
+		virtual void SetClothPhysics(float bendStiffness, float damping) = 0;
+
+		// Puts the live-physics shirt back as it was drafted, as the animatrix's Cloth mode resets it
+		virtual void ResetClothShirt() = 0;
+
+		// Where the doll was put when it was made or last placed by the app, before the sole lift: the model matrix the live-physics shirt is drafted round, in the world.
+		// Give the placement the app gave the doll, not the body's model matrix after the sole lift or the walk moved it. When it changes, the live-physics shirt is drafted again
+		// round the new placement. The skinned garments follow the body's model matrix as it is, so they do not use it
+		virtual void SetPlacement(const Matrix4x4& dollModel) = 0;
+
+		// Advances the dressed doll by dt seconds: makes the garments that changed, advances the live-physics shirt, applies the outfit order,
+		// poses the garments, lifts the doll onto its soles and hides the body triangles the garments cover
+		virtual void Update(float dt) = 0;
+
+		// Gives the garment entities that are shown to the sink, which adds them to the app's scene
+		virtual void AddToScene(IDressedDollSceneSink& sink) = 0;
+
+		// How far the soles raise the doll, metres, or 0 when no soles are worn
+		[[nodiscard]] virtual float SoleLift() const = 0;
+
+		// The entities of the garments, for the app's debug draws, or a null ROID when the garment is not made
+		[[nodiscard]] virtual Components::ROID ShirtEntityId() const = 0;
+		[[nodiscard]] virtual Components::ROID TrousersEntityId() const = 0;
+		[[nodiscard]] virtual Components::ROID SolesEntityId() const = 0;
+
+		// True: the shirt's coverage is left out when the covered body triangles are hidden, as when the body is transparent or the skin links are shown.
+		// The trousers and soles still hide what they cover, unless the trousers' coverage is skipped too
+		virtual void SetShirtCoverageSkipped(bool isSkipped) = 0;
+
+		// True: the trousers' coverage is left out when the covered body triangles are hidden, as when the body is transparent. The soles still hide what they cover
+		virtual void SetTrousersCoverageSkipped(bool isSkipped) = 0;
+
+		// The apparel geometry of the garments, for the app's debug draws: the skin link draws, the diagnostic overlays, the snapshots, the Cloth mode's wireframe and its telemetry.
+		// These are the interfaces of rococo.apparel's garment objects, which the dressed doll owns, and not pointers into its storage. Each is null when that garment is not made.
+		// Do not keep them across a call that can make the garments again, such as Update or SetOutfit followed by Update
+		[[nodiscard]] virtual ISkinnedShirtGeometry* SkinnedShirtGeometry() const = 0;
+		[[nodiscard]] virtual ISkinnedTrousersGeometry* TrousersGeometry() const = 0;
+		[[nodiscard]] virtual IClothShirtGeometry* ClothShirtGeometry() const = 0;
+
+		// The CPU time, milliseconds, of the physics of the live-physics shirt in the last Update, as the animatrix's Cloth mode shows it. 0 when no live-physics shirt is made
+		[[nodiscard]] virtual float ClothShirtSimulationMs() const = 0;
+
+		// The CPU time, milliseconds, of the normals and the vertex update of the live-physics shirt in the last Update. 0 when no live-physics shirt is made
+		[[nodiscard]] virtual float ClothShirtMeshMs() const = 0;
+
+		virtual void Free() = 0;
+	};
+
+	// Makes a dressed doll with no doll loaded. platform must outlive the dressed doll: it gives the installation that loads the doll files,
+	// the meshes, the ECS and the renderer
+	[[nodiscard]] ROCOCO_APPAREL_RENDERING_API IDressedDoll* CreateDressedDoll(Platform& platform);
+}

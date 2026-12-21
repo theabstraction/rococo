@@ -5,6 +5,7 @@
 // her spine is turned and her hands are put on the grips by the rig's two bone limbs and end orientations, and each finger joint closes until it touches the grip. No bone name is known here: they come from the doll file
 #include "animatrix.h"
 #include "animatrix.impl.h"
+#include <rococo.apparel.rendering.h>
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
 #include <3D/rococo.material-builder.h>
@@ -30,6 +31,20 @@ using namespace Rococo::Animatrix;
 
 namespace
 {
+	// Adds the garment entities of the dressed doll to the stage's scene, as the stage added them before: the shirt as a dynamic object, the trousers and the soles as statics
+	struct GarmentSceneSink final : Apparel::IDressedDollSceneSink
+	{
+		Graphics::ISceneBuilder& sb;
+		Components::ROID shirtId;
+		GarmentSceneSink(Graphics::ISceneBuilder& _sb, Components::ROID _shirtId) : sb(_sb), shirtId(_shirtId) {}
+		void AddGarment(Components::ROID garmentId) override
+		{
+			if (!garmentId) return;
+			if (shirtId && garmentId == shirtId) sb.AddDynamicObject(garmentId);
+			else sb.AddStatics(garmentId);
+		}
+	};
+
 	cstr const FLOOR_MESH = "animatrix.weapons.floor";
 	cstr const WEAPON_MESH = "animatrix.weapons.weapon";
 	cstr const VOLUMES_MESH = "animatrix.weapons.volumes";
@@ -300,15 +315,16 @@ namespace
 		int32 gripsHeld = 0;
 		bool showVolumes = false;
 		bool showShirt = false;
-		AutoFree<ISkinnedShirt> shirt = CreateSkinnedShirt();
+		// The dressed doll of rococo.apparel.rendering makes, poses and layers the garments of the player fighter, lifts her onto her soles and hides the covered body triangles.
+		// The stage keeps only the debug draws of the garments, and the clothing settings the outfit is made from. The opponent (host) wears no clothes and is given no dressed doll
+		AutoFree<Apparel::IDressedDoll> dressed;
+		bool dressedBodyGiven = false; // The dressed doll has been given the entities of the doll now standing on the stage
+		AutoFree<ISkinnedShirtDebug> shirt;
 		ShirtSettings shirtSettings;
 		bool showTrousers = false;
-		AutoFree<ISkinnedTrousers> trousers = CreateSkinnedTrousers();
-		AutoFree<Apparel::IApparelOutfit> outfit = Apparel::CreateApparelOutfit(); // Layers the shirt with the trousers, and flares the waistband
+		AutoFree<ISkinnedTrousersDebug> trousers;
 		bool showSoles = false;
-		AutoFree<IShoeSoles> soles = CreateShoeSoles();
 		SolesSettings solesSettings;
-		SoleLiftState soleLift;
 		TrousersSettings trousersSettings;
 		int32 trouserSkinLinkDebug = 0; // ESkinLinkDebug of the trousers' skin link debug draw
 
@@ -459,6 +475,15 @@ namespace
 		{
 			dollTarget = Combat::CreateDollTargetBody();
 			targetView = Combat::CreateTargetBodyView();
+			if (!host)
+			{
+				// Only the player fighter wears clothes
+				dressed = Apparel::CreateDressedDoll(platform);
+				shirt = CreateSkinnedShirtDebug("animatrix.weapons");
+				trousers = CreateSkinnedTrousersDebug("animatrix.weapons");
+				shirt->SetDressedDoll(dressed);
+				trousers->SetDressedDoll(dressed);
+			}
 			if (host)
 			{
 				weaponMesh = OPPONENT_WEAPON_MESH;
@@ -532,14 +557,112 @@ namespace
 			id = ROID();
 		}
 
+		// ---- The dressed doll of rococo.apparel.rendering ----
+
+		// Copies the doll the animatrix config gives, whether it was read from a doll file or defined inline, into the description rococo.apparel.rendering takes
+		static void ToDollDescription(const DollSettings& src, OUT Apparel::DollDescription& dst)
+		{
+			dst = Apparel::DollDescription();
+			dst.path = src.path;
+			dst.assetFolder = src.assetFolder;
+			dst.body = src.body;
+			dst.appendageCount = min(src.appendageCount, (int32)Apparel::MAX_DOLL_APPENDAGES);
+			for (int32 i = 0; i < dst.appendageCount; i++) dst.appendages[i] = src.appendages[i];
+			dst.leftLeg = src.leftLeg;
+			dst.rightLeg = src.rightLeg;
+			dst.leftArm = src.leftArm;
+			dst.rightArm = src.rightArm;
+			dst.spine = src.spine;
+			dst.pelvis = src.pelvis;
+			dst.modelForward = src.modelForward;
+			dst.face = src.face;
+			dst.armSwing = src.armSwing;
+			dst.sectionCount = min(src.sectionCount, (int32)Apparel::MAX_DOLL_SECTIONS);
+			for (int32 i = 0; i < dst.sectionCount; i++)
+			{
+				auto& a = src.sections[i];
+				auto& b = dst.sections[i];
+				b.subModel = a.subModel;
+				b.index = a.index;
+				b.colour = a.colour;
+				b.normal = a.normal;
+				b.srmf = a.srmf;
+				b.hairTangent = a.hairTangent;
+				b.alphaClip = a.alphaClip;
+				b.hidden = a.hidden;
+				b.twoSided = a.twoSided;
+			}
+			dst.skinFoldCount = min(src.skinFoldCount, (int32)Apparel::MAX_DOLL_SKIN_FOLDS);
+			for (int32 i = 0; i < dst.skinFoldCount; i++)
+			{
+				dst.skinFolds[i].subModel = src.skinFolds[i].subModel;
+				dst.skinFolds[i].helperBones = src.skinFolds[i].helperBones;
+			}
+			dst.capsuleCount = min(src.weaponRig.capsuleCount, (int32)Apparel::MAX_DOLL_BODY_CAPSULES);
+			for (int32 i = 0; i < dst.capsuleCount; i++) dst.capsules[i] = src.weaponRig.capsules[i];
+		}
+
+		// Gives the dressed doll the doll and the entities of the doll now standing on the stage, after CreateDoll. The opponent wears no clothes, so it is given none
+		void GiveDressedDoll()
+		{
+			if (host || !hasDoll || !bodyId) return;
+			Apparel::DollDescription description;
+			ToDollDescription(config.doll, OUT description);
+			dressed->SetDollDescription(description);
+			dressed->SetDollEntities(bodyId, appendageIds, appendageEntityCount);
+			dressedBodyGiven = true;
+		}
+
+		Apparel::DressedOutfit CurrentOutfit() const
+		{
+			Apparel::DressedOutfit o;
+			o.shirt = shirtSettings;
+			o.trousers = trousersSettings;
+			o.soles = solesSettings;
+			o.isShirtShown = showShirt;
+			o.isTrousersShown = showTrousers;
+			o.isSolesShown = showSoles;
+			o.shirtKind = Apparel::EShirtKind::Skinned;
+			return o;
+		}
+
+		bool IsShirtCreated() const { return dressedBodyGiven && (bool)dressed->ShirtEntityId(); }
+		bool IsTrousersCreated() const { return dressedBodyGiven && showTrousers && (bool)dressed->TrousersEntityId(); }
+
+		// Gives the dressed doll the clothing as it is now, and updates it: it makes the garments that changed, layers the shirt with the trousers, poses them,
+		// lifts the doll onto its soles and hides the body triangles the garments cover. The debug draws are then drawn for the garments as posed and lifted
+		void UpdateDressed()
+		{
+			if (host || !isActive || !hasDoll || !dressedBodyGiven) return;
+			dressed->SetOutfit(CurrentOutfit());
+			// While the volumes are shown her body is see through, so the garments do not hide the body triangles they cover, as the locomotion stage does for its transparent body
+			dressed->SetShirtCoverageSkipped(showVolumes);
+			dressed->SetTrousersCoverageSkipped(showVolumes);
+			dressed->Update(0.0f);
+			shirt->Update(platform, bodyId, shirtSettings);
+			trousers->Update(platform, bodyId);
+			FollowDollModel(bodyId, shirt->LinkDebugEntityId());
+			FollowDollModel(bodyId, shirt->DiagOverlayEntityId());
+			FollowDollModel(bodyId, trousers->LinkDebugEntityId());
+		}
+
 		void DestroyEntities()
 		{
 			if (targetView) targetView->SetBody(nullptr, Matrix4x4::Identity());
 			opponent = nullptr; // Its bodies go with it
-			shirt->Destroy(platform);
-			trousers->Destroy(platform);
-			soles->Destroy(platform);
-			soleLift = SoleLiftState();
+			if (!host)
+			{
+				shirt->Destroy(platform);
+				trousers->Destroy(platform);
+				// The dressed doll takes its garments away and puts the body's own mesh back while the body is still there
+				if (bodyId && platform.world.ECS.IsActive(bodyId) && dressedBodyGiven)
+				{
+					Apparel::DressedOutfit none;
+					dressed->SetOutfit(none);
+					dressed->Update(0.0f);
+				}
+				dressedBodyGiven = false;
+			}
 			Deprecate(bodyId);
 			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
@@ -1225,21 +1348,15 @@ namespace
 				{
 					sb.AddDynamicObject(appendageIds[i]);
 				}
-				if (!host && showShirt && shirt->IsCreated())
+				// The garments the dressed doll shows: the shirt, the trousers and the soles
+				if (!host && dressedBodyGiven)
 				{
-					sb.AddDynamicObject(shirt->EntityId());
-				}
-				if (!host && showTrousers && trousers->IsCreated())
-				{
-					sb.AddStatics(trousers->EntityId());
+					GarmentSceneSink sink(sb, dressed->ShirtEntityId());
+					dressed->AddToScene(sink);
 				}
 				if (!host && showTrousers && trousers->LinkDebugEntityId())
 				{
 					sb.AddDynamicObject(trousers->LinkDebugEntityId());
-				}
-				if (!host && showSoles && soles->IsCreated())
-				{
-					sb.AddStatics(soles->EntityId());
 				}
 			}
 			if (weaponId && Weapon()) sb.AddDynamicObject(weaponId);
@@ -1253,9 +1370,7 @@ namespace
 			if (isDead)
 			{
 				StepDead(dt);
-				if (!host && hasDoll && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
-				if (!host && hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
-				UpdateSoles();
+				UpdateDressed();
 				return;
 			}
 			auto* target = Target();
@@ -1265,9 +1380,7 @@ namespace
 			{
 				AdvanceFighter(dt);
 				PoseAt(dt);
-				if (!host && showShirt && shirt->IsCreated()) shirt->Update(platform, bodyId);
-				if (!host && hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
-				UpdateSoles();
+				UpdateDressed();
 			}
 		}
 
@@ -3927,10 +4040,8 @@ namespace
 
 			ApplyTransparency();
 			ResetToStance();
-			if (!host && showShirt && hasDoll) shirt->Create(platform, "animatrix.weapons.shirt", config.doll, bodyId, appendageIds, appendageEntityCount, shirtSettings);
-			if (!host && showTrousers && hasDoll) trousers->Create(platform, "animatrix.weapons.trousers", config.doll, bodyId, appendageIds, appendageEntityCount, trousersSettings);
-			if (!host && showSoles && hasDoll) soles->Create(platform, "animatrix.weapons.soles", config.doll, bodyId, appendageIds, appendageEntityCount, solesSettings);
-			ApplyShirtTrouserLayer();
+			GiveDressedDoll();
+			UpdateDressed();
 			if (!host)
 			{
 				if (dummyMode == EDummyMode::Opponent) CreateOpponent();
@@ -4048,6 +4159,7 @@ namespace
 				if (showVolumes) BuildVolumesMesh();
 				ApplyTransparency();
 			}
+			UpdateDressed(); // Showing the volumes makes her body see through, which changes whether the garments hide the body triangles they cover
 			if (opponent) opponent->SetShowVolumes(isShown);
 			if (isActive && !host) RebuildSceneList();
 		}
@@ -4062,16 +4174,7 @@ namespace
 				fabsf(shirtSettings.wristTaper - settings.wristTaper) > 1.0e-4f ||
 				fabsf(shirtSettings.cuffHeight - settings.cuffHeight) > 1.0e-4f ||
 				shirtSettings.collar != settings.collar;
-			bool densityChanged = shirtSettings.meshDensityExp != settings.meshDensityExp;
-			bool weaveChanged = shirtSettings.weave != settings.weave;
-			bool glossChanged = fabsf(shirtSettings.gloss - settings.gloss) > 1.0e-4f;
-			bool colourChanged =
-				shirtSettings.bodyColour != settings.bodyColour ||
-				shirtSettings.sleeveColour != settings.sleeveColour ||
-				shirtSettings.cuffColour != settings.cuffColour ||
-				shirtSettings.useCustomBodyColour != settings.useCustomBodyColour || (settings.useCustomBodyColour && !(shirtSettings.customBodyColour.red == settings.customBodyColour.red && shirtSettings.customBodyColour.green == settings.customBodyColour.green && shirtSettings.customBodyColour.blue == settings.customBodyColour.blue)) ||
-				shirtSettings.useCustomSleeveColour != settings.useCustomSleeveColour || (settings.useCustomSleeveColour && !(shirtSettings.customSleeveColour.red == settings.customSleeveColour.red && shirtSettings.customSleeveColour.green == settings.customSleeveColour.green && shirtSettings.customSleeveColour.blue == settings.customSleeveColour.blue)) ||
-				shirtSettings.useCustomCuffColour != settings.useCustomCuffColour || (settings.useCustomCuffColour && !(shirtSettings.customCuffColour.red == settings.customCuffColour.red && shirtSettings.customCuffColour.green == settings.customCuffColour.green && shirtSettings.customCuffColour.blue == settings.customCuffColour.blue));
+			bool wasCreated = IsShirtCreated();
 			shirtSettings = settings;
 			if (host) return;
 			if (!showShirt)
@@ -4080,22 +4183,9 @@ namespace
 				return;
 			}
 			if (!isActive || !hasDoll) return;
-			if (geometryChanged || !shirt->IsCreated())
-			{
-				shirt->Create(platform, "animatrix.weapons.shirt", config.doll, bodyId, appendageIds, appendageEntityCount, shirtSettings);
-				if (shirt->IsCreated()) shirt->Update(platform, bodyId);
-				RebuildSceneList();
-			}
-			else
-			{
-				if (densityChanged) shirt->SetMeshDensityExp(platform, shirtSettings.meshDensityExp);
-				if (colourChanged || glossChanged)
-				{
-					shirt->SetColours(platform, shirtSettings);
-				}
-				if (weaveChanged) shirt->SetWeave(platform, shirtSettings.weave);
-			}
-			ApplyShirtTrouserLayer();
+			// The dressed doll makes the shirt again only when its shape changed, and otherwise puts the new colours, gloss, weave and mesh density on the existing shirt
+			UpdateDressed();
+			if (geometryChanged || !wasCreated) RebuildSceneList();
 		}
 
 		void SetShowShirt(bool isShown) override
@@ -4104,77 +4194,33 @@ namespace
 			showShirt = isShown;
 			if (isActive && hasDoll)
 			{
-				if (showShirt)
-				{
-					shirt->Create(platform, "animatrix.weapons.shirt", config.doll, bodyId, appendageIds, appendageEntityCount, shirtSettings);
-				}
-				else
-				{
-					shirt->Destroy(platform);
-				}
+				UpdateDressed();
 				RebuildSceneList();
 			}
-			ApplyShirtTrouserLayer();
 		}
 
 		void SetTrouserSkinLinkDebug(int32 mode) override
 		{
 			trouserSkinLinkDebug = clamp(mode, 0, 2);
-			trousers->SetLinkDebugMode((ESkinLinkDebug)trouserSkinLinkDebug);
-			if (!host && isActive && hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, bodyId);
+			if (!host) trousers->SetLinkDebugMode((ESkinLinkDebug)trouserSkinLinkDebug);
+			UpdateDressed();
 			RebuildSceneList();
-		}
-
-		// The outfit of rococo.apparel layers the shirt with the trousers, applies the tuck and flares the waistband, from what is shown and the tucked setting
-		void ApplyShirtTrouserLayer()
-		{
-			if (host) return;
-			Apparel::OutfitVisibility shown;
-			shown.isShirtShown = showShirt && shirt->IsCreated();
-			shown.isTrousersShown = showTrousers && trousers->IsCreated();
-			shown.tucked = shirtSettings.tucked;
-			outfit->ApplySkinnedTrouserFlare(trousers->Geometry(), shown);
-			if (shown.isTrousersShown)
-			{
-				if (isActive && hasDoll) trousers->Update(platform, bodyId);
-			}
-			outfit->LayerSkinnedShirt(shirt->Geometry(), trousers->Geometry(), shown);
-			if (hasDoll && shirt->IsCreated()) shirt->Update(platform, bodyId);
-		}
-
-		// The soles ride on her feet, and wearing them raises her by their height so their bottoms rest on the floor
-		void UpdateSoles()
-		{
-			if (host || !hasDoll) return;
-			bool worn = showSoles && soles->IsCreated();
-			ApplySoleLift(bodyId, appendageIds, appendageEntityCount, worn ? soles->LiftHeight() : 0.0f, soleLift);
-			if (worn) soles->Update(platform, bodyId);
-
-			// The shirt and trousers take the doll's model matrix in their own update, which runs before the lift, so they are given it again now it is lifted
-			FollowDollModel(bodyId, shirt->EntityId());
-			FollowDollModel(bodyId, shirt->LinkDebugEntityId());
-			FollowDollModel(bodyId, shirt->DiagOverlayEntityId());
-			FollowDollModel(bodyId, trousers->EntityId());
-			FollowDollModel(bodyId, trousers->LinkDebugEntityId());
 		}
 
 		void SetShowSoles(bool isShown) override
 		{
 			if (host || showSoles == isShown) return;
 			showSoles = isShown;
-			if (showSoles && isActive && hasDoll && !soles->IsCreated()) soles->Create(platform, "animatrix.weapons.soles", config.doll, bodyId, appendageIds, appendageEntityCount, solesSettings);
-			UpdateSoles();
+			UpdateDressed();
 			if (isActive) RebuildSceneList();
 		}
 
 		void SetSolesSettings(const SolesSettings& settings) override
 		{
 			if (host) return;
-			bool shapeChanged = fabsf(settings.soleHeight - solesSettings.soleHeight) > 1.0e-5f || fabsf(settings.toeRise - solesSettings.toeRise) > 1.0e-5f || fabsf(settings.heelElevation - solesSettings.heelElevation) > 1.0e-5f || settings.upperStyle != solesSettings.upperStyle || fabsf(settings.collarHeight - solesSettings.collarHeight) > 1.0e-5f || (settings.upperStyle == EShoeUpperStyle::Boot && fabsf(settings.bootHeight - solesSettings.bootHeight) > 1.0e-5f);
+			// The dressed doll decides from the settings whether the soles are made again or only given their new appearance
 			solesSettings = settings;
-			if (shapeChanged && isActive && hasDoll && soles->IsCreated()) soles->Create(platform, "animatrix.weapons.soles", config.doll, bodyId, appendageIds, appendageEntityCount, solesSettings);
-			else if (soles->IsCreated()) soles->SetAppearance(platform, solesSettings);
-			UpdateSoles();
+			UpdateDressed();
 			if (isActive) RebuildSceneList();
 		}
 
@@ -4184,22 +4230,15 @@ namespace
 			showTrousers = isShown;
 			if (isActive && hasDoll)
 			{
-				if (showTrousers)
-				{
-					trousers->Create(platform, "animatrix.weapons.trousers", config.doll, bodyId, appendageIds, appendageEntityCount, trousersSettings);
-				}
-				else
-				{
-					trousers->Destroy(platform);
-				}
+				UpdateDressed();
 				RebuildSceneList();
 			}
-			ApplyShirtTrouserLayer();
 		}
 
 		void SetTrousersSettings(const TrousersSettings& settings, bool showIfOff) override
 		{
 			bool geometryChanged = settings.length != trousersSettings.length || fabsf(settings.fit - trousersSettings.fit) > 1.0e-4f;
+			bool wasCreated = IsTrousersCreated();
 			trousersSettings = settings;
 			if (host) return;
 			if (!showTrousers)
@@ -4208,17 +4247,8 @@ namespace
 				return;
 			}
 			if (!isActive || !hasDoll) return;
-			if (geometryChanged || !trousers->IsCreated())
-			{
-				trousers->Create(platform, "animatrix.weapons.trousers", config.doll, bodyId, appendageIds, appendageEntityCount, trousersSettings);
-				RebuildSceneList();
-			}
-			else
-			{
-				trousers->SetAppearance(platform, trousersSettings);
-			}
-			if (trousers->IsCreated()) trousers->Update(platform, bodyId);
-			ApplyShirtTrouserLayer();
+			UpdateDressed();
+			if (geometryChanged || !wasCreated) RebuildSceneList();
 		}
 
 		void SetAIMode(bool isOn) override

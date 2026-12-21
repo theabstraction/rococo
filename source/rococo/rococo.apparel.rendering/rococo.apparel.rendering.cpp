@@ -1,0 +1,546 @@
+// Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
+// The dressed doll: it owns the doll description, the outfit, the garments and their entities, the outfit order, the sole lift and the covered body.
+// The order of each frame is the animatrix stages': make the garments that changed, advance the live-physics shirt, layer the shirt with the trousers through
+// IApparelOutfit, pose the garments, lift the doll onto its soles, give the garments the lifted doll, and hide the body triangles the garments cover
+
+#include "rococo.apparel.rendering.internal.h"
+#include <rococo.mplat.h>
+#include <components/rococo.ecs.h>
+#include <components/rococo.components.body.h>
+#include <vector>
+#include <string.h>
+#include <math.h>
+
+using namespace Rococo;
+using namespace Rococo::Apparel;
+
+namespace
+{
+	int32 nextDressedDollNumber = 0;
+
+	template<class T> bool SameSettings(const T& a, const T& b)
+	{
+		return memcmp(&a, &b, sizeof(T)) == 0;
+	}
+
+	// Whether the shirt settings differ in the shape of the shirt. The tuck is applied by the layering each frame, and the colours, gloss, weave and mesh density
+	// are put on the existing shirt, so none of them needs the shirt made again, as in the animatrix
+	bool SameShirtShape(const ShirtSettings& a, const ShirtSettings& b)
+	{
+		return fabsf(a.narrowness - b.narrowness) <= 1.0e-4f &&
+			fabsf(a.lengthBelowWaist - b.lengthBelowWaist) <= 1.0e-4f &&
+			fabsf(a.sleeveLength - b.sleeveLength) <= 1.0e-4f &&
+			fabsf(a.upperArmTaper - b.upperArmTaper) <= 1.0e-4f &&
+			fabsf(a.wristTaper - b.wristTaper) <= 1.0e-4f &&
+			fabsf(a.cuffHeight - b.cuffHeight) <= 1.0e-4f &&
+			a.collar == b.collar;
+	}
+
+	// Whether the trousers settings differ in the shape of the trousers, as the animatrix decides it. The colour, gloss and weave are put on the existing trousers
+	bool SameTrousersShape(const TrousersSettings& a, const TrousersSettings& b)
+	{
+		return a.length == b.length && fabsf(a.fit - b.fit) <= 1.0e-4f;
+	}
+
+	// Whether the soles settings differ in the shape of the soles, as the animatrix decides it. The colours and gloss are put on the existing soles
+	bool SameSolesShape(const SolesSettings& a, const SolesSettings& b)
+	{
+		return fabsf(a.soleHeight - b.soleHeight) <= 1.0e-5f && fabsf(a.toeRise - b.toeRise) <= 1.0e-5f && fabsf(a.heelElevation - b.heelElevation) <= 1.0e-5f &&
+			a.upperStyle == b.upperStyle && fabsf(a.collarHeight - b.collarHeight) <= 1.0e-5f &&
+			!(a.upperStyle == EShoeUpperStyle::Boot && fabsf(a.bootHeight - b.bootHeight) > 1.0e-5f);
+	}
+
+	bool SameMatrix(const Matrix4x4& a, const Matrix4x4& b)
+	{
+		return memcmp(&a, &b, sizeof(Matrix4x4)) == 0;
+	}
+
+	class DressedDoll : public IDressedDoll
+	{
+		Platform& platform;
+		HString owner;             // apparel.rendering.<n>, the start of the mesh names of this dressed doll
+
+		DollDescription doll;
+		HString dollPing;          // The ping path of the doll file, blank for a doll given by SetDollDescription
+		bool hasDoll = false;
+		bool dollChanged = false;  // The doll was loaded again since the garments were made
+
+		Components::ROID bodyId;
+		std::vector<Components::ROID> appendageIds;
+		bool entitiesChanged = false;
+
+		DressedOutfit outfit;
+		bool hasOutfit = false;
+		DressedOutfit builtOutfit;  // The outfit the garments were last made for
+		bool outfitChanged = false;
+
+		Vec3 wind{ 0, 0, 0 };
+		bool isWindOn = false;
+		Matrix4x4 placement = Matrix4x4::Identity();
+		Matrix4x4 clothPlacement = Matrix4x4::Identity(); // The placement the live-physics shirt's doll was set with
+		bool isShirtCoverageSkipped = false;
+		bool isTrousersCoverageSkipped = false;
+		float windGustiness = 0.5f;
+
+		AutoFree<IDressedSkinnedShirt> shirt;
+		AutoFree<IDressedClothShirt> clothShirt;
+		AutoFree<IDressedTrousers> trousers;
+		AutoFree<IDressedSoles> soles;
+		AutoFree<IApparelOutfit> apparelOutfit = CreateApparelOutfit();
+		AutoFree<IDressedCoveredBody> coveredBody;
+		bool clothDollPlaced = false;
+
+		SoleLiftState soleLift;
+		float liftApplied = 0;
+
+		std::vector<uint8> unionCovered;
+
+		DressedDollBinding Binding() const
+		{
+			DressedDollBinding b;
+			b.doll = &doll;
+			b.bodyId = bodyId;
+			b.appendageIds = appendageIds.empty() ? nullptr : appendageIds.data();
+			b.appendageCount = (int32)appendageIds.size();
+			b.owner = owner.c_str();
+			return b;
+		}
+
+		void RequireReady(cstr method) const
+		{
+			if (!hasDoll)
+			{
+				Throw(0, "IDressedDoll::%s: no doll is loaded. Load the doll SEXML with LoadDollFile, or give the doll description with SetDollDescription", method);
+			}
+			if (!bodyId)
+			{
+				Throw(0, "IDressedDoll::%s: the dressed doll has no body entity. Give it the body's entity and the appendage entities with SetDollEntities", method);
+			}
+			if (!hasOutfit)
+			{
+				Throw(0, "IDressedDoll::%s: no outfit is set. Set what the doll wears with SetOutfit", method);
+			}
+		}
+
+		bool IsLiveShirt() const { return outfit.shirtKind == EShirtKind::LivePhysics; }
+
+		bool IsShirtCreated() const
+		{
+			return IsLiveShirt() ? clothShirt->IsCreated() : shirt->IsCreated();
+		}
+
+		void DestroyAllGarments()
+		{
+			shirt->Destroy();
+			clothShirt->Destroy();
+			trousers->Destroy();
+			soles->Destroy();
+		}
+
+		// Makes again the garments whose settings changed, or all of them when the doll or its entities changed
+		void MakeChangedGarments()
+		{
+			bool all = dollChanged || entitiesChanged; // The doll or its entities changed: every garment is made again
+			bool kindChanged = outfit.shirtKind != builtOutfit.shirtKind;
+
+			if (dollChanged || entitiesChanged)
+			{
+				coveredBody->Restore(bodyId);
+				coveredBody->Reset();
+				DestroyAllGarments();
+				clothShirt->ClearDoll();
+				clothDollPlaced = false;
+				soleLift = SoleLiftState();
+				all = true;
+			}
+
+			// The trousers and the soles
+			bool trousersWanted = outfit.isTrousersShown;
+			if (!trousersWanted)
+			{
+				if (trousers->IsCreated()) trousers->Destroy();
+			}
+			else if (all || !trousers->IsCreated() || !SameTrousersShape(outfit.trousers, builtOutfit.trousers))
+			{
+				trousers->Create(Binding(), outfit.trousers);
+			}
+			else if (!SameSettings(outfit.trousers, builtOutfit.trousers))
+			{
+				trousers->SetAppearance(outfit.trousers);
+			}
+
+			bool solesWanted = outfit.isSolesShown;
+			if (!solesWanted)
+			{
+				if (soles->IsCreated()) soles->Destroy();
+			}
+			else if (all || !soles->IsCreated() || !SameSolesShape(outfit.soles, builtOutfit.soles))
+			{
+				soles->Create(Binding(), outfit.soles);
+			}
+			else if (!SameSettings(outfit.soles, builtOutfit.soles))
+			{
+				soles->SetAppearance(outfit.soles);
+			}
+
+			// The shirt
+			if (kindChanged)
+			{
+				shirt->Destroy();
+				clothShirt->Destroy();
+			}
+
+			if (IsLiveShirt())
+			{
+				bool placementMoved = clothDollPlaced && !SameMatrix(placement, clothPlacement);
+				if (placementMoved)
+				{
+					clothShirt->ClearDoll();
+					clothDollPlaced = false;
+				}
+				if (!clothDollPlaced)
+				{
+					clothShirt->SetDoll(Binding(), placement);
+					clothPlacement = placement;
+					clothDollPlaced = true;
+				}
+
+				if (!outfit.isShirtShown)
+				{
+					if (clothShirt->IsCreated()) clothShirt->Destroy();
+				}
+				else if (all || placementMoved || !clothShirt->IsCreated() || !SameShirtShape(outfit.shirt, builtOutfit.shirt))
+				{
+					clothShirt->Create(Binding(), outfit.shirt);
+				}
+				else if (!SameSettings(outfit.shirt, builtOutfit.shirt))
+				{
+					clothShirt->SetAppearance(outfit.shirt);
+				}
+			}
+			else
+			{
+				if (!outfit.isShirtShown)
+				{
+					if (shirt->IsCreated()) shirt->Destroy();
+				}
+				else if (all || !shirt->IsCreated() || !SameShirtShape(outfit.shirt, builtOutfit.shirt))
+				{
+					shirt->Create(Binding(), outfit.shirt);
+				}
+				else if (!SameSettings(outfit.shirt, builtOutfit.shirt))
+				{
+					shirt->SetAppearance(outfit.shirt);
+				}
+			}
+
+			builtOutfit = outfit;
+			dollChanged = false;
+			entitiesChanged = false;
+			outfitChanged = false;
+		}
+
+		OutfitVisibility Shown() const
+		{
+			OutfitVisibility shown;
+			shown.isShirtShown = outfit.isShirtShown && IsShirtCreated();
+			shown.isTrousersShown = outfit.isTrousersShown && trousers->IsCreated();
+			shown.tucked = outfit.shirt.tucked;
+			return shown;
+		}
+
+		// The outfit of rococo.apparel layers the shirt with the trousers, applies the tuck and flares the waistband, from what is shown and the tucked setting
+		void ApplyShirtTrouserLayer()
+		{
+			OutfitVisibility shown = Shown();
+			if (IsLiveShirt())
+			{
+				bool hasShirt = clothShirt->IsCreated();
+				apparelOutfit->BeginClothShirtLayer(clothShirt->Geometry(), trousers->Geometry(), hasShirt, outfit.isShirtShown, shown);
+				if (shown.isTrousersShown)
+				{
+					trousers->Update(bodyId);
+				}
+				Matrix4x4 dollModel = Matrix4x4::Identity();
+				if (auto dollBodyComponent = Components::API::ForIBodyComponent::Get(bodyId)) dollModel = dollBodyComponent->Model();
+				apparelOutfit->LayerClothShirt(clothShirt->Geometry(), trousers->Geometry(), hasShirt, shown, dollModel);
+				if (hasShirt)
+				{
+					// The clipped shirt carries spare triangles, so its mesh is made again, with its UVs clipped, whenever the clip changes
+					clothShirt->RebuildMeshes();
+				}
+			}
+			else
+			{
+				apparelOutfit->ApplySkinnedTrouserFlare(trousers->Geometry(), shown);
+				if (shown.isTrousersShown)
+				{
+					trousers->Update(bodyId);
+				}
+				apparelOutfit->LayerSkinnedShirt(shirt->Geometry(), trousers->Geometry(), shown);
+				if (shirt->IsCreated()) shirt->Update(bodyId);
+			}
+		}
+
+		// The soles ride on the feet, and wearing them raises the doll by their height so their bottoms rest on the floor
+		void UpdateSoles()
+		{
+			bool worn = outfit.isSolesShown && soles->IsCreated();
+			ApplySoleLift(bodyId, appendageIds.empty() ? nullptr : appendageIds.data(), (int32)appendageIds.size(), worn ? soles->LiftHeight() : 0.0f, soleLift);
+			liftApplied = soleLift.applied ? soleLift.lift : 0.0f;
+			if (worn) soles->Update(bodyId);
+
+			// The shirt and trousers take the doll's model matrix in their own update, which runs before the lift, so they are given it again now it is lifted.
+			// The live-physics shirt is in world space on an identity matrix, so it is raised by the lift
+			if (IsLiveShirt())
+			{
+				clothShirt->LiftWorld(liftApplied);
+			}
+			else
+			{
+				FollowDollModel(bodyId, shirt->EntityId());
+			}
+			FollowDollModel(bodyId, trousers->EntityId());
+		}
+
+		// Merges b into the union in merged, and swaps it into unionCovered
+		void MergeInto(const uint8* b, int32 bCount, const uint8*& covered, int32& coveredCount)
+		{
+			if (!b || bCount <= 0) return;
+			std::vector<uint8> merged((size_t)max(covered && coveredCount > 0 ? coveredCount : 0, bCount));
+			int32 mergedCount = MergeCoveredBodyTriangles(covered, coveredCount, b, bCount, merged.data(), (int32)merged.size());
+			unionCovered.swap(merged);
+			covered = unionCovered.data();
+			coveredCount = mergedCount;
+		}
+
+		// Hides the body triangles under the shown shirt, unless its coverage is skipped, the trousers, and closed or open-toe shoes, and restores them otherwise
+		void SyncBodyCover()
+		{
+			int32 coveredCount = 0;
+			const uint8* covered = nullptr;
+			if (outfit.isShirtShown && IsShirtCreated() && !isShirtCoverageSkipped)
+			{
+				covered = IsLiveShirt() ? clothShirt->CoveredBodyTriangles(OUT coveredCount) : shirt->CoveredBodyTriangles(OUT coveredCount);
+			}
+			// The trousers hide the pelvis and leg triangles they cover: union them with the shirt's, so wearing both hides the body under both
+			if (outfit.isTrousersShown && trousers->IsCreated() && !isTrousersCoverageSkipped)
+			{
+				int32 trouserCount = 0;
+				const uint8* trouserCovered = trousers->CoveredBodyTriangles(OUT trouserCount);
+				MergeInto(trouserCovered, trouserCount, covered, coveredCount);
+			}
+			// A closed shoe or an open-toe shoe hides the foot triangles below its collar entrance, while the soles are shown. Sole only and sandals hide none
+			if (outfit.isSolesShown && soles->IsCreated())
+			{
+				int32 footCount = 0;
+				const uint8* footHidden = soles->HiddenFootTriangles(OUT footCount);
+				MergeInto(footHidden, footCount, covered, coveredCount);
+			}
+			coveredBody->Sync(Binding(), covered, coveredCount);
+		}
+
+	public:
+		DressedDoll(Platform& _platform) : platform(_platform)
+		{
+			Strings::Format(owner, "apparel.rendering.%d", ++nextDressedDollNumber);
+			shirt = CreateDressedSkinnedShirt(platform);
+			clothShirt = CreateDressedClothShirt(platform);
+			trousers = CreateDressedTrousers(platform);
+			soles = CreateDressedSoles(platform);
+			HString coveredName;
+			Strings::Format(coveredName, "%s.body.covered", owner.c_str());
+			coveredBody = CreateDressedCoveredBody(platform, coveredName.c_str());
+		}
+
+		void LoadDollFile(cstr dollSexml) override
+		{
+			if (dollSexml == nullptr || *dollSexml == 0)
+			{
+				Throw(0, "IDressedDoll::LoadDollFile: no doll SEXML was named. Give a ping path starting with ! or #, or the name of a doll file in !animatrix/dolls/, such as marysue");
+			}
+
+			char ping[260];
+			ToDollPing(dollSexml, ping, sizeof ping);
+
+			DollDescription loaded;
+			LoadDollDescription(platform.os.installation, ping, loaded);
+
+			doll = loaded;
+			dollPing = ping;
+			hasDoll = true;
+			dollChanged = true;
+		}
+
+		void SetDollDescription(const DollDescription& description) override
+		{
+			RequireDollDescription("The doll description given to IDressedDoll::SetDollDescription", description);
+			doll = description;
+			dollPing = HString();
+			hasDoll = true;
+			dollChanged = true;
+		}
+
+		void SetDollEntities(Components::ROID _bodyId, const Components::ROID* _appendageIds, int32 appendageCount) override
+		{
+			if (!_bodyId)
+			{
+				Throw(0, "IDressedDoll::SetDollEntities: no body entity was given. Give the entity of the doll's body, bound to its doll with BindSkinnedBody");
+			}
+			if (appendageCount < 0 || (appendageCount > 0 && _appendageIds == nullptr))
+			{
+				Throw(0, "IDressedDoll::SetDollEntities: the appendage count is %d, but %s. Give the appendage entities and their count, or null and 0 for a doll without appendages", appendageCount, _appendageIds ? "the appendage array is given" : "no appendage array was given");
+			}
+			if (bodyId && bodyId != _bodyId)
+			{
+				coveredBody->Restore(bodyId);
+			}
+			bodyId = _bodyId;
+			appendageIds.assign(_appendageIds, _appendageIds + max(appendageCount, 0));
+			entitiesChanged = true;
+		}
+
+		void SetOutfit(const DressedOutfit& _outfit) override
+		{
+			outfit = _outfit;
+			hasOutfit = true;
+			outfitChanged = true;
+		}
+
+		void SetWind(cr_vec3 _wind, bool _isWindOn, float gustiness) override
+		{
+			wind = _wind;
+			isWindOn = _isWindOn;
+			windGustiness = gustiness;
+			clothShirt->SetWind(wind, isWindOn, windGustiness);
+		}
+
+		void SetPlacement(const Matrix4x4& dollModel) override
+		{
+			placement = dollModel;
+		}
+
+		void Update(float dt) override
+		{
+			RequireReady("Update");
+
+			MakeChangedGarments();
+
+			if (IsLiveShirt())
+			{
+				// The live-physics shirt is simulated in the world, then drawn
+				clothShirt->Advance(dt);
+			}
+			else
+			{
+				UNUSED(dt);
+			}
+
+			ApplyShirtTrouserLayer();
+
+			// The layering poses the trousers when they are shown and the skinned shirt when it is made. Trousers that are not shown, and the skinned shirt of a live-physics outfit,
+			// are destroyed by MakeChangedGarments, so nothing is left to pose here
+
+			UpdateSoles();
+			SyncBodyCover();
+		}
+
+		void AddToScene(IDressedDollSceneSink& sink) override
+		{
+			if (outfit.isShirtShown && IsShirtCreated())
+			{
+				sink.AddGarment(IsLiveShirt() ? clothShirt->EntityId() : shirt->EntityId());
+			}
+			if (outfit.isTrousersShown && trousers->IsCreated())
+			{
+				sink.AddGarment(trousers->EntityId());
+			}
+			if (outfit.isSolesShown && soles->IsCreated())
+			{
+				sink.AddGarment(soles->EntityId());
+			}
+		}
+
+		float SoleLift() const override
+		{
+			return outfit.isSolesShown && soles->IsCreated() ? soles->LiftHeight() : 0.0f;
+		}
+
+		Components::ROID ShirtEntityId() const override
+		{
+			if (!outfit.isShirtShown) return Components::ROID();
+			return IsLiveShirt() ? clothShirt->EntityId() : shirt->EntityId();
+		}
+
+		Components::ROID TrousersEntityId() const override
+		{
+			return trousers->EntityId();
+		}
+
+		Components::ROID SolesEntityId() const override
+		{
+			return soles->EntityId();
+		}
+
+		void SetClothPhysics(float bendStiffness, float damping) override
+		{
+			clothShirt->SetPhysics(bendStiffness, damping);
+		}
+
+		void ResetClothShirt() override
+		{
+			clothShirt->ResetSimulation();
+		}
+
+		ISkinnedShirtGeometry* SkinnedShirtGeometry() const override
+		{
+			return !IsLiveShirt() && outfit.isShirtShown && shirt->IsCreated() ? shirt->Geometry() : nullptr;
+		}
+
+		ISkinnedTrousersGeometry* TrousersGeometry() const override
+		{
+			return outfit.isTrousersShown && trousers->IsCreated() ? trousers->Geometry() : nullptr;
+		}
+
+		IClothShirtGeometry* ClothShirtGeometry() const override
+		{
+			// The doll of the cloth shirt is set even while no shirt is made, and the Cloth mode reads the capsules of the doll from it
+			return IsLiveShirt() ? clothShirt->Geometry() : nullptr;
+		}
+
+		float ClothShirtSimulationMs() const override
+		{
+			return IsLiveShirt() && clothShirt->IsCreated() ? clothShirt->SimulationMs() : 0.0f;
+		}
+
+		float ClothShirtMeshMs() const override
+		{
+			return IsLiveShirt() && clothShirt->IsCreated() ? clothShirt->MeshMs() : 0.0f;
+		}
+
+		void SetShirtCoverageSkipped(bool isSkipped) override
+		{
+			isShirtCoverageSkipped = isSkipped;
+		}
+
+		void SetTrousersCoverageSkipped(bool isSkipped) override
+		{
+			isTrousersCoverageSkipped = isSkipped;
+		}
+
+		void Free() override
+		{
+			coveredBody->Restore(bodyId);
+			DestroyAllGarments();
+			delete this;
+		}
+	};
+}
+
+namespace Rococo::Apparel
+{
+	IDressedDoll* CreateDressedDoll(Platform& platform)
+	{
+		return new DressedDoll(platform);
+	}
+}

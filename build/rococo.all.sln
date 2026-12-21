@@ -118,6 +118,8 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.tailor.diag", "proje
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.apparel", "projects\rococo.apparel_vs2026_win64.vcxproj", "{5C2E8A41-7B3D-4F96-A1E8-3D6C9B2F7A50}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.apparel.rendering", "projects\rococo.apparel.rendering_vs2026_win64.vcxproj", "{9FBC2FFD-07DA-4D62-A17A-B0A384B0EF6C}"
+EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.file.browser", "projects\rococo.file.browser_vs2026_win64.vcxproj", "{1A2F1331-D5C1-D9EF-C0D3-167B88F669C2}"
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rococo.fonts", "projects\rococo.fonts_vs2026_win64.vcxproj", "{BAA490B7-4021-5D58-3902-C607A9FAF4F5}"
@@ -542,6 +544,10 @@ Global
 		{5C2E8A41-7B3D-4F96-A1E8-3D6C9B2F7A50}.Debug|x64.Build.0 = Debug|x64
 		{5C2E8A41-7B3D-4F96-A1E8-3D6C9B2F7A50}.Release|x64.ActiveCfg = Release|x64
 		{5C2E8A41-7B3D-4F96-A1E8-3D6C9B2F7A50}.Release|x64.Build.0 = Release|x64
+		{9FBC2FFD-07DA-4D62-A17A-B0A384B0EF6C}.Debug|x64.ActiveCfg = Debug|x64
+		{9FBC2FFD-07DA-4D62-A17A-B0A384B0EF6C}.Debug|x64.Build.0 = Debug|x64
+		{9FBC2FFD-07DA-4D62-A17A-B0A384B0EF6C}.Release|x64.ActiveCfg = Release|x64
+		{9FBC2FFD-07DA-4D62-A17A-B0A384B0EF6C}.Release|x64.Build.0 = Release|x64
 		{8A1D4C62-2F7B-4E95-A3C8-5B6E1D0F7C24}.Debug|x64.ActiveCfg = Debug|x64
 		{8A1D4C62-2F7B-4E95-A3C8-5B6E1D0F7C24}.Debug|x64.Build.0 = Debug|x64
 		{8A1D4C62-2F7B-4E95-A3C8-5B6E1D0F7C24}.Release|x64.ActiveCfg = Release|x64

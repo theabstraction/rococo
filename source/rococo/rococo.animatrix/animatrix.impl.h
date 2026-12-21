@@ -7,142 +7,58 @@
 #include <components/rococo.ecs.roid.h>
 #include <components/rococo.components.skeleton.h>
 #include <rococo.tailor.h>
+#include <rococo.apparel.rendering.h>
 #include <vector>
 
 namespace Rococo::Animatrix
 {
-	namespace ApparelInput
-	{
-	// Gathers the doll for rococo.apparel from the animatrix's ECS entities: the body's sub model and pose, and the appendages' sub models.
-	// A appendage named "Hair" is not skin, so it is passed as nullptr, as the animatrix used to skip it
-	void GatherDollApparelInput(const DollSettings& doll, Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount,
-		std::vector<const Dolls::Geometry::ISubModel*>& appendageModels, OUT Apparel::DollApparelInput& input);
-	}
+	// ---- The debug draws of the garments that rococo.apparel.rendering makes for the locomotion stage ----
 
-	// ---- animatrix.skinned.shirt.cpp ----
-
-	// A tailored shirt drafted and settled in the doll's bind model space, skinned from the body and its skin appendages, and deformed each frame from the doll's live pose
-	ROCOCO_INTERFACE ISkinnedShirt
+	// The skin link debug draw, the diagnostic overlay and the snapshot of the skinned shirt that the dressed doll of rococo.apparel.rendering owns.
+	// It draws nothing of the shirt itself: it reads the shirt through dressed->SkinnedShirtGeometry() and dressed->ShirtEntityId()
+	ROCOCO_INTERFACE ISkinnedShirtDebug
 	{
-		[[nodiscard]] virtual bool IsCreated() const = 0;
-		// The body triangles, LOD 0 in the order the renderer mesh bakes them (section by section), that the settled shirt covers (Tailor::ComputeCoveredBodyTriangles).
-		// Empty while the shirt is not created
-		// Writes the count and returns the flags, one per body triangle
-		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
-		// The ECS entity of the shirt, valid while it is created
-		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
-		// Drafts and settles the shirt for the doll bodyId, named meshName, and skins it from the body and appendageIds. Destroys any earlier shirt.
-		// Throws, saying what to fix, if the shirt could not be made
-		virtual void Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const ShirtSettings& shirtSettings = ShirtSettings()) = 0;
-		// Updates only the body colour on the existing shirt mesh immediately, without re-draping
-		virtual void SetBodyColour(Platform& platform, EShirtSleeveColour colour) = 0;
-		// Updates only the sleeve colour on the existing shirt mesh immediately, without re-draping
-		virtual void SetSleeveColour(Platform& platform, EShirtSleeveColour colour) = 0;
-		// Takes the body, sleeve and cuff colours of the settings, presets or colours chosen with the colour picker, without re-draping
-		virtual void SetColours(Platform& platform, const ShirtSettings& settings) = 0;
-		// Updates only the cuff colour on the existing shirt mesh immediately, without re-draping
-		virtual void SetCuffColour(Platform& platform, EShirtSleeveColour colour) = 0;
-		// Swaps the procedural weave pixel shader on the existing shirt mesh immediately, without re-draping
-		virtual void SetWeave(Platform& platform, EShirtWeave weave) = 0;
-		// Changes the fabric subdivision density exponent (0..6 -> ~10k * 2^n mesh points) without re-draping
-		virtual void SetMeshDensityExp(Platform& platform, int32 densityExp) = 0;
-		// Layers the shirt with the trousers: tucked hides the shirt below the trouser waist, untucked lets its bottom out over the trouser surface. Null trousers means no trousers
-		virtual void SetTrouserLayer(const Vec3* trouserBindPositions, int32 trouserCount, float waistHeight, cr_vec3 up, bool tucked) = 0;
-		// The shirt of rococo.apparel behind this shirt, for the outfit (Apparel::IApparelOutfit) that layers it with the trousers
-		[[nodiscard]] virtual Apparel::ISkinnedShirtGeometry* Geometry() = 0;
-		// Moves the shirt with the doll bodyId and skins it from the doll's pose
-		virtual void Update(Platform& platform, Components::ROID bodyId) = 0;
-		// Removes the shirt's entity
-		virtual void Destroy(Platform& platform) = 0;
-		// The skin link debug draw: which mode it is in, and the entity of its rods, which is added to the scene while it is not Off
+		// The dressed doll whose shirt is drawn, which must outlive this object, or nullptr for none
+		virtual void SetDressedDoll(Apparel::IDressedDoll* dressed) = 0;
 		virtual void SetLinkDebugMode(ESkinLinkDebug mode) = 0;
 		[[nodiscard]] virtual ESkinLinkDebug LinkDebugMode() const = 0;
+		// The entity of the rods of the links, while the mode is not Off and the shirt is made
 		[[nodiscard]] virtual Components::ROID LinkDebugEntityId() const = 0;
-		// Seam, pin and penetration/inverted-triangle debug overlay (off by default, zero cost when off)
 		virtual void SetDiagOverlay(bool isOn) = 0;
 		[[nodiscard]] virtual bool IsDiagOverlay() const = 0;
 		[[nodiscard]] virtual Components::ROID DiagOverlayEntityId() const = 0;
-		// Dumps the current posed body collider, skinned shirt mesh and animatrix.cloth.dump.sexml
-		virtual bool DumpSnapshot(cstr dollName, OUT char* outPath, size_t outPathCapacity, OUT char* outError, size_t outErrorCapacity) const = 0;
+		// Draws the links and the overlay for the shirt as posed now, and sets the shirt's transparency while the links show. Call it after the dressed doll's Update.
+		// settings are the animatrix's shirt settings, which the snapshot records
+		virtual void Update(Platform& platform, Components::ROID bodyId, const ShirtSettings& settings) = 0;
+		// Removes the debug entities
+		virtual void Destroy(Platform& platform) = 0;
+		virtual bool DumpSnapshot(cstr dollName, const ShirtSettings& settings, OUT char* outPath, size_t outPathCapacity, OUT char* outError, size_t outErrorCapacity) const = 0;
 		virtual void Free() = 0;
 	};
 
-	[[nodiscard]] ISkinnedShirt* CreateSkinnedShirt();
+	// meshPrefix is the stage's own, such as animatrix.stage or animatrix.weapons: the debug meshes are named <meshPrefix>.shirt.skinlinks and <meshPrefix>.shirt.diag
+	[[nodiscard]] ISkinnedShirtDebug* CreateSkinnedShirtDebug(cstr meshPrefix);
 
-
-		// ---- animatrix.skinned.trousers.cpp ----
-
-		// Tailored trousers drafted and settled in the doll's bind model space, skinned from the body, and deformed each frame from the doll's pose
-		ROCOCO_INTERFACE ISkinnedTrousers
-		{
-			[[nodiscard]] virtual bool IsCreated() const = 0;
-			// The body triangles, LOD 0 in the order the renderer mesh bakes them, that the settled trousers cover, within the pelvis and the legs only
-			[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
-			[[nodiscard]] virtual Components::ROID EntityId() const = 0;
-			// Drafts and settles the trousers for the doll bodyId, named meshName, and skins them from the body and appendageIds. Destroys any earlier trousers.
-			// Throws, saying what to fix, if the trousers could not be made
-			virtual void Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const TrousersSettings& settings) = 0;
-			// Changes the colour or the weave on the existing mesh, without re-drafting
-			virtual void SetColour(Platform& platform, EShirtSleeveColour colour) = 0;
-		// Takes the colour, preset or chosen with the colour picker, and the weave of the settings, without re-drafting
-		virtual void SetAppearance(Platform& platform, const TrousersSettings& settings) = 0;
-			virtual void SetWeave(Platform& platform, EShirtWeave weave) = 0;
-			virtual void Update(Platform& platform, Components::ROID bodyId) = 0;
-			// The skin link debug draw, as the shirt's: which mode it is in, and the entity of its rods, which is added to the scene while it is not Off
-			virtual void SetLinkDebugMode(ESkinLinkDebug mode) = 0;
-			[[nodiscard]] virtual ESkinLinkDebug LinkDebugMode() const = 0;
-			[[nodiscard]] virtual Components::ROID LinkDebugEntityId() const = 0;
-			virtual void Destroy(Platform& platform) = 0;
-			// The height of the trouser waist, along the body up axis, while the trousers are created. 0 otherwise
-			[[nodiscard]] virtual float WaistHeight() const = 0;
-			// Flares the top 3 cm of the waistband out radially by up to flareMetres at the waist, so a tucked shirt stays hidden behind it. 0 restores the settled waistband
-		virtual void SetWaistbandFlare(float flareMetres) = 0;
-		// The trousers of rococo.apparel behind these trousers, for the outfit (Apparel::IApparelOutfit) that layers the shirt with them
-		[[nodiscard]] virtual Apparel::ISkinnedTrousersGeometry* Geometry() = 0;
-		// The settled bind-pose trouser particles, valid while the trousers are created
-			[[nodiscard]] virtual const Vec3* BindPositions(OUT int32& count) const = 0;
-			virtual void Free() = 0;
-		};
-
-		[[nodiscard]] ISkinnedTrousers* CreateSkinnedTrousers();
-	// ---- animatrix.soles.cpp ----
-
-	// Shoe soles fitted to the doll's own feet, built from the bind-pose foot geometry with the rim tesselator, and attached rigidly to the foot bones
-	ROCOCO_INTERFACE IShoeSoles
+	// The skin link debug draw of the trousers that the dressed doll of rococo.apparel.rendering owns, read through dressed->TrousersGeometry() and dressed->TrousersEntityId()
+	ROCOCO_INTERFACE ISkinnedTrousersDebug
 	{
-		[[nodiscard]] virtual bool IsCreated() const = 0;
-		// The ECS entity of the soles, valid while they are created
-		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
-		// How far wearing the soles raises the doll, so the bottom of the soles rests on the floor. 0 while they are not created
-		[[nodiscard]] virtual float LiftHeight() const = 0;
-		// Builds the soles for the doll bodyId from its feet and those of its appendages. Destroys any earlier soles.
-		// Throws, saying what to fix, if the soles could not be made
-		virtual void Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const SolesSettings& settings) = 0;
-		// Changes only the colour, without rebuilding
-		virtual void SetAppearance(Platform& platform, const SolesSettings& settings) = 0;
-		// Moves the soles with the doll and attaches each rigidly to its foot bone, as posed now
+		virtual void SetDressedDoll(Apparel::IDressedDoll* dressed) = 0;
+		virtual void SetLinkDebugMode(ESkinLinkDebug mode) = 0;
+		[[nodiscard]] virtual ESkinLinkDebug LinkDebugMode() const = 0;
+		[[nodiscard]] virtual Components::ROID LinkDebugEntityId() const = 0;
+		// Draws the links for the trousers as posed now, and sets the trousers' transparency while the links show. Call it after the dressed doll's Update
 		virtual void Update(Platform& platform, Components::ROID bodyId) = 0;
 		virtual void Destroy(Platform& platform) = 0;
-		// The body triangles, LOD 0 in the order the renderer mesh bakes them, of the feet hidden below the entrance of a closed shoe or open-toe shoe. All 0 for soles only and sandals
-		[[nodiscard]] virtual const uint8* HiddenFootTriangles(OUT int32& count) const = 0;
 		virtual void Free() = 0;
 	};
 
-	[[nodiscard]] IShoeSoles* CreateShoeSoles();
+	// meshPrefix is the stage's own, such as animatrix.stage or animatrix.weapons: the debug mesh is named <meshPrefix>.trousers.skinlinks
+	[[nodiscard]] ISkinnedTrousersDebug* CreateSkinnedTrousersDebug(cstr meshPrefix);
 
-	// What ApplySoleLift last did to a doll's bodies, so a lift is never added twice when nothing else moved the doll
-	struct SoleLiftState
-	{
-		bool applied = false;
-		float lift = 0;
-		float lastZ = 0;
-	};
-
-	// Raises the doll body and its appendages by lift metres along world z (0 puts them back). Call it after the doll's placement for the frame
-	void ApplySoleLift(Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, float lift, SoleLiftState& state);
+	// ---- animatrix.soles.cpp ----
 
 	// Gives a garment entity drawn in the doll's model space (the skinned shirt, the skinned trousers and their debug draws) the doll's model matrix and scale as they are now,
-	// so it follows the doll's sole lift. Call it after ApplySoleLift: a garment updated before the lift would otherwise keep the doll's unlifted placement
+	// so it follows the doll's sole lift, which the dressed doll of rococo.apparel.rendering applies. Call it after the dressed doll's Update: a debug draw updated before the lift would otherwise keep the doll's unlifted placement
 	void FollowDollModel(Components::ROID dollBodyId, Components::ROID garmentId);
 
 	// Moves a garment entity drawn in world space with an identity model matrix (the Cloth mode shirt and its debug draws) up by lift metres along world z

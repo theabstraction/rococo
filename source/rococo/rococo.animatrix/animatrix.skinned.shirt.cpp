@@ -1,8 +1,6 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
-// The skinned shirt of rococo.animatrix stages (Locomotion, Weapons, etc.), behind ISkinnedShirt (animatrix.impl.h).
-// The drafting, settling, skin weight transfer, subdivision, tucking and posing are the work of rococo.apparel (ISkinnedShirtGeometry, rococo.apparel.h).
-// This file finds the doll in the ECS, gives its bind-pose sub models to rococo.apparel, and builds and poses the renderer mesh from the draw data it gives back,
-// with the animatrix's own materials, colours and weave shaders. It owns the shirt's entity and its debug draws, and keeps the skin link debug draw shared with the Cloth mode.
+// The debug draws of the skinned shirt that rococo.apparel.rendering makes for the animatrix stages (Locomotion, Weapons, etc.): the skin links, the diagnostic overlay and the snapshot.
+// It keeps the skin link debug draw shared with the Cloth mode, and the weave shader paths shared by the shirts.
 #include "animatrix.impl.h"
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
@@ -152,536 +150,6 @@ namespace Rococo::Animatrix
 
 
 
-	// Copies the finished draw corners rococo.apparel gives into the mesh builder, filling in the texture ids of textureSource for a material that keeps its textures
-	struct MeshBuilderDrawSink final : Apparel::IApparelDrawSink
-	{
-		Graphics::IMeshBuilder& mb;
-		const Graphics::MaterialVertexData& textureSource;
-
-		MeshBuilderDrawSink(Graphics::IMeshBuilder& _mb, const Graphics::MaterialVertexData& _textureSource) : mb(_mb), textureSource(_textureSource) {}
-
-		static Graphics::ObjectVertex ToVertex(const Apparel::GarmentDrawCorner& c, const Graphics::MaterialVertexData& textureSource)
-		{
-			Graphics::ObjectVertex v;
-			v.position = c.position;
-			v.normal = c.normal;
-			v.uv = c.uv;
-			v.material = textureSource;
-			v.material.colour = c.material.colour;
-			v.material.gloss = c.material.gloss;
-			if (!c.material.keepsTextures)
-			{
-				v.material.txColourId = Graphics::TextureSliceId(-1);
-				v.material.txNormalId = Graphics::TextureSliceId(-1);
-			}
-			return v;
-		}
-
-		void AddTriangle(const Apparel::GarmentDrawCorner& a, const Apparel::GarmentDrawCorner& b, const Apparel::GarmentDrawCorner& c) override
-		{
-			mb.AddTriangle(ToVertex(a, textureSource), ToVertex(b, textureSource), ToVertex(c, textureSource));
-		}
-	};
-
-	class SkinnedShirt final : public ISkinnedShirt
-	{
-		static constexpr cstr MATERIAL_FILE = "!textures/hv/materials/hi-rez/fabric.sexml";
-		static constexpr cstr MATERIAL_NAME = "fabric.wool";
-
-		static Apparel::GarmentMaterial ToGarmentMaterial(const Graphics::MaterialVertexData& m)
-		{
-			Apparel::GarmentMaterial g;
-			g.colour = m.colour;
-			g.gloss = m.gloss;
-			g.keepsTextures = m.txColourId != Graphics::TextureSliceId(-1);
-			return g;
-		}
-
-		// The renderer material of a garment material. One that keeps its textures takes the texture ids of the fabric in texturedBase
-		static Graphics::MaterialVertexData ToRendererMaterial(const Apparel::GarmentMaterial& g, const Graphics::MaterialVertexData& texturedBase)
-		{
-			Graphics::MaterialVertexData m = texturedBase;
-			m.colour = g.colour;
-			m.gloss = g.gloss;
-			if (!g.keepsTextures)
-			{
-				m.txColourId = Graphics::TextureSliceId(-1);
-				m.txNormalId = Graphics::TextureSliceId(-1);
-			}
-			return m;
-		}
-
-		// rococo.apparel chooses the weave; this checks which weave shaders the renderer has
-		static EShirtWeave ResolveAvailableWeave(Platform& platform, EShirtWeave requested, OUT bool& outHasWeave)
-		{
-			bool isRequestedAvailable = ShirtWeave::IsShaderAvailable(platform, requested);
-			bool isPlainAvailable = requested != EShirtWeave::Plain && !isRequestedAvailable ? ShirtWeave::IsShaderAvailable(platform, EShirtWeave::Plain) : false;
-			return Apparel::ChooseAvailableWeave(requested, isRequestedAvailable, isPlainAvailable, outHasWeave);
-		}
-
-		static Graphics::MaterialVertexData LoadShirtMaterial(Platform& platform, EShirtWeave weave)
-		{
-			// The weave shader dyes the cloth with the vertex colour, so the bodice is the wool's average colour and no fabric texture is loaded
-			bool hasWeave = false;
-			ResolveAvailableWeave(platform, weave, hasWeave);
-			if (hasWeave)
-			{
-				return ToRendererMaterial(Apparel::ShirtBaseMaterial(true, false), Graphics::MaterialVertexData());
-			}
-			try
-			{
-				auto& materials = platform.graphics.renderer.Materials();
-				Graphics::MaterialId id = materials.GetMaterialId(MATERIAL_NAME);
-				if (!materials.IsDefined(id))
-				{
-					materials.LoadMaterialTextureFile(MATERIAL_FILE);
-					materials.CommitMaterials();
-					id = materials.GetMaterialId(MATERIAL_NAME);
-				}
-				if (materials.IsDefined(id))
-				{
-					Graphics::MaterialVertexData textured;
-					textured.txColourId = materials.GetMaterialColourTextureIndex(id);
-					textured.txNormalId = materials.GetMaterialNormalTextureIndex(id);
-					return ToRendererMaterial(Apparel::ShirtBaseMaterial(false, true), textured);
-				}
-			}
-			catch (IException&)
-			{
-			}
-			return ToRendererMaterial(Apparel::ShirtBaseMaterial(false, false), Graphics::MaterialVertexData());
-		}
-
-		Components::ROID entityId;
-		ID_SYS_MESH meshId;
-		bool hasMesh = false;
-		HString shirtMeshName;
-		AutoFree<Apparel::ISkinnedShirtGeometry> geometry = Apparel::CreateSkinnedShirtGeometry();
-
-		Graphics::MaterialVertexData bodiceMaterial;
-		EShirtSleeveColour bodyColour = EShirtSleeveColour::MatchBodice;
-		EShirtSleeveColour sleeveColour = EShirtSleeveColour::MatchBodice;
-		EShirtSleeveColour cuffColour = EShirtSleeveColour::MatchBodice;
-		bool useCustomBodyColour = false;
-		RGBAb customBodyColour{ 128, 125, 121, 255 };
-		bool useCustomSleeveColour = false;
-		RGBAb customSleeveColour{ 244, 244, 246, 255 };
-		bool useCustomCuffColour = false;
-		RGBAb customCuffColour{ 244, 244, 246, 255 };
-		EShirtWeave weave = EShirtWeave::Plain;
-		int32 meshDensityExp = 0;
-
-		ESkinLinkDebug linkDebugMode = ESkinLinkDebug::Off;
-		Components::ROID debugEntityId;
-		bool isDiagOverlay = false;
-		Components::ROID diagOverlayEntityId;
-		ShirtSettings lastShirtSettings;
-
-		void ApplyActiveWeaveShader(Platform& platform)
-		{
-			if (bodiceMaterial.txColourId != Graphics::TextureSliceId(-1)) return;
-			bool hasWeave = false;
-			EShirtWeave active = ResolveAvailableWeave(platform, weave, hasWeave);
-			if (hasWeave)
-			{
-				platform.graphics.meshes.SetSpecialAmbientShader(to_fstring(shirtMeshName.c_str()), "!shaders/compiled/object.vs"_fstring, to_fstring(ShirtWeave::PixelShaderPath(active)), false);
-			}
-		}
-
-		// Builds the shirt mesh from the draw corners rococo.apparel gives, in draw order: both sides of every drawn triangle, front then back, then the spare triangles of the tucked clip
-		void RebuildMesh(Platform& platform)
-		{
-			if (!geometry || !geometry->IsBuilt())
-			{
-				Throw(0, "The shirt mesh %s cannot be rebuilt: the shirt has not been built", shirtMeshName.c_str());
-			}
-			if (shirtMeshName.length() == 0)
-			{
-				Throw(0, "The shirt mesh cannot be rebuilt: the shirt has no mesh name");
-			}
-			const Vec3* pos = nullptr;
-			const Vec3* nrm = nullptr;
-			int32 count = 0;
-			geometry->GetDrawMesh(pos, nrm, count);
-			std::vector<Vec2> cornerUVs;
-			std::vector<uint8> cornerKinds;
-			geometry->GetDrawAttributes(cornerUVs, cornerKinds);
-			if (count <= 0 || !pos || !nrm)
-			{
-				Throw(0, "The shirt mesh %s cannot be rebuilt: the built shirt has no draw corners", shirtMeshName.c_str());
-			}
-			if (cornerUVs.size() != (size_t)count || cornerKinds.size() != (size_t)count)
-			{
-				Throw(0, "The shirt mesh %s cannot be rebuilt: the shirt has %d draw corners, but %d UVs and %d material kinds", shirtMeshName.c_str(), count, (int32)cornerUVs.size(), (int32)cornerKinds.size());
-			}
-
-			// The colours of the parts, and which part each corner belongs to, are rococo.apparel's: it gives the finished draw corners with their materials
-			ShirtSettings colours;
-			colours.bodyColour = bodyColour;
-			colours.sleeveColour = sleeveColour;
-			colours.cuffColour = cuffColour;
-			colours.useCustomBodyColour = useCustomBodyColour;
-			colours.customBodyColour = customBodyColour;
-			colours.useCustomSleeveColour = useCustomSleeveColour;
-			colours.customSleeveColour = customSleeveColour;
-			colours.useCustomCuffColour = useCustomCuffColour;
-			colours.customCuffColour = customCuffColour;
-
-			auto& mb = platform.graphics.meshes;
-			mb.Begin(to_fstring(shirtMeshName.c_str()));
-			MeshBuilderDrawSink sink(mb, bodiceMaterial);
-			geometry->WriteDrawCorners(ToGarmentMaterial(bodiceMaterial), colours, sink);
-			mb.End(true, false);
-			// The shirt casts shadows, as the body did under it: the body triangles it covers are collapsed, so without this their shadow is lost
-			mb.SetShadowCasting(to_fstring(shirtMeshName.c_str()), true);
-			ApplyActiveWeaveShader(platform);
-
-			AABB bounds;
-			hasMesh = mb.TryGetByName(shirtMeshName.c_str(), meshId, bounds);
-			if (!hasMesh)
-			{
-				Throw(0, "The shirt mesh %s cannot be rebuilt: the mesh builder did not keep a mesh of that name", shirtMeshName.c_str());
-			}
-		}
-
-		void RebuildAndAssignMesh(Platform& platform)
-		{
-			RebuildMesh(platform);
-			if (auto shirtBody = Components::API::ForIBodyComponent::Get(entityId))
-			{
-				shirtBody->SetMeshByName(to_fstring(shirtMeshName.c_str()));
-			}
-		}
-
-		// ---- Skin link debug draw: a thin rod from each cloth particle to the body point it took its skin weights from, in the doll's model space ----
-
-		void DestroyLinkDebug(Platform& platform)
-		{
-			SkinLinks::DestroyMesh(platform, debugEntityId);
-		}
-
-		void BuildLinkDebugMesh(Platform& platform)
-		{
-			auto links = geometry->GetSkinLinkData();
-			HString name;
-			Strings::Format(name, "%s.skinlinks", shirtMeshName.c_str());
-			SkinLinks::BuildMesh(platform, name.c_str(), linkDebugMode, links.links, links.linkCount, links.clothPositions, links.clothCount, links.bodyPositions, links.bodyCount, links.bodyTriangles, links.bodyTriangleCount, debugEntityId);
-		}
-
-		void BuildDiagOverlayMesh(Platform& platform)
-		{
-			HString name;
-			Strings::Format(name, "%s.diag", shirtMeshName.c_str());
-			ShirtDiag::BuildSkinnedShirtOverlayMesh(platform, name.c_str(), *geometry, diagOverlayEntityId);
-		}
-
-	public:
-		void SetTrouserLayer(const Vec3* trouserBindPositions, int32 trouserCount, float waistHeight, cr_vec3 up, bool tucked) override
-		{
-			if (geometry) geometry->SetTrouserLayer(trouserBindPositions, trouserCount, waistHeight, up, tucked);
-		}
-
-		Apparel::ISkinnedShirtGeometry* Geometry() override
-		{
-			return geometry;
-		}
-
-		void Free() override
-		{
-			delete this;
-		}
-
-		bool IsCreated() const override { return hasMesh && (bool)entityId && geometry && geometry->IsBuilt(); }
-
-		const uint8* CoveredBodyTriangles(OUT int32& count) const override
-		{
-			if (!geometry)
-			{
-				count = 0;
-				return nullptr;
-			}
-			return geometry->CoveredBodyTriangles(count);
-		}
-
-		Components::ROID EntityId() const override { return entityId; }
-
-		void Destroy(Platform& platform) override
-		{
-			if (entityId && platform.world.ECS.IsActive(entityId))
-			{
-				platform.world.ECS.Deprecate(entityId);
-			}
-			entityId = Components::ROID();
-			meshId = ID_SYS_MESH();
-			hasMesh = false;
-			DestroyLinkDebug(platform);
-			ShirtDiag::DestroyOverlayMesh(platform, diagOverlayEntityId);
-			shirtMeshName = HString();
-			if (geometry) geometry->Clear();
-		}
-
-		void Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount, const ShirtSettings& shirtSettings) override
-		{
-			Destroy(platform);
-			if (!bodyId)
-			{
-				Throw(0, "ISkinnedShirt::Create: the shirt %s cannot be made for the body %s: no body entity was given", meshName, doll.body.c_str());
-			}
-			if (!geometry)
-			{
-				Throw(0, "ISkinnedShirt::Create: the shirt %s has no rococo.apparel shirt geometry", meshName);
-			}
-			shirtMeshName = HString(meshName);
-			lastShirtSettings = shirtSettings;
-			bodyColour = shirtSettings.bodyColour;
-			sleeveColour = shirtSettings.sleeveColour;
-			TakeCustomColours(shirtSettings);
-			weave = shirtSettings.weave;
-			meshDensityExp = clamp(shirtSettings.meshDensityExp, 0, 6);
-
-			Apparel::DollApparelInput input;
-			std::vector<const Dolls::Geometry::ISubModel*> appendageModels;
-			ApparelInput::GatherDollApparelInput(doll, bodyId, appendageIds, appendageCount, appendageModels, input);
-
-			try
-			{
-				geometry->Build(input, shirtSettings);
-
-				// Build leaves the draw mesh in the bind pose, so the renderer mesh starts in the bind pose. Update poses it below
-
-				bodiceMaterial = LoadShirtMaterial(platform, weave);
-				bodiceMaterial.gloss = clamp(shirtSettings.gloss, 0.0f, 1.0f);
-				RebuildMesh(platform);
-
-				entityId = platform.world.ECS.NewROID();
-				auto shirtBody = Components::API::ForIBodyComponent::Add(entityId);
-				if (auto dollBody = Components::API::ForIBodyComponent::Get(bodyId))
-				{
-					shirtBody->SetModelMatrix(dollBody->Model());
-					shirtBody->SetScale(dollBody->Scale());
-				}
-				else
-				{
-					Throw(0, "ISkinnedShirt::Create: the shirt %s cannot be placed: the body %s, entity #%llX, has no body component", meshName, doll.body.c_str(), (unsigned long long) bodyId.Value());
-				}
-				shirtBody->SetMeshByName(to_fstring(meshName));
-
-				Update(platform, bodyId);
-			}
-			catch (IException&)
-			{
-				// Leave no half made shirt, and let the caller see why it could not be made
-				Destroy(platform);
-				throw;
-			}
-		}
-
-		void Update(Platform& platform, Components::ROID bodyId) override
-		{
-			if (!IsCreated()) return;
-			if (!bodyId)
-			{
-				Throw(0, "ISkinnedShirt::Update: the shirt %s is created, but no body entity was given to pose it from", shirtMeshName.c_str());
-			}
-
-			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
-			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
-			if (!pose)
-			{
-				Throw(0, "ISkinnedShirt::Update: the shirt %s is created, but the body entity #%llX has no doll pose to pose it from. Bind the body to its doll with BindSkinnedBody", shirtMeshName.c_str(), (unsigned long long) bodyId.Value());
-			}
-
-			// Tucking or untucking changes whether the draw arrays carry the spare triangles. Pose then leaves the draw mesh in the bind pose for the new layout
-			// and reports NeedsMeshRebuild, so the renderer mesh is made again from the bind-pose draw mesh and the shirt is posed again
-			if (pose) geometry->Pose(*pose);
-			if (geometry->NeedsMeshRebuild())
-			{
-				// If the rebuild throws, MeshRebuilt is not called, so the rebuild is not taken as done
-				RebuildMesh(platform);
-				if (auto rebuiltBody = Components::API::ForIBodyComponent::Get(entityId)) rebuiltBody->SetMeshByName(to_fstring(shirtMeshName.c_str()));
-				geometry->MeshRebuilt();
-				if (pose) geometry->Pose(*pose);
-			}
-
-			auto dollBody = Components::API::ForIBodyComponent::Get(bodyId);
-			auto shirtBody = Components::API::ForIBodyComponent::Get(entityId);
-			if (dollBody && shirtBody)
-			{
-				shirtBody->SetModelMatrix(dollBody->Model());
-				shirtBody->SetScale(dollBody->Scale());
-			}
-
-			const Vec3* pos = nullptr;
-			const Vec3* nrm = nullptr;
-			int32 count = 0;
-			geometry->GetDrawMesh(pos, nrm, count);
-			if (count > 0 && pos && nrm)
-			{
-				platform.graphics.renderer.Meshes().UpdateDynamicPositionsAndNormals(meshId, pos, nrm, (uint32)count);
-			}
-
-			if (shirtBody) shirtBody->SetTransparency(linkDebugMode != ESkinLinkDebug::Off ? SkinLinks::SHIRT_LINK_TRANSPARENCY : 0.0f);
-
-			bool skinnedBody = false;
-			auto links = geometry->GetSkinLinkData();
-			if (linkDebugMode != ESkinLinkDebug::Off && links.linkCount > 0)
-			{
-				geometry->UpdateSkinLinks(*pose);
-				skinnedBody = true;
-				BuildLinkDebugMesh(platform);
-				auto debugBody = Components::API::ForIBodyComponent::Get(debugEntityId);
-				if (debugBody)
-				{
-					debugBody->SetModelMatrix(dollBody ? dollBody->Model() : Matrix4x4::Identity());
-					debugBody->SetScale(dollBody ? dollBody->Scale() : Vec3{ 1, 1, 1 });
-				}
-			}
-			if (isDiagOverlay)
-			{
-				if (!skinnedBody) geometry->UpdateSkinLinks(*pose);
-				BuildDiagOverlayMesh(platform);
-				auto diagBody = Components::API::ForIBodyComponent::Get(diagOverlayEntityId);
-				if (diagBody)
-				{
-					diagBody->SetModelMatrix(dollBody ? dollBody->Model() : Matrix4x4::Identity());
-					diagBody->SetScale(dollBody ? dollBody->Scale() : Vec3{ 1, 1, 1 });
-				}
-			}
-			else if (diagOverlayEntityId)
-			{
-				ShirtDiag::DestroyOverlayMesh(platform, diagOverlayEntityId);
-			}
-		}
-
-		void TakeCustomColours(const ShirtSettings& s)
-		{
-			useCustomBodyColour = s.useCustomBodyColour;
-			customBodyColour = s.customBodyColour;
-			useCustomSleeveColour = s.useCustomSleeveColour;
-			customSleeveColour = s.customSleeveColour;
-			useCustomCuffColour = s.useCustomCuffColour;
-			customCuffColour = s.customCuffColour;
-		}
-
-		void SetColours(Platform& platform, const ShirtSettings& s) override
-		{
-			bodyColour = s.bodyColour;
-			sleeveColour = s.sleeveColour;
-			cuffColour = s.cuffColour;
-			TakeCustomColours(s);
-			lastShirtSettings.bodyColour = s.bodyColour;
-			lastShirtSettings.sleeveColour = s.sleeveColour;
-			lastShirtSettings.cuffColour = s.cuffColour;
-			lastShirtSettings.useCustomBodyColour = s.useCustomBodyColour;
-			lastShirtSettings.customBodyColour = s.customBodyColour;
-			lastShirtSettings.useCustomSleeveColour = s.useCustomSleeveColour;
-			lastShirtSettings.customSleeveColour = s.customSleeveColour;
-			lastShirtSettings.useCustomCuffColour = s.useCustomCuffColour;
-			lastShirtSettings.customCuffColour = s.customCuffColour;
-			lastShirtSettings.gloss = s.gloss;
-			bodiceMaterial.gloss = clamp(s.gloss, 0.0f, 1.0f);
-			if (!IsCreated()) return;
-			RebuildAndAssignMesh(platform);
-		}
-
-		void SetBodyColour(Platform& platform, EShirtSleeveColour colour) override
-		{
-			if (bodyColour == colour) return;
-			bodyColour = colour;
-			lastShirtSettings.bodyColour = colour;
-			if (!IsCreated()) return;
-			RebuildAndAssignMesh(platform);
-		}
-
-		void SetWeave(Platform& platform, EShirtWeave newWeave) override
-		{
-			if (weave == newWeave) return;
-			weave = newWeave;
-			lastShirtSettings.weave = newWeave;
-			if (!IsCreated()) return;
-			if (bodiceMaterial.txColourId == Graphics::TextureSliceId(-1))
-			{
-				ApplyActiveWeaveShader(platform);
-			}
-			else
-			{
-				bodiceMaterial = LoadShirtMaterial(platform, weave);
-				bodiceMaterial.gloss = clamp(lastShirtSettings.gloss, 0.0f, 1.0f);
-				RebuildAndAssignMesh(platform);
-			}
-		}
-
-		void SetMeshDensityExp(Platform& platform, int32 densityExp) override
-		{
-			int32 clamped = clamp(densityExp, 0, 6);
-			if (meshDensityExp == clamped) return;
-			meshDensityExp = clamped;
-			lastShirtSettings.meshDensityExp = clamped;
-			if (!IsCreated()) return;
-			// rococo.apparel rewrites the draw arrays at the current subdivision from the posed particles, so the mesh stays posed
-			geometry->SetMeshDensityExp(clamped);
-			RebuildAndAssignMesh(platform);
-		}
-
-		void SetCuffColour(Platform& platform, EShirtSleeveColour colour) override
-		{
-			if (cuffColour == colour) return;
-			cuffColour = colour;
-			if (!IsCreated()) return;
-			RebuildAndAssignMesh(platform);
-		}
-
-		void SetSleeveColour(Platform& platform, EShirtSleeveColour colour) override
-		{
-			if (sleeveColour == colour) return;
-			sleeveColour = colour;
-			if (!IsCreated()) return;
-			RebuildAndAssignMesh(platform);
-		}
-
-		void SetLinkDebugMode(ESkinLinkDebug mode) override
-		{
-			linkDebugMode = mode;
-			if (linkDebugMode == ESkinLinkDebug::Off)
-			{
-				if (IsCreated())
-				{
-					auto shirtBody = Components::API::ForIBodyComponent::Get(entityId);
-					if (shirtBody) shirtBody->SetTransparency(0.0f);
-				}
-			}
-		}
-
-		ESkinLinkDebug LinkDebugMode() const override { return linkDebugMode; }
-
-		Components::ROID LinkDebugEntityId() const override
-		{
-			return linkDebugMode != ESkinLinkDebug::Off && IsCreated() ? debugEntityId : Components::ROID();
-		}
-
-		void SetDiagOverlay(bool isOn) override
-		{
-			isDiagOverlay = isOn;
-		}
-
-		bool IsDiagOverlay() const override { return isDiagOverlay; }
-
-		Components::ROID DiagOverlayEntityId() const override
-		{
-			return isDiagOverlay && IsCreated() ? diagOverlayEntityId : Components::ROID();
-		}
-
-		bool DumpSnapshot(cstr dollName, OUT char* outPath, size_t outPathCapacity, OUT char* outError, size_t outErrorCapacity) const override
-		{
-			if (!IsCreated())
-			{
-				if (outError && outErrorCapacity > 0) Strings::SafeFormat(outError, outErrorCapacity, "runner shirt is not active");
-				return false;
-			}
-			return ShirtDiag::WriteSkinnedShirtSnapshot(*geometry, lastShirtSettings, (int32)linkDebugMode, dollName, outPath, outPathCapacity, outError, outErrorCapacity);
-		}
-	};
-
 	namespace ShirtWeave
 	{
 		cstr PixelShaderPath(EShirtWeave weave)
@@ -709,8 +177,157 @@ namespace Rococo::Animatrix
 		}
 	}
 
-	ISkinnedShirt* CreateSkinnedShirt()
+	// The debug draws of the skinned shirt that the dressed doll of rococo.apparel.rendering owns: the skin links, the diagnostic overlay and the snapshot
+	class SkinnedShirtDebug final : public ISkinnedShirtDebug
 	{
-		return new SkinnedShirt();
+		Apparel::IDressedDoll* dressed = nullptr;
+		ESkinLinkDebug linkDebugMode = ESkinLinkDebug::Off;
+		Components::ROID debugEntityId;
+		bool isDiagOverlay = false;
+		Components::ROID diagOverlayEntityId;
+
+		HString linkMesh; // <prefix>.shirt.skinlinks, with the stage's own prefix
+		HString diagMesh; // <prefix>.shirt.diag
+
+		Apparel::ISkinnedShirtGeometry* Geometry() const
+		{
+			return dressed ? dressed->SkinnedShirtGeometry() : nullptr;
+		}
+
+		bool IsShirtCreated() const
+		{
+			return Geometry() != nullptr && dressed->ShirtEntityId();
+		}
+
+	public:
+		SkinnedShirtDebug(cstr meshPrefix)
+		{
+			if (meshPrefix == nullptr || *meshPrefix == 0)
+			{
+				Throw(0, "CreateSkinnedShirtDebug: no mesh prefix was given. Give the stage's own prefix, such as animatrix.stage or animatrix.weapons");
+			}
+			Strings::Format(linkMesh, "%s.shirt.skinlinks", meshPrefix);
+			Strings::Format(diagMesh, "%s.shirt.diag", meshPrefix);
+		}
+
+		void SetDressedDoll(Apparel::IDressedDoll* _dressed) override
+		{
+			dressed = _dressed;
+		}
+
+		void SetLinkDebugMode(ESkinLinkDebug mode) override
+		{
+			linkDebugMode = mode;
+			if (linkDebugMode == ESkinLinkDebug::Off && IsShirtCreated())
+			{
+				auto shirtBody = Components::API::ForIBodyComponent::Get(dressed->ShirtEntityId());
+				if (shirtBody) shirtBody->SetTransparency(0.0f);
+			}
+		}
+
+		ESkinLinkDebug LinkDebugMode() const override { return linkDebugMode; }
+
+		Components::ROID LinkDebugEntityId() const override
+		{
+			return linkDebugMode != ESkinLinkDebug::Off && IsShirtCreated() ? debugEntityId : Components::ROID();
+		}
+
+		void SetDiagOverlay(bool isOn) override
+		{
+			isDiagOverlay = isOn;
+		}
+
+		bool IsDiagOverlay() const override { return isDiagOverlay; }
+
+		Components::ROID DiagOverlayEntityId() const override
+		{
+			return isDiagOverlay && IsShirtCreated() ? diagOverlayEntityId : Components::ROID();
+		}
+
+		void Update(Platform& platform, Components::ROID bodyId, const ShirtSettings& settings) override
+		{
+			UNUSED(settings);
+			auto* geometry = Geometry();
+			if (!geometry || !dressed->ShirtEntityId())
+			{
+				// No shirt: the debug draws of the last shirt go
+				SkinLinks::DestroyMesh(platform, debugEntityId);
+				ShirtDiag::DestroyOverlayMesh(platform, diagOverlayEntityId);
+				return;
+			}
+			if (!bodyId)
+			{
+				Throw(0, "ISkinnedShirtDebug::Update: the shirt is created, but no body entity was given to draw its debug draws from");
+			}
+
+			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
+			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+			if (!pose)
+			{
+				Throw(0, "ISkinnedShirtDebug::Update: the body entity #%llX has no doll pose to draw the shirt's debug draws from. Bind the body to its doll with BindSkinnedBody", (unsigned long long) bodyId.Value());
+			}
+
+			auto dollBody = Components::API::ForIBodyComponent::Get(bodyId);
+			auto shirtBody = Components::API::ForIBodyComponent::Get(dressed->ShirtEntityId());
+			if (shirtBody) shirtBody->SetTransparency(linkDebugMode != ESkinLinkDebug::Off ? SkinLinks::SHIRT_LINK_TRANSPARENCY : 0.0f);
+
+			bool skinnedBody = false;
+			auto links = geometry->GetSkinLinkData();
+			if (linkDebugMode != ESkinLinkDebug::Off && links.linkCount > 0)
+			{
+				geometry->UpdateSkinLinks(*pose);
+				skinnedBody = true;
+				links = geometry->GetSkinLinkData();
+				SkinLinks::BuildMesh(platform, linkMesh.c_str(), linkDebugMode, links.links, links.linkCount, links.clothPositions, links.clothCount, links.bodyPositions, links.bodyCount, links.bodyTriangles, links.bodyTriangleCount, debugEntityId);
+				auto debugBody = Components::API::ForIBodyComponent::Get(debugEntityId);
+				if (debugBody)
+				{
+					debugBody->SetModelMatrix(dollBody ? dollBody->Model() : Matrix4x4::Identity());
+					debugBody->SetScale(dollBody ? dollBody->Scale() : Vec3{ 1, 1, 1 });
+				}
+			}
+			if (isDiagOverlay)
+			{
+				if (!skinnedBody) geometry->UpdateSkinLinks(*pose);
+				ShirtDiag::BuildSkinnedShirtOverlayMesh(platform, diagMesh.c_str(), *geometry, diagOverlayEntityId);
+				auto diagBody = Components::API::ForIBodyComponent::Get(diagOverlayEntityId);
+				if (diagBody)
+				{
+					diagBody->SetModelMatrix(dollBody ? dollBody->Model() : Matrix4x4::Identity());
+					diagBody->SetScale(dollBody ? dollBody->Scale() : Vec3{ 1, 1, 1 });
+				}
+			}
+			else if (diagOverlayEntityId)
+			{
+				ShirtDiag::DestroyOverlayMesh(platform, diagOverlayEntityId);
+			}
+		}
+
+		void Destroy(Platform& platform) override
+		{
+			SkinLinks::DestroyMesh(platform, debugEntityId);
+			ShirtDiag::DestroyOverlayMesh(platform, diagOverlayEntityId);
+		}
+
+		bool DumpSnapshot(cstr dollName, const ShirtSettings& settings, OUT char* outPath, size_t outPathCapacity, OUT char* outError, size_t outErrorCapacity) const override
+		{
+			auto* geometry = Geometry();
+			if (!geometry || !IsShirtCreated())
+			{
+				if (outError && outErrorCapacity > 0) Strings::SafeFormat(outError, outErrorCapacity, "runner shirt is not active");
+				return false;
+			}
+			return ShirtDiag::WriteSkinnedShirtSnapshot(*geometry, settings, (int32)linkDebugMode, dollName, outPath, outPathCapacity, outError, outErrorCapacity);
+		}
+
+		void Free() override
+		{
+			delete this;
+		}
+	};
+
+	ISkinnedShirtDebug* CreateSkinnedShirtDebug(cstr meshPrefix)
+	{
+		return new SkinnedShirtDebug(meshPrefix);
 	}
 }

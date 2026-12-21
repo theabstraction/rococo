@@ -7,6 +7,7 @@
 // The wireframe toggle draws the cloths only as a thin ribbon along each edge of their triangles, both faces, in place of their solid meshes; everything else stays solid
 #include "animatrix.h"
 #include "animatrix.impl.h"
+#include <rococo.apparel.rendering.h>
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
 #include <3D/rococo.material-builder.h>
@@ -33,11 +34,29 @@ using namespace Rococo::Dolls;
 
 namespace
 {
+	// Adds the garment entities of the dressed doll to the stage's scene, as the stage added them before: the shirt as a dynamic object, the trousers and the soles as statics.
+	// While the wireframe shows, the shirt is left out: the stage draws its wireframe mesh of the shirt instead
+	struct GarmentSceneSink final : Apparel::IDressedDollSceneSink
+	{
+		Graphics::ISceneBuilder& sb;
+		Components::ROID shirtId;
+		bool skipShirt;
+		GarmentSceneSink(Graphics::ISceneBuilder& _sb, Components::ROID _shirtId, bool _skipShirt) : sb(_sb), shirtId(_shirtId), skipShirt(_skipShirt) {}
+		void AddGarment(Components::ROID garmentId) override
+		{
+			if (!garmentId) return;
+			if (shirtId && garmentId == shirtId)
+			{
+				if (!skipShirt) sb.AddDynamicObject(garmentId);
+			}
+			else sb.AddStatics(garmentId);
+		}
+	};
+
 	cstr const FLOOR_MESH = "animatrix.cloth.floor";
 	cstr const GALLOWS_MESH = "animatrix.cloth.gallows";
 	cstr const CLOTH_MESH = "animatrix.cloth.cloth";
 	cstr const CLOTH_WIRE_MESH = "animatrix.cloth.cloth.wire";
-	cstr const SHIRT_MESH = "animatrix.cloth.shirt";
 	cstr const SHIRT_WIRE_MESH = "animatrix.cloth.shirt.wire";
 	cstr const SHIRT_LINK_MESH = "animatrix.cloth.shirt.skinlinks";
 	cstr const CLOTH_MATERIAL_FILE = "!textures/hv/materials/hi-rez/fabric.sexml"; // In assets-cooked, which -assets: stands in for
@@ -127,15 +146,6 @@ namespace
 
 	// A cloth drawn from its IClothPhysics: a mesh of front and back faces with UVs of its own at each corner, and its wireframe, a ribbon along each edge, both faces
 
-	Apparel::GarmentMaterial ToGarmentMaterial(const MaterialVertexData& m)
-	{
-		Apparel::GarmentMaterial g;
-		g.colour = m.colour;
-		g.gloss = m.gloss;
-		g.keepsTextures = m.txColourId != TextureSliceId(-1);
-		return g;
-	}
-
 	// The renderer material of a garment material. One that keeps its textures takes the texture ids of the fabric in texturedBase
 	MaterialVertexData ToRendererMaterial(const Apparel::GarmentMaterial& g, const MaterialVertexData& texturedBase)
 	{
@@ -148,43 +158,6 @@ namespace
 			m.txNormalId = TextureSliceId(-1);
 		}
 		return m;
-	}
-
-	// Copies the finished draw corners rococo.apparel gives into the mesh builder, filling in the texture ids of textureSource for a material that keeps its textures
-	struct MeshBuilderDrawSink final : Apparel::IApparelDrawSink
-	{
-		IMeshBuilder& mb;
-		const MaterialVertexData& textureSource;
-
-		MeshBuilderDrawSink(IMeshBuilder& _mb, const MaterialVertexData& _textureSource) : mb(_mb), textureSource(_textureSource) {}
-
-		static ObjectVertex ToVertex(const Apparel::GarmentDrawCorner& c, const MaterialVertexData& textureSource)
-		{
-			ObjectVertex v;
-			v.position = c.position;
-			v.normal = c.normal;
-			v.uv = c.uv;
-			v.material = textureSource;
-			v.material.colour = c.material.colour;
-			v.material.gloss = c.material.gloss;
-			if (!c.material.keepsTextures)
-			{
-				v.material.txColourId = TextureSliceId(-1);
-				v.material.txNormalId = TextureSliceId(-1);
-			}
-			return v;
-		}
-
-		void AddTriangle(const Apparel::GarmentDrawCorner& a, const Apparel::GarmentDrawCorner& b, const Apparel::GarmentDrawCorner& c) override
-		{
-			mb.AddTriangle(ToVertex(a, textureSource), ToVertex(b, textureSource), ToVertex(c, textureSource));
-		}
-	};
-
-	cstr ActiveClothWeaveShader(Platform& platform, EShirtWeave weave)
-	{
-		if (ShirtWeave::IsShaderAvailable(platform, weave)) return ShirtWeave::PixelShaderPath(weave);
-		return ShirtWeave::PixelShaderPath(EShirtWeave::Plain);
 	}
 
 	struct ClothDrawing
@@ -382,22 +355,24 @@ namespace
 		MaterialVertexData clothMaterial = MaterialVertexData::Untextured(CANVAS_COLOUR, 0.05f);
 		float clothGloss = 0.05f;   // The gloss of the hanging cloth, chosen in the Clothing panel or by (Clothing (ClothGloss ...))
 		MaterialVertexData shirtMaterial = ToRendererMaterial(Apparel::ShirtBaseMaterial(false, false), MaterialVertexData());
-		bool isShirtWoven = false;                  // The shirt is drawn with the weave shader, dyed with its vertex colours
 		ShirtSettings shirtSettings;             // The tailored shirt's fit and sleeve colour
+		// The dressed doll of rococo.apparel.rendering makes, simulates and layers the garments, lifts the doll onto her soles and hides the body triangles the garments cover.
+		// The stage keeps the debug draws of the garments: the shirt's wireframe, skin links, diagnostic overlay, snapshots and telemetry, and the trousers' skin links
+		AutoFree<Apparel::IDressedDoll> dressed = Apparel::CreateDressedDoll(platform);
+		bool dressedBodyGiven = false; // The dressed doll has been given the entities of the doll now standing on the stage
+		Matrix4x4 dollPlacement = Matrix4x4::Identity(); // Where CreateDoll put the doll, before the sole lift
+		bool dressedFailed = false; // The last update of the dressed doll failed, and shirtText says why
 		bool showTrousers = false;
-		AutoFree<ISkinnedTrousers> trousers = CreateSkinnedTrousers();
-		AutoFree<Apparel::IApparelOutfit> outfit = Apparel::CreateApparelOutfit(); // Layers the shirt with the trousers, and flares the waistband
+		AutoFree<ISkinnedTrousersDebug> trousers = CreateSkinnedTrousersDebug("animatrix.cloth");
 		bool showSoles = false;
-		AutoFree<IShoeSoles> soles = CreateShoeSoles();
 		SolesSettings solesSettings;
-		SoleLiftState soleLift;
 		TrousersSettings trousersSettings;
 		int32 trouserSkinLinkDebug = 0; // ESkinLinkDebug of the trousers' skin link debug draw
 		HString materialText;
 
 		// The physics, rococo.tailor's
 		AutoFree<IClothPhysicsSupervisor> flag;
-		AutoFree<Apparel::IClothShirtGeometry> clothShirt; // The doll as tailoring sees her, her body mesh and her live-physics shirt, in the world, from rococo.apparel
+		// The doll as tailoring sees her, her body mesh and her live-physics shirt, in the world, owned by the dressed doll and read through ClothGeometry() for the debug draws
 		ClothDrawing flagDrawing;
 		ClothDrawing shirtDrawing;
 		ParticleCapsule capsules[3];
@@ -450,10 +425,9 @@ namespace
 			wind.yaw = (0_degrees).ToRadians();
 			wind.gustiness = 0.5f;
 			flag = CreateClothPhysics();
-			clothShirt = Apparel::CreateClothShirtGeometry();
+			trousers->SetDressedDoll(dressed);
 			flagDrawing.meshName = CLOTH_MESH;
 			flagDrawing.wireName = CLOTH_WIRE_MESH;
-			shirtDrawing.meshName = SHIRT_MESH;
 			shirtDrawing.wireName = SHIRT_WIRE_MESH;
 			ApplySettings();
 		}
@@ -498,7 +472,6 @@ namespace
 			for (int32 i = 0; i < dollAppendageCount; i++) Deprecate(dollAppendageIds[i]);
 			dollAppendageCount = 0;
 			hasDoll = false;
-			clothShirt->ClearDoll();
 		}
 
 		void DestroyEntities()
@@ -507,15 +480,13 @@ namespace
 			Deprecate(gallowsId);
 			Deprecate(flagDrawing.solidId);
 			Deprecate(flagDrawing.wireBodyId);
-			Deprecate(shirtDrawing.solidId);
 			Deprecate(shirtDrawing.wireBodyId);
 			SkinLinks::DestroyMesh(platform, linkDebugId);
 			isLinkDebugInScene = false;
 			ShirtDiag::DestroyOverlayMesh(platform, diagOverlayId);
 			isDiagOverlayInScene = false;
 			trousers->Destroy(platform);
-			soles->Destroy(platform);
-			soleLift = SoleLiftState();
+			ReleaseDressedDoll();
 			DestroyDoll();
 			hasShirt = false;
 		}
@@ -523,14 +494,6 @@ namespace
 		// ---- The material ----
 
 		// The wool of the HV materials, from the cooked assets. Without -assets:, or if the file is not there, the cloth is a flat canvas colour
-		// The shirt material with the gloss chosen in the Clothing panel
-		MaterialVertexData GlossedShirtMaterial() const
-		{
-			MaterialVertexData m = shirtMaterial;
-			m.gloss = clamp(shirtSettings.gloss, 0.0f, 1.0f);
-			return m;
-		}
-
 		void EnsureMaterial()
 		{
 			if (isMaterialTried) return;
@@ -572,7 +535,6 @@ namespace
 			if (IsWeaveShaderAvailable(platform))
 			{
 				shirtMaterial = ToRendererMaterial(Apparel::ShirtBaseMaterial(true, false), MaterialVertexData());
-				isShirtWoven = true;
 			}
 		}
 
@@ -682,13 +644,12 @@ namespace
 			s.damping = damping;
 			flag->SetSettings(s);
 
-			ClothPhysicsSettings t = s;
-			t.particleRadius = SHIRT_PARTICLE_RADIUS;
-			t.arealDensity = 0.15f; // A cotton jersey
-			clothShirt->SetPhysicsSettings(t);
-
 			flag->SetWind(wind, isWindOn);
-			clothShirt->SetWind(wind, isWindOn && isShirtWindOn);
+
+			// The shirt's physics, through the dressed doll: the bend and damping, and the wind, which blows on the shirt only while both wind toggles are on
+			dressed->SetClothPhysics(bendStiffness, damping);
+			Vec3 shirtWind{ wind.speed * cosf(wind.yaw.radians), wind.speed * sinf(wind.yaw.radians), 0 };
+			dressed->SetWind(shirtWind, isWindOn && isShirtWindOn, wind.gustiness);
 		}
 
 		// Lays the cloth over the beam and down its +x side, at rest: the anchored row a little over to -x on the top of the beam, round the beam to its +x side, then straight down
@@ -795,29 +756,10 @@ namespace
 
 				hasDoll = true;
 
-				// Her capsules, from the bones of her bind pose, and her body mesh, through rococo.apparel, in the world where she stands
-				Apparel::DollApparelInput input;
-				std::vector<const Geometry::ISubModel*> appendageModels((size_t)max(dollAppendageCount, 0), nullptr);
-				for (int32 i = 0; i < dollAppendageCount; i++)
-				{
-					// Hair cards are thin strips that stand off the head and would push a collar or neckline about, as well as adding many small triangles, so the shirt does not keep off them.
-					// The doll file names the groom's hair sub model Hair
-					if (i < doll.appendageCount && EqI(doll.appendages[i].c_str(), "Hair")) continue;
-					auto appendageSkeleton = API::ForISkeletonComponent::Get(dollAppendageIds[i]);
-					appendageModels[(size_t)i] = appendageSkeleton ? appendageSkeleton->DollSubModel() : nullptr;
-				}
-				input.body = subModel;
-				input.pose = pose;
-				input.appendages = appendageModels.empty() ? nullptr : appendageModels.data();
-				input.appendageCount = dollAppendageCount;
-				input.modelForward = doll.modelForward;
-				input.capsules = doll.weaponRig.capsules;
-				input.capsuleCount = doll.weaponRig.capsuleCount;
-				clothShirt->SetDoll(input, model);
+				dollPlacement = model;
 
-				char text[256];
-				SafeFormat(text, "%s, %d body capsules%s", doll.path.c_str(), clothShirt->BodyCapsuleCount(), clothShirt->HasMeasurements() ? "" : " (no Torso capsule: no shirt)");
-				dollText = text;
+				// The capsules are the dressed doll's now, so the rest of dollText is written by GiveDressedDoll, once the dressed doll has them
+				dollText = doll.path;
 			}
 			catch (IException& ex)
 			{
@@ -828,22 +770,12 @@ namespace
 			}
 		}
 
-		// Makes the shirt's solid and wire meshes from the draw arrays of rococo.apparel, as ClothDrawing::Build made them for the shirt,
-		// each triangle with the material of its part, by its Apparel::EShirtMaterialKind
-		void BuildShirtMeshes()
+		// Makes the shirt's wire mesh, the thin ribbons along the edges of the shirt's triangles, from the wire draw of the dressed doll's shirt
+		void BuildShirtWireMesh()
 		{
-			clothShirt->RefreshDraw();
-			// Which shirt part each draw triangle belongs to, and the materials of the parts, are rococo.apparel's: it gives the finished draw corners with their materials
+			auto* clothShirt = ClothGeometry();
+			if (!clothShirt || !hasShirt) return;
 			auto& mb = platform.graphics.meshes;
-			mb.Begin(to_fstring(shirtDrawing.meshName));
-			MaterialVertexData shirtBase = GlossedShirtMaterial();
-			MeshBuilderDrawSink sink(mb, shirtBase);
-			clothShirt->WriteSolidDrawCorners(ToGarmentMaterial(shirtBase), shirtSettings, sink);
-			mb.End(true, false);
-			mb.SetShadowCasting(to_fstring(shirtDrawing.meshName), true);
-			AABB bounds;
-			shirtDrawing.hasMesh = mb.TryGetByName(shirtDrawing.meshName, shirtDrawing.meshId, bounds);
-
 			const Vec3* wirePositions = nullptr;
 			const Vec3* wireNormals = nullptr;
 			int32 wireCount = 0;
@@ -864,93 +796,276 @@ namespace
 			}
 			mb.End(true, false);
 			mb.SetShadowCasting(to_fstring(shirtDrawing.wireName), false);
+			AABB bounds;
 			shirtDrawing.hasWire = mb.TryGetByName(shirtDrawing.wireName, shirtDrawing.wireId, bounds);
+			if (shirtDrawing.hasWire)
+			{
+				if (!shirtDrawing.wireBodyId) shirtDrawing.wireBodyId = CreateBody(SHIRT_WIRE_MESH);
+				else if (auto body = API::ForIBodyComponent::Get(shirtDrawing.wireBodyId)) body->SetMeshByName(to_fstring(SHIRT_WIRE_MESH));
+			}
 		}
 
-		// Only the shirt mesh that shows is rewritten, from the draw arrays of rococo.apparel
+		// Only the shirt's wire mesh is rewritten here, while the wireframe shows: the solid shirt is the dressed doll's, which rewrites it itself
 		void UpdateShirtDrawing()
 		{
-			auto& meshes = platform.graphics.renderer.Meshes();
-			if (isWireframe)
+			auto* clothShirt = ClothGeometry();
+			if (!isWireframe || !clothShirt || !shirtDrawing.hasWire) return;
+			clothShirt->RefreshDrawn(true);
+			const Vec3* positions = nullptr;
+			const Vec3* normals = nullptr;
+			int32 count = 0;
+			clothShirt->GetWireDraw(positions, normals, count);
+			if (count > 0 && positions && normals)
 			{
-				if (!shirtDrawing.hasWire) return;
-				clothShirt->RefreshDrawn(true);
-				const Vec3* positions = nullptr;
-				const Vec3* normals = nullptr;
-				int32 count = 0;
-				clothShirt->GetWireDraw(positions, normals, count);
-				meshes.UpdateDynamicPositionsAndNormals(shirtDrawing.wireId, positions, normals, (uint32)count);
-			}
-			else
-			{
-				if (!shirtDrawing.hasMesh) return;
-				clothShirt->RefreshDrawn(false);
-				const Vec3* positions = nullptr;
-				const Vec3* normals = nullptr;
-				int32 count = 0;
-				clothShirt->GetSolidDraw(positions, normals, count);
-				meshes.UpdateDynamicPositionsAndNormals(shirtDrawing.meshId, positions, normals, (uint32)count);
+				platform.graphics.renderer.Meshes().UpdateDynamicPositionsAndNormals(shirtDrawing.wireId, positions, normals, (uint32)count);
 			}
 		}
 
-		// Drafts the shirt to her measurements, cuts and sews it on MPlat's cloth tesselator and takes it into the physics, placed round her, through rococo.apparel
+		// ---- The dressed doll of rococo.apparel.rendering ----
+
+		// The live-physics shirt the dressed doll owns, for the debug draws, or null when the dressed doll has not been given a live-physics outfit yet
+		Apparel::IClothShirtGeometry* ClothGeometry() const
+		{
+			return dressedBodyGiven ? dressed->ClothShirtGeometry() : nullptr;
+		}
+
+		// Copies the doll the animatrix config gives, whether it was read from a doll file or defined inline, into the description rococo.apparel.rendering takes
+		static void ToDollDescription(const DollSettings& src, OUT Apparel::DollDescription& dst)
+		{
+			dst = Apparel::DollDescription();
+			dst.path = src.path;
+			dst.assetFolder = src.assetFolder;
+			dst.body = src.body;
+			dst.appendageCount = min(src.appendageCount, (int32)Apparel::MAX_DOLL_APPENDAGES);
+			for (int32 i = 0; i < dst.appendageCount; i++) dst.appendages[i] = src.appendages[i];
+			dst.leftLeg = src.leftLeg;
+			dst.rightLeg = src.rightLeg;
+			dst.leftArm = src.leftArm;
+			dst.rightArm = src.rightArm;
+			dst.spine = src.spine;
+			dst.pelvis = src.pelvis;
+			dst.modelForward = src.modelForward;
+			dst.face = src.face;
+			dst.armSwing = src.armSwing;
+			dst.sectionCount = min(src.sectionCount, (int32)Apparel::MAX_DOLL_SECTIONS);
+			for (int32 i = 0; i < dst.sectionCount; i++)
+			{
+				auto& a = src.sections[i];
+				auto& b = dst.sections[i];
+				b.subModel = a.subModel;
+				b.index = a.index;
+				b.colour = a.colour;
+				b.normal = a.normal;
+				b.srmf = a.srmf;
+				b.hairTangent = a.hairTangent;
+				b.alphaClip = a.alphaClip;
+				b.hidden = a.hidden;
+				b.twoSided = a.twoSided;
+			}
+			dst.skinFoldCount = min(src.skinFoldCount, (int32)Apparel::MAX_DOLL_SKIN_FOLDS);
+			for (int32 i = 0; i < dst.skinFoldCount; i++)
+			{
+				dst.skinFolds[i].subModel = src.skinFolds[i].subModel;
+				dst.skinFolds[i].helperBones = src.skinFolds[i].helperBones;
+			}
+			dst.capsuleCount = min(src.weaponRig.capsuleCount, (int32)Apparel::MAX_DOLL_BODY_CAPSULES);
+			for (int32 i = 0; i < dst.capsuleCount; i++) dst.capsules[i] = src.weaponRig.capsules[i];
+		}
+
+		Apparel::DressedOutfit CurrentOutfit() const
+		{
+			Apparel::DressedOutfit o;
+			o.shirt = shirtSettings;
+			o.trousers = trousersSettings;
+			o.soles = solesSettings;
+			o.isShirtShown = isShirtOn;
+			o.isTrousersShown = showTrousers;
+			o.isSolesShown = showSoles;
+			o.shirtKind = Apparel::EShirtKind::LivePhysics;
+			return o;
+		}
+
+		// Creates the doll if there is none, and gives it to the dressed doll if it has not been given yet
+		void EnsureDressedDoll()
+		{
+			if (!hasDoll) CreateDoll();
+			if (hasDoll && !dressedBodyGiven) GiveDressedDoll();
+		}
+
+		// Gives the dressed doll the doll and the entities of the doll now standing on the stage, and where CreateDoll put her, after CreateDoll
+		void GiveDressedDoll()
+		{
+			if (!hasDoll || !dollBodyId) return;
+			Apparel::DollDescription description;
+			ToDollDescription(doll, OUT description);
+			dressed->SetDollDescription(description);
+			dressed->SetDollEntities(dollBodyId, dollAppendageIds, dollAppendageCount);
+			dressed->SetPlacement(dollPlacement);
+			dressedBodyGiven = true;
+			dressedFailed = false;
+			ApplySettings();
+			UpdateDressed();
+
+			if (auto* clothShirt = ClothGeometry())
+			{
+				char text[256];
+				SafeFormat(text, "%s, %d body capsules%s", doll.path.c_str(), clothShirt->BodyCapsuleCount(), clothShirt->HasMeasurements() ? "" : " (no Torso capsule: no shirt)");
+				dollText = text;
+			}
+		}
+
+		// The dressed doll takes its garments away and puts the body's own mesh back while the body is still there
+		void ReleaseDressedDoll()
+		{
+			if (dollBodyId && platform.world.ECS.IsActive(dollBodyId) && dressedBodyGiven)
+			{
+				Apparel::DressedOutfit none;
+				none.shirtKind = Apparel::EShirtKind::LivePhysics;
+				try
+				{
+					dressed->SetOutfit(none);
+					dressed->Update(0.0f);
+				}
+				catch (IException&)
+				{
+				}
+			}
+			dressedBodyGiven = false;
+		}
+
+		bool IsShirtCreated() const { return dressedBodyGiven && (bool)dressed->ShirtEntityId(); }
+
+		// Puts the shirt on afresh, so it drapes again: the dressed doll makes it again at the next update
 		void CreateShirt()
 		{
 			hasShirt = false;
-			Deprecate(shirtDrawing.solidId);
 			Deprecate(shirtDrawing.wireBodyId);
+			shirtDrawing.hasWire = false;
 			SkinLinks::DestroyMesh(platform, linkDebugId);
 			isLinkDebugInScene = false;
 			ShirtDiag::DestroyOverlayMesh(platform, diagOverlayId);
 			isDiagOverlayInScene = false;
-			clothShirt->ClearShirt();
 			shirtPrevPositions.clear();
-			if (!hasDoll || !clothShirt->HasMeasurements())
+			if (dressedBodyGiven && IsShirtCreated())
 			{
-				shirtText = hasDoll ? "her doll file has no Torso capsule to measure" : "no doll";
+				Apparel::DressedOutfit off = CurrentOutfit();
+				off.isShirtShown = false;
+				try
+				{
+					dressed->SetOutfit(off);
+					dressed->Update(0.0f);
+				}
+				catch (IException&)
+				{
+				}
+			}
+			UpdateDressed();
+		}
+
+		// Records what the dressed doll's shirt is, as CreateShirt did, or why there is none
+		void DescribeShirt()
+		{
+			hasShirt = IsShirtCreated();
+			auto* clothShirt = ClothGeometry();
+			if (!hasDoll)
+			{
+				if (isShirtOn) shirtText = "no doll";
 				return;
 			}
-
-			try
+			if (!isShirtOn) return;
+			if (dressedFailed) return;
+			if (!hasShirt)
 			{
-				clothShirt->BuildShirt(shirtSettings);
-
-				int32 nP = clothShirt->ParticleCount();
-				auto* pArr = clothShirt->Particles();
+				shirtText = clothShirt && !clothShirt->HasMeasurements() ? "her doll file has no Torso capsule to measure" : "no shirt";
+				return;
+			}
+			int32 nP = clothShirt->ParticleCount();
+			auto* pArr = clothShirt->Particles();
+			if (shirtPrevPositions.empty())
+			{
 				shirtPrevPositions.resize((size_t)max(nP, 0));
 				for (int32 pi = 0; pi < nP; pi++)
 				{
 					shirtPrevPositions[(size_t)pi] = pArr[pi].position;
 				}
-				BuildShirtMeshes();
-				if (isShirtWoven)
-				{
-					platform.graphics.meshes.SetSpecialAmbientShader(to_fstring(SHIRT_MESH), "!shaders/compiled/object.vs"_fstring, to_fstring(ActiveClothWeaveShader(platform, shirtSettings.weave)), false);
-				}
-				shirtDrawing.solidId = CreateBody(SHIRT_MESH);
-				shirtDrawing.wireBodyId = CreateBody(SHIRT_WIRE_MESH);
-				hasShirt = true;
+			}
 
-				ClothPhysicsStats shirtStats;
-				clothShirt->GetStats(shirtStats);
-				char text[256];
-				if (shirtStats.meshTriangles > 0)
-				{
-					SafeFormat(text, "4 panels, %d particles, %d tris, body mesh %d tris (LOD%d)", clothShirt->ParticleCount(), clothShirt->TriangleCount(), shirtStats.meshTriangles, clothShirt->BodyColliderLod());
-				}
-				else
-				{
-					SafeFormat(text, "4 panels, %d particles, %d tris, capsules only", clothShirt->ParticleCount(), clothShirt->TriangleCount());
-				}
-				shirtText = text;
+			ClothPhysicsStats shirtStats;
+			clothShirt->GetStats(shirtStats);
+			char text[256];
+			if (shirtStats.meshTriangles > 0)
+			{
+				SafeFormat(text, "4 panels, %d particles, %d tris, body mesh %d tris (LOD%d)", clothShirt->ParticleCount(), clothShirt->TriangleCount(), shirtStats.meshTriangles, clothShirt->BodyColliderLod());
+			}
+			else
+			{
+				SafeFormat(text, "4 panels, %d particles, %d tris, capsules only", clothShirt->ParticleCount(), clothShirt->TriangleCount());
+			}
+			shirtText = text;
+		}
+
+		// Gives the dressed doll the clothing as it is now, and updates it by dt seconds: it makes the garments that changed, advances the live-physics shirt,
+		// layers the shirt with the trousers, lifts the doll onto her soles and hides the body triangles the garments cover, the shirt's included unless the skin links show.
+		// The debug draws are then drawn for the garments as they are now. A doll file with no Torso capsule cannot have a shirt: that failure is recorded, as CreateShirt recorded it
+		void UpdateDressed(float dt = 0.0f)
+		{
+			if (!hasDoll || !dressedBodyGiven) return;
+			bool wasShirt = hasShirt;
+			bool wasWire = (bool)shirtDrawing.wireBodyId;
+			try
+			{
+				dressed->SetOutfit(CurrentOutfit());
+				dressed->SetShirtCoverageSkipped(skinLinkDebug != 0);
+				dressed->SetTrousersCoverageSkipped(false);
+				dressed->Update(dt);
+				dressedFailed = false;
 			}
 			catch (IException& ex)
 			{
 				char text[512];
 				SafeFormat(text, "shirt: %s", ex.Message());
 				shirtText = text;
+				dressedFailed = true;
+				// The shirt could not be made, as for a doll file with no Torso capsule. The rest of the outfit is still updated, without the shirt
+				if (isShirtOn)
+				{
+					try
+					{
+						Apparel::DressedOutfit withoutShirt = CurrentOutfit();
+						withoutShirt.isShirtShown = false;
+						dressed->SetOutfit(withoutShirt);
+						dressed->Update(dt);
+					}
+					catch (IException&)
+					{
+					}
+				}
 			}
-			ApplyShirtTrouserLayer();
+			DescribeShirt();
+
+			if (hasShirt)
+			{
+				// The layering with the trousers can change the shirt's triangles, so the wire mesh is made again, as the solid mesh is by the dressed doll
+				if (isWireframe || !shirtDrawing.wireBodyId) BuildShirtWireMesh();
+			}
+			else if (shirtDrawing.wireBodyId)
+			{
+				Deprecate(shirtDrawing.wireBodyId);
+				shirtDrawing.hasWire = false;
+			}
+
+			trousers->Update(platform, dollBodyId);
+			FollowDollModel(dollBodyId, trousers->LinkDebugEntityId());
+			// The shirt's wireframe and debug draws are in world space on identity matrices, as her body was before the lift, so they are raised by the lift
+			float lift = dressed->SoleLift();
+			LiftWorldEntity(shirtDrawing.wireBodyId, lift);
+			LiftWorldEntity(linkDebugId, lift);
+			LiftWorldEntity(diagOverlayId, lift);
+
+			if (wasShirt != hasShirt || wasWire != (bool)shirtDrawing.wireBodyId)
+			{
+				if (isActive) RebuildSceneList();
+			}
 		}
 
 		bool IsLinkDebugWanted() const
@@ -963,10 +1078,17 @@ namespace
 		void UpdateLinkDebug()
 		{
 			float transparency = skinLinkDebug != 0 && isShirtOn && hasShirt ? SkinLinks::SHIRT_LINK_TRANSPARENCY : 0.0f;
-			for (ROID id : { shirtDrawing.solidId, shirtDrawing.wireBodyId })
+			for (ROID id : { dressedBodyGiven ? dressed->ShirtEntityId() : ROID(), shirtDrawing.wireBodyId })
 			{
 				auto shirtBody = API::ForIBodyComponent::Get(id);
 				if (shirtBody) shirtBody->SetTransparency(transparency);
+			}
+
+			auto* clothShirt = ClothGeometry();
+			if (!clothShirt)
+			{
+				if (isLinkDebugInScene) { isLinkDebugInScene = false; RebuildSceneList(); }
+				return;
 			}
 
 			int32 bodyTriangleCount = 0;
@@ -1028,22 +1150,19 @@ namespace
 			{
 				if (dollBodyId) sb.AddDynamicObject(dollBodyId);
 				for (int32 i = 0; i < dollAppendageCount; i++) sb.AddDynamicObject(dollAppendageIds[i]);
-				if (showTrousers && trousers->IsCreated() && trousers->EntityId())
+				// The garments the dressed doll shows: the shirt, the trousers and the soles
+				if (dressedBodyGiven)
 				{
-					sb.AddStatics(trousers->EntityId());
+					GarmentSceneSink sink(sb, dressed->ShirtEntityId(), isWireframe);
+					dressed->AddToScene(sink);
 				}
 				if (showTrousers && trousers->LinkDebugEntityId())
 				{
 					sb.AddDynamicObject(trousers->LinkDebugEntityId());
 				}
-				if (showSoles && soles->IsCreated() && soles->EntityId())
+				if (isShirtOn && hasShirt && isWireframe && shirtDrawing.wireBodyId)
 				{
-					sb.AddStatics(soles->EntityId());
-				}
-				if (isShirtOn && hasShirt)
-				{
-					ROID shirtBody = isWireframe ? shirtDrawing.wireBodyId : shirtDrawing.solidId;
-					if (shirtBody) sb.AddDynamicObject(shirtBody);
+					sb.AddDynamicObject(shirtDrawing.wireBodyId);
 				}
 			}
 			if (linkDebugId && IsLinkDebugWanted()) sb.AddDynamicObject(linkDebugId);
@@ -1070,6 +1189,9 @@ namespace
 				}
 				return;
 			}
+
+			auto* clothShirt = ClothGeometry();
+			if (!clothShirt) return;
 
 			int32 n = clothShirt->ParticleCount();
 			auto* particles = clothShirt->Particles();
@@ -1259,11 +1381,8 @@ namespace
 			if (isDollShown)
 			{
 				CreateDoll();
-				if (isShirtOn) CreateShirt();
-				if (showTrousers) CreateTrousers();
-				if (showSoles) CreateSoles();
+				GiveDressedDoll();
 			}
-				ApplyShirtTrouserLayer();
 
 			RebuildSceneList();
 			UpdateCamera();
@@ -1297,24 +1416,23 @@ namespace
 
 			shirtSimulationMs = 0;
 			shirtMeshMs = 0;
-			if (isDollShown && isShirtOn && hasShirt)
+			if (isDollShown && hasDoll)
 			{
-				int32 nPrev = clothShirt->ParticleCount();
-				auto* pPrev = clothShirt->Particles();
-				shirtPrevPositions.resize((size_t)max(nPrev, 0));
-				for (int32 pi = 0; pi < nPrev; pi++) shirtPrevPositions[(size_t)pi] = pPrev[pi].position;
-				Time::ticks shirtStart = Time::TickCount();
-				clothShirt->Advance(frameDt);
-				Time::ticks shirtSimulated = Time::TickCount();
-				clothShirt->UpdateNormals();
-				UpdateShirtDrawing();
-				Time::ticks shirtMeshed = Time::TickCount();
-				shirtSimulationMs = (float)Time::ToMilliseconds(shirtSimulated - shirtStart);
-				shirtMeshMs = (float)Time::ToMilliseconds(shirtMeshed - shirtSimulated);
+				if (auto* clothShirt = isShirtOn && hasShirt ? ClothGeometry() : nullptr)
+				{
+					int32 nPrev = clothShirt->ParticleCount();
+					auto* pPrev = clothShirt->Particles();
+					shirtPrevPositions.resize((size_t)max(nPrev, 0));
+					for (int32 pi = 0; pi < nPrev; pi++) shirtPrevPositions[(size_t)pi] = pPrev[pi].position;
+				}
+				UpdateDressed(frameDt);
+				// The dressed doll times the shirt's physics and its normals and vertex update itself, as the stage timed them before
+				if (isShirtOn && hasShirt)
+				{
+					shirtSimulationMs = dressed->ClothShirtSimulationMs();
+					shirtMeshMs = dressed->ClothShirtMeshMs();
+				}
 			}
-
-			if (isDollShown && hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, dollBodyId);
-			UpdateSoles();
 
 			UpdateLinkDebug();
 			UpdateDiagOverlay();
@@ -1330,9 +1448,10 @@ namespace
 			flagDrawing.Update(platform, *flag, isWireframe);
 			if (hasShirt)
 			{
-				clothShirt->Reset();
-				clothShirt->UpdateNormals();
+				dressed->ResetClothShirt();
 				UpdateShirtDrawing();
+				UpdateLinkDebug();
+				UpdateDiagOverlay();
 			}
 		}
 
@@ -1372,74 +1491,12 @@ namespace
 			ApplySettings();
 		}
 
-		void CreateTrousers()
-		{
-			if (!hasDoll) return;
-			trousers->Create(platform, "animatrix.cloth.trousers", doll, dollBodyId, dollAppendageIds, dollAppendageCount, trousersSettings);
-			if (trousers->IsCreated()) trousers->Update(platform, dollBodyId);
-		}
-
 		void SetTrouserSkinLinkDebug(int32 mode) override
 		{
 			trouserSkinLinkDebug = clamp(mode, 0, 2);
 			trousers->SetLinkDebugMode((ESkinLinkDebug)trouserSkinLinkDebug);
-			if (isActive && isDollShown && hasDoll && showTrousers && trousers->IsCreated()) trousers->Update(platform, dollBodyId);
+			UpdateDressed();
 			RebuildSceneList();
-		}
-
-		// Layers the cloth shirt with the trousers, as the skinned shirt is layered. The shirt's particles are where the physics has them now and the trousers are taken
-		// into the world through the doll's model matrix; the offsets are drawn, so the physics is left as it is. No trousers means no layering
-		// The outfit of rococo.apparel layers the cloth shirt with the trousers, applies the tuck and flares the waistband, from what is shown and the tucked setting
-		void ApplyShirtTrouserLayer()
-		{
-			Apparel::OutfitVisibility shown;
-			shown.isShirtShown = isShirtOn && hasShirt;
-			shown.isTrousersShown = showTrousers && trousers->IsCreated();
-			shown.tucked = shirtSettings.tucked;
-			outfit->BeginClothShirtLayer(clothShirt, trousers->Geometry(), hasShirt, isShirtOn, shown);
-			if (shown.isTrousersShown)
-			{
-				if (isDollShown && hasDoll) trousers->Update(platform, dollBodyId);
-			}
-			Matrix4x4 dollModel = Matrix4x4::Identity();
-			if (auto dollBodyComponent = API::ForIBodyComponent::Get(dollBodyId)) dollModel = dollBodyComponent->Model();
-			outfit->LayerClothShirt(clothShirt, trousers->Geometry(), hasShirt, shown, dollModel);
-			if (hasShirt)
-			{
-				// The clipped shirt carries spare triangles, so its mesh is made again, with its UVs clipped, whenever the clip changes
-				BuildShirtMeshes();
-				if (auto body = API::ForIBodyComponent::Get(shirtDrawing.solidId)) body->SetMeshByName(to_fstring(SHIRT_MESH));
-				if (isShirtWoven)
-				{
-					platform.graphics.meshes.SetSpecialAmbientShader(to_fstring(SHIRT_MESH), "!shaders/compiled/object.vs"_fstring, to_fstring(ActiveClothWeaveShader(platform, shirtSettings.weave)), false);
-				}
-				UpdateShirtDrawing();
-			}
-		}
-
-		void CreateSoles()
-		{
-			if (!hasDoll) return;
-			soles->Create(platform, "animatrix.cloth.soles", doll, dollBodyId, dollAppendageIds, dollAppendageCount, solesSettings);
-		}
-
-		// The soles ride on her feet, and wearing them raises her by their height so their bottoms rest on the floor
-		void UpdateSoles()
-		{
-			if (!isDollShown || !hasDoll) return;
-			bool worn = showSoles && soles->IsCreated();
-			ApplySoleLift(dollBodyId, dollAppendageIds, dollAppendageCount, worn ? soles->LiftHeight() : 0.0f, soleLift);
-			if (worn) soles->Update(platform, dollBodyId);
-
-			// The trousers take the doll's model matrix in their own update, which runs before the lift, so they are given it again now it is lifted.
-			// The Cloth shirt and its debug draws are in world space on identity matrices, as her body was before the lift, so they are raised by the lift
-			FollowDollModel(dollBodyId, trousers->EntityId());
-			FollowDollModel(dollBodyId, trousers->LinkDebugEntityId());
-			float lift = soleLift.applied ? soleLift.lift : 0.0f;
-			LiftWorldEntity(shirtDrawing.solidId, lift);
-			LiftWorldEntity(shirtDrawing.wireBodyId, lift);
-			LiftWorldEntity(linkDebugId, lift);
-			LiftWorldEntity(diagOverlayId, lift);
 		}
 
 		void SetShowSoles(bool isShown) override
@@ -1450,10 +1507,9 @@ namespace
 			if (showSoles)
 			{
 				if (!isDollShown) SetDollShown(true);
-				if (!hasDoll) CreateDoll();
-				CreateSoles();
+				EnsureDressedDoll();
 			}
-			UpdateSoles();
+			UpdateDressed();
 			if (isActive) RebuildSceneList();
 		}
 
@@ -1473,11 +1529,9 @@ namespace
 
 		void SetSolesSettings(const SolesSettings& settings) override
 		{
-			bool shapeChanged = fabsf(settings.soleHeight - solesSettings.soleHeight) > 1.0e-5f || fabsf(settings.toeRise - solesSettings.toeRise) > 1.0e-5f || fabsf(settings.heelElevation - solesSettings.heelElevation) > 1.0e-5f || settings.upperStyle != solesSettings.upperStyle || fabsf(settings.collarHeight - solesSettings.collarHeight) > 1.0e-5f || (settings.upperStyle == EShoeUpperStyle::Boot && fabsf(settings.bootHeight - solesSettings.bootHeight) > 1.0e-5f);
+			// The dressed doll decides from the settings whether the soles are made again or only given their new appearance
 			solesSettings = settings;
-			if (shapeChanged && hasDoll && soles->IsCreated()) CreateSoles();
-			else if (soles->IsCreated()) soles->SetAppearance(platform, solesSettings);
-			UpdateSoles();
+			UpdateDressed();
 			if (isActive) RebuildSceneList();
 		}
 
@@ -1489,20 +1543,16 @@ namespace
 			if (showTrousers)
 			{
 				if (!isDollShown) SetDollShown(true);
-				if (!hasDoll) CreateDoll();
-				CreateTrousers();
+				EnsureDressedDoll();
 			}
-			else
-			{
-				trousers->Destroy(platform);
-			}
-			ApplyShirtTrouserLayer();
+			UpdateDressed();
 			RebuildSceneList();
 		}
 
 		void SetTrousersSettings(const TrousersSettings& settings, bool showIfOff) override
 		{
 			bool geometryChanged = settings.length != trousersSettings.length || fabsf(settings.fit - trousersSettings.fit) > 1.0e-4f;
+			bool wasCreated = dressedBodyGiven && showTrousers && (bool)dressed->TrousersEntityId();
 			trousersSettings = settings;
 			if (!showTrousers)
 			{
@@ -1511,18 +1561,9 @@ namespace
 			}
 			if (!isActive) return;
 			if (!isDollShown) SetDollShown(true);
-			if (!hasDoll) CreateDoll();
-			if (geometryChanged || !trousers->IsCreated())
-			{
-				CreateTrousers();
-				RebuildSceneList();
-			}
-			else
-			{
-				trousers->SetAppearance(platform, trousersSettings);
-				trousers->Update(platform, dollBodyId);
-			}
-			ApplyShirtTrouserLayer();
+			EnsureDressedDoll();
+			UpdateDressed();
+			if (geometryChanged || !wasCreated) RebuildSceneList();
 		}
 
 		void SetDollShown(bool isShown) override
@@ -1532,10 +1573,7 @@ namespace
 			if (isDollShown && !hasDoll)
 			{
 				CreateDoll();
-				if (isShirtOn) CreateShirt();
-				if (showTrousers) CreateTrousers();
-				if (showSoles) CreateSoles();
-				ApplyShirtTrouserLayer();
+				GiveDressedDoll();
 			}
 			RebuildSceneList();
 			UpdateCamera();
@@ -1551,15 +1589,7 @@ namespace
 				fabsf(shirtSettings.wristTaper - settings.wristTaper) > 1.0e-4f ||
 				fabsf(shirtSettings.cuffHeight - settings.cuffHeight) > 1.0e-4f ||
 				shirtSettings.collar != settings.collar;
-			bool colourChanged =
-				shirtSettings.bodyColour != settings.bodyColour ||
-				shirtSettings.sleeveColour != settings.sleeveColour ||
-				shirtSettings.cuffColour != settings.cuffColour ||
-				shirtSettings.useCustomBodyColour != settings.useCustomBodyColour || (settings.useCustomBodyColour && !(shirtSettings.customBodyColour.red == settings.customBodyColour.red && shirtSettings.customBodyColour.green == settings.customBodyColour.green && shirtSettings.customBodyColour.blue == settings.customBodyColour.blue)) ||
-				shirtSettings.useCustomSleeveColour != settings.useCustomSleeveColour || (settings.useCustomSleeveColour && !(shirtSettings.customSleeveColour.red == settings.customSleeveColour.red && shirtSettings.customSleeveColour.green == settings.customSleeveColour.green && shirtSettings.customSleeveColour.blue == settings.customSleeveColour.blue)) ||
-				shirtSettings.useCustomCuffColour != settings.useCustomCuffColour || (settings.useCustomCuffColour && !(shirtSettings.customCuffColour.red == settings.customCuffColour.red && shirtSettings.customCuffColour.green == settings.customCuffColour.green && shirtSettings.customCuffColour.blue == settings.customCuffColour.blue));
-			bool weaveChanged = shirtSettings.weave != settings.weave;
-			bool glossChanged = fabsf(shirtSettings.gloss - settings.gloss) > 1.0e-4f;
+			bool wasCreated = hasShirt;
 			shirtSettings = settings;
 
 			if (!isShirtOn)
@@ -1568,24 +1598,10 @@ namespace
 				return;
 			}
 			if (!isActive) return;
-			if (geometryChanged || !hasShirt)
-			{
-				CreateShirt();
-				RebuildSceneList();
-			}
-			else if ((colourChanged || weaveChanged) && hasShirt)
-			{
-				if (colourChanged || glossChanged)
-				{
-					BuildShirtMeshes();
-					if (auto body = API::ForIBodyComponent::Get(shirtDrawing.solidId)) body->SetMeshByName(to_fstring(SHIRT_MESH));
-				}
-				if (isShirtWoven)
-				{
-					platform.graphics.meshes.SetSpecialAmbientShader(to_fstring(SHIRT_MESH), "!shaders/compiled/object.vs"_fstring, to_fstring(ActiveClothWeaveShader(platform, shirtSettings.weave)), false);
-				}
-			}
-			ApplyShirtTrouserLayer();
+			// The dressed doll makes the shirt again only when its shape changed, and otherwise puts the new colours, gloss and weave on the existing shirt, which carries on simulating.
+			// A change of the tuck alone is applied by the layering, without making the shirt again
+			UpdateDressed();
+			if (geometryChanged || !wasCreated) RebuildSceneList();
 		}
 
 		void SetShirtOn(bool isOn) override
@@ -1599,7 +1615,12 @@ namespace
 					isDollShown = true;
 					if (!hasDoll) CreateDoll();
 				}
+				EnsureDressedDoll();
 				CreateShirt(); // Put on afresh each time, so it drapes again
+			}
+			else
+			{
+				UpdateDressed();
 			}
 			RebuildSceneList();
 			UpdateCamera();
@@ -1619,6 +1640,7 @@ namespace
 			{
 				SetShirtOn(true);
 			}
+			UpdateDressed(); // The shirt's coverage of the body is left out while the links show, as in the other stages
 			UpdateLinkDebug();
 		}
 
@@ -1627,7 +1649,11 @@ namespace
 			isWireframe = isOn;
 			if (!isActive) return;
 			flagDrawing.Update(platform, *flag, isWireframe);
-			if (hasShirt) UpdateShirtDrawing();
+			if (hasShirt)
+			{
+				if (isWireframe && !shirtDrawing.wireBodyId) BuildShirtWireMesh();
+				UpdateShirtDrawing();
+			}
 			RebuildSceneList();
 		}
 
@@ -1645,6 +1671,12 @@ namespace
 		bool DumpShirtSnapshot(OUT char* outPath, size_t outPathCapacity, OUT char* outError, size_t outErrorCapacity) const override
 		{
 			if (!isDollShown || !hasDoll || !isShirtOn || !hasShirt)
+			{
+				if (outError && outErrorCapacity > 0) SafeFormat(outError, outErrorCapacity, "turn on Shirt before dumping");
+				return false;
+			}
+			auto* clothShirt = ClothGeometry();
+			if (!clothShirt)
 			{
 				if (outError && outErrorCapacity > 0) SafeFormat(outError, outErrorCapacity, "turn on Shirt before dumping");
 				return false;
@@ -1770,7 +1802,8 @@ namespace
 			t.hasShirt = hasShirt && isDollShown && isShirtOn;
 			t.doll = dollText.length() > 0 ? dollText.c_str() : (isDollShown ? "-" : "hidden");
 			t.shirt = shirtText.length() > 0 ? shirtText.c_str() : "off";
-			if (t.hasShirt)
+			auto* clothShirt = t.hasShirt ? ClothGeometry() : nullptr;
+			if (clothShirt)
 			{
 				ClothPhysicsStats shirtStats;
 				clothShirt->GetStats(shirtStats);
