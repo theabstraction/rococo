@@ -117,7 +117,7 @@ namespace Rococo::Dolls::IK
 				{
 					if (*chains[i])
 					{
-						(void)rig.GetLimbEndOffset(chains[i]); // throws if the chain is not found or not parent to child
+						(void)rig.Limbs().GetLimbEndOffset(chains[i]); // throws if the chain is not found or not parent to child
 					}
 				}
 
@@ -208,7 +208,7 @@ namespace Rococo::Dolls::IK
 					return 3.0e38f;
 				}
 
-				LimbMeasure m = rig.MeasureLimb(pose, model, arms[i].chain);
+				LimbMeasure m = rig.Limbs().MeasureLimb(pose, model, arms[i].chain);
 				return Length(worldPoint - m.rootWorld) - (m.length * settings.maxReachFraction + settings.extraReachMetres + settings.stretchMetres);
 			}
 
@@ -315,9 +315,9 @@ namespace Rococo::Dolls::IK
 			void GiveContact(const ISkeletonPose& pose, cr_m4x4 model)
 			{
 				ReachArm& arm = Arm(hand);
-				LimbMeasure m = rig.MeasureLimb(pose, model, arm.chain);
+				LimbMeasure m = rig.Limbs().MeasureLimb(pose, model, arm.chain);
 				Vec3 goal = GoalPoint(m, OUT isGoalOnSight);
-				rig.SetHandContact(arm.chain, MakeContact(goal));
+				rig.Contacts().SetHandContact(arm.chain, MakeContact(goal));
 			}
 
 			void SetState(EReachState state)
@@ -345,7 +345,7 @@ namespace Rococo::Dolls::IK
 				if (hand != EReachHand::None && hand != chosen)
 				{
 					ReachArm& old = Arm(hand);
-					rig.ClearHandContact(old.chain);
+					rig.Contacts().ClearHandContact(old.chain);
 					old.isReleasing = true;
 				}
 
@@ -353,12 +353,12 @@ namespace Rococo::Dolls::IK
 				arm.isReleasing = false;
 				if (!arm.hasSavedOffset)
 				{
-					arm.savedOffset = rig.GetLimbEndOffset(arm.chain);
+					arm.savedOffset = rig.Limbs().GetLimbEndOffset(arm.chain);
 					arm.hasSavedOffset = true;
 				}
 
 				Vec3 palm = (arm.palm.x == 0 && arm.palm.y == 0 && arm.palm.z == 0) ? arm.savedOffset : arm.palm;
-				rig.SetLimbEndOffset(arm.chain, t.kind == EReachKind::Press ? arm.fingertip : palm);
+				rig.Limbs().SetLimbEndOffset(arm.chain, t.kind == EReachKind::Press ? arm.fingertip : palm);
 
 				target = t;
 				hand = chosen;
@@ -411,7 +411,7 @@ namespace Rococo::Dolls::IK
 					return;
 				}
 
-				rig.ClearHandContact(Arm(hand).chain);
+				rig.Contacts().ClearHandContact(Arm(hand).chain);
 				SetState(EReachState::Releasing);
 			}
 
@@ -420,7 +420,7 @@ namespace Rococo::Dolls::IK
 			{
 				if (arm.hasSavedOffset)
 				{
-					rig.SetLimbEndOffset(arm.chain, arm.savedOffset);
+					rig.Limbs().SetLimbEndOffset(arm.chain, arm.savedOffset);
 					arm.hasSavedOffset = false;
 				}
 				arm.isReleasing = false;
@@ -435,7 +435,7 @@ namespace Rococo::Dolls::IK
 
 				for (auto& arm : arms)
 				{
-					if (arm.isReleasing && !rig.HasHandContact(arm.chain))
+					if (arm.isReleasing && !rig.Contacts().HasHandContact(arm.chain))
 					{
 						Restore(arm);
 					}
@@ -448,7 +448,7 @@ namespace Rococo::Dolls::IK
 				}
 
 				ReachArm& arm = Arm(hand);
-				HandContactStatus cs = rig.GetHandContactStatus(arm.chain);
+				HandContactStatus cs = rig.Contacts().GetHandContactStatus(arm.chain);
 				status.weight = cs.weight;
 				if (cs.isSolved)
 				{

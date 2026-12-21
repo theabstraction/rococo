@@ -428,7 +428,7 @@ namespace Rococo::Dolls
 			void AttachToDollHand(ROID propId, ROID dollId, const fstring& chainBones, const Vec3& position, const Vec3& axisZ, const Vec3& axisY) override
 			{
 				Matrix4x4 handFrame;
-				WithRig("AttachToDollHand", dollId, [&](IK::IDollRig& rig) { handFrame = rig.LimbEndFrame(chainBones); });
+				WithRig("AttachToDollHand", dollId, [&](IK::IDollRig& rig) { handFrame = rig.Limbs().LimbEndFrame(chainBones); });
 
 				DollBody body = GetDollBody("AttachToDollHand", dollId);
 				auto endBone = LastBoneName(chainBones);
@@ -472,7 +472,7 @@ namespace Rococo::Dolls
 
 			void GetLimbEndFrame(ROID dollId, const fstring& chainBones, Matrix4x4& frame) override
 			{
-				WithRig("GetLimbEndFrame", dollId, [&](IK::IDollRig& rig) { frame = rig.LimbEndFrame(chainBones); });
+				WithRig("GetLimbEndFrame", dollId, [&](IK::IDollRig& rig) { frame = rig.Limbs().LimbEndFrame(chainBones); });
 			}
 
 			void GetPropPointWorld(ROID propId, const Vec3& propPoint, Vec3& worldPoint) override
@@ -492,7 +492,7 @@ namespace Rococo::Dolls
 				Vec3 anchorPoint;
 				TransformPosition(s.socket, propPoint, OUT anchorPoint);
 				HString anchor = s.boneName;
-				WithRig("SetLimbTargetOnProp", dollId, [&](IK::IDollRig& rig) { rig.SetLimbTargetOnBone(chainBones, anchor, anchorPoint, pole, weight); });
+				WithRig("SetLimbTargetOnProp", dollId, [&](IK::IDollRig& rig) { rig.Limbs().SetLimbTargetOnBone(chainBones, anchor, anchorPoint, pole, weight); });
 				DropPairedLimb(dollId, chainBones);
 				NoteHostArm(dollId, chainBones, weight > 0);
 			}
@@ -504,7 +504,7 @@ namespace Rococo::Dolls
 				TransformDirection(s.socket, fingers, OUT anchorFingers);
 				TransformDirection(s.socket, palm, OUT anchorPalm);
 				HString anchor = s.boneName;
-				WithRig("SetLimbEndOrientationOnProp", dollId, [&](IK::IDollRig& rig) { rig.SetLimbEndOrientationOnBone(chainBones, anchor, anchorFingers, anchorPalm, weight); });
+				WithRig("SetLimbEndOrientationOnProp", dollId, [&](IK::IDollRig& rig) { rig.Limbs().SetLimbEndOrientationOnBone(chainBones, anchor, anchorFingers, anchorPalm, weight); });
 				NoteHostArm(dollId, chainBones, weight > 0);
 			}
 
@@ -696,12 +696,12 @@ namespace Rococo::Dolls
 					Vec3 point;
 					if (TryGetPairedPoint(b.pairedLook, OUT point))
 					{
-						b.rig->SetLookAt(point, b.pairedLook.weight);
+						b.rig->LookAt().SetLookAt(point, b.pairedLook.weight);
 					}
 					else
 					{
 						b.hasPairedLook = false;
-						b.rig->ClearLookAt();
+						b.rig->LookAt().ClearLookAt();
 					}
 				}
 
@@ -711,14 +711,14 @@ namespace Rococo::Dolls
 					Vec3 point;
 					if (TryGetPairedPoint(p, OUT point))
 					{
-						b.rig->SetLimbTargetBending(p.chain, point, p.weight);
+						b.rig->Limbs().SetLimbTargetBending(p.chain, point, p.weight);
 						i++;
 					}
 					else
 					{
 						HString chain = p.chain;
 						b.pairedLimbs.erase(b.pairedLimbs.begin() + (ptrdiff_t)i);
-						b.rig->ClearLimbTarget(chain);
+						b.rig->Limbs().ClearLimbTarget(chain);
 						NoteHostArm(b.id, chain, false);
 					}
 				}
@@ -864,32 +864,32 @@ namespace Rococo::Dolls
 
 			void SetLookAt(ROID entityId, const Vec3& target, float weight) override
 			{
-				WithRig("SetLookAt", entityId, [&target, weight](IK::IDollRig& rig) { rig.SetLookAt(target, weight); });
+				WithRig("SetLookAt", entityId, [&target, weight](IK::IDollRig& rig) { rig.LookAt().SetLookAt(target, weight); });
 				DropPairedLook(entityId);
 			}
 
 			void ClearLookAt(ROID entityId) override
 			{
-				WithRig("ClearLookAt", entityId, [](IK::IDollRig& rig) { rig.ClearLookAt(); });
+				WithRig("ClearLookAt", entityId, [](IK::IDollRig& rig) { rig.LookAt().ClearLookAt(); });
 				DropPairedLook(entityId);
 			}
 
 			void SetLookAtBones(ROID entityId, const fstring& chainBones, const fstring& eyeBones) override
 			{
-				WithRig("SetLookAtBones", entityId, [&chainBones, &eyeBones](IK::IDollRig& rig) { rig.SetLookAtBones(chainBones, eyeBones); });
+				WithRig("SetLookAtBones", entityId, [&chainBones, &eyeBones](IK::IDollRig& rig) { rig.LookAt().SetLookAtBones(chainBones, eyeBones); });
 			}
 
 			void SetLookAtLimits(ROID entityId, Degrees yaw, Degrees pitchUp, Degrees pitchDown, Degrees eyeYaw, Degrees eyePitch) override
 			{
 				WithRig("SetLookAtLimits", entityId, [=](IK::IDollRig& rig)
 					{
-						IK::LookAtSettings settings = rig.GetLookAtSettings();
+						IK::LookAtSettings settings = rig.LookAt().GetLookAtSettings();
 						settings.yawLimit = ValidAngle("SetLookAtLimits", yaw, 180.0f);
 						settings.pitchUpLimit = ValidAngle("SetLookAtLimits", pitchUp, 89.0f);
 						settings.pitchDownLimit = ValidAngle("SetLookAtLimits", pitchDown, 89.0f);
 						settings.eyeYawLimit = ValidAngle("SetLookAtLimits", eyeYaw, 90.0f);
 						settings.eyePitchLimit = ValidAngle("SetLookAtLimits", eyePitch, 89.0f);
-						rig.SetLookAtSettings(settings);
+						rig.LookAt().SetLookAtSettings(settings);
 					}
 				);
 			}
@@ -917,10 +917,10 @@ namespace Rococo::Dolls
 			{
 				WithRig("SetLookAtRates", entityId, [=](IK::IDollRig& rig)
 					{
-						IK::LookAtSettings settings = rig.GetLookAtSettings();
+						IK::LookAtSettings settings = rig.LookAt().GetLookAtSettings();
 						settings.turnRate = ValidRange("SetLookAtRates", "turnRate", turnRate, 1000.0f);
 						settings.blendRate = ValidRange("SetLookAtRates", "blendRate", blendRate, 1000.0f);
-						rig.SetLookAtSettings(settings);
+						rig.LookAt().SetLookAtSettings(settings);
 					}
 				);
 			}
@@ -939,25 +939,25 @@ namespace Rococo::Dolls
 
 			void EnableFootIK(ROID entityId, boolean32 isEnabled) override
 			{
-				WithRig("EnableFootIK", entityId, [isEnabled](IK::IDollRig& rig) { rig.EnableFootIK(isEnabled ? true : false); });
+				WithRig("EnableFootIK", entityId, [isEnabled](IK::IDollRig& rig) { rig.Feet().EnableFootIK(isEnabled ? true : false); });
 			}
 
 			void SetFootBones(ROID entityId, const fstring& leftLeg, const fstring& rightLeg, const fstring& pelvis) override
 			{
-				WithRig("SetFootBones", entityId, [&](IK::IDollRig& rig) { rig.SetFootBones(leftLeg, rightLeg, pelvis); });
+				WithRig("SetFootBones", entityId, [&](IK::IDollRig& rig) { rig.Feet().SetFootBones(leftLeg, rightLeg, pelvis); });
 			}
 
 			void SetFootLimits(ROID entityId, float maxPelvisDrop, float maxPelvisRaise, float maxStepUp, float maxStepDown, Degrees maxFootTilt) override
 			{
 				WithRig("SetFootLimits", entityId, [=](IK::IDollRig& rig)
 					{
-						IK::FootSettings settings = rig.GetFootSettings();
+						IK::FootSettings settings = rig.Feet().GetFootSettings();
 						settings.maxPelvisDrop = ValidRange("SetFootLimits", "maxPelvisDrop", maxPelvisDrop, 2.0f);
 						settings.maxPelvisRaise = ValidRange("SetFootLimits", "maxPelvisRaise", maxPelvisRaise, 2.0f);
 						settings.maxStepUp = ValidRange("SetFootLimits", "maxStepUp", maxStepUp, 2.0f);
 						settings.maxStepDown = ValidRange("SetFootLimits", "maxStepDown", maxStepDown, 2.0f);
 						settings.maxFootTilt = ValidAngle("SetFootLimits", maxFootTilt, 80.0f);
-						rig.SetFootSettings(settings);
+						rig.Feet().SetFootSettings(settings);
 					}
 				);
 			}
@@ -966,10 +966,10 @@ namespace Rococo::Dolls
 			{
 				WithRig("SetFootRates", entityId, [=](IK::IDollRig& rig)
 					{
-						IK::FootSettings settings = rig.GetFootSettings();
+						IK::FootSettings settings = rig.Feet().GetFootSettings();
 						settings.rate = ValidRange("SetFootRates", "rate", rate, 1000.0f);
 						settings.blendRate = ValidRange("SetFootRates", "blendRate", blendRate, 1000.0f);
-						rig.SetFootSettings(settings);
+						rig.Feet().SetFootSettings(settings);
 					}
 				);
 			}
@@ -982,9 +982,9 @@ namespace Rococo::Dolls
 						{
 							Throw(0, "SetLegStretch: maxStretch was %g. It has to be in the range 0.5 to 1", maxStretch);
 						}
-						IK::FootSettings settings = rig.GetFootSettings();
+						IK::FootSettings settings = rig.Feet().GetFootSettings();
 						settings.maxLegStretch = maxStretch;
-						rig.SetFootSettings(settings);
+						rig.Feet().SetFootSettings(settings);
 					}
 				);
 			}
@@ -996,14 +996,14 @@ namespace Rococo::Dolls
 
 			void SetLimbTarget(ROID entityId, const fstring& chainBones, const Vec3& target, const Vec3& pole, float weight) override
 			{
-				WithRig("SetLimbTarget", entityId, [&](IK::IDollRig& rig) { rig.SetLimbTarget(chainBones, target, pole, weight); });
+				WithRig("SetLimbTarget", entityId, [&](IK::IDollRig& rig) { rig.Limbs().SetLimbTarget(chainBones, target, pole, weight); });
 				DropPairedLimb(entityId, chainBones);
 				NoteHostArm(entityId, chainBones, weight > 0);
 			}
 
 			void ClearLimbTarget(ROID entityId, const fstring& chainBones) override
 			{
-				WithRig("ClearLimbTarget", entityId, [&](IK::IDollRig& rig) { rig.ClearLimbTarget(chainBones); });
+				WithRig("ClearLimbTarget", entityId, [&](IK::IDollRig& rig) { rig.Limbs().ClearLimbTarget(chainBones); });
 				DropPairedLimb(entityId, chainBones);
 				NoteHostArm(entityId, chainBones, false);
 			}
@@ -1011,7 +1011,7 @@ namespace Rococo::Dolls
 			float GetLimbWeight(ROID entityId, const fstring& chainBones) override
 			{
 				float weight = 0;
-				WithRig("GetLimbWeight", entityId, [&](IK::IDollRig& rig) { weight = rig.LimbWeight(chainBones); });
+				WithRig("GetLimbWeight", entityId, [&](IK::IDollRig& rig) { weight = rig.Limbs().LimbWeight(chainBones); });
 				return weight;
 			}
 
@@ -1019,51 +1019,51 @@ namespace Rococo::Dolls
 			{
 				WithRig("SetHandRates", entityId, [=](IK::IDollRig& rig)
 					{
-						IK::HandSettings settings = rig.GetHandSettings();
+						IK::HandSettings settings = rig.Limbs().GetHandSettings();
 						settings.limbBlendRate = ValidRange("SetHandRates", "limbBlendRate", limbBlendRate, 1000.0f);
 						settings.gripBlendRate = ValidRange("SetHandRates", "gripBlendRate", gripBlendRate, 1000.0f);
-						rig.SetHandSettings(settings);
+						rig.Limbs().SetHandSettings(settings);
 					}
 				);
 			}
 
 			void SetLimbEndOrientation(ROID entityId, const fstring& chainBones, const Vec3& fingers, const Vec3& palm, float weight) override
 			{
-				WithRig("SetLimbEndOrientation", entityId, [&](IK::IDollRig& rig) { rig.SetLimbEndOrientation(chainBones, fingers, palm, weight); });
+				WithRig("SetLimbEndOrientation", entityId, [&](IK::IDollRig& rig) { rig.Limbs().SetLimbEndOrientation(chainBones, fingers, palm, weight); });
 				NoteHostArm(entityId, chainBones, weight > 0);
 			}
 
 			void SetLimbEndOffset(ROID entityId, const fstring& chainBones, const Vec3& localOffset) override
 			{
-				WithRig("SetLimbEndOffset", entityId, [&](IK::IDollRig& rig) { rig.SetLimbEndOffset(chainBones, localOffset); });
+				WithRig("SetLimbEndOffset", entityId, [&](IK::IDollRig& rig) { rig.Limbs().SetLimbEndOffset(chainBones, localOffset); });
 			}
 
 			void SetWristLimits(ROID entityId, Degrees maxSwing, Degrees maxTwist) override
 			{
 				WithRig("SetWristLimits", entityId, [=](IK::IDollRig& rig)
 					{
-						IK::HandSettings settings = rig.GetHandSettings();
+						IK::HandSettings settings = rig.Limbs().GetHandSettings();
 						settings.maxWristSwing = ValidAngle("SetWristLimits", maxSwing, 180.0f);
 						settings.maxForearmTwist = ValidAngle("SetWristLimits", maxTwist, 180.0f);
-						rig.SetHandSettings(settings);
+						rig.Limbs().SetHandSettings(settings);
 					}
 				);
 			}
 
 			void SetGrip(ROID entityId, const fstring& fingers, float curl, float weight) override
 			{
-				WithRig("SetGrip", entityId, [&](IK::IDollRig& rig) { rig.SetGrip(fingers, curl, weight); });
+				WithRig("SetGrip", entityId, [&](IK::IDollRig& rig) { rig.Grips().SetGrip(fingers, curl, weight); });
 			}
 
 			void ClearGrip(ROID entityId, const fstring& fingers) override
 			{
-				WithRig("ClearGrip", entityId, [&](IK::IDollRig& rig) { rig.ClearGrip(fingers); });
+				WithRig("ClearGrip", entityId, [&](IK::IDollRig& rig) { rig.Grips().ClearGrip(fingers); });
 			}
 
 			float GetGripWeight(ROID entityId, const fstring& fingers) override
 			{
 				float weight = 0;
-				WithRig("GetGripWeight", entityId, [&](IK::IDollRig& rig) { weight = rig.GripWeight(fingers); });
+				WithRig("GetGripWeight", entityId, [&](IK::IDollRig& rig) { weight = rig.Grips().GripWeight(fingers); });
 				return weight;
 			}
 
@@ -1071,41 +1071,41 @@ namespace Rococo::Dolls
 			{
 				WithRig("SetGripLimits", entityId, [=](IK::IDollRig& rig)
 					{
-						IK::HandSettings settings = rig.GetHandSettings();
+						IK::HandSettings settings = rig.Limbs().GetHandSettings();
 						settings.maxCurl[0] = ValidAngle("SetGripLimits", joint1, 180.0f);
 						settings.maxCurl[1] = ValidAngle("SetGripLimits", joint2, 180.0f);
 						settings.maxCurl[2] = ValidAngle("SetGripLimits", joint3, 180.0f);
 						settings.maxCurl[3] = ValidAngle("SetGripLimits", joint4, 180.0f);
-						rig.SetHandSettings(settings);
+						rig.Limbs().SetHandSettings(settings);
 					}
 				);
 			}
 
 			void SetReachBones(ROID entityId, const fstring& chainBones, const fstring& clavicleBone) override
 			{
-				WithRig("SetReachBones", entityId, [&](IK::IDollRig& rig) { rig.SetLimbReachBones(chainBones, clavicleBone); });
+				WithRig("SetReachBones", entityId, [&](IK::IDollRig& rig) { rig.Reach().SetLimbReachBones(chainBones, clavicleBone); });
 			}
 
 			void ClearReachBones(ROID entityId, const fstring& chainBones) override
 			{
-				WithRig("ClearReachBones", entityId, [&](IK::IDollRig& rig) { rig.ClearLimbReachBones(chainBones); });
+				WithRig("ClearReachBones", entityId, [&](IK::IDollRig& rig) { rig.Reach().ClearLimbReachBones(chainBones); });
 			}
 
 			void SetReachSpine(ROID entityId, const fstring& spineBones) override
 			{
-				WithRig("SetReachSpine", entityId, [&](IK::IDollRig& rig) { rig.SetReachSpine(spineBones); });
+				WithRig("SetReachSpine", entityId, [&](IK::IDollRig& rig) { rig.Reach().SetReachSpine(spineBones); });
 			}
 
 			void SetReachLimits(ROID entityId, float startFraction, Degrees maxClavicleTurn, Degrees maxSpineTurn, float blendRate) override
 			{
 				WithRig("SetReachLimits", entityId, [=](IK::IDollRig& rig)
 					{
-						IK::ReachSettings settings = rig.GetReachSettings();
+						IK::ReachSettings settings = rig.Reach().GetReachSettings();
 						settings.startFraction = ValidRange("SetReachLimits", "startFraction", startFraction, 1.0f);
 						settings.maxClavicleTurn = Degrees{ ValidAngle("SetReachLimits", maxClavicleTurn, 90.0f) };
 						settings.maxSpineTurn = Degrees{ ValidAngle("SetReachLimits", maxSpineTurn, 90.0f) };
 						settings.blendRate = ValidRange("SetReachLimits", "blendRate", blendRate, 1000.0f);
-						rig.SetReachSettings(settings);
+						rig.Reach().SetReachSettings(settings);
 					}
 				);
 			}
@@ -1150,7 +1150,7 @@ namespace Rococo::Dolls
 				t.blendRate = contact.blendRate;
 				t.maxReachFraction = contact.maxReachFraction;
 				t.palmOffset = contact.palmOffset;
-				WithRig("SetHandContact", entityId, [&](IK::IDollRig& rig) { rig.SetHandContact(chainBones, t); });
+				WithRig("SetHandContact", entityId, [&](IK::IDollRig& rig) { rig.Contacts().SetHandContact(chainBones, t); });
 				DropPairedLimb(entityId, chainBones);
 				NoteHostArm(entityId, chainBones, t.kind != IK::EHandContactKind::None && t.weight > 0);
 			}
@@ -1158,7 +1158,7 @@ namespace Rococo::Dolls
 			void ClearHandContact(ROID entityId, const fstring& chainBones) override
 			{
 				bool hadContact = false;
-				WithRig("ClearHandContact", entityId, [&](IK::IDollRig& rig) { hadContact = rig.HasHandContact(chainBones); rig.ClearHandContact(chainBones); });
+				WithRig("ClearHandContact", entityId, [&](IK::IDollRig& rig) { hadContact = rig.Contacts().HasHandContact(chainBones); rig.Contacts().ClearHandContact(chainBones); });
 				if (hadContact)
 				{
 					NoteHostArm(entityId, chainBones, false);
@@ -1168,7 +1168,7 @@ namespace Rococo::Dolls
 			boolean32 HasHandContact(ROID entityId, const fstring& chainBones) override
 			{
 				bool hasContact = false;
-				WithRig("HasHandContact", entityId, [&](IK::IDollRig& rig) { hasContact = rig.HasHandContact(chainBones); });
+				WithRig("HasHandContact", entityId, [&](IK::IDollRig& rig) { hasContact = rig.Contacts().HasHandContact(chainBones); });
 				return hasContact ? 1 : 0;
 			}
 
@@ -1260,7 +1260,7 @@ namespace Rococo::Dolls
 					}
 
 					cstr chain = b.reach->ArmChain(i == 0 ? IK::EReachHand::Left : IK::EReachHand::Right);
-					if (*chain == 0 || !b.rig->HasHandContact(chain))
+					if (*chain == 0 || !b.rig->Contacts().HasHandContact(chain))
 					{
 						b.reachTookArm[i] = false;
 						if (*chain) NoteHostArm(b.id, chain, false);
@@ -1437,12 +1437,12 @@ namespace Rococo::Dolls
 				default:
 					Throw(0, "IDollHouse.SetPosture: unknown posture %d", (int)posture);
 				}
-				WithRig("SetPosture", entityId, [p](IK::IDollRig& rig) { rig.SetPosture(p); });
+				WithRig("SetPosture", entityId, [p](IK::IDollRig& rig) { rig.Posture().SetPosture(p); });
 			}
 
 			Rococo::MPlat::EPostureInterop GetPosture(ROID entityId) override
 			{
-				switch (GetRig("GetPosture", entityId).GetPosture())
+				switch (GetRig("GetPosture", entityId).Posture().GetPosture())
 				{
 				case IK::EPosture::Crouching: return Rococo::MPlat::EPostureInterop::Crouching;
 				case IK::EPosture::Seated:    return Rococo::MPlat::EPostureInterop::Seated;
@@ -1452,7 +1452,7 @@ namespace Rococo::Dolls
 
 			void GetPostureSettings(ROID entityId, Rococo::Dolls::PostureConfig& out) override
 			{
-				const IK::PostureSettings& s = GetRig("GetPostureSettings", entityId).GetPostureSettings();
+				const IK::PostureSettings& s = GetRig("GetPostureSettings", entityId).Posture().GetPostureSettings();
 				out.crouchDropMetres = s.crouchDropMetres;
 				out.seatDropMetres = s.seatDropMetres;
 				out.blendRate = s.blendRate;
@@ -1470,7 +1470,7 @@ namespace Rococo::Dolls
 				s.crouchSpeedFraction = in.crouchSpeedFraction;
 				s.crouchSpinePitch = in.crouchSpinePitch;
 				s.seatSpinePitch = in.seatSpinePitch;
-				WithRig("SetPostureSettings", entityId, [&s](IK::IDollRig& rig) { rig.SetPostureSettings(s); });
+				WithRig("SetPostureSettings", entityId, [&s](IK::IDollRig& rig) { rig.Posture().SetPostureSettings(s); });
 			}
 
 			// ---- Two dolls ----
@@ -1564,7 +1564,7 @@ namespace Rococo::Dolls
 					Throw(0, "IDollHouse.SetLookAtDoll: the bone '%s' of entity #%llX has no world position", (cstr) targetBoneName, (unsigned long long) targetDollId.Value());
 				}
 
-				WithRig("SetLookAtDoll", viewerId, [&](IK::IDollRig& rig) { rig.SetLookAt(point, p.weight); });
+				WithRig("SetLookAtDoll", viewerId, [&](IK::IDollRig& rig) { rig.LookAt().SetLookAt(point, p.weight); });
 				IKBody& b = GetIKBody("SetLookAtDoll", viewerId);
 				b.pairedLook = p;
 				b.hasPairedLook = true;
@@ -1588,7 +1588,7 @@ namespace Rococo::Dolls
 				}
 
 				// The rig checks the chain and makes its slot now, so a bad chain throws here and not in a later frame
-				WithRig(functionName, entityId, [&](IK::IDollRig& rig) { rig.SetLimbTargetBending(limbChain, point, p.weight); });
+				WithRig(functionName, entityId, [&](IK::IDollRig& rig) { rig.Limbs().SetLimbTargetBending(limbChain, point, p.weight); });
 
 				IKBody& b = GetIKBody(functionName, entityId);
 				for (auto& q : b.pairedLimbs)
@@ -1632,14 +1632,14 @@ namespace Rococo::Dolls
 				if (b->hasPairedLook)
 				{
 					b->hasPairedLook = false;
-					b->rig->ClearLookAt();
+					b->rig->LookAt().ClearLookAt();
 				}
 
 				std::vector<IKBody::PairedTarget> limbs;
 				limbs.swap(b->pairedLimbs);
 				for (auto& p : limbs)
 				{
-					b->rig->ClearLimbTarget(p.chain);
+					b->rig->Limbs().ClearLimbTarget(p.chain);
 					NoteHostArm(entityId, p.chain, false);
 				}
 			}
@@ -1701,32 +1701,32 @@ namespace Rococo::Dolls
 			{
 				WithRig("SetFootPushLift", entityId, [=](IK::IDollRig& rig)
 					{
-						IK::FootSettings settings = rig.GetFootSettings();
+						IK::FootSettings settings = rig.Feet().GetFootSettings();
 						settings.allowPelvisLift = isEnabled ? true : false;
 						settings.maxPelvisLift = ValidRange("SetFootPushLift", "maxPelvisLift", maxPelvisLift, 2.0f);
-						rig.SetFootSettings(settings);
+						rig.Feet().SetFootSettings(settings);
 					}
 				);
 			}
 
 			void ApplySpineImpulse(ROID entityId, Degrees pitchRate, Degrees rollRate, Degrees yawRate) override
 			{
-				WithRig("ApplySpineImpulse", entityId, [=](IK::IDollRig& rig) { rig.ApplySpineImpulse(pitchRate, rollRate, yawRate); });
+				WithRig("ApplySpineImpulse", entityId, [=](IK::IDollRig& rig) { rig.Springs().ApplySpineImpulse(pitchRate, rollRate, yawRate); });
 			}
 
 			void ApplyHeadImpulse(ROID entityId, Degrees pitchRate, Degrees yawRate) override
 			{
-				WithRig("ApplyHeadImpulse", entityId, [=](IK::IDollRig& rig) { rig.ApplyHeadImpulse(pitchRate, yawRate); });
+				WithRig("ApplyHeadImpulse", entityId, [=](IK::IDollRig& rig) { rig.Springs().ApplyHeadImpulse(pitchRate, yawRate); });
 			}
 
 			void ApplyLimbImpulse(ROID entityId, const fstring& chainBones, const Vec3& worldVelocity) override
 			{
-				WithRig("ApplyLimbImpulse", entityId, [&](IK::IDollRig& rig) { rig.ApplyLimbImpulse(chainBones, worldVelocity); });
+				WithRig("ApplyLimbImpulse", entityId, [&](IK::IDollRig& rig) { rig.Springs().ApplyLimbImpulse(chainBones, worldVelocity); });
 			}
 
 			void GetSpringSettings(ROID entityId, Rococo::Dolls::SpringConfig& out) override
 			{
-				const IK::SpringSettings& s = GetRig("GetSpringSettings", entityId).GetSpringSettings();
+				const IK::SpringSettings& s = GetRig("GetSpringSettings", entityId).Springs().GetSpringSettings();
 				out.stiffness = s.stiffness;
 				out.damping = s.damping;
 				out.maxAngle = s.maxAngle;
@@ -1740,17 +1740,17 @@ namespace Rococo::Dolls
 				s.damping = in.damping;
 				s.maxAngle = in.maxAngle;
 				s.maxOffset = in.maxOffset;
-				WithRig("SetSpringSettings", entityId, [&s](IK::IDollRig& rig) { rig.SetSpringSettings(s); });
+				WithRig("SetSpringSettings", entityId, [&s](IK::IDollRig& rig) { rig.Springs().SetSpringSettings(s); });
 			}
 
 			void SetBreathingBones(ROID entityId, const fstring& chestBones, const fstring& shoulderBones) override
 			{
-				WithRig("SetBreathingBones", entityId, [&](IK::IDollRig& rig) { rig.SetBreathingBones(chestBones, shoulderBones); });
+				WithRig("SetBreathingBones", entityId, [&](IK::IDollRig& rig) { rig.Breathing().SetBreathingBones(chestBones, shoulderBones); });
 			}
 
 			void GetBreathingSettings(ROID entityId, Rococo::Dolls::BreathConfig& out) override
 			{
-				const IK::BreathingSettings& s = GetRig("GetBreathingSettings", entityId).GetBreathingSettings();
+				const IK::BreathingSettings& s = GetRig("GetBreathingSettings", entityId).Breathing().GetBreathingSettings();
 				out.enabled = s.enabled ? 1 : 0;
 				out.rateHz = s.rateHz;
 				out.chestPitch = s.chestPitch;
@@ -1770,17 +1770,17 @@ namespace Rococo::Dolls
 				s.exertedRateScale = in.exertedRateScale;
 				s.exertedDepthScale = in.exertedDepthScale;
 				s.exertion = in.exertion;
-				WithRig("SetBreathingSettings", entityId, [&s](IK::IDollRig& rig) { rig.SetBreathingSettings(s); });
+				WithRig("SetBreathingSettings", entityId, [&s](IK::IDollRig& rig) { rig.Breathing().SetBreathingSettings(s); });
 			}
 
 			void SetEyeBones(ROID entityId, const fstring& eyeBones) override
 			{
-				WithRig("SetEyeBones", entityId, [&eyeBones](IK::IDollRig& rig) { rig.SetEyeBones(eyeBones); });
+				WithRig("SetEyeBones", entityId, [&eyeBones](IK::IDollRig& rig) { rig.Eyes().SetEyeBones(eyeBones); });
 			}
 
 			void GetEyeSettings(ROID entityId, Rococo::Dolls::EyeConfig& out) override
 			{
-				const IK::EyeSettings& s = GetRig("GetEyeSettings", entityId).GetEyeSettings();
+				const IK::EyeSettings& s = GetRig("GetEyeSettings", entityId).Eyes().GetEyeSettings();
 				out.maxYaw = s.maxYaw;
 				out.maxPitch = s.maxPitch;
 				out.trackRate = s.trackRate;
@@ -1798,12 +1798,12 @@ namespace Rococo::Dolls
 				s.saccadeSeconds = in.saccadeSeconds;
 				s.saccadeAmplitude = in.saccadeAmplitude;
 				s.saccadeSeed = in.saccadeSeed;
-				WithRig("SetEyeSettings", entityId, [&s](IK::IDollRig& rig) { rig.SetEyeSettings(s); });
+				WithRig("SetEyeSettings", entityId, [&s](IK::IDollRig& rig) { rig.Eyes().SetEyeSettings(s); });
 			}
 
 			void SetWalkSpine(ROID entityId, const fstring& spineBones) override
 			{
-				WithRig("SetWalkSpine", entityId, [&spineBones](IK::IDollRig& rig) { rig.SetLeanSpine(spineBones); });
+				WithRig("SetWalkSpine", entityId, [&spineBones](IK::IDollRig& rig) { rig.Spine().SetLeanSpine(spineBones); });
 			}
 
 			// ---- Procedural walking, see rococo.dolls.walk.h ----

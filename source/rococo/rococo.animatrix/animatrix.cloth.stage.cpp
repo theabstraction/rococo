@@ -223,18 +223,18 @@ namespace
 		return MaterialVertexData::Untextured(RGBAb(tint.red, tint.green, tint.blue, 255), bodiceMaterial.gloss);
 	}
 
-	MaterialVertexData ShirtBodyMaterial(const MaterialVertexData& baseMaterial, const ShirtGuiSettings& settings)
+	MaterialVertexData ShirtBodyMaterial(const MaterialVertexData& baseMaterial, const ShirtSettings& settings)
 	{
 		return settings.useCustomBodyColour ? MakeTintedMaterial(baseMaterial, settings.customBodyColour) : MakeSleeveMaterial(baseMaterial, settings.bodyColour);
 	}
 
 	// The cuffs' material: the sleeves' for Match, else the preset colour, as the sleeves take theirs
-		MaterialVertexData ShirtSleeveMaterial(const MaterialVertexData& bodyMaterial, const ShirtGuiSettings& settings)
+		MaterialVertexData ShirtSleeveMaterial(const MaterialVertexData& bodyMaterial, const ShirtSettings& settings)
 	{
 		return settings.useCustomSleeveColour ? MakeTintedMaterial(bodyMaterial, settings.customSleeveColour) : MakeSleeveMaterial(bodyMaterial, settings.sleeveColour);
 	}
 
-MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, const ShirtGuiSettings& settings)
+MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, const ShirtSettings& settings)
 	{
 		MaterialVertexData sleeveMaterial = settings.useCustomSleeveColour ? MakeTintedMaterial(bodyMaterial, settings.customSleeveColour) : MakeSleeveMaterial(bodyMaterial, settings.sleeveColour);
 		if (settings.useCustomCuffColour) return MakeTintedMaterial(bodyMaterial, settings.customCuffColour);
@@ -625,14 +625,14 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 		float clothGloss = 0.05f;   // The gloss of the hanging cloth, chosen in the Clothing panel or by (Clothing (ClothGloss ...))
 		MaterialVertexData shirtMaterial = MaterialVertexData::Untextured(SHIRT_FLAT_COLOUR, 0.05f);
 		bool isShirtWoven = false;                  // The shirt is drawn with the weave shader, dyed with its vertex colours
-		ShirtGuiSettings shirtSettings;             // The tailored shirt's fit and sleeve colour
+		ShirtSettings shirtSettings;             // The tailored shirt's fit and sleeve colour
 		bool showTrousers = false;
 		AutoFree<ISkinnedTrousers> trousers = CreateSkinnedTrousers();
 		bool showSoles = false;
 		AutoFree<IShoeSoles> soles = CreateShoeSoles();
-		SolesGuiSettings solesSettings;
+		SolesSettings solesSettings;
 		SoleLiftState soleLift;
-		TrousersGuiSettings trousersSettings;
+		TrousersSettings trousersSettings;
 		int32 trouserSkinLinkDebug = 0; // ESkinLinkDebug of the trousers' skin link debug draw
 		std::vector<uint8> shirtSleeveTriangles;    // 1 for each shirt triangle of a sleeve, in the physics' triangle order
 		HString materialText;
@@ -1898,7 +1898,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 
 		float ClothGloss() const override { return clothGloss; }
 
-		void SetSolesSettings(const SolesGuiSettings& settings) override
+		void SetSolesSettings(const SolesSettings& settings) override
 		{
 			bool shapeChanged = fabsf(settings.soleHeight - solesSettings.soleHeight) > 1.0e-5f || fabsf(settings.toeRise - solesSettings.toeRise) > 1.0e-5f || fabsf(settings.heelElevation - solesSettings.heelElevation) > 1.0e-5f || settings.upperStyle != solesSettings.upperStyle || fabsf(settings.collarHeight - solesSettings.collarHeight) > 1.0e-5f || (settings.upperStyle == EShoeUpperStyle::Boot && fabsf(settings.bootHeight - solesSettings.bootHeight) > 1.0e-5f);
 			solesSettings = settings;
@@ -1927,7 +1927,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			RebuildSceneList();
 		}
 
-		void SetTrousersSettings(const TrousersGuiSettings& settings, bool showIfOff) override
+		void SetTrousersSettings(const TrousersSettings& settings, bool showIfOff) override
 		{
 			bool geometryChanged = settings.length != trousersSettings.length || fabsf(settings.fit - trousersSettings.fit) > 1.0e-4f;
 			trousersSettings = settings;
@@ -1968,7 +1968,7 @@ MaterialVertexData ShirtCuffMaterial(const MaterialVertexData& bodyMaterial, con
 			UpdateCamera();
 		}
 
-		void SetShirtSettings(const ShirtGuiSettings& settings, bool showIfOff) override
+		void SetShirtSettings(const ShirtSettings& settings, bool showIfOff) override
 		{
 			bool geometryChanged =
 				fabsf(shirtSettings.narrowness - settings.narrowness) > 1.0e-4f ||

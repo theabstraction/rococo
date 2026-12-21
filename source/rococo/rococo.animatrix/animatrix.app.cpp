@@ -572,17 +572,17 @@ namespace
 		{
 			StageTelemetry t{};
 			stage->GetTelemetry(t);
-			ShirtGuiSettings shirt = t.shirt;
+			ShirtSettings shirt = t.shirt;
 			shirt.gloss = config.clothing.shirt;
 			stage->SetShirtSettings(shirt, false);
 			weaponStage->SetShirtSettings(shirt, false);
 			clothStage->SetShirtSettings(shirt, false);
-			TrousersGuiSettings trousers = t.trousers;
+			TrousersSettings trousers = t.trousers;
 			trousers.gloss = config.clothing.trousers;
 			stage->SetTrousersSettings(trousers, false);
 			weaponStage->SetTrousersSettings(trousers, false);
 			clothStage->SetTrousersSettings(trousers, false);
-			SolesGuiSettings soles = t.soles;
+			SolesSettings soles = t.soles;
 			soles.soleGloss = config.clothing.sole;
 			soles.upperGloss = config.clothing.upper;
 			if (config.clothing.hasUpperStyle) soles.upperStyle = config.clothing.upperStyle;
@@ -1060,7 +1060,7 @@ namespace
 			case EAnimatrixAction::TabBody: SetMode(EAnimatrixMode::Locomotion); gui->SelectTab(EPanelTab::Body); UpdateHighlight(); break;
 			case EAnimatrixAction::TabShirt: SetMode(EAnimatrixMode::Locomotion); gui->SelectTab(EPanelTab::Shirt); UpdateHighlight(); break;
 			case EAnimatrixAction::ResetStageShirt:
-				ApplyShirtSettings(ShirtGuiSettings());
+				ApplyShirtSettings(ShirtSettings());
 				break;
 			case EAnimatrixAction::ShirtSleeveMatch: ApplyShirtSleeveColour(EShirtSleeveColour::MatchBodice); break;
 			case EAnimatrixAction::ShirtSleeveWhite: ApplyShirtSleeveColour(EShirtSleeveColour::White); break;
@@ -1096,7 +1096,7 @@ namespace
 			case EAnimatrixAction::ShirtTuckUntucked:
 			case EAnimatrixAction::ShirtTuckTucked:
 				{
-					ShirtGuiSettings s = CurrentShirtSettings();
+					ShirtSettings s = CurrentShirtSettings();
 					s.tucked = action == EAnimatrixAction::ShirtTuckTucked;
 					ApplyShirtSettings(s);
 				}
@@ -1126,7 +1126,7 @@ namespace
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
-				SolesGuiSettings s = t.soles;
+				SolesSettings s = t.soles;
 				s.upperStyle = action == EAnimatrixAction::ShoeUpperNone ? EShoeUpperStyle::None : action == EAnimatrixAction::ShoeUpperShoe ? EShoeUpperStyle::Shoe : action == EAnimatrixAction::ShoeUpperOpenToe ? EShoeUpperStyle::OpenToe : action == EAnimatrixAction::ShoeUpperBoot ? EShoeUpperStyle::Boot : EShoeUpperStyle::Sandal;
 				stage->SetSolesSettings(s);
 				weaponStage->SetSolesSettings(s);
@@ -1175,7 +1175,7 @@ namespace
 			case EAnimatrixAction::ShirtPresetLoose:
 			{
 				// A preset sets the cut and keeps the colours, weave, collar and mesh density
-				ShirtGuiSettings s = CurrentShirtSettings();
+				ShirtSettings s = CurrentShirtSettings();
 				EShirtSleeveColour bodyCol = s.bodyColour;
 				EShirtSleeveColour colour = s.sleeveColour;
 				EShirtSleeveColour cuff = s.cuffColour;
@@ -1183,8 +1183,8 @@ namespace
 				EShirtWeave weave = s.weave;
 				EShirtCollar collar = s.collar;
 				int32 meshExp = s.meshDensityExp;
-				ShirtGuiSettings before = s;
-				s = ShirtGuiSettings();
+				ShirtSettings before = s;
+				s = ShirtSettings();
 				s.bodyColour = bodyCol;
 				s.sleeveColour = colour;
 			s.useCustomSleeveColour = false;
@@ -1352,14 +1352,14 @@ namespace
 		}
 
 		// The shirt fit and sleeve colour are kept by the runner's stage, and given to the Cloth and Weapons stages too, so every mode shows the same shirt
-		ShirtGuiSettings CurrentShirtSettings()
+		ShirtSettings CurrentShirtSettings()
 		{
 			StageTelemetry t{};
 			stage->GetTelemetry(t);
 			return t.shirt;
 		}
 
-		void ApplyTrousersSettings(const TrousersGuiSettings& s)
+		void ApplyTrousersSettings(const TrousersSettings& s)
 		{
 			// The trousers are shared by every mode, as the shirt settings are
 			stage->SetTrousersSettings(s, true);
@@ -1376,7 +1376,7 @@ namespace
 			}
 		}
 
-		void ApplyShirtSettings(const ShirtGuiSettings& s)
+		void ApplyShirtSettings(const ShirtSettings& s)
 		{
 			// Only the stage of the mode on show puts its shirt on if it was off; the others keep the settings for when their shirt is next shown
 			stage->SetShirtSettings(s, mode == EAnimatrixMode::Locomotion);
@@ -1386,14 +1386,14 @@ namespace
 
 		void ApplyShirtSleeveColour(EShirtSleeveColour colour)
 		{
-			ShirtGuiSettings s = CurrentShirtSettings();
+			ShirtSettings s = CurrentShirtSettings();
 			s.sleeveColour = colour;
 			ApplyShirtSettings(s);
 		}
 
 		void ApplyShirtBodyColour(EShirtSleeveColour colour)
 		{
-			ShirtGuiSettings s = CurrentShirtSettings();
+			ShirtSettings s = CurrentShirtSettings();
 			s.bodyColour = colour;
 			s.useCustomBodyColour = false;
 			ApplyShirtSettings(s);
@@ -1401,7 +1401,7 @@ namespace
 
 		void ApplyShirtCuffColour(EShirtSleeveColour colour)
 		{
-			ShirtGuiSettings s = CurrentShirtSettings();
+			ShirtSettings s = CurrentShirtSettings();
 			s.cuffColour = colour;
 			s.useCustomCuffColour = false;
 			ApplyShirtSettings(s);
@@ -1409,14 +1409,14 @@ namespace
 
 		void ApplyShirtWeave(EShirtWeave weave)
 		{
-			ShirtGuiSettings s = CurrentShirtSettings();
+			ShirtSettings s = CurrentShirtSettings();
 			s.weave = weave;
 			ApplyShirtSettings(s);
 		}
 
 		void ApplyShirtCollar(EShirtCollar collar)
 		{
-			ShirtGuiSettings s = CurrentShirtSettings();
+			ShirtSettings s = CurrentShirtSettings();
 			s.collar = collar;
 			ApplyShirtSettings(s);
 		}
@@ -1426,7 +1426,7 @@ namespace
 		{
 			StageTelemetry t;
 			stage->GetTelemetry(t);
-			TrousersGuiSettings s = t.trousers;
+			TrousersSettings s = t.trousers;
 			switch (kind)
 			{
 			case 0: s.length = (ETrouserLength)clamp(value, 0, 3); break;
@@ -1439,7 +1439,7 @@ namespace
 
 		void ApplyShirtMeshDensity(int32 exp)
 		{
-			ShirtGuiSettings s = CurrentShirtSettings();
+			ShirtSettings s = CurrentShirtSettings();
 			s.meshDensityExp = clamp(exp, 0, 6);
 			ApplyShirtSettings(s);
 		}
@@ -1451,7 +1451,7 @@ namespace
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
-				SolesGuiSettings s = t.soles;
+				SolesSettings s = t.soles;
 				s.upperColour = rgb;
 				stage->SetSolesSettings(s);
 				weaponStage->SetSolesSettings(s);
@@ -1462,7 +1462,7 @@ namespace
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
-				SolesGuiSettings s = t.soles;
+				SolesSettings s = t.soles;
 				s.colour = rgb;
 				stage->SetSolesSettings(s);
 				weaponStage->SetSolesSettings(s);
@@ -1473,14 +1473,14 @@ namespace
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
-				TrousersGuiSettings s = t.trousers;
+				TrousersSettings s = t.trousers;
 				s.useCustomColour = true;
 				s.customColour = rgb;
 				ApplyTrousersSettings(s);
 				return;
 			}
 
-			ShirtGuiSettings s = CurrentShirtSettings();
+			ShirtSettings s = CurrentShirtSettings();
 			if (part == 0)
 			{
 				s.useCustomBodyColour = true;
@@ -1533,7 +1533,7 @@ namespace
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
-				SolesGuiSettings s = t.soles;
+				SolesSettings s = t.soles;
 				if (setting == EAnimatrixSetting::SoleHeight) s.soleHeight = clamp(value, 0.005f, 0.05f);
 				else if (setting == EAnimatrixSetting::SoleToeRise) s.toeRise = clamp(value, 0.0f, 0.03f);
 				else if (setting == EAnimatrixSetting::SoleHeelElevation) s.heelElevation = clamp(value, 0.0f, 0.03f);
@@ -1548,7 +1548,7 @@ namespace
 			}
 			case EAnimatrixSetting::ShirtGloss:
 			{
-				ShirtGuiSettings s = CurrentShirtSettings();
+				ShirtSettings s = CurrentShirtSettings();
 				s.gloss = clamp(value, 0.0f, 1.0f);
 				ApplyShirtSettings(s);
 			}
@@ -1557,7 +1557,7 @@ namespace
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
-				TrousersGuiSettings s = t.trousers;
+				TrousersSettings s = t.trousers;
 				s.gloss = clamp(value, 0.0f, 1.0f);
 				stage->SetTrousersSettings(s, false);
 				weaponStage->SetTrousersSettings(s, false);
@@ -1571,7 +1571,7 @@ namespace
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
-				ShirtGuiSettings s = t.shirt;
+				ShirtSettings s = t.shirt;
 				if (setting == EAnimatrixSetting::ShirtNarrowness) s.narrowness = clamp(value, -1.0f, 1.0f);
 				else if (setting == EAnimatrixSetting::ShirtLength) s.lengthBelowWaist = clamp(value, -0.12f, 0.35f);
 				else if (setting == EAnimatrixSetting::ShirtSleeveLength) s.sleeveLength = clamp(value, 0.20f, 1.95f);

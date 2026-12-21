@@ -5545,10 +5545,10 @@ Vec3 BipedHeadForward(const Skinning::ISkeletonPose& pose, const Matrix4x4& mode
 // Limb targets and grips ease at the rates of the hand settings, which 0 makes instant, so one solve settles
 void InstantHands(IK::IDollRig& rig)
 {
-	IK::HandSettings hs = rig.GetHandSettings();
+	IK::HandSettings hs = rig.Limbs().GetHandSettings();
 	hs.limbBlendRate = 0;
 	hs.gripBlendRate = 0;
-	rig.SetHandSettings(hs);
+	rig.Limbs().SetHandSettings(hs);
 }
 
 void TestFootPlanting()
@@ -5561,18 +5561,18 @@ void TestFootPlanting()
 	AutoFree<IDollRig> rig = CreateDollRig(biped.Array());
 
 	// The rig knows no bone names: without legs foot IK is refused, and the forward is +Y
-	VALIDATE(Throws([&]() { rig->EnableFootIK(true); }));
+	VALIDATE(Throws([&]() { rig->Feet().EnableFootIK(true); }));
 	VALIDATE(NearlyEqual3(rig->ModelForward(), Vec3{ 0, 1, 0 }, 1.0e-5f));
 
 	// Given the legs, the forward is guessed from each ankle to its children, the balls of the feet
-	rig->SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
+	rig->Feet().SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
 	VALIDATE(NearlyEqual3(rig->ModelForward(), Vec3{ 0, 1, 0 }, 1.0e-5f)); // from foot to ball
 
 	FootSettings fs;
 	fs.rate = 0; // instant, so one solve settles
 	fs.blendRate = 0;
-	rig->SetFootSettings(fs);
-	rig->EnableFootIK(true);
+	rig->Feet().SetFootSettings(fs);
+	rig->Feet().EnableFootIK(true);
 
 	AutoFree<IStepFloorSupervisor> floor = CreateStepFloor();
 	floor->SetPlane(0, Vec3{ 0, 0, 1 });
@@ -5627,12 +5627,12 @@ void TestFootPlanting()
 
 	// The weight eases in: with a blend rate, the first solve moves only part of the way
 	fs.blendRate = 4;
-	rig->SetFootSettings(fs);
-	rig->EnableFootIK(false);
+	rig->Feet().SetFootSettings(fs);
+	rig->Feet().EnableFootIK(false);
 	pose->ClearIKCorrections();
 	rig->Solve(*pose, model, 10.0f, DollSurroundings{ floor }); // eases out to 0
 	VALIDATE(rig->LastReport().footWeight == 0);
-	rig->EnableFootIK(true);
+	rig->Feet().EnableFootIK(true);
 	pose->ClearIKCorrections();
 	floor->Clear();
 	floor->SetPlane(0, Vec3{ 0, 0, 1 });
@@ -5655,13 +5655,13 @@ void TestLookAt()
 	AutoFree<IDollRig> rig = CreateDollRig(biped.Array());
 
 	// The rig knows no bone names, so looking at anything before the look-at bones are given is an error, not a silent no-op
-	VALIDATE(Throws([&]() { rig->SetLookAt(Vec3{ 0, 5, 1 }, 1.0f); }));
-	rig->SetLookAtBones("neck_01 neck_02 head", "");
+	VALIDATE(Throws([&]() { rig->LookAt().SetLookAt(Vec3{ 0, 5, 1 }, 1.0f); }));
+	rig->LookAt().SetLookAtBones("neck_01 neck_02 head", "");
 
 	LookAtSettings ls;
 	ls.turnRate = 0;
 	ls.blendRate = 0;
-	rig->SetLookAtSettings(ls);
+	rig->LookAt().SetLookAtSettings(ls);
 	InstantHands(*rig);
 
 	Matrix4x4 model = Matrix4x4::Translate(Vec3{ -2, 1, 0.5f }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ -30 });
@@ -5672,7 +5672,7 @@ void TestLookAt()
 
 	// Within the limits the head looks at the target
 	Vec3 target = head + worldForward * 2.0f + worldLeft * 1.0f + up * 0.5f;
-	rig->SetLookAt(target, 1.0f);
+	rig->LookAt().SetLookAt(target, 1.0f);
 	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
 	VALIDATE(AngleBetweenDegrees(BipedHeadForward(*pose, model), target - head) < 0.5f);
 	VALIDATE(rig->LastReport().lookWeight == 1.0f);
@@ -5686,7 +5686,7 @@ void TestLookAt()
 	// Behind to the left: the yaw is clamped to 70 degrees
 	pose->ClearIKCorrections();
 	target = head - worldForward * 2.0f + worldLeft * 1.0f;
-	rig->SetLookAt(target, 1.0f);
+	rig->LookAt().SetLookAt(target, 1.0f);
 	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
 	YawPitch yp = GetYawPitch(BipedHeadForward(*pose, model), worldForward);
 	VALIDATE(NearlyEqual(yp.yaw, 70.0f, 0.5f) && NearlyEqual(yp.pitch, 0, 0.5f));
@@ -5694,7 +5694,7 @@ void TestLookAt()
 	// Far up to the right: yaw -45, pitch clamped to 35
 	pose->ClearIKCorrections();
 	target = head + worldForward * 1.0f - worldLeft * 1.0f + up * 5.0f;
-	rig->SetLookAt(target, 1.0f);
+	rig->LookAt().SetLookAt(target, 1.0f);
 	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
 	yp = GetYawPitch(BipedHeadForward(*pose, model), worldForward);
 	VALIDATE(NearlyEqual(yp.yaw, -45.0f, 0.5f) && NearlyEqual(yp.pitch, 35.0f, 0.5f));
@@ -5702,7 +5702,7 @@ void TestLookAt()
 	// Down: clamped to -45
 	pose->ClearIKCorrections();
 	target = head + worldForward * 0.2f - up * 5.0f;
-	rig->SetLookAt(target, 1.0f);
+	rig->LookAt().SetLookAt(target, 1.0f);
 	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
 	yp = GetYawPitch(BipedHeadForward(*pose, model), worldForward);
 	VALIDATE(NearlyEqual(yp.yaw, 0, 0.5f) && NearlyEqual(yp.pitch, -45.0f, 0.5f));
@@ -5710,19 +5710,19 @@ void TestLookAt()
 	// Half weight turns half way
 	pose->ClearIKCorrections();
 	target = head + worldForward * 1.0f + worldLeft * 1.0f; // yaw 45
-	rig->SetLookAt(target, 0.5f);
+	rig->LookAt().SetLookAt(target, 0.5f);
 	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
 	yp = GetYawPitch(BipedHeadForward(*pose, model), worldForward);
 	VALIDATE(NearlyEqual(yp.yaw, 22.5f, 0.5f));
 
 	// Smoothing: from settled at yaw 45, a jump to yaw -45 moves the fraction 1 - exp(-8/60) of the way in one frame of 1/60 s
 	ls.turnRate = 8;
-	rig->SetLookAtSettings(ls);
-	rig->SetLookAt(target, 1.0f);
+	rig->LookAt().SetLookAtSettings(ls);
+	rig->LookAt().SetLookAt(target, 1.0f);
 	pose->ClearIKCorrections();
 	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
 	target = head + worldForward * 1.0f - worldLeft * 1.0f; // yaw -45
-	rig->SetLookAt(target, 1.0f);
+	rig->LookAt().SetLookAt(target, 1.0f);
 	pose->ClearIKCorrections();
 	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
 	yp = GetYawPitch(BipedHeadForward(*pose, model), worldForward);
@@ -5730,7 +5730,7 @@ void TestLookAt()
 	VALIDATE(NearlyEqual(yp.yaw, expected, 0.5f));
 
 	// ClearLookAt with an instant blend returns the head to the animation
-	rig->ClearLookAt();
+	rig->LookAt().ClearLookAt();
 	pose->ClearIKCorrections();
 	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
 	VALIDATE(!rig->IsActive());
@@ -5739,27 +5739,27 @@ void TestLookAt()
 
 	// Bad bone names and chains throw
 	bool threw = false;
-	try { rig->SetLookAtBones("neck_01 nose", ""); }
+	try { rig->LookAt().SetLookAtBones("neck_01 nose", ""); }
 	catch (IException&) { threw = true; }
 	VALIDATE(threw);
 
 	threw = false;
-	try { rig->SetLookAtBones("head neck_01", ""); }
+	try { rig->LookAt().SetLookAtBones("head neck_01", ""); }
 	catch (IException&) { threw = true; }
 	VALIDATE(threw);
 
 	threw = false;
-	try { rig->SetFootBones("thigh_l calf_r foot_l", "thigh_r calf_r foot_r", "pelvis"); }
+	try { rig->Feet().SetFootBones("thigh_l calf_r foot_l", "thigh_r calf_r foot_r", "pelvis"); }
 	catch (IException&) { threw = true; }
 	VALIDATE(threw);
 
 	threw = false;
-	try { rig->SetLimbTarget("thigh_l calf_l", Vec3{ 0,0,0 }, Vec3{ 0,1,0 }, 1); }
+	try { rig->Limbs().SetLimbTarget("thigh_l calf_l", Vec3{ 0,0,0 }, Vec3{ 0,1,0 }, 1); }
 	catch (IException&) { threw = true; }
 	VALIDATE(threw);
 
 	// A limb target: the right ankle reaches a world point
-	rig->SetLimbTarget("thigh_r calf_r foot_r", Apply(model, Vec3{ -0.1f, 0.4f, 0.4f }), Apply(model, Vec3{ -0.1f, 2, 0.5f }), 1.0f);
+	rig->Limbs().SetLimbTarget("thigh_r calf_r foot_r", Apply(model, Vec3{ -0.1f, 0.4f, 0.4f }), Apply(model, Vec3{ -0.1f, 2, 0.5f }), 1.0f);
 	pose->ClearIKCorrections();
 	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
 	VALIDATE(NearlyEqual3(BonePosition(*pose, model, 8), Apply(model, Vec3{ -0.1f, 0.4f, 0.4f }), 1.0e-3f));
@@ -5774,10 +5774,10 @@ void TestLookAt()
 	VALIDATE(MapBonesByName(biped.Array(), ArrayInternal<Geometry::Bone>{ followerBones, 4 }, map, 4) == 4);
 	VALIDATE(map[2] == 10 && map[3] == 11);
 
-	rig->ClearLimbTarget("thigh_r calf_r foot_r");
-	rig->SetLookAt(head + worldForward + worldLeft, 1.0f);
+	rig->Limbs().ClearLimbTarget("thigh_r calf_r foot_r");
+	rig->LookAt().SetLookAt(head + worldForward + worldLeft, 1.0f);
 	ls.turnRate = 0;
-	rig->SetLookAtSettings(ls);
+	rig->LookAt().SetLookAtSettings(ls);
 	pose->ClearIKCorrections();
 	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
 	CopyIKCorrections(*pose, *follower, ArrayInternal<int32>{ map, 4 });
@@ -5970,7 +5970,7 @@ void TestHandOrientation()
 
 	LookAtSettings ls;
 	ls.blendRate = 0; // limb and hand weights ease at the look-at blend rate, so they are instant
-	rig->SetLookAtSettings(ls);
+	rig->LookAt().SetLookAtSettings(ls);
 	InstantHands(*rig);
 
 	Matrix4x4 model = Matrix4x4::Translate(Vec3{ 2, -1, 0.5f }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ 30 });
@@ -5990,7 +5990,7 @@ void TestHandOrientation()
 	// Turns the bind frame of the hand by q, in model space, and asks for that in world space
 	auto setTarget = [&](const Matrix4x4& q, float weight)
 	{
-		rig->SetLimbEndOrientation(chain, Rotate3(model, Rotate3(q, fingersBind)), Rotate3(model, Rotate3(q, palmBind)), weight);
+		rig->Limbs().SetLimbEndOrientation(chain, Rotate3(model, Rotate3(q, fingersBind)), Rotate3(model, Rotate3(q, palmBind)), weight);
 		pose->ClearIKCorrections();
 		rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
 	};
@@ -6014,13 +6014,13 @@ void TestHandOrientation()
 	VALIDATE(rig->LastReport().endsClamped == 1);
 
 	// A narrower cone from the settings
-	HandSettings hs = rig->GetHandSettings();
+	HandSettings hs = rig->Limbs().GetHandSettings();
 	hs.maxWristSwing = 30;
-	rig->SetHandSettings(hs);
+	rig->Limbs().SetHandSettings(hs);
 	setTarget(AboutAxisDegrees(Vec3{ 1, 0, 0 }, 40), 1.0f);
 	VALIDATE(RotationErrorDegrees(pose->GetBoneWorld(HAND), AboutAxisDegrees(Vec3{ 1, 0, 0 }, 30)) < 0.05f);
 	hs.maxWristSwing = 70;
-	rig->SetHandSettings(hs);
+	rig->Limbs().SetHandSettings(hs);
 
 	// A roll about the forearm goes to the forearm, and the wrist stays neutral
 	Vec3 z{ 0, 0, 1 };
@@ -6039,7 +6039,7 @@ void TestHandOrientation()
 
 	// With a limb target: the hand reaches the point, then turns
 	Vec3 point = handOrigin + Vec3{ 0, 0.1f, 0.1f };
-	rig->SetLimbTarget(chain, Apply(model, point), Apply(model, Vec3{ 0, 1, 1.2f }), 1.0f);
+	rig->Limbs().SetLimbTarget(chain, Apply(model, point), Apply(model, Vec3{ 0, 1, 1.2f }), 1.0f);
 	setTarget(q, 1.0f);
 	const RigReport& r = rig->LastReport();
 	VALIDATE(r.limbsSolved == 1 && r.limbsOutOfReach == 0 && r.endsOriented == 1);
@@ -6050,8 +6050,8 @@ void TestHandOrientation()
 
 	// An end offset puts that point of the hand, near the palm centre, on the target instead of the wrist. Alone, the hand rides the forearm
 	Vec3 palmCentre{ 0.0f, 0.02f, -0.06f };
-	rig->SetLimbEndOrientation(chain, Vec3{ 1, 0, 0 }, Vec3{ 0, 1, 0 }, 0);
-	rig->SetLimbEndOffset(chain, palmCentre);
+	rig->Limbs().SetLimbEndOrientation(chain, Vec3{ 1, 0, 0 }, Vec3{ 0, 1, 0 }, 0);
+	rig->Limbs().SetLimbEndOffset(chain, palmCentre);
 	pose->ClearIKCorrections();
 	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{}); // eases the orientation out at once
 	pose->ClearIKCorrections();
@@ -6073,12 +6073,12 @@ void TestHandOrientation()
 	VALIDATE(offsetError < 1.0e-3f && offsetTurnError < 0.05f);
 
 	// Back to zero offset: the wrist goes on the target again
-	rig->SetLimbEndOffset(chain, Vec3{ 0, 0, 0 });
+	rig->Limbs().SetLimbEndOffset(chain, Vec3{ 0, 0, 0 });
 	setTarget(q, 1.0f);
 	VALIDATE(NearlyEqual3(BonePosition(*pose, model, HAND), Apply(model, point), 1.0e-3f));
 
 	// ClearLimbTarget clears the orientation too, and the arm returns to the animation
-	rig->ClearLimbTarget(chain);
+	rig->Limbs().ClearLimbTarget(chain);
 	pose->ClearIKCorrections();
 	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
 	VALIDATE(!rig->IsActive());
@@ -6086,27 +6086,27 @@ void TestHandOrientation()
 
 	// Bad input throws
 	bool threw = false;
-	try { rig->SetLimbEndOrientation(chain, Vec3{ 1, 0, 0 }, Vec3{ 2, 0, 0 }, 1); }
+	try { rig->Limbs().SetLimbEndOrientation(chain, Vec3{ 1, 0, 0 }, Vec3{ 2, 0, 0 }, 1); }
 	catch (IException&) { threw = true; }
 	VALIDATE(threw);
 
 	threw = false;
-	try { rig->SetLimbEndOrientation(chain, Vec3{ 1, 0, 0 }, Vec3{ 0, NAN, 0 }, 1); }
+	try { rig->Limbs().SetLimbEndOrientation(chain, Vec3{ 1, 0, 0 }, Vec3{ 0, NAN, 0 }, 1); }
 	catch (IException&) { threw = true; }
 	VALIDATE(threw);
 
 	threw = false;
-	try { rig->SetLimbEndOrientation("upperarm_r hand_r lowerarm_r", Vec3{ 1, 0, 0 }, Vec3{ 0, 1, 0 }, 1); }
+	try { rig->Limbs().SetLimbEndOrientation("upperarm_r hand_r lowerarm_r", Vec3{ 1, 0, 0 }, Vec3{ 0, 1, 0 }, 1); }
 	catch (IException&) { threw = true; }
 	VALIDATE(threw);
 
 	threw = false;
-	try { rig->SetLimbEndOffset(chain, Vec3{ 0, NAN, 0 }); }
+	try { rig->Limbs().SetLimbEndOffset(chain, Vec3{ 0, NAN, 0 }); }
 	catch (IException&) { threw = true; }
 	VALIDATE(threw);
 
 	threw = false;
-	try { rig->SetLimbEndOffset(chain, Vec3{ 0, 2, 0 }); }
+	try { rig->Limbs().SetLimbEndOffset(chain, Vec3{ 0, 2, 0 }); }
 	catch (IException&) { threw = true; }
 	VALIDATE(threw);
 
@@ -6124,7 +6124,7 @@ void TestGrip()
 
 	LookAtSettings ls;
 	ls.blendRate = 0;
-	rig->SetLookAtSettings(ls);
+	rig->LookAt().SetLookAtSettings(ls);
 	InstantHands(*rig);
 
 	Matrix4x4 model = Matrix4x4::Translate(Vec3{ -3, 1, 0 }) * Matrix4x4::RotateRHAnticlockwiseZ(Degrees{ -75 });
@@ -6138,7 +6138,7 @@ void TestGrip()
 	cstr fingers = "index_01_r index_02_r index_03_r; pinky_01_r, pinky_02_r, pinky_03_r";
 
 	// No curl is the animation
-	rig->SetGrip(fingers, 0, 1.0f);
+	rig->Grips().SetGrip(fingers, 0, 1.0f);
 	solve();
 	VALIDATE(rig->IsActive());
 	VALIDATE(!pose->HasIKCorrections());
@@ -6146,7 +6146,7 @@ void TestGrip()
 
 	// Full curl bends each joint by its limit about +X: 80, 100 and 70 degrees by default
 	Vec3 x{ 1, 0, 0 };
-	rig->SetGrip(fingers, 1.0f, 1.0f);
+	rig->Grips().SetGrip(fingers, 1.0f, 1.0f);
 	solve();
 	VALIDATE(rig->LastReport().fingersCurled == 2);
 	const int32 index[4] = { 4, 5, 6, 7 }, pinky[4] = { 16, 17, 18, 19 };
@@ -6166,20 +6166,20 @@ void TestGrip()
 	VALIDATE(RotationErrorDegrees(pose->GetBoneWorld(3), Matrix4x4::Identity()) < 0.01f);
 
 	// Half curl at half weight is a quarter of the limits
-	rig->SetGrip(fingers, 0.5f, 0.5f);
+	rig->Grips().SetGrip(fingers, 0.5f, 0.5f);
 	solve();
 	VALIDATE(RotationErrorDegrees(RelativeRotation(*pose, 5, 6), AboutAxisDegrees(x, 25)) < 0.05f);
 
 	// The limits come from the settings
-	HandSettings hs = rig->GetHandSettings();
+	HandSettings hs = rig->Limbs().GetHandSettings();
 	hs.maxCurl[1] = 45;
-	rig->SetHandSettings(hs);
-	rig->SetGrip(fingers, 1.0f, 1.0f);
+	rig->Limbs().SetHandSettings(hs);
+	rig->Grips().SetGrip(fingers, 1.0f, 1.0f);
 	solve();
 	VALIDATE(RotationErrorDegrees(RelativeRotation(*pose, 5, 6), AboutAxisDegrees(x, 45)) < 0.05f);
 
 	// The same chains, spaced another way, are the same grip
-	rig->ClearGrip("index_01_r,index_02_r,index_03_r;pinky_01_r pinky_02_r pinky_03_r");
+	rig->Grips().ClearGrip("index_01_r,index_02_r,index_03_r;pinky_01_r pinky_02_r pinky_03_r");
 	solve();
 	VALIDATE(!rig->IsActive());
 	VALIDATE(!pose->HasIKCorrections());
@@ -6187,7 +6187,7 @@ void TestGrip()
 	// Bad grips throw
 	auto throws = [&](cstr chains, float curl)
 	{
-		try { rig->SetGrip(chains, curl, 1.0f); }
+		try { rig->Grips().SetGrip(chains, curl, 1.0f); }
 		catch (IException&) { return true; }
 		return false;
 	};
@@ -6214,7 +6214,7 @@ void TestHandsOnDoll(const Geometry::ISubModel& body)
 
 	LookAtSettings ls;
 	ls.blendRate = 0;
-	rig->SetLookAtSettings(ls);
+	rig->LookAt().SetLookAtSettings(ls);
 	InstantHands(*rig);
 
 	int32 hand = body.GetBoneIndex("hand_r");
@@ -6228,7 +6228,7 @@ void TestHandsOnDoll(const Geometry::ISubModel& body)
 	Vec3 expectedFingers = Normalize(Vec3{ 0.624f, -0.323f, -0.712f });
 	Vec3 expectedPalm = Normalize(Vec3{ -0.056f, 0.89f, -0.453f });
 	cstr chain = "upperarm_r lowerarm_r hand_r";
-	rig->SetLimbEndOrientation(chain, expectedFingers, expectedPalm, 1.0f);
+	rig->Limbs().SetLimbEndOrientation(chain, expectedFingers, expectedPalm, 1.0f);
 	pose->ClearIKCorrections();
 	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
 
@@ -6249,9 +6249,9 @@ void TestHandsOnDoll(const Geometry::ISubModel& body)
 	VALIDATE(NearlyEqual3(pose->GetBoneWorld(hand).GetPosition(), handBefore, 1.0e-4f));
 
 	// Gripping a vertical pole in front of her: fingers wrap horizontally across her front, palm forward (+X). The forearm takes the roll
-	rig->SetLimbEndOrientation(chain, Vec3{ 0, 1, 0 }, Vec3{ 1, 0, 0 }, 1.0f);
-	rig->SetGrip("index_01_r index_02_r index_03_r; middle_01_r middle_02_r middle_03_r; ring_01_r ring_02_r ring_03_r; pinky_01_r pinky_02_r pinky_03_r", 0.8f, 1.0f);
-	rig->SetGrip("thumb_01_r thumb_02_r thumb_03_r", 0.5f, 1.0f);
+	rig->Limbs().SetLimbEndOrientation(chain, Vec3{ 0, 1, 0 }, Vec3{ 1, 0, 0 }, 1.0f);
+	rig->Grips().SetGrip("index_01_r index_02_r index_03_r; middle_01_r middle_02_r middle_03_r; ring_01_r ring_02_r ring_03_r; pinky_01_r pinky_02_r pinky_03_r", 0.8f, 1.0f);
+	rig->Grips().SetGrip("thumb_01_r thumb_02_r thumb_03_r", 0.5f, 1.0f);
 	pose->ClearIKCorrections();
 	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
 	printf("IK hands on %s: pole grip, %d ends turned, %d clamped, %d fingers curled, hand moved %.6f m\n", body.Name(), r.endsOriented, r.endsClamped, r.fingersCurled,
@@ -6277,11 +6277,11 @@ void TestHandsOnDoll(const Geometry::ISubModel& body)
 	printf("IK hands on %s: palm centre offset of hand_r (%.4f %.4f %.4f), %.4f m from the wrist\n", body.Name(), palmCentre.x, palmCentre.y, palmCentre.z, Length(palmCentre));
 
 	// The hand raised to a pole: the palm centre goes 18 cm above the shoulder, 15 cm forward and 20 cm out, palm facing out to the pole, fingers forward
-	rig->ClearGrip("thumb_01_r thumb_02_r thumb_03_r");
+	rig->Grips().ClearGrip("thumb_01_r thumb_02_r thumb_03_r");
 	Vec3 grip = bindPose->GetBoneWorld(upperarm).GetPosition() + Vec3{ 0.15f, -0.2f, 0.18f };
-	rig->SetLimbEndOffset(chain, palmCentre);
-	rig->SetLimbTarget(chain, grip, grip + Vec3{ -0.3f, -0.5f, -0.4f }, 1.0f);
-	rig->SetLimbEndOrientation(chain, Vec3{ 1, 0, 0 }, Vec3{ 0, -1, 0 }, 1.0f);
+	rig->Limbs().SetLimbEndOffset(chain, palmCentre);
+	rig->Limbs().SetLimbTarget(chain, grip, grip + Vec3{ -0.3f, -0.5f, -0.4f }, 1.0f);
+	rig->Limbs().SetLimbEndOrientation(chain, Vec3{ 1, 0, 0 }, Vec3{ 0, -1, 0 }, 1.0f);
 	pose->ClearIKCorrections();
 	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
 	Matrix4x4 handPosed = pose->GetBoneWorld(hand);
@@ -6303,8 +6303,8 @@ void TestIKOnDoll(const IDollModel& doll)
 	AutoFree<IDollRig> rig = CreateDollRig(bones);
 
 	// MarySue is rigged as any doll is, by naming her bones. The forward is then guessed from her ankles to the balls of her feet
-	rig->SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
-	rig->SetLookAtBones("neck_01 neck_02 head", body.GetBoneIndex("facial_l_eye") >= 0 ? "facial_l_eye facial_r_eye" : "");
+	rig->Feet().SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
+	rig->LookAt().SetLookAtBones("neck_01 neck_02 head", body.GetBoneIndex("facial_l_eye") >= 0 ? "facial_l_eye facial_r_eye" : "");
 
 	Vec3 forward = rig->ModelForward();
 	VALIDATE(NearlyEqual3(forward, Vec3{ 1, 0, 0 }, 0.02f));
@@ -6341,19 +6341,19 @@ void TestIKOnDoll(const IDollModel& doll)
 	FootSettings fs;
 	fs.rate = 0;
 	fs.blendRate = 0;
-	rig->SetFootSettings(fs);
-	rig->EnableFootIK(true);
+	rig->Feet().SetFootSettings(fs);
+	rig->Feet().EnableFootIK(true);
 
 	LookAtSettings ls;
 	ls.turnRate = 0;
 	ls.blendRate = 0;
-	rig->SetLookAtSettings(ls);
+	rig->LookAt().SetLookAtSettings(ls);
 	InstantHands(*rig);
 
 	Vec3 headBefore = BonePosition(*pose, model, head);
 	Vec3 worldForward = Rotate3(model, forward);
 	Vec3 target = headBefore + worldForward * 2.0f + Vec3{ 0, 0, 0.3f } + Cross(Vec3{ 0, 0, 1 }, worldForward) * 0.8f;
-	rig->SetLookAt(target, 1.0f);
+	rig->LookAt().SetLookAt(target, 1.0f);
 
 	rig->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{ floor });
 	const RigReport& r = rig->LastReport();
@@ -6395,9 +6395,9 @@ void TestIKOnDoll(const IDollModel& doll)
 	// The Face's own rig aims the eyes
 	AutoFree<IDollRig> faceRig = CreateDollRig(face.GetBoneArray());
 	faceRig->SetModelForward(forward);
-	faceRig->SetLookAtBones("", "facial_l_eye facial_r_eye");
-	faceRig->SetLookAtSettings(ls);
-	faceRig->SetLookAt(target, 1.0f);
+	faceRig->LookAt().SetLookAtBones("", "facial_l_eye facial_r_eye");
+	faceRig->LookAt().SetLookAtSettings(ls);
+	faceRig->LookAt().SetLookAt(target, 1.0f);
 	faceRig->Solve(*facePose, model, 1.0f / 60.0f, DollSurroundings{});
 	float eyeError = AngleBetweenDegrees(Rotate3(model, faceRig->LastReport().lookDirection), target - Apply(model, facePose->GetBoneWorld(face.GetBoneIndex("facial_l_eye")).GetPosition()));
 	printf("IK on %s: left eye look error %.3f degrees\n", face.Name(), eyeError);
@@ -6416,13 +6416,13 @@ void TestLimbBlending()
 	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(arm.Array());
 	AutoFree<IDollRig> rig = CreateDollRig(arm.Array());
 
-	HandSettings hs = rig->GetHandSettings();
+	HandSettings hs = rig->Limbs().GetHandSettings();
 	VALIDATE(hs.limbBlendRate == 4.0f && hs.gripBlendRate == 6.0f);
 
 	// An instant look-at no longer makes the limbs instant
 	LookAtSettings ls;
 	ls.blendRate = 0;
-	rig->SetLookAtSettings(ls);
+	rig->LookAt().SetLookAtSettings(ls);
 
 	const float dt = 1.0f / 60.0f;
 	const int32 HAND = 3;
@@ -6439,13 +6439,13 @@ void TestLimbBlending()
 	Vec3 pole = Apply(model, Vec3{ 0, -1, 1.2f });
 	auto between = [&](float w) { return animated + (target - animated) * w; };
 
-	VALIDATE(rig->LimbWeight(chain) == 0);
-	VALIDATE(Throws([&]() { (void) rig->LimbWeight("upperarm_r hand_r lowerarm_r"); })); // not parent to child
+	VALIDATE(rig->Limbs().LimbWeight(chain) == 0);
+	VALIDATE(Throws([&]() { (void) rig->Limbs().LimbWeight("upperarm_r hand_r lowerarm_r"); })); // not parent to child
 
 	// Easing in: after one frame the hand is the eased weight of the way from the animation to the target, and it gets nearer every frame
-	rig->SetLimbTarget(chain, target, pole, 1.0f);
+	rig->Limbs().SetLimbTarget(chain, target, pole, 1.0f);
 	solve(dt);
-	float w = rig->LimbWeight(chain);
+	float w = rig->Limbs().LimbWeight(chain);
 	VALIDATE(NearlyEqual(w, 1.0f - expf(-4.0f * dt), 1.0e-5f));
 	VALIDATE(NearlyEqual3(BonePosition(*pose, model, HAND), between(w), 1.0e-4f));
 
@@ -6455,19 +6455,19 @@ void TestLimbBlending()
 		solve(dt);
 		float distance = Length(BonePosition(*pose, model, HAND) - target);
 		VALIDATE(distance < lastDistance);
-		VALIDATE(NearlyEqual(rig->LimbWeight(chain), 1.0f - expf(-4.0f * dt * i), 1.0e-4f));
-		VALIDATE(NearlyEqual3(BonePosition(*pose, model, HAND), between(rig->LimbWeight(chain)), 1.0e-4f));
+		VALIDATE(NearlyEqual(rig->Limbs().LimbWeight(chain), 1.0f - expf(-4.0f * dt * i), 1.0e-4f));
+		VALIDATE(NearlyEqual3(BonePosition(*pose, model, HAND), between(rig->Limbs().LimbWeight(chain)), 1.0e-4f));
 		lastDistance = distance;
 	}
 
 	solve(10.0f);
-	VALIDATE(rig->LimbWeight(chain) == 1.0f);
+	VALIDATE(rig->Limbs().LimbWeight(chain) == 1.0f);
 	VALIDATE(NearlyEqual3(BonePosition(*pose, model, HAND), target, 1.0e-4f));
 
 	// Easing out: the target is kept, so the hand glides back from it, and does not snap to the animation
-	rig->ClearLimbTarget(chain);
+	rig->Limbs().ClearLimbTarget(chain);
 	solve(dt);
-	w = rig->LimbWeight(chain);
+	w = rig->Limbs().LimbWeight(chain);
 	VALIDATE(NearlyEqual(w, expf(-4.0f * dt), 1.0e-5f));
 	VALIDATE(NearlyEqual3(BonePosition(*pose, model, HAND), between(w), 1.0e-4f));
 	VALIDATE(rig->IsActive());
@@ -6482,16 +6482,16 @@ void TestLimbBlending()
 	}
 
 	// Set again while it eases out, the limb eases back in from the weight it has, not from 0
-	float fading = rig->LimbWeight(chain);
+	float fading = rig->Limbs().LimbWeight(chain);
 	VALIDATE(fading > 0.1f && fading < 0.5f);
-	rig->SetLimbTarget(chain, target, pole, 1.0f);
+	rig->Limbs().SetLimbTarget(chain, target, pole, 1.0f);
 	solve(dt);
-	VALIDATE(rig->LimbWeight(chain) > fading);
+	VALIDATE(rig->Limbs().LimbWeight(chain) > fading);
 
 	// Cleared and eased out, the slot is freed and the arm is the animation
-	rig->ClearLimbTarget(chain);
+	rig->Limbs().ClearLimbTarget(chain);
 	solve(10.0f);
-	VALIDATE(rig->LimbWeight(chain) == 0);
+	VALIDATE(rig->Limbs().LimbWeight(chain) == 0);
 	VALIDATE(!rig->IsActive());
 	solve(dt);
 	VALIDATE(!pose->HasIKCorrections());
@@ -6503,24 +6503,24 @@ void TestLimbBlending()
 	Vec3 fingersBind = Normalize(sum * (1.0f / (IKArm::BONE_COUNT - 4)) - handOrigin);
 	Vec3 palmBind = Normalize(Cross(Vec3{ 1, 0, 0 }, fingersBind));
 	Matrix4x4 q = AboutAxisDegrees(Vec3{ 1, 0, 0 }, 40);
-	rig->SetLimbEndOrientation(chain, Rotate3(model, Rotate3(q, fingersBind)), Rotate3(model, Rotate3(q, palmBind)), 1.0f);
+	rig->Limbs().SetLimbEndOrientation(chain, Rotate3(model, Rotate3(q, fingersBind)), Rotate3(model, Rotate3(q, palmBind)), 1.0f);
 	solve(dt);
 	float turn = 40.0f * (1.0f - expf(-4.0f * dt));
 	VALIDATE(RotationErrorDegrees(pose->GetBoneWorld(HAND), AboutAxisDegrees(Vec3{ 1, 0, 0 }, turn)) < 0.05f);
-	rig->ClearLimbTarget(chain);
+	rig->Limbs().ClearLimbTarget(chain);
 	solve(10.0f);
 	VALIDATE(!rig->IsActive());
 
 	// A limb rate of 0 is instant: one solve puts the hand on the target, and one clear takes it off
 	hs.limbBlendRate = 0;
-	rig->SetHandSettings(hs);
-	rig->SetLimbTarget(chain, target, pole, 1.0f);
+	rig->Limbs().SetHandSettings(hs);
+	rig->Limbs().SetLimbTarget(chain, target, pole, 1.0f);
 	solve(dt);
-	VALIDATE(rig->LimbWeight(chain) == 1.0f);
+	VALIDATE(rig->Limbs().LimbWeight(chain) == 1.0f);
 	VALIDATE(NearlyEqual3(BonePosition(*pose, model, HAND), target, 1.0e-4f));
-	rig->ClearLimbTarget(chain);
+	rig->Limbs().ClearLimbTarget(chain);
 	solve(dt);
-	VALIDATE(rig->LimbWeight(chain) == 0 && !rig->IsActive() && !pose->HasIKCorrections());
+	VALIDATE(rig->Limbs().LimbWeight(chain) == 0 && !rig->IsActive() && !pose->HasIKCorrections());
 
 	printf("IK limb blending: passed (ease in %.4f a frame, glide to the target, ease out from the kept target, set again while easing out, end orientation, freed, instant)\n", 1.0f - expf(-4.0f * dt));
 }
@@ -6549,47 +6549,47 @@ void TestGripBlending()
 	auto bendError = [&](float degrees) { return RotationErrorDegrees(RelativeRotation(*pose, 4, 5), AboutAxisDegrees(x, degrees)); };
 	float f = 1.0f - expf(-6.0f * dt);
 
-	VALIDATE(rig->GripWeight(fingers) == 0);
+	VALIDATE(rig->Grips().GripWeight(fingers) == 0);
 
 	// A new grip starts at its curl, and its weight eases in
-	rig->SetGrip(fingers, 1.0f, 1.0f);
+	rig->Grips().SetGrip(fingers, 1.0f, 1.0f);
 	solve(dt);
-	VALIDATE(NearlyEqual(rig->GripWeight(fingers), f, 1.0e-5f));
+	VALIDATE(NearlyEqual(rig->Grips().GripWeight(fingers), f, 1.0e-5f));
 	VALIDATE(bendError(80.0f * f) < 0.05f);
 	solve(10.0f);
-	VALIDATE(rig->GripWeight(fingers) == 1.0f);
+	VALIDATE(rig->Grips().GripWeight(fingers) == 1.0f);
 	VALIDATE(bendError(80.0f) < 0.05f);
 
 	// A new curl of the same fingers eases from the old one
-	rig->SetGrip(fingers, 0.5f, 1.0f);
+	rig->Grips().SetGrip(fingers, 0.5f, 1.0f);
 	solve(dt);
 	VALIDATE(bendError(80.0f * (1.0f + (0.5f - 1.0f) * f)) < 0.05f);
 	solve(10.0f);
 	VALIDATE(bendError(40.0f) < 0.05f);
 
 	// ClearGrip eases the weight out and keeps the curl, then frees the grip
-	rig->ClearGrip(fingers);
+	rig->Grips().ClearGrip(fingers);
 	solve(dt);
-	float w = rig->GripWeight(fingers);
+	float w = rig->Grips().GripWeight(fingers);
 	VALIDATE(NearlyEqual(w, 1.0f - f, 1.0e-5f));
 	VALIDATE(bendError(40.0f * w) < 0.05f);
 	VALIDATE(rig->IsActive());
 	solve(10.0f);
-	VALIDATE(rig->GripWeight(fingers) == 0);
+	VALIDATE(rig->Grips().GripWeight(fingers) == 0);
 	VALIDATE(!rig->IsActive());
 	solve(dt);
 	VALIDATE(!pose->HasIKCorrections());
 
 	// A grip rate of 0 is instant
-	HandSettings hs = rig->GetHandSettings();
+	HandSettings hs = rig->Limbs().GetHandSettings();
 	hs.gripBlendRate = 0;
-	rig->SetHandSettings(hs);
-	rig->SetGrip(fingers, 1.0f, 1.0f);
+	rig->Limbs().SetHandSettings(hs);
+	rig->Grips().SetGrip(fingers, 1.0f, 1.0f);
 	solve(dt);
-	VALIDATE(rig->GripWeight(fingers) == 1.0f && bendError(80.0f) < 0.05f);
-	rig->ClearGrip(fingers);
+	VALIDATE(rig->Grips().GripWeight(fingers) == 1.0f && bendError(80.0f) < 0.05f);
+	rig->Grips().ClearGrip(fingers);
 	solve(dt);
-	VALIDATE(rig->GripWeight(fingers) == 0 && !rig->IsActive());
+	VALIDATE(rig->Grips().GripWeight(fingers) == 0 && !rig->IsActive());
 
 	printf("IK grip blending: passed (ease in %.4f a frame, curl change eases, ease out keeps the curl, freed, instant)\n", f);
 }
@@ -6611,13 +6611,13 @@ void TestPelvisDrop()
 	pose->SetRotation(HIP_R, Euler(20, 0, 0));
 	pose->SetRotation(KNEE_R, Euler(-40, 0, 0));
 
-	rig->SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
-	FootSettings fs = rig->GetFootSettings();
+	rig->Feet().SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
+	FootSettings fs = rig->Feet().GetFootSettings();
 	VALIDATE(fs.maxLegStretch == 0.98f && fs.maxPelvisDrop == 0.35f);
 	fs.rate = 0;
 	fs.blendRate = 0;
-	rig->SetFootSettings(fs);
-	rig->EnableFootIK(true);
+	rig->Feet().SetFootSettings(fs);
+	rig->Feet().EnableFootIK(true);
 
 	AutoFree<IStepFloorSupervisor> floor = CreateStepFloor();
 	const float dt = 1.0f / 60.0f;
@@ -6685,15 +6685,15 @@ void TestPelvisDrop()
 
 	// A stretch of 1 lets the legs go straight, short of full extension by the millimetre of the two bone solver
 	fs.maxLegStretch = 1.0f;
-	rig->SetFootSettings(fs);
+	rig->Feet().SetFootSettings(fs);
 	solve(dt);
 	VALIDATE(legReach(HIP_L, ANKLE_L) > fullLeg - 2.0e-3f && kneeBendDegrees(HIP_L, KNEE_L, ANKLE_L) < stretchedBend);
 	fs.maxLegStretch = 0.98f;
-	rig->SetFootSettings(fs);
+	rig->Feet().SetFootSettings(fs);
 
 	// Easing: with the floor rate, stepping off a 30 cm ledge drops the pelvis a fraction of the way each frame, never past the drop, and back on flat ground it eases back up to 0
 	fs.rate = 12;
-	rig->SetFootSettings(fs);
+	rig->Feet().SetFootSettings(fs);
 	model = Matrix4x4::Translate(Vec3{ 2, -1, 0 });
 	solve(10.0f); // settles on flat ground
 	VALIDATE(NearlyEqual(r.pelvisOffset, 0, 1.0e-5f));
@@ -6723,8 +6723,8 @@ void TestPelvisDrop()
 	solve(10.0f);
 	VALIDATE(NearlyEqual(r.pelvisOffset, -0.3f, 1.0e-4f));
 	fs.blendRate = 4;
-	rig->SetFootSettings(fs);
-	rig->EnableFootIK(false);
+	rig->Feet().SetFootSettings(fs);
+	rig->Feet().EnableFootIK(false);
 	solve(dt);
 	float w = r.footWeight;
 	VALIDATE(NearlyEqual(w, expf(-4.0f * dt), 1.0e-5f));
@@ -6779,7 +6779,7 @@ void TestReachFollowThrough()
 	AutoFree<IDollRig> rig = CreateDollRig(torso.Array());
 	InstantHands(*rig);
 
-	ReachSettings defaults = rig->GetReachSettings();
+	ReachSettings defaults = rig->Reach().GetReachSettings();
 	VALIDATE(defaults.startFraction == 0.85f && defaults.maxClavicleTurn.degrees == 15.0f && defaults.maxSpineTurn.degrees == 20.0f && defaults.blendRate == 8.0f);
 
 	const float dt = 1.0f / 60.0f;
@@ -6803,52 +6803,52 @@ void TestReachFollowThrough()
 	Vec3 farModel = shoulder + Normalize(Vec3{ 0.1f, 1.0f, 0.15f }) * (1.1f * armLength);
 	Vec3 far = Apply(model, farModel);
 	Vec3 pole = Apply(model, shoulder + Vec3{ -0.3f, 0, -0.4f });
-	rig->SetLimbTarget(right, far, pole, 1.0f);
+	rig->Limbs().SetLimbTarget(right, far, pole, 1.0f);
 	RigReport alone = solve(dt);
 	VALIDATE(alone.limbsSolved == 1 && alone.limbsOutOfReach == 1 && alone.limbsAssisted == 0 && alone.spineTurn.degrees == 0 && alone.clavicleTurn.degrees == 0);
 	float aloneGap = Length(BonePosition(*pose, model, IKTorso::WRIST_R) - far);
 	VALIDATE(aloneGap > 0.04f);
 
 	// Errors are loud: unknown bones, a clavicle that is not above the limb, two clavicles, a spine out of order, a spine above the clavicle, a clavicle in the spine, a spine carrying the legs
-	VALIDATE(Throws([&]() { rig->SetLimbReachBones(right, "collarbone_r"); }));
-	VALIDATE(Throws([&]() { rig->SetLimbReachBones(right, "collar_l"); }));
-	VALIDATE(Throws([&]() { rig->SetLimbReachBones(right, "wrist_r"); }));
-	VALIDATE(Throws([&]() { rig->SetLimbReachBones(right, "collar_r upper_chest"); }));
-	VALIDATE(Throws([&]() { rig->SetLimbReachBones("shoulder_r wrist_r elbow_r", "collar_r"); }));
-	VALIDATE(Throws([&]() { rig->SetReachSpine("waist chests"); }));
-	VALIDATE(Throws([&]() { rig->SetReachSpine("chest waist"); }));
-	VALIDATE(Throws([&]() { rig->SetReachSpine("waist chest upper_chest head waist chest upper_chest head waist"); }));
-	VALIDATE(Throws([&]() { rig->ClearLimbReachBones("shoulder_r wrists_r"); }));
-	rig->ClearLimbReachBones(left); // none: does nothing
+	VALIDATE(Throws([&]() { rig->Reach().SetLimbReachBones(right, "collarbone_r"); }));
+	VALIDATE(Throws([&]() { rig->Reach().SetLimbReachBones(right, "collar_l"); }));
+	VALIDATE(Throws([&]() { rig->Reach().SetLimbReachBones(right, "wrist_r"); }));
+	VALIDATE(Throws([&]() { rig->Reach().SetLimbReachBones(right, "collar_r upper_chest"); }));
+	VALIDATE(Throws([&]() { rig->Reach().SetLimbReachBones("shoulder_r wrist_r elbow_r", "collar_r"); }));
+	VALIDATE(Throws([&]() { rig->Reach().SetReachSpine("waist chests"); }));
+	VALIDATE(Throws([&]() { rig->Reach().SetReachSpine("chest waist"); }));
+	VALIDATE(Throws([&]() { rig->Reach().SetReachSpine("waist chest upper_chest head waist chest upper_chest head waist"); }));
+	VALIDATE(Throws([&]() { rig->Reach().ClearLimbReachBones("shoulder_r wrists_r"); }));
+	rig->Reach().ClearLimbReachBones(left); // none: does nothing
 
-	rig->SetLimbReachBones(right, "collar_r");
-	VALIDATE(Throws([&]() { rig->SetReachSpine("waist head"); }));          // head does not carry the clavicle
-	VALIDATE(Throws([&]() { rig->SetReachSpine("waist collar_r"); }));      // the clavicle in the spine
-	rig->SetReachSpine("");
-	rig->SetReachSpine(spine);
-	VALIDATE(Throws([&]() { rig->SetLimbReachBones(right, "upper_chest"); })); // the spine has it
+	rig->Reach().SetLimbReachBones(right, "collar_r");
+	VALIDATE(Throws([&]() { rig->Reach().SetReachSpine("waist head"); }));          // head does not carry the clavicle
+	VALIDATE(Throws([&]() { rig->Reach().SetReachSpine("waist collar_r"); }));      // the clavicle in the spine
+	rig->Reach().SetReachSpine("");
+	rig->Reach().SetReachSpine(spine);
+	VALIDATE(Throws([&]() { rig->Reach().SetLimbReachBones(right, "upper_chest"); })); // the spine has it
 
 	{
 		AutoFree<IDollRig> legged = CreateDollRig(torso.Array());
-		legged->SetFootBones("leg_a knee_a ankle_a", "leg_a knee_a ankle_a", "hips");
-		VALIDATE(Throws([&]() { legged->SetReachSpine("hips waist chest"); }));
+		legged->Feet().SetFootBones("leg_a knee_a ankle_a", "leg_a knee_a ankle_a", "hips");
+		VALIDATE(Throws([&]() { legged->Reach().SetReachSpine("hips waist chest"); }));
 		AutoFree<IDollRig> spined = CreateDollRig(torso.Array());
-		spined->SetReachSpine("hips waist");
-		VALIDATE(Throws([&]() { spined->SetFootBones("leg_a knee_a ankle_a", "leg_a knee_a ankle_a", "hips"); }));
+		spined->Reach().SetReachSpine("hips waist");
+		VALIDATE(Throws([&]() { spined->Feet().SetFootBones("leg_a knee_a ankle_a", "leg_a knee_a ankle_a", "hips"); }));
 	}
 
 	ReachSettings rs = defaults;
 	rs.blendRate = 0;
-	rig->SetReachSettings(rs);
+	rig->Reach().SetReachSettings(rs);
 
 	// Within startFraction the torso is as animated
-	rig->SetLimbTarget(right, Apply(model, shoulder + Normalize(Vec3{ 0, 1, -0.5f }) * (0.6f * armLength)), pole, 1.0f);
+	rig->Limbs().SetLimbTarget(right, Apply(model, shoulder + Normalize(Vec3{ 0, 1, -0.5f }) * (0.6f * armLength)), pole, 1.0f);
 	RigReport near = solve(dt);
 	VALIDATE(near.limbsAssisted == 0 && near.spineTurn.degrees == 0 && near.clavicleTurn.degrees == 0 && near.limbsOutOfReach == 0);
 	VALIDATE(turnOf(IKTorso::UPPER_CHEST) < 1.0e-3f && turnOf(IKTorso::COLLAR_R) < 1.0e-3f);
 
 	// The far target: the spine and clavicle clamp at their limits, the shoulder comes nearer, and the hand reaches it with a bent elbow
-	rig->SetLimbTarget(right, far, pole, 1.0f);
+	rig->Limbs().SetLimbTarget(right, far, pole, 1.0f);
 	RigReport reached = solve(dt);
 	float shoulderBefore = Length(farModel - shoulder);
 	float shoulderAfter = Length(far - BonePosition(*pose, model, IKTorso::SHOULDER_R));
@@ -6866,38 +6866,38 @@ void TestReachFollowThrough()
 	// The limits scale the turn: a 10 degree spine and 0 degree clavicle
 	rs.maxSpineTurn = Degrees{ 10 };
 	rs.maxClavicleTurn = Degrees{ 0 };
-	rig->SetReachSettings(rs);
+	rig->Reach().SetReachSettings(rs);
 	RigReport limited = solve(dt);
 	VALIDATE(NearlyEqual(limited.spineTurn.degrees, 10.0f, 1.0e-3f) && limited.clavicleTurn.degrees == 0 && turnOf(IKTorso::COLLAR_R) - turnOf(IKTorso::UPPER_CHEST) < 1.0e-2f);
 	rs = defaults;
 	rs.blendRate = 0;
-	rig->SetReachSettings(rs);
+	rig->Reach().SetReachSettings(rs);
 
 	// Half way between startFraction and full length the demand is the smoothstep of 0.5, 0.5, so the turns are half of the clamped turns
 	Vec3 midDirection = Normalize(farModel - shoulder);
-	rig->SetLimbTarget(right, Apply(model, shoulder + midDirection * (0.925f * armLength)), pole, 1.0f);
+	rig->Limbs().SetLimbTarget(right, Apply(model, shoulder + midDirection * (0.925f * armLength)), pole, 1.0f);
 	RigReport half = solve(dt);
 	VALIDATE(half.limbsAssisted == 1 && NearlyEqual(half.spineTurn.degrees, 10.0f, 0.05f) && NearlyEqual(half.clavicleTurn.degrees, 7.5f, 0.05f));
 
 	// startFraction 1 turns it off, as if there were no follow-through
 	rs.startFraction = 1.0f;
-	rig->SetReachSettings(rs);
-	rig->SetLimbTarget(right, far, pole, 1.0f);
+	rig->Reach().SetReachSettings(rs);
+	rig->Limbs().SetLimbTarget(right, far, pole, 1.0f);
 	RigReport off = solve(dt);
 	VALIDATE(off.limbsAssisted == 0 && off.spineTurn.degrees == 0 && off.limbsOutOfReach == 1);
 
 	// Easing: the follow-through eases in at its blend rate, and out smoothly with the limb's weight once the limb is cleared, then the torso is as animated and the rig idle
 	rs = defaults;
-	rig->SetReachSettings(rs);
+	rig->Reach().SetReachSettings(rs);
 	RigReport first = solve(dt);
 	float amount = 1.0f - expf(-8.0f * dt);
 	VALIDATE(NearlyEqual(first.spineTurn.degrees, 20.0f * amount, 1.0e-3f) && NearlyEqual(first.clavicleTurn.degrees, 15.0f * amount, 1.0e-3f));
 	solve(10.0f);
 
-	HandSettings hs = rig->GetHandSettings();
+	HandSettings hs = rig->Limbs().GetHandSettings();
 	hs.limbBlendRate = 4.0f;
-	rig->SetHandSettings(hs);
-	rig->ClearLimbTarget(right);
+	rig->Limbs().SetHandSettings(hs);
+	rig->Limbs().ClearLimbTarget(right);
 	float lastTurn = 20.0f;
 	int32 frames = 0;
 	for (; frames < 600; frames++)
@@ -6914,11 +6914,11 @@ void TestReachFollowThrough()
 	// Two limbs share the spine: reaching ahead with both, the yaws cancel and the spine only pitches forward; each clavicle follows its own target
 	InstantHands(*rig);
 	rs.blendRate = 0;
-	rig->SetReachSettings(rs);
-	rig->SetLimbReachBones(left, "collar_l");
+	rig->Reach().SetReachSettings(rs);
+	rig->Reach().SetLimbReachBones(left, "collar_l");
 	Vec3 farLeftModel = Vec3{ -farModel.x, farModel.y, farModel.z };
-	rig->SetLimbTarget(right, far, pole, 1.0f);
-	rig->SetLimbTarget(left, Apply(model, farLeftModel), Apply(model, pose->BindOrigin(IKTorso::SHOULDER_L) + Vec3{ 0.3f, 0, -0.4f }), 1.0f);
+	rig->Limbs().SetLimbTarget(right, far, pole, 1.0f);
+	rig->Limbs().SetLimbTarget(left, Apply(model, farLeftModel), Apply(model, pose->BindOrigin(IKTorso::SHOULDER_L) + Vec3{ 0.3f, 0, -0.4f }), 1.0f);
 	RigReport both = solve(dt);
 	Vec3 chestForward = Rotate3(pose->GetBoneWorld(IKTorso::UPPER_CHEST), Vec3{ 0, 1, 0 });
 	printf("IK reach: two limbs, spine %.3f degrees, chest forward (%.3f, %.3f, %.3f), clavicle %.3f degrees, %d out of reach\n", both.spineTurn.degrees, chestForward.x, chestForward.y, chestForward.z, both.clavicleTurn.degrees, both.limbsOutOfReach);
@@ -6927,12 +6927,12 @@ void TestReachFollowThrough()
 	VALIDATE(NearlyEqual(turnOf(IKTorso::COLLAR_R), turnOf(IKTorso::COLLAR_L), 1.0e-2f) && both.clavicleTurn.degrees > 1.0f);
 
 	// Clearing the reach bones eases the follow-through out (here instantly), and the slot is freed
-	rig->ClearLimbReachBones(right);
-	rig->ClearLimbReachBones(left);
+	rig->Reach().ClearLimbReachBones(right);
+	rig->Reach().ClearLimbReachBones(left);
 	RigReport cleared = solve(dt);
 	VALIDATE(cleared.limbsAssisted == 0 && cleared.spineTurn.degrees == 0);
-	rig->ClearLimbTarget(right);
-	rig->ClearLimbTarget(left);
+	rig->Limbs().ClearLimbTarget(right);
+	rig->Limbs().ClearLimbTarget(left);
 	solve(dt);
 	VALIDATE(!rig->IsActive());
 
@@ -6965,22 +6965,22 @@ void TestAnchoredLimbs()
 	auto anchorWorld = [&](const Vec3& local) { return Apply(model * pose->GetBoneWorld(IKTorso::WRIST_L), local); };
 
 	// Errors are loud: an unknown anchor, an anchor in the chain, an anchor the chain carries, a bad weight or vector
-	VALIDATE(Throws([&]() { rig->SetLimbTargetOnBone(right, "wrists_l", Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 }, 1.0f); }));
-	VALIDATE(Throws([&]() { rig->SetLimbTargetOnBone(right, "elbow_r", Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 }, 1.0f); }));
-	VALIDATE(Throws([&]() { rig->SetLimbTargetOnBone(right, "wrist_r", Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 }, 1.0f); }));
-	VALIDATE(Throws([&]() { rig->SetLimbTargetOnBone(right, "", Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 }, 1.0f); }));
-	VALIDATE(Throws([&]() { rig->SetLimbEndOrientationOnBone(right, "wrist_l", Vec3{ 1, 0, 0 }, Vec3{ 2, 0, 0 }, 1.0f); }));
-	VALIDATE(Throws([&]() { rig->SetLimbEndOrientationOnBone(right, "shoulder_r", Vec3{ 1, 0, 0 }, Vec3{ 0, 1, 0 }, 1.0f); }));
-	VALIDATE(Throws([&]() { (void) rig->LimbEndFrame("shoulder_r wrists_r elbow_r"); }));
+	VALIDATE(Throws([&]() { rig->Limbs().SetLimbTargetOnBone(right, "wrists_l", Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 }, 1.0f); }));
+	VALIDATE(Throws([&]() { rig->Limbs().SetLimbTargetOnBone(right, "elbow_r", Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 }, 1.0f); }));
+	VALIDATE(Throws([&]() { rig->Limbs().SetLimbTargetOnBone(right, "wrist_r", Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 }, 1.0f); }));
+	VALIDATE(Throws([&]() { rig->Limbs().SetLimbTargetOnBone(right, "", Vec3{ 0, 0, 0 }, Vec3{ 0, 0, 0 }, 1.0f); }));
+	VALIDATE(Throws([&]() { rig->Limbs().SetLimbEndOrientationOnBone(right, "wrist_l", Vec3{ 1, 0, 0 }, Vec3{ 2, 0, 0 }, 1.0f); }));
+	VALIDATE(Throws([&]() { rig->Limbs().SetLimbEndOrientationOnBone(right, "shoulder_r", Vec3{ 1, 0, 0 }, Vec3{ 0, 1, 0 }, 1.0f); }));
+	VALIDATE(Throws([&]() { (void) rig->Limbs().LimbEndFrame("shoulder_r wrists_r elbow_r"); }));
 
 	// The left hand is held ahead; the right hand is put on a point 12 cm below the left wrist, in its space
 	Vec3 shoulderL = pose->BindOrigin(IKTorso::SHOULDER_L);
 	Vec3 leftPole = Apply(model, shoulderL + Vec3{ 0.3f, 0, -0.4f });
 	Vec3 leftTarget = Apply(model, shoulderL + Vec3{ -0.15f, 0.35f, -0.15f });
-	rig->SetLimbTarget(left, leftTarget, leftPole, 1.0f);
+	rig->Limbs().SetLimbTarget(left, leftTarget, leftPole, 1.0f);
 	Vec3 anchorPoint{ 0, 0, -0.12f };
 	Vec3 rightPole = Apply(model, pose->BindOrigin(IKTorso::SHOULDER_R) + Vec3{ -0.3f, 0, -0.4f });
-	rig->SetLimbTargetOnBone(right, "wrist_l", anchorPoint, rightPole, 1.0f);
+	rig->Limbs().SetLimbTargetOnBone(right, "wrist_l", anchorPoint, rightPole, 1.0f);
 	RigReport both = solve();
 	float gap = Length(BonePosition(*pose, model, IKTorso::WRIST_R) - anchorWorld(anchorPoint));
 	float leftGap = Length(BonePosition(*pose, model, IKTorso::WRIST_L) - leftTarget);
@@ -6989,30 +6989,30 @@ void TestAnchoredLimbs()
 
 	// The left hand moves: the right hand follows in the same solve, not a frame behind
 	Vec3 movedTarget = Apply(model, shoulderL + Vec3{ -0.05f, 0.3f, 0.05f });
-	rig->SetLimbTarget(left, movedTarget, leftPole, 1.0f);
+	rig->Limbs().SetLimbTarget(left, movedTarget, leftPole, 1.0f);
 	solve();
 	float movedGap = Length(BonePosition(*pose, model, IKTorso::WRIST_R) - anchorWorld(anchorPoint));
 	VALIDATE(Length(BonePosition(*pose, model, IKTorso::WRIST_L) - movedTarget) < 1.0e-3f && movedGap < 1.0e-3f);
 
 	// With an end offset the point of the end bone at the offset lands on the anchor point, and LimbEndFrame carries the offset as its translation
 	Vec3 offset{ 0, 0.01f, -0.04f };
-	rig->SetLimbEndOffset(right, offset);
+	rig->Limbs().SetLimbEndOffset(right, offset);
 	solve();
 	float offsetGap = Length(Apply(model * pose->GetBoneWorld(IKTorso::WRIST_R), offset) - anchorWorld(anchorPoint));
 	VALIDATE(offsetGap < 1.0e-3f);
-	Matrix4x4 frame = rig->LimbEndFrame(right);
+	Matrix4x4 frame = rig->Limbs().LimbEndFrame(right);
 	VALIDATE(frame.row0.w == offset.x && frame.row1.w == offset.y && frame.row2.w == offset.z);
-	Matrix4x4 leftFrame = rig->LimbEndFrame(left);
+	Matrix4x4 leftFrame = rig->Limbs().LimbEndFrame(left);
 	VALIDATE(leftFrame.row0.w == 0 && leftFrame.row1.w == 0 && leftFrame.row2.w == 0);
 
 	// The end orientation on the anchor: the fingers and palm of the right hand turn to the left wrist's directions, so it turns with the left hand
 	// The wrist limits are opened up, so the check is of the anchoring, not of the clamps
-	HandSettings open = rig->GetHandSettings();
+	HandSettings open = rig->Limbs().GetHandSettings();
 	open.maxWristSwing = 175.0f;
 	open.maxForearmTwist = 175.0f;
-	rig->SetHandSettings(open);
+	rig->Limbs().SetHandSettings(open);
 	Vec3 anchorFingers{ 0, 1, 0 }, anchorPalm{ -1, 0, 0 };
-	rig->SetLimbEndOrientationOnBone(right, "wrist_l", anchorFingers, anchorPalm, 1.0f);
+	rig->Limbs().SetLimbEndOrientationOnBone(right, "wrist_l", anchorFingers, anchorPalm, 1.0f);
 	solve();
 	Matrix4x4 rightWorld = model * pose->GetBoneWorld(IKTorso::WRIST_R);
 	Matrix4x4 leftWorld = model * pose->GetBoneWorld(IKTorso::WRIST_L);
@@ -7026,20 +7026,20 @@ void TestAnchoredLimbs()
 
 	// A world target replaces the anchor
 	Vec3 worldTarget = Apply(model, pose->BindOrigin(IKTorso::SHOULDER_R) + Vec3{ 0.05f, 0.3f, -0.25f });
-	rig->SetLimbEndOrientation(right, Vec3{ 1, 0, 0 }, Vec3{ 0, 1, 0 }, 0);
-	rig->SetLimbTarget(right, worldTarget, rightPole, 1.0f);
+	rig->Limbs().SetLimbEndOrientation(right, Vec3{ 1, 0, 0 }, Vec3{ 0, 1, 0 }, 0);
+	rig->Limbs().SetLimbTarget(right, worldTarget, rightPole, 1.0f);
 	solve();
 	VALIDATE(Length(Apply(model * pose->GetBoneWorld(IKTorso::WRIST_R), offset) - worldTarget) < 1.0e-3f);
 
 	// Cleared, the limbs go idle, yet the end offset stays with the chain: LimbEndFrame still has it, and the next target uses it
-	rig->ClearLimbTarget(right);
-	rig->ClearLimbTarget(left);
+	rig->Limbs().ClearLimbTarget(right);
+	rig->Limbs().ClearLimbTarget(left);
 	solve();
 	solve();
 	VALIDATE(!rig->IsActive());
-	Matrix4x4 idleFrame = rig->LimbEndFrame(right);
+	Matrix4x4 idleFrame = rig->Limbs().LimbEndFrame(right);
 	VALIDATE(idleFrame.row0.w == offset.x && idleFrame.row1.w == offset.y && idleFrame.row2.w == offset.z);
-	rig->SetLimbTarget(right, worldTarget, rightPole, 1.0f);
+	rig->Limbs().SetLimbTarget(right, worldTarget, rightPole, 1.0f);
 	solve();
 	VALIDATE(Length(Apply(model * pose->GetBoneWorld(IKTorso::WRIST_R), offset) - worldTarget) < 1.0e-3f);
 
@@ -7047,15 +7047,15 @@ void TestAnchoredLimbs()
 	{
 		AutoFree<IDollRig> fresh = CreateDollRig(torso.Array());
 		InstantHands(*fresh);
-		fresh->SetLimbEndOffset(left, offset);
+		fresh->Limbs().SetLimbEndOffset(left, offset);
 		pose->ClearIKCorrections();
 		fresh->Solve(*pose, model, dt, DollSurroundings{});
-		VALIDATE(fresh->LimbEndFrame(left).row2.w == offset.z);
-		fresh->SetLimbEndOffset(left, Vec3{ 0, 0, 0 });
-		VALIDATE(fresh->LimbEndFrame(left).row2.w == 0);
+		VALIDATE(fresh->Limbs().LimbEndFrame(left).row2.w == offset.z);
+		fresh->Limbs().SetLimbEndOffset(left, Vec3{ 0, 0, 0 });
+		VALIDATE(fresh->Limbs().LimbEndFrame(left).row2.w == 0);
 	}
 
-	rig->ClearLimbTarget(right);
+	rig->Limbs().ClearLimbTarget(right);
 	solve();
 	printf("IK anchored limbs: passed (lock on the anchor, same frame follow, end offset, end orientation on the anchor, world target replaces it, offsets outlive idle slots, errors)\n");
 }
@@ -7078,17 +7078,17 @@ void TestFootPushLift()
 	pose->SetRotation(ANKLE_L, Euler(20, 0, 0)); // the feet level
 	pose->SetRotation(ANKLE_R, Euler(20, 0, 0));
 
-	rig->SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
-	FootSettings fs = rig->GetFootSettings();
+	rig->Feet().SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
+	FootSettings fs = rig->Feet().GetFootSettings();
 	VALIDATE(fs.allowPelvisLift && fs.maxPelvisLift == 0.3f);
 	fs.rate = 0;
 	fs.blendRate = 0;
-	rig->SetFootSettings(fs);
-	rig->EnableFootIK(true);
+	rig->Feet().SetFootSettings(fs);
+	rig->Feet().EnableFootIK(true);
 
-	VALIDATE(Throws([&]() { FootSettings bad = fs; bad.maxPelvisLift = -0.1f; rig->SetFootSettings(bad); }));
-	VALIDATE(Throws([&]() { FootSettings bad = fs; bad.maxPelvisLift = std::numeric_limits<float>::quiet_NaN(); rig->SetFootSettings(bad); }));
-	VALIDATE(rig->GetFootSettings().maxPelvisLift == 0.3f);
+	VALIDATE(Throws([&]() { FootSettings bad = fs; bad.maxPelvisLift = -0.1f; rig->Feet().SetFootSettings(bad); }));
+	VALIDATE(Throws([&]() { FootSettings bad = fs; bad.maxPelvisLift = std::numeric_limits<float>::quiet_NaN(); rig->Feet().SetFootSettings(bad); }));
+	VALIDATE(rig->Feet().GetFootSettings().maxPelvisLift == 0.3f);
 
 	AutoFree<IStepFloorSupervisor> floor = CreateStepFloor();
 	floor->SetPlane(0, Vec3{ 0, 0, 1 });
@@ -7165,14 +7165,14 @@ void TestFootPushLift()
 
 	// The lift is limited by maxPelvisLift
 	fs.maxPelvisLift = 0.02f;
-	rig->SetFootSettings(fs);
+	rig->Feet().SetFootSettings(fs);
 	solve();
 	VALIDATE(NearlyEqual(r.pelvisLift, 0.02f, 1.0e-5f));
 
 	// Turned off, the foot goes into the floor as it did before
 	fs.maxPelvisLift = 0.3f;
 	fs.allowPelvisLift = false;
-	rig->SetFootSettings(fs);
+	rig->Feet().SetFootSettings(fs);
 	solve();
 	VALIDATE(r.pelvisLift == 0 && r.footPush[0] == 0);
 	VALIDATE(posedSole(ANKLE_L) < -0.015f);
@@ -7385,10 +7385,10 @@ struct WalkRun
 		pose = Skinning::CreateSkeletonPose(biped.Array());
 		rig = IK::CreateDollRig(biped.Array());
 		InstantHands(*rig);
-		IK::LookAtSettings ls = rig->GetLookAtSettings();
+		IK::LookAtSettings ls = rig->LookAt().GetLookAtSettings();
 		ls.blendRate = 0; // end orientations ease at the look-at blend rate
-		rig->SetLookAtSettings(ls);
-		rig->SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
+		rig->LookAt().SetLookAtSettings(ls);
+		rig->Feet().SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
 		walker = IK::CreateDollWalker(*rig, biped.Array());
 		walker->SetLegs("thigh_l calf_l foot_l", "thigh_r calf_r foot_r");
 		walker->SetArms("upperarm_l lowerarm_l hand_l", "upperarm_r lowerarm_r hand_r");
@@ -7632,13 +7632,13 @@ void TestWalkCourse()
 	VALIDATE(r.feet[0].isPlanted && r.feet[1].isPlanted);
 
 	// The arms swung: the hands were given targets, and ArmOfChain finds them
-	VALIDATE(run.rig->LimbWeight("upperarm_l lowerarm_l hand_l") > 0.99f);
+	VALIDATE(run.rig->Limbs().LimbWeight("upperarm_l lowerarm_l hand_l") > 0.99f);
 	VALIDATE(run.walker->ArmOfChain("upperarm_r lowerarm_r hand_r") == EWalkFoot::Right);
 
 	run.walker->Stop();
 	VALIDATE(run.walker->Report().state == EWalkState::Off);
 	run.Frame();
-	VALIDATE(run.rig->LimbWeight("thigh_l calf_l foot_l") == 0); // instant limbs: cleared in one solve
+	VALIDATE(run.rig->Limbs().LimbWeight("thigh_l calf_l foot_l") == 0); // instant limbs: cleared in one solve
 	printf("Walk course: passed\n");
 }
 
@@ -7763,7 +7763,7 @@ void TestWalkBusyArm()
 	for (int i = 0; i < 60; i++)
 	{
 		held = BonePosition(*run.pose, run.walker->Model(), 14) + run.walker->ToWorldDirection(reachOut);
-		run.rig->SetLimbTarget("upperarm_l lowerarm_l hand_l", held, Vec3{ 0, 0, 1 }, 1);
+		run.rig->Limbs().SetLimbTarget("upperarm_l lowerarm_l hand_l", held, Vec3{ 0, 0, 1 }, 1);
 		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 0.9f });
 		run.Frame();
 	}
@@ -7909,7 +7909,7 @@ void TestWalkFreeLook()
 	for (const Look& look : looks)
 	{
 		WalkRun run;
-		run.rig->SetLeanSpine("spine_01");
+		run.rig->Spine().SetLeanSpine("spine_01");
 		IK::WalkSettings ws = run.walker->GetSettings();
 		ws.pivotTurnRate = Degrees{ 360.0f };
 		ws.facingDeadZone = Degrees{ zone };
@@ -7980,7 +7980,7 @@ void TestWalkFreeLook()
 	// With no dead zone or twist, as before, the body turns to every change of facing and the torso stays with the pelvis
 	{
 		WalkRun run;
-		run.rig->SetLeanSpine("spine_01");
+		run.rig->Spine().SetLeanSpine("spine_01");
 		run.Start();
 		for (int i = 0; i < 40; i++)
 		{
@@ -8000,8 +8000,8 @@ void TestWalkFreeLook()
 		ws.facingDeadZone = Degrees{ 40.0f };
 		ws.maxTorsoTwist = Degrees{ 130.0f };
 		VALIDATE(Throws([&]() { run.walker->SetSettings(ws); }));
-		VALIDATE(Throws([&]() { run.rig->SetBodyTwist(Degrees{ 130.0f }); }));
-		VALIDATE(Throws([&]() { run.rig->SetBodyTwist(Degrees{ NAN }); }));
+		VALIDATE(Throws([&]() { run.rig->Spine().SetBodyTwist(Degrees{ 130.0f }); }));
+		VALIDATE(Throws([&]() { run.rig->Spine().SetBodyTwist(Degrees{ NAN }); }));
 	}
 
 	printf("Walk free look: passed\n");
@@ -8087,9 +8087,9 @@ void TestWalkLaunch()
 		run.walker->SetSettings(ws);
 
 		// Limbs ease in at the rig's default rate, as they do in a game, so that the snap of the legs is seen
-		IK::HandSettings hs = run.rig->GetHandSettings();
+		IK::HandSettings hs = run.rig->Limbs().GetHandSettings();
 		hs.limbBlendRate = 4.0f;
-		run.rig->SetHandSettings(hs);
+		run.rig->Limbs().SetHandSettings(hs);
 
 		float goal = c.speed < ws.runSpeed ? c.speed : ws.runSpeed;
 		run.StartMoving(Vec3{ c.speed, 0, 0 });
@@ -8106,7 +8106,7 @@ void TestWalkLaunch()
 		{
 			run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, c.speed });
 			run.Frame();
-			if (t < run.dt) legWeightAfterFirstSolve = run.rig->LimbWeight("thigh_l calf_l foot_l");
+			if (t < run.dt) legWeightAfterFirstSolve = run.rig->Limbs().LimbWeight("thigh_l calf_l foot_l");
 			watch.Watch(run, 0, false);
 			float v = run.walker->Report().speed;
 			if (t > 0.3f)
@@ -8843,10 +8843,10 @@ struct DollWalkRun
 		pose = Skinning::CreateSkeletonPose(bones);
 		rig = IK::CreateDollRig(bones);
 		InstantHands(*rig);
-		IK::LookAtSettings ls = rig->GetLookAtSettings();
+		IK::LookAtSettings ls = rig->LookAt().GetLookAtSettings();
 		ls.blendRate = 0;
-		rig->SetLookAtSettings(ls);
-		rig->SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
+		rig->LookAt().SetLookAtSettings(ls);
+		rig->Feet().SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
 		walker = IK::CreateDollWalker(*rig, bones);
 		walker->SetLegs("thigh_l calf_l foot_l", "thigh_r calf_r foot_r");
 		walker->SetArms("upperarm_l lowerarm_l hand_l", "upperarm_r lowerarm_r hand_r");
@@ -9281,13 +9281,13 @@ void TestHipSway()
 
 	auto solve = [](WalkRun& run, float sway)
 	{
-		run.rig->SetHipSway(sway);
+		run.rig->Spine().SetHipSway(sway);
 		run.pose->ClearIKCorrections();
 		run.rig->Solve(*run.pose, run.walker->Model(), run.dt, IK::DollSurroundings{ run.floor });
 	};
 
 	WalkRun run(MarySueLegs());
-	run.rig->SetLeanSpine("spine_01");
+	run.rig->Spine().SetLeanSpine("spine_01");
 	run.Start();
 	Vec3 straight[5], swayed[5], back[5];
 	solve(run, 0);
@@ -9325,8 +9325,8 @@ void TestHipSway()
 		VALIDATE(Length((b[3] - a[3]) - (b[0] - a[0])) < 0.002f && Length(b[3] - a[3]) > 0.04f);
 	}
 
-	VALIDATE(Throws([&]() { run.rig->SetHipSway(NAN); }));
-	VALIDATE(Throws([&]() { run.rig->SetHipSway(0.6f); }));
+	VALIDATE(Throws([&]() { run.rig->Spine().SetHipSway(NAN); }));
+	VALIDATE(Throws([&]() { run.rig->Spine().SetHipSway(0.6f); }));
 	printf("Hip sway: passed\n");
 }
 
@@ -9340,7 +9340,7 @@ void TestWalkTightrope()
 		for (float tightrope : tightropes)
 		{
 			WalkRun run(MarySueLegs());
-			run.rig->SetLeanSpine("spine_01");
+			run.rig->Spine().SetLeanSpine("spine_01");
 			IK::WalkSettings ws = run.walker->GetSettings();
 			ApplyTightropeGait(ws, g, tightrope);
 			run.walker->SetSettings(ws);
@@ -9435,7 +9435,7 @@ void TestWalkTightropeOnDoll(const IDollModel& doll)
 		for (float tightrope : tightropes)
 		{
 			DollWalkRun run(body);
-			run.rig->SetLeanSpine("spine_01 spine_02 spine_03 spine_04");
+			run.rig->Spine().SetLeanSpine("spine_01 spine_02 spine_03 spine_04");
 			IK::WalkSettings ws = run.walker->GetSettings();
 			ApplyTightropeGait(ws, g, tightrope);
 			run.walker->SetSettings(ws);
@@ -9475,7 +9475,7 @@ void TestFootBallTurn()
 	VALIDATE(Length(Rotate3(pose->GetBoneWorld(5), Vec3{ 0, 0, 1 }) - Vec3{ 0, 0, 1 }) < 1.0e-4f);
 
 	// 30 degrees about the world's x axis tips the ball bone's up (+z) towards -y, by the right hand rule, and leaves the ankle and the ball's own origin where they were
-	rig->SetFootBallTurn(left, Vec3{ 2, 0, 0 }, Degrees{ 30.0f });
+	rig->Feet().SetFootBallTurn(left, Vec3{ 2, 0, 0 }, Degrees{ 30.0f });
 	solve();
 	Vec3 up = Rotate3(pose->GetBoneWorld(5), Vec3{ 0, 0, 1 });
 	VALIDATE(fabsf(AngleBetweenDegrees(up, Vec3{ 0, 0, 1 }) - 30.0f) < 0.01f);
@@ -9488,26 +9488,26 @@ void TestFootBallTurn()
 	VALIDATE(fabsf(AngleBetweenDegrees(Rotate3(pose->GetBoneWorld(5), Vec3{ 0, 0, 1 }), Vec3{ 0, 0, 1 }) - 30.0f) < 0.01f);
 
 	// Negative turns the other way
-	rig->SetFootBallTurn(left, Vec3{ 1, 0, 0 }, Degrees{ -15.0f });
+	rig->Feet().SetFootBallTurn(left, Vec3{ 1, 0, 0 }, Degrees{ -15.0f });
 	solve();
 	VALIDATE(Rotate3(pose->GetBoneWorld(5), Vec3{ 0, 0, 1 }).y > 0.25f);
 
 	// Zero forgets it, and the ball is as the animation had it
-	rig->SetFootBallTurn(left, Vec3{ 1, 0, 0 }, Degrees{ 0 });
+	rig->Feet().SetFootBallTurn(left, Vec3{ 1, 0, 0 }, Degrees{ 0 });
 	solve();
 	VALIDATE(Length(Rotate3(pose->GetBoneWorld(5), Vec3{ 0, 0, 1 }) - Vec3{ 0, 0, 1 }) < 1.0e-4f);
 
 	// A zero axis, a turn that is not finite or is over 90 degrees, a chain of two bones and a bone that is not there are refused
-	VALIDATE(Throws([&]() { rig->SetFootBallTurn(left, Vec3{ 0, 0, 0 }, Degrees{ 10.0f }); }));
-	VALIDATE(Throws([&]() { rig->SetFootBallTurn(left, Vec3{ NAN, 0, 0 }, Degrees{ 10.0f }); }));
-	VALIDATE(Throws([&]() { rig->SetFootBallTurn(left, Vec3{ 1, 0, 0 }, Degrees{ NAN }); }));
-	VALIDATE(Throws([&]() { rig->SetFootBallTurn(left, Vec3{ 1, 0, 0 }, Degrees{ 91.0f }); }));
-	VALIDATE(Throws([&]() { rig->SetFootBallTurn("thigh_l calf_l", Vec3{ 1, 0, 0 }, Degrees{ 10.0f }); }));
-	VALIDATE(Throws([&]() { rig->SetFootBallTurn("thigh_l calf_l nowhere", Vec3{ 1, 0, 0 }, Degrees{ 10.0f }); }));
+	VALIDATE(Throws([&]() { rig->Feet().SetFootBallTurn(left, Vec3{ 0, 0, 0 }, Degrees{ 10.0f }); }));
+	VALIDATE(Throws([&]() { rig->Feet().SetFootBallTurn(left, Vec3{ NAN, 0, 0 }, Degrees{ 10.0f }); }));
+	VALIDATE(Throws([&]() { rig->Feet().SetFootBallTurn(left, Vec3{ 1, 0, 0 }, Degrees{ NAN }); }));
+	VALIDATE(Throws([&]() { rig->Feet().SetFootBallTurn(left, Vec3{ 1, 0, 0 }, Degrees{ 91.0f }); }));
+	VALIDATE(Throws([&]() { rig->Feet().SetFootBallTurn("thigh_l calf_l", Vec3{ 1, 0, 0 }, Degrees{ 10.0f }); }));
+	VALIDATE(Throws([&]() { rig->Feet().SetFootBallTurn("thigh_l calf_l nowhere", Vec3{ 1, 0, 0 }, Degrees{ 10.0f }); }));
 
 	// Up to eight chains hold turns
-	rig->SetFootBallTurn(left, Vec3{ 1, 0, 0 }, Degrees{ 10.0f });
-	rig->SetFootBallTurn("thigh_r calf_r foot_r", Vec3{ 1, 0, 0 }, Degrees{ 10.0f });
+	rig->Feet().SetFootBallTurn(left, Vec3{ 1, 0, 0 }, Degrees{ 10.0f });
+	rig->Feet().SetFootBallTurn("thigh_r calf_r foot_r", Vec3{ 1, 0, 0 }, Degrees{ 10.0f });
 	solve();
 	VALIDATE(fabsf(AngleBetweenDegrees(Rotate3(pose->GetBoneWorld(5), Vec3{ 0, 0, 1 }), Vec3{ 0, 0, 1 }) - 10.0f) < 0.01f);
 	VALIDATE(fabsf(AngleBetweenDegrees(Rotate3(pose->GetBoneWorld(9), Vec3{ 0, 0, 1 }), Vec3{ 0, 0, 1 }) - 10.0f) < 0.01f);
@@ -9606,10 +9606,10 @@ void TestWalkLanding()
 void TestWalkLean()
 {
 	WalkRun run;
-	VALIDATE(Throws([&]() { run.rig->SetLeanSpine("pelvis"); }));       // carries the legs
-	VALIDATE(Throws([&]() { run.rig->SetLeanSpine("spine_01 spine_x"); }));
-	VALIDATE(Throws([&]() { run.rig->SetBodyLean(Degrees{ 50 }, Degrees{ 0 }); }));
-	run.rig->SetLeanSpine("spine_01");
+	VALIDATE(Throws([&]() { run.rig->Spine().SetLeanSpine("pelvis"); }));       // carries the legs
+	VALIDATE(Throws([&]() { run.rig->Spine().SetLeanSpine("spine_01 spine_x"); }));
+	VALIDATE(Throws([&]() { run.rig->Spine().SetBodyLean(Degrees{ 50 }, Degrees{ 0 }); }));
+	run.rig->Spine().SetLeanSpine("spine_01");
 	run.Start();
 
 	float accelPitch = 0, runPitch = 0, maxPitch = 0, bankLeft = 0, bankRight = 0, maxRoll = 0;
@@ -9804,7 +9804,7 @@ void TestWalkBalance()
 	auto lean = [](Degrees walkLean, float& standingPitch, float& walkingPitch, float& stoppedPitch)
 		{
 			WalkRun run;
-			run.rig->SetLeanSpine("spine_01");
+			run.rig->Spine().SetLeanSpine("spine_01");
 			IK::WalkSettings ws = run.walker->GetSettings();
 			ws.walkLean = walkLean;
 			run.walker->SetSettings(ws);
@@ -10055,14 +10055,14 @@ void TestEyes()
 	Matrix4x4 model = Matrix4x4::Identity();
 	float dt = 1.0f / 60.0f;
 
-	VALIDATE(Throws([&]() { rig->SetEyeBones("eye_l eye_x"); }));
-	rig->SetLookAtBones("neck_01 neck_02 head", "eye_l eye_r");
-	VALIDATE(Throws([&]() { rig->SetEyeBones("eye_q"); }));
+	VALIDATE(Throws([&]() { rig->Eyes().SetEyeBones("eye_l eye_x"); }));
+	rig->LookAt().SetLookAtBones("neck_01 neck_02 head", "eye_l eye_r");
+	VALIDATE(Throws([&]() { rig->Eyes().SetEyeBones("eye_q"); }));
 	auto badEyes = [&](auto change)
 		{
 			EyeSettings s;
 			change(s);
-			return Throws([&]() { rig->SetEyeSettings(s); });
+			return Throws([&]() { rig->Eyes().SetEyeSettings(s); });
 		};
 	VALIDATE(badEyes([](EyeSettings& s) { s.maxYaw = Degrees{ 95 }; }));
 	VALIDATE(badEyes([](EyeSettings& s) { s.maxPitch = Degrees{ -1 }; }));
@@ -10071,10 +10071,10 @@ void TestEyes()
 	VALIDATE(badEyes([](EyeSettings& s) { s.saccadeAmplitude = Degrees{ 20 }; }));
 	VALIDATE(badEyes([](EyeSettings& s) { s.trackRate = std::numeric_limits<float>::quiet_NaN(); }));
 
-	LookAtSettings ls = rig->GetLookAtSettings();
+	LookAtSettings ls = rig->LookAt().GetLookAtSettings();
 	ls.blendRate = 0;
-	rig->SetLookAtSettings(ls); // the head eases at turnRate 8, the eyes at 25
-	VALIDATE(rig->GetEyeSettings().maxYaw.degrees == ls.eyeYawLimit);
+	rig->LookAt().SetLookAtSettings(ls); // the head eases at turnRate 8, the eyes at 25
+	VALIDATE(rig->Eyes().GetEyeSettings().maxYaw.degrees == ls.eyeYawLimit);
 
 	Vec3 eyeAt = BonePosition(*pose, model, 20);
 	auto solve = [&]()
@@ -10085,10 +10085,10 @@ void TestEyes()
 		};
 
 	// Looking ahead, then 50 degrees to the left: after a tenth of a second the eyes are further round than the head. The first look snaps, as there is no direction to ease from
-	rig->SetLookAt(eyeAt + Vec3{ 0, 2.0f, 0 }, 1.0f);
+	rig->LookAt().SetLookAt(eyeAt + Vec3{ 0, 2.0f, 0 }, 1.0f);
 	for (int i = 0; i < 30; i++) solve();
 	Vec3 target = eyeAt + Vec3{ -sinf(50.0f * DEGREES_TO_RADIANS_QUOTIENT()), cosf(50.0f * DEGREES_TO_RADIANS_QUOTIENT()), 0 } * 2.0f;
-	rig->SetLookAt(target, 1.0f);
+	rig->LookAt().SetLookAt(target, 1.0f);
 	RigReport early;
 	for (int i = 0; i < 6; i++) early = solve();
 	float eyeEarly = YawFromY(early.eyeDirection), headEarly = YawFromY(early.lookDirection);
@@ -10103,18 +10103,18 @@ void TestEyes()
 
 	// Far behind to the left the head stops at its yaw limit and the eyes at theirs
 	Vec3 behind = eyeAt + Vec3{ -1.5f, -1.0f, 0 };
-	rig->SetLookAt(behind, 1.0f);
+	rig->LookAt().SetLookAt(behind, 1.0f);
 	for (int i = 0; i < 240; i++) solve();
 	RigReport clamped = solve();
 	printf("IK eyes: behind, head %.2f deg, eyes %.2f deg of the head\n", YawFromY(clamped.lookDirection), clamped.eyeYaw.degrees);
 	VALIDATE(fabsf(clamped.eyeYaw.degrees - 30.0f) < 0.05f);
 
 	// High above: the eye pitch is clamped at maxPitch
-	EyeSettings es = rig->GetEyeSettings();
+	EyeSettings es = rig->Eyes().GetEyeSettings();
 	es.maxPitch = Degrees{ 10 };
-	rig->SetEyeSettings(es);
-	VALIDATE(rig->GetLookAtSettings().eyePitchLimit == 10.0f);
-	rig->SetLookAt(eyeAt + Vec3{ 0, 1.0f, 3.0f }, 1.0f);
+	rig->Eyes().SetEyeSettings(es);
+	VALIDATE(rig->LookAt().GetLookAtSettings().eyePitchLimit == 10.0f);
+	rig->LookAt().SetLookAt(eyeAt + Vec3{ 0, 1.0f, 3.0f }, 1.0f);
 	for (int i = 0; i < 240; i++) solve();
 	RigReport up = solve();
 	printf("IK eyes: above, eye pitch %.2f deg\n", up.eyePitch.degrees);
@@ -10123,16 +10123,16 @@ void TestEyes()
 	// Saccades: with a fixed target the gaze jumps about it, within the amplitude, and two rigs do the same
 	auto saccades = [&](IDollRig& r, Skinning::ISkeletonPose& p, float* yaws, int n)
 		{
-			LookAtSettings l = r.GetLookAtSettings();
+			LookAtSettings l = r.LookAt().GetLookAtSettings();
 			l.blendRate = 0;
 			l.turnRate = 0;
-			r.SetLookAtSettings(l);
+			r.LookAt().SetLookAtSettings(l);
 			EyeSettings e;
 			e.saccadeAmplitude = Degrees{ 3 };
 			e.saccadeSeconds = 0.4f;
 			e.saccadeSeed = 7;
-			r.SetEyeSettings(e);
-			r.SetLookAt(eyeAt + Vec3{ 0, 2.0f, 0 }, 1.0f);
+			r.Eyes().SetEyeSettings(e);
+			r.LookAt().SetLookAt(eyeAt + Vec3{ 0, 2.0f, 0 }, 1.0f);
 			for (int i = 0; i < n; i++)
 			{
 				p.ClearIKCorrections();
@@ -10145,7 +10145,7 @@ void TestEyes()
 	saccades(*rig, *pose, a, N);
 	AutoFree<Skinning::ISkeletonPose> pose2 = Skinning::CreateSkeletonPose(biped.Array());
 	AutoFree<IDollRig> rig2 = CreateDollRig(biped.Array());
-	rig2->SetLookAtBones("neck_01 neck_02 head", "eye_l eye_r");
+	rig2->LookAt().SetLookAtBones("neck_01 neck_02 head", "eye_l eye_r");
 	saccades(*rig2, *pose2, b, N);
 	int jumps = 0;
 	float most = 0, worstDiff = 0;
@@ -10162,19 +10162,19 @@ void TestEyes()
 
 	// Eyes alone, without a look-at chain, and blank eyes turn them off
 	AutoFree<IDollRig> eyesOnly = CreateDollRig(biped.Array());
-	eyesOnly->SetEyeBones("eye_l eye_r");
-	LookAtSettings el = eyesOnly->GetLookAtSettings();
+	eyesOnly->Eyes().SetEyeBones("eye_l eye_r");
+	LookAtSettings el = eyesOnly->LookAt().GetLookAtSettings();
 	el.blendRate = 0;
 	el.turnRate = 0;
-	eyesOnly->SetLookAtSettings(el);
-	eyesOnly->SetLookAt(eyeAt + Vec3{ -0.5f, 2.0f, 0 }, 1.0f);
+	eyesOnly->LookAt().SetLookAtSettings(el);
+	eyesOnly->LookAt().SetLookAt(eyeAt + Vec3{ -0.5f, 2.0f, 0 }, 1.0f);
 	pose->ClearIKCorrections();
 	eyesOnly->Solve(*pose, model, dt, DollSurroundings{});
 	float alone = AngleBetweenDegrees(eyesOnly->LastReport().eyeDirection, Vec3{ -0.5f, 2.0f, 0 });
 	printf("IK eyes: eyes alone %.3f deg off\n", alone);
 	VALIDATE(alone < 0.5f);
-	eyesOnly->SetEyeBones("");
-	VALIDATE(Throws([&]() { eyesOnly->SetLookAt(eyeAt, 1.0f); }));
+	eyesOnly->Eyes().SetEyeBones("");
+	VALIDATE(Throws([&]() { eyesOnly->LookAt().SetLookAt(eyeAt, 1.0f); }));
 	printf("IK eyes: passed\n");
 }
 
@@ -10193,7 +10193,7 @@ void AddStairFlight(IK::IStepFloorSupervisor& floor, float start, float rise, fl
 void TestWalkStairs()
 {
 	WalkRun run;
-	run.rig->SetLeanSpine("spine_01");
+	run.rig->Spine().SetLeanSpine("spine_01");
 	const float start = 1.0f, rise = 0.17f, tread = 0.28f;
 	AddStairFlight(*run.floor, start, rise, tread);
 	const float top = start + 4.0f * tread, down = start + 4.0f * tread + 1.2f; // the top tread, the landing, starts at top and the descent at down
@@ -10261,7 +10261,7 @@ void TestWalkStairs()
 void TestWalkLeanedArms()
 {
 	WalkRun run;
-	run.rig->SetLeanSpine("spine_01");
+	run.rig->Spine().SetLeanSpine("spine_01");
 	IK::WalkSettings ws = run.walker->GetSettings();
 	ws.armSwingMetres = 0;
 	ws.runArmSwingMetres = 0;
@@ -10315,22 +10315,22 @@ void TestSecondaryMotion()
 	const RigReport& r = rig->LastReport();
 
 	// Without the bones there is nothing to spring
-	VALIDATE(Throws([&]() { rig->ApplySpineImpulse(Degrees{ 100 }, Degrees{ 0 }, Degrees{ 0 }); }));
-	VALIDATE(Throws([&]() { rig->ApplyHeadImpulse(Degrees{ 100 }, Degrees{ 0 }); }));
-	rig->SetLeanSpine("spine_01");
-	rig->SetLookAtBones("neck_01 neck_02 head", "");
+	VALIDATE(Throws([&]() { rig->Springs().ApplySpineImpulse(Degrees{ 100 }, Degrees{ 0 }, Degrees{ 0 }); }));
+	VALIDATE(Throws([&]() { rig->Springs().ApplyHeadImpulse(Degrees{ 100 }, Degrees{ 0 }); }));
+	rig->Spine().SetLeanSpine("spine_01");
+	rig->LookAt().SetLookAtBones("neck_01 neck_02 head", "");
 
-	SpringSettings ss = rig->GetSpringSettings();
+	SpringSettings ss = rig->Springs().GetSpringSettings();
 	VALIDATE(ss.stiffness == 120.0f && ss.damping == 12.0f && ss.maxAngle.degrees == 25.0f && ss.maxOffset == 0.15f);
-	VALIDATE(Throws([&]() { SpringSettings bad = ss; bad.stiffness = 0; rig->SetSpringSettings(bad); }));
-	VALIDATE(Throws([&]() { SpringSettings bad = ss; bad.maxAngle = Degrees{ 95 }; rig->SetSpringSettings(bad); }));
-	VALIDATE(Throws([&]() { SpringSettings bad = ss; bad.damping = std::numeric_limits<float>::quiet_NaN(); rig->SetSpringSettings(bad); }));
-	VALIDATE(Throws([&]() { rig->ApplySpineImpulse(Degrees{ std::numeric_limits<float>::quiet_NaN() }, Degrees{ 0 }, Degrees{ 0 }); }));
-	VALIDATE(Throws([&]() { rig->ApplySpineImpulse(Degrees{ 20000 }, Degrees{ 0 }, Degrees{ 0 }); }));
-	VALIDATE(Throws([&]() { rig->ApplyHeadImpulse(Degrees{ 0 }, Degrees{ std::numeric_limits<float>::infinity() }); }));
-	VALIDATE(Throws([&]() { rig->ApplyLimbImpulse("upperarm_l lowerarm_l hand_l", Vec3{ 0, std::numeric_limits<float>::quiet_NaN(), 0 }); }));
-	VALIDATE(Throws([&]() { rig->ApplyLimbImpulse("upperarm_l hand_l lowerarm_l", Vec3{ 0, 1, 0 }); }));
-	VALIDATE(Throws([&]() { rig->ApplyLimbImpulse("upperarm_l lowerarm_l hand_x", Vec3{ 0, 1, 0 }); }));
+	VALIDATE(Throws([&]() { SpringSettings bad = ss; bad.stiffness = 0; rig->Springs().SetSpringSettings(bad); }));
+	VALIDATE(Throws([&]() { SpringSettings bad = ss; bad.maxAngle = Degrees{ 95 }; rig->Springs().SetSpringSettings(bad); }));
+	VALIDATE(Throws([&]() { SpringSettings bad = ss; bad.damping = std::numeric_limits<float>::quiet_NaN(); rig->Springs().SetSpringSettings(bad); }));
+	VALIDATE(Throws([&]() { rig->Springs().ApplySpineImpulse(Degrees{ std::numeric_limits<float>::quiet_NaN() }, Degrees{ 0 }, Degrees{ 0 }); }));
+	VALIDATE(Throws([&]() { rig->Springs().ApplySpineImpulse(Degrees{ 20000 }, Degrees{ 0 }, Degrees{ 0 }); }));
+	VALIDATE(Throws([&]() { rig->Springs().ApplyHeadImpulse(Degrees{ 0 }, Degrees{ std::numeric_limits<float>::infinity() }); }));
+	VALIDATE(Throws([&]() { rig->Springs().ApplyLimbImpulse("upperarm_l lowerarm_l hand_l", Vec3{ 0, std::numeric_limits<float>::quiet_NaN(), 0 }); }));
+	VALIDATE(Throws([&]() { rig->Springs().ApplyLimbImpulse("upperarm_l hand_l lowerarm_l", Vec3{ 0, 1, 0 }); }));
+	VALIDATE(Throws([&]() { rig->Springs().ApplyLimbImpulse("upperarm_l lowerarm_l hand_x", Vec3{ 0, 1, 0 }); }));
 
 	// At rest the springs do nothing
 	solve();
@@ -10338,7 +10338,7 @@ void TestSecondaryMotion()
 	VALIDATE(r.springSpinePitch.degrees == 0 && r.springHeadYaw.degrees == 0 && r.springLimbOffset == 0);
 
 	// The spine: 100 degrees a second forward swings it out, it overshoots back, and it settles within 2 seconds
-	rig->ApplySpineImpulse(Degrees{ 100 }, Degrees{ 0 }, Degrees{ 0 });
+	rig->Springs().ApplySpineImpulse(Degrees{ 100 }, Degrees{ 0 }, Degrees{ 0 });
 	float peak = 0, overshoot = 0, neckMoved = 0;
 	for (int i = 0; i < 120; i++)
 	{
@@ -10356,20 +10356,20 @@ void TestSecondaryMotion()
 	VALIDATE(Length(BonePosition(*pose, model, 11) - neckAtRest) < 1.0e-3f);
 
 	// A huge impulse is clamped to maxAngle
-	rig->ApplySpineImpulse(Degrees{ 0 }, Degrees{ 9000 }, Degrees{ 0 });
+	rig->Springs().ApplySpineImpulse(Degrees{ 0 }, Degrees{ 9000 }, Degrees{ 0 });
 	float worstRoll = 0;
 	for (int i = 0; i < 60; i++) { solve(); worstRoll = WalkMax(worstRoll, fabsf(r.springSpineRoll.degrees)); }
 	VALIDATE(worstRoll <= 25.0f + 1.0e-3f && worstRoll > 20.0f);
 
 	// The head nods and settles
-	rig->ApplyHeadImpulse(Degrees{ 0 }, Degrees{ 150 });
+	rig->Springs().ApplyHeadImpulse(Degrees{ 0 }, Degrees{ 150 });
 	float headPeak = 0;
 	for (int i = 0; i < 150; i++) { solve(); headPeak = WalkMax(headPeak, r.springHeadYaw.degrees); }
 	VALIDATE(headPeak > 4.0f && fabsf(r.springHeadYaw.degrees) < 0.01f);
 
 	// A limb: the hand is thrown sideways and swings back
 	Vec3 handAtRest = BonePosition(*pose, model, 16);
-	rig->ApplyLimbImpulse("upperarm_l lowerarm_l hand_l", Vec3{ 0, 1.0f, 0 });
+	rig->Springs().ApplyLimbImpulse("upperarm_l lowerarm_l hand_l", Vec3{ 0, 1.0f, 0 });
 	float handPeak = 0, offsetPeak = 0;
 	for (int i = 0; i < 150; i++)
 	{
@@ -10383,14 +10383,14 @@ void TestSecondaryMotion()
 	VALIDATE(Length(BonePosition(*pose, model, 16) - handAtRest) < 1.0e-3f);
 
 	// Four limbs have springs at once, and a fifth has no room
-	rig->ApplyLimbImpulse("upperarm_l lowerarm_l hand_l", Vec3{ 0, 1, 0 });
-	rig->ApplyLimbImpulse("upperarm_r lowerarm_r hand_r", Vec3{ 0, 1, 0 });
-	rig->ApplyLimbImpulse("thigh_l calf_l foot_l", Vec3{ 0, 1, 0 });
-	rig->ApplyLimbImpulse("thigh_r calf_r foot_r", Vec3{ 0, 1, 0 });
-	rig->ApplyLimbImpulse("upperarm_l lowerarm_l hand_l", Vec3{ 0, 0.5f, 0 }); // again, into its own slot
-	VALIDATE(Throws([&]() { rig->ApplyLimbImpulse("spine_01 neck_01 neck_02", Vec3{ 0, 1, 0 }); }));
+	rig->Springs().ApplyLimbImpulse("upperarm_l lowerarm_l hand_l", Vec3{ 0, 1, 0 });
+	rig->Springs().ApplyLimbImpulse("upperarm_r lowerarm_r hand_r", Vec3{ 0, 1, 0 });
+	rig->Springs().ApplyLimbImpulse("thigh_l calf_l foot_l", Vec3{ 0, 1, 0 });
+	rig->Springs().ApplyLimbImpulse("thigh_r calf_r foot_r", Vec3{ 0, 1, 0 });
+	rig->Springs().ApplyLimbImpulse("upperarm_l lowerarm_l hand_l", Vec3{ 0, 0.5f, 0 }); // again, into its own slot
+	VALIDATE(Throws([&]() { rig->Springs().ApplyLimbImpulse("spine_01 neck_01 neck_02", Vec3{ 0, 1, 0 }); }));
 	for (int i = 0; i < 180; i++) solve();
-	rig->ApplyLimbImpulse("spine_01 neck_01 neck_02", Vec3{ 0, 1, 0 }); // the slots freed once settled
+	rig->Springs().ApplyLimbImpulse("spine_01 neck_01 neck_02", Vec3{ 0, 1, 0 }); // the slots freed once settled
 
 	printf("Secondary motion springs: passed\n");
 }
@@ -10411,14 +10411,14 @@ void TestBreathing()
 		};
 	const RigReport& r = rig->LastReport();
 
-	BreathingSettings bs = rig->GetBreathingSettings();
+	BreathingSettings bs = rig->Breathing().GetBreathingSettings();
 	VALIDATE(!bs.enabled && bs.rateHz == 0.25f && bs.chestPitch.degrees == 1.5f);
-	VALIDATE(Throws([&]() { rig->SetBreathingBones("spine_x", ""); }));
-	VALIDATE(Throws([&]() { rig->SetBreathingBones("neck_01 spine_01", ""); })); // not root first
-	VALIDATE(Throws([&]() { BreathingSettings bad = bs; bad.rateHz = 0; rig->SetBreathingSettings(bad); }));
-	VALIDATE(Throws([&]() { BreathingSettings bad = bs; bad.chestPitch = Degrees{ 20 }; rig->SetBreathingSettings(bad); }));
-	VALIDATE(Throws([&]() { BreathingSettings bad = bs; bad.exertion = std::numeric_limits<float>::quiet_NaN(); rig->SetBreathingSettings(bad); }));
-	rig->SetBreathingBones("spine_01", "upperarm_l upperarm_r");
+	VALIDATE(Throws([&]() { rig->Breathing().SetBreathingBones("spine_x", ""); }));
+	VALIDATE(Throws([&]() { rig->Breathing().SetBreathingBones("neck_01 spine_01", ""); })); // not root first
+	VALIDATE(Throws([&]() { BreathingSettings bad = bs; bad.rateHz = 0; rig->Breathing().SetBreathingSettings(bad); }));
+	VALIDATE(Throws([&]() { BreathingSettings bad = bs; bad.chestPitch = Degrees{ 20 }; rig->Breathing().SetBreathingSettings(bad); }));
+	VALIDATE(Throws([&]() { BreathingSettings bad = bs; bad.exertion = std::numeric_limits<float>::quiet_NaN(); rig->Breathing().SetBreathingSettings(bad); }));
+	rig->Breathing().SetBreathingBones("spine_01", "upperarm_l upperarm_r");
 
 	// Off: nothing moves
 	for (int i = 0; i < 60; i++) solve();
@@ -10427,7 +10427,7 @@ void TestBreathing()
 
 	// On, at rest: the top of the breath comes at 2 s, at a quarter of a breath a second, and the pitch changes smoothly
 	bs.enabled = true;
-	rig->SetBreathingSettings(bs);
+	rig->Breathing().SetBreathingSettings(bs);
 	float maxPitch = 0, maxStep = 0, last = 0, maxLift = 0;
 	for (int i = 0; i < 120; i++)
 	{
@@ -10444,7 +10444,7 @@ void TestBreathing()
 	VALIDATE(maxStep < 0.05f);
 
 	// Exerted: deeper and faster
-	rig->SetExertion(1.0f);
+	rig->Breathing().SetExertion(1.0f);
 	float exertedPitch = 0;
 	float phaseBefore = r.breathPhase;
 	for (int i = 0; i < 60; i++) { solve(); exertedPitch = WalkMax(exertedPitch, r.breathPitch.degrees); }
@@ -10455,9 +10455,9 @@ void TestBreathing()
 	VALIDATE(NearlyEqual(advanced, 0.25f * 2.2f, 1.0e-3f));
 
 	// Off again: the phase resets and nothing moves
-	rig->SetExertion(0);
+	rig->Breathing().SetExertion(0);
 	bs.enabled = false;
-	rig->SetBreathingSettings(bs);
+	rig->Breathing().SetBreathingSettings(bs);
 	solve();
 	VALIDATE(r.breathPitch.degrees == 0 && !pose->HasIKCorrections());
 
@@ -10484,10 +10484,10 @@ void TestHandContacts()
 	WalkBiped biped;
 	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(biped.Array());
 	AutoFree<IDollRig> rig = CreateDollRig(biped.Array());
-	HandSettings hs = rig->GetHandSettings();
+	HandSettings hs = rig->Limbs().GetHandSettings();
 	hs.maxWristSwing = 110.0f; // the biped's hand hangs straight down the forearm at the bind pose, so a flat palm on a wall in front needs a wrist bent further than the default 70
 	hs.maxForearmTwist = 120.0f;
-	rig->SetHandSettings(hs);
+	rig->Limbs().SetHandSettings(hs);
 
 	const int32 SHOULDER_L = 14, HAND_L = 16;
 	cstr arm = "upperarm_l lowerarm_l hand_l";
@@ -10502,7 +10502,7 @@ void TestHandContacts()
 			return rig->LastReport();
 		};
 
-	Matrix4x4 handFrame = rig->LimbEndFrame(arm);
+	Matrix4x4 handFrame = rig->Limbs().LimbEndFrame(arm);
 	Vec3 fingersLocal = MatrixColumn(handFrame, 0), palmLocal = MatrixColumn(handFrame, 1);
 	auto handWorld = [&]() { return model * pose->GetBoneWorld(HAND_L); };
 	Vec3 animatedHand = BonePosition(*pose, model, HAND_L);
@@ -10518,21 +10518,21 @@ void TestHandContacts()
 	wall.blendRate = 6.0f;
 	wall.palmOffset = 0.02f;
 	const float nan = std::numeric_limits<float>::quiet_NaN();
-	VALIDATE(Throws([&]() { rig->SetHandContact("upperarm_l lowerarm_l nohand", wall); }));
-	VALIDATE(Throws([&]() { rig->SetHandContact("upperarm_l hand_l", wall); }));
-	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.worldPoint.x = nan; rig->SetHandContact(arm, t); }));
-	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.worldNormal = Vec3{ 0, 0, 0 }; rig->SetHandContact(arm, t); }));
-	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.worldUp = t.worldNormal * 2.0f; rig->SetHandContact(arm, t); }));
-	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.weight = nan; rig->SetHandContact(arm, t); }));
-	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.blendRate = -1; rig->SetHandContact(arm, t); }));
-	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.maxReachFraction = 0.05f; rig->SetHandContact(arm, t); }));
-	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.palmOffset = 0.6f; rig->SetHandContact(arm, t); }));
-	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.kind = (EHandContactKind)99; rig->SetHandContact(arm, t); }));
-	VALIDATE(!rig->HasHandContact(arm) && !rig->IsActive());
+	VALIDATE(Throws([&]() { rig->Contacts().SetHandContact("upperarm_l lowerarm_l nohand", wall); }));
+	VALIDATE(Throws([&]() { rig->Contacts().SetHandContact("upperarm_l hand_l", wall); }));
+	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.worldPoint.x = nan; rig->Contacts().SetHandContact(arm, t); }));
+	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.worldNormal = Vec3{ 0, 0, 0 }; rig->Contacts().SetHandContact(arm, t); }));
+	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.worldUp = t.worldNormal * 2.0f; rig->Contacts().SetHandContact(arm, t); }));
+	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.weight = nan; rig->Contacts().SetHandContact(arm, t); }));
+	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.blendRate = -1; rig->Contacts().SetHandContact(arm, t); }));
+	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.maxReachFraction = 0.05f; rig->Contacts().SetHandContact(arm, t); }));
+	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.palmOffset = 0.6f; rig->Contacts().SetHandContact(arm, t); }));
+	VALIDATE(Throws([&]() { HandContactTarget t = wall; t.kind = (EHandContactKind)99; rig->Contacts().SetHandContact(arm, t); }));
+	VALIDATE(!rig->Contacts().HasHandContact(arm) && !rig->IsActive());
 
 	// The wall brace eases in: no frame jumps, the palm point never goes behind the wall plane, and after two seconds it is on the wall, palm flat to it
-	rig->SetHandContact(arm, wall);
-	VALIDATE(rig->HasHandContact(arm));
+	rig->Contacts().SetHandContact(arm, wall);
+	VALIDATE(rig->Contacts().HasHandContact(arm));
 	Vec3 n = wall.worldNormal;
 	Vec3 surface = wall.worldPoint;
 	Vec3 last = animatedHand;
@@ -10562,7 +10562,7 @@ void TestHandContacts()
 	VALIDATE(palmError < 1.0f && fingerError < 1.0f && braced.limbsOutOfReach == 0);
 
 	// Cleared, it eases off at its own rate and the arm is as animated, the slot freed
-	rig->ClearHandContact(arm);
+	rig->Contacts().ClearHandContact(arm);
 	worstStep = 0;
 	last = hand;
 	for (int i = 0; i < 180; i++)
@@ -10574,13 +10574,13 @@ void TestHandContacts()
 	}
 	float home = Length(BonePosition(*pose, model, HAND_L) - animatedHand);
 	printf("Hand contact released: step %.4f m/frame, %.6f m from the animation\n", worstStep, home);
-	VALIDATE(worstStep < 0.07f && home < 1.0e-4f && !rig->HasHandContact(arm) && rig->LastReport().contactsActive == 0);
+	VALIDATE(worstStep < 0.07f && home < 1.0e-4f && !rig->Contacts().HasHandContact(arm) && rig->LastReport().contactsActive == 0);
 
 	// Out of reach: a wall 0.9 m ahead. The hand stops at maxReachFraction of the arm from the shoulder, short of the wall
 	HandContactTarget far = wall;
 	far.worldPoint = toWorld(Vec3{ 0.25f, 0.9f, 1.5f });
 	far.blendRate = 0;
-	rig->SetHandContact(arm, far);
+	rig->Contacts().SetHandContact(arm, far);
 	const RigReport& short1 = solve();
 	Vec3 farHand = BonePosition(*pose, model, HAND_L);
 	float fromShoulder = Length(farHand - BonePosition(*pose, model, SHOULDER_L));
@@ -10590,11 +10590,11 @@ void TestHandContacts()
 	UNUSED(shoulder);
 
 	// The spine follows through towards it with SetReachSpine and SetLimbReachBones, as for any far target
-	rig->SetReachSpine("spine_01");
-	rig->SetLimbReachBones(arm, "");
+	rig->Reach().SetReachSpine("spine_01");
+	rig->Reach().SetLimbReachBones(arm, "");
 	for (int i = 0; i < 60; i++) solve();
 	VALIDATE(rig->LastReport().limbsAssisted == 1 && rig->LastReport().spineTurn.degrees > 1.0f);
-	rig->ClearLimbReachBones(arm);
+	rig->Reach().ClearLimbReachBones(arm);
 	for (int i = 0; i < 120; i++) solve();
 
 	// A ledge at 1.25 m, its face 0.3 m ahead: the palm lies on its top, palm down, fingers over the edge
@@ -10602,7 +10602,7 @@ void TestHandContacts()
 	ledge.kind = EHandContactKind::LedgeGrab;
 	ledge.worldPoint = toWorld(Vec3{ 0.2f, 0.3f, 1.25f });
 	ledge.blendRate = 0;
-	rig->SetHandContact(arm, ledge);
+	rig->Contacts().SetHandContact(arm, ledge);
 	const RigReport& grabbed = solve();
 	Vec3 ledgeHand = BonePosition(*pose, model, HAND_L);
 	float ledgeGap = Length(ledgeHand - (ledge.worldPoint + ledge.worldUp * ledge.palmOffset));
@@ -10618,7 +10618,7 @@ void TestHandContacts()
 	door.worldUp = dirToWorld(Vec3{ 1, 0, 0 });
 	door.blendRate = 0;
 	door.palmOffset = 0.03f;
-	rig->SetHandContact(arm, door);
+	rig->Contacts().SetHandContact(arm, door);
 	const RigReport& held = solve();
 	Vec3 doorHand = BonePosition(*pose, model, HAND_L);
 	float doorGap = Length(doorHand - (door.worldPoint + door.worldNormal * door.palmOffset));
@@ -10628,15 +10628,15 @@ void TestHandContacts()
 	VALIDATE(doorGap < 1.0e-3f && held.contactsReached == 1 && doorPalm < 1.0f && doorFingers < 1.0f);
 
 	// A limb target replaces the contact; kind None clears it
-	rig->SetLimbTarget(arm, toWorld(Vec3{ 0.3f, 0.2f, 1.0f }), toWorld(Vec3{ 1, 0, 1 }), 1.0f);
-	VALIDATE(!rig->HasHandContact(arm));
-	rig->SetHandContact(arm, door);
-	VALIDATE(rig->HasHandContact(arm));
+	rig->Limbs().SetLimbTarget(arm, toWorld(Vec3{ 0.3f, 0.2f, 1.0f }), toWorld(Vec3{ 1, 0, 1 }), 1.0f);
+	VALIDATE(!rig->Contacts().HasHandContact(arm));
+	rig->Contacts().SetHandContact(arm, door);
+	VALIDATE(rig->Contacts().HasHandContact(arm));
 	HandContactTarget none = door;
 	none.kind = EHandContactKind::None;
-	rig->SetHandContact(arm, none);
+	rig->Contacts().SetHandContact(arm, none);
 	for (int i = 0; i < 2; i++) solve();
-	VALIDATE(!rig->HasHandContact(arm));
+	VALIDATE(!rig->Contacts().HasHandContact(arm));
 
 	printf("IK hand contacts: passed\n");
 }
@@ -10651,10 +10651,10 @@ void TestDollReach()
 	WalkBiped biped;
 	AutoFree<ISkeletonPose> pose = CreateSkeletonPose(biped.Array());
 	AutoFree<IDollRig> rig = CreateDollRig(biped.Array());
-	HandSettings hs = rig->GetHandSettings();
+	HandSettings hs = rig->Limbs().GetHandSettings();
 	hs.maxWristSwing = 110.0f; // as for TestHandContacts: the biped's hand hangs straight down the forearm
 	hs.maxForearmTwist = 120.0f;
-	rig->SetHandSettings(hs);
+	rig->Limbs().SetHandSettings(hs);
 
 	const int32 HAND_L = 16, HAND_R = 19;
 	cstr left = "upperarm_l lowerarm_l hand_l";
@@ -10691,7 +10691,7 @@ void TestDollReach()
 	reach->SetFingertip(EReachHand::Left, tipLocal);
 	reach->SetFingertip(EReachHand::Right, tipLocal);
 	reach->SetPalm(EReachHand::Left, palmLocal);
-	rig->SetLimbEndOffset(left, heldOffset); // the host's own end offset, which the reach has to put back
+	rig->Limbs().SetLimbEndOffset(left, heldOffset); // the host's own end offset, which the reach has to put back
 
 	ReachTarget button;
 	button.kind = EReachKind::Press;
@@ -10724,11 +10724,11 @@ void TestDollReach()
 	// Out of reach at Start: nothing starts
 	ReachTarget far = button;
 	far.worldPoint = beyond;
-	VALIDATE(reach->Start(*pose, model, far, EReachHand::Auto) == EReachHand::None && s.isOutOfReach && s.state == EReachState::Idle && !rig->HasHandContact(left));
+	VALIDATE(reach->Start(*pose, model, far, EReachHand::Auto) == EReachHand::None && s.isOutOfReach && s.state == EReachState::Idle && !rig->Contacts().HasHandContact(left));
 
 	// A press: the fingertip goes onto the button and the reach comes into Contact, once, with no frame jumps
 	VALIDATE(reach->Start(*pose, model, button, EReachHand::Auto) == EReachHand::Left && s.state == EReachState::Reaching && !s.isOutOfReach);
-	VALIDATE(Length(rig->GetLimbEndOffset(left) - tipLocal) < 1.0e-6f);
+	VALIDATE(Length(rig->Limbs().GetLimbEndOffset(left) - tipLocal) < 1.0e-6f);
 	int32 contactFrame = -1;
 	float worstStep = 0;
 	Vec3 last = animatedLeft;
@@ -10761,7 +10761,7 @@ void TestDollReach()
 	for (int i = 0; i < 2; i++) frame();
 	float home = Length(BonePosition(*pose, model, HAND_L) - animatedLeft);
 	printf("Reach released: idle after %d frames, hand %.6f m from the animation\n", idleFrame, home);
-	VALIDATE(idleFrame > 0 && home < 1.0e-3f && !rig->HasHandContact(left) && Length(rig->GetLimbEndOffset(left) - heldOffset) < 1.0e-6f);
+	VALIDATE(idleFrame > 0 && home < 1.0e-3f && !rig->Contacts().HasHandContact(left) && Length(rig->Limbs().GetLimbEndOffset(left) - heldOffset) < 1.0e-6f);
 
 	// A grip on a lever's handle, swung down its arc while Acting: the palm point follows it
 	ReachTarget handle;
@@ -10780,7 +10780,7 @@ void TestDollReach()
 	VALIDATE(reach->Start(*pose, model, handleAt(30.0f), EReachHand::Left) == EReachHand::Left);
 	for (int i = 0; i < 120 && s.state == EReachState::Reaching; i++) frame();
 	VALIDATE(s.state == EReachState::Contact && s.contacts == 2 && s.kind == EReachKind::Grip);
-	VALIDATE(Length(rig->GetLimbEndOffset(left) - palmLocal) < 1.0e-6f);
+	VALIDATE(Length(rig->Limbs().GetLimbEndOffset(left) - palmLocal) < 1.0e-6f);
 	VALIDATE(reach->Act() && s.state == EReachState::Acting && !reach->Act());
 	float worstFollow = 0;
 	for (int i = 0; i <= 60; i++)
@@ -10796,7 +10796,7 @@ void TestDollReach()
 	VALIDATE(Throws([&]() { ReachTarget t = handleAt(0); t.kind = EReachKind::Press; reach->MoveTarget(t); }));
 	reach->Release();
 	for (int i = 0; i < 240 && s.state != EReachState::Idle; i++) frame();
-	VALIDATE(s.state == EReachState::Idle && Length(rig->GetLimbEndOffset(left) - heldOffset) < 1.0e-6f);
+	VALIDATE(s.state == EReachState::Idle && Length(rig->Limbs().GetLimbEndOffset(left) - heldOffset) < 1.0e-6f);
 
 	// Out of reach in the solve: with a generous extraReachMetres Start takes it, the hand stops short, and the reach gives up with no Contact
 	DollReachSettings generous = reach->Settings();
@@ -10814,7 +10814,7 @@ void TestDollReach()
 	printf("Reach out of reach: gave up after %d frames, gap %.3f m\n", gaveUp, s.gap);
 	VALIDATE(gaveUp > 0 && s.isOutOfReach && s.contacts == 2);
 	for (int i = 0; i < 240 && s.state != EReachState::Idle; i++) frame();
-	VALIDATE(s.state == EReachState::Idle && Length(rig->GetLimbEndOffset(left) - heldOffset) < 1.0e-6f);
+	VALIDATE(s.state == EReachState::Idle && Length(rig->Limbs().GetLimbEndOffset(left) - heldOffset) < 1.0e-6f);
 	reach->SetSettings(DollReachSettings{});
 
 	// Changing hands: a reach with the right hand while the left reaches eases the left off and puts its offset back
@@ -10825,14 +10825,14 @@ void TestDollReach()
 	VALIDATE(reach->Start(*pose, model, rightButton, EReachHand::Auto) == EReachHand::Right && s.hand == EReachHand::Right);
 	VALIDATE(Throws([&]() { reach->SetArms(left, right); })); // under way
 	for (int i = 0; i < 120 && s.state == EReachState::Reaching; i++) frame();
-	for (int i = 0; i < 120 && rig->HasHandContact(left); i++) frame();
+	for (int i = 0; i < 120 && rig->Contacts().HasHandContact(left); i++) frame();
 	frame();
 	Vec3 rightTip = Apply(model * pose->GetBoneWorld(HAND_R), tipLocal);
 	VALIDATE(s.state == EReachState::Contact && s.contacts == 3 && Length(rightTip - (rightButton.worldPoint + rightButton.worldNormal * reach->Settings().pressOffset)) <= 0.0101f);
-	VALIDATE(!rig->HasHandContact(left) && Length(rig->GetLimbEndOffset(left) - heldOffset) < 1.0e-6f);
+	VALIDATE(!rig->Contacts().HasHandContact(left) && Length(rig->Limbs().GetLimbEndOffset(left) - heldOffset) < 1.0e-6f);
 	reach->Release();
 	for (int i = 0; i < 240 && s.state != EReachState::Idle; i++) frame();
-	VALIDATE(s.state == EReachState::Idle && !rig->HasHandContact(right) && Length(rig->GetLimbEndOffset(right)) == 0);
+	VALIDATE(s.state == EReachState::Idle && !rig->Contacts().HasHandContact(right) && Length(rig->Limbs().GetLimbEndOffset(right)) == 0);
 
 	// A stretch: with stretchMetres a target beyond the arm is reached for as far as the arm goes, and the reach comes into Contact with the arm at full stretch, isStretched set and the hand short of the target,
 	// where without it the reach gives up. A target beyond the stretch is still out of reach at Start, and the range is checked
@@ -10860,7 +10860,7 @@ void TestDollReach()
 	VALIDATE(reach->Act() && s.state == EReachState::Acting);
 	reach->Release();
 	for (int i = 0; i < 240 && s.state != EReachState::Idle; i++) frame();
-	VALIDATE(s.state == EReachState::Idle && Length(rig->GetLimbEndOffset(left) - heldOffset) < 1.0e-6f);
+	VALIDATE(s.state == EReachState::Idle && Length(rig->Limbs().GetLimbEndOffset(left) - heldOffset) < 1.0e-6f);
 	// A stretch seen from an eye (SetSight): the hand goes to the furthest point on the line from the eye to the target that the arm reaches, unclamped, so from the eye the fingertip lies over the target,
 	// not low and to the side of it as along the shoulder's line. The fingertip moves smoothly: no frame goes back on the one before (no two position jitter), through the approach, Contact, a hold and the release
 	VALIDATE(Throws([&]() { reach->SetSight(Vec3{ nan, 0, 0 }); }));
@@ -10928,7 +10928,7 @@ void TestDollReach()
 					if (got < 0 || s.state != EReachState::Contact) pkMissed++;
 					if (rig->LastReport().endsClamped > 0) pkClamped++;
 
-					Matrix4x4 endFrame = rig->LimbEndFrame(pk.chain);
+					Matrix4x4 endFrame = rig->Limbs().LimbEndFrame(pk.chain);
 					Matrix4x4 handWorld = model * pose->GetBoneWorld(pk.handBone);
 					pkFingers[zi][xi] = Rotate3(handWorld, Vec3{ endFrame.row0.x, endFrame.row1.x, endFrame.row2.x });
 					pkPalm[zi][xi] = Rotate3(handWorld, Vec3{ endFrame.row0.y, endFrame.row1.y, endFrame.row2.y });
@@ -10989,28 +10989,28 @@ void TestPosture()
 	AutoFree<IDollRig> plain = CreateDollRig(biped.Array());
 
 	const int32 PELVIS = 1, KNEE_L = 3, ANKLE_L = 4, KNEE_R = 7, ANKLE_R = 8, HEAD = 13;
-	VALIDATE(Throws([&]() { rig->SetPosture(EPosture::Crouching); })); // no foot bones yet
-	VALIDATE(Throws([&]() { rig->SetPosture((EPosture)7); }));
-	rig->SetPosture(EPosture::Standing); // standing needs no legs
+	VALIDATE(Throws([&]() { rig->Posture().SetPosture(EPosture::Crouching); })); // no foot bones yet
+	VALIDATE(Throws([&]() { rig->Posture().SetPosture((EPosture)7); }));
+	rig->Posture().SetPosture(EPosture::Standing); // standing needs no legs
 
-	PostureSettings ps = rig->GetPostureSettings();
+	PostureSettings ps = rig->Posture().GetPostureSettings();
 	VALIDATE(ps.crouchDropMetres == 0.3f && ps.seatDropMetres == 0.45f && ps.blendRate == 4.0f && ps.crouchSpeedFraction == 0.5f && ps.crouchSpinePitch.degrees == 15.0f && ps.seatSpinePitch.degrees == 5.0f);
-	VALIDATE(Throws([&]() { PostureSettings bad = ps; bad.crouchDropMetres = -0.1f; rig->SetPostureSettings(bad); }));
-	VALIDATE(Throws([&]() { PostureSettings bad = ps; bad.seatDropMetres = 2.0f; rig->SetPostureSettings(bad); }));
-	VALIDATE(Throws([&]() { PostureSettings bad = ps; bad.crouchSpeedFraction = 0; rig->SetPostureSettings(bad); }));
-	VALIDATE(Throws([&]() { PostureSettings bad = ps; bad.crouchSpinePitch = Degrees{ 70 }; rig->SetPostureSettings(bad); }));
-	VALIDATE(Throws([&]() { PostureSettings bad = ps; bad.blendRate = std::numeric_limits<float>::quiet_NaN(); rig->SetPostureSettings(bad); }));
-	VALIDATE(rig->PostureSpeedFraction() == 1.0f);
+	VALIDATE(Throws([&]() { PostureSettings bad = ps; bad.crouchDropMetres = -0.1f; rig->Posture().SetPostureSettings(bad); }));
+	VALIDATE(Throws([&]() { PostureSettings bad = ps; bad.seatDropMetres = 2.0f; rig->Posture().SetPostureSettings(bad); }));
+	VALIDATE(Throws([&]() { PostureSettings bad = ps; bad.crouchSpeedFraction = 0; rig->Posture().SetPostureSettings(bad); }));
+	VALIDATE(Throws([&]() { PostureSettings bad = ps; bad.crouchSpinePitch = Degrees{ 70 }; rig->Posture().SetPostureSettings(bad); }));
+	VALIDATE(Throws([&]() { PostureSettings bad = ps; bad.blendRate = std::numeric_limits<float>::quiet_NaN(); rig->Posture().SetPostureSettings(bad); }));
+	VALIDATE(rig->Posture().PostureSpeedFraction() == 1.0f);
 
 	FootSettings fs;
 	fs.rate = 0;
 	fs.blendRate = 0;
 	for (IDollRig* r : { rig.operator->(), plain.operator->() })
 	{
-		r->SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
-		r->SetFootSettings(fs);
-		r->EnableFootIK(true);
-		r->SetLeanSpine("spine_01");
+		r->Feet().SetFootBones("thigh_l calf_l foot_l", "thigh_r calf_r foot_r", "pelvis");
+		r->Feet().SetFootSettings(fs);
+		r->Feet().EnableFootIK(true);
+		r->Spine().SetLeanSpine("spine_01");
 	}
 
 	AutoFree<IStepFloorSupervisor> floor = CreateStepFloor();
@@ -11037,7 +11037,7 @@ void TestPosture()
 	struct Watch { float worstStep = 0, worstAnkle = 0, minKneeForward = 1; int32 outOfReach = 0; };
 	auto run = [&](EPosture p, int frames) -> Watch
 		{
-			rig->SetPosture(p);
+			rig->Posture().SetPosture(p);
 			Watch w;
 			float lastPelvis = BonePosition(*pose, model, PELVIS).z;
 			for (int i = 0; i < frames; i++)
@@ -11063,27 +11063,27 @@ void TestPosture()
 	const RigReport& crouched = rig->LastReport();
 	float crouchPelvis = BonePosition(*pose, model, PELVIS).z;
 	printf("Posture crouch: pelvis %.4f -> %.4f m (drop %.4f), step %.4f m/frame, ankles moved %.6f m, knees %.3f m forward, spine pitch %.2f deg, speed fraction %.3f, %d out of reach\n",
-		standingPelvis, crouchPelvis, crouched.postureDrop, crouch.worstStep, crouch.worstAnkle, crouch.minKneeForward, crouched.posturePitch.degrees, rig->PostureSpeedFraction(), crouch.outOfReach);
-	VALIDATE(rig->GetPosture() == EPosture::Crouching && crouched.crouchBlend == 1.0f && crouched.seatBlend == 0);
+		standingPelvis, crouchPelvis, crouched.postureDrop, crouch.worstStep, crouch.worstAnkle, crouch.minKneeForward, crouched.posturePitch.degrees, rig->Posture().PostureSpeedFraction(), crouch.outOfReach);
+	VALIDATE(rig->Posture().GetPosture() == EPosture::Crouching && crouched.crouchBlend == 1.0f && crouched.seatBlend == 0);
 	VALIDATE(NearlyEqual(crouched.postureDrop, 0.3f, 1.0e-5f) && NearlyEqual(standingPelvis - crouchPelvis, 0.3f, 1.0e-3f));
 	VALIDATE(crouch.worstStep < 0.025f && crouch.worstAnkle < 1.0e-3f && crouch.outOfReach == 0 && crouch.minKneeForward > 0.05f);
-	VALIDATE(NearlyEqual(crouched.posturePitch.degrees, 15.0f, 1.0e-3f) && NearlyEqual(rig->PostureSpeedFraction(), 0.5f, 1.0e-5f));
+	VALIDATE(NearlyEqual(crouched.posturePitch.degrees, 15.0f, 1.0e-3f) && NearlyEqual(rig->Posture().PostureSpeedFraction(), 0.5f, 1.0e-5f));
 	VALIDATE(crouched.footPlanted[0] && crouched.footPlanted[1]);
 
 	Watch seat = run(EPosture::Seated, 180);
 	const RigReport& seated = rig->LastReport();
 	float seatPelvis = BonePosition(*pose, model, PELVIS).z;
 	printf("Posture seated: pelvis %.4f m (drop %.4f), step %.4f m/frame, ankles moved %.6f m, knees %.3f m forward, spine pitch %.2f deg, speed fraction %.3f, %d out of reach\n",
-		seatPelvis, seated.postureDrop, seat.worstStep, seat.worstAnkle, seat.minKneeForward, seated.posturePitch.degrees, rig->PostureSpeedFraction(), seat.outOfReach);
+		seatPelvis, seated.postureDrop, seat.worstStep, seat.worstAnkle, seat.minKneeForward, seated.posturePitch.degrees, rig->Posture().PostureSpeedFraction(), seat.outOfReach);
 	VALIDATE(NearlyEqual(seated.postureDrop, 0.45f, 1.0e-5f) && NearlyEqual(standingPelvis - seatPelvis, 0.45f, 1.0e-3f) && seated.seatBlend == 1.0f && seated.crouchBlend == 0);
-	VALIDATE(seat.worstStep < 0.025f && seat.worstAnkle < 1.0e-3f && seat.outOfReach == 0 && seat.minKneeForward > 0.05f && rig->PostureSpeedFraction() == 0);
+	VALIDATE(seat.worstStep < 0.025f && seat.worstAnkle < 1.0e-3f && seat.outOfReach == 0 && seat.minKneeForward > 0.05f && rig->Posture().PostureSpeedFraction() == 0);
 
 	Watch stand = run(EPosture::Standing, 240);
 	const RigReport& stood = rig->LastReport();
 	float headError = Length(BonePosition(*pose, model, HEAD) - plainHead);
 	printf("Posture standing again: pelvis %.4f m, head %.6f m from the plain rig's, step %.4f m/frame\n", BonePosition(*pose, model, PELVIS).z, headError, stand.worstStep);
 	VALIDATE(stood.postureDrop == 0 && stood.crouchBlend == 0 && stood.seatBlend == 0 && headError < 1.0e-5f && stand.worstStep < 0.035f && stand.worstAnkle < 1.0e-3f);
-	VALIDATE(rig->PostureSpeedFraction() == 1.0f);
+	VALIDATE(rig->Posture().PostureSpeedFraction() == 1.0f);
 
 	printf("IK posture: passed\n");
 }
@@ -11096,10 +11096,10 @@ void TestWalkCrouch()
 			WalkRun run;
 			if (posture != IK::EPosture::Standing)
 			{
-				IK::PostureSettings ps = run.rig->GetPostureSettings();
+				IK::PostureSettings ps = run.rig->Posture().GetPostureSettings();
 				ps.blendRate = 0;
-				run.rig->SetPostureSettings(ps);
-				run.rig->SetPosture(posture);
+				run.rig->Posture().SetPostureSettings(ps);
+				run.rig->Posture().SetPosture(posture);
 			}
 			run.Start();
 			topSpeed = 0;
@@ -11153,11 +11153,11 @@ void TestPairedRigs()
 	AutoFree<IDollRig> rigB = CreateDollRig(bipedB.Array());
 	InstantHands(*rigA);
 	InstantHands(*rigB);
-	rigA->SetLookAtBones("neck_01 neck_02 head", "");
-	LookAtSettings ls = rigA->GetLookAtSettings();
+	rigA->LookAt().SetLookAtBones("neck_01 neck_02 head", "");
+	LookAtSettings ls = rigA->LookAt().GetLookAtSettings();
 	ls.turnRate = 0;
 	ls.blendRate = 0;
-	rigA->SetLookAtSettings(ls);
+	rigA->LookAt().SetLookAtSettings(ls);
 
 	const int32 HAND_L = 16, HAND_R = 19, HEAD = 13;
 	// A at the origin facing +Y, B 0.9 m ahead facing A
@@ -11177,8 +11177,8 @@ void TestPairedRigs()
 
 		// B moves its hands, solved first
 		poseB->ClearIKCorrections();
-		rigB->SetLimbTarget("upperarm_r lowerarm_r hand_r", Vec3{ 0.2f + sway, 0.45f, 1.3f }, Vec3{ 0.6f, 0.9f, 1.0f }, 1.0f);
-		rigB->SetLimbTarget("upperarm_l lowerarm_l hand_l", Vec3{ -0.2f, 0.47f - sway, 1.25f }, Vec3{ -0.6f, 0.9f, 1.0f }, 1.0f);
+		rigB->Limbs().SetLimbTarget("upperarm_r lowerarm_r hand_r", Vec3{ 0.2f + sway, 0.45f, 1.3f }, Vec3{ 0.6f, 0.9f, 1.0f }, 1.0f);
+		rigB->Limbs().SetLimbTarget("upperarm_l lowerarm_l hand_l", Vec3{ -0.2f, 0.47f - sway, 1.25f }, Vec3{ -0.6f, 0.9f, 1.0f }, 1.0f);
 		rigB->Solve(*poseB, modelB, dt, DollSurroundings{});
 
 		// A takes its targets from B as solved this frame
@@ -11186,9 +11186,9 @@ void TestPairedRigs()
 		Vec3 bProp = Apply(modelB * poseB->GetBoneWorld(HAND_L) * socket, propPoint);
 		Vec3 bHead = BonePosition(*poseB, modelB, HEAD);
 		poseA->ClearIKCorrections();
-		rigA->SetLimbTargetBending("upperarm_l lowerarm_l hand_l", bWrist, 1.0f);
-		rigA->SetLimbTargetBending("upperarm_r lowerarm_r hand_r", bProp, 1.0f);
-		rigA->SetLookAt(bHead, 1.0f);
+		rigA->Limbs().SetLimbTargetBending("upperarm_l lowerarm_l hand_l", bWrist, 1.0f);
+		rigA->Limbs().SetLimbTargetBending("upperarm_r lowerarm_r hand_r", bProp, 1.0f);
+		rigA->LookAt().SetLookAt(bHead, 1.0f);
 		rigA->Solve(*poseA, modelA, dt, DollSurroundings{});
 		outOfReach += rigA->LastReport().limbsOutOfReach;
 
@@ -11203,8 +11203,8 @@ void TestPairedRigs()
 	printf("Paired rigs: A's hand on B's hand %.6f m, on B's prop %.6f m, look %.3f deg off B's head, elbows x %.3f %.3f m, %d out of reach\n", worstHand, worstProp, worstLook, elbowL.x, elbowR.x, outOfReach);
 	VALIDATE(worstHand < 1.0e-4f && worstProp < 1.0e-4f && worstLook < 0.5f && outOfReach == 0);
 	VALIDATE(elbowL.x > -0.05f && elbowR.x < 0.05f);
-	VALIDATE(Throws([&]() { rigA->SetLimbTargetBending("upperarm_l hand_l", Vec3{ 0, 0, 0 }, 1.0f); }));
-	VALIDATE(Throws([&]() { rigA->SetLimbTargetBending("upperarm_l lowerarm_l hand_l", Vec3{ std::numeric_limits<float>::quiet_NaN(), 0, 0 }, 1.0f); }));
+	VALIDATE(Throws([&]() { rigA->Limbs().SetLimbTargetBending("upperarm_l hand_l", Vec3{ 0, 0, 0 }, 1.0f); }));
+	VALIDATE(Throws([&]() { rigA->Limbs().SetLimbTargetBending("upperarm_l lowerarm_l hand_l", Vec3{ std::numeric_limits<float>::quiet_NaN(), 0, 0 }, 1.0f); }));
 	printf("IK paired rigs: passed\n");
 }
 
@@ -11440,13 +11440,13 @@ void TestSlotLayering()
 	// IK solves on top of the layered pose: an arm limb and a look-at, with bones named by the caller, as for any doll
 	{
 		AutoFree<IDollRig> ik = CreateDollRig(rig.Array());
-		VALIDATE(Throws([&]() { ik->SetLookAt(Vec3{ 0, 5, 2 }, 1.0f); })); // no look-at bones yet
-		ik->SetLookAtBones("neck skull", "");
+		VALIDATE(Throws([&]() { ik->LookAt().SetLookAt(Vec3{ 0, 5, 2 }, 1.0f); })); // no look-at bones yet
+		ik->LookAt().SetLookAtBones("neck skull", "");
 		ik->SetModelForward(Vec3{ 0, 1, 0 });
 		LookAtSettings ls;
 		ls.turnRate = 0;
 		ls.blendRate = 0;
-		ik->SetLookAtSettings(ls);
+		ik->LookAt().SetLookAtSettings(ls);
 		InstantHands(*ik);
 
 		Matrix4x4 model = Matrix4x4::Identity();
@@ -11457,8 +11457,8 @@ void TestSlotLayering()
 		Vec3 skull = pose->GetBoneWorld(9).GetPosition();
 		Vec3 lookTarget = skull + Vec3{ 0.3f, 2.0f, 0.2f };
 
-		ik->SetLimbTarget("arm_a hand_a fist_a", target, shoulder + Vec3{ 0, 0, 1 }, 1.0f);
-		ik->SetLookAt(lookTarget, 1.0f);
+		ik->Limbs().SetLimbTarget("arm_a hand_a fist_a", target, shoulder + Vec3{ 0, 0, 1 }, 1.0f);
+		ik->LookAt().SetLookAt(lookTarget, 1.0f);
 		pose->ClearIKCorrections();
 		ik->Solve(*pose, model, 1.0f / 60.0f, DollSurroundings{});
 		const RigReport& r = ik->LastReport();

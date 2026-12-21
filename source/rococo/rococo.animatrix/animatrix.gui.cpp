@@ -805,12 +805,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		void UpdateColourPickers(const StageTelemetry& t)
 		{
 			if (IsEditingColour()) return;
-			const ShirtGuiSettings& sh = t.shirt;
+			const ShirtSettings& sh = t.shirt;
 			RGBAb wool(128, 125, 121, 255);
 			RGBAb body = sh.useCustomBodyColour ? sh.customBodyColour : PresetColour(sh.bodyColour, wool);
 			RGBAb sleeve = sh.useCustomSleeveColour ? sh.customSleeveColour : sh.sleeveColour == EShirtSleeveColour::MatchBodice ? body : PresetColour(sh.sleeveColour, body);
 			RGBAb cuff = sh.useCustomCuffColour ? sh.customCuffColour : sh.cuffColour == EShirtSleeveColour::MatchBodice ? sleeve : PresetColour(sh.cuffColour, body);
-			const TrousersGuiSettings& tr = t.trousers;
+			const TrousersSettings& tr = t.trousers;
 			RGBAb trousers = tr.useCustomColour ? tr.customColour : PresetColour(tr.colour, RGBAb(58, 64, 84, 255));
 			ShowColour(0, body);
 			ShowColour(1, sleeve);

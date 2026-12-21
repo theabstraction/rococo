@@ -10,18 +10,18 @@
 #include <algorithm>
 #include <math.h>
 
-// Procedural shoe soles (rococo.animatrix).
+// Procedural shoe soles, shoes, sandals and boots (rococo.apparel), behind IShoeGeometry (rococo.apparel.h).
 //
 // Shoes are always fitted: each sole is built from the doll's own foot, per left and right foot, never from a generic shoe template.
-//  - The feet are found from the leg chains of the doll file (DollSettings.leftLeg / rightLeg): the last bone of a leg chain is the foot, and its descendants are the toes.
+//  - The feet are found from the leg chains of the doll file (DollApparelInput.leftLeg / rightLeg): the last bone of a leg chain is the foot, and its descendants are the toes.
 //  - FootGeometry gathers the bind-pose vertices of the body (and of its followers) weighted mostly to that foot, in the doll's bind model space.
 //  - The foot's frame comes from those vertices: forward from the heel to the toe along the doll's model forward, up the model z, lateral across.
-//  - The outline is the convex hull of the foot's vertices seen from above, offset outward by a small shoe margin, so it follows this foot's own shape.
+//  - The outline is the silhouette of the foot's vertices seen from above, sampled by direction and offset outward by a small shoe margin, so it follows this foot's own shape.
 //  - The footbed is the lower envelope of the foot's vertices along its length, so the top of the sole meets the sole of this foot.
 //  - A lengthwise curve (u from 0 at the heel to 1 at the toe) shapes the sole: its thickness, the toe spring that lifts the front, and a heel elevation.
 //  - Rococo's rim tesselator (MPlat's IRimTesselator, compiled into rococo.apparel) turns the outline into the solid's caps and rim, which are then shaped by the curve.
-// Each sole is rigid and follows its foot bone by the bone's skin matrix. There is no cloth or soft body physics.
-// Future uppers can use the same FootGeometry, frame, outline and footbed (IShoeSoles keeps them while the soles are created).
+//  - The upper is raised over the same foot from that outline and footbed, in the style of SolesSettings.upperStyle: a closed shoe, an open-toe shoe, a sandal strap or a boot shaft.
+// Each sole is rigid and follows its foot bone by the bone's skin matrix. There is no cloth or soft body physics. The back of a closed upper, and its collar, blend towards the ankle and heel skinning.
 
 namespace Rococo::Apparel
 {
@@ -299,7 +299,7 @@ namespace Rococo::Apparel
 	class ShoeGeometry final : public IShoeGeometry
 	{
 		bool isBuilt = false;
-		SolesGuiSettings settings;
+		SolesSettings settings;
 		FootGeometry feet[2];
 		float lift = 0;
 
@@ -2155,7 +2155,7 @@ namespace Rococo::Apparel
 			}
 		}
 
-		bool Build(const DollApparelInput& doll, const SolesGuiSettings& solesSettings) override
+		bool Build(const DollApparelInput& doll, const SolesSettings& solesSettings) override
 		{
 			Clear();
 			settings = solesSettings;
@@ -2247,7 +2247,7 @@ namespace Rococo::Apparel
 			}
 		}
 
-		void SetAppearance(const SolesGuiSettings& appearance) override
+		void SetAppearance(const SolesSettings& appearance) override
 		{
 			settings.colour = appearance.colour;
 			settings.upperColour = appearance.upperColour;

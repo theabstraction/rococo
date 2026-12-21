@@ -206,14 +206,14 @@ namespace
 		int32 trouserSkinLinkDebug = 0; // ESkinLinkDebug of the trousers' skin link debug draw
 		bool isShirtDiag = false;
 		bool isShirtDiagInScene = false;
-		ShirtGuiSettings shirtSettings;
+		ShirtSettings shirtSettings;
 		bool showTrousers = false;
 		AutoFree<ISkinnedTrousers> trousers = CreateSkinnedTrousers();
 		bool showSoles = false;
 		AutoFree<IShoeSoles> soles = CreateShoeSoles();
-		SolesGuiSettings solesSettings;
+		SolesSettings solesSettings;
 		SoleLiftState soleLift;
-		TrousersGuiSettings trousersSettings;
+		TrousersSettings trousersSettings;
 		std::vector<uint8> unionCovered;
 		std::vector<uint8> shownCovered; // The coverage flags the hidden body mesh was last built from
 		bool isLinkDebugInScene = false;
@@ -2157,7 +2157,7 @@ namespace
 			RebuildSceneList();
 		}
 
-		void SetSolesSettings(const SolesGuiSettings& settings) override
+		void SetSolesSettings(const SolesSettings& settings) override
 		{
 			bool shapeChanged = fabsf(settings.soleHeight - solesSettings.soleHeight) > 1.0e-5f || fabsf(settings.toeRise - solesSettings.toeRise) > 1.0e-5f || fabsf(settings.heelElevation - solesSettings.heelElevation) > 1.0e-5f || settings.upperStyle != solesSettings.upperStyle || fabsf(settings.collarHeight - solesSettings.collarHeight) > 1.0e-5f || (settings.upperStyle == EShoeUpperStyle::Boot && fabsf(settings.bootHeight - solesSettings.bootHeight) > 1.0e-5f);
 			solesSettings = settings;
@@ -2185,7 +2185,7 @@ namespace
 			SyncBodyCover();
 		}
 
-		void SetTrousersSettings(const TrousersGuiSettings& settings, bool showIfOff) override
+		void SetTrousersSettings(const TrousersSettings& settings, bool showIfOff) override
 		{
 			bool geometryChanged = settings.length != trousersSettings.length || fabsf(settings.fit - trousersSettings.fit) > 1.0e-4f;
 			trousersSettings = settings;
@@ -2243,7 +2243,7 @@ namespace
 			}
 		}
 
-		void SetShirtSettings(const ShirtGuiSettings& settings, bool showIfOff) override
+		void SetShirtSettings(const ShirtSettings& settings, bool showIfOff) override
 		{
 			bool geometryChanged =
 				fabsf(shirtSettings.narrowness - settings.narrowness) > 1.0e-4f ||

@@ -499,4 +499,64 @@ namespace Rococo::Animatrix::ShirtDiag
 		}
 		overlayEntityId = Components::ROID();
 	}
+
+
+	bool WriteSkinnedShirtSnapshot(
+		const Apparel::ISkinnedShirtGeometry& shirt,
+		const ShirtSettings& settings,
+		int32 skinLinkDebug,
+		cstr dollName,
+		OUT char* outPath,
+		size_t outPathCapacity,
+		OUT char* outError,
+		size_t outErrorCapacity)
+	{
+		Apparel::ShirtClothData cloth;
+		if (!shirt.GetClothData(OUT cloth))
+		{
+			if (outError && outErrorCapacity > 0) Strings::SafeFormat(outError, outErrorCapacity, "runner shirt is not active");
+			return false;
+		}
+		auto links = shirt.GetSkinLinkData();
+		SnapshotParams sp;
+		sp.modeName = "skinned";
+		sp.dollName = dollName ? dollName : "";
+		sp.shirtSettings = settings;
+		sp.clothStiffness = 0.35f;
+		sp.clothDamping = 0.45f;
+		sp.skinLinkDebug = skinLinkDebug;
+		sp.bodyForward = cloth.bodyForward;
+		sp.bodyUp = cloth.bodyUp;
+		sp.capsules = cloth.capsules;
+		sp.capsuleCount = cloth.capsuleCount;
+		sp.clothPositions = cloth.particles;
+		sp.particleCount = cloth.particleCount;
+		sp.clothTriangles = cloth.triangles;
+		sp.triangleCount = cloth.triangleCount;
+		sp.pinnedFlags = cloth.pinnedFlags;
+		sp.trianglePanels = cloth.trianglePanels;
+		sp.seamEdges = cloth.seamEdges;
+		sp.seamEdgeCount = cloth.seamEdgeCount;
+		sp.bodyVertices = links.bodyPositions;
+		sp.bodyVertexCount = links.bodyCount;
+		sp.bodyTriangles = links.bodyTriangles;
+		sp.bodyTriangleCount = links.bodyTriangleCount;
+		return WriteSnapshot(sp, outPath, outPathCapacity, outError, outErrorCapacity);
+	}
+
+	void BuildSkinnedShirtOverlayMesh(Platform& platform, cstr meshName, Apparel::ISkinnedShirtGeometry& shirt, Components::ROID& overlayEntityId)
+	{
+		Apparel::ShirtClothData cloth;
+		shirt.GetClothData(OUT cloth);
+		auto links = shirt.GetSkinLinkData();
+		BuildOverlayMesh(
+			platform, meshName,
+			links.clothPositions, links.clothCount,
+			cloth.triangles, cloth.triangleCount,
+			cloth.pinnedFlags, cloth.trianglePanels,
+			cloth.seamEdges, cloth.seamEdgeCount,
+			links.bodyPositions, links.bodyCount,
+			links.bodyTriangles, links.bodyTriangleCount,
+			overlayEntityId);
+	}
 }

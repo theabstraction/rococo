@@ -301,14 +301,14 @@ namespace
 		bool showVolumes = false;
 		bool showShirt = false;
 		AutoFree<ISkinnedShirt> shirt = CreateSkinnedShirt();
-		ShirtGuiSettings shirtSettings;
+		ShirtSettings shirtSettings;
 		bool showTrousers = false;
 		AutoFree<ISkinnedTrousers> trousers = CreateSkinnedTrousers();
 		bool showSoles = false;
 		AutoFree<IShoeSoles> soles = CreateShoeSoles();
-		SolesGuiSettings solesSettings;
+		SolesSettings solesSettings;
 		SoleLiftState soleLift;
-		TrousersGuiSettings trousersSettings;
+		TrousersSettings trousersSettings;
 		int32 trouserSkinLinkDebug = 0; // ESkinLinkDebug of the trousers' skin link debug draw
 
 		// The AI mode: the boxer's footwork and the fighter that picks her moves
@@ -1297,13 +1297,13 @@ namespace
 			{
 				try
 				{
-					rig->SetLookAtBones(g.headChain.c_str(), "");
-					IK::LookAtSettings look = rig->GetLookAtSettings();
+					rig->LookAt().SetLookAtBones(g.headChain.c_str(), "");
+					IK::LookAtSettings look = rig->LookAt().GetLookAtSettings();
 					look.yawLimit = g.headYawLimit.degrees;
 					look.pitchUpLimit = g.headPitchUpLimit.degrees;
 					look.pitchDownLimit = g.headPitchDownLimit.degrees;
 					look.turnRate = g.headTurnRate;
-					rig->SetLookAtSettings(look);
+					rig->LookAt().SetLookAtSettings(look);
 					HString last = LastBoneOf(g.headChain.c_str());
 					headBone = FindBoneIndex(bones, last.c_str());
 					hasHeadChain = headBone >= 0;
@@ -1335,7 +1335,7 @@ namespace
 			Vec3 target{ 0, 0, 0 };
 			if (!TryGetGazePoint(target))
 			{
-				rig->ClearLookAt();
+				rig->LookAt().ClearLookAt();
 				return;
 			}
 
@@ -1356,7 +1356,7 @@ namespace
 			Radians headYaw{ share(yaw.radians, g.headYawLimit) };
 			Radians headPitch{ share(pitch.radians, pitch.radians > 0 ? Radians(g.headPitchUpLimit) : Radians(g.headPitchDownLimit)) };
 			Vec3 look = head + Maths::Kinematics::GetDirectionInFrame(headYaw, headPitch, forward, up) * 2.0f;
-			rig->SetLookAt(look, 1.0f);
+			rig->LookAt().SetLookAt(look, 1.0f);
 		}
 
 		// Each eye turns from its head's forward to the spot, quickly, a saccade, and is held on it as the spot moves, within the eyes' limits. The eyes look along ModelForward at the bind pose
@@ -1406,15 +1406,15 @@ namespace
 
 			rig->SetModelForward(doll.modelForward);
 
-			IK::HandSettings hands = rig->GetHandSettings();
+			IK::HandSettings hands = rig->Limbs().GetHandSettings();
 			hands.limbBlendRate = 0;   // The targets are eased here, so the limbs take them at once
 			hands.gripBlendRate = 10.0f;
 			hands.maxWristSwing = 35.0f;   // The wrist bends no more than this from its neutral; the forearm roll takes the rest, so a grip does not fold the wrist
-			rig->SetHandSettings(hands);
+			rig->Limbs().SetHandSettings(hands);
 
 			if (doll.spine.length() > 0)
 			{
-				rig->SetLeanSpine(doll.spine.c_str());
+				rig->Spine().SetLeanSpine(doll.spine.c_str());
 			}
 
 			ConfigureGaze(bones);
@@ -1470,7 +1470,7 @@ namespace
 				{
 					try
 					{
-						rig->SetLimbReachBones(arms[i], h.clavicle.c_str());
+						rig->Reach().SetLimbReachBones(arms[i], h.clavicle.c_str());
 					}
 					catch (IException& ex)
 					{
@@ -2091,7 +2091,7 @@ namespace
 			}
 
 			// The hand's rotation takes its (gripDirection, palmNormal, handE) to (d, n, e)
-			Matrix4x4 endFrame = rig->LimbEndFrame(ArmOf(grip.hand));
+			Matrix4x4 endFrame = rig->Limbs().LimbEndFrame(ArmOf(grip.hand));
 			Vec3 localFingers = Maths::GetColumn(endFrame, 0);
 			Vec3 localPalm = Maths::GetColumn(endFrame, 1);
 			g.fingers = d * Dot(localFingers, hr.gripDirection) + n * Dot(localFingers, hr.palmNormal) + e * Dot(localFingers, handE);
@@ -2363,11 +2363,11 @@ namespace
 					float gripRadius = WeaponGripRadius(weapon);
 					auto& hr = handRigs[i];
 					Vec3 offset = hr.isBuilt ? hr.gripOrigin + hr.palmNormal * gripRadius + hr.gripDirection * hr.gripHalfWidth : h.palmCentre + h.palmNormal * (h.palmDepth + gripRadius);
-					rig->SetLimbEndOffset(arm, offset);
+					rig->Limbs().SetLimbEndOffset(arm, offset);
 				}
 				else
 				{
-					rig->SetLimbEndOffset(arm, Vec3{ 0, 0, 0 });
+					rig->Limbs().SetLimbEndOffset(arm, Vec3{ 0, 0, 0 });
 				}
 			}
 			isGripSet = true;
@@ -2430,7 +2430,7 @@ namespace
 			for (int32 i = 0; i < 2; i++)
 			{
 				if (!config.doll.weaponRig.hands[i].isDefined) return;
-				IK::LimbMeasure m = rig->MeasureLimb(pose, model, ArmOf((EWeaponHand)i));
+				IK::LimbMeasure m = rig->Limbs().MeasureLimb(pose, model, ArmOf((EWeaponHand)i));
 				if (!(m.length > 0)) return;
 				if (i == 0) { problem.centreA = m.rootWorld; problem.radiusA = REACH_FRACTION * m.length; }
 				else { problem.centreB = m.rootWorld; problem.radiusB = REACH_FRACTION * m.length; }
@@ -3132,9 +3132,9 @@ namespace
 				Matrix4x4 footTurn = Maths::GetHeadingMatrix(doll.modelForward, footYaw, Vec3{ 0, 0, 0 });
 				Vec3 ahead{ Cos(Radians(footYaw)), Sin(Radians(footYaw)), 0 };
 				Vec3 pole = ankle + Vec3{ 0, 0, 0.45f } + ahead * stance.kneePole;
-				rig->SetLimbTarget(legs[i], ankle, pole, 1.0f);
+				rig->Limbs().SetLimbTarget(legs[i], ankle, pole, 1.0f);
 
-				Matrix4x4 endFrame = rig->LimbEndFrame(legs[i]);
+				Matrix4x4 endFrame = rig->Limbs().LimbEndFrame(legs[i]);
 				Vec3 bindFingers{ 0, 0, 0 };
 				Vec3 bindPalm{ 0, 0, 0 };
 				TransformDirection(bindFoot, Maths::GetColumn(endFrame, 0), bindFingers);
@@ -3152,19 +3152,19 @@ namespace
 					fingers = Maths::Kinematics::RotatePointAboutAxis(fingers, Vec3{ 0, 0, 0 }, across, pitch);
 					palm = Maths::Kinematics::RotatePointAboutAxis(palm, Vec3{ 0, 0, 0 }, across, pitch);
 				}
-				rig->SetLimbEndOrientation(legs[i], fingers, palm, 1.0f);
+				rig->Limbs().SetLimbEndOrientation(legs[i], fingers, palm, 1.0f);
 			}
 
 			// The counter turn of her hips is taken back out of her spine, so her lower body turns against the swing and her chest keeps its line
 			Degrees counter = Radians{ counterTurn };
-			rig->SetBodyTwist(Degrees{ stance.twist.degrees - stance.hipYaw.degrees * 0.5f - counter.degrees });
+			rig->Spine().SetBodyTwist(Degrees{ stance.twist.degrees - stance.hipYaw.degrees * 0.5f - counter.degrees });
 			if (isAI)
 			{
-				rig->SetBodyLean(Degrees{ stance.lean.degrees + footPose.leanForward.degrees }, footPose.rollLeft);
+				rig->Spine().SetBodyLean(Degrees{ stance.lean.degrees + footPose.leanForward.degrees }, footPose.rollLeft);
 			}
 			else
 			{
-				rig->SetBodyLean(stance.lean, Degrees{ 0 });
+				rig->Spine().SetBodyLean(stance.lean, Degrees{ 0 });
 			}
 
 			// The arms: each gripping hand to its grip, the free hand to its rest
@@ -3197,8 +3197,8 @@ namespace
 					// (the rear grip of the staff sunk in her chest sent the right hand up to her chin), so the grip itself is the target
 					float across = i == 0 ? -g.target.y : g.target.y;
 					Vec3 elbowPole = GripElbowPole(shoulder, g.target, forward, sideAxis, across);
-					rig->SetLimbTarget(arm, g.target, elbowPole, 1.0f);
-					rig->SetLimbEndOrientation(arm, g.fingers, g.palm, 1.0f);
+					rig->Limbs().SetLimbTarget(arm, g.target, elbowPole, 1.0f);
+					rig->Limbs().SetLimbEndOrientation(arm, g.fingers, g.palm, 1.0f);
 					gripsOf[i] = g;
 					isOnGrip[i] = true;
 					gripsHeld++;
@@ -3210,8 +3210,8 @@ namespace
 					rest.z -= stance.crouch;
 					if (isAI) rest = rest + footPose.bodyShift;
 					Vec3 elbowPole = (shoulder + rest) * 0.5f + sideAxis * 0.3f - forward * 0.2f;
-					rig->SetLimbTarget(arm, rest, elbowPole, 0.6f);
-					rig->SetLimbEndOrientation(arm, forward, sideAxis * -1.0f, 0.0f);
+					rig->Limbs().SetLimbTarget(arm, rest, elbowPole, 0.6f);
+					rig->Limbs().SetLimbEndOrientation(arm, forward, sideAxis * -1.0f, 0.0f);
 				}
 			}
 
@@ -3341,7 +3341,7 @@ namespace
 					if (weapon->grips[j].hand == (EWeaponHand)i) grip = &weapon->grips[j];
 				}
 				if (!grip) continue;
-				Matrix4x4 endFrame = rig->LimbEndFrame(ArmOf((EWeaponHand)i));
+				Matrix4x4 endFrame = rig->Limbs().LimbEndFrame(ArmOf((EWeaponHand)i));
 				Vec3 palmPoint{ 0, 0, 0 };
 				TransformPosition(model * pose->GetBoneWorld(handBones[i]), endFrame.GetPosition(), palmPoint);
 				gripGap = max(gripGap, Length(palmPoint - WeaponPointAt(*weapon, weaponFrame, grip->along)));
@@ -4051,7 +4051,7 @@ namespace
 			if (isActive && !host) RebuildSceneList();
 		}
 
-		void SetShirtSettings(const ShirtGuiSettings& settings, bool showIfOff) override
+		void SetShirtSettings(const ShirtSettings& settings, bool showIfOff) override
 		{
 			bool geometryChanged =
 				fabsf(shirtSettings.narrowness - settings.narrowness) > 1.0e-4f ||
@@ -4167,7 +4167,7 @@ namespace
 			if (isActive) RebuildSceneList();
 		}
 
-		void SetSolesSettings(const SolesGuiSettings& settings) override
+		void SetSolesSettings(const SolesSettings& settings) override
 		{
 			if (host) return;
 			bool shapeChanged = fabsf(settings.soleHeight - solesSettings.soleHeight) > 1.0e-5f || fabsf(settings.toeRise - solesSettings.toeRise) > 1.0e-5f || fabsf(settings.heelElevation - solesSettings.heelElevation) > 1.0e-5f || settings.upperStyle != solesSettings.upperStyle || fabsf(settings.collarHeight - solesSettings.collarHeight) > 1.0e-5f || (settings.upperStyle == EShoeUpperStyle::Boot && fabsf(settings.bootHeight - solesSettings.bootHeight) > 1.0e-5f);
@@ -4197,7 +4197,7 @@ namespace
 			ApplyShirtTrouserLayer();
 		}
 
-		void SetTrousersSettings(const TrousersGuiSettings& settings, bool showIfOff) override
+		void SetTrousersSettings(const TrousersSettings& settings, bool showIfOff) override
 		{
 			bool geometryChanged = settings.length != trousersSettings.length || fabsf(settings.fit - trousersSettings.fit) > 1.0e-4f;
 			trousersSettings = settings;

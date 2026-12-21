@@ -578,7 +578,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				MeasureBall(leg);
 
 				// The end frame of the chain, the end bone's space at the bind pose, in the body frame
-				Matrix4x4 frame = rig.LimbEndFrame(leg.chain);
+				Matrix4x4 frame = rig.Limbs().LimbEndFrame(leg.chain);
 				Vec3 fingersBone{ frame.row0.x, frame.row1.x, frame.row2.x };
 				Vec3 palmBone{ frame.row0.y, frame.row1.y, frame.row2.y };
 				Vec3 fingersModel, palmModel;
@@ -628,7 +628,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 			{
 				if (arm.isDriven)
 				{
-					rig.ClearLimbTarget(arm.chain);
+					rig.Limbs().ClearLimbTarget(arm.chain);
 					arm.isDriven = false;
 				}
 
@@ -1111,16 +1111,16 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				stairSteps = 0;
 				lastLandingWasStairDown = false;
 				worstPenetration = 0;
-				rig.SetBodyLean(Degrees{ 0 }, Degrees{ 0 });
-				rig.SetBodyTwist(Degrees{ 0 });
-				rig.SetExertion(0);
+				rig.Spine().SetBodyLean(Degrees{ 0 }, Degrees{ 0 });
+				rig.Spine().SetBodyTwist(Degrees{ 0 });
+				rig.Breathing().SetExertion(0);
 
 				for (auto& arm : arms)
 				{
 					arm.isDriven = false;
 				}
 
-				rig.EnableFootIK(false);
+				rig.Feet().EnableFootIK(false);
 				MeasureFeet();
 				UpdateBody(0);
 				FillReport();
@@ -1160,7 +1160,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				wantSpeed = launched;
 				goalSpeed = launched;
 
-				bool wantsRun = launched > ws.runThresholdSpeed && TravelForwards() > 0.906f && rig.PostureSpeedFraction() > 0.99f;
+				bool wantsRun = launched > ws.runThresholdSpeed && TravelForwards() > 0.906f && rig.Posture().PostureSpeedFraction() > 0.99f;
 				runBlend = wantsRun ? 1.0f : 0.0f;
 				pelvisLead = PelvisLeadGoal();
 
@@ -1196,8 +1196,8 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				MeasureFeet();
 				UpdateBody(0);
 				DriveLegs();
-				rig.SnapLimbToTarget(legs[0].chain);
-				rig.SnapLimbToTarget(legs[1].chain);
+				rig.Limbs().SnapLimbToTarget(legs[0].chain);
+				rig.Limbs().SnapLimbToTarget(legs[1].chain);
 				FillReport();
 			}
 
@@ -1328,25 +1328,25 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 			{
 				if (state != EWalkState::Off && hasLegs)
 				{
-					rig.ClearLimbTarget(legs[0].chain);
-					rig.ClearLimbTarget(legs[1].chain);
-					rig.SetFootBallTurn(legs[0].chain, Vec3{ 0, 1, 0 }, Degrees{ 0 });
-					rig.SetFootBallTurn(legs[1].chain, Vec3{ 0, 1, 0 }, Degrees{ 0 });
-					rig.SetHipSway(0);
+					rig.Limbs().ClearLimbTarget(legs[0].chain);
+					rig.Limbs().ClearLimbTarget(legs[1].chain);
+					rig.Feet().SetFootBallTurn(legs[0].chain, Vec3{ 0, 1, 0 }, Degrees{ 0 });
+					rig.Feet().SetFootBallTurn(legs[1].chain, Vec3{ 0, 1, 0 }, Degrees{ 0 });
+					rig.Spine().SetHipSway(0);
 				}
 
 				for (auto& arm : arms)
 				{
 					if (arm.isDriven)
 					{
-						rig.ClearLimbTarget(arm.chain);
+						rig.Limbs().ClearLimbTarget(arm.chain);
 						arm.isDriven = false;
 					}
 				}
 
-				rig.SetBodyLean(Degrees{ 0 }, Degrees{ 0 });
-				rig.SetBodyTwist(Degrees{ 0 });
-				rig.SetExertion(0);
+				rig.Spine().SetBodyLean(Degrees{ 0 }, Degrees{ 0 });
+				rig.Spine().SetBodyTwist(Degrees{ 0 });
+				rig.Breathing().SetExertion(0);
 				leanPitch = 0;
 				leanRoll = 0;
 				torsoTwist = 0;
@@ -1414,7 +1414,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				if (state == EWalkState::EasingIn)
 				{
 					// The body waits until the legs have eased onto the planted feet, so neither slides as the legs take over from the pose
-					bool isWarm = rig.LimbWeight(legs[0].chain) > 0.99f && rig.LimbWeight(legs[1].chain) > 0.99f;
+					bool isWarm = rig.Limbs().LimbWeight(legs[0].chain) > 0.99f && rig.Limbs().LimbWeight(legs[1].chain) > 0.99f;
 					if (isWarm)
 					{
 						state = EWalkState::Standing;
@@ -1435,7 +1435,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				CountFrame();
 				MeasurePenetration(floor);
 				float climb = stairBlend > 0 ? 0.5f * stairBlend : 0.0f;
-				rig.SetExertion(runBlend > climb ? runBlend : climb);
+				rig.Breathing().SetExertion(runBlend > climb ? runBlend : climb);
 				FillReport();
 			}
 
@@ -1517,7 +1517,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 
 				torsoTwist += (goal - torsoTwist) * GetEaseFraction(ws.torsoTwistRate, dt);
 				if (goal == 0 && fabsf(torsoTwist) < 1.0e-5f) torsoTwist = 0;
-				rig.SetBodyTwist(Degrees{ torsoTwist / DEGREES_TO_RADIANS_QUOTIENT() });
+				rig.Spine().SetBodyTwist(Degrees{ torsoTwist / DEGREES_TO_RADIANS_QUOTIENT() });
 			}
 
 			// Turns the facing towards the facing asked for (or the direction asked for, by default) at turnRate, the travel towards the direction asked for, eases the speed towards the speed asked for
@@ -1573,7 +1573,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				// Sideways and backwards are slower. Running blends in when asked for more than runThresholdSpeed nearly along the facing
 				float c = TravelForwards(), sn = TravelSideways();
 				float direction = c >= 0 ? c * c + sn * sn * ws.strafeSpeedFraction : c * c * ws.backpedalSpeedFraction + sn * sn * ws.strafeSpeedFraction;
-				float postureSpeed = rig.PostureSpeedFraction(); // crouched slower, seated not at all (IDollRig::SetPosture)
+				float postureSpeed = rig.Posture().PostureSpeedFraction(); // crouched slower, seated not at all (IDollRig::SetPosture)
 				// The body runs while it is asked to or is still going at a run's pace: slowing from a run it keeps running strides, braking, until its speed falls below runThresholdSpeed, as a runner does, rather than taking walking strides at a run's speed
 				float paceForGait = wantSpeed > speed ? wantSpeed : speed;
 				bool wantsRun = !IsEasingIn() && paceForGait > ws.runThresholdSpeed && c > 0.906f && postureSpeed > 0.99f; // within 25 degrees, and standing
@@ -1689,7 +1689,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				leanRoll += (rollGoal - leanRoll) * k;
 				if (fabsf(leanPitch) < 1.0e-5f) leanPitch = 0;
 				if (fabsf(leanRoll) < 1.0e-5f) leanRoll = 0;
-				rig.SetBodyLean(Degrees{ leanPitch / DEGREES_TO_RADIANS_QUOTIENT() }, Degrees{ leanRoll / DEGREES_TO_RADIANS_QUOTIENT() });
+				rig.Spine().SetBodyLean(Degrees{ leanPitch / DEGREES_TO_RADIANS_QUOTIENT() }, Degrees{ leanRoll / DEGREES_TO_RADIANS_QUOTIENT() });
 			}
 
 			// The share of pelvisForwardMetres the pelvis should lead by now (see RUN_PELVIS_FORWARD_GAIN): faded in by the speed up to WALK_LEAN_FULL_SPEED, along the travel relative to the facing, more running
@@ -2267,7 +2267,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				float shift = p >= 0 ? ws.shiftMetres * phase * Sigma(1 - p) * (1.0f - runBlend) : 0.0f;
 				float hipShare = LineShare(speed);
 				hipSwayNow = shift * hipShare;
-				rig.SetHipSway(hipSwayNow);
+				rig.Spine().SetHipSway(hipSwayNow);
 				Vec3 origin = BodyPoint(Vec3{ root.x, root.y, 0 }, yaw, Vec3{ ws.pelvisForwardMetres * pelvisLead, shift - hipSwayNow, 0 });
 
 				for (int i = 0; i < 2; i++)
@@ -2449,7 +2449,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				const Foot& f = feet[i];
 				float roll = (ws.orientFeet && legs[i].ballForward > 0 && f.turn.roll > 0) ? f.turn.roll : 0.0f;
 				Vec3 left = TurnFootVector(f.turn, Vec3{ 0, 1, 0 }, true);
-				rig.SetFootBallTurn(legs[i].chain, left, Degrees(Radians{ -roll }));
+				rig.Feet().SetFootBallTurn(legs[i].chain, left, Degrees(Radians{ -roll }));
 			}
 
 			// The ankles of the legs on the feet by two bone limb IK, the knees bending along the facing, and the feet turned as the walker turns them
@@ -2463,13 +2463,13 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 					Vec3 hip = HipWorld(i);
 					Vec3 middle = Lerp(hip, f.shown, 0.5f);
 					Vec3 pole = middle + forward * ws.kneePoleMetres;
-					rig.SetLimbTarget(legs[i].chain, f.shown, pole, 1.0f);
+					rig.Limbs().SetLimbTarget(legs[i].chain, f.shown, pole, 1.0f);
 
 					if (ws.orientFeet)
 					{
 						Vec3 fingers = TurnFootVector(f.turn, legs[i].fingers, true);
 						Vec3 palm = TurnFootVector(f.turn, legs[i].palm, true);
-						rig.SetLimbEndOrientation(legs[i].chain, fingers, palm, 1.0f);
+						rig.Limbs().SetLimbEndOrientation(legs[i].chain, fingers, palm, 1.0f);
 					}
 
 					DriveBall(i);
@@ -2541,11 +2541,11 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 						Matrix4x4 toAnchor = InvertMatrix(model * AnimatedWorld(pose, arm.anchor));
 						Vec3 anchorPoint;
 						TransformPosition(toAnchor, shoulder + hangUnleaned, OUT anchorPoint);
-						rig.SetLimbTargetOnBone(arm.chain, names[arm.anchor], anchorPoint, pole, 1.0f);
+						rig.Limbs().SetLimbTargetOnBone(arm.chain, names[arm.anchor], anchorPoint, pole, 1.0f);
 					}
 					else
 					{
-						rig.SetLimbTarget(arm.chain, hand, pole, 1.0f);
+						rig.Limbs().SetLimbTarget(arm.chain, hand, pole, 1.0f);
 					}
 					arm.isDriven = true;
 				}

@@ -47,7 +47,7 @@ namespace Rococo::Apparel
 		std::vector<Tailor::GarmentSkinWeights> bodyBindWeights;
 		std::vector<Maths::Triangulation::IndexTriangle> bodyTriangles;
 		std::vector<Vec3> skinnedBodyPositions;
-		TrousersGuiSettings settings;
+		TrousersSettings settings;
 		float waistHeight = 0; // Of the trouser waist, along the body up axis
 		std::vector<Vec3> settledBindPositions; // The settled bind particles before any waistband flare
 		float waistbandFlare = 0;              // Metres the top of the waistband is flared out, while a tucked shirt is shown
@@ -159,7 +159,7 @@ namespace Rococo::Apparel
 			}
 		}
 
-		bool Build(const DollApparelInput& doll, const TrousersGuiSettings& trousersSettings) override
+		bool Build(const DollApparelInput& doll, const TrousersSettings& trousersSettings) override
 		{
 			Clear();
 			if (!doll.body || !doll.pose) return false;
@@ -395,8 +395,8 @@ namespace Rococo::Apparel
 				ComputeBodyCoverage(*subModel, bindBody, measurements, trouserMeasurements, clothTriangles);
 
 				isBuilt = true;
+				// The draw mesh stays in the bind pose: the caller builds its renderer mesh from it and poses the trousers afterwards
 				WriteDrawArrays();
-				Pose(*pose);
 				return true;
 			}
 			catch (IException&)
@@ -435,8 +435,8 @@ namespace Rococo::Apparel
 			WriteDrawArrays();
 		}
 
-		// Puts the trousers back in the bind pose and makes the draw arrays from it, as the mesh build and a colour or weave change need them
-		void PrepareMeshBuild() override
+		// Puts the draw mesh back in the bind pose, for a renderer mesh made again, as when the colour or weave changes. The next Pose poses it again
+		void ResetDrawMeshToBindPose() override
 		{
 			if (!isBuilt) return;
 			skinnedPositions.clear();

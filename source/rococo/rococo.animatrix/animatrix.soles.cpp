@@ -21,36 +21,6 @@ namespace Rococo::Animatrix
 {
 	using namespace Rococo::Components;
 
-	namespace
-	{
-	// Gathers the doll for rococo.apparel from the animatrix's ECS entities: the body's sub model and pose, and the followers' sub models.
-	// A follower named "Hair" is not skin, so it is passed as nullptr, as the animatrix used to skip it
-	inline bool GatherDollApparelInput(const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount,
-		std::vector<const Dolls::Geometry::ISubModel*>& followerModels, OUT Apparel::DollApparelInput& input)
-	{
-		auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
-		auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
-		auto* pose = skeleton ? skeleton->DollPose() : nullptr;
-		if (!subModel || !pose) return false;
-		followerModels.assign((size_t)max(followerCount, 0), nullptr);
-		for (int32 i = 0; followerIds && i < followerCount; i++)
-		{
-			if (i < doll.followerCount && Strings::EqI(doll.followers[i].c_str(), "Hair")) continue;
-			auto followerSkel = Components::API::ForISkeletonComponent::Get(followerIds[i]);
-			followerModels[(size_t)i] = followerSkel ? followerSkel->DollSubModel() : nullptr;
-		}
-		input.body = subModel;
-		input.pose = pose;
-		input.followers = followerModels.empty() ? nullptr : followerModels.data();
-		input.followerCount = followerCount;
-		input.leftLeg = doll.leftLeg.c_str();
-		input.rightLeg = doll.rightLeg.c_str();
-		input.modelForward = doll.modelForward;
-		input.capsules = doll.weaponRig.capsules;
-		input.capsuleCount = doll.weaponRig.capsuleCount;
-		return true;
-	}
-	}
 
 	class ShoeSoles final : public IShoeSoles
 	{
@@ -58,7 +28,7 @@ namespace Rococo::Animatrix
 		ID_SYS_MESH meshId;
 		bool hasMesh = false;
 		HString meshName;
-		SolesGuiSettings settings;
+		SolesSettings settings;
 		AutoFree<Apparel::IShoeGeometry> geometry = Apparel::CreateShoeGeometry();
 
 		bool IsCreated() const override { return entityId && hasMesh && geometry && geometry->IsBuilt(); }
@@ -115,7 +85,7 @@ namespace Rococo::Animatrix
 			return hasMesh;
 		}
 
-		bool Create(Platform& platform, cstr name, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const SolesGuiSettings& solesSettings) override
+		bool Create(Platform& platform, cstr name, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const SolesSettings& solesSettings) override
 		{
 			Destroy(platform);
 			if (!bodyId || !geometry) return false;
@@ -124,7 +94,7 @@ namespace Rococo::Animatrix
 
 			Apparel::DollApparelInput input;
 			std::vector<const Dolls::Geometry::ISubModel*> followerModels;
-			if (!GatherDollApparelInput(doll, bodyId, followerIds, followerCount, followerModels, input)) return false;
+			if (!ApparelInput::GatherDollApparelInput(doll, bodyId, followerIds, followerCount, followerModels, input)) return false;
 
 			if (!geometry->Build(input, solesSettings)) return false;
 			if (!RebuildMesh(platform))
@@ -150,7 +120,7 @@ namespace Rococo::Animatrix
 			return true;
 		}
 
-		void SetAppearance(Platform& platform, const SolesGuiSettings& appearance) override
+		void SetAppearance(Platform& platform, const SolesSettings& appearance) override
 		{
 			settings.colour = appearance.colour;
 			settings.upperColour = appearance.upperColour;

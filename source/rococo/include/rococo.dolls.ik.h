@@ -286,148 +286,164 @@ namespace Rococo::Dolls::IK
 		Degrees posturePitch;    // The forward pitch of the lean spine for the posture
 	};
 
-	// The IK of one skinned body. It refers to the bones by index, so it is only used with poses of the skeleton it was made for.
-	ROCOCO_INTERFACE IDollRig
+	// ---- The features of the rig, each with its own interface, reached from IDollRig below (rig.Eyes().SetEyeBones(...)) ----
+	// The methods keep the names and the behaviour they had on IDollRig. Error messages still name them as IDollRig.<method>
+
+	// The look-at: the head and neck chain that turns towards a target. Reached with IDollRig::LookAt()
+	ROCOCO_INTERFACE IDollLookAt
 	{
-		virtual void Free() = 0;
-
-		[[nodiscard]] virtual int32 BoneCount() const = 0;
-
 		// The bones of the look-at chain, root first, such as "neck_01 neck_02 head", and the eye bones, each of which aims on its own, such as "facial_l_eye facial_r_eye". Separated by spaces or commas. Either may be blank.
 		// The turn is spread over the chain, more of it to the bones nearer the head. Throws if a bone is not in the skeleton, or a chain bone is not a descendant of the one before it
 		virtual void SetLookAtBones(cstr chainBones, cstr eyeBones) = 0;
-
 		// Looks at the world target with the weight, 0 to 1, clamped. The weight eases towards it at the blend rate. Throws if the rig has no look-at chain and no eyes (SetLookAtBones)
 		virtual void SetLookAt(cr_vec3 worldTarget, float weight) = 0;
-
 		// Eases the look-at weight to 0, after which the look-at chain is as animated
 		virtual void ClearLookAt() = 0;
-
 		virtual void SetLookAtSettings(const LookAtSettings& settings) = 0;
 		[[nodiscard]] virtual const LookAtSettings& GetLookAtSettings() const = 0;
+	};
 
+	// The eyes of the look-at, which aim on their own and lead the head. Reached with IDollRig::Eyes()
+	ROCOCO_INTERFACE IDollEyes
+	{
 		// Replaces the eye bones of SetLookAtBones, keeping the look-at chain, such as "facial_l_eye facial_r_eye". Blank for none. Throws if a bone is not in the skeleton, in which case the eyes are unchanged
 		virtual void SetEyeBones(cstr eyeBones) = 0;
-
 		// Throws if a value is not finite or out of range: limits 0 to 89 degrees, rates 0 to 1000, saccadeSeconds 0.05 to 60, saccadeAmplitude 0 to 10 degrees
 		virtual void SetEyeSettings(const EyeSettings& settings) = 0;
 		[[nodiscard]] virtual const EyeSettings& GetEyeSettings() const = 0;
+	};
 
+	// The torso: the lean spine, its lean and twist, and the hip sway. Reached with IDollRig::Spine()
+	ROCOCO_INTERFACE IDollSpine
+	{
 		// The spine that leans the torso (SetBodyLean), root first, such as "spine_01 spine_02 spine_03", up to 8 bones. Blank for none. The lean is spread evenly over the bones and solved after the feet and before reach follow-through,
 		// the limbs and the look-at, so they work from the leaning body, and the head looks at its target from it. Throws as SetReachSpine does: a bone not found, not a descendant of the one before, or carrying the legs of SetFootBones
 		virtual void SetLeanSpine(cstr spineBones) = 0;
-
 		// Leans the torso of the lean spine in the body's frame: pitch forward (positive) or back, and roll to the doll's left (positive) or right. The lean eases to it at ReachSettings.blendRate. IDollWalker sets it each frame as the body accelerates and turns.
 		// Zero eases the torso upright. Throws if not finite or beyond 45 degrees
 		virtual void SetBodyLean(Degrees pitchForward, Degrees rollLeft) = 0;
-
 		// Twists the torso of the lean spine about the doll's up axis, to the doll's left (positive) or right, spread evenly over the bones, so the shoulders, arms and head turn from the pelvis and the feet. Applied as given: the caller eases it.
 		// IDollWalker sets it each frame to turn the torso to the facing (WalkSettings.maxTorsoTwist) while the feet and pelvis catch up. Zero is straight. Throws if not finite or beyond 120 degrees
 		virtual void SetBodyTwist(Degrees yawLeft) = 0;
-
 		// Shifts the hips sideways, to the doll's left (positive) or right, by metres: the pelvis, with the legs that hang from it, goes over while the torso, from the first bone of the lean spine (SetLeanSpine) up, the arms, shoulders and head stay
 		// where they were, so the hips do the work of a catwalk walk and the upper body stays over its line. Applied as given, before the lean, and the legs are for the host to put back on their feet (a walker's limb targets are solved after it).
 		// Without a lean spine the whole body goes with the pelvis. Needs foot bones (SetFootBones), else does nothing. Zero is straight. Throws if not finite or beyond half a metre
 		virtual void SetHipSway(float metresToLeft) = 0;
+	};
 
+	// Secondary motion: the damped springs of the spine, head and limbs, set moving by impulses. Reached with IDollRig::Springs()
+	ROCOCO_INTERFACE IDollSprings
+	{
 		// ---- Secondary motion: springs and breathing ----
 
 		// Sets the spine spring moving: angular velocities in degrees a second, pitch forward, roll to the doll's left and yaw to its left, added to the velocity it has. The spring turns the lean spine (SetLeanSpine), spread evenly over its bones,
 		// after the lean and before the limbs, so the arms ride the torso. Throws if a value is not finite or beyond 10000 degrees a second, or the rig has no lean spine
 		virtual void ApplySpineImpulse(Degrees pitchRate, Degrees rollRate, Degrees yawRate) = 0;
-
 		// Sets the head spring moving: pitch forward (a nod) and yaw to the left, degrees a second. It turns the look-at chain (SetLookAtBones), spread evenly, after the look-at. Throws if not finite or beyond 10000 degrees a second, or there is no look-at chain
 		virtual void ApplyHeadImpulse(Degrees pitchRate, Degrees yawRate) = 0;
-
 		// Sets the spring of a two bone chain, such as "upperarm_r lowerarm_r hand_r", moving with a world velocity, metres a second: the end of the limb is moved by the spring after the limbs are solved, with or without a limb target, and its end keeps its turn.
 		// Up to 4 limbs have springs; one that has settled frees its slot. Throws if the velocity is not finite or faster than 100 m/s, a bone is not found, the chain is not parent to child, or there is no room
 		virtual void ApplyLimbImpulse(cstr chainBones, cr_vec3 worldVelocity) = 0;
-
 		// Throws if a value is not finite or out of range: stiffness 1 to 10000, damping 0 to 1000, maxAngle 0 to 89 degrees, maxOffset 0 to 1 metres
 		virtual void SetSpringSettings(const SpringSettings& settings) = 0;
 		[[nodiscard]] virtual const SpringSettings& GetSpringSettings() const = 0;
+	};
 
+	// Breathing of the chest and shoulders, and the exertion that deepens it. Reached with IDollRig::Breathing()
+	ROCOCO_INTERFACE IDollBreathing
+	{
 		// The chest bones that pitch as the doll breathes, root first, such as "spine_02 spine_03", up to 8, and the shoulder bones that rise, such as "clavicle_l clavicle_r", up to 4. Either may be blank; a blank chest uses the lean spine.
 		// Throws if a bone is not found, a chest bone is not a descendant of the one before it or carries the legs (SetFootBones), or there are too many
 		virtual void SetBreathingBones(cstr chestBones, cstr shoulderBones) = 0;
-
 		// Throws if a value is not finite or out of range: rateHz 0.01 to 5, chestPitch 0 to 10 degrees, shoulderLift 0 to 0.05 metres, the scales 1 to 5, exertion 0 to 1
 		virtual void SetBreathingSettings(const BreathingSettings& settings) = 0;
 		[[nodiscard]] virtual const BreathingSettings& GetBreathingSettings() const = 0;
-
 		// How exerted the doll is, 0 at rest to 1, clamped. IDollWalker sets it each frame from its run blend and stair climbing; a host can set it otherwise. Breathing quickens and deepens with it
 		virtual void SetExertion(float exertion) = 0;
+	};
 
+	// Foot planting on the floor, and the ball of the foot turns. Reached with IDollRig::Feet()
+	ROCOCO_INTERFACE IDollFeet
+	{
 		// The bones of each leg, root first, such as "thigh_l calf_l foot_l" and "thigh_r calf_r foot_r", and the pelvis that drops to let the lower foot reach its floor. Throws if a bone is not in the skeleton, or the chain is not parent to child
 		virtual void SetFootBones(cstr leftLeg, cstr rightLeg, cstr pelvis) = 0;
-
 		// Turns foot planting on or off. The weight eases in or out at the blend rate. Throws if there are no foot bones
 		virtual void EnableFootIK(bool isEnabled) = 0;
-
 		virtual void SetFootSettings(const FootSettings& settings) = 0;
 		[[nodiscard]] virtual const FootSettings& GetFootSettings() const = 0;
+		// Turns the ball of the foot at the end of a chain, such as foot_l of "thigh_l calf_l foot_l", about a world axis through its own origin by angle, after the limbs are solved, so the toes carried by the ball bend against the foot as it was placed.
+		// The ball is the child of the end bone furthest from it across the floor at the bind pose, as foot planting takes it, so helper bones about the ankle are passed over; the bones beyond it follow. A walker turns the foot's left axis by minus the roll of a raised heel to keep the toes flat on the floor
+		// The turn belongs to the chain, whether or not it has a target, until it is set again; an angle of zero forgets it. An end bone with no child has no ball and the call does nothing. Up to 8 chains have turns
+		// Throws if the axis is not finite or is zero, the angle is not finite or is more than 90 degrees either way, a bone is not found, the chain is not parent to child or there is no room
+		virtual void SetFootBallTurn(cstr chainBones, cr_vec3 worldAxis, Degrees angle) = 0;
+	};
 
+	// Two bone limbs: targets, end orientations, end offsets, targets anchored to bones, and the hand settings. Reached with IDollRig::Limbs()
+	ROCOCO_INTERFACE IDollLimbs
+	{
 		// Reaches the end of a two bone chain, such as "upperarm_l lowerarm_l hand_l", for the world target, bending the middle joint towards the world pole. Weight 0 to 1, eased.
 		// The weight eases at HandSettings.limbBlendRate, and the end effector moves from where the animation puts it to the target by the eased weight, so the limb glides onto the target.
 		// Setting the same chain again moves its target, and keeps the weight it has. Up to 4 limbs, feet aside. Throws if a bone is not found, the chain is not parent to child, or there is no room
 		virtual void SetLimbTarget(cstr chainBones, cr_vec3 worldTarget, cr_vec3 worldPole, float weight) = 0;
-
 		// Eases the weight of the limb to 0, and of its end orientation, at HandSettings.limbBlendRate. The target, pole, offset and orientation are kept while it eases out, so the limb glides back to the animation,
 		// and the slot is freed once both weights reach 0. The end offset stays with the chain (SetLimbEndOffset). Setting the limb again before then eases back in from the weight it has. Does nothing if there is no such limb
 		virtual void ClearLimbTarget(cstr chainBones) = 0;
-
 		// Takes the limb to its target at once: the weights of the limb and of its end orientation jump to the ones SetLimbTarget and SetLimbEndOrientation asked for, as with a HandSettings.limbBlendRate of 0, for this limb only.
 		// For a limb whose target is the pose it already has, so there is nothing to glide over, as a walk that starts under a running body. Does nothing if the chain has no slot. Throws if a bone is not found or the chain is not parent to child
 		virtual void SnapLimbToTarget(cstr chainBones) = 0;
-
 		// The eased weight of the limb's target, 0 to 1, as of the last solve, or 0 if the chain has no slot (it was never set, or it has eased out). Throws if a bone is not found or the chain is not parent to child
 		[[nodiscard]] virtual float LimbWeight(cstr chainBones) const = 0;
-
 		// Turns the end bone of a two bone chain, such as hand_r of "upperarm_r lowerarm_r hand_r", so that its fingers point along the world direction fingers and its palm faces the world direction palm. palm need only be roughly perpendicular to fingers.
 		// It is solved after the position of the limb, with its own weight, 0 to 1, eased at the look-at blend rate, and keeps the position of the end. It shares the slot of the limb, so it works with or without SetLimbTarget, and ClearLimbTarget clears both.
 		// The end bone's own finger and palm directions come from the bind pose: the fingers point from the end bone to the mean of its descendants (else along the middle bone), and the palm faces the side the finger chains below it bend to (else the model forward).
 		// The roll of the target about the middle bone becomes a twist of the middle bone, up to HandSettings.maxForearmTwist, and the rest is clamped to a cone of maxWristSwing about the bind pose relation of the end to the middle bone, so a bad target cannot snap the hand back.
 		// Throws if the directions are not finite, are zero or parallel, a bone is not found, the chain is not parent to child, or there is no room
 		virtual void SetLimbEndOrientation(cstr chainBones, cr_vec3 worldFingers, cr_vec3 worldPalm, float weight) = 0;
-
 		// The point of the end bone that SetLimbTarget puts on the target, in the end bone's own space, metres, such as the centre of the palm rather than the wrist. Zero, the default, is the bone's origin.
 		// With an end orientation the point is placed for the orientation the hand ends up with, so the palm centre lands on the target and the hand turns about it. The offset belongs to the chain, whether or not it has a target, until it is set again; zero forgets it.
 		// Up to 8 chains have offsets. Throws if the offset is not finite or longer than a metre, a bone is not found or there is no room
 		virtual void SetLimbEndOffset(cstr chainBones, cr_vec3 localOffset) = 0;
+		// Reaches the end of a two bone chain for a point fixed to another bone, the anchor, such as a grip point on a staff held in the other hand. anchorPoint is in the anchor bone's own space, metres, and goes into the world each solve
+		// from where the anchor ended up, so the end stays locked to it as the anchor moves. Limbs with an anchored target or orientation are solved after the others, so an anchor that is the end of another limb, such as hand_l, is used after its own IK.
+		// The pole is in world space, as for SetLimbTarget, and the weight eases in the same way. Setting the chain again moves the point and keeps the weight it has. SetLimbTarget on the chain replaces the anchored target with a world one.
+		// Throws if a bone is not found, the chain is not parent to child, the anchor is in the chain or carried by its root (it would move with the limb), a value is not finite, or there is no room
+		virtual void SetLimbTargetOnBone(cstr chainBones, cstr anchorBone, cr_vec3 anchorPoint, cr_vec3 worldPole, float weight) = 0;
+		// Turns the end of a two bone chain, as SetLimbEndOrientation does, to finger and palm directions fixed in the anchor bone's own space, which go into the world each solve from where the anchor ended up.
+		// SetLimbEndOrientation on the chain replaces the anchored orientation with a world one. Throws as SetLimbTargetOnBone does, or if the directions are zero or parallel
+		virtual void SetLimbEndOrientationOnBone(cstr chainBones, cstr anchorBone, cr_vec3 anchorFingers, cr_vec3 anchorPalm, float weight) = 0;
+		// As SetLimbTarget, with no pole: each solve the middle joint bends towards the side the limb bends to as posed (as animated, after the feet, lean and posture), or, for a straight limb, the side it bent to at the bind pose, or forward.
+		// For targets that move with something else, such as another doll's hand (IDollHouse.SetLimbTargetOnDollBone), where no fixed pole would do. Throws as SetLimbTarget does
+		virtual void SetLimbTargetBending(cstr chainBones, cr_vec3 worldTarget, float weight) = 0;
+		// The root of a two bone chain, such as the shoulder of "upperarm_r lowerarm_r hand_r", on the pose as it is now (the animation and any IK corrections in it) in the world of the model matrix,
+		// and the length of the limb, bones and end offset. Needs no solve. Throws if a bone is not found, the chain is not parent to child, or the pose does not have the rig's bone count
+		[[nodiscard]] virtual LimbMeasure MeasureLimb(const Skinning::ISkeletonPose& pose, cr_m4x4 model, cstr chainBones) const = 0;
+		// The end offset of the chain (SetLimbEndOffset), zero if it has none. Throws if a bone is not found or the chain is not parent to child
+		[[nodiscard]] virtual Vec3 GetLimbEndOffset(cstr chainBones) const = 0;
+		// The frame of the end bone of the chain that SetLimbEndOrientation turns, in the end bone's own space: the columns are the fingers, the palm (the direction it faces) and their cross product, and the translation is the end offset of the limb (SetLimbEndOffset), or zero.
+		// It comes from the bind pose, as described at SetLimbEndOrientation, so a host can place a prop in a hand without knowing how the hand bone's axes are laid out. Throws if a bone is not found or the chain is not parent to child
+		[[nodiscard]] virtual Matrix4x4 LimbEndFrame(cstr chainBones) const = 0;
+		virtual void SetHandSettings(const HandSettings& settings) = 0;
+		[[nodiscard]] virtual const HandSettings& GetHandSettings() const = 0;
+	};
 
-		// Turns the ball of the foot at the end of a chain, such as foot_l of "thigh_l calf_l foot_l", about a world axis through its own origin by angle, after the limbs are solved, so the toes carried by the ball bend against the foot as it was placed.
-		// The ball is the child of the end bone furthest from it across the floor at the bind pose, as foot planting takes it, so helper bones about the ankle are passed over; the bones beyond it follow. A walker turns the foot's left axis by minus the roll of a raised heel to keep the toes flat on the floor
-		// The turn belongs to the chain, whether or not it has a target, until it is set again; an angle of zero forgets it. An end bone with no child has no ball and the call does nothing. Up to 8 chains have turns
-		// Throws if the axis is not finite or is zero, the angle is not finite or is more than 90 degrees either way, a bone is not found, the chain is not parent to child or there is no room
-		virtual void SetFootBallTurn(cstr chainBones, cr_vec3 worldAxis, Degrees angle) = 0;
-
+	// Finger grips that curl the fingers of a hand. Reached with IDollRig::Grips()
+	ROCOCO_INTERFACE IDollGrips
+	{
 		// Curls fingers on top of the animation. fingerChains lists fingers separated by semicolons, each 1 to 4 bones root first, separated by spaces or commas, such as "index_01_r index_02_r index_03_r; middle_01_r middle_02_r middle_03_r".
 		// curl 0 leaves the fingers as animated, 1 bends joint k of each finger by HandSettings.maxCurl[k]. Both curl and weight are clamped to 0 to 1. The weight eases at HandSettings.gripBlendRate, and so does the curl
 		// when the same chains are set again, so the fingers close and open smoothly; a new grip starts at its curl with a weight of 0.
 		// Each finger bends about the axis of its bend at the bind pose, from the bone before its root to its last bone, so a rig needs fingers that are slightly bent at the bind pose, as most are. A straight finger takes the mean axis of the others in the grip.
 		// Up to 4 grips of up to 5 fingers each. Throws if a bone is not found, a finger is not parent to child or has more than 4 bones, the curl is not finite, every finger is straight at the bind pose, or there is no room
 		virtual void SetGrip(cstr fingerChains, float curl, float weight) = 0;
-
 		// Eases the weight of the grip with exactly those chains to 0 at HandSettings.gripBlendRate, keeping its curl, and frees it once the weight reaches 0. Does nothing if there is no such grip
 		virtual void ClearGrip(cstr fingerChains) = 0;
-
 		// The eased weight of the grip with exactly those chains, 0 to 1, as of the last solve, or 0 if there is no such grip. Throws if the chains are not a valid grip
 		[[nodiscard]] virtual float GripWeight(cstr fingerChains) const = 0;
+	};
 
-		// Reaches the end of a two bone chain for a point fixed to another bone, the anchor, such as a grip point on a staff held in the other hand. anchorPoint is in the anchor bone's own space, metres, and goes into the world each solve
-		// from where the anchor ended up, so the end stays locked to it as the anchor moves. Limbs with an anchored target or orientation are solved after the others, so an anchor that is the end of another limb, such as hand_l, is used after its own IK.
-		// The pole is in world space, as for SetLimbTarget, and the weight eases in the same way. Setting the chain again moves the point and keeps the weight it has. SetLimbTarget on the chain replaces the anchored target with a world one.
-		// Throws if a bone is not found, the chain is not parent to child, the anchor is in the chain or carried by its root (it would move with the limb), a value is not finite, or there is no room
-		virtual void SetLimbTargetOnBone(cstr chainBones, cstr anchorBone, cr_vec3 anchorPoint, cr_vec3 worldPole, float weight) = 0;
-
-		// Turns the end of a two bone chain, as SetLimbEndOrientation does, to finger and palm directions fixed in the anchor bone's own space, which go into the world each solve from where the anchor ended up.
-		// SetLimbEndOrientation on the chain replaces the anchored orientation with a world one. Throws as SetLimbTargetOnBone does, or if the directions are zero or parallel
-		virtual void SetLimbEndOrientationOnBone(cstr chainBones, cstr anchorBone, cr_vec3 anchorFingers, cr_vec3 anchorPalm, float weight) = 0;
-
-		// As SetLimbTarget, with no pole: each solve the middle joint bends towards the side the limb bends to as posed (as animated, after the feet, lean and posture), or, for a straight limb, the side it bent to at the bind pose, or forward.
-		// For targets that move with something else, such as another doll's hand (IDollHouse.SetLimbTargetOnDollBone), where no fixed pole would do. Throws as SetLimbTarget does
-		virtual void SetLimbTargetBending(cstr chainBones, cr_vec3 worldTarget, float weight) = 0;
-
+	// Hand contacts: bracing on a wall, grabbing a ledge, holding a handle, reaching for a prop. Reached with IDollRig::Contacts()
+	ROCOCO_INTERFACE IDollContacts
+	{
 		// ---- Hand contacts: bracing on a wall, grabbing a ledge, holding a handle, reaching for a prop ----
 
 		// Puts the palm of a two bone limb, such as "upperarm_r lowerarm_r hand_r", on a surface: the palm point (the end offset of SetLimbEndOffset, or the end bone's origin) goes to target.worldPoint + target.worldNormal * palmOffset (the up for a ledge),
@@ -438,71 +454,86 @@ namespace Rococo::Dolls::IK
 		// Throws if a bone is not found, the chain is not parent to child, a value is not finite or out of range (blendRate 0 to 1000, maxReachFraction 0.1 to 1, palmOffset 0 to 0.5), the normal is zero, the up is zero or parallel to the normal,
 		// the kind is unknown, or there is no room
 		virtual void SetHandContact(cstr chainBones, const HandContactTarget& target) = 0;
-
 		// Eases the contact of the limb out at its blendRate, after which the limb is as animated and its slot is freed. Does nothing if the limb has no contact. Throws if a bone is not found or the chain is not parent to child
 		virtual void ClearHandContact(cstr chainBones) = 0;
-
 		// True if the limb has a contact, easing in, held or easing out. Throws as ClearHandContact does
 		[[nodiscard]] virtual bool HasHandContact(cstr chainBones) const = 0;
-
 		// How the contact of the limb went in the last solve. A limb with no contact gives hasContact false and zeros. Throws as ClearHandContact does
 		[[nodiscard]] virtual HandContactStatus GetHandContactStatus(cstr chainBones) const = 0;
+	};
 
-		// The root of a two bone chain, such as the shoulder of "upperarm_r lowerarm_r hand_r", on the pose as it is now (the animation and any IK corrections in it) in the world of the model matrix,
-		// and the length of the limb, bones and end offset. Needs no solve. Throws if a bone is not found, the chain is not parent to child, or the pose does not have the rig's bone count
-		[[nodiscard]] virtual LimbMeasure MeasureLimb(const Skinning::ISkeletonPose& pose, cr_m4x4 model, cstr chainBones) const = 0;
-
-		// The end offset of the chain (SetLimbEndOffset), zero if it has none. Throws if a bone is not found or the chain is not parent to child
-		[[nodiscard]] virtual Vec3 GetLimbEndOffset(cstr chainBones) const = 0;
-
+	// Posture: standing, crouching and seated. Reached with IDollRig::Posture()
+	ROCOCO_INTERFACE IDollPosture
+	{
 		// ---- Posture: standing, crouching and seated ----
 
 		// Eases the body to the posture at PostureSettings.blendRate: the pelvis (SetFootBones) drops by the posture's drop, the legs bend with the knees forward over the feet, which stay where they were (on their floors with foot IK,
 		// or where the walk or the animation put them), and the lean spine (SetLeanSpine), if any, pitches forward. Standing, the default, changes nothing. Throws if the posture is unknown or the rig has no foot bones (SetFootBones)
 		virtual void SetPosture(EPosture posture) = 0;
 		[[nodiscard]] virtual EPosture GetPosture() const = 0;
-
 		// Throws if a value is not finite or out of range, see PostureSettings
 		virtual void SetPostureSettings(const PostureSettings& settings) = 0;
 		[[nodiscard]] virtual const PostureSettings& GetPostureSettings() const = 0;
-
 		// The fraction of its speed the doll can walk at in its posture as eased now: 1 standing, PostureSettings.crouchSpeedFraction crouched and 0 seated, blending between them. IDollWalker scales its speed by it
 		[[nodiscard]] virtual float PostureSpeedFraction() const = 0;
+	};
 
-		// The frame of the end bone of the chain that SetLimbEndOrientation turns, in the end bone's own space: the columns are the fingers, the palm (the direction it faces) and their cross product, and the translation is the end offset of the limb (SetLimbEndOffset), or zero.
-		// It comes from the bind pose, as described at SetLimbEndOrientation, so a host can place a prop in a hand without knowing how the hand bone's axes are laid out. Throws if a bone is not found or the chain is not parent to child
-		[[nodiscard]] virtual Matrix4x4 LimbEndFrame(cstr chainBones) const = 0;
-
+	// Reach follow-through: the clavicles and the spine that turn towards limbs reaching far. Reached with IDollRig::Reach()
+	ROCOCO_INTERFACE IDollReachBones
+	{
 		// Lets the limb, a two bone chain such as "upperarm_r lowerarm_r hand_r", follow through with its clavicle, such as "clavicle_r", and with the spine of SetReachSpine, when its target is far (ReachSettings).
 		// The clavicle may be blank, for spine follow-through alone. Up to 4 limbs, kept until ClearLimbReachBones, whether or not the limb has a target. Setting the same chain again replaces its clavicle.
 		// Throws if a bone is not found, the chain is not parent to child, the clavicle is not an ancestor of the chain's root, the clavicle is in the spine, the last spine bone is not an ancestor of the clavicle (or of the chain's root without one), or there is no room
 		virtual void SetLimbReachBones(cstr chainBones, cstr clavicleBone) = 0;
-
 		// Stops the follow-through of the limb, which eases out. Does nothing if the chain has none. Throws if a bone is not found or the chain is not parent to child
 		virtual void ClearLimbReachBones(cstr chainBones) = 0;
-
 		// The spine that turns for the limbs of SetLimbReachBones, root first, such as "spine_01 spine_02 spine_03", up to 8 bones. Blank for none. Throws if a bone is not found, a bone is not a descendant of the one before it,
 		// the last is not an ancestor of every reaching limb's clavicle (or root), a spine bone is a reaching limb's clavicle, or a spine bone carries the legs (SetFootBones), as turning it would undo foot planting
 		virtual void SetReachSpine(cstr spineBones) = 0;
-
 		virtual void SetReachSettings(const ReachSettings& settings) = 0;
 		[[nodiscard]] virtual const ReachSettings& GetReachSettings() const = 0;
+	};
 
-		virtual void SetHandSettings(const HandSettings& settings) = 0;
-		[[nodiscard]] virtual const HandSettings& GetHandSettings() const = 0;
+	// The IK of one skinned body, the master interface of its features. It refers to the bones by index, so it is only used with poses of the skeleton it was made for.
+	// Each feature is reached through its own interface, such as Eyes() or Feet(). The references returned live as long as the rig. Solve, IsActive and the report are of the whole rig
+	ROCOCO_INTERFACE IDollRig
+	{
+		virtual void Free() = 0;
+		[[nodiscard]] virtual int32 BoneCount() const = 0;
+
+		// The features of the rig
+		[[nodiscard]] virtual IDollLookAt& LookAt() = 0;
+		[[nodiscard]] virtual const IDollLookAt& LookAt() const = 0;
+		[[nodiscard]] virtual IDollEyes& Eyes() = 0;
+		[[nodiscard]] virtual const IDollEyes& Eyes() const = 0;
+		[[nodiscard]] virtual IDollSpine& Spine() = 0;
+		[[nodiscard]] virtual const IDollSpine& Spine() const = 0;
+		[[nodiscard]] virtual IDollSprings& Springs() = 0;
+		[[nodiscard]] virtual const IDollSprings& Springs() const = 0;
+		[[nodiscard]] virtual IDollBreathing& Breathing() = 0;
+		[[nodiscard]] virtual const IDollBreathing& Breathing() const = 0;
+		[[nodiscard]] virtual IDollFeet& Feet() = 0;
+		[[nodiscard]] virtual const IDollFeet& Feet() const = 0;
+		[[nodiscard]] virtual IDollLimbs& Limbs() = 0;
+		[[nodiscard]] virtual const IDollLimbs& Limbs() const = 0;
+		[[nodiscard]] virtual IDollGrips& Grips() = 0;
+		[[nodiscard]] virtual const IDollGrips& Grips() const = 0;
+		[[nodiscard]] virtual IDollContacts& Contacts() = 0;
+		[[nodiscard]] virtual const IDollContacts& Contacts() const = 0;
+		[[nodiscard]] virtual IDollPosture& Posture() = 0;
+		[[nodiscard]] virtual const IDollPosture& Posture() const = 0;
+		[[nodiscard]] virtual IDollReachBones& Reach() = 0;
+		[[nodiscard]] virtual const IDollReachBones& Reach() const = 0;
 
 		// The direction the doll faces in model space at the bind pose. Until it is set it is guessed from the bones given to the rig: from the end bone of each leg (SetFootBones) to the mean of its children, such as ankle to ball,
 		// or else from the last bone of the look-at chain to the eyes (SetLookAtBones), and it is +Y without either. Horizontal, normalized. Once set it is kept when bones change. Throws if it is vertical or zero
 		virtual void SetModelForward(cr_vec3 forward) = 0;
 		[[nodiscard]] virtual Vec3 ModelForward() const = 0;
-
 		// True if any solver has a weight above zero, or is easing towards one. A rig that is not active leaves the pose alone
 		[[nodiscard]] virtual bool IsActive() const = 0;
-
 		// Solves the rig on the pose as it is now, the animated pose plus any IK corrections already in it (such as those copied from a leader body), and adds its corrections.
 		// model is the model matrix of the body. Foot planting needs surroundings.floor, and is skipped without it. dt is the time since the last solve, in seconds, for the easing. Throws if the pose does not have the rig's bone count
 		virtual void Solve(Skinning::ISkeletonPose& pose, cr_m4x4 model, float dt, const DollSurroundings& surroundings) = 0;
-
 		[[nodiscard]] virtual const RigReport& LastReport() const = 0;
 	};
 

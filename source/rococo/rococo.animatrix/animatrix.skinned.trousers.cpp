@@ -18,33 +18,6 @@ namespace Rococo::Animatrix
 {
 	namespace
 	{
-	// Gathers the doll for rococo.apparel from the animatrix's ECS entities: the body's sub model and pose, and the followers' sub models.
-	// A follower named "Hair" is not skin, so it is passed as nullptr, as the animatrix used to skip it
-	inline bool GatherDollApparelInput(const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount,
-		std::vector<const Dolls::Geometry::ISubModel*>& followerModels, OUT Apparel::DollApparelInput& input)
-	{
-		auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
-		auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
-		auto* pose = skeleton ? skeleton->DollPose() : nullptr;
-		if (!subModel || !pose) return false;
-		followerModels.assign((size_t)max(followerCount, 0), nullptr);
-		for (int32 i = 0; followerIds && i < followerCount; i++)
-		{
-			if (i < doll.followerCount && Strings::EqI(doll.followers[i].c_str(), "Hair")) continue;
-			auto followerSkel = Components::API::ForISkeletonComponent::Get(followerIds[i]);
-			followerModels[(size_t)i] = followerSkel ? followerSkel->DollSubModel() : nullptr;
-		}
-		input.body = subModel;
-		input.pose = pose;
-		input.followers = followerModels.empty() ? nullptr : followerModels.data();
-		input.followerCount = followerCount;
-		input.leftLeg = doll.leftLeg.c_str();
-		input.rightLeg = doll.rightLeg.c_str();
-		input.modelForward = doll.modelForward;
-		input.capsules = doll.weaponRig.capsules;
-		input.capsuleCount = doll.weaponRig.capsuleCount;
-		return true;
-	}
 
 	RGBAb ColourTint(EShirtSleeveColour colour, RGBAb fallback)
 	{
@@ -73,7 +46,7 @@ namespace Rococo::Animatrix
 		// The skin link debug draw
 		ESkinLinkDebug linkDebugMode = ESkinLinkDebug::Off;
 		Components::ROID debugEntityId;
-		TrousersGuiSettings settings;
+		TrousersSettings settings;
 
 		bool IsCreated() const override { return entityId && hasMesh && geometry && geometry->IsBuilt(); }
 		Components::ROID EntityId() const override { return entityId; }
@@ -131,7 +104,7 @@ namespace Rococo::Animatrix
 			return hasMesh;
 		}
 
-		bool Create(Platform& platform, cstr name, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const TrousersGuiSettings& trousersSettings) override
+		bool Create(Platform& platform, cstr name, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const TrousersSettings& trousersSettings) override
 		{
 			Destroy(platform);
 			if (!bodyId || !geometry) return false;
@@ -140,14 +113,13 @@ namespace Rococo::Animatrix
 
 			Apparel::DollApparelInput input;
 			std::vector<const Dolls::Geometry::ISubModel*> followerModels;
-			if (!GatherDollApparelInput(doll, bodyId, followerIds, followerCount, followerModels, input)) return false;
+			if (!ApparelInput::GatherDollApparelInput(doll, bodyId, followerIds, followerCount, followerModels, input)) return false;
 
 			if (!geometry->Build(input, trousersSettings)) return false;
 
 			try
 			{
-				// The mesh is built in the bind pose, as before: rococo.apparel posed the trousers at the end of Build
-				geometry->PrepareMeshBuild();
+				// Build leaves the draw mesh in the bind pose, so the renderer mesh starts in the bind pose. Update poses it below
 				if (!RebuildMesh(platform))
 				{
 					Destroy(platform);
@@ -181,12 +153,12 @@ namespace Rococo::Animatrix
 		void SetColourAndWeave(Platform& platform)
 		{
 			if (!IsCreated()) return;
-			// As before, the mesh is made again in the bind pose, and the next Update poses it
-			geometry->PrepareMeshBuild();
+			// The renderer mesh is made again from the bind-pose draw mesh, and the next Update poses it
+			geometry->ResetDrawMeshToBindPose();
 			RebuildMesh(platform);
 		}
 
-		void SetAppearance(Platform& platform, const TrousersGuiSettings& appearance) override
+		void SetAppearance(Platform& platform, const TrousersSettings& appearance) override
 		{
 			settings.colour = appearance.colour;
 			settings.useCustomColour = appearance.useCustomColour;

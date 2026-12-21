@@ -281,11 +281,11 @@ namespace Rococo::Animatrix
 	using Apparel::EShirtSleeveColour;
 	using Apparel::EShirtWeave;
 	using Apparel::EShirtCollar;
-	using Apparel::ShirtGuiSettings;
+	using Apparel::ShirtSettings;
 	using Apparel::ETrouserLength;
 	using Apparel::EShoeUpperStyle;
-	using Apparel::SolesGuiSettings;
-	using Apparel::TrousersGuiSettings;
+	using Apparel::SolesSettings;
+	using Apparel::TrousersSettings;
 
 	// The page the toolbar puts on show
 	enum class EAnimatrixMode : int32
@@ -565,12 +565,12 @@ namespace Rococo::Animatrix
 		bool showShirt;         // The tailored skinned shirt on the runner
 		bool showTrousers;      // The tailored skinned trousers on the runner
 		bool showSoles = false; // The shoe soles fitted to her feet
-		SolesGuiSettings soles; // Thickness, toe rise, heel elevation and colour of the soles
-		TrousersGuiSettings trousers; // Length, fit, colour and weave of the trousers
+		SolesSettings soles; // Thickness, toe rise, heel elevation and colour of the soles
+		TrousersSettings trousers; // Length, fit, colour and weave of the trousers
 		int32 trouserSkinLinkDebug = 0; // The skin link debug draw of the trousers: 0 off, 1 all links, 2 seams and suspect links
 		int32 skinLinkDebug;    // The skin link debug draw of the runner's shirt: 0 off, 1 all links, 2 seams and suspect links
 		bool isShirtDiag;       // The seam/pin/penetration diagnostic overlay on the runner's shirt
-		ShirtGuiSettings shirt; // Live tailored shirt fit and sleeve colour on the runner
+		ShirtSettings shirt; // Live tailored shirt fit and sleeve colour on the runner
 		bool areBonesDrawn;     // The bones are in the scene: Show Bones is on, her body is see through and she has a skeleton
 		int32 skeletonBones;    // Bones of the pose of her body
 		int32 boneSegments;     // Bones drawn, each from its parent's joint to its own: the bones with a parent that is not a root, that are not helper bones folded by (SkinFold ...), and that are not too short to see
@@ -638,13 +638,13 @@ namespace Rococo::Animatrix
 		// The tailored skinned trousers on the runner
 		virtual void SetShowTrousers(bool isShown) = 0;
 		// Length, fit, colour and weave of the trousers. Changing length or fit re-drafts them (and turns them on); colour and weave alone update the mesh
-		virtual void SetTrousersSettings(const TrousersGuiSettings& settings, bool showIfOff = true) = 0;
+		virtual void SetTrousersSettings(const TrousersSettings& settings, bool showIfOff = true) = 0;
 		// The skin link debug draw of the trousers: 0 off, 1 all links, 2 seams and suspect links
 		virtual void SetTrouserSkinLinkDebug(int32 mode) = 0;
 		// The shoe soles fitted to her feet: shown or hidden. Wearing them raises the doll by the height of the soles
 		virtual void SetShowSoles(bool isShown) = 0;
 		// Thickness, toe rise, heel elevation and colour of the soles. Changing the shape rebuilds them from her feet
-		virtual void SetSolesSettings(const SolesGuiSettings& settings) = 0;
+		virtual void SetSolesSettings(const SolesSettings& settings) = 0;
 		// The skin link debug draw of the shirt, 0 off, 1 all links, 2 seams and suspect links. Turns the shirt on if it is off
 		virtual void SetSkinLinkDebug(int32 mode) = 0;
 		// Seam, pin and penetration/inverted-triangle debug overlay on the runner's shirt (off by default, zero cost when off)
@@ -652,7 +652,7 @@ namespace Rococo::Animatrix
 		// Dumps the posed body collider, skinned shirt mesh and SEXML diagnostic report (animatrix.cloth.dump.sexml). Returns true on success
 		virtual bool DumpShirtSnapshot(OUT char* outPath, size_t outPathCapacity, OUT char* outError, size_t outErrorCapacity) const = 0;
 		// Live tailored shirt fit and sleeve colour on the runner. Changing geometry re-drapes the shirt (and turns it on); changing sleeve colour alone updates immediately
-		virtual void SetShirtSettings(const ShirtGuiSettings& settings, bool showIfOff = true) = 0;
+		virtual void SetShirtSettings(const ShirtSettings& settings, bool showIfOff = true) = 0;
 		virtual void SetShirtSleeveColour(EShirtSleeveColour colour) = 0;
 
 		// The bone mesh as last built, in world space, for the self-tests: zero triangles when neither the bones nor a guide are drawn
@@ -807,16 +807,16 @@ namespace Rococo::Animatrix
 		virtual void SetShowVolumes(bool isShown) = 0;
 		virtual void SetShowShirt(bool isShown) = 0;
 		// The tailored shirt's fit and sleeve colour, as on the runner. Changing the fit re-drafts and re-skins the shirt (and turns it on); changing the sleeve colour alone recolours it
-		virtual void SetShirtSettings(const ShirtGuiSettings& settings, bool showIfOff = true) = 0;
+		virtual void SetShirtSettings(const ShirtSettings& settings, bool showIfOff = true) = 0;
 		// The tailored skinned trousers, as on the runner. Changing length or fit re-drafts them (and turns them on); colour and weave alone update the mesh
 		virtual void SetShowTrousers(bool isShown) = 0;
-		virtual void SetTrousersSettings(const TrousersGuiSettings& settings, bool showIfOff = true) = 0;
+		virtual void SetTrousersSettings(const TrousersSettings& settings, bool showIfOff = true) = 0;
 		// The skin link debug draw of the trousers: 0 off, 1 all links, 2 seams and suspect links
 		virtual void SetTrouserSkinLinkDebug(int32 mode) = 0;
 		// The shoe soles fitted to her feet: shown or hidden. Wearing them raises the doll by the height of the soles
 		virtual void SetShowSoles(bool isShown) = 0;
 		// Thickness, toe rise, heel elevation and colour of the soles. Changing the shape rebuilds them from her feet
-		virtual void SetSolesSettings(const SolesGuiSettings& settings) = 0;
+		virtual void SetSolesSettings(const SolesSettings& settings) = 0;
 		// The AI mode: she moves her feet like a boxer, bobs and weaves, and picks guards and swings herself, her arms and weapon driven by physics
 		virtual void SetAIMode(bool isOn) = 0;
 		// The attack dummy: its distance from the middle of the floor, metres, clamped to its settings, and whether it bobs and turns
@@ -924,16 +924,16 @@ namespace Rococo::Animatrix
 		// The skin link debug draw of her shirt in her bind pose: 0 off, 1 all links, 2 seams and suspect links. Turns the shirt on if it was off
 		virtual void SetSkinLinkDebug(int32 mode) = 0;
 		// The tailored shirt's fit and sleeve colour, as on the runner. Changing the fit drafts and drapes the shirt afresh (and turns it on); changing the sleeve colour alone recolours it
-		virtual void SetShirtSettings(const ShirtGuiSettings& settings, bool showIfOff = true) = 0;
+		virtual void SetShirtSettings(const ShirtSettings& settings, bool showIfOff = true) = 0;
 		// The tailored skinned trousers, as on the runner. Changing length or fit re-drafts them (and turns them on); colour and weave alone update the mesh
 		virtual void SetShowTrousers(bool isShown) = 0;
-		virtual void SetTrousersSettings(const TrousersGuiSettings& settings, bool showIfOff = true) = 0;
+		virtual void SetTrousersSettings(const TrousersSettings& settings, bool showIfOff = true) = 0;
 		// The skin link debug draw of the trousers: 0 off, 1 all links, 2 seams and suspect links
 		virtual void SetTrouserSkinLinkDebug(int32 mode) = 0;
 		// The shoe soles fitted to her feet: shown or hidden. Wearing them raises the doll by the height of the soles
 		virtual void SetShowSoles(bool isShown) = 0;
 		// Thickness, toe rise, heel elevation and colour of the soles. Changing the shape rebuilds them from her feet
-		virtual void SetSolesSettings(const SolesGuiSettings& settings) = 0;
+		virtual void SetSolesSettings(const SolesSettings& settings) = 0;
 		// The gloss of the hanging cloth of the Cloth mode, 0 matte to 1 mirror. Rebuilds the cloth mesh, not the scene list
 		virtual void SetClothGloss(float gloss) = 0;
 		[[nodiscard]] virtual float ClothGloss() const = 0;

@@ -5,11 +5,43 @@
 
 #include "animatrix.h"
 #include <components/rococo.ecs.roid.h>
+#include <components/rococo.components.skeleton.h>
 #include <rococo.tailor.h>
 #include <vector>
 
 namespace Rococo::Animatrix
 {
+	namespace ApparelInput
+	{
+	// Gathers the doll for rococo.apparel from the animatrix's ECS entities: the body's sub model and pose, and the followers' sub models.
+	// A follower named "Hair" is not skin, so it is passed as nullptr, as the animatrix used to skip it
+	inline bool GatherDollApparelInput(const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount,
+		std::vector<const Dolls::Geometry::ISubModel*>& followerModels, OUT Apparel::DollApparelInput& input)
+	{
+		auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
+		auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
+		auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+		if (!subModel || !pose) return false;
+		followerModels.assign((size_t)max(followerCount, 0), nullptr);
+		for (int32 i = 0; followerIds && i < followerCount; i++)
+		{
+			if (i < doll.followerCount && Strings::EqI(doll.followers[i].c_str(), "Hair")) continue;
+			auto followerSkel = Components::API::ForISkeletonComponent::Get(followerIds[i]);
+			followerModels[(size_t)i] = followerSkel ? followerSkel->DollSubModel() : nullptr;
+		}
+		input.body = subModel;
+		input.pose = pose;
+		input.followers = followerModels.empty() ? nullptr : followerModels.data();
+		input.followerCount = followerCount;
+		input.leftLeg = doll.leftLeg.c_str();
+		input.rightLeg = doll.rightLeg.c_str();
+		input.modelForward = doll.modelForward;
+		input.capsules = doll.weaponRig.capsules;
+		input.capsuleCount = doll.weaponRig.capsuleCount;
+		return true;
+	}
+	}
+
 	// ---- animatrix.skinned.shirt.cpp ----
 
 	// What the skin link debug draw of a skinned shirt shows
@@ -31,13 +63,13 @@ namespace Rococo::Animatrix
 		// The ECS entity of the shirt, valid while it is created
 		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
 		// Drafts and settles the shirt for the doll bodyId, named meshName, and skins it from the body and followerIds. Destroys any earlier shirt. False if it could not be made
-		virtual bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const ShirtGuiSettings& shirtSettings = ShirtGuiSettings()) = 0;
+		virtual bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const ShirtSettings& shirtSettings = ShirtSettings()) = 0;
 		// Updates only the body colour on the existing shirt mesh immediately, without re-draping
 		virtual void SetBodyColour(Platform& platform, EShirtSleeveColour colour) = 0;
 		// Updates only the sleeve colour on the existing shirt mesh immediately, without re-draping
 		virtual void SetSleeveColour(Platform& platform, EShirtSleeveColour colour) = 0;
 		// Takes the body, sleeve and cuff colours of the settings, presets or colours chosen with the colour picker, without re-draping
-		virtual void SetColours(Platform& platform, const ShirtGuiSettings& settings) = 0;
+		virtual void SetColours(Platform& platform, const ShirtSettings& settings) = 0;
 		// Updates only the cuff colour on the existing shirt mesh immediately, without re-draping
 		virtual void SetCuffColour(Platform& platform, EShirtSleeveColour colour) = 0;
 		// Swaps the procedural weave pixel shader on the existing shirt mesh immediately, without re-draping
@@ -78,11 +110,11 @@ namespace Rococo::Animatrix
 			// The body triangles, LOD 0 in the order the renderer mesh bakes them, that the settled trousers cover, within the pelvis and the legs only
 			[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
 			[[nodiscard]] virtual Components::ROID EntityId() const = 0;
-			virtual bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const TrousersGuiSettings& settings) = 0;
+			virtual bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const TrousersSettings& settings) = 0;
 			// Changes the colour or the weave on the existing mesh, without re-drafting
 			virtual void SetColour(Platform& platform, EShirtSleeveColour colour) = 0;
 		// Takes the colour, preset or chosen with the colour picker, and the weave of the settings, without re-drafting
-		virtual void SetAppearance(Platform& platform, const TrousersGuiSettings& settings) = 0;
+		virtual void SetAppearance(Platform& platform, const TrousersSettings& settings) = 0;
 			virtual void SetWeave(Platform& platform, EShirtWeave weave) = 0;
 			virtual void Update(Platform& platform, Components::ROID bodyId) = 0;
 			// The skin link debug draw, as the shirt's: which mode it is in, and the entity of its rods, which is added to the scene while it is not Off
@@ -111,9 +143,9 @@ namespace Rococo::Animatrix
 		// How far wearing the soles raises the doll, so the bottom of the soles rests on the floor. 0 while they are not created
 		[[nodiscard]] virtual float LiftHeight() const = 0;
 		// Builds the soles for the doll bodyId from its feet and those of its followers. Destroys any earlier soles. False if the feet could not be found
-		virtual bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const SolesGuiSettings& settings) = 0;
+		virtual bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const SolesSettings& settings) = 0;
 		// Changes only the colour, without rebuilding
-		virtual void SetAppearance(Platform& platform, const SolesGuiSettings& settings) = 0;
+		virtual void SetAppearance(Platform& platform, const SolesSettings& settings) = 0;
 		// Moves the soles with the doll and attaches each rigidly to its foot bone, as posed now
 		virtual void Update(Platform& platform, Components::ROID bodyId) = 0;
 		virtual void Destroy(Platform& platform) = 0;
@@ -184,7 +216,7 @@ namespace Rococo::Animatrix
 		{
 			cstr modeName = "cloth";
 			cstr dollName = "";
-			ShirtGuiSettings shirtSettings;
+			ShirtSettings shirtSettings;
 			float clothStiffness = 0;
 			float clothDamping = 0;
 			bool isWindOn = false;
@@ -238,5 +270,20 @@ namespace Rococo::Animatrix
 
 		// Deprecates the overlay entity if active
 		void DestroyOverlayMesh(Platform& platform, Components::ROID& overlayEntityId);
+
+		// The skinned shirt of rococo.apparel, read through its public interface (ISkinnedShirtGeometry: GetClothData and GetSkinLinkData)
+		// Writes the snapshot of the skinned shirt. settings and skinLinkDebug are the animatrix's own shirt settings and skin link debug mode
+		bool WriteSkinnedShirtSnapshot(
+			const Apparel::ISkinnedShirtGeometry& shirt,
+			const ShirtSettings& settings,
+			int32 skinLinkDebug,
+			cstr dollName,
+			OUT char* outPath,
+			size_t outPathCapacity,
+			OUT char* outError,
+			size_t outErrorCapacity);
+
+		// Builds (or rebuilds) the overlay mesh of the skinned shirt, named meshName, into overlayEntityId
+		void BuildSkinnedShirtOverlayMesh(Platform& platform, cstr meshName, Apparel::ISkinnedShirtGeometry& shirt, Components::ROID& overlayEntityId);
 	}
 }

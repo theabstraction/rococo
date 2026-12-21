@@ -72,7 +72,7 @@ namespace Rococo::Apparel
 		Lapel = 2   // Notched collar and lapels framing a V-front
 	};
 
-	struct ShirtGuiSettings
+	struct ShirtSettings
 	{
 		EShirtSleeveColour bodyColour = EShirtSleeveColour::MatchBodice;   // MatchBodice = default wool grey
 		EShirtSleeveColour sleeveColour = EShirtSleeveColour::MatchBodice; // MatchBodice = matches body colour
@@ -117,7 +117,7 @@ namespace Rococo::Apparel
 	};
 
 	// The shoe soles, each fitted to the doll's own foot
-	struct SolesGuiSettings
+	struct SolesSettings
 	{
 		float soleHeight = 0.018f;     // The thickness of the sole under the foot, 0.005 to 0.05 m. Wearing soles raises the doll by this
 		float toeRise = 0.009f;        // The toe spring: how far the front of the sole curves up towards the toe, 0 to 0.03 m
@@ -131,7 +131,7 @@ namespace Rococo::Apparel
 		float upperGloss = 0.58f;      // The gloss of the top of the upper, 0 matte to 1 mirror. Its sides stay proportionally more matte
 	};
 
-	struct TrousersGuiSettings
+	struct TrousersSettings
 	{
 		ETrouserLength length = ETrouserLength::Full;
 		float fit = 0.0f;   // -1 loose to +1 close fitting
@@ -184,9 +184,9 @@ namespace Rococo::Apparel
 		// How far wearing the shoes raises the doll, so the bottom of the soles rests on the floor. 0 while they are not built
 		[[nodiscard]] virtual float LiftHeight() const = 0;
 		// Builds the shoes for the doll from its feet and those of its followers. Clears any earlier shoes. False if the feet could not be found
-		virtual bool Build(const DollApparelInput& doll, const SolesGuiSettings& settings) = 0;
+		virtual bool Build(const DollApparelInput& doll, const SolesSettings& settings) = 0;
 		// Takes the colours and gloss of the settings, without rebuilding
-		virtual void SetAppearance(const SolesGuiSettings& settings) = 0;
+		virtual void SetAppearance(const SolesSettings& settings) = 0;
 		// Poses the shoes from the doll's pose: each sole and the lower and front of its upper follow the foot bone, the back of the upper takes the heel and ankle skin blend
 		virtual void Pose(Dolls::Skinning::ISkeletonPose& pose) = 0;
 		// The mesh as posed last, or in the bind pose when it has not been posed since it was built or its appearance changed.
@@ -204,41 +204,55 @@ namespace Rococo::Apparel
 
 	[[nodiscard]] ROCOCO_APPAREL_API IShoeGeometry* CreateShoeGeometry();
 
+	// The settled cloth of a skinned shirt, in the doll's bind model space unless a field says otherwise: its particles, triangles, pins, panels and seams,
+	// and the body capsules and frame it was drafted on. Read by callers that inspect the shirt, such as the animatrix's shirt diagnostic
+	struct ShirtClothData
+	{
+		const Vec3* particles = nullptr;          // The cloth particles, skinned by the last Pose
+		int32 particleCount = 0;
+		const Maths::Physics::ParticleTriangle* triangles = nullptr;
+		int32 triangleCount = 0;
+		const uint8* pinnedFlags = nullptr;       // Per particle, 1 if pinned. Null while the shirt is not built
+		const int32* trianglePanels = nullptr;    // Per triangle, the cloth panel it came from. Null if not known
+		const Tailor::ShirtSeamEdge* seamEdges = nullptr;
+		int32 seamEdgeCount = 0;
+		const Tailor::TailorCapsule* capsules = nullptr; // The body capsules the shirt was drafted and settled on
+		int32 capsuleCount = 0;
+		Vec3 bodyForward{ 1, 0, 0 };
+		Vec3 bodyUp{ 0, 0, 1 };
+	};
+
 	// A tailored shirt drafted and settled in the doll's bind model space, skinned from the body and its skin followers, and deformed each frame from the doll's live pose
 	ROCOCO_INTERFACE ISkinnedShirtGeometry
 	{
 		[[nodiscard]] virtual bool IsBuilt() const = 0;
-		// Drafts and settles the shirt for the doll and skins it from the body and its followers. Clears any earlier shirt. False if it could not be made
-		virtual bool Build(const DollApparelInput& doll, const ShirtGuiSettings& settings) = 0;
+		// Drafts and settles the shirt for the doll and skins it from the body and its followers. Clears any earlier shirt. False if it could not be made.
+		// Afterwards the draw mesh is in the bind pose and its layout counts as built: the caller builds its renderer mesh from it, then calls Pose each frame
+		virtual bool Build(const DollApparelInput& doll, const ShirtSettings& settings) = 0;
 		// The body triangles, LOD 0 in the order the renderer mesh bakes them, that the settled shirt covers. Empty while the shirt is not built
 		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
 		// Layers the shirt with the trousers: tucked hides the shirt below the trouser waist, untucked lets its bottom out over the trouser surface. Null trousers means no trousers
 		virtual void SetTrouserLayer(const Vec3* trouserBindPositions, int32 trouserCount, float waistHeight, cr_vec3 up, bool tucked) = 0;
 		// Changes the fabric subdivision density exponent (0..6 -> ~10k * 2^n mesh points)
 		virtual void SetMeshDensityExp(int32 densityExp) = 0;
-		// Skins the shirt from the doll's pose
+		// Skins the shirt from the doll's pose, and writes the draw mesh posed.
+		// When tucking or untucking has changed the draw layout (the spare triangles), it instead writes the draw mesh for the new layout in the bind pose, leaves the shirt unposed,
+		// and NeedsMeshRebuild becomes true. The caller then makes its renderer mesh again from that bind-pose draw mesh, calls MeshRebuilt, and calls Pose again to pose the shirt
 		virtual void Pose(Dolls::Skinning::ISkeletonPose& pose) = 0;
-		// True when the draw mesh changed its layout since the mesh was last built, as when tucking or untucking adds or removes the spare triangles, so the renderer mesh must be made again
+		// True when the draw mesh changed its layout since the renderer mesh was last built, as when tucking or untucking adds or removes the spare triangles, so the renderer mesh must be made again
 		[[nodiscard]] virtual bool NeedsMeshRebuild() const = 0;
-		// Makes the draw arrays for the bind pose again, for a mesh made again, and marks the layout as built
-		virtual void PrepareMeshBuild() = 0;
-		// The draw mesh: both sides of every drawn triangle, front then back, then the spare triangles of the tucked clip. positions and normals: count corners, as posed last
+		// Tells the shirt that the renderer mesh was made again from the current draw layout, so NeedsMeshRebuild becomes false
+		virtual void MeshRebuilt() = 0;
+		// The draw mesh: both sides of every drawn triangle, front then back, then the spare triangles of the tucked clip. positions and normals: count corners,
+		// in the bind pose after Build or after a layout change, otherwise as posed by the last Pose
 		virtual void GetDrawMesh(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT int32& count) const = 0;
 		// UVs and material kind of each draw corner, in draw order, for the mesh build. kind: 0 bodice, 1 sleeve, 2 cuff band, 3 cuff turned-in lip, 4 collar/lapel outer, 5 collar/lapel stand crease
 		virtual void GetDrawAttributes(std::vector<Vec2>& uvs, std::vector<uint8>& kinds) const = 0;
 		// The skin link debug data. UpdateSkinLinks skins the body vertices from the pose
 		virtual void UpdateSkinLinks(Dolls::Skinning::ISkeletonPose& pose) = 0;
 		[[nodiscard]] virtual SkinLinkData GetSkinLinkData() const = 0;
-		// Diagnostic snapshot data, for a SEXML/OBJ dump
-		virtual bool GetDiagnosticSnapshot(OUT ShirtGuiSettings& settings, OUT Vec3& bodyForward, OUT Vec3& bodyUp) const = 0;
-		[[nodiscard]] virtual const Tailor::TailorCapsule* DiagnosticCapsules(OUT int32& count) const = 0;
-		[[nodiscard]] virtual const Vec3* DiagnosticClothPositions(OUT int32& count) const = 0;
-		[[nodiscard]] virtual const Maths::Physics::ParticleTriangle* DiagnosticClothTriangles(OUT int32& count) const = 0;
-		[[nodiscard]] virtual const uint8* DiagnosticPinnedFlags() const = 0;
-		[[nodiscard]] virtual const int32* DiagnosticTrianglePanels() const = 0;
-		[[nodiscard]] virtual const Tailor::ShirtSeamEdge* DiagnosticSeamEdges(OUT int32& count) const = 0;
-		[[nodiscard]] virtual const Vec3* DiagnosticBodyVertices(OUT int32& count) const = 0;
-		[[nodiscard]] virtual const Maths::Triangulation::IndexTriangle* DiagnosticBodyTriangles(OUT int32& count) const = 0;
+		// The settled cloth of the shirt. False, with data cleared, while the shirt is not built or has no skinned particles or triangles
+		virtual bool GetClothData(OUT ShirtClothData& data) const = 0;
 		virtual void Clear() = 0;
 		virtual void Free() = 0;
 	};
@@ -249,14 +263,17 @@ namespace Rococo::Apparel
 	ROCOCO_INTERFACE ISkinnedTrousersGeometry
 	{
 		[[nodiscard]] virtual bool IsBuilt() const = 0;
-		virtual bool Build(const DollApparelInput& doll, const TrousersGuiSettings& settings) = 0;
+		// Drafts and settles the trousers for the doll and skins them from the body. Clears any earlier trousers. False if they could not be made.
+		// Afterwards the draw mesh is in the bind pose: the caller builds its renderer mesh from it, then calls Pose each frame
+		virtual bool Build(const DollApparelInput& doll, const TrousersSettings& settings) = 0;
 		// The body triangles, LOD 0 in the order the renderer mesh bakes them, that the settled trousers cover, within the pelvis and the legs only
 		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
 		// Skins the trousers from the doll's pose
 		virtual void Pose(Dolls::Skinning::ISkeletonPose& pose) = 0;
-		// Puts the trousers back in the bind pose and makes the draw arrays from it, as the mesh build and a colour or weave change need them
-		virtual void PrepareMeshBuild() = 0;
-		// The draw mesh: both sides of every triangle, front then back. positions and normals: count corners, as posed last, or in the bind pose when not posed since a change
+		// Puts the draw mesh back in the bind pose, for a renderer mesh made again, as when the colour or weave changes. The next Pose poses it again
+		virtual void ResetDrawMeshToBindPose() = 0;
+		// The draw mesh: both sides of every triangle, front then back. positions and normals: count corners,
+		// in the bind pose after Build or ResetDrawMeshToBindPose, otherwise as posed by the last Pose
 		virtual void GetDrawMesh(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT int32& count) const = 0;
 		// UVs of each draw corner, in draw order
 		[[nodiscard]] virtual const Vec2* DrawUVs(OUT int32& count) const = 0;

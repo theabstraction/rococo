@@ -65,7 +65,7 @@ namespace Rococo::Apparel
 		std::vector<float> gridHeightScratch; // Tucked: bind-pose height of each subdivision grid point
 		bool clipSpares = false;             // Tucked with the trousers on: the draw arrays carry spare triangles for the clips
 		bool builtClipSpares = false;        // Whether the draw layout was last built with the spares
-		bool layoutChanged = false;          // The draw layout changed since the draw arrays were last prepared for a mesh build, as when the density changes
+		bool layoutChanged = false;          // The draw layout changed since the renderer mesh was last built
 		bool isBuilt = false;
 		float tuckCutoff = 0;                // Tucked: bind-pose height below which the shirt is clipped away
 		float cuffHeight = 0.025f;
@@ -450,7 +450,6 @@ namespace Rococo::Apparel
 		bool layerTucked = false;
 		bool hideBelowWaist = false;
 		std::vector<Vec3> layeredBind;
-		ShirtGuiSettings lastShirtSettings;
 
 		// Skins the body vertices the links use from the doll's live pose, into skinnedBodyPositions
 		void SkinBodyVertices(Dolls::Skinning::ISkeletonPose& pose)
@@ -570,11 +569,10 @@ namespace Rococo::Apparel
 			tailorCapsules.clear();
 		}
 
-		bool Build(const DollApparelInput& doll, const ShirtGuiSettings& shirtSettings) override
+		bool Build(const DollApparelInput& doll, const ShirtSettings& shirtSettings) override
 		{
 			Clear();
 			if (!doll.body || !doll.pose) return false;
-			lastShirtSettings = shirtSettings;
 			meshDensityExp = clamp(shirtSettings.meshDensityExp, 0, 6);
 
 			auto* subModel = doll.body;
@@ -893,8 +891,8 @@ namespace Rococo::Apparel
 				ComputeBodyCoverage(*subModel, bindBody, measurements);
 				ApplyTrouserLayer();
 
+				// The draw mesh stays in the bind pose: the caller builds its renderer mesh from it and poses the shirt afterwards
 				isBuilt = true;
-				Pose(*pose);
 				return true;
 			}
 			catch (IException&)
@@ -908,12 +906,14 @@ namespace Rococo::Apparel
 		{
 			if (!isBuilt) return;
 
-			// Tucking or untucking changes whether the draw arrays carry the spare triangles, so the mesh is made again when that changes
+			// Tucking or untucking changes whether the draw arrays carry the spare triangles, so the mesh is made again when that changes.
+			// The draw arrays are written for the new layout in the bind pose, and the shirt is left unposed until the caller has made its mesh again
 			if (builtClipSpares != hideBelowWaist)
 			{
 				ConfigureSubdivision();
 				WriteDrawArrays(bindPositions.data(), bindNormals.data());
 				layoutChanged = true;
+				return;
 			}
 
 			if (paletteBones.empty()) return;
@@ -943,15 +943,12 @@ namespace Rococo::Apparel
 			WriteDrawArrays(skinnedPositions.data(), skinnedNormals.data());
 		}
 
-		// True when the draw mesh changed its layout since the mesh was last built, as when tucking or untucking adds or removes the spare triangles
+		// True when the draw mesh changed its layout since the renderer mesh was last built, as when tucking or untucking adds or removes the spare triangles
 		bool NeedsMeshRebuild() const override { return builtClipSpares != hideBelowWaist || layoutChanged; }
 
-		// Makes the draw arrays for the bind pose again, for a mesh made again, and marks the layout as built
-		void PrepareMeshBuild() override
+		// The renderer mesh was made again from the current draw layout
+		void MeshRebuilt() override
 		{
-			if (baseCorners.empty()) return;
-			ConfigureSubdivision();
-			WriteDrawArrays(bindPositions.data(), bindNormals.data());
 			builtClipSpares = clipSpares;
 			layoutChanged = false;
 		}
@@ -984,35 +981,30 @@ namespace Rococo::Apparel
 			return d;
 		}
 
-		bool GetDiagnosticSnapshot(OUT ShirtGuiSettings& settings, OUT Vec3& bodyForward_, OUT Vec3& bodyUp_) const override
+		bool GetClothData(OUT ShirtClothData& data) const override
 		{
+			data = ShirtClothData();
 			if (!isBuilt || skinnedPositions.empty() || clothTriangles.empty()) return false;
-			settings = lastShirtSettings;
-			bodyForward_ = bodyForward;
-			bodyUp_ = bodyUp;
+			data.particles = skinnedPositions.data();
+			data.particleCount = (int32)skinnedPositions.size();
+			data.triangles = clothTriangles.data();
+			data.triangleCount = (int32)clothTriangles.size();
+			data.pinnedFlags = pinnedFlags.empty() ? nullptr : pinnedFlags.data();
+			data.trianglePanels = trianglePanels.size() == clothTriangles.size() && !trianglePanels.empty() ? trianglePanels.data() : nullptr;
+			data.seamEdges = seamEdges.empty() ? nullptr : seamEdges.data();
+			data.seamEdgeCount = (int32)seamEdges.size();
+			data.capsules = tailorCapsules.empty() ? nullptr : tailorCapsules.data();
+			data.capsuleCount = (int32)tailorCapsules.size();
+			data.bodyForward = bodyForward;
+			data.bodyUp = bodyUp;
 			return true;
 		}
-
-		const Tailor::TailorCapsule* DiagnosticCapsules(OUT int32& count) const override { count = (int32)tailorCapsules.size(); return tailorCapsules.empty() ? nullptr : tailorCapsules.data(); }
-		const Vec3* DiagnosticClothPositions(OUT int32& count) const override { count = (int32)skinnedPositions.size(); return skinnedPositions.empty() ? nullptr : skinnedPositions.data(); }
-		const Maths::Physics::ParticleTriangle* DiagnosticClothTriangles(OUT int32& count) const override { count = (int32)clothTriangles.size(); return clothTriangles.empty() ? nullptr : clothTriangles.data(); }
-		const uint8* DiagnosticPinnedFlags() const override { return pinnedFlags.empty() ? nullptr : pinnedFlags.data(); }
-		const int32* DiagnosticTrianglePanels() const override { return trianglePanels.size() == clothTriangles.size() && !trianglePanels.empty() ? trianglePanels.data() : nullptr; }
-		const Tailor::ShirtSeamEdge* DiagnosticSeamEdges(OUT int32& count) const override { count = (int32)seamEdges.size(); return seamEdges.empty() ? nullptr : seamEdges.data(); }
-		const Vec3* DiagnosticBodyVertices(OUT int32& count) const override
-		{
-			const auto& bodyPos = skinnedBodyPositions.size() == bodyBindPositions.size() ? skinnedBodyPositions : bodyBindPositions;
-			count = (int32)bodyPos.size();
-			return bodyPos.empty() ? nullptr : bodyPos.data();
-		}
-		const Maths::Triangulation::IndexTriangle* DiagnosticBodyTriangles(OUT int32& count) const override { count = (int32)bodyTriangles.size(); return bodyTriangles.empty() ? nullptr : bodyTriangles.data(); }
 
 		void SetMeshDensityExp(int32 densityExp) override
 		{
 			int32 clamped = clamp(densityExp, 0, 6);
 			if (meshDensityExp == clamped) return;
 			meshDensityExp = clamped;
-			lastShirtSettings.meshDensityExp = clamped;
 			if (!isBuilt || baseCorners.empty()) return;
 			ConfigureSubdivision();
 			const Vec3* pos = skinnedPositions.size() == bindPositions.size() ? skinnedPositions.data() : bindPositions.data();

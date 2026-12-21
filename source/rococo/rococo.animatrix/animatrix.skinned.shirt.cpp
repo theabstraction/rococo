@@ -188,36 +188,6 @@ namespace Rococo::Animatrix
 	}
 
 
-	namespace
-	{
-	// Gathers the doll for rococo.apparel from the animatrix's ECS entities: the body's sub model and pose, and the followers' sub models.
-	// A follower named "Hair" is not skin, so it is passed as nullptr, as the animatrix used to skip it
-	inline bool GatherDollApparelInput(const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount,
-		std::vector<const Dolls::Geometry::ISubModel*>& followerModels, OUT Apparel::DollApparelInput& input)
-	{
-		auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
-		auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
-		auto* pose = skeleton ? skeleton->DollPose() : nullptr;
-		if (!subModel || !pose) return false;
-		followerModels.assign((size_t)max(followerCount, 0), nullptr);
-		for (int32 i = 0; followerIds && i < followerCount; i++)
-		{
-			if (i < doll.followerCount && Strings::EqI(doll.followers[i].c_str(), "Hair")) continue;
-			auto followerSkel = Components::API::ForISkeletonComponent::Get(followerIds[i]);
-			followerModels[(size_t)i] = followerSkel ? followerSkel->DollSubModel() : nullptr;
-		}
-		input.body = subModel;
-		input.pose = pose;
-		input.followers = followerModels.empty() ? nullptr : followerModels.data();
-		input.followerCount = followerCount;
-		input.leftLeg = doll.leftLeg.c_str();
-		input.rightLeg = doll.rightLeg.c_str();
-		input.modelForward = doll.modelForward;
-		input.capsules = doll.weaponRig.capsules;
-		input.capsuleCount = doll.weaponRig.capsuleCount;
-		return true;
-	}
-	}
 
 	class SkinnedShirt final : public ISkinnedShirt
 	{
@@ -345,7 +315,7 @@ namespace Rococo::Animatrix
 		Components::ROID debugEntityId;
 		bool isDiagOverlay = false;
 		Components::ROID diagOverlayEntityId;
-		ShirtGuiSettings lastShirtSettings;
+		ShirtSettings lastShirtSettings;
 
 		void ApplyActiveWeaveShader(Platform& platform)
 		{
@@ -445,21 +415,9 @@ namespace Rococo::Animatrix
 
 		void BuildDiagOverlayMesh(Platform& platform)
 		{
-			auto links = geometry->GetSkinLinkData();
-			int32 clothTriangleCount = 0, seamEdgeCount = 0;
-			auto* clothTriangles = geometry->DiagnosticClothTriangles(clothTriangleCount);
-			auto* seamEdges = geometry->DiagnosticSeamEdges(seamEdgeCount);
 			HString name;
 			Strings::Format(name, "%s.diag", shirtMeshName.c_str());
-			ShirtDiag::BuildOverlayMesh(
-				platform, name.c_str(),
-				links.clothPositions, links.clothCount,
-				clothTriangles, clothTriangleCount,
-				geometry->DiagnosticPinnedFlags(), geometry->DiagnosticTrianglePanels(),
-				seamEdges, seamEdgeCount,
-				links.bodyPositions, links.bodyCount,
-				links.bodyTriangles, links.bodyTriangleCount,
-				diagOverlayEntityId);
+			ShirtDiag::BuildSkinnedShirtOverlayMesh(platform, name.c_str(), *geometry, diagOverlayEntityId);
 		}
 
 	public:
@@ -502,7 +460,7 @@ namespace Rococo::Animatrix
 			if (geometry) geometry->Clear();
 		}
 
-		bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const ShirtGuiSettings& shirtSettings) override
+		bool Create(Platform& platform, cstr meshName, const DollSettings& doll, Components::ROID bodyId, const Components::ROID* followerIds, int32 followerCount, const ShirtSettings& shirtSettings) override
 		{
 			Destroy(platform);
 			if (!bodyId || !geometry) return false;
@@ -516,14 +474,13 @@ namespace Rococo::Animatrix
 
 			Apparel::DollApparelInput input;
 			std::vector<const Dolls::Geometry::ISubModel*> followerModels;
-			if (!GatherDollApparelInput(doll, bodyId, followerIds, followerCount, followerModels, input)) return false;
+			if (!ApparelInput::GatherDollApparelInput(doll, bodyId, followerIds, followerCount, followerModels, input)) return false;
 
 			if (!geometry->Build(input, shirtSettings)) return false;
 
 			try
 			{
-				// The mesh is built in the bind pose, as before: rococo.apparel posed the shirt at the end of Build
-				geometry->PrepareMeshBuild();
+				// Build leaves the draw mesh in the bind pose, so the renderer mesh starts in the bind pose. Update poses it below
 
 				bodiceMaterial = LoadShirtMaterial(platform, weave);
 				bodiceMaterial.gloss = clamp(shirtSettings.gloss, 0.0f, 1.0f);
@@ -564,16 +521,16 @@ namespace Rococo::Animatrix
 			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
 			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
 
-			// Tucking or untucking changes whether the draw arrays carry the spare triangles, so the mesh is made again when that changes.
-			// Pose marks that, and PrepareMeshBuild makes the draw arrays for the bind pose again, so the shirt is posed again after the rebuild
+			// Tucking or untucking changes whether the draw arrays carry the spare triangles. Pose then leaves the draw mesh in the bind pose for the new layout
+			// and reports NeedsMeshRebuild, so the renderer mesh is made again from the bind-pose draw mesh and the shirt is posed again
 			if (pose) geometry->Pose(*pose);
 			if (geometry->NeedsMeshRebuild())
 			{
-				geometry->PrepareMeshBuild();
 				if (RebuildMesh(platform))
 				{
 					if (auto rebuiltBody = Components::API::ForIBodyComponent::Get(entityId)) rebuiltBody->SetMeshByName(to_fstring(shirtMeshName.c_str()));
 				}
+				geometry->MeshRebuilt();
 				if (pose) geometry->Pose(*pose);
 			}
 
@@ -629,7 +586,7 @@ namespace Rococo::Animatrix
 			}
 		}
 
-		void TakeCustomColours(const ShirtGuiSettings& s)
+		void TakeCustomColours(const ShirtSettings& s)
 		{
 			useCustomBodyColour = s.useCustomBodyColour;
 			customBodyColour = s.customBodyColour;
@@ -639,7 +596,7 @@ namespace Rococo::Animatrix
 			customCuffColour = s.customCuffColour;
 		}
 
-		void SetColours(Platform& platform, const ShirtGuiSettings& s) override
+		void SetColours(Platform& platform, const ShirtSettings& s) override
 		{
 			bodyColour = s.bodyColour;
 			sleeveColour = s.sleeveColour;
@@ -749,34 +706,12 @@ namespace Rococo::Animatrix
 
 		bool DumpSnapshot(cstr dollName, OUT char* outPath, size_t outPathCapacity, OUT char* outError, size_t outErrorCapacity) const override
 		{
-			ShirtGuiSettings snapshotSettings;
-			Vec3 bodyForward{ 1, 0, 0 };
-			Vec3 bodyUp{ 0, 0, 1 };
-			if (!IsCreated() || !geometry->GetDiagnosticSnapshot(snapshotSettings, bodyForward, bodyUp))
+			if (!IsCreated())
 			{
 				if (outError && outErrorCapacity > 0) Strings::SafeFormat(outError, outErrorCapacity, "runner shirt is not active");
 				return false;
 			}
-			auto links = geometry->GetSkinLinkData();
-			ShirtDiag::SnapshotParams sp;
-			sp.modeName = "skinned";
-			sp.dollName = dollName ? dollName : "";
-			sp.shirtSettings = lastShirtSettings;
-			sp.clothStiffness = 0.35f;
-			sp.clothDamping = 0.45f;
-			sp.skinLinkDebug = (int32)linkDebugMode;
-			sp.bodyForward = bodyForward;
-			sp.bodyUp = bodyUp;
-			sp.capsules = geometry->DiagnosticCapsules(sp.capsuleCount);
-			auto* cloth = geometry->DiagnosticClothPositions(sp.particleCount);
-			sp.clothPositions = cloth;
-			sp.clothTriangles = geometry->DiagnosticClothTriangles(sp.triangleCount);
-			sp.pinnedFlags = geometry->DiagnosticPinnedFlags();
-			sp.trianglePanels = geometry->DiagnosticTrianglePanels();
-			sp.seamEdges = geometry->DiagnosticSeamEdges(sp.seamEdgeCount);
-			sp.bodyVertices = geometry->DiagnosticBodyVertices(sp.bodyVertexCount);
-			sp.bodyTriangles = geometry->DiagnosticBodyTriangles(sp.bodyTriangleCount);
-			return ShirtDiag::WriteSnapshot(sp, outPath, outPathCapacity, outError, outErrorCapacity);
+			return ShirtDiag::WriteSkinnedShirtSnapshot(*geometry, lastShirtSettings, (int32)linkDebugMode, dollName, outPath, outPathCapacity, outError, outErrorCapacity);
 		}
 	};
 
