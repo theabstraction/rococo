@@ -9,6 +9,7 @@
 #include <vector>
 #include <algorithm>
 #include <unordered_set>
+#include <unordered_map>
 #include <math.h>
 
 // Procedural shoe soles, shoes, sandals and boots (rococo.apparel), behind IShoeGeometry (rococo.apparel.h).
@@ -2033,8 +2034,9 @@ namespace Rococo::Apparel
 					Vec3 du = outer[min(k + 1, Q_RINGS)][j] - outer[max(k - 1, 0)][j];
 					Vec3 ds = outer[k][min(j + 1, S - 1)] - outer[k][max(j - 1, 0)];
 					Vec3 n = NormalizeOr(Cross(du, ds), foot.up, 0.0f);
-					Vec3 inside = foot.FromFrame(0.5f * footLen, 0.0f, outer[k][j].z - 0.01f) - outer[k][j];
-					if (Dot(n, inside) > 0) n = -n;
+					// Orient the normal outward by its up component, as the grid lining does. Aiming it away from a point 1 cm below the middle of the foot
+					// flipped it on the back slope of the toe dome, where the normal leans back toward the heel, and pushed the lining 2 mm above the outer
+					if (Dot(n, foot.up) < 0) n = -n;
 					inner[k][j] = outer[k][j] - n * UPPER_THICKNESS;
 				}
 			}
@@ -2286,8 +2288,8 @@ namespace Rococo::Apparel
 					Vec3 dr = outer[min(k + 1, C_RINGS)][m] - outer[max(k - 1, 0)][m];
 					Vec3 da = outer[k][m + 1] - outer[k][m - 1];
 					Vec3 n = NormalizeOr(Cross(dr, da), foot.up, 0.0f);
-					Vec3 inside = foot.FromFrame(anchor.x, anchor.y, outer[k][m].z - 0.015f) - outer[k][m];
-					if (Dot(n, inside) > 0) n = -n;
+					// Orient the normal outward by its up component, as the grid lining does, so a normal leaning back toward the heel is not flipped
+					if (Dot(n, foot.up) < 0) n = -n;
 					inner[k][m] = outer[k][m] - n * UPPER_THICKNESS;
 				}
 			}
@@ -2486,6 +2488,180 @@ namespace Rococo::Apparel
 			}
 		}
 
+		// The lining clearance: the upper lining stays at least this far below the outer upper, where the outer upper is high enough above the sole top
+		static constexpr float LINING_CLEARANCE = 0.0012f;
+		static constexpr float LINING_SOLE_GAP = 0.0002f;
+		static constexpr float LINING_MEET_GAP = 0.00002f;
+
+		// The highest outer upper surface of one foot over (x, y), in bind model space. False if no outer upper triangle covers the point
+		bool OuterUpperZAt(int32 side, float x, float y, float& z) const
+		{
+			bool found = false;
+			for (size_t c = 0; c + 2 < bindCorners.size(); c += 3)
+			{
+				if (cornerFoot[c] != side || cornerGroup[c] != UPPER_OUTER) continue;
+				const Vec3& a = bindCorners[c];
+				const Vec3& b = bindCorners[c + 1];
+				const Vec3& d = bindCorners[c + 2];
+				float minX = min(a.x, min(b.x, d.x)), maxX = max(a.x, max(b.x, d.x));
+				float minY = min(a.y, min(b.y, d.y)), maxY = max(a.y, max(b.y, d.y));
+				if (x < minX - 1.0e-6f || x > maxX + 1.0e-6f || y < minY - 1.0e-6f || y > maxY + 1.0e-6f) continue;
+				float det = (b.y - d.y) * (a.x - d.x) + (d.x - b.x) * (a.y - d.y);
+				if (fabsf(det) < 1.0e-12f) continue;
+				float l1 = ((b.y - d.y) * (x - d.x) + (d.x - b.x) * (y - d.y)) / det;
+				float l2 = ((d.y - a.y) * (x - d.x) + (a.x - d.x) * (y - d.y)) / det;
+				float l3 = 1.0f - l1 - l2;
+				if (l1 < -1.0e-4f || l2 < -1.0e-4f || l3 < -1.0e-4f) continue;
+				float zz = l1 * a.z + l2 * b.z + l3 * d.z;
+				if (!found || zz > z) { z = zz; found = true; }
+			}
+			return found;
+		}
+
+		// The highest lining height allowed at a point under the outer upper at height outerZ: LINING_CLEARANCE below it, but never below the sole top
+		float LiningLimitZ(const FootGeometry& foot, float x, float y, float outerZ) const
+		{
+			Vec2 f = foot.ToFrame(Vec3{ x, y, outerZ });
+			float uf = clamp(f.x / max(foot.Length(), 0.01f), 0.0f, 1.0f);
+			float soleZ = SoleTopZ(foot, uf) + LINING_SOLE_GAP;
+			// Where the outer upper comes down to the sole, the lining may meet it but not rise above it: keep a hair below, so the
+			// poke-through measure is below 0 rather than exactly 0 there
+			float meet = outerZ - LINING_MEET_GAP;
+			return max(outerZ - LINING_CLEARANCE, min(meet, soleZ));
+		}
+
+		struct PositionKey
+		{
+			uint32 x = 0, y = 0, z = 0;
+			bool operator == (const PositionKey& other) const { return x == other.x && y == other.y && z == other.z; }
+		};
+
+		struct PositionKeyHash
+		{
+			size_t operator()(const PositionKey& k) const
+			{
+				uint64 h = (uint64)k.x * 0x9E3779B185EBCA87ull;
+				h ^= (uint64)k.y * 0xC2B2AE3D27D4EB4Full + (h << 6) + (h >> 2);
+				h ^= (uint64)k.z * 0x165667B19E3779F9ull + (h << 6) + (h >> 2);
+				return (size_t)h;
+			}
+		};
+
+		// Corners that share a position were copied from the same vertex, so their bits match exactly
+		static PositionKey KeyOf(cr_vec3 p)
+		{
+			PositionKey k;
+			memcpy(&k.x, &p.x, 4); memcpy(&k.y, &p.y, 4); memcpy(&k.z, &p.z, 4);
+			return k;
+		}
+
+		// Safety pass after ShapeClogToeCaps: the lining is built inside the outer upper, but the quartic and concentric linings could be offset the
+		// wrong way on the back slope of the toe dome, and the clog controls move the outer upper and the lining by weights that depend on each
+		// corner's own height, so the lining can end up above the outer upper. Lower every lining vertex, and every point inside a lining triangle,
+		// to at least LINING_CLEARANCE below the outer upper above it. Every corner at a moved position (the lining edge of the rim caps included)
+		// moves with it, and outer upper corners never move
+		void TuckLiningUnderUpper()
+		{
+			bool closedToe = settings.upperStyle == EShoeUpperStyle::Shoe || settings.upperStyle == EShoeUpperStyle::Boot;
+			if (!closedToe) return;
+			for (int32 side = 0; side < 2; side++)
+			{
+				const FootGeometry& foot = feet[side];
+				if (foot.outline.size() < 3) continue;
+
+				std::unordered_map<PositionKey, std::vector<size_t>, PositionKeyHash> cornersAt;
+				std::unordered_set<PositionKey, PositionKeyHash> outerPositions;
+				auto mapCorners = [&]()
+				{
+					cornersAt.clear();
+					outerPositions.clear();
+					for (size_t c = 0; c < bindCorners.size(); c++)
+					{
+						if (cornerFoot[c] != side) continue;
+						PositionKey key = KeyOf(bindCorners[c]);
+						cornersAt[key].push_back(c);
+						if (cornerGroup[c] == UPPER_OUTER) outerPositions.insert(key);
+					}
+				};
+				auto lowerTo = [&](cr_vec3 p, float newZ)
+				{
+					PositionKey key = KeyOf(p);
+					if (outerPositions.count(key)) return;
+					auto it = cornersAt.find(key);
+					if (it == cornersAt.end()) return;
+					for (size_t c : it->second)
+					{
+						if (cornerGroup[c] == UPPER_INNER || cornerGroup[c] == UPPER_RIM) bindCorners[c].z = min(bindCorners[c].z, newZ);
+					}
+				};
+
+				for (int32 pass = 0; pass < 6; pass++)
+				{
+					mapCorners();   // The keys include z, which earlier passes changed
+					bool changed = false;
+					// Lining vertices
+					for (size_t c = 0; c < bindCorners.size(); c++)
+					{
+						if (cornerFoot[c] != side || cornerGroup[c] != UPPER_INNER) continue;
+						Vec3 p = bindCorners[c];
+						float zo = 0;
+						if (!OuterUpperZAt(side, p.x, p.y, zo)) continue;
+						float limit = LiningLimitZ(foot, p.x, p.y, zo);
+						if (p.z > limit) { lowerTo(p, limit); changed = true; }
+					}
+					// Points inside lining triangles: vertices, edge midpoints and the centroid
+					for (size_t c = 0; c + 2 < bindCorners.size(); c += 3)
+					{
+						if (cornerFoot[c] != side || cornerGroup[c] != UPPER_INNER) continue;
+						Vec3 v[3] = { bindCorners[c], bindCorners[c + 1], bindCorners[c + 2] };
+						Vec3 samples[7] = {
+							v[0], v[1], v[2],
+							(v[0] + v[1]) * 0.5f, (v[1] + v[2]) * 0.5f, (v[2] + v[0]) * 0.5f,
+							(v[0] + v[1] + v[2]) * (1.0f / 3.0f)
+						};
+						float excess = 0;
+						for (const Vec3& s : samples)
+						{
+							float zo = 0;
+							if (!OuterUpperZAt(side, s.x, s.y, zo)) continue;
+							excess = max(excess, s.z - LiningLimitZ(foot, s.x, s.y, zo));
+						}
+						if (excess <= 0.0f) continue;
+						for (const Vec3& q : v) lowerTo(q, q.z - excess - 0.00005f);
+						changed = true;
+					}
+					if (!changed) break;
+				}
+			}
+		}
+
+		// Diagnostics: the worst height of the lining above the outer upper, over the lining vertices, edge midpoints and centroids of one foot.
+		// 0 or less when the lining stays inside the outer upper everywhere
+		float MaxLiningPokeThrough(int32 side) const
+		{
+			float worst = -1.0e9f;
+			for (size_t c = 0; c + 2 < bindCorners.size(); c += 3)
+			{
+				if (cornerFoot[c] != side || cornerGroup[c] != UPPER_INNER) continue;
+				const Vec3& a = bindCorners[c];
+				const Vec3& b = bindCorners[c + 1];
+				const Vec3& d = bindCorners[c + 2];
+				Vec3 samples[7] = {
+					a, b, d,
+					(a + b) * 0.5f, (b + d) * 0.5f, (d + a) * 0.5f,
+					(a + b + d) * (1.0f / 3.0f)
+				};
+				for (const Vec3& s : samples)
+				{
+					float zo = 0;
+					if (!OuterUpperZAt(side, s.x, s.y, zo)) continue;
+					worst = max(worst, s.z - zo);
+				}
+			}
+			// Below a micrometre the difference is float rounding of shared rim positions, not a visible poke-through
+			return worst < 1.0e-6f ? min(worst, 0.0f) : worst;
+		}
+
 		void BuildUpper(int32 side)
 		{
 			const FootGeometry& foot = feet[side];
@@ -2573,6 +2749,244 @@ namespace Rococo::Apparel
 			if (span < 0.01f) return;
 			float newMin = minX - FOOT_FORWARD;
 			for (auto& q : foot.outline) q.x = newMin + (q.x - minX) * (maxX - newMin) / span;
+		}
+
+		// Real shoes do not follow the scallops between the toes: the sole and the toe cap spread evenly around one smooth, rounded shoe-last curve.
+		// The forefoot and toe arc of the outline, from about 60% of its length forward on both sides, is replaced by its outer convex hull, the points
+		// are spread evenly along that hull by their original share of the arc length, the hull path is faired, and the change blends back to the
+		// original outline at both ends of the arc. The hull never lies inside the original outline, so no foot vertex is left outside the sole
+		struct OutlineArc
+		{
+			std::vector<int32> arc;   // Outline indices from anchor A to anchor B, in outline order, around the toe tip
+		};
+
+		static float Cross2(const Vec2& o, const Vec2& a, const Vec2& b)
+		{
+			return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+		}
+
+		static float DistanceToSegment(const Vec2& p, const Vec2& a, const Vec2& b)
+		{
+			Vec2 e = b - a;
+			float lenSq = Dot(e, e);
+			float t = lenSq < 1.0e-18f ? 0.0f : clamp(Dot(p - a, e) / lenSq, 0.0f, 1.0f);
+			return Length(p - (a + e * t));
+		}
+
+		// The convex hull of the points, anticlockwise, without collinear points (Andrew's monotone chain)
+		static std::vector<Vec2> ConvexHull2D(std::vector<Vec2> pts)
+		{
+			std::sort(pts.begin(), pts.end(), [](const Vec2& a, const Vec2& b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
+			pts.erase(std::unique(pts.begin(), pts.end(), [](const Vec2& a, const Vec2& b) { return a.x == b.x && a.y == b.y; }), pts.end());
+			std::vector<Vec2> hull;
+			if (pts.size() < 3) return pts;
+			for (int32 half = 0; half < 2; half++)
+			{
+				size_t base = hull.size();
+				for (size_t k = 0; k < pts.size(); k++)
+				{
+					const Vec2& p = half == 0 ? pts[k] : pts[pts.size() - 1 - k];
+					while (hull.size() >= base + 2 && Cross2(hull[hull.size() - 2], hull.back(), p) <= 0.0f) hull.pop_back();
+					hull.push_back(p);
+				}
+				hull.pop_back();
+			}
+			return hull;
+		}
+
+		// The forefoot and toe arc: from the outline point before the arc on one side of the toe tip, round the tip, to the outline point before the arc
+		// on the other side, where the arc is the part of the outline ahead of 60% of the outline's length. The anchors are then moved back to the
+		// nearest vertices of the convex hull of the arc extended by 3 points at each end, so the smoothed arc meets the unchanged outline on the hull
+		static bool FindForefootArc(const std::vector<Vec2>& o, OutlineArc& out)
+		{
+			out.arc.clear();
+			int32 n = (int32)o.size();
+			if (n < 8) return false;
+			float minX = 1.0e9f, maxX = -1.0e9f;
+			int32 tip = 0;
+			for (int32 i = 0; i < n; i++)
+			{
+				minX = min(minX, o[i].x);
+				if (o[i].x > maxX) { maxX = o[i].x; tip = i; }
+			}
+			float span = maxX - minX;
+			if (span < 0.01f) return false;
+			float xa = minX + 0.60f * span;
+			int32 a = tip, b = tip;
+			for (int32 guard = 0; guard < n && o[(a - 1 + n) % n].x >= xa; guard++) a = (a - 1 + n) % n;
+			for (int32 guard = 0; guard < n && o[(b + 1) % n].x >= xa; guard++) b = (b + 1) % n;
+
+			std::vector<Vec2> ext;
+			for (int32 i = (a - 3 + n) % n; ; i = (i + 1) % n)
+			{
+				ext.push_back(o[i]);
+				if (i == (b + 3) % n || (int32)ext.size() > n) break;
+			}
+			std::vector<Vec2> hull = ConvexHull2D(ext);
+			if (hull.size() < 3) return false;
+			auto onHull = [&](const Vec2& p)
+			{
+				float best = 1.0e9f;
+				for (size_t k = 0; k < hull.size(); k++) best = min(best, DistanceToSegment(p, hull[k], hull[(k + 1) % hull.size()]));
+				return best < 1.0e-6f;
+			};
+			int32 A = a, B = b;
+			for (int32 guard = 0; guard < n && !onHull(o[A]); guard++) A = (A - 1 + n) % n;
+			for (int32 guard = 0; guard < n && !onHull(o[B]); guard++) B = (B + 1) % n;
+			if (A == B) return false;
+			for (int32 i = A; ; i = (i + 1) % n)
+			{
+				out.arc.push_back(i);
+				if (i == B || (int32)out.arc.size() > n) break;
+			}
+			return out.arc.size() >= 4 && out.arc.size() < (size_t)n;
+		}
+
+		static void SmoothForefootOutline(FootGeometry& foot)
+		{
+			std::vector<Vec2>& o = foot.outline;
+			OutlineArc fa;
+			if (!FindForefootArc(o, fa)) return;
+			const std::vector<Vec2> original = o;
+			const int32 n = (int32)o.size();
+			const std::vector<int32>& arc = fa.arc;
+			const int32 m = (int32)arc.size();
+
+			float minX = 1.0e9f, maxX = -1.0e9f;
+			for (auto& q : o) { minX = min(minX, q.x); maxX = max(maxX, q.x); }
+			float span = maxX - minX;
+
+			// The hull of the arc extended by 3 points at each end, as in FindForefootArc
+			std::vector<Vec2> ext;
+			int32 a = arc.front(), b = arc.back();
+			for (int32 i = (a - 3 + n) % n; ; i = (i + 1) % n)
+			{
+				ext.push_back(original[i]);
+				if (i == (b + 3) % n || (int32)ext.size() > (size_t)n) break;
+			}
+			std::vector<Vec2> hull = ConvexHull2D(ext);
+			int32 hn = (int32)hull.size();
+			if (hn < 3) return;
+			auto hullIndexOf = [&](const Vec2& p) -> int32
+			{
+				for (int32 k = 0; k < hn; k++) if (Length(hull[k] - p) < 1.0e-6f) return k;
+				return -1;
+			};
+			int32 hi = hullIndexOf(original[a]);
+			if (hi < 0 || hullIndexOf(original[b]) < 0) return;
+
+			// The hull path from A to B in outline order (both anticlockwise)
+			std::vector<Vec2> path{ hull[hi] };
+			for (int32 k = hi; Length(hull[k] - original[b]) > 1.0e-6f; )
+			{
+				k = (k + 1) % hn;
+				path.push_back(hull[k]);
+				if ((int32)path.size() > hn + 1) return;
+			}
+			std::vector<float> cum(path.size(), 0.0f);
+			for (size_t j = 1; j < path.size(); j++) cum[j] = cum[j - 1] + Length(path[j] - path[j - 1]);
+			float total = cum.back();
+			std::vector<float> along(m, 0.0f);
+			for (int32 j = 1; j < m; j++) along[j] = along[j - 1] + Length(original[arc[j]] - original[arc[j - 1]]);
+			if (along.back() < 1.0e-4f || total < 1.0e-4f) return;
+
+			// Spread the arc points evenly along the hull path, keeping their original share of the arc length
+			std::vector<Vec2> tgt(m);
+			for (int32 j = 0; j < m; j++)
+			{
+				float s = along[j] / along.back() * total;
+				Vec2 q = path.back();
+				for (size_t k = 1; k < path.size(); k++)
+				{
+					if (s <= cum[k] + 1.0e-9f)
+					{
+						float seg = cum[k] - cum[k - 1];
+						float f = seg > 1.0e-9f ? clamp((s - cum[k - 1]) / seg, 0.0f, 1.0f) : 0.0f;
+						q = Lerp(path[k - 1], path[k], f);
+						break;
+					}
+				}
+				tgt[j] = q;
+			}
+
+			// Fair the target polyline, then push any point that ended up inside the hull, or closer than the margin, back out to the margin
+			for (int32 it = 0; it < 30; it++)
+			{
+				std::vector<Vec2> next = tgt;
+				for (int32 j = 1; j < m - 1; j++) next[j] = tgt[j] + ((tgt[j - 1] + tgt[j + 1]) * 0.5f - tgt[j]) * 0.5f;
+				tgt.swap(next);
+			}
+			constexpr float HULL_MARGIN = 0.0006f;
+			for (int32 j = 1; j < m - 1; j++)
+			{
+				Vec2 q = tgt[j];
+				float best = 1.0e9f;
+				int32 bk = 0;
+				bool inside = true;
+				for (int32 k = 0; k < hn; k++)
+				{
+					float d = DistanceToSegment(q, hull[k], hull[(k + 1) % hn]);
+					if (d < best) { best = d; bk = k; }
+					if (Cross2(hull[k], hull[(k + 1) % hn], q) < -1.0e-9f) inside = false;
+				}
+				float sd = inside ? -best : best;
+				if (sd < HULL_MARGIN)
+				{
+					Vec2 e = hull[(bk + 1) % hn] - hull[bk];
+					float el = Length(e);
+					if (el < 1.0e-9f) continue;
+					Vec2 outward{ e.y / el, -e.x / el };   // The hull is anticlockwise, so its right normal points out
+					tgt[j] = q + outward * (HULL_MARGIN - sd);
+				}
+			}
+
+			// Blend from the unchanged anchors to the smoothed arc over 5% of the outline length
+			std::vector<Vec2> res = original;
+			float blend = 0.05f * span;
+			for (int32 j = 0; j < m; j++)
+			{
+				float s = min(along[j], along.back() - along[j]);
+				float w = Maths::SmoothStep01(s / max(blend, 1.0e-5f));
+				res[arc[j]] = Lerp(original[arc[j]], tgt[j], w);
+			}
+
+			// Repair any concave turn left along the arc by moving the point to the middle of its neighbours
+			for (int32 round = 0; round < 40; round++)
+			{
+				bool changed = false;
+				for (int32 i : arc)
+				{
+					const Vec2& pa = res[(i - 1 + n) % n];
+					const Vec2& pb = res[i];
+					const Vec2& pc = res[(i + 1) % n];
+					if (Cross2(pa, pb, pc) < -1.0e-12f)
+					{
+						res[i] = (pa + pc) * 0.5f;
+						changed = true;
+					}
+				}
+				if (!changed) break;
+			}
+			o.swap(res);
+		}
+
+		// The number of concave turns (right turns on the anticlockwise outline) along the forefoot and toe arc of the sole outline
+		static int32 CountForefootConcaveTurns(const std::vector<Vec2>& o)
+		{
+			OutlineArc fa;
+			if (!FindForefootArc(o, fa)) return 0;
+			int32 n = (int32)o.size();
+			int32 count = 0;
+			for (int32 i : fa.arc)
+			{
+				const Vec2& pa = o[(i - 1 + n) % n];
+				const Vec2& pb = o[i];
+				const Vec2& pc = o[(i + 1) % n];
+				Vec2 e1 = pb - pa, e2 = pc - pb;
+				float turn = atan2f(e1.x * e2.y - e1.y * e2.x, Dot(e1, e2));
+				if (turn < -0.002f) count++;   // About -0.1 degrees: ignore rounding noise on straight runs
+			}
+			return count;
 		}
 
 		// Smooth vertex normals within each surface group (sole, outer upper, inner lining, rim caps), area weighted, so the leather dome shades as a smooth
@@ -3707,6 +4121,7 @@ namespace Rococo::Apparel
 						Throw(0, "The shoes of the body %s: the %s foot could not be fitted from the vertices skinned to it and its toes: there are too few of them, the foot is too short, or its outline has a gap. Check the skin weights of the %s foot in the doll", subModel->Name(), side == 0 ? "left" : "right", side == 0 ? "left" : "right");
 					}
 					ShiftOutlineBackKeepingToe(foot);
+					SmoothForefootOutline(foot);
 					AppendNearbyVertices(*subModel, foot);
 					for (int32 i = 0; appendageModels && i < appendageCount; i++)
 					{
@@ -3737,6 +4152,7 @@ namespace Rococo::Apparel
 				}
 				for (int32 side = 0; side < 2; side++) BuildUpper(side);
 				ShapeClogToeCaps();
+				TuckLiningUnderUpper();
 				FinishNormalsAndGloss();
 				OrientBeadNormals();
 				OrientShaftNormals();
@@ -4112,6 +4528,10 @@ namespace Rococo::Apparel
 					outDiag.rightFootLength = f.Length();
 				}
 				MeasureToeCaps(outDiag);
+				outDiag.forefootConcaveCount[0] = CountForefootConcaveTurns(feet[0].outline);
+				outDiag.forefootConcaveCount[1] = CountForefootConcaveTurns(feet[1].outline);
+				outDiag.maxLiningPokeThrough[0] = MaxLiningPokeThrough(0);
+				outDiag.maxLiningPokeThrough[1] = MaxLiningPokeThrough(1);
 			}
 		}
 

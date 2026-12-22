@@ -229,6 +229,8 @@ namespace Rococo::Apparel
 		float rightFootLength = 0;
 		float toeCapTopZ[2] = { 0, 0 };   // Bind model space: the highest point of the outer upper over the toes, ahead of 35% of the way from the forefoot join to the toe tip, left and right foot. 0 without an upper
 		float toeCapJoinLip[2] = { 0, 0 }; // Bind model space: the largest rise of the outer upper just ahead of the forefoot join above the upper just behind it, left and right foot
+		int32 forefootConcaveCount[2] = { 0, 0 }; // The concave turns along the forefoot and toe arc of the sole outline, left and right foot. 0 when the sole spreads evenly round the toe
+		float maxLiningPokeThrough[2] = { 0, 0 }; // Bind model space: the worst height of the upper lining above the outer upper over it, over the lining vertices, edge midpoints and centroids, left and right foot. 0 or less when the lining stays inside
 	};
 
 	// The shoe triangle under a ray, from IShoeGeometry::PickTriangle

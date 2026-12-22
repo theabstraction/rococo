@@ -3198,6 +3198,12 @@ namespace
 					float baseTop[2] = { st.diagnostics.toeCapTopZ[0], st.diagnostics.toeCapTopZ[1] };
 					float baseLip = max(st.diagnostics.toeCapJoinLip[0], st.diagnostics.toeCapJoinLip[1]);
 					int32 baseTris = st.diagnostics.totalTriangles;
+					Check(st.diagnostics.forefootConcaveCount[0] == 0 && st.diagnostics.forefootConcaveCount[1] == 0,
+						"the sole outline of the %s toe cap spreads evenly round the toes without concave turns (left %d, right %d)",
+						toeNames[m], st.diagnostics.forefootConcaveCount[0], st.diagnostics.forefootConcaveCount[1]);
+					Check(st.diagnostics.maxLiningPokeThrough[0] <= 0.0f && st.diagnostics.maxLiningPokeThrough[1] <= 0.0f,
+						"the lining of the %s toe cap stays inside the outer upper (worst poke-through left %.5f m, right %.5f m)",
+						toeNames[m], st.diagnostics.maxLiningPokeThrough[0], st.diagnostics.maxLiningPokeThrough[1]);
 					if (m > 0)
 					{
 						Check(baseLip <= 0.002f, "the %s toe cap joins the instep without an upward lip (join lip %.4f m, limit 0.002 m)", toeNames[m], baseLip);
@@ -3215,6 +3221,12 @@ namespace
 						const auto& dg = st.diagnostics;
 						tops[v] = 0.5f * (dg.toeCapTopZ[0] + dg.toeCapTopZ[1]);
 						bool finite = isfinite(dg.toeCapTopZ[0]) && isfinite(dg.toeCapTopZ[1]) && isfinite(dg.toeCapJoinLip[0]) && isfinite(dg.toeCapJoinLip[1]);
+						Check(dg.forefootConcaveCount[0] == 0 && dg.forefootConcaveCount[1] == 0,
+							"the sole outline of the %s toe cap with %s has no concave turns round the toes (left %d, right %d)",
+							toeNames[m], variants[v].name, dg.forefootConcaveCount[0], dg.forefootConcaveCount[1]);
+						Check(dg.maxLiningPokeThrough[0] <= 0.0f && dg.maxLiningPokeThrough[1] <= 0.0f,
+							"the lining of the %s toe cap with %s stays inside the outer upper (worst poke-through left %.5f m, right %.5f m)",
+							toeNames[m], variants[v].name, dg.maxLiningPokeThrough[0], dg.maxLiningPokeThrough[1]);
 						Check(dg.totalTriangles > 0 && dg.inwardWoundCount == 0 && dg.degenerateCount == 0 && finite,
 							"the %s toe cap with %s winds every triangle outward with finite positions (%d tris, in:%d, degenerate:%d)",
 							toeNames[m], variants[v].name, dg.totalTriangles, dg.inwardWoundCount, dg.degenerateCount);
