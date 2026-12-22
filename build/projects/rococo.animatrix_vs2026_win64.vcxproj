@@ -253,6 +253,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.stage.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.weapons.selftest.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.cloth.stage.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.shoe.stage.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.weapons.stage.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

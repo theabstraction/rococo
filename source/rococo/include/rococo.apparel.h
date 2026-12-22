@@ -169,6 +169,55 @@ namespace Rococo::Apparel
 		int32 bodyTriangleCount = 0;
 	};
 
+	// Structural layers / surface groups of a generated shoe mesh, matching the surface groups built by IShoeGeometry
+	enum class EShoeLayer : int32
+	{
+		Sole = 0,
+		UpperOuter = 1,
+		UpperInner = 2,
+		RimCaps = 3,
+		CollarRim = 4,
+		QuarterWalls = 5,
+		BootShaft = 6,
+		Count = 7
+	};
+
+	[[nodiscard]] ROCOCO_APPAREL_API cstr ShoeLayerName(EShoeLayer layer);
+
+	// How one shoe layer is rendered in the Shoe Design inspector
+	enum class EShoeLayerRenderMode : int32
+	{
+		Opaque = 0,
+		Translucent = 1,
+		Wireframe = 2,
+		Hidden = 3
+	};
+
+	[[nodiscard]] ROCOCO_APPAREL_API cstr ShoeLayerRenderModeName(EShoeLayerRenderMode mode);
+
+	struct ShoeLayerStats
+	{
+		int32 triangleCount = 0;
+		int32 vertexCount = 0;
+		int32 outwardWoundCount = 0;
+		int32 inwardWoundCount = 0;
+		int32 degenerateCount = 0;
+	};
+
+	struct ShoeMeshDiagnostics
+	{
+		int32 totalTriangles = 0;
+		int32 totalVertices = 0;
+		int32 outwardWoundCount = 0;
+		int32 inwardWoundCount = 0;
+		int32 degenerateCount = 0;
+		ShoeLayerStats layers[(int32)EShoeLayer::Count];
+		Vec3 leftFootCentre{ 0, 0, 0 };
+		Vec3 rightFootCentre{ 0, 0, 0 };
+		float leftFootLength = 0;
+		float rightFootLength = 0;
+	};
+
 	// Shoe soles, shoes, sandals and boots fitted to the doll's own feet, built from the bind-pose foot geometry with the rim tesselator, and attached to the foot bones
 	ROCOCO_INTERFACE IShoeGeometry
 	{
@@ -193,6 +242,14 @@ namespace Rococo::Apparel
 		virtual void WriteDrawCorners(const ShoeSettings& settings, IApparelDrawSink& sink) const = 0;
 		// The body triangles, LOD 0 in the order the renderer mesh bakes them, of the feet hidden below the entrance of a closed shoe or open-toe shoe. All 0 for soles only and sandals
 		[[nodiscard]] virtual const uint8* CoveredFootTriangles(OUT int32& count) const = 0;
+		// Per-layer and total triangle, vertex and winding diagnostics, plus foot centres and lengths in bind model space
+		virtual void GetDiagnostics(OUT ShoeMeshDiagnostics& outDiag) const = 0;
+		// Writes the draw corners of one shoe layer (front then back faces). When windingColourMode is true, colours front faces by winding (green outward, red inward, yellow degenerate) and back faces blue
+		virtual void WriteLayerDrawCorners(EShoeLayer layer, const ShoeSettings& settings, bool windingColourMode, IApparelDrawSink& sink) const = 0;
+		// Writes thin double-sided wireframe edge ribbons for one shoe layer
+		virtual void WriteLayerWireframe(EShoeLayer layer, float ribbonHalfWidth, RGBAb colour, IApparelDrawSink& sink) const = 0;
+		// Writes normal-vector line ribbons for every layer whose entry in layerMask is non-zero
+		virtual void WriteNormalsOverlay(const uint8 layerMask[(int32)EShoeLayer::Count], float normalLength, float ribbonHalfWidth, IApparelDrawSink& sink) const = 0;
 		virtual void Clear() = 0;
 		virtual void Free() = 0;
 	};
@@ -606,4 +663,14 @@ namespace Rococo::Apparel
 	// padded with 0 to the longer. A set that is null or has a count of 0 or less covers nothing. Returns the number of flags written, 0 if neither covers anything.
 	// Throws if something is covered and merged is null or capacity is less than the number of flags needed
 	ROCOCO_APPAREL_API int32 MergeCoveredBodyTriangles(const uint8* first, int32 firstCount, const uint8* second, int32 secondCount, OUT uint8* merged, int32 capacity);
+
+	// Marks every LOD 0 body triangle above the knee (not belonging to the selected lower leg(s) beneath the knee) as 1 in outHidden, for close-up foot and lower-leg inspection.
+	// sideFilter: -1 both legs, 0 left leg only, 1 right leg only. Returns the number of flags written (the LOD 0 triangle count)
+	ROCOCO_APPAREL_API int32 ComputeBodyTrianglesAboveKnee(const Dolls::Geometry::ISubModel& subModel, Dolls::Skinning::ISkeletonPose& pose, cstr leftLeg, cstr rightLeg, int32 sideFilter, OUT uint8* outHidden, int32 capacity);
+
+	// Writes thin double-sided wireframe ribbons for the non-hidden LOD 0 triangles of subModel, posed by pose
+	ROCOCO_APPAREL_API void WriteSubModelWireframe(const Dolls::Geometry::ISubModel& subModel, Dolls::Skinning::ISkeletonPose& pose, const uint8* hiddenTriangles, int32 hiddenCount, float ribbonHalfWidth, RGBAb colour, IApparelDrawSink& sink);
+
+	// Gathers (child, parent) bone index pairs for the lower leg(s) beneath the knee, for bone visualization. Returns the number of pairs written
+	ROCOCO_APPAREL_API int32 GatherLowerLegBonePairs(const Dolls::Geometry::ISubModel& subModel, cstr leftLeg, cstr rightLeg, int32 sideFilter, OUT int32* outChildBones, OUT int32* outParentBones, int32 capacity);
 }

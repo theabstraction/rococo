@@ -117,6 +117,7 @@ namespace
 				TestFaceCustomization();
 				TestWeaponsMode();
 				TestClothMode();
+				TestShoeDesign();
 			}
 			catch (IException& ex)
 			{
@@ -3070,6 +3071,72 @@ namespace
 			{
 				Check(platform.graphics.scene.GetSkyboxCubeId().value != 0 && platform.graphics.scene.GetEnvironmentMap().value != 0, "the sky box %s is both the sky and the environment map", host.Config().lighting.skyBox.c_str());
 			}
+		}
+	
+		void TestShoeDesign()
+		{
+			SelfTestPrintf("Animatrix Shoe Design:\n");
+
+			// 1. Verify the Shoe Design toolbar icon is a valid 32x32 RGBA TIFF
+			{
+				cstr path = host.ToolIconPath(EAnimatrixAction::ModeShoeDesign);
+				struct : Imaging::IImageLoadEvents
+				{
+					Vec2i span{ 0, 0 };
+					int32 opaque = 0, clear = 0;
+					void OnError(const char*) override {}
+					void OnRGBAImage(const Vec2i& s, const RGBAb* data) override
+					{
+						span = s;
+						for (int32 i = 0; i < s.x * s.y; i++) { if (data[i].alpha == 255) opaque++; else if (data[i].alpha == 0) clear++; }
+					}
+					void OnAlphaImage(const Vec2i&, const uint8*) override {}
+				} image;
+
+				bool isLoaded = false;
+				if (path && *path)
+				{
+					try
+					{
+						AutoFree<IExpandingBuffer> buffer = CreateExpandingBuffer(4096);
+						platform.os.installation.LoadResource(path, *buffer, 1024 * 1024);
+						isLoaded = platform.graphics.renderer.Textures().DecompressTiff(image, buffer->GetData(), buffer->Length());
+					}
+					catch (IException&) {}
+				}
+				Check(isLoaded && image.span.x == 32 && image.span.y == 32 && image.opaque > 0 && image.clear > 0, "the Shoe Design tool icon (%s) loads as a 32x32 RGBA TIFF", path ? path : "(null)");
+			}
+
+			// 2. Activate Shoe Design mode and verify diagnostics, layer modes, leg modes, bones and overlays
+			host.Execute(EAnimatrixAction::ModeShoeDesign);
+			host.AdvanceFrames(2);
+			Check(host.Mode() == EAnimatrixMode::ShoeDesign && host.SelectedTab() == EPanelTab::ShoeDesign, "the Shoe Design tool activates ShoeDesign mode and tab");
+
+			ShoeDesignTelemetry st{};
+			host.GetShoeDesignTelemetry(st);
+			Check(st.isActive && st.hasDoll, "Shoe Design stage is active with the doll loaded");
+			Check(st.diagnostics.totalTriangles > 0 && st.diagnostics.outwardWoundCount > 0 && (st.diagnostics.outwardWoundCount + st.diagnostics.inwardWoundCount + st.diagnostics.degenerateCount == st.diagnostics.totalTriangles),
+				"Shoe Design reports valid mesh and winding diagnostics (%d tris, out:%d, in:%d)",
+				st.diagnostics.totalTriangles, st.diagnostics.outwardWoundCount, st.diagnostics.inwardWoundCount);
+
+			host.Execute(EAnimatrixAction::ShoeLayerCycleSole);
+			host.Execute(EAnimatrixAction::ShoeLegTranslucentWire);
+			host.Execute(EAnimatrixAction::ToggleShoeBones);
+			host.Execute(EAnimatrixAction::ToggleShoeNormals);
+			host.Execute(EAnimatrixAction::ToggleShoeWinding);
+			host.Execute(EAnimatrixAction::ToggleShoeWireOverlay);
+			host.AdvanceFrames(2);
+
+			host.GetShoeDesignTelemetry(st);
+			Check(st.layerModes[(int32)Apparel::EShoeLayer::Sole] == Apparel::EShoeLayerRenderMode::Translucent
+				&& st.legMode == Apparel::ELegDisplayMode::TranslucentWire
+				&& st.showBones && st.showNormals && st.showWinding && st.showWireframeOverlay,
+				"Shoe Design toggles layer mode, lower-leg mode, inner bones, normals, winding and wireframe overlay");
+
+			// 3. Return cleanly to Locomotion mode
+			host.Execute(EAnimatrixAction::ModeLocomotion);
+			host.AdvanceFrames(2);
+			Check(host.Mode() == EAnimatrixMode::Locomotion, "leaving Shoe Design returns cleanly to Locomotion mode");
 		}
 	};
 }

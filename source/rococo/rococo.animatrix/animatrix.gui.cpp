@@ -72,9 +72,9 @@ namespace
 	constexpr int32 STATUS_LINES = 3;
 	constexpr int32 STATUS_LINE_CHARS = 52;
 	constexpr int32 TELEMETRY_LINES = 8;
-	constexpr int32 MAX_BUTTONS = 160;
+	constexpr int32 MAX_BUTTONS = 220;
 	constexpr int32 MAX_SLIDERS = 128;
-	constexpr int32 TAB_COUNT = 8;          // EPanelTab, Shirt, Face, Weapons and Cloth included
+	constexpr int32 TAB_COUNT = 9;          // EPanelTab, Shirt, Face, Weapons, Cloth and ShoeDesign included
 	constexpr int32 TOOLBAR_HEIGHT = 40;    // The toolbar at the top left: File, then the tools of the modes, with 32 x 32 icons
 	constexpr int32 TOOL_WIDTH = 40;
 	constexpr int32 FILE_BUTTON_WIDTH = 56;
@@ -84,7 +84,8 @@ namespace
 	constexpr cstr FACE_ICON = "!textures/toolbars/face.tif";
 	constexpr cstr SWORD_ICON = "!textures/toolbars/sword.tif";
 	constexpr cstr FLAG_ICON = "!textures/toolbars/flag.tif";
-	constexpr int32 MODE_TOOL_COUNT = 4;    // Locomotion, Face, Weapons and Cloth
+	constexpr cstr SHOE_ICON = "!textures/toolbars/shoe.tif";
+	constexpr int32 MODE_TOOL_COUNT = 5;    // Locomotion, Face, Weapons, Cloth and ShoeDesign
 	constexpr int32 TAB_STRIP_HEIGHT = 22;
 	constexpr int32 ALWAYS_ON_PAGE = -1;    // A row above the tabs, on show whatever the tab
 	const RGBAb ACTIVE_SLIDER_EDGE(255, 168, 24, 255); // The amber of the bones the active slider lights
@@ -401,6 +402,16 @@ namespace
 		case EAnimatrixAction::ToggleClothShirt:
 		case EAnimatrixAction::ToggleClothWireframe:
 		case EAnimatrixAction::ToggleClothShirtWind:
+		case EAnimatrixAction::ModeShoeDesign:
+		case EAnimatrixAction::ShoeLegOpaque:
+		case EAnimatrixAction::ShoeLegTranslucent:
+		case EAnimatrixAction::ShoeLegTranslucentWire:
+		case EAnimatrixAction::ShoeLegWireframe:
+		case EAnimatrixAction::ShoeLegHidden:
+		case EAnimatrixAction::ToggleShoeBones:
+		case EAnimatrixAction::ToggleShoeNormals:
+		case EAnimatrixAction::ToggleShoeWinding:
+		case EAnimatrixAction::ToggleShoeWireOverlay:
 			return true;
 		default:
 			return false;
@@ -561,6 +572,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		IGRWidgetText* clothTexts[CLOTH_LINES] = { nullptr };
 		HString clothLines[CLOTH_LINES];
 		ClothTelemetry clothShown = {};
+		ShoeDesignTelemetry shoeDesignShown = {};
+		enum { SHOE_DESIGN_LINES = 5 };
+		IGRWidgetText* shoeDesignTexts[SHOE_DESIGN_LINES] = { nullptr };
+		HString shoeDesignLines[SHOE_DESIGN_LINES];
+		IGRWidgetText* shoeLayerTexts[(int32)Apparel::EShoeLayer::Count] = { nullptr };
+		HString shoeLayerLines[(int32)Apparel::EShoeLayer::Count];
 
 		// The mouse: where it is, and the tuning whose slider the left button went down on, which stays active until it comes up
 		Vec2i cursor{ -1, -1 };
@@ -583,7 +600,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		int32 clothOnlyRowCount = 0;
 		bool isBuildingClothing = false;
 
-		enum { CLOTHING_COLOUR_COUNT = 6 }; // 0 shirt body, 1 shirt sleeves, 2 shirt cuffs, 3 trousers, 4 soles, 5 shoe uppers
+		enum { CLOTHING_COLOUR_COUNT = 8 }; // 0 shirt body, 1 shirt sleeves, 2 shirt cuffs, 3 trousers, 4 soles, 5 shoe uppers, 6 shoe design soles, 7 shoe design uppers
 		IGRWidgetColourPicker* colourPickers[CLOTHING_COLOUR_COUNT] = { nullptr };
 		RGBAb shownColours[CLOTHING_COLOUR_COUNT];
 		bool hasShownColour[CLOTHING_COLOUR_COUNT] = { false };
@@ -752,7 +769,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (part < 0) return;
 			shownColours[part] = colour;
 			hasShownColour[part] = true;
-			actions.SetClothingColour(part, colour);
+			int32 mappedPart = part == 6 ? 4 : part == 7 ? 5 : part;
+			actions.SetClothingColour(mappedPart, colour);
 		}
 
 		// True while a channel box of a colour picker has the keyboard focus, so the shortcuts do not take its digits
@@ -818,6 +836,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			ShowColour(3, trousers);
 			ShowColour(4, t.soles.colour);
 			ShowColour(5, t.soles.upperColour);
+			ShowColour(6, t.soles.colour);
+			ShowColour(7, t.soles.upperColour);
 		}
 
 		SliderRow* AddSliderRow(cstr name, double minValue, double maxValue, double quantum, double toSetting, cstr format)
@@ -919,6 +939,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			sprites.AddSprite(to_fstring(FACE_ICON));
 			sprites.AddSprite(to_fstring(SWORD_ICON));
 			sprites.AddSprite(to_fstring(FLAG_ICON));
+			sprites.AddSprite(to_fstring(SHOE_ICON));
 			sprites.LoadAllSprites();
 			areToolIconsLoaded = true;
 		}
@@ -1008,6 +1029,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			BuildFacePage();
 			BuildWeaponsPage();
 			BuildClothPage();
+			BuildShoeDesignPage();
 
 			// Every page is as tall as the tallest, so the status below them stays put as the tabs change
 			int32 pageHeight = 0;
@@ -1092,21 +1114,26 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 			AddHeader("Soles");
 			AddButtonRow("Soles", ERowKind::Toggle, { ButtonSpec{ "Soles", EAnimatrixAction::ToggleStageSoles } });
-			AddSlider("Sole height", EAnimatrixSetting::SoleHeight, 0.005, 0.05, 0.001, 1.0, "%.3f m");
-			AddSlider("Toe rise", EAnimatrixSetting::SoleToeRise, 0.0, 0.03, 0.001, 1.0, "%.3f m");
-			AddSlider("Heel elevation", EAnimatrixSetting::SoleHeelElevation, 0.0, 0.03, 0.001, 1.0, "%.3f m");
-			AddColourRow("Sole colour", 4, nullptr, EAnimatrixAction::None);
-			AddSlider("Sole gloss", EAnimatrixSetting::SoleGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
-			AddButtonRow("Upper", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::ShoeUpperNone }, ButtonSpec{ "Shoe", EAnimatrixAction::ShoeUpperShoe }, ButtonSpec{ "Open", EAnimatrixAction::ShoeUpperOpenToe }, ButtonSpec{ "Sandal", EAnimatrixAction::ShoeUpperSandal }, ButtonSpec{ "Boot", EAnimatrixAction::ShoeUpperBoot } });
-			AddSlider("Collar height", EAnimatrixSetting::ShoeCollarHeight, 0.02, 0.12, 0.001, 1.0, "%.3f m");
-			AddSlider("Boot height", EAnimatrixSetting::BootHeight, 0.08, 0.42, 0.001, 1.0, "%.3f m");
-			AddColourRow("Upper colour", 5, nullptr, EAnimatrixAction::None);
-			AddSlider("Upper gloss", EAnimatrixSetting::UpperGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
+			AddShoeGenerationControls(4, 5);
 			AddSlider("Cloth gloss", EAnimatrixSetting::ClothGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
 			if (clothOnlyRowCount < MAX_CLOTH_ONLY_ROWS) clothOnlyRows[clothOnlyRowCount++] = lastRow;
 			isBuildingClothing = false;
 		}
 
+
+		void AddShoeGenerationControls(int32 soleColourPart, int32 upperColourPart)
+		{
+			AddSlider("Sole height", EAnimatrixSetting::SoleHeight, 0.005, 0.05, 0.001, 1.0, "%.3f m");
+			AddSlider("Toe rise", EAnimatrixSetting::SoleToeRise, 0.0, 0.03, 0.001, 1.0, "%.3f m");
+			AddSlider("Heel elevation", EAnimatrixSetting::SoleHeelElevation, 0.0, 0.03, 0.001, 1.0, "%.3f m");
+			AddColourRow("Sole colour", soleColourPart, nullptr, EAnimatrixAction::None);
+			AddSlider("Sole gloss", EAnimatrixSetting::SoleGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
+			AddButtonRow("Upper", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::ShoeUpperNone }, ButtonSpec{ "Shoe", EAnimatrixAction::ShoeUpperShoe }, ButtonSpec{ "Open", EAnimatrixAction::ShoeUpperOpenToe }, ButtonSpec{ "Sandal", EAnimatrixAction::ShoeUpperSandal }, ButtonSpec{ "Boot", EAnimatrixAction::ShoeUpperBoot } });
+			AddSlider("Collar height", EAnimatrixSetting::ShoeCollarHeight, 0.02, 0.12, 0.001, 1.0, "%.3f m");
+			AddSlider("Boot height", EAnimatrixSetting::BootHeight, 0.08, 0.42, 0.001, 1.0, "%.3f m");
+			AddColourRow("Upper colour", upperColourPart, nullptr, EAnimatrixAction::None);
+			AddSlider("Upper gloss", EAnimatrixSetting::UpperGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
+		}
 
 		// Character Customization: the makeovers, undo and reset, and what the face has
 		void BuildFacePage()
@@ -1353,6 +1380,88 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			}
 		}
 
+		void BuildShoeDesignPage()
+		{
+			BeginPage(EPanelTab::ShoeDesign);
+			AddHeader("Shoe Design");
+			AddButtonRow("Camera", ERowKind::Choice, { ButtonSpec{ "Reset view", EAnimatrixAction::ShoeViewReset } });
+
+			AddHeader("Lower Leg");
+			AddButtonRow("Leg view", ERowKind::Choice, {
+				ButtonSpec{ "Opaque", EAnimatrixAction::ShoeLegOpaque },
+				ButtonSpec{ "Trans", EAnimatrixAction::ShoeLegTranslucent },
+				ButtonSpec{ "Tr+Wire", EAnimatrixAction::ShoeLegTranslucentWire },
+				ButtonSpec{ "Wire", EAnimatrixAction::ShoeLegWireframe },
+				ButtonSpec{ "Hidden", EAnimatrixAction::ShoeLegHidden }
+			});
+			AddButtonRow("Skeleton", ERowKind::Toggle, { ButtonSpec{ "Inner bones", EAnimatrixAction::ToggleShoeBones } });
+
+			AddHeader("Inspect");
+			AddButtonRow("Overlays", ERowKind::Toggle, {
+				ButtonSpec{ "Wireframe", EAnimatrixAction::ToggleShoeWireOverlay },
+				ButtonSpec{ "Normals", EAnimatrixAction::ToggleShoeNormals },
+				ButtonSpec{ "Winding", EAnimatrixAction::ToggleShoeWinding }
+			});
+			AddButtonRow("All layers", ERowKind::Choice, {
+				ButtonSpec{ "Opaque", EAnimatrixAction::ShoeLayersAllOpaque },
+				ButtonSpec{ "Trans", EAnimatrixAction::ShoeLayersAllTranslucent },
+				ButtonSpec{ "Wire", EAnimatrixAction::ShoeLayersAllWireframe }
+			});
+
+			AddHeader("Shoe Layers (click to cycle)");
+			const EAnimatrixAction layerActions[(int32)Apparel::EShoeLayer::Count] = {
+				EAnimatrixAction::ShoeLayerCycleSole,
+				EAnimatrixAction::ShoeLayerCycleUpperOuter,
+				EAnimatrixAction::ShoeLayerCycleUpperInner,
+				EAnimatrixAction::ShoeLayerCycleRimCaps,
+				EAnimatrixAction::ShoeLayerCycleCollarRim,
+				EAnimatrixAction::ShoeLayerCycleQuarterWalls,
+				EAnimatrixAction::ShoeLayerCycleBootShaft
+			};
+			for (int32 i = 0; i < (int32)Apparel::EShoeLayer::Count; i++)
+			{
+				cstr name = Apparel::ShoeLayerName((Apparel::EShoeLayer)i);
+				auto& valueCell = AddRow(name, ERowKind::Choice);
+				AddButton(valueCell.Widget(), ButtonSpec{ "Cycle", layerActions[i] }, 64);
+				shoeLayerTexts[i] = &AddText(valueCell.Widget(), "-", fontId, TEXT_INDENT);
+			}
+
+			AddHeader("Shoe Generation");
+			AddShoeGenerationControls(6, 7);
+
+			AddHeader("Mesh Diagnostics");
+			cstr diagNames[SHOE_DESIGN_LINES] = { "Totals", "Winding", "Sole lift", "Leg / Bones", "Keys" };
+			for (int32 i = 0; i < SHOE_DESIGN_LINES; i++)
+			{
+				shoeDesignTexts[i] = &AddReadOnly(diagNames[i]);
+			}
+			shoeDesignTexts[4]->SetText("Drag: free look, WASD: fly, Up/Down: rise/fall, Shift: fast, Wheel: zoom, R: reset");
+			EndPage();
+		}
+
+		void UpdateShoeDesignPage(const ShoeDesignTelemetry& info) override
+		{
+			shoeDesignShown = info;
+			char lines[SHOE_DESIGN_LINES][160];
+			SafeFormat(lines[0], "%d tris, %d verts", info.diagnostics.totalTriangles, info.diagnostics.totalVertices);
+			SafeFormat(lines[1], "out %d, in %d, degen %d", info.diagnostics.outwardWoundCount, info.diagnostics.inwardWoundCount, info.diagnostics.degenerateCount);
+			SafeFormat(lines[2], "%.3f m", info.soleLift);
+			SafeFormat(lines[3], "%s, bones %s", Apparel::LegDisplayModeName(info.legMode), info.showBones ? "on" : "off");
+			lines[4][0] = 0;
+			for (int32 i = 0; i < SHOE_DESIGN_LINES; i++)
+			{
+				if (i == 4) continue;
+				SetIfChanged(shoeDesignTexts[i], shoeDesignLines[i], lines[i]);
+			}
+			for (int32 i = 0; i < (int32)Apparel::EShoeLayer::Count; i++)
+			{
+				char buf[128];
+				const auto& ls = info.diagnostics.layers[i];
+				SafeFormat(buf, "%s (%d tris, in:%d)", Apparel::ShoeLayerRenderModeName(info.layerModes[i]), ls.triangleCount, ls.inwardWoundCount);
+				SetIfChanged(shoeLayerTexts[i], shoeLayerLines[i], buf);
+			}
+		}
+
 		// The toolbar at the top left of the screen: File, whose menu drops below it, then the tools of the modes, each a 32 x 32 icon
 		void BuildToolbar()
 		{
@@ -1372,6 +1481,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			weapons.SetImagePath(SWORD_ICON);
 			auto& cloth = AddButton(toolbar->Widget(), ButtonSpec{ "Cloth", EAnimatrixAction::ModeCloth }, TOOL_WIDTH);
 			cloth.SetImagePath(FLAG_ICON);
+			auto& shoe = AddButton(toolbar->Widget(), ButtonSpec{ "Shoe Design", EAnimatrixAction::ModeShoeDesign }, TOOL_WIDTH);
+			shoe.SetImagePath(SHOE_ICON);
 
 			fileMenu = &CreateDivision(frame->ClientArea().Widget());
 			fileMenu->Panel().SetDesc("Animatrix-FileMenu");
@@ -1399,7 +1510,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			{
 				if (locomotionRows[i]) locomotionRows[i]->Panel().SetCollapsed(mode != EAnimatrixMode::Locomotion);
 			}
-			SelectTab(mode == EAnimatrixMode::Face ? EPanelTab::Face : mode == EAnimatrixMode::Weapons ? EPanelTab::Weapons : mode == EAnimatrixMode::Cloth ? EPanelTab::Cloth : EPanelTab::Stage);
+			SelectTab(mode == EAnimatrixMode::Face ? EPanelTab::Face : mode == EAnimatrixMode::Weapons ? EPanelTab::Weapons : mode == EAnimatrixMode::Cloth ? EPanelTab::Cloth : mode == EAnimatrixMode::ShoeDesign ? EPanelTab::ShoeDesign : EPanelTab::Stage);
 			if (panel && mode != EAnimatrixMode::Locomotion) panel->Panel().SetCollapsed(false);
 			SyncClothingRows();
 		}
@@ -1440,6 +1551,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixAction::ModeFace: return FACE_ICON;
 			case EAnimatrixAction::ModeWeapons: return SWORD_ICON;
 			case EAnimatrixAction::ModeCloth: return FLAG_ICON;
+			case EAnimatrixAction::ModeShoeDesign: return SHOE_ICON;
 			default: return nullptr;
 			}
 		}
@@ -1827,10 +1939,46 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				{
 					buttons[i]->SetPressedNoCallback(buttonTab == (int32)selectedTab);
 				}
-				else if (buttonActions[i] == EAnimatrixAction::ModeLocomotion || buttonActions[i] == EAnimatrixAction::ModeFace || buttonActions[i] == EAnimatrixAction::ModeWeapons || buttonActions[i] == EAnimatrixAction::ModeCloth)
+				else if (buttonActions[i] == EAnimatrixAction::ModeLocomotion || buttonActions[i] == EAnimatrixAction::ModeFace || buttonActions[i] == EAnimatrixAction::ModeWeapons || buttonActions[i] == EAnimatrixAction::ModeCloth || buttonActions[i] == EAnimatrixAction::ModeShoeDesign)
 				{
-					EAnimatrixMode buttonMode = buttonActions[i] == EAnimatrixAction::ModeFace ? EAnimatrixMode::Face : buttonActions[i] == EAnimatrixAction::ModeWeapons ? EAnimatrixMode::Weapons : buttonActions[i] == EAnimatrixAction::ModeCloth ? EAnimatrixMode::Cloth : EAnimatrixMode::Locomotion;
+					EAnimatrixMode buttonMode = buttonActions[i] == EAnimatrixAction::ModeFace ? EAnimatrixMode::Face : buttonActions[i] == EAnimatrixAction::ModeWeapons ? EAnimatrixMode::Weapons : buttonActions[i] == EAnimatrixAction::ModeCloth ? EAnimatrixMode::Cloth : buttonActions[i] == EAnimatrixAction::ModeShoeDesign ? EAnimatrixMode::ShoeDesign : EAnimatrixMode::Locomotion;
 					buttons[i]->SetPressedNoCallback(buttonMode == mode);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ShoeLegOpaque)
+				{
+					buttons[i]->SetPressedNoCallback(shoeDesignShown.legMode == Apparel::ELegDisplayMode::Opaque);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ShoeLegTranslucent)
+				{
+					buttons[i]->SetPressedNoCallback(shoeDesignShown.legMode == Apparel::ELegDisplayMode::Translucent);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ShoeLegTranslucentWire)
+				{
+					buttons[i]->SetPressedNoCallback(shoeDesignShown.legMode == Apparel::ELegDisplayMode::TranslucentWire);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ShoeLegWireframe)
+				{
+					buttons[i]->SetPressedNoCallback(shoeDesignShown.legMode == Apparel::ELegDisplayMode::Wireframe);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ShoeLegHidden)
+				{
+					buttons[i]->SetPressedNoCallback(shoeDesignShown.legMode == Apparel::ELegDisplayMode::Hidden);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ToggleShoeBones)
+				{
+					buttons[i]->SetPressedNoCallback(shoeDesignShown.showBones);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ToggleShoeNormals)
+				{
+					buttons[i]->SetPressedNoCallback(shoeDesignShown.showNormals);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ToggleShoeWinding)
+				{
+					buttons[i]->SetPressedNoCallback(shoeDesignShown.showWinding);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::ToggleShoeWireOverlay)
+				{
+					buttons[i]->SetPressedNoCallback(shoeDesignShown.showWireframeOverlay);
 				}
 				else if (buttonActions[i] == EAnimatrixAction::ToggleClothWind)
 				{
@@ -1968,7 +2116,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			{
 				if (sliders[i].tuning == EWalkTuning::None && sliders[i].setting == setting)
 				{
-					return TryGetPointOnSlider(sliders[i], fraction, point);
+					if (TryGetPointOnSlider(sliders[i], fraction, point)) return true;
 				}
 			}
 

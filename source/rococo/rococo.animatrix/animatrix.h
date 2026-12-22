@@ -13,6 +13,7 @@
 #include <rococo.strings.h>
 #include <rococo.face.h>
 #include <rococo.apparel.h>
+#include <rococo.apparel.rendering.h>
 
 namespace Rococo
 {
@@ -273,7 +274,8 @@ namespace Rococo::Animatrix
 		Shirt = 4, // Live tailored shirt fit and sleeve colour on the runner
 		Face = 5,  // Character Customization: the landmark nodes and the makeovers. Shown by the Face tool of the toolbar, not by a tab
 		Weapons = 6, // The Weapons mode: weapon, guard and swing. Shown by the Weapons tool of the toolbar, not by a tab
-		Cloth = 7    // The Cloth mode: the wind and the cloth. Shown by the Cloth tool of the toolbar, not by a tab
+		Cloth = 7,   // The Cloth mode: the wind and the cloth. Shown by the Cloth tool of the toolbar, not by a tab
+		ShoeDesign = 8 // The Shoe Design mode: close-up lower leg, shoe layers, normals, winding and shoe generation controls
 	};
 
 	// The apparel style settings and enums now live in rococo.apparel (rococo.apparel.h), which drafts, fits and skins the shoes, shirts and trousers.
@@ -294,7 +296,8 @@ namespace Rococo::Animatrix
 		Locomotion = 0,   // The walk on the track, with the Stage, Walk, Run/Sprint and Torso/Arms tabs
 		Face = 1,         // Character Customization: the walk stops, she stands at the start in her bind pose, and the camera looks at her face, which the left button sculpts
 		Weapons = 2,      // Weapons: a scene of its own, not the track's, in which she stands in a fighting stance, holds a weapon in a guard and swings it. Locomotion is frozen as it was while this shows
-		Cloth = 3         // Cloth: a scene of its own, a square cloth anchored on the beam of a gallows, blown by a gusting wind. The other scenes are frozen as they were while this shows
+		Cloth = 3,        // Cloth: a scene of its own, a square cloth anchored on the beam of a gallows, blown by a gusting wind. The other scenes are frozen as they were while this shows
+		ShoeDesign = 4    // Shoe Design: close-up of the lower leg beneath the knee with free WASD + mouse look, shoe layers, normals, winding and shoe generation controls
 	};
 
 	// The parameters of the walk, the run and the sprint that are best judged by eye, each a field of IK::WalkSettings that the panel gives a slider on the tab of GetWalkTuning(...).tab.
@@ -953,6 +956,53 @@ namespace Rococo::Animatrix
 
 	[[nodiscard]] IClothStage* CreateClothStage(Platform& platform);
 
+	// ---- animatrix.shoe.stage.cpp ----
+
+	// Live state of the Shoe Design stage, read by the GUI panel
+	struct ShoeDesignTelemetry
+	{
+		bool isActive = false;
+		bool hasDoll = false;
+		float soleLift = 0;
+		Apparel::ELegDisplayMode legMode = Apparel::ELegDisplayMode::Opaque;
+		bool showBones = false;
+		bool showNormals = false;
+		bool showWinding = false;
+		bool showWireframeOverlay = false;
+		Apparel::EShoeLayerRenderMode layerModes[(int32)Apparel::EShoeLayer::Count];
+		Apparel::ShoeMeshDiagnostics diagnostics;
+	};
+
+	// Thin stage shell for Shoe Design: close-up free camera around the lower leg and foot, delegating all geometry, layers, bones and overlays to Apparel::IShoeStudioRenderer
+	ROCOCO_INTERFACE IShoeStage
+	{
+		virtual void Build(const AnimatrixConfig& config) = 0;
+		virtual void Activate() = 0;
+		virtual void Deactivate() = 0;
+		[[nodiscard]] virtual bool IsActive() const = 0;
+		virtual void Update(Seconds dt) = 0;
+
+		virtual void SetSolesSettings(const ShoeSettings& settings) = 0;
+		virtual void CycleLayerMode(Apparel::EShoeLayer layer) = 0;
+		virtual void SetAllLayersMode(Apparel::EShoeLayerRenderMode mode) = 0;
+		virtual void SetLegMode(Apparel::ELegDisplayMode mode) = 0;
+		virtual void SetShowBones(bool show) = 0;
+		virtual void SetShowNormals(bool show) = 0;
+		virtual void SetShowWinding(bool show) = 0;
+		virtual void SetShowWireframeOverlay(bool show) = 0;
+
+		virtual void ResetView() = 0;
+		virtual void MoveView(float forward, float right, float up, float metresPerSecond, float realSeconds) = 0;
+		virtual void DragView(int32 dx, int32 dy) = 0;
+		virtual void RotateViewBy(Degrees yaw) = 0;
+		virtual void ZoomBy(int32 clicks) = 0;
+
+		virtual void GetTelemetry(OUT ShoeDesignTelemetry& telemetry) const = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] IShoeStage* CreateShoeStage(Platform& platform);
+
 	// ---- The boxer's footwork, the attack dummy and the fighter AI: Rococo::Dolls::Weapons, rococo.dolls.weapons.footwork.cpp and rococo.dolls.weapons.dummy.cpp ----
 
 	using Dolls::Weapons::FootworkPose;
@@ -1175,6 +1225,27 @@ namespace Rococo::Animatrix
 		ShoeUpperOpenToe,
 		ShoeUpperSandal,
 		ShoeUpperBoot,
+		ModeShoeDesign,
+		ShoeViewReset,
+		ShoeLegOpaque,
+		ShoeLegTranslucent,
+		ShoeLegTranslucentWire,
+		ShoeLegWireframe,
+		ShoeLegHidden,
+		ToggleShoeBones,
+		ToggleShoeNormals,
+		ToggleShoeWinding,
+		ToggleShoeWireOverlay,
+		ShoeLayersAllOpaque,
+		ShoeLayersAllTranslucent,
+		ShoeLayersAllWireframe,
+		ShoeLayerCycleSole,
+		ShoeLayerCycleUpperOuter,
+		ShoeLayerCycleUpperInner,
+		ShoeLayerCycleRimCaps,
+		ShoeLayerCycleCollarRim,
+		ShoeLayerCycleQuarterWalls,
+		ShoeLayerCycleBootShaft
 };
 
 	// The values the panel's sliders set
@@ -1299,6 +1370,7 @@ namespace Rococo::Animatrix
 		virtual void UpdateWeaponsPage(const WeaponTelemetry& info) = 0;
 		// Refreshes the Cloth page
 		virtual void UpdateClothPage(const ClothTelemetry& info) = 0;
+		virtual void UpdateShoeDesignPage(const ShoeDesignTelemetry& info) = 0;
 
 		virtual void Free() = 0;
 	};
@@ -1403,6 +1475,7 @@ namespace Rococo::Animatrix
 		virtual void GetWeaponTelemetry(WeaponTelemetry& telemetry) const = 0;
 		// What the Cloth mode shows
 		virtual void GetClothTelemetry(ClothTelemetry& telemetry) const = 0;
+		virtual void GetShoeDesignTelemetry(ShoeDesignTelemetry& telemetry) const = 0;
 	};
 
 	// Runs the self-tests on the app, reporting to the self-test log. The options are those the app was started with. Returns the number of checks that failed

@@ -21,6 +21,10 @@
 namespace Rococo
 {
 	struct Platform;
+	namespace Graphics
+	{
+		DECLARE_ROCOCO_INTERFACE ISceneBuilder;
+	}
 }
 
 namespace Rococo::Apparel
@@ -218,4 +222,51 @@ namespace Rococo::Apparel
 
 	// Releases the doll dresser component table. Call it after the platform has gone, as the component tables must outlive the ECS that references them
 	ROCOCO_APPAREL_RENDERING_API void ReleaseDollDresserComponents();
+
+	// ---- Shoe Design Studio renderer (rococo.apparel.rendering.shoestudio.cpp) ----
+
+	// How the lower leg beneath the knee is displayed in the Shoe Design stage
+	enum class ELegDisplayMode : int32
+	{
+		Opaque = 0,
+		Translucent = 1,
+		TranslucentWire = 2,
+		Wireframe = 3,
+		Hidden = 4
+	};
+
+	[[nodiscard]] ROCOCO_APPAREL_RENDERING_API cstr LegDisplayModeName(ELegDisplayMode mode);
+
+	// Owns the lower-leg-only doll body, inner bone visualizer, per-layer shoe meshes, and normal/winding/wireframe overlays for the Shoe Design stage
+	ROCOCO_INTERFACE IShoeStudioRenderer
+	{
+		virtual void SetDoll(const DollDescription& doll) = 0;
+		virtual void SetShoeSettings(const ShoeSettings& settings) = 0;
+		virtual void SetLayerMode(EShoeLayer layer, EShoeLayerRenderMode mode) = 0;
+		[[nodiscard]] virtual EShoeLayerRenderMode LayerMode(EShoeLayer layer) const = 0;
+		virtual void SetAllLayersMode(EShoeLayerRenderMode mode) = 0;
+		virtual void SetLegMode(ELegDisplayMode mode) = 0;
+		[[nodiscard]] virtual ELegDisplayMode LegMode() const = 0;
+		virtual void SetShowBones(bool show) = 0;
+		[[nodiscard]] virtual bool ShowBones() const = 0;
+		virtual void SetShowNormals(bool show) = 0;
+		[[nodiscard]] virtual bool ShowNormals() const = 0;
+		virtual void SetShowWinding(bool show) = 0;
+		[[nodiscard]] virtual bool ShowWinding() const = 0;
+		virtual void SetShowWireframeOverlay(bool show) = 0;
+		[[nodiscard]] virtual bool ShowWireframeOverlay() const = 0;
+		// Rebuilds any dirty body, shoe layer, bone or overlay meshes
+		virtual void RebuildIfDirty() = 0;
+		// Adds all active entities (lower leg, bones, shoe layers, overlays) to the scene builder
+		virtual void AddToScene(Graphics::ISceneBuilder& sb) const = 0;
+		virtual void GetDiagnostics(OUT ShoeMeshDiagnostics& outDiag) const = 0;
+		// World-space centre and length of the focused foot (left foot, or fallback origin) for close-up camera framing
+		virtual void GetFocusFoot(OUT Vec3& outCentre, OUT float& outLength) const = 0;
+		[[nodiscard]] virtual float SoleLift() const = 0;
+		[[nodiscard]] virtual bool HasDoll() const = 0;
+		virtual void Clear() = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] ROCOCO_APPAREL_RENDERING_API IShoeStudioRenderer* CreateShoeStudioRenderer(Platform& platform);
 }

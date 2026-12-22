@@ -8,6 +8,7 @@
 #include <rococo.dolls.ik.h>
 #include <vector>
 #include <algorithm>
+#include <unordered_set>
 #include <math.h>
 
 // Procedural shoe soles, shoes, sandals and boots (rococo.apparel), behind IShoeGeometry (rococo.apparel.h).
@@ -2453,6 +2454,259 @@ namespace Rococo::Apparel
 			return count > 0 ? hiddenFootTriangles.data() : nullptr;
 		}
 
+		static void EmitRibbonSegment(const Vec3& a, const Vec3& b, float halfWidth, RGBAb colour, IApparelDrawSink& sink)
+		{
+			Vec3 d = b - a;
+			float len = Length(d);
+			if (len < 1.0e-6f) return;
+			Vec3 dir = d * (1.0f / len);
+			Vec3 ref = fabsf(dir.z) < 0.9f ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 };
+			Vec3 u = NormalizeOr(Cross(dir, ref), Vec3{ 0, 1, 0 }) * halfWidth;
+			Vec3 v = NormalizeOr(Cross(dir, u), Vec3{ 0, 0, 1 }) * halfWidth;
+
+			auto emitQuad = [&](const Vec3& offset)
+			{
+				Vec3 n = NormalizeOr(Cross(dir, offset), Vec3{ 0, 0, 1 });
+				Vec3 q[4] = { a - offset, b - offset, b + offset, a + offset };
+				GarmentMaterial mat;
+				mat.colour = RGBAb(colour.red, colour.green, colour.blue, 0);
+				mat.gloss = 0.0f;
+				mat.keepsTextures = false;
+
+				auto makeCorner = [&](const Vec3& p, const Vec3& norm)
+				{
+					GarmentDrawCorner c;
+					c.position = p;
+					c.normal = norm;
+					c.uv = Vec2{ 0, 0 };
+					c.material = mat;
+					return c;
+				};
+
+				// Front and back faces so the ribbon is visible from every angle
+				sink.AddTriangle(makeCorner(q[0], n), makeCorner(q[1], n), makeCorner(q[2], n));
+				sink.AddTriangle(makeCorner(q[0], n), makeCorner(q[2], n), makeCorner(q[3], n));
+				sink.AddTriangle(makeCorner(q[0], -n), makeCorner(q[2], -n), makeCorner(q[1], -n));
+				sink.AddTriangle(makeCorner(q[0], -n), makeCorner(q[3], -n), makeCorner(q[2], -n));
+			};
+
+			emitQuad(u);
+			emitQuad(v);
+		}
+
+		void ActiveSingleSided(OUT const Vec3*& pos, OUT const Vec3*& nrm, OUT size_t& count) const
+		{
+			size_t n = bindCorners.size();
+			if (!posedCorners.empty() && posedCorners.size() == 2 * n && posedNormals.size() == 2 * n)
+			{
+				pos = posedCorners.data();
+				nrm = posedNormals.data();
+				count = n;
+			}
+			else
+			{
+				pos = bindCorners.data();
+				nrm = bindNormals.data();
+				count = n;
+			}
+		}
+
+		void GetDiagnostics(OUT ShoeMeshDiagnostics& outDiag) const override
+		{
+			outDiag = ShoeMeshDiagnostics();
+			if (!isBuilt) return;
+
+			const Vec3* pos = nullptr;
+			const Vec3* nrm = nullptr;
+			size_t n = 0;
+			ActiveSingleSided(pos, nrm, n);
+			if (!pos || !nrm || n < 3) return;
+
+			for (size_t i = 0; i + 2 < n; i += 3)
+			{
+				int32 layerIdx = i < cornerGroup.size() ? (int32)cornerGroup[i] : 0;
+				if (layerIdx < 0 || layerIdx >= (int32)EShoeLayer::Count) layerIdx = 0;
+
+				auto& ls = outDiag.layers[layerIdx];
+				ls.triangleCount++;
+				ls.vertexCount += 3;
+				outDiag.totalTriangles++;
+				outDiag.totalVertices += 3;
+
+				Vec3 fn = Cross(pos[i + 1] - pos[i], pos[i + 2] - pos[i]);
+				float fnLen = Length(fn);
+				if (fnLen < 1.0e-8f)
+				{
+					ls.degenerateCount++;
+					outDiag.degenerateCount++;
+				}
+				else
+				{
+					Vec3 avgN = nrm[i] + nrm[i + 1] + nrm[i + 2];
+					// Rococo clockwise front faces have Cross(b - a, c - a) opposite to outward normal
+					if (Dot(fn, avgN) < 0.0f)
+					{
+						ls.outwardWoundCount++;
+						outDiag.outwardWoundCount++;
+					}
+					else
+					{
+						ls.inwardWoundCount++;
+						outDiag.inwardWoundCount++;
+					}
+				}
+			}
+
+			for (int32 side = 0; side < 2; side++)
+			{
+				const auto& f = feet[side];
+				float midS = 0.5f * (f.heelS + f.toeS);
+				Vec3 centre = f.forward * midS + f.lateral * f.centreT + f.up * (f.lowestZ + 0.04f);
+				if (side == 0)
+				{
+					outDiag.leftFootCentre = centre;
+					outDiag.leftFootLength = f.Length();
+				}
+				else
+				{
+					outDiag.rightFootCentre = centre;
+					outDiag.rightFootLength = f.Length();
+				}
+			}
+		}
+
+		void WriteLayerDrawCorners(EShoeLayer layer, const ShoeSettings& shoeSettings, bool windingColourMode, IApparelDrawSink& sink) const override
+		{
+			if (!isBuilt) return;
+			int32 targetGroup = (int32)layer;
+			const Vec3* pos = nullptr;
+			const Vec3* nrm = nullptr;
+			size_t n = 0;
+			ActiveSingleSided(pos, nrm, n);
+			if (!pos || !nrm || n < 3) return;
+
+			for (int32 pass = 0; pass < 2; pass++)
+			{
+				for (size_t i = 0; i + 2 < n; i += 3)
+				{
+					if (i >= cornerGroup.size() || (int32)cornerGroup[i] != targetGroup) continue;
+
+					RGBAb windingCol(48, 205, 88, 0);
+					if (windingColourMode)
+					{
+						if (pass == 1)
+						{
+							windingCol = RGBAb(58, 118, 218, 0);
+						}
+						else
+						{
+							Vec3 fn = Cross(pos[i + 1] - pos[i], pos[i + 2] - pos[i]);
+							float fnLen = Length(fn);
+							if (fnLen < 1.0e-8f)
+							{
+								windingCol = RGBAb(240, 220, 48, 0);
+							}
+							else
+							{
+								Vec3 avgN = nrm[i] + nrm[i + 1] + nrm[i + 2];
+								windingCol = Dot(fn, avgN) < 0.0f ? RGBAb(48, 205, 88, 0) : RGBAb(232, 48, 48, 0);
+							}
+						}
+					}
+
+					const int32 order[3] = { 0, pass == 0 ? 1 : 2, pass == 0 ? 2 : 1 };
+					GarmentDrawCorner c[3];
+					for (int32 j = 0; j < 3; j++)
+					{
+						size_t k = i + (size_t)order[j];
+						c[j].position = pos[k];
+						c[j].normal = pass == 0 ? nrm[k] : -nrm[k];
+						c[j].uv = k < cornerUVs.size() ? cornerUVs[k] : Vec2{ 0, 0 };
+						c[j].material = GarmentMaterial();
+						if (windingColourMode)
+						{
+							c[j].material.colour = windingCol;
+							c[j].material.gloss = 0.08f;
+						}
+						else
+						{
+							bool isUpper = k < cornerUpper.size() && cornerUpper[k] != 0;
+							float ao = k < cornerAO.size() ? cornerAO[k] : 1.0f;
+							c[j].material.colour = ShoeCornerColour(shoeSettings, isUpper, ao);
+							c[j].material.gloss = k < cornerGloss.size() ? cornerGloss[k] : 0.0f;
+						}
+						c[j].material.keepsTextures = false;
+					}
+					sink.AddTriangle(c[0], c[1], c[2]);
+				}
+			}
+		}
+
+		void WriteLayerWireframe(EShoeLayer layer, float ribbonHalfWidth, RGBAb colour, IApparelDrawSink& sink) const override
+		{
+			if (!isBuilt) return;
+			int32 targetGroup = (int32)layer;
+			const Vec3* pos = nullptr;
+			const Vec3* nrm = nullptr;
+			size_t n = 0;
+			ActiveSingleSided(pos, nrm, n);
+			if (!pos || !nrm || n < 3) return;
+
+			float hw = max(ribbonHalfWidth, 0.00015f);
+			auto quantHash = [](const Vec3& p) -> uint64
+			{
+				uint64 hx = (uint64)(int64)floorf(p.x * 10000.0f + 0.5f) & 0x1FFFFFull;
+				uint64 hy = (uint64)(int64)floorf(p.y * 10000.0f + 0.5f) & 0x1FFFFFull;
+				uint64 hz = (uint64)(int64)floorf(p.z * 10000.0f + 0.5f) & 0x1FFFFFull;
+				return (hx << 42) | (hy << 21) | hz;
+			};
+
+			std::unordered_set<uint64> seenEdges;
+			for (size_t i = 0; i + 2 < n; i += 3)
+			{
+				if (i >= cornerGroup.size() || (int32)cornerGroup[i] != targetGroup) continue;
+				for (int32 e = 0; e < 3; e++)
+				{
+					const Vec3& a = pos[i + (size_t)e];
+					const Vec3& b = pos[i + (size_t)((e + 1) % 3)];
+					uint64 ha = quantHash(a);
+					uint64 hb = quantHash(b);
+					if (ha > hb) std::swap(ha, hb);
+					uint64 edgeKey = ha ^ (hb * 0x9E3779B97F4A7C15ull);
+					if (seenEdges.insert(edgeKey).second)
+					{
+						EmitRibbonSegment(a, b, hw, colour, sink);
+					}
+				}
+			}
+		}
+
+		void WriteNormalsOverlay(const uint8 layerMask[(int32)EShoeLayer::Count], float normalLength, float ribbonHalfWidth, IApparelDrawSink& sink) const override
+		{
+			if (!isBuilt || !layerMask) return;
+			const Vec3* pos = nullptr;
+			const Vec3* nrm = nullptr;
+			size_t n = 0;
+			ActiveSingleSided(pos, nrm, n);
+			if (!pos || !nrm || n < 3) return;
+
+			float len = clamp(normalLength, 0.002f, 0.05f);
+			float hw = max(ribbonHalfWidth, 0.00015f);
+
+			for (size_t i = 0; i + 2 < n; i += 3)
+			{
+				int32 layerIdx = i < cornerGroup.size() ? (int32)cornerGroup[i] : 0;
+				if (layerIdx < 0 || layerIdx >= (int32)EShoeLayer::Count || !layerMask[layerIdx]) continue;
+
+				Vec3 centroid = (pos[i] + pos[i + 1] + pos[i + 2]) * (1.0f / 3.0f);
+				Vec3 avgN = NormalizeOr(nrm[i] + nrm[i + 1] + nrm[i + 2], Vec3{ 0, 0, 1 });
+				Vec3 fn = Cross(pos[i + 1] - pos[i], pos[i + 2] - pos[i]);
+				// Cyan for properly wound outward normals, bright red if winding disagrees with normal
+				RGBAb col = Dot(fn, avgN) < 0.0f ? RGBAb(60, 230, 245, 0) : RGBAb(245, 50, 50, 0);
+				EmitRibbonSegment(centroid, centroid + avgN * len, hw, col, sink);
+			}
+		}
+
 		void Clear() override
 		{
 			isBuilt = false;
@@ -2475,6 +2729,33 @@ namespace Rococo::Apparel
 
 		void Free() override { delete this; }
 	};
+
+	cstr ShoeLayerName(EShoeLayer layer)
+	{
+		switch (layer)
+		{
+		case EShoeLayer::Sole: return "Sole";
+		case EShoeLayer::UpperOuter: return "Upper Outer";
+		case EShoeLayer::UpperInner: return "Upper Inner";
+		case EShoeLayer::RimCaps: return "Rim Caps";
+		case EShoeLayer::CollarRim: return "Collar Rim";
+		case EShoeLayer::QuarterWalls: return "Quarter Walls";
+		case EShoeLayer::BootShaft: return "Boot Shaft";
+		default: return "Unknown";
+		}
+	}
+
+	cstr ShoeLayerRenderModeName(EShoeLayerRenderMode mode)
+	{
+		switch (mode)
+		{
+		case EShoeLayerRenderMode::Opaque: return "Opaque";
+		case EShoeLayerRenderMode::Translucent: return "Translucent";
+		case EShoeLayerRenderMode::Wireframe: return "Wireframe";
+		case EShoeLayerRenderMode::Hidden: return "Hidden";
+		default: return "Unknown";
+		}
+	}
 
 	IShoeGeometry* CreateShoeGeometry()
 	{

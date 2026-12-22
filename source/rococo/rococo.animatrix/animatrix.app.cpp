@@ -116,6 +116,7 @@ namespace
 		AutoFree<IAnimatrixGui> gui;
 		AutoFree<IWeaponStage> weaponStage; // The scene of the Weapons mode, its own and apart from the track's
 		AutoFree<IClothStage> clothStage;   // The scene of the Cloth mode, its own and apart from the others
+		AutoFree<IShoeStage> shoeStage;     // The scene of the Shoe Design mode, close-up lower leg and shoe inspector
 
 		AnimatrixConfig config;
 		Dolls::IK::WalkSettings presetWalk; // The walk of the preset as it was loaded, to which Reset to preset takes the sliders back
@@ -184,6 +185,7 @@ namespace
 			stage = CreateStage(platform);
 			weaponStage = CreateWeaponStage(platform);
 			clothStage = CreateClothStage(platform);
+			shoeStage = CreateShoeStage(platform);
 			gui = CreateAnimatrixGui(platform, *this);
 
 			// The cloth of the Cloth mode is a material of HV's, !textures/hv/materials/hi-rez/fabric.sexml, which is in the cooked assets, as mhost takes it
@@ -519,6 +521,9 @@ namespace
 			if (wasWeapons) weaponStage->Activate();
 			clothStage->Build(config);
 			if (mode == EAnimatrixMode::Cloth) clothStage->Activate(); // The track's stage may have taken the scene back as it rebuilt
+			if (mode == EAnimatrixMode::ShoeDesign) shoeStage->Activate();
+			shoeStage->Build(config);
+			if (mode == EAnimatrixMode::ShoeDesign) shoeStage->Activate();
 			char verb[128];
 			SafeFormat(verb, "%s: %s", why, isRebuilt ? "stage rebuilt from" : "walk applied live from");
 			ReportDollError(verb);
@@ -594,6 +599,7 @@ namespace
 			stage->SetSolesSettings(soles);
 			weaponStage->SetSolesSettings(soles);
 			clothStage->SetSolesSettings(soles);
+			shoeStage->SetSolesSettings(soles);
 			clothStage->SetClothGloss(config.clothing.cloth);
 		}
 
@@ -818,6 +824,10 @@ namespace
 			{
 				clothStage->Update(dt);
 			}
+			else if (mode == EAnimatrixMode::ShoeDesign)
+			{
+				shoeStage->Update(dt);
+			}
 			else
 			{
 				stage->Update(dt);
@@ -857,6 +867,17 @@ namespace
 					clothStage->MoveView(forward, right, up, speed, realSeconds);
 				}
 			}
+			else if (mode == EAnimatrixMode::ShoeDesign)
+			{
+				float forward = (freeForwardKey ? 1.0f : 0.0f) - (freeBackKey ? 1.0f : 0.0f);
+				float right = (freeRightKey ? 1.0f : 0.0f) - (freeLeftKey ? 1.0f : 0.0f);
+				float up = (freeUpKey ? 1.0f : 0.0f) - (freeDownKey ? 1.0f : 0.0f);
+				if (forward != 0 || right != 0 || up != 0)
+				{
+					float speed = 0.6f * (isShiftHeld ? FREE_CAMERA_FAST_MULTIPLIER : 1.0f);
+					shoeStage->MoveView(forward, right, up, speed, realSeconds);
+				}
+			}
 
 			float direction = (turnLeftKeys != 0 ? 1.0f : 0.0f) - (turnRightKeys != 0 ? 1.0f : 0.0f);
 			if (direction != 0)
@@ -864,6 +885,7 @@ namespace
 				Degrees turn{ direction * KEY_TURN_DEGREES_PER_SECOND * realSeconds };
 				if (mode == EAnimatrixMode::Weapons) weaponStage->RotateViewBy(turn);
 				else if (mode == EAnimatrixMode::Cloth) clothStage->RotateViewBy(turn);
+				else if (mode == EAnimatrixMode::ShoeDesign) shoeStage->RotateViewBy(turn);
 				else stage->RotateViewBy(turn);
 			}
 		}
@@ -899,6 +921,9 @@ namespace
 			ClothTelemetry ct{};
 			clothStage->GetTelemetry(ct);
 			gui->UpdateClothPage(ct);
+			ShoeDesignTelemetry st;
+			shoeStage->GetTelemetry(st);
+			gui->UpdateShoeDesignPage(st);
 			gui->Update(t, walk, name, status);
 			UpdateHighlight();
 		}
@@ -1135,6 +1160,7 @@ namespace
 				stage->SetSolesSettings(s);
 				weaponStage->SetSolesSettings(s);
 				clothStage->SetSolesSettings(s);
+				shoeStage->SetSolesSettings(s);
 			}
 			break;
 			case EAnimatrixAction::ToggleStageSoles:
@@ -1234,6 +1260,27 @@ namespace
 			case EAnimatrixAction::ModeFace: SetMode(EAnimatrixMode::Face); break;
 			case EAnimatrixAction::ModeWeapons: SetMode(EAnimatrixMode::Weapons); break;
 			case EAnimatrixAction::ModeCloth: SetMode(EAnimatrixMode::Cloth); break;
+			case EAnimatrixAction::ModeShoeDesign: SetMode(EAnimatrixMode::ShoeDesign); break;
+			case EAnimatrixAction::ShoeViewReset: shoeStage->ResetView(); ReleaseCameraKeys(); break;
+			case EAnimatrixAction::ShoeLegOpaque: shoeStage->SetLegMode(Apparel::ELegDisplayMode::Opaque); break;
+			case EAnimatrixAction::ShoeLegTranslucent: shoeStage->SetLegMode(Apparel::ELegDisplayMode::Translucent); break;
+			case EAnimatrixAction::ShoeLegTranslucentWire: shoeStage->SetLegMode(Apparel::ELegDisplayMode::TranslucentWire); break;
+			case EAnimatrixAction::ShoeLegWireframe: shoeStage->SetLegMode(Apparel::ELegDisplayMode::Wireframe); break;
+			case EAnimatrixAction::ShoeLegHidden: shoeStage->SetLegMode(Apparel::ELegDisplayMode::Hidden); break;
+			case EAnimatrixAction::ToggleShoeBones: { ShoeDesignTelemetry st; shoeStage->GetTelemetry(st); shoeStage->SetShowBones(!st.showBones); break; }
+			case EAnimatrixAction::ToggleShoeNormals: { ShoeDesignTelemetry st; shoeStage->GetTelemetry(st); shoeStage->SetShowNormals(!st.showNormals); break; }
+			case EAnimatrixAction::ToggleShoeWinding: { ShoeDesignTelemetry st; shoeStage->GetTelemetry(st); shoeStage->SetShowWinding(!st.showWinding); break; }
+			case EAnimatrixAction::ToggleShoeWireOverlay: { ShoeDesignTelemetry st; shoeStage->GetTelemetry(st); shoeStage->SetShowWireframeOverlay(!st.showWireframeOverlay); break; }
+			case EAnimatrixAction::ShoeLayersAllOpaque: shoeStage->SetAllLayersMode(Apparel::EShoeLayerRenderMode::Opaque); break;
+			case EAnimatrixAction::ShoeLayersAllTranslucent: shoeStage->SetAllLayersMode(Apparel::EShoeLayerRenderMode::Translucent); break;
+			case EAnimatrixAction::ShoeLayersAllWireframe: shoeStage->SetAllLayersMode(Apparel::EShoeLayerRenderMode::Wireframe); break;
+			case EAnimatrixAction::ShoeLayerCycleSole: shoeStage->CycleLayerMode(Apparel::EShoeLayer::Sole); break;
+			case EAnimatrixAction::ShoeLayerCycleUpperOuter: shoeStage->CycleLayerMode(Apparel::EShoeLayer::UpperOuter); break;
+			case EAnimatrixAction::ShoeLayerCycleUpperInner: shoeStage->CycleLayerMode(Apparel::EShoeLayer::UpperInner); break;
+			case EAnimatrixAction::ShoeLayerCycleRimCaps: shoeStage->CycleLayerMode(Apparel::EShoeLayer::RimCaps); break;
+			case EAnimatrixAction::ShoeLayerCycleCollarRim: shoeStage->CycleLayerMode(Apparel::EShoeLayer::CollarRim); break;
+			case EAnimatrixAction::ShoeLayerCycleQuarterWalls: shoeStage->CycleLayerMode(Apparel::EShoeLayer::QuarterWalls); break;
+			case EAnimatrixAction::ShoeLayerCycleBootShaft: shoeStage->CycleLayerMode(Apparel::EShoeLayer::BootShaft); break;
 			case EAnimatrixAction::ClothReset: clothStage->ResetCloth(); break;
 			case EAnimatrixAction::ClothViewReset: clothStage->ResetView(); ReleaseCameraKeys(); break;
 			case EAnimatrixAction::ToggleClothWind:
@@ -1460,6 +1507,7 @@ namespace
 				stage->SetSolesSettings(s);
 				weaponStage->SetSolesSettings(s);
 				clothStage->SetSolesSettings(s);
+				shoeStage->SetSolesSettings(s);
 				return;
 			}
 			if (part == 4)
@@ -1471,6 +1519,7 @@ namespace
 				stage->SetSolesSettings(s);
 				weaponStage->SetSolesSettings(s);
 				clothStage->SetSolesSettings(s);
+				shoeStage->SetSolesSettings(s);
 				return;
 			}
 			if (part == 3)
@@ -1548,6 +1597,7 @@ namespace
 				stage->SetSolesSettings(s);
 				weaponStage->SetSolesSettings(s);
 				clothStage->SetSolesSettings(s);
+				shoeStage->SetSolesSettings(s);
 				break;
 			}
 			case EAnimatrixSetting::ShirtGloss:
@@ -1602,6 +1652,8 @@ namespace
 			if (wasWeapons && mode == EAnimatrixMode::Weapons) weaponStage->Activate();
 			clothStage->Build(config);
 			if (mode == EAnimatrixMode::Cloth) clothStage->Activate(); // The track's stage may have taken the scene back as it rebuilt
+			shoeStage->Build(config);
+			if (mode == EAnimatrixMode::ShoeDesign) shoeStage->Activate();
 		}
 
 		// The doll was built afresh: her face is bound to its new mesh, keeping the makeover she wore, and the face view is put back if it was on
@@ -1688,6 +1740,12 @@ namespace
 				stage->ActivateScene();
 			}
 
+			if (oldMode == EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::ShoeDesign)
+			{
+				shoeStage->Deactivate();
+				stage->ActivateScene();
+			}
+
 			if (mode == EAnimatrixMode::Face)
 			{
 				EnterFaceView();
@@ -1705,6 +1763,11 @@ namespace
 			if (mode == EAnimatrixMode::Cloth && oldMode != EAnimatrixMode::Cloth)
 			{
 				clothStage->Activate();
+			}
+
+			if (mode == EAnimatrixMode::ShoeDesign && oldMode != EAnimatrixMode::ShoeDesign)
+			{
+				shoeStage->Activate();
 			}
 			UpdateHighlight();
 		}
@@ -2254,6 +2317,26 @@ namespace
 					return;
 				}
 			}
+			else if (mode == EAnimatrixMode::ShoeDesign)
+			{
+				switch (key.VKey)
+				{
+				case KEY_R: action = EAnimatrixAction::ShoeViewReset; break;
+				case KEY_F5: action = EAnimatrixAction::ReloadConfig; break;
+				case KEY_TAB: action = EAnimatrixAction::TogglePanel; break;
+				default: break;
+				}
+
+				if (action != EAnimatrixAction::None)
+				{
+					bool isRepeat = (key.Flags & 0x4000) != 0;
+					if (!key.IsUp() && !isRepeat)
+					{
+						Execute(action);
+					}
+					return;
+				}
+			}
 			else if (mode == EAnimatrixMode::Cloth)
 			{
 				// The Cloth mode has none of the walk's shortcuts
@@ -2364,6 +2447,7 @@ namespace
 			{
 				if (mode == EAnimatrixMode::Weapons) weaponStage->DragView(me.dx, me.dy);
 				else if (mode == EAnimatrixMode::Cloth) clothStage->DragView(me.dx, me.dy);
+				else if (mode == EAnimatrixMode::ShoeDesign) shoeStage->DragView(me.dx, me.dy);
 				else stage->DragView(me.dx, me.dy);
 			}
 
@@ -2373,6 +2457,7 @@ namespace
 				int32 clicks = delta > 0 ? 1 : (delta < 0 ? -1 : 0);
 				if (mode == EAnimatrixMode::Weapons) weaponStage->ZoomBy(clicks);
 				else if (mode == EAnimatrixMode::Cloth) clothStage->ZoomBy(clicks);
+				else if (mode == EAnimatrixMode::ShoeDesign) shoeStage->ZoomBy(clicks);
 				else stage->ZoomBy(clicks);
 			}
 		}
@@ -2612,6 +2697,11 @@ namespace
 		void GetClothTelemetry(ClothTelemetry& telemetry) const override
 		{
 			clothStage->GetTelemetry(telemetry);
+		}
+
+		void GetShoeDesignTelemetry(ShoeDesignTelemetry& telemetry) const override
+		{
+			shoeStage->GetTelemetry(telemetry);
 		}
 
 		bool WasExitRequested() const override

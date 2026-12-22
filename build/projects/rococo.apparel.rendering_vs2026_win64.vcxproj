@@ -249,6 +249,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.cloth.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.covered.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.scripts.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.shoestudio.cpp" />
   </ItemGroup>
   <ItemGroup>
     <CustomBuild Include="..\..\source\rococo\rococo.apparel.rendering\code-gen\dolldresser.sxh">
