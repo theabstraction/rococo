@@ -64,6 +64,14 @@ namespace Rococo::Animatrix
 	// Moves a garment entity drawn in world space with an identity model matrix (the Cloth mode shirt and its debug draws) up by lift metres along world z
 	void LiftWorldEntity(Components::ROID garmentId, float lift);
 
+	// ---- animatrix.apparel.input.cpp: the animatrix's doll and garment settings as the dressed doll of rococo.apparel.rendering takes them, shared by the locomotion, Weapons and Cloth stages ----
+
+	// Copies the doll the animatrix config gives, whether it was read from a doll file or defined inline, into the description rococo.apparel.rendering takes
+	void ToDollDescription(const DollSettings& src, OUT Apparel::DollDescription& dst);
+
+	// Builds the outfit the dressed doll is given from a stage's garment settings, which garments are shown, and which kind of shirt the stage uses
+	[[nodiscard]] Apparel::DressedOutfit MakeDressedOutfit(const ShirtSettings& shirt, const TrousersSettings& trousers, const SolesSettings& soles, bool isShirtShown, bool isTrousersShown, bool isSolesShown, Apparel::EShirtKind shirtKind);
+
 	// Shared procedural weave shader paths for both skinned and Cloth-mode shirts
 	namespace ShirtWeave
 	{
