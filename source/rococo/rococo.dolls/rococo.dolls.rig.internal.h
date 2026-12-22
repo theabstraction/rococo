@@ -84,7 +84,7 @@ namespace Rococo::Dolls::IK
 		[[nodiscard]] virtual BoneIndex LeanSpineBone(int32 index) const = 0;
 	};
 
-	// The reach spine and settings of IDollReachBones
+	// The reach spine and settings of IDollReachFollowThrough
 	ROCOCO_INTERFACE IRigReachQuery
 	{
 		[[nodiscard]] virtual int32 ReachSpineCount() const = 0;
@@ -263,7 +263,7 @@ namespace Rococo::Dolls::IK
 	};
 
 	// Reach follow-through of the clavicles and spine
-	ROCOCO_INTERFACE IRigReachComponent : IDollReachBones, IRigReachQuery
+	ROCOCO_INTERFACE IRigReachComponent : IDollReachFollowThrough, IRigReachQuery
 	{
 		virtual void Free() = 0;
 		virtual void Connect(const IRigFeetQuery& feet, const IRigLimbQuery& limbRig) = 0;

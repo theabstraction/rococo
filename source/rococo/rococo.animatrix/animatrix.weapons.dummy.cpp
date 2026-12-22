@@ -110,7 +110,7 @@ namespace
 			UpdateFrame();
 		}
 
-		Matrix4x4 Frame() const override
+		Matrix4x4 DummyToWorld() const override
 		{
 			return frame;
 		}

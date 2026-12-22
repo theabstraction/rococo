@@ -117,7 +117,7 @@ namespace
 	}
 
 	// A renderer that records what the DLL asks of it, as a host's GPU buffer would see it
-	struct RecordingRenderer : IFacialModellingRenderer
+	struct RecordingRenderer : IFaceRenderer
 	{
 		int32 creates = 0, updates = 0, destroys = 0;
 		int32 lastVertexCount = 0, lastFirstDirty = -1, lastDirtyCount = -1;

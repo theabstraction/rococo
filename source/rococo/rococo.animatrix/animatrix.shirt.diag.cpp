@@ -220,7 +220,7 @@ namespace Rococo::Animatrix::ShirtDiag
 		mb.Begin(to_fstring(meshName));
 
 		OverlaySink sink(rod, mb);
-		int32 drawn = Apparel::BuildShirtOverlay(
+		int32 drawn = Apparel::DrawShirtOverlay(
 			sink,
 			clothPositions,
 			particleCount,
@@ -283,7 +283,7 @@ namespace Rococo::Animatrix::ShirtDiag
 		OUT char* outError,
 		size_t outErrorCapacity)
 	{
-		Apparel::ShirtClothData cloth;
+		Apparel::ShirtCloth cloth;
 		if (!shirt.GetClothData(OUT cloth))
 		{
 			if (outError && outErrorCapacity > 0) Strings::SafeFormat(outError, outErrorCapacity, "runner shirt is not active");
@@ -318,7 +318,7 @@ namespace Rococo::Animatrix::ShirtDiag
 
 	void BuildSkinnedShirtOverlayMesh(Platform& platform, cstr meshName, const Apparel::ISkinnedShirtGeometry& shirt, Components::ROID& overlayEntityId)
 	{
-		Apparel::ShirtClothData cloth;
+		Apparel::ShirtCloth cloth;
 		shirt.GetClothData(OUT cloth);
 		auto links = shirt.GetSkinLinkData();
 		BuildOverlayMesh(

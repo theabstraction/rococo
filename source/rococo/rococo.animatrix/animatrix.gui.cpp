@@ -217,30 +217,30 @@ namespace
 		case EAnimatrixAction::ToggleStageShirt: return t.showShirt;
 		case EAnimatrixAction::CycleStageSkinLinks: return t.skinLinkDebug != 0;
 		case EAnimatrixAction::ToggleShirtDiag: return t.isShirtDiag;
-		case EAnimatrixAction::ShirtSleeveMatch: return t.shirt.sleeveColour == EShirtSleeveColour::MatchBodice;
-		case EAnimatrixAction::ShirtSleeveWhite: return t.shirt.sleeveColour == EShirtSleeveColour::White;
-		case EAnimatrixAction::ShirtSleeveBlack: return t.shirt.sleeveColour == EShirtSleeveColour::Black;
-		case EAnimatrixAction::ShirtSleeveRed:   return t.shirt.sleeveColour == EShirtSleeveColour::Red;
-		case EAnimatrixAction::ShirtSleeveBlue:  return t.shirt.sleeveColour == EShirtSleeveColour::Blue;
-		case EAnimatrixAction::ShirtSleeveGreen: return t.shirt.sleeveColour == EShirtSleeveColour::Green;
-		case EAnimatrixAction::ShirtSleeveNavy:  return t.shirt.sleeveColour == EShirtSleeveColour::Navy;
-		case EAnimatrixAction::ShirtSleeveGold:  return t.shirt.sleeveColour == EShirtSleeveColour::Gold;
-		case EAnimatrixAction::ShirtCuffMatch: return t.shirt.cuffColour == EShirtSleeveColour::MatchBodice;
-		case EAnimatrixAction::ShirtCuffWhite: return t.shirt.cuffColour == EShirtSleeveColour::White;
-		case EAnimatrixAction::ShirtCuffBlack: return t.shirt.cuffColour == EShirtSleeveColour::Black;
-		case EAnimatrixAction::ShirtCuffRed: return t.shirt.cuffColour == EShirtSleeveColour::Red;
-		case EAnimatrixAction::ShirtCuffBlue: return t.shirt.cuffColour == EShirtSleeveColour::Blue;
-		case EAnimatrixAction::ShirtCuffGreen: return t.shirt.cuffColour == EShirtSleeveColour::Green;
-		case EAnimatrixAction::ShirtCuffNavy: return t.shirt.cuffColour == EShirtSleeveColour::Navy;
-		case EAnimatrixAction::ShirtCuffGold: return t.shirt.cuffColour == EShirtSleeveColour::Gold;
-		case EAnimatrixAction::ShirtBodyDefault: return t.shirt.bodyColour == EShirtSleeveColour::MatchBodice;
-		case EAnimatrixAction::ShirtBodyWhite: return t.shirt.bodyColour == EShirtSleeveColour::White;
-		case EAnimatrixAction::ShirtBodyBlack: return t.shirt.bodyColour == EShirtSleeveColour::Black;
-		case EAnimatrixAction::ShirtBodyRed:   return t.shirt.bodyColour == EShirtSleeveColour::Red;
-		case EAnimatrixAction::ShirtBodyBlue:  return t.shirt.bodyColour == EShirtSleeveColour::Blue;
-		case EAnimatrixAction::ShirtBodyGreen: return t.shirt.bodyColour == EShirtSleeveColour::Green;
-		case EAnimatrixAction::ShirtBodyNavy:  return t.shirt.bodyColour == EShirtSleeveColour::Navy;
-		case EAnimatrixAction::ShirtBodyGold:  return t.shirt.bodyColour == EShirtSleeveColour::Gold;
+		case EAnimatrixAction::ShirtSleeveMatch: return t.shirt.sleeveColour == EGarmentColour::MatchBodice;
+		case EAnimatrixAction::ShirtSleeveWhite: return t.shirt.sleeveColour == EGarmentColour::White;
+		case EAnimatrixAction::ShirtSleeveBlack: return t.shirt.sleeveColour == EGarmentColour::Black;
+		case EAnimatrixAction::ShirtSleeveRed:   return t.shirt.sleeveColour == EGarmentColour::Red;
+		case EAnimatrixAction::ShirtSleeveBlue:  return t.shirt.sleeveColour == EGarmentColour::Blue;
+		case EAnimatrixAction::ShirtSleeveGreen: return t.shirt.sleeveColour == EGarmentColour::Green;
+		case EAnimatrixAction::ShirtSleeveNavy:  return t.shirt.sleeveColour == EGarmentColour::Navy;
+		case EAnimatrixAction::ShirtSleeveGold:  return t.shirt.sleeveColour == EGarmentColour::Gold;
+		case EAnimatrixAction::ShirtCuffMatch: return t.shirt.cuffColour == EGarmentColour::MatchBodice;
+		case EAnimatrixAction::ShirtCuffWhite: return t.shirt.cuffColour == EGarmentColour::White;
+		case EAnimatrixAction::ShirtCuffBlack: return t.shirt.cuffColour == EGarmentColour::Black;
+		case EAnimatrixAction::ShirtCuffRed: return t.shirt.cuffColour == EGarmentColour::Red;
+		case EAnimatrixAction::ShirtCuffBlue: return t.shirt.cuffColour == EGarmentColour::Blue;
+		case EAnimatrixAction::ShirtCuffGreen: return t.shirt.cuffColour == EGarmentColour::Green;
+		case EAnimatrixAction::ShirtCuffNavy: return t.shirt.cuffColour == EGarmentColour::Navy;
+		case EAnimatrixAction::ShirtCuffGold: return t.shirt.cuffColour == EGarmentColour::Gold;
+		case EAnimatrixAction::ShirtBodyDefault: return t.shirt.bodyColour == EGarmentColour::MatchBodice;
+		case EAnimatrixAction::ShirtBodyWhite: return t.shirt.bodyColour == EGarmentColour::White;
+		case EAnimatrixAction::ShirtBodyBlack: return t.shirt.bodyColour == EGarmentColour::Black;
+		case EAnimatrixAction::ShirtBodyRed:   return t.shirt.bodyColour == EGarmentColour::Red;
+		case EAnimatrixAction::ShirtBodyBlue:  return t.shirt.bodyColour == EGarmentColour::Blue;
+		case EAnimatrixAction::ShirtBodyGreen: return t.shirt.bodyColour == EGarmentColour::Green;
+		case EAnimatrixAction::ShirtBodyNavy:  return t.shirt.bodyColour == EGarmentColour::Navy;
+		case EAnimatrixAction::ShirtBodyGold:  return t.shirt.bodyColour == EGarmentColour::Gold;
 		case EAnimatrixAction::ShirtWeavePlain:       return t.shirt.weave == EShirtWeave::Plain;
 		case EAnimatrixAction::ShirtWeaveTwill:       return t.shirt.weave == EShirtWeave::Twill;
 		case EAnimatrixAction::ShirtWeaveHerringbone: return t.shirt.weave == EShirtWeave::Herringbone;
@@ -265,17 +265,17 @@ namespace
 		case EAnimatrixAction::ShoeUpperSandal: return t.soles.upperStyle == EShoeUpperStyle::Sandal;
 		case EAnimatrixAction::ShoeUpperBoot: return t.soles.upperStyle == EShoeUpperStyle::Boot;
 		case EAnimatrixAction::CycleTrouserSkinLinks: return t.trouserSkinLinkDebug != 0;
-		case EAnimatrixAction::TrouserLengthShorts: return t.trousers.length == ETrouserLength::Shorts;
-		case EAnimatrixAction::TrouserLengthKnee: return t.trousers.length == ETrouserLength::Knee;
-		case EAnimatrixAction::TrouserLengthCapri: return t.trousers.length == ETrouserLength::Capri;
-		case EAnimatrixAction::TrouserLengthFull: return t.trousers.length == ETrouserLength::Full;
+		case EAnimatrixAction::TrouserLengthShorts: return t.trousers.length == ETrousersLength::Shorts;
+		case EAnimatrixAction::TrouserLengthKnee: return t.trousers.length == ETrousersLength::Knee;
+		case EAnimatrixAction::TrouserLengthCapri: return t.trousers.length == ETrousersLength::Capri;
+		case EAnimatrixAction::TrouserLengthFull: return t.trousers.length == ETrousersLength::Full;
 		case EAnimatrixAction::TrouserFitLoose: return t.trousers.fit < -0.5f;
 		case EAnimatrixAction::TrouserFitRegular: return t.trousers.fit >= -0.5f && t.trousers.fit <= 0.5f;
 		case EAnimatrixAction::TrouserFitFitted: return t.trousers.fit > 0.5f;
-		case EAnimatrixAction::TrouserColourNavy: return t.trousers.colour == EShirtSleeveColour::Navy;
-		case EAnimatrixAction::TrouserColourBlack: return t.trousers.colour == EShirtSleeveColour::Black;
-		case EAnimatrixAction::TrouserColourGrey: return t.trousers.colour == EShirtSleeveColour::MatchBodice;
-		case EAnimatrixAction::TrouserColourKhaki: return t.trousers.colour == EShirtSleeveColour::Gold;
+		case EAnimatrixAction::TrouserColourNavy: return t.trousers.colour == EGarmentColour::Navy;
+		case EAnimatrixAction::TrouserColourBlack: return t.trousers.colour == EGarmentColour::Black;
+		case EAnimatrixAction::TrouserColourGrey: return t.trousers.colour == EGarmentColour::MatchBodice;
+		case EAnimatrixAction::TrouserColourKhaki: return t.trousers.colour == EGarmentColour::Gold;
 		case EAnimatrixAction::TrouserWeavePlain: return t.trousers.weave == EShirtWeave::Plain;
 		case EAnimatrixAction::TrouserWeaveTwill: return t.trousers.weave == EShirtWeave::Twill;
 		case EAnimatrixAction::TrouserWeaveHerringbone: return t.trousers.weave == EShirtWeave::Herringbone;
@@ -772,17 +772,17 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			return false;
 		}
 
-		static RGBAb PresetColour(EShirtSleeveColour colour, RGBAb fallback)
+		static RGBAb PresetColour(EGarmentColour colour, RGBAb fallback)
 		{
 			switch (colour)
 			{
-				case EShirtSleeveColour::White: return RGBAb(244, 244, 246, 255);
-				case EShirtSleeveColour::Black: return RGBAb(34, 34, 40, 255);
-				case EShirtSleeveColour::Red:   return RGBAb(196, 44, 44, 255);
-				case EShirtSleeveColour::Blue:  return RGBAb(52, 112, 212, 255);
-				case EShirtSleeveColour::Green: return RGBAb(46, 148, 76, 255);
-				case EShirtSleeveColour::Navy:  return RGBAb(34, 52, 108, 255);
-				case EShirtSleeveColour::Gold:  return RGBAb(218, 174, 48, 255);
+				case EGarmentColour::White: return RGBAb(244, 244, 246, 255);
+				case EGarmentColour::Black: return RGBAb(34, 34, 40, 255);
+				case EGarmentColour::Red:   return RGBAb(196, 44, 44, 255);
+				case EGarmentColour::Blue:  return RGBAb(52, 112, 212, 255);
+				case EGarmentColour::Green: return RGBAb(46, 148, 76, 255);
+				case EGarmentColour::Navy:  return RGBAb(34, 52, 108, 255);
+				case EGarmentColour::Gold:  return RGBAb(218, 174, 48, 255);
 				default: return fallback;
 			}
 		}
@@ -808,8 +808,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			const ShirtSettings& sh = t.shirt;
 			RGBAb wool(128, 125, 121, 255);
 			RGBAb body = sh.useCustomBodyColour ? sh.customBodyColour : PresetColour(sh.bodyColour, wool);
-			RGBAb sleeve = sh.useCustomSleeveColour ? sh.customSleeveColour : sh.sleeveColour == EShirtSleeveColour::MatchBodice ? body : PresetColour(sh.sleeveColour, body);
-			RGBAb cuff = sh.useCustomCuffColour ? sh.customCuffColour : sh.cuffColour == EShirtSleeveColour::MatchBodice ? sleeve : PresetColour(sh.cuffColour, body);
+			RGBAb sleeve = sh.useCustomSleeveColour ? sh.customSleeveColour : sh.sleeveColour == EGarmentColour::MatchBodice ? body : PresetColour(sh.sleeveColour, body);
+			RGBAb cuff = sh.useCustomCuffColour ? sh.customCuffColour : sh.cuffColour == EGarmentColour::MatchBodice ? sleeve : PresetColour(sh.cuffColour, body);
 			const TrousersSettings& tr = t.trousers;
 			RGBAb trousers = tr.useCustomColour ? tr.customColour : PresetColour(tr.colour, RGBAb(58, 64, 84, 255));
 			ShowColour(0, body);
@@ -1231,7 +1231,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			}
 			if (!info.hasDummy)
 			{
-				SafeFormat(lines[11], info.dummyMode == EDummyMode::Opponent ? "no opponent" : "no dummy");
+				SafeFormat(lines[11], info.dummyMode == ESparringMode::Opponent ? "no opponent" : "no dummy");
 				SafeFormat(lines[12], "-");
 				SafeFormat(lines[13], "-");
 			}
@@ -1243,7 +1243,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				}
 				else
 				{
-					SafeFormat(lines[11], "%s chest %.2f m away%s", info.dummyMode == EDummyMode::Opponent ? "opponent's" : "dummy's", info.targetDistance, info.dummyMode == EDummyMode::Dummy && info.isDummyMoving ? ", moving" : "");
+					SafeFormat(lines[11], "%s chest %.2f m away%s", info.dummyMode == ESparringMode::Opponent ? "opponent's" : "dummy's", info.targetDistance, info.dummyMode == ESparringMode::Dummy && info.isDummyMoving ? ", moving" : "");
 				}
 				if (info.isAttacking)
 				{
@@ -1289,7 +1289,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			}
 
 			// The opponent's weapon row shows in the Opponent mode only, and Kill reads Revive while she is dead
-			bool isOpponentMode = info.dummyMode == EDummyMode::Opponent;
+			bool isOpponentMode = info.dummyMode == ESparringMode::Opponent;
 			if (opponentWeaponRow && opponentWeaponRow->Panel().IsCollapsed() == isOpponentMode) opponentWeaponRow->Panel().SetCollapsed(!isOpponentMode);
 			if (killButton && isKillTitleRevive != info.isDead)
 			{
@@ -1687,7 +1687,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::Gustiness: return clothShown.gustiness;
 			case EAnimatrixSetting::ClothStiffness: return clothShown.bendStiffness;
 			case EAnimatrixSetting::ClothDamping: return clothShown.damping;
-			case EAnimatrixSetting::ShirtNarrowness: return t.shirt.narrowness;
+			case EAnimatrixSetting::ShirtNarrowness: return t.shirt.fit;
 			case EAnimatrixSetting::ShirtLength: return t.shirt.lengthBelowWaist;
 			case EAnimatrixSetting::ShirtSleeveLength: return t.shirt.sleeveLength;
 			case EAnimatrixSetting::ShirtUpperArmTaper: return t.shirt.upperArmTaper;
@@ -1886,7 +1886,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				}
 				else if (buttonActions[i] == EAnimatrixAction::DummyModeNone || buttonActions[i] == EAnimatrixAction::DummyModeDummy || buttonActions[i] == EAnimatrixAction::DummyModeOpponent)
 				{
-					EDummyMode buttonMode = buttonActions[i] == EAnimatrixAction::DummyModeNone ? EDummyMode::None : buttonActions[i] == EAnimatrixAction::DummyModeDummy ? EDummyMode::Dummy : EDummyMode::Opponent;
+					ESparringMode buttonMode = buttonActions[i] == EAnimatrixAction::DummyModeNone ? ESparringMode::None : buttonActions[i] == EAnimatrixAction::DummyModeDummy ? ESparringMode::Dummy : ESparringMode::Opponent;
 					buttons[i]->SetPressedNoCallback(buttonMode == weaponShown.dummyMode);
 				}
 				else if (buttonActions[i] == EAnimatrixAction::FileMenu)

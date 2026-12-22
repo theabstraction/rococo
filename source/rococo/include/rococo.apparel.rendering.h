@@ -89,15 +89,15 @@ namespace Rococo::Apparel
 	enum class EShirtKind : int32
 	{
 		Skinned = 0,   // Drafted and settled once in the doll's bind pose, skinned to the body, and posed each frame with the doll's pose
-		LivePhysics    // Drafted to the doll and simulated every frame by the cloth physics in the world, so it drapes and moves in the wind
+		Cloth    // Drafted to the doll and simulated every frame by the cloth physics in the world, so it drapes and moves in the wind
 	};
 
 	// What the doll wears: the settings of each garment, whether each is shown, and which shirt. The shirt is tucked into the trousers by shirt.tucked, as in the animatrix
-	struct DressedOutfit
+	struct Outfit
 	{
 		ShirtSettings shirt;
 		TrousersSettings trousers;
-		SolesSettings soles;
+		ShoeSettings soles;
 		bool isShirtShown = false;
 		bool isTrousersShown = false;
 		bool isSolesShown = false;
@@ -122,14 +122,14 @@ namespace Rococo::Apparel
 		virtual void SetAppendages(const Components::ROID* appendageIds, int32 appendageCount) = 0;
 
 		// Sets what the doll wears. The garments that changed are made again by the next Update
-		virtual void SetOutfit(const DressedOutfit& outfit) = 0;
+		virtual void SetOutfit(const Outfit& outfit) = 0;
 
 		// The wind of the live-physics shirt, in the world, metres a second. Only its horizontal part is used: the cloth's gusting wind is a speed and a yaw, and always blows horizontally.
 		// gustiness is 0 to 1, as Maths::Physics::GustingWind.gustiness. Off when isWindOn is false. The skinned shirt ignores it
 		virtual void SetWind(cr_vec3 wind, bool isWindOn, float gustiness) = 0;
 
 		// The bend stiffness (0 to 1) and damping (0 to 2 a second) of the live-physics shirt, as the animatrix's Cloth mode sets them. 0.35 and 0.3 until set
-		virtual void SetClothPhysics(float bendStiffness, float damping) = 0;
+		virtual void SetClothStiffnessAndDamping(float bendStiffness, float damping) = 0;
 
 		// Puts the live-physics shirt back as it was drafted, as the animatrix's Cloth mode resets it
 		virtual void ResetClothShirt() = 0;
@@ -157,7 +157,7 @@ namespace Rococo::Apparel
 		// Inspects the apparel geometry of each garment through a callback, for the app's debug draws: the skin link draws, the diagnostic overlays, the snapshots,
 		// the Cloth mode's wireframe and its telemetry. Returns false without calling lambda when that garment is not made (or, for the live-physics shirt, when the outfit does not use it)
 		virtual bool InspectSkinnedShirt(Rococo::Function<void(const ISkinnedShirtGeometry&)> lambda) const = 0;
-		virtual bool InspectTrousers(Rococo::Function<void(const ISkinnedTrousersGeometry&)> lambda) const = 0;
+		virtual bool InspectSkinnedTrousers(Rococo::Function<void(const ISkinnedTrousersGeometry&)> lambda) const = 0;
 		virtual bool InspectClothShirt(Rococo::Function<void(const IClothShirtGeometry&)> lambda) const = 0;
 
 		// Skins the body vertices from the doll's current pose for the skinned shirt's or trousers' skin link debug draw. Does nothing when that garment is not made

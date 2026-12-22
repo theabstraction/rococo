@@ -39,7 +39,7 @@ namespace Rococo::Animatrix
 	// meshPrefix is the stage's own, such as animatrix.stage or animatrix.weapons: the debug meshes are named <meshPrefix>.shirt.skinlinks and <meshPrefix>.shirt.diag
 	[[nodiscard]] ISkinnedShirtDebug* CreateSkinnedShirtDebug(cstr meshPrefix);
 
-	// The skin link debug draw of the trousers that the doll dresser of rococo.apparel.rendering owns, read through dresser->InspectTrousers(...) and dresser->TrousersEntityId()
+	// The skin link debug draw of the trousers that the doll dresser of rococo.apparel.rendering owns, read through dresser->InspectSkinnedTrousers(...) and dresser->TrousersEntityId()
 	ROCOCO_INTERFACE ISkinnedTrousersDebug
 	{
 		virtual void SetDollDresser(Apparel::IDollDresser* dresser) = 0;
@@ -70,7 +70,7 @@ namespace Rococo::Animatrix
 	void ToDollDescription(const DollSettings& src, OUT Apparel::DollDescription& dst);
 
 	// Builds the outfit the doll dresser is given from a stage's garment settings, which garments are shown, and which kind of shirt the stage uses
-	[[nodiscard]] Apparel::DressedOutfit MakeDressedOutfit(const ShirtSettings& shirt, const TrousersSettings& trousers, const SolesSettings& soles, bool isShirtShown, bool isTrousersShown, bool isSolesShown, Apparel::EShirtKind shirtKind);
+	[[nodiscard]] Apparel::Outfit MakeDressedOutfit(const ShirtSettings& shirt, const TrousersSettings& trousers, const ShoeSettings& soles, bool isShirtShown, bool isTrousersShown, bool isSolesShown, Apparel::EShirtKind shirtKind);
 
 	// Shared procedural weave shader paths for both skinned and Cloth-mode shirts
 	namespace ShirtWeave

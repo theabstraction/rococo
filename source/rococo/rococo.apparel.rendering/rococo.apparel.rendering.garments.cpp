@@ -311,7 +311,7 @@ namespace
 			meshName = name;
 			settings = shirtSettings;
 
-			DollApparelInput input;
+			DollApparelSource input;
 			std::vector<const Dolls::Geometry::ISubModel*> appendageModels;
 			GatherDollApparelInput(binding, appendageModels, input);
 
@@ -501,7 +501,7 @@ namespace
 			meshName = name;
 			settings = trousersSettings;
 
-			DollApparelInput input;
+			DollApparelSource input;
 			std::vector<const Dolls::Geometry::ISubModel*> appendageModels;
 			GatherDollApparelInput(binding, appendageModels, input);
 
@@ -568,7 +568,7 @@ namespace
 		ID_SYS_MESH meshId;
 		bool hasMesh = false;
 		HString meshName;
-		SolesSettings settings;
+		ShoeSettings settings;
 		AutoFree<IShoeGeometry> geometry = CreateShoeGeometry();
 
 		void RebuildMesh()
@@ -607,16 +607,16 @@ namespace
 
 		bool IsCreated() const override { return entityId && hasMesh && geometry && geometry->IsBuilt(); }
 		Components::ROID EntityId() const override { return IsCreated() ? entityId : Components::ROID(); }
-		float LiftHeight() const override { return IsCreated() ? geometry->LiftHeight() : 0.0f; }
+		float SoleLift() const override { return IsCreated() ? geometry->SoleLift() : 0.0f; }
 
-		const uint8* HiddenFootTriangles(OUT int32& count) const override
+		const uint8* CoveredFootTriangles(OUT int32& count) const override
 		{
 			if (!IsCreated())
 			{
 				count = 0;
 				return nullptr;
 			}
-			return geometry->HiddenFootTriangles(count);
+			return geometry->CoveredFootTriangles(count);
 		}
 
 		void Destroy() override
@@ -628,7 +628,7 @@ namespace
 			if (geometry) geometry->Clear();
 		}
 
-		void Create(const DollDresserBinding& binding, const SolesSettings& solesSettings) override
+		void Create(const DollDresserBinding& binding, const ShoeSettings& solesSettings) override
 		{
 			Destroy();
 			if (!binding.bodyId)
@@ -640,7 +640,7 @@ namespace
 			meshName = name;
 			settings = solesSettings;
 
-			DollApparelInput input;
+			DollApparelSource input;
 			std::vector<const Dolls::Geometry::ISubModel*> appendageModels;
 			GatherDollApparelInput(binding, appendageModels, input);
 
@@ -660,7 +660,7 @@ namespace
 			}
 		}
 
-		void SetAppearance(const SolesSettings& appearance) override
+		void SetAppearance(const ShoeSettings& appearance) override
 		{
 			settings.colour = appearance.colour;
 			settings.upperColour = appearance.upperColour;
@@ -696,7 +696,7 @@ namespace
 
 namespace Rococo::Apparel
 {
-	void GatherDollApparelInput(const DollDresserBinding& binding, std::vector<const Dolls::Geometry::ISubModel*>& appendageModels, OUT DollApparelInput& input)
+	void GatherDollApparelInput(const DollDresserBinding& binding, std::vector<const Dolls::Geometry::ISubModel*>& appendageModels, OUT DollApparelSource& input)
 	{
 		const DollDescription& doll = *binding.doll;
 		Components::ROID bodyId = binding.bodyId;

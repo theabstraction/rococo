@@ -176,7 +176,7 @@ namespace Rococo::Apparel
 		return COLOUR_PIN;
 	}
 
-	int32 BuildShirtOverlay(
+	int32 DrawShirtOverlay(
 		IShirtOverlaySink& sink,
 		const Vec3* clothPositions,
 		int32 particleCount,
@@ -223,7 +223,7 @@ namespace Rococo::Apparel
 		// 3. Penetrating or inverted triangles in bright red
 		if (clothTriangles != nullptr && triangleCount > 0 && bodyVertices != nullptr && bodyVertexCount > 0 && bodyTriangles != nullptr && bodyTriangleCount > 0)
 		{
-			GarmentDiagSummary summary;
+			GarmentDiagnosticsSummary summary;
 			std::vector<GarmentTriangleDiag> tDiags((size_t)triangleCount);
 			EvaluateGarmentDiagnostics(
 				clothPositions,
@@ -258,7 +258,7 @@ namespace Rococo::Apparel
 	void WriteShirtSnapshot(const ShirtSnapshotParams& params, IShirtSnapshotWriter& b, OUT ShirtSnapshotResult& result)
 	{
 		// Evaluate full diagnostics
-		GarmentDiagSummary summary;
+		GarmentDiagnosticsSummary summary;
 		std::vector<GarmentParticleDiag> pDiags((size_t)params.particleCount);
 		std::vector<GarmentTriangleDiag> tDiags((size_t)params.triangleCount);
 		EvaluateGarmentDiagnostics(
@@ -285,7 +285,7 @@ namespace Rococo::Apparel
 		b.AddStringLiteral("Doll", params.dollName ? params.dollName : "");
 
 		b.AddDirective("Settings");
-		b.AddAtomicAttribute("Narrowness", params.shirtSettings.narrowness);
+		b.AddAtomicAttribute("Narrowness", params.shirtSettings.fit);
 		b.AddAtomicAttribute("LengthBelowWaist", params.shirtSettings.lengthBelowWaist);
 		b.AddAtomicAttribute("SleeveLength", params.shirtSettings.sleeveLength);
 		b.AddAtomicAttribute("UpperArmTaper", params.shirtSettings.upperArmTaper);

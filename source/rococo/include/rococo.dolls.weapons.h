@@ -315,7 +315,7 @@ namespace Rococo::Dolls::Weapons
 
 	// (Dummy ...): the attack dummy of the Weapons mode, a wooden pell with a head, shoulders, arms and legs, in front of her along +x, facing her. Metres, degrees and hertz
 	// What she fights in the Weapons mode: nothing, the attack dummy, or an opponent, a second doll that fights her as she fights it
-	enum class EDummyMode : int32
+	enum class ESparringMode : int32
 	{
 		None = 0,
 		Dummy,
@@ -325,7 +325,7 @@ namespace Rococo::Dolls::Weapons
 
 	struct DummySettings
 	{
-		EDummyMode mode = EDummyMode::Dummy; // At the start. (Mode None|Dummy|Opponent); (Shown false) is None. The panel's three way Dummy toggle sets it
+		ESparringMode mode = ESparringMode::Dummy; // At the start. (Mode None|Dummy|Opponent); (Shown false) is None. The panel's three way Dummy toggle sets it
 		float distance = 2.6f;         // From the middle of the floor, where she starts, to its post
 		float minDistance = 0.8f;      // The range of the panel's Dummy distance
 		float maxDistance = 4.5f;
@@ -571,7 +571,7 @@ namespace Rococo::Dolls::Weapons
 		[[nodiscard]] virtual bool IsMoving() const = 0;
 		virtual void Advance(float dt) = 0;
 		// Dummy space to world, this frame
-		[[nodiscard]] virtual Matrix4x4 Frame() const = 0;
+		[[nodiscard]] virtual Matrix4x4 DummyToWorld() const = 0;
 		// A spot in dummy space, for the marks of the mesh. False if the index is not of a spot
 		[[nodiscard]] virtual bool TryGetLocalSpot(Dolls::Combat::TargetSpotIndex index, OUT Dolls::Combat::VulnerableSpot& spot) const = 0;
 	};

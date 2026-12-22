@@ -10,17 +10,17 @@ namespace Rococo::Apparel
 	{
 		constexpr float TUCKED_WAISTBAND_FLARE = 0.005f; // Metres the waistband is flared out, so a tucked shirt stays hidden behind it
 
-		class ApparelOutfit final : public IApparelOutfit
+		class ApparelOutfit final : public IOutfitLayering
 		{
 		public:
-			void ApplySkinnedTrouserFlare(ISkinnedTrousersGeometry* trousers, const OutfitVisibility& shown) override
+			void ApplySkinnedTrousersFlare(ISkinnedTrousersGeometry* trousers, const OutfitVisibility& shown) override
 			{
 				if (!trousers || !shown.isTrousersShown) return;
 				// Tucked with the shirt shown: the waistband is flared out a little, so the tucked shirt stays behind it
 				trousers->SetWaistbandFlare(shown.isShirtShown && shown.tucked ? TUCKED_WAISTBAND_FLARE : 0.0f);
 			}
 
-			void LayerSkinnedShirt(ISkinnedShirtGeometry* shirt, const ISkinnedTrousersGeometry* trousers, const OutfitVisibility& shown) override
+			void LayerWithTrousers(ISkinnedShirtGeometry* shirt, const ISkinnedTrousersGeometry* trousers, const OutfitVisibility& shown) override
 			{
 				if (!shirt) return;
 				int32 n = 0;
@@ -31,12 +31,12 @@ namespace Rococo::Apparel
 					bp = trousers->BindPositions(n);
 					waist = trousers->WaistHeight();
 				}
-				shirt->SetTrouserLayer(bp, n, waist, Vec3{ 0, 0, 1 }, shown.tucked);
+				shirt->LayerWithTrousers(bp, n, waist, Vec3{ 0, 0, 1 }, shown.tucked);
 			}
 
 			void BeginClothShirtLayer(IClothShirtGeometry* clothShirt, ISkinnedTrousersGeometry* trousers, bool isShirtBuilt, bool isShirtOn, const OutfitVisibility& shown) override
 			{
-				if (clothShirt) clothShirt->ClearTrouserLayer();
+				if (clothShirt) clothShirt->ClearTrousersLayer();
 				if (!trousers || !shown.isTrousersShown) return;
 				if (isShirtBuilt)
 				{
@@ -49,7 +49,7 @@ namespace Rococo::Apparel
 				}
 			}
 
-			void LayerClothShirt(IClothShirtGeometry* clothShirt, const ISkinnedTrousersGeometry* trousers, bool isShirtBuilt, const OutfitVisibility& shown, const Matrix4x4& dollModel) override
+			void LayerWithTrousers(IClothShirtGeometry* clothShirt, const ISkinnedTrousersGeometry* trousers, bool isShirtBuilt, const OutfitVisibility& shown, const Matrix4x4& dollModel) override
 			{
 				if (!clothShirt || !trousers || !isShirtBuilt || !shown.isTrousersShown) return;
 				// The shirt's particles are where the physics has them now and the trousers are taken into the world through the doll's model matrix;
@@ -67,7 +67,7 @@ namespace Rococo::Apparel
 		};
 	}
 
-	IApparelOutfit* CreateApparelOutfit()
+	IOutfitLayering* CreateOutfitLayering()
 	{
 		return new ApparelOutfit();
 	}

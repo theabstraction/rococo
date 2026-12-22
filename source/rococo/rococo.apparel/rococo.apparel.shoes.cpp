@@ -13,14 +13,14 @@
 // Procedural shoe soles, shoes, sandals and boots (rococo.apparel), behind IShoeGeometry (rococo.apparel.h).
 //
 // Shoes are always fitted: each sole is built from the doll's own foot, per left and right foot, never from a generic shoe template.
-//  - The feet are found from the leg chains of the doll file (DollApparelInput.leftLeg / rightLeg): the last bone of a leg chain is the foot, and its descendants are the toes.
+//  - The feet are found from the leg chains of the doll file (DollApparelSource.leftLeg / rightLeg): the last bone of a leg chain is the foot, and its descendants are the toes.
 //  - FootGeometry gathers the bind-pose vertices of the body (and of its appendages) weighted mostly to that foot, in the doll's bind model space.
 //  - The foot's frame comes from those vertices: forward from the heel to the toe along the doll's model forward, up the model z, lateral across.
 //  - The outline is the silhouette of the foot's vertices seen from above, sampled by direction and offset outward by a small shoe margin, so it follows this foot's own shape.
 //  - The footbed is the lower envelope of the foot's vertices along its length, so the top of the sole meets the sole of this foot.
 //  - A lengthwise curve (u from 0 at the heel to 1 at the toe) shapes the sole: its thickness, the toe spring that lifts the front, and a heel elevation.
 //  - Rococo's rim tesselator (MPlat's IRimTesselator, compiled into rococo.apparel) turns the outline into the solid's caps and rim, which are then shaped by the curve.
-//  - The upper is raised over the same foot from that outline and footbed, in the style of SolesSettings.upperStyle: a closed shoe, an open-toe shoe, a sandal strap or a boot shaft.
+//  - The upper is raised over the same foot from that outline and footbed, in the style of ShoeSettings.upperStyle: a closed shoe, an open-toe shoe, a sandal strap or a boot shaft.
 // Each sole is rigid and follows its foot bone by the bone's skin matrix. There is no cloth or soft body physics. The back of a closed upper, and its collar, blend towards the ankle and heel skinning.
 
 namespace Rococo::Apparel
@@ -299,7 +299,7 @@ namespace Rococo::Apparel
 	class ShoeGeometry final : public IShoeGeometry
 	{
 		bool isBuilt = false;
-		SolesSettings settings;
+		ShoeSettings settings;
 		FootGeometry feet[2];
 		float lift = 0;
 
@@ -323,7 +323,7 @@ namespace Rococo::Apparel
 		std::vector<float> cornerWeights;
 
 		bool IsBuilt() const override { return isBuilt; }
-		float LiftHeight() const override { return isBuilt ? lift : 0.0f; }
+		float SoleLift() const override { return isBuilt ? lift : 0.0f; }
 
 		// The draw mesh attributes, both sides of every triangle in draw order, as the mesh build adds them
 		mutable std::vector<Vec2> drawUVs;
@@ -378,7 +378,7 @@ namespace Rococo::Apparel
 		const float* CornerAO() const override { return drawAO.data(); }
 
 		// The finished draw corners, triangle by triangle, as the mesh is given by GetDrawMesh: each with the colour of its sole or upper, darkened by its AO, and its gloss
-		void WriteDrawCorners(const SolesSettings& settings, IApparelDrawSink& sink) const override
+		void WriteDrawCorners(const ShoeSettings& settings, IApparelDrawSink& sink) const override
 		{
 			const Vec3* pos = nullptr;
 			const Vec3* nrm = nullptr;
@@ -2183,7 +2183,7 @@ namespace Rococo::Apparel
 			}
 		}
 
-		void Build(const DollApparelInput& doll, const SolesSettings& solesSettings) override
+		void Build(const DollApparelSource& doll, const ShoeSettings& solesSettings) override
 		{
 			Clear();
 			settings = solesSettings;
@@ -2195,7 +2195,7 @@ namespace Rococo::Apparel
 			auto* subModel = doll.body;
 			if (!subModel)
 			{
-				Throw(0, "IShoeGeometry::Build: the shoes cannot be made because the doll has no body sub model. Give DollApparelInput::body the doll's body");
+				Throw(0, "IShoeGeometry::Build: the shoes cannot be made because the doll has no body sub model. Give DollApparelSource::body the doll's body");
 			}
 			const auto* appendageModels = doll.appendages;
 			const int32 appendageCount = doll.appendageCount;
@@ -2286,7 +2286,7 @@ namespace Rococo::Apparel
 			}
 		}
 
-		void SetAppearance(const SolesSettings& appearance) override
+		void SetAppearance(const ShoeSettings& appearance) override
 		{
 			settings.colour = appearance.colour;
 			settings.upperColour = appearance.upperColour;
@@ -2447,7 +2447,7 @@ namespace Rococo::Apparel
 			}
 		}
 
-		const uint8* HiddenFootTriangles(OUT int32& count) const override
+		const uint8* CoveredFootTriangles(OUT int32& count) const override
 		{
 			count = isBuilt ? (int32)hiddenFootTriangles.size() : 0;
 			return count > 0 ? hiddenFootTriangles.data() : nullptr;

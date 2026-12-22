@@ -86,8 +86,8 @@ namespace Rococo::Dolls::IK
 			const IDollContacts& Contacts() const override { return *limbs; }
 			IDollPosture& Posture() override { return *posture; }
 			const IDollPosture& Posture() const override { return *posture; }
-			IDollReachBones& Reach() override { return *reach; }
-			const IDollReachBones& Reach() const override { return *reach; }
+			IDollReachFollowThrough& Reach() override { return *reach; }
+			const IDollReachFollowThrough& Reach() const override { return *reach; }
 
 			void SetModelForward(cr_vec3 forward) override
 			{

@@ -37,7 +37,7 @@ namespace Rococo::Apparel
 
 	// Finds the doll in the ECS and fills input for rococo.apparel, as the animatrix's GatherDollApparelInput does: the body's sub model and pose,
 	// and the appendages' sub models, leaving hair out. appendageModels keeps the pointers input.appendages refers to
-	void GatherDollApparelInput(const DollDresserBinding& binding, std::vector<const Dolls::Geometry::ISubModel*>& appendageModels, OUT DollApparelInput& input);
+	void GatherDollApparelInput(const DollDresserBinding& binding, std::vector<const Dolls::Geometry::ISubModel*>& appendageModels, OUT DollApparelSource& input);
 
 	// The skinned shirt: drafted and settled once in the bind pose, skinned to the body, and posed with the doll's pose
 	ROCOCO_INTERFACE IDressedSkinnedShirt
@@ -78,13 +78,13 @@ namespace Rococo::Apparel
 	{
 		[[nodiscard]] virtual bool IsCreated() const = 0;
 		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
-		[[nodiscard]] virtual float LiftHeight() const = 0;
-		virtual void Create(const DollDresserBinding& binding, const SolesSettings& settings) = 0;
+		[[nodiscard]] virtual float SoleLift() const = 0;
+		virtual void Create(const DollDresserBinding& binding, const ShoeSettings& settings) = 0;
 		// Takes the colours and gloss of the settings on the existing soles, without building them again
-		virtual void SetAppearance(const SolesSettings& settings) = 0;
+		virtual void SetAppearance(const ShoeSettings& settings) = 0;
 		virtual void Update(Components::ROID bodyId) = 0;
 		virtual void Destroy() = 0;
-		[[nodiscard]] virtual const uint8* HiddenFootTriangles(OUT int32& count) const = 0;
+		[[nodiscard]] virtual const uint8* CoveredFootTriangles(OUT int32& count) const = 0;
 		virtual void Free() = 0;
 	};
 

@@ -510,12 +510,12 @@ namespace Rococo::Apparel
 			layeredBind.clear();
 			hideBelowWaist = false;
 			if (trouserBind.empty() || bindPositions.empty()) return;
-			LayerShirtOverTrousers(bindPositions.data(), (int32)bindPositions.size(), trouserBind.data(), (int32)trouserBind.size(), trouserWaistHeight, bodyUp, layerTucked, layeredBind);
+			LayerShirtWithTrousers(bindPositions.data(), (int32)bindPositions.size(), trouserBind.data(), (int32)trouserBind.size(), trouserWaistHeight, bodyUp, layerTucked, layeredBind);
 			hideBelowWaist = layerTucked && !layeredBind.empty();
 			tuckCutoff = trouserWaistHeight - 0.015f;
 		}
 
-		void SetTrouserLayer(const Vec3* trouserBindPositions, int32 trouserCount, float waistHeight, cr_vec3 up, bool tucked) override
+		void LayerWithTrousers(const Vec3* trouserBindPositions, int32 trouserCount, float waistHeight, cr_vec3 up, bool tucked) override
 		{
 			trouserBind.clear();
 			if (trouserBindPositions && trouserCount > 0) trouserBind.assign(trouserBindPositions, trouserBindPositions + trouserCount);
@@ -534,7 +534,7 @@ namespace Rococo::Apparel
 		const uint8* CoveredBodyTriangles(OUT int32& count) const override { count = (int32)coveredBodyTriangles.size(); return coveredBodyTriangles.empty() ? nullptr : coveredBodyTriangles.data(); }
 
 		// Marks the LOD 0 body triangles the settled shirt covers, so the stage can hide them while the shirt is shown opaque
-		void ComputeBodyCoverage(const Dolls::Geometry::ISubModel& subModel, const Tailor::IDollTailoring& bindBody, const Tailor::TailorMeasurements& measurements)
+		void ComputeBodyCoverage(const Dolls::Geometry::ISubModel& subModel, const Tailor::ITailoringBody& bindBody, const Tailor::TailorMeasurements& measurements)
 		{
 			coveredBodyTriangles.clear();
 			if (subModel.GetLODCount() <= 0 || bindPositions.empty() || clothTriangles.empty()) return;
@@ -598,16 +598,16 @@ namespace Rococo::Apparel
 			tailorCapsules.clear();
 		}
 
-		void Build(const DollApparelInput& doll, const ShirtSettings& shirtSettings) override
+		void Build(const DollApparelSource& doll, const ShirtSettings& shirtSettings) override
 		{
 			Clear();
 			if (!doll.body)
 			{
-				Throw(0, "ISkinnedShirtGeometry::Build: the shirt cannot be made because the doll has no body sub model. Give DollApparelInput::body the doll's body");
+				Throw(0, "ISkinnedShirtGeometry::Build: the shirt cannot be made because the doll has no body sub model. Give DollApparelSource::body the doll's body");
 			}
 			if (!doll.pose)
 			{
-				Throw(0, "ISkinnedShirtGeometry::Build: the shirt cannot be made because the body %s has no pose. Give DollApparelInput::pose the pose the body is bound to", doll.body->Name());
+				Throw(0, "ISkinnedShirtGeometry::Build: the shirt cannot be made because the body %s has no pose. Give DollApparelSource::pose the pose the body is bound to", doll.body->Name());
 			}
 			meshDensityExp = clamp(shirtSettings.meshDensityExp, 0, 6);
 
@@ -688,13 +688,13 @@ namespace Rococo::Apparel
 				AutoFree<Graphics::IClothTesselatorSupervisor> tessSupervisor = Graphics::CreateClothTesselator();
 				auto& tess = *tessSupervisor;
 				Tailor::ShirtStyle style;
-				style.narrowness = shirtSettings.narrowness;
+				style.fit = shirtSettings.fit;
 				style.lengthBelowWaist = shirtSettings.lengthBelowWaist;
 				style.sleeveLength = shirtSettings.sleeveLength;
 				style.upperArmTaper = shirtSettings.upperArmTaper;
 				style.wristTaper = shirtSettings.wristTaper;
 				style.cuffHeight = shirtSettings.cuffHeight;
-				style.collarStyle = (int32)shirtSettings.collar;
+				style.collarStyle = shirtSettings.collar;
 				cuffHeight = shirtSettings.cuffHeight;
 				tailor->DraftShirt(measurements, style, tess);
 
@@ -756,7 +756,7 @@ namespace Rococo::Apparel
 				// Transfer skinning weights from body + skin appendages onto settled shirt particles
 				std::vector<Tailor::GarmentSkinWeights> rawWeights((size_t)nParticles);
 				debugLinks.assign((size_t)nParticles, Tailor::SkinTransferDebugLink());
-				Tailor::SkinWeightTransferSettings transferSettings;
+				Tailor::SkinWeightTransferParams transferSettings;
 				transferSettings.smoothingPasses = 2;
 				transferSettings.smoothingFactor = 0.5f;
 				// Region masks: bodice particles take weights from the torso and pelvis only, sleeve particles from their own arm only, and particles of the armhole seams,
@@ -1012,9 +1012,9 @@ namespace Rococo::Apparel
 			SkinBodyVertices(pose);
 		}
 
-		SkinLinkData GetSkinLinkData() const override
+		SkinLinks GetSkinLinkData() const override
 		{
-			SkinLinkData d;
+			SkinLinks d;
 			d.links = debugLinks.empty() ? nullptr : debugLinks.data();
 			d.linkCount = (int32)debugLinks.size();
 			d.clothPositions = skinnedPositions.empty() ? nullptr : skinnedPositions.data();
@@ -1027,9 +1027,9 @@ namespace Rococo::Apparel
 			return d;
 		}
 
-		bool GetClothData(OUT ShirtClothData& data) const override
+		bool GetClothData(OUT ShirtCloth& data) const override
 		{
-			data = ShirtClothData();
+			data = ShirtCloth();
 			if (!isBuilt || skinnedPositions.empty() || clothTriangles.empty()) return false;
 			data.particles = skinnedPositions.data();
 			data.particleCount = (int32)skinnedPositions.size();
@@ -1108,7 +1108,7 @@ namespace Rococo::Apparel
 	// Layers a shirt with the trousers, in one space, for the skinned shirt and the shirt of the Cloth mode. shirtCorners gives the shirt's triangles as triples of particle indices.
 	// Tucked: from 3.5 cm above the trouser waist down, the shirt is drawn in to 6 mm inside the trouser surface, and it is clipped 1.5 cm below the waist when drawn, Untucked: from 5 cm above the trouser waist down to the hem, vertices inside the trouser surface plus 9 mm are let out to it,
 	// ramping in over those 5 cm. layered gets the moved shirt positions
-	void LayerShirtOverTrousers(const Vec3* shirt, int32 shirtCount, const Vec3* trousers, int32 trouserCount, float waistHeight, cr_vec3 up, bool tucked, std::vector<Vec3>& layered)
+	void LayerShirtWithTrousers(const Vec3* shirt, int32 shirtCount, const Vec3* trousers, int32 trouserCount, float waistHeight, cr_vec3 up, bool tucked, std::vector<Vec3>& layered)
 	{
 		layered.clear();
 		if (!shirt || shirtCount <= 0 || !trousers || trouserCount <= 0) return;

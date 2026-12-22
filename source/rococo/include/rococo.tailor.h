@@ -1,7 +1,7 @@
 #pragma once
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 // Rococo tailoring (rococo.tailor.dll): garments cut from pattern pieces to fit a body, and the cloth physics that drapes them, apart from any doll system or renderer.
-// The body is seen only through IDollTailoring, a handful of capsules with what part of the body each is, and the way it faces, so a third party character system plugs in with a small adapter.
+// The body is seen only through ITailoringBody, a handful of capsules with what part of the body each is, and the way it faces, so a third party character system plugs in with a small adapter.
 // The pattern pieces are cut and sewn by MPlat's IClothTesselator (rococo.cloth.tesselator.h); IClothPhysics simulates a cloth from it, or from a grid, with the stateless particle, link,
 // capsule and wind functions of Maths::Physics in rococo.maths. World space is the caller's: metres, any up
 #include <rococo.types.h>
@@ -37,7 +37,7 @@ namespace Rococo::Tailor
 	};
 
 	// All that tailoring needs of a body: its capsules and its frame. A doll or a third party character implements it with an adapter
-	ROCOCO_INTERFACE IDollTailoring
+	ROCOCO_INTERFACE ITailoringBody
 	{
 		[[nodiscard]] virtual int32 BodyCapsuleCount() const = 0;
 		[[nodiscard]] virtual TailorCapsule GetBodyCapsule(int32 index) const = 0;
@@ -68,6 +68,13 @@ namespace Rococo::Tailor
 		bool hasForearms = false;
 	};
 
+	enum class EShirtCollar : int32
+	{
+		None = 0,
+		Collar = 1,
+		Lapel = 2
+	};
+
 	// The cut of a T-shirt with drop shoulders: front and back bodices and two sleeves
 	struct ShirtStyle
 	{
@@ -80,25 +87,19 @@ namespace Rococo::Tailor
 		float edgeLength = 0.03f;       // Of the triangles, metres
 		float sleeveEase = 0.025f;      // Metres the sleeve cap and the armhole stand off the upper arm, where the sleeve meets the shoulder
 		float cuffEase = 0.008f;        // Metres the cuff stands off the upper arm: the sleeve tapers from the cap to 2 pi (armRadius + cuffEase) at the cuff
-		float waistFraction = 0.72f;    // The half width of the shirt at the waist, as a fraction of its half width at the chest: under 1 a shaped waist
-		float hipFraction = 0.96f;      // And at the hem, over the hips
+		float waistWidthFraction = 0.72f;    // The half width of the shirt at the waist, as a fraction of its half width at the chest: under 1 a shaped waist
+		float hemWidthFraction = 0.96f;      // And at the hem, over the hips
 		float shoulderDrop = 0.05f;     // Metres the outer end of the shoulder seam is lowered from the top of the shoulders, so it follows the shoulder's slope
 		float sleeveCapCrownFraction = 0.16f; // Crown height of the sleeve cap as a fraction of the full armscye for hanging arms (scaled by arm downward angle): ~0.16 for a flat T-shirt sleeve, ~0.33 for a tailored woven sleeve (Aldrich)
 		float sleeveCapEase = 0.005f;         // Fraction of the armhole length added as ease to the sleeve cap curve: ~0.005 for a flat T-shirt insertion, ~0.03 for a tailored woven sleeve (Aldrich)
-		float narrowness = 0.0f;              // Bodice fit adjustment: 0 default, positive narrower/more fitted (up to 1), negative wider/looser (down to -1)
+		float fit = 0.0f;              // Bodice fit adjustment: 0 default, positive narrower/more fitted (up to 1), negative wider/looser (down to -1)
 		float upperArmTaper = 0.0f;           // Upper-arm sleeve taper: 0 default, positive tighter at bicep/elbow (up to 1), negative wider/flared (down to -1)
 		float wristTaper = 0.0f;              // Cuff/wrist sleeve taper: 0 default, positive tighter at cuff/wrist (up to 1), negative wider/flared (down to -1)
 		float cuffHeight = 0.025f;            // Metres of the turned cuff band at the end of each sleeve, down the arm from the sleeve's end. 0 for no cuffs
 		float cuffTurnIn = 0.006f;            // Metres the turned-in hem lip at the mouth of the cuff folds inward, toward the arm
-		int32 collarStyle = 0;                // EShirtCollarStyle: 0 None, 1 folded shirt Collar, 2 notched collar and Lapel
+		EShirtCollar collarStyle = EShirtCollar::None; // None, folded shirt Collar, or notched collar and Lapel
 	};
 
-	enum class EShirtCollarStyle : int32
-	{
-		None = 0,
-		Collar = 1,
-		Lapel = 2
-	};
 
 	enum class EShirtPanel : int32
 	{
@@ -114,7 +115,7 @@ namespace Rococo::Tailor
 
 	// ---- Trousers: four leg panels drafted from the pelvis and leg capsules ----
 
-	enum class ETrouserLength : int32
+	enum class ETrousersLength : int32
 	{
 		Shorts = 0, // Mid thigh
 		Knee = 1,   // Just below the knee
@@ -122,7 +123,7 @@ namespace Rococo::Tailor
 		Full = 3    // To the ankle
 	};
 
-	enum class ETrouserPanel : int32
+	enum class ETrousersPanel : int32
 	{
 		FrontLeft = 0,
 		FrontRight = 1,
@@ -131,9 +132,9 @@ namespace Rococo::Tailor
 		Count = 4
 	};
 
-	struct TrouserSpec
+	struct TrousersStyle
 	{
-		ETrouserLength length = ETrouserLength::Full;
+		ETrousersLength length = ETrousersLength::Full;
 		float ease = 0.018f;       // Metres the trousers stand off the body all round
 		float fit = 0.0f;          // -1 loose to +1 close fitting, added to or taken from the ease
 		float waistRise = 0.0f;    // Metres the waistband is raised above the waist
@@ -142,7 +143,7 @@ namespace Rococo::Tailor
 	};
 
 	// One leg, left then right, from the pelvis and leg capsules
-	struct TrouserLegMeasurements
+	struct TrousersLegMeasurements
 	{
 		Vec3 hip{ 0, 0, 0 };    // The top of the thigh capsule
 		Vec3 knee{ 0, 0, 0 };   // Where the thigh meets the shin
@@ -152,10 +153,10 @@ namespace Rococo::Tailor
 		float ankleRadius = 0;
 	};
 
-	struct TrouserMeasurements
+	struct TrousersMeasurements
 	{
 		TailorMeasurements body;
-		TrouserLegMeasurements legs[2];
+		TrousersLegMeasurements legs[2];
 		float waistHeight = 0;
 		float crotchHeight = 0;  // The bottom of the pelvis, where the legs divide
 		float hipRadius = 0;     // Of the pelvis
@@ -163,14 +164,14 @@ namespace Rococo::Tailor
 	};
 
 	// The panels of the last DraftTrousers, stored by the ids the tesselator gave them, never by position
-	struct TrouserDraft
+	struct TrousersDraft
 	{
-		Graphics::ID_CLOTH_PANEL panels[(int32)ETrouserPanel::Count];
+		Graphics::ID_CLOTH_PANEL panels[(int32)ETrousersPanel::Count];
 	};
 	ROCOCO_INTERFACE ITailor
 	{
 		// Measures the body from its capsules: the torso from those of the Pelvis and Torso, the shoulders and elbows from the UpperArms, the neck from the Head. False if there is no Torso
-		[[nodiscard]] virtual bool TryMeasure(const IDollTailoring& body, OUT TailorMeasurements& measurements) const = 0;
+		[[nodiscard]] virtual bool TryMeasure(const ITailoringBody& body, OUT TailorMeasurements& measurements) const = 0;
 
 		// Drafts a T-shirt to the measurements onto the tesselator, which it clears, and builds it, placed round the body. Its panels are those of EShirtPanel, in order. Shoulder, side, armhole
 		// and underarm seams are sewn; the hem, neckline and cuffs are open. Throws if the body has no arms
@@ -178,7 +179,7 @@ namespace Rococo::Tailor
 
 		// The capsules a garment should rest on and keep out of: the body's, with the tops of the Torso capsules brought down to the shoulders, and capsules added over the shoulders and
 		// round the neck, which a body's capsules seldom cover. Returns the number written, at most capacity
-		virtual int32 GetGarmentColliders(const IDollTailoring& body, const TailorMeasurements& measurements, Maths::Physics::ParticleCapsule* colliders, int32 capacity) const = 0;
+		virtual int32 GetGarmentColliders(const ITailoringBody& body, const TailorMeasurements& measurements, Maths::Physics::ParticleCapsule* colliders, int32 capacity) const = 0;
 	};
 
 	ROCOCO_INTERFACE ITailorSupervisor : ITailor
@@ -197,7 +198,7 @@ namespace Rococo::Tailor
 		float weight[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
 	};
 
-	struct SkinWeightTransferSettings
+	struct SkinWeightTransferParams
 	{
 		int32 smoothingPasses = 2;    // Laplacian passes along cloth edges to soften transitions across creases such as armpits
 		float smoothingFactor = 0.5f; // Blend towards the mean of edge neighbours each pass (0 none, 0.5 half)
@@ -225,7 +226,7 @@ namespace Rococo::Tailor
 	// the capsule's middle is on (the centroid's side if that middle is on the axis). A triangle nearest a capsule of no known part, or a body with no capsules, is Any.
 	// Writes bodyTriangleCount entries to outTriangleRegions
 	ROCOCO_TAILOR_API void ClassifyBodyTrianglesByRegion(
-		const IDollTailoring& body,
+		const ITailoringBody& body,
 		const TailorMeasurements& measurements,
 		const Vec3* bodyVertices,
 		int32 bodyVertexCount,
@@ -287,7 +288,7 @@ namespace Rococo::Tailor
 		int32 bodyVertexCount,
 		const Maths::Triangulation::IndexTriangle* bodyTriangles,
 		int32 bodyTriangleCount,
-		const SkinWeightTransferSettings& settings,
+		const SkinWeightTransferParams& settings,
 		OUT GarmentSkinWeights* outClothWeights,
 		const uint32* clothVertexRegions = nullptr,
 		const uint32* bodyTriangleRegions = nullptr,
@@ -295,11 +296,11 @@ namespace Rococo::Tailor
 
 	// Measures the legs of a body from its Thigh and Shin capsules, sided by which side of the torso axis they are on, and the pelvis: the crotch height from the bottom of the
 	// Pelvis capsules, the hip radius. measurements is the result of TryMeasure. False if the body has no Thigh capsules on both sides
-	ROCOCO_TAILOR_API bool TryMeasureTrousers(const IDollTailoring& body, const TailorMeasurements& measurements, OUT TrouserMeasurements& trousers);
+	ROCOCO_TAILOR_API bool TryMeasureTrousers(const ITailoringBody& body, const TailorMeasurements& measurements, OUT TrousersMeasurements& trousers);
 
 	// Drafts trousers to the measurements onto the tesselator, which it clears, and builds them, wrapped round the pelvis and legs. Four panels, Front Left, Front Right, Back Left,
 	// Back Right, whose ids are returned in draft. The centre front rise, centre back seat, outseams and inseams are sewn; the waist and the hems are open. Throws if there are no legs
-	ROCOCO_TAILOR_API void DraftTrousers(const TrouserMeasurements& measurements, const TrouserSpec& spec, Graphics::IClothTesselator& tesselator, OUT TrouserDraft& draft);
+	ROCOCO_TAILOR_API void DraftTrousers(const TrousersMeasurements& measurements, const TrousersStyle& spec, Graphics::IClothTesselator& tesselator, OUT TrousersDraft& draft);
 
 	// ---- Cloth physics: the state of a cloth and its steps, over the stateless functions of Maths::Physics ----
 
@@ -484,7 +485,7 @@ namespace Rococo::Tailor
 	};
 
 	// Summary metrics of one garment evaluation
-	struct GarmentDiagSummary
+	struct GarmentDiagnosticsSummary
 	{
 		int32 particleCount = 0;
 		int32 triangleCount = 0;
@@ -518,7 +519,7 @@ namespace Rococo::Tailor
 		const uint8* pinnedFlags,
 		const int32* trianglePanels,
 		const Vec3* prevPositions,
-		OUT GarmentDiagSummary& summary,
+		OUT GarmentDiagnosticsSummary& summary,
 		OUT GarmentParticleDiag* outParticleDiags,
 		OUT GarmentTriangleDiag* outTriangleDiags);
 }

@@ -259,7 +259,7 @@ namespace Rococo::Animatrix
 	using Dolls::Weapons::FighterAISettings;
 	using Dolls::Weapons::ArmPhysicsSettings;
 	using Dolls::Weapons::BalanceSettings;
-	using Dolls::Weapons::EDummyMode;
+	using Dolls::Weapons::ESparringMode;
 	using Dolls::Weapons::DummySettings;
 	using Dolls::Weapons::AttackSettings;
 	using Dolls::Weapons::WeaponsSettings;
@@ -278,13 +278,13 @@ namespace Rococo::Animatrix
 
 	// The apparel style settings and enums now live in rococo.apparel (rococo.apparel.h), which drafts, fits and skins the shoes, shirts and trousers.
 	// The animatrix keeps its old names for them
-	using Apparel::EShirtSleeveColour;
+	using Apparel::EGarmentColour;
 	using Apparel::EShirtWeave;
 	using Apparel::EShirtCollar;
 	using Apparel::ShirtSettings;
-	using Apparel::ETrouserLength;
+	using Apparel::ETrousersLength;
 	using Apparel::EShoeUpperStyle;
-	using Apparel::SolesSettings;
+	using Apparel::ShoeSettings;
 	using Apparel::TrousersSettings;
 	using Apparel::ESkinLinkDebug;
 
@@ -566,7 +566,7 @@ namespace Rococo::Animatrix
 		bool showShirt;         // The tailored skinned shirt on the runner
 		bool showTrousers;      // The tailored skinned trousers on the runner
 		bool showSoles = false; // The shoe soles fitted to her feet
-		SolesSettings soles; // Thickness, toe rise, heel elevation and colour of the soles
+		ShoeSettings soles; // Thickness, toe rise, heel elevation and colour of the soles
 		TrousersSettings trousers; // Length, fit, colour and weave of the trousers
 		int32 trouserSkinLinkDebug = 0; // The skin link debug draw of the trousers: 0 off, 1 all links, 2 seams and suspect links
 		int32 skinLinkDebug;    // The skin link debug draw of the runner's shirt: 0 off, 1 all links, 2 seams and suspect links
@@ -645,7 +645,7 @@ namespace Rococo::Animatrix
 		// The shoe soles fitted to her feet: shown or hidden. Wearing them raises the doll by the height of the soles
 		virtual void SetShowSoles(bool isShown) = 0;
 		// Thickness, toe rise, heel elevation and colour of the soles. Changing the shape rebuilds them from her feet
-		virtual void SetSolesSettings(const SolesSettings& settings) = 0;
+		virtual void SetSolesSettings(const ShoeSettings& settings) = 0;
 		// The skin link debug draw of the shirt, 0 off, 1 all links, 2 seams and suspect links. Turns the shirt on if it is off
 		virtual void SetSkinLinkDebug(int32 mode) = 0;
 		// Seam, pin and penetration/inverted-triangle debug overlay on the runner's shirt (off by default, zero cost when off)
@@ -654,7 +654,7 @@ namespace Rococo::Animatrix
 		virtual bool DumpShirtSnapshot(OUT char* outPath, size_t outPathCapacity, OUT char* outError, size_t outErrorCapacity) const = 0;
 		// Live tailored shirt fit and sleeve colour on the runner. Changing geometry re-drapes the shirt (and turns it on); changing sleeve colour alone updates immediately
 		virtual void SetShirtSettings(const ShirtSettings& settings, bool showIfOff = true) = 0;
-		virtual void SetShirtSleeveColour(EShirtSleeveColour colour) = 0;
+		virtual void SetShirtSleeveColour(EGarmentColour colour) = 0;
 
 		// The bone mesh as last built, in world space, for the self-tests: zero triangles when neither the bones nor a guide are drawn
 		[[nodiscard]] virtual int32 BoneMeshTriangleCount() const = 0;
@@ -751,7 +751,7 @@ namespace Rococo::Animatrix
 		int32 substeps;        // Of the physics this frame
 		bool isMuscleLimited;  // A muscle hit its force or torque limit this frame
 		bool hasDummy;         // She has a target: the attack dummy, or the opponent
-		EDummyMode dummyMode;  // What she fights
+		ESparringMode dummyMode;  // What she fights
 		float dummyDistance;   // From the middle of the floor to its post, metres
 		bool isDummyMoving;    // It bobs and turns
 		cstr attackSpot;       // The spot the AI attacks, or blank
@@ -817,14 +817,14 @@ namespace Rococo::Animatrix
 		// The shoe soles fitted to her feet: shown or hidden. Wearing them raises the doll by the height of the soles
 		virtual void SetShowSoles(bool isShown) = 0;
 		// Thickness, toe rise, heel elevation and colour of the soles. Changing the shape rebuilds them from her feet
-		virtual void SetSolesSettings(const SolesSettings& settings) = 0;
+		virtual void SetSolesSettings(const ShoeSettings& settings) = 0;
 		// The AI mode: she moves her feet like a boxer, bobs and weaves, and picks guards and swings herself, her arms and weapon driven by physics
 		virtual void SetAIMode(bool isOn) = 0;
 		// The attack dummy: its distance from the middle of the floor, metres, clamped to its settings, and whether it bobs and turns
 		virtual void SetDummyDistance(float metres) = 0;
 		virtual void SetDummyMoving(bool isMoving) = 0;
 		// What she fights: nothing, the dummy, or an opponent, a second doll at the dummy's distance that fights her as she fights it. Opponent turns her AI on, so they fight at once
-		virtual void SetDummyMode(EDummyMode mode) = 0;
+		virtual void SetDummyMode(ESparringMode mode) = 0;
 		// The aggression of the AI's exchanges, 0 cautious to 1 aggressive, clamped
 		virtual void SetAggression(float value) = 0;
 
@@ -934,7 +934,7 @@ namespace Rococo::Animatrix
 		// The shoe soles fitted to her feet: shown or hidden. Wearing them raises the doll by the height of the soles
 		virtual void SetShowSoles(bool isShown) = 0;
 		// Thickness, toe rise, heel elevation and colour of the soles. Changing the shape rebuilds them from her feet
-		virtual void SetSolesSettings(const SolesSettings& settings) = 0;
+		virtual void SetSolesSettings(const ShoeSettings& settings) = 0;
 		// The gloss of the hanging cloth of the Cloth mode, 0 matte to 1 mirror. Rebuilds the cloth mesh, not the scene list
 		virtual void SetClothGloss(float gloss) = 0;
 		[[nodiscard]] virtual float ClothGloss() const = 0;
@@ -966,7 +966,7 @@ namespace Rococo::Animatrix
 	using Dolls::Weapons::CreateFighterAI;
 	using Dolls::Weapons::FootworkSetName;
 	using Dolls::Weapons::FighterMoveName;
-	[[nodiscard]] cstr DummyModeName(EDummyMode mode);
+	[[nodiscard]] cstr DummyModeName(ESparringMode mode);
 
 	// ---- animatrix.weapons.selftest.cpp ----
 

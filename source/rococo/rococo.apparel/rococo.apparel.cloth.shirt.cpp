@@ -385,7 +385,7 @@ namespace Rococo::Apparel
 
 		// The triangles of her doll for the shirt to keep off: those of her body sub model and of every appendage drawn with her that is skin, such as a head and neck mesh that reaches
 		// down over the clavicles where the body mesh is open, but not her hair. Any doll will do: the C++ knows no LOD, section or bone of hers
-		void MakeBodyColliderMesh(const DollApparelInput& doll, const Matrix4x4& model)
+		void MakeBodyColliderMesh(const DollApparelSource& doll, const Matrix4x4& model)
 		{
 			bodyColliderVertices.clear();
 			bodyColliderTriangles.clear();
@@ -409,13 +409,13 @@ namespace Rococo::Apparel
 
 	public:
 		// Her body capsules in the world, from the bones of her bind pose, and her body mesh in the world
-		void SetDoll(const DollApparelInput& doll, const Matrix4x4& model) override
+		void SetDoll(const DollApparelSource& doll, const Matrix4x4& model) override
 		{
 			ClearDoll();
 			hasMeasurements = false;
 			if (!doll.body || !doll.pose)
 			{
-				Throw(0, "IClothShirtGeometry::SetDoll: the doll has no body sub model or no pose. Give DollApparelInput::body and DollApparelInput::pose the doll's body and the pose it is bound to");
+				Throw(0, "IClothShirtGeometry::SetDoll: the doll has no body sub model or no pose. Give DollApparelSource::body and DollApparelSource::pose the doll's body and the pose it is bound to");
 			}
 			auto* subModel = doll.body;
 			auto* pose = doll.pose;
@@ -479,24 +479,24 @@ namespace Rococo::Apparel
 		const uint32* BodyTriangleRegions(OUT int32& count) const override { count = (int32)bodyTriangleRegions.size(); return bodyTriangleRegions.data(); }
 
 		// Drafts the shirt to her measurements, cuts and sews it on MPlat's cloth tesselator and takes it into the physics, placed round her in the world
-		void BuildShirt(const ShirtSettings& shirtSettings) override
+		void Build(const ShirtSettings& shirtSettings) override
 		{
-			ClearShirt();
+			Clear();
 			if (!hasDoll || !hasMeasurements)
 			{
-				Throw(0, "IClothShirtGeometry::BuildShirt: %s. Set the doll with SetDoll first, and give her doll file a (BodyCapsule ...) of part Torso to measure", hasDoll ? "her doll file has no Torso capsule to measure" : "no doll");
+				Throw(0, "IClothShirtGeometry::Build: %s. Set the doll with SetDoll first, and give her doll file a (BodyCapsule ...) of part Torso to measure", hasDoll ? "her doll file has no Torso capsule to measure" : "no doll");
 			}
 
 			AutoFree<Graphics::IClothTesselatorSupervisor> tessSupervisor = Graphics::CreateClothTesselator();
 			auto& tess = *tessSupervisor;
 			Tailor::ShirtStyle style;
-			style.narrowness = shirtSettings.narrowness;
+			style.fit = shirtSettings.fit;
 			style.lengthBelowWaist = shirtSettings.lengthBelowWaist;
 			style.sleeveLength = shirtSettings.sleeveLength;
 			style.upperArmTaper = shirtSettings.upperArmTaper;
 			style.wristTaper = shirtSettings.wristTaper;
 			style.cuffHeight = shirtSettings.cuffHeight;
-			style.collarStyle = (int32)shirtSettings.collar;
+			style.collarStyle = shirtSettings.collar;
 			tailor->DraftShirt(measurements, style, tess);
 
 			const uint32 bodiceRegions = Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Pelvis;
@@ -600,7 +600,7 @@ namespace Rococo::Apparel
 			hasShirt = true;
 		}
 
-		void ClearShirt() override
+		void Clear() override
 		{
 			hasShirt = false;
 			shirtSeamEdges.clear();
@@ -608,7 +608,7 @@ namespace Rococo::Apparel
 			shirtTrianglePanels.clear();
 		}
 
-		bool IsShirtBuilt() const override { return hasShirt; }
+		bool IsBuilt() const override { return hasShirt; }
 
 		void SetPhysicsSettings(const Tailor::ClothPhysicsSettings& settings) override { shirt->SetSettings(settings); }
 		void SetWind(const Maths::Physics::GustingWind& wind, bool isOn) override { shirt->SetWind(wind, isOn); }
@@ -631,14 +631,14 @@ namespace Rococo::Apparel
 		// the offsets are drawn, so the physics is left as it is
 		void LayerWithTrousers(const Vec3* trouserWorld, int32 trouserCount, float waistAlongUp, cr_vec3 bodyUpWorld, bool tucked) override
 		{
-			ClearTrouserLayer();
+			ClearTrousersLayer();
 			if (!hasShirt) return;
 			int32 nP = shirt->ParticleCount();
 			auto* particles = shirt->Particles();
 			std::vector<Vec3> shirtNow((size_t)max(nP, 0));
 			for (int32 i = 0; i < nP; i++) shirtNow[(size_t)i] = particles[i].position;
 			std::vector<Vec3> layered;
-			LayerShirtOverTrousers(shirtNow.data(), nP, trouserWorld, trouserCount, waistAlongUp, bodyUpWorld, tucked, layered);
+			LayerShirtWithTrousers(shirtNow.data(), nP, trouserWorld, trouserCount, waistAlongUp, bodyUpWorld, tucked, layered);
 			if (layered.size() == shirtNow.size())
 			{
 				layerOffsets.resize(layered.size());
@@ -654,7 +654,7 @@ namespace Rococo::Apparel
 			ComputeHiddenEdges();
 		}
 
-		void ClearTrouserLayer() override
+		void ClearTrousersLayer() override
 		{
 			layerOffsets.clear();
 			hiddenEdges.clear();
@@ -664,12 +664,12 @@ namespace Rococo::Apparel
 
 
 	public:
-		void RefreshDraw() override
+		void UpdateDrawArrays() override
 		{
 			RefreshDrawArrays();
 		}
 
-		void RefreshDrawn(bool isWireframe) override
+		void UpdateDrawnArrays(bool isWireframe) override
 		{
 			if (isWireframe) WriteWire();
 			else WriteSolid();

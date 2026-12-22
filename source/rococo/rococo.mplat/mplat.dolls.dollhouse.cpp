@@ -1817,8 +1817,8 @@ namespace Rococo::Dolls
 					return;
 				}
 
-				EWalkFoot side = b->walker->ArmOfChain(chainBones);
-				if (side != EWalkFoot::None)
+				EWalkSide side = b->walker->ArmOfChain(chainBones);
+				if (side != EWalkSide::None)
 				{
 					b->walker->SetArmBusy(side, isBusy);
 				}
@@ -2100,8 +2100,8 @@ namespace Rococo::Dolls
 			{
 				switch (GetWalker("GetWalkSwingFoot", entityId).Report().swingFoot)
 				{
-				case EWalkFoot::Left:  return Rococo::MPlat::EWalkFootInterop::Left;
-				case EWalkFoot::Right: return Rococo::MPlat::EWalkFootInterop::Right;
+				case EWalkSide::Left:  return Rococo::MPlat::EWalkFootInterop::Left;
+				case EWalkSide::Right: return Rococo::MPlat::EWalkFootInterop::Right;
 				default:               return Rococo::MPlat::EWalkFootInterop::None;
 				}
 			}

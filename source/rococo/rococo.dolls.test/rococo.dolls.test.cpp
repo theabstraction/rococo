@@ -7364,7 +7364,7 @@ struct WalkRun
 	int32 rigOutOfReach = 0;
 	int32 alternationBreaks = 0;
 	int32 swingsStarted = 0;
-	EWalkFoot lastStarted = EWalkFoot::None;
+	EWalkSide lastStarted = EWalkSide::None;
 	int32 stepsSeen = 0;
 	float worstSlip = 0;          // how far the sole point a planted foot turns about (its heel, or its ball when the heel is raised) moved over a stance
 	float worstTargetError = 0;   // posed ankle to the walker's target
@@ -7403,7 +7403,7 @@ struct WalkRun
 		pose->ClearIKCorrections();
 		walker->Start(*pose, model, floor);
 		stepsSeen = 0;
-		lastStarted = EWalkFoot::None;
+		lastStarted = EWalkSide::None;
 		for (int i = 0; i < 2; i++)
 		{
 			wasPlanted[i] = true;
@@ -7431,7 +7431,7 @@ struct WalkRun
 		// Each landing is of the other foot from the one before. Counted by landings, as a run swings both feet at once
 		if (r.steps != stepsSeen)
 		{
-			if (lastStarted != EWalkFoot::None && r.lastSwingFoot == lastStarted) alternationBreaks++;
+			if (lastStarted != EWalkSide::None && r.lastSwingFoot == lastStarted) alternationBreaks++;
 			lastStarted = r.lastSwingFoot;
 			swingsStarted++;
 			stepsSeen = r.steps;
@@ -7488,7 +7488,7 @@ struct WalkRun
 		pose->ClearIKCorrections();
 		walker->StartMoving(*pose, model, floor, velocity);
 		stepsSeen = 0;
-		lastStarted = EWalkFoot::None;
+		lastStarted = EWalkSide::None;
 		for (int i = 0; i < 2; i++)
 		{
 			wasPlanted[i] = walker->Report().feet[i].isPlanted;
@@ -7549,17 +7549,17 @@ void TestWalkErrors()
 	VALIDATE(Throws([&]() { walker->SetLegs("thigh_l calf_l foot_l", "thigh_l calf_l foot_l"); }));  // shared
 	VALIDATE(Throws([&]() { walker->SetLegs("spine_01 neck_01 head", "thigh_r calf_r foot_r"); }));  // the 'foot' is above the 'hip'
 	VALIDATE(Throws([&]() { walker->SetArms("upperarm_l lowerarm_l hand_q", ""); }));
-	VALIDATE(walker->ArmOfChain("upperarm_l lowerarm_l hand_l") == EWalkFoot::None);
+	VALIDATE(walker->ArmOfChain("upperarm_l lowerarm_l hand_l") == EWalkSide::None);
 
 	walker->SetLegs("thigh_l calf_l foot_l", "thigh_r calf_r foot_r");
 	walker->SetArms("upperarm_l lowerarm_l hand_l", "");
-	VALIDATE(walker->ArmOfChain("upperarm_l,lowerarm_l,hand_l") == EWalkFoot::Left);
-	VALIDATE(walker->ArmOfChain("upperarm_r lowerarm_r hand_r") == EWalkFoot::None);
-	VALIDATE(walker->ArmOfChain("nonsense") == EWalkFoot::None);
+	VALIDATE(walker->ArmOfChain("upperarm_l,lowerarm_l,hand_l") == EWalkSide::Left);
+	VALIDATE(walker->ArmOfChain("upperarm_r lowerarm_r hand_r") == EWalkSide::None);
+	VALIDATE(walker->ArmOfChain("nonsense") == EWalkSide::None);
 
 	// A bad second arm changes neither
 	VALIDATE(Throws([&]() { walker->SetArms("", "upperarm_r lowerarm_r hand_q"); }));
-	VALIDATE(walker->ArmOfChain("upperarm_l lowerarm_l hand_l") == EWalkFoot::Left);
+	VALIDATE(walker->ArmOfChain("upperarm_l lowerarm_l hand_l") == EWalkSide::Left);
 
 	auto expectBad = [&](auto change)
 		{
@@ -7633,7 +7633,7 @@ void TestWalkCourse()
 
 	// The arms swung: the hands were given targets, and ArmOfChain finds them
 	VALIDATE(run.rig->Limbs().LimbWeight("upperarm_l lowerarm_l hand_l") > 0.99f);
-	VALIDATE(run.walker->ArmOfChain("upperarm_r lowerarm_r hand_r") == EWalkFoot::Right);
+	VALIDATE(run.walker->ArmOfChain("upperarm_r lowerarm_r hand_r") == EWalkSide::Right);
 
 	run.walker->Stop();
 	VALIDATE(run.walker->Report().state == EWalkState::Off);
@@ -7725,8 +7725,8 @@ void TestWalkRoll()
 		run.walker->SetIntent(IK::WalkIntent{ Vec3{ 1, 0, 0 }, 0.9f });
 		run.Frame();
 		const IK::WalkReport& r = run.walker->Report();
-		if (r.swingFoot == EWalkFoot::None) continue;
-		const IK::WalkFootReport& f = r.feet[r.swingFoot == EWalkFoot::Left ? 0 : 1];
+		if (r.swingFoot == EWalkSide::None) continue;
+		const IK::WalkFootReport& f = r.feet[r.swingFoot == EWalkSide::Left ? 0 : 1];
 		if (r.swingProgress > 0.1f && r.swingProgress < 0.2f) { earliest += f.roll.degrees; early++; }
 		if (r.swingProgress > 0.92f && r.swingProgress < 1.0f) { latest += f.roll.degrees; late++; }
 	}
@@ -7755,7 +7755,7 @@ void TestWalkBusyArm()
 {
 	WalkRun run;
 	run.Start();
-	run.walker->SetArmBusy(EWalkFoot::Left, true);
+	run.walker->SetArmBusy(EWalkSide::Left, true);
 
 	// The host holds the left hand out in front of its shoulder, a frame behind the body as it walks: a frame's travel is 15 mm
 	Vec3 reachOut{ 0.3f, 0, -0.15f };
@@ -7769,7 +7769,7 @@ void TestWalkBusyArm()
 	}
 	Vec3 hand = BonePosition(*run.pose, run.walker->Model(), 16);
 	VALIDATE(Length(hand - held) < 0.02f);
-	run.walker->SetArmBusy(EWalkFoot::Left, false);
+	run.walker->SetArmBusy(EWalkSide::Left, false);
 	run.Frame();
 	hand = BonePosition(*run.pose, run.walker->Model(), 16);
 	Vec3 wanted = BonePosition(*run.pose, run.walker->Model(), 14) + run.walker->ToWorldDirection(reachOut);
@@ -8097,7 +8097,7 @@ void TestWalkLaunch()
 		VALIDATE(start.state == EWalkState::Walking);
 		VALIDATE(fabsf(start.speed - goal) < 0.01f);
 		VALIDATE((c.speed > ws.runThresholdSpeed) == (start.runBlend > 0.99f));
-		VALIDATE(start.swingFoot != EWalkFoot::None);
+		VALIDATE(start.swingFoot != EWalkSide::None);
 
 		float lowest = 1.0e9f, highest = 0, legWeightAfterFirstSolve = 0;
 		Vec3 rootBefore = start.root;
@@ -8367,7 +8367,7 @@ void TestWalkRunBounce()
 				if (trace.count == 0) stepsBefore = r.steps;
 				bool isLanding = r.steps != stepsBefore;
 				stepsBefore = r.steps;
-				if (isLanding && r.lastSwingFoot == EWalkFoot::Left) trace.leftLandings++;
+				if (isLanding && r.lastSwingFoot == EWalkSide::Left) trace.leftLandings++;
 				trace.Add(r.root.z + r.landingDip + r.pelvisDrop, r.isAirborne, isLanding);
 			}
 		}
@@ -9069,10 +9069,10 @@ struct LineProbe
 			headAcross = WalkMax(headAcross, fabsf(Dot(BonePosition(pose, model, bones.head), left)));
 			float bindTilt = pose.BindOrigin(bones.upperArm[0]).z - pose.BindOrigin(bones.upperArm[1]).z;
 			shoulderTilt = WalkMax(shoulderTilt, fabsf(BonePosition(pose, model, bones.upperArm[0]).z - BonePosition(pose, model, bones.upperArm[1]).z - bindTilt));
-			if (r.runBlend < 0.1f && r.swingFoot != EWalkFoot::None && r.swingProgress > 0.3f && r.swingProgress < 0.7f)
+			if (r.runBlend < 0.1f && r.swingFoot != EWalkSide::None && r.swingProgress > 0.3f && r.swingProgress < 0.7f)
 			{
 				// The first foot of the walker's legs is on the positive side of the line, so the stance foot is on that side when the other foot swings
-				float stanceSide = r.swingFoot == EWalkFoot::Left ? -1.0f : 1.0f;
+				float stanceSide = r.swingFoot == EWalkSide::Left ? -1.0f : 1.0f;
 				towardStanceSum += pelvisNow * stanceSide;
 				towardStanceFrames++;
 			}

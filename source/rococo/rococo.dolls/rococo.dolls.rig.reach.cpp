@@ -3,7 +3,7 @@
 #include <math.h>
 #include <string.h>
 
-// The reach follow-through of the doll rig: the clavicles and the spine (IDollReachBones). See rococo.dolls.rig.internal.h
+// The reach follow-through of the doll rig: the clavicles and the spine (IDollReachFollowThrough). See rococo.dolls.rig.internal.h
 
 namespace Rococo::Dolls::IK
 {

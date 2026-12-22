@@ -1,5 +1,5 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
-// rococo.face.dll: the editable face of a doll, see rococo.face.h. No user interface and no graphics API: the host supplies IFacialModellingRenderer for the GPU.
+// rococo.face.dll: the editable face of a doll, see rococo.face.h. No user interface and no graphics API: the host supplies IFaceRenderer for the GPU.
 // Normals: the doll file's normals are authored, and are kept wherever the surface is as the file has it. Where the surface moved, each vertex normal turns by the change in the area weighted normal of the
 // triangles about its position (vertices at one position, split by UV seams, are welded so they share one), n = normalize(n_file + c_now - c_file), so an edit leaves no crease where it meets unedited skin
 #include <rococo.face.h>
@@ -222,7 +222,7 @@ namespace
 		int64 revision = 0;
 		mutable bool areLodsStale = false;
 
-		IFacialModellingRenderer* renderer = nullptr;
+		IFaceRenderer* renderer = nullptr;
 		FaceBufferId bufferId;
 		int64 flushedRevision = -1;
 		int32 dirtyMin = 0;
@@ -989,7 +989,7 @@ namespace
 
 		// ---- The GPU ----
 
-		void AttachRenderer(IFacialModellingRenderer* newRenderer) override
+		void AttachRenderer(IFaceRenderer* newRenderer) override
 		{
 			if (renderer && bufferId)
 			{

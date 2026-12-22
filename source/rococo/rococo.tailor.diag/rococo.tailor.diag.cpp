@@ -96,7 +96,7 @@ namespace
 		HString mode = "unknown";
 		HString doll;
 		int32 version = 1;
-		float narrowness = 0.0f;
+		float fit = 0.0f;
 		float lengthBelowWaist = 0.04f;
 		float sleeveLength = 0.6f;
 		float upperArmTaper = 0.0f;
@@ -217,7 +217,7 @@ namespace
 						cstr cname = child.FQName();
 						if (Eq(cname, "Settings"))
 						{
-							out.narrowness = OptionalFloat(child, "Narrowness", 0.0f);
+							out.fit = OptionalFloat(child, "Narrowness", 0.0f);
 							out.lengthBelowWaist = OptionalFloat(child, "LengthBelowWaist", 0.04f);
 							out.sleeveLength = OptionalFloat(child, "SleeveLength", 0.6f);
 							out.upperArmTaper = OptionalFloat(child, "UpperArmTaper", 0.0f);
@@ -297,7 +297,7 @@ namespace
 		}
 	}
 
-	class SimpleDollTailoring final : public IDollTailoring
+	class SimpleDollTailoring final : public ITailoringBody
 	{
 	public:
 		std::vector<TailorCapsule> capsules;
@@ -432,7 +432,7 @@ namespace
 			if (idx >= 0 && idx < (int32)pinned.size()) pinned[(size_t)idx] = 1;
 		}
 
-		GarmentDiagSummary summary;
+		GarmentDiagnosticsSummary summary;
 		std::vector<GarmentParticleDiag> pDiags(shirtVerts.size());
 		std::vector<GarmentTriangleDiag> tDiags(shirtTris.size());
 		EvaluateGarmentDiagnostics(
@@ -446,8 +446,8 @@ namespace
 		printf("=== Animatrix Shirt Diagnostic Report ===\n");
 		printf("File:      %s\n", sexmlPath);
 		printf("Mode:      %s   Doll: %s\n", dump.mode.c_str(), dump.doll.c_str());
-		printf("Settings:  narrowness=%+.0f%%  length=%+.2fm  sleeve=%.2f  upperArm=%+.0f%%  wrist=%+.0f%%  stiff=%.2f  damp=%.2f\n",
-			dump.narrowness * 100.0f, dump.lengthBelowWaist, dump.sleeveLength,
+		printf("Settings:  fit=%+.0f%%  length=%+.2fm  sleeve=%.2f  upperArm=%+.0f%%  wrist=%+.0f%%  stiff=%.2f  damp=%.2f\n",
+			dump.fit * 100.0f, dump.lengthBelowWaist, dump.sleeveLength,
 			dump.upperArmTaper * 100.0f, dump.wristTaper * 100.0f, dump.clothStiffness, dump.clothDamping);
 		printf("Summary:   particles=%d  tris=%d  pinned=%d  hemZ=%.3f  topZ=%.3f  waistMono=%s (rev %.1fmm)\n",
 			summary.particleCount, summary.triangleCount, summary.pinnedCount,
@@ -509,7 +509,7 @@ namespace
 	{
 		cstr name;
 		cstr key;
-		float narrowness;
+		float fit;
 		float lengthBelowWaist;
 		float sleeveLength;
 		float upperArmTaper;
@@ -653,7 +653,7 @@ namespace
 			}
 
 			ShirtStyle style;
-			style.narrowness = preset.narrowness;
+			style.fit = preset.fit;
 			style.lengthBelowWaist = preset.lengthBelowWaist;
 			style.sleeveLength = preset.sleeveLength;
 			style.upperArmTaper = preset.upperArmTaper;
@@ -708,7 +708,7 @@ namespace
 				physPanels.push_back(tessPanels[(size_t)t]);
 			}
 
-			GarmentDiagSummary summary;
+			GarmentDiagnosticsSummary summary;
 			EvaluateGarmentDiagnostics(
 				curPos.data(), nP,
 				physics->Triangles(), physics->TriangleCount(),

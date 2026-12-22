@@ -749,7 +749,7 @@ namespace
 	const cstr thumbNames[] = { "Point", "Butt" };
 	const cstr phaseNames[] = { "None", "Approach", "WindUp", "Strike", "FollowThrough", "Recovery" };
 	static_assert(sizeof(bodyPartNames) / sizeof(bodyPartNames[0]) == (size_t)Animatrix::EBodyPart::Count, "A name for each EBodyPart");
-	static_assert(sizeof(dummyModeNames) / sizeof(dummyModeNames[0]) == (size_t)Animatrix::EDummyMode::Count, "A name for each EDummyMode");
+	static_assert(sizeof(dummyModeNames) / sizeof(dummyModeNames[0]) == (size_t)Animatrix::ESparringMode::Count, "A name for each ESparringMode");
 
 	Animatrix::EWeaponHand GetHand(const ISEXMLAttribute& a) { return (Animatrix::EWeaponHand)ParseNamed(a, handNames, "hand"); }
 
@@ -1258,8 +1258,8 @@ namespace
 		{
 			auto& a = d.GetAttributeByIndex(i);
 			cstr name = a.Name();
-			if (Eq(name, "Shown")) m.mode = GetBool(a) ? (m.mode == Animatrix::EDummyMode::None ? Animatrix::EDummyMode::Dummy : m.mode) : Animatrix::EDummyMode::None;
-			else if (Eq(name, "Mode")) m.mode = (Animatrix::EDummyMode)ParseNamed(a, dummyModeNames, "dummy mode");
+			if (Eq(name, "Shown")) m.mode = GetBool(a) ? (m.mode == Animatrix::ESparringMode::None ? Animatrix::ESparringMode::Dummy : m.mode) : Animatrix::ESparringMode::None;
+			else if (Eq(name, "Mode")) m.mode = (Animatrix::ESparringMode)ParseNamed(a, dummyModeNames, "dummy mode");
 			else if (Eq(name, "Distance")) m.distance = GetFloat(a);
 			else if (Eq(name, "MinDistance")) m.minDistance = max(0.3f, GetFloat(a));
 			else if (Eq(name, "MaxDistance")) m.maxDistance = GetFloat(a);
@@ -1600,10 +1600,10 @@ namespace Rococo::Animatrix
 		return settingTexts[i].label;
 	}
 
-	cstr DummyModeName(EDummyMode mode)
+	cstr DummyModeName(ESparringMode mode)
 	{
 		int32 i = (int32)mode;
-		return i >= 0 && i < (int32)EDummyMode::Count ? dummyModeNames[i] : "?";
+		return i >= 0 && i < (int32)ESparringMode::Count ? dummyModeNames[i] : "?";
 	}
 
 	cstr GetSettingHint(EAnimatrixSetting setting)

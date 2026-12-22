@@ -6,7 +6,7 @@
 	(methods
 		(LoadDollFile (const IString dollSexml) -> )
 		(SetWind (const Vec3 wind) (Bool isWindOn) (Float32 gustiness) -> )
-		(SetClothPhysics (Float32 bendStiffness) (Float32 damping) -> )
+		(SetClothStiffnessAndDamping (Float32 bendStiffness) (Float32 damping) -> )
 		(ResetClothShirt -> )
 		(SetPlacement (const Matrix4x4 dollModel) -> )
 		(Update (Float32 dt) -> )

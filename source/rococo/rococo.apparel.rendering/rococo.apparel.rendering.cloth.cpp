@@ -90,7 +90,7 @@ namespace
 	}
 
 	// The doll as tailoring sees it: its capsules, and the way it faces. As BindDollTailoring in rococo.apparel, which is not exported
-	class DollTailoring final : public Tailor::IDollTailoring
+	class DollTailoring final : public Tailor::ITailoringBody
 	{
 	public:
 		std::vector<Tailor::TailorCapsule> capsules;
@@ -218,7 +218,7 @@ namespace
 
 		void BuildMesh()
 		{
-			geometry->RefreshDraw();
+			geometry->UpdateDrawArrays();
 			auto& mb = platform.graphics.meshes;
 			Graphics::MaterialVertexData shirtBase = shirtMaterial;
 			shirtBase.gloss = clamp(settings.gloss, 0.0f, 1.0f);
@@ -239,7 +239,7 @@ namespace
 		void UpdateDrawing()
 		{
 			if (!hasMesh) return;
-			geometry->RefreshDrawn(false);
+			geometry->UpdateDrawnArrays(false);
 			const Vec3* positions = nullptr;
 			const Vec3* normals = nullptr;
 			int32 count = 0;
@@ -338,7 +338,7 @@ namespace
 
 		void SetDoll(const DollDresserBinding& binding, const Matrix4x4& model) override
 		{
-			DollApparelInput input;
+			DollApparelSource input;
 			std::vector<const Dolls::Geometry::ISubModel*> appendageModels;
 			GatherDollApparelInput(binding, appendageModels, input);
 			dollModel = model;
@@ -364,7 +364,7 @@ namespace
 
 		void RefreshWireDraw() override
 		{
-			if (IsCreated()) geometry->RefreshDrawn(true);
+			if (IsCreated()) geometry->UpdateDrawnArrays(true);
 		}
 
 		const uint8* CoveredBodyTriangles(OUT int32& count) const override
@@ -385,7 +385,7 @@ namespace
 			meshId = ID_SYS_MESH();
 			hasMesh = false;
 			isCreated = false;
-			if (geometry) geometry->ClearShirt();
+			if (geometry) geometry->Clear();
 			coveredBodyTriangles.clear();
 		}
 
@@ -407,7 +407,7 @@ namespace
 
 			try
 			{
-				geometry->BuildShirt(shirtSettings);
+				geometry->Build(shirtSettings);
 
 				// The coverage is taken from the shirt as drafted, before any Advance and before the trousers layer it
 				ComputeBodyCoverage(platform, binding);

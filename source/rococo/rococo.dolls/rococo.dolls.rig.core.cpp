@@ -284,7 +284,9 @@ namespace Rococo::Dolls::IK
 
 	[[nodiscard]] BoneChain2 RigCore::ParseChain2(cstr functionName, cstr list) const
 	{
-		ParseBoneList(functionName, list);
+		int32 nBones = ParseBoneList(functionName, list);
+		UNUSED(nBones);
+
 		const std::vector<BoneIndex>& bones = parsedBones;
 		if (bones.size() != 3)
 		{

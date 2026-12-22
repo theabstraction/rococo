@@ -79,7 +79,7 @@ namespace Rococo::Animatrix
 				dresser->UpdateTrousersSkinLinks();
 			}
 
-			if (!dresser->InspectTrousers([&](const Apparel::ISkinnedTrousersGeometry& geometry)
+			if (!dresser->InspectSkinnedTrousers([&](const Apparel::ISkinnedTrousersGeometry& geometry)
 			{
 				auto dollBody = Components::API::ForIBodyComponent::Get(bodyId);
 				auto links = geometry.GetSkinLinkData();

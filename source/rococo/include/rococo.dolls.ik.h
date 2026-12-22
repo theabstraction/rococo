@@ -479,7 +479,7 @@ namespace Rococo::Dolls::IK
 	};
 
 	// Reach follow-through: the clavicles and the spine that turn towards limbs reaching far. Reached with IDollRig::Reach()
-	ROCOCO_INTERFACE IDollReachBones
+	ROCOCO_INTERFACE IDollReachFollowThrough
 	{
 		// Lets the limb, a two bone chain such as "upperarm_r lowerarm_r hand_r", follow through with its clavicle, such as "clavicle_r", and with the spine of SetReachSpine, when its target is far (ReachSettings).
 		// The clavicle may be blank, for spine follow-through alone. Up to 4 limbs, kept until ClearLimbReachBones, whether or not the limb has a target. Setting the same chain again replaces its clavicle.
@@ -522,8 +522,8 @@ namespace Rococo::Dolls::IK
 		[[nodiscard]] virtual const IDollContacts& Contacts() const = 0;
 		[[nodiscard]] virtual IDollPosture& Posture() = 0;
 		[[nodiscard]] virtual const IDollPosture& Posture() const = 0;
-		[[nodiscard]] virtual IDollReachBones& Reach() = 0;
-		[[nodiscard]] virtual const IDollReachBones& Reach() const = 0;
+		[[nodiscard]] virtual IDollReachFollowThrough& Reach() = 0;
+		[[nodiscard]] virtual const IDollReachFollowThrough& Reach() const = 0;
 
 		// The direction the doll faces in model space at the bind pose. Until it is set it is guessed from the bones given to the rig: from the end bone of each leg (SetFootBones) to the mean of its children, such as ankle to ball,
 		// or else from the last bone of the look-at chain to the eyes (SetLookAtBones), and it is +Y without either. Horizontal, normalized. Once set it is kept when bones change. Throws if it is vertical or zero

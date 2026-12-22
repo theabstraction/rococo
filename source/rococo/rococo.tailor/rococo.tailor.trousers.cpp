@@ -32,9 +32,9 @@ namespace
 		return length;
 	}
 
-	bool MeasureTrousers(const IDollTailoring& body, const TailorMeasurements& m, OUT TrouserMeasurements& t)
+	bool MeasureTrousers(const ITailoringBody& body, const TailorMeasurements& m, OUT TrousersMeasurements& t)
 	{
-		t = TrouserMeasurements();
+		t = TrousersMeasurements();
 		t.body = m;
 		// The bottom of the torso capsules is the top of the pelvis, low on the hips: the natural waist is a little way up the torso
 		t.waistHeight = m.waistHeight + 0.15f * max(0.0f, m.neckBaseHeight - m.waistHeight);
@@ -105,7 +105,7 @@ namespace
 	class TrouserWrap final : public IClothPanelWrap
 	{
 	public:
-		TrouserMeasurements t;
+		TrousersMeasurements t;
 		ID_CLOTH_PANEL panels[4];
 		float ease = 0.018f;
 		float waistY = 0;
@@ -166,8 +166,8 @@ namespace
 			{
 				if (panels[i] == panel) index = i;
 			}
-			bool isFront = index == (int32)ETrouserPanel::FrontLeft || index == (int32)ETrouserPanel::FrontRight;
-			int32 leg = (index == (int32)ETrouserPanel::FrontLeft || index == (int32)ETrouserPanel::BackLeft) ? 0 : 1;
+			bool isFront = index == (int32)ETrousersPanel::FrontLeft || index == (int32)ETrousersPanel::FrontRight;
+			int32 leg = (index == (int32)ETrousersPanel::FrontLeft || index == (int32)ETrousersPanel::BackLeft) ? 0 : 1;
 			int32 sideIndex = isFront ? 0 : 1;
 			float side = leg == 0 ? 1.0f : -1.0f;
 			const auto& m = t.body;
@@ -205,12 +205,12 @@ namespace
 
 namespace Rococo::Tailor
 {
-	ROCOCO_TAILOR_API bool TryMeasureTrousers(const IDollTailoring& body, const TailorMeasurements& measurements, OUT TrouserMeasurements& trousers)
+	ROCOCO_TAILOR_API bool TryMeasureTrousers(const ITailoringBody& body, const TailorMeasurements& measurements, OUT TrousersMeasurements& trousers)
 	{
 		return MeasureTrousers(body, measurements, trousers);
 	}
 
-	ROCOCO_TAILOR_API void DraftTrousers(const TrouserMeasurements& t, const TrouserSpec& spec, IClothTesselator& tess, OUT TrouserDraft& draft)
+	ROCOCO_TAILOR_API void DraftTrousers(const TrousersMeasurements& t, const TrousersStyle& spec, IClothTesselator& tess, OUT TrousersDraft& draft)
 	{
 		if (!t.hasLegs) Throw(0, "%s: the body has no legs to put trousers on", __FUNCTION__);
 
@@ -229,9 +229,9 @@ namespace Rococo::Tailor
 		float ankleH = min(HeightOf(m, t.legs[0].ankle), HeightOf(m, t.legs[1].ankle));
 		switch (spec.length)
 		{
-		case ETrouserLength::Shorts: w.hemHeight = t.crotchHeight - 0.45f * (t.crotchHeight - kneeH); break;
-		case ETrouserLength::Knee:   w.hemHeight = kneeH - 0.05f; break;
-		case ETrouserLength::Capri:  w.hemHeight = 0.5f * (kneeH + ankleH); break;
+		case ETrousersLength::Shorts: w.hemHeight = t.crotchHeight - 0.45f * (t.crotchHeight - kneeH); break;
+		case ETrousersLength::Knee:   w.hemHeight = kneeH - 0.05f; break;
+		case ETrousersLength::Capri:  w.hemHeight = 0.5f * (kneeH + ankleH); break;
 		default:                     w.hemHeight = ankleH + 0.03f; break;
 		}
 		w.hemHeight = min(w.hemHeight, t.crotchHeight - 0.05f);
@@ -327,10 +327,10 @@ namespace Rococo::Tailor
 			draft.panels[i] = id;
 		}
 
-		ID_CLOTH_PANEL fl = draft.panels[(int32)ETrouserPanel::FrontLeft];
-		ID_CLOTH_PANEL fr = draft.panels[(int32)ETrouserPanel::FrontRight];
-		ID_CLOTH_PANEL bl = draft.panels[(int32)ETrouserPanel::BackLeft];
-		ID_CLOTH_PANEL br = draft.panels[(int32)ETrouserPanel::BackRight];
+		ID_CLOTH_PANEL fl = draft.panels[(int32)ETrousersPanel::FrontLeft];
+		ID_CLOTH_PANEL fr = draft.panels[(int32)ETrousersPanel::FrontRight];
+		ID_CLOTH_PANEL bl = draft.panels[(int32)ETrousersPanel::BackLeft];
+		ID_CLOTH_PANEL br = draft.panels[(int32)ETrousersPanel::BackRight];
 
 		// Front edges: 0 outseam hem to waist, 1 waist, 2 rise waist to crotch, 3 inseam crotch to hem, 4 hem
 		// Back edges: 0 hem outer to inner, 1 inseam hem to crotch, 2 rise crotch to waist, 3 waist, 4 outseam waist to hem

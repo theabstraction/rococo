@@ -313,7 +313,7 @@ namespace
 		bool showTrousers = false;
 		AutoFree<ISkinnedTrousersDebug> trousers;
 		bool showSoles = false;
-		SolesSettings solesSettings;
+		ShoeSettings solesSettings;
 		TrousersSettings trousersSettings;
 		int32 trouserSkinLinkDebug = 0; // ESkinLinkDebug of the trousers' skin link debug draw
 
@@ -372,10 +372,10 @@ namespace
 		float targetDistance = 0;
 		Vec3 aimShift{ 0, 0, 0 };
 
-		// What she fights (EDummyMode), and the Opponent mode's second fighter: a stage of this class in the opponent's role, that has no scene of its own. Its doll and weapon are drawn in the scene of
+		// What she fights (ESparringMode), and the Opponent mode's second fighter: a stage of this class in the opponent's role, that has no scene of its own. Its doll and weapon are drawn in the scene of
 		// the stage that made it, its host. Each fighter thinks in her own facing space, standing at its origin and facing +x; placement maps that to the world, and her target is seen in it through targetView
 		WeaponStage* host = nullptr;          // The stage whose opponent this is, or null for the stage the app made
-		EDummyMode dummyMode = EDummyMode::Dummy;
+		ESparringMode dummyMode = ESparringMode::Dummy;
 		bool hasDummyModeSet = false;         // Set by the panel, kept when the scene is built again. Else the weapons file's
 		Matrix4x4 placement = Matrix4x4::Identity();
 		AutoFree<Combat::IDollTargetBody> dollTarget;   // Her own spots on her posed bones, for the other fighter
@@ -577,7 +577,7 @@ namespace
 			dresserBodyGiven = false;
 		}
 
-		Apparel::DressedOutfit CurrentOutfit() const
+		Apparel::Outfit CurrentOutfit() const
 		{
 			return MakeDressedOutfit(shirtSettings, trousersSettings, solesSettings, showShirt, showTrousers, showSoles, Apparel::EShirtKind::Skinned);
 		}
@@ -610,7 +610,7 @@ namespace
 				// The doll dresser takes its garments away and puts the body's own mesh back while the body is still there
 				if (bodyId && platform.world.ECS.IsActive(bodyId) && dresserBodyGiven)
 				{
-					Apparel::DressedOutfit none;
+					Apparel::Outfit none;
 					dresser->SetOutfit(none);
 					dresser->Update(0.0f);
 				}
@@ -889,13 +889,13 @@ namespace
 		{
 			dummy = nullptr;
 			Deprecate(dummyId);
-			if (host || dummyMode != EDummyMode::Dummy) return;
+			if (host || dummyMode != ESparringMode::Dummy) return;
 			dummy = CreateAttackDummy(Weapons().dummy);
 			if (dummyDistance >= 0) dummy->SetDistance(dummyDistance);
 			if (hasDummyMotionSet) dummy->SetMoving(isDummyMoving);
 			dummy->Reset();
 			BuildDummyMesh();
-			dummyId = CreateBody(dummy->Frame(), DUMMY_MESH);
+			dummyId = CreateBody(dummy->DummyToWorld(), DUMMY_MESH);
 			platform.graphics.meshes.SetShadowCasting(to_fstring(DUMMY_MESH), true);
 		}
 
@@ -1223,7 +1223,7 @@ namespace
 		{
 			Vec3 post{ 0, 0, 0 };
 			if (host) post = host->BaseInWorld();
-			else if (dummy) post = dummy->Frame().GetPosition();
+			else if (dummy) post = dummy->DummyToWorld().GetPosition();
 			else if (opponent) post = opponent->BaseInWorld();
 			else return false;
 			ahead = TransformPosition(InvertMatrix(placement), post).x;
@@ -1242,7 +1242,7 @@ namespace
 		void PlaceFighters()
 		{
 			if (host) return;
-			if (dummyMode != EDummyMode::Opponent)
+			if (dummyMode != ESparringMode::Opponent)
 			{
 				placement = Matrix4x4::Identity();
 				return;
@@ -4004,7 +4004,7 @@ namespace
 			UpdateDresser();
 			if (!host)
 			{
-				if (dummyMode == EDummyMode::Opponent) CreateOpponent();
+				if (dummyMode == ESparringMode::Opponent) CreateOpponent();
 				UpdateTargetView();
 				RebuildSceneList();
 				isCameraSettled = false; // The new scene: the camera starts where it frames her
@@ -4032,7 +4032,7 @@ namespace
 			{
 				dummy->Advance(realDt);
 				auto dummyBody = API::ForIBodyComponent::Get(dummyId);
-				if (dummyBody) dummyBody->SetModelMatrix(dummy->Frame());
+				if (dummyBody) dummyBody->SetModelMatrix(dummy->DummyToWorld());
 			}
 			StepFighter(realDt);
 			if (opponent) opponent->StepFighter(realDt);
@@ -4127,7 +4127,7 @@ namespace
 		void SetShirtSettings(const ShirtSettings& settings, bool showIfOff) override
 		{
 			bool geometryChanged =
-				fabsf(shirtSettings.narrowness - settings.narrowness) > 1.0e-4f ||
+				fabsf(shirtSettings.fit - settings.fit) > 1.0e-4f ||
 				fabsf(shirtSettings.lengthBelowWaist - settings.lengthBelowWaist) > 1.0e-4f ||
 				fabsf(shirtSettings.sleeveLength - settings.sleeveLength) > 1.0e-4f ||
 				fabsf(shirtSettings.upperArmTaper - settings.upperArmTaper) > 1.0e-4f ||
@@ -4175,7 +4175,7 @@ namespace
 			if (isActive) RebuildSceneList();
 		}
 
-		void SetSolesSettings(const SolesSettings& settings) override
+		void SetSolesSettings(const ShoeSettings& settings) override
 		{
 			if (host) return;
 			// The doll dresser decides from the settings whether the soles are made again or only given their new appearance
@@ -4229,13 +4229,13 @@ namespace
 			if (opponent) PlaceFighters(); // Both move apart or together about the middle, each keeping its travel
 		}
 
-		void SetDummyMode(EDummyMode mode) override
+		void SetDummyMode(ESparringMode mode) override
 		{
-			if (host || (int32)mode < 0 || mode >= EDummyMode::Count) return;
+			if (host || (int32)mode < 0 || mode >= ESparringMode::Count) return;
 			bool isChange = mode != dummyMode || !hasDummyModeSet;
 			dummyMode = mode;
 			hasDummyModeSet = true;
-			if (mode == EDummyMode::Opponent && !isAIMode)
+			if (mode == ESparringMode::Opponent && !isAIMode)
 			{
 				// Two dolls that fight each other: her AI goes on with the opponent's, so they fight at once. The panel's AI turns hers off again
 				isAIMode = true;

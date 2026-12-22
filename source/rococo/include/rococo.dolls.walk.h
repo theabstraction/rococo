@@ -34,7 +34,7 @@
 namespace Rococo::Dolls
 {
 	// A foot, or a leg or arm by its side. None while no foot swings
-	enum class EWalkFoot : int32
+	enum class EWalkSide : int32
 	{
 		None = 0,
 		Left = 1,
@@ -187,8 +187,8 @@ namespace Rococo::Dolls::IK
 	struct WalkReport
 	{
 		EWalkState state;
-		EWalkFoot swingFoot;         // The foot in the air, or None
-		EWalkFoot lastSwingFoot;     // The foot that swung last, or None before the first step
+		EWalkSide swingFoot;         // The foot in the air, or None
+		EWalkSide lastSwingFoot;     // The foot that swung last, or None before the first step
 		float swingProgress;         // 0 to 1 through the swing
 		int32 steps;                 // Steps taken since Start
 		int32 forcedSteps;           // Steps taken out of turn because a planted foot was nearly out of reach
@@ -254,10 +254,10 @@ namespace Rococo::Dolls::IK
 		virtual void NotifyLanding(float impactSpeed) = 0;
 
 		// An arm the host uses, such as a hand holding a prop, is not swung. Setting it free again lets the walk swing it back in. Does nothing for an arm SetArms left blank
-		virtual void SetArmBusy(EWalkFoot side, bool isBusy) = 0;
+		virtual void SetArmBusy(EWalkSide side, bool isBusy) = 0;
 
 		// The side of the arm of SetArms that is the chain, or None if no arm is, or the chain does not parse
-		[[nodiscard]] virtual EWalkFoot ArmOfChain(cstr chainBones) const = 0;
+		[[nodiscard]] virtual EWalkSide ArmOfChain(cstr chainBones) const = 0;
 
 		// Moves the walk on by dt seconds and gives the rig the limb targets of the legs and free arms. pose is the doll's pose as it is now (its shoulders hang the free arms) and floor may be null for a flat floor at the feet.
 		// Afterwards the host puts the doll's body, and the bodies that follow it, at Model(), then solves the rig. Does nothing when Off

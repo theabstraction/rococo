@@ -426,13 +426,13 @@ namespace Rococo::Tailor
 		const uint8* pinnedFlags,
 		const int32* trianglePanels,
 		const Vec3* prevPositions,
-		OUT GarmentDiagSummary& summary,
+		OUT GarmentDiagnosticsSummary& summary,
 		OUT GarmentParticleDiag* outParticleDiags,
 		OUT GarmentTriangleDiag* outTriangleDiags)
 	{
 		constexpr float INSIDE_TOLERANCE = 0.0015f; // 1.5 mm inside body surface
 
-		summary = GarmentDiagSummary();
+		summary = GarmentDiagnosticsSummary();
 		summary.particleCount = particleCount;
 		summary.triangleCount = triangleCount;
 		if (clothPositions == nullptr || particleCount <= 0) return;

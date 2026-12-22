@@ -5,7 +5,7 @@
 
 	(SetWind (const Sys.Maths.Vec3 wind)(Bool isWindOn)(Float32 gustiness) -> )
 
-	(SetClothPhysics (Float32 bendStiffness)(Float32 damping) -> )
+	(SetClothStiffnessAndDamping (Float32 bendStiffness)(Float32 damping) -> )
 
 	(ResetClothShirt  -> )
 
@@ -69,7 +69,7 @@
 
 (method ProxyIDollDresser.LoadDollFile (const Sys.Type.IString dollSexml) ->  : (Rococo.Components.DollDresser.Native.IDollDresserLoadDollFile this.ref.hComponent dollSexml))
 (method ProxyIDollDresser.SetWind (const Sys.Maths.Vec3 wind)(Bool isWindOn)(Float32 gustiness) ->  : (Rococo.Components.DollDresser.Native.IDollDresserSetWind this.ref.hComponent wind isWindOn gustiness))
-(method ProxyIDollDresser.SetClothPhysics (Float32 bendStiffness)(Float32 damping) ->  : (Rococo.Components.DollDresser.Native.IDollDresserSetClothPhysics this.ref.hComponent bendStiffness damping))
+(method ProxyIDollDresser.SetClothStiffnessAndDamping (Float32 bendStiffness)(Float32 damping) ->  : (Rococo.Components.DollDresser.Native.IDollDresserSetClothStiffnessAndDamping this.ref.hComponent bendStiffness damping))
 (method ProxyIDollDresser.ResetClothShirt  ->  : (Rococo.Components.DollDresser.Native.IDollDresserResetClothShirt this.ref.hComponent ))
 (method ProxyIDollDresser.SetPlacement (const Sys.Maths.Matrix4x4 dollModel) ->  : (Rococo.Components.DollDresser.Native.IDollDresserSetPlacement this.ref.hComponent dollModel))
 (method ProxyIDollDresser.Update (Float32 dt) ->  : (Rococo.Components.DollDresser.Native.IDollDresserUpdate this.ref.hComponent dt))

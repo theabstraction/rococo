@@ -1,7 +1,7 @@
 #pragma once
 // Rococo facial modelling (rococo.face.dll): sculpting the face of a doll, saving the result as a makeover and putting a makeover back on.
 // Everything here is independent of the user interface and of the graphics API, so a character customization screen, a game, or a procedural generator of face sets can drive the same calls.
-// The DLL owns an editable CPU copy of the vertices of a face sub model (Rococo.Dolls.Geometry.ISubModel), and talks to the GPU only through IFacialModellingRenderer, which the host implements.
+// The DLL owns an editable CPU copy of the vertices of a face sub model (Rococo.Dolls.Geometry.ISubModel), and talks to the GPU only through IFaceRenderer, which the host implements.
 // Positions and directions are in the doll's model space, metres, as the doll file gives them. The host turns its mouse rays and its camera into model space.
 #include <rococo.types.h>
 
@@ -54,7 +54,7 @@ namespace Rococo::Face
 
 	// The host's side of the GPU: dynamic vertex buffers for the edited face. The DLL calls it and never a graphics API, so the face can be edited under DirectX, a mobile API or no renderer at all.
 	// Calls are made on the thread that calls IFaceSculpt::AttachRenderer, Flush and Free
-	ROCOCO_INTERFACE IFacialModellingRenderer
+	ROCOCO_INTERFACE IFaceRenderer
 	{
 		// Makes a dynamic buffer for vertexCount face vertices and returns its id, which must not be 0. Throw if it cannot be made
 		virtual FaceBufferId CreateFaceBuffer(int32 vertexCount) = 0;
@@ -193,7 +193,7 @@ namespace Rococo::Face
 		// ---- The GPU ----
 
 		// Hands the edited LOD0 to the renderer: makes a buffer with it, and from then on Flush writes the changes to it. Null detaches, destroying the buffer. The renderer must outlive the attachment
-		virtual void AttachRenderer(IFacialModellingRenderer* renderer) = 0;
+		virtual void AttachRenderer(IFaceRenderer* renderer) = 0;
 		[[nodiscard]] virtual FaceBufferId BufferId() const = 0;
 		// True if the face changed since the renderer last had it
 		[[nodiscard]] virtual bool IsDirty() const = 0;

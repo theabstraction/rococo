@@ -217,7 +217,7 @@ namespace
 		bool showTrousers = false;
 		AutoFree<ISkinnedTrousersDebug> trousers = CreateSkinnedTrousersDebug("animatrix.stage");
 		bool showSoles = false;
-		SolesSettings solesSettings;
+		ShoeSettings solesSettings;
 		TrousersSettings trousersSettings;
 		bool isLinkDebugInScene = false;
 		bool areBonesDrawn = false;
@@ -1199,7 +1199,7 @@ namespace
 			dresserBodyGiven = false;
 		}
 
-		Apparel::DressedOutfit CurrentOutfit() const
+		Apparel::Outfit CurrentOutfit() const
 		{
 			return MakeDressedOutfit(shirtSettings, trousersSettings, solesSettings, showShirt, showTrousers, showSoles, Apparel::EShirtKind::Skinned);
 		}
@@ -1245,7 +1245,7 @@ namespace
 			// The doll dresser takes its garments away and puts the body's own mesh back while the body is still there
 			if (bodyId && platform.world.ECS.IsActive(bodyId) && dresserBodyGiven)
 			{
-				Apparel::DressedOutfit none;
+				Apparel::Outfit none;
 				dresser->SetOutfit(none);
 				dresser->Update(0.0f);
 			}
@@ -1932,7 +1932,7 @@ namespace
 			RebuildSceneList();
 		}
 
-		void SetSolesSettings(const SolesSettings& settings) override
+		void SetSolesSettings(const ShoeSettings& settings) override
 		{
 			// The doll dresser decides from the settings whether the soles are made again or only given their new appearance
 			solesSettings = settings;
@@ -1972,7 +1972,7 @@ namespace
 			RebuildSceneList();
 		}
 
-		void SetShirtSleeveColour(EShirtSleeveColour colour) override
+		void SetShirtSleeveColour(EGarmentColour colour) override
 		{
 			shirtSettings.sleeveColour = colour;
 			if (!showShirt)
@@ -1989,7 +1989,7 @@ namespace
 		void SetShirtSettings(const ShirtSettings& settings, bool showIfOff) override
 		{
 			bool geometryChanged =
-				fabsf(shirtSettings.narrowness - settings.narrowness) > 1.0e-4f ||
+				fabsf(shirtSettings.fit - settings.fit) > 1.0e-4f ||
 				fabsf(shirtSettings.lengthBelowWaist - settings.lengthBelowWaist) > 1.0e-4f ||
 				fabsf(shirtSettings.sleeveLength - settings.sleeveLength) > 1.0e-4f ||
 				fabsf(shirtSettings.upperArmTaper - settings.upperArmTaper) > 1.0e-4f ||

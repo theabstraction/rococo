@@ -1,6 +1,6 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 // The face of the doll in the animatrix: a sculpt of rococo.face.dll on the face sub model of the doll file, the renderer that keeps her face mesh on the GPU in step with it, and the makeovers in content/save/makeovers/.
-// rococo.face.dll knows nothing of the GPU. It calls IFacialModellingRenderer, which this file implements twice: for a real renderer, through IMeshes::UpdateDynamicPositionsAndNormals, which keeps the skinned
+// rococo.face.dll knows nothing of the GPU. It calls IFaceRenderer, which this file implements twice: for a real renderer, through IMeshes::UpdateDynamicPositionsAndNormals, which keeps the skinned
 // face mesh of the doll house in a dynamic vertex buffer, and for -null-renderer, as S-expressions in the self-test log
 #include "animatrix.h"
 #include <rococo.mplat.h>
@@ -36,7 +36,7 @@ namespace
 
 	// The face mesh the doll house baked: the corners of the triangles of LOD0, section by section, each a copy of the vertex of the doll file it names (MapToRenderer in mplat.dolls.dollhouse.cpp).
 	// So the edited vertices are copied out to the corners, and the corners written to the dynamic vertex buffer of the mesh
-	class MeshFaceRenderer final : public IFacialModellingRenderer
+	class MeshFaceRenderer final : public IFaceRenderer
 	{
 		Platform& platform;
 		ID_SYS_MESH meshId;
@@ -104,7 +104,7 @@ namespace
 	};
 
 	// The renderer of -null-renderer: logs each call as an S-expression to the self-test log and keeps the text for the self-tests
-	class NullFaceRenderer final : public IFacialModellingRenderer
+	class NullFaceRenderer final : public IFaceRenderer
 	{
 		std::string text;
 		int64 nextId = 1;

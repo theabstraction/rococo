@@ -11,7 +11,7 @@
 
 namespace Rococo::Apparel
 {
-	class BindDollTailoring final : public Tailor::IDollTailoring
+	class BindDollTailoring final : public Tailor::ITailoringBody
 	{
 	public:
 		std::vector<Tailor::TailorCapsule> capsules;

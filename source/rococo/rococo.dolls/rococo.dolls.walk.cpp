@@ -303,8 +303,8 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 			Foot feet[2];
 			Swing swings[2];
 			int32 swingOrder = 0;
-			EWalkFoot swing = EWalkFoot::None;      // the foot that lifted last of those in the air, or None
-			EWalkFoot lastSwing = EWalkFoot::None;  // the foot that landed last
+			EWalkSide swing = EWalkSide::None;      // the foot that lifted last of those in the air, or None
+			EWalkSide lastSwing = EWalkSide::None;  // the foot that landed last
 			float supportClock = 0;
 
 			// Facing apart from the travel (WalkIntent.facing). In the default the travel is the heading
@@ -397,8 +397,8 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 			{
 				report = WalkReport{};
 				report.state = EWalkState::Off;
-				report.swingFoot = EWalkFoot::None;
-				report.lastSwingFoot = EWalkFoot::None;
+				report.swingFoot = EWalkSide::None;
+				report.lastSwingFoot = EWalkSide::None;
 				report.forward = Vec3{ 1, 0, 0 };
 				for (auto& f : report.feet)
 				{
@@ -1078,8 +1078,8 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 					f.shown = f.pinned;
 				}
 
-				swing = EWalkFoot::None;
-				lastSwing = EWalkFoot::None;
+				swing = EWalkSide::None;
+				lastSwing = EWalkSide::None;
 				swings[0] = Swing{};
 				swings[1] = Swing{};
 				swingOrder = 0;
@@ -1289,13 +1289,13 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				}
 			}
 
-			EWalkFoot ArmOfChain(cstr chainBones) const override
+			EWalkSide ArmOfChain(cstr chainBones) const override
 			{
 				BoneTriple t;
 				char why[256];
 				if (!TryParseChain(chainBones, OUT t, OUT why))
 				{
-					return EWalkFoot::None;
+					return EWalkSide::None;
 				}
 
 				for (int i = 0; i < 2; i++)
@@ -1306,17 +1306,17 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 						return FootOf(i);
 					}
 				}
-				return EWalkFoot::None;
+				return EWalkSide::None;
 			}
 
-			void SetArmBusy(EWalkFoot side, bool isBusy) override
+			void SetArmBusy(EWalkSide side, bool isBusy) override
 			{
-				if (side != EWalkFoot::Left && side != EWalkFoot::Right)
+				if (side != EWalkSide::Left && side != EWalkSide::Right)
 				{
 					return;
 				}
 
-				WalkArm& arm = arms[side == EWalkFoot::Left ? 0 : 1];
+				WalkArm& arm = arms[side == EWalkSide::Left ? 0 : 1];
 				arm.isBusy = isBusy;
 				if (isBusy)
 				{
@@ -1359,7 +1359,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				swings[0].active = false;
 				swings[1].active = false;
 				state = EWalkState::Off;
-				swing = EWalkFoot::None;
+				swing = EWalkSide::None;
 				FillReport();
 			}
 
@@ -1776,7 +1776,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				}
 
 				int newest = NewestSwing();
-				swing = newest < 0 ? EWalkFoot::None : FootOf(newest);
+				swing = newest < 0 ? EWalkSide::None : FootOf(newest);
 			}
 
 			// Planted feet: the roll of heel strike eases to 0, and the alignment eases to the floor's, about the heel, so the heel stays put
@@ -1839,9 +1839,9 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				return fabsf(WrapToHalfTurn(Radians{ yaw - feet[i].turn.yaw }).radians);
 			}
 
-			[[nodiscard]] static EWalkFoot FootOf(int i)
+			[[nodiscard]] static EWalkSide FootOf(int i)
 			{
-				return i == 0 ? EWalkFoot::Left : EWalkFoot::Right;
+				return i == 0 ? EWalkSide::Left : EWalkSide::Right;
 			}
 
 			// Nearly still enough to look round with a head turn: slower than the pivot turn speed of 0.2 m/s, as a body that shuffles its root to keep up with a player who is standing still is not travelling
@@ -1935,13 +1935,13 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				float level = fabsf(feet[0].along - feet[1].along);
 				if (level < 0.02f)
 				{
-					if (lastSwing == EWalkFoot::None)
+					if (lastSwing == EWalkSide::None)
 					{
 						trailing = feet[1].off > feet[0].off ? 1 : 0;
 					}
 					else
 					{
-						trailing = lastSwing == EWalkFoot::Left ? 1 : 0;
+						trailing = lastSwing == EWalkSide::Left ? 1 : 0;
 					}
 				}
 				int leading = 1 - trailing;

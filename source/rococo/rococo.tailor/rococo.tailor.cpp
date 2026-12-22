@@ -1,5 +1,5 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
-// rococo.tailor.dll: ITailor. A body is measured from its capsules (IDollTailoring), a T-shirt with drop shoulders is drafted to the measurements as four pattern pieces, cut and sewn by
+// rococo.tailor.dll: ITailor. A body is measured from its capsules (ITailoringBody), a T-shirt with drop shoulders is drafted to the measurements as four pattern pieces, cut and sewn by
 // IClothTesselator, and placed round the body: the bodices on an elliptic cylinder about the torso, folded over the shoulders to meet on top, the sleeves on cones about the upper arms.
 // The rest lengths of the cloth are the pattern's, so the shirt settles to the shape of its cut. No bone names, no doll system: only capsules and their parts
 #include <rococo.tailor.h>
@@ -70,7 +70,7 @@ namespace
 		float cuffWidth = 0;
 		float cuffBand = 0;        // Metres of the turned cuff band down the arm from the sleeve's end, 0 for no cuffs
 		float cuffLip = 0;         // Metres the turned-in lip of the cuff folds inward from the cuff's mouth toward the arm
-		EShirtCollarStyle collarStyle = EShirtCollarStyle::None;
+		EShirtCollar collarStyle = EShirtCollar::None;
 		ID_CLOTH_PANEL collarPanel;
 		ID_CLOTH_PANEL lipPanels[2]; // The turned-in lips of the cuffs, placed as the cuffs are
 		ID_CLOTH_PANEL cuffPanels[2]; // The cuff bands: the left lip panel comes between them, so the right band is not EShirtPanel::RightCuff
@@ -289,8 +289,8 @@ namespace
 				Vec3 base = PlaceBodice(false, backNeck);
 				Vec3 radial = NormalizeOr(Horizontal(m, base - m.torsoAxis), -m.forward);
 
-				float standH = collarStyle == EShirtCollarStyle::Lapel ? 0.018f : 0.020f;
-				float foldW = collarStyle == EShirtCollarStyle::Lapel ? 0.042f : 0.048f;
+				float standH = collarStyle == EShirtCollar::Lapel ? 0.018f : 0.020f;
+				float foldW = collarStyle == EShirtCollar::Lapel ? 0.042f : 0.048f;
 				if (p.y <= standH)
 				{
 					float t = p.y / standH;
@@ -306,7 +306,7 @@ namespace
 			float span = max(collarHalfLen - neckHalfWidth, 1.0e-4f);
 			float s = clamp((absX - neckHalfWidth) / span, 0.0f, 1.0f); // 0 at shoulder-neck corner, 1 at front tip
 
-			if (collarStyle == EShirtCollarStyle::Collar)
+			if (collarStyle == EShirtCollar::Collar)
 			{
 				// Front collar follows the front neckline from shoulder-neck corner to just beside centre-front
 				float xFront = sideSign * (neckHalfWidth + (0.012f - neckHalfWidth) * s);
@@ -516,7 +516,7 @@ namespace
 			delete this;
 		}
 
-		bool TryMeasure(const IDollTailoring& body, TailorMeasurements& m) const override
+		bool TryMeasure(const ITailoringBody& body, TailorMeasurements& m) const override
 		{
 			m = TailorMeasurements();
 			Vec3 forward{ 1, 0, 0 };
@@ -621,9 +621,9 @@ namespace
 			float edge = max(0.01f, style.edgeLength);
 			wrap.cuffBand = clamp(style.cuffHeight, 0.0f, 0.12f);
 			wrap.cuffLip = wrap.cuffBand > 0.0f ? clamp(style.cuffTurnIn, 0.002f, 0.02f) : 0.0f;
-			wrap.collarStyle = style.collarStyle == (int32)EShirtCollarStyle::Collar ? EShirtCollarStyle::Collar
-				: style.collarStyle == (int32)EShirtCollarStyle::Lapel ? EShirtCollarStyle::Lapel
-				: EShirtCollarStyle::None;
+			wrap.collarStyle = style.collarStyle == EShirtCollar::Collar ? EShirtCollar::Collar
+				: style.collarStyle == EShirtCollar::Lapel ? EShirtCollar::Lapel
+				: EShirtCollar::None;
 			wrap.collarPanel = ID_CLOTH_PANEL();
 			wrap.lipPanels[0] = wrap.lipPanels[1] = ID_CLOTH_PANEL();
 			wrap.cuffPanels[0] = wrap.cuffPanels[1] = ID_CLOTH_PANEL();
@@ -631,10 +631,10 @@ namespace
 			wrap.backNeckDepth = style.backNeckDepth;
 			wrap.collarHalfLen = 0.0f;
 
-			float narrowness = clamp(style.narrowness, -1.0f, 1.0f);
-			float effEase = narrowness >= 0.0f
-				? style.ease + (0.005f - style.ease) * narrowness
-				: style.ease + (-narrowness) * 0.045f;
+			float fit = clamp(style.fit, -1.0f, 1.0f);
+			float effEase = fit >= 0.0f
+				? style.ease + (0.005f - style.ease) * fit
+				: style.ease + (-fit) * 0.045f;
 			effEase = max(0.004f, effEase);
 
 			auto& w = wrap;
@@ -717,16 +717,16 @@ namespace
 			// Under the arms the bodice is only as wide as the torso itself, not the ellipse, which is widened to the arm sockets and stands off by the ease: cut to the ellipse,
 			// the side seam and the underarm flare out from the ribcage below the armhole and bridge the hollow under the arm. So the side seam ends at the underarm at the arc of
 			// the torso's half depth (its capsule radius), and the armhole starts there. Never wider than the ellipse, and not so narrow that the shoulder end of the armhole is outside it
-			float baseUnderarmLat = narrowness >= 0.0f
+			float baseUnderarmLat = fit >= 0.0f
 				? m.halfDepth
-				: m.halfDepth + (-narrowness) * 0.035f;
+				: m.halfDepth + (-fit) * 0.035f;
 			float underarmLateral = clamp(baseUnderarmLat, 0.5f * w.a, w.a);
-			float effWaistFrac = narrowness >= 0.0f
-				? style.waistFraction
-				: style.waistFraction + (1.0f - style.waistFraction) * (-narrowness);
-			float effHipFrac = narrowness >= 0.0f
-				? style.hipFraction
-				: style.hipFraction + (1.0f - style.hipFraction) * (-narrowness);
+			float effWaistFrac = fit >= 0.0f
+				? style.waistWidthFraction
+				: style.waistWidthFraction + (1.0f - style.waistWidthFraction) * (-fit);
+			float effHipFrac = fit >= 0.0f
+				? style.hemWidthFraction
+				: style.hemWidthFraction + (1.0f - style.hemWidthFraction) * (-fit);
 			float qUnderarm = min(w.quarter, w.ArcOfLateral(underarmLateral));
 			float qWaist = w.ArcOfLateral(clamp(effWaistFrac, 0.5f, 1.0f) * w.a);
 			float qHip = w.ArcOfLateral(clamp(effHipFrac, 0.55f, 1.0f) * w.a);
@@ -1008,9 +1008,9 @@ namespace
 			}
 
 			// Optional turned-down shirt collar or notched collar-and-lapel, sewn to the back neckline and anchored along the front neckline / lapel roll line
-			if (wrap.collarStyle != EShirtCollarStyle::None)
+			if (wrap.collarStyle != EShirtCollar::None)
 			{
-				bool isLapel = wrap.collarStyle == EShirtCollarStyle::Lapel;
+				bool isLapel = wrap.collarStyle == EShirtCollar::Lapel;
 				float frontRun = isLapel ? max(0.14f, neckHalfWidth + style.frontNeckDepth + 0.08f) : max(0.08f, neckHalfWidth + 0.5f * style.frontNeckDepth);
 				wrap.collarHalfLen = neckHalfWidth + frontRun;
 				float L = wrap.collarHalfLen;
@@ -1090,9 +1090,9 @@ namespace
 
 			// The neckline and the shoulder seams are a boundary condition of the shirt: conformed to the body collider surface,
 			// they hug the shoulders and collarbone without puffing into peaks or fluttering
-			// A loose shirt (negative narrowness) keeps them free, so that its wide neckline can drape: pinned and snapped onto the
+			// A loose shirt (negative fit) keeps them free, so that its wide neckline can drape: pinned and snapped onto the
 			// body, the loose neckline is pulled in against the neck and the surplus cloth rolls into a band across the upper chest
-			if (narrowness >= 0.0f)
+			if (fit >= 0.0f)
 			{
 				tess.PinEdge(front, 4);
 				// The back neckline stays free. Pinned, its particles where it leaves the shoulder seams (the neck-side ends of the back)
@@ -1135,7 +1135,7 @@ namespace
 			tess.SetCustomWrap(nullptr);
 		}
 
-		int32 GetGarmentColliders(const IDollTailoring& body, const TailorMeasurements& m, ParticleCapsule* colliders, int32 capacity) const override
+		int32 GetGarmentColliders(const ITailoringBody& body, const TailorMeasurements& m, ParticleCapsule* colliders, int32 capacity) const override
 		{
 			if (colliders == nullptr || capacity <= 0) return 0;
 			int32 written = 0;
@@ -1296,7 +1296,7 @@ namespace Rococo::Tailor
 		int32 bodyVertexCount,
 		const Maths::Triangulation::IndexTriangle* bodyTriangles,
 		int32 bodyTriangleCount,
-		const SkinWeightTransferSettings& settings,
+		const SkinWeightTransferParams& settings,
 		OUT GarmentSkinWeights* outClothWeights,
 		const uint32* clothVertexRegions,
 		const uint32* bodyTriangleRegions,
@@ -1721,7 +1721,7 @@ namespace Rococo::Tailor
 	}
 
 	ROCOCO_TAILOR_API void ClassifyBodyTrianglesByRegion(
-		const IDollTailoring& body,
+		const ITailoringBody& body,
 		const TailorMeasurements& measurements,
 		const Vec3* bodyVertices,
 		int32 bodyVertexCount,

@@ -95,7 +95,7 @@ namespace Rococo::Apparel
 		std::vector<Vec3> drawPositions;
 		std::vector<Vec3> drawNormals;
 
-		void ComputeBodyCoverage(const Dolls::Geometry::ISubModel& subModel, const Tailor::IDollTailoring& bindBody, const Tailor::TailorMeasurements& measurements, const Tailor::TrouserMeasurements& tm, const std::vector<Maths::Physics::ParticleTriangle>& clothTriangles)
+		void ComputeBodyCoverage(const Dolls::Geometry::ISubModel& subModel, const Tailor::ITailoringBody& bindBody, const Tailor::TailorMeasurements& measurements, const Tailor::TrousersMeasurements& tm, const std::vector<Maths::Physics::ParticleTriangle>& clothTriangles)
 		{
 			coveredBodyTriangles.clear();
 			if (subModel.GetLODCount() <= 0 || bindPositions.empty() || clothTriangles.empty()) return;
@@ -133,9 +133,9 @@ namespace Rococo::Apparel
 			float hemH = ankleH + 0.03f;
 			switch (settings.length)
 			{
-			case ETrouserLength::Shorts: hemH = tm.crotchHeight - 0.45f * (tm.crotchHeight - kneeH); break;
-			case ETrouserLength::Knee:   hemH = kneeH - 0.05f; break;
-			case ETrouserLength::Capri:  hemH = 0.5f * (kneeH + ankleH); break;
+			case ETrousersLength::Shorts: hemH = tm.crotchHeight - 0.45f * (tm.crotchHeight - kneeH); break;
+			case ETrousersLength::Knee:   hemH = kneeH - 0.05f; break;
+			case ETrousersLength::Capri:  hemH = 0.5f * (kneeH + ankleH); break;
 			default: break;
 			}
 			hemH = min(hemH, tm.crotchHeight - 0.05f);
@@ -144,7 +144,7 @@ namespace Rococo::Apparel
 			constexpr float HEM_MARGIN = 0.03f;    // Skin below the hem, less this, stays visible
 			float top = tm.waistHeight - WAIST_MARGIN;
 			float groinBottom = tm.crotchHeight - 0.06f;
-			float bottom = settings.length == ETrouserLength::Shorts ? groinBottom : max(groinBottom, hemH + HEM_MARGIN);
+			float bottom = settings.length == ETrousersLength::Shorts ? groinBottom : max(groinBottom, hemH + HEM_MARGIN);
 			const uint32 legRegions = Tailor::BodyRegionMask::LeftLeg | Tailor::BodyRegionMask::RightLeg;
 			for (size_t t = 0; t < bodyTris.size() && t < coveredBodyTriangles.size(); t++)
 			{
@@ -154,21 +154,21 @@ namespace Rococo::Apparel
 				float h = heightOf((bodyVerts[(size_t)tri.a] + bodyVerts[(size_t)tri.b] + bodyVerts[(size_t)tri.c]) * (1.0f / 3.0f));
 				if (h > top || h < bottom) continue;
 				bool isGroin = h >= groinBottom && (regions[t] & trouserRegions) != 0;
-				bool isThigh = settings.length != ETrouserLength::Shorts && (regions[t] & legRegions) != 0;
+				bool isThigh = settings.length != ETrousersLength::Shorts && (regions[t] & legRegions) != 0;
 				if (isGroin || isThigh) coveredBodyTriangles[t] = 1;
 			}
 		}
 
-		void Build(const DollApparelInput& doll, const TrousersSettings& trousersSettings) override
+		void Build(const DollApparelSource& doll, const TrousersSettings& trousersSettings) override
 		{
 			Clear();
 			if (!doll.body)
 			{
-				Throw(0, "ISkinnedTrousersGeometry::Build: the trousers cannot be made because the doll has no body sub model. Give DollApparelInput::body the doll's body");
+				Throw(0, "ISkinnedTrousersGeometry::Build: the trousers cannot be made because the doll has no body sub model. Give DollApparelSource::body the doll's body");
 			}
 			if (!doll.pose)
 			{
-				Throw(0, "ISkinnedTrousersGeometry::Build: the trousers cannot be made because the body %s has no pose. Give DollApparelInput::pose the pose the body is bound to", doll.body->Name());
+				Throw(0, "ISkinnedTrousersGeometry::Build: the trousers cannot be made because the body %s has no pose. Give DollApparelSource::pose the pose the body is bound to", doll.body->Name());
 			}
 			settings = trousersSettings;
 
@@ -204,7 +204,7 @@ namespace Rococo::Apparel
 				{
 					Throw(0, "The trousers of the body %s: her doll file has no Torso capsule to measure. Add a (BodyCapsule ...) of part Torso to the doll file", subModel->Name());
 				}
-				Tailor::TrouserMeasurements trouserMeasurements;
+				Tailor::TrousersMeasurements trouserMeasurements;
 				if (!Tailor::TryMeasureTrousers(bindBody, measurements, trouserMeasurements))
 				{
 					Throw(0, "The trousers of the body %s: her doll file has no Thigh capsules on both sides, so the trousers have no legs to go on. Add a (BodyCapsule ...) of part Thigh for each leg to the doll file", subModel->Name());
@@ -238,10 +238,10 @@ namespace Rococo::Apparel
 
 				AutoFree<Graphics::IClothTesselatorSupervisor> tessSupervisor = Graphics::CreateClothTesselator();
 				auto& tess = *tessSupervisor;
-				Tailor::TrouserSpec spec;
-				spec.length = (Tailor::ETrouserLength)clamp((int32)settings.length, 0, 3);
+				Tailor::TrousersStyle spec;
+				spec.length = (Tailor::ETrousersLength)clamp((int32)settings.length, 0, 3);
 				spec.fit = clamp(settings.fit, -1.0f, 1.0f);
-				Tailor::TrouserDraft draft;
+				Tailor::TrousersDraft draft;
 				Tailor::DraftTrousers(trouserMeasurements, spec, tess, draft);
 
 				int32 tessTriCount = tess.TriangleCount();
@@ -334,7 +334,7 @@ namespace Rococo::Apparel
 				for (int32 p = 0; p < panelCount; p++)
 				{
 					Graphics::ID_CLOTH_PANEL id(p);
-					bool isLeft = id == draft.panels[(int32)Tailor::ETrouserPanel::FrontLeft] || id == draft.panels[(int32)Tailor::ETrouserPanel::BackLeft];
+					bool isLeft = id == draft.panels[(int32)Tailor::ETrousersPanel::FrontLeft] || id == draft.panels[(int32)Tailor::ETrousersPanel::BackLeft];
 					panelRegions[(size_t)p] = isLeft ? leftRegions : rightRegions;
 				}
 				std::vector<uint32> particleRegions((size_t)tess.ParticleCount(), Tailor::BodyRegionMask::Any);
@@ -344,7 +344,7 @@ namespace Rococo::Apparel
 
 				std::vector<Tailor::GarmentSkinWeights> rawWeights((size_t)nParticles);
 				debugLinks.assign((size_t)nParticles, Tailor::SkinTransferDebugLink());
-				Tailor::SkinWeightTransferSettings transferSettings;
+				Tailor::SkinWeightTransferParams transferSettings;
 				transferSettings.smoothingPasses = 2;
 				transferSettings.smoothingFactor = 0.5f;
 				Tailor::TransferSkinWeights(bindPositions.data(), nParticles, physTris, nTris, colliderVerts.data(), colliderWeights.data(), (int32)colliderVerts.size(),
@@ -478,7 +478,7 @@ namespace Rococo::Apparel
 		{
 			int32 count = (int32)drawPositions.size();
 			if (count <= 0 || drawUVs.size() != (size_t)count) return;
-			GarmentMaterial mat = TrouserMaterial(settings);
+			GarmentMaterial mat = TrousersMaterial(settings);
 			for (int32 i = 0; i + 2 < count; i += 3)
 			{
 				GarmentDrawCorner c[3];
@@ -506,9 +506,9 @@ namespace Rococo::Apparel
 			SkinBodyVertices(pose);
 		}
 
-		SkinLinkData GetSkinLinkData() const override
+		SkinLinks GetSkinLinkData() const override
 		{
-			SkinLinkData d;
+			SkinLinks d;
 			d.links = debugLinks.empty() ? nullptr : debugLinks.data();
 			d.linkCount = (int32)debugLinks.size();
 			d.clothPositions = skinnedPositions.empty() ? nullptr : skinnedPositions.data();

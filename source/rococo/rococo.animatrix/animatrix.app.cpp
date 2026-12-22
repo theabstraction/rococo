@@ -586,7 +586,7 @@ namespace
 			stage->SetTrousersSettings(trousers, false);
 			weaponStage->SetTrousersSettings(trousers, false);
 			clothStage->SetTrousersSettings(trousers, false);
-			SolesSettings soles = t.soles;
+			ShoeSettings soles = t.soles;
 			soles.soleGloss = config.clothing.sole;
 			soles.upperGloss = config.clothing.upper;
 			if (config.clothing.hasUpperStyle) soles.upperStyle = config.clothing.upperStyle;
@@ -1066,30 +1066,30 @@ namespace
 			case EAnimatrixAction::ResetStageShirt:
 				ApplyShirtSettings(ShirtSettings());
 				break;
-			case EAnimatrixAction::ShirtSleeveMatch: ApplyShirtSleeveColour(EShirtSleeveColour::MatchBodice); break;
-			case EAnimatrixAction::ShirtSleeveWhite: ApplyShirtSleeveColour(EShirtSleeveColour::White); break;
-			case EAnimatrixAction::ShirtSleeveBlack: ApplyShirtSleeveColour(EShirtSleeveColour::Black); break;
-			case EAnimatrixAction::ShirtSleeveRed:   ApplyShirtSleeveColour(EShirtSleeveColour::Red); break;
-			case EAnimatrixAction::ShirtSleeveBlue:  ApplyShirtSleeveColour(EShirtSleeveColour::Blue); break;
-			case EAnimatrixAction::ShirtSleeveGreen: ApplyShirtSleeveColour(EShirtSleeveColour::Green); break;
-			case EAnimatrixAction::ShirtSleeveNavy:  ApplyShirtSleeveColour(EShirtSleeveColour::Navy); break;
-			case EAnimatrixAction::ShirtSleeveGold:  ApplyShirtSleeveColour(EShirtSleeveColour::Gold); break;
-			case EAnimatrixAction::ShirtCuffMatch: ApplyShirtCuffColour(EShirtSleeveColour::MatchBodice); break;
-			case EAnimatrixAction::ShirtCuffWhite: ApplyShirtCuffColour(EShirtSleeveColour::White); break;
-			case EAnimatrixAction::ShirtCuffBlack: ApplyShirtCuffColour(EShirtSleeveColour::Black); break;
-			case EAnimatrixAction::ShirtCuffRed: ApplyShirtCuffColour(EShirtSleeveColour::Red); break;
-			case EAnimatrixAction::ShirtCuffBlue: ApplyShirtCuffColour(EShirtSleeveColour::Blue); break;
-			case EAnimatrixAction::ShirtCuffGreen: ApplyShirtCuffColour(EShirtSleeveColour::Green); break;
-			case EAnimatrixAction::ShirtCuffNavy: ApplyShirtCuffColour(EShirtSleeveColour::Navy); break;
-			case EAnimatrixAction::ShirtCuffGold: ApplyShirtCuffColour(EShirtSleeveColour::Gold); break;
-			case EAnimatrixAction::ShirtBodyDefault: ApplyShirtBodyColour(EShirtSleeveColour::MatchBodice); break;
-			case EAnimatrixAction::ShirtBodyWhite:   ApplyShirtBodyColour(EShirtSleeveColour::White); break;
-			case EAnimatrixAction::ShirtBodyBlack:   ApplyShirtBodyColour(EShirtSleeveColour::Black); break;
-			case EAnimatrixAction::ShirtBodyRed:     ApplyShirtBodyColour(EShirtSleeveColour::Red); break;
-			case EAnimatrixAction::ShirtBodyBlue:    ApplyShirtBodyColour(EShirtSleeveColour::Blue); break;
-			case EAnimatrixAction::ShirtBodyGreen:   ApplyShirtBodyColour(EShirtSleeveColour::Green); break;
-			case EAnimatrixAction::ShirtBodyNavy:    ApplyShirtBodyColour(EShirtSleeveColour::Navy); break;
-			case EAnimatrixAction::ShirtBodyGold:    ApplyShirtBodyColour(EShirtSleeveColour::Gold); break;
+			case EAnimatrixAction::ShirtSleeveMatch: ApplyShirtSleeveColour(EGarmentColour::MatchBodice); break;
+			case EAnimatrixAction::ShirtSleeveWhite: ApplyShirtSleeveColour(EGarmentColour::White); break;
+			case EAnimatrixAction::ShirtSleeveBlack: ApplyShirtSleeveColour(EGarmentColour::Black); break;
+			case EAnimatrixAction::ShirtSleeveRed:   ApplyShirtSleeveColour(EGarmentColour::Red); break;
+			case EAnimatrixAction::ShirtSleeveBlue:  ApplyShirtSleeveColour(EGarmentColour::Blue); break;
+			case EAnimatrixAction::ShirtSleeveGreen: ApplyShirtSleeveColour(EGarmentColour::Green); break;
+			case EAnimatrixAction::ShirtSleeveNavy:  ApplyShirtSleeveColour(EGarmentColour::Navy); break;
+			case EAnimatrixAction::ShirtSleeveGold:  ApplyShirtSleeveColour(EGarmentColour::Gold); break;
+			case EAnimatrixAction::ShirtCuffMatch: ApplyShirtCuffColour(EGarmentColour::MatchBodice); break;
+			case EAnimatrixAction::ShirtCuffWhite: ApplyShirtCuffColour(EGarmentColour::White); break;
+			case EAnimatrixAction::ShirtCuffBlack: ApplyShirtCuffColour(EGarmentColour::Black); break;
+			case EAnimatrixAction::ShirtCuffRed: ApplyShirtCuffColour(EGarmentColour::Red); break;
+			case EAnimatrixAction::ShirtCuffBlue: ApplyShirtCuffColour(EGarmentColour::Blue); break;
+			case EAnimatrixAction::ShirtCuffGreen: ApplyShirtCuffColour(EGarmentColour::Green); break;
+			case EAnimatrixAction::ShirtCuffNavy: ApplyShirtCuffColour(EGarmentColour::Navy); break;
+			case EAnimatrixAction::ShirtCuffGold: ApplyShirtCuffColour(EGarmentColour::Gold); break;
+			case EAnimatrixAction::ShirtBodyDefault: ApplyShirtBodyColour(EGarmentColour::MatchBodice); break;
+			case EAnimatrixAction::ShirtBodyWhite:   ApplyShirtBodyColour(EGarmentColour::White); break;
+			case EAnimatrixAction::ShirtBodyBlack:   ApplyShirtBodyColour(EGarmentColour::Black); break;
+			case EAnimatrixAction::ShirtBodyRed:     ApplyShirtBodyColour(EGarmentColour::Red); break;
+			case EAnimatrixAction::ShirtBodyBlue:    ApplyShirtBodyColour(EGarmentColour::Blue); break;
+			case EAnimatrixAction::ShirtBodyGreen:   ApplyShirtBodyColour(EGarmentColour::Green); break;
+			case EAnimatrixAction::ShirtBodyNavy:    ApplyShirtBodyColour(EGarmentColour::Navy); break;
+			case EAnimatrixAction::ShirtBodyGold:    ApplyShirtBodyColour(EGarmentColour::Gold); break;
 			case EAnimatrixAction::ShirtWeavePlain:       ApplyShirtWeave(EShirtWeave::Plain); break;
 			case EAnimatrixAction::ShirtWeaveTwill:       ApplyShirtWeave(EShirtWeave::Twill); break;
 			case EAnimatrixAction::ShirtWeaveHerringbone: ApplyShirtWeave(EShirtWeave::Herringbone); break;
@@ -1130,7 +1130,7 @@ namespace
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
-				SolesSettings s = t.soles;
+				ShoeSettings s = t.soles;
 				s.upperStyle = action == EAnimatrixAction::ShoeUpperNone ? EShoeUpperStyle::None : action == EAnimatrixAction::ShoeUpperShoe ? EShoeUpperStyle::Shoe : action == EAnimatrixAction::ShoeUpperOpenToe ? EShoeUpperStyle::OpenToe : action == EAnimatrixAction::ShoeUpperBoot ? EShoeUpperStyle::Boot : EShoeUpperStyle::Sandal;
 				stage->SetSolesSettings(s);
 				weaponStage->SetSolesSettings(s);
@@ -1180,9 +1180,9 @@ namespace
 			{
 				// A preset sets the cut and keeps the colours, weave, collar and mesh density
 				ShirtSettings s = CurrentShirtSettings();
-				EShirtSleeveColour bodyCol = s.bodyColour;
-				EShirtSleeveColour colour = s.sleeveColour;
-				EShirtSleeveColour cuff = s.cuffColour;
+				EGarmentColour bodyCol = s.bodyColour;
+				EGarmentColour colour = s.sleeveColour;
+				EGarmentColour cuff = s.cuffColour;
 				float cuffHeight = s.cuffHeight;
 				EShirtWeave weave = s.weave;
 				EShirtCollar collar = s.collar;
@@ -1213,13 +1213,13 @@ namespace
 				}
 				else if (action == EAnimatrixAction::ShirtPresetFitted)
 				{
-					s.narrowness = 0.7f;
+					s.fit = 0.7f;
 					s.upperArmTaper = 0.5f;
 					s.wristTaper = 0.5f;
 				}
 				else if (action == EAnimatrixAction::ShirtPresetLoose)
 				{
-					s.narrowness = -0.7f;
+					s.fit = -0.7f;
 					s.upperArmTaper = -0.6f;
 					s.wristTaper = -0.5f;
 				}
@@ -1338,9 +1338,9 @@ namespace
 					weaponStage->SetDummyMoving(!wt.isDummyMoving);
 				}
 				break;
-			case EAnimatrixAction::DummyModeNone: weaponStage->SetDummyMode(EDummyMode::None); break;
-			case EAnimatrixAction::DummyModeDummy: weaponStage->SetDummyMode(EDummyMode::Dummy); break;
-			case EAnimatrixAction::DummyModeOpponent: weaponStage->SetDummyMode(EDummyMode::Opponent); break;
+			case EAnimatrixAction::DummyModeNone: weaponStage->SetDummyMode(ESparringMode::None); break;
+			case EAnimatrixAction::DummyModeDummy: weaponStage->SetDummyMode(ESparringMode::Dummy); break;
+			case EAnimatrixAction::DummyModeOpponent: weaponStage->SetDummyMode(ESparringMode::Opponent); break;
 			case EAnimatrixAction::OpponentWeaponNext: weaponStage->CycleOpponentWeapon(1); break;
 			case EAnimatrixAction::OpponentWeaponPrevious: weaponStage->CycleOpponentWeapon(-1); break;
 			case EAnimatrixAction::ToggleKill: weaponStage->ToggleKill(); break;
@@ -1388,14 +1388,14 @@ namespace
 			weaponStage->SetShirtSettings(s, mode == EAnimatrixMode::Weapons);
 		}
 
-		void ApplyShirtSleeveColour(EShirtSleeveColour colour)
+		void ApplyShirtSleeveColour(EGarmentColour colour)
 		{
 			ShirtSettings s = CurrentShirtSettings();
 			s.sleeveColour = colour;
 			ApplyShirtSettings(s);
 		}
 
-		void ApplyShirtBodyColour(EShirtSleeveColour colour)
+		void ApplyShirtBodyColour(EGarmentColour colour)
 		{
 			ShirtSettings s = CurrentShirtSettings();
 			s.bodyColour = colour;
@@ -1403,7 +1403,7 @@ namespace
 			ApplyShirtSettings(s);
 		}
 
-		void ApplyShirtCuffColour(EShirtSleeveColour colour)
+		void ApplyShirtCuffColour(EGarmentColour colour)
 		{
 			ShirtSettings s = CurrentShirtSettings();
 			s.cuffColour = colour;
@@ -1433,9 +1433,9 @@ namespace
 			TrousersSettings s = t.trousers;
 			switch (kind)
 			{
-			case 0: s.length = (ETrouserLength)clamp(value, 0, 3); break;
+			case 0: s.length = (ETrousersLength)clamp(value, 0, 3); break;
 			case 1: s.fit = value == 0 ? -1.0f : value == 2 ? 1.0f : 0.0f; break;
-			case 2: s.useCustomColour = false; s.colour = value == 1 ? EShirtSleeveColour::Black : value == 2 ? EShirtSleeveColour::MatchBodice : value == 3 ? EShirtSleeveColour::Gold : EShirtSleeveColour::Navy; break;
+			case 2: s.useCustomColour = false; s.colour = value == 1 ? EGarmentColour::Black : value == 2 ? EGarmentColour::MatchBodice : value == 3 ? EGarmentColour::Gold : EGarmentColour::Navy; break;
 			default: s.weave = (EShirtWeave)clamp(value, 0, 3); break;
 			}
 			ApplyTrousersSettings(s);
@@ -1455,7 +1455,7 @@ namespace
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
-				SolesSettings s = t.soles;
+				ShoeSettings s = t.soles;
 				s.upperColour = rgb;
 				stage->SetSolesSettings(s);
 				weaponStage->SetSolesSettings(s);
@@ -1466,7 +1466,7 @@ namespace
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
-				SolesSettings s = t.soles;
+				ShoeSettings s = t.soles;
 				s.colour = rgb;
 				stage->SetSolesSettings(s);
 				weaponStage->SetSolesSettings(s);
@@ -1537,7 +1537,7 @@ namespace
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
-				SolesSettings s = t.soles;
+				ShoeSettings s = t.soles;
 				if (setting == EAnimatrixSetting::SoleHeight) s.soleHeight = clamp(value, 0.005f, 0.05f);
 				else if (setting == EAnimatrixSetting::SoleToeRise) s.toeRise = clamp(value, 0.0f, 0.03f);
 				else if (setting == EAnimatrixSetting::SoleHeelElevation) s.heelElevation = clamp(value, 0.0f, 0.03f);
@@ -1576,7 +1576,7 @@ namespace
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
 				ShirtSettings s = t.shirt;
-				if (setting == EAnimatrixSetting::ShirtNarrowness) s.narrowness = clamp(value, -1.0f, 1.0f);
+				if (setting == EAnimatrixSetting::ShirtNarrowness) s.fit = clamp(value, -1.0f, 1.0f);
 				else if (setting == EAnimatrixSetting::ShirtLength) s.lengthBelowWaist = clamp(value, -0.12f, 0.35f);
 				else if (setting == EAnimatrixSetting::ShirtSleeveLength) s.sleeveLength = clamp(value, 0.20f, 1.95f);
 				else if (setting == EAnimatrixSetting::ShirtUpperArmTaper) s.upperArmTaper = clamp(value, -1.0f, 1.0f);

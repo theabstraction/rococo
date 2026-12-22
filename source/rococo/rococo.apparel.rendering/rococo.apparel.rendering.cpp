@@ -1,7 +1,7 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 // The doll dresser: it owns the doll description, the outfit, the garments and their entities, the outfit order, the sole lift and the covered body.
 // The order of each frame is the animatrix stages': make the garments that changed, advance the live-physics shirt, layer the shirt with the trousers through
-// IApparelOutfit, pose the garments, lift the doll onto its soles, give the garments the lifted doll, and hide the body triangles the garments cover
+// IOutfitLayering, pose the garments, lift the doll onto its soles, give the garments the lifted doll, and hide the body triangles the garments cover
 
 #include "rococo.apparel.rendering.internal.h"
 #include <rococo.mplat.h>
@@ -29,7 +29,7 @@ namespace
 	// are put on the existing shirt, so none of them needs the shirt made again, as in the animatrix
 	bool SameShirtShape(const ShirtSettings& a, const ShirtSettings& b)
 	{
-		return fabsf(a.narrowness - b.narrowness) <= 1.0e-4f &&
+		return fabsf(a.fit - b.fit) <= 1.0e-4f &&
 			fabsf(a.lengthBelowWaist - b.lengthBelowWaist) <= 1.0e-4f &&
 			fabsf(a.sleeveLength - b.sleeveLength) <= 1.0e-4f &&
 			fabsf(a.upperArmTaper - b.upperArmTaper) <= 1.0e-4f &&
@@ -45,7 +45,7 @@ namespace
 	}
 
 	// Whether the soles settings differ in the shape of the soles, as the animatrix decides it. The colours and gloss are put on the existing soles
-	bool SameSolesShape(const SolesSettings& a, const SolesSettings& b)
+	bool SameSolesShape(const ShoeSettings& a, const ShoeSettings& b)
 	{
 		return fabsf(a.soleHeight - b.soleHeight) <= 1.0e-5f && fabsf(a.toeRise - b.toeRise) <= 1.0e-5f && fabsf(a.heelElevation - b.heelElevation) <= 1.0e-5f &&
 			a.upperStyle == b.upperStyle && fabsf(a.collarHeight - b.collarHeight) <= 1.0e-5f &&
@@ -72,9 +72,9 @@ namespace
 		std::vector<Components::ROID> appendageIds;
 		bool entitiesChanged = false;
 
-		DressedOutfit outfit;
+		Outfit outfit;
 		bool hasOutfit = false;
-		DressedOutfit builtOutfit;  // The outfit the garments were last made for
+		Outfit builtOutfit;  // The outfit the garments were last made for
 		bool outfitChanged = false;
 
 		Vec3 wind{ 0, 0, 0 };
@@ -87,7 +87,7 @@ namespace
 		AutoFree<IDressedClothShirt> clothShirt;
 		AutoFree<IDressedTrousers> trousers;
 		AutoFree<IDressedSoles> soles;
-		AutoFree<IApparelOutfit> apparelOutfit = CreateApparelOutfit();
+		AutoFree<IOutfitLayering> apparelOutfit = CreateOutfitLayering();
 		AutoFree<IDressedCoveredBody> coveredBody;
 		bool clothDollPlaced = false;
 
@@ -119,7 +119,7 @@ namespace
 			}
 		}
 
-		bool IsLiveShirt() const { return outfit.shirtKind == EShirtKind::LivePhysics; }
+		bool IsLiveShirt() const { return outfit.shirtKind == EShirtKind::Cloth; }
 
 		bool IsShirtCreated() const
 		{
@@ -260,7 +260,7 @@ namespace
 				}
 				Matrix4x4 dollModel = Matrix4x4::Identity();
 				if (auto dollBodyComponent = Components::API::ForIBodyComponent::Get(bodyId)) dollModel = dollBodyComponent->Model();
-				apparelOutfit->LayerClothShirt(clothShirt->Geometry(), trousers->Geometry(), hasShirt, shown, dollModel);
+				apparelOutfit->LayerWithTrousers(clothShirt->Geometry(), trousers->Geometry(), hasShirt, shown, dollModel);
 				if (hasShirt)
 				{
 					// The clipped shirt carries spare triangles, so its mesh is made again, with its UVs clipped, whenever the clip changes
@@ -269,12 +269,12 @@ namespace
 			}
 			else
 			{
-				apparelOutfit->ApplySkinnedTrouserFlare(trousers->Geometry(), shown);
+				apparelOutfit->ApplySkinnedTrousersFlare(trousers->Geometry(), shown);
 				if (shown.isTrousersShown)
 				{
 					trousers->Update(bodyId);
 				}
-				apparelOutfit->LayerSkinnedShirt(shirt->Geometry(), trousers->Geometry(), shown);
+				apparelOutfit->LayerWithTrousers(shirt->Geometry(), trousers->Geometry(), shown);
 				if (shirt->IsCreated()) shirt->Update(bodyId);
 			}
 		}
@@ -283,7 +283,7 @@ namespace
 		void UpdateSoles()
 		{
 			bool worn = outfit.isSolesShown && soles->IsCreated();
-			ApplySoleLift(bodyId, appendageIds.empty() ? nullptr : appendageIds.data(), (int32)appendageIds.size(), worn ? soles->LiftHeight() : 0.0f, soleLift);
+			ApplySoleLift(bodyId, appendageIds.empty() ? nullptr : appendageIds.data(), (int32)appendageIds.size(), worn ? soles->SoleLift() : 0.0f, soleLift);
 			liftApplied = soleLift.applied ? soleLift.lift : 0.0f;
 			if (worn) soles->Update(bodyId);
 
@@ -331,7 +331,7 @@ namespace
 			if (outfit.isSolesShown && soles->IsCreated())
 			{
 				int32 footCount = 0;
-				const uint8* footHidden = soles->HiddenFootTriangles(OUT footCount);
+				const uint8* footHidden = soles->CoveredFootTriangles(OUT footCount);
 				MergeInto(footHidden, footCount, covered, coveredCount);
 			}
 			coveredBody->Sync(Binding(), covered, coveredCount);
@@ -398,7 +398,7 @@ namespace
 			return bodyId;
 		}
 
-		void SetOutfit(const DressedOutfit& _outfit) override
+		void SetOutfit(const Outfit& _outfit) override
 		{
 			outfit = _outfit;
 			hasOutfit = true;
@@ -461,7 +461,7 @@ namespace
 
 		float SoleLift() const override
 		{
-			return outfit.isSolesShown && soles->IsCreated() ? soles->LiftHeight() : 0.0f;
+			return outfit.isSolesShown && soles->IsCreated() ? soles->SoleLift() : 0.0f;
 		}
 
 		Components::ROID ShirtEntityId() const override
@@ -480,7 +480,7 @@ namespace
 			return soles->EntityId();
 		}
 
-		void SetClothPhysics(float bendStiffness, float damping) override
+		void SetClothStiffnessAndDamping(float bendStiffness, float damping) override
 		{
 			clothShirt->SetPhysics(bendStiffness, damping);
 		}
@@ -497,7 +497,7 @@ namespace
 			return true;
 		}
 
-		bool InspectTrousers(Rococo::Function<void(const ISkinnedTrousersGeometry&)> lambda) const override
+		bool InspectSkinnedTrousers(Rococo::Function<void(const ISkinnedTrousersGeometry&)> lambda) const override
 		{
 			if (!outfit.isTrousersShown || !trousers->IsCreated()) return false;
 			trousers->InspectGeometry(lambda);
@@ -606,9 +606,9 @@ namespace
 			dresser->SetWind(wind, isWindOn != 0, gustiness);
 		}
 
-		void SetClothPhysics(float bendStiffness, float damping) override
+		void SetClothStiffnessAndDamping(float bendStiffness, float damping) override
 		{
-			dresser->SetClothPhysics(bendStiffness, damping);
+			dresser->SetClothStiffnessAndDamping(bendStiffness, damping);
 		}
 
 		void ResetClothShirt() override

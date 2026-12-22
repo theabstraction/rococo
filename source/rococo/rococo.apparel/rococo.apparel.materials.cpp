@@ -23,17 +23,17 @@ namespace Rococo::Apparel
 		}
 
 		// The preset colour of a shirt part, with alpha 0. False for MatchBodice and for a colour that is not a preset
-		bool PresetTint(EShirtSleeveColour colour, OUT RGBAb& tint)
+		bool PresetTint(EGarmentColour colour, OUT RGBAb& tint)
 		{
 			switch (colour)
 			{
-			case EShirtSleeveColour::White: tint = RGBAb(244, 244, 246, 0); return true;
-			case EShirtSleeveColour::Black: tint = RGBAb(34, 34, 40, 0); return true;
-			case EShirtSleeveColour::Red:   tint = RGBAb(196, 44, 44, 0); return true;
-			case EShirtSleeveColour::Blue:  tint = RGBAb(52, 112, 212, 0); return true;
-			case EShirtSleeveColour::Green: tint = RGBAb(46, 148, 76, 0); return true;
-			case EShirtSleeveColour::Navy:  tint = RGBAb(34, 52, 108, 0); return true;
-			case EShirtSleeveColour::Gold:  tint = RGBAb(218, 174, 48, 0); return true;
+			case EGarmentColour::White: tint = RGBAb(244, 244, 246, 0); return true;
+			case EGarmentColour::Black: tint = RGBAb(34, 34, 40, 0); return true;
+			case EGarmentColour::Red:   tint = RGBAb(196, 44, 44, 0); return true;
+			case EGarmentColour::Blue:  tint = RGBAb(52, 112, 212, 0); return true;
+			case EGarmentColour::Green: tint = RGBAb(46, 148, 76, 0); return true;
+			case EGarmentColour::Navy:  tint = RGBAb(34, 52, 108, 0); return true;
+			case EGarmentColour::Gold:  tint = RGBAb(218, 174, 48, 0); return true;
 			default: return false;
 			}
 		}
@@ -79,9 +79,9 @@ namespace Rococo::Apparel
 		return FlatMaterial(SHIRT_FLAT_COLOUR, 0.05f);
 	}
 
-	GarmentMaterial DyeShirtMaterial(const GarmentMaterial& baseMaterial, EShirtSleeveColour colour)
+	GarmentMaterial DyeShirtMaterial(const GarmentMaterial& baseMaterial, EGarmentColour colour)
 	{
-		if (colour == EShirtSleeveColour::MatchBodice) return baseMaterial;
+		if (colour == EGarmentColour::MatchBodice) return baseMaterial;
 
 		RGBAb tint;
 		if (!PresetTint(colour, tint)) return baseMaterial;
@@ -111,7 +111,7 @@ namespace Rococo::Apparel
 	{
 		GarmentMaterial body = settings.useCustomBodyColour ? TintShirtMaterial(baseMaterial, settings.customBodyColour) : DyeShirtMaterial(baseMaterial, settings.bodyColour);
 		GarmentMaterial sleeve = settings.useCustomSleeveColour ? TintShirtMaterial(body, settings.customSleeveColour) : DyeShirtMaterial(body, settings.sleeveColour);
-		GarmentMaterial cuff = settings.useCustomCuffColour ? TintShirtMaterial(body, settings.customCuffColour) : settings.cuffColour == EShirtSleeveColour::MatchBodice ? sleeve : DyeShirtMaterial(body, settings.cuffColour);
+		GarmentMaterial cuff = settings.useCustomCuffColour ? TintShirtMaterial(body, settings.customCuffColour) : settings.cuffColour == EGarmentColour::MatchBodice ? sleeve : DyeShirtMaterial(body, settings.cuffColour);
 		parts[(int32)EShirtMaterialKind::Bodice] = body;
 		parts[(int32)EShirtMaterialKind::Sleeve] = sleeve;
 		parts[(int32)EShirtMaterialKind::CuffBand] = cuff;
@@ -120,7 +120,7 @@ namespace Rococo::Apparel
 		parts[(int32)EShirtMaterialKind::CollarCrease] = Darken(body, 0.65f);
 	}
 
-	GarmentMaterial TrouserMaterial(const TrousersSettings& settings)
+	GarmentMaterial TrousersMaterial(const TrousersSettings& settings)
 	{
 		RGBAb fallback(58, 64, 84, 255);
 		RGBAb tint = fallback;
@@ -136,7 +136,7 @@ namespace Rococo::Apparel
 		return FlatMaterial(tint, clamp(settings.gloss, 0.0f, 1.0f));
 	}
 
-	RGBAb ShoeCornerColour(const SolesSettings& settings, bool isUpper, float ao)
+	RGBAb ShoeCornerColour(const ShoeSettings& settings, bool isUpper, float ao)
 	{
 		RGBAb tint = isUpper ? RGBAb(settings.upperColour.red, settings.upperColour.green, settings.upperColour.blue, 255) : RGBAb(settings.colour.red, settings.colour.green, settings.colour.blue, 255);
 		RGBAb col = FlatMaterial(tint, 0.0f).colour;

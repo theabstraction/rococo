@@ -142,7 +142,7 @@ namespace Rococo::Dolls::IK
 					Vec3 ball{ 0, 0, 0 };
 					for (size_t i = (size_t)ankle.value + 1; i < (size_t)core.BoneCount(); i++)
 					{
-						if (core.ParentIndex(BoneIndex(i)) == ankle.value)
+						if (core.ParentIndex(BoneIndex((int32)i)) == ankle.value)
 						{
 							Vec3 c = core.BindOrigin(BoneIndex((int32)i));
 							float across = (c.x - a.x) * (c.x - a.x) + (c.y - a.y) * (c.y - a.y);

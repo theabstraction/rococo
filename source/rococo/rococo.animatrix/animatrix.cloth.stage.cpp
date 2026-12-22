@@ -2,7 +2,7 @@
 // The Cloth mode of the animatrix: a scene of its own, apart from the track and the Weapons mode. A gallows without a rope, a pole stood on a cross of timbers and a beam from near its top,
 // with a square of cloth anchored along the top of the beam, blown by a gusting wind; beside it, at a toggle, the doll of the config in her bind pose, and at another a T-shirt tailored to her.
 // The physics of both cloths is IClothPhysics of rococo.tailor, over the stateless cloth functions of Maths::Physics: Verlet particles held by links, the air on each triangle, and capsules
-// that the cloth wraps round and rests on; the shirt also keeps off her body mesh, a LOD of it in the world, through IClothPhysics::SetColliderMesh. The shirt is drafted by ITailor from her body capsules, the (BodyCapsule ...) of the doll file, seen through IDollTailoring, and cut and sewn by
+// that the cloth wraps round and rests on; the shirt also keeps off her body mesh, a LOD of it in the world, through IClothPhysics::SetColliderMesh. The shirt is drafted by ITailor from her body capsules, the (BodyCapsule ...) of the doll file, seen through ITailoringBody, and cut and sewn by
 // MPlat's IClothTesselator. Each cloth's mesh is made once, front and back faces, and its positions and normals rewritten each frame through IMeshes::UpdateDynamicPositionsAndNormals.
 // The wireframe toggle draws the cloths only as a thin ribbon along each edge of their triangles, both faces, in place of their solid meshes; everything else stays solid
 #include "animatrix.h"
@@ -349,7 +349,7 @@ namespace
 		bool showTrousers = false;
 		AutoFree<ISkinnedTrousersDebug> trousers = CreateSkinnedTrousersDebug("animatrix.cloth");
 		bool showSoles = false;
-		SolesSettings solesSettings;
+		ShoeSettings solesSettings;
 		TrousersSettings trousersSettings;
 		int32 trouserSkinLinkDebug = 0; // ESkinLinkDebug of the trousers' skin link debug draw
 		HString materialText;
@@ -640,7 +640,7 @@ namespace
 			// The shirt's physics, through the doll dresser: the bend and damping, and the wind, which blows on the shirt only while both wind toggles are on.
 			// While there is no doll, and so no doll dresser, they are kept, and given to the dresser when its component is added to the doll's body
 			if (!dresser) return;
-			dresser->SetClothPhysics(bendStiffness, damping);
+			dresser->SetClothStiffnessAndDamping(bendStiffness, damping);
 			Vec3 shirtWind{ wind.speed * cosf(wind.yaw.radians), wind.speed * sinf(wind.yaw.radians), 0 };
 			dresser->SetWind(shirtWind, isWindOn && isShirtWindOn, wind.gustiness);
 		}
@@ -825,9 +825,9 @@ namespace
 			return dresserBodyGiven && dresser->InspectClothShirt(lambda);
 		}
 
-		Apparel::DressedOutfit CurrentOutfit() const
+		Apparel::Outfit CurrentOutfit() const
 		{
-			return MakeDressedOutfit(shirtSettings, trousersSettings, solesSettings, isShirtOn, showTrousers, showSoles, Apparel::EShirtKind::LivePhysics);
+			return MakeDressedOutfit(shirtSettings, trousersSettings, solesSettings, isShirtOn, showTrousers, showSoles, Apparel::EShirtKind::Cloth);
 		}
 
 		// Creates the doll if there is none, and gives it to the doll dresser if it has not been given yet
@@ -879,8 +879,8 @@ namespace
 			}
 			if (dollBodyId && platform.world.ECS.IsActive(dollBodyId) && dresserBodyGiven)
 			{
-				Apparel::DressedOutfit none;
-				none.shirtKind = Apparel::EShirtKind::LivePhysics;
+				Apparel::Outfit none;
+				none.shirtKind = Apparel::EShirtKind::Cloth;
 				try
 				{
 					dresser->SetOutfit(none);
@@ -917,7 +917,7 @@ namespace
 			shirtPrevPositions.clear();
 			if (dresserBodyGiven && IsShirtCreated())
 			{
-				Apparel::DressedOutfit off = CurrentOutfit();
+				Apparel::Outfit off = CurrentOutfit();
 				off.isShirtShown = false;
 				try
 				{
@@ -1006,7 +1006,7 @@ namespace
 				{
 					try
 					{
-						Apparel::DressedOutfit withoutShirt = CurrentOutfit();
+						Apparel::Outfit withoutShirt = CurrentOutfit();
 						withoutShirt.isShirtShown = false;
 						dresser->SetOutfit(withoutShirt);
 						dresser->Update(dt);
@@ -1083,7 +1083,7 @@ namespace
 				std::vector<Tailor::GarmentSkinWeights> bodyWeights((size_t)bodyVertexCount);
 				std::vector<Tailor::GarmentSkinWeights> clothWeights((size_t)n);
 				debugLinks.assign((size_t)n, Tailor::SkinTransferDebugLink());
-				Tailor::SkinWeightTransferSettings transferSettings;
+				Tailor::SkinWeightTransferParams transferSettings;
 				bool haveRegions = shirtRegionCount == n && bodyRegionCount == bodyTriangleCount;
 				Tailor::TransferSkinWeights(
 					shirtParticlePositions.data(), n, clothShirt.Triangles(), clothShirt.TriangleCount(),
@@ -1517,7 +1517,7 @@ namespace
 
 		float ClothGloss() const override { return clothGloss; }
 
-		void SetSolesSettings(const SolesSettings& settings) override
+		void SetSolesSettings(const ShoeSettings& settings) override
 		{
 			// The doll dresser decides from the settings whether the soles are made again or only given their new appearance
 			solesSettings = settings;
@@ -1572,7 +1572,7 @@ namespace
 		void SetShirtSettings(const ShirtSettings& settings, bool showIfOff) override
 		{
 			bool geometryChanged =
-				fabsf(shirtSettings.narrowness - settings.narrowness) > 1.0e-4f ||
+				fabsf(shirtSettings.fit - settings.fit) > 1.0e-4f ||
 				fabsf(shirtSettings.lengthBelowWaist - settings.lengthBelowWaist) > 1.0e-4f ||
 				fabsf(shirtSettings.sleeveLength - settings.sleeveLength) > 1.0e-4f ||
 				fabsf(shirtSettings.upperArmTaper - settings.upperArmTaper) > 1.0e-4f ||
