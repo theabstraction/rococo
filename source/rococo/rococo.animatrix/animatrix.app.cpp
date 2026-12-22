@@ -1168,14 +1168,13 @@ namespace
 				shoeStage->SetSolesSettings(s);
 			}
 			break;
-			case EAnimatrixAction::ShoeToeCapGrid:
 			case EAnimatrixAction::ShoeToeCapQuartic:
 			case EAnimatrixAction::ShoeToeCapConcentric:
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
 				ShoeSettings s = t.soles;
-				s.toeCapMode = action == EAnimatrixAction::ShoeToeCapQuartic ? EShoeToeCapMode::Quartic : action == EAnimatrixAction::ShoeToeCapConcentric ? EShoeToeCapMode::Concentric : EShoeToeCapMode::Grid;
+				s.toeCapMode = action == EAnimatrixAction::ShoeToeCapConcentric ? EShoeToeCapMode::Concentric : EShoeToeCapMode::Quartic;
 				stage->SetSolesSettings(s);
 				weaponStage->SetSolesSettings(s);
 				clothStage->SetSolesSettings(s);

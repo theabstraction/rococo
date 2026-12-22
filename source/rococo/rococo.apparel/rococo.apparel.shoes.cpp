@@ -2532,7 +2532,7 @@ namespace Rococo::Apparel
 		{
 			float minX = 1.0e9f, maxX = -1.0e9f;
 			for (auto& q : foot.outline) { minX = min(minX, q.x); maxX = max(maxX, q.x); }
-			int32 join = ForefootCutRing() - 1;   // The instep ring the toe caps join: ring iCut for Grid and Quartic is one ring ahead of it
+			int32 join = ForefootCutRing() - 1;   // The instep ring the toe caps join: ring iCut for Quartic is one ring ahead of it
 			return Lerp(minX + 0.0015f, maxX - 0.0015f, (float)join / (float)(UPPER_RINGS - 1));
 		}
 
@@ -2949,34 +2949,36 @@ namespace Rococo::Apparel
 				RecomputeUpperLining(foot, g);
 			}
 			collarSegments.clear();
-			if (closedToe && settings.toeCapMode == EShoeToeCapMode::Quartic)
+			if (closedToe)
 			{
 				int32 iCut = ForefootCutRing();
-				for (int32 i = 0; i < iCut; i++)
+				bool emitted = false;
+				if (settings.toeCapMode == EShoeToeCapMode::Concentric)
 				{
-					for (int32 j = 0; j < UPPER_STEPS - 1; j++) EmitUpperCell(g, i, j, side);
+					for (int32 i = 0; i < iCut - 1; i++)
+					{
+						for (int32 j = 0; j < UPPER_STEPS - 1; j++) EmitUpperCell(g, i, j, side);
+					}
+					emitted = EmitConcentricToeCap(foot, g, iCut, side);
+					if (emitted) wallMaxRing = iCut - 1;   // The Concentric cap stitches back to ring iCut - 1
+					else for (int32 j = 0; j < UPPER_STEPS - 1; j++) EmitUpperCell(g, iCut - 1, j, side);   // Fall back to Quartic, which starts one ring ahead
 				}
-				if (EmitQuarticToeCap(foot, g, iCut, side)) wallMaxRing = iCut;   // The Quartic cap starts on ring iCut
 				else
 				{
-					for (int32 i = iCut; i < UPPER_RINGS - 1; i++)
+					for (int32 i = 0; i < iCut; i++)
 					{
-						if (i == UPPER_RINGS - 2) { EmitRoundedToeCap(foot, g, side); if (toeCapRounded[side]) continue; }
 						for (int32 j = 0; j < UPPER_STEPS - 1; j++) EmitUpperCell(g, i, j, side);
 					}
 				}
-			}
-			else if (closedToe && settings.toeCapMode == EShoeToeCapMode::Concentric)
-			{
-				int32 iCut = ForefootCutRing();
-				for (int32 i = 0; i < iCut - 1; i++)
+				if (!emitted)
 				{
-					for (int32 j = 0; j < UPPER_STEPS - 1; j++) EmitUpperCell(g, i, j, side);
+					emitted = EmitQuarticToeCap(foot, g, iCut, side);
+					if (emitted) wallMaxRing = iCut;   // The Quartic cap starts on ring iCut
 				}
-				if (EmitConcentricToeCap(foot, g, iCut, side)) wallMaxRing = iCut - 1;   // The Concentric cap stitches back to ring iCut - 1
-				else
+				if (!emitted)
 				{
-					for (int32 i = iCut - 1; i < UPPER_RINGS - 1; i++)
+					// Degenerate forefoot that neither cap could build: close the toe with the grid rings ahead of the cut, rounded over the toe tip
+					for (int32 i = iCut; i < UPPER_RINGS - 1; i++)
 					{
 						if (i == UPPER_RINGS - 2) { EmitRoundedToeCap(foot, g, side); if (toeCapRounded[side]) continue; }
 						for (int32 j = 0; j < UPPER_STEPS - 1; j++) EmitUpperCell(g, i, j, side);
@@ -2987,11 +2989,6 @@ namespace Rococo::Apparel
 			{
 				for (int32 i = 0; i < UPPER_RINGS - 1; i++)
 				{
-					if (closedToe && i == UPPER_RINGS - 2)
-					{
-						EmitRoundedToeCap(foot, g, side);
-						if (toeCapRounded[side]) continue;
-					}
 					for (int32 j = 0; j < UPPER_STEPS - 1; j++) EmitUpperCell(g, i, j, side);
 				}
 			}

@@ -265,7 +265,6 @@ namespace
 		case EAnimatrixAction::ShoeUpperOpenToe: return t.soles.upperStyle == EShoeUpperStyle::OpenToe;
 		case EAnimatrixAction::ShoeUpperSandal: return t.soles.upperStyle == EShoeUpperStyle::Sandal;
 		case EAnimatrixAction::ShoeUpperBoot: return t.soles.upperStyle == EShoeUpperStyle::Boot;
-		case EAnimatrixAction::ShoeToeCapGrid: return t.soles.toeCapMode == EShoeToeCapMode::Grid;
 		case EAnimatrixAction::ShoeToeCapQuartic: return t.soles.toeCapMode == EShoeToeCapMode::Quartic;
 		case EAnimatrixAction::ShoeToeCapConcentric: return t.soles.toeCapMode == EShoeToeCapMode::Concentric;
 		case EAnimatrixAction::ShoeMatchFootTop: return t.soles.matchFootTop;
@@ -318,7 +317,6 @@ namespace
 		case EAnimatrixAction::ShoeUpperOpenToe:
 		case EAnimatrixAction::ShoeUpperSandal:
 		case EAnimatrixAction::ShoeUpperBoot:
-		case EAnimatrixAction::ShoeToeCapGrid:
 		case EAnimatrixAction::ShoeToeCapQuartic:
 		case EAnimatrixAction::ShoeToeCapConcentric:
 		case EAnimatrixAction::ShoeMatchFootTop:
@@ -1140,7 +1138,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddColourRow("Sole colour", soleColourPart, nullptr, EAnimatrixAction::None);
 			AddSlider("Sole gloss", EAnimatrixSetting::SoleGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
 			AddButtonRow("Upper", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::ShoeUpperNone }, ButtonSpec{ "Shoe", EAnimatrixAction::ShoeUpperShoe }, ButtonSpec{ "Open", EAnimatrixAction::ShoeUpperOpenToe }, ButtonSpec{ "Sandal", EAnimatrixAction::ShoeUpperSandal }, ButtonSpec{ "Boot", EAnimatrixAction::ShoeUpperBoot } });
-			AddButtonRow("Toe cap", ERowKind::Choice, { ButtonSpec{ "Grid", EAnimatrixAction::ShoeToeCapGrid }, ButtonSpec{ "Quartic", EAnimatrixAction::ShoeToeCapQuartic }, ButtonSpec{ "Concentric", EAnimatrixAction::ShoeToeCapConcentric } });
+			AddButtonRow("Toe cap", ERowKind::Choice, { ButtonSpec{ "Quartic", EAnimatrixAction::ShoeToeCapQuartic }, ButtonSpec{ "Concentric", EAnimatrixAction::ShoeToeCapConcentric } });
 			AddSlider("Toe cap arch", EAnimatrixSetting::ShoeToeCapArch, -0.02, 0.06, 0.001, 1.0, "%.3f m");
 			AddButtonRow("Foot top", ERowKind::Toggle, { ButtonSpec{ "Match foot top", EAnimatrixAction::ShoeMatchFootTop } });
 			AddSlider("Collar height", EAnimatrixSetting::ShoeCollarHeight, 0.02, 0.12, 0.001, 1.0, "%.3f m");

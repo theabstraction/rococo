@@ -3150,16 +3150,16 @@ namespace
 				host.AdvanceFrames(2);
 			}
 
-			// 2b2. Every toe-cap algorithm (Grid, Quartic, Concentric) winds every triangle outward with 0 degenerates on Shoe and Boot
+			// 2b2. Every toe-cap algorithm (Quartic, Concentric) winds every triangle outward with 0 degenerates on Shoe and Boot
 			{
-				const EAnimatrixAction toeActions[3] = { EAnimatrixAction::ShoeToeCapGrid, EAnimatrixAction::ShoeToeCapQuartic, EAnimatrixAction::ShoeToeCapConcentric };
-				cstr toeNames[3] = { "Grid", "Quartic", "Concentric" };
+				const EAnimatrixAction toeActions[2] = { EAnimatrixAction::ShoeToeCapQuartic, EAnimatrixAction::ShoeToeCapConcentric };
+				cstr toeNames[2] = { "Quartic", "Concentric" };
 				const EAnimatrixAction closedStyles[2] = { EAnimatrixAction::ShoeUpperShoe, EAnimatrixAction::ShoeUpperBoot };
 				cstr closedNames[2] = { "Shoe", "Boot" };
 				for (int32 s = 0; s < 2; s++)
 				{
 					host.Execute(closedStyles[s]);
-					for (int32 m = 0; m < 3; m++)
+					for (int32 m = 0; m < 2; m++)
 					{
 						host.Execute(toeActions[m]);
 						host.AdvanceFrames(2);
@@ -3169,15 +3169,15 @@ namespace
 							closedNames[s], toeNames[m], st.diagnostics.totalTriangles, st.diagnostics.outwardWoundCount, st.diagnostics.inwardWoundCount, st.diagnostics.degenerateCount);
 					}
 				}
-				host.Execute(EAnimatrixAction::ShoeToeCapGrid);
+				host.Execute(EAnimatrixAction::ShoeToeCapQuartic);
 				host.Execute(EAnimatrixAction::ShoeUpperShoe);
 				host.AdvanceFrames(2);
 			}
 
 			// 2b3. The Dutch clog toe cap controls: Toe cap arch and Match foot top, in every toe cap mode, and the join seam of Quartic and Concentric
 			{
-				const EAnimatrixAction toeActions[3] = { EAnimatrixAction::ShoeToeCapGrid, EAnimatrixAction::ShoeToeCapQuartic, EAnimatrixAction::ShoeToeCapConcentric };
-				cstr toeNames[3] = { "Grid", "Quartic", "Concentric" };
+				const EAnimatrixAction toeActions[2] = { EAnimatrixAction::ShoeToeCapQuartic, EAnimatrixAction::ShoeToeCapConcentric };
+				cstr toeNames[2] = { "Quartic", "Concentric" };
 				auto setMatch = [&](bool match)
 				{
 					host.GetShoeDesignTelemetry(st);
@@ -3188,7 +3188,7 @@ namespace
 					host.AdvanceFrames(2);
 				};
 				host.Execute(EAnimatrixAction::ShoeUpperShoe);
-				for (int32 m = 0; m < 3; m++)
+				for (int32 m = 0; m < 2; m++)
 				{
 					host.Execute(toeActions[m]);
 					host.SetSetting(EAnimatrixSetting::ShoeToeCapArch, 0.0f);
@@ -3207,10 +3207,7 @@ namespace
 					Check(st.diagnostics.toeTipMaxTurnDeg[0] < 22.0f && st.diagnostics.toeTipMaxTurnDeg[1] < 22.0f,
 						"the sole outline of the %s toe cap has a rounded shoe-last toe nose (largest turn left %.2f deg, right %.2f deg, limit 22 deg)",
 						toeNames[m], st.diagnostics.toeTipMaxTurnDeg[0], st.diagnostics.toeTipMaxTurnDeg[1]);
-					if (m > 0)
-					{
-						Check(baseLip <= 0.002f, "the %s toe cap joins the instep without an upward lip (join lip %.4f m, limit 0.002 m)", toeNames[m], baseLip);
-					}
+					Check(baseLip <= 0.002f, "the %s toe cap joins the instep without an upward lip (join lip %.4f m, limit 0.002 m)", toeNames[m], baseLip);
 
 					struct Variant { float arch; bool match; cstr name; };
 					const Variant variants[4] = { { 0.04f, false, "toe cap arch +0.040 m" }, { -0.015f, false, "toe cap arch -0.015 m" }, { 0.0f, true, "match foot top" }, { 0.04f, true, "match foot top with toe cap arch +0.040 m" } };
@@ -3249,17 +3246,17 @@ namespace
 					Check(st.diagnostics.totalTriangles == baseTris && fabsf(st.diagnostics.toeCapTopZ[0] - baseTop[0]) < 1.0e-6f,
 						"the %s toe cap returns to its default shape when the clog controls are reset (%d tris, top %.4f m)", toeNames[m], st.diagnostics.totalTriangles, st.diagnostics.toeCapTopZ[0]);
 				}
-				host.Execute(EAnimatrixAction::ShoeToeCapGrid);
+				host.Execute(EAnimatrixAction::ShoeToeCapQuartic);
 				host.Execute(EAnimatrixAction::ShoeUpperShoe);
 				host.AdvanceFrames(2);
 			}
 
 			// 2b-2. The lining clears the foot, and the lower sides fall smoothly from the quarter to the vamp without needle triangles
 			{
-				const EAnimatrixAction toeActions[3] = { EAnimatrixAction::ShoeToeCapGrid, EAnimatrixAction::ShoeToeCapQuartic, EAnimatrixAction::ShoeToeCapConcentric };
-				cstr toeNames[3] = { "Grid", "Quartic", "Concentric" };
+				const EAnimatrixAction toeActions[2] = { EAnimatrixAction::ShoeToeCapQuartic, EAnimatrixAction::ShoeToeCapConcentric };
+				cstr toeNames[2] = { "Quartic", "Concentric" };
 				host.Execute(EAnimatrixAction::ShoeUpperShoe);
-				for (int32 m = 0; m < 3; m++)
+				for (int32 m = 0; m < 2; m++)
 				{
 					host.Execute(toeActions[m]);
 					host.AdvanceFrames(2);
@@ -3280,7 +3277,7 @@ namespace
 				Check(st.diagnostics.maxLiningPokeThrough[0] <= 0.0f && st.diagnostics.maxLiningPokeThrough[1] <= 0.0f && st.diagnostics.inwardWoundCount == 0 && st.diagnostics.degenerateCount == 0,
 					"the Open-toe lining stays inside the outer upper and every triangle winds outward (poke-through left %.5f m, right %.5f m, in:%d, degenerate:%d)",
 					st.diagnostics.maxLiningPokeThrough[0], st.diagnostics.maxLiningPokeThrough[1], st.diagnostics.inwardWoundCount, st.diagnostics.degenerateCount);
-				host.Execute(EAnimatrixAction::ShoeToeCapGrid);
+				host.Execute(EAnimatrixAction::ShoeToeCapQuartic);
 				host.Execute(EAnimatrixAction::ShoeUpperShoe);
 				host.AdvanceFrames(2);
 			}

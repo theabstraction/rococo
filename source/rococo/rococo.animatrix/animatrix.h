@@ -1234,8 +1234,7 @@ namespace Rococo::Animatrix
 		ShoeUpperOpenToe,
 		ShoeUpperSandal,
 		ShoeUpperBoot,
-		ShoeToeCapGrid,       // Toe-cap geometry algorithms for closed shoes and boots
-		ShoeToeCapQuartic,
+		ShoeToeCapQuartic,    // Toe-cap geometry algorithms for closed shoes and boots
 		ShoeToeCapConcentric,
 		ShoeMatchFootTop,     // Shape the toe cap of a closed shoe or boot from the top of the foot mesh over the toes
 		ModeShoeDesign,

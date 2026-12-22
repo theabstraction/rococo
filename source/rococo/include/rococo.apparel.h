@@ -111,9 +111,8 @@ namespace Rococo::Apparel
 	// The toe-cap geometry algorithm for closed shoes and boots
 	enum class EShoeToeCapMode : int32
 	{
-		Grid = 0,       // Cartesian slice grid with quarter-ellipse toe bridge
-		Quartic = 1,    // 2D distance-to-outline 4th-order polynomial shoe last with toe-clustered density
-		Concentric = 2  // Concentric offset rings inset from the U-shaped sole outline with quartic dome
+		Quartic = 0,    // 2D distance-to-outline 4th-order polynomial shoe last with toe-clustered density
+		Concentric = 1  // Concentric offset rings inset from the U-shaped sole outline with quartic dome
 	};
 
 	// The shoe soles, each fitted to the doll's own foot
@@ -124,7 +123,7 @@ namespace Rococo::Apparel
 		float heelElevation = 0.0f;    // How far the heel is raised above the forefoot, 0 to 0.03 m
 		RGBAb colour{ 42, 36, 32, 255 };
 		EShoeUpperStyle upperStyle = EShoeUpperStyle::Shoe;
-		EShoeToeCapMode toeCapMode = EShoeToeCapMode::Grid;
+		EShoeToeCapMode toeCapMode = EShoeToeCapMode::Quartic;
 		float collarHeight = 0.055f;   // How far the collar entrance of the shoe rises above the sole top, 0.02 to 0.12 m
 		float bootHeight = 0.22f;      // How far the top of the boot shaft rises above the sole top, 0.08 m at the ankle to 0.42 m half way up the leg
 		RGBAb upperColour{ 96, 58, 36, 255 };
