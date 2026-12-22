@@ -355,7 +355,17 @@ namespace
 
 		bool IsCreated() const override { return isCreated && hasMesh && (bool)entityId; }
 		Components::ROID EntityId() const override { return IsCreated() ? entityId : Components::ROID(); }
-		IClothShirtGeometry* Geometry() const override { return const_cast<IClothShirtGeometry*>(static_cast<const IClothShirtGeometry*>(geometry)); }
+		IClothShirtGeometry* Geometry() override { return geometry; }
+
+		void InspectGeometry(IClothShirtInspector& inspector) const override
+		{
+			if (geometry) inspector.OnClothShirt(*static_cast<const IClothShirtGeometry*>(geometry));
+		}
+
+		void RefreshWireDraw() override
+		{
+			if (IsCreated()) geometry->RefreshDrawn(true);
+		}
 
 		const uint8* CoveredBodyTriangles(OUT int32& count) const override
 		{

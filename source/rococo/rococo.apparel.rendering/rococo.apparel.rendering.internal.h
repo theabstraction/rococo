@@ -50,7 +50,9 @@ namespace Rococo::Apparel
 		virtual void Update(Components::ROID bodyId) = 0;
 		virtual void Destroy() = 0;
 		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
-		[[nodiscard]] virtual ISkinnedShirtGeometry* Geometry() const = 0;
+		[[nodiscard]] virtual ISkinnedShirtGeometry* Geometry() = 0;
+		virtual void InspectGeometry(ISkinnedShirtInspector& inspector) const = 0;
+		virtual void UpdateSkinLinks(Dolls::Skinning::ISkeletonPose& pose) = 0;
 		virtual void Free() = 0;
 	};
 
@@ -65,7 +67,9 @@ namespace Rococo::Apparel
 		virtual void Update(Components::ROID bodyId) = 0;
 		virtual void Destroy() = 0;
 		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
-		[[nodiscard]] virtual ISkinnedTrousersGeometry* Geometry() const = 0;
+		[[nodiscard]] virtual ISkinnedTrousersGeometry* Geometry() = 0;
+		virtual void InspectGeometry(ISkinnedTrousersInspector& inspector) const = 0;
+		virtual void UpdateSkinLinks(Dolls::Skinning::ISkeletonPose& pose) = 0;
 		virtual void Free() = 0;
 	};
 
@@ -123,7 +127,9 @@ namespace Rococo::Apparel
 		virtual void LiftWorld(float lift) = 0;
 
 		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
-		[[nodiscard]] virtual IClothShirtGeometry* Geometry() const = 0;
+		[[nodiscard]] virtual IClothShirtGeometry* Geometry() = 0;
+		virtual void InspectGeometry(IClothShirtInspector& inspector) const = 0;
+		virtual void RefreshWireDraw() = 0;
 		virtual void Free() = 0;
 	};
 

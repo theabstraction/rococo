@@ -372,7 +372,7 @@ namespace
 
 		// The physics, rococo.tailor's
 		AutoFree<IClothPhysicsSupervisor> flag;
-		// The doll as tailoring sees her, her body mesh and her live-physics shirt, in the world, owned by the dressed doll and read through ClothGeometry() for the debug draws
+		// The doll as tailoring sees her, her body mesh and her live-physics shirt, in the world, owned by the dressed doll and inspected through IClothShirtInspector for the debug draws
 		ClothDrawing flagDrawing;
 		ClothDrawing shirtDrawing;
 		ParticleCapsule capsules[3];
@@ -773,60 +773,75 @@ namespace
 		// Makes the shirt's wire mesh, the thin ribbons along the edges of the shirt's triangles, from the wire draw of the dressed doll's shirt
 		void BuildShirtWireMesh()
 		{
-			auto* clothShirt = ClothGeometry();
-			if (!clothShirt || !hasShirt) return;
-			auto& mb = platform.graphics.meshes;
-			const Vec3* wirePositions = nullptr;
-			const Vec3* wireNormals = nullptr;
-			int32 wireCount = 0;
-			clothShirt->GetWireDraw(wirePositions, wireNormals, wireCount);
-			auto wireMaterial = MaterialVertexData::Untextured(WIRE_COLOUR, 0.0f);
-			mb.Begin(to_fstring(shirtDrawing.wireName));
-			for (int32 i = 0; i + 2 < wireCount; i += 3)
+			if (!hasShirt) return;
+			struct WireBuilder final : Apparel::IClothShirtInspector
 			{
-				ObjectVertex v[3];
-				for (int32 k = 0; k < 3; k++)
+				ClothStage& self;
+				WireBuilder(ClothStage& _self) : self(_self) {}
+				void OnClothShirt(const Apparel::IClothShirtGeometry& clothShirt) override
 				{
-					v[k].position = wirePositions[i + k];
-					v[k].normal = wireNormals[i + k];
-					v[k].uv = Vec2{ 0, 0 };
-					v[k].material = wireMaterial;
+					auto& mb = self.platform.graphics.meshes;
+					const Vec3* wirePositions = nullptr;
+					const Vec3* wireNormals = nullptr;
+					int32 wireCount = 0;
+					clothShirt.GetWireDraw(wirePositions, wireNormals, wireCount);
+					auto wireMaterial = MaterialVertexData::Untextured(WIRE_COLOUR, 0.0f);
+					mb.Begin(to_fstring(self.shirtDrawing.wireName));
+					for (int32 i = 0; i + 2 < wireCount; i += 3)
+					{
+						ObjectVertex v[3];
+						for (int32 k = 0; k < 3; k++)
+						{
+							v[k].position = wirePositions[i + k];
+							v[k].normal = wireNormals[i + k];
+							v[k].uv = Vec2{ 0, 0 };
+							v[k].material = wireMaterial;
+						}
+						mb.AddTriangle(v[0], v[1], v[2]);
+					}
+					mb.End(true, false);
+					mb.SetShadowCasting(to_fstring(self.shirtDrawing.wireName), false);
+					AABB bounds;
+					self.shirtDrawing.hasWire = mb.TryGetByName(self.shirtDrawing.wireName, self.shirtDrawing.wireId, bounds);
+					if (self.shirtDrawing.hasWire)
+					{
+						if (!self.shirtDrawing.wireBodyId) self.shirtDrawing.wireBodyId = self.CreateBody(SHIRT_WIRE_MESH);
+						else if (auto body = API::ForIBodyComponent::Get(self.shirtDrawing.wireBodyId)) body->SetMeshByName(to_fstring(SHIRT_WIRE_MESH));
+					}
 				}
-				mb.AddTriangle(v[0], v[1], v[2]);
-			}
-			mb.End(true, false);
-			mb.SetShadowCasting(to_fstring(shirtDrawing.wireName), false);
-			AABB bounds;
-			shirtDrawing.hasWire = mb.TryGetByName(shirtDrawing.wireName, shirtDrawing.wireId, bounds);
-			if (shirtDrawing.hasWire)
-			{
-				if (!shirtDrawing.wireBodyId) shirtDrawing.wireBodyId = CreateBody(SHIRT_WIRE_MESH);
-				else if (auto body = API::ForIBodyComponent::Get(shirtDrawing.wireBodyId)) body->SetMeshByName(to_fstring(SHIRT_WIRE_MESH));
-			}
+			} builder{ *this };
+			InspectCloth(builder);
 		}
 
 		// Only the shirt's wire mesh is rewritten here, while the wireframe shows: the solid shirt is the dressed doll's, which rewrites it itself
 		void UpdateShirtDrawing()
 		{
-			auto* clothShirt = ClothGeometry();
-			if (!isWireframe || !clothShirt || !shirtDrawing.hasWire) return;
-			clothShirt->RefreshDrawn(true);
-			const Vec3* positions = nullptr;
-			const Vec3* normals = nullptr;
-			int32 count = 0;
-			clothShirt->GetWireDraw(positions, normals, count);
-			if (count > 0 && positions && normals)
+			if (!isWireframe || !dressedBodyGiven || !shirtDrawing.hasWire) return;
+			dressed->RefreshClothShirtWireDraw();
+			struct WireUpdater final : Apparel::IClothShirtInspector
 			{
-				platform.graphics.renderer.Meshes().UpdateDynamicPositionsAndNormals(shirtDrawing.wireId, positions, normals, (uint32)count);
-			}
+				ClothStage& self;
+				WireUpdater(ClothStage& _self) : self(_self) {}
+				void OnClothShirt(const Apparel::IClothShirtGeometry& clothShirt) override
+				{
+					const Vec3* positions = nullptr;
+					const Vec3* normals = nullptr;
+					int32 count = 0;
+					clothShirt.GetWireDraw(positions, normals, count);
+					if (count > 0 && positions && normals)
+					{
+						self.platform.graphics.renderer.Meshes().UpdateDynamicPositionsAndNormals(self.shirtDrawing.wireId, positions, normals, (uint32)count);
+					}
+				}
+			} updater{ *this };
+			InspectCloth(updater);
 		}
 
 		// ---- The dressed doll of rococo.apparel.rendering ----
 
-		// The live-physics shirt the dressed doll owns, for the debug draws, or null when the dressed doll has not been given a live-physics outfit yet
-		Apparel::IClothShirtGeometry* ClothGeometry() const
+		bool InspectCloth(Apparel::IClothShirtInspector& inspector) const
 		{
-			return dressedBodyGiven ? dressed->ClothShirtGeometry() : nullptr;
+			return dressedBodyGiven && dressed->InspectClothShirt(inspector);
 		}
 
 		Apparel::DressedOutfit CurrentOutfit() const
@@ -855,12 +870,18 @@ namespace
 			ApplySettings();
 			UpdateDressed();
 
-			if (auto* clothShirt = ClothGeometry())
+			struct DollDescriber final : Apparel::IClothShirtInspector
 			{
-				char text[256];
-				SafeFormat(text, "%s, %d body capsules%s", doll.path.c_str(), clothShirt->BodyCapsuleCount(), clothShirt->HasMeasurements() ? "" : " (no Torso capsule: no shirt)");
-				dollText = text;
-			}
+				ClothStage& self;
+				DollDescriber(ClothStage& _self) : self(_self) {}
+				void OnClothShirt(const Apparel::IClothShirtGeometry& clothShirt) override
+				{
+					char text[256];
+					SafeFormat(text, "%s, %d body capsules%s", self.doll.path.c_str(), clothShirt.BodyCapsuleCount(), clothShirt.HasMeasurements() ? "" : " (no Torso capsule: no shirt)");
+					self.dollText = text;
+				}
+			} describer{ *this };
+			InspectCloth(describer);
 		}
 
 		// The dressed doll takes its garments away and puts the body's own mesh back while the body is still there
@@ -915,7 +936,6 @@ namespace
 		void DescribeShirt()
 		{
 			hasShirt = IsShirtCreated();
-			auto* clothShirt = ClothGeometry();
 			if (!hasDoll)
 			{
 				if (isShirtOn) shirtText = "no doll";
@@ -925,36 +945,55 @@ namespace
 			if (dressedFailed) return;
 			if (!hasShirt)
 			{
-				shirtText = clothShirt && !clothShirt->HasMeasurements() ? "her doll file has no Torso capsule to measure" : "no shirt";
+				struct MeasurementCheck final : Apparel::IClothShirtInspector
+				{
+					bool hasMeasurements = true;
+					void OnClothShirt(const Apparel::IClothShirtGeometry& clothShirt) override
+					{
+						hasMeasurements = clothShirt.HasMeasurements();
+					}
+				} check;
+				bool inspected = InspectCloth(check);
+				shirtText = inspected && !check.hasMeasurements ? "her doll file has no Torso capsule to measure" : "no shirt";
 				return;
 			}
-			int32 nP = clothShirt->ParticleCount();
-			auto* pArr = clothShirt->Particles();
-			if (shirtPrevPositions.empty())
-			{
-				shirtPrevPositions.resize((size_t)max(nP, 0));
-				for (int32 pi = 0; pi < nP; pi++)
-				{
-					shirtPrevPositions[(size_t)pi] = pArr[pi].position;
-				}
-			}
 
-			ClothPhysicsStats shirtStats;
-			clothShirt->GetStats(shirtStats);
-			char text[256];
-			if (shirtStats.meshTriangles > 0)
+			struct ShirtDescriber final : Apparel::IClothShirtInspector
 			{
-				SafeFormat(text, "4 panels, %d particles, %d tris, body mesh %d tris (LOD%d)", clothShirt->ParticleCount(), clothShirt->TriangleCount(), shirtStats.meshTriangles, clothShirt->BodyColliderLod());
-			}
-			else
-			{
-				SafeFormat(text, "4 panels, %d particles, %d tris, capsules only", clothShirt->ParticleCount(), clothShirt->TriangleCount());
-			}
-			shirtText = text;
+				ClothStage& self;
+				ShirtDescriber(ClothStage& _self) : self(_self) {}
+				void OnClothShirt(const Apparel::IClothShirtGeometry& clothShirt) override
+				{
+					int32 nP = clothShirt.ParticleCount();
+					auto* pArr = clothShirt.Particles();
+					if (self.shirtPrevPositions.empty())
+					{
+						self.shirtPrevPositions.resize((size_t)max(nP, 0));
+						for (int32 pi = 0; pi < nP; pi++)
+						{
+							self.shirtPrevPositions[(size_t)pi] = pArr[pi].position;
+						}
+					}
+
+					ClothPhysicsStats shirtStats;
+					clothShirt.GetStats(shirtStats);
+					char text[256];
+					if (shirtStats.meshTriangles > 0)
+					{
+						SafeFormat(text, "4 panels, %d particles, %d tris, body mesh %d tris (LOD%d)", clothShirt.ParticleCount(), clothShirt.TriangleCount(), shirtStats.meshTriangles, clothShirt.BodyColliderLod());
+					}
+					else
+					{
+						SafeFormat(text, "4 panels, %d particles, %d tris, capsules only", clothShirt.ParticleCount(), clothShirt.TriangleCount());
+					}
+					self.shirtText = text;
+				}
+			} describer{ *this };
+			InspectCloth(describer);
 		}
 
 		// Gives the dressed doll the clothing as it is now, and updates it by dt seconds: it makes the garments that changed, advances the live-physics shirt,
-		// layers the shirt with the trousers, lifts the doll onto her soles and hides the body triangles the garments cover, the shirt's included unless the skin links show.
+		// layers the shirt with the trousers, lifts the doll onto her soles and hides the body triangles the garments cover.
 		// The debug draws are then drawn for the garments as they are now. A doll file with no Torso capsule cannot have a shirt: that failure is recorded, as CreateShirt recorded it
 		void UpdateDressed(float dt = 0.0f)
 		{
@@ -964,8 +1003,6 @@ namespace
 			try
 			{
 				dressed->SetOutfit(CurrentOutfit());
-				dressed->SetShirtCoverageSkipped(skinLinkDebug != 0);
-				dressed->SetTrousersCoverageSkipped(false);
 				dressed->Update(dt);
 				dressedFailed = false;
 			}
@@ -1033,49 +1070,58 @@ namespace
 				if (shirtBody) shirtBody->SetTransparency(transparency);
 			}
 
-			auto* clothShirt = ClothGeometry();
-			if (!clothShirt)
+			struct LinkDebugUpdater final : Apparel::IClothShirtInspector
+			{
+				ClothStage& self;
+				bool built = false;
+				LinkDebugUpdater(ClothStage& _self) : self(_self) {}
+
+				void OnClothShirt(const Apparel::IClothShirtGeometry& clothShirt) override
+				{
+					int32 bodyTriangleCount = 0;
+					const auto* bodyTriangles = clothShirt.BodyColliderTriangles(bodyTriangleCount);
+					if (!self.IsLinkDebugWanted() || bodyTriangleCount == 0)
+					{
+						return;
+					}
+
+					int32 n = clothShirt.ParticleCount();
+					auto* particles = clothShirt.Particles();
+					self.shirtParticlePositions.resize((size_t)n);
+					for (int32 i = 0; i < n; i++) self.shirtParticlePositions[(size_t)i] = particles[i].position;
+
+					int32 bodyVertexCount = 0;
+					const Vec3* bodyVertices = clothShirt.BodyColliderVertices(bodyVertexCount);
+					int32 shirtRegionCount = 0;
+					const uint32* shirtRegions = clothShirt.ShirtParticleRegions(shirtRegionCount);
+					int32 bodyRegionCount = 0;
+					const uint32* bodyRegions = clothShirt.BodyTriangleRegions(bodyRegionCount);
+					std::vector<Tailor::GarmentSkinWeights> bodyWeights((size_t)bodyVertexCount);
+					std::vector<Tailor::GarmentSkinWeights> clothWeights((size_t)n);
+					self.debugLinks.assign((size_t)n, Tailor::SkinTransferDebugLink());
+					Tailor::SkinWeightTransferSettings transferSettings;
+					bool haveRegions = shirtRegionCount == n && bodyRegionCount == bodyTriangleCount;
+					Tailor::TransferSkinWeights(
+						self.shirtParticlePositions.data(), n, clothShirt.Triangles(), clothShirt.TriangleCount(),
+						bodyVertices, bodyWeights.data(), bodyVertexCount,
+						bodyTriangles, bodyTriangleCount,
+						transferSettings, clothWeights.data(),
+						haveRegions ? shirtRegions : nullptr,
+						haveRegions ? bodyRegions : nullptr,
+						self.debugLinks.data());
+
+					SkinLinks::BuildMesh(self.platform, SHIRT_LINK_MESH, (ESkinLinkDebug)self.skinLinkDebug, self.debugLinks.data(), (int32)self.debugLinks.size(),
+						self.shirtParticlePositions.data(), n, bodyVertices, bodyVertexCount,
+						bodyTriangles, bodyTriangleCount, self.linkDebugId);
+					built = true;
+				}
+			} updater{ *this };
+
+			if (!InspectCloth(updater) || !updater.built)
 			{
 				if (isLinkDebugInScene) { isLinkDebugInScene = false; RebuildSceneList(); }
 				return;
 			}
-
-			int32 bodyTriangleCount = 0;
-			const auto* bodyTriangles = clothShirt->BodyColliderTriangles(bodyTriangleCount);
-			if (!IsLinkDebugWanted() || bodyTriangleCount == 0)
-			{
-				if (isLinkDebugInScene) { isLinkDebugInScene = false; RebuildSceneList(); }
-				return;
-			}
-
-			int32 n = clothShirt->ParticleCount();
-			auto* particles = clothShirt->Particles();
-			shirtParticlePositions.resize((size_t)n);
-			for (int32 i = 0; i < n; i++) shirtParticlePositions[(size_t)i] = particles[i].position;
-
-			int32 bodyVertexCount = 0;
-			const Vec3* bodyVertices = clothShirt->BodyColliderVertices(bodyVertexCount);
-			int32 shirtRegionCount = 0;
-			const uint32* shirtRegions = clothShirt->ShirtParticleRegions(shirtRegionCount);
-			int32 bodyRegionCount = 0;
-			const uint32* bodyRegions = clothShirt->BodyTriangleRegions(bodyRegionCount);
-			std::vector<Tailor::GarmentSkinWeights> bodyWeights((size_t)bodyVertexCount);
-			std::vector<Tailor::GarmentSkinWeights> clothWeights((size_t)n);
-			debugLinks.assign((size_t)n, Tailor::SkinTransferDebugLink());
-			Tailor::SkinWeightTransferSettings transferSettings;
-			bool haveRegions = shirtRegionCount == n && bodyRegionCount == bodyTriangleCount;
-			Tailor::TransferSkinWeights(
-				shirtParticlePositions.data(), n, clothShirt->Triangles(), clothShirt->TriangleCount(),
-				bodyVertices, bodyWeights.data(), bodyVertexCount,
-				bodyTriangles, bodyTriangleCount,
-				transferSettings, clothWeights.data(),
-				haveRegions ? shirtRegions : nullptr,
-				haveRegions ? bodyRegions : nullptr,
-				debugLinks.data());
-
-			SkinLinks::BuildMesh(platform, SHIRT_LINK_MESH, (ESkinLinkDebug)skinLinkDebug, debugLinks.data(), (int32)debugLinks.size(),
-				shirtParticlePositions.data(), n, bodyVertices, bodyVertexCount,
-				bodyTriangles, bodyTriangleCount, linkDebugId);
 
 			bool want = (bool)linkDebugId;
 			if (want != isLinkDebugInScene)
@@ -1139,24 +1185,30 @@ namespace
 				return;
 			}
 
-			auto* clothShirt = ClothGeometry();
-			if (!clothShirt) return;
+			struct DiagUpdater final : Apparel::IClothShirtInspector
+			{
+				ClothStage& self;
+				DiagUpdater(ClothStage& _self) : self(_self) {}
+				void OnClothShirt(const Apparel::IClothShirtGeometry& clothShirt) override
+				{
+					int32 n = clothShirt.ParticleCount();
+					auto* particles = clothShirt.Particles();
+					self.shirtParticlePositions.resize((size_t)n);
+					for (int32 i = 0; i < n; i++) self.shirtParticlePositions[(size_t)i] = particles[i].position;
 
-			int32 n = clothShirt->ParticleCount();
-			auto* particles = clothShirt->Particles();
-			shirtParticlePositions.resize((size_t)n);
-			for (int32 i = 0; i < n; i++) shirtParticlePositions[(size_t)i] = particles[i].position;
-
-			int32 pinnedCount = 0, panelCount = 0, seamCount = 0, bodyVertexCount = 0, bodyTriangleCount = 0;
-			ShirtDiag::BuildOverlayMesh(
-				platform, "animatrix.cloth.shirt.diag",
-				shirtParticlePositions.data(), n,
-				clothShirt->Triangles(), clothShirt->TriangleCount(),
-				clothShirt->PinnedFlags(pinnedCount), clothShirt->TrianglePanels(panelCount),
-				clothShirt->SeamEdges(seamCount), seamCount,
-				clothShirt->BodyColliderVertices(bodyVertexCount), bodyVertexCount,
-				clothShirt->BodyColliderTriangles(bodyTriangleCount), bodyTriangleCount,
-				diagOverlayId);
+					int32 pinnedCount = 0, panelCount = 0, seamCount = 0, bodyVertexCount = 0, bodyTriangleCount = 0;
+					ShirtDiag::BuildOverlayMesh(
+						self.platform, "animatrix.cloth.shirt.diag",
+						self.shirtParticlePositions.data(), n,
+						clothShirt.Triangles(), clothShirt.TriangleCount(),
+						clothShirt.PinnedFlags(pinnedCount), clothShirt.TrianglePanels(panelCount),
+						clothShirt.SeamEdges(seamCount), seamCount,
+						clothShirt.BodyColliderVertices(bodyVertexCount), bodyVertexCount,
+						clothShirt.BodyColliderTriangles(bodyTriangleCount), bodyTriangleCount,
+						self.diagOverlayId);
+				}
+			} updater{ *this };
+			if (!InspectCloth(updater)) return;
 
 			bool want = (bool)diagOverlayId;
 			if (want != isDiagOverlayInScene)
@@ -1367,12 +1419,21 @@ namespace
 			shirtMeshMs = 0;
 			if (isDollShown && hasDoll)
 			{
-				if (auto* clothShirt = isShirtOn && hasShirt ? ClothGeometry() : nullptr)
+				if (isShirtOn && hasShirt)
 				{
-					int32 nPrev = clothShirt->ParticleCount();
-					auto* pPrev = clothShirt->Particles();
-					shirtPrevPositions.resize((size_t)max(nPrev, 0));
-					for (int32 pi = 0; pi < nPrev; pi++) shirtPrevPositions[(size_t)pi] = pPrev[pi].position;
+					struct PrevRecorder final : Apparel::IClothShirtInspector
+					{
+						std::vector<Vec3>& prev;
+						PrevRecorder(std::vector<Vec3>& _prev) : prev(_prev) {}
+						void OnClothShirt(const Apparel::IClothShirtGeometry& clothShirt) override
+						{
+							int32 nPrev = clothShirt.ParticleCount();
+							auto* pPrev = clothShirt.Particles();
+							prev.resize((size_t)max(nPrev, 0));
+							for (int32 pi = 0; pi < nPrev; pi++) prev[(size_t)pi] = pPrev[pi].position;
+						}
+					} recorder{ shirtPrevPositions };
+					InspectCloth(recorder);
 				}
 				UpdateDressed(frameDt);
 				// The dressed doll times the shirt's physics and its normals and vertex update itself, as the stage timed them before
@@ -1624,53 +1685,69 @@ namespace
 				if (outError && outErrorCapacity > 0) SafeFormat(outError, outErrorCapacity, "turn on Shirt before dumping");
 				return false;
 			}
-			auto* clothShirt = ClothGeometry();
-			if (!clothShirt)
+			struct SnapshotDumper final : Apparel::IClothShirtInspector
+			{
+				const ClothStage& self;
+				char* outPath;
+				size_t outPathCapacity;
+				char* outError;
+				size_t outErrorCapacity;
+				bool ok = false;
+				SnapshotDumper(const ClothStage& _self, char* _outPath, size_t _outPathCapacity, char* _outError, size_t _outErrorCapacity)
+					: self(_self), outPath(_outPath), outPathCapacity(_outPathCapacity), outError(_outError), outErrorCapacity(_outErrorCapacity) {}
+
+				void OnClothShirt(const Apparel::IClothShirtGeometry& clothShirt) override
+				{
+					int32 n = clothShirt.ParticleCount();
+					auto* particles = clothShirt.Particles();
+					std::vector<Vec3> pos((size_t)n);
+					for (int32 i = 0; i < n; i++) pos[(size_t)i] = particles[i].position;
+
+					int32 capsuleCount = clothShirt.BodyCapsuleCount();
+					const Tailor::TailorCapsule* caps = clothShirt.BodyCapsules();
+					Vec3 fwd{ 1, 0, 0 };
+					Vec3 upVec{ 0, 0, 1 };
+					clothShirt.GetBodyFrame(fwd, upVec);
+
+					ShirtDiag::SnapshotParams sp;
+					sp.modeName = "cloth";
+					sp.dollName = self.doll.path.c_str();
+					sp.shirtSettings = self.shirtSettings;
+					sp.clothStiffness = self.bendStiffness;
+					sp.clothDamping = self.damping;
+					sp.isWindOn = self.isWindOn;
+					sp.isShirtWindOn = self.isShirtWindOn;
+					sp.skinLinkDebug = self.skinLinkDebug;
+					sp.bodyForward = fwd;
+					sp.bodyUp = upVec;
+					sp.capsules = caps;
+					sp.capsuleCount = capsuleCount;
+					sp.clothPositions = pos.data();
+					sp.prevClothPositions = (int32)self.shirtPrevPositions.size() == n ? self.shirtPrevPositions.data() : nullptr;
+					sp.particleCount = n;
+					int32 pinnedCount = 0, panelCount = 0, seamCount = 0, bodyVertexCount = 0, bodyTriangleCount = 0;
+					sp.clothTriangles = clothShirt.Triangles();
+					sp.triangleCount = clothShirt.TriangleCount();
+					const uint8* pinnedFlags = clothShirt.PinnedFlags(pinnedCount);
+					const int32* trianglePanels = clothShirt.TrianglePanels(panelCount);
+					sp.pinnedFlags = pinnedCount == n ? pinnedFlags : nullptr;
+					sp.trianglePanels = panelCount == clothShirt.TriangleCount() ? trianglePanels : nullptr;
+					sp.seamEdges = clothShirt.SeamEdges(seamCount);
+					sp.seamEdgeCount = seamCount;
+					sp.bodyVertices = clothShirt.BodyColliderVertices(bodyVertexCount);
+					sp.bodyVertexCount = bodyVertexCount;
+					sp.bodyTriangles = clothShirt.BodyColliderTriangles(bodyTriangleCount);
+					sp.bodyTriangleCount = bodyTriangleCount;
+					ok = ShirtDiag::WriteSnapshot(sp, outPath, outPathCapacity, outError, outErrorCapacity);
+				}
+			} dumper{ *this, outPath, outPathCapacity, outError, outErrorCapacity };
+
+			if (!InspectCloth(dumper))
 			{
 				if (outError && outErrorCapacity > 0) SafeFormat(outError, outErrorCapacity, "turn on Shirt before dumping");
 				return false;
 			}
-			int32 n = clothShirt->ParticleCount();
-			auto* particles = clothShirt->Particles();
-			std::vector<Vec3> pos((size_t)n);
-			for (int32 i = 0; i < n; i++) pos[(size_t)i] = particles[i].position;
-
-			int32 capsuleCount = clothShirt->BodyCapsuleCount();
-			const Tailor::TailorCapsule* caps = clothShirt->BodyCapsules();
-			Vec3 fwd{ 1, 0, 0 };
-			Vec3 upVec{ 0, 0, 1 };
-			clothShirt->GetBodyFrame(fwd, upVec);
-
-			ShirtDiag::SnapshotParams sp;
-			sp.modeName = "cloth";
-			sp.dollName = doll.path.c_str();
-			sp.shirtSettings = shirtSettings;
-			sp.clothStiffness = bendStiffness;
-			sp.clothDamping = damping;
-			sp.isWindOn = isWindOn;
-			sp.isShirtWindOn = isShirtWindOn;
-			sp.skinLinkDebug = skinLinkDebug;
-			sp.bodyForward = fwd;
-			sp.bodyUp = upVec;
-			sp.capsules = caps;
-			sp.capsuleCount = capsuleCount;
-			sp.clothPositions = pos.data();
-			sp.prevClothPositions = (int32)shirtPrevPositions.size() == n ? shirtPrevPositions.data() : nullptr;
-			sp.particleCount = n;
-			int32 pinnedCount = 0, panelCount = 0, seamCount = 0, bodyVertexCount = 0, bodyTriangleCount = 0;
-			sp.clothTriangles = clothShirt->Triangles();
-			sp.triangleCount = clothShirt->TriangleCount();
-			const uint8* pinnedFlags = clothShirt->PinnedFlags(pinnedCount);
-			const int32* trianglePanels = clothShirt->TrianglePanels(panelCount);
-			sp.pinnedFlags = pinnedCount == n ? pinnedFlags : nullptr;
-			sp.trianglePanels = panelCount == clothShirt->TriangleCount() ? trianglePanels : nullptr;
-			sp.seamEdges = clothShirt->SeamEdges(seamCount);
-			sp.seamEdgeCount = seamCount;
-			sp.bodyVertices = clothShirt->BodyColliderVertices(bodyVertexCount);
-			sp.bodyVertexCount = bodyVertexCount;
-			sp.bodyTriangles = clothShirt->BodyColliderTriangles(bodyTriangleCount);
-			sp.bodyTriangleCount = bodyTriangleCount;
-			return ShirtDiag::WriteSnapshot(sp, outPath, outPathCapacity, outError, outErrorCapacity);
+			return dumper.ok;
 		}
 
 		// Looks about where the camera is. Dragged to the right, the view turns to the right (the yaw is anticlockwise from +x seen from above, so it decreases)
@@ -1751,18 +1828,27 @@ namespace
 			t.hasShirt = hasShirt && isDollShown && isShirtOn;
 			t.doll = dollText.length() > 0 ? dollText.c_str() : (isDollShown ? "-" : "hidden");
 			t.shirt = shirtText.length() > 0 ? shirtText.c_str() : "off";
-			auto* clothShirt = t.hasShirt ? ClothGeometry() : nullptr;
-			if (clothShirt)
+			if (t.hasShirt)
 			{
-				ClothPhysicsStats shirtStats;
-				clothShirt->GetStats(shirtStats);
-				t.shirtParticles = shirtStats.particles;
-				t.shirtLinks = shirtStats.links;
-				t.shirtTriangles = clothShirt->DrawnTriangles(isWireframe);
-				t.shirtMaxStretch = shirtStats.maxStretch;
-				t.shirtSimulationMs = shirtSimulationMs;
-				t.shirtMeshMs = shirtMeshMs;
-			t.skinLinkDebug = skinLinkDebug;
+				struct TelemetryReader final : Apparel::IClothShirtInspector
+				{
+					const ClothStage& self;
+					ClothTelemetry& t;
+					TelemetryReader(const ClothStage& _self, ClothTelemetry& _t) : self(_self), t(_t) {}
+					void OnClothShirt(const Apparel::IClothShirtGeometry& clothShirt) override
+					{
+						ClothPhysicsStats shirtStats;
+						clothShirt.GetStats(shirtStats);
+						t.shirtParticles = shirtStats.particles;
+						t.shirtLinks = shirtStats.links;
+						t.shirtTriangles = clothShirt.DrawnTriangles(self.isWireframe);
+						t.shirtMaxStretch = shirtStats.maxStretch;
+						t.shirtSimulationMs = self.shirtSimulationMs;
+						t.shirtMeshMs = self.shirtMeshMs;
+						t.skinLinkDebug = self.skinLinkDebug;
+					}
+				} reader{ *this, t };
+				InspectCloth(reader);
 			}
 		}
 	};

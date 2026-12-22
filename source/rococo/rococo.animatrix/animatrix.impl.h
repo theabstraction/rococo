@@ -15,7 +15,7 @@ namespace Rococo::Animatrix
 	// ---- The debug draws of the garments that rococo.apparel.rendering makes for the locomotion stage ----
 
 	// The skin link debug draw, the diagnostic overlay and the snapshot of the skinned shirt that the dressed doll of rococo.apparel.rendering owns.
-	// It draws nothing of the shirt itself: it reads the shirt through dressed->SkinnedShirtGeometry() and dressed->ShirtEntityId()
+	// It draws nothing of the shirt itself: it reads the shirt through dressed->InspectSkinnedShirt(...) and dressed->ShirtEntityId()
 	ROCOCO_INTERFACE ISkinnedShirtDebug
 	{
 		// The dressed doll whose shirt is drawn, which must outlive this object, or nullptr for none
@@ -39,7 +39,7 @@ namespace Rococo::Animatrix
 	// meshPrefix is the stage's own, such as animatrix.stage or animatrix.weapons: the debug meshes are named <meshPrefix>.shirt.skinlinks and <meshPrefix>.shirt.diag
 	[[nodiscard]] ISkinnedShirtDebug* CreateSkinnedShirtDebug(cstr meshPrefix);
 
-	// The skin link debug draw of the trousers that the dressed doll of rococo.apparel.rendering owns, read through dressed->TrousersGeometry() and dressed->TrousersEntityId()
+	// The skin link debug draw of the trousers that the dressed doll of rococo.apparel.rendering owns, read through dressed->InspectTrousers(...) and dressed->TrousersEntityId()
 	ROCOCO_INTERFACE ISkinnedTrousersDebug
 	{
 		virtual void SetDressedDoll(Apparel::IDressedDoll* dressed) = 0;
@@ -180,6 +180,6 @@ namespace Rococo::Animatrix
 			size_t outErrorCapacity);
 
 		// Builds (or rebuilds) the overlay mesh of the skinned shirt, named meshName, into overlayEntityId
-		void BuildSkinnedShirtOverlayMesh(Platform& platform, cstr meshName, Apparel::ISkinnedShirtGeometry& shirt, Components::ROID& overlayEntityId);
+		void BuildSkinnedShirtOverlayMesh(Platform& platform, cstr meshName, const Apparel::ISkinnedShirtGeometry& shirt, Components::ROID& overlayEntityId);
 	}
 }

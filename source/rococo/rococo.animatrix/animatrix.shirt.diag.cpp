@@ -316,7 +316,7 @@ namespace Rococo::Animatrix::ShirtDiag
 		return WriteSnapshot(sp, outPath, outPathCapacity, outError, outErrorCapacity);
 	}
 
-	void BuildSkinnedShirtOverlayMesh(Platform& platform, cstr meshName, Apparel::ISkinnedShirtGeometry& shirt, Components::ROID& overlayEntityId)
+	void BuildSkinnedShirtOverlayMesh(Platform& platform, cstr meshName, const Apparel::ISkinnedShirtGeometry& shirt, Components::ROID& overlayEntityId)
 	{
 		Apparel::ShirtClothData cloth;
 		shirt.GetClothData(OUT cloth);

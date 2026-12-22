@@ -584,9 +584,6 @@ namespace
 		{
 			if (host || !isActive || !hasDoll || !dressedBodyGiven) return;
 			dressed->SetOutfit(CurrentOutfit());
-			// While the volumes are shown her body is see through, so the garments do not hide the body triangles they cover, as the locomotion stage does for its transparent body
-			dressed->SetShirtCoverageSkipped(showVolumes);
-			dressed->SetTrousersCoverageSkipped(showVolumes);
 			dressed->Update(0.0f);
 			shirt->Update(platform, bodyId, shirtSettings);
 			trousers->Update(platform, bodyId);

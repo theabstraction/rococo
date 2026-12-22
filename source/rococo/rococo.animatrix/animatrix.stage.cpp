@@ -1203,9 +1203,6 @@ namespace
 		{
 			if (!hasDoll || !dressedBodyGiven) return;
 			dressed->SetOutfit(CurrentOutfit());
-			// The shirt's coverage is left out while the body is see through or the shirt's skin links show, and the trousers' while the body is see through, as before
-			dressed->SetShirtCoverageSkipped(bodyTransparency > 0.0f || skinLinkDebug != 0);
-			dressed->SetTrousersCoverageSkipped(bodyTransparency > 0.0f);
 			dressed->Update(0.0f);
 			shirt->Update(platform, bodyId, shirtSettings);
 			trousers->Update(platform, bodyId);

@@ -1401,6 +1401,8 @@ namespace Rococo::Animatrix
 		[[nodiscard]] virtual bool TryGetFaceNodeHandle(int32 node, Vec2& centre, float& radius) const = 0;
 		// What the Weapons mode shows
 		virtual void GetWeaponTelemetry(WeaponTelemetry& telemetry) const = 0;
+		// What the Cloth mode shows
+		virtual void GetClothTelemetry(ClothTelemetry& telemetry) const = 0;
 	};
 
 	// Runs the self-tests on the app, reporting to the self-test log. The options are those the app was started with. Returns the number of checks that failed

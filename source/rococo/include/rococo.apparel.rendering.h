@@ -108,6 +108,24 @@ namespace Rococo::Apparel
 		virtual void AddGarment(Components::ROID garmentId) = 0;
 	};
 
+	// Inspects the skinned shirt geometry of a dressed doll for debug draws, overlays and snapshots without taking a pointer to internal state
+	ROCOCO_INTERFACE ISkinnedShirtInspector
+	{
+		virtual void OnSkinnedShirt(const ISkinnedShirtGeometry& shirt) = 0;
+	};
+
+	// Inspects the trousers geometry of a dressed doll for debug draws without taking a pointer to internal state
+	ROCOCO_INTERFACE ISkinnedTrousersInspector
+	{
+		virtual void OnSkinnedTrousers(const ISkinnedTrousersGeometry& trousers) = 0;
+	};
+
+	// Inspects the live-physics shirt geometry of a dressed doll for debug draws, overlays, wireframe, snapshots and telemetry without taking a pointer to internal state
+	ROCOCO_INTERFACE IClothShirtInspector
+	{
+		virtual void OnClothShirt(const IClothShirtGeometry& shirt) = 0;
+	};
+
 	ROCOCO_INTERFACE IDressedDoll
 	{
 		// Loads the doll SEXML. A name that starts with ! or # is a ping path, as it is. Any other name is a doll file in the doll folder:
@@ -155,19 +173,18 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual Components::ROID TrousersEntityId() const = 0;
 		[[nodiscard]] virtual Components::ROID SolesEntityId() const = 0;
 
-		// True: the shirt's coverage is left out when the covered body triangles are hidden, as when the body is transparent or the skin links are shown.
-		// The trousers and soles still hide what they cover, unless the trousers' coverage is skipped too
-		virtual void SetShirtCoverageSkipped(bool isSkipped) = 0;
+		// Inspects the apparel geometry of each garment through a callback, for the app's debug draws: the skin link draws, the diagnostic overlays, the snapshots,
+		// the Cloth mode's wireframe and its telemetry. Returns false without calling the inspector when that garment is not made (or, for the live-physics shirt, when the outfit does not use it)
+		virtual bool InspectSkinnedShirt(ISkinnedShirtInspector& inspector) const = 0;
+		virtual bool InspectTrousers(ISkinnedTrousersInspector& inspector) const = 0;
+		virtual bool InspectClothShirt(IClothShirtInspector& inspector) const = 0;
 
-		// True: the trousers' coverage is left out when the covered body triangles are hidden, as when the body is transparent. The soles still hide what they cover
-		virtual void SetTrousersCoverageSkipped(bool isSkipped) = 0;
+		// Skins the body vertices from the doll's current pose for the skinned shirt's or trousers' skin link debug draw. Does nothing when that garment is not made
+		virtual void UpdateSkinnedShirtSkinLinks() = 0;
+		virtual void UpdateTrousersSkinLinks() = 0;
 
-		// The apparel geometry of the garments, for the app's debug draws: the skin link draws, the diagnostic overlays, the snapshots, the Cloth mode's wireframe and its telemetry.
-		// These are the interfaces of rococo.apparel's garment objects, which the dressed doll owns, and not pointers into its storage. Each is null when that garment is not made.
-		// Do not keep them across a call that can make the garments again, such as Update or SetOutfit followed by Update
-		[[nodiscard]] virtual ISkinnedShirtGeometry* SkinnedShirtGeometry() const = 0;
-		[[nodiscard]] virtual ISkinnedTrousersGeometry* TrousersGeometry() const = 0;
-		[[nodiscard]] virtual IClothShirtGeometry* ClothShirtGeometry() const = 0;
+		// Rewrites the wireframe draw arrays of the live-physics shirt from its current particles, for the Cloth mode's wireframe debug draw. Does nothing when no live-physics shirt is made
+		virtual void RefreshClothShirtWireDraw() = 0;
 
 		// The CPU time, milliseconds, of the physics of the live-physics shirt in the last Update, as the animatrix's Cloth mode shows it. 0 when no live-physics shirt is made
 		[[nodiscard]] virtual float ClothShirtSimulationMs() const = 0;

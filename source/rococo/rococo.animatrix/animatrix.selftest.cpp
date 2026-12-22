@@ -116,6 +116,7 @@ namespace
 				TestStatusLine();
 				TestFaceCustomization();
 				TestWeaponsMode();
+				TestClothMode();
 			}
 			catch (IException& ex)
 			{
@@ -2749,6 +2750,114 @@ namespace
 			host.Execute(EAnimatrixAction::ModeLocomotion);
 			StageTelemetry after = Telemetry();
 			Check(Near(after.simSeconds, before.simSeconds, 1.0e-4f) && after.steps == before.steps, "the walk is frozen while the Weapons mode shows: %.3f s before, %.3f s after", before.simSeconds, after.simSeconds);
+		}
+
+		// The Cloth mode: live-physics shirt creation, simulation stability, wind, trousers/soles/covered body, wireframe, reset, and returning cleanly to Locomotion
+		void TestClothMode()
+		{
+			StageTelemetry before = Telemetry();
+			bool hadTrousers = before.showTrousers;
+			bool hadSoles = before.showSoles;
+
+			host.Execute(EAnimatrixAction::ModeCloth);
+			host.AdvanceFrames(2);
+			ClothTelemetry initial{};
+			host.GetClothTelemetry(initial);
+			Check(initial.isActive && initial.particles > 0 && initial.links > 0 && initial.triangles > 0,
+				"the Cloth mode activates with a live cloth mesh: %d particles, %d links, %d triangles",
+				initial.particles, initial.links, initial.triangles);
+
+			bool toggledDoll = false;
+			if (!initial.isDollShown)
+			{
+				host.Execute(EAnimatrixAction::ToggleClothDoll);
+				toggledDoll = true;
+			}
+			bool toggledShirt = false;
+			if (!initial.isShirtOn)
+			{
+				host.Execute(EAnimatrixAction::ToggleClothShirt);
+				toggledShirt = true;
+			}
+			host.AdvanceFrames(5);
+
+			ClothTelemetry shirtOn{};
+			host.GetClothTelemetry(shirtOn);
+			bool stretchOk = shirtOn.shirtMaxStretch == shirtOn.shirtMaxStretch && shirtOn.shirtMaxStretch >= 0.0f && shirtOn.shirtMaxStretch < 2.0f;
+			Check(shirtOn.isDollShown && shirtOn.isShirtOn && shirtOn.hasShirt && shirtOn.shirtParticles > 0 && shirtOn.shirtLinks > 0 && shirtOn.shirtTriangles > 0 && stretchOk,
+				"in the Cloth mode the live-physics shirt is active and stable: %d particles, %d links, %d tris, max stretch %.3f (%s)",
+				shirtOn.shirtParticles, shirtOn.shirtLinks, shirtOn.shirtTriangles, shirtOn.shirtMaxStretch, shirtOn.shirt ? shirtOn.shirt : "");
+
+			// Exercise wind on the live-physics shirt
+			bool toggledWind = false;
+			if (!shirtOn.isWindOn)
+			{
+				host.Execute(EAnimatrixAction::ToggleClothWind);
+				toggledWind = true;
+			}
+			bool toggledShirtWind = false;
+			if (!shirtOn.isShirtWindOn)
+			{
+				host.Execute(EAnimatrixAction::ToggleClothShirtWind);
+				toggledShirtWind = true;
+			}
+			host.AdvanceFrames(5);
+
+			ClothTelemetry windy{};
+			host.GetClothTelemetry(windy);
+			bool windyOk = windy.shirtMaxStretch == windy.shirtMaxStretch && windy.shirtMaxStretch >= 0.0f && windy.shirtMaxStretch < 2.0f
+				&& windy.maxSpeed == windy.maxSpeed && windy.kineticEnergy == windy.kineticEnergy;
+			Check(windy.isWindOn && windy.isShirtWindOn && windy.hasShirt && windyOk,
+				"in the Cloth mode wind blows the live-physics shirt without NaNs or explosion: max stretch %.3f, flag speed %.2f m/s",
+				windy.shirtMaxStretch, windy.maxSpeed);
+
+			// Exercise trousers and soles alongside the live-physics shirt (and covered body)
+			if (!hadTrousers) host.Execute(EAnimatrixAction::ToggleStageTrousers);
+			if (!hadSoles) host.Execute(EAnimatrixAction::ToggleStageSoles);
+			host.AdvanceFrames(3);
+
+			ClothTelemetry dressed{};
+			host.GetClothTelemetry(dressed);
+			bool dressedOk = dressed.shirtMaxStretch == dressed.shirtMaxStretch && dressed.shirtMaxStretch >= 0.0f && dressed.shirtMaxStretch < 2.0f;
+			Check(dressed.hasShirt && dressed.shirtParticles == shirtOn.shirtParticles && dressedOk,
+				"in the Cloth mode the live-physics shirt stays stable with trousers and soles on: %d particles, max stretch %.3f",
+				dressed.shirtParticles, dressed.shirtMaxStretch);
+
+			// Exercise wireframe inspection and dynamic wire redraw
+			host.Execute(EAnimatrixAction::ToggleClothWireframe);
+			host.AdvanceFrames(2);
+			ClothTelemetry wire{};
+			host.GetClothTelemetry(wire);
+			Check(wire.isWireframe && wire.hasShirt && wire.shirtTriangles > 0,
+				"in the Cloth mode wireframe draws the live-physics shirt: %d wire triangles", wire.shirtTriangles);
+			host.Execute(EAnimatrixAction::ToggleClothWireframe);
+			host.AdvanceFrames(1);
+
+			// Exercise ClothReset
+			host.Execute(EAnimatrixAction::ClothReset);
+			host.AdvanceFrames(1);
+			ClothTelemetry afterReset{};
+			host.GetClothTelemetry(afterReset);
+			bool resetOk = afterReset.shirtMaxStretch == afterReset.shirtMaxStretch && afterReset.shirtMaxStretch >= 0.0f && afterReset.shirtMaxStretch < 2.0f;
+			Check(afterReset.hasShirt && afterReset.shirtParticles == shirtOn.shirtParticles && resetOk,
+				"ClothReset restores the live-physics shirt cleanly: %d particles, max stretch %.3f",
+				afterReset.shirtParticles, afterReset.shirtMaxStretch);
+
+			// Restore toggled Cloth and outfit states, then switch back to Locomotion
+			if (!hadTrousers) host.Execute(EAnimatrixAction::ToggleStageTrousers);
+			if (!hadSoles) host.Execute(EAnimatrixAction::ToggleStageSoles);
+			if (toggledShirtWind) host.Execute(EAnimatrixAction::ToggleClothShirtWind);
+			if (toggledWind) host.Execute(EAnimatrixAction::ToggleClothWind);
+			if (toggledShirt) host.Execute(EAnimatrixAction::ToggleClothShirt);
+			if (toggledDoll) host.Execute(EAnimatrixAction::ToggleClothDoll);
+
+			host.Execute(EAnimatrixAction::ModeLocomotion);
+			ClothTelemetry off{};
+			host.GetClothTelemetry(off);
+			StageTelemetry after = Telemetry();
+			Check(!off.isActive && Near(after.simSeconds, before.simSeconds, 1.0e-4f) && after.steps == before.steps,
+				"switching back from Cloth mode deactivates it and leaves the walk frozen: %.3f s before, %.3f s after",
+				before.simSeconds, after.simSeconds);
 		}
 
 		void TestFaceCustomization()

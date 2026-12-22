@@ -2605,6 +2605,11 @@ namespace
 			weaponStage->GetTelemetry(telemetry);
 		}
 
+		void GetClothTelemetry(ClothTelemetry& telemetry) const override
+		{
+			clothStage->GetTelemetry(telemetry);
+		}
+
 		bool WasExitRequested() const override
 		{
 			return isExitRequested;

@@ -22,14 +22,9 @@ namespace Rococo::Animatrix
 
 		HString linkMesh; // <prefix>.trousers.skinlinks, with the stage's own prefix
 
-		Apparel::ISkinnedTrousersGeometry* Geometry() const
-		{
-			return dressed ? dressed->TrousersGeometry() : nullptr;
-		}
-
 		bool IsTrousersCreated() const
 		{
-			return Geometry() != nullptr && dressed->TrousersEntityId();
+			return dressed && (bool)dressed->TrousersEntityId();
 		}
 
 	public:
@@ -66,8 +61,7 @@ namespace Rococo::Animatrix
 
 		void Update(Platform& platform, Components::ROID bodyId) override
 		{
-			auto* geometry = Geometry();
-			if (!geometry || !dressed->TrousersEntityId())
+			if (!IsTrousersCreated())
 			{
 				SkinLinks::DestroyMesh(platform, debugEntityId);
 				return;
@@ -76,29 +70,42 @@ namespace Rococo::Animatrix
 			{
 				Throw(0, "ISkinnedTrousersDebug::Update: the trousers are created, but no body entity was given to draw their skin links from");
 			}
-			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
-			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
-			if (!pose)
-			{
-				Throw(0, "ISkinnedTrousersDebug::Update: the body entity #%llX has no doll pose to draw the trousers' skin links from. Bind the body to its doll with BindSkinnedBody", (unsigned long long) bodyId.Value());
-			}
 
-			auto dollBody = Components::API::ForIBodyComponent::Get(bodyId);
 			auto trousersBody = Components::API::ForIBodyComponent::Get(dressed->TrousersEntityId());
 			if (trousersBody) trousersBody->SetTransparency(linkDebugMode != ESkinLinkDebug::Off ? SkinLinks::SHIRT_LINK_TRANSPARENCY : 0.0f);
 
-			auto links = geometry->GetSkinLinkData();
-			if (linkDebugMode != ESkinLinkDebug::Off && links.linkCount > 0)
+			if (linkDebugMode != ESkinLinkDebug::Off)
 			{
-				geometry->UpdateSkinLinks(*pose);
-				links = geometry->GetSkinLinkData();
-				SkinLinks::BuildMesh(platform, linkMesh.c_str(), linkDebugMode, links.links, links.linkCount, links.clothPositions, links.clothCount, links.bodyPositions, links.bodyCount, links.bodyTriangles, links.bodyTriangleCount, debugEntityId);
-				auto debugBody = Components::API::ForIBodyComponent::Get(debugEntityId);
-				if (debugBody)
+				dressed->UpdateTrousersSkinLinks();
+			}
+
+			struct Inspector final : Apparel::ISkinnedTrousersInspector
+			{
+				SkinnedTrousersDebug& self;
+				Platform& platform;
+				Components::ROID bodyId;
+				Inspector(SkinnedTrousersDebug& _self, Platform& _platform, Components::ROID _bodyId) : self(_self), platform(_platform), bodyId(_bodyId) {}
+
+				void OnSkinnedTrousers(const Apparel::ISkinnedTrousersGeometry& geometry) override
 				{
-					debugBody->SetModelMatrix(dollBody ? dollBody->Model() : Matrix4x4::Identity());
-					debugBody->SetScale(dollBody ? dollBody->Scale() : Vec3{ 1, 1, 1 });
+					auto dollBody = Components::API::ForIBodyComponent::Get(bodyId);
+					auto links = geometry.GetSkinLinkData();
+					if (self.linkDebugMode != ESkinLinkDebug::Off && links.linkCount > 0)
+					{
+						SkinLinks::BuildMesh(platform, self.linkMesh.c_str(), self.linkDebugMode, links.links, links.linkCount, links.clothPositions, links.clothCount, links.bodyPositions, links.bodyCount, links.bodyTriangles, links.bodyTriangleCount, self.debugEntityId);
+						auto debugBody = Components::API::ForIBodyComponent::Get(self.debugEntityId);
+						if (debugBody)
+						{
+							debugBody->SetModelMatrix(dollBody ? dollBody->Model() : Matrix4x4::Identity());
+							debugBody->SetScale(dollBody ? dollBody->Scale() : Vec3{ 1, 1, 1 });
+						}
+					}
 				}
+			} inspector{ *this, platform, bodyId };
+
+			if (!dressed->InspectTrousers(inspector))
+			{
+				SkinLinks::DestroyMesh(platform, debugEntityId);
 			}
 		}
 

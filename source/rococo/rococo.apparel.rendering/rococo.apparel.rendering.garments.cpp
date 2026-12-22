@@ -267,8 +267,17 @@ namespace
 
 		bool IsCreated() const override { return hasMesh && (bool)entityId && geometry && geometry->IsBuilt(); }
 		Components::ROID EntityId() const override { return IsCreated() ? entityId : Components::ROID(); }
-		// The garment is handed out to be changed by the debug draws, so the const accessor gives the non-const object
-		ISkinnedShirtGeometry* Geometry() const override { return const_cast<ISkinnedShirtGeometry*>(static_cast<const ISkinnedShirtGeometry*>(geometry)); }
+		ISkinnedShirtGeometry* Geometry() override { return geometry; }
+
+		void InspectGeometry(ISkinnedShirtInspector& inspector) const override
+		{
+			if (geometry) inspector.OnSkinnedShirt(*static_cast<const ISkinnedShirtGeometry*>(geometry));
+		}
+
+		void UpdateSkinLinks(Dolls::Skinning::ISkeletonPose& pose) override
+		{
+			if (IsCreated()) geometry->UpdateSkinLinks(pose);
+		}
 
 		const uint8* CoveredBodyTriangles(OUT int32& count) const override
 		{
@@ -449,7 +458,17 @@ namespace
 
 		bool IsCreated() const override { return entityId && hasMesh && geometry && geometry->IsBuilt(); }
 		Components::ROID EntityId() const override { return IsCreated() ? entityId : Components::ROID(); }
-		ISkinnedTrousersGeometry* Geometry() const override { return const_cast<ISkinnedTrousersGeometry*>(static_cast<const ISkinnedTrousersGeometry*>(geometry)); }
+		ISkinnedTrousersGeometry* Geometry() override { return geometry; }
+
+		void InspectGeometry(ISkinnedTrousersInspector& inspector) const override
+		{
+			if (geometry) inspector.OnSkinnedTrousers(*static_cast<const ISkinnedTrousersGeometry*>(geometry));
+		}
+
+		void UpdateSkinLinks(Dolls::Skinning::ISkeletonPose& pose) override
+		{
+			if (IsCreated()) geometry->UpdateSkinLinks(pose);
+		}
 
 		const uint8* CoveredBodyTriangles(OUT int32& count) const override
 		{

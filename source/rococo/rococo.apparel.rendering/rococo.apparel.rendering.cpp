@@ -78,8 +78,6 @@ namespace
 		bool isWindOn = false;
 		Matrix4x4 placement = Matrix4x4::Identity();
 		Matrix4x4 clothPlacement = Matrix4x4::Identity(); // The placement the live-physics shirt's doll was set with
-		bool isShirtCoverageSkipped = false;
-		bool isTrousersCoverageSkipped = false;
 		float windGustiness = 0.5f;
 
 		AutoFree<IDressedSkinnedShirt> shirt;
@@ -314,17 +312,17 @@ namespace
 			coveredCount = mergedCount;
 		}
 
-		// Hides the body triangles under the shown shirt, unless its coverage is skipped, the trousers, and closed or open-toe shoes, and restores them otherwise
+		// Hides the body triangles under the shown shirt, the trousers, and closed or open-toe shoes, and restores them otherwise
 		void SyncBodyCover()
 		{
 			int32 coveredCount = 0;
 			const uint8* covered = nullptr;
-			if (outfit.isShirtShown && IsShirtCreated() && !isShirtCoverageSkipped)
+			if (outfit.isShirtShown && IsShirtCreated())
 			{
 				covered = IsLiveShirt() ? clothShirt->CoveredBodyTriangles(OUT coveredCount) : shirt->CoveredBodyTriangles(OUT coveredCount);
 			}
 			// The trousers hide the pelvis and leg triangles they cover: union them with the shirt's, so wearing both hides the body under both
-			if (outfit.isTrousersShown && trousers->IsCreated() && !isTrousersCoverageSkipped)
+			if (outfit.isTrousersShown && trousers->IsCreated())
 			{
 				int32 trouserCount = 0;
 				const uint8* trouserCovered = trousers->CoveredBodyTriangles(OUT trouserCount);
@@ -492,20 +490,58 @@ namespace
 			clothShirt->ResetSimulation();
 		}
 
-		ISkinnedShirtGeometry* SkinnedShirtGeometry() const override
+		bool InspectSkinnedShirt(ISkinnedShirtInspector& inspector) const override
 		{
-			return !IsLiveShirt() && outfit.isShirtShown && shirt->IsCreated() ? shirt->Geometry() : nullptr;
+			if (IsLiveShirt() || !outfit.isShirtShown || !shirt->IsCreated()) return false;
+			shirt->InspectGeometry(inspector);
+			return true;
 		}
 
-		ISkinnedTrousersGeometry* TrousersGeometry() const override
+		bool InspectTrousers(ISkinnedTrousersInspector& inspector) const override
 		{
-			return outfit.isTrousersShown && trousers->IsCreated() ? trousers->Geometry() : nullptr;
+			if (!outfit.isTrousersShown || !trousers->IsCreated()) return false;
+			trousers->InspectGeometry(inspector);
+			return true;
 		}
 
-		IClothShirtGeometry* ClothShirtGeometry() const override
+		bool InspectClothShirt(IClothShirtInspector& inspector) const override
 		{
 			// The doll of the cloth shirt is set even while no shirt is made, and the Cloth mode reads the capsules of the doll from it
-			return IsLiveShirt() ? clothShirt->Geometry() : nullptr;
+			if (!IsLiveShirt()) return false;
+			clothShirt->InspectGeometry(inspector);
+			return true;
+		}
+
+		void UpdateSkinnedShirtSkinLinks() override
+		{
+			if (IsLiveShirt() || !outfit.isShirtShown || !shirt->IsCreated()) return;
+			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
+			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+			if (!pose)
+			{
+				Throw(0, "IDressedDoll::UpdateSkinnedShirtSkinLinks: the body entity #%llX has no doll pose. Bind the body to its doll with BindSkinnedBody", (unsigned long long) bodyId.Value());
+			}
+			shirt->UpdateSkinLinks(*pose);
+		}
+
+		void UpdateTrousersSkinLinks() override
+		{
+			if (!outfit.isTrousersShown || !trousers->IsCreated()) return;
+			auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
+			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+			if (!pose)
+			{
+				Throw(0, "IDressedDoll::UpdateTrousersSkinLinks: the body entity #%llX has no doll pose. Bind the body to its doll with BindSkinnedBody", (unsigned long long) bodyId.Value());
+			}
+			trousers->UpdateSkinLinks(*pose);
+		}
+
+		void RefreshClothShirtWireDraw() override
+		{
+			if (IsLiveShirt() && clothShirt->IsCreated())
+			{
+				clothShirt->RefreshWireDraw();
+			}
 		}
 
 		float ClothShirtSimulationMs() const override
@@ -516,16 +552,6 @@ namespace
 		float ClothShirtMeshMs() const override
 		{
 			return IsLiveShirt() && clothShirt->IsCreated() ? clothShirt->MeshMs() : 0.0f;
-		}
-
-		void SetShirtCoverageSkipped(bool isSkipped) override
-		{
-			isShirtCoverageSkipped = isSkipped;
-		}
-
-		void SetTrousersCoverageSkipped(bool isSkipped) override
-		{
-			isTrousersCoverageSkipped = isSkipped;
 		}
 
 		void Free() override
