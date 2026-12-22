@@ -3174,6 +3174,68 @@ namespace
 				host.AdvanceFrames(2);
 			}
 
+			// 2b3. The Dutch clog toe cap controls: Toe cap arch and Match foot top, in every toe cap mode, and the join seam of Quartic and Concentric
+			{
+				const EAnimatrixAction toeActions[3] = { EAnimatrixAction::ShoeToeCapGrid, EAnimatrixAction::ShoeToeCapQuartic, EAnimatrixAction::ShoeToeCapConcentric };
+				cstr toeNames[3] = { "Grid", "Quartic", "Concentric" };
+				auto setMatch = [&](bool match)
+				{
+					host.GetShoeDesignTelemetry(st);
+					// Read the state back through the soles settings of the stage telemetry
+					StageTelemetry stageT{};
+					host.GetTelemetry(stageT);
+					if (stageT.soles.matchFootTop != match) host.Execute(EAnimatrixAction::ShoeMatchFootTop);
+					host.AdvanceFrames(2);
+				};
+				host.Execute(EAnimatrixAction::ShoeUpperShoe);
+				for (int32 m = 0; m < 3; m++)
+				{
+					host.Execute(toeActions[m]);
+					host.SetSetting(EAnimatrixSetting::ShoeToeCapArch, 0.0f);
+					setMatch(false);
+					host.AdvanceFrames(2);
+					host.GetShoeDesignTelemetry(st);
+					float baseTop[2] = { st.diagnostics.toeCapTopZ[0], st.diagnostics.toeCapTopZ[1] };
+					float baseLip = max(st.diagnostics.toeCapJoinLip[0], st.diagnostics.toeCapJoinLip[1]);
+					int32 baseTris = st.diagnostics.totalTriangles;
+					if (m > 0)
+					{
+						Check(baseLip <= 0.002f, "the %s toe cap joins the instep without an upward lip (join lip %.4f m, limit 0.002 m)", toeNames[m], baseLip);
+					}
+
+					struct Variant { float arch; bool match; cstr name; };
+					const Variant variants[4] = { { 0.04f, false, "toe cap arch +0.040 m" }, { -0.015f, false, "toe cap arch -0.015 m" }, { 0.0f, true, "match foot top" }, { 0.04f, true, "match foot top with toe cap arch +0.040 m" } };
+					float tops[4] = { 0, 0, 0, 0 };
+					for (int32 v = 0; v < 4; v++)
+					{
+						host.SetSetting(EAnimatrixSetting::ShoeToeCapArch, variants[v].arch);
+						setMatch(variants[v].match);
+						host.AdvanceFrames(2);
+						host.GetShoeDesignTelemetry(st);
+						const auto& dg = st.diagnostics;
+						tops[v] = 0.5f * (dg.toeCapTopZ[0] + dg.toeCapTopZ[1]);
+						bool finite = isfinite(dg.toeCapTopZ[0]) && isfinite(dg.toeCapTopZ[1]) && isfinite(dg.toeCapJoinLip[0]) && isfinite(dg.toeCapJoinLip[1]);
+						Check(dg.totalTriangles > 0 && dg.inwardWoundCount == 0 && dg.degenerateCount == 0 && finite,
+							"the %s toe cap with %s winds every triangle outward with finite positions (%d tris, in:%d, degenerate:%d)",
+							toeNames[m], variants[v].name, dg.totalTriangles, dg.inwardWoundCount, dg.degenerateCount);
+					}
+					float base = 0.5f * (baseTop[0] + baseTop[1]);
+					Check(tops[0] > base + 0.010f, "the %s toe cap rises with toe cap arch +0.040 m (top %.4f m, was %.4f m)", toeNames[m], tops[0], base);
+					Check(tops[1] < base - 0.002f, "the %s toe cap lowers with toe cap arch -0.015 m (top %.4f m, was %.4f m)", toeNames[m], tops[1], base);
+					Check(fabsf(tops[2] - base) > 0.001f, "the %s toe cap changes shape with match foot top (top %.4f m, was %.4f m)", toeNames[m], tops[2], base);
+					Check(tops[3] > tops[2] + 0.010f, "the %s toe cap stacks toe cap arch +0.040 m on the matched foot top (top %.4f m, matched %.4f m)", toeNames[m], tops[3], tops[2]);
+					host.SetSetting(EAnimatrixSetting::ShoeToeCapArch, 0.0f);
+					setMatch(false);
+					host.AdvanceFrames(2);
+					host.GetShoeDesignTelemetry(st);
+					Check(st.diagnostics.totalTriangles == baseTris && fabsf(st.diagnostics.toeCapTopZ[0] - baseTop[0]) < 1.0e-6f,
+						"the %s toe cap returns to its default shape when the clog controls are reset (%d tris, top %.4f m)", toeNames[m], st.diagnostics.totalTriangles, st.diagnostics.toeCapTopZ[0]);
+				}
+				host.Execute(EAnimatrixAction::ShoeToeCapGrid);
+				host.Execute(EAnimatrixAction::ShoeUpperShoe);
+				host.AdvanceFrames(2);
+			}
+
 			// 2c. A clean left click in the viewport picks the shoe triangle under the cursor, and the pick follows the camera projection, top to bottom
 			{
 				host.Execute(EAnimatrixAction::ShoeViewReset);

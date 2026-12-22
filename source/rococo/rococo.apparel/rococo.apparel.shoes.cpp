@@ -2001,6 +2001,29 @@ namespace Rococo::Apparel
 				}
 			}
 
+
+			// Join seam: ring 0 is the grid ring iCut, which the front taper of the grid has already brought down from the instep. The crown sized to clear
+			// the toes lifted ring 1 and the rings after it well above ring 0, a thin upward fin across the foot right after the join. Carry the lengthwise slope
+			// of the instep (rings iCut - 1 to iCut) forward from ring 0 instead, and ease back to the generated toe cap over the next rings
+			{
+				const float blendLength = 0.55f * max(ringX[Q_RINGS - 1] - ringX[0], 0.01f);
+				for (int32 j = 1; j < S - 1; j++)
+				{
+					float dxJoin = g.x[iCut] - g.x[iCut - 1];
+					float slope = dxJoin > 1.0e-5f ? (g.outer[iCut][j].z - g.outer[iCut - 1][j].z) / dxJoin : 0.0f;
+					for (int32 k = 1; k < Q_RINGS; k++)
+					{
+						float w = Maths::SmoothStep01((ringX[k] - ringX[0]) / blendLength);
+						if (w >= 1.0f) break;
+						float carried = outer[0][j].z + slope * (ringX[k] - ringX[0]);
+						float uf = clamp(ringX[k] / footLen, 0.0f, 1.0f);
+						carried = max(carried, SoleTopZ(foot, uf) + 0.001f);
+						if (carried < outer[k][j].z) outer[k][j].z = Lerp(carried, outer[k][j].z, w);
+					}
+				}
+			}
+
+
 			// Inner lining: exact match to grid lining on ring 0, offset inward along smooth surface normal elsewhere
 			for (int32 k = 0; k <= Q_RINGS; k++)
 			{
@@ -2236,6 +2259,20 @@ namespace Rococo::Apparel
 				}
 			}
 
+
+			// The rear chord lies on ring iCut, which the front taper of the grid has brought down below ring iCut - 1, while the first concentric rings rise
+			// into the toe dome: a valley across the foot behind the dome. Lift the interior chord vertices to the height of ring iCut - 1 at the same s,
+			// so the stitch ribbon carries the instep straight into the dome. The sole rim ends of the chord stay put
+			for (int32 m = 0; m < C_STEPS; m++) outer[0][m].z = max(outer[0][m].z, g.outer[iCut - 1][S / 2].z);
+			for (int32 k = 1; k <= C_RINGS; k++)
+			{
+				float sLow = 0.5f * (1.0f - tau[k]);
+				float sHigh = 0.5f * (1.0f + tau[k]);
+				outer[k][0].z = max(outer[k][0].z, sampleCut(g.outer[iCut - 1], sLow).z);
+				outer[k][C_STEPS - 1].z = max(outer[k][C_STEPS - 1].z, sampleCut(g.outer[iCut - 1], sHigh).z);
+			}
+
+
 			// Inner lining: exact match on the rear chord, offset inward along smooth surface normals elsewhere
 			for (int32 m = 0; m < C_STEPS; m++) inner[0][m] = centreInner;
 			for (int32 k = 1; k <= C_RINGS; k++)
@@ -2329,6 +2366,124 @@ namespace Rococo::Apparel
 				AddUpperQuad(outer[C_RINGS][m], outer[C_RINGS][m + 1], inner[C_RINGS][m + 1], inner[C_RINGS][m], side, UPPER_RIM);
 			}
 			return true;
+		}
+
+		// Dutch clog toe cap controls, for the closed shoe and the boot in every toe cap mode. Applied to the finished bind corners before the normals,
+		// so the outer upper, its lining and the rim caps move together and the shoe stays watertight.
+		// Match foot top: the base height of the toe cap becomes the top of the foot mesh above each point, plus the upper clearance, never below the sole top.
+		// Toe cap arch: an extra lift (or, negative, a lowering) of the rounded toe cap. Both fade to 0 at the forefoot join and at the sole rim
+		static constexpr float TOE_CAP_ARCH_MIN = -0.02f, TOE_CAP_ARCH_MAX = 0.06f;
+
+		// The top of the foot at (x, y) in the foot frame: the highest foot vertex within radius, searching a little further if none is near. Falls back to the sole top
+		static float FootTopAt(const FootGeometry& foot, float x, float y, float soleZ)
+		{
+			for (int32 pass = 0; pass < 3; pass++)
+			{
+				float radius = 0.007f + 0.005f * (float)pass;
+				float best = -1.0e9f;
+				for (const Vec3& p : foot.points)
+				{
+					Vec2 f = foot.ToFrame(p);
+					float dx = f.x - x, dy = f.y - y;
+					if (dx * dx + dy * dy <= radius * radius) best = max(best, p.z);
+				}
+				if (best > -1.0e8f) return max(best, soleZ);
+			}
+			return soleZ;
+		}
+
+		float ForefootJoinX(const FootGeometry& foot) const
+		{
+			float minX = 1.0e9f, maxX = -1.0e9f;
+			for (auto& q : foot.outline) { minX = min(minX, q.x); maxX = max(maxX, q.x); }
+			int32 join = ForefootCutRing() - 1;   // The instep ring the toe caps join: ring iCut for Grid and Quartic is one ring ahead of it
+			return Lerp(minX + 0.0015f, maxX - 0.0015f, (float)join / (float)(UPPER_RINGS - 1));
+		}
+
+		void ShapeClogToeCaps()
+		{
+			bool closedToe = settings.upperStyle == EShoeUpperStyle::Shoe || settings.upperStyle == EShoeUpperStyle::Boot;
+			float arch = clamp(settings.toeCapArch, TOE_CAP_ARCH_MIN, TOE_CAP_ARCH_MAX);
+			if (!closedToe || (!settings.matchFootTop && fabsf(arch) < 1.0e-6f)) return;
+			for (int32 side = 0; side < 2; side++)
+			{
+				const FootGeometry& foot = feet[side];
+				if (foot.outline.size() < 3) continue;
+				float xJoin = ForefootJoinX(foot);
+				float maxX = -1.0e9f;
+				for (auto& q : foot.outline) maxX = max(maxX, q.x);
+				float span = max(maxX - xJoin, 0.01f);
+				const int32 outlineCount = (int32)foot.outline.size();
+				for (size_t c = 0; c < bindCorners.size(); c++)
+				{
+					if (cornerFoot[c] != side) continue;
+					uint8 group = cornerGroup[c];
+					if (group != UPPER_OUTER && group != UPPER_INNER && group != UPPER_RIM) continue;
+					Vec3& p = bindCorners[c];
+					Vec2 f = foot.ToFrame(p);
+					if (f.x <= xJoin) continue;
+					float uf = clamp(f.x / max(foot.Length(), 0.01f), 0.0f, 1.0f);
+					float soleZ = SoleTopZ(foot, uf);
+					float h = p.z - soleZ;
+					if (h <= 0.0005f) continue;   // The sole rim, and the rim cap edges on it, stay put
+					float t = clamp((f.x - xJoin) / span, 0.0f, 1.0f);
+					float d = Maths::Triangulation::GetDistanceToPolygonBoundary(foot.outline.data(), outlineCount, f);
+					// 0 at the join, rising to 1 over the first 40% of the toe cap, easing down to 0.7 at the toe tip; 0 at the sole rim; 0 at the sole top
+					float wLength = Maths::SmoothStep01(t / 0.40f) * Lerp(1.0f, 0.70f, Maths::SmoothStep01((t - 0.55f) / 0.45f));
+					float wRim = Maths::SmoothStep01(d / 0.012f);
+					float wUp = Maths::SmoothStep01((h - 0.0005f) / 0.006f);
+					float w = wLength * wRim * wUp;
+					if (w <= 0.0f) continue;
+					float z = p.z;
+					if (settings.matchFootTop)
+					{
+						float base = FootTopAt(foot, f.x, f.y, soleZ) + UPPER_FOOT_CLEARANCE;
+						z = Lerp(z, base, w);
+					}
+					// The arch is fullest over the toes and rounded: a smooth hump on top of the base shape
+					z += arch * w;
+					z = max(z, soleZ + 0.0005f);
+					p.z = z;
+				}
+			}
+		}
+
+		// Toe cap diagnostics: the top of the toe cap, and any lip where the toe cap rises above the instep just behind the forefoot join
+		void MeasureToeCaps(ShoeMeshDiagnostics& diag) const
+		{
+			for (int32 side = 0; side < 2; side++)
+			{
+				diag.toeCapTopZ[side] = 0;
+				diag.toeCapJoinLip[side] = 0;
+				const FootGeometry& foot = feet[side];
+				if (foot.outline.size() < 3) continue;
+				float xJoin = ForefootJoinX(foot);
+				constexpr int32 BINS = 40;
+				constexpr float BIN = 0.002f;
+				float maxOutlineX = -1.0e9f;
+				for (auto& q : foot.outline) maxOutlineX = max(maxOutlineX, q.x);
+				float toeSpan = max(maxOutlineX - xJoin, 0.01f);
+				float x0 = xJoin - 0.030f;
+				float top[BINS];
+				for (int32 b = 0; b < BINS; b++) top[b] = -1.0e9f;
+				for (size_t c = 0; c < bindCorners.size(); c++)
+				{
+					if (cornerFoot[c] != side || cornerGroup[c] != UPPER_OUTER) continue;
+					Vec2 f = foot.ToFrame(bindCorners[c]);
+					int32 b = (int32)floorf((f.x - x0) / BIN);
+					if (b < 0 || b >= BINS) continue;
+					top[b] = max(top[b], bindCorners[c].z);
+					if (f.x >= xJoin + 0.35f * toeSpan) diag.toeCapTopZ[side] = max(diag.toeCapTopZ[side], bindCorners[c].z);
+				}
+				int32 joinBin = (int32)floorf((xJoin - x0) / BIN);
+				for (int32 b = max(joinBin - 1, 1); b < min(joinBin + 6, BINS); b++)
+				{
+					if (top[b] < -1.0e8f) continue;
+					float behind = -1.0e9f;
+					for (int32 a = max(b - 4, 0); a < b; a++) behind = max(behind, top[a]);
+					if (behind > -1.0e8f) diag.toeCapJoinLip[side] = max(diag.toeCapJoinLip[side], top[b] - behind);
+				}
+			}
 		}
 
 		void BuildUpper(int32 side)
@@ -3511,6 +3666,7 @@ namespace Rococo::Apparel
 			settings.toeRise = clamp(settings.toeRise, 0.0f, 0.03f);
 			settings.heelElevation = clamp(settings.heelElevation, 0.0f, 0.03f);
 			settings.collarHeight = clamp(settings.collarHeight, 0.02f, 0.12f);
+			settings.toeCapArch = clamp(settings.toeCapArch, TOE_CAP_ARCH_MIN, TOE_CAP_ARCH_MAX);
 
 			auto* subModel = doll.body;
 			if (!subModel)
@@ -3580,6 +3736,7 @@ namespace Rococo::Apparel
 					if (feet[side].outline.size() >= 3) BuildSole(*rim, side);
 				}
 				for (int32 side = 0; side < 2; side++) BuildUpper(side);
+				ShapeClogToeCaps();
 				FinishNormalsAndGloss();
 				OrientBeadNormals();
 				OrientShaftNormals();
@@ -3954,6 +4111,7 @@ namespace Rococo::Apparel
 					outDiag.rightFootCentre = centre;
 					outDiag.rightFootLength = f.Length();
 				}
+				MeasureToeCaps(outDiag);
 			}
 		}
 

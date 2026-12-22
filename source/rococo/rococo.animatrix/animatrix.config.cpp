@@ -1588,7 +1588,8 @@ namespace Rococo::Animatrix
 	{ "Sole gloss", "The gloss of the sole and its sides, 0 matte to 1 mirror." },
 	{ "Upper gloss", "The gloss of the top of the shoe upper, 0 matte to 1 mirror. Its sides stay more matte, in proportion." },
 	{ "Cloth gloss", "The gloss of the hanging cloth of the Cloth mode, 0 matte to 1 mirror." },
-	{ "Boot height", "How far the top of the boot shaft rises above the sole top, in metres, from the ankle up to half way up the leg. Used by the Boot upper." }
+	{ "Boot height", "How far the top of the boot shaft rises above the sole top, in metres, from the ankle up to half way up the leg. Used by the Boot upper." },
+	{ "Toe cap arch", "The extra lift of the toe cap of a closed shoe or boot, in metres, as on a Dutch clog. Positive raises a rounded toe, negative lowers and flattens it." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");

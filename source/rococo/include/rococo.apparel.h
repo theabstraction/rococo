@@ -130,6 +130,8 @@ namespace Rococo::Apparel
 		RGBAb upperColour{ 96, 58, 36, 255 };
 		float soleGloss = 0.06f;       // The gloss of the sole and its sides, 0 matte to 1 mirror
 		float upperGloss = 0.58f;      // The gloss of the top of the upper, 0 matte to 1 mirror. Its sides stay proportionally more matte
+		float toeCapArch = 0.0f;       // Dutch clog toe cap: extra vertical lift of the toe cap, -0.02 to 0.06 m. Positive raises a rounded toe, negative lowers it
+		bool matchFootTop = false;     // Dutch clog toe cap: shape the toe cap from the top of the foot mesh over the toes, plus the upper clearance. toeCapArch is added on top
 	};
 
 	struct TrousersSettings
@@ -225,6 +227,8 @@ namespace Rococo::Apparel
 		Vec3 rightFootCentre{ 0, 0, 0 };
 		float leftFootLength = 0;
 		float rightFootLength = 0;
+		float toeCapTopZ[2] = { 0, 0 };   // Bind model space: the highest point of the outer upper over the toes, ahead of 35% of the way from the forefoot join to the toe tip, left and right foot. 0 without an upper
+		float toeCapJoinLip[2] = { 0, 0 }; // Bind model space: the largest rise of the outer upper just ahead of the forefoot join above the upper just behind it, left and right foot
 	};
 
 	// The shoe triangle under a ray, from IShoeGeometry::PickTriangle

@@ -1182,6 +1182,18 @@ namespace
 				shoeStage->SetSolesSettings(s);
 			}
 			break;
+			case EAnimatrixAction::ShoeMatchFootTop:
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				ShoeSettings s = t.soles;
+				s.matchFootTop = !s.matchFootTop;
+				stage->SetSolesSettings(s);
+				weaponStage->SetSolesSettings(s);
+				clothStage->SetSolesSettings(s);
+				shoeStage->SetSolesSettings(s);
+			}
+			break;
 			case EAnimatrixAction::ToggleStageSoles:
 				{
 					StageTelemetry t{};
@@ -1600,6 +1612,7 @@ namespace
 			case EAnimatrixSetting::SoleHeelElevation:
 			case EAnimatrixSetting::ShoeCollarHeight:
 			case EAnimatrixSetting::BootHeight:
+			case EAnimatrixSetting::ShoeToeCapArch:
 			case EAnimatrixSetting::SoleGloss:
 			case EAnimatrixSetting::UpperGloss:
 			{
@@ -1611,6 +1624,7 @@ namespace
 				else if (setting == EAnimatrixSetting::SoleHeelElevation) s.heelElevation = clamp(value, 0.0f, 0.03f);
 					else if (setting == EAnimatrixSetting::ShoeCollarHeight) s.collarHeight = clamp(value, 0.02f, 0.12f);
 				else if (setting == EAnimatrixSetting::BootHeight) s.bootHeight = clamp(value, 0.08f, 0.42f);
+				else if (setting == EAnimatrixSetting::ShoeToeCapArch) s.toeCapArch = clamp(value, -0.02f, 0.06f);
 				else if (setting == EAnimatrixSetting::SoleGloss) s.soleGloss = clamp(value, 0.0f, 1.0f);
 				else s.upperGloss = clamp(value, 0.0f, 1.0f);
 				stage->SetSolesSettings(s);

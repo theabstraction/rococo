@@ -1237,6 +1237,7 @@ namespace Rococo::Animatrix
 		ShoeToeCapGrid,       // Toe-cap geometry algorithms for closed shoes and boots
 		ShoeToeCapQuartic,
 		ShoeToeCapConcentric,
+		ShoeMatchFootTop,     // Shape the toe cap of a closed shoe or boot from the top of the foot mesh over the toes
 		ModeShoeDesign,
 		ShoeViewReset,
 		ShoeLegOpaque,
@@ -1290,7 +1291,8 @@ namespace Rococo::Animatrix
 		UpperGloss = 24,         // 0 to 1, the gloss of the top of the shoe upper
 		ClothGloss = 25,         // 0 to 1, the gloss of the hanging cloth of the Cloth mode
 		BootHeight = 26,         // 0.08 to 0.42 m, the height of the top of the boot shaft above the sole top
-		Count = 27
+		ShoeToeCapArch = 27,     // -0.02 to 0.06 m, the extra lift of the toe cap of a closed shoe or boot, as a Dutch clog
+		Count = 28
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range
