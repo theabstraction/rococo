@@ -3204,6 +3204,9 @@ namespace
 					Check(st.diagnostics.maxLiningPokeThrough[0] <= 0.0f && st.diagnostics.maxLiningPokeThrough[1] <= 0.0f,
 						"the lining of the %s toe cap stays inside the outer upper (worst poke-through left %.5f m, right %.5f m)",
 						toeNames[m], st.diagnostics.maxLiningPokeThrough[0], st.diagnostics.maxLiningPokeThrough[1]);
+					Check(st.diagnostics.toeTipMaxTurnDeg[0] < 22.0f && st.diagnostics.toeTipMaxTurnDeg[1] < 22.0f,
+						"the sole outline of the %s toe cap has a rounded shoe-last toe nose (largest turn left %.2f deg, right %.2f deg, limit 22 deg)",
+						toeNames[m], st.diagnostics.toeTipMaxTurnDeg[0], st.diagnostics.toeTipMaxTurnDeg[1]);
 					if (m > 0)
 					{
 						Check(baseLip <= 0.002f, "the %s toe cap joins the instep without an upward lip (join lip %.4f m, limit 0.002 m)", toeNames[m], baseLip);
@@ -3227,6 +3230,9 @@ namespace
 						Check(dg.maxLiningPokeThrough[0] <= 0.0f && dg.maxLiningPokeThrough[1] <= 0.0f,
 							"the lining of the %s toe cap with %s stays inside the outer upper (worst poke-through left %.5f m, right %.5f m)",
 							toeNames[m], variants[v].name, dg.maxLiningPokeThrough[0], dg.maxLiningPokeThrough[1]);
+						Check(dg.toeTipMaxTurnDeg[0] < 22.0f && dg.toeTipMaxTurnDeg[1] < 22.0f,
+							"the sole outline of the %s toe cap with %s has a rounded shoe-last toe nose (largest turn left %.2f deg, right %.2f deg, limit 22 deg)",
+							toeNames[m], variants[v].name, dg.toeTipMaxTurnDeg[0], dg.toeTipMaxTurnDeg[1]);
 						Check(dg.totalTriangles > 0 && dg.inwardWoundCount == 0 && dg.degenerateCount == 0 && finite,
 							"the %s toe cap with %s winds every triangle outward with finite positions (%d tris, in:%d, degenerate:%d)",
 							toeNames[m], variants[v].name, dg.totalTriangles, dg.inwardWoundCount, dg.degenerateCount);
@@ -3243,6 +3249,37 @@ namespace
 					Check(st.diagnostics.totalTriangles == baseTris && fabsf(st.diagnostics.toeCapTopZ[0] - baseTop[0]) < 1.0e-6f,
 						"the %s toe cap returns to its default shape when the clog controls are reset (%d tris, top %.4f m)", toeNames[m], st.diagnostics.totalTriangles, st.diagnostics.toeCapTopZ[0]);
 				}
+				host.Execute(EAnimatrixAction::ShoeToeCapGrid);
+				host.Execute(EAnimatrixAction::ShoeUpperShoe);
+				host.AdvanceFrames(2);
+			}
+
+			// 2b-2. The lining clears the foot, and the lower sides fall smoothly from the quarter to the vamp without needle triangles
+			{
+				const EAnimatrixAction toeActions[3] = { EAnimatrixAction::ShoeToeCapGrid, EAnimatrixAction::ShoeToeCapQuartic, EAnimatrixAction::ShoeToeCapConcentric };
+				cstr toeNames[3] = { "Grid", "Quartic", "Concentric" };
+				host.Execute(EAnimatrixAction::ShoeUpperShoe);
+				for (int32 m = 0; m < 3; m++)
+				{
+					host.Execute(toeActions[m]);
+					host.AdvanceFrames(2);
+					host.GetShoeDesignTelemetry(st);
+					const auto& dg = st.diagnostics;
+					Check(dg.footAboveLiningCount[0] == 0 && dg.footAboveLiningCount[1] == 0,
+						"no foot vertex pokes through the lining of the Shoe with the %s toe cap (left %d, right %d)", toeNames[m], dg.footAboveLiningCount[0], dg.footAboveLiningCount[1]);
+					Check(dg.maxSideNeedleSpan[0] < 0.012f && dg.maxSideNeedleSpan[1] < 0.012f,
+						"the lower sides of the Shoe with the %s toe cap fall smoothly from the quarter to the vamp, without needle triangles (largest steep narrow span left %.4f m, right %.4f m, limit 0.012 m)",
+						toeNames[m], dg.maxSideNeedleSpan[0], dg.maxSideNeedleSpan[1]);
+				}
+				host.Execute(EAnimatrixAction::ShoeUpperOpenToe);
+				host.AdvanceFrames(2);
+				host.GetShoeDesignTelemetry(st);
+				Check(st.diagnostics.footAboveLiningCount[0] == 0 && st.diagnostics.footAboveLiningCount[1] == 0,
+					"no foot vertex pokes through the lining of the Open-toe upper, the big toe at the cut arch included (left %d, right %d)",
+					st.diagnostics.footAboveLiningCount[0], st.diagnostics.footAboveLiningCount[1]);
+				Check(st.diagnostics.maxLiningPokeThrough[0] <= 0.0f && st.diagnostics.maxLiningPokeThrough[1] <= 0.0f && st.diagnostics.inwardWoundCount == 0 && st.diagnostics.degenerateCount == 0,
+					"the Open-toe lining stays inside the outer upper and every triangle winds outward (poke-through left %.5f m, right %.5f m, in:%d, degenerate:%d)",
+					st.diagnostics.maxLiningPokeThrough[0], st.diagnostics.maxLiningPokeThrough[1], st.diagnostics.inwardWoundCount, st.diagnostics.degenerateCount);
 				host.Execute(EAnimatrixAction::ShoeToeCapGrid);
 				host.Execute(EAnimatrixAction::ShoeUpperShoe);
 				host.AdvanceFrames(2);

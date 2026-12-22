@@ -530,6 +530,23 @@ namespace Rococo::Apparel
 			return found && yHigh - yLow > 1.0e-4f;
 		}
 
+		// A sole-outline point in the foot frame, moved horizontally inward toward the outline centroid by inset metres. The bottom of a
+		// skirt that drops into the sole is tucked in this way, so it sits inside the top face of the sole instead of riding flush with,
+		// or poking through, the sole's vertical side wall
+		static Vec2 InsetIntoSole(const FootGeometry& foot, float x, float y, float inset)
+		{
+			size_t n = foot.outline.size();
+			if (n == 0) return Vec2{ x, y };
+			float cx = 0, cy = 0;
+			for (const Vec2& q : foot.outline) { cx += q.x; cy += q.y; }
+			cx /= (float)n; cy /= (float)n;
+			float dx = cx - x, dy = cy - y;
+			float d = sqrtf(dx * dx + dy * dy);
+			if (d < 1.0e-5f) return Vec2{ x, y };
+			float s = min(inset, 0.5f * d) / d;
+			return Vec2{ x + dx * s, y + dy * s };
+		}
+
 		void BuildUpperGrid(const FootGeometry& foot, UpperGrid& g) const
 		{
 			float length = foot.Length();
@@ -889,7 +906,7 @@ namespace Rococo::Apparel
 			return found;
 		}
 
-		void BuildQuarterWalls(const FootGeometry& foot, const UpperGrid& g, int32 side)
+		void BuildQuarterWalls(const FootGeometry& foot, const UpperGrid& g, int32 side, int32 maxRing = UPPER_RINGS - 1)
 		{
 			// The border of the grid, anticlockwise seen from above: heel end, one side, toe end, other side. Only the raised part gets a wall
 			struct BorderPoint { int32 i; int32 j; };
@@ -903,8 +920,11 @@ namespace Rococo::Apparel
 			{
 				const BorderPoint& A = border[b];
 				const BorderPoint& B = border[(b + 1) % n];
+				// Ahead of maxRing the toe cap replaced the grid, and the toe cap builds its own skirt there. Only the toe end joins two points of one ring
+				if (A.i > maxRing || B.i > maxRing) continue;
 				float uA = (float)A.i / (float)(UPPER_RINGS - 1), uB = (float)B.i / (float)(UPPER_RINGS - 1);
-				if (QuarterWeight(uA) <= 0.0f && QuarterWeight(uB) <= 0.0f) continue;
+				bool rimRaised = g.outer[A.i][A.j].z > g.soleTop[A.i] + 0.0015f || g.outer[B.i][B.j].z > g.soleTop[B.i] + 0.0015f;
+				if (QuarterWeight(uA) <= 0.0f && QuarterWeight(uB) <= 0.0f && !rimRaised) continue;
 				Vec3 topO[2] = { g.outer[A.i][A.j], g.outer[B.i][B.j] };
 				Vec3 topI[2] = { g.inner[A.i][A.j], g.inner[B.i][B.j] };
 				float uE[2] = { uA, uB };
@@ -930,7 +950,8 @@ namespace Rococo::Apparel
 						float xBack = f.x;
 						if (OutlineBackX(foot, f.y, xBack)) xWall = min(f.x, xBack - 0.0006f);
 					}
-					bot[k] = foot.FromFrame(xWall, f.y, g.soleTop[(k == 0 ? A : B).i] - 0.001f);   // A little into the sole, so no gap opens along the bottom
+					Vec2 inWall = InsetIntoSole(foot, xWall, f.y, 0.0012f);   // Tucked 1.2 mm inward, onto the top face of the sole, clear of its side wall
+					bot[k] = foot.FromFrame(inWall.x, inWall.y, g.soleTop[(k == 0 ? A : B).i] - 0.001f);   // A little into the sole, so no gap opens along the bottom
 				}
 				if (skip) continue;
 				// Rows: from the sole up to the raised rim, leaning out a little toward the top
@@ -1382,9 +1403,14 @@ namespace Rococo::Apparel
 		// and that lies above the sole top must sit at least UPPER_FOOT_CLEARANCE below the outer surface above it. Where it does not, the free grid nodes
 		// of its cell are raised (never lowered) until it does, keeping the base edges on the sole rim and the heel and toe end rings on the sole
 		static constexpr float UPPER_FOOT_CLEARANCE = 0.0025f;
+		static constexpr float UPPER_LINING_CLEARANCE = UPPER_FOOT_CLEARANCE + UPPER_THICKNESS;   // Outer upper above the foot, so the lining clears it by UPPER_FOOT_CLEARANCE
+		static constexpr float OPEN_TOE_LIFT_MARGIN = 0.06f;   // Ahead of OPEN_TOE_CUT, in u, the toes still lift the open toe upper
 
 		void RecomputeUpperLining(const FootGeometry& foot, UpperGrid& g) const
 		{
+			// Raw finite difference normals tilt toward each other across a concave dip, such as the gap between the big toe and the second toe, and the
+			// offset lining columns pinch or cross there: a kink in the lining, visible on the open toe front edge. Smooth the normals over the grid first
+			Vec3 nrm[UPPER_RINGS][UPPER_STEPS];
 			for (int32 i = 0; i < UPPER_RINGS; i++)
 			{
 				for (int32 j = 0; j < UPPER_STEPS; j++)
@@ -1393,16 +1419,56 @@ namespace Rococo::Apparel
 					Vec3 ds = g.outer[i][min(j + 1, UPPER_STEPS - 1)] - g.outer[i][max(j - 1, 0)];
 					Vec3 n = NormalizeOr(Cross(du, ds), foot.up);
 					if (Dot(n, foot.up) < 0) n = -n;
-					g.inner[i][j] = g.outer[i][j] - n * UPPER_THICKNESS;
+					nrm[i][j] = n;
+				}
+			}
+			for (int32 pass = 0; pass < 2; pass++)
+			{
+				Vec3 sm[UPPER_RINGS][UPPER_STEPS];
+				for (int32 i = 0; i < UPPER_RINGS; i++)
+				{
+					for (int32 j = 0; j < UPPER_STEPS; j++)
+					{
+						Vec3 sum = nrm[i][j] * 2.0f;
+						sum += nrm[max(i - 1, 0)][j] + nrm[min(i + 1, UPPER_RINGS - 1)][j];
+						sum += nrm[i][max(j - 1, 0)] + nrm[i][min(j + 1, UPPER_STEPS - 1)];
+						Vec3 n = NormalizeOr(sum, nrm[i][j]);
+						if (Dot(n, foot.up) < 0) n = -n;
+						sm[i][j] = n;
+					}
+				}
+				for (int32 i = 0; i < UPPER_RINGS; i++)
+				{
+					for (int32 j = 0; j < UPPER_STEPS; j++) nrm[i][j] = sm[i][j];
+				}
+			}
+			for (int32 i = 0; i < UPPER_RINGS; i++)
+			{
+				for (int32 j = 0; j < UPPER_STEPS; j++)
+				{
+					g.inner[i][j] = g.outer[i][j] - nrm[i][j] * UPPER_THICKNESS;
+				}
+				// Keep the lining columns of the ring in the order of the outer columns across the foot, so none cross laterally
+				for (int32 j = 1; j < UPPER_STEPS; j++)
+				{
+					float stepOuter = Dot(g.outer[i][j] - g.outer[i][j - 1], foot.lateral);
+					float stepInner = Dot(g.inner[i][j] - g.inner[i][j - 1], foot.lateral);
+					if (stepOuter > 1.0e-5f && stepInner < 0.25f * stepOuter)
+					{
+						g.inner[i][j] += foot.lateral * (0.25f * stepOuter - stepInner);
+					}
 				}
 			}
 		}
 
 		void LiftUpperOverFoot(const FootGeometry& foot, UpperGrid& g) const
 		{
-			auto pinned = [](int32 i, int32 j)
+			// The heel and toe end rings stay on the sole. The side rims of the other rings may rise: pinning them made a foot vertex beside the rim
+			// lift the next column by the deficit divided by its small weight, a needle spike at the quarter to vamp join, while the surface beside the
+			// rim stayed low and the outer toes poked through the lining. A raised side rim gets a wall down to the sole in BuildQuarterWalls
+			auto pinned = [](int32 i, int32)
 			{
-				return j == 0 || j == UPPER_STEPS - 1 || i == 0 || i == UPPER_RINGS - 1;
+				return i == 0 || i == UPPER_RINGS - 1;
 			};
 			auto heightAt = [&](float u, float s)
 			{
@@ -1427,8 +1493,15 @@ namespace Rococo::Apparel
 					if (us.x < 0.0f || us.x > 1.0f || us.y < 0.0f || us.y > 1.0f) continue;
 					float uf = clamp(f.x / max(foot.Length(), 0.01f), 0.0f, 1.0f);
 					if (p.z <= SoleTopZ(foot, uf)) continue;
-					if (CoverField(us.x, us.y) < 0.0f) continue;   // Outside this style's covering: the collar opening or an open toe
-					float need = p.z + UPPER_FOOT_CLEARANCE;
+					if (CoverField(us.x, us.y) < 0.0f)
+					{
+						// Outside this style's covering: the collar opening or an open toe. Just ahead of the open toe cut the toes still lift the
+						// upper, so the cut arch does not sag onto the big toe
+						bool openToeMargin = settings.upperStyle == EShoeUpperStyle::OpenToe && us.x >= OPEN_TOE_CUT && us.x <= OPEN_TOE_CUT + OPEN_TOE_LIFT_MARGIN
+							&& CollarCover(us.x, us.y) >= 0.0f;
+						if (!openToeMargin) continue;
+					}
+					float need = p.z + UPPER_LINING_CLEARANCE;   // The lining, UPPER_THICKNESS below the outer, clears the foot by UPPER_FOOT_CLEARANCE
 					float have = heightAt(us.x, us.y);
 					if (have >= need) continue;
 
@@ -1472,7 +1545,8 @@ namespace Rococo::Apparel
 					for (int32 j = 0; j < UPPER_STEPS; j++)
 					{
 						share[i][j] = raised[i][j];
-						if (j == 0 || j == UPPER_STEPS - 1 || i == 0 || i == UPPER_RINGS - 1) continue;
+						if (i == 0 || i == UPPER_RINGS - 1) continue;
+						bool sideRim = j == 0 || j == UPPER_STEPS - 1;   // A raised side rim spreads its lift along the rim, so it does not jump in one ring
 						float sum = 0, weight = 0;
 						for (int32 di = -1; di <= 1; di++)
 						{
@@ -1486,7 +1560,7 @@ namespace Rococo::Apparel
 							}
 						}
 						float edge = min((float)min(j, UPPER_STEPS - 1 - j) / 3.0f, (float)i / 2.0f);
-						float fade = Maths::SmoothStep01(edge);
+						float fade = sideRim ? Maths::SmoothStep01((float)i / 2.0f) : Maths::SmoothStep01(edge);
 						share[i][j] = max(raised[i][j], fade * sum / weight);
 					}
 				}
@@ -1834,7 +1908,7 @@ namespace Rococo::Apparel
 				float t = clamp(1.0f - d / rBall, 0.0f, 1.0f);
 				float prof = QuarticLastProfile(t);
 				if (prof < 0.28f) continue;
-				float needH = clamp((p.z + UPPER_FOOT_CLEARANCE - soleZ) / prof, 0.0f, maxCrown);
+				float needH = clamp((p.z + UPPER_LINING_CLEARANCE - soleZ) / prof, 0.0f, maxCrown);
 				int32 b = clamp((int32)floorf((f.x - xCut) / (maxX - xCut) * (float)(BINS - 1) + 0.5f), 0, BINS - 1);
 				crownH[b] = max(crownH[b], needH);
 			}
@@ -1932,36 +2006,48 @@ namespace Rococo::Apparel
 				for (const Vec3& p : foot.points)
 				{
 					Vec2 f = foot.ToFrame(p);
-					if (f.x <= ringX[0] || f.x >= ringX[Q_RINGS - 1]) continue;
+					if (f.x <= ringX[0] || f.x >= maxX) continue;
 					float uf = clamp(f.x / footLen, 0.0f, 1.0f);
 					if (p.z <= SoleTopZ(foot, uf)) continue;
 					int32 k = 0;
-					while (k + 1 < Q_RINGS - 1 && ringX[k + 1] < f.x) k++;
-					float dx = ringX[k + 1] - ringX[k];
-					float a = dx > 1.0e-5f ? clamp((f.x - ringX[k]) / dx, 0.0f, 1.0f) : 0.0f;
-					float yL = Lerp(ringYLow[k], ringYLow[k + 1], a);
-					float yH = Lerp(ringYHigh[k], ringYHigh[k + 1], a);
+					float a;
+					float yL, yH;
+					if (f.x >= ringX[Q_RINGS - 1])
+					{
+						// Ahead of the last slice, in the band down to the final ring on the sole outline round the toe: the big toe tip is here
+						k = Q_RINGS - 1;
+						a = clamp((f.x - ringX[k]) / max(maxX - ringX[k], 1.0e-4f), 0.0f, 1.0f);
+						if (!OutlineSpan(foot, f.x, yL, yH)) continue;
+					}
+					else
+					{
+						while (k + 1 < Q_RINGS - 1 && ringX[k + 1] < f.x) k++;
+						float dx = ringX[k + 1] - ringX[k];
+						a = dx > 1.0e-5f ? clamp((f.x - ringX[k]) / dx, 0.0f, 1.0f) : 0.0f;
+						yL = Lerp(ringYLow[k], ringYLow[k + 1], a);
+						yH = Lerp(ringYHigh[k], ringYHigh[k + 1], a);
+					}
 					if (yH - yL < 1.0e-4f) continue;
 					float s = (f.y - yL) / (yH - yL);
-					if (s <= 0.0f || s >= 1.0f) continue;
+					if (s < 0.0f || s > 1.0f) continue;
 					float fj = s * (float)(S - 1);
 					int32 j = clamp((int32)fj, 0, S - 2);
 					float b = fj - (float)j;
 					float z0 = Lerp(outer[k][j].z, outer[k + 1][j].z, a);
 					float z1 = Lerp(outer[k][j + 1].z, outer[k + 1][j + 1].z, a);
 					float have = Lerp(z0, z1, b);
-					float need = p.z + UPPER_FOOT_CLEARANCE;
+					float need = p.z + UPPER_LINING_CLEARANCE;
 					if (have >= need) continue;
 					const int32 ck[4] = { k, k + 1, k + 1, k };
 					const int32 cj[4] = { j, j, j + 1, j + 1 };
 					const float cw[4] = { (1 - a) * (1 - b), a * (1 - b), a * b, (1 - a) * b };
 					float freeW = 0.0f;
-					for (int32 c = 0; c < 4; c++) if (ck[c] > 0 && ck[c] < Q_RINGS && cj[c] > 0 && cj[c] < S - 1) freeW += cw[c];
+					for (int32 c = 0; c < 4; c++) if (ck[c] > 0) freeW += cw[c];   // Side and toe rims may rise, with a wall down to the sole
 					if (freeW < 1.0e-4f) continue;
 					float lift = (need - have) / freeW;
 					for (int32 c = 0; c < 4; c++)
 					{
-						if (ck[c] <= 0 || ck[c] >= Q_RINGS || cj[c] <= 0 || cj[c] >= S - 1) continue;
+						if (ck[c] <= 0) continue;
 						outer[ck[c]][cj[c]].z += lift * cw[c];
 						raised[ck[c]][cj[c]] += lift * cw[c];
 					}
@@ -1977,24 +2063,25 @@ namespace Rococo::Apparel
 					for (int32 j = 0; j < S; j++)
 					{
 						share[k][j] = raised[k][j];
-						if (k == 0 || k == Q_RINGS || j == 0 || j == S - 1) continue;
+						if (k == 0) continue;
 						float sum = 0.0f, wt = 0.0f;
 						for (int32 dk = -1; dk <= 1; dk++)
 						{
 							for (int32 dj = -1; dj <= 1; dj++)
 							{
 								float w = (dk == 0 && dj == 0) ? 4.0f : (dk == 0 || dj == 0) ? 2.0f : 1.0f;
-								sum += w * raised[k + dk][j + dj];
+								int32 jj = clamp(j + dj, 0, S - 1);
+								sum += w * raised[min(k + dk, Q_RINGS)][jj];
 								wt += w;
 							}
 						}
-						float fade = Maths::SmoothStep01((float)min(j, S - 1 - j) / 3.0f) * Maths::SmoothStep01((float)k / 2.0f);
+						float fade = (j == 0 || j == S - 1) ? 1.0f : Maths::SmoothStep01((float)min(j, S - 1 - j) / 3.0f) * Maths::SmoothStep01((float)k / 2.0f);
 						share[k][j] = max(raised[k][j], fade * sum / wt);
 					}
 				}
-				for (int32 k = 1; k < Q_RINGS; k++)
+				for (int32 k = 1; k <= Q_RINGS; k++)
 				{
-					for (int32 j = 1; j < S - 1; j++)
+					for (int32 j = 0; j < S; j++)
 					{
 						outer[k][j].z += share[k][j] - raised[k][j];
 						raised[k][j] = share[k][j];
@@ -2041,6 +2128,31 @@ namespace Rococo::Apparel
 				}
 			}
 
+
+			// Side rims lifted over the outer toes get a wall down to the sole, as the raised quarter rims do
+			// True when the rim segment rose off the sole and got a skirt down to it. The bottom of the skirt then carries the rim cap, so the caller
+			// leaves out the cap at the top of the rim, which would float above the sole as a second rim cap
+			auto sideWall = [&](const Vec3& a, const Vec3& b, const Vec3& ai, const Vec3& bi) -> bool
+			{
+				Vec2 fa = foot.ToFrame(a), fb = foot.ToFrame(b);
+				float za = SoleTopZ(foot, clamp(fa.x / footLen, 0.0f, 1.0f)) - 0.001f;
+				float zb = SoleTopZ(foot, clamp(fb.x / footLen, 0.0f, 1.0f)) - 0.001f;
+				// Any rise gets a skirt, so neighbouring segments join into one continuous skirt instead of isolated teeth
+				if (max(a.z - za, b.z - zb) <= 0.0005f) return false;
+				// The skirt bottom never rises above the rim vertex it drops from
+				// A skirt bottom that sinks into the sole is tucked 1.2 mm inward, onto the top face of the sole
+				float az = min(za, a.z), bz = min(zb, b.z);
+				Vec2 ia = az < za + 0.0005f ? InsetIntoSole(foot, fa.x, fa.y, 0.0012f) : fa;
+				Vec2 ib = bz < zb + 0.0005f ? InsetIntoSole(foot, fb.x, fb.y, 0.0012f) : fb;
+				Vec3 a0 = foot.FromFrame(ia.x, ia.y, az), b0 = foot.FromFrame(ib.x, ib.y, bz);
+				Vec3 a0i = a0 + (ai - a), b0i = b0 + (bi - b);
+				a0i.z = min(a0i.z, a0.z);
+				b0i.z = min(b0i.z, b0.z);
+				AddUpperQuad(a0, b0, b, a, side, UPPER_WALL);
+				AddUpperQuad(a0i, ai, bi, b0i, side, UPPER_INNER);
+				AddUpperQuad(a0, a0i, b0i, b0, side, UPPER_RIM);
+				return true;
+			};
 			for (int32 k = 0; k < Q_RINGS; k++)
 			{
 				for (int32 j = 0; j < S - 1; j++)
@@ -2050,12 +2162,12 @@ namespace Rococo::Apparel
 					AddUpperTriangle(inner[k][j], inner[k + 1][j + 1], inner[k + 1][j], side, UPPER_INNER);
 					AddUpperTriangle(inner[k][j], inner[k][j + 1], inner[k + 1][j + 1], side, UPPER_INNER);
 				}
-				AddUpperQuad(outer[k][0], outer[k + 1][0], inner[k + 1][0], inner[k][0], side, UPPER_RIM);
-				AddUpperQuad(outer[k][S - 1], outer[k + 1][S - 1], inner[k + 1][S - 1], inner[k][S - 1], side, UPPER_RIM);
+				if (!sideWall(outer[k][0], outer[k + 1][0], inner[k][0], inner[k + 1][0])) AddUpperQuad(outer[k][0], outer[k + 1][0], inner[k + 1][0], inner[k][0], side, UPPER_RIM);
+				if (!sideWall(outer[k][S - 1], outer[k + 1][S - 1], inner[k][S - 1], inner[k + 1][S - 1])) AddUpperQuad(outer[k][S - 1], outer[k + 1][S - 1], inner[k + 1][S - 1], inner[k][S - 1], side, UPPER_RIM);
 			}
 			for (int32 j = 0; j < S - 1; j++)
 			{
-				AddUpperQuad(outer[Q_RINGS][j], outer[Q_RINGS][j + 1], inner[Q_RINGS][j + 1], inner[Q_RINGS][j], side, UPPER_RIM);
+					if (!sideWall(outer[Q_RINGS][j], outer[Q_RINGS][j + 1], inner[Q_RINGS][j], inner[Q_RINGS][j + 1])) AddUpperQuad(outer[Q_RINGS][j], outer[Q_RINGS][j + 1], inner[Q_RINGS][j + 1], inner[Q_RINGS][j], side, UPPER_RIM);
 			}
 			return true;
 		}
@@ -2141,7 +2253,7 @@ namespace Rococo::Apparel
 				if (!polarOf(f, tv, av) || tv >= 1.0f) continue;
 				float prof = QuarticLastProfile(tv);
 				if (prof < 0.28f) continue;
-				float needH = clamp((p.z + UPPER_FOOT_CLEARANCE - soleZ) / prof, 0.0f, maxCrown);
+				float needH = clamp((p.z + UPPER_LINING_CLEARANCE - soleZ) / prof, 0.0f, maxCrown);
 				Hcrown = max(Hcrown, needH);
 			}
 
@@ -2209,18 +2321,18 @@ namespace Rococo::Apparel
 					float z0 = Lerp(outer[k][m].z, outer[k + 1][m].z, a);
 					float z1 = Lerp(outer[k][m + 1].z, outer[k + 1][m + 1].z, a);
 					float have = Lerp(z0, z1, b);
-					float need = p.z + UPPER_FOOT_CLEARANCE;
+					float need = p.z + UPPER_LINING_CLEARANCE;
 					if (have >= need) continue;
 					const int32 ck[4] = { k, k + 1, k + 1, k };
 					const int32 cm[4] = { m, m, m + 1, m + 1 };
 					const float cw[4] = { (1 - a) * (1 - b), a * (1 - b), a * b, (1 - a) * b };
 					float freeW = 0.0f;
-					for (int32 c = 0; c < 4; c++) if (ck[c] > 0 && ck[c] < C_RINGS && cm[c] > 0 && cm[c] < C_STEPS - 1) freeW += cw[c];
+					for (int32 c = 0; c < 4; c++) if (ck[c] > 0) freeW += cw[c];   // The rim may rise, with a wall down to the sole
 					if (freeW < 1.0e-4f) continue;
 					float lift = (need - have) / freeW;
 					for (int32 c = 0; c < 4; c++)
 					{
-						if (ck[c] <= 0 || ck[c] >= C_RINGS || cm[c] <= 0 || cm[c] >= C_STEPS - 1) continue;
+						if (ck[c] <= 0) continue;
 						outer[ck[c]][cm[c]].z += lift * cw[c];
 						raised[ck[c]][cm[c]] += lift * cw[c];
 					}
@@ -2236,24 +2348,25 @@ namespace Rococo::Apparel
 					for (int32 m = 0; m < C_STEPS; m++)
 					{
 						share[k][m] = raised[k][m];
-						if (k == 0 || k == C_RINGS || m == 0 || m == C_STEPS - 1) continue;
+						if (k == 0) continue;
 						float sum = 0.0f, wt = 0.0f;
 						for (int32 dk = -1; dk <= 1; dk++)
 						{
 							for (int32 dm = -1; dm <= 1; dm++)
 							{
 								float w = (dk == 0 && dm == 0) ? 4.0f : (dk == 0 || dm == 0) ? 2.0f : 1.0f;
-								sum += w * raised[k + dk][m + dm];
+								int32 mm = clamp(m + dm, 0, C_STEPS - 1);
+								sum += w * raised[min(k + dk, C_RINGS)][mm];
 								wt += w;
 							}
 						}
-						float fade = Maths::SmoothStep01((float)min(m, C_STEPS - 1 - m) / 3.0f) * Maths::SmoothStep01((float)k / 2.0f);
+						float fade = (m == 0 || m == C_STEPS - 1) ? 1.0f : Maths::SmoothStep01((float)min(m, C_STEPS - 1 - m) / 3.0f) * Maths::SmoothStep01((float)k / 2.0f);
 						share[k][m] = max(raised[k][m], fade * sum / wt);
 					}
 				}
-				for (int32 k = 1; k < C_RINGS; k++)
+				for (int32 k = 1; k <= C_RINGS; k++)
 				{
-					for (int32 m = 1; m < C_STEPS - 1; m++)
+					for (int32 m = 0; m < C_STEPS; m++)
 					{
 						outer[k][m].z += share[k][m] - raised[k][m];
 						raised[k][m] = share[k][m];
@@ -2362,10 +2475,31 @@ namespace Rococo::Apparel
 					AddUpperTriangle(inner[k][m], inner[k][m + 1], inner[k + 1][m + 1], side, UPPER_INNER);
 				}
 			}
-			// Rim cap all around the U-shaped sole outline
+			// Rim cap all around the U-shaped sole outline, and a wall down to the sole where the rim rose over the toes
 			for (int32 m = 0; m < C_STEPS - 1; m++)
 			{
-				AddUpperQuad(outer[C_RINGS][m], outer[C_RINGS][m + 1], inner[C_RINGS][m + 1], inner[C_RINGS][m], side, UPPER_RIM);
+				const Vec3& a = outer[C_RINGS][m];
+				const Vec3& b = outer[C_RINGS][m + 1];
+				Vec2 fa = foot.ToFrame(a), fb = foot.ToFrame(b);
+				float za = SoleTopZ(foot, clamp(fa.x / footLen, 0.0f, 1.0f)) - 0.001f;
+				float zb = SoleTopZ(foot, clamp(fb.x / footLen, 0.0f, 1.0f)) - 0.001f;
+					// Any rise gets a continuous skirt down to the sole, whose bottom carries the rim cap. Only a rim still on the sole keeps its cap at the top
+					if (max(a.z - za, b.z - zb) <= 0.0005f)
+					{
+						AddUpperQuad(outer[C_RINGS][m], outer[C_RINGS][m + 1], inner[C_RINGS][m + 1], inner[C_RINGS][m], side, UPPER_RIM);
+						continue;
+					}
+					// A skirt bottom that sinks into the sole is tucked 1.2 mm inward, onto the top face of the sole
+					float az = min(za, a.z), bz = min(zb, b.z);
+					Vec2 ja = az < za + 0.0005f ? InsetIntoSole(foot, fa.x, fa.y, 0.0012f) : fa;
+					Vec2 jb = bz < zb + 0.0005f ? InsetIntoSole(foot, fb.x, fb.y, 0.0012f) : fb;
+					Vec3 a0 = foot.FromFrame(ja.x, ja.y, az), b0 = foot.FromFrame(jb.x, jb.y, bz);
+					Vec3 a0i = a0 + (inner[C_RINGS][m] - a), b0i = b0 + (inner[C_RINGS][m + 1] - b);
+					a0i.z = min(a0i.z, a0.z);
+					b0i.z = min(b0i.z, b0.z);
+				AddUpperQuad(a0, b0, b, a, side, UPPER_WALL);
+				AddUpperQuad(a0i, inner[C_RINGS][m], inner[C_RINGS][m + 1], b0i, side, UPPER_INNER);
+				AddUpperQuad(a0, a0i, b0i, b0, side, UPPER_RIM);
 			}
 			return true;
 		}
@@ -2635,6 +2769,132 @@ namespace Rococo::Apparel
 			}
 		}
 
+		// Clearance pass after TuckLiningUnderUpper: the quartic and concentric linings are offset from the outer upper along its normal, which leans
+		// forward on the front slope of the toe dome, so over the big toe tip the lining can drop below the foot while the outer upper stays well above it.
+		// Lift the lining over every such foot vertex, never above LiningLimitZ under the outer upper. Every corner at a moved position moves with it, the lining edge
+		// of the rim caps and the inner face of the rim walls included. Runs before FinishNormalsAndGloss, so the normals follow the moved surfaces
+		void LiftLiningOverFoot()
+		{
+			constexpr float FOOT_GAP = 0.0008f;   // The lining ends this far above the foot vertex, well over the 0.2 mm that CountFootAboveLining allows
+			for (int32 side = 0; side < 2; side++)
+			{
+				const FootGeometry& foot = feet[side];
+				if (settings.upperStyle == EShoeUpperStyle::None || settings.upperStyle == EShoeUpperStyle::Sandal || foot.outline.size() < 3) continue;
+				float minX = 1.0e9f, maxX = -1.0e9f;
+				for (auto& q : foot.outline) { minX = min(minX, q.x); maxX = max(maxX, q.x); }
+				float x0 = minX + 0.0015f, span = max(maxX - 0.0015f - x0, 0.01f);
+
+				std::unordered_map<PositionKey, std::vector<size_t>, PositionKeyHash> cornersAt;
+				std::unordered_set<PositionKey, PositionKeyHash> outerPositions;
+				auto mapCorners = [&]()
+				{
+					cornersAt.clear();
+					outerPositions.clear();
+					for (size_t c = 0; c < bindCorners.size(); c++)
+					{
+						if (cornerFoot[c] != side) continue;
+						PositionKey key = KeyOf(bindCorners[c]);
+						cornersAt[key].push_back(c);
+						if (cornerGroup[c] == UPPER_OUTER) outerPositions.insert(key);
+					}
+				};
+				// Move every lining corner at p, and the rim corners that share its position, to newZ. Outer upper corners never move here
+				auto setLining = [&](cr_vec3 p, float newZ)
+				{
+					PositionKey key = KeyOf(p);
+					if (outerPositions.count(key)) return;
+					auto it = cornersAt.find(key);
+					if (it == cornersAt.end()) return;
+					for (size_t c : it->second)
+					{
+							if (cornerGroup[c] == UPPER_INNER) bindCorners[c].z = newZ;
+							else if (cornerGroup[c] == UPPER_RIM)
+							{
+								// Rim caps on the sole stay on the sole; only rim corners up on the upper follow the lining
+								Vec2 fr = foot.ToFrame(bindCorners[c]);
+								if (bindCorners[c].z > SoleTopZ(foot, clamp(fr.x / max(foot.Length(), 0.01f), 0.0f, 1.0f)) + 0.003f) bindCorners[c].z = newZ;
+							}
+					}
+				};
+				// The highest triangle of a group over (x, y): its index and barycentric weights. False if none covers the point
+				auto topTriangleAt = [&](uint8 group, float x, float y, size_t& tri, float l[3]) -> bool
+				{
+					bool found = false;
+					float best = 0;
+					for (size_t c = 0; c + 2 < bindCorners.size(); c += 3)
+					{
+						if (cornerFoot[c] != side || cornerGroup[c] != group) continue;
+						const Vec3& a = bindCorners[c];
+						const Vec3& b = bindCorners[c + 1];
+						const Vec3& d = bindCorners[c + 2];
+						if (x < min(a.x, min(b.x, d.x)) - 1.0e-6f || x > max(a.x, max(b.x, d.x)) + 1.0e-6f) continue;
+						if (y < min(a.y, min(b.y, d.y)) - 1.0e-6f || y > max(a.y, max(b.y, d.y)) + 1.0e-6f) continue;
+						float det = (b.y - d.y) * (a.x - d.x) + (d.x - b.x) * (a.y - d.y);
+						if (fabsf(det) < 1.0e-12f) continue;
+						float w1 = ((b.y - d.y) * (x - d.x) + (d.x - b.x) * (y - d.y)) / det;
+						float w2 = ((d.y - a.y) * (x - d.x) + (a.x - d.x) * (y - d.y)) / det;
+						float w3 = 1.0f - w1 - w2;
+						if (w1 < -1.0e-4f || w2 < -1.0e-4f || w3 < -1.0e-4f) continue;
+						float zz = w1 * a.z + w2 * b.z + w3 * d.z;
+						if (!found || zz > best) { found = true; best = zz; tri = c; l[0] = w1; l[1] = w2; l[2] = w3; }
+					}
+					return found;
+				};
+
+				for (int32 pass = 0; pass < 8; pass++)
+				{
+					mapCorners();
+					bool changed = false;
+					for (const Vec3& p : foot.points)
+					{
+						Vec2 f = foot.ToFrame(p);
+						float uf = clamp(f.x / max(foot.Length(), 0.01f), 0.0f, 1.0f);
+						if (p.z <= SoleTopZ(foot, uf) + 0.001f) continue;
+						float yLow, yHigh;
+						if (!OutlineSpan(foot, f.x, yLow, yHigh)) continue;
+						float u = (f.x - x0) / span;
+						if (settings.upperStyle == EShoeUpperStyle::OpenToe && u > OPEN_TOE_CUT + 0.005f) continue;
+						size_t tri = 0;
+						float l[3] = { 0, 0, 0 };
+						if (!topTriangleAt(UPPER_INNER, p.x, p.y, tri, l)) continue;
+						float z = l[0] * bindCorners[tri].z + l[1] * bindCorners[tri + 1].z + l[2] * bindCorners[tri + 2].z;
+						float target = p.z + FOOT_GAP;
+						if (z >= target) continue;
+
+						// The highest the lining may go over the foot vertex
+						float limit = target;
+						float zo = 0;
+						bool hasOuter = OuterUpperZAt(side, p.x, p.y, zo);
+						if (hasOuter) limit = LiningLimitZ(foot, p.x, p.y, zo);
+						float want = min(target, limit);
+						if (want <= z) continue;
+
+						// Lift the triangle corners in proportion to their weight, but never above their own limit under the outer upper
+						float room[3] = { 0, 0, 0 };
+						float sumWL = 0, sumW2 = 0;
+						for (int32 k = 0; k < 3; k++)
+						{
+							const Vec3& v = bindCorners[tri + k];
+							float zv = 0;
+							room[k] = OuterUpperZAt(side, v.x, v.y, zv) ? max(LiningLimitZ(foot, v.x, v.y, zv) - v.z, 0.0f) : 1.0e9f;
+							float w = max(l[k], 0.0f);
+							sumWL += w * room[k];
+							sumW2 += w * w;
+						}
+						if (sumW2 < 1.0e-6f) continue;
+						float amount = (want - z) / sumW2;
+						for (int32 k = 0; k < 3; k++)
+						{
+							Vec3 v = bindCorners[tri + k];
+							float dz = min(amount * max(l[k], 0.0f), room[k]);
+							if (dz > 0) { setLining(v, v.z + dz); changed = true; }
+						}
+					}
+					if (!changed) break;
+				}
+			}
+		}
+
 		// Diagnostics: the worst height of the lining above the outer upper, over the lining vertices, edge midpoints and centroids of one foot.
 		// 0 or less when the lining stays inside the outer upper everywhere
 		float MaxLiningPokeThrough(int32 side) const
@@ -2681,6 +2941,7 @@ namespace Rococo::Apparel
 			LiftUpperOverFoot(foot, g);
 			bool closedToe = settings.upperStyle == EShoeUpperStyle::Shoe || settings.upperStyle == EShoeUpperStyle::Boot;
 			toeCapRounded[side] = false;
+			int32 wallMaxRing = UPPER_RINGS - 1;
 			if (quarters)
 			{
 				RoundToeCap(foot, g);
@@ -2695,7 +2956,8 @@ namespace Rococo::Apparel
 				{
 					for (int32 j = 0; j < UPPER_STEPS - 1; j++) EmitUpperCell(g, i, j, side);
 				}
-				if (!EmitQuarticToeCap(foot, g, iCut, side))
+				if (EmitQuarticToeCap(foot, g, iCut, side)) wallMaxRing = iCut;   // The Quartic cap starts on ring iCut
+				else
 				{
 					for (int32 i = iCut; i < UPPER_RINGS - 1; i++)
 					{
@@ -2711,7 +2973,8 @@ namespace Rococo::Apparel
 				{
 					for (int32 j = 0; j < UPPER_STEPS - 1; j++) EmitUpperCell(g, i, j, side);
 				}
-				if (!EmitConcentricToeCap(foot, g, iCut, side))
+				if (EmitConcentricToeCap(foot, g, iCut, side)) wallMaxRing = iCut - 1;   // The Concentric cap stitches back to ring iCut - 1
+				else
 				{
 					for (int32 i = iCut - 1; i < UPPER_RINGS - 1; i++)
 					{
@@ -2732,14 +2995,204 @@ namespace Rococo::Apparel
 					for (int32 j = 0; j < UPPER_STEPS - 1; j++) EmitUpperCell(g, i, j, side);
 				}
 			}
-			if (quarters) BuildQuarterWalls(foot, g, side);
+			if (quarters) BuildQuarterWalls(foot, g, side, wallMaxRing);
 			if (settings.upperStyle == EShoeUpperStyle::Boot) BuildBootShaft(g, side);   // The shaft carries the folded rim at its top, none at the ankle
 			else BuildCollarBead(g, side);
 		}
 
+		// Almost all human feet have much the same curvature along the toes, which is why shoes only need a shoe size. So the sole outline is a canonical
+		// shoe-last outline, scaled to this foot, rather than the silhouette of this foot's own vertices: a rounded heel, a gentle waist, a broad ball and
+		// a smooth, rounded, asymmetric toe, as seen in overhead views of shoes and in shoe-last bottom patterns. It is a closed centripetal Catmull-Rom
+		// spline through 26 control points, in units of the last length: u from 0 at the back of the heel to 1 at the toe tip, m toward the medial side
+		static constexpr int32 LAST_CONTROL_POINTS = 26;
+		static constexpr Vec2 LAST_CONTROLS[LAST_CONTROL_POINTS] =
+		{
+			{ 0.000f,  0.00000f }, { 0.012f, -0.06760f }, { 0.055f, -0.11310f }, { 0.130f, -0.13000f },
+			{ 0.220f, -0.13260f }, { 0.330f, -0.13000f }, { 0.450f, -0.16000f }, { 0.560f, -0.18050f },
+			{ 0.640f, -0.19000f }, { 0.740f, -0.18240f }, { 0.830f, -0.16000f }, { 0.910f, -0.12600f },
+			{ 0.974f, -0.06800f }, { 1.000f,  0.02000f }, { 0.968f,  0.07600f }, { 0.905f,  0.10400f },
+			{ 0.820f,  0.12555f }, { 0.700f,  0.13500f }, { 0.600f,  0.13400f }, { 0.500f,  0.12750f },
+			{ 0.400f,  0.12000f }, { 0.300f,  0.11760f }, { 0.210f,  0.13260f }, { 0.120f,  0.12740f },
+			{ 0.050f,  0.10920f }, { 0.012f,  0.06500f },
+		};
+		static constexpr float LAST_CLEARANCE = 0.002f;   // The least distance from a foot vertex to the dense last curve, metres. The 64 chords cut a little inside it
+		static constexpr float FOOT_FORWARD = 0.003f;     // How far the shoe sits forward on the foot: the heel gains this much room behind the foot while the toe keeps its margin
+
+		// One span of a centripetal Catmull-Rom spline (Barry-Goldman), from p1 to p2, t from 0 to 1
+		static Vec2 CentripetalCatmullRom(const Vec2& p0, const Vec2& p1, const Vec2& p2, const Vec2& p3, float s)
+		{
+			float t0 = 0.0f;
+			float t1 = t0 + sqrtf(Length(p1 - p0));
+			float t2 = t1 + sqrtf(Length(p2 - p1));
+			float t3 = t2 + sqrtf(Length(p3 - p2));
+			float t = t1 + (t2 - t1) * s;
+			auto lerp = [&](const Vec2& a, const Vec2& b, float ta, float tb) { return tb - ta < 1.0e-12f ? a : a + (b - a) * ((t - ta) / (tb - ta)); };
+			Vec2 a1 = lerp(p0, p1, t0, t1), a2 = lerp(p1, p2, t1, t2), a3 = lerp(p2, p3, t2, t3);
+			Vec2 b1 = lerp(a1, a2, t0, t2), b2 = lerp(a2, a3, t1, t3);
+			return lerp(b1, b2, t1, t2);
+		}
+
+		// Resamples a closed polygon to count points spaced evenly by arc length, starting at poly[0]
+		static std::vector<Vec2> ResampleClosedEvenly(const std::vector<Vec2>& poly, int32 count)
+		{
+			size_t n = poly.size();
+			std::vector<float> cum(n + 1, 0.0f);
+			for (size_t i = 0; i < n; i++) cum[i + 1] = cum[i] + Length(poly[(i + 1) % n] - poly[i]);
+			float total = cum[n];
+			std::vector<Vec2> out;
+			out.reserve(count);
+			size_t k = 0;
+			for (int32 j = 0; j < count; j++)
+			{
+				float s = total * (float)j / (float)count;
+				while (k < n - 1 && cum[k + 1] < s) k++;
+				float seg = cum[k + 1] - cum[k];
+				float f = seg < 1.0e-12f ? 0.0f : (s - cum[k]) / seg;
+				out.push_back(poly[k] + (poly[(k + 1) % n] - poly[k]) * f);
+			}
+			return out;
+		}
+
+		// The half width of the canonical last at u on one side: sign -1 lateral (m < 0), +1 medial (m > 0). Negative if the line misses that side
+		static float LastHalfWidth(const std::vector<Vec2>& can, float u, float sign)
+		{
+			float best = -1.0f;
+			size_t n = can.size();
+			for (size_t i = 0; i < n; i++)
+			{
+				const Vec2& a = can[i];
+				const Vec2& b = can[(i + 1) % n];
+				if ((a.x - u) * (b.x - u) <= 0.0f && a.x != b.x)
+				{
+					float m = a.y + (b.y - a.y) * (u - a.x) / (b.x - a.x);
+					if (m * sign >= -1.0e-9f) best = max(best, fabsf(m));
+				}
+			}
+			return best;
+		}
+
+		// Replaces the radial silhouette in foot.outline with the canonical shoe last, fitted to this foot:
+		//  - The last is aligned with the foot's own heel-to-toe axis (from the middle of the heel band to the middle of the toe band), so the left and
+		//    right lasts mirror each other along their own axes, whichever way the feet toe out
+		//  - The medial side is found from the foremost vertices, which lie toward the big toe
+		//  - The last runs from SOLE_MARGIN + FOOT_FORWARD behind the heel to SOLE_MARGIN ahead of the toe
+		//  - The medial and lateral half widths are scaled apart, each just enough that every foot vertex on that side stays LAST_CLEARANCE inside the curve
+		// The result is 64 points spaced evenly by arc length, anticlockwise in the foot frame
+		static void BuildParametricLastOutline(FootGeometry& foot)
+		{
+			if (foot.points.size() < 8) return;
+			std::vector<Vec2> flat;
+			flat.reserve(foot.points.size());
+			float L = -1.0e9f;
+			for (auto& p : foot.points)
+			{
+				flat.push_back(foot.ToFrame(p));
+				L = max(L, flat.back().x);
+			}
+			if (L < 0.05f) return;
+
+			// The heel-to-toe axis
+			auto bandCentre = [&](float a, float b, Vec2& c) -> bool
+			{
+				float minY = 1.0e9f, maxY = -1.0e9f;
+				for (auto& q : flat)
+				{
+					if (q.x < a * L || q.x > b * L) continue;
+					minY = min(minY, q.y);
+					maxY = max(maxY, q.y);
+				}
+				if (minY > maxY) return false;
+				c = Vec2{ 0.5f * (a + b) * L, 0.5f * (minY + maxY) };
+				return true;
+			};
+			Vec2 h, t;
+			if (!bandCentre(0.06f, 0.16f, h) || !bandCentre(0.90f, 1.0f, t)) return;
+			Vec2 ax = t - h;
+			float axLen = Length(ax);
+			if (axLen < 0.01f) return;
+			ax = ax * (1.0f / axLen);
+			Vec2 left{ -ax.y, ax.x };
+
+			// Foot vertices along the axis (s) and across it (l)
+			std::vector<Vec2> lp;
+			lp.reserve(flat.size());
+			float sMax = -1.0e9f;
+			for (auto& q : flat)
+			{
+				Vec2 d = q - h;
+				lp.push_back(Vec2{ Dot(d, ax), Dot(d, left) });
+				sMax = max(sMax, lp.back().x);
+			}
+			float frontSum = 0.0f;
+			int32 frontCount = 0;
+			for (auto& a : lp)
+			{
+				if (a.x > sMax - 0.03f * L) { frontSum += a.y; frontCount++; }
+			}
+			float ms = frontCount > 0 && frontSum < 0.0f ? -1.0f : 1.0f;   // Sign of the medial side along left
+			float sMin = 1.0e9f;
+			for (auto& a : lp) { a.y *= ms; sMin = min(sMin, a.x); }   // Now y is toward the medial side
+
+			float back = sMin - (SOLE_MARGIN + FOOT_FORWARD);
+			float tip = sMax + SOLE_MARGIN;
+			float LL = tip - back;
+			if (LL < 0.05f) return;
+
+			// The dense canonical curve, sampled evenly
+			std::vector<Vec2> dense;
+			constexpr int32 PER_SPAN = 48;
+			for (int32 i = 0; i < LAST_CONTROL_POINTS; i++)
+			{
+				const Vec2& p0 = LAST_CONTROLS[(i + LAST_CONTROL_POINTS - 1) % LAST_CONTROL_POINTS];
+				const Vec2& p1 = LAST_CONTROLS[i];
+				const Vec2& p2 = LAST_CONTROLS[(i + 1) % LAST_CONTROL_POINTS];
+				const Vec2& p3 = LAST_CONTROLS[(i + 2) % LAST_CONTROL_POINTS];
+				for (int32 k = 0; k < PER_SPAN; k++) dense.push_back(CentripetalCatmullRom(p0, p1, p2, p3, (float)k / (float)PER_SPAN));
+			}
+			std::vector<Vec2> can = ResampleClosedEvenly(dense, 512);
+
+			// Scale each side so that every foot vertex on it, plus the clearance, is inside the curve
+			float sMed = 0.0f, sLat = 0.0f;
+			for (auto& a : lp)
+			{
+				float u = (a.x - back) / LL;
+				for (int32 side = 0; side < 2; side++)
+				{
+					float sign = side == 0 ? 1.0f : -1.0f;
+					if (a.y * sign <= 0.0f) continue;
+					float w = LastHalfWidth(can, u, sign);
+					if (w < 1.0e-4f) continue;
+					float need = (a.y * sign + LAST_CLEARANCE) / (w * LL);
+					if (side == 0) sMed = max(sMed, need); else sLat = max(sLat, need);
+				}
+			}
+			if (sMed <= 0.0f || sLat <= 0.0f) return;
+
+			std::vector<Vec2> curve;
+			curve.reserve(can.size());
+			for (auto& c : can) curve.push_back(Vec2{ back + c.x * LL, (c.y >= 0.0f ? c.y * sMed : c.y * sLat) * LL });
+			std::vector<Vec2> samp = ResampleClosedEvenly(curve, 64);
+
+			std::vector<Vec2> out;
+			out.reserve(64);
+			for (auto& q : samp)
+			{
+				float l = q.y * ms;
+				out.push_back(h + ax * q.x + left * l);
+			}
+			float area = 0.0f;
+			for (size_t i = 0; i < out.size(); i++)
+			{
+				const Vec2& a = out[i];
+				const Vec2& b = out[(i + 1) % out.size()];
+				area += a.x * b.y - b.x * a.y;
+			}
+			if (area < 0.0f) std::reverse(out.begin(), out.end());
+			foot.outline.swap(out);
+		}
+
 		// Moves the shoe back on the foot by FOOT_FORWARD, keeping the toe where it was: the outline is shifted back by FOOT_FORWARD and stretched
 		// forward so its toe end stays put, so the heel and the collar gain FOOT_FORWARD of room behind and beside the ankle while the toe keeps its margin
-		static constexpr float FOOT_FORWARD = 0.003f;
 		static void ShiftOutlineBackKeepingToe(FootGeometry& foot)
 		{
 			if (foot.outline.size() < 3) return;
@@ -2989,6 +3442,29 @@ namespace Rococo::Apparel
 			return count;
 		}
 
+		// The largest turning angle, in degrees, between consecutive edges of the sole outline along the front toe arc: the outline vertices ahead of
+		// 85% of the outline's length. A rounded shoe-last nose turns gradually, a pointed one turns sharply at the tip
+		static float MaxToeTipTurnDegrees(const std::vector<Vec2>& o)
+		{
+			int32 n = (int32)o.size();
+			if (n < 3) return 0.0f;
+			float minX = 1.0e9f, maxX = -1.0e9f;
+			for (auto& q : o) { minX = min(minX, q.x); maxX = max(maxX, q.x); }
+			float span = maxX - minX;
+			if (span < 0.01f) return 0.0f;
+			float xa = minX + 0.85f * span;
+			float maxTurn = 0.0f;
+			for (int32 i = 0; i < n; i++)
+			{
+				if (o[i].x < xa) continue;
+				Vec2 e1 = o[i] - o[(i - 1 + n) % n];
+				Vec2 e2 = o[(i + 1) % n] - o[i];
+				float turn = atan2f(e1.x * e2.y - e1.y * e2.x, Dot(e1, e2));
+				maxTurn = max(maxTurn, fabsf(turn) * (180.0f / 3.14159265f));
+			}
+			return maxTurn;
+		}
+
 		// Smooth vertex normals within each surface group (sole, outer upper, inner lining, rim caps), area weighted, so the leather dome shades as a smooth
 		// curved last while the rim cap edges stay crisp. Then the gloss: matte sole and sides, a smooth partially reflective top of the upper
 		void FinishNormalsAndGloss()
@@ -3103,7 +3579,7 @@ namespace Rococo::Apparel
 			// The outer upper faces outward: its top faces up. Flip the group if its winding faces inward
 			float outerZ = 0;
 			for (size_t c = 0; c < n; c++) if (cornerGroup[c] == UPPER_OUTER) outerZ += bindNormals[c].z;
-			if (outerZ < 0) for (size_t c = 0; c < n; c++) if (cornerGroup[c] == UPPER_OUTER || cornerGroup[c] == UPPER_WALL || cornerGroup[c] == UPPER_SHAFT) bindNormals[c] = -bindNormals[c];
+			if (outerZ < 0) for (size_t c = 0; c < n; c++) if (cornerGroup[c] == UPPER_OUTER || cornerGroup[c] == UPPER_SHAFT) bindNormals[c] = -bindNormals[c];
 			for (size_t c = 0; c < n; c++)
 			{
 				if (cornerGroup[c] == UPPER_OUTER)
@@ -4120,8 +4596,7 @@ namespace Rococo::Apparel
 					{
 						Throw(0, "The shoes of the body %s: the %s foot could not be fitted from the vertices skinned to it and its toes: there are too few of them, the foot is too short, or its outline has a gap. Check the skin weights of the %s foot in the doll", subModel->Name(), side == 0 ? "left" : "right", side == 0 ? "left" : "right");
 					}
-					ShiftOutlineBackKeepingToe(foot);
-					SmoothForefootOutline(foot);
+					BuildParametricLastOutline(foot);
 					AppendNearbyVertices(*subModel, foot);
 					for (int32 i = 0; appendageModels && i < appendageCount; i++)
 					{
@@ -4152,6 +4627,8 @@ namespace Rococo::Apparel
 				}
 				for (int32 side = 0; side < 2; side++) BuildUpper(side);
 				ShapeClogToeCaps();
+				TuckLiningUnderUpper();
+				LiftLiningOverFoot();
 				TuckLiningUnderUpper();
 				FinishNormalsAndGloss();
 				OrientBeadNormals();
@@ -4466,6 +4943,94 @@ namespace Rococo::Apparel
 			}
 		}
 
+		// Height of the highest triangle of a group over (x, y), as OuterUpperZAt does for the outer upper
+		bool GroupZAt(int32 side, uint8 group, float x, float y, float& z) const
+		{
+			bool found = false;
+			for (size_t c = 0; c + 2 < bindCorners.size(); c += 3)
+			{
+				if (cornerFoot[c] != side || cornerGroup[c] != group) continue;
+				const Vec3& a = bindCorners[c];
+				const Vec3& b = bindCorners[c + 1];
+				const Vec3& d = bindCorners[c + 2];
+				if (x < min(a.x, min(b.x, d.x)) - 1.0e-6f || x > max(a.x, max(b.x, d.x)) + 1.0e-6f) continue;
+				if (y < min(a.y, min(b.y, d.y)) - 1.0e-6f || y > max(a.y, max(b.y, d.y)) + 1.0e-6f) continue;
+				float det = (b.y - d.y) * (a.x - d.x) + (d.x - b.x) * (a.y - d.y);
+				if (fabsf(det) < 1.0e-12f) continue;
+				float l1 = ((b.y - d.y) * (x - d.x) + (d.x - b.x) * (y - d.y)) / det;
+				float l2 = ((d.y - a.y) * (x - d.x) + (a.x - d.x) * (y - d.y)) / det;
+				float l3 = 1.0f - l1 - l2;
+				if (l1 < -1.0e-4f || l2 < -1.0e-4f || l3 < -1.0e-4f) continue;
+				float zz = l1 * a.z + l2 * b.z + l3 * d.z;
+				if (!found || zz > z) { z = zz; found = true; }
+			}
+			return found;
+		}
+
+		// Foot vertices under this style's upper that poke above the lining. The ankle and lower leg inside the collar opening are not under the upper
+		int32 CountFootAboveLining(int32 side) const
+		{
+			const FootGeometry& foot = feet[side];
+			if (settings.upperStyle == EShoeUpperStyle::None || settings.upperStyle == EShoeUpperStyle::Sandal || foot.outline.size() < 3) return 0;
+			float minX = 1.0e9f, maxX = -1.0e9f;
+			for (auto& q : foot.outline) { minX = min(minX, q.x); maxX = max(maxX, q.x); }
+			float x0 = minX + 0.0015f, span = max(maxX - 0.0015f - x0, 0.01f);
+			int32 count = 0;
+			for (const Vec3& p : foot.points)
+			{
+				Vec2 f = foot.ToFrame(p);
+				float uf = clamp(f.x / max(foot.Length(), 0.01f), 0.0f, 1.0f);
+				if (p.z <= SoleTopZ(foot, uf) + 0.001f) continue;
+				float yLow, yHigh;
+				if (!OutlineSpan(foot, f.x, yLow, yHigh)) continue;
+				float u = (f.x - x0) / span;
+				(void)yLow; (void)yHigh;
+				if (settings.upperStyle == EShoeUpperStyle::OpenToe && u > OPEN_TOE_CUT + 0.005f) continue;
+				float z = 0;
+				if (!GroupZAt(side, UPPER_INNER, p.x, p.y, z) && !GroupZAt(side, UPPER_OUTER, p.x, p.y, z)) continue;
+				if (p.z > z + 0.0002f) count++;
+			}
+			return count;
+		}
+
+		// The largest zig-zag of the lower side edge of the outer upper, where the quarter fades into the vamp: along each side, between 45% and 85% of
+		// the foot length, the lowest outer upper vertex in each 4 mm slice along the foot is the side edge there, and a needle spike shows as one slice
+		// standing well above or dropping well below both neighbouring slices
+		float MaxSideNeedleSpan(int32 side) const
+		{
+			const FootGeometry& foot = feet[side];
+			if (foot.outline.size() < 3) return 0.0f;
+			constexpr int32 BINS = 64;
+			float length = max(foot.Length(), 0.01f);
+			float low[2][BINS];
+			for (int32 e = 0; e < 2; e++) for (int32 b = 0; b < BINS; b++) low[e][b] = 1.0e9f;
+			for (size_t c = 0; c < bindCorners.size(); c++)
+			{
+				if (cornerFoot[c] != side || cornerGroup[c] != UPPER_OUTER) continue;
+				Vec2 f = foot.ToFrame(bindCorners[c]);
+				float yLow, yHigh;
+				if (!OutlineSpan(foot, f.x, yLow, yHigh)) continue;
+				float sv = (f.y - yLow) / (yHigh - yLow);
+				int32 e = sv < 0.06f ? 0 : sv > 0.94f ? 1 : -1;
+				if (e < 0) continue;
+				int32 b = (int32)floorf(f.x / length * (float)BINS);
+				if (b < 0 || b >= BINS) continue;
+				low[e][b] = min(low[e][b], bindCorners[c].z);
+			}
+			float worst = 0.0f;
+			for (int32 e = 0; e < 2; e++)
+			{
+				for (int32 b = 1; b < BINS - 1; b++)
+				{
+					float u = ((float)b + 0.5f) / (float)BINS;
+					if (u < 0.45f || u > 0.85f) continue;
+					if (low[e][b] > 1.0e8f || low[e][b - 1] > 1.0e8f || low[e][b + 1] > 1.0e8f) continue;
+					worst = max(worst, fabsf(low[e][b] - 0.5f * (low[e][b - 1] + low[e][b + 1])));
+				}
+			}
+			return worst;
+		}
+
 		void GetDiagnostics(OUT ShoeMeshDiagnostics& outDiag) const override
 		{
 			outDiag = ShoeMeshDiagnostics();
@@ -4532,6 +5097,13 @@ namespace Rococo::Apparel
 				outDiag.forefootConcaveCount[1] = CountForefootConcaveTurns(feet[1].outline);
 				outDiag.maxLiningPokeThrough[0] = MaxLiningPokeThrough(0);
 				outDiag.maxLiningPokeThrough[1] = MaxLiningPokeThrough(1);
+				outDiag.toeTipMaxTurnDeg[0] = MaxToeTipTurnDegrees(feet[0].outline);
+				outDiag.toeTipMaxTurnDeg[1] = MaxToeTipTurnDegrees(feet[1].outline);
+			}
+			for (int32 side = 0; side < 2; side++)
+			{
+				outDiag.footAboveLiningCount[side] = CountFootAboveLining(side);
+				outDiag.maxSideNeedleSpan[side] = MaxSideNeedleSpan(side);
 			}
 		}
 
