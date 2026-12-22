@@ -11,8 +11,6 @@
 
 	(SetPlacement (const Sys.Maths.Matrix4x4 dollModel) -> )
 
-	(Update (Float32 dt) -> )
-
 	(SoleLift  -> (Float32 lift))
 
 	(ShirtEntityId  -> (Sys.Type.ROID shirtId))
@@ -72,7 +70,6 @@
 (method ProxyIDollDresser.SetClothStiffnessAndDamping (Float32 bendStiffness)(Float32 damping) ->  : (Rococo.Components.DollDresser.Native.IDollDresserSetClothStiffnessAndDamping this.ref.hComponent bendStiffness damping))
 (method ProxyIDollDresser.ResetClothShirt  ->  : (Rococo.Components.DollDresser.Native.IDollDresserResetClothShirt this.ref.hComponent ))
 (method ProxyIDollDresser.SetPlacement (const Sys.Maths.Matrix4x4 dollModel) ->  : (Rococo.Components.DollDresser.Native.IDollDresserSetPlacement this.ref.hComponent dollModel))
-(method ProxyIDollDresser.Update (Float32 dt) ->  : (Rococo.Components.DollDresser.Native.IDollDresserUpdate this.ref.hComponent dt))
 (method ProxyIDollDresser.SoleLift  -> (Float32 lift) : (Rococo.Components.DollDresser.Native.IDollDresserSoleLift this.ref.hComponent  -> lift))
 (method ProxyIDollDresser.ShirtEntityId  -> (Sys.Type.ROID shirtId) : (Rococo.Components.DollDresser.Native.IDollDresserShirtEntityId this.ref.hComponent  -> shirtId))
 (method ProxyIDollDresser.TrousersEntityId  -> (Sys.Type.ROID trousersId) : (Rococo.Components.DollDresser.Native.IDollDresserTrousersEntityId this.ref.hComponent  -> trousersId))

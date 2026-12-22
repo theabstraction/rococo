@@ -5,6 +5,7 @@
 
 #include "rococo.apparel.rendering.internal.h"
 #include <rococo.mplat.h>
+#include <rococo.mplat.dolls.h>
 #include <components/rococo.ecs.builder.inl>
 #include <new>
 #include <components/rococo.ecs.h>
@@ -621,11 +622,6 @@ namespace
 			dresser->SetPlacement(dollModel);
 		}
 
-		void Update(float dt) override
-		{
-			dresser->Update(dt);
-		}
-
 		float SoleLift() const override
 		{
 			return dresser->SoleLift();
@@ -674,6 +670,28 @@ namespace Module::ForIDollDresserComponent
 
 DEFINE_AND_EXPORT_SINGLETON_METHODS_WITH_LINKARG(ROCOCO_APPAREL_RENDERING_API, IDollDresserComponent, Platform&)
 
+namespace
+{
+	// The post-pose animator of the doll dressers: the doll house calls it from its animator, which ISceneSupervisor::AdvanceAnimations drives once a frame,
+	// once the dolls of the frame are posed. It updates every doll dresser component by the frame's dt, so games and apps do not update dressers themselves.
+	// It lives in this module, so it outlives the doll house, which is gone before ReleaseDollDresserComponents is called
+	struct DollDresserPostPoseAnimator : Rococo::Graphics::IEntityAnimator
+	{
+		void Update(Seconds dt) override
+		{
+			float dtSeconds = dt.value;
+			Components::API::ForIDollDresserComponent::ForEach([dtSeconds](Components::ROID, Components::IDollDresserComponent& component)
+				{
+					component.Dresser().Update(dtSeconds);
+					return EFlowLogic::CONTINUE;
+				}
+			);
+		}
+	};
+
+	DollDresserPostPoseAnimator dollDresserPostPoseAnimator;
+}
+
 namespace Rococo::Apparel
 {
 	IDollDresser* CreateDollDresser(Platform& platform, Components::ROID bodyId)
@@ -695,6 +713,9 @@ namespace Rococo::Apparel
 		{
 			Throw(ex.ErrorCode(), "LinkDollDresserComponents: the doll dresser component table could not be linked to the ECS: %s. Link it once, before any ROID is made, for example in the app constructor", ex.Message());
 		}
+
+		// From now on the doll house updates every doll dresser component once a frame, after it has posed the dolls
+		platform.world.dollHouseSupervisor.SetPostPoseAnimator(&dollDresserPostPoseAnimator);
 	}
 
 	void ReleaseDollDresserComponents()

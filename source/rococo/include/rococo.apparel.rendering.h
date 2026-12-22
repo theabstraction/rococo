@@ -140,7 +140,9 @@ namespace Rococo::Apparel
 		virtual void SetPlacement(const Matrix4x4& dollModel) = 0;
 
 		// Advances the doll dresser by dt seconds: makes the garments that changed, advances the live-physics shirt, applies the outfit order,
-		// poses the garments, lifts the doll onto its soles and hides the body triangles the garments cover
+		// poses the garments, lifts the doll onto its soles and hides the body triangles the garments cover.
+		// For a dresser owned by a doll dresser component, this is called by the doll house once a frame, after it has posed the dolls, when the app calls
+		// ISceneSupervisor::AdvanceAnimations, so the app does not call it. A standalone dresser made with CreateDollDresser is updated by its owner
 		virtual void Update(float dt) = 0;
 
 		// Calls lambda for each garment entity that is shown: the shirt, the trousers and the soles. The app can add them to its own scene
@@ -192,6 +194,8 @@ namespace Rococo::Components
 	// whose BodyId() is that body entity for the life of the dresser: no method changes it. ForIDollDresserComponent::Get(bodyId) finds it, and ForIDollDresserComponent::ForEach enumerates every dresser.
 	// Sexy scripts see it as Rococo.Components.DollDresser.IDollDresser, made with Rococo.Components.DollDresser.AddDollDresser and found with GetDollDresser.
 	// The methods of the generated base, IDollDresserBase, are routed to the dresser.
+	// The dresser is updated by the doll house once a frame, after the dolls are posed, when the app calls ISceneSupervisor::AdvanceAnimations(dt).
+	// AdvanceAnimations(Seconds{ 0 }) refreshes the dressers without advancing the dolls, for example after the outfit changes while paused.
 	// Deprecating the component, or its body entity, frees the dresser, which puts the body's own mesh back and takes the garment entities away
 	ROCOCO_INTERFACE IDollDresserComponent : Generated::IDollDresserBase
 	{
@@ -206,6 +210,8 @@ DECLARE_SINGLETON_METHODS_WITH_LINK_ARG(ROCOCO_APPAREL_RENDERING_API, IDollDress
 namespace Rococo::Apparel
 {
 	// Links the doll dresser component table to the ECS of an mplat platform, so that games and mplat apps can add dressers with ForIDollDresserComponent::Add.
+	// It also makes the doll house update every doll dresser component once a frame, after it has posed the dolls, through IDollHouseSupervisor::SetPostPoseAnimator,
+	// so ISceneSupervisor::AdvanceAnimations(dt) advances the dolls and then their dressers.
 	// Call it once, before any ROID is made, for example in the app constructor: the ECS refuses a table linked after the first ROID. Throws Rococo::Throw when it cannot.
 	// Linking again does nothing. The table is released by ReleaseDollDresserComponents after the platform, and so its ECS, has gone
 	ROCOCO_APPAREL_RENDERING_API void LinkDollDresserComponents(Platform& platform);

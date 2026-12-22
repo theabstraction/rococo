@@ -9,7 +9,6 @@
 		(SetClothStiffnessAndDamping (Float32 bendStiffness) (Float32 damping) -> )
 		(ResetClothShirt -> )
 		(SetPlacement (const Matrix4x4 dollModel) -> )
-		(Update (Float32 dt) -> )
 		(const SoleLift -> (Float32 lift))
 		(const ShirtEntityId -> (ROID shirtId))
 		(const TrousersEntityId -> (ROID trousersId))

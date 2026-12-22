@@ -884,7 +884,7 @@ namespace
 				try
 				{
 					dresser->SetOutfit(none);
-					dresser->Update(0.0f);
+					platform.graphics.scene.AdvanceAnimations(Seconds{ 0.0f });
 				}
 				catch (IException&)
 				{
@@ -922,7 +922,7 @@ namespace
 				try
 				{
 					dresser->SetOutfit(off);
-					dresser->Update(0.0f);
+					platform.graphics.scene.AdvanceAnimations(Seconds{ 0.0f });
 				}
 				catch (IException&)
 				{
@@ -981,7 +981,8 @@ namespace
 			});
 		}
 
-		// Gives the doll dresser the clothing as it is now, and updates it by dt seconds: it makes the garments that changed, advances the live-physics shirt,
+		// Gives the doll dresser the clothing as it is now, and refreshes it by dt seconds: AdvanceAnimations(dt), through the doll house, updates every doll dresser component,
+		// which makes the garments that changed, advances the live-physics shirt,
 		// layers the shirt with the trousers, lifts the doll onto her soles and hides the body triangles the garments cover.
 		// The debug draws are then drawn for the garments as they are now. A doll file with no Torso capsule cannot have a shirt: that failure is recorded, as CreateShirt recorded it
 		void UpdateDresser(float dt = 0.0f)
@@ -992,7 +993,7 @@ namespace
 			try
 			{
 				dresser->SetOutfit(CurrentOutfit());
-				dresser->Update(dt);
+				platform.graphics.scene.AdvanceAnimations(Seconds{ dt });
 				dresserFailed = false;
 			}
 			catch (IException& ex)
@@ -1009,7 +1010,7 @@ namespace
 						Apparel::Outfit withoutShirt = CurrentOutfit();
 						withoutShirt.isShirtShown = false;
 						dresser->SetOutfit(withoutShirt);
-						dresser->Update(dt);
+						platform.graphics.scene.AdvanceAnimations(Seconds{ dt });
 					}
 					catch (IException&)
 					{

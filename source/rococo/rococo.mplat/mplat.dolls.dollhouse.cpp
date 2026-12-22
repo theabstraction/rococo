@@ -208,6 +208,9 @@ namespace Rococo::Dolls
 			// Props held by dolls, see PropSocket. A list, as there are few
 			std::vector<PropSocket> sockets;
 
+			// Called by Update once the dolls of the frame are posed, see IDollHouseSupervisor::SetPostPoseAnimator
+			IEntityAnimator* postPoseAnimator = nullptr;
+
 			DollHouseImpl(IRenderer& _renderer, IMeshBuilderSupervisor& _meshes, IDollLoader& _dollLoader) : renderer(_renderer), meshes(_meshes), dollLoader(_dollLoader)
 			{
 			}
@@ -256,15 +259,30 @@ namespace Rococo::Dolls
 				hostFloor = query;
 			}
 
+			void SetPostPoseAnimator(IEntityAnimator* animator) override
+			{
+				postPoseAnimator = animator;
+			}
+
 			// Called once per frame by the scene's AdvanceAnimations, never from rendering, which can happen several times a frame.
 			// The animation components of deprecated entities are not enumerated, so the bodies of entities that are no longer active are not advanced, and die with their entities.
 			void Update(Seconds dt) override
 			{
 				float dtSeconds = dt.value;
-				if (!hasBoundBodies || !isfinite(dtSeconds) || dtSeconds <= 0.0f)
+				if (hasBoundBodies && isfinite(dtSeconds) && dtSeconds > 0.0f)
 				{
-					return;
+					AdvanceDolls(dtSeconds);
 				}
+
+				// What follows the posed dolls, such as the doll dresser components, even when the dolls were not advanced, so that AdvanceAnimations(Seconds{ 0 }) refreshes it
+				if (postPoseAnimator && isfinite(dtSeconds))
+				{
+					postPoseAnimator->Update(dt);
+				}
+			}
+
+			void AdvanceDolls(float dtSeconds)
+			{
 
 				Components::API::ForIAnimationComponent::ForEach([dtSeconds](ROID id, IAnimationComponent& animation)
 					{

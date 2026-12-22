@@ -585,13 +585,14 @@ namespace
 		bool IsShirtCreated() const { return dresserBodyGiven && (bool)dresser->ShirtEntityId(); }
 		bool IsTrousersCreated() const { return dresserBodyGiven && showTrousers && (bool)dresser->TrousersEntityId(); }
 
-		// Gives the doll dresser the clothing as it is now, and updates it: it makes the garments that changed, layers the shirt with the trousers, poses them,
-		// lifts the doll onto its soles and hides the body triangles the garments cover. The debug draws are then drawn for the garments as posed and lifted
+		// Gives the doll dresser the clothing as it is now, and refreshes it: AdvanceAnimations, through the doll house, updates every doll dresser component,
+		// which makes the garments that changed, layers the shirt with the trousers, poses them, lifts the doll onto its soles and hides the body triangles the garments cover.
+		// The step is 0, so the doll house does not advance the dolls' animation or IK, which this stage poses itself. The debug draws are then drawn for the garments as posed and lifted
 		void UpdateDresser()
 		{
 			if (host || !isActive || !hasDoll || !dresserBodyGiven) return;
 			dresser->SetOutfit(CurrentOutfit());
-			dresser->Update(0.0f);
+			platform.graphics.scene.AdvanceAnimations(Seconds{ 0.0f });
 			shirt->Update(platform, bodyId, shirtSettings);
 			trousers->Update(platform, bodyId);
 			FollowDollModel(bodyId, shirt->LinkDebugEntityId());
@@ -612,7 +613,7 @@ namespace
 				{
 					Apparel::Outfit none;
 					dresser->SetOutfit(none);
-					dresser->Update(0.0f);
+					platform.graphics.scene.AdvanceAnimations(Seconds{ 0.0f });
 				}
 			}
 			Deprecate(bodyId);

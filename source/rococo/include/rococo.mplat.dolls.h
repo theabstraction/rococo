@@ -26,6 +26,12 @@ namespace Rococo::Dolls
 		// Advances the animation playback of skinned doll bodies, to be given to the scene with ISceneSupervisor::SetEntityAnimator
 		virtual Graphics::IEntityAnimator& Animator() = 0;
 
+		// Sets an animator that Animator().Update calls once the dolls of the frame are posed: after their animation playback, IK, walk and the props in their sockets,
+		// so that what follows the posed dolls, such as the doll dresser components of rococo.apparel.rendering, sees this frame's pose. It is also called when dt is 0 or less,
+		// or no body is bound, when the dolls are not advanced, so that a caller can refresh what follows the dolls with ISceneSupervisor::AdvanceAnimations(Seconds{ 0 }).
+		// The animator has to outlive the doll house, or be removed with nullptr first. Null, none, until set
+		virtual void SetPostPoseAnimator(Graphics::IEntityAnimator* animator) = 0;
+
 		// The floor that foot IK plants feet on, such as HV's sector floors, or null for the test floor of IDollHouse.SetIKFloorPlane and AddIKFloorStep. The query has to outlive the doll house or be replaced first
 		virtual void SetFloorQuery(const IK::IDollFloorQuery* query) = 0;
 	};
