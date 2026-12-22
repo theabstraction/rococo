@@ -574,8 +574,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		ClothTelemetry clothShown = {};
 		ShoeDesignTelemetry shoeDesignShown = {};
 		enum { SHOE_DESIGN_LINES = 5 };
+		enum { SHOE_PICK_LINES = 3 };   // The picked triangle: its index and foot, its layer and layer index, its winding and normal
 		IGRWidgetText* shoeDesignTexts[SHOE_DESIGN_LINES] = { nullptr };
 		HString shoeDesignLines[SHOE_DESIGN_LINES];
+		IGRWidgetText* shoePickTexts[SHOE_PICK_LINES] = { nullptr };
+		HString shoePickLines[SHOE_PICK_LINES];
 		IGRWidgetText* shoeLayerTexts[(int32)Apparel::EShoeLayer::Count] = { nullptr };
 		HString shoeLayerLines[(int32)Apparel::EShoeLayer::Count];
 
@@ -1392,7 +1395,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ButtonSpec{ "Trans", EAnimatrixAction::ShoeLegTranslucent },
 				ButtonSpec{ "Tr+Wire", EAnimatrixAction::ShoeLegTranslucentWire },
 				ButtonSpec{ "Wire", EAnimatrixAction::ShoeLegWireframe },
-				ButtonSpec{ "Hidden", EAnimatrixAction::ShoeLegHidden }
+				ButtonSpec{ "Hide", EAnimatrixAction::ShoeLegHidden }
 			});
 			AddButtonRow("Skeleton", ERowKind::Toggle, { ButtonSpec{ "Inner bones", EAnimatrixAction::ToggleShoeBones } });
 
@@ -1435,7 +1438,13 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			{
 				shoeDesignTexts[i] = &AddReadOnly(diagNames[i]);
 			}
-			shoeDesignTexts[4]->SetText("Drag: free look, WASD: fly, Up/Down: rise/fall, Shift: fast, Wheel: zoom, R: reset");
+			shoeDesignTexts[4]->SetText("Drag: look, WASD: fly, Up/Dn: Y, Shift: fast, Wheel: zoom, R: reset");
+			AddHeader("Picked Triangle");
+			cstr pickNames[SHOE_PICK_LINES] = { "Triangle", "Layer", "Normal" };
+			for (int32 i = 0; i < SHOE_PICK_LINES; i++)
+			{
+				shoePickTexts[i] = &AddReadOnly(pickNames[i]);
+			}
 			EndPage();
 		}
 
@@ -1453,6 +1462,26 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				if (i == 4) continue;
 				SetIfChanged(shoeDesignTexts[i], shoeDesignLines[i], lines[i]);
 			}
+			// The triangle picked by a clean left click in the viewport, which is outlined there
+			char pick[SHOE_PICK_LINES][160];
+			const auto& pk = info.pick;
+			if (pk.hit)
+			{
+				SafeFormat(pick[0], "#%d, %s foot", pk.triangleIndex, pk.footSide == 1 ? "Right" : "Left");
+				SafeFormat(pick[1], "%s #%d", Apparel::ShoeLayerName(pk.layer), pk.layerTriangleIndex);
+				SafeFormat(pick[2], "%s (%.2f, %.2f, %.2f)", pk.isDegenerate ? "Degenerate" : pk.isOutwardWound ? "Outward" : "Inward", pk.faceNormal.x, pk.faceNormal.y, pk.faceNormal.z);
+			}
+			else
+			{
+				SafeFormat(pick[0], "Click shoe to pick");
+				SafeFormat(pick[1], "-");
+				SafeFormat(pick[2], "-");
+			}
+			for (int32 i = 0; i < SHOE_PICK_LINES; i++)
+			{
+				SetIfChanged(shoePickTexts[i], shoePickLines[i], pick[i]);
+			}
+			
 			for (int32 i = 0; i < (int32)Apparel::EShoeLayer::Count; i++)
 			{
 				char buf[128];

@@ -1280,7 +1280,7 @@ namespace Rococo::Apparel
 		// The folded AO rim of the shoe, on the top ring of the boot shaft: the same profile, AO darkening and matte inner lip
 		void BuildBootTopRim(const FootGeometry& foot, const Vec3* top, size_t n, const Vec2& centre, int32 side)
 		{
-			if (n < 3) return;
+			if (n < 3) { return; }
 			constexpr int32 PROFILE = AO_ARC + 2 + AO_FOLD;
 			std::vector<Vec3> rings(n * PROFILE, Vec3{ 0, 0, 0 });
 			std::vector<Vec3> ringRef(n * PROFILE, Vec3{ 0, 0, 1 });
@@ -1361,6 +1361,214 @@ namespace Rococo::Apparel
 			}
 		}
 
+		// Lifts the outer upper over the foot: the half-ellipse arch drops to the sole at the side edges, and the dome closes down to the sole rim at the
+		// toe, so the medial forefoot, the ball of the big toe and the big toe tip stood above the upper. Each foot vertex that this style's upper covers
+		// and that lies above the sole top must sit at least UPPER_FOOT_CLEARANCE below the outer surface above it. Where it does not, the free grid nodes
+		// of its cell are raised (never lowered) until it does, keeping the base edges on the sole rim and the heel and toe end rings on the sole
+		static constexpr float UPPER_FOOT_CLEARANCE = 0.0025f;
+
+		void RecomputeUpperLining(const FootGeometry& foot, UpperGrid& g) const
+		{
+			for (int32 i = 0; i < UPPER_RINGS; i++)
+			{
+				for (int32 j = 0; j < UPPER_STEPS; j++)
+				{
+					Vec3 du = g.outer[min(i + 1, UPPER_RINGS - 1)][j] - g.outer[max(i - 1, 0)][j];
+					Vec3 ds = g.outer[i][min(j + 1, UPPER_STEPS - 1)] - g.outer[i][max(j - 1, 0)];
+					Vec3 n = NormalizeOr(Cross(du, ds), foot.up);
+					if (Dot(n, foot.up) < 0) n = -n;
+					g.inner[i][j] = g.outer[i][j] - n * UPPER_THICKNESS;
+				}
+			}
+		}
+
+		void LiftUpperOverFoot(const FootGeometry& foot, UpperGrid& g) const
+		{
+			auto pinned = [](int32 i, int32 j)
+			{
+				return j == 0 || j == UPPER_STEPS - 1 || i == 0 || i == UPPER_RINGS - 1;
+			};
+			auto heightAt = [&](float u, float s)
+			{
+				float fi = clamp(u, 0.0f, 1.0f) * (UPPER_RINGS - 1);
+				float fj = clamp(s, 0.0f, 1.0f) * (UPPER_STEPS - 1);
+				int32 i = clamp((int32)fi, 0, UPPER_RINGS - 2);
+				int32 j = clamp((int32)fj, 0, UPPER_STEPS - 2);
+				float a = fi - (float)i, b = fj - (float)j;
+				float z0 = Lerp(g.outer[i][j].z, g.outer[i + 1][j].z, a);
+				float z1 = Lerp(g.outer[i][j + 1].z, g.outer[i + 1][j + 1].z, a);
+				return Lerp(z0, z1, b);
+			};
+			float raised[UPPER_RINGS][UPPER_STEPS] = { { 0 } };   // How far the lift raised each node above the drafted last
+			for (int32 pass = 0; pass < 24; pass++)
+			{
+				bool changed = false;
+				for (const Vec3& p : foot.points)
+				{
+					Vec2 f = foot.ToFrame(p);
+					Vec2 us;
+					if (!ParamAtFrame(foot, g, f.x, f.y, us)) continue;
+					if (us.x < 0.0f || us.x > 1.0f || us.y < 0.0f || us.y > 1.0f) continue;
+					float uf = clamp(f.x / max(foot.Length(), 0.01f), 0.0f, 1.0f);
+					if (p.z <= SoleTopZ(foot, uf)) continue;
+					if (CoverField(us.x, us.y) < 0.0f) continue;   // Outside this style's covering: the collar opening or an open toe
+					float need = p.z + UPPER_FOOT_CLEARANCE;
+					float have = heightAt(us.x, us.y);
+					if (have >= need) continue;
+
+					float fi = us.x * (UPPER_RINGS - 1);
+					float fj = us.y * (UPPER_STEPS - 1);
+					int32 i = clamp((int32)fi, 0, UPPER_RINGS - 2);
+					int32 j = clamp((int32)fj, 0, UPPER_STEPS - 2);
+					float a = fi - (float)i, b = fj - (float)j;
+					const int32 ci[4] = { i, i + 1, i + 1, i };
+					const int32 cj[4] = { j, j, j + 1, j + 1 };
+					const float w[4] = { (1 - a) * (1 - b), a * (1 - b), a * b, (1 - a) * b };
+					float freeWeight = 0;
+					for (int32 k = 0; k < 4; k++) if (!pinned(ci[k], cj[k])) freeWeight += w[k];
+					if (freeWeight < 1.0e-4f) continue;
+					// Raise the free nodes in proportion to their weight, so the surface at the vertex rises by the deficit
+					float lift = (need - have) / freeWeight;
+					for (int32 k = 0; k < 4; k++)
+					{
+						if (pinned(ci[k], cj[k]) || w[k] <= 0) continue;
+						g.outer[ci[k]][cj[k]].z += lift * w[k];
+						raised[ci[k]][cj[k]] += lift * w[k];
+					}
+					changed = true;
+				}
+				if (!changed) break;
+			}
+			SmoothLiftedUpper(g, raised);
+			RecomputeUpperLining(foot, g);
+		}
+
+		// Spreads the lift that cleared the foot over the neighbouring nodes, so a node raised over the medial forefoot or the toes does not stand as a
+		// spike or a cliff beside nodes that were not raised. Each node takes at least a share of the lift of its neighbours, never less than the lift it
+		// needed itself, and the share fades to 0 toward the sole rim and the heel end ring, which stay on the sole. The toe end ring is reshaped after
+		void SmoothLiftedUpper(UpperGrid& g, float (&raised)[UPPER_RINGS][UPPER_STEPS]) const
+		{
+			float share[UPPER_RINGS][UPPER_STEPS];
+			for (int32 pass = 0; pass < 6; pass++)
+			{
+				for (int32 i = 0; i < UPPER_RINGS; i++)
+				{
+					for (int32 j = 0; j < UPPER_STEPS; j++)
+					{
+						share[i][j] = raised[i][j];
+						if (j == 0 || j == UPPER_STEPS - 1 || i == 0 || i == UPPER_RINGS - 1) continue;
+						float sum = 0, weight = 0;
+						for (int32 di = -1; di <= 1; di++)
+						{
+							for (int32 dj = -1; dj <= 1; dj++)
+							{
+								int32 ii = i + di, jj = j + dj;
+								if (ii < 0 || ii >= UPPER_RINGS || jj < 0 || jj >= UPPER_STEPS) continue;
+								float w = (di == 0 && dj == 0) ? 4.0f : (di == 0 || dj == 0) ? 2.0f : 1.0f;
+								sum += w * raised[ii][jj];
+								weight += w;
+							}
+						}
+						float edge = min((float)min(j, UPPER_STEPS - 1 - j) / 3.0f, (float)i / 2.0f);
+						float fade = Maths::SmoothStep01(edge);
+						share[i][j] = max(raised[i][j], fade * sum / weight);
+					}
+				}
+				for (int32 i = 0; i < UPPER_RINGS; i++)
+				{
+					for (int32 j = 0; j < UPPER_STEPS; j++)
+					{
+						g.outer[i][j].z += share[i][j] - raised[i][j];
+						raised[i][j] = share[i][j];
+					}
+				}
+			}
+		}
+
+		// The drafted toe end ring is the short straight chord across the narrow toe tip, and the last closes the dome down onto it, so the ring before
+		// it, lifted over the toes, drops to a short low line in one step: a fan of long thin triangles. Instead the toe end ring is laid along the sole
+		// outline round the toe, from one side of the ring before it, round the toe tip, to the other side, so the toe cap curves down from the ring before
+		// it, which SmoothLiftedUpper raised over the toes, to the outline round the toe
+		void RoundToeCap(const FootGeometry& foot, UpperGrid& g) const
+		{
+			const auto& o = foot.outline;
+			size_t n = o.size();
+			if (n < 3) { return; }
+			const int32 last = UPPER_RINGS - 1;
+			const int32 prev = UPPER_RINGS - 2;
+			Vec2 a = foot.ToFrame(g.outer[prev][0]);
+			Vec2 b = foot.ToFrame(g.outer[prev][UPPER_STEPS - 1]);
+
+			// Where the outline crosses x = a.x nearest to a and to b, with the outline segment and fraction there
+			struct Hit { Vec2 p; size_t seg; float t; float d; };
+			auto cross = [&](const Vec2& q) -> Hit
+			{
+				Hit best{ q, 0, 0, 1.0e9f };
+				for (size_t i = 0; i < n; i++)
+				{
+					const Vec2& p0 = o[i];
+					const Vec2& p1 = o[(i + 1) % n];
+					if (!((p0.x <= a.x && p1.x > a.x) || (p1.x <= a.x && p0.x > a.x))) continue;
+					float t = (a.x - p0.x) / (p1.x - p0.x);
+					Vec2 h{ a.x, p0.y + (p1.y - p0.y) * t };
+					float d = fabsf(h.y - q.y);
+					if (d < best.d) best = Hit{ h, i, t, d };
+				}
+				return best;
+			};
+			Hit ha = cross(a), hb = cross(b);
+			if (ha.d > 0.01f || hb.d > 0.01f || ha.seg == hb.seg) { return; }
+
+			// The outline path from ha to hb in each direction: choose the one that passes the toe tip (largest x)
+			std::vector<Vec2> path[2];
+			float maxX[2] = { -1.0e9f, -1.0e9f };
+			for (int32 dir = 0; dir < 2; dir++)
+			{
+				path[dir].push_back(ha.p);
+				if (dir == 0)
+				{
+					size_t i = (ha.seg + 1) % n;
+					for (size_t guard = 0; guard <= n; guard++, i = (i + 1) % n)
+					{
+						if ((i + n - 1) % n == hb.seg) break;
+						path[dir].push_back(o[i]);
+					}
+				}
+				else
+				{
+					size_t i = ha.seg;
+					for (size_t guard = 0; guard <= n; guard++)
+					{
+						if (i == (hb.seg + 1) % n) break;
+						path[dir].push_back(o[i]);
+						i = (i + n - 1) % n;
+					}
+				}
+				path[dir].push_back(hb.p);
+				for (auto& q : path[dir]) maxX[dir] = max(maxX[dir], q.x);
+			}
+			const std::vector<Vec2>& toe = maxX[0] >= maxX[1] ? path[0] : path[1];
+			if (toe.size() < 3 || max(maxX[0], maxX[1]) < a.x + 0.0005f) { return; }
+
+			std::vector<float> along(toe.size(), 0.0f);
+			for (size_t i = 1; i < toe.size(); i++) along[i] = along[i - 1] + Length(toe[i] - toe[i - 1]);
+			float total = along.back();
+			if (total < 0.005f) { return; }
+			// Start and end the toe ring a little ahead of the ring before it along the outline, so the side edges from that ring to the toe ring keep a length
+			const float inset = min(0.003f, 0.2f * total);
+
+			for (int32 j = 0; j < UPPER_STEPS; j++)
+			{
+				float s = inset + (total - 2.0f * inset) * (float)j / (float)(UPPER_STEPS - 1);
+				size_t k = 0;
+				while (k + 2 < toe.size() && along[k + 1] < s) k++;
+				float seg = along[k + 1] - along[k];
+				Vec2 q = Lerp(toe[k], toe[k + 1], seg > 0 ? clamp((s - along[k]) / seg, 0.0f, 1.0f) : 0.0f);
+				float uf = clamp(q.x / max(foot.Length(), 0.01f), 0.0f, 1.0f);
+				g.outer[last][j] = foot.FromFrame(q.x, q.y, SoleTopZ(foot, uf));
+			}
+		}
+
 		void BuildUpper(int32 side)
 		{
 			const FootGeometry& foot = feet[side];
@@ -1377,6 +1585,12 @@ namespace Rococo::Apparel
 			bool quarters = settings.upperStyle == EShoeUpperStyle::Shoe || settings.upperStyle == EShoeUpperStyle::OpenToe || settings.upperStyle == EShoeUpperStyle::Boot;
 			if (quarters) FitCollarToAnkle(foot, g, side);
 			if (quarters) RaiseQuarters(foot, g, side);
+			LiftUpperOverFoot(foot, g);
+			if (quarters)
+			{
+				RoundToeCap(foot, g);
+				RecomputeUpperLining(foot, g);
+			}
 			collarSegments.clear();
 			for (int32 i = 0; i < UPPER_RINGS - 1; i++)
 			{
@@ -2184,6 +2398,211 @@ namespace Rococo::Apparel
 			}
 		}
 
+		// ---- Outward orientation of every shoe layer ----
+		// Rococo draws clockwise triangles as front faces, so the visible front of a triangle faces against Cross(b - a, c - a). The stored normals decide
+		// the winding (OrientWindingToNormals), so each layer's normals must point to its true visible side: out of the shoe for the sole, the outer upper,
+		// the quarter walls, the boot shaft, the rim caps and the collar rim, and into the shoe cavity for the lining
+
+		struct ShoeTriInfo
+		{
+			Vec3 c{ 0, 0, 0 };       // Centroid, bind model space
+			Vec3 front{ 0, 0, 1 };   // Unit direction the front face looks along, -Cross(b - a, c - a)
+			float area = 0;
+			int32 side = 0;
+			uint8 group = 0;
+		};
+
+		static Vec3 TriangleFront(cr_vec3 a, cr_vec3 b, cr_vec3 c, float& area)
+		{
+			Vec3 fn = Cross(b - a, c - a);
+			float len = Length(fn);
+			area = 0.5f * len;
+			return len > 1.0e-12f ? -fn / len : Vec3{ 0, 0, 0 };
+		}
+
+		// The horizontal outward direction of the sole outline at the outline point nearest to (x, y), in the foot frame. The outline is anticlockwise
+		static Vec2 OutlineOutwardAt(const FootGeometry& foot, float x, float y)
+		{
+			const auto& o = foot.outline;
+			size_t n = o.size();
+			float best = 1.0e9f;
+			Vec2 result{ 1, 0 };
+			for (size_t i = 0; i < n; i++)
+			{
+				const Vec2& a = o[i];
+				const Vec2& b = o[(i + 1) % n];
+				float dx = b.x - a.x, dy = b.y - a.y;
+				float l2 = dx * dx + dy * dy;
+				float t = l2 > 0 ? clamp(((x - a.x) * dx + (y - a.y) * dy) / l2, 0.0f, 1.0f) : 0.0f;
+				float px = a.x + t * dx, py = a.y + t * dy;
+				float d = (x - px) * (x - px) + (y - py) * (y - py);
+				if (d < best && l2 > 0)
+				{
+					best = d;
+					float l = sqrtf(l2);
+					result = Vec2{ dy / l, -dx / l };
+				}
+			}
+			return result;
+		}
+
+		void OrientShoeLayersOutward()
+		{
+			size_t n = bindCorners.size();
+			if (n < 3) { return; }
+			if (beadRefs.size() < n) beadRefs.resize(n, Vec3{ 0, 0, 1 });
+			size_t triCount = n / 3;
+			std::vector<ShoeTriInfo> info(triCount);
+			for (size_t t = 0; t < triCount; t++)
+			{
+				size_t k = 3 * t;
+				ShoeTriInfo& s = info[t];
+				s.c = (bindCorners[k] + bindCorners[k + 1] + bindCorners[k + 2]) * (1.0f / 3.0f);
+				s.front = TriangleFront(bindCorners[k], bindCorners[k + 1], bindCorners[k + 2], s.area);
+				s.side = cornerFoot[k] == 1 ? 1 : 0;
+				s.group = cornerGroup[k];
+			}
+
+			// Nearest triangle centroid of the given groups on the same foot, ignoring triangles closer than minDistance (a rim cap shares its edges
+			// with the surfaces it joins, so their centroids are the nearest ones lying inside the material)
+			auto nearestOf = [&](size_t t, uint32 groupMask, float minDistance) -> int32
+			{
+				int32 best = -1;
+				float bestD = 1.0e9f;
+				for (size_t u = 0; u < triCount; u++)
+				{
+					if (u == t || info[u].side != info[t].side || ((groupMask >> info[u].group) & 1u) == 0) continue;
+					float d = Length(info[u].c - info[t].c);
+					if (d < minDistance) continue;
+					if (d < bestD) { bestD = d; best = (int32)u; }
+				}
+				return best;
+			};
+			const uint32 INNER_BIT = 1u << UPPER_INNER;
+			const uint32 OUTER_BITS = (1u << UPPER_OUTER) | (1u << UPPER_WALL) | (1u << UPPER_SHAFT);
+
+			std::vector<Vec3> want(triCount, Vec3{ 0, 0, 0 });
+			for (size_t t = 0; t < triCount; t++)
+			{
+				const ShoeTriInfo& s = info[t];
+				if (s.area < 1.0e-12f) continue;
+				const FootGeometry& f = feet[s.side];
+				Vec2 q = f.ToFrame(s.c);
+				switch (s.group)
+				{
+				case SOLE_GROUP:
+				{
+					float upness = Dot(s.front, f.up);
+					if (fabsf(upness) > 0.6f)
+					{
+						// Top or bottom: the top lies above the middle of the sole's thickness
+						float uf = clamp(q.x / max(f.Length(), 0.01f), 0.0f, 1.0f);
+						float top = SoleTopZ(f, uf);
+						float bottom = f.lowestZ - settings.soleHeight + ToeSpring(uf, settings.toeRise);
+						bool isTop = s.c.z > 0.5f * (top + bottom);
+						want[t] = isTop ? f.up : -f.up;
+					}
+					else
+					{
+						Vec2 o = OutlineOutwardAt(f, q.x, q.y);
+						want[t] = f.forward * o.x + f.lateral * o.y;
+					}
+					break;
+				}
+				case UPPER_OUTER:
+				case UPPER_WALL:
+				{
+					// Away from the lining just across the leather
+					int32 u = nearestOf(t, INNER_BIT, 0.0f);
+					if (u >= 0 && Length(s.c - info[(size_t)u].c) < 0.006f) want[t] = s.c - info[(size_t)u].c;
+					else if (fabsf(Dot(s.front, f.up)) > 0.5f) want[t] = f.up;
+					else { Vec2 o = OutlineOutwardAt(f, q.x, q.y); want[t] = f.forward * o.x + f.lateral * o.y; }
+					break;
+				}
+				case UPPER_INNER:
+				{
+					// The lining faces into the shoe cavity, away from the outer surface across the leather
+					int32 u = nearestOf(t, OUTER_BITS, 0.0f);
+					if (u >= 0 && Length(s.c - info[(size_t)u].c) < 0.006f) want[t] = s.c - info[(size_t)u].c;
+					else if (fabsf(Dot(s.front, f.up)) > 0.5f) want[t] = -f.up;
+					else { Vec2 o = OutlineOutwardAt(f, q.x, q.y); want[t] = -(f.forward * o.x + f.lateral * o.y); }
+					break;
+				}
+				case UPPER_SHAFT:
+				{
+					Vec3 outward = s.c - f.FromFrame(collarCentre[s.side].x, collarCentre[s.side].y, s.c.z);
+					want[t] = outward - f.up * Dot(outward, f.up);
+					break;
+				}
+				case UPPER_RIM:
+				{
+					// The edge caps face out of the leather: away from the upper surfaces that meet them
+					Vec3 material{ 0, 0, 0 };
+					int32 u = nearestOf(t, OUTER_BITS, 0.0008f);
+					if (u >= 0) material = material + NormalizeOr(info[(size_t)u].c - s.c, Vec3{ 0, 0, 0 });
+					int32 v = nearestOf(t, INNER_BIT, 0.0008f);
+					if (v >= 0) material = material + NormalizeOr(info[(size_t)v].c - s.c, Vec3{ 0, 0, 0 });
+					want[t] = -material;
+					if (Length(want[t]) < 0.05f)
+					{
+						Vec2 o = OutlineOutwardAt(f, q.x, q.y);
+						want[t] = f.forward * o.x + f.lateral * o.y;
+					}
+					break;
+				}
+				case UPPER_BEAD:
+				{
+					// The folded collar rim: the visible side stored per corner when the rim was built, outward on the outer skirt, up over the
+					// shoulder and toward the opening on the upright inner fold
+					size_t k = 3 * t;
+					want[t] = beadRefs[k] + beadRefs[k + 1] + beadRefs[k + 2];
+					break;
+				}
+				default:
+					break;
+				}
+			}
+
+			for (size_t t = 0; t < triCount; t++)
+			{
+				if (Length(want[t]) < 1.0e-9f || info[t].area < 1.0e-12f) continue;
+				Vec3 w = NormalizeOr(want[t], Vec3{ 0, 0, 1 });
+				size_t k = 3 * t;
+				const Vec3& face = info[t].front;
+				float side = Dot(face, w);
+				if (cornerGroup[k] == UPPER_RIM && fabsf(side) < 0.25f)
+				{
+					// The material reference lay along the cap: a cap lying flat on the sole faces down, an upright cap faces out of the sole outline
+					const FootGeometry& f = feet[info[t].side];
+					if (fabsf(Dot(face, f.up)) > 0.6f) w = -f.up;
+					else
+					{
+						Vec2 q = f.ToFrame(info[t].c);
+						Vec2 o = OutlineOutwardAt(f, q.x, q.y);
+						w = f.forward * o.x + f.lateral * o.y;
+					}
+					side = Dot(face, w);
+				}
+				// The visible side, exactly along the face normal so the winding always follows it
+				Vec3 visible = side >= 0 ? face : -face;
+				Vec3 avg = bindNormals[k] + bindNormals[k + 1] + bindNormals[k + 2];
+				// Keep the smooth vertex normals of the finished surfaces: the sole side wall shades smoothly round the perimeter, with crisp edges only
+				// where it meets the top and bottom caps. Where the smooth normals face the other way they are flipped, not flattened to the face normal;
+				// only a degenerate or nearly perpendicular smooth normal falls back to the face normal
+				if (cornerGroup[k] != UPPER_BEAD && Length(avg) > 1.0e-6f)
+				{
+					float align = Dot(NormalizeOr(avg, visible), visible);
+					if (align > 0.35f) continue;
+					if (align < -0.35f)
+					{
+						for (size_t c = 0; c < 3; c++) bindNormals[k + c] = -bindNormals[k + c];
+						continue;
+					}
+				}
+				for (size_t c = 0; c < 3; c++) bindNormals[k + c] = visible;
+			}
+		}
+
 		void Build(const DollApparelSource& doll, const ShoeSettings& solesSettings) override
 		{
 			Clear();
@@ -2264,6 +2683,7 @@ namespace Rococo::Apparel
 				FinishNormalsAndGloss();
 				OrientBeadNormals();
 				OrientShaftNormals();
+				OrientShoeLayersOutward();
 				OrientWindingToNormals();
 				ComputeCornerSkinning(*subModel);
 				ComputeHiddenFootTriangles(*subModel);
@@ -2508,6 +2928,67 @@ namespace Rococo::Apparel
 				pos = bindCorners.data();
 				nrm = bindNormals.data();
 				count = n;
+			}
+		}
+
+		// Moeller-Trumbore: distance along the unit direction dir to the triangle, or -1 when the ray misses it or it lies behind the origin
+		static float RayTriangleDistance(cr_vec3 origin, cr_vec3 dir, cr_vec3 a, cr_vec3 b, cr_vec3 c)
+		{
+			Vec3 e1 = b - a, e2 = c - a;
+			Vec3 p = Cross(dir, e2);
+			float det = Dot(e1, p);
+			if (fabsf(det) < 1.0e-12f) return -1.0f;
+			float inv = 1.0f / det;
+			Vec3 t = origin - a;
+			float u = Dot(t, p) * inv;
+			if (u < 0.0f || u > 1.0f) return -1.0f;
+			Vec3 q = Cross(t, e1);
+			float v = Dot(dir, q) * inv;
+			if (v < 0.0f || u + v > 1.0f) return -1.0f;
+			float d = Dot(e2, q) * inv;
+			return d > 1.0e-5f ? d : -1.0f;
+		}
+
+		void PickTriangle(cr_vec3 rayOrigin, cr_vec3 rayDir, const EShoeLayerRenderMode* layerModes, OUT ShoeTrianglePick& pick) const override
+		{
+			pick = ShoeTrianglePick();
+			if (!isBuilt) return;
+			float dirLen = Length(rayDir);
+			if (dirLen < 1.0e-9f) return;
+			Vec3 dir = rayDir / dirLen;
+
+			const Vec3* pos = nullptr;
+			const Vec3* nrm = nullptr;
+			size_t n = 0;
+			ActiveSingleSided(pos, nrm, n);
+			if (!pos || !nrm || n < 3) return;
+
+			int32 layerCounts[(int32)EShoeLayer::Count] = { 0 };
+			float best = 1.0e30f;
+			for (size_t i = 0; i + 2 < n; i += 3)
+			{
+				int32 layerIdx = i < cornerGroup.size() ? (int32)cornerGroup[i] : 0;
+				if (layerIdx < 0 || layerIdx >= (int32)EShoeLayer::Count) layerIdx = 0;
+				int32 layerTriangle = layerCounts[layerIdx]++;
+				if (layerModes && layerModes[layerIdx] == EShoeLayerRenderMode::Hidden) continue;
+				float d = RayTriangleDistance(rayOrigin, dir, pos[i], pos[i + 1], pos[i + 2]);
+				if (d < 0.0f || d >= best) continue;
+				best = d;
+				pick.hit = true;
+				pick.triangleIndex = (int32)(i / 3);
+				pick.layerTriangleIndex = layerTriangle;
+				pick.layer = (EShoeLayer)layerIdx;
+				pick.footSide = cornerFoot[i] == 1 ? 1 : 0;
+				pick.distance = d;
+				pick.hitPoint = rayOrigin + dir * d;
+				for (size_t k = 0; k < 3; k++) pick.vertices[k] = pos[i + k];
+				float area = 0;
+				pick.faceNormal = TriangleFront(pos[i], pos[i + 1], pos[i + 2], area);
+				pick.isDegenerate = area < 1.0e-10f;
+				Vec3 avg = nrm[i] + nrm[i + 1] + nrm[i + 2];
+				pick.storedNormal = NormalizeOr(avg, pick.faceNormal);
+				Vec3 fn = Cross(pos[i + 1] - pos[i], pos[i + 2] - pos[i]);
+				pick.isOutwardWound = !pick.isDegenerate && Dot(fn, avg) < 0.0f;
 			}
 		}
 

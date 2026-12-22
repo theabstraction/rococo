@@ -971,6 +971,7 @@ namespace Rococo::Animatrix
 		bool showWireframeOverlay = false;
 		Apparel::EShoeLayerRenderMode layerModes[(int32)Apparel::EShoeLayer::Count];
 		Apparel::ShoeMeshDiagnostics diagnostics;
+		Apparel::ShoeTrianglePick pick;   // The shoe triangle picked by a clean left click, pick.hit false when none is picked
 	};
 
 	// Thin stage shell for Shoe Design: close-up free camera around the lower leg and foot, delegating all geometry, layers, bones and overlays to Apparel::IShoeStudioRenderer
@@ -996,6 +997,13 @@ namespace Rococo::Animatrix
 		virtual void DragView(int32 dx, int32 dy) = 0;
 		virtual void RotateViewBy(Degrees yaw) = 0;
 		virtual void ZoomBy(int32 clicks) = 0;
+
+		// A clean left click at a screen pixel of the viewport: picks the nearest visible shoe triangle under it and highlights it,
+		// or clears the pick and the highlight when the click misses the shoes. False if nothing was hit
+		virtual bool ClickAt(Vec2i cursor) = 0;
+		// Picks and highlights the nearest visible shoe triangle along a world-space ray. False if nothing was hit
+		virtual bool PickRay(cr_vec3 worldRayOrigin, cr_vec3 worldRayDir, OUT Apparel::ShoeTrianglePick& pick) = 0;
+		virtual void ClearPick() = 0;
 
 		virtual void GetTelemetry(OUT ShoeDesignTelemetry& telemetry) const = 0;
 		virtual void Free() = 0;

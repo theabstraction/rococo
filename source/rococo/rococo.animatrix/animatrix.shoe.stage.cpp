@@ -43,6 +43,8 @@ namespace Rococo::Animatrix
 			Degrees viewPitch{ -18.0f };
 			bool isViewPlaced = false;
 
+			Apparel::ShoeTrianglePick picked;   // The triangle picked by a clean left click, picked.hit false when none
+
 			Vec3 ViewForward() const
 			{
 				return Maths::Kinematics::GetDirectionInFrame(viewYaw.ToRadians(), viewPitch.ToRadians(), Vec3{ 1, 0, 0 }, Vec3{ 0, 0, 1 });
@@ -216,6 +218,7 @@ namespace Rococo::Animatrix
 				config = _config;
 				Apparel::DollDescription desc;
 				ToDollDescription(config.doll, desc);
+				ClearPick();   // A new doll rebuilds the shoes
 				studio->SetDoll(desc);
 				studio->SetShoeSettings(solesSettings);
 				if (isActive)
@@ -254,6 +257,7 @@ namespace Rococo::Animatrix
 			{
 				if (!isActive) return;
 				studio->Clear();
+				picked = Apparel::ShoeTrianglePick();
 				DestroyFloor();
 				isActive = false;
 				isViewPlaced = false;
@@ -270,6 +274,8 @@ namespace Rococo::Animatrix
 
 			void SetSolesSettings(const ShoeSettings& settings) override
 			{
+				// The shoe mesh is rebuilt, so the picked triangle index no longer names the same triangle
+				ClearPick();
 				solesSettings = settings;
 				studio->SetShoeSettings(settings);
 				SyncAndRebuild();
@@ -358,6 +364,46 @@ namespace Rococo::Animatrix
 				UpdateCamera();
 			}
 
+			bool PickRay(cr_vec3 worldRayOrigin, cr_vec3 worldRayDir, OUT Apparel::ShoeTrianglePick& pick) override
+			{
+				pick = Apparel::ShoeTrianglePick();
+				if (!isActive) return false;
+				studio->RebuildIfDirty();
+				studio->PickShoeTriangle(worldRayOrigin, worldRayDir, OUT pick);
+				picked = pick;
+				if (pick.hit) studio->SetHighlightedTriangle(pick.triangleIndex);
+				else studio->ClearHighlightedTriangle();
+				SyncAndRebuild();
+				return pick.hit;
+			}
+
+			bool ClickAt(Vec2i cursor) override
+			{
+				if (!isActive) return false;
+				GuiMetrics metrics;
+				platform.graphics.renderer.GetGuiMetrics(metrics);
+				if (metrics.screenSpan.x <= 0 || metrics.screenSpan.y <= 0) return false;
+				UpdateCamera();
+				// Screen pixels to the zero centred frustum position, [-1, +1] in each axis, +y up
+				Vec2 frustum;
+				frustum.x = 2.0f * (cursor.x + 0.5f) / (float)metrics.screenSpan.x - 1.0f;
+				frustum.y = 1.0f - 2.0f * (cursor.y + 0.5f) / (float)metrics.screenSpan.y;
+				auto& camera = platform.graphics.camera;
+				Vec3 eye{ 0, 0, 0 };
+				Vec3 dir{ 1, 0, 0 };
+				camera.GetPosition(OUT eye);
+				camera.GetPixelDirection(frustum, OUT dir);
+				Apparel::ShoeTrianglePick pick;
+				return PickRay(eye, dir, OUT pick);
+			}
+
+			void ClearPick() override
+			{
+				picked = Apparel::ShoeTrianglePick();
+				studio->ClearHighlightedTriangle();
+				SyncAndRebuild();
+			}
+
 			void GetTelemetry(OUT ShoeDesignTelemetry& telemetry) const override
 			{
 				telemetry = ShoeDesignTelemetry();
@@ -374,6 +420,7 @@ namespace Rococo::Animatrix
 					telemetry.layerModes[i] = studio->LayerMode((Apparel::EShoeLayer)i);
 				}
 				studio->GetDiagnostics(OUT telemetry.diagnostics);
+				telemetry.pick = picked;
 			}
 
 			void Free() override { delete this; }

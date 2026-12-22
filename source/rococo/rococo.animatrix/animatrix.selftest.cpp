@@ -3133,6 +3133,164 @@ namespace
 				&& st.showBones && st.showNormals && st.showWinding && st.showWireframeOverlay,
 				"Shoe Design toggles layer mode, lower-leg mode, inner bones, normals, winding and wireframe overlay");
 
+			// 2b. Every upper style must wind every shoe triangle outward, with no degenerate triangles
+			{
+				const EAnimatrixAction styleActions[5] = { EAnimatrixAction::ShoeUpperNone, EAnimatrixAction::ShoeUpperShoe, EAnimatrixAction::ShoeUpperOpenToe, EAnimatrixAction::ShoeUpperSandal, EAnimatrixAction::ShoeUpperBoot };
+				cstr styleNames[5] = { "None", "Shoe", "Open", "Sandal", "Boot" };
+				for (int32 i = 0; i < 5; i++)
+				{
+					host.Execute(styleActions[i]);
+					host.AdvanceFrames(2);
+					host.GetShoeDesignTelemetry(st);
+					Check(st.diagnostics.totalTriangles > 0 && st.diagnostics.inwardWoundCount == 0 && st.diagnostics.degenerateCount == 0,
+						"the %s upper style winds every shoe triangle outward (%d tris, out:%d, in:%d, degenerate:%d)",
+						styleNames[i], st.diagnostics.totalTriangles, st.diagnostics.outwardWoundCount, st.diagnostics.inwardWoundCount, st.diagnostics.degenerateCount);
+				}
+				host.Execute(EAnimatrixAction::ShoeUpperShoe);
+				host.AdvanceFrames(2);
+			}
+
+			// 2c. A clean left click in the viewport picks the shoe triangle under the cursor, and the pick follows the camera projection, top to bottom
+			{
+				host.Execute(EAnimatrixAction::ShoeViewReset);
+				host.AdvanceFrames(2);
+
+				Vec2i span;
+				GuiRect panelRect;
+				host.GetPanelLayout(span, panelRect);
+
+				auto sendMouse = [&](Vec2i at, uint16 flags)
+				{
+					MouseEvent me = {};
+					me.cursorPos = at;
+					me.uButtons.data.buttonFlags = flags;
+					host.SendMouse(me);
+				};
+				auto click = [&](Vec2i at)
+				{
+					sendMouse(at, 0);
+					sendMouse(at, MouseEvent::LDown);
+					sendMouse(at, MouseEvent::LUp);
+					host.AdvanceFrames(1);
+					ShoeDesignTelemetry t{};
+					host.GetShoeDesignTelemetry(t);
+					return t.pick;
+				};
+
+				// Where a world point is drawn on the screen, by the camera the renderer is given
+				auto project = [&](cr_vec3 world, Vec2& screen)
+				{
+					Matrix4x4 worldToScreen;
+					host.GetWorldToScreen(worldToScreen);
+					Vec4 clip = worldToScreen * Vec4{ world.x, world.y, world.z, 1.0f };
+					if (!isfinite(clip.w) || clip.w <= 0.001f) return false;
+					screen = Vec2{ (clip.x / clip.w + 1.0f) * 0.5f * span.x, (1.0f - clip.y / clip.w) * 0.5f * span.y };
+					return true;
+				};
+
+				// Scan the viewport on a grid of clicks
+				host.GetShoeDesignTelemetry(st);
+				int32 total = st.diagnostics.totalTriangles;
+				int32 hits = 0, misses = 0, projected = 0, onCursor = 0;
+				bool sawLeft = false, sawRight = false, valid = true;
+				float worstPixels = 0;
+				Vec2i firstHit{ -1, -1 };
+				Vec2i topCursor{ 0, 0x7FFFFFFF }, bottomCursor{ 0, -1 };
+				Vec3 topPoint{ 0, 0, 0 }, bottomPoint{ 0, 0, 0 };
+				Vec2i missAt{ -1, -1 };
+				for (int32 y = 40; y < span.y - 20; y += 24)
+				{
+					for (int32 x = 20; x < panelRect.left - 10; x += 24)
+					{
+						Vec2i at{ x, y };
+						if (host.IsOverPanel(at)) continue;
+						auto pk = click(at);
+						if (!pk.hit)
+						{
+							misses++;
+							if (missAt.x < 0) missAt = at;
+							continue;
+						}
+						hits++;
+						if (firstHit.x < 0) firstHit = at;
+						if (pk.triangleIndex < 0 || pk.triangleIndex >= total) valid = false;
+						if ((int32)pk.layer < 0 || (int32)pk.layer >= (int32)Apparel::EShoeLayer::Count) valid = false;
+						else if (pk.layerTriangleIndex < 0 || pk.layerTriangleIndex >= st.diagnostics.layers[(int32)pk.layer].triangleCount) valid = false;
+						if (pk.footSide != 0 && pk.footSide != 1) valid = false;
+						if (fabsf(Length(pk.faceNormal) - 1.0f) > 0.01f) valid = false;
+						if (pk.footSide == 1) sawRight = true; else sawLeft = true;
+						if (y < topCursor.y) { topCursor = at; topPoint = pk.hitPoint; }
+						if (y > bottomCursor.y) { bottomCursor = at; bottomPoint = pk.hitPoint; }
+
+						Vec2 s;
+						if (!project(pk.hitPoint, s)) continue;
+						projected++;
+						float dx = s.x - (x + 0.5f), dy = s.y - (y + 0.5f);
+						float d = sqrtf(dx * dx + dy * dy);
+						worstPixels = max(worstPixels, d);
+						if (d <= 3.0f) onCursor++;
+					}
+				}
+
+				Check(hits > 0 && misses > 0, "left clicks in the Shoe Design viewport pick shoe triangles (%d hits) and miss on empty space (%d misses)", hits, misses);
+				Check(hits > 0 && valid, "every picked triangle has a valid global index, layer, layer index, foot side and unit normal");
+				Check(sawLeft && sawRight, "the picked triangles name their foot (left seen: %s, right seen: %s)", sawLeft ? "yes" : "no", sawRight ? "yes" : "no");
+				Check(projected > 0 && onCursor == projected, "each picked hit point projects back onto the clicked pixel, so the click ray follows the camera projection (%d of %d within 3 px, worst %.2f px)", onCursor, projected, worstPixels);
+
+				Vec2 screenTop, screenBottom;
+				bool ordered = topCursor.y < bottomCursor.y && project(topPoint, screenTop) && project(bottomPoint, screenBottom) && screenTop.y < screenBottom.y;
+				Check(ordered, "a click higher on the screen picks a point higher on the screen, so the pick is not vertically inverted (rows %d and %d)", topCursor.y, bottomCursor.y);
+
+				// A press in the viewport released over the panel is no click, and leaves no press behind for the next release
+				if (firstHit.x >= 0)
+				{
+					auto before = click(firstHit);
+					Vec2i onPanel{ panelRect.left + 20, span.y / 2 };
+					sendMouse(firstHit, 0);
+					sendMouse(firstHit, MouseEvent::LDown);
+					sendMouse(onPanel, MouseEvent::LUp);
+					sendMouse(onPanel, 0);
+					host.AdvanceFrames(1);
+					ShoeDesignTelemetry t{};
+					host.GetShoeDesignTelemetry(t);
+					Check(before.hit && t.pick.hit && t.pick.triangleIndex == before.triangleIndex, "a press in the viewport released over the panel does not pick, and keeps the earlier pick (#%d)", t.pick.triangleIndex);
+
+					// A drag is no click either
+					sendMouse(firstHit, 0);
+					sendMouse(firstHit, MouseEvent::LDown);
+					Vec2i dragged{ firstHit.x + 12, firstHit.y };
+					sendMouse(dragged, 0);
+					sendMouse(firstHit, 0);
+					sendMouse(firstHit, MouseEvent::LUp);
+					host.AdvanceFrames(1);
+					host.GetShoeDesignTelemetry(t);
+					Check(t.pick.hit && t.pick.triangleIndex == before.triangleIndex, "a left drag of more than 4 px in the viewport turns the view and does not pick");
+				}
+
+				// A click on empty space clears the pick
+				if (missAt.x >= 0 && firstHit.x >= 0)
+				{
+					host.Execute(EAnimatrixAction::ShoeViewReset);
+					host.AdvanceFrames(2);
+					auto before = click(firstHit);
+					auto after = click(missAt);
+					Check(before.hit && !after.hit && after.triangleIndex == -1, "a click on empty space misses and clears the pick");
+				}
+
+				// ClearPick through a shoe rebuild: changing the upper style rebuilds the shoes and clears the pick
+				if (firstHit.x >= 0)
+				{
+					auto before = click(firstHit);
+					host.Execute(EAnimatrixAction::ShoeUpperBoot);
+					host.AdvanceFrames(2);
+					ShoeDesignTelemetry t{};
+					host.GetShoeDesignTelemetry(t);
+					Check(before.hit && !t.pick.hit, "rebuilding the shoes clears the picked triangle");
+					host.Execute(EAnimatrixAction::ShoeUpperShoe);
+					host.AdvanceFrames(2);
+				}
+			}
+
 			// 3. Return cleanly to Locomotion mode
 			host.Execute(EAnimatrixAction::ModeLocomotion);
 			host.AdvanceFrames(2);

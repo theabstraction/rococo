@@ -218,6 +218,23 @@ namespace Rococo::Apparel
 		float rightFootLength = 0;
 	};
 
+	// The shoe triangle under a ray, from IShoeGeometry::PickTriangle
+	struct ShoeTrianglePick
+	{
+		bool hit = false;
+		int32 triangleIndex = -1;        // Index of the triangle in the shoe mesh, counting both feet
+		int32 layerTriangleIndex = -1;   // Index of the triangle within its layer, counting both feet
+		EShoeLayer layer = EShoeLayer::Sole;
+		int32 footSide = 0;              // 0 left, 1 right
+		bool isOutwardWound = true;
+		bool isDegenerate = false;
+		Vec3 hitPoint{ 0, 0, 0 };
+		Vec3 vertices[3] = { { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 } };
+		Vec3 faceNormal{ 0, 0, 0 };       // Unit direction the front face looks along, -Cross(b - a, c - a)
+		Vec3 storedNormal{ 0, 0, 0 };     // Average of the three stored shading normals
+		float distance = 0.0f;           // From the ray origin along the unit ray direction
+	};
+
 	// Shoe soles, shoes, sandals and boots fitted to the doll's own feet, built from the bind-pose foot geometry with the rim tesselator, and attached to the foot bones
 	ROCOCO_INTERFACE IShoeGeometry
 	{
@@ -250,6 +267,9 @@ namespace Rococo::Apparel
 		virtual void WriteLayerWireframe(EShoeLayer layer, float ribbonHalfWidth, RGBAb colour, IApparelDrawSink& sink) const = 0;
 		// Writes normal-vector line ribbons for every layer whose entry in layerMask is non-zero
 		virtual void WriteNormalsOverlay(const uint8 layerMask[(int32)EShoeLayer::Count], float normalLength, float ribbonHalfWidth, IApparelDrawSink& sink) const = 0;
+		// The nearest shoe triangle hit by the ray in the space of the posed shoe mesh (doll bind model space when it has not been posed).
+		// layerModes, if given, skips layers drawn as Hidden. pick.hit is false when nothing is hit
+		virtual void PickTriangle(cr_vec3 rayOrigin, cr_vec3 rayDir, const EShoeLayerRenderMode* layerModes, OUT ShoeTrianglePick& pick) const = 0;
 		virtual void Clear() = 0;
 		virtual void Free() = 0;
 	};

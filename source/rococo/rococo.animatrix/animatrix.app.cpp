@@ -130,6 +130,11 @@ namespace
 
 		int64 frameCount = 0;
 		bool isDragging = false;
+		static constexpr int32 CLICK_SLOP_PIXELS = 4;   // A press and release that moves no further than this is a click, not a drag
+		// A left press in the Shoe Design viewport: a release within CLICK_SLOP_PIXELS of it, that never went further, is a click that picks a shoe triangle
+		bool isShoePress = false;
+		Vec2i shoePressPos{ 0, 0 };
+		int32 shoePressTravel = 0;
 
 		// The skinning of her face, fetched from the stage once and kept for all the nodes, and for every draw, hover and pick, until the pose can have changed: the stage is updated, the doll or its config reloads or the mode changes.
 		// Fetching it for each node copied every bone matrix of her face again and again
@@ -2427,6 +2432,17 @@ namespace
 
 			UpdateHighlight();
 
+			// A left press in the Shoe Design viewport ends on the release wherever it is, even over the panel or after the mode changed, so a later release cannot pick
+			if (me.HasFlag(MouseEvent::LUp) && isShoePress)
+			{
+				isShoePress = false;
+				shoePressTravel = max(shoePressTravel, max(abs(me.cursorPos.x - shoePressPos.x), abs(me.cursorPos.y - shoePressPos.y)));
+				if (mode == EAnimatrixMode::ShoeDesign && shoePressTravel <= CLICK_SLOP_PIXELS && !isOverPanel)
+				{
+					shoeStage->ClickAt(me.cursorPos);
+				}
+			}
+
 			if (mode == EAnimatrixMode::Face && OnFaceMouse(me, isOverPanel))
 			{
 				return;
@@ -2436,6 +2452,17 @@ namespace
 			if ((me.HasFlag(MouseEvent::LDown) || me.HasFlag(MouseEvent::RDown)) && !isOverPanel)
 			{
 				isDragging = true;
+			}
+
+			if (mode == EAnimatrixMode::ShoeDesign && me.HasFlag(MouseEvent::LDown) && !isOverPanel)
+			{
+				isShoePress = true;
+				shoePressPos = me.cursorPos;
+				shoePressTravel = 0;
+			}
+			else if (isShoePress)
+			{
+				shoePressTravel = max(shoePressTravel, max(abs(me.cursorPos.x - shoePressPos.x), abs(me.cursorPos.y - shoePressPos.y)));
 			}
 
 			if (me.HasFlag(MouseEvent::LUp) || me.HasFlag(MouseEvent::RUp))

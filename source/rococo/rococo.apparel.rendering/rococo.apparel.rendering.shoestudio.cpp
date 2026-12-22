@@ -128,6 +128,11 @@ namespace Rococo::Apparel
 
 			Matrix4x4 dollModel = Matrix4x4::Identity();
 
+			int32 highlightedTriangle = -1;
+			ROID highlightId;
+			bool hasHighlightMesh = false;
+			bool highlightDirty = false;
+
 			HString MeshName(cstr suffix) const
 			{
 				char buf[160];
@@ -169,6 +174,8 @@ namespace Rococo::Apparel
 			void DestroyDollEntities()
 			{
 				DestroyOverlaysAndLayers();
+				DestroyHighlight();
+				highlightedTriangle = -1;
 				DeprecateEntity(legWireId);
 				hasLegWire = false;
 				DeprecateEntity(bonesId);
@@ -629,6 +636,127 @@ namespace Rococo::Apparel
 
 			bool ShowWireframeOverlay() const override { return showWireframeOverlay; }
 
+			// A double-sided ribbon along a segment, as a square tube, so the outline of the highlighted triangle shows from every angle
+			static void EmitHighlightRibbon(StudioDrawSink& sink, cr_vec3 a, cr_vec3 b, float halfWidth, RGBAb colour)
+			{
+				Vec3 d = b - a;
+				float len = Length(d);
+				if (len < 1.0e-7f) return;
+				Vec3 dir = d / len;
+				Vec3 ref = fabsf(dir.z) < 0.9f ? Vec3{ 0, 0, 1 } : Vec3{ 1, 0, 0 };
+				Vec3 u = NormalizeOr(Cross(dir, ref), Vec3{ 0, 1, 0 }) * halfWidth;
+				Vec3 v = NormalizeOr(Cross(dir, u), Vec3{ 0, 0, 1 }) * halfWidth;
+				GarmentMaterial mat;
+				mat.colour = colour;
+				mat.gloss = 0.0f;
+				mat.keepsTextures = false;
+				auto corner = [&](cr_vec3 q, cr_vec3 nrm)
+				{
+					GarmentDrawCorner c;
+					c.position = q;
+					c.normal = nrm;
+					c.uv = Vec2{ 0, 0 };
+					c.material = mat;
+					return c;
+				};
+				const Vec3 offsets[4] = { u, v, -u, -v };
+				for (int32 k = 0; k < 4; k++)
+				{
+					Vec3 o0 = offsets[k], o1 = offsets[(k + 1) % 4];
+					Vec3 nrm = NormalizeOr(o0 + o1, Vec3{ 0, 0, 1 });
+					sink.AddTriangle(corner(a + o0, nrm), corner(b + o0, nrm), corner(b + o1, nrm));
+					sink.AddTriangle(corner(a + o0, nrm), corner(b + o1, nrm), corner(a + o1, nrm));
+				}
+			}
+
+			void DestroyHighlight()
+			{
+				DeprecateEntity(highlightId);
+				hasHighlightMesh = false;
+			}
+
+			void RebuildHighlight()
+			{
+				DestroyHighlight();
+				highlightDirty = false;
+				if (!hasDoll || highlightedTriangle < 0 || !shoeGeometry || !shoeGeometry->IsBuilt()) return;
+				const Vec3* pos = nullptr;
+				const Vec3* nrm = nullptr;
+				int32 count = 0;
+				shoeGeometry->GetDrawMesh(OUT pos, OUT nrm, OUT count);
+				size_t i = (size_t)highlightedTriangle * 3;
+				if (!pos || i + 2 >= (size_t)count) { highlightedTriangle = -1; return; }
+				Vec3 a = pos[i], b = pos[i + 1], c = pos[i + 2];
+				Vec3 face = NormalizeOr(Cross(b - a, c - a), Vec3{ 0, 0, 1 });
+
+				HString mName = MeshName("pick.highlight");
+				auto& mb = platform.graphics.meshes;
+				mb.Begin(to_fstring(mName));
+				StudioDrawSink sink(mb);
+				// The fill, a little off both sides of the triangle, in bright magenta
+				GarmentMaterial fill;
+				fill.colour = RGBAb(255, 40, 220, 0);
+				fill.gloss = 0.0f;
+				fill.keepsTextures = false;
+				auto corner = [&](cr_vec3 q, cr_vec3 n)
+				{
+					GarmentDrawCorner g;
+					g.position = q;
+					g.normal = n;
+					g.uv = Vec2{ 0, 0 };
+					g.material = fill;
+					return g;
+				};
+				for (int32 side = 0; side < 2; side++)
+				{
+					Vec3 off = face * (side == 0 ? 0.0003f : -0.0003f);
+					sink.AddTriangle(corner(a + off, face), corner(b + off, face), corner(c + off, face));
+					sink.AddTriangle(corner(a + off, -face), corner(c + off, -face), corner(b + off, -face));
+				}
+				RGBAb outline(255, 250, 120, 0);
+				EmitHighlightRibbon(sink, a, b, 0.0006f, outline);
+				EmitHighlightRibbon(sink, b, c, 0.0006f, outline);
+				EmitHighlightRibbon(sink, c, a, 0.0006f, outline);
+				mb.End(true, false);
+				if (sink.triangleCount > 0)
+				{
+					mb.SetShadowCasting(to_fstring(mName), false);
+					highlightId = CreateSimpleEntity(mName.c_str(), dollModel);
+					hasHighlightMesh = true;
+				}
+			}
+
+			void PickShoeTriangle(cr_vec3 worldRayOrigin, cr_vec3 worldRayDir, OUT ShoeTrianglePick& pick) const override
+			{
+				pick = ShoeTrianglePick();
+				if (!hasDoll || !shoeGeometry || !shoeGeometry->IsBuilt()) return;
+				// Into the doll model space, where the shoe meshes are posed
+				Matrix4x4 toModel = InvertMatrix(dollModel);
+				Vec3 origin = TransformPosition(toModel, worldRayOrigin);
+				Vec3 dir = TransformDirection(toModel, worldRayDir);
+				shoeGeometry->PickTriangle(origin, dir, layerModes, OUT pick);
+				if (pick.hit)
+				{
+					// Back to world space, where the ray came from
+					pick.hitPoint = TransformPosition(dollModel, pick.hitPoint);
+					for (auto& v : pick.vertices) v = TransformPosition(dollModel, v);
+					pick.faceNormal = NormalizeOr(TransformDirection(dollModel, pick.faceNormal), pick.faceNormal);
+					pick.storedNormal = NormalizeOr(TransformDirection(dollModel, pick.storedNormal), pick.storedNormal);
+				}
+			}
+
+			void SetHighlightedTriangle(int32 triangleIndex) override
+			{
+				if (highlightedTriangle == triangleIndex) return;
+				highlightedTriangle = triangleIndex;
+				highlightDirty = true;
+			}
+
+			void ClearHighlightedTriangle() override
+			{
+				SetHighlightedTriangle(-1);
+			}
+
 			void RebuildIfDirty() override
 			{
 				if (dollDirty)
@@ -638,9 +766,10 @@ namespace Rococo::Apparel
 				}
 				if (!hasDoll) return;
 				if (shoeGeometryDirty) BuildShoeGeometry();
-				if (shoeMeshesDirty) RebuildShoeMeshes();
+				if (shoeMeshesDirty) { RebuildShoeMeshes(); highlightDirty = true; }
 				if (legDirty) RebuildLegDisplay();
 				if (bonesDirty) RebuildBones();
+				if (highlightDirty) RebuildHighlight();
 			}
 
 			void AddToScene(Graphics::ISceneBuilder& sb) const override
@@ -656,6 +785,7 @@ namespace Rococo::Apparel
 				}
 				if (hasWireOverlayMesh && wireOverlayId) sb.AddDynamicObject(wireOverlayId);
 				if (hasNormalsMesh && normalsId) sb.AddDynamicObject(normalsId);
+				if (hasHighlightMesh && highlightId) sb.AddDynamicObject(highlightId);
 			}
 
 			void GetDiagnostics(OUT ShoeMeshDiagnostics& outDiag) const override

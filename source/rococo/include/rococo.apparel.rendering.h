@@ -260,6 +260,12 @@ namespace Rococo::Apparel
 		// Adds all active entities (lower leg, bones, shoe layers, overlays) to the scene builder
 		virtual void AddToScene(Graphics::ISceneBuilder& sb) const = 0;
 		virtual void GetDiagnostics(OUT ShoeMeshDiagnostics& outDiag) const = 0;
+		// The nearest visible shoe triangle hit by the world-space ray, skipping layers drawn as Hidden. pick.hit is false when nothing is hit
+		// pick.hitPoint, vertices and normals are in world space
+		virtual void PickShoeTriangle(cr_vec3 worldRayOrigin, cr_vec3 worldRayDir, OUT ShoeTrianglePick& pick) const = 0;
+		// Highlights one shoe triangle, by ShoeTrianglePick::triangleIndex, with a bright outline and fill in the viewport
+		virtual void SetHighlightedTriangle(int32 triangleIndex) = 0;
+		virtual void ClearHighlightedTriangle() = 0;
 		// World-space centre and length of the focused foot (left foot, or fallback origin) for close-up camera framing
 		virtual void GetFocusFoot(OUT Vec3& outCentre, OUT float& outLength) const = 0;
 		[[nodiscard]] virtual float SoleLift() const = 0;
