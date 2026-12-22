@@ -1,7 +1,7 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
-// The live-physics shirt of a dressed doll, moved from the animatrix's Cloth mode (animatrix.cloth.stage.cpp): the doll placed in the world, the shirt drafted to her,
+// The live-physics shirt of a doll dresser, moved from the animatrix's Cloth mode (animatrix.cloth.stage.cpp): the doll placed in the world, the shirt drafted to her,
 // simulated every frame by the cloth physics of rococo.apparel, and drawn from the draw corners rococo.apparel gives. Also works out which LOD 0 body triangles
-// the shirt as drafted covers, so the dressed doll can hide them
+// the shirt as drafted covers, so the doll dresser can hide them
 
 #include "rococo.apparel.rendering.internal.h"
 #include <rococo.mplat.h>
@@ -253,7 +253,7 @@ namespace
 		// Marks the LOD 0 body triangles the shirt as drafted covers, as the skinned shirt's ComputeBodyCoverage does, but with the drafted cloth shirt.
 		// The cloth shirt is in the world where the doll was placed, so the body and its capsules are taken into the world through the same model matrix.
 		// The body triangles are the LOD 0 triangles of the body sub model, section by section, the order BuildCoveredBodySkin uses. The cloth collider mesh is not used
-		void ComputeBodyCoverage(Platform& platform, const DressedDollBinding& binding)
+		void ComputeBodyCoverage(Platform& platform, const DollDresserBinding& binding)
 		{
 			UNUSED(platform);
 			coveredBodyTriangles.clear();
@@ -336,7 +336,7 @@ namespace
 	public:
 		DressedClothShirt(Platform& _platform) : platform(_platform) {}
 
-		void SetDoll(const DressedDollBinding& binding, const Matrix4x4& model) override
+		void SetDoll(const DollDresserBinding& binding, const Matrix4x4& model) override
 		{
 			DollApparelInput input;
 			std::vector<const Dolls::Geometry::ISubModel*> appendageModels;
@@ -389,7 +389,7 @@ namespace
 			coveredBodyTriangles.clear();
 		}
 
-		void Create(const DressedDollBinding& binding, const ShirtSettings& shirtSettings) override
+		void Create(const DollDresserBinding& binding, const ShirtSettings& shirtSettings) override
 		{
 			Destroy();
 			if (!hasDoll)

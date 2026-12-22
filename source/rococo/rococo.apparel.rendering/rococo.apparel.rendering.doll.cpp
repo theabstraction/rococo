@@ -1,5 +1,5 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
-// The doll SEXML of a dressed doll: the doll, the textures of its sections, its skin folds and its body capsules, read as the animatrix reads them (animatrix.config.cpp)
+// The doll SEXML of a doll dresser: the doll, the textures of its sections, its skin folds and its body capsules, read as the animatrix reads them (animatrix.config.cpp)
 
 #include "rococo.apparel.rendering.internal.h"
 #include <rococo.io.h>

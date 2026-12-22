@@ -1,5 +1,5 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
-// The dressed doll: it owns the doll description, the outfit, the garments and their entities, the outfit order, the sole lift and the covered body.
+// The doll dresser: it owns the doll description, the outfit, the garments and their entities, the outfit order, the sole lift and the covered body.
 // The order of each frame is the animatrix stages': make the garments that changed, advance the live-physics shirt, layer the shirt with the trousers through
 // IApparelOutfit, pose the garments, lift the doll onto its soles, give the garments the lifted doll, and hide the body triangles the garments cover
 
@@ -16,7 +16,7 @@ using namespace Rococo::Apparel;
 
 namespace
 {
-	int32 nextDressedDollNumber = 0;
+	int32 nextDollDresserNumber = 0;
 
 	template<class T> bool SameSettings(const T& a, const T& b)
 	{
@@ -55,10 +55,10 @@ namespace
 		return memcmp(&a, &b, sizeof(Matrix4x4)) == 0;
 	}
 
-	class DressedDoll : public IDressedDoll
+	class DollDresser : public IDollDresser
 	{
 		Platform& platform;
-		HString owner;             // apparel.rendering.<n>, the start of the mesh names of this dressed doll
+		HString owner;             // apparel.rendering.<n>, the start of the mesh names of this doll dresser
 
 		DollDescription doll;
 		HString dollPing;          // The ping path of the doll file, blank for a doll given by SetDollDescription
@@ -93,9 +93,9 @@ namespace
 
 		std::vector<uint8> unionCovered;
 
-		DressedDollBinding Binding() const
+		DollDresserBinding Binding() const
 		{
-			DressedDollBinding b;
+			DollDresserBinding b;
 			b.doll = &doll;
 			b.bodyId = bodyId;
 			b.appendageIds = appendageIds.empty() ? nullptr : appendageIds.data();
@@ -108,15 +108,15 @@ namespace
 		{
 			if (!hasDoll)
 			{
-				Throw(0, "IDressedDoll::%s: no doll is loaded. Load the doll SEXML with LoadDollFile, or give the doll description with SetDollDescription", method);
+				Throw(0, "IDollDresser::%s: no doll is loaded. Load the doll SEXML with LoadDollFile, or give the doll description with SetDollDescription", method);
 			}
 			if (!bodyId)
 			{
-				Throw(0, "IDressedDoll::%s: the dressed doll has no body entity. Give it the body's entity and the appendage entities with SetDollEntities", method);
+				Throw(0, "IDollDresser::%s: the doll dresser has no body entity. Give it the body's entity and the appendage entities with SetDollEntities", method);
 			}
 			if (!hasOutfit)
 			{
-				Throw(0, "IDressedDoll::%s: no outfit is set. Set what the doll wears with SetOutfit", method);
+				Throw(0, "IDollDresser::%s: no outfit is set. Set what the doll wears with SetOutfit", method);
 			}
 		}
 
@@ -339,9 +339,9 @@ namespace
 		}
 
 	public:
-		DressedDoll(Platform& _platform) : platform(_platform)
+		DollDresser(Platform& _platform) : platform(_platform)
 		{
-			Strings::Format(owner, "apparel.rendering.%d", ++nextDressedDollNumber);
+			Strings::Format(owner, "apparel.rendering.%d", ++nextDollDresserNumber);
 			shirt = CreateDressedSkinnedShirt(platform);
 			clothShirt = CreateDressedClothShirt(platform);
 			trousers = CreateDressedTrousers(platform);
@@ -355,7 +355,7 @@ namespace
 		{
 			if (dollSexml == nullptr || *dollSexml == 0)
 			{
-				Throw(0, "IDressedDoll::LoadDollFile: no doll SEXML was named. Give a ping path starting with ! or #, or the name of a doll file in !animatrix/dolls/, such as marysue");
+				Throw(0, "IDollDresser::LoadDollFile: no doll SEXML was named. Give a ping path starting with ! or #, or the name of a doll file in !animatrix/dolls/, such as marysue");
 			}
 
 			char ping[260];
@@ -372,7 +372,7 @@ namespace
 
 		void SetDollDescription(const DollDescription& description) override
 		{
-			RequireDollDescription("The doll description given to IDressedDoll::SetDollDescription", description);
+			RequireDollDescription("The doll description given to IDollDresser::SetDollDescription", description);
 			doll = description;
 			dollPing = HString();
 			hasDoll = true;
@@ -383,11 +383,11 @@ namespace
 		{
 			if (!_bodyId)
 			{
-				Throw(0, "IDressedDoll::SetDollEntities: no body entity was given. Give the entity of the doll's body, bound to its doll with BindSkinnedBody");
+				Throw(0, "IDollDresser::SetDollEntities: no body entity was given. Give the entity of the doll's body, bound to its doll with BindSkinnedBody");
 			}
 			if (appendageCount < 0 || (appendageCount > 0 && _appendageIds == nullptr))
 			{
-				Throw(0, "IDressedDoll::SetDollEntities: the appendage count is %d, but %s. Give the appendage entities and their count, or null and 0 for a doll without appendages", appendageCount, _appendageIds ? "the appendage array is given" : "no appendage array was given");
+				Throw(0, "IDollDresser::SetDollEntities: the appendage count is %d, but %s. Give the appendage entities and their count, or null and 0 for a doll without appendages", appendageCount, _appendageIds ? "the appendage array is given" : "no appendage array was given");
 			}
 			if (bodyId && bodyId != _bodyId)
 			{
@@ -443,7 +443,7 @@ namespace
 			SyncBodyCover();
 		}
 
-		void AddToScene(IDressedDollSceneSink& sink) override
+		void AddToScene(IDollDresserSceneSink& sink) override
 		{
 			if (outfit.isShirtShown && IsShirtCreated())
 			{
@@ -519,7 +519,7 @@ namespace
 			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
 			if (!pose)
 			{
-				Throw(0, "IDressedDoll::UpdateSkinnedShirtSkinLinks: the body entity #%llX has no doll pose. Bind the body to its doll with BindSkinnedBody", (unsigned long long) bodyId.Value());
+				Throw(0, "IDollDresser::UpdateSkinnedShirtSkinLinks: the body entity #%llX has no doll pose. Bind the body to its doll with BindSkinnedBody", (unsigned long long) bodyId.Value());
 			}
 			shirt->UpdateSkinLinks(*pose);
 		}
@@ -531,7 +531,7 @@ namespace
 			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
 			if (!pose)
 			{
-				Throw(0, "IDressedDoll::UpdateTrousersSkinLinks: the body entity #%llX has no doll pose. Bind the body to its doll with BindSkinnedBody", (unsigned long long) bodyId.Value());
+				Throw(0, "IDollDresser::UpdateTrousersSkinLinks: the body entity #%llX has no doll pose. Bind the body to its doll with BindSkinnedBody", (unsigned long long) bodyId.Value());
 			}
 			trousers->UpdateSkinLinks(*pose);
 		}
@@ -565,8 +565,8 @@ namespace
 
 namespace Rococo::Apparel
 {
-	IDressedDoll* CreateDressedDoll(Platform& platform)
+	IDollDresser* CreateDollDresser(Platform& platform)
 	{
-		return new DressedDoll(platform);
+		return new DollDresser(platform);
 	}
 }

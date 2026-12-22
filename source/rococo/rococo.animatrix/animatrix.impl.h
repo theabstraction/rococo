@@ -14,12 +14,12 @@ namespace Rococo::Animatrix
 {
 	// ---- The debug draws of the garments that rococo.apparel.rendering makes for the locomotion stage ----
 
-	// The skin link debug draw, the diagnostic overlay and the snapshot of the skinned shirt that the dressed doll of rococo.apparel.rendering owns.
-	// It draws nothing of the shirt itself: it reads the shirt through dressed->InspectSkinnedShirt(...) and dressed->ShirtEntityId()
+	// The skin link debug draw, the diagnostic overlay and the snapshot of the skinned shirt that the doll dresser of rococo.apparel.rendering owns.
+	// It draws nothing of the shirt itself: it reads the shirt through dresser->InspectSkinnedShirt(...) and dresser->ShirtEntityId()
 	ROCOCO_INTERFACE ISkinnedShirtDebug
 	{
-		// The dressed doll whose shirt is drawn, which must outlive this object, or nullptr for none
-		virtual void SetDressedDoll(Apparel::IDressedDoll* dressed) = 0;
+		// The doll dresser whose shirt is drawn, which must outlive this object, or nullptr for none
+		virtual void SetDollDresser(Apparel::IDollDresser* dresser) = 0;
 		virtual void SetLinkDebugMode(ESkinLinkDebug mode) = 0;
 		[[nodiscard]] virtual ESkinLinkDebug LinkDebugMode() const = 0;
 		// The entity of the rods of the links, while the mode is not Off and the shirt is made
@@ -27,7 +27,7 @@ namespace Rococo::Animatrix
 		virtual void SetDiagOverlay(bool isOn) = 0;
 		[[nodiscard]] virtual bool IsDiagOverlay() const = 0;
 		[[nodiscard]] virtual Components::ROID DiagOverlayEntityId() const = 0;
-		// Draws the links and the overlay for the shirt as posed now, and sets the shirt's transparency while the links show. Call it after the dressed doll's Update.
+		// Draws the links and the overlay for the shirt as posed now, and sets the shirt's transparency while the links show. Call it after the doll dresser's Update.
 		// settings are the animatrix's shirt settings, which the snapshot records
 		virtual void Update(Platform& platform, Components::ROID bodyId, const ShirtSettings& settings) = 0;
 		// Removes the debug entities
@@ -39,14 +39,14 @@ namespace Rococo::Animatrix
 	// meshPrefix is the stage's own, such as animatrix.stage or animatrix.weapons: the debug meshes are named <meshPrefix>.shirt.skinlinks and <meshPrefix>.shirt.diag
 	[[nodiscard]] ISkinnedShirtDebug* CreateSkinnedShirtDebug(cstr meshPrefix);
 
-	// The skin link debug draw of the trousers that the dressed doll of rococo.apparel.rendering owns, read through dressed->InspectTrousers(...) and dressed->TrousersEntityId()
+	// The skin link debug draw of the trousers that the doll dresser of rococo.apparel.rendering owns, read through dresser->InspectTrousers(...) and dresser->TrousersEntityId()
 	ROCOCO_INTERFACE ISkinnedTrousersDebug
 	{
-		virtual void SetDressedDoll(Apparel::IDressedDoll* dressed) = 0;
+		virtual void SetDollDresser(Apparel::IDollDresser* dresser) = 0;
 		virtual void SetLinkDebugMode(ESkinLinkDebug mode) = 0;
 		[[nodiscard]] virtual ESkinLinkDebug LinkDebugMode() const = 0;
 		[[nodiscard]] virtual Components::ROID LinkDebugEntityId() const = 0;
-		// Draws the links for the trousers as posed now, and sets the trousers' transparency while the links show. Call it after the dressed doll's Update
+		// Draws the links for the trousers as posed now, and sets the trousers' transparency while the links show. Call it after the doll dresser's Update
 		virtual void Update(Platform& platform, Components::ROID bodyId) = 0;
 		virtual void Destroy(Platform& platform) = 0;
 		virtual void Free() = 0;
@@ -58,18 +58,18 @@ namespace Rococo::Animatrix
 	// ---- animatrix.soles.cpp ----
 
 	// Gives a garment entity drawn in the doll's model space (the skinned shirt, the skinned trousers and their debug draws) the doll's model matrix and scale as they are now,
-	// so it follows the doll's sole lift, which the dressed doll of rococo.apparel.rendering applies. Call it after the dressed doll's Update: a debug draw updated before the lift would otherwise keep the doll's unlifted placement
+	// so it follows the doll's sole lift, which the doll dresser of rococo.apparel.rendering applies. Call it after the doll dresser's Update: a debug draw updated before the lift would otherwise keep the doll's unlifted placement
 	void FollowDollModel(Components::ROID dollBodyId, Components::ROID garmentId);
 
 	// Moves a garment entity drawn in world space with an identity model matrix (the Cloth mode shirt and its debug draws) up by lift metres along world z
 	void LiftWorldEntity(Components::ROID garmentId, float lift);
 
-	// ---- animatrix.apparel.input.cpp: the animatrix's doll and garment settings as the dressed doll of rococo.apparel.rendering takes them, shared by the locomotion, Weapons and Cloth stages ----
+	// ---- animatrix.apparel.input.cpp: the animatrix's doll and garment settings as the doll dresser of rococo.apparel.rendering takes them, shared by the locomotion, Weapons and Cloth stages ----
 
 	// Copies the doll the animatrix config gives, whether it was read from a doll file or defined inline, into the description rococo.apparel.rendering takes
 	void ToDollDescription(const DollSettings& src, OUT Apparel::DollDescription& dst);
 
-	// Builds the outfit the dressed doll is given from a stage's garment settings, which garments are shown, and which kind of shirt the stage uses
+	// Builds the outfit the doll dresser is given from a stage's garment settings, which garments are shown, and which kind of shirt the stage uses
 	[[nodiscard]] Apparel::DressedOutfit MakeDressedOutfit(const ShirtSettings& shirt, const TrousersSettings& trousers, const SolesSettings& soles, bool isShirtShown, bool isTrousersShown, bool isSolesShown, Apparel::EShirtKind shirtKind);
 
 	// Shared procedural weave shader paths for both skinned and Cloth-mode shirts

@@ -1,6 +1,6 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
-// The covered body of a dressed doll, moved from the locomotion stage of the animatrix (RebuildBodyMesh, SetBodyMesh, ApplyCoveredBodySections and SyncBodyCover in animatrix.stage.cpp):
-// the LOD 0 skin of the body with the triangles the garments cover collapsed, on a mesh of the dressed doll's own, so the doll's shared mesh is unchanged.
+// The covered body of a doll dresser, moved from the locomotion stage of the animatrix (RebuildBodyMesh, SetBodyMesh, ApplyCoveredBodySections and SyncBodyCover in animatrix.stage.cpp):
+// the LOD 0 skin of the body with the triangles the garments cover collapsed, on a mesh of the doll dresser's own, so the doll's shared mesh is unchanged.
 // The body's own mesh is saved from its body component and put back when nothing is covered. The section looks come from the doll description
 
 #include "rococo.apparel.rendering.internal.h"
@@ -120,7 +120,7 @@ namespace
 
 		// Rebuilds the body's LOD 0 skinned renderer mesh from the doll, as the doll house baked it: three vertices a triangle, section by section,
 		// with each covered body triangle collapsed to a point and given one corner's bone weights, so skinning keeps it degenerate
-		void RebuildBodyMesh(const DressedDollBinding& binding, const uint8* covered, int32 coveredCount)
+		void RebuildBodyMesh(const DollDresserBinding& binding, const uint8* covered, int32 coveredCount)
 		{
 			Components::ROID bodyId = binding.bodyId;
 			const DollDescription& doll = *binding.doll;
@@ -241,7 +241,7 @@ namespace
 			shownCovered.clear();
 		}
 
-		void Sync(const DressedDollBinding& binding, const uint8* covered, int32 coveredCount) override
+		void Sync(const DollDresserBinding& binding, const uint8* covered, int32 coveredCount) override
 		{
 			bool wantHidden = covered != nullptr && coveredCount > 0;
 			bool sameBody = hiddenBodyId == binding.bodyId;

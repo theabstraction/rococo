@@ -31,8 +31,8 @@ using namespace Rococo::Animatrix;
 
 namespace
 {
-	// Adds the garment entities of the dressed doll to the stage's scene, as the stage added them before: the shirt as a dynamic object, the trousers and the soles as statics
-	struct GarmentSceneSink final : Apparel::IDressedDollSceneSink
+	// Adds the garment entities of the doll dresser to the stage's scene, as the stage added them before: the shirt as a dynamic object, the trousers and the soles as statics
+	struct GarmentSceneSink final : Apparel::IDollDresserSceneSink
 	{
 		Graphics::ISceneBuilder& sb;
 		Components::ROID shirtId;
@@ -315,10 +315,10 @@ namespace
 		int32 gripsHeld = 0;
 		bool showVolumes = false;
 		bool showShirt = false;
-		// The dressed doll of rococo.apparel.rendering makes, poses and layers the garments of the player fighter, lifts her onto her soles and hides the covered body triangles.
-		// The stage keeps only the debug draws of the garments, and the clothing settings the outfit is made from. The opponent (host) wears no clothes and is given no dressed doll
-		AutoFree<Apparel::IDressedDoll> dressed;
-		bool dressedBodyGiven = false; // The dressed doll has been given the entities of the doll now standing on the stage
+		// The doll dresser of rococo.apparel.rendering makes, poses and layers the garments of the player fighter, lifts her onto her soles and hides the covered body triangles.
+		// The stage keeps only the debug draws of the garments, and the clothing settings the outfit is made from. The opponent (host) wears no clothes and is given no doll dresser
+		AutoFree<Apparel::IDollDresser> dresser;
+		bool dresserBodyGiven = false; // The doll dresser has been given the entities of the doll now standing on the stage
 		AutoFree<ISkinnedShirtDebug> shirt;
 		ShirtSettings shirtSettings;
 		bool showTrousers = false;
@@ -478,11 +478,11 @@ namespace
 			if (!host)
 			{
 				// Only the player fighter wears clothes
-				dressed = Apparel::CreateDressedDoll(platform);
+				dresser = Apparel::CreateDollDresser(platform);
 				shirt = CreateSkinnedShirtDebug("animatrix.weapons");
 				trousers = CreateSkinnedTrousersDebug("animatrix.weapons");
-				shirt->SetDressedDoll(dressed);
-				trousers->SetDressedDoll(dressed);
+				shirt->SetDollDresser(dresser);
+				trousers->SetDollDresser(dresser);
 			}
 			if (host)
 			{
@@ -557,17 +557,17 @@ namespace
 			id = ROID();
 		}
 
-		// ---- The dressed doll of rococo.apparel.rendering ----
+		// ---- The doll dresser of rococo.apparel.rendering ----
 
-		// Gives the dressed doll the doll and the entities of the doll now standing on the stage, after CreateDoll. The opponent wears no clothes, so it is given none
-		void GiveDressedDoll()
+		// Gives the doll dresser the doll and the entities of the doll now standing on the stage, after CreateDoll. The opponent wears no clothes, so it is given none
+		void GiveDollToDresser()
 		{
 			if (host || !hasDoll || !bodyId) return;
 			Apparel::DollDescription description;
 			ToDollDescription(config.doll, OUT description);
-			dressed->SetDollDescription(description);
-			dressed->SetDollEntities(bodyId, appendageIds, appendageEntityCount);
-			dressedBodyGiven = true;
+			dresser->SetDollDescription(description);
+			dresser->SetDollEntities(bodyId, appendageIds, appendageEntityCount);
+			dresserBodyGiven = true;
 		}
 
 		Apparel::DressedOutfit CurrentOutfit() const
@@ -575,16 +575,16 @@ namespace
 			return MakeDressedOutfit(shirtSettings, trousersSettings, solesSettings, showShirt, showTrousers, showSoles, Apparel::EShirtKind::Skinned);
 		}
 
-		bool IsShirtCreated() const { return dressedBodyGiven && (bool)dressed->ShirtEntityId(); }
-		bool IsTrousersCreated() const { return dressedBodyGiven && showTrousers && (bool)dressed->TrousersEntityId(); }
+		bool IsShirtCreated() const { return dresserBodyGiven && (bool)dresser->ShirtEntityId(); }
+		bool IsTrousersCreated() const { return dresserBodyGiven && showTrousers && (bool)dresser->TrousersEntityId(); }
 
-		// Gives the dressed doll the clothing as it is now, and updates it: it makes the garments that changed, layers the shirt with the trousers, poses them,
+		// Gives the doll dresser the clothing as it is now, and updates it: it makes the garments that changed, layers the shirt with the trousers, poses them,
 		// lifts the doll onto its soles and hides the body triangles the garments cover. The debug draws are then drawn for the garments as posed and lifted
-		void UpdateDressed()
+		void UpdateDresser()
 		{
-			if (host || !isActive || !hasDoll || !dressedBodyGiven) return;
-			dressed->SetOutfit(CurrentOutfit());
-			dressed->Update(0.0f);
+			if (host || !isActive || !hasDoll || !dresserBodyGiven) return;
+			dresser->SetOutfit(CurrentOutfit());
+			dresser->Update(0.0f);
 			shirt->Update(platform, bodyId, shirtSettings);
 			trousers->Update(platform, bodyId);
 			FollowDollModel(bodyId, shirt->LinkDebugEntityId());
@@ -600,14 +600,14 @@ namespace
 			{
 				shirt->Destroy(platform);
 				trousers->Destroy(platform);
-				// The dressed doll takes its garments away and puts the body's own mesh back while the body is still there
-				if (bodyId && platform.world.ECS.IsActive(bodyId) && dressedBodyGiven)
+				// The doll dresser takes its garments away and puts the body's own mesh back while the body is still there
+				if (bodyId && platform.world.ECS.IsActive(bodyId) && dresserBodyGiven)
 				{
 					Apparel::DressedOutfit none;
-					dressed->SetOutfit(none);
-					dressed->Update(0.0f);
+					dresser->SetOutfit(none);
+					dresser->Update(0.0f);
 				}
-				dressedBodyGiven = false;
+				dresserBodyGiven = false;
 			}
 			Deprecate(bodyId);
 			for (int32 i = 0; i < appendageEntityCount; i++)
@@ -1294,11 +1294,11 @@ namespace
 				{
 					sb.AddDynamicObject(appendageIds[i]);
 				}
-				// The garments the dressed doll shows: the shirt, the trousers and the soles
-				if (!host && dressedBodyGiven)
+				// The garments the doll dresser shows: the shirt, the trousers and the soles
+				if (!host && dresserBodyGiven)
 				{
-					GarmentSceneSink sink(sb, dressed->ShirtEntityId());
-					dressed->AddToScene(sink);
+					GarmentSceneSink sink(sb, dresser->ShirtEntityId());
+					dresser->AddToScene(sink);
 				}
 				if (!host && showTrousers && trousers->LinkDebugEntityId())
 				{
@@ -1316,7 +1316,7 @@ namespace
 			if (isDead)
 			{
 				StepDead(dt);
-				UpdateDressed();
+				UpdateDresser();
 				return;
 			}
 			auto* target = Target();
@@ -1326,7 +1326,7 @@ namespace
 			{
 				AdvanceFighter(dt);
 				PoseAt(dt);
-				UpdateDressed();
+				UpdateDresser();
 			}
 		}
 
@@ -3986,8 +3986,8 @@ namespace
 
 			ApplyTransparency();
 			ResetToStance();
-			GiveDressedDoll();
-			UpdateDressed();
+			GiveDollToDresser();
+			UpdateDresser();
 			if (!host)
 			{
 				if (dummyMode == EDummyMode::Opponent) CreateOpponent();
@@ -4105,7 +4105,7 @@ namespace
 				if (showVolumes) BuildVolumesMesh();
 				ApplyTransparency();
 			}
-			UpdateDressed(); // Showing the volumes makes her body see through, which changes whether the garments hide the body triangles they cover
+			UpdateDresser(); // Showing the volumes makes her body see through, which changes whether the garments hide the body triangles they cover
 			if (opponent) opponent->SetShowVolumes(isShown);
 			if (isActive && !host) RebuildSceneList();
 		}
@@ -4129,8 +4129,8 @@ namespace
 				return;
 			}
 			if (!isActive || !hasDoll) return;
-			// The dressed doll makes the shirt again only when its shape changed, and otherwise puts the new colours, gloss, weave and mesh density on the existing shirt
-			UpdateDressed();
+			// The doll dresser makes the shirt again only when its shape changed, and otherwise puts the new colours, gloss, weave and mesh density on the existing shirt
+			UpdateDresser();
 			if (geometryChanged || !wasCreated) RebuildSceneList();
 		}
 
@@ -4140,7 +4140,7 @@ namespace
 			showShirt = isShown;
 			if (isActive && hasDoll)
 			{
-				UpdateDressed();
+				UpdateDresser();
 				RebuildSceneList();
 			}
 		}
@@ -4149,7 +4149,7 @@ namespace
 		{
 			trouserSkinLinkDebug = clamp(mode, 0, 2);
 			if (!host) trousers->SetLinkDebugMode((ESkinLinkDebug)trouserSkinLinkDebug);
-			UpdateDressed();
+			UpdateDresser();
 			RebuildSceneList();
 		}
 
@@ -4157,16 +4157,16 @@ namespace
 		{
 			if (host || showSoles == isShown) return;
 			showSoles = isShown;
-			UpdateDressed();
+			UpdateDresser();
 			if (isActive) RebuildSceneList();
 		}
 
 		void SetSolesSettings(const SolesSettings& settings) override
 		{
 			if (host) return;
-			// The dressed doll decides from the settings whether the soles are made again or only given their new appearance
+			// The doll dresser decides from the settings whether the soles are made again or only given their new appearance
 			solesSettings = settings;
-			UpdateDressed();
+			UpdateDresser();
 			if (isActive) RebuildSceneList();
 		}
 
@@ -4176,7 +4176,7 @@ namespace
 			showTrousers = isShown;
 			if (isActive && hasDoll)
 			{
-				UpdateDressed();
+				UpdateDresser();
 				RebuildSceneList();
 			}
 		}
@@ -4193,7 +4193,7 @@ namespace
 				return;
 			}
 			if (!isActive || !hasDoll) return;
-			UpdateDressed();
+			UpdateDresser();
 			if (geometryChanged || !wasCreated) RebuildSceneList();
 		}
 

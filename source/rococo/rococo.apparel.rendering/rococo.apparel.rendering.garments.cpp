@@ -1,5 +1,5 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
-// The garments of a dressed doll: the skinned shirt, the skinned trousers, the soles and the live-physics shirt, moved from the animatrix
+// The garments of a doll dresser: the skinned shirt, the skinned trousers, the soles and the live-physics shirt, moved from the animatrix
 // (animatrix.skinned.shirt.cpp, animatrix.skinned.trousers.cpp, animatrix.soles.cpp, animatrix.apparel.input.cpp and animatrix.cloth.stage.cpp).
 // The drafting, settling, skinning, physics and layering are the work of rococo.apparel. This file finds the doll in the ECS, builds and poses the renderer meshes
 // from the draw corners rococo.apparel gives, and owns the garments' entities. The debug draws stay in the animatrix
@@ -171,7 +171,7 @@ namespace
 	}
 
 	// Makes the garment's entity with a body component, placed as the doll's body is, and drawn with the mesh meshName
-	Components::ROID CreateGarmentEntity(Platform& platform, cstr what, cstr meshName, const DressedDollBinding& binding)
+	Components::ROID CreateGarmentEntity(Platform& platform, cstr what, cstr meshName, const DollDresserBinding& binding)
 	{
 		Components::ROID id = platform.world.ECS.NewROID();
 		auto garmentBody = Components::API::ForIBodyComponent::Add(id);
@@ -193,7 +193,7 @@ namespace
 	{
 		if (!bodyId)
 		{
-			Throw(0, "The %s %s is made, but no body entity was given to pose it from. Give the dressed doll its body with SetDollEntities", what, meshName, (unsigned long long) bodyId.Value());
+			Throw(0, "The %s %s is made, but no body entity was given to pose it from. Give the doll dresser its body with SetDollEntities", what, meshName, (unsigned long long) bodyId.Value());
 		}
 		auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
 		auto* pose = skeleton ? skeleton->DollPose() : nullptr;
@@ -298,13 +298,13 @@ namespace
 			if (geometry) geometry->Clear();
 		}
 
-		void Create(const DressedDollBinding& binding, const ShirtSettings& shirtSettings) override
+		void Create(const DollDresserBinding& binding, const ShirtSettings& shirtSettings) override
 		{
 			Destroy();
 			cstr owner = binding.owner;
 			if (!binding.bodyId)
 			{
-				Throw(0, "The shirt of %s cannot be made for the body %s: no body entity was given. Give the dressed doll its body with SetDollEntities", owner, binding.doll->body.c_str());
+				Throw(0, "The shirt of %s cannot be made for the body %s: no body entity was given. Give the doll dresser its body with SetDollEntities", owner, binding.doll->body.c_str());
 			}
 			HString name;
 			Strings::Format(name, "%s.shirt", owner);
@@ -489,12 +489,12 @@ namespace
 			if (geometry) geometry->Clear();
 		}
 
-		void Create(const DressedDollBinding& binding, const TrousersSettings& trousersSettings) override
+		void Create(const DollDresserBinding& binding, const TrousersSettings& trousersSettings) override
 		{
 			Destroy();
 			if (!binding.bodyId)
 			{
-				Throw(0, "The trousers of %s cannot be made for the body %s: no body entity was given. Give the dressed doll its body with SetDollEntities", binding.owner, binding.doll->body.c_str());
+				Throw(0, "The trousers of %s cannot be made for the body %s: no body entity was given. Give the doll dresser its body with SetDollEntities", binding.owner, binding.doll->body.c_str());
 			}
 			HString name;
 			Strings::Format(name, "%s.trousers", binding.owner);
@@ -628,12 +628,12 @@ namespace
 			if (geometry) geometry->Clear();
 		}
 
-		void Create(const DressedDollBinding& binding, const SolesSettings& solesSettings) override
+		void Create(const DollDresserBinding& binding, const SolesSettings& solesSettings) override
 		{
 			Destroy();
 			if (!binding.bodyId)
 			{
-				Throw(0, "The soles of %s cannot be made for the body %s: no body entity was given. Give the dressed doll its body with SetDollEntities", binding.owner, binding.doll->body.c_str());
+				Throw(0, "The soles of %s cannot be made for the body %s: no body entity was given. Give the doll dresser its body with SetDollEntities", binding.owner, binding.doll->body.c_str());
 			}
 			HString name;
 			Strings::Format(name, "%s.soles", binding.owner);
@@ -696,7 +696,7 @@ namespace
 
 namespace Rococo::Apparel
 {
-	void GatherDollApparelInput(const DressedDollBinding& binding, std::vector<const Dolls::Geometry::ISubModel*>& appendageModels, OUT DollApparelInput& input)
+	void GatherDollApparelInput(const DollDresserBinding& binding, std::vector<const Dolls::Geometry::ISubModel*>& appendageModels, OUT DollApparelInput& input)
 	{
 		const DollDescription& doll = *binding.doll;
 		Components::ROID bodyId = binding.bodyId;
@@ -705,11 +705,11 @@ namespace Rococo::Apparel
 		auto* pose = skeleton ? skeleton->DollPose() : nullptr;
 		if (!skeleton)
 		{
-			Throw(0, "The dressed doll %s: the body %s, entity #%llX, has no skeleton component. Give the dressed doll the entity of a skinned body with SetDollEntities", binding.owner, doll.body.c_str(), (unsigned long long) bodyId.Value());
+			Throw(0, "The doll dresser %s: the body %s, entity #%llX, has no skeleton component. Give the doll dresser the entity of a skinned body with SetDollEntities", binding.owner, doll.body.c_str(), (unsigned long long) bodyId.Value());
 		}
 		if (!subModel || !pose)
 		{
-			Throw(0, "The dressed doll %s: the body %s, entity #%llX, has not been bound to a doll. Bind it to its doll with BindSkinnedBody", binding.owner, doll.body.c_str(), (unsigned long long) bodyId.Value());
+			Throw(0, "The doll dresser %s: the body %s, entity #%llX, has not been bound to a doll. Bind it to its doll with BindSkinnedBody", binding.owner, doll.body.c_str(), (unsigned long long) bodyId.Value());
 		}
 		appendageModels.assign((size_t)max(binding.appendageCount, 0), nullptr);
 		for (int32 i = 0; binding.appendageIds && i < binding.appendageCount; i++)
@@ -720,7 +720,7 @@ namespace Rococo::Apparel
 			if (!appendageModel)
 			{
 				cstr appendageName = i < doll.appendageCount ? doll.appendages[i].c_str() : "";
-				Throw(0, "The dressed doll %s: the appendage %s, entity #%llX, of the body %s has no skeleton sub model. Bind it to the doll with BindSkinnedBody", binding.owner, appendageName, (unsigned long long) binding.appendageIds[i].Value(), doll.body.c_str());
+				Throw(0, "The doll dresser %s: the appendage %s, entity #%llX, of the body %s has no skeleton sub model. Bind it to the doll with BindSkinnedBody", binding.owner, appendageName, (unsigned long long) binding.appendageIds[i].Value(), doll.body.c_str());
 			}
 			appendageModels[(size_t)i] = appendageModel;
 		}

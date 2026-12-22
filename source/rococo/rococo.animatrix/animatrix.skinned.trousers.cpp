@@ -13,10 +13,10 @@
 
 namespace Rococo::Animatrix
 {
-	// The skin link debug draw of the trousers that the dressed doll of rococo.apparel.rendering owns
+	// The skin link debug draw of the trousers that the doll dresser of rococo.apparel.rendering owns
 	class SkinnedTrousersDebug final : public ISkinnedTrousersDebug
 	{
-		Apparel::IDressedDoll* dressed = nullptr;
+		Apparel::IDollDresser* dresser = nullptr;
 		ESkinLinkDebug linkDebugMode = ESkinLinkDebug::Off;
 		Components::ROID debugEntityId;
 
@@ -24,7 +24,7 @@ namespace Rococo::Animatrix
 
 		bool IsTrousersCreated() const
 		{
-			return dressed && (bool)dressed->TrousersEntityId();
+			return dresser && (bool)dresser->TrousersEntityId();
 		}
 
 	public:
@@ -37,9 +37,9 @@ namespace Rococo::Animatrix
 			Strings::Format(linkMesh, "%s.trousers.skinlinks", meshPrefix);
 		}
 
-		void SetDressedDoll(Apparel::IDressedDoll* _dressed) override
+		void SetDollDresser(Apparel::IDollDresser* _dresser) override
 		{
-			dressed = _dressed;
+			dresser = _dresser;
 		}
 
 		void SetLinkDebugMode(ESkinLinkDebug mode) override
@@ -47,7 +47,7 @@ namespace Rococo::Animatrix
 			linkDebugMode = mode;
 			if (linkDebugMode == ESkinLinkDebug::Off && IsTrousersCreated())
 			{
-				auto trousersBody = Components::API::ForIBodyComponent::Get(dressed->TrousersEntityId());
+				auto trousersBody = Components::API::ForIBodyComponent::Get(dresser->TrousersEntityId());
 				if (trousersBody) trousersBody->SetTransparency(0.0f);
 			}
 		}
@@ -71,12 +71,12 @@ namespace Rococo::Animatrix
 				Throw(0, "ISkinnedTrousersDebug::Update: the trousers are created, but no body entity was given to draw their skin links from");
 			}
 
-			auto trousersBody = Components::API::ForIBodyComponent::Get(dressed->TrousersEntityId());
+			auto trousersBody = Components::API::ForIBodyComponent::Get(dresser->TrousersEntityId());
 			if (trousersBody) trousersBody->SetTransparency(linkDebugMode != ESkinLinkDebug::Off ? SkinLinks::SHIRT_LINK_TRANSPARENCY : 0.0f);
 
 			if (linkDebugMode != ESkinLinkDebug::Off)
 			{
-				dressed->UpdateTrousersSkinLinks();
+				dresser->UpdateTrousersSkinLinks();
 			}
 
 			struct Inspector final : Apparel::ISkinnedTrousersInspector
@@ -103,7 +103,7 @@ namespace Rococo::Animatrix
 				}
 			} inspector{ *this, platform, bodyId };
 
-			if (!dressed->InspectTrousers(inspector))
+			if (!dresser->InspectTrousers(inspector))
 			{
 				SkinLinks::DestroyMesh(platform, debugEntityId);
 			}

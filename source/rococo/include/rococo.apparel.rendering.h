@@ -1,9 +1,9 @@
 // Copyright (c)2026 Mark Anthony Taylor. Email: mark.anthony.taylor@gmail.com. All rights reserved.
 #pragma once
 
-// rococo.apparel.rendering (rococo.apparel.rendering.dll): the dressed doll as a whole, from the doll SEXML to the garment entities an mplat app adds to its scene.
+// rococo.apparel.rendering (rococo.apparel.rendering.dll): the doll dresser as a whole, from the doll SEXML to the garment entities an mplat app adds to its scene.
 // The app names the doll SEXML as the animatrix does, or gives the doll description of an animatrix config that defines its doll inline. It sets the outfit, the wind of the live-physics shirt
-// and the doll's placement, and calls Update each frame. The dressed doll makes and poses the garments, layers the shirt with the trousers, lifts the doll onto its soles and hides the body
+// and the doll's placement, and calls Update each frame. The doll dresser makes and poses the garments, layers the shirt with the trousers, lifts the doll onto its soles and hides the body
 // triangles the garments cover. The app adds the garment entities to its own scene through a sink, as the app rebuilds its scene list
 
 #include <rococo.apparel.h>
@@ -100,33 +100,33 @@ namespace Rococo::Apparel
 		EShirtKind shirtKind = EShirtKind::Skinned;
 	};
 
-	// ---- The dressed doll ----
+	// ---- The doll dresser ----
 
-	// Receives the garment entities of a dressed doll, so the app adds them to its own scene
-	ROCOCO_INTERFACE IDressedDollSceneSink
+	// Receives the garment entities of a doll dresser, so the app adds them to its own scene
+	ROCOCO_INTERFACE IDollDresserSceneSink
 	{
 		virtual void AddGarment(Components::ROID garmentId) = 0;
 	};
 
-	// Inspects the skinned shirt geometry of a dressed doll for debug draws, overlays and snapshots without taking a pointer to internal state
+	// Inspects the skinned shirt geometry of a doll dresser for debug draws, overlays and snapshots without taking a pointer to internal state
 	ROCOCO_INTERFACE ISkinnedShirtInspector
 	{
 		virtual void OnSkinnedShirt(const ISkinnedShirtGeometry& shirt) = 0;
 	};
 
-	// Inspects the trousers geometry of a dressed doll for debug draws without taking a pointer to internal state
+	// Inspects the trousers geometry of a doll dresser for debug draws without taking a pointer to internal state
 	ROCOCO_INTERFACE ISkinnedTrousersInspector
 	{
 		virtual void OnSkinnedTrousers(const ISkinnedTrousersGeometry& trousers) = 0;
 	};
 
-	// Inspects the live-physics shirt geometry of a dressed doll for debug draws, overlays, wireframe, snapshots and telemetry without taking a pointer to internal state
+	// Inspects the live-physics shirt geometry of a doll dresser for debug draws, overlays, wireframe, snapshots and telemetry without taking a pointer to internal state
 	ROCOCO_INTERFACE IClothShirtInspector
 	{
 		virtual void OnClothShirt(const IClothShirtGeometry& shirt) = 0;
 	};
 
-	ROCOCO_INTERFACE IDressedDoll
+	ROCOCO_INTERFACE IDollDresser
 	{
 		// Loads the doll SEXML. A name that starts with ! or # is a ping path, as it is. Any other name is a doll file in the doll folder:
 		// marysue is !animatrix/dolls/marysue.doll.sexml, and marysue.doll.sexml is the same file. Replaces any doll loaded before
@@ -136,7 +136,7 @@ namespace Rococo::Apparel
 		// The description is copied
 		virtual void SetDollDescription(const DollDescription& doll) = 0;
 
-		// Gives the dressed doll the entity of the doll's body and the entities of its appendages, in the order of the doll description's appendages,
+		// Gives the doll dresser the entity of the doll's body and the entities of its appendages, in the order of the doll description's appendages,
 		// bound to the doll with BindSkinnedBody. The garments are made again by the next Update. The appendage array is copied
 		virtual void SetDollEntities(Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount) = 0;
 
@@ -158,12 +158,12 @@ namespace Rococo::Apparel
 		// round the new placement. The skinned garments follow the body's model matrix as it is, so they do not use it
 		virtual void SetPlacement(const Matrix4x4& dollModel) = 0;
 
-		// Advances the dressed doll by dt seconds: makes the garments that changed, advances the live-physics shirt, applies the outfit order,
+		// Advances the doll dresser by dt seconds: makes the garments that changed, advances the live-physics shirt, applies the outfit order,
 		// poses the garments, lifts the doll onto its soles and hides the body triangles the garments cover
 		virtual void Update(float dt) = 0;
 
 		// Gives the garment entities that are shown to the sink, which adds them to the app's scene
-		virtual void AddToScene(IDressedDollSceneSink& sink) = 0;
+		virtual void AddToScene(IDollDresserSceneSink& sink) = 0;
 
 		// How far the soles raise the doll, metres, or 0 when no soles are worn
 		[[nodiscard]] virtual float SoleLift() const = 0;
@@ -195,7 +195,7 @@ namespace Rococo::Apparel
 		virtual void Free() = 0;
 	};
 
-	// Makes a dressed doll with no doll loaded. platform must outlive the dressed doll: it gives the installation that loads the doll files,
+	// Makes a doll dresser with no doll loaded. platform must outlive the doll dresser: it gives the installation that loads the doll files,
 	// the meshes, the ECS and the renderer
-	[[nodiscard]] ROCOCO_APPAREL_RENDERING_API IDressedDoll* CreateDressedDoll(Platform& platform);
+	[[nodiscard]] ROCOCO_APPAREL_RENDERING_API IDollDresser* CreateDollDresser(Platform& platform);
 }

@@ -177,10 +177,10 @@ namespace Rococo::Animatrix
 		}
 	}
 
-	// The debug draws of the skinned shirt that the dressed doll of rococo.apparel.rendering owns: the skin links, the diagnostic overlay and the snapshot
+	// The debug draws of the skinned shirt that the doll dresser of rococo.apparel.rendering owns: the skin links, the diagnostic overlay and the snapshot
 	class SkinnedShirtDebug final : public ISkinnedShirtDebug
 	{
-		Apparel::IDressedDoll* dressed = nullptr;
+		Apparel::IDollDresser* dresser = nullptr;
 		ESkinLinkDebug linkDebugMode = ESkinLinkDebug::Off;
 		Components::ROID debugEntityId;
 		bool isDiagOverlay = false;
@@ -191,7 +191,7 @@ namespace Rococo::Animatrix
 
 		bool IsShirtCreated() const
 		{
-			return dressed && (bool)dressed->ShirtEntityId();
+			return dresser && (bool)dresser->ShirtEntityId();
 		}
 
 	public:
@@ -205,9 +205,9 @@ namespace Rococo::Animatrix
 			Strings::Format(diagMesh, "%s.shirt.diag", meshPrefix);
 		}
 
-		void SetDressedDoll(Apparel::IDressedDoll* _dressed) override
+		void SetDollDresser(Apparel::IDollDresser* _dresser) override
 		{
-			dressed = _dressed;
+			dresser = _dresser;
 		}
 
 		void SetLinkDebugMode(ESkinLinkDebug mode) override
@@ -215,7 +215,7 @@ namespace Rococo::Animatrix
 			linkDebugMode = mode;
 			if (linkDebugMode == ESkinLinkDebug::Off && IsShirtCreated())
 			{
-				auto shirtBody = Components::API::ForIBodyComponent::Get(dressed->ShirtEntityId());
+				auto shirtBody = Components::API::ForIBodyComponent::Get(dresser->ShirtEntityId());
 				if (shirtBody) shirtBody->SetTransparency(0.0f);
 			}
 		}
@@ -255,12 +255,12 @@ namespace Rococo::Animatrix
 			}
 
 			auto dollBody = Components::API::ForIBodyComponent::Get(bodyId);
-			auto shirtBody = Components::API::ForIBodyComponent::Get(dressed->ShirtEntityId());
+			auto shirtBody = Components::API::ForIBodyComponent::Get(dresser->ShirtEntityId());
 			if (shirtBody) shirtBody->SetTransparency(linkDebugMode != ESkinLinkDebug::Off ? SkinLinks::SHIRT_LINK_TRANSPARENCY : 0.0f);
 
 			if (linkDebugMode != ESkinLinkDebug::Off || isDiagOverlay)
 			{
-				dressed->UpdateSkinnedShirtSkinLinks();
+				dresser->UpdateSkinnedShirtSkinLinks();
 			}
 
 			struct Inspector final : Apparel::ISkinnedShirtInspector
@@ -301,7 +301,7 @@ namespace Rococo::Animatrix
 				}
 			} inspector{ *this, platform, bodyId };
 
-			if (!dressed->InspectSkinnedShirt(inspector))
+			if (!dresser->InspectSkinnedShirt(inspector))
 			{
 				SkinLinks::DestroyMesh(platform, debugEntityId);
 				ShirtDiag::DestroyOverlayMesh(platform, diagOverlayEntityId);
@@ -340,7 +340,7 @@ namespace Rococo::Animatrix
 				}
 			} inspector{ settings, (int32)linkDebugMode, dollName, outPath, outPathCapacity, outError, outErrorCapacity };
 
-			if (!dressed->InspectSkinnedShirt(inspector))
+			if (!dresser->InspectSkinnedShirt(inspector))
 			{
 				if (outError && outErrorCapacity > 0) Strings::SafeFormat(outError, outErrorCapacity, "runner shirt is not active");
 				return false;

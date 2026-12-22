@@ -2,7 +2,7 @@
 #include "animatrix.impl.h"
 #include <algorithm>
 
-// Helpers that turn the animatrix's own doll and garment settings into what the dressed doll of rococo.apparel.rendering takes, shared by the locomotion, Weapons and Cloth stages
+// Helpers that turn the animatrix's own doll and garment settings into what the doll dresser of rococo.apparel.rendering takes, shared by the locomotion, Weapons and Cloth stages
 
 namespace Rococo::Animatrix
 {
@@ -49,7 +49,7 @@ namespace Rococo::Animatrix
 		for (int32 i = 0; i < dst.capsuleCount; i++) dst.capsules[i] = src.weaponRig.capsules[i];
 	}
 
-	// Builds the outfit the dressed doll is given from a stage's garment settings, which garments are shown, and which kind of shirt the stage uses
+	// Builds the outfit the doll dresser is given from a stage's garment settings, which garments are shown, and which kind of shirt the stage uses
 	Apparel::DressedOutfit MakeDressedOutfit(const ShirtSettings& shirt, const TrousersSettings& trousers, const SolesSettings& soles, bool isShirtShown, bool isTrousersShown, bool isSolesShown, Apparel::EShirtKind shirtKind)
 	{
 		Apparel::DressedOutfit o;

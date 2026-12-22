@@ -14,7 +14,7 @@ namespace Rococo::Apparel
 	// Parses the text of a doll SEXML, named name in the error messages, into doll. Throws Rococo::Throw when the text is not a doll file that can be used
 	void ParseDollSexml(cstr name, cstr sexmlText, DollDescription& doll);
 
-	// Throws Rococo::Throw when the description lacks what a dressed doll needs: its path, its body and its leg chains
+	// Throws Rococo::Throw when the description lacks what a doll dresser needs: its path, its body and its leg chains
 	void RequireDollDescription(cstr name, const DollDescription& doll);
 
 	// The ping path of the doll SEXML named as the animatrix names it: a name that starts with ! or # as it is, else !animatrix/dolls/<name>.doll.sexml
@@ -23,28 +23,28 @@ namespace Rococo::Apparel
 	// Loads and parses the doll SEXML at the ping path. Throws Rococo::Throw, saying how to fix it, when the file cannot be loaded or is not a doll file that can be used
 	void LoadDollDescription(IO::IInstallation& installation, cstr pingPath, DollDescription& doll);
 
-	// ---- The garments of a dressed doll (rococo.apparel.rendering.garments.cpp) ----
+	// ---- The garments of a doll dresser (rococo.apparel.rendering.garments.cpp) ----
 
-	// The doll a dressed doll's garments are fitted to: its description and the ECS entities of its body and appendages
-	struct DressedDollBinding
+	// The doll a doll dresser's garments are fitted to: its description and the ECS entities of its body and appendages
+	struct DollDresserBinding
 	{
 		const DollDescription* doll = nullptr;
 		Components::ROID bodyId;
 		const Components::ROID* appendageIds = nullptr;
 		int32 appendageCount = 0;
-		cstr owner = "";   // The dressed doll, for mesh names: apparel.rendering.<n>
+		cstr owner = "";   // The doll dresser, for mesh names: apparel.rendering.<n>
 	};
 
 	// Finds the doll in the ECS and fills input for rococo.apparel, as the animatrix's GatherDollApparelInput does: the body's sub model and pose,
 	// and the appendages' sub models, leaving hair out. appendageModels keeps the pointers input.appendages refers to
-	void GatherDollApparelInput(const DressedDollBinding& binding, std::vector<const Dolls::Geometry::ISubModel*>& appendageModels, OUT DollApparelInput& input);
+	void GatherDollApparelInput(const DollDresserBinding& binding, std::vector<const Dolls::Geometry::ISubModel*>& appendageModels, OUT DollApparelInput& input);
 
 	// The skinned shirt: drafted and settled once in the bind pose, skinned to the body, and posed with the doll's pose
 	ROCOCO_INTERFACE IDressedSkinnedShirt
 	{
 		[[nodiscard]] virtual bool IsCreated() const = 0;
 		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
-		virtual void Create(const DressedDollBinding& binding, const ShirtSettings& settings) = 0;
+		virtual void Create(const DollDresserBinding& binding, const ShirtSettings& settings) = 0;
 		// Takes the colours, gloss, weave and mesh density of the settings on the existing shirt, without drafting or settling it again
 		virtual void SetAppearance(const ShirtSettings& settings) = 0;
 		virtual void Update(Components::ROID bodyId) = 0;
@@ -61,7 +61,7 @@ namespace Rococo::Apparel
 	{
 		[[nodiscard]] virtual bool IsCreated() const = 0;
 		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
-		virtual void Create(const DressedDollBinding& binding, const TrousersSettings& settings) = 0;
+		virtual void Create(const DollDresserBinding& binding, const TrousersSettings& settings) = 0;
 		// Takes the colour, gloss and weave of the settings on the existing trousers, without drafting them again
 		virtual void SetAppearance(const TrousersSettings& settings) = 0;
 		virtual void Update(Components::ROID bodyId) = 0;
@@ -79,7 +79,7 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual bool IsCreated() const = 0;
 		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
 		[[nodiscard]] virtual float LiftHeight() const = 0;
-		virtual void Create(const DressedDollBinding& binding, const SolesSettings& settings) = 0;
+		virtual void Create(const DollDresserBinding& binding, const SolesSettings& settings) = 0;
 		// Takes the colours and gloss of the settings on the existing soles, without building them again
 		virtual void SetAppearance(const SolesSettings& settings) = 0;
 		virtual void Update(Components::ROID bodyId) = 0;
@@ -92,11 +92,11 @@ namespace Rococo::Apparel
 	ROCOCO_INTERFACE IDressedClothShirt
 	{
 		// Sets the doll, in the world where model places it, that the shirt is drafted to
-		virtual void SetDoll(const DressedDollBinding& binding, const Matrix4x4& model) = 0;
+		virtual void SetDoll(const DollDresserBinding& binding, const Matrix4x4& model) = 0;
 		virtual void ClearDoll() = 0;
 
 		// Drafts and builds the shirt. Computes which LOD 0 body triangles it covers, from the shirt as drafted, before any Advance
-		virtual void Create(const DressedDollBinding& binding, const ShirtSettings& settings) = 0;
+		virtual void Create(const DollDresserBinding& binding, const ShirtSettings& settings) = 0;
 		// Takes the colours, gloss and weave of the settings on the existing shirt, without drafting it again or restarting the physics
 		virtual void SetAppearance(const ShirtSettings& settings) = 0;
 		virtual void Destroy() = 0;
@@ -140,14 +140,14 @@ namespace Rococo::Apparel
 
 	// ---- The covered body (rococo.apparel.rendering.covered.cpp) ----
 
-	// Hides the body triangles the garments cover, on a covered mesh of the dressed doll's own, and restores the body's own mesh when nothing is covered
+	// Hides the body triangles the garments cover, on a covered mesh of the doll dresser's own, and restores the body's own mesh when nothing is covered
 	ROCOCO_INTERFACE IDressedCoveredBody
 	{
 		// The body entity changed, or the doll was loaded again: forget the saved mesh of the old body
 		virtual void Reset() = 0;
 
 		// covered marks the LOD 0 body triangles to hide, in the order BuildCoveredBodySkin takes them, or null when nothing is covered
-		virtual void Sync(const DressedDollBinding& binding, const uint8* covered, int32 coveredCount) = 0;
+		virtual void Sync(const DollDresserBinding& binding, const uint8* covered, int32 coveredCount) = 0;
 
 		// Puts the body's own mesh back, if the covered mesh is on it
 		virtual void Restore(Components::ROID bodyId) = 0;
