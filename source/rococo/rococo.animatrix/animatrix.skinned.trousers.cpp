@@ -79,31 +79,21 @@ namespace Rococo::Animatrix
 				dresser->UpdateTrousersSkinLinks();
 			}
 
-			struct Inspector final : Apparel::ISkinnedTrousersInspector
+			if (!dresser->InspectTrousers([&](const Apparel::ISkinnedTrousersGeometry& geometry)
 			{
-				SkinnedTrousersDebug& self;
-				Platform& platform;
-				Components::ROID bodyId;
-				Inspector(SkinnedTrousersDebug& _self, Platform& _platform, Components::ROID _bodyId) : self(_self), platform(_platform), bodyId(_bodyId) {}
-
-				void OnSkinnedTrousers(const Apparel::ISkinnedTrousersGeometry& geometry) override
+				auto dollBody = Components::API::ForIBodyComponent::Get(bodyId);
+				auto links = geometry.GetSkinLinkData();
+				if (linkDebugMode != ESkinLinkDebug::Off && links.linkCount > 0)
 				{
-					auto dollBody = Components::API::ForIBodyComponent::Get(bodyId);
-					auto links = geometry.GetSkinLinkData();
-					if (self.linkDebugMode != ESkinLinkDebug::Off && links.linkCount > 0)
+					SkinLinks::BuildMesh(platform, linkMesh.c_str(), linkDebugMode, links.links, links.linkCount, links.clothPositions, links.clothCount, links.bodyPositions, links.bodyCount, links.bodyTriangles, links.bodyTriangleCount, debugEntityId);
+					auto debugBody = Components::API::ForIBodyComponent::Get(debugEntityId);
+					if (debugBody)
 					{
-						SkinLinks::BuildMesh(platform, self.linkMesh.c_str(), self.linkDebugMode, links.links, links.linkCount, links.clothPositions, links.clothCount, links.bodyPositions, links.bodyCount, links.bodyTriangles, links.bodyTriangleCount, self.debugEntityId);
-						auto debugBody = Components::API::ForIBodyComponent::Get(self.debugEntityId);
-						if (debugBody)
-						{
-							debugBody->SetModelMatrix(dollBody ? dollBody->Model() : Matrix4x4::Identity());
-							debugBody->SetScale(dollBody ? dollBody->Scale() : Vec3{ 1, 1, 1 });
-						}
+						debugBody->SetModelMatrix(dollBody ? dollBody->Model() : Matrix4x4::Identity());
+						debugBody->SetScale(dollBody ? dollBody->Scale() : Vec3{ 1, 1, 1 });
 					}
 				}
-			} inspector{ *this, platform, bodyId };
-
-			if (!dresser->InspectTrousers(inspector))
+			}))
 			{
 				SkinLinks::DestroyMesh(platform, debugEntityId);
 			}

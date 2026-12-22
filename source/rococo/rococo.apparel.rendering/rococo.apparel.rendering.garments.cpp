@@ -269,9 +269,9 @@ namespace
 		Components::ROID EntityId() const override { return IsCreated() ? entityId : Components::ROID(); }
 		ISkinnedShirtGeometry* Geometry() override { return geometry; }
 
-		void InspectGeometry(ISkinnedShirtInspector& inspector) const override
+		void InspectGeometry(Rococo::Function<void(const ISkinnedShirtGeometry&)> lambda) const override
 		{
-			if (geometry) inspector.OnSkinnedShirt(*static_cast<const ISkinnedShirtGeometry*>(geometry));
+			if (geometry) lambda(*geometry);
 		}
 
 		void UpdateSkinLinks(Dolls::Skinning::ISkeletonPose& pose) override
@@ -460,9 +460,9 @@ namespace
 		Components::ROID EntityId() const override { return IsCreated() ? entityId : Components::ROID(); }
 		ISkinnedTrousersGeometry* Geometry() override { return geometry; }
 
-		void InspectGeometry(ISkinnedTrousersInspector& inspector) const override
+		void InspectGeometry(Rococo::Function<void(const ISkinnedTrousersGeometry&)> lambda) const override
 		{
-			if (geometry) inspector.OnSkinnedTrousers(*static_cast<const ISkinnedTrousersGeometry*>(geometry));
+			if (geometry) lambda(*geometry);
 		}
 
 		void UpdateSkinLinks(Dolls::Skinning::ISkeletonPose& pose) override

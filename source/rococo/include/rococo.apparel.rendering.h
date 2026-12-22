@@ -102,24 +102,6 @@ namespace Rococo::Apparel
 
 	// ---- The doll dresser ----
 
-	// Inspects the skinned shirt geometry of a doll dresser for debug draws, overlays and snapshots without taking a pointer to internal state
-	ROCOCO_INTERFACE ISkinnedShirtInspector
-	{
-		virtual void OnSkinnedShirt(const ISkinnedShirtGeometry& shirt) = 0;
-	};
-
-	// Inspects the trousers geometry of a doll dresser for debug draws without taking a pointer to internal state
-	ROCOCO_INTERFACE ISkinnedTrousersInspector
-	{
-		virtual void OnSkinnedTrousers(const ISkinnedTrousersGeometry& trousers) = 0;
-	};
-
-	// Inspects the live-physics shirt geometry of a doll dresser for debug draws, overlays, wireframe, snapshots and telemetry without taking a pointer to internal state
-	ROCOCO_INTERFACE IClothShirtInspector
-	{
-		virtual void OnClothShirt(const IClothShirtGeometry& shirt) = 0;
-	};
-
 	ROCOCO_INTERFACE IDollDresser
 	{
 		// Loads the doll SEXML. A name that starts with ! or # is a ping path, as it is. Any other name is a doll file in the doll folder:
@@ -168,10 +150,10 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual Components::ROID SolesEntityId() const = 0;
 
 		// Inspects the apparel geometry of each garment through a callback, for the app's debug draws: the skin link draws, the diagnostic overlays, the snapshots,
-		// the Cloth mode's wireframe and its telemetry. Returns false without calling the inspector when that garment is not made (or, for the live-physics shirt, when the outfit does not use it)
-		virtual bool InspectSkinnedShirt(ISkinnedShirtInspector& inspector) const = 0;
-		virtual bool InspectTrousers(ISkinnedTrousersInspector& inspector) const = 0;
-		virtual bool InspectClothShirt(IClothShirtInspector& inspector) const = 0;
+		// the Cloth mode's wireframe and its telemetry. Returns false without calling lambda when that garment is not made (or, for the live-physics shirt, when the outfit does not use it)
+		virtual bool InspectSkinnedShirt(Rococo::Function<void(const ISkinnedShirtGeometry&)> lambda) const = 0;
+		virtual bool InspectTrousers(Rococo::Function<void(const ISkinnedTrousersGeometry&)> lambda) const = 0;
+		virtual bool InspectClothShirt(Rococo::Function<void(const IClothShirtGeometry&)> lambda) const = 0;
 
 		// Skins the body vertices from the doll's current pose for the skinned shirt's or trousers' skin link debug draw. Does nothing when that garment is not made
 		virtual void UpdateSkinnedShirtSkinLinks() = 0;

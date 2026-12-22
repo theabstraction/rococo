@@ -263,45 +263,35 @@ namespace Rococo::Animatrix
 				dresser->UpdateSkinnedShirtSkinLinks();
 			}
 
-			struct Inspector final : Apparel::ISkinnedShirtInspector
+			if (!dresser->InspectSkinnedShirt([&](const Apparel::ISkinnedShirtGeometry& geometry)
 			{
-				SkinnedShirtDebug& self;
-				Platform& platform;
-				Components::ROID bodyId;
-				Inspector(SkinnedShirtDebug& _self, Platform& _platform, Components::ROID _bodyId) : self(_self), platform(_platform), bodyId(_bodyId) {}
-
-				void OnSkinnedShirt(const Apparel::ISkinnedShirtGeometry& geometry) override
+				auto dollBody = Components::API::ForIBodyComponent::Get(bodyId);
+				auto links = geometry.GetSkinLinkData();
+				if (linkDebugMode != ESkinLinkDebug::Off && links.linkCount > 0)
 				{
-					auto dollBody = Components::API::ForIBodyComponent::Get(bodyId);
-					auto links = geometry.GetSkinLinkData();
-					if (self.linkDebugMode != ESkinLinkDebug::Off && links.linkCount > 0)
+					SkinLinks::BuildMesh(platform, linkMesh.c_str(), linkDebugMode, links.links, links.linkCount, links.clothPositions, links.clothCount, links.bodyPositions, links.bodyCount, links.bodyTriangles, links.bodyTriangleCount, debugEntityId);
+					auto debugBody = Components::API::ForIBodyComponent::Get(debugEntityId);
+					if (debugBody)
 					{
-						SkinLinks::BuildMesh(platform, self.linkMesh.c_str(), self.linkDebugMode, links.links, links.linkCount, links.clothPositions, links.clothCount, links.bodyPositions, links.bodyCount, links.bodyTriangles, links.bodyTriangleCount, self.debugEntityId);
-						auto debugBody = Components::API::ForIBodyComponent::Get(self.debugEntityId);
-						if (debugBody)
-						{
-							debugBody->SetModelMatrix(dollBody ? dollBody->Model() : Matrix4x4::Identity());
-							debugBody->SetScale(dollBody ? dollBody->Scale() : Vec3{ 1, 1, 1 });
-						}
-					}
-					if (self.isDiagOverlay)
-					{
-						ShirtDiag::BuildSkinnedShirtOverlayMesh(platform, self.diagMesh.c_str(), geometry, self.diagOverlayEntityId);
-						auto diagBody = Components::API::ForIBodyComponent::Get(self.diagOverlayEntityId);
-						if (diagBody)
-						{
-							diagBody->SetModelMatrix(dollBody ? dollBody->Model() : Matrix4x4::Identity());
-							diagBody->SetScale(dollBody ? dollBody->Scale() : Vec3{ 1, 1, 1 });
-						}
-					}
-					else if (self.diagOverlayEntityId)
-					{
-						ShirtDiag::DestroyOverlayMesh(platform, self.diagOverlayEntityId);
+						debugBody->SetModelMatrix(dollBody ? dollBody->Model() : Matrix4x4::Identity());
+						debugBody->SetScale(dollBody ? dollBody->Scale() : Vec3{ 1, 1, 1 });
 					}
 				}
-			} inspector{ *this, platform, bodyId };
-
-			if (!dresser->InspectSkinnedShirt(inspector))
+				if (isDiagOverlay)
+				{
+					ShirtDiag::BuildSkinnedShirtOverlayMesh(platform, diagMesh.c_str(), geometry, diagOverlayEntityId);
+					auto diagBody = Components::API::ForIBodyComponent::Get(diagOverlayEntityId);
+					if (diagBody)
+					{
+						diagBody->SetModelMatrix(dollBody ? dollBody->Model() : Matrix4x4::Identity());
+						diagBody->SetScale(dollBody ? dollBody->Scale() : Vec3{ 1, 1, 1 });
+					}
+				}
+				else if (diagOverlayEntityId)
+				{
+					ShirtDiag::DestroyOverlayMesh(platform, diagOverlayEntityId);
+				}
+			}))
 			{
 				SkinLinks::DestroyMesh(platform, debugEntityId);
 				ShirtDiag::DestroyOverlayMesh(platform, diagOverlayEntityId);
@@ -321,31 +311,16 @@ namespace Rococo::Animatrix
 				if (outError && outErrorCapacity > 0) Strings::SafeFormat(outError, outErrorCapacity, "runner shirt is not active");
 				return false;
 			}
-			struct SnapshotInspector final : Apparel::ISkinnedShirtInspector
+			bool ok = false;
+			if (!dresser->InspectSkinnedShirt([&](const Apparel::ISkinnedShirtGeometry& geometry)
 			{
-				const ShirtSettings& settings;
-				int32 linkDebugMode;
-				cstr dollName;
-				char* outPath;
-				size_t outPathCapacity;
-				char* outError;
-				size_t outErrorCapacity;
-				bool ok = false;
-				SnapshotInspector(const ShirtSettings& _settings, int32 _linkDebugMode, cstr _dollName, char* _outPath, size_t _outPathCapacity, char* _outError, size_t _outErrorCapacity)
-					: settings(_settings), linkDebugMode(_linkDebugMode), dollName(_dollName), outPath(_outPath), outPathCapacity(_outPathCapacity), outError(_outError), outErrorCapacity(_outErrorCapacity) {}
-
-				void OnSkinnedShirt(const Apparel::ISkinnedShirtGeometry& geometry) override
-				{
-					ok = ShirtDiag::WriteSkinnedShirtSnapshot(geometry, settings, linkDebugMode, dollName, outPath, outPathCapacity, outError, outErrorCapacity);
-				}
-			} inspector{ settings, (int32)linkDebugMode, dollName, outPath, outPathCapacity, outError, outErrorCapacity };
-
-			if (!dresser->InspectSkinnedShirt(inspector))
+				ok = ShirtDiag::WriteSkinnedShirtSnapshot(geometry, settings, (int32)linkDebugMode, dollName, outPath, outPathCapacity, outError, outErrorCapacity);
+			}))
 			{
 				if (outError && outErrorCapacity > 0) Strings::SafeFormat(outError, outErrorCapacity, "runner shirt is not active");
 				return false;
 			}
-			return inspector.ok;
+			return ok;
 		}
 
 		void Free() override

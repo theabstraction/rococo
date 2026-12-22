@@ -357,9 +357,9 @@ namespace
 		Components::ROID EntityId() const override { return IsCreated() ? entityId : Components::ROID(); }
 		IClothShirtGeometry* Geometry() override { return geometry; }
 
-		void InspectGeometry(IClothShirtInspector& inspector) const override
+		void InspectGeometry(Rococo::Function<void(const IClothShirtGeometry&)> lambda) const override
 		{
-			if (geometry) inspector.OnClothShirt(*static_cast<const IClothShirtGeometry*>(geometry));
+			if (geometry) lambda(*geometry);
 		}
 
 		void RefreshWireDraw() override

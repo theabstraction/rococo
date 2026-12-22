@@ -490,25 +490,25 @@ namespace
 			clothShirt->ResetSimulation();
 		}
 
-		bool InspectSkinnedShirt(ISkinnedShirtInspector& inspector) const override
+		bool InspectSkinnedShirt(Rococo::Function<void(const ISkinnedShirtGeometry&)> lambda) const override
 		{
 			if (IsLiveShirt() || !outfit.isShirtShown || !shirt->IsCreated()) return false;
-			shirt->InspectGeometry(inspector);
+			shirt->InspectGeometry(lambda);
 			return true;
 		}
 
-		bool InspectTrousers(ISkinnedTrousersInspector& inspector) const override
+		bool InspectTrousers(Rococo::Function<void(const ISkinnedTrousersGeometry&)> lambda) const override
 		{
 			if (!outfit.isTrousersShown || !trousers->IsCreated()) return false;
-			trousers->InspectGeometry(inspector);
+			trousers->InspectGeometry(lambda);
 			return true;
 		}
 
-		bool InspectClothShirt(IClothShirtInspector& inspector) const override
+		bool InspectClothShirt(Rococo::Function<void(const IClothShirtGeometry&)> lambda) const override
 		{
 			// The doll of the cloth shirt is set even while no shirt is made, and the Cloth mode reads the capsules of the doll from it
 			if (!IsLiveShirt()) return false;
-			clothShirt->InspectGeometry(inspector);
+			clothShirt->InspectGeometry(lambda);
 			return true;
 		}
 
