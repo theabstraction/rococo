@@ -451,9 +451,16 @@ namespace Rococo::Apparel
 				const Graphics::ObjectVertex* vs[3] = { &tri.a, &tri.b, &tri.c };
 				Shaped s[3];
 				for (int32 k = 0; k < 3; k++) s[k] = shape(*vs[k]);
-				Vec3 faceNormal = NormalizeOr(Cross(s[1].p - s[0].p, s[2].p - s[0].p), Vec3{ 0, 0, 1 });
+				// Small triangles have a cross shorter than NormalizeOr's default minimum length, so accept any non zero cross
+				Vec3 faceNormal = NormalizeOr(Cross(s[1].p - s[0].p, s[2].p - s[0].p), Vec3{ 0, 0, 1 }, 0.0f);
 				// The rim's winding has Cross(b - a, c - a) against the outward normals, so the outward normal is the negated cross
 				faceNormal = -faceNormal;
+				bool allTop = true, allBottom = true;
+				for (int32 k = 0; k < 3; k++)
+				{
+					if (vs[k]->position.z > 0.5f) allBottom = false; else allTop = false;
+				}
+				uint8 soleGroup = allTop ? SOLE_TOP : allBottom ? SOLE_BOTTOM : SOLE_SIDE;
 				for (int32 k = 0; k < 3; k++)
 				{
 					bindCorners.push_back(s[k].p);
@@ -461,7 +468,7 @@ namespace Rococo::Apparel
 					cornerUVs.push_back(s[k].uv);
 					cornerFoot.push_back(side);
 					cornerUpper.push_back(0);
-					cornerGroup.push_back(SOLE_GROUP);
+					cornerGroup.push_back(soleGroup);
 					cornerAO.push_back(1.0f);
 				}
 			}
@@ -478,6 +485,12 @@ namespace Rococo::Apparel
 		static constexpr float UPPER_THICKNESS = 0.002f;
 		static constexpr float OPEN_TOE_CUT = 0.80f;
 		static constexpr uint8 SOLE_GROUP = 0, UPPER_OUTER = 1, UPPER_INNER = 2, UPPER_RIM = 3, UPPER_WALL = 5, UPPER_SHAFT = 6;
+		// The sole's top cap, bottom cap and side wall are tagged apart when the sole is emitted, so their normals never mix, whatever the toe rise or heel
+		// elevation tilts the caps. All three report as EShoeLayer::Sole
+		static constexpr uint8 SOLE_TOP = 7, SOLE_BOTTOM = 8, SOLE_SIDE = 9;
+		static bool IsSoleGroup(uint8 g) { return g == SOLE_GROUP || g == SOLE_TOP || g == SOLE_BOTTOM || g == SOLE_SIDE; }
+		// The structural layer a corner group reports as
+		static int32 LayerOfGroup(uint8 g) { return IsSoleGroup(g) ? (int32)SOLE_GROUP : (int32)g; }
 		static constexpr float SOLE_GLOSS = 0.06f;        // Matte sole and its sides
 		static constexpr float UPPER_SIDE_GLOSS = 0.12f;   // Matte sides of the upper, lining and rim caps
 		static constexpr float UPPER_TOP_GLOSS = 0.58f;    // Smooth, partially reflective top of the upper
@@ -602,7 +615,9 @@ namespace Rococo::Apparel
 
 		void AddUpperTriangle(const Vec3& a, const Vec3& b, const Vec3& c, int32 side, uint8 group)
 		{
-			Vec3 n = NormalizeOr(Cross(b - a, c - a), Vec3{ 0, 0, 1 });
+			// Small triangles, such as the thin toe cap triangles, have a cross shorter than NormalizeOr's default minimum length (3.2e-4, about 160 mm2),
+			// which fell back to (0, 0, 1): accept any non zero cross
+			Vec3 n = NormalizeOr(Cross(b - a, c - a), Vec3{ 0, 0, 1 }, 0.0f);
 			bindCorners.push_back(a); bindCorners.push_back(b); bindCorners.push_back(c);
 			for (int32 k = 0; k < 3; k++) { bindNormals.push_back(n); cornerFoot.push_back(side); cornerUpper.push_back(1); cornerGroup.push_back(group); }
 			cornerUVs.push_back(Vec2{ 0, 0 }); cornerUVs.push_back(Vec2{ 1, 0 }); cornerUVs.push_back(Vec2{ 0, 1 });
@@ -1569,6 +1584,753 @@ namespace Rococo::Apparel
 			}
 		}
 
+		// The lift over the toes raises single nodes over toe knuckles and leaves notches between them, so the ring before the toe end ring zigzags across
+		// the toes. Raise the notches: across each ring near the toe, a node lower than both its neighbours across the ring (a notch), or lower than the
+		// straight line between the nodes two columns away, is raised toward them, never lowered, so the transverse profile becomes smooth and convex and
+		// the clearance over the foot only grows
+		void SmoothToeRingsAcross(UpperGrid& g) const
+		{
+			const int32 firstRing = UPPER_RINGS - 5;
+			const int32 lastRing = UPPER_RINGS - 2;
+			for (int32 pass = 0; pass < 8; pass++)
+			{
+				for (int32 i = max(firstRing, 1); i <= lastRing; i++)
+				{
+					float z[UPPER_STEPS];
+					for (int32 j = 0; j < UPPER_STEPS; j++) z[j] = g.outer[i][j].z;
+					for (int32 j = 1; j < UPPER_STEPS - 1; j++)
+					{
+						float want = z[j];
+						if (z[j] < z[j - 1] && z[j] < z[j + 1]) want = 0.5f * (z[j - 1] + z[j + 1]);
+						int32 ja = max(j - 2, 0), jb = min(j + 2, UPPER_STEPS - 1);
+						float line = z[ja] + (z[jb] - z[ja]) * (float)(j - ja) / (float)(jb - ja);
+						want = max(want, Lerp(z[j], line, 0.5f));
+						if (want > z[j]) g.outer[i][j].z = want;
+					}
+				}
+			}
+		}
+
+		// The rounded toe cap of the closed shoe and the boot: the band from the ring before the toe end ring down to the toe end ring on the sole outline.
+		// That band used to drop the whole height in one step, a cliff of long thin triangles. Instead TOE_CAP_BANDS bands follow a quarter ellipse in
+		// section: leaving the ring before the toe along its lengthwise slope, curving over and coming down vertically onto the sole rim, like a shoe last.
+		// Every ring of the cap keeps the columns of the ring before the toe, so the columns stay as evenly spaced as that ring's
+		static constexpr int32 TOE_CAP_BANDS = 4;
+		bool toeCapRounded[2] = { false, false };
+
+		void EmitRoundedToeCap(const FootGeometry& foot, const UpperGrid& g, int32 side)
+		{
+			toeCapRounded[side] = false;
+			const int32 prev = UPPER_RINGS - 2;
+			const int32 before = UPPER_RINGS - 3;
+			const int32 last = UPPER_RINGS - 1;
+			const int32 S = UPPER_STEPS;
+			Vec3 outer[TOE_CAP_BANDS + 1][UPPER_STEPS];
+			Vec3 inner[TOE_CAP_BANDS + 1][UPPER_STEPS];
+
+			// Frame coordinates of the ring before the toe, the ring before it, and the toe end ring
+			Vec3 P[UPPER_STEPS], B[UPPER_STEPS], E[UPPER_STEPS];
+			for (int32 j = 0; j < S; j++)
+			{
+				Vec2 q = foot.ToFrame(g.outer[prev][j]);
+				P[j] = Vec3{ q.x, q.y, g.outer[prev][j].z };
+				q = foot.ToFrame(g.outer[before][j]);
+				B[j] = Vec3{ q.x, q.y, g.outer[before][j].z };
+				q = foot.ToFrame(g.outer[last][j]);
+				E[j] = Vec3{ q.x, q.y, g.outer[last][j].z };
+			}
+			// The toe end ring must lie ahead of the ring before it
+			float ahead = 0;
+			for (int32 j = 0; j < S; j++) ahead += E[j].x - P[j].x;
+			if (ahead < 0.002f * S) return;
+
+			for (int32 k = 0; k <= TOE_CAP_BANDS; k++)
+			{
+				float theta = 0.5f * 3.14159265f * (float)k / (float)TOE_CAP_BANDS;
+				float sn = sinf(theta), cs = cosf(theta);
+				for (int32 j = 0; j < S; j++)
+				{
+					// Lengthwise slope at the ring before the toe, per unit x, from the ring before it
+					float dx = P[j].x - B[j].x;
+					float slope = dx > 1.0e-5f ? (P[j].z - B[j].z) / dx : 0.0f;
+					slope = clamp(slope, -1.0f, 1.0f);
+					float run = max(E[j].x - P[j].x, 0.0f);
+					// The Hermite curve from P to E that leaves P along the slope and arrives at E straight down
+					float x = P[j].x + run * sn;
+					float y = Lerp(P[j].y, E[j].y, sn);
+					float h = max(P[j].z - E[j].z, 0.0f);
+					float z;
+					if (slope >= 0.0f)
+					{
+						z = E[j].z + h * cs + slope * run * sn * cs * cs;
+					}
+					else
+					{
+						z = E[j].z + h * cs + slope * run * sn * (1.0f - sn);
+					}
+					z = max(z, E[j].z);
+					outer[k][j] = foot.FromFrame(x, y, z);
+				}
+			}
+			// Keep the shared rings exactly on the grid, so the cap joins the band before it and the rim without cracks
+			for (int32 j = 0; j < S; j++)
+			{
+				outer[0][j] = g.outer[prev][j];
+				outer[TOE_CAP_BANDS][j] = g.outer[last][j];
+			}
+
+			// Lining: offset inward by the thickness, from the grid's lining on the shared rings
+			for (int32 k = 0; k <= TOE_CAP_BANDS; k++)
+			{
+				for (int32 j = 0; j < S; j++)
+				{
+					if (k == 0) { inner[k][j] = g.inner[prev][j]; continue; }
+					if (k == TOE_CAP_BANDS) { inner[k][j] = g.inner[last][j]; continue; }
+					Vec3 du = outer[k + 1][j] - outer[k - 1][j];
+					Vec3 ds = outer[k][min(j + 1, S - 1)] - outer[k][max(j - 1, 0)];
+					Vec3 n = NormalizeOr(Cross(du, ds), foot.up);
+					// The cap turns from facing up to facing forward, so orient the normal into the shoe, toward the middle of the foot, not by its up component
+					Vec3 inside = foot.FromFrame(0.5f * foot.Length(), 0.0f, outer[k][j].z) - outer[k][j];
+					if (Dot(n, inside) < 0) n = -n;
+					inner[k][j] = outer[k][j] - n * UPPER_THICKNESS;
+				}
+			}
+
+			for (int32 k = 0; k < TOE_CAP_BANDS; k++)
+			{
+				for (int32 j = 0; j < S - 1; j++)
+				{
+					AddUpperTriangle(outer[k][j], outer[k + 1][j], outer[k + 1][j + 1], side, UPPER_OUTER);
+					AddUpperTriangle(outer[k][j], outer[k + 1][j + 1], outer[k][j + 1], side, UPPER_OUTER);
+					AddUpperTriangle(inner[k][j], inner[k + 1][j + 1], inner[k + 1][j], side, UPPER_INNER);
+					AddUpperTriangle(inner[k][j], inner[k][j + 1], inner[k + 1][j + 1], side, UPPER_INNER);
+				}
+				// Rim caps along the sole rim on both sides of the band
+				AddUpperQuad(outer[k][0], outer[k + 1][0], inner[k + 1][0], inner[k][0], side, UPPER_RIM);
+				AddUpperQuad(outer[k][S - 1], outer[k + 1][S - 1], inner[k + 1][S - 1], inner[k][S - 1], side, UPPER_RIM);
+			}
+			// Rim cap round the toe end ring
+			for (int32 j = 0; j < S - 1; j++)
+			{
+				AddUpperQuad(outer[TOE_CAP_BANDS][j], outer[TOE_CAP_BANDS][j + 1], inner[TOE_CAP_BANDS][j + 1], inner[TOE_CAP_BANDS][j], side, UPPER_RIM);
+			}
+			toeCapRounded[side] = true;
+		}
+
+		// 4th-order polynomial shoe-last height profile: p(0) = 1, p'(0) = 0, p(1) = 0, p'(1) = -3.7.
+		// Strictly concave so it stays full across the top of the toes and enters the sole rim with finite slope.
+		static float QuarticLastProfile(float t)
+		{
+			t = clamp(t, 0.0f, 1.0f);
+			float t2 = t * t;
+			return max(0.0f, 1.0f - 0.15f * t2 - 0.85f * t2 * t2);
+		}
+
+		// First upper ring strictly ahead of the raised quarter walls, where the forefoot/toe box begins
+		int32 ForefootCutRing() const
+		{
+			float grow = clamp((settings.collarHeight - 0.055f) / 0.065f, -1.0f, 1.0f);
+			float throat = 0.46f + 0.05f * grow;
+			float uQuarterEnd = throat + 0.26f;
+			return clamp((int32)ceilf(uQuarterEnd * (float)(UPPER_RINGS - 1)), 18, UPPER_RINGS - 5);
+		}
+
+		// Extracts the U-shaped portion of foot.outline ahead of xCut, running from the crossing near a (yLow) around the toe tip to b (yHigh)
+		static bool ExtractForefootOutline(const FootGeometry& foot, float xCut, const Vec2& a, const Vec2& b, std::vector<Vec2>& outPath)
+		{
+			outPath.clear();
+			const auto& o = foot.outline;
+			size_t n = o.size();
+			if (n < 3) return false;
+			struct Hit { Vec2 p; size_t seg; float t; float d; };
+			auto cross = [&](const Vec2& q) -> Hit
+			{
+				Hit best{ q, 0, 0, 1.0e9f };
+				for (size_t i = 0; i < n; i++)
+				{
+					const Vec2& p0 = o[i];
+					const Vec2& p1 = o[(i + 1) % n];
+					if (!((p0.x <= xCut && p1.x > xCut) || (p1.x <= xCut && p0.x > xCut))) continue;
+					float t = (xCut - p0.x) / (p1.x - p0.x);
+					Vec2 h{ xCut, p0.y + (p1.y - p0.y) * t };
+					float d = fabsf(h.y - q.y);
+					if (d < best.d) best = Hit{ h, i, t, d };
+				}
+				return best;
+			};
+			Hit ha = cross(a), hb = cross(b);
+			if (ha.d > 0.015f || hb.d > 0.015f || ha.seg == hb.seg) return false;
+
+			std::vector<Vec2> path[2];
+			float maxX[2] = { -1.0e9f, -1.0e9f };
+			for (int32 dir = 0; dir < 2; dir++)
+			{
+				path[dir].push_back(ha.p);
+				if (dir == 0)
+				{
+					size_t i = (ha.seg + 1) % n;
+					for (size_t guard = 0; guard <= n; guard++, i = (i + 1) % n)
+					{
+						if ((i + n - 1) % n == hb.seg) break;
+						path[dir].push_back(o[i]);
+					}
+				}
+				else
+				{
+					size_t i = ha.seg;
+					for (size_t guard = 0; guard <= n; guard++)
+					{
+						if (i == (hb.seg + 1) % n) break;
+						path[dir].push_back(o[i]);
+						i = (i + n - 1) % n;
+					}
+				}
+				path[dir].push_back(hb.p);
+				for (const auto& q : path[dir]) maxX[dir] = max(maxX[dir], q.x);
+			}
+			const std::vector<Vec2>& best = maxX[0] >= maxX[1] ? path[0] : path[1];
+			if (best.size() < 3 || max(maxX[0], maxX[1]) < xCut + 0.002f) return false;
+			outPath = best;
+			return true;
+		}
+
+		// Mode 1 (Quartic): 2D distance-to-sole-outline 4th-order polynomial shoe last with toe-clustered ring density.
+		// Emits the forefoot from ring iCut forward to the U-shaped sole outline, joining g.outer[iCut] / g.inner[iCut] seamlessly.
+		bool EmitQuarticToeCap(const FootGeometry& foot, const UpperGrid& g, int32 iCut, int32 side)
+		{
+			constexpr int32 Q_RINGS = 20;
+			constexpr int32 S = UPPER_STEPS;
+			const float xCut = g.x[iCut];
+			float maxX = -1.0e9f;
+			for (const auto& q : foot.outline) maxX = max(maxX, q.x);
+			if (maxX - xCut < 0.01f) return false;
+
+			float yLow0 = -0.03f, yHigh0 = 0.03f;
+			if (!OutlineSpan(foot, xCut, yLow0, yHigh0)) return false;
+			const float rBall = max(0.5f * (yHigh0 - yLow0), 0.015f);
+			const float footLen = max(foot.Length(), 0.01f);
+
+			// Smooth longitudinal crown height envelope over the forefoot, sized to clear the toes with the 4th-order polynomial dome
+			constexpr int32 BINS = 16;
+			float H0 = 0.015f;
+			for (int32 j = 0; j < S; j++) H0 = max(H0, g.outer[iCut][j].z - g.soleTop[iCut]);
+			float crownH[BINS];
+			for (int32 b = 0; b < BINS; b++)
+			{
+				float frac = (float)b / (float)(BINS - 1);
+				crownH[b] = H0 * Lerp(1.0f, 0.84f, frac);
+			}
+			const float maxCrown = max(H0 * 1.35f, 0.055f);
+			const int32 outlineCount = (int32)foot.outline.size();
+			for (const Vec3& p : foot.points)
+			{
+				Vec2 f = foot.ToFrame(p);
+				if (f.x < xCut - 0.008f) continue;
+				float uf = clamp(f.x / footLen, 0.0f, 1.0f);
+				float soleZ = SoleTopZ(foot, uf);
+				if (p.z <= soleZ) continue;
+				float d = Maths::Triangulation::GetDistanceToPolygonBoundary(foot.outline.data(), outlineCount, f);
+				float t = clamp(1.0f - d / rBall, 0.0f, 1.0f);
+				float prof = QuarticLastProfile(t);
+				if (prof < 0.28f) continue;
+				float needH = clamp((p.z + UPPER_FOOT_CLEARANCE - soleZ) / prof, 0.0f, maxCrown);
+				int32 b = clamp((int32)floorf((f.x - xCut) / (maxX - xCut) * (float)(BINS - 1) + 0.5f), 0, BINS - 1);
+				crownH[b] = max(crownH[b], needH);
+			}
+			for (int32 pass = 0; pass < 4; pass++)
+			{
+				float sm[BINS];
+				for (int32 b = 0; b < BINS; b++)
+				{
+					float a = crownH[max(b - 1, 0)], c = crownH[min(b + 1, BINS - 1)];
+					sm[b] = max(crownH[b], 0.25f * a + 0.5f * crownH[b] + 0.25f * c);
+				}
+				for (int32 b = 0; b < BINS; b++) crownH[b] = sm[b];
+				crownH[0] = H0;
+			}
+			auto sampleCrown = [&](float frac) -> float
+			{
+				float fb = clamp(frac, 0.0f, 1.0f) * (float)(BINS - 1);
+				int32 b = clamp((int32)fb, 0, BINS - 2);
+				return Lerp(crownH[b], crownH[b + 1], fb - (float)b);
+			};
+
+			Vec3 outer[Q_RINGS + 1][S];
+			Vec3 inner[Q_RINGS + 1][S];
+			float ringX[Q_RINGS + 1] = { 0 };
+			float ringYLow[Q_RINGS + 1] = { 0 };
+			float ringYHigh[Q_RINGS + 1] = { 0 };
+
+			for (int32 j = 0; j < S; j++) outer[0][j] = g.outer[iCut][j];
+			ringX[0] = xCut;
+			ringYLow[0] = yLow0;
+			ringYHigh[0] = yHigh0;
+
+			// Toe-clustered rings from xCut to 6 mm behind the toe tip, leaving a clean U-shaped arc for the final ring
+			const float xLastSlice = maxX - 0.0060f;
+			for (int32 k = 1; k < Q_RINGS; k++)
+			{
+				float w = 1.0f - powf(1.0f - (float)k / (float)Q_RINGS, 1.55f);
+				float xk = Lerp(xCut, xLastSlice, w);
+				float yLow = yLow0, yHigh = yHigh0;
+				if (!OutlineSpan(foot, xk, yLow, yHigh))
+				{
+					for (int32 back = 1; back <= 20 && !OutlineSpan(foot, xk - 0.0005f * (float)back, yLow, yHigh); back++) {}
+				}
+				ringX[k] = xk;
+				ringYLow[k] = yLow;
+				ringYHigh[k] = yHigh;
+				float uf = clamp(xk / footLen, 0.0f, 1.0f);
+				float soleZ = SoleTopZ(foot, uf);
+				float Hk = sampleCrown(w);
+				float blendQ = Maths::SmoothStep01((float)k / 3.0f);
+				for (int32 j = 0; j < S; j++)
+				{
+					float s = (float)j / (float)(S - 1);
+					float y = Lerp(yLow, yHigh, s);
+					float z = soleZ;
+					if (j > 0 && j < S - 1)
+					{
+						float d = Maths::Triangulation::GetDistanceToPolygonBoundary(foot.outline.data(), outlineCount, Vec2{ xk, y });
+						float t = clamp(1.0f - d / rBall, 0.0f, 1.0f);
+						float zQuartic = soleZ + Hk * QuarticLastProfile(t);
+						float hCut = max(g.outer[iCut][j].z - g.soleTop[iCut], 0.0f);
+						float zRef = soleZ + hCut * (Hk / max(H0, 1.0e-4f));
+						z = max(soleZ, Lerp(zRef, zQuartic, blendQ));
+					}
+					outer[k][j] = foot.FromFrame(xk, y, z);
+				}
+			}
+
+			// Final ring along the U-shaped sole outline ahead of ring Q_RINGS - 1
+			std::vector<Vec2> toePath;
+			Vec2 aEnd = foot.ToFrame(outer[Q_RINGS - 1][0]);
+			Vec2 bEnd = foot.ToFrame(outer[Q_RINGS - 1][S - 1]);
+			if (!ExtractForefootOutline(foot, ringX[Q_RINGS - 1], aEnd, bEnd, toePath)) return false;
+			std::vector<float> along(toePath.size(), 0.0f);
+			for (size_t idx = 1; idx < toePath.size(); idx++) along[idx] = along[idx - 1] + Length(toePath[idx] - toePath[idx - 1]);
+			float total = along.back();
+			if (total < 0.003f) return false;
+			const float inset = min(0.0025f, 0.15f * total);
+			for (int32 j = 0; j < S; j++)
+			{
+				float dist = inset + (total - 2.0f * inset) * (float)j / (float)(S - 1);
+				size_t seg = 0;
+				while (seg + 2 < toePath.size() && along[seg + 1] < dist) seg++;
+				float segLen = along[seg + 1] - along[seg];
+				Vec2 q = Lerp(toePath[seg], toePath[seg + 1], segLen > 0 ? clamp((dist - along[seg]) / segLen, 0.0f, 1.0f) : 0.0f);
+				float uf = clamp(q.x / footLen, 0.0f, 1.0f);
+				outer[Q_RINGS][j] = foot.FromFrame(q.x, q.y, SoleTopZ(foot, uf));
+			}
+
+			// Gentle clearance pass so no forefoot vertex pokes through, keeping ring 0 and the sole rim pinned
+			float raised[Q_RINGS + 1][S] = { { 0 } };
+			for (int32 pass = 0; pass < 8; pass++)
+			{
+				bool changed = false;
+				for (const Vec3& p : foot.points)
+				{
+					Vec2 f = foot.ToFrame(p);
+					if (f.x <= ringX[0] || f.x >= ringX[Q_RINGS - 1]) continue;
+					float uf = clamp(f.x / footLen, 0.0f, 1.0f);
+					if (p.z <= SoleTopZ(foot, uf)) continue;
+					int32 k = 0;
+					while (k + 1 < Q_RINGS - 1 && ringX[k + 1] < f.x) k++;
+					float dx = ringX[k + 1] - ringX[k];
+					float a = dx > 1.0e-5f ? clamp((f.x - ringX[k]) / dx, 0.0f, 1.0f) : 0.0f;
+					float yL = Lerp(ringYLow[k], ringYLow[k + 1], a);
+					float yH = Lerp(ringYHigh[k], ringYHigh[k + 1], a);
+					if (yH - yL < 1.0e-4f) continue;
+					float s = (f.y - yL) / (yH - yL);
+					if (s <= 0.0f || s >= 1.0f) continue;
+					float fj = s * (float)(S - 1);
+					int32 j = clamp((int32)fj, 0, S - 2);
+					float b = fj - (float)j;
+					float z0 = Lerp(outer[k][j].z, outer[k + 1][j].z, a);
+					float z1 = Lerp(outer[k][j + 1].z, outer[k + 1][j + 1].z, a);
+					float have = Lerp(z0, z1, b);
+					float need = p.z + UPPER_FOOT_CLEARANCE;
+					if (have >= need) continue;
+					const int32 ck[4] = { k, k + 1, k + 1, k };
+					const int32 cj[4] = { j, j, j + 1, j + 1 };
+					const float cw[4] = { (1 - a) * (1 - b), a * (1 - b), a * b, (1 - a) * b };
+					float freeW = 0.0f;
+					for (int32 c = 0; c < 4; c++) if (ck[c] > 0 && ck[c] < Q_RINGS && cj[c] > 0 && cj[c] < S - 1) freeW += cw[c];
+					if (freeW < 1.0e-4f) continue;
+					float lift = (need - have) / freeW;
+					for (int32 c = 0; c < 4; c++)
+					{
+						if (ck[c] <= 0 || ck[c] >= Q_RINGS || cj[c] <= 0 || cj[c] >= S - 1) continue;
+						outer[ck[c]][cj[c]].z += lift * cw[c];
+						raised[ck[c]][cj[c]] += lift * cw[c];
+					}
+					changed = true;
+				}
+				if (!changed) break;
+			}
+			for (int32 pass = 0; pass < 4; pass++)
+			{
+				float share[Q_RINGS + 1][S];
+				for (int32 k = 0; k <= Q_RINGS; k++)
+				{
+					for (int32 j = 0; j < S; j++)
+					{
+						share[k][j] = raised[k][j];
+						if (k == 0 || k == Q_RINGS || j == 0 || j == S - 1) continue;
+						float sum = 0.0f, wt = 0.0f;
+						for (int32 dk = -1; dk <= 1; dk++)
+						{
+							for (int32 dj = -1; dj <= 1; dj++)
+							{
+								float w = (dk == 0 && dj == 0) ? 4.0f : (dk == 0 || dj == 0) ? 2.0f : 1.0f;
+								sum += w * raised[k + dk][j + dj];
+								wt += w;
+							}
+						}
+						float fade = Maths::SmoothStep01((float)min(j, S - 1 - j) / 3.0f) * Maths::SmoothStep01((float)k / 2.0f);
+						share[k][j] = max(raised[k][j], fade * sum / wt);
+					}
+				}
+				for (int32 k = 1; k < Q_RINGS; k++)
+				{
+					for (int32 j = 1; j < S - 1; j++)
+					{
+						outer[k][j].z += share[k][j] - raised[k][j];
+						raised[k][j] = share[k][j];
+					}
+				}
+			}
+
+			// Inner lining: exact match to grid lining on ring 0, offset inward along smooth surface normal elsewhere
+			for (int32 k = 0; k <= Q_RINGS; k++)
+			{
+				for (int32 j = 0; j < S; j++)
+				{
+					if (k == 0) { inner[0][j] = g.inner[iCut][j]; continue; }
+					Vec3 du = outer[min(k + 1, Q_RINGS)][j] - outer[max(k - 1, 0)][j];
+					Vec3 ds = outer[k][min(j + 1, S - 1)] - outer[k][max(j - 1, 0)];
+					Vec3 n = NormalizeOr(Cross(du, ds), foot.up, 0.0f);
+					Vec3 inside = foot.FromFrame(0.5f * footLen, 0.0f, outer[k][j].z - 0.01f) - outer[k][j];
+					if (Dot(n, inside) > 0) n = -n;
+					inner[k][j] = outer[k][j] - n * UPPER_THICKNESS;
+				}
+			}
+
+			for (int32 k = 0; k < Q_RINGS; k++)
+			{
+				for (int32 j = 0; j < S - 1; j++)
+				{
+					AddUpperTriangle(outer[k][j], outer[k + 1][j], outer[k + 1][j + 1], side, UPPER_OUTER);
+					AddUpperTriangle(outer[k][j], outer[k + 1][j + 1], outer[k][j + 1], side, UPPER_OUTER);
+					AddUpperTriangle(inner[k][j], inner[k + 1][j + 1], inner[k + 1][j], side, UPPER_INNER);
+					AddUpperTriangle(inner[k][j], inner[k][j + 1], inner[k + 1][j + 1], side, UPPER_INNER);
+				}
+				AddUpperQuad(outer[k][0], outer[k + 1][0], inner[k + 1][0], inner[k][0], side, UPPER_RIM);
+				AddUpperQuad(outer[k][S - 1], outer[k + 1][S - 1], inner[k + 1][S - 1], inner[k][S - 1], side, UPPER_RIM);
+			}
+			for (int32 j = 0; j < S - 1; j++)
+			{
+				AddUpperQuad(outer[Q_RINGS][j], outer[Q_RINGS][j + 1], inner[Q_RINGS][j + 1], inner[Q_RINGS][j], side, UPPER_RIM);
+			}
+			return true;
+		}
+
+		// Mode 2 (Concentric): concentric U-shaped rings inset from the sole outline ahead of ring iCut, shaped with the
+		// 4th-order polynomial dome and toe-clustered radial spacing, stitched watertightly to ring iCut - 1.
+		bool EmitConcentricToeCap(const FootGeometry& foot, const UpperGrid& g, int32 iCut, int32 side)
+		{
+			constexpr int32 C_RINGS = 16;
+			constexpr int32 C_STEPS = 25;
+			constexpr int32 S = UPPER_STEPS;
+			if (iCut < 2) return false;
+			const float xCut = g.x[iCut];
+			const float footLen = max(foot.Length(), 0.01f);
+
+			std::vector<Vec2> toePath;
+			Vec2 aCut = foot.ToFrame(g.outer[iCut][0]);
+			Vec2 bCut = foot.ToFrame(g.outer[iCut][S - 1]);
+			if (!ExtractForefootOutline(foot, xCut, aCut, bCut, toePath)) return false;
+
+			std::vector<float> along(toePath.size(), 0.0f);
+			for (size_t idx = 1; idx < toePath.size(); idx++) along[idx] = along[idx - 1] + Length(toePath[idx] - toePath[idx - 1]);
+			float total = along.back();
+			if (total < 0.01f) return false;
+
+			Vec2 rim[C_STEPS];
+			for (int32 m = 0; m < C_STEPS; m++)
+			{
+				float dist = total * (float)m / (float)(C_STEPS - 1);
+				size_t seg = 0;
+				while (seg + 2 < toePath.size() && along[seg + 1] < dist) seg++;
+				float segLen = along[seg + 1] - along[seg];
+				rim[m] = Lerp(toePath[seg], toePath[seg + 1], segLen > 0 ? clamp((dist - along[seg]) / segLen, 0.0f, 1.0f) : 0.0f);
+			}
+			rim[0] = aCut;
+			rim[C_STEPS - 1] = bCut;
+
+			const Vec2 anchor = (rim[0] + rim[C_STEPS - 1]) * 0.5f;
+			float tau[C_RINGS + 1];
+			tau[0] = 0.0f;
+			for (int32 k = 1; k < C_RINGS; k++)
+			{
+				tau[k] = 1.0f - powf(1.0f - (float)k / (float)C_RINGS, 1.45f);
+			}
+			tau[C_RINGS] = 1.0f;
+
+			// Exact ray-from-anchor parameter (tauV, angV) against the piecewise-linear U-rim
+			auto polarOf = [&](const Vec2& f, float& tauV, float& angV) -> bool
+			{
+				Vec2 d = f - anchor;
+				float len = Length(d);
+				if (len < 1.0e-5f) { tauV = 0.0f; angV = 0.5f; return true; }
+				for (int32 m = 0; m < C_STEPS - 1; m++)
+				{
+					Vec2 p0 = rim[m] - anchor;
+					Vec2 e = rim[m + 1] - rim[m];
+					float denom = d.x * e.y - d.y * e.x;
+					if (fabsf(denom) < 1.0e-9f) continue;
+					float tRay = (p0.x * e.y - p0.y * e.x) / denom;
+					float tSeg = (p0.x * d.y - p0.y * d.x) / denom;
+					if (tRay > 1.0e-5f && tSeg >= -1.0e-4f && tSeg <= 1.0001f)
+					{
+						tauV = clamp(1.0f / tRay, 0.0f, 1.2f);
+						angV = clamp(((float)m + clamp(tSeg, 0.0f, 1.0f)) / (float)(C_STEPS - 1), 0.0f, 1.0f);
+						return true;
+					}
+				}
+				return false;
+			};
+
+			// Forefoot crown height clearing the toes cleanly under the 4th-order polynomial dome
+			const float H0 = max(g.outer[iCut][S / 2].z - g.soleTop[iCut], 0.015f);
+			float Hcrown = H0;
+			const float maxCrown = max(H0 * 1.35f, 0.055f);
+			for (const Vec3& p : foot.points)
+			{
+				Vec2 f = foot.ToFrame(p);
+				if (f.x < xCut) continue;
+				float uf = clamp(f.x / footLen, 0.0f, 1.0f);
+				float soleZ = SoleTopZ(foot, uf);
+				if (p.z <= soleZ) continue;
+				float tv = 0.0f, av = 0.5f;
+				if (!polarOf(f, tv, av) || tv >= 1.0f) continue;
+				float prof = QuarticLastProfile(tv);
+				if (prof < 0.28f) continue;
+				float needH = clamp((p.z + UPPER_FOOT_CLEARANCE - soleZ) / prof, 0.0f, maxCrown);
+				Hcrown = max(Hcrown, needH);
+			}
+
+			auto sampleCut = [&](const Vec3(&row)[S], float s) -> Vec3
+			{
+				float fj = clamp(s, 0.0f, 1.0f) * (float)(S - 1);
+				int32 j = clamp((int32)fj, 0, S - 2);
+				return Lerp(row[j], row[j + 1], fj - (float)j);
+			};
+
+			Vec3 outer[C_RINGS + 1][C_STEPS];
+			Vec3 inner[C_RINGS + 1][C_STEPS];
+			const Vec3 centreOuter = g.outer[iCut][S / 2];
+			const Vec3 centreInner = g.inner[iCut][S / 2];
+			for (int32 m = 0; m < C_STEPS; m++) outer[0][m] = centreOuter;
+
+			for (int32 k = 1; k <= C_RINGS; k++)
+			{
+				float sLow = 0.5f * (1.0f - tau[k]);
+				float sHigh = 0.5f * (1.0f + tau[k]);
+				Vec3 endLow = sampleCut(g.outer[iCut], sLow);
+				Vec3 endHigh = sampleCut(g.outer[iCut], sHigh);
+				float prof = QuarticLastProfile(tau[k]);
+				for (int32 m = 0; m < C_STEPS; m++)
+				{
+					if (m == 0) { outer[k][0] = endLow; continue; }
+					if (m == C_STEPS - 1) { outer[k][C_STEPS - 1] = endHigh; continue; }
+					Vec2 q = anchor + (rim[m] - anchor) * tau[k];
+					float uf = clamp(q.x / footLen, 0.0f, 1.0f);
+					float soleZ = SoleTopZ(foot, uf);
+					if (k == C_RINGS)
+					{
+						outer[k][m] = foot.FromFrame(q.x, q.y, soleZ);
+						continue;
+					}
+					float ang = (float)m / (float)(C_STEPS - 1);
+					float blend = sinf(3.14159265f * ang);
+					float zRear = Lerp(endLow.z, endHigh.z, ang);
+					float zDome = soleZ + Hcrown * prof;
+					float z = max(soleZ, Lerp(zRear, zDome, blend));
+					outer[k][m] = foot.FromFrame(q.x, q.y, z);
+				}
+			}
+
+			// Gentle clearance lift on interior concentric vertices so no toe vertex pokes through
+			float raised[C_RINGS + 1][C_STEPS] = { { 0 } };
+			for (int32 pass = 0; pass < 8; pass++)
+			{
+				bool changed = false;
+				for (const Vec3& p : foot.points)
+				{
+					Vec2 f = foot.ToFrame(p);
+					if (f.x <= xCut) continue;
+					float uf = clamp(f.x / footLen, 0.0f, 1.0f);
+					if (p.z <= SoleTopZ(foot, uf)) continue;
+					float tv = 0.0f, av = 0.5f;
+					if (!polarOf(f, tv, av) || tv <= 0.0f || tv >= 1.0f) continue;
+					int32 k = 0;
+					while (k + 1 < C_RINGS && tau[k + 1] < tv) k++;
+					float dt = tau[k + 1] - tau[k];
+					float a = dt > 1.0e-5f ? clamp((tv - tau[k]) / dt, 0.0f, 1.0f) : 0.0f;
+					float fm = av * (float)(C_STEPS - 1);
+					int32 m = clamp((int32)fm, 0, C_STEPS - 2);
+					float b = fm - (float)m;
+					float z0 = Lerp(outer[k][m].z, outer[k + 1][m].z, a);
+					float z1 = Lerp(outer[k][m + 1].z, outer[k + 1][m + 1].z, a);
+					float have = Lerp(z0, z1, b);
+					float need = p.z + UPPER_FOOT_CLEARANCE;
+					if (have >= need) continue;
+					const int32 ck[4] = { k, k + 1, k + 1, k };
+					const int32 cm[4] = { m, m, m + 1, m + 1 };
+					const float cw[4] = { (1 - a) * (1 - b), a * (1 - b), a * b, (1 - a) * b };
+					float freeW = 0.0f;
+					for (int32 c = 0; c < 4; c++) if (ck[c] > 0 && ck[c] < C_RINGS && cm[c] > 0 && cm[c] < C_STEPS - 1) freeW += cw[c];
+					if (freeW < 1.0e-4f) continue;
+					float lift = (need - have) / freeW;
+					for (int32 c = 0; c < 4; c++)
+					{
+						if (ck[c] <= 0 || ck[c] >= C_RINGS || cm[c] <= 0 || cm[c] >= C_STEPS - 1) continue;
+						outer[ck[c]][cm[c]].z += lift * cw[c];
+						raised[ck[c]][cm[c]] += lift * cw[c];
+					}
+					changed = true;
+				}
+				if (!changed) break;
+			}
+			for (int32 pass = 0; pass < 4; pass++)
+			{
+				float share[C_RINGS + 1][C_STEPS];
+				for (int32 k = 0; k <= C_RINGS; k++)
+				{
+					for (int32 m = 0; m < C_STEPS; m++)
+					{
+						share[k][m] = raised[k][m];
+						if (k == 0 || k == C_RINGS || m == 0 || m == C_STEPS - 1) continue;
+						float sum = 0.0f, wt = 0.0f;
+						for (int32 dk = -1; dk <= 1; dk++)
+						{
+							for (int32 dm = -1; dm <= 1; dm++)
+							{
+								float w = (dk == 0 && dm == 0) ? 4.0f : (dk == 0 || dm == 0) ? 2.0f : 1.0f;
+								sum += w * raised[k + dk][m + dm];
+								wt += w;
+							}
+						}
+						float fade = Maths::SmoothStep01((float)min(m, C_STEPS - 1 - m) / 3.0f) * Maths::SmoothStep01((float)k / 2.0f);
+						share[k][m] = max(raised[k][m], fade * sum / wt);
+					}
+				}
+				for (int32 k = 1; k < C_RINGS; k++)
+				{
+					for (int32 m = 1; m < C_STEPS - 1; m++)
+					{
+						outer[k][m].z += share[k][m] - raised[k][m];
+						raised[k][m] = share[k][m];
+					}
+				}
+			}
+
+			// Inner lining: exact match on the rear chord, offset inward along smooth surface normals elsewhere
+			for (int32 m = 0; m < C_STEPS; m++) inner[0][m] = centreInner;
+			for (int32 k = 1; k <= C_RINGS; k++)
+			{
+				float sLow = 0.5f * (1.0f - tau[k]);
+				float sHigh = 0.5f * (1.0f + tau[k]);
+				inner[k][0] = sampleCut(g.inner[iCut], sLow);
+				inner[k][C_STEPS - 1] = sampleCut(g.inner[iCut], sHigh);
+				for (int32 m = 1; m < C_STEPS - 1; m++)
+				{
+					Vec3 dr = outer[min(k + 1, C_RINGS)][m] - outer[max(k - 1, 0)][m];
+					Vec3 da = outer[k][m + 1] - outer[k][m - 1];
+					Vec3 n = NormalizeOr(Cross(dr, da), foot.up, 0.0f);
+					Vec3 inside = foot.FromFrame(anchor.x, anchor.y, outer[k][m].z - 0.015f) - outer[k][m];
+					if (Dot(n, inside) > 0) n = -n;
+					inner[k][m] = outer[k][m] - n * UPPER_THICKNESS;
+				}
+			}
+
+			// Watertight two-pointer stitch ribbon connecting ring iCut - 1 (S vertices) to the concentric rear chord (2*C_RINGS + 1 vertices)
+			constexpr int32 CHORD_N = 2 * C_RINGS + 1;
+			float sA[S];
+			Vec3 outA[S], inA[S];
+			for (int32 j = 0; j < S; j++)
+			{
+				sA[j] = (float)j / (float)(S - 1);
+				outA[j] = g.outer[iCut - 1][j];
+				inA[j] = g.inner[iCut - 1][j];
+			}
+			float sB[CHORD_N];
+			Vec3 outB[CHORD_N], inB[CHORD_N];
+			int32 bi = 0;
+			for (int32 k = C_RINGS; k >= 1; k--, bi++)
+			{
+				sB[bi] = 0.5f * (1.0f - tau[k]);
+				outB[bi] = outer[k][0];
+				inB[bi] = inner[k][0];
+			}
+			sB[bi] = 0.5f;
+			outB[bi] = centreOuter;
+			inB[bi] = centreInner;
+			bi++;
+			for (int32 k = 1; k <= C_RINGS; k++, bi++)
+			{
+				sB[bi] = 0.5f * (1.0f + tau[k]);
+				outB[bi] = outer[k][C_STEPS - 1];
+				inB[bi] = inner[k][C_STEPS - 1];
+			}
+
+			int32 ia = 0, ib = 0;
+			while (ia < S - 1 || ib < CHORD_N - 1)
+			{
+				bool advanceB = (ia == S - 1) || (ib < CHORD_N - 1 && sB[ib + 1] <= sA[ia + 1]);
+				if (advanceB)
+				{
+					AddUpperTriangle(outA[ia], outB[ib], outB[ib + 1], side, UPPER_OUTER);
+					AddUpperTriangle(inA[ia], inB[ib + 1], inB[ib], side, UPPER_INNER);
+					ib++;
+				}
+				else
+				{
+					AddUpperTriangle(outA[ia], outB[ib], outA[ia + 1], side, UPPER_OUTER);
+					AddUpperTriangle(inA[ia], inA[ia + 1], inB[ib], side, UPPER_INNER);
+					ia++;
+				}
+			}
+			// Side rim caps bridging ring iCut - 1 to the concentric rear chord endpoints
+			AddUpperQuad(outA[0], outB[0], inB[0], inA[0], side, UPPER_RIM);
+			AddUpperQuad(outA[S - 1], outB[CHORD_N - 1], inB[CHORD_N - 1], inA[S - 1], side, UPPER_RIM);
+
+			// Center triangle fan (k = 0 -> 1)
+			for (int32 m = 0; m < C_STEPS - 1; m++)
+			{
+				AddUpperTriangle(centreOuter, outer[1][m], outer[1][m + 1], side, UPPER_OUTER);
+				AddUpperTriangle(centreInner, inner[1][m + 1], inner[1][m], side, UPPER_INNER);
+			}
+			// Concentric U-ring quads (k = 1 .. C_RINGS - 1)
+			for (int32 k = 1; k < C_RINGS; k++)
+			{
+				for (int32 m = 0; m < C_STEPS - 1; m++)
+				{
+					AddUpperTriangle(outer[k][m], outer[k + 1][m], outer[k + 1][m + 1], side, UPPER_OUTER);
+					AddUpperTriangle(outer[k][m], outer[k + 1][m + 1], outer[k][m + 1], side, UPPER_OUTER);
+					AddUpperTriangle(inner[k][m], inner[k + 1][m + 1], inner[k + 1][m], side, UPPER_INNER);
+					AddUpperTriangle(inner[k][m], inner[k][m + 1], inner[k + 1][m + 1], side, UPPER_INNER);
+				}
+			}
+			// Rim cap all around the U-shaped sole outline
+			for (int32 m = 0; m < C_STEPS - 1; m++)
+			{
+				AddUpperQuad(outer[C_RINGS][m], outer[C_RINGS][m + 1], inner[C_RINGS][m + 1], inner[C_RINGS][m], side, UPPER_RIM);
+			}
+			return true;
+		}
+
 		void BuildUpper(int32 side)
 		{
 			const FootGeometry& foot = feet[side];
@@ -1586,15 +2348,58 @@ namespace Rococo::Apparel
 			if (quarters) FitCollarToAnkle(foot, g, side);
 			if (quarters) RaiseQuarters(foot, g, side);
 			LiftUpperOverFoot(foot, g);
+			bool closedToe = settings.upperStyle == EShoeUpperStyle::Shoe || settings.upperStyle == EShoeUpperStyle::Boot;
+			toeCapRounded[side] = false;
 			if (quarters)
 			{
 				RoundToeCap(foot, g);
+				if (closedToe) SmoothToeRingsAcross(g);
 				RecomputeUpperLining(foot, g);
 			}
 			collarSegments.clear();
-			for (int32 i = 0; i < UPPER_RINGS - 1; i++)
+			if (closedToe && settings.toeCapMode == EShoeToeCapMode::Quartic)
 			{
-				for (int32 j = 0; j < UPPER_STEPS - 1; j++) EmitUpperCell(g, i, j, side);
+				int32 iCut = ForefootCutRing();
+				for (int32 i = 0; i < iCut; i++)
+				{
+					for (int32 j = 0; j < UPPER_STEPS - 1; j++) EmitUpperCell(g, i, j, side);
+				}
+				if (!EmitQuarticToeCap(foot, g, iCut, side))
+				{
+					for (int32 i = iCut; i < UPPER_RINGS - 1; i++)
+					{
+						if (i == UPPER_RINGS - 2) { EmitRoundedToeCap(foot, g, side); if (toeCapRounded[side]) continue; }
+						for (int32 j = 0; j < UPPER_STEPS - 1; j++) EmitUpperCell(g, i, j, side);
+					}
+				}
+			}
+			else if (closedToe && settings.toeCapMode == EShoeToeCapMode::Concentric)
+			{
+				int32 iCut = ForefootCutRing();
+				for (int32 i = 0; i < iCut - 1; i++)
+				{
+					for (int32 j = 0; j < UPPER_STEPS - 1; j++) EmitUpperCell(g, i, j, side);
+				}
+				if (!EmitConcentricToeCap(foot, g, iCut, side))
+				{
+					for (int32 i = iCut - 1; i < UPPER_RINGS - 1; i++)
+					{
+						if (i == UPPER_RINGS - 2) { EmitRoundedToeCap(foot, g, side); if (toeCapRounded[side]) continue; }
+						for (int32 j = 0; j < UPPER_STEPS - 1; j++) EmitUpperCell(g, i, j, side);
+					}
+				}
+			}
+			else
+			{
+				for (int32 i = 0; i < UPPER_RINGS - 1; i++)
+				{
+					if (closedToe && i == UPPER_RINGS - 2)
+					{
+						EmitRoundedToeCap(foot, g, side);
+						if (toeCapRounded[side]) continue;
+					}
+					for (int32 j = 0; j < UPPER_STEPS - 1; j++) EmitUpperCell(g, i, j, side);
+				}
 			}
 			if (quarters) BuildQuarterWalls(foot, g, side);
 			if (settings.upperStyle == EShoeUpperStyle::Boot) BuildBootShaft(g, side);   // The shaft carries the folded rim at its top, none at the ankle
@@ -1652,28 +2457,24 @@ namespace Rococo::Apparel
 			std::vector<uint8> solePart(n, 0);
 			for (size_t tri = 0; tri + 2 < n; tri += 3)
 			{
-				if (cornerGroup[tri] != SOLE_GROUP) continue;
-				Vec3 fn = NormalizeOr(faceN[tri], Vec3{ 0, 0, 1 });
-				uint8 part = fn.z > 0.6f ? 1 : fn.z < -0.6f ? 2 : 3;
+				uint8 part = cornerGroup[tri] == SOLE_TOP ? 1 : cornerGroup[tri] == SOLE_BOTTOM ? 2 : cornerGroup[tri] == SOLE_SIDE ? 3 : 0;
 				for (size_t k = 0; k < 3; k++) solePart[tri + k] = part;
 			}
 			for (size_t tri = 0; tri + 2 < n; tri += 3)
 			{
-				if (cornerGroup[tri] != SOLE_GROUP) continue;
+				if (!IsSoleGroup(cornerGroup[tri])) continue;
 				Vec3 fn = faceN[tri];
 				bool flip = false;
-				if (solePart[tri] == 2) flip = fn.z > 0;
+				if (solePart[tri] == 1) flip = fn.z < 0;
+				else if (solePart[tri] == 2) flip = fn.z > 0;
 				else if (solePart[tri] == 3)
 				{
+					// Outward is the outline's own outward normal, which faces out all round the perimeter, the toe and heel tips included
 					const FootGeometry& f = feet[cornerFoot[tri] == 1 ? 1 : 0];
 					Vec3 centre = (bindCorners[tri] + bindCorners[tri + 1] + bindCorners[tri + 2]) * (1.0f / 3.0f);
 					Vec2 q = f.ToFrame(centre);
-					Vec3 outward = centre - f.FromFrame(q.x, 0.0f, centre.z);
-					if (Dot(outward, outward) < 1.0e-8f)
-					{
-						Vec2 mid{ 0.5f * f.Length(), 0 };
-						outward = centre - f.FromFrame(mid.x, 0.0f, centre.z);
-					}
+					Vec2 o = OutlineOutwardAt(f, q.x, q.y);
+					Vec3 outward = f.forward * o.x + f.lateral * o.y;
 					flip = Dot(fn, outward) < 0;
 				}
 				if (flip) for (size_t k = 0; k < 3; k++) faceN[tri + k] = -faceN[tri + k];
@@ -1683,7 +2484,7 @@ namespace Rococo::Apparel
 			for (size_t tri = 0; tri + 2 < n; tri += 3)
 			{
 				uint8 grp = cornerGroup[tri];
-				if (grp == SOLE_GROUP) continue;
+				if (IsSoleGroup(grp)) continue;
 				Vec3 fn = faceN[tri];
 				bool flip = false;
 				if (grp == UPPER_BEAD)
@@ -1712,7 +2513,7 @@ namespace Rococo::Apparel
 				}
 				if (flip) for (size_t k = 0; k < 3; k++) faceN[tri + k] = -faceN[tri + k];
 			}
-			for (size_t c = 0; c < n; c++) { keys[c] = keyOf(c); if (cornerGroup[c] == SOLE_GROUP) keys[c].group = 10 + solePart[c]; }
+			for (size_t c = 0; c < n; c++) { keys[c] = keyOf(c); }
 			// The quarter walls meet the raised rim of the upper along the sole outline: shade across that join as one smooth surface
 			for (size_t c = 0; c < n; c++) if (keys[c].group == UPPER_WALL || keys[c].group == UPPER_SHAFT) keys[c].group = UPPER_OUTER;
 			std::vector<size_t> order(n);
@@ -1726,7 +2527,7 @@ namespace Rococo::Apparel
 				for (size_t k = a; k < b; k++)
 				{
 					size_t c = order[k];
-					bindNormals[c] = NormalizeOr(acc, bindNormals[c]);
+					bindNormals[c] = NormalizeOr(acc, bindNormals[c], 0.0f);
 				}
 				a = b;
 			}
@@ -1748,7 +2549,7 @@ namespace Rococo::Apparel
 					float fold = clamp((1.0f - ao) / (1.0f - AO_DARK), 0.0f, 1.0f);
 					cornerGloss[c] = Lerp(upperSide, min(upperSide, AO_LIP_GLOSS), fold);
 				}
-				else if (cornerGroup[c] != SOLE_GROUP) cornerGloss[c] = upperSide;
+				else if (!IsSoleGroup(cornerGroup[c])) cornerGloss[c] = upperSide;
 			}
 		}
 
@@ -1774,7 +2575,7 @@ namespace Rococo::Apparel
 					float fold = clamp((1.0f - ao) / (1.0f - AO_DARK), 0.0f, 1.0f);
 					cornerGloss[c] = Lerp(upperSide, min(upperSide, AO_LIP_GLOSS), fold);
 				}
-				else if (cornerGroup[c] != SOLE_GROUP) cornerGloss[c] = upperSide;
+				else if (!IsSoleGroup(cornerGroup[c])) cornerGloss[c] = upperSide;
 			}
 		}
 
@@ -2491,17 +3292,12 @@ namespace Rococo::Apparel
 				switch (s.group)
 				{
 				case SOLE_GROUP:
+				case SOLE_TOP:
+				case SOLE_BOTTOM:
+				case SOLE_SIDE:
 				{
-					float upness = Dot(s.front, f.up);
-					if (fabsf(upness) > 0.6f)
-					{
-						// Top or bottom: the top lies above the middle of the sole's thickness
-						float uf = clamp(q.x / max(f.Length(), 0.01f), 0.0f, 1.0f);
-						float top = SoleTopZ(f, uf);
-						float bottom = f.lowestZ - settings.soleHeight + ToeSpring(uf, settings.toeRise);
-						bool isTop = s.c.z > 0.5f * (top + bottom);
-						want[t] = isTop ? f.up : -f.up;
-					}
+					if (s.group == SOLE_TOP) want[t] = f.up;
+					else if (s.group == SOLE_BOTTOM) want[t] = -f.up;
 					else
 					{
 						Vec2 o = OutlineOutwardAt(f, q.x, q.y);
@@ -2589,9 +3385,20 @@ namespace Rococo::Apparel
 				// Keep the smooth vertex normals of the finished surfaces: the sole side wall shades smoothly round the perimeter, with crisp edges only
 				// where it meets the top and bottom caps. Where the smooth normals face the other way they are flipped, not flattened to the face normal;
 				// only a degenerate or nearly perpendicular smooth normal falls back to the face normal
-				if (cornerGroup[k] != UPPER_BEAD && Length(avg) > 1.0e-6f)
+				// The folded collar rim keeps its smooth normals too: replacing them with the face normal shaded every rim segment flat
+				if (Length(avg) > 1.0e-6f)
 				{
 					float align = Dot(NormalizeOr(avg, visible), visible);
+					// A few sliver triangles of the boot's top rim have a face normal almost across their smooth normals, so for the collar rim the
+					// smooth normals are kept whatever the face, and only turned to the rim's visible side stored when the rim was built
+					if (cornerGroup[k] == UPPER_BEAD)
+					{
+						if (Dot(avg, want[t]) < 0.0f)
+						{
+							for (size_t c = 0; c < 3; c++) bindNormals[k + c] = -bindNormals[k + c];
+						}
+						continue;
+					}
 					if (align > 0.35f) continue;
 					if (align < -0.35f)
 					{
@@ -2600,6 +3407,99 @@ namespace Rococo::Apparel
 					}
 				}
 				for (size_t c = 0; c < 3; c++) bindNormals[k + c] = visible;
+			}
+		}
+
+		// The rim caps' outward test (away from the nearest upper and lining triangles) is unreliable where the edge turns, such as the ends of the
+		// open cuts, so it flipped some rim cap triangles and not their neighbours, leaving 180 degree normal splits along an otherwise smooth rim.
+		// FinishNormalsAndGloss gives every rim cap corner shared by neighbouring triangles one smooth normal, so make each connected strip of rim caps
+		// agree again: starting from its largest triangle, turn every neighbour that faces against the strip across their shared edge
+		void MakeRimCapNormalsConsistent()
+		{
+			size_t n = bindCorners.size();
+			std::vector<size_t> rimTris;
+			for (size_t t = 0; t + 2 < n; t += 3) if (cornerGroup[t] == UPPER_RIM) rimTris.push_back(t);
+			if (rimTris.size() < 2) return;
+
+			struct CornerKey
+			{
+				int64 x, y, z;
+				int32 foot;
+				bool operator < (const CornerKey& o) const
+				{
+					if (foot != o.foot) return foot < o.foot;
+					if (x != o.x) return x < o.x;
+					if (y != o.y) return y < o.y;
+					return z < o.z;
+				}
+			};
+			auto keyOf = [&](size_t c) -> CornerKey
+			{
+				const Vec3& p = bindCorners[c];
+				return CornerKey{ (int64)floorf(p.x * 20000.0f + 0.5f), (int64)floorf(p.y * 20000.0f + 0.5f), (int64)floorf(p.z * 20000.0f + 0.5f), cornerFoot[c] == 1 ? 1 : 0 };
+			};
+
+			// Corners of the rim caps, sorted by position, so the triangles meeting at a position are found together
+			std::vector<size_t> corners;
+			for (size_t t : rimTris) for (size_t c = 0; c < 3; c++) corners.push_back(t + c);
+			std::sort(corners.begin(), corners.end(), [&](size_t a, size_t b) { return keyOf(a) < keyOf(b); });
+			auto sameKey = [&](size_t a, size_t b) { CornerKey ka = keyOf(a), kb = keyOf(b); return !(ka < kb) && !(kb < ka); };
+
+			std::vector<size_t> parent(n / 3);
+			for (size_t i = 0; i < parent.size(); i++) parent[i] = i;
+			auto findRoot = [&](size_t x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+			for (size_t a = 0; a < corners.size();)
+			{
+				size_t b = a + 1;
+				while (b < corners.size() && sameKey(corners[a], corners[b])) b++;
+				for (size_t k = a + 1; k < b; k++) parent[findRoot(corners[k] / 3)] = findRoot(corners[a] / 3);
+				a = b;
+			}
+
+			// The normal a triangle gives the position of corner c
+			auto normalAt = [&](size_t tri, size_t c) -> Vec3
+			{
+				for (size_t k = 0; k < 3; k++) if (sameKey(tri + k, c)) return bindNormals[tri + k];
+				return bindNormals[tri];
+			};
+			auto flip = [&](size_t tri) { for (size_t k = 0; k < 3; k++) bindNormals[tri + k] = -bindNormals[tri + k]; };
+
+			std::vector<uint8> visited(n / 3, 0);
+			for (size_t seed : rimTris)
+			{
+				size_t root = findRoot(seed / 3);
+				if (visited[root]) continue;
+				visited[root] = 1;
+				// Seed: the largest triangle of this strip
+				size_t start = seed;
+				float bestArea = -1.0f;
+				for (size_t t : rimTris)
+				{
+					if (findRoot(t / 3) != root) continue;
+					float area = Length(Cross(bindCorners[t + 1] - bindCorners[t], bindCorners[t + 2] - bindCorners[t]));
+					if (area > bestArea) { bestArea = area; start = t; }
+				}
+				std::vector<size_t> stack{ start };
+				std::vector<uint8> seen(n / 3, 0);
+				seen[start / 3] = 1;
+				while (!stack.empty())
+				{
+					size_t t = stack.back();
+					stack.pop_back();
+					for (size_t c = 0; c < 3; c++)
+					{
+						size_t corner = t + c;
+						auto lo = std::lower_bound(corners.begin(), corners.end(), corner, [&](size_t a, size_t b) { return keyOf(a) < keyOf(b); });
+						for (auto it = lo; it != corners.end() && sameKey(*it, corner); ++it)
+						{
+							size_t u = (*it / 3) * 3;
+							if (seen[u / 3]) continue;
+							seen[u / 3] = 1;
+							if (Dot(normalAt(u, corner), bindNormals[corner]) < 0.0f) flip(u);
+							stack.push_back(u);
+						}
+					}
+				}
 			}
 		}
 
@@ -2684,6 +3584,7 @@ namespace Rococo::Apparel
 				OrientBeadNormals();
 				OrientShaftNormals();
 				OrientShoeLayersOutward();
+				MakeRimCapNormalsConsistent();
 				OrientWindingToNormals();
 				ComputeCornerSkinning(*subModel);
 				ComputeHiddenFootTriangles(*subModel);
@@ -2967,7 +3868,7 @@ namespace Rococo::Apparel
 			float best = 1.0e30f;
 			for (size_t i = 0; i + 2 < n; i += 3)
 			{
-				int32 layerIdx = i < cornerGroup.size() ? (int32)cornerGroup[i] : 0;
+				int32 layerIdx = i < cornerGroup.size() ? LayerOfGroup(cornerGroup[i]) : 0;
 				if (layerIdx < 0 || layerIdx >= (int32)EShoeLayer::Count) layerIdx = 0;
 				int32 layerTriangle = layerCounts[layerIdx]++;
 				if (layerModes && layerModes[layerIdx] == EShoeLayerRenderMode::Hidden) continue;
@@ -3005,7 +3906,7 @@ namespace Rococo::Apparel
 
 			for (size_t i = 0; i + 2 < n; i += 3)
 			{
-				int32 layerIdx = i < cornerGroup.size() ? (int32)cornerGroup[i] : 0;
+				int32 layerIdx = i < cornerGroup.size() ? LayerOfGroup(cornerGroup[i]) : 0;
 				if (layerIdx < 0 || layerIdx >= (int32)EShoeLayer::Count) layerIdx = 0;
 
 				auto& ls = outDiag.layers[layerIdx];
@@ -3070,7 +3971,7 @@ namespace Rococo::Apparel
 			{
 				for (size_t i = 0; i + 2 < n; i += 3)
 				{
-					if (i >= cornerGroup.size() || (int32)cornerGroup[i] != targetGroup) continue;
+					if (i >= cornerGroup.size() || LayerOfGroup(cornerGroup[i]) != targetGroup) continue;
 
 					RGBAb windingCol(48, 205, 88, 0);
 					if (windingColourMode)
@@ -3145,7 +4046,7 @@ namespace Rococo::Apparel
 			std::unordered_set<uint64> seenEdges;
 			for (size_t i = 0; i + 2 < n; i += 3)
 			{
-				if (i >= cornerGroup.size() || (int32)cornerGroup[i] != targetGroup) continue;
+				if (i >= cornerGroup.size() || LayerOfGroup(cornerGroup[i]) != targetGroup) continue;
 				for (int32 e = 0; e < 3; e++)
 				{
 					const Vec3& a = pos[i + (size_t)e];
@@ -3176,7 +4077,7 @@ namespace Rococo::Apparel
 
 			for (size_t i = 0; i + 2 < n; i += 3)
 			{
-				int32 layerIdx = i < cornerGroup.size() ? (int32)cornerGroup[i] : 0;
+				int32 layerIdx = i < cornerGroup.size() ? LayerOfGroup(cornerGroup[i]) : 0;
 				if (layerIdx < 0 || layerIdx >= (int32)EShoeLayer::Count || !layerMask[layerIdx]) continue;
 
 				Vec3 centroid = (pos[i] + pos[i + 1] + pos[i + 2]) * (1.0f / 3.0f);

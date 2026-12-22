@@ -3150,6 +3150,30 @@ namespace
 				host.AdvanceFrames(2);
 			}
 
+			// 2b2. Every toe-cap algorithm (Grid, Quartic, Concentric) winds every triangle outward with 0 degenerates on Shoe and Boot
+			{
+				const EAnimatrixAction toeActions[3] = { EAnimatrixAction::ShoeToeCapGrid, EAnimatrixAction::ShoeToeCapQuartic, EAnimatrixAction::ShoeToeCapConcentric };
+				cstr toeNames[3] = { "Grid", "Quartic", "Concentric" };
+				const EAnimatrixAction closedStyles[2] = { EAnimatrixAction::ShoeUpperShoe, EAnimatrixAction::ShoeUpperBoot };
+				cstr closedNames[2] = { "Shoe", "Boot" };
+				for (int32 s = 0; s < 2; s++)
+				{
+					host.Execute(closedStyles[s]);
+					for (int32 m = 0; m < 3; m++)
+					{
+						host.Execute(toeActions[m]);
+						host.AdvanceFrames(2);
+						host.GetShoeDesignTelemetry(st);
+						Check(st.diagnostics.totalTriangles > 0 && st.diagnostics.inwardWoundCount == 0 && st.diagnostics.degenerateCount == 0,
+							"the %s style with %s toe cap winds every triangle outward (%d tris, out:%d, in:%d, degenerate:%d)",
+							closedNames[s], toeNames[m], st.diagnostics.totalTriangles, st.diagnostics.outwardWoundCount, st.diagnostics.inwardWoundCount, st.diagnostics.degenerateCount);
+					}
+				}
+				host.Execute(EAnimatrixAction::ShoeToeCapGrid);
+				host.Execute(EAnimatrixAction::ShoeUpperShoe);
+				host.AdvanceFrames(2);
+			}
+
 			// 2c. A clean left click in the viewport picks the shoe triangle under the cursor, and the pick follows the camera projection, top to bottom
 			{
 				host.Execute(EAnimatrixAction::ShoeViewReset);

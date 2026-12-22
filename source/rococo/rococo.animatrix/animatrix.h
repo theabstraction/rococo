@@ -286,6 +286,7 @@ namespace Rococo::Animatrix
 	using Apparel::ShirtSettings;
 	using Apparel::ETrousersLength;
 	using Apparel::EShoeUpperStyle;
+	using Apparel::EShoeToeCapMode;
 	using Apparel::ShoeSettings;
 	using Apparel::TrousersSettings;
 	using Apparel::ESkinLinkDebug;
@@ -1233,6 +1234,9 @@ namespace Rococo::Animatrix
 		ShoeUpperOpenToe,
 		ShoeUpperSandal,
 		ShoeUpperBoot,
+		ShoeToeCapGrid,       // Toe-cap geometry algorithms for closed shoes and boots
+		ShoeToeCapQuartic,
+		ShoeToeCapConcentric,
 		ModeShoeDesign,
 		ShoeViewReset,
 		ShoeLegOpaque,
