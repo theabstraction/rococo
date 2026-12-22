@@ -251,6 +251,7 @@ const char* s_MplatImplicitIncludes[] =
 	"!scripts/interop/rococo/components/body_sxh.sxy",
 	"!scripts/interop/rococo/components/config_sxh.sxy",
 	"!scripts/interop/rococo/components/skeleton_sxh.sxy",
+	"!scripts/interop/rococo/components/dolldresser_sxh.sxy",
 	"!scripts/interop/partial-compile.sxy"
 };
 

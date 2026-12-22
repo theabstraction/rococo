@@ -973,6 +973,7 @@ namespace Rococo
         public RococoApparelRenderingProject() : base("rococo.apparel.rendering")
         {
             SetSourcePath(Name);
+            SourceFiles.Add(@"code-gen\dolldresser.sxh"); // The BennyHill interface of the doll dresser component, which Sexy sees as IDollDresser
         }
 
         [Configure()]
@@ -991,6 +992,7 @@ namespace Rococo
             conf.AddPublicDependency<RococoComponentsSkeletonProject>(target);
             conf.AddPublicDependency<RococoSEXMLProject>(target);
             conf.Defines.Add("ROCOCO_APPAREL_RENDERING_API=__declspec(dllexport)");
+            AddSXHFileBuildStep(conf, target, @"dolldresser.sxh", @"..\..\..\config.xc.sexml", @"rococo\components", false, @"code-gen");
             conf.Defines.Add("ROCOCO_APPAREL_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_TAILOR_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_DOLLS_API=__declspec(dllimport)");
@@ -1542,6 +1544,7 @@ namespace Rococo
             conf.AddPrivateDependency<RococoComponentsSkeletonProject>(target);
             conf.AddPrivateDependency<RococoSEXMLProject>(target);
             conf.AddPrivateDependency<RococoAudioProject>(target);
+            conf.AddPrivateDependency<RococoApparelRenderingProject>(target); // Publishes the Sexy natives of the doll dresser component, see include/components/interop.inl
             conf.AddPublicDependency<RococoMPlatProject>(target);
             conf.AddPublicDependency<RococoDollsProject>(target);
             conf.AddPublicDependency<RococoDX11RendererProject>(target);

@@ -6,9 +6,13 @@
     <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.garments.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.cloth.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.covered.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.scripts.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\source\rococo\include\rococo.apparel.rendering.h" />
     <ClInclude Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.internal.h" />
+    <ClInclude Include="..\..\source\rococo\rococo.apparel.rendering\code-gen\dolldresser.sxh.h" />
+    <ClInclude Include="..\..\source\rococo\rococo.apparel.rendering\code-gen\dolldresser.sxh.inl" />
+    <ClInclude Include="..\..\source\rococo\rococo.apparel.rendering\code-gen\dolldresser_declarations.sxh.h" />
   </ItemGroup>
 </Project>

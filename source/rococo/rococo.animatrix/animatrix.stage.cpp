@@ -203,8 +203,11 @@ namespace
 		bool showShirt = false;
 		// The doll dresser of rococo.apparel.rendering makes, poses and layers the garments, lifts the doll onto its soles and hides the covered body triangles.
 		// The stage keeps only the debug draws of the garments, and the clothing settings the outfit is made from
-		AutoFree<Apparel::IDollDresser> dresser = Apparel::CreateDollDresser(platform);
-		bool dresserBodyGiven = false; // The doll dresser has been given the entities of the doll now standing on the stage
+		// The doll dresser component of the body entity of the doll now standing on the stage, which owns the dresser, and the dresser itself, or nullptr while there is no doll.
+		// The Ref is kept while the doll stands, so that the component, and its dresser, is freed when the stage releases it after the body entity is deprecated
+		Components::Ref<Components::IDollDresserComponent> dresserComponent;
+		Apparel::IDollDresser* dresser = nullptr;
+		bool dresserBodyGiven = false; // The doll dresser component has been added to the body of the doll now standing on the stage, and given the doll
 		AutoFree<ISkinnedShirtDebug> shirt = CreateSkinnedShirtDebug("animatrix.stage");
 		int32 skinLinkDebug = 0; // ESkinLinkDebug of the shirt's skin link debug draw
 		int32 trouserSkinLinkDebug = 0; // ESkinLinkDebug of the trousers' skin link debug draw
@@ -238,8 +241,6 @@ namespace
 	public:
 		Stage(Platform& _platform) : platform(_platform)
 		{
-			shirt->SetDollDresser(dresser);
-			trousers->SetDollDresser(dresser);
 		}
 
 		~Stage()
@@ -1167,15 +1168,35 @@ namespace
 
 		// ---- The doll dresser of rococo.apparel.rendering ----
 
-		// Gives the doll dresser the doll and the entities of the doll now standing on the stage, after CreateDoll
+		// Adds the doll dresser component to the body entity of the doll now standing on the stage, after CreateDoll, and gives its dresser the doll and the appendage entities.
+		// The previous doll's body entity was deprecated by DestroyDoll, and its dresser component released, before the doll was made again
 		void GiveDollToDresser()
 		{
 			if (!hasDoll || !bodyId) return;
+			dresserComponent = Components::API::ForIDollDresserComponent::Add(bodyId);
+			if (!dresserComponent)
+			{
+				Throw(0, "The locomotion stage: the doll dresser component could not be added to the body entity #%llX of the doll. Add it to an active body entity, after the doll dresser component table is linked with LinkDollDresserComponents", (unsigned long long) bodyId.Value());
+			}
+			dresser = &dresserComponent->Dresser();
+			shirt->SetDollDresser(dresser);
+			trousers->SetDollDresser(dresser);
+
 			Apparel::DollDescription description;
 			ToDollDescription(config.doll, OUT description);
 			dresser->SetDollDescription(description);
-			dresser->SetDollEntities(bodyId, appendageIds, appendageEntityCount);
+			dresser->SetAppendages(appendageIds, appendageEntityCount);
 			dresserBodyGiven = true;
+		}
+
+		// Forgets the doll dresser component of the doll, after its body entity is deprecated, which frees the component and its dresser: the dresser puts the body's own mesh back and takes its garment entities away
+		void ReleaseDresserComponent()
+		{
+			shirt->SetDollDresser(nullptr);
+			trousers->SetDollDresser(nullptr);
+			dresser = nullptr;
+			dresserComponent.Release();
+			dresserBodyGiven = false;
 		}
 
 		Apparel::DressedOutfit CurrentOutfit() const
@@ -1228,7 +1249,6 @@ namespace
 				dresser->SetOutfit(none);
 				dresser->Update(0.0f);
 			}
-			dresserBodyGiven = false;
 			if (bodyId) platform.world.ECS.Deprecate(bodyId);
 			for (int32 i = 0; i < appendageEntityCount; i++)
 			{
@@ -1236,6 +1256,8 @@ namespace
 				appendageIds[i] = ROID();
 			}
 
+			// The body entity is deprecated, so releasing the Ref frees its doll dresser component now
+			ReleaseDresserComponent();
 			bodyId = ROID();
 			appendageEntityCount = 0;
 			hasDoll = false;

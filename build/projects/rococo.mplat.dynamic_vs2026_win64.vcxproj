@@ -140,7 +140,7 @@
       <Profile>false</Profile>
       <CLRImageType>Default</CLRImageType>
       <LinkErrorReporting>PromptImmediately</LinkErrorReporting>
-      <AdditionalDependencies>dx11.renderer.lib;lib-jpg.lib;lib-tiff.lib;lib-zip.lib;rococo.audio.lib;rococo.component.animation.lib;rococo.component.body.lib;rococo.component.configuration.lib;rococo.component.skeleton.lib;rococo.dds.lib;rococo.dolls.lib;rococo.ecs.lib;rococo.file.browser.lib;rococo.fonts.lib;rococo.graphics.lib;rococo.gui.retained.lib;rococo.maths.lib;rococo.mplat.lib;rococo.sexml.lib;rococo.sexy.ide.lib;rococo.util.lib;rococo.windows.lib;sexy.s-parser.lib;sexy.script.lib;sexy.util.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>dx11.renderer.lib;lib-jpg.lib;lib-tiff.lib;lib-zip.lib;rococo.audio.lib;rococo.component.animation.lib;rococo.component.body.lib;rococo.component.configuration.lib;rococo.component.skeleton.lib;rococo.dds.lib;rococo.dolls.lib;rococo.ecs.lib;rococo.file.browser.lib;rococo.fonts.lib;rococo.graphics.lib;rococo.gui.retained.lib;rococo.maths.lib;rococo.mplat.lib;rococo.apparel.rendering.lib;rococo.sexml.lib;rococo.sexy.ide.lib;rococo.util.lib;rococo.windows.lib;sexy.s-parser.lib;sexy.script.lib;sexy.util.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <IgnoreAllDefaultLibraries>false</IgnoreAllDefaultLibraries>
       <IgnoreSpecificDefaultLibraries></IgnoreSpecificDefaultLibraries>
@@ -226,7 +226,7 @@
       <Profile>false</Profile>
       <CLRImageType>Default</CLRImageType>
       <LinkErrorReporting>PromptImmediately</LinkErrorReporting>
-      <AdditionalDependencies>dx11.renderer.lib;lib-jpg.lib;lib-tiff.lib;lib-zip.lib;rococo.audio.lib;rococo.component.animation.lib;rococo.component.body.lib;rococo.component.configuration.lib;rococo.component.skeleton.lib;rococo.dds.lib;rococo.dolls.lib;rococo.ecs.lib;rococo.file.browser.lib;rococo.fonts.lib;rococo.graphics.lib;rococo.gui.retained.lib;rococo.maths.lib;rococo.mplat.lib;rococo.sexml.lib;rococo.sexy.ide.lib;rococo.util.lib;rococo.windows.lib;sexy.s-parser.lib;sexy.script.lib;sexy.util.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>dx11.renderer.lib;lib-jpg.lib;lib-tiff.lib;lib-zip.lib;rococo.audio.lib;rococo.component.animation.lib;rococo.component.body.lib;rococo.component.configuration.lib;rococo.component.skeleton.lib;rococo.dds.lib;rococo.dolls.lib;rococo.ecs.lib;rococo.file.browser.lib;rococo.fonts.lib;rococo.graphics.lib;rococo.gui.retained.lib;rococo.maths.lib;rococo.mplat.lib;rococo.apparel.rendering.lib;rococo.sexml.lib;rococo.sexy.ide.lib;rococo.util.lib;rococo.windows.lib;sexy.s-parser.lib;sexy.script.lib;sexy.util.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <IgnoreAllDefaultLibraries>false</IgnoreAllDefaultLibraries>
       <IgnoreSpecificDefaultLibraries></IgnoreSpecificDefaultLibraries>
@@ -298,6 +298,9 @@
       <Project>{6C84BB07-45EA-7B4C-E3F7-95A9D253BC67}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
+    <ProjectReference Include="rococo.apparel.rendering_vs2026_win64.vcxproj">
+      <Project>{9FBC2FFD-07DA-4D62-A17A-B0A384B0EF6C}</Project>
     </ProjectReference>
     <ProjectReference Include="rococo.component.skeleton_vs2026_win64.vcxproj">
       <Project>{6CD62851-8118-AED8-DB25-94232DF14A09}</Project>

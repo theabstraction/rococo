@@ -2,6 +2,7 @@
 // The animatrix app: an MPLAT IApp, as Hyperverse's is. It owns the stage and the GR overlay, routes the keys and the mouse, cycles the presets in content/animatrix/, hot reloads the active preset when it is saved
 // (the mechanism of HV: IOS::EnumerateModifiedFiles each frame, on the content directory that mplat monitors) and runs the self-tests of -selftest
 #include "animatrix.h"
+#include <rococo.apparel.rendering.h>
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
 #include <rococo.strings.h>
@@ -177,6 +178,9 @@ namespace
 	public:
 		AnimatrixApp(Platform& _platform, const AnimatrixOptions& _options) : platform(_platform), options(_options)
 		{
+			// The doll dresser component table, before any ROID is made and before the stages, which add a doll dresser component to the body entity of each doll they make
+			Apparel::LinkDollDresserComponents(platform);
+
 			stage = CreateStage(platform);
 			weaponStage = CreateWeaponStage(platform);
 			clothStage = CreateClothStage(platform);

@@ -394,7 +394,7 @@ namespace
 			Destroy();
 			if (!hasDoll)
 			{
-				Throw(0, "The cloth shirt of %s cannot be made: the doll has not been placed. Set the doll with SetDollEntities and its placement with SetPlacement", binding.owner);
+				Throw(0, "The cloth shirt of %s cannot be made: the doll has not been placed. Give the doll dresser the placement of the doll with SetPlacement", binding.owner);
 			}
 			if (!geometry->HasMeasurements())
 			{

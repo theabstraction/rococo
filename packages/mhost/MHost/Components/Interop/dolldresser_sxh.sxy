@@ -1,0 +1,83 @@
+(namespace Rococo.Components.DollDresser)
+
+(interface Rococo.Components.DollDresser.IDollDresser
+	(LoadDollFile (const Sys.Type.IString dollSexml) -> )
+
+	(SetWind (const Sys.Maths.Vec3 wind)(Bool isWindOn)(Float32 gustiness) -> )
+
+	(SetClothPhysics (Float32 bendStiffness)(Float32 damping) -> )
+
+	(ResetClothShirt  -> )
+
+	(SetPlacement (const Sys.Maths.Matrix4x4 dollModel) -> )
+
+	(Update (Float32 dt) -> )
+
+	(SoleLift  -> (Float32 lift))
+
+	(ShirtEntityId  -> (Sys.Type.ROID shirtId))
+
+	(TrousersEntityId  -> (Sys.Type.ROID trousersId))
+
+	(SolesEntityId  -> (Sys.Type.ROID solesId))
+
+	(BodyId  -> (Sys.Type.ROID bodyId))
+
+	(ClothShirtSimulationMs  -> (Float32 ms))
+
+	(ClothShirtMeshMs  -> (Float32 ms))
+)
+
+(class ProxyIDollDresser
+	(implements Rococo.Components.DollDresser.IDollDresser)
+	(attribute not-serialized)
+	(Sys.Type.ComponentRef ref)
+	(ROID roid)
+)
+
+(method ProxyIDollDresser.Construct(ROID id)(Sys.Type.ComponentRef ref) :
+	(this.roid = id)
+	(this.ref.hComponent = ref.hComponent)
+	(this.ref.hLife = ref.hLife)
+)
+
+(method ProxyIDollDresser.Destruct -> :
+	(Rococo.Components.DollDresser.Native.DestructDollDresser)
+)
+
+(factory Rococo.Components.DollDresser.AddDollDresser Rococo.Components.DollDresser.IDollDresser (ROID id):
+	(Sys.Type.ComponentRef ref)
+	(Rococo.Components.DollDresser.Native.AddDollDresser ref id)
+
+	(if (ref.hComponent == 0)
+		(return)
+	)
+
+	(construct ProxyIDollDresser id ref)
+)
+
+(factory Rococo.Components.DollDresser.GetDollDresser Rococo.Components.DollDresser.IDollDresser (ROID id) :
+	(Sys.Type.ComponentRef ref)
+	(Rococo.Components.DollDresser.Native.GetDollDresser ref id)
+
+	(if (ref.hComponent == 0)
+		(return)
+	)
+
+	(construct ProxyIDollDresser id ref)
+)
+
+(method ProxyIDollDresser.LoadDollFile (const Sys.Type.IString dollSexml) ->  : (Rococo.Components.DollDresser.Native.IDollDresserLoadDollFile this.ref.hComponent dollSexml))
+(method ProxyIDollDresser.SetWind (const Sys.Maths.Vec3 wind)(Bool isWindOn)(Float32 gustiness) ->  : (Rococo.Components.DollDresser.Native.IDollDresserSetWind this.ref.hComponent wind isWindOn gustiness))
+(method ProxyIDollDresser.SetClothPhysics (Float32 bendStiffness)(Float32 damping) ->  : (Rococo.Components.DollDresser.Native.IDollDresserSetClothPhysics this.ref.hComponent bendStiffness damping))
+(method ProxyIDollDresser.ResetClothShirt  ->  : (Rococo.Components.DollDresser.Native.IDollDresserResetClothShirt this.ref.hComponent ))
+(method ProxyIDollDresser.SetPlacement (const Sys.Maths.Matrix4x4 dollModel) ->  : (Rococo.Components.DollDresser.Native.IDollDresserSetPlacement this.ref.hComponent dollModel))
+(method ProxyIDollDresser.Update (Float32 dt) ->  : (Rococo.Components.DollDresser.Native.IDollDresserUpdate this.ref.hComponent dt))
+(method ProxyIDollDresser.SoleLift  -> (Float32 lift) : (Rococo.Components.DollDresser.Native.IDollDresserSoleLift this.ref.hComponent  -> lift))
+(method ProxyIDollDresser.ShirtEntityId  -> (Sys.Type.ROID shirtId) : (Rococo.Components.DollDresser.Native.IDollDresserShirtEntityId this.ref.hComponent  -> shirtId))
+(method ProxyIDollDresser.TrousersEntityId  -> (Sys.Type.ROID trousersId) : (Rococo.Components.DollDresser.Native.IDollDresserTrousersEntityId this.ref.hComponent  -> trousersId))
+(method ProxyIDollDresser.SolesEntityId  -> (Sys.Type.ROID solesId) : (Rococo.Components.DollDresser.Native.IDollDresserSolesEntityId this.ref.hComponent  -> solesId))
+(method ProxyIDollDresser.BodyId  -> (Sys.Type.ROID bodyId) : (Rococo.Components.DollDresser.Native.IDollDresserBodyId this.ref.hComponent  -> bodyId))
+(method ProxyIDollDresser.ClothShirtSimulationMs  -> (Float32 ms) : (Rococo.Components.DollDresser.Native.IDollDresserClothShirtSimulationMs this.ref.hComponent  -> ms))
+(method ProxyIDollDresser.ClothShirtMeshMs  -> (Float32 ms) : (Rococo.Components.DollDresser.Native.IDollDresserClothShirtMeshMs this.ref.hComponent  -> ms))
+

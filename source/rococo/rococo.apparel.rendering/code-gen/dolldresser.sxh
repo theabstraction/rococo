@@ -1,0 +1,23 @@
+(interface 
+	(as.sxy Rococo.Components.DollDresser.IDollDresser "dolldresser")
+	(as.cpp Rococo.Components.Generated.IDollDresserBase Rococo::Components::IComponentBase)
+	
+	(context factory Rococo.Components.Generated.IDollDresserBase)
+	(methods
+		(LoadDollFile (const IString dollSexml) -> )
+		(SetWind (const Vec3 wind) (Bool isWindOn) (Float32 gustiness) -> )
+		(SetClothPhysics (Float32 bendStiffness) (Float32 damping) -> )
+		(ResetClothShirt -> )
+		(SetPlacement (const Matrix4x4 dollModel) -> )
+		(Update (Float32 dt) -> )
+		(const SoleLift -> (Float32 lift))
+		(const ShirtEntityId -> (ROID shirtId))
+		(const TrousersEntityId -> (ROID trousersId))
+		(const SolesEntityId -> (ROID solesId))
+		(const BodyId -> (ROID bodyId))
+		(const ClothShirtSimulationMs -> (Float32 ms))
+		(const ClothShirtMeshMs -> (Float32 ms))
+	)
+
+	(component Rococo::Components::API::ForIDollDresserComponent DollDresser Rococo::Components::IDollDresserComponent)
+)

@@ -193,7 +193,7 @@ namespace
 	{
 		if (!bodyId)
 		{
-			Throw(0, "The %s %s is made, but no body entity was given to pose it from. Give the doll dresser its body with SetDollEntities", what, meshName, (unsigned long long) bodyId.Value());
+			Throw(0, "The %s %s is made, but no body entity was given to pose it from. Give the doll dresser its body with ForIDollDresserComponent::Add(bodyId)", what, meshName, (unsigned long long) bodyId.Value());
 		}
 		auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
 		auto* pose = skeleton ? skeleton->DollPose() : nullptr;
@@ -304,7 +304,7 @@ namespace
 			cstr owner = binding.owner;
 			if (!binding.bodyId)
 			{
-				Throw(0, "The shirt of %s cannot be made for the body %s: no body entity was given. Give the doll dresser its body with SetDollEntities", owner, binding.doll->body.c_str());
+				Throw(0, "The shirt of %s cannot be made for the body %s: no body entity was given. Give the doll dresser its body with ForIDollDresserComponent::Add(bodyId)", owner, binding.doll->body.c_str());
 			}
 			HString name;
 			Strings::Format(name, "%s.shirt", owner);
@@ -494,7 +494,7 @@ namespace
 			Destroy();
 			if (!binding.bodyId)
 			{
-				Throw(0, "The trousers of %s cannot be made for the body %s: no body entity was given. Give the doll dresser its body with SetDollEntities", binding.owner, binding.doll->body.c_str());
+				Throw(0, "The trousers of %s cannot be made for the body %s: no body entity was given. Give the doll dresser its body with ForIDollDresserComponent::Add(bodyId)", binding.owner, binding.doll->body.c_str());
 			}
 			HString name;
 			Strings::Format(name, "%s.trousers", binding.owner);
@@ -633,7 +633,7 @@ namespace
 			Destroy();
 			if (!binding.bodyId)
 			{
-				Throw(0, "The soles of %s cannot be made for the body %s: no body entity was given. Give the doll dresser its body with SetDollEntities", binding.owner, binding.doll->body.c_str());
+				Throw(0, "The soles of %s cannot be made for the body %s: no body entity was given. Give the doll dresser its body with ForIDollDresserComponent::Add(bodyId)", binding.owner, binding.doll->body.c_str());
 			}
 			HString name;
 			Strings::Format(name, "%s.soles", binding.owner);
@@ -705,7 +705,7 @@ namespace Rococo::Apparel
 		auto* pose = skeleton ? skeleton->DollPose() : nullptr;
 		if (!skeleton)
 		{
-			Throw(0, "The doll dresser %s: the body %s, entity #%llX, has no skeleton component. Give the doll dresser the entity of a skinned body with SetDollEntities", binding.owner, doll.body.c_str(), (unsigned long long) bodyId.Value());
+			Throw(0, "The doll dresser %s: the body %s, entity #%llX, has no skeleton component. Give the doll dresser the entity of a skinned body with ForIDollDresserComponent::Add(bodyId)", binding.owner, doll.body.c_str(), (unsigned long long) bodyId.Value());
 		}
 		if (!subModel || !pose)
 		{

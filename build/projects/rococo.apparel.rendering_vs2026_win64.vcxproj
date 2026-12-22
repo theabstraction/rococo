@@ -238,6 +238,9 @@
   <ItemGroup>
     <ClInclude Include="..\..\source\rococo\include\rococo.apparel.rendering.h" />
     <ClInclude Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.internal.h" />
+    <ClInclude Include="..\..\source\rococo\rococo.apparel.rendering\code-gen\dolldresser.sxh.h" />
+    <ClInclude Include="..\..\source\rococo\rococo.apparel.rendering\code-gen\dolldresser.sxh.inl" />
+    <ClInclude Include="..\..\source\rococo\rococo.apparel.rendering\code-gen\dolldresser_declarations.sxh.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.cpp" />
@@ -245,6 +248,19 @@
     <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.garments.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.cloth.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.covered.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.scripts.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <CustomBuild Include="..\..\source\rococo\rococo.apparel.rendering\code-gen\dolldresser.sxh">
+      <Message Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">BennyHill: generating C++ and SXY code from dolldresser.sxh with ..\..\..\config.xc.sexml</Message>
+      <Command Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">"..\..\gen\bin\win64\$(configuration)\sexy.bennyhill.exe" ..\..\source\rococo\rococo.apparel.rendering\code-gen\ ..\..\content\scripts\interop\rococo\components\ dolldresser.sxh ..\..\source\rococo\config.xc.sexml&#x0D;&#x0A;</Command>
+      <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">..\..\gen\bin\win64\$(configuration)\sexy.bennyhill.exe;..\..\source\rococo\config.xc.sexml</AdditionalInputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">..\..\source\rococo\rococo.apparel.rendering\code-gen\dolldresser.sxh.inl</Outputs>
+      <Message Condition="'$(Configuration)|$(Platform)'=='Release|x64'">BennyHill: generating C++ and SXY code from dolldresser.sxh with ..\..\..\config.xc.sexml</Message>
+      <Command Condition="'$(Configuration)|$(Platform)'=='Release|x64'">"..\..\gen\bin\win64\$(configuration)\sexy.bennyhill.exe" ..\..\source\rococo\rococo.apparel.rendering\code-gen\ ..\..\content\scripts\interop\rococo\components\ dolldresser.sxh ..\..\source\rococo\config.xc.sexml&#x0D;&#x0A;</Command>
+      <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='Release|x64'">..\..\gen\bin\win64\$(configuration)\sexy.bennyhill.exe;..\..\source\rococo\config.xc.sexml</AdditionalInputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='Release|x64'">..\..\source\rococo\rococo.apparel.rendering\code-gen\dolldresser.sxh.inl</Outputs>
+    </CustomBuild>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

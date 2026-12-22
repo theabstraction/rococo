@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "animatrix.h"
+#include <rococo.apparel.rendering.h>
 
 using namespace Rococo;
 using namespace Rococo::Strings;
@@ -95,5 +96,9 @@ int CALLBACK WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
 		}
 	} factory;
 
-	return LoadPlatformDll_AndRun(hInstance, factory, "Rococo Animatrix", Rococo::MPLAT_DLL, nullptr, nullptr);
+	int result = LoadPlatformDll_AndRun(hInstance, factory, "Rococo Animatrix", Rococo::MPLAT_DLL, nullptr, nullptr);
+
+	// The platform, and so its ECS, has gone: the doll dresser component table, which the ECS referenced, can be released
+	Rococo::Apparel::ReleaseDollDresserComponents();
+	return result;
 }

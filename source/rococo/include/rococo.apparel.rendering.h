@@ -2,12 +2,16 @@
 #pragma once
 
 // rococo.apparel.rendering (rococo.apparel.rendering.dll): the doll dresser as a whole, from the doll SEXML to the garment entities an mplat app adds to its scene.
-// The app names the doll SEXML as the animatrix does, or gives the doll description of an animatrix config that defines its doll inline. It sets the outfit, the wind of the live-physics shirt
-// and the doll's placement, and calls Update each frame. The doll dresser makes and poses the garments, layers the shirt with the trousers, lifts the doll onto its soles and hides the body
-// triangles the garments cover. The app enumerates the garment entities that are shown with ForEachGarment, for example to add them to its own scene as it rebuilds its scene list
+// A doll dresser, IDollDresser, dresses one doll, whose body entity is given when it is made and cannot be changed afterwards. In a game, a doll dresser is made by the ECS component
+// of the doll's body entity, IDollDresserComponent: Rococo::Components::API::ForIDollDresserComponent::Add(bodyId) makes the component, and so the dresser, of that body,
+// and Dresser() gives the dresser. The app names the doll SEXML as the animatrix does, or gives the doll description of an animatrix config that defines its doll inline.
+// It sets the outfit, the wind of the live-physics shirt and the doll's placement, and calls Update each frame. The doll dresser makes and poses the garments, layers the shirt with the trousers,
+// lifts the doll onto its soles and hides the body triangles the garments cover. The app enumerates the garment entities that are shown with ForEachGarment, for example to add them to its own scene
+// as it rebuilds its scene list. When the dresser is freed, or its component or body entity is deprecated, it puts the body's own mesh back and takes its garment entities away
 
 #include <rococo.apparel.h>
-#include <components/rococo.ecs.roid.h>
+#include <components/rococo.ecs.ex.h>
+#include "../rococo.apparel.rendering/code-gen/dolldresser.sxh.h"
 #include <rococo.dolls.weapons.h>
 
 #ifndef ROCOCO_APPAREL_RENDERING_API
@@ -112,9 +116,10 @@ namespace Rococo::Apparel
 		// The description is copied
 		virtual void SetDollDescription(const DollDescription& doll) = 0;
 
-		// Gives the doll dresser the entity of the doll's body and the entities of its appendages, in the order of the doll description's appendages,
-		// bound to the doll with BindSkinnedBody. The garments are made again by the next Update. The appendage array is copied
-		virtual void SetDollEntities(Components::ROID bodyId, const Components::ROID* appendageIds, int32 appendageCount) = 0;
+		// Gives the doll dresser the entities of the doll's appendages, in the order of the doll description's appendages, bound to the doll with BindSkinnedBody.
+		// The body entity is the one the dresser was made for, and cannot be changed. The garments are made again by the next Update. The appendage array is copied.
+		// Throws Rococo::Throw when the count is negative or above MAX_DOLL_APPENDAGES, or positive with no array
+		virtual void SetAppendages(const Components::ROID* appendageIds, int32 appendageCount) = 0;
 
 		// Sets what the doll wears. The garments that changed are made again by the next Update
 		virtual void SetOutfit(const DressedOutfit& outfit) = 0;
@@ -168,10 +173,43 @@ namespace Rococo::Apparel
 		// The CPU time, milliseconds, of the normals and the vertex update of the live-physics shirt in the last Update. 0 when no live-physics shirt is made
 		[[nodiscard]] virtual float ClothShirtMeshMs() const = 0;
 
+		// The body entity the dresser was made for
+		[[nodiscard]] virtual Components::ROID BodyId() const = 0;
+
+		// Puts the body's own mesh back, takes the garment entities away and frees the doll dresser
 		virtual void Free() = 0;
 	};
 
-	// Makes a doll dresser with no doll loaded. platform must outlive the doll dresser: it gives the installation that loads the doll files,
-	// the meshes, the ECS and the renderer
-	[[nodiscard]] ROCOCO_APPAREL_RENDERING_API IDollDresser* CreateDollDresser(Platform& platform);
+	// Makes a doll dresser for the body entity bodyId, with no doll loaded. The body entity is bound to its doll with BindSkinnedBody, and cannot be changed afterwards.
+	// platform must outlive the doll dresser: it gives the installation that loads the doll files, the meshes, the ECS and the renderer.
+	// Throws Rococo::Throw when no body entity is given
+	[[nodiscard]] ROCOCO_APPAREL_RENDERING_API IDollDresser* CreateDollDresser(Platform& platform, Components::ROID bodyId);
+}
+
+namespace Rococo::Components
+{
+	// The doll dresser of a doll, as an ECS component of the doll's body entity. ForIDollDresserComponent::Add(bodyId) makes it for that body, and with it the dresser of that body,
+	// whose BodyId() is that body entity for the life of the dresser: no method changes it. ForIDollDresserComponent::Get(bodyId) finds it, and ForIDollDresserComponent::ForEach enumerates every dresser.
+	// Sexy scripts see it as Rococo.Components.DollDresser.IDollDresser, made with Rococo.Components.DollDresser.AddDollDresser and found with GetDollDresser.
+	// The methods of the generated base, IDollDresserBase, are routed to the dresser.
+	// Deprecating the component, or its body entity, frees the dresser, which puts the body's own mesh back and takes the garment entities away
+	ROCOCO_INTERFACE IDollDresserComponent : Generated::IDollDresserBase
+	{
+		// The doll dresser of the body entity, which lives as long as the component. C++ callers use it for all that the dresser does, including the debug inspection callbacks and ForEachGarment
+		[[nodiscard]] virtual Rococo::Apparel::IDollDresser& Dresser() = 0;
+		[[nodiscard]] virtual const Rococo::Apparel::IDollDresser& Dresser() const = 0;
+	};
+}
+
+DECLARE_SINGLETON_METHODS_WITH_LINK_ARG(ROCOCO_APPAREL_RENDERING_API, IDollDresserComponent, Rococo::Platform&)
+
+namespace Rococo::Apparel
+{
+	// Links the doll dresser component table to the ECS of an mplat platform, so that games and mplat apps can add dressers with ForIDollDresserComponent::Add.
+	// Call it once, before any ROID is made, for example in the app constructor: the ECS refuses a table linked after the first ROID. Throws Rococo::Throw when it cannot.
+	// Linking again does nothing. The table is released by ReleaseDollDresserComponents after the platform, and so its ECS, has gone
+	ROCOCO_APPAREL_RENDERING_API void LinkDollDresserComponents(Platform& platform);
+
+	// Releases the doll dresser component table. Call it after the platform has gone, as the component tables must outlive the ECS that references them
+	ROCOCO_APPAREL_RENDERING_API void ReleaseDollDresserComponents();
 }

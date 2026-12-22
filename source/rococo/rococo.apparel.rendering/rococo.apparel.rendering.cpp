@@ -5,6 +5,8 @@
 
 #include "rococo.apparel.rendering.internal.h"
 #include <rococo.mplat.h>
+#include <components/rococo.ecs.builder.inl>
+#include <new>
 #include <components/rococo.ecs.h>
 #include <components/rococo.components.body.h>
 #include <vector>
@@ -55,9 +57,11 @@ namespace
 		return memcmp(&a, &b, sizeof(Matrix4x4)) == 0;
 	}
 
+	// The doll dresser of one doll, whose body entity is given when it is made and never changes
 	class DollDresser : public IDollDresser
 	{
 		Platform& platform;
+		const Components::ROID bodyId; // The body entity the dresser was made for
 		HString owner;             // apparel.rendering.<n>, the start of the mesh names of this doll dresser
 
 		DollDescription doll;
@@ -65,7 +69,6 @@ namespace
 		bool hasDoll = false;
 		bool dollChanged = false;  // The doll was loaded again since the garments were made
 
-		Components::ROID bodyId;
 		std::vector<Components::ROID> appendageIds;
 		bool entitiesChanged = false;
 
@@ -109,10 +112,6 @@ namespace
 			if (!hasDoll)
 			{
 				Throw(0, "IDollDresser::%s: no doll is loaded. Load the doll SEXML with LoadDollFile, or give the doll description with SetDollDescription", method);
-			}
-			if (!bodyId)
-			{
-				Throw(0, "IDollDresser::%s: the doll dresser has no body entity. Give it the body's entity and the appendage entities with SetDollEntities", method);
 			}
 			if (!hasOutfit)
 			{
@@ -339,8 +338,13 @@ namespace
 		}
 
 	public:
-		DollDresser(Platform& _platform) : platform(_platform)
+		DollDresser(Platform& _platform, Components::ROID _bodyId) : platform(_platform), bodyId(_bodyId)
 		{
+			if (!bodyId)
+			{
+				Throw(0, "IDollDresser: the doll dresser was made for no body entity. Give the entity of the doll's body, bound to its doll with BindSkinnedBody, to CreateDollDresser, or add the doll dresser component to it with ForIDollDresserComponent::Add(bodyId)");
+			}
+
 			Strings::Format(owner, "apparel.rendering.%d", ++nextDollDresserNumber);
 			shirt = CreateDressedSkinnedShirt(platform);
 			clothShirt = CreateDressedClothShirt(platform);
@@ -379,23 +383,19 @@ namespace
 			dollChanged = true;
 		}
 
-		void SetDollEntities(Components::ROID _bodyId, const Components::ROID* _appendageIds, int32 appendageCount) override
+		void SetAppendages(const Components::ROID* _appendageIds, int32 appendageCount) override
 		{
-			if (!_bodyId)
+			if (appendageCount < 0 || appendageCount > MAX_DOLL_APPENDAGES || (appendageCount > 0 && _appendageIds == nullptr))
 			{
-				Throw(0, "IDollDresser::SetDollEntities: no body entity was given. Give the entity of the doll's body, bound to its doll with BindSkinnedBody");
+				Throw(0, "IDollDresser::SetAppendages: the appendage count is %d, but %s. Give the appendage entities and their count, from 0 to %d, or null and 0 for a doll without appendages", appendageCount, _appendageIds ? "the appendage array is given" : "no appendage array was given", MAX_DOLL_APPENDAGES);
 			}
-			if (appendageCount < 0 || (appendageCount > 0 && _appendageIds == nullptr))
-			{
-				Throw(0, "IDollDresser::SetDollEntities: the appendage count is %d, but %s. Give the appendage entities and their count, or null and 0 for a doll without appendages", appendageCount, _appendageIds ? "the appendage array is given" : "no appendage array was given");
-			}
-			if (bodyId && bodyId != _bodyId)
-			{
-				coveredBody->Restore(bodyId);
-			}
-			bodyId = _bodyId;
-			appendageIds.assign(_appendageIds, _appendageIds + max(appendageCount, 0));
+			appendageIds.assign(_appendageIds, _appendageIds + appendageCount);
 			entitiesChanged = true;
+		}
+
+		Components::ROID BodyId() const override
+		{
+			return bodyId;
 		}
 
 		void SetOutfit(const DressedOutfit& _outfit) override
@@ -554,6 +554,7 @@ namespace
 			return IsLiveShirt() && clothShirt->IsCreated() ? clothShirt->MeshMs() : 0.0f;
 		}
 
+		// The body's own mesh goes back while the body is still there, and the garment entities go. The garment and covered body objects are freed with the dresser
 		void Free() override
 		{
 			coveredBody->Restore(bodyId);
@@ -561,12 +562,143 @@ namespace
 			delete this;
 		}
 	};
+
+	// The doll dresser component of a doll's body entity: it owns the dresser of that body, made for the ROID the component was added to, and routes the methods
+	// that Sexy sees, of the generated IDollDresserBase, to it
+	class DollDresserComponent : public Components::IDollDresserComponent
+	{
+		AutoFree<IDollDresser> dresser;
+
+	public:
+		DollDresserComponent(Platform& platform, Components::InstanceInfo& instance) : dresser(CreateDollDresser(platform, instance.roid))
+		{
+		}
+
+		Components::ComponentTypeInfo TypeInfo() const override
+		{
+			return Components::ComponentTypeInfo{ "DollDresserComponent" };
+		}
+
+		void Reflect(Components::ComponentReflectionInfo& info) override
+		{
+			UNUSED(info);
+		}
+
+		IDollDresser& Dresser() override
+		{
+			return *dresser;
+		}
+
+		const IDollDresser& Dresser() const override
+		{
+			return *dresser;
+		}
+
+		// ---- Routed to the dresser ----
+
+		void LoadDollFile(const fstring& dollSexml) override
+		{
+			dresser->LoadDollFile(dollSexml.buffer);
+		}
+
+		void SetWind(const Vec3& wind, boolean32 isWindOn, float gustiness) override
+		{
+			dresser->SetWind(wind, isWindOn != 0, gustiness);
+		}
+
+		void SetClothPhysics(float bendStiffness, float damping) override
+		{
+			dresser->SetClothPhysics(bendStiffness, damping);
+		}
+
+		void ResetClothShirt() override
+		{
+			dresser->ResetClothShirt();
+		}
+
+		void SetPlacement(const Matrix4x4& dollModel) override
+		{
+			dresser->SetPlacement(dollModel);
+		}
+
+		void Update(float dt) override
+		{
+			dresser->Update(dt);
+		}
+
+		float SoleLift() const override
+		{
+			return dresser->SoleLift();
+		}
+
+		Components::ROID ShirtEntityId() const override
+		{
+			return dresser->ShirtEntityId();
+		}
+
+		Components::ROID TrousersEntityId() const override
+		{
+			return dresser->TrousersEntityId();
+		}
+
+		Components::ROID SolesEntityId() const override
+		{
+			return dresser->SolesEntityId();
+		}
+
+		Components::ROID BodyId() const override
+		{
+			return dresser->BodyId();
+		}
+
+		float ClothShirtSimulationMs() const override
+		{
+			return dresser->ClothShirtSimulationMs();
+		}
+
+		float ClothShirtMeshMs() const override
+		{
+			return dresser->ClothShirtMeshMs();
+		}
+	};
 }
+
+namespace Module::ForIDollDresserComponent
+{
+	using namespace Rococo::Components;
+	IComponentFactory<IDollDresserComponent>* CreateComponentFactory(Platform& platform)
+	{
+		return new FactoryWithOneArg<IDollDresserComponent, DollDresserComponent, Platform&>(platform);
+	}
+}
+
+DEFINE_AND_EXPORT_SINGLETON_METHODS_WITH_LINKARG(ROCOCO_APPAREL_RENDERING_API, IDollDresserComponent, Platform&)
 
 namespace Rococo::Apparel
 {
-	IDollDresser* CreateDollDresser(Platform& platform)
+	IDollDresser* CreateDollDresser(Platform& platform, Components::ROID bodyId)
 	{
-		return new DollDresser(platform);
+		return new DollDresser(platform, bodyId);
+	}
+
+	void LinkDollDresserComponents(Platform& platform)
+	{
+		// mplat keeps its ECS as the supervisor that links component tables, and gives apps only the IECS& of it. Rococo is built without RTTI, so the supervisor is reached with static_cast:
+		// the ECS of an mplat platform is the one mplat makes with CreateECS, which is an IECSSupervisor
+		IECSSupervisor& ecs = static_cast<IECSSupervisor&>(platform.world.ECS);
+
+		try
+		{
+			Components::ECS::LinkToECS_IDollDresserComponentTable(ecs, platform);
+		}
+		catch (IException& ex)
+		{
+			Throw(ex.ErrorCode(), "LinkDollDresserComponents: the doll dresser component table could not be linked to the ECS: %s. Link it once, before any ROID is made, for example in the app constructor", ex.Message());
+		}
+	}
+
+	void ReleaseDollDresserComponents()
+	{
+		Components::ECS::ReleaseTablesForIDollDresserComponent();
 	}
 }
