@@ -34,25 +34,6 @@ using namespace Rococo::Dolls;
 
 namespace
 {
-	// Adds the garment entities of the doll dresser to the stage's scene, as the stage added them before: the shirt as a dynamic object, the trousers and the soles as statics.
-	// While the wireframe shows, the shirt is left out: the stage draws its wireframe mesh of the shirt instead
-	struct GarmentSceneSink final : Apparel::IDollDresserSceneSink
-	{
-		Graphics::ISceneBuilder& sb;
-		Components::ROID shirtId;
-		bool skipShirt;
-		GarmentSceneSink(Graphics::ISceneBuilder& _sb, Components::ROID _shirtId, bool _skipShirt) : sb(_sb), shirtId(_shirtId), skipShirt(_skipShirt) {}
-		void AddGarment(Components::ROID garmentId) override
-		{
-			if (!garmentId) return;
-			if (shirtId && garmentId == shirtId)
-			{
-				if (!skipShirt) sb.AddDynamicObject(garmentId);
-			}
-			else sb.AddStatics(garmentId);
-		}
-	};
-
 	cstr const FLOOR_MESH = "animatrix.cloth.floor";
 	cstr const GALLOWS_MESH = "animatrix.cloth.gallows";
 	cstr const CLOTH_MESH = "animatrix.cloth.cloth";
@@ -1148,8 +1129,19 @@ namespace
 				// The garments the doll dresser shows: the shirt, the trousers and the soles
 				if (dresserBodyGiven)
 				{
-					GarmentSceneSink sink(sb, dresser->ShirtEntityId(), isWireframe);
-					dresser->AddToScene(sink);
+					// As the stage added them before: the shirt as a dynamic object, the trousers and the soles as statics.
+					// While the wireframe shows, the shirt is left out: the stage draws its wireframe mesh of the shirt instead
+					Components::ROID shirtId = dresser->ShirtEntityId();
+					bool skipShirt = isWireframe;
+					dresser->ForEachGarment([&sb, shirtId, skipShirt](Components::ROID garmentId)
+					{
+						if (!garmentId) return;
+						if (shirtId && garmentId == shirtId)
+						{
+							if (!skipShirt) sb.AddDynamicObject(garmentId);
+						}
+						else sb.AddStatics(garmentId);
+					});
 				}
 				if (showTrousers && trousers->LinkDebugEntityId())
 				{

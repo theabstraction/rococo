@@ -31,17 +31,6 @@ using namespace Rococo::Animatrix;
 
 namespace
 {
-	// Adds the garment entities of the doll dresser to the stage's scene, as statics, as the stage added them before
-	struct GarmentSceneSink final : Apparel::IDollDresserSceneSink
-	{
-		Graphics::ISceneBuilder& sb;
-		GarmentSceneSink(Graphics::ISceneBuilder& _sb) : sb(_sb) {}
-		void AddGarment(Components::ROID garmentId) override
-		{
-			if (garmentId) sb.AddStatics(garmentId);
-		}
-	};
-
 	constexpr float MIN_TIME_SCALE = 0.05f;
 	constexpr float MAX_TIME_SCALE = 2.0f;
 	constexpr float MAX_SPEED = 6.0f;
@@ -1634,8 +1623,11 @@ namespace
 				// The garments the doll dresser shows: the shirt, the trousers and the soles
 				if (dresserBodyGiven)
 				{
-					GarmentSceneSink sink(sb);
-					dresser->AddToScene(sink);
+					// Added as statics, as the stage added them before
+					dresser->ForEachGarment([&sb](Components::ROID garmentId)
+					{
+						if (garmentId) sb.AddStatics(garmentId);
+					});
 				}
 				if (IsShirtCreated())
 				{

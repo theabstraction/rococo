@@ -31,20 +31,6 @@ using namespace Rococo::Animatrix;
 
 namespace
 {
-	// Adds the garment entities of the doll dresser to the stage's scene, as the stage added them before: the shirt as a dynamic object, the trousers and the soles as statics
-	struct GarmentSceneSink final : Apparel::IDollDresserSceneSink
-	{
-		Graphics::ISceneBuilder& sb;
-		Components::ROID shirtId;
-		GarmentSceneSink(Graphics::ISceneBuilder& _sb, Components::ROID _shirtId) : sb(_sb), shirtId(_shirtId) {}
-		void AddGarment(Components::ROID garmentId) override
-		{
-			if (!garmentId) return;
-			if (shirtId && garmentId == shirtId) sb.AddDynamicObject(garmentId);
-			else sb.AddStatics(garmentId);
-		}
-	};
-
 	cstr const FLOOR_MESH = "animatrix.weapons.floor";
 	cstr const WEAPON_MESH = "animatrix.weapons.weapon";
 	cstr const VOLUMES_MESH = "animatrix.weapons.volumes";
@@ -1297,8 +1283,14 @@ namespace
 				// The garments the doll dresser shows: the shirt, the trousers and the soles
 				if (!host && dresserBodyGiven)
 				{
-					GarmentSceneSink sink(sb, dresser->ShirtEntityId());
-					dresser->AddToScene(sink);
+					// As the stage added them before: the shirt as a dynamic object, the trousers and the soles as statics
+					Components::ROID shirtId = dresser->ShirtEntityId();
+					dresser->ForEachGarment([&sb, shirtId](Components::ROID garmentId)
+					{
+						if (!garmentId) return;
+						if (shirtId && garmentId == shirtId) sb.AddDynamicObject(garmentId);
+						else sb.AddStatics(garmentId);
+					});
 				}
 				if (!host && showTrousers && trousers->LinkDebugEntityId())
 				{

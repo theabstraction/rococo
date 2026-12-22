@@ -443,19 +443,19 @@ namespace
 			SyncBodyCover();
 		}
 
-		void AddToScene(IDollDresserSceneSink& sink) override
+		void ForEachGarment(Rococo::Function<void(Components::ROID)> lambda) const override
 		{
 			if (outfit.isShirtShown && IsShirtCreated())
 			{
-				sink.AddGarment(IsLiveShirt() ? clothShirt->EntityId() : shirt->EntityId());
+				lambda(IsLiveShirt() ? clothShirt->EntityId() : shirt->EntityId());
 			}
 			if (outfit.isTrousersShown && trousers->IsCreated())
 			{
-				sink.AddGarment(trousers->EntityId());
+				lambda(trousers->EntityId());
 			}
 			if (outfit.isSolesShown && soles->IsCreated())
 			{
-				sink.AddGarment(soles->EntityId());
+				lambda(soles->EntityId());
 			}
 		}
 

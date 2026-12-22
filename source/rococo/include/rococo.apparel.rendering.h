@@ -4,7 +4,7 @@
 // rococo.apparel.rendering (rococo.apparel.rendering.dll): the doll dresser as a whole, from the doll SEXML to the garment entities an mplat app adds to its scene.
 // The app names the doll SEXML as the animatrix does, or gives the doll description of an animatrix config that defines its doll inline. It sets the outfit, the wind of the live-physics shirt
 // and the doll's placement, and calls Update each frame. The doll dresser makes and poses the garments, layers the shirt with the trousers, lifts the doll onto its soles and hides the body
-// triangles the garments cover. The app adds the garment entities to its own scene through a sink, as the app rebuilds its scene list
+// triangles the garments cover. The app enumerates the garment entities that are shown with ForEachGarment, for example to add them to its own scene as it rebuilds its scene list
 
 #include <rococo.apparel.h>
 #include <components/rococo.ecs.roid.h>
@@ -102,12 +102,6 @@ namespace Rococo::Apparel
 
 	// ---- The doll dresser ----
 
-	// Receives the garment entities of a doll dresser, so the app adds them to its own scene
-	ROCOCO_INTERFACE IDollDresserSceneSink
-	{
-		virtual void AddGarment(Components::ROID garmentId) = 0;
-	};
-
 	// Inspects the skinned shirt geometry of a doll dresser for debug draws, overlays and snapshots without taking a pointer to internal state
 	ROCOCO_INTERFACE ISkinnedShirtInspector
 	{
@@ -162,8 +156,8 @@ namespace Rococo::Apparel
 		// poses the garments, lifts the doll onto its soles and hides the body triangles the garments cover
 		virtual void Update(float dt) = 0;
 
-		// Gives the garment entities that are shown to the sink, which adds them to the app's scene
-		virtual void AddToScene(IDollDresserSceneSink& sink) = 0;
+		// Calls lambda for each garment entity that is shown: the shirt, the trousers and the soles. The app can add them to its own scene
+		virtual void ForEachGarment(Rococo::Function<void(Components::ROID)> lambda) const = 0;
 
 		// How far the soles raise the doll, metres, or 0 when no soles are worn
 		[[nodiscard]] virtual float SoleLift() const = 0;
