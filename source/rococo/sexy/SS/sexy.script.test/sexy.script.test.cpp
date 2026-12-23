@@ -27670,9 +27670,6 @@ R"(
 		int64 start, end, hz;
 		start = Time::TickCount();
 
-		TEST(TestConstants8);
-		goto finish;
-
 		RunPositiveSuccesses();	
 		RunGotoTests();
 		RunPositiveFailures();
