@@ -41,20 +41,6 @@
 # include <intrin.h>
 #endif
 
-#ifdef _WIN32
-# ifndef _WINDOWS_
-// Declared here rather than including <windows.h>, which this project forbids (rococo.os.win32.h).
-extern "C" __declspec(dllimport) void* __stdcall GetModuleHandleA(const char* lpModuleName);
-extern "C" __declspec(dllimport) void* __stdcall GetProcAddress(void* hModule, const char* lpProcName);
-# endif 
-// Wine's ntdll exports wine_get_version. Native Windows does not.
-static bool IsRunningUnderWine()
-{
-	void* ntdll = GetModuleHandleA("ntdll.dll");
-	return ntdll != nullptr && GetProcAddress(ntdll, "wine_get_version") != nullptr;
-}
-#endif
-
 #ifdef _MSC_VER
 # include <crtdbg.h> // _CrtSetReportMode, used by TestFsbAuditAppendAndTruncateTruncates
 #endif
@@ -92,6 +78,20 @@ static bool IsRunningUnderWine()
 #include <rococo.time.h>
 
 #include <rococo.sexy.allocators.h>
+
+#ifdef _WIN32
+# ifndef _WINDOWS_
+// Declared here rather than including <windows.h>, which this project forbids (rococo.os.win32.h).
+extern "C" __declspec(dllimport) void* __stdcall GetModuleHandleA(const char* lpModuleName);
+extern "C" __declspec(dllimport) void* __stdcall GetProcAddress(void* hModule, const char* lpProcName);
+# endif 
+// Wine's ntdll exports wine_get_version. Native Windows does not.
+static bool IsRunningUnderWine()
+{
+	void* ntdll = GetModuleHandleA("ntdll.dll");
+	return ntdll != nullptr && GetProcAddress(ntdll, "wine_get_version") != nullptr;
+}
+#endif
 
 #define validate(_Expression) if (!(_Expression)) { ShowFailure(#_Expression, __FILE__, __LINE__); Throw(0, "Validation failure"); }
 
