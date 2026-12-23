@@ -171,7 +171,7 @@ namespace ANON
 			}
 		}
 
-		bool Rococo::CFGS::ICFGSIDEGui::TryGetTypeFromSelectorBox(Rococo::cstr prompt, Rococo::cstr caption, Rococo::cstr defaultType, char* resultBuffer, size_t sizeofResultBuffer)
+		bool TryGetTypeFromSelectorBox(Rococo::cstr prompt, Rococo::cstr caption, Rococo::cstr defaultType, char* resultBuffer, size_t sizeofResultBuffer)
 		{
 			Vec2i span{ 800, 120 };
 			int labelWidth = 140;

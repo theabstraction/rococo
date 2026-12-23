@@ -42,9 +42,11 @@
 #endif
 
 #ifdef _WIN32
+# ifndef _WINDOWS_
 // Declared here rather than including <windows.h>, which this project forbids (rococo.os.win32.h).
 extern "C" __declspec(dllimport) void* __stdcall GetModuleHandleA(const char* lpModuleName);
 extern "C" __declspec(dllimport) void* __stdcall GetProcAddress(void* hModule, const char* lpProcName);
+# endif 
 // Wine's ntdll exports wine_get_version. Native Windows does not.
 static bool IsRunningUnderWine()
 {
