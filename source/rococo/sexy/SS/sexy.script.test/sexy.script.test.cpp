@@ -59,8 +59,6 @@
 # define UNICODE
 #endif
 
-#include <rococo.os.win32.h>
-
 #include <limits>
 #include <new>
 
@@ -80,15 +78,14 @@
 #include <rococo.sexy.allocators.h>
 
 #ifdef _WIN32
-# ifndef _WINDOWS_
-// Declared here rather than including <windows.h>, which this project forbids (rococo.os.win32.h).
-extern "C" __declspec(dllimport) void* __stdcall GetModuleHandleA(const char* lpModuleName);
-extern "C" __declspec(dllimport) void* __stdcall GetProcAddress(void* hModule, const char* lpProcName);
-# endif 
+#include <rococo.win32.target.win7.h>
+#define WIN32_LEAN_AND_MEAN             // Exclude rarely-used stuff from Windows headers
+#define NOMINMAX
+#include <windows.h>
 // Wine's ntdll exports wine_get_version. Native Windows does not.
 static bool IsRunningUnderWine()
 {
-	void* ntdll = GetModuleHandleA("ntdll.dll");
+	auto ntdll = GetModuleHandleA("ntdll.dll");
 	return ntdll != nullptr && GetProcAddress(ntdll, "wine_get_version") != nullptr;
 }
 #endif
