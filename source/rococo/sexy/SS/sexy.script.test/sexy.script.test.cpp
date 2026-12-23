@@ -298,7 +298,11 @@ namespace
 	void ValidateExecution(EXECUTERESULT result)
 	{		
 		ValidateLogs();
-		validate(EXECUTERESULT_TERMINATED == result);
+		if (EXECUTERESULT_TERMINATED != result)
+		{
+			printf("EXECUTERESULT_TERMINATED != result (%d)", (int)result);
+			validate(false);
+		}
 	}
 
 	void Disassemble(VM::IDisassembler& disassembler, const IFunction& f, IPublicScriptSystem& ss)
