@@ -11,7 +11,7 @@
     </ProjectConfiguration>
   </ItemGroup>
   <PropertyGroup Label="Globals">
-    <ProjectGuid>{7A1D3C52-5E0B-4B8A-9C61-2F4D8E6A0B13}</ProjectGuid>
+    <ProjectGuid>{82AA9620-27EE-185D-0018-164CC0580279}</ProjectGuid>
     <DefaultLanguage>en-US</DefaultLanguage>
     <RootNamespace>rococo.hash.updater</RootNamespace>
     <ProjectName>rococo.hash.updater</ProjectName>

@@ -11,7 +11,7 @@
     </ProjectConfiguration>
   </ItemGroup>
   <PropertyGroup Label="Globals">
-    <ProjectGuid>{3C00F33C-2D2C-463E-A86E-924C6017A777}</ProjectGuid>
+    <ProjectGuid>{2EC9748D-8F36-414D-5CCA-F67D5F7393EC}</ProjectGuid>
     <DefaultLanguage>en-US</DefaultLanguage>
     <RootNamespace>rococo.null.renderer.test</RootNamespace>
     <ProjectName>rococo.null.renderer.test</ProjectName>
@@ -287,13 +287,13 @@
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
-    <ProjectReference Include="rococo.null.renderer_vs2026_win64.vcxproj">
-      <Project>{BB904774-738E-4686-B6BB-6A592B5B09E0}</Project>
+    <ProjectReference Include="rococo.component.animation_vs2026_win64.vcxproj">
+      <Project>{CFB9B4D2-58E5-FE0E-FC4A-FACABEFC64C4}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
-    <ProjectReference Include="rococo.component.animation_vs2026_win64.vcxproj">
-      <Project>{CFB9B4D2-58E5-FE0E-FC4A-FACABEFC64C4}</Project>
+    <ProjectReference Include="rococo.null.renderer_vs2026_win64.vcxproj">
+      <Project>{DEC7D52C-7DFC-43EA-19A9-6516EBDF4513}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>

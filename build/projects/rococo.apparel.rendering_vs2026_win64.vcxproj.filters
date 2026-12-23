@@ -1,19 +1,34 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="18.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.cloth.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.covered.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.doll.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.garments.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.cloth.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.covered.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.scripts.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.shoestudio.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="..\..\source\rococo\include\rococo.apparel.rendering.h" />
+    <ClInclude Include="..\..\source\rococo\rococo.apparel.rendering\code-gen\dolldresser.sxh.h">
+      <Filter>code-gen</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\source\rococo\rococo.apparel.rendering\code-gen\dolldresser.sxh.inl">
+      <Filter>code-gen</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\source\rococo\rococo.apparel.rendering\code-gen\dolldresser_declarations.sxh.h">
+      <Filter>code-gen</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.internal.h" />
-    <ClInclude Include="..\..\source\rococo\rococo.apparel.rendering\code-gen\dolldresser.sxh.h" />
-    <ClInclude Include="..\..\source\rococo\rococo.apparel.rendering\code-gen\dolldresser.sxh.inl" />
-    <ClInclude Include="..\..\source\rococo\rococo.apparel.rendering\code-gen\dolldresser_declarations.sxh.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <CustomBuild Include="..\..\source\rococo\rococo.apparel.rendering\code-gen\dolldresser.sxh">
+      <Filter>code-gen</Filter>
+    </CustomBuild>
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="code-gen">
+      <UniqueIdentifier>{3f1a0423-872a-7268-957e-55842a5c2622}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
 </Project>

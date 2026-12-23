@@ -11,7 +11,7 @@
     </ProjectConfiguration>
   </ItemGroup>
   <PropertyGroup Label="Globals">
-    <ProjectGuid>{5C2E8A41-7B3D-4F96-A1E8-3D6C9B2F7A50}</ProjectGuid>
+    <ProjectGuid>{CCB2F27E-ACAF-1732-54AD-AA51623381D8}</ProjectGuid>
     <DefaultLanguage>en-US</DefaultLanguage>
     <RootNamespace>rococo.apparel</RootNamespace>
     <ProjectName>rococo.apparel</ProjectName>
@@ -68,7 +68,7 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <WarningLevel>Level4</WarningLevel>
       <Optimization>Disabled</Optimization>
-      <PreprocessorDefinitions>ROCOCO_API=__declspec(dllimport);ROCOCO_APPAREL_API=__declspec(dllexport);ROCOCO_TAILOR_API=__declspec(dllimport);ROCOCO_DOLLS_API=__declspec(dllimport);ROCOCO_SEXML_API=__declspec(dllimport);ROCOCO_WIDECHAR_IS_WCHAR_T;SCRIPTEXPORT_API=__declspec(dllimport);SEXYUTIL_API=__declspec(dllimport);WIN64;_DEBUG;_ROCOCO_WIDECHAR_=wchar_t;_USRDLL;%(PreprocessorDefinitions);$(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>ROCOCO_API=__declspec(dllimport);ROCOCO_APPAREL_API=__declspec(dllexport);ROCOCO_DOLLS_API=__declspec(dllimport);ROCOCO_SEXML_API=__declspec(dllimport);ROCOCO_TAILOR_API=__declspec(dllimport);ROCOCO_WIDECHAR_IS_WCHAR_T;SCRIPTEXPORT_API=__declspec(dllimport);SEXYUTIL_API=__declspec(dllimport);WIN64;_DEBUG;_ROCOCO_WIDECHAR_=wchar_t;_USRDLL;%(PreprocessorDefinitions);$(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>..\..\source\rococo\include;..\..\source\rococo\sexy\common;..\..\source\rococo\sexy\stc\stccore</AdditionalIncludeDirectories>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <SuppressStartupBanner>true</SuppressStartupBanner>
@@ -140,7 +140,7 @@
       <Profile>false</Profile>
       <CLRImageType>Default</CLRImageType>
       <LinkErrorReporting>PromptImmediately</LinkErrorReporting>
-      <AdditionalDependencies>rococo.maths.lib;rococo.util.lib;rococo.dolls.lib;rococo.tailor.lib;sexy.util.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>rococo.dolls.lib;rococo.maths.lib;rococo.tailor.lib;rococo.util.lib;sexy.util.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <IgnoreAllDefaultLibraries>false</IgnoreAllDefaultLibraries>
       <IgnoreSpecificDefaultLibraries></IgnoreSpecificDefaultLibraries>
@@ -154,7 +154,7 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <WarningLevel>Level4</WarningLevel>
       <Optimization>Full</Optimization>
-      <PreprocessorDefinitions>NDEBUG;ROCOCO_API=__declspec(dllimport);ROCOCO_APPAREL_API=__declspec(dllexport);ROCOCO_TAILOR_API=__declspec(dllimport);ROCOCO_DOLLS_API=__declspec(dllimport);ROCOCO_SEXML_API=__declspec(dllimport);ROCOCO_WIDECHAR_IS_WCHAR_T;SCRIPTEXPORT_API=__declspec(dllimport);SEXYUTIL_API=__declspec(dllimport);WIN64;_ROCOCO_WIDECHAR_=wchar_t;_USRDLL;%(PreprocessorDefinitions);$(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NDEBUG;ROCOCO_API=__declspec(dllimport);ROCOCO_APPAREL_API=__declspec(dllexport);ROCOCO_DOLLS_API=__declspec(dllimport);ROCOCO_SEXML_API=__declspec(dllimport);ROCOCO_TAILOR_API=__declspec(dllimport);ROCOCO_WIDECHAR_IS_WCHAR_T;SCRIPTEXPORT_API=__declspec(dllimport);SEXYUTIL_API=__declspec(dllimport);WIN64;_ROCOCO_WIDECHAR_=wchar_t;_USRDLL;%(PreprocessorDefinitions);$(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>..\..\source\rococo\include;..\..\source\rococo\sexy\common;..\..\source\rococo\sexy\stc\stccore</AdditionalIncludeDirectories>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <SuppressStartupBanner>true</SuppressStartupBanner>
@@ -226,7 +226,7 @@
       <Profile>false</Profile>
       <CLRImageType>Default</CLRImageType>
       <LinkErrorReporting>PromptImmediately</LinkErrorReporting>
-      <AdditionalDependencies>rococo.maths.lib;rococo.util.lib;rococo.dolls.lib;rococo.tailor.lib;sexy.util.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>rococo.dolls.lib;rococo.maths.lib;rococo.tailor.lib;rococo.util.lib;sexy.util.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <IgnoreAllDefaultLibraries>false</IgnoreAllDefaultLibraries>
       <IgnoreSpecificDefaultLibraries></IgnoreSpecificDefaultLibraries>
@@ -236,21 +236,20 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClInclude Include="..\..\source\rococo\include\rococo.apparel.h" />
     <ClInclude Include="..\..\source\rococo\rococo.apparel\rococo.apparel.internal.h" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.shoes.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.shirt.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.trousers.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.cloth.shirt.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.covered.body.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.diagnostics.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.internal.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.materials.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.diagnostics.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.covered.body.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.cloth.shirt.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.outfit.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.tess.rim.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.shirt.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.shoes.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.trousers.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.tess.cloth.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.tess.rim.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
@@ -261,13 +260,13 @@
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
-    <ProjectReference Include="rococo.util_vs2026_win64.vcxproj">
-      <Project>{6C84BB07-45EA-7B4C-E3F7-95A9D253BC67}</Project>
+    <ProjectReference Include="rococo.tailor_vs2026_win64.vcxproj">
+      <Project>{411483E3-8B13-B2FE-E1A5-5C469886E1DB}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
-    <ProjectReference Include="rococo.maths_vs2026_win64.vcxproj">
-      <Project>{FFAEB540-E563-4CB0-A683-4CA3D8B475F7}</Project>
+    <ProjectReference Include="rococo.util_vs2026_win64.vcxproj">
+      <Project>{6C84BB07-45EA-7B4C-E3F7-95A9D253BC67}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
@@ -276,8 +275,8 @@
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
-    <ProjectReference Include="rococo.tailor_vs2026_win64.vcxproj">
-      <Project>{896799DC-EA1E-46F0-AAEE-DE7B0BB9CD0C}</Project>
+    <ProjectReference Include="rococo.maths_vs2026_win64.vcxproj">
+      <Project>{FFAEB540-E563-4CB0-A683-4CA3D8B475F7}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>

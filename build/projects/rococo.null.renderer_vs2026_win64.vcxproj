@@ -11,7 +11,7 @@
     </ProjectConfiguration>
   </ItemGroup>
   <PropertyGroup Label="Globals">
-    <ProjectGuid>{BB904774-738E-4686-B6BB-6A592B5B09E0}</ProjectGuid>
+    <ProjectGuid>{DEC7D52C-7DFC-43EA-19A9-6516EBDF4513}</ProjectGuid>
     <DefaultLanguage>en-US</DefaultLanguage>
     <RootNamespace>rococo.null.renderer</RootNamespace>
     <ProjectName>rococo.null.renderer</ProjectName>

@@ -963,6 +963,7 @@ namespace Rococo
             conf.Defines.Add("ROCOCO_APPAREL_API=__declspec(dllexport)");
             conf.Defines.Add("ROCOCO_TAILOR_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_DOLLS_API=__declspec(dllimport)");
+            conf.Defines.Add("SCRIPTEXPORT_API=__declspec(dllimport)");
         }
     }
 
@@ -992,10 +993,11 @@ namespace Rococo
             conf.AddPublicDependency<RococoComponentsSkeletonProject>(target);
             conf.AddPublicDependency<RococoSEXMLProject>(target);
             conf.Defines.Add("ROCOCO_APPAREL_RENDERING_API=__declspec(dllexport)");
-            AddSXHFileBuildStep(conf, target, @"dolldresser.sxh", @"..\..\..\config.xc.sexml", @"rococo\components", false, @"code-gen");
+            AddSXHFileBuildStep(conf, target, @"dolldresser.sxh", @"..\..\config.xc.sexml", @"rococo\components", false, @"code-gen");
             conf.Defines.Add("ROCOCO_APPAREL_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_TAILOR_API=__declspec(dllimport)");
             conf.Defines.Add("ROCOCO_DOLLS_API=__declspec(dllimport)");
+            conf.Defines.Add("SCRIPTEXPORT_API=__declspec(dllimport)");
         }
     }
 
@@ -2547,7 +2549,7 @@ namespace Rococo
             SolutionBuilder.AddThirdPartyLibs(conf, target);
             SolutionBuilder.AddSexyStudio(conf, target);
             SolutionBuilder.AddControlFlowGraphStudio(conf, target);
-            SolutionBuilder.AddUE5ibs(conf, target);
+            //SolutionBuilder.AddUE5ibs(conf, target);
             conf.AddProject<RococoDX11HLSLCompilerProject>(target);
             conf.AddProject<RococoDX11HLSLMonitorProject>(target);
             conf.AddProject<RococoBuildFinalProject>(target);
@@ -2756,7 +2758,7 @@ namespace Rococo
 
             arguments.Generate<RococoSexyGen4UnrealProject>();
 
-            arguments.Generate<SexyUE5APILib>();
+        //    arguments.Generate<SexyUE5APILib>();
         }
     }
 }

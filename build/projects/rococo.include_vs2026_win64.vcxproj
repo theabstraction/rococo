@@ -200,6 +200,8 @@
     <ClInclude Include="..\..\source\rococo\include\rococo.api.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.api.qualifiers.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.app.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.apparel.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.apparel.rendering.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.audio.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.auto-complete.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.auto-release.h" />
@@ -207,6 +209,7 @@
     <ClInclude Include="..\..\source\rococo\include\rococo.binaries.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.cfgs.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.clock.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.cloth.tesselator.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.compiler.options.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.csv.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.csv.inl" />
@@ -216,12 +219,13 @@
     <ClInclude Include="..\..\source\rococo\include\rococo.debugging.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.debugging.profile.inl" />
     <ClInclude Include="..\..\source\rococo\include\rococo.DirectX.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.dolls.combat.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.dolls.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.dolls.ik.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.dolls.ragdoll.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.dolls.reach.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.dolls.skinning.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.dolls.walk.h" />
-    <ClInclude Include="..\..\source\rococo\include\rococo.dolls.reach.h" />
-    <ClInclude Include="..\..\source\rococo\include\rococo.dolls.combat.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.dolls.weapons.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.domme.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.dx12.h" />
@@ -229,6 +233,7 @@
     <ClInclude Include="..\..\source\rococo\include\rococo.eventargs.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.events.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.events.map.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.face.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.file.browser.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.fonts.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.fonts.hq.h" />
@@ -251,7 +256,6 @@
     <ClInclude Include="..\..\source\rococo\include\rococo.imports.inl" />
     <ClInclude Include="..\..\source\rococo\include\rococo.impressario.inl" />
     <ClInclude Include="..\..\source\rococo\include\rococo.io.h" />
-    <ClInclude Include="..\..\source\rococo\include\rococo.json.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.map.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.maths.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.maths.i32.h" />
@@ -262,9 +266,11 @@
     <ClInclude Include="..\..\source\rococo\include\rococo.mplat.dynamic.inl" />
     <ClInclude Include="..\..\source\rococo\include\rococo.mplat.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.mplat.main.inl" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.mplat.startup.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.mplat.types.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.mvc.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.ninja.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.null.renderer.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.octree.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.os.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.os.win32.global-ns.h" />
@@ -299,6 +305,7 @@
     <ClInclude Include="..\..\source\rococo\include\rococo.strings.reflection.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.subsystems.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.sxytype-inference.h" />
+    <ClInclude Include="..\..\source\rococo\include\rococo.tailor.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.target.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.task.queue.h" />
     <ClInclude Include="..\..\source\rococo\include\rococo.textures.h" />

@@ -1,20 +1,28 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="18.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
-    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.shoes.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.shirt.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.trousers.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.cloth.shirt.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.covered.body.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.diagnostics.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.internal.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.materials.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.diagnostics.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.covered.body.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.cloth.shirt.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.outfit.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.tess.rim.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.tess.cloth.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.shirt.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.shoes.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.trousers.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.tess.cloth.cpp">
+      <Filter>rococo.mplat</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.tess.rim.cpp">
+      <Filter>rococo.mplat</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="..\..\source\rococo\include\rococo.apparel.h" />
     <ClInclude Include="..\..\source\rococo\rococo.apparel\rococo.apparel.internal.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="rococo.mplat">
+      <UniqueIdentifier>{5044b63d-9b67-c618-6189-5ddc69e6cfbe}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
 </Project>

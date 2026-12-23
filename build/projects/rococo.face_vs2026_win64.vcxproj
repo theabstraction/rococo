@@ -11,7 +11,7 @@
     </ProjectConfiguration>
   </ItemGroup>
   <PropertyGroup Label="Globals">
-    <ProjectGuid>{3E5B7A21-9C4D-4F8E-B1A6-7D2C0F9E4A53}</ProjectGuid>
+    <ProjectGuid>{AFE97EC6-98C5-9D32-98EA-3D46C81A96A9}</ProjectGuid>
     <DefaultLanguage>en-US</DefaultLanguage>
     <RootNamespace>rococo.face</RootNamespace>
     <ProjectName>rococo.face</ProjectName>
@@ -236,7 +236,6 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClInclude Include="..\..\source\rococo\include\rococo.face.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\..\source\rococo\rococo.face\rococo.face.cpp" />
@@ -260,13 +259,13 @@
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
-    <ProjectReference Include="rococo.maths_vs2026_win64.vcxproj">
-      <Project>{FFAEB540-E563-4CB0-A683-4CA3D8B475F7}</Project>
+    <ProjectReference Include="rococo.dolls_vs2026_win64.vcxproj">
+      <Project>{F1B172CD-116B-E7EB-D067-9B27DDC3D514}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
-    <ProjectReference Include="rococo.dolls_vs2026_win64.vcxproj">
-      <Project>{F1B172CD-116B-E7EB-D067-9B27DDC3D514}</Project>
+    <ProjectReference Include="rococo.maths_vs2026_win64.vcxproj">
+      <Project>{FFAEB540-E563-4CB0-A683-4CA3D8B475F7}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>

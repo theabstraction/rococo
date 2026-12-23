@@ -4,36 +4,34 @@
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.animation.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.binary.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.cache.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.combat.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.filter.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.ik.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.rig.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.rig.core.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.rig.lookat.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.rig.spine.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.rig.springs.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.portfolio.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.ragdoll.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.reach.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.rig.breathing.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.rig.core.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.rig.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.rig.feet.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.rig.limbs.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.rig.grips.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.rig.limbs.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.rig.lookat.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.rig.posture.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.rig.reach.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.portfolio.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.rig.spine.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.rig.springs.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.sampling.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.skinning.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.texturing.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.walk.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.combat.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.reach.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.ragdoll.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.weapons.cpp" />
-    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.weapons.footwork.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.weapons.dummy.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.dolls\rococo.dolls.weapons.footwork.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\source\rococo\rococo.dolls\rococo.dolls.cache.h" />
     <ClInclude Include="..\..\source\rococo\rococo.dolls\rococo.dolls.rig.internal.h" />
-    <ClInclude Include="..\..\source\rococo\include\rococo.dolls.ragdoll.h" />
-    <ClInclude Include="..\..\source\rococo\include\rococo.dolls.weapons.h" />
   </ItemGroup>
 </Project>
