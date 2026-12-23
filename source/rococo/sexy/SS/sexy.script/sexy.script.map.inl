@@ -737,7 +737,9 @@ namespace Rococo::Script
 			ss.ThrowFromNativeCodeF(0, "TryGet failed. Map was null");
 			return;
 		}
-		MapNode* node = static_cast<IKeyResolver&>(m->KeyResolver).FindItem(registers[VM::REGISTER_D8], *m);
+		// Bind to a reference first, as InsertKey does, so the call goes through the vtable rather than straight to NullResolver::FindItem
+		IKeyResolver& virtualResolver = static_cast<IKeyResolver&>(m->KeyResolver);
+		MapNode* node = virtualResolver.FindItem(registers[VM::REGISTER_D8], *m);
 		node->AddRef();
 		registers[VM::REGISTER_D7].vPtrValue = node;
 	}
@@ -894,7 +896,12 @@ namespace Rococo::Script
 			return;
 		}
 
-		else static_cast<IKeyResolver&>(m->Container->KeyResolver).Delete(m, ss);
+		else
+		{
+			// Bind to a reference first, as InsertKey does, so the call goes through the vtable rather than straight to NullResolver::Delete
+			IKeyResolver& virtualResolver = static_cast<IKeyResolver&>(m->Container->KeyResolver);
+			virtualResolver.Delete(m, ss);
+		}
 	}
 
 	VM_CALLBACK(MapNodeReleaseRef)
