@@ -265,6 +265,7 @@ namespace
 		case EAnimatrixAction::ShoeUpperOpenToe: return t.soles.upperStyle == EShoeUpperStyle::OpenToe;
 		case EAnimatrixAction::ShoeUpperSandal: return t.soles.upperStyle == EShoeUpperStyle::Sandal;
 		case EAnimatrixAction::ShoeUpperBoot: return t.soles.upperStyle == EShoeUpperStyle::Boot;
+		case EAnimatrixAction::ShoeUpperHeeledShoe: return t.soles.upperStyle == EShoeUpperStyle::HeeledShoe;
 		case EAnimatrixAction::ShoeToeCapQuartic: return t.soles.toeCapMode == EShoeToeCapMode::Quartic;
 		case EAnimatrixAction::ShoeToeCapConcentric: return t.soles.toeCapMode == EShoeToeCapMode::Concentric;
 		case EAnimatrixAction::ShoeMatchFootTop: return t.soles.matchFootTop;
@@ -602,11 +603,13 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 		// The clothing panel, docked to the left under the toolbar, shared by every mode: the shirt and the trousers, moved here from the right hand panel
 		IGRWidgetDivision* clothingPanel = nullptr;
-		enum { MAX_TROUSER_ROWS = 8, MAX_CLOTH_ONLY_ROWS = 2 };
+		enum { MAX_TROUSER_ROWS = 8, MAX_CLOTH_ONLY_ROWS = 2, MAX_HEEL_SLOPE_ROWS = 4 };
 		IGRWidgetDivision* trouserRows[MAX_TROUSER_ROWS] = { nullptr }; // The trousers, on show in every mode
 		int32 trouserRowCount = 0;
 		IGRWidgetDivision* clothOnlyRows[MAX_CLOTH_ONLY_ROWS] = { nullptr }; // Shown in the Cloth mode only: the shirt wind
 		int32 clothOnlyRowCount = 0;
+		IGRWidgetDivision* heelSlopeRows[MAX_HEEL_SLOPE_ROWS] = { nullptr }; // Shown for Heeled-Shoe only
+		int32 heelSlopeRowCount = 0;
 		bool isBuildingClothing = false;
 
 		enum { CLOTHING_COLOUR_COUNT = 8 }; // 0 shirt body, 1 shirt sleeves, 2 shirt cuffs, 3 trousers, 4 soles, 5 shoe uppers, 6 shoe design soles, 7 shoe design uppers
@@ -1099,7 +1102,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 			AddHeader("Cut and taper");
 			AddSlider("Narrowness", EAnimatrixSetting::ShirtNarrowness, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
-			AddSlider("Shirt length", EAnimatrixSetting::ShirtLength, -0.12, 0.35, 0.01, 1.0, "%+.2f m");
+			AddSlider("Shirt length", EAnimatrixSetting::ShirtLength, -0.12, 1.00, 0.01, 1.0, "%+.2f m");
 			AddSlider("Sleeve length", EAnimatrixSetting::ShirtSleeveLength, 0.20, 1.95, 0.05, 1.0, "%.2f");
 			AddSlider("Upper arm", EAnimatrixSetting::ShirtUpperArmTaper, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
 			AddSlider("Wrist taper", EAnimatrixSetting::ShirtWristTaper, -100.0, 100.0, 5.0, 0.01, "%+.0f%%");
@@ -1137,7 +1140,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Heel elevation", EAnimatrixSetting::SoleHeelElevation, 0.0, 0.03, 0.001, 1.0, "%.3f m");
 			AddColourRow("Sole colour", soleColourPart, nullptr, EAnimatrixAction::None);
 			AddSlider("Sole gloss", EAnimatrixSetting::SoleGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
-			AddButtonRow("Upper", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::ShoeUpperNone }, ButtonSpec{ "Shoe", EAnimatrixAction::ShoeUpperShoe }, ButtonSpec{ "Open", EAnimatrixAction::ShoeUpperOpenToe }, ButtonSpec{ "Sandal", EAnimatrixAction::ShoeUpperSandal }, ButtonSpec{ "Boot", EAnimatrixAction::ShoeUpperBoot } });
+			AddButtonRow("Upper", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::ShoeUpperNone }, ButtonSpec{ "Shoe", EAnimatrixAction::ShoeUpperShoe }, ButtonSpec{ "Open", EAnimatrixAction::ShoeUpperOpenToe }, ButtonSpec{ "Sandal", EAnimatrixAction::ShoeUpperSandal }, ButtonSpec{ "Boot", EAnimatrixAction::ShoeUpperBoot }, ButtonSpec{ "Heeled-Shoe", EAnimatrixAction::ShoeUpperHeeledShoe } });
+			AddSlider("Heel slope", EAnimatrixSetting::ShoeHeelSlope, 5.0, 45.0, 1.0, 1.0, "%.0f deg");
+			if (heelSlopeRowCount < MAX_HEEL_SLOPE_ROWS) heelSlopeRows[heelSlopeRowCount++] = lastRow;
 			AddButtonRow("Toe cap", ERowKind::Choice, { ButtonSpec{ "Quartic", EAnimatrixAction::ShoeToeCapQuartic }, ButtonSpec{ "Concentric", EAnimatrixAction::ShoeToeCapConcentric } });
 			AddSlider("Toe cap arch", EAnimatrixSetting::ShoeToeCapArch, -0.02, 0.06, 0.001, 1.0, "%.3f m");
 			AddButtonRow("Foot top", ERowKind::Toggle, { ButtonSpec{ "Match foot top", EAnimatrixAction::ShoeMatchFootTop } });
@@ -1427,8 +1432,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				EAnimatrixAction::ShoeLayerCycleUpperInner,
 				EAnimatrixAction::ShoeLayerCycleRimCaps,
 				EAnimatrixAction::ShoeLayerCycleCollarRim,
-				EAnimatrixAction::ShoeLayerCycleQuarterWalls,
-				EAnimatrixAction::ShoeLayerCycleBootShaft
+				EAnimatrixAction::ShoeLayerCycleQuarterWalls
 			};
 			for (int32 i = 0; i < (int32)Apparel::EShoeLayer::Count; i++)
 			{
@@ -1849,6 +1853,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::ShoeCollarHeight: return t.soles.collarHeight;
 			case EAnimatrixSetting::BootHeight: return t.soles.bootHeight;
 			case EAnimatrixSetting::ShoeToeCapArch: return t.soles.toeCapArch;
+			case EAnimatrixSetting::ShoeHeelSlope: return t.soles.heelSlope;
 			case EAnimatrixSetting::ShirtGloss: return t.shirt.gloss;
 			case EAnimatrixSetting::TrouserGloss: return t.trousers.gloss;
 			case EAnimatrixSetting::SoleGloss: return t.soles.soleGloss;
@@ -1861,6 +1866,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		// A slider the user moved since the last update sets its setting, or its tuning of the walk. Otherwise it shows the stage's value, which keys, buttons, presets and the reset change too
 		void UpdateSliders(const StageTelemetry& t, const Dolls::IK::WalkSettings& walk)
 		{
+			bool isHeeled = t.soles.upperStyle == EShoeUpperStyle::HeeledShoe;
+			for (int32 i = 0; i < heelSlopeRowCount; i++)
+			{
+				if (heelSlopeRows[i]) heelSlopeRows[i]->Panel().SetCollapsed(!isHeeled);
+			}
 			EWalkTuning active = ActiveTuning();
 			for (int32 i = 0; i < sliderCount; i++)
 			{

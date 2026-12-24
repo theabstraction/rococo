@@ -237,6 +237,10 @@ namespace Rococo::Dolls::IK
 		virtual void SetSettings(const WalkSettings& settings) = 0;
 		[[nodiscard]] virtual const WalkSettings& GetSettings() const = 0;
 
+		// Heel slope angle of a heeled shoe (0 to 45 degrees; 0 for flat shoes). While non-zero, planted feet hold this pitch about the ball, the pelvis rises by the ankle lift, and swinging feet never land flatter than this angle
+		virtual void SetHeelPitch(Degrees heelPitch) = 0;
+		[[nodiscard]] virtual Degrees HeelPitch() const = 0;
+
 		// Starts walking from the pose and model matrix the doll has now: the heading of the model, the root at its origin, the feet planted on the floor under the ankles of the pose as animated, without the IK corrections of the last solve (so a restart is the same walk a first start is, whatever the rig did to the legs).
 		// The walker turns off foot IK (IDollRig::EnableFootIK), as it plants the feet itself. Throws if there are no legs. Starting again restarts from the pose
 		virtual void Start(const Skinning::ISkeletonPose& pose, cr_m4x4 model, const IDollFloorQuery* floor) = 0;

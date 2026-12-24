@@ -340,6 +340,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 			int32 stairSteps = 0;
 			bool lastLandingWasStairDown = false;
 			float worstPenetration = 0;
+			float heelPitchRad = 0; // Heeled shoe foot slope, radians (0 for flat shoes)
 
 			int32 steps = 0;
 			int32 forcedSteps = 0;
@@ -761,6 +762,51 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				dipPerVelocity = MeasureDipPerVelocity(ws.landingStiffness, ws.landingDamping);
 			}
 
+			[[nodiscard]] bool HasHeelPitch() const
+			{
+				return heelPitchRad > 1.0e-4f && ws.orientFeet;
+			}
+
+			[[nodiscard]] float HeelAnkleRiseZ() const
+			{
+				if (!HasHeelPitch()) return 0.0f;
+				float s = sinf(heelPitchRad);
+				float oneMinusC = 1.0f - cosf(heelPitchRad);
+				float sum = 0.0f;
+				for (int i = 0; i < 2; i++)
+				{
+					float rise = PivotForward(i) * s - legs[i].ankle.z * oneMinusC;
+					if (rise > 0.0f) sum += rise;
+				}
+				return 0.5f * sum;
+			}
+
+			void SetHeelPitch(Degrees heelPitch) override
+			{
+				float deg = isfinite(heelPitch.degrees) ? ClampRange(heelPitch.degrees, 0.0f, 45.0f) : 0.0f;
+				float next = Radiansf(Degrees{ deg });
+				if (fabsf(next - heelPitchRad) <= 1.0e-6f) return;
+				heelPitchRad = next;
+				if (state != EWalkState::Off && hasLegs)
+				{
+					for (int i = 0; i < 2; i++)
+					{
+						if (!swings[i].active)
+						{
+							feet[i].turn.roll = HasHeelPitch() ? heelPitchRad : 0.0f;
+							feet[i].ballRoll = 0.0f;
+							feet[i].shown = RolledAnkle(i, feet[i].pinned, feet[i].turn);
+						}
+					}
+					snapRoot = true;
+				}
+			}
+
+			[[nodiscard]] Degrees HeelPitch() const override
+			{
+				return Degrees{ heelPitchRad / DEGREES_TO_RADIANS_QUOTIENT() };
+			}
+
 			// The deepest dip of the landing spring, x'' = -stiffness x - damping x', from x = 0 at a speed of 1 m/s
 			[[nodiscard]] static float MeasureDipPerVelocity(float stiffness, float damping)
 			{
@@ -1074,8 +1120,9 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 					Align(s.normal, yaw, OUT f.turn.slopePitch, OUT f.turn.slopeRoll);
 					f.ground = s.height;
 					f.normal = s.normal;
+					f.turn.roll = HasHeelPitch() ? heelPitchRad : 0.0f;
 					f.pinned = StandingAnkle(i, Vec3{ ankle.x, ankle.y, s.height }, f.turn);
-					f.shown = f.pinned;
+					f.shown = RolledAnkle(i, f.pinned, f.turn);
 				}
 
 				swing = EWalkSide::None;
@@ -1725,8 +1772,16 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 						sw.t = 1;
 						f.pinned = sw.toPos;
 						f.turn = sw.toTurn;
-						f.turn.roll = -sw.strike; // the heel strikes, and SettleFeet lays the foot down, or the ball lands and RaiseHeel lowers the heel
-						f.ballRoll = f.turn.roll > 0 ? f.turn.roll : 0;
+						if (HasHeelPitch())
+						{
+							f.turn.roll = heelPitchRad;
+							f.ballRoll = 0.0f;
+						}
+						else
+						{
+							f.turn.roll = -sw.strike; // the heel strikes, and SettleFeet lays the foot down, or the ball lands and RaiseHeel lowers the heel
+							f.ballRoll = f.turn.roll > 0 ? f.turn.roll : 0;
+						}
 						f.ground = sw.toGround;
 						f.normal = sw.toNormal;
 						lastSwing = FootOf(i);
@@ -1768,7 +1823,15 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 						f.turn.yaw = sw.fromTurn.yaw + WrapToHalfTurn(Radians{ sw.toTurn.yaw - sw.fromTurn.yaw }).radians * s;
 						f.turn.slopePitch = Lerp(sw.fromTurn.slopePitch, sw.toTurn.slopePitch, s);
 						f.turn.slopeRoll = Lerp(sw.fromTurn.slopeRoll, sw.toTurn.slopeRoll, s);
-						f.turn.roll = SwingRoll(sw.t, sw.fromTurn.roll, sw.toeOff, sw.strike);
+						if (HasHeelPitch())
+						{
+							float swingRoll = SwingRoll(sw.t, sw.fromTurn.roll, sw.toeOff, 0.0f);
+							f.turn.roll = swingRoll > heelPitchRad ? swingRoll : heelPitchRad;
+						}
+						else
+						{
+							f.turn.roll = SwingRoll(sw.t, sw.fromTurn.roll, sw.toeOff, sw.strike);
+						}
 						f.ground = sw.fromGround < sw.toGround ? sw.fromGround : sw.toGround;
 						f.normal = sw.toNormal;
 						ClearSwingingSole(i, floor);
@@ -1793,7 +1856,11 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 					Foot& f = feet[i];
 					float pitch, roll;
 					Align(f.normal, f.turn.yaw, OUT pitch, OUT roll);
-					if (f.turn.roll < 0)
+					if (HasHeelPitch())
+					{
+						f.turn.roll = heelPitchRad;
+					}
+					else if (f.turn.roll < 0)
 					{
 						// The heel strike lays down. A heel rise (positive roll) is UpdateBody's
 						f.turn.roll += (0 - f.turn.roll) * k;
@@ -2010,8 +2077,17 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 					sideways = fabsf(TravelSideways());
 				}
 
-				sw.toeOff = ws.orientFeet ? Radiansf(ws.toeOffPitch) * forwards : 0.0f;
-				sw.strike = ws.orientFeet ? Radiansf(ws.heelStrikePitch) * forwards - Radiansf(ws.ballStrikePitch) * backwards : 0.0f;
+				if (HasHeelPitch())
+				{
+					float toeOff = Radiansf(ws.toeOffPitch) * forwards;
+					sw.toeOff = toeOff > heelPitchRad ? toeOff : heelPitchRad;
+					sw.strike = 0.0f;
+				}
+				else
+				{
+					sw.toeOff = ws.orientFeet ? Radiansf(ws.toeOffPitch) * forwards : 0.0f;
+					sw.strike = ws.orientFeet ? Radiansf(ws.heelStrikePitch) * forwards - Radiansf(ws.ballStrikePitch) * backwards : 0.0f;
+				}
 				sw.baseSwingOut = ws.strafeSwingOutMetres * sideways;
 				sw.swingOut = sw.baseSwingOut;
 
@@ -2258,7 +2334,8 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				float runBob = 0.5f * ws.runBounceMetres * RunBounceUnit(p, t);
 				float bob = Lerp(walkBob, runBob, runBlend);
 				float crouch = CrouchNow();
-				float natural = ground - crouch + bob;
+				float heelLift = HeelAnkleRiseZ();
+				float natural = ground + heelLift - crouch + bob;
 
 				// The pelvis sits its share (pelvisLead) of pelvisForwardMetres ahead of the root, over the feet that land about the root, so the hips, and the reach of the legs below, are measured from where it is.
 				// The setting multiplies the share here rather than easing with it, so a change to it shows at once, even paused
@@ -2291,7 +2368,7 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 
 				// The pelvis drops at most maxPelvisDropMetres below the lower of the feet's floors, so a leg on lower floor behind a step up can still reach
 				float lowGround = feet[0].ground < feet[1].ground ? feet[0].ground : feet[1].ground;
-				float lowest = lowGround - crouch - ws.maxPelvisDropMetres;
+				float lowest = lowGround + heelLift - crouch - ws.maxPelvisDropMetres;
 				if (z < lowest)
 				{
 					z = lowest;
@@ -2327,12 +2404,19 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 				const Foot& f = feet[i];
 				Vec3 hip = BodyPoint(Vec3{ shown.x, shown.y, 0 }, yaw, HipLocal(i));
 				FootTurn t = f.turn;
-				float mostRoll = Radiansf(ws.toeOffPitch) * HeelRiseShare(f);
-				if (ws.orientFeet && mostRoll > t.roll && legs[i].toeForward > 0 && t.roll >= 0)
+				if (HasHeelPitch())
 				{
-					t.roll = mostRoll;
+					t.roll = heelPitchRad;
 				}
-				return (f.ground - CrouchNow()) - ReachRootZ(hip, RolledAnkle(i, f.pinned, t), Reach(i));
+				else
+				{
+					float mostRoll = Radiansf(ws.toeOffPitch) * HeelRiseShare(f);
+					if (ws.orientFeet && mostRoll > t.roll && legs[i].toeForward > 0 && t.roll >= 0)
+					{
+						t.roll = mostRoll;
+					}
+				}
+				return (f.ground + HeelAnkleRiseZ() - CrouchNow()) - ReachRootZ(hip, RolledAnkle(i, f.pinned, t), Reach(i));
 			}
 
 			// How much of toeOffPitch a planted heel may be raised, by how far its foot is behind its place under the hip along the facing: none up to a centimetre behind, so a foot beside the hip, as in a strafe, does not raise its heel for rounding,
@@ -2352,6 +2436,12 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 			void RaiseHeel(int i, cr_vec3 hip, float goalZ, float dt)
 			{
 				Foot& f = feet[i];
+				if (HasHeelPitch())
+				{
+					f.turn.roll = heelPitchRad;
+					f.ballRoll = 0.0f;
+					return;
+				}
 				if (!ws.orientFeet || legs[i].toeForward <= 0)
 				{
 					return;
@@ -2447,7 +2537,9 @@ constexpr float TIGHTROPE_PASS_METRES = 0.07f;
 			void DriveBall(int i)
 			{
 				const Foot& f = feet[i];
-				float roll = (ws.orientFeet && legs[i].ballForward > 0 && f.turn.roll > 0) ? f.turn.roll : 0.0f;
+				float roll = HasHeelPitch()
+					? (legs[i].ballForward > 0 ? heelPitchRad : 0.0f)
+					: ((ws.orientFeet && legs[i].ballForward > 0 && f.turn.roll > 0) ? f.turn.roll : 0.0f);
 				Vec3 left = TurnFootVector(f.turn, Vec3{ 0, 1, 0 }, true);
 				rig.Feet().SetFootBallTurn(legs[i].chain, left, Degrees(Radians{ -roll }));
 			}

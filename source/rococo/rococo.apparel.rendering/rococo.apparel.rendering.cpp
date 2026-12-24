@@ -51,7 +51,8 @@ namespace
 		return fabsf(a.soleHeight - b.soleHeight) <= 1.0e-5f && fabsf(a.toeRise - b.toeRise) <= 1.0e-5f && fabsf(a.heelElevation - b.heelElevation) <= 1.0e-5f &&
 			a.upperStyle == b.upperStyle && a.toeCapMode == b.toeCapMode && fabsf(a.collarHeight - b.collarHeight) <= 1.0e-5f &&
 			fabsf(a.toeCapArch - b.toeCapArch) <= 1.0e-5f && a.matchFootTop == b.matchFootTop &&
-			!(a.upperStyle == EShoeUpperStyle::Boot && fabsf(a.bootHeight - b.bootHeight) > 1.0e-5f);
+			!(a.upperStyle == EShoeUpperStyle::Boot && fabsf(a.bootHeight - b.bootHeight) > 1.0e-5f) &&
+			!(a.upperStyle == EShoeUpperStyle::HeeledShoe && fabsf(a.heelSlope - b.heelSlope) > 1.0e-5f);
 	}
 
 	bool SameMatrix(const Matrix4x4& a, const Matrix4x4& b)
@@ -95,6 +96,7 @@ namespace
 
 		SoleLiftState soleLift;
 		float liftApplied = 0;
+		bool appliedBindHeelPose = false;
 
 		std::vector<uint8> unionCovered;
 
@@ -285,7 +287,37 @@ namespace
 		void UpdateSoles()
 		{
 			bool worn = outfit.isSolesShown && soles->IsCreated();
-			ApplySoleLift(bodyId, appendageIds.empty() ? nullptr : appendageIds.data(), (int32)appendageIds.size(), worn ? soles->SoleLift() : 0.0f, soleLift);
+			bool isHeeled = worn && outfit.soles.upperStyle == EShoeUpperStyle::HeeledShoe;
+			Degrees heelPitch = isHeeled ? Degrees{ clamp(outfit.soles.heelSlope, 5.0f, 45.0f) } : Degrees{ 0.0f };
+			bool hasWalker = platform.world.dollHouseSupervisor.SetWalkHeelPitch(bodyId, heelPitch);
+			float bindHeelLift = 0.0f;
+			if (isHeeled && !hasWalker)
+			{
+				auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
+				auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+				if (pose && (appliedBindHeelPose || !pose->HasIKCorrections()))
+				{
+					pose->ClearIKCorrections();
+					bindHeelLift = soles->PoseBindFeetForHeel(*pose);
+					skeleton->MarkPaletteStale();
+					appliedBindHeelPose = true;
+				}
+			}
+			else if (appliedBindHeelPose)
+			{
+				if (!hasWalker)
+				{
+					auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
+					auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+					if (pose)
+					{
+						pose->ClearIKCorrections();
+						skeleton->MarkPaletteStale();
+					}
+				}
+				appliedBindHeelPose = false;
+			}
+			ApplySoleLift(bodyId, appendageIds.empty() ? nullptr : appendageIds.data(), (int32)appendageIds.size(), worn ? (soles->SoleLift() + bindHeelLift) : 0.0f, soleLift);
 			liftApplied = soleLift.applied ? soleLift.lift : 0.0f;
 			if (worn) soles->Update(bodyId);
 
@@ -463,7 +495,7 @@ namespace
 
 		float SoleLift() const override
 		{
-			return outfit.isSolesShown && soles->IsCreated() ? soles->SoleLift() : 0.0f;
+			return outfit.isSolesShown && soles->IsCreated() ? liftApplied : 0.0f;
 		}
 
 		Components::ROID ShirtEntityId() const override

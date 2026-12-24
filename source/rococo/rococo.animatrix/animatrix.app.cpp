@@ -577,6 +577,7 @@ namespace
 			live.clothing.upper = clothingTelemetry.soles.upperGloss;
 			live.clothing.upperStyle = clothingTelemetry.soles.upperStyle;
 			live.clothing.bootHeight = clothingTelemetry.soles.bootHeight;
+			live.clothing.heelSlope = clothingTelemetry.soles.heelSlope;
 			live.clothing.cloth = clothStage->ClothGloss();
 		}
 
@@ -601,6 +602,7 @@ namespace
 			soles.upperGloss = config.clothing.upper;
 			if (config.clothing.hasUpperStyle) soles.upperStyle = config.clothing.upperStyle;
 			if (config.clothing.hasBootHeight) soles.bootHeight = config.clothing.bootHeight;
+			if (config.clothing.hasHeelSlope) soles.heelSlope = config.clothing.heelSlope;
 			stage->SetSolesSettings(soles);
 			weaponStage->SetSolesSettings(soles);
 			clothStage->SetSolesSettings(soles);
@@ -1157,11 +1159,12 @@ namespace
 			case EAnimatrixAction::ShoeUpperOpenToe:
 			case EAnimatrixAction::ShoeUpperSandal:
 			case EAnimatrixAction::ShoeUpperBoot:
+			case EAnimatrixAction::ShoeUpperHeeledShoe:
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
 				ShoeSettings s = t.soles;
-				s.upperStyle = action == EAnimatrixAction::ShoeUpperNone ? EShoeUpperStyle::None : action == EAnimatrixAction::ShoeUpperShoe ? EShoeUpperStyle::Shoe : action == EAnimatrixAction::ShoeUpperOpenToe ? EShoeUpperStyle::OpenToe : action == EAnimatrixAction::ShoeUpperBoot ? EShoeUpperStyle::Boot : EShoeUpperStyle::Sandal;
+				s.upperStyle = action == EAnimatrixAction::ShoeUpperNone ? EShoeUpperStyle::None : action == EAnimatrixAction::ShoeUpperShoe ? EShoeUpperStyle::Shoe : action == EAnimatrixAction::ShoeUpperOpenToe ? EShoeUpperStyle::OpenToe : action == EAnimatrixAction::ShoeUpperBoot ? EShoeUpperStyle::Boot : action == EAnimatrixAction::ShoeUpperHeeledShoe ? EShoeUpperStyle::HeeledShoe : EShoeUpperStyle::Sandal;
 				stage->SetSolesSettings(s);
 				weaponStage->SetSolesSettings(s);
 				clothStage->SetSolesSettings(s);
@@ -1310,7 +1313,6 @@ namespace
 			case EAnimatrixAction::ShoeLayerCycleRimCaps: shoeStage->CycleLayerMode(Apparel::EShoeLayer::RimCaps); break;
 			case EAnimatrixAction::ShoeLayerCycleCollarRim: shoeStage->CycleLayerMode(Apparel::EShoeLayer::CollarRim); break;
 			case EAnimatrixAction::ShoeLayerCycleQuarterWalls: shoeStage->CycleLayerMode(Apparel::EShoeLayer::QuarterWalls); break;
-			case EAnimatrixAction::ShoeLayerCycleBootShaft: shoeStage->CycleLayerMode(Apparel::EShoeLayer::BootShaft); break;
 			case EAnimatrixAction::ClothReset: clothStage->ResetCloth(); break;
 			case EAnimatrixAction::ClothViewReset: clothStage->ResetView(); ReleaseCameraKeys(); break;
 			case EAnimatrixAction::ToggleClothWind:
@@ -1601,17 +1603,13 @@ namespace
 			case EAnimatrixSetting::Gustiness: clothStage->SetGustiness(value); break;
 			case EAnimatrixSetting::ClothStiffness: clothStage->SetBendStiffness(value); break;
 			case EAnimatrixSetting::ClothDamping: clothStage->SetDamping(value); break;
-			case EAnimatrixSetting::ShirtNarrowness:
-			case EAnimatrixSetting::ShirtLength:
-			case EAnimatrixSetting::ShirtSleeveLength:
-			case EAnimatrixSetting::ShirtUpperArmTaper:
-			case EAnimatrixSetting::ShirtWristTaper:
 			case EAnimatrixSetting::SoleHeight:
 			case EAnimatrixSetting::SoleToeRise:
 			case EAnimatrixSetting::SoleHeelElevation:
 			case EAnimatrixSetting::ShoeCollarHeight:
 			case EAnimatrixSetting::BootHeight:
 			case EAnimatrixSetting::ShoeToeCapArch:
+			case EAnimatrixSetting::ShoeHeelSlope:
 			case EAnimatrixSetting::SoleGloss:
 			case EAnimatrixSetting::UpperGloss:
 			{
@@ -1624,6 +1622,7 @@ namespace
 					else if (setting == EAnimatrixSetting::ShoeCollarHeight) s.collarHeight = clamp(value, 0.02f, 0.12f);
 				else if (setting == EAnimatrixSetting::BootHeight) s.bootHeight = clamp(value, 0.08f, 0.42f);
 				else if (setting == EAnimatrixSetting::ShoeToeCapArch) s.toeCapArch = clamp(value, -0.02f, 0.06f);
+				else if (setting == EAnimatrixSetting::ShoeHeelSlope) s.heelSlope = clamp(value, 5.0f, 45.0f);
 				else if (setting == EAnimatrixSetting::SoleGloss) s.soleGloss = clamp(value, 0.0f, 1.0f);
 				else s.upperGloss = clamp(value, 0.0f, 1.0f);
 				stage->SetSolesSettings(s);
@@ -1653,13 +1652,18 @@ namespace
 			case EAnimatrixSetting::ClothGloss:
 				clothStage->SetClothGloss(clamp(value, 0.0f, 1.0f));
 				break;
+			case EAnimatrixSetting::ShirtNarrowness:
+			case EAnimatrixSetting::ShirtLength:
+			case EAnimatrixSetting::ShirtSleeveLength:
+			case EAnimatrixSetting::ShirtUpperArmTaper:
+			case EAnimatrixSetting::ShirtWristTaper:
 			case EAnimatrixSetting::ShirtCuffHeight:
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
 				ShirtSettings s = t.shirt;
 				if (setting == EAnimatrixSetting::ShirtNarrowness) s.fit = clamp(value, -1.0f, 1.0f);
-				else if (setting == EAnimatrixSetting::ShirtLength) s.lengthBelowWaist = clamp(value, -0.12f, 0.35f);
+				else if (setting == EAnimatrixSetting::ShirtLength) s.lengthBelowWaist = clamp(value, -0.12f, 1.0f);
 				else if (setting == EAnimatrixSetting::ShirtSleeveLength) s.sleeveLength = clamp(value, 0.20f, 1.95f);
 				else if (setting == EAnimatrixSetting::ShirtUpperArmTaper) s.upperArmTaper = clamp(value, -1.0f, 1.0f);
 				else if (setting == EAnimatrixSetting::ShirtWristTaper) s.wristTaper = clamp(value, -1.0f, 1.0f);

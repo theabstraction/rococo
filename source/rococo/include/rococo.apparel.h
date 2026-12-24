@@ -75,7 +75,7 @@ namespace Rococo::Apparel
 		EGarmentColour bodyColour = EGarmentColour::MatchBodice;   // MatchBodice = default wool grey
 		EGarmentColour sleeveColour = EGarmentColour::MatchBodice; // MatchBodice = matches body colour
 		float fit = 0.0f;        // -1 loose/wide to +1 narrow/fitted
-		float lengthBelowWaist = 0.04f; // -0.12 cropped to +0.35 long, metres
+		float lengthBelowWaist = 0.04f; // -0.12 cropped to +1.00 long, metres
 		float sleeveLength = 0.6f;      // 0.20 short cap to 1.95 full wrist
 		float upperArmTaper = 0.0f;     // -1 flared/wide to +1 tapered/snug at bicep/elbow
 		float wristTaper = 0.0f;        // -1 flared/wide to +1 tapered/snug at cuff/wrist
@@ -105,7 +105,8 @@ namespace Rococo::Apparel
 		Shoe,        // A closed shoe: closed heel cup and toe cap, with a collar opening
 		OpenToe,     // A closed heel and vamp, with the toe cap open
 		Sandal,      // One front strap over the forefoot, leaving the toes and the ankle visible
-		Boot         // The closed shoe with a shaft rising from the ankle collar up the lower leg, topped by the folded AO rim
+		Boot,        // The closed shoe with a shaft rising from the ankle collar up the lower leg, topped by the folded AO rim
+		HeeledShoe   // Sandal strap over a pitched sole with a tapered flat-bottomed heel block
 	};
 
 	// The toe-cap geometry algorithm for closed shoes and boots
@@ -131,6 +132,7 @@ namespace Rococo::Apparel
 		float upperGloss = 0.58f;      // The gloss of the top of the upper, 0 matte to 1 mirror. Its sides stay proportionally more matte
 		float toeCapArch = 0.0f;       // Dutch clog toe cap: extra vertical lift of the toe cap, -0.02 to 0.06 m. Positive raises a rounded toe, negative lowers it
 		bool matchFootTop = false;     // Dutch clog toe cap: shape the toe cap from the top of the foot mesh over the toes, plus the upper clearance. toeCapArch is added on top
+		float heelSlope = 15.0f;       // Heeled-Shoe: foot slope angle from the heel down to the ball, 5 to 45 degrees
 	};
 
 	struct TrousersSettings
@@ -188,8 +190,7 @@ namespace Rococo::Apparel
 		RimCaps = 3,
 		CollarRim = 4,
 		QuarterWalls = 5,
-		BootShaft = 6,
-		Count = 7
+		Count = 6
 	};
 
 	[[nodiscard]] ROCOCO_APPAREL_API cstr ShoeLayerName(EShoeLayer layer);
@@ -265,6 +266,8 @@ namespace Rococo::Apparel
 		virtual void SetAppearance(const ShoeSettings& settings) = 0;
 		// Poses the shoes from the doll's pose: each sole and the lower and front of its upper follow the foot bone, the back of the upper takes the heel and ankle skin blend
 		virtual void Pose(Dolls::Skinning::ISkeletonPose& pose) = 0;
+		// Pitches the foot and ball bones of a bind-pose skeleton to match a heeled shoe when no walker drives the feet, returning the extra vertical lift (metres) needed because the ankle rotated in place. 0 for flat styles
+		[[nodiscard]] virtual float PoseBindFeetForHeel(Dolls::Skinning::ISkeletonPose& pose) const = 0;
 		// The mesh as posed last, or in the bind pose when it has not been posed since it was built or its appearance changed.
 		// Both sides of every triangle, front then back. positions and normals: count corners. uvs, isUpper (1 upper, 0 sole), gloss and ao: count corners
 		virtual void GetDrawMesh(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT int32& count) const = 0;

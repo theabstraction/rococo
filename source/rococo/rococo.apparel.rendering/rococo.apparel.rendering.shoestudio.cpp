@@ -51,7 +51,6 @@ namespace Rococo::Apparel
 			case EShoeLayer::RimCaps:      return RGBAb(245, 110, 190, 0);
 			case EShoeLayer::CollarRim:    return RGBAb(245, 230, 90, 0);
 			case EShoeLayer::QuarterWalls: return RGBAb(240, 125, 80, 0);
-			case EShoeLayer::BootShaft:    return RGBAb(160, 130, 245, 0);
 			default:                       return RGBAb(220, 220, 220, 0);
 			}
 		}
@@ -116,6 +115,7 @@ namespace Rococo::Apparel
 
 			AutoFree<IShoeGeometry> shoeGeometry = CreateShoeGeometry();
 			ShoeMeshDiagnostics diagnostics;
+			float bindHeelLift = 0.0f;
 
 			ROID layerEntityIds[(int32)EShoeLayer::Count];
 			bool layerHasMesh[(int32)EShoeLayer::Count] = { false };
@@ -185,12 +185,13 @@ namespace Rococo::Apparel
 				aboveKneeMask.clear();
 				if (shoeGeometry) shoeGeometry->Clear();
 				diagnostics = ShoeMeshDiagnostics();
+				bindHeelLift = 0.0f;
 				hasDoll = false;
 			}
 
 			void UpdateDollModelMatrix()
 			{
-				float lift = shoeGeometry && shoeGeometry->IsBuilt() ? shoeGeometry->SoleLift() : 0.0f;
+				float lift = shoeGeometry && shoeGeometry->IsBuilt() ? shoeGeometry->SoleLift() + bindHeelLift : 0.0f;
 				dollModel = Maths::GetHeadingMatrix(doll.modelForward, Degrees{ 0 }, Vec3{ 0, 0, lift });
 
 				auto syncModel = [&](ROID id)
@@ -281,7 +282,10 @@ namespace Rococo::Apparel
 				src.capsules = doll.capsules;
 				src.capsuleCount = doll.capsuleCount;
 
+				pose->ClearIKCorrections();
 				shoeGeometry->Build(src, shoeSettings);
+				bindHeelLift = shoeGeometry->PoseBindFeetForHeel(*pose);
+				skeleton->MarkPaletteStale();
 				shoeGeometry->Pose(*pose);
 				shoeGeometry->GetDiagnostics(OUT diagnostics);
 				UpdateDollModelMatrix();
@@ -809,7 +813,7 @@ namespace Rococo::Apparel
 
 			float SoleLift() const override
 			{
-				return shoeGeometry && shoeGeometry->IsBuilt() ? shoeGeometry->SoleLift() : 0.0f;
+				return shoeGeometry && shoeGeometry->IsBuilt() ? shoeGeometry->SoleLift() + bindHeelLift : 0.0f;
 			}
 
 			bool HasDoll() const override { return hasDoll; }

@@ -34,6 +34,9 @@ namespace Rococo::Dolls
 
 		// The floor that foot IK plants feet on, such as HV's sector floors, or null for the test floor of IDollHouse.SetIKFloorPlane and AddIKFloorStep. The query has to outlive the doll house or be replaced first
 		virtual void SetFloorQuery(const IK::IDollFloorQuery* query) = 0;
+
+		// Sets the heel slope pitch (0 to 45 degrees, 0 for flat shoes) on the entity's active walker, if it has one. Returns true if the entity has an active walker
+		virtual bool SetWalkHeelPitch(Components::ROID entityId, Degrees heelPitch) = 0;
 	};
 
 	// The doll house keeps what is shared by every doll body: the doll models' renderer meshes, the animation loader and the portfolio library.

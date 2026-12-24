@@ -79,6 +79,7 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual bool IsCreated() const = 0;
 		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
 		[[nodiscard]] virtual float SoleLift() const = 0;
+		[[nodiscard]] virtual float PoseBindFeetForHeel(Dolls::Skinning::ISkeletonPose& pose) const = 0;
 		virtual void Create(const DollDresserBinding& binding, const ShoeSettings& settings) = 0;
 		// Takes the colours and gloss of the settings on the existing soles, without building them again
 		virtual void SetAppearance(const ShoeSettings& settings) = 0;

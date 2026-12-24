@@ -421,6 +421,8 @@ namespace Rococo::Animatrix
 		EShoeUpperStyle upperStyle = EShoeUpperStyle::Shoe;
 		bool hasBootHeight = false;    // True if (Clothing ...) gave BootHeight
 		float bootHeight = 0.22f;
+		bool hasHeelSlope = false;     // True if (Clothing ...) gave HeelSlope
+		float heelSlope = 15.0f;       // 5 to 45 degrees, foot slope for Heeled-Shoe
 	};
 
 	struct AnimatrixConfig
@@ -1234,6 +1236,7 @@ namespace Rococo::Animatrix
 		ShoeUpperOpenToe,
 		ShoeUpperSandal,
 		ShoeUpperBoot,
+		ShoeUpperHeeledShoe,
 		ShoeToeCapQuartic,    // Toe-cap geometry algorithms for closed shoes and boots
 		ShoeToeCapConcentric,
 		ShoeMatchFootTop,     // Shape the toe cap of a closed shoe or boot from the top of the foot mesh over the toes
@@ -1256,8 +1259,7 @@ namespace Rococo::Animatrix
 		ShoeLayerCycleUpperInner,
 		ShoeLayerCycleRimCaps,
 		ShoeLayerCycleCollarRim,
-		ShoeLayerCycleQuarterWalls,
-		ShoeLayerCycleBootShaft
+		ShoeLayerCycleQuarterWalls
 };
 
 	// The values the panel's sliders set
@@ -1275,7 +1277,7 @@ namespace Rococo::Animatrix
 		ClothStiffness = 9, // 0 limp to 1 stiff, the bend links of the cloth
 		ClothDamping = 10, // 0 to 2 per second, the damping of the cloth's motion
 		ShirtNarrowness = 11,    // -1 wide/loose to +1 narrow/fitted bodice
-		ShirtLength = 12,        // -0.12 cropped to +0.35 long, metres below waist
+		ShirtLength = 12,        // -0.12 cropped to +1.00 long, metres below waist
 		ShirtSleeveLength = 13,  // 0.20 short cap to 1.95 full wrist
 		ShirtUpperArmTaper = 14, // -1 flared to +1 tapered at upper arm
 		ShirtWristTaper = 15,    // -1 flared to +1 tapered at cuff/wrist
@@ -1291,7 +1293,8 @@ namespace Rococo::Animatrix
 		ClothGloss = 25,         // 0 to 1, the gloss of the hanging cloth of the Cloth mode
 		BootHeight = 26,         // 0.08 to 0.42 m, the height of the top of the boot shaft above the sole top
 		ShoeToeCapArch = 27,     // -0.02 to 0.06 m, the extra lift of the toe cap of a closed shoe or boot, as a Dutch clog
-		Count = 28
+		ShoeHeelSlope = 28,      // 5 to 45 degrees, the foot slope of a Heeled-Shoe from heel down to ball
+		Count = 29
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

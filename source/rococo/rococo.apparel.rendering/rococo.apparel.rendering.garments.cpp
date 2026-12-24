@@ -608,6 +608,7 @@ namespace
 		bool IsCreated() const override { return entityId && hasMesh && geometry && geometry->IsBuilt(); }
 		Components::ROID EntityId() const override { return IsCreated() ? entityId : Components::ROID(); }
 		float SoleLift() const override { return IsCreated() ? geometry->SoleLift() : 0.0f; }
+		float PoseBindFeetForHeel(Dolls::Skinning::ISkeletonPose& pose) const override { return IsCreated() ? geometry->PoseBindFeetForHeel(pose) : 0.0f; }
 
 		const uint8* CoveredFootTriangles(OUT int32& count) const override
 		{

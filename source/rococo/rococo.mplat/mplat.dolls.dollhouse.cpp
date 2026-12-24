@@ -264,6 +264,17 @@ namespace Rococo::Dolls
 				postPoseAnimator = animator;
 			}
 
+			bool SetWalkHeelPitch(ROID entityId, Degrees heelPitch) override
+			{
+				IKBody* b = FindIKBody(entityId);
+				if (!b || !b->walker)
+				{
+					return false;
+				}
+				b->walker->SetHeelPitch(heelPitch);
+				return b->walker->Report().state != EWalkState::Off;
+			}
+
 			// Called once per frame by the scene's AdvanceAnimations, never from rendering, which can happen several times a frame.
 			// The animation components of deprecated entities are not enumerated, so the bodies of entities that are no longer active are not advanced, and die with their entities.
 			void Update(Seconds dt) override
