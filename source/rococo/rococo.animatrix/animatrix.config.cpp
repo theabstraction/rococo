@@ -671,6 +671,26 @@ namespace
 				clothing.wellingtonToeCapThickness = clamp(GetFloat(a), 0.001f, 0.003f);
 				clothing.hasWellingtonToeCapThickness = true;
 			}
+			else if (Eq(a.Name(), "TightsSheerness"))
+			{
+				clothing.tightsSheerness = clamp(GetFloat(a), 0.0f, 1.0f);
+				clothing.hasTightsSheerness = true;
+			}
+			else if (Eq(a.Name(), "TightsGloss"))
+			{
+				clothing.tightsGloss = clamp(GetFloat(a), 0.0f, 1.0f);
+				clothing.hasTightsGloss = true;
+			}
+			else if (Eq(a.Name(), "TightsBandHeightMm"))
+			{
+				clothing.tightsBandHeightMm = clamp(GetFloat(a), 10.0f, 60.0f);
+				clothing.hasTightsBandHeightMm = true;
+			}
+			else if (Eq(a.Name(), "TightsBandThicknessMm"))
+			{
+				clothing.tightsBandThicknessMm = clamp(GetFloat(a), 0.5f, 5.0f);
+				clothing.hasTightsBandThicknessMm = true;
+			}
 			else if (Eq(a.Name(), "ShirtBoning"))
 			{
 				cstr boningName = GetString(a);
@@ -1621,7 +1641,11 @@ namespace Rococo::Animatrix
 	{ "Toe cap arch", "The extra lift of the toe cap of a closed shoe or boot, in metres, as on a Dutch clog. Positive raises a rounded toe, negative lowers and flattens it." },
 	{ "Heel slope", "Foot slope angle of a Heeled-Shoe from the heel down to the ball of the foot, 5 to 45 degrees." },
 	{ "Foot bend", "Bends both feet relative to the lower legs at the ankles, in degrees. Positive lifts the toes (dorsiflexion), negative points them down (plantarflexion), 0 is unbent." },
-	{ "Toe cap depth", "Outward extrusion thickness of the Wellington front toe cap, from 1.0 to 3.0 mm, bordered by boned seams." }
+	{ "Toe cap depth", "Outward extrusion thickness of the Wellington front toe cap, from 1.0 to 3.0 mm, bordered by boned seams." },
+	{ "Sheerness", "How much skin colour shows through the tights facing the camera (0% opaque to 100% sheer). At grazing angles the tights colour dominates." },
+	{ "Tights gloss", "Nylon/microfiber surface gloss of the tights, 0 matte to 1 mirror." },
+	{ "Band height", "Height of the opaque elastic waistband at the top of the tights, in millimetres (10 to 60 mm)." },
+	{ "Band depth", "Outward extrusion thickness of the elastic waistband, in millimetres (0.5 to 5.0 mm), bordered by boned seams." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -2072,6 +2096,10 @@ namespace Rococo::Animatrix
 		AppendNumber(b, "HeelSlope", config.clothing.heelSlope);
 		b.AddAtomicAttribute("WellingtonToeCap", config.clothing.wellingtonToeCap ? "true" : "false");
 		AppendNumber(b, "WellingtonToeCapThickness", config.clothing.wellingtonToeCapThickness);
+		AppendNumber(b, "TightsSheerness", config.clothing.tightsSheerness);
+		AppendNumber(b, "TightsGloss", config.clothing.tightsGloss);
+		AppendNumber(b, "TightsBandHeightMm", config.clothing.tightsBandHeightMm);
+		AppendNumber(b, "TightsBandThicknessMm", config.clothing.tightsBandThicknessMm);
 		b.AddAtomicAttribute("ShirtBoning", Apparel::ShirtBoningName(config.clothing.shirtBoning));
 		b.CloseDirective();
 		b.ValidateClosed();

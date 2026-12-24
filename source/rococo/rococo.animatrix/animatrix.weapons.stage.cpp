@@ -315,6 +315,8 @@ namespace
 		bool showSoles = false;
 		ShoeSettings solesSettings;
 		TrousersSettings trousersSettings;
+		bool showTights = false;
+		TightsSettings tightsSettings;
 		int32 trouserSkinLinkDebug = 0; // ESkinLinkDebug of the trousers' skin link debug draw
 
 		// The AI mode: the boxer's footwork and the fighter that picks her moves
@@ -579,7 +581,7 @@ namespace
 
 		Apparel::Outfit CurrentOutfit() const
 		{
-			return MakeDressedOutfit(shirtSettings, trousersSettings, solesSettings, showShirt, showTrousers, showSoles, Apparel::EShirtKind::Skinned);
+			return MakeDressedOutfit(shirtSettings, trousersSettings, solesSettings, tightsSettings, showShirt, showTrousers, showSoles, showTights, Apparel::EShirtKind::Skinned);
 		}
 
 		bool IsShirtCreated() const { return dresserBodyGiven && (bool)dresser->ShirtEntityId(); }
@@ -4188,6 +4190,31 @@ namespace
 			solesSettings = settings;
 			UpdateDresser();
 			if (isActive) RebuildSceneList();
+		}
+
+		void SetShowTights(bool isShown) override
+		{
+			if (host || showTights == isShown) return;
+			showTights = isShown;
+			if (isActive && hasDoll)
+			{
+				UpdateDresser();
+				RebuildSceneList();
+			}
+		}
+
+		void SetTightsSettings(const TightsSettings& settings, bool showIfOff) override
+		{
+			tightsSettings = settings;
+			if (host) return;
+			if (!showTights)
+			{
+				if (showIfOff) SetShowTights(true);
+				return;
+			}
+			if (!isActive || !hasDoll) return;
+			UpdateDresser();
+			RebuildSceneList();
 		}
 
 		void SetShowTrousers(bool isShown) override

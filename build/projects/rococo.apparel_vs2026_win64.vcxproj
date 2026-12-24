@@ -248,6 +248,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.shirt.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.shoes.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.trousers.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.apparel\rococo.apparel.tights.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.tess.cloth.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.mplat\mplat.graphics.tess.rim.cpp" />
   </ItemGroup>

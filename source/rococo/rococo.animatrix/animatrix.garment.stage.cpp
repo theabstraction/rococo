@@ -34,6 +34,7 @@ namespace Rococo::Animatrix
 			{
 			case Apparel::EGarmentStudioKind::Shirt:    return "animatrix.shirt.stage.floor";
 			case Apparel::EGarmentStudioKind::Trousers: return "animatrix.trousers.stage.floor";
+			case Apparel::EGarmentStudioKind::Tights:   return "animatrix.tights.stage.floor";
 			default:                                    return "animatrix.outfit.stage.floor";
 			}
 		}
@@ -46,6 +47,7 @@ namespace Rococo::Animatrix
 			AutoFree<Apparel::IGarmentStudioRenderer> studio;
 			ShirtSettings shirtSettings;
 			TrousersSettings trousersSettings;
+			TightsSettings tightsSettings;
 			bool isActive = false;
 
 			ROID floorId;
@@ -237,6 +239,7 @@ namespace Rococo::Animatrix
 				studio->SetDoll(desc);
 				studio->SetShirtSettings(shirtSettings);
 				studio->SetTrousersSettings(trousersSettings);
+				studio->SetTightsSettings(tightsSettings);
 				if (isActive)
 				{
 					SyncAndRebuild();
@@ -262,6 +265,7 @@ namespace Rococo::Animatrix
 				studio->SetDoll(desc);
 				studio->SetShirtSettings(shirtSettings);
 				studio->SetTrousersSettings(trousersSettings);
+				studio->SetTightsSettings(tightsSettings);
 				studio->RebuildIfDirty();
 
 				RebuildSceneList();
@@ -302,6 +306,14 @@ namespace Rococo::Animatrix
 				ClearPick();
 				trousersSettings = settings;
 				studio->SetTrousersSettings(settings);
+				SyncAndRebuild();
+			}
+
+			void SetTightsSettings(const TightsSettings& settings) override
+			{
+				ClearPick();
+				tightsSettings = settings;
+				studio->SetTightsSettings(settings);
 				SyncAndRebuild();
 			}
 
@@ -453,6 +465,11 @@ namespace Rococo::Animatrix
 				SyncAndRebuild();
 			}
 
+			int32 CollectTightsPaintFillTriangles(int32 seedTriangle, Apparel::EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const override
+			{
+				return studio ? studio->CollectTightsPaintFillTriangles(seedTriangle, fillMode, outTriangles, maxOut) : 0;
+			}
+
 			void SetPaintedTriangles(Apparel::EGarmentPaintTarget target, const Apparel::TriangleColourOverride* overrides, int32 count) override
 			{
 				studio->SetPaintedTriangles(target, overrides, count);
@@ -477,6 +494,7 @@ namespace Rococo::Animatrix
 				}
 				studio->GetDiagnostics(OUT telemetry.diagnostics);
 				telemetry.pick = picked;
+				telemetry.tights = tightsSettings;
 			}
 
 			void Free() override { delete this; }

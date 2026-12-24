@@ -70,7 +70,7 @@ namespace Rococo::Animatrix
 	void ToDollDescription(const DollSettings& src, OUT Apparel::DollDescription& dst);
 
 	// Builds the outfit the doll dresser is given from a stage's garment settings, which garments are shown, and which kind of shirt the stage uses
-	[[nodiscard]] Apparel::Outfit MakeDressedOutfit(const ShirtSettings& shirt, const TrousersSettings& trousers, const ShoeSettings& soles, bool isShirtShown, bool isTrousersShown, bool isSolesShown, Apparel::EShirtKind shirtKind);
+	[[nodiscard]] Apparel::Outfit MakeDressedOutfit(const ShirtSettings& shirt, const TrousersSettings& trousers, const ShoeSettings& soles, const TightsSettings& tights, bool isShirtShown, bool isTrousersShown, bool isSolesShown, bool isTightsShown, Apparel::EShirtKind shirtKind);
 
 	// Shared procedural weave shader paths for both skinned and Cloth-mode shirts
 	namespace ShirtWeave

@@ -102,9 +102,11 @@ namespace Rococo::Apparel
 		ShirtSettings shirt;
 		TrousersSettings trousers;
 		ShoeSettings soles;
+		TightsSettings tights;
 		bool isShirtShown = false;
 		bool isTrousersShown = false;
 		bool isSolesShown = false;
+		bool isTightsShown = false;
 		EShirtKind shirtKind = EShirtKind::Skinned;
 	};
 
@@ -161,11 +163,13 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual Components::ROID ShirtEntityId() const = 0;
 		[[nodiscard]] virtual Components::ROID TrousersEntityId() const = 0;
 		[[nodiscard]] virtual Components::ROID SolesEntityId() const = 0;
+		[[nodiscard]] virtual Components::ROID TightsEntityId() const = 0;
 
 		// Inspects the apparel geometry of each garment through a callback, for the app's debug draws: the skin link draws, the diagnostic overlays, the snapshots,
 		// the Cloth mode's wireframe and its telemetry. Returns false without calling lambda when that garment is not made (or, for the live-physics shirt, when the outfit does not use it)
 		virtual bool InspectSkinnedShirt(Rococo::Function<void(const ISkinnedShirtGeometry&)> lambda) const = 0;
 		virtual bool InspectSkinnedTrousers(Rococo::Function<void(const ISkinnedTrousersGeometry&)> lambda) const = 0;
+		virtual bool InspectTights(Rococo::Function<void(const ITightsGeometry&)> lambda) const = 0;
 		virtual bool InspectClothShirt(Rococo::Function<void(const IClothShirtGeometry&)> lambda) const = 0;
 
 		// Skins the body vertices from the doll's current pose for the skinned shirt's or trousers' skin link debug draw. Does nothing when that garment is not made
@@ -291,7 +295,8 @@ namespace Rococo::Apparel
 		Shirt = 0,     // Tailored skinned shirt alone on the doll
 		Trousers = 1,  // Tailored skinned trousers alone on the doll
 		Outfit = 2,    // Tailored skinned shirt and trousers layered together on the doll
-		Count = 3
+		Tights = 3,    // Form-fitting sheer tights with banded waist on the full doll
+		Count = 4
 	};
 
 	[[nodiscard]] ROCOCO_APPAREL_RENDERING_API cstr GarmentStudioKindName(EGarmentStudioKind kind);
@@ -304,7 +309,10 @@ namespace Rococo::Apparel
 		Cuffs = 2,
 		Collar = 3,
 		Trousers = 4,
-		Count = 5
+		TightsWaistband = 5,
+		TightsBrief = 6,
+		TightsLegs = 7,
+		Count = 8
 	};
 
 	[[nodiscard]] ROCOCO_APPAREL_RENDERING_API cstr GarmentLayerName(EGarmentLayer layer);
@@ -324,6 +332,7 @@ namespace Rococo::Apparel
 		int32 totalVertices = 0;
 		int32 shirtTriangles = 0;
 		int32 trousersTriangles = 0;
+		int32 tightsTriangles = 0;
 		int32 outwardWoundCount = 0;
 		int32 inwardWoundCount = 0;
 		int32 degenerateCount = 0;
@@ -359,6 +368,7 @@ namespace Rococo::Apparel
 		virtual void SetDoll(const DollDescription& doll) = 0;
 		virtual void SetShirtSettings(const ShirtSettings& settings) = 0;
 		virtual void SetTrousersSettings(const TrousersSettings& settings) = 0;
+		virtual void SetTightsSettings(const TightsSettings& settings) = 0;
 		virtual void SetLayerMode(EGarmentLayer layer, EShoeLayerRenderMode mode) = 0;
 		[[nodiscard]] virtual EShoeLayerRenderMode LayerMode(EGarmentLayer layer) const = 0;
 		virtual void SetAllLayersMode(EShoeLayerRenderMode mode) = 0;
@@ -381,6 +391,7 @@ namespace Rococo::Apparel
 		virtual void SetHighlightedTriangle(int32 triangleIndex) = 0;
 		virtual void ClearHighlightedTriangle() = 0;
 		virtual void SetPaintedTriangles(EGarmentPaintTarget target, const TriangleColourOverride* overrides, int32 count) = 0;
+		[[nodiscard]] virtual int32 CollectTightsPaintFillTriangles(int32 seedTriangle, EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const = 0;
 		virtual void GetFocusRegion(OUT Vec3& outCentre, OUT float& outRadius) const = 0;
 		[[nodiscard]] virtual bool HasDoll() const = 0;
 		virtual void Clear() = 0;

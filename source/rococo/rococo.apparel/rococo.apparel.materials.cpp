@@ -149,4 +149,31 @@ namespace Rococo::Apparel
 		}
 		return col;
 	}
+
+	cstr TightsLayerName(ETightsLayer layer)
+	{
+		switch (layer)
+		{
+		case ETightsLayer::Waistband: return "Waistband";
+		case ETightsLayer::Brief:     return "Brief / Pelvis";
+		case ETightsLayer::Legs:      return "Legs";
+		default:                      return "Unknown";
+		}
+	}
+
+	GarmentMaterial TightsMaterial(const TightsSettings& settings)
+	{
+		RGBAb fallback(26, 26, 30, 255);
+		RGBAb tint = fallback;
+		if (settings.useCustomColour)
+		{
+			tint = RGBAb(settings.customColour.red, settings.customColour.green, settings.customColour.blue, 255);
+		}
+		else
+		{
+			RGBAb preset;
+			if (PresetTint(settings.colour, preset)) tint = RGBAb(preset.red, preset.green, preset.blue, 255);
+		}
+		return FlatMaterial(tint, clamp(settings.gloss, 0.0f, 1.0f));
+	}
 }

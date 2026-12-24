@@ -219,6 +219,8 @@ namespace
 		bool showSoles = false;
 		ShoeSettings solesSettings;
 		TrousersSettings trousersSettings;
+		bool showTights = false;
+		TightsSettings tightsSettings;
 		bool isLinkDebugInScene = false;
 		bool areBonesDrawn = false;
 		bool isBoneMeshStale = true;
@@ -1201,7 +1203,7 @@ namespace
 
 		Apparel::Outfit CurrentOutfit() const
 		{
-			return MakeDressedOutfit(shirtSettings, trousersSettings, solesSettings, showShirt, showTrousers, showSoles, Apparel::EShirtKind::Skinned);
+			return MakeDressedOutfit(shirtSettings, trousersSettings, solesSettings, tightsSettings, showShirt, showTrousers, showSoles, showTights, Apparel::EShirtKind::Skinned);
 		}
 
 		bool IsShirtCreated() const { return dresserBodyGiven && (bool)dresser->ShirtEntityId(); }
@@ -1949,6 +1951,26 @@ namespace
 			RebuildSceneList();
 		}
 
+		void SetShowTights(bool isShown) override
+		{
+			if (showTights == isShown) return;
+			showTights = isShown;
+			UpdateDresser();
+			RebuildSceneList();
+		}
+
+		void SetTightsSettings(const TightsSettings& settings, bool showIfOff) override
+		{
+			tightsSettings = settings;
+			if (!showTights)
+			{
+				if (showIfOff) SetShowTights(true);
+				return;
+			}
+			UpdateDresser();
+			RebuildSceneList();
+		}
+
 		void SetTrousersSettings(const TrousersSettings& settings, bool showIfOff) override
 		{
 			bool geometryChanged = settings.length != trousersSettings.length || fabsf(settings.fit - trousersSettings.fit) > 1.0e-4f;
@@ -2242,6 +2264,8 @@ namespace
 			t.showBones = showBones;
 			t.showShirt = showShirt;
 			t.showTrousers = showTrousers;
+			t.showTights = showTights;
+			t.tights = tightsSettings;
 			t.showSoles = showSoles;
 			t.soles = solesSettings;
 			t.trouserSkinLinkDebug = trouserSkinLinkDebug;

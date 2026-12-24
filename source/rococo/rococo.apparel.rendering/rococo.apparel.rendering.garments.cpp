@@ -7,6 +7,9 @@
 #include "rococo.apparel.rendering.internal.h"
 #include <rococo.mplat.h>
 #include <rococo.renderer.h>
+#include <rococo.renderer.textures.h>
+#include <rococo.io.h>
+#include <RAL/RAL.h>
 #include <3D/rococo.material-builder.h>
 #include <rococo.strings.h>
 #include <rococo.tailor.h>
@@ -721,6 +724,199 @@ namespace
 			delete this;
 		}
 	};
+
+	// ---- The form-fitting sheer tights ----
+
+	constexpr cstr TIGHTS_PIXEL_SHADER = "!shaders/compiled/g.tights.ps";
+
+	bool TightsAssetExists(Platform& platform, cstr pingPath)
+	{
+		if (!pingPath || *pingPath == 0) return false;
+		try
+		{
+			U8FilePath sysPath;
+			platform.os.installation.ConvertPingPathToSysPath(pingPath, OUT sysPath);
+			return IO::IsFileExistant(sysPath.buf);
+		}
+		catch (IException&)
+		{
+			return false;
+		}
+	}
+
+	const DollSectionDescription* FindBodyPrimarySection(const DollDescription& doll)
+	{
+		for (int32 i = 0; i < doll.sectionCount; i++)
+		{
+			if (Strings::Eq(doll.sections[i].subModel, doll.body) && doll.sections[i].index == 0)
+			{
+				return &doll.sections[i];
+			}
+		}
+		return nullptr;
+	}
+
+	class DressedTights final : public IDressedTights
+	{
+		Platform& platform;
+		Components::ROID entityId;
+		ID_SYS_MESH meshId;
+		bool hasMesh = false;
+		HString meshName;
+		DollDescription cachedDoll;
+		AutoFree<ITightsGeometry> geometry = CreateTightsGeometry();
+		TightsSettings settings;
+
+		void RebuildMesh()
+		{
+			if (!geometry || !geometry->IsBuilt())
+			{
+				Throw(0, "The tights mesh %s cannot be rebuilt: the tights have not been built", meshName.c_str());
+			}
+			int32 cornerCount = geometry->CornerCount();
+			if (cornerCount <= 0)
+			{
+				Throw(0, "The tights mesh %s cannot be rebuilt: the built tights have no corners", meshName.c_str());
+			}
+
+			bool hasColourTex = false;
+			bool hasNormalTex = false;
+			bool sheerShader = QueryTightsShaderSupport(platform, cachedDoll, OUT hasColourTex, OUT hasNormalTex);
+
+			Graphics::MaterialVertexData texFlags;
+			texFlags.txColourId = Graphics::TextureSliceId(hasColourTex ? 0 : -1);
+			texFlags.txNormalId = Graphics::TextureSliceId(hasNormalTex ? 0 : -1);
+
+			auto& mb = platform.graphics.meshes;
+			mb.Begin(to_fstring(meshName.c_str()));
+			MeshBuilderDrawSink sink(mb, texFlags);
+			geometry->WritePosedDrawCorners(settings, sheerShader, sink);
+			mb.End(true, false);
+			mb.SetShadowCasting(to_fstring(meshName.c_str()), true);
+
+			if (sheerShader)
+			{
+				ApplyTightsShaderSection(platform, cachedDoll, meshName.c_str(), cornerCount);
+			}
+
+			AABB bounds;
+			hasMesh = mb.TryGetByName(meshName.c_str(), meshId, bounds);
+			if (!hasMesh)
+			{
+				Throw(0, "The tights mesh %s cannot be rebuilt: the mesh builder did not keep a mesh of that name", meshName.c_str());
+			}
+		}
+
+	public:
+		explicit DressedTights(Platform& _platform) : platform(_platform) {}
+
+		bool IsCreated() const override { return entityId && hasMesh && geometry && geometry->IsBuilt(); }
+		Components::ROID EntityId() const override { return IsCreated() ? entityId : Components::ROID(); }
+		ITightsGeometry* Geometry() override { return geometry; }
+
+		void InspectGeometry(Rococo::Function<void(const ITightsGeometry&)> lambda) const override
+		{
+			if (geometry) lambda(*geometry);
+		}
+
+		const uint8* CoveredBodyTriangles(OUT int32& count) const override
+		{
+			if (!IsCreated())
+			{
+				count = 0;
+				return nullptr;
+			}
+			return geometry->CoveredBodyTriangles(count);
+		}
+
+		void Destroy() override
+		{
+			DeprecateEntity(platform, entityId);
+			meshId = ID_SYS_MESH();
+			hasMesh = false;
+			meshName = HString();
+			if (geometry) geometry->Clear();
+		}
+
+		void Create(const DollDresserBinding& binding, const TightsSettings& tightsSettings) override
+		{
+			Destroy();
+			if (!binding.bodyId || !binding.doll)
+			{
+				Throw(0, "The tights of %s cannot be made: no body entity or doll description was given", binding.owner);
+			}
+			HString name;
+			Strings::Format(name, "%s.tights", binding.owner);
+			meshName = name;
+			cachedDoll = *binding.doll;
+			settings = tightsSettings;
+
+			DollApparelSource input;
+			std::vector<const Dolls::Geometry::ISubModel*> appendageModels;
+			GatherDollApparelInput(binding, appendageModels, input);
+
+			cstr helpers = "";
+			for (int32 i = 0; i < cachedDoll.skinFoldCount; i++)
+			{
+				if (Strings::EqI(cachedDoll.skinFolds[i].subModel.c_str(), cachedDoll.body.c_str()))
+				{
+					helpers = cachedDoll.skinFolds[i].helperBones.c_str();
+					break;
+				}
+			}
+
+			try
+			{
+				geometry->Build(input, helpers, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY, tightsSettings);
+				RebuildMesh();
+				entityId = CreateGarmentEntity(platform, "tights", meshName.c_str(), binding);
+				Update(binding.bodyId);
+			}
+			catch (IException&)
+			{
+				Destroy();
+				throw;
+			}
+		}
+
+		void SetAppearance(const TightsSettings& tightsSettings) override
+		{
+			settings = tightsSettings;
+			if (!IsCreated()) return;
+			RebuildMesh();
+			if (auto tightsBody = Components::API::ForIBodyComponent::Get(entityId)) tightsBody->SetMeshByName(to_fstring(meshName.c_str()));
+		}
+
+		void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) override
+		{
+			if (geometry) geometry->SetPaintedTriangles(overrides, count);
+			if (!IsCreated()) return;
+			RebuildMesh();
+			if (auto tightsBody = Components::API::ForIBodyComponent::Get(entityId)) tightsBody->SetMeshByName(to_fstring(meshName.c_str()));
+		}
+
+		void Update(Components::ROID bodyId) override
+		{
+			if (!IsCreated()) return;
+			FollowDollModel(bodyId, entityId);
+			auto* pose = RequirePose("tights", meshName.c_str(), bodyId);
+			geometry->Pose(*pose);
+
+			const Vec3* pos = nullptr;
+			const Vec3* nrm = nullptr;
+			const Vec2* uvs = nullptr;
+			const uint8* layers = nullptr;
+			int32 count = 0;
+			geometry->GetPosedDrawMesh(pos, nrm, uvs, layers, count);
+			UpdateMeshPositions(platform, meshId, pos, nrm, count);
+		}
+
+		void Free() override
+		{
+			Destroy();
+			delete this;
+		}
+	};
 }
 
 namespace Rococo::Apparel
@@ -767,4 +963,63 @@ namespace Rococo::Apparel
 	IDressedSkinnedShirt* CreateDressedSkinnedShirt(Platform& platform) { return new DressedSkinnedShirt(platform); }
 	IDressedTrousers* CreateDressedTrousers(Platform& platform) { return new DressedTrousers(platform); }
 	IDressedSoles* CreateDressedSoles(Platform& platform) { return new DressedSoles(platform); }
+
+	IDressedTights* CreateDressedTights(Platform& platform)
+	{
+		return new DressedTights(platform);
+	}
+
+	bool QueryTightsShaderSupport(Platform& platform, const DollDescription& doll, OUT bool& outHasColourTex, OUT bool& outHasNormalTex)
+	{
+		outHasColourTex = false;
+		outHasNormalTex = false;
+		try
+		{
+			platform.graphics.renderer.Shaders().CreatePixelShader(TIGHTS_PIXEL_SHADER);
+		}
+		catch (IException&)
+		{
+			return false;
+		}
+
+		if (const DollSectionDescription* sec = FindBodyPrimarySection(doll))
+		{
+			outHasColourTex = sec->colour.length() > 0 && TightsAssetExists(platform, sec->colour.c_str());
+			outHasNormalTex = sec->normal.length() > 0 && TightsAssetExists(platform, sec->normal.c_str());
+		}
+		return true;
+	}
+
+	void ApplyTightsShaderSection(Platform& platform, const DollDescription& doll, cstr meshName, int32 cornerCount)
+	{
+		if (cornerCount <= 0) return;
+		ID_SYS_MESH id;
+		AABB bounds;
+		if (!platform.graphics.meshes.TryGetByName(meshName, OUT id, OUT bounds)) return;
+
+		auto& renderer = platform.graphics.renderer;
+		RAL::RALMeshSection section;
+		section.firstVertex = 0;
+		section.vertexCount = (uint32)cornerCount;
+		try
+		{
+			section.psAmbientShader = renderer.Shaders().CreatePixelShader(TIGHTS_PIXEL_SHADER);
+			if (const DollSectionDescription* sec = FindBodyPrimarySection(doll))
+			{
+				if (sec->colour.length() > 0 && TightsAssetExists(platform, sec->colour.c_str()))
+				{
+					section.colour = renderer.Textures().LoadDDSTexture(sec->colour.c_str());
+				}
+				if (sec->normal.length() > 0 && TightsAssetExists(platform, sec->normal.c_str()))
+				{
+					section.normal = renderer.Textures().LoadDDSTexture(sec->normal.c_str());
+				}
+			}
+			renderer.Meshes().SetMeshSections(id, &section, 1);
+		}
+		catch (IException&)
+		{
+			// If shader or textures fail to bind, mesh falls back to default g.object.ps
+		}
+	}
 }

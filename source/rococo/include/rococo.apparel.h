@@ -97,7 +97,8 @@ namespace Rococo::Apparel
 		Shirt = 0,
 		Trousers = 1,
 		Shoes = 2,
-		Count = 3
+		Tights = 3,
+		Count = 4
 	};
 
 	// Fill mode for the Shoe Design mesh painter
@@ -189,6 +190,37 @@ namespace Rococo::Apparel
 		RGBAb customColour{ 34, 52, 108, 255 };
 		float gloss = 0.05f;            // The gloss of the trouser material, 0 matte to 1 mirror
 	};
+
+	// Style of the form-fitting tights/body system. Leotard extends the same reused-body mesh and sheer shader up the torso
+	enum class ETightsStyle : int32
+	{
+		Tights = 0,
+		Leotard = 1
+	};
+
+	// Structural surface groups of generated tights
+	enum class ETightsLayer : int32
+	{
+		Waistband = 0, // Extruded opaque elastic band at the waist (with boned riser seams)
+		Brief = 1,     // Opaque control-top pelvis/hip panel (hides underwear and lower torso)
+		Legs = 2,      // Sheer legs and feet reusing the character's skinned leg mesh
+		Count = 3
+	};
+
+	[[nodiscard]] ROCOCO_APPAREL_API cstr TightsLayerName(ETightsLayer layer);
+
+	struct TightsSettings
+	{
+		ETightsStyle style = ETightsStyle::Tights;
+		EGarmentColour colour = EGarmentColour::Black;
+		RGBAb customColour{ 26, 26, 30, 255 };
+		bool useCustomColour = false;          // True if the colour was chosen with the colour picker, in customColour
+		float sheerness = 0.45f;               // 0 opaque to 1 sheerest facing camera (tights colour still dominates at grazing angles)
+		float gloss = 0.16f;                   // Nylon/microfiber gloss, 0 matte to 1 mirror
+		float waistBandHeightMm = 32.0f;       // Height of the elastic waistband, 10 to 60 mm
+		float waistBandThicknessMm = 2.0f;     // Outward extrusion of the waistband, 0.5 to 5.0 mm
+	};
+
 
 	// The doll the apparel is fitted to, in the bind model space of its body
 	struct DollApparelSource
@@ -585,6 +617,9 @@ namespace Rococo::Apparel
 	// The flat material of the trousers, from their colour or the colour chosen with the colour picker, and their gloss clamped to 0..1
 	[[nodiscard]] ROCOCO_APPAREL_API GarmentMaterial TrousersMaterial(const TrousersSettings& settings);
 
+	// The base tights material (colour and gloss, alpha 0) from preset or custom colour
+	[[nodiscard]] ROCOCO_APPAREL_API GarmentMaterial TightsMaterial(const TightsSettings& settings);
+
 	// The colour of a shoe draw corner: the sole colour or the upper colour, darkened by ao where ao is below 0.999 (the folded collar rim). Alpha 0, as a flat material
 	[[nodiscard]] ROCOCO_APPAREL_API RGBAb ShoeCornerColour(const ShoeSettings& settings, bool isUpper, float ao);
 	// ---- Finished draw corners ----
@@ -780,4 +815,28 @@ namespace Rococo::Apparel
 
 	// Gathers (child, parent) bone index pairs for the lower leg(s) beneath the knee, for bone visualization. Returns the number of pairs written
 	ROCOCO_APPAREL_API int32 GatherLowerLegBonePairs(const Dolls::Geometry::ISubModel& subModel, cstr leftLeg, cstr rightLeg, int32 sideFilter, OUT int32* outChildBones, OUT int32* outParentBones, int32 capacity);
+
+	// Form-fitting tights (and future bodies/leotards) reusing the character's LOD 0 skinned leg and lower-torso mesh with an extruded banded waist.
+	// Skinned with the body's own 4-bone weights so they follow every animation identically, while hiding the covered lower body and underwear
+	ROCOCO_INTERFACE ITightsGeometry
+	{
+		[[nodiscard]] virtual bool IsBuilt() const = 0;
+		virtual void Build(const DollApparelSource& doll, cstr foldHelpers, uint32 bonePaletteCapacity, const TightsSettings& settings) = 0;
+		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
+		virtual void Pose(Dolls::Skinning::ISkeletonPose& pose) = 0;
+		[[nodiscard]] virtual int32 TriangleCount() const = 0;
+		[[nodiscard]] virtual int32 CornerCount() const = 0;
+		// Writes bind-pose GPU-skinned corners (3 per triangle). colour.rgb is tights/painted colour; colour.alpha encodes sheerness (0 opaque, 255 sheerest)
+		virtual void WriteSkinnedCorners(const TightsSettings& settings, OUT CoveredBodyCorner* corners, int32 capacity) const = 0;
+		// Writes CPU-posed draw corners for inspection/overlays. When sheerShader is false, pre-blends leg colours with a neutral skin tone on the CPU
+		virtual void WritePosedDrawCorners(const TightsSettings& settings, bool sheerShader, IApparelDrawSink& sink) const = 0;
+		virtual void GetPosedDrawMesh(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT const Vec2*& uvs, OUT const uint8*& triLayers, OUT int32& cornerCount) const = 0;
+		[[nodiscard]] virtual float WaistHeight() const = 0;
+		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
+		[[nodiscard]] virtual int32 CollectPaintFillTriangles(int32 seedTriangle, EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const = 0;
+		virtual void Clear() = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] ROCOCO_APPAREL_API ITightsGeometry* CreateTightsGeometry();
 }

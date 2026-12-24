@@ -118,17 +118,18 @@ namespace
 		AutoFree<IWeaponStage> weaponStage; // The scene of the Weapons mode, its own and apart from the track's
 		AutoFree<IClothStage> clothStage;   // The scene of the Cloth mode, its own and apart from the others
 		AutoFree<IShoeStage> shoeStage;     // The scene of the Shoe Design mode, close-up lower leg and shoe inspector
-		AutoFree<IGarmentStage> garmentStages[(int32)Apparel::EGarmentStudioKind::Count]; // Shirt, Trousers, and Shirt & Trousers debugging stages
+		AutoFree<IGarmentStage> garmentStages[(int32)Apparel::EGarmentStudioKind::Count]; // Shirt, Trousers, Shirt & Trousers, and Tights debugging stages
 
 		static bool IsGarmentMode(EAnimatrixMode m)
 		{
-			return m == EAnimatrixMode::ShirtDesign || m == EAnimatrixMode::TrousersDesign || m == EAnimatrixMode::OutfitDesign;
+			return m == EAnimatrixMode::ShirtDesign || m == EAnimatrixMode::TrousersDesign || m == EAnimatrixMode::OutfitDesign || m == EAnimatrixMode::TightsDesign;
 		}
 
 		static int32 GarmentKindIndex(EAnimatrixMode m)
 		{
 			if (m == EAnimatrixMode::TrousersDesign) return (int32)Apparel::EGarmentStudioKind::Trousers;
 			if (m == EAnimatrixMode::OutfitDesign) return (int32)Apparel::EGarmentStudioKind::Outfit;
+			if (m == EAnimatrixMode::TightsDesign) return (int32)Apparel::EGarmentStudioKind::Tights;
 			return (int32)Apparel::EGarmentStudioKind::Shirt;
 		}
 
@@ -221,6 +222,7 @@ namespace
 			garmentStages[(int32)Apparel::EGarmentStudioKind::Shirt] = CreateGarmentStage(platform, Apparel::EGarmentStudioKind::Shirt);
 			garmentStages[(int32)Apparel::EGarmentStudioKind::Trousers] = CreateGarmentStage(platform, Apparel::EGarmentStudioKind::Trousers);
 			garmentStages[(int32)Apparel::EGarmentStudioKind::Outfit] = CreateGarmentStage(platform, Apparel::EGarmentStudioKind::Outfit);
+			garmentStages[(int32)Apparel::EGarmentStudioKind::Tights] = CreateGarmentStage(platform, Apparel::EGarmentStudioKind::Tights);
 			gui = CreateAnimatrixGui(platform, *this);
 
 			// The cloth of the Cloth mode is a material of HV's, !textures/hv/materials/hi-rez/fabric.sexml, which is in the cooked assets, as mhost takes it
@@ -645,6 +647,15 @@ namespace
 			weaponStage->SetSolesSettings(soles);
 			clothStage->SetSolesSettings(soles);
 			shoeStage->SetSolesSettings(soles);
+			TightsSettings tights = t.tights;
+			if (config.clothing.hasTightsSheerness) tights.sheerness = config.clothing.tightsSheerness;
+			if (config.clothing.hasTightsGloss) tights.gloss = config.clothing.tightsGloss;
+			if (config.clothing.hasTightsBandHeightMm) tights.waistBandHeightMm = config.clothing.tightsBandHeightMm;
+			if (config.clothing.hasTightsBandThicknessMm) tights.waistBandThicknessMm = config.clothing.tightsBandThicknessMm;
+			stage->SetTightsSettings(tights, false);
+			weaponStage->SetTightsSettings(tights, false);
+			clothStage->SetTightsSettings(tights, false);
+			for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++) garmentStages[i]->SetTightsSettings(tights);
 			clothStage->SetClothGloss(config.clothing.cloth);
 		}
 
@@ -993,6 +1004,13 @@ namespace
 			{
 				GarmentDesignTelemetry gt;
 				garmentStages[i]->GetTelemetry(gt);
+				if (i == (int32)Apparel::EGarmentStudioKind::Tights)
+				{
+					gt.paintMode = paintMode;
+					gt.paintFillMode = shoePaintFillMode;
+					gt.paintColour = paintColour;
+					gt.paintedTriangleCount = (int32)paintedTriangles[(int32)Apparel::EGarmentPaintTarget::Tights].size();
+				}
 				gui->UpdateGarmentDesignPage((Apparel::EGarmentStudioKind)i, gt);
 			}
 			gui->Update(t, walk, name, status);
@@ -1218,6 +1236,32 @@ namespace
 					clothStage->SetShowTrousers(isShown);
 				}
 				break;
+			case EAnimatrixAction::ToggleStageTights:
+				{
+					StageTelemetry t{};
+					stage->GetTelemetry(t);
+					bool isShown = !t.showTights;
+					stage->SetShowTights(isShown);
+					weaponStage->SetShowTights(isShown);
+					clothStage->SetShowTights(isShown);
+				}
+				break;
+			case EAnimatrixAction::TightsColourBlack:
+			case EAnimatrixAction::TightsColourNavy:
+			case EAnimatrixAction::TightsColourRed:
+			case EAnimatrixAction::TightsColourWhite:
+			case EAnimatrixAction::TightsColourGreen:
+			case EAnimatrixAction::TightsColourBlue:
+			case EAnimatrixAction::TightsColourGold:
+				{
+					StageTelemetry t{};
+					stage->GetTelemetry(t);
+					TightsSettings tg = t.tights;
+					tg.useCustomColour = false;
+					tg.colour = action == EAnimatrixAction::TightsColourNavy ? EGarmentColour::Navy : action == EAnimatrixAction::TightsColourRed ? EGarmentColour::Red : action == EAnimatrixAction::TightsColourWhite ? EGarmentColour::White : action == EAnimatrixAction::TightsColourGreen ? EGarmentColour::Green : action == EAnimatrixAction::TightsColourBlue ? EGarmentColour::Blue : action == EAnimatrixAction::TightsColourGold ? EGarmentColour::Gold : EGarmentColour::Black;
+					ApplyTightsSettings(tg, mode != EAnimatrixMode::TightsDesign);
+				}
+				break;
 			case EAnimatrixAction::ShoeUpperNone:
 			case EAnimatrixAction::ShoeUpperShoe:
 			case EAnimatrixAction::ShoeUpperOpenToe:
@@ -1393,6 +1437,7 @@ namespace
 			case EAnimatrixAction::ModeShirtDesign: SetMode(EAnimatrixMode::ShirtDesign); break;
 			case EAnimatrixAction::ModeTrousersDesign: SetMode(EAnimatrixMode::TrousersDesign); break;
 			case EAnimatrixAction::ModeOutfitDesign: SetMode(EAnimatrixMode::OutfitDesign); break;
+			case EAnimatrixAction::ModeTightsDesign: SetMode(EAnimatrixMode::TightsDesign); break;
 			case EAnimatrixAction::GarmentViewReset: if (auto* gs = ActiveGarmentStage()) { gs->ResetView(); ReleaseCameraKeys(); } break;
 			case EAnimatrixAction::GarmentBodyOpaque: if (auto* gs = ActiveGarmentStage()) gs->SetBodyMode(Apparel::ELegDisplayMode::Opaque); break;
 			case EAnimatrixAction::GarmentBodyTranslucent: if (auto* gs = ActiveGarmentStage()) gs->SetBodyMode(Apparel::ELegDisplayMode::Translucent); break;
@@ -1412,6 +1457,9 @@ namespace
 			case EAnimatrixAction::GarmentLayerCycleCuffs: if (auto* gs = ActiveGarmentStage()) gs->CycleLayerMode(Apparel::EGarmentLayer::Cuffs); break;
 			case EAnimatrixAction::GarmentLayerCycleCollar: if (auto* gs = ActiveGarmentStage()) gs->CycleLayerMode(Apparel::EGarmentLayer::Collar); break;
 			case EAnimatrixAction::GarmentLayerCycleTrousers: if (auto* gs = ActiveGarmentStage()) gs->CycleLayerMode(Apparel::EGarmentLayer::Trousers); break;
+			case EAnimatrixAction::GarmentLayerCycleTightsWaistband: if (auto* gs = ActiveGarmentStage()) gs->CycleLayerMode(Apparel::EGarmentLayer::TightsWaistband); break;
+			case EAnimatrixAction::GarmentLayerCycleTightsBrief: if (auto* gs = ActiveGarmentStage()) gs->CycleLayerMode(Apparel::EGarmentLayer::TightsBrief); break;
+			case EAnimatrixAction::GarmentLayerCycleTightsLegs: if (auto* gs = ActiveGarmentStage()) gs->CycleLayerMode(Apparel::EGarmentLayer::TightsLegs); break;
 			case EAnimatrixAction::ClothReset: clothStage->ResetCloth(); break;
 			case EAnimatrixAction::ClothViewReset: clothStage->ResetView(); ReleaseCameraKeys(); break;
 			case EAnimatrixAction::ToggleClothWind:
@@ -1536,10 +1584,19 @@ namespace
 			case EAnimatrixAction::PainterModePaint:
 				paintMode = true;
 				shoeStage->ClearPick();
+				if (auto* gs = ActiveGarmentStage()) gs->ClearPick();
 				break;
 			case EAnimatrixAction::PainterClearAll:
-				paintedTriangles[(int32)Apparel::EGarmentPaintTarget::Shoes].clear();
-				SyncPaintedTriangles(Apparel::EGarmentPaintTarget::Shoes);
+				if (mode == EAnimatrixMode::TightsDesign)
+				{
+					paintedTriangles[(int32)Apparel::EGarmentPaintTarget::Tights].clear();
+					SyncPaintedTriangles(Apparel::EGarmentPaintTarget::Tights);
+				}
+				else
+				{
+					paintedTriangles[(int32)Apparel::EGarmentPaintTarget::Shoes].clear();
+					SyncPaintedTriangles(Apparel::EGarmentPaintTarget::Shoes);
+				}
 				break;
 			case EAnimatrixAction::PainterFillTriangle: shoePaintFillMode = Apparel::EShoePaintFillMode::Triangle; break;
 			case EAnimatrixAction::PainterFillQuad:     shoePaintFillMode = Apparel::EShoePaintFillMode::Quad; break;
@@ -1709,9 +1766,70 @@ namespace
 			}
 		}
 
+		void ApplyTightsSettings(const TightsSettings& tg, bool showIfOff)
+		{
+			stage->SetTightsSettings(tg, showIfOff);
+			weaponStage->SetTightsSettings(tg, showIfOff);
+			clothStage->SetTightsSettings(tg, showIfOff);
+			garmentStages[(int32)Apparel::EGarmentStudioKind::Tights]->SetTightsSettings(tg);
+			config.clothing.tightsSheerness = tg.sheerness;
+			config.clothing.hasTightsSheerness = true;
+			config.clothing.tightsGloss = tg.gloss;
+			config.clothing.hasTightsGloss = true;
+			config.clothing.tightsBandHeightMm = tg.waistBandHeightMm;
+			config.clothing.hasTightsBandHeightMm = true;
+			config.clothing.tightsBandThicknessMm = tg.waistBandThicknessMm;
+			config.clothing.hasTightsBandThicknessMm = true;
+		}
+
+		void ApplyTightsPaintAt(Vec2i cursor, bool restoreDefault)
+		{
+			auto& gs = garmentStages[(int32)Apparel::EGarmentStudioKind::Tights];
+			if (!gs) return;
+			Apparel::GarmentTrianglePick pick;
+			if (!gs->PickAt(cursor, OUT pick) || !pick.hit || pick.sourceTriangleIndex < 0) return;
+			static constexpr int32 MAX_FILL_TRIS = 8192;
+			int32 tris[MAX_FILL_TRIS];
+			int32 count = gs->CollectTightsPaintFillTriangles(pick.sourceTriangleIndex, shoePaintFillMode, OUT tris, MAX_FILL_TRIS);
+			if (count <= 0) return;
+			auto& map = paintedTriangles[(int32)Apparel::EGarmentPaintTarget::Tights];
+			bool changed = false;
+			for (int32 i = 0; i < count; i++)
+			{
+				int32 tri = tris[i];
+				if (restoreDefault)
+				{
+					if (map.erase(tri) > 0) changed = true;
+				}
+				else
+				{
+					auto it = map.find(tri);
+					if (it == map.end() || it->second.red != paintColour.red || it->second.green != paintColour.green || it->second.blue != paintColour.blue)
+					{
+						map[tri] = paintColour;
+						changed = true;
+					}
+				}
+			}
+			if (changed)
+			{
+				SyncPaintedTriangles(Apparel::EGarmentPaintTarget::Tights);
+			}
+		}
+
 		void SetClothingColour(int32 part, RGBAb colour) override
 		{
 			RGBAb rgb(colour.red, colour.green, colour.blue, 255);
+			if (part == 7)
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				TightsSettings tg = t.tights;
+				tg.useCustomColour = true;
+				tg.customColour = rgb;
+				ApplyTightsSettings(tg, mode != EAnimatrixMode::TightsDesign);
+				return;
+			}
 			if (part == 6)
 			{
 				paintColour = rgb;
@@ -1794,6 +1912,21 @@ namespace
 			case EAnimatrixSetting::SoleToeRise:
 			case EAnimatrixSetting::SoleHeelElevation:
 			case EAnimatrixSetting::ShoeCollarHeight:
+			case EAnimatrixSetting::TightsSheerness:
+			case EAnimatrixSetting::TightsGloss:
+			case EAnimatrixSetting::TightsBandHeightMm:
+			case EAnimatrixSetting::TightsBandThicknessMm:
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				TightsSettings tg = t.tights;
+				if (setting == EAnimatrixSetting::TightsSheerness) tg.sheerness = clamp(value, 0.0f, 1.0f);
+				else if (setting == EAnimatrixSetting::TightsGloss) tg.gloss = clamp(value, 0.0f, 1.0f);
+				else if (setting == EAnimatrixSetting::TightsBandHeightMm) tg.waistBandHeightMm = clamp(value, 10.0f, 60.0f);
+				else if (setting == EAnimatrixSetting::TightsBandThicknessMm) tg.waistBandThicknessMm = clamp(value, 0.5f, 5.0f);
+				ApplyTightsSettings(tg, mode != EAnimatrixMode::TightsDesign);
+				break;
+			}
 			case EAnimatrixSetting::BootHeight:
 			case EAnimatrixSetting::ShoeToeCapArch:
 			case EAnimatrixSetting::ShoeHeelSlope:
@@ -2017,6 +2150,7 @@ namespace
 				IGarmentStage* gs = garmentStages[GarmentKindIndex(mode)];
 				gs->SetShirtSettings(t.shirt);
 				gs->SetTrousersSettings(t.trousers);
+				if (mode == EAnimatrixMode::TightsDesign) gs->SetTightsSettings(t.tights);
 				gs->Activate();
 			}
 			UpdateHighlight();
@@ -2709,29 +2843,36 @@ namespace
 				isDragging = true;
 			}
 
-			if (mode == EAnimatrixMode::ShoeDesign && !isOverPanel)
+			bool isPaintableStage = (mode == EAnimatrixMode::ShoeDesign || mode == EAnimatrixMode::TightsDesign);
+			auto applyActivePaint = [&](Vec2i pos, bool restore)
+			{
+				if (mode == EAnimatrixMode::TightsDesign) ApplyTightsPaintAt(pos, restore);
+				else ApplyShoePaintAt(pos, restore);
+			};
+
+			if (isPaintableStage && !isOverPanel)
 			{
 				if (me.HasFlag(MouseEvent::MDown))
 				{
 					isMiddleErasing = true;
-					ApplyShoePaintAt(me.cursorPos, true);
+					applyActivePaint(me.cursorPos, true);
 				}
 				else if (isMiddleErasing)
 				{
-					ApplyShoePaintAt(me.cursorPos, true);
+					applyActivePaint(me.cursorPos, true);
 				}
 			}
 
-			if (mode == EAnimatrixMode::ShoeDesign && paintMode)
+			if (isPaintableStage && paintMode)
 			{
 				if (me.HasFlag(MouseEvent::LDown) && !isOverPanel)
 				{
 					isLeftPainting = true;
-					ApplyShoePaintAt(me.cursorPos, false);
+					applyActivePaint(me.cursorPos, false);
 				}
 				else if (isLeftPainting && !isOverPanel)
 				{
-					ApplyShoePaintAt(me.cursorPos, false);
+					applyActivePaint(me.cursorPos, false);
 				}
 			}
 			else if ((mode == EAnimatrixMode::ShoeDesign || IsGarmentMode(mode)) && me.HasFlag(MouseEvent::LDown) && !isOverPanel)

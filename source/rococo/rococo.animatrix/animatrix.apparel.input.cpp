@@ -50,15 +50,17 @@ namespace Rococo::Animatrix
 	}
 
 	// Builds the outfit the doll dresser is given from a stage's garment settings, which garments are shown, and which kind of shirt the stage uses
-	Apparel::Outfit MakeDressedOutfit(const ShirtSettings& shirt, const TrousersSettings& trousers, const ShoeSettings& soles, bool isShirtShown, bool isTrousersShown, bool isSolesShown, Apparel::EShirtKind shirtKind)
+	Apparel::Outfit MakeDressedOutfit(const ShirtSettings& shirt, const TrousersSettings& trousers, const ShoeSettings& soles, const TightsSettings& tights, bool isShirtShown, bool isTrousersShown, bool isSolesShown, bool isTightsShown, Apparel::EShirtKind shirtKind)
 	{
 		Apparel::Outfit o;
 		o.shirt = shirt;
 		o.trousers = trousers;
 		o.soles = soles;
+		o.tights = tights;
 		o.isShirtShown = isShirtShown;
 		o.isTrousersShown = isTrousersShown;
 		o.isSolesShown = isSolesShown;
+		o.isTightsShown = isTightsShown;
 		o.shirtKind = shirtKind;
 		return o;
 	}

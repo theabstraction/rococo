@@ -145,6 +145,30 @@ namespace Rococo::Apparel
 	[[nodiscard]] IDressedSoles* CreateDressedSoles(Platform& platform);
 	[[nodiscard]] IDressedClothShirt* CreateDressedClothShirt(Platform& platform);
 
+	ROCOCO_INTERFACE IDressedTights
+	{
+		[[nodiscard]] virtual bool IsCreated() const = 0;
+		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
+		[[nodiscard]] virtual ITightsGeometry* Geometry() = 0;
+		virtual void InspectGeometry(Rococo::Function<void(const ITightsGeometry&)> lambda) const = 0;
+		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
+		virtual void Create(const DollDresserBinding& binding, const TightsSettings& settings) = 0;
+		virtual void SetAppearance(const TightsSettings& settings) = 0;
+		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
+		virtual void Update(Components::ROID bodyId) = 0;
+		virtual void Destroy() = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] IDressedTights* CreateDressedTights(Platform& platform);
+
+	// Checks whether !shaders/compiled/g.tights.ps can be created and whether the doll's Body section has colour/normal DDS textures
+	[[nodiscard]] bool QueryTightsShaderSupport(Platform& platform, const DollDescription& doll, OUT bool& outHasColourTex, OUT bool& outHasNormalTex);
+
+	// Binds the doll's Body colour/normal maps and !shaders/compiled/g.tights.ps onto a single RALMeshSection covering [0, cornerCount) of meshName
+	void ApplyTightsShaderSection(Platform& platform, const DollDescription& doll, cstr meshName, int32 cornerCount);
+
+
 	// ---- The covered body (rococo.apparel.rendering.covered.cpp) ----
 
 	// Hides the body triangles the garments cover, on a covered mesh of the doll dresser's own, and restores the body's own mesh when nothing is covered

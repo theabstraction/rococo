@@ -278,7 +278,8 @@ namespace Rococo::Animatrix
 		ShoeDesign = 8,     // The Shoe Design mode: close-up lower leg, shoe layers, normals, winding and shoe generation controls
 		ShirtDesign = 9,    // The Shirt Design mode: tailored shirt layers, seams, normals, winding and triangle picking
 		TrousersDesign = 10, // The Trousers Design mode: tailored trousers inspection, normals, winding and triangle picking
-		OutfitDesign = 11   // The Shirt & Trousers Design mode: shirt and trousers layered together, tucking, normals, winding and picking
+		OutfitDesign = 11,  // The Shirt & Trousers Design mode: shirt and trousers layered together, tucking, normals, winding and picking
+		TightsDesign = 12   // The Tights Design mode: sheer tights with banded waist on the full model, inspector and mesh painter
 	};
 
 	// The apparel style settings and enums now live in rococo.apparel (rococo.apparel.h), which drafts, fits and skins the shoes, shirts and trousers.
@@ -293,6 +294,9 @@ namespace Rococo::Animatrix
 	using Apparel::EShoeToeCapMode;
 	using Apparel::ShoeSettings;
 	using Apparel::TrousersSettings;
+	using Apparel::ETightsStyle;
+	using Apparel::ETightsLayer;
+	using Apparel::TightsSettings;
 	using Apparel::ESkinLinkDebug;
 
 	// The page the toolbar puts on show
@@ -305,7 +309,8 @@ namespace Rococo::Animatrix
 		ShoeDesign = 4,     // Shoe Design: close-up of the lower leg beneath the knee with free WASD + mouse look, shoe layers, normals, winding and shoe generation controls
 		ShirtDesign = 5,    // Shirt Design: free WASD + mouse look around the tailored shirt with part layers, seams, normals, winding and picking
 		TrousersDesign = 6, // Trousers Design: free WASD + mouse look around the tailored trousers with body view, normals, winding and picking
-		OutfitDesign = 7    // Outfit Design: free WASD + mouse look around shirt and trousers layered together with tucking, layers, seams, normals, winding and picking
+		OutfitDesign = 7,   // Outfit Design: free WASD + mouse look around shirt and trousers layered together with tucking, layers, seams, normals, winding and picking
+		TightsDesign = 8    // Tights Design: full-model sheer tights debugger and mesh painter
 	};
 
 	// The parameters of the walk, the run and the sprint that are best judged by eye, each a field of IK::WalkSettings that the panel gives a slider on the tab of GetWalkTuning(...).tab.
@@ -436,6 +441,14 @@ namespace Rococo::Animatrix
 		float wellingtonToeCapThickness = 0.002f;
 		bool hasShirtBoning = false;   // True if (Clothing ...) gave ShirtBoning
 		EShirtBoning shirtBoning = EShirtBoning::None;
+		bool hasTightsSheerness = false;
+		float tightsSheerness = 0.45f;
+		bool hasTightsGloss = false;
+		float tightsGloss = 0.16f;
+		bool hasTightsBandHeightMm = false;
+		float tightsBandHeightMm = 32.0f;
+		bool hasTightsBandThicknessMm = false;
+		float tightsBandThicknessMm = 2.0f;
 	};
 
 	struct AnimatrixConfig
@@ -583,7 +596,9 @@ namespace Rococo::Animatrix
 		float bodyTransparency; // 0 opaque to 1 invisible, as her body and the sub models that follow it are drawn
 		bool showBones;         // The Show Bones setting
 		bool showShirt;         // The tailored skinned shirt on the runner
-		bool showTrousers;      // The tailored skinned trousers on the runner
+		bool showTrousers;
+		bool showTights;
+		TightsSettings tights;      // The tailored skinned trousers on the runner
 		bool showSoles = false; // The shoe soles fitted to her feet
 		ShoeSettings soles; // Thickness, toe rise, heel elevation and colour of the soles
 		TrousersSettings trousers; // Length, fit, colour and weave of the trousers
@@ -659,6 +674,8 @@ namespace Rococo::Animatrix
 		virtual void SetShowTrousers(bool isShown) = 0;
 		// Length, fit, colour and weave of the trousers. Changing length or fit re-drafts them (and turns them on); colour and weave alone update the mesh
 		virtual void SetTrousersSettings(const TrousersSettings& settings, bool showIfOff = true) = 0;
+		virtual void SetShowTights(bool isShown) = 0;
+		virtual void SetTightsSettings(const TightsSettings& settings, bool showIfOff = true) = 0;
 		// The skin link debug draw of the trousers: 0 off, 1 all links, 2 seams and suspect links
 		virtual void SetTrouserSkinLinkDebug(int32 mode) = 0;
 		// The shoe soles fitted to her feet: shown or hidden. Wearing them raises the doll by the height of the soles
@@ -833,6 +850,8 @@ namespace Rococo::Animatrix
 		// The tailored skinned trousers, as on the runner. Changing length or fit re-drafts them (and turns them on); colour and weave alone update the mesh
 		virtual void SetShowTrousers(bool isShown) = 0;
 		virtual void SetTrousersSettings(const TrousersSettings& settings, bool showIfOff = true) = 0;
+		virtual void SetShowTights(bool isShown) = 0;
+		virtual void SetTightsSettings(const TightsSettings& settings, bool showIfOff = true) = 0;
 		// The skin link debug draw of the trousers: 0 off, 1 all links, 2 seams and suspect links
 		virtual void SetTrouserSkinLinkDebug(int32 mode) = 0;
 		// The shoe soles fitted to her feet: shown or hidden. Wearing them raises the doll by the height of the soles
@@ -951,6 +970,8 @@ namespace Rococo::Animatrix
 		// The tailored skinned trousers, as on the runner. Changing length or fit re-drafts them (and turns them on); colour and weave alone update the mesh
 		virtual void SetShowTrousers(bool isShown) = 0;
 		virtual void SetTrousersSettings(const TrousersSettings& settings, bool showIfOff = true) = 0;
+		virtual void SetShowTights(bool isShown) = 0;
+		virtual void SetTightsSettings(const TightsSettings& settings, bool showIfOff = true) = 0;
 		// The skin link debug draw of the trousers: 0 off, 1 all links, 2 seams and suspect links
 		virtual void SetTrouserSkinLinkDebug(int32 mode) = 0;
 		// The shoe soles fitted to her feet: shown or hidden. Wearing them raises the doll by the height of the soles
@@ -1059,8 +1080,10 @@ namespace Rococo::Animatrix
 		Apparel::GarmentMeshDiagnostics diagnostics;
 		Apparel::GarmentTrianglePick pick;
 		bool paintMode = false;
+		Apparel::EShoePaintFillMode paintFillMode = Apparel::EShoePaintFillMode::Triangle;
 		RGBAb paintColour{ 212, 52, 52, 255 };
 		int32 paintedTriangleCount = 0;
+		TightsSettings tights;
 	};
 
 	// Thin stage shell for Shirt, Trousers, and Outfit (Shirt & Trousers) debugging stages:
@@ -1076,6 +1099,7 @@ namespace Rococo::Animatrix
 
 		virtual void SetShirtSettings(const ShirtSettings& settings) = 0;
 		virtual void SetTrousersSettings(const TrousersSettings& settings) = 0;
+		virtual void SetTightsSettings(const TightsSettings& settings) = 0;
 		virtual void CycleLayerMode(Apparel::EGarmentLayer layer) = 0;
 		virtual void SetAllLayersMode(Apparel::EShoeLayerRenderMode mode) = 0;
 		virtual void SetBodyMode(Apparel::ELegDisplayMode mode) = 0;
@@ -1096,6 +1120,7 @@ namespace Rococo::Animatrix
 		virtual bool PickRay(cr_vec3 worldRayOrigin, cr_vec3 worldRayDir, OUT Apparel::GarmentTrianglePick& pick) = 0;
 		virtual void ClearPick() = 0;
 		virtual void SetPaintedTriangles(Apparel::EGarmentPaintTarget target, const Apparel::TriangleColourOverride* overrides, int32 count) = 0;
+		[[nodiscard]] virtual int32 CollectTightsPaintFillTriangles(int32 seedTriangle, Apparel::EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const = 0;
 
 		virtual void GetTelemetry(OUT GarmentDesignTelemetry& telemetry) const = 0;
 		virtual void Free() = 0;
@@ -1385,7 +1410,19 @@ namespace Rococo::Animatrix
 		PainterFillTriangle,
 		PainterFillQuad,
 		PainterFillRing,
-		PainterFillColumn
+		PainterFillColumn,
+		ModeTightsDesign,
+		ToggleStageTights,
+		GarmentLayerCycleTightsWaistband,
+		GarmentLayerCycleTightsBrief,
+		GarmentLayerCycleTightsLegs,
+		TightsColourBlack,
+		TightsColourNavy,
+		TightsColourRed,
+		TightsColourWhite,
+		TightsColourGreen,
+		TightsColourBlue,
+		TightsColourGold
 	};
 
 	// The values the panel's sliders set
@@ -1422,7 +1459,11 @@ namespace Rococo::Animatrix
 		ShoeHeelSlope = 28,      // 5 to 45 degrees, the foot slope of a Heeled-Shoe from heel down to ball
 		ShoeFootBend = 29,       // -50 to 30 degrees, the Shoe Design stage: the bend of the feet relative to the legs at the ankles, positive toes up
 		ShoeWellingtonToeCapThickness = 30, // 0.001 to 0.003 m (1 to 3 mm), extrusion depth of the Wellington front toe cap
-		Count = 31
+		TightsSheerness = 31,               // 0 to 1, how sheer the tights are facing the camera
+		TightsGloss = 32,                   // 0 to 1, nylon/microfiber gloss of the tights
+		TightsBandHeightMm = 33,            // 10 to 60 mm, height of the elastic waistband
+		TightsBandThicknessMm = 34,         // 0.5 to 5.0 mm, outward extrusion of the elastic waistband
+		Count = 35
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

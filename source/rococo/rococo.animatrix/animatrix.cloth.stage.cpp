@@ -351,6 +351,8 @@ namespace
 		bool showSoles = false;
 		ShoeSettings solesSettings;
 		TrousersSettings trousersSettings;
+		bool showTights = false;
+		TightsSettings tightsSettings;
 		int32 trouserSkinLinkDebug = 0; // ESkinLinkDebug of the trousers' skin link debug draw
 		HString materialText;
 
@@ -827,7 +829,7 @@ namespace
 
 		Apparel::Outfit CurrentOutfit() const
 		{
-			return MakeDressedOutfit(shirtSettings, trousersSettings, solesSettings, isShirtOn, showTrousers, showSoles, Apparel::EShirtKind::Cloth);
+			return MakeDressedOutfit(shirtSettings, trousersSettings, solesSettings, tightsSettings, isShirtOn, showTrousers, showSoles, showTights, Apparel::EShirtKind::Cloth);
 		}
 
 		// Creates the doll if there is none, and gives it to the doll dresser if it has not been given yet
@@ -1365,7 +1367,7 @@ namespace
 			flagDrawing.solidId = CreateBody(CLOTH_MESH);
 			flagDrawing.wireBodyId = CreateBody(CLOTH_WIRE_MESH);
 
-			if (showTrousers || showSoles) isDollShown = true;
+			if (showTrousers || showSoles || showTights) isDollShown = true;
 			if (isDollShown)
 			{
 				CreateDoll();
@@ -1524,6 +1526,27 @@ namespace
 			solesSettings = settings;
 			UpdateDresser();
 			if (isActive) RebuildSceneList();
+		}
+
+		void SetShowTights(bool isShown) override
+		{
+			if (showTights == isShown) return;
+			showTights = isShown;
+			if (showTights) isDollShown = true;
+			UpdateDresser();
+			RebuildSceneList();
+		}
+
+		void SetTightsSettings(const TightsSettings& settings, bool showIfOff) override
+		{
+			tightsSettings = settings;
+			if (!showTights)
+			{
+				if (showIfOff) SetShowTights(true);
+				return;
+			}
+			UpdateDresser();
+			RebuildSceneList();
 		}
 
 		void SetShowTrousers(bool isShown) override
