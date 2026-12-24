@@ -72,9 +72,9 @@ namespace
 	constexpr int32 STATUS_LINES = 3;
 	constexpr int32 STATUS_LINE_CHARS = 52;
 	constexpr int32 TELEMETRY_LINES = 8;
-	constexpr int32 MAX_BUTTONS = 220;
+	constexpr int32 MAX_BUTTONS = 360;
 	constexpr int32 MAX_SLIDERS = 128;
-	constexpr int32 TAB_COUNT = 9;          // EPanelTab, Shirt, Face, Weapons, Cloth and ShoeDesign included
+	constexpr int32 TAB_COUNT = 12;         // EPanelTab: Stage..ShoeDesign + ShirtDesign, TrousersDesign, OutfitDesign
 	constexpr int32 TOOLBAR_HEIGHT = 40;    // The toolbar at the top left: File, then the tools of the modes, with 32 x 32 icons
 	constexpr int32 TOOL_WIDTH = 40;
 	constexpr int32 FILE_BUTTON_WIDTH = 56;
@@ -85,7 +85,10 @@ namespace
 	constexpr cstr SWORD_ICON = "!textures/toolbars/sword.tif";
 	constexpr cstr FLAG_ICON = "!textures/toolbars/flag.tif";
 	constexpr cstr SHOE_ICON = "!textures/toolbars/shoe.tif";
-	constexpr int32 MODE_TOOL_COUNT = 5;    // Locomotion, Face, Weapons, Cloth and ShoeDesign
+	constexpr cstr SHIRT_ICON = "!textures/toolbars/shirt.tif";
+	constexpr cstr TROUSERS_ICON = "!textures/toolbars/trousers.tif";
+	constexpr cstr OUTFIT_ICON = "!textures/toolbars/outfit.tif";
+	constexpr int32 MODE_TOOL_COUNT = 8;    // Locomotion, Face, Weapons, Cloth, ShoeDesign, ShirtDesign, TrousersDesign and OutfitDesign
 	constexpr int32 TAB_STRIP_HEIGHT = 22;
 	constexpr int32 ALWAYS_ON_PAGE = -1;    // A row above the tabs, on show whatever the tab
 	const RGBAb ACTIVE_SLIDER_EDGE(255, 168, 24, 255); // The amber of the bones the active slider lights
@@ -419,6 +422,19 @@ namespace
 		case EAnimatrixAction::ToggleShoeNormals:
 		case EAnimatrixAction::ToggleShoeWinding:
 		case EAnimatrixAction::ToggleShoeWireOverlay:
+		case EAnimatrixAction::ModeShirtDesign:
+		case EAnimatrixAction::ModeTrousersDesign:
+		case EAnimatrixAction::ModeOutfitDesign:
+		case EAnimatrixAction::GarmentBodyOpaque:
+		case EAnimatrixAction::GarmentBodyTranslucent:
+		case EAnimatrixAction::GarmentBodyTranslucentWire:
+		case EAnimatrixAction::GarmentBodyWireframe:
+		case EAnimatrixAction::GarmentBodyHidden:
+		case EAnimatrixAction::ToggleGarmentBones:
+		case EAnimatrixAction::ToggleGarmentNormals:
+		case EAnimatrixAction::ToggleGarmentWinding:
+		case EAnimatrixAction::ToggleGarmentWireOverlay:
+		case EAnimatrixAction::ToggleGarmentSeams:
 			return true;
 		default:
 			return false;
@@ -588,6 +604,18 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		HString shoePickLines[SHOE_PICK_LINES];
 		IGRWidgetText* shoeLayerTexts[(int32)Apparel::EShoeLayer::Count] = { nullptr };
 		HString shoeLayerLines[(int32)Apparel::EShoeLayer::Count];
+
+		// The three Garment Design pages (Shirt, Trousers, Outfit)
+		enum { GARMENT_STUDIO_COUNT = (int32)Apparel::EGarmentStudioKind::Count };
+		enum { GARMENT_DESIGN_LINES = 5 };
+		enum { GARMENT_PICK_LINES = 3 };
+		GarmentDesignTelemetry garmentDesignShown[GARMENT_STUDIO_COUNT];
+		IGRWidgetText* garmentDesignTexts[GARMENT_STUDIO_COUNT][GARMENT_DESIGN_LINES] = { { nullptr } };
+		HString garmentDesignLines[GARMENT_STUDIO_COUNT][GARMENT_DESIGN_LINES];
+		IGRWidgetText* garmentPickTexts[GARMENT_STUDIO_COUNT][GARMENT_PICK_LINES] = { { nullptr } };
+		HString garmentPickLines[GARMENT_STUDIO_COUNT][GARMENT_PICK_LINES];
+		IGRWidgetText* garmentLayerTexts[GARMENT_STUDIO_COUNT][(int32)Apparel::EGarmentLayer::Count] = { { nullptr } };
+		HString garmentLayerLines[GARMENT_STUDIO_COUNT][(int32)Apparel::EGarmentLayer::Count];
 
 		// The mouse: where it is, and the tuning whose slider the left button went down on, which stays active until it comes up
 		Vec2i cursor{ -1, -1 };
@@ -952,6 +980,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			sprites.AddSprite(to_fstring(SWORD_ICON));
 			sprites.AddSprite(to_fstring(FLAG_ICON));
 			sprites.AddSprite(to_fstring(SHOE_ICON));
+			sprites.AddSprite(to_fstring(SHIRT_ICON));
+			sprites.AddSprite(to_fstring(TROUSERS_ICON));
+			sprites.AddSprite(to_fstring(OUTFIT_ICON));
 			sprites.LoadAllSprites();
 			areToolIconsLoaded = true;
 		}
@@ -1042,6 +1073,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			BuildWeaponsPage();
 			BuildClothPage();
 			BuildShoeDesignPage();
+			BuildGarmentDesignPage(EPanelTab::ShirtDesign, Apparel::EGarmentStudioKind::Shirt);
+			BuildGarmentDesignPage(EPanelTab::TrousersDesign, Apparel::EGarmentStudioKind::Trousers);
+			BuildGarmentDesignPage(EPanelTab::OutfitDesign, Apparel::EGarmentStudioKind::Outfit);
 
 			// Every page is as tall as the tallest, so the status below them stays put as the tabs change
 			int32 pageHeight = 0;
@@ -1504,6 +1538,150 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			}
 		}
 
+		void BuildGarmentDesignPage(EPanelTab tab, Apparel::EGarmentStudioKind kind)
+		{
+			int32 k = (int32)kind;
+			bool hasShirt = (kind == Apparel::EGarmentStudioKind::Shirt || kind == Apparel::EGarmentStudioKind::Outfit);
+			bool hasTrousers = (kind == Apparel::EGarmentStudioKind::Trousers || kind == Apparel::EGarmentStudioKind::Outfit);
+
+			BeginPage(tab);
+			AddHeader(Apparel::GarmentStudioKindName(kind));
+			AddButtonRow("Camera", ERowKind::Choice, { ButtonSpec{ "Reset view", EAnimatrixAction::GarmentViewReset } });
+
+			AddHeader("Doll Body");
+			AddButtonRow("Body view", ERowKind::Choice, {
+				ButtonSpec{ "Opaque", EAnimatrixAction::GarmentBodyOpaque },
+				ButtonSpec{ "Trans", EAnimatrixAction::GarmentBodyTranslucent },
+				ButtonSpec{ "Tr+Wire", EAnimatrixAction::GarmentBodyTranslucentWire },
+				ButtonSpec{ "Wire", EAnimatrixAction::GarmentBodyWireframe },
+				ButtonSpec{ "Hide", EAnimatrixAction::GarmentBodyHidden }
+			});
+			AddButtonRow("Skeleton", ERowKind::Toggle, { ButtonSpec{ "Inner bones", EAnimatrixAction::ToggleGarmentBones } });
+
+			AddHeader("Inspect");
+			if (hasShirt)
+			{
+				AddButtonRow("Overlays", ERowKind::Toggle, {
+					ButtonSpec{ "Wire", EAnimatrixAction::ToggleGarmentWireOverlay },
+					ButtonSpec{ "Normals", EAnimatrixAction::ToggleGarmentNormals },
+					ButtonSpec{ "Winding", EAnimatrixAction::ToggleGarmentWinding },
+					ButtonSpec{ "Seams", EAnimatrixAction::ToggleGarmentSeams }
+				});
+			}
+			else
+			{
+				AddButtonRow("Overlays", ERowKind::Toggle, {
+					ButtonSpec{ "Wireframe", EAnimatrixAction::ToggleGarmentWireOverlay },
+					ButtonSpec{ "Normals", EAnimatrixAction::ToggleGarmentNormals },
+					ButtonSpec{ "Winding", EAnimatrixAction::ToggleGarmentWinding }
+				});
+			}
+			AddButtonRow("All layers", ERowKind::Choice, {
+				ButtonSpec{ "Opaque", EAnimatrixAction::GarmentLayersAllOpaque },
+				ButtonSpec{ "Trans", EAnimatrixAction::GarmentLayersAllTranslucent },
+				ButtonSpec{ "Wire", EAnimatrixAction::GarmentLayersAllWireframe }
+			});
+
+			AddHeader("Garment Layers (click to cycle)");
+			const EAnimatrixAction layerActions[(int32)Apparel::EGarmentLayer::Count] = {
+				EAnimatrixAction::GarmentLayerCycleBodice,
+				EAnimatrixAction::GarmentLayerCycleSleeves,
+				EAnimatrixAction::GarmentLayerCycleCuffs,
+				EAnimatrixAction::GarmentLayerCycleCollar,
+				EAnimatrixAction::GarmentLayerCycleTrousers
+			};
+			for (int32 i = 0; i < (int32)Apparel::EGarmentLayer::Count; i++)
+			{
+				Apparel::EGarmentLayer layer = (Apparel::EGarmentLayer)i;
+				bool relevant = (layer == Apparel::EGarmentLayer::Trousers) ? hasTrousers : hasShirt;
+				if (!relevant) continue;
+				auto& valueCell = AddRow(Apparel::GarmentLayerName(layer), ERowKind::Choice);
+				AddButton(valueCell.Widget(), ButtonSpec{ "Cycle", layerActions[i] }, 64);
+				garmentLayerTexts[k][i] = &AddText(valueCell.Widget(), "-", fontId, TEXT_INDENT);
+			}
+
+			AddHeader("Mesh Diagnostics");
+			cstr diagNames[GARMENT_DESIGN_LINES] = { "Totals", "Winding", "Layering", "Body / Bones", "Keys" };
+			for (int32 i = 0; i < GARMENT_DESIGN_LINES; i++)
+			{
+				garmentDesignTexts[k][i] = &AddReadOnly(diagNames[i]);
+			}
+			garmentDesignTexts[k][4]->SetText("Drag look, WASD fly, Y/Shift, R reset");
+
+			AddHeader("Picked Triangle");
+			cstr pickNames[GARMENT_PICK_LINES] = { "Triangle", "Layer", "Normal" };
+			for (int32 i = 0; i < GARMENT_PICK_LINES; i++)
+			{
+				garmentPickTexts[k][i] = &AddReadOnly(pickNames[i]);
+			}
+			EndPage();
+		}
+
+		void UpdateGarmentDesignPage(Apparel::EGarmentStudioKind kind, const GarmentDesignTelemetry& info) override
+		{
+			int32 k = (int32)kind;
+			if (k < 0 || k >= GARMENT_STUDIO_COUNT) return;
+			garmentDesignShown[k] = info;
+
+			char lines[GARMENT_DESIGN_LINES][160];
+			if (kind == Apparel::EGarmentStudioKind::Outfit)
+			{
+				SafeFormat(lines[0], "%d tris (S:%d T:%d)", info.diagnostics.totalTriangles, info.diagnostics.shirtTriangles, info.diagnostics.trousersTriangles);
+			}
+			else
+			{
+				SafeFormat(lines[0], "%d tris, %d verts", info.diagnostics.totalTriangles, info.diagnostics.totalVertices);
+			}
+			SafeFormat(lines[1], "out %d, in %d, degen %d", info.diagnostics.outwardWoundCount, info.diagnostics.inwardWoundCount, info.diagnostics.degenerateCount);
+			if (kind == Apparel::EGarmentStudioKind::Shirt)
+			{
+				SafeFormat(lines[2], "seams %d, pins %d", info.diagnostics.seamEdgeCount, info.diagnostics.pinnedParticleCount);
+			}
+			else if (kind == Apparel::EGarmentStudioKind::Trousers)
+			{
+				SafeFormat(lines[2], "waist %.3f m", info.diagnostics.waistHeight);
+			}
+			else
+			{
+				SafeFormat(lines[2], "%s, waist %.3f m", info.diagnostics.isTucked ? "Tucked" : "Untucked", info.diagnostics.waistHeight);
+			}
+			SafeFormat(lines[3], "%s, bones %s", Apparel::LegDisplayModeName(info.bodyMode), info.showBones ? "on" : "off");
+			lines[4][0] = 0;
+			for (int32 i = 0; i < GARMENT_DESIGN_LINES; i++)
+			{
+				if (i == 4 || !garmentDesignTexts[k][i]) continue;
+				SetIfChanged(garmentDesignTexts[k][i], garmentDesignLines[k][i], lines[i]);
+			}
+
+			char pick[GARMENT_PICK_LINES][160];
+			const auto& pk = info.pick;
+			if (pk.hit)
+			{
+				SafeFormat(pick[0], "#%d (%s)", pk.triangleIndex, pk.layer == Apparel::EGarmentLayer::Trousers ? "Trousers" : "Shirt");
+				SafeFormat(pick[1], "%s #%d", Apparel::GarmentLayerName(pk.layer), pk.layerTriangleIndex);
+				SafeFormat(pick[2], "%s (%.2f, %.2f, %.2f)", pk.isDegenerate ? "Degenerate" : pk.isOutwardWound ? "Outward" : "Inward", pk.faceNormal.x, pk.faceNormal.y, pk.faceNormal.z);
+			}
+			else
+			{
+				SafeFormat(pick[0], "Click garment to pick");
+				SafeFormat(pick[1], "-");
+				SafeFormat(pick[2], "-");
+			}
+			for (int32 i = 0; i < GARMENT_PICK_LINES; i++)
+			{
+				if (garmentPickTexts[k][i]) SetIfChanged(garmentPickTexts[k][i], garmentPickLines[k][i], pick[i]);
+			}
+
+			for (int32 i = 0; i < (int32)Apparel::EGarmentLayer::Count; i++)
+			{
+				if (!garmentLayerTexts[k][i]) continue;
+				char buf[128];
+				const auto& ls = info.diagnostics.layers[i];
+				SafeFormat(buf, "%s (%d tris, in:%d)", Apparel::ShoeLayerRenderModeName(info.layerModes[i]), ls.triangleCount, ls.inwardWoundCount);
+				SetIfChanged(garmentLayerTexts[k][i], garmentLayerLines[k][i], buf);
+			}
+		}
+
 		// The toolbar at the top left of the screen: File, whose menu drops below it, then the tools of the modes, each a 32 x 32 icon
 		void BuildToolbar()
 		{
@@ -1525,6 +1703,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			cloth.SetImagePath(FLAG_ICON);
 			auto& shoe = AddButton(toolbar->Widget(), ButtonSpec{ "Shoe Design", EAnimatrixAction::ModeShoeDesign }, TOOL_WIDTH);
 			shoe.SetImagePath(SHOE_ICON);
+			auto& shirt = AddButton(toolbar->Widget(), ButtonSpec{ "Shirt Design", EAnimatrixAction::ModeShirtDesign }, TOOL_WIDTH);
+			shirt.SetImagePath(SHIRT_ICON);
+			auto& trousers = AddButton(toolbar->Widget(), ButtonSpec{ "Trousers Design", EAnimatrixAction::ModeTrousersDesign }, TOOL_WIDTH);
+			trousers.SetImagePath(TROUSERS_ICON);
+			auto& outfit = AddButton(toolbar->Widget(), ButtonSpec{ "Shirt & Trousers Design", EAnimatrixAction::ModeOutfitDesign }, TOOL_WIDTH);
+			outfit.SetImagePath(OUTFIT_ICON);
 
 			fileMenu = &CreateDivision(frame->ClientArea().Widget());
 			fileMenu->Panel().SetDesc("Animatrix-FileMenu");
@@ -1552,7 +1736,15 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			{
 				if (locomotionRows[i]) locomotionRows[i]->Panel().SetCollapsed(mode != EAnimatrixMode::Locomotion);
 			}
-			SelectTab(mode == EAnimatrixMode::Face ? EPanelTab::Face : mode == EAnimatrixMode::Weapons ? EPanelTab::Weapons : mode == EAnimatrixMode::Cloth ? EPanelTab::Cloth : mode == EAnimatrixMode::ShoeDesign ? EPanelTab::ShoeDesign : EPanelTab::Stage);
+			SelectTab(
+				mode == EAnimatrixMode::Face ? EPanelTab::Face :
+				mode == EAnimatrixMode::Weapons ? EPanelTab::Weapons :
+				mode == EAnimatrixMode::Cloth ? EPanelTab::Cloth :
+				mode == EAnimatrixMode::ShoeDesign ? EPanelTab::ShoeDesign :
+				mode == EAnimatrixMode::ShirtDesign ? EPanelTab::ShirtDesign :
+				mode == EAnimatrixMode::TrousersDesign ? EPanelTab::TrousersDesign :
+				mode == EAnimatrixMode::OutfitDesign ? EPanelTab::OutfitDesign :
+				EPanelTab::Stage);
 			if (panel && mode != EAnimatrixMode::Locomotion) panel->Panel().SetCollapsed(false);
 			SyncClothingRows();
 		}
@@ -1594,6 +1786,9 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixAction::ModeWeapons: return SWORD_ICON;
 			case EAnimatrixAction::ModeCloth: return FLAG_ICON;
 			case EAnimatrixAction::ModeShoeDesign: return SHOE_ICON;
+			case EAnimatrixAction::ModeShirtDesign: return SHIRT_ICON;
+			case EAnimatrixAction::ModeTrousersDesign: return TROUSERS_ICON;
+			case EAnimatrixAction::ModeOutfitDesign: return OUTFIT_ICON;
 			default: return nullptr;
 			}
 		}
@@ -1988,9 +2183,17 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				{
 					buttons[i]->SetPressedNoCallback(buttonTab == (int32)selectedTab);
 				}
-				else if (buttonActions[i] == EAnimatrixAction::ModeLocomotion || buttonActions[i] == EAnimatrixAction::ModeFace || buttonActions[i] == EAnimatrixAction::ModeWeapons || buttonActions[i] == EAnimatrixAction::ModeCloth || buttonActions[i] == EAnimatrixAction::ModeShoeDesign)
+				else if (buttonActions[i] == EAnimatrixAction::ModeLocomotion || buttonActions[i] == EAnimatrixAction::ModeFace || buttonActions[i] == EAnimatrixAction::ModeWeapons || buttonActions[i] == EAnimatrixAction::ModeCloth || buttonActions[i] == EAnimatrixAction::ModeShoeDesign || buttonActions[i] == EAnimatrixAction::ModeShirtDesign || buttonActions[i] == EAnimatrixAction::ModeTrousersDesign || buttonActions[i] == EAnimatrixAction::ModeOutfitDesign)
 				{
-					EAnimatrixMode buttonMode = buttonActions[i] == EAnimatrixAction::ModeFace ? EAnimatrixMode::Face : buttonActions[i] == EAnimatrixAction::ModeWeapons ? EAnimatrixMode::Weapons : buttonActions[i] == EAnimatrixAction::ModeCloth ? EAnimatrixMode::Cloth : buttonActions[i] == EAnimatrixAction::ModeShoeDesign ? EAnimatrixMode::ShoeDesign : EAnimatrixMode::Locomotion;
+					EAnimatrixMode buttonMode =
+						buttonActions[i] == EAnimatrixAction::ModeFace ? EAnimatrixMode::Face :
+						buttonActions[i] == EAnimatrixAction::ModeWeapons ? EAnimatrixMode::Weapons :
+						buttonActions[i] == EAnimatrixAction::ModeCloth ? EAnimatrixMode::Cloth :
+						buttonActions[i] == EAnimatrixAction::ModeShoeDesign ? EAnimatrixMode::ShoeDesign :
+						buttonActions[i] == EAnimatrixAction::ModeShirtDesign ? EAnimatrixMode::ShirtDesign :
+						buttonActions[i] == EAnimatrixAction::ModeTrousersDesign ? EAnimatrixMode::TrousersDesign :
+						buttonActions[i] == EAnimatrixAction::ModeOutfitDesign ? EAnimatrixMode::OutfitDesign :
+						EAnimatrixMode::Locomotion;
 					buttons[i]->SetPressedNoCallback(buttonMode == mode);
 				}
 				else if (buttonActions[i] == EAnimatrixAction::ShoeLegOpaque)
@@ -2028,6 +2231,27 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				else if (buttonActions[i] == EAnimatrixAction::ToggleShoeWireOverlay)
 				{
 					buttons[i]->SetPressedNoCallback(shoeDesignShown.showWireframeOverlay);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::GarmentBodyOpaque || buttonActions[i] == EAnimatrixAction::GarmentBodyTranslucent || buttonActions[i] == EAnimatrixAction::GarmentBodyTranslucentWire || buttonActions[i] == EAnimatrixAction::GarmentBodyWireframe || buttonActions[i] == EAnimatrixAction::GarmentBodyHidden || buttonActions[i] == EAnimatrixAction::ToggleGarmentBones || buttonActions[i] == EAnimatrixAction::ToggleGarmentNormals || buttonActions[i] == EAnimatrixAction::ToggleGarmentWinding || buttonActions[i] == EAnimatrixAction::ToggleGarmentWireOverlay || buttonActions[i] == EAnimatrixAction::ToggleGarmentSeams)
+				{
+					int32 gk = mode == EAnimatrixMode::TrousersDesign ? 1 : mode == EAnimatrixMode::OutfitDesign ? 2 : 0;
+					const auto& g = garmentDesignShown[gk];
+					bool pressed = false;
+					switch (buttonActions[i])
+					{
+					case EAnimatrixAction::GarmentBodyOpaque:          pressed = g.bodyMode == Apparel::ELegDisplayMode::Opaque; break;
+					case EAnimatrixAction::GarmentBodyTranslucent:     pressed = g.bodyMode == Apparel::ELegDisplayMode::Translucent; break;
+					case EAnimatrixAction::GarmentBodyTranslucentWire: pressed = g.bodyMode == Apparel::ELegDisplayMode::TranslucentWire; break;
+					case EAnimatrixAction::GarmentBodyWireframe:       pressed = g.bodyMode == Apparel::ELegDisplayMode::Wireframe; break;
+					case EAnimatrixAction::GarmentBodyHidden:          pressed = g.bodyMode == Apparel::ELegDisplayMode::Hidden; break;
+					case EAnimatrixAction::ToggleGarmentBones:         pressed = g.showBones; break;
+					case EAnimatrixAction::ToggleGarmentNormals:       pressed = g.showNormals; break;
+					case EAnimatrixAction::ToggleGarmentWinding:       pressed = g.showWinding; break;
+					case EAnimatrixAction::ToggleGarmentWireOverlay:   pressed = g.showWireframeOverlay; break;
+					case EAnimatrixAction::ToggleGarmentSeams:         pressed = g.showSeamsOverlay; break;
+					default: break;
+					}
+					buttons[i]->SetPressedNoCallback(pressed);
 				}
 				else if (buttonActions[i] == EAnimatrixAction::ToggleClothWind)
 				{

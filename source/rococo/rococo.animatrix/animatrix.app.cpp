@@ -117,6 +117,24 @@ namespace
 		AutoFree<IWeaponStage> weaponStage; // The scene of the Weapons mode, its own and apart from the track's
 		AutoFree<IClothStage> clothStage;   // The scene of the Cloth mode, its own and apart from the others
 		AutoFree<IShoeStage> shoeStage;     // The scene of the Shoe Design mode, close-up lower leg and shoe inspector
+		AutoFree<IGarmentStage> garmentStages[(int32)Apparel::EGarmentStudioKind::Count]; // Shirt, Trousers, and Shirt & Trousers debugging stages
+
+		static bool IsGarmentMode(EAnimatrixMode m)
+		{
+			return m == EAnimatrixMode::ShirtDesign || m == EAnimatrixMode::TrousersDesign || m == EAnimatrixMode::OutfitDesign;
+		}
+
+		static int32 GarmentKindIndex(EAnimatrixMode m)
+		{
+			if (m == EAnimatrixMode::TrousersDesign) return (int32)Apparel::EGarmentStudioKind::Trousers;
+			if (m == EAnimatrixMode::OutfitDesign) return (int32)Apparel::EGarmentStudioKind::Outfit;
+			return (int32)Apparel::EGarmentStudioKind::Shirt;
+		}
+
+		IGarmentStage* ActiveGarmentStage()
+		{
+			return IsGarmentMode(mode) ? (IGarmentStage*)garmentStages[GarmentKindIndex(mode)] : nullptr;
+		}
 
 		AnimatrixConfig config;
 		Dolls::IK::WalkSettings presetWalk; // The walk of the preset as it was loaded, to which Reset to preset takes the sliders back
@@ -191,6 +209,9 @@ namespace
 			weaponStage = CreateWeaponStage(platform);
 			clothStage = CreateClothStage(platform);
 			shoeStage = CreateShoeStage(platform);
+			garmentStages[(int32)Apparel::EGarmentStudioKind::Shirt] = CreateGarmentStage(platform, Apparel::EGarmentStudioKind::Shirt);
+			garmentStages[(int32)Apparel::EGarmentStudioKind::Trousers] = CreateGarmentStage(platform, Apparel::EGarmentStudioKind::Trousers);
+			garmentStages[(int32)Apparel::EGarmentStudioKind::Outfit] = CreateGarmentStage(platform, Apparel::EGarmentStudioKind::Outfit);
 			gui = CreateAnimatrixGui(platform, *this);
 
 			// The cloth of the Cloth mode is a material of HV's, !textures/hv/materials/hi-rez/fabric.sexml, which is in the cooked assets, as mhost takes it
@@ -529,6 +550,8 @@ namespace
 			if (mode == EAnimatrixMode::ShoeDesign) shoeStage->Activate();
 			shoeStage->Build(config);
 			if (mode == EAnimatrixMode::ShoeDesign) shoeStage->Activate();
+			for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++) garmentStages[i]->Build(config);
+			if (auto* gs = ActiveGarmentStage()) gs->Activate();
 			char verb[128];
 			SafeFormat(verb, "%s: %s", why, isRebuilt ? "stage rebuilt from" : "walk applied live from");
 			ReportDollError(verb);
@@ -592,11 +615,13 @@ namespace
 			stage->SetShirtSettings(shirt, false);
 			weaponStage->SetShirtSettings(shirt, false);
 			clothStage->SetShirtSettings(shirt, false);
+			for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++) garmentStages[i]->SetShirtSettings(shirt);
 			TrousersSettings trousers = t.trousers;
 			trousers.gloss = config.clothing.trousers;
 			stage->SetTrousersSettings(trousers, false);
 			weaponStage->SetTrousersSettings(trousers, false);
 			clothStage->SetTrousersSettings(trousers, false);
+			for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++) garmentStages[i]->SetTrousersSettings(trousers);
 			ShoeSettings soles = t.soles;
 			soles.soleGloss = config.clothing.sole;
 			soles.upperGloss = config.clothing.upper;
@@ -835,6 +860,10 @@ namespace
 			{
 				shoeStage->Update(dt);
 			}
+			else if (auto* gs = ActiveGarmentStage())
+			{
+				gs->Update(dt);
+			}
 			else
 			{
 				stage->Update(dt);
@@ -885,6 +914,17 @@ namespace
 					shoeStage->MoveView(forward, right, up, speed, realSeconds);
 				}
 			}
+			else if (auto* gs = ActiveGarmentStage())
+			{
+				float forward = (freeForwardKey ? 1.0f : 0.0f) - (freeBackKey ? 1.0f : 0.0f);
+				float right = (freeRightKey ? 1.0f : 0.0f) - (freeLeftKey ? 1.0f : 0.0f);
+				float up = (freeUpKey ? 1.0f : 0.0f) - (freeDownKey ? 1.0f : 0.0f);
+				if (forward != 0 || right != 0 || up != 0)
+				{
+					float speed = 1.0f * (isShiftHeld ? FREE_CAMERA_FAST_MULTIPLIER : 1.0f);
+					gs->MoveView(forward, right, up, speed, realSeconds);
+				}
+			}
 
 			float direction = (turnLeftKeys != 0 ? 1.0f : 0.0f) - (turnRightKeys != 0 ? 1.0f : 0.0f);
 			if (direction != 0)
@@ -893,6 +933,7 @@ namespace
 				if (mode == EAnimatrixMode::Weapons) weaponStage->RotateViewBy(turn);
 				else if (mode == EAnimatrixMode::Cloth) clothStage->RotateViewBy(turn);
 				else if (mode == EAnimatrixMode::ShoeDesign) shoeStage->RotateViewBy(turn);
+				else if (auto* gs = ActiveGarmentStage()) gs->RotateViewBy(turn);
 				else stage->RotateViewBy(turn);
 			}
 		}
@@ -931,6 +972,12 @@ namespace
 			ShoeDesignTelemetry st;
 			shoeStage->GetTelemetry(st);
 			gui->UpdateShoeDesignPage(st);
+			for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++)
+			{
+				GarmentDesignTelemetry gt;
+				garmentStages[i]->GetTelemetry(gt);
+				gui->UpdateGarmentDesignPage((Apparel::EGarmentStudioKind)i, gt);
+			}
 			gui->Update(t, walk, name, status);
 			UpdateHighlight();
 		}
@@ -1313,6 +1360,28 @@ namespace
 			case EAnimatrixAction::ShoeLayerCycleRimCaps: shoeStage->CycleLayerMode(Apparel::EShoeLayer::RimCaps); break;
 			case EAnimatrixAction::ShoeLayerCycleCollarRim: shoeStage->CycleLayerMode(Apparel::EShoeLayer::CollarRim); break;
 			case EAnimatrixAction::ShoeLayerCycleQuarterWalls: shoeStage->CycleLayerMode(Apparel::EShoeLayer::QuarterWalls); break;
+			case EAnimatrixAction::ModeShirtDesign: SetMode(EAnimatrixMode::ShirtDesign); break;
+			case EAnimatrixAction::ModeTrousersDesign: SetMode(EAnimatrixMode::TrousersDesign); break;
+			case EAnimatrixAction::ModeOutfitDesign: SetMode(EAnimatrixMode::OutfitDesign); break;
+			case EAnimatrixAction::GarmentViewReset: if (auto* gs = ActiveGarmentStage()) { gs->ResetView(); ReleaseCameraKeys(); } break;
+			case EAnimatrixAction::GarmentBodyOpaque: if (auto* gs = ActiveGarmentStage()) gs->SetBodyMode(Apparel::ELegDisplayMode::Opaque); break;
+			case EAnimatrixAction::GarmentBodyTranslucent: if (auto* gs = ActiveGarmentStage()) gs->SetBodyMode(Apparel::ELegDisplayMode::Translucent); break;
+			case EAnimatrixAction::GarmentBodyTranslucentWire: if (auto* gs = ActiveGarmentStage()) gs->SetBodyMode(Apparel::ELegDisplayMode::TranslucentWire); break;
+			case EAnimatrixAction::GarmentBodyWireframe: if (auto* gs = ActiveGarmentStage()) gs->SetBodyMode(Apparel::ELegDisplayMode::Wireframe); break;
+			case EAnimatrixAction::GarmentBodyHidden: if (auto* gs = ActiveGarmentStage()) gs->SetBodyMode(Apparel::ELegDisplayMode::Hidden); break;
+			case EAnimatrixAction::ToggleGarmentBones: if (auto* gs = ActiveGarmentStage()) { GarmentDesignTelemetry gt; gs->GetTelemetry(gt); gs->SetShowBones(!gt.showBones); } break;
+			case EAnimatrixAction::ToggleGarmentNormals: if (auto* gs = ActiveGarmentStage()) { GarmentDesignTelemetry gt; gs->GetTelemetry(gt); gs->SetShowNormals(!gt.showNormals); } break;
+			case EAnimatrixAction::ToggleGarmentWinding: if (auto* gs = ActiveGarmentStage()) { GarmentDesignTelemetry gt; gs->GetTelemetry(gt); gs->SetShowWinding(!gt.showWinding); } break;
+			case EAnimatrixAction::ToggleGarmentWireOverlay: if (auto* gs = ActiveGarmentStage()) { GarmentDesignTelemetry gt; gs->GetTelemetry(gt); gs->SetShowWireframeOverlay(!gt.showWireframeOverlay); } break;
+			case EAnimatrixAction::ToggleGarmentSeams: if (auto* gs = ActiveGarmentStage()) { GarmentDesignTelemetry gt; gs->GetTelemetry(gt); gs->SetShowSeamsOverlay(!gt.showSeamsOverlay); } break;
+			case EAnimatrixAction::GarmentLayersAllOpaque: if (auto* gs = ActiveGarmentStage()) gs->SetAllLayersMode(Apparel::EShoeLayerRenderMode::Opaque); break;
+			case EAnimatrixAction::GarmentLayersAllTranslucent: if (auto* gs = ActiveGarmentStage()) gs->SetAllLayersMode(Apparel::EShoeLayerRenderMode::Translucent); break;
+			case EAnimatrixAction::GarmentLayersAllWireframe: if (auto* gs = ActiveGarmentStage()) gs->SetAllLayersMode(Apparel::EShoeLayerRenderMode::Wireframe); break;
+			case EAnimatrixAction::GarmentLayerCycleBodice: if (auto* gs = ActiveGarmentStage()) gs->CycleLayerMode(Apparel::EGarmentLayer::Bodice); break;
+			case EAnimatrixAction::GarmentLayerCycleSleeves: if (auto* gs = ActiveGarmentStage()) gs->CycleLayerMode(Apparel::EGarmentLayer::Sleeves); break;
+			case EAnimatrixAction::GarmentLayerCycleCuffs: if (auto* gs = ActiveGarmentStage()) gs->CycleLayerMode(Apparel::EGarmentLayer::Cuffs); break;
+			case EAnimatrixAction::GarmentLayerCycleCollar: if (auto* gs = ActiveGarmentStage()) gs->CycleLayerMode(Apparel::EGarmentLayer::Collar); break;
+			case EAnimatrixAction::GarmentLayerCycleTrousers: if (auto* gs = ActiveGarmentStage()) gs->CycleLayerMode(Apparel::EGarmentLayer::Trousers); break;
 			case EAnimatrixAction::ClothReset: clothStage->ResetCloth(); break;
 			case EAnimatrixAction::ClothViewReset: clothStage->ResetView(); ReleaseCameraKeys(); break;
 			case EAnimatrixAction::ToggleClothWind:
@@ -1448,6 +1517,7 @@ namespace
 			stage->SetTrousersSettings(s, true);
 			weaponStage->SetTrousersSettings(s, true);
 			clothStage->SetTrousersSettings(s, true);
+			for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++) garmentStages[i]->SetTrousersSettings(s);
 			
 			// A choice turns the trousers on; keep the runner's state, which the toggle reads, in step
 			StageTelemetry t{};
@@ -1465,6 +1535,7 @@ namespace
 			stage->SetShirtSettings(s, mode == EAnimatrixMode::Locomotion);
 			clothStage->SetShirtSettings(s, mode == EAnimatrixMode::Cloth);
 			weaponStage->SetShirtSettings(s, mode == EAnimatrixMode::Weapons);
+			for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++) garmentStages[i]->SetShirtSettings(s);
 		}
 
 		void ApplyShirtSleeveColour(EGarmentColour colour)
@@ -1647,6 +1718,7 @@ namespace
 				stage->SetTrousersSettings(s, false);
 				weaponStage->SetTrousersSettings(s, false);
 				clothStage->SetTrousersSettings(s, false);
+				for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++) garmentStages[i]->SetTrousersSettings(s);
 			}
 			break;
 			case EAnimatrixSetting::ClothGloss:
@@ -1690,6 +1762,8 @@ namespace
 			if (mode == EAnimatrixMode::Cloth) clothStage->Activate(); // The track's stage may have taken the scene back as it rebuilt
 			shoeStage->Build(config);
 			if (mode == EAnimatrixMode::ShoeDesign) shoeStage->Activate();
+			for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++) garmentStages[i]->Build(config);
+			if (auto* gs = ActiveGarmentStage()) gs->Activate();
 		}
 
 		// The doll was built afresh: her face is bound to its new mesh, keeping the makeover she wore, and the face view is put back if it was on
@@ -1782,6 +1856,15 @@ namespace
 				stage->ActivateScene();
 			}
 
+			if (IsGarmentMode(oldMode) && oldMode != mode)
+			{
+				garmentStages[GarmentKindIndex(oldMode)]->Deactivate();
+				if (!IsGarmentMode(mode) && mode != EAnimatrixMode::ShoeDesign && mode != EAnimatrixMode::Cloth && mode != EAnimatrixMode::Weapons)
+				{
+					stage->ActivateScene();
+				}
+			}
+
 			if (mode == EAnimatrixMode::Face)
 			{
 				EnterFaceView();
@@ -1804,6 +1887,16 @@ namespace
 			if (mode == EAnimatrixMode::ShoeDesign && oldMode != EAnimatrixMode::ShoeDesign)
 			{
 				shoeStage->Activate();
+			}
+
+			if (IsGarmentMode(mode) && oldMode != mode)
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				IGarmentStage* gs = garmentStages[GarmentKindIndex(mode)];
+				gs->SetShirtSettings(t.shirt);
+				gs->SetTrousersSettings(t.trousers);
+				gs->Activate();
 			}
 			UpdateHighlight();
 		}
@@ -2353,11 +2446,11 @@ namespace
 					return;
 				}
 			}
-			else if (mode == EAnimatrixMode::ShoeDesign)
+			else if (mode == EAnimatrixMode::ShoeDesign || IsGarmentMode(mode))
 			{
 				switch (key.VKey)
 				{
-				case KEY_R: action = EAnimatrixAction::ShoeViewReset; break;
+				case KEY_R: action = mode == EAnimatrixMode::ShoeDesign ? EAnimatrixAction::ShoeViewReset : EAnimatrixAction::GarmentViewReset; break;
 				case KEY_F5: action = EAnimatrixAction::ReloadConfig; break;
 				case KEY_TAB: action = EAnimatrixAction::TogglePanel; break;
 				default: break;
@@ -2468,9 +2561,10 @@ namespace
 			{
 				isShoePress = false;
 				shoePressTravel = max(shoePressTravel, max(abs(me.cursorPos.x - shoePressPos.x), abs(me.cursorPos.y - shoePressPos.y)));
-				if (mode == EAnimatrixMode::ShoeDesign && shoePressTravel <= CLICK_SLOP_PIXELS && !isOverPanel)
+				if (shoePressTravel <= CLICK_SLOP_PIXELS && !isOverPanel)
 				{
-					shoeStage->ClickAt(me.cursorPos);
+					if (mode == EAnimatrixMode::ShoeDesign) shoeStage->ClickAt(me.cursorPos);
+					else if (auto* gs = ActiveGarmentStage()) gs->ClickAt(me.cursorPos);
 				}
 			}
 
@@ -2485,7 +2579,7 @@ namespace
 				isDragging = true;
 			}
 
-			if (mode == EAnimatrixMode::ShoeDesign && me.HasFlag(MouseEvent::LDown) && !isOverPanel)
+			if ((mode == EAnimatrixMode::ShoeDesign || IsGarmentMode(mode)) && me.HasFlag(MouseEvent::LDown) && !isOverPanel)
 			{
 				isShoePress = true;
 				shoePressPos = me.cursorPos;
@@ -2506,6 +2600,7 @@ namespace
 				if (mode == EAnimatrixMode::Weapons) weaponStage->DragView(me.dx, me.dy);
 				else if (mode == EAnimatrixMode::Cloth) clothStage->DragView(me.dx, me.dy);
 				else if (mode == EAnimatrixMode::ShoeDesign) shoeStage->DragView(me.dx, me.dy);
+				else if (auto* gs = ActiveGarmentStage()) gs->DragView(me.dx, me.dy);
 				else stage->DragView(me.dx, me.dy);
 			}
 
@@ -2516,6 +2611,7 @@ namespace
 				if (mode == EAnimatrixMode::Weapons) weaponStage->ZoomBy(clicks);
 				else if (mode == EAnimatrixMode::Cloth) clothStage->ZoomBy(clicks);
 				else if (mode == EAnimatrixMode::ShoeDesign) shoeStage->ZoomBy(clicks);
+				else if (auto* gs = ActiveGarmentStage()) gs->ZoomBy(clicks);
 				else stage->ZoomBy(clicks);
 			}
 		}
@@ -2760,6 +2856,15 @@ namespace
 		void GetShoeDesignTelemetry(ShoeDesignTelemetry& telemetry) const override
 		{
 			shoeStage->GetTelemetry(telemetry);
+		}
+
+		void GetGarmentDesignTelemetry(Apparel::EGarmentStudioKind kind, GarmentDesignTelemetry& telemetry) const override
+		{
+			int32 k = (int32)kind;
+			if (k >= 0 && k < (int32)Apparel::EGarmentStudioKind::Count)
+			{
+				garmentStages[k]->GetTelemetry(telemetry);
+			}
 		}
 
 		bool WasExitRequested() const override

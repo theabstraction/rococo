@@ -31,6 +31,28 @@ namespace Rococo::Apparel
 		static constexpr float MESH_CAPSULE_BACKSTOP = 0.55f;
 		static constexpr int32 SETTLE_FRAMES = 45;
 		static constexpr int32 MAX_SUBDIV_K = 28; // Supports up to ~784k mesh points on a ~1k-particle shirt
+		static constexpr int32 LEG_RADIUS_BINS = 8;
+		static constexpr float LEG_MESH_CLEARANCE = 0.008f; // Metres the posed skirt is kept outside the fitted leg profile
+
+		struct TaperedLegCollider
+		{
+			int32 fromBone = -1;
+			int32 toBone = -1;
+			Vec3 bindA{ 0, 0, 0 };
+			Vec3 bindB{ 0, 0, 0 };
+			float radii[LEG_RADIUS_BINS] = {};
+			bool isThigh = false; // Open top endcap at bindA (hip joint) so pelvis/short-shirt hems are not pushed
+		};
+
+		struct SkirtEdge
+		{
+			int32 a = 0;
+			int32 b = 0;
+		};
+
+		std::vector<TaperedLegCollider> legColliders;
+		std::vector<uint8> skirtParticleMask; // 1 for bodice particles below the waist (candidates for runtime leg clearance)
+		std::vector<SkirtEdge> skirtEdges;    // Unique undirected bodice edges touching at least one skirt particle
 
 
 
@@ -502,6 +524,341 @@ namespace Rococo::Apparel
 			}
 		}
 
+		static float EvalTaperedRadius(const float* radii, float t)
+		{
+			float u = clamp(t, 0.0f, 1.0f) * (float)(LEG_RADIUS_BINS - 1);
+			int32 i0 = clamp((int32)floorf(u), 0, LEG_RADIUS_BINS - 1);
+			int32 i1 = min(i0 + 1, LEG_RADIUS_BINS - 1);
+			float frac = u - (float)i0;
+			return radii[i0] + (radii[i1] - radii[i0]) * frac;
+		}
+
+		void BuildLegColliders(
+			const DollApparelSource& doll,
+			const Tailor::TailorMeasurements& measurements,
+			cr_vec3 up,
+			const std::vector<Vec3>& colliderVerts,
+			const std::vector<Maths::Triangulation::IndexTriangle>& colliderTris,
+			const std::vector<uint32>& bodyRegions)
+		{
+			legColliders.clear();
+			if (!doll.body || !doll.pose || !doll.capsules || doll.capsuleCount <= 0) return;
+
+			auto bones = doll.body->GetBoneArray();
+			auto* pose = doll.pose;
+
+			// Mark each collider vertex with the region masks of the triangles using it
+			std::vector<uint32> vertRegions(colliderVerts.size(), 0);
+			for (size_t ti = 0; ti < colliderTris.size(); ti++)
+			{
+				uint32 rMask = bodyRegions[ti];
+				const auto& tri = colliderTris[ti];
+				if (tri.a >= 0 && (size_t)tri.a < vertRegions.size()) vertRegions[(size_t)tri.a] |= rMask;
+				if (tri.b >= 0 && (size_t)tri.b < vertRegions.size()) vertRegions[(size_t)tri.b] |= rMask;
+				if (tri.c >= 0 && (size_t)tri.c < vertRegions.size()) vertRegions[(size_t)tri.c] |= rMask;
+			}
+
+			for (int32 ci = 0; ci < doll.capsuleCount && ci < Dolls::Weapons::MAX_BODY_CAPSULES; ci++)
+			{
+				const auto& capSpec = doll.capsules[ci];
+				Tailor::ETailorBodyPart part = ToTailorPart(capSpec.part);
+				if (part != Tailor::ETailorBodyPart::Thigh && part != Tailor::ETailorBodyPart::Shin) continue;
+
+				int32 fromIdx = FindBoneByName(bones, capSpec.from.c_str());
+				int32 toIdx = FindBoneByName(bones, capSpec.to.c_str());
+				if (fromIdx < 0 || toIdx < 0) continue;
+
+				Vec3 a = pose->GetBindWorld(fromIdx).GetPosition() + capSpec.fromOffset;
+				Vec3 b = pose->GetBindWorld(toIdx).GetPosition() + capSpec.toOffset;
+				if (part == Tailor::ETailorBodyPart::Thigh && Dot(b, up) > Dot(a, up))
+				{
+					std::swap(a, b);
+					std::swap(fromIdx, toIdx);
+				}
+				Vec3 ab = b - a;
+				float lenSq = Dot(ab, ab);
+				if (lenSq < 1.0e-6f) continue;
+
+				Vec3 mid = (a + b) * 0.5f;
+				float side = Dot(mid - measurements.torsoAxis, measurements.left);
+				uint32 legMask = side >= 0.0f ? Tailor::BodyRegionMask::LeftLeg : Tailor::BodyRegionMask::RightLeg;
+
+				float binMax[LEG_RADIUS_BINS] = {};
+				float rejectDist = max(capSpec.radius * 1.85f, 0.14f);
+				for (size_t vi = 0; vi < colliderVerts.size(); vi++)
+				{
+					if ((vertRegions[vi] & legMask) == 0) continue;
+					const Vec3& v = colliderVerts[vi];
+					float t = Dot(v - a, ab) / lenSq;
+					if (t < -0.15f || t > 1.15f) continue;
+					float tc = clamp(t, 0.0f, 1.0f);
+					float d = Length(v - (a + ab * tc));
+					if (d > rejectDist) continue;
+					int32 bi = clamp((int32)floorf(tc * (float)(LEG_RADIUS_BINS - 1) + 0.5f), 0, LEG_RADIUS_BINS - 1);
+					if (d > binMax[bi]) binMax[bi] = d;
+				}
+
+				TaperedLegCollider col;
+				col.fromBone = fromIdx;
+				col.toBone = toIdx;
+				col.bindA = a;
+				col.bindB = b;
+				float minR = capSpec.radius * 0.55f;
+				float maxR = capSpec.radius * 1.50f;
+				for (int32 bi = 0; bi < LEG_RADIUS_BINS; bi++)
+				{
+					float fitted = binMax[bi] > 0.0f ? clamp(binMax[bi], minR, maxR) : capSpec.radius;
+					col.radii[bi] = fitted + LEG_MESH_CLEARANCE;
+				}
+				col.isThigh = (part == Tailor::ETailorBodyPart::Thigh);
+				legColliders.push_back(col);
+
+				// For Shin capsules, also fit an ankle-to-forefoot collider rigid to the ankle bone so floor-length hems clear the instep and heel, including in heeled shoes
+				if (part == Tailor::ETailorBodyPart::Shin)
+				{
+					bool bIsLower = Dot(b, up) <= Dot(a, up);
+					int32 ankleBone = bIsLower ? toIdx : fromIdx;
+					Vec3 anklePos = bIsLower ? b : a;
+
+					Vec3 furthest = anklePos;
+					float furthestSq = 0.0f;
+					for (size_t vi = 0; vi < colliderVerts.size(); vi++)
+					{
+						if ((vertRegions[vi] & legMask) == 0) continue;
+						const Vec3& v = colliderVerts[vi];
+						if (Dot(v - anklePos, up) > 0.02f) continue;
+						Vec3 dv = v - anklePos;
+						float dSq = Dot(dv, dv);
+						if (dSq < 0.28f * 0.28f && dSq > furthestSq)
+						{
+							furthestSq = dSq;
+							furthest = v;
+						}
+					}
+
+					if (furthestSq > 0.04f * 0.04f)
+					{
+						float footLen = sqrtf(furthestSq);
+						Vec3 footDir = (furthest - anklePos) * (1.0f / footLen);
+						Vec3 footEnd = anklePos + footDir * max(0.02f, footLen - 0.025f);
+						Vec3 footAB = footEnd - anklePos;
+						float footLenSq = Dot(footAB, footAB);
+
+						float footBins[LEG_RADIUS_BINS] = {};
+						for (size_t vi = 0; vi < colliderVerts.size(); vi++)
+						{
+							if ((vertRegions[vi] & legMask) == 0) continue;
+							const Vec3& v = colliderVerts[vi];
+							if (Dot(v - anklePos, up) > 0.03f) continue;
+							float t = footLenSq > 1.0e-6f ? Dot(v - anklePos, footAB) / footLenSq : 0.0f;
+							if (t < -0.25f || t > 1.25f) continue;
+							float tc = clamp(t, 0.0f, 1.0f);
+							float d = Length(v - (anklePos + footAB * tc));
+							if (d > 0.12f) continue;
+							int32 bi = clamp((int32)floorf(tc * (float)(LEG_RADIUS_BINS - 1) + 0.5f), 0, LEG_RADIUS_BINS - 1);
+							if (d > footBins[bi]) footBins[bi] = d;
+						}
+
+						TaperedLegCollider footCol;
+						footCol.fromBone = ankleBone;
+						footCol.toBone = ankleBone;
+						footCol.bindA = anklePos;
+						footCol.bindB = footEnd;
+						for (int32 bi = 0; bi < LEG_RADIUS_BINS; bi++)
+						{
+							float fitted = footBins[bi] > 0.0f ? clamp(footBins[bi], 0.025f, 0.075f) : 0.040f;
+							footCol.radii[bi] = fitted + LEG_MESH_CLEARANCE;
+						}
+						legColliders.push_back(footCol);
+					}
+				}
+			}
+		}
+
+		void ResolveLegClearance(Dolls::Skinning::ISkeletonPose& pose)
+		{
+			if (hideBelowWaist || legColliders.empty() || skirtParticleMask.size() != skinnedPositions.size()) return;
+
+			struct PosedLegCollider
+			{
+				Vec3 a{ 0, 0, 0 };
+				Vec3 b{ 0, 0, 0 };
+				Vec3 ab{ 0, 0, 0 };
+				Vec3 axisDir{ 0, 0, 1 };
+				float lenSq = 0.0f;
+				Vec3 bbMin{ 0, 0, 0 };
+				Vec3 bbMax{ 0, 0, 0 };
+				float radii[LEG_RADIUS_BINS] = {};
+				bool isThigh = false;
+			};
+
+			int32 boneCount = pose.BoneCount();
+			PosedLegCollider posed[Dolls::Weapons::MAX_BODY_CAPSULES * 2];
+			int32 posedCount = 0;
+			for (const auto& col : legColliders)
+			{
+				if (posedCount >= (int32)(sizeof(posed) / sizeof(posed[0]))) break;
+				if (col.fromBone < 0 || col.fromBone >= boneCount || col.toBone < 0 || col.toBone >= boneCount) continue;
+
+				PosedLegCollider pc;
+				pc.a = TransformPosition(pose.GetSkinMatrix(col.fromBone), col.bindA);
+				pc.b = TransformPosition(pose.GetSkinMatrix(col.toBone), col.bindB);
+				pc.ab = pc.b - pc.a;
+				pc.lenSq = Dot(pc.ab, pc.ab);
+				pc.axisDir = pc.lenSq > 1.0e-8f ? (pc.ab * (1.0f / sqrtf(pc.lenSq))) : Vec3{ 0, 0, 1 };
+				float maxR = 0.0f;
+				for (int32 bi = 0; bi < LEG_RADIUS_BINS; bi++)
+				{
+					pc.radii[bi] = col.radii[bi];
+					if (col.radii[bi] > maxR) maxR = col.radii[bi];
+				}
+				pc.bbMin = Vec3{ min(pc.a.x, pc.b.x) - maxR, min(pc.a.y, pc.b.y) - maxR, min(pc.a.z, pc.b.z) - maxR };
+				pc.bbMax = Vec3{ max(pc.a.x, pc.b.x) + maxR, max(pc.a.y, pc.b.y) + maxR, max(pc.a.z, pc.b.z) + maxR };
+				pc.isThigh = col.isThigh;
+				posed[posedCount++] = pc;
+			}
+			if (posedCount <= 0) return;
+
+			auto computePushDir = [](cr_vec3 diff, float distSq, cr_vec3 outwardHint, cr_vec3 axisDir, float t) -> Vec3
+			{
+				Vec3 nPerp = (t > 0.01f && t < 0.99f) ? (outwardHint - axisDir * Dot(outwardHint, axisDir)) : outwardHint;
+				float nPerpLenSq = Dot(nPerp, nPerp);
+				if (distSq > 1.0e-8f)
+				{
+					Vec3 radialDir = diff * (1.0f / sqrtf(distSq));
+					if (nPerpLenSq > 1.0e-6f && Dot(radialDir, nPerp) < -0.15f)
+					{
+						// Crossed past the leg centreline: push back out on the skirt's own outward side
+						return nPerp * (1.0f / sqrtf(nPerpLenSq));
+					}
+					return radialDir;
+				}
+				if (nPerpLenSq > 1.0e-6f) return nPerp * (1.0f / sqrtf(nPerpLenSq));
+				return Vec3{ 1, 0, 0 };
+			};
+
+			auto pushVertices = [&]() -> bool
+			{
+				bool moved = false;
+				size_t nParticles = skinnedPositions.size();
+				for (size_t i = 0; i < nParticles; i++)
+				{
+					if (!skirtParticleMask[i]) continue;
+					Vec3 p = skinnedPositions[i];
+					bool pMoved = false;
+					for (int32 ci = 0; ci < posedCount; ci++)
+					{
+						const auto& pc = posed[ci];
+						if (p.x < pc.bbMin.x || p.x > pc.bbMax.x || p.y < pc.bbMin.y || p.y > pc.bbMax.y || p.z < pc.bbMin.z || p.z > pc.bbMax.z) continue;
+						float tRaw = pc.lenSq > 1.0e-8f ? Dot(p - pc.a, pc.ab) / pc.lenSq : 0.0f;
+						if (pc.isThigh && tRaw <= 0.0f) continue; // Above the hip joint (pelvis zone): ignore the thigh's open top endcap
+						float t = clamp(tRaw, 0.0f, 1.0f);
+						Vec3 q = pc.a + pc.ab * t;
+						float r = EvalTaperedRadius(pc.radii, t);
+						Vec3 diff = p - q;
+						float distSq = Dot(diff, diff);
+						if (distSq >= r * r) continue;
+						Vec3 pushDir = computePushDir(diff, distSq, skinnedNormals[i], pc.axisDir, t);
+						Vec3 target = q + pushDir * r;
+						float ramp = (pc.isThigh && tRaw < 0.15f) ? (tRaw / 0.15f) : 1.0f;
+						p = p + (target - p) * ramp;
+						pMoved = true;
+					}
+					if (pMoved)
+					{
+						skinnedPositions[i] = p;
+						moved = true;
+					}
+				}
+				return moved;
+			};
+
+			bool anyMoved = false;
+			for (int32 iter = 0; iter < 2; iter++)
+			{
+				if (pushVertices()) anyMoved = true;
+
+				// Edge-vs-capsule pass: prevents a stretched skirt edge between the forward and trailing legs from chord-cutting through a shin or thigh
+				for (const auto& edge : skirtEdges)
+				{
+					Vec3 p0 = skinnedPositions[(size_t)edge.a];
+					Vec3 p1 = skinnedPositions[(size_t)edge.b];
+					for (int32 ci = 0; ci < posedCount; ci++)
+					{
+						const auto& pc = posed[ci];
+						if (max(p0.x, p1.x) < pc.bbMin.x || min(p0.x, p1.x) > pc.bbMax.x) continue;
+						if (max(p0.y, p1.y) < pc.bbMin.y || min(p0.y, p1.y) > pc.bbMax.y) continue;
+						if (max(p0.z, p1.z) < pc.bbMin.z || min(p0.z, p1.z) > pc.bbMax.z) continue;
+
+						Vec3 onEdge{ 0, 0, 0 };
+						Vec3 onAxis{ 0, 0, 0 };
+						Maths::Kinematics::GetClosestPointsOfSegments(p0, p1, pc.a, pc.b, onEdge, onAxis);
+						float tEdge = pc.lenSq > 1.0e-8f ? Dot(onEdge - pc.a, pc.ab) / pc.lenSq : 0.0f;
+						if (pc.isThigh && tEdge <= 0.0f) continue;
+						float t = pc.lenSq > 1.0e-8f ? clamp(Dot(onAxis - pc.a, pc.ab) / pc.lenSq, 0.0f, 1.0f) : 0.0f;
+						float r = EvalTaperedRadius(pc.radii, t);
+						Vec3 diff = onEdge - onAxis;
+						float distSq = Dot(diff, diff);
+						if (distSq >= r * r) continue;
+
+						Vec3 eVec = p1 - p0;
+						float eLenSq = Dot(eVec, eVec);
+						float s = eLenSq > 1.0e-8f ? clamp(Dot(onEdge - p0, eVec) / eLenSq, 0.0f, 1.0f) : 0.5f;
+						Vec3 edgeHint = skinnedNormals[(size_t)edge.a] * (1.0f - s) + skinnedNormals[(size_t)edge.b] * s;
+						Vec3 pushDir = computePushDir(diff, distSq, edgeHint, pc.axisDir, t);
+
+						float currentAlong = Dot(diff, pushDir);
+						float needed = r - currentAlong;
+						if (pc.isThigh && tEdge < 0.15f) needed *= (tEdge / 0.15f);
+						if (needed <= 0.0f) continue;
+
+						// Both endpoints are skirt particles (filtered when skirtEdges is built), so denom >= 0.5 and per-vertex motion is capped to needed
+						float w0 = 1.0f - s;
+						float w1 = s;
+						float denom = w0 * w0 + w1 * w1;
+						float move0 = min(needed * (w0 / denom), needed);
+						float move1 = min(needed * (w1 / denom), needed);
+						skinnedPositions[(size_t)edge.a] = p0 + pushDir * move0;
+						skinnedPositions[(size_t)edge.b] = p1 + pushDir * move1;
+						p0 = skinnedPositions[(size_t)edge.a];
+						p1 = skinnedPositions[(size_t)edge.b];
+						anyMoved = true;
+					}
+				}
+			}
+
+			if (anyMoved)
+			{
+				pushVertices();
+
+				// Recompute smooth vertex normals on the skirt so lighting and Phong subdivision match the pushed-out surface
+				size_t nParticles = skinnedPositions.size();
+				std::vector<Vec3> accum(nParticles, Vec3{ 0, 0, 0 });
+				size_t nBaseTris = baseTriKind.size();
+				for (size_t ti = 0; ti < nBaseTris; ti++)
+				{
+					int32 ia = baseCorners[3 * ti + 0];
+					int32 ib = baseCorners[3 * ti + 1];
+					int32 ic = baseCorners[3 * ti + 2];
+					if (!skirtParticleMask[(size_t)ia] && !skirtParticleMask[(size_t)ib] && !skirtParticleMask[(size_t)ic]) continue;
+					const Vec3& pa = skinnedPositions[(size_t)ia];
+					const Vec3& pb = skinnedPositions[(size_t)ib];
+					const Vec3& pc = skinnedPositions[(size_t)ic];
+					Vec3 fn = Cross(pc - pa, pb - pa);
+					Vec3 refN = skinnedNormals[(size_t)ia] + skinnedNormals[(size_t)ib] + skinnedNormals[(size_t)ic];
+					if (Dot(fn, refN) < 0.0f) fn = fn * -1.0f;
+					accum[(size_t)ia] = accum[(size_t)ia] + fn;
+					accum[(size_t)ib] = accum[(size_t)ib] + fn;
+					accum[(size_t)ic] = accum[(size_t)ic] + fn;
+				}
+				for (size_t i = 0; i < nParticles; i++)
+				{
+					if (!skirtParticleMask[i]) continue;
+					skinnedNormals[i] = NormalizeOr(accum[i], skinnedNormals[i]);
+				}
+			}
+		}
+
 	public:
 
 		// Works out the shirt as layered with the trousers, in the bind pose. Both are skinned from the body, so the layering holds as she moves
@@ -596,6 +953,9 @@ namespace Rococo::Apparel
 			trianglePanels.clear();
 			seamEdges.clear();
 			tailorCapsules.clear();
+			legColliders.clear();
+			skirtParticleMask.clear();
+			skirtEdges.clear();
 		}
 
 		void Build(const DollApparelSource& doll, const ShirtSettings& shirtSettings) override
@@ -759,12 +1119,28 @@ namespace Rococo::Apparel
 				Tailor::SkinWeightTransferParams transferSettings;
 				transferSettings.smoothingPasses = 2;
 				transferSettings.smoothingFactor = 0.5f;
-				// Region masks: bodice particles take weights from the torso and pelvis only, sleeve particles from their own arm only, and particles of the armhole seams,
-				// welded from a bodice and a sleeve, from either. The smoothing passes then blend the weights across the seams
+				// Region masks: bodice particles take weights from the torso, pelvis and legs (so a long shirt/dress follows the thighs and shins),
+				// sleeve particles from their own arm only, and particles of the armhole seams, welded from a bodice and a sleeve, from either.
+				// The smoothing passes then blend the weights across the seams
 				std::vector<uint32> bodyRegions(colliderTris.size(), Tailor::BodyRegionMask::Any);
 				Tailor::ClassifyBodyTrianglesByRegion(bindBody, measurements, colliderVerts.data(), (int32)colliderVerts.size(), colliderTris.data(), (int32)colliderTris.size(), bodyRegions.data());
 
+				// Compute hip height from the upper endpoints of the Thigh capsules (model-agnostic).
+				// Above the hip joint, bodice particles take Torso|Pelvis weights only (preserving short-shirt behaviour);
+				// below the hip joint, a long shirt/dress also takes LeftLeg|RightLeg weights.
+				float hipHeightSum = 0.0f;
+				int32 thighCount = 0;
+				for (const auto& cap : bindBody.capsules)
+				{
+					if (cap.part != Tailor::ETailorBodyPart::Thigh) continue;
+					hipHeightSum += max(Dot(cap.a, bindBody.up), Dot(cap.b, bindBody.up));
+					thighCount++;
+				}
+				bool hasThighCapsules = thighCount > 0;
+				float hipHeight = hasThighCapsules ? (hipHeightSum / (float)thighCount) : (measurements.waistHeight - 0.12f);
+
 				const uint32 bodiceRegions = Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Pelvis;
+				const uint32 skirtRegions = bodiceRegions | Tailor::BodyRegionMask::LeftLeg | Tailor::BodyRegionMask::RightLeg;
 				const uint32 collarRegions = Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Head;
 				const uint32 leftArm = Tailor::BodyRegionMask::LeftArm;
 				const uint32 rightArm = Tailor::BodyRegionMask::RightArm;
@@ -781,6 +1157,16 @@ namespace Rococo::Apparel
 				std::vector<uint32> particleRegions((size_t)tess.ParticleCount(), Tailor::BodyRegionMask::Any);
 				Tailor::ClassifyClothParticlesByPanelRegions(tess, panelRegions.data(), panelCount, particleRegions.data());
 				bool haveParticleRegions = (int32)particleRegions.size() == nParticles;
+				if (haveParticleRegions && hasThighCapsules)
+				{
+					for (int32 pi = 0; pi < nParticles; pi++)
+					{
+						if (particleRegions[(size_t)pi] == bodiceRegions && Dot(bindPositions[(size_t)pi], bindBody.up) <= hipHeight)
+						{
+							particleRegions[(size_t)pi] = skirtRegions;
+						}
+					}
+				}
 
 				Tailor::TransferSkinWeights(
 					bindPositions.data(),
@@ -928,6 +1314,36 @@ namespace Rococo::Apparel
 				uniqueEdges.erase(std::unique(uniqueEdges.begin(), uniqueEdges.end()), uniqueEdges.end());
 				baseEdgeCount = (int32)uniqueEdges.size();
 
+				// Build tapered leg colliders and identify skirt particles/edges (bodice below the hip joint) for runtime leg clearance.
+				// Short shirts whose hem stays above the hip joint have no skirt particles and are untouched at pose time.
+				BuildLegColliders(doll, measurements, bindBody.up, colliderVerts, colliderTris, bodyRegions);
+				skirtParticleMask.assign((size_t)nParticles, 0);
+				if (hasThighCapsules)
+				{
+					for (int32 t = 0; t < nTris; t++)
+					{
+						if (baseTriKind[(size_t)t] != 0) continue;
+						for (int32 k = 0; k < 3; k++)
+						{
+							int32 pi = baseCorners[3 * (size_t)t + k];
+							if (Dot(bindPositions[(size_t)pi], bindBody.up) <= hipHeight)
+							{
+								skirtParticleMask[(size_t)pi] = 1;
+							}
+						}
+					}
+				}
+				skirtEdges.clear();
+				for (uint64 ek : uniqueEdges)
+				{
+					int32 ea = (int32)(uint32)(ek >> 32);
+					int32 eb = (int32)(uint32)(ek & 0xFFFFFFFFull);
+					if (skirtParticleMask[(size_t)ea] && skirtParticleMask[(size_t)eb])
+					{
+						skirtEdges.push_back(SkirtEdge{ ea, eb });
+					}
+				}
+
 				ConfigureSubdivision();
 				WriteDrawArrays(bindPositions.data(), bindNormals.data());
 
@@ -986,6 +1402,7 @@ namespace Rococo::Apparel
 				skinnedNormals[i] = NormalizeOr(n, bn);
 			}
 
+			ResolveLegClearance(pose);
 			WriteDrawArrays(skinnedPositions.data(), skinnedNormals.data());
 		}
 

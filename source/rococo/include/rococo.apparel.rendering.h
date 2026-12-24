@@ -275,4 +275,109 @@ namespace Rococo::Apparel
 	};
 
 	[[nodiscard]] ROCOCO_APPAREL_RENDERING_API IShoeStudioRenderer* CreateShoeStudioRenderer(Platform& platform);
+
+	// ---- Garment Design Studio renderer (rococo.apparel.rendering.garmentstudio.cpp) ----
+
+	// Which garment debugging stage a studio renderer serves
+	enum class EGarmentStudioKind : int32
+	{
+		Shirt = 0,     // Tailored skinned shirt alone on the doll
+		Trousers = 1,  // Tailored skinned trousers alone on the doll
+		Outfit = 2,    // Tailored skinned shirt and trousers layered together on the doll
+		Count = 3
+	};
+
+	[[nodiscard]] ROCOCO_APPAREL_RENDERING_API cstr GarmentStudioKindName(EGarmentStudioKind kind);
+
+	// Structural layers / surface groups inspected in the garment debugging stages
+	enum class EGarmentLayer : int32
+	{
+		Bodice = 0,
+		Sleeves = 1,
+		Cuffs = 2,
+		Collar = 3,
+		Trousers = 4,
+		Count = 5
+	};
+
+	[[nodiscard]] ROCOCO_APPAREL_RENDERING_API cstr GarmentLayerName(EGarmentLayer layer);
+
+	struct GarmentLayerStats
+	{
+		int32 triangleCount = 0;
+		int32 vertexCount = 0;
+		int32 outwardWoundCount = 0;
+		int32 inwardWoundCount = 0;
+		int32 degenerateCount = 0;
+	};
+
+	struct GarmentMeshDiagnostics
+	{
+		int32 totalTriangles = 0;
+		int32 totalVertices = 0;
+		int32 shirtTriangles = 0;
+		int32 trousersTriangles = 0;
+		int32 outwardWoundCount = 0;
+		int32 inwardWoundCount = 0;
+		int32 degenerateCount = 0;
+		int32 seamEdgeCount = 0;
+		int32 pinnedParticleCount = 0;
+		float waistHeight = 0.0f;
+		bool isTucked = false;
+		GarmentLayerStats layers[(int32)EGarmentLayer::Count];
+		Vec3 focusCentre{ 0, 0, 1.0f };
+		float focusRadius = 0.45f;
+	};
+
+	struct GarmentTrianglePick
+	{
+		bool hit = false;
+		int32 triangleIndex = -1;       // Front-face triangle index within the studio
+		int32 layerTriangleIndex = -1;  // Front-face triangle index within its layer
+		EGarmentLayer layer = EGarmentLayer::Bodice;
+		bool isOutwardWound = true;
+		bool isDegenerate = false;
+		Vec3 hitPoint{ 0, 0, 0 };
+		Vec3 vertices[3] = { { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 } };
+		Vec3 faceNormal{ 0, 0, 0 };
+		Vec3 storedNormal{ 0, 0, 0 };
+		float distance = 0.0f;
+	};
+
+	// Owns the bind-pose doll body, inner bone visualizer, per-layer shirt and/or trousers meshes, and wireframe/normal/winding/seam overlays for the garment debugging stages
+	ROCOCO_INTERFACE IGarmentStudioRenderer
+	{
+		[[nodiscard]] virtual EGarmentStudioKind Kind() const = 0;
+		virtual void SetDoll(const DollDescription& doll) = 0;
+		virtual void SetShirtSettings(const ShirtSettings& settings) = 0;
+		virtual void SetTrousersSettings(const TrousersSettings& settings) = 0;
+		virtual void SetLayerMode(EGarmentLayer layer, EShoeLayerRenderMode mode) = 0;
+		[[nodiscard]] virtual EShoeLayerRenderMode LayerMode(EGarmentLayer layer) const = 0;
+		virtual void SetAllLayersMode(EShoeLayerRenderMode mode) = 0;
+		virtual void SetBodyMode(ELegDisplayMode mode) = 0;
+		[[nodiscard]] virtual ELegDisplayMode BodyMode() const = 0;
+		virtual void SetShowBones(bool show) = 0;
+		[[nodiscard]] virtual bool ShowBones() const = 0;
+		virtual void SetShowNormals(bool show) = 0;
+		[[nodiscard]] virtual bool ShowNormals() const = 0;
+		virtual void SetShowWinding(bool show) = 0;
+		[[nodiscard]] virtual bool ShowWinding() const = 0;
+		virtual void SetShowWireframeOverlay(bool show) = 0;
+		[[nodiscard]] virtual bool ShowWireframeOverlay() const = 0;
+		virtual void SetShowSeamsOverlay(bool show) = 0;
+		[[nodiscard]] virtual bool ShowSeamsOverlay() const = 0;
+		virtual void RebuildIfDirty() = 0;
+		virtual void AddToScene(Graphics::ISceneBuilder& sb) const = 0;
+		virtual void GetDiagnostics(OUT GarmentMeshDiagnostics& outDiag) const = 0;
+		virtual void PickGarmentTriangle(cr_vec3 worldRayOrigin, cr_vec3 worldRayDir, OUT GarmentTrianglePick& pick) const = 0;
+		virtual void SetHighlightedTriangle(int32 triangleIndex) = 0;
+		virtual void ClearHighlightedTriangle() = 0;
+		virtual void GetFocusRegion(OUT Vec3& outCentre, OUT float& outRadius) const = 0;
+		[[nodiscard]] virtual bool HasDoll() const = 0;
+		virtual void Clear() = 0;
+		virtual void Free() = 0;
+	};
+
+	[[nodiscard]] ROCOCO_APPAREL_RENDERING_API IGarmentStudioRenderer* CreateGarmentStudioRenderer(Platform& platform, EGarmentStudioKind kind);
+
 }

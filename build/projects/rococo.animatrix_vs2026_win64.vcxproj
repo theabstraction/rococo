@@ -249,6 +249,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.selftest.log.win32.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.shirt.diag.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.shoe.stage.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.garment.stage.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.skinned.shirt.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.skinned.trousers.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.animatrix\animatrix.soles.cpp" />

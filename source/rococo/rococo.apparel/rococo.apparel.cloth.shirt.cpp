@@ -499,7 +499,7 @@ namespace Rococo::Apparel
 			style.collarStyle = shirtSettings.collar;
 			tailor->DraftShirt(measurements, style, tess);
 
-			const uint32 bodiceRegions = Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Pelvis;
+			const uint32 bodiceRegions = Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::LeftLeg | Tailor::BodyRegionMask::RightLeg;
 			const uint32 collarRegions = Tailor::BodyRegionMask::Torso | Tailor::BodyRegionMask::Head;
 			int32 panelCount = tess.PanelCount();
 			std::vector<uint32> panelRegions((size_t)max(panelCount, 1), bodiceRegions);

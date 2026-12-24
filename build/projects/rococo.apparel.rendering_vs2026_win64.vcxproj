@@ -261,6 +261,7 @@
     <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.garments.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.scripts.cpp" />
     <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.shoestudio.cpp" />
+    <ClCompile Include="..\..\source\rococo\rococo.apparel.rendering\rococo.apparel.rendering.garmentstudio.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
