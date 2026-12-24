@@ -990,6 +990,7 @@ namespace Rococo::Animatrix
 		bool paintMode = false;
 		RGBAb paintColour{ 212, 52, 52, 255 };
 		int32 paintedTriangleCount = 0;
+		float footBendDegrees = 0;        // The bend of the feet relative to the legs at the ankles, degrees, positive toes up
 	};
 
 	// Thin stage shell for Shoe Design: close-up free camera around the lower leg and foot, delegating all geometry, layers, bones and overlays to Apparel::IShoeStudioRenderer
@@ -1009,6 +1010,8 @@ namespace Rococo::Animatrix
 		virtual void SetShowNormals(bool show) = 0;
 		virtual void SetShowWinding(bool show) = 0;
 		virtual void SetShowWireframeOverlay(bool show) = 0;
+		// Bends both feet relative to the lower legs at the ankles, degrees: positive lifts the toes, negative points them down
+		virtual void SetFootBend(Degrees bend) = 0;
 
 		virtual void ResetView() = 0;
 		virtual void MoveView(float forward, float right, float up, float metresPerSecond, float realSeconds) = 0;
@@ -1317,6 +1320,7 @@ namespace Rococo::Animatrix
 		ShoeUpperSandal,
 		ShoeUpperBoot,
 		ShoeUpperHeeledShoe,
+		ShoeUpperWellington,
 		ShoeToeCapQuartic,    // Toe-cap geometry algorithms for closed shoes and boots
 		ShoeToeCapConcentric,
 		ShoeMatchFootTop,     // Shape the toe cap of a closed shoe or boot from the top of the foot mesh over the toes
@@ -1405,7 +1409,8 @@ namespace Rococo::Animatrix
 		BootHeight = 26,         // 0.08 to 0.42 m, the height of the top of the boot shaft above the sole top
 		ShoeToeCapArch = 27,     // -0.02 to 0.06 m, the extra lift of the toe cap of a closed shoe or boot, as a Dutch clog
 		ShoeHeelSlope = 28,      // 5 to 45 degrees, the foot slope of a Heeled-Shoe from heel down to ball
-		Count = 29
+		ShoeFootBend = 29,       // -50 to 30 degrees, the Shoe Design stage: the bend of the feet relative to the legs at the ankles, positive toes up
+		Count = 30
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

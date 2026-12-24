@@ -257,6 +257,9 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual bool ShowWinding() const = 0;
 		virtual void SetShowWireframeOverlay(bool show) = 0;
 		[[nodiscard]] virtual bool ShowWireframeOverlay() const = 0;
+		// Bends both feet relative to the lower legs at the ankles: positive lifts the toes (dorsiflexion), negative points them down (plantarflexion). 0 is the unbent pose
+		virtual void SetFootBend(Degrees bend) = 0;
+		[[nodiscard]] virtual Degrees FootBend() const = 0;
 		// Rebuilds any dirty body, shoe layer, bone or overlay meshes
 		virtual void RebuildIfDirty() = 0;
 		// Adds all active entities (lower leg, bones, shoe layers, overlays) to the scene builder

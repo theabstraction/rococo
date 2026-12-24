@@ -101,6 +101,8 @@ namespace Rococo::Apparel
 			bool showNormals = false;
 			bool showWinding = false;
 			bool showWireframeOverlay = false;
+			Degrees footBend{ 0 };
+			bool footPoseDirty = false;
 
 			bool hasDoll = false;
 			ROID bodyId;
@@ -284,14 +286,35 @@ namespace Rococo::Apparel
 
 				pose->ClearIKCorrections();
 				shoeGeometry->Build(src, shoeSettings);
+
+				shoeGeometryDirty = false;
+				ApplyFootPose();
+			}
+
+			// Poses the feet for the heel and the foot bend, then the shoes, the leg wireframe, the bones and the highlight from that pose
+			void ApplyFootPose()
+			{
+				footPoseDirty = false;
+				if (!hasDoll || !shoeGeometry || !shoeGeometry->IsBuilt()) return;
+				auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+				auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+				if (!pose) return;
+
+				pose->ClearIKCorrections();
 				bindHeelLift = shoeGeometry->PoseBindFeetForHeel(*pose);
+				shoeGeometry->BendFeetAtAnkle(*pose, footBend);
 				skeleton->MarkPaletteStale();
 				shoeGeometry->Pose(*pose);
 				shoeGeometry->GetDiagnostics(OUT diagnostics);
 				UpdateDollModelMatrix();
 
-				shoeGeometryDirty = false;
 				shoeMeshesDirty = true;
+				// The leg wireframe and the bones are meshes posed on the CPU, so they are made again from the bent pose
+				DeprecateEntity(legWireId);
+				hasLegWire = false;
+				legDirty = true;
+				bonesDirty = true;
+				highlightDirty = true;
 			}
 
 			void RebuildShoeMeshes()
@@ -640,6 +663,17 @@ namespace Rococo::Apparel
 
 			bool ShowWireframeOverlay() const override { return showWireframeOverlay; }
 
+			void SetFootBend(Degrees bend) override
+			{
+				if (footBend.degrees != bend.degrees)
+				{
+					footBend = bend;
+					footPoseDirty = true;
+				}
+			}
+
+			Degrees FootBend() const override { return footBend; }
+
 			// A double-sided ribbon along a segment, as a square tube, so the outline of the highlighted triangle shows from every angle
 			static void EmitHighlightRibbon(StudioDrawSink& sink, cr_vec3 a, cr_vec3 b, float halfWidth, RGBAb colour)
 			{
@@ -770,6 +804,7 @@ namespace Rococo::Apparel
 				}
 				if (!hasDoll) return;
 				if (shoeGeometryDirty) BuildShoeGeometry();
+				if (footPoseDirty) ApplyFootPose();
 				if (shoeMeshesDirty) { RebuildShoeMeshes(); highlightDirty = true; }
 				if (legDirty) RebuildLegDisplay();
 				if (bonesDirty) RebuildBones();

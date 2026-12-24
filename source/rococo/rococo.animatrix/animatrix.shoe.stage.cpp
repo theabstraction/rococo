@@ -318,6 +318,12 @@ namespace Rococo::Animatrix
 				SyncAndRebuild();
 			}
 
+			void SetFootBend(Degrees bend) override
+			{
+				studio->SetFootBend(bend);
+				SyncAndRebuild();
+			}
+
 			void SetShowWireframeOverlay(bool show) override
 			{
 				studio->SetShowWireframeOverlay(show);
@@ -447,6 +453,7 @@ namespace Rococo::Animatrix
 				}
 				studio->GetDiagnostics(OUT telemetry.diagnostics);
 				telemetry.pick = picked;
+				telemetry.footBendDegrees = studio->FootBend().degrees;
 			}
 
 			void Free() override { delete this; }

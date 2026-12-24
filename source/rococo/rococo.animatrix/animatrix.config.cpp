@@ -647,7 +647,8 @@ namespace
 				else if (Eq(style, "Sandal")) clothing.upperStyle = Animatrix::EShoeUpperStyle::Sandal;
 				else if (Eq(style, "Boot")) clothing.upperStyle = Animatrix::EShoeUpperStyle::Boot;
 				else if (Eq(style, "HeeledShoe") || Eq(style, "Heeled-Shoe")) clothing.upperStyle = Animatrix::EShoeUpperStyle::HeeledShoe;
-				else ThrowSex(d.S(), "Upper must be None, Shoe, OpenToe, Sandal, Boot or HeeledShoe");
+				else if (Eq(style, "Wellington")) clothing.upperStyle = Animatrix::EShoeUpperStyle::Wellington;
+				else ThrowSex(d.S(), "Upper must be None, Shoe, OpenToe, Sandal, Boot, HeeledShoe or Wellington");
 				clothing.hasUpperStyle = true;
 			}
 			else if (Eq(a.Name(), "BootHeight"))
@@ -1608,7 +1609,8 @@ namespace Rococo::Animatrix
 	{ "Cloth gloss", "The gloss of the hanging cloth of the Cloth mode, 0 matte to 1 mirror." },
 	{ "Boot height", "How far the top of the boot shaft rises above the sole top, in metres, from the ankle up to half way up the leg. Used by the Boot upper." },
 	{ "Toe cap arch", "The extra lift of the toe cap of a closed shoe or boot, in metres, as on a Dutch clog. Positive raises a rounded toe, negative lowers and flattens it." },
-	{ "Heel slope", "Foot slope angle of a Heeled-Shoe from the heel down to the ball of the foot, 5 to 45 degrees." }
+	{ "Heel slope", "Foot slope angle of a Heeled-Shoe from the heel down to the ball of the foot, 5 to 45 degrees." },
+	{ "Foot bend", "Bends both feet relative to the lower legs at the ankles, in degrees. Positive lifts the toes (dorsiflexion), negative points them down (plantarflexion), 0 is unbent." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -2052,8 +2054,8 @@ namespace Rococo::Animatrix
 		AppendNumber(b, "SoleGloss", config.clothing.sole);
 		AppendNumber(b, "UpperGloss", config.clothing.upper);
 		AppendNumber(b, "ClothGloss", config.clothing.cloth);
-		static const char* const upperStyleNames[] = { "None", "Shoe", "OpenToe", "Sandal", "Boot", "HeeledShoe" };
-		int32 styleIndex = clamp((int32)config.clothing.upperStyle, 0, 5);
+		static const char* const upperStyleNames[] = { "None", "Shoe", "OpenToe", "Sandal", "Boot", "HeeledShoe", "Wellington" };
+		int32 styleIndex = clamp((int32)config.clothing.upperStyle, 0, 6);
 		b.AddAtomicAttribute("Upper", upperStyleNames[styleIndex]);
 		AppendNumber(b, "BootHeight", config.clothing.bootHeight);
 		AppendNumber(b, "HeelSlope", config.clothing.heelSlope);

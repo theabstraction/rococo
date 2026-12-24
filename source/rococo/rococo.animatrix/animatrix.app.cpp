@@ -1207,11 +1207,12 @@ namespace
 			case EAnimatrixAction::ShoeUpperSandal:
 			case EAnimatrixAction::ShoeUpperBoot:
 			case EAnimatrixAction::ShoeUpperHeeledShoe:
+			case EAnimatrixAction::ShoeUpperWellington:
 			{
 				StageTelemetry t{};
 				stage->GetTelemetry(t);
 				ShoeSettings s = t.soles;
-				s.upperStyle = action == EAnimatrixAction::ShoeUpperNone ? EShoeUpperStyle::None : action == EAnimatrixAction::ShoeUpperShoe ? EShoeUpperStyle::Shoe : action == EAnimatrixAction::ShoeUpperOpenToe ? EShoeUpperStyle::OpenToe : action == EAnimatrixAction::ShoeUpperBoot ? EShoeUpperStyle::Boot : action == EAnimatrixAction::ShoeUpperHeeledShoe ? EShoeUpperStyle::HeeledShoe : EShoeUpperStyle::Sandal;
+				s.upperStyle = action == EAnimatrixAction::ShoeUpperNone ? EShoeUpperStyle::None : action == EAnimatrixAction::ShoeUpperShoe ? EShoeUpperStyle::Shoe : action == EAnimatrixAction::ShoeUpperOpenToe ? EShoeUpperStyle::OpenToe : action == EAnimatrixAction::ShoeUpperBoot ? EShoeUpperStyle::Boot : action == EAnimatrixAction::ShoeUpperHeeledShoe ? EShoeUpperStyle::HeeledShoe : action == EAnimatrixAction::ShoeUpperWellington ? EShoeUpperStyle::Wellington : EShoeUpperStyle::Sandal;
 				stage->SetSolesSettings(s);
 				weaponStage->SetSolesSettings(s);
 				clothStage->SetSolesSettings(s);
@@ -1702,6 +1703,9 @@ namespace
 				shoeStage->SetSolesSettings(s);
 				break;
 			}
+			case EAnimatrixSetting::ShoeFootBend:
+				shoeStage->SetFootBend(Degrees{ clamp(value, -50.0f, 30.0f) });
+				break;
 			case EAnimatrixSetting::ShirtGloss:
 			{
 				ShirtSettings s = CurrentShirtSettings();

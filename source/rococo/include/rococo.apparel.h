@@ -137,7 +137,8 @@ namespace Rococo::Apparel
 		OpenToe,     // A closed heel and vamp, with the toe cap open
 		Sandal,      // One front strap over the forefoot, leaving the toes and the ankle visible
 		Boot,        // The closed shoe with a shaft rising from the ankle collar up the lower leg, topped by the folded AO rim
-		HeeledShoe   // Sandal strap over a pitched sole with a tapered flat-bottomed heel block
+		HeeledShoe,  // Sandal strap over a pitched sole with a tapered flat-bottomed heel block
+		Wellington   // One continuous boot mesh from the sole outline over the foot and up the leg, with separate sole and top rim
 	};
 
 	// The toe-cap geometry algorithm for closed shoes and boots
@@ -299,6 +300,10 @@ namespace Rococo::Apparel
 		virtual void Pose(Dolls::Skinning::ISkeletonPose& pose) = 0;
 		// Pitches the foot and ball bones of a bind-pose skeleton to match a heeled shoe when no walker drives the feet, returning the extra vertical lift (metres) needed because the ankle rotated in place. 0 for flat styles
 		[[nodiscard]] virtual float PoseBindFeetForHeel(Dolls::Skinning::ISkeletonPose& pose) const = 0;
+		// Bends each foot relative to its leg at the ankle, for the Shoe Design stage: turns each foot bone, and so its toes, about its ankle joint (the foot bone's origin)
+		// by bend about the foot's lateral axis, positive lifting the toes (dorsiflexion) and negative pointing them down (plantarflexion). 0 does nothing.
+		// Adds to any IK correction already on the foot bone, such as the heel pitch. The caller marks the palette stale and poses the shoes again afterwards
+		virtual void BendFeetAtAnkle(Dolls::Skinning::ISkeletonPose& pose, Degrees bend) = 0;
 		// The mesh as posed last, or in the bind pose when it has not been posed since it was built or its appearance changed.
 		// Both sides of every triangle, front then back. positions and normals: count corners. uvs, isUpper (1 upper, 0 sole), gloss and ao: count corners
 		virtual void GetDrawMesh(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT int32& count) const = 0;

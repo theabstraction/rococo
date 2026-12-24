@@ -269,6 +269,7 @@ namespace
 		case EAnimatrixAction::ShoeUpperSandal: return t.soles.upperStyle == EShoeUpperStyle::Sandal;
 		case EAnimatrixAction::ShoeUpperBoot: return t.soles.upperStyle == EShoeUpperStyle::Boot;
 		case EAnimatrixAction::ShoeUpperHeeledShoe: return t.soles.upperStyle == EShoeUpperStyle::HeeledShoe;
+		case EAnimatrixAction::ShoeUpperWellington: return t.soles.upperStyle == EShoeUpperStyle::Wellington;
 		case EAnimatrixAction::ShoeToeCapQuartic: return t.soles.toeCapMode == EShoeToeCapMode::Quartic;
 		case EAnimatrixAction::ShoeToeCapConcentric: return t.soles.toeCapMode == EShoeToeCapMode::Concentric;
 		case EAnimatrixAction::ShoeMatchFootTop: return t.soles.matchFootTop;
@@ -321,6 +322,8 @@ namespace
 		case EAnimatrixAction::ShoeUpperOpenToe:
 		case EAnimatrixAction::ShoeUpperSandal:
 		case EAnimatrixAction::ShoeUpperBoot:
+		case EAnimatrixAction::ShoeUpperHeeledShoe:
+		case EAnimatrixAction::ShoeUpperWellington:
 		case EAnimatrixAction::ShoeToeCapQuartic:
 		case EAnimatrixAction::ShoeToeCapConcentric:
 		case EAnimatrixAction::ShoeMatchFootTop:
@@ -1174,7 +1177,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddSlider("Heel elevation", EAnimatrixSetting::SoleHeelElevation, 0.0, 0.03, 0.001, 1.0, "%.3f m");
 			AddColourRow("Sole colour", soleColourPart, nullptr, EAnimatrixAction::None);
 			AddSlider("Sole gloss", EAnimatrixSetting::SoleGloss, 0.0, 1.0, 0.01, 1.0, "%.2f");
-			AddButtonRow("Upper", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::ShoeUpperNone }, ButtonSpec{ "Shoe", EAnimatrixAction::ShoeUpperShoe }, ButtonSpec{ "Open", EAnimatrixAction::ShoeUpperOpenToe }, ButtonSpec{ "Sandal", EAnimatrixAction::ShoeUpperSandal }, ButtonSpec{ "Boot", EAnimatrixAction::ShoeUpperBoot }, ButtonSpec{ "Heeled-Shoe", EAnimatrixAction::ShoeUpperHeeledShoe } });
+			AddButtonRow("Upper", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::ShoeUpperNone }, ButtonSpec{ "Shoe", EAnimatrixAction::ShoeUpperShoe }, ButtonSpec{ "Open", EAnimatrixAction::ShoeUpperOpenToe }, ButtonSpec{ "Sandal", EAnimatrixAction::ShoeUpperSandal } });
+			AddButtonRow("", ERowKind::Choice, { ButtonSpec{ "Boot", EAnimatrixAction::ShoeUpperBoot }, ButtonSpec{ "Wellington", EAnimatrixAction::ShoeUpperWellington }, ButtonSpec{ "Heeled-Shoe", EAnimatrixAction::ShoeUpperHeeledShoe } });
 			AddSlider("Heel slope", EAnimatrixSetting::ShoeHeelSlope, 5.0, 45.0, 1.0, 1.0, "%.0f deg");
 			if (heelSlopeRowCount < MAX_HEEL_SLOPE_ROWS) heelSlopeRows[heelSlopeRowCount++] = lastRow;
 			AddButtonRow("Toe cap", ERowKind::Choice, { ButtonSpec{ "Quartic", EAnimatrixAction::ShoeToeCapQuartic }, ButtonSpec{ "Concentric", EAnimatrixAction::ShoeToeCapConcentric } });
@@ -1446,6 +1450,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				ButtonSpec{ "Hide", EAnimatrixAction::ShoeLegHidden }
 			});
 			AddButtonRow("Skeleton", ERowKind::Toggle, { ButtonSpec{ "Inner bones", EAnimatrixAction::ToggleShoeBones } });
+			AddSlider("Foot bend", EAnimatrixSetting::ShoeFootBend, -50.0, 30.0, 1.0, 1.0, "%+.0f deg");
 
 			AddHeader("Inspect");
 			AddButtonRow("Overlays", ERowKind::Toggle, {
@@ -2049,6 +2054,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::BootHeight: return t.soles.bootHeight;
 			case EAnimatrixSetting::ShoeToeCapArch: return t.soles.toeCapArch;
 			case EAnimatrixSetting::ShoeHeelSlope: return t.soles.heelSlope;
+			case EAnimatrixSetting::ShoeFootBend: return shoeDesignShown.footBendDegrees;
 			case EAnimatrixSetting::ShirtGloss: return t.shirt.gloss;
 			case EAnimatrixSetting::TrouserGloss: return t.trousers.gloss;
 			case EAnimatrixSetting::SoleGloss: return t.soles.soleGloss;

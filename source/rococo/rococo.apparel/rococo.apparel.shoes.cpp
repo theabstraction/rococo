@@ -1424,6 +1424,7 @@ namespace Rococo::Apparel
 		static constexpr float BOOT_JOIN_COLLAR_TUCK = 0.0020f;      // Overlap tuck into the shaft/join at bottom and top of the collar band, metres
 		std::vector<Vec3> collarEdge[2];        // Bind model space of the fitted ankle collar edge of each foot, as the raised quarters left it
 		float bootTopZ[2] = { 0, 0 };           // Bind z of the top ring of the boot shaft, per foot
+		float wellingtonAnkleZ[2] = { 0, 0 };   // Bind z of the Wellington ankle transition ring, per foot
 		size_t bootShaftStartCorner[2] = { 0, 0 }; // Corner range of the emitted boot shaft quads in bindCorners, per foot
 		size_t bootShaftEndCorner[2] = { 0, 0 };
 
@@ -1918,6 +1919,430 @@ namespace Rococo::Apparel
 					AddBeadTriangleAO(a, c, d, side, rb, ao0, ao1, ao1);
 				}
 			}
+		}
+
+		// Builds a Wellington as one continuous closed-loop surface from the sole outline over the toe cap, vamp, instep and heel,
+		// transitioning C1-smoothly at the ankle into a leg-fitted tapered shaft, topped by the folded AO rim (BuildBootTopRim)
+		void BuildWellington(int32 side)
+		{
+			const FootGeometry& foot = feet[side];
+			collarEdge[side].clear();
+			bootShaftStartCorner[side] = 0;
+			bootShaftEndCorner[side] = 0;
+			if (foot.outline.size() < 3) return;
+
+			std::vector<Vec2> soleLoop = foot.outline;
+			if (soleLoop.size() < 32) soleLoop = ResampleClosedEvenly(soleLoop, 64);
+			const size_t n = soleLoop.size();
+
+			// Ensure counter-clockwise winding in foot-frame xy (seen from above)
+			float signedArea = 0.0f;
+			for (size_t k = 0; k < n; k++)
+			{
+				const Vec2& p0 = soleLoop[k];
+				const Vec2& p1 = soleLoop[(k + 1) % n];
+				signedArea += p0.x * p1.y - p1.x * p0.y;
+			}
+			if (signedArea < 0.0f) std::reverse(soleLoop.begin(), soleLoop.end());
+
+			const float length = max(foot.Length(), 0.01f);
+			const float x0 = -SOLE_MARGIN;
+			const float spanX = length + 2.0f * SOLE_MARGIN;
+			std::vector<float> soleZ(n, foot.lowestZ);
+			for (size_t k = 0; k < n; k++)
+			{
+				float uk = clamp((soleLoop[k].x - x0) / spanX, 0.0f, 1.0f);
+				soleZ[k] = SoleTopZ(foot, uk);
+			}
+
+			const float soleTopRef = SoleTopZ(foot, 0.28f);
+			const float zTop = soleTopRef + max(0.08f, settings.bootHeight);
+			bootTopZ[side] = zTop;
+
+			float ankleJointZ = (foot.footBone >= 0 && foot.ankleBindOrigin.z > soleTopRef + 0.035f && foot.ankleBindOrigin.z < soleTopRef + 0.16f)
+				? foot.ankleBindOrigin.z
+				: (soleTopRef + 0.085f);
+			float zAnkle = clamp(ankleJointZ + 0.018f, soleTopRef + 0.060f, soleTopRef + 0.130f);
+			if (zAnkle > zTop - 0.015f) zAnkle = soleTopRef + 0.65f * max(zTop - soleTopRef, 0.02f);
+			wellingtonAnkleZ[side] = zAnkle;
+
+			// Shaft centre in foot-frame xy: from the wearer's leg slice at zAnkle, falling back to the ankle bone
+			Vec2 centre = foot.footBone >= 0 ? foot.ToFrame(foot.ankleBindOrigin) : Vec2{ 0.24f * length, 0.0f };
+			{
+				std::vector<LegSliceSegment> ankleSegs;
+				SliceLegAtZ(foot.legTriangles, zAnkle, ankleSegs);
+				if (ankleSegs.empty()) SliceLegAtZ(foot.legTriangles, zAnkle + 0.01f, ankleSegs);
+				float minX = 1.0e9f, maxX = -1.0e9f, minY = 1.0e9f, maxY = -1.0e9f;
+				int32 count = 0;
+				const float maxAnkleX = 0.55f * length;
+				for (const LegSliceSegment& seg : ankleSegs)
+				{
+					const Vec2 pts[2] = { seg.a, seg.b };
+					for (int32 pIdx = 0; pIdx < 2; pIdx++)
+					{
+						if (pts[pIdx].x > maxAnkleX) continue;
+						minX = min(minX, pts[pIdx].x);
+						maxX = max(maxX, pts[pIdx].x);
+						minY = min(minY, pts[pIdx].y);
+						maxY = max(maxY, pts[pIdx].y);
+						count++;
+					}
+				}
+				if (count >= 4)
+				{
+					centre = Vec2{ 0.5f * (minX + maxX), 0.5f * (minY + maxY) };
+				}
+			}
+			centre.x = clamp(centre.x, 0.12f * length, 0.42f * length);
+			{
+				float yLow = 0.0f, yHigh = 0.0f;
+				if (OutlineSpan(foot, centre.x, yLow, yHigh))
+				{
+					float margin = min(0.012f, 0.25f * max(yHigh - yLow, 0.0f));
+					centre.y = clamp(centre.y, yLow + margin, yHigh - margin);
+				}
+			}
+			collarCentre[side] = centre;
+
+			// Strictly monotonic angular correspondence from the sole outline to the shaft columns (zero twist, even spacing)
+			constexpr float TWO_PI = 6.28318530718f;
+			std::vector<float> thetaRay(n, 0.0f);
+			for (size_t k = 0; k < n; k++)
+			{
+				thetaRay[k] = atan2f(soleLoop[k].y - centre.y, soleLoop[k].x - centre.x);
+			}
+			for (size_t k = 1; k < n; k++)
+			{
+				while (thetaRay[k] < thetaRay[k - 1]) thetaRay[k] += TWO_PI;
+			}
+			std::vector<Vec2> colDir(n, Vec2{ 1, 0 });
+			for (size_t k = 0; k < n; k++)
+			{
+				float thetaUnif = thetaRay[0] + TWO_PI * ((float)k / (float)n);
+				float thetaShaft = Lerp(thetaRay[k], thetaUnif, 0.45f);
+				colDir[k] = Vec2{ cosf(thetaShaft), sinf(thetaShaft) };
+			}
+
+			// Ring counts: foot-to-ankle transition + leg-fitted tapered shaft
+			constexpr int32 FOOT_RINGS = 16;
+			const float shaftSpan = max(zTop - zAnkle, 0.015f);
+			const int32 shaftRings = clamp((int32)ceilf(shaftSpan / BOOT_RING_SPACING), 4, BOOT_MAX_RINGS);
+			const int32 totalRings = FOOT_RINGS + shaftRings;
+
+			// Slice the wearer's leg triangles every BOOT_SLICE_STEP from zAnkle - step to zTop + step
+			const int32 zCount = max((int32)floorf((zTop - zAnkle + 1.0e-6f) / BOOT_SLICE_STEP) + 1, 1);
+			const int32 sliceCount = zCount + 2;
+			std::vector<LegSliceSegment> sliceSegs;
+			std::vector<size_t> sliceOffsets((size_t)(sliceCount + 1), 0);
+			sliceSegs.reserve((size_t)sliceCount * 48);
+			for (int32 j = 0; j < sliceCount; j++)
+			{
+				sliceOffsets[(size_t)j] = sliceSegs.size();
+				float zz = zAnkle + (float)(j - 1) * BOOT_SLICE_STEP;
+				SliceLegAtZ(foot.legTriangles, zz, sliceSegs);
+			}
+			sliceOffsets[(size_t)sliceCount] = sliceSegs.size();
+
+			// Sample leg radii at each shaft ring height and fit a smooth tapered rubber-boot shaft
+			constexpr float WELLINGTON_CLEARANCE_ANKLE = 0.008f;
+			constexpr float WELLINGTON_CLEARANCE_TOP = 0.011f;
+			constexpr float WELLINGTON_MIN_CLEARANCE = 0.0055f;
+			constexpr float WELLINGTON_MIN_RADIUS = 0.025f;
+
+			std::vector<float> legR((size_t)(shaftRings + 1) * n, WELLINGTON_MIN_RADIUS);
+			std::vector<float> shaftR((size_t)(shaftRings + 1) * n, WELLINGTON_MIN_RADIUS + WELLINGTON_CLEARANCE_ANKLE);
+			std::vector<float> bestR(n, -1.0f);
+			std::vector<float> minT(n, 1.0e9f);
+
+			for (int32 sr = 0; sr <= shaftRings; sr++)
+			{
+				float frac = (float)sr / (float)shaftRings;
+				float zr = Lerp(zAnkle, zTop, frac);
+				float xLimit = centre.x + Lerp(0.085f, 0.140f, Maths::SmoothStep01((zr - zAnkle) / 0.05f));
+				int32 zIdx = clamp((int32)floorf((zr - zAnkle) / BOOT_SLICE_STEP + 0.5f), 0, zCount - 1);
+				for (size_t k = 0; k < n; k++) bestR[k] = -1.0f;
+				for (int32 j = zIdx; j <= zIdx + 2 && j < sliceCount; j++)
+				{
+					size_t off = sliceOffsets[(size_t)j];
+					size_t cnt = sliceOffsets[(size_t)(j + 1)] - off;
+					if (cnt > 0) AccumulateSliceRayRadii(&sliceSegs[off], cnt, centre, colDir.data(), n, xLimit, bestR.data(), minT);
+				}
+
+				// Fill any missed rays by circular interpolation between valid neighbours
+				int32 validCount = 0;
+				for (size_t k = 0; k < n; k++) if (bestR[k] > 0.0f) validCount++;
+				if (validCount == 0)
+				{
+					for (size_t k = 0; k < n; k++) bestR[k] = 0.042f;
+				}
+				else if ((size_t)validCount < n)
+				{
+					for (size_t k = 0; k < n; k++)
+					{
+						if (bestR[k] > 0.0f) continue;
+						size_t leftStep = 1, rightStep = 1;
+						while (leftStep < n && bestR[(k + n - leftStep) % n] <= 0.0f) leftStep++;
+						while (rightStep < n && bestR[(k + rightStep) % n] <= 0.0f) rightStep++;
+						float rL = bestR[(k + n - leftStep) % n];
+						float rR = bestR[(k + rightStep) % n];
+						bestR[k] = Lerp(rL, rR, (float)leftStep / (float)(leftStep + rightStep));
+					}
+				}
+
+				float clearance = Lerp(WELLINGTON_CLEARANCE_ANKLE, WELLINGTON_CLEARANCE_TOP, frac);
+				for (size_t k = 0; k < n; k++)
+				{
+					float rMeasured = max(bestR[k], WELLINGTON_MIN_RADIUS);
+					legR[(size_t)sr * n + k] = rMeasured;
+					shaftR[(size_t)sr * n + k] = rMeasured + clearance;
+				}
+			}
+
+			// Smooth the shaft radii circumferentially and vertically while guaranteeing clearance over the leg
+			std::vector<float> tmpR(shaftR.size(), 0.0f);
+			for (int32 pass = 0; pass < 4; pass++)
+			{
+				for (int32 sr = 0; sr <= shaftRings; sr++)
+				{
+					for (size_t k = 0; k < n; k++)
+					{
+						float prev = shaftR[(size_t)sr * n + (k + n - 1) % n];
+						float cur = shaftR[(size_t)sr * n + k];
+						float next = shaftR[(size_t)sr * n + (k + 1) % n];
+						tmpR[(size_t)sr * n + k] = 0.25f * prev + 0.50f * cur + 0.25f * next;
+					}
+				}
+				shaftR.swap(tmpR);
+			}
+			for (int32 pass = 0; pass < 3; pass++)
+			{
+				for (int32 sr = 0; sr <= shaftRings; sr++)
+				{
+					for (size_t k = 0; k < n; k++)
+					{
+						float cur = shaftR[(size_t)sr * n + k];
+						if (sr == 0) tmpR[k] = 0.75f * cur + 0.25f * shaftR[n + k];
+						else if (sr == shaftRings) tmpR[(size_t)sr * n + k] = 0.75f * cur + 0.25f * shaftR[(size_t)(sr - 1) * n + k];
+						else tmpR[(size_t)sr * n + k] = 0.25f * shaftR[(size_t)(sr - 1) * n + k] + 0.50f * cur + 0.25f * shaftR[(size_t)(sr + 1) * n + k];
+					}
+				}
+				shaftR.swap(tmpR);
+			}
+			for (size_t idx = 0; idx < shaftR.size(); idx++)
+			{
+				shaftR[idx] = max(shaftR[idx], legR[idx] + WELLINGTON_MIN_CLEARANCE + 0.001f);
+			}
+			for (int32 sr = 0; sr <= shaftRings; sr++)
+			{
+				for (size_t k = 0; k < n; k++)
+				{
+					float prev = shaftR[(size_t)sr * n + (k + n - 1) % n];
+					float cur = shaftR[(size_t)sr * n + k];
+					float next = shaftR[(size_t)sr * n + (k + 1) % n];
+					tmpR[(size_t)sr * n + k] = max(0.25f * prev + 0.50f * cur + 0.25f * next, legR[(size_t)sr * n + k] + WELLINGTON_MIN_CLEARANCE);
+				}
+			}
+			shaftR.swap(tmpR);
+
+			// Outgoing shaft slope at the ankle ring, for C1 continuity between the foot-to-ankle surface and the shaft
+			const float dzShaft0 = max(shaftSpan / (float)shaftRings, 0.005f);
+			std::vector<float> colSlope(n, 0.0f);
+			for (size_t k = 0; k < n; k++)
+			{
+				colSlope[k] = clamp((shaftR[n + k] - shaftR[k]) / dzShaft0, -0.35f, 0.35f);
+			}
+
+			// Build all rings (0..FOOT_RINGS for sole->ankle, FOOT_RINGS..totalRings for ankle->top) in foot-frame (x, y, z)
+			std::vector<Vec3> ringsFrame((size_t)(totalRings + 1) * n, Vec3{ 0, 0, 0 });
+			for (size_t k = 0; k < n; k++)
+			{
+				const Vec2 bXY = soleLoop[k];
+				const float z0 = soleZ[k];
+				const Vec2 aXY = centre + colDir[k] * shaftR[k];
+				const float dz = max(zAnkle - z0, 0.02f);
+				const Vec2 deltaP = aXY - bXY;
+				const float horiz = clamp(Length(deltaP) / 0.12f, 0.0f, 1.0f);
+				const float alpha0 = Lerp(1.15f, 2.15f, horiz);
+				const Vec2 t1XY = colDir[k] * (colSlope[k] * dz);
+
+				for (int32 r = 0; r <= FOOT_RINGS; r++)
+				{
+					float t = (float)r / (float)FOOT_RINGS;
+					float h = t * t * (3.0f - 2.0f * t);
+					float v = t + (alpha0 - 1.0f) * t * (1.0f - t) * (1.0f - t);
+					Vec2 pXY = bXY + deltaP * h + t1XY * (t * t * (t - 1.0f));
+					float archBoost = settings.toeCapArch * horiz * 4.0f * t * (1.0f - t) * (1.0f - t);
+					float pz = z0 + dz * v + archBoost;
+					ringsFrame[(size_t)r * n + k] = Vec3{ pXY.x, pXY.y, pz };
+				}
+				for (int32 sr = 1; sr <= shaftRings; sr++)
+				{
+					float zr = Lerp(zAnkle, zTop, (float)sr / (float)shaftRings);
+					Vec2 pXY = centre + colDir[k] * shaftR[(size_t)sr * n + k];
+					ringsFrame[(size_t)(FOOT_RINGS + sr) * n + k] = Vec3{ pXY.x, pXY.y, zr };
+				}
+			}
+
+			// Foot clearance pass: push the foot-to-ankle surface outward/upward in the (r, z) half-plane wherever any foot vertex comes too close
+			constexpr float WELLINGTON_FOOT_CLEARANCE = 0.005f;
+			auto applyFootClearance = [&](float targetClearance, bool smoothPush)
+			{
+				std::vector<float> pushR((size_t)(FOOT_RINGS + 1) * n, 0.0f);
+				std::vector<float> pushZ((size_t)(FOOT_RINGS + 1) * n, 0.0f);
+				for (const Vec3& pt : foot.points)
+				{
+					Vec2 qXY = foot.ToFrame(pt);
+					float qz = pt.z;
+					if (qz <= soleTopRef - 0.005f || qz >= zAnkle) continue;
+					Vec2 rel = qXY - centre;
+					float qr = Length(rel);
+					if (qr < 1.0e-4f) continue;
+					Vec2 qDir = rel * (1.0f / qr);
+
+					// Find the two adjacent columns bracketing qDir at mid-foot height
+					size_t bestK = 0;
+					float bestDot = -2.0f;
+					const size_t midRow = (size_t)(FOOT_RINGS / 2) * n;
+					for (size_t k = 0; k < n; k++)
+					{
+						Vec2 cRel{ ringsFrame[midRow + k].x - centre.x, ringsFrame[midRow + k].y - centre.y };
+						float cLen = Length(cRel);
+						if (cLen < 1.0e-6f) continue;
+						float d = Dot(cRel * (1.0f / cLen), qDir);
+						if (d > bestDot) { bestDot = d; bestK = k; }
+					}
+					size_t kPrev = (bestK + n - 1) % n;
+					size_t kNext = (bestK + 1) % n;
+					Vec2 prevRel{ ringsFrame[midRow + kPrev].x - centre.x, ringsFrame[midRow + kPrev].y - centre.y };
+					Vec2 nextRel{ ringsFrame[midRow + kNext].x - centre.x, ringsFrame[midRow + kNext].y - centre.y };
+					float dotPrev = Length(prevRel) > 1.0e-6f ? Dot(prevRel * (1.0f / Length(prevRel)), qDir) : -2.0f;
+					float dotNext = Length(nextRel) > 1.0e-6f ? Dot(nextRel * (1.0f / Length(nextRel)), qDir) : -2.0f;
+					size_t kOther = dotNext >= dotPrev ? kNext : kPrev;
+					float wOther = clamp((max(dotPrev, dotNext) + 1.0f) / max(bestDot + max(dotPrev, dotNext) + 2.0f, 1.0e-6f), 0.0f, 0.5f);
+					float wBest = 1.0f - wOther;
+
+					// Find closest segment along the interpolated 2D (r, z) profile of this column
+					int32 bestSeg = -1;
+					float bestDistSq = 1.0e9f;
+					float bestSigned = -1.0e9f;
+					Vec2 bestNormal{ 0, 1 };
+					for (int32 r = 0; r < FOOT_RINGS; r++)
+					{
+						auto sampleRZ = [&](int32 row) -> Vec2
+						{
+							const Vec3& pA = ringsFrame[(size_t)row * n + bestK];
+							const Vec3& pB = ringsFrame[(size_t)row * n + kOther];
+							float rx = pA.x * wBest + pB.x * wOther - centre.x;
+							float ry = pA.y * wBest + pB.y * wOther - centre.y;
+							float rz = pA.z * wBest + pB.z * wOther;
+							return Vec2{ sqrtf(rx * rx + ry * ry), rz };
+						};
+						Vec2 c0 = sampleRZ(r);
+						Vec2 c1 = sampleRZ(r + 1);
+						Vec2 seg = c1 - c0;
+						float segLenSq = Dot(seg, seg);
+						if (segLenSq < 1.0e-10f) continue;
+						float segLen = sqrtf(segLenSq);
+						float proj = clamp(Dot(Vec2{ qr, qz } - c0, seg) / segLenSq, 0.0f, 1.0f);
+						Vec2 closest = c0 + seg * proj;
+						Vec2 diff = Vec2{ qr, qz } - closest;
+						float dSq = Dot(diff, diff);
+						// Outward normal in (r, z) points toward +r and +z
+						Vec2 nOut{ seg.y / segLen, -seg.x / segLen };
+						if (nOut.x < 0.0f && nOut.y < 0.0f) nOut = -nOut;
+						if (dSq < bestDistSq)
+						{
+							bestDistSq = dSq;
+							bestSeg = r;
+							bestSigned = Dot(diff, nOut);
+							bestNormal = nOut;
+						}
+					}
+					if (bestSeg >= 0 && bestSigned > -targetClearance)
+					{
+						float need = clamp(bestSigned + targetClearance, 0.0f, 0.045f);
+						float pr = max(0.0f, bestNormal.x) * need;
+						float pz = max(0.0f, bestNormal.y) * need;
+						const int32 rows[2] = { bestSeg, bestSeg + 1 };
+						const size_t cols[2] = { bestK, kOther };
+						for (int32 ri = 0; ri < 2; ri++)
+						{
+							int32 rr = rows[ri];
+							if (rr <= 0 || rr >= FOOT_RINGS) continue;
+							for (int32 ci = 0; ci < 2; ci++)
+							{
+								size_t idx = (size_t)rr * n + cols[ci];
+								pushR[idx] = max(pushR[idx], pr);
+								pushZ[idx] = max(pushZ[idx], pz);
+							}
+						}
+					}
+				}
+
+				if (smoothPush)
+				{
+					std::vector<float> tmpPR(pushR.size(), 0.0f);
+					std::vector<float> tmpPZ(pushZ.size(), 0.0f);
+					for (int32 pass = 0; pass < 4; pass++)
+					{
+						for (int32 r = 1; r < FOOT_RINGS; r++)
+						{
+							for (size_t k = 0; k < n; k++)
+							{
+								size_t kL = (k + n - 1) % n;
+								size_t kR = (k + 1) % n;
+								size_t cIdx = (size_t)r * n + k;
+								tmpPR[cIdx] = 0.40f * pushR[cIdx] + 0.15f * (pushR[(size_t)r * n + kL] + pushR[(size_t)r * n + kR] + pushR[(size_t)(r - 1) * n + k] + pushR[(size_t)(r + 1) * n + k]);
+								tmpPZ[cIdx] = 0.40f * pushZ[cIdx] + 0.15f * (pushZ[(size_t)r * n + kL] + pushZ[(size_t)r * n + kR] + pushZ[(size_t)(r - 1) * n + k] + pushZ[(size_t)(r + 1) * n + k]);
+							}
+						}
+						pushR.swap(tmpPR);
+						pushZ.swap(tmpPZ);
+					}
+				}
+
+				for (int32 r = 1; r < FOOT_RINGS; r++)
+				{
+					for (size_t k = 0; k < n; k++)
+					{
+						size_t idx = (size_t)r * n + k;
+						if (pushR[idx] <= 0.0f && pushZ[idx] <= 0.0f) continue;
+						Vec2 rel{ ringsFrame[idx].x - centre.x, ringsFrame[idx].y - centre.y };
+						float rl = Length(rel);
+						Vec2 rDir = rl > 1.0e-6f ? rel * (1.0f / rl) : colDir[k];
+						ringsFrame[idx].x += rDir.x * pushR[idx];
+						ringsFrame[idx].y += rDir.y * pushR[idx];
+						ringsFrame[idx].z += pushZ[idx];
+					}
+				}
+			};
+			applyFootClearance(WELLINGTON_FOOT_CLEARANCE, true);
+			applyFootClearance(0.003f, false);
+
+			// Convert all rings to bind model space and emit one continuous UPPER_OUTER mesh from sole rim to top opening
+			std::vector<Vec3> ringsWorld((size_t)(totalRings + 1) * n, Vec3{ 0, 0, 0 });
+			for (size_t idx = 0; idx < ringsFrame.size(); idx++)
+			{
+				ringsWorld[idx] = foot.FromFrame(ringsFrame[idx].x, ringsFrame[idx].y, ringsFrame[idx].z);
+			}
+
+			for (int32 r = 0; r < totalRings; r++)
+			{
+				if (r == FOOT_RINGS) bootShaftStartCorner[side] = bindCorners.size();
+				for (size_t k = 0; k < n; k++)
+				{
+					size_t m = (k + 1) % n;
+					Vec3 a = ringsWorld[(size_t)r * n + k];
+					Vec3 b = ringsWorld[(size_t)r * n + m];
+					Vec3 c = ringsWorld[(size_t)(r + 1) * n + m];
+					Vec3 d = ringsWorld[(size_t)(r + 1) * n + k];
+					AddUpperQuad(a, b, c, d, side, UPPER_OUTER);
+				}
+			}
+			bootShaftEndCorner[side] = bindCorners.size();
+
+			// Separate folded AO collar rim at the top opening
+			BuildBootTopRim(foot, &ringsWorld[(size_t)totalRings * n], n, centre, side);
 		}
 
 		// Lifts the outer upper over the foot: the half-ellipse arch drops to the sole at the side edges, and the dome closes down to the sole rim at the
@@ -3784,6 +4209,12 @@ namespace Rococo::Apparel
 				BuildSandalStrap(side);
 				return;
 			}
+			if (settings.upperStyle == EShoeUpperStyle::Wellington)
+			{
+				collarLoop[side].clear();   // No ankle collar on a Wellington; skinning blends across wellingtonAnkleZ instead
+				BuildWellington(side);
+				return;
+			}
 			UpperGrid g;
 			BuildUpperGrid(foot, g);
 			collarPoly.clear();
@@ -4398,7 +4829,7 @@ namespace Rococo::Apparel
 					if (q.x < 0.02f) outward = outward - f.forward * (0.02f - q.x);
 					flip = Dot(fn, outward) < 0;
 				}
-				else if (grp == UPPER_OUTER && settings.upperStyle == EShoeUpperStyle::Boot)
+				else if (grp == UPPER_OUTER && (settings.upperStyle == EShoeUpperStyle::Boot || settings.upperStyle == EShoeUpperStyle::Wellington))
 				{
 					int32 sd = cornerFoot[tri] == 1 ? 1 : 0;
 					const FootGeometry& f = feet[sd];
@@ -4581,7 +5012,7 @@ namespace Rococo::Apparel
 					if (foot.footBone < 0 || foot.outline.size() < 3) continue;
 					Vec2 f = foot.ToFrame(q);
 					if (f.x < -0.06f || f.x > foot.Length() + 0.06f || fabsf(f.y) > 0.12f) continue;
-					float reach = settings.upperStyle == EShoeUpperStyle::Boot ? max(0.25f, settings.bootHeight + 0.08f) : 0.25f;
+					float reach = (settings.upperStyle == EShoeUpperStyle::Boot || settings.upperStyle == EShoeUpperStyle::Wellington) ? max(0.25f, settings.bootHeight + 0.08f) : 0.25f;
 					if (q.z > foot.lowestZ + reach) continue;
 					nearFoot[side].push_back((int32)v);
 				}
@@ -4608,6 +5039,22 @@ namespace Rococo::Apparel
 							float up = Maths::SmoothStep01((z - edgeZ + 0.004f) / 0.05f);
 							blend = max(blend, Lerp(max(blend, 0.6f), 1.0f, up));
 						}
+					}
+				}
+				else if (settings.upperStyle == EShoeUpperStyle::Wellington)
+				{
+					// The Wellington top rim and shaft follow the nearby leg skin, blending smoothly across the ankle so ankle flexion deforms cleanly
+					int32 sd = cornerFoot[c] == 1 ? 1 : 0;
+					if (cornerGroup[c] == UPPER_BEAD)
+					{
+						blend = 1.0f;
+					}
+					else
+					{
+						float zRef = wellingtonAnkleZ[sd];
+						float z = bindCorners[c].z;
+						float up = Maths::SmoothStep01((z - (zRef - 0.045f)) / 0.060f);
+						blend = max(blend, up);
 					}
 				}
 				if (blend <= 0.0f) continue;
@@ -5203,7 +5650,7 @@ namespace Rococo::Apparel
 				case UPPER_OUTER:
 				case UPPER_WALL:
 				{
-					if (s.group == UPPER_OUTER && settings.upperStyle == EShoeUpperStyle::Boot && IsBootShaftCorner(3 * t, s.side))
+					if (s.group == UPPER_OUTER && (settings.upperStyle == EShoeUpperStyle::Boot || settings.upperStyle == EShoeUpperStyle::Wellington) && IsBootShaftCorner(3 * t, s.side))
 					{
 						Vec3 outward = s.c - f.FromFrame(collarCentre[s.side].x, collarCentre[s.side].y, s.c.z);
 						want[t] = outward - f.up * Dot(outward, f.up);
@@ -5213,7 +5660,7 @@ namespace Rococo::Apparel
 					int32 u = nearestOf(t, INNER_BIT, 0.0f);
 					if (u >= 0 && Length(s.c - info[(size_t)u].c) < 0.006f && fabsf(Dot(s.front, NormalizeOr(s.c - info[(size_t)u].c, s.front))) > 0.5f) want[t] = s.c - info[(size_t)u].c;
 					else if (fabsf(Dot(s.front, f.up)) > 0.5f) want[t] = f.up;
-					else if (settings.upperStyle == EShoeUpperStyle::Boot)
+					else if (settings.upperStyle == EShoeUpperStyle::Boot || settings.upperStyle == EShoeUpperStyle::Wellington)
 					{
 						Vec3 outward = s.c - f.FromFrame(collarCentre[s.side].x, collarCentre[s.side].y, s.c.z);
 						want[t] = outward - f.up * Dot(outward, f.up);
@@ -5679,6 +6126,28 @@ namespace Rococo::Apparel
 			return extraLift;
 		}
 
+		void BendFeetAtAnkle(Dolls::Skinning::ISkeletonPose& dollPose, Degrees bend) override
+		{
+			if (!isBuilt) return;
+			float degrees = clamp(bend.degrees, -90.0f, 90.0f);
+			if (fabsf(degrees) < 1.0e-4f) return;
+			// Right-handed about +lateral pitches the toes down, so lifting the toes is a negative turn
+			float radians = -Radians(Degrees{ degrees });
+			int32 boneCount = dollPose.BoneCount();
+			for (int32 side = 0; side < 2; side++)
+			{
+				const FootGeometry& f = feet[side];
+				if (f.footBone < 0 || f.footBone >= boneCount || f.outline.size() < 3) continue;
+				// About the ankle joint, where the foot bone has its origin now, so the leg above stays where it is
+				Matrix4x4 current = dollPose.GetBoneWorld(f.footBone);
+				Matrix4x4 rotated = Maths::Kinematics::RotationAboutAxis(f.lateral, radians) * current;
+				rotated.SetPosition(current.GetPosition());
+				Matrix4x4 existing = Matrix4x4::Identity();
+				if (!dollPose.TryGetIKCorrection(f.footBone, OUT existing)) existing = Matrix4x4::Identity();
+				dollPose.SetIKCorrection(f.footBone, existing * InvertMatrix(current) * rotated);
+			}
+		}
+
 		// Foot triangles of the body hidden by a closed shoe, or foot and lower leg triangles hidden by a boot: triangles weighted mostly to a foot or its toes, below the collar entrance.
 		// Open-toe shoes leave the toes in front of the cutout visible. Sole only and sandals hide nothing.
 		void ComputeHiddenFootTriangles(const Dolls::Geometry::ISubModel& subModel)
@@ -5689,7 +6158,7 @@ namespace Rococo::Apparel
 			int32 triangleCount = 0;
 			for (int32 s = 0; s < lod.GetSectionCount(); s++) triangleCount += (int32)lod.GetSection(s).GetTriangleArray().nElements;
 			hiddenFootTriangles.assign((size_t)triangleCount, 0);
-			const bool boot = settings.upperStyle == EShoeUpperStyle::Boot;
+			const bool boot = settings.upperStyle == EShoeUpperStyle::Boot || settings.upperStyle == EShoeUpperStyle::Wellington;
 			if (settings.upperStyle != EShoeUpperStyle::Shoe && settings.upperStyle != EShoeUpperStyle::OpenToe && !boot) return;
 
 			auto bones = subModel.GetBoneArray();
@@ -6205,6 +6674,7 @@ namespace Rococo::Apparel
 			cornerAO.clear();
 			collarSegments.clear();
 			bootShaftStartCorner[0] = bootShaftStartCorner[1] = 0;
+			wellingtonAnkleZ[0] = wellingtonAnkleZ[1] = 0.0f;
 			bootShaftEndCorner[0] = bootShaftEndCorner[1] = 0;
 			hiddenFootTriangles.clear();
 			posedCorners.clear();
