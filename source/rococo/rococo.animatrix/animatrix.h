@@ -430,6 +430,10 @@ namespace Rococo::Animatrix
 		float bootHeight = 0.22f;
 		bool hasHeelSlope = false;     // True if (Clothing ...) gave HeelSlope
 		float heelSlope = 15.0f;       // 5 to 45 degrees, foot slope for Heeled-Shoe
+		bool hasWellingtonToeCap = false; // True if (Clothing ...) gave WellingtonToeCap
+		bool wellingtonToeCap = false;
+		bool hasWellingtonToeCapThickness = false; // True if (Clothing ...) gave WellingtonToeCapThickness
+		float wellingtonToeCapThickness = 0.002f;
 		bool hasShirtBoning = false;   // True if (Clothing ...) gave ShirtBoning
 		EShirtBoning shirtBoning = EShirtBoning::None;
 	};
@@ -988,6 +992,7 @@ namespace Rococo::Animatrix
 		Apparel::ShoeMeshDiagnostics diagnostics;
 		Apparel::ShoeTrianglePick pick;   // The shoe triangle picked by a clean left click, pick.hit false when none is picked
 		bool paintMode = false;
+		Apparel::EShoePaintFillMode paintFillMode = Apparel::EShoePaintFillMode::Triangle;
 		RGBAb paintColour{ 212, 52, 52, 255 };
 		int32 paintedTriangleCount = 0;
 		float footBendDegrees = 0;        // The bend of the feet relative to the legs at the ankles, degrees, positive toes up
@@ -1028,6 +1033,7 @@ namespace Rococo::Animatrix
 		virtual bool PickRay(cr_vec3 worldRayOrigin, cr_vec3 worldRayDir, OUT Apparel::ShoeTrianglePick& pick) = 0;
 		virtual void ClearPick() = 0;
 		virtual void SetPaintedTriangles(const Apparel::TriangleColourOverride* overrides, int32 count) = 0;
+		[[nodiscard]] virtual int32 CollectPaintFillTriangles(int32 seedTriangle, Apparel::EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const = 0;
 
 		virtual void GetTelemetry(OUT ShoeDesignTelemetry& telemetry) const = 0;
 		virtual void Free() = 0;
@@ -1324,6 +1330,7 @@ namespace Rococo::Animatrix
 		ShoeToeCapQuartic,    // Toe-cap geometry algorithms for closed shoes and boots
 		ShoeToeCapConcentric,
 		ShoeMatchFootTop,     // Shape the toe cap of a closed shoe or boot from the top of the foot mesh over the toes
+		ShoeWellingtonToeCap, // Toggle the extruded front toe cap with boned seams on the Wellington
 		ModeShoeDesign,
 		ShoeViewReset,
 		ShoeLegOpaque,
@@ -1374,7 +1381,11 @@ namespace Rococo::Animatrix
 		ShirtBoningDiamond,
 		PainterModeSelect,
 		PainterModePaint,
-		PainterClearAll
+		PainterClearAll,
+		PainterFillTriangle,
+		PainterFillQuad,
+		PainterFillRing,
+		PainterFillColumn
 	};
 
 	// The values the panel's sliders set
@@ -1410,7 +1421,8 @@ namespace Rococo::Animatrix
 		ShoeToeCapArch = 27,     // -0.02 to 0.06 m, the extra lift of the toe cap of a closed shoe or boot, as a Dutch clog
 		ShoeHeelSlope = 28,      // 5 to 45 degrees, the foot slope of a Heeled-Shoe from heel down to ball
 		ShoeFootBend = 29,       // -50 to 30 degrees, the Shoe Design stage: the bend of the feet relative to the legs at the ankles, positive toes up
-		Count = 30
+		ShoeWellingtonToeCapThickness = 30, // 0.001 to 0.003 m (1 to 3 mm), extrusion depth of the Wellington front toe cap
+		Count = 31
 	};
 
 	// The name and the hint of a slider of a setting, as the panel and its floating hint box show them. Throws if the setting is out of range

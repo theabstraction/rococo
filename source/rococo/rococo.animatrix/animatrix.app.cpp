@@ -21,6 +21,7 @@
 #include <math.h>
 #include <mutex>
 #include <vector>
+#include <unordered_map>
 #include <stdarg.h>
 #include <string.h>
 
@@ -153,6 +154,14 @@ namespace
 		bool isShoePress = false;
 		Vec2i shoePressPos{ 0, 0 };
 		int32 shoePressTravel = 0;
+
+		// Shoe Design mesh painter state (view state, synced across all stages via SetPaintedTriangles)
+		bool paintMode = false;
+		Apparel::EShoePaintFillMode shoePaintFillMode = Apparel::EShoePaintFillMode::Triangle;
+		RGBAb paintColour{ 212, 52, 52, 255 };
+		std::unordered_map<int32, RGBAb> paintedTriangles[(int32)Apparel::EGarmentPaintTarget::Count];
+		bool isLeftPainting = false;
+		bool isMiddleErasing = false;
 
 		// The skinning of her face, fetched from the stage once and kept for all the nodes, and for every draw, hover and pick, until the pose can have changed: the stage is updated, the doll or its config reloads or the mode changes.
 		// Fetching it for each node copied every bone matrix of her face again and again
@@ -601,6 +610,8 @@ namespace
 			live.clothing.upperStyle = clothingTelemetry.soles.upperStyle;
 			live.clothing.bootHeight = clothingTelemetry.soles.bootHeight;
 			live.clothing.heelSlope = clothingTelemetry.soles.heelSlope;
+			live.clothing.wellingtonToeCap = clothingTelemetry.soles.wellingtonToeCap;
+			live.clothing.wellingtonToeCapThickness = clothingTelemetry.soles.wellingtonToeCapThickness;
 			live.clothing.cloth = clothStage->ClothGloss();
 		}
 
@@ -628,6 +639,8 @@ namespace
 			if (config.clothing.hasUpperStyle) soles.upperStyle = config.clothing.upperStyle;
 			if (config.clothing.hasBootHeight) soles.bootHeight = config.clothing.bootHeight;
 			if (config.clothing.hasHeelSlope) soles.heelSlope = config.clothing.heelSlope;
+			if (config.clothing.hasWellingtonToeCap) soles.wellingtonToeCap = config.clothing.wellingtonToeCap;
+			if (config.clothing.hasWellingtonToeCapThickness) soles.wellingtonToeCapThickness = config.clothing.wellingtonToeCapThickness;
 			stage->SetSolesSettings(soles);
 			weaponStage->SetSolesSettings(soles);
 			clothStage->SetSolesSettings(soles);
@@ -971,6 +984,10 @@ namespace
 			gui->UpdateClothPage(ct);
 			ShoeDesignTelemetry st;
 			shoeStage->GetTelemetry(st);
+			st.paintMode = paintMode;
+			st.paintFillMode = shoePaintFillMode;
+			st.paintColour = paintColour;
+			st.paintedTriangleCount = (int32)paintedTriangles[(int32)Apparel::EGarmentPaintTarget::Shoes].size();
 			gui->UpdateShoeDesignPage(st);
 			for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++)
 			{
@@ -1244,6 +1261,18 @@ namespace
 				shoeStage->SetSolesSettings(s);
 			}
 			break;
+			case EAnimatrixAction::ShoeWellingtonToeCap:
+			{
+				StageTelemetry t{};
+				stage->GetTelemetry(t);
+				ShoeSettings s = t.soles;
+				s.wellingtonToeCap = !s.wellingtonToeCap;
+				stage->SetSolesSettings(s);
+				weaponStage->SetSolesSettings(s);
+				clothStage->SetSolesSettings(s);
+				shoeStage->SetSolesSettings(s);
+			}
+			break;
 			case EAnimatrixAction::ToggleStageSoles:
 				{
 					StageTelemetry t{};
@@ -1499,6 +1528,23 @@ namespace
 			case EAnimatrixAction::MakeoverPrevious: CycleMakeover(-1); break;
 			case EAnimatrixAction::MakeoverSaveNew: SaveFace(true); break;
 			case EAnimatrixAction::ResetWalk: ResetWalk(); break;
+			case EAnimatrixAction::PainterModeSelect:
+				paintMode = false;
+				isLeftPainting = false;
+				isMiddleErasing = false;
+				break;
+			case EAnimatrixAction::PainterModePaint:
+				paintMode = true;
+				shoeStage->ClearPick();
+				break;
+			case EAnimatrixAction::PainterClearAll:
+				paintedTriangles[(int32)Apparel::EGarmentPaintTarget::Shoes].clear();
+				SyncPaintedTriangles(Apparel::EGarmentPaintTarget::Shoes);
+				break;
+			case EAnimatrixAction::PainterFillTriangle: shoePaintFillMode = Apparel::EShoePaintFillMode::Triangle; break;
+			case EAnimatrixAction::PainterFillQuad:     shoePaintFillMode = Apparel::EShoePaintFillMode::Quad; break;
+			case EAnimatrixAction::PainterFillRing:     shoePaintFillMode = Apparel::EShoePaintFillMode::Ring; break;
+			case EAnimatrixAction::PainterFillColumn:   shoePaintFillMode = Apparel::EShoePaintFillMode::Column; break;
 			case EAnimatrixAction::TogglePanel: gui->SetPanelCollapsed(!gui->IsPanelCollapsed()); UpdateHighlight(); break;
 			default: break;
 			}
@@ -1599,9 +1645,78 @@ namespace
 			ApplyShirtSettings(s);
 		}
 
+		void SyncPaintedTriangles(Apparel::EGarmentPaintTarget target)
+		{
+			const auto& map = paintedTriangles[(int32)target];
+			std::vector<Apparel::TriangleColourOverride> list;
+			list.reserve(map.size());
+			for (const auto& kv : map)
+			{
+				Apparel::TriangleColourOverride ov;
+				ov.triangleIndex = kv.first;
+				ov.colour = kv.second;
+				list.push_back(ov);
+			}
+			const Apparel::TriangleColourOverride* data = list.empty() ? nullptr : list.data();
+			int32 count = (int32)list.size();
+			stage->SetPaintedTriangles(target, data, count);
+			weaponStage->SetPaintedTriangles(target, data, count);
+			clothStage->SetPaintedTriangles(target, data, count);
+			if (target == Apparel::EGarmentPaintTarget::Shoes)
+			{
+				shoeStage->SetPaintedTriangles(data, count);
+			}
+			else
+			{
+				for (int32 i = 0; i < (int32)Apparel::EGarmentStudioKind::Count; i++)
+				{
+					garmentStages[i]->SetPaintedTriangles(target, data, count);
+				}
+			}
+		}
+
+		void ApplyShoePaintAt(Vec2i cursor, bool restoreDefault)
+		{
+			Apparel::ShoeTrianglePick pick;
+			if (!shoeStage->PickAt(cursor, OUT pick) || !pick.hit) return;
+			static constexpr int32 MAX_FILL_TRIS = 4096;
+			int32 tris[MAX_FILL_TRIS];
+			int32 count = shoeStage->CollectPaintFillTriangles(pick.triangleIndex, shoePaintFillMode, OUT tris, MAX_FILL_TRIS);
+			if (count <= 0) return;
+
+			auto& map = paintedTriangles[(int32)Apparel::EGarmentPaintTarget::Shoes];
+			bool changed = false;
+			for (int32 i = 0; i < count; i++)
+			{
+				int32 tri = tris[i];
+				if (restoreDefault)
+				{
+					if (map.erase(tri) > 0) changed = true;
+				}
+				else
+				{
+					auto it = map.find(tri);
+					if (it == map.end() || it->second.red != paintColour.red || it->second.green != paintColour.green || it->second.blue != paintColour.blue)
+					{
+						map[tri] = paintColour;
+						changed = true;
+					}
+				}
+			}
+			if (changed)
+			{
+				SyncPaintedTriangles(Apparel::EGarmentPaintTarget::Shoes);
+			}
+		}
+
 		void SetClothingColour(int32 part, RGBAb colour) override
 		{
 			RGBAb rgb(colour.red, colour.green, colour.blue, 255);
+			if (part == 6)
+			{
+				paintColour = rgb;
+				return;
+			}
 			if (part == 5)
 			{
 				StageTelemetry t{};
@@ -1682,6 +1797,7 @@ namespace
 			case EAnimatrixSetting::BootHeight:
 			case EAnimatrixSetting::ShoeToeCapArch:
 			case EAnimatrixSetting::ShoeHeelSlope:
+			case EAnimatrixSetting::ShoeWellingtonToeCapThickness:
 			case EAnimatrixSetting::SoleGloss:
 			case EAnimatrixSetting::UpperGloss:
 			{
@@ -1691,10 +1807,11 @@ namespace
 				if (setting == EAnimatrixSetting::SoleHeight) s.soleHeight = clamp(value, 0.005f, 0.05f);
 				else if (setting == EAnimatrixSetting::SoleToeRise) s.toeRise = clamp(value, 0.0f, 0.03f);
 				else if (setting == EAnimatrixSetting::SoleHeelElevation) s.heelElevation = clamp(value, 0.0f, 0.03f);
-					else if (setting == EAnimatrixSetting::ShoeCollarHeight) s.collarHeight = clamp(value, 0.02f, 0.12f);
+				else if (setting == EAnimatrixSetting::ShoeCollarHeight) s.collarHeight = clamp(value, 0.02f, 0.12f);
 				else if (setting == EAnimatrixSetting::BootHeight) s.bootHeight = clamp(value, 0.08f, 0.42f);
 				else if (setting == EAnimatrixSetting::ShoeToeCapArch) s.toeCapArch = clamp(value, -0.02f, 0.06f);
 				else if (setting == EAnimatrixSetting::ShoeHeelSlope) s.heelSlope = clamp(value, 5.0f, 45.0f);
+				else if (setting == EAnimatrixSetting::ShoeWellingtonToeCapThickness) s.wellingtonToeCapThickness = clamp(value, 0.001f, 0.003f);
 				else if (setting == EAnimatrixSetting::SoleGloss) s.soleGloss = clamp(value, 0.0f, 1.0f);
 				else s.upperGloss = clamp(value, 0.0f, 1.0f);
 				stage->SetSolesSettings(s);
@@ -2560,6 +2677,15 @@ namespace
 
 			UpdateHighlight();
 
+			if (me.HasFlag(MouseEvent::LUp))
+			{
+				isLeftPainting = false;
+			}
+			if (me.HasFlag(MouseEvent::MUp))
+			{
+				isMiddleErasing = false;
+			}
+
 			// A left press in the Shoe Design viewport ends on the release wherever it is, even over the panel or after the mode changed, so a later release cannot pick
 			if (me.HasFlag(MouseEvent::LUp) && isShoePress)
 			{
@@ -2583,7 +2709,32 @@ namespace
 				isDragging = true;
 			}
 
-			if ((mode == EAnimatrixMode::ShoeDesign || IsGarmentMode(mode)) && me.HasFlag(MouseEvent::LDown) && !isOverPanel)
+			if (mode == EAnimatrixMode::ShoeDesign && !isOverPanel)
+			{
+				if (me.HasFlag(MouseEvent::MDown))
+				{
+					isMiddleErasing = true;
+					ApplyShoePaintAt(me.cursorPos, true);
+				}
+				else if (isMiddleErasing)
+				{
+					ApplyShoePaintAt(me.cursorPos, true);
+				}
+			}
+
+			if (mode == EAnimatrixMode::ShoeDesign && paintMode)
+			{
+				if (me.HasFlag(MouseEvent::LDown) && !isOverPanel)
+				{
+					isLeftPainting = true;
+					ApplyShoePaintAt(me.cursorPos, false);
+				}
+				else if (isLeftPainting && !isOverPanel)
+				{
+					ApplyShoePaintAt(me.cursorPos, false);
+				}
+			}
+			else if ((mode == EAnimatrixMode::ShoeDesign || IsGarmentMode(mode)) && me.HasFlag(MouseEvent::LDown) && !isOverPanel)
 			{
 				isShoePress = true;
 				shoePressPos = me.cursorPos;

@@ -100,6 +100,16 @@ namespace Rococo::Apparel
 		Count = 3
 	};
 
+	// Fill mode for the Shoe Design mesh painter
+	enum class EShoePaintFillMode : int32
+	{
+		Triangle = 0,
+		Quad = 1,
+		Ring = 2,
+		Column = 3,
+		Count = 4
+	};
+
 	struct ShirtSettings
 	{
 		EGarmentColour bodyColour = EGarmentColour::MatchBodice;   // MatchBodice = default wool grey
@@ -165,6 +175,8 @@ namespace Rococo::Apparel
 		float toeCapArch = 0.0f;       // Dutch clog toe cap: extra vertical lift of the toe cap, -0.02 to 0.06 m. Positive raises a rounded toe, negative lowers it
 		bool matchFootTop = false;     // Dutch clog toe cap: shape the toe cap from the top of the foot mesh over the toes, plus the upper clearance. toeCapArch is added on top
 		float heelSlope = 15.0f;       // Heeled-Shoe: foot slope angle from the heel down to the ball, 5 to 45 degrees
+		bool wellingtonToeCap = false;           // Wellington: extrude a front toe cap with boned seams
+		float wellingtonToeCapThickness = 0.002f; // Wellington toe cap extrusion thickness, 0.001 to 0.003 m (1 to 3 mm)
 	};
 
 	struct TrousersSettings
@@ -304,6 +316,9 @@ namespace Rococo::Apparel
 		// by bend about the foot's lateral axis, positive lifting the toes (dorsiflexion) and negative pointing them down (plantarflexion). 0 does nothing.
 		// Adds to any IK correction already on the foot bone, such as the heel pitch. The caller marks the palette stale and poses the shoes again afterwards
 		virtual void BendFeetAtAnkle(Dolls::Skinning::ISkeletonPose& pose, Degrees bend) = 0;
+		// Moves the ball bones of feet pitched for a heeled shoe back along the foot, by how far pitching the foot about the ball on the floor carried the ball joint forward,
+		// so the toes stay over the front of the sole instead of moving past it and sinking into it. Call it after the feet were pitched, by PoseBindFeetForHeel or by the walker. Does nothing for flat styles
+		virtual void SeatHeeledToes(Dolls::Skinning::ISkeletonPose& pose) const = 0;
 		// The mesh as posed last, or in the bind pose when it has not been posed since it was built or its appearance changed.
 		// Both sides of every triangle, front then back. positions and normals: count corners. uvs, isUpper (1 upper, 0 sole), gloss and ao: count corners
 		virtual void GetDrawMesh(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT int32& count) const = 0;
@@ -328,6 +343,8 @@ namespace Rococo::Apparel
 		virtual void PickTriangle(cr_vec3 rayOrigin, cr_vec3 rayDir, const EShoeLayerRenderMode* layerModes, OUT ShoeTrianglePick& pick) const = 0;
 		// Per-triangle colour overrides (single-sided triangle indices matching PickTriangle::triangleIndex). Null or count <= 0 clears overrides
 		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
+		// Expands a picked shoe triangle into the set of triangle indices for the given paint fill mode (Triangle, Quad, Ring, or Column)
+		[[nodiscard]] virtual int32 CollectPaintFillTriangles(int32 seedTriangle, EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const = 0;
 		virtual void Clear() = 0;
 		virtual void Free() = 0;
 	};

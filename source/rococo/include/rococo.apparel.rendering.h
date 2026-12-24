@@ -272,6 +272,7 @@ namespace Rococo::Apparel
 		virtual void SetHighlightedTriangle(int32 triangleIndex) = 0;
 		virtual void ClearHighlightedTriangle() = 0;
 		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
+		[[nodiscard]] virtual int32 CollectPaintFillTriangles(int32 seedTriangle, EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const = 0;
 		// World-space centre and length of the focused foot (left foot, or fallback origin) for close-up camera framing
 		virtual void GetFocusFoot(OUT Vec3& outCentre, OUT float& outLength) const = 0;
 		[[nodiscard]] virtual float SoleLift() const = 0;

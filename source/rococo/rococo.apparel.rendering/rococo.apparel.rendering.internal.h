@@ -82,6 +82,8 @@ namespace Rococo::Apparel
 		[[nodiscard]] virtual Components::ROID EntityId() const = 0;
 		[[nodiscard]] virtual float SoleLift() const = 0;
 		[[nodiscard]] virtual float PoseBindFeetForHeel(Dolls::Skinning::ISkeletonPose& pose) const = 0;
+		// IShoeGeometry.SeatHeeledToes
+		virtual void SeatHeeledToes(Dolls::Skinning::ISkeletonPose& pose) const = 0;
 		virtual void Create(const DollDresserBinding& binding, const ShoeSettings& settings) = 0;
 		// Takes the colours and gloss of the settings on the existing soles, without building them again
 		virtual void SetAppearance(const ShoeSettings& settings) = 0;
@@ -153,6 +155,10 @@ namespace Rococo::Apparel
 
 		// covered marks the LOD 0 body triangles to hide, in the order BuildCoveredBodySkin takes them, or null when nothing is covered
 		virtual void Sync(const DollDresserBinding& binding, const uint8* covered, int32 coveredCount) = 0;
+
+		// Shoe Design: rebuilds the covered mesh with its corners skinned on the CPU by the body's current pose, and drawn without skinning,
+		// so the studio shows the posed legs even where the skinned draw would show the bind pose. Sync puts the skinned covered mesh back
+		virtual void BakePosedBody(const DollDresserBinding& binding, const uint8* covered, int32 coveredCount) = 0;
 
 		// Puts the body's own mesh back, if the covered mesh is on it
 		virtual void Restore(Components::ROID bodyId) = 0;

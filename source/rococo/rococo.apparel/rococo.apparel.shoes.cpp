@@ -353,7 +353,17 @@ namespace Rococo::Apparel
 		std::vector<int32> cornerFoot;   // 0 left, 1 right, per corner
 		std::vector<uint8> cornerUpper;  // 1 for the upper, 0 for the sole, per corner
 		std::vector<uint8> cornerGroup;  // Surface group for smooth normals, per corner
+		std::vector<uint8> cornerBoningGroup; // Boned-seam normal split sub-group (0 = default smooth, 1 = Wellington toe cap face, 2..5 = toe cap risers/lip)
 		std::vector<float> cornerGloss;  // Per corner
+		struct TriangleGridTag
+		{
+			int32 quadId = -1;
+			int32 ringId = -1;
+			int32 colId = -1;
+			int32 footSide = 0;
+		};
+		std::vector<TriangleGridTag> triGridTags;
+		int32 nextQuadId = 0;
 		std::vector<uint8> hiddenFootTriangles;
 		std::vector<Vec3> posedCorners;
 		std::vector<Vec3> posedNormals;
@@ -401,6 +411,60 @@ namespace Rococo::Apparel
 					}
 				}
 			}
+		}
+
+		int32 CollectPaintFillTriangles(int32 seedTriangle, EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const override
+		{
+			int32 totalTris = (int32)(bindCorners.size() / 3);
+			if (!isBuilt || !outTriangles || maxOut <= 0 || seedTriangle < 0 || seedTriangle >= totalTris) return 0;
+			if (fillMode == EShoePaintFillMode::Triangle || seedTriangle >= (int32)triGridTags.size())
+			{
+				outTriangles[0] = seedTriangle;
+				return 1;
+			}
+
+			const TriangleGridTag& seed = triGridTags[(size_t)seedTriangle];
+			int32 written = 0;
+			int32 tagCount = (int32)triGridTags.size();
+
+			if (fillMode == EShoePaintFillMode::Ring && seed.ringId >= 0)
+			{
+				for (int32 t = 0; t < tagCount && written < maxOut; t++)
+				{
+					if (triGridTags[(size_t)t].footSide == seed.footSide && triGridTags[(size_t)t].ringId == seed.ringId)
+					{
+						outTriangles[written++] = t;
+					}
+				}
+				return written;
+			}
+
+			if (fillMode == EShoePaintFillMode::Column && seed.colId >= 0)
+			{
+				for (int32 t = 0; t < tagCount && written < maxOut; t++)
+				{
+					if (triGridTags[(size_t)t].footSide == seed.footSide && triGridTags[(size_t)t].colId == seed.colId)
+					{
+						outTriangles[written++] = t;
+					}
+				}
+				return written;
+			}
+
+			if (seed.quadId >= 0)
+			{
+				for (int32 t = 0; t < tagCount && written < maxOut; t++)
+				{
+					if (triGridTags[(size_t)t].quadId == seed.quadId)
+					{
+						outTriangles[written++] = t;
+					}
+				}
+				return written;
+			}
+
+			outTriangles[0] = seedTriangle;
+			return 1;
 		}
 
 		void BuildDrawAttributes() const
@@ -903,12 +967,47 @@ namespace Rococo::Apparel
 			for (int32 k = 0; k < 3; k++) { bindNormals.push_back(n); cornerFoot.push_back(side); cornerUpper.push_back(1); cornerGroup.push_back(group); }
 			cornerUVs.push_back(Vec2{ 0, 0 }); cornerUVs.push_back(Vec2{ 1, 0 }); cornerUVs.push_back(Vec2{ 0, 1 });
 			cornerAO.resize(bindCorners.size(), 1.0f);
+			cornerBoningGroup.resize(bindCorners.size(), 0);
+			triGridTags.resize(bindCorners.size() / 3);
+			triGridTags.back().footSide = side;
 		}
 
 		void AddUpperQuad(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d, int32 side, uint8 group)
 		{
 			AddUpperTriangle(a, b, c, side, group);
 			AddUpperTriangle(a, c, d, side, group);
+			int32 qid = nextQuadId++;
+			size_t triCount = triGridTags.size();
+			if (triCount >= 2)
+			{
+				triGridTags[triCount - 2].quadId = qid;
+				triGridTags[triCount - 1].quadId = qid;
+			}
+		}
+
+		void TagLastQuad(int32 side, int32 ringId, int32 colId)
+		{
+			size_t triCount = triGridTags.size();
+			if (triCount < 2) return;
+			for (size_t i = triCount - 2; i < triCount; i++)
+			{
+				triGridTags[i].footSide = side;
+				triGridTags[i].ringId = ringId;
+				triGridTags[i].colId = colId;
+			}
+		}
+
+		void SetLastQuadBoning(uint8 boningGroup, const Vec3* refOutward = nullptr)
+		{
+			size_t n = bindCorners.size();
+			if (n < 6) return;
+			if (cornerBoningGroup.size() < n) cornerBoningGroup.resize(n, 0);
+			for (size_t c = n - 6; c < n; c++) cornerBoningGroup[c] = boningGroup;
+			if (refOutward)
+			{
+				if (beadRefs.size() < n) beadRefs.resize(n, Vec3{ 0, 0, 1 });
+				for (size_t c = n - 6; c < n; c++) beadRefs[c] = *refOutward;
+			}
 		}
 
 		// ---- Smooth upper edges: the grid cells are clipped along analytic curves in (u, s), so collar, strap and toe edges are smooth polylines ----
@@ -2326,20 +2425,158 @@ namespace Rococo::Apparel
 				ringsWorld[idx] = foot.FromFrame(ringsFrame[idx].x, ringsFrame[idx].y, ringsFrame[idx].z);
 			}
 
+			// Optional Wellington front toe cap: 1 to 3 mm outward extrusion of the front toe-box quads with watertight boned seams
+			constexpr int32 WELLINGTON_TOE_CAP_RINGS = 6;
+			const int32 toeCapRings = min(WELLINGTON_TOE_CAP_RINGS, FOOT_RINGS - 2);
+			std::vector<uint8> colInCap(n, 0);
+			std::vector<Vec3> ringsCapWorld;
+			bool hasToeCap = false;
+			if (settings.wellingtonToeCap && toeCapRings >= 2)
+			{
+				const float toeCapXCut = 0.70f * length;
+				int32 capColCount = 0;
+				for (size_t k = 0; k < n; k++)
+				{
+					if (soleLoop[k].x >= toeCapXCut)
+					{
+						colInCap[k] = 1;
+						capColCount++;
+					}
+				}
+				if (capColCount >= 2 && (size_t)capColCount < n)
+				{
+					hasToeCap = true;
+					const float capThick = clamp(settings.wellingtonToeCapThickness, 0.001f, 0.003f);
+					std::vector<Vec3> vertNrm((size_t)(toeCapRings + 1) * n, Vec3{ 0, 0, 0 });
+					for (int32 r = 0; r < toeCapRings + 1 && r < totalRings; r++)
+					{
+						for (size_t k = 0; k < n; k++)
+						{
+							size_t m = (k + 1) % n;
+							const Vec3& qa = ringsWorld[(size_t)r * n + k];
+							const Vec3& qb = ringsWorld[(size_t)r * n + m];
+							const Vec3& qc = ringsWorld[(size_t)(r + 1) * n + m];
+							const Vec3& qd = ringsWorld[(size_t)(r + 1) * n + k];
+							Vec3 qn = Cross(qb - qa, qc - qa) + Cross(qc - qa, qd - qa);
+							Vec3 qUnit = NormalizeOr(qn, foot.up, 0.0f);
+							bool flipQ = false;
+							if (fabsf(Dot(qUnit, foot.up)) > 0.5f)
+							{
+								flipQ = Dot(qn, foot.up) < 0.0f;
+							}
+							else
+							{
+								Vec3 qMid = (qa + qb + qc + qd) * 0.25f;
+								Vec3 qOut = qMid - foot.FromFrame(centre.x, centre.y, qMid.z);
+								qOut = qOut - foot.up * Dot(qOut, foot.up);
+								flipQ = Dot(qn, qOut) < 0.0f;
+							}
+							if (flipQ) qn = -qn;
+							vertNrm[(size_t)r * n + k] = vertNrm[(size_t)r * n + k] + qn;
+							vertNrm[(size_t)r * n + m] = vertNrm[(size_t)r * n + m] + qn;
+							if (r + 1 <= toeCapRings)
+							{
+								vertNrm[(size_t)(r + 1) * n + m] = vertNrm[(size_t)(r + 1) * n + m] + qn;
+								vertNrm[(size_t)(r + 1) * n + k] = vertNrm[(size_t)(r + 1) * n + k] + qn;
+							}
+						}
+					}
+
+					ringsCapWorld.resize((size_t)(toeCapRings + 1) * n, Vec3{ 0, 0, 0 });
+					for (int32 r = 0; r <= toeCapRings; r++)
+					{
+						for (size_t k = 0; k < n; k++)
+						{
+							size_t idx = (size_t)r * n + k;
+							Vec3 fallbackOut = foot.forward * colDir[k].x + foot.lateral * colDir[k].y;
+							Vec3 vn = NormalizeOr(vertNrm[idx], fallbackOut, 0.0f);
+							if (r == 0)
+							{
+								// Keep the bottom rim of the toe cap flush with the sole top rather than pushing down into the sole
+								Vec3 horizN = vn - foot.up * Dot(vn, foot.up);
+								vn = NormalizeOr(horizN, fallbackOut, 0.0f);
+							}
+							ringsCapWorld[idx] = ringsWorld[idx] + vn * capThick;
+						}
+					}
+				}
+			}
+
 			for (int32 r = 0; r < totalRings; r++)
 			{
 				if (r == FOOT_RINGS) bootShaftStartCorner[side] = bindCorners.size();
 				for (size_t k = 0; k < n; k++)
 				{
 					size_t m = (k + 1) % n;
-					Vec3 a = ringsWorld[(size_t)r * n + k];
-					Vec3 b = ringsWorld[(size_t)r * n + m];
-					Vec3 c = ringsWorld[(size_t)(r + 1) * n + m];
-					Vec3 d = ringsWorld[(size_t)(r + 1) * n + k];
+					const bool isCap = hasToeCap && r < toeCapRings && colInCap[k] != 0;
+					const auto& src = isCap ? ringsCapWorld : ringsWorld;
+					Vec3 a = src[(size_t)r * n + k];
+					Vec3 b = src[(size_t)r * n + m];
+					Vec3 c = src[(size_t)(r + 1) * n + m];
+					Vec3 d = src[(size_t)(r + 1) * n + k];
 					AddUpperQuad(a, b, c, d, side, UPPER_OUTER);
+					if (isCap) SetLastQuadBoning(1);
+					TagLastQuad(side, r, (int32)k);
 				}
 			}
 			bootShaftEndCorner[side] = bindCorners.size();
+
+			if (hasToeCap)
+			{
+				// Watertight boned-seam riser walls and bottom lip around the extruded toe cap (zero slits, split normals across seams)
+				for (size_t k = 0; k < n; k++)
+				{
+					if (!colInCap[k]) continue;
+					size_t m = (k + 1) % n;
+					// Top boned-seam riser wall at r = toeCapRings
+					{
+						Vec3 a = ringsWorld[(size_t)toeCapRings * n + k];
+						Vec3 b = ringsWorld[(size_t)toeCapRings * n + m];
+						Vec3 c = ringsCapWorld[(size_t)toeCapRings * n + m];
+						Vec3 d = ringsCapWorld[(size_t)toeCapRings * n + k];
+						Vec3 midTop = (a + b) * 0.5f;
+						Vec3 midPrev = (ringsWorld[(size_t)(toeCapRings - 1) * n + k] + ringsWorld[(size_t)(toeCapRings - 1) * n + m]) * 0.5f;
+						Vec3 refOut = NormalizeOr(midTop - midPrev, -foot.forward, 0.0f);
+						AddUpperQuad(a, b, c, d, side, UPPER_OUTER);
+						SetLastQuadBoning(2, &refOut);
+						TagLastQuad(side, toeCapRings - 1, (int32)k);
+					}
+					// Bottom lip closing the 1..3 mm underside at the sole rim (r = 0)
+					{
+						Vec3 a = ringsWorld[k];
+						Vec3 b = ringsWorld[m];
+						Vec3 c = ringsCapWorld[m];
+						Vec3 d = ringsCapWorld[k];
+						Vec3 refDown = -foot.up;
+						AddUpperQuad(a, b, c, d, side, UPPER_OUTER);
+						SetLastQuadBoning(5, &refDown);
+						TagLastQuad(side, 0, (int32)k);
+					}
+				}
+				// Left and right side boned-seam riser walls where colInCap changes across column boundary k
+				for (size_t k = 0; k < n; k++)
+				{
+					size_t kPrev = (k + n - 1) % n;
+					if (colInCap[k] == colInCap[kPrev]) continue;
+					const bool capStartsHere = colInCap[k] != 0;
+					const uint8 sideBoning = capStartsHere ? 3 : 4;
+					const size_t kOut = capStartsHere ? kPrev : (k + 1) % n;
+					const int32 tagCol = capStartsHere ? (int32)k : (int32)kPrev;
+					for (int32 r = 0; r < toeCapRings; r++)
+					{
+						Vec3 a = ringsWorld[(size_t)r * n + k];
+						Vec3 b = ringsWorld[(size_t)(r + 1) * n + k];
+						Vec3 c = ringsCapWorld[(size_t)(r + 1) * n + k];
+						Vec3 d = ringsCapWorld[(size_t)r * n + k];
+						Vec3 midWall = (a + b) * 0.5f;
+						Vec3 midOut = (ringsWorld[(size_t)r * n + kOut] + ringsWorld[(size_t)(r + 1) * n + kOut]) * 0.5f;
+						Vec3 refSide = NormalizeOr(midOut - midWall, foot.lateral, 0.0f);
+						AddUpperQuad(a, b, c, d, side, UPPER_OUTER);
+						SetLastQuadBoning(sideBoning, &refSide);
+						TagLastQuad(side, r, tagCol);
+					}
+				}
+			}
 
 			// Separate folded AO collar rim at the top opening
 			BuildBootTopRim(foot, &ringsWorld[(size_t)totalRings * n], n, centre, side);
@@ -4756,16 +4993,18 @@ namespace Rococo::Apparel
 			float upperSide = upperTop * (UPPER_SIDE_GLOSS / UPPER_TOP_GLOSS);
 			cornerGloss.assign(n, soleGloss);
 			if (n == 0) return;
-			struct Key { int64 x, y, z; int32 group; int32 foot; };
+			if (cornerBoningGroup.size() < n) cornerBoningGroup.resize(n, 0);
+			struct Key { int64 x, y, z; int32 group; int32 boning; int32 foot; };
 			std::vector<Vec3> sum(n, Vec3{ 0, 0, 0 });
 			auto keyOf = [&](size_t c) -> Key
 			{
 				const Vec3& p = bindCorners[c];
-				return Key{ (int64)floorf(p.x * 20000.0f + 0.5f), (int64)floorf(p.y * 20000.0f + 0.5f), (int64)floorf(p.z * 20000.0f + 0.5f), (int32)cornerGroup[c], cornerFoot[c] };
+				return Key{ (int64)floorf(p.x * 20000.0f + 0.5f), (int64)floorf(p.y * 20000.0f + 0.5f), (int64)floorf(p.z * 20000.0f + 0.5f), (int32)cornerGroup[c], (int32)cornerBoningGroup[c], cornerFoot[c] };
 			};
 			auto less = [](const Key& a, const Key& b)
 			{
 				if (a.group != b.group) return a.group < b.group;
+				if (a.boning != b.boning) return a.boning < b.boning;
 				if (a.foot != b.foot) return a.foot < b.foot;
 				if (a.x != b.x) return a.x < b.x;
 				if (a.y != b.y) return a.y < b.y;
@@ -4813,7 +5052,7 @@ namespace Rococo::Apparel
 				if (IsSoleGroup(grp)) continue;
 				Vec3 fn = faceN[tri];
 				bool flip = false;
-				if (grp == UPPER_BEAD)
+				if (grp == UPPER_BEAD || cornerBoningGroup[tri] >= 2)
 				{
 					Vec3 outward = beadRefs[tri] + beadRefs[tri + 1] + beadRefs[tri + 2];
 					flip = Dot(fn, outward) < 0;
@@ -4842,7 +5081,11 @@ namespace Rococo::Apparel
 					}
 					else
 					{
-						Vec3 unitN = NormalizeOr(fn, f.up);
+						// The Wellington's triangles are small (under about 60 mm2, a cross under 1.3e-4), shorter than NormalizeOr's default
+						// minimum length (3.2e-4), so the unit normal fell back to f.up and every side triangle was treated as a top face and
+						// turned by the sign of its z alone: side triangles that lean down were flipped inward, leaving inward and split normals
+						// along the sides of the heel and ankle. Accept any non zero cross for the Wellington; the Boot keeps its test
+						Vec3 unitN = NormalizeOr(fn, f.up, settings.upperStyle == EShoeUpperStyle::Wellington ? 0.0f : NORMALIZE_MIN_LENGTH);
 						if (fabsf(Dot(unitN, f.up)) > 0.5f)
 						{
 							flip = Dot(fn, f.up) < 0;
@@ -4945,6 +5188,7 @@ namespace Rococo::Apparel
 					std::swap(cornerGloss[t + 1], cornerGloss[t + 2]);
 					if (beadRefs.size() > t + 2) std::swap(beadRefs[t + 1], beadRefs[t + 2]);
 					if (cornerAO.size() > t + 2) std::swap(cornerAO[t + 1], cornerAO[t + 2]);
+					if (cornerBoningGroup.size() > t + 2) std::swap(cornerBoningGroup[t + 1], cornerBoningGroup[t + 2]);
 				}
 			}
 		}
@@ -5650,6 +5894,11 @@ namespace Rococo::Apparel
 				case UPPER_OUTER:
 				case UPPER_WALL:
 				{
+					if (s.group == UPPER_OUTER && 3 * t + 2 < cornerBoningGroup.size() && cornerBoningGroup[3 * t] >= 2)
+					{
+						want[t] = beadRefs[3 * t] + beadRefs[3 * t + 1] + beadRefs[3 * t + 2];
+						break;
+					}
 					if (s.group == UPPER_OUTER && (settings.upperStyle == EShoeUpperStyle::Boot || settings.upperStyle == EShoeUpperStyle::Wellington) && IsBootShaftCorner(3 * t, s.side))
 					{
 						Vec3 outward = s.c - f.FromFrame(collarCentre[s.side].x, collarCentre[s.side].y, s.c.z);
@@ -5860,6 +6109,7 @@ namespace Rococo::Apparel
 			settings.collarHeight = clamp(settings.collarHeight, 0.02f, 0.12f);
 			settings.toeCapArch = clamp(settings.toeCapArch, TOE_CAP_ARCH_MIN, TOE_CAP_ARCH_MAX);
 			settings.heelSlope = clamp(settings.heelSlope, HEEL_SLOPE_MIN, HEEL_SLOPE_MAX);
+			settings.wellingtonToeCapThickness = clamp(settings.wellingtonToeCapThickness, 0.001f, 0.003f);
 
 			auto* subModel = doll.body;
 			if (!subModel)
@@ -5964,6 +6214,9 @@ namespace Rococo::Apparel
 				cornerFoot.clear();
 				cornerUpper.clear();
 				cornerGroup.clear();
+				cornerBoningGroup.clear();
+				triGridTags.clear();
+				nextQuadId = 0;
 				beadRefs.clear();
 				cornerAO.clear();
 				collarSegments.clear();
@@ -6145,6 +6398,44 @@ namespace Rococo::Apparel
 				Matrix4x4 existing = Matrix4x4::Identity();
 				if (!dollPose.TryGetIKCorrection(f.footBone, OUT existing)) existing = Matrix4x4::Identity();
 				dollPose.SetIKCorrection(f.footBone, existing * InvertMatrix(current) * rotated);
+			}
+		}
+
+		void SeatHeeledToes(Dolls::Skinning::ISkeletonPose& dollPose) const override
+		{
+			if (!isBuilt || settings.upperStyle != EShoeUpperStyle::HeeledShoe) return;
+			int32 boneCount = dollPose.BoneCount();
+			for (int32 side = 0; side < 2; side++)
+			{
+				const FootGeometry& f = feet[side];
+				if (f.footBone < 0 || f.footBone >= boneCount || f.ballBone < 0 || f.ballBone >= boneCount) continue;
+
+				// The pitch of this foot as it is now, toes down positive, so a swinging foot pitched more than the heel slope is seated by its own pitch
+				Matrix4x4 footSkin = dollPose.GetSkinMatrix(f.footBone);
+				Vec3 posedForward = TransformDirection(footSkin, f.forward);
+				float theta = atan2f(-Dot(posedForward, f.up), Dot(posedForward, f.forward));
+				if (theta <= 1.0e-4f) continue;
+
+				// Where pitching the foot about the ball on the floor carries the ball joint: forward and down, in the foot frame of the bind pose
+				Vec2 ball = f.ToFrame(f.ballBindOrigin);
+				float rx = 0.0f, rz = 0.0f;
+				RotateFootXZ(ball.x, f.ballBindOrigin.z, f.ballX, f.lowestZ, theta, rx, rz);
+				float forwardShift = rx - ball.x;
+				if (forwardShift <= 1.0e-6f) continue;
+
+				// Back along the foot, across the floor: the posed foot's forward, less its pitch, laid flat
+				Vec3 flatForward{ posedForward.x, posedForward.y, 0.0f };
+				float len = Length(flatForward);
+				if (len < 1.0e-4f) continue;
+				Vec3 delta = flatForward * (-forwardShift / len);
+
+				int32 bone = f.ballBone;
+				Matrix4x4 current = dollPose.GetBoneWorld(bone);
+				Matrix4x4 moved = current;
+				moved.SetPosition(current.GetPosition() + delta);
+				Matrix4x4 existing = Matrix4x4::Identity();
+				if (!dollPose.TryGetIKCorrection(bone, OUT existing)) existing = Matrix4x4::Identity();
+				dollPose.SetIKCorrection(bone, existing * InvertMatrix(current) * moved);
 			}
 		}
 
@@ -6670,6 +6961,9 @@ namespace Rococo::Apparel
 			cornerFoot.clear();
 			cornerUpper.clear();
 			cornerGroup.clear();
+			cornerBoningGroup.clear();
+			triGridTags.clear();
+			nextQuadId = 0;
 			beadRefs.clear();
 			cornerAO.clear();
 			collarSegments.clear();

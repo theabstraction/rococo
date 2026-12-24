@@ -661,6 +661,16 @@ namespace
 				clothing.heelSlope = clamp(GetFloat(a), 5.0f, 45.0f);
 				clothing.hasHeelSlope = true;
 			}
+			else if (Eq(a.Name(), "WellingtonToeCap"))
+			{
+				clothing.wellingtonToeCap = GetBool(a);
+				clothing.hasWellingtonToeCap = true;
+			}
+			else if (Eq(a.Name(), "WellingtonToeCapThickness"))
+			{
+				clothing.wellingtonToeCapThickness = clamp(GetFloat(a), 0.001f, 0.003f);
+				clothing.hasWellingtonToeCapThickness = true;
+			}
 			else if (Eq(a.Name(), "ShirtBoning"))
 			{
 				cstr boningName = GetString(a);
@@ -1610,7 +1620,8 @@ namespace Rococo::Animatrix
 	{ "Boot height", "How far the top of the boot shaft rises above the sole top, in metres, from the ankle up to half way up the leg. Used by the Boot upper." },
 	{ "Toe cap arch", "The extra lift of the toe cap of a closed shoe or boot, in metres, as on a Dutch clog. Positive raises a rounded toe, negative lowers and flattens it." },
 	{ "Heel slope", "Foot slope angle of a Heeled-Shoe from the heel down to the ball of the foot, 5 to 45 degrees." },
-	{ "Foot bend", "Bends both feet relative to the lower legs at the ankles, in degrees. Positive lifts the toes (dorsiflexion), negative points them down (plantarflexion), 0 is unbent." }
+	{ "Foot bend", "Bends both feet relative to the lower legs at the ankles, in degrees. Positive lifts the toes (dorsiflexion), negative points them down (plantarflexion), 0 is unbent." },
+	{ "Toe cap depth", "Outward extrusion thickness of the Wellington front toe cap, from 1.0 to 3.0 mm, bordered by boned seams." }
 	};
 
 	static_assert(sizeof(settingTexts) / sizeof(settingTexts[0]) == (size_t)EAnimatrixSetting::Count, "Every EAnimatrixSetting needs a label and a hint in settingTexts, in the order of the enum");
@@ -2059,6 +2070,8 @@ namespace Rococo::Animatrix
 		b.AddAtomicAttribute("Upper", upperStyleNames[styleIndex]);
 		AppendNumber(b, "BootHeight", config.clothing.bootHeight);
 		AppendNumber(b, "HeelSlope", config.clothing.heelSlope);
+		b.AddAtomicAttribute("WellingtonToeCap", config.clothing.wellingtonToeCap ? "true" : "false");
+		AppendNumber(b, "WellingtonToeCapThickness", config.clothing.wellingtonToeCapThickness);
 		b.AddAtomicAttribute("ShirtBoning", Apparel::ShirtBoningName(config.clothing.shirtBoning));
 		b.CloseDirective();
 		b.ValidateClosed();

@@ -436,6 +436,11 @@ namespace Rococo::Animatrix
 				SyncAndRebuild();
 			}
 
+			int32 CollectPaintFillTriangles(int32 seedTriangle, Apparel::EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const override
+			{
+				return studio->CollectPaintFillTriangles(seedTriangle, fillMode, outTriangles, maxOut);
+			}
+
 			void GetTelemetry(OUT ShoeDesignTelemetry& telemetry) const override
 			{
 				telemetry = ShoeDesignTelemetry();

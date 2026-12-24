@@ -273,6 +273,7 @@ namespace
 		case EAnimatrixAction::ShoeToeCapQuartic: return t.soles.toeCapMode == EShoeToeCapMode::Quartic;
 		case EAnimatrixAction::ShoeToeCapConcentric: return t.soles.toeCapMode == EShoeToeCapMode::Concentric;
 		case EAnimatrixAction::ShoeMatchFootTop: return t.soles.matchFootTop;
+		case EAnimatrixAction::ShoeWellingtonToeCap: return t.soles.wellingtonToeCap;
 		case EAnimatrixAction::CycleTrouserSkinLinks: return t.trouserSkinLinkDebug != 0;
 		case EAnimatrixAction::TrouserLengthShorts: return t.trousers.length == ETrousersLength::Shorts;
 		case EAnimatrixAction::TrouserLengthKnee: return t.trousers.length == ETrousersLength::Knee;
@@ -327,6 +328,7 @@ namespace
 		case EAnimatrixAction::ShoeToeCapQuartic:
 		case EAnimatrixAction::ShoeToeCapConcentric:
 		case EAnimatrixAction::ShoeMatchFootTop:
+		case EAnimatrixAction::ShoeWellingtonToeCap:
 		case EAnimatrixAction::CycleTrouserSkinLinks:
 		case EAnimatrixAction::CycleStageSkinLinks:
 		case EAnimatrixAction::ToggleShirtDiag:
@@ -607,6 +609,8 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 		HString shoePickLines[SHOE_PICK_LINES];
 		IGRWidgetText* shoeLayerTexts[(int32)Apparel::EShoeLayer::Count] = { nullptr };
 		HString shoeLayerLines[(int32)Apparel::EShoeLayer::Count];
+		IGRWidgetText* shoePaintText = nullptr;
+		HString shoePaintLine;
 
 		// The three Garment Design pages (Shirt, Trousers, Outfit)
 		enum { GARMENT_STUDIO_COUNT = (int32)Apparel::EGarmentStudioKind::Count };
@@ -634,16 +638,18 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 		// The clothing panel, docked to the left under the toolbar, shared by every mode: the shirt and the trousers, moved here from the right hand panel
 		IGRWidgetDivision* clothingPanel = nullptr;
-		enum { MAX_TROUSER_ROWS = 8, MAX_CLOTH_ONLY_ROWS = 2, MAX_HEEL_SLOPE_ROWS = 4 };
+		enum { MAX_TROUSER_ROWS = 8, MAX_CLOTH_ONLY_ROWS = 2, MAX_HEEL_SLOPE_ROWS = 4, MAX_WELLINGTON_ROWS = 8 };
 		IGRWidgetDivision* trouserRows[MAX_TROUSER_ROWS] = { nullptr }; // The trousers, on show in every mode
 		int32 trouserRowCount = 0;
 		IGRWidgetDivision* clothOnlyRows[MAX_CLOTH_ONLY_ROWS] = { nullptr }; // Shown in the Cloth mode only: the shirt wind
 		int32 clothOnlyRowCount = 0;
 		IGRWidgetDivision* heelSlopeRows[MAX_HEEL_SLOPE_ROWS] = { nullptr }; // Shown for Heeled-Shoe only
 		int32 heelSlopeRowCount = 0;
+		IGRWidgetDivision* wellingtonRows[MAX_WELLINGTON_ROWS] = { nullptr }; // Shown for Wellington only
+		int32 wellingtonRowCount = 0;
 		bool isBuildingClothing = false;
 
-		enum { CLOTHING_COLOUR_COUNT = 8 }; // 0 shirt body, 1 shirt sleeves, 2 shirt cuffs, 3 trousers, 4 soles, 5 shoe uppers, 6 shoe design soles, 7 shoe design uppers
+		enum { CLOTHING_COLOUR_COUNT = 9 }; // 0 shirt body, 1 shirt sleeves, 2 shirt cuffs, 3 trousers, 4 soles, 5 shoe uppers, 6 shoe design soles, 7 shoe design uppers, 8 shoe paint
 		IGRWidgetColourPicker* colourPickers[CLOTHING_COLOUR_COUNT] = { nullptr };
 		RGBAb shownColours[CLOTHING_COLOUR_COUNT];
 		bool hasShownColour[CLOTHING_COLOUR_COUNT] = { false };
@@ -812,7 +818,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			if (part < 0) return;
 			shownColours[part] = colour;
 			hasShownColour[part] = true;
-			int32 mappedPart = part == 6 ? 4 : part == 7 ? 5 : part;
+			int32 mappedPart = part >= 8 ? 6 : part == 6 ? 4 : part == 7 ? 5 : part;
 			actions.SetClothingColour(mappedPart, colour);
 		}
 
@@ -881,6 +887,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			ShowColour(5, t.soles.upperColour);
 			ShowColour(6, t.soles.colour);
 			ShowColour(7, t.soles.upperColour);
+			ShowColour(8, shoeDesignShown.paintColour);
 		}
 
 		SliderRow* AddSliderRow(cstr name, double minValue, double maxValue, double quantum, double toSetting, cstr format)
@@ -1181,6 +1188,10 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			AddButtonRow("", ERowKind::Choice, { ButtonSpec{ "Boot", EAnimatrixAction::ShoeUpperBoot }, ButtonSpec{ "Wellington", EAnimatrixAction::ShoeUpperWellington }, ButtonSpec{ "Heeled-Shoe", EAnimatrixAction::ShoeUpperHeeledShoe } });
 			AddSlider("Heel slope", EAnimatrixSetting::ShoeHeelSlope, 5.0, 45.0, 1.0, 1.0, "%.0f deg");
 			if (heelSlopeRowCount < MAX_HEEL_SLOPE_ROWS) heelSlopeRows[heelSlopeRowCount++] = lastRow;
+			AddButtonRow("Well. cap", ERowKind::Toggle, { ButtonSpec{ "Toe cap", EAnimatrixAction::ShoeWellingtonToeCap } });
+			if (wellingtonRowCount < MAX_WELLINGTON_ROWS) wellingtonRows[wellingtonRowCount++] = lastRow;
+			AddSlider("Toe cap depth", EAnimatrixSetting::ShoeWellingtonToeCapThickness, 1.0, 3.0, 0.1, 0.001, "%.1f mm");
+			if (wellingtonRowCount < MAX_WELLINGTON_ROWS) wellingtonRows[wellingtonRowCount++] = lastRow;
 			AddButtonRow("Toe cap", ERowKind::Choice, { ButtonSpec{ "Quartic", EAnimatrixAction::ShoeToeCapQuartic }, ButtonSpec{ "Concentric", EAnimatrixAction::ShoeToeCapConcentric } });
 			AddSlider("Toe cap arch", EAnimatrixSetting::ShoeToeCapArch, -0.02, 0.06, 0.001, 1.0, "%.3f m");
 			AddButtonRow("Foot top", ERowKind::Toggle, { ButtonSpec{ "Match foot top", EAnimatrixAction::ShoeMatchFootTop } });
@@ -1481,6 +1492,21 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				shoeLayerTexts[i] = &AddText(valueCell.Widget(), "-", fontId, TEXT_INDENT);
 			}
 
+			AddHeader("Mesh Painter");
+			AddButtonRow("Tool", ERowKind::Choice, {
+				ButtonSpec{ "Select", EAnimatrixAction::PainterModeSelect },
+				ButtonSpec{ "Paint", EAnimatrixAction::PainterModePaint },
+				ButtonSpec{ "Clear", EAnimatrixAction::PainterClearAll }
+			});
+			AddButtonRow("Fill", ERowKind::Choice, {
+				ButtonSpec{ "Tri", EAnimatrixAction::PainterFillTriangle },
+				ButtonSpec{ "Quad", EAnimatrixAction::PainterFillQuad },
+				ButtonSpec{ "Ring", EAnimatrixAction::PainterFillRing },
+				ButtonSpec{ "Col", EAnimatrixAction::PainterFillColumn }
+			});
+			AddColourRow("Paint colour", 8, nullptr, EAnimatrixAction::None);
+			shoePaintText = &AddReadOnly("Painted");
+
 			AddHeader("Shoe Generation");
 			AddShoeGenerationControls(6, 7);
 
@@ -1540,6 +1566,12 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				const auto& ls = info.diagnostics.layers[i];
 				SafeFormat(buf, "%s (%d tris, in:%d)", Apparel::ShoeLayerRenderModeName(info.layerModes[i]), ls.triangleCount, ls.inwardWoundCount);
 				SetIfChanged(shoeLayerTexts[i], shoeLayerLines[i], buf);
+			}
+			if (shoePaintText)
+			{
+				char pbuf[160];
+				SafeFormat(pbuf, "%d tris (%s)", info.paintedTriangleCount, info.paintMode ? "L-hold paint, M-click default" : "Select mode");
+				SetIfChanged(shoePaintText, shoePaintLine, pbuf);
 			}
 		}
 
@@ -2054,6 +2086,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			case EAnimatrixSetting::BootHeight: return t.soles.bootHeight;
 			case EAnimatrixSetting::ShoeToeCapArch: return t.soles.toeCapArch;
 			case EAnimatrixSetting::ShoeHeelSlope: return t.soles.heelSlope;
+			case EAnimatrixSetting::ShoeWellingtonToeCapThickness: return t.soles.wellingtonToeCapThickness;
 			case EAnimatrixSetting::ShoeFootBend: return shoeDesignShown.footBendDegrees;
 			case EAnimatrixSetting::ShirtGloss: return t.shirt.gloss;
 			case EAnimatrixSetting::TrouserGloss: return t.trousers.gloss;
@@ -2071,6 +2104,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			for (int32 i = 0; i < heelSlopeRowCount; i++)
 			{
 				if (heelSlopeRows[i]) heelSlopeRows[i]->Panel().SetCollapsed(!isHeeled);
+			}
+			bool isWellington = t.soles.upperStyle == EShoeUpperStyle::Wellington;
+			for (int32 i = 0; i < wellingtonRowCount; i++)
+			{
+				if (wellingtonRows[i]) wellingtonRows[i]->Panel().SetCollapsed(!isWellington);
 			}
 			EWalkTuning active = ActiveTuning();
 			for (int32 i = 0; i < sliderCount; i++)
@@ -2237,6 +2275,26 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				else if (buttonActions[i] == EAnimatrixAction::ToggleShoeWireOverlay)
 				{
 					buttons[i]->SetPressedNoCallback(shoeDesignShown.showWireframeOverlay);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::PainterModeSelect || buttonActions[i] == EAnimatrixAction::PainterModePaint)
+				{
+					buttons[i]->SetPressedNoCallback(buttonActions[i] == EAnimatrixAction::PainterModePaint ? shoeDesignShown.paintMode : !shoeDesignShown.paintMode);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::PainterFillTriangle)
+				{
+					buttons[i]->SetPressedNoCallback(shoeDesignShown.paintFillMode == Apparel::EShoePaintFillMode::Triangle);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::PainterFillQuad)
+				{
+					buttons[i]->SetPressedNoCallback(shoeDesignShown.paintFillMode == Apparel::EShoePaintFillMode::Quad);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::PainterFillRing)
+				{
+					buttons[i]->SetPressedNoCallback(shoeDesignShown.paintFillMode == Apparel::EShoePaintFillMode::Ring);
+				}
+				else if (buttonActions[i] == EAnimatrixAction::PainterFillColumn)
+				{
+					buttons[i]->SetPressedNoCallback(shoeDesignShown.paintFillMode == Apparel::EShoePaintFillMode::Column);
 				}
 				else if (buttonActions[i] == EAnimatrixAction::GarmentBodyOpaque || buttonActions[i] == EAnimatrixAction::GarmentBodyTranslucent || buttonActions[i] == EAnimatrixAction::GarmentBodyTranslucentWire || buttonActions[i] == EAnimatrixAction::GarmentBodyWireframe || buttonActions[i] == EAnimatrixAction::GarmentBodyHidden || buttonActions[i] == EAnimatrixAction::ToggleGarmentBones || buttonActions[i] == EAnimatrixAction::ToggleGarmentNormals || buttonActions[i] == EAnimatrixAction::ToggleGarmentWinding || buttonActions[i] == EAnimatrixAction::ToggleGarmentWireOverlay || buttonActions[i] == EAnimatrixAction::ToggleGarmentSeams)
 				{

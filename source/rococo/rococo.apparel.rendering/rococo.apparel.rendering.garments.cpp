@@ -628,6 +628,7 @@ namespace
 		Components::ROID EntityId() const override { return IsCreated() ? entityId : Components::ROID(); }
 		float SoleLift() const override { return IsCreated() ? geometry->SoleLift() : 0.0f; }
 		float PoseBindFeetForHeel(Dolls::Skinning::ISkeletonPose& pose) const override { return IsCreated() ? geometry->PoseBindFeetForHeel(pose) : 0.0f; }
+		void SeatHeeledToes(Dolls::Skinning::ISkeletonPose& pose) const override { if (IsCreated()) geometry->SeatHeeledToes(pose); }
 
 		const uint8* CoveredFootTriangles(OUT int32& count) const override
 		{

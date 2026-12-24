@@ -267,6 +267,17 @@ namespace Rococo::Apparel
 				bonesDirty = true;
 			}
 
+			// The studio legs are drawn from a mesh skinned on the CPU by the posed skeleton, so they follow the heel pitch and the foot bend
+			void BakePosedBody()
+			{
+				if (!hasDoll || !coveredBody) return;
+				DollDresserBinding binding;
+				binding.doll = &doll;
+				binding.bodyId = bodyId;
+				binding.owner = owner.c_str();
+				coveredBody->BakePosedBody(binding, aboveKneeMask.empty() ? nullptr : aboveKneeMask.data(), (int32)aboveKneeMask.size());
+			}
+
 			void BuildShoeGeometry()
 			{
 				if (!hasDoll) return;
@@ -303,8 +314,10 @@ namespace Rococo::Apparel
 				pose->ClearIKCorrections();
 				bindHeelLift = shoeGeometry->PoseBindFeetForHeel(*pose);
 				shoeGeometry->BendFeetAtAnkle(*pose, footBend);
+				shoeGeometry->SeatHeeledToes(*pose);
 				skeleton->MarkPaletteStale();
 				shoeGeometry->Pose(*pose);
+				BakePosedBody();
 				shoeGeometry->GetDiagnostics(OUT diagnostics);
 				UpdateDollModelMatrix();
 
@@ -836,6 +849,11 @@ namespace Rococo::Apparel
 			{
 				if (shoeGeometry) shoeGeometry->SetPaintedTriangles(overrides, count);
 				shoeMeshesDirty = true;
+			}
+
+			int32 CollectPaintFillTriangles(int32 seedTriangle, EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const override
+			{
+				return (shoeGeometry && shoeGeometry->IsBuilt()) ? shoeGeometry->CollectPaintFillTriangles(seedTriangle, fillMode, outTriangles, maxOut) : 0;
 			}
 
 			void GetFocusFoot(OUT Vec3& outCentre, OUT float& outLength) const override

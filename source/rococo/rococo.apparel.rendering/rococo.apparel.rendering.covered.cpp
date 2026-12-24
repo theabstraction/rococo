@@ -10,6 +10,7 @@
 #include <rococo.io.h>
 #include <RAL/RAL.h>
 #include <rococo.strings.h>
+#include <rococo.dolls.skinning.h>
 #include <components/rococo.ecs.h>
 #include <components/rococo.components.body.h>
 #include <components/rococo.components.skeleton.h>
@@ -239,6 +240,79 @@ namespace
 			}
 			isHidden = false;
 			shownCovered.clear();
+		}
+
+		void BakePosedBody(const DollDresserBinding& binding, const uint8* covered, int32 coveredCount) override
+		{
+			if (!covered || coveredCount <= 0 || !isHidden) return;
+			Components::ROID bodyId = binding.bodyId;
+			const DollDescription& doll = *binding.doll;
+			cstr bodyName = doll.body.c_str();
+
+			auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+			auto* subModel = skeleton ? skeleton->DollSubModel() : nullptr;
+			auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+			auto body = API::ForIBodyComponent::Get(bodyId);
+			if (!subModel || !pose || !body || subModel->GetLODCount() <= 0) return;
+			auto& lod = subModel->Lod(0);
+
+			cstr helpers = "";
+			for (int32 i = 0; i < doll.skinFoldCount; i++)
+			{
+				if (Strings::EqI(doll.skinFolds[i].subModel.c_str(), bodyName)) helpers = doll.skinFolds[i].helperBones.c_str();
+			}
+
+			auto bones = subModel->GetBoneArray();
+			std::vector<int32> foldTargets(bones.nElements);
+			(void)Dolls::Skinning::MapSkinFolds(bones, helpers, foldTargets.data(), (int32)foldTargets.size());
+			AutoFree<Dolls::Skinning::ISubModelSkin> skin = Dolls::Skinning::BuildSubModelSkin(lod, (int32)bones.nElements, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY, { foldTargets.data(), foldTargets.size() });
+			auto paletteBones = skin->PaletteBones();
+
+			int32 cornerCapacity = 0;
+			for (int32 s = 0; s < lod.GetSectionCount(); s++) cornerCapacity += 3 * (int32)lod.GetSection(s).GetTriangleArray().nElements;
+			std::vector<CoveredBodyCorner> corners((size_t)cornerCapacity);
+			int32 cornerCount = BuildCoveredBodySkin(*subModel, helpers, bodyName, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY, covered, coveredCount, corners.data(), cornerCapacity);
+
+			int32 boneCount = pose->BoneCount();
+			std::vector<Matrix4x4> palette((size_t)paletteBones.nElements, Matrix4x4::Identity());
+			pose->ComputePalette(paletteBones, palette.data());
+
+			auto toVertex = [&](const CoveredBodyCorner& c)
+			{
+				Graphics::ObjectVertex v;
+				Vec3 p{ 0, 0, 0 }, n{ 0, 0, 0 };
+				float total = 0.0f;
+				for (int k = 0; k < CoveredBodyBoneWeights::MAX_BONES_PER_VERTEX; k++)
+				{
+					float w = (float)c.boneWeights.weight[k];
+					size_t pi = c.boneWeights.index[k];
+					if (w <= 0.0f || pi >= palette.size()) continue;
+					p = p + TransformPosition(palette[pi], c.position) * w;
+					n = n + TransformDirection(palette[pi], c.normal) * w;
+					total += w;
+				}
+				v.position = total > 0.0f ? p * (1.0f / total) : c.position;
+				v.normal = total > 0.0f ? NormalizeOr(n, c.normal) : c.normal;
+				v.uv = c.uv;
+				v.material = Graphics::MaterialVertexData::Untextured(c.colour, c.gloss);
+				return v;
+			};
+			UNUSED(boneCount);
+
+			auto& meshes = platform.graphics.meshes;
+			meshes.Begin(to_fstring(coveredMeshName.c_str()));
+			for (int32 i = 0; i + 2 < cornerCount; i += 3)
+			{
+				meshes.AddTriangle(toVertex(corners[(size_t)i]), toVertex(corners[(size_t)i + 1]), toVertex(corners[(size_t)i + 2]));
+			}
+			meshes.End(false, false);
+
+			// The corners are already posed, so the mesh is drawn with the object shaders, which do not apply the bone palette
+			meshes.SetSpecialAmbientShader(to_fstring(coveredMeshName.c_str()), "!shaders/compiled/object.vs"_fstring, "!shaders/compiled/g.object.ps"_fstring, false);
+			meshes.SetSpecialSpotlightShader(to_fstring(coveredMeshName.c_str()), "!shaders/compiled/object.vs"_fstring, "!shaders/compiled/object.ps"_fstring, false);
+
+			ApplyCoveredBodySections(doll, bodyName, lod);
+			body->SetMesh(CoveredMeshId());
 		}
 
 		void Sync(const DollDresserBinding& binding, const uint8* covered, int32 coveredCount) override
