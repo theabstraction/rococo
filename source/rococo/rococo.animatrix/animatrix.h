@@ -286,6 +286,7 @@ namespace Rococo::Animatrix
 	using Apparel::EGarmentColour;
 	using Apparel::EShirtWeave;
 	using Apparel::EShirtCollar;
+	using Apparel::EShirtBoning;
 	using Apparel::ShirtSettings;
 	using Apparel::ETrousersLength;
 	using Apparel::EShoeUpperStyle;
@@ -429,6 +430,8 @@ namespace Rococo::Animatrix
 		float bootHeight = 0.22f;
 		bool hasHeelSlope = false;     // True if (Clothing ...) gave HeelSlope
 		float heelSlope = 15.0f;       // 5 to 45 degrees, foot slope for Heeled-Shoe
+		bool hasShirtBoning = false;   // True if (Clothing ...) gave ShirtBoning
+		EShirtBoning shirtBoning = EShirtBoning::None;
 	};
 
 	struct AnimatrixConfig
@@ -667,6 +670,7 @@ namespace Rococo::Animatrix
 		// Live tailored shirt fit and sleeve colour on the runner. Changing geometry re-drapes the shirt (and turns it on); changing sleeve colour alone updates immediately
 		virtual void SetShirtSettings(const ShirtSettings& settings, bool showIfOff = true) = 0;
 		virtual void SetShirtSleeveColour(EGarmentColour colour) = 0;
+		virtual void SetPaintedTriangles(Apparel::EGarmentPaintTarget target, const Apparel::TriangleColourOverride* overrides, int32 count) = 0;
 
 		// The bone mesh as last built, in world space, for the self-tests: zero triangles when neither the bones nor a guide are drawn
 		[[nodiscard]] virtual int32 BoneMeshTriangleCount() const = 0;
@@ -821,6 +825,7 @@ namespace Rococo::Animatrix
 		virtual void SetShowShirt(bool isShown) = 0;
 		// The tailored shirt's fit and sleeve colour, as on the runner. Changing the fit re-drafts and re-skins the shirt (and turns it on); changing the sleeve colour alone recolours it
 		virtual void SetShirtSettings(const ShirtSettings& settings, bool showIfOff = true) = 0;
+		virtual void SetPaintedTriangles(Apparel::EGarmentPaintTarget target, const Apparel::TriangleColourOverride* overrides, int32 count) = 0;
 		// The tailored skinned trousers, as on the runner. Changing length or fit re-drafts them (and turns them on); colour and weave alone update the mesh
 		virtual void SetShowTrousers(bool isShown) = 0;
 		virtual void SetTrousersSettings(const TrousersSettings& settings, bool showIfOff = true) = 0;
@@ -938,6 +943,7 @@ namespace Rococo::Animatrix
 		virtual void SetSkinLinkDebug(int32 mode) = 0;
 		// The tailored shirt's fit and sleeve colour, as on the runner. Changing the fit drafts and drapes the shirt afresh (and turns it on); changing the sleeve colour alone recolours it
 		virtual void SetShirtSettings(const ShirtSettings& settings, bool showIfOff = true) = 0;
+		virtual void SetPaintedTriangles(Apparel::EGarmentPaintTarget target, const Apparel::TriangleColourOverride* overrides, int32 count) = 0;
 		// The tailored skinned trousers, as on the runner. Changing length or fit re-drafts them (and turns them on); colour and weave alone update the mesh
 		virtual void SetShowTrousers(bool isShown) = 0;
 		virtual void SetTrousersSettings(const TrousersSettings& settings, bool showIfOff = true) = 0;
@@ -981,6 +987,9 @@ namespace Rococo::Animatrix
 		Apparel::EShoeLayerRenderMode layerModes[(int32)Apparel::EShoeLayer::Count];
 		Apparel::ShoeMeshDiagnostics diagnostics;
 		Apparel::ShoeTrianglePick pick;   // The shoe triangle picked by a clean left click, pick.hit false when none is picked
+		bool paintMode = false;
+		RGBAb paintColour{ 212, 52, 52, 255 };
+		int32 paintedTriangleCount = 0;
 	};
 
 	// Thin stage shell for Shoe Design: close-up free camera around the lower leg and foot, delegating all geometry, layers, bones and overlays to Apparel::IShoeStudioRenderer
@@ -1010,9 +1019,12 @@ namespace Rococo::Animatrix
 		// A clean left click at a screen pixel of the viewport: picks the nearest visible shoe triangle under it and highlights it,
 		// or clears the pick and the highlight when the click misses the shoes. False if nothing was hit
 		virtual bool ClickAt(Vec2i cursor) = 0;
+		// Picks the nearest visible shoe triangle under a screen pixel without changing highlight (for Paint mode)
+		virtual bool PickAt(Vec2i cursor, OUT Apparel::ShoeTrianglePick& pick) = 0;
 		// Picks and highlights the nearest visible shoe triangle along a world-space ray. False if nothing was hit
 		virtual bool PickRay(cr_vec3 worldRayOrigin, cr_vec3 worldRayDir, OUT Apparel::ShoeTrianglePick& pick) = 0;
 		virtual void ClearPick() = 0;
+		virtual void SetPaintedTriangles(const Apparel::TriangleColourOverride* overrides, int32 count) = 0;
 
 		virtual void GetTelemetry(OUT ShoeDesignTelemetry& telemetry) const = 0;
 		virtual void Free() = 0;
@@ -1037,6 +1049,9 @@ namespace Rococo::Animatrix
 		Apparel::EShoeLayerRenderMode layerModes[(int32)Apparel::EGarmentLayer::Count];
 		Apparel::GarmentMeshDiagnostics diagnostics;
 		Apparel::GarmentTrianglePick pick;
+		bool paintMode = false;
+		RGBAb paintColour{ 212, 52, 52, 255 };
+		int32 paintedTriangleCount = 0;
 	};
 
 	// Thin stage shell for Shirt, Trousers, and Outfit (Shirt & Trousers) debugging stages:
@@ -1068,8 +1083,10 @@ namespace Rococo::Animatrix
 		virtual void ZoomBy(int32 clicks) = 0;
 
 		virtual bool ClickAt(Vec2i cursor) = 0;
+		virtual bool PickAt(Vec2i cursor, OUT Apparel::GarmentTrianglePick& pick) = 0;
 		virtual bool PickRay(cr_vec3 worldRayOrigin, cr_vec3 worldRayDir, OUT Apparel::GarmentTrianglePick& pick) = 0;
 		virtual void ClearPick() = 0;
+		virtual void SetPaintedTriangles(Apparel::EGarmentPaintTarget target, const Apparel::TriangleColourOverride* overrides, int32 count) = 0;
 
 		virtual void GetTelemetry(OUT GarmentDesignTelemetry& telemetry) const = 0;
 		virtual void Free() = 0;
@@ -1344,8 +1361,17 @@ namespace Rococo::Animatrix
 		GarmentLayerCycleSleeves,
 		GarmentLayerCycleCuffs,
 		GarmentLayerCycleCollar,
-		GarmentLayerCycleTrousers
-};
+		GarmentLayerCycleTrousers,
+		ShirtBoningNone,
+		ShirtBoningSeams,
+		ShirtBoningVertical,
+		ShirtBoningHorizontal,
+		ShirtBoningChevron,
+		ShirtBoningDiamond,
+		PainterModeSelect,
+		PainterModePaint,
+		PainterClearAll
+	};
 
 	// The values the panel's sliders set
 	enum class EAnimatrixSetting : int32

@@ -460,6 +460,12 @@ namespace
 			if (geometry) ApplyWind();
 		}
 
+		void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) override
+		{
+			if (geometry) geometry->SetPaintedTriangles(overrides, count);
+			if (IsCreated()) RebuildMeshes();
+		}
+
 		void SetAppearance(const ShirtSettings& appearance) override
 		{
 			bool weaveChanged = settings.weave != appearance.weave;

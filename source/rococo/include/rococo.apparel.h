@@ -70,6 +70,36 @@ namespace Rococo::Apparel
 	// Optional neckline trim for the tailored shirt
 	using Tailor::EShirtCollar;
 
+	// Corset-style boning seam patterns mapped onto existing edges of the shirt mesh.
+	// Triangles sharing a boning seam do not interpolate normals across the seam, while vertices outside the seams stay smooth
+	enum class EShirtBoning : int32
+	{
+		None = 0,       // Standard smooth shading across all shirt edges
+		Seams = 1,      // Existing garment seams (side, shoulder, armhole)
+		Vertical = 2,   // Side seams plus symmetric vertical corset channels (centre and princess lines)
+		Horizontal = 3, // Side seams plus horizontal hooped boning lines along mesh rows
+		Chevron = 4,    // Side seams plus symmetric V-shaped diagonal boning along +/-60 deg mesh lines
+		Diamond = 5,    // Side seams plus full +/-60 deg diamond lattice boning
+		Count = 6
+	};
+
+	[[nodiscard]] ROCOCO_APPAREL_API cstr ShirtBoningName(EShirtBoning boning);
+
+	// Per-triangle colour override applied by the triangle painter
+	struct TriangleColourOverride
+	{
+		int32 triangleIndex = -1;
+		RGBAb colour{ 255, 255, 255, 255 };
+	};
+
+	enum class EGarmentPaintTarget : int32
+	{
+		Shirt = 0,
+		Trousers = 1,
+		Shoes = 2,
+		Count = 3
+	};
+
 	struct ShirtSettings
 	{
 		EGarmentColour bodyColour = EGarmentColour::MatchBodice;   // MatchBodice = default wool grey
@@ -93,6 +123,7 @@ namespace Rococo::Apparel
 		RGBAb customCuffColour{ 244, 244, 246, 255 };
 		bool tucked = false;            // Tucked: the shirt is hidden below the trouser waist. Untucked: its bottom is let out over the trousers
 		float gloss = 0.05f;            // The gloss of the shirt material, body, sleeves, cuffs and collar, 0 matte to 1 mirror
+		EShirtBoning boning = EShirtBoning::None; // Corset-style boning seam pattern mapped onto shirt mesh lines
 	};
 
 	// The length of the tailored trousers
@@ -290,6 +321,8 @@ namespace Rococo::Apparel
 		// The nearest shoe triangle hit by the ray in the space of the posed shoe mesh (doll bind model space when it has not been posed).
 		// layerModes, if given, skips layers drawn as Hidden. pick.hit is false when nothing is hit
 		virtual void PickTriangle(cr_vec3 rayOrigin, cr_vec3 rayDir, const EShoeLayerRenderMode* layerModes, OUT ShoeTrianglePick& pick) const = 0;
+		// Per-triangle colour overrides (single-sided triangle indices matching PickTriangle::triangleIndex). Null or count <= 0 clears overrides
+		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
 		virtual void Clear() = 0;
 		virtual void Free() = 0;
 	};
@@ -328,6 +361,14 @@ namespace Rococo::Apparel
 		virtual void LayerWithTrousers(const Vec3* trouserBindPositions, int32 trouserCount, float waistHeight, cr_vec3 up, bool tucked) = 0;
 		// Changes the fabric subdivision density exponent (0..6 -> ~10k * 2^n mesh points)
 		virtual void SetMeshDensityExp(int32 densityExp) = 0;
+		// Changes the boning seam pattern and recomputes split normals across boning seams without re-settling the cloth
+		virtual void SetBoningPattern(EShirtBoning boning) = 0;
+		// Active boning seam edges as pairs of particle indices (2 * edgeCount ints), for debug overlays
+		[[nodiscard]] virtual const int32* BoningSeamEdges(OUT int32& edgeCount) const = 0;
+		// Per-triangle colour overrides (front-face draw triangle indices). Null or count <= 0 clears overrides
+		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
+		// Returns true and writes outColour when the given front-face draw triangle index has a painted colour override
+		[[nodiscard]] virtual bool TryGetPaintedTriangle(int32 triangleIndex, OUT RGBAb& outColour) const = 0;
 		// Skins the shirt from the doll's pose, and writes the draw mesh posed.
 		// When tucking or untucking has changed the draw layout (the spare triangles), it instead writes the draw mesh for the new layout in the bind pose, leaves the shirt unposed,
 		// and NeedsMeshRebuild becomes true. The caller then makes its renderer mesh again from that bind-pose draw mesh, calls MeshRebuilt, and calls Pose again to pose the shirt
@@ -383,6 +424,8 @@ namespace Rococo::Apparel
 		virtual void SetWaistbandFlare(float flareMetres) = 0;
 		// The settled bind-pose trouser particles, valid while the trousers are built
 		[[nodiscard]] virtual const Vec3* BindPositions(OUT int32& count) const = 0;
+		// Per-triangle colour overrides (front-face draw triangle indices). Null or count <= 0 clears overrides
+		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
 		virtual void Clear() = 0;
 		virtual void Free() = 0;
 	};
@@ -471,6 +514,8 @@ namespace Rococo::Apparel
 		// The finished solid draw corners of the draw arrays as UpdateDrawArrays or UpdateDrawnArrays left them, each with the material of its shirt part, for the caller to copy into its renderer mesh.
 		// See IApparelDrawSink
 		virtual void WriteSolidDrawCorners(const GarmentMaterial& baseMaterial, const ShirtSettings& settings, IApparelDrawSink& sink) const = 0;
+		// Per-triangle colour overrides (front-face draw triangle indices). Null or count <= 0 clears overrides
+		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
 		virtual void Free() = 0;
 	};
 

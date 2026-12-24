@@ -474,13 +474,43 @@ namespace Rococo::Apparel
 		}
 
 		// The finished draw corners, triangle by triangle, each with the trousers' material
+		std::unordered_map<int32, RGBAb> paintedTriangles;
+
+		void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) override
+		{
+			paintedTriangles.clear();
+			if (overrides && count > 0)
+			{
+				paintedTriangles.reserve((size_t)count);
+				for (int32 i = 0; i < count; i++)
+				{
+					if (overrides[i].triangleIndex >= 0)
+					{
+						paintedTriangles[overrides[i].triangleIndex] = overrides[i].colour;
+					}
+				}
+			}
+		}
+
 		void WriteDrawCorners(const TrousersSettings& settings, IApparelDrawSink& sink) const override
 		{
 			int32 count = (int32)drawPositions.size();
 			if (count <= 0 || drawUVs.size() != (size_t)count) return;
-			GarmentMaterial mat = TrousersMaterial(settings);
+			GarmentMaterial baseMat = TrousersMaterial(settings);
+			int32 nFrontTris = (count / 2) / 3;
 			for (int32 i = 0; i + 2 < count; i += 3)
 			{
+				GarmentMaterial mat = baseMat;
+				if (!paintedTriangles.empty() && nFrontTris > 0)
+				{
+					int32 triIdx = (i / 3) % nFrontTris;
+					auto it = paintedTriangles.find(triIdx);
+					if (it != paintedTriangles.end())
+					{
+						mat.colour = it->second;
+						mat.keepsTextures = false;
+					}
+				}
 				GarmentDrawCorner c[3];
 				for (int32 j = 0; j < 3; j++)
 				{

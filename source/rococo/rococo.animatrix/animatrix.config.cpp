@@ -660,6 +660,18 @@ namespace
 				clothing.heelSlope = clamp(GetFloat(a), 5.0f, 45.0f);
 				clothing.hasHeelSlope = true;
 			}
+			else if (Eq(a.Name(), "ShirtBoning"))
+			{
+				cstr boningName = GetString(a);
+				if (Eq(boningName, "None")) clothing.shirtBoning = Animatrix::EShirtBoning::None;
+				else if (Eq(boningName, "Seams")) clothing.shirtBoning = Animatrix::EShirtBoning::Seams;
+				else if (Eq(boningName, "Vertical")) clothing.shirtBoning = Animatrix::EShirtBoning::Vertical;
+				else if (Eq(boningName, "Horizontal")) clothing.shirtBoning = Animatrix::EShirtBoning::Horizontal;
+				else if (Eq(boningName, "Chevron")) clothing.shirtBoning = Animatrix::EShirtBoning::Chevron;
+				else if (Eq(boningName, "Diamond")) clothing.shirtBoning = Animatrix::EShirtBoning::Diamond;
+				else ThrowSex(d.S(), "ShirtBoning must be None, Seams, Vertical, Horizontal, Chevron or Diamond");
+				clothing.hasShirtBoning = true;
+			}
 			else ThrowUnknown(d, a);
 		}
 	}
@@ -2045,6 +2057,7 @@ namespace Rococo::Animatrix
 		b.AddAtomicAttribute("Upper", upperStyleNames[styleIndex]);
 		AppendNumber(b, "BootHeight", config.clothing.bootHeight);
 		AppendNumber(b, "HeelSlope", config.clothing.heelSlope);
+		b.AddAtomicAttribute("ShirtBoning", Apparel::ShirtBoningName(config.clothing.shirtBoning));
 		b.CloseDirective();
 		b.ValidateClosed();
 	}

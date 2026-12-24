@@ -13,6 +13,7 @@
 #include <rococo.dolls.skinning.h>
 #include <rococo.dolls.weapons.h>
 #include <vector>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace Rococo::Apparel
@@ -695,6 +696,24 @@ namespace Rococo::Apparel
 
 		// The finished solid draw corners, triangle by triangle, each triangle with the material of its shirt part, by its Apparel::EShirtMaterialKind,
 		// as the Cloth stage's mesh build gave them
+		std::unordered_map<int32, RGBAb> paintedTriangles;
+
+		void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) override
+		{
+			paintedTriangles.clear();
+			if (overrides && count > 0)
+			{
+				paintedTriangles.reserve((size_t)count);
+				for (int32 i = 0; i < count; i++)
+				{
+					if (overrides[i].triangleIndex >= 0)
+					{
+						paintedTriangles[overrides[i].triangleIndex] = overrides[i].colour;
+					}
+				}
+			}
+		}
+
 		void WriteSolidDrawCorners(const GarmentMaterial& baseMaterial, const ShirtSettings& settings, IApparelDrawSink& sink) const override
 		{
 			int32 positionCount = (int32)positions.size();
@@ -706,7 +725,16 @@ namespace Rococo::Apparel
 			{
 				size_t t = nTriangles > 0 ? ((size_t)i / 3) % (size_t)nTriangles : 0;
 				int32 mark = t < shirtTriangleKinds.size() ? shirtTriangleKinds[t] : 0;
-				const GarmentMaterial& mat = mark > 0 && mark < SHIRT_MATERIAL_KIND_COUNT ? parts[mark] : parts[0];
+				GarmentMaterial mat = mark > 0 && mark < SHIRT_MATERIAL_KIND_COUNT ? parts[mark] : parts[0];
+				if (!paintedTriangles.empty() && nTriangles > 0)
+				{
+					auto pit = paintedTriangles.find((int32)t);
+					if (pit != paintedTriangles.end())
+					{
+						mat.colour = pit->second;
+						mat.keepsTextures = false;
+					}
+				}
 				GarmentDrawCorner c[3];
 				for (int32 k = 0; k < 3; k++)
 				{

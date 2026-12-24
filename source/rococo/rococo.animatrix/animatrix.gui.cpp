@@ -1232,7 +1232,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			{
 				weaponTexts[3 + i] = &AddReadOnly(names[i]);
 			}
-			weaponTexts[7]->SetText("Space swings, R resets the view, drag turns. Free camera: W A S D, Up Down");
+			weaponTexts[7]->SetText("Space swings, R resets the view, right drag turns. Free camera: W A S D, Up Down");
 
 			AddHeader("AI");
 			cstr aiNames[3] = { "Footwork", "Physics", "Balance" };
@@ -1400,7 +1400,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			{
 				clothTexts[i] = &AddReadOnly(names[i]);
 			}
-			clothTexts[8]->SetText("Drag looks about, WASD flies, Up/Down rise and fall, wheel moves along the view. Space resets the cloths, R resets the view");
+			clothTexts[8]->SetText("Right drag looks about, WASD flies, Up/Down rise and fall, wheel moves along the view. Space resets the cloths, R resets the view");
 			EndPage();
 		}
 
@@ -1485,7 +1485,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			{
 				shoeDesignTexts[i] = &AddReadOnly(diagNames[i]);
 			}
-			shoeDesignTexts[4]->SetText("Drag look, WASD fly, Y/Shift, R reset");
+			shoeDesignTexts[4]->SetText("Right drag look, WASD fly, Y/Shift, R reset");
 			AddHeader("Picked Triangle");
 			cstr pickNames[SHOE_PICK_LINES] = { "Triangle", "Layer", "Normal" };
 			for (int32 i = 0; i < SHOE_PICK_LINES; i++)
@@ -1606,7 +1606,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 			{
 				garmentDesignTexts[k][i] = &AddReadOnly(diagNames[i]);
 			}
-			garmentDesignTexts[k][4]->SetText("Drag look, WASD fly, Y/Shift, R reset");
+			garmentDesignTexts[k][4]->SetText("Right drag look, WASD fly, Y/Shift, R reset");
 
 			AddHeader("Picked Triangle");
 			cstr pickNames[GARMENT_PICK_LINES] = { "Triangle", "Layer", "Normal" };

@@ -397,12 +397,12 @@ namespace
 			return true;
 		}
 
-		// A drag with the left button held, starting off the panel
+		// A drag with the right button held, starting off the panel, which turns and tilts the view
 		void Drag(int32 dx, int32 dy)
 		{
 			MouseEvent me = {};
 			me.cursorPos = OFF_PANEL;
-			me.uButtons.data.buttonFlags = MouseEvent::LDown;
+			me.uButtons.data.buttonFlags = MouseEvent::RDown;
 			host.SendMouse(me);
 			me.uButtons.data.buttonFlags = 0;
 			me.dx = dx;
@@ -410,7 +410,7 @@ namespace
 			host.SendMouse(me);
 			me.dx = 0;
 			me.dy = 0;
-			me.uButtons.data.buttonFlags = MouseEvent::LUp;
+			me.uButtons.data.buttonFlags = MouseEvent::RUp;
 			host.SendMouse(me);
 		}
 
@@ -2662,8 +2662,8 @@ namespace
 				};
 
 				Vec2i empty{ span.x / 4, span.y - 40 };
-				LeftDrag(empty, -200, 0, 10);
-				CheckFollows("left drag on her face, off the handle");
+				RightDrag(empty, -200, 0, 10);
+				CheckFollows("right drag on her face, off the handle");
 				host.Execute(EAnimatrixAction::ViewReset);
 				host.AdvanceFrames(2);
 

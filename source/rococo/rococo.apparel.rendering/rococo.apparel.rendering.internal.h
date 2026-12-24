@@ -47,6 +47,7 @@ namespace Rococo::Apparel
 		virtual void Create(const DollDresserBinding& binding, const ShirtSettings& settings) = 0;
 		// Takes the colours, gloss, weave and mesh density of the settings on the existing shirt, without drafting or settling it again
 		virtual void SetAppearance(const ShirtSettings& settings) = 0;
+		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
 		virtual void Update(Components::ROID bodyId) = 0;
 		virtual void Destroy() = 0;
 		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
@@ -64,6 +65,7 @@ namespace Rococo::Apparel
 		virtual void Create(const DollDresserBinding& binding, const TrousersSettings& settings) = 0;
 		// Takes the colour, gloss and weave of the settings on the existing trousers, without drafting them again
 		virtual void SetAppearance(const TrousersSettings& settings) = 0;
+		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
 		virtual void Update(Components::ROID bodyId) = 0;
 		virtual void Destroy() = 0;
 		[[nodiscard]] virtual const uint8* CoveredBodyTriangles(OUT int32& count) const = 0;
@@ -83,6 +85,7 @@ namespace Rococo::Apparel
 		virtual void Create(const DollDresserBinding& binding, const ShoeSettings& settings) = 0;
 		// Takes the colours and gloss of the settings on the existing soles, without building them again
 		virtual void SetAppearance(const ShoeSettings& settings) = 0;
+		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
 		virtual void Update(Components::ROID bodyId) = 0;
 		virtual void Destroy() = 0;
 		[[nodiscard]] virtual const uint8* CoveredFootTriangles(OUT int32& count) const = 0;
@@ -100,6 +103,7 @@ namespace Rococo::Apparel
 		virtual void Create(const DollDresserBinding& binding, const ShirtSettings& settings) = 0;
 		// Takes the colours, gloss and weave of the settings on the existing shirt, without drafting it again or restarting the physics
 		virtual void SetAppearance(const ShirtSettings& settings) = 0;
+		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
 		virtual void Destroy() = 0;
 		[[nodiscard]] virtual bool IsCreated() const = 0;
 		[[nodiscard]] virtual Components::ROID EntityId() const = 0;

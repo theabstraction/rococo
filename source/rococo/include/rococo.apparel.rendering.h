@@ -127,6 +127,8 @@ namespace Rococo::Apparel
 
 		// Sets what the doll wears. The garments that changed are made again by the next Update
 		virtual void SetOutfit(const Outfit& outfit) = 0;
+		// Per-triangle colour overrides for a garment target (Shirt, Trousers, Shoes). Null or count <= 0 clears overrides
+		virtual void SetPaintedTriangles(EGarmentPaintTarget target, const TriangleColourOverride* overrides, int32 count) = 0;
 
 		// The wind of the live-physics shirt, in the world, metres a second. Only its horizontal part is used: the cloth's gusting wind is a speed and a yaw, and always blows horizontally.
 		// gustiness is 0 to 1, as Maths::Physics::GustingWind.gustiness. Off when isWindOn is false. The skinned shirt ignores it
@@ -266,6 +268,7 @@ namespace Rococo::Apparel
 		// Highlights one shoe triangle, by ShoeTrianglePick::triangleIndex, with a bright outline and fill in the viewport
 		virtual void SetHighlightedTriangle(int32 triangleIndex) = 0;
 		virtual void ClearHighlightedTriangle() = 0;
+		virtual void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) = 0;
 		// World-space centre and length of the focused foot (left foot, or fallback origin) for close-up camera framing
 		virtual void GetFocusFoot(OUT Vec3& outCentre, OUT float& outLength) const = 0;
 		[[nodiscard]] virtual float SoleLift() const = 0;
@@ -333,6 +336,7 @@ namespace Rococo::Apparel
 	{
 		bool hit = false;
 		int32 triangleIndex = -1;       // Front-face triangle index within the studio
+		int32 sourceTriangleIndex = -1; // Front-face draw triangle index in its source geometry (shirt or trousers)
 		int32 layerTriangleIndex = -1;  // Front-face triangle index within its layer
 		EGarmentLayer layer = EGarmentLayer::Bodice;
 		bool isOutwardWound = true;
@@ -372,6 +376,7 @@ namespace Rococo::Apparel
 		virtual void PickGarmentTriangle(cr_vec3 worldRayOrigin, cr_vec3 worldRayDir, OUT GarmentTrianglePick& pick) const = 0;
 		virtual void SetHighlightedTriangle(int32 triangleIndex) = 0;
 		virtual void ClearHighlightedTriangle() = 0;
+		virtual void SetPaintedTriangles(EGarmentPaintTarget target, const TriangleColourOverride* overrides, int32 count) = 0;
 		virtual void GetFocusRegion(OUT Vec3& outCentre, OUT float& outRadius) const = 0;
 		[[nodiscard]] virtual bool HasDoll() const = 0;
 		virtual void Clear() = 0;

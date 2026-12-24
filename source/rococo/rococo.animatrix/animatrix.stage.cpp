@@ -1987,6 +1987,11 @@ namespace
 			}
 		}
 
+		void SetPaintedTriangles(Apparel::EGarmentPaintTarget target, const Apparel::TriangleColourOverride* overrides, int32 count) override
+		{
+			if (dresser) dresser->SetPaintedTriangles(target, overrides, count);
+		}
+
 		void SetShirtSettings(const ShirtSettings& settings, bool showIfOff) override
 		{
 			bool geometryChanged =

@@ -797,6 +797,12 @@ namespace Rococo::Apparel
 				outDiag = diagnostics;
 			}
 
+			void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) override
+			{
+				if (shoeGeometry) shoeGeometry->SetPaintedTriangles(overrides, count);
+				shoeMeshesDirty = true;
+			}
+
 			void GetFocusFoot(OUT Vec3& outCentre, OUT float& outLength) const override
 			{
 				if (diagnostics.leftFootLength > 0.01f)

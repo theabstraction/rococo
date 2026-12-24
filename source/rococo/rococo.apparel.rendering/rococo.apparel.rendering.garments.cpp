@@ -347,15 +347,20 @@ namespace
 		void SetAppearance(const ShirtSettings& appearance) override
 		{
 			bool densityChanged = clamp(settings.meshDensityExp, 0, 6) != clamp(appearance.meshDensityExp, 0, 6);
+			bool boningChanged = settings.boning != appearance.boning;
 			bool weaveChanged = settings.weave != appearance.weave;
 			settings = appearance;
 			if (!IsCreated()) return;
+
+			if (boningChanged)
+			{
+				geometry->SetBoningPattern(settings.boning);
+			}
 
 			if (densityChanged)
 			{
 				// rococo.apparel rewrites the draw arrays at the current subdivision from the posed particles, so the mesh stays posed
 				geometry->SetMeshDensityExp(clamp(settings.meshDensityExp, 0, 6));
-				RebuildAndAssignMesh();
 			}
 
 			bodiceMaterial.gloss = clamp(settings.gloss, 0.0f, 1.0f);
@@ -374,6 +379,12 @@ namespace
 					RebuildAndAssignMesh();
 				}
 			}
+		}
+
+		void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) override
+		{
+			if (geometry) geometry->SetPaintedTriangles(overrides, count);
+			if (IsCreated()) RebuildAndAssignMesh();
 		}
 
 		void Update(Components::ROID bodyId) override
@@ -537,6 +548,14 @@ namespace
 			if (auto trousersBody = Components::API::ForIBodyComponent::Get(entityId)) trousersBody->SetMeshByName(to_fstring(meshName.c_str()));
 		}
 
+		void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) override
+		{
+			if (geometry) geometry->SetPaintedTriangles(overrides, count);
+			if (!IsCreated()) return;
+			RebuildMesh();
+			if (auto trousersBody = Components::API::ForIBodyComponent::Get(entityId)) trousersBody->SetMeshByName(to_fstring(meshName.c_str()));
+		}
+
 		void Update(Components::ROID bodyId) override
 		{
 			if (!IsCreated()) return;
@@ -668,6 +687,14 @@ namespace
 			settings.soleGloss = appearance.soleGloss;
 			settings.upperGloss = appearance.upperGloss;
 			if (geometry) geometry->SetAppearance(settings);
+			if (!IsCreated()) return;
+			RebuildMesh();
+			if (auto soleBody = Components::API::ForIBodyComponent::Get(entityId)) soleBody->SetMeshByName(to_fstring(meshName.c_str()));
+		}
+
+		void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) override
+		{
+			if (geometry) geometry->SetPaintedTriangles(overrides, count);
 			if (!IsCreated()) return;
 			RebuildMesh();
 			if (auto soleBody = Components::API::ForIBodyComponent::Get(entityId)) soleBody->SetMeshByName(to_fstring(meshName.c_str()));

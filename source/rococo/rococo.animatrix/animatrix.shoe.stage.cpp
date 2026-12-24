@@ -397,10 +397,36 @@ namespace Rococo::Animatrix
 				return PickRay(eye, dir, OUT pick);
 			}
 
+			bool PickAt(Vec2i cursor, OUT Apparel::ShoeTrianglePick& pick) override
+			{
+				pick = Apparel::ShoeTrianglePick();
+				if (!isActive) return false;
+				GuiMetrics metrics;
+				platform.graphics.renderer.GetGuiMetrics(metrics);
+				if (metrics.screenSpan.x <= 0 || metrics.screenSpan.y <= 0) return false;
+				UpdateCamera();
+				Vec2 frustum;
+				frustum.x = 2.0f * (cursor.x + 0.5f) / (float)metrics.screenSpan.x - 1.0f;
+				frustum.y = 1.0f - 2.0f * (cursor.y + 0.5f) / (float)metrics.screenSpan.y;
+				auto& camera = platform.graphics.camera;
+				Vec3 eye{ 0, 0, 0 };
+				Vec3 dir{ 1, 0, 0 };
+				camera.GetPosition(OUT eye);
+				camera.GetPixelDirection(frustum, OUT dir);
+				studio->PickShoeTriangle(eye, dir, OUT pick);
+				return pick.hit;
+			}
+
 			void ClearPick() override
 			{
 				picked = Apparel::ShoeTrianglePick();
 				studio->ClearHighlightedTriangle();
+				SyncAndRebuild();
+			}
+
+			void SetPaintedTriangles(const Apparel::TriangleColourOverride* overrides, int32 count) override
+			{
+				studio->SetPaintedTriangles(overrides, count);
 				SyncAndRebuild();
 			}
 

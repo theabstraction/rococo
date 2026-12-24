@@ -439,6 +439,25 @@ namespace
 			outfitChanged = true;
 		}
 
+		void SetPaintedTriangles(EGarmentPaintTarget target, const TriangleColourOverride* overrides, int32 count) override
+		{
+			switch (target)
+			{
+			case EGarmentPaintTarget::Shirt:
+				if (shirt) shirt->SetPaintedTriangles(overrides, count);
+				if (clothShirt) clothShirt->SetPaintedTriangles(overrides, count);
+				break;
+			case EGarmentPaintTarget::Trousers:
+				if (trousers) trousers->SetPaintedTriangles(overrides, count);
+				break;
+			case EGarmentPaintTarget::Shoes:
+				if (soles) soles->SetPaintedTriangles(overrides, count);
+				break;
+			default:
+				break;
+			}
+		}
+
 		void SetWind(cr_vec3 _wind, bool _isWindOn, float gustiness) override
 		{
 			wind = _wind;

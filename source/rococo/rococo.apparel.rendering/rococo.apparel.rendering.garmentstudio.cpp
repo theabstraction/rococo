@@ -245,6 +245,7 @@ namespace Rococo::Apparel
 			Vec3 faceNormal{ 0, 0, 1 };
 			Vec3 storedNormal{ 0, 0, 1 };
 			EGarmentLayer layer = EGarmentLayer::Bodice;
+			int32 sourceTriangleIndex = 0;
 			int32 layerTriangleIndex = 0;
 			bool isOutwardWound = true;
 			bool isDegenerate = false;
@@ -556,7 +557,7 @@ namespace Rococo::Apparel
 				Vec3 bbMax{ -1.0e9f, -1.0e9f, -1.0e9f };
 				bool hasBounds = false;
 
-				auto recordFrontTri = [&](cr_vec3 a, cr_vec3 b, cr_vec3 c, cr_vec3 na, cr_vec3 nb, cr_vec3 nc, EGarmentLayer layer, bool isShirt)
+				auto recordFrontTri = [&](cr_vec3 a, cr_vec3 b, cr_vec3 c, cr_vec3 na, cr_vec3 nb, cr_vec3 nc, EGarmentLayer layer, bool isShirt, int32 srcTriIdx)
 				{
 					// Skip intentionally collapsed tucked-clip triangles (all 3 corners identical)
 					if (LengthSq(b - a) < 1.0e-12f && LengthSq(c - a) < 1.0e-12f) return;
@@ -576,6 +577,7 @@ namespace Rococo::Apparel
 					rec.faceNormal = faceN;
 					rec.storedNormal = storedN;
 					rec.layer = layer;
+					rec.sourceTriangleIndex = srcTriIdx;
 					rec.layerTriangleIndex = ls.triangleCount;
 					rec.isOutwardWound = outward;
 					rec.isDegenerate = degen;
@@ -619,7 +621,7 @@ namespace Rococo::Apparel
 							for (int32 i = start; i + 2 < end; i += 3)
 							{
 								EGarmentLayer layer = ShirtKindToLayer(kinds[(size_t)i]);
-								recordFrontTri(pos[i], pos[i + 1], pos[i + 2], nrm[i], nrm[i + 1], nrm[i + 2], layer, true);
+								recordFrontTri(pos[i], pos[i + 1], pos[i + 2], nrm[i], nrm[i + 1], nrm[i + 2], layer, true, (i - start) / 3);
 							}
 						};
 						scanRange(0, half);
@@ -653,7 +655,7 @@ namespace Rococo::Apparel
 						int32 half = count / 2;
 						for (int32 i = 0; i + 2 < half; i += 3)
 						{
-							recordFrontTri(pos[i], pos[i + 1], pos[i + 2], nrm[i], nrm[i + 1], nrm[i + 2], EGarmentLayer::Trousers, false);
+							recordFrontTri(pos[i], pos[i + 1], pos[i + 2], nrm[i], nrm[i + 1], nrm[i + 2], EGarmentLayer::Trousers, false, i / 3);
 						}
 					}
 				}
@@ -748,12 +750,24 @@ namespace Rococo::Apparel
 				baseMat.gloss = clamp(shirtSettings.gloss, 0.0f, 1.0f);
 				GarmentMaterial parts[SHIRT_MATERIAL_KIND_COUNT];
 				GetShirtPartMaterials(baseMat, shirtSettings, parts);
+				bool hasSpares = (kind == EGarmentStudioKind::Outfit && trousersGeometry && trousersGeometry->IsBuilt() && shirtSettings.tucked && (count % 12) == 0);
+				int32 nFrontTris = (hasSpares ? (count / 4) : (count / 2)) / 3;
 
 				for (int32 i = 0; i + 2 < count; i += 3)
 				{
 					uint8 k = kinds[(size_t)i];
 					if (ShirtKindToLayer(k) != layer) continue;
-					const GarmentMaterial& mat = parts[k < SHIRT_MATERIAL_KIND_COUNT ? k : 0];
+					GarmentMaterial mat = parts[k < SHIRT_MATERIAL_KIND_COUNT ? k : 0];
+					if (nFrontTris > 0)
+					{
+						int32 triIdx = (i / 3) % nFrontTris;
+						RGBAb paintedCol{ 255, 255, 255, 255 };
+						if (shirtGeometry->TryGetPaintedTriangle(triIdx, OUT paintedCol))
+						{
+							mat.colour = paintedCol;
+							mat.keepsTextures = false;
+						}
+					}
 					GarmentDrawCorner c[3];
 					for (int32 j = 0; j < 3; j++)
 					{
@@ -886,6 +900,17 @@ namespace Rococo::Apparel
 							cloth.seamEdges,
 							cloth.seamEdgeCount,
 							nullptr, 0, nullptr, 0);
+						int32 boningEdgeCount = 0;
+						const int32* boningPairs = shirtGeometry->BoningSeamEdges(OUT boningEdgeCount);
+						for (int32 bi = 0; bi < boningEdgeCount; bi++)
+						{
+							int32 ba = boningPairs[2 * bi + 0];
+							int32 bb = boningPairs[2 * bi + 1];
+							if (ba >= 0 && bb >= 0 && ba < cloth.particleCount && bb < cloth.particleCount)
+							{
+								sink.AddRod(cloth.particles[ba], cloth.particles[bb], 0.0022f, RGBAb(255, 210, 48, 0));
+							}
+						}
 						rod.Clear();
 						mb.End(true, false);
 						if (sink.drawCount > 0)
@@ -1312,6 +1337,7 @@ namespace Rococo::Apparel
 				const auto& hit = frontTriangles[(size_t)bestIdx];
 				pick.hit = true;
 				pick.triangleIndex = bestIdx;
+				pick.sourceTriangleIndex = hit.sourceTriangleIndex;
 				pick.layerTriangleIndex = hit.layerTriangleIndex;
 				pick.layer = hit.layer;
 				pick.isOutwardWound = hit.isOutwardWound;
@@ -1337,6 +1363,20 @@ namespace Rococo::Apparel
 				{
 					highlightedTriangle = -1;
 					highlightDirty = true;
+				}
+			}
+
+			void SetPaintedTriangles(EGarmentPaintTarget target, const TriangleColourOverride* overrides, int32 count) override
+			{
+				if (target == EGarmentPaintTarget::Shirt && shirtGeometry)
+				{
+					shirtGeometry->SetPaintedTriangles(overrides, count);
+					if (KindIncludesShirt(kind)) meshesDirty = true;
+				}
+				else if (target == EGarmentPaintTarget::Trousers && trousersGeometry)
+				{
+					trousersGeometry->SetPaintedTriangles(overrides, count);
+					if (KindIncludesTrousers(kind)) meshesDirty = true;
 				}
 			}
 

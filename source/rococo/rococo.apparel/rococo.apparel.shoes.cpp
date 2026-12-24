@@ -375,6 +375,33 @@ namespace Rococo::Apparel
 		mutable std::vector<float> drawAO;
 		mutable std::vector<Vec3> drawBindPositions;
 		mutable std::vector<Vec3> drawBindNormals;
+		std::unordered_map<int32, RGBAb> paintedTriangles;
+
+		static RGBAb ApplyShoeAO(RGBAb base, float ao)
+		{
+			float k = clamp(ao, 0.25f, 1.0f);
+			return RGBAb(
+				(uint8)clamp((int32)(base.red * k + 0.5f), 0, 255),
+				(uint8)clamp((int32)(base.green * k + 0.5f), 0, 255),
+				(uint8)clamp((int32)(base.blue * k + 0.5f), 0, 255),
+				base.alpha);
+		}
+
+		void SetPaintedTriangles(const TriangleColourOverride* overrides, int32 count) override
+		{
+			paintedTriangles.clear();
+			if (overrides && count > 0)
+			{
+				paintedTriangles.reserve((size_t)count);
+				for (int32 i = 0; i < count; i++)
+				{
+					if (overrides[i].triangleIndex >= 0)
+					{
+						paintedTriangles[overrides[i].triangleIndex] = overrides[i].colour;
+					}
+				}
+			}
+		}
 
 		void BuildDrawAttributes() const
 		{
@@ -430,8 +457,17 @@ namespace Rococo::Apparel
 			BuildDrawAttributes();
 			if (count <= 0 || !pos || !nrm) return;
 			if (drawUVs.size() < (size_t)count || drawUpper.size() < (size_t)count || drawGloss.size() < (size_t)count || drawAO.size() < (size_t)count) return;
+			int32 nSingleTris = (int32)(bindCorners.size() / 3);
 			for (int32 i = 0; i + 2 < count; i += 3)
 			{
+				bool isPainted = false;
+				RGBAb paintedCol{ 255, 255, 255, 255 };
+				if (!paintedTriangles.empty() && nSingleTris > 0)
+				{
+					int32 triIdx = (i / 3) % nSingleTris;
+					auto it = paintedTriangles.find(triIdx);
+					if (it != paintedTriangles.end()) { isPainted = true; paintedCol = it->second; }
+				}
 				GarmentDrawCorner c[3];
 				for (int32 j = 0; j < 3; j++)
 				{
@@ -440,7 +476,7 @@ namespace Rococo::Apparel
 					c[j].normal = nrm[k];
 					c[j].uv = drawUVs[(size_t)k];
 					c[j].material = GarmentMaterial();
-					c[j].material.colour = ShoeCornerColour(settings, drawUpper[(size_t)k] != 0, drawAO[(size_t)k]);
+					c[j].material.colour = isPainted ? ApplyShoeAO(paintedCol, drawAO[(size_t)k]) : ShoeCornerColour(settings, drawUpper[(size_t)k] != 0, drawAO[(size_t)k]);
 					c[j].material.gloss = drawGloss[(size_t)k];
 					c[j].material.keepsTextures = false;
 				}
@@ -6079,7 +6115,9 @@ namespace Rococo::Apparel
 						{
 							bool isUpper = k < cornerUpper.size() && cornerUpper[k] != 0;
 							float ao = k < cornerAO.size() ? cornerAO[k] : 1.0f;
-							c[j].material.colour = ShoeCornerColour(shoeSettings, isUpper, ao);
+							int32 triIdx = (int32)(i / 3);
+							auto pit = paintedTriangles.find(triIdx);
+							c[j].material.colour = pit != paintedTriangles.end() ? ApplyShoeAO(pit->second, ao) : ShoeCornerColour(shoeSettings, isUpper, ao);
 							c[j].material.gloss = k < cornerGloss.size() ? cornerGloss[k] : 0.0f;
 						}
 						c[j].material.keepsTextures = false;

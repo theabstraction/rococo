@@ -2573,8 +2573,8 @@ namespace
 				return;
 			}
 
-			// Drag with either button off the panel to turn her about the up axis and tilt the view, in any camera. The wheel zooms
-			if ((me.HasFlag(MouseEvent::LDown) || me.HasFlag(MouseEvent::RDown)) && !isOverPanel)
+			// Drag with the right button off the panel to turn her about the up axis and tilt the view, in any camera, on every stage. The left button never turns the view. The wheel zooms
+			if (me.HasFlag(MouseEvent::RDown) && !isOverPanel)
 			{
 				isDragging = true;
 			}
@@ -2590,7 +2590,7 @@ namespace
 				shoePressTravel = max(shoePressTravel, max(abs(me.cursorPos.x - shoePressPos.x), abs(me.cursorPos.y - shoePressPos.y)));
 			}
 
-			if (me.HasFlag(MouseEvent::LUp) || me.HasFlag(MouseEvent::RUp))
+			if (me.HasFlag(MouseEvent::RUp))
 			{
 				isDragging = false;
 			}
