@@ -35,7 +35,11 @@ namespace Rococo::Components
         std::vector<Matrix4x4> palette;
         bool isPaletteStale = true;
 
-        SkeletonComponent(InstanceInfo&)
+        // This component's own entity, and an optional source entity whose bone palette this entity shares
+        ROID selfId;
+        ROID sharedPaletteSource;
+
+        SkeletonComponent(InstanceInfo& info) : selfId(info.roid)
         {
         }
 
@@ -79,6 +83,7 @@ namespace Rococo::Components
             paletteBones.swap(newPaletteBones);
             palette.clear();
             pose = newPose.Detach();
+            sharedPaletteSource = ROID();
             isPaletteStale = true;
         }
 
@@ -88,7 +93,21 @@ namespace Rococo::Components
             subModel = nullptr;
             paletteBones.clear();
             palette.clear();
+            sharedPaletteSource = ROID();
             isPaletteStale = true;
+        }
+
+        void SharePaletteFrom(ROID sourceEntityId) override
+        {
+            if (sourceEntityId)
+            {
+                UnbindDollPose();
+                sharedPaletteSource = (sourceEntityId == selfId) ? ROID() : sourceEntityId;
+            }
+            else
+            {
+                sharedPaletteSource = ROID();
+            }
         }
 
         const Geometry::ISubModel* DollSubModel() const override
@@ -108,6 +127,21 @@ namespace Rococo::Components
 
         bool TryGetBonePalette(OUT const Matrix4x4*& outPalette, OUT uint32& nMatrices) override
         {
+            if (sharedPaletteSource)
+            {
+                if (sharedPaletteSource == selfId)
+                {
+                    return false;
+                }
+                // Follow only one hop to an entity that owns a pose, so cycles cannot recurse
+                auto source = API::ForISkeletonComponent::Get(sharedPaletteSource);
+                if (!source || !source->DollPose())
+                {
+                    return false;
+                }
+                return source->TryGetBonePalette(OUT outPalette, OUT nMatrices);
+            }
+
             if (!pose)
             {
                 return false;

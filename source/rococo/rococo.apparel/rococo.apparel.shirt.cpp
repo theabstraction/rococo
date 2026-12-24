@@ -54,6 +54,7 @@ namespace Rococo::Apparel
 		std::vector<TaperedLegCollider> legColliders;
 		std::vector<uint8> skirtParticleMask; // 1 for bodice particles below the waist (candidates for runtime leg clearance)
 		std::vector<SkirtEdge> skirtEdges;    // Unique undirected bodice edges touching at least one skirt particle
+		int32 pelvisBone = -1;                // The bone the Pelvis capsule starts from: the skirt below the hip hangs from it rather than riding up with a swinging thigh
 
 
 
@@ -1084,6 +1085,25 @@ namespace Rococo::Apparel
 			}
 		}
 
+		// Below the hip a long shirt takes the weights of the legs, so it opens round a stepping leg. A thigh swinging back or forwards also lifts the
+		// cloth it carries: a point on the back of the thigh swings up as the thigh goes back, and one on the front swings up as it goes forwards.
+		// The lifted hem is carried up past the cloth above it, which follows the pelvis, and the panel folds over outwards, showing its inside.
+		// So no skirt particle is left higher, along the doll's up axis, than it would be if it followed the pelvis alone: the skirt keeps the
+		// sideways and fore-and-aft motion of the legs, but hangs from the pelvis. The leg clearance afterwards still pushes it off the legs.
+		void KeepSkirtFromRidingUp(Dolls::Skinning::ISkeletonPose& pose)
+		{
+			if (hideBelowWaist || pelvisBone < 0 || pelvisBone >= pose.BoneCount() || skirtParticleMask.size() != skinnedPositions.size()) return;
+
+			const Matrix4x4 pelvisSkin = pose.GetSkinMatrix(pelvisBone);
+			const bool layered = layeredBind.size() == bindPositions.size();
+			for (size_t i = 0; i < skinnedPositions.size(); i++)
+			{
+				if (!skirtParticleMask[i]) continue;
+				const Vec3 hanging = TransformPosition(pelvisSkin, layered ? layeredBind[i] : bindPositions[i]);
+				if (skinnedPositions[i].z > hanging.z) skinnedPositions[i].z = hanging.z;
+			}
+		}
+
 		void ResolveLegClearance(Dolls::Skinning::ISkeletonPose& pose)
 		{
 			if (hideBelowWaist || legColliders.empty() || skirtParticleMask.size() != skinnedPositions.size()) return;
@@ -1728,6 +1748,16 @@ namespace Rococo::Apparel
 				uniqueEdges.erase(std::unique(uniqueEdges.begin(), uniqueEdges.end()), uniqueEdges.end());
 				baseEdgeCount = (int32)uniqueEdges.size();
 
+				pelvisBone = -1;
+				for (int32 ci = 0; doll.capsules && ci < doll.capsuleCount && ci < Dolls::Weapons::MAX_BODY_CAPSULES; ci++)
+				{
+					if (doll.capsules[ci].part == Dolls::Weapons::EBodyPart::Pelvis)
+					{
+						pelvisBone = FindBoneByName(subModel->GetBoneArray(), doll.capsules[ci].from.c_str());
+						break;
+					}
+				}
+
 				// Build tapered leg colliders and identify skirt particles/edges (bodice below the hip joint) for runtime leg clearance.
 				// Short shirts whose hem stays above the hip joint have no skirt particles and are untouched at pose time.
 				BuildLegColliders(doll, measurements, bindBody.up, colliderVerts, colliderTris, bodyRegions);
@@ -1819,6 +1849,7 @@ namespace Rococo::Apparel
 				skinnedNormals[i] = NormalizeOr(n, bn);
 			}
 
+			KeepSkirtFromRidingUp(pose);
 			ResolveLegClearance(pose);
 			hasPosed = true;
 			WriteDrawArrays(skinnedPositions.data(), skinnedNormals.data());

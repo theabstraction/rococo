@@ -1308,12 +1308,13 @@ namespace
 				// The garments the doll dresser shows: the shirt, the trousers and the soles
 				if (!host && dresserBodyGiven)
 				{
-					// As the stage added them before: the shirt as a dynamic object, the trousers and the soles as statics
+					// As the stage added them before: the shirt and GPU-skinned tights as dynamic objects, the trousers and the soles as statics
 					Components::ROID shirtId = dresser->ShirtEntityId();
-					dresser->ForEachGarment([&sb, shirtId](Components::ROID garmentId)
+					Components::ROID tightsId = dresser->TightsEntityId();
+					dresser->ForEachGarment([&sb, shirtId, tightsId](Components::ROID garmentId)
 					{
 						if (!garmentId) return;
-						if (shirtId && garmentId == shirtId) sb.AddDynamicObject(garmentId);
+						if ((shirtId && garmentId == shirtId) || (tightsId && garmentId == tightsId)) sb.AddDynamicObject(garmentId);
 						else sb.AddStatics(garmentId);
 					});
 				}

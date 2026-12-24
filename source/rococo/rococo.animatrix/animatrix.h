@@ -442,7 +442,7 @@ namespace Rococo::Animatrix
 		bool hasShirtBoning = false;   // True if (Clothing ...) gave ShirtBoning
 		EShirtBoning shirtBoning = EShirtBoning::None;
 		bool hasTightsSheerness = false;
-		float tightsSheerness = 0.45f;
+		float tightsSheerness = 0.0f; // Dance tights are opaque
 		bool hasTightsGloss = false;
 		float tightsGloss = 0.16f;
 		bool hasTightsBandHeightMm = false;

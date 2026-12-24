@@ -34,9 +34,13 @@ namespace Rococo::Components
         // Tells the component the pose has changed, so that the next TryGetBonePalette computes the palette again
         virtual void MarkPaletteStale() = 0;
 
-        // If a pose is bound, sets the palette to the skinning matrices of the palette bones, computing them if the pose has changed since they were last computed, and returns true.
-        // The palette is owned by the component and is valid until the pose is changed, unbound or the component dies. Returns false, leaving the arguments as they were, if no pose is bound
+        // If a pose is bound (or shared via SharePaletteFrom), sets the palette to the skinning matrices of the palette bones, computing them if the pose has changed since they were last computed, and returns true.
+        // The palette is owned by the bound component and is valid until the pose is changed, unbound or that component dies. Returns false, leaving the arguments as they were, if no pose is bound or shared
         [[nodiscard]] virtual bool TryGetBonePalette(OUT const Matrix4x4*& palette, OUT uint32& nMatrices) = 0;
+
+        // Shares the bone palette of another entity's skeleton component, for a skinned garment that follows a doll body without owning a second pose.
+        // Calling BindDollPose or UnbindDollPose clears the shared source; pass a null ROID to stop sharing
+        virtual void SharePaletteFrom(ROID sourceEntityId) = 0;
     };
 }
 

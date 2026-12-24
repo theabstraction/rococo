@@ -201,9 +201,9 @@ namespace Rococo::Apparel
 	// Structural surface groups of generated tights
 	enum class ETightsLayer : int32
 	{
-		Waistband = 0, // Extruded opaque elastic band at the waist (with boned riser seams)
-		Brief = 1,     // Opaque control-top pelvis/hip panel (hides underwear and lower torso)
-		Legs = 2,      // Sheer legs and feet reusing the character's skinned leg mesh
+		Waistband = 0, // Extruded opaque elastic band at the waist (with boned riser seams), with a top band cut level above the jagged top edge
+		Brief = 1,     // Unused: dance tights have no brief or gusset, so the pelvis and hips are Legs, the same fabric as the legs
+		Legs = 2,      // Legs, feet, pelvis and hips reusing the character's skinned body mesh, opaque for dance tights
 		Count = 3
 	};
 
@@ -215,7 +215,7 @@ namespace Rococo::Apparel
 		EGarmentColour colour = EGarmentColour::Black;
 		RGBAb customColour{ 26, 26, 30, 255 };
 		bool useCustomColour = false;          // True if the colour was chosen with the colour picker, in customColour
-		float sheerness = 0.45f;               // 0 opaque to 1 sheerest facing camera (tights colour still dominates at grazing angles)
+		float sheerness = 0.0f;                // 0 opaque (dance tights) to 1 sheerest facing camera (tights colour still dominates at grazing angles)
 		float gloss = 0.16f;                   // Nylon/microfiber gloss, 0 matte to 1 mirror
 		float waistBandHeightMm = 32.0f;       // Height of the elastic waistband, 10 to 60 mm
 		float waistBandThicknessMm = 2.0f;     // Outward extrusion of the waistband, 0.5 to 5.0 mm
@@ -826,8 +826,8 @@ namespace Rococo::Apparel
 		virtual void Pose(Dolls::Skinning::ISkeletonPose& pose) = 0;
 		[[nodiscard]] virtual int32 TriangleCount() const = 0;
 		[[nodiscard]] virtual int32 CornerCount() const = 0;
-		// Writes bind-pose GPU-skinned corners (3 per triangle). colour.rgb is tights/painted colour; colour.alpha encodes sheerness (0 opaque, 255 sheerest)
-		virtual void WriteSkinnedCorners(const TightsSettings& settings, OUT CoveredBodyCorner* corners, int32 capacity) const = 0;
+		// Writes bind-pose GPU-skinned corners (3 per triangle). When sheerShader is true, colour.alpha encodes sheerness (0 opaque, 255 sheerest); otherwise leg colours are pre-blended with a neutral skin tone
+		virtual void WriteSkinnedCorners(const TightsSettings& settings, bool sheerShader, OUT CoveredBodyCorner* corners, int32 capacity) const = 0;
 		// Writes CPU-posed draw corners for inspection/overlays. When sheerShader is false, pre-blends leg colours with a neutral skin tone on the CPU
 		virtual void WritePosedDrawCorners(const TightsSettings& settings, bool sheerShader, IApparelDrawSink& sink) const = 0;
 		virtual void GetPosedDrawMesh(OUT const Vec3*& positions, OUT const Vec3*& normals, OUT const Vec2*& uvs, OUT const uint8*& triLayers, OUT int32& cornerCount) const = 0;

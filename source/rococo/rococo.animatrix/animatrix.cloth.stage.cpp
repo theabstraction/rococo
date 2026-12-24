@@ -1132,16 +1132,21 @@ namespace
 				// The garments the doll dresser shows: the shirt, the trousers and the soles
 				if (dresserBodyGiven)
 				{
-					// As the stage added them before: the shirt as a dynamic object, the trousers and the soles as statics.
+					// As the stage added them before: the shirt and GPU-skinned tights as dynamic objects, the trousers and the soles as statics.
 					// While the wireframe shows, the shirt is left out: the stage draws its wireframe mesh of the shirt instead
 					Components::ROID shirtId = dresser->ShirtEntityId();
+					Components::ROID tightsId = dresser->TightsEntityId();
 					bool skipShirt = isWireframe;
-					dresser->ForEachGarment([&sb, shirtId, skipShirt](Components::ROID garmentId)
+					dresser->ForEachGarment([&sb, shirtId, tightsId, skipShirt](Components::ROID garmentId)
 					{
 						if (!garmentId) return;
 						if (shirtId && garmentId == shirtId)
 						{
 							if (!skipShirt) sb.AddDynamicObject(garmentId);
+						}
+						else if (tightsId && garmentId == tightsId)
+						{
+							sb.AddDynamicObject(garmentId);
 						}
 						else sb.AddStatics(garmentId);
 					});
@@ -1533,6 +1538,9 @@ namespace
 			if (showTights == isShown) return;
 			showTights = isShown;
 			if (showTights) isDollShown = true;
+			// The cloth stage shares the one scene builder with the other stages: while it is not on show, rebuilding its scene list
+			// would clear the scene of the stage that is, and its floor, gallows and doll are gone until it is activated again
+			if (!isActive) return;
 			UpdateDresser();
 			RebuildSceneList();
 		}
@@ -1545,6 +1553,7 @@ namespace
 				if (showIfOff) SetShowTights(true);
 				return;
 			}
+			if (!isActive) return; // As SetShowTights: do not rebuild the scene list of another stage
 			UpdateDresser();
 			RebuildSceneList();
 		}

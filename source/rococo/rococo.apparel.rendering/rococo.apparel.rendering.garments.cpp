@@ -783,16 +783,48 @@ namespace
 			bool hasNormalTex = false;
 			bool sheerShader = QueryTightsShaderSupport(platform, cachedDoll, OUT hasColourTex, OUT hasNormalTex);
 
-			Graphics::MaterialVertexData texFlags;
-			texFlags.txColourId = Graphics::TextureSliceId(hasColourTex ? 0 : -1);
-			texFlags.txNormalId = Graphics::TextureSliceId(hasNormalTex ? 0 : -1);
+			std::vector<CoveredBodyCorner> corners((size_t)cornerCount);
+			geometry->WriteSkinnedCorners(settings, sheerShader, corners.data(), cornerCount);
+
+			Graphics::TextureSliceId txColourId = Graphics::TextureSliceId(hasColourTex ? 0 : -1);
+			Graphics::TextureSliceId txNormalId = Graphics::TextureSliceId(hasNormalTex ? 0 : -1);
+
+			auto toVertex = [txColourId, txNormalId](const CoveredBodyCorner& c)
+			{
+				Graphics::ObjectVertex v;
+				v.position = c.position;
+				v.normal = c.normal;
+				v.uv = c.uv;
+				v.material = Graphics::MaterialVertexData::Untextured(c.colour, c.gloss);
+				v.material.txColourId = txColourId;
+				v.material.txNormalId = txNormalId;
+				return v;
+			};
+
+			auto toBoneWeights = [](const CoveredBodyBoneWeights& w)
+			{
+				Graphics::BoneWeights result;
+				for (int k = 0; k < CoveredBodyBoneWeights::MAX_BONES_PER_VERTEX; k++)
+				{
+					result.index[k] = w.index[k];
+					result.weight[k] = w.weight[k];
+				}
+				return result;
+			};
 
 			auto& mb = platform.graphics.meshes;
 			mb.Begin(to_fstring(meshName.c_str()));
-			MeshBuilderDrawSink sink(mb, texFlags);
-			geometry->WritePosedDrawCorners(settings, sheerShader, sink);
-			mb.End(true, false);
+			for (int32 i = 0; i + 2 < cornerCount; i += 3)
+			{
+				mb.AddTriangle(toVertex(corners[(size_t)i]), toVertex(corners[(size_t)i + 1]), toVertex(corners[(size_t)i + 2]));
+				mb.AddBoneWeights(toBoneWeights(corners[(size_t)i].boneWeights), toBoneWeights(corners[(size_t)i + 1].boneWeights), toBoneWeights(corners[(size_t)i + 2].boneWeights));
+			}
+			mb.End(false, false);
 			mb.SetShadowCasting(to_fstring(meshName.c_str()), true);
+
+			// Skin on the GPU with the doll body's bone palette, as the covered body mesh does
+			mb.SetSpecialAmbientShader(to_fstring(meshName.c_str()), "!shaders/compiled/skinned_2bone.ambient.vs"_fstring, "!shaders/compiled/g.object.ps"_fstring, false);
+			mb.SetSpecialSpotlightShader(to_fstring(meshName.c_str()), "!shaders/compiled/skinned_2bone.vs"_fstring, "!shaders/compiled/object.ps"_fstring, false);
 
 			if (sheerShader)
 			{
@@ -870,6 +902,10 @@ namespace
 				geometry->Build(input, helpers, Graphics::BoneMatrices::BONE_MATRIX_CAPACITY, tightsSettings);
 				RebuildMesh();
 				entityId = CreateGarmentEntity(platform, "tights", meshName.c_str(), binding);
+				if (auto tightsSkeleton = Components::API::ForISkeletonComponent::Add(entityId))
+				{
+					tightsSkeleton->SharePaletteFrom(binding.bodyId);
+				}
 				Update(binding.bodyId);
 			}
 			catch (IException&)
@@ -898,17 +934,8 @@ namespace
 		void Update(Components::ROID bodyId) override
 		{
 			if (!IsCreated()) return;
+			// Skinning runs on the GPU using the body's shared bone palette, so only the entity's model matrix tracks the doll each frame
 			FollowDollModel(bodyId, entityId);
-			auto* pose = RequirePose("tights", meshName.c_str(), bodyId);
-			geometry->Pose(*pose);
-
-			const Vec3* pos = nullptr;
-			const Vec3* nrm = nullptr;
-			const Vec2* uvs = nullptr;
-			const uint8* layers = nullptr;
-			int32 count = 0;
-			geometry->GetPosedDrawMesh(pos, nrm, uvs, layers, count);
-			UpdateMeshPositions(platform, meshId, pos, nrm, count);
 		}
 
 		void Free() override
