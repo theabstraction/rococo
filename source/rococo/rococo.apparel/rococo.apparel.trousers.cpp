@@ -928,6 +928,29 @@ namespace Rococo::Apparel
 					}
 				}
 
+				// Fit the waistband to the waist. The pelvis ease, the 12 mm minimum clearance and the circular
+				// smoothing of the radial profile all stand the band off the waist, most of all at the front and back,
+				// where the radial profile is smallest and smoothing pulls it out toward the sides. From two rings
+				// below the waistband seam up to the top ring, draw each cloth radius toward the body envelope plus a
+				// smaller waist clearance, fully at the top ring, so the band follows the waist without touching it.
+				{
+					constexpr float WAIST_CLEARANCE = 0.005f;
+					const int32 prFitStart = max(1, nPelvisRings - nWaistbandRings - 2);
+					for (int32 pr = prFitStart + 1; pr <= nPelvisRings; pr++)
+					{
+						float t = (float)(pr - prFitStart) / (float)(nPelvisRings - prFitStart);
+						t = t * t * (3.0f - 2.0f * t);
+						const float clear = MIN_CLEARANCE + (WAIST_CLEARANCE - MIN_CLEARANCE) * t;
+						for (int32 k = 0; k < N_PELVIS; k++)
+						{
+							const size_t i = (size_t)pr * (size_t)N_PELVIS + (size_t)k;
+							const float target = pelvisBodyR[i] + clear;
+							const float fitted = pelvisClothR[i] + (target - pelvisClothR[i]) * t;
+							pelvisClothR[i] = max(fitted, target);
+						}
+					}
+				}
+
 				// 3. Allocate unique manifold particle indices across legs, crotch saddle, and pelvis rings
 				const uint32 leftMask = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::LeftLeg;
 				const uint32 rightMask = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::RightLeg;
