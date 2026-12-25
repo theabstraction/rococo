@@ -1086,6 +1086,7 @@ namespace Rococo::Animatrix
 		Apparel::GarmentMeshDiagnostics diagnostics;
 		Apparel::GarmentTrianglePick pick;
 		bool isShirtShown = true;    // The Shirt button of the clothing panel shows the shirt layers of this design screen
+		int32 skinLinkDebug = 0;     // The skin link debug draw of this design screen's shirt: 0 off, 1 all links, 2 seams and suspect links
 		bool paintMode = false;
 		Apparel::EShoePaintFillMode paintFillMode = Apparel::EShoePaintFillMode::Triangle;
 		RGBAb paintColour{ 212, 52, 52, 255 };
@@ -1112,6 +1113,8 @@ namespace Rococo::Animatrix
 		// Shows or hides the shirt layers (bodice, sleeves, cuffs and collar) of this design screen, keeping the camera where it is.
 		// Hiding remembers how each layer was drawn, and showing puts those modes back
 		virtual void SetShirtShown(bool isShown) = 0;
+		// The skin link debug draw of this design screen's shirt: 0 off, 1 all links, 2 seams and suspect links. The camera stays where it is
+		virtual void SetSkinLinkDebug(int32 mode) = 0;
 		virtual void SetBodyMode(Apparel::ELegDisplayMode mode) = 0;
 		virtual void SetShowBones(bool show) = 0;
 		virtual void SetShowNormals(bool show) = 0;

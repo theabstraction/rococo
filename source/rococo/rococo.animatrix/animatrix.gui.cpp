@@ -2545,6 +2545,11 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				{
 					buttons[i]->SetPressedNoCallback(clothShown.skinLinkDebug != 0);
 				}
+				else if (buttonActions[i] == EAnimatrixAction::CycleStageSkinLinks && (mode == EAnimatrixMode::ShirtDesign || mode == EAnimatrixMode::OutfitDesign))
+				{
+					int32 gk = mode == EAnimatrixMode::OutfitDesign ? (int32)Apparel::EGarmentStudioKind::Outfit : (int32)Apparel::EGarmentStudioKind::Shirt;
+					buttons[i]->SetPressedNoCallback(garmentDesignShown[gk].skinLinkDebug != 0);
+				}
 				else if (buttonActions[i] == EAnimatrixAction::ToggleClothWireframe)
 				{
 					buttons[i]->SetPressedNoCallback(clothShown.isWireframe);

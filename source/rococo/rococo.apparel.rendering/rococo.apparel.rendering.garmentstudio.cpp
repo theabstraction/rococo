@@ -27,6 +27,7 @@ namespace Rococo::Apparel
 	namespace
 	{
 		constexpr float TRANSLUCENT_TRANSPARENCY = 0.55f;
+		constexpr float SHIRT_LINK_SEE_THROUGH = 0.6f; // As SkinLinks::SHIRT_LINK_TRANSPARENCY of the animatrix dithers the shirt while its links show
 		constexpr float BODY_TRANSLUCENT_WIRE_TRANSPARENCY = 0.65f;
 		constexpr float GARMENT_WIRE_HALF_WIDTH = 0.00055f;
 		constexpr float BODY_WIRE_HALF_WIDTH = 0.00045f;
@@ -378,6 +379,7 @@ namespace Rococo::Apparel
 
 			ROID layerEntityIds[(int32)EGarmentLayer::Count];
 			bool layerHasMesh[(int32)EGarmentLayer::Count] = { false };
+			bool shirtLayersSeeThrough = false; // The skin link debug draw is on, so the shirt layers are dithered away
 
 			ROID normalsId;
 			bool hasNormalsMesh = false;
@@ -1065,6 +1067,7 @@ namespace Rococo::Apparel
 					}
 				}
 
+				ApplyShirtLayerTransparency();
 				meshesDirty = false;
 			}
 
@@ -1594,6 +1597,41 @@ namespace Rococo::Apparel
 			{
 				outCentre = TransformPosition(dollModel, diagnostics.focusCentre);
 				outRadius = diagnostics.focusRadius;
+			}
+
+			bool TryGetShirtSkinLinks(OUT Apparel::SkinLinks& links) override
+			{
+				links = Apparel::SkinLinks();
+				if (!hasDoll || !KindIncludesShirt(kind) || !shirtGeometry || !shirtGeometry->IsBuilt()) return false;
+				auto skeleton = API::ForISkeletonComponent::Get(bodyId);
+				auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+				if (!pose) return false;
+				shirtGeometry->UpdateSkinLinks(*pose);
+				links = shirtGeometry->GetSkinLinkData();
+				return links.linkCount > 0;
+			}
+
+			Matrix4x4 DollModelMatrix() const override
+			{
+				return dollModel;
+			}
+
+			void SetShirtLayersSeeThrough(bool isSeeThrough) override
+			{
+				shirtLayersSeeThrough = isSeeThrough;
+				ApplyShirtLayerTransparency();
+			}
+
+			void ApplyShirtLayerTransparency()
+			{
+				for (int32 i = (int32)EGarmentLayer::Bodice; i <= (int32)EGarmentLayer::Collar; i++)
+				{
+					if (!layerHasMesh[i] || !layerEntityIds[i]) continue;
+					auto body = API::ForIBodyComponent::Get(layerEntityIds[i]);
+					if (!body) continue;
+					float own = layerModes[i] == EShoeLayerRenderMode::Translucent ? TRANSLUCENT_TRANSPARENCY : 0.0f;
+					body->SetTransparency(shirtLayersSeeThrough ? max(own, SHIRT_LINK_SEE_THROUGH) : own);
+				}
 			}
 
 			bool HasDoll() const override { return hasDoll; }

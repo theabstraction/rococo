@@ -732,6 +732,17 @@ namespace
 			float qHip = w.ArcOfLateral(clamp(effHipFrac, 0.55f, 1.0f) * w.a);
 			float waistHeight = m.waistHeight + 0.30f * (m.neckBaseHeight - m.waistHeight);
 			float waistY = clamp(waistHeight - w.hemHeight, 0.0f, underarmY);
+
+			// The hem is let out to the hip width only once it reaches the high hip, where the default T-shirt hem ends, 0.04 m below the waist.
+			// A hem that ends higher, such as a cropped hem at the narrow waist, is let out only in proportion to how far it has dropped from the shaped waist,
+			// so its side corners follow the waist instead of standing off at the width meant for the hips. A hem at or below the high hip keeps the hip width
+			float qHem = qHip;
+			const float highHipHeight = m.waistHeight - 0.04f;
+			if (w.hemHeight > highHipHeight && waistHeight > highHipHeight)
+			{
+				float drop = clamp((waistHeight - w.hemHeight) / (waistHeight - highHipHeight), 0.0f, 1.0f);
+				qHem = qWaist + (qHip - qWaist) * drop;
+			}
 			qUnderarm = max(qUnderarm, qWaist); // The sides never draw in again above the waist
 
 			Vec2 side[SIDE_POINTS];
@@ -750,7 +761,7 @@ namespace
 				{
 					float f = y / waistY;
 					f = f * f * (3.0f - 2.0f * f);
-					x = qHip + (qWaist - qHip) * f;
+					x = qHem + (qWaist - qHem) * f;
 				}
 				side[i] = Vec2{ x, y };
 			}

@@ -1236,7 +1236,17 @@ namespace
 				}
 				break;
 			case EAnimatrixAction::CycleStageSkinLinks:
-				if (mode == EAnimatrixMode::Cloth)
+				if (mode == EAnimatrixMode::ShirtDesign || mode == EAnimatrixMode::OutfitDesign)
+				{
+					// A design screen draws its own shirt's links. The track's stage must not rebuild its scene list here, as that would replace this screen's scene with the track
+					if (auto* gs = ActiveGarmentStage())
+					{
+						GarmentDesignTelemetry gt{};
+						gs->GetTelemetry(gt);
+						gs->SetSkinLinkDebug((gt.skinLinkDebug + 1) % 3);
+					}
+				}
+				else if (mode == EAnimatrixMode::Cloth)
 				{
 					ClothTelemetry ct;
 					clothStage->GetTelemetry(ct);

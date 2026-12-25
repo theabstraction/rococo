@@ -60,6 +60,9 @@ namespace Rococo::Animatrix
 			Apparel::GarmentTrianglePick picked;
 			bool isShirtShown = true;
 			Apparel::EShoeLayerRenderMode shirtModesBeforeHiding[4] = { Apparel::EShoeLayerRenderMode::Opaque, Apparel::EShoeLayerRenderMode::Opaque, Apparel::EShoeLayerRenderMode::Opaque, Apparel::EShoeLayerRenderMode::Opaque };
+			int32 skinLinkDebug = 0; // The skin link debug draw of this screen's shirt: 0 off, 1 all links, 2 seams and suspect links
+			ROID skinLinkId;
+			HString skinLinkMesh;
 
 			Vec3 ViewForward() const
 			{
@@ -204,18 +207,49 @@ namespace Rococo::Animatrix
 				spot(2, Degrees{ -145.0f }, 30_degrees, 3.2f, RGBA(1.0f, 0.96f, 0.92f, 1.0f), max(li.rimIntensity, 0.7f), 40);
 			}
 
+			void DestroySkinLinks()
+			{
+				SkinLinks::DestroyMesh(platform, skinLinkId);
+			}
+
+			// Rebuilds the rods of the skin links from the shirt as it is now, or removes them when the draw is off or the shirt is hidden
+			void UpdateSkinLinks()
+			{
+				bool show = skinLinkDebug != 0 && isShirtShown;
+				studio->SetShirtLayersSeeThrough(show);
+				Apparel::SkinLinks links;
+				if (!show || !studio->TryGetShirtSkinLinks(OUT links))
+				{
+					DestroySkinLinks();
+					return;
+				}
+				if (skinLinkMesh.length() == 0)
+				{
+					Strings::Format(skinLinkMesh, "%s.skinlinks", FloorMeshName(kind));
+				}
+				SkinLinks::BuildMesh(platform, skinLinkMesh.c_str(), (ESkinLinkDebug)skinLinkDebug, links.links, links.linkCount, links.clothPositions, links.clothCount, links.bodyPositions, links.bodyCount, links.bodyTriangles, links.bodyTriangleCount, skinLinkId);
+				auto linkBody = API::ForIBodyComponent::Get(skinLinkId);
+				if (linkBody)
+				{
+					linkBody->SetModelMatrix(studio->DollModelMatrix());
+					linkBody->SetScale(Vec3{ 1, 1, 1 });
+				}
+			}
+
 			void RebuildSceneList()
 			{
 				auto& sb = platform.graphics.scene.Builder();
 				sb.Clear();
 				if (floorId) sb.AddStatics(floorId);
 				studio->AddToScene(sb);
+				if (skinLinkId) sb.AddDynamicObject(skinLinkId);
 			}
 
 			void SyncAndRebuild()
 			{
 				if (!isActive) return;
 				studio->RebuildIfDirty();
+				UpdateSkinLinks();
 				RebuildSceneList();
 			}
 
@@ -269,6 +303,7 @@ namespace Rococo::Animatrix
 				studio->SetTrousersSettings(trousersSettings);
 				studio->SetTightsSettings(tightsSettings);
 				studio->RebuildIfDirty();
+				UpdateSkinLinks();
 
 				RebuildSceneList();
 				PlaceDefaultView();
@@ -280,6 +315,7 @@ namespace Rococo::Animatrix
 			{
 				if (!isActive) return;
 				studio->Clear();
+				DestroySkinLinks();
 				picked = Apparel::GarmentTrianglePick();
 				DestroyFloor();
 				isActive = false;
@@ -350,6 +386,19 @@ namespace Rococo::Animatrix
 					}
 				}
 				ClearPick();
+				SyncAndRebuild();
+			}
+
+			void SetSkinLinkDebug(int32 mode) override
+			{
+				int32 next = clamp(mode, 0, 2);
+				if (next == skinLinkDebug) return;
+				skinLinkDebug = next;
+				// As on the track, turning the links on shows the shirt if it was hidden
+				if (skinLinkDebug != 0 && !isShirtShown)
+				{
+					SetShirtShown(true);
+				}
 				SyncAndRebuild();
 			}
 
@@ -504,6 +553,7 @@ namespace Rococo::Animatrix
 				telemetry = GarmentDesignTelemetry();
 				telemetry.kind = kind;
 				telemetry.isShirtShown = isShirtShown;
+				telemetry.skinLinkDebug = skinLinkDebug;
 				telemetry.isActive = isActive;
 				telemetry.hasDoll = studio->HasDoll();
 				telemetry.bodyMode = studio->BodyMode();

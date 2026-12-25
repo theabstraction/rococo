@@ -393,6 +393,12 @@ namespace Rococo::Apparel
 		virtual void SetPaintedTriangles(EGarmentPaintTarget target, const TriangleColourOverride* overrides, int32 count) = 0;
 		[[nodiscard]] virtual int32 CollectTightsPaintFillTriangles(int32 seedTriangle, EShoePaintFillMode fillMode, OUT int32* outTriangles, int32 maxOut) const = 0;
 		virtual void GetFocusRegion(OUT Vec3& outCentre, OUT float& outRadius) const = 0;
+		// The skin links of the shirt as posed now, in the doll's model space, for the design screen's skin link debug draw. False when no shirt is made
+		virtual bool TryGetShirtSkinLinks(OUT Apparel::SkinLinks& links) = 0;
+		// The doll's model matrix, which places its model space in the world
+		virtual Matrix4x4 DollModelMatrix() const = 0;
+		// Dithers the shirt layers away while the skin links show, as the other modes do, and puts each layer's own transparency back when they do not
+		virtual void SetShirtLayersSeeThrough(bool isSeeThrough) = 0;
 		[[nodiscard]] virtual bool HasDoll() const = 0;
 		virtual void Clear() = 0;
 		virtual void Free() = 0;
