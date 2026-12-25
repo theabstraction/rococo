@@ -546,14 +546,16 @@ namespace Rococo::Apparel
 					return;
 				}
 
+				DollDresserBinding binding;
+				binding.doll = &doll;
+				binding.bodyId = bodyId;
+				binding.appendageIds = appendageIds;
+				binding.appendageCount = appendageCount;
+				binding.owner = "garment.studio";
+
+				std::vector<const Dolls::Geometry::ISubModel*> appendageModels;
 				DollApparelSource src;
-				src.body = subModel;
-				src.pose = pose;
-				src.leftLeg = doll.leftLeg.c_str();
-				src.rightLeg = doll.rightLeg.c_str();
-				src.modelForward = doll.modelForward;
-				src.capsules = doll.capsules;
-				src.capsuleCount = doll.capsuleCount;
+				GatherDollApparelInput(binding, appendageModels, src);
 
 				bool builtShirt = false;
 				bool builtTrousers = false;
