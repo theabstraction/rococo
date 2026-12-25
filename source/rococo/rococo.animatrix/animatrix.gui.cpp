@@ -72,7 +72,7 @@ namespace
 	constexpr int32 STATUS_LINES = 3;
 	constexpr int32 STATUS_LINE_CHARS = 52;
 	constexpr int32 TELEMETRY_LINES = 8;
-	constexpr int32 MAX_BUTTONS = 360;
+	constexpr int32 MAX_BUTTONS = 420;
 	constexpr int32 MAX_SLIDERS = 128;
 	constexpr int32 TAB_COUNT = 13;         // EPanelTab: Stage..ShoeDesign + ShirtDesign, TrousersDesign, OutfitDesign, TightsDesign
 	constexpr int32 TOOLBAR_HEIGHT = 40;    // The toolbar at the top left: File, then the tools of the modes, with 32 x 32 icons
@@ -252,6 +252,12 @@ namespace
 		case EAnimatrixAction::ShirtCollarNone:   return t.shirt.collar == EShirtCollar::None;
 		case EAnimatrixAction::ShirtCollarCollar: return t.shirt.collar == EShirtCollar::Collar;
 		case EAnimatrixAction::ShirtCollarLapel:  return t.shirt.collar == EShirtCollar::Lapel;
+		case EAnimatrixAction::ShirtBoningNone:       return t.shirt.boning == EShirtBoning::None;
+		case EAnimatrixAction::ShirtBoningSeams:      return t.shirt.boning == EShirtBoning::Seams;
+		case EAnimatrixAction::ShirtBoningVertical:   return t.shirt.boning == EShirtBoning::Vertical;
+		case EAnimatrixAction::ShirtBoningHorizontal: return t.shirt.boning == EShirtBoning::Horizontal;
+		case EAnimatrixAction::ShirtBoningChevron:    return t.shirt.boning == EShirtBoning::Chevron;
+		case EAnimatrixAction::ShirtBoningDiamond:    return t.shirt.boning == EShirtBoning::Diamond;
 		case EAnimatrixAction::ShirtTuckUntucked: return !t.shirt.tucked;
 		case EAnimatrixAction::ShirtTuckTucked:   return t.shirt.tucked;
 		case EAnimatrixAction::ShirtMesh10k:  return t.shirt.meshDensityExp == 0;
@@ -384,6 +390,12 @@ namespace
 		case EAnimatrixAction::ShirtCollarNone:
 		case EAnimatrixAction::ShirtCollarCollar:
 		case EAnimatrixAction::ShirtCollarLapel:
+		case EAnimatrixAction::ShirtBoningNone:
+		case EAnimatrixAction::ShirtBoningSeams:
+		case EAnimatrixAction::ShirtBoningVertical:
+		case EAnimatrixAction::ShirtBoningHorizontal:
+		case EAnimatrixAction::ShirtBoningChevron:
+		case EAnimatrixAction::ShirtBoningDiamond:
 		case EAnimatrixAction::ShirtTuckUntucked:
 		case EAnimatrixAction::ShirtTuckTucked:
 		case EAnimatrixAction::ShirtMesh10k:
@@ -1160,6 +1172,7 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 
 			AddButtonRow("Weave", ERowKind::Choice, { ButtonSpec{ "Plain", EAnimatrixAction::ShirtWeavePlain }, ButtonSpec{ "Twill", EAnimatrixAction::ShirtWeaveTwill }, ButtonSpec{ "Herring", EAnimatrixAction::ShirtWeaveHerringbone }, ButtonSpec{ "Basket", EAnimatrixAction::ShirtWeaveBasket } });
 			AddButtonRow("Collar", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::ShirtCollarNone }, ButtonSpec{ "Collar", EAnimatrixAction::ShirtCollarCollar }, ButtonSpec{ "Lapel", EAnimatrixAction::ShirtCollarLapel } });
+			AddButtonRow("Boning", ERowKind::Choice, { ButtonSpec{ "None", EAnimatrixAction::ShirtBoningNone }, ButtonSpec{ "Seams", EAnimatrixAction::ShirtBoningSeams }, ButtonSpec{ "Vert", EAnimatrixAction::ShirtBoningVertical }, ButtonSpec{ "Horiz", EAnimatrixAction::ShirtBoningHorizontal }, ButtonSpec{ "Chev", EAnimatrixAction::ShirtBoningChevron }, ButtonSpec{ "Diam", EAnimatrixAction::ShirtBoningDiamond } });
 			AddButtonRow("Tuck", ERowKind::Choice, { ButtonSpec{ "Untucked", EAnimatrixAction::ShirtTuckUntucked }, ButtonSpec{ "Tucked", EAnimatrixAction::ShirtTuckTucked } });
 			AddButtonRow("Mesh pts", ERowKind::Choice, { ButtonSpec{ "10k", EAnimatrixAction::ShirtMesh10k }, ButtonSpec{ "20k", EAnimatrixAction::ShirtMesh20k }, ButtonSpec{ "40k", EAnimatrixAction::ShirtMesh40k }, ButtonSpec{ "80k", EAnimatrixAction::ShirtMesh80k } });
 			AddButtonRow("Dense", ERowKind::Choice, { ButtonSpec{ "160k", EAnimatrixAction::ShirtMesh160k }, ButtonSpec{ "320k", EAnimatrixAction::ShirtMesh320k }, ButtonSpec{ "640k", EAnimatrixAction::ShirtMesh640k } });
@@ -1720,6 +1733,19 @@ class AnimatrixGui final : public IAnimatrixGui, public IEventCallback<ButtonEve
 				garmentDesignTexts[k][i] = &AddReadOnly(diagNames[i]);
 			}
 			garmentDesignTexts[k][4]->SetText("Right drag look, WASD fly, Y/Shift, R reset");
+
+			if (hasShirt)
+			{
+				AddHeader("Shirt Boning");
+				AddButtonRow("Pattern", ERowKind::Choice, {
+					ButtonSpec{ "None", EAnimatrixAction::ShirtBoningNone },
+					ButtonSpec{ "Seams", EAnimatrixAction::ShirtBoningSeams },
+					ButtonSpec{ "Vert", EAnimatrixAction::ShirtBoningVertical },
+					ButtonSpec{ "Horiz", EAnimatrixAction::ShirtBoningHorizontal },
+					ButtonSpec{ "Chev", EAnimatrixAction::ShirtBoningChevron },
+					ButtonSpec{ "Diam", EAnimatrixAction::ShirtBoningDiamond }
+				});
+			}
 
 			AddHeader("Picked Triangle");
 			cstr pickNames[GARMENT_PICK_LINES] = { "Triangle", "Layer", "Normal" };

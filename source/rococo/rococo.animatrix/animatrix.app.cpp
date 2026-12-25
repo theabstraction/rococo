@@ -614,6 +614,7 @@ namespace
 			live.clothing.heelSlope = clothingTelemetry.soles.heelSlope;
 			live.clothing.wellingtonToeCap = clothingTelemetry.soles.wellingtonToeCap;
 			live.clothing.wellingtonToeCapThickness = clothingTelemetry.soles.wellingtonToeCapThickness;
+			live.clothing.shirtBoning = clothingTelemetry.shirt.boning;
 			live.clothing.cloth = clothStage->ClothGloss();
 		}
 
@@ -625,6 +626,7 @@ namespace
 			stage->GetTelemetry(t);
 			ShirtSettings shirt = t.shirt;
 			shirt.gloss = config.clothing.shirt;
+			if (config.clothing.hasShirtBoning) shirt.boning = config.clothing.shirtBoning;
 			stage->SetShirtSettings(shirt, false);
 			weaponStage->SetShirtSettings(shirt, false);
 			clothStage->SetShirtSettings(shirt, false);
@@ -1211,6 +1213,12 @@ namespace
 			case EAnimatrixAction::ShirtCollarNone:   ApplyShirtCollar(EShirtCollar::None); break;
 			case EAnimatrixAction::ShirtCollarCollar: ApplyShirtCollar(EShirtCollar::Collar); break;
 			case EAnimatrixAction::ShirtCollarLapel:  ApplyShirtCollar(EShirtCollar::Lapel); break;
+			case EAnimatrixAction::ShirtBoningNone:       ApplyShirtBoning(EShirtBoning::None); break;
+			case EAnimatrixAction::ShirtBoningSeams:      ApplyShirtBoning(EShirtBoning::Seams); break;
+			case EAnimatrixAction::ShirtBoningVertical:   ApplyShirtBoning(EShirtBoning::Vertical); break;
+			case EAnimatrixAction::ShirtBoningHorizontal: ApplyShirtBoning(EShirtBoning::Horizontal); break;
+			case EAnimatrixAction::ShirtBoningChevron:    ApplyShirtBoning(EShirtBoning::Chevron); break;
+			case EAnimatrixAction::ShirtBoningDiamond:    ApplyShirtBoning(EShirtBoning::Diamond); break;
 			case EAnimatrixAction::ShirtTuckUntucked:
 			case EAnimatrixAction::ShirtTuckTucked:
 				{
@@ -1676,6 +1684,13 @@ namespace
 		{
 			ShirtSettings s = CurrentShirtSettings();
 			s.collar = collar;
+			ApplyShirtSettings(s);
+		}
+
+		void ApplyShirtBoning(EShirtBoning boning)
+		{
+			ShirtSettings s = CurrentShirtSettings();
+			s.boning = boning;
 			ApplyShirtSettings(s);
 		}
 
