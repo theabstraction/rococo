@@ -290,12 +290,26 @@ namespace Rococo::Apparel
 				}
 				settledBindPositions = bindPositions;
 
-				// The panels are all triangulated anticlockwise in the pattern, but the wrap turns the front left and the back right panels
-				// inside out, so their normals point into the body and cancel those of the other panel along the seams, leaving a dark jagged seam.
-				// Turn each triangle's normal out of the body before averaging them
-				std::vector<Maths::Physics::ParticleTriangle> oriented(physTris, physTris + nTris);
-				for (auto& tri : oriented)
+				std::vector<int32> kept;
+				auto* pt = tess.ParticleTriangles();
+				kept.reserve((size_t)tessTriCount);
+				for (int32 t = 0; t < tessTriCount; t++)
 				{
+					if (pt[t].a == pt[t].b || pt[t].b == pt[t].c || pt[t].c == pt[t].a) continue;
+					kept.push_back(t);
+				}
+
+				// The panels are all triangulated anticlockwise in the pattern, so every triangle in a panel shares one consistent winding,
+				// but the wrap turns the front left and the back right panels inside out as whole sheets.
+				// Orient each panel as a whole by summing its triangles' outward projection against the torso/leg axis, rather than flipping individual
+				// triangles (a per-triangle horizontal axis test flips steep buttock creases, waist gathers and under-crotch triangles inside out)
+				int32 panelCount = tess.PanelCount();
+				std::vector<double> panelOutwardVote((size_t)max(panelCount, 1), 0.0);
+				std::vector<int32> triPanel((size_t)nTris, -1);
+				std::vector<Maths::Physics::ParticleTriangle> oriented(physTris, physTris + nTris);
+				for (int32 t = 0; t < nTris; t++)
+				{
+					auto& tri = oriented[(size_t)t];
 					Vec3 a = bindPositions[(size_t)tri.a];
 					Vec3 n = Cross(bindPositions[(size_t)tri.b] - a, bindPositions[(size_t)tri.c] - a);
 					Vec3 c = (a + bindPositions[(size_t)tri.b] + bindPositions[(size_t)tri.c]) * (1.0f / 3.0f);
@@ -312,7 +326,29 @@ namespace Rococo::Apparel
 					}
 					Vec3 outward = c - axisPoint;
 					outward = outward - measurements.up * Dot(outward, measurements.up);
-					if (Dot(n, outward) < 0.0f) std::swap(tri.b, tri.c);
+					int32 panelIdx = -1;
+					if (t < (int32)kept.size())
+					{
+						int32 srcTri = kept[(size_t)t];
+						if (srcTri >= 0 && srcTri < tessTriCount) panelIdx = tessVerts[vt[srcTri].a].panel.value;
+					}
+					triPanel[(size_t)t] = panelIdx;
+					if (panelIdx >= 0 && panelIdx < panelCount)
+					{
+						panelOutwardVote[(size_t)panelIdx] += (double)Dot(n, outward);
+					}
+					else if (Dot(n, outward) < 0.0f)
+					{
+						std::swap(tri.b, tri.c);
+					}
+				}
+				for (int32 t = 0; t < nTris; t++)
+				{
+					int32 panelIdx = triPanel[(size_t)t];
+					if (panelIdx >= 0 && panelIdx < panelCount && panelOutwardVote[(size_t)panelIdx] < 0.0)
+					{
+						std::swap(oriented[(size_t)t].b, oriented[(size_t)t].c);
+					}
 				}
 				std::vector<Vec3> orientedNormals((size_t)nParticles, Vec3{ 0, 0, 0 });
 				for (auto& tri : oriented)
@@ -329,7 +365,6 @@ namespace Rococo::Apparel
 				// so no panel across the inner thigh takes weights from the other leg
 				const uint32 leftRegions = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::LeftLeg;
 				const uint32 rightRegions = Tailor::BodyRegionMask::Pelvis | Tailor::BodyRegionMask::RightLeg;
-				int32 panelCount = tess.PanelCount();
 				std::vector<uint32> panelRegions((size_t)max(panelCount, 1), leftRegions | rightRegions);
 				for (int32 p = 0; p < panelCount; p++)
 				{
@@ -347,7 +382,7 @@ namespace Rococo::Apparel
 				Tailor::SkinWeightTransferParams transferSettings;
 				transferSettings.smoothingPasses = 2;
 				transferSettings.smoothingFactor = 0.5f;
-				Tailor::TransferSkinWeights(bindPositions.data(), nParticles, physTris, nTris, colliderVerts.data(), colliderWeights.data(), (int32)colliderVerts.size(),
+				Tailor::TransferSkinWeights(bindPositions.data(), nParticles, oriented.data(), nTris, colliderVerts.data(), colliderWeights.data(), (int32)colliderVerts.size(),
 					colliderTris.data(), (int32)colliderTris.size(), transferSettings, rawWeights.data(),
 					(int32)particleRegions.size() == nParticles ? particleRegions.data() : nullptr, bodyRegions.data(), debugLinks.data());
 				bodyBindPositions = colliderVerts;
@@ -383,13 +418,6 @@ namespace Rococo::Apparel
 				}
 				skinPalette.resize(paletteBones.size(), Matrix4x4::Identity());
 
-				std::vector<int32> kept;
-				auto* pt = tess.ParticleTriangles();
-				for (int32 t = 0; t < tessTriCount; t++)
-				{
-					if (pt[t].a == pt[t].b || pt[t].b == pt[t].c || pt[t].c == pt[t].a) continue;
-					kept.push_back(t);
-				}
 				corners.clear();
 				cornerUVs.clear();
 				for (int32 t = 0; t < nTris && t < (int32)kept.size(); t++)
@@ -419,8 +447,7 @@ namespace Rococo::Apparel
 					Throw(0, "The trousers of the body %s: the drafted trousers have no triangles", subModel->Name());
 				}
 
-				std::vector<Maths::Physics::ParticleTriangle> clothTriangles(physTris, physTris + nTris);
-				ComputeBodyCoverage(*subModel, bindBody, measurements, trouserMeasurements, clothTriangles);
+				ComputeBodyCoverage(*subModel, bindBody, measurements, trouserMeasurements, oriented);
 
 				isBuilt = true;
 				// The draw mesh stays in the bind pose: the caller builds its renderer mesh from it and poses the trousers afterwards
