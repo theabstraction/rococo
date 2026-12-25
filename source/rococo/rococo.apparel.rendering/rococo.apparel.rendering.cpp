@@ -314,7 +314,29 @@ namespace
 			Degrees heelPitch = isHeeled ? Degrees{ clamp(outfit.soles.heelSlope, 5.0f, 45.0f) } : Degrees{ 0.0f };
 			bool hasWalker = platform.world.dollHouseSupervisor.SetWalkHeelPitch(bodyId, heelPitch);
 			float bindHeelLift = 0.0f;
-			if (isHeeled && !hasWalker)
+			// A stage that poses the doll with IK itself and has no walker, such as the Weapons stage, leaves IK corrections on the pose
+			// and pitches the feet itself before solving its leg IK. Only the ball-bone toe seating is applied here; SoleLift alone places the sole on the floor
+			bool posedByStage = false;
+			if (!hasWalker && !appliedBindHeelPose)
+			{
+				auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
+				auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+				posedByStage = pose && pose->HasIKCorrections();
+			}
+			if (posedByStage)
+			{
+				if (isHeeled)
+				{
+					auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
+					auto* pose = skeleton ? skeleton->DollPose() : nullptr;
+					if (pose)
+					{
+						soles->SeatHeeledToes(*pose);
+						skeleton->MarkPaletteStale();
+					}
+				}
+			}
+			else if (isHeeled && !hasWalker)
 			{
 				auto skeleton = Components::API::ForISkeletonComponent::Get(bodyId);
 				auto* pose = skeleton ? skeleton->DollPose() : nullptr;
@@ -327,7 +349,7 @@ namespace
 					appliedBindHeelPose = true;
 				}
 			}
-			else if (appliedBindHeelPose)
+			else if (appliedBindHeelPose && !posedByStage)
 			{
 				if (!hasWalker)
 				{

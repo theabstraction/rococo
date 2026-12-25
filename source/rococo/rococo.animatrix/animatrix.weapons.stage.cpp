@@ -249,6 +249,8 @@ namespace
 		int32 handBones[2] = { -1, -1 };
 		int32 shoulderBones[2] = { -1, -1 };
 		int32 footBones[2] = { -1, -1 };
+		float footBallForward[2] = { 0.0f, 0.0f }; // Horizontal distance from ankle to ball bone along forward, bind pose, metres
+		float footAnkleZ[2] = { 0.0f, 0.0f };      // Bind-pose ankle height above floor, metres
 		struct CapsuleBones { int32 from = -1; int32 to = -1; };
 		CapsuleBones capsuleBones[MAX_BODY_CAPSULES];
 
@@ -1514,6 +1516,39 @@ namespace
 
 				HString foot = LastBoneOf(legs[i]);
 				footBones[i] = FindBoneIndex(bones, foot.c_str());
+				footBallForward[i] = 0.0f;
+				footAnkleZ[i] = 0.0f;
+				if (auto* bodyPose = BodyPose(); bodyPose && footBones[i] >= 0 && footBones[i] < bodyPose->BoneCount())
+				{
+					Vec3 ankleBind = bodyPose->BindOrigin(footBones[i]);
+					footAnkleZ[i] = max(0.0f, ankleBind.z);
+					float furthest = 0.0f;
+					int32 ballBone = -1;
+					Vec3 ballBind{ 0, 0, 0 };
+					for (size_t bi = (size_t)footBones[i] + 1; bi < bones.nElements; bi++)
+					{
+						if (bones.data[bi].parentBoneId == footBones[i])
+						{
+							Vec3 cPos = bodyPose->BindOrigin((int32)bi);
+							float dx = cPos.x - ankleBind.x;
+							float dy = cPos.y - ankleBind.y;
+							float distSq = dx * dx + dy * dy;
+							if (distSq > furthest)
+							{
+								furthest = distSq;
+								ballBone = (int32)bi;
+								ballBind = cPos;
+							}
+						}
+					}
+					if (ballBone >= 0)
+					{
+						Matrix4x4 heading0 = Maths::GetHeadingMatrix(doll.modelForward, Degrees{ 0 }, Vec3{ 0, 0, 0 });
+						Vec3 ballOffset{ 0, 0, 0 };
+						TransformDirection(heading0, ballBind - ankleBind, ballOffset);
+						footBallForward[i] = max(0.0f, ballOffset.x);
+					}
+				}
 
 				auto& h = weaponRig.hands[i];
 				auto& hr = handRigs[i];
@@ -3174,6 +3209,33 @@ namespace
 			balanceShift = Lerp(balanceShift, want, k);
 		}
 
+		[[nodiscard]] float WornHeelSlopeRad() const
+		{
+			if (host || !showSoles || solesSettings.upperStyle != Apparel::EShoeUpperStyle::HeeledShoe) return 0.0f;
+			return Radians(Degrees{ clamp(solesSettings.heelSlope, 5.0f, 45.0f) }).radians;
+		}
+
+		[[nodiscard]] float HeelAnkleRise(int32 leg, float pitchRad) const
+		{
+			if (pitchRad <= 1.0e-4f) return 0.0f;
+			float ballFwd = footBallForward[leg] > 1.0e-4f ? footBallForward[leg] : max(0.02f, Weapons().footwork.ankleToBall);
+			return max(0.0f, ballFwd * sinf(pitchRad) - footAnkleZ[leg] * (1.0f - cosf(pitchRad)));
+		}
+
+		[[nodiscard]] float HeelAnkleForwardShift(int32 leg, float pitchRad) const
+		{
+			if (pitchRad <= 1.0e-4f) return 0.0f;
+			float ballFwd = footBallForward[leg] > 1.0e-4f ? footBallForward[leg] : max(0.02f, Weapons().footwork.ankleToBall);
+			return ballFwd * (1.0f - cosf(pitchRad)) + footAnkleZ[leg] * sinf(pitchRad);
+		}
+
+		[[nodiscard]] float WornHeelBodyRise() const
+		{
+			float heelRad = WornHeelSlopeRad();
+			if (heelRad <= 1.0e-4f) return 0.0f;
+			return 0.5f * (HeelAnkleRise(0, heelRad) + HeelAnkleRise(1, heelRad));
+		}
+
 		// Poses her legs, spine and arms for the weapon frame, and solves the rig. A preview does not advance the easing of the rig
 		void PoseBody(float dt, cr_m4x4 model, bool preview)
 		{
@@ -3181,9 +3243,14 @@ namespace
 			auto* weapon = HeldWeapon();
 			auto& doll = config.doll;
 			if (!pose || !rig) return;
-			// The legs: the ankles at the stance, as high as at the bind pose, the knees bent forward, and the feet turned
+			// The legs: the ankles at the stance, as high as at the bind pose (plus the ball-pivot rise of worn heeled shoes), the knees bent forward, and the feet turned
 			bool isLeftLead = stance.lead == EWeaponHand::Left;
 			bool isAI = IsAIOn();
+			float heelRad = WornHeelSlopeRad();
+			bool isHeeled = heelRad > 1.0e-4f;
+			float ballDistance = max(0.02f, Weapons().footwork.ankleToBall);
+			float aiPitch = (isAI && footPose.heelLift > 0) ? asinf(clamp(footPose.heelLift / ballDistance, 0.0f, 0.9f)) : 0.0f;
+			float footPitch = isHeeled ? max(heelRad, aiPitch) : aiPitch;
 			cstr legs[2] = { doll.leftLeg.c_str(), doll.rightLeg.c_str() };
 			for (int32 i = 0; i < 2; i++)
 			{
@@ -3199,7 +3266,7 @@ namespace
 					float outward = foot.y >= 0 ? 1.0f : -1.0f;
 					ankle.x += shift.x;
 					ankle.y += shift.y + outward * footPose.spread;
-					ankle.z += shift.z + footPose.heelLift;
+					ankle.z += shift.z + (isHeeled ? 0.0f : footPose.heelLift);
 				}
 				if (!preview)
 				{
@@ -3209,6 +3276,14 @@ namespace
 
 				Matrix4x4 footTurn = Maths::GetHeadingMatrix(doll.modelForward, footYaw, Vec3{ 0, 0, 0 });
 				Vec3 ahead{ Cos(Radians(footYaw)), Sin(Radians(footYaw)), 0 };
+				Vec3 across{ -ahead.y, ahead.x, 0 };
+				if (isHeeled)
+				{
+					float forwardShift = HeelAnkleForwardShift(i, footPitch);
+					ankle.x += ahead.x * forwardShift;
+					ankle.y += ahead.y * forwardShift;
+					ankle.z += HeelAnkleRise(i, footPitch);
+				}
 				Vec3 pole = ankle + Vec3{ 0, 0, 0.45f } + ahead * stance.kneePole;
 				rig->Limbs().SetLimbTarget(legs[i], ankle, pole, 1.0f);
 
@@ -3221,16 +3296,14 @@ namespace
 				Vec3 palm{ 0, 0, 0 };
 				TransformDirection(footTurn, bindFingers, fingers);
 				TransformDirection(footTurn, bindPalm, palm);
-				if (isAI && footPose.heelLift > 0)
+				if (footPitch > 1.0e-4f)
 				{
-					// Heels up: the foot pitches toes down about the line across it, by the angle that raises the ankle by the lift above the ball of the foot
-					float ballDistance = max(0.02f, Weapons().footwork.ankleToBall);
-					float pitch = asinf(clamp(footPose.heelLift / ballDistance, 0.0f, 0.9f));
-					Vec3 across{ -ahead.y, ahead.x, 0 };
-					fingers = Maths::Kinematics::RotatePointAboutAxis(fingers, Vec3{ 0, 0, 0 }, across, pitch);
-					palm = Maths::Kinematics::RotatePointAboutAxis(palm, Vec3{ 0, 0, 0 }, across, pitch);
+					// Heels up or heeled shoes: the foot pitches toes down about the line across it
+					fingers = Maths::Kinematics::RotatePointAboutAxis(fingers, Vec3{ 0, 0, 0 }, across, footPitch);
+					palm = Maths::Kinematics::RotatePointAboutAxis(palm, Vec3{ 0, 0, 0 }, across, footPitch);
 				}
 				rig->Limbs().SetLimbEndOrientation(legs[i], fingers, palm, 1.0f);
+				rig->Feet().SetFootBallTurn(legs[i], across, isHeeled ? Degrees(Radians{ -footPitch }) : Degrees{ 0 });
 			}
 
 			// The counter turn of her hips is taken back out of her spine, so her lower body turns against the swing and her chest keeps its line
@@ -3285,7 +3358,7 @@ namespace
 				{
 					isOnGrip[i] = false;
 					Vec3 rest = h.isDefined ? h.rest : Vec3{ 0.05f, i == 0 ? 0.2f : -0.2f, 0.95f };
-					rest.z -= stance.crouch;
+					rest.z += WornHeelBodyRise() - stance.crouch;
 					if (isAI) rest = rest + footPose.bodyShift;
 					Vec3 elbowPole = (shoulder + rest) * 0.5f + sideAxis * 0.3f - forward * 0.2f;
 					rig->Limbs().SetLimbTarget(arm, rest, elbowPole, 0.6f);
@@ -3309,6 +3382,7 @@ namespace
 			auto& doll = config.doll;
 			// The AI mode carries her body and the weapon's intention by the footwork, turns her hips against the swing and shifts her pelvis over her feet
 			Vec3 carry = IsAIOn() ? footPose.bodyShift : Vec3{ 0, 0, 0 };
+			carry.z += WornHeelBodyRise();
 			Degrees counter = Radians{ counterTurn };
 			Degrees hipYaw{ stance.hipYaw.degrees + counter.degrees };
 			Matrix4x4 model = Maths::GetHeadingMatrix(doll.modelForward, hipYaw, Vec3{ lunge + carry.x + balanceShift.x, carry.y + balanceShift.y, -stance.crouch + carry.z });

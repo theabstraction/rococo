@@ -394,14 +394,20 @@ namespace Rococo::Apparel
 				cornerUVs.clear();
 				for (int32 t = 0; t < nTris && t < (int32)kept.size(); t++)
 				{
-					auto& tri = physTris[t];
+					// Draw the triangles as they were turned outward above, so the front left and back right panels, turned inside out by the wrap,
+					// are wound clockwise seen from outside like the other panels. Drawn from physTris, their front faces pointed into the body and were culled from outside,
+					// so their outsides showed the back faces, lit by the negated normals
+					auto& tri = oriented[(size_t)t];
+					auto& src = physTris[t];
 					int32 srcTri = kept[(size_t)t];
 					const int32 front[3] = { tri.a, tri.c, tri.b };
-					const int32 frontCorner[3] = { 0, 2, 1 };
 					for (int32 k = 0; k < 3; k++)
 					{
-						corners.push_back(front[k]);
-						cornerUVs.push_back(tessCornerUVs[3 * (size_t)srcTri + frontCorner[k]]);
+						int32 q = front[k];
+						// The pattern UV of this particle, by its corner in the physics triangle, whichever way round the triangle was turned
+						int32 srcCorner = q == src.a ? 0 : q == src.b ? 1 : 2;
+						corners.push_back(q);
+						cornerUVs.push_back(tessCornerUVs[3 * (size_t)srcTri + srcCorner]);
 					}
 				}
 

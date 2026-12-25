@@ -6410,10 +6410,12 @@ namespace Rococo::Apparel
 				const FootGeometry& f = feet[side];
 				if (f.footBone < 0 || f.footBone >= boneCount || f.ballBone < 0 || f.ballBone >= boneCount) continue;
 
-				// The pitch of this foot as it is now, toes down positive, so a swinging foot pitched more than the heel slope is seated by its own pitch
+				// The pitch of this foot as it is now, toes down positive, measured against the horizontal so yawed feet (such as combat stances) get their true pitch
 				Matrix4x4 footSkin = dollPose.GetSkinMatrix(f.footBone);
 				Vec3 posedForward = TransformDirection(footSkin, f.forward);
-				float theta = atan2f(-Dot(posedForward, f.up), Dot(posedForward, f.forward));
+				float upComp = Dot(posedForward, f.up);
+				Vec3 horizForward = posedForward - f.up * upComp;
+				float theta = atan2f(-upComp, Length(horizForward));
 				if (theta <= 1.0e-4f) continue;
 
 				// Where pitching the foot about the ball on the floor carries the ball joint: forward and down, in the foot frame of the bind pose
@@ -6429,10 +6431,13 @@ namespace Rococo::Apparel
 				if (len < 1.0e-4f) continue;
 				Vec3 delta = flatForward * (-forwardShift / len);
 
+				// The ball joint as the foot bone alone places it, before any seating: the ball bone is a child of the foot bone and is only turned, not moved, by the walker or the bind heel pose.
+				// Seating sets the ball there, moved back, rather than moving it from where it is now, so seating the same pose again, as the Locomotion stage does when it refreshes the dresser with a zero step, leaves the toes where one seating put them
 				int32 bone = f.ballBone;
+				Vec3 unseated = TransformPosition(footSkin, f.ballBindOrigin);
 				Matrix4x4 current = dollPose.GetBoneWorld(bone);
 				Matrix4x4 moved = current;
-				moved.SetPosition(current.GetPosition() + delta);
+				moved.SetPosition(unseated + delta);
 				Matrix4x4 existing = Matrix4x4::Identity();
 				if (!dollPose.TryGetIKCorrection(bone, OUT existing)) existing = Matrix4x4::Identity();
 				dollPose.SetIKCorrection(bone, existing * InvertMatrix(current) * moved);
