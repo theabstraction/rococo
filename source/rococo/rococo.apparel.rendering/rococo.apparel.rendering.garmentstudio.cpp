@@ -358,6 +358,9 @@ namespace Rococo::Apparel
 
 			bool hasDoll = false;
 			ROID bodyId;
+			// The appendages of the doll, her Face and Hair, which carry her head and neck. Shown in the Shirt and Shirt & Trousers views only
+			ROID appendageIds[MAX_DOLL_APPENDAGES];
+			int32 appendageCount = 0;
 			ROID bodyWireId;
 			bool hasBodyWire = false;
 
@@ -448,6 +451,11 @@ namespace Rococo::Apparel
 				DeprecateEntity(bonesId);
 				hasBonesMesh = false;
 				DeprecateEntity(bodyId);
+				for (int32 i = 0; i < appendageCount; i++)
+				{
+					DeprecateEntity(appendageIds[i]);
+				}
+				appendageCount = 0;
 				if (shirtGeometry) shirtGeometry->Clear();
 				if (trousersGeometry) trousersGeometry->Clear();
 				frontTriangles.clear();
@@ -483,6 +491,28 @@ namespace Rococo::Apparel
 				}
 				pose->ClearIKCorrections();
 				skeleton->MarkPaletteStale();
+
+				// The body sub model can stop at the base of the neck, with the head and neck on an appendage such as the face, and the hair on another.
+				// The Shirt and Shirt & Trousers views show them, so the collar is seen against her neck and head
+				if (KindIncludesShirt(kind))
+				{
+					for (int32 i = 0; i < doll.appendageCount && appendageCount < MAX_DOLL_APPENDAGES; i++)
+					{
+						auto subModelName = to_fstring(doll.appendages[i]);
+						HString appendageMesh;
+						{
+							HStringPopulator populator(appendageMesh);
+							dolls.AppendDollSkinnedMeshName(populator, modelId, subModelName, 0);
+						}
+						ROID id = CreateSimpleEntity(appendageMesh.c_str(), dollModel);
+						dolls.BindSkinnedBody(id, modelId, subModelName);
+						appendageIds[appendageCount++] = id;
+					}
+					for (int32 i = 0; i < appendageCount; i++)
+					{
+						dolls.FollowIK(appendageIds[i], bodyId);
+					}
+				}
 
 				hasDoll = true;
 				geometryDirty = true;
@@ -1066,6 +1096,17 @@ namespace Rococo::Apparel
 					else if (bodyMode == ELegDisplayMode::TranslucentWire) t = BODY_TRANSLUCENT_WIRE_TRANSPARENCY;
 					body->SetTransparency(t);
 				}
+				for (int32 i = 0; i < appendageCount; i++)
+				{
+					auto appendage = API::ForIBodyComponent::Get(appendageIds[i]);
+					if (appendage)
+					{
+						float t = 0.0f;
+						if (bodyMode == ELegDisplayMode::Translucent) t = TRANSLUCENT_TRANSPARENCY;
+						else if (bodyMode == ELegDisplayMode::TranslucentWire) t = BODY_TRANSLUCENT_WIRE_TRANSPARENCY;
+						appendage->SetTransparency(t);
+					}
+				}
 
 				bool needWire = (bodyMode == ELegDisplayMode::Wireframe || bodyMode == ELegDisplayMode::TranslucentWire);
 				if (needWire && !hasBodyWire)
@@ -1080,6 +1121,16 @@ namespace Rococo::Apparel
 						mb.Begin(to_fstring(mName));
 						StudioDrawSink sink(mb);
 						WriteSubModelWireframe(*subModel, *pose, nullptr, 0, BODY_WIRE_HALF_WIDTH, BODY_WIRE_COLOUR, sink);
+						for (int32 i = 0; i < appendageCount; i++)
+						{
+							auto appendageSkeleton = API::ForISkeletonComponent::Get(appendageIds[i]);
+							auto* appendageModel = appendageSkeleton ? appendageSkeleton->DollSubModel() : nullptr;
+							auto* appendagePose = appendageSkeleton ? appendageSkeleton->DollPose() : nullptr;
+							if (appendageModel && appendagePose)
+							{
+								WriteSubModelWireframe(*appendageModel, *appendagePose, nullptr, 0, BODY_WIRE_HALF_WIDTH, BODY_WIRE_COLOUR, sink);
+							}
+						}
 						mb.End(true, false);
 						if (sink.triangleCount > 0)
 						{
@@ -1433,6 +1484,13 @@ namespace Rococo::Apparel
 				if (!hasDoll) return;
 				bool showBody = (bodyMode == ELegDisplayMode::Opaque || bodyMode == ELegDisplayMode::Translucent || bodyMode == ELegDisplayMode::TranslucentWire);
 				if (showBody && bodyId) sb.AddDynamicObject(bodyId);
+				if (showBody)
+				{
+					for (int32 i = 0; i < appendageCount; i++)
+					{
+						if (appendageIds[i]) sb.AddDynamicObject(appendageIds[i]);
+					}
+				}
 				if (hasBodyWire && bodyWireId) sb.AddDynamicObject(bodyWireId);
 				if (hasBonesMesh && bonesId) sb.AddDynamicObject(bonesId);
 				for (int32 i = 0; i < (int32)EGarmentLayer::Count; i++)
