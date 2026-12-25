@@ -1084,6 +1084,16 @@ namespace Rococo::Apparel
 		return true;
 	}
 
+	Graphics::MaterialVertexData LoadShirtFabricMaterial(Platform& platform, EShirtWeave weave)
+	{
+		return LoadShirtMaterial(platform, weave);
+	}
+
+	void ApplyShirtWeaveShader(Platform& platform, cstr meshName, EShirtWeave weave)
+	{
+		ApplyWeaveShader(platform, meshName, weave);
+	}
+
 	void ApplyTightsShaderSection(Platform& platform, const DollDescription& doll, cstr meshName, int32 cornerCount)
 	{
 		if (cornerCount <= 0) return;

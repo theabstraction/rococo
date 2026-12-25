@@ -340,6 +340,9 @@ namespace Rococo::Tailor
 
 		// Matches ITailor::DraftShirt panel & edge numbering:
 		// Bodice (Front=0, Back=1): 0 hem, 1/7 side, 2/6 armhole, 3/5 shoulder, 4 neckline
+		// A shirt collar front has its neckline split at centre-front into two edges, 4 and 5, and its other shoulder, armhole and side are then 6, 7 and 8
+		// A lapel front is cut along the roll lines, and its neckline is three edges: 4 and 6 the roll lines, 5 the bridge at the bottom of the V;
+		// its other shoulder, armhole and side are then 7, 8 and 9
 		// Sleeves (Left=2, Right=3): 0 cuff, 1/4 underarm, 2/3 sleeve cap (armhole)
 		static const EdgeSpec specs[] =
 		{
@@ -366,15 +369,40 @@ namespace Rococo::Tailor
 		seen.reserve(256);
 
 		int32 total = 0;
+		// Edges the front neckline gained: one when a shirt collar splits it in two, two when a lapel cuts it into three, none otherwise.
+		// A lapel front has an edge 9, a shirt collar front an edge 8 but no edge 9, and an unsplit front neither
+		int32 frontNeckExtra = 0;
+		if (panelCount > (int32)EShirtPanel::Front)
+		{
+			ID_CLOTH_PANEL frontId((int32)EShirtPanel::Front);
+			if (tesselator.GetEdgeParticle(frontId, 9, 0) >= 0) frontNeckExtra = 2;
+			else if (tesselator.GetEdgeParticle(frontId, 8, 0) >= 0) frontNeckExtra = 1;
+		}
+
 		for (const auto& spec : specs)
 		{
 			if (spec.panel >= panelCount) continue;
 			ID_CLOTH_PANEL pid(spec.panel);
-			int32 prev = tesselator.GetEdgeParticle(pid, spec.edge, 0);
-			if (prev < 0) continue;
+			int32 firstEdge = spec.edge;
+			int32 lastEdge = spec.edge;
+			if (frontNeckExtra > 0 && spec.panel == (int32)EShirtPanel::Front)
+			{
+				if (spec.edge == 4)
+				{
+					lastEdge = 4 + frontNeckExtra; // Both halves of a collar neckline, or both roll lines and the bridge of a lapel
+				}
+				else if (spec.edge >= 5)
+				{
+					firstEdge = lastEdge = spec.edge + frontNeckExtra;
+				}
+			}
+			for (int32 edge = firstEdge; edge <= lastEdge; edge++)
+			{
+				int32 prev = tesselator.GetEdgeParticle(pid, edge, 0);
+				if (prev < 0) continue;
 			for (int32 k = 1; ; k++)
 			{
-				int32 curr = tesselator.GetEdgeParticle(pid, spec.edge, k);
+				int32 curr = tesselator.GetEdgeParticle(pid, edge, k);
 				if (curr < 0) break;
 				if (curr != prev)
 				{
@@ -390,6 +418,7 @@ namespace Rococo::Tailor
 					}
 				}
 				prev = curr;
+			}
 			}
 		}
 		return total;
@@ -629,13 +658,21 @@ namespace Rococo::Tailor
 		if (!positions || !triangles || !trianglePanels || particleCount <= 0 || triangleCount <= 0 || frontPanel < 0 || collarPanel < 0) return 0;
 
 		std::vector<uint8> isCollar((size_t)particleCount, 0);
+		std::vector<uint8> isBodice((size_t)particleCount, 0);
 		int32 collarCount = 0;
 		int32 frontCount = 0;
 		for (int32 t = 0; t < triangleCount; t++)
 		{
 			const auto& tri = triangles[t];
 			if (tri.a < 0 || tri.b < 0 || tri.c < 0 || tri.a >= particleCount || tri.b >= particleCount || tri.c >= particleCount) continue;
-			if (trianglePanels[t] == frontPanel) frontCount++;
+			if (trianglePanels[t] == frontPanel)
+			{
+				frontCount++;
+				// A collar or lapel sewn to the front shares those particles with the front bodice: they are the shirt's edge, not collar or lapel lying on it
+				isBodice[(size_t)tri.a] = 1;
+				isBodice[(size_t)tri.b] = 1;
+				isBodice[(size_t)tri.c] = 1;
+			}
 			if (trianglePanels[t] != collarPanel) continue;
 			for (int32 k : { tri.a, tri.b, tri.c })
 			{
@@ -648,7 +685,7 @@ namespace Rococo::Tailor
 		int32 moved = 0;
 		for (int32 i = 0; i < particleCount; i++)
 		{
-			if (!isCollar[(size_t)i]) continue;
+			if (!isCollar[(size_t)i] || isBodice[(size_t)i]) continue;
 			Vec3 p = positions[i];
 			float bestSq = maxReach * maxReach;
 			Vec3 bestQ{ 0, 0, 0 };

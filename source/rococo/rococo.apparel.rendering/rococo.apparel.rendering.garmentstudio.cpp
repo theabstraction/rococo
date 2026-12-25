@@ -123,9 +123,10 @@ namespace Rococo::Apparel
 			int32 triangleCount = 0;
 			int32 colourSliceFlag = -1;
 			int32 normalSliceFlag = -1;
+			bool keepTextureAlpha = false;
 
-			explicit StudioDrawSink(IMeshBuilder& _mb, int32 _colourSliceFlag = -1, int32 _normalSliceFlag = -1)
-				: mb(_mb), colourSliceFlag(_colourSliceFlag), normalSliceFlag(_normalSliceFlag) {}
+			explicit StudioDrawSink(IMeshBuilder& _mb, int32 _colourSliceFlag = -1, int32 _normalSliceFlag = -1, bool _keepTextureAlpha = false)
+				: mb(_mb), colourSliceFlag(_colourSliceFlag), normalSliceFlag(_normalSliceFlag), keepTextureAlpha(_keepTextureAlpha) {}
 
 			void AddTriangle(const GarmentDrawCorner& a, const GarmentDrawCorner& b, const GarmentDrawCorner& c) override
 			{
@@ -138,6 +139,11 @@ namespace Rococo::Apparel
 					v.material = MaterialVertexData::Untextured(src.material.colour, src.material.gloss);
 					if (src.material.keepsTextures)
 					{
+						// The wool fallback keeps the colour alpha, which is the blend of the fabric texture over the vertex colour
+						if (keepTextureAlpha)
+						{
+							v.material.colour = src.material.colour;
+						}
 						v.material.txColourId = TextureSliceId(colourSliceFlag);
 						v.material.txNormalId = TextureSliceId(normalSliceFlag);
 					}
@@ -885,8 +891,13 @@ namespace Rococo::Apparel
 				shirtGeometry->GetDrawAttributes(uvs, kinds);
 				if (!pos || !nrm || count <= 0 || uvs.size() != (size_t)count || kinds.size() != (size_t)count) return;
 
-				GarmentMaterial baseMat = ShirtBaseMaterial(true, false);
-				baseMat.gloss = clamp(shirtSettings.gloss, 0.0f, 1.0f);
+				// The same fabric as the locomotion shirt: the weave shader's flat colour, dyed by the vertex colour, else the wool texture, else a flat colour
+				Graphics::MaterialVertexData shirtFabric = LoadShirtFabricMaterial(platform, shirtSettings.weave);
+				shirtFabric.gloss = clamp(shirtSettings.gloss, 0.0f, 1.0f);
+				GarmentMaterial baseMat;
+				baseMat.colour = shirtFabric.colour;
+				baseMat.gloss = shirtFabric.gloss;
+				baseMat.keepsTextures = shirtFabric.txColourId != TextureSliceId(-1);
 				GarmentMaterial parts[SHIRT_MATERIAL_KIND_COUNT];
 				GetShirtPartMaterials(baseMat, shirtSettings, parts);
 				bool hasSpares = (kind == EGarmentStudioKind::Outfit && trousersGeometry && trousersGeometry->IsBuilt() && shirtSettings.tucked && (count % 12) == 0);
@@ -947,8 +958,23 @@ namespace Rococo::Apparel
 					bool tightsHasColour = false, tightsHasNormal = false;
 					bool tightsSheerShader = isSolidTights && QueryTightsShaderSupport(platform, doll, OUT tightsHasColour, OUT tightsHasNormal);
 
+					bool isSolidShirt = KindIncludesShirt(kind) && !IsTightsLayer(layer) && layer != EGarmentLayer::Trousers
+						&& mode != EShoeLayerRenderMode::Wireframe && !showWinding;
+					Graphics::MaterialVertexData shirtFabric;
+					if (isSolidShirt)
+					{
+						shirtFabric = LoadShirtFabricMaterial(platform, shirtSettings.weave);
+					}
+					int32 colourSlice = tightsHasColour ? 0 : -1;
+					int32 normalSlice = tightsHasNormal ? 0 : -1;
+					if (isSolidShirt && shirtFabric.txColourId != TextureSliceId(-1))
+					{
+						colourSlice = shirtFabric.txColourId.ToInt();
+						normalSlice = shirtFabric.txNormalId.ToInt();
+					}
+
 					mb.Begin(to_fstring(mName));
-					StudioDrawSink sink(mb, tightsHasColour ? 0 : -1, tightsHasNormal ? 0 : -1);
+					StudioDrawSink sink(mb, colourSlice, normalSlice, isSolidShirt);
 					if (mode == EShoeLayerRenderMode::Wireframe)
 					{
 						WriteLayerWireframe(layer, sink);
@@ -968,6 +994,18 @@ namespace Rococo::Apparel
 						if (tightsSheerShader)
 						{
 							ApplyTightsShaderSection(platform, doll, mName.c_str(), sink.triangleCount * 3);
+						}
+						if (KindIncludesShirt(kind) && !IsTightsLayer(layer) && layer != EGarmentLayer::Trousers)
+						{
+							// Locomotion binds the weave shader when the shirt has no fabric texture. The layer mesh is reused, so a wireframe or winding view puts the default shader back
+							if (isSolidShirt && shirtFabric.txColourId == TextureSliceId(-1))
+							{
+								ApplyShirtWeaveShader(platform, mName.c_str(), shirtSettings.weave);
+							}
+							else
+							{
+								mb.SetSpecialAmbientShader(to_fstring(mName), "!shaders/compiled/object.vs"_fstring, "!shaders/compiled/g.object.ps"_fstring, false);
+							}
 						}
 						mb.SetShadowCasting(to_fstring(mName), mode == EShoeLayerRenderMode::Opaque);
 						layerEntityIds[i] = CreateSimpleEntity(mName.c_str(), dollModel);

@@ -1643,20 +1643,26 @@ namespace Rococo::Apparel
 					if (tessPt[ti].a == tessPt[ti].b || tessPt[ti].b == tessPt[ti].c || tessPt[ti].c == tessPt[ti].a) continue;
 					trianglePanels.push_back(tessTriPanels[(size_t)ti]);
 				}
-				// A collar or lapel is worn over the bodice: lift any of its particles that settled into or behind the front bodice to 4 mm in front of it
+				// A collar or lapel is worn over the bodice: lift any of its particles that settled into or behind the front or back bodice to 4 mm outside it
 				if ((int32)trianglePanels.size() == nTris)
 				{
 					int32 frontPanel = -1;
+					int32 backPanel = -1;
 					int32 collarPanel = -1;
 					for (int32 p = 0; p < tess.PanelCount(); p++)
 					{
 						cstr pName = tess.PanelName(Graphics::ID_CLOTH_PANEL(p));
 						if (Strings::EqI(pName, "Front Bodice")) frontPanel = p;
+						else if (Strings::EqI(pName, "Back Bodice")) backPanel = p;
 						else if (Strings::EqI(pName, "Collar")) collarPanel = p;
 					}
 					if (frontPanel >= 0 && collarPanel >= 0)
 					{
 						Tailor::LiftCollarInFrontOfBodice(bindPositions.data(), nParticles, physTris, nTris, trianglePanels.data(), frontPanel, collarPanel, bindBody.forward, 0.004f, 0.030f);
+					}
+					if (backPanel >= 0 && collarPanel >= 0)
+					{
+						Tailor::LiftCollarInFrontOfBodice(bindPositions.data(), nParticles, physTris, nTris, trianglePanels.data(), backPanel, collarPanel, -bindBody.forward, 0.004f, 0.030f);
 					}
 				}
 
@@ -2053,23 +2059,54 @@ namespace Rococo::Apparel
 				float r = Length(radial);
 				if (r < 1.0e-4f) continue;
 				Vec3 dir = radial * (1.0f / r);
+				// The trouser radius at this shirt height, in this direction: the rings just below and just above it,
+				// interpolated. The widest vertex in a height window would be a wider ring below the fitted waistband,
+				// and drawing the shirt in to 6 mm inside that wider ring leaves it outside the waistband.
 				float trouserR = 0;
 				for (int32 pass = 0; pass < 2 && trouserR <= 0; pass++)
 				{
-					float heightWindow = pass == 0 ? 0.025f : 0.05f;
 					float sideWindow = pass == 0 ? 0.035f : 0.07f;
+					float belowH = -1.0e9f;
+					float aboveH = 1.0e9f;
 					for (int32 i = 0; i < trouserCount; i++)
 					{
 						const Vec3& tp = trousers[i];
-						if (fabsf(Dot(tp, axisUp) - h) > heightWindow) continue;
 						Vec3 tr = tp - axis;
 						tr = tr - axisUp * Dot(tr, axisUp);
 						float along = Dot(tr, dir);
 						if (along <= 0) continue;
 						Vec3 side = tr - dir * along;
 						if (Length(side) > sideWindow) continue;
-						trouserR = max(trouserR, along);
+						float th = Dot(tp, axisUp);
+						if (th <= h && th > belowH) belowH = th;
+						if (th >= h && th < aboveH) aboveH = th;
 					}
+					if (belowH < -1.0e8f && aboveH > 1.0e8f) continue;
+
+					constexpr float SAME_RING = 0.004f;
+					float belowR = 0;
+					float aboveR = 0;
+					for (int32 i = 0; i < trouserCount; i++)
+					{
+						const Vec3& tp = trousers[i];
+						Vec3 tr = tp - axis;
+						tr = tr - axisUp * Dot(tr, axisUp);
+						float along = Dot(tr, dir);
+						if (along <= 0) continue;
+						Vec3 side = tr - dir * along;
+						if (Length(side) > sideWindow) continue;
+						float th = Dot(tp, axisUp);
+						if (belowH > -1.0e8f && fabsf(th - belowH) <= SAME_RING) belowR = max(belowR, along);
+						if (aboveH < 1.0e8f && fabsf(th - aboveH) <= SAME_RING) aboveR = max(aboveR, along);
+					}
+
+					if (belowR > 0 && aboveR > 0 && aboveH > belowH + 1.0e-5f)
+					{
+						float f = clamp((h - belowH) / (aboveH - belowH), 0.0f, 1.0f);
+						trouserR = belowR + (aboveR - belowR) * f;
+					}
+					else if (belowR > 0) trouserR = belowR;
+					else trouserR = aboveR;
 				}
 				float want = trouserR > 0 ? max(0.0f, trouserR - TUCK_CLEARANCE) : r - 0.008f;
 				if (r <= want) continue;

@@ -3,6 +3,7 @@
 
 #include <rococo.apparel.rendering.h>
 #include <vector>
+#include <rococo.renderer.types.h>
 
 namespace Rococo::IO
 {
@@ -171,6 +172,12 @@ namespace Rococo::Apparel
 
 	// Binds the doll's Body colour/normal maps and !shaders/compiled/g.tights.ps onto a single RALMeshSection covering [0, cornerCount) of meshName
 	void ApplyTightsShaderSection(Platform& platform, const DollDescription& doll, cstr meshName, int32 cornerCount);
+
+	// The fabric of a shirt, as the locomotion shirt loads it: the weave shader's flat colour when a weave shader is there, else the wool texture, else a flat colour
+	Graphics::MaterialVertexData LoadShirtFabricMaterial(Platform& platform, EShirtWeave weave);
+
+	// Binds the shirt's weave pixel shader, or the plain weave when that weave's shader is not there, when a weave shader is there
+	void ApplyShirtWeaveShader(Platform& platform, cstr meshName, EShirtWeave weave);
 
 
 	// ---- The covered body (rococo.apparel.rendering.covered.cpp) ----

@@ -287,52 +287,64 @@ namespace
 				float u = 0.5f + 0.5f * (p.x / max(neckHalfWidth, 1.0e-4f));
 				Vec2 backNeck{ -p.x, patH - backNeckDepth * 0.5f * (1.0f - cosf(2.0f * PI * u)) };
 				Vec3 base = PlaceBodice(false, backNeck);
-				Vec3 radial = NormalizeOr(Horizontal(m, base - m.torsoAxis), -m.forward);
+				Vec3 horiz = Horizontal(m, base - m.torsoAxis);
+				float baseR = Length(horiz);
+				Vec3 radial = NormalizeOr(horiz, -m.forward);
+				float extraR = max(0.0f, (neckHalfWidth + 0.004f) - baseR);
 
 				float standH = collarStyle == EShirtCollar::Lapel ? 0.018f : 0.020f;
 				float foldW = collarStyle == EShirtCollar::Lapel ? 0.042f : 0.048f;
 				if (p.y <= standH)
 				{
 					float t = p.y / standH;
-					return base + m.up * (standH * t) + radial * (0.005f * t);
+					return base + m.up * (standH * t) + radial * ((extraR + 0.005f) * t);
 				}
 				float t = clamp((p.y - standH) / foldW, 0.0f, 1.0f);
-				float out = 0.005f + 0.016f * sinf(0.5f * PI * min(1.0f, t * 1.4f)) + 0.014f * t;
+				float out = extraR + 0.005f + 0.016f * sinf(0.5f * PI * min(1.0f, t * 1.4f)) + 0.014f * t;
 				float upOff = standH + 0.006f * sinf(PI * min(1.0f, t * 1.6f)) - (foldW * 0.85f) * t;
 				return base + m.up * upOff + radial * out;
 			}
 
 			float sideSign = p.x >= 0.0f ? 1.0f : -1.0f; // +1 body left, -1 body right
 			float span = max(collarHalfLen - neckHalfWidth, 1.0e-4f);
-			float s = clamp((absX - neckHalfWidth) / span, 0.0f, 1.0f); // 0 at shoulder-neck corner, 1 at front tip
+			float s = clamp((absX - neckHalfWidth) / span, 0.0f, 1.0f); // 0 at shoulder-neck corner, 1 at centre-front tip
 
 			if (collarStyle == EShirtCollar::Collar)
 			{
-				// Front collar follows the front neckline from shoulder-neck corner to just beside centre-front
-				float xFront = sideSign * (neckHalfWidth + (0.012f - neckHalfWidth) * s);
-				float frontU = acosf(clamp(xFront / max(neckHalfWidth, 1.0e-4f), -1.0f, 1.0f)) / PI;
+				// Front collar is sewn directly to the front neckline from shoulder-neck corner (s == 0) to centre-front (s == 1)
+				float frontU = 0.5f * s;
+				float xFront = sideSign * neckHalfWidth * cosf(PI * frontU);
 				float yFront = patH - frontNeckDepth * 0.5f * (1.0f - cosf(2.0f * PI * frontU));
-				Vec3 base = PlaceBodice(true, Vec2{ xFront, yFront }) + m.forward * 0.003f;
-				Vec3 radial = NormalizeOr(Horizontal(m, base - m.torsoAxis), m.forward);
+				Vec3 base = PlaceBodice(true, Vec2{ xFront, yFront });
+				Vec3 horiz = Horizontal(m, base - m.torsoAxis);
+				float baseR = Length(horiz);
+				Vec3 radial = NormalizeOr(horiz, m.forward);
+				float extraR = max(0.0f, (neckHalfWidth + 0.004f) - baseR);
 
 				float standH = 0.020f * (1.0f - 0.35f * s);
 				float foldW = 0.048f;
 				if (p.y <= standH)
 				{
 					float t = p.y / max(standH, 1.0e-4f);
-					return base + m.up * (standH * t) + radial * (0.005f * t);
+					float standSpread = sideSign * 0.002f * s * s * t;
+					return base + m.up * (standH * t) + radial * ((extraR + 0.005f) * t) + m.left * standSpread;
 				}
 				float t = clamp((p.y - standH) / foldW, 0.0f, 1.0f);
-				float out = 0.005f + 0.015f * sinf(0.5f * PI * min(1.0f, t * 1.4f)) + 0.012f * t;
-				float upOff = standH + 0.005f * sinf(PI * min(1.0f, t * 1.6f)) - (foldW * 0.85f) * t;
-				return base + m.up * upOff + radial * out;
+				float out = extraR + 0.005f + 0.016f * sinf(0.5f * PI * min(1.0f, t * 1.4f)) + 0.014f * t;
+				float upOff = standH + 0.006f * sinf(PI * min(1.0f, t * 1.6f)) - (foldW * 0.85f) * t;
+				// Spread the left and right folded collar points apart laterally at centre-front so they form a clean V-opening over the chest
+				float tipSpread = sideSign * (0.002f + 0.035f * t) * s * s;
+				return base + m.up * upOff + radial * out + m.left * tipSpread;
 			}
 
 			// Lapel: roll line sweeps down the upper chest from shoulder-neck corner to sternum V-bottom,
 			// folding outward into flat, chest-hugging notched lapels
-			float xFront = sideSign * (neckHalfWidth + (0.014f - neckHalfWidth) * s);
+			float tipX = min(0.014f, 0.5f * neckHalfWidth);
+			float xFront = sideSign * (neckHalfWidth + (tipX - neckHalfWidth) * s);
 			float yRollEnd = max(0.25f * patH, patH - frontNeckDepth - 0.13f);
-			float yFront = patH + (yRollEnd - patH) * powf(s, 0.85f);
+			// Straight in the pattern from the shoulder-neck corner to the sternum tip, so that its arc-length fraction is s, as on the straight roll edge of the collar panel:
+			// the front bodice is cut along this line and sewn to that edge vertex for vertex
+			float yFront = patH + (yRollEnd - patH) * s;
 			Vec3 base = PlaceBodice(true, Vec2{ xFront, yFront }) + m.forward * 0.006f;
 
 			// Blend from collar-stand geometry at the shoulder (s == 0) to flat outward chest lapel (s >= 0.20)
@@ -361,6 +373,9 @@ namespace
 			Vec3 lapelSurface = PlaceBodice(true, Vec2{ clamp(lapelX, -quarter * 0.95f, quarter * 0.95f), clamp(lapelY, 0.02f, patH) });
 			Vec3 lapelOut = NormalizeOr(Horizontal(m, lapelSurface - m.torsoAxis), m.forward);
 			Vec3 lapelPos = lapelSurface + lapelOut * (0.007f + 0.004f * clamp(p.y / 0.06f, 0.0f, 1.0f));
+
+			// The roll seam (p.y == 0) lies on the bodice itself, where the cut front edge is, so the sewn roll line neither lifts off the chest nor averages two placements
+			if (p.y <= 0.0f) return PlaceBodice(true, Vec2{ xFront, yFront });
 
 			return collarPos + (lapelPos - collarPos) * lapelBlend;
 		}
@@ -421,7 +436,12 @@ namespace
 
 		// A bodice, front or back: the hem, the side, the armhole, the shoulder, the neckline, the other shoulder, armhole and side, anticlockwise seen from outside.
 		// The sides curve in to the waist, the shoulders slope down from the neckline to the armholes, and the neckline is a rounded crew that meets the shoulders smoothly
-		ID_CLOTH_PANEL AddBodice(IClothTesselator& tess, cstr name, float neckDepth, float neckHalfWidth, const Vec2* side, int32 sideCount, const Vec2* armhole, int32 armholeCount, const int32 segments[5])
+		// neckSplit: 0 keeps the crew neckline as one edge, 4.
+		// 1, for a shirt collar, splits the front neckline at centre-front into two half-neckline edges, 4 and 5, and splitSegments is the segment count of each half.
+		// 2, for a notched lapel, cuts the front along the lapel roll lines, and splitSegments is the segment count of each roll edge, matching the collar panel's front base edges.
+		// The neckline is then three edges: 4 the body's left roll line, 5 the short bridge across the bottom of the V, 6 the body's right roll line.
+		// The edges after the neckline move up by the number of edges the neckline gained: one for a shirt collar, two for a lapel
+		ID_CLOTH_PANEL AddBodice(IClothTesselator& tess, cstr name, float neckDepth, float neckHalfWidth, const Vec2* side, int32 sideCount, const Vec2* armhole, int32 armholeCount, const int32 segments[5], int32 neckSplit = 0, int32 splitSegments = 0)
 		{
 			float top = wrap.PatternHeight();
 			ID_CLOTH_PANEL id = tess.BeginPanel(name);
@@ -440,7 +460,29 @@ namespace
 				float u = k / (float)NECK_POINTS;
 				neck[k] = Vec2{ neckHalfWidth * cosf(PI * u), top - neckDepth * 0.5f * (1.0f - cosf(2.0f * PI * u)) };
 			}
-			tess.AddEdge(neck, NECK_POINTS, segments[4]);
+			if (neckSplit == 1 && splitSegments > 0)
+			{
+				// Split at centre-front (k = NECK_POINTS / 2, u = 0.5) so left and right halves of a shirt collar can sew directly onto the front neckline
+				tess.AddEdge(neck, NECK_POINTS / 2, splitSegments);
+				tess.AddEdge(neck + NECK_POINTS / 2, NECK_POINTS / 2, splitSegments);
+			}
+			else if (neckSplit == 2 && splitSegments > 0)
+			{
+				// The lapel is the front folded back along its roll line, so the front is cut away inside the roll lines: from the body's left shoulder-neck corner straight down
+				// to the left sternum tip, across to the right sternum tip, and straight up to the body's right shoulder-neck corner. The same lines PlaceCollar uses for the roll seam
+				float tipX = min(0.014f, 0.5f * neckHalfWidth);
+				float yRollEnd = max(0.25f * top, top - neckDepth - 0.13f);
+				Vec2 leftRoll{ neckHalfWidth, top };
+				tess.AddEdge(&leftRoll, 1, splitSegments);
+				Vec2 bridge{ tipX, yRollEnd };
+				tess.AddEdge(&bridge, 1, 1);
+				Vec2 rightRoll{ -tipX, yRollEnd };
+				tess.AddEdge(&rightRoll, 1, splitSegments);
+			}
+			else
+			{
+				tess.AddEdge(neck, NECK_POINTS, segments[4]);
+			}
 
 			Vec2 otherShoulder{ -neckHalfWidth, top };
 			tess.AddEdge(&otherShoulder, 1, segments[3]);
@@ -939,7 +981,8 @@ namespace
 			segments[1] = SegmentsFor(sideLength, edge, 2);                        // Side
 			segments[2] = SegmentsFor(armhole, edge, 3);                           // Armhole
 			segments[3] = SegmentsFor(shoulderLength, 0.6f * edge, 4);             // Shoulder, finer, so its chords cut less into the shoulder
-			segments[4] = SegmentsFor(PolylineLength(neck, NECK_POINTS + 1), edge, 4); // Neckline
+			float frontNeckLength = PolylineLength(neck, NECK_POINTS + 1);
+			segments[4] = SegmentsFor(frontNeckLength, edge, 4); // Neckline
 
 			Vec2 sleeveSidePts[SLEEVE_SIDE_POINTS];
 			for (int32 k = 0; k < SLEEVE_SIDE_POINTS; k++)
@@ -955,7 +998,15 @@ namespace
 			tess.SetInteriorSpacing(edge);
 			tess.SetCustomWrap(&wrap);
 
-			ID_CLOTH_PANEL front = AddBodice(tess, "Front Bodice", style.frontNeckDepth, neckHalfWidth, side, SIDE_POINTS, armholeCurve, ARMHOLE_POINTS, segments);
+			// With a shirt collar the front neckline is split at centre-front into two halves; with a lapel the front is cut along the lapel roll lines,
+			// each roll edge split as the collar panel's front base edges are
+			bool splitFrontNeck = wrap.collarStyle == EShirtCollar::Collar;
+			bool isLapelFront = wrap.collarStyle == EShirtCollar::Lapel;
+			int32 halfFrontNeckSegs = splitFrontNeck ? max(2, (segments[4] + 1) / 2) : 0;
+			float lapelFrontRun = max(0.14f, neckHalfWidth + style.frontNeckDepth + 0.08f);
+			int32 lapelRollSegments = isLapelFront ? SegmentsFor(lapelFrontRun, 0.7f * edge, 4) : 0;
+			int32 neckSplit = splitFrontNeck ? 1 : isLapelFront ? 2 : 0;
+			ID_CLOTH_PANEL front = AddBodice(tess, "Front Bodice", style.frontNeckDepth, neckHalfWidth, side, SIDE_POINTS, armholeCurve, ARMHOLE_POINTS, segments, neckSplit, splitFrontNeck ? halfFrontNeckSegs : lapelRollSegments);
 			ID_CLOTH_PANEL back = AddBodice(tess, "Back Bodice", style.backNeckDepth, neckHalfWidth, side, SIDE_POINTS, armholeCurve, ARMHOLE_POINTS, segments);
 			ID_CLOTH_PANEL sleeves[2];
 			sleeves[0] = AddSleeve(tess, "Left Sleeve", cuffSegments, underarmSegments, segments[2]);
@@ -1018,16 +1069,16 @@ namespace
 				}
 			}
 
-			// Optional turned-down shirt collar or notched collar-and-lapel, sewn to the back neckline and anchored along the front neckline / lapel roll line
+			// Optional turned-down shirt collar (sewn continuously around back and front neckline) or notched collar-and-lapel (sewn to back neckline, pinned along chest lapel roll line)
 			if (wrap.collarStyle != EShirtCollar::None)
 			{
 				bool isLapel = wrap.collarStyle == EShirtCollar::Lapel;
-				float frontRun = isLapel ? max(0.14f, neckHalfWidth + style.frontNeckDepth + 0.08f) : max(0.08f, neckHalfWidth + 0.5f * style.frontNeckDepth);
+				float frontRun = isLapel ? lapelFrontRun : max(0.04f, 0.5f * frontNeckLength);
 				wrap.collarHalfLen = neckHalfWidth + frontRun;
 				float L = wrap.collarHalfLen;
 				float backH = isLapel ? 0.060f : 0.068f;
 				float tipH = isLapel ? 0.010f : 0.056f;
-				int32 frontBaseSegs = SegmentsFor(frontRun, 0.7f * edge, 4);
+				int32 frontBaseSegs = isLapel ? SegmentsFor(frontRun, 0.7f * edge, 4) : halfFrontNeckSegs;
 				int32 tipSegs = SegmentsFor(tipH, 0.5f * edge, 2);
 				int32 outerSegs = SegmentsFor(2.0f * L, 0.75f * edge, 12);
 
@@ -1087,17 +1138,37 @@ namespace
 
 				// Edge 1 runs right-shoulder to left-shoulder, the same way as back edge 4
 				tess.AddSeam(back, 4, collar, 1, false);
-				// Pin the front base / lapel roll-line edges so the collar/lapels hold cleanly against the chest without collapsing
-				tess.PinEdge(collar, 0);
-				tess.PinEdge(collar, 2);
+				if (isLapel)
+				{
+					// Pin the lapel roll-line edges along the chest so the lapels hold cleanly without collapsing
+					tess.PinEdge(collar, 0);
+					tess.PinEdge(collar, 2);
+					// Sew the lapel to the cut front along the roll lines, so the opening, the roll line and the lapel are one joined shape.
+					// Front edge 4, the body's left roll line, runs from the left shoulder-neck corner down to the left sternum tip, as collar edge 2 does;
+					// front edge 6, the body's right roll line, runs from the right sternum tip up to the right shoulder-neck corner, as collar edge 0 does
+					tess.AddSeam(front, 4, collar, 2, false);
+					tess.AddSeam(front, 6, collar, 0, false);
+				}
+				else
+				{
+					// Sew the collar continuously onto both halves of the front neckline:
+					// Front edge 4 runs left-shoulder to centre-front (same as collar edge 2);
+					// Front edge 5 runs centre-front to right-shoulder (same as collar edge 0).
+					tess.AddSeam(front, 4, collar, 2, false);
+					tess.AddSeam(front, 5, collar, 0, false);
+				}
 			}
 
 			// The edges of a bodice: 0 hem, 1 side and 2 armhole of the right of the pattern, 3 shoulder, 4 neckline, 5 shoulder, 6 armhole and 7 side of the left. Seen from outside, the right
 			// of the front is the body's left, the right of the back the body's right
+			// A shirt collar front has its neckline split into two edges, so its later edges are numbered one higher; a lapel front has its neckline split into three, so two higher
+			int32 frontNeckExtra = splitFrontNeck ? 1 : isLapelFront ? 2 : 0;
+			int32 frontLeftShoulder = 5 + frontNeckExtra;
+			int32 frontLeftSide = 7 + frontNeckExtra;
 			tess.AddSeam(front, 1, back, 7, true); // Side seams
-			tess.AddSeam(front, 7, back, 1, true);
+			tess.AddSeam(front, frontLeftSide, back, 1, true);
 			tess.AddSeam(front, 3, back, 5, true); // Shoulder seams
-			tess.AddSeam(front, 5, back, 3, true);
+			tess.AddSeam(front, frontLeftShoulder, back, 3, true);
 
 			// The neckline and the shoulder seams are a boundary condition of the shirt: conformed to the body collider surface,
 			// they hug the shoulders and collarbone without puffing into peaks or fluttering
@@ -1105,23 +1176,34 @@ namespace
 			// body, the loose neckline is pulled in against the neck and the surplus cloth rolls into a band across the upper chest
 			if (fit >= 0.0f)
 			{
-				tess.PinEdge(front, 4);
+				if (isLapelFront)
+				{
+					// The roll lines are held with the lapel sewn to them, and so is the bridge at the bottom of the V
+					tess.PinEdge(front, 4);
+					tess.PinEdge(front, 5);
+					tess.PinEdge(front, 6);
+				}
+				else
+				{
+					tess.PinEdge(front, 4);
+					if (splitFrontNeck) tess.PinEdge(front, 5);
+				}
 				// The back neckline stays free. Pinned, its particles where it leaves the shoulder seams (the neck-side ends of the back)
 				// are snapped up the side of the neck by the ray from below, well above the shoulder seam and the rest of the back neckline,
 				// and the cloth beside them is pulled up into pinched peaks with stepped notches. Free, the back neckline settles onto the
 				// upper back between the pinned shoulder seams and lies smooth. The front neckline stays pinned, so the collar cannot flutter
 				tess.PinEdge(front, 3);
-				tess.PinEdge(front, 5);
+				tess.PinEdge(front, frontLeftShoulder);
 				tess.PinEdge(back, 3);
 				tess.PinEdge(back, 5);
 			}
 
 			// Armholes to the halves of the caps. Cap A (edge 2) runs from the underarm to the top of the shoulder, cap B (edge 3) back down; the front armhole of the body's left runs up (edge 2),
-			// of its right down (edge 6), and the back's the other way
+			// of its right down (edge 6 + fOff), and the back's the other way
 			for (int32 i = 0; i < 2; i++)
 			{
 				bool isCapAFront = Dot(w.side[i], m.forward) > 0;
-				int32 frontArmhole = i == 0 ? 2 : 6;
+				int32 frontArmhole = i == 0 ? 2 : (6 + frontNeckExtra);
 				int32 backArmhole = i == 0 ? 6 : 2;
 				bool isFrontArmholeUp = frontArmhole == 2;
 				bool isBackArmholeUp = backArmhole == 2;

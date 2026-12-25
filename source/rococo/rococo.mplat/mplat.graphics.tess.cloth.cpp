@@ -367,7 +367,7 @@ namespace
 				{
 					particle.isPinned = true;
 					cstr panelName = panels[vertices[i].panel.value].name.c_str();
-					if (EndsWith(panelName, " Cuff") || EndsWith(panelName, "Collar")) particle.isCuffPin = true;
+					if (EndsWith(panelName, " Cuff")) particle.isCuffPin = true;
 				}
 				if (isSeamVertex[i]) particle.isOnSeam = true;
 			}
@@ -489,6 +489,22 @@ namespace
 				if (uc < 0 || vc < 0 || ud < 0 || vd < 0) continue;
 
 				float diagonal = GetUnfoldedApexDistance(length, uc, vc, ud, vd);
+				// A turned-down collar is intentionally pre-folded along its neckline join and roll crease in 3D placement; cap its bend rest length at the placed distance so the crease holds instead of unfolding straight up
+				bool isCollarEdge = false;
+				for (int32 pi = 0; pi < info.lengthCount; pi++)
+				{
+					int32 pid = info.panelIds[pi];
+					if (pid >= 0 && pid < (int32)panels.size() && EndsWith(panels[(size_t)pid].name.c_str(), "Collar"))
+					{
+						isCollarEdge = true;
+						break;
+					}
+				}
+				if (isCollarEdge && diagonal > 0.0f)
+				{
+					float placedDist = Length(particles[(size_t)c].position - particles[(size_t)d].position);
+					if (placedDist > 1.0e-4f) diagonal = min(diagonal, placedDist);
+				}
 				if (diagonal > 0) bend.push_back(ClothLink{ c, d, diagonal });
 			}
 		}
