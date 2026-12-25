@@ -587,6 +587,16 @@ namespace Rococo::Apparel
 			}
 		}
 
+		// Heeled sole footbed: flat at the heel seat and across the forefoot so the heel and toes sit on top of the sole rather than inside a curled rim,
+		// keeping gentle arch support through the midfoot
+		static float HeeledFootbedAt(const FootGeometry& foot, float u)
+		{
+			if (u <= 0.22f || u >= 0.65f) return 0.0f;
+			float rise = Maths::SmoothStep01((u - 0.22f) / 0.12f);
+			float fall = 1.0f - Maths::SmoothStep01((u - 0.53f) / 0.12f);
+			return foot.FootbedAt(u) * rise * fall;
+		}
+
 		// Builds a heeled-shoe sole (flat forefoot in front of the ball, pitched arch/heel behind the ball, and a tapered flat-bottomed heel block),
 		// then inverse-rotates into footBone bind space so Pose() places the rigid shoe at the exact pitched standing pose
 		bool BuildHeeledSole(Graphics::IRimTesselator& rim, int32 side)
@@ -647,40 +657,134 @@ namespace Rococo::Apparel
 				}
 			};
 
-			// Part A: full-length sole, flat in front of the ball and pitched behind the ball (toe spring off, heelElevation ignored)
-			rim.Clear();
-			rim.ResetExtrusion();
-			for (auto& q : foot.outline) rim.AddPoint(q);
-			rim.CloseLoop();
-			int32 soleTris = rim.Extrude(0.0f, 1.0f, true, true, true);
-			if (soleTris <= 0) return false;
-
+			// Part A: full-length sole, flat in front of the ball and pitched behind the ball (toe spring off, heelElevation ignored).
+			// Built as lengthwise cross-section strips rather than an ear-clipped cap so triangles never bridge across the concave bend at the ball
 			size_t first = bindCorners.size();
-			emitExtruded(soleTris, [&](const Graphics::ObjectVertex& v) -> Shaped
+			float outMinX = 1.0e9f, outMaxX = -1.0e9f;
+			float outMinXY = 0.0f, outMaxXY = 0.0f;
+			for (const Vec2& q : foot.outline)
 			{
-				Shaped sh;
-				float x = v.position.x;
-				float y = v.position.y;
-				float u = clamp((x - x0) / span, 0.0f, 1.0f);
-				float bed = foot.FootbedAt(u);
-				float blend = Maths::SmoothStep01((x - (ballX - blendHalf)) / (2.0f * blendHalf));
+				if (q.x < outMinX) { outMinX = q.x; outMinXY = q.y; }
+				if (q.x > outMaxX) { outMaxX = q.x; outMaxXY = q.y; }
+			}
+			if (outMaxX - outMinX <= 1.0e-3f) return false;
 
-				float topXp = ballX + (x - ballX) * c + bed * s;
-				float topZp = pivotZ - (x - ballX) * s + bed * c;
+			std::vector<float> rawXs;
+			rawXs.reserve(56);
+			rawXs.push_back(outMinX);
+			if (outMinX + 0.002f < outMaxX - 0.002f) rawXs.push_back(outMinX + 0.002f);
+			constexpr int32 BASE_STATIONS = 36;
+			for (int32 st = 1; st < BASE_STATIONS; st++)
+			{
+				rawXs.push_back(Lerp(outMinX, outMaxX, (float)st / (float)BASE_STATIONS));
+			}
+			constexpr int32 BEND_STATIONS = 7;
+			for (int32 st = 0; st <= BEND_STATIONS; st++)
+			{
+				float bx = Lerp(ballX - blendHalf, ballX + blendHalf, (float)st / (float)BEND_STATIONS);
+				if (bx > outMinX + 0.001f && bx < outMaxX - 0.001f) rawXs.push_back(bx);
+			}
+			if (outMaxX - 0.002f > outMinX + 0.002f) rawXs.push_back(outMaxX - 0.002f);
+			rawXs.push_back(outMaxX);
+			std::sort(rawXs.begin(), rawXs.end());
+
+			struct SoleSlice
+			{
+				float x = 0.0f;
+				float u = 0.0f;
+				float yLow = 0.0f;
+				float yHigh = 0.0f;
+				Vec3 tl{ 0, 0, 0 };
+				Vec3 tr{ 0, 0, 0 };
+				Vec3 bl{ 0, 0, 0 };
+				Vec3 br{ 0, 0, 0 };
+			};
+			auto shapeSolePoint = [&](float px, float py, bool isTop) -> Vec3
+			{
+				float u = clamp((px - x0) / span, 0.0f, 1.0f);
+				float bed = HeeledFootbedAt(foot, u);
+				float blend = Maths::SmoothStep01((px - (ballX - blendHalf)) / (2.0f * blendHalf));
+
+				float topXp = ballX + (px - ballX) * c + bed * s;
+				float topZp = pivotZ - (px - ballX) * s + bed * c;
 				float botXp = topXp - settings.soleHeight * s;
 				float botZp = max(groundZ, topZp - settings.soleHeight * c);
 
-				float topXf = x;
+				float topXf = px;
 				float topZf = forefootBaseZ + bed;
-				float botXf = x;
+				float botXf = px;
 				float botZf = groundZ;
 
-				float sx = v.position.z > 0.5f ? Lerp(topXp, topXf, blend) : Lerp(botXp, botXf, blend);
-				float sz = v.position.z > 0.5f ? Lerp(topZp, topZf, blend) : Lerp(botZp, botZf, blend);
-				sh.p = toBind(sx, y, sz);
-				sh.uv = v.uv;
-				return sh;
-			});
+				float sx = isTop ? Lerp(topXp, topXf, blend) : Lerp(botXp, botXf, blend);
+				float sz = isTop ? Lerp(topZp, topZf, blend) : Lerp(botZp, botZf, blend);
+				return toBind(sx, py, sz);
+			};
+
+			std::vector<SoleSlice> slices;
+			slices.reserve(rawXs.size());
+			for (size_t idx = 0; idx < rawXs.size(); idx++)
+			{
+				float px = rawXs[idx];
+				bool isFirst = (idx == 0);
+				bool isLast = (idx + 1 == rawXs.size());
+				if (!isFirst && !isLast && !slices.empty() && px - slices.back().x < 0.0005f) continue;
+				float yL = 0.0f, yH = 0.0f;
+				if (isFirst) { yL = yH = outMinXY; }
+				else if (isLast) { yL = yH = outMaxXY; }
+				else if (!OutlineSpan(foot, px, yL, yH)) continue;
+
+				SoleSlice sl;
+				sl.x = px;
+				sl.u = clamp((px - x0) / span, 0.0f, 1.0f);
+				sl.yLow = yL;
+				sl.yHigh = yH;
+				sl.tl = shapeSolePoint(px, yH, true);
+				sl.tr = shapeSolePoint(px, yL, true);
+				sl.bl = shapeSolePoint(px, yH, false);
+				sl.br = shapeSolePoint(px, yL, false);
+				slices.push_back(sl);
+			}
+			if (slices.size() < 2) return false;
+
+			auto emitStripTri = [&](cr_vec3 pa, cr_vec3 pb, cr_vec3 pc, cr_vec2 uva, cr_vec2 uvb, cr_vec2 uvc, uint8 group)
+			{
+				Vec3 cr = Cross(pb - pa, pc - pa);
+				if (LengthSq(cr) < 1.0e-12f) return;
+				Vec3 faceNormal = -NormalizeOr(cr, Vec3{ 0, 0, 1 }, 0.0f);
+				const Vec3 ps[3] = { pa, pb, pc };
+				const Vec2 uvs[3] = { uva, uvb, uvc };
+				for (int32 k = 0; k < 3; k++)
+				{
+					bindCorners.push_back(ps[k]);
+					bindNormals.push_back(faceNormal);
+					cornerUVs.push_back(uvs[k]);
+					cornerFoot.push_back(side);
+					cornerUpper.push_back(0);
+					cornerGroup.push_back(group);
+					cornerAO.push_back(1.0f);
+				}
+			};
+
+			float invLen = 1.0f / max(length, 0.01f);
+			for (size_t idx = 0; idx + 1 < slices.size(); idx++)
+			{
+				const SoleSlice& a = slices[idx];
+				const SoleSlice& b = slices[idx + 1];
+				Vec2 uvTL0{ a.u, a.yHigh * invLen }, uvTR0{ a.u, a.yLow * invLen };
+				Vec2 uvTL1{ b.u, b.yHigh * invLen }, uvTR1{ b.u, b.yLow * invLen };
+				// Top cap (outward +up)
+				emitStripTri(a.tr, a.tl, b.tl, uvTR0, uvTL0, uvTL1, SOLE_TOP);
+				emitStripTri(a.tr, b.tl, b.tr, uvTR0, uvTL1, uvTR1, SOLE_TOP);
+				// Bottom cap (outward -up)
+				emitStripTri(a.br, b.bl, a.bl, uvTR0, uvTL1, uvTL0, SOLE_BOTTOM);
+				emitStripTri(a.br, b.br, b.bl, uvTR0, uvTR1, uvTL1, SOLE_BOTTOM);
+				// Left side wall (outward +lateral)
+				emitStripTri(a.tl, a.bl, b.bl, Vec2{ a.u, 1.0f }, Vec2{ a.u, 0.0f }, Vec2{ b.u, 0.0f }, SOLE_SIDE);
+				emitStripTri(a.tl, b.bl, b.tl, Vec2{ a.u, 1.0f }, Vec2{ b.u, 0.0f }, Vec2{ b.u, 1.0f }, SOLE_SIDE);
+				// Right side wall (outward -lateral)
+				emitStripTri(a.tr, b.br, a.br, Vec2{ a.u, 1.0f }, Vec2{ b.u, 0.0f }, Vec2{ a.u, 0.0f }, SOLE_SIDE);
+				emitStripTri(a.tr, b.tr, b.br, Vec2{ a.u, 1.0f }, Vec2{ b.u, 1.0f }, Vec2{ b.u, 0.0f }, SOLE_SIDE);
+			}
 
 			// Part B: tapered flat-bottomed heel block under the rear heel seat, dropping to groundZ
 			float heelFrontX = min(HEEL_BLOCK_FRONT_U * length, ballX - 0.025f);
@@ -713,7 +817,7 @@ namespace Rococo::Apparel
 						float px = v.position.x;
 						float py = v.position.y;
 						float u = clamp((px - x0) / span, 0.0f, 1.0f);
-						float bed = foot.FootbedAt(u);
+						float bed = HeeledFootbedAt(foot, u);
 						// Top of heel block tucks halfway into the pitched sole underside so the join is watertight
 						float topX = ballX + (px - ballX) * c + bed * s - settings.soleHeight * 0.45f * s;
 						float topZ = max(groundZ + 0.002f, pivotZ - (px - ballX) * s + bed * c - settings.soleHeight * 0.45f * c);
@@ -833,7 +937,7 @@ namespace Rococo::Apparel
 
 		float SoleTopZ(const FootGeometry& foot, float u) const
 		{
-			if (settings.upperStyle == EShoeUpperStyle::HeeledShoe) return foot.lowestZ + foot.FootbedAt(u);
+			if (settings.upperStyle == EShoeUpperStyle::HeeledShoe) return foot.lowestZ + HeeledFootbedAt(foot, u);
 			return foot.lowestZ + foot.FootbedAt(u) + HeelLift(u, settings.heelElevation) + ToeSpring(u, settings.toeRise);
 		}
 
@@ -6404,32 +6508,30 @@ namespace Rococo::Apparel
 		void SeatHeeledToes(Dolls::Skinning::ISkeletonPose& dollPose) const override
 		{
 			if (!isBuilt || settings.upperStyle != EShoeUpperStyle::HeeledShoe) return;
+			float heelRad = Radians(Degrees{ clamp(settings.heelSlope, HEEL_SLOPE_MIN, HEEL_SLOPE_MAX) });
+			if (heelRad <= 1.0e-4f) return;
+			float ch = cosf(heelRad);
+			float sh = sinf(heelRad);
 			int32 boneCount = dollPose.BoneCount();
 			for (int32 side = 0; side < 2; side++)
 			{
 				const FootGeometry& f = feet[side];
 				if (f.footBone < 0 || f.footBone >= boneCount || f.ballBone < 0 || f.ballBone >= boneCount) continue;
 
-				// The pitch of this foot as it is now, toes down positive, measured against the horizontal so yawed feet (such as combat stances) get their true pitch
-				Matrix4x4 footSkin = dollPose.GetSkinMatrix(f.footBone);
-				Vec3 posedForward = TransformDirection(footSkin, f.forward);
-				float upComp = Dot(posedForward, f.up);
-				Vec3 horizForward = posedForward - f.up * upComp;
-				float theta = atan2f(-upComp, Length(horizForward));
-				if (theta <= 1.0e-4f) continue;
-
-				// Where pitching the foot about the ball on the floor carries the ball joint: forward and down, in the foot frame of the bind pose
+				// The heeled shoe is rigid on footBone at heelRad, and DriveBall / Weapons turns ballBone back by -heelRad.
+				// Seat the ball joint back along the shoe's own forefoot plane by the shift of heelRad, so swinging feet in running and yawed feet in combat stay seated on the sole
 				Vec2 ball = f.ToFrame(f.ballBindOrigin);
 				float rx = 0.0f, rz = 0.0f;
-				RotateFootXZ(ball.x, f.ballBindOrigin.z, f.ballX, f.lowestZ, theta, rx, rz);
+				RotateFootXZ(ball.x, f.ballBindOrigin.z, f.ballX, f.lowestZ, heelRad, rx, rz);
 				float forwardShift = rx - ball.x;
 				if (forwardShift <= 1.0e-6f) continue;
 
-				// Back along the foot, across the floor: the posed foot's forward, less its pitch, laid flat
-				Vec3 flatForward{ posedForward.x, posedForward.y, 0.0f };
-				float len = Length(flatForward);
+				Matrix4x4 footSkin = dollPose.GetSkinMatrix(f.footBone);
+				Vec3 localForefootDir = f.forward * ch + f.up * sh;
+				Vec3 shoeForefootDir = TransformDirection(footSkin, localForefootDir);
+				float len = Length(shoeForefootDir);
 				if (len < 1.0e-4f) continue;
-				Vec3 delta = flatForward * (-forwardShift / len);
+				Vec3 delta = shoeForefootDir * (-forwardShift / len);
 
 				// The ball joint as the foot bone alone places it, before any seating: the ball bone is a child of the foot bone and is only turned, not moved, by the walker or the bind heel pose.
 				// Seating sets the ball there, moved back, rather than moving it from where it is now, so seating the same pose again, as the Locomotion stage does when it refreshes the dresser with a zero step, leaves the toes where one seating put them

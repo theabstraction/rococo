@@ -1518,7 +1518,9 @@ namespace
 				footBones[i] = FindBoneIndex(bones, foot.c_str());
 				footBallForward[i] = 0.0f;
 				footAnkleZ[i] = 0.0f;
-				if (auto* bodyPose = BodyPose(); bodyPose && footBones[i] >= 0 && footBones[i] < bodyPose->BoneCount())
+				// ConfigureRig runs before hasDoll becomes true, so read the skeleton component directly rather than through BodyPose()
+				auto bodySkeleton = API::ForISkeletonComponent::Get(bodyId);
+				if (auto* bodyPose = bodySkeleton ? bodySkeleton->DollPose() : nullptr; bodyPose && footBones[i] >= 0 && footBones[i] < bodyPose->BoneCount())
 				{
 					Vec3 ankleBind = bodyPose->BindOrigin(footBones[i]);
 					footAnkleZ[i] = max(0.0f, ankleBind.z);
@@ -3303,7 +3305,7 @@ namespace
 					palm = Maths::Kinematics::RotatePointAboutAxis(palm, Vec3{ 0, 0, 0 }, across, footPitch);
 				}
 				rig->Limbs().SetLimbEndOrientation(legs[i], fingers, palm, 1.0f);
-				rig->Feet().SetFootBallTurn(legs[i], across, isHeeled ? Degrees(Radians{ -footPitch }) : Degrees{ 0 });
+				rig->Feet().SetFootBallTurn(legs[i], across, isHeeled ? Degrees(Radians{ -heelRad }) : Degrees{ 0 });
 			}
 
 			// The counter turn of her hips is taken back out of her spine, so her lower body turns against the swing and her chest keeps its line
@@ -4254,6 +4256,7 @@ namespace
 		{
 			if (host || showSoles == isShown) return;
 			showSoles = isShown;
+			if (isActive && hasDoll && !isDead) PoseAt(0.0f);
 			UpdateDresser();
 			if (isActive) RebuildSceneList();
 		}
@@ -4263,6 +4266,7 @@ namespace
 			if (host) return;
 			// The doll dresser decides from the settings whether the soles are made again or only given their new appearance
 			solesSettings = settings;
+			if (isActive && hasDoll && !isDead) PoseAt(0.0f);
 			UpdateDresser();
 			if (isActive) RebuildSceneList();
 		}
